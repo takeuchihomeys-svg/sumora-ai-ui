@@ -9,11 +9,12 @@ import { cronCadence } from "../stall-detectors";
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
-import { EXAM_THINKING_PRINCIPLES, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
+// 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
 function greenExamThinking(nowMs: number): ExamThinkingFacts {
   const at = new Date(nowMs - 3 * 3_600_000).toISOString();
   const out: ExamThinkingFacts = {};
-  for (const p of EXAM_THINKING_PRINCIPLES) {
+  for (const p of [...EXAM_THINKING_PRINCIPLES, ...EXAM_PDCA_CHECKS]) {
     const v = p.check.dir === "up" ? (p.check.unit === "%" ? Math.min(1, p.check.line + 0.1) : p.check.line + 1) : p.check.line;
     out[p.key] = { value: v, n: 600, scope: { seen: 656, total: 656 }, sources: p.sources.map((src) => (src.kind === "file" ? { at } : src.kind === "night" ? { night: "2026-12-22", code: 0, at } : {})) };
   }

@@ -103,8 +103,14 @@ export type NightOutTally = { total: number; failed: number; keyFailed: number; 
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
 /** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
-export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => { state: FlowState; why: string } };
-export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
+/** 判定。stopped（任意）＝点検が動いていない（数の元が無い・止まった・直近の出力が0）＝段の行（members）が使う・この行の赤緑は変えない（12/24 W2 #1628 PDCA） */
+export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean };
+/** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、members の順の結果（無い id は undefined）で決める */
+export type FlowRow = {
+  id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => FlowJudgement;
+  members?: ReadonlyArray<string>; judgeMembers?: (rs: ReadonlyArray<FlowResult | undefined>, f: FlowFacts) => FlowJudgement;
+};
+export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean };
 
 const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
@@ -723,11 +729,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {
-  return rows.map((r) => {
-    let j: { state: FlowState; why: string };
-    try { j = r.judge(f); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
-    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next };
-  });
+  const resultOf = (r: FlowRow, run: () => FlowJudgement): FlowResult => {
+    let j: FlowJudgement;
+    try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
+    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}) };
+  };
+  // 1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・members の行の結果で・段の行どうしは見ない）
+  const first = rows.map((r) => (r.judgeMembers ? null : resultOf(r, () => r.judge(f))));
+  const byId = new Map(first.filter((x): x is FlowResult => !!x).map((x) => [x.id, x] as const));
+  return rows.map((r, i) => first[i] ?? resultOf(r, () => r.judgeMembers!((r.members ?? []).map((id) => byId.get(id)), f)));
 }
 
 /** 台帳の題（題の頭で重ねない＝毎朝同じ題なら next_step だけ更新される） */

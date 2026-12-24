@@ -9,9 +9,10 @@ import { join } from "node:path";
 import {
   EXAM_THINKING_PRINCIPLES, examThinkingFlowRows, examThinkingFlowId, principleVerdict, sourceStale, canonProblems,
   forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, problemIdText,
-  type ExamPrinciple, type PrincipleFact, type SourceRaw,
+  EXAM_PDCA_CHECKS, PDCA_STAGES, FORECAST_THIN_N, autoStageFact, missesToProblemsFact, pdcaStageVerdict, examPdcaCheckFlowId, examPdcaStageFlowId, flowShortName,
+  type ExamPrinciple, type PrincipleFact, type SourceRaw, type CheckSpec, type ExamThinkingFacts,
 } from "../exam-thinking-canon";
-import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, type FlowFacts } from "../improve-flow-bottlenecks";
+import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, flowMorningLines, type FlowFacts, type FlowRow } from "../improve-flow-bottlenecks";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 import { QUALITY_LIMITS } from "../exam-quality";
 import { examThinkingFacts, nightOutHeadOf, readCacheJson, sourceRawOf } from "../../check-improve-flow";
@@ -21,8 +22,8 @@ const t = (name: string, fn: () => void | Promise<void>) => { const r = fn(); if
 const NOW = Date.parse("2026-12-24T07:00:00Z"); // JST 12/24 16:00
 const fresh = new Date(NOW - 3 * 3_600_000).toISOString();
 const old = new Date(NOW - 40 * 3_600_000).toISOString();
-const rawFresh = (p: ExamPrinciple): SourceRaw[] => p.sources.map((s) => (s.kind === "file" ? { at: fresh } : s.kind === "night" ? { night: "2026-12-23", code: 0, at: fresh } : {}));
-const factAt = (p: ExamPrinciple, value: number | null, extra: Partial<PrincipleFact> = {}): PrincipleFact => ({ value, n: 100, sources: rawFresh(p), scope: { seen: 656, total: 656 }, ...extra });
+const rawFresh = (p: CheckSpec): SourceRaw[] => p.sources.map((s) => (s.kind === "file" ? { at: fresh } : s.kind === "night" ? { night: "2026-12-23", code: 0, at: fresh } : {}));
+const factAt = (p: CheckSpec, value: number | null, extra: Partial<PrincipleFact> = {}): PrincipleFact => ({ value, n: 100, sources: rawFresh(p), scope: { seen: 656, total: 656 }, ...extra });
 const withSource = EXAM_THINKING_PRINCIPLES.filter((p) => !p.sources.some((s) => s.kind === "none"));
 
 // ① 正本の形
@@ -84,9 +85,39 @@ t("判定は流れの点検の判定に乗る（judgeFlow で同じ答え）", (
 });
 
 // ⑤ 数の作り方（純）
-t("原則1: 判定率＝幅の中・下・上 ／ 全部・当たり＝幅の中", () => {
+t("原則1: 判定率＝幅の中・下・上 ／ 全部（線を見る数は今まで通り）・判定できた の内訳に当たり", () => {
   const f = forecastFact([{ forecast_verdict: "in" }, { forecast_verdict: "below" }, { forecast_verdict: "pending" }, { forecast_verdict: null }]);
-  assert.equal(f.value, 0.5); assert.equal(f.n, 4); assert.equal(f.sub![0].value, 1); assert.equal(f.sub![0].n, 2);
+  assert.equal(f.value, 0.5); assert.equal(f.n, 4); assert.equal(f.sub![0].ja, "判定できた"); assert.equal(f.sub![0].value, 2); assert.equal(f.sub![0].n, 4);
+  assert.ok(f.sub![0].note!.includes("当たり 1") && f.sub![0].note!.includes("下に外れ 1"), f.sub![0].note);
+});
+// 12/24 19時 W2（#1628・統括役「原則1の行は判定できた／細い／待ちを分けて出す」）
+t("原則1: 判定できた／細い（最後の突き合わせの n が MIN_N 未満・数が出なかった・thin の印）／待ち（窓の前・窓の後）に分ける・3つの和は全部", () => {
+  const c = (n: number | null, value: number | null, verdict = "pending", at = fresh) => ({ n, value, verdict, at });
+  const rows = [
+    { forecast_verdict: "in", forecast_checks: [c(9, 0.5, "in")] },
+    { forecast_verdict: "above", forecast_checks: [c(9, 0.5, "above", old), c(9, 0.6, "above", new Date(NOW - 10 * 86_400_000).toISOString())] },
+    { forecast_verdict: "pending", forecast_checks: [c(3, 0.5)] },
+    { forecast_verdict: "pending", forecast_checks: [c(null, null)] },
+    { forecast_verdict: "thin", forecast_checks: [] },
+    { forecast_verdict: "pending", forecast_checks: [] },
+    { forecast_verdict: "pending", forecast_checks: null },
+    { forecast_verdict: "pending", forecast_checks: [c(FORECAST_THIN_N, 0.4)] },
+    { forecast_verdict: "in", forecast_checks: [c(9, 0.5, "in", new Date(NOW - 10 * 86_400_000).toISOString())] },
+  ];
+  const f = forecastFact(rows, NOW);
+  const [judged, thin, wait] = f.sub!;
+  assert.deepEqual([judged.value, thin.value, wait.value], [3, 3, 3]);
+  assert.equal(judged.value! + thin.value! + wait.value!, rows.length);
+  assert.ok(thin.ja.includes(String(FORECAST_THIN_N)) && thin.note!.includes("数が出なかった 1"), JSON.stringify(thin));
+  assert.ok(wait.note!.includes("窓の前 2") && wait.note!.includes("窓の後 1"), wait.note);
+  assert.equal(f.value, 3 / 9);
+  // activity＝直近7日に判定が出た行（突き合わせの at が7日以内で in・below・above）。40時間前の above は入る・10日前だけの行は入らない
+  assert.deepEqual(f.activity, { n: 2, days: 7, ja: "判定が出た行" });
+  assert.equal(forecastFact(rows).activity, null);
+});
+t("原則1: 細いの線（FORECAST_THIN_N）は app/lib/metric-map.ts の MIN_N と同じ（違えば細いと pending がずれる）", () => {
+  const m = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "metric-map.ts"), "utf8").match(/export const MIN_N = (\d+)/);
+  assert.ok(m, "MIN_N が見つからない"); assert.equal(Number(m![1]), FORECAST_THIN_N);
 });
 t("原則2: 問題の文と欄の id で数える・会話の id（uuid の頭8字）は数えない", () => {
   const probs = [
@@ -98,6 +129,10 @@ t("原則2: 問題の文と欄の id で数える・会話の id（uuid の頭8�
   assert.equal(f.value, 0.5); assert.equal(f.n, 4);
   assert.equal(f.sub![0].value, 1);
   assert.ok(!problemIdText(probs[2]).includes("33333333"));
+  assert.equal(f.activity, null);
+  // 12/24 19時 W2（#1628 PDCA）: activity＝直近7日に足した問題のうち決めを持つ数（段 P）
+  const g = decisionProblemFact(["11111111-x"], [{ ...probs[0], addedAt: fresh }, { ...probs[1], addedAt: fresh }, { ...probs[2], addedAt: fresh }, { id: "q4", why: "11111111", addedAt: new Date(NOW - 8 * 86_400_000).toISOString() }], NOW);
+  assert.deepEqual(g.activity, { n: 2, days: 7, ja: "決めを持つ問題を足した" });
 });
 t("原則3: 見張りの記録が無い・退役の行を読めていない＝数の元が無い（0 を信じない）", () => {
   assert.ok(retiredFact(null, null).missing);
@@ -118,13 +153,46 @@ t("原則5: 直近14晩の回を足して割る・使えた1回あたりの費�
   assert.equal(f.n, 140); assert.equal(f.value, 0.5);
   assert.equal(f.sub![0].value, 0.4); // $28 ÷ 70回
   assert.ok(qualityFact({}).missing);
+  assert.equal(f.activity, null);
+  // 12/24 19時 W2（#1628 PDCA）: activity＝直近3晩（JST で今の3日前の日から）の回の数（段 D）。NOW は JST 12/24＝12/21〜の晩だけ
+  const recentNights = { ...nights, "2026-12-21": { runs: 3, usableRatio: 1, usdAll: 1, wastedUsd: 0 }, "2026-12-23": { runs: 2, usableRatio: 1, usdAll: 1, wastedUsd: 0 } };
+  assert.deepEqual(qualityFact({ nights: recentNights }, 14, null, NOW).activity, { n: 5, days: 3, ja: "試験の回" });
+  assert.equal(qualityFact({ nights }, 14, null, NOW).activity!.n, 0);
   // 12/24 W2（#1625）: 正の額（控えの差の試験の分）があればそれで割り、照らし（回の記録の額）を並べる
   const g = qualityFact({ nights }, 14, { examUsd: 56, days: 14 });
   assert.equal(g.sub![0].value, 0.8); assert.ok(g.sub![0].ja.startsWith("使えた1回あたりの費用（正:"), g.sub![0].ja);
   assert.equal(g.sub![1].value, 0.4); assert.ok(g.sub![1].ja.includes("照らし"));
   assert.ok(f.sub![0].ja.includes("照らし"));
 });
-t("原則6: exam_labels の付いた行の割合", () => assert.equal(ledgerAttachFact([{ exam_labels: ["a"] }, { exam_labels: [] }, { exam_labels: null }, { exam_labels: ["b", "c"] }]).value, 0.5));
+t("原則6: exam_labels の付いた行の割合・activity＝直近7日の回の名が付いた行", () => {
+  const rows = [{ exam_labels: ["a"] }, { exam_labels: [] }, { exam_labels: null }, { exam_labels: ["b", "c"] }];
+  assert.equal(ledgerAttachFact(rows).value, 0.5); assert.equal(ledgerAttachFact(rows).activity, null);
+  assert.deepEqual(ledgerAttachFact(rows, new Set(["c", "z"])).activity, { n: 1, days: 7, ja: "回の結果が付いた台帳の行" });
+  assert.equal(ledgerAttachFact(rows, new Set()).activity!.n, 0);
+});
+t("A の段: 自動の段上げと戻し＝上げ＋戻し・人の手は照らし・見張りが dry なら戻さないと添える", () => {
+  const f = autoStageFact({ ups: 2, downs: 1, manual: 40, watchMode: "dry" });
+  assert.equal(f.value, 3); assert.deepEqual(f.activity, { n: 3, days: 7, ja: "自動の段の変更" });
+  assert.ok(f.sub![1].note!.includes("dry"));
+  const z = autoStageFact({ ups: 0, downs: 0, manual: 160, watchMode: "dry" });
+  const c = EXAM_PDCA_CHECKS.find((x) => x.key === "auto_stage")!;
+  const v = principleVerdict(c, { ...z, sources: rawFresh(c) }, NOW);
+  assert.equal(v.state, "bad"); assert.equal(v.stopped, true); assert.ok(v.why.includes("止まっている"), v.why);
+  assert.equal(principleVerdict(c, { ...f, sources: rawFresh(c) }, NOW).state, "ok");
+});
+t("A の段: 外れから作った問題＝直近7日に足した問題のうち 本物の外れの表 か 考えの印", () => {
+  const ps = [
+    { id: "a", source: "本物の外れの表（12/23）", addedAt: fresh },
+    { id: "b", thoughtIds: ["t1"], addedAt: fresh },
+    { id: "c", source: "本物の外れの表", thoughtIds: ["t2"], addedAt: fresh },
+    { id: "d", source: "手で", addedAt: fresh },
+    { id: "e", source: "本物の外れの表", addedAt: new Date(NOW - 8 * 86_400_000).toISOString() },
+    { id: "f", source: "本物の外れの表" },
+  ];
+  const f = missesToProblemsFact(ps, NOW);
+  assert.equal(f.value, 3); assert.equal(f.n, 4); assert.equal(f.sub![0].value, 2); assert.equal(f.sub![1].value, 2);
+  assert.deepEqual(f.activity, { n: 3, days: 7, ja: "外れから作った問題" });
+});
 t("数の元の止まり: none＝まだ無い・night の番号 0 でない＝落ちた・file の時刻が無い", () => {
   assert.ok(sourceStale({ kind: "none", plan: "x" }, {}, NOW));
   assert.ok(sourceStale({ kind: "night", writer: "scripts/a.ts", staleHours: 36 }, { night: "2026-12-23", code: 2, at: fresh }, NOW)!.includes("落ちた"));
@@ -148,14 +216,21 @@ const run = async () => {
     writeFileSync(join(cache, "problem-decisions-retired.json"), JSON.stringify({ at: fresh, counts: { problems: 2, holding: 0, retiredKb: 0, retiredRead: 5, autoLinks: 0 } }));
     writeFileSync(join(cache, "decision-exam-align.json"), JSON.stringify({ at: fresh, decisions: 10, linked: { a: [] } }));
     writeFileSync(join(cache, "night-out", "2026-12-23", "exam-rag.txt"), `# 目録\n# 引数: scripts/exam-rag.ts --index\n# 終わりの番号: 0・60秒・${fresh}\n`);
-    writeFileSync(join(root, "scripts", "brain-exam", "spec.json"), JSON.stringify([{ id: "q1", why: "aaaaaaaa", decisions: [{ kb: "aaaaaaaa" }] }, { id: "q2" }]));
+    writeFileSync(join(root, "scripts", "brain-exam", "spec.json"), JSON.stringify([{ id: "q1", why: "aaaaaaaa", decisions: [{ kb: "aaaaaaaa" }], source: "本物の外れの表", addedAt: fresh }, { id: "q2" }]));
+    writeFileSync(join(cache, "night-out", "2026-12-23", "audit-night-results.txt"), `# 前の晩の結果の読み\n# 引数: scripts/audit-night-results.ts --hours=24\n# 終わりの番号: 0・20秒・${fresh}\n`);
     // 軽い読みの3本（見込み・直近30日の決め・スイッチの行）は作り物の DB の口で返す
     const rows: Record<string, unknown[]> = {
-      "work_items|forecast": [{ forecast_verdict: "in" }, { forecast_verdict: "pending" }],
+      "work_items|forecast": [{ forecast_verdict: "in", forecast_checks: [{ n: 9, value: 0.5, verdict: "in", at: fresh }] }, { forecast_verdict: "pending", forecast_checks: [{ n: 2, value: 0.1, verdict: "pending", at: fresh }] }],
       system_design_thinking: [{ id: "aaaaaaaa-1" }, { id: "bbbbbbbb-2" }],
       "work_items|ledger": [{ exam_labels: ["x"] }, { exam_labels: null }],
       // 12/24 W2（#1625）: 原則5の正の額＝毎時の控えの日の差（12/22→12/23 の試験の分 $0.38）
-      quality_daily: [
+      // 12/24 19時 W2（#1628 PDCA）: A の段と原則6 の activity の読み
+      exam_runs: [{ label: "x" }, { label: "y" }],
+      "quality_daily|auto_stage_on:%": [{ day: "2026-12-23", metric: "auto_stage_on:SW_A" }],
+      "quality_daily|watch:rollout": [{ day: "2026-12-24", detail: { mode: "dry", down: 3 } }],
+      ops_anomalies: [],
+      rollout_overrides: [{ set_by: "統括役" }, { set_by: "auto-stage-on" }, { set_by: "統括役（W2）" }],
+      "quality_daily|budget:month_sums": [
         { day: "2026-12-22", detail: { key: "k", claudeUsd: 149.58, openaiUsd: 47.36, deepseekUsd: 73.93, prod: { claudeUsd: 145.85, openaiUsd: 23.81, deepseekUsd: 29.97 }, at: Date.parse("2026-12-22T14:00:00Z") } },
         { day: "2026-12-23", detail: { key: "k", claudeUsd: 161.45, openaiUsd: 50.62, deepseekUsd: 76.79, prod: { claudeUsd: 157.72, openaiUsd: 27.06, deepseekUsd: 32.46 }, at: Date.parse("2026-12-23T14:00:00Z") } },
       ],
@@ -165,7 +240,9 @@ const run = async () => {
         let key = table;
         const q = {
           select(cols: string) { if (table === "work_items") key = cols.includes("forecast") ? "work_items|forecast" : "work_items|ledger"; return q; },
-          not() { return q; }, eq() { return q; }, or() { return q; }, gte() { return q; }, order() { return q; },
+          eq(col: string, v: string) { if (table === "quality_daily" && col === "metric") key = `quality_daily|${v}`; return q; },
+          like(col: string, v: string) { if (table === "quality_daily" && col === "metric") key = `quality_daily|${v}`; return q; },
+          not() { return q; }, or() { return q; }, gte() { return q; }, order() { return q; }, in() { return q; }, neq() { return q; },
           range(a: number) { return Promise.resolve({ data: a === 0 ? rows[key] ?? [] : [], error: null }); },
           limit() { return Promise.resolve({ data: rows[key] ?? [], error: null }); },
         };
@@ -182,6 +259,17 @@ const run = async () => {
     assert.ok(f.usable_only!.sub![0].ja.startsWith("使えた1回あたりの費用（正:"), f.usable_only!.sub![0].ja);
     assert.equal(f.usable_only!.sub![0].value, 0.13); // 試験の分 $0.38 ÷ 使えた3回
     assert.equal(f.connect_all!.value, 0.5);
+    // 12/24 19時 W2（#1628 PDCA）: 原則1 の分け・activity・A の段の2つ
+    assert.deepEqual(f.purpose_production!.sub!.map((x) => x.value), [1, 1, 0]);
+    assert.equal(f.purpose_production!.activity!.n, 1);
+    assert.equal(f.connect_all!.activity!.n, 1);
+    assert.equal(f.problems_from_decisions!.activity!.n, 1);
+    assert.equal(f.usable_only!.activity!.n, 4);
+    assert.equal(f.auto_stage!.value, 1); assert.equal(f.auto_stage!.sub![2].value, 2); assert.ok(f.auto_stage!.sub![1].note!.includes("dry"));
+    assert.equal(f.auto_stage!.sources![0].code, 0);
+    assert.equal(f.misses_to_problems!.value, 1);
+    for (const c of EXAM_PDCA_CHECKS) assert.ok(c.key in f, `事実の鍵が無い: ${c.key}`);
+    assert.equal(principleVerdict(EXAM_PDCA_CHECKS.find((c) => c.key === "auto_stage")!, f.auto_stage, NOW).state, "ok");
     // 数の元の読み（正本の sources の順）: 近さの選びの記録が無い（原則4 の2つ目）＝その原則は赤・ほかの file と night は時刻が入る
     const p4 = P.find((x) => x.key === "boundary_deep")!;
     assert.ok(f.boundary_deep!.sources![1].missing);
@@ -196,6 +284,112 @@ const run = async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok++;
 };
+// ⑧ PDCA の4段（12/24 19時 W2 #1628・竹内さんの決め KB d746ec63・統括役の割り当て）: 順・段の行・止まった段だけ赤・同じ数を2回赤にしない・W1 の行に任せる口
+const ID = (k: string) => { const p = P.find((x) => x.key === k); return p ? examThinkingFlowId(p) : examPdcaCheckFlowId(EXAM_PDCA_CHECKS.find((c) => c.key === k)!); };
+t("正本の自己点検は PDCA の段と A の段の点検も見て空", () => assert.deepEqual(canonProblems(P, nightScripts), []));
+t("統括役の割り当て: P＝原則2（と私の判断の 3・4）／D＝原則5＋夜の DB の読み／C＝原則1・6／A＝自動の段上げと戻し・原則7・外れから作った問題", () => {
+  assert.deepEqual(PDCA_STAGES.map((s) => s.stage), ["P", "D", "C", "A"]);
+  const items = Object.fromEntries(PDCA_STAGES.map((s) => [s.stage, [...s.items, ...s.external]]));
+  assert.deepEqual(items, {
+    P: ["problems_from_decisions", "gold_current", "boundary_deep"], D: ["usable_only", "night_db_reads"],
+    C: ["purpose_production", "connect_all"], A: ["auto_stage", "doubt_spread", "misses_to_problems"],
+  });
+});
+t("行は PDCA の順（段の行→その段の点検の行）で、流れの点検の正本にも同じ順で入る（朝の1枚はこの順）", () => {
+  const want = [
+    examPdcaStageFlowId("P"), ID("problems_from_decisions"), ID("gold_current"), ID("boundary_deep"),
+    examPdcaStageFlowId("D"), ID("usable_only"),
+    examPdcaStageFlowId("C"), ID("purpose_production"), ID("connect_all"),
+    examPdcaStageFlowId("A"), ID("auto_stage"), ID("doubt_spread"), ID("misses_to_problems"),
+  ];
+  assert.deepEqual(examThinkingFlowRows().map((r) => r.id), want);
+  const idx = want.map((id) => IMPROVE_FLOW_BOTTLENECKS.findIndex((r) => r.id === id));
+  assert.ok(idx.every((x, i) => x >= 0 && (i === 0 || x === idx[i - 1] + 1)), JSON.stringify(idx));
+  // 正本の外の行（D の夜の DB の読み）は流れの点検に実在する
+  for (const s of PDCA_STAGES) for (const e of s.external) assert.equal(IMPROVE_FLOW_BOTTLENECKS.filter((r) => r.id === e).length, 1, e);
+  const lines = flowMorningLines(judgeFlow({ nowMs: NOW } as unknown as FlowFacts));
+  const at = (id: string) => lines.findIndex((l) => l.includes(`｜${IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)!.label}｜`));
+  assert.ok(at(examPdcaStageFlowId("P")) < at(examPdcaStageFlowId("D")) && at(examPdcaStageFlowId("D")) < at(examPdcaStageFlowId("C")) && at(examPdcaStageFlowId("C")) < at(examPdcaStageFlowId("A")));
+});
+t("段の行・A の段の点検の行の名に数を入れない（台帳の題が毎回同じ）・段の行の KB は PDCA の決め", () => {
+  for (const r of examThinkingFlowRows()) assert.ok(!/\d\s*(?:%|件|\/)/.test(r.label), r.label);
+  for (const s of PDCA_STAGES) { const r = examThinkingFlowRows().find((x) => x.id === examPdcaStageFlowId(s.stage))!; assert.ok(r.kb!.includes("d746ec63")); assert.ok(r.members!.length >= 1); assert.ok(r.label.includes(s.short)); }
+  assert.equal(flowShortName("試験の PDCA A 自動の段上げと戻し（試験で…）"), "自動の段上げと戻し");
+  assert.equal(flowShortName("試験の考え方 ② 問題は決めと第2の竹内から（試す決めの印を持つ）"), "② 問題は決めと第2の竹内から");
+});
+// 段の行の判定（純）
+const R = (id: string, state: "ok" | "bad" | "unknown", stopped?: boolean) => ({ id, label: `試験の考え方 ① ${id}（x）`, state, ...(stopped != null ? { stopped } : {}) });
+const SP = PDCA_STAGES[0];
+t("段の判定: 1つでも動けば緑（線を切った赤でも動いていれば緑＝同じ数を2回赤にしない）", () => {
+  assert.equal(pdcaStageVerdict(SP, ["a", "b"], [R("a", "bad", false), R("b", "bad", true)]).state, "ok");
+  assert.equal(pdcaStageVerdict(SP, ["a"], [R("a", "bad")]).state, "ok");
+});
+t("段の判定: 全部止まった時だけ赤・？が残れば？・行が無い id は？・点検が無い段は？", () => {
+  const bad = pdcaStageVerdict(SP, ["a", "b"], [R("a", "ok", true), R("b", "bad", true)]);
+  assert.equal(bad.state, "bad"); assert.ok(bad.why.includes("全部止まっている") && bad.why.includes("止まった"), bad.why);
+  assert.equal(pdcaStageVerdict(SP, ["a", "b"], [R("a", "unknown"), R("b", "bad", true)]).state, "unknown");
+  const none = pdcaStageVerdict(SP, ["a", "w1_row"], [R("a", "bad", true), undefined]);
+  assert.equal(none.state, "unknown"); assert.ok(none.why.includes("w1_row 行が無い"), none.why);
+  assert.equal(pdcaStageVerdict(SP, [], []).state, "unknown");
+});
+// 流れの点検に乗せて（judgeFlow の2回目）: 段 P の点検が全部止まると段 P だけ赤・点検の行の赤緑は変わらない
+const freshAll = (): ExamThinkingFacts => {
+  const out: ExamThinkingFacts = {};
+  for (const p of [...P, ...EXAM_PDCA_CHECKS]) {
+    const v = p.check.dir === "up" ? (p.check.unit === "%" ? Math.min(1, p.check.line + 0.1) : p.check.line + 1) : p.check.line;
+    out[p.key] = factAt(p, v, { activity: { n: 3, days: 7, ja: "x" } });
+  }
+  return out;
+};
+const judgeWith = (et: ExamThinkingFacts) => judgeFlow({ nowMs: NOW, examThinking: et, nightDbReads: { night: "2026-12-23", maxHourN: 100, maxHour: "2026-12-23T23", total: 500, line: 22_000 } } as unknown as FlowFacts);
+const stOf = (rs: ReturnType<typeof judgeFlow>, id: string) => rs.find((r) => r.id === id)!;
+t("流れの点検: 事実がそろえば段の行は4つとも緑（A の型の帳面がまだ無くても、ほかの点検が動けば緑）", () => {
+  const rs = judgeWith(freshAll());
+  for (const s of PDCA_STAGES) assert.equal(stOf(rs, examPdcaStageFlowId(s.stage)).state, "ok", stOf(rs, examPdcaStageFlowId(s.stage)).why);
+  assert.equal(stOf(rs, ID("doubt_spread")).stopped, true);
+});
+t("流れの点検: 段 P の点検が全部止まる（直近の出力0・数の元が古い）と段 P だけ赤・直近の出力0の点検の行は線の中なら緑のまま", () => {
+  const et = freshAll();
+  const p2 = P.find((x) => x.key === "problems_from_decisions")!, p3 = P.find((x) => x.key === "gold_current")!, p4 = P.find((x) => x.key === "boundary_deep")!;
+  et.problems_from_decisions = { ...et.problems_from_decisions!, activity: { n: 0, days: 7, ja: "決めを持つ問題を足した" } };
+  et.gold_current = { ...et.gold_current!, sources: p3.sources.map(() => ({ at: old })) };
+  et.boundary_deep = { ...et.boundary_deep!, sources: p4.sources.map(() => ({ at: old })) };
+  const rs = judgeWith(et);
+  assert.equal(stOf(rs, examPdcaStageFlowId("P")).state, "bad", stOf(rs, examPdcaStageFlowId("P")).why);
+  for (const s of ["D", "C", "A"] as const) assert.equal(stOf(rs, examPdcaStageFlowId(s)).state, "ok");
+  const r2 = stOf(rs, examThinkingFlowId(p2));
+  assert.equal(r2.state, "ok"); assert.equal(r2.stopped, true); assert.ok(r2.why.includes("直近7日の決めを持つ問題を足した 0（止まっている）"), r2.why);
+});
+t("流れの点検: D は夜の DB の読みの行（正本の外）も見る＝原則5 が止まっても夜の読みが動けば緑・両方止まれば赤", () => {
+  const et = freshAll();
+  et.usable_only = { ...et.usable_only!, activity: { n: 0, days: 3, ja: "試験の回" } };
+  assert.equal(stOf(judgeWith(et), examPdcaStageFlowId("D")).state, "ok");
+  const rs = judgeFlow({ nowMs: NOW, examThinking: et, nightDbReads: null } as unknown as FlowFacts);
+  assert.equal(stOf(rs, examPdcaStageFlowId("D")).state, "unknown"); // 夜の読みの数がまだ無い＝？（赤にしない）
+});
+t("W1 の行に任せる口: 原則1 に sameAs を書くと原則1 の行は出ず、段 C はその行で見る（同じ数を2回赤にしない）", () => {
+  const ps = P.map((p) => (p.key === "purpose_production" ? { ...p, sameAs: "w1_forecast_pending_half" } : p));
+  const rows = examThinkingFlowRows(ps);
+  assert.ok(!rows.some((r) => r.id === examThinkingFlowId(P[0])));
+  const c = rows.find((r) => r.id === examPdcaStageFlowId("C"))!;
+  assert.deepEqual(c.members, ["w1_forecast_pending_half", ID("connect_all")]);
+  const w1: FlowRow = { id: "w1_forecast_pending_half", label: "見込みの待ちが半分を超えない（W1）", must: "", owner: "W1", next: "", judge: () => ({ state: "bad", why: "待ち 6割" }) };
+  const et = freshAll(); et.connect_all = { ...et.connect_all!, activity: { n: 0, days: 7, ja: "x" } };
+  const rs = judgeFlow({ nowMs: NOW, examThinking: et } as unknown as FlowFacts, [w1, ...rows]);
+  assert.equal(stOf(rs, examPdcaStageFlowId("C")).state, "ok", stOf(rs, examPdcaStageFlowId("C")).why); // W1 の行は動いている（赤でも）
+  assert.deepEqual(canonProblems(ps, nightScripts), []);
+  assert.ok(canonProblems(P.map((p) => (p.key === "purpose_production" ? { ...p, sameAs: examThinkingFlowId(p) } : p)), nightScripts).some((x) => x.includes("sameAs")));
+});
+t("壊れた PDCA: 段の順が違う・同じ点検が2つの段・どの段にも無い・正本に無い鍵・点検が無い段", () => {
+  const S = PDCA_STAGES;
+  assert.ok(canonProblems(P, nightScripts, { stages: [S[1], S[0], S[2], S[3]] }).some((x) => x.includes("P・D・C・A の順")));
+  assert.ok(canonProblems(P, nightScripts, { stages: [S[0], { ...S[1], items: ["usable_only", "gold_current"] }, S[2], S[3]] }).some((x) => x.includes("gold_current: PDCA の段にちょうど1回（今 2回）")));
+  assert.ok(canonProblems(P, nightScripts, { stages: [S[0], S[1], { ...S[2], items: ["purpose_production"] }, S[3]] }).some((x) => x.includes("connect_all: PDCA の段にちょうど1回（今 0回）")));
+  assert.ok(canonProblems(P, nightScripts, { stages: [S[0], S[1], S[2], { ...S[3], items: [...S[3].items, "no_such" as never] }] }).some((x) => x.includes("no_such")));
+  assert.ok(canonProblems(P, nightScripts, { stages: [S[0], S[1], S[2], { ...S[3], items: [], external: [] }] }).some((x) => x.includes("段 A: 点検が無い")));
+  assert.ok(canonProblems(P, nightScripts, { checks: [{ ...EXAM_PDCA_CHECKS[0], sources: [{ kind: "night", writer: "scripts/no-such.ts", staleHours: 36 }] }, EXAM_PDCA_CHECKS[1]] }).some((x) => x.includes("scripts/no-such.ts")));
+});
+
 // ⑦ 集めた事実を流れの点検へ渡している（集めないと毎回？のまま）
 t("点検の台本が試験の考え方の事実を集めて渡している", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");

@@ -26,7 +26,7 @@ import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: �
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
-import { EXAM_THINKING_PRINCIPLES, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey } from "./lib/exam-thinking-canon";
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { nightOutNameOf } from "./lib/night-out";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
@@ -505,7 +505,8 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const root = o.root ?? process.cwd();
   const since = new Date(nowMs - 30 * D).toISOString();
   const [fc, recent, attach] = await Promise.all([
-    fetchAllRowsResult<{ forecast_verdict: string | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
+    // 12/24 19時 W2（#1628 PDCA）: 原則1を 判定できた／細い／待ち に分けるため、突き合わせの記録（forecast_checks）も読む（210行・軽い）
+    fetchAllRowsResult<{ forecast_verdict: string | null; forecast_checks: Array<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict, forecast_checks").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
     fetchAllRowsResult<{ id: string }>((a, b) => sb.from("system_design_thinking").select("id").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").gte("created_at", since).order("id").range(a, b), { label: "exam-thinking decisions" }),
     fetchAllRowsResult<{ exam_labels: string[] | null }>((a, b) => sb.from("work_items").select("id, exam_labels").not("switch_name", "is", null).order("id").range(a, b), { label: "exam-thinking ledger" }),
   ]);
@@ -519,19 +520,47 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
       return q.error ? null : examSpendOfDays((q.data ?? []) as SnapRow[], { nowMs, days: 14 });
     } catch { return null; } // 読めなければ照らし（回の記録の額）のまま
   })();
+  // 12/24 19時 W2（#1628 PDCA・KB d746ec63）: 段が止まったかを見る直近の数（軽い読み5本・どれも数百行まで）。
+  //   回った試験の回の名（7日）＝原則6 の activity／自動の段上げ（quality_daily の auto_stage_on:*）・戻し（ops_anomalies の rollout_down）・人の手の段の変更（照らし）・見張りの形＝A の段の点検
+  const since7 = new Date(nowMs - 7 * D).toISOString();
+  const day7 = new Date(nowMs + 9 * 3_600_000 - 7 * D).toISOString().slice(0, 10);
+  const safe = async (q: PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }> => {
+    try { const r = await q; return { data: Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : null, error: r.error ?? null }; } catch (e) { return { data: null, error: e }; }
+  };
+  const [runs7, ups, downs, manual, watch] = await Promise.all([
+    safe(sb.from("exam_runs").select("label").gte("ran_at", since7).limit(5000)),
+    safe(sb.from("quality_daily").select("day, metric").like("metric", "auto_stage_on:%").gte("day", day7).limit(1000)),
+    safe(sb.from("ops_anomalies").select("first_seen_at").eq("kind", "rollout_down").gte("first_seen_at", since7).limit(1000)),
+    safe(sb.from("rollout_overrides").select("set_by").gte("updated_at", since7).limit(5000)),
+    safe(sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1)),
+  ]);
+  const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
-    purpose_production: fc.error ? null : forecastFact(fc.data ?? []),
-    problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec),
+    purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
+    problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec, nowMs),
     gold_current: retiredFact(j("problem-decisions-retired.json") as never, j("decision-exam-align.json") as never, spec?.length ?? null),
     boundary_deep: foundationFact(j("exam-foundation.json") as never),
-    usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend),
-    connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? []),
+    usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend, nowMs),
+    connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? [], recentLabels),
     doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
+  };
+  const AUTO_SET_BY = new Set(["auto-stage-on", "rollout-watch"]);
+  const checks: Record<ExamPdcaCheckKey, PrincipleFact | null> = {
+    auto_stage: ups.error || downs.error ? null : autoStageFact({
+      ups: (ups.data ?? []).length, downs: (downs.data ?? []).length,
+      manual: manual.error ? null : (manual.data ?? []).filter((r) => !AUTO_SET_BY.has(String(r.set_by ?? ""))).length,
+      watchMode: watch.error ? null : (String(((watch.data ?? [])[0]?.detail as { mode?: unknown } | undefined)?.mode ?? "") || null),
+    }),
+    misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
   };
   const out: ExamThinkingFacts = {};
   for (const p of EXAM_THINKING_PRINCIPLES) {
     const f = built[p.key];
     out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  for (const c of EXAM_PDCA_CHECKS) {
+    const f = checks[c.key];
+    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache)) } : f;
   }
   return out;
 }

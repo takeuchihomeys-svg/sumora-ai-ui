@@ -13,10 +13,25 @@
 //   ★ 原則を足す・数の元を変える時は、ここを先に直す（流れの点検の行・朝の1行・台帳の題はここから作られる）。
 //     構造の試験 scripts/lib/__tests__/exam-thinking-canon.test.ts が、原則ごとに 行がある・数が出る・線をまたぐと赤と緑が変わる・
 //     数の元が止まると赤・書き手が晩の費用0の仕事に入っている、を止める（壊した正本を止める自己点検 canonProblems も）。
-import type { FlowFacts, FlowRow, FlowState } from "./improve-flow-bottlenecks";
+//
+// 2026-12-24 19時 作業員W2（竹内さんの決め KB d746ec63 P1「試験のところもちゃんと PDC でちゃんとできるように」・統括役の頼み・台帳 #1628）:
+//   7つの原則の点検を P・D・C・A の4段の順に並べて朝の報告に出す（PDCA_STAGES が段と並びの正本）。統括役の割り当て:
+//     P＝原則2（決めと第2の竹内から問題を作る）／D＝原則5（使える回の割合）と夜の DB の読み（#1631 の night_db_reads の行）／
+//     C＝原則1（本番の答え合わせ）と原則6（台帳につながった割合）／A＝自動の段上げと戻しの数・型の帳面（原則7・#1601）・外れから作った問題（#1624）。
+//     原則3（正解を今の決めに）と原則4（境目を選ぶ）は統括役の割り当てに無い＝私の判断で P（問題を作る側の準備）に置いた。
+//   「止まった段は流れの点検で赤」: 段ごとに1行（exam_pdca_P〜A）。段の点検が1つも動いていない（数の元が止まった・直近の出力が0）時だけ赤。
+//     点検の行の赤（線を切った）とは別の数＝同じ数を2回赤にしない。段の行は judgeFlow の2回目に、点検の行の判定（stopped）から決める（members）。
+//   A の段の2つ（自動の段上げと戻し・外れから作った問題）は原則でないので EXAM_PDCA_CHECKS に置く（7つの原則の数は変えない）。
+//   原則1 は「判定できた／細い（n が MIN_N 未満）／待ち」を分けて出す（統括役の頼み）。W1 の新しい見張りの行（待ちが半分超で赤・#1591）が入ったら、
+//     原則1 の sameAs にその行の id を書く＝原則1 の行は出さず、段 C はその行で見る（同じ数を2回赤にしない）。12/24 19時の時点で W1 の行はどの枝にも無い。
+import type { FlowFacts, FlowResult, FlowRow, FlowState } from "./improve-flow-bottlenecks";
 import { QUALITY_LIMITS } from "./exam-quality";
 
 export type ExamPrincipleKey = "purpose_production" | "problems_from_decisions" | "gold_current" | "boundary_deep" | "usable_only" | "connect_all" | "doubt_spread";
+/** A の段の点検（原則でない物・EXAM_PDCA_CHECKS） */
+export type ExamPdcaCheckKey = "auto_stage" | "misses_to_problems";
+export type ExamCanonKey = ExamPrincipleKey | ExamPdcaCheckKey;
+export type PdcaStage = "P" | "D" | "C" | "A";
 
 /** 数の元。file＝<exam-cache>/<name>（書き手 writer は晩の費用0の仕事の台本・JSON の at か書いた時刻で鮮度を見る）／
  *  night＝DB に書く晩の台本（<exam-cache>/night-out/<晩>/<台本>.txt の終わりの番号と時刻で動いたかを見る）／
@@ -59,7 +74,15 @@ export type ExamPrinciple = {
   owner: string;
   /** 赤の時の次の一手 */
   next: string;
+  /** 同じ数を判定する流れの点検の行の id（あればこの原則の行は出さず、PDCA の段はその行で見る＝同じ数を2回赤にしない）。
+   *  原則1 は W1 の「待ちが半分超で赤」の行（#1591）が入ったらその id を書く（12/24 19時の時点で無い） */
+  sameAs?: string;
 };
+
+/** A の段の点検（原則でない物）。形は原則と同じ（番号の代わりに鍵だけ） */
+export type ExamPdcaCheck = Omit<ExamPrinciple, "no" | "key" | "sameAs"> & { key: ExamPdcaCheckKey };
+/** 判定に使う所だけ（原則と A の段の点検の両方） */
+export type CheckSpec = Pick<ExamPrinciple, "sources" | "check" | "scopeMin">;
 
 export const STALE_HOURS = 36;
 
@@ -149,6 +172,44 @@ export const EXAM_THINKING_PRINCIPLES: ReadonlyArray<ExamPrinciple> = [
   },
 ];
 
+/** A の段の点検（統括役 12/24 17時「A＝自動の段上げと戻しの数、型の帳面（#1601）、外れから作った問題（#1624）」の、原則でない2つ）。
+ *  「今」は 12/24 19時 作業員W2 の数え（DB の軽い読みと spec.json）。線は「7日に1回は動く」＝ A が回っているかの1段目 */
+export const EXAM_PDCA_CHECKS: ReadonlyArray<ExamPdcaCheck> = [
+  {
+    key: "auto_stage",
+    title: "自動の段上げと戻し（試験で決めがそろった段上げ・本番の見張りの戻し）",
+    body: "試験で悪化0・効いた問題・Claude の確かめの3つがそろった直しを自動で最初の段に上げ（11/29 竹内さんの決め）、本番で悪化したら見張りが1段戻す",
+    check: { ja: "直近7日に自動で段を上げた数と、本番の見張りが戻した数の合計", unit: "件", dir: "up", line: 1, goal: null, now: { text: "段上げ 0（quality_daily の auto_stage_on:* は30日で0行・晩の audit-night-results は 12/21〜23 とも AUTO_STAGE_ON_FROM_EXAM が off＝12/24 14時に exam-night の env で on）・戻し 0（watch:rollout は dry・戻す見込み 3）・段の変更は14日で統括役の手だけ 160本", value: 0, kb: ["d746ec63"] } },
+    sources: [
+      { kind: "night", writer: "scripts/audit-night-results.ts", staleHours: STALE_HOURS },
+      { kind: "db", table: "quality_daily（auto_stage_on:*・watch:rollout）・ops_anomalies（rollout_down）・rollout_overrides（人の手の段の変更）" },
+    ],
+    parts: ["11/29 竹内さんの決め（試験で3つがそろえば自動で on・AUTO_STAGE_ON_FROM_EXAM）", "#1591 本番の見張り rollout-watch を on（W1・統括役の判断待ち）"],
+    owner: "統括役",
+    next: "段上げ 0 が続く時は、晩の audit-night-results の「自動で on にしてよいか」の ◎ の数と、AUTO_STAGE_ON_FROM_EXAM が晩の env で on かを見る。戻し 0 のままなのは ROLLOUT_WATCH が dry の間（#1591 で on を決める）",
+  },
+  {
+    key: "misses_to_problems",
+    title: "外れから作った問題（本物の外れの表・第2の竹内の予想の外れ）",
+    body: "本番で竹内さんの番を外した型と、第2の竹内の予想が外れた番から、試験の問題を作り続ける（外れ→問題→直し→本番の答え合わせの輪を閉じる）",
+    check: { ja: "直近7日に足した問題のうち、本番の外れ（本物の外れの表）か、第2の竹内の予想の外れ（#1624 の考えの印）から作った数", unit: "件", dir: "up", line: 1, goal: null, now: { text: "7日に足した 139問のうち 本物の外れの表から 119問（12/23 に入れた束）・#1624 の考えの印 0（W1 の DDL の後）", value: 119, kb: ["d746ec63"] } },
+    sources: [{ kind: "local", path: "scripts/brain-exam/spec.json" }],
+    parts: ["本物の外れの表（scripts/realmiss-table-run.ts・W1 と W2）", "#1624 第2の竹内と試験（W1・takeuchi_thought_problems）"],
+    owner: "統括役",
+    next: "0 が続く時は、本物の外れの表（realmiss-table-run.ts --list --write）を回したか、#1624 の DDL の後に予想の外れから問題の種が出ているかを見る",
+  },
+];
+
+/** PDCA の4段（段と並びの正本）。items は朝の報告に出す順（原則の鍵か A の段の点検の鍵）・external は正本の外の流れの点検の行（id・段の行の後ろに名だけ並べる）。
+ *  short は段の行の名（台帳の題）に入る短い名＝変えると台帳の行が変わる */
+export type PdcaStageSpec = { stage: PdcaStage; short: string; ja: string; items: ReadonlyArray<ExamCanonKey>; external: ReadonlyArray<string> };
+export const PDCA_STAGES: ReadonlyArray<PdcaStageSpec> = [
+  { stage: "P", short: "計画", ja: "計画＝決めと第2の竹内から問題を作り、正解を今の決めに保ち、境目を選ぶ", items: ["problems_from_decisions", "gold_current", "boundary_deep"], external: [] },
+  { stage: "D", short: "実行", ja: "実行＝判断に使える回だけ回し、夜の DB の読みを抑える", items: ["usable_only"], external: ["night_db_reads"] },
+  { stage: "C", short: "確かめ", ja: "確かめ＝本番の数で見込みを答え合わせし、試験の結果を台帳につなぐ", items: ["purpose_production", "connect_all"], external: [] },
+  { stage: "A", short: "当てる", ja: "当てる＝自動の段上げと戻し、型を広げ、外れを問題にする", items: ["auto_stage", "doubt_spread", "misses_to_problems"], external: [] },
+];
+
 // ── 事実（check-improve-flow.ts の examThinkingFacts が集める）────────────────────────────────
 export type PrincipleSub = { ja: string; value: number | null; n?: number | null; unit: "%" | "件" | "$"; note?: string };
 /** 数の元1つの読み（principle.sources と同じ順）。file＝書いた時刻 at・無ければ missing／night＝晩の鍵・終わりの番号・時刻／db・local＝読めなければ missing */
@@ -162,21 +223,46 @@ export type PrincipleFact = {
   /** 見えた問題と全体（見える範囲） */
   scope?: { seen: number; total: number } | null;
   missing?: string | null;
+  /** この点検の直近の出力の数（PDCA の段が止まったかを見る・段の行だけが使う＝点検の行の赤緑は変えない）。無ければ数の元の鮮度だけで見る */
+  activity?: { n: number; days: number; ja: string } | null;
 };
-export type ExamThinkingFacts = Partial<Record<ExamPrincipleKey, PrincipleFact | null>>;
+export type ExamThinkingFacts = Partial<Record<ExamCanonKey, PrincipleFact | null>>;
 
 const H = 3_600_000;
 const ratio = (a: number, b: number): number | null => (b > 0 ? a / b : null);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 1000) / 10}%`);
 const ID8_RE = /\b[0-9a-f]{8}\b/g;
 
-/** 原則1: 見込みのある行の forecast_verdict（in・below・above・pending・null）から判定率と当たり率 */
-export function forecastFact(rows: ReadonlyArray<{ forecast_verdict: string | null }>): PrincipleFact {
-  const judged = rows.filter((r) => r.forecast_verdict === "in" || r.forecast_verdict === "below" || r.forecast_verdict === "above").length;
-  const hits = rows.filter((r) => r.forecast_verdict === "in").length;
+/** app/lib/metric-map.ts の MIN_N（突き合わせの n がこれ未満は pending）と同じ数。試験が本文の数と比べる（重い import を正本に入れない） */
+export const FORECAST_THIN_N = 5;
+const JUDGED_VERDICTS = new Set(["in", "below", "above"]);
+type ForecastRow = { forecast_verdict: string | null; forecast_checks?: ReadonlyArray<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null };
+/**
+ * 原則1: 見込みのある行を「判定できた／細い／待ち」に分ける（12/24 統括役の頼み・PDCA の C の数）。
+ *   判定できた＝forecast_verdict が in・below・above。細い＝突き合わせはしたが最後の n が MIN_N 未満（数が出なかった n なしも含む）か、
+ *   forecast_verdict が thin（W1 の #1591 の直しで細い物を pending から出した時の印の見込み・違う名なら ここを直す）。待ち＝それ以外（窓の前・窓の後で幅が無い）。
+ *   主の数（線を見る数）は今まで通り 判定できた／全部（統括役が決めた線 20% の数を変えない）。
+ *   activity＝直近7日に判定が出た（突き合わせの at が7日以内で verdict が in・below・above）行の数＝段 C が止まったかを見る
+ */
+export function forecastFact(rows: ReadonlyArray<ForecastRow>, nowMs?: number): PrincipleFact {
+  let judged = 0, hits = 0, below = 0, above = 0, thin = 0, thinNoValue = 0, waitBefore = 0, waitAfter = 0, recent = 0;
+  for (const r of rows) {
+    const checks = Array.isArray(r.forecast_checks) ? r.forecast_checks : [];
+    const last = checks.length ? checks[checks.length - 1] : null;
+    if (nowMs != null && checks.some((c) => JUDGED_VERDICTS.has(String(c?.verdict ?? "")) && c?.at && Number.isFinite(Date.parse(c.at)) && nowMs - Date.parse(c.at) <= 7 * 24 * H)) recent++;
+    const v = String(r.forecast_verdict ?? "");
+    if (JUDGED_VERDICTS.has(v)) { judged++; if (v === "in") hits++; else if (v === "below") below++; else above++; continue; }
+    if (v === "thin" || (last && (Number(last.n) || 0) < FORECAST_THIN_N)) { thin++; if (last && last.value == null) thinNoValue++; continue; }
+    if (last) waitAfter++; else waitBefore++;
+  }
   return {
     value: ratio(judged, rows.length), n: rows.length,
-    sub: [{ ja: "当たり（幅の中）", value: hits, n: judged, unit: "件" }, { ja: "下に外れ", value: rows.filter((r) => r.forecast_verdict === "below").length, unit: "件" }],
+    sub: [
+      { ja: "判定できた", value: judged, n: rows.length, unit: "件", note: `当たり ${hits}・下に外れ ${below}・上に外れ ${above}` },
+      { ja: `細い（n が ${FORECAST_THIN_N} 未満）`, value: thin, n: rows.length, unit: "件", note: thinNoValue ? `うち数が出なかった ${thinNoValue}` : undefined },
+      { ja: "待ち", value: waitBefore + waitAfter, n: rows.length, unit: "件", note: `窓の前 ${waitBefore}・窓の後 ${waitAfter}` },
+    ],
+    activity: nowMs != null ? { n: recent, days: 7, ja: "判定が出た行" } : null,
   };
 }
 
@@ -186,11 +272,19 @@ export function problemIdText(p: Record<string, unknown>): string {
   void _c; void _w; void _a; void _d; void _i;
   return JSON.stringify(rest).toLowerCase();
 }
-/** 原則2: 直近30日の決めの頭8字と spec.json の問題から、問題に id が出てくる決めの割合・欄のある問題・考えの印のある問題 */
-export function decisionProblemFact(recentDecisionIds: ReadonlyArray<string>, problems: ReadonlyArray<Record<string, unknown>>): PrincipleFact {
+/** 問題を足した時刻（addedAt）が nowMs から days 日以内か */
+const addedWithin = (p: Record<string, unknown>, nowMs: number, days: number) => { const t = Date.parse(String(p.addedAt ?? "")); return Number.isFinite(t) && nowMs - t <= days * 24 * H && t <= nowMs + H; };
+/** 原則2: 直近30日の決めの頭8字と spec.json の問題から、問題に id が出てくる決めの割合・欄のある問題・考えの印のある問題。
+ *  activity（nowMs がある時）＝直近7日に足した問題のうち、決め（直近30日の id か試す決めの欄）を持つ数＝段 P が止まったかを見る */
+export function decisionProblemFact(recentDecisionIds: ReadonlyArray<string>, problems: ReadonlyArray<Record<string, unknown>>, nowMs?: number): PrincipleFact {
   const recent = new Set(recentDecisionIds.map((x) => String(x).slice(0, 8).toLowerCase()));
   const seen = new Set<string>();
-  for (const p of problems) for (const m of problemIdText(p).matchAll(ID8_RE)) if (recent.has(m[0])) seen.add(m[0]);
+  let recentWithDecision = 0;
+  for (const p of problems) {
+    let has = false;
+    for (const m of problemIdText(p).matchAll(ID8_RE)) if (recent.has(m[0])) { seen.add(m[0]); has = true; }
+    if (nowMs != null && addedWithin(p, nowMs, 7) && (has || (Array.isArray(p.decisions) && (p.decisions as unknown[]).length > 0))) recentWithDecision++;
+  }
   const withField = problems.filter((p) => Array.isArray(p.decisions) && (p.decisions as unknown[]).length > 0).length;
   const withThought = problems.filter((p) => Array.isArray(p.thoughtIds) && (p.thoughtIds as unknown[]).length > 0).length;
   return {
@@ -199,6 +293,7 @@ export function decisionProblemFact(recentDecisionIds: ReadonlyArray<string>, pr
       { ja: "試す決めの欄のある問題", value: withField, n: problems.length, unit: "件" },
       { ja: "考え（軸・原則）の印のある問題", value: withThought, n: problems.length, unit: "件", note: withThought ? undefined : "#1624 の後" },
     ],
+    activity: nowMs != null ? { n: recentWithDecision, days: 7, ja: "決めを持つ問題を足した" } : null,
   };
 }
 
@@ -240,19 +335,23 @@ export type QualityJson = { at?: string; nights?: Record<string, { runs?: number
  * 2026-12-24 作業員W2（#1625・統括役「正は llm_usage_logs、照らしは exam_runs」）: spend＝毎時の控え（budget:month_sums）の日の差の試験の分（直近の締まった日）。
  *   あれば「使えた1回あたり」はその額で割る（照らしの回の記録の額も並べる）。無い時は今まで通り回の記録の額（照らし）
  */
-export function qualityFact(j: QualityJson | null | undefined, nights = 14, spend?: { examUsd: number; days: number } | null): PrincipleFact {
+export function qualityFact(j: QualityJson | null | undefined, nights = 14, spend?: { examUsd: number; days: number } | null, nowMs?: number): PrincipleFact {
   if (!j?.nights || typeof j.nights !== "object") return { value: null, missing: "試験の質の物差し（exam-quality.json）の nights が無い" };
   const keys = Object.keys(j.nights).sort().slice(-nights);
-  let runs = 0, usable = 0, usd = 0, wasted = 0;
+  // 2026-12-24 19時 W2（#1628 PDCA）: activity＝直近3晩（晩の鍵が JST で nowMs の3日前の日から）の試験の回の数＝段 D が止まったかを見る
+  const cut = nowMs != null ? new Date(nowMs + 9 * H - 3 * 24 * H).toISOString().slice(0, 10) : null;
+  let runs = 0, usable = 0, usd = 0, wasted = 0, recentRuns = 0;
   for (const k of keys) {
     const q = j.nights[k];
     const r = Number(q?.runs) || 0;
     runs += r;
+    if (cut != null && k >= cut) recentRuns += r;
     usable += q?.usableRatio == null ? 0 : Math.round(r * q.usableRatio);
     usd += Number(q?.usdAll) || 0;
     wasted += Number(q?.wastedUsd) || 0;
   }
   return {
+    activity: cut != null ? { n: recentRuns, days: 3, ja: "試験の回" } : null,
     value: ratio(usable, runs), n: runs,
     sub: [
       ...(spend
@@ -264,10 +363,55 @@ export function qualityFact(j: QualityJson | null | undefined, nights = 14, spen
   };
 }
 
-/** 原則6: スイッチのある台帳の行の exam_labels から、試験の結果が付いた割合 */
-export function ledgerAttachFact(rows: ReadonlyArray<{ exam_labels: string[] | null }>): PrincipleFact {
+/** 原則6: スイッチのある台帳の行の exam_labels から、試験の結果が付いた割合。
+ *  activity（recentLabels がある時・12/24 19時 W2 #1628 PDCA）＝直近7日に回った試験の回の名（exam_runs の label）が exam_labels にある行の数＝段 C が止まったかを見る */
+export function ledgerAttachFact(rows: ReadonlyArray<{ exam_labels: string[] | null }>, recentLabels?: ReadonlySet<string> | null): PrincipleFact {
   const withL = rows.filter((r) => Array.isArray(r.exam_labels) && r.exam_labels.length > 0).length;
-  return { value: ratio(withL, rows.length), n: rows.length, sub: [{ ja: "結果の付いた行", value: withL, n: rows.length, unit: "件" }] };
+  const recent = recentLabels ? rows.filter((r) => Array.isArray(r.exam_labels) && r.exam_labels.some((l) => recentLabels.has(l))).length : null;
+  return {
+    value: ratio(withL, rows.length), n: rows.length, sub: [{ ja: "結果の付いた行", value: withL, n: rows.length, unit: "件" }],
+    activity: recent == null ? null : { n: recent, days: 7, ja: "回の結果が付いた台帳の行" },
+  };
+}
+
+/** A の段: 自動の段上げと戻し（12/24 19時 W2 #1628 PDCA）。ups＝quality_daily の auto_stage_on:*（audit-night-results が段上げ1本ごとに1行）・
+ *  downs＝ops_anomalies の rollout_down（rollout-watch が戻し1本ごとに1行）・manual＝人の手の段の変更（rollout_overrides の set_by が自動の2つでない・照らし）・
+ *  watchMode＝本番の見張りの形（quality_daily の watch:rollout の detail.mode）。主の数＝activity＝ups＋downs */
+export function autoStageFact(x: { ups: number; downs: number; manual: number | null; watchMode: string | null; days?: number }): PrincipleFact {
+  const days = x.days ?? 7;
+  const n = x.ups + x.downs;
+  return {
+    value: n, n: null,
+    sub: [
+      { ja: "自動で段を上げた", value: x.ups, unit: "件" },
+      { ja: "本番の見張りが戻した", value: x.downs, unit: "件", note: x.watchMode && x.watchMode !== "on" ? `見張りは ${x.watchMode}＝戻さない` : x.watchMode ? undefined : "見張りの形が読めない" },
+      { ja: "人の手の段の変更（照らし）", value: x.manual, unit: "件" },
+    ],
+    activity: { n, days, ja: "自動の段の変更" },
+  };
+}
+
+/** A の段: 外れから作った問題（12/24 19時 W2 #1628 PDCA）。直近 days 日に足した問題（addedAt）のうち、本物の外れの表（source に「本物の外れ」）か、
+ *  第2の竹内の予想の外れ（考えの印 thoughtIds・#1624）から作った数。主の数＝activity */
+export function missesToProblemsFact(problems: ReadonlyArray<Record<string, unknown>>, nowMs: number, days = 7): PrincipleFact {
+  let added = 0, real = 0, thought = 0, either = 0;
+  for (const p of problems) {
+    if (!addedWithin(p, nowMs, days)) continue;
+    added++;
+    const r = String(p.source ?? "").includes("本物の外れ");
+    const th = Array.isArray(p.thoughtIds) && (p.thoughtIds as unknown[]).length > 0;
+    if (r) real++;
+    if (th) thought++;
+    if (r || th) either++;
+  }
+  return {
+    value: either, n: added,
+    sub: [
+      { ja: "本物の外れの表から", value: real, n: added, unit: "件" },
+      { ja: "第2の竹内の予想の外れ（考えの印）から", value: thought, n: added, unit: "件", note: thought ? undefined : "#1624 の後" },
+    ],
+    activity: { n: either, days, ja: "外れから作った問題" },
+  };
 }
 
 // ── 判定（純）───────────────────────────────────────────────────────────────
@@ -287,55 +431,137 @@ export function sourceStale(s: SourceSpec, r: SourceRaw | null | undefined, nowM
   if (h > s.staleHours) return `${name}は ${Math.round(h)}時間前（線 ${s.staleHours}時間）`;
   return null;
 }
-const unitText = (p: ExamPrinciple, v: number | null) => (v == null ? "—" : p.check.unit === "%" ? pct(v) : `${v}件`);
+const unitText = (p: CheckSpec, v: number | null) => (v == null ? "—" : p.check.unit === "%" ? pct(v) : `${v}件`);
 const subText = (xs: ReadonlyArray<PrincipleSub> | undefined) =>
   (xs ?? []).map((x) => `・${x.ja} ${x.value == null ? "—" : x.unit === "%" ? pct(x.value) : x.unit === "$" ? `$${x.value}` : x.n != null ? `${x.value}/${x.n}` : `${x.value}`}${x.note ? `（${x.note}）` : ""}`).join("");
+const activityText = (a: PrincipleFact["activity"]) => (a ? `・直近${a.days}日の${a.ja} ${a.n}${a.n === 0 ? "（止まっている）" : ""}` : "");
 
-/** 1つの原則の判定。事実が無い（集めていない・読めない）は ？、数の元が無い・止まった・見える範囲が狭い・線を切った は赤 */
-export function principleVerdict(p: ExamPrinciple, fact: PrincipleFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+/** 判定（点検の行の state と why）＋ stopped（PDCA の段の行が使う: 点検が動いていない＝数の元が無い・止まった・数が出ない・直近の出力が0）。
+ *  stopped は点検の行の赤緑を変えない（線を切った赤とは別の数）。activity の無い点検は数の元の鮮度だけで見る */
+export type PrincipleVerdict = { state: FlowState; why: string; stopped?: boolean };
+/** 1つの原則（か A の段の点検）の判定。事実が無い（集めていない・読めない）は ？、数の元が無い・止まった・見える範囲が狭い・線を切った は赤 */
+export function principleVerdict(p: CheckSpec, fact: PrincipleFact | null | undefined, nowMs: number): PrincipleVerdict {
   const none = p.sources.find((s): s is Extract<SourceSpec, { kind: "none" }> => s.kind === "none");
-  if (none) return { state: "bad", why: `点検の元がまだ無い＝この原則は見られていない: ${none.plan}` };
+  if (none) return { state: "bad", why: `点検の元がまだ無い＝この原則は見られていない: ${none.plan}`, stopped: true };
   if (fact === undefined) return { state: "unknown", why: "この原則の事実を集めていない（check-improve-flow の examThinkingFacts）" };
   if (fact === null) return { state: "unknown", why: "数の元を読めなかった" };
-  if (fact.missing) return { state: "bad", why: fact.missing };
+  if (fact.missing) return { state: "bad", why: fact.missing, stopped: true };
   const lineT = p.check.unit === "%" ? pct(p.check.line) : `${p.check.line}件`;
   const goalT = p.check.goal != null && p.check.goal !== p.check.line ? `・目標 ${p.check.unit === "%" ? pct(p.check.goal) : `${p.check.goal}件`}` : "";
   const nT = fact.n != null && p.check.unit === "%" ? `（分母 ${fact.n}）` : "";
-  const valueWhy = fact.value == null ? null : `${unitText(p, fact.value)}${nT}・線 ${p.check.dir === "up" ? "≧" : "≦"}${lineT}${goalT}・12/24 の今 ${p.check.now.text}${subText(fact.sub)}`;
+  const actT = activityText(fact.activity);
+  const valueWhy = fact.value == null ? null : `${unitText(p, fact.value)}${nT}・線 ${p.check.dir === "up" ? "≧" : "≦"}${lineT}${goalT}・12/24 の今 ${p.check.now.text}${subText(fact.sub)}${actT}`;
   // 数の元が止まっている時は、出た数も添える（止まった元の上の数＝信じない・直すのは元の方が先）
   const stale = p.sources.map((s, i) => sourceStale(s, fact.sources?.[i], nowMs)).filter((x): x is string => !!x);
-  if (stale.length) return { state: "bad", why: `数の元が止まっている: ${stale.join("・")}（作ったまま止まる形・KB b8320f9a）${valueWhy ? `｜止まった元の上の数: ${valueWhy}` : ""}` };
-  if (fact.value == null || valueWhy == null) return { state: "unknown", why: `数が出なかった（分母 0）${subText(fact.sub)}` };
+  if (stale.length) return { state: "bad", why: `数の元が止まっている: ${stale.join("・")}（作ったまま止まる形・KB b8320f9a）${valueWhy ? `｜止まった元の上の数: ${valueWhy}` : ""}`, stopped: true };
+  if (fact.value == null || valueWhy == null) return { state: "unknown", why: `数が出なかった（分母 0）${subText(fact.sub)}${actT}`, stopped: true };
+  const stopped = fact.activity ? { stopped: fact.activity.n === 0 } : {};
   if (p.scopeMin != null && fact.scope && fact.scope.total > 0 && fact.scope.seen / fact.scope.total < p.scopeMin) {
-    return { state: "bad", why: `見える範囲が狭い: 問題 ${fact.scope.seen}/${fact.scope.total}（${Math.round(p.scopeMin * 100)}% 未満の中の ${unitText(p, fact.value)} は信じない）` };
+    return { state: "bad", why: `見える範囲が狭い: 問題 ${fact.scope.seen}/${fact.scope.total}（${Math.round(p.scopeMin * 100)}% 未満の中の ${unitText(p, fact.value)} は信じない）${actT}`, ...stopped };
   }
   const ok = p.check.dir === "up" ? fact.value >= p.check.line : fact.value <= p.check.line;
-  return { state: ok ? "ok" : "bad", why: valueWhy };
+  return { state: ok ? "ok" : "bad", why: valueWhy, ...stopped };
 }
 
 const CIRCLED = ["", "①", "②", "③", "④", "⑤", "⑥", "⑦"];
 export const examThinkingFlowId = (p: ExamPrinciple) => `exam_thinking_${p.no}_${p.key}`;
-/** 流れの点検の行（IMPROVE_FLOW_BOTTLENECKS の後ろに足す）。行の名は原則の名だけ（数を入れない＝台帳の題が毎回同じ） */
-export function examThinkingFlowRows(principles: ReadonlyArray<ExamPrinciple> = EXAM_THINKING_PRINCIPLES): FlowRow[] {
-  return principles.map((p) => ({
+export const examPdcaCheckFlowId = (c: ExamPdcaCheck) => `exam_pdca_${c.key}`;
+export const examPdcaStageFlowId = (s: PdcaStage) => `exam_pdca_${s}`;
+const sourcesText = (p: CheckSpec) => p.sources.map((s) => (s.kind === "file" ? s.name : s.kind === "night" ? `${s.writer} の晩` : s.kind === "db" ? s.table : s.kind === "local" ? s.path : "（まだ無い）")).join("・");
+const lineText = (p: CheckSpec) => `${p.check.dir === "up" ? "≧" : "≦"}${p.check.unit === "%" ? pct(p.check.line) : `${p.check.line}件`}`;
+/** 段の行の why に並べる短い名（行の名の「（」の前・頭の「試験の考え方 」「試験の PDCA A 」を外す） */
+export const flowShortName = (label: string) => label.replace(/^試験の考え方 /, "").replace(/^試験の PDCA [PDCA] /, "").split("（")[0].trim();
+
+/** 段の行の判定（純・judgeFlow の2回目）。点検ごとに 動く（判定が出て stopped でない）／止まった（stopped）／？（読めない・行が無い）に分け、
+ *  1つでも動けば緑・動く物が無く ？ が残れば ？・全部止まった時だけ赤（＝段が止まった）。点検の行の線の赤とは別の数（同じ数を2回赤にしない） */
+export function pdcaStageVerdict(s: Pick<PdcaStageSpec, "stage" | "ja">, ids: ReadonlyArray<string>, rs: ReadonlyArray<Pick<FlowResult, "id" | "label" | "state" | "stopped"> | undefined>): { state: FlowState; why: string } {
+  if (!ids.length) return { state: "unknown", why: "段に点検が無い（PDCA_STAGES の items と external が空）" };
+  const parts = ids.map((id, i) => {
+    const r = rs[i];
+    const kind = !r ? "none" : r.stopped === true ? "stopped" : r.state === "unknown" ? "unknown" : "moving";
+    const word = kind === "none" ? "行が無い" : kind === "stopped" ? "止まった" : kind === "unknown" ? "？" : r!.state === "ok" ? "動く・緑" : "動く・赤";
+    return { kind, text: `${r ? flowShortName(r.label) : id} ${word}` };
+  });
+  const moving = parts.filter((x) => x.kind === "moving").length;
+  const list = parts.map((x) => x.text).join("・");
+  if (moving) return { state: "ok", why: `動いている点検 ${moving}/${ids.length}（${list}）` };
+  if (parts.some((x) => x.kind === "unknown" || x.kind === "none")) return { state: "unknown", why: `動いていると確かめられた点検が無いが、読めない点検がある（${list}）` };
+  return { state: "bad", why: `段の点検が全部止まっている（${list}）＝${s.ja}が回っていない（KB d746ec63）` };
+}
+
+/**
+ * 流れの点検の行（IMPROVE_FLOW_BOTTLENECKS に足す）。12/24 19時 W2（#1628・KB d746ec63）から PDCA の4段の順:
+ *   段ごとに 段の行（exam_pdca_P〜A・judgeFlow の2回目に点検の行から決める）→ その段の点検の行（原則か A の段の点検・PDCA_STAGES の items の順）。
+ *   external（正本の外の行・D の night_db_reads）は段の行の members に入れるだけ（行は元の場所のまま）。sameAs のある原則は行を出さず、その id を members に入れる。
+ * 行の名は名だけ（数を入れない＝台帳の題が毎回同じ）。原則の行の id と名は 12/24 の7行のまま（台帳の行を変えない）
+ */
+export function examThinkingFlowRows(
+  principles: ReadonlyArray<ExamPrinciple> = EXAM_THINKING_PRINCIPLES,
+  o: { checks?: ReadonlyArray<ExamPdcaCheck>; stages?: ReadonlyArray<PdcaStageSpec> } = {},
+): FlowRow[] {
+  const checks = o.checks ?? EXAM_PDCA_CHECKS;
+  const stages = o.stages ?? PDCA_STAGES;
+  const principleRow = (p: ExamPrinciple): FlowRow => ({
     id: examThinkingFlowId(p),
     label: `試験の考え方 ${CIRCLED[p.no]} ${p.title}`,
-    must: `${p.check.ja}が線（${p.check.dir === "up" ? "≧" : "≦"}${p.check.unit === "%" ? pct(p.check.line) : `${p.check.line}件`}）を保ち、数の元（${p.sources.map((s) => (s.kind === "file" ? s.name : s.kind === "night" ? `${s.writer} の晩` : s.kind === "db" ? s.table : s.kind === "local" ? s.path : "（まだ無い）")).join("・")}）が止まっていない（KB e6d3fb79・fb274b38）`,
+    must: `${p.check.ja}が線（${lineText(p)}）を保ち、数の元（${sourcesText(p)}）が止まっていない（KB e6d3fb79・fb274b38）`,
     owner: p.owner,
     next: `${p.next}（中身の作業: ${p.parts.join("・")}）`,
     kb: ["e6d3fb79", "fb274b38", ...p.check.now.kb.filter((k) => k !== "fb274b38")],
     judge: (f: FlowFacts) => principleVerdict(p, f.examThinking?.[p.key], f.nowMs),
-  }));
+  });
+  const checkRow = (c: ExamPdcaCheck, stage: PdcaStage): FlowRow => ({
+    id: examPdcaCheckFlowId(c),
+    label: `試験の PDCA ${stage} ${c.title}`,
+    must: `${c.check.ja}が線（${lineText(c)}）を保ち、数の元（${sourcesText(c)}）が止まっていない（KB d746ec63）`,
+    owner: c.owner,
+    next: `${c.next}（中身の作業: ${c.parts.join("・")}）`,
+    kb: ["d746ec63", "e6d3fb79", "fb274b38", ...c.check.now.kb.filter((k) => !["d746ec63", "e6d3fb79", "fb274b38"].includes(k))],
+    judge: (f: FlowFacts) => principleVerdict(c, f.examThinking?.[c.key], f.nowMs),
+  });
+  const out: FlowRow[] = [];
+  for (const s of stages) {
+    const rows: FlowRow[] = [];
+    const members: string[] = [];
+    for (const k of s.items) {
+      const p = principles.find((x) => x.key === k);
+      const c = p ? undefined : checks.find((x) => x.key === k);
+      if (p?.sameAs) { members.push(p.sameAs); continue; }
+      const r = p ? principleRow(p) : c ? checkRow(c, s.stage) : null;
+      if (!r) continue; // 鍵が正本に無い（canonProblems が止める）
+      rows.push(r); members.push(r.id);
+    }
+    members.push(...s.external);
+    out.push({
+      id: examPdcaStageFlowId(s.stage),
+      label: `試験の PDCA ${s.stage}（${s.short}）の段が止まっていない`,
+      must: `${s.ja}。段の点検（${members.length}つ）のうち1つは、数の元が動き、直近の出力がある（全部止まったら赤・点検の行の線の赤とは別の数＝同じ数を2回赤にしない・竹内さんの決め KB d746ec63「試験のところもちゃんと PDC でちゃんとできるように」）`,
+      owner: "統括役",
+      next: `止まった点検の行の次の一手から埋める（この段の点検: ${members.join("・")}）。段の割り当ては scripts/lib/exam-thinking-canon.ts の PDCA_STAGES`,
+      kb: ["d746ec63", "e6d3fb79", "fb274b38"],
+      members,
+      judge: () => ({ state: "unknown", why: "段の行は点検の行の判定から決める（judgeFlow の2回目）" }),
+      judgeMembers: (rs) => pdcaStageVerdict(s, members, rs),
+    }, ...rows);
+  }
+  return out;
 }
 
-/** 正本の自己点検（壊した正本を止める）: 7つ・番号の順・鍵の重なり・線と今・数の元・書き手。night と file の書き手は nightScripts（晩の費用0の仕事の台本）に入っていること */
-export function canonProblems(principles: ReadonlyArray<ExamPrinciple>, nightScripts: ReadonlySet<string>): string[] {
+/** 正本の自己点検（壊した正本を止める）: 7つ・番号の順・鍵の重なり・線と今・数の元・書き手。night と file の書き手は nightScripts（晩の費用0の仕事の台本）に入っていること。
+ *  12/24 19時 W2（#1628 PDCA）: A の段の点検（checks）も同じ形で見て、PDCA の段（stages）は P・D・C・A の順・原則と点検はどれか1つの段にちょうど1回・
+ *  段に点検が1つ以上・external は空でない id・sameAs は自分の行の id でない、を見る（external の id が流れの点検に実在するかは試験が見る＝ここは循環の import をしない） */
+export function canonProblems(
+  principles: ReadonlyArray<ExamPrinciple>,
+  nightScripts: ReadonlySet<string>,
+  o: { checks?: ReadonlyArray<ExamPdcaCheck>; stages?: ReadonlyArray<PdcaStageSpec> } = {},
+): string[] {
+  const checks = o.checks ?? EXAM_PDCA_CHECKS;
+  const stages = o.stages ?? PDCA_STAGES;
   const out: string[] = [];
   if (principles.length !== 7) out.push(`原則は7つ（今 ${principles.length}）`);
   principles.forEach((p, i) => { if (p.no !== i + 1) out.push(`原則の番号の順が違う（${i + 1}番目が ${p.no}）`); });
-  if (new Set(principles.map((p) => p.key)).size !== principles.length) out.push("原則の鍵が重なる");
-  for (const p of principles) {
-    const tag = `原則${p.no}`;
+  if (new Set([...principles.map((p) => p.key), ...checks.map((c) => c.key)]).size !== principles.length + checks.length) out.push("原則と点検の鍵が重なる");
+  const one = (tag: string, p: CheckSpec & Pick<ExamPrinciple, "title" | "parts" | "next">) => {
     if (!p.title.trim() || /\d\s*(?:%|％|件|本|問|\/)/.test(p.title)) out.push(`${tag}: 名が空か数を含む（台帳の題が毎回変わる）`);
     if (!p.sources.length) out.push(`${tag}: 数の元が無い`);
     if (!Number.isFinite(p.check.line)) out.push(`${tag}: 線が無い`);
@@ -346,6 +572,26 @@ export function canonProblems(principles: ReadonlyArray<ExamPrinciple>, nightScr
       if ((s.kind === "file" || s.kind === "night") && !nightScripts.has(s.writer)) out.push(`${tag}: 書き手 ${s.writer} が晩の費用0の仕事に無い（作ったまま止まる）`);
       if ((s.kind === "file" || s.kind === "night") && !(s.staleHours > 0)) out.push(`${tag}: ${s.kind === "file" ? s.name : s.writer} の鮮度の線が無い`);
     }
+  };
+  for (const p of principles) {
+    one(`原則${p.no}`, p);
+    if (p.sameAs != null && (!p.sameAs.trim() || p.sameAs === examThinkingFlowId(p))) out.push(`原則${p.no}: sameAs は別の流れの点検の行の id`);
   }
+  for (const c of checks) one(`点検 ${c.key}`, c);
+  // PDCA の段
+  const order: PdcaStage[] = ["P", "D", "C", "A"];
+  if (stages.map((s) => s.stage).join("") !== order.join("")) out.push(`PDCA の段は P・D・C・A の順（今 ${stages.map((s) => s.stage).join("・")}）`);
+  const placed = new Map<string, number>();
+  for (const s of stages) {
+    if (!s.short.trim() || /\d/.test(s.short) || !s.ja.trim()) out.push(`段 ${s.stage}: 短い名と中身が要る（短い名に数を入れない）`);
+    if (!s.items.length && !s.external.length) out.push(`段 ${s.stage}: 点検が無い`);
+    for (const k of s.items) placed.set(k, (placed.get(k) ?? 0) + 1);
+    for (const e of s.external) if (!/^[a-z0-9_]+$/.test(e)) out.push(`段 ${s.stage}: 正本の外の行の id が形でない（${e}）`);
+  }
+  for (const k of [...principles.map((p) => p.key), ...checks.map((c) => c.key)]) {
+    const n = placed.get(k) ?? 0;
+    if (n !== 1) out.push(`${k}: PDCA の段にちょうど1回（今 ${n}回）`);
+  }
+  for (const k of placed.keys()) if (!principles.some((p) => p.key === k) && !checks.some((c) => c.key === k)) out.push(`段の鍵 ${k} が正本に無い`);
   return out;
 }
