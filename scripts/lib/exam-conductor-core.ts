@@ -3,6 +3,7 @@
 import type { FlakeObs } from "./exam-flake";
 import { flakeVerdict } from "./exam-flake";
 import { scoredBeforeAnswerChange } from "./exam-answer-changed"; // 2026-12-02 作業員L 2代目
+import { underUsable } from "./exam-queue-usable"; // 2026-12-24 作業員W2（#1588）: 積む前の「判断に使える形」の傘
 
 // ─── --switch の名が --env に無い依頼を止める（2026-12-09 作業員C・統括役の頼み）────────────────
 //   12/09 に同じ付け忘れが2回続いた（PREF_MAP_BRAIN の p1・p2、昨夜の3本の積み直し）。--switch は名前だけで env を変えないので、
@@ -298,7 +299,8 @@ export function updateReleaseOrder(md: string, switchName: string, status: strin
  *   進んだ回（rest が減った）は今まで通り分けて積む・数え（zeroSplits）は 0 に戻す。止める EXAM_SPLIT_ZERO_STOP=off（既定 off＝今まで通り何度でも積む）
  */
 export function examSplitZeroStopOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.EXAM_SPLIT_ZERO_STOP ?? "").trim().toLowerCase() === "on";
+  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
+  return underUsable("EXAM_SPLIT_ZERO_STOP", env);
 }
 export function splitAfterTimeout(o: { only: ReadonlyArray<string>; rest: ReadonlyArray<string>; zeroSplits?: number; limit?: number; on?: boolean }): { requeue: boolean; zeroSplits: number; why: string } {
   const total = new Set(o.only.filter(Boolean)).size;

@@ -163,6 +163,9 @@ let _sb: ReturnType<typeof createClient> | null = null;
 //   本番の調子を見る healthDb と同じ道（serviceKeyFrom: 環境のサービスの鍵 → .env.prod）で鍵を取る。どちらも無い時だけ公開キー（今まで通り）
 const db = () => (_sb ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } }) || (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "")));
 const readJson = <T>(f: string, d: T): T => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return d; } };
+// 2026-12-24 作業員W2（台帳 #1588）: 積む前の「判断に使える形」の傘 EXAM_QUEUE_USABLE は、係の設定（config.json）の "queueUsable": "on" でも入る
+//   （--add はどの作業ツリーの .env.local からも呼ばれる・係と同じ置き場の1行で係と全部の --add に効かせる）。env の名指し（=on／=off）が先
+{ const q = readJson<{ queueUsable?: string }>(CONFIG, {}).queueUsable; if (q && (process.env.EXAM_QUEUE_USABLE ?? "").trim() === "") process.env.EXAM_QUEUE_USABLE = String(q); }
 
 export type ExamJob = {
   /** 2026-11-28 作業員L（#684）: --add の時の本番の余地の関所の答え（EXAM_ROOM_GATE・warn でも残す） */
@@ -876,10 +879,49 @@ async function addJob(): Promise<void> {
       if (emp.length) { for (let k = ids.length - 1; k >= 0; k--) if (empSkip.has(ids[k])) ids.splice(k, 1); job.only = ids.join(","); log(`  積む前の関所: 正解が従業員の番の問題 ${emp.join(",")} を外した（brain-exam が回さない＝両方で解いた数の分母にだけ入る・残り ${ids.length}問）`); }
       if (!ids.length) throw new Error("積まない: 問題が全部、正解が従業員の番（brain-exam が回さない）");
     }
+    // 2026-12-24 作業員W2（台帳 #1588・EXAM_QUEUE_USABLE=on・既定 off）: 試行の回（Claude の最後の回でない）で、会話の文に審査の事情の網が当たる問題を外す
+    //   （試行の回は brain_full が Claude に回り歯止めで null＝両方で解いた数を減らすだけ・30日で 118問×回のうち 98 が網の null）。
+    //   外した番号だけ exam-cache/queue-usable.jsonl に残す（Claude の最後の回で確かめる候補）。守りの候補からも外す。--include-net で外さない・止める EXAM_QUEUE_USABLE_NET=off
+    const netSkip = new Set<string>();
+    if (job.runner === "brain-exam" && ids.length && !flag("include-net")) {
+      try {
+        const qu = await import("./lib/exam-queue-usable");
+        const mode = qu.netMode(process.env);
+        if (mode !== "off") {
+          const { screeningSensitiveSignal } = await import("../app/lib/screening-sensitive");
+          const probs = readJson<Array<{ id: string; context?: Array<{ t?: string | null }> }>>(join(cwd, "scripts/brain-exam/problems.json"), []);
+          const byId = new Map(probs.map((p) => [p.id, p]));
+          const catOf = new Map<string, string | null>();
+          const textCat = (id: string) => { if (!catOf.has(id)) catOf.set(id, qu.problemNetCategory(byId.get(id) ?? null, screeningSensitiveSignal)); return catOf.get(id) ?? null; };
+          let hist: Set<string> | undefined;
+          if (mode === "texthist") {
+            hist = new Set<string>();
+            const since = Date.now() - 3 * 86_400_000;
+            for (const f of readdirSync(RES).filter((x) => x.endsWith(".out.log"))) {
+              try { if (statSync(join(RES, f)).mtimeMs < since) continue; for (const id of qu.customerNetNullIds(readFileSync(join(RES, f), "utf8"))) hist.add(id); } catch { /* 読めない口は飛ばす */ }
+            }
+          }
+          const finalClaude = isFinalClaudeEnv(job.env as Record<string, string>);
+          if (!finalClaude) for (const p of probs) if (textCat(p.id) && (mode === "text" || hist?.has(p.id))) netSkip.add(p.id);
+          const d = qu.netDrops(ids, { mode, finalClaude, textCat, hist });
+          if (d.drop.length) {
+            const dr = new Set(d.drop.map((x) => x.id));
+            for (let k = ids.length - 1; k >= 0; k--) if (dr.has(ids[k])) ids.splice(k, 1);
+            job.only = ids.join(",");
+            if (job.guards) job.guards = job.guards.filter((g) => !dr.has(g));
+            if (job.eff) job.eff = job.eff.filter((x) => !dr.has(x));
+          }
+          const line = qu.netDropLine(d, ids.length);
+          if (line) log(`  ${line}`);
+          if (d.drop.length || d.warn.length) { try { appendFileSync(join(examCacheRoot(), "queue-usable.jsonl"), qu.queueUsableRecord({ at: new Date().toISOString(), label, switchName: base.switch, drop: d.drop, warn: d.warn, left: ids.length }) + "\n"); } catch { /* 残せなくても積む */ } }
+          if (d.drop.length && !ids.length) throw new Error("積まない: 問題が全部、会話の文に審査の事情の網が当たる（試行の回では null）。Claude の最後の回（--env=LLM_TEST_FINAL_CLAUDE=1）で確かめる（外さずに積む時は --include-net）");
+        }
+      } catch (e) { if (String(e).includes("積まない")) throw e; /* 読めない時は外さない */ }
+    }
     if (job.runner === "brain-exam" && ids.length && !job.dig && autoGuards && !focusPicked) {
       try {
         const cardsRaw = readJson<{ cards?: Record<string, { id: string; stage: "brain" | "draft"; embedding?: number[] | null }> }>(join(examCacheRoot(), "brain-exam-rag", "cards.json"), {}).cards ?? {};
-        const specIds = new Set(spec.map((x) => x.id).filter((id) => !empSkip.has(id)));
+        const specIds = new Set(spec.map((x) => x.id).filter((id) => !empSkip.has(id) && !netSkip.has(id))); // 12/24 #1588: 網の当たる問題も守りにしない（EXAM_QUEUE_USABLE）
         const cards = Object.values(cardsRaw).filter((c) => specIds.has(c.id));
         const B = join(examCacheRoot(), "brain-exam-baseline");
         const nightlyIds = new Set(readdirSync(B).filter((f) => /^nightly-base-.*\.json$/.test(f)).flatMap((f) => readJson<{ at?: string; problems?: string[] } | null>(join(B, f), null)?.problems ?? []));

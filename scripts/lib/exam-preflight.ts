@@ -9,6 +9,7 @@
 //   → --add の時に全部確かめ、落ちる物は積まずに理由と直し方の案を出す。守りが無いのは積むが知らせる。
 //   止める: EXAM_ADD_PREFLIGHT=off（今まで通り積む）／1本だけ通す: --force
 // テスト: scripts/lib/__tests__/exam-preflight.test.ts
+import { underUsable } from "./exam-queue-usable"; // 2026-12-24 作業員W2（#1588）: 積む前の「判断に使える形」の傘
 
 export type PreflightInput = {
   runner: string;
@@ -102,7 +103,8 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
  *   EXAM_ADD_SKIP_BRAIN_NULL=on（既定 off）で積む前に外す（前も今も解けない問題と同じ扱い・--force で越える）
  */
 export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
-  return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
+  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
+  return underUsable("EXAM_ADD_SKIP_BRAIN_NULL", env);
 }
 /**
  * 2026-12-09 作業員L2代目（統括役 14:27「比べた問題が少ない」の根の細分化）: 昼の6本のうち3本（on3d-p2b・movein-p2・areaunread-p1）で、
@@ -110,7 +112,8 @@ export function skipBrainNullOn(env: Record<string, string | undefined> = proces
  *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE=on（既定 off）で、守りの候補と狙いから外す（積む前の関所）
  */
 export function skipEmployeeOn(env: Record<string, string | undefined> = process.env): boolean {
-  return String(env.EXAM_ADD_SKIP_EMPLOYEE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
+  return underUsable("EXAM_ADD_SKIP_EMPLOYEE", env);
 }
 /** spec の中で正解が従業員の番の問題（brain-exam が --include-employee 無しでは回さない物・純関数） */
 export function employeeIdsOf(spec: ReadonlyArray<{ id: string; writer?: string | null }>): Set<string> {
