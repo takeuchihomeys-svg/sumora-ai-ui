@@ -570,6 +570,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "VIEWING_CHECK_OTHER_APPLICATION", defaultStage: { kind: "off" } }, // 2026-12-23 W1（台帳 #1432・竹内さんの決め b474e476・見張り 25033・試験 q671）: 他の方の申込が入っている部屋の内覧の依頼（日時なし）は、すぐ AIX【内覧調整】にせず内覧できるかの確認の約束（viewing-other-application.ts・two-stage の viewing_check）
   { name: "BRAIN_AIX_FOLLOWS_PROMISE_ONLY", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（本物の外れの型E・KB be81beea・竹内さんの決め ce45f2ac）: 見積書送る／物件確認した の AIX なのにブレイン自身の依頼が約束だけの番を約束の返信に揃える（aix-follows-contract ④）
   { name: "FC_VERIFY_KEEP_OTHERS", defaultStage: { kind: "off" } }, // 2026-12-24 W1（統括役・本物の外れ q800 #23218・KB 246945a7）: 最終チェックの照合（FABRICATED_*）の後に、照合の対象でない指摘（RULE_VIOLATION 等）を残す（app/lib/fc-verify-keep-others.ts）。off は今と同じ
+  { name: "AIX_BROUGHT_TURN_FIRST", defaultStage: { kind: "off" } }, // 2026-12-25 W1（台帳 #1662 の 1・提案タブ d29406b8 承認済み）: 物件確認した の物件名の先入れで ▶（その番の物件）が持ち込みの中にあれば先頭へ（本番の記録 262通で +5・−1＝既定 off）
+  { name: "AIX_BROUGHT_OURS_EMPTY", defaultStage: { kind: "all" } }, // 2026-12-25 W1（同 3）: 持ち込みが無い時は ▶ のこちらの物件（送った・オススメした物件）の名前だけ先入れ（件数に数えない・画面の型（物件あった／なかった）で +2・−0・空で送った通に入る 0＝既定 on・10/28 の決め）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */

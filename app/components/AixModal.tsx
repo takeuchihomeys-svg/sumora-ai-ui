@@ -1811,8 +1811,23 @@ export default function AixModal({
     let cancelled = false;
     fetch(`/api/aix/brought-properties?conversation_id=${encodeURIComponent(conversationId)}`, { headers: INTERNAL_AUTH_HEADER })
       .then((r) => r.json())
-      .then((d: { ok?: boolean; count?: number; rooms?: Array<{ name: string | null }> }) => {
-        if (cancelled || !d?.ok || !d.count) return;
+      .then((d: { ok?: boolean; count?: number; rooms?: Array<{ name: string | null }>; via?: string; ours?: { name?: string | null } | null }) => {
+        if (cancelled || !d?.ok) return;
+        // 2026-12-25 W1（台帳 #1662 の 3・提案タブ d29406b8）: 持ち込みが無い時は、サーバーが ▶（その番の物件）のこちらの物件（送った・オススメした物件）を ours で返す
+        //   （AIX_BROUGHT_OURS_EMPTY はサーバーで読む＝この画面は switch-stage を読まない）。物件名の1件目だけ・件数には数えない・スタッフが入れた欄は動かさない
+        if (!d.count) {
+          const own = (d.ours?.name ?? "").trim();
+          if (!own) return;
+          const why = "ブレインの台帳（その番の物件・こちらが送った物件）";
+          if (checkPattern === "available") {
+            setCheckPropNames((prev) => prev.map((v, i) => (i === 0 && !v.trim() ? own : v)));
+            setPrefilled((prev) => ({ ...prev, checkPropNames0: { value: own, source: "brain", reason: why } }));
+          } else {
+            setCheckUnavailablePropName((prev) => (prev.trim() ? prev : own));
+            setPrefilled((prev) => ({ ...prev, checkUnavailablePropName: { value: own, source: "brain", reason: why } }));
+          }
+          return;
+        }
         const count = Math.min(CHECK_MAX_PROPS, Math.max(1, d.count));
         const names = (d.rooms ?? []).map((r) => (r?.name ?? "").trim()).filter(Boolean).slice(0, CHECK_MAX_PROPS);
         // 送られた物件数: 会話の網の数（自動）より多ければ台帳の数に（スタッフが選び直した時は動かさない）
@@ -1821,7 +1836,8 @@ export default function AixModal({
         if (checkPattern === "available") {
           setCheckPropertyCount((prev) => Math.max(prev, Math.min(CHECK_MAX_PROPS, Math.max(1, names.length))));
           setCheckPropNames((prev) => prev.map((v, i) => (i < names.length && !v.trim() ? names[i] : v)));
-          if (names[0]) setPrefilled((prev) => ({ ...prev, checkPropNames0: { value: names[0], source: "customer_shared", reason: "ブレインの台帳（お客様が送ってきた物件）" } }));
+          // 2026-12-25 W1（#1662 の 1）: ▶（その番の物件）を先頭にした時は訳に残す（AIX_BROUGHT_TURN_FIRST・既定 off＝記録で効き目を数える）
+          if (names[0]) setPrefilled((prev) => ({ ...prev, checkPropNames0: { value: names[0], source: "customer_shared", reason: d.via === "turn_target" ? "ブレインの台帳（お客様が送ってきた物件・その番の物件を先頭）" : "ブレインの台帳（お客様が送ってきた物件）" } }));
         } else if (names.length) {
           setCheckUnavailablePropName((prev) => (prev.trim() ? prev : names.join("・")));
           setPrefilled((prev) => ({ ...prev, checkUnavailablePropName: { value: names.join("・"), source: "customer_shared", reason: "ブレインの台帳（お客様が送ってきた物件）" } }));
