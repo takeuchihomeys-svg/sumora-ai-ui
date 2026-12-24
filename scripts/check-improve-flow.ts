@@ -28,6 +28,8 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
+import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
@@ -172,6 +174,17 @@ export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): Ful
 /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（scripts/strategy-table-readout.ts が書く exam-cache/strategy-table/summary.json）。無い・読めなければ null */
 export function strategyReadoutFacts(dir = join(examCacheRoot(), "strategy-table")): StrategyReadoutFact | null {
   try { return strategyReadoutFactOf(JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"))); } catch { return null; }
+}
+/** 2026-12-25 作業員W1（#1700・KB 8b4e8c53）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind・表は300行ほど）と、
+ *  回の記録の新しい5回（cron_run_logs・索引 cron_name, started_at・result_json は数だけの小さい物）。どちらかが読めなければ null */
+export async function reflectionFacts(sb: SupabaseClient): Promise<FlowFacts["reflection"]> {
+  const [qQ, runsQ] = await Promise.all([
+    sb.from("owner_questions").select("created_at").eq("source_kind", REFLECTION_SOURCE_KIND).order("created_at", { ascending: false }).limit(1),
+    sb.from("cron_run_logs").select("started_at, ok, result_json").eq("cron_name", "conductor-reflection").order("started_at", { ascending: false }).limit(5),
+  ]);
+  if (qQ.error || runsQ.error) return null;
+  const last = ((qQ.data ?? []) as Array<{ created_at: string | null }>)[0];
+  return { lastQuestionAt: last?.created_at ?? null, runs: ((runsQ.data ?? []) as unknown[]).map(reflectionRunFactOf).filter((x): x is ReflectionRunFact => !!x) };
 }
 /** 2026-12-25 2時 作業員W2（#1682・統括役の決め1）: 全部の記録の表の要約に、地図の監査の番の数え方の切り替えの状態と旧と新の2つの数の並べを足す（表が無ければ null のまま） */
 export function withRouteTurnsFacts(f: FullRecordFact | null, o: { on?: boolean; lines?: ReadonlyArray<CompareLine> } = {}): FullRecordFact | null {
@@ -771,6 +784,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
   const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
+  const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -817,6 +831,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+    reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
     selfImprove,
     selfImproveSections,
     nightDbReads,

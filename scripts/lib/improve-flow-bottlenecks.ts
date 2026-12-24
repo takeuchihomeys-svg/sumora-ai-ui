@@ -136,6 +136,8 @@ export type FlowFacts = {
   examSpare?: ExamSpareFact | null;
   /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（exam-cache/strategy-table/summary.json の時刻・材料の表の時刻・朝の1行）。表が無ければ null・読んでいなければ undefined */
   strategyReadout?: StrategyReadoutFact | null;
+  /** 2026-12-25 作業員W1（#1700・統括役 12/25 4時）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind）と回の記録の新しい5回（cron_run_logs の conductor-reflection）。読めなければ null・読んでいなければ undefined */
+  reflection?: ReflectionFlowFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -328,6 +330,46 @@ export function strategyReadoutVerdict(f: StrategyReadoutFact | null | undefined
   if (!(hs <= STRATEGY_READOUT_STALE_HOURS)) return { state: "bad", why: `読み出しは新しいが材料の全部の記録の表が古い（${f.sourceMtime ? `${jst(f.sourceMtime)}${Number.isFinite(hs) ? `・${Math.floor(hs)}時間前` : ""}` : "時刻なし"}）＝表が落ちて前の表を読み直しただけ｜${line || "朝の1行なし"}` };
   if (!line) return { state: "bad", why: `読み出し（${jst(f.generatedAt)}）に朝の1行（morningLine）が無い` };
   return { state: "ok", why: line };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）:
+ *   週の振り返り（/api/cron/conductor-reflection・月曜 JST 4:10）の竹内さんへの問い（owner_questions の source_kind='conductor_reflection'）が REFLECTION_QUESTION_DAYS 日以内に入ったか。
+ *   11/09〜12/21 の7回は kind が制約の外で毎週落ち、cron_run_logs は ok のまま＝問い 16行が1行も届かなかった（見張りは「回った」だけを見ていた）。
+ *   緑＝日数の内に問いが入った・または日数の内の回が書く形で弱い場面0（問いの要らない週）。
+ *   赤＝回っていない・落ちた（ok=false）・書かない形で回った（CONDUCTOR_REFLECTION=off か ?dry=1）・弱い場面があるのに問いが無い・回の記録に数が無い（直す前の route＝本番に届いていない）。
+ *   営業時間に呼ばれて動かなかった回（skipped）と、鍵なしの呼び（status 401）は回に数えない
+ */
+export type ReflectionRunFact = { at: string; ok: boolean | null; skipped: boolean; write: boolean | null; weak: number | null; asked: number | null; qError: string | null };
+export type ReflectionFlowFact = { lastQuestionAt: string | null; runs: ReflectionRunFact[] };
+export const REFLECTION_QUESTION_DAYS = 8;
+/** cron_run_logs の1行（started_at・ok・result_json）から回の事実を作る（started_at が無い形は null）。純関数 */
+export function reflectionRunFactOf(r: unknown): ReflectionRunFact | null {
+  if (!r || typeof r !== "object") return null;
+  const o = r as { started_at?: unknown; ok?: unknown; result_json?: unknown };
+  if (typeof o.started_at !== "string" || !o.started_at) return null;
+  const j = o.result_json && typeof o.result_json === "object" ? (o.result_json as Record<string, unknown>) : {};
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const skipped = (typeof j.skipped === "string" && j.skipped !== "") || j.status === 401;
+  return { at: o.started_at, ok: typeof o.ok === "boolean" ? o.ok : null, skipped, write: typeof j.write === "boolean" ? j.write : null, weak: num(j.weak), asked: num(j.asked), qError: typeof j.qError === "string" && j.qError ? j.qError : null };
+}
+export function reflectionQuestionVerdict(f: ReflectionFlowFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "週の振り返りの問い（owner_questions）か回の記録（cron_run_logs）を読めなかった" };
+  const lim = REFLECTION_QUESTION_DAYS * 86_400_000;
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const qMs = f.lastQuestionAt ? Date.parse(f.lastQuestionAt) : NaN;
+  if (f.lastQuestionAt && Number.isFinite(qMs) && nowMs - qMs <= lim) return { state: "ok", why: `週の振り返りの問いが入った（${jst(f.lastQuestionAt)}）` };
+  const q = f.lastQuestionAt ? `最後の問い ${jst(f.lastQuestionAt)}` : "問いは1行も無い";
+  const last = f.runs.find((r) => !r.skipped);
+  const lastMs = last ? Date.parse(last.at) : NaN;
+  const err = (r: ReflectionRunFact) => (r.qError ? `・${r.qError.slice(0, 120)}` : "");
+  if (!last || !Number.isFinite(lastMs) || nowMs - lastMs > lim) return { state: "bad", why: `週の振り返りが${REFLECTION_QUESTION_DAYS}日回っていない（最後の回 ${last ? jst(last.at) : "記録なし"}・${q}）` };
+  if (last.ok === false) return { state: "bad", why: `週の振り返りが落ちた（${jst(last.at)}・弱い場面 ${last.weak ?? "?"}・問い ${last.asked ?? "?"}${err(last)}・${q}）` };
+  if (last.write === false) return { state: "bad", why: `週の振り返りが書かない形で回った（${jst(last.at)}・CONDUCTOR_REFLECTION=off か ?dry=1・${q}）` };
+  if (last.weak === 0) return { state: "ok", why: `${jst(last.at)} の回は弱い場面なし＝問いの要らない週（${q}）` };
+  if (last.weak == null) return { state: "bad", why: `${q}・回の記録（${jst(last.at)}）に弱い場面の数が無い＝直す前の route のまま（本番に届いていない）` };
+  return { state: "bad", why: `弱い場面 ${last.weak} なのに問いが入っていない（${jst(last.at)}・問い ${last.asked ?? "?"}${err(last)}・${q}）` };
 }
 
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
@@ -1025,6 +1067,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["0769f158"],
     ledgerItem: 1681,
     judge: (f) => strategyReadoutVerdict(f.strategyReadout, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）: 週の振り返りの竹内さんへの問いが届いているか（上の reflectionQuestionVerdict の注）
+    id: "reflection_questions_week",
+    label: `週の振り返りの竹内さんへの問いが${REFLECTION_QUESTION_DAYS}日以内に入った（弱い場面0の週は要らない）`,
+    must: `owner_questions に source_kind='conductor_reflection' の行が ${REFLECTION_QUESTION_DAYS}日以内に入った・または ${REFLECTION_QUESTION_DAYS}日以内の回（cron_run_logs の conductor-reflection）が書く形で弱い場面0`,
+    owner: "作業員W1",
+    next: "落ちた: cron_run_logs の conductor-reflection の result_json（qError・wError）を読む。制約: app/lib/conductor-reflection.ts questionRow の kind が app/lib/owner-questions.ts OWNER_QUESTION_KINDS（制約 owner_questions_kind_chk）の中か＝試験 npx tsx app/lib/__tests__/conductor-reflection.test.ts。数が無い: 直した route が本番に届いたか（READY の sha）。手で回すなら JST 22〜9時に CRON_SECRET 付きで GET /api/cron/conductor-reflection（?dry=1 は書かない）",
+    kb: ["8b4e8c53"],
+    ledgerItem: 1700,
+    judge: (f) => reflectionQuestionVerdict(f.reflection, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
