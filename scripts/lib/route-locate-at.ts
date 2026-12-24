@@ -31,8 +31,9 @@ export function cutAt(input: CustomerStateInput, t: number): CustomerStateInput 
   };
 }
 
-/** T（直前のお客様の連投の最後＋1秒）の地図の位置（audit-apply-route-map と同じ当て方） */
-export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o: { farMoveIn?: boolean } = {}): { loc: ApplyRouteLocation; loc2: ApplyRouteLocation; loc3: ApplyRouteLocation; loc4: ApplyRouteLocation; rt: string | null; detail: string | null; turnText: string; sub1: string | null; sub2: string | null } {
+/** T（直前のお客様の連投の最後＋1秒）の地図の位置（audit-apply-route-map と同じ当て方）
+ *  2026-12-25 作業員W2（#1682 段1・追客の番）: o.lastStaffAt＝最後の通がこちらの時のこちらの通の時刻（本番 brain-core の lastStaffAtIfStaffLast と同じ・分かれ道「音信不通」を開く）。既定 null＝前と同じ */
+export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o: { farMoveIn?: boolean; lastStaffAt?: string | null } = {}): { loc: ApplyRouteLocation; loc2: ApplyRouteLocation; loc3: ApplyRouteLocation; loc4: ApplyRouteLocation; rt: string | null; detail: string | null; turnText: string; sub1: string | null; sub2: string | null } {
   const cut = cutAt(input, T);
   const ledger = buildActionLedger({ recentAixRows: cut.aixRows, messages: cut.messages.map((m) => ({ sender: m.sender, text: m.text ?? "", createdAt: m.createdAt, isAix: m.isAix, lineMessageId: m.lineMessageId })), lineTasks: cut.lineTasks, recordedFacts: cut.recordedFacts, now: T });
   const state = resolveCustomerState({ ...cut, ledger });
@@ -59,7 +60,7 @@ export function locateAt(input: CustomerStateInput, T: number, envV2: boolean, o
     conditionMoveIn: null, nowIso: new Date(T).toISOString(),
     staffHistory: cut.messages.slice(0, ts).filter((m) => m.sender !== "customer").reverse().map((m) => ({ text: m.text, at: m.createdAt })),
   }) : undefined;
-  const loc = locateApplyRoute({ stage: state.stage, searching: state.searching, ledger: ledger.facts, routeType: rt, sceneId: scene?.scene ?? null, customerTurnText: turnText, recentStaffTexts: recentStaff, holdReason: hold, lastStaffAtIfStaffLast: null, nowMs: T, ...(farMoveIn !== undefined ? { farMoveIn } : {}) });
+  const loc = locateApplyRoute({ stage: state.stage, searching: state.searching, ledger: ledger.facts, routeType: rt, sceneId: scene?.scene ?? null, customerTurnText: turnText, recentStaffTexts: recentStaff, holdReason: hold, lastStaffAtIfStaffLast: o.lastStaffAt ?? null, nowMs: T, ...(farMoveIn !== undefined ? { farMoveIn } : {}) });
   void envV2;
   // 2026-11-23 #608: APPLY_ROUTE_NEXT_BY_TURN=on の時の次の一手（位置は同じ）
   const loc2 = withRefinedNext(loc, { routeType: rt, upcomingViewingYmd: state.upcomingViewing?.ymd ?? null, nowMs: T }, { APPLY_ROUTE_NEXT_BY_TURN: "on" });

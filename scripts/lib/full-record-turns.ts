@@ -4,71 +4,102 @@
 //   ④次の番までの間 ⑤結末 と、その時の材料を作り直せるか（穴）を出す。W1 の #1681（作戦の表）がこの出力を読む（読み出しを2回しない・統括役）
 //   番の決め（guide-measure.guideTurnsOf と違う所）: お客様の束の後の竹内さんの最初の通が AIX でも番にする。guideTurnsOf は最初の通が AIX の番を飛ばす
 //   （最初の通の is_aix_generated で外し、次の手打ちの通は「前の通がこちら」で外す）＝地図の監査（audit-route-progress-takeuchi）はその番を数えていない
+//   2026-12-25 1時 W2（統括役の点検 7つ・DB で1つずつ確かめた）: ①押した AIX の二重を落とす（dedupePressedAix）②追客の番（こちらの通の後 24時間以上お客様の返事が無く続けた送信）を
+//   前の番に混ぜずに番にする・吹き出し／番／会話の3つで数える ③番の場面は答え（押した AIX の種類）から作らずお客様の束の文から（turnSceneOf）
+//   ④地図に当てる材料から今の値（会話の状態・ブレインの段階 等）を外す（preTurnStateInput）⑤主の物差し（Wilson の幅）と台帳の見込みの欄・前と後の番ごとの答え合わせ
 import { closeKindOf, handInviteOf, HAND_INVITE_AFTER_AIX_MS } from "./guide-measure";
 import { isAddonAfterAix } from "../../app/lib/closing-chance";
+import { resolveReplyScene } from "../../app/lib/reply-scene";
+import type { CustomerStateInput } from "../../app/lib/customer-state";
+import { wilson } from "./prod-yardstick";
 
 export type FMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; staff_writer_source?: string | null; is_aix_generated?: boolean | null; image_url?: string | null; image_expires_at?: string | null };
 export type FAix = { aix_type: string | null; sent_at: string | null; created_at: string };
 export type FTurn = {
   /** 番の最初のこちらの通の位置（古い順の messages の添字） */ i: number;
   at: string; endAt: string | null; firstIsAix: boolean; writerSrc: string | null;
-  /** first＝お客様の束の直後の通から竹内さん／after_other＝ほかのスタッフが先に返し、同じ並びで竹内さんが続けた（竹内さんの通の所から番にする） */ joined: "first" | "after_other";
+  /** first＝お客様の束の直後の通から竹内さん／after_other＝ほかのスタッフが先に返し、同じ並びで竹内さんが続けた（竹内さんの通の所から番にする）
+   *  ／followup＝こちらの通の後 FOLLOWUP_GAP_MS 以上お客様の返事が無く、竹内さんが続けて送った（追客の番・12/25 W2） */ joined: "first" | "after_other" | "followup";
   act: string; actKind: "aix" | "reply"; handInvite: "invite_viewing" | "invite_apply" | null;
   lastCustAt: string; firstCustAt: string;
   /** お客様の束の文（[画像] で始まる通は外す＝locateAt の turnText と同じ形）。出力には出さない（合図を作るだけ） */ burstText: string;
+  /** お客様の束の通（[画像] の通も入れる・新しい6通まで・古い順）＝番の場面の読み（second-takeuchi-records.customerTurnBefore と同じ形）。出力には出さない */ burstRaw: string;
   /** 束の通が全部画像で、画像の期限が切れている（読みの文も無い） */ burstImageLost: boolean;
-  /** 最後のお客様の通から番までの時間（時間） */ quietH: number;
+  /** 最後のお客様の通から番までの時間（時間）＝こちらの返しの遅れ（番の時に分かる） */ quietH: number;
+  /** 追客の番だけ: こちらの前の通からの時間（お客様の返事が無い時間・時間）。ほかは null */ silentH: number | null;
+  /** 追客の番だけ: こちらの前の通の時刻（locateAt の lastStaffAt＝本番 brain-core の lastStaffAtIfStaffLast と同じ形）。ほかは null */ prevOursAt: string | null;
 };
 
 const H = 3_600_000;
 const r1 = (x: number) => Math.round(x * 10) / 10;
+/**
+ * 2026-12-25 W2（統括役の点検 2「番の単位」）: こちらの並びの中で、前のこちらの通から FOLLOWUP_GAP_MS 以上空いた通は追客の番にする。
+ *   12/25 本番: 竹内さんの送信で、前の通もこちら・24時間以上空いた物 167通（6時間以上 211・1時間以上 275）。段1 はこれを前の番に混ぜていた
+ *   ＝「返事が止まった」（合図の8つの1つ・待つ作戦 KB f94d233b）の番が表に無く、地図の分かれ道「音信不通」（apply-route-map・SILENT_DAYS）も当てていなかった
+ */
+export const FOLLOWUP_GAP_MS = 24 * H;
 
 /**
  * 竹内さんの番（古い順の messages と AIX の記録から）。番＝お客様の束の後の、最初のこちらの通（手打ちでも AIX でも）から次のお客様の通まで。
+ * こちらの並びは FOLLOWUP_GAP_MS 以上の間で切る（後ろの切れ＝追客の番）。
  * 書き手＝番のこちらの通の中で最初に分かった書き手（AIX の通は書き手が空の事がある）。writer の番だけ返す（既定 takeuchi）
  */
-export function fullTurnsOf(msgs: ReadonlyArray<FMsg>, aix: ReadonlyArray<FAix>, o: { writer?: string | null; nowMs?: number } = {}): FTurn[] {
+export function fullTurnsOf(msgs: ReadonlyArray<FMsg>, aix: ReadonlyArray<FAix>, o: { writer?: string | null; nowMs?: number; followupGapMs?: number } = {}): FTurn[] {
   // writer: null の時は書き手が1通も分からない番（AIX だけの番など）を返す（数えるため）
   const writer = o.writer === undefined ? "takeuchi" : o.writer;
   const now = o.nowMs ?? Date.now();
+  const gapMs = o.followupGapMs ?? FOLLOWUP_GAP_MS;
   const ms = [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
   const out: FTurn[] = [];
   for (let i = 1; i < ms.length; i++) {
     if (ms[i].sender === "customer" || ms[i - 1].sender !== "customer") continue;
     let k = i; while (k < ms.length && ms[k].sender !== "customer") k++;
-    const run = ms.slice(i, k);
-    const w = run.find((x) => x.staff_writer)?.staff_writer ?? null;
-    // 2026-12-25 W2: 従業員が先に一言返し、同じ並び（次のお客様の通の前）で竹内さんが AIX・文を続けた番も、竹内さんの通の所から竹内さんの番にする（22b2511e の試しで 30行中 29行がこの形）
-    let off = 0;
-    if (writer === null) { if (w !== null) continue; }
-    else if (w !== writer) { off = run.findIndex((x) => x.staff_writer === writer); if (off < 0) continue; }
-    const ours = run.slice(off);
-    const joined: FTurn["joined"] = off > 0 ? "after_other" : "first";
-    const endAt = k < ms.length ? ms[k].created_at : null;
+    const nextCustAt = k < ms.length ? ms[k].created_at : null;
     let j = i - 1; while (j > 0 && ms[j - 1].sender === "customer") j--;
     const burst = ms.slice(j, i);
     const lastCust = burst[burst.length - 1];
-    const m = ours[0];
-    const inTurn = (a: FAix) => { const at = a.sent_at ?? a.created_at; return Date.parse(at) >= Date.parse(m.created_at) - 1000 && (!endAt || at < endAt); };
-    const aixHere = [...aix].filter(inTurn).sort((a, b) => (a.sent_at ?? a.created_at).localeCompare(b.sent_at ?? b.created_at))[0];
-    const typed = ours.filter((x) => !x.is_aix_generated);
-    const anyAixMsg = ours.some((x) => x.is_aix_generated);
-    const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(typed.map((x) => String(x.text ?? "")).join("\n"))}`;
-    let handInvite: FTurn["handInvite"] = null;
-    if (act.startsWith("aix:")) {
-      const a0 = aixHere ? Date.parse(aixHere.sent_at ?? aixHere.created_at) : Date.parse(m.created_at);
-      const aixMsgs = ours.filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
-      handInvite = handInviteOf(typed.filter((x) => Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS)
-        .map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) }))) ?? null;
-    }
     const texts = burst.filter((x) => !/^\[画像\]/.test(String(x.text ?? "").trim())).map((x) => String(x.text ?? "").trim()).filter(Boolean);
+    const rawTexts: string[] = [];
+    for (let q = burst.length - 1; q >= 0 && rawTexts.length < 6; q--) { const tx = String(burst[q].text ?? "").trim(); if (tx) rawTexts.push(tx); }
     const imgOnly = burst.every((x) => { const t = String(x.text ?? "").trim(); return !t || t === "[画像]"; });
     const lost = imgOnly && burst.every((x) => !x.image_url || (x.image_expires_at != null && Date.parse(x.image_expires_at) < now));
-    out.push({
-      i: i + off, at: m.created_at, endAt, firstIsAix: !!m.is_aix_generated, writerSrc: ours.find((x) => x.staff_writer_source)?.staff_writer_source ?? null, joined,
-      act, actKind: act.startsWith("aix:") ? "aix" : "reply", handInvite, lastCustAt: lastCust.created_at, firstCustAt: burst[0].created_at,
-      burstText: texts.join("\n"), burstImageLost: lost, quietH: r1((Date.parse(m.created_at) - Date.parse(lastCust.created_at)) / H),
-    });
+    // こちらの並びを切る（切れ目＝前の通から gapMs 以上）
+    const segs: Array<{ from: number; to: number }> = [];
+    let s0 = i;
+    for (let q = i + 1; q < k; q++) if (Date.parse(ms[q].created_at) - Date.parse(ms[q - 1].created_at) >= gapMs) { segs.push({ from: s0, to: q }); s0 = q; }
+    segs.push({ from: s0, to: k });
+    for (let si = 0; si < segs.length; si++) {
+      const { from, to } = segs[si];
+      const run = ms.slice(from, to);
+      const w = run.find((x) => x.staff_writer)?.staff_writer ?? null;
+      // 2026-12-25 W2: 従業員が先に一言返し、同じ並び（次のお客様の通の前）で竹内さんが AIX・文を続けた番も、竹内さんの通の所から竹内さんの番にする（22b2511e の試しで 30行中 29行がこの形）
+      let off = 0;
+      if (writer === null) { if (w !== null) continue; }
+      else if (w !== writer) { off = run.findIndex((x) => x.staff_writer === writer); if (off < 0) continue; }
+      const ours = run.slice(off);
+      const joined: FTurn["joined"] = si > 0 ? "followup" : off > 0 ? "after_other" : "first";
+      const endAt = si + 1 < segs.length ? ms[segs[si + 1].from].created_at : nextCustAt;
+      const m = ours[0];
+      const inTurn = (a: FAix) => { const at = a.sent_at ?? a.created_at; return Date.parse(at) >= Date.parse(m.created_at) - 1000 && (!endAt || at < endAt); };
+      const aixHere = [...aix].filter(inTurn).sort((a, b) => (a.sent_at ?? a.created_at).localeCompare(b.sent_at ?? b.created_at))[0];
+      const typed = ours.filter((x) => !x.is_aix_generated);
+      const anyAixMsg = ours.some((x) => x.is_aix_generated);
+      const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(typed.map((x) => String(x.text ?? "")).join("\n"))}`;
+      let handInvite: FTurn["handInvite"] = null;
+      if (act.startsWith("aix:")) {
+        const a0 = aixHere ? Date.parse(aixHere.sent_at ?? aixHere.created_at) : Date.parse(m.created_at);
+        const aixMsgs = ours.filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
+        handInvite = handInviteOf(typed.filter((x) => Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS)
+          .map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) }))) ?? null;
+      }
+      const prevOursAt = si > 0 ? ms[from - 1].created_at : null;
+      out.push({
+        i: from + off, at: m.created_at, endAt, firstIsAix: !!m.is_aix_generated, writerSrc: ours.find((x) => x.staff_writer_source)?.staff_writer_source ?? null, joined,
+        act, actKind: act.startsWith("aix:") ? "aix" : "reply", handInvite, lastCustAt: lastCust.created_at, firstCustAt: burst[0].created_at,
+        burstText: texts.join("\n"), burstRaw: rawTexts.reverse().join("\n"), burstImageLost: lost, quietH: r1((Date.parse(m.created_at) - Date.parse(lastCust.created_at)) / H),
+        silentH: prevOursAt ? r1((Date.parse(ms[from].created_at) - Date.parse(prevOursAt)) / H) : null, prevOursAt,
+      });
+    }
   }
   return out;
 }
@@ -99,7 +130,8 @@ export function monthsAheadOf(text: string, atMs: number): number | null {
   }
   return best;
 }
-export function customerSignalsOf(text: string, o: { atMs: number; quietH: number | null }): Signal[] {
+/** 2026-12-25 W2: 「返事が止まった」は追客の番の silentH（こちらの前の通からお客様の返事が無い時間）で見る。段1 は quietH（お客様の通からこちらの返しまで＝こちらの遅れ）で見ていて意味が逆だった */
+export function customerSignalsOf(text: string, o: { atMs: number; silentH: number | null }): Signal[] {
   const t = String(text ?? "").normalize("NFKC");
   const tv = t.replace(PHOTO_VIEW_RE, "");
   const out = new Set<Signal>();
@@ -110,7 +142,7 @@ export function customerSignalsOf(text: string, o: { atMs: number; quietH: numbe
   const ahead = monthsAheadOf(t, o.atMs);
   if (LATER_WORD_RE.test(t) || (ahead != null && ahead >= 2)) out.add("入居が先");
   if (FAMILY_RE.test(t)) out.add("家族と相談");
-  if (o.quietH != null && o.quietH >= QUIET_SIGNAL_H) out.add("返事が止まった");
+  if (o.silentH != null && o.silentH >= QUIET_SIGNAL_H) out.add("返事が止まった");
   if (!out.size) out.add("その他");
   return SIGNALS.filter((s) => out.has(s));
 }
@@ -177,4 +209,107 @@ export function majorityOf(xs: ReadonlyArray<string | null>): string | null {
   const m = new Map<string, number>(); for (const x of xs) if (x) m.set(x, (m.get(x) ?? 0) + 1);
   let best: string | null = null, n = 0; for (const [k, v] of m) if (v > n) { best = k; n = v; }
   return best;
+}
+
+// ─── 2026-12-25 1時 作業員W2（#1682 段1・統括役の点検 7つ・使う前に DB で1つずつ確かめた）────────────────────────────────
+
+/**
+ * 点検 1: 押した AIX の二重を落とす。取り込み（app/lib/second-takeuchi-records.sendRecord）は AIX の送信の通ごとに1行を作り、AIX の記録（aix_usage_logs）は
+ *   1通目にだけ当てる（取り込みの usedAix）＝2通目以降は messages 由来の aix_unknown の行になる。12/25 本番: messages 由来 2,151 のうち 2,150 が同じ会話の ±10分に
+ *   種類つきの行（aix_usage_logs 由来 1,054）を持つ＝1回の押しが「1＋通の数」で数わっていた（番ごとの moves.pressed_aix・記録の数・場面の多数決）。
+ *   同じ会話の ±PRESS_DUP_MS に種類つきの行がある aix_unknown を落とし、残った aix_unknown は BUBBLE_GAP_MS 以内の続きを1回にまとめる
+ */
+export const PRESS_DUP_MS = 10 * 60_000;
+export const BUBBLE_GAP_MS = 3 * 60_000;
+export type RecLite = { kind: string; said_at: string; conversation_id: string | null; source_table?: string | null; scene_raw?: string | null };
+export function isUnknownPress(r: RecLite): boolean {
+  return r.kind === "pressed_aix" && r.source_table === "messages" && String(r.scene_raw ?? "aix_unknown").startsWith("aix_unknown");
+}
+export function dedupePressedAix<T extends RecLite>(recs: ReadonlyArray<T>): { kept: T[]; dupTyped: number; sameRun: number } {
+  const typedBy = new Map<string, number[]>();
+  for (const r of recs) if (r.kind === "pressed_aix" && !isUnknownPress(r)) { const c = r.conversation_id ?? ""; (typedBy.get(c) ?? typedBy.set(c, []).get(c)!).push(Date.parse(r.said_at)); }
+  const order = recs.map((r, idx) => ({ r, idx })).sort((a, b) => a.r.said_at.localeCompare(b.r.said_at) || a.idx - b.idx);
+  const keep = new Set<number>(); const lastUnknown = new Map<string, number>();
+  let dupTyped = 0, sameRun = 0;
+  for (const { r, idx } of order) {
+    if (!isUnknownPress(r)) { keep.add(idx); continue; }
+    const t = Date.parse(r.said_at), c = r.conversation_id ?? "";
+    if ((typedBy.get(c) ?? []).some((x) => Math.abs(x - t) <= PRESS_DUP_MS)) { dupTyped++; continue; }
+    const last = lastUnknown.get(c); lastUnknown.set(c, t);
+    if (last != null && t - last <= BUBBLE_GAP_MS) { sameRun++; continue; }
+    keep.add(idx);
+  }
+  return { kept: recs.filter((_, idx) => keep.has(idx)), dupTyped, sameRun };
+}
+
+/**
+ * 点検 3: 番の場面は答えから作らない。takeuchi_records.scene は押した AIX の種類から作る行がある（second-takeuchi-records.sendSceneOf の AIX_SCENE:
+ *   estimate_sheet→cost 等・12/25 本番 aix_usage_logs 由来 1,054行のうち 896行）＝場面を合図や作戦の表の鍵に使うと答えを先に見る形になる。
+ *   番の場面はお客様の束の文だけから読む（返信の場面の決まり resolveReplyScene・数えの purpose＝取り込みの AIX でない送信と同じ線）。other は null
+ */
+export function turnSceneOf(burstRaw: string): string | null {
+  const t = String(burstRaw ?? "").trim();
+  if (!t) return null;
+  const sc = resolveReplyScene({ customerText: t, purpose: "count" }).scene;
+  return sc === "other" ? null : sc;
+}
+
+/**
+ * 点検 4: 地図に当てる材料は番の時点の物だけ。loadCustomerStateInput の今の値（会話の状態・手で戻した印・ブレインの段階と時刻・状況の文・ブレインの今の物件）は
+ *   番の後に書き換わる。cutAt（route-locate-at）は申込以降の状態だけを外す（見送り lost は残る＝昔の番まで「離脱」の段になる）ので、全部の記録では今の値を外す
+ *   （12/25 本番の竹内さんの会話は今の状態に lost が無い＝今の数は変わらない・後から入っても漏れない）。申込以降の番は呼ぶ側が deal_outcomes・申込の門で外す
+ */
+export function preTurnStateInput(input: CustomerStateInput): CustomerStateInput {
+  return { ...input, status: null, isPostApply: null, statusManualBackAt: null, brainPhase: null, brainPhaseUpdatedAt: null, brainSituation: null, brainProperty: null };
+}
+
+/**
+ * 点検 5: 主の物差し＝全部の記録の作り直しの一致（合う側は audit-route-progress-takeuchi と同じ4つ）。幅は Wilson の 95%（prod-yardstick.wilson）。穴の番（null）は n に入れない。
+ *   60日の窓は竹内さんの送信が 12/20 で最後なので 2/18 ごろ空になる（12/21〜23 の reply_match takeuchi は n 0）＝窓つきの数は見張りだけにする案（統括役 12/25）
+ */
+export const AGREE_SIDE: ReadonlyArray<string> = ["aix_match", "promise_match", "reply_match", "reply_invite"];
+export type Yard = { k: number; n: number; pct: number | null; lo: number | null; hi: number | null; halfPt: number | null };
+export function yardOf(agrees: ReadonlyArray<string | null | undefined>): Yard {
+  const xs = agrees.filter((a): a is string => a != null);
+  const n = xs.length, k = xs.filter((a) => AGREE_SIDE.includes(a)).length;
+  if (!n) return { k, n, pct: null, lo: null, hi: null, halfPt: null };
+  const w = wilson(k, n);
+  const p1 = (x: number) => Math.round(x * 1000) / 10;
+  return { k, n, pct: p1(w.p), lo: p1(w.lo), hi: p1(w.hi), halfPt: Math.round(((w.hi - w.lo) / 2) * 1000) / 10 };
+}
+/** 台帳の見込みの欄（work_items.forecast_*）に入れる形（#1681・#1682 の forecast_* は 12/25 全部 null）。答え合わせは前と後の番ごとの比べ（pairedAgreeDiff） */
+export const FULL_RECORD_METRIC = "full_record:route_agree";
+export function forecastFieldsOf(y: Yard, o: { fromDay: string; toDay: string; metric?: string }): Record<string, string | number | null> {
+  return {
+    forecast_metric: o.metric ?? FULL_RECORD_METRIC, forecast_before: y.pct, forecast_before_n: y.n, forecast_low: y.lo, forecast_high: y.hi, forecast_window_days: null,
+    forecast_basis: `全部の記録の作り直し（${o.fromDay}〜${o.toDay}・n ${y.n}・幅は Wilson の 95%）。答え合わせは同じ番の前と後（悪くなった番の数）。窓つきの数は見張りだけ`,
+  };
+}
+/** 前と後の答え合わせ（同じ番＝会話の頭8字＋番の時刻で突き合わせる・試験の「悪くなった問題」と同じ考え）。穴の番は数えない */
+export type PairRow = { conv: string; at: string; agree: string | null | undefined };
+export function pairedAgreeDiff(before: ReadonlyArray<PairRow>, after: ReadonlyArray<PairRow>): { both: number; better: number; worse: number; onlyBefore: number; onlyAfter: number; worseKeys: string[] } {
+  const key = (r: PairRow) => `${r.conv}|${r.at}`;
+  const good = (a: string | null | undefined) => a != null && AGREE_SIDE.includes(a);
+  const b = new Map(before.filter((r) => r.agree != null).map((r) => [key(r), r] as const));
+  const seen = new Set<string>(); const worseKeys: string[] = [];
+  let both = 0, better = 0, worse = 0, onlyAfter = 0;
+  for (const r of after) {
+    if (r.agree == null) continue;
+    const k = key(r), p = b.get(k);
+    if (!p) { onlyAfter++; continue; }
+    seen.add(k); both++;
+    if (good(p.agree) && !good(r.agree)) { worse++; worseKeys.push(k); } else if (!good(p.agree) && good(r.agree)) better++;
+  }
+  return { both, better, worse, onlyBefore: [...b.keys()].filter((k) => !seen.has(k)).length, onlyAfter, worseKeys };
+}
+
+/** 点検 2: 記録の種類ごとの 吹き出し（行）・番・会話 の3つの数。turnKeys は記録ごとの番の鍵（null＝番に入らない） */
+export function unitCountsOf(recs: ReadonlyArray<{ kind: string; conversation_id: string | null }>, turnKeys: ReadonlyArray<string | null>): Record<string, { records: number; turns: number; convs: number; outside: number }> {
+  const acc: Record<string, { records: number; turns: Set<string>; convs: Set<string>; outside: number }> = {};
+  recs.forEach((r, i) => {
+    const o = (acc[r.kind] ??= { records: 0, turns: new Set(), convs: new Set(), outside: 0 });
+    o.records++; if (r.conversation_id) o.convs.add(r.conversation_id);
+    const k = turnKeys[i]; if (k) o.turns.add(k); else o.outside++;
+  });
+  return Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, { records: v.records, turns: v.turns.size, convs: v.convs.size, outside: v.outside }]));
 }

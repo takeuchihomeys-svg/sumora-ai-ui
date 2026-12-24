@@ -1,7 +1,8 @@
 // npx tsx scripts/lib/__tests__/full-record-turns.test.ts
 // 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44）: 全部の記録の番・合図・めがけた所・結末・記録の割り当て（作った文だけ・本番の本文は使わない）
 import assert from "node:assert/strict";
-import { fullTurnsOf, customerSignalsOf, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, type FMsg } from "../full-record-turns";
+import { fullTurnsOf, customerSignalsOf, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, type FMsg } from "../full-record-turns";
+import type { CustomerStateInput } from "../../../app/lib/customer-state";
 import { guideTurnsOf } from "../guide-measure";
 
 let n = 0;
@@ -48,26 +49,27 @@ t("束の文は [画像] の通を外す・画像だけで期限切れは burstI
   assert.equal(y.burstImageLost, false, "読みの文が付いた画像は残る");
 });
 
-t("合図: 8つの語の決まり（写真を見たいは部屋を見たいにしない・返事が止まったは48時間）", () => {
+t("合図: 8つの語の決まり（写真を見たいは部屋を見たいにしない・返事が止まったは追客の番で48時間）", () => {
   const A = Date.parse(at(0));
-  assert.deepEqual(customerSignalsOf("内覧できますか", { atMs: A, quietH: 1 }), ["部屋を見たい"]);
-  assert.deepEqual(customerSignalsOf("写真をもっと見たいです", { atMs: A, quietH: 1 }), ["その他"]);
-  assert.deepEqual(customerSignalsOf("初期費用はいくらですか", { atMs: A, quietH: 1 }), ["費用を気にする"]);
-  assert.deepEqual(customerSignalsOf("東京から引っ越すので現地に行けないです", { atMs: A, quietH: 1 }), ["遠方"]);
-  assert.deepEqual(customerSignalsOf("他の物件と迷っています", { atMs: A, quietH: 1 }), ["比べている"]);
-  assert.deepEqual(customerSignalsOf("家族と相談します", { atMs: A, quietH: 1 }), ["家族と相談"]);
-  assert.deepEqual(customerSignalsOf("ありがとうございます", { atMs: A, quietH: 72 }), ["返事が止まった"]);
-  assert.deepEqual(customerSignalsOf("内覧したいけど初期費用が気になる", { atMs: A, quietH: 1 }), ["部屋を見たい", "費用を気にする"], "並びは統括役の並び");
+  assert.deepEqual(customerSignalsOf("内覧できますか", { atMs: A, silentH: null }), ["部屋を見たい"]);
+  assert.deepEqual(customerSignalsOf("写真をもっと見たいです", { atMs: A, silentH: null }), ["その他"]);
+  assert.deepEqual(customerSignalsOf("初期費用はいくらですか", { atMs: A, silentH: null }), ["費用を気にする"]);
+  assert.deepEqual(customerSignalsOf("東京から引っ越すので現地に行けないです", { atMs: A, silentH: null }), ["遠方"]);
+  assert.deepEqual(customerSignalsOf("他の物件と迷っています", { atMs: A, silentH: null }), ["比べている"]);
+  assert.deepEqual(customerSignalsOf("家族と相談します", { atMs: A, silentH: null }), ["家族と相談"]);
+  assert.deepEqual(customerSignalsOf("ありがとうございます", { atMs: A, silentH: 72 }), ["返事が止まった"], "追客の番: こちらの前の通から72時間お客様の返事が無い");
+  assert.deepEqual(customerSignalsOf("ありがとうございます", { atMs: A, silentH: 30 }), ["その他"], "48時間より短い");
+  assert.deepEqual(customerSignalsOf("内覧したいけど初期費用が気になる", { atMs: A, silentH: null }), ["部屋を見たい", "費用を気にする"], "並びは統括役の並び");
 });
 
 t("入居が先: 入居・引越の行の N月が2か月以上先・まだ先 等の語（日付の内覧の話は数えない）", () => {
   const oct = Date.parse("2026-10-05T03:00:00Z");
   assert.equal(monthsAheadOf("1月に入居したいです", oct), 3);
   assert.equal(monthsAheadOf("10月25日に内覧したいです", oct), null);
-  assert.deepEqual(customerSignalsOf("1月に入居したいです", { atMs: oct, quietH: 1 }), ["入居が先"]);
-  assert.deepEqual(customerSignalsOf("11月に引越し予定です", { atMs: oct, quietH: 1 }), ["その他"], "翌月は先にしない");
-  assert.deepEqual(customerSignalsOf("入居はまだ先です", { atMs: oct, quietH: 1 }), ["入居が先"]);
-  assert.deepEqual(customerSignalsOf("3ヶ月後に住みたい", { atMs: oct, quietH: 1 }), ["入居が先"]);
+  assert.deepEqual(customerSignalsOf("1月に入居したいです", { atMs: oct, silentH: null }), ["入居が先"]);
+  assert.deepEqual(customerSignalsOf("11月に引越し予定です", { atMs: oct, silentH: null }), ["その他"], "翌月は先にしない");
+  assert.deepEqual(customerSignalsOf("入居はまだ先です", { atMs: oct, silentH: null }), ["入居が先"]);
+  assert.deepEqual(customerSignalsOf("3ヶ月後に住みたい", { atMs: oct, silentH: null }), ["入居が先"]);
 });
 
 t("めがけた所: AIX・返信の締め・AIX の後の手打ちの誘い", () => {
@@ -99,6 +101,79 @@ t("並びの圧縮・一番多い物", () => {
   assert.deepEqual(compressSeq(["見積", "見積", "内覧", "見積"]), ["見積", "内覧", "見積"]);
   assert.equal(majorityOf(["ack", null, "cost", "cost"]), "cost");
   assert.equal(majorityOf([null]), null);
+});
+
+// ─── 2026-12-25 1時 W2（統括役の点検 7つ）────────────────────────────────
+t("追客の番: こちらの通の後 24時間以上お客様の返事が無く続けた送信は別の番（joined=followup・silentH・prevOursAt）・前の番の終わりは追客の番の始まり", () => {
+  const ms = [cust(0, "物件ありますか"), tk(1, "物件のご案内", true, null), tk(1.1, "ご確認ください"), tk(50, "その後いかがでしょうか"), tk(50.1, "ご不明点があれば"), cust(60, "見ました")];
+  const aix = [{ aix_type: "property_send", sent_at: at(1), created_at: at(1) }, { aix_type: "followup_revive", sent_at: at(50), created_at: at(50) }];
+  const ours = fullTurnsOf(ms, aix);
+  assert.equal(ours.length, 2);
+  assert.equal(ours[0].joined, "first"); assert.equal(ours[0].endAt, at(50), "前の番の終わり＝追客の番の始まり（記録が追客の番に入る）"); assert.equal(ours[0].silentH, null); assert.equal(ours[0].act, "aix:property_send");
+  assert.equal(ours[1].joined, "followup"); assert.equal(ours[1].at, at(50)); assert.equal(ours[1].endAt, at(60)); assert.equal(ours[1].prevOursAt, at(1.1)); assert.equal(ours[1].silentH, 48.9);
+  assert.equal(ours[1].act, "aix:followup_revive"); assert.equal(ours[1].lastCustAt, at(0), "お客様の最後の通は同じ");
+  assert.equal(fullTurnsOf(ms, aix, { followupGapMs: 100 * 3_600_000 }).length, 1, "間が線より短ければ前の番のまま");
+  assert.equal(FOLLOWUP_GAP_MS, 24 * 3_600_000);
+  const other = [cust(0, "a"), tk(1, "b"), tk(30, "c", false, "employee")];
+  assert.equal(fullTurnsOf(other, []).length, 1, "従業員の追客は竹内さんの番にしない");
+  const g = guideTurnsOf("c", ms as never, aix, [], 48, {});
+  assert.ok(!g.some((x) => x.at === at(50)), "guideTurnsOf は追客の番を数えない");
+});
+
+t("点検 1: 押した AIX の二重（AIX の送信の2通目以降の aix_unknown）を落とす・種類つきの行が無い aix_unknown は3分以内の続きを1回に", () => {
+  const rec = (kind: string, h: number, source_table: string, scene_raw: string | null, c = "c1") => ({ kind, said_at: at(h), conversation_id: c, source_table, scene_raw });
+  const recs = [
+    rec("pressed_aix", 1, "aix_usage_logs", "property_send"), rec("pressed_aix", 1.01, "messages", "aix_unknown"), rec("pressed_aix", 1.05, "messages", "aix_unknown"),
+    rec("sent_line", 1.1, "messages", null),
+    rec("pressed_aix", 5, "messages", "aix_unknown"), rec("pressed_aix", 5.02, "messages", "aix_unknown"), rec("pressed_aix", 9, "messages", "aix_unknown"),
+    rec("pressed_aix", 1.02, "messages", "aix_unknown", "c2"),
+  ];
+  const d = dedupePressedAix(recs);
+  assert.equal(d.dupTyped, 2, "同じ会話の ±10分に種類つきの行がある2通");
+  assert.equal(d.sameRun, 1, "種類つきの無い押しの2通目（3分以内）");
+  assert.deepEqual(d.kept.map((r) => `${r.conversation_id}:${r.kind}:${r.said_at.slice(11, 16)}`), ["c1:pressed_aix:01:00", "c1:sent_line:01:06", "c1:pressed_aix:05:00", "c1:pressed_aix:09:00", "c2:pressed_aix:01:01"], "別の会話の種類つきの行では落とさない・元の並び");
+  assert.equal(dedupePressedAix([rec("pressed_aix", 1, "aix_usage_logs", "estimate_sheet")]).kept.length, 1);
+});
+
+t("点検 3: 番の場面はお客様の束の文から（押した AIX の種類＝答えから作らない）", () => {
+  const ms = [cust(0, "ありがとうございます！"), tk(1, "御見積書を送ります", true, null), tk(1.05, "ご確認くださいませ")];
+  const [x] = fullTurnsOf(ms, [{ aix_type: "estimate_sheet", sent_at: at(1), created_at: at(1) }]);
+  assert.equal(x.act, "aix:estimate_sheet");
+  assert.equal(turnSceneOf(x.burstRaw), "ack", "答えは見積でも、場面はお客様の文（お礼）＝取り込みの AIX_SCENE なら cost になる所");
+  assert.equal(turnSceneOf("初期費用はいくらですか"), "cost");
+  assert.equal(turnSceneOf(""), null);
+  const [y] = fullTurnsOf([cust(0, "[画像]"), cust(0.1, "この物件どうですか"), tk(1, "確認します")], []);
+  assert.equal(y.burstRaw, "[画像]\nこの物件どうですか", "場面の読みは [画像] の通も入れる（取り込みの customerTurnBefore と同じ）");
+  assert.equal(y.burstText, "この物件どうですか", "合図の文は [画像] を外す（locateAt の turnText と同じ）");
+});
+
+t("点検 4: 地図に当てる材料から今の値を外す（状態・手で戻した印・ブレインの段階・状況・今の物件）", () => {
+  const input = { status: "lost", isPostApply: true, statusManualBackAt: at(1), brainPhase: "viewing", brainPhaseUpdatedAt: at(2), brainSituation: "x", brainProperty: null, messages: [], aixRows: [], recordedFacts: [], viewingHistory: [], sentProperties: [] } as unknown as CustomerStateInput;
+  const p = preTurnStateInput(input);
+  assert.equal(p.status, null); assert.equal(p.isPostApply, null); assert.equal(p.statusManualBackAt, null); assert.equal(p.brainPhase, null); assert.equal(p.brainPhaseUpdatedAt, null); assert.equal(p.brainSituation, null);
+  assert.equal(p.messages, input.messages, "番の材料（通・AIX・送った物件）はそのまま（番の時刻で切るのは cutAt）");
+  assert.equal(input.status, "lost", "元は書き換えない");
+});
+
+t("点検 5: 主の物差し（Wilson の幅・穴は n に入れない）・台帳の見込みの欄・前と後の答え合わせ", () => {
+  const ag = [...Array(977).fill("aix_match"), ...Array(562).fill("push_missed"), null, null];
+  const y = yardOf(ag);
+  assert.equal(y.n, 1539); assert.equal(y.k, 977); assert.equal(y.pct, 63.5);
+  assert.ok(y.halfPt! >= 2 && y.halfPt! <= 3, `幅 ±${y.halfPt}（統括役の ±2〜3点）`);
+  assert.deepEqual(yardOf([]), { k: 0, n: 0, pct: null, lo: null, hi: null, halfPt: null });
+  assert.equal(yardOf(["promise_match", "reply_invite", "reply_match", "other_aix"]).k, 3, "合う側は audit-route-progress-takeuchi と同じ4つ");
+  const ff = forecastFieldsOf(y, { fromDay: "2026-05-30", toDay: "2026-12-20" });
+  assert.equal(ff.forecast_metric, FULL_RECORD_METRIC); assert.equal(ff.forecast_before, 63.5); assert.equal(ff.forecast_before_n, 1539); assert.ok(Number(ff.forecast_low) < 63.5 && Number(ff.forecast_high) > 63.5);
+  const before = [{ conv: "a", at: at(1), agree: "aix_match" }, { conv: "a", at: at(2), agree: "push_missed" }, { conv: "b", at: at(3), agree: "aix_match" }, { conv: "c", at: at(4), agree: null }];
+  const after = [{ conv: "a", at: at(1), agree: "other_aix" }, { conv: "a", at: at(2), agree: "reply_invite" }, { conv: "b", at: at(3), agree: "aix_match" }, { conv: "d", at: at(5), agree: "aix_match" }];
+  assert.deepEqual(pairedAgreeDiff(before, after), { both: 3, better: 1, worse: 1, onlyBefore: 0, onlyAfter: 1, worseKeys: [`a|${at(1)}`] });
+});
+
+t("点検 2: 吹き出し（行）・番・会話の3つの数", () => {
+  const recs = [{ kind: "sent_line", conversation_id: "c1" }, { kind: "sent_line", conversation_id: "c1" }, { kind: "sent_line", conversation_id: "c2" }, { kind: "pressed_aix", conversation_id: "c1" }, { kind: "sent_line", conversation_id: "c3" }];
+  const u = unitCountsOf(recs, ["c1|0", "c1|0", "c2|3", "c1|0", null]);
+  assert.deepEqual(u.sent_line, { records: 4, turns: 2, convs: 3, outside: 1 });
+  assert.deepEqual(u.pressed_aix, { records: 1, turns: 1, convs: 1, outside: 0 });
 });
 
 console.log(`\n${n} ok`);

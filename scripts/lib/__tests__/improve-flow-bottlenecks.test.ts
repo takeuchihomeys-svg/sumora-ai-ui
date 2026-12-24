@@ -64,7 +64,7 @@ const green: FlowFacts = {
   nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
   examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
-  fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5 },
+  fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -701,13 +701,18 @@ t("全部の記録の番の表: 無い＝赤・読んでいない＝？・古い
   const v = fullRecordVerdict(f, now);
   assert.equal(v.state, "bad"); assert.match(v.why, /数えない番 22（49%/);
   assert.equal(fullRecordVerdict({ ...f, notInGuide: 2 }, now).state, "ok");
+  // 2026-12-25 1時 W2（統括役の点検 1）: 押した AIX の二重を落とす前の古い形は赤・追客の番の数は文に出す
+  { const old = fullRecordVerdict({ ...f, notInGuide: 2, dedup: false }, now); assert.equal(old.state, "bad"); assert.match(old.why, /二重/); }
+  assert.match(fullRecordVerdict({ ...f, notInGuide: 2, followup: 9, dedup: true }, now).why, /追客 9/);
   assert.equal(fullRecordVerdict({ ...f, notInGuide: 2, at: new Date(now - (FULL_RECORD_STALE_DAYS + 1) * 86_400_000).toISOString() }, now).state, "bad");
   { const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id); assert.equal(ids.indexOf("full_record_turns"), ids.indexOf("exam_guard_kinds") + 1, "W2 の行は守りの種類の行の後・研究の型の行（配列の最後）の前（12/25 統括役の合流）"); }
   const dir = mkdtempSync(join(tmpdir(), "fr-"));
   try {
     assert.equal(fullRecordFacts(dir), null, "表が無ければ null");
     writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, status: {} }));
-    assert.deepEqual(fullRecordFacts(dir), f);
+    assert.deepEqual(fullRecordFacts(dir), { ...f, dedup: false }, "二重を落とす前の古い形は dedup: false");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, followup: 7, dedup: { dupTyped: 3 }, status: {} }));
+    assert.deepEqual(fullRecordFacts(dir), { ...f, followup: 7, dedup: true });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

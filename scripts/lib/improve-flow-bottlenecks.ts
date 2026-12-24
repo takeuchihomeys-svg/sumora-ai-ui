@@ -251,7 +251,8 @@ const nullText = (g: ExamNullGroup) => `${g.label} ${g.nullProblems}/${g.problem
  *   「最初の通が AIX」「従業員が先に返し、同じ並びで竹内さんが続けた」番を数えていなかった（2会話の試しで 45番中 22）。
  *   赤＝表が無い・FULL_RECORD_STALE_DAYS 日より古い・地図の監査が数えない番の割合が FULL_RECORD_GUIDE_GAP_BAD を超える（直すまで赤のまま見せる）
  */
-export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number };
+/** 2026-12-25 1時 W2（統括役の点検）: followup＝追客の番の数・dedup＝押した AIX の二重を落とした後の表か（false＝落とす前の古い形＝作り直す） */
+export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number; followup?: number; dedup?: boolean };
 export const FULL_RECORD_STALE_DAYS = 8;
 export const FULL_RECORD_GUIDE_GAP_BAD = 0.10;
 export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
@@ -259,7 +260,8 @@ export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: n
   if (f === null) return { state: "bad", why: "全部の記録の番の表が無い（exam-cache/full-record/summary.json）" };
   const ageD = (nowMs - Date.parse(f.at)) / 86_400_000;
   const share = f.turns ? f.notInGuide / f.turns : 0;
-  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(share * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}）`;
+  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(share * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}${f.followup != null ? `・追客 ${f.followup}` : ""}）`;
+  if (f.dedup === false) return { state: "bad", why: `${base}・押した AIX の二重（AIX の送信の2通目以降）を落とす前の古い形＝full-record-turns.ts で作り直す` };
   if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
   if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: `${base}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
   return { state: "ok", why: base };
