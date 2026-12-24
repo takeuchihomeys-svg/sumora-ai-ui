@@ -54,7 +54,7 @@ t("8日分に足りなければ判断しない", () => assert.equal(metricsFlow(
 
 // ── 朝の報告の竹内さんの番の物差しが読める数か（12/24 W1・#1600・統括役の決め「n<10 の日が3日続いたら赤」）──
 t("12/24 の実物: 文が3日続けて0番・両方の行なし＝読めない組・一手は窓（growth:combo）で読める", () => {
-  const days = [
+  const days: Array<{ day: string; n: Record<string, number | null> }> = [
     { day: "2026-12-23", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
     { day: "2026-12-22", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
     { day: "2026-12-21", n: { reply_match: 0 } },

@@ -361,10 +361,10 @@ export function qualityFact(j: QualityJson | null | undefined, nights = 14, spen
     value: ratio(usable, runs), n: runs,
     sub: [
       ...(spend
-        ? [{ ja: `使えた1回あたりの費用（正: llm_usage_logs の控えの差・試験の ${spend.days}日 $${spend.examUsd.toFixed(2)}）`, value: usable ? Math.round((spend.examUsd / usable) * 100) / 100 : null, unit: "$" },
-          { ja: "使えた1回あたりの費用（照らし: 回の記録の額）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" }]
-        : [{ ja: "使えた1回あたりの費用（照らし: 回の記録の額・正の控えの差が読めない）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" }]),
-      { ja: `使えなかった額（${keys.length}晩）`, value: Math.round(wasted * 100) / 100, unit: "$" },
+        ? [{ ja: `使えた1回あたりの費用（正: llm_usage_logs の控えの差・試験の ${spend.days}日 $${spend.examUsd.toFixed(2)}）`, value: usable ? Math.round((spend.examUsd / usable) * 100) / 100 : null, unit: "$" as const },
+          { ja: "使えた1回あたりの費用（照らし: 回の記録の額）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" as const }]
+        : [{ ja: "使えた1回あたりの費用（照らし: 回の記録の額・正の控えの差が読めない）", value: usable ? Math.round((usd / usable) * 100) / 100 : null, unit: "$" as const }]),
+      { ja: `使えなかった額（${keys.length}晩）`, value: Math.round(wasted * 100) / 100, unit: "$" as const },
     ],
   };
 }

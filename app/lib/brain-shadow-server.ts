@@ -269,7 +269,7 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     // 1本目が比べられなかった番（off が無い）は足した対象も比べない（off を共有しているため）
     // SHADOW_MASK_APPLY_DOCS で門を通した番: 回せた行は on_marks に印・伏せきれず止めた行は error を ds_mask_stop: に言い直す（off の時は1字も変えない）
     Object.assign(row, shadowApplyDocsRowMark(row, applyDocsMasked));
-    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, __onMeta2: _m2, ...rest } = er; void _m; void _m2; return shadowApplyDocsRowMark({ ...rest, ms: row.ms }, applyDocsMasked); });
+    const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, __onMeta2: _m2, ...rest } = er; void _m; void _m2; return shadowApplyDocsRowMark<Record<string, unknown>>({ ...rest, ms: row.ms }, applyDocsMasked); });
     const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut]);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
     console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, flip: flipGuard || undefined, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
