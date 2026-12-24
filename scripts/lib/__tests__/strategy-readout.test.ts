@@ -2,8 +2,10 @@
 // 実行: npx tsx scripts/lib/__tests__/strategy-readout.test.ts（リポジトリの根から）
 // 見る物: 駅の順（申込以降＝申込）・次の駅に N 日以内に進んだか（後の番／節目／日の外／駅なし／戻り）・数える範囲（scope=in だけ・確かでない番）・
 //   葉と穴の数・駅ごとの進める／待つ・順位は minRankN 以上の葉だけ・答えの列（節目・結末）は葉の当てに効かない・出力に会話の id が出ない・朝の1行
-import { advancedWithin, isUncertainTurn, readoutOf, stationIndexOf, strategyMorningLine, MILESTONE_STATION, type FullTurn } from "../strategy-readout";
+import { advancedWithin, isUncertainTurn, readoutOf, stationIndexOf, strategyMorningLine, mapDisagreeOf, mapDisagreeLine, signalSyncProblems, MILESTONE_STATION, type FullTurn } from "../strategy-readout";
 import { MAIN_ROUTE } from "../../../app/lib/apply-route-map";
+import { STRATEGY_SIGNALS } from "../../../app/lib/strategy-table";
+import { SIGNALS } from "../full-record-turns";
 
 let ok = 0;
 let ng = 0;
@@ -106,6 +108,49 @@ const turn = (conv: string, d: number, station: string | null, act: string | nul
   const r0 = readoutOf([]);
   t("番が無い時は割合が —", r0.coverage.all === null && strategyMorningLine(r0).includes("葉に入る —"));
   t("既定の物差しは表の STRATEGY_MEASURE", r0.measure.days === 7 && r0.measure.minRankN === 10);
+}
+
+// ── 地図と違う一手の見張り（#1696 ⑤）・合図の名の揃い（2026-12-25 W1） ──
+{
+  const mk = (station: string | null, agree: string | null, o: Partial<FullTurn> = {}) => turn("convDDDD", 0, station, "reply:answer", { agree, ...o });
+  const rep = (k: number, f: () => FullTurn) => Array.from({ length: k }, f);
+  const xs: FullTurn[] = [
+    ...rep(7, () => mk("viewing_scheduled", "push_missed")),
+    ...rep(3, () => mk("viewing_scheduled", "aix_match")), // 内覧予定 7/10＝70%
+    ...rep(5, () => mk("estimate", "other_aix")),
+    ...rep(5, () => mk("estimate", "reply_invite")), // 見積 5/10＝50%（超えない）
+    ...rep(6, () => mk("viewed", "pushed_off_map")), // 内覧後 6/6 だが10番に足りない
+    mk("viewing_scheduled", "push_missed", { branch: "viewing_lapsed" }), // 分かれ道の番は数えない
+    mk("viewing_scheduled", "push_missed", { scope: "post_apply" }), // 申込以降は数えない
+    mk("viewing_scheduled", null), // 穴の番は数えない（noAgree）
+    mk(null, "push_missed"), // 駅なしは数えない
+  ];
+  const m = mapDisagreeOf(xs);
+  const vs = m.rows.find((r) => r.station === "viewing_scheduled");
+  t("地図: 内覧予定は 7/10（分かれ道・申込以降・穴・駅なしを数えない）", vs?.n === 10 && vs.bad === 7 && vs.rate === 0.7, vs);
+  t("地図: 合う側は全部の記録の主の物差しと同じ（AGREE_SIDE・reply_invite は合う側）", m.rows.find((r) => r.station === "estimate")?.bad === 5);
+  t("地図: 半分を超える駅は10番以上だけ（見積 50% は超えない・内覧後は6番）", m.over.map((r) => r.station).join() === "viewing_scheduled", m.over);
+  t("地図: 腕のある駅に印", vs?.arms === true && m.rows.find((r) => r.station === "estimate")?.arms === false);
+  t("地図: 駅は本線の順", m.rows.map((r) => r.station).join() === "estimate,viewing_scheduled,viewed", m.rows.map((r) => r.station));
+  t("地図: agree のある番と穴の番を数える", m.noAgree === 1 && m.withAgree === 26, { noAgree: m.noAgree, withAgree: m.withAgree });
+  const line = mapDisagreeLine(m);
+  t("地図: 朝の1行", line === "地図と違う一手が半分を超える駅 1（内覧予定 70%〔腕あり・段3待ち〕）（10番以上の駅）", line);
+  t("地図: minN を下げると内覧後も入る", mapDisagreeOf(xs, 5).over.map((r) => r.station).join() === "viewing_scheduled,viewed");
+  // 見張りの0を信じない: agree の欄が無い表（前の形の turns.jsonl）は「欄なし」と出す
+  const old = xs.map((x) => { const y = { ...x }; delete y.agree; return y; });
+  const m0 = mapDisagreeOf(old);
+  t("地図: agree の欄が無い表は 0 と言わない", m0.withAgree === 0 && mapDisagreeLine(m0).includes("agree の欄が無い") && !/駅 0/.test(mapDisagreeLine(m0)), mapDisagreeLine(m0));
+  const rAll = readoutOf(xs, { minRankN: 10 });
+  t("地図: 朝の1行に入る", strategyMorningLine(rAll).includes("・地図と違う一手が半分を超える駅 1（内覧予定 70%"), strategyMorningLine(rAll));
+  // 合図の名（全部の記録の表 → 作戦の表）
+  t("合図: 今の名簿は揃っている", signalSyncProblems(SIGNALS, STRATEGY_SIGNALS).length === 0, signalSyncProblems(SIGNALS, STRATEGY_SIGNALS));
+  t("合図: 作戦の表に無い名を止める", signalSyncProblems(["部屋を見たい", "新しい合図", "その他"], ["部屋を見たい", "その他"]).some((e) => e.includes("新しい合図")));
+  t("合図: 並びの違いを止める", signalSyncProblems(["遠方", "部屋を見たい", "その他"], ["部屋を見たい", "遠方", "その他"]).includes("合図の並びが違う"));
+  t("合図: その他が最後でないのを止める", signalSyncProblems(["その他", "遠方"], ["遠方", "その他"]).some((e) => e.includes("最後")));
+  t("合図: 作戦の表だけにある名は止めない（全部の記録の表が後から足す間）", signalSyncProblems(["部屋を見たい", "その他"], ["部屋を見たい", "申込の意思", "その他"]).length === 0);
+  t("合図: 申込の意思はその他の前", STRATEGY_SIGNALS.indexOf("申込の意思") === STRATEGY_SIGNALS.length - 2);
+  const unk = readoutOf([turn("convEEEE", 0, "proposing", "reply:answer", { signal: ["見たことの無い合図"] })]);
+  t("合図: 作戦の表に無い合図の番を数えて朝の1行に出す", unk.unknownSignals["見たことの無い合図"] === 1 && strategyMorningLine(unk).includes("作戦の表の合図に無い合図 見たことの無い合図 1番"), unk.unknownSignals);
 }
 
 console.log(`strategy-readout: ${ok} ok / ${ng} ng`);
