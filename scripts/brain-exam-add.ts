@@ -49,6 +49,8 @@ import { sceneSliceOf } from "./lib/exam-after-ours";
 // 2026-12-24 W2（台帳 #1622・統括役の頼み）: 問題が試す竹内さんの決めの欄（形は decision-exam-align の linked と同じ {kb, move, polarity, quote}）
 import { parseDecisionArg, DECISION_ARG_HELP, type ProblemDecision } from "./lib/exam-problem-decisions";
 import { decisionGateRefusal } from "./lib/exam-problem-decisions-server";
+// 2026-12-25 W2（台帳 #1708 段2 ①②・作戦の表 #1681）: 問題の作戦の欄（全部の記録の表から費用0）と足す入口の門
+import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE, type ExamOutcome, type ExamStrategy } from "./lib/exam-strategy-fields";
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
 function nextNumber(spec: ExamSpec[]): number { try { return nextIdNumber(spec, ensureLedger(examCacheRoot(), process.cwd(), spec)); } catch { return nextIdNumber(spec, null); } }
@@ -87,6 +89,14 @@ export type ExamSpec = {
    *   問題の中身の hash（problemHash）・正解の hash（specHashOf）には入れない＝付けても前の取り置き・共有の置き場を作り直さない
    */
   decisions?: ProblemDecision[];
+  /**
+   * 2026-12-25 W2（台帳 #1708 段2 ①・作戦の表 #1681 と組）: この番の竹内さんの作戦（全部の記録の表 <exam-cache>/full-record/turns.jsonl から費用0・scripts/lib/exam-strategy-fields.ts）。
+   *   strategy＝作戦の表の葉（葉 id・作戦・考え方・進める／待つ・葉に入らない訳）・station＝番の駅・aimStation＝竹内さんの一手がめがけた所（全部の記録の aim の言葉）・
+   *   nextMoves＝竹内さんのこの番と次の番の一手・outcome＝会話の結末と番の後の最初の節目（deal_outcomes は表が会話ごとに合わせ済み）。
+   *   足す入口（--add・--add-batch・realmiss-add-watch）は付けられない問題を断る（止める EXAM_ADD_STRATEGY_GATE=off・writer:"employee" は通す）。
+   *   今ある問題は scripts/exam-problem-strategy.ts --apply が付ける。problemHash・specHashOf に入れない（decisions と同じ＝付けても前の取り置き・共有の置き場を作り直さない）
+   */
+  strategy?: ExamStrategy; station?: string | null; aimStation?: string | null; nextMoves?: string[]; outcome?: ExamOutcome;
 };
 export type ExamMsg = {
   s: "customer" | "staff"; t: string; aix: boolean; ago: number;
@@ -380,6 +390,8 @@ async function add() {
   // 2026-12-24 W2（#1622）: 試す決めの欄の門（欄が無い・形が違う・退役した決め・正解と食い違う・その一手を試していない → 足さない）
   const refusal = await decisionGateRefusal(sb, s);
   if (refusal) throw new Error(refusal);
+  // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表にこの番の竹内さんの一手が無い問題は足さない）。付けられる時は欄を付ける
+  { const st = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRoot())); const r = strategyGateRefusal(s, st); if (r) throw new Error(r); if (st.idx) Object.assign(s, withStrategyFields(s as unknown as Record<string, unknown>, st.idx).p); }
   const built = await buildProblem(s);
   if (typeof built === "string") throw new Error(`この番は問題にできません: ${built}`);
   writeFileSync(SPEC_FILE, JSON.stringify([...spec, s], null, 1)); noteIds([...spec, s]);
@@ -497,10 +509,13 @@ async function addBatch() {
   const spec = readSpec(), probs = readProblems();
   let n = nextNumber(spec) - 1;
   const skipped: string[] = [];
+  const strategyLoaded = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRoot()));
   for (const it of items) {
     if (!it.conv || !it.at || !it.type || !it.accept?.length || !it.why) { skipped.push(`${it.conv}: 必須が無い`); continue; }
     // 2026-12-24 W2（#1622）: 試す決めの欄（decisions）の門＝欄が無い・正解と食い違う番は足さない
     { const refusal = await decisionGateRefusal(sb, it as never); if (refusal) { skipped.push(`${it.conv} ${it.at}: ${refusal}`); continue; } }
+    // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表は1回だけ読む）。付けられる時は欄を付ける
+    { const r = strategyGateRefusal(it, strategyLoaded); if (r) { skipped.push(`${it.conv} ${it.at}: ${r}`); continue; } if (strategyLoaded.idx) Object.assign(it, withStrategyFields(it as unknown as Record<string, unknown>, strategyLoaded.idx).p); }
     if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000 && !!s.pcAssume === !!it.pcAssume)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
     const s: ExamSpec = { ...it, id: `q${String(n + 1).padStart(3, "0")}`, addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: it.addedBy ?? "brain-exam-add --add-batch" } as ExamSpec;
     const built = await buildProblem(s);

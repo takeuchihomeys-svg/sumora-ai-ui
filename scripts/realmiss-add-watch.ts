@@ -22,6 +22,8 @@ import { burstRouteOf, missSpecOf, problemPiiLeft, tableTag, type RealmissRow, t
 import { DECISION_TAG_RE } from "./lib/realmiss-compare";
 import { deriveDecisions, parseDecisionArg, type ProblemDecision } from "./lib/exam-problem-decisions";
 import { decisionGateRefusal, kbSetsForIds } from "./lib/exam-problem-decisions-server";
+import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE } from "./lib/exam-strategy-fields"; // 2026-12-25 W2（#1708 ②）: 作戦の欄の門
+import { examCacheRoot as examCacheRootOf } from "./lib/llm-cassette";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -91,6 +93,7 @@ async function main() {
   const tagKb = (t: string) => /^決め[:：]([0-9a-f]{8})/.exec(t)?.[1] ?? null;
   const tagKbs = [...new Set(items.flatMap((it) => it.spec.tags.map(tagKb).filter((x): x is string => !!x)))];
   const kbs = tagKbs.length ? await kbSetsForIds(sb, tagKbs) : null;
+  const strategyLoaded = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRootOf()));
   for (const it of [...items]) {
     const ds: ProblemDecision[] = [...(decArgs.get(it.r.id) ?? [])];
     for (const t of it.spec.tags) {
@@ -99,7 +102,11 @@ async function main() {
     }
     if (ds.length) it.spec.decisions = ds;
     const refusal = await decisionGateRefusal(sb, it.spec);
-    if (refusal) { skips.push(`#${it.r.id}: ${refusal}`); items.splice(items.indexOf(it), 1); }
+    if (refusal) { skips.push(`#${it.r.id}: ${refusal}`); items.splice(items.indexOf(it), 1); continue; }
+    // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表にこの番の竹内さんの一手が無い番は足さない）。付けられる時は欄を付ける
+    const sr = strategyGateRefusal(it.spec as never, strategyLoaded);
+    if (sr) { skips.push(`#${it.r.id}: ${sr}`); items.splice(items.indexOf(it), 1); continue; }
+    if (strategyLoaded.idx) Object.assign(it.spec, withStrategyFields(it.spec as unknown as Record<string, unknown>, strategyLoaded.idx).p);
   }
   console.log(`■ 見張りの番 ${ids.length}・足す ${items.length}・飛ばす ${skips.length}`);
   for (const s of skips) console.log(`  飛ばす ${s}`);

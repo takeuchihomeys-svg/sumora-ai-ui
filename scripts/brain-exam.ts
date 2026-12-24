@@ -1565,7 +1565,6 @@ async function prepareMainBaseline(): Promise<boolean> {
         atomicWriteJson(pinsFile, pins);
         if (mode === "run") console.log(`  前の main の答えの控え: ${mine.size}/${ids.length}問（${[...mine].map(([id, s]) => `${id}←${s.dir ?? "?"}`).slice(0, 6).join(" ")}${mine.size > 6 ? " …" : ""}）＝要求が同じ段は前の答えを使う（呼ばない）`);
       }
-      // 2026-12-25 作業員W2（#1680）: OpenAI の余りの回数は親が持つ子の取り分の残りだけ渡す（塊の子は別の process＝同じ値を渡すと塊の数だけ増える）
       // 2026-12-25 作業員W2（#1680 ③）: 前（main）を作る子は OpenAI の余りを使わない（名簿 "-"・取り置きが OpenAI の答えを見分けられない）
       // 2026-12-25 統括役（tsc-merge-1225i の型エラー TS2322）: NodeJS.ProcessEnv は Next の型で NODE_ENV が要る＝空の {} を入れられない。足す分だけの形にする
       const spareEnv: Record<string, string> = (process.env.EXAM_OPENAI_SPARE ?? "").trim().toLowerCase() === "on" ? { [SPARE_PROBLEMS_ENV]: SPARE_NONE, EXAM_OPENAI_SPARE_MAX_CALLS: "0" } : {};

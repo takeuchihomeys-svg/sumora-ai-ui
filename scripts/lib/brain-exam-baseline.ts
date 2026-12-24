@@ -48,6 +48,8 @@ export function problemHash(p: unknown): string {
     delete rest.staffDelayMin;
     // 2026-12-24 W2（台帳 #1622）: 試す決めの欄（decisions）も問題の中身でない＝付けても前の取り置き・揺れの記録を作り直さない（欄の無い問題の hash は変わらない）
     delete rest.decisions;
+    // 2026-12-25 W2（台帳 #1708）: 作戦の欄（strategy・station・aimStation・nextMoves・outcome＝全部の記録の表から付ける）も問題の中身でない（exam-strategy-fields.STRATEGY_FIELD_KEYS と同じ名）
+    delete rest.strategy; delete rest.station; delete rest.aimStation; delete rest.nextMoves; delete rest.outcome;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);

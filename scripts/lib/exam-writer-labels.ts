@@ -115,6 +115,8 @@ export function problemHash(p: unknown): string {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
   if (p && typeof p === "object" && !Array.isArray(p) && "builtAt" in (p as Record<string, unknown>)) {
     const rest = { ...(p as Record<string, unknown>) }; delete rest.builtAt; delete rest.staffDelayMin;
+    // 2026-12-25 W2（台帳 #1708）: 作戦の欄も外す（brain-exam-baseline.problemHash と同じ・今ある問題に欄は無い＝今の札の hash は変わらない）
+    delete rest.strategy; delete rest.station; delete rest.aimStation; delete rest.nextMoves; delete rest.outcome;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);
