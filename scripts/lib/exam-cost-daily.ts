@@ -22,6 +22,24 @@ export function nightCostsOf(rows: readonly CostRow[]): NightCost[] {
   return [...by.values()].map((c) => ({ ...c, main: r2(c.main), own: r2(c.own), other: r2(c.other), total: r2(c.total), ownRoutes: c.ownRoutes.sort((a, b) => b.usd - a.usd) })).sort((a, b) => a.night.localeCompare(b.night));
 }
 
+/**
+ * 2026-12-24 作業員W2（#1669 追記・統括役「exam_cost_usd $29.05 と exam_cost:total $7.93 が食い違う」）: 2つの数が数えている物
+ *   exam_cost_usd（self-improve）＝exam_runs の cost_usd を「前の24時間」で足した物。今までは作った時刻（created_at）で窓を切っていた＝取り込み直しの行も入る
+ *     （12/23 は 12/15〜21 に流れた 180行 $21.28 が 10:26 にまとめて作られ、$29.05 と出た・窓の中で本当に流れた 78行は $7.77）
+ *   exam_cost:total（このファイル・audit-exam-cost-daily）＝llm_usage_logs の名札（script:brain-exam*）で晩ごとに数えた本当の払い（正・11/28 の決め）。
+ *   そろえ方: 朝の1枚も流した時刻（ran_at・無ければ created_at）で窓を切る（下の examRunsWindow）。残る差は判定（DeepSeek 直・記録の外）と窓の端だけ
+ */
+export function examRunsWindow<T extends { ran_at?: string | null; created_at?: string | null }>(rows: ReadonlyArray<T>, sinceMs: number, untilMs: number): T[] {
+  return rows.filter((r) => { const t = Date.parse(String(r.ran_at ?? r.created_at ?? "")); return Number.isFinite(t) && t >= sinceMs && t < untilMs; });
+}
+/** 2つの数（exam_runs の前の24時間・名札の晩の計）の食い違いの見張り（純）。差が $1 かつ大きい方の3割を超えたら ⚠ の1行・揃っていれば null */
+export function examCostGapLine(runsUsd: number, nightTotal: number | string | null | undefined): string | null {
+  const t = nightTotal == null || nightTotal === "" ? NaN : Number(nightTotal); // DB の numeric は文字で来ることがある
+  if (!Number.isFinite(t) || !Number.isFinite(runsUsd)) return null;
+  const gap = Math.abs(runsUsd - t);
+  if (gap <= 1 || gap <= 0.3 * Math.max(runsUsd, t)) return null;
+  return `  - ⚠ 試験の費用の2つの数が食い違う: exam_runs（流した時刻で前の24時間）$${runsUsd.toFixed(2)}／名札の計（exam_cost:total）$${t.toFixed(2)}＝取り込み直しの行・名札の無い試験・判定の費用を確かめる（scripts/lib/exam-cost-daily.ts の説明）`;
+}
 /** quality_daily の行（day＝晩・scope all・exam_cost:<分け>） */
 export function qualityRowsOf(c: NightCost, source: string) {
   const base = { day: c.night, scope: "all", source };

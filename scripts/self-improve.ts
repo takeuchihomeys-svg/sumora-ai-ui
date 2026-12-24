@@ -1009,11 +1009,13 @@ async function main() {
   if (Object.keys(ed.features).length) lines.push(`- ピックアップの直しの中身（竹内さん）: ${Object.entries(ed.features).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
 
   // 2 外れ: 試験（前の24時間の exam_runs）
-  const { data: er } = await sb.from("exam_runs").select("label,cost_usd,summary").gte("created_at", new Date(now - 86_400_000).toISOString()).limit(300);
-  const runs = (er ?? []) as Array<{ label: string; cost_usd: number | null; summary: string | null }>;
+  // 2026-12-24 作業員W2（#1669 追記）: 流した時刻（ran_at）で前の24時間を数える（作った時刻だと取り込み直しの行が入る・12/23 は $29.05＝本当は $7.77・名札の払い exam_cost:total $7.93）
+  //   DB は作った時刻で広めに引き（作った時刻≧流した時刻）、窓は examRunsWindow で切る（scripts/lib/exam-cost-daily.ts に2つの数の違い）
+  const { data: er } = await sb.from("exam_runs").select("label,cost_usd,summary,ran_at,created_at").gte("created_at", new Date(now - 86_400_000).toISOString()).limit(1000);
+  const runs = (await import("./lib/exam-cost-daily")).examRunsWindow((er ?? []) as Array<{ label: string; cost_usd: number | null; summary: string | null; ran_at: string | null; created_at: string | null }>, now - 86_400_000, now + 60_000);
   const worse = runs.filter((r) => /確かな悪化 [1-9]/.test(String(r.summary ?? "")));
   const cost = Math.round(runs.reduce((a, r) => a + Number(r.cost_usd ?? 0), 0) * 100) / 100;
-  if (!only || doCandidates) lines.push("### 試験（前の24時間）", `- 本 ${runs.length}・費用 $${cost}・確かな悪化のあった本 ${worse.length}${worse.length ? `（${worse.slice(0, 5).map((r) => r.label).join("・")}）` : ""}`, "");
+  if (!only || doCandidates) lines.push("### 試験（前の24時間）", `- 本 ${runs.length}・費用 $${cost}（exam_runs の cost_usd・流した時刻で数える・本当の払いは名札で数えた exam_cost:total）・確かな悪化のあった本 ${worse.length}${worse.length ? `（${worse.slice(0, 5).map((r) => r.label).join("・")}）` : ""}`, "");
   // 2026-11-27 作業員L（作業員A の #817 の欄に渡す）: 晩の空き枠の1行
   let nightCapLine: string | null = null;
   // 2026-11-24 作業員L（台帳 #686・竹内さん「試験の費用も抑えて、質も上げていく仕組み」）: 試験の効率の物差し（scripts/audit-night-cost.ts --write が書いた test:efficiency:*）を1行で
@@ -1121,6 +1123,8 @@ async function main() {
     const { data: ec0 } = await sb.from("quality_daily").select("day, metric, value, detail").eq("scope", "all").like("metric", "exam_cost:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(8);
     const ec = ((ec0 ?? []) as Array<{ day: string; metric: string; value: number | null; detail?: unknown }>).filter((r, _i, a) => r.day === a[0]?.day);
     if (ec.length) lines.push(...(await import("./lib/exam-cost-daily")).examCostMorningLines(ec));
+    // 2026-12-24 作業員W2（#1669 追記）: 2つの数の食い違いの見張り（12/23 は $29.05 と $7.93）
+    if (ec.length) { const gl = (await import("./lib/exam-cost-daily")).examCostGapLine(cost, ec.find((r) => r.metric === "exam_cost:total")?.value ?? null); if (gl) lines.push(gl); }
   }
   // 2026-11-28 作業員L（台帳 #806 お客様のカルテ）: 晩の費用0の仕事（scripts/audit-customer-karte.ts --write）が書いた quality_daily karte:*（一番新しい日）の1行
   if (!only || doCandidates) {
