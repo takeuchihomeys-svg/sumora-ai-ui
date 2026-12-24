@@ -143,6 +143,8 @@ export type FlowFacts = {
   allTests?: AllTestsFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
+  /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
+  changedTests?: ChangedTestsFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -417,6 +419,52 @@ export function allTestsVerdict(f: AllTestsFact | null | undefined, nowMs: numbe
   if (f.notRun7d) bits.push(`7日で回っていない ${f.notRun7d}`);
   if (bits.length) return { state: "bad", why: `${bits.join("・")}${kr}｜${head}` };
   return { state: "ok", why: `main で落ちている 0・門で止めた 0${kr}｜${head}` };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1709・統括役 12/25 05:36「流れの点検に「main の頭の sha（または合流の sha）に changed-tests の記録があり NG 0」の行（赤は #1709 に結ぶ）」）:
+ *   rec＝main の頭と同じ sha の記録（exact）か、無ければ頭の祖先で一番新しい記録（作業中でない物）。sinceFiles＝その記録の後に main で変わったコードと試験のファイル。
+ *   赤＝記録が無い・main の頭（または祖先）の記録が無い・記録で NG か時間切れ・祖先の記録の後にコードか試験が変わった（合流の後に回していない）。
+ *   古い pre-commit（#822）は 11/28 から動いていなかったのに誰も気づかなかった（回したかが見えなかった）＝回したかを見える形にする
+ */
+export type ChangedTestsFact = {
+  mainHead: string | null; records: number; exact: boolean; sinceFiles: string[];
+  rec: { head: string; at: string; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number } | null;
+};
+export function changedTestsVerdict(f: ChangedTestsFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "changed-tests の回の記録が無い（exam-cache/changed-tests/runs.jsonl）＝合流の後に回していない（または CHANGED_TESTS_RECORD=off）" };
+  if (!f.mainHead) return { state: "unknown", why: "origin/main の頭を読めない" };
+  const s8 = (x: string) => x.slice(0, 9);
+  if (!f.rec) return { state: "bad", why: `main の頭 ${s8(f.mainHead)} とその祖先に changed-tests の記録が無い（記録 ${f.records} 行）＝合流の後に回していない` };
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const r = f.rec;
+  const tail = `｜記録 ${s8(r.head)}${f.exact ? "＝main の頭" : `（main の頭 ${s8(f.mainHead)} の祖先）`}・${jst(r.at)}・回した ${r.ran}・OK ${r.ok}${r.knownRed ? `・既知の赤 ${r.knownRed}` : ""}${r.skipped ? `・上限で回していない ${r.skipped}` : ""}`;
+  if (r.ng || r.to) return { state: "bad", why: `main の頭の changed-tests で NG ${r.ng}・時間切れ ${r.to}${tail}` };
+  if (!f.exact && f.sinceFiles.length) return { state: "bad", why: `記録の後に main でコードと試験が ${f.sinceFiles.length} ファイル変わった（${f.sinceFiles.slice(0, 3).join("・")}${f.sinceFiles.length > 3 ? "・ほか" : ""}）＝その後に回していない（--base=${s8(r.head)} で回すと足りる）${tail}` };
+  return { state: "ok", why: `main の頭の changed-tests の記録あり・NG 0・時間切れ 0${tail}` };
+}
+/** runs.jsonl の行から、main の頭の記録を選ぶ（作業中の記録は数えない・新しい順）。祖先かとその後の変わったファイルは git で（引数で渡す）。純関数に近い */
+export function changedTestsFactOf(text: string, mainHead: string | null, isAncestor: (a: string, b: string) => boolean, changedSince: (a: string, b: string) => string[]): ChangedTestsFact | null {
+  const rows = text.split(/\r?\n/).filter((l) => l.trim()).slice(-300).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return null; } })
+    .filter((x): x is Record<string, unknown> => !!x && typeof x.head === "string" && typeof x.at === "string");
+  if (!rows.length) return null;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const recOf = (x: Record<string, unknown>) => ({ head: String(x.head), at: String(x.at), ran: n(x.ran), ok: n(x.ok), ng: n(x.ng), to: n(x.to), knownRed: n(x.knownRed), skipped: n(x.skipped) });
+  const clean = rows.filter((x) => x.dirty !== true).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (!mainHead) return { mainHead: null, records: rows.length, exact: false, sinceFiles: [], rec: null };
+  const exact = clean.find((x) => x.head === mainHead);
+  if (exact) return { mainHead, records: rows.length, exact: true, sinceFiles: [], rec: recOf(exact) };
+  const seen = new Set<string>();
+  for (const x of clean) {
+    const h = String(x.head);
+    if (seen.has(h)) continue;
+    seen.add(h);
+    if (seen.size > 10) break;
+    if (!isAncestor(h, mainHead)) continue;
+    return { mainHead, records: rows.length, exact: false, sinceFiles: changedSince(h, mainHead), rec: recOf(x) };
+  }
+  return { mainHead, records: rows.length, exact: false, sinceFiles: [], rec: null };
 }
 
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
@@ -1149,6 +1197,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["02bcc683"],
     ledgerItem: 1709,
     judge: (f) => allTestsVerdict(f.allTests, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1709・統括役 12/25 05:36「changed-tests が回るたびに…1行・流れの点検に main の頭の sha に記録があり NG 0 の行」）: 上の changedTestsVerdict の注
+    id: "changed_tests_main_head",
+    label: "合流の後に変えたファイルの試験を回し、main の頭で NG 0（changed-tests の記録）",
+    must: "exam-cache/changed-tests/runs.jsonl に origin/main の頭（または頭の祖先で、その後にコードと試験の変更が無い sha）の記録があり NG 0・時間切れ 0",
+    owner: "統括役",
+    next: "合流の後（tsc の直しのコミットの後も）に npx tsx scripts/changed-tests.ts --base=<合流の前の sha か前の記録の sha> を回す（回すと記録が1行増える）・NG は1行ずつ: 試験が古いのか（当て方を今の決まりに）コードが壊れたのかを分けて直す",
+    kb: ["02bcc683"],
+    ledgerItem: 1709,
+    judge: (f) => changedTestsVerdict(f.changedTests),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
