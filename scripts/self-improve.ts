@@ -1333,6 +1333,14 @@ async function main() {
         if (adv.line) lines.push(adv.line);
       }
     } catch { /* 案は出さないだけ */ }
+    // 2026-12-25 W1（#1677 ②・統括役 12/24 夜）: 影（PROVIDER_SHADOW）の費用は 12/10〜24 記録されていなかった＝記録の無い回を同じ要求の Claude の行から見積もる1行（幅つき）
+    // 2026-12-25 統括役（合流）: W2 #1625 の控え（budget:month_sums）の形に合わせ、OpenAI の額は credits の OpenAI の行から読む（W1 の版は monthSums の ms.openaiUsd）
+    try {
+      const [{ loadShadowCostEstimate, shadowCostLine }, { openaiWindowStart }, { altPriceOf }] = await Promise.all([import("./lib/shadow-cost-estimate"), import("../app/lib/llm-budget-route"), import("../app/lib/llm-price")]);
+      const est = await loadShadowCostEstimate(sb as never, openaiWindowStart(bc, now), altPriceOf(process.env.PROVIDER_SHADOW_MODEL_FOR_ESTIMATE ?? "gpt-6.2-sol"));
+      const openaiNow = credits.find((c) => c.provider === "OpenAI")?.spentUsd ?? 0;
+      if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: openaiNow, allowanceUsd: bc.openaiAllowanceUsd }));
+    } catch (e) { console.warn("[self-improve] 影の費用の見積もりを作れない:", e instanceof Error ? e.message : String(e)); }
     for (const c of credits) spendRows.push({ metric: `cost:${c.provider.toLowerCase()}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${c.provider.toLowerCase()}_month_forecast_usd`, value: c.forecastUsd, n: null });
     if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
   } catch (e) { sectionFail("API の使用額", e); }
