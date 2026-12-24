@@ -91,7 +91,7 @@ async function main() {
     const { peeks, ...counts } = r;
     out.records = counts;
     console.log(`①記録: ${write ? "書いた" : "dry（書かない）"} 作った ${Object.values(r.built).reduce((a, b) => a + (b ?? 0), 0)}行（${Object.entries(r.built).map(([k, v]) => `${k} ${v}`).join("・")}）` +
-      `${write ? `・新しく ${r.written}・既に ${r.already}・退役の書き足し ${r.retiredMarked}` : ""}・二重の印 ${r.merges.applied}/${r.merges.built}（表の行へ ${r.merges.unresolved}・足した ${r.merges.existingUpdated}・行が無い ${r.merges.missing}）・${Math.round(r.ms / 1000)}秒${r.timeBudgetHit ? "・時間切れ" : ""}`);
+      `${write ? `・新しく ${r.written}・既に ${r.already}・退役の書き足し ${r.retiredMarked}` : ""}・二重の印 ${r.merges.applied}/${r.merges.built}（表の行へ ${r.merges.unresolved}・足した ${r.merges.existingUpdated}・行が無い ${r.merges.missing}・2通目以降を1回の押しへ ${r.merges.pressOnce ?? 0}）・${Math.round(r.ms / 1000)}秒${r.timeBudgetHit ? "・時間切れ" : ""}`);
     console.log(`   読んだ数: ${Object.entries(r.read).map(([k, v]) => `${k} ${v}`).join("・")}`);
     console.log(`   入れなかった数: ${Object.entries(r.skipped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
     const gaps = Object.entries(r.identity ?? {}).filter(([, v]) => v.gap !== 0);

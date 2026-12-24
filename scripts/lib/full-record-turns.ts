@@ -19,6 +19,8 @@ import { isAddonAfterAix } from "../../app/lib/closing-chance";
 import { resolveReplyScene } from "../../app/lib/reply-scene";
 import type { CustomerStateInput } from "../../app/lib/customer-state";
 import { wilson } from "./prod-yardstick";
+// 2026-12-25 5時 W2（#1682 決め2）: 押した AIX の1回＝1行の線の正本（取り込みも同じ線で1回の押しを1行にする・ここの dedupePressedAix は前に入った行を落とす読み手の関所）
+import { PRESS_DUP_MS, BUBBLE_GAP_MS, isUnknownPress, pressGroupsOf, type PressRowLite } from "../../app/lib/takeuchi-press-once";
 
 export type FMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; staff_writer_source?: string | null; is_aix_generated?: boolean | null; image_url?: string | null; image_expires_at?: string | null };
 export type FAix = { aix_type: string | null; sent_at: string | null; created_at: string };
@@ -254,28 +256,14 @@ export function majorityOf(xs: ReadonlyArray<string | null>): string | null {
  *   1通目にだけ当てる（取り込みの usedAix）＝2通目以降は messages 由来の aix_unknown の行になる。12/25 本番: messages 由来 2,151 のうち 2,150 が同じ会話の ±10分に
  *   種類つきの行（aix_usage_logs 由来 1,054）を持つ＝1回の押しが「1＋通の数」で数わっていた（番ごとの moves.pressed_aix・記録の数・場面の多数決）。
  *   同じ会話の ±PRESS_DUP_MS に種類つきの行がある aix_unknown を落とし、残った aix_unknown は BUBBLE_GAP_MS 以内の続きを1回にまとめる
+ *   2026-12-25 5時 W2（#1682 決め2）: 線は app/lib/takeuchi-press-once.pressGroupsOf（取り込みと同じ線）。名前・引数・結果は前のまま（前の形と同じか試験で見る）。
+ *   取り込みが1回の押しを1行にした後も、前に入った行（消さない）はここで落とす＝読み手の関所（takeuchi-press-readers）は残す
  */
-export const PRESS_DUP_MS = 10 * 60_000;
-export const BUBBLE_GAP_MS = 3 * 60_000;
-export type RecLite = { kind: string; said_at: string; conversation_id: string | null; source_table?: string | null; scene_raw?: string | null };
-export function isUnknownPress(r: RecLite): boolean {
-  return r.kind === "pressed_aix" && r.source_table === "messages" && String(r.scene_raw ?? "aix_unknown").startsWith("aix_unknown");
-}
+export { PRESS_DUP_MS, BUBBLE_GAP_MS, isUnknownPress };
+export type RecLite = PressRowLite;
 export function dedupePressedAix<T extends RecLite>(recs: ReadonlyArray<T>): { kept: T[]; dupTyped: number; sameRun: number } {
-  const typedBy = new Map<string, number[]>();
-  for (const r of recs) if (r.kind === "pressed_aix" && !isUnknownPress(r)) { const c = r.conversation_id ?? ""; (typedBy.get(c) ?? typedBy.set(c, []).get(c)!).push(Date.parse(r.said_at)); }
-  const order = recs.map((r, idx) => ({ r, idx })).sort((a, b) => a.r.said_at.localeCompare(b.r.said_at) || a.idx - b.idx);
-  const keep = new Set<number>(); const lastUnknown = new Map<string, number>();
-  let dupTyped = 0, sameRun = 0;
-  for (const { r, idx } of order) {
-    if (!isUnknownPress(r)) { keep.add(idx); continue; }
-    const t = Date.parse(r.said_at), c = r.conversation_id ?? "";
-    if ((typedBy.get(c) ?? []).some((x) => Math.abs(x - t) <= PRESS_DUP_MS)) { dupTyped++; continue; }
-    const last = lastUnknown.get(c); lastUnknown.set(c, t);
-    if (last != null && t - last <= BUBBLE_GAP_MS) { sameRun++; continue; }
-    keep.add(idx);
-  }
-  return { kept: recs.filter((_, idx) => keep.has(idx)), dupTyped, sameRun };
+  const g = pressGroupsOf(recs);
+  return { kept: recs.filter((_, idx) => g[idx].into == null), dupTyped: g.filter((x) => x.why === "typed").length, sameRun: g.filter((x) => x.why === "same_run").length };
 }
 
 /**
