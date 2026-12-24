@@ -139,6 +139,8 @@ export type FlowFacts = {
   strategyReadout?: StrategyReadoutFact | null;
   /** 2026-12-25 作業員W1（#1700・統括役 12/25 4時）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind）と回の記録の新しい5回（cron_run_logs の conductor-reflection）。読めなければ null・読んでいなければ undefined */
   reflection?: ReflectionFlowFact | null;
+  /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（exam-cache/all-tests-night.json）。無ければ null・読んでいなければ undefined */
+  allTests?: AllTestsFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
 };
@@ -373,6 +375,48 @@ export function reflectionQuestionVerdict(f: ReflectionFlowFact | null | undefin
   if (last.weak === 0) return { state: "ok", why: `${jst(last.at)} の回は弱い場面なし＝問いの要らない週（${q}）` };
   if (last.weak == null) return { state: "bad", why: `${q}・回の記録（${jst(last.at)}）に弱い場面の数が無い＝直す前の route のまま（本番に届いていない）` };
   return { state: "bad", why: `弱い場面 ${last.weak} なのに問いが入っていない（${jst(last.at)}・問い ${last.asked ?? "?"}${err(last)}・${q}）` };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1709 ②・統括役 12/25 05:05「main で落ちている数＝0 が緑・赤は #1709 に結ぶ」・KB 02bcc683）:
+ *   全部の試験の晩の回し（scripts/all-tests-night.ts・晩の費用0の仕事の一番後）の要約 exam-cache/all-tests-night.json。
+ *   赤＝要約が無い・ALL_TESTS_STALE_HOURS 時間より古い・main で落ちている試験がある（名前と落ちた日）・門で止めた試験がある（外す名簿に理由つきで足す）・7日で回っていない試験がある。
+ *   12/25 に合流で見つかった2本（exam-env-check は 12/15 から・exam-service-key-refresh は 12/24 から）は、全部を回す仕事が無く10日と1日気づかれなかった。時刻が読めない時は新しいと読まない（赤）
+ */
+/** failing の knownRed＝既知の赤（拡張の _known-red.json・前の pre-commit の knownFail・持ち主と台帳つき）＝名と数は出すが赤にしない */
+export type AllTestsFact = { at: string; failing: Array<{ test: string; since: string | null; mark: string; knownRed?: boolean }>; guarded: Array<{ test: string; reason: string | null }>; notRun7d: number; neverRun: number; ranNow: number; considered: number };
+export const ALL_TESTS_STALE_HOURS = 30;
+/** all-tests-night.json の中身から事実を作る（at が無い・読めない形は null）。純関数 */
+export function allTestsFactOf(j: unknown): AllTestsFact | null {
+  if (!j || typeof j !== "object") return null;
+  const o = j as Record<string, unknown>;
+  if (typeof o.at !== "string" || !o.at) return null;
+  const arr = (x: unknown) => (Array.isArray(x) ? x : []) as Array<Record<string, unknown>>;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  return {
+    at: o.at,
+    failing: arr(o.failing).map((r) => ({ test: String(r.test ?? ""), since: typeof r.since === "string" ? r.since : null, mark: String(r.mark ?? "NG"), ...(r.knownRed === true ? { knownRed: true } : {}) })).filter((r) => r.test),
+    guarded: arr(o.guarded).map((r) => ({ test: String(r.test ?? ""), reason: typeof r.reason === "string" ? r.reason : null })).filter((r) => r.test),
+    notRun7d: n(o.notRun7d), neverRun: n(o.neverRun), ranNow: n(o.ranNow), considered: n(o.considered),
+  };
+}
+export function allTestsVerdict(f: AllTestsFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "全部の試験の晩の回しの要約が無い（exam-cache/all-tests-night.json）＝晩の費用0の仕事で流れていない（ALL_TESTS_NIGHT=off か段が落ちた）" };
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const name = (t: string) => t.slice(t.lastIndexOf("/") + 1).replace(/\.test\.(tsx?|jsx?|mjs|cjs)$/, "");
+  const md = (d: string | null) => (d ? `${d.slice(5, 7)}/${d.slice(8, 10)}` : "?");
+  const head = `この晩 ${f.ranNow}本・候補 ${f.considered}・まだ回していない ${f.neverRun}`;
+  const h = (nowMs - Date.parse(f.at)) / 3_600_000;
+  if (!(h <= ALL_TESTS_STALE_HOURS)) return { state: "bad", why: `要約が古い（${jst(f.at)}${Number.isFinite(h) ? `・${Math.floor(h)}時間前` : ""}）｜${head}` };
+  const bits: string[] = [];
+  const fresh = f.failing.filter((x) => !x.knownRed), known = f.failing.length - fresh.length;
+  const kr = known ? `・既知の赤 ${known}（赤にしない）` : "";
+  if (fresh.length) bits.push(`main で落ちている ${fresh.length}（${fresh.slice(0, 3).map((x) => `${name(x.test)} ${md(x.since)} から${x.mark === "TO" ? "・時間切れ" : ""}`).join("・")}${fresh.length > 3 ? `・ほか ${fresh.length - 3}` : ""}）`);
+  if (f.guarded.length) bits.push(`門で止めた ${f.guarded.length}（${f.guarded.slice(0, 2).map((x) => `${name(x.test)}＝${x.reason ?? "?"}`).join("・")}＝外す名簿に理由つきで足す）`);
+  if (f.notRun7d) bits.push(`7日で回っていない ${f.notRun7d}`);
+  if (bits.length) return { state: "bad", why: `${bits.join("・")}${kr}｜${head}` };
+  return { state: "ok", why: `main で落ちている 0・門で止めた 0${kr}｜${head}` };
 }
 
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
@@ -1094,6 +1138,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["dcf0dfa4", "a42e7458"],
     ledgerItem: 1707,
     judge: (f) => realmissFlowVerdict(f.realmissNights, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05「main で落ちている数＝0 が緑・赤は #1709 に結ぶ」）: 全部の試験の晩の回し（上の allTestsVerdict の注）
+    id: "all_tests_main_green",
+    label: "全部の試験を晩に回して main で落ちている数が 0（門で止めた 0・7日で全部回る・既知の赤は数えない）",
+    must: `exam-cache/all-tests-night.json が ${ALL_TESTS_STALE_HOURS}時間以内・main で落ちている 0（既知の赤＝tests/chrome-extension/_known-red.json と scripts/hooks/lib-tests-known.json の knownFail は名前を出すだけで数えない）・門で止めた 0・7日で回っていない 0`,
+    owner: "作業員W1",
+    next: "落ちている: exam-cache/all-tests/out/<名>.txt の終わりの80行と朝の1行の「最後の変え」を見て、試験が古いのか（当て方を今の決まりに）コードが壊れたのか（直す）を分ける。門で止めた: scripts/lib/all-tests-excluded.json に訳（db・net・env・llm・child_env・heavy）つきで足す。古い: night-out の「全部の試験を1回」の段を見る（手で: npx tsx scripts/all-tests-night.ts --budget-min=40）",
+    kb: ["02bcc683"],
+    ledgerItem: 1709,
+    judge: (f) => allTestsVerdict(f.allTests, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

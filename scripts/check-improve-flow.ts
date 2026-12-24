@@ -28,6 +28,8 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
+import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
 import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
@@ -175,6 +177,10 @@ export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): Ful
 /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（scripts/strategy-table-readout.ts が書く exam-cache/strategy-table/summary.json）。無い・読めなければ null */
 export function strategyReadoutFacts(dir = join(examCacheRoot(), "strategy-table")): StrategyReadoutFact | null {
   try { return strategyReadoutFactOf(JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"))); } catch { return null; }
+}
+/** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（scripts/all-tests-night.ts が書く exam-cache/all-tests-night.json）。無い・読めない時は null */
+export function allTestsFacts(dir = examCacheRoot()): AllTestsFact | null {
+  try { return allTestsFactOf(JSON.parse(readFileSync(join(dir, ALL_TESTS_SUMMARY_FILE), "utf8"))); } catch { return null; }
 }
 /** 2026-12-25 作業員W1（#1700・KB 8b4e8c53）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind・表は300行ほど）と、
  *  回の記録の新しい5回（cron_run_logs・索引 cron_name, started_at・result_json は数だけの小さい物）。どちらかが読めなければ null */
@@ -833,6 +839,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
     reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
+    allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     selfImprove,
     selfImproveSections,

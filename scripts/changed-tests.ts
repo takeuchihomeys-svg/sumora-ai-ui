@@ -5,18 +5,23 @@
  *   関所の6本と limit-guard だけで緑と言わない。作業員は sha を報告する前に、統括役は合流の後に回して、1行ずつの結果を報告に貼る。
  *   選び方の正本は scripts/lib/changed-tests.ts（試験 scripts/lib/__tests__/changed-tests.test.ts）。
  *   試験は1本ずつ順に回す（PC の重さ・同時に回さない）。DB と LLM の鍵は子に渡さない（env から外す）＝試験が DB や LLM に届かない。
+ *   12/25 #1709 ②から: 1本の回し方は全部の試験の晩の回しと同じ（scripts/lib/run-test-file.ts の runTestGuarded）＝.env・.env.local に書いてある名も外し、
+ *   偽の DB の宛先と門（網・本物の env・--env-file の子を止める）つきで回し、落ちたら偽の DB なしでもう1回。門で止めて落ちた物は NG（訳に「門で止めた」）。
  *
  *   npx tsx scripts/changed-tests.ts                        origin/main との分かれ目から今の作業中まで（コミット済み＋未コミット）
  *   npx tsx scripts/changed-tests.ts --base=<sha>           <sha> から今の作業中まで（作業員: 枝の元の sha・統括役: 合流の前の sha）
  *   npx tsx scripts/changed-tests.ts --base=<a> --head=<b>  a と b の間（作業中は見ない）
  *   npx tsx scripts/changed-tests.ts --files=a.ts,b.ts      変えたファイルを手で渡す
  *   --list（選ぶだけ・回さない）・--max=<本>（既定 80・0 で全部）・--timeout=<秒>（1本ごと・既定 300）・--untracked（git に無い新しいファイルも）
+ *   --heap=<MB>（子の上限・既定 1536）・--dummy-db=off（1回目から偽の DB なし）
  *   終わりの番号: NG か時間切れが1本でもあれば 1
  */
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { buildRepoIndex, selectTests, untestedChanged, outcomeOf, resultLine, summaryLine, childEnvOf, type TestPick } from "./lib/changed-tests";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, type TestPick } from "./lib/changed-tests";
+import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf } from "./lib/run-test-file";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 const ROOT = join(__dirname, "..");
 const argv = process.argv.slice(2);
@@ -35,33 +40,6 @@ function changedFiles(): { files: string[]; label: string } {
   const extra = has("untracked") && !head ? lines(git(["ls-files", "--others", "--exclude-standard"])) : [];
   const short = (rev: string) => { try { return git(["rev-parse", "--short", rev]); } catch { return rev.slice(0, 9); } };
   return { files: [...new Set([...diff, ...extra])], label: `${short(base)}${head ? `..${short(head)}` : "..作業中"}` };
-}
-
-function knownRedOf(): Set<string> {
-  try {
-    const j = JSON.parse(readFileSync(join(ROOT, "tests", "chrome-extension", "_known-red.json"), "utf8")) as { red?: string[] };
-    return new Set((j.red ?? []).map((x) => `tests/chrome-extension/${x}`));
-  } catch { return new Set(); }
-}
-
-/** 1本を回す（子の木ごと時間で切る＝Windows は taskkill /T・shell の下の node を残さない） */
-function runOne(test: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; out: string; timedOut: boolean }> {
-  return new Promise((resolve) => {
-    const child = spawn(`npx tsx "${test}"`, { cwd: ROOT, env, shell: true, detached: process.platform !== "win32" });
-    let out = "";
-    const take = (d: Buffer | string) => { if (out.length < 2_000_000) out += String(d); };
-    child.stdout?.setEncoding("utf8"); child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", take); child.stderr?.on("data", take);
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    child.on("error", (e) => { take(`\n${e.message}`); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, out, timedOut }); });
-  });
-}
-function killTree(pid: number | undefined): void {
-  if (!pid) return;
-  if (process.platform === "win32") { spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); return; }
-  try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* もう無い */ } }
 }
 
 async function main(): Promise<void> {
@@ -85,16 +63,25 @@ async function main(): Promise<void> {
     if (untested.length) console.log(`  試験の無い変えたファイル: ${untested.join("・")}`);
     return;
   }
-  const knownRed = knownRedOf();
-  const env = childEnvOf(process.env) as NodeJS.ProcessEnv;
+  const knownRed = knownRedTestsOf(ROOT);
   const timeoutMs = Math.max(10, Number(val("timeout") ?? "300")) * 1000;
+  const heapArg = Number(val("heap") ?? "1536");
   const ran: Array<{ pick: TestPick; mark: string }> = [];
+  // 1本の回し方は scripts/lib/run-test-file.ts の runTestGuarded（tsx の cli.mjs を直に・env は手の回しと同じ形・偽の DB の宛先と門・落ちたら偽の DB なしでもう1回）＝全部の試験の晩の回しと同じ
+  const tsxCli = resolveTsxCli();
+  const logDir = join(examCacheRoot(), "changed-tests");
+  mkdirSync(logDir, { recursive: true });
+  const guard = {
+    cwd: ROOT, baseEnv: { ...testBaseEnvOf(process.env, repoEnvNamesOf(ROOT)), npm_config_prefer_offline: "true", NO_COLOR: "1" },
+    guardPath: join(ROOT, "scripts", "lib", "test-net-guard.cjs"), logPath: join(logDir, "guard-current.jsonl"),
+    roots: [ROOT, dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))].join(";"),
+    heapMb: Number.isFinite(heapArg) && heapArg >= 256 ? Math.floor(heapArg) : 1536, timeoutMs, tsxCli, dummyDb: val("dummy-db") !== "off",
+  };
   for (const p of run) {
-    const s = Date.now();
-    const r = await runOne(p.test, env, timeoutMs);
-    const o = outcomeOf(r.code, r.out, r.timedOut);
+    const r = await runTestGuarded(p.test, guard);
+    const o = { mark: r.mark === "GUARD" ? "NG" as const : r.mark, last: r.last, why: r.why };
     const kr = o.mark !== "OK" && knownRed.has(p.test);
-    console.log(resultLine(p, o, (Date.now() - s) / 1000, kr));
+    console.log(resultLine(p, o, r.sec, kr) + (r.plainOnly ? "（偽の DB なしで通った）" : ""));
     ran.push({ pick: p, mark: kr ? "既知の赤" : o.mark });
   }
   for (const p of missing) console.log(`無い  ${p.test}（${p.via} の試験として選んだが置き場に無い＝消した試験）`);

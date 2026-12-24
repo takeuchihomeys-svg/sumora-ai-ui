@@ -39,6 +39,8 @@ export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, stri
     { name: "試験の問題を近さで選ぶ記録（exam-problem-rag.json・EXAM_PROBLEM_RAG は記録だけ）", args: ["scripts/exam-problem-rag.ts", "--all-marked", "--wait-min=10"], timeoutMin: 25 },
   ];
 }
+/** 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回しの上限（分）。段の時間の上限はこれ＋8分（回しきれない分は次の晩・state は20本ごとと終わりに書く） */
+export const ALL_TESTS_NIGHT_BUDGET_MIN = 40;
 export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
   const env = o.env ?? process.env;
   return [
@@ -265,5 +267,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },
+    // 2026-12-25 作業員W1（台帳 #1709 ②・統括役 12/25 05:05「晩の費用0の仕事で全部の試験を1回（LLM 0・1本ずつ・メモリを食わない順に・時間の上限つき）」）:
+    //   全部の試験（約2,400本）のうち外す名簿（scripts/lib/all-tests-excluded.json）の外を1本ずつ。鍵は子に渡さず・DB は偽の宛先・網と本物の env は門で止める（LLM 0・DB 0）。
+    //   上限 40分で回しきれない分は次の晩に続ける（前に回したのが古い順）。一番後＝ほかの段の出力を遅らせない。朝の1行は exam-cache/all-tests-night.json。止める ALL_TESTS_NIGHT=off
+    //   段の上限は回しの上限＋8分: 最後の1本は上限の直前に始まりうる・偽の DB ありで落ちたら なしで2回目（1本 120秒×2＝240秒）・その後に写しの変更の確かめとまとめを書く
+    ...((env.ALL_TESTS_NIGHT ?? "").trim().toLowerCase() === "off" ? [] : [{ name: "全部の試験を1回（all-tests-night.json・朝の1行・#1709）", args: ["scripts/all-tests-night.ts", `--budget-min=${ALL_TESTS_NIGHT_BUDGET_MIN}`], timeoutMin: ALL_TESTS_NIGHT_BUDGET_MIN + 8 }]),
   ];
 }
