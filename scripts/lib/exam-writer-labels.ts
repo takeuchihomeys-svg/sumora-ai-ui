@@ -171,6 +171,8 @@ const MSG_HOWS: ReadonlySet<ExamWriterHow> = new Set<ExamWriterHow>(["msg", "msg
 export const sourceOnlyTakeuchi = (m: { writer: string | null; how: string | null }): boolean => m.writer === "takeuchi" && m.how === "source";
 /** 出所の文だけの竹内さんで、messages をもう引いた印（msg の how・sure でない／送信なしの注記）がある前の札か */
 const srcLookedUp = (prev: ExamWriterLabel): boolean => MSG_HOWS.has(prev.how) || /(?:^|・)msg:(?:unsure|none)(?:・|$)/.test(prev.conflict ?? "");
+/** 食い違いの欄から「引いたが sure でない／送信なし」の注記を除いた本当の食い違い（数える物）。無ければ null */
+export const realConflictOf = (c: string | null | undefined): string | null => String(c ?? "").split("・").filter((x) => x && !/^msg:(?:unsure|none)$/.test(x)).join("・") || null;
 export function needsLookup(p: ExamProblemLite, hash: string, prev: ExamWriterLabel | null | undefined, nowMs: number): boolean {
   const m = writerFromMaterials(p);
   const mat = m.writer;
@@ -256,7 +258,8 @@ export function buildWriterLabels(o: {
   for (const l of Object.values(labels)) {
     add(`writer:${l.writer}`); add(`how:${l.how}`); add(`from:${l.answerFrom}`);
     if (l.rebuild === "pending") add("rebuild:pending");
-    if (l.conflict) add("conflict");
+    if (realConflictOf(l.conflict)) add("conflict");
+    else if (l.conflict) add("source:msg_unsure"); // 出所の文だけの竹内さんで、引いたが sure でない／送信なし（食い違いには数えない）
     if (l.how === "lookup_failed") add("unlabeled");
   }
   for (const [k, v] of Object.entries(fromHow)) counts[`fromHow:${k}`] = v;

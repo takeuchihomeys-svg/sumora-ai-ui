@@ -144,7 +144,9 @@ console.log("出所の文だけの竹内さん（12/24 統括役: 端末で分�
     ["q65", null],
     ["q66", [s("e6e6e6e6-1", "2026-12-01T01:05:00Z", "employee")]],
   ]);
-  const g = buildWriterLabels({ problems: pr, prev: null, lookups: lk, nowIso: "2026-12-24T14:30:00.000Z", problemsPath: "p" }).labels;
+  const gf = buildWriterLabels({ problems: pr, prev: null, lookups: lk, nowIso: "2026-12-24T14:30:00.000Z", problemsPath: "p" });
+  const g = gf.labels;
+  t("食い違いに数えるのは本当の食い違いだけ（sure でない注記は別に数える）", gf.counts.conflict === 1 && gf.counts["source:msg_unsure"] === 1, JSON.stringify(gf.counts));
   t("sure の従業員 → 従業員（msg）・食い違いの注記・正解の元は従業員の送信・作り直し待ち",
     g.q60.writer === "employee" && g.q60.how === "msg" && /source:takeuchi→msg:employee/.test(g.q60.conflict ?? "") && g.q60.answerFrom === "employee_send" && g.q60.rebuild === "pending", JSON.stringify(g.q60));
   t("sure の竹内さん → 竹内さん（msg）・作り直さない", g.q63.writer === "takeuchi" && g.q63.how === "msg" && g.q63.answerFrom === "takeuchi_send" && g.q63.rebuild === null);
