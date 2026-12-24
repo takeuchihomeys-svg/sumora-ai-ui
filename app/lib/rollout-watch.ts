@@ -112,19 +112,22 @@ export function diffSePt(on: GroupRate, off: GroupRate): number | null {
   const p = (on.match + off.match) / (on.n + off.n);
   return 100 * Math.sqrt(p * (1 - p) * (1 / on.n + 1 / off.n));
 }
-/** 影の判定1つ（線＝max(今の線, SHADOW_SE_K×標準誤差)・各組 minN 番から） */
-export function judgeShadow(on: GroupRate, off: GroupRate, mode: "pct" | "all_change", minN: number): ShadowJudge {
+/** 影の判定1つ（線＝max(今の線, k×標準誤差)・各組 minN 番から）。k の既定は 12/24 の影（2）・新しい線は SE_LINE_K（2.5） */
+export function judgeShadow(on: GroupRate, off: GroupRate, mode: "pct" | "all_change", minN: number, k: number = SHADOW_SE_K): ShadowJudge {
   const se = diffSePt(on, off);
   const sePt = se === null ? null : Math.round(se * 10) / 10;
   if (on.n < minN || off.n < minN) return { action: "thin", dropPt: null, linePt: null, sePt, on, off };
   const base = mode === "all_change" ? ROLLOUT_DROP_PT_ALL : ROLLOUT_DROP_PT;
-  const linePt = Math.round(Math.max(base, SHADOW_SE_K * (se ?? 0)) * 10) / 10;
+  const linePt = Math.round(Math.max(base, k * (se ?? 0)) * 10) / 10;
   const dropPt = Math.round((rate(off) - rate(on)) * 10) / 10;
   return { action: dropPt >= linePt ? "down" : "keep", dropPt, linePt, sePt, on, off };
 }
-/** 番の判断の印の集まり（digest.mtk は「名,名,…」。「名:数」の形も名だけにする） */
+/** 番の判断の印の集まり（digest.mtk は「名,名,…」。「名:数」の形は後ろの数だけ外す）。
+ *  2026-12-24 W1（台帳 #1591）: 前は「:」から後ろを全部捨てていた＝印の名に「:」がある5本（SWITCH_TARGET_MARK 168本のうち company_fact:viewing_area ほか
+ *  COMPANY_FACT_* の5本）が「company_fact」になり、影の (a) で一度も当たらなかった（12/24 は5本とも all で影に出ておらず、記録の誤りはまだ無い）。
+ *  本番の digest.mtk は 12/03〜12/24 の印 16,112個のうち「:」入りが 202個（28種・company_fact:credit_card など）・「名:数」の形は0（12/24 の数え） */
 export function marksOfMtk(mtk: unknown): Set<string> {
-  return new Set(String(mtk ?? "").split(/[,\s]+/).map((s) => s.split(":")[0].trim()).filter(Boolean));
+  return new Set(String(mtk ?? "").split(/[,\s]+/).map((s) => s.trim().replace(/:\d+$/, "")).filter(Boolean));
 }
 /** 影の判定の行（純）。markOf はスイッチ → 印（無ければ null）・marksOfDecision は判断の id → 印の集まり */
 export function rolloutShadowRows(entries: ReadonlyArray<ShadowEntry>, markOf: (name: string) => string | null | undefined, marksOfDecision: ReadonlyMap<string, ReadonlySet<string>>): ShadowRow[] {
@@ -141,4 +144,70 @@ export function rolloutShadowRows(entries: ReadonlyArray<ShadowEntry>, markOf: (
     const shadow = (marked ?? all).action;
     return { name: e.name, from: e.now.from, now: { action: e.now.action, dropPt: e.now.dropPt }, all, marked, shadow, differs: shadow !== e.now.action };
   });
+}
+
+// ── 新しい線（2026-12-24 統括役の決め「W1 の案のまま」・台帳 #1591・スイッチ ROLLOUT_WATCH_SE_LINE・既定 all・C 確かめ）──────────────
+//   当て直し（12/24・12/17〜24 の126番・34会話を会話ごとに偽のスイッチ1,000本で分け直した A/A・費用0）: 今の線（5pt・各組20番）は効きの無い物でも
+//   1晩で 32.9%・7晩で1回でも 60.3% が down。2×SE でも1晩 6.2%（同じ会話の番は似る＝本当の揺れ 11.1pt＞二項の SE 8.9pt）。
+//   決め: ① 下げる＝max(今の線, 2.5×SE) を2晩続けて超えた時だけ（各組20番から）＝効きの無い物を誤って戻すのは7晩で 3.0%
+//         ② 印の番は段を変えた時から積む（7日で切らない）・各10番そろうまで判定しない（thin は下げない）
+//         ③ all の前後比べは後ろが3日・40番そろうまで判定しない
+//   引き換え: 7日の pct:50 で80%の確かさで見つけられるのは約30pt の悪化だけ（小さな悪化は試験と印の番の比べで見る）。
+//   「2晩続けて」は前の晩の記録（quality_daily watch:rollout の detail.shadow の over）で見る。前の晩の記録が無い・前の線の形の時は続けてにならない（下げない）。
+//   同じ段（from）の晩どうしだけ続けてに数える（段を変えると印の番の積みも比べ方も変わる＝pct:50 の晩の超えと all の前後比べの超えは続けてにしない）
+export const SE_LINE_K = 2.5;
+export const SE_LINE_MARKED_MIN_N = 10;
+export const SE_LINE_ALL_MIN_DAYS = 3;
+export const SE_LINE_ALL_MIN_AFTER_N = 40;
+/** 印の番を積む窓（段を変えた時から・読む窓は最大28日） */
+export const SE_LINE_LONG_DAYS = 28;
+export type SeLineEntry = ShadowEntry & {
+  /** 印の番を積む組（段を変えた時から・読んだ窓まで）。無い時は onRows／offRows */
+  longOnRows?: ReadonlyArray<ShadowTurn>; longOffRows?: ReadonlyArray<ShadowTurn>;
+  /** all の前後比べ: all に上がってからの日数 */
+  afterDays?: number;
+};
+/** 新しい線の行（12/24 の影の行と同じ形＋線・比べた組・今夜線を超えたか・前の晩） */
+export type SeLineRow = ShadowRow & { line: "se"; basis: "marked" | "all"; over: boolean; prevOver: boolean | null };
+/** 前の晩の「超えたか」の鍵（名前と段）。同じ段の晩どうしだけ続けてに数える */
+export const seLineKey = (name: string, from: string) => `${name}@${from}`;
+/** 新しい線の行（純）。prevOver は前の晩の記録（seLineKey(名前, 段) → その晩に新しい線を超えたか）。前の晩が新しい線の記録でなければ空の Map */
+export function rolloutSeLineRows(entries: ReadonlyArray<SeLineEntry>, markOf: (name: string) => string | null | undefined, marksOfDecision: ReadonlyMap<string, ReadonlySet<string>>, prevOver: ReadonlyMap<string, boolean>): SeLineRow[] {
+  return entries.map((e): SeLineRow => {
+    let all = judgeShadow(tallyOf(e.onRows), tallyOf(e.offRows), e.mode, ROLLOUT_MIN_N, SE_LINE_K);
+    if (e.mode === "all_change" && all.action !== "thin" && ((e.afterDays ?? 0) < SE_LINE_ALL_MIN_DAYS || all.on.n < SE_LINE_ALL_MIN_AFTER_N)) all = { ...all, action: "thin" };
+    const mark = e.mode === "pct" ? markOf(e.name) ?? null : null;
+    let marked: ShadowRow["marked"] = null;
+    if (mark) {
+      const onLong = e.longOnRows ?? e.onRows, offLong = e.longOffRows ?? e.offRows;
+      const hit = onLong.filter((r) => !!r.decisionId && !!marksOfDecision.get(r.decisionId)?.has(mark));
+      const scenes = new Set(hit.map((r) => r.sceneKey).filter((s): s is string => !!s));
+      const offSame = offLong.filter((r) => !!r.sceneKey && scenes.has(r.sceneKey));
+      marked = { ...judgeShadow(tallyOf(hit), tallyOf(offSame), "pct", SE_LINE_MARKED_MIN_N, SE_LINE_K), mark, markedTurns: hit.length, scenes: scenes.size };
+    }
+    const b = marked ?? all;
+    const over = b.action === "down";
+    const key = seLineKey(e.name, e.now.from);
+    const prev = prevOver.has(key) ? prevOver.get(key) === true : null;
+    const shadow: ShadowJudge["action"] = b.action === "thin" ? "thin" : over && prev === true ? "down" : "keep";
+    return { name: e.name, from: e.now.from, now: { action: e.now.action, dropPt: e.now.dropPt }, all, marked, shadow, differs: shadow !== e.now.action, line: "se", basis: marked ? "marked" : "all", over, prevOver: prev };
+  });
+}
+/** 前の晩の記録（watch:rollout の detail.shadow）から「新しい線を超えたか」を読む（純・鍵は seLineKey(名前, 段)）。新しい線の行（line=se）だけ・形の違う行は読まない */
+export function prevOverOf(shadow: unknown): Map<string, boolean> {
+  const m = new Map<string, boolean>();
+  if (!Array.isArray(shadow)) return m;
+  for (const r of shadow) {
+    const o = (r ?? {}) as { name?: unknown; from?: unknown; line?: unknown; over?: unknown };
+    if (o.line === "se" && typeof o.name === "string" && typeof o.from === "string" && typeof o.over === "boolean") m.set(seLineKey(o.name, o.from), o.over);
+  }
+  return m;
+}
+/** 新しい線の行を段の判断にする（純）。down は1段下へ（書くのは ROLLOUT_WATCH=on の時だけ＝呼ぶ側） */
+export function seLineDecision(r: SeLineRow, stage: Stage): WatchDecision {
+  const b = r.marked ?? r.all;
+  const desc = `新しい線（${r.basis === "marked" ? `印 ${r.marked?.mark} の番` : "全部の番"}）: 差 ${b.dropPt ?? "—"}pt・線 ${b.linePt ?? "—"}pt（max(今の線, ${SE_LINE_K}×SE ${b.sePt ?? "—"})）・on ${b.on.n}番・off ${b.off.n}番・前の晩 ${r.prevOver === null ? "記録なし" : r.prevOver ? "超えた" : "超えない"}`;
+  if (r.shadow === "thin") return { name: r.name, action: "thin", from: r.from, why: `数が足りない（${desc}）`, dropPt: null };
+  if (r.shadow === "down") { const to = stepDown(stage); return { name: r.name, action: "down", from: r.from, to: stageText(to), why: `${desc}・2晩続けて線を超えた`, dropPt: b.dropPt }; }
+  return { name: r.name, action: "keep", from: r.from, why: desc, dropPt: b.dropPt };
 }
