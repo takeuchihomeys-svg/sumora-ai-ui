@@ -167,19 +167,19 @@ t("点検: main がまだ終わっていない（流す役が2本）＝⚠ 比�
 t("点検: main が途中で止まった（終わりの番号 0 でない）＝⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 3 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 3")); })());
 t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, no); return !r.ok && r.notes[0].startsWith("⚠ 組の控えが無い"); })());
 
-// ─── 竹内さんの決めの札（決め:<KB>）で分ける（統括役 12/23・d0c67ad5／a092eb66 の番が全部 on で直るか） ───
+// ─── 竹内さんの決めの札（決め:<KB>）で分ける（統括役 12/23・7b18f795／a092eb66 の番が全部 on で直るか） ───
 const dTable: TableRowLite[] = [
   { id: "q2", kind: "miss", watch: 2, scene: "AIX:property_send", tags: ["型M", "決め:a092eb66"] },
-  { id: "q5", kind: "added", watch: 23143, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:d0c67ad5"] },
-  { id: "q6", kind: "added", watch: 22444, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:d0c67ad5", "決め:d0c67ad5"] },
+  { id: "q5", kind: "added", watch: 23143, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:7b18f795"] },
+  { id: "q6", kind: "added", watch: 22444, scene: "足す:AIX:estimate_sheet", tags: ["足した問題", "決め:7b18f795", "決め:7b18f795"] },
   { id: "q7", kind: "added", watch: 0, scene: "足す:x", tags: ["足した問題", "決め:見積"] },
 ];
 const dSpec = new Map<string, SpecLite>([...spec, ["q5", { id: "q5", accept: ["AIX:property_check_result", "2段:check"], mustNot: ["AIX:estimate_sheet"] }], ["q6", { id: "q6", accept: ["AIX:property_check_result", "2段:check"], mustNot: ["AIX:estimate_sheet"] }], ["q7", { id: "q7", accept: ["返信"], mustNot: [] }]]);
 const EST = { reply_mode: "aix", action: "estimate_sheet" }, CHK = { reply_mode: "aix", action: "property_check_result" };
 const dRep = compareGroups({ table: dTable, specs: dSpec, main: [...mainRows, rb("q5", 1, EST), rb("q6", 1, EST)], on: [...onRows, rb("q5", 1, CHK), rb("q6", 1, EST)] });
-t("決めの札: 札ごとに数える（同じ札が2つ付いても1回）・形の違う札（決め:見積）は分けない", dRep.byTag["決め:d0c67ad5"]?.n === 2 && dRep.byTag["決め:d0c67ad5"]?.better.join() === "q5" && dRep.byTag["決め:a092eb66"]?.n === 1 && !dRep.byTag["決め:見積"]);
+t("決めの札: 札ごとに数える（同じ札が2つ付いても1回）・形の違う札（決め:見積）は分けない", dRep.byTag["決め:7b18f795"]?.n === 2 && dRep.byTag["決め:7b18f795"]?.better.join() === "q5" && dRep.byTag["決め:a092eb66"]?.n === 1 && !dRep.byTag["決め:見積"]);
 const dLines = reportLines(dRep, { main: "m", on: "o" });
-t("決めの札: 読む行に札の合計と1問ずつの動き（見張りの番つき）", dLines.some((l) => l.startsWith("  札 決め:d0c67ad5: 2問")) && dLines.some((l) => l.includes("q5（見張り #23143・足した問題）: main 0/1 → 全部 on 1/1（良くなった）")) && dLines.some((l) => l.includes("q6（見張り #22444・足した問題）: main 0/1 → 全部 on 0/1（同じ）")));
+t("決めの札: 読む行に札の合計と1問ずつの動き（見張りの番つき）", dLines.some((l) => l.startsWith("  札 決め:7b18f795: 2問")) && dLines.some((l) => l.includes("q5（見張り #23143・足した問題）: main 0/1 → 全部 on 1/1（良くなった）")) && dLines.some((l) => l.includes("q6（見張り #22444・足した問題）: main 0/1 → 全部 on 0/1（同じ）")));
 
 // ─── 統括役が全部 on の組に足す名前（--also-on） ───
 const base0 = candidatesOf([ci({ sw: "BRAIN_X" }), ci({ sw: "UNREAD" }), ci({ sw: "BRAIN_PROVIDER_OPENAI" })], facts());

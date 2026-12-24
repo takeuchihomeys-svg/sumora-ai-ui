@@ -26,6 +26,13 @@ import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: �
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
+// 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
+import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
+import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
+import type { GuardKind } from "./lib/exam-guard-kinds";
+import { nightOutNameOf } from "./lib/night-out";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -448,6 +455,44 @@ export async function selfImproveFacts(sb: SupabaseClient, markFile?: string): P
   return { lastOkAt, failsSinceOk: fails.error ? null : fails.count ?? 0, mark: selfImproveMarkOf(markFile) };
 }
 
+/** 毎朝の自己改善の新しい5回（--only でない成功の回）の落ちた節（result_json.sectionFails・無い回は null＝12/24 W2 #1625 より前の回） */
+export async function selfImproveSectionFacts(sb: SupabaseClient): Promise<FlowFacts["selfImproveSections"]> {
+  const { data, error } = await sb.from("cron_run_logs").select("started_at, result_json").eq("cron_name", "self-improve").eq("ok", true).is("result_json->>only", null).order("started_at", { ascending: false }).limit(5);
+  if (error) return null;
+  return ((data ?? []) as Array<{ started_at: string; result_json: { sectionFails?: unknown } | null }>).map((r) => ({
+    at: r.started_at,
+    fails: Array.isArray(r.result_json?.sectionFails) ? (r.result_json!.sectionFails as unknown[]).map((x) => String(x)) : null,
+  }));
+}
+
+/** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が書く・12/24 W2 #1631）。読めない・行が無ければ null（＝？） */
+export async function nightDbReadsFacts(sb: SupabaseClient): Promise<FlowFacts["nightDbReads"]> {
+  const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "db_reads:night").eq("scope", "all").order("day", { ascending: false }).limit(1);
+  if (error) return null;
+  const r = ((data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { night?: string; maxHour?: string | null; line?: number; processes?: number } | null }>)[0];
+  if (!r) return null;
+  return { night: String(r.detail?.night ?? r.day), maxHourN: Number(r.value ?? 0), maxHour: r.detail?.maxHour ?? null, total: Number(r.n ?? 0), line: Number(r.detail?.line ?? 22_000), processes: r.detail?.processes };
+}
+
+/** 2026-12-24 作業員W2（#1587 の足し）: 試験の土台（exam-foundation.json）の守りの種類。読めない・種類の数が無い（前の版の土台）時は null（＝？） */
+export function examGuardFacts(root = examCacheRoot()): FlowFacts["examGuards"] {
+  try {
+    const j = JSON.parse(readFileSync(join(root, "exam-foundation.json"), "utf8")) as { at?: string; typedGuards?: boolean; guardKindCounts?: Record<GuardKind, number> | null; rows?: FoundationRow[] };
+    if (!j.guardKindCounts) return null;
+    const eff2 = (j.rows ?? []).filter((r) => !r.notExam && (r.effN ?? 0) >= 2);
+    return { at: j.at ?? null, typedGuards: typeof j.typedGuards === "boolean" ? j.typedGuards : null, counts: j.guardKindCounts, eff2: eff2.length, complete: guardKindSummary(eff2).complete };
+  } catch { return null; }
+}
+
+/** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事が書く・12/24 W2 #1644）。読めない・行が無ければ null（＝？） */
+export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["ruleVsBrain"]> {
+  const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "rule_vs_brain").eq("scope", "all").order("day", { ascending: false }).limit(1);
+  if (error) return null;
+  const r = ((data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { decisions?: number; problems?: unknown[] } | null }>)[0];
+  if (!r) return null;
+  return { night: String(r.day), cands: Number(r.value ?? 0), clash: Number(r.n ?? 0), decisions: Number(r.detail?.decisions ?? 0), problems: Array.isArray(r.detail?.problems) ? r.detail!.problems!.map(String) : [] };
+}
+
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
 export function cronUnloggedFacts(names: string[], vercelJson = join(process.cwd(), "vercel.json")): string[] | null {
   try {
@@ -514,6 +559,114 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen };
 }
 
+// ── 試験の考え方の7つの原則の事実（2026-12-24 作業員W2 #1628・正本 scripts/lib/exam-thinking-canon.ts）────────────────
+//   読む物（軽い読みだけ・本文は読まない）: work_items の forecast_verdict（見込みのある行 約200）と exam_labels（スイッチのある行 約600）・
+//   設計知見の直近30日の現行の決めの id（約400）・手元の spec.json（約700KB）・exam-cache の JSON（試験の土台・試験の質・退役の見張り・決めと正解の点検）・
+//   近さの選びの記録（11MB＝中身は読まず書いた時刻だけ）・晩の出力（night-out の一番新しい晩の台本ごとの先頭の行）
+/** 晩の出力の先頭の行（「# 終わりの番号: 0・7秒・2026-12-23T13:31:45.355Z」）から終わりの番号と時刻 */
+export function nightOutHeadOf(body: string): { code: number | null; at: string | null } {
+  const m = body.match(/^# 終わりの番号: ([^・\r\n]*)・(.*)$/m);
+  if (!m) return { code: null, at: null };
+  const code = /^-?\d+$/.test(m[1].trim()) ? Number(m[1].trim()) : null;
+  const at = m[2].match(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/)?.[0] ?? null;
+  return { code, at };
+}
+const BIG_JSON_BYTES = 2_000_000;
+/** exam-cache の JSON を1つ読む（大きい物は中身を読まず書いた時刻だけ）。at＝JSON の at か書いた時刻 */
+export function readCacheJson(cache: string, name: string): { json: unknown; at: string | null; missing: string | null } {
+  const p = join(cache, name);
+  if (!existsSync(p)) return { json: null, at: null, missing: `${name} が無い` };
+  try {
+    const st = statSync(p);
+    const mtime = new Date(st.mtimeMs).toISOString();
+    if (st.size > BIG_JSON_BYTES) return { json: null, at: mtime, missing: null };
+    const j = JSON.parse(readFileSync(p, "utf8")) as { at?: unknown };
+    return { json: j, at: typeof j?.at === "string" ? j.at : mtime, missing: null };
+  } catch (e) { return { json: null, at: null, missing: `${name} を読めない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）` }; }
+}
+/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭） */
+export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out")): SourceRaw {
+  if (s.kind === "file") { const r = readCacheJson(cache, s.name); return { at: r.at, missing: r.missing }; }
+  if (s.kind !== "night") return {};
+  try {
+    if (!existsSync(nightRoot)) return { night: null };
+    const night = readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
+    if (!night) return { night: null };
+    const f = join(nightRoot, night, `${nightOutNameOf([s.writer], new Set())}.txt`);
+    if (!existsSync(f)) return { night: null };
+    const fd = openSync(f, "r"); const buf = Buffer.alloc(2048); const n = readSync(fd, buf, 0, 2048, 0); closeSync(fd);
+    const h = nightOutHeadOf(buf.subarray(0, n).toString("utf8"));
+    return { night, code: h.code, at: h.at };
+  } catch { return { night: null }; }
+}
+export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), o: { cache?: string; root?: string } = {}): Promise<ExamThinkingFacts> {
+  const cache = o.cache ?? examCacheRoot();
+  const root = o.root ?? process.cwd();
+  const since = new Date(nowMs - 30 * D).toISOString();
+  const [fc, recent, attach] = await Promise.all([
+    // 12/24 19時 W2（#1628 PDCA）: 原則1を 判定できた／細い／待ち に分けるため、突き合わせの記録（forecast_checks）も読む（210行・軽い）
+    fetchAllRowsResult<{ forecast_verdict: string | null; forecast_gap_note: string | null; forecast_checks: Array<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict, forecast_gap_note, forecast_checks").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
+    fetchAllRowsResult<{ id: string }>((a, b) => sb.from("system_design_thinking").select("id").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").gte("created_at", since).order("id").range(a, b), { label: "exam-thinking decisions" }),
+    fetchAllRowsResult<{ exam_labels: string[] | null }>((a, b) => sb.from("work_items").select("id, exam_labels").not("switch_name", "is", null).order("id").range(a, b), { label: "exam-thinking ledger" }),
+  ]);
+  let spec: Array<Record<string, unknown>> | null = null;
+  try { const sp = join(root, "scripts", "brain-exam", "spec.json"); if (existsSync(sp)) spec = JSON.parse(readFileSync(sp, "utf8")) as Array<Record<string, unknown>>; } catch { spec = null; }
+  const j = (name: string) => readCacheJson(cache, name).json;
+  // 2026-12-24 作業員W2（#1625）: 原則5の「使えた1回あたり」の正の額＝毎時の控え（quality_daily の budget:month_sums）の日の差の試験の分（直近14日・数十行）
+  const examSpend = await (async () => {
+    try {
+      const q = await sb.from("quality_daily").select("day, detail").eq("scope", "all").eq("metric", "budget:month_sums").gte("day", new Date(nowMs + 9 * 3_600_000 - 16 * D).toISOString().slice(0, 10)).order("day", { ascending: true }).limit(40);
+      return q.error ? null : examSpendOfDays((q.data ?? []) as SnapRow[], { nowMs, days: 14 });
+    } catch { return null; } // 読めなければ照らし（回の記録の額）のまま
+  })();
+  // 12/24 19時 W2（#1628 PDCA・KB d746ec63）: 段が止まったかを見る直近の数（軽い読み5本・どれも数百行まで）。
+  //   回った試験の回の名（7日）＝原則6 の activity／自動の段上げ（quality_daily の auto_stage_on:*）・戻し（ops_anomalies の rollout_down）・人の手の段の変更（照らし）・見張りの形＝A の段の点検
+  const since7 = new Date(nowMs - 7 * D).toISOString();
+  const day7 = new Date(nowMs + 9 * 3_600_000 - 7 * D).toISOString().slice(0, 10);
+  const safe = async (q: PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }> => {
+    try { const r = await q; return { data: Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : null, error: r.error ?? null }; } catch (e) { return { data: null, error: e }; }
+  };
+  const [runs7, ups, downs, manual, watch, refusals] = await Promise.all([
+    safe(sb.from("exam_runs").select("label").gte("ran_at", since7).limit(5000)),
+    safe(sb.from("quality_daily").select("day, metric").like("metric", "auto_stage_on:%").gte("day", day7).limit(1000)),
+    safe(sb.from("ops_anomalies").select("first_seen_at").eq("kind", "rollout_down").gte("first_seen_at", since7).limit(1000)),
+    safe(sb.from("rollout_overrides").select("set_by").gte("updated_at", since7).limit(5000)),
+    safe(sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1)),
+    // 12/24 20時 W2（#1640 ③）: 段上げの判定で断った訳（毎晩1行・7日）
+    safe(sb.from("quality_daily").select("day, value, n, detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", day7).order("day", { ascending: false }).limit(14)),
+  ]);
+  const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
+  const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
+    purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
+    problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec, nowMs),
+    gold_current: retiredFact(j("problem-decisions-retired.json") as never, j("decision-exam-align.json") as never, spec?.length ?? null),
+    boundary_deep: foundationFact(j("exam-foundation.json") as never),
+    usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend, nowMs),
+    connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? [], recentLabels),
+    doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
+  };
+  const AUTO_SET_BY = new Set(["auto-stage-on", "rollout-watch"]);
+  const checks: Record<ExamPdcaCheckKey, PrincipleFact | null> = {
+    auto_stage: ups.error || downs.error ? null : autoStageFact({
+      ups: (ups.data ?? []).length, downs: (downs.data ?? []).length,
+      manual: manual.error ? null : (manual.data ?? []).filter((r) => !AUTO_SET_BY.has(String(r.set_by ?? ""))).length,
+      watchMode: watch.error ? null : (String(((watch.data ?? [])[0]?.detail as { mode?: unknown } | undefined)?.mode ?? "") || null),
+      refusals: refusals.error ? null : (refusals.data ?? []),
+    }),
+    misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
+  };
+  const out: ExamThinkingFacts = {};
+  for (const p of EXAM_THINKING_PRINCIPLES) {
+    const f = built[p.key];
+    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  for (const c of EXAM_PDCA_CHECKS) {
+    const f = checks[c.key];
+    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  return out;
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
@@ -552,6 +705,11 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
   const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
   const forecastHealth = await forecastHealthFacts(sb, nowMs).catch(() => null);
+  const examThinking = await examThinkingFacts(sb, nowMs).catch(() => null);
+  const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
+  const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
+  const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -592,26 +750,37 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    examThinking,
     selfImprove,
+    selfImproveSections,
+    nightDbReads,
+    examGuards,
+    ruleVsBrain,
     tscDaily: localTscDailyFacts(),
   };
 }
 
 /** 赤い行を台帳に入れ、緑に戻った行の台帳を閉じる（--ledger）。書いた行の id を返す */
-export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }> } | null> {
+export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }>; linked: Array<{ id: number; flowId: string }> } | null> {
   const { data, error } = await sb.from("work_items").select("id, title, stage").like("title", `${FLOW_LEDGER_PREFIX}%`).limit(2000);
   if (error) return null;
+  // 2026-12-24 作業員W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時は、その行の段も読む（開いていれば作らずに結ぶ・読めなければ何も書かない）
+  const linkIds = [...new Set(results.filter((r) => r.state === "bad" && r.ledgerItem != null).map((r) => r.ledgerItem!))];
+  const items = linkIds.length ? await sb.from("work_items").select("id, title, stage").in("id", linkIds) : { data: [], error: null };
+  if (items.error) return null;
   const mustOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.must ?? "点検のこの行が緑になる";
-  const plan = planFlowLedger(results, (data ?? []) as Array<{ id: number; title: string; stage: string }>, mustOf);
+  const plan = planFlowLedger(results, [...((data ?? []) as Array<{ id: number; title: string; stage: string }>), ...((items.data ?? []) as Array<{ id: number; title: string; stage: string }>)], mustOf);
   const iso = new Date(nowMs).toISOString();
   const created: Array<{ id: number; flowId: string }> = [], closed: Array<{ id: number; flowId: string }> = [];
   const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
+  // 2026-12-24 作業員W2（#1628）: 行が設計知見の頭8字を持つ時はそれを入れる（試験の考え方の原則の行＝e6d3fb79・fb274b38 ほか）
+  const kbOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.kb ?? ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"];
   for (const c of plan.create) {
     const { data: row, error: e } = await sb.from("work_items").insert({
       title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
       done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
       next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),
-      kb_ids: ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"],
+      kb_ids: kbOf(c.flowId),
     }).select("id").single();
     if (!e && row) created.push({ id: Number((row as { id: number }).id), flowId: c.flowId });
   }
@@ -619,7 +788,7 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, next_step: (c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`).slice(0, 2000) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
-  return { created, closed };
+  return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })) };
 }
 
 export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
@@ -637,7 +806,7 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     if (process.argv.includes("--ledger")) {
       const r = await syncFlowLedger(sb, results);
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
-      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}`);
+      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
 }

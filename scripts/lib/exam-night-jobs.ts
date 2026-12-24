@@ -12,8 +12,35 @@ export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: numb
   const night = h >= 22 || h < 6;
   return { due: night && lastKey !== key, key };
 }
+/** 2026-12-24 作業員W2（台帳 #1599 ②・統括役 12/24 20時「結果を次の晩 22:05 でなく、回が終わった朝に読む」）: 前の晩の結果の読み（audit-night-results・自動で on の候補・--apply）を、
+ *  晩の組が全部終わった朝にも1回流す（今までは次の晩の初め 22:05 だけ＝結果から段上げの判断まで 14〜21時間）。窓と回し方は not-on-subdivide の notOnMorningDue と同じ:
+ *  JST 4:00〜8:59 の間で ①係の列が空 ②7時台 ③self-improve を流す直前 のどれか・同じ晩は1回・列が空でない時に流した回（complete=false）は後で列が空になったらもう1回。
+ *  止める: EXAM_NIGHT_RESULTS_MORNING=off。純関数 */
+export function nightResultsMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
+  const key = nightKeyOf(nowMs);
+  if ((env.EXAM_NIGHT_RESULTS_MORNING ?? "").trim().toLowerCase() === "off") return { due: false, key };
+  const h = new Date(nowMs + 9 * 3_600_000).getUTCHours();
+  if (h < 4 || h >= 9) return { due: false, key };
+  if (last?.key === key && (last.complete || !o.queueEmpty)) return { due: false, key };
+  return { due: o.queueEmpty || h >= 7 || o.selfImproveDue, key };
+}
+/** 朝の回の引数（晩の初めの回と同じ読みと --apply）。原因を分ける組の md への足し（--write-candidates）と学びの入口（--lessons-out）は晩の初めの回だけ（同じ組を2回足さない）。
+ *  表は晩の初めの物と別の名にする（呼ぶ側が -night-results-morning.json を渡す＝晩の初めの表を上書きしない） */
+export function nightResultsMorningArgs(jsonPath: string): string[] {
+  return ["scripts/audit-night-results.ts", "--hours=24", "--apply", `--json=${jsonPath}`];
+}
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
-export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args: string[]; timeoutMin: number }> {
+/** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
+export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  if ((o.env?.EXAM_NIGHT_RAG_INDEX ?? "").trim().toLowerCase() === "off") return [];
+  const sunday = new Date((o.nowMs ?? Date.now()) + 9 * 3_600_000).getUTCDay() === 0;
+  return [
+    { name: `試験の問題の目録とつなぎの作り直し（exam_problem_index・exam_problem_kb_links${sunday ? "・日曜は全部付け直す" : ""}）`, args: ["scripts/exam-rag.ts", "--index", ...(sunday ? ["--relink"] : [])], timeoutMin: 20 },
+    { name: "試験の問題を近さで選ぶ記録（exam-problem-rag.json・EXAM_PROBLEM_RAG は記録だけ）", args: ["scripts/exam-problem-rag.ts", "--all-marked", "--wait-min=10"], timeoutMin: 25 },
+  ];
+}
+export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  const env = o.env ?? process.env;
   return [
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
@@ -84,6 +111,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-11-29 作業員L（built_off の仕分け 2A）: 竹内さんの決定 No.15/17/19/20 の場面の問題の候補（9/1〜・竹内さん本人の番・費用0）
     { name: "決定の場面の問題の候補", args: ["scripts/find-decision-turns.ts", "--since=2026-09-01"], timeoutMin: 15 },
     { name: "スイッチのつながりの表", args: ["scripts/build-switch-links.ts"], timeoutMin: 3 },
+    // 2026-12-24 作業員W2（#1587・竹内さん 12/24 の決め KB e6103ed5）: 試験の問題ごとの本番のその番の印・場面（DB は軽く読むだけ・LLM 0・会話の id と文は書かない）。
+    //   試験の土台が効く問題（本番で部品の印が立った番）と守り（同じ場面で印が立たなかった番）に使う。置き場が8日より古いと土台は読まない＝毎晩作る
+    { name: "本番の印と場面（problem-prod-marks.json）", args: ["scripts/build-problem-prod-marks.ts", "--days=30"], timeoutMin: 5 },
     { name: "試験の土台（exam-foundation.json）", args: ["scripts/build-exam-foundation.ts", "--auto-baseline", "--auto-queue"], timeoutMin: 5 },
     // 2026-11-27 作業員L（#816 スイッチの一生の台帳）: 既定 off の部品ごとの1行と「試す／退役／印が先」の候補（exam-cache/switch-life.json・朝の1枚の1行・DB は台帳と設計知見の軽い読み・積まない）
     { name: "スイッチの一生（switch-life.json）", args: ["scripts/switch-life.ts", "--write"], timeoutMin: 30 },
@@ -175,6 +205,11 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     // 2026-12-01 作業員C（統括役の頼み）: 物件の地図（写しと手元の答案だけ・LLM 0・DB 0）＝集め口の前に（出し直し・見送りの出し直し・取り違えの穴）
     { name: "物件の地図（property-map.json）", args: ["scripts/audit-property-map.ts", "--prod", "--write"], timeoutMin: 15 }, // 2026-12-02 作業員D（統括役の決め）: --prod（見積書の照らし＝見積の閉じる estimate:property_match の元・DB を読むだけ・書くのは exam-cache だけ）。12/02 C の段の数え（prodByStage→pickup:chosen_rate）も同じ --prod --write で書く・--skip-mixups は付けない（取り違えの照らしも要る）
     // 2026-12-01 作業員D（統括役の頼み・竹内さん「ブレインと連携して細かく」）: 竹内さんの決め × 試験の正解 × ブレインへの届き（decision-exam-align.json・gap-intake の前）
+    // 2026-12-24 作業員W2（#1623・試験の考え方の正本 scripts/lib/exam-thinking-canon.ts の原則2・3・4 の数の元・KB e6d3fb79・2e17981f）:
+    //   問題の目録とつなぎ（exam_problem_index・exam_problem_kb_links）は 11/18、近さの選びの記録（exam-problem-rag.json）は 11/27 から止まっていた＝書き手が晩の仕事に無かった。
+    //   埋め込みは文の変わった問題だけ（1問 約$0.000006・伏せてから）。退役の見張りは決めと正解の点検の前（同じ晩の数が朝に並ぶ・台帳の見直し待ちは夜だけ書く）
+    ...examRagNightSteps({ nowMs: o.nowMs, env }),
+    { name: "試験の正解の見直し待ち（退役した決めを持つ問題・problem-decisions-retired.json・台帳）", args: ["scripts/exam-problem-decisions.ts", "--retired-watch", "--write-ledger"], timeoutMin: 10 },
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員D（統括役の頼み）: ストレージの見張り（毎晩は C の空きだけ・日曜の晩と空きが 15GB を切った晩は全部・何も消さない）
@@ -215,6 +250,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     //   続けて遡り（印 exam-cache/root-cause/state.json・quality_daily root_layer:progress）で30日ずつ過去へ。どちらも決定論（LLM 0）。作業員D の self-improve が読む
     { name: "差の根本の層（直近30日・root_layer:*）", args: ["scripts/root-cause-diff.ts", "--days=30", "--write", "--llm-budget=0", "--examples=5"], timeoutMin: 20 },
     { name: "差の根本の層の遡り（30日ずつ過去へ・root_layer_past:*）", args: ["scripts/root-cause-diff.ts", "--backfill", "--write", "--llm-budget=0", "--examples=0"], timeoutMin: 20 },
+    // 2026-12-24 作業員W2（#1644・統括役の頼み「古い決め打ちと今のブレインを毎晩並べ、ブレインの方が実際に合う家族は下げの候補（台帳＋試験）」）: 判断の段（digest.la と最後の一手が違う番）と
+    //   最終の点検（消した文が送った文に残ったか）を30日で実際の一手と比べる（LLM 0・読むだけ＋quality_daily rule_vs_brain・候補は台帳 origin=found_gap・RULE_VS_BRAIN_LEDGER=off で台帳だけ止まる）
+    { name: "古い決め打ちとブレイン（rule-vs-brain・quality_daily rule_vs_brain・下げの候補）", args: ["scripts/audit-rule-vs-brain.ts", "--days=30", "--write"], timeoutMin: 20 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

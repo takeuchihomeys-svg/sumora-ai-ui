@@ -4,10 +4,25 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
+// 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
+// 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
+import { RESEARCH_CHECKS, researchFlowId } from "../research-checks-canon"; // 12/24 W2（#1648）
+function greenExamThinking(nowMs: number): ExamThinkingFacts {
+  const at = new Date(nowMs - 3 * 3_600_000).toISOString();
+  const out: ExamThinkingFacts = {};
+  for (const p of [...EXAM_THINKING_PRINCIPLES, ...EXAM_PDCA_CHECKS]) {
+    const v = p.check.dir === "up" ? (p.check.unit === "%" ? Math.min(1, p.check.line + 0.1) : p.check.line + 1) : p.check.line;
+    out[p.key] = { value: v, n: 600, scope: { seen: 656, total: 656 }, sources: p.sources.map((src) => (src.kind === "file" ? { at } : src.kind === "night" ? { night: "2026-12-22", code: 0, at } : {})) };
+  }
+  return out;
+}
+// 12/24 W2（#1648）: 研究の型の点検表で数の元がまだ無い点検（数を作る作業が出来るまで赤＝わざと）も同じ扱い
+const NO_SOURCE_YET = new Set([...EXAM_THINKING_PRINCIPLES.filter((p) => p.sources.some((x) => x.kind === "none")).map(examThinkingFlowId), ...RESEARCH_CHECKS.filter((c) => c.sources.some((x) => x.kind === "none")).map(researchFlowId)]);
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
 const NOW = Date.parse("2026-12-23T02:00:00Z"); // JST 12/23 11:00
@@ -44,10 +59,19 @@ const green: FlowFacts = {
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
   tscDaily: { day: "2026-12-23", n: 12, notifiedDay: null },
+  selfImproveSections: [{ at: "2026-12-22T22:00:00Z", fails: [] }, { at: "2026-12-21T21:30:00Z", fails: ["晩の空き枠を出せない"] }],
+  examThinking: greenExamThinking(NOW),
+  nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
+  examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
+  ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
-t("全部そろえば全部緑", () => assert.deepEqual(judgeFlow(green).filter((r) => r.state !== "ok").map((r) => r.id), []));
+t("全部そろえば全部緑（数の元がまだ無い試験の考え方の原則だけは赤）", () => assert.deepEqual(judgeFlow(green).filter((r) => r.state !== "ok" && !NO_SOURCE_YET.has(r.id)).map((r) => r.id), []));
+t("数の元がまだ無い原則は事実がそろっても赤（点検が無い＝見られていない）", () => { for (const id of NO_SOURCE_YET) { const r = st(green, id); assert.equal(r.state, "bad"); assert.ok(r.why.includes("点検の元がまだ無い")); } });
+// 12/24 19時半 W2（#1628）: 別の行に任せた原則（sameAs＝W1 の forecast_judgeable）は、その行が正本にあれば結果に出ない＝ここでは見ない
+const DEFERRED = new Set(EXAM_THINKING_PRINCIPLES.filter((p) => p.sameAs && IMPROVE_FLOW_BOTTLENECKS.some((r) => r.id === p.sameAs)).map(examThinkingFlowId));
+t("試験の考え方の原則の事実を集めていない時は ？（赤にしない）", () => { const f = { ...green, examThinking: undefined }; for (const p of EXAM_THINKING_PRINCIPLES) if (!NO_SOURCE_YET.has(examThinkingFlowId(p)) && !DEFERRED.has(examThinkingFlowId(p))) assert.equal(st(f, examThinkingFlowId(p)).state, "unknown"); });
 t("id は重ならない（朝の1枚と台帳の題の鍵）", () => assert.equal(new Set(IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id)).size, IMPROVE_FLOW_BOTTLENECKS.length));
 // 12/23 の実物 ①: ROLLOUT_WATCH が env に無く、見張りが一度も判断していなかった（表の pct は32本）
 t("実物①: 見張りの記録が無く表に pct がある＝赤", () => assert.equal(st({ ...green, watch: { day: null, mode: null, names: null, judged: null } }, "watch_running").state, "bad"));
@@ -103,7 +127,7 @@ t("pct:10・pct:50 の長居＝赤", () => { assert.equal(st({ ...green, pctLong
 t("ブレインの試験が36時間より前＝赤", () => assert.equal(st({ ...green, lastBrainExamAt: "2026-12-21T13:00:00Z" }, "brain_exam_nightly").state, "bad"));
 t("朝の1枚: 赤の数と次の一手が出る", () => {
   const lines = flowMorningLines(judgeFlow({ ...green, yuma: { names: ["A"], turns7d: 0 } }));
-  assert.ok(lines[0].includes("赤 1/"));
+  assert.ok(lines[0].includes(`赤 ${1 + NO_SOURCE_YET.size}/`)); // 数の元がまだ無い試験の考え方の原則（⑦）は赤のまま
   assert.ok(lines.some((l) => l.startsWith("- 赤｜段 yuma") && l.includes("→ 4704e294")));
 });
 t("台帳の題は毎朝同じ（理由の数で変わらない）", () => { const r = st({ ...green, offBacklog: { now: 159, weekAgo: 155 } }, "off_backlog_shrinking"); assert.equal(flowLedgerTitle(r), "改善の流れの詰まり: 作ったまま off の山が1週間で減っている"); });
@@ -514,8 +538,14 @@ t("係の印の読み: 古い形（day と at だけ）・新しい形・壊れ�
 t("点検の台本が自己改善の事実を集めて渡している（集めないと毎朝？のまま）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes("selfImproveFacts(sb).catch(() => null)"));
-  assert.ok(/\n\s*selfImprove,\r?\n(\s*tscDaily: localTscDailyFacts\(\),\r?\n)?\s*\};/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
   assert.ok(/\n\s*tscDaily: localTscDailyFacts\(\),\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に tscDaily が無い（12/24 統括役・集めないと tsc_cap_left が毎回？）");
+  assert.ok(/\n\s*selfImprove,\r?\n/.test(src), "collectFlowFacts の返す物に selfImprove が無い");
+  // 12/24 W2（#1625）: 節の落ちも集めて渡す（集めないと self_improve_sections は毎朝？のまま）
+  assert.ok(src.includes("selfImproveSectionFacts(sb).catch(() => null)"));
+  assert.ok(/\n\s*selfImproveSections,\r?\n/.test(src), "collectFlowFacts の返す物に selfImproveSections が無い");
+  // 12/24 W2（#1631）: 夜の DB の読みも集めて渡す（集めないと night_db_reads は毎回？のまま）
+  assert.ok(src.includes("nightDbReadsFacts(sb).catch(() => null)") && src.includes('.eq("metric", "db_reads:night")'));
+  assert.ok(/\n\s*nightDbReads,\r?\n/.test(src), "collectFlowFacts の返す物に nightDbReads が無い");
   assert.ok(src.includes('.is("result_json->>only", null)'), "全部の回（--only でない）だけを成功に数える");
 });
 // 12/24 4:00 の偽の赤 ①: .reps を「DB に無い結果」に数えた（入れ直し exam-runs-sync の isQueueResultFile と食い違い）
@@ -573,5 +603,91 @@ t("点検の台本の cron の読みは trigger も読む（result_json->>trigge
 t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
+});
+// 12/24 W2（#1625・統括役「W2 の行は最後に」）: 節が黙って落ち続ける（12/12・12/22・12/23 の1枚は「### API の使用額」の節が無かった）
+t("毎朝の自己改善の節: 新しい2回とも落ちた節があれば赤・1回だけなら緑・残した回が足りなければ ？", () => {
+  const two = [{ at: "2026-12-23T21:30:00Z", fails: ["API の使用額を読めない"] }, { at: "2026-12-22T21:30:00Z", fails: ["API の使用額を読めない", "晩の空き枠を出せない"] }];
+  const r = st({ ...green, selfImproveSections: two }, "self_improve_sections");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("API の使用額を読めない"), r.why);
+  assert.equal(st(green, "self_improve_sections").state, "ok");
+  assert.equal(selfImproveSectionsVerdict([{ at: "2026-12-23T21:30:00Z", fails: ["x"] }, { at: "2026-12-22T21:30:00Z", fails: null }]).state, "unknown");
+  assert.equal(selfImproveSectionsVerdict(null).state, "unknown");
+  assert.equal(st({ ...green, selfImproveSections: undefined }, "self_improve_sections").state, "unknown");
+});
+// 12/24 W2（#1631・統括役「正本の配列の最後に」）: 夜の手元の DB の読みが1時間 22,000本を超えない
+t("夜の DB の読み: 線の内は緑・越えたら赤（12/23 の形）・数えが無い・2日より古いは ？・配列の最後の行", () => {
+  assert.equal(st(green, "night_db_reads").state, "ok");
+  const bad = st({ ...green, nightDbReads: { night: "2026-12-22", maxHourN: 51_966, maxHour: "2026-12-22T23", total: 200_000, line: 22_000 } }, "night_db_reads");
+  assert.equal(bad.state, "bad"); assert.ok(bad.why.includes("51,966"), bad.why);
+  assert.equal(st({ ...green, nightDbReads: null }, "night_db_reads").state, "unknown");
+  assert.equal(st({ ...green, nightDbReads: undefined }, "night_db_reads").state, "unknown");
+  assert.equal(st({ ...green, nightDbReads: { ...green.nightDbReads!, night: "2026-12-19" } }, "night_db_reads").state, "unknown");
+  assert.ok(judgeFlow(green).findIndex((r) => r.id === "night_db_reads") > judgeFlow(green).findIndex((r) => r.id === "self_improve_sections"), "W2 の行は配列の最後の方");
+});
+// 12/24 W2（#1644・統括役「W2 の行は配列の最後に」）: 古い決め打ちとブレインの毎晩の表
+t("古い決め打ちとブレイン: 新しく読めて自己点検が空なら緑・2晩より古い／判断0行／判断が多いのにぶつかった番0／自己点検ありは赤・無いは ？・配列の最後の行・台本が集めて渡す", () => {
+  const ok0 = st(green, "rule_vs_brain");
+  assert.equal(ok0.state, "ok"); assert.ok(ok0.why.includes("下げの候補 1"), ok0.why);
+  const old = st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, night: "2026-12-19" } }, "rule_vs_brain");
+  assert.equal(old.state, "bad"); assert.ok(old.why.includes("止まっている"), old.why);
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, night: "2026-12-20" } }, "rule_vs_brain").state, "ok", "2晩前までは緑");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, decisions: 0 } }, "rule_vs_brain").state, "bad");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, clash: 0 } }, "rule_vs_brain").state, "bad");
+  assert.equal(st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, clash: 0, decisions: 400 } }, "rule_vs_brain").state, "ok", "判断が少ない時の 0 は赤にしない");
+  const p = st({ ...green, ruleVsBrain: { ...green.ruleVsBrain!, problems: ["rule:x: 内訳の合計が ぶつかった番 と合わない"] } }, "rule_vs_brain");
+  assert.equal(p.state, "bad"); assert.ok(p.why.includes("自己点検"), p.why);
+  assert.equal(st({ ...green, ruleVsBrain: null }, "rule_vs_brain").state, "unknown");
+  assert.equal(st({ ...green, ruleVsBrain: undefined }, "rule_vs_brain").state, "unknown");
+  { const ids = judgeFlow(green).map((r) => r.id); assert.equal(ids.indexOf("rule_vs_brain"), ids.indexOf("night_db_reads") + 1, "W2 の行は配列の最後の方（夜の DB の読みのすぐ後）"); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("ruleVsBrainFacts(sb).catch(() => null)") && src.includes('.eq("metric", "rule_vs_brain")'));
+  assert.ok(/\n\s*ruleVsBrain,\r?\n\s*\};/.test(src), "collectFlowFacts の返す物に ruleVsBrain が無い");
+});
+// 12/24 W2（#1587 の足し・統括役 12/24 20時「守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
+t("守りの種類: 0問の種類・古い土台・止めた・そろわないスイッチは赤（#1587 に結ぶ）・数が無ければ ？・研究の型の行の前", () => {
+  const ok0 = st(green, "exam_guard_kinds");
+  assert.equal(ok0.state, "ok", ok0.why); assert.match(ok0.why, /間違った AIX 233・個人情報 2・約束の取りこぼし 134/);
+  const pii0 = st({ ...green, examGuards: { ...green.examGuards!, counts: { aix_wrong: 233, pii: 0, promise_drop: 134 } } }, "exam_guard_kinds");
+  assert.equal(pii0.state, "bad"); assert.match(pii0.why, /個人情報 の守りの問題が0問/); assert.match(pii0.why, /守り:個人情報/); assert.equal(pii0.ledgerItem, 1587);
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, at: "2026-12-20T19:00:00Z" } }, "exam_guard_kinds").state, "bad", "48時間より古い土台");
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, at: null } }, "exam_guard_kinds").state, "bad");
+  assert.equal(st({ ...green, examGuards: { ...green.examGuards!, typedGuards: false } }, "exam_guard_kinds").state, "bad");
+  assert.match(st({ ...green, examGuards: { ...green.examGuards!, complete: 60 } }, "exam_guard_kinds").why, /そろわない 9/);
+  assert.equal(st({ ...green, examGuards: null }, "exam_guard_kinds").state, "unknown");
+  assert.equal(st({ ...green, examGuards: undefined }, "exam_guard_kinds").state, "unknown");
+  // 土台の読み: 種類の数が無い前の版は null・効く問題が2問以上の行で そろった数（どこでも選べない種類は除いて数える）
+  { const d = mkdtempSync(join(tmpdir(), "w2-guard-"));
+    try {
+      writeFileSync(join(d, "exam-foundation.json"), JSON.stringify({ at: "2026-12-22T19:00:00Z", rows: [] }));
+      assert.equal(examGuardFacts(d), null, "前の版の土台（guardKindCounts なし）");
+      const rows = [{ effN: 3, guardKinds: { aix_wrong: "a", promise_drop: "p" }, guardKindLack: ["pii"] }, { effN: 2, guardKinds: { aix_wrong: "a" }, guardKindLack: ["pii", "promise_drop"] }, { effN: 1 }, { effN: 5, notExam: "cron" }];
+      writeFileSync(join(d, "exam-foundation.json"), JSON.stringify({ at: "2026-12-22T19:00:00Z", typedGuards: true, guardKindCounts: { aix_wrong: 233, pii: 0, promise_drop: 134 }, rows }));
+      assert.deepEqual(examGuardFacts(d), { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 0, promise_drop: 134 }, eff2: 2, complete: 1 });
+      assert.equal(examGuardFacts(join(d, "無い")), null);
+    } finally { rmSync(d, { recursive: true, force: true }); } }
+  const ids = judgeFlow(green).map((r) => r.id);
+  assert.equal(ids.indexOf("exam_guard_kinds"), ids.indexOf("rule_vs_brain") + 1, "W2 の行は rule_vs_brain の後・研究の型の行（配列の最後）の前");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("const examGuards = examGuardFacts();") && /\n\s*examGuards,\r?\n/.test(src), "collectFlowFacts の返す物に examGuards が無い");
+});
+// 12/24 W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts）
+t("研究の型: 行は配列の最後・数の元がまだ無い点検は赤で数を作る作業の行に結ぶ・⑥は原則1 の事実で判定し W1 の行があれば出さない", () => {
+  const rs = judgeFlow(green);
+  const visible = RESEARCH_CHECKS.map(researchFlowId).filter((id) => rs.some((r) => r.id === id));
+  assert.ok(visible.length >= 5, String(visible.length));
+  assert.deepEqual(rs.slice(-visible.length).map((r) => r.id), visible, "研究の型の行は配列の最後");
+  for (const c of RESEARCH_CHECKS.filter((x) => x.sources.some((s) => s.kind === "none"))) {
+    const r = rs.find((x) => x.id === researchFlowId(c))!;
+    assert.equal(r.state, "bad"); assert.equal(r.ledgerItem, c.ledgerItem); assert.ok(r.next.includes(`#${c.ledgerItem}`), r.next);
+  }
+  const six = RESEARCH_CHECKS.find((c) => c.no === 6)!;
+  const w1Row = { id: "forecast_judgeable", label: "x", must: "x", owner: "x", next: "x", judge: () => ({ state: "ok" as const, why: "x" }) };
+  assert.equal(judgeFlow(green, [...IMPROVE_FLOW_BOTTLENECKS, w1Row]).some((r) => r.id === researchFlowId(six)), false, "W1 の行があれば ⑥ は出さない（同じ数を2回赤にしない）");
+  const alone = IMPROVE_FLOW_BOTTLENECKS.filter((r) => r.id !== "forecast_judgeable");
+  const six0 = (f: FlowFacts) => judgeFlow(f, alone).find((r) => r.id === researchFlowId(six))!;
+  assert.equal(six0(green).state, "ok");
+  assert.equal(six0({ ...green, examThinking: { ...green.examThinking!, purpose_production: { ...green.examThinking!.purpose_production!, value: 0.05 } } }).state, "bad");
+  assert.equal(six0({ ...green, examThinking: undefined }).state, "unknown");
+  assert.equal(six0({ ...green, examThinking: { ...green.examThinking!, purpose_production: null } }).state, "unknown");
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);

@@ -213,8 +213,8 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   && ownerAcceptOf({ accept: ["AIX:property_check_result", "AIX:property_check_result"], kb: "b13a287b" })?.accept.join() === "AIX:property_check_result");
 // 2026-12-23 W2（統括役 12/23 夜「q680 は探している番の決めと見積の依頼の決めの KB id を必ず欄の kb に」）: 決めが2つの欄
 {
-  const two = ownerAcceptOf({ accept: ["2段:check", "2段:pickup", "2段:estimate"], kb: "0874801e,d0c67ad5" });
-  t("上書きの欄: kb は「,」でつないだ2つでもよい・札は1つずつ", !!two && two.kb === "0874801e,d0c67ad5" && ownerKbsOf(two).join("|") === "0874801e|d0c67ad5");
+  const two = ownerAcceptOf({ accept: ["2段:check", "2段:pickup", "2段:estimate"], kb: "0874801e,7b18f795" });
+  t("上書きの欄: kb は「,」でつないだ2つでもよい・札は1つずつ", !!two && two.kb === "0874801e,7b18f795" && ownerKbsOf(two).join("|") === "0874801e|7b18f795");
   t("上書きの欄: kb は配列でもよい", ownerAcceptOf({ accept: ["返信"], kb: ["1ce03414", "1ce03414"] })?.kb === "1ce03414");
   t("上書きの欄の門: 1つでも id 頭8字でなければ使わない", ownerAcceptOf({ accept: ["返信"], kb: "0874801e,d0c67ad" }) === null && ownerAcceptOf({ accept: ["返信"], kb: "," }) === null);
   const s2 = missSpecOf(g22252, c22252, "M", W, { includeM: true, owner: { accept: ["AIX:property_check_result"], kb: "b13a287b,1ce03414" } });

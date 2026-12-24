@@ -19,10 +19,16 @@
 import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
-import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
+// 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
+import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
+import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
+import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
+import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
+import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -106,14 +112,40 @@ export type FlowFacts = {
   selfImprove?: SelfImproveFacts | null;
   /** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate が上限に当たった日に notifiedDay を書く・12/24 統括役）。読めなければ null */
   tscDaily?: { day: string | null; n: number | null; notifiedDay: string | null } | null;
+  /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
+   *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
+  selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
+  /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
+  examThinking?: ExamThinkingFacts | null;
+  /** 研究の型の点検表の事実（scripts/lib/research-checks-canon.ts・数を作る作業が出来た点検から check-improve-flow の researchFacts が集める・12/24 W2 #1648）。集めていなければ無し＝？ */
+  research?: ResearchFacts | null;
+  /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
+  /** 試験の守りの種類（exam-foundation.json の guardKindCounts・typedGuards・効く問題が2問以上のスイッチで種類がそろった数・12/24 W2 #1587 の足し）。読めない・数が無ければ null・集めていなければ無し＝？ */
+  examGuards?: ExamGuardFact | null;
+  /** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事 scripts/audit-rule-vs-brain.ts が書く・12/24 W2 #1644）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  ruleVsBrain?: RuleVsBrainFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
-export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
-export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
+/** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
+/** 判定。stopped（任意）＝点検が動いていない（数の元が無い・止まった・直近の出力が0）＝段の行（members）が使う・この行の赤緑は変えない（12/24 W2 #1628 PDCA） */
+export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean };
+/** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、1回目の結果を id で引いて決める（無い id は undefined）。
+ *  deferTo（任意）: 同じ数を見る別の行の id。その行が正本（rows）にあれば、この行は結果に出さない（同じ数を2回赤にしない・台帳もその行の1本）。無ければこの行が自分で判定する（合流の順に強い） */
+export type FlowRow = {
+  id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => FlowJudgement;
+  members?: ReadonlyArray<string>; judgeMembers?: (get: (id: string) => FlowResult | undefined, f: FlowFacts) => FlowJudgement;
+  deferTo?: string;
+  /** ledgerItem（任意・12/24 W2 #1648）: 赤の時に結ぶ台帳の行（その数を作る作業）。開いていれば流れの点検の台帳の行を新しく作らない（同じ作業を2行にしない・flow-ledger-sync の linked） */
+  ledgerItem?: number;
+};
+export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean; ledgerItem?: number };
 
 const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
@@ -273,6 +305,15 @@ export function tscCapVerdict(t: FlowFacts["tscDaily"], nowMs: number): { state:
   if (t.day !== today) return { state: "ok", why: `今日（JST ${today}）はまだ0回` };
   if (t.notifiedDay === today) return { state: "bad", why: `型の点検の1日の上限に今日（JST ${today}）当たった（${t.n ?? "?"}回）→ JST 0時まで合流と晩の本番の出しが止まる` };
   return { state: "ok", why: `今日 ${t.n ?? "?"}回（上限の手前）` };
+}
+
+/** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
+export function selfImproveSectionsVerdict(runs: FlowFacts["selfImproveSections"]): { state: FlowState; why: string } {
+  if (!runs) return { state: "unknown", why: "自己改善の回の記録（cron_run_logs の self-improve）を読めなかった" };
+  const s = sectionFailStreak(runs, 2);
+  if (s.measured < 2) return { state: "unknown", why: `落ちた節を残した回がまだ ${s.measured}回（2回そろってから判定・12/24 の版から残す）` };
+  if (s.names.length) return { state: "bad", why: `新しい2回とも落ちた節 ${s.names.length}（${head(s.names, 4)}）` };
+  return { state: "ok", why: `新しい2回で続けて落ちた節は無い（最新の回 ${jstMd(s.lastAt!)} JST の落ち ${s.lastFails ?? 0}）` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -798,14 +839,75 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "上限は上げない（竹内さんの許可だけ）。作業員は自分の枝の点検を列に足さず sha を報告するだけ・統括役は合流の後に1回だけ点検する。点検した sha の一覧を覚える（tsc-gh.rememberCheckedList）ので、そのまま main に上げた後は main 側を点検し直さない。当たった日の合流は JST 0時の後",
     judge: (f) => tscCapVerdict(f.tscDaily, f.nowMs),
   },
+  // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
+  ...examThinkingFlowRows(),
+  // 2026-12-24 作業員W2（#1625・統括役 12/24「W2 の行は配列の最後に」＝W1 は metrics_flowing の後に足す）
+  {
+    // 12/24 W2（台帳 #1625・統括役・KB 9e0ef8e5 の手順4）: 毎朝の1枚は節ごとに catch して続ける＝落ちた節は1行（「- 名前: 失敗（…）」）か console.warn だけで、
+    //   全体の成功（上の self_improve_success_26h）は緑のまま。12/12・12/22・12/23 の1枚は「### API の使用額」の節が3回続けて無かった（誰も気づかなかった）
+    id: "self_improve_sections",
+    label: "毎朝の自己改善の節が、2回続けて落ちていない",
+    must: "cron_run_logs の self-improve（ok=true・--only でない回）の result_json.sectionFails を新しい2回で見て、両方に出た節が無い",
+    owner: "統括役",
+    next: "落ちた節の名前で scripts/self-improve.ts の catch を探し、22時以降に self-improve.ts（--write なし）を流して誤りを読む（9〜22時は重い読みをしない）。読めない元（表・ファイル・鍵）を直す。直せない節は外すか止める（黙って落ち続けさせない）",
+    kb: ["9e0ef8e5"],
+    judge: (f) => selfImproveSectionsVerdict(f.selfImproveSections),
+  },
+  // 2026-12-24 作業員W2（#1631・統括役 12/24「流れの点検に『夜の DB の読みが1時間○本を超えない』の行を足す（正本の配列の最後）」）
+  {
+    // 12/23 23時台に手元の DB の要求 51,966本/時（全体 54,296）で本番の 5xx 122本（rollout_overrides の読みの 522／504）。5xx の無かった重い1時間は全体 31,458・41,404。
+    //   線は手元 22,000本/時（全体 25,000＝壊れた1時間の約半分から夜の本番 約3千を引く）。待ち（区切りの既定 6／秒）は 1時間 21,600本＝線の内に収まる設計
+    id: "night_db_reads",
+    label: `夜の手元の DB の読みが1時間 ${DB_READS_HOUR_LINE.toLocaleString("en-US")}本を超えない（全体 25,000本・12/23 は手元 51,966本で本番の 5xx 122本）`,
+    must: "quality_daily の db_reads:night（毎朝の1枚が db-throttle の数えの行を晩で合わせて書く）の新しい行の一番多い1時間が線の内で、2日より古くない",
+    owner: "統括役",
+    next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
+    kb: [],
+    judge: (f) => nightDbReadsVerdict(f.nightDbReads, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1644・統括役の頼み「古い決め打ちと今のブレインを毎晩並べる」・W2 の行は配列の最後に）
+  {
+    // 12/23 の試験の外れの層 166番のうち 上書き 27・最終の点検 28。決め打ちの家族ごとに実際の一手（竹内さん・スタッフ）と比べる表は 10/15 の audit-rest-1015 の1回きりで、
+    //   12/10 の override-watch は two_stage_promise の細かい型だけだった＝古い決め打ちがブレインより外れていても、誰も数えない。毎晩の表が止まる・読めていない・自己点検に問題 を赤に。
+    //   ブレインの方が実際に合う家族（下げの候補）は表が自分で台帳に足す（origin=found_gap・同じ題の開いた行があれば足さない）
+    id: "rule_vs_brain",
+    label: "古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain）が2晩より古くなく、読めていて、表の自己点検に問題が無い",
+    must: "quality_daily rule_vs_brain の新しい行が2晩以内・読んだ判断が1行以上（千行以上なら ぶつかった番も1以上）・detail.problems が空",
+    owner: "統括役",
+    next: "古い: 係の晩の費用0の仕事（exam-night-jobs の「古い決め打ちとブレイン」）が流れたか night-out を見る（昼に流す時は --force）。読めていない: サーバーの鍵と brain_decision_logs の digest.la を確かめる。自己点検: 出た文（内訳の合計・判定の数・安全の決定論）を scripts/lib/rule-vs-brain.ts で直す。候補は台帳の「古い決め打ちの下げの候補」の行で、下げる前に悪化0の試験と竹内さん本人の番を見る",
+    kb: ["9eb6aa9c"],
+    judge: (f) => ruleVsBrainVerdict(f.ruleVsBrain, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1587 の足し・統括役 12/24 20時「研究の見方の足し: 守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
+  {
+    // 守りは場面と前の依頼だけで選んでいた（6e6f61512）＝種類を持たず、段上げの判定に「守りが悪くなったか」の欄が無かった（18晩 232組で 悪化0かつ効いた問題のある組は 1組・
+    //   その組は揺れる悪化 1 を悪化0 に読み替えていた）。12/24 の問題 593 のうち 間違った AIX 233・約束の取りこぼし 134・個人情報 0＝個人情報は段上げで求めようがない。
+    //   赤は #1587 の行に結ぶ（新しい行は作らない）。研究の型の行（下）は配列の最後のまま
+    id: "exam_guard_kinds",
+    label: "試験の守りに種類（間違った AIX・個人情報・約束の取りこぼし）の問題があり、効く問題のあるスイッチの守りに種類ごとに1問入っている（段上げは守りの悪化で止まる）",
+    must: "exam-foundation.json の guardKindCounts が3つとも1問以上・typedGuards が on・効く問題が2問以上のスイッチは全部 種類がそろう・48時間以内に作った",
+    owner: "統括役",
+    next: "0問の種類: 本番の番から守りの問題を作る（何問・どの場面からは統括役が決める・作った問題に札 守り:個人情報 等を付けると数える）。古い: 晩の build-exam-foundation が流れたか night-out を見る。止めている: EXAM_FOUNDATION_TYPED_GUARDS を戻す",
+    kb: ["eeccf8e4", "e6103ed5"],
+    ledgerItem: 1587,
+    judge: (f) => examGuardVerdict(f.examGuards, f.nowMs),
+  },
+  // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
+  ...researchFlowRows(),
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {
-  return rows.map((r) => {
-    let j: { state: FlowState; why: string };
-    try { j = r.judge(f); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
-    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next };
-  });
+  const resultOf = (r: FlowRow, run: () => FlowJudgement): FlowResult => {
+    let j: FlowJudgement;
+    try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
+    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}), ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) };
+  };
+  // 任せた行（deferTo の行が正本にある）は出さない。1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・1回目の結果を id で引く・段の行どうしは見ない）
+  const present = new Set(rows.map((r) => r.id));
+  const live = rows.filter((r) => !(r.deferTo && r.deferTo !== r.id && present.has(r.deferTo)));
+  const first = live.map((r) => (r.judgeMembers ? null : resultOf(r, () => r.judge(f))));
+  const byId = new Map(first.filter((x): x is FlowResult => !!x).map((x) => [x.id, x] as const));
+  return live.map((r, i) => first[i] ?? resultOf(r, () => r.judgeMembers!((id) => byId.get(id), f)));
 }
 
 /** 台帳の題（題の頭で重ねない＝毎朝同じ題なら next_step だけ更新される） */

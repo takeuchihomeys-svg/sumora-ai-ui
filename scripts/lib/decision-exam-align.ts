@@ -45,9 +45,14 @@ const DO = /^[^。、]{0,4}(?:で|を|に)?\s*(?:送|返|答|使|出|押|選|案
 export function polarityAt(text: string, idx: number, len: number): Polarity | null {
   // 括弧の中の言い添え（「（物件確認した ではない）」等）は別の物の話＝窓を括弧の手前で切る
   const tail = text.slice(idx + len, idx + len + 24); const cut = tail.search(/[（(」]/); // 「」の引用の中の一手は引用の終わりで切る（12/01: 「…AIX【待ち合わせ】専用」は正しい分業だが、これを一律の禁止として書く…＝禁止は別の話）
-  const w = text.slice(Math.max(0, idx - 6), idx) + text.slice(idx, idx + len) + (cut >= 0 ? tail.slice(0, cut) : tail);
+  // 2026-12-24 W2（#1622）: 「返信ではなく AIX【物件ピックアップした】にする」の前の「ではなく」は前の一手（返信）を打ち消す＝この一手は許す。
+  //   前6字の打ち消しを窓に入れると禁じるに取っていた（q547・q560 の 1f03674d・欄の付け直しの食い違い10本のうち2本）
+  const pre = text.slice(Math.max(0, idx - 6), idx);
+  const preNegOther = /(?:ではなく|じゃなく|でなく)[\s、]*$/.test(pre);
+  const w = (preNegOther ? "" : pre) + text.slice(idx, idx + len) + (cut >= 0 ? tail.slice(0, cut) : tail);
   if (POS.test(w)) return "allow";
   if (NEG.test(w)) return "forbid";
+  if (preNegOther) return "allow";
   if (DO.test(text.slice(idx + len, idx + len + 12))) return "allow";
   return null;
 }
@@ -95,10 +100,12 @@ export function movesOfDecision(d: KbDecision, overrides: Readonly<Record<string
   return out;
 }
 const fam = (m: string) => (m === "AIX:property_send" || m === "AIX:property_recommendation" ? "AIX:物件" : m === "2段" ? "2段" : m);
-const hasMove = (list: readonly string[] | undefined, m: string) => (list ?? []).some((x) => x === m || fam(x) === fam(m) || (x === "2段" && m.startsWith("2段:")));
+/** 2026-12-24 W2（#1622）: 問題の欄（exam-problem-decisions）も同じ当て方で照らすので外へ出す */
+export const hasMove = (list: readonly string[] | undefined, m: string) => (list ?? []).some((x) => x === m || fam(x) === fam(m) || (x === "2段" && m.startsWith("2段:")));
 
 /** 2026-12-01 作業員D（当て方を広げる）: 当たりの強さ。問題＝本文に問題の番号がある（確か）／場面＝決めの場面の札・題の型と、問題のお客様の通の場面が同じ（弱い・要確認・穴にはしない） */
-export type AlignStrength = "問題" | "場面";
+/** 2026-12-24 W2（#1622）: 欄＝問題の spec の decisions 欄でつないだ（確か・穴にする） */
+export type AlignStrength = "問題" | "場面" | "欄";
 export type AlignRow = { kb: string; title: string; priority: number | null; problem: string; scene: string; move: string; polarity: Polarity; kind: "試験が禁じる" | "試験が正解にしている"; quote: string; strength?: AlignStrength };
 /** 決めの場面（設計知見の場面の札か、札の無い行は題の型＝kb.ts --scene と同じ決まり） */
 export function scenesOfDecision(d: KbDecision): KbScene[] {
