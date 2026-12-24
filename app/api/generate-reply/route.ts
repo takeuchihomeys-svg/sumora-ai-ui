@@ -4,6 +4,7 @@ import { situationWriterNote, situationWriterNoteOn } from "@/app/lib/situation-
 import { ourItemsWriterNoteOn, ourItemsReplyNote } from "@/app/lib/situation-writer-aix";
 import { promiseRestateMarkOn, promiseRestatePreNote } from "@/app/lib/promise-restate";
 import { stripTrailingLineSpaces, stripSystemDateTagLines, dedupeFirstIntroSentences } from "@/app/lib/draft-text";
+import { replyBreaksByLengthOn, breaksByLength } from "@/app/lib/reply-breaks"; // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）
 import { buildScreeningHistoryNote } from "@/app/lib/guarantor-companies";
 import { enforceCallName } from "@/app/lib/call-name-guard";
 import { positiveNoNegativeEnabled, positiveNoNegativeLine } from "@/app/lib/week-scene-materials";
@@ -6994,7 +6995,10 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               if (fsFixed.removed.length > 0) console.info("[full-support] 今日2回目の全力サポートを削除", JSON.stringify({ conversationId, removed: fsFixed.removed }));
               // 2026-10-02 ⑫: 行末の空白（半角・全角・タブ）を落とす（見えない・人の手打ちでも 7,078通中58通だけ＝飾りに使っていない・scripts/audit-trailing-space.ts）
               // 2026-10-02 ⑫ 6巡目: 日付だけの【】の行・初回の自己紹介の2回目も落とす（人の手打ち 13,630通で 0）
-              return { cleaned: exitRec.record(exitG, "tidy", fsFixed.text, dedupeFirstIntroSentences(stripSystemDateTagLines(stripTrailingLineSpaces(fsFixed.text)))), issues: vr.issues };
+              const tidied = exitRec.record(exitG, "tidy", fsFixed.text, dedupeFirstIntroSentences(stripSystemDateTagLines(stripTrailingLineSpaces(fsFixed.text))));
+              // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）: 段落の空行を通の長さで整える（空白だけ・字は消さない）
+              const brk = replyBreaksByLengthOn() ? breaksByLength(tidied) : null;
+              return { cleaned: brk?.changes.length ? exitRec.record(exitG, "breaksByLength", tidied, brk.text, brk.changes) : tidied, issues: vr.issues };
             };
             /** 行動台帳の決定論自動修正（gen1・gen2 共通。名前不明時は呼びかけごと省く＝「〇〇さん」を本文に書き込まない） */
             const applyLedgerFixToDraft = (body: string): string => {
@@ -7637,6 +7641,8 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                     draftBody = exitRec.record(0, "enforceOpening", draftBody, reopen.cleaned, reopen.fixes.map(String));
                   }
                 }
+                // 2026-12-24 作業員W1（KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）: 修正ループ・挨拶の掛け直しの後にも空行を通の長さで整え直す（同じ関数を2回掛けても同じ答え）
+                if (replyBreaksByLengthOn()) { const brk2 = breaksByLength(draftBody); if (brk2.changes.length) draftBody = exitRec.record(0, "breaksByLength", draftBody, brk2.text, brk2.changes); }
               } catch (checkErr) {
                 // A-2: final-check の例外時も決定論チェック（純関数・LLM不要）だけは必ず実行する（fail-open with deterministic）
                 console.error("[generate-reply] final-check失敗（fail-open・決定論チェックのみで続行）:", checkErr);

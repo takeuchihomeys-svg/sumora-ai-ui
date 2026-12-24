@@ -3039,6 +3039,36 @@ export function computeStanceLite(text: string, customerText: string): StanceLit
   };
 }
 
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め KB cf7f0c86「空室の部屋を送った後の質問だけの番は、迷いが解けた時に答えの最後の1行で内覧へ誘う」）:
+ *   問い e76ebc56 の答え「迷いが解けた時に付ける」＝入居日・費用・設備などの確かめに答えて、その部屋で問題が無いと分かった時に最後の1行で内覧へ。
+ *   問題が残る答え（間に合わない・条件に合わない）の時は付けない。内覧に前向きな一言がある時に誘う決め 6bb6195c はそのまま。日程そのものは AIX【内覧日調整】（59b45146）。
+ *   竹内さんが付けて下書きが付けなかった通が3通（W1 の数え）。今の締め（resolveCloser）は質問の番を「質問回答で終える」にしていて、内覧の話が出た時だけ誘っていた。
+ *   「迷いが解けたか」は答えの中身で決まる＝書く前の決定論では決められない → 書き手の締めの行を「答えの中身で決める」条件つきの1行に差し替える（出口で本文は書き換えない）。
+ *   当てる番: 直前のこちらの番が物件の送付（property_send＝PS_QUESTION）・お客様は質問・締めの指定なし・内覧がまだ決まっていない／済んでいない。
+ *   当てない番: 確認の結果の報告の後（check_result）・了承の返事の締めの行がある番 → 分からない所は次の問いの束へ（推測で広げない）。
+ *   出口の点検: 「よろしければ」は final-check の CONDITION_CLAUSE_RE に入る＝GOCHOUGO_NO_CONDITION に当たらない。答えるだけの番の約束の外し（1ce03414・a8a116e1）の名簿に内覧の誘いは無い。
+ *   VIEWING_INVITE_AFTER_RESOLVED（既定 off・段の表で読む）。印: writer mark resolved_viewing_invite（当てた番）
+ */
+export const RESOLVED_VIEWING_INVITE_TEXT = "よろしければ一度ご都合よろしいお日にちにお部屋ご案内させて頂きます！！";
+export function resolvedViewingInviteOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: PassStagedFn }).__switchStagedOn;
+  const name = "VIEWING_INVITE_AFTER_RESOLVED";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+export function resolvedViewingInviteApplies(pair: PairContext, closer: CloserVerdict): boolean {
+  if (pair.staff.kind !== "property_send" || pair.customer.kind !== "question") return false;
+  if (closer.closer !== "none") return false;
+  const f = pair.ledger?.facts;
+  // 内覧が決まった・済んだ・こちらが候補日を出してやり取り中の番は誘い直さない（GOCHOUGO_AFTER_FIXED と同じ側）
+  const st = f?.viewingFlow?.stage;
+  if (f?.viewingDone || f?.viewingFlow?.confirmed || st === "date_agreed" || st === "confirmed" || st === "done" || st === "proposing") return false;
+  return true;
+}
+export function resolvedViewingInviteLine(): string {
+  return `- 🔚 締め（答えの中身で決める・竹内さんの決め cf7f0c86）: 答えでその部屋に問題が無いと分かった時（入居日に間に合う・費用や設備がご希望に合う 等＝お客様の迷いが解けた時）だけ、最終行に「${RESOLVED_VIEWING_INVITE_TEXT}」の1行で内覧へ誘う。問題が残る答え（間に合わない・ご希望に合わない）や、分からず確認の約束で終える時は付けない。日時・候補日は書かない（AIX【内覧日調整】の番）。「全力でサポート」「何卒よろしく」は足さない`;
+}
+
 /** dynamicBlock【姿勢】ブロック（往復文脈ブロックの直後・tpoGuidanceNote より上位）。決定論の値をリテラルで渡し LLM に選ばせない */
 export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: CloserVerdict, opts: { customerName: string; customerText: string; /** 2026-10-15 了承の返事の番の締めの行（repeat-brain-align.ackFormCloserLine） */ ackCloserLine?: string | null }): string {
   // 2026-09-11 統合設計（経路B）: 名前不明時に「〇〇さん」を生成ノートへ書かない（呼びかけごと省く）
@@ -3058,6 +3088,10 @@ export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: 
   if (isEchoableScope(docScope) && (docScope.areaWords.length > 0 || tokens.length >= 2))
     L.push(`- 📌 条件の復唱（任意）: エリアはお客様の表記のまま${docScope.areaWords.length ? `「${docScope.areaWords.slice(0, 3).join("・")}周辺全域から」の形` : "「（エリア）周辺全域から」の形"}。家賃・間取りは入れてよい（必須ではない）${tokens.some((t) => !/(?:駅|線|区|市|町)$/.test(t)) ? `: ${tokens.filter((t) => !/(?:駅|線|区|市|町)$/.test(t)).slice(0, 6).join("・")}` : ""}。物件名・建物名・号室・階・住所・日付は書かない`);
   if (opts.ackCloserLine) L.push(opts.ackCloserLine);
+  else if (resolvedViewingInviteOn() && resolvedViewingInviteApplies(pair, closer)) {
+    noteWriterMark("resolved_viewing_invite"); // 記録だけ（当てた番）
+    L.push(resolvedViewingInviteLine());
+  }
   else L.push(closer.text
     ? `- 🔚 締め（最終行に置く。行動宣言の代わりにしない）: 「${closer.text.replace(/\n/g, "」＋「")}」（${closer.reason}）`
     : `- 🔚 締め: 追加の締め文なし（${closer.reason}）。「全力でサポート」「何卒よろしく」を足さない`);

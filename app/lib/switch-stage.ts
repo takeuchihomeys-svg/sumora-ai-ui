@@ -320,6 +320,10 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
   { name: "VIEWING_ACK_DATE_CLOSE", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（竹内さんの決め b9c483c5・②c）: 決まった内覧がこれからの了承だけの番の締めを「本日／明日／M/Dは何卒…」に（本質の closeOnlyShape と場面の札・viewing-ack-date-close.ts）
   { name: "VIEWING_CLOSE_EXPIRE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（統括役の頼み）: 内覧の日付の締めの下書きに「いつまで正しいか」を持たせ、過ぎた物を generate-pending-drafts で消して作り直す（当日の内覧が始まった後の「本日何卒」・STALE_DAY_DRAFT_CLEAR の届かない所）
+  { name: "GREETING_OVERNIGHT_CONTINUATION", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・4ea97ead を上書き）: 続きの番でも一晩空いて（翌日・8時間以上）返す時は「〇〇さんお世話になっております」（返信・AIX の本体と2通目の同じ線・前の晩に作った下書きは generate-pending-drafts が送る前の時刻で足す）
+  { name: "RETURNING_OPENING_WIDE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB ed425c2f）: 以前お部屋を決めたお客様が久しぶりに LINE してきた最初の返事は「〇〇さんお久しぶりです！！⏎お世話になっております！！」（ご無沙汰・以前借りた 等の印・名乗りは付けない）
+  { name: "REPLY_BREAKS_BY_LENGTH", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a）: 返信の段落の空行を通の長さで整える（140字未満は詰める・140字以上で空行が無ければ挨拶の行の後に1行・空白だけ）
+  { name: "VIEWING_INVITE_AFTER_RESOLVED", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め cf7f0c86）: 空室の部屋を送った後の質問だけの番は、答えでその部屋に問題が無いと分かった時だけ最後の1行で内覧へ誘う（書き手の締めの行・印 resolved_viewing_invite）
   { name: "STALE_DAY_DRAFT_CLEAR", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 日をまたいだ古い下書きを出さない（cron generate-pending-drafts は会話ごとに入れ物の中で読む）
   { name: "LEDGER_APPLY_FORM_LABEL", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 行動台帳の申込のフォーマット送付の名前（画面からも読まれる＝globalThis.__switchStagedOn の口）
   { name: "SENT_IMAGE_FACT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 手の画像の送付を行動台帳の物件の送付に（送信の口は会話の入れ物の中で読む）

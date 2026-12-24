@@ -16,7 +16,7 @@ import { isConditionFormMessage, isApplyGuideThinking } from "./reply-context"; 
 // 2026-09-17 竹内（Hina 事例）: 了承＋こちらが既に言ったことの後押しは「はい」（依存ゼロの純関数モジュール）
 import { resolveAckPush } from "./opener-ack-push";
 import { isPropertyShareNoAsk, isViewingDayNotice, VIEWING_DAY_NOTICE_REPLY } from "./reply-subscene"; // reply-subscene は greeting を import しない（循環なし）
-import { countsAsTalkOrGreeting } from "./daily-greeting"; // daily-greeting は import なしの純関数（循環なし）
+import { countsAsTalkOrGreeting, applyDailyGreeting } from "./daily-greeting"; // daily-greeting は import なしの純関数（循環なし）
 import { stripHeadTimeGreeting, timeGreetingEnabled } from "./time-greeting"; // time-greeting は daily-greeting だけを import（循環なし）
 
 /** お客様が条件フォームを送ってくれた時の感謝の1文（竹内 2026-09-12・あや事例。スタッフ実送信の型） */
@@ -94,6 +94,11 @@ export type GreetingDecision = {
    */
   stripFirstIntro?: boolean;
   /**
+   * 2026-12-24 作業員W1（竹内さんの決め KB ed425c2f・RETURNING_OPENING_WIDE）: 以前お部屋を決めたお客様が久しぶりに LINE してきた最初の返事＝
+   * 「〇〇さんお久しぶりです！！⏎お世話になっております！！」。LLM が書いた「お久しぶりです・ご無沙汰しております」の頭の行も剥がす（enforceOpening・重ねない）
+   */
+  returningLong?: boolean;
+  /**
    * 2026-10-02 夜 竹内さん「かしこまりましたとか違う」（ゆいと「内見はできない感じってことですかね？」）: お客様の発言がこちらの言った事・状況の確かめの質問。
    * この時は、本文がこれから動く引き受け（ピックアップ・お送り・確認させて 等）でない限り「かしこまりました」を置かない（enforceOpener が外す）。
    * 人の手打ち 180日の確かめの質問 41通: 本題から 28・はい 8・かしこまりました 5（5通とも本文はピックアップ・見積書を送る引き受け）
@@ -120,6 +125,28 @@ export function isReturningCustomerOpening(text: string | null | undefined): boo
   if (!t.trim() || /紹介|はじめまして|初めまして/.test(t)) return false;
   return /お世話になって(?:おります|ます|います)|お世話になりました|以前(?:に)?(?:こちら|お世話|お願い|契約|ご対応|やり取り|連絡|相談)|前回(?:は|も)?(?:お世話|ご対応|対応|契約)/.test(t);
 }
+
+type SwEnv = Record<string, string | undefined>;
+/** 段の表で読む既定 off のスイッチ（画面からも読まれる lib なので switch-stage を import せず __switchStagedOn の口・無ければ env の =on） */
+const readOffStaged = (name: string, env: SwEnv): boolean => {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: SwEnv, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+};
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め KB ed425c2f「以前お部屋を決めたお客様が久しぶりに LINE してきた最初の返事は『〇〇さんお久しぶりです！！ お世話になっております！！』・名乗りは付けない」）:
+ *   久しぶりの印（ご無沙汰・お久しぶり・以前借りた・前回契約した 等）。isReturningCustomerOpening の印（お世話になっております・以前お世話になった）に無く、
+ *   下書きが初回の名乗り（はじめまして・担当させて頂きます）で始めていた（120日でこの印の最初の発言 4会話のうち下書き 2が はじめまして・人は 0）。紹介・はじめましての語があれば当てない。
+ *   RETURNING_OPENING_WIDE（既定 off・段の表で読む）
+ */
+export const RETURNING_LONG_RE = /ご無沙汰|お久しぶり|久しぶり|以前(?:に)?(?:借り|お部屋|契約|住ま|入居)|前回(?:は|も)?(?:借り|お部屋|契約)|前に(?:借り|お部屋|契約|お世話)/;
+export function returningOpeningWideOn(env: SwEnv = typeof process !== "undefined" ? process.env : {}): boolean { return readOffStaged("RETURNING_OPENING_WIDE", env); }
+export function isReturningAfterLongOpening(text: string | null | undefined): boolean {
+  const t = String(text ?? "");
+  if (!t.trim() || /紹介|はじめまして|初めまして/.test(t)) return false;
+  return RETURNING_LONG_RE.test(t);
+}
+/** 久しぶりのお客様の最初の返事の頭に LLM が書いた「〇〇さんお久しぶりです！！」「ご無沙汰しております」の行（決定の挨拶行に差し替えるので剥がす） */
+export const RETURNING_LONG_HEAD_RE = /^(?:「?[^\n！!。]{0,15}(?:さん|様)[、,\s]*)?(?:お久しぶりです|お久しぶりでございます|ご無沙汰(?:しております|しています|です|致しております|いたしております))[！!。]*[ \t]*\n?\s*/;
 
 /** DB（tpo_debug.greeting → reply_context_snapshot）・check-reply 転送用の軽量形 */
 export type GreetingDecisionLite = Pick<GreetingDecision, "kind" | "openingLine" | "nightPrefix" | "enforce" | "opener" | "openerAllowed" | "openerReason" | "reason" | "audit" | "openerBodyRule" | "openerStrict" | "openerConfirmQuestion">;
@@ -260,11 +287,55 @@ export function greetingContinuationSkipOn(env: Record<string, string | undefine
  *   AIX の本体（aix/action）と2通目（aix-template-generate）は、返信と違い「その日最初の会話文なら必ず付ける」（10/08）のままだった。
  *   画面から来る一覧（createdAt は表示の形・rawCreatedAt が ISO）を continuedSameDay の形にそろえて、続きの番かを返す。GREETING_CONTINUATION_SKIP=off で止まる
  */
-export function aixContinuationSkip(list: ReadonlyArray<{ sender?: string | null; text?: string | null; createdAt?: string | null; rawCreatedAt?: string | null }>, env: Record<string, string | undefined> = process.env): boolean {
+export function aixContinuationSkip(list: ReadonlyArray<{ sender?: string | null; text?: string | null; createdAt?: string | null; rawCreatedAt?: string | null }>, env: Record<string, string | undefined> = process.env, now: number = Date.now()): boolean {
   // 2026-11-21 竹内さんの決定（試験の正解の竹内さんの文で続きの番の挨拶あり6問を伝えた上で、改めて「続きの番は省く」）: 既定 on（=off で止める）
   if ((env.AIX_GREETING_CONTINUATION_SKIP ?? "").trim().toLowerCase() === "off") return false;
   if (!greetingContinuationSkipOn(env)) return false;
-  return continuedSameDay(list.map((m) => ({ sender: m.sender === "customer" ? "customer" : "staff", text: m.text ?? "", createdAt: (m.rawCreatedAt ?? m.createdAt) ?? undefined })));
+  const msgs: Msg[] = list.map((m) => ({ sender: m.sender === "customer" ? "customer" : "staff", text: m.text ?? "", createdAt: (m.rawCreatedAt ?? m.createdAt) ?? undefined }));
+  // 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・返信の resolveGreeting と同じ線）: 一晩空いた続きの番は省かない（AIX を押した時刻＝送る時刻で決める）
+  if (greetingOvernightContinuationOn(env) && overnightContinuation(msgs, now)) return false;
+  return continuedSameDay(msgs);
+}
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d「前の日に続いていた会話へ一晩空いて返す時は〇〇さんお世話になっておりますを付ける・0時を回ってすぐの続きは付けない」・4ea97ead を上書き）:
+ *   続きの番（continuedSameDay）でも、返す時（now＝送る時刻）がお客様の連投の頭より後の JST の日で、連投の頭から返す時までの間に8時間以上の空き（一晩）がある時は true。
+ *   竹内さんの実送信（60日・返信の番）: 前の日に続いていた会話へ翌朝 8:32〜16:36 に返した12通すべてで付け、0:14〜0:21 に返した3通（4時間以内）は付けていない。
+ *   空きは「連投の頭・連投の会話文・返す時」の並びの最大の間（夜にお客様が続け、翌朝また1通来た番も一晩空いた番）。画像・スタンプだけの発言は数えない。
+ *   GREETING_OVERNIGHT_CONTINUATION（既定 off・段の表で読む）
+ */
+export const OVERNIGHT_GAP_MS = 8 * 3_600_000;
+export function greetingOvernightContinuationOn(env: SwEnv = typeof process !== "undefined" ? process.env : {}): boolean { return readOffStaged("GREETING_OVERNIGHT_CONTINUATION", env); }
+export function overnightContinuation(messages: Msg[], now: number): boolean {
+  if (!continuedSameDay(messages)) return false;
+  let i = messages.length - 1;
+  while (i > 0 && messages[i - 1].sender === "customer") i--;
+  const headAt = Date.parse(messages[i].createdAt ?? "");
+  if (!Number.isFinite(headAt) || !Number.isFinite(now) || jstDayStartMs(now) <= jstDayStartMs(headAt)) return false;
+  const pts = messages.slice(i)
+    .filter((m) => !!m.createdAt && (m.text ?? "").trim() && !MEDIA_ONLY_RE.test(m.text ?? ""))
+    .map((m) => Date.parse(m.createdAt as string)).filter((t) => Number.isFinite(t) && t <= now);
+  pts.push(headAt, now);
+  pts.sort((a, b) => a - b);
+  for (let k = 1; k < pts.length; k++) if (pts[k] - pts[k - 1] >= OVERNIGHT_GAP_MS) return true;
+  return false;
+}
+/**
+ * 2026-12-24 作業員W1（KB c6b63c7d「前の晩に作った下書きを翌朝送る時は、作った時刻ではなく送る時刻で決める」）: 挨拶の無い下書きに、今（送る前）の時刻で
+ *   一晩空いた続きの番になっていれば「〇〇さんお世話になっております！！」を足す（純・足すだけ・本文の文字は消さない）。
+ *   足さない: 一晩空いていない／今日こちらが会話文を送った（computeAlreadyGreetedToday）／お客様は了承・お礼だけ（10/09 の挨拶は省いてよい番）／
+ *   頭に挨拶・お詫び・名乗りの行がある（applyDailyGreeting の ANY_OPENING_RE と下の網）。cron generate-pending-drafts が朝からの下書きに当てる
+ */
+export function overnightGreetingFixup(draft: string, messages: Msg[], now: number, call: string): { text: string; added: boolean; why: string } {
+  if (!draft.trim()) return { text: draft, added: false, why: "下書きなし" };
+  if (!overnightContinuation(messages, now)) return { text: draft, added: false, why: "一晩空いた続きの番でない" };
+  if (computeAlreadyGreetedToday(messages, now)) return { text: draft, added: false, why: "今日こちらが会話文を送った" };
+  let i = messages.length - 1;
+  while (i > 0 && messages[i - 1].sender === "customer") i--;
+  const unreplied = messages.slice(i).filter((m) => m.sender === "customer").map((m) => m.text ?? "").join("\n").trim();
+  if (ACK_THANKS_ONLY_RE.test(unreplied.normalize("NFKC").replace(/[\s！!。、〜~ー😊😌🙇🙏✨👍]|[\p{Extended_Pictographic}️‍]/gu, ""))) return { text: draft, added: false, why: "お客様は了承・お礼だけ（挨拶は省いてよい・10/09）" };
+  if (/^[^\n]{0,30}(?:ご連絡遅くなり|申し訳|はじめまして|初めまして|お久しぶり|ご無沙汰)/.test(draft.trimStart())) return { text: draft, added: false, why: "頭にお詫び・名乗り・久しぶりの行" };
+  const r = applyDailyGreeting(draft, { staffSentToday: false, greetingPhrase: "お世話になっております！！", name: call });
+  return r.action === "added" ? { text: r.text, added: true, why: "一晩空いた続きの番（送る前の時刻で挨拶を足した）" } : { text: draft, added: false, why: "頭に挨拶がある・足せない形" };
 }
 export function continuedSameDay(messages: Msg[]): boolean {
   let i = messages.length - 1;
@@ -439,6 +510,11 @@ export function resolveGreeting(opts: {
 
   // 2026-10-02 ⑫: この LINE で最初の返事でも、お客様が以前のやり取りを示す（お世話になっております・以前お世話になった）時は
   //   初回の自己紹介でなく「〇〇さんお世話になっております！！」（スタッフの実送信 17/19・isReturningCustomerOpening の注記）
+  // 2026-12-24 作業員W1（竹内さんの決め KB ed425c2f・RETURNING_OPENING_WIDE 既定 off）: 以前お部屋を決めたお客様が久しぶりに LINE してきた最初の返事は
+  //   「〇〇さんお久しぶりです！！⏎お世話になっております！！」（竹内さんの実送信は1行目「〇〇さんお久しぶりです！！！」で改行）。初回の名乗りも「代表の竹内です」も付けない
+  if (opts.isFirstEverReply && returningOpeningWideOn() && isReturningAfterLongOpening(unrepliedCustomerText)) {
+    return { ...mk("standard", `${nightPrefix}${call}お久しぶりです！！\nお世話になっております！！`, true, "この LINE で最初の返事・以前お部屋を決めたお客様が久しぶりに（ご無沙汰・お久しぶり・以前借りた 等・竹内さん 12/24 ed425c2f）"), stripFirstIntro: true, returningLong: true };
+  }
   if (opts.isFirstEverReply && isReturningCustomerOpening(unrepliedCustomerText)) {
     return { ...mk("standard", `${nightPrefix}${call}お世話になっております！！`, true, "この LINE で最初の返事・お客様は以前のやり取りあり（お世話になっております）"), stripFirstIntro: true };
   }
@@ -457,8 +533,12 @@ export function resolveGreeting(opts: {
   // 2026-11-05 竹内さんの答え（KB P1 95f492fc ①・確認事項 a56a67ab「続きの番は省く」）: 続きの番（お客様の発言がこちらの前の発言と同じ JST の日に続けて来た番）は、
   //   返事がその日最初の会話文になっても「お世話になっております」を付けない（竹内さんの実際の送信: 続きの番で今日まだ会話文が無い11番のうち挨拶は1番）。
   //   10/08 の「日をまたいだら挨拶」（GREETING_BY_DAY_R8）より新しい決まり。戻す GREETING_CONTINUATION_SKIP=off（10/08 の形）
-  if (greetingContinuationSkipOn() && continuedSameDay(opts.recentMessages)) return mk("none", nightPrefix, !!nightPrefix, "会話の続き（お客様の発言がこちらの前の発言と同じ日）＝その日最初でも挨拶なし（竹内さん 11/05）");
-  if (process.env.GREETING_BY_DAY_R8 === "off" && continuedSameDay(opts.recentMessages)) return mk("none", nightPrefix, !!nightPrefix, "会話の続き（お客様の発言がこちらの前の発言と同じ日）＝挨拶なし");
+  // 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・4ea97ead を上書き・GREETING_OVERNIGHT_CONTINUATION 既定 off）: 続きの番でも、返す時（now）が翌日以降で
+  //   一晩（8時間以上）空いた時は省かない＝下の「その日最初の会話文」の決まりへ（0時を回ってすぐの続きは今まで通り省く）。now は送る時の点検（check-reply）では送る時刻
+  const overnight = greetingOvernightContinuationOn() && overnightContinuation(opts.recentMessages, now);
+  const ovNote = overnight ? "・続きの番でも一晩空いた（翌日・8時間以上・竹内さん 12/24 c6b63c7d）" : "";
+  if (greetingContinuationSkipOn() && continuedSameDay(opts.recentMessages) && !overnight) return mk("none", nightPrefix, !!nightPrefix, "会話の続き（お客様の発言がこちらの前の発言と同じ日）＝その日最初でも挨拶なし（竹内さん 11/05）");
+  if (process.env.GREETING_BY_DAY_R8 === "off" && continuedSameDay(opts.recentMessages) && !overnight) return mk("none", nightPrefix, !!nightPrefix, "会話の続き（お客様の発言がこちらの前の発言と同じ日）＝挨拶なし");
   // 2026-10-08 竹内さん「今日初めての連絡なら『お世話になっております』を付ける。2回目以降なら入れない」:
   //   その JST の日の最初のこちらの会話文（資料文・画像は数えない＝computeAlreadyGreetedToday）なら「〇〇さんお世話になっております！！」を**必ず**置く（enforce=true）。
   //   旧（G33・9/20）は「必須ではない（実送信の1/3）」で LLM に選ばせていた。お客様が時刻の挨拶で始めても同じ（enforceOpening が時刻の挨拶を剥がして差し替える）。
@@ -466,9 +546,9 @@ export function resolveGreeting(opts: {
   // 2026-10-09 竹内さん「その日最初でも、お客様が了承・お礼だけの番は挨拶を省いてよい」: 竹内さんの手打ち（その日最初の返信）で了承だけ 28%・お礼だけ 11% しか挨拶しない。
   //   了承・お礼だけの番は「必ず」にしない（付けてもよい＝enforce なし）。戻す GREETING_SKIP_ACK_DAILY=off
   if (dailyGreetingRequired() && (process.env.GREETING_SKIP_ACK_DAILY ?? "").toLowerCase() !== "off" && ACK_THANKS_ONLY_RE.test(String(unrepliedCustomerText ?? "").normalize("NFKC").replace(/[s！!。、〜~ー😊😌🙇🙏✨👍]|[p{Extended_Pictographic}️‍]/gu, "")))
-    return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, "その日最初・お客様は了承・お礼だけ（挨拶は省いてよい・竹内さん 10/09）");
-  if (dailyGreetingRequired()) return mk("standard", `${nightPrefix}${call}お世話になっております！！`, true, "その日最初のこちらの会話文（必ず「お世話になっております」・竹内さん 10/08）");
-  return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, "継続会話・当日未挨拶");
+    return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, `その日最初・お客様は了承・お礼だけ（挨拶は省いてよい・竹内さん 10/09）${ovNote}`);
+  if (dailyGreetingRequired()) return mk("standard", `${nightPrefix}${call}お世話になっております！！`, true, `その日最初のこちらの会話文（必ず「お世話になっております」・竹内さん 10/08）${ovNote}`);
+  return mk("standard", `${nightPrefix}${call}お世話になっております！！`, !!nightPrefix, `継続会話・当日未挨拶${ovNote}`);
 }
 
 /** その日最初の会話文に「お世話になっております」を必ず置く（2026-10-08 竹内さん）。GREETING_DAILY_REQUIRED=off で旧（付けてもよい） */
@@ -624,6 +704,8 @@ export function enforceOpening(text: string, d: GreetingDecision): { cleaned: st
   // 2026-10-02 ⑫: 以前のお客様の最初の返事は、挨拶行（GREETING_STRIP_RE）に加えて初回の自己紹介の文だけを剥がす
   //   （FIRST_GREETING_SENTENCE_RE は「ご連絡頂きありがとうございます」「本日ご案内させていただきました鈴木と申します」まで剥がす＝人の文 35会話で当てて目で読んだ）
   const firstIntroRe = d.stripFirstIntro ? RETURNING_FIRST_INTRO_RE : null;
+  // 2026-12-24 作業員W1（ed425c2f）: 久しぶりのお客様の最初の返事は LLM が書いた「〇〇さんお久しぶりです！！」の行も剥がす（決定の2行の挨拶に差し替える・重ねない）
+  const longHeadRe = d.returningLong ? RETURNING_LONG_HEAD_RE : null;
   // 2026-10-08 竹内さん（り 8f705d16「こんばんは。この時間に送るのおかしい」「お客さんに送る挨拶は『お世話になっております』」）:
   //   時刻の挨拶（こんばんは／こんにちは／おはようございます）も挨拶の行として剥がす（お客様の挨拶のオウム返し）。
   //   standard なら下で決定の挨拶「〇〇さんお世話になっております！！」に差し替わり、今日すでに送っていれば挨拶なし。
@@ -637,9 +719,10 @@ export function enforceOpening(text: string, d: GreetingDecision): { cleaned: st
       fixes.push(`時刻の挨拶「${tg.removed}」を除去（お客様の挨拶のオウム返し・送る時刻とずれる）`);
       continue;
     }
-    if (!(stripRe.test(rest) || (firstIntroRe?.test(rest) ?? false))) break;
+    if (!(stripRe.test(rest) || (firstIntroRe?.test(rest) ?? false) || (longHeadRe?.test(rest) ?? false))) break;
     rest = rest.replace(stripRe, "");
     if (firstIntroRe) rest = rest.replace(firstIntroRe, "");
+    if (longHeadRe) rest = rest.replace(longHeadRe, "");
     stripped = true;
     fixes.push("LLM生成の冒頭挨拶を除去");
   }
@@ -668,7 +751,8 @@ export function enforceOpening(text: string, d: GreetingDecision): { cleaned: st
   //   挨拶の行に名前があるので本文の頭の呼びかけを外す（「〇〇さんお世話になっております！！⏎〇〇さん…」と名前を重ねない）。
   //   「〇〇さんにオススメ」「〇〇さんのご希望」のように名前が文の一部の時は外さない
   if (d.kind === "standard") {
-    const call = d.openingLine.replace(d.nightPrefix, "").replace(/お世話になっております！！$/, "");
+    // 2026-12-24 作業員W1: 2行の挨拶（久しぶりのお客様「〇〇さんお久しぶりです！！⏎お世話になっております！！」）も1行目から呼び名を取る（1行の挨拶は今と同じ答え）
+    const call = d.openingLine.replace(d.nightPrefix, "").split("\n")[0].replace(/(?:お世話になっております|お久しぶりです)！！$/, "");
     if (call && rest.startsWith(call) && !/^[にのがはへもとを]/.test(rest.slice(call.length))) {
       const after = rest.slice(call.length).replace(/^[、,！!。\s　]+/, "");
       if (after) { rest = after; fixes.push(`本文の頭の呼びかけ「${call}」を外した（挨拶の行に名前がある）`); }
