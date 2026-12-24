@@ -30,6 +30,7 @@ import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-re
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
+import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -140,6 +141,8 @@ export type FlowFacts = {
   reflection?: ReflectionFlowFact | null;
   /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（exam-cache/all-tests-night.json）。無ければ null・読んでいなければ undefined */
   allTests?: AllTestsFact | null;
+  /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
+  realmissNights?: RealmissNightsFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1122,6 +1125,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["8b4e8c53"],
     ledgerItem: 1700,
     judge: (f) => reflectionQuestionVerdict(f.reflection, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（#1707・統括役 12/25 4時・KB dcf0dfa4 ④・竹内さんの決め 12/23 a42e7458「毎晩 main と作った直しを全部 on を比べる」）: 12/25 までの14晩で試験0回の晩が5・
+    //   人が積んだ晩だけ流れ、流れなかった事も朝に出なかった。係が晩の窓に自分で積む（exam-conductor の realmissAutoHook）。赤＝判定する晩（一番新しい途中の晩はその前）が
+    //   積まれなかった（関所で止めた・積めなかった・係の印も結果も無い）か壊れた（終わりの番号・全部 on が流れない・比べが空）。赤は #1707 の行に結ぶ
+    id: "realmiss_nightly",
+    label: "毎晩の本物の外れの表（main・全部 on）が係の手で積まれ、前の晩は2組とも流れて比べが出来た",
+    must: "前の晩の rt-main-MMDD・rt-on-MMDD の結果（exam-queue/results）が2つとも終わりの番号 0・比べが空でない（積まない晩は係の印に関所の訳がある）",
+    owner: "作業員W2",
+    next: "積まれなかった: 係の印 exam-cache/realmiss-auto/<晩>.json の訳（関所で止めた＝測れない問題が線より下〔<晩>-gate.json〕・積めなかった＝--add の断り〔<晩>-gate.out.txt〕・印が無い＝係が窓 22時〜翌2時に回らなかった）。壊れた: exam-queue/results/rt-*-MMDD.out.log と朝の『比べられない』の行。止めている: EXAM_REALMISS_AUTO を戻す",
+    kb: ["dcf0dfa4", "a42e7458"],
+    ledgerItem: 1707,
+    judge: (f) => realmissFlowVerdict(f.realmissNights, f.nowMs),
   },
   {
     // 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05「main で落ちている数＝0 が緑・赤は #1709 に結ぶ」）: 全部の試験の晩の回し（上の allTestsVerdict の注）

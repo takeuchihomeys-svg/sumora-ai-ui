@@ -44,6 +44,17 @@ const g11 = decideNetGate({ total: 3, hits: [{ id: "a", category: "借金" }, { 
 t("余りの見込みは網に当たる数まで（全部当たる 3問＋余り 99＝測れる 3）", !g11.hold && g11.measurable === 3, g11);
 const g12 = decideNetGate({ total: 20, hits: h12, finalClaude: false, spareProblems: 0 });
 t("余りの見込み 0＝今まで通り（20 のうち 8＝止める）", g12.hold && g12.measurable === 8 && !g12.line.includes("余りで測る"), g12);
+// 2026-12-25 作業員W2（#1707）: 係が毎晩積む前の関所は、材料が欠ける見込みの問題（写しの日に流れておらず下ごしらえもしない）も同じ線で数える。brain-exam は渡さない＝今まで通り
+const g13 = decideNetGate({ total: 20, hits: [], finalClaude: false, materialGap: Array.from({ length: 12 }, (_, i) => `m${i}`) });
+t("網 0・材料が欠ける見込み 12＝20 のうち 8＝止める（網が 0 でも数える）", g13.hold && g13.measurable === 8 && g13.line.includes("材料が欠ける見込み 12"), g13);
+const g14 = decideNetGate({ total: 4, hits: [{ id: "a", category: "借金" }, { id: "b", category: "国籍" }], finalClaude: false, materialGap: ["b", "c"] });
+t("網と材料の両方に当たる問題は1つに数える（a・b・c の3つ＝測れる 1）", !g14.hold && g14.measurable === 1, g14);
+const g15 = decideNetGate({ total: 4, hits: [{ id: "a", category: "借金" }], finalClaude: false, materialGap: ["b", "c"], spareProblems: 5 });
+t("OpenAI の余りが救うのは網の問題だけ（4−1−2＋1＝2）", g15.measurable === 2, g15);
+const g16 = decideNetGate({ total: 20, hits: h12, finalClaude: false, materialGap: [] });
+t("材料の欠けが空＝今まで通りの行", g16.line === g12.line && g16.hold === g12.hold, { g16: g16.line, g12: g12.line });
+const g17 = decideNetGate({ total: 20, hits: [], finalClaude: false, materialGap: ["m1"], env: { EXAM_NET_GATE: "off" } });
+t("EXAM_NET_GATE=off は材料の欠けも止めない（同じ関数）", !g17.hold && g17.line === "", g17);
 
 console.log(`\n${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

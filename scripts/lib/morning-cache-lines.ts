@@ -6,6 +6,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_TESTS_SUMMARY_FILE } from "./all-tests-night";
+import { nightKeyOf } from "./exam-night-jobs";
+import { nightLabelsOf, realmissMorningLine, realmissNightFacts } from "./realmiss-auto";
 
 const FRESH_MS = 36 * 3_600_000;
 type J = Record<string, unknown> & { at?: string };
@@ -20,8 +22,15 @@ export function morningCacheLines(dir: string, now = Date.now()): { top: string[
   // 2026-12-25 作業員W2（#1698 ⑤・統括役「朝の報告の一番上に比べられない数と訳」）: 夜の比べの比べられない数と訳（材料の欠け・段の違い）。
   //   書くのは scripts/realmiss-table-run.ts（名前は realmiss-compare.UNCOMPARABLE_FILE・試験が同じ名前か確かめる）。
   //   先頭は竹内さんの決め（12/03）の返信の一致のまま＝そのすぐ下（一番上の段の2行目）
+  // 2026-12-25 作業員W2（#1707・統括役「積まれなかった晩・壊れた晩は朝の報告の一番上」）: 昨晩の表が積まれなかった・壊れた・朝に終わっていない時は、その1行を比べの数の行より先に
+  //   （realmiss-auto.realmissMorningLine・流れた晩は出さない）。比べの数の行は、その比べが昨晩の物（main の名が昨晩の rt-main-MMDD）の時だけ
+  //   （積まれなかった晩に前の晩の数を昨晩の物と取り違えない）。係の置き場（exam-queue）が無い・名の無い古い控えは今まで通り
+  const rn = realmissNightFacts(dir, now);
+  const rl = realmissMorningLine(rn, now);
+  if (rl) top.push(rl);
   const unc = rd(dir, "realmiss-uncomparable.json");
-  if (fresh(unc, now) && typeof unc!.morning === "string") top.push(unc!.morning as string);
+  const uncThisNight = !rn || typeof unc?.main !== "string" || (unc.main as string).startsWith(nightLabelsOf(nightKeyOf(now)).main);
+  if (fresh(unc, now) && typeof unc!.morning === "string" && uncThisNight) top.push(unc!.morning as string);
   const cpl = rd(dir, "completeness.json");
   if (fresh(cpl, now) && typeof cpl.morning === "string") top.push(cpl.morning);
   const gi = rd(dir, "gap-intake.json");

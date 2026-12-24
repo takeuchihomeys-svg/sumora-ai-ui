@@ -79,6 +79,8 @@ const green: FlowFacts = {
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
   reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
+  // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
+  realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -856,6 +858,22 @@ t("週の振り返りの問い: 8日以内に入った＝緑・弱い場面0の�
   assert.equal(ids.indexOf("reflection_questions_week"), ids.indexOf("strategy_readout_fresh") + 1, "作戦の表の読み出しの行の後・研究の型の行（配列の最後）の前");
 });
 // 2026-12-25 作業員W1（#1700）: 読み（check-improve-flow の reflectionFacts）は偽の DB で確かめる＝非同期なので最後に回してから数を出す
+// 2026-12-25 作業員W2（#1707・KB dcf0dfa4 ④）: 毎晩の本物の外れの表が係の手で積まれて流れたか
+t("毎晩の本物の外れの表: 前の晩が流れた＝緑・壊れた／積まれなかった＝赤（台帳 #1707）・読めない＝？・行は OpenAI の余りの行の後", () => {
+  assert.equal(st(green, "realmiss_nightly").state, "ok");
+  const run0 = green.realmissNights!.runs[0];
+  const b = st({ ...green, realmissNights: { since: "2026-12-20", runs: [{ ...run0, on: null }] } }, "realmiss_nightly");
+  assert.equal(b.state, "bad"); assert.match(b.why, /12\/22 の晩: 壊れた（全部 on の組が流れていない/); assert.equal(b.ledgerItem, 1707);
+  const none = st({ ...green, realmissNights: { since: "2026-12-20", runs: [{ ...run0, main: null, on: null }] } }, "realmiss_nightly");
+  assert.equal(none.state, "bad"); assert.match(none.why, /積まれなかった（係の印も結果も無い/);
+  assert.equal(st({ ...green, realmissNights: null }, "realmiss_nightly").state, "unknown");
+  assert.equal(st({ ...green, realmissNights: undefined }, "realmiss_nightly").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  // 2026-12-25 統括役（合流: W1 の作戦の表の読み出し・週の振り返りの2行が先に入った）: 週の振り返りの行の後
+  assert.equal(ids.indexOf("realmiss_nightly"), ids.indexOf("reflection_questions_week") + 1, "週の振り返りの行の後・研究の型の行（配列の最後）の前");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/realmissNights: realmissNightFacts\(examCacheRoot\(\), nowMs\)/.test(src), "collectFlowFacts の返す物に realmissNights が無い");
+});
 async function reflectionReaderTest(): Promise<void> {
   const fake = (o: { q?: Array<{ created_at: string }>; runs?: unknown[]; err?: "q" | "runs" }) => {
     const calls: Array<{ table: string; eq: Array<[string, unknown]> }> = [];
@@ -918,7 +936,7 @@ t("全部の試験の晩の回し: 無い＝赤・読んでいない＝？・古
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "all_tests_main_green");
   assert.equal(row?.ledgerItem, 1709); assert.equal(row?.owner, "作業員W1");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
-  assert.equal(ids.indexOf("all_tests_main_green"), ids.indexOf("reflection_questions_week") + 1, "週の振り返りの行の後");
+  assert.equal(ids.indexOf("all_tests_main_green"), ids.indexOf("realmiss_nightly") + 1, "毎晩の本物の外れの表の行（週の振り返りの行の後）の後");
   // 置き場の読み（一時の置き場・本物の exam-cache は読まない）・書く側と同じ名前・collectFlowFacts の返す物に入っている
   const dir = mkdtempSync(join(tmpdir(), "atn-"));
   try {
