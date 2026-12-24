@@ -150,6 +150,9 @@ export const DS_GATE_ALLOW: Readonly<Record<string, string>> = {
   "scripts/verify-sheet-vacancy-read.ts": "手元の物件の資料の画像 12枚だけ（DB を読まない・個人情報なし）",
   "scripts/weak-scene-learn.ts": "リアプロの検索画面（拡張の通常録画の写真）の欄の種類・位置だけ読む・お客様の会話の画像と個人情報は送らない（2026-11-19 統合で追加）",
   "scripts/outcome-loss-reason.ts": "conversations.deepseek_cutoff_at の線より前のお客様の発言だけを maskPII して送る（台本の中で線を見ている）",
+  // 2026-12-25 W1（統括役の頼み・main で落ちていた）: DeepSeek の URL はスタブの fetch に渡すだけ（本番の fetch の包みが宛先に届ける本文を写して見る）。
+  //   setupLlmTest は本物の LLM を呼ぶ試験の入口なので当てない（呼んでいないのに試験の印が付く）
+  "scripts/audit-alt-birthdate.ts": "作り物の値だけ・fetch はスタブで宛先に出ない・DB を読まない（ALT_BIRTHDATE_MASK の伏せの監査・2026-12-24 W1）",
 };
 export function deepseekWithoutCutoff(src: string, file?: string): boolean {
   if (file && DS_GATE_ALLOW[file.replace(/\\/g, "/")]) return false;
