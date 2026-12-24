@@ -37,6 +37,7 @@ import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
+import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
@@ -183,6 +184,7 @@ export type ExamJob = {
   /** 夜だけ流す（JST 22〜9・重い全件の読み等・--night） */ nightOnly?: boolean;
   /** 2026-12-09 作業員L2代目: 狙いの問題（--eff・比べた問題の線 EXAM_COMPARE_LINE_EFF で使う） */ eff?: string[];
   /** 2026-12-07 作業員D: --force で積んだ依頼（係が流す直前の影の関所も越える） */ shadowForce?: boolean;
+  /** 2026-12-24 作業員W2（#1669 ②）: --force で積んだ依頼（流す直前の材料の関所で止めない・行は書く） */ materialForce?: boolean;
   /** 2026-11-26: 昼（JST 8〜22時）でも流す DeepSeek の試験（--day-ok・統括役が付ける・examDayHoldWhy） */ dayOk?: boolean;
   /** 保留の理由（あれば流さない・手で外す） */ hold?: string;
   /** この時刻（ISO）より前は流さない（--not-before=2026-11-10T22:00+09:00） */ notBefore?: string;
@@ -816,6 +818,7 @@ async function addJob(): Promise<void> {
     //   DeepSeek の影の promote は Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）だけ通す。split・few・影の行なしは今までどおり積む（scripts/lib/exam-shadow-gate.ts）。
     //   越える: --force／止める: EXAM_SHADOW_GATE=off。読めない時は止めない
     if (job.runner === "brain-exam" && flag("force")) job.shadowForce = true;
+    if (flag("force")) job.materialForce = true; // 2026-12-24 作業員W2（#1669 ②）: 材料の関所も越える（cmd の rt-main/rt-on も）
     if (job.runner === "brain-exam" && ids.length && !job.dig && shadowGateOn(process.env)) {
       try {
         const sws = jobSwitchesOf(base.switch, job.env as Record<string, string>);
@@ -1482,12 +1485,13 @@ async function runTscJob(j: ExamJob & { file: string }): Promise<void> {
 let nearNoEnvNoted = false;
 let leakNoted = false;
 /** 試験の前（同じ日に固定した次の依頼の前）と後（新しい頼みができた直後）に exam-near-resolve を回す。読めなければ試験は止めない */
-function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): void {
+type NearHookResult = { ran: boolean; why: string | null; status: number | null };
+function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): NearHookResult {
   const snap = join(examCacheRoot(), "db-snapshot");
   const d = decideNearResolve({ job: j, counts: pendingCounts(snap), configEnv: readJson<{ nearResolveEnv?: string }>(CONFIG, {}).nearResolveEnv ?? null, env: process.env, envExists: (p) => existsSync(p) });
   if (!d.run) {
     if ((d.why === "no_env" || d.why === "env_missing") && !nearNoEnvNoted) { nearNoEnvNoted = true; log(`  鍵が要る読みの頼みが残っている（解かない: ${d.why}・config.json の nearResolveEnv か EXAM_NEAR_RESOLVE_ENV に鍵のある env のパス）`); }
-    return;
+    return { ran: false, why: d.why, status: null };
   }
   const t0 = Date.now();
   // shell: true は引数を空白でつなぐ＝パスの空白（竹内 悠馬）を引用符で包む
@@ -1498,6 +1502,35 @@ function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): void 
   const errTail = r.status !== 0 ? (String(r.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] ?? "").slice(0, 160) : "";
   const last = out.trim().split(/\r?\n/).filter((l) => l.startsWith("鍵が要る読みの控え")).pop() ?? `終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}${errTail ? `・${errTail}` : ""}`;
   log(`  鍵が要る読みを解いた（${stage}・${j.label}・頼み ${d.total}・日 ${d.days.join(",")}・${Math.round((Date.now() - t0) / 1000)}秒）: ${last.slice(0, 200)}`);
+  return { ran: true, why: null, status: r.status };
+}
+/**
+ * 2026-12-24 作業員W2（台帳 #1669 ②・統括役「材料が読めるか…お金を使う前に数えて、足りなければ $0 で止める形に」）: 流す直前の材料の関所。
+ *   流す前の解き（before）の後も解けない頼みが多い時は もう一度だけ解き、まだ多ければ流さずに済みへ移して知らせる（$0）。
+ *   12/23 の晩は解きの台本が ENOENT で落ち、頼み 589 の大半が残ったまま rt-main/rt-on が流れた（$6.79・比べが空）。
+ *   決め: scripts/lib/exam-near-pending.ts decideMaterialGate（数個だけ残る頼みは止めない）。EXAM_MATERIAL_GATE=off／shadow・--force の依頼は越える。読めない時は止めない
+ */
+function materialSkipAtRun(j: ExamJob & { file: string }, pre: readonly string[], h1: NearHookResult): boolean {
+  try {
+    const snap = join(examCacheRoot(), "db-snapshot");
+    const exam = isExamJob(j);
+    let g = decideMaterialGate({ env: process.env, exam, force: !!j.materialForce, before: pre, after: listPending(snap), resolverWhy: h1.ran ? null : h1.why });
+    if (g.line) log(`  ${g.line}`);
+    if (g.retry) {
+      const h2 = nearResolveHook(j, "before");
+      g = decideMaterialGate({ env: process.env, exam, force: !!j.materialForce, before: pre, after: listPending(snap), resolverWhy: h2.ran ? null : h2.why, retried: true });
+      if (g.line) log(`  ${g.line}`);
+    }
+    if (!g.hold) return false;
+    const at = new Date().toISOString();
+    const verdict = `流さない（材料が読めない）: ${g.line}`;
+    writeFileSync(join(RES, `${j.label}.json`), JSON.stringify({ label: j.label, owner: j.owner, switch: j.switch, verdict, skippedBy: "material-gate", stuck: g.stuck, at }, null, 1));
+    appendFileSync(join(RES, "results.md"), `| ${at.slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict.replace(/\|/g, "／")} | - | - | 材料 |\n`);
+    appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at, to: "main", owner: j.owner, label: j.label, msg: verdict.slice(0, 300) }) + "\n");
+    moveJobToDone(j.file, j.label);
+    log(`  ⏭ ${j.label}: ${verdict}（頼みの置き場 db-snapshot/<日>/pending を確かめてから積み直す・越える時は --force）`);
+    return true;
+  } catch { return false; }
 }
 
 /**
@@ -2308,7 +2341,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       beatLock();
       if (await shadowSkipAtRun(picked)) continue; // 2026-12-07 作業員D: 流す直前の影の関所（鍵のある係の中で見直す）
       // 2026-11-10 作業員8（統括役の頼み）: 試験の前と後に「鍵が要る読み」の頼みを解く（scripts/lib/exam-near-hook.ts・EXAM_NEAR_RESOLVE_HOOK=off で止める）
-      nearResolveHook(picked, "before");
+      const prePending = listPending(join(examCacheRoot(), "db-snapshot")); // 2026-12-24 作業員W2（#1669 ②）: 材料の関所が「解く前」と比べる
+      const nearBefore = nearResolveHook(picked, "before");
+      if (materialSkipAtRun(picked, prePending, nearBefore)) continue;
       pathCheckHook(picked);
       await runJob(picked);
       nearResolveHook(picked, "after");

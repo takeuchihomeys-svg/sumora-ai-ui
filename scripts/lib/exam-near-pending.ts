@@ -60,3 +60,41 @@ export function stuckPending(before: readonly string[], after: readonly string[]
   const b = new Set(before);
   return after.filter((x) => b.has(x));
 }
+
+export const MATERIAL_GATE_MIN = 20;
+export const MATERIAL_GATE_RATIO = 0.5;
+export type MaterialGateIn = {
+  env?: Record<string, string | undefined>;
+  /** 試験の依頼か（exam-near-hook の isExamJob） */ exam: boolean;
+  /** --force で積んだ依頼 */ force?: boolean;
+  /** 解く前の頼み（listPending） */ before: readonly string[];
+  /** 解いた後の頼み */ after: readonly string[];
+  /** 解かなかった訳（decideNearResolve の why・解いた時は null） */ resolverWhy?: string | null;
+  /** もう一度解いた後か */ retried?: boolean;
+};
+export type MaterialGate = { hold: boolean; retry: boolean; stuck: number; line: string };
+/**
+ * 積む前の関所（材料・純）: 流す前に頼みを解いた後、解けない頼みが多い時は もう一度だけ解く → まだ多ければ $0 で止める。
+ *   多い＝解けない頼みが EXAM_MATERIAL_GATE_MIN（既定 20）以上かつ解く前の半分（EXAM_MATERIAL_GATE_RATIO）以上（12/23 の晩: 台本が落ちて 589 の大半が残った形）。
+ *   頼みが数個だけ残る（読めない頼み・1つの読みの失敗）は止めない（その問題だけ材料が欠ける＝比べの側が「材料が欠けた」に分けて数えない・realmiss-compare）。
+ *   鍵のある env が無くて解けない時（no_env・env_missing）は もう一度解いても同じ＝そのまま止める。
+ *   EXAM_MATERIAL_GATE=off で止めない／shadow＝数えて書くだけ。--force で積んだ依頼は止めない（行は書く）
+ */
+export function decideMaterialGate(i: MaterialGateIn): MaterialGate {
+  const env = i.env ?? {};
+  const sw = (env.EXAM_MATERIAL_GATE ?? "").trim().toLowerCase();
+  const stuck = stuckPending(i.before, i.after).length;
+  const B = i.before.length;
+  if (sw === "off" || !i.exam || B === 0) return { hold: false, retry: false, stuck, line: "" };
+  const min = Math.max(1, Math.floor(Number(env.EXAM_MATERIAL_GATE_MIN ?? "")) || MATERIAL_GATE_MIN);
+  const rr = Number(env.EXAM_MATERIAL_GATE_RATIO ?? "");
+  const ratio = rr > 0 && rr <= 1 ? rr : MATERIAL_GATE_RATIO;
+  const cantRun = i.resolverWhy === "no_env" || i.resolverWhy === "env_missing";
+  const many = stuck >= min && stuck / B >= ratio;
+  const head = `材料の関所: 鍵が要る読みの頼み 解く前 ${B} → 解いた後 ${i.after.length}（解けない ${stuck}${cantRun ? `・解けない訳 ${i.resolverWhy}＝鍵のある env が無い` : ""}${i.retried ? "・もう一度解いた後" : ""}）`;
+  if (!many) return { hold: false, retry: false, stuck, line: `${head}＝流す` };
+  if (!i.retried && !cantRun) return { hold: false, retry: true, stuck, line: `${head}＝もう一度だけ解く` };
+  if (sw === "shadow") return { hold: false, retry: false, stuck, line: `${head}＝本当なら止める（EXAM_MATERIAL_GATE=shadow・流す）` };
+  if (i.force) return { hold: false, retry: false, stuck, line: `${head}＝止める所だが --force の依頼なので流す` };
+  return { hold: true, retry: false, stuck, line: `${head}＝流さない（$0・材料が欠けたまま流すと main と全部 on で材料が違い、良し悪しを取り違える）` };
+}

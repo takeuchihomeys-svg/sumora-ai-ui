@@ -3,7 +3,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, unlinkSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { readPendingRequest, removePending, listPending, stuckPending } from "../exam-near-pending";
+import { readPendingRequest, removePending, listPending, stuckPending, decideMaterialGate } from "../exam-near-pending";
 
 let passed = 0, failed = 0;
 function t(name: string, cond: boolean, extra?: unknown) {
@@ -73,6 +73,41 @@ try {
   t("全部解けたら空", stuckPending(before, []).length === 0);
 } finally {
   rmSync(root, { recursive: true, force: true });
+}
+
+// ── 積む前の関所（材料・#1669 ②） ──
+{
+  const many = Array.from({ length: 589 }, (_, i) => `2026-12-23/k-${i}.json`);
+  const left = many.slice(0, 540);
+  const g0 = decideMaterialGate({ exam: true, before: [], after: [] });
+  t("頼みが無い＝何も書かずに流す", !g0.hold && !g0.retry && g0.line === "");
+  const g1 = decideMaterialGate({ exam: true, before: many, after: [] });
+  t("全部解けた＝流す（行は書く）", !g1.hold && !g1.retry && g1.stuck === 0 && g1.line.includes("流す"), g1);
+  const g2 = decideMaterialGate({ exam: true, before: many, after: many.slice(0, 3) });
+  t("数個だけ残る＝止めない（その問題だけ比べの側で外す）", !g2.hold && !g2.retry && g2.stuck === 3, g2);
+  const g3 = decideMaterialGate({ exam: true, before: many, after: left });
+  t("12/23 の形（589 の大半が残る）＝まずもう一度だけ解く", !g3.hold && g3.retry && g3.stuck === 540, g3);
+  const g4 = decideMaterialGate({ exam: true, before: many, after: left, retried: true });
+  t("もう一度解いても大半が残る＝$0 で止める", g4.hold && !g4.retry && g4.line.includes("流さない"), g4);
+  const g5 = decideMaterialGate({ exam: true, before: many, after: left.slice(0, 100), retried: true });
+  t("もう一度で半分より少なくなった＝流す", !g5.hold && g5.stuck === 100, g5);
+  const g6 = decideMaterialGate({ exam: true, before: many, after: left, resolverWhy: "no_env" });
+  t("鍵のある env が無い＝もう一度解いても同じ＝すぐ止める", g6.hold && !g6.retry && g6.line.includes("no_env"), g6);
+  const g7 = decideMaterialGate({ exam: true, before: many, after: left, retried: true, force: true });
+  t("--force の依頼は止めない（行は書く）", !g7.hold && g7.line.includes("--force"), g7);
+  const g8 = decideMaterialGate({ exam: true, before: many, after: left, retried: true, env: { EXAM_MATERIAL_GATE: "shadow" } });
+  t("shadow＝止めずに「本当なら止める」と書く", !g8.hold && g8.line.includes("shadow"), g8);
+  const g9 = decideMaterialGate({ exam: true, before: many, after: left, retried: true, env: { EXAM_MATERIAL_GATE: "off" } });
+  t("off＝何もしない", !g9.hold && !g9.retry && g9.line === "", g9);
+  const g10 = decideMaterialGate({ exam: false, before: many, after: left, retried: true });
+  t("試験でない依頼（tsc・読むだけの cmd）は見ない", !g10.hold && g10.line === "", g10);
+  const few = Array.from({ length: 30 }, (_, i) => `2026-12-24/k-${i}.json`);
+  const g11 = decideMaterialGate({ exam: true, before: few, after: few.slice(0, 19), retried: true });
+  t("解けない頼みが 20 に届かない＝割合が高くても止めない", !g11.hold && g11.stuck === 19, g11);
+  const g12 = decideMaterialGate({ exam: true, before: few, after: few.slice(0, 19), retried: true, env: { EXAM_MATERIAL_GATE_MIN: "10" } });
+  t("EXAM_MATERIAL_GATE_MIN で線を下げられる", g12.hold, g12);
+  const g13 = decideMaterialGate({ exam: true, before: many, after: [...left, "2026-12-24/new-1.json", "2026-12-24/new-2.json"], retried: true });
+  t("解いている間に他の係が足した頼みは解けない数に入れない", g13.stuck === 540, g13);
 }
 console.log(`\n${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

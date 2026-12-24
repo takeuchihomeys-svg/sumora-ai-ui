@@ -1,0 +1,54 @@
+// scripts/lib/exam-net-gate.ts — 積む前の関所（審査の事情の網）: 場面の会話の文が網に当たる問題を、お金を使う前に数える（LLM なし・DB なし）
+//
+// 2026-12-24 作業員W2（台帳 #1669 ②・統括役「材料が読めるか、Claude に行く問題がどれだけあるかを、お金を使う前に数えて、足りなければ $0 で止める形に」）:
+//   審査の事情の網（app/lib/screening-sensitive.ts）に当たる文は、本番の決め（竹内さん: DeepSeek には網を必ず残す）で Claude に回る。
+//   試験の既定（LLM_TEST_MODE=deepseek-all）では Claude に行く呼び出しはテストの歯止めで止まる＝ブレインが null・下書きが「生成に失敗」になり、
+//   その回は比べに使えない。12/23 の晩の本物の外れの表は 132問のうち場面の文が網に当たる 15（借金 9・国籍 3・職業 2・他人の名義 1）・全問 595 のうち 68。
+//   ここでは場面の会話の文とお客様の今の文（伏せた後＝exam-screening-mask を通した後）だけを見る。決まった文（プロンプトの見出し）や RAG の文が
+//   網に当たる分（12/23 は on の null 20 のうち 10）は流す前には数えられない＝流した後の歯止めの数（llm-test-harness）で見る。
+//   止める: 測れる問題が 0、または 10問以上で測れる問題が半分に届かない時だけ（最後の Claude の回・EXAM_NET_GATE=off は止めない）。shadow＝数えて書くだけ
+import { screeningSensitiveSignal, type ScreeningSensitiveHit } from "../../app/lib/screening-sensitive";
+
+export type NetProblem = { id: string; context?: ReadonlyArray<{ t?: string | null } | null> | null; customer?: string | null };
+export type NetHit = { id: string; category: string };
+
+/** 場面の会話の文とお客様の今の文が網に当たる問題（id と区分だけ・本文は返さない） */
+export function sceneNetHits(ps: readonly NetProblem[], signal: (t: string) => ScreeningSensitiveHit | null = screeningSensitiveSignal): NetHit[] {
+  const out: NetHit[] = [];
+  for (const p of ps) {
+    const texts = [...(p.context ?? []).map((c) => String(c?.t ?? "")), String(p.customer ?? "")];
+    for (const t of texts) {
+      if (!t.trim()) continue;
+      const h = signal(t);
+      if (h) { out.push({ id: p.id, category: h.category }); break; }
+    }
+  }
+  return out;
+}
+
+export const NET_GATE_MIN_TOTAL = 10;
+export const NET_GATE_MIN_RATIO = 0.5;
+export type NetGate = { hold: boolean; measurable: number; line: string };
+
+/** 止めるか（純）。finalClaude＝最後の Claude の回（網に当たっても Claude で答える＝止めない） */
+export function decideNetGate(i: { total: number; hits: readonly NetHit[]; finalClaude: boolean; env?: Record<string, string | undefined>; force?: boolean }): NetGate {
+  const env = i.env ?? {};
+  const sw = (env.EXAM_NET_GATE ?? "").trim().toLowerCase();
+  const n = new Set(i.hits.map((h) => h.id)).size;
+  const measurable = Math.max(0, i.total - n);
+  if (sw === "off" || i.total <= 0) return { hold: false, measurable, line: "" };
+  const cat: Record<string, number> = {};
+  for (const h of i.hits) cat[h.category] = (cat[h.category] ?? 0) + 1;
+  const ids = [...new Set(i.hits.map((h) => h.id))];
+  const head = `審査の事情の網（場面の文・伏せた後）: ${i.total}問のうち当たる ${n}${n ? `（${Object.entries(cat).map(([k, v]) => `${k} ${v}`).join("・")}・${ids.slice(0, 20).join(",")}${ids.length > 20 ? ` ほか ${ids.length - 20}` : ""}）` : ""}・測れる ${measurable}`;
+  if (i.finalClaude) return { hold: false, measurable, line: `${head}（最後の Claude の回＝網に当たっても Claude で答える）` };
+  if (!n) return { hold: false, measurable, line: head };
+  const ratio = Number(env.EXAM_NET_GATE_RATIO ?? "");
+  const r = ratio > 0 && ratio <= 1 ? ratio : NET_GATE_MIN_RATIO;
+  const few = measurable === 0 || (i.total >= NET_GATE_MIN_TOTAL && measurable / i.total < r);
+  const tail = "（当たる問題は deepseek-all だとブレインが止まる＝比べに使えない・Claude に回すのは LLM_TEST_FINAL_CLAUDE=1 の回）";
+  if (!few) return { hold: false, measurable, line: `${head}${tail}` };
+  if (sw === "shadow") return { hold: false, measurable, line: `${head}＝本当なら止める（EXAM_NET_GATE=shadow・流す）` };
+  if (i.force) return { hold: false, measurable, line: `${head}＝止める所だが EXAM_NET_GATE_FORCE=1 で流す` };
+  return { hold: true, measurable, line: `${head}＝流さない（$0・測れる問題が足りない${tail}）` };
+}
