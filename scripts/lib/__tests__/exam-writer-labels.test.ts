@@ -2,7 +2,7 @@
 // 2026-12-24 夜 作業員W1（台帳 #1649）: 試験の問題の書き手の札（材料が先・決まらない問題だけ messages）・中身の印・作り直しの印・流れの点検の判定。値はすべて合成
 import {
   writerFromMaterials, staffSendWindow, writerFromSend, needsLookup, buildWriterLabels, validLabelOf, writerLabelFactsOf, writerLabelVerdict, problemHash,
-  UNKNOWN_RECHECK_DAYS, type ExamWriterLabelsFile,
+  answerFromOf, moveIn, isOwnerStandard, UNKNOWN_RECHECK_DAYS, WRITER_LABELS_VERSION, type ExamWriterLabelsFile, type ExamSpecLite,
 } from "../exam-writer-labels";
 import { problemHash as examProblemHash } from "../brain-exam-baseline";
 
@@ -34,11 +34,16 @@ console.log("引き直すか（材料で決まる問題は読まない）");
 const now = Date.parse("2026-12-24T14:00:00Z");
 const pU = P("q10");
 const hU = problemHash(pU);
-const row = (x: Partial<ExamWriterLabelsFile["labels"][string]>) => ({ hash: hU, writer: "unknown" as const, how: "msg:none" as const, msg8: null, conflict: null, labeledAt: "2026-12-23T14:00:00Z", checkedAt: "2026-12-23T14:00:00Z", rebuild: "pending", failedSince: null, ...x });
-t("材料で決まる問題は読まない", !needsLookup(P("q11", { tags: ["書き手:竹内さん"] }), "h", null, now));
+const row = (x: Partial<ExamWriterLabelsFile["labels"][string]>) => ({ hash: hU, writer: "unknown" as const, how: "msg:none" as const, msg8: null, conflict: null, labeledAt: "2026-12-23T14:00:00Z", checkedAt: "2026-12-23T14:00:00Z", rebuild: "pending", failedSince: null, answerFrom: "unknown" as const, answerKb: [] as string[], ...x });
+t("材料で竹内さんと決まる問題は読まない", !needsLookup(P("q11", { tags: ["書き手:竹内さん"] }), "h", null, now));
 t("前の札が無い・印が違う・読みの誤りだった＝読む", needsLookup(pU, hU, null, now) && needsLookup(pU, hU, row({ hash: "other" }), now) && needsLookup(pU, hU, row({ how: "lookup_failed" }), now));
 t("印が同じで分からないのまま7日たったら読む・それまでは読まない", needsLookup(pU, hU, row({ labeledAt: new Date(now - UNKNOWN_RECHECK_DAYS * 86_400_000).toISOString() }), now) && !needsLookup(pU, hU, row({}), now));
 t("印が同じで決まっている札（msg で竹内さん）は読まない", !needsLookup(pU, hU, row({ writer: "takeuchi", how: "msg" }), now));
+{
+  // 版 2 ⑦: 材料の「従業員」（W2 の札は 竹内さんでない＝従業員と分からないの両方）は messages で分ける。分けた後（msg・msg:unsure・msg:none）は読まない
+  const pE = P("q15", { tags: ["書き手:従業員"] }), hE = problemHash(pE);
+  t("材料が従業員で、前の札が材料のまま（tag）＝読む・messages で分けた札は読まない", needsLookup(pE, hE, row({ hash: hE, writer: "employee", how: "tag" }), now) && !needsLookup(pE, hE, row({ hash: hE, writer: "employee", how: "msg" }), now) && !needsLookup(pE, hE, row({ hash: hE, how: "msg:unsure", labeledAt: "2026-12-23T14:00:00Z" }), now));
+}
 
 console.log("札の表を作る");
 const problems = [P("q1", { tags: ["書き手:竹内さん"] }), P("q2", { tags: ["書き手:従業員"] }), P("q10"), P("q12"), P("q13", { conv: null }), P("q14")];
@@ -50,6 +55,46 @@ t("会話の無い問題は no_turn（分からない）・読みの誤りは lo
 t("作り直しの印: 竹内さん null・従業員と分からない pending", L.q1.rebuild === null && L.q10.rebuild === null && L.q2.rebuild === "pending" && L.q12.rebuild === "pending" && L.q13.rebuild === "pending");
 t("数（書き手・決め方・作り直し待ち・札なし）", f1.counts["writer:takeuchi"] === 2 && f1.counts["writer:employee"] === 1 && f1.counts["writer:unknown"] === 3 && f1.counts["rebuild:pending"] === 4 && f1.counts.unlabeled === 1 && f1.problems === 6, JSON.stringify(f1.counts));
 t("札の行は id の順・中身の印つき", Object.keys(L).join() === "q1,q10,q12,q13,q14,q2" && L.q1.hash === problemHash(problems[0]));
+t("版 2・正解の元（竹内さん 2 は送信・ほかは従業員の送信 1・分からない 3）", WRITER_LABELS_VERSION === 2 && f1.version === 2 && L.q1.answerFrom === "takeuchi_send" && L.q10.answerFrom === "takeuchi_send" && L.q2.answerFrom === "employee_send" && L.q12.answerFrom === "unknown" && f1.counts["from:takeuchi_send"] === 2 && f1.counts["from:employee_send"] === 1 && f1.counts["from:unknown"] === 3, JSON.stringify(f1.counts));
+
+console.log("材料が従業員の問題を messages で分ける（版 2 ⑦）");
+{
+  const pr = [P("q40", { tags: ["書き手:従業員"] }), P("q41", { tags: ["書き手:従業員"] }), P("q42", { tags: ["書き手:従業員"] }), P("q43", { tags: ["書き手:従業員"], conv: null }), P("q44", { writer: "employee" }), P("q45", { tags: ["書き手:従業員"] })];
+  const lk = new Map([["q40", [s("a0a0a0a0-1", "2026-12-01T01:05:00Z", "takeuchi")]], ["q41", [s("a1a1a1a1-1", "2026-12-01T01:05:00Z", "employee", "likely")]], ["q42", null], ["q43", []], ["q44", [s("a4a4a4a4-1", "2026-12-01T01:05:00Z", "employee")]]] as Array<[string, ReturnType<typeof s>[] | null]>);
+  const g = buildWriterLabels({ problems: pr, prev: null, lookups: lk, nowIso: "2026-12-24T13:00:00.000Z", problemsPath: "p" }).labels;
+  t("sure の竹内さん＝竹内さん（msg）・材料との違いを残す・正解の元は竹内さんの送信・作り直さない", g.q40.writer === "takeuchi" && g.q40.how === "msg" && g.q40.conflict === "tag:employee→msg:takeuchi" && g.q40.answerFrom === "takeuchi_send" && g.q40.rebuild === null, JSON.stringify(g.q40));
+  t("sure でない＝分からない（msg:unsure）・作り直し待ち", g.q41.writer === "unknown" && g.q41.how === "msg:unsure" && g.q41.rebuild === "pending");
+  t("読みの誤り・会話の無い問題・まだ引いていない問題は材料のまま（従業員・札なしにしない）", g.q42.writer === "employee" && g.q42.how === "tag" && g.q42.failedSince === null && g.q43.writer === "employee" && g.q43.how === "tag" && g.q45.writer === "employee" && g.q45.how === "tag");
+  t("writer の欄の従業員も分ける（sure の従業員＝msg）", g.q44.writer === "employee" && g.q44.how === "msg" && g.q44.answerFrom === "employee_send");
+}
+
+console.log("正解の元（竹内さんの送信／竹内さんの決め／従業員の送信／分からない・KB 2cea51db）");
+{
+  const base = { id: "q50", accept: ["2段:check"], mustNot: ["返信"] };
+  const fixTags = ["書き手:従業員", "決め:ba80c252", "正解:竹内さんの決め"];
+  const a1 = answerFromOf({ p: { ...base, tags: fixTags }, writer: "employee" });
+  t("正解を決めに合わせて直した札＝竹内さんの決め（番の書き手が従業員でも）・決めの頭8字", a1.from === "owner_decision" && a1.how === "tag" && a1.kb.join() === "ba80c252", JSON.stringify(a1));
+  const a2 = answerFromOf({ p: { ...base, tags: fixTags }, writer: "employee", kbCurrent: (k) => (k === "ba80c252" ? false : undefined) });
+  t("直した元の決めが全部退役＝竹内さんの基準に数えない（見直し待ち）", a2.from === "employee_send" && a2.how === "retired");
+  t("「竹内さんの決め12/02」「決めで外れ」「正解の出所:竹内さんの決め <8字>」も直した札", answerFromOf({ p: { ...base, tags: ["竹内さんの決め12/02"] }, writer: "unknown" }).from === "owner_decision" && answerFromOf({ p: { ...base, tags: ["決めで外れ（見張りでは合っていた番）"] }, writer: "unknown" }).from === "owner_decision" && answerFromOf({ p: { ...base, tags: ["正解の出所:竹内さんの決め 730c727e"] }, writer: "unknown" }).kb.join() === "730c727e");
+  t("札「決め:<8字>」だけ（試す決めの印）は直した札でない", answerFromOf({ p: { ...base, tags: ["決め:a55046e1"] }, writer: "unknown" }).from === "unknown");
+  t("書き手が竹内さん＝竹内さんの送信", answerFromOf({ p: base, writer: "takeuchi" }).from === "takeuchi_send");
+  const dAllow = [{ kb: "0874801e", move: "2段:check", polarity: "allow", quote: "x" }];
+  const a3 = answerFromOf({ p: { ...base, decisions: dAllow }, writer: "unknown" });
+  t("決めの欄の許す一手が正解に入る＝竹内さんの決め（decisions）", a3.from === "owner_decision" && a3.how === "decisions" && a3.kb.join() === "0874801e");
+  t("決めの欄の禁じる一手が言ってはいけないに入る＝竹内さんの決め", answerFromOf({ p: { ...base, decisions: [{ kb: "11111111", move: "返信", polarity: "forbid" }] }, writer: "employee" }).from === "owner_decision");
+  t("決めの欄が正解と食い違う（許す一手が言ってはいけないに入る）＝数えない", answerFromOf({ p: { ...base, decisions: [...dAllow, { kb: "22222222", move: "返信", polarity: "allow" }] }, writer: "employee" }).from === "employee_send");
+  t("決めの欄の決めが退役＝数えない（retired）", (() => { const r = answerFromOf({ p: { ...base, decisions: dAllow }, writer: "unknown", kbCurrent: () => false }); return r.from === "unknown" && r.how === "retired"; })());
+  t("形の違う欄（頭8字でない・向きが無い）は使わない", answerFromOf({ p: { ...base, decisions: [{ kb: "xyz", move: "2段:check", polarity: "allow" }, { kb: "33333333", move: "2段:check", polarity: "must" }] }, writer: "unknown" }).from === "unknown");
+  t("一手の当て方: ピッカーまで書いた符号・物件の家族・2段だけの正解", moveIn(["AIX:property_check_result/mgmt_parking"], "AIX:property_check_result") && moveIn(["AIX:物件"], "AIX:property_send") && moveIn(["2段"], "2段:estimate") && !moveIn(["2段:pickup"], "2段:check") && !moveIn(null, "返信"));
+  const sp: ExamSpecLite = { id: "q51", tags: ["正解:竹内さんの決め", "決め:44444444"] };
+  t("spec の札・決めの欄も読む（問題の欄に無くても）", answerFromOf({ p: { id: "q51", accept: ["返信"] }, spec: sp, writer: "unknown" }).from === "owner_decision" && answerFromOf({ p: { id: "q52", accept: ["返信"] }, spec: { id: "q52", decisions: [{ kb: "55555555", move: "返信", polarity: "allow" }] }, writer: "employee" }).kb.join() === "55555555");
+  const pr = [P("q53", { accept: ["2段:check"] }), P("q54", { accept: ["返信"] })];
+  const specs = new Map<string, ExamSpecLite>([["q53", { id: "q53", decisions: dAllow }]]);
+  const fx = buildWriterLabels({ problems: pr, prev: null, lookups: new Map([["q53", [s("b3b3b3b3-1", "2026-12-01T01:05:00Z", "employee")]], ["q54", [s("b4b4b4b4-1", "2026-12-01T01:05:00Z", "employee")]]]), nowIso: "2026-12-24T13:00:00.000Z", problemsPath: "p", specs });
+  t("札の表: 決めに合う従業員の番は作り直さない（null）・合わない従業員の番は作り直し待ち・数", fx.labels.q53.answerFrom === "owner_decision" && fx.labels.q53.rebuild === null && fx.labels.q53.answerKb.join() === "0874801e" && fx.labels.q54.rebuild === "pending" && fx.counts["from:owner_decision"] === 1 && fx.counts["fromHow:decisions"] === 1 && fx.counts["rebuild:pending"] === 1, JSON.stringify(fx.counts));
+  t("竹内さんの基準の札か（送信・決め＝はい・従業員・分からない・札なし＝いいえ）", isOwnerStandard(fx.labels.q53) && !isOwnerStandard(fx.labels.q54) && !isOwnerStandard(null));
+}
 
 console.log("次の晩（前の札を使う・W2 が問題を変えたら札は無い扱い・作り直した印は残す）");
 const prev: ExamWriterLabelsFile = JSON.parse(JSON.stringify(f1));

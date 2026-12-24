@@ -7,12 +7,23 @@
 //   ④ 台本 scripts/exam-writer-labels.ts を毎晩、係の晩の費用0の仕事（scripts/lib/exam-night-jobs.ts）で回す。流れの点検に「札の無い問題の数」を1行（exam_writer_labels）
 //   ⑤ 作り直しの印: 従業員・分からないの問題は rebuild="pending"（正解の作り直し待ち）。#1639 で第2の竹内の正解を W1 の別の表に置いたら "done:<置き場>" にする（その時に W2 が試験の読む口を足す）
 //   竹内さん本人の番は rebuild=null（正解は竹内さんの実送信のまま・完成の判定 44ff1d0c は本人の番だけ）
+// 2026-12-24 夜 作業員W1（統括役の頼み・竹内さんの決め c6366918「止める理由にしない」・KB 2cea51db）: 版 2
+//   ⑥ 正解の元（answerFrom）を1つ足す: 竹内さんの送信／竹内さんの決め／従業員の送信／分からない。
+//      正解が竹内さんの決めに合わせて直された問題（W2 の札「正解:竹内さんの決め」等・spec の decisions 欄が正解と合い決めが現行）は、
+//      番の書き手が従業員でも竹内さんの基準に数える。作り直し待ち（rebuild=pending）は「従業員の送信」と「分からない」だけ
+//   ⑦ 材料の「従業員」（W2 の札「書き手:従業員」は realmiss-table の writerTakeuchi が偽＝従業員と分からないの両方）も messages.staff_writer（sure）で引いて分ける。
+//      sure が無ければ分からない。引けない晩（昼・上限の外・会話の無い問題）は材料のまま
 // テスト: npx tsx scripts/lib/__tests__/exam-writer-labels.test.ts（合成の値だけ）
 import { createHash } from "node:crypto";
 
 export const WRITER_LABELS_REL = "scripts/brain-exam/writer-labels.json";
-export const WRITER_LABELS_VERSION = 1;
+export const WRITER_LABELS_VERSION = 2;
 export type ExamWriter = "takeuchi" | "employee" | "unknown";
+/** 正解の元（版 2・KB 2cea51db）。takeuchi_send＝竹内さん本人の送信・owner_decision＝竹内さんの決めに合わせた正解・employee_send＝従業員の送信・unknown＝分からない */
+export type ExamAnswerFrom = "takeuchi_send" | "owner_decision" | "employee_send" | "unknown";
+export const ANSWER_FROM_JA: Record<ExamAnswerFrom, string> = { takeuchi_send: "竹内さんの送信", owner_decision: "竹内さんの決め", employee_send: "従業員の送信", unknown: "分からない" };
+/** 竹内さんの基準に数える正解の元（夜の判定の良くなった・悪くなったに数える側・c6366918） */
+export const OWNER_STANDARD_FROM: ReadonlySet<ExamAnswerFrom> = new Set<ExamAnswerFrom>(["takeuchi_send", "owner_decision"]);
 /** 札の決め方: tag＝W2 の札・field＝writer の欄・source＝出所の文・msg＝messages.staff_writer（sure）・msg:unsure＝書き手が sure でない・msg:none＝送信が見つからない・no_turn＝会話か時刻が無い・lookup_failed＝読みの誤り（札なし扱い） */
 export type ExamWriterHow = "tag" | "field" | "source" | "msg" | "msg:unsure" | "msg:none" | "no_turn" | "lookup_failed";
 export type ExamWriterLabel = {
@@ -23,10 +34,14 @@ export type ExamWriterLabel = {
    *  材料で決まった問題は messages を読まないので、材料と messages の食い違いはここに出ない（確かめるなら別に1回だけ・統括役の許しの後） */
   conflict: string | null;
   labeledAt: string; checkedAt: string;
-  /** 作り直しの印（pending＝作り直し待ち・done:<置き場>＝作り直した・null＝竹内さん本人の番） */
+  /** 作り直しの印（pending＝作り直し待ち・done:<置き場>＝作り直した・null＝竹内さんの基準＝正解の元が竹内さんの送信か決め） */
   rebuild: string | null;
   /** lookup_failed が続いている時の最初の時刻（2晩続けば流れの点検が赤） */
   failedSince: string | null;
+  /** 正解の元（版 2・毎晩その晩の材料で決め直す＝W2 が決めの欄を足せば次の晩に変わる） */
+  answerFrom: ExamAnswerFrom;
+  /** 正解の元が竹内さんの決めの時の決めの頭8字（札の「決め:」・decisions 欄・現行の物だけ・最大5） */
+  answerKb: string[];
 };
 export type ExamWriterLabelsFile = {
   _note: string; version: number; builtAt: string; problemsPath: string; problems: number;
@@ -37,7 +52,59 @@ export type ExamWriterLabelsFile = {
 export type ExamProblemLite = {
   id: string; conv?: string | null; at?: string | null; staffDelayMin?: number | null; addedAt?: string | null;
   tags?: ReadonlyArray<string> | null; writer?: string | null; source?: string | null; writerNote?: string | null;
+  accept?: ReadonlyArray<string> | null; acceptStrict?: ReadonlyArray<string> | null; mustNot?: ReadonlyArray<string> | null;
+  decisions?: ReadonlyArray<ProblemDecisionLite> | null;
 };
+/** 問題が試す竹内さんの決めの1行（W2 の scripts/lib/exam-problem-decisions.ts の ProblemDecision と同じ欄・読むだけ） */
+export type ProblemDecisionLite = { kb?: string | null; move?: string | null; polarity?: string | null; quote?: string | null };
+/** spec.json の1問のうち正解の元に使う欄だけ（W2 の物・読むだけ・書かない） */
+export type ExamSpecLite = { id: string; tags?: ReadonlyArray<string> | null; decisions?: ReadonlyArray<ProblemDecisionLite> | null };
+
+const famOf = (m: string) => (m === "AIX:property_send" || m === "AIX:property_recommendation" ? "AIX:物件" : m);
+const baseOf = (m: string) => m.replace(/\/[a-z_]+$/, "");
+/** 試験の符号が並びにあるか（decision-exam-align の hasMove と同じ当て方＋ピッカーの無い形＝W2 の exam-problem-decisions.goldHas と同じ） */
+export function moveIn(list: ReadonlyArray<string> | null | undefined, m: string): boolean {
+  const one = (l: readonly string[], x: string) => l.some((y) => y === x || famOf(y) === famOf(x) || (y === "2段" && x.startsWith("2段:")));
+  const l = [...(list ?? [])].map(String);
+  return one(l, m) || one(l.map(baseOf), baseOf(m));
+}
+/** 正解を竹内さんの決めに合わせて直した札（W2 と作業員C の札・spec の tags）。「決め:<8字>」だけの札は試す決めの印で、直した印ではない */
+export const OWNER_DECISION_TAG = /^(?:正解:竹内さんの決め|正解の出所:竹内さんの決め|決めの正解$|竹内さんの決め\d|決めで外れ)/;
+const KB8 = /^[0-9a-f]{8}$/;
+const kbOfTag = (t: string): string | null => (/^決め:([0-9a-f]{8})$/.exec(t) ?? /竹内さんの決め\s*([0-9a-f]{8})\b/.exec(t))?.[1] ?? null;
+
+/**
+ * 正解の元（版 2・KB 2cea51db）。順: ①直した札（決めが全部退役なら使わない）→ ②書き手が竹内さん → ③決めの欄が正解と合う（食い違いなし・決めが現行）→ ④従業員／分からない
+ *   kbCurrent … 決めの頭8字 → 現行 true／退役 false／分からない undefined（読めない晩は渡さない＝現行の扱い）
+ */
+export function answerFromOf(o: {
+  p: ExamProblemLite; spec?: ExamSpecLite | null; writer: ExamWriter;
+  kbCurrent?: (kb8: string) => boolean | undefined;
+}): { from: ExamAnswerFrom; kb: string[]; how: "tag" | "writer" | "decisions" | "retired" | "none" } {
+  const tags = [...new Set([...(o.p.tags ?? []), ...(o.spec?.tags ?? [])].map(String))];
+  const decs = [...(o.p.decisions ?? []), ...(o.spec?.decisions ?? [])]
+    .map((d) => ({ kb: String(d?.kb ?? "").trim().toLowerCase().slice(0, 8), move: String(d?.move ?? "").trim(), polarity: String(d?.polarity ?? "").trim() }))
+    .filter((d) => KB8.test(d.kb) && d.move && (d.polarity === "allow" || d.polarity === "forbid"));
+  const live = (kb: string) => o.kbCurrent?.(kb) !== false;
+  const uniq = (xs: string[]) => [...new Set(xs)];
+  let retired = false;
+  if (tags.some((t) => OWNER_DECISION_TAG.test(t))) {
+    const kbs = uniq([...tags.map(kbOfTag).filter((x): x is string => !!x), ...decs.map((d) => d.kb)]);
+    if (!kbs.length || kbs.some(live)) return { from: "owner_decision", kb: kbs.filter(live).slice(0, 5), how: "tag" };
+    retired = true; // 直した元の決めが全部退役＝見直し待ち（W2 の退役の見張り #1623）・竹内さんの基準に数えない
+  }
+  if (o.writer === "takeuchi") return { from: "takeuchi_send", kb: [], how: "writer" };
+  const ok = [...(o.p.accept ?? []), ...(o.p.acceptStrict ?? [])];
+  const aligned = decs.filter((d) => live(d.kb) && (d.polarity === "allow" ? moveIn(ok, d.move) : moveIn(o.p.mustNot, d.move)));
+  const clash = decs.some((d) => (d.polarity === "allow" ? moveIn(o.p.mustNot, d.move) : moveIn(o.p.accept, d.move) && !moveIn(o.p.mustNot, d.move)));
+  if (aligned.length && !clash) return { from: "owner_decision", kb: uniq(aligned.map((d) => d.kb)).slice(0, 5), how: "decisions" };
+  if (decs.length && !aligned.length && decs.every((d) => !live(d.kb))) retired = true;
+  return { from: o.writer === "employee" ? "employee_send" : "unknown", kb: [], how: retired ? "retired" : "none" };
+}
+/** 竹内さんの基準の問題か（正解の元が竹内さんの送信か決め・札の印が今の中身と同じ物だけ＝validLabelOf の後に使う） */
+export function isOwnerStandard(l: Pick<ExamWriterLabel, "answerFrom"> | null | undefined): boolean {
+  return !!l && OWNER_STANDARD_FROM.has(l.answerFrom);
+}
 
 /**
  * 問題の中身の印＝試験の鎖と同じ線（scripts/lib/brain-exam-baseline.ts の problemHash・前の取り置きと揺れの記録が使う物）。
@@ -94,18 +161,22 @@ export function writerFromSend(sends: ReadonlyArray<StaffSendIn> | null): { writ
 
 /** 分からない札を引き直す間（staff_writer は後から端末の書き手で埋まる事がある） */
 export const UNKNOWN_RECHECK_DAYS = 7;
+const MSG_HOWS: ReadonlySet<ExamWriterHow> = new Set<ExamWriterHow>(["msg", "msg:unsure", "msg:none"]);
 /**
- * この問題の札を引き直す（messages を読む）か。材料で決まる問題・印が同じで決まっている問題は読まない。
- *   読む: 前の札が無い／印が違う（W2 が変えた）／読みの誤りだった／分からないのまま7日たった
+ * この問題の札を引き直す（messages を読む）か。材料で竹内さんと決まる問題・印が同じで messages で決まっている問題は読まない。
+ *   読む: 前の札が無い／印が違う（W2 が変えた）／読みの誤りだった／材料が従業員で、まだ messages で分けていない（版 2 ⑦）／分からないのまま7日たった
  */
 export function needsLookup(p: ExamProblemLite, hash: string, prev: ExamWriterLabel | null | undefined, nowMs: number): boolean {
-  if (writerFromMaterials(p).writer) return false;
+  const mat = writerFromMaterials(p).writer;
+  if (mat === "takeuchi") return false;
   if (!prev || prev.hash !== hash || prev.how === "lookup_failed") return true;
+  if (mat === "employee" && !MSG_HOWS.has(prev.how)) return true;
   return prev.writer === "unknown" && nowMs - Date.parse(prev.labeledAt) >= UNKNOWN_RECHECK_DAYS * 86_400_000;
 }
 
-const rebuildOf = (writer: ExamWriter, prev: ExamWriterLabel | null | undefined, sameHash: boolean): string | null => {
-  if (writer === "takeuchi") return null;
+/** 作り直しの印（版 2）: 正解の元が従業員の送信・分からないの時だけ pending（c6366918・KB 2cea51db）。竹内さんの送信・決めは null */
+const rebuildOf = (from: ExamAnswerFrom, prev: ExamWriterLabel | null | undefined, sameHash: boolean): string | null => {
+  if (OWNER_STANDARD_FROM.has(from)) return null;
   // 作り直した印（done:…）は、問題が同じ間は残す
   if (prev && sameHash && prev.rebuild && prev.rebuild !== "pending") return prev.rebuild;
   return "pending";
@@ -120,47 +191,62 @@ export function buildWriterLabels(o: {
   prev: ExamWriterLabelsFile | null;
   lookups: ReadonlyMap<string, ReadonlyArray<StaffSendIn> | null>;
   nowIso: string; problemsPath: string;
+  /** spec.json の正解の元の欄（id → 札・decisions・W2 の物・無ければ問題の欄だけ） */
+  specs?: ReadonlyMap<string, ExamSpecLite>;
+  /** 決めの頭8字 → 現行か（読めない晩は渡さない＝現行の扱い） */
+  kbCurrent?: (kb8: string) => boolean | undefined;
 }): ExamWriterLabelsFile {
   const labels: Record<string, ExamWriterLabel> = {};
+  const fromHow: Record<string, number> = {};
   for (const p of o.problems) {
     const hash = problemHash(p);
     const prev = o.prev?.labels?.[p.id] ?? null;
     const same = !!prev && prev.hash === hash;
     const mat = writerFromMaterials(p);
+    const win = staffSendWindow(p);
+    const matRow = (): Pick<ExamWriterLabel, "writer" | "how" | "msg8" | "conflict"> => ({ writer: mat.writer as Exclude<ExamWriter, "unknown">, how: mat.how as ExamWriterHow, msg8: null, conflict: mat.conflict });
     let row: Pick<ExamWriterLabel, "writer" | "how" | "msg8" | "conflict">;
-    if (mat.writer) {
-      // 材料で決まる（統括役の決め ②・messages は読まない）
-      row = { writer: mat.writer, how: mat.how as ExamWriterHow, msg8: null, conflict: mat.conflict };
+    if (mat.writer === "takeuchi") {
+      // 材料で竹内さんと決まる（統括役の決め ②・messages は読まない）
+      row = matRow();
     } else if (o.lookups.has(p.id)) {
       const sends = o.lookups.get(p.id) ?? null;
-      const w = staffSendWindow(p) ? writerFromSend(sends) : { writer: "unknown" as const, how: "no_turn" as const, msg8: null };
-      row = { ...w, conflict: mat.conflict };
+      const w = win ? writerFromSend(sends) : { writer: "unknown" as const, how: "no_turn" as const, msg8: null };
+      if (mat.writer === "employee" && (w.how === "lookup_failed" || w.how === "no_turn")) row = matRow(); // 引けない晩は材料のまま（札なしにしない）
+      else row = { ...w, conflict: [mat.conflict, mat.writer === "employee" && w.how === "msg" && w.writer === "takeuchi" ? `${mat.how}:employee→msg:takeuchi` : ""].filter(Boolean).join("・") || null };
     } else if (same && prev) {
       row = { writer: prev.writer, how: prev.how, msg8: prev.msg8, conflict: prev.conflict };
+    } else if (mat.writer === "employee") {
+      // まだ messages で分けていない（昼・上限の外）＝材料のまま。次の晩に引く（needsLookup）
+      row = matRow();
     } else {
       // 読むはずだったのに読んでいない（窓が無い問題）
-      row = staffSendWindow(p) ? { writer: "unknown", how: "lookup_failed", msg8: null, conflict: mat.conflict } : { writer: "unknown", how: "no_turn", msg8: null, conflict: mat.conflict };
+      row = win ? { writer: "unknown", how: "lookup_failed", msg8: null, conflict: mat.conflict } : { writer: "unknown", how: "no_turn", msg8: null, conflict: mat.conflict };
     }
+    const af = answerFromOf({ p, spec: o.specs?.get(p.id) ?? null, writer: row.writer, kbCurrent: o.kbCurrent });
+    fromHow[af.how] = (fromHow[af.how] ?? 0) + 1;
     const changed = !same || prev?.writer !== row.writer || prev?.how !== row.how;
     labels[p.id] = {
       hash, ...row,
       // 決め直した時刻（引き直した時・中身か札が変わった時）。分からないの引き直しは7日ごと（needsLookup）
       labeledAt: changed || !prev || o.lookups.has(p.id) ? o.nowIso : prev.labeledAt,
       checkedAt: o.nowIso,
-      rebuild: rebuildOf(row.writer, prev, same),
+      rebuild: rebuildOf(af.from, prev, same),
       failedSince: row.how === "lookup_failed" ? (prev?.how === "lookup_failed" && prev.failedSince ? prev.failedSince : o.nowIso) : null,
+      answerFrom: af.from, answerKb: af.kb,
     };
   }
   const counts: Record<string, number> = {};
   const add = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
   for (const l of Object.values(labels)) {
-    add(`writer:${l.writer}`); add(`how:${l.how}`);
+    add(`writer:${l.writer}`); add(`how:${l.how}`); add(`from:${l.answerFrom}`);
     if (l.rebuild === "pending") add("rebuild:pending");
     if (l.conflict) add("conflict");
     if (l.how === "lookup_failed") add("unlabeled");
   }
+  for (const [k, v] of Object.entries(fromHow)) counts[`fromHow:${k}`] = v;
   return {
-    _note: "試験の問題ごとの書き手の札と作り直しの印（2026-12-24 作業員W1・#1649・be7569b1）。ここだけに置く。hash は札を付けた時の問題の中身の印＝違えば札は無い扱い。作るのは scripts/exam-writer-labels.ts（毎晩・係の晩の仕事）",
+    _note: "試験の問題ごとの書き手の札・正解の元・作り直しの印（2026-12-24 作業員W1・#1649・be7569b1・版 2 は KB 2cea51db）。ここだけに置く。hash は札を付けた時の問題の中身の印＝違えば札は無い扱い。正解の元（answerFrom）は毎晩その晩の材料で決め直す。作り直し待ちは正解の元が従業員の送信・分からないの問題だけ。作るのは scripts/exam-writer-labels.ts（毎晩・係の晩の仕事）",
     version: WRITER_LABELS_VERSION, builtAt: o.nowIso, problemsPath: o.problemsPath, problems: o.problems.length, counts,
     labels: Object.fromEntries(Object.entries(labels).sort((a, b) => a[0].localeCompare(b[0]))),
   };
@@ -191,7 +277,9 @@ export function writerLabelVerdict(f: WriterLabelFacts | undefined, nowMs: numbe
   if (!f) return { state: "unknown", why: "札の表 writer-labels.json がまだ無い（毎晩の係の仕事で作る・合流の後の晩から）" };
   const ageH = f.builtAt && Number.isFinite(Date.parse(f.builtAt)) ? Math.round((nowMs - Date.parse(f.builtAt)) / 3_600_000) : null;
   const c = f.counts;
-  const head = `札 ${f.problems - f.unlabeled.length}/${f.problems}（竹内さん ${c["writer:takeuchi"] ?? 0}・従業員 ${c["writer:employee"] ?? 0}・分からない ${c["writer:unknown"] ?? 0}）・作り直し待ち ${c["rebuild:pending"] ?? 0}`;
+  // 版 2: 正解の元（竹内さんの基準＝送信＋決め）も並べる。版 1 の表（from: の数が無い）は書き手だけ
+  const from = c["from:takeuchi_send"] != null || c["from:owner_decision"] != null ? `・竹内さんの基準 ${(c["from:takeuchi_send"] ?? 0) + (c["from:owner_decision"] ?? 0)}（送信 ${c["from:takeuchi_send"] ?? 0}・決め ${c["from:owner_decision"] ?? 0}）` : "";
+  const head = `札 ${f.problems - f.unlabeled.length}/${f.problems}（竹内さん ${c["writer:takeuchi"] ?? 0}・従業員 ${c["writer:employee"] ?? 0}・分からない ${c["writer:unknown"] ?? 0}）${from}・作り直し待ち ${c["rebuild:pending"] ?? 0}`;
   if (ageH == null || ageH > WRITER_LABELS_STALE_H) return { state: "bad", why: `札を付けた最後の晩が${ageH == null ? "分からない" : `${ageH}時間前`}（2晩続けて付けていない）・${head}` };
   const old = f.unlabeled.filter((u) => u.since && nowMs - Date.parse(u.since) > WRITER_LABELS_FAIL_H * 3_600_000);
   if (old.length) return { state: "bad", why: `2晩続けて札の付かない問題 ${old.length}（例 ${old.slice(0, 3).map((u) => u.id).join(" ")}・messages の読みの誤り）・${head}` };
