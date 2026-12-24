@@ -113,7 +113,8 @@ const nonWs = (s: string) => s.replace(/[\s　⁣]/g, "");
   t("空行を足しても字は同じ", nonWs(lr.text) === nonWs(long));
   t("同じ関数を2回掛けても同じ答え", breaksOfBubble(lr.text).text === lr.text && breaksOfBubble(r.text).text === r.text);
   const longBlank = `YUMAさんお世話になっております！！\n${longBody.replace("\n新着", "\n\n新着")}`;
-  t("140字以上で空行がある通は触らない", breaksOfBubble(longBlank).text === longBlank);
+  // 2026-12-24 竹内さんの答え 238d40e8（挨拶の行の後は必ず）で線が変わった: ほかに空行があっても挨拶の直後が詰まっていれば1行あける・ほかの空行はそのまま
+  t("140字以上で空行がある通も挨拶の直後は1行あける（238d40e8）・ほかの空行はそのまま", breaksOfBubble(longBlank).text === longBlank.replace("お世話になっております！！\n", "お世話になっております！！\n\n"), breaksOfBubble(longBlank));
   const longNoGreet = longBody;
   t("140字以上でも挨拶の行が無い通は触らない（段の細部は問いへ）", bubbleChars(longNoGreet) < BREAK_LONG_CHARS || breaksOfBubble(longNoGreet).text === longNoGreet);
   const two = "かしこまりました！！\n募集状況確認させて頂きます！！\n\nあわせまして梅田周辺全域からもお部屋ピックアップさせて頂きます！！\n\n何卒よろしくお願い致します😊！！";

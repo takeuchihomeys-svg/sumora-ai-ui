@@ -21,6 +21,8 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   HOLD_BRAIN_MOVE_FIRST: { mark: "hold_brain_move_first", path: "draft", ledger: 1460 }, // 2026-12-23 W2（型G・KB 246945a7）: 検討中の4型でブレインの方向（一手あり）を主にした番だけ
   REPLY_NO_UNASKED_MUST_INCLUDE: { mark: "no_unasked_must_include", path: "draft", ledger: 0 }, // 2026-12-24 W2（型A の入口・1ce03414）: 答えるだけの番で条件の型のセルを答えの形に差し替えた番だけ
   ESTIMATE_REPORT_NOT_PROMISE: { mark: "estimate_report_not_promise", path: "draft", ledger: 1474 }, // 2026-12-23 W2（#744・KB 246945a7）: 送った報告だけの塊で門の入力を直した番だけ
+  NANISOTSU_BY_END_ROLE: { mark: "nanisotsu_end_role", path: "draft", ledger: 0 }, // 2026-12-24 作業員W1（8ab7558d）: 出口が最後の1行の何卒を足した・外した番
+  ESTIMATE_NEXT_BY_STAGE: { mark: "estimate_next_by_stage", path: "draft", ledger: 0 }, // 2026-12-24 作業員W1（14b7d9af・337c7690）: 見積の後のお礼・前向きな返事の番で次の一手を段で決めた番
   VIEWING_INVITE_AFTER_RESOLVED: { mark: "resolved_viewing_invite", path: "draft", ledger: 0 }, // 2026-12-24 作業員W1（cf7f0c86）: 物件の送付の後の質問だけの番で、締めの行を「迷いが解けた時だけ内覧へ」の条件つきに差し替えた番
   // 2026-12-12 作業員R1（#884・app/lib/writer-part-marks.ts・記録だけ）: 書き手の側の部品で印の無かった物
   BRAIN_COMPOSE_BLUEPRINT: { mark: "compose_blueprint", path: "draft", ledger: 109 },

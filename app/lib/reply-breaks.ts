@@ -8,6 +8,9 @@
 //     ② 140字以上で空行が1つも無い通は、頭の挨拶の行（〇〇さんお世話になっております！！ 等）の後に1行あける（竹内さんの挨拶の後の境目 33/39 が空行）
 //   140字以上の通の挨拶の後以外の段（答え・約束・締めの間）は、竹内さんの実送信でも段の変わり目の約半分（71/171）しか空行が無く、決めの「段ごと」とずれる
 //   ＝決めの細部が分からないので触らない（W1 の問いの束へ）。AIX の文（60〜139字は 26通中21通で空行あり・竹内さんがそのまま送る型の文）も触らない（同じく問いへ）。
+//   → 2026-12-24 竹内さんの答え（KB 238d40e8・owner_questions 674d88cc「挨拶の後は必ず・他は切れ目」）: 挨拶の行の後は**必ず**1行あける・
+//     答え・約束・締めの間は話が変わる所だけ（AI に任せる）・締めの前は必ず空けるとはしない。
+//     ＝②を「空行が1つも無い通」だけでなく、**ほかに空行がある通でも挨拶の行の直後が詰まっていれば**1行あける形に広げた（字は消さない・ほかの空行は書き手のまま）。
 //   1つの下書きが画面で2通に分かれる時（draft-bubbles.splitDraftBubbles）は、1通ずつの長さで決める（分かれ目の空白は元のまま）。
 //   REPLY_BREAKS_BY_LENGTH（既定 off・段の表で読む）。出口は generate-reply の仕上げ（tidy の後と修正ループの後）
 import { splitDraftBubbles } from "./draft-bubbles";
@@ -35,13 +38,13 @@ export function breaksOfBubble(b: string): { text: string; change: string | null
     if (!BLANK_RE.test(b) || FIRST_INTRO_RE.test(b.split("\n").slice(0, 4).join("\n"))) return { text: b, change: null };
     return { text: b.replace(/\n(?:[ \t　]*\n)+/g, "\n"), change: `${chars}字の通の空行を詰めた` };
   }
-  if (BLANK_RE.test(b)) return { text: b, change: null };
+  // 238d40e8: 挨拶の行の後は必ず1行（ほかに空行があっても挨拶の直後が詰まっていれば）。ほかの段の間は書き手に任せる
   const lines = b.split("\n");
   let k = 0;
   while (k < lines.length && !lines[k].trim()) k++;
   let g = k;
   while (g < lines.length && GREETING_LINE_RE.test(lines[g])) g++;
-  if (g === k || g >= lines.length || !lines.slice(g).some((l) => l.trim())) return { text: b, change: null };
+  if (g === k || g >= lines.length || !lines[g].trim() || !lines.slice(g).some((l) => l.trim())) return { text: b, change: null };
   return { text: [...lines.slice(0, g), "", ...lines.slice(g)].join("\n"), change: `${chars}字の通の挨拶の行の後に1行あけた` };
 }
 

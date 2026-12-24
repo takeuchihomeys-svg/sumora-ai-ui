@@ -16,6 +16,8 @@ import { resolveWaitingSituation, WAITING_COMMITMENT_RE } from "./waiting-commit
 import { costQuestionBeforeProperty } from "./cost-question-scope";
 import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 import { brainCondGuardReason } from "./brain-cond-object-rest";
+import { applyOfferLiteral } from "./estimate-next-step"; // 2026-12-24 作業員W1（14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）
+import { nanisotsuEndRoleOn } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
 // ─────────────────────────────────────────────────────────────
@@ -2126,6 +2128,21 @@ export const PAIR_MATRIX: PairRule[] = [
     length: "40〜120字", closer: "none", nanisotsu: false },
 ];
 
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め 14b7d9af・337c7690・ESTIMATE_NEXT_BY_STAGE 既定 off）: 見積を送った後のお礼・前向きな返事で、
+ *   内覧済み・申込の経験あり・退去予定でまだ見られない人は申込へ（内覧まだの人は ES_POSITIVE のまま内覧へ）。
+ *   PAIR_MATRIX の外に置く（staff×customer の探索では選ばれない）。generate-reply が estimateNextStep の答えで差し替える時だけ使う
+ */
+export const ES_NEXT_APPLY_CELL: PairRule = {
+  id: "ES_NEXT_APPLY", staff: "estimate_send", customer: "*", precedence: "after_wait",
+  tpoLabel: "見積送付後のお礼・前向き返答（申込へ・内覧済み／申込の経験あり／退去予定）",
+  direction: "見積へのお礼・前向きな返事を受け止め、「{applyOffer}」の1文で申込へ進める（竹内さんの決め 14b7d9af: 内覧は済んだが申込はまだ・このお部屋探しで申込の経験がある・送った部屋が退去予定でまだ見られない時は申込へ）。新しい内覧の日程は打診しない。煽り禁止。50〜120字",
+  mustInclude: [{ label: "申込へのお誘い", detect: /お申込|お申し込み|抑えさせて|押さえさせて/, fix: "「{applyOffer}」を1文入れる" }],
+  mustNot: ["新しい内覧の日程の打診（「ご都合よろしいお日にち」）", "受け取っていない申込・書類を「受け取りました」と書くこと", "「埋まってしまいます」等の煽り", "書類リスト生成", "未確認の退去日・入居可能日の断言"],
+  example: "はい！！\n{applyOffer}",
+  length: "50〜120字", closer: "none", nanisotsu: false,
+};
+
 export const STAFF_KIND_JA: Record<StaffTurnKind, string> = {
   viewing_invite: "内覧打診", property_send: "物件送付", pickup_declared: "ピックアップ約束（宣言のみ・未履行）", estimate_send: "見積書送付",
   estimate_promised: "見積書の作成・送付の約束（宣言のみ・まだ送っていない）", question_to_customer: "お客様への質問",
@@ -2385,6 +2402,8 @@ export function fillPairTokens(s: string, pair: PairContext): string {
     // 2026-09-20 竹内（まりあさん事例）: 内覧が決まっている時は台帳の日時をそのまま言う形に切り替える。
     //   ここが {viewingOffer} の唯一の展開点なので、これを見る全セル（ES/PS/CR_POSITIVE …）が同時に正しくなる（四者同名）
     .replace(/\{viewingOffer\}/g, viewingOfferLiteral(pair.customerName, pair.namedProperty.matchedSent, pair.namedProperty.count, pair.ledger?.facts.viewingAppointment ?? null))
+    // 2026-12-24 作業員W1（竹内さんの決め 14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）: 見積の後の申込へのお誘い（ES_NEXT_APPLY だけが持つ）
+    .replace(/\{applyOffer\}/g, applyOfferLiteral(pair.customerName))
     .replace(/\{pickupRoundNote\}/g, pickupRound(pair.ledger).note);
 }
 /** {object}/{fix}/{redo}/{ledger}/… の置換＋顧客名スロット（生成・検査・note の三者が同じ関数）。
@@ -3070,7 +3089,8 @@ export function resolvedViewingInviteLine(): string {
 }
 
 /** dynamicBlock【姿勢】ブロック（往復文脈ブロックの直後・tpoGuidanceNote より上位）。決定論の値をリテラルで渡し LLM に選ばせない */
-export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: CloserVerdict, opts: { customerName: string; customerText: string; /** 2026-10-15 了承の返事の番の締めの行（repeat-brain-align.ackFormCloserLine） */ ackCloserLine?: string | null }): string {
+export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: CloserVerdict, opts: { customerName: string; customerText: string; /** 2026-10-15 了承の返事の番の締めの行（repeat-brain-align.ackFormCloserLine） */ ackCloserLine?: string | null;
+  /** 2026-12-24 作業員W1（8ab7558d）: 初回か（2回目以降は何卒を🙏の注記＝通の終わり方に任せる・NANISOTSU_BY_END_ROLE の時だけ見る）。省略＝初回でない */ isFirstContact?: boolean }): string {
   // 2026-09-11 統合設計（経路B）: 名前不明時に「〇〇さん」を生成ノートへ書かない（呼びかけごと省く）
   const name = opts.customerName ? `${opts.customerName}さん` : "";
   // 2026-09-11 竹内方針2: 復唱の指示は条件フォーム・自由記述の条件の時だけ（物件送付・申込フォームで物件属性・個人情報を「一字も変えずに」埋め込ませていた）
@@ -3091,6 +3111,14 @@ export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: 
   else if (resolvedViewingInviteOn() && resolvedViewingInviteApplies(pair, closer)) {
     noteWriterMark("resolved_viewing_invite"); // 記録だけ（当てた番）
     L.push(resolvedViewingInviteLine());
+  }
+  else if (!opts.isFirstContact && nanisotsuEndRoleOn()) {
+    // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）: 2回目以降の何卒は通の終わり方で決める（🙏の注記と出口 applyNanisotsuByEndRole）。
+    //   ここで「何卒を足さない」「何卒を最終行に」と決め打つと、了承だけ・新着で続ける・長い探す約束の通と食い違う＝締めの文から何卒を外して🙏に任せる
+    const body = closer.text.split("\n").filter((l) => l.trim() && l.trim() !== NANISOTSU_TEXT).join("\n");
+    L.push(body
+      ? `- 🔚 締め（最終行に置く。行動宣言の代わりにしない）: 「${body.replace(/\n/g, "」＋「")}」（${closer.reason}）。何卒は🙏の決め（通の終わり方）に従う`
+      : `- 🔚 締め: 追加の締め文なし（${closer.reason}）。「全力でサポート」は足さない。何卒は🙏の決め（通の終わり方）に従う`);
   }
   else L.push(closer.text
     ? `- 🔚 締め（最終行に置く。行動宣言の代わりにしない）: 「${closer.text.replace(/\n/g, "」＋「")}」（${closer.reason}）`
