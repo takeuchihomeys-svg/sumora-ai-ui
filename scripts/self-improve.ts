@@ -1231,6 +1231,12 @@ async function main() {
           if (adv.line) lines.push(adv.line);
         }
       } catch { /* 案は出さないだけ */ }
+      // 2026-12-25 W1（#1677 ②・統括役 12/24 夜）: 影（PROVIDER_SHADOW）の費用は 12/10〜24 記録されていなかった＝記録の無い回を同じ要求の Claude の行から見積もる1行（幅つき）
+      try {
+        const [{ loadShadowCostEstimate, shadowCostLine }, { openaiWindowStart }, { altPriceOf }] = await Promise.all([import("./lib/shadow-cost-estimate"), import("../app/lib/llm-budget-route"), import("../app/lib/llm-price")]);
+        const est = await loadShadowCostEstimate(sb as never, openaiWindowStart(bc, now), altPriceOf(process.env.PROVIDER_SHADOW_MODEL_FOR_ESTIMATE ?? "gpt-6.2-sol"));
+        if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: ms.openaiUsd, allowanceUsd: bc.openaiAllowanceUsd }));
+      } catch (e) { console.warn("[self-improve] 影の費用の見積もりを作れない:", e instanceof Error ? e.message : String(e)); }
       for (const l of ls) spendRows.push({ metric: `cost:${l.provider.toLowerCase()}_month_usd`, value: l.spendUsd, n: null }, { metric: `cost:${l.provider.toLowerCase()}_month_forecast_usd`, value: l.forecastUsd, n: null });
     }
   } catch (e) { console.warn("[self-improve] API の使用額を読めない:", e instanceof Error ? e.message : String(e)); }

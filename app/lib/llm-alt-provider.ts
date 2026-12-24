@@ -1299,9 +1299,12 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   const t0 = Date.now();
   const reqKey = systemFullKey(body.system); // 2026-11-30: 組の鍵（llm_usage_logs.sys_key_full と同じハッシュ）
   let usd = 0;
+  let reported = false; // 2026-12-25 W1（#1677 ②）: 影1回に費用の行は1つだけ（時間切れの後に遅れて返っても二重に数えない）
   const { altPriceOf } = await import("./llm-price");
   const onUsage = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number }, errorType: string | null) => {
-    const p = altPriceOf(oa.model); usd = p ? (u.input_tokens * p.in + u.cache_read_input_tokens * p.read + u.output_tokens * p.out) / 1e6 : 0;
+    if (reported) return;
+    reported = true;
+    usd = ps.shadowUsdOf(u, altPriceOf(oa.model));
     srv.noteShadowSpend(usd);
     recordAltUsage({ model: oa.model, action: ps.shadowActionOf(routeName), conversationId, usage: u, status: errorType ? 0 : 200, errorType, durationMs: Date.now() - t0, sysHead: null, sysKeyFull: null, maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null });
   };
@@ -1310,11 +1313,15 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
       callOpenAICompatible(sCfg, { ...body, stream: false } as AnthropicBody, original, onUsage, openaiGuardOf(readBusyGuard({ DEEPSEEK_FALLBACK_CLAUDE: "off" })), routeName),
       new Promise<null>((r) => setTimeout(() => r(null), 60_000)),
     ]);
-    if (!res) { await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
+    if (!res) { onUsage(ps.SHADOW_ZERO_USAGE, "timeout_or_null"); await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: "timeout_or_null" }); return; }
     const j = await res.json().catch(() => null) as { content?: Array<{ text?: string }> } | null;
+    // 2026-12-25 W1（#1677 ②）: callOpenAICompatible は読み切りの形では onUsage を呼ばない（1文字ずつの形だけ）＝影の道は応答の usage からここで書く。
+    //   12/10〜24 は影 1,028回の費用が1行も残らず（:shadow 0・usd 0）、1日の上限と今月の OpenAI の数えが影を数えていなかった
+    onUsage(ps.shadowUsageOf(j), res.ok ? null : `status_${res.status}`);
     const text = (j?.content ?? []).map((c) => c.text ?? "").join("");
     await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: text, usd, ms: Date.now() - t0, ok: res.ok && !!text, error: res.ok ? null : `status_${res.status}` });
   } catch (e) {
+    onUsage(ps.SHADOW_ZERO_USAGE, altFailureType(e)); // 失敗も0円の1行（投げた回数を数えられる・本番の道と同じ）
     await srv.recordShadow({ req_key: reqKey, sentAtMs: t0, conversation_id: conversationId, action: routeName, model: oa.model, output: "", usd, ms: Date.now() - t0, ok: false, error: String(e instanceof Error ? e.message : e).slice(0, 200) });
   }
 }
