@@ -186,6 +186,12 @@ t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, n
   t("朝の1行: 比べられない 0 は ⚠ なし", uncomparableLine(uncomparableOf({ pairs: [{ id: "a", move: "同じ", main: null, on: null }] }), { main: "m", on: "o" }) === "- 夜の比べ（本物の外れの表 o／m）: 比べられない 0/1・比べた 1");
   t("点検: main の終わりの番号 1 でも全部の問題に結果の行がある（完走）なら比べに使う（12/23 の形）", (() => { const r = groupMismatchNotes({ ...nm, exit: 1, completed: true }, no); return r.ok && r.notes.some((l) => l.includes("完走")); })());
   t("点検: 完走の印が無い終わりの番号 1 は今まで通り ⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 1 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 1")); })());
+  // 2026-12-25 W2（#1680 ③）: OpenAI の余りの送り先は問題ごと＝main と全部 on で同じ名簿でないと、直りと悪化に相手の差が入る
+  t("点検: OpenAI の余りの名簿が main と全部 on で同じ（並びは違ってよい）＝食い違い無し・数を出す", (() => { const r = groupMismatchNotes({ ...nm, spare: { ids: ["q2", "q1"] } }, { ...no, spare: { ids: ["q1", "q2"] } }); return r.ok && r.notes.some((l) => l.includes("OpenAI の余りの名簿 2問＝main と全部 on で同じ送り先")); })());
+  t("点検: OpenAI の余りの名簿が違う＝⚠（同じ問題を組で別の相手が答えた）", (() => { const r = groupMismatchNotes({ ...nm, spare: { ids: ["q1"] } }, { ...no, spare: { ids: [] } }); return !r.ok && r.notes.some((l) => l.startsWith("⚠ OpenAI の余りの名簿が main（1問）と全部 on（0問）で違う")); })());
+  t("点検: main だけ名簿がある＝⚠（全部 on は名簿なしで回った）", (() => { const r = groupMismatchNotes({ ...nm, spare: { ids: ["q1"] } }, no); return !r.ok && r.notes.some((l) => l.includes("全部 on（無し）")); })());
+  t("点検: 両方とも名簿なし・空の名簿は今まで通り（余りの行を出さない）", (() => { const a = groupMismatchNotes(nm, no), b = groupMismatchNotes({ ...nm, spare: { ids: [] } }, { ...no, spare: { ids: [] } }), c = groupMismatchNotes({ ...nm, spare: { ids: [] } }, no); return a.ok && b.ok && c.ok && ![...a.notes, ...b.notes, ...c.notes].some((l) => l.includes("OpenAI の余り")); })());
+  t("朝の1行: OpenAI の余りで測った数（回数の外があれば並べる）・名簿の無い晩は今まで通り", (() => { const u = uncomparableOf({ pairs: [{ id: "a", move: "同じ", main: null, on: null }] }); return uncomparableLine(u, { main: "m", on: "o", spare: { n: 3, skipped: 1 } }) === "- 夜の比べ（本物の外れの表 o／m）: 比べられない 0/1・比べた 1・OpenAI の余りで測った 3（main と全部 on で同じ送り先・回数の外 1）" && uncomparableLine(u, { main: "m", on: "o", spare: { n: 2, skipped: 0 } }) === "- 夜の比べ（本物の外れの表 o／m）: 比べられない 0/1・比べた 1・OpenAI の余りで測った 2（main と全部 on で同じ送り先）" && uncomparableLine(u, { main: "m", on: "o", spare: null }) === "- 夜の比べ（本物の外れの表 o／m）: 比べられない 0/1・比べた 1"; })());
 }
 
 // ─── 竹内さんの決めの札（決め:<KB>）で分ける（統括役 12/23・7b18f795／a092eb66 の番が全部 on で直るか） ───

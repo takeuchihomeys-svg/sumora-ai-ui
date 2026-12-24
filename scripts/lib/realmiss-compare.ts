@@ -166,7 +166,7 @@ export function sumLine(name: string, s: GroupSum): string {
   return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）${cmp}・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
 }
 /** 組の控え（realmiss-table-run が流す前に書き、終わったら endedAt・exit を足す）のうち比べに要る所 */
-export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回の全部の問題に結果の行がある（終わりの番号 1 がテストの歯止めだけの時の見分け） */ completed?: boolean };
+export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回の全部の問題に結果の行がある（終わりの番号 1 がテストの歯止めだけの時の見分け） */ completed?: boolean; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの送り先の名簿（問題ごと） */ spare?: { ids: string[] } | null };
 /** 2つの組の違いが「候補の on/off だけ」かを比べる前に点検する（純関数）。ok＝食い違い無し・notes＝読む行（⚠ は比べの読み方が変わる物）
  *  ・DROP の指紋が違う＝外した名前の一覧が違う（候補のファイルが2つ）
  *  ・版が違う＝2つの組の間に作業ツリーが動いた（--follow-main で main が進んだ等）＝直りと悪化に版の差も入る
@@ -180,6 +180,11 @@ export function groupMismatchNotes(main: GroupNoteLite | null, on: GroupNoteLite
   else if (main.dropFp && on.dropFp) notes.push(`  DROP の指紋 ${main.dropFp}＝main と全部 on は同じ一覧`);
   if (main.head && on.head && main.head !== on.head) { ok = false; notes.push(`⚠ 版が違う（main ${main.head}・全部 on ${on.head}）＝直りと悪化に版の差も入る（同じ版で流し直すか、違う所を読んでから決める）`); }
   else if (main.head && on.head) notes.push(`  版 ${main.head}＝2つの組は同じ版`);
+  // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「問題ごとに決まった送り先（main と on で同じ）」）: OpenAI の余りの名簿が2つの組で同じか（違うと同じ問題を組で別の相手が答えた）
+  const spKey = (n: GroupNoteLite) => (n.spare ? [...n.spare.ids].sort().join(",") : null);
+  const ms = spKey(main), os = spKey(on);
+  if ((ms ?? "") !== (os ?? "")) { ok = false; notes.push(`⚠ OpenAI の余りの名簿が main（${main.spare ? `${main.spare.ids.length}問` : "無し"}）と全部 on（${on.spare ? `${on.spare.ids.length}問` : "無し"}）で違う＝同じ問題を組で別の相手が答えた（直りと悪化に相手の差が入る）`); }
+  else if (ms) notes.push(`  OpenAI の余りの名簿 ${main.spare!.ids.length}問＝main と全部 on で同じ送り先`);
   if (!main.endedAt) { ok = false; notes.push("⚠ main の組がまだ終わっていない（全部 on が先に終わった）＝途中の結果で比べた・main が終わったら --compare で比べ直す"); }
   // 2026-12-24 作業員W2（#1669）: brain-exam はテストの歯止めで止めた呼び出し（審査の事情の網で Claude に行く物）が1回でもあると終わりの番号 1 にする（llm-test-harness）。
   //   12/23 の晩は全部の問題が流れきっていても main の 1 で「途中で止まった」と読まれ、比べ全体が使えない扱いになった。結果の行が全部ある組は完走として比べる（止まった問題は失敗の回として数えない）
@@ -252,7 +257,7 @@ const countsOf = (m: Readonly<Record<string, number>> | null | undefined) => {
   return xs.length ? xs.map(([k, n]) => `${k} ${n}`).join("・") : "0";
 };
 /** 朝の1枚の1行（純関数）。比べられない問題があれば ⚠ で始める。下ごしらえ（#1698 ①）の数えと解いた後に残った頼みも付ける */
-export function uncomparableLine(u: Uncomparable, o: { main: string; on: string; keyed?: { main: Readonly<Record<string, number>>; on: Readonly<Record<string, number>> } | null; prep?: { run?: boolean; unran?: number; total?: number; leftover?: Readonly<Record<string, number>> | null; stopped?: string } | null }): string {
+export function uncomparableLine(u: Uncomparable, o: { main: string; on: string; keyed?: { main: Readonly<Record<string, number>>; on: Readonly<Record<string, number>> } | null; prep?: { run?: boolean; unran?: number; total?: number; leftover?: Readonly<Record<string, number>> | null; stopped?: string } | null; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りで測った問題の数（名簿）・回数の外 */ spare?: { n: number; skipped: number } | null }): string {
   const why: string[] = [];
   const m = u.mat.main + u.mat.on + u.mat.both;
   if (m) why.push(`材料が欠けた ${m}（${[u.mat.main ? `main だけ ${u.mat.main}` : "", u.mat.on ? `全部 on だけ ${u.mat.on}` : "", u.mat.both ? `両方 ${u.mat.both}` : ""].filter(Boolean).join("・")}）`);
@@ -264,5 +269,6 @@ export function uncomparableLine(u: Uncomparable, o: { main: string; on: string;
   const keyed = o.keyed ? `・鍵が要る読みの欠け（回）main ${countsOf(o.keyed.main)}／全部 on ${countsOf(o.keyed.on)}` : "";
   const p = o.prep;
   const prep = p ? `・下ごしらえ ${p.run ? "した" : "しない"}（その日に流れていなかった ${p.unran ?? "?"}/${p.total ?? "?"}${p.leftover ? `・解いた後に残った頼み ${countsOf(p.leftover)}` : ""}${p.stopped ? `・止めた: ${p.stopped}` : ""}）` : "";
-  return `- ${u.uncomparable ? "⚠ " : ""}夜の比べ（本物の外れの表 ${o.on}／${o.main}）: 比べられない ${u.uncomparable}/${u.total}${why.length ? `（${why.join("／")}）` : ""}・比べた ${u.compared}${keyed}${prep}`;
+  const spare = o.spare ? `・OpenAI の余りで測った ${o.spare.n}（main と全部 on で同じ送り先${o.spare.skipped ? `・回数の外 ${o.spare.skipped}` : ""}）` : "";
+  return `- ${u.uncomparable ? "⚠ " : ""}夜の比べ（本物の外れの表 ${o.on}／${o.main}）: 比べられない ${u.uncomparable}/${u.total}${why.length ? `（${why.join("／")}）` : ""}・比べた ${u.compared}${spare}${keyed}${prep}`;
 }

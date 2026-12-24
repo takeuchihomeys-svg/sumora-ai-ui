@@ -93,6 +93,64 @@ async function main() {
   assert.equal(alt.examSpareTarget({ EXAM_OPENAI_SPARE: "on", LLM_TEST_MODE: "deepseek-all" }), null, "鍵が無ければ null"); ok++;
   assert.equal(alt.takeExamSpareCall({ EXAM_OPENAI_SPARE_MAX_CALLS: "abc" }), false, "回数が数でなければ使わない"); ok++;
 
+  // ⑦ 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+  //   名簿（EXAM_OPENAI_SPARE_PROBLEMS）と回の印（EXAM_OPENAI_SPARE_NOW）。名簿の問題の回は網に当たらない番も OpenAI・名簿の外は今まで通り・回数の数えには戻らない
+  const PB = await import("../exam-spare-problem");
+  delete _env.EXAM_OPENAI_SPARE_MAX_CALLS;
+  process.env.EXAM_OPENAI_SPARE = "on";
+  process.env.EXAM_OPENAI_SPARE_PROBLEMS = "q622,q693";
+  process.env.EXAM_OPENAI_SPARE_NOW = "q622#1";
+  reset(); alt.resetExamSpareCallsForTest(); PB.resetSpareProblemStatsForTest();
+  assert.equal((await send("brain_full", SENS)).status, 200, "名簿の問題: 網に当たる番は OpenAI（回数が無くても）"); ok++;
+  assert.equal((await send("brain_fresh", PLAIN)).status, 200); ok++;
+  assert.deepEqual(calls, { openai: 2, deepseek: 0, anthropic: 0 }, "名簿の問題: 網に当たらない番も OpenAI（main と on で同じ送り先・DeepSeek に出さない）"); ok++;
+  assert.deepEqual(PB.spareProblemStats(), { calls: 2, reps: 1, problems: 1, capped: 0, blockedAssigned: 0 }); ok++;
+  // 名簿の外の問題: 網に当たる番は止める・当たらない番は DeepSeek（回数 EXAM_OPENAI_SPARE_MAX_CALLS があっても回数の道に戻らない）
+  process.env.EXAM_OPENAI_SPARE_NOW = "q700#1";
+  process.env.EXAM_OPENAI_SPARE_MAX_CALLS = "5";
+  reset();
+  assert.equal(await blocked(send("brain_full", SENS)), true, "名簿の外: 止める"); ok++;
+  await send("brain_full", PLAIN);
+  assert.deepEqual(calls, { openai: 0, deepseek: 1, anthropic: 0 }, "名簿の外: 網に当たらない番は DeepSeek"); ok++;
+  assert.equal(PB.spareProblemStats().blockedAssigned, 0, "名簿の外の止まりは数えない（main と on で同じく止まる）"); ok++;
+  // 名簿 "-"＝問題ごとに決めて回す問題なし（前（main）との比べの回・余りが無い晩）
+  process.env.EXAM_OPENAI_SPARE_PROBLEMS = "-"; process.env.EXAM_OPENAI_SPARE_NOW = "q622#1";
+  reset();
+  assert.equal(await blocked(send("brain_full", SENS)), true, "名簿 - : 止める"); ok++;
+  await send("brain_fresh", PLAIN);
+  assert.deepEqual(calls, { openai: 0, deepseek: 1, anthropic: 0 }, "名簿 - : 網に当たらない番は DeepSeek"); ok++;
+  delete _env.EXAM_OPENAI_SPARE_MAX_CALLS;
+  // 1回の答えの上限: 2回まで OpenAI・その後の網に当たらない番は DeepSeek のまま・網に当たる番は止めて数える
+  process.env.EXAM_OPENAI_SPARE_PROBLEMS = "q622"; process.env.EXAM_OPENAI_SPARE_NOW = "q622#2"; process.env.EXAM_OPENAI_SPARE_PER_REP_MAX = "2";
+  reset(); PB.resetSpareProblemStatsForTest();
+  await send("brain_full", SENS); await send("reply_generate", PLAIN);
+  assert.deepEqual(calls, { openai: 2, deepseek: 0, anthropic: 0 }); ok++;
+  await send("brain_fresh", PLAIN);
+  assert.deepEqual(calls, { openai: 2, deepseek: 1, anthropic: 0 }, "上限の後の網に当たらない番は DeepSeek のまま"); ok++;
+  assert.equal(await blocked(send("brain_full", SENS)), true, "上限の後の網に当たる番は止める"); ok++;
+  const st = PB.spareProblemStats();
+  assert.equal(st.blockedAssigned, 1, "名簿の問題なのに止めた回を数える（流れの点検の赤）"); ok++;
+  assert.equal(st.capped, 2, "上限で断った回"); ok++;
+  // 次の回（印が替わる）は上限を数え直す
+  process.env.EXAM_OPENAI_SPARE_NOW = "q622#3";
+  reset();
+  assert.equal((await send("brain_full", SENS)).status, 200); ok++;
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "上限は1回の答えごと"); ok++;
+  delete _env.EXAM_OPENAI_SPARE_PER_REP_MAX;
+  // 入口の読み: 入口の道が on なら、名簿の問題の網に当たらない番も統括の係のモデル（網に当たった時の道と揃える）
+  process.env.LLM_TEST_ALLOW_INTAKE_OPENAI = "on";
+  reset();
+  await send("conductor_intake", PLAIN);
+  assert.deepEqual(models, [BUDGET_ROLE_TABLE.conductor.model], "名簿の問題の入口の読みは統括の係のモデル"); ok++;
+  delete _env.LLM_TEST_ALLOW_INTAKE_OPENAI;
+  // スイッチ（EXAM_OPENAI_SPARE）が無ければ名簿があっても回さない（今まで通り）
+  delete _env.EXAM_OPENAI_SPARE;
+  reset();
+  await send("brain_full", PLAIN);
+  assert.deepEqual(calls, { openai: 0, deepseek: 1, anthropic: 0 }, "EXAM_OPENAI_SPARE が無ければ名簿があっても DeepSeek"); ok++;
+  assert.equal(await blocked(send("brain_full", SENS)), true); ok++;
+  delete _env.EXAM_OPENAI_SPARE_PROBLEMS; delete _env.EXAM_OPENAI_SPARE_NOW;
+
   console.log(`exam-openai-spare-route ok ${ok}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

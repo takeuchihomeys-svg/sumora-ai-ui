@@ -62,6 +62,10 @@ LLM_TEST_MODE=deepseek-all LINE_STAFF_GROUP_ID=invalid … npx next dev --webpac
     回数は積む前の関所（`scripts/lib/exam-openai-spare.ts`・brain-exam が流す前に数える）が決めて `EXAM_OPENAI_SPARE_MAX_CALLS` に入れる＝余りの見込み（枠×0.95−今の使用（記録の無い影の見積もりを含む）−区切りの終わりまでの本番と影の見込み）÷残りの晩、1晩 $20 まで。
     今の使用が試験の線（`app/lib/budget-over-line.ts` の `openaiStopAtUsdFor("exam")`・既定 $450）に届いた・昼（JST 9〜22時）・枠が分からない（係の env に `EXAM_OPENAI_SPARE_ALLOWANCE_USD`・`EXAM_OPENAI_SPARE_RESET_DAY`）時は 0＝今まで通り止まる。関所の形は `EXAM_OPENAI_SPARE_GATE`（off／shadow／既定 on）。
     1回ごとの記録は `exam-cache/openai-spare/runs.jsonl`（止まった数・OpenAI の回数と額・余りの道の回数）・関所は `gate.jsonl`。流れの点検の行 `exam_openai_spare` が読む。
+    **送り先は問題ごと（2026-12-25 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）**: 関所の回数は呼び出しの数えに使わず、網に当たる問題（積む前の関所と同じ `materialNetHits`・前の晩の止まりの控えを含む）の名簿 `EXAM_OPENAI_SPARE_PROBLEMS` にする（問題の順に・見込み＝回×1回の答え（ブレイン 5・下書き 11 回）×組 が回数に収まる問題だけ・収まらない問題は飛ばして「回数の外」）。
+    名簿の問題の回は、網に当たらない呼び出しも含めて DeepSeek 行きを全部 OpenAI の余りで答える（回の印 `EXAM_OPENAI_SPARE_NOW`・1回の答えの上限 `EXAM_OPENAI_SPARE_PER_REP_MAX` 既定 30・ログの印 `llm-test:spare-problem`）。名簿の外の問題は今まで通り網に当たれば止まる（main と on で同じ）。最後の Claude の回は名簿を使わない。
+    本物の外れの表（`scripts/realmiss-table-run.ts`）は main の組の頭で1回だけ関所を通して名簿を決めて控え（note.spare）に書き、全部 on の組は同じ名簿を使う（比べの前の点検で名簿が違えば ⚠・朝の1行に「OpenAI の余りで測った N」）。前（main）との比べの回（`--baseline=main` の親と前を作る子）は使わない（名簿 `-`＝取り置きの鍵に送り先が入らない）。名簿の読みは `app/lib/exam-spare-problem.ts` の1か所。
+    見張り（流れの点検の `exam_openai_spare`）: 名簿の回で「名簿の問題なのに網で止まった」が 1回でもあれば赤（1回の答えの上限か道の抜け）。名簿の外で止まった数は緑のまま「回数の外」として数える。
   - 呼び出し側が失敗を飲み込む（fail-open）所でも、止めた事はログと終わりの集計（`h.finish()`）に必ず出て、終了コードが 1 になる。
 - スクリプトは deepseek-all の間 `ANTHROPIC_API_KEY` を偽の値にする → 入口を通らずに作った SDK（静的 import 等）は 401 で必ず落ちる。
 - 開発サーバは Next の HMR で fetch の包みが外れる（resetFetch）→ 2026-10-01 から instrumentation の見張りがその場で包み直す。それでも**印を付け外ししたら必ず再起動**。
@@ -146,7 +150,7 @@ WHERE created_at >= '<開始>' AND env LIKE 'local:%' AND conversation_id IS NOT
 テストの費用（llm_usage_logs・<開始>〜<終わり>）
 - 試行錯誤（local:deepseek-all）: DeepSeek N回 $x.xx ／ Claude 0回（漏れ 0・止めた N回: 理由）
 - 最後の確かめ（local:final-claude）: Claude N回 $x.xx（ブレイン n・判定 n・最終チェック n）＋ DeepSeek N回 $x.xx
-- OpenAI（試験の中の分）: N回 $x.xx（OpenAI の余りの内・1日 $5〜10 の試験の上限（Claude と DeepSeek の実の払い）とは別に数える・KB 061d883d。h.finish() の「うち OpenAI」の行）
+- OpenAI（試験の中の分）: N回 $x.xx（OpenAI の余りの内・1日 $5〜10 の試験の上限（Claude と DeepSeek の実の払い）とは別に数える・KB 061d883d。h.finish() の「うち OpenAI」の行。名簿の回は「問題ごとの名簿 N問（使った回・1回の答えの上限で断った・名簿の問題なのに網で止めた）」も書く）
 - YUMA 以外の会話: 0 ／ 混ざり: N回（除外）／ 片付け: YUMA の行 N件を消した（id を控えて）
 ```
 - Claude が 0 でない試行錯誤・記録の無い回・YUMA 以外の行があれば、隠さずに先頭に書く。
