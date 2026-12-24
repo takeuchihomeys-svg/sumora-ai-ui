@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/off-backlog.test.ts
 import assert from "node:assert/strict";
-import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyFor, recordOnlyLine, recordOnlyOwners, shadowStageLine, stopReasonOf, type OffCtx, type OffRow } from "../off-backlog";
+import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyFor, recordOnlyLine, recordOnlyOwners, shadowStageLine, stopReasonOf, materialLackLine, rollingStageOf, OFF_KIND_JA, type OffCtx, type OffRow } from "../off-backlog";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -128,5 +128,46 @@ t("葉と本番の外れ・受け持ち表", () => {
 });
 t("目で確かめた分けが先", () => {
   assert.equal(classifyOff(row({ switch_name: "L_SW" }), ctx({ recordOnlyInCode: () => true, verified: { L_SW: { kind: "shadow", why: "文が変わる" } } })).kind, "shadow");
+});
+// 2026-12-24 W1（統括役の頼み・12/24 の振り分けで見つけた穴2つ）
+t("材料・土台が足りない: 直しの種類の書き方には当てない（12/24 の7行の形・id は伏せた作り物）", () => {
+  const kindOfFix = [
+    "（12/09 作業員C の振り分け: (b) 試験が要る・材料に1行足す）今の main で: --env=X_SW=on --only=q1,q2 --repeat=3",
+    "（12/09 作業員C の振り分け: (b) 試験が要る・材料を変える）単独で: --env=X_SW=on --only=q1",
+    "ブレインの方向の手を消す型（30日 5件）。型を材料に下げる直し（既定 off）→夜の試験→悪化0で段上げ",
+    "種類: ブレインの判断を変える（材料）。段上げに試験 f-x（q1,q2・22時〜）で悪化0＋Claude の確かめ",
+    "種類: ブレインの判断を変える（材料の言い方）。段上げに試験 f-x で悪化0＋Claude の確かめ",
+    "内覧のやることが減るのを確かめる。brain-core の材料（プロンプト）は変えていない＝試験は is_hot を使う所",
+    "次の一手: 届かない理由を1つ付け（場面の決まりの段／材料）、理由の束の直しで決めがブレインに届くようにする",
+    "材料の行は足さない・指定なしは今のまま",
+  ];
+  for (const nx of kindOfFix) {
+    assert.equal(materialLackLine(nx), false, nx);
+    assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: null, next_step: nx }), null, nx);
+    assert.equal(classifyOff(row({ next_step: nx }), ctx()).kind, "needs_exam", nx);
+  }
+  // 足りない形は前のまま止める
+  for (const nx of ["材料が足りない（入居の時期が digest に無い）", "土台が無いので先に作る", "材料に届かない所（入口・条件）を確かめる", "材料が届いていない", "土台が先", "材料不足", "印の材料はまだ無い", "使用額の欄が無い", "配線が無い（上げても効かない）", "記録が無い", "データが無い", "n が足りない"]) {
+    assert.equal(materialLackLine(nx), true, nx);
+    assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: null, next_step: nx }), "材料・土台が足りない", nx);
+  }
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: null, blocker: "材料が足りない", next_step: null }), "材料・土台が足りない", "blocker でも");
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: "悪化 0・効いた 2", blocker: "材料が足りない", next_step: null }), null, "悪化0 の結果がある時は止めない（前のまま）");
+});
+t("段上げの途中（pct）は off 残りに数えない・別の分け", () => {
+  assert.equal(rollingStageOf("pct:10"), "pct:10"); assert.equal(rollingStageOf(" PCT:50 "), "PCT:50");
+  for (const st of ["all", "on", "off", "yuma", "shadow", "", null, undefined, "pct:", "pct:x"]) assert.equal(rollingStageOf(st), null, String(st));
+  const roll = (sw: string) => (sw === "R_SW" ? "pct:10" : null);
+  const v = classifyOff(row({ switch_name: "R_SW" }), ctx({ rollingOf: roll, markOf: () => "m" }));
+  assert.equal(v.kind, "rolling"); assert.match(v.why, /pct:10/);
+  assert.equal(classifyOff(row({ switch_name: "R_SW" }), ctx({ rollingOf: roll })).kind, "rolling", "試験が要るに混ぜない");
+  assert.equal(classifyOff(row({ switch_name: "S_SW" }), ctx({ rollingOf: roll })).kind, "needs_exam", "途中でない行は今まで通り");
+  assert.equal(classifyOff(row({ switch_name: "R_SW" }), ctx({ rollingOf: roll, isOn: () => true })).kind, "already_on", "on が先");
+  const vs = classifyOff(row({ switch_name: "R_SW", exam_result: "悪化 1" }), ctx({ rollingOf: roll }));
+  assert.equal(vs.kind, "rolling"); assert.match(vs.why, /止める理由も: 試験で悪化あり/);
+  assert.ok(OFF_KIND_JA.rolling.includes("off 残りに数えない"));
+  // 晩の口に出さない（yuma／shadow にも試験にも）
+  const p = nightProposal([v, classifyOff(row({ id: 2, switch_name: "A_SW" }), ctx())], { day: "2026-12-24" });
+  assert.deepEqual(p.exams.map((e) => e.switch), ["A_SW"]); assert.equal(p.shadow.length, 0);
 });
 console.log(`off-backlog ok ${ok}`);

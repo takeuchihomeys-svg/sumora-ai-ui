@@ -38,7 +38,9 @@ export function offReasonOf(w: Pick<W, "stage" | "exam_result" | "blocker" | "ne
   if (worseN.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "worse";
   // 12/24: 影の比べで止めた（#1330 の形）＝scripts/lib/off-backlog.ts の shadowStopLine と同じ線（あちらは取り込むと動くので写す）
   if (shadowStopLine(bl) || shadowStopLine(nx)) return "shadow_stop";
-  if (/材料|土台|欄が無い|配線が無い|記録が無い|データが無い|n が足りない/.test(bl + nx) && !/悪化\s*0|合格/.test(ex)) return "material";
+  // 12/24 W1: 材料・土台は「足りない」と書いた時だけ（直しの種類の書き方「材料に1行足す」等には当てない）＝scripts/lib/off-backlog.ts の MATERIAL_LACK_RE と同じ線（写す）
+  const lack = (t: string) => /欄が無い|配線が無い|記録が無い|データが無い|n が足りない|(?:材料|土台)(?:の[^。、\s（）()]{1,10})?(?:が|は|に)(?:まだ)?(?:足りない|足らない|無い|ない|欠けて|届いていない|届かない|そろっていない|揃っていない|整っていない|入っていない)|(?:材料|土台)(?:不足|待ち|が先)/.test(t);
+  if ((lack(bl) || lack(nx)) && !/悪化\s*0|合格/.test(ex)) return "material";
   if (!ex.trim()) return "not_tested";
   // 「悪化0とは言わない」（比べた問題が少ない）・下書きの段がまだ は試験がまだ・狙いの問題の道が下がった は悪化
   if (/悪化0とは言わない|比べた問題が少ない|draft の段はまだ/.test(ex)) return "not_tested";
