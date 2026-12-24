@@ -11,13 +11,19 @@
 // 確かでない番: 手引きの外（inGuide=false）・AIX が先でない・最初の番（joined=first）の3つがそろう番（W2 の注記）。確かな番だけの数も出す。
 // 番より前の列と答えの列を混ぜない（W2 12/25）: 葉に入る合図・替える合図・待つ合図は番より前の列（合図 signal・駅・分かれ道）だけ。
 //   act（竹内さんの一手）は「どの葉を選んだか」の当てにだけ使い、節目 next・結末 end・後の番は物差し（答え）にだけ使う（試験が止める）。
-import { matchStrategyLeaf, strategyHoleOf, STRATEGY_LEAVES, STRATEGY_MEASURE, type StrategyHole } from "../../app/lib/strategy-table";
-import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
+// 2026-12-25 W1（#1696 ⑤ 見張り）: 地図の次の一手と竹内さんの一手が違う番の割合を駅ごとに数え、半分を超える駅を朝の1行に足す（mapDisagreeOf）。
+//   合う側は全部の記録の主の物差しと同じ AGREE_SIDE（scripts/lib/full-record-turns.ts・W2）。agree の欄が無い表は 0 と言わずに「欄なし」と出す。
+//   作戦の表の合図の名に無い合図が番にあれば数えて出す（unknownSignals・全部の記録の表に合図が足された時に気づく）。
+import { matchStrategyLeaf, strategyHoleOf, STRATEGY_LEAVES, STRATEGY_MEASURE, STRATEGY_SIGNALS, type StrategyHole } from "../../app/lib/strategy-table";
+import { MAIN_ROUTE, ROUTE_NODES } from "../../app/lib/apply-route-map";
+import { AGREE_SIDE } from "./full-record-turns";
 
 /** 全部の記録の表の1番（使う欄だけ） */
 export type FullTurn = {
   conv: string; n: number; at: string; scope: string; inGuide?: boolean; firstIsAix?: boolean; joined?: string;
   station: string | null; branch: string | null; signal?: readonly string[] | null; act: string | null;
+  /** 地図の次の一手（素の next）と竹内さんの一手の合い方（full-record-turns の routeAgreement・null＝穴の番） */
+  agree?: string | null;
   /** 番の後の最初の節目（内覧・申込・成約）と番からの時間（full-record-turns の nextMilestoneOf） */
   next?: { kind?: string | null; h?: number | null } | null; end?: string | null;
 };
@@ -82,7 +88,51 @@ export type Readout = {
   /** 駅ごとの葉の比べ（順位はその駅で minRankN 以上の葉だけ） */
   byStation: Record<string, StationLeafRow[]>;
   topHoles: HoleRow[];
+  /** 地図と違う一手の駅ごとの割合（#1696） */
+  mapDisagree: MapDisagree;
+  /** 作戦の表の合図の名（STRATEGY_SIGNALS）に無い合図と番の数（対象の番だけ） */
+  unknownSignals: Record<string, number>;
 };
+
+/** 駅ごとの地図と違う一手（対象の番・分かれ道なし・agree のある番）。arms＝地図にその駅の腕がある（直しは段3 で材料に渡す待ち） */
+export type MapDisagreeRow = { station: string; name: string; n: number; bad: number; rate: number; arms: boolean };
+export type MapDisagree = { rows: MapDisagreeRow[]; over: MapDisagreeRow[]; minN: number; withAgree: number; noAgree: number };
+/** 地図の次の一手（素の next＝ブレインが今読む物）と竹内さんの一手の違う番を駅ごとに。半分を超える駅（minN 番以上）が over */
+export function mapDisagreeOf(all: readonly FullTurn[], minN: number = STRATEGY_MEASURE.minRankN): MapDisagree {
+  const by = new Map<string, { n: number; bad: number }>();
+  let withAgree = 0, noAgree = 0;
+  for (const t of all) {
+    if (t.scope !== "in" || t.branch || !t.station) continue;
+    if (t.agree == null) { noAgree++; continue; }
+    withAgree++;
+    const o = by.get(t.station) ?? { n: 0, bad: 0 };
+    o.n++;
+    if (!AGREE_SIDE.includes(t.agree)) o.bad++;
+    by.set(t.station, o);
+  }
+  const nodes = ROUTE_NODES as Readonly<Record<string, { name: string; arms?: readonly unknown[] }>>;
+  const order = (s: string) => { const i = (MAIN_ROUTE as readonly string[]).indexOf(s); return i < 0 ? MAIN_ROUTE.length : i; };
+  const rows = [...by.entries()]
+    .map(([station, o]) => ({ station, name: nodes[station]?.name ?? station, n: o.n, bad: o.bad, rate: r3(o.bad / o.n), arms: !!nodes[station]?.arms?.length }))
+    .sort((a, b) => order(a.station) - order(b.station) || a.station.localeCompare(b.station));
+  return { rows, over: rows.filter((r) => r.n >= minN && r.rate > 0.5), minN, withAgree, noAgree };
+}
+/** 朝の1行の地図の部分（agree の欄が無い表は「欄なし」＝見張りの0を信じない） */
+export function mapDisagreeLine(m: MapDisagree): string {
+  if (!m.withAgree) return `地図と違う一手: 全部の記録の表に agree の欄が無い（対象の番 ${m.noAgree}・表を作り直して確かめる）`;
+  const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  const list = m.over.map((r) => `${r.name} ${pct(r.rate)}${r.arms ? "〔腕あり・段3待ち〕" : ""}`).join("・");
+  return `地図と違う一手が半分を超える駅 ${m.over.length}${list ? `（${list}）` : ""}（${m.minN}番以上の駅）`;
+}
+/** 合図の名が揃っているか（全部の記録の表の SIGNALS → 作戦の表の STRATEGY_SIGNALS）。空＝揃っている */
+export function signalSyncProblems(fullRecord: readonly string[], table: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const s of fullRecord) if (!table.includes(s)) out.push(`作戦の表の合図に無い: ${s}`);
+  const common = table.filter((s) => fullRecord.includes(s));
+  if (common.join("|") !== fullRecord.filter((s) => table.includes(s)).join("|")) out.push("合図の並びが違う");
+  if (fullRecord[fullRecord.length - 1] !== "その他" || table[table.length - 1] !== "その他") out.push("その他（合図なし）が最後でない");
+  return out;
+}
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
@@ -103,6 +153,8 @@ export function readoutOf(all: readonly FullTurn[], opts: { days?: number; minRa
   const pushByStation: Readout["pushByStation"] = {};
   const stationMoves = new Map<string, Map<string, number>>();
   const stationLeaf = new Map<string, Map<string, StationLeafRow>>();
+  const knownSignals = new Set<string>(STRATEGY_SIGNALS);
+  const unknownSignals: Record<string, number> = {};
   let turnsIn = 0, sure = 0, matched = 0, matchedSure = 0;
 
   for (const conv of byConv.values()) {
@@ -116,6 +168,7 @@ export function readoutOf(all: readonly FullTurn[], opts: { days?: number; minRa
       const sm = stationMoves.get(st) ?? new Map<string, number>();
       sm.set(act, (sm.get(act) ?? 0) + 1);
       stationMoves.set(st, sm);
+      for (const s of t.signal ?? []) if (!knownSignals.has(s)) unknownSignals[s] = (unknownSignals[s] ?? 0) + 1;
       const turn = { station: t.station, branch: t.branch, signals: t.signal ?? [], act: t.act };
       const m = matchStrategyLeaf(turn);
       const ps = (pushByStation[st] ??= { 進める: 0, 待つ: 0, 穴: 0 });
@@ -171,6 +224,8 @@ export function readoutOf(all: readonly FullTurn[], opts: { days?: number; minRa
     leaves: leaves.sort((a, b) => b.n - a.n),
     byStation,
     topHoles: [...holeRows.values()].sort((a, b) => b.n - a.n).slice(0, 40),
+    mapDisagree: mapDisagreeOf(all, minRankN),
+    unknownSignals,
   };
 }
 
@@ -179,5 +234,6 @@ export function strategyMorningLine(r: Readout): string {
   const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 1000) / 10}%`);
   const ranked = r.leaves.filter((l) => l.rank != null).length;
   const top = r.topHoles.slice(0, 2).map((h) => `${h.station ?? h.branch ?? "駅なし"}の${h.act ?? "?"} ${h.n}`).join("・");
-  return `作戦の表: 竹内さんの一手が葉に入る ${pct(r.coverage.all)}（確かな番 ${pct(r.coverage.sure)}・${r.coverage.matched}/${r.turnsIn}番）・順位の付いた葉 ${ranked}/${r.leaves.length}（${r.measure.minRankN}件以上）${top ? `・穴の多い型 ${top}` : ""}`;
+  const unknown = Object.entries(r.unknownSignals).sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}番`).join("・");
+  return `作戦の表: 竹内さんの一手が葉に入る ${pct(r.coverage.all)}（確かな番 ${pct(r.coverage.sure)}・${r.coverage.matched}/${r.turnsIn}番）・順位の付いた葉 ${ranked}/${r.leaves.length}（${r.measure.minRankN}件以上）${top ? `・穴の多い型 ${top}` : ""}・${mapDisagreeLine(r.mapDisagree)}${unknown ? `・作戦の表の合図に無い合図 ${unknown}` : ""}`;
 }

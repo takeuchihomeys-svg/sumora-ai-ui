@@ -49,6 +49,41 @@ export type RouteStep = {
   aix: string[];
 };
 
+/**
+ * 2026-12-25 作業員W1（台帳 #1696 段2・CLAUDE.md 8「入れ物を先に直す」）: 駅の中の分かれ道の腕。
+ *   next は駅ごとに1つ＝「既定は待つ・合図が出たら進める」も「番への返しと、時刻で送る手」も表せない入れ物だった。
+ *   全部の記録（W2 #1682・対象の番で分かれ道なし）で地図の次の一手と竹内さんの一手が違う番: 内覧予定 53/75（71%）・内覧後 12/18（67%）・見積 93/150（62%）。
+ *   地図の監査の番（竹内さん本人・7/11〜・804番）で読むと、内覧予定の一手は 答える・待つ 27/48・誘い 9・当日のご挨拶 5（内覧の日の朝に時刻で送った物を番の一手に数えた分・
+ *   apply-route-next の ④ の注と同じ）。前日と当日の16番も一番多いのは 答える・待つ 6（誘い 4・当日のご挨拶 2・ほかの AIX 4）。内覧後は 答える・待つ 8/10。
+ *   ＝どちらの駅も、番への返しの既定は「待つ」。当日のご挨拶は番への返しでなく、内覧の日の朝に時刻で送る手。
+ *   段2＝データと純関数だけ。ブレインが読むのは今まで通り next（buildApplyRouteBrainText は腕を読まない・試験 route-arms.test）。
+ *   段3 で既定 off のスイッチの後ろで材料に渡す（夜の試験・前例 c5fd146d／q065・q353 の悪化を見る）。見積の駅は合図で分かれる形が見えない＝腕を足さない（#1153 ROUTE_ESTIMATE_NEXT_REPLY の側）。
+ */
+export type RouteArmTrigger = "turn" | "time";
+export type RouteArmCond = {
+  /** お客様のこの番の発言の型（brain-route-type.routeTypeOf）のどれか（turn の腕だけ） */
+  turnTypes?: readonly RouteType[];
+  /** 時刻で送る時（time の腕だけ）: viewing_day＝内覧の日の朝 */
+  timed?: "viewing_day";
+};
+export type RouteArm = {
+  id: string;
+  /** turn＝お客様の番への一手（routeArmOf が選ぶ）／time＝時刻で送る一手（番への返しにはしない） */
+  trigger: RouteArmTrigger;
+  /** 既定の腕（合図の無い番はここ）。駅に1本だけ・turn・条件を持たない */
+  default?: true;
+  /** 作戦の表の進める／待つ（strategy-table の STRATEGY_PUSH_MEANING・待つ＝誘わない） */
+  push: "進める" | "待つ";
+  /** いつ（説明） */
+  when: string;
+  cond?: RouteArmCond;
+  /** 作戦の表（app/lib/strategy-table.ts）の葉 id。地図は作戦の表を import しない（葉の有無・駅・進める／待つ・AIX が合うかは試験 route-arms.test） */
+  leaf: string;
+  step: RouteStep;
+  /** 腕の先で合流する駅（待つ腕は同じ駅）。どれも本線で申込準備に着く（validateRouteArms） */
+  to: RouteNodeId;
+};
+
 export type RouteNode = {
   id: RouteNodeId;
   name: string;
@@ -60,6 +95,8 @@ export type RouteNode = {
   nextNode: RouteNodeId | null;
   /** 2026-11-25 作業員A（#728 作業員L の成約データ・統括役の決め①）: 本線の外の太い道（内覧なしで申込）。APPLY_ROUTE_NO_VIEWING_PATH=on の時だけ材料と選び直しに出す */
   altNext?: { node: RouteNodeId; label: string; aix: string[]; when: string };
+  /** 2026-12-25 作業員W1（#1696 段2）: 駅の中の分かれ道の腕（上の RouteArm）。無い駅は next だけ */
+  arms?: readonly RouteArm[];
 };
 /**
  * 2026-11-25 作業員A（竹内さん 11/25「地図は成約データから分析して流れ完全に理解できているのか」・作業員L の #728 deal_outcomes 518件）:
@@ -87,6 +124,25 @@ export function applyRouteNoViewingPathOn(env: Record<string, string | undefined
 }
 const NO_VIEWING_ALT = { node: "apply_prep" as RouteNodeId, label: "お客様が申込の意思を示した時は、内覧なしでも申込のご案内（フォーマットと本人確認書類）へ", aix: ["application_push"], when: "申込の意思（抑えたい・申込みたい・進めたい）" };
 
+/** 内覧予定の腕（#1696）: 番への返しは答えて待つ（既定・前日と当日も）／当日のご挨拶は内覧の日の朝に時刻で送る */
+const VIEWING_SCHEDULED_ARMS: readonly RouteArm[] = [
+  { id: "vs_wait_answer", trigger: "turn", default: true, push: "待つ", leaf: "va_wait_day", to: "viewing_scheduled",
+    when: "内覧の日までのお問い合わせ・段取りの後のお礼（前日・当日の番も同じ）",
+    step: { label: "お問い合わせに答えて内覧の日を待つ（申込を急がない）", aix: [] } },
+  { id: "vs_day_greet", trigger: "time", push: "待つ", leaf: "va_greet", to: "viewed", cond: { timed: "viewing_day" },
+    when: "内覧の日の朝に時刻で送る（お客様の番への返しにはしない）",
+    step: { label: "内覧の日の朝に当日のご挨拶で確実にご来場頂く", aix: ["greeting_viewing"] } },
+];
+/** 内覧後の腕（#1696）: 既定は答えて待つ／お客様が申込の意思を示した番は申込のご案内 */
+const VIEWED_ARMS: readonly RouteArm[] = [
+  { id: "vd_wait_answer", trigger: "turn", default: true, push: "待つ", leaf: "aw_answer", to: "viewed",
+    when: "内覧の後のお問い合わせ・お礼（申込の意思の無い番）",
+    step: { label: "聞かれた事に答えて待つ（申込を急がない）", aix: [] } },
+  { id: "vd_apply", trigger: "turn", push: "進める", leaf: "va_after", to: "apply_prep", cond: { turnTypes: ["apply_intent"] },
+    when: "お客様が申込の意思を示した（抑えたい・申込みたい・進めたい）",
+    step: { label: "気に入ったお部屋はお申込みでお部屋を抑える", aix: ["application_push"] } },
+];
+
 export const ROUTE_NODES: Record<RouteNodeId, RouteNode> = {
   inquiry: { id: "inquiry", name: "問い合わせ", aim: ["信用を頂く", "条件を聞き出す"], signals: "初めての連絡・こちらはまだ何も送っていない",
     next: { label: "ご挨拶と希望条件のヒアリング", aix: ["condition_hearing"] }, nextNode: "hearing" },
@@ -103,9 +159,9 @@ export const ROUTE_NODES: Record<RouteNodeId, RouteNode> = {
   viewing_arrange: { id: "viewing_arrange", name: "内覧調整", aim: ["申込へ誘う"], signals: "内覧を打診した・お客様が内覧を希望・日時はまだ",
     next: { label: "日時を決めて待ち合わせ場所をお送りする", aix: ["viewing_invite", "meeting_place"] }, nextNode: "viewing_scheduled" },
   viewing_scheduled: { id: "viewing_scheduled", name: "内覧予定", aim: ["信用を頂く"], signals: "内覧の日時が決まっている",
-    next: { label: "当日のご挨拶で確実にご来場頂く", aix: ["greeting_viewing"] }, nextNode: "viewed" },
+    next: { label: "当日のご挨拶で確実にご来場頂く", aix: ["greeting_viewing"] }, nextNode: "viewed", arms: VIEWING_SCHEDULED_ARMS },
   viewed: { id: "viewed", name: "内覧後", aim: ["申込へ誘う"], signals: "内覧が済んだ（内覧後のお礼）",
-    next: { label: "気に入ったお部屋はお申込みでお部屋を抑える", aix: ["application_push"] }, nextNode: "apply_prep" },
+    next: { label: "気に入ったお部屋はお申込みでお部屋を抑える", aix: ["application_push"] }, nextNode: "apply_prep", arms: VIEWED_ARMS },
   apply_prep: { id: "apply_prep", name: "申込準備", aim: ["申込へ誘う", "不安を解く"], signals: "申込のフォーマットを送った／フォームが届いた",
     next: { label: "フォーマットと本人確認書類（裏表）を揃えて頂き申込", aix: ["application_push"] }, nextNode: "applying" },
   applying: { id: "applying", name: "申込・審査", aim: ["不安を解く", "関係をつなぐ"], signals: "状態が申込以降（審査中）",
@@ -114,6 +170,66 @@ export const ROUTE_NODES: Record<RouteNodeId, RouteNode> = {
 };
 
 export const MAIN_ROUTE: readonly RouteNodeId[] = ["inquiry", "hearing", "pickup", "proposing", "interested", "estimate", "viewing_arrange", "viewing_scheduled", "viewed", "apply_prep", "applying"];
+
+// ── 駅の中の分かれ道の腕（#1696 段2・データと純関数だけ・本番はまだ読まない＝段3 で既定 off のスイッチの後ろ）──
+export type RouteArmSignals = { routeType?: RouteType | null };
+/**
+ * この番の腕（turn の腕だけ）。分かれ道（ROUTE_BRANCHES）が開いている番は分かれ道の一手が強い＝null。腕の無い駅も null。
+ * 条件の合う腕を並びの順に1本・無ければ既定の腕。time の腕（時刻で送る手）は番への返しに選ばない（routeTimedArmsOf）
+ */
+export function routeArmOf(loc: { node: RouteNodeId | null; branch?: string | null }, s: RouteArmSignals = {}, nodes: Readonly<Record<string, RouteNode>> = ROUTE_NODES): RouteArm | null {
+  if (!loc.node || loc.branch) return null;
+  const turn = (nodes[loc.node]?.arms ?? []).filter((a) => a.trigger === "turn");
+  const rt = s.routeType ?? null;
+  const hit = rt ? turn.find((a) => !a.default && (a.cond?.turnTypes ?? []).includes(rt)) : undefined;
+  return hit ?? turn.find((a) => a.default) ?? null;
+}
+/** 時刻で送る腕（番への返しにはしない・例: 内覧の日の朝の当日のご挨拶） */
+export function routeTimedArmsOf(node: RouteNodeId | null, nodes: Readonly<Record<string, RouteNode>> = ROUTE_NODES): RouteArm[] {
+  return node ? (nodes[node]?.arms ?? []).filter((a) => a.trigger === "time") : [];
+}
+/** 待つ腕に載せない AIX（誘いの AIX＝申込へ・内覧日調整。strategy-table の 待つ＝誘わない） */
+export const ROUTE_ARM_INVITE_AIX: readonly string[] = ["application_push", "viewing_invite"];
+/**
+ * 腕の自己点検（悪い地図を止める・空＝よい）: 本線の申込準備までの駅だけ・既定は1本で turn・条件なし／既定でない turn の腕は発言の型の条件・同じ駅で型が重ならない／
+ * time の腕は時刻の条件だけ／待つ腕に誘いの AIX を載せない／腕の先は同じ駅か本線の先で、申込準備を飛ばさず、本線の nextNode をたどって申込準備に着く（合流）
+ */
+export function validateRouteArms(nodes: Readonly<Record<string, RouteNode>> = ROUTE_NODES, main: readonly RouteNodeId[] = MAIN_ROUTE): string[] {
+  const out: string[] = [];
+  const ids = new Set<string>();
+  const goal = main.indexOf("apply_prep");
+  for (const [key, n] of Object.entries(nodes)) {
+    const arms = n.arms ?? [];
+    if (!arms.length) continue;
+    const at = main.indexOf(n.id);
+    if (at < 0 || at > goal) out.push(`${key}: 腕は本線の申込準備までの駅だけ`);
+    const defaults = arms.filter((a) => a.default);
+    if (defaults.length !== 1) out.push(`${key}: 既定の腕は1本（今 ${defaults.length}）`);
+    const types = new Set<string>();
+    for (const a of arms) {
+      if (ids.has(a.id)) out.push(`${key}: 腕の id ${a.id} が重なる`);
+      ids.add(a.id);
+      if (a.trigger !== "turn" && a.trigger !== "time") out.push(`${a.id}: trigger は turn か time`);
+      if (a.push !== "進める" && a.push !== "待つ") out.push(`${a.id}: push は 進める か 待つ`);
+      if (!a.step?.label) out.push(`${a.id}: 一手の文が空`);
+      if (!/^[a-z]{2}_[a-z0-9_]+$/.test(a.leaf ?? "")) out.push(`${a.id}: 作戦の表の葉 id の形でない（${a.leaf}）`);
+      if (a.default && (a.trigger !== "turn" || a.cond)) out.push(`${a.id}: 既定の腕は番への返し（turn）で条件を持たない`);
+      if (!a.default && a.trigger === "turn" && !a.cond?.turnTypes?.length) out.push(`${a.id}: 既定でない番の腕は発言の型の条件が要る`);
+      if (a.trigger === "turn" && a.cond?.timed) out.push(`${a.id}: 番の腕に時刻の条件`);
+      if (a.trigger === "time" && (!a.cond?.timed || a.cond.turnTypes?.length)) out.push(`${a.id}: 時刻の腕は時刻の条件だけ`);
+      for (const rt of a.trigger === "turn" ? a.cond?.turnTypes ?? [] : []) { if (types.has(rt)) out.push(`${key}: 発言の型 ${rt} が2本の腕に重なる`); types.add(rt); }
+      if (a.push === "待つ" && (a.step?.aix ?? []).some((x) => ROUTE_ARM_INVITE_AIX.includes(x))) out.push(`${a.id}: 待つ腕に誘いの AIX`);
+      const ti = main.indexOf(a.to);
+      if (!nodes[a.to] || ti < 0) { out.push(`${a.id}: 腕の先 ${a.to} が本線の駅でない`); continue; }
+      if (ti < at) out.push(`${a.id}: 腕の先 ${a.to} が駅より前（戻る道は分かれ道の表 ROUTE_BRANCHES へ）`);
+      if (ti > goal) out.push(`${a.id}: 腕の先 ${a.to} が申込準備を飛ばす`);
+      let cur: RouteNodeId | null = a.to;
+      for (let i = 0; cur && cur !== "apply_prep" && i < main.length; i++) cur = nodes[cur]?.nextNode ?? null;
+      if (cur !== "apply_prep") out.push(`${a.id}: 腕の先 ${a.to} から本線で申込準備に着かない`);
+    }
+  }
+  return out;
+}
 
 /** 分かれ道 */
 export type RouteBranchId =

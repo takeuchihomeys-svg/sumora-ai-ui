@@ -40,8 +40,12 @@ export const STRATEGY_PUSH_MEANING: Readonly<Record<StrategyPush, string>> = {
   進める: "この番の締めで次の駅へ誘う（内覧の日時・申込・見積・物件を送って頂く 等の一歩を促す）",
   待つ: "誘わない（答える・受け止める・約束する・確かめる・伺うだけで締める）",
 };
-/** 入る合図（全部の記録の表の8つと同じ言葉・その他＝合図なし） */
-export const STRATEGY_SIGNALS = ["部屋を見たい", "費用を気にする", "遠方", "比べている", "入居が先", "家族と相談", "返事が止まった", "その他"] as const;
+/**
+ * 入る合図（全部の記録の表 scripts/lib/full-record-turns.ts の SIGNALS と同じ言葉・同じ並び・その他＝合図なし。揃っているかは strategy-readout.test が止める）。
+ * 2026-12-25 W2 の頼み（5cadccfd8）: 「申込の意思」を「その他」の前に足した（駅の中の状態 apply_intent と決める合図に揃えた形）。
+ *   見積の駅の申込の誘いは多くが合図なし（W2 の数え 16 のうち 8）＝合図は言葉でなく駅そのもの。葉で申込の意思を必須にしない（今の葉は "*" のまま）
+ */
+export const STRATEGY_SIGNALS = ["部屋を見たい", "費用を気にする", "遠方", "比べている", "入居が先", "家族と相談", "返事が止まった", "申込の意思", "その他"] as const;
 export type StrategySignal = (typeof STRATEGY_SIGNALS)[number];
 /** 返信の締めの型（全部の記録の表の一手 reply:<型>） */
 export const REPLY_CLOSES = ["promise", "answer", "invite_viewing", "invite_estimate", "invite_apply", "wait", "ask_schedule", "ask"] as const;
@@ -657,7 +661,7 @@ export const STRATEGY_THOUGHT_LINKS: readonly StrategyThoughtLink[] = [
   { id: "pr:simple", field: "table", leaves: "all", how: "入れ物を足さず18を振り分ける（表から作る／畳む／退役／つなぐ）" },
   // 順番
   { id: "or:estimate_next_by_stage", field: "moves", leaves: ["ec_sheet", "ec_answer"], how: "見積書の後のお礼だけの番は段で次の扉: 内覧まだ→va_invite・内覧済みか申込の経験あり→申込（hf_invite→合流）" },
-  { id: "or:invite_after_resolved", field: "moves", leaves: ["cr_result", "aw_answer", "va_invite"], how: "迷いが解けた質問の番は最後の1行で内覧へ（答えて待つ→内覧へ替える）。「迷いが解けた」は合図の8つに無い＝段2 で替える合図にする候補" },
+  { id: "or:invite_after_resolved", field: "moves", leaves: ["cr_result", "aw_answer", "va_invite"], how: "迷いが解けた質問の番は最後の1行で内覧へ（答えて待つ→内覧へ替える）。「迷いが解けた」は入る合図（STRATEGY_SIGNALS）に無い＝段2 で替える合図にする候補" },
   { id: "or:confirm_before_add_viewing", field: "moves", leaves: ["va_schedule", "cr_promise"], how: "決まった内覧に足す部屋は空きが分かる物だけそのまま・ほかは確かめてから（確認の約束）" },
 ];
 /** 結ばない考え（訳つき） */
@@ -682,11 +686,13 @@ export const STRATEGY_RULE_NOTES: readonly { rule: string; leaf: string; note: s
   { rule: "apply-route-map の気に入った物件ありの駅の次の一手（見積書）", leaf: "cr_result",
     note: "12/25 の読み出しで確かめた: この駅の一手は物件確認した（持ち込みの確かめ）が見積書より多く、一番多い。駅の当て方か地図の一手のどちらかを直す（地図の持ち主に渡す）" },
   { rule: "apply-route-map の内覧後の駅の次の一手（申込へ！）", leaf: "va_after",
-    note: "葉の先頭はご挨拶（内覧後→申込）・別の形に申込へ！と申込の返信。12/25 の読み出し: 内覧後の駅で申込へ！は竹内さんの番に無く、答える・待つ・確かめるが多い（申込は申込以降の番に入り対象の外に出る）。内覧の日の前と後は時刻が無いと分けられない（内覧予定の駅の申込の誘いは表の順で va_after に入る）" },
+    note: "葉の先頭はご挨拶（内覧後→申込）・別の形に申込へ！と申込の返信。12/25 の読み出し: 内覧後の駅で申込へ！は竹内さんの番に無く、答える・待つ・確かめるが多い（申込は申込以降の番に入り対象の外に出る）。内覧の日の前と後は時刻が無いと分けられない（内覧予定の駅の申込の誘いは表の順で va_after に入る）。12/25 #1696 段2: 地図の内覧後の駅に腕を作った（既定 vd_wait_answer＝aw_answer の待つ・申込の意思の番だけ vd_apply＝この葉の申込へ！）。ブレインが読むのは段3（既定 off・夜の試験）" },
+  { rule: "apply-route-map の内覧予定の駅の次の一手（当日のご挨拶）", leaf: "va_wait_day",
+    note: "12/25 #1696: 竹内さんの番への返しは 答える・待つ が既定（地図の監査の 804番で 27/48・前日と当日の16番も一番多いのは 答える・待つ 6・当日のご挨拶は 2）。当日のご挨拶は内覧の日の朝に時刻で送る手で、番への返しではない。地図の内覧予定の駅に腕を作った（既定 vs_wait_answer＝この葉・時刻の腕 vs_day_greet＝va_greet）。ブレインが読むのは段3（既定 off・夜の試験）" },
   { rule: "竹内さん 10/21 D4（海外の人はオンライン内見→室内気に入れば申込）と地図のすぐ来られない（申込で抑えた状態でのご内覧）", leaf: "hf_invite",
     note: "順が逆（見てから申込／抑えてから見る）。12/25 の読み出し: 遠方の合図の番に申込の誘いは無く、内覧の誘いと見積が先（数が少ない＝10件未満）。葉はまだ分けない。替える合図 S_FAR の行き先（hf_invite）を D4 に合わせるかは統括役が竹内さんに確かめる候補" },
   { rule: "aix-catalog の application_push の線（見積書の後の前向きな反応だけでは内覧のご案内が先）", leaf: "ec_sheet",
-    note: "食い違いではなく線。ec_sheet の3手目（申込へ誘う）は決める意思がある時だけ。12/25 の読み出し: 見積の駅では内覧の誘いが申込の誘いより多い（線どおり）。申込へ誘った番の多くは合図なし＝「決めたい・申込したい」は合図の8つに無い（段2 で合図を足す候補・全部の記録の表の持ち主 W2 へ）" },
+    note: "食い違いではなく線。ec_sheet の3手目（申込へ誘う）は決める意思がある時だけ。12/25 の読み出し: 見積の駅では内覧の誘いが申込の誘いより多い（線どおり）。申込へ誘った番の多くは合図なし。12/25 W2 が全部の記録の表に合図「申込の意思」を足した（5cadccfd8・作戦の表の合図の名にも足した）: 見積の駅で申込に誘った番 16 のうち合図なし 8・申込の意思 2（W2 の数え）＝この駅の誘いの合図は言葉でなく駅そのもの。葉で申込の意思を必須にしない" },
   { rule: "書き手と AIX の文の押す形（購買シグナルの CTA・成約戦略の8か所）", leaf: "kr_wait",
     note: "葉が待つでも、今の書き手は STRONG・PEAK で誘いを入れる（fresh かつ wait の時だけ外れる）。段3 で書き手は葉の push だけを読む" },
   { rule: "最終の点検の4つ（APPLY_PUSH_NO_INTENT・ESTIMATE_NO_TRIGGER・CLOSING_FORWARD_PUSH・CONSIDER_PUSH）", leaf: "ec_sheet",
