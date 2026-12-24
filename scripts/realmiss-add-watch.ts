@@ -52,7 +52,7 @@ async function main() {
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as RealmissRow[];
   // 表と同じ本番の一致の物差し（物差しの直し2つを on）
-  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on";
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const { readSpec, readProblems, buildProblem, SPEC_FILE, PROBLEMS_FILE } = await import("./brain-exam-add");
   const spec = readSpec(), probs = readProblems();

@@ -1,11 +1,13 @@
 // app/lib/conductor-intake-server.ts — 入口の統括の最初の読み（Sonnet・作り置きつき）と、5番に1番の DeepSeek との比べ（記録だけ）
 //
 // 2026-11-04 竹内さん（KB P1 75da346a）: 最初の読みは Sonnet。記録だけの1週間は5番に1番を DeepSeek でも読んで当たりを比べる。
+//   2026-12-24 統括役の決め: 1週間は 11/11 で終わり＝比べは CONDUCTOR_INTAKE_DS_COMPARE（既定 off）が on の時だけ（下の intakeDsCompareOn）。
 //   作り置き: system の先頭（intakePrefix）に cache_control を付ける。先頭は版が変わる時だけ変わる（取扱説明書の短い形は1時間の控え）。
 //   作り置きの点検: 名札 conductor_intake の llm_usage_logs の cache_read の割合を毎週の表で数える（8割を下回ったら統括役に知らせる）。
 //   繊細な会話（alt-pii-gate が止める会話）は DeepSeek に送らない（Sonnet だけ）。失敗・時間切れは null（呼ぶ側は今まで通り）。
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sumoraLlmMarks } from "./llm-usage-recorder";
+import { stagedOnGlobal } from "./staged-global";
 import { intakePrefix, intakeUser, parseIntake, intakeCompareTurn, intakeAgreement, type IntakeAnswer } from "./conductor-intake";
 
 /**
@@ -51,6 +53,35 @@ export async function loadManualShortForms(): Promise<Array<{ brain: string; sho
   } catch { return []; }
 }
 
+/**
+ * 2026-12-24 作業員W1（統括役の決め 12/24 11:10・75da346a の「記録だけの1週間」は 11/11 で終わっていた＝7週続いたのは決めの外）:
+ *   5番に1番の DeepSeek との比べは CONDUCTOR_INTAKE_DS_COMPARE が on の時だけ（段の名簿・既定 off＝比べない）。
+ *   off の時は比べに選ばれない番と同じ（ds=null・skippedDs=null）＝Sonnet の読み（送る本文・答え）は1字も変わらない。on に戻した時の伏せは下の intakeDsUser
+ */
+export function intakeDsCompareOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOnGlobal("CONDUCTOR_INTAKE_DS_COMPARE", env, { kind: "off" });
+}
+
+/**
+ * 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 5番に1番の比べで DeepSeek に渡す写し。
+ *   今までは user（お客様の今の番・スタッフの直前の文＝「〇〇様」の呼びかけ・台帳の塊）をそのまま渡していた（入口の網は altPiiSignal だけ・30日 444回）。
+ *   他の直の口と同じ maskPIIForAlt（この会話の呼び名・登録名・他のお客様の呼び名・電話・メール・申込の欄）で伏せる。日付は残す（比べに要る・年つきの生年月日は
+ *   別クラウドの出口 llm-request-sanitize が伏せる）。Sonnet の読み（決めに使う方）は今まで通り伏せない。名前が読めない時は null＝比べない（送らない側に倒す）。
+ *   止める CONDUCTOR_INTAKE_DS_MASK（段の名簿・既定 all＝on・表の off か env の =off で今までの素の user）
+ */
+export async function intakeDsUser(
+  user: string, conversationId: string | null,
+  env: Record<string, string | undefined> = process.env,
+  loadMask?: (conversationId: string | null) => Promise<import("./pii-mask").AltNameMask>,
+): Promise<string | null> {
+  if (!stagedOnGlobal("CONDUCTOR_INTAKE_DS_MASK", env, { kind: "all" })) return user; // 既定 on（段の表の off・env の =off で今までの素の文）
+  try {
+    const { maskPIIForAlt } = await import("./pii-mask");
+    const mask = loadMask ? await loadMask(conversationId) : await (await import("./pii-known-names")).loadAltNameMask(conversationId, []);
+    return maskPIIForAlt(user, mask, { keepDates: true });
+  } catch { return null; }
+}
+
 export type IntakeRun = { answer: IntakeAnswer | null; ds: IntakeAnswer | null; agree: ReturnType<typeof intakeAgreement>; ms: number; cacheRead: number | null; skippedDs: string | null };
 
 export async function runConductorIntake(o: {
@@ -89,17 +120,21 @@ export async function runConductorIntake(o: {
     } catch (e) { console.warn(JSON.stringify({ tag: "conductor:intake-failed", error: e instanceof Error ? e.message : String(e) })); return { answer: null, cacheRead: null }; }
   })();
   let skippedDs: string | null = null;
-  const compare = intakeCompareTurn(o.conversationId, o.turnAt);
+  const compare = intakeDsCompareOn() && intakeCompareTurn(o.conversationId, o.turnAt);
   let dsP: Promise<IntakeAnswer | null> = Promise.resolve(null);
   if (compare) {
     const { altPiiSignal } = await import("./alt-pii-gate");
     const pii = altPiiSignal(`${o.customerTurn}\n${o.lastStaff ?? ""}\n${o.ledgerBlock}`);
     if (pii) skippedDs = `pii:${pii}`;
     else {
-      const { callDeepSeek } = await import("./vision-alt-provider");
-      dsP = callDeepSeek(prefix, user, { maxTokens, thinking: false, temperature: 0, timeoutMs: o.timeoutMs ?? 8_000, action: "conductor_intake" })
-        .then((res) => withNear(parseIntake(res?.text ?? "")))
-        .catch(() => null);
+      const dsUser = await intakeDsUser(user, o.conversationId);
+      if (dsUser === null) skippedDs = "ds_mask_failed";
+      else {
+        const { callDeepSeek } = await import("./vision-alt-provider");
+        dsP = callDeepSeek(prefix, dsUser, { maxTokens, thinking: false, temperature: 0, timeoutMs: o.timeoutMs ?? 8_000, action: "conductor_intake" })
+          .then((res) => withNear(parseIntake(res?.text ?? "")))
+          .catch(() => null);
+      }
     }
   }
   const [s, ds] = await Promise.all([sonnet, dsP]);

@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import * as fs from "fs";
 import { embedKbRows, neighborsOf } from "../app/lib/design-knowledge-rag-server";
 import { sceneTagsToAdd } from "./kb-scene-tag";
-import { inferPriority, normalizeTags, P0_TAG, PRIORITY_LABEL, planP0Insert, type KbPriority } from "../app/lib/design-knowledge-priority";
+import { inferPriority, normalizeTags, ownerDecisionFloor, P0_TAG, PRIORITY_LABEL, planP0Insert, type KbPriority } from "../app/lib/design-knowledge-priority";
 import { mojibakeFields, isDraftKbRow } from "../app/lib/design-knowledge-curation";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -71,7 +71,11 @@ async function main() {
       const p = Number(given);
       if (![0, 1, 2, 3].includes(p)) { console.error(`priority は 0〜3: ${String(given)}（${String(row.title)}）`); process.exit(1); }
       if (p === 0 && !(row.tags as string[]).includes(P0_TAG)) { console.error(`P0 は札「${P0_TAG}」と一緒の時だけ（竹内さんが決める）: ${String(row.title)}`); process.exit(1); }
-      row.priority = p;
+      // 2026-12-24 夜 W1（#1635・統括役の答え (a)）: 竹内さんの決めの印（札「竹内さんの決定」・題【決定】）の行は P1（CLAUDE.md）。P2/P3 で渡されても上げる
+      //   （12/24 に P2 で入った【決定】3本が第2の竹内の取り込み kb:not_p01 で落ちていた）
+      const fl = ownerDecisionFloor(p as KbPriority, { title: String(row.title), tags: row.tags as string[] });
+      if (fl.raised) console.log(`  決定の印 → P1 に上げた（P${p} で渡された・札「竹内さんの決定」か題【決定】・CLAUDE.md「竹内さんの決定は P1」）: ${String(row.title).slice(0, 50)}`);
+      row.priority = fl.priority;
     }
   }
   // 2026-11-07 P0 の木（竹内さん「親5本の木にする」）: 札「絶対・最優先」でも親 P0 を選ぶ（JSON の "parent": 親の id か先頭8字）。
@@ -133,6 +137,18 @@ async function main() {
   if ((process.env.KB_INSERT_JUDGE ?? "on").toLowerCase() !== "off") {
     try { await judgeNewRows(ids, rows); } catch (err) { console.warn("  入れる時の統括に失敗（INSERT は済み）:", err instanceof Error ? err.message : err); }
   }
+  // 2026-12-24 作業員W1（台帳 #1636 ①・統括役の頼み 12/24 19時半）: 決めの木。ここまでで親の無い今の P1 は、近い P1 の10本の多数（8本以上が同じ根）で
+  //   P0 の親6本（A〜F）へ付ける。票が割れた行は付けずに要確認（memory/rules_digest_review.md）。埋め込みだけ・LLM なし。
+  //   KB_TREE_ATTACH（既定 dry＝案を出すだけ・on で付ける・off で何もしない）。案の作り方は app/lib/kb-tree-attach.ts
+  try {
+    const { attachNewRows } = await import("./lib/kb-tree-attach-server");
+    const ta = await attachNewRows(sb, ids, "kb-insert");
+    for (const l of ta.lines) console.log(l);
+    if (ta.review.length) {
+      fs.appendFileSync("memory/rules_digest_review.md", `\n\n## 決めの木の要確認（kb-insert・${new Date().toISOString().slice(0, 10)}）\n${ta.review.join("\n")}\n`, "utf8");
+      console.log(`  決めの木の要確認を memory/rules_digest_review.md に足した（${ta.review.length}件）`);
+    }
+  } catch (err) { console.warn("  🌳 決めの木の付けに失敗（INSERT は済み）:", err instanceof Error ? err.message : err); }
   // 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み「入口を1つに」）: 竹内さんの決定（題が【決定】【絶対・最優先】・札「竹内さんの決定」）を入れた時は、
   //   その場で指摘の帳面（owner_pointers・source=kb・引用は状況の竹内さんの言葉だけ・もう帳面にある決定は重ねない）にも1行足し、
   //   その型の点検（owner-feedback-check --from --days=1 --write・LLM なし・軽い読み）を1回流す。止める: --no-pointer（点検だけ止めるのは --no-check）

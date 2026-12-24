@@ -27,6 +27,8 @@ export type ComboNet = {
   real: Array<{ conv: string; at: string; brain: string | null; takeuchi: string | null; kind?: ComboRealKind }>;
   /** 2026-11-24 作業員A（統括役の頼み）: 本当の外れの分け（並び・組の形・数え方の誤り） */
   realKinds?: Record<ComboRealKind, number>;
+  /** 2026-12-24 作業員W1（#1600・owner_model:takeuchi_turn）: 分母に入れた番ごとの当たり（会話の頭8字・番の時刻・一致＝2段の一致を含む）。文の判定と番で突き合わせる元 */
+  judged?: Array<{ conv: string; at: string; hit: boolean }>;
 };
 export type ComboRealKind = "order" | "shape" | "counting";
 export const COMBO_REAL_KIND_JA: Record<ComboRealKind, string> = { order: "並び（同じ物の順が違う）", shape: "組の形（AIX の有る無し・数が違う）", counting: "数え方の誤り（同じ形を時間の窓・記録の欠けで別に数えた）" };
@@ -45,15 +47,16 @@ export function comboRealKindOf(brain: string | null, takeuchi: string | null): 
 export const TIMED_FIRST_AIX = new Set(["greeting_viewing"]);
 
 export function comboNetOf(turns: ReadonlyArray<ComboNetTurn>): ComboNet {
-  const out: ComboNet = { n: 0, same: 0, rate: null, twoStageFirst: 0, excluded: { writer: 0, decided: 0, split: 0, minority: 0, timed: 0 }, real: [], realKinds: { order: 0, shape: 0, counting: 0 } };
+  const out: ComboNet = { n: 0, same: 0, rate: null, twoStageFirst: 0, excluded: { writer: 0, decided: 0, split: 0, minority: 0, timed: 0 }, real: [], realKinds: { order: 0, shape: 0, counting: 0 }, judged: [] };
   for (const t of turns) {
     if (!t.device) { out.excluded.writer++; continue; }
     const twoStage = !t.matched && t.brain === "promise_then_aix_later" && t.takeuchi === "reply_only";
-    if (t.matched || twoStage) { out.n++; out.same++; if (twoStage) out.twoStageFirst++; continue; }
+    if (t.matched || twoStage) { out.n++; out.same++; if (twoStage) out.twoStageFirst++; out.judged!.push({ conv: t.conv, at: t.at, hit: true }); continue; }
     const kind = String(t.firstAixKind ?? "").split("/")[0];
     if (TIMED_FIRST_AIX.has(kind)) { out.excluded.timed++; continue; }
     if (t.mark) { out.excluded[t.mark]++; continue; }
     out.n++;
+    out.judged!.push({ conv: t.conv, at: t.at, hit: false });
     const rk = comboRealKindOf(t.brain, t.takeuchi);
     out.real.push({ conv: t.conv, at: t.at, brain: t.brain, takeuchi: t.takeuchi, kind: rk });
     out.realKinds![rk]++;

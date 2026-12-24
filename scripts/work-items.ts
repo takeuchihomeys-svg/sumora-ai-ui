@@ -7,6 +7,7 @@
 //     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --link=<id> --work-log-task=<作業名> [--dry] [--replace --note=理由] [--force]   今ある行に work_log の作業名を後からつなぐ（二重につながない・段は変えない・12/24 W1）
+//     --name-switch=<id> --switch=<スイッチの名前> [--dry] [--replace --note=理由] [--force]   名前の無い行にスイッチの名前を付ける（名簿に無い・別の行に付いている時は書かない・段は変えない・12/24 W1）
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
 //     --forecast=<id> --metric= --low= --high= ／ --map ／ --forecast-check ／ --forecast-cause ／ --no-forecast  見込み・数ごとの地図（台帳 #610・下の cmdForecast の上に説明）
@@ -197,6 +198,59 @@ async function cmdLink() {
   if (p.kind === "refuse") throw new Error(`つながない: ${p.why}`);
   if (p.kind === "same") { console.log(`#${p.id}: 既に「${p.to}」につながっている（何もしない）`); return; }
   console.log(`${r.wrote ? "" : "（dry・書いていない）"}#${p.id}: work_log_task ${p.from ? `「${p.from}」→ ` : ""}「${p.to}」`);
+}
+
+// ── 名前の無い行にスイッチの名前を付ける（2026-12-24 作業員W1・統括役の頼み「スイッチの名前が無い4本は中身を読んで名前を付ける」・KB 9e0ef8e5）──
+//   作り終えて off の仕分け（scripts/off-backlog.ts）は名前の無い行を「名前が無い」に置くだけで、段の表も印も読めない。
+//   今まで名前を後から付ける口が無く、付けるには DB を手で書き換えるしかなかった。
+//   付けない: ①名前の形でない ②段の名簿（app/lib/switch-stage.ts）に無い（打ち間違い・正しければ --force）
+//   ③その名前が別の行に付いている（取り込みの鍵 sw: が重なる＝--import が片方だけ更新する）④別の名前が付いている（替えるのは --replace --note=理由）。
+//   段と updated_at は変えない（名前を付けるのは進みではない）。書く時は「読んだ時のまま」を条件にし、work_item_events に kind=note の1行を残す
+export const SWITCH_NAME_FORM = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+export type NameSwitchPlan =
+  | { kind: "set" | "replace"; id: number; from: string | null; to: string }
+  | { kind: "same"; id: number; to: string }
+  | { kind: "refuse"; id: number; why: string };
+/** 名前を付ける計画（純関数） */
+export function planNameSwitch(o: { id: number; name: string; item: { id: number; switch_name: string | null } | null; namedElsewhere: ReadonlyArray<{ id: number }>; inRoster: boolean; replace?: boolean; force?: boolean; note?: string }): NameSwitchPlan {
+  const name = o.name.trim();
+  if (!o.id || !name) return { kind: "refuse", id: o.id, why: "--name-switch=<id> と --switch=<スイッチの名前> の両方が要る" };
+  if (!SWITCH_NAME_FORM.test(name)) return { kind: "refuse", id: o.id, why: `スイッチの名前の形でない: ${name}` };
+  if (!o.item) return { kind: "refuse", id: o.id, why: `台帳に #${o.id} が無い` };
+  if (o.item.switch_name === name) return { kind: "same", id: o.id, to: name };
+  const other = o.namedElsewhere.filter((x) => x.id !== o.id);
+  if (other.length) return { kind: "refuse", id: o.id, why: `その名前は既に #${other.map((x) => x.id).join("・#")} に付いている（同じスイッチを2行にしない）` };
+  if (!o.inRoster && !o.force) return { kind: "refuse", id: o.id, why: "段の名簿（app/lib/switch-stage.ts）に無い名前（打ち間違い？・正しければ --force）" };
+  if (o.item.switch_name) {
+    if (!o.replace) return { kind: "refuse", id: o.id, why: `#${o.id} には別の名前 ${o.item.switch_name} が付いている（替えるなら --replace --note=理由）` };
+    if (!(o.note ?? "").trim()) return { kind: "refuse", id: o.id, why: "--replace には --note= に理由が要る" };
+    return { kind: "replace", id: o.id, from: o.item.switch_name, to: name };
+  }
+  return { kind: "set", id: o.id, from: null, to: name };
+}
+async function cmdNameSwitch() {
+  const id = Number(arg("name-switch")), name = arg("switch").trim();
+  const db = sb();
+  const it = await db.from("work_items").select("id, stage, switch_name").eq("id", id).maybeSingle();
+  if (it.error) throw new Error(it.error.message);
+  const item = (it.data ?? null) as { id: number; stage: string; switch_name: string | null } | null;
+  const el = name ? await db.from("work_items").select("id").eq("switch_name", name).limit(20) : { data: [], error: null };
+  if (el.error) throw new Error(el.error.message);
+  const { join } = await import("node:path");
+  const roster = join(__dirname, "..", "app", "lib", "switch-stage.ts");
+  const inRoster = existsSync(roster) && readFileSync(roster, "utf8").includes(`name: "${name}"`);
+  const plan = planNameSwitch({ id, name, item, namedElsewhere: (el.data ?? []) as Array<{ id: number }>, inRoster, replace: flag("replace"), force: flag("force"), note: arg("note") });
+  if (plan.kind === "refuse") throw new Error(`名前を付けない: ${plan.why}`);
+  if (plan.kind === "same") { console.log(`#${id}: 既に ${plan.to}（何もしない）`); return; }
+  if (flag("dry") || !item) { console.log(`（dry・書いていない）#${id}: switch_name ${plan.from ? `${plan.from} → ` : ""}${plan.to}`); return; }
+  const base = db.from("work_items").update({ switch_name: plan.to }).eq("id", id);
+  const up = await (plan.from == null ? base.is("switch_name", null) : base.eq("switch_name", plan.from)).select("id");
+  if (up.error) throw new Error(up.error.message);
+  if (!(up.data ?? []).length) throw new Error("書く間に行が替わった（読み直してから）");
+  const ev = await db.from("work_item_events").insert({ item_id: id, from_stage: item.stage, to_stage: item.stage, kind: "note", actor: arg("actor", "session"),
+    note: `スイッチの名前を付ける: ${plan.to}${plan.kind === "replace" ? `（前: ${plan.from}）` : ""}${arg("note") ? `・${arg("note")}` : ""}` });
+  if (ev.error) console.warn(`付けたが、出来事の行を書けなかった: ${ev.error.message}`);
+  console.log(`#${id}: switch_name ${plan.from ? `${plan.from} → ` : ""}${plan.to}`);
 }
 
 async function cmdStage() {
@@ -513,10 +567,11 @@ async function main() {
   if (flag("no-forecast")) return cmdNoForecast();
   if (flag("list")) return cmdList();
   if (arg("link") && /^\d+$/.test(arg("link"))) return cmdLink(); // --add より先（どちらも --work-log-task を使う）
+  if (arg("name-switch") && /^\d+$/.test(arg("name-switch"))) return cmdNameSwitch(); // --add より先（どちらも --switch を使う）
   if (flag("add")) return cmdAdd();
   if (arg("stage") && /^\d+$/.test(arg("stage"))) return cmdStage();
   if (flag("done-check")) return cmdDoneCheck();
   if (arg("import")) return cmdImport();
-  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --link=<id> --work-log-task=<作業名> [--dry] ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
+  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --link=<id> --work-log-task=<作業名> [--dry] ／ --name-switch=<id> --switch=<名前> [--dry] ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

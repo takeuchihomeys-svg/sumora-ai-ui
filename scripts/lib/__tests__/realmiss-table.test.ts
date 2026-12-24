@@ -321,4 +321,55 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   for (const id of ["19992", "20437", "19892", "22907"]) t(`測りの揺れ #${id}: read は drop・理由は「測りの揺れ」で始まる・直し済みの印なし`, types.read[id]?.decision === "drop" && /^測りの揺れ/.test(types.read[id]?.why ?? "") && types.read[id]?.fixed === undefined);
   t("read の全部の番で直し済みの欄の誤りが無い（作り直しが止まらない）", Object.values(types.read).every((v) => fixedNoteProblem(v) === null));
 }
+// 2026-12-24 W2（統括役 12/24 07:40「表の4行は、決めに合わせて」）: 入れ物の直し2つ（実物の形・文は作り物）
+//   ① 組（read の pair）: q587 #22160 は決め 5cb26143「AIX【待ち合わせ】を先に送り、その後の返信で見積書を作る事を伝える（AIX→返信の2つ）」。
+//      accept はどれか1つで合格なので、後の手（2段:estimate）は accept に入れず pair に書く＝言ってはいけない側に入れない・それだけでは外れのまま
+//   ② 正解がピッカーまでの符号: q553 #19476 は決め ebf25577・9c749549 で AIX:property_check_result/mgmt_contract_terms。表が見る AI の符号は族だけ（brain_action）なので族を言ってはいけない側に入れない
+{
+  const g22160 = row({ id: 22160, scene_key: "返信:質問", verdict_detail: { reason: "text_but_aix", path: "返信", staff_aix: ["meeting_place"], draft_acts: ["estimate_promise"], staff_acts: [], facts: {} },
+    staff_aix: [{ aix_type: "meeting_place", at: at(28), burst: true, by: "takeuchi" }], staff_texts: [], draft_last: "かしこまりました！！こちらの物件も御見積書を作成しお送りさせて頂きます！！" });
+  const c22160 = cls({ staffRoute: "aix", aiRoute: "reply", cause: "aix_as_reply", writerTakeuchi: true });
+  const P = ownerAcceptOf({ accept: ["AIX:meeting_place"], pair: ["2段:estimate"], kb: "5cb26143" });
+  const sp = missSpecOf(g22160, c22160, "F", W, { owner: P });
+  const sn = missSpecOf(g22160, c22160, "F", W, { owner: ownerAcceptOf({ accept: ["AIX:meeting_place"], kb: "5cb26143" }) });
+  t("組: 後の手（2段:estimate）は言ってはいけない側に入れない・札「言ってはいけない:スタッフに無い約束」も付かない・外れのまま",
+    "spec" in sp && sp.spec.accept.join() === "AIX:meeting_place" && sp.spec.mustNot.length === 0 && !sp.spec.tags.includes(MUSTNOT_PROMISE_TAG) && sp.spec.tags.includes("決め:5cb26143") && sp.meta.kind === "miss" && (sp.meta.ownerPair ?? []).join() === "2段:estimate"
+    && sp.spec.why.includes("組: その後の返信で 2段:estimate"));
+  t("組の欄が無ければ今まで通り（2段:estimate は言ってはいけない側・札つき）", "spec" in sn && sn.spec.mustNot.join() === "2段:estimate" && sn.spec.tags.includes(MUSTNOT_PROMISE_TAG) && sn.meta.ownerPair === undefined);
+  t("組: 採点は最初の手の AIX【待ち合わせ】で合格・見積の約束だけ（本番の AI の答え）は外れ", "spec" in sp
+    && judgePath(brainPathCode({ reply_mode: "aix", action: "meeting_place" }), sp.spec.accept, sp.spec.mustNot).ok && !judgePath(brainPathCode({ two_stage: "estimate" }), sp.spec.accept, sp.spec.mustNot).ok);
+  t("組: AI がもう最初の手（AIX:meeting_place）なら同じ符号で外れにしない", (() => { const o = missSpecOf(row({ ...g22160, brain_action: "meeting_place", brain_reply_mode: "aix" }), cls({ ...c22160, aiRoute: "aix" }), "F", W, { owner: P }); return "skip" in o && o.skip === SKIP.sameCode; })());
+  t("組の欄の門: accept と重なる手は組から外す・組だけ（accept なし）は使わない", ownerAcceptOf({ accept: ["AIX:meeting_place"], pair: ["AIX:meeting_place", "2段:estimate"], kb: "5cb26143" })?.pair?.join() === "2段:estimate"
+    && ownerAcceptOf({ pair: ["2段:estimate"], kb: "5cb26143" }) === null && ownerAcceptOf({ accept: ["AIX:meeting_place"], kb: "5cb26143" })?.pair === undefined);
+  const g19476 = row({ id: 19476, scene_key: "AIX:property_check_result", brain_reply_mode: "aix", brain_action: "property_check_result", verdict_detail: { reason: "aix_but_text", path: "AIX", brain_aix: "property_check_result", staff_aix: [], staff_acts: [] },
+    staff_texts: [{ text: "退去時のクリーニング代は資料の通りでございます！！", at: at(2), burst: true }], draft_last: "" });
+  const c19476 = cls({ staffRoute: "reply", aiRoute: "aix", cause: "text_as_aix" });
+  const PK = ownerAcceptOf({ accept: ["AIX:property_check_result/mgmt_contract_terms"], kb: "ebf25577,9c749549" });
+  const pk = missSpecOf(g19476, c19476, "H", W, { owner: PK });
+  t("ピッカーまでの正解: AI の族の符号（AIX:property_check_result）を言ってはいけない側に入れない・外れのまま・札は決め2つ",
+    "spec" in pk && pk.spec.accept.join() === "AIX:property_check_result/mgmt_contract_terms" && pk.spec.mustNot.length === 0 && pk.meta.kind === "miss" && pk.spec.tags.includes("決め:ebf25577") && pk.spec.tags.includes("決め:9c749549"));
+  t("ピッカーまでの正解: 採点は 契約の条件 のピッカーで合格・ピッカーなし（募集状況）と返信は外れ", "spec" in pk
+    && judgePath(brainPathCode({ reply_mode: "aix", action: "property_check_result", check_pattern: "mgmt_contract_terms" }), pk.spec.accept, pk.spec.mustNot).ok
+    && !judgePath(brainPathCode({ reply_mode: "aix", action: "property_check_result", check_pattern: null }), pk.spec.accept, pk.spec.mustNot).ok
+    && !judgePath(brainPathCode({ reply_mode: "auto_reply", action: null, reply_direction: "退去時のクリーニング代をお伝えする" }), pk.spec.accept, pk.spec.mustNot).ok);
+  t("族までの正解は今まで通り（AI が同じ族なら同じ符号で外す）", (() => { const o = missSpecOf(g19476, c19476, "H", W, { owner: ownerAcceptOf({ accept: ["AIX:property_check_result"], kb: "ebf25577" }) }); return "skip" in o && o.skip === SKIP.sameCode; })());
+}
+// 置き場の4行（read・spec・表）が統括役 12/24 の決めの形（q622 は e26b511a の答え待ちで触らない）
+{
+  const types = JSON.parse(readFileSync("scripts/brain-exam/realmiss-types-1202-1219.json", "utf8")) as { read: Record<string, { accept?: string[]; pair?: string[]; kb?: string }> };
+  const spec = JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; accept: string[]; mustNot?: string[]; tags: string[]; asks?: Array<{ route: string }> }>;
+  const table = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { rows: Array<{ id: string; watch: number; tags: string[]; ownerPair?: string[]; ownerKb?: string }> }> };
+  const rows = table.windows["1202-1219"].rows, sp = (id: string) => spec.find((x) => x.id === id);
+  const r587 = rows.find((x) => x.watch === 22160), q587 = sp("q587");
+  t("q587 #22160: 決め 5cb26143・正解は AIX:meeting_place と 2段:estimate の組・札「言ってはいけない:スタッフに無い約束」なし・後の手は2つ目の依頼（約束）",
+    types.read["22160"]?.kb === "5cb26143" && (types.read["22160"]?.pair ?? []).join() === "2段:estimate" && r587?.id === "q587" && (r587.ownerPair ?? []).join() === "2段:estimate" && !r587.tags.includes(MUSTNOT_PROMISE_TAG)
+    && q587?.accept.join() === "AIX:meeting_place" && !(q587.mustNot ?? []).includes("2段:estimate") && q587.asks?.[1]?.route === "promise" && q587.tags.includes("決め:5cb26143"));
+  t("q682 #20465: 決め 9c749549・正解は 管理会社に確認した（床の色）", types.read["20465"]?.kb === "9c749549" && sp("q682")?.accept.join() === "AIX:property_check_result/mgmt_floor_color" && !!sp("q682")?.tags.includes("決め:9c749549"));
+  for (const [wid, qid] of [["19476", "q553"], ["22621", "q662"]] as const) {
+    const q = sp(qid);
+    t(`${qid} #${wid}: 決め ebf25577・9c749549 の両方・返信は正解に無い・依頼の答え方は AIX・言ってはいけない側に AIX の族が無い`, types.read[wid]?.kb === "ebf25577,9c749549" && !!q && !q.accept.includes("返信") && q.accept.every((a) => a.startsWith("AIX:property_check_result/"))
+      && (q.asks ?? []).every((a) => a.route === "aix") && !(q.mustNot ?? []).some((m) => m.startsWith("AIX")) && q.tags.includes("決め:ebf25577") && q.tags.includes("決め:9c749549") && rows.some((x) => x.watch === Number(wid) && x.id === qid && x.ownerKb === "ebf25577,9c749549"));
+  }
+  t("q622 は read に上書きが無い（e26b511a の答え待ち）", !Object.entries(types.read).some(([wid, v]) => rows.find((x) => x.watch === Number(wid))?.id === "q622" && (v.accept || v.kb)));
+}
 console.log(`realmiss-table ok ${n}`);

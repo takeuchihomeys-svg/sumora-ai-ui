@@ -2278,8 +2278,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const t0 = Date.now();
           const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 25 * 60_000 });
           writeFileSync(siFile, JSON.stringify(selfImproveDoneMark(siTry, r.status, Date.now())));
+          // 2026-12-24 夜 作業員W1（#1642）: 落ちた訳を残す。12/15〜12/23 は「終わりの番号 1・4秒」だけで、訳（鍵が無い・supabaseKey is required）がどこにも無かった
+          //   （起動の時の落ちは self-improve の catch より前＝cron_run_logs にも出ない）。出力は前の晩の置き場 night-out/<晩>/self-improve.txt（流れの点検の
+          //   「晩の費用0の仕事の出力」が同じ所を数える）。晩の鍵は exam-night-jobs.nightKeyOf と同じ式（JST を12時で切った日）
+          saveNightOut(nightOutDirOf(examCacheRoot(), new Date(Date.now() + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10)), "self-improve", nightOutBodyOf({ name: "毎朝の1枚（self-improve --write）", args: ["scripts/self-improve.ts", "--write"], status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
+          const errLine = r.status === 0 ? "" : (String(r.stderr ?? "").split(/\r?\n/).map((x) => x.trim()).find((x) => /Error|error|required|ENOENT|Cannot|not found/.test(x)) ?? "");
           const first = String(r.stdout ?? "").trim().split(/\r?\n/).find((x) => x.startsWith("書いた:")) ?? "";
-          log(`毎朝の1枚（self-improve --write・${si.tryNo}回目）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）${si.tryNo < SELF_IMPROVE_MAX_TRIES ? `・${SELF_IMPROVE_RETRY_GAP_MIN}分後に同じ日の窓でもう1回流す` : "・今日は2回落ちた＝もう流さない（統括役へ）"}`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}`);
+          log(`毎朝の1枚（self-improve --write・${si.tryNo}回目）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）${si.tryNo < SELF_IMPROVE_MAX_TRIES ? `・${SELF_IMPROVE_RETRY_GAP_MIN}分後に同じ日の窓でもう1回流す` : "・今日は2回落ちた＝もう流さない（統括役へ）"}`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}${errLine ? `・訳: ${errLine.slice(0, 120)}` : ""}`);
         }
       }
       const isRemoteJob = (x: ExamJob) => x.runner === "tsc-remote" || (x.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") || (x.runner === "cmd" && !!x.readOnly);

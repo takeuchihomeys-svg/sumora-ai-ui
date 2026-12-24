@@ -1,7 +1,7 @@
 // scripts/audit-reply-match-switches.ts — 返信の一致の物差しのスイッチを、本番の番で並べて数える（読むだけ・LLM 0・DB は書かない）
 //
 // 2026-12-23 作業員W1（統括役の頼み）: 物差しのスイッチ（記録だけ）を明朝 竹内さんに古い数字と新しい数字を並べて見せ、試験なしでまとめて on にするかを決める。
-//   列＝古い数え方／BURST_ROUTE だけ／BURST_ROUTE＋AIX_BY_TEXT／3本全部（計算は scripts/lib/reply-match-columns.ts・1つの番の分け方は reply-match-daily.classifyTurn）
+///   列＝古い数え方／BURST_ROUTE だけ／BURST_ROUTE＋AIX_BY_TEXT／3本全部／4本全部（＋AIX_BY_TEXT_KINDS・12/24 W1 が並べた）／5本（＋AIX_SAME_TEXT）／6本全部（＋AIX_ESTIMATE_BY_TEXT・12/24 W1）（計算は scripts/lib/reply-match-columns.ts・1つの番の分け方は reply-match-daily.classifyTurn）
 //   出す物: 全体・竹内さんの番の 判断の一致と返信の一致／外れの元と粗い型／人が付けた型の字ごと／BURST_ROUTE と LATER_AIX の重なり／古い→3本の移り（行の id）
 //   --w2=<realmiss-table.ts の道> を付けると、本物の外れの表の作り（W2）を同じ番に当て、W1 の物差しと答えが違う番を行の id で並べる
 //   全件読みなので営業時間（JST 9〜22時）は回さない。お客様の文・名前は出さない（行の id・会話の頭8字・場面だけ）。
@@ -86,6 +86,9 @@ async function main() {
   console.log(`  BURST_ROUTE＋AIX_BY_TEXT の上で LATER_AIX が答えを変える番 ${ov.laterOnTopOfBurstText}${ov.laterOnTopOfBurstText ? `（行 ${ov.laterOnTopIds.slice(0, 20).join("・")}）` : ""}`
     + (ov.laterOnTopOfBurstText === 0 ? " → LATER_AIX は BURST_ROUTE が on なら要らない（変える番が0）" : ""));
   console.log(`  BURST_ROUTE の上で AIX_BY_TEXT が答えを変える番 ${ov.textOnTopOfBurst}${ov.textOnTopOfBurst ? `（行 ${ov.textOnTopIds.slice(0, 20).join("・")}）` : ""}`);
+  console.log(`  3本全部の上で AIX_BY_TEXT_KINDS が答えを変える番 ${ov.kindsOnTopOfAll3}${ov.kindsOnTopOfAll3 ? `（行 ${ov.kindsOnTopIds.slice(0, 20).join("・")}）` : ""}`); // 2026-12-24 W1（列 all4 を並べた）
+  console.log(`  4本全部の上で AIX_SAME_TEXT が答えを変える番 ${ov.sameTextOnTopOfAll4}${ov.sameTextOnTopOfAll4 ? `（行 ${ov.sameTextOnTopIds.slice(0, 20).join("・")}）` : ""}`); // 2026-12-24 W1（列 all5・all6 を並べた）
+  console.log(`  5本の上で AIX_ESTIMATE_BY_TEXT が答えを変える番 ${ov.estimateOnTopOfAll5}${ov.estimateOnTopOfAll5 ? `（行 ${ov.estimateOnTopIds.slice(0, 20).join("・")}）` : ""}`);
 
   // 人が付けた型の字（外れの表の作りの型の字のファイル）
   const typesPath = arg("types") ?? "scripts/brain-exam/realmiss-types-1202-1219.json";

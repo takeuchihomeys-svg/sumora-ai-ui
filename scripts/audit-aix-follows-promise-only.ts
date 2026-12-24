@@ -39,7 +39,7 @@ const FULFIL: Record<string, string> = { estimate_sheet: "2段:estimate", proper
     .select("id, conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix")
     .gte("customer_turn_at", since).not("verdict", "is", null).order("id").range(f, t) as never, { label: "line_watch_turns" });
   if (error) throw new Error(error.message);
-  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; // 本番の物差しと同じ（realmiss-table-build と揃える）
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */ // 本番の物差しと同じ（realmiss-table-build と揃える）
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const agg = new Map<string, { n: number; t: number; ids: number[] }>();
   const add = (k: string, id: number, tk: boolean) => { const v = agg.get(k) ?? { n: 0, t: 0, ids: [] }; v.n++; if (tk) v.t++; v.ids.push(id); agg.set(k, v); };

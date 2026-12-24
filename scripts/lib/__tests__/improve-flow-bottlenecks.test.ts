@@ -33,6 +33,10 @@ const green: FlowFacts = {
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
+  secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0, coverage: [{ at: "2026-12-22T20:20:00Z", coverage: { from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete: true, why: [], built: 120, inTable: 120, missing: {}, missing8: {}, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 } }] },
+  writerLabels: { builtAt: "2026-12-22T13:00:00Z", problems: 595, counts: { "writer:takeuchi": 162, "writer:employee": 103, "writer:unknown": 330, "rebuild:pending": 433 }, unlabeled: [], problemsMtime: null },
+  ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
+  forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
@@ -267,6 +271,74 @@ t("実物⑮: 物差しが 12/08 1,521行 → 12/22 134行＝赤・消えた種�
   const r = st({ ...green, metrics }, "metrics_flowing");
   assert.equal(r.state, "bad");
   assert.ok(r.why.includes("134") && r.why.includes("消えた種類 2") && r.why.includes("aix_miss"));
+});
+// 12/24 W1: 第2の竹内の取り込み（表が無い＝？・成功が26時間を超える／まだ無い＝赤・採点待ち4件＝赤）
+t("第2の竹内: 表が無い（DDL の前）＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_import").state, "unknown"));
+// 12/24 夜 W1（#1649）: 試験の問題の書き手の札。表が無い＝？・最後の晩が50時間より前＝赤・2晩続けて札の付かない問題＝赤
+t("書き手の札: 表が無い＝？", () => assert.equal(st({ ...green, writerLabels: null }, "exam_writer_labels").state, "unknown"));
+t("書き手の札: 最後の晩が50時間より前＝赤", () => assert.equal(st({ ...green, writerLabels: { ...green.writerLabels!, builtAt: "2026-12-20T20:00:00Z" } }, "exam_writer_labels").state, "bad"));
+t("書き手の札: 2晩続けて札の付かない問題＝赤", () => { const r = st({ ...green, writerLabels: { ...green.writerLabels!, unlabeled: [{ id: "q512", since: "2026-12-21T13:00:00Z" }] } }, "exam_writer_labels"); assert.equal(r.state, "bad"); assert.match(r.why, /q512/); });
+t("書き手の札: 札の付かない問題が1晩だけ＝緑（数を出す）", () => { const r = st({ ...green, writerLabels: { ...green.writerLabels!, unlabeled: [{ id: "q512", since: "2026-12-22T13:00:00Z" }] } }, "exam_writer_labels"); assert.equal(r.state, "ok"); assert.match(r.why, /札の無い問題 1/); });
+// 12/24 夜 W1（#1635）: 種類ごとの数え。2回続けて同じ所が抜けたら赤・1回は待つ・数えた回が無ければ？
+{
+  const cov = (missing: Record<string, number>, complete = true) => ({ from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete, why: complete ? [] : ["時間切れ"], built: 120, inTable: 119, missing, missing8: { sent_line: ["msg:00000001"] }, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 });
+  const withCov = (runs: Array<{ at: string; coverage: unknown }>) => ({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, coverage: runs } });
+  t("第2の竹内の数え: 表が無い＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_coverage").state, "unknown"));
+  t("第2の竹内の数え: 数えた回がまだ無い（前の版の回だけ）＝？", () => assert.equal(st(withCov([{ at: "2026-12-22T20:20:00Z", coverage: null }]), "second_takeuchi_coverage").state, "unknown"));
+  t("第2の竹内の数え: 抜け1回目は待つ", () => assert.equal(st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({ sent_line: 1 }) }, { at: "2026-12-22T20:20:00Z", coverage: cov({}) }]), "second_takeuchi_coverage").state, "ok"));
+  t("第2の竹内の数え: 2回続けて同じ所が抜けた＝赤（月曜の回は飛ばす）", () => { const r = st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({ sent_line: 1 }) }, { at: "2026-12-22T20:20:00Z", coverage: { skipped: "weekly" } }, { at: "2026-12-21T20:20:00Z", coverage: cov({ sent_line: 2 }) }]), "second_takeuchi_coverage"); assert.equal(r.state, "bad"); assert.match(r.why, /sent_line 1.*msg:00000001/); });
+  t("第2の竹内の数え: 2回続けて数え切れない＝赤", () => assert.equal(st(withCov([{ at: "2026-12-23T20:20:00Z", coverage: cov({}, false) }, { at: "2026-12-22T20:20:00Z", coverage: cov({}, false) }]), "second_takeuchi_coverage").state, "bad"));
+}
+t("第2の竹内: 取り込みの成功がまだ無い・最後の回の誤りを出す＝赤", () => {
+  const r = st({ ...green, secondTakeuchi: { lastImportOkAt: null, lastImportError: "takeuchi_records: relation does not exist", records: 0, records7d: 0, unscored3d: 0 } }, "second_takeuchi_import");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("まだ無い") && r.why.includes("relation"));
+});
+t("第2の竹内: 成功が30時間前＝赤・25時間前＝緑", () => {
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, lastImportOkAt: new Date(NOW - 30 * 3_600_000).toISOString() } }, "second_takeuchi_import").state, "bad");
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, lastImportOkAt: new Date(NOW - 25 * 3_600_000).toISOString() } }, "second_takeuchi_import").state, "ok");
+});
+t("第2の竹内: 答えの後3日を過ぎた採点待ち4件＝赤・3件＝緑", () => {
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 4 } }, "second_takeuchi_import").state, "bad");
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 3 } }, "second_takeuchi_import").state, "ok");
+});
+// 12/24 W1（#1600）: 朝の報告の竹内さんの番の物差し（組ごとに n<10 が3日続いたら赤）
+t("竹内さんの番の物差し: 12/21〜23 の実物（文 0・0・0・両方の行なし）＝赤・読めない組と数を出す", () => {
+  const ownerTurnN = ["2026-12-23", "2026-12-22", "2026-12-21"].map((day) => ({ day, n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": day === "2026-12-21" ? null : 23 } }));
+  const r = st({ ...green, ownerTurnN }, "owner_turn_metric_readable");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("12-23・12-22・12-21") && r.why.includes("文（0・0・0）") && r.why.includes("両方（0・0・0）") && !r.why.includes("一手（"), r.why);
+});
+t("竹内さんの番の物差し: 読めない・物差しのある日が3日に足りない＝？", () => {
+  assert.equal(st({ ...green, ownerTurnN: null }, "owner_turn_metric_readable").state, "unknown");
+  assert.equal(st({ ...green, ownerTurnN: green.ownerTurnN!.slice(0, 2) }, "owner_turn_metric_readable").state, "unknown");
+});
+t("竹内さんの番の物差し: 14日の窓が書かれれば1日の値が少なくても緑・一番多い n を出す", () => {
+  const r = st(green, "owner_turn_metric_readable");
+  assert.equal(r.state, "ok");
+  assert.ok(r.why.includes("文 37・37・37") && r.why.includes("両方 18・18・18"), r.why);
+});
+// 12/24 W1（#1591・統括役の決め 2・C 確かめ）: 見込みの突き合わせが判定できているか
+t("見込み: 12/24 の実物（窓を過ぎた 174 のうち pending 162）＝赤・細い物の数も出す", () => {
+  const r = st({ ...green, forecastHealth: { ...green.forecastHealth!, metric: "core:conductor_aix", past: 174, pendingPast: 162, thin: 0 } }, "forecast_judgeable");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("窓を過ぎた見込み 174 のうち pending 162（半分を超える）") && r.why.includes("細い（n<MIN_N）で別に数えた 0"), r.why);
+});
+t("見込み: ちょうど半分は緑・半分を超えたら赤・窓を過ぎた物が0は緑", () => {
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 10, pendingPast: 5 } }, "forecast_judgeable").state, "ok");
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 10, pendingPast: 6 } }, "forecast_judgeable").state, "bad");
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 0, pendingPast: 0 } }, "forecast_judgeable").state, "ok");
+});
+t("見込み: 物差しの n が7日続けて MIN_N 未満＝赤（core:conductor_aix の n 2〜4 の形）・日が飛べば続けてにしない", () => {
+  const nDays = [24, 23, 22, 21, 20, 19, 18].map((d, i) => ({ day: `2026-12-${d}`, n: [4, 4, 3, 2, 4, 3, 4][i] }));
+  const r = st({ ...green, forecastHealth: { ...green.forecastHealth!, metric: "core:conductor_aix", nDays } }, "forecast_judgeable");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("物差し core:conductor_aix の n が7日続けて MIN_N 5 未満（12-24・12-23・12-22・12-21・12-20・12-19・12-18: 4・4・3・2・4・3・4）"), r.why);
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, nDays: nDays.filter((d) => d.day !== "2026-12-21") } }, "forecast_judgeable").state, "ok");
+});
+t("見込み: 読めない＝？・緑は数と物差しの最新の n を出す・行がまだ無い時も緑", () => {
+  assert.equal(st({ ...green, forecastHealth: null }, "forecast_judgeable").state, "unknown");
+  const r = st(green, "forecast_judgeable");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("窓を過ぎた見込み 14 のうち pending 2・細い（n<MIN_N）で別に数えた 185・物差し watch:match_7d の n 126（12-22）"), r.why);
+  assert.ok(st({ ...green, forecastHealth: { ...green.forecastHealth!, nDays: [] } }, "forecast_judgeable").why.includes("の行はまだ無い"));
 });
 t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
   const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));

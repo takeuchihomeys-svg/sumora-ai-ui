@@ -236,5 +236,7 @@ function readFailed(nowMs: number): RolloutOverride[] {
 /** 試験・点検用: 表の読みの失敗の回数（error＝前の行で読めた・cold_error＝前の行が無く空） */
 export function rolloutReadErrorCounts(): { error: number; cold_error: number } { return { ...readErr }; }
 export async function stageOnNow(name: string, conversationId: string | null | undefined, defaultStage: Stage = { kind: "off" }): Promise<boolean> {
-  return stageOn(name, conversationId, process.env, await loadRolloutOverrides(), defaultStage);
+  // 2026-12-24 作業員W1（SHADOW_STAGE_ON_NOW・既定 off）: 影の比べの入れ物の中で影が上書きした名だけ、その行で読む（口は switch-stage の brainShadowOverrideOf・本番と試験は null＝今と同じ）
+  const sh = (globalThis as { __brainShadowOverrideOf?: (n: string) => RolloutOverride | null }).__brainShadowOverrideOf?.(name) ?? null;
+  return stageOn(name, conversationId, process.env, sh ? [sh] : await loadRolloutOverrides(), defaultStage);
 }
