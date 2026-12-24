@@ -44,7 +44,15 @@
     "app/api/motion-plan/route.ts": { "regions": ["sin1"] },
     "app/api/itandi-resolve/route.ts": { "regions": ["sin1"] },
     "app/api/check-property-duplicate/route.ts": { "regions": ["sin1"] },
-    "app/api/screen-watch/route.ts": { "regions": ["sin1"] }
+    "app/api/screen-watch/route.ts": { "regions": ["sin1"] },
+    "app/api/resolve-area/route.ts": { "regions": ["sin1"] },
+    "app/api/resolve-search-conditions/route.ts": { "regions": ["sin1"] },
+    "app/api/token-resolve/route.ts": { "regions": ["sin1"] },
+    "app/api/evaluate-property/route.ts": { "regions": ["sin1"] },
+    "app/api/customer-search-think/route.ts": { "regions": ["sin1"] },
+    "app/api/property-pickups/complete/route.ts": { "regions": ["sin1"] },
+    "app/api/property-pickups/prerender/route.ts": { "regions": ["sin1"] },
+    "app/api/seed-maps/route.ts": { "regions": ["sin1"] }
   },
   "crons": [
     {

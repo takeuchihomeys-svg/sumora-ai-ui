@@ -24,7 +24,8 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
-import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
+import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach";
+import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない） // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -433,7 +434,7 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   const noCtx = over ? noCtxOfTable(over, root, files) : null;
   // 2026-12-23 統括役の頼み②: 口だけ（gated_entry）は本番ログの印（memory/switch_no_ctx_seen.json・48時間まで）で分ける
   const noCtxSeen = readNoCtxSeen(root, Date.now());
-  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen };
+  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen, extPlacement: readExtensionApiPlacement(root) };
 }
 
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {

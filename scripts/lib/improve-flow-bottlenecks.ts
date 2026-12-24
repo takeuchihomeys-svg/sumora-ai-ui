@@ -79,7 +79,9 @@ export type FlowFacts = {
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
    *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／ctx_no_id＝入れ物の中だが会話 id が無い口だけ・12/23 W1／load_time＝読み込み時の定数）。読めなければ null */
-  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null } | null;
+  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null;
+    /** 拡張が呼ぶ口の場所（scripts/lib/extension-api-regions.ts・#1633 W2 12/24）。sin1 にも残す名簿にも無い口・名簿の食い違い。読めなければ null・集めていなければ無し */
+    extPlacement?: { total: number; sin1: number; stay: number; unplaced: Array<{ route: string; files: string[] }>; stayButSin1: string[] } | null } | null;
   /** 直近48時間の試験の回ごとの、全部の回でブレインが null（ふるい・審査の網で止まった）の問題の数（scripts/check-improve-flow.ts の localBrainNullFacts・12/24 W1）。
    *  pair は比べる相手の組の名（「-main-」⇔「-on-」・前＝base-snap は「<名>（前）」）。結果の置き場を読めなければ null */
   examBrainNull?: ExamNullGroup[] | null;
@@ -655,13 +657,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const chkNote = chk.length ? `・要確認 ${chk.length}（${head(chk, 4)}・API_SWITCH_STAGE_ENTRY の口だけ・本番ログの [switch-stage:no-ctx] <名> を数えて memory/switch_no_ctx_seen.json へ・段は上げない）` : "";
       const okNote = okIn.length ? `・口の中で読まれている見込み ${okIn.length}（${head(okIn, 4)}・本番ログ ${s.noCtxSeen?.hours ?? "?"}時間に印0）` : "";
       const tableNote = s.noCtx === null ? "・段の表は読めなかった" : "";
-      if (miss.length || noCtx.length) {
-        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : ""].filter(Boolean).join("・") + chkNote + okNote + tableNote };
+      // 2026-12-24 作業員W2（#1633・KB 14097f34）: 拡張が呼ぶ口のうち sin1（vercel.json）にも iad1 に残す名簿（scripts/lib/extension-api-regions.ts）にも無い口＝場所が決まっていない
+      //   （#1481 で名簿を手で並べ、40 の口のうち 17 が iad1 のまま残った）。名簿の食い違い（残すのに sin1 に書いた）も赤
+      const ep = s.extPlacement;
+      const unplaced = ep ? ep.unplaced.map((u) => `${u.route}（${u.files.join(",")}）`) : [];
+      const stayConflict = ep ? ep.stayButSin1 : [];
+      const extNote = ep ? `・拡張の口 ${ep.total}（sin1 ${ep.sin1}・iad1 に残す ${ep.stay}）` : ep === null ? "・拡張の口の場所は読めなかった" : "";
+      if (miss.length || noCtx.length || unplaced.length || stayConflict.length) {
+        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : "", unplaced.length ? `拡張が呼ぶ口で場所が決まっていない ${unplaced.length}（${head(unplaced, 4)}・vercel.json に sin1 を書くか extension-api-regions.ts の残す名簿にわけを足す）` : "", stayConflict.length ? `残す名簿にあるのに sin1 に書いた ${stayConflict.length}（${head(stayConflict, 4)}）` : ""].filter(Boolean).join("・") + chkNote + okNote + tableNote + extNote };
       }
       const checked = s.regionOk + s.regionUnknown.length;
       if (checked && !s.regionOk && s.noCtx === null) return { state: "unknown", why: `口の本当の場所が ${s.regionUnknown.length}本とも読めず、段の表も読めなかった` };
       if (chk.length) return { state: "unknown", why: `書いた場所どおり ${s.regionOk}本${chkNote.replace(/^・/, "・段の表の ")}${okNote}${tableNote}` };
-      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}` };
+      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}${extNote}` };
     },
   },
   {
