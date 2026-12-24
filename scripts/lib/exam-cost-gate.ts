@@ -284,11 +284,17 @@ export function partPlanUsd(totalPlanUsd: number | null | undefined, partProblem
 //      1本の見込み（cmdLineEstimateUsd）: brain-exam の行は 問題（--only）×回（--repeat・無ければ1）×単価×（--baseline=main で --baseline-only でない時は前と今の2）・
 //      他の台本は行の --cap-usd。見込みが出ない行は依頼の上限（係は EXAM_MAX_USD を1本ずつ渡す＝1本の上限）・それも無い行は1本 $2（CMD_LINE_DEFAULT_USD）
 //      OpenAI の目（env EXAM_BRAIN_PROVIDER=openai）は数えない（統括役の決め 12/10「OpenAI の額は試験の $5〜10 とは別に数える」・exam-night-openai-eye）・--read-only は $0
+//      夜の基準（night-base-<日>・上限 $12）は上限でなく 見込み×NIGHT_BASE_PLAN_RATIO（使い回しで7晩の実際は見込みの 0.34 以下）
 //   ② 積む時: LLM を呼ぶ cmd（--read-only でない）に --cap-usd が無ければ積まない（cmdCapMissing・--force で越える＝1本 $2 で数える）。
 //      既定の見込みを付けて積む方にしなかった訳: 見込みは数えるだけで実際の費用を止めない（上限が無いと EXAM_MAX_USD が渡らず、12/10 の $4.34 のように走り切る）。
 //      上限を書けば「数える額」と「止める額」が同じ1つになる
 //   止める: EXAM_NIGHT_CAP_CMD=off（cmd を数えない・積む時に断らない＝12/23 までの形）
 export const CMD_LINE_DEFAULT_USD = 2;
+/** 夜の基準（係が 21時に積む night-base-<日>・exam-base-pin.nightBaseJobDue）は同じ main の答えを使い回すので、見込みをこの倍で数える。
+ *  12/15〜12/21 の7晩の 実際÷見込み（問題×4回×$0.03）は 0.0075〜0.34（12/16 の36問 $1.46／見込み $4.32 が一番高い）。
+ *  倍を掛けないと、基準1本（40問なら見込み $4.8）で晩の半分が埋まり、積む依頼が --force に流れる（11/21 の cap の合計で数えた晩と同じ形）。
+ *  冷えた晩（main が変わった直後）に越えても、流れの点検の exam_night_cost_cap が実費で赤にする */
+export const NIGHT_BASE_PLAN_RATIO = 0.35;
 export const nightCapCmdOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_NIGHT_CAP_CMD ?? "").trim().toLowerCase() !== "off";
 /** exam-plan.splitCmdArgs と同じ割り方（exam-plan がこの門を読むので写した＝引用符の塊は1つ） */
 const splitCmdLine = (line: string) => (line.match(/(?:[^\s"]*"[^"]*")+[^\s"]*|\S+/g) ?? []).map((x) => x.replace(/"/g, ""));
@@ -306,7 +312,7 @@ export function cmdLineEstimateUsd(line: string, o: { unitUsd: number; draftUnit
   const c = Number(get("cap-usd"));
   return Number.isFinite(c) && c > 0 ? c : null;
 }
-export type CmdJobLite = { cmds?: string[] | null; capUsd?: number | null; readOnly?: boolean | null; env?: Record<string, string> | null };
+export type CmdJobLite = { cmds?: string[] | null; capUsd?: number | null; readOnly?: boolean | null; env?: Record<string, string> | null; label?: string | null };
 export type CmdPlanHow = "read_only" | "openai" | "plan" | "cap" | "default";
 /** まだ流れていない cmd の依頼の見込み（$）と、どう数えたか（1本でも既定なら default・上限で数えた行があれば cap） */
 export function cmdJobPlanUsd(j: CmdJobLite, o: { unitUsd: number; draftUnitUsd: number; defaultLineUsd?: number }): { usd: number; how: CmdPlanHow } {
@@ -315,9 +321,11 @@ export function cmdJobPlanUsd(j: CmdJobLite, o: { unitUsd: number; draftUnitUsd:
   const cap = typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0 ? j.capUsd : null;
   const def = o.defaultLineUsd ?? CMD_LINE_DEFAULT_USD;
   const lines = (j.cmds ?? []).filter(Boolean);
+  const ratio = /^night-base-/.test(String(j.label ?? "")) ? NIGHT_BASE_PLAN_RATIO : 1;
   let usd = 0; let how: CmdPlanHow = "plan";
   for (const c of lines.length ? lines : [""]) {
-    const est = c ? cmdLineEstimateUsd(c, o) : null;
+    const est0 = c ? cmdLineEstimateUsd(c, o) : null;
+    const est = est0 == null ? null : est0 * ratio;
     if (est != null) usd += cap != null ? Math.min(est, cap) : est;
     else if (cap != null) { usd += cap; if (how === "plan") how = "cap"; }
     else { usd += def; how = "default"; }

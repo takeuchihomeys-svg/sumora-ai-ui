@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cmdLineEstimateUsd, cmdJobPlanUsd, cmdCapMissing, nightJobOf, nightCapCmdOn, nightBudgetGate, nightBudgetGateRatio, budgetUsdOf, CMD_LINE_DEFAULT_USD, type NightJob, type QueueJobLite } from "../exam-cost-gate";
+import { cmdLineEstimateUsd, cmdJobPlanUsd, cmdCapMissing, nightJobOf, nightCapCmdOn, nightBudgetGate, nightBudgetGateRatio, budgetUsdOf, CMD_LINE_DEFAULT_USD, NIGHT_BASE_PLAN_RATIO, type NightJob, type QueueJobLite } from "../exam-cost-gate";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -26,7 +26,8 @@ t("引用符の中の空白で切れない（exam-plan.splitCmdArgs と同じ）
 t("--read-only は $0", () => assert.deepEqual(cmdJobPlanUsd({ readOnly: true, cmds: ["scripts/x.ts"] }, U), { usd: 0, how: "read_only" }));
 t("OpenAI の目は数えない（12/10 の決め・別に数える）", () => assert.deepEqual(cmdJobPlanUsd({ capUsd: 12, env: { EXAM_BRAIN_PROVIDER: "openai" }, cmds: ["scripts/brain-exam.ts --only=qa1,qa2 --repeat=1"] }, U), { usd: 0, how: "openai" }));
 t("見込みと依頼の上限の小さい方（1本ずつ）", () => { const p = cmdJobPlanUsd({ capUsd: 0.2, cmds: ["scripts/brain-exam.ts --baseline=main --repeat=2 --only=qa1,qa2,qa3"] }, U); assert.ok(near(p.usd, 0.2)); assert.equal(p.how, "plan"); });
-t("夜の基準（上限 $12・2問×4回）は見込み $0.24 で数える（上限の $12 ではない）", () => assert.ok(near(cmdJobPlanUsd({ capUsd: 12, cmds: ["scripts/brain-exam.ts --label=nb --baseline=main --baseline-only --stage=brain --repeat=4 --only=qa1,qa2"] }, U).usd, 0.24)));
+t("上限 $12 の前だけの依頼（2問×4回）は見込み $0.24 で数える（上限の $12 ではない）", () => assert.ok(near(cmdJobPlanUsd({ capUsd: 12, cmds: ["scripts/brain-exam.ts --label=nb --baseline=main --baseline-only --stage=brain --repeat=4 --only=qa1,qa2"] }, U).usd, 0.24)));
+t("夜の基準（night-base-<日>）は見込み×0.35（使い回し・7晩の実際は見込みの 0.34 以下）", () => { assert.equal(NIGHT_BASE_PLAN_RATIO, 0.35); assert.ok(near(cmdJobPlanUsd({ label: "night-base-2026-12-23", capUsd: 12, cmds: ["scripts/brain-exam.ts --label=night-base-2026-12-23 --baseline=main --baseline-only --stage=brain --repeat=4 --only=qa1,qa2"] }, U).usd, 0.24 * 0.35)); assert.ok(near(cmdJobPlanUsd({ label: "base-auto-2026-12-23", capUsd: 12, cmds: ["scripts/brain-exam.ts --baseline=main --baseline-only --repeat=4 --only=qa1,qa2"] }, U).usd, 0.24)); });
 t("見込みの出ない行は依頼の上限（EXAM_MAX_USD は1本ずつ渡る）", () => assert.deepEqual(cmdJobPlanUsd({ capUsd: 5, cmds: ["scripts/realmiss-table-run.ts --group=main"] }, U), { usd: 5, how: "cap" }));
 t("上限も見込みも無い行は1本 $2・2本で $4", () => assert.deepEqual(cmdJobPlanUsd({ cmds: ["scripts/exam-aix-text.ts --a=1", "scripts/exam-aix-text.ts --a=2"] }, U), { usd: 2 * CMD_LINE_DEFAULT_USD, how: "default" }));
 t("行の --cap-usd と依頼の上限の小さい方", () => assert.equal(cmdJobPlanUsd({ capUsd: 1, cmds: ["scripts/realmiss-table-run.ts --cap-usd=1.8"] }, U).usd, 1));
@@ -63,9 +64,9 @@ const night1223: Array<{ job: QueueJobLite; state: "done" | "running" | "queued"
 const ADD_AT = Date.parse("2026-12-23T12:12:42.212Z"); // srdc-on-1223b を積んだ時刻（JST 21:12）
 const jobsOf = (o: typeof on) => night1223.map((x) => nightJobOf(x.job, x.state, x.usd ?? null, o)).filter((x): x is NightJob => !!x);
 t("12/23 実物の形: 今までの数え（cmd を数えない）は srdc-on-1223b（見込み $0.54）が入った", () => { const g = nightBudgetGate(jobsOf(off), 0.54, ADD_AT, 10); assert.equal(g.go, true); assert.ok(near(g.usedUsd, 0)); });
-t("12/23 実物の形: 新しい数えは $5＋$5＋夜の基準 $0.24（OpenAI の目は0）＝ $10.24 で止まる", () => {
+t("12/23 実物の形: 新しい数えは $5＋$5＋夜の基準 $0.084（OpenAI の目は0）＝ $10.08 で止まる", () => {
   const g = nightBudgetGate(jobsOf(on), 0.54, ADD_AT, 10);
-  assert.equal(g.go, false); assert.ok(near(g.usedUsd, 10.24)); assert.ok(g.why.includes("$10.24") && g.why.includes("$10.00"));
+  assert.equal(g.go, false); assert.ok(near(g.usedUsd, 10 + 0.24 * 0.35)); assert.ok(g.why.includes("$10.08") && g.why.includes("$10.00"), g.why);
 });
 t("12/23 実物の形: rt-on-1223 を積んだ時（rt-main の $5 だけ）は $10 ちょうどで入る（越える所で止める）", () => {
   const rtMainOnly = [nightJobOf(night1223[0].job, "queued", null, on)!];
@@ -77,7 +78,7 @@ t("12/23 実物の形: rt-on-1223 を積んだ時（rt-main の $5 だけ）は 
 t("12/23 実物の形: rt の2本が済めば実際の額（$2.29＋$4.50）で数え直し、空いた分で入る", () => {
   const done = night1223.map((x, i) => nightJobOf(x.job, i < 2 ? "done" : x.state, i === 0 ? "$2.290" : i === 1 ? "$4.499" : null, on)).filter((x): x is NightJob => !!x);
   const g = nightBudgetGate(done, 0.54, Date.parse("2026-12-23T15:30:00Z"), 10);
-  assert.equal(g.go, true); assert.ok(near(g.usedUsd, 2.29 + 4.499 + 0.24));
+  assert.equal(g.go, true); assert.ok(near(g.usedUsd, 2.29 + 4.499 + 0.24 * 0.35));
 });
 t("前の晩（12時より前に積んだ）cmd は今晩に数えない", () => assert.equal(nightBudgetGate(jobsOf(on), 0.54, Date.parse("2026-12-24T03:30:00Z"), 10).usedUsd, 0));
 t("実際の比（EXAM_GATE_ACTUAL_RATIO）は cmd の見込みに掛けない", () => {
