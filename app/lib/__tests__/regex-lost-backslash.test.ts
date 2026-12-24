@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/regex-lost-backslash.test.ts
 // 2026-12-24 作業員W1（統括役の頼み「GREETING_SKIP_ACK_DAILY の正規表現で \s と \p{Extended_Pictographic} の \ が抜けている・直して試験を付ける」）:
 //   JS の文字列（node -e・テンプレート文字列）を通してコードを書くと「\s」→「s」「\p{..}」→「p{..}」「\d」→「d」「\b」→ 後退の字（U+0008）になる。
-//   同じ型を全部で探すと 16ファイル 19か所（10/09〜12/11・別々のコミット）。直した所の確かめ（作り物の文だけ・LLM・DB なし）と、
+//   同じ型を全部で探すと 15ファイル 18行（10/09〜12/11・別々のコミット・直したのは 13ファイル 16行・試験の鎖（W2）の2行は下の名簿で見送り）。直した所の確かめ（作り物の文だけ・LLM・DB なし）と、
 //   次から自動で見つかる見張り（app・scripts・chrome-extension の正規表現の字面を読む）をこの1本に置く。
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
