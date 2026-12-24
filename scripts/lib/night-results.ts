@@ -7,6 +7,7 @@
 //     対象外: on にしたスイッチが2つ以上の組（どれが効いたか分からない）・AIX の文を変えるスイッチ（AIX_ で始まる・exam-aix-text の組）・段階で読む名簿に無いスイッチ（表に書いても効かない）・竹内さんの確認待ちの行。
 import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { GUARD_KIND_JA, type GuardKind, type GuardGateMode } from "./exam-guard-kinds";
+import type { OwnerStd } from "./exam-owner-standard";
 
 export type Kind = "悪化0" | "悪化" | "少ない" | "基準なし" | "届かず" | "その他";
 /** err＝その回はブレインが答えを出さなかった（ブレインが null・失敗）。守りの比べ（guardWorse・guardKindsSeen）では数えない（splitWorse と同じ） */
@@ -21,6 +22,9 @@ export type NightGroup = {
   guardWorse?: string[];
   /** 種類の付いた守りのうち、前も今も答えのある問題の種類（前と今で比べた守りの種類）。kindsOf を渡した時だけ */
   guardKindsSeen?: GuardKind[];
+  /** 2026-12-24 作業員W2（台帳 #1640・竹内さんの決め c6366918「止める理由にしない」・KB 2cea51db）: 参考に回した問題（正解の元が従業員の送信・分からない）。
+   *  良くなった（effect）・悪くなった（worse・guardWorse）の数に入れず、ここに並べて出す。ownerOf を渡した時だけ */
+  worseRef?: string[]; effectRef?: string[]; guardWorseRef?: string[];
 };
 /** 印の言い換え（目当ての印と同じ部品が付ける別の印・11/29 a-mil の far_move_in_search_now） */
 export const MARK_ALIAS: Readonly<Record<string, readonly string[]>> = { ROUTE_MOVE_IN_LATER_SPLIT: ["far_move_in_search_now"] };
@@ -49,6 +53,9 @@ export function readGroup(o: {
   flaky?: ReadonlySet<string>;
   /** 2026-12-24 #1587 の足し: 問題の守りの種類（scripts/lib/exam-guard-kinds の guardKindIndex の byId）。渡すと guardWorse・guardKindsSeen を出す */
   kindsOf?: (id: string) => readonly GuardKind[];
+  /** 2026-12-24 #1640（KB 2cea51db）: 問題ごとの数え方（scripts/lib/exam-owner-standard の ownerStandardIndex の of）。ref の問題は良くなった・悪くなったに数えず参考の欄へ。
+   *  none（札なし・印が違う・正解の元なし）と owner は今まで通り数える。渡さなければ今まで通り */
+  ownerOf?: (id: string) => OwnerStd;
 }): NightGroup {
   const onSwitches = Object.entries(o.env).filter(([k, v]) => v === "on" && /^[A-Z][A-Z0-9_]+$/.test(k) && !/^EXAM_|^LLM_/.test(k)).map(([k]) => k);
   const claude = String(o.env.LLM_TEST_FINAL_CLAUDE ?? "") === "1";
@@ -56,24 +63,32 @@ export function readGroup(o: {
   const reached = [...new Set(o.nowRows.filter((r) => keys.some((k) => r.marks && k in r.marks)).map((r) => r.id))];
   const now = majorityPass(o.nowRows), base = majorityPass(o.baseRows);
   const fl = o.flaky ?? new Set<string>();
-  const effect = reached.filter((id) => now.get(id) === true && base.get(id) === false && !fl.has(id));
+  // 2026-12-24 #1640（竹内さんの決め c6366918・KB 2cea51db）: 正解の元が従業員の送信・分からない問題は、良くなった・悪くなったに数えない（参考の欄に並べる）
+  const isRef = (id: string) => !!o.ownerOf && o.ownerOf(id) === "ref";
+  const effectAll = reached.filter((id) => now.get(id) === true && base.get(id) === false && !fl.has(id));
+  const effect = effectAll.filter((id) => !isRef(id));
   const guards = o.only.filter((id) => !effect.includes(id) && now.has(id));
   let kind = kindOfVerdict(o.verdict);
   const worseAll = o.worseSure ?? [];
-  const worseFlaky = worseAll.filter((id) => fl.has(id)), worseReal = worseAll.filter((id) => !fl.has(id));
-  // 悪化が全部揺れる問題なら、判断は悪化0（揺れは別の欄に残す）＝読みの分け方だけ（係の結果は変えない）
+  const worseFlaky = worseAll.filter((id) => fl.has(id)), worseRef = worseAll.filter((id) => !fl.has(id) && isRef(id)), worseReal = worseAll.filter((id) => !fl.has(id) && !isRef(id));
+  // 悪化が全部揺れる問題（と参考の問題）なら、判断は悪化0（揺れ・参考は別の欄に残す）＝読みの分け方だけ（係の結果は変えない）
   if (kind === "悪化" && worseAll.length && !worseReal.length) kind = "悪化0";
   if (keys.length && !reached.length && (kind === "悪化0" || kind === "少ない")) kind = "届かず";
   // 2026-12-24 #1587 の足し: 種類の付いた守りの比べ（失敗の回を除いた過半数・揺れる問題も入れる）
-  const typed = o.kindsOf ? [...new Set(o.only)].filter((id) => o.kindsOf!(id).length) : [];
+  const typedAll = o.kindsOf ? [...new Set(o.only)].filter((id) => o.kindsOf!(id).length) : [];
+  const typed = typedAll.filter((id) => !isRef(id)); // #1640（2cea51db）: 参考の問題の守りは数えない（守りの種類の比べも竹内さんの基準の問題で）
   const nowV = majorityPass(o.nowRows.filter((r) => !r.err)), baseV = majorityPass(o.baseRows.filter((r) => !r.err));
   const guardPart = o.kindsOf ? {
     guardWorse: typed.filter((id) => baseV.get(id) === true && nowV.get(id) === false),
     guardKindsSeen: [...new Set(typed.filter((id) => nowV.has(id) && baseV.has(id)).flatMap((id) => o.kindsOf!(id)))].sort() as GuardKind[],
   } : {};
+  const refPart = o.ownerOf ? {
+    worseRef, effectRef: effectAll.filter(isRef),
+    guardWorseRef: o.kindsOf ? typedAll.filter((id) => isRef(id) && baseV.get(id) === true && nowV.get(id) === false) : [],
+  } : {};
   return {
     label: o.label, switch: o.switch, onSwitches, claude, at: o.at, kind, verdict: o.verdict.slice(0, 120), effect,
-    guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false && !fl.has(id)), reached, worse: worseReal, worseFlaky, ...guardPart,
+    guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false && !fl.has(id)), reached, worse: worseReal, worseFlaky, ...guardPart, ...refPart,
   };
 }
 

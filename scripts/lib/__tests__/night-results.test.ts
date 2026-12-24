@@ -151,3 +151,51 @@ console.log("night-results: PASS");
   for (const c of ["guard_worse", "guard_unseen"] as const) assert.ok(AUTO_ON_CODES.includes(c) && AUTO_ON_CODE_JA[c], c);
   console.log("night-results guard gate (#1587): PASS");
 }
+
+// 2026-12-24 作業員W2（台帳 #1640・竹内さんの決め c6366918「止める理由にしない（おすすめ）」・KB 2cea51db）: 正解の元が従業員の送信・分からない問題は
+//   良くなった・悪くなったに数えない（参考の欄に並べる）。札なし（none）と竹内さんの基準（owner）は今まで通り数える
+{
+  const own: Record<string, "owner" | "ref" | "none"> = { q10: "owner", q11: "ref", q12: "ref", q13: "none", q14: "ref", q15: "owner", q16: "ref" };
+  const ownerOf = (id: string) => own[id] ?? "none";
+  const kinds: Record<string, Array<"aix_wrong" | "pii" | "promise_drop">> = { q15: ["aix_wrong"], q16: ["promise_drop"] };
+  const kindsOf = (id: string) => kinds[id] ?? [];
+  const env = { ROUTE_MOVE_IN_LATER_SPLIT: "on" };
+  const only = ["q10", "q11", "q12", "q13", "q14", "q15", "q16"];
+  const base = [mk("q10", false), mk("q11", true), mk("q12", true), mk("q13", false), mk("q14", false), mk("q15", true), mk("q16", true)];
+  // 12/23 の rt-on の形: 確かな悪化が全部 参考の問題（従業員・分からない）＝判定は悪化0・参考の欄に並ぶ
+  const now1 = [mk("q10", true, true), mk("q11", false), mk("q12", false), mk("q13", true, true), mk("q14", true, true), mk("q15", true), mk("q16", false)];
+  const g = readGroup({ label: "w2-own", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 2（q11・q12）", worseSure: ["q11", "q12"], only, nowRows: now1, baseRows: base, ownerOf, kindsOf });
+  assert.equal(g.kind, "悪化0", "悪化が全部 参考の問題なら判定は悪化0（止める理由にしない）");
+  assert.deepEqual(g.worse, []); assert.deepEqual(g.worseRef, ["q11", "q12"]);
+  assert.deepEqual(g.effect, ["q10", "q13"], "竹内さんの基準（q10）と札なし（q13・今まで通り）は効いた問題に数える");
+  assert.deepEqual(g.effectRef, ["q14"], "参考の問題の効きは数えず並べる");
+  assert.deepEqual(g.guardWorse, [], "参考の問題（q16）の守りの悪化は数えない");
+  assert.deepEqual(g.guardWorseRef, ["q16"]);
+  assert.deepEqual(g.guardKindsSeen, ["aix_wrong"], "守りの種類の比べも竹内さんの基準の問題で（q16 の約束の取りこぼしは入れない）");
+  // 竹内さんの基準の問題が悪くなれば今まで通り悪化（参考の問題は欄に分ける）
+  const g2 = readGroup({ label: "w2-own2", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 2（q10・q11）", worseSure: ["q10", "q11"], only, nowRows: now1, baseRows: base, ownerOf });
+  assert.equal(g2.kind, "悪化"); assert.deepEqual(g2.worse, ["q10"]); assert.deepEqual(g2.worseRef, ["q11"]);
+  // 札なし（none）の悪化は今まで通り数える（札が付くまでの安全側）
+  const g3 = readGroup({ label: "w2-own3", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 1（q13）", worseSure: ["q13"], only, nowRows: now1, baseRows: base, ownerOf });
+  assert.equal(g3.kind, "悪化"); assert.deepEqual(g3.worse, ["q13"]); assert.deepEqual(g3.worseRef, []);
+  // 揺れる問題と参考の問題が重なれば揺れの欄（今までの読み）
+  const g4 = readGroup({ label: "w2-own4", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 1（q11）", worseSure: ["q11"], flaky: new Set(["q11"]), only, nowRows: now1, baseRows: base, ownerOf });
+  assert.deepEqual(g4.worseFlaky, ["q11"]); assert.deepEqual(g4.worseRef, []); assert.equal(g4.kind, "悪化0");
+  // ownerOf を渡さなければ今まで通り（参考の欄を出さない・参考の問題も数える）
+  const g5 = readGroup({ label: "w2-own5", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化 2（q11・q12）", worseSure: ["q11", "q12"], only, nowRows: now1, baseRows: base, kindsOf });
+  assert.equal(g5.kind, "悪化"); assert.deepEqual(g5.worse, ["q11", "q12"]); assert.equal(g5.worseRef, undefined); assert.equal(g5.effectRef, undefined);
+  assert.deepEqual(g5.effect, ["q10", "q13", "q14"]); assert.deepEqual(g5.guardWorse, ["q16"]);
+  // 自動の段上げ: 参考の問題だけの悪化では断らない・効きが参考の問題だけなら no_effect
+  const gcl = { ...g, label: "w2-own-claude", claude: true, effect: [] as string[] };
+  const d = autoOnCandidates([g, gcl], { staged, pending: new Set(), guardGate: "on", guardKindsRequired: ["aix_wrong"] })[0];
+  assert.equal(d.ok, true, d.why);
+  const onlyRefEffect = readGroup({ label: "w2-own6", switch: "ROUTE_MOVE_IN_LATER_SPLIT", env, at: "t", verdict: "確かな悪化0（比べた 2/2問）", only: ["q14"], nowRows: [mk("q14", true, true)], baseRows: [mk("q14", false)], ownerOf });
+  assert.deepEqual(onlyRefEffect.effect, []); assert.deepEqual(onlyRefEffect.effectRef, ["q14"]);
+  assert.equal(autoOnCandidates([onlyRefEffect, { ...onlyRefEffect, label: "c", claude: true }], { staged, pending: new Set() })[0].code, "no_effect", "効きが参考の問題だけ＝竹内さんの基準で効いていない");
+  // 読み口の配線（ソースの確かめ）
+  const { readFileSync } = require("node:fs") as typeof import("node:fs");
+  const src = readFileSync("scripts/audit-night-results.ts", "utf8");
+  assert.match(src, /ownerStandardIndex\(/); assert.match(src, /ownerOf: \(id: string\) => OWNER_IX!\.of\(id\)/); assert.match(src, /writer-labels\.json/); assert.match(src, /2cea51db/);
+  assert.match(readFileSync("scripts/lib/night-results.ts", "utf8"), /2cea51db/);
+  console.log("night-results owner standard (#1640・2cea51db): PASS");
+}
