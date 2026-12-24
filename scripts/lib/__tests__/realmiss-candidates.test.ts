@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
-import { compareGroups, finalRouteOf, groupMismatchNotes, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -166,6 +166,20 @@ t("点検: DROP が違う＝⚠（候補のファイルを出す）", (() => { c
 t("点検: main がまだ終わっていない（流す役が2本）＝⚠ 比べ直す", (() => { const r = groupMismatchNotes({ ...nm, endedAt: undefined, exit: undefined }, no); return !r.ok && r.notes.some((l) => l.includes("まだ終わっていない")); })());
 t("点検: main が途中で止まった（終わりの番号 0 でない）＝⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 3 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 3")); })());
 t("点検: 控えが無い＝⚠", (() => { const r = groupMismatchNotes(null, no); return !r.ok && r.notes[0].startsWith("⚠ 組の控えが無い"); })());
+
+// ─── 材料が欠けた組・完走（2026-12-24 W2 #1669: 12/23 の晩 main は鍵が要る読みが 220回前後欠け、後の全部 on は材料が揃った・main の終わりの番号 1 で比べ全体が使えない扱い） ───
+{
+  const mr = compareGroups({ table, specs: spec, main: mainRows, on: onRows, matMiss: { main: new Set(["q2"]), on: new Set(["q3"]) } });
+  const mp = (id: string) => mr.pairs.find((p) => p.id === id)!;
+  t("材料: main だけ欠けた問題は良くなったに数えない（訳つき）", mp("q2").move === "比べられない" && !!mp("q2").why?.startsWith(MAT_MISS_WHY) && mp("q2").why!.includes("main だけ") && !mr.miss.better.includes("q2") && !mr.all.sureBetter.includes("q2"));
+  t("材料: 全部 on だけ欠けた問題も比べない", mp("q3").move === "比べられない" && mp("q3").why!.includes("全部 on だけ"));
+  t("材料: 欠けていない問題は今まで通り（q1 は悪くなった）", mp("q1").move === "悪くなった" && mr.guard.worse.join() === "q1");
+  t("材料: 数と読む行（比べた数から外れる）", mr.all.matMiss.join() === "q2,q3" && mr.all.compared === rep.all.compared - 2 && reportLines(mr, { main: "m", on: "o" }).some((l) => l.includes("材料が欠けて比べなかった問題") && l.includes("q2,q3")));
+  t("材料: 欠けた印が空（ファイルが無い）＝今まで通り", compareGroups({ table, specs: spec, main: mainRows, on: onRows, matMiss: { main: new Set(), on: new Set() } }).miss.better.join() === "q2");
+  t("材料: matMissWhyOf の両方・印なし", matMissWhyOf("q9", { main: new Set(["q9"]), on: new Set(["q9"]) })!.includes("両方") && matMissWhyOf("q9", null) === null && matMissWhyOf("q8", { main: new Set(["q9"]), on: new Set() }) === null);
+  t("点検: main の終わりの番号 1 でも全部の問題に結果の行がある（完走）なら比べに使う（12/23 の形）", (() => { const r = groupMismatchNotes({ ...nm, exit: 1, completed: true }, no); return r.ok && r.notes.some((l) => l.includes("完走")); })());
+  t("点検: 完走の印が無い終わりの番号 1 は今まで通り ⚠", (() => { const r = groupMismatchNotes({ ...nm, exit: 1 }, no); return !r.ok && r.notes.some((l) => l.includes("終わりの番号 1")); })());
+}
 
 // ─── 竹内さんの決めの札（決め:<KB>）で分ける（統括役 12/23・7b18f795／a092eb66 の番が全部 on で直るか） ───
 const dTable: TableRowLite[] = [

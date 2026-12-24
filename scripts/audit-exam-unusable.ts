@@ -12,6 +12,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { summarizeNight, repeatedReasons, morningLine, savingHitsOf, parseUsd, UNUSABLE_JA, UNUSABLE_FIX, type RunLite, type RefusalLite, type NightUnusable } from "./lib/exam-unusable";
+import { cmdFactsOf, realmissOnOf } from "./lib/exam-cmd-result";
 import { SWITCH_TARGET_MARK, rowMarksOf } from "./lib/exam-snapshot-need";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { upsertSavingHits } from "../app/lib/exam-savings-server";
@@ -40,14 +41,26 @@ export function collectRuns(o: { pick: (atMs: number) => boolean; months: Readon
     try { const j = JSON.parse(readFileSync(join(q, "done", f), "utf8")) as Record<string, unknown>; if (typeof j.label === "string") reqOf.set(j.label, j); } catch { /* 壊れた依頼は飛ばす */ }
   }
   const runs: RunLite[] = [];
+  // 2026-12-24 作業員W2（#1669 追記）: 先にその晩の結果を全部読む（本物の外れの表の main の組は、対の全部 on の組の比べで使えたかを決める）
+  const resAll: Array<Record<string, unknown>> = [];
   for (const f of existsSync(join(q, "results")) ? readdirSync(join(q, "results")).filter((x) => x.endsWith(".json")) : []) {
     let j: Record<string, unknown>;
     try { j = JSON.parse(readFileSync(join(q, "results", f), "utf8")); } catch { continue; }
     const at = String(j.at ?? ""), label = String(j.label ?? "");
-    if (!label || !at || !o.pick(Date.parse(at))) continue;
+    if (!label || !at || !o.pick(Date.parse(at))) continue; // 2026-12-25 統括役（合流）: W2 #1625 の collectRuns（pick で選ぶ）に #1669 追記の読みを入れた
+    resAll.push(j);
+  }
+  const onOf = realmissOnOf(resAll);
+  for (const j of resAll) {
+    const at = String(j.at ?? ""), label = String(j.label ?? "");
     const req = (reqOf.get(label) ?? null) as RunLite["req"];
-    if (req?.runner && req.runner !== "brain-exam") continue; // tsc・cmd は試験の判断ではない
-    if (typeof j.runner === "string" && j.runner && j.runner !== "brain-exam") continue; // 結果に書いた係の名前（tsc-gh・cmd・det-audit・yardstick）
+    // 2026-12-24 作業員W2（#1669 追記・統括役「結果の付かない回の費用を無駄として数えて」）: 係の cmd の試験（rt-main/rt-on 等）も数える（12/23 は $6.79 が数えられず使えなかった額 $0）。tsc・読むだけの cmd は払わないので数えない
+    const runner = String(req?.runner ?? j.runner ?? "");
+    if (runner === "tsc" || runner === "tsc-remote") continue;
+    const isCmd = runner === "cmd";
+    if (runner && runner !== "brain-exam" && (!isCmd || req?.readOnly)) continue;
+    const cf = isCmd ? cmdFactsOf(j, req?.cwd ?? null, onOf) : null;
+    if (isCmd && !cf!.realmiss && !(parseUsd(j.usd) > 0)) continue; // 払っていない cmd（本物の外れの表でない）は使えた回の割合に入れない
     if (/^tsc /.test(String(j.verdict ?? ""))) continue;
     let reachMarked: number | null = null, reachRows: number | null = null;
     const mark = req?.switch ? SWITCH_TARGET_MARK[req.switch] : undefined;
@@ -57,7 +70,7 @@ export function collectRuns(o: { pick: (atMs: number) => boolean; months: Readon
       reachRows = rows.length;
       reachMarked = rows.filter((r) => Number((rowMarksOf(r) ?? {})[mark] ?? 0) > 0).length;
     }
-    runs.push({ label, verdict: String(j.verdict ?? ""), usd: parseUsd(j.usd), at, req, replanCmd: (j.replan as { cmd?: string } | undefined)?.cmd ?? null, reachMarked, reachRows });
+    runs.push({ label, verdict: String(j.verdict ?? ""), usd: parseUsd(j.usd), at, req: req ?? (isCmd ? { runner: "cmd" } : null), replanCmd: (j.replan as { cmd?: string } | undefined)?.cmd ?? null, reachMarked, reachRows, cmd: cf });
   }
   return runs;
 }

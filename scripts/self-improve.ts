@@ -1190,6 +1190,8 @@ async function main() {
     const { data: ec0 } = await sb.from("quality_daily").select("day, metric, value, detail").eq("scope", "all").like("metric", "exam_cost:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(8);
     const ec = ((ec0 ?? []) as Array<{ day: string; metric: string; value: number | null; detail?: unknown }>).filter((r, _i, a) => r.day === a[0]?.day);
     if (ec.length) lines.push(...(await import("./lib/exam-cost-daily")).examCostMorningLines(ec));
+    // 2026-12-24 作業員W2（#1669 追記）: 2つの数の食い違いの見張り（12/23 は $29.05 と $7.93）
+    if (ec.length) { const gl = (await import("./lib/exam-cost-daily")).examCostGapLine(cost, ec.find((r) => r.metric === "exam_cost:total")?.value ?? null); if (gl) lines.push(gl); }
   }
   // 2026-11-28 作業員L（台帳 #806 お客様のカルテ）: 晩の費用0の仕事（scripts/audit-customer-karte.ts --write）が書いた quality_daily karte:*（一番新しい日）の1行
   if (!only || doCandidates) {

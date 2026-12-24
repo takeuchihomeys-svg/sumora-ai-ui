@@ -1939,6 +1939,14 @@ async function main() {
     const runsPlanned = problems.reduce((sum, x) => sum + (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[x.id] ?? 1)) : REPEAT), 0);
     console.log(`回す前の確かめ: ${problems.length}問・合計 ${runsPlanned}回（ブレイン ${LAYER === "prod" ? 2 : 1}回／回）・見込み 約 $${(runsPlanned * 0.03).toFixed(2)}（DeepSeek・1回 $0.03 の目安）`);
   }
+  // 2026-12-24 作業員W2（#1669 ②・積む前の関所）: 場面の文が審査の事情の網に当たる問題を $0 で数える（deepseek-all では Claude に行く呼び出しが止まる＝その回は比べに使えない）。
+  //   測れる問題が 0、または 10問以上で半分に届かない時だけ流さない（scripts/lib/exam-net-gate.ts・EXAM_NET_GATE=off／shadow・EXAM_NET_GATE_FORCE=1・最後の Claude の回は止めない）
+  {
+    const { sceneNetHits, decideNetGate } = await import("./lib/exam-net-gate");
+    const ng = decideNetGate({ total: problems.length, hits: sceneNetHits(problems), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1" });
+    if (ng.line) console.log(ng.line);
+    if (ng.hold) { refuseRun(ng.line); return; }
+  }
   const DRAFT = problems.some((p) => stageOf(p) === "draft");
   const POST = DRAFT ? (await import("../app/api/generate-reply/route")).POST : null;
   const callsPer = LAYER === "prod" ? 2 : 1;
@@ -2530,6 +2538,8 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     const cst = cas.cassetteStats();
     if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
     if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
+    // 2026-12-24 作業員W2（#1669）: 材料が欠けた問題をファイルに残す（今までは画面の1行だけ）。realmiss-table-run の比べが main と全部 on のどちらかで欠けた問題を「材料が欠けた」に分けて、良くなった・悪くなったに数えない（main を先に回すと main だけ欠ける＝12/23 の比べ）
+    if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), skip: dbSnap.skip, keyed: dbSnap.skipKeyed ?? {}, byProblem: dbSnap.skipKeyedByProblem ?? {} })); } catch { /* 書けなくても試験は続ける */ } }
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
     if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
     if (cst && LABEL) {

@@ -73,6 +73,18 @@ export function tallyRows(rows: ReadonlyArray<ExamRowLite>, specs: ReadonlyMap<s
 }
 const rateOf = (t: ProblemTally | undefined): number | null => (t && t.n ? t.pass / t.n : null);
 export const STAGE_DIFF_WHY = "段が違う";
+/**
+ * 2026-12-24 作業員W2（#1669・12/23 の晩 rt-main-1223 は鍵が要る読みが 220〜230回欠けた・後に流れた rt-on-1223 は 83〜192回）:
+ *   main の組は先に流れるので、新しい問題の「鍵が要る読み」（近い竹内さんの番など）が控えに無いまま回り、その後の解き（係の after）で控えができて、
+ *   後の全部 on の組だけが材料の揃った形で回る＝直りと悪化に材料の差が入る。どちらかの組で欠けた問題は比べない（両方の数には出す）
+ */
+export const MAT_MISS_WHY = "材料が欠けた";
+/** 片方でも鍵が要る読みが欠けた問題の訳（純関数・無ければ null） */
+export function matMissWhyOf(id: string, mm: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null | undefined): string | null {
+  if (!mm) return null;
+  const a = mm.main.has(id), b = mm.on.has(id);
+  return a || b ? `${MAT_MISS_WHY}（${a && b ? "両方" : a ? "main だけ" : "全部 on だけ"}・鍵が要る読みの控えが無かった）` : null;
+}
 /** 2つの組の返信の回の段が違うか（純関数）。片方の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の時だけ（混ざった組・AIX だけの組は比べる） */
 export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null): string | null {
   const kinds = (t: ProblemTally | null) => { const f = t?.froms ?? []; return { noDraft: f.filter((x) => x === "ブレイン（下書きなし）").length, draft: f.filter((x) => x === "下書きの文").length }; };
@@ -83,15 +95,15 @@ export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null):
 }
 
 export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string };
-export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[] };
+export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[]; /** 2026-12-24 W2（#1669）: 片方の組だけ鍵が要る読みが欠けて比べなかった問題 */ matMiss: string[] };
 export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
 
-function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [] }; }
+function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [], matMiss: [] }; }
 function addTo(s: GroupSum, p: PairRow) {
   s.n++;
   if (p.main) { s.mainPass += p.main.pass; s.mainReps += p.main.n; }
   if (p.on) { s.onPass += p.on.pass; s.onReps += p.on.n; }
-  if (p.move === "比べられない") { if (p.why?.startsWith(STAGE_DIFF_WHY)) s.stageDiff.push(p.id); return; }
+  if (p.move === "比べられない") { if (p.why?.startsWith(STAGE_DIFF_WHY)) s.stageDiff.push(p.id); else if (p.why?.startsWith(MAT_MISS_WHY)) s.matMiss.push(p.id); return; }
   s.compared++;
   if (p.move === "良くなった") s.better.push(p.id);
   if (p.move === "悪くなった") s.worse.push(p.id);
@@ -99,12 +111,12 @@ function addTo(s: GroupSum, p: PairRow) {
   if (p.sure === "確かな直り") s.sureBetter.push(p.id);
 }
 /** 2つの組を比べる（純関数）。表の行の順に並べる */
-export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite> }): CompareReport {
+export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite>; /** 2026-12-24 W2: 組ごとの鍵が要る読みが欠けた問題（<label>.matmiss.json） */ matMiss?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null }): CompareReport {
   const tm = tallyRows(o.main, o.specs), to = tallyRows(o.on, o.specs);
   const pairs: PairRow[] = o.table.map((t) => {
     const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
     const a = rateOf(main ?? undefined), b = rateOf(on ?? undefined);
-    const why = a == null || b == null ? null : stageDiffOf(main, on);
+    const why = a == null || b == null ? null : (matMissWhyOf(t.id, o.matMiss) ?? stageDiffOf(main, on));
     if (why) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why };
     const move: PairRow["move"] = a == null || b == null ? "比べられない" : b > a ? "良くなった" : b < a ? "悪くなった" : "同じ";
     const sure: PairRow["sure"] = a == null || b == null ? null : a === 1 && b === 0 ? "確かな悪化" : a === 0 && b === 1 ? "確かな直り" : null;
@@ -131,7 +143,7 @@ export function sumLine(name: string, s: GroupSum): string {
   return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
 }
 /** 組の控え（realmiss-table-run が流す前に書き、終わったら endedAt・exit を足す）のうち比べに要る所 */
-export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null };
+export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回の全部の問題に結果の行がある（終わりの番号 1 がテストの歯止めだけの時の見分け） */ completed?: boolean };
 /** 2つの組の違いが「候補の on/off だけ」かを比べる前に点検する（純関数）。ok＝食い違い無し・notes＝読む行（⚠ は比べの読み方が変わる物）
  *  ・DROP の指紋が違う＝外した名前の一覧が違う（候補のファイルが2つ）
  *  ・版が違う＝2つの組の間に作業ツリーが動いた（--follow-main で main が進んだ等）＝直りと悪化に版の差も入る
@@ -146,6 +158,9 @@ export function groupMismatchNotes(main: GroupNoteLite | null, on: GroupNoteLite
   if (main.head && on.head && main.head !== on.head) { ok = false; notes.push(`⚠ 版が違う（main ${main.head}・全部 on ${on.head}）＝直りと悪化に版の差も入る（同じ版で流し直すか、違う所を読んでから決める）`); }
   else if (main.head && on.head) notes.push(`  版 ${main.head}＝2つの組は同じ版`);
   if (!main.endedAt) { ok = false; notes.push("⚠ main の組がまだ終わっていない（全部 on が先に終わった）＝途中の結果で比べた・main が終わったら --compare で比べ直す"); }
+  // 2026-12-24 作業員W2（#1669）: brain-exam はテストの歯止めで止めた呼び出し（審査の事情の網で Claude に行く物）が1回でもあると終わりの番号 1 にする（llm-test-harness）。
+  //   12/23 の晩は全部の問題が流れきっていても main の 1 で「途中で止まった」と読まれ、比べ全体が使えない扱いになった。結果の行が全部ある組は完走として比べる（止まった問題は失敗の回として数えない）
+  else if (main.exit != null && main.exit !== 0 && main.completed) notes.push(`  main の組は完走（終わりの番号 ${main.exit}＝テストの歯止めで止めた呼び出しあり・その回は失敗として比べに入れない）`);
   else if (main.exit != null && main.exit !== 0) { ok = false; notes.push(`⚠ main の組の終わりの番号 ${main.exit}（費用の上限・時間切れ等で途中で止まった）＝流れなかった問題は比べに入らない`); }
   return { ok, notes };
 }
@@ -175,5 +190,6 @@ export function reportLines(r: CompareReport, labels: { main: string; on: string
   if (r.notRun.main.length || r.notRun.on.length) out.push(`  流れなかった問題: main ${r.notRun.main.length}（${ids(r.notRun.main)}）・on ${r.notRun.on.length}（${ids(r.notRun.on)}）`);
   const sk = (s: Record<string, number>) => Object.entries(s).map(([k, v]) => `${k} ${v}`).join("・") || "なし";
   out.push(`  数えなかった回: main ${sk(r.skips.main)}／on ${sk(r.skips.on)}`);
+  if (r.all.matMiss.length) out.push(`  材料が欠けて比べなかった問題（片方でも鍵が要る読みの控えが無かった）: ${r.all.matMiss.length}（${ids(r.all.matMiss, 30)}）`);
   return out;
 }
