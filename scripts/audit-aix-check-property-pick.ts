@@ -41,36 +41,40 @@ type AixDb = { conversation_id: string; created_at: string; aix_type: string };
 type MsgDb = { id: string; conversation_id: string; created_at: string; text: string | null; is_aix_generated: boolean | null };
 
 async function main() {
+  const t0 = Date.now();
+  let reads = 0; // 読みの回数（頁ごとに1回・統括役 12/24「かかった秒と読みの回数を台帳 #1627 と結果の報告に書く」）
   const since = new Date(Date.now() - days * 864e5).toISOString();
   const genSince = new Date(Date.now() - (days + 1) * 864e5).toISOString();
 
   // ① 送った AIX【物件確認した】
-  const sendsDb = await fetchAllRows<SendDb>((a, b) => sb.from("aix_usage_logs")
+  const sendsDb = await fetchAllRows<SendDb>((a, b) => (reads++, sb.from("aix_usage_logs")
     .select("id, conversation_id, created_at, sent_at, check_pattern, property_names, prefill, generated_text, was_edited")
-    .eq("aix_type", "property_check_result").gte("created_at", since).order("created_at").order("id").range(a, b), { label: "aix_usage_logs(check)" });
+    .eq("aix_type", "property_check_result").gte("created_at", since).order("created_at").order("id").range(a, b)), { label: "aix_usage_logs(check)" });
   const sends: Array<CheckSendRow & { edited: boolean | null }> = sendsDb.filter((r) => notTest(r.conversation_id)).map((r) => ({
     id: r.id, conversation_id: r.conversation_id, at: r.sent_at ?? r.created_at, check_pattern: r.check_pattern,
     property_names: r.property_names, prefill: r.prefill, text: r.generated_text, edited: r.was_edited,
   }));
   // ② 生成
-  const gensDb = await fetchAllRows<GenDb>((a, b) => sb.from("aix_generate_log")
+  const gensDb = await fetchAllRows<GenDb>((a, b) => (reads++, sb.from("aix_generate_log")
     .select("id, conversation_id, created_at, check_pattern, generated_text, pn:conditions_snapshot->property_names")
-    .eq("action_type", "property_check_result").gte("created_at", genSince).order("created_at").order("id").range(a, b), { label: "aix_generate_log(check)" });
+    .eq("action_type", "property_check_result").gte("created_at", genSince).order("created_at").order("id").range(a, b)), { label: "aix_generate_log(check)" });
   const gens: CheckGenRow[] = gensDb.filter((r) => notTest(r.conversation_id)).map((r) => ({
     id: r.id, conversation_id: r.conversation_id, at: r.created_at, check_pattern: r.check_pattern,
     names: Array.isArray(r.pn) ? (r.pn as unknown[]).map((x) => String(x ?? "")).filter(Boolean) : null, text: r.generated_text,
   }));
   // ③ ほかの AIX の送信
-  const aixDb = await fetchAllRows<AixDb>((a, b) => sb.from("aix_usage_logs").select("conversation_id, created_at, aix_type")
-    .gte("created_at", genSince).order("created_at").order("id").range(a, b), { label: "aix_usage_logs(all)" });
+  const aixDb = await fetchAllRows<AixDb>((a, b) => (reads++, sb.from("aix_usage_logs").select("conversation_id, created_at, aix_type")
+    .gte("created_at", genSince).order("created_at").order("id").range(a, b)), { label: "aix_usage_logs(all)" });
   const allAix = aixDb.filter((r) => notTest(r.conversation_id));
   const otherAix: TimedRow[] = allAix.filter((r) => r.aix_type !== "property_check_result").map((r) => ({ conversation_id: r.conversation_id, at: r.created_at }));
   const checkSends: TimedRow[] = sends.map((s) => ({ conversation_id: s.conversation_id, at: s.at }));
   // ④ 手打ちの確認の結果（広い網で読んで、台帳と同じ見分け findConfirmReportSentence で絞る）
-  const msgDb = await fetchAllRows<MsgDb>((a, b) => sb.from("messages").select("id, conversation_id, created_at, text, is_aix_generated")
+  //   統括役 12/24「日付の範囲（30日）を先に付けてから ilike を当てる。表の全部に ilike を当てない」: EXPLAIN（12/24）で idx_messages_created_at の範囲（約4,700行）を
+  //   先に引き、sender と ilike はその行だけに当たる形（Bitmap Index Scan→Filter）を確かめた。gte を外したり or を先の読みに移したりしない
+  const msgDb = await fetchAllRows<MsgDb>((a, b) => (reads++, sb.from("messages").select("id, conversation_id, created_at, text, is_aix_generated")
     .eq("sender", "staff").gte("created_at", since)
     .or("text.ilike.%確認%,text.ilike.%調べ%,text.ilike.%との事%,text.ilike.%とのこと%,text.ilike.%募集%,text.ilike.%申込%,text.ilike.%問い合わせ%,text.ilike.%交渉%")
-    .order("created_at").order("id").range(a, b), { label: "messages(staff)" });
+    .order("created_at").order("id").range(a, b)), { label: "messages(staff)" });
   const aixByConv = new Map<string, number[]>();
   for (const r of allAix) aixByConv.set(r.conversation_id, [...(aixByConv.get(r.conversation_id) ?? []), ms(r.created_at)]);
   const nearAix = (cid: string, at: string) => (aixByConv.get(cid) ?? []).some((x) => Math.abs(x - ms(at)) <= 3 * 60_000);
@@ -169,11 +173,13 @@ async function main() {
   console.log(`  AIX を開かず手打ち（前120分に生成なし）: ${noAix.length}（募集状況 ${av}・それ以外 ${noAix.length - av}）`);
   console.log(`  比べ: AIX【物件確認した】の送信 ${N} に対して手打ち ${noAix.length}（AIX を使った割合 ${pct(N, N + noAix.length)}）`);
 
+  const sec = Math.round((Date.now() - t0) / 100) / 10;
+  console.log(`\n読み ${reads}回・${sec}秒（1回でも 5xx・時間切れなら、そこで止まり exit 1）`);
   if (has("list")) { console.log("\n--list（id8・物件名は画面だけ）"); for (const l of listOut) console.log("  " + l); }
   const jsonPath = arg("json");
   if (jsonPath) {
     writeFileSync(jsonPath, JSON.stringify({
-      days, since, sends: N, multi, edited, kinds: Object.fromEntries(kinds), mismatch, mismatchBase,
+      days, since, reads, sec, sends: N, multi, edited, kinds: Object.fromEntries(kinds), mismatch, mismatchBase,
       byPattern: Object.fromEntries([...byPattern].map(([k, m]) => [k, Object.fromEntries(m)])),
       bySource: Object.fromEntries([...bySource].map(([k, m]) => [k, Object.fromEntries(m)])),
       byWeek: Object.fromEntries(byWeek), genChange: gch, sessions: sessions.length, sessionUse: Object.fromEntries(use),
