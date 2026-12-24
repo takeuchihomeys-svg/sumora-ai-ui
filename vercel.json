@@ -184,6 +184,10 @@
       "schedule": "0 1,5,10 * * *"
     },
     {
+      "path": "/api/cron/fold-knowledge-usage",
+      "schedule": "15 17 * * *"
+    },
+    {
       "path": "/api/cron/update-knowledge",
       "schedule": "30 17 * * *"
     },
@@ -374,10 +378,6 @@
     {
       "path": "/api/cron/curate-design-knowledge",
       "schedule": "17 1 * * 1"
-    },
-    {
-      "path": "/api/cron/update-template-suggest-quality",
-      "schedule": "0 2 * * 1"
     },
     {
       "path": "/api/cron/classify-area-modes",
