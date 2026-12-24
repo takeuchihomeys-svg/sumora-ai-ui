@@ -22,6 +22,7 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
+import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -80,6 +81,8 @@ export type FlowFacts = {
     /** 毎日の回の種類ごとの数え（result_json.coverage・新しい順・12/24 夜 W1 #1635）。読めなければ null・前の版の回は coverage が null */
     coverage?: Array<{ at: string; coverage: unknown }> | null;
   } | null;
+  /** 試験の問題の書き手の札（12/24 夜 W1・#1649・writer-labels.json の数・札の付かない問題と最初の時刻・problems.json の更新の時刻）。札の表が無ければ null */
+  writerLabels?: WriterLabelFacts;
   /** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric を日（主の日）ごとに・新しい順に10日まで。読めなければ null */
   ownerTurnN?: Array<{ day: string; n: Record<string, number | null> }> | null;
   /** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 窓を過ぎた見込み（細い物を除く）・そのうち pending・細い（n<MIN_N）で外した物・
@@ -628,6 +631,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "抜けた所の8字の id を scripts/second-takeuchi-import.ts --since=<窓の頭> --until=<窓の尻> --coverage で確かめ、窓を広げて埋める（--days=8 --write の後にもう一度 --coverage）。数え切れない時は result_json.coverage.why（時間切れ・読みの誤り・読んだ数と行き先の和の差）",
     judge: (f) => (f.secondTakeuchi ? st2CoverageVerdict(f.secondTakeuchi.coverage ?? []) : { state: "unknown", why: "第2の竹内の表を読めなかった（表がまだ無い＝DDL の前か、読みの誤り）" }),
+  },
+  {
+    // 12/24 夜 W1（#1649・竹内さんの決め be7569b1・統括役 12/24 夜）: 試験の595問のうち、W2 の書き手の札は100問・writer の欄は5問だけで、
+    //   竹内さんの番か従業員の番か分からないまま、従業員がした事も正解にして判定していた（11/04 の決め 41dadfe6「試験の正解は竹内さん本人の番だけ」）。
+    //   札と作り直しの印は scripts/brain-exam/writer-labels.json だけに置き、毎晩の係の仕事で付ける（problems.json は W2 の物＝触らない）
+    id: "exam_writer_labels",
+    label: "試験の問題に書き手の札（竹内さん・従業員・分からない）と作り直しの印が毎晩付いている",
+    must: "writer-labels.json の最後の晩が50時間以内・2晩続けて札の付かない問題が無い（札は問題の中身の印が同じ時だけ使う）",
+    owner: "統括役",
+    next: "止まり: 係の晩の費用0の仕事の出力（night-out/<晩>/exam-writer-labels.txt）を見る。札の付かない問題: messages の読みの誤りを見てから、係の作業ツリーで npx tsx --env-file=.env.local scripts/exam-writer-labels.ts --write を流し直す",
+    judge: (f) => writerLabelVerdict(f.writerLabels ?? undefined, f.nowMs),
   },
   {
     // 12/24 の実物（#1600）: 朝の報告の「返信の一致（竹内さんの番）」は reply_match（takeuchi）の1日の値で、12/21〜23 は3日続けて0番・12/10〜23 の14日のうち7日が0番だった。

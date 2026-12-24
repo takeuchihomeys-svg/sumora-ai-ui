@@ -21,6 +21,9 @@ export function nightZeroCostSteps(jsonPath: string): Array<{ name: string; args
     { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },
     // 2026-11-30 作業員A（#657・統括役の頼み）: 試験の問題で「今どこ」の読み違いの多い組（手元の写しだけ・DB を読まない・ファイルだけ）
     { name: "試験の問題の今どこの読み違い（exam-route-misread.json）", args: ["scripts/audit-exam-route-misread.ts", "--days=14", `--json=${jsonPath}.exam-route-misread.json`], timeoutMin: 5 },
+    // 2026-12-24 夜 作業員W1（#1649・竹内さんの決め be7569b1・統括役 12/24 夜「札を付ける台本は毎晩、係の予定で回す」）: 問題ごとの書き手の札と作り直しの印（scripts/brain-exam/writer-labels.json だけ・
+    //   材料で決まらない問題だけ messages を1問1回読む・2回目からは変わった問題と7日たった分からないだけ）。流れの点検 exam_writer_labels が見る
+    { name: "試験の問題の書き手の札（writer-labels.json）", args: ["scripts/exam-writer-labels.ts", "--write"], timeoutMin: 10 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
     { name: "地図の先読みの当たり（quality_daily）", args: ["scripts/audit-route-backplan-hit.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-26 作業員A（#745 の直し④）: 竹内さんの先読みとの一致（主の物差し・竹内さん本人の文を軽く読む）

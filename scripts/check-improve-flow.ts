@@ -14,7 +14,7 @@
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
@@ -24,6 +24,7 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 
 const H = 3_600_000, D = 24 * H;
@@ -118,6 +119,21 @@ export function brainExamResultDirs(cacheRoot = examCacheRoot(), cwd = process.c
   const names = String(env.EXAM_SYNC_WORKTREES ?? "exam-night").split(",").map((s) => s.trim()).filter(Boolean);
   const dirs = [...names.map((n) => join(repo, ".claude", "worktrees", n, "scripts", "brain-exam", "results")), join(cwd, "scripts", "brain-exam", "results")];
   return [...new Set(dirs)];
+}
+
+/** 試験の問題の書き手の札（12/24 夜 W1・#1649）: 係の作業ツリーの scripts/brain-exam/writer-labels.json（札の表だけ読む・problems.json は更新の時刻だけ＝50MB を読まない）。
+ *  先に見つかった置き場の物を使う（係の作業ツリー → 今の作業ツリー）。無ければ null */
+export function writerLabelFacts(dirs = brainExamResultDirs().map((d) => dirname(d))): FlowFacts["writerLabels"] {
+  for (const dir of dirs) {
+    const f = join(dir, "writer-labels.json");
+    if (!existsSync(f)) continue;
+    try {
+      let mt: number | null = null;
+      try { mt = statSync(join(dir, "problems.json")).mtimeMs; } catch { mt = null; }
+      return writerLabelFactsOf(JSON.parse(readFileSync(f, "utf8")) as ExamWriterLabelsFile, mt);
+    } catch { return null; }
+  }
+  return null;
 }
 
 /** 直近48時間の試験の回ごとの、全部の回でブレインが null の問題（2026-12-24 W1・12/23 晩 main の組だけ null 48問に誰も気づかなかった）。
@@ -556,6 +572,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     workers,
     metrics,
     secondTakeuchi,
+    writerLabels: writerLabelFacts(),
     ownerTurnN,
     forecastHealth,
     cronJobs,

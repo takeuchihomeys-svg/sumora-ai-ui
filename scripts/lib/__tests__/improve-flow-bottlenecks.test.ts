@@ -34,6 +34,7 @@ const green: FlowFacts = {
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
   secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0, coverage: [{ at: "2026-12-22T20:20:00Z", coverage: { from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete: true, why: [], built: 120, inTable: 120, missing: {}, missing8: {}, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 } }] },
+  writerLabels: { builtAt: "2026-12-22T13:00:00Z", problems: 595, counts: { "writer:takeuchi": 162, "writer:employee": 103, "writer:unknown": 330, "rebuild:pending": 433 }, unlabeled: [], problemsMtime: null },
   ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
   forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
@@ -273,6 +274,11 @@ t("実物⑮: 物差しが 12/08 1,521行 → 12/22 134行＝赤・消えた種�
 });
 // 12/24 W1: 第2の竹内の取り込み（表が無い＝？・成功が26時間を超える／まだ無い＝赤・採点待ち4件＝赤）
 t("第2の竹内: 表が無い（DDL の前）＝？", () => assert.equal(st({ ...green, secondTakeuchi: null }, "second_takeuchi_import").state, "unknown"));
+// 12/24 夜 W1（#1649）: 試験の問題の書き手の札。表が無い＝？・最後の晩が50時間より前＝赤・2晩続けて札の付かない問題＝赤
+t("書き手の札: 表が無い＝？", () => assert.equal(st({ ...green, writerLabels: null }, "exam_writer_labels").state, "unknown"));
+t("書き手の札: 最後の晩が50時間より前＝赤", () => assert.equal(st({ ...green, writerLabels: { ...green.writerLabels!, builtAt: "2026-12-20T20:00:00Z" } }, "exam_writer_labels").state, "bad"));
+t("書き手の札: 2晩続けて札の付かない問題＝赤", () => { const r = st({ ...green, writerLabels: { ...green.writerLabels!, unlabeled: [{ id: "q512", since: "2026-12-21T13:00:00Z" }] } }, "exam_writer_labels"); assert.equal(r.state, "bad"); assert.match(r.why, /q512/); });
+t("書き手の札: 札の付かない問題が1晩だけ＝緑（数を出す）", () => { const r = st({ ...green, writerLabels: { ...green.writerLabels!, unlabeled: [{ id: "q512", since: "2026-12-22T13:00:00Z" }] } }, "exam_writer_labels"); assert.equal(r.state, "ok"); assert.match(r.why, /札の無い問題 1/); });
 // 12/24 夜 W1（#1635）: 種類ごとの数え。2回続けて同じ所が抜けたら赤・1回は待つ・数えた回が無ければ？
 {
   const cov = (missing: Record<string, number>, complete = true) => ({ from: "2026-12-14T20:20:00Z", to: "2026-12-21T20:20:00Z", complete, why: complete ? [] : ["時間切れ"], built: 120, inTable: 119, missing, missing8: { sent_line: ["msg:00000001"] }, noTarget: 0, identityGaps: {}, unknownWriter: null, ms: 900 });
