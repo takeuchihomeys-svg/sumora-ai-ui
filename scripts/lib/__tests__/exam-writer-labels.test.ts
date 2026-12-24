@@ -2,9 +2,10 @@
 // 2026-12-24 夜 作業員W1（台帳 #1649）: 試験の問題の書き手の札（材料が先・決まらない問題だけ messages）・中身の印・作り直しの印・流れの点検の判定。値はすべて合成
 import {
   writerFromMaterials, staffSendWindow, writerFromSend, needsLookup, buildWriterLabels, validLabelOf, writerLabelFactsOf, writerLabelVerdict, problemHash,
-  answerFromOf, moveIn, isOwnerStandard, UNKNOWN_RECHECK_DAYS, WRITER_LABELS_VERSION, type ExamWriterLabelsFile, type ExamSpecLite,
+  answerFromOf, moveIn, isOwnerStandard, UNKNOWN_RECHECK_DAYS, WRITER_LABELS_VERSION, lookupCapOf, lookupReadSecsOf, WRITER_LOOKUP_READ_SECS, type ExamWriterLabelsFile, type ExamSpecLite,
 } from "../exam-writer-labels";
 import { problemHash as examProblemHash } from "../brain-exam-baseline";
+import { nightZeroCostSteps } from "../exam-night-jobs";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -155,6 +156,17 @@ console.log("出所の文だけの竹内さん（12/24 統括役: 端末で分�
   t("札の竹内さんは引いた結果があっても札のまま", g.q66.writer === "takeuchi" && g.q66.how === "tag");
   const f = buildWriterLabels({ problems: pr, prev: { _note: "", version: WRITER_LABELS_VERSION, builtAt: "2026-12-24T14:30:00.000Z", problemsPath: "p", problems: pr.length, counts: {}, labels: g } satisfies ExamWriterLabelsFile, lookups: new Map(), nowIso: "2026-12-25T14:30:00.000Z", problemsPath: "p" }).labels;
   t("次の晩に引かなくても、前に引いた従業員の札は残る（材料の竹内さんに戻さない）", f.q60.writer === "employee" && f.q60.how === "msg" && f.q60.answerFrom === "employee_send");
+}
+
+{
+  console.log("読みの既定（#1677 の 1・上限なし＝時間の枠の中で全部）");
+  t("--max-lookups が無い・空 → 上限なし", lookupCapOf(undefined) === Infinity && lookupCapOf("") === Infinity && lookupCapOf(" ") === Infinity);
+  t("--max-lookups=700 は 700・0 と負は読まない・字は上限なし", lookupCapOf("700") === 700 && lookupCapOf("0") === 0 && lookupCapOf("-3") === 0 && lookupCapOf("abc") === Infinity && lookupCapOf("12.7") === 12);
+  t("上限なしの slice は全部（12/24 夜の 400 で切れた形にならない）", Array.from({ length: 593 }, (_, i) => i).slice(0, lookupCapOf(undefined)).length === 593);
+  t("時間の枠: 既定・0 以下と字は既定・正の数はその秒", lookupReadSecsOf(undefined) === WRITER_LOOKUP_READ_SECS && lookupReadSecsOf("0") === WRITER_LOOKUP_READ_SECS && lookupReadSecsOf("x") === WRITER_LOOKUP_READ_SECS && lookupReadSecsOf("120") === 120);
+  const step = nightZeroCostSteps("x.json").find((s) => s.args[0] === "scripts/exam-writer-labels.ts");
+  t("係の晩の仕事は書き手の札を --write で流し、上限を旗で決め打ちしない", !!step && step.args.includes("--write") && !step.args.some((a) => a.startsWith("--max-lookups")), JSON.stringify(step?.args));
+  t("読みの時間の枠（＋読み込みの余り60秒）が係の晩の仕事の時間切れより短い", !!step && WRITER_LOOKUP_READ_SECS + 60 < step.timeoutMin * 60, `${WRITER_LOOKUP_READ_SECS}+60 vs ${step?.timeoutMin}分`);
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);

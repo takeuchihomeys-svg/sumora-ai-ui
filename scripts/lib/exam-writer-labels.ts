@@ -161,6 +161,24 @@ export function writerFromSend(sends: ReadonlyArray<StaffSendIn> | null): { writ
 
 /** 分からない札を引き直す間（staff_writer は後から端末の書き手で埋まる事がある） */
 export const UNKNOWN_RECHECK_DAYS = 7;
+/**
+ * messages の読みの既定（2026-12-25 W1 #1677 の 1・統括役「1回だけの旗ではなく、コードの既定を直してください」）:
+ *   上限なし＝時間の枠（WRITER_LOOKUP_READ_SECS）の中で、読む問題が全部そろうまで読む。--max-lookups=<n> は上限を付けたい時だけ。
+ *   12/24 夜は既定 400 で 93問が読み残し（lookup_failed）のまま朝に出た（--max-lookups=700 で全部そろった）。
+ *   枠は係の晩の仕事の時間切れ（exam-night-jobs の 10分）の内側（試験が止める）。2回目の晩からは変わった問題と7日たった分からないだけ読む
+ */
+export const WRITER_LOOKUP_READ_SECS = 420;
+/** --max-lookups の値 → 上限。無い・空・字＝上限なし（Infinity）・0 以下＝読まない */
+export function lookupCapOf(v: string | undefined): number {
+  if (v == null || v.trim() === "") return Infinity;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : Infinity;
+}
+/** --max-read-secs の値 → 読みの時間の枠（秒）。無い・0 以下・字＝既定 */
+export function lookupReadSecsOf(v: string | undefined): number {
+  const n = Number(v);
+  return v != null && v.trim() !== "" && Number.isFinite(n) && n > 0 ? n : WRITER_LOOKUP_READ_SECS;
+}
 const MSG_HOWS: ReadonlySet<ExamWriterHow> = new Set<ExamWriterHow>(["msg", "msg:unsure", "msg:none"]);
 /**
  * この問題の札を引き直す（messages を読む）か。材料で竹内さんと決まる問題・印が同じで messages で決まっている問題は読まない。
