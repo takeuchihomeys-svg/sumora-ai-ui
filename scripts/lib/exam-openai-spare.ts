@@ -91,6 +91,35 @@ function p75(xs: number[]): number | null {
   const s = [...xs].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.ceil(0.75 * s.length) - 1)];
 }
+/**
+ * 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+ *   名簿の問題は1回の答えの全部の呼び出しを OpenAI の余りで答える（app/lib/exam-spare-problem.ts）＝1回の答えの見込みはブレインの段と下書きの段で分ける。
+ *   12/24 の rt-main-1224r-m: DeepSeek 264回／回 58＝ブレインの段 約 4.6回・下書きの段は書き手 1回＋最後の確かめ 約 4.3回を足す
+ */
+export const SPARE_CALLS_PER_REP_BRAIN = 5;
+export const SPARE_CALLS_PER_REP_DRAFT = 11;
+export type SpareAssign = { ids: string[]; skipped: string[]; netN: number; estCalls: number; maxCalls: number; groups: number; line: string };
+/**
+ * 名簿を決める（純）。網に当たる問題（netIds・呼ぶ側の順＝表の組み方の順 外れ→足した問題→守り）を前から、見込み（回×1回の答え×組の数）が関所の回数に収まる物だけ取る。
+ *   収まらない問題は飛ばして次を見る（同じ入力なら同じ名簿＝main と全部 on で同じ）。groups＝この名簿で流す組の数（本物の外れの表は main と全部 on の 2）
+ */
+export function assignSpareProblems(i: { netIds: readonly string[]; repsOf?: (id: string) => number; draftIds?: ReadonlySet<string>; maxCalls: number; groups: number }): SpareAssign {
+  const groups = Math.max(1, Math.floor(Number(i.groups) || 1));
+  const maxCalls = Math.max(0, Math.floor(Number(i.maxCalls) || 0));
+  const net = [...new Set(i.netIds.map((x) => String(x).trim()).filter(Boolean))];
+  const ids: string[] = [], skipped: string[] = [];
+  let estCalls = 0;
+  for (const id of net) {
+    const reps = Math.max(1, Math.floor(Number(i.repsOf?.(id) ?? 1) || 1));
+    const c = reps * (i.draftIds?.has(id) ? SPARE_CALLS_PER_REP_DRAFT : SPARE_CALLS_PER_REP_BRAIN) * groups;
+    if (estCalls + c <= maxCalls) { ids.push(id); estCalls += c; } else skipped.push(id);
+  }
+  const head = `OpenAI の余り（問題ごとに決まった送り先・${groups > 1 ? "main と全部 on で同じ名簿" : "この回の名簿"}）`;
+  const list = (xs: string[]) => `${xs.slice(0, 12).join(",")}${xs.length > 12 ? ` ほか ${xs.length - 12}` : ""}`;
+  const line = !net.length ? `${head}: 網に当たる問題 0＝名簿なし`
+    : `${head}: 網に当たる ${net.length}問のうち ${ids.length}問を OpenAI で${ids.length ? `（${list(ids)}）` : ""}・見込み ${estCalls}回／関所の回数 ${maxCalls}（1回の答え ブレイン ${SPARE_CALLS_PER_REP_BRAIN}・下書き ${SPARE_CALLS_PER_REP_DRAFT} 回×${groups}組）${skipped.length ? `・回数の外 ${skipped.length}（${list(skipped)}＝両方の組で網に当たれば止まる＝審査の事情で測れない）` : ""}`;
+  return { ids, skipped, netN: net.length, estCalls, maxCalls, groups, line };
+}
 /** 網に当たる問題のうち、余りの回数で測れる見込みの問題の数 */
 export function spareProblemsOf(maxCalls: number, reps: number): number {
   return Math.max(0, Math.floor(Math.max(0, maxCalls) / (SPARE_CALLS_PER_PROBLEM * Math.max(1, reps))));
@@ -143,29 +172,13 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   return { ...out, ...n0, hold: false, apply, why: null, line: `${head}: ${body}→ ${tonight}→ 回数 ${maxCalls}${apply ? "" : "（数えるだけ・回数は 0 のまま）"}` };
 }
 
-// ─── 1回の依頼の中の分け方（前（main）を作る子は塊ごとに別の process＝数えが別） ───────────────────────────────
-/**
- * 2026-12-25 作業員W2（#1680）: 関所が決めた回数（total）を、今の回と前（main）を作る子で分ける（比べは両方の答えが要る＝半分ずつ）。
- *   子は塊ごとに別の process で、回数の数え（examSpareCallsTaken）も別＝子に同じ値を渡すと塊の数だけ回数が増える。だから子の分は親が持ち、塊の子が使った分を引いて次の子に渡す
- */
-export function splitSpareCalls(total: number, withMainChild: boolean): { mine: number; child: number } {
-  const t = Math.max(0, Math.floor(Number(total) || 0));
-  const child = withMainChild ? Math.floor(t / 2) : 0;
-  return { mine: t - child, child };
-}
-/** 子の記録（runs.jsonl）からその子（route）が余りの道で使った回数。無い・読めなければ null（呼ぶ側は「全部使った」とみる＝多めに数える側） */
-export function spareTakenOf(lines: ReadonlyArray<Pick<SpareRunLine, "route" | "spareTaken">>, route: string): number | null {
-  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].route === route) { const n = lines[i].spareTaken; return n == null || !Number.isFinite(n) ? null : Math.max(0, Math.floor(n)); }
-  return null;
-}
-/** 子に渡した後の残り（使った回数が分からない時は 0＝もう渡さない） */
-export function spareChildLeftAfter(left: number, used: number | null): number {
-  return used == null ? 0 : Math.max(0, Math.floor(left) - Math.max(0, Math.floor(used)));
-}
-
 // ─── 見張り（流れの点検の1行・improve-flow-bottlenecks の exam_openai_spare） ───────────────────────────────
 /** 試験の1回の記録（llm-test-harness の終わりに exam-cache/openai-spare/runs.jsonl へ1行） */
-export type SpareRunLine = { at: string; route: string; blockedScreening: number; openaiCalls: number; openaiUsd: number; spareOn: boolean; spareTaken: number | null; spareMax: number | null };
+export type SpareRunLine = { at: string; route: string; blockedScreening: number; openaiCalls: number; openaiUsd: number; spareOn: boolean; spareTaken: number | null; spareMax: number | null;
+  /** 2026-12-25 W2（#1680 ③）: problem＝送り先を問題ごとに決めた名簿の回・call＝回数の数えの回（前の形）。無い＝前の形の記録 */ spareMode?: "problem" | "call" | null;
+  /** 名簿の問題の数 */ spareAssigned?: number | null;
+  /** 名簿の問題の回なのに網で止めた呼び出し（1回の答えの上限・道の抜け） */ blockedAssigned?: number | null;
+  /** 1回の答えの上限で断った呼び出し */ spareCapped?: number | null };
 /** 関所の1回の記録（exam-cache/openai-spare/gate.jsonl へ1行） */
 export type SpareGateLine = { at: string; label: string | null; mode: SpareMode; hold: boolean; why: string | null; spareUsd: number | null; nightCapUsd: number; maxCalls: number };
 export type ExamSpareFact = { runs: SpareRunLine[]; gates: SpareGateLine[] };
@@ -181,11 +194,16 @@ export function examSpareVerdict(f: ExamSpareFact | null | undefined, nowMs: num
   const oa = runs.reduce((a, r) => a + Math.max(0, r.openaiCalls), 0);
   const base = `${SPARE_WATCH_HOURS}時間の試験 ${runs.length}回: 審査の事情で止まった呼び出し ${blocked}・OpenAI ${oa}回`;
   if (!blocked) return { state: "ok", why: base };
-  const leak = runs.filter((r) => r.spareOn && r.blockedScreening > 0 && r.spareMax != null && (r.spareTaken ?? 0) < r.spareMax);
+  // 2026-12-25 W2（#1680 ③）: 名簿の回は「名簿の問題なのに止まった」だけが抜け（名簿の外の問題が止まるのは main と on で同じ＝余りの回数の外）
+  const leakAssigned = runs.filter((r) => r.spareOn && r.spareMode === "problem" && (r.blockedAssigned ?? 0) > 0);
+  if (leakAssigned.length) return { state: "bad", why: `${base}＝名簿の問題（main と全部 on で同じ送り先）なのに網で止まった回 ${leakAssigned.length}（${leakAssigned.slice(0, 3).map((r) => `${r.route.replace(/^script:/, "")} ${r.blockedAssigned}回${r.spareCapped ? `・上限で断った ${r.spareCapped}` : ""}`).join("・")}）＝1回の答えの上限（EXAM_OPENAI_SPARE_PER_REP_MAX）・晩の途中で試験の線に届いた（examOpenaiStopWhy）・余りの道の抜け（app/lib/llm-alt-provider.ts）のどれか＝その問題は main と全部 on で送り先がそろわない` };
+  const leak = runs.filter((r) => r.spareOn && r.spareMode !== "problem" && r.blockedScreening > 0 && r.spareMax != null && (r.spareTaken ?? 0) < r.spareMax);
   if (leak.length) return { state: "bad", why: `${base}＝余りの上限の内なのに止まった回 ${leak.length}（${leak.slice(0, 3).map((r) => r.route.replace(/^script:/, "")).join("・")}）＝余りの道の抜け（app/lib/llm-alt-provider.ts の examSpareTarget の前で Claude に回る道を探す）` };
   if (!runs.some((r) => r.spareOn)) return { state: "bad", why: `${base}＝余りの道が off（EXAM_OPENAI_SPARE=on で OpenAI の余りの内で測れる・竹内さんの決め KB 061d883d）` };
   const g = [...f.gates].filter((x) => Date.parse(x.at) >= since).sort((a, b) => b.at.localeCompare(a.at))[0];
-  return { state: "ok", why: `${base}・余りの道は on（上限まで使った／関所: ${g ? (g.hold ? `回さない＝${g.why ?? "?"}` : `${g.maxCalls}回`) : "記録なし"}）` };
+  const prob = runs.filter((r) => r.spareOn && r.spareMode === "problem");
+  const probTxt = prob.length ? `・問題ごとの名簿の回 ${prob.length}（名簿の外で止まった＝余りの回数の外 ${prob.reduce((a, r) => a + Math.max(0, r.blockedScreening), 0)}）` : "";
+  return { state: "ok", why: `${base}・余りの道は on（上限まで使った／関所: ${g ? (g.hold ? `回さない＝${g.why ?? "?"}` : `${g.maxCalls}回`) : "記録なし"}${probTxt}）` };
 }
 
 /** 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: 結果の費用（"$0.321" の形）から OpenAI の分を引いた実の支払い（Claude と DeepSeek）。読めなければ元のまま */

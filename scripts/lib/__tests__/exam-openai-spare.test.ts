@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, splitSpareCalls, spareTakenOf, spareChildLeftAfter, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
+import { decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
+import { assignedSpareProblems, spareAssignMode, spareNowKeyOf, spareNowValue, spareProblemsEnvValue, sparePerRepMax, takeSpareProblemCall, spareProblemStats, resetSpareProblemStatsForTest, SPARE_PER_REP_MAX_DEFAULT } from "../../../app/lib/exam-spare-problem";
 import { OPENAI_STOP_GAP_DEFAULT, openaiStopAtUsdFor } from "../../../app/lib/budget-over-line";
 import { shadowOpenaiStopAtUsd } from "../../../app/lib/provider-shadow";
 
@@ -128,6 +129,52 @@ t("見張り: 余りの上限の内なのに止まった＝赤（道の抜け）
   const held = examSpareVerdict({ runs: [run({ blockedScreening: 2, spareOn: true, spareTaken: 0, spareMax: 0 })], gates: [{ at: "2026-12-24T16:30:00Z", label: "x", mode: "on", hold: true, why: "余りの見込みが無い", spareUsd: -80, nightCapUsd: 0, maxCalls: 0 }] }, NOW);
   assert.equal(held.state, "ok"); assert.match(held.why, /回さない＝余りの見込みが無い/);
 });
+// 2026-12-25 W2（#1680 ③）: 問題ごとの名簿の回は「名簿の問題なのに止まった」だけが抜け（名簿の外の止まりは main と on で同じ＝回数の外）
+t("見張り（問題ごと）: 名簿の外で止まった＝緑・名簿の問題なのに止まった＝赤・回数の道の形は名簿の回に当てない", () => {
+  const outside = examSpareVerdict({ runs: [run({ blockedScreening: 6, spareOn: true, spareTaken: 20, spareMax: 0, spareMode: "problem", spareAssigned: 4, blockedAssigned: 0, spareCapped: 0 })], gates: [] }, NOW);
+  assert.equal(outside.state, "ok", outside.why); assert.match(outside.why, /問題ごとの名簿の回 1（名簿の外で止まった＝余りの回数の外 6）/);
+  const leak = examSpareVerdict({ runs: [run({ blockedScreening: 3, spareOn: true, spareTaken: 20, spareMax: 0, spareMode: "problem", spareAssigned: 4, blockedAssigned: 2, spareCapped: 2 })], gates: [] }, NOW);
+  assert.equal(leak.state, "bad"); assert.match(leak.why, /名簿の問題（main と全部 on で同じ送り先）なのに網で止まった回 1/); assert.match(leak.why, /上限で断った 2/);
+  // 回数の道（前の形）の「上限の内なのに止まった」は名簿の回に当てない（spareMax は 0 のまま・名簿の外で止まるのは抜けでない）
+  const notCall = examSpareVerdict({ runs: [run({ blockedScreening: 2, spareOn: true, spareTaken: 0, spareMax: 50, spareMode: "problem", spareAssigned: 0, blockedAssigned: 0 })], gates: [] }, NOW);
+  assert.equal(notCall.state, "ok", notCall.why);
+});
+
+// 2026-12-25 W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）
+t("名簿の決め: 網に当たる問題を順に・見込み（回×1回の答え×組）が関所の回数に収まる物だけ・収まらない物は飛ばして次・同じ入力なら同じ名簿", () => {
+  const reps: Record<string, number> = { qa: 1, qb: 3, qc: 1 };
+  const draft = new Set(["qb"]);
+  const a = assignSpareProblems({ netIds: ["qa", "qb", "qc", "qa"], repsOf: (id) => reps[id] ?? 1, draftIds: draft, maxCalls: 2 * SPARE_CALLS_PER_REP_BRAIN * 2, groups: 2 });
+  assert.deepEqual(a.ids, ["qa", "qc"], "qb（下書き×3回×2組）は収まらず飛ばす・qc は入る");
+  assert.deepEqual(a.skipped, ["qb"]);
+  assert.equal(a.estCalls, 2 * SPARE_CALLS_PER_REP_BRAIN * 2);
+  assert.equal(a.netN, 3, "重なりは1つ");
+  assert.match(a.line, /main と全部 on で同じ名簿/); assert.match(a.line, /網に当たる 3問のうち 2問を OpenAI で（qa,qc）/); assert.match(a.line, /回数の外 1（qb＝/);
+  assert.deepEqual(assignSpareProblems({ netIds: ["qa", "qb", "qc"], repsOf: (id) => reps[id] ?? 1, draftIds: draft, maxCalls: 20, groups: 2 }), a, "同じ入力なら同じ名簿（main と全部 on で同じ）");
+  const big = assignSpareProblems({ netIds: ["qa", "qb"], repsOf: (id) => reps[id] ?? 1, draftIds: draft, maxCalls: 1000, groups: 2 });
+  assert.deepEqual(big.ids, ["qa", "qb"]); assert.equal(big.estCalls, 1 * SPARE_CALLS_PER_REP_BRAIN * 2 + 3 * SPARE_CALLS_PER_REP_DRAFT * 2);
+  const none = assignSpareProblems({ netIds: ["qa"], maxCalls: 0, groups: 2 });
+  assert.deepEqual(none.ids, []); assert.deepEqual(none.skipped, ["qa"]);
+  assert.match(assignSpareProblems({ netIds: [], maxCalls: 50, groups: 1 }).line, /網に当たる問題 0＝名簿なし/);
+  assert.match(assignSpareProblems({ netIds: ["qa"], maxCalls: 50, groups: 1 }).line, /この回の名簿/);
+});
+t("名簿の読み（app/lib/exam-spare-problem）: 名簿の回か・名簿の問題か・回の印・1回の答えの上限・数え", () => {
+  assert.equal(spareAssignMode({}), false); assert.equal(spareAssignMode({ EXAM_OPENAI_SPARE_PROBLEMS: "-" }), true, "\"-\" も名簿の回（回数の道に戻らない）");
+  assert.deepEqual([...assignedSpareProblems({ EXAM_OPENAI_SPARE_PROBLEMS: " q1, q2 ,-,," })], ["q1", "q2"]);
+  assert.equal(spareProblemsEnvValue([]), "-"); assert.equal(spareProblemsEnvValue(["q2", "q1", "q2", "", "a,b", "c#1"]), "q2,q1");
+  assert.equal(spareNowValue("q7", 2), "q7#2"); assert.equal(spareNowValue("q7", 0), "q7#1");
+  const env = { EXAM_OPENAI_SPARE_PROBLEMS: "q1,q2", EXAM_OPENAI_SPARE_NOW: "q2#3" };
+  assert.equal(spareNowKeyOf(env), "q2#3"); assert.equal(spareNowKeyOf({ ...env, EXAM_OPENAI_SPARE_NOW: "q9#1" }), null, "名簿の外");
+  assert.equal(spareNowKeyOf({ EXAM_OPENAI_SPARE_NOW: "q2#3" }), null, "名簿の無い回");
+  assert.equal(sparePerRepMax({}), SPARE_PER_REP_MAX_DEFAULT); assert.equal(sparePerRepMax({ EXAM_OPENAI_SPARE_PER_REP_MAX: "4" }), 4); assert.equal(sparePerRepMax({ EXAM_OPENAI_SPARE_PER_REP_MAX: "x" }), SPARE_PER_REP_MAX_DEFAULT);
+  resetSpareProblemStatsForTest();
+  const capEnv = { ...env, EXAM_OPENAI_SPARE_PER_REP_MAX: "2" };
+  assert.deepEqual([takeSpareProblemCall(capEnv), takeSpareProblemCall(capEnv), takeSpareProblemCall(capEnv)], [true, true, false]);
+  assert.equal(takeSpareProblemCall({ ...capEnv, EXAM_OPENAI_SPARE_NOW: "q2#4" }), true, "次の回は数え直す");
+  assert.equal(takeSpareProblemCall({ ...capEnv, EXAM_OPENAI_SPARE_NOW: "q9#1" }), false, "名簿の外は使わない（上限にも数えない）");
+  assert.deepEqual(spareProblemStats(), { calls: 3, reps: 2, problems: 1, capped: 1, blockedAssigned: 0 });
+  resetSpareProblemStatsForTest();
+});
 
 t("晩の上限の数え: 済んだ依頼の費用から OpenAI の分を引く（読めなければ元のまま・無ければ null）", () => {
   assert.equal(realPartUsd("$1.250", "$0.800"), 0.45);
@@ -139,33 +186,39 @@ t("晩の上限の数え: 済んだ依頼の費用から OpenAI の分を引く�
   assert.equal(realPartUsd("$1.0", "?"), "$1.0", "読めない OpenAI は引かない（多めに数える側）");
 });
 
-// 2026-12-25 W2: 前（main）を作る子は塊ごとに別の process（回数の数えが別）＝親が子の取り分を持ち、使った分を引いて渡す（合わせて関所の回数を超えない）
-t("回数の分け方: 前（main）を作る時は半分ずつ・作らない時は全部今の回・子の使った分を引く（分からなければ 0）", () => {
-  assert.deepEqual(splitSpareCalls(41, true), { mine: 21, child: 20 });
-  assert.deepEqual(splitSpareCalls(41, false), { mine: 41, child: 0 });
-  assert.deepEqual(splitSpareCalls(0, true), { mine: 0, child: 0 });
-  assert.deepEqual(splitSpareCalls(-3, true), { mine: 0, child: 0 });
-  assert.deepEqual(splitSpareCalls(Number.NaN, true), { mine: 0, child: 0 });
-  const lines = [{ route: "script:brain-exam-a-r1", spareTaken: 3 }, { route: "script:brain-exam-a-r2", spareTaken: 5 }, { route: "script:brain-exam-a-r1", spareTaken: 4 }, { route: "script:brain-exam-a-r3", spareTaken: null }];
-  assert.equal(spareTakenOf(lines, "script:brain-exam-a-r1"), 4, "同じ子の新しい行");
-  assert.equal(spareTakenOf(lines, "script:brain-exam-a-r9"), null);
-  assert.equal(spareTakenOf(lines, "script:brain-exam-a-r3"), null);
-  assert.equal(spareChildLeftAfter(20, 7), 13);
-  assert.equal(spareChildLeftAfter(20, null), 0, "使った回数が分からない子の後は渡さない（多めに数える側）");
-  assert.equal(spareChildLeftAfter(5, 9), 0);
-  // 塊が3つでも合わせて子の取り分を超えない
-  let left = splitSpareCalls(40, true).child; let used = 0;
-  for (const want of [15, 15, 15]) { const take = Math.min(want, left); used += take; left = spareChildLeftAfter(left, take); }
-  assert.ok(used <= 20, String(used));
-});
-t("brain-exam の作り: 関所は前（main）を作る前に1回・子は関所を通さず親の取り分・子の env は残りだけ（2回通すと回数が倍になる）", () => {
-  const src = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8");
+// 2026-12-25 W2（#1680 ③）: 前（main）を作る子に回数を分けて渡す形はやめた（前との比べの回は余りを使わない＝取り置きが OpenAI の答えを見分けられない）
+t("brain-exam の作り: 関所は前（main）を作る前に1回・前との比べの回と子は名簿 \"-\"・関所の回数はこの回の名簿に・回ごとに名簿の問題の印", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8").replace(/\r\n/g, "\n");
   const gate = src.indexOf("runExamSpareGate(sb"), prep = src.indexOf("const go = await prepareMainBaseline()");
   assert.ok(gate > 0 && prep > 0 && gate < prep, "関所が前（main）を作る前にある");
   assert.equal(src.split("runExamSpareGate(").length - 1, 1, "関所を通す所は1つ");
-  const block = src.slice(Math.max(0, gate - 1500), gate); // 関所の直前（同じ塊の中の子の分かれ道）
-  assert.ok(/BRAIN_EXAM_BASELINE_CHILD === "1"/.test(block), "前（main）を作る子は関所を通さない");
-  assert.ok(/\.\.\.spareEnv, LLM_CASSETTE_ENV_FP/.test(src), "子の env に取り分の残り（spareEnv）を渡す");
-  assert.ok(/spareChildLeftAfter\(spareChildLeft, used\)/.test(src), "子の使った分を引く");
+  const base = src.indexOf("if (BASELINE_MAIN || process.env.BRAIN_EXAM_BASELINE_CHILD === \"1\") {");
+  assert.ok(base > 0 && base < gate, "前との比べの回と前を作る子の分かれ道が関所の前");
+  assert.ok(/process\.env\[SPARE_PROBLEMS_ENV\] = SPARE_NONE;/.test(src.slice(base, base + 300)), "前との比べの回は名簿 \"-\"");
+  assert.ok(/\{ \[SPARE_PROBLEMS_ENV\]: SPARE_NONE, EXAM_OPENAI_SPARE_MAX_CALLS: "0" \}/.test(src) && /\.\.\.spareEnv, LLM_CASSETTE_ENV_FP/.test(src), "前を作る子の env は名簿 \"-\"・回数 0");
+  assert.ok(!/spareChildLeft\s*[=!]/.test(src), "子に回数を分ける形は残っていない");
+  const after = src.slice(gate, prep);
+  assert.ok(/sp\.assignSpareProblems\(/.test(after) && /process\.env\[SPARE_PROBLEMS_ENV\] = spareProblemsEnvValue\(asg\.ids\)/.test(after), "関所の回数をこの回の名簿に");
+  assert.ok(/materialNetHits\(ps, \{ history: readNetStops/.test(after), "網に当たる問題は積む前の関所と同じ数え（materialNetHits）");
+  const cur = src.indexOf("process.env.BRAIN_JUDGE_EXAMPLES_EXCLUDE_CONV = p.conv;"), at = src.indexOf("process.env[SPARE_NOW_ENV] = spareNowValue(p.id, rep)"), tryAt = src.indexOf("let fx: HeldFixture | null = null;");
+  assert.ok(cur > 0 && at > cur && tryAt > at, "回の印は回の頭（写し・ブレイン・判定の try の前）に置く");
+  assert.ok(/else delete process\.env\[SPARE_NOW_ENV\]/.test(src.slice(at - 200, at + 200)), "名簿の外の回は印を消す（前の回の印を持ち越さない）");
+  assert.ok(/delete process\.env\[SPARE_NOW_ENV\];\n  \};\n  if \(!LANES\.length\) \{/.test(src), "最後の回の後に印を消す（回の外の呼び出しを名簿の回に数えない）");
+});
+t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所は main の枝だけ）・全部 on の組は main の控えの名簿・子の env・比べに名簿の食い違いと数", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
+  const fn = src.indexOf("async function spareAssignFor("), runG = src.indexOf("async function runGroup(");
+  assert.ok(fn > 0 && runG > fn, "名簿の決めは1つの関数");
+  const body = src.slice(fn, runG);
+  const onBranch = body.indexOf("if (o.group === \"on\") {"), gateAt = body.indexOf("runExamSpareGate(");
+  assert.ok(onBranch > 0 && gateAt > onBranch, "全部 on の組は関所を通さない（main の控えの名簿を返して先に終わる）");
+  assert.ok(/const m = o\.mainNote\.spare;/.test(body), "全部 on の組は main の控えの名簿");
+  assert.ok(/groups: 2 \}\)/.test(body), "名簿の見込みは2組分");
+  assert.ok(/materialNetHits\(np\.probs, \{ history: readNetStops/.test(body), "網に当たる問題は積む前の関所と同じ数え");
+  const call = src.indexOf("const spare = await spareAssignFor("), env = src.indexOf("childEnv[SPARE_PROBLEMS_ENV] = spareProblemsEnvValue(spare.ids)"), note = src.indexOf("const note: RunNote = {"), loop = src.indexOf("for (const p of o.parts) {");
+  assert.ok(call > runG && env > call && note > env && loop > note, "名簿を決めてから子の env・控え・回の順");
+  assert.ok(/\.\.\.\(spare \? \{ spare \} : \{\}\) \};/.test(src), "控えに名簿を書く（全部 on の組が読む）");
+  const cmp = readFileSync(join(__dirname, "..", "realmiss-compare.ts"), "utf8");
+  assert.ok(/OpenAI の余りの名簿が main/.test(cmp), "比べの前の点検に名簿の食い違い");
 });
 console.log(`exam-openai-spare ok ${ok}`);

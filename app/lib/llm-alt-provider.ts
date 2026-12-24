@@ -31,6 +31,7 @@ import { readTestMode, isTestModeAllowed, isTestModeTarget, testModeBlockedReaso
 import { AIX_PICKERS } from "./aix-pickers";
 import { isTestOnlyConversation } from "./test-conversations";
 import { testPiiRefusal } from "./test-pii-guard";
+import { spareAssignMode, spareNowKeyOf, takeSpareProblemCall, noteSpareProblemBlocked } from "./exam-spare-problem"; // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先を問題ごとに決めた名簿（試験だけ）
 import { altPiiSignal, altPiiGateEnabled, altPiiSignalReapply, altPiiSignalReapplyValues, altReapplyGateEnabled, maskAltBody, maskInsteadEnabled } from "./alt-pii-gate";
 import { screeningSensitiveSignal, screeningPiiClaudeEnabled, screeningSensitiveLocate } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts"; // 2026-11-26 作業員L: 決まりの文は system と同じく網にかけない
@@ -113,6 +114,9 @@ export function examSpareTarget(env: EnvLike): ProviderTarget | null {
 let examSpareTaken = 0;
 /** 余りの道を1回使ってよいか（使う時は数える）。上限 EXAM_OPENAI_SPARE_MAX_CALLS が無い・0 以下・使い切った時は false */
 export function takeExamSpareCall(env: EnvLike): boolean {
+  // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「問題ごとに決まった送り先（main と on で同じ）」）: 名簿（EXAM_OPENAI_SPARE_PROBLEMS・"-" も）がある回は、
+  //   名簿の問題の回か・1回の答えの上限の内かだけで決める（app/lib/exam-spare-problem.ts）。回数の数え（process ごと＝main と on で別）には戻らない
+  if (spareAssignMode(env)) { if (!takeSpareProblemCall(env)) return false; examSpareTaken++; return true; }
   const max = Math.floor(Number((env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "").trim()));
   if (!(max > 0) || examSpareTaken >= max) return false;
   examSpareTaken++;
@@ -1695,6 +1699,7 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
         console.log(JSON.stringify({ tag: "llm-test:spare-screening", route: routeName, to: "openai", model: spareOa.model, category: sens.category, conversationId: convForGate, n: examSpareCallsTaken() }));
       } else if (sens && !(overLineTarget && piiPassToOpenAI(`審査の事情（${sens.category}）`))) { // 2026-12-25 W1（#1679）: 線を越えている間は Claude でなく OpenAI
         if (cfg.testMode && routeName === INTAKE_OPENAI_ACTION) console.log(JSON.stringify({ tag: "llm-test:intake-screening", route: routeName, to: "blocked", category: sens.category, conversationId: convForGate }));
+        if (cfg.testMode) noteSpareProblemBlocked(process.env); // 2026-12-25 作業員W2（#1680 ③）: 名簿の問題の回なのに止めた（1回の答えの上限・道の抜け）を数える（流れの点検 exam_openai_spare）
         // 2026-12-09 作業員D: どの通・塊・語で当たったか（記録だけ・答えは変えない）。語と見出しは決まった物だけ
         console.warn("[llm-alt] 本文に審査の事情 → 別クラウドに出さない", JSON.stringify({ route: routeName, to: toOpenAINow ? "openai" : cfg.provider, category: sens.category, conversationId: convForGate, at: screeningLocateForLog(body.messages), ...(cfg.testMode ? { line: screeningHitLineForTest(body.messages, sens.word) } : {}) }));
         return toClaude(`本文に審査の事情（${sens.category}）`);
@@ -1718,6 +1723,22 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
       } catch { /* 書けなくても止めない */ }
     }
 
+    // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+    //   試験だけ、名簿の問題の回（EXAM_OPENAI_SPARE_NOW が名簿の問題）は、網に当たらず DeepSeek に行く呼び出しも OpenAI の余りへ（網に当たる物は上の余りの道）。
+    //   網に当たる名札は組で違う（12/24 の rt-main-1224r／rt-on-1224r: 網に当たった 27問のうち 7問で名札の集合が違う）＝網の当たりだけで回すと、同じ問題の同じ番が
+    //   main は DeepSeek・on は OpenAI になる。入口の読み（conductor_intake）は入口の道が on なら同じく統括の係のモデル（網に当たった時の道と揃える）。
+    //   上限（1回の答え EXAM_OPENAI_SPARE_PER_REP_MAX）を超えた・OpenAI の使用が試験の線に届いた（W1 #1679 の examOpenaiStopWhy・止める順 裏の比べ→試験→本番）時は DeepSeek のまま。
+    //   DeepSeek 以外の相手（名前ごとの振り分け等）は替えない
+    if (cfg.testMode && !budgetTarget && spareNowKeyOf(process.env)) {
+      const spareOa = targetConfigFor(cfg, routeName).provider === "deepseek" ? examSpareTarget(process.env) : null;
+      const lineOff = (process.env.EXAM_OPENAI_STOP_LINE ?? "").trim().toLowerCase() === "off";
+      if (spareOa && (lineOff || !(await examOpenaiStopWhy())) && takeExamSpareCall(process.env)) {
+        let model = spareOa.model;
+        if (examIntakeToOpenAI(process.env, routeName)) { const { readBudgetConfig, BUDGET_ROLE_TABLE } = await import("./llm-budget-route"); model = readBudgetConfig(process.env).models.conductor ?? BUDGET_ROLE_TABLE.conductor.model; }
+        budgetTarget = { ...cfg, ...spareOa, model, routes: new Map() }; budgetFallback = false;
+        console.log(JSON.stringify({ tag: "llm-test:spare-problem", route: routeName, to: "openai", model, problem: spareNowKeyOf(process.env), conversationId: convForGate, n: examSpareCallsTaken() }));
+      }
+    }
     const started = Date.now();
     const conversationId = headers.get(LLM_CONVERSATION_HEADER);
     // 2026-09-29 名前ごとの振り分け（LLM_ALT_ROUTES）があればその相手（Qwen 等）・無ければ主の相手

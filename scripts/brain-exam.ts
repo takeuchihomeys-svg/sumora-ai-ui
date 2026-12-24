@@ -53,6 +53,7 @@ import { execSync, execFileSync, spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { setupLlmTest, YUMA, type LlmTestHarness } from "./lib/llm-test-harness";
 import { readTestRun } from "../app/lib/llm-test-mode"; // 2026-12-25 作業員W2（#1680）: 入口（setupLlmTest）の前に最後の Claude の回かを読む
+import { SPARE_NOW_ENV, SPARE_PROBLEMS_ENV, SPARE_NONE, assignedSpareProblems, spareAssignMode, spareNowValue, spareProblemsEnvValue, sparePerRepMax } from "../app/lib/exam-spare-problem"; // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先を問題ごとに
 import { acquireTestConversation, type TestConvLease } from "./lib/test-conv-lease";
 import { shiftExamText, examShiftDays, shiftRowTexts, shiftLedgerTextOn } from "./lib/brain-exam-dates";
 import { planStopOnDiffOn, planRepDiffers } from "./lib/exam-night";
@@ -294,8 +295,8 @@ const ENV_FP = examEnvFingerprintVsBase(process.env);
 const UNDERLAY_N = Object.keys(underlayOf(process.env)).length;
 // 2026-10-15 ① 前（main の版）の使い回し
 const BASELINE_MAIN = /^main(?:@|$)/.test(arg("baseline"));
-// 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の余りの回数。関所は親で1回（前（main）を作る前）・前を作る子の分は spareChildLeft で親が持つ（塊の子が使った分を引いて渡す）
-let spareChildLeft: number | null = null;
+// 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の余りで測れる見込みの問題の数（積む前の網の関所に足す）。
+//   2026-12-25 作業員W2（#1680 ③）: 前（main）を作る子への回数の取り分（spareChildLeft）はやめた＝前との比べの回は余りを使わない（名簿 "-"・取り置きが OpenAI の答えを見分けられない）
 let spareProblemsNow = 0;
 // 10/08 竹内さん: 出し切りの正解は search-exhausted（出し切ったら AIX 全力サポート）が入るまで「新着待ちの返信 or 全力サポート」の両方、入ったら全力サポートだけ。
 //   spec の acceptWhen.searchExhausted がその時の正解。入ったか＝brain-core が search-exhausted を読んでいて SEARCH_EXHAUSTED_ZENRYOKU が off でない（--exhausted-rule=on|off で上書き）
@@ -1565,8 +1566,9 @@ async function prepareMainBaseline(): Promise<boolean> {
         if (mode === "run") console.log(`  前の main の答えの控え: ${mine.size}/${ids.length}問（${[...mine].map(([id, s]) => `${id}←${s.dir ?? "?"}`).slice(0, 6).join(" ")}${mine.size > 6 ? " …" : ""}）＝要求が同じ段は前の答えを使う（呼ばない）`);
       }
       // 2026-12-25 作業員W2（#1680）: OpenAI の余りの回数は親が持つ子の取り分の残りだけ渡す（塊の子は別の process＝同じ値を渡すと塊の数だけ増える）
+      // 2026-12-25 作業員W2（#1680 ③）: 前（main）を作る子は OpenAI の余りを使わない（名簿 "-"・取り置きが OpenAI の答えを見分けられない）
       // 2026-12-25 統括役（tsc-merge-1225i の型エラー TS2322）: NodeJS.ProcessEnv は Next の型で NODE_ENV が要る＝空の {} を入れられない。足す分だけの形にする
-      const spareEnv: Record<string, string> = spareChildLeft != null ? { EXAM_OPENAI_SPARE_MAX_CALLS: String(mode === "run" ? spareChildLeft : 0) } : {};
+      const spareEnv: Record<string, string> = (process.env.EXAM_OPENAI_SPARE ?? "").trim().toLowerCase() === "on" ? { [SPARE_PROBLEMS_ENV]: SPARE_NONE, EXAM_OPENAI_SPARE_MAX_CALLS: "0" } : {};
       const childEnv: NodeJS.ProcessEnv = { ...(mainEnv as NodeJS.ProcessEnv), ...spareEnv, LLM_CASSETTE_ENV_FP: "-", REPLAY_FLOOR_FILE: `scripts/.replay-out/brain-exam-floor-${runLabel}.json`, LLM_CASSETTE_DIR: cassetteDir, BRAIN_EXAM_BASELINE_CHILD: "1", ...(sipBaseExcludeOf(process.env) ? { EXAM_LEDGER_SIP_EXCLUDE: sipBaseExcludeOf(process.env)! } : {}), ...(MAX_USD !== null ? { EXAM_MAX_USD: String(Math.max(0.01, MAX_USD - spentUsdNow() - reserveNowUsd)) } : {}), ...((process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() ? { EXAM_DB_SNAPSHOT_DAY: process.env.EXAM_DB_SNAPSHOT_DAY } : {}), ...(pinsFile ? { BRAIN_EXAM_MAIN_PINS_FILE: pinsFile } : {}), ...(mode === "plan" ? { EXAM_INPUT_DIFF: "plan" } : {}) };
       // main の作業ツリーは1つ＝1人ずつ（版の違う担当が checkout を取り合わない）
       // 2026-10-21 確かめる人: 待つのは上限まで（EXAM_MAIN_WT_WAIT_MIN・既定 120分）。持ち主が生きたまま止まっていても永遠には待たない。
@@ -1592,15 +1594,6 @@ async function prepareMainBaseline(): Promise<boolean> {
         const r = await ct.runChildWithTimeout("npx", process.platform === "win32" ? cmd.map((x) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x)) : cmd, { cwd: wt, env: childEnv, shell: process.platform === "win32", timeoutMs: ct.childTimeoutMs(mode) });
         if (r.timedOut) console.warn(`  ⚠ 前（main）の${mode === "plan" ? "下見" : "実行"}が上限 ${Math.round((ct.childTimeoutMs(mode) ?? 0) / 60_000)}分で戻らない → 木ごと切った（取れた問題だけ取り置く・残りは前との比べに入らない）`);
         if (r.status !== 0) console.warn(`  ⚠ 前（main）の${mode === "plan" ? "下見" : "実行"}が ${r.status} で終わった（取れた問題だけ取り置く）`);
-        // 2026-12-25 作業員W2（#1680）: 子が余りの道で使った回数を引く（子の記録 exam-cache/openai-spare/runs.jsonl・読めなければ全部使ったとみる）
-        if (spareChildLeft != null && spareChildLeft > 0 && mode === "run") {
-          const { spareTakenOfRoute } = await import("./lib/exam-openai-spare-read");
-          const { spareChildLeftAfter } = await import("./lib/exam-openai-spare");
-          const used = spareTakenOfRoute(`script:${`brain-exam-${runLabel}`.slice(0, 60)}`);
-          const before = spareChildLeft;
-          spareChildLeft = spareChildLeftAfter(spareChildLeft, used);
-          console.log(`  OpenAI の余り（前（main）を作る子 ${runLabel}）: 使った ${used ?? "？（記録なし＝全部使ったとみる）"}回・子の残り ${before} → ${spareChildLeft}`);
-        }
         const rows = (() => { const f = join(wt, RESULTS_DIR, `${runLabel}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as ResultRow) : []; })();
         const cost = (() => { try { return JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.cost.json`), "utf8")) as { byTag?: Record<string, { real: number; realUsd: number; replayed: number; replayUsd: number }>; total?: { realUsd?: number }; judge?: { usd?: number } }; } catch { return {}; } })();
         // 2026-11-05 作業員8（統括役 11/05「作業員の報告の費用に、前を作る側の分も入るように」）: 子の費用（呼んだ分＋判定）を依頼の報告に足す
@@ -1869,25 +1862,39 @@ async function main() {
   // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d「OpenAI の枠が余りそうなら試験でも OpenAI を使ってよい」）: OpenAI の余りの関所（前（main）を作る前に1回）。
   //   EXAM_OPENAI_SPARE=on の時だけ数え、網に当たる呼び出しを OpenAI に回す回数（EXAM_OPENAI_SPARE_MAX_CALLS・app/lib/llm-alt-provider の examSpareTarget）を決める。
   //   関所の形 EXAM_OPENAI_SPARE_GATE: off＝人が書いた回数のまま・shadow＝数えるだけ（回数 0）・既定＝数えた回数。読めない・余りが無い時は 0（今まで通り止まる）。最後の Claude の回は数えない。
-  //   前（main）を作る子は親が分けた取り分だけ（関所を通さない・塊ごとに使った分を引く＝合わせて関所の回数を超えない）
+  //   （前（main）を作る子に回数を分けて渡す形は 12/25 ③ でやめた＝前との比べの回は余りを使わない・下の注）
   {
     const sp = await import("./lib/exam-openai-spare");
     if (sp.spareOn(process.env) && readTestRun(process.env) !== "final-claude") {
-      if (process.env.BRAIN_EXAM_BASELINE_CHILD === "1") {
-        const n = Math.max(0, Math.floor(Number(process.env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "0")) || 0);
-        console.log(`OpenAI の余り（試験・前（main）を作る子）: 親の取り分 ${n}回`);
-        spareProblemsNow = sp.spareProblemsOf(n, REPEAT);
+      // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+      //   送り先は問題ごとに1回決めた名簿（EXAM_OPENAI_SPARE_PROBLEMS）で決める（回数の数えは process ごと＝前と今で別に減り、同じ問題が前は OpenAI・今は止まる）。
+      //   前（main）との比べの回（--baseline=main の親と前を作る子）は使わない（名簿 "-"）: 取り置き（brain-exam-baseline）の構成の鍵に送り先が入らない＝
+      //   OpenAI で答えた前を、後の晩が DeepSeek の前として使う（比べを壊す）。前と今で同じく網に当たれば止まる。
+      //   本物の外れの表（realmiss-table-run）は main の組の頭で名簿を決めて両方の組に渡す＝ここでは作らない
+      if (BASELINE_MAIN || process.env.BRAIN_EXAM_BASELINE_CHILD === "1") {
+        process.env[SPARE_PROBLEMS_ENV] = SPARE_NONE;
+        console.log(`OpenAI の余り（試験）: ${process.env.BRAIN_EXAM_BASELINE_CHILD === "1" ? "前（main）を作る子" : "前（main）との比べの回"}は使わない（取り置きが OpenAI の答えを見分けられない・前と今で同じく網に当たれば止まる）`);
+        spareProblemsNow = 0;
+      } else if (spareAssignMode(process.env)) {
+        const a = assignedSpareProblems(process.env);
+        const mine = pick(loadProblems().map(effectiveProblem)).map((p) => p.id).filter((id) => a.has(id));
+        console.log(`OpenAI の余り（試験・問題ごとに決まった送り先・呼ぶ側が決めた名簿 ${a.size}問）: この回の問題のうち ${mine.length}問${mine.length ? `（${mine.slice(0, 12).join(",")}${mine.length > 12 ? " ほか" : ""}）` : ""}は全部の呼び出しを OpenAI の余りで・1回の答えの上限 ${sparePerRepMax(process.env)}回`);
+        spareProblemsNow = mine.length;
       } else if (sp.spareModeOf(process.env) === "off") {
         console.log(`OpenAI の余り（試験）: 関所なし（EXAM_OPENAI_SPARE_GATE=off）・回数 ${process.env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "無い（回さない）"}`);
       } else {
         const { runExamSpareGate } = await import("./lib/exam-openai-spare-read");
         const g = await runExamSpareGate(sb as never, process.env, Date.now(), LABEL);
         console.log(g.line);
-        const sp2 = sp.splitSpareCalls(g.apply ? g.maxCalls : 0, BASELINE_MAIN);
-        process.env.EXAM_OPENAI_SPARE_MAX_CALLS = String(sp2.mine);
-        spareChildLeft = BASELINE_MAIN ? sp2.child : null;
-        if (BASELINE_MAIN && g.apply && g.maxCalls) console.log(`  余りの回数 ${g.maxCalls} を 今の回 ${sp2.mine}・前（main）を作る子 ${sp2.child}（塊の子が使った分を引いて次の子へ）に分ける`);
-        spareProblemsNow = g.apply ? sp.spareProblemsOf(sp2.mine, REPEAT) : 0;
+        // 2026-12-25 作業員W2（#1680 ③）: 回数をこの回の名簿に（網に当たる問題＝積む前の関所と同じ materialNetHits・問題の順に・1組）
+        const { materialNetHits, readNetStops, NET_STOPS_FILE } = await import("./lib/exam-net-gate");
+        const ps = pick(loadProblems().map(effectiveProblem));
+        const hit = new Set(materialNetHits(ps, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }).map((x) => x.id));
+        const asg = sp.assignSpareProblems({ netIds: ps.map((p) => p.id).filter((id) => hit.has(id)), repsOf: (id) => (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[id] ?? 1)) : REPEAT),
+          draftIds: new Set(ps.filter((p) => stageOf(p) === "draft" || DRAFT_IDS.has(p.id)).map((p) => p.id)), maxCalls: g.apply ? g.maxCalls : 0, groups: 1 });
+        process.env[SPARE_PROBLEMS_ENV] = spareProblemsEnvValue(asg.ids);
+        console.log(`  ${asg.line}`);
+        spareProblemsNow = asg.ids.length;
       }
     }
   }
@@ -1986,8 +1993,9 @@ async function main() {
   //   2026-12-25 作業員W2（#1680）: OpenAI の余りで測れる見込みの問題（spareProblemsNow・関所は前（main）を作る前に1回＝main() の上）は測れる問題に数える
   const spareProblems = spareProblemsNow;
   {
-    const { sceneNetHits, decideNetGate } = await import("./lib/exam-net-gate");
-    const ng = decideNetGate({ total: problems.length, hits: sceneNetHits(problems), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", spareProblems });
+    // 2026-12-25 作業員W2（#1669 ②）: 場面の文だけでなく条件の欄（伏せた後）と前の回の網の止まり（DB の文で止まった問題・exam-cache/exam-net-stops.json）も数える＝係の関所と同じ materialNetHits
+    const { materialNetHits, decideNetGate, readNetStops, NET_STOPS_FILE } = await import("./lib/exam-net-gate");
+    const ng = decideNetGate({ total: problems.length, hits: materialNetHits(problems, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", spareProblems });
     if (ng.line) console.log(ng.line);
     if (ng.hold) { refuseRun(ng.line); return; }
   }
@@ -2157,6 +2165,9 @@ async function main() {
     S().currentProblemTurn = p.conv && p.at ? { conv: p.conv, at: p.at } : null; // 11/10 作業員4: 近い番の読みは元の会話を外し元の番より前だけ（答えの漏れ・leakSafeKeyedBody）
     setCassetteTag({ problem: p.id, rep: String(rep) });
     process.env.BRAIN_JUDGE_EXAMPLES_EXCLUDE_CONV = p.conv; // 10/13 判断の手本: 問題の元の会話の番は手本に入れない（答えが漏れない）
+    // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先は問題ごと（名簿 EXAM_OPENAI_SPARE_PROBLEMS・main と全部 on で同じ）。名簿の問題の回だけ印を置く（レーンの中ならレーンの env）。
+    //   最後の Claude の回は置かない（Claude で答える回）
+    if (spareAssignMode(process.env)) { if (h.run !== "final-claude" && assignedSpareProblems(process.env).has(p.id)) process.env[SPARE_NOW_ENV] = spareNowValue(p.id, rep); else delete process.env[SPARE_NOW_ENV]; }
     S().curPc = p.pc;
     let fx: HeldFixture | null = null; // この回の写し（A の時に次の回へ持ち越す）
     try {
@@ -2494,6 +2505,8 @@ async function main() {
     console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}${row.score.pass ? "○" : "✕"} ${p.id}#${rep}${row.inputSame ? "【入力が同じ】" : row.inputDiff?.pinned ? `【${row.inputDiff.firstChanged} から違う】` : ""} [${p.type}] ${row.essence ? `本質=${row.essence.code} ` : ""}ブレイン=${row.path.code || "-"}${row.draft ? ` 下書き=${row.draft.code}${row.draft.pass ? "○" : "✕"}` : ""} 正解=${acc.join("|")}${row.path.mustNotHit ? ` ⛔${row.path.mustNotHit}` : ""}${miss ? ` 依頼の抜け${miss}` : ""}${vio ? ` 違反${vio}` : ""}${row.ledger?.errors.length ? ` 台帳の失敗 ${row.ledger.errors.join("／")}` : ""}${row.pcMismatch ? ` 条件の混ざり ${row.pcMismatch.join(",")}` : ""}${row.error ? ` 失敗: ${row.error}` : ""}`);
     await new Promise((r) => setTimeout(r, GAP_MS));
   }
+  // 2026-12-25 作業員W2（#1680 ③）: 名簿の問題の回の印は、この問題の回の中だけ（片付けの待ち・回の間の待ちの間は残す＝非同期の後の呼び出しも同じ送り先。最後の回の後は消す＝回の外の呼び出しを名簿の回に数えない）
+  delete process.env[SPARE_NOW_ENV];
   };
   if (!LANES.length) {
     for (const p of problems) if ((await runProblem(p)) === "stop") break;

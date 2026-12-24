@@ -24,6 +24,7 @@ import {
   type St2Built, type St2Kind, type St2Merge, type St2Record, type St2Prediction, type KbRowIn, type KbStateIn, type PointerRowIn, type QuestionRowIn, type MemoryFileIn,
   type MsgIn, type AixUseIn, type WatchTurnIn,
 } from "./second-takeuchi-records";
+import { pressGroupsOf } from "./takeuchi-press-once";
 
 /** ①の取り込み（記録だけ・既定 all・=off で止まる） */
 export const secondTakeuchiImportOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_IMPORT", env, { kind: "all" });
@@ -34,6 +35,12 @@ export const secondTakeuchiPredictOn = (env: Record<string, string | undefined> 
  *   2026-12-24 夜 W1（#1635 の found_gap・統括役の答え (b)）: 合流先の決めが P2/P3 で作られず、帳面の写し4行（#607・#705〜707）も一緒に落ちていた
  */
 export const secondTakeuchiPointerKeepOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_POINTER_KEEP", env, { kind: "all" });
+/**
+ * 押した AIX の1回＝1行（記録だけ・既定 all・=off で今まで通り＝通ごとに1行）。
+ *   2026-12-25 作業員W2（台帳 #1682 の決め2・統括役「今ある欄の中で、1回の押しを1行にする・古い行は消さない・新しい列は作らない・読み手の関所はそのまま」）:
+ *   AIX の送信の2通目以降（AIX の記録に当たらない aix_unknown）は、同じ押しの行の also_in に msg:<id> で入れる（線は takeuchi-press-once.pressGroupsOf＝読み手の関所と同じ）
+ */
+export const secondTakeuchiPressOnceOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_PRESS_ONCE", env, { kind: "all" });
 
 export type St2Source = "kb" | "op" | "oq" | "msg" | "turn" | "ex" | "mem";
 export const ST2_SOURCES: readonly St2Source[] = ["kb", "op", "oq", "msg", "turn", "ex", "mem"];
@@ -60,7 +67,8 @@ export type St2ImportReport = {
   bySource: Record<string, St2SourceTally>;
   identity?: Record<string, St2Identity>;
   /** kept＝帳面の写しを指示として残した数・keptRetired＝合流先ができて退役した、前に残した帳面の行（12/24 夜 W1 (b)） */
-  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number; marksAdded: number; kept?: number; keptRetired?: number };
+  /** pressOnce＝押した AIX の2通目以降を同じ押しの行の also_in に入れた数（12/25 W2 #1682 決め2・前の版の回には無い） */
+  merges: { built: number; applied: number; unresolved: number; existingUpdated: number; missing: number; marksAdded: number; kept?: number; keptRetired?: number; pressOnce?: number };
   written: number; already: number; retiredMarked: number;
   timeBudgetHit: boolean; errors: string[]; ms: number;
   peeks?: St2Peek[];
@@ -171,6 +179,7 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
     rep.read.msg = sends.length;
     for (const m of sends) { const l = sendsByConv.get(m.conversation_id) ?? []; l.push(m); sendsByConv.set(m.conversation_id, l); }
   });
+  const pressOnce = secondTakeuchiPressOnceOn();
   if (want.has("msg")) await step("msg:build", async () => {
     for (const convs of chunks([...sendsByConv.keys()], 25)) {
       if (over()) break;
@@ -211,7 +220,21 @@ export async function importSecondTakeuchi(sb: SupabaseClient, o: St2ImportOpts)
         const s = sendsByConv.get(c) ?? [];
         const tokens = convNameTokens(convOf.get(c), s.map((m) => m.text));
         const all = allOf.get(c) ?? [];
-        for (const m of s) take("msg", sendRecord({ m, aix: aixOf(m), customerTurn: customerTurnBefore(all, m.id), tokens, names }), `msg:${m.id}`);
+        const built = s.map((m) => ({ ref: `msg:${m.id}`, b: sendRecord({ m, aix: aixOf(m), customerTurn: customerTurnBefore(all, m.id), tokens, names }) }));
+        // 2026-12-25 作業員W2（#1682 決め2）: 1回の押し＝1行。この会話の押した AIX の行に読み手の関所と同じ線を当て、続きの通（2通目以降の aix_unknown）は
+        //   行を作らず、同じ押しの行（種類つき aix:<id>・無ければ続きの最初の aix_unknown）の also_in に msg:<id>（印の数え merged・元の数＝入った数は変わらない）
+        //   窓の端（since より前の通は読まない）をまたぐ種類なしの押しは、窓の中の後ろの通が新しい行になり得る＝読み手の dedupe が落とす（本番で種類つきの行から10分より離れた種類なしの通は 2,151 のうち1・12/25）
+        if (pressOnce) {
+          const press = built.filter((x) => x.b.record?.kind === "pressed_aix");
+          const g = pressGroupsOf(press.map((x) => x.b.record!));
+          press.forEach((x, i) => {
+            const k = g[i].into;
+            if (k == null) return;
+            x.b = { merge: { into: press[k].b.record!.origin_ref, also: x.ref } };
+            rep.merges.pressOnce = (rep.merges.pressOnce ?? 0) + 1;
+          });
+        }
+        for (const x of built) take("msg", x.b, x.ref);
       }
     }
   });

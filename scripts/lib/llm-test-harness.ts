@@ -207,14 +207,17 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
       if (spareOn) { try { spareTaken = (await import("../../app/lib/llm-alt-provider")).examSpareCallsTaken(); } catch { spareTaken = null; } }
       const maxRaw = Math.floor(Number((process.env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "").trim()));
       const spareMax = spareOn ? (Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : 0) : null;
-      if (s.openaiCalls || s.openaiUsd > 0 || spareOn) console.log(`  うち OpenAI ${s.openaiCalls}回 $${s.openaiUsd.toFixed(4)}（OpenAI の余りの内・試験の上限とは別${spareOn ? `・余りの道 ${spareTaken ?? "?"}回／上限 ${spareMax}回` : ""}）`);
+      // 2026-12-25 作業員W2（#1680 ③）: 送り先を問題ごとに決めた名簿の回（EXAM_OPENAI_SPARE_PROBLEMS・app/lib/exam-spare-problem.ts）は、名簿の数・使った回・上限で断った数・名簿の問題なのに網で止めた数を出す
+      let pb: { assigned: number; reps: number; capped: number; blockedAssigned: number } | null = null;
+      if (spareOn) { try { const PB = await import("../../app/lib/exam-spare-problem"); if (PB.spareAssignMode(process.env)) { const st = PB.spareProblemStats(); pb = { assigned: PB.assignedSpareProblems(process.env).size, reps: st.reps, capped: st.capped, blockedAssigned: st.blockedAssigned }; } } catch { pb = null; } }
+      if (s.openaiCalls || s.openaiUsd > 0 || spareOn) console.log(`  うち OpenAI ${s.openaiCalls}回 $${s.openaiUsd.toFixed(4)}（OpenAI の余りの内・試験の上限とは別${spareOn ? `・余りの道 ${spareTaken ?? "?"}回／${pb ? `問題ごとの名簿 ${pb.assigned}問（使った回 ${pb.reps}・1回の答えの上限で断った ${pb.capped}・名簿の問題なのに網で止めた ${pb.blockedAssigned}）` : `上限 ${spareMax}回`}` : ""}）`);
       if (blockedScreening) console.log(`  審査の事情の網で止まった呼び出し ${blockedScreening}回${spareOn ? "" : "（EXAM_OPENAI_SPARE=on なら OpenAI の余りの内で測れる・KB 061d883d）"}`);
       if (routeLabel.startsWith("script:brain-exam") || blockedScreening || s.openaiCalls) {
         try {
           const dir = (await import("node:path")).join(cas.examCacheRoot(), "openai-spare");
           const nfs = await import("node:fs");
           nfs.mkdirSync(dir, { recursive: true });
-          nfs.appendFileSync((await import("node:path")).join(dir, "runs.jsonl"), JSON.stringify({ at: new Date().toISOString(), route: routeLabel, blockedScreening, openaiCalls: s.openaiCalls, openaiUsd: Math.round(s.openaiUsd * 10000) / 10000, spareOn, spareTaken, spareMax }) + "\n");
+          nfs.appendFileSync((await import("node:path")).join(dir, "runs.jsonl"), JSON.stringify({ at: new Date().toISOString(), route: routeLabel, blockedScreening, openaiCalls: s.openaiCalls, openaiUsd: Math.round(s.openaiUsd * 10000) / 10000, spareOn, spareTaken, spareMax, spareMode: spareOn ? (pb ? "problem" : "call") : null, spareAssigned: pb?.assigned ?? null, blockedAssigned: pb?.blockedAssigned ?? null, spareCapped: pb?.capped ?? null }) + "\n");
         } catch { /* 記録だけ */ }
       }
     }

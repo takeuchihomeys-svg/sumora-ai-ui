@@ -5,6 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, secondTakeuchiImportOn, secondTakeuchiPredictOn, secondTakeuchiPointerKeepOn, st2UnknownWriter } from "../second-takeuchi-import-server";
 import { YUMA_CONVERSATION_ID } from "../test-conversations";
+import { pressGroupsOf, type PressRowLite } from "../takeuchi-press-once";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -200,6 +201,42 @@ const UNTIL = "2026-12-31T00:00:00Z";
     );
     const uw = await st2UnknownWriter(asSb(db6), Date.parse("2026-12-25T00:00:00Z"));
     t("書き手の分からない送信: スタッフ 4・竹内さん 2・従業員 1・分からない 1（AIX 1）・テストの会話は数えない", uw.staffSends === 4 && uw.takeuchiSure === 2 && uw.employeeSure === 1 && uw.unknown === 1 && uw.unknownAix === 1 && uw.days === 30, JSON.stringify(uw));
+  }
+
+  // 2026-12-25 作業員W2（台帳 #1682 の決め2）: 押した AIX の1回＝1行（2通目以降は同じ押しの行の also_in に msg:<id>・古い行は消さない・新しい列なし）
+  console.log("#1682 決め2: 押した AIX の1回＝1行（2通目以降は同じ押しの行の also_in・=off で通ごとに1行）");
+  {
+    const tk2 = { staff_writer: "takeuchi", staff_writer_confidence: "sure" };
+    const withPresses = (db: FakeDb) => {
+      db.tables.messages.push(
+        // m3 の押しの続きの2通（AIX の記録に当たらない＝前は aix_unknown の行が2つ増えた）
+        { id: "m3b", conversation_id: CONV, sender: "staff", text: "【物件確認した】続きの通", created_at: at("2026-12-24T03:06:05Z"), is_aix_generated: true, line_message_id: "L3b", ...tk2 },
+        { id: "m3c", conversation_id: CONV, sender: "staff", text: "【物件確認した】もう1通", created_at: at("2026-12-24T03:06:09Z"), is_aix_generated: true, line_message_id: null, ...tk2 },
+        // AIX の記録の無い押し（2通・40秒の内）＝1通目の aix_unknown の行に2通目
+        { id: "m8", conversation_id: CONV, sender: "staff", text: "【見積書】1通目", created_at: at("2026-12-24T05:00:00Z"), is_aix_generated: true, line_message_id: "L8", ...tk2 },
+        { id: "m9", conversation_id: CONV, sender: "staff", text: "【見積書】2通目", created_at: at("2026-12-24T05:00:40Z"), is_aix_generated: true, line_message_id: "L9", ...tk2 },
+      );
+      return db;
+    };
+    const d1 = await importSecondTakeuchi(asSb(withPresses(seed())), { sinceIso: SINCE, untilIso: UNTIL, write: false, coverage: true });
+    t("押しは2回＝押した AIX の行は2つ（種類つき1・記録の無い押し1）・続きの3通は印", d1.ok && d1.built.pressed_aix === 2 && d1.merges.pressOnce === 3 && d1.merges.applied === 6 && d1.merges.unresolved === 0, JSON.stringify({ b: d1.built, m: d1.merges }));
+    t("元の数＝入った数（送信 6＝作った 3＋印 3）", d1.identity?.msg?.read === 6 && d1.identity?.msg?.built === 3 && d1.identity?.msg?.merged === 3 && d1.identity?.msg?.gap === 0, JSON.stringify(d1.identity?.msg));
+    const db = withPresses(seed());
+    const w1 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    const recs = db.tables.takeuchi_records ?? [];
+    const byRef = new Map(recs.map((x) => [String(x.origin_ref), x]));
+    t("書いた行: 前の6行＋記録の無い押しの1行（続きの通の行は作らない）", w1.ok && recs.length === 7 && !byRef.has("msg:m3b") && !byRef.has("msg:m3c") && !byRef.has("msg:m9"), JSON.stringify([...byRef.keys()]));
+    t("続きの通は同じ押しの行の also_in（種類つきの行・記録の無い押しの行）", JSON.stringify(byRef.get(`aix:${U(30)}`)?.also_in) === JSON.stringify(["msg:m3", "msg:m3b", "msg:m3c", "st2:7"]) && JSON.stringify(byRef.get("msg:m8")?.also_in) === JSON.stringify(["msg:m9"]), JSON.stringify([byRef.get(`aix:${U(30)}`)?.also_in, byRef.get("msg:m8")?.also_in]));
+    const rows = recs.filter((x) => x.kind === "pressed_aix").map((x) => x as unknown as PressRowLite);
+    t("書いた行に読み手の関所と同じ線を当てても続きは0（落ちる行なし）", rows.length === 2 && pressGroupsOf(rows).every((g) => g.into == null), JSON.stringify(pressGroupsOf(rows)));
+    const w2 = await importSecondTakeuchi(asSb(db), { sinceIso: SINCE, untilIso: UNTIL, write: true });
+    t("2回目は重ねない（written 0・already 7）", w2.ok && w2.written === 0 && w2.already === 7 && (db.tables.takeuchi_records ?? []).length === 7, JSON.stringify({ w: w2.written, a: w2.already }));
+    // 止める口: =off で今まで通り（通ごとに1行）
+    process.env.SECOND_TAKEUCHI_PRESS_ONCE = "off";
+    try {
+      const off = await importSecondTakeuchi(asSb(withPresses(seed())), { sinceIso: SINCE, untilIso: UNTIL, write: false });
+      t("=off で通ごとに1行（押した AIX の行 5・続きの印なし）", off.ok && off.built.pressed_aix === 5 && off.merges.pressOnce === undefined, JSON.stringify({ b: off.built, m: off.merges }));
+    } finally { delete process.env.SECOND_TAKEUCHI_PRESS_ONCE; }
   }
 
   console.log("③問いの予想");

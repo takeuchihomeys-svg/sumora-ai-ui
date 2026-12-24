@@ -6,14 +6,14 @@
 //   ③ 前の7日と今夜の試験の OpenAI（llm_usage_logs の env local%・gpt-%・学び learn_* は外す・1日 数百行）
 //   ④ 記録の無い影の見積もり（W1 の loadShadowCostEstimate を区切りと前の7日で2回）
 //   昼（JST 9〜22時）は読まない（④ が数十回の読みになる・営業時間の重い読みはしない）＝回さない
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { loadShadowCostEstimate } from "./shadow-cost-estimate";
 import { budgetEnvFrom, readBudgetProdEnv } from "./budget-prod-env";
 import { examCacheRoot } from "./llm-cassette";
-import { decideExamSpare, nightStartMsOf, spareModeOf, spareTakenOf, type ShadowEst, type SpareDecision, type SpareFacts, type SpareGateLine, type SpareRunLine } from "./exam-openai-spare";
+import { decideExamSpare, nightStartMsOf, spareModeOf, type ShadowEst, type SpareDecision, type SpareFacts, type SpareGateLine } from "./exam-openai-spare";
 import { creditPeriodStartMs, readBudgetConfig } from "../../app/lib/llm-budget-route";
 import { altPriceOf, altUsageUsd } from "../../app/lib/llm-price";
 
@@ -90,14 +90,6 @@ export async function loadExamSpareFacts(sb: SupabaseClient, env: Env, nowMs: nu
     examCalls7d: exam ? exam.filter((x) => x.atMs >= nowMs - 7 * DAY) : null,
     examTonightUsd: exam ? exam.filter((x) => x.atMs >= nightMs).reduce((a, x) => a + x.usd, 0) : null,
   };
-}
-
-/** 2026-12-25 作業員W2（#1680）: 子（route）が余りの道で使った回数（runs.jsonl の新しい 300行から）。読めなければ null */
-export function spareTakenOfRoute(route: string): number | null {
-  try {
-    const lines = readFileSync(join(SPARE_DIR(), "runs.jsonl"), "utf8").split("\n").filter(Boolean).slice(-300).flatMap((l) => { try { return [JSON.parse(l) as SpareRunLine]; } catch { return []; } });
-    return spareTakenOf(lines, route);
-  } catch { return null; }
 }
 
 /** 関所を通す（読む→決める→ exam-cache/openai-spare/gate.jsonl に1行）。読めない時も止める側の決めを返す */

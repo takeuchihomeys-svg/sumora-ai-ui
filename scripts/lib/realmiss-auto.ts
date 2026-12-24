@@ -52,7 +52,8 @@ export const nightEndMs = (key: string) => Date.parse(`${key}T00:00:00Z`) + D;
 const prevKey = (key: string) => new Date(Date.parse(`${key}T00:00:00Z`) - D).toISOString().slice(0, 10);
 
 export type RealmissAutoStatus = "stacked" | "human" | "held" | "shadow" | "failed";
-export type RealmissGateCounts = { total: number; net: number; material: number; measurable: number; prepUnran: number; prepMode: string };
+/** netWhere＝網の当たりの内訳（場面の文・条件の欄・前の回の止まり・2026-12-25 W2 #1669 ②・前の版の印には無い） */
+export type RealmissGateCounts = { total: number; net: number; material: number; measurable: number; prepUnran: number; prepMode: string; netWhere?: { scene: number; pc: number; history: number } };
 export type RealmissAutoMark = {
   key: string; at: string; status: RealmissAutoStatus; why?: string; tries?: number;
   labels?: { main: string; on: string }; head?: string | null; gate?: RealmissGateCounts | null; added?: Array<{ label: string; code: number | null }>;
