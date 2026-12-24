@@ -18,7 +18,8 @@
 //      主の物差しは「次の駅に N 日以内に進んだか」（成約は1葉1〜2件と少ない）・10件未満の葉には順位を付けない（STRATEGY_MEASURE）。
 //   6. 地図（apply-route-map）は道筋、この表は作戦。どちらも一手を決めない（2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。ブレインが作戦と次の1〜2手を選ぶ材料。
 //      ブレインの判断の前に置くか後に置くかは c5fd146d（P2・後に置く）と f94d233b（P1・ブレインが選ぶ）が食い違う＝統括役が竹内さんに確かめる（STRATEGY_RULE_NOTES の1行目）。
-//   7. つなぎは読み手ごとに STRATEGY_LINKS（葉 id が ブレイン→AIX のボタン→ピッカー→書き手の文→最終の点検→影の比べ→試験 まで残るか＝台帳 #1695 のたどり）。
+//   7. つなぎは受け取る側ごとに STRATEGY_LINKS（名前は台帳 #1695 の正本＝linkage-gap-matrix の Sink 13＋正本を受け取る側 strategy・統括役 12/25。葉 id が ブレインの判断→AIX のボタンの選び→ピッカー→
+//      文の設計図→返信の下書き／AIX の文（分かれ道）→最後の確かめ→スタッフへの引き継ぎ→影の比べ→試験→第2の竹内 まで残るか＝#1695 のたどり）。
 //      コードでつなぐのは段2・段3（既定 off）。段1 はこの表と数えだけ＝どこからも読まない（本番のプロンプトは1バイトも変わらない）。
 //   8. 言い方の型（say）は型の例（伏せた形）。お客様の名前・物件名・金額・日付は入れない（[日付] などの伏せ字）。段2 で全部の記録の実送信から伏せて置き換える。
 import type { RouteNodeId, RouteBranchId } from "./apply-route-map";
@@ -422,23 +423,46 @@ export const STRATEGY_LEAVES: readonly StrategyLeaf[] = [
 // 読み手とつなぎ（③ 段1 は決めて書くだけ・コードでつなぐのは段2・段3）
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** 葉 id を受け取る読み手（台帳 #1695 の端から端までのたどりの順）。名前は linkage-map の受け取る側に揃える＝統括役が後で送る（今は仮の名前） */
-export const STRATEGY_CHAIN = ["brain", "aix", "aix_picker", "writer", "final", "shadow", "exam"] as const;
-export type StrategyReader = (typeof STRATEGY_CHAIN)[number] | "conductor" | "second_takeuchi";
+/** 葉 id を受け取る側（台帳 #1695 の正本＝linkage-gap-matrix の Sink の 13 ＋ 正本を受け取る側 strategy・統括役 12/25 2時）。
+ *  Sink の型を広げるのは W2（#1695 ①）＝ここは同じ名前を持つだけ（試験が Sink の名前が全部ここに在るかを見る）。 */
+export const STRATEGY_READERS = [
+  "intake", "brain", "compose", "writer", "aix2", "final", "combo",
+  "aix_button", "aix_picker", "handoff", "shadow", "exam", "second_takeuchi", "strategy",
+] as const;
+export type StrategyReader = (typeof STRATEGY_READERS)[number];
 export const STRATEGY_READER_JA: Readonly<Record<StrategyReader, string>> = {
-  brain: "ブレイン", aix: "AIX のボタン", aix_picker: "ピッカー", writer: "書き手の文（返信・AIX の文）", final: "最終の点検",
-  shadow: "影の比べの記録", exam: "試験の結果", conductor: "統括", second_takeuchi: "第2の竹内",
+  intake: "統括の入口", brain: "ブレインの判断", compose: "文の設計図", writer: "返信の下書き", aix2: "AIX の文", final: "最後の確かめ",
+  combo: "土台どうしの組み合わせ（連鎖の見立て）", aix_button: "AIX のボタンの選び", aix_picker: "ピッカーの選び", handoff: "スタッフへの引き継ぎ・やること",
+  shadow: "影の比べの記録", exam: "試験の結果", second_takeuchi: "第2の竹内", strategy: "作戦の表の葉（KB・地図・駅の決めが葉に届いているか）",
 };
+/** たどりの1段＝受け取る側1つか、分かれ道（その手が返信なら writer・AIX なら aix2＝どちらか一方だけが受け取る。一列に並べない） */
+export type StrategyChainStep = StrategyReader | { either: { reply: StrategyReader; aix: StrategyReader } };
+/** 葉 id のたどりの順（#1695・統括役 12/25「brain → aix_button → aix_picker → compose → writer／aix2 → final → handoff → shadow → exam → second_takeuchi」）。
+ *  intake（判断の前の入口）・combo・strategy（正本を受け取る側）はたどりの外＝つなぎ（STRATEGY_LINKS）だけ持つ。 */
+export const STRATEGY_CHAIN: readonly StrategyChainStep[] = [
+  "brain", "aix_button", "aix_picker", "compose", { either: { reply: "writer", aix: "aix2" } }, "final", "handoff", "shadow", "exam", "second_takeuchi",
+];
+/** たどりの受け取る側を順に。kind を渡すとその1手の一本道（返信は writer・AIX は aix2）、渡さないと分かれ道は両方（2手の葉は手ごとにたどる） */
+export function strategyChainReaders(kind?: "reply" | "aix", chain: readonly StrategyChainStep[] = STRATEGY_CHAIN): StrategyReader[] {
+  return chain.flatMap((s): StrategyReader[] => (typeof s === "string" ? [s] : kind ? [s.either[kind]] : [s.either.reply, s.either.aix]));
+}
+/** 作ったまま off の役の文に書いた「読み手 X・Y」のうち受け取る側の名前に無い物（古い仮の名前 aix・conductor を残さない） */
+export function staleReaderNamesOf(roles: readonly string[]): string[] {
+  const known = new Set<string>(STRATEGY_READERS);
+  const out: string[] = [];
+  for (const r of roles) for (const m of r.match(/読み手 [a-z0-9_・]+/g) ?? []) for (const n of m.slice(4).split("・")) if (n && !known.has(n) && !out.includes(n)) out.push(n);
+  return out;
+}
 /** 段2〜3 で各読み手の記録に残す葉 id の印の名前（仮・#1695 のたどりが読む） */
 export const STRATEGY_LEAF_MARK = "strategy_leaf";
 
-export type StrategyLink = { reader: StrategyReader; stage: "段2" | "段3" | "段2〜3"; what: string; where: string; guard: string };
+export type StrategyLink = { reader: StrategyReader; stage: "段1" | "段2" | "段3" | "段2〜3"; what: string; where: string; guard: string };
 export const STRATEGY_LINKS: readonly StrategyLink[] = [
   { reader: "brain", stage: "段3",
     what: "今の位置（駅・分かれ道・合図）の葉の候補を、進める葉と待つ葉を必ず両方並べて1行で渡す。ブレインは葉 id（作戦の途中か・替えるか・まだ決めない）と次の1〜2手を選ぶ。同じ位置の竹内さんの流れ2〜4本（進めた流れと待った流れ）を添える（88e31fe3）。戦略の層の closing_strategy は作戦の id と葉 id を選ぶ形にする（待つ作戦も同じ重さ）",
     where: "brain-core の毎回変わる並び（前回の全体分析 buildFreshStrategyBlock の後）と戦略の層 STRATEGY_SYSTEM。brain-core に足すのは呼び出しの1行だけ（if・try の塊は足さない）",
     guard: "既定 off。置き場所（道を決める前か後か）は竹内さんの答えの後。夜の試験で off/on を比べ、守りの問題は spec の型（STRATEGY_GUARD_EXAM_TYPES）で選んで悪化0を確かめてから段を上げる" },
-  { reader: "aix", stage: "段3",
+  { reader: "aix_button", stage: "段3",
     what: "作戦の手がボタンの候補を決める（葉の moves と alt の AIX）。今の決まりと食い違う所は STRATEGY_RULE_NOTES から始め、読み出しの数で確かめる",
     where: "AIX の候補（aix-brain-contract）",
     guard: "既定 off。AIX の生成の変更は AI提案タブを通す" },
@@ -446,14 +470,26 @@ export const STRATEGY_LINKS: readonly StrategyLink[] = [
     what: "葉のピッカーの選び（pick）をおすすめの層に足す。PickerMaterial に駅と葉 id の欄を足し、おすすめの記録に葉 id を残す（12/25 の30日: 224件のうちおすすめ無し178・当たり外れが付いたのは8＝材料が足りない）",
     where: "picker-suggest.ts の PickerMaterial・picker-suggest-log.ts（aix_usage_logs.prefill.picker_suggest）・aix-picker-map-brain",
     guard: "既定 off。既定（default）の無い葉はおすすめを付けない（一番上を決め打ちしない）。画面のファイル（use client）は switch-stage と node: を読まない" },
+  { reader: "compose", stage: "段3",
+    what: "文の設計図（趣旨・メインの1文・添え・締め）の締めを葉の push と言い方の型（say）から作る＝進める葉は誘いの締め・待つ葉は待つ締め（返信も AIX の文も同じ設計図の型）",
+    where: "compose-blueprint.ts・writing-blueprint.ts（WRITING_BLUEPRINT）・AIX の文は aix-template-generate の AIX_FIRST_BLUEPRINT／AIX_SECOND_BLUEPRINT",
+    guard: "既定 off。設計図の今の決まり（約束だけの番のご査収を外す等）は変えない。夜の試験で off/on を比べる" },
   { reader: "writer", stage: "段3",
-    what: "書き手は葉の push（進める／待つ）だけを読んで誘いを入れるか決める。購買シグナルの CTA（STRONG→CTA・PEAK→完全クロージング）と成約戦略の行を、葉の push と label に置き換える（今は fresh かつ wait の時だけ外れる＝押す形に戻る）",
-    where: "generate-reply/route.ts（購買シグナルの塊・勝ちパターン×成約戦略）・aix-template-generate（SIGNAL_CTA_OVERRIDE・成約戦略）・aix/action（成約戦略 2か所）・analyze-aix-adapt／-property／-templates（成約戦略）＝8か所",
+    what: "返信の下書きは葉の push（進める／待つ）だけを読んで誘いを入れるか決める。購買シグナルの CTA（STRONG→CTA・PEAK→完全クロージング）と成約戦略の行を、葉の push と label に置き換える（今は fresh かつ wait の時だけ外れる＝押す形に戻る）。AIX の文は aix2（押す所は2つ合わせて8か所）",
+    where: "generate-reply/route.ts（購買シグナルの塊・勝ちパターン×成約戦略）",
+    guard: "既定 off。夜の試験で off/on を比べ、悪化0を確かめてから段を上げる" },
+  { reader: "aix2", stage: "段3",
+    what: "AIX の文も葉の push を読む（押す形を葉の push と label に置き換える）。ブレインの読みの札（目的・仕込み・誘い・駅）に葉 id を載せる",
+    where: "aix-template-generate（SIGNAL_CTA_OVERRIDE・成約戦略）・aix/action（成約戦略 2か所）・analyze-aix-adapt／-property／-templates（成約戦略）",
     guard: "既定 off。AIX の文の変更は AI提案タブを通す" },
   { reader: "final", stage: "段2〜3",
     what: "葉ごとの手本の文（say）を最終の点検に通し、作戦の誘いを消さないか数える（APPLY_PUSH_NO_INTENT・ESTIMATE_NO_TRIGGER・CLOSING_FORWARD_PUSH・CONSIDER_PUSH）",
     where: "final-check.ts・final-check-scope.ts",
     guard: "点検の決まりは変えず、まず試験で数える（誤削除0でなければ出口は変えない）" },
+  { reader: "handoff", stage: "段3",
+    what: "スタッフへの引き継ぎ（やることリスト）に作戦の今（葉 id・進める／待つ・次の1〜2手・待つ合図）を1行で載せる＝スタッフが AIX で送る番（人だけが知る情報）を作戦の次の手と一緒に知る",
+    where: "staff-todo-list.ts・staff-todo-instruction.ts（cron staff-todo-list の【やることリスト】）",
+    guard: "既定 off。やることリストの形（staff-todo-format-v2）は変えず1行を足すだけ。お客様の名前・本文は出さない" },
   { reader: "shadow", stage: "段2",
     what: "影の比べの記録に葉 id を残し、ブレインが選んだ葉と竹内さんの実際の一手の葉を比べる",
     where: "brain-shadow-server（shadow_brain_runs）",
@@ -462,7 +498,7 @@ export const STRATEGY_LINKS: readonly StrategyLink[] = [
     what: "試験の問題に葉 id の札を付け、毎晩「作戦の合い方」「次の1〜2手の合い方」を数える",
     where: "札の表を別に持つ（brain-exam.ts・night-results.ts・problems.json は W2 の物で変えない）",
     guard: "札は正本の葉 id だけ（試験の側で葉を作らない）" },
-  { reader: "conductor", stage: "段3",
+  { reader: "intake", stage: "段3",
     what: "作戦の途中か（同じ作戦が続いているか・替える合図が出たか）で確かめる順番（7d6fe3eb）と材料を選ぶ。判断の後の受け渡しに葉 id と作戦の goal を入れる",
     where: "check-order.ts・check-order-guide.ts（GUIDE_FORBIDDEN_RE は統括の順の文から次の一手・誘導の語を消す＝置き場所の答えの後に見直す）・turn-aims-after.ts・conductor-handoff.ts",
     guard: "既定 off。返信か AIX かの道は変えない" },
@@ -470,6 +506,10 @@ export const STRATEGY_LINKS: readonly StrategyLink[] = [
     what: "竹内さんの記録と予想に葉 id を付け、予想の当たりを作戦の単位で数える。葉の考え方の訳に竹内さんの考えの id（takeuchi_thoughts）を付ける（④）",
     where: "takeuchi_records・takeuchi_thoughts（scripts/lib/second-takeuchi-thoughts.ts）",
     guard: "お客様の名前・文は外に出さない（伏せてから）。新しい欄は竹内さんの OK の後（migrate-schema も同時）" },
+  { reader: "strategy", stage: "段1",
+    what: "正本を受け取る側＝KB の P0〜P2・竹内さんの考え（takeuchi_thoughts）・地図（apply-route-map の駅と分かれ道）の決めが葉に届いているか。葉の kb と STRATEGY_THOUGHT_LINKS で結び、夜の読み出しで決まりの無い葉・どの葉にも結ばない行を数える",
+    where: "この表（葉の kb・STRATEGY_THOUGHT_LINKS）・scripts/lib/strategy-kb-link.ts・scripts/strategy-kb-link.ts（exam-cache/strategy-table/kb-links.json）",
+    guard: "決定論だけ（迷う行を DeepSeek で読むのは夜・伏せてから・件数と見込みの額を先に統括役へ）。KB の中身は写さない（id で結ぶ）" },
 ];
 
 /** 守りの問題は id でなく spec の型で選ぶ（統括役 12/25: q022・q057・q065 は札が空＝id で選ぶと抜ける。12/25 の数: 31・26・5） */
@@ -549,20 +589,20 @@ export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: read
   { id: 330, sw: "PICKUP_FOCUS_ONE", leaves: ["pc_send"], role: "言い方: 一番のこだわり1つのピックアップ（竹内さんの形）" },
   { id: 439, sw: "INFO_FILL_MAP", leaves: ["rh_hearing", "cr_promise"], role: "今の駅で足りない情報＝聞く・確かめる葉の入口" },
   { id: 617, sw: "APPLY_ROUTE_NEXT_BY_TURN", leaves: ["ec_answer", "va_wait_day", "aw_answer"], role: "番の型・内覧の日で一手を選び直す＝葉の入る合図と駅で選ぶ（畳む）" },
-  { id: 827, sw: "AIX_BRAIN_READ_CARD", leaves: "all", role: "AIX の文へブレインの読み（目的・仕込み・誘い・駅）＝葉の label・push・次の手を渡す（読み手 aix・writer）" },
+  { id: 827, sw: "AIX_BRAIN_READ_CARD", leaves: "all", role: "AIX の文へブレインの読み（目的・仕込み・誘い・駅）＝葉の label・push・次の手を渡す（読み手 aix2）" },
   { id: 871, sw: "APPLY_ROUTE_ACK_SETUP_NOT_TODAY", leaves: ["va_wait_day"], role: "段取りの後のお礼で内覧が2日以上先＝内覧の日までは答えて待つ" },
   { id: 872, sw: "APPLY_ROUTE_GREETING_SENT_SKIP", leaves: ["va_greet"], role: "今日もう当日のご挨拶を送った＝ご挨拶の葉に入らない" },
   { id: 873, sw: "APPLY_ROUTE_BACKPLAN", leaves: ["join_apply"], role: "逆算の計画＝葉の next をたどって合流まで（表から作る）" },
   { id: 1108, sw: "APPLY_ROUTE_INTEREST_LEAF", leaves: ["wv_invite", "ec_invite", "va_invite"], role: "関心の葉＝入る合図（部屋を見たい・費用を気にする）" },
   { id: 1153, sw: "ROUTE_ESTIMATE_NEXT_REPLY", leaves: ["va_invite"], role: "見積の駅の次の一手を返信へ（STRATEGY_RULE_NOTES の見積の駅の行）" },
   { id: 1180, sw: "BRANCH_SPLIT_PREVAIX", leaves: ["rh_change"], role: "条件変更を直前の AIX で分ける＝条件の言い直しの葉の入口" },
-  { id: 1181, sw: "AIX_LINK_TO_INTAKE", leaves: "all", role: "入口の統括に場面ごとの AIX の割合＝読み出しの葉ごとの数で作る（読み手 conductor）" },
+  { id: 1181, sw: "AIX_LINK_TO_INTAKE", leaves: "all", role: "入口の統括に場面ごとの AIX の割合＝読み出しの葉ごとの数で作る（読み手 intake）" },
   { id: 1195, sw: "SUBSTATE_FACT_LINE", leaves: ["cr_screening", "ec_cost", "ec_answer", "hf_invite", "join_apply", "va_slots"], role: "駅の中の状態＝STRATEGY_SUBSTATE_LEAF で葉へ（畳む）" },
   { id: 1197, sw: "BROUGHT_CHECK_PENDING_BRANCH", leaves: ["cr_promise", "cr_result"], role: "持ち込みの確認の結果がまだ＝確かめる葉" },
   { id: 1204, sw: "NEW_ARRIVAL_WAIT_STATE_LINE", leaves: ["kr_new"], role: "新着待ちの状態（約束から何日・言い直し）＝新着待ちの葉" },
   { id: 1292, sw: "VIEWING_LAPSED_FROM_HISTORY", leaves: ["va_lapsed"], role: "内覧が流れた（実施は未確認）＝内覧が流れた葉" },
   { id: 1293, sw: "VIEWING_SCHEDULED_STATE_LINE", leaves: ["va_wait_day", "va_greet", "va_meet"], role: "内覧予定の駅の事実（何日・待ち合わせ・挨拶）＝内覧の日までの葉" },
-  { id: 1311, sw: "AIX_BRAIN_AIM_NUDGE", leaves: "all", role: "AIX の文へブレインの狙い＝葉の push と次の手（読み手 aix・writer）" },
+  { id: 1311, sw: "AIX_BRAIN_AIM_NUDGE", leaves: "all", role: "AIX の文へブレインの狙い＝葉の push と次の手（読み手 aix2）" },
   { id: 1388, sw: "APPLY_INTENT_CHECK_FIRST", leaves: ["join_apply", "cr_promise"], role: "申込の意思でも先に確かめる分かれ道＝合流の替える合図" },
   { id: 1471, sw: "RELATION_MORE_LINE", leaves: ["kr_wait", "kr_silent", "kr_new"], role: "関係の地図（進み・温度・見込み）＝関係をつなぐ作戦" },
   { id: 1472, sw: "SIMPLE_REC_TAKEUCHI_FORM", leaves: ["pc_recommend", "kr_new"], role: "言い方: 簡易の物件の勧めの竹内さんの形" },
@@ -581,6 +621,53 @@ export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why
 export function builtOffUnassigned(rows: readonly BuiltOffRow[]): BuiltOffRow[] {
   const known = new Set<number>([...STRATEGY_BUILT_OFF.map((x) => x.id), ...STRATEGY_BUILT_OFF_EXCLUDED.map((x) => x.id)]);
   return rows.filter((r) => builtOffMatches(r) && !known.has(Number(r.id)));
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 第2の竹内の考え（takeuchi_thoughts）→ 表のどこが読むか（台帳 #1681 ④・2026-12-25 作業員W1・0769f158 ③「第2の竹内＝記録と予想に作戦を付ける」）
+//   考えの id は scripts/lib/second-takeuchi-thoughts.ts の seedThoughts（ST2_THOUGHT_ID_RE）と同じ。軸は表の欄（駅・合図・手・進める／待つ・ピッカー）に、
+//   原則と順番は葉に結ぶ。書き方（st:）は言い方の欄の外（書き手の決まり）なので外す。考えが増えて結びが無ければ試験と scripts/strategy-kb-link.ts が知らせる
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** 考えの id の形（app/lib/second-takeuchi-records.ts の ST2_THOUGHT_ID_RE と同じ・表を軽く保つため写し・試験が同じかを比べる） */
+export const STRATEGY_THOUGHT_ID_RE = /^(ax|pr|or|em|st):[a-z][a-z0-9_]{1,39}$/;
+export type StrategyThoughtField = "stations" | "signals" | "moves" | "push" | "pick" | "say" | "table";
+export type StrategyThoughtLink = { id: string; field: StrategyThoughtField; leaves: readonly string[] | "all"; how: string };
+export const STRATEGY_THOUGHT_LINKS: readonly StrategyThoughtLink[] = [
+  // 軸（どの欄が読むか）
+  { id: "ax:stage", field: "stations", leaves: "all", how: "お客様の段＝葉に入る駅（初回＝お問い合わせ・送付後＝提案・内覧が決まった＝内覧予定・内覧済み＝内覧後）。申込以降は対象外" },
+  { id: "ax:temperature", field: "signals", leaves: ["wv_invite", "hf_invite", "va_after", "kr_wait"], how: "はっきり見たい＝合図 部屋を見たい（wv_invite）・気に入っている・前向き＝押さえる（hf_invite・va_after）・迷っている＝待つ（kr_wait）" },
+  { id: "ax:circumstance", field: "signals", leaves: ["ec_invite", "va_other", "hf_invite"], how: "比べている＝合図 比べている（替える合図 S_COST）・他社で内覧予定＝分かれ道 他社で内覧（va_other）・遠方＝合図 遠方（替える合図 S_FAR）" },
+  { id: "ax:timing", field: "signals", leaves: ["kr_time", "kr_silent"], how: "入居までの日数＝合図 入居が先・分かれ道 入居時期が先（kr_time）／会話が止まった＝合図 返事が止まった（kr_silent）" },
+  { id: "ax:property_state", field: "pick", leaves: ["cr_promise", "cr_result", "va_invite", "va_slots", "hf_rank", "pc_send"], how: "空室か退去予定か＝内覧のピッカー（通常／退去予定物件）・募集終了＝物件を送るピッカー（代わり）・申込あり＝番手（hf_rank）・分からない＝確かめる（cr_promise）" },
+  { id: "ax:certainty", field: "moves", leaves: ["cr_promise", "cr_result", "cr_phone", "aw_answer"], how: "確かに言えない時は確かめる作戦（約束→結果）・言える時だけ答える（aw_answer）" },
+  { id: "ax:ask", field: "moves", leaves: ["aw_answer", "rh_hearing", "cr_promise"], how: "頼まれている事が答え＝答えるだけ・条件がそろっていない＝聞く・確かめる事＝確認の約束" },
+  { id: "ax:role_size", field: "push", leaves: "all", how: "通の終わり方＝返信の締めの型（REPLY_CLOSES）と進める／待つ（誘い＝進める・約束・答え・了承・姿勢＝待つ）" },
+  { id: "ax:volume", field: "pick", leaves: ["pc_send", "pc_recommend", "ec_sheet"], how: "複数を送った後は1件に絞って推す（pc_recommend）・見積は1件か並べるか（ピッカー single／multi）" },
+  // 原則（ぶつかったら rank の小さい方が先）
+  { id: "pr:aix_people_only", field: "moves", leaves: "all", how: "人だけが知る情報（空き・日時・見積の金額・確かめた結果）の手は AIX（葉の手の aix）＝表の手の種類の線" },
+  { id: "pr:company_fact", field: "moves", leaves: ["ec_cost", "aw_answer"], how: "会社の事実（初期費用の仕組み・申込の流れ）は正しく答える" },
+  { id: "pr:no_assert_without_basis", field: "moves", leaves: ["cr_promise", "cr_screening", "cr_phone"], how: "確かめずに言い切らない＝確認の約束で締めて結果で進める" },
+  { id: "pr:privacy", field: "say", leaves: "all", how: "言い方の型は伏せた形（名前・物件名・金額・日付を入れない＝表の約束8・自己点検が止める）" },
+  { id: "pr:move_next_step", field: "push", leaves: "all", how: "進める葉（内覧・見積・申込へ誘う）" },
+  { id: "pr:no_push", field: "push", leaves: "all", how: "待つ葉（答える・受け止める・約束する・確かめる）。駅ごとに進める葉と待つ葉の両方を持つ（凍結の訳）" },
+  { id: "pr:no_unasked", field: "moves", leaves: ["aw_answer", "va_wait_day", "kr_wait"], how: "頼まれていない誘いを足さない＝答えるだけ・待つ" },
+  { id: "pr:actual_sends", field: "table", leaves: "all", how: "葉と言い方は竹内さんの全部の記録から（読み出しで葉に入る割合と穴を数える）" },
+  { id: "pr:no_fixed_rule", field: "table", leaves: "all", how: "表は材料でブレインが選ぶ（表の約束6・決め打ちの1行にしない）" },
+  { id: "pr:simple", field: "table", leaves: "all", how: "入れ物を足さず18を振り分ける（表から作る／畳む／退役／つなぐ）" },
+  // 順番
+  { id: "or:estimate_next_by_stage", field: "moves", leaves: ["ec_sheet", "ec_answer"], how: "見積書の後のお礼だけの番は段で次の扉: 内覧まだ→va_invite・内覧済みか申込の経験あり→申込（hf_invite→合流）" },
+  { id: "or:invite_after_resolved", field: "moves", leaves: ["cr_result", "aw_answer", "va_invite"], how: "迷いが解けた質問の番は最後の1行で内覧へ（答えて待つ→内覧へ替える）。「迷いが解けた」は合図の8つに無い＝段2 で替える合図にする候補" },
+  { id: "or:confirm_before_add_viewing", field: "moves", leaves: ["va_schedule", "cr_promise"], how: "決まった内覧に足す部屋は空きが分かる物だけそのまま・ほかは確かめてから（確認の約束）" },
+];
+/** 結ばない考え（訳つき） */
+export const STRATEGY_THOUGHT_EXCLUDED: readonly { prefix: string; why: string }[] = [
+  { prefix: "st:", why: "書き方の型（改行・何卒・挨拶・書き出し）＝言い方の欄 say の外の書き手の決まり" },
+];
+/** 考えの id が結んであるか外す訳があるか（無ければ穴） */
+export function thoughtUnlinked(ids: readonly string[]): string[] {
+  const linked = new Set(STRATEGY_THOUGHT_LINKS.map((x) => x.id));
+  return ids.filter((id) => !linked.has(id) && !STRATEGY_THOUGHT_EXCLUDED.some((e) => id.startsWith(e.prefix)));
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -823,7 +910,19 @@ export function checkStrategyCompanions(leaves: readonly StrategyLeaf[] = STRATE
   for (const b of STRATEGY_BUILT_OFF) { if (seen.has(b.id)) out.push(`作ったまま off #${b.id} が2回`); seen.add(b.id); leafRefs(`作ったまま off #${b.id}`, b.leaves); if (!b.role.trim()) out.push(`作ったまま off #${b.id} に役が無い`); }
   for (const e of STRATEGY_BUILT_OFF_EXCLUDED) { if (seen.has(e.id)) out.push(`作ったまま off #${e.id} が割り当てと外すの両方`); seen.add(e.id); if (!e.why.trim()) out.push(`外した #${e.id} に訳が無い`); }
   const readers = new Set(STRATEGY_LINKS.map((x) => x.reader));
-  for (const r of STRATEGY_CHAIN) if (!readers.has(r)) out.push(`読み手 ${r} のつなぎ（STRATEGY_LINKS）が無い`);
+  const chain = strategyChainReaders();
+  for (const r of chain) if (!readers.has(r)) out.push(`受け取る側 ${r} のつなぎ（STRATEGY_LINKS）が無い`);
+  if (new Set(chain).size !== chain.length) out.push("たどりに同じ受け取る側が2回出る");
+  for (const s of STRATEGY_CHAIN) if (typeof s !== "string" && s.either.reply === s.either.aix) out.push(`分かれ道の2つの腕が同じ ${s.either.reply}`);
+  for (const n of staleReaderNamesOf(STRATEGY_BUILT_OFF.map((b) => b.role))) out.push(`作ったまま off の役の読み手 ${n} が受け取る側の名前に無い（古い仮の名前）`);
   for (const n of STRATEGY_RULE_NOTES) if (!ids.has(n.leaf)) out.push(`食い違いの行の葉 ${n.leaf} が実在しない`);
+  const tseen = new Set<string>();
+  for (const x of STRATEGY_THOUGHT_LINKS) {
+    if (tseen.has(x.id)) out.push(`考え ${x.id} の結びが2回`);
+    tseen.add(x.id);
+    if (!STRATEGY_THOUGHT_ID_RE.test(x.id)) out.push(`考え ${x.id} の id の形が ST2_THOUGHT_ID_RE と違う`);
+    if (STRATEGY_THOUGHT_EXCLUDED.some((e) => x.id.startsWith(e.prefix))) out.push(`考え ${x.id} は結ばない種類（${x.id.slice(0, 3)}）なのに結んである`);
+    leafRefs(`考え ${x.id}`, x.leaves);
+  }
   return out;
 }
