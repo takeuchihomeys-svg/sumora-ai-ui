@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
-import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, reportLines, rowVerdictOf, stageDiffOf, STAGE_DIFF_WHY, tallyRows, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
+import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, NET_STOP_WHY, reportLines, rowVerdictOf, sumLine, stageDiffOf, STAGE_DIFF_WHY, tallyRows, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -236,6 +236,36 @@ t("--also-on: 名前の形が違えば止める", (() => { try { withAlsoOn(base
   t("道具の無い組は通る", throwsOf(() => assertNoExamTools(setT)) === "");
   t("--also-on に道具は入れない", /試験の道具/.test(throwsOf(() => withAlsoOn(setT, [SX], "x"))));
   t("名簿の道具は8字以上の名前・理由つき", [...EXAM_TOOL_SWITCHES].every(([k, v]) => k.length >= 8 && v.length > 10));
+}
+
+// ─── 審査の事情で測れない（2026-12-25 W2 #1669 ②・統括役「表の結果に審査の事情で測れない数を main と on で並べる」） ───
+{
+  const tb: TableRowLite[] = ["n1", "n2", "n3", "n4", "n5"].map((id, i) => ({ id, kind: "miss" as const, watch: i, scene: "返信:質問", tags: [] }));
+  const sp = new Map<string, SpecLite>(tb.map((x) => [x.id, { id: x.id, accept: ["返信"], mustNot: [] }]));
+  const ok = (id: string, rep: number) => rb(id, rep, REPLY, "承知しました。");
+  const nul = (id: string, rep: number) => rb(id, rep, null);
+  // n1: main だけ網で止まった（数える回なし）／n2: 両方で止まった／n3: 全部 on だけ／n4: main は null だが網でない（今まで通り訳なし）／n5: 両方で測れた
+  const mainR = [nul("n1", 1), nul("n1", 2), nul("n2", 1), ok("n3", 1), ok("n3", 2), nul("n4", 1), ok("n5", 1), ok("n5", 2)];
+  const onR = [ok("n1", 1), ok("n1", 2), nul("n2", 1), nul("n3", 1), ok("n4", 1), ok("n5", 1), rb("n5", 2, REPLY, "空室を確認させて頂きます")];
+  const ns = { main: new Set(["n1", "n2", "n5"]), on: new Set(["n2", "n3"]) };
+  const r2 = compareGroups({ table: tb, specs: sp, main: mainR, on: onR, netStop: ns });
+  const p2 = (id: string) => r2.pairs.find((p) => p.id === id)!;
+  t("網: main だけ止まった問題は 審査の事情で測れない（main だけ）", p2("n1").move === "比べられない" && p2("n1").why?.startsWith(NET_STOP_WHY) === true && p2("n1").netSide === "main");
+  t("網: 両方・全部 on だけ", p2("n2").netSide === "both" && p2("n3").netSide === "on");
+  t("網でない null は今まで通り（訳なし）・数えられる回のある問題（n5）は網の印があっても比べる", !p2("n4").why && !p2("n4").netSide && p2("n5").move !== "比べられない" && !p2("n5").netSide);
+  t("数: 網で比べなかった問題の名簿", r2.all.netStop.join() === "n1,n2,n3");
+  t("母数をそろえた合格（両方で測れた n5 だけ: main 2/2 → on 1/2）", r2.all.cmpMainPass === 2 && r2.all.cmpMainReps === 2 && r2.all.cmpOnPass === 1 && r2.all.cmpOnReps === 2);
+  t("数の行: 母数が食い違う時は 両方で測れた問題だけ も並べる", sumLine("全部", r2.all).includes("両方で測れた 1問だけ main 2/2（100%）→ on 1/2（50%）"), );
+  t("数の行: 母数が同じなら今まで通り（両方で測れた を出さない）", !sumLine("全部", rep.miss).includes("両方で測れた") || rep.miss.cmpMainReps !== rep.miss.mainReps);
+  const ls = reportLines(r2, { main: "rt-main-1225", on: "rt-on-1225" });
+  t("読む行: 網で止まって比べなかった問題（組ごとの数と名簿）", ls.some((l) => l.includes("審査の事情の網で止まって比べなかった問題: 3（main だけ 1・全部 on だけ 1・両方 1）: n1,n2,n3")));
+  const u2 = uncomparableOf(r2);
+  t("比べられない数: 網は組ごと（結果が無い・数えられる回が無いに混ぜない）", u2.net?.main === 1 && u2.net?.on === 1 && u2.net?.both === 1 && u2.uncomparable === 4 && u2.noCount + u2.noResult.either === 1);
+  const ml = uncomparableLine(u2, { main: "rt-main-1225", on: "rt-on-1225" });
+  t("朝の1行: 審査の事情で測れない 3（main だけ 1・全部 on だけ 1・両方 1）", ml.startsWith("- ⚠ ") && ml.includes("審査の事情で測れない 3（main だけ 1・全部 on だけ 1・両方 1）"));
+  t("前の版の比べのファイル（netSide なし）は訳の文から組を読む", uncomparableOf({ pairs: [{ id: "x", move: "比べられない", why: `${NET_STOP_WHY}（両方・網で止まった回だけで数えられる回が無い）`, main: null, on: null }] }).net?.both === 1);
+  const r3 = compareGroups({ table: tb, specs: sp, main: mainR, on: onR });
+  t("netStop を渡さない＝今まで通り（網の訳なし）", r3.pairs.every((p) => !p.netSide) && r3.all.netStop.length === 0);
 }
 
 console.log(`realmiss-candidates ok ${n}`);

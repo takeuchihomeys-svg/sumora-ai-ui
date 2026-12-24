@@ -1,6 +1,9 @@
 // 2026-12-24 作業員W2（台帳 #1669 ②）: 積む前の関所（審査の事情の網）を $0 で数える（exam-net-gate）
 // 実行: npx tsx scripts/lib/__tests__/exam-net-gate.test.ts（env 不要・全 OK で exit 0）
-import { sceneNetHits, decideNetGate, type NetProblem } from "../exam-net-gate";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sceneNetHits, decideNetGate, pcNetHits, historyNetHits, materialNetHits, netStopRecsOf, mergeNetStops, readNetStops, NET_STOPS_FILE, type NetProblem, type NetStopsFile } from "../exam-net-gate";
 
 let passed = 0, failed = 0;
 function t(name: string, cond: boolean, extra?: unknown) {
@@ -55,6 +58,62 @@ const g16 = decideNetGate({ total: 20, hits: h12, finalClaude: false, materialGa
 t("材料の欠けが空＝今まで通りの行", g16.line === g12.line && g16.hold === g12.hold, { g16: g16.line, g12: g12.line });
 const g17 = decideNetGate({ total: 20, hits: [], finalClaude: false, materialGap: ["m1"], env: { EXAM_NET_GATE: "off" } });
 t("EXAM_NET_GATE=off は材料の欠けも止めない（同じ関数）", !g17.hold && g17.line === "", g17);
+
+// 2026-12-25 作業員W2（#1669 ②）: ブレインが受け取る材料の全部の文で数える（場面の文＋条件の欄＋前の回の網の止まり）・brain-exam と係の関所は同じ関数
+{
+  const pcs: NetProblem[] = [
+    { id: "a", customer: "はい", pc: { other_requests: "【網A】の事情", rent_max: 80000 } },
+    { id: "b", customer: "はい", pc: { ai_summary_json: { notes: ["x", { deep: "【網B】" }] } } },
+    { id: "c", customer: "はい", pc: null },
+    { id: "d", context: [{ t: "【網B】" }], customer: "はい", pc: { other_requests: "【網A】" } },
+  ];
+  const ph = pcNetHits(pcs, fake);
+  t("条件の欄（入れ子の文も）で当たる問題・数や null の欄で落ちない", ph.map((h) => `${h.id}:${h.category}:${h.where}`).join() === "a:借金:pc,b:国籍:pc,d:借金:pc", ph);
+  const NOW = Date.parse("2026-12-25T20:00:00Z");
+  const hist: NetStopsFile = { updatedAt: "2026-12-25T19:00:00Z", byProblem: {
+    e: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 1, nulls: 1, net: 1, cats: ["職業"], field: false },
+    f: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 1, nulls: 1, net: 1, cats: ["借金"], field: true },
+    g: { at: "2026-12-20T18:00:00Z", labels: ["rt-main-1220"], reps: 1, nulls: 1, net: 1, cats: ["借金"], field: false },
+    h: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 2, nulls: 0, net: 0, cats: [], field: false },
+    d: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 1, nulls: 1, net: 1, cats: ["国籍"], field: false },
+  } };
+  const hh = historyNetHits([{ id: "e" }, { id: "f" }, { id: "g" }, { id: "h" }, { id: "z" }], hist, { nowMs: NOW });
+  t("前の回の止まり: 欄で当たっていた止まり（f）・3日より古い（g）・止まらなかった（h）・控えに無い（z）は数えない", hh.map((h) => `${h.id}:${h.category}:${h.where}`).join() === "e:職業:history", hh);
+  const all = materialNetHits([...pcs, { id: "e", customer: "はい" }, { id: "f", customer: "はい" }], { history: hist, nowMs: NOW, signal: fake });
+  t("全部の文: 1問1つ・場面 → 条件の欄 → 前の回の順（d は場面で数え、前の回の止まりでは重ねない）", all.map((h) => `${h.id}:${h.where}`).join() === "d:scene,a:pc,b:pc,e:history", all);
+  t("控えが無い＝場面と条件の欄だけ", materialNetHits(pcs, { signal: fake }).map((h) => h.id).join() === "d,a,b");
+  // 前の回に欄で当たっていても止まらなかった問題は欄の当たりで数えない（流れた回があり止まり 0・欄の印あり・3日以内）
+  const cleared: NetStopsFile = { updatedAt: "x", byProblem: {
+    a: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 2, nulls: 0, net: 0, cats: [], field: true },
+    b: { at: "2026-12-25T18:00:00Z", labels: ["rt-main-1225"], reps: 2, nulls: 0, net: 0, cats: [], field: false },
+    d: { at: "2026-12-20T18:00:00Z", labels: ["rt-main-1220"], reps: 2, nulls: 0, net: 0, cats: [], field: true },
+  } };
+  const mc = materialNetHits(pcs, { history: cleared, nowMs: NOW, signal: fake });
+  t("前の回に欄で当たって止まらなかった a は数えない・欄の印の無い回の b と古い回の d は今の欄で数える", mc.map((h) => `${h.id}:${h.where}`).join() === "d:scene,b:pc", mc);
+  const gw = decideNetGate({ total: 20, hits: all, finalClaude: false });
+  t("関所の行に どこで当たったか（場面 1・条件の欄 2・前の回の止まり 1）", gw.line.includes("場面の文・条件の欄・前の回の止まり／伏せた後") && gw.line.includes("場面 1・条件の欄 2・前の回の止まり 1") && gw.measurable === 16 && !gw.hold, gw.line);
+  t("where の無い当たり（前の版の数え）は前と同じ行", !g1.line.includes("条件の欄") && g1.line.includes("場面の文・伏せた後"), g1.line);
+  // 控え: 口の行 → 問題ごとの止まり → 重ね書き
+  const recs = netStopRecsOf([
+    { label: "rt-main-1225", rows: [{ id: "q1", brainNull: true, screenStop: true, cats: ["職業"] }, { id: "q1", brainNull: true, screenStop: true, cats: ["職業", "借金"] }, { id: "q2", brainNull: false, screenStop: false }] },
+    { label: "rt-on-1225", rows: [{ id: "q1", brainNull: false, screenStop: false }, { id: "q3", brainNull: true, screenStop: false }] },
+  ], new Set(["q2"]), "2026-12-25T20:00:00Z");
+  t("口の行の数え: 回・null・網・区分（3つまで・重ねない）・組・欄で当たる印", recs.q1.reps === 3 && recs.q1.nulls === 2 && recs.q1.net === 2 && recs.q1.cats.join() === "職業,借金" && recs.q1.labels.join() === "rt-main-1225,rt-on-1225" && !recs.q1.field && recs.q2.field && recs.q2.net === 0 && recs.q3.nulls === 1 && recs.q3.net === 0, recs);
+  const merged = mergeNetStops({ updatedAt: "x", byProblem: { q1: { ...recs.q1, net: 0, at: "2026-12-24T20:00:00Z" }, q9: { ...recs.q2, at: "2026-12-24T20:00:00Z" }, old: { ...recs.q2, at: "2026-11-01T00:00:00Z" } } }, recs, "2026-12-25T20:00:00Z");
+  t("重ね書き: 今の回の問題は上書き・ほかは残す・30日より古い行は落とす", merged.byProblem.q1.net === 2 && !!merged.byProblem.q9 && !merged.byProblem.old && merged.updatedAt === "2026-12-25T20:00:00Z", Object.keys(merged.byProblem));
+  const dir = mkdtempSync(join(tmpdir(), "w2-netstops-"));
+  t("控えが無い・壊れている＝null", readNetStops(join(dir, NET_STOPS_FILE)) === null && (writeFileSync(join(dir, "bad.json"), "{"), readNetStops(join(dir, "bad.json")) === null));
+  writeFileSync(join(dir, NET_STOPS_FILE), JSON.stringify(merged));
+  t("書いた控えを読み直せる", readNetStops(join(dir, NET_STOPS_FILE))?.byProblem.q1?.net === 2);
+  // 同じ関数: brain-exam の積む前の関所と係の関所（realmiss-table-run --auto-gate）はどちらも materialNetHits（場面だけの sceneNetHits で関所を数えない）
+  const root = join(__dirname, "..", "..", "..");
+  const be = readFileSync(join(root, "scripts", "brain-exam.ts"), "utf8"), rt = readFileSync(join(root, "scripts", "realmiss-table-run.ts"), "utf8");
+  const gateCall = (src: string) => (src.match(/decideNetGate\(\{[^\n]*/g) ?? []).join("\n");
+  t("brain-exam の関所は materialNetHits（控え付き）", /hits: materialNetHits\(/.test(gateCall(be)) && !/sceneNetHits\(/.test(gateCall(be)) && /readNetStops\(join\(examCacheRoot\(\), NET_STOPS_FILE\)\)/.test(be), gateCall(be).slice(0, 200));
+  t("係の関所も materialNetHits（控え付き）", /const hits = materialNetHits\(probs, \{ history: readNetStops\(join\(examCacheRoot\(\), NET_STOPS_FILE\)\) \}\)/.test(rt) && !/sceneNetHits\(probs\)/.test(rt));
+  t("控えは2つの組が今の版で流れた時だけ書く（版が違う口の比べ直しで、新しく伏せた問題の止まりを DB の文と取り違えない）", /const sameHead = !!mn\?\.head && !!on2\?\.head && mn\.head === curHead && on2\.head === curHead;/.test(rt) && /if \(opts\.morning && sameHead\) \{/.test(rt));
+  t("控えを書くのは表の比べ（両方の組の口から・前の控えに重ねる）", /const file = join\(examCacheRoot\(\), NET_STOPS_FILE\);\s*writeFileSync\(file, JSON\.stringify\(mergeNetStops\(readNetStops\(file\), recs, nowIso\)/.test(rt) && /netStopRecsOf\(\[\.\.\.nullMain, \.\.\.nullOn\]/.test(rt));
+}
 
 console.log(`\n${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

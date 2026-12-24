@@ -1985,8 +1985,9 @@ async function main() {
   //   2026-12-25 作業員W2（#1680）: OpenAI の余りで測れる見込みの問題（spareProblemsNow・関所は前（main）を作る前に1回＝main() の上）は測れる問題に数える
   const spareProblems = spareProblemsNow;
   {
-    const { sceneNetHits, decideNetGate } = await import("./lib/exam-net-gate");
-    const ng = decideNetGate({ total: problems.length, hits: sceneNetHits(problems), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", spareProblems });
+    // 2026-12-25 作業員W2（#1669 ②）: 場面の文だけでなく条件の欄（伏せた後）と前の回の網の止まり（DB の文で止まった問題・exam-cache/exam-net-stops.json）も数える＝係の関所と同じ materialNetHits
+    const { materialNetHits, decideNetGate, readNetStops, NET_STOPS_FILE } = await import("./lib/exam-net-gate");
+    const ng = decideNetGate({ total: problems.length, hits: materialNetHits(problems, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", spareProblems });
     if (ng.line) console.log(ng.line);
     if (ng.hold) { refuseRun(ng.line); return; }
   }

@@ -90,6 +90,17 @@ export function matMissWhyOf(id: string, mm: { main: ReadonlySet<string>; on: Re
   const side = matMissSideOf(id, mm);
   return side ? `${MAT_MISS_WHY}（${side === "both" ? "両方" : side === "main" ? "main だけ" : "全部 on だけ"}・鍵が要る読みの控えが無かった）` : null;
 }
+/**
+ * 2026-12-25 作業員W2（#1669 ②・統括役 12/25 4時「表の結果に審査の事情で測れない数を main と on で並べる（12/23 は main 36%・on 15% が null で母数が食い違った）」）:
+ *   片方の組で数えられる回が無く、その組の口（<label>.out.log）に網の止まり（審査の事情で Claude に回り deepseek-all の歯止めで止まった null）があった問題は
+ *   「審査の事情で測れない」（組つき）。数えられる回のある問題は今まで通り比べる（止まった回は数えない）
+ */
+export const NET_STOP_WHY = "審査の事情で測れない";
+export function netStopSideOf(id: string, noMain: boolean, noOn: boolean, ns: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null | undefined): "main" | "on" | "both" | null {
+  if (!ns) return null;
+  const a = noMain && ns.main.has(id), b = noOn && ns.on.has(id);
+  return a && b ? "both" : a ? "main" : b ? "on" : null;
+}
 /** 2つの組の返信の回の段が違うか（純関数）。片方の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の時だけ（混ざった組・AIX だけの組は比べる） */
 export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null): string | null {
   const kinds = (t: ProblemTally | null) => { const f = t?.froms ?? []; return { noDraft: f.filter((x) => x === "ブレイン（下書きなし）").length, draft: f.filter((x) => x === "下書きの文").length }; };
@@ -99,28 +110,32 @@ export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null):
   return null;
 }
 
-export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string; /** 2026-12-25 W2（#1698 ⑤）: 材料が欠けた組 */ matSide?: "main" | "on" | "both" };
-export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[]; /** 2026-12-24 W2（#1669）: 片方の組だけ鍵が要る読みが欠けて比べなかった問題 */ matMiss: string[] };
+export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string; /** 2026-12-25 W2（#1698 ⑤）: 材料が欠けた組 */ matSide?: "main" | "on" | "both"; /** 2026-12-25 W2（#1669 ②）: 審査の事情の網で止まり数えられる回が無かった組 */ netSide?: "main" | "on" | "both" };
+export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[]; /** 2026-12-24 W2（#1669）: 片方の組だけ鍵が要る読みが欠けて比べなかった問題 */ matMiss: string[]; /** 2026-12-25 W2（#1669 ②）: 審査の事情の網で止まり比べなかった問題 */ netStop: string[]; /** 2026-12-25 W2（#1669 ②）: 両方で測れた（比べた）問題だけの合格の回（main と全部 on の母数をそろえた数） */ cmpMainPass: number; cmpMainReps: number; cmpOnPass: number; cmpOnReps: number };
 export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
 
-function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [], matMiss: [] }; }
+function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [], matMiss: [], netStop: [], cmpMainPass: 0, cmpMainReps: 0, cmpOnPass: 0, cmpOnReps: 0 }; }
 function addTo(s: GroupSum, p: PairRow) {
   s.n++;
   if (p.main) { s.mainPass += p.main.pass; s.mainReps += p.main.n; }
   if (p.on) { s.onPass += p.on.pass; s.onReps += p.on.n; }
-  if (p.move === "比べられない") { if (p.why?.startsWith(STAGE_DIFF_WHY)) s.stageDiff.push(p.id); else if (p.why?.startsWith(MAT_MISS_WHY)) s.matMiss.push(p.id); return; }
+  if (p.move === "比べられない") { if (p.why?.startsWith(STAGE_DIFF_WHY)) s.stageDiff.push(p.id); else if (p.why?.startsWith(MAT_MISS_WHY)) s.matMiss.push(p.id); else if (p.why?.startsWith(NET_STOP_WHY)) s.netStop.push(p.id); return; }
   s.compared++;
+  if (p.main) { s.cmpMainPass += p.main.pass; s.cmpMainReps += p.main.n; }
+  if (p.on) { s.cmpOnPass += p.on.pass; s.cmpOnReps += p.on.n; }
   if (p.move === "良くなった") s.better.push(p.id);
   if (p.move === "悪くなった") s.worse.push(p.id);
   if (p.sure === "確かな悪化") s.sureWorse.push(p.id);
   if (p.sure === "確かな直り") s.sureBetter.push(p.id);
 }
 /** 2つの組を比べる（純関数）。表の行の順に並べる */
-export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite>; /** 2026-12-24 W2: 組ごとの鍵が要る読みが欠けた問題（<label>.matmiss.json） */ matMiss?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null }): CompareReport {
+export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite>; /** 2026-12-24 W2: 組ごとの鍵が要る読みが欠けた問題（<label>.matmiss.json） */ matMiss?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null; /** 2026-12-25 W2（#1669 ②）: 組ごとに網の止まりがあった問題（<label>.out.log） */ netStop?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null }): CompareReport {
   const tm = tallyRows(o.main, o.specs), to = tallyRows(o.on, o.specs);
   const pairs: PairRow[] = o.table.map((t) => {
     const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
     const a = rateOf(main ?? undefined), b = rateOf(on ?? undefined);
+    const ns = a == null || b == null ? netStopSideOf(t.id, a == null, b == null, o.netStop) : null;
+    if (ns) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why: `${NET_STOP_WHY}（${ns === "both" ? "両方" : ns === "main" ? "main だけ" : "全部 on だけ"}・網で止まった回だけで数えられる回が無い）`, netSide: ns };
     const why = a == null || b == null ? null : (matMissWhyOf(t.id, o.matMiss) ?? stageDiffOf(main, on));
     const side = a == null || b == null ? null : matMissSideOf(t.id, o.matMiss);
     if (why) return { id: t.id, kind: t.kind, watch: t.watch, scene: t.scene, tags: t.tags, main, on, move: "比べられない" as const, sure: null, why, ...(side ? { matSide: side } : {}) };
@@ -146,7 +161,9 @@ export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: Re
 const pct = (p: number, n: number) => (n ? `${Math.round((p / n) * 100)}%` : "-");
 const ids = (xs: string[], k = 12) => (xs.length ? `${xs.slice(0, k).join(",")}${xs.length > k ? ` ほか${xs.length - k}` : ""}` : "なし");
 export function sumLine(name: string, s: GroupSum): string {
-  return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
+  // 2026-12-25 W2（#1669 ②）: 比べられない問題で母数が食い違う時は、両方で測れた問題だけの合格も並べる（12/23 は main 36%・on 15% が null）
+  const cmp = s.cmpMainReps !== s.mainReps || s.cmpOnReps !== s.onReps ? `・両方で測れた ${s.compared}問だけ main ${s.cmpMainPass}/${s.cmpMainReps}（${pct(s.cmpMainPass, s.cmpMainReps)}）→ on ${s.cmpOnPass}/${s.cmpOnReps}（${pct(s.cmpOnPass, s.cmpOnReps)}）` : "";
+  return `${name}: ${s.n}問（比べた ${s.compared}）・合格 main ${s.mainPass}/${s.mainReps}（${pct(s.mainPass, s.mainReps)}）→ on ${s.onPass}/${s.onReps}（${pct(s.onPass, s.onReps)}）${cmp}・良くなった ${s.better.length}・悪くなった ${s.worse.length}・確かな悪化 ${s.sureWorse.length}`;
 }
 /** 組の控え（realmiss-table-run が流す前に書き、終わったら endedAt・exit を足す）のうち比べに要る所 */
 export type GroupNoteLite = { dropFp?: string; head?: string; candidates?: string; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回の全部の問題に結果の行がある（終わりの番号 1 がテストの歯止めだけの時の見分け） */ completed?: boolean };
@@ -197,6 +214,10 @@ export function reportLines(r: CompareReport, labels: { main: string; on: string
   const sk = (s: Record<string, number>) => Object.entries(s).map(([k, v]) => `${k} ${v}`).join("・") || "なし";
   out.push(`  数えなかった回: main ${sk(r.skips.main)}／on ${sk(r.skips.on)}`);
   if (r.all.matMiss.length) out.push(`  材料が欠けて比べなかった問題（片方でも鍵が要る読みの控えが無かった）: ${r.all.matMiss.length}（${ids(r.all.matMiss, 30)}）`);
+  if (r.all.netStop.length) {
+    const side = (k: "main" | "on" | "both") => r.pairs.filter((p) => r.all.netStop.includes(p.id) && p.netSide === k).map((p) => p.id);
+    out.push(`  審査の事情の網で止まって比べなかった問題: ${r.all.netStop.length}（main だけ ${side("main").length}・全部 on だけ ${side("on").length}・両方 ${side("both").length}）: ${ids(r.all.netStop, 30)}（最後の Claude の回で測る問題・伏せの表に足せる問題は exam-screening-mask）`);
+  }
   return out;
 }
 
@@ -206,10 +227,11 @@ export function reportLines(r: CompareReport, labels: { main: string; on: string
  *   書くのは scripts/realmiss-table-run.ts（表の全部を比べた時）・読むのは scripts/lib/morning-cache-lines.ts（exam-cache/<この名前>）
  */
 export const UNCOMPARABLE_FILE = "realmiss-uncomparable.json";
-export type Uncomparable = { total: number; compared: number; uncomparable: number; mat: { main: number; on: number; both: number }; stage: number; noResult: { either: number; main: number; on: number }; noCount: number; ids: string[] };
+/** net＝審査の事情の網で止まって数えられる回が無かった（組ごと・2026-12-25 W2 #1669 ②・前の版の控えには無い） */
+export type Uncomparable = { total: number; compared: number; uncomparable: number; mat: { main: number; on: number; both: number }; stage: number; noResult: { either: number; main: number; on: number }; noCount: number; ids: string[]; net?: { main: number; on: number; both: number } };
 /** 比べられなかった問題の数と訳（純関数）: 材料が欠けた（どの組か）・段が違う・結果が無い（どの組か）・数えられる回が無い */
-export function uncomparableOf(rep: { pairs: ReadonlyArray<Pick<PairRow, "id" | "move" | "why" | "main" | "on" | "matSide">> }): Uncomparable {
-  const u: Uncomparable = { total: rep.pairs.length, compared: 0, uncomparable: 0, mat: { main: 0, on: 0, both: 0 }, stage: 0, noResult: { either: 0, main: 0, on: 0 }, noCount: 0, ids: [] };
+export function uncomparableOf(rep: { pairs: ReadonlyArray<Pick<PairRow, "id" | "move" | "why" | "main" | "on" | "matSide" | "netSide">> }): Uncomparable {
+  const u: Uncomparable = { total: rep.pairs.length, compared: 0, uncomparable: 0, mat: { main: 0, on: 0, both: 0 }, stage: 0, noResult: { either: 0, main: 0, on: 0 }, noCount: 0, ids: [], net: { main: 0, on: 0, both: 0 } };
   for (const p of rep.pairs) {
     if (p.move !== "比べられない") { u.compared++; continue; }
     u.uncomparable++; u.ids.push(p.id);
@@ -219,6 +241,7 @@ export function uncomparableOf(rep: { pairs: ReadonlyArray<Pick<PairRow, "id" | 
       const side = p.matSide ?? (w.includes("（両方") ? "both" : w.includes("（main だけ") ? "main" : "on");
       u.mat[side]++;
     } else if (w.startsWith(STAGE_DIFF_WHY)) u.stage++;
+    else if (w.startsWith(NET_STOP_WHY)) { const side = p.netSide ?? (w.includes("（両方") ? "both" : w.includes("（main だけ") ? "main" : "on"); u.net![side]++; }
     else if (!p.main || !p.on) { u.noResult.either++; if (!p.main) u.noResult.main++; if (!p.on) u.noResult.on++; }
     else u.noCount++;
   }
@@ -234,6 +257,8 @@ export function uncomparableLine(u: Uncomparable, o: { main: string; on: string;
   const m = u.mat.main + u.mat.on + u.mat.both;
   if (m) why.push(`材料が欠けた ${m}（${[u.mat.main ? `main だけ ${u.mat.main}` : "", u.mat.on ? `全部 on だけ ${u.mat.on}` : "", u.mat.both ? `両方 ${u.mat.both}` : ""].filter(Boolean).join("・")}）`);
   if (u.stage) why.push(`段が違う ${u.stage}`);
+  const nt = u.net ? u.net.main + u.net.on + u.net.both : 0;
+  if (nt && u.net) why.push(`審査の事情で測れない ${nt}（${[u.net.main ? `main だけ ${u.net.main}` : "", u.net.on ? `全部 on だけ ${u.net.on}` : "", u.net.both ? `両方 ${u.net.both}` : ""].filter(Boolean).join("・")}）`);
   if (u.noResult.either) why.push(`結果が無い ${u.noResult.either}（main ${u.noResult.main}・全部 on ${u.noResult.on}）`);
   if (u.noCount) why.push(`数えられる回が無い ${u.noCount}`);
   const keyed = o.keyed ? `・鍵が要る読みの欠け（回）main ${countsOf(o.keyed.main)}／全部 on ${countsOf(o.keyed.on)}` : "";
