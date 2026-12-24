@@ -1,7 +1,7 @@
 // 2026-12-25 作業員W1（台帳 #1679）: 朝の1行（Claude の線を越えた後の OpenAI・場面ごとの一致）の純関数
 // 実行: npx tsx scripts/lib/__tests__/over-line-morning.test.ts
 import assert from "node:assert/strict";
-import { providerOfModel, brainProviderOfTurn, overLineSceneStats, overLineRoleCounts, overLineMorningLine, type OlTurn, type OlCall } from "../over-line-morning";
+import { providerOfModel, brainProviderOfTurn, overLineSceneStats, overLineRoleCounts, overLineMorningLine, overLineAutoSendClaude, type OlTurn, type OlCall } from "../over-line-morning";
 
 let n = 0;
 const t = (name: string, cond: boolean) => { assert.ok(cond, name); n++; };
@@ -42,4 +42,14 @@ t("線を越えた・回数・全体と場面の一致が1行に出る", line.in
 t("線の手前", overLineMorningLine({ on: true, claudeSpendUsd: 170, lineUsd: 190, days: 7, counts: cnt, stats: [] }).includes("Claude $170.00（線 $190 まで $20.00）＝まだ回していない"));
 t("段 off・読めない", overLineMorningLine({ on: false, claudeSpendUsd: 200, lineUsd: 190, days: 7, counts: cnt, stats: [] }).includes("段 off") && overLineMorningLine({ on: true, claudeSpendUsd: null, lineUsd: 190, days: 7, counts: cnt, stats: [] }).includes("読めない"));
 t("判定のある場面が無い時の言い方", overLineMorningLine({ on: true, claudeSpendUsd: 195, lineUsd: 190, days: 7, counts: cnt, stats: [] }).includes("OpenAI のブレインで判定のある場面はまだ無い"));
+// 自動返信の会話で Claude に残った番（統括役 12/25: 9/19 の歯止めは残す・数を出して見直す時期を知る）
+const auto = overLineAutoSendClaude([
+  call({ conversation_id: "as1", model: "claude-sonnet-5-5" }), call({ conversation_id: "as1", action: "reply_generate_claude_writer", model: "claude-sonnet-5-5" }),
+  call({ conversation_id: "as2", model: "gpt-6.2-sol" }), call({ conversation_id: "as2", model: "claude-sonnet-5-5", route: "/api/cron/brain-sweep" }),
+  call({ conversation_id: "as2", action: "resolve_area", model: "claude-sonnet-5-5" }), call({ conversation_id: "x9", model: "claude-sonnet-5-5" }),
+], new Set(["as1", "as2"]));
+t("自動返信の会話の Claude の番だけ数える（OpenAI・裏の読み直し・表に無い名札・自動返信でない会話は数えない）", auto.calls === 2 && auto.convs === 1);
+const lineA = overLineMorningLine({ on: true, claudeSpendUsd: 195, lineUsd: 190, days: 7, counts: cnt, stats: st, autoSendClaude: auto });
+t("朝の1行に自動返信の会話で Claude に残った番", lineA.includes("自動返信の会話で Claude に残った番 2回（1会話") && !lineA.includes("\n"));
+t("数が読めない時は出さない", !overLineMorningLine({ on: true, claudeSpendUsd: 195, lineUsd: 190, days: 7, counts: cnt, stats: st, autoSendClaude: null }).includes("自動返信"));
 console.log(`over-line-morning ok ${n}`);

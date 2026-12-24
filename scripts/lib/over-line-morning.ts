@@ -78,9 +78,25 @@ export function overLineRoleCounts(calls: ReadonlyArray<OlCall>): Record<string,
   return out;
 }
 
+/**
+ * 自動返信の会話で Claude に残った番（純関数・裏の読み直しは除く）。2026-12-25 統括役の答え「自動返信の番は今のまま Claude（9/19 の歯止めを残す）・
+ *   増えて線の上で Claude に行くようになったら見直す・朝の1行に数を出しておくと見直す時期が分かる」。会話の印は今の conversations.auto_send_enabled
+ */
+export function overLineAutoSendClaude(calls: ReadonlyArray<OlCall>, autoSendConvs: ReadonlySet<string>): { calls: number; convs: number } {
+  const acts = new Set(Object.values(OL_ROLE_ACTIONS).flat());
+  const convs = new Set<string>();
+  let n = 0;
+  for (const c of calls) {
+    if (!c.conversation_id || !autoSendConvs.has(c.conversation_id) || SWEEP_RE.test(String(c.route ?? "")) || !acts.has(String(c.action ?? ""))) continue;
+    if (providerOfModel(c.model) !== "claude") continue;
+    n++; convs.add(c.conversation_id);
+  }
+  return { calls: n, convs: convs.size };
+}
+
 const pct = (c: OlCount) => (c.judged ? `${Math.round((c.agree / c.judged) * 100)}%` : "-");
 /** 朝の1行（純関数）。minJudged 未満の場面は出さない・上から topN 場面 */
-export function overLineMorningLine(o: { on: boolean; claudeSpendUsd: number | null; lineUsd: number; days: number; counts: Record<string, Record<OlProvider, number>>; stats: ReadonlyArray<OlSceneStat>; topN?: number; minJudged?: number }): string {
+export function overLineMorningLine(o: { on: boolean; claudeSpendUsd: number | null; lineUsd: number; days: number; counts: Record<string, Record<OlProvider, number>>; stats: ReadonlyArray<OlSceneStat>; topN?: number; minJudged?: number; autoSendClaude?: { calls: number; convs: number } | null }): string {
   const state = !o.on ? "段 off（回さない）"
     : o.claudeSpendUsd == null ? "Claude の使用額が読めない"
     : o.claudeSpendUsd >= o.lineUsd ? `Claude $${o.claudeSpendUsd.toFixed(2)} ≥ 線 $${o.lineUsd}＝回している`
@@ -92,7 +108,8 @@ export function overLineMorningLine(o: { on: boolean; claudeSpendUsd: number | n
     ? shown.map((s) => `${s.scene} OpenAI ${s.openai.agree}/${s.openai.judged}（${pct(s.openai)}）・Claude ${s.claude.agree}/${s.claude.judged}（${pct(s.claude)}）`).join("／")
     : `OpenAI のブレインで判定のある場面はまだ無い（${minJ}番以上の場面だけ出す）`;
   const all = o.stats.reduce((a, s) => ({ o: { agree: a.o.agree + s.openai.agree, judged: a.o.judged + s.openai.judged }, c: { agree: a.c.agree + s.claude.agree, judged: a.c.judged + s.claude.judged } }), { o: { agree: 0, judged: 0 }, c: { agree: 0, judged: 0 } });
-  return `- Claude の線を越えた後の OpenAI（#1679・直近${o.days}日・本番）: ${state}。OpenAI で動いた回数（OpenAI/全部）: ${counts}。場面ごとの一致（見張りの same＋same_meaning／判定あり・番のブレインの相手で分ける）: 全体 OpenAI ${all.o.agree}/${all.o.judged}（${pct(all.o)}）・Claude ${all.c.agree}/${all.c.judged}（${pct(all.c)}）｜${scenes}`;
+  const auto = o.autoSendClaude ? `。自動返信の会話で Claude に残った番 ${o.autoSendClaude.calls}回（${o.autoSendClaude.convs}会話・9/19 の歯止めで線の上でも Claude・増えたら見直す）` : "";
+  return `- Claude の線を越えた後の OpenAI（#1679・直近${o.days}日・本番）: ${state}。OpenAI で動いた回数（OpenAI/全部）: ${counts}${auto}。場面ごとの一致（見張りの same＋same_meaning／判定あり・番のブレインの相手で分ける）: 全体 OpenAI ${all.o.agree}/${all.o.judged}（${pct(all.o)}）・Claude ${all.c.agree}/${all.c.judged}（${pct(all.c)}）｜${scenes}`;
 }
 
 /** 読む（朝の窓だけ）。reads＝読みの回数。読めなければ null */
@@ -105,6 +122,9 @@ export async function loadOverLineMorning(sb: SupabaseClient, o: { nowMs: number
   if (e1 || !calls) return null;
   const { data: turns, error: e2 } = await fetchAllRowsResult<OlTurn>((a, b) => { reads++; return sb.from("line_watch_turns").select("conversation_id, customer_turn_at, staff_first_at, draft_last_at, scene_key, verdict").gte("customer_turn_at", since).order("id").range(a, b); }, { label: "over-line line_watch_turns" });
   if (e2 || !turns) return null;
-  const line = overLineMorningLine({ on: o.on, claudeSpendUsd: o.claudeSpendUsd, lineUsd: o.lineUsd, days, counts: overLineRoleCounts(calls), stats: overLineSceneStats(turns, calls) });
+  // 自動返信の会話（今の印）。読めなければ数を出さない（行は出す）
+  const { data: autoRows, error: e3 } = await fetchAllRowsResult<{ id: string }>((a, b) => { reads++; return sb.from("conversations").select("id").eq("auto_send_enabled", true).order("id").range(a, b); }, { label: "over-line conversations auto_send" });
+  const autoSendClaude = e3 || !autoRows ? null : overLineAutoSendClaude(calls, new Set(autoRows.map((r) => String(r.id))));
+  const line = overLineMorningLine({ on: o.on, claudeSpendUsd: o.claudeSpendUsd, lineUsd: o.lineUsd, days, counts: overLineRoleCounts(calls), stats: overLineSceneStats(turns, calls), autoSendClaude });
   return { line, reads, turns: turns.length, calls: calls.length };
 }
