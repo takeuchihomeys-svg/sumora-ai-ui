@@ -18117,7 +18117,7 @@
    "2段:check",
    "2段:pickup"
   ],
-  "why": "本物の外れ（見張り #23303・返信:質問）: 本番の AI は 2段:check・2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）。正解は竹内さんの決め 92b034a2 の AIX:condition_hearing・返信（スタッフの一手と決めが違う番＝決めを正解に）",
+  "why": "本物の外れ（見張り #23303・返信:質問）: 本番の AI は 2段:check・2段:pickup、スタッフは返事のまとまりで AIX:condition_hearing。道だけを見る（言葉の採点なし）。正解は竹内さんの決め 92b034a2 の AIX:condition_hearing・返信（スタッフの一手 AIX:condition_hearing は残し、決めの 返信 を足した）",
   "tags": [
    "realmiss-1202-1219",
    "外れ:返信→AIX",
@@ -18455,17 +18455,20 @@
   "watch": 22018,
   "type": "本物の外れ",
   "accept": [
-   "2段:pickup"
+   "2段:pickup",
+   "AIX:condition_hearing"
   ],
   "mustNot": [
    "返信"
   ],
-  "why": "本物の外れ（見張り #22018・返信:質問）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）",
+  "why": "本物の外れ（見張り #22018・返信:質問）: 本番の AI は 返信、スタッフは返事のまとまりで 2段:pickup。道だけを見る（言葉の採点なし）。正解は竹内さんの決め f86ec2de の 2段:pickup・AIX:condition_hearing（スタッフの一手 2段:pickup は残し、決めの AIX:condition_hearing を足した）",
   "tags": [
    "realmiss-1202-1219",
    "外れ:返信→返信",
    "型:-",
-   "書き手:従業員"
+   "書き手:従業員",
+   "決め:f86ec2de",
+   "正解:竹内さんの決め"
   ],
   "stage": "draft",
   "source": "本物の外れの表（line_watch_turns・scripts/realmiss-table-build.ts）",

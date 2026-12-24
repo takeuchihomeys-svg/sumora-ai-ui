@@ -310,7 +310,10 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
   // 2026-12-24 W1（統括役 12/24・決め 9391e150）: 決めで外した約束（言ってはいけない側）を「も可」と書かない（#19605 q719 の why が「2段:check も可」と言ってはいけない 2段:check で食い違っていた）
   const extra = staffAccept.filter((x) => !main.includes(x) && accept.includes(x));
-  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}${ownerPair.length ? `（組: その後の返信で ${ownerPair.join("・")}＝それだけでは足りない）` : ""}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
+  // 2026-12-24 W1（統括役 12/24・q792 #22018 決め f86ec2de）: 決めの正解がスタッフの一手も残す番（見送り＋他を頼む＝スタッフの探す約束も正解）は、why に「残した一手」と「足した決めの道」を両方書く（W2 の組の文はその前にそのまま）
+  const ownerKept = owner ? main.filter((x) => accept.includes(x)) : [];
+  const ownerAdded = owner ? accept.filter((x) => !staffAccept.includes(x)) : [];
+  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}${ownerPair.length ? `（組: その後の返信で ${ownerPair.join("・")}＝それだけでは足りない）` : ""}（${ownerKept.length && ownerAdded.length ? `スタッフの一手 ${ownerKept.join("・")} は残し、決めの ${ownerAdded.join("・")} を足した` : "スタッフの一手と決めが違う番＝決めを正解に"}）` : ""}`;
   return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb, ...(ownerPair.length ? { ownerPair: [...ownerPair] } : {}) } : {}), ...(opts.fixed ? { fixed: opts.fixed.fix } : {}) } };
 }
 /** まとまりの送信だけの符号（まとまりの後に果たした約束を足す前） */
