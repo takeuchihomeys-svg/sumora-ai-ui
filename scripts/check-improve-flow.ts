@@ -330,6 +330,20 @@ export async function ownerTurnNFacts(sb: SupabaseClient, nowMs: number): Promis
   return [...by.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([day, n]) => ({ day, n }));
 }
 
+/** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 見込みのある台帳の行（約200行・本文は読まない）と、今の物差しの8日の行だけ。
+ *  数え方の純関数は scripts/lib/forecast-watch-turns.ts（forecastHealthOf・thinStreakOf・上の import の行は W2 も足すので、ここは中で読む） */
+export async function forecastHealthFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["forecastHealth"]> {
+  const [fw, { MIN_N }, { fetchAllRowsResult }] = await Promise.all([import("./lib/forecast-watch-turns"), import("../app/lib/metric-map"), import("./lib/fetch-all-rows")]);
+  type Row = { forecast_metric: string | null; forecast_verdict: string | null; forecast_gap_note: string | null; forecast_start_at: string | null; forecast_window_days: number | null; forecast_checks: Array<{ day: number; value: number | null; n: number | null; verdict: string }> | null; done_at: string | null };
+  const { data, error } = await fetchAllRowsResult<Row>((a, b) => sb.from("work_items").select("forecast_metric,forecast_verdict,forecast_gap_note,forecast_start_at,forecast_window_days,forecast_checks,done_at").not("forecast_metric", "is", null).order("id").range(a, b), { label: "flow forecast items", enabled: true });
+  if (error) return null;
+  const metric = (await fw.forecastWatchTurnsOn().catch(() => false)) ? fw.WATCH_FORECAST_METRIC : fw.CONDUCTOR_AIX_METRIC;
+  const since = new Date(nowMs + 9 * H - 8 * D).toISOString().slice(0, 10);
+  const { data: q, error: qe } = await sb.from("quality_daily").select("day, n").eq("metric", metric).eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 49);
+  if (qe) return null;
+  return { metric, minN: MIN_N, ...fw.forecastHealthOf(data ?? [], nowMs), nDays: ((q ?? []) as Array<{ day: string; n: number | string | null }>).map((r) => ({ day: r.day, n: r.n == null ? null : Number(r.n) })) };
+}
+
 /** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
 export async function cronNames(sb: SupabaseClient, nowMs: number, cacheFile = join(examCacheRoot(), "cron-run-names.json")): Promise<string[] | null> {
   try {
@@ -508,6 +522,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
   const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
+  const forecastHealth = await forecastHealthFacts(sb, nowMs).catch(() => null);
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -540,6 +555,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     metrics,
     secondTakeuchi,
     ownerTurnN,
+    forecastHealth,
     cronJobs,
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,

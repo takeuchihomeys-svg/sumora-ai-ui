@@ -659,8 +659,9 @@ async function main() {
       let afLines: string[] = [];
       if ((process.env.AUTO_FORECAST ?? "on").toLowerCase() !== "off") {
         try {
-          const [{ applyAutoForecasts }, { MARK_EXEMPT }, { writerMarkTable }] = await Promise.all([import("./lib/auto-forecast"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need")]);
-          afLines = (await applyAutoForecasts(sb as never, { write: flag("write"), now, exempt: MARK_EXEMPT, writer: writerMarkTable() })).lines;
+          const [{ applyAutoForecasts }, { MARK_EXEMPT }, { writerMarkTable }, { forecastWatchTurnsOn }] = await Promise.all([import("./lib/auto-forecast"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need"), import("./lib/forecast-watch-turns")]);
+          // 2026-12-24 作業員W1（#1591・統括役の決め 3）: FORECAST_WATCH_TURNS（既定 all）が on なら、これからの自動の見込みは見張りの番（watch:match_7d）
+          afLines = (await applyAutoForecasts(sb as never, { write: flag("write"), now, exempt: MARK_EXEMPT, writer: writerMarkTable(), watchTurns: await forecastWatchTurnsOn().catch(() => false) })).lines;
         } catch (e) { afLines = [`- 見込みの自動: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`]; }
       }
       const mp = await mapDaily(sb, { now, write: flag("write"), night: isNightJst(now) }).catch((e) => { lines.push(`### 芯: 数ごとの地図（止まった: ${e instanceof Error ? e.message.slice(0, 120) : e}）`); return null; });

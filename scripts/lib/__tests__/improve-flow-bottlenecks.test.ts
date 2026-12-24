@@ -35,6 +35,7 @@ const green: FlowFacts = {
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },
   secondTakeuchi: { lastImportOkAt: "2026-12-22T20:20:00Z", lastImportError: null, records: 9000, records7d: 300, unscored3d: 0 },
   ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
+  forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
@@ -300,6 +301,28 @@ t("竹内さんの番の物差し: 14日の窓が書かれれば1日の値が少
   const r = st(green, "owner_turn_metric_readable");
   assert.equal(r.state, "ok");
   assert.ok(r.why.includes("文 37・37・37") && r.why.includes("両方 18・18・18"), r.why);
+});
+// 12/24 W1（#1591・統括役の決め 2・C 確かめ）: 見込みの突き合わせが判定できているか
+t("見込み: 12/24 の実物（窓を過ぎた 174 のうち pending 162）＝赤・細い物の数も出す", () => {
+  const r = st({ ...green, forecastHealth: { ...green.forecastHealth!, metric: "core:conductor_aix", past: 174, pendingPast: 162, thin: 0 } }, "forecast_judgeable");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("窓を過ぎた見込み 174 のうち pending 162（半分を超える）") && r.why.includes("細い（n<MIN_N）で別に数えた 0"), r.why);
+});
+t("見込み: ちょうど半分は緑・半分を超えたら赤・窓を過ぎた物が0は緑", () => {
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 10, pendingPast: 5 } }, "forecast_judgeable").state, "ok");
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 10, pendingPast: 6 } }, "forecast_judgeable").state, "bad");
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, past: 0, pendingPast: 0 } }, "forecast_judgeable").state, "ok");
+});
+t("見込み: 物差しの n が7日続けて MIN_N 未満＝赤（core:conductor_aix の n 2〜4 の形）・日が飛べば続けてにしない", () => {
+  const nDays = [24, 23, 22, 21, 20, 19, 18].map((d, i) => ({ day: `2026-12-${d}`, n: [4, 4, 3, 2, 4, 3, 4][i] }));
+  const r = st({ ...green, forecastHealth: { ...green.forecastHealth!, metric: "core:conductor_aix", nDays } }, "forecast_judgeable");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("物差し core:conductor_aix の n が7日続けて MIN_N 5 未満（12-24・12-23・12-22・12-21・12-20・12-19・12-18: 4・4・3・2・4・3・4）"), r.why);
+  assert.equal(st({ ...green, forecastHealth: { ...green.forecastHealth!, nDays: nDays.filter((d) => d.day !== "2026-12-21") } }, "forecast_judgeable").state, "ok");
+});
+t("見込み: 読めない＝？・緑は数と物差しの最新の n を出す・行がまだ無い時も緑", () => {
+  assert.equal(st({ ...green, forecastHealth: null }, "forecast_judgeable").state, "unknown");
+  const r = st(green, "forecast_judgeable");
+  assert.equal(r.state, "ok"); assert.ok(r.why.includes("窓を過ぎた見込み 14 のうち pending 2・細い（n<MIN_N）で別に数えた 185・物差し watch:match_7d の n 126（12-22）"), r.why);
+  assert.ok(st({ ...green, forecastHealth: { ...green.forecastHealth!, nDays: [] } }, "forecast_judgeable").why.includes("の行はまだ無い"));
 });
 t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
   const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));

@@ -5,11 +5,13 @@ import { createClient } from "@supabase/supabase-js";
 import { applyAutoForecasts } from "./lib/auto-forecast";
 import { MARK_EXEMPT } from "./audit-switch-marks";
 import { writerMarkTable } from "./lib/exam-snapshot-need";
+import { forecastWatchTurnsOn } from "./lib/forecast-watch-turns";
 
 (async () => {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（鍵のある .env.local を --env-file に）");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
-  const r = await applyAutoForecasts(sb, { write: process.argv.includes("--write"), exempt: MARK_EXEMPT, writer: writerMarkTable() });
+  // 2026-12-24 作業員W1（#1591・統括役の決め 3）: FORECAST_WATCH_TURNS（既定 all）が on なら見張りの番（watch:match_7d）
+  const r = await applyAutoForecasts(sb, { write: process.argv.includes("--write"), exempt: MARK_EXEMPT, writer: writerMarkTable(), watchTurns: await forecastWatchTurnsOn().catch(() => false) });
   console.log(r.lines.join("\n"));
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

@@ -104,6 +104,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
   ROLLOUT_WATCH_SE_LINE: "夜の見張り rollout-watch の下げる線の決め方だけ（max(今の線, 2.5×SE) を2晩続けて・印の番は段の時から積む）。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2026-12-24 W1・台帳 #1591）",
+  FORECAST_WATCH_TURNS: "見込みの物差しの選び方と、細い見込みを pending から外す事だけ（見張りの番 watch:match_7d で判定・core:conductor_aix は記録だけ）。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2026-12-24 W1・台帳 #1591）",
   LINK_WATCH_CHECK_FIRST: "見張り（link-brain-watch の確かめの順）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
   LINK_WATCH_SECOND_WIDE: "見張り（link-brain-watch の2つ目の網）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
   LINK_WATCH_REACTION_STRICT: "見張り（link-brain-watch の反応の読み）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",

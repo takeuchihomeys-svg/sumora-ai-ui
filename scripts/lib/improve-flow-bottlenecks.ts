@@ -17,6 +17,7 @@
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 // 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
 import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
+import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
@@ -76,6 +77,9 @@ export type FlowFacts = {
   secondTakeuchi?: { lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number } | null;
   /** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric を日（主の日）ごとに・新しい順に10日まで。読めなければ null */
   ownerTurnN?: Array<{ day: string; n: Record<string, number | null> }> | null;
+  /** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 窓を過ぎた見込み（細い物を除く）・そのうち pending・細い（n<MIN_N）で外した物・
+   *  今の見込みの物差し（FORECAST_WATCH_TURNS が on＝watch:match_7d・off＝core:conductor_aix）とその quality_daily の n（8日）。読めなければ null */
+  forecastHealth?: { metric: string; minN: number; past: number; pendingPast: number; thin: number; nDays: Array<{ day: string; n: number | null }> } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
   cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
@@ -624,6 +628,30 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const show = (b: number[]) => b.join("・");
       if (r.low.length) return { state: "bad", why: `${r.days.map(md).join("・")} の3日とも n<10: ${r.low.map((x) => `${x.measure}（${show(x.best)}）`).join("・")}＝朝の報告の竹内さんの番の数が読めない` };
       return { state: "ok", why: `新しい3日（${r.days.map(md).join("・")}）の一番多い n: ${Object.entries(r.best).map(([k, b]) => `${k} ${show(b)}`).join("・")}` };
+    },
+  },
+  {
+    // 12/24 の実物（#1591）: 自動の見込みの物差し core:conductor_aix は竹内さんの AIX の番だけ（7日で n 2〜7）で MIN_N 5 に届かず、
+    //   見込みの pending が 177・窓（7日）を過ぎた物が 162 積もっていた（判定できたのは in 10・below 2）＝原則1の点検の数（判定できた見込み 16/208）の根。
+    //   「判断保留」は赤にならないので、7日・14日の突き合わせが空回りしても誰も気づかなかった。統括役の決め 2（12/24 18:5x）の1行
+    //   細い（n<MIN_N）として pending から外した物（統括役の決め 3）は別に数え、分母に入れない（入れると古い細い物の山で、新しい pending の積もりが見えなくなる）
+    id: "forecast_judgeable",
+    label: "C 確かめ: 見込みの突き合わせが判定できている（窓を過ぎた pending が半分以下・見込みの物差しの n が7日続けて MIN_N 未満でない）",
+    must: "窓を過ぎた見込み（細い（n<MIN_N）として外した物は別に数え、分母に入れない）のうち pending が半分以下・今の見込みの物差しの quality_daily の n が7日続けて MIN_N 未満でない",
+    owner: "統括役",
+    next: "pending が多い: 朝の1枚の「見込みと実測の突き合わせ（C 確かめ）」の行で保留の理由（前の7日に番が無い・幅も前の値も無い・夜に回した）を読む。FORECAST_WATCH_TURNS が off なら細い物も外れない。物差しの n が細い: watch:match_7d の行が毎朝書かれているか（metric-map-server の mapDaily）・見張り line_watch_turns が止まっていないか",
+    judge: (f) => {
+      const h = f.forecastHealth;
+      if (!h) return { state: "unknown", why: "見込みの台帳か物差しの行を読めなかった" };
+      const st = thinStreakOf(h.nDays, h.minN);
+      const half = h.past > 0 && h.pendingPast * 2 > h.past;
+      const md = (d: string) => d.slice(5);
+      const thinPart = `細い（n<MIN_N）で別に数えた ${h.thin}`;
+      if (half || st.streak) {
+        return { state: "bad", why: [half ? `窓を過ぎた見込み ${h.past} のうち pending ${h.pendingPast}（半分を超える）` : "", st.streak ? `物差し ${h.metric} の n が7日続けて MIN_N ${h.minN} 未満（${st.days.map(md).join("・")}: ${st.ns.map((n) => n ?? "—").join("・")}）` : "", thinPart].filter(Boolean).join("・") };
+      }
+      const last = [...h.nDays].sort((a, b) => b.day.localeCompare(a.day))[0];
+      return { state: "ok", why: `窓を過ぎた見込み ${h.past} のうち pending ${h.pendingPast}・${thinPart}・物差し ${h.metric}${last ? ` の n ${last.n ?? "—"}（${md(last.day)}）` : " の行はまだ無い"}` };
     },
   },
   {
