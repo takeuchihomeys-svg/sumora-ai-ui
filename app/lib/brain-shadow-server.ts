@@ -27,6 +27,7 @@ import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
 import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowSkipRowName, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, shadowMatchMarks, shadowRowMarksOf, pickStarvedExtra, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames, shadowApplyDocsGate, shadowApplyDocsRowMark } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
+import { readRowsUpTo } from "@/app/lib/read-all-rows";
 
 export const brainShadowCompareOn = () => stagedOn("BRAIN_SHADOW_COMPARE", process.env, STAGE_OFF);
 /** 影を DeepSeek で回すか（段階で読む・既定 off。env の BRAIN_SHADOW_PROVIDER=deepseek も on と同じ） */
@@ -68,11 +69,13 @@ async function todayState(): Promise<{ usd: number; count: Map<string, number> }
   for (const r of (data ?? []) as Array<{ switch_name: string; usd: number | string | null }>) { usd += Number(r.usd ?? 0); count.set(r.switch_name, (count.get(r.switch_name) ?? 0) + 1); }
   return { usd, count };
 }
-/** 直近7日の対象ごとの回数（error の無い行だけ・SHADOW_STARVED_SLOT の時だけ読む・7日で数百行＝軽い） */
+/** 直近7日の対象ごとの回数（error の無い行だけ・SHADOW_STARVED_SLOT の時だけ読む・7日で数百行＝軽い）。
+ *  2026-12-24 W1（1,000行切れの関所・KB 4dfe36db）: .limit(5000) は PostgREST の max-rows で 1,000行に静かに切れる＝頁で読む（.order("id").range・5,000行まで） */
 async function recentRunCounts(): Promise<Map<string, number>> {
-  const { data } = await supabase.from("shadow_brain_runs").select("switch_name").gte("created_at", new Date(Date.now() - 7 * 86400e3).toISOString()).is("error", null).limit(5000);
+  const since = new Date(Date.now() - 7 * 86400e3).toISOString();
+  const { data } = await readRowsUpTo<{ switch_name: string }>((a, b) => supabase.from("shadow_brain_runs").select("switch_name").gte("created_at", since).is("error", null).order("id").range(a, b), 5000, true);
   const m = new Map<string, number>();
-  for (const r of (data ?? []) as Array<{ switch_name: string }>) m.set(r.switch_name, (m.get(r.switch_name) ?? 0) + 1);
+  for (const r of data) m.set(r.switch_name, (m.get(r.switch_name) ?? 0) + 1);
   return m;
 }
 
