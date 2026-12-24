@@ -1,6 +1,7 @@
 // app/lib/conductor-intake-server.ts — 入口の統括の最初の読み（Sonnet・作り置きつき）と、5番に1番の DeepSeek との比べ（記録だけ）
 //
 // 2026-11-04 竹内さん（KB P1 75da346a）: 最初の読みは Sonnet。記録だけの1週間は5番に1番を DeepSeek でも読んで当たりを比べる。
+//   2026-12-24 統括役の決め: 1週間は 11/11 で終わり＝比べは CONDUCTOR_INTAKE_DS_COMPARE（既定 off）が on の時だけ（下の intakeDsCompareOn）。
 //   作り置き: system の先頭（intakePrefix）に cache_control を付ける。先頭は版が変わる時だけ変わる（取扱説明書の短い形は1時間の控え）。
 //   作り置きの点検: 名札 conductor_intake の llm_usage_logs の cache_read の割合を毎週の表で数える（8割を下回ったら統括役に知らせる）。
 //   繊細な会話（alt-pii-gate が止める会話）は DeepSeek に送らない（Sonnet だけ）。失敗・時間切れは null（呼ぶ側は今まで通り）。
@@ -50,6 +51,15 @@ export async function loadManualShortForms(): Promise<Array<{ brain: string; sho
     manualsCache = { at: Date.now(), rows };
     return rows;
   } catch { return []; }
+}
+
+/**
+ * 2026-12-24 作業員W1（統括役の決め 12/24 11:10・75da346a の「記録だけの1週間」は 11/11 で終わっていた＝7週続いたのは決めの外）:
+ *   5番に1番の DeepSeek との比べは CONDUCTOR_INTAKE_DS_COMPARE が on の時だけ（段の名簿・既定 off＝比べない）。
+ *   off の時は比べに選ばれない番と同じ（ds=null・skippedDs=null）＝Sonnet の読み（送る本文・答え）は1字も変わらない。on に戻した時の伏せは下の intakeDsUser
+ */
+export function intakeDsCompareOn(env: Record<string, string | undefined> = process.env): boolean {
+  return stagedOnGlobal("CONDUCTOR_INTAKE_DS_COMPARE", env, { kind: "off" });
 }
 
 /**
@@ -110,7 +120,7 @@ export async function runConductorIntake(o: {
     } catch (e) { console.warn(JSON.stringify({ tag: "conductor:intake-failed", error: e instanceof Error ? e.message : String(e) })); return { answer: null, cacheRead: null }; }
   })();
   let skippedDs: string | null = null;
-  const compare = intakeCompareTurn(o.conversationId, o.turnAt);
+  const compare = intakeDsCompareOn() && intakeCompareTurn(o.conversationId, o.turnAt);
   let dsP: Promise<IntakeAnswer | null> = Promise.resolve(null);
   if (compare) {
     const { altPiiSignal } = await import("./alt-pii-gate");
