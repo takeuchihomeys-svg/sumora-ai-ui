@@ -18,7 +18,7 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
@@ -157,6 +157,13 @@ export function writerLabelFacts(dirs = brainExamResultDirs().map((d) => dirname
 
 /** 直近48時間の試験の回ごとの、全部の回でブレインが null の問題（2026-12-24 W1・12/23 晩 main の組だけ null 48問に誰も気づかなかった）。
  *  数えるのは <名>.jsonl と <名>.base-snap.jsonl（前の回の写し＝「<名>（前）」）。base-merged などほかの .jsonl は数えない。先に見た置き場の回を使う。読めなければ null */
+/** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（scripts/full-record-turns.ts が書く exam-cache/full-record/summary.json）。無い・読めなければ null */
+export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): FullRecordFact | null {
+  try {
+    const s = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; turns?: number; notInGuide?: number; aixFirst?: number; afterOther?: number };
+    return s.at ? { at: s.at, turns: Number(s.turns ?? 0), notInGuide: Number(s.notInGuide ?? 0), aixFirst: Number(s.aixFirst ?? 0), afterOther: Number(s.afterOther ?? 0) } : null;
+  } catch { return null; }
+}
 export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs()): ExamNullGroup[] | null {
   try {
     const seen = new Map<string, ExamNullGroup>();
@@ -761,6 +768,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
     examThinking,
+    fullRecord: fullRecordFacts(), // 2026-12-25 作業員W2（#1682 段1）
     selfImprove,
     selfImproveSections,
     nightDbReads,

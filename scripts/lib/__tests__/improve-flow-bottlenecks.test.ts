@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
 // 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
@@ -64,6 +64,7 @@ const green: FlowFacts = {
   nightDbReads: { night: "2026-12-22", maxHourN: 18_000, maxHour: "2026-12-22T23", total: 90_000, line: 22_000, processes: 40 },
   examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
+  fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -690,5 +691,23 @@ t("研究の型: 行は配列の最後・数の元がまだ無い点検は赤で
   assert.equal(six0({ ...green, examThinking: { ...green.examThinking!, purpose_production: { ...green.examThinking!.purpose_production!, value: 0.05 } } }).state, "bad");
   assert.equal(six0({ ...green, examThinking: undefined }).state, "unknown");
   assert.equal(six0({ ...green, examThinking: { ...green.examThinking!, purpose_production: null } }).state, "unknown");
+});
+// 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の見張り（地図の監査が数えない竹内さんの番・表の古さ）
+t("全部の記録の番の表: 無い＝赤・読んでいない＝？・古い＝赤・地図の監査が数えない番が1割を超える＝赤・そろえば緑", () => {
+  const now = Date.parse("2026-12-25T00:00:00Z");
+  assert.equal(fullRecordVerdict(undefined, now).state, "unknown");
+  assert.equal(fullRecordVerdict(null, now).state, "bad");
+  const f = { at: "2026-12-24T16:00:00Z", turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5 };
+  const v = fullRecordVerdict(f, now);
+  assert.equal(v.state, "bad"); assert.match(v.why, /数えない番 22（49%/);
+  assert.equal(fullRecordVerdict({ ...f, notInGuide: 2 }, now).state, "ok");
+  assert.equal(fullRecordVerdict({ ...f, notInGuide: 2, at: new Date(now - (FULL_RECORD_STALE_DAYS + 1) * 86_400_000).toISOString() }, now).state, "bad");
+  { const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id); assert.equal(ids.indexOf("full_record_turns"), ids.indexOf("exam_guard_kinds") + 1, "W2 の行は守りの種類の行の後・研究の型の行（配列の最後）の前（12/25 統括役の合流）"); }
+  const dir = mkdtempSync(join(tmpdir(), "fr-"));
+  try {
+    assert.equal(fullRecordFacts(dir), null, "表が無ければ null");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: f.at, turns: 45, notInGuide: 22, aixFirst: 22, afterOther: 5, status: {} }));
+    assert.deepEqual(fullRecordFacts(dir), f);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 console.log(`improve-flow-bottlenecks ok ${ok}`);
