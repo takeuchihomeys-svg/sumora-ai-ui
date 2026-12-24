@@ -91,7 +91,7 @@ const readRows = (p: string): ProbRow[] => {
     }
     const worse = (r.worseSure ?? []).map((w) => (typeof w === "string" ? w : w?.id ?? "")).filter(Boolean);
     const flaky = flakyOn() ? new Set([...only, ...worse].filter(isFlaky)) : new Set<string>();
-    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky });
+    const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky, unmeasurable: (r as { unmeasurable?: string[] }).unmeasurable }); // 12/24 #1606: 試行で測れない問題
     groups.push({ ...g, only });
     lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),

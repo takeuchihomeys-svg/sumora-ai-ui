@@ -14,6 +14,8 @@ export type NightGroup = {
   effect: string[]; guardsPass: string[]; guardsFail: string[]; reached: string[]; worse: string[];
   /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題（係の揺れの記録・比べる元が当てにならない問題）の悪化＝判断に使わない */
   worseFlaky: string[];
+  /** 2026-12-24 作業員W2（#1606）: 判定で分母から外した「試行で測れない問題」（result の unmeasurable）と、組の --only */
+  unmeasurable?: string[]; only?: string[];
 };
 /** 印の言い換え（目当ての印と同じ部品が付ける別の印・11/29 a-mil の far_move_in_search_now） */
 export const MARK_ALIAS: Readonly<Record<string, readonly string[]>> = { ROUTE_MOVE_IN_LATER_SPLIT: ["far_move_in_search_now"] };
@@ -40,6 +42,8 @@ export function readGroup(o: {
   only: string[]; nowRows: readonly ProbRow[]; baseRows: readonly ProbRow[];
   /** 揺れる問題の id（係の揺れの記録 flaky・base-distrust.json）。この問題の悪化は「揺れ」に分け、効いた問題にも数えない */
   flaky?: ReadonlySet<string>;
+  /** 2026-12-24 作業員W2（#1606）: result の unmeasurable（前も今も網の null 等・判定の分母から外した問題） */
+  unmeasurable?: readonly string[];
 }): NightGroup {
   const onSwitches = Object.entries(o.env).filter(([k, v]) => v === "on" && /^[A-Z][A-Z0-9_]+$/.test(k) && !/^EXAM_|^LLM_/.test(k)).map(([k]) => k);
   const claude = String(o.env.LLM_TEST_FINAL_CLAUDE ?? "") === "1";
@@ -58,6 +62,7 @@ export function readGroup(o: {
   return {
     label: o.label, switch: o.switch, onSwitches, claude, at: o.at, kind, verdict: o.verdict.slice(0, 120), effect,
     guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false && !fl.has(id)), reached, worse: worseReal, worseFlaky,
+    only: [...o.only], ...(o.unmeasurable?.length ? { unmeasurable: [...o.unmeasurable] } : {}),
   };
 }
 
@@ -82,6 +87,9 @@ export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: Rea
     if (!effect.length) { no("効いた問題が無い（印の付いた問題で off 不合格→on 合格が0）"); continue; }
     if (!cl.length) { no("Claude の確かめがまだ"); continue; }
     if (!cl.every((g) => g.kind === "悪化0")) { no(`Claude の確かめが悪化0でない（${cl.map((g) => g.kind).join("・")}）`); continue; }
+    // 2026-12-24 作業員W2（#1606）: 試行で測れない問題を分母から外した悪化0の組は、その問題が同じスイッチの Claude の確かめで回っていなければ上げない
+    const um = [...new Set(ds.filter((g) => g.kind === "悪化0").flatMap((g) => g.unmeasurable ?? []))];
+    if (um.length) { const ran = new Set(cl.flatMap((g) => g.only ?? [])); const miss = um.filter((id) => !ran.has(id)); if (miss.length) { no(`試行で測れない問題 ${miss.join(",")} が Claude の確かめに入っていない（網の null の問題は Claude の最後の回で確かめる）`); continue; } }
     const du = o.dutyOf?.(sw);
     if (du && !du.ok) { no(`受け持ち表に行が無い（${du.why}）＝統括が数えない部品は on にしない`); continue; }
     out.push({ switch: sw, ok: true, why: `3つがそろった（悪化0・効いた問題・Claude の確かめ）${du ? `・${du.why}` : ""}`, groups: labels, effect });

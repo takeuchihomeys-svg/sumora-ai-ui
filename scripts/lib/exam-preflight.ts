@@ -103,16 +103,16 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
  *   EXAM_ADD_SKIP_BRAIN_NULL=on（既定 off）で積む前に外す（前も今も解けない問題と同じ扱い・--force で越える）
  */
 export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
-  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
-  return underUsable("EXAM_ADD_SKIP_BRAIN_NULL", env);
+  // 2026-12-24 作業員W2（#1606 の空振り・30日 324本）: 当たった 7問×回が全部その回で比べられていた（効き0・害7）＝既定 off のまま（傘にも入れない）
+  return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
 }
 /**
  * 2026-12-09 作業員L2代目（統括役 14:27「比べた問題が少ない」の根の細分化）: 昼の6本のうち3本（on3d-p2b・movein-p2・areaunread-p1）で、
  *   自動で足した守りの q187 が「正解が従業員の番（spec の writer:employee）」＝brain-exam が回さない問題だった。一度も回らず、両方で解いた数の分母にだけ入る
- *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE=on（既定 off）で、守りの候補と狙いから外す（積む前の関所）
+ *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE（12/24 から既定 on・=off で止める）で、守りの候補と狙いから外す（積む前の関所）
  */
 export function skipEmployeeOn(env: Record<string, string | undefined> = process.env): boolean {
-  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
+  // 2026-12-24 作業員W2（#1606 の空振り・30日 324本）: 外す 28問×回が全部「両方なし」＝害0・使えない 198→186 ⇒ 既定 on（=off か傘 EXAM_QUEUE_USABLE=off で止める）
   return underUsable("EXAM_ADD_SKIP_EMPLOYEE", env);
 }
 /** spec の中で正解が従業員の番の問題（brain-exam が --include-employee 無しでは回さない物・純関数） */

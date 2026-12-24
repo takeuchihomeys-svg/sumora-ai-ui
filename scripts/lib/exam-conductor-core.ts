@@ -299,7 +299,7 @@ export function updateReleaseOrder(md: string, switchName: string, status: strin
  *   進んだ回（rest が減った）は今まで通り分けて積む・数え（zeroSplits）は 0 に戻す。止める EXAM_SPLIT_ZERO_STOP=off（既定 off＝今まで通り何度でも積む）
  */
 export function examSplitZeroStopOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  // 2026-12-24 作業員W2（#1588）: 傘 EXAM_QUEUE_USABLE=on の下でも on（名指しの =off は off のまま・既定 off は変わらない）
+  // 2026-12-24 作業員W2（#1606 の空振り）: 30日の鎖4つで空回り7本を止め、止めた後に進んだ鎖は0 ⇒ 既定 on（=off か傘 EXAM_QUEUE_USABLE=off で止める）
   return underUsable("EXAM_SPLIT_ZERO_STOP", env);
 }
 export function splitAfterTimeout(o: { only: ReadonlyArray<string>; rest: ReadonlyArray<string>; zeroSplits?: number; limit?: number; on?: boolean }): { requeue: boolean; zeroSplits: number; why: string } {
