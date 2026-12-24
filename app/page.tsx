@@ -4205,7 +4205,7 @@ export default function Home() {
   const isApplyFormDetected = useMemo(() => {
     const ns = STATUS_ALIAS[selectedConversation.status] ?? selectedConversation.status;
     if (ns === "applying" || ns === "closed_won") return false;
-    // 2026-12-10（KB 944f1baa・effba46a）: 送り返した物件の資料の書き起こし（[画像] 【物件の資料】）はつながない（保証会社名・法人契約対象で法人のフォームと誤検知した）
+    // 2026-12-10（KB 944f1baa→34c4e0e6・effba46a）: 送り返した物件の資料の書き起こし（[画像] 【物件の資料】）はつながない（保証会社名・法人契約対象で法人のフォームと誤検知した）
     const recentCustomerText = applyFormJoinText(selectedConversation.messages
       .filter((m) => m.sender === "customer")
       .slice(-10)

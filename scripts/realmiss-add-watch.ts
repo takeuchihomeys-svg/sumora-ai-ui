@@ -11,7 +11,7 @@
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
 //   2026-12-24 W2（#1622）: 試す決めの欄（decisions）が要る。札「決め:<頭8字>」は決めの本文の一手が正解に当たれば欄にする・当たらない時は
 //     --decision=<見張りの id>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> で手で書く（欄が無い・正解と食い違う番は足さない・止める EXAM_ADD_DECISIONS=off）
-//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:d0c67ad5 …]
+//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:7b18f795 …]
 //   足す:            … --apply   （spec.json・problems.json・番号の控え・共有の置き場・scripts/brain-exam/realmiss-added.json を書く）
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";

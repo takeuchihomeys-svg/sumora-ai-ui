@@ -4803,7 +4803,7 @@ async function handleGenerateReply(req: NextRequest) {
         if (sb) noteWatchMaterials(conversationId, "reply", "sendback", sb as unknown as Record<string, unknown>);
       } catch { /* 記録だけ: 失敗しても返信は止めない */ }
     }
-    // 2026-12-10 作業員L2（KB 944f1baa・統括役の決め「22時以降の監査で誤り0なら記録の段」・60日 読めた31・食い違い0）:
+    // 2026-12-10 作業員L2（KB 944f1baa→12/24 34c4e0e6・統括役の決め「22時以降の監査で誤り0なら記録の段」・60日 読めた31・食い違い0）:
     //   こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start へ（記録だけ・判断は変えない・MEET_START_RECORD 既定 off）
     if (conversationId && stagedOnGlobal("MEET_START_RECORD", process.env)) {
       try {
