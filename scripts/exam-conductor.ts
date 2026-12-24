@@ -105,7 +105,7 @@ import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 import { worthGate, loadOffPass } from "./lib/exam-worth";
 import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
 import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
-import { nightZeroCostDue, nightZeroCostSteps } from "./lib/exam-night-jobs";
+import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs } from "./lib/exam-night-jobs";
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
 import { dictSelect, examDictionaryMode } from "./lib/exam-dictionary";
@@ -2351,6 +2351,21 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             mkdirSync(MARKS, { recursive: true }); writeFileSync(nmFile, JSON.stringify({ key: nm.key, complete: qEmpty, at: new Date().toISOString() }));
             const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/audit-not-on-subdivide.ts", `--night=${nm.key}`, "--db", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
             log(`on にならなかったスイッチの細分化（朝の回・晩 ${nm.key}・列が${qEmpty ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}）`}`);
+          } }
+        // 2026-12-24 作業員W2（台帳 #1599 ②・統括役 12/24 20時「結果を次の晩 22:05 でなく、回が終わった朝に読む」）: 前の晩の結果の読み（自動で on の候補・--apply）を、
+        //   晩の組が全部終わった朝（4〜8時台・列が空・7時台・self-improve の直前のどれか）にも1回流す＝結果から段上げの判断まで 14〜21時間 → 同じ朝（self-improve の前＝朝の1枚に載る）。
+        //   晩の初めの回（22:05・--hours=24）は今まで通り（同じ組をもう一度読むが、表に行がある名は書かない＝二重に上げない）。止める EXAM_NIGHT_RESULTS_MORNING=off
+        { const nrFile = join(MARKS, "night-results-morning-last.json");
+          const qEmptyNr = !readJobs().some((x) => x.runner !== "tsc-remote" && x.runner !== "tsc" && !(x.runner === "cmd" && x.readOnly));
+          const nr = nightResultsMorningDue(readJson<{ key?: string; complete?: boolean } | null>(nrFile, null), Date.now(), { queueEmpty: qEmptyNr, selfImproveDue: si.due }, process.env);
+          if (nr.due && jobEnvGate("前の晩の結果の読み（朝の回）", nr.key) && serviceKeyPresentOrNotify(null)) {
+            mkdirSync(MARKS, { recursive: true }); writeFileSync(nrFile, JSON.stringify({ key: nr.key, complete: qEmptyNr, at: new Date().toISOString() }));
+            const nrArgs = nightResultsMorningArgs(join(MARKS, `route-progress-60d-${nr.key}-night-results-morning.json`));
+            const t0 = Date.now();
+            const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...nrArgs.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000 });
+            saveNightOut(nightOutDirOf(examCacheRoot(), nr.key), "audit-night-results-morning", nightOutBodyOf({ name: "前の晩の結果の読み（朝の回・#1599）", args: nrArgs, status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
+            const ups = String(r.stdout ?? "").split(/\r?\n/).filter((l) => /で on にした$/.test(l.trim())).length;
+            log(`前の晩の結果の読み（朝の回・晩 ${nr.key}・列が${qEmptyNr ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・段上げ ${ups}・${Math.round((Date.now() - t0) / 1000)}秒`);
           } }
         if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）", si.day)) {
           mkdirSync(MARKS, { recursive: true });

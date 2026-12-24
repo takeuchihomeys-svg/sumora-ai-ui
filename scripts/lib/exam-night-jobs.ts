@@ -12,6 +12,23 @@ export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: numb
   const night = h >= 22 || h < 6;
   return { due: night && lastKey !== key, key };
 }
+/** 2026-12-24 作業員W2（台帳 #1599 ②・統括役 12/24 20時「結果を次の晩 22:05 でなく、回が終わった朝に読む」）: 前の晩の結果の読み（audit-night-results・自動で on の候補・--apply）を、
+ *  晩の組が全部終わった朝にも1回流す（今までは次の晩の初め 22:05 だけ＝結果から段上げの判断まで 14〜21時間）。窓と回し方は not-on-subdivide の notOnMorningDue と同じ:
+ *  JST 4:00〜8:59 の間で ①係の列が空 ②7時台 ③self-improve を流す直前 のどれか・同じ晩は1回・列が空でない時に流した回（complete=false）は後で列が空になったらもう1回。
+ *  止める: EXAM_NIGHT_RESULTS_MORNING=off。純関数 */
+export function nightResultsMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
+  const key = nightKeyOf(nowMs);
+  if ((env.EXAM_NIGHT_RESULTS_MORNING ?? "").trim().toLowerCase() === "off") return { due: false, key };
+  const h = new Date(nowMs + 9 * 3_600_000).getUTCHours();
+  if (h < 4 || h >= 9) return { due: false, key };
+  if (last?.key === key && (last.complete || !o.queueEmpty)) return { due: false, key };
+  return { due: o.queueEmpty || h >= 7 || o.selfImproveDue, key };
+}
+/** 朝の回の引数（晩の初めの回と同じ読みと --apply）。原因を分ける組の md への足し（--write-candidates）と学びの入口（--lessons-out）は晩の初めの回だけ（同じ組を2回足さない）。
+ *  表は晩の初めの物と別の名にする（呼ぶ側が -night-results-morning.json を渡す＝晩の初めの表を上書きしない） */
+export function nightResultsMorningArgs(jsonPath: string): string[] {
+  return ["scripts/audit-night-results.ts", "--hours=24", "--apply", `--json=${jsonPath}`];
+}
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
 export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {

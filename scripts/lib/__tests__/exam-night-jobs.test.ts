@@ -1,6 +1,8 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs } from "../exam-night-jobs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let passed = 0, failed = 0;
 const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { failed++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -56,6 +58,21 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
 { // 2026-12-24 作業員W2（#1644）
   const xs = nightZeroCostSteps("x.json", { env: {} }); const i = xs.findIndex((x) => x.args[0] === "scripts/audit-rule-vs-brain.ts");
   t("#1644: 古い決め打ちとブレインの表は毎晩1本・30日・--write・差の根本の層の遡りのすぐ後", i > 0 && xs.filter((x) => x.args[0] === "scripts/audit-rule-vs-brain.ts").length === 1 && xs[i].args.includes("--days=30") && xs[i].args.includes("--write") && xs[i - 1].args[0].includes("root-cause-diff") && xs[i - 1].args.includes("--backfill"));
+}
+{ // 2026-12-24 作業員W2（#1599 ②）: 前の晩の結果の読みを朝にも
+  const at = (s: string) => jst(s);
+  const key = nightKeyOf(at("2026-12-25T07:30:00"));
+  t("#1599: 朝の回の鍵は終わった晩（12/24 の晩）", key === "2026-12-24" && nightKeyOf(at("2026-12-24T22:05:00")) === key);
+  t("#1599: 4時より前・9時から後は流さない", !nightResultsMorningDue(null, at("2026-12-25T03:50:00"), { queueEmpty: true, selfImproveDue: true }).due && !nightResultsMorningDue(null, at("2026-12-25T09:00:00"), { queueEmpty: true, selfImproveDue: true }).due);
+  t("#1599: 列が空になれば4時台でも流す・列が残る間は7時台か self-improve の直前まで待つ", nightResultsMorningDue(null, at("2026-12-25T04:30:00"), { queueEmpty: true, selfImproveDue: false }).due && !nightResultsMorningDue(null, at("2026-12-25T05:00:00"), { queueEmpty: false, selfImproveDue: false }).due && nightResultsMorningDue(null, at("2026-12-25T07:05:00"), { queueEmpty: false, selfImproveDue: false }).due && nightResultsMorningDue(null, at("2026-12-25T06:40:00"), { queueEmpty: false, selfImproveDue: true }).due);
+  t("#1599: 同じ晩は1回・列が残る間に流した回は、列が空になったらもう1回", !nightResultsMorningDue({ key, complete: true }, at("2026-12-25T08:00:00"), { queueEmpty: true, selfImproveDue: true }).due && !nightResultsMorningDue({ key, complete: false }, at("2026-12-25T08:00:00"), { queueEmpty: false, selfImproveDue: true }).due && nightResultsMorningDue({ key, complete: false }, at("2026-12-25T08:00:00"), { queueEmpty: true, selfImproveDue: false }).due);
+  t("#1599: =off で止まる", !nightResultsMorningDue(null, at("2026-12-25T07:30:00"), { queueEmpty: true, selfImproveDue: true }, { EXAM_NIGHT_RESULTS_MORNING: "off" }).due);
+  const a = nightResultsMorningArgs("m/route-progress-60d-2026-12-24-night-results-morning.json");
+  const nightStep = nightZeroCostSteps("x.json").find((s) => s.args[0] === "scripts/audit-night-results.ts")!;
+  t("#1599: 朝の回は晩の初めと同じ読みと --apply・md への足しと学びの入口は晩の初めだけ・表は別の名", a[0] === nightStep.args[0] && a.includes("--hours=24") && a.includes("--apply") && nightStep.args.includes("--apply") && !a.includes("--write-candidates") && !a.some((x) => x.startsWith("--lessons-out")) && a.includes("--json=m/route-progress-60d-2026-12-24-night-results-morning.json"));
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  const iMorning = src.indexOf("nightResultsMorningDue(readJson"), iSelf = src.indexOf('"scripts/self-improve.ts", "--write"');
+  t("#1599: 係は朝の回を self-improve の前に流し、晩の出力を別の名で残す", iMorning > 0 && iSelf > iMorning && src.includes('"audit-night-results-morning"') && src.includes("night-results-morning-last.json"));
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);
