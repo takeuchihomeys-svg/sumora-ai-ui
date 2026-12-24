@@ -133,6 +133,18 @@ async function main() {
   if ((process.env.KB_INSERT_JUDGE ?? "on").toLowerCase() !== "off") {
     try { await judgeNewRows(ids, rows); } catch (err) { console.warn("  入れる時の統括に失敗（INSERT は済み）:", err instanceof Error ? err.message : err); }
   }
+  // 2026-12-24 作業員W1（台帳 #1636 ①・統括役の頼み 12/24 19時半）: 決めの木。ここまでで親の無い今の P1 は、近い P1 の10本の多数（8本以上が同じ根）で
+  //   P0 の親6本（A〜F）へ付ける。票が割れた行は付けずに要確認（memory/rules_digest_review.md）。埋め込みだけ・LLM なし。
+  //   KB_TREE_ATTACH（既定 dry＝案を出すだけ・on で付ける・off で何もしない）。案の作り方は app/lib/kb-tree-attach.ts
+  try {
+    const { attachNewRows } = await import("./lib/kb-tree-attach-server");
+    const ta = await attachNewRows(sb, ids, "kb-insert");
+    for (const l of ta.lines) console.log(l);
+    if (ta.review.length) {
+      fs.appendFileSync("memory/rules_digest_review.md", `\n\n## 決めの木の要確認（kb-insert・${new Date().toISOString().slice(0, 10)}）\n${ta.review.join("\n")}\n`, "utf8");
+      console.log(`  決めの木の要確認を memory/rules_digest_review.md に足した（${ta.review.length}件）`);
+    }
+  } catch (err) { console.warn("  🌳 決めの木の付けに失敗（INSERT は済み）:", err instanceof Error ? err.message : err); }
   // 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み「入口を1つに」）: 竹内さんの決定（題が【決定】【絶対・最優先】・札「竹内さんの決定」）を入れた時は、
   //   その場で指摘の帳面（owner_pointers・source=kb・引用は状況の竹内さんの言葉だけ・もう帳面にある決定は重ねない）にも1行足し、
   //   その型の点検（owner-feedback-check --from --days=1 --write・LLM なし・軽い読み）を1回流す。止める: --no-pointer（点検だけ止めるのは --no-check）

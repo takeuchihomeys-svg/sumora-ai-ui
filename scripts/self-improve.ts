@@ -596,6 +596,16 @@ async function main() {
           // 12/11 作業員D（統括役の頼み a・b）: 止めたまま3日超（★＝決めの向きが off かも を除く）・一部だけ（pct）
           { metric: "core:decision_off_days_gt3", value: dr.offDaysGt3, n: dr.byStatus.built_off }, { metric: "core:decision_partial", value: dr.byStatus.partial, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
+        // 2026-12-24 作業員W1（台帳 #1636 ③・統括役の頼み・C 確かめ）: 決めの木の親6本ごとに 本番に入った／作ったまま off／作っていない（上の分けを根で数える）。
+        //   読むのは木の線（id・親・段・現行の4列・約4回）だけ。quality_daily core:decision_tree:<A〜F|outside>＝入っていない数（作ったまま off＋作っていない＋作りかけ）・n＝決めの数
+        try {
+          const { loadTreeLinks } = await import("./lib/kb-tree-attach-server");
+          const tm = await import("../app/lib/kb-tree-attach");
+          const { byId } = await loadTreeLinks(sb as never);
+          const tc = tm.treeDecisionCounts(dr.verdicts ?? [], byId);
+          lines.push(...tm.treeDecisionLines(tc));
+          coreRows.push(...tc.map((c) => ({ metric: `core:decision_tree:${c.root ? (tm.KB_TREE_ROOTS.find((r) => r.id === c.root)?.key ?? c.root.slice(0, 8)) : "outside"}`, value: c.built_off + c.not_built + c.in_ledger, n: c.n })));
+        } catch (e) { lines.push(`- 決めの木の親ごとの入り方（C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
         for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
         coreFix.push(...offFixTop(dr, 3));
       }
