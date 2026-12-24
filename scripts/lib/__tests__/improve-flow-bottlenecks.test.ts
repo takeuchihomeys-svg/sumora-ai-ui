@@ -77,6 +77,8 @@ const green: FlowFacts = {
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
   // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
   realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
+  // 12/25 W2（#1704）: 朝の判定の控え（2時間前・2晩・候補 10本のうち 6本を確かめた）
+  switchEffect: { at: new Date(NOW - 2 * 3_600_000).toISOString(), nights: 2, latestNight: "2026-12-22", onN: 10, checked: 6, counts: { 効きあり: 4, 効きの外れ: 2, どちらとも: 1, まだ少ない: 1, 寄せられない: 1, 届いていない: 1, 印なし: 0 }, line: "全部 on の組の効き（#1704・2晩）: 確かめた 6/10本" },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -869,6 +871,21 @@ t("毎晩の本物の外れの表: 前の晩が流れた＝緑・壊れた／積
   assert.equal(ids.indexOf("realmiss_nightly"), ids.indexOf("reflection_questions_week") + 1, "週の振り返りの行の後・研究の型の行（配列の最後）の前");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/realmissNights: realmissNightFacts\(examCacheRoot\(\), nowMs\)/.test(src), "collectFlowFacts の返す物に realmissNights が無い");
+});
+// 2026-12-25 作業員W2（#1704・統括役 12/25 06:52 ⑤）: 輪の効き（全部 on の組で効きを確かめた本数／候補の本数・50% 未満で赤）
+t("輪の効き: 確かめた本数が候補の半分以上＝緑・半分未満／控えが古い／寄せられる晩が無い＝赤（台帳 #1704）・控えが無い＝？・行は本物の外れの表の行の後", () => {
+  assert.equal(st(green, "switch_effect_loop").state, "ok");
+  const se = green.switchEffect!;
+  const b = st({ ...green, switchEffect: { ...se, checked: 2 } }, "switch_effect_loop");
+  assert.equal(b.state, "bad"); assert.match(b.why, /20%・線 50%/); assert.equal(b.ledgerItem, 1704);
+  assert.equal(st({ ...green, switchEffect: { ...se, at: new Date(NOW - 40 * 3_600_000).toISOString() } }, "switch_effect_loop").state, "bad");
+  assert.equal(st({ ...green, switchEffect: { ...se, nights: 0 } }, "switch_effect_loop").state, "bad");
+  assert.equal(st({ ...green, switchEffect: null }, "switch_effect_loop").state, "unknown");
+  assert.equal(st({ ...green, switchEffect: undefined }, "switch_effect_loop").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("realmiss_nightly") + 1, "本物の外れの表の行の後・研究の型の行（配列の最後）の前");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/switchEffect: switchEffectFacts\(examCacheRoot\(\)\)/.test(src), "collectFlowFacts の返す物に switchEffect が無い");
 });
 async function reflectionReaderTest(): Promise<void> {
   const fake = (o: { q?: Array<{ created_at: string }>; runs?: unknown[]; err?: "q" | "runs" }) => {

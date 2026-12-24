@@ -31,6 +31,7 @@ import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
+import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -141,6 +142,8 @@ export type FlowFacts = {
   reflection?: ReflectionFlowFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
+  /** 2026-12-25 作業員W2（#1704）: 朝の audit-night-results のスイッチごとの効きの判定の控えの頭（scripts/lib/switch-effect-files.switchEffectFacts）。控えが無ければ null・読んでいなければ undefined */
+  switchEffect?: SwitchEffectFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1094,6 +1097,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["dcf0dfa4", "a42e7458"],
     ledgerItem: 1707,
     judge: (f) => realmissFlowVerdict(f.realmissNights, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（#1704・統括役 12/25 06:52 ⑤「流れの点検の『輪の効き』の行（確かめた本数／on の本数・50% 未満で赤）」）: 毎晩の全部 on の組を流しても、
+    //   1本ずつのスイッチの効きが決まらず段上げにも台帳にもつながらなかった（朝の audit-night-results は「判定 0・断った 0（判定の組が無い）」）。確かめた＝効きあり＋効きの外れ・
+    //   on＝一番新しい寄せられる晩の全部 on の候補。赤は #1704 の行に結ぶ（印なし・届いていない・寄せられない・まだ少ないのどれが多いかを訳に出す）
+    id: "switch_effect_loop",
+    label: "輪の効き: 全部 on の組で効きを確かめたスイッチが候補の半分以上（効きあり・効きの外れ）",
+    must: "朝の audit-night-results の判定の控え（exam-cache/switch-effect-verdict.json・36時間以内）で 確かめた本数／全部 on の候補の本数 ≧ 50%",
+    owner: "作業員W2",
+    next: "印なしが多い: 候補に印（SWITCH_TARGET_MARK・書き手の表・SWITCH_REACH）を足す（audit-switch-marks）。届いていない: #1695 の届きの点検。寄せられない: 1本ずつの組か --bisect。まだ少ない: 晩を重ねる（1晩は揺れか本物か分からない）。控えが無い・古い: 朝の audit-night-results の出力（係の置き場 night-out の audit-night-results-morning）と EXAM_SWITCH_EFFECT",
+    kb: ["a42e7458"],
+    ledgerItem: 1704,
+    judge: (f) => switchEffectFlowVerdict(f.switchEffect, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

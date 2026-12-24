@@ -39,6 +39,7 @@ import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMP
 import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
+import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -611,6 +612,12 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
       console.log(morning);
       writeFileSync(join(examCacheRoot(), UNCOMPARABLE_FILE), JSON.stringify({ at: new Date().toISOString(), main: mainLabel, on: onLabel, ...u, keyed, prep: mn?.prep ?? null, morning }, null, 1));
     } catch (e) { console.log(`  （朝の1行を書けない: ${String(e).slice(0, 120)}）`); }
+  }
+  // 2026-12-25 作業員W2（#1704・統括役 12/25 06:52 ①）: スイッチごとの効きの晩の控え（問題ごとの動き × on の側にだけ立った候補の印・exam-cache/switch-effect/<on label>.json）。
+  //   表の全部を比べた時だけ（半分ずつ・--only の一部は書かない）。足し上げと判定は朝の audit-night-results（揺れの元と参考の問題で除く）。書けなくても比べは止めない
+  if (opts.morning) {
+    try { const r = buildNightFromResults(RESULTS_DIR, onLabel); console.log("skip" in r ? `  スイッチごとの効きの晩の控え（#1704）: 作れない（${r.skip}）` : `  スイッチごとの効きの晩の控え（#1704）: ${nightEffectLine(r.ne)} → ${writeNightEffect(examCacheRoot(), r.ne)}`); }
+    catch (e) { console.log(`  （スイッチごとの効きの晩の控えを書けない: ${String(e).slice(0, 120)}）`); }
   }
   const worse = [...new Set([...rep.guard.worse, ...rep.added.worse, ...rep.all.sureWorse])];
   if (worse.length) console.log(`\n  半分ずつ（1行）: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${onLabel}`);
