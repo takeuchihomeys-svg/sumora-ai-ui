@@ -16,7 +16,7 @@
 //   判定できない回（人が止めた・2本目の幽霊・終わっていない）は数えない（止まりは search-audit-daily と統括Pro の audits が見ている）。
 //   地図は readPrefMap だけで読む（作業員C の約束）。要確認に下げた項目（needs_check）は使わない。
 import { countFromSteps } from "./search-audit-count";
-import { readPrefMap, PREF_KEY_JA, type PrefKey, type PrefMap } from "./pref-map";
+import { readPrefMap, relaxOrderOf, PREF_KEY_JA, type PrefKey, type PrefMap } from "./pref-map";
 import type { AuditCheck } from "./search-audit-check";
 
 export type MissKind = "zero" | "cond" | "pref_must" | "pref_soft_zero";
@@ -132,6 +132,53 @@ export function missOfRun(r: MissRun, map: PrefMap | null): RunMiss {
   return { judged: true, misses };
 }
 
+// ─── 0件の回のゆるめてよい項目（台帳 #474・統括役 12/25 19時の決め・記録だけ）─────────────
+/**
+ * 2026-12-25 作業員W2（#474・数えるだけ＝外れの型・一番弱い所・quality_daily の行・朝の1枚は変えない）:
+ *   0件の回で、地図のゆるめてよい項目を検索に入れたままだったかを、ゆるめる順の位置ごとに数える。
+ *     ゆるめる順1＝relaxOrderOf の先頭（条件の段 pref-map-tiers が最初にゆるめる1手に使う物と同じ・同じ順位は項目の並び）
+ *     ゆるめる順2以降＝relaxOrderOf の2つ目から／ゆるめる順なし＝relax_rank の無い第二・要確認（今の pref_soft_zero と同じ集まり）
+ *   検索の欄と比べられない項目（設備・入居時期・初期費用・階・広さ・通勤・ペット・その他＝INTENDED_KEY に無い）は入れたかが分からない
+ *   ＝入れたまま／外していた に混ぜず、別の行（not_comparable）に数だけ出す。必須・NG・要確認に下げた項目（needs_check）は使わない（今と同じ）。
+ *   12/25 夜の DB（軽い数え）: 地図あり 419人のうち relax_rank のある地図は 5人・condition_tiers.relax_order は 0人（PREF_MAP_RELAX_ORDER off）・
+ *   第二／要確認のある地図 70人。地図の項目 2,449 のうち第一が 2,270（93%・419人全員）・第二 28・要確認 48・必須 23・NG 80・relax_rank つき 12。
+ *   この数えを 12/06〜12/23 の検索に当てると、判定した0件の回 12回（地図あり 9・地図なし 3）のうち、ゆるめてよい項目のある地図は 0回
+ *   ＝0件の回の地図は全部、順の無い第一・必須・NG・要確認に下げた項目だけ（ゆるめる順も第二・要確認も無い）。今の pref_soft_zero が 0 のままなのも同じ訳（地図の強さの読みの土台）
+ */
+export type RelaxPos = "rank1" | "rank2p" | "none";
+export const RELAX_POSES: ReadonlyArray<RelaxPos> = ["rank1", "rank2p", "none"];
+export const RELAX_POS_JA: Record<RelaxPos, string> = { rank1: "ゆるめる順1", rank2p: "ゆるめる順2以降", none: "ゆるめる順なし（第二・要確認）" };
+export type RelaxState = "kept" | "dropped" | "not_comparable";
+export type ZeroRelaxCell = { pos: RelaxPos; item: PrefKey; state: RelaxState };
+
+/** 0件の回の、地図のゆるめてよい項目（ゆるめる順のある項目＋順の無い第二・要確認）。0件でない回・地図が無い回は [] */
+export function zeroRelaxOfRun(r: MissRun, map: PrefMap | null): ZeroRelaxCell[] {
+  if (!map || !isZeroRun(r)) return [];
+  const order = relaxOrderOf(map);
+  const out: ZeroRelaxCell[] = [];
+  const seen = new Set<PrefKey>();
+  for (const p of map.items) {
+    if (p.needs_check || seen.has(p.item) || p.strength === "must" || p.strength === "ng") continue;
+    const idx = order.indexOf(p.item);
+    if (idx < 0 && p.strength !== "second" && p.strength !== "unsure") continue; // 順の無い第一はゆるめてよい項目でない
+    seen.add(p.item);
+    const got = intendedHas(r.intended, p.item);
+    out.push({ pos: idx === 0 ? "rank1" : idx > 0 ? "rank2p" : "none", item: p.item, state: got == null ? "not_comparable" : got ? "kept" : "dropped" });
+  }
+  return out;
+}
+
+export type ZeroRelaxDaily = {
+  /** 判定した0件の回のうち地図があった回／無かった回（足すと kinds.zero） */
+  zero_with_map: number;
+  zero_no_map: number;
+  /** 地図はあったが、ゆるめてよい項目が1つも無かった0件の回 */
+  no_relax: number;
+  /** 位置×項目×入れたか の回数（位置の順・多い順） */
+  cells: Array<ZeroRelaxCell & { n: number; runs: string[] }>;
+};
+const RELAX_STATES: ReadonlyArray<RelaxState> = ["kept", "dropped", "not_comparable"];
+
 export type MissDaily = {
   site: string;
   runs: number;
@@ -143,6 +190,8 @@ export type MissDaily = {
   /** 地図があった回 */
   with_map: number;
   not_judged: Record<string, number>;
+  /** 0件の回のゆるめてよい項目（#474・記録だけ・quality_daily には書かない） */
+  zero_relax: ZeroRelaxDaily;
 };
 
 /** 1日分をサイトごと（と all）に数える。maps は property_customer_id → condition_tiers を持つ行 */
@@ -150,13 +199,17 @@ export function buildMissDaily(
   runs: ReadonlyArray<MissRun>,
   customers: ReadonlyMap<string, { condition_tiers?: unknown }>,
 ): MissDaily[] {
-  const by = new Map<string, MissDaily & { cellMap: Map<string, { kind: MissKind; item: PrefKey | "other"; n: number; runs: string[] }> }>();
+  const by = new Map<string, MissDaily & { cellMap: Map<string, { kind: MissKind; item: PrefKey | "other"; n: number; runs: string[] }>; relaxMap: Map<string, ZeroRelaxDaily["cells"][number]> }>();
   const get = (site: string) => by.get(site) ?? by.set(site, {
     site, runs: 0, judged: 0, kinds: { zero: 0, cond: 0, pref_must: 0, pref_soft_zero: 0 }, cells: [], with_map: 0, not_judged: {}, cellMap: new Map(),
+    zero_relax: { zero_with_map: 0, zero_no_map: 0, no_relax: 0, cells: [] }, relaxMap: new Map(),
   }).get(site)!;
   for (const r of runs) {
     const map = r.property_customer_id ? readPrefMap(customers.get(r.property_customer_id) ?? null) : null;
     const m = missOfRun(r, map);
+    // 2026-12-25 作業員W2（#474・記録だけ）: 判定した0件の回のゆるめてよい項目（外れの型・一番弱い所の数は変えない）
+    const zero = m.judged && m.misses.some((x) => x.kind === "zero");
+    const zr = zero && map ? zeroRelaxOfRun(r, map) : [];
     for (const site of [String(r.site ?? "?"), "all"]) {
       const d = get(site);
       d.runs++;
@@ -170,12 +223,48 @@ export function buildMissDaily(
         c.n++;
         if (c.runs.length < 5) c.runs.push(String(r.run_id).slice(0, 8));
       }
+      if (zero && !map) d.zero_relax.zero_no_map++;
+      else if (zero) {
+        d.zero_relax.zero_with_map++;
+        if (!zr.length) d.zero_relax.no_relax++;
+        for (const x of zr) {
+          const key = `${x.pos}|${x.item}|${x.state}`;
+          const c = d.relaxMap.get(key) ?? d.relaxMap.set(key, { ...x, n: 0, runs: [] }).get(key)!;
+          c.n++;
+          if (c.runs.length < 5) c.runs.push(String(r.run_id).slice(0, 8));
+        }
+      }
     }
   }
-  return [...by.values()].map(({ cellMap, ...d }) => ({
+  return [...by.values()].map(({ cellMap, relaxMap, ...d }) => ({
     ...d,
     cells: [...cellMap.values()].sort((a, b) => b.n - a.n || MISS_KINDS.indexOf(a.kind) - MISS_KINDS.indexOf(b.kind)),
+    zero_relax: {
+      ...d.zero_relax,
+      cells: [...relaxMap.values()].sort((a, b) => RELAX_POSES.indexOf(a.pos) - RELAX_POSES.indexOf(b.pos) || b.n - a.n
+        || RELAX_STATES.indexOf(a.state) - RELAX_STATES.indexOf(b.state) || a.item.localeCompare(b.item)),
+    },
   })).sort((a, b) => (a.site === "all" ? 1 : b.site === "all" ? -1 : b.runs - a.runs));
+}
+
+/**
+ * 0件の回のゆるめてよい項目の2行（#474・記録だけ）。1行目＝検索の欄と比べられる項目の 入れたまま／外していた（位置ごと）、
+ *   2行目＝比べられない項目（設備・入居時期・初期費用・階・広さ ほか）の数だけ。判定した0件の回が無ければ []
+ */
+export function zeroRelaxLines(d: MissDaily): string[] {
+  const z = d.zero_relax;
+  if (!z || (!z.zero_with_map && !z.zero_no_map)) return [];
+  const part = (pos: RelaxPos, state: RelaxState) => {
+    const cs = z.cells.filter((c) => c.pos === pos && c.state === state);
+    return { n: cs.reduce((a, c) => a + c.n, 0), items: cs.map((c) => `${PREF_KEY_JA[c.item]} ${c.n}`).join("・") };
+  };
+  const show = (x: { n: number; items: string }) => `${x.n}${x.items ? `（${x.items}）` : ""}`;
+  const cmp = RELAX_POSES.map((p) => `${RELAX_POS_JA[p]} 入れたまま ${show(part(p, "kept"))}・外していた ${show(part(p, "dropped"))}`).join("／");
+  const nc = RELAX_POSES.map((p) => `${RELAX_POS_JA[p]} ${show(part(p, "not_comparable"))}`).join("／");
+  return [
+    `- 0件の回のゆるめてよい項目（${d.site}・#474・記録だけ）: 地図あり0件 ${z.zero_with_map}回（ゆるめてよい項目なし ${z.no_relax}回）・地図なし0件 ${z.zero_no_map}回｜${cmp}`,
+    `- 　検索の欄と比べられない項目（設備・入居時期・初期費用・階・広さ ほか・入れたかは分からない・${d.site}）: ${nc}`,
+  ];
 }
 
 const itemJa = (it: PrefKey | "other") => (it === "other" ? "" : `（${PREF_KEY_JA[it]}）`);

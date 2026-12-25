@@ -10,7 +10,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildMissDaily, missDailyLine } from "../app/lib/search-miss-daily";
+import { buildMissDaily, missDailyLine, zeroRelaxLines } from "../app/lib/search-miss-daily";
 import { loadMissDay, writeMissDaily } from "../app/lib/search-miss-daily-server";
 import { examCacheRoot } from "./lib/llm-cassette";
 
@@ -27,6 +27,8 @@ async function main() {
   const days = buildMissDaily(runs, customers);
   console.log(`物件検索の外れ ${DATE}（JST）: 検索 ${runs.length}回・お客様 ${ids.length}人`);
   for (const d of days) console.log(missDailyLine(d));
+  // 2026-12-25 作業員W2（#474・統括役 12/25 19時の決め・記録だけ）: 0件の回のゆるめてよい項目（ゆるめる順の位置ごと・比べられない項目は別の行）。控えの JSON にも入る
+  for (const d of days) for (const l of zeroRelaxLines(d)) console.log(l);
   if (!argv.includes("--line")) {
     for (const d of days) {
       if (!d.cells.length) continue;
