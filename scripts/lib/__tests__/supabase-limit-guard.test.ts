@@ -5,10 +5,11 @@
  * ② 名簿との比べ（名簿の外・数が増えた→落とす／減ったのに名簿を下げていない→落とす（12/24 統括役）・--tighten の後は通る・下げる時は上げない）
  * ③ 今の倉庫が名簿を超えていない（新しく .limit(1000超) を書いたらここで落ちる）
  * ④ 頁なし（12/24 統括役「関所を正本に」・大きな10表の limit も range も無い select）: コメント・文字・定数・分けた書き方・括弧の外の .range・名簿の鍵
+ * ⑤ 1000ちょうど（2026-12-25 W2・統括役の決め「.limit(1000) ちょうども数える」）: 種類 limit1000・鍵「ファイル|表|1000ちょうど」・1000超と打ち消さない・今の倉庫の数と名簿が同じ
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findOverLimitReads, findNoLimitReads, ratchetOf, guardVerdictOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, siteKeyOf, readAllowList, NOLIMIT_KEY, NOLIMIT_TABLES, type AllowList, type LimitSite } from "../supabase-limit-scan";
+import { findOverLimitReads, findNoLimitReads, ratchetOf, guardVerdictOf, tightenAllow, countByKey, scanRepo, chainRootOf, skeletonOf, siteKeyOf, readAllowList, kindCountsOf, limitGuardCheck, NOLIMIT_KEY, NOLIMIT_TABLES, LIMIT1000_KEY, type AllowList, type LimitSite } from "../supabase-limit-scan";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = "") => { if (ok) pass++; else { fail++; console.log(`✗ ${name}${info ? ` ${info}` : ""}`); } };
@@ -19,7 +20,10 @@ const one = (src: string) => { const s = sites(src); return s.length === 1 ? s[0
 {
   const s = one(`const { data } = await sb.from("work_items").select("id").limit(5000);`);
   t("1行の .limit(5000) を表つきで見つける", s?.table === "work_items" && s.n === 5000 && s.line === 1, JSON.stringify(s));
-  t(".limit(1000) は数えない（ちょうど上限）", sites(`await sb.from("a").select("id").limit(1000);`).length === 0);
+  // 2026-12-25 W2（統括役の決め）: .limit(1000) ちょうどは1000超ではなく「1000ちょうど」の種類で数える（前は数えなかった）
+  const at = one(`await sb.from("a").select("id").limit(1000);`);
+  t(".limit(1000) は1000ちょうどの種類（1000超ではない）", at?.kind === "limit1000" && at.n === 1000 && at.table === "a", JSON.stringify(at));
+  t(".limit(999) は数えない", sites(`await sb.from("a").select("id").limit(999);`).length === 0);
   t(".limit(20) は数えない", sites(`await sb.from("a").select("id").limit(20);`).length === 0);
   t("数の区切り 20_000 も読む", one(`await sb.from("a").select("id").limit(20_000);`)?.n === 20000);
   const multi = one([`const { data } = await sb`, `  .from("work_item_events")`, `  .select("item_id,at")`, `  .in("item_id", ids)`, `  .limit(10000);`].join("\r\n"));
@@ -161,6 +165,23 @@ const { data } = await s;`).length === 1);
   t("名簿: 1000超が1つ減って頁なしが1つ増えた→両方出して落とす", !swapped.ok && swapped.grew === 1 && swapped.shrank === 1 && swapped.lines.some((l) => l.includes(`|${NOLIMIT_KEY}`)), JSON.stringify(swapped));
 }
 
+// ⑤ 1000ちょうど
+{
+  t("名の数（const PAGE = 1000）も1000ちょうど", one(`const PAGE = 1000;\nawait sb.from("b").select("id").limit(PAGE);`)?.kind === "limit1000");
+  t("?? の既定 1000 も1000ちょうど", one(`await sb.from("b").select("id").limit(opts.n ?? 1000);`)?.kind === "limit1000");
+  t(".limit(1001) は1000超", one(`await sb.from("b").select("id").limit(1001);`)?.kind === "limit");
+  t("コメントの .limit(1000) は数えない", sites(`// 前は .limit(1000) で切れていた\nconst x = 1;`).length === 0);
+  const k1: LimitSite = { file: "f.ts", line: 1, table: "messages", n: 1000, kind: "limit1000" };
+  const l1: LimitSite = { file: "f.ts", line: 2, table: "messages", n: 5000, kind: "limit" };
+  t("名簿の鍵: 1000ちょうどは「ファイル|表|1000ちょうど」", siteKeyOf(k1) === `f.ts|messages|${LIMIT1000_KEY}` && LIMIT1000_KEY === "1000ちょうど");
+  const allow = countByKey([k1, l1]);
+  t("名簿: 同じファイル・同じ表に .limit(1000) を1つ書き足すと落ちる", !guardVerdictOf([k1, l1, { ...k1, line: 9 }], allow).ok && ratchetOf([k1, l1, { ...k1, line: 9 }], allow).grew[0]?.key === siteKeyOf(k1));
+  const sw = guardVerdictOf([k1, { ...k1, line: 3 }], allow);
+  t("名簿: 1000超が1つ減って1000ちょうどが1つ増えた→打ち消さず両方出して落とす", !sw.ok && sw.grew === 1 && sw.shrank === 1, JSON.stringify(sw));
+  t("種類ごとの数", JSON.stringify(kindCountsOf([k1, l1, { ...l1, kind: "nolimit", n: 0 }])) === JSON.stringify({ over: 1, nolimit: 1, at1000: 1 }));
+  t("hazard-audit (b) の1行に1000ちょうどの数", limitGuardCheck([k1, l1], allow).line.includes("1000超 1・頁なし 0・1000ちょうど 1"), limitGuardCheck([k1, l1], allow).line);
+}
+
 // ③ 今の倉庫と名簿
 {
   const ROOT = join(__dirname, "..", "..", "..");
@@ -173,6 +194,10 @@ const { data } = await s;`).length === 1);
   const nk = nlKeys[0];
   const cutN = { ...allow }; delete cutN[nk];
   t("名簿から頁なしの1行を消すと落ちる（壊して落ちる）", !guardVerdictOf(now, cutN).ok && ratchetOf(now, cutN).grew.some((g) => g.key === nk));
+  const kKeys = Object.keys(allow).filter((k) => k.endsWith(`|${LIMIT1000_KEY}`));
+  t("名簿に1000ちょうどの行があり、今の1000ちょうどの数と同じ", kKeys.length > 0 && kKeys.reduce((a, k) => a + allow[k], 0) === now.filter((s) => s.kind === "limit1000").length);
+  const cutK = { ...allow }; delete cutK[kKeys[0]];
+  t("名簿から1000ちょうどの1行を消すと落ちる（壊して落ちる）", !guardVerdictOf(now, cutK).ok && ratchetOf(now, cutK).grew.some((g) => g.key === kKeys[0]));
   t("名簿の読み口（readAllowList）は試験の読みと同じ", JSON.stringify(readAllowList(ROOT)) === JSON.stringify(allow));
   // 名簿から1行消す＝その場所は名簿の外になる（落ちる）
   const k = Object.keys(allow)[0];

@@ -22,19 +22,26 @@
  *   頁があるとみなす物: 鎖に .range・.limit・.single・.maybeSingle・head: true・.eq("id"|"message_id"|"conversation_id"|"src")・.in("id"|"message_id"|"conversation_id")。
  *   分けた書き方（`let q = sb.from(..)…; q = q.eq(..); await q.range(..)`・`const base = () => sb.from(..)`）は、
  *   後でその名の鎖に .range などが付けば頁ありとみなす。
+ *
+ * 2026-12-25 作業員W2（統括役 12/25 19時の決め「limit-guard は .limit(1000) ちょうども数える」・e3fef9397 の続き）: 3つ目の種類「1000ちょうど」（kind: "limit1000"）。
+ *   .limit(1000) ちょうど（定数・既定の大きい方が 1000 の物も）は、表か条件の行が 1,000 を超えた日から黙って切れる（12/25 台帳の開いた行 1,078 で 78行が落ちていた）。
+ *   1000超と同じ数え方（コメント・文字は数えない・計算は読まない）で、名簿の鍵は「ファイル|表|1000ちょうど」（1000超・頁なしと別に増減を見る）。
+ *   名簿には 12/25 の今の場所を1回だけ足した（数え始めの土台・以後は足さない＝新しく書いたら関所で落ちる・直したら --tighten で下げる）。
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
-export type LimitSite = { file: string; line: number; table: string; n: number; kind: "limit" | "range" | "nolimit" };
+export type LimitSite = { file: string; line: number; table: string; n: number; kind: "limit" | "range" | "nolimit" | "limit1000" };
 export type AllowList = Record<string, number>;
 export const PG_MAX_ROWS = 1000;
 /** 頁なしを数える大きな表（12/24 は hazard-audit の BIG_TABLES と同じ10表から） */
 export const NOLIMIT_TABLES: ReadonlyArray<string> = ["messages", "ai_reply_examples", "aix_usage_logs", "llm_usage_logs", "conversations", "deal_outcomes", "property_customers", "system_design_thinking", "line_watch_turns", "brain_judgments"];
 /** 名簿の鍵の後ろに付ける印（「ファイル|表|頁なし」） */
 export const NOLIMIT_KEY = "頁なし";
+/** 名簿の鍵の後ろに付ける印（「ファイル|表|1000ちょうど」・2026-12-25 W2） */
+export const LIMIT1000_KEY = "1000ちょうど";
 /** 名簿のファイル（倉庫の根からの位置） */
 export const ALLOW_REL = "scripts/lib/supabase-limit-allow.json";
 /** 名簿を読む（無い・壊れていれば null） */
@@ -349,7 +356,7 @@ function tableBefore(code: string, skel: string, at: number): string {
   return f >= 0 ? fromNameAt(code, skel, start + f) : "?";
 }
 
-/** 1つのファイルの .limit(1000超) と .range(a,b)（1000行超） */
+/** 1つのファイルの .limit(1000超) と .range(a,b)（1000行超）と .limit(1000) ちょうど（kind limit1000） */
 export function findOverLimitReads(src: string, file: string): LimitSite[] {
   const { code, skel } = skeletonOf(src);
   const names = numericNamesOf(skel, code);
@@ -359,8 +366,8 @@ export function findOverLimitReads(src: string, file: string): LimitSite[] {
     const close = closeParen(skel, open);
     if (close < 0) continue;
     const v = limitArgValue(skel.slice(open + 1, close), names);
-    if (v == null || v <= PG_MAX_ROWS) continue;
-    out.push({ file, line: lineAt(src, x.index ?? 0), table: tableBefore(code, skel, x.index ?? 0), n: v, kind: "limit" });
+    if (v == null || v < PG_MAX_ROWS) continue;
+    out.push({ file, line: lineAt(src, x.index ?? 0), table: tableBefore(code, skel, x.index ?? 0), n: v, kind: v === PG_MAX_ROWS ? "limit1000" : "limit" });
   }
   for (const x of skel.matchAll(/\.range\s*\(\s*(\d[\d_]*)\s*,\s*(\d[\d_]*)\s*\)/g)) {
     const span = NUM(x[2]) - NUM(x[1]) + 1;
@@ -370,8 +377,13 @@ export function findOverLimitReads(src: string, file: string): LimitSite[] {
   return out.sort((a, b) => a.line - b.line);
 }
 
-/** 名簿の鍵: 1000超は「ファイル|表」（12/24 の名簿のまま）・頁なしは「ファイル|表|頁なし」 */
-export const siteKeyOf = (s: Pick<LimitSite, "file" | "table"> & { kind?: LimitSite["kind"] }) => (s.kind === "nolimit" ? `${s.file}|${s.table}|${NOLIMIT_KEY}` : `${s.file}|${s.table}`);
+/** 名簿の鍵: 1000超は「ファイル|表」（12/24 の名簿のまま）・頁なしは「ファイル|表|頁なし」・1000ちょうどは「ファイル|表|1000ちょうど」 */
+export const siteKeyOf = (s: Pick<LimitSite, "file" | "table"> & { kind?: LimitSite["kind"] }) => (s.kind === "nolimit" ? `${s.file}|${s.table}|${NOLIMIT_KEY}` : s.kind === "limit1000" ? `${s.file}|${s.table}|${LIMIT1000_KEY}` : `${s.file}|${s.table}`);
+/** 種類ごとの数（1000超・頁なし・1000ちょうど） */
+export function kindCountsOf(sites: ReadonlyArray<LimitSite>): { over: number; nolimit: number; at1000: number } {
+  const nolimit = sites.filter((s) => s.kind === "nolimit").length, at1000 = sites.filter((s) => s.kind === "limit1000").length;
+  return { over: sites.length - nolimit - at1000, nolimit, at1000 };
+}
 
 export function countByKey(sites: ReadonlyArray<LimitSite>): AllowList {
   const m: AllowList = {};
@@ -402,10 +414,10 @@ export function guardVerdictOf(sites: ReadonlyArray<LimitSite>, allow: AllowList
  *  前は大きな10表を本文の頭700字で見て（コメントの中の .limit も数え・定数や分けた書き方を読まず）、前日の控えの本文の頭90字と比べていた（読みの文を直すだけで「新」に数えた）。
  *  今は関所の結果（名簿どおりか・増えた・減った）を1行で出すだけ。名簿が読めなければ ok は null（？） */
 export function limitGuardCheck(sites: ReadonlyArray<LimitSite>, allow: AllowList | null): { ok: boolean | null; line: string; detail: string[] } {
-  const nol = sites.filter((s) => s.kind === "nolimit").length, over = sites.length - nol;
-  if (!allow) return { ok: null, line: `1,000行切れの読み（関所 supabase-limit-guard）: 名簿が読めない・1000超 ${over}・頁なし ${nol}`, detail: [] };
+  const { over, nolimit: nol, at1000 } = kindCountsOf(sites);
+  if (!allow) return { ok: null, line: `1,000行切れの読み（関所 supabase-limit-guard）: 名簿が読めない・1000超 ${over}・頁なし ${nol}・1000ちょうど ${at1000}`, detail: [] };
   const v = guardVerdictOf(sites, allow);
-  return { ok: v.ok, line: `1,000行切れの読み（関所 supabase-limit-guard）: ${v.ok ? "名簿どおり" : "名簿と違う"}・1000超 ${over}・頁なし ${nol}（増えた ${v.grew}・減った ${v.shrank}）`, detail: v.lines.slice(0, 30) };
+  return { ok: v.ok, line: `1,000行切れの読み（関所 supabase-limit-guard）: ${v.ok ? "名簿どおり" : "名簿と違う"}・1000超 ${over}・頁なし ${nol}・1000ちょうど ${at1000}（増えた ${v.grew}・減った ${v.shrank}）`, detail: v.lines.slice(0, 30) };
 }
 
 /** 名簿を下げる（上げない・足さない）: 減らした後に書き直す時だけ使う */
