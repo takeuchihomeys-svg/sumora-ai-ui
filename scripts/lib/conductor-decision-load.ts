@@ -7,16 +7,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { conductorDecisionMorningLine, conductorDecisionRecordOn, type YardRow } from "../../app/lib/conductor-decision";
 import { YUMA_CONVERSATION_ID } from "../../app/lib/test-conversations";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 
 export const DECISION_YARD_METRICS = ["route:station_misread_move", "route:station_misread_move:behind", "route:station_misread_move:other_path", "route:station_misread_move:ahead", "route:station_misread"] as const;
 export const on = conductorDecisionRecordOn;
 
 export async function conductorDecisionMorningLineLoad(sb: SupabaseClient, nowMs = Date.now()): Promise<string> {
   const since = new Date(nowMs - 3 * 86_400_000).toISOString();
-  const { data, count, error } = await sb.from("brain_decision_logs").select("cdv:digest->cdv", { count: "exact" })
-    .gte("created_at", since).eq("source", "brain_core").neq("conversation_id", YUMA_CONVERSATION_ID).limit(3000);
+  // 2026-12-25 統括役（合流 tmp-merge-1225i・limit-guard の「増えた 1」）: 1回の select は 1,000行で静かに切れる（.limit(3000) でも）→ id の順の頁読みに。
+  //   件数は読んだ行の数（頁読みで全部読む・上限 2万行）。止める時は READ_ALL_ROWS=off（本番と同じ切替）
+  const { data, error } = await fetchAllRowsResult<{ cdv?: unknown }>((from, to) => sb.from("brain_decision_logs").select("cdv:digest->cdv")
+    .gte("created_at", since).eq("source", "brain_core").neq("conversation_id", YUMA_CONVERSATION_ID).order("id").range(from, to), { max: 20_000, label: "conductor-decision-load" });
+  const count = (data ?? []).length;
   if (error) return `- 統括の判断書: 判断の記録を読めなかった（${error.message.slice(0, 60)}）`;
   const dayFrom = new Date(nowMs + 9 * 3_600_000 - 4 * 86_400_000).toISOString().slice(0, 10);
   const { data: qd } = await sb.from("quality_daily").select("day, metric, value, n").in("metric", [...DECISION_YARD_METRICS]).gte("day", dayFrom).limit(60);
-  return conductorDecisionMorningLine((data ?? []) as Array<{ cdv?: unknown }>, count ?? (data ?? []).length, (qd ?? []) as YardRow[]);
+  return conductorDecisionMorningLine((data ?? []) as Array<{ cdv?: unknown }>, count, (qd ?? []) as YardRow[]);
 }

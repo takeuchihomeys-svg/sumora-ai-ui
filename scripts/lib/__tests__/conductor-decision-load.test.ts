@@ -15,7 +15,7 @@ function fakeSb(res: Record<string, Res>) {
       const c = { table, ops: [] as Op[] };
       calls.push(c);
       const q: Record<string, unknown> = {};
-      for (const op of ["select", "gte", "eq", "neq", "in", "limit"]) q[op] = (...a: unknown[]) => { c.ops.push([op, a]); return q; };
+      for (const op of ["select", "gte", "eq", "neq", "in", "limit", "order", "range"]) q[op] = (...a: unknown[]) => { c.ops.push([op, a]); return q; };
       q.then = (ok: (v: unknown) => unknown, ng?: (e: unknown) => unknown) =>
         Promise.resolve({ data: res[table]?.data ?? null, count: res[table]?.count ?? null, error: res[table]?.error ?? null }).then(ok, ng);
       return q;
@@ -35,11 +35,14 @@ async function t(name: string, fn: () => Promise<void>) {
     const { sb, calls } = fakeSb({ brain_decision_logs: { data: [], count: 0 }, quality_daily: { data: [] } });
     await conductorDecisionMorningLineLoad(sb as never, Date.parse("2026-12-25T00:00:00Z"));
     const bd = opsOf(calls, "brain_decision_logs");
-    assert.deepEqual(bd.find(([o]) => o === "select")?.[1], ["cdv:digest->cdv", { count: "exact" }]);
+    // 2026-12-25 統括役（合流 tmp-merge-1225i）: 判断の記録は頁読み（id の順・range）＝1,000行で静かに切れない。件数は読んだ行の数
+    assert.deepEqual(bd.find(([o]) => o === "select")?.[1], ["cdv:digest->cdv"]);
     assert.ok(bd.some(([o, a]) => o === "eq" && a[0] === "source" && a[1] === "brain_core"));
     assert.ok(bd.some(([o, a]) => o === "neq" && a[0] === "conversation_id" && a[1] === YUMA_CONVERSATION_ID), "YUMA を外す");
     assert.ok(bd.some(([o, a]) => o === "gte" && a[0] === "created_at" && a[1] === "2026-12-22T00:00:00.000Z"), "3日");
-    assert.ok(bd.some(([o, a]) => o === "limit" && typeof a[0] === "number"));
+    assert.ok(bd.some(([o, a]) => o === "order" && a[0] === "id"), "id の順");
+    assert.ok(bd.some(([o, a]) => o === "range" && a[0] === 0 && typeof a[1] === "number"), "頁読み（0 から）");
+    assert.ok(!bd.some(([o]) => o === "limit"), "1回の limit で切らない");
     const qd = opsOf(calls, "quality_daily");
     assert.deepEqual(qd.find(([o]) => o === "in")?.[1], ["metric", [...DECISION_YARD_METRICS]]);
     assert.ok(qd.some(([o, a]) => o === "limit" && typeof a[0] === "number"));

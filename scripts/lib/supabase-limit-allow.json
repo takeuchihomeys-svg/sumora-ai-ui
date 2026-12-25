@@ -391,7 +391,6 @@
   "scripts/check-improve-flow.ts|quality_daily": 1,
   "scripts/check-improve-flow.ts|search_audit_causes": 1,
   "scripts/check-improve-flow.ts|work_items": 3,
-  "scripts/check-improve-flow.ts|work_log": 1,
   "scripts/check-linkage.ts|work_items": 1,
   "scripts/check-off-path.ts|calendar_events": 2,
   "scripts/check-off-path.ts|estimate_records": 1,

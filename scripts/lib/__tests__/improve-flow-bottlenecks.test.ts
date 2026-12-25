@@ -11,10 +11,13 @@ import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_H
 import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
 import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
 import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700）
+import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)）
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
 import { CHAIN_RED_NIGHTS, type QualityChainFact, type ChainRedKind } from "../quality-chain-health"; // 12/25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
+import { KB_DIGEST_STALE_DAYS } from "../kb-digest-plan"; // 12/25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+import { ownerRequestFactOf } from "../owner-request-managed"; // 12/25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
@@ -88,6 +91,14 @@ const green: FlowFacts = {
   realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
   // 12/25 W2（#1704）: 朝の判定の控え（2時間前・2晩・候補 10本のうち 6本を確かめた）
   switchEffect: { at: new Date(NOW - 2 * 3_600_000).toISOString(), nights: 2, latestNight: "2026-12-22", onN: 10, checked: 6, counts: { 効きあり: 4, 効きの外れ: 2, どちらとも: 1, まだ少ない: 1, 寄せられない: 1, 届いていない: 1, 印なし: 0 }, line: "全部 on の組の効き（#1704・2晩）: 確かめた 6/10本" },
+  // 12/25 W1（#1701 ③・(i)）: まとめは4日前・まだ週のまとめに入っていない P0/P1 5本（一番古いのは2日前・うち横断の P1 2本）・英語の古い行 8
+  kbDigest: { files: [{ file: "rules_digest_aix.md", area: "AIX", generatedAt: new Date(NOW - 4 * 86_400_000).toISOString() }], ignored: 8, missingAreas: [], badGeneratedAt: [], pending: 5, pendingP0: 0, crossP1: 2, oldestPendingAt: new Date(NOW - 2 * 86_400_000).toISOString(), truncated: false },
+  // 12/25 W1（#1701 (4)・#1723）: 開いた竹内さんの頼み 3行（答え待ち 2行はどちらも開いた問いが指す・持ち主は今いる人）
+  ownerRequest: ownerRequestFactOf([
+    { id: 11, stage: "todo", owner: "W2", next_step: null },
+    { id: 12, stage: "waiting_owner", owner: "統括役", next_step: "問い 1a2b3c4d の答え待ち" },
+    { id: 13, stage: "waiting_owner", owner: "作業員W1", next_step: null },
+  ], ["作業員W1", "作業員W2"], [{ id: "1a2b3c4d-0000-0000-0000-000000000000", source_ref: null }, { id: "5e6f7a8b-0000-0000-0000-000000000000", source_ref: "#13 の決め" }]),
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1046,7 +1057,89 @@ t("#1719: 質の仕組みの朝の点検の赤が3晩続いたら流れの点検
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/const qualityChain = await qualityChainFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+qualityChain, \/\//.test(src), "collectFlowFacts の返す物に qualityChain が無い");
 });
+// 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30）: 分野の今の決まりのまとめの古さ（赤の線は kbDigestVerdict の注）
+t("#1701: まだ週のまとめに入っていない P0/P1 の一番古い行が8日を超えたら赤・分野の行が無い／作った日が無い＝赤・本数と横断の数では赤にしない・読めない＝？", () => {
+  const K = "kb_digest_fresh";
+  const g = green.kbDigest!;
+  assert.equal(st(green, K).state, "ok");
+  assert.match(st(green, K).why, /週のまとめに入っていない P0\/P1 5本（P0 0・横断 2）・一番古い \d\d\/\d\d（2\.0日）/);
+  const stale = st({ ...green, kbDigest: { ...g, oldestPendingAt: new Date(NOW - 8.5 * 86_400_000).toISOString() } }, K);
+  assert.equal(stale.state, "bad"); assert.match(stale.why, /8日を超えた＝月曜 04:40 の週の整理/);
+  assert.equal(st({ ...green, kbDigest: { ...g, oldestPendingAt: new Date(NOW - 7.5 * 86_400_000).toISOString() } }, K).state, "ok", "8日までは緑（週1回の整理の間）");
+  assert.equal(st({ ...green, kbDigest: { ...g, pending: 300, crossP1: 80 } }, K).state, "ok", "本数・横断の数では赤にしない");
+  assert.equal(st({ ...green, kbDigest: { ...g, missingAreas: ["費用"] } }, K).state, "bad");
+  assert.equal(st({ ...green, kbDigest: { ...g, badGeneratedAt: ["内覧"] } }, K).state, "bad");
+  assert.equal(st({ ...green, kbDigest: null }, K).state, "unknown"); assert.equal(st({ ...green, kbDigest: undefined }, K).state, "unknown");
+  assert.equal(KB_DIGEST_STALE_DAYS, 8, "週1回の整理＋1日の遅れ");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("switch_effect_loop") + 1, "輪の効きの行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W1"); assert.equal(row.ledgerItem, undefined, "赤は流れの点検の台帳の同期が1行作る（結ぶ行を持たない）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const kbDigest = await kbDigestFacts\(sb\)\.catch\(\(\) => null\)/.test(src) && /\n\s+kbDigest, \/\//.test(src), "collectFlowFacts の返す物に kbDigest が無い");
+});
+// 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 09:26）: 竹内さんの頼みの管理（赤の線は ownerRequestVerdict の注）
+t("#1723: 持ち主が今いない竹内さんの頼み・問いのない答え待ちは1行から赤（数と例の id）・閉じた段は見ない・読めない＝？", () => {
+  const K = "owner_request_managed";
+  assert.equal(st(green, K).state, "ok", st(green, K).why);
+  assert.match(st(green, K).why, /^持ち主なし 0・答え待ちは全部開いた問いを指す（開いた竹内さんの頼み 3行・答え待ち 2行・開いた問い 2/);
+  const gone = st({ ...green, ownerRequest: ownerRequestFactOf([{ id: 21, stage: "testing", owner: "作業員D", next_step: null }, { id: 22, stage: "done", owner: "作業員D", next_step: null }], ["作業員W1"], []) }, K);
+  assert.equal(gone.state, "bad"); assert.match(gone.why, /① 持ち主が今いない 1行（#21・持ち主: 作業員D 1）/);
+  const noQ = st({ ...green, ownerRequest: ownerRequestFactOf([{ id: 31, stage: "waiting_owner", owner: "統括役", next_step: "#688 に合流" }], [], [{ id: "9c9c9c9c-0000-0000-0000-000000000000", source_ref: "#3100 の決め" }]) }, K);
+  assert.equal(noQ.state, "bad"); assert.match(noQ.why, /② 答え待ち（waiting_owner）なのに開いた問いが指していない 1行（#31）/);
+  assert.equal(st({ ...green, ownerRequest: null }, K).state, "unknown"); assert.equal(st({ ...green, ownerRequest: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("kb_digest_fresh") + 1, "まとめの古さの行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "統括役"); assert.equal(row.ledgerItem, 1723, "赤は台帳 #1723（竹内さんの頼みの振り直し）に結ぶ");
+  assert.match(row.must, /直近48時間に work_log に出た人＋統括役/);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const ownerRequest = await ownerRequestFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+ownerRequest, \/\//.test(src), "collectFlowFacts の返す物に ownerRequest が無い");
+});
+// 2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 作業員の読み（workerFacts）は 1,000行で切れず・並び付きの頁読み・名は normalizeActor（偽の DB で）
+async function workerReaderTest(): Promise<void> {
+  const fake = (rows: Array<{ actor: string; created_at: string }>, o: { err?: boolean } = {}) => {
+    const calls: Array<{ table: string; select?: string; gte?: [string, unknown]; not?: unknown[]; order?: string; range?: [number, number] }> = [];
+    const sb = {
+      from(table: string) {
+        const c: (typeof calls)[number] = { table };
+        calls.push(c);
+        const q = {
+          select: (s: string) => { c.select = s; return q; },
+          gte: (k: string, v: unknown) => { c.gte = [k, v]; return q; },
+          not: (...a: unknown[]) => { c.not = a; return q; },
+          order: (k: string) => { c.order = k; return q; },
+          range: async (a: number, b: number) => { c.range = [a, b]; return o.err ? { data: null, error: { message: "x" } } : { data: rows.slice(a, b + 1), error: null }; },
+          limit: async () => ({ data: rows.slice(0, 1000), error: null }), // 前の書き方（.limit(5000)）は 1,000行で切れる（PostgREST の max-rows と同じ）
+          eq: () => q,
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  // 3日で 1,500行・作業員W2 の 1,200行の後に「W1」の 300行（前の1回読みでは落ちる所）
+  const rows = [...Array.from({ length: 1200 }, (_, i) => ({ actor: "作業員W2", created_at: at(10 + i / 100) })), ...Array.from({ length: 300 }, (_, i) => ({ actor: "W1", created_at: at(2 + i / 100) }))];
+  const ledger = [
+    { id: 1, stage: "building", priority: 1, owner: "作業員W1", updatedAt: at(20), title: "作り物 1" },
+    { id: 2, stage: "building", priority: 1, owner: "作業員W2", updatedAt: at(5), title: "作り物 2" },
+  ];
+  const f = fake(rows);
+  const w = await workerFacts(f.sb, NOW, ledger);
+  assert.deepEqual(w, [{ name: "作業員W1", building: 1, lastMoveAt: at(2) }, { name: "作業員W2", building: 1, lastMoveAt: at(5) }], "1,000行の後の「W1」も読み・台帳の「作業員W1」と同じ人");
+  assert.deepEqual(f.calls.map((c) => c.range), [[0, 999], [1000, 1999]], "1,000行ずつの頁（2頁目で終わり）");
+  assert.ok(f.calls.every((c) => c.table === "work_log" && c.select === "actor, created_at" && c.order === "id" && c.gte?.[0] === "created_at" && c.gte?.[1] === new Date(NOW - 3 * 86_400_000).toISOString() && JSON.stringify(c.not) === JSON.stringify(["actor", "is", null])), "並び（id）付き・3日・actor の無い行は読まない");
+  assert.equal(await workerFacts(fake(rows, { err: true }).sb, NOW, ledger), null, "読めなければ null（？）");
+  assert.equal(await workerFacts(fake(rows).sb, NOW, null), null, "台帳が読めなければ null");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  const body = src.slice(src.indexOf("export async function workerFacts"), src.indexOf("\n}\n", src.indexOf("export async function workerFacts")));
+  assert.ok(!/\.limit\(/.test(body) && /fetchAllRowsResult\(/.test(body) && /\.order\("id"\)\.range\(from, to\)/.test(body), "workerFacts に1回読みの .limit が戻っていない・頁読み");
+  assert.ok(/const workers = await workerFacts\(sb, nowMs, ledgerOpen\)/.test(src), "collectFlowFacts が workerFacts を読む");
+  ok++;
+}
 void (async () => {
   await reflectionReaderTest();
+  await workerReaderTest();
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });

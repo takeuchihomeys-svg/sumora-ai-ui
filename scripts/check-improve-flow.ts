@@ -24,6 +24,7 @@ import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type Com
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
@@ -43,6 +44,8 @@ import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; //
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
 import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
+import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ（読み2回）
+import { ownerRequestFacts } from "./lib/owner-request-managed"; // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（読み3回）
 import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
@@ -359,25 +362,16 @@ export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise
 
 /** 今の作業員＝3日以内に work_log に書いた名（actor）のうち building・testing の行を持つ物（統括役は除く）。
  *  最後の動き＝その名の work_log の最後の行と台帳の更新の新しい方。台帳の更新だけで今の作業員に数えない
- *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた） */
+ *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた）
+ *  2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 3日の名は並び（id）を付けて 1,000行ずつ頁で読む（前の .limit(5000) は1回 1,000行で静かに切れ、
+ *  並びも無いのでどの名が落ちるか決まらなかった・12/25 10時の本番で3日 915行＝もうすぐ切れる所）。名の比べと最後の動きは stall-detectors の workersOf
+ *  （normalizeActor で「W1」と「作業員W1」を1つに・名ごとの work_log の読みは無くした＝3日の読みの一番新しい行と同じ値） */
 export async function workerFacts(sb: SupabaseClient, nowMs: number, ledger: LedgerRow[] | null): Promise<FlowFacts["workers"]> {
   if (!ledger) return null;
-  const { data: recent, error: re } = await sb.from("work_log").select("actor").gte("created_at", new Date(nowMs - 3 * D).toISOString()).not("actor", "is", null).limit(5000);
+  const since = new Date(nowMs - 3 * D).toISOString();
+  const { data: recent, error: re } = await fetchAllRowsResult((from, to) => sb.from("work_log").select("actor, created_at").gte("created_at", since).not("actor", "is", null).order("id").range(from, to), { max: 20_000, label: "work_log（3日の名）" });
   if (re) return null;
-  const active = new Set(((recent ?? []) as Array<{ actor: string | null }>).map((r) => String(r.actor)));
-  const mine = ledger.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
-  const names = [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort();
-  const out: NonNullable<FlowFacts["workers"]> = [];
-  for (const name of names) {
-    const { data, error } = await sb.from("work_log").select("created_at").eq("actor", name).order("created_at", { ascending: false }).limit(1);
-    if (error) return null;
-    const logAt = ((data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null;
-    const own = mine.filter((r) => r.owner === name);
-    const ledgerAt = own.map((r) => r.updatedAt).sort().reverse()[0] ?? null;
-    const lastMoveAt = [logAt, ledgerAt].filter((x): x is string => !!x).sort().reverse()[0] ?? null;
-    out.push({ name, building: own.length, lastMoveAt });
-  }
-  return out;
+  return workersOf((recent ?? []) as Array<{ actor: string | null; created_at: string | null }>, ledger);
 }
 
 /** quality_daily の日ごとの行の数（JST の昨日から15日・頭の数だけ）と、昨日・多い日の物差しの種類 */
@@ -810,6 +804,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
   // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
   const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
+  const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
+  const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -860,6 +856,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
     qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
+    kbDigest, // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+    ownerRequest, // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの持ち主と答え待ちの問い
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
     selfImprove,
