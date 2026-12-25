@@ -119,3 +119,31 @@ export async function runExamSpareGate(sb: SupabaseClient, env: Env, nowMs: numb
   } catch { /* 記録だけ */ }
   return d;
 }
+
+// ─── 2026-12-26 作業員W2（台帳 #1680 ④・統括役 12/26 02時 (c)）: 最後の確かめのブレインを本番にそろえる（決めは exam-openai-spare.ts の planFinalClaudeBrain） ───
+/** 最後の確かめの入口で、この process の本番の道（llm-alt-provider の「!cfg.testMode」の段）が読む物を同じ形で読む（LLM なし）。
+ *  段は表（rollout_overrides・1分の控え）と env。使用額は自動の段の時だけ: 数えるだけ（o.warm なし）は毎時の控えの1行だけ（軽い・裏の読み直しを始めない）、
+ *  温める時は温まった控え→毎時の控え（budgetSpendNow＝本番の包みが最初の番で始める月の読み直しを先に始める） */
+export async function loadFinalBrainFacts(sb: SupabaseClient, env: Env, nowMs: number, o: { warm?: boolean } = {}): Promise<{ manualStage: string; autoStage: string; claudeSpendUsd: number | null; lineUsd: number; spendFrom: string | null }> {
+  const ro = await import("../../app/lib/rollout");
+  const rows = await ro.loadRolloutOverrides(nowMs);
+  const manualStage = ro.stageText(ro.stageOf("BRAIN_PROVIDER_OPENAI", env, rows));
+  const autoStage = ro.stageText(ro.stageOf("BRAIN_BUDGET_AUTO_OPENAI", env, rows));
+  const { brainBudgetLineUsd } = await import("../../app/lib/brain-provider-switch");
+  const lineUsd = brainBudgetLineUsd(env);
+  if (manualStage !== "off" || autoStage === "off") return { manualStage, autoStage, claudeSpendUsd: null, lineUsd, spendFrom: null };
+  const srv = await import("../../app/lib/llm-budget-route-server");
+  if (o.warm) {
+    const s = await srv.budgetSpendNow(sb, nowMs, env);
+    return { manualStage, autoStage, claudeSpendUsd: s.claudeUsd, lineUsd, spendFrom: s.from === "sums" ? "温まった控え" : s.from === "snapshot" ? "毎時の控え" : "読めない" };
+  }
+  const br = await import("../../app/lib/llm-budget-route");
+  const seed = await srv.budgetSnapshotSeedNow(sb, nowMs, env);
+  const cfg = br.readBudgetConfig(env, nowMs);
+  return { manualStage, autoStage, claudeSpendUsd: seed ? br.claudeMonthSpendUsd(cfg, { useBase: br.spendWindowStart(cfg, nowMs).useBase, sinceUsd: seed.claudeUsd }) : null, lineUsd, spendFrom: seed ? "毎時の控え" : "読めない" };
+}
+/** on で温める時: 月の合計を待つ（本番の包みの budgetSumsNoWait が最初の番から控えを使う）。読めた時 true */
+export async function warmFinalBrainSpend(sb: SupabaseClient, env: Env, nowMs: number): Promise<boolean> {
+  const { monthSums } = await import("../../app/lib/llm-budget-route-server");
+  return !!(await monthSums(sb, nowMs, env));
+}

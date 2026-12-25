@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { planExamProvider, providerAutoModeOf, providerPartnerOfMeta, providerRolesOfMeta, examOpenaiRolesOf,PROVIDER_CALLS_PER_REP_WRITER, decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
+import { planExamProvider, providerAutoModeOf, providerPartnerOfMeta, providerRolesOfMeta, examOpenaiRolesOf, finalBrainFollowModeOf, planFinalClaudeBrain, PROVIDER_CALLS_PER_REP_WRITER, decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
 import { assignedSpareProblems, spareAssignMode, spareNowKeyOf, spareNowValue, spareProblemsEnvValue, sparePerRepMax, takeSpareProblemCall, spareProblemStats, resetSpareProblemStatsForTest, SPARE_PER_REP_MAX_DEFAULT } from "../../../app/lib/exam-spare-problem";
 import { OPENAI_STOP_GAP_DEFAULT, openaiStopAtUsdFor } from "../../../app/lib/budget-over-line";
 import { shadowOpenaiStopAtUsd } from "../../../app/lib/provider-shadow";
@@ -387,6 +387,62 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     assert.ok(at(/if \(plan\.apply && plan\.action === "hold"\) \{ refuseRun\(/) > planAt, "止めるのは apply の時だけ");
     assert.ok(at(/const skip = readTestRun\(process\.env\) === "final-claude" \? "最後の確かめ（替えない）" : process\.env\.BRAIN_EXAM_BASELINE_CHILD === "1" \? "前（main）を作る子（替えない）" : null;/) > 0);
     assert.ok(at(/appendFileSync\(join\(dir, "provider-auto\.jsonl"\)/) > planAt, "回の頭の記録");
+  });
+}
+// 2026-12-26 作業員W2（#1680 ④・統括役 12/26 02時 (c)）: 最後の確かめのブレインを本番にそろえる（planFinalClaudeBrain）
+{
+  const F0 = { mode: "on" as const, manualStage: "off", autoStage: "off", claudeSpendUsd: null as number | null, lineUsd: 190, spendFrom: null as string | null };
+  t("最後の確かめの段: 既定は数えるだけ（shadow）・on・off", () => {
+    assert.equal(finalBrainFollowModeOf({}), "shadow"); assert.equal(finalBrainFollowModeOf({ FINAL_CLAUDE_BRAIN_FOLLOW: " ON " }), "on"); assert.equal(finalBrainFollowModeOf({ FINAL_CLAUDE_BRAIN_FOLLOW: "off" }), "off");
+  });
+  t("本番の段が両方 off＝ブレインは Claude・何もしない（段の字が空・大文字も off）", () => {
+    for (const s of ["off", "", " OFF "]) {
+      const p = planFinalClaudeBrain({ ...F0, manualStage: s, autoStage: s });
+      assert.equal(p.prodOpenai, false); assert.equal(p.path, "none"); assert.equal(p.mark, false); assert.equal(p.warm, false);
+      assert.match(p.line, /ブレインは Claude→ そのまま$/);
+    }
+  });
+  t("手の段が off でない＝ブレインは OpenAI: on は印だけ（温めは要らない）・shadow は入れたつもり・pct は OpenAI の道だけを見る", () => {
+    const a = planFinalClaudeBrain({ ...F0, manualStage: "all" });
+    assert.equal(a.prodOpenai, true); assert.equal(a.path, "manual"); assert.equal(a.mark, true); assert.equal(a.warm, false);
+    const s = planFinalClaudeBrain({ ...F0, mode: "shadow", manualStage: "all" });
+    assert.equal(s.mark, false); assert.match(s.line, /印を入れたつもり（数えるだけ・録音は前の Claude の答えを返し得る・結果は Claude の回として残る）$/);
+    assert.match(planFinalClaudeBrain({ ...F0, manualStage: "pct:10" }).line, /本番はお客様の 10% だけ OpenAI＝この回は OpenAI の道だけを見る/);
+    assert.match(planFinalClaudeBrain({ ...F0, manualStage: "yuma" }).line, /本番は YUMA だけ OpenAI/);
+    // 手の段は自動の段より先（本番の包みと同じ順: manualOn が off の番だけ自動を見る）
+    assert.equal(planFinalClaudeBrain({ ...F0, manualStage: "all", autoStage: "all", claudeSpendUsd: 10 }).path, "manual");
+  });
+  t("自動の段: 使用額が線以上＝OpenAI（on は温めて印）・線の手前＝Claude・読めない＝分からない（on は温める）", () => {
+    const over = planFinalClaudeBrain({ ...F0, autoStage: "all", claudeSpendUsd: 190, spendFrom: "毎時の控え" });
+    assert.equal(over.prodOpenai, true); assert.equal(over.path, "auto"); assert.equal(over.mark, true); assert.equal(over.warm, true);
+    assert.match(over.line, /Claude の区切り \$190\.00／線 \$190・毎時の控え（線を越えた）＝ブレインは OpenAI/);
+    const so = planFinalClaudeBrain({ ...F0, mode: "shadow", autoStage: "all", claudeSpendUsd: 200 });
+    assert.equal(so.mark, false); assert.equal(so.warm, false); assert.match(so.line, /温めて印を入れたつもり（数えるだけ・控えが冷えた始めの数回は Claude になり得る）$/);
+    const under = planFinalClaudeBrain({ ...F0, autoStage: "pct:50", claudeSpendUsd: 189.99 });
+    assert.equal(under.prodOpenai, false); assert.equal(under.mark, false); assert.equal(under.warm, false); assert.match(under.line, /線の手前/);
+    const unk = planFinalClaudeBrain({ ...F0, autoStage: "all", claudeSpendUsd: null });
+    assert.equal(unk.prodOpenai, null); assert.equal(unk.mark, false); assert.equal(unk.warm, true);
+    assert.equal(planFinalClaudeBrain({ ...F0, mode: "shadow", autoStage: "all", claudeSpendUsd: null }).warm, false, "shadow は温めない");
+    assert.equal(planFinalClaudeBrain({ ...F0, autoStage: "all", claudeSpendUsd: Number.NaN }).prodOpenai, null);
+  });
+  t("off の段は見ない", () => {
+    const p = planFinalClaudeBrain({ ...F0, mode: "off", manualStage: "all" });
+    assert.equal(p.prodOpenai, null); assert.equal(p.mark, false); assert.equal(p.warm, false); assert.match(p.line, /FINAL_CLAUDE_BRAIN_FOLLOW=off$/);
+  });
+  t("入口の位置と前提: 最後の確かめの時だけ・録音の後・本番の段の読み込みの前／本番の道は testMode だけで分かれる／録音の鍵は EXAM_BRAIN_PROVIDER を見る", () => {
+    const rd = (p: string) => readFileSync(join(__dirname, ...p.split("/")), "utf8").split(/\r?\n/);
+    const h = rd("../llm-test-harness.ts");
+    const at = (src: string[], re: RegExp) => src.findIndex((l) => re.test(l));
+    const cas = at(h, /^  cassette\.installLlmCassette\(env\);/), fin = at(h, /^  if \(final\) \{/), plan = at(h, /const p = fsp\.planFinalClaudeBrain\(\{ mode: fmode, \.\.\.f \}\);/), prod = at(h, /useProdStages\(\{ label: `llm-test \$\{name\}`/);
+    assert.ok(cas > 0 && fin > cas && plan > fin && prod > plan, `順 ${cas} ${fin} ${plan} ${prod}`);
+    const mark = at(h, /if \(p\.mark && !\(env\.EXAM_BRAIN_PROVIDER \?\? ""\)\.trim\(\)\) \{/);
+    assert.ok(mark > plan && mark < prod, "印は on の決め（mark）の時だけ・人が書いた EXAM_BRAIN_PROVIDER は上書きしない");
+    const alt = rd("../../../app/lib/llm-alt-provider.ts");
+    const gate = alt.findIndex((l, k) => /^    if \(!cfg\.testMode\) \{$/.test(l) && /const bp = await import\("\.\/brain-provider-switch"\);/.test(alt.slice(k + 1, k + 4).join("\n")));
+    assert.ok(gate > 0, "本番のブレインの段は testMode だけで分かれる＝最後の確かめ（testMode が無い）は本番と同じ表で決まる");
+    const cs = rd("../llm-cassette.ts");
+    assert.ok(at(cs, /if \(\(env\.EXAM_BRAIN_PROVIDER \?\? ""\)\.trim\(\)\.toLowerCase\(\) === "openai"\) \{/) > 0, "録音の鍵は EXAM_BRAIN_PROVIDER の印でブレインのモデルを足す");
+    assert.ok(at(cs, /if \(String\(env\.LLM_TEST_FINAL_CLAUDE \?\? ""\)\.trim\(\)\) return \/claude\/i\.test\(model\);/) > 0, "最後の確かめの再生は Claude の答えだけ＝OpenAI に回る番は印が無いと前の Claude を返し得る（(b) の前提）");
   });
 }
 console.log(`exam-openai-spare ok ${ok}`);

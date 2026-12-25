@@ -301,6 +301,49 @@ export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
 /** 回の頭の記録（exam-cache/openai-spare/provider-auto.jsonl へ1行） */
 export type ProviderPlanLine = { at: string; label: string | null; mode: ProviderAutoMode; action: ProviderPlan["action"]; apply: boolean; estUsd: number; nightLeftUsd: number; partner: ProviderPartner; manual: boolean; roles: ProviderRoles; resume: ProviderRoles | "unknown" | null; why: string };
 
+// ─── 最後の確かめのブレインを本番にそろえる（2026-12-26 作業員W2・台帳 #1680 ④・統括役 12/26 02時 (c)「本番のブレインが OpenAI の間は最後の確かめも OpenAI」） ───
+//   理解の書面: ① 形＝分かれ道（最後の確かめの入口 setupLlmTest で1回）: 手の段 BRAIN_PROVIDER_OPENAI が off でない／自動の段 BRAIN_BUDGET_AUTO_OPENAI が off でなく
+//     Claude の区切りの使用額が線以上・線の手前・読めない／どちらも off → ブレインは OpenAI／Claude／分からない。
+//   ② 前提＝最後の確かめは本番と同じ包み（llm-alt-provider の「!cfg.testMode」の段）を通る＝手の段は表（rollout_overrides）のまま本番と同じに効く
+//     （YUMA は段が off でなければ on）。ずれる所は3つ: (a) 自動の段は使用額の控え（budgetSumsNoWait）が冷えた始めの数回が Claude（本番の冷えた関数と同じ）
+//     (b) 録音（一番外）は Claude の要求の形で鍵を作る＝OpenAI に回る番に前の Claude の答えを返し得る（final-claude は Claude の答えだけ返す）
+//     (c) 結果の meta.providerProfiles・答案の profiles は EXAM_ だけを見る＝本番の道で OpenAI に回った最後の確かめを Claude の回として残す
+//   ③ 入れ物＝入口の1か所。on の時だけ: (a) 使用額を待って温める (b)(c) EXAM_BRAIN_PROVIDER=openai を印として入れる
+//     （final-claude では examBrain は効かない＝送り先は替わらず、録音の鍵（llm-cassette）と版の記録（examProfileVersions）だけがブレインの OpenAI を知る）
+//   ④ 言い直し: 本番のブレインが OpenAI の間は、最後の確かめのブレインも始めの番から OpenAI で答え、そう記録する。
+//   段: FINAL_CLAUDE_BRAIN_FOLLOW=off／shadow（既定・1行と記録だけ）／on（温める・印を入れる）
+export function finalBrainFollowModeOf(env: Env): ProviderAutoMode {
+  const m = lower(env.FINAL_CLAUDE_BRAIN_FOLLOW);
+  return m === "on" ? "on" : m === "off" ? "off" : "shadow";
+}
+export type FinalBrainIn = { mode: ProviderAutoMode; manualStage: string; autoStage: string; claudeSpendUsd: number | null; lineUsd: number; spendFrom?: string | null };
+/** prodOpenai＝この回の本番の道のブレインが OpenAI か（null＝分からない）・mark＝EXAM_BRAIN_PROVIDER=openai の印を入れる・warm＝使用額を待って温める（どちらも on の時だけ） */
+export type FinalBrainPlan = { prodOpenai: boolean | null; path: "manual" | "auto" | "none"; mark: boolean; warm: boolean; line: string };
+/** 決め（純） */
+export function planFinalClaudeBrain(i: FinalBrainIn): FinalBrainPlan {
+  const on = i.mode === "on";
+  const head = `最後の確かめのブレイン（本番にそろえる・#1680 ④・${on ? "そろえる" : i.mode === "shadow" ? "数えるだけ" : "見ない"}）`;
+  if (i.mode === "off") return { prodOpenai: null, path: "none", mark: false, warm: false, line: `${head}: FINAL_CLAUDE_BRAIN_FOLLOW=off` };
+  const st = (s: string) => lower(s) || "off";
+  const manual = st(i.manualStage), auto = st(i.autoStage);
+  if (manual !== "off") {
+    const note = manual.startsWith("pct:") ? `・本番はお客様の ${manual.slice(4)}% だけ OpenAI＝この回は OpenAI の道だけを見る` : manual === "yuma" ? "・本番は YUMA だけ OpenAI" : "";
+    return { prodOpenai: true, path: "manual", mark: on, warm: false,
+      line: `${head}: 手の段 BRAIN_PROVIDER_OPENAI=${manual}（YUMA は off でなければ on）＝ブレインは OpenAI${note}→ ${on ? "録音の鍵と版の記録に OpenAI の印（EXAM_BRAIN_PROVIDER=openai）" : "印を入れたつもり（数えるだけ・録音は前の Claude の答えを返し得る・結果は Claude の回として残る）"}` };
+  }
+  if (auto !== "off") {
+    const from = i.spendFrom ? `・${i.spendFrom}` : "";
+    if (i.claudeSpendUsd == null || !Number.isFinite(i.claudeSpendUsd)) {
+      return { prodOpenai: null, path: "auto", mark: false, warm: on, line: `${head}: 自動の段 BRAIN_BUDGET_AUTO_OPENAI=${auto}・Claude の使用額が読めない（本番の包みも読めない番は Claude）→ ${on ? "使用額を待って温める" : "そのまま"}` };
+    }
+    const sp = `Claude の区切り $${i.claudeSpendUsd.toFixed(2)}／線 $${i.lineUsd}${from}`;
+    if (i.claudeSpendUsd < i.lineUsd) return { prodOpenai: false, path: "auto", mark: false, warm: false, line: `${head}: 自動の段 ${auto}・${sp}（線の手前）＝ブレインは Claude→ そのまま` };
+    return { prodOpenai: true, path: "auto", mark: on, warm: on,
+      line: `${head}: 自動の段 ${auto}・${sp}（線を越えた）＝ブレインは OpenAI→ ${on ? "使用額を温め（始めの番から OpenAI）・録音の鍵と版の記録に OpenAI の印" : "温めて印を入れたつもり（数えるだけ・控えが冷えた始めの数回は Claude になり得る）"}` };
+  }
+  return { prodOpenai: false, path: "none", mark: false, warm: false, line: `${head}: 段 BRAIN_PROVIDER_OPENAI=off・BRAIN_BUDGET_AUTO_OPENAI=off＝ブレインは Claude→ そのまま` };
+}
+
 // ─── 見張り（流れの点検の1行・improve-flow-bottlenecks の exam_openai_spare） ───────────────────────────────
 /** 試験の1回の記録（llm-test-harness の終わりに exam-cache/openai-spare/runs.jsonl へ1行） */
 export type SpareRunLine = { at: string; route: string; blockedScreening: number; openaiCalls: number; openaiUsd: number; spareOn: boolean; spareTaken: number | null; spareMax: number | null;
