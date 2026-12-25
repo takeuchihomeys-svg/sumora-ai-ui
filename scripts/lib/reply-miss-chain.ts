@@ -18,6 +18,9 @@
 //   返信の道の文の外れは、毎週の表と同じ決定論の分け（app/lib/line-watch-miss-cause.ts classifyMiss・10/28 に 63番を読んで作った分け）も印にする（12/25 W1）:
 //     F1〜F4＝本来 AIX／スタッフの手の番 → ④ 道・C＝送った事・決まった事が届いていない → ① 材料・D＝部品のぶつかり（明日一番・営業時間・約束の蒸し返し）→ ⑥ 上書き・
 //     N＝行為も事実も同じ（言い回しだけ）→ 切れ目なし（wording）・要読む A/B・E＝読まないと分からない → 印にしない（推測で埋めない）
+//   判定の迷い（12/25 W1・台帳 #1703「竹内さんの番の外れの24%が迷いの判定」）: 見張りの判定そのものが迷った番（verdict_detail.uncertain＝言い回しが
+//     とても遠い partial・wording_far。毎朝の見張りの表 line-watch-daily の uncertain と同じ印）は、切れ目を変えずに別に数える（つなぎごとの「うち判定の迷い」・
+//     迷いを除いた順）。迷いの多いつなぎは、直す前に判定の読み直し（#1703 ①）が先
 //   切れ目なし（数えるが、つなぎの切れにしない）: wording＝直した例の差が言い回しだけ（差の部分が無い番も）／label＝AIX の外れの H7 正解の印の揺れ／
 //     none＝差の記録が無い（直した例も、AIX の外れの印も、AIX の判定の外れも無い＝どこで切れたか分からない。推測で埋めない）
 //   対象外: 申込の後の番（差の層 judge:post_apply＝project_post_apply_out_of_scope）
@@ -72,8 +75,10 @@ export type ChainInput = {
   hnet: { cause: string } | null;
   /** 返信の道の文の外れの原因の分け（line-watch-miss-cause.classifyMiss の F1〜F4・C・D・N・要読む:A/B・要読む:E）。文の外れでない番・読まなかった番は null か無し */
   mc?: string | null;
+  /** 見張りの判定そのものが迷った番（verdict_detail.uncertain＝言い回しがとても遠い partial）。切れ目は変えず別に数える（#1703 の読み直しの対象） */
+  judgeDoubt?: boolean | null;
 };
-export type ChainOut = { id: number; at: string; first: ChainFirst; broken: ChainLink[]; why: string[]; focusRef: "hit" | "miss" | "human" | null };
+export type ChainOut = { id: number; at: string; first: ChainFirst; broken: ChainLink[]; why: string[]; focusRef: "hit" | "miss" | "human" | null; doubt?: boolean };
 
 const FOCUS_SET: ReadonlySet<string> = new Set(FOCUS_KINDS);
 /** digest.fc の重点（":" と "|" の前）。重点の種類でなければ null */
@@ -88,7 +93,7 @@ export function chainOf(i: ChainInput): ChainOut {
   const broken = new Set<ChainLink>(), why: string[] = [];
   const add = (l: ChainLink, w: string) => { broken.add(l); why.push(`${l}:${w}`); };
   let noEvidence = false; // 控えそのものが無い差（前の写し）＝切れたかどうか分からない差がある
-  if ((i.rc ?? []).some((v) => v.key === "judge:post_apply")) return { id: i.id, at: i.at, first: "out", broken: [], why: ["out:judge:post_apply"], focusRef: null };
+  if ((i.rc ?? []).some((v) => v.key === "judge:post_apply")) return { id: i.id, at: i.at, first: "out", broken: [], why: ["out:judge:post_apply"], focusRef: null, doubt: !!i.judgeDoubt };
   if (!i.hasDecision) add("no_brain", "no_decision");
   for (const v of i.rc ?? []) {
     if (v.layer === "read" && v.key.startsWith(NO_DIR)) {
@@ -124,7 +129,7 @@ export function chainOf(i: ChainInput): ChainOut {
   const list = CHAIN_LINKS.filter((l) => broken.has(l));
   // 切れが無い番: H7＝印の揺れ・直した例の差が言い回しだけ（差の部分が無い番も）＝wording・控えが無い差がある／直した例が無い＝none（分からない）
   const first: ChainFirst = list[0] ?? (h === "H7" ? "label" : (i.rc && !noEvidence) || mc === "N" ? "wording" : "none");
-  return { id: i.id, at: i.at, first, broken: list, why, focusRef };
+  return { id: i.id, at: i.at, first, broken: list, why, focusRef, doubt: !!i.judgeDoubt };
 }
 
 export type ChainTally = {
@@ -135,11 +140,13 @@ export type ChainTally = {
   keys: Map<string, number>;
   examples: Map<ChainFirst, number[]>;
   focusRef: { hit: number; miss: number; human: number };
+  /** 判定の迷いの番（最初の印ごと・切れ目は変えない） */
+  doubt: Map<ChainFirst, number>;
 };
 /** 数える（番の数＝最初に切れたつなぎ・どこかで切れた番＝any） */
 export function chainTally(outs: ReadonlyArray<ChainOut>, maxEx = 3): ChainTally {
   const first = new Map<ChainFirst, number>(), any = new Map<ChainLink, number>(), keys = new Map<string, number>(), examples = new Map<ChainFirst, number[]>();
-  const focusRef = { hit: 0, miss: 0, human: 0 };
+  const focusRef = { hit: 0, miss: 0, human: 0 }, doubt = new Map<ChainFirst, number>();
   for (const o of outs) {
     first.set(o.first, (first.get(o.first) ?? 0) + 1);
     for (const l of o.broken) any.set(l, (any.get(l) ?? 0) + 1);
@@ -147,8 +154,9 @@ export function chainTally(outs: ReadonlyArray<ChainOut>, maxEx = 3): ChainTally
     const ex = examples.get(o.first) ?? [];
     if (ex.length < maxEx) { ex.push(o.id); examples.set(o.first, ex); }
     if (o.focusRef) focusRef[o.focusRef]++;
+    if (o.doubt) doubt.set(o.first, (doubt.get(o.first) ?? 0) + 1);
   }
-  return { n: outs.length, first, any, keys, examples, focusRef };
+  return { n: outs.length, first, any, keys, examples, focusRef, doubt };
 }
 
 /** 自己点検（数えの形が壊れていないか・空なら問題なし） */
@@ -165,9 +173,15 @@ export function checkChain(outs: ReadonlyArray<ChainOut>, tally: ChainTally): st
     if (o.broken.some((l, k) => k > 0 && CHAIN_LINKS.indexOf(l) <= CHAIN_LINKS.indexOf(o.broken[k - 1]))) bad.push(`番 ${o.id} の broken がつなぎの順でない`);
   }
   for (const [l, n] of tally.any) if (n > outs.length) bad.push(`${l} の切れた番 ${n} が番の数を超える`);
+  for (const [k, n] of tally.doubt) if (n > (tally.first.get(k) ?? 0)) bad.push(`${k} の判定の迷い ${n} が最初の印の番 ${tally.first.get(k) ?? 0} を超える`);
   return bad;
 }
 
+/** 台帳の案の順（最初に切れたつなぎの件数の多い順・同じ数はつなぎの順）。sure＝判定の迷いの番を除いた数で並べる */
+export function rankLinks(t: ChainTally, sure = false): Array<readonly [ChainLink, number]> {
+  return CHAIN_LINKS.map((l) => [l, (t.first.get(l) ?? 0) - (sure ? t.doubt.get(l) ?? 0 : 0)] as const)
+    .filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || CHAIN_LINKS.indexOf(a[0]) - CHAIN_LINKS.indexOf(b[0]));
+}
 const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "—");
 /** 出す行（件数の多い順・同じ数はつなぎの順） */
 export function chainLines(title: string, outs: ReadonlyArray<ChainOut>, maxEx = 3): string[] {
@@ -179,10 +193,12 @@ export function chainLines(title: string, outs: ReadonlyArray<ChainOut>, maxEx =
   for (const [k, n] of firsts) {
     const anyN = (CHAIN_LINKS as readonly string[]).includes(k) ? t.any.get(k as ChainLink) ?? 0 : null;
     const keys = [...t.keys].filter(([w]) => w.startsWith(`${k}:`)).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([w, x]) => `${w.slice(k.length + 1)} ${x}`).join("・");
-    out.push(`  ${String(n).padStart(4)}（${pct(n, t.n)}） ${label(k)}${anyN != null ? `｜どこかで切れた番 ${anyN}` : ""}${keys ? `｜印 ${keys}` : ""}｜例 ${(t.examples.get(k) ?? []).join(" ")}`);
+    out.push(`  ${String(n).padStart(4)}（${pct(n, t.n)}） ${label(k)}${anyN != null ? `｜どこかで切れた番 ${anyN}` : ""}${t.doubt.get(k) ? `｜うち判定の迷い ${t.doubt.get(k)}` : ""}${keys ? `｜印 ${keys}` : ""}｜例 ${(t.examples.get(k) ?? []).join(" ")}`);
   }
   const notFirst = CHAIN_LINKS.filter((l) => !t.first.has(l) && (t.any.get(l) ?? 0) > 0);
   if (notFirst.length) out.push(`  （最初ではないが切れていた: ${notFirst.map((l) => `${CHAIN_LABEL[l]} ${t.any.get(l)}`).join("・")}）`);
+  const dN = [...t.doubt.values()].reduce((a, b) => a + b, 0);
+  if (dN) out.push(`  判定の迷い（見張りの判定が言い回しのとても遠い partial）${dN}番（${pct(dN, t.n)}）: 切れ目は変えずに数えた（迷いの多いつなぎは、直す前に判定の読み直し #1703 が先）`);
   const fr = t.focusRef;
   if (fr.hit + fr.miss + fr.human) out.push(`  参考: 重点を決まった札（解剖との一致 約5割）と比べると 合う ${fr.hit}・違う ${fr.miss}・人だけが知る事で分かれる ${fr.human}（切れには数えない）`);
   return out;

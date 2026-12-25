@@ -11,7 +11,7 @@
 //        同じ物差しで揃えるため、晩に --to と --cache で 30日ずつ読み直した置き場を渡す）
 //     ⑤ AIX の外れの原因の軸: --miss=<jsonl>（scripts/aix-miss-layers.ts --json・見張りの行 id で結ぶ）
 //     ⑥ ピッカー: --root=<jsonl>（任意・scripts/audit-aix-takeuchi-root.ts --json の pickerMatch・行 id で結ぶ・無い番は分からない）
-//   出す物: 全部の記録と直近 --recent 日の 最初に切れたつなぎ×件数（多い順）・どこかで切れた番・印の上位・例（見張りの行 id）・届いた材料の数・点検
+//   出す物: 全部の記録と直近 --recent 日の 最初に切れたつなぎ×件数（多い順）・どこかで切れた番・印の上位・例（見張りの行 id）・届いた材料の数・点検・判定の迷い（verdict_detail.uncertain）の数と迷いを除いた順
 //   --json=<file>: 番ごとの印（行 id・会話の頭8字・時刻・最初・切れ・印・材料の有無）。本文なし
 // 実行（夜 22〜8時だけ・--force-day は統括役の OK の時だけ）:
 //   npx tsx --env-file=.env.local scripts/reply-miss-chain.ts --rc=<dir> --miss=<jsonl> [--rc-ruler=now|next] [--root=<jsonl>] [--days=0] [--recent=28] [--json=<file>] [--examples=3]
@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { verdictsOfRuler } from "./lib/root-cause-ruler";
 import type { RootRuler } from "../app/lib/root-cause-diff";
-import { chainOf, chainLines, chainTally, checkChain, CHAIN_LINKS, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
+import { chainOf, chainLines, chainTally, checkChain, rankLinks, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
 import { focusOfTakeuchiTurn, FOCUS_KINDS } from "../app/lib/conductor-focus";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { classifyMiss, isTextMiss, type MissRow } from "../app/lib/line-watch-miss-cause";
@@ -36,7 +36,7 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
 const FOCUS_SET: ReadonlySet<string> = new Set(FOCUS_KINDS);
 
 type Watch = { id: number; conversation_id: string; customer_turn_at: string; staff_first_at: string | null; decision_id: string | null; verdict: string; av: string | null; staff_texts: unknown; staff_aix: unknown;
-  scene_key: string | null; draft_last: string | null; path: string | null; facts: unknown; extra_acts: unknown; missing_acts: unknown; sim: string | null };
+  scene_key: string | null; draft_last: string | null; path: string | null; facts: unknown; extra_acts: unknown; missing_acts: unknown; sim: string | null; unc: string | null };
 type RcTurn = { at: number; verdicts: Array<{ layer: string; key: string }> };
 
 function readJsonl(path: string, label: string): Array<Record<string, unknown>> {
@@ -82,8 +82,8 @@ async function main() {
   // ① 見張りの外れ（竹内さんの番）
   const since = DAYS > 0 ? new Date(Date.now() - DAYS * 86_400_000).toISOString() : "2026-01-01T00:00:00Z";
   const { data: wData, error: we } = await fetchAllRowsResult<Watch>((f, t) => sb.from("line_watch_turns")
-    // verdict_detail は分けに要る欄だけ（理由・文の理由・事実の差の文は読まない）
-    .select("id, conversation_id, customer_turn_at, staff_first_at, decision_id, verdict, av:verdict_detail->>aix_verdict, staff_texts, staff_aix, scene_key, draft_last, path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim")
+    // verdict_detail は分けに要る欄と判定の迷いの印（uncertain）だけ（理由・文の理由・事実の差の文は読まない）
+    .select("id, conversation_id, customer_turn_at, staff_first_at, decision_id, verdict, av:verdict_detail->>aix_verdict, staff_texts, staff_aix, scene_key, draft_last, path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim, unc:verdict_detail->>uncertain")
     .eq("verdict_detail->>staff_writer", "takeuchi").not("verdict", "is", null).not("verdict", "in", "(na,same,same_meaning)").gte("customer_turn_at", since)
     .order("id").range(f, t), { max: 20_000, label: "line_watch_turns（竹内さんの外れ）" });
   if (we || !wData) return fail(`line_watch_turns: ${we?.message}`);
@@ -122,7 +122,7 @@ async function main() {
 
   // 番ごとに組む
   const outs: ChainOut[] = [];
-  const cover = { rc: 0, hnet: 0, fc: 0, anat: 0, rule: 0, picker: 0, mc: 0 };
+  const cover = { rc: 0, hnet: 0, fc: 0, anat: 0, rule: 0, picker: 0, mc: 0, doubt: 0 };
   const rows: Array<Record<string, unknown>> = [];
   for (const w of watch) {
     const turnMs = Date.parse(w.customer_turn_at), firstMs = w.staff_first_at ? Date.parse(w.staff_first_at) : turnMs;
@@ -137,7 +137,7 @@ async function main() {
     const missRow: MissRow = { scene_key: w.scene_key, verdict: w.verdict, draft_last: w.draft_last, staff_texts: (Array.isArray(w.staff_texts) ? w.staff_texts : null) as MissRow["staff_texts"], staff_aix: (Array.isArray(w.staff_aix) ? w.staff_aix : null) as MissRow["staff_aix"],
       verdict_detail: { path: w.path, facts: w.facts, extra_acts: w.extra_acts, missing_acts: w.missing_acts, sim: w.sim } };
     const mc = isTextMiss(missRow) ? classifyMiss(missRow).cause : null;
-    const input: ChainInput = { id: Number(w.id), at: w.customer_turn_at, hasDecision: !!w.decision_id, av: w.av, fc, goldAnatomy: near?.focus ?? null, goldRule: rule, pickerMiss: picker.has(Number(w.id)) ? picker.get(Number(w.id))! : null, rc: rcT ? rcT.verdicts : null, hnet: hnet.has(Number(w.id)) ? { cause: hnet.get(Number(w.id))! } : null, mc };
+    const input: ChainInput = { id: Number(w.id), at: w.customer_turn_at, hasDecision: !!w.decision_id, av: w.av, fc, goldAnatomy: near?.focus ?? null, goldRule: rule, pickerMiss: picker.has(Number(w.id)) ? picker.get(Number(w.id))! : null, rc: rcT ? rcT.verdicts : null, hnet: hnet.has(Number(w.id)) ? { cause: hnet.get(Number(w.id))! } : null, mc, judgeDoubt: w.unc === "true" };
     if (input.rc) cover.rc++;
     if (input.hnet) cover.hnet++;
     if (fc) cover.fc++;
@@ -145,21 +145,23 @@ async function main() {
     if (rule) cover.rule++;
     if (input.pickerMiss != null) cover.picker++;
     if (mc) cover.mc++;
+    if (input.judgeDoubt) cover.doubt++;
     const o = chainOf(input);
     outs.push(o);
-    rows.push({ id: o.id, conv: w.conversation_id.slice(0, 8), at: o.at, verdict: w.verdict, first: o.first, broken: o.broken, why: o.why, focusRef: o.focusRef, mc, has: { rc: !!input.rc, hnet: !!input.hnet, fc: !!fc, anat: !!input.goldAnatomy } });
+    rows.push({ id: o.id, conv: w.conversation_id.slice(0, 8), at: o.at, verdict: w.verdict, first: o.first, broken: o.broken, why: o.why, focusRef: o.focusRef, mc, doubt: !!o.doubt, has: { rc: !!input.rc, hnet: !!input.hnet, fc: !!fc, anat: !!input.goldAnatomy } });
   }
 
   const recentFrom = Date.now() - RECENT * 86_400_000;
   console.log(`返信の一致の外れ（竹内さんの番・見張り line_watch_turns・${DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録"}）${outs.length}番`);
-  console.log(`届いた材料: 直した例の差の層 ${cover.rc}（物差し ${RC_RULER}）・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}・文の外れの分け ${cover.mc}`);
+  console.log(`届いた材料: 直した例の差の層 ${cover.rc}（物差し ${RC_RULER}）・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}・文の外れの分け ${cover.mc}・判定の迷い ${cover.doubt}`);
   for (const l of chainLines(DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録", outs, EXAMPLES)) console.log(l);
   for (const l of chainLines(`直近 ${RECENT}日`, outs.filter((o) => Date.parse(o.at) >= recentFrom), EXAMPLES)) console.log(l);
   // 台帳の案（全部の記録で件数の多い順・つなぎだけ）
   const t = chainTally(outs);
-  const ranked = CHAIN_LINKS.map((l) => [l, t.first.get(l) ?? 0] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || CHAIN_LINKS.indexOf(a[0]) - CHAIN_LINKS.indexOf(b[0]));
+  const ranked = rankLinks(t), sure = rankLinks(t, true);
   console.log(`■ 台帳の案（全部の記録・最初に切れたつなぎの件数の多い順）`);
-  ranked.forEach(([l, n], k) => console.log(`  ${k + 1}. ${CHAIN_LABEL[l]} ${n}番（どこかで切れた番 ${t.any.get(l) ?? 0}）`));
+  ranked.forEach(([l, n], k) => console.log(`  ${k + 1}. ${CHAIN_LABEL[l]} ${n}番（どこかで切れた番 ${t.any.get(l) ?? 0}${t.doubt.get(l) ? `・うち判定の迷い ${t.doubt.get(l)}` : ""}）`));
+  if (sure.map(([l]) => l).join(",") !== ranked.map(([l]) => l).join(",")) console.log(`  判定の迷いを除くと: ${sure.map(([l, n], k) => `${k + 1}. ${CHAIN_LABEL[l]} ${n}`).join("・")}`);
   const bad = checkChain(outs, t);
   console.log(bad.length ? `点検の問題 ${bad.length}: ${bad.slice(0, 8).join("／")}` : "点検: 問題なし（最初の印の和＝番の数・最初は切れた中で一番上・切れはつなぎの順）");
   if (JSON_OUT) { writeFileSync(JSON_OUT, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "")); console.log(`番ごとの印 ${rows.length}行 → ${JSON_OUT}`); }

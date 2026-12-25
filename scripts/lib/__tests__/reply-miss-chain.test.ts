@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/reply-miss-chain.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, OTHER_DRAFT_KEY, type ChainInput, type ChainOut } from "../reply-miss-chain";
+import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, rankLinks, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, OTHER_DRAFT_KEY, type ChainInput, type ChainOut } from "../reply-miss-chain";
 import { FOCUS_KINDS } from "../../../app/lib/conductor-focus";
 
 let pass = 0, fail = 0;
@@ -83,6 +83,22 @@ t("行: 見出しに番の数・多い順（aix が先頭）", /外れ 6番/.tes
 t("行: 最初でないが切れていたつなぎ（route）", lines.some((l) => /最初ではないが切れていた: ④ ブレインの道（返信か AIX か） 1/.test(l)), lines);
 t("行: 参考の重点（ある時だけ）", !lines.some((l) => /参考: 重点/.test(l)) && chainLines("x", [chainOf(I({ fc: "close", goldRule: "close" }))]).some((l) => /参考: 重点を決まった札.*合う 1/.test(l)));
 
+// ── 判定の迷い（verdict_detail.uncertain）は切れ目を変えず別に数える（#1703）──
+const d1 = chainOf(I({ av: "other", judgeDoubt: true }));
+t("迷い: 切れ目は変えず印だけ付く・無い番は false", d1.first === "aix" && d1.broken.join(",") === "aix" && d1.doubt === true && chainOf(I({ av: "other" })).doubt === false && chainOf(I({ av: "other", judgeDoubt: null })).doubt === false, d1);
+t("迷い: 申込の後の番（対象外）にも印は残る", (() => { const o = chainOf(I({ judgeDoubt: true, rc: [{ layer: "judge", key: "judge:post_apply" }] })); return o.first === "out" && o.doubt === true; })());
+const douts: ChainOut[] = [chainOf(I({ id: 11, av: "other", judgeDoubt: true })), chainOf(I({ id: 12, av: "other", judgeDoubt: true })), chainOf(I({ id: 13, rc: [{ layer: "material", key: "material:x" }] })), chainOf(I({ id: 14, judgeDoubt: true }))];
+const dt = chainTally(douts);
+t("迷い: 最初の印ごとに数える（aix 2・none 1・material 0）", dt.doubt.get("aix") === 2 && dt.doubt.get("none") === 1 && !dt.doubt.has("material") && dt.first.get("aix") === 2, [...dt.doubt]);
+t("台帳の順: 件数の多い順（aix 2 → material 1）", rankLinks(dt).map(([l, n]) => `${l}${n}`).join(",") === "aix2,material1", rankLinks(dt));
+t("台帳の順: 迷いを除くと aix は 0 で消え material が先頭", rankLinks(dt, true).map(([l, n]) => `${l}${n}`).join(",") === "material1", rankLinks(dt, true));
+t("台帳の順: 同じ数はつなぎの順（material → gen）", rankLinks(chainTally([chainOf(I({ id: 1, rc: [{ layer: "gen", key: "gen:x" }] })), chainOf(I({ id: 2, rc: [{ layer: "material", key: "material:x" }] }))])).map(([l]) => l).join(",") === "material,gen");
+t("点検: 迷いの数えは正しい形なら問題なし", checkChain(douts, dt).length === 0, checkChain(douts, dt));
+t("点検: 迷いが最初の印の番を超える数えを止める", (() => { const tb = chainTally(douts); tb.doubt.set("material", 2); return checkChain(douts, tb).some((b) => /判定の迷い 2 が最初の印の番 1 を超える/.test(b)); })());
+const dl = chainLines("全部の記録", douts);
+t("行: つなぎの行に うち判定の迷い・まとめの1行（数と割合）", dl.some((l) => /⑤ AIX のボタン・ピッカー.*うち判定の迷い 2/.test(l)) && !dl.some((l) => /① 材料.*うち判定の迷い/.test(l)) && dl.some((l) => /判定の迷い（見張りの判定が言い回しのとても遠い partial）3番（75%）/.test(l)), dl);
+t("行: 迷いが無ければまとめの行を出さない", !chainLines("x", outs).some((l) => /判定の迷い（/.test(l)));
+
 // ── 台本の形（scripts/reply-miss-chain.ts を文字で読む）──
 const src = readFileSync(join(__dirname, "..", "..", "reply-miss-chain.ts"), "utf8");
 t("台本: DB に書かない", !/\.(insert|upsert|update|delete)\(/.test(src));
@@ -92,7 +108,7 @@ t("台本: 読みは全部 頁読み（1回 1,000行で切れない）", (src.ma
 t("台本: digest は fc だけ（st・lp・mm を読まない）", /select\("id, fc:digest->>fc"\)/.test(src) && !/digest->>(st|lp|mm)|digest->(st|lp|mm)|"digest"|, digest,/.test(src));
 t("台本: 解剖は重点と割れの印だけ（本文・お客様の要約を読まない）", /select\("message_id, sent_at, focus:anatomy->>focus, votes:anatomy->focus_votes"\)/.test(src) && !/body|main_line|customer_gist/.test(src.replace(/\/\/.*$/gm, "")));
 t("台本: 試しの会話を数えない", /!isTestConversation\(w\.conversation_id\)/.test(src));
-t("台本: 写しの行に文を入れない（鍵の名簿）", /rows\.push\(\{ id: o\.id, conv: w\.conversation_id\.slice\(0, 8\), at: o\.at, verdict: w\.verdict, first: o\.first, broken: o\.broken, why: o\.why, focusRef: o\.focusRef, mc, has: \{ rc: !!input\.rc, hnet: !!input\.hnet, fc: !!fc, anat: !!input\.goldAnatomy \} \}\)/.test(src));
+t("台本: 写しの行に文を入れない（鍵の名簿）", /rows\.push\(\{ id: o\.id, conv: w\.conversation_id\.slice\(0, 8\), at: o\.at, verdict: w\.verdict, first: o\.first, broken: o\.broken, why: o\.why, focusRef: o\.focusRef, mc, doubt: !!o\.doubt, has: \{ rc: !!input\.rc, hnet: !!input\.hnet, fc: !!fc, anat: !!input\.goldAnatomy \} \}\)/.test(src));
 t("台本: 読めない時は 止めた: で終わる", /const fail = \(m: string\): never => \{ console\.error\(`止めた: \$\{m\}`\); process\.exit\(1\); \}/.test(src) && (src.match(/return fail\(/g) ?? []).length >= 8);
 t("台本: 点検に問題があれば終わりの番号 1", /if \(bad\.length\) process\.exit\(1\);/.test(src));
 t("台本: 直した例は会話の頭8字と時刻の窓で結ぶ（お客様の番の1分前〜最初の手の30分後・一番近い例）", /x\.at >= turnMs - 60_000 && x\.at <= firstMs \+ 30 \* 60_000/.test(src));
@@ -101,8 +117,11 @@ t("台本: --rc-ruler は now か next（ほかは止める）・既定 now", /R
 t("台本: 写しの主の物差しと違えば cmp を読む（前の写しは now）", /verdictsOfRuler<V>\(t, want, j\.ruler === "next" \? "next" : "now"\)/.test(src) && /readRc\(RC, RC_RULER as RootRuler\)/.test(src));
 t("台本: 使った物差しを出す", /直した例の差の層 \$\{cover\.rc\}（物差し \$\{RC_RULER\}）/.test(src));
 t("台本: 文の外れの分けは毎週の表と同じ classifyMiss（返信の道の文の外れだけ・分けの名前だけ使う）", /import \{ classifyMiss, isTextMiss, type MissRow \} from "\.\.\/app\/lib\/line-watch-miss-cause"/.test(src) && /const mc = isTextMiss\(missRow\) \? classifyMiss\(missRow\)\.cause : null;/.test(src) && !/classifyMiss\(missRow\)\.why/.test(src));
-t("台本: 分けの名前を番の材料に渡す", /hnet: hnet\.has\(Number\(w\.id\)\) \? \{ cause: hnet\.get\(Number\(w\.id\)\)! \} : null, mc \};/.test(src) && /if \(mc\) cover\.mc\+\+;/.test(src));
-t("台本: verdict_detail は分けに要る欄だけ（理由・文の理由・事実の差の文を読まない）", /path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim"/.test(src) && !/verdict_detail->>?(reason|text_reason|fact_diff|later_texts)/.test(src) && !/select\("[^"]*\bverdict_detail\b[,"]/.test(src));
+t("台本: 分けの名前を番の材料に渡す", /hnet: hnet\.has\(Number\(w\.id\)\) \? \{ cause: hnet\.get\(Number\(w\.id\)\)! \} : null, mc, judgeDoubt: w\.unc === "true" \};/.test(src) && /if \(mc\) cover\.mc\+\+;/.test(src));
+t("台本: verdict_detail は分けに要る欄だけ（理由・文の理由・事実の差の文を読まない）", /path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim, unc:verdict_detail->>uncertain"/.test(src) && !/verdict_detail->>?(reason|text_reason|fact_diff|later_texts)/.test(src) && !/select\("[^"]*\bverdict_detail\b[,"]/.test(src));
+
+t("台本: 判定の迷いは verdict_detail.uncertain（文字の true だけ）を番の材料に・数えを出す", /unc:verdict_detail->>uncertain/.test(src) && /judgeDoubt: w\.unc === "true"/.test(src) && /if \(input\.judgeDoubt\) cover\.doubt\+\+;/.test(src) && /・判定の迷い \$\{cover\.doubt\}/.test(src));
+t("台本: 台帳の案は lib の rankLinks（迷いを除いた順が違う時だけ1行）", /const ranked = rankLinks\(t\), sure = rankLinks\(t, true\);/.test(src) && /if \(sure\.map\(\(\[l\]\) => l\)\.join\(","\) !== ranked\.map\(\(\[l\]\) => l\)\.join\(","\)\) console\.log\(`  判定の迷いを除くと: /.test(src) && !/CHAIN_LINKS\.map/.test(src));
 
 console.log(`reply-miss-chain: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
