@@ -97,6 +97,7 @@ import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
 import { overBudget, capUsdOf } from "./lib/exam-plan";
 import { wantSeqOf, brainSeqOf, rawSeqOf, sendSeqSummary, type SeqRow, type SeqBrain } from "./lib/send-seq-score";
+import { examFitCount, examFitLine, type FitSpec } from "./lib/exam-fit";
 /** 2026-11-05 F2 の確かめ（既定 on・止める EXAM_COPY_CHECK=off） */
 const examCopyCheckOn = () => (process.env.EXAM_COPY_CHECK ?? "").trim().toLowerCase() !== "off";
 
@@ -1132,6 +1133,10 @@ function summarize(label: string, baseline: string | null): string {
     const seqLine = sendSeqSummary(seqRows, pct);
     if (seqLine) L.push(seqLine);
   }
+  // 2026-12-25 作業員W2（台帳 #1721・統括役 12/25 8時「当てはめの試験: 問題ごとに (a)〜(e) を数える（まず表示だけ）」・#1708 の作戦の欄の上）:
+  //   判断書（conductor_decision・exam-plan-keys の PLAN_KEYS）の候補と選びを spec.json の作戦の欄（nextMoves[0]＝その番の竹内さんの一手）と照らす。
+  //   表示だけ（合否・採点・問題の hash は変えない）。純関数は scripts/lib/exam-fit.ts。判断書の無い古い版の答案は「判断書のある回 0/N」と出す
+  { const fitSpec = (() => { try { return new Map((JSON.parse(readFileSync(SPEC_FILE, "utf8")) as FitSpec[]).map((x) => [x.id, x] as const)); } catch { return new Map<string, FitSpec>(); } })(); L.push(examFitLine(examFitCount(rows, fitSpec))); }
   L.push(`\n## 型ごと（合格／最終の道／依頼${essN ? "／本質の道" : ""}${drN ? "／下書きの合格" : ""}）`);
   const rt = rateByType(pp.map((p) => ({ type: p.type, tags: p.tags, score: { path: p.pathN * 2 > p.n, asks: { hit: p.asksHit, n: p.asksN }, ng: null, pass: p.pass } })));
   for (const t of rt) {
@@ -1972,6 +1977,7 @@ async function main() {
   const dsModel = (process.env.DEEPSEEK_MODEL ?? "").trim();
   const model = h.run === "final-claude" ? "claude（本番のブレイン）" : dsModel && dsModel !== (await import("../app/lib/llm-alt-provider")).DEEPSEEK_DEFAULT_MODEL ? `deepseek-all:${dsModel}` : "deepseek-all";
   const analyzeConversation = (await import("../app/lib/brain-core")).analyzeConversation;
+  const { recordConductorDecision } = await import("../app/lib/conductor-decision"); // 2026-12-25 作業員W2（#1721）: 判断書を答案にも（下の planOf の前の1行）
   const { extractStrategy } = await import("../app/lib/brain-layers");
   const { runInDeepseekScope, setDeepseekScope } = await import("../app/lib/deepseek-scope");
   const { MSG_SEP } = await import("../app/lib/reply-context");
@@ -2318,6 +2324,9 @@ async function main() {
       }
       mark("brain"); // 通の写し＋ブレイン（2層なら両方）＋その間の決まった待ち
       if (!meta) throw new Error("ブレインが null");
+      // 2026-12-25 作業員W2（#1721）: 本番は保存の道で足す判断書を、試験は analyzeConversation の meta に同じ純関数で足す（記録だけ・合否と採点は変えない・
+      //   お客様の文は渡さない＝合図と押さえたいは空・候補と選びは文を読まないので本番と同じ）。止める: CONDUCTOR_DECISION_RECORD=off
+      recordConductorDecision(meta as unknown as Record<string, unknown>, {});
       row.brain = planOf(meta);
       if (S().seedN && row.brain) { const b = row.brain as Record<string, unknown>; b.material_marks = { ...((b.material_marks as Record<string, number> | null) ?? {}), pref_map_seed: S().seedN! }; } // 2026-12-09 作業員C: 地図の種を入れた番の印
       // 2026-11-21 作業員H（当たる問題だけ積む・2段目の記録の口）: 連携の地図の行のうち、この回の meta で材料が埋まった行の id（LLM なし）
