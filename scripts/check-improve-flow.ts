@@ -394,6 +394,19 @@ export async function metricFacts(sb: SupabaseClient, nowMs: number): Promise<Fl
   return { days: rows, lastFamilies, baseFamilies };
 }
 
+/** 2026-12-25 作業員W2（台帳 #473）: 芯の物差し（quality_daily の metric が core:）の JST の今日から8日の行の数（頭の数）と、行のある新しい2日の物差しの名前（1日 70行ほど・上限 500） */
+export async function coreRowFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["coreRows"]> {
+  const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
+  const days = Array.from({ length: 8 }, (_, i) => jstDay(nowMs - i * D));
+  const counts = await Promise.all(days.map((day) => sb.from("quality_daily").select("metric", { count: "exact", head: true }).eq("day", day).like("metric", "core:%")));
+  if (counts.some((c) => c.error)) return null;
+  const rows = days.map((day, i) => ({ day, rows: counts[i].count ?? 0 }));
+  const withRows = rows.filter((x) => x.rows > 0).slice(0, 2);
+  const names = await Promise.all(withRows.map((x) => sb.from("quality_daily").select("metric").eq("day", x.day).like("metric", "core:%").limit(500)));
+  const nameOf = (i: number) => (names[i] && !names[i].error ? [...new Set(((names[i].data ?? []) as Array<{ metric: string }>).map((m) => String(m.metric)))].sort() : null);
+  return { days: rows, latestNames: withRows.length >= 1 ? nameOf(0) : null, prevNames: withRows.length >= 2 ? nameOf(1) : null };
+}
+
 /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回（second-takeuchi-data の result_json.import）・記録の数・採点待ちの予想。表が無ければ null（頭の数だけ・全件は読まない）
  *  12/24 夜 W1（#1635）: 毎日の回の種類ごとの数え（result_json.coverage・新しい10回）も返す（second_takeuchi_coverage の判定） */
 export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["secondTakeuchi"]> {
@@ -835,6 +848,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
+  const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -890,6 +904,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
     fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
+    coreRows, // 2026-12-25 作業員W2（#473）: 毎朝の自己改善の芯の物差しの行
     selfImprove,
     selfImproveSections,
     nightDbReads,

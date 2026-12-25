@@ -163,7 +163,12 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・KB 52a707ff ⑤）: 当てはめの輪の晩ごとの1行の一番新しい物と回の数（scripts/lib/fit-loop-files.fitLoopFacts・ファイルだけ）。
    *  置き場が無ければ null・読んでいなければ undefined */
   fitLoop?: FitLoopFact | null;
+  /** 2026-12-25 作業員W2（台帳 #473・統括役 #1723）: 毎朝の自己改善の芯の物差し（quality_daily の metric が core:）の JST の日ごとの行の数（今日から8日・頭の数）と、
+   *  行のある新しい2日の物差しの名前（check-improve-flow の coreRowFacts）。読めなければ null・読んでいなければ undefined */
+  coreRows?: CoreRowFacts | null;
 };
+/** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
+export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
@@ -556,6 +561,29 @@ export function selfImproveSectionsVerdict(runs: FlowFacts["selfImproveSections"
   if (s.measured < 2) return { state: "unknown", why: `落ちた節を残した回がまだ ${s.measured}回（2回そろってから判定・12/24 の版から残す）` };
   if (s.names.length) return { state: "bad", why: `新しい2回とも落ちた節 ${s.names.length}（${head(s.names, 4)}）` };
   return { state: "ok", why: `新しい2回で続けて落ちた節は無い（最新の回 ${jstMd(s.lastAt!)} JST の落ち ${s.lastFails ?? 0}）` };
+}
+
+/** 芯の物差しの欠けを赤にする数（前の日にあって次の日に無い core: の物差しの数・12/23〜25 は 0＝増えただけ。1〜2 は理由に出すだけ） */
+export const CORE_ROWS_LOST_LINE = 3;
+/**
+ * 判定（純・12/25 W2 #473）: 毎朝の自己改善の芯の物差しが quality_daily に入ったか（回が成功したか＝self_improve_success_26h・節が落ちたか＝self_improve_sections とは別に、書いた行そのものを見る）。
+ *   赤: 8日 core の行が無い／一番新しい日が JST の昨日より古い（朝の前は昨日で緑）／その日の行が前の7日の多い日の半分より少ない／前の日の物差しが CORE_ROWS_LOST_LINE 以上欠けた。
+ *   12/14〜12/22 は芯の行が毎日 0（朝の自己改善が走っていなかった）＝この行なら毎朝赤だった形
+ */
+export function coreRowsVerdict(f: CoreRowFacts | null | undefined, nowMs: number): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (!f) return { state: "unknown", why: "芯の物差しの行の数（quality_daily の core:）を読めなかった" };
+  const md = (d: string) => d.slice(5);
+  const days = [...f.days].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.day)).sort((a, b) => (a.day < b.day ? 1 : -1));
+  const latest = days.find((d) => d.rows > 0);
+  if (!latest) return { state: "bad", why: `芯の物差しの行が ${days.length}日 1行も無い（朝の自己改善が走っていないか、書く所が落ちた）` };
+  const yesterday = jstDayOf(nowMs - 24 * H);
+  if (latest.day < yesterday) return { state: "bad", why: `芯の物差しの一番新しい日が ${md(latest.day)}（${latest.rows}行）＝今日も昨日も入っていない` };
+  const base = Math.max(0, ...days.filter((d) => d.day !== latest.day).slice(0, 7).map((d) => d.rows));
+  if (base > 0 && latest.rows < base / 2) return { state: "bad", why: `${md(latest.day)} の芯の物差しの行 ${latest.rows}＝前の7日の多い日 ${base}行の半分より少ない（節が落ちたか、書きが途中で切れた）` };
+  const lost = f.latestNames && f.prevNames ? f.prevNames.filter((x) => !f.latestNames!.includes(x)) : null;
+  if (lost && lost.length >= CORE_ROWS_LOST_LINE) return { state: "bad", why: `${md(latest.day)} に前の日の芯の物差しが ${lost.length}つ無い（${head(lost, 6)}）` };
+  return { state: "ok", why: `${md(latest.day)} の芯の物差し ${latest.rows}行（前の7日の多い日 ${base}行）${lost == null ? "・名前は読めなかった" : lost.length ? `・前の日から無くなった ${lost.length}（${head(lost, 3)}）` : ""}` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -1305,6 +1333,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["52a707ff", "f5a47e76"],
     ledgerItem: 1721,
     judge: (f) => fitLoopVerdict(f.fitLoop, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（台帳 #473「自己改善の統括」・統括役 12/25 08:30 #1723 の完了の条件「12/24〜12/30 の7日で朝の自己改善が毎日回り、quality_daily の core の行が毎日入る事を
+    //   改善の流れの点検で確かめてから竹内さんに確認して閉じる」）: 走ったか（morning_report_daily・self_improve_success_26h）と落ちた節（self_improve_sections）は見ていたが、
+    //   書いた芯の行そのものを見る行が無かった（metrics_flowing は全部の行の数＝芯の 70行ほどが消えても 1,600行の半分を割らない）。12/19〜22 は芯の行 0・12/23 63・12/24 65・12/25 72
+    id: "core_rows_daily",
+    label: "毎朝の自己改善の芯の物差し（quality_daily の core:）が毎日入り、前の日の物差しが欠けていない",
+    must: `core: の行の一番新しい日が JST の今日か昨日・その日の行が前の7日の多い日の半分以上・前の日にあった core: の物差しが ${CORE_ROWS_LOST_LINE}つ以上は欠けていない`,
+    owner: "統括役",
+    next: "入っていない: 上の self_improve_success_26h と morning_report_daily で朝の自己改善が走ったかを見る（走っていなければそちらを直す）。走ったのに少ない・欠けた: self_improve_sections の落ちた節と、欠けた物差しの名前で scripts/self-improve.ts の書く所を探し、22時以降に self-improve.ts（--write なし）で誤りを読む（9〜22時は重い読みをしない）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 473,
+    judge: (f) => coreRowsVerdict(f.coreRows, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

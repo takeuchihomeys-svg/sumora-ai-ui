@@ -12,6 +12,8 @@ import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#
 import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
 import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700）
 import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)）
+import { coreRowFacts } from "../../check-improve-flow"; // 12/25 W2（#473）: 芯の物差しの行の読み
+import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
@@ -41,6 +43,8 @@ const NO_SOURCE_YET = new Set([...EXAM_THINKING_PRINCIPLES.filter((p) => p.sourc
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
 const NOW = Date.parse("2026-12-23T02:00:00Z"); // JST 12/23 11:00
+// 12/25 W2（#473）: 芯の物差しの日ごとの行（start の日から1日ずつ古く）
+const coreDays = (start: string, rows: number[]) => rows.map((n, i) => ({ day: new Date(Date.parse(`${start}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10), rows: n }));
 const green: FlowFacts = {
   nowMs: NOW,
   watch: { day: "2026-12-23", mode: "dry", names: 32, judged: 9 },
@@ -101,6 +105,8 @@ const green: FlowFacts = {
   ], ["作業員W1", "作業員W2"], [{ id: "1a2b3c4d-0000-0000-0000-000000000000", source_ref: null }, { id: "5e6f7a8b-0000-0000-0000-000000000000", source_ref: "#13 の決め" }]),
   // 12/25 W2（#1721）: 当てはめの輪の晩ごとの1行（5時間前・120番×2段・返信の型の1つ目 P0 30% → P4 41%・読めない答え 2）
   fitLoop: { last: { at: new Date(NOW - 5 * 3_600_000).toISOString(), night: "2026-12-22", v: "fit-v1", sys: "sys-v1", model: "gpt-6.2-sol", steps: ["P0", "P4"], turns: 120, calls: 240, usd: 3.1, parseFail: 2, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 }, P4: { kind1: 41, kind3: 70, button1: 60, bp1: 30, path1: 70 } } }, runs: 1 },
+  // 12/25 W2（#473）: 芯の物差しの行（今日 63・昨日 60・同じ名前）
+  coreRows: { days: coreDays("2026-12-23", [63, 60, 58, 61, 0, 0, 0, 0]), latestNames: ["core:a", "core:b"], prevNames: ["core:a", "core:b"] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1161,8 +1167,73 @@ async function workerReaderTest(): Promise<void> {
   assert.ok(/const workers = await workerFacts\(sb, nowMs, ledgerOpen\)/.test(src), "collectFlowFacts が workerFacts を読む");
   ok++;
 }
+// 2026-12-25 作業員W2（台帳 #473「自己改善の統括」の完了の条件: 芯の行が毎日入る事を流れの点検で確かめる）
+t("芯の物差しの行: 読んでいない／読めない＝？・8日0行／今日も昨日も無い／半分より少ない／前の日の物差しが3つ欠けた＝赤・朝の前は昨日まで緑・1〜2の欠けは緑で理由に出す・台帳 #473", () => {
+  const K = "core_rows_daily";
+  assert.equal(st(green, K).state, "ok");
+  assert.equal(st({ ...green, coreRows: undefined }, K).state, "unknown");
+  assert.equal(st({ ...green, coreRows: null }, K).state, "unknown");
+  // 12/14〜12/22 の形（朝の自己改善が走っていなかった）: 8日 0行
+  const none = st({ ...green, coreRows: { days: coreDays("2026-12-23", [0, 0, 0, 0, 0, 0, 0, 0]), latestNames: null, prevNames: null } }, K);
+  assert.equal(none.state, "bad"); assert.match(none.why, /8日 1行も無い/);
+  const old = st({ ...green, coreRows: { days: coreDays("2026-12-23", [0, 0, 63, 60, 0, 0, 0, 0]), latestNames: null, prevNames: null } }, K);
+  assert.equal(old.state, "bad", "一番新しい日が一昨日"); assert.match(old.why, /12-21（63行）＝今日も昨日も入っていない/);
+  assert.equal(st({ ...green, coreRows: { days: coreDays("2026-12-23", [0, 63, 60, 0, 0, 0, 0, 0]), latestNames: ["core:a"], prevNames: ["core:a"] } }, K).state, "ok", "朝の前（今日まだ）で昨日まで");
+  const few = st({ ...green, coreRows: { ...green.coreRows!, days: coreDays("2026-12-23", [20, 65, 63, 0, 0, 0, 0, 0]) } }, K);
+  assert.equal(few.state, "bad"); assert.match(few.why, /行 20＝前の7日の多い日 65行の半分より少ない/);
+  assert.equal(st({ ...green, coreRows: { ...green.coreRows!, days: coreDays("2026-12-23", [33, 65, 0, 0, 0, 0, 0, 0]) } }, K).state, "ok", "半分ちょうど以上は緑");
+  assert.equal(st({ ...green, coreRows: { days: coreDays("2026-12-23", [63, 0, 0, 0, 0, 0, 0, 0]), latestNames: ["core:a"], prevNames: null } }, K).state, "ok", "止まりの後の1日目（前の7日が0行）は比べない");
+  const names = ["core:a", "core:b", "core:c", "core:d"];
+  const lost3 = st({ ...green, coreRows: { ...green.coreRows!, latestNames: ["core:d"], prevNames: names } }, K);
+  assert.equal(lost3.state, "bad"); assert.match(lost3.why, /前の日の芯の物差しが 3つ無い（core:a・core:b・core:c）/);
+  const lost2 = st({ ...green, coreRows: { ...green.coreRows!, latestNames: ["core:a", "core:b"], prevNames: names } }, K);
+  assert.equal(lost2.state, "ok"); assert.match(lost2.why, /前の日から無くなった 2（core:c・core:d）/);
+  assert.match(st({ ...green, coreRows: { ...green.coreRows!, latestNames: null } }, K).why, /名前は読めなかった/);
+  assert.equal(st({ ...green, coreRows: { ...green.coreRows!, latestNames: [...names, "core:e"], prevNames: names } }, K).state, "ok", "増えただけは緑");
+  // 12/25 の実物（12/19〜22 は 0・12/23 63・12/24 65・12/25 72）
+  const real = coreRowsVerdict({ days: coreDays("2026-12-25", [72, 65, 63, 0, 0, 0, 0, 0]), latestNames: [...names, "core:e"], prevNames: names }, Date.parse("2026-12-25T03:00:00Z"));
+  assert.equal(real.state, "ok"); assert.equal(real.why, "12-25 の芯の物差し 72行（前の7日の多い日 65行）");
+  assert.equal(CORE_ROWS_LOST_LINE, 3);
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.ledgerItem, 473, "赤は台帳 #473 に結ぶ"); assert.ok(row.must.includes(`${CORE_ROWS_LOST_LINE}つ以上`));
+});
+async function coreRowReaderTest(): Promise<void> {
+  const fake = (o: { counts: Record<string, number>; names?: Record<string, string[]>; err?: "count" | "names" }) => {
+    const calls: Array<{ table: string; head: boolean; eq: Array<[string, unknown]>; like: Array<[string, unknown]>; limit: number | null }> = [];
+    const sb = {
+      from(table: string) {
+        const c = { table, head: false, eq: [] as Array<[string, unknown]>, like: [] as Array<[string, unknown]>, limit: null as number | null };
+        calls.push(c);
+        const dayOf = () => String(c.eq.find(([k]) => k === "day")?.[1] ?? "");
+        const q = {
+          select: (_cols: string, opts?: { head?: boolean }) => { c.head = !!opts?.head; return q; },
+          eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+          like: (k: string, v: unknown) => { c.like.push([k, v]); return q; },
+          limit: async (n: number) => { c.limit = n; return o.err === "names" ? { data: null, error: { message: "x" } } : { data: (o.names?.[dayOf()] ?? []).map((metric) => ({ metric })), error: null }; },
+          then: (res: (v: unknown) => unknown) => res(o.err === "count" ? { count: null, error: { message: "x" } } : { count: o.counts[dayOf()] ?? 0, error: null }),
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const at = Date.parse("2026-12-25T03:00:00Z"); // JST 12/25 12:00
+  const f = fake({ counts: { "2026-12-25": 72, "2026-12-24": 65, "2026-12-23": 63 }, names: { "2026-12-25": ["core:b", "core:a", "core:a"], "2026-12-24": ["core:a"] } });
+  const got = await coreRowFacts(f.sb, at);
+  assert.deepEqual(got, { days: coreDays("2026-12-25", [72, 65, 63, 0, 0, 0, 0, 0]), latestNames: ["core:a", "core:b"], prevNames: ["core:a"] });
+  const heads = f.calls.filter((c) => c.head);
+  assert.equal(heads.length, 8, "JST の今日から8日の頭の数");
+  assert.ok(f.calls.every((c) => c.table === "quality_daily" && c.like.length === 1 && c.like[0][0] === "metric" && c.like[0][1] === "core:%"), "core: の物差しだけを読む");
+  assert.deepEqual(f.calls.filter((c) => !c.head).map((c) => [c.eq, c.limit]), [[[["day", "2026-12-25"]], 500], [[["day", "2026-12-24"]], 500]], "名前は行のある新しい2日だけ・上限つき");
+  assert.equal(await coreRowFacts(fake({ counts: {}, err: "count" }).sb, at), null, "頭の数が読めなければ null");
+  assert.deepEqual(await coreRowFacts(fake({ counts: { "2026-12-25": 72 }, err: "names" }).sb, at), { days: coreDays("2026-12-25", [72, 0, 0, 0, 0, 0, 0, 0]), latestNames: null, prevNames: null }, "名前が読めなければ名前だけ null");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/const coreRows = await coreRowFacts\(sb, nowMs\)/.test(src) && /\n\s+coreRows, \/\//.test(src), "collectFlowFacts の返す物に coreRows が無い");
+  ok++;
+}
 void (async () => {
   await reflectionReaderTest();
   await workerReaderTest();
+  await coreRowReaderTest();
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });
