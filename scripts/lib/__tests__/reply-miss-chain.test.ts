@@ -32,6 +32,12 @@ t("直した例も印も無い → none", chainOf(I({})).first === "none");
 t("申込の後の番 → 対象外", chainOf(I({ rc: [{ layer: "judge", key: "judge:post_apply" }, { layer: "material", key: "material:x" }] })).first === "out");
 t("返信の欄で送った確認の結果（judge）→ ④ 道", chainOf(I({ rc: [{ layer: "judge", key: "judge:aix_not_reply:brain_reply" }] })).first === "route");
 t("上書き・最終の層", chainOf(I({ rc: [{ layer: "override", key: "B03" }] })).first === "override" && chainOf(I({ rc: [{ layer: "final", key: "F02" }] })).first === "final");
+// 返信の道の文の外れの分け（classifyMiss の名前）: F1〜F4 → ④ 道・C → ① 材料・D → ⑥ 上書き・N → 切れ目なし・要読む → 分からない
+t("文の外れの分け F1〜F4 → ④ 道", ["F1", "F2", "F3", "F4"].every((c) => chainOf(I({ mc: c })).first === "route" && chainOf(I({ mc: c })).why.includes(`route:mc:${c}`)));
+t("文の外れの分け C → ① 材料・D → ⑥ 上書き", chainOf(I({ mc: "C" })).first === "material" && chainOf(I({ mc: "D" })).first === "override");
+t("文の外れの分け N（言い回しだけ）→ wording・直した例が無くても", chainOf(I({ mc: "N" })).first === "wording" && chainOf(I({ mc: "N", rc: [{ layer: "read", key: "read:no_brain_direction:no_snapshot" }] })).first === "wording");
+t("文の外れの分け 要読む → 分からない（印にしない）・無い番も前のまま", chainOf(I({ mc: "要読む:A/B" })).first === "none" && chainOf(I({ mc: "要読む:E" })).first === "none" && chainOf(I({ mc: null })).first === "none" && chainOf(I({})).first === "none");
+t("文の外れの分け D と直した例の材料 → 上の ① 材料（つなぎの順）", (() => { const o = chainOf(I({ mc: "D", rc: [{ layer: "material", key: "material:x" }] })); return o.first === "material" && o.broken.join(",") === "material,override"; })());
 // 次の物差しの other_draft（下書きが写しの生成と別＝✨ 改善・整える の後も写しは前の生成のまま）は切れにしない
 t("写しの生成と別の下書きの差だけ → 分からない（none・⑧ にしない）", OTHER_DRAFT_KEY === "final:unknown_exit:other_draft" && chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }] })).first === "none" && !chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }] })).broken.includes("final"));
 t("写しの生成と別の下書きの差＋材料 → ① 材料（ほかの差は数える）", chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }, { layer: "material", key: "material:x" }] })).first === "material");
@@ -86,7 +92,7 @@ t("台本: 読みは全部 頁読み（1回 1,000行で切れない）", (src.ma
 t("台本: digest は fc だけ（st・lp・mm を読まない）", /select\("id, fc:digest->>fc"\)/.test(src) && !/digest->>(st|lp|mm)|digest->(st|lp|mm)|"digest"|, digest,/.test(src));
 t("台本: 解剖は重点と割れの印だけ（本文・お客様の要約を読まない）", /select\("message_id, sent_at, focus:anatomy->>focus, votes:anatomy->focus_votes"\)/.test(src) && !/body|main_line|customer_gist/.test(src.replace(/\/\/.*$/gm, "")));
 t("台本: 試しの会話を数えない", /!isTestConversation\(w\.conversation_id\)/.test(src));
-t("台本: 写しの行に文を入れない（鍵の名簿）", /rows\.push\(\{ id: o\.id, conv: w\.conversation_id\.slice\(0, 8\), at: o\.at, verdict: w\.verdict, first: o\.first, broken: o\.broken, why: o\.why, focusRef: o\.focusRef, has: \{ rc: !!input\.rc, hnet: !!input\.hnet, fc: !!fc, anat: !!input\.goldAnatomy \} \}\)/.test(src));
+t("台本: 写しの行に文を入れない（鍵の名簿）", /rows\.push\(\{ id: o\.id, conv: w\.conversation_id\.slice\(0, 8\), at: o\.at, verdict: w\.verdict, first: o\.first, broken: o\.broken, why: o\.why, focusRef: o\.focusRef, mc, has: \{ rc: !!input\.rc, hnet: !!input\.hnet, fc: !!fc, anat: !!input\.goldAnatomy \} \}\)/.test(src));
 t("台本: 読めない時は 止めた: で終わる", /const fail = \(m: string\): never => \{ console\.error\(`止めた: \$\{m\}`\); process\.exit\(1\); \}/.test(src) && (src.match(/return fail\(/g) ?? []).length >= 8);
 t("台本: 点検に問題があれば終わりの番号 1", /if \(bad\.length\) process\.exit\(1\);/.test(src));
 t("台本: 直した例は会話の頭8字と時刻の窓で結ぶ（お客様の番の1分前〜最初の手の30分後・一番近い例）", /x\.at >= turnMs - 60_000 && x\.at <= firstMs \+ 30 \* 60_000/.test(src));
@@ -94,6 +100,9 @@ t("台本: 解剖は最初の手の前後3分", /Math\.abs\(x\.at - firstMs\) <=
 t("台本: --rc-ruler は now か next（ほかは止める）・既定 now", /RC_RULER = arg\("rc-ruler"\) \|\| "now"/.test(src) && /if \(RC_RULER !== "now" && RC_RULER !== "next"\) return fail\(/.test(src));
 t("台本: 写しの主の物差しと違えば cmp を読む（前の写しは now）", /verdictsOfRuler<V>\(t, want, j\.ruler === "next" \? "next" : "now"\)/.test(src) && /readRc\(RC, RC_RULER as RootRuler\)/.test(src));
 t("台本: 使った物差しを出す", /直した例の差の層 \$\{cover\.rc\}（物差し \$\{RC_RULER\}）/.test(src));
+t("台本: 文の外れの分けは毎週の表と同じ classifyMiss（返信の道の文の外れだけ・分けの名前だけ使う）", /import \{ classifyMiss, isTextMiss, type MissRow \} from "\.\.\/app\/lib\/line-watch-miss-cause"/.test(src) && /const mc = isTextMiss\(missRow\) \? classifyMiss\(missRow\)\.cause : null;/.test(src) && !/classifyMiss\(missRow\)\.why/.test(src));
+t("台本: 分けの名前を番の材料に渡す", /hnet: hnet\.has\(Number\(w\.id\)\) \? \{ cause: hnet\.get\(Number\(w\.id\)\)! \} : null, mc \};/.test(src) && /if \(mc\) cover\.mc\+\+;/.test(src));
+t("台本: verdict_detail は分けに要る欄だけ（理由・文の理由・事実の差の文を読まない）", /path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim"/.test(src) && !/verdict_detail->>?(reason|text_reason|fact_diff|later_texts)/.test(src) && !/select\("[^"]*\bverdict_detail\b[,"]/.test(src));
 
 console.log(`reply-miss-chain: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

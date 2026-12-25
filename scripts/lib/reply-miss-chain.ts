@@ -15,6 +15,9 @@
 //     final    ⑧ 最終の点検・出口（差の層 final＝出口・最終チェックが消した・足した）
 //       ただし次の物差しの final:unknown_exit:other_draft（下書きがどの版とも重ならない＝写しの生成と別の下書き。画面の ✨ 改善・整えるは
 //       aiDraftRef だけを変え、写し tpo_debug は前の生成のまま＝app/page.tsx handleEnhanceReply・polish-draft）は切れたか分からない差＝印にしない
+//   返信の道の文の外れは、毎週の表と同じ決定論の分け（app/lib/line-watch-miss-cause.ts classifyMiss・10/28 に 63番を読んで作った分け）も印にする（12/25 W1）:
+//     F1〜F4＝本来 AIX／スタッフの手の番 → ④ 道・C＝送った事・決まった事が届いていない → ① 材料・D＝部品のぶつかり（明日一番・営業時間・約束の蒸し返し）→ ⑥ 上書き・
+//     N＝行為も事実も同じ（言い回しだけ）→ 切れ目なし（wording）・要読む A/B・E＝読まないと分からない → 印にしない（推測で埋めない）
 //   切れ目なし（数えるが、つなぎの切れにしない）: wording＝直した例の差が言い回しだけ（差の部分が無い番も）／label＝AIX の外れの H7 正解の印の揺れ／
 //     none＝差の記録が無い（直した例も、AIX の外れの印も、AIX の判定の外れも無い＝どこで切れたか分からない。推測で埋めない）
 //   対象外: 申込の後の番（差の層 judge:post_apply＝project_post_apply_out_of_scope）
@@ -67,6 +70,8 @@ export type ChainInput = {
   rc: ReadonlyArray<{ layer: string; key: string }> | null;
   /** AIX の外れの原因の軸（scripts/aix-miss-layers.ts --json の cause: H1〜H8／unknown）。AIX の外れでない番は null */
   hnet: { cause: string } | null;
+  /** 返信の道の文の外れの原因の分け（line-watch-miss-cause.classifyMiss の F1〜F4・C・D・N・要読む:A/B・要読む:E）。文の外れでない番・読まなかった番は null か無し */
+  mc?: string | null;
 };
 export type ChainOut = { id: number; at: string; first: ChainFirst; broken: ChainLink[]; why: string[]; focusRef: "hit" | "miss" | "human" | null };
 
@@ -109,12 +114,16 @@ export function chainOf(i: ChainInput): ChainOut {
   if (i.av === "unexpected" || i.av === "not_pressed") add("route", `av:${i.av}`);
   if (i.av === "other") add("aix", "av:other");
   if (i.pickerMiss === true) add("aix", "picker");
+  const mc = i.mc ?? null;
+  if (mc === "F1" || mc === "F2" || mc === "F3" || mc === "F4") add("route", `mc:${mc}`);
+  if (mc === "C") add("material", "mc:C");
+  if (mc === "D") add("override", "mc:D");
   const fcF = fcFocusOf(i.fc);
   if (fcF && i.goldAnatomy && FOCUS_SET.has(i.goldAnatomy) && fcF !== i.goldAnatomy && !focusHumanOnlyMiss(fcF, i.goldAnatomy)) add("focus", `${fcF}->${i.goldAnatomy}`);
   const focusRef = fcF && i.goldRule && FOCUS_SET.has(i.goldRule) ? (fcF === i.goldRule ? "hit" : focusHumanOnlyMiss(fcF, i.goldRule) ? "human" : "miss") : null;
   const list = CHAIN_LINKS.filter((l) => broken.has(l));
   // 切れが無い番: H7＝印の揺れ・直した例の差が言い回しだけ（差の部分が無い番も）＝wording・控えが無い差がある／直した例が無い＝none（分からない）
-  const first: ChainFirst = list[0] ?? (h === "H7" ? "label" : i.rc && !noEvidence ? "wording" : "none");
+  const first: ChainFirst = list[0] ?? (h === "H7" ? "label" : (i.rc && !noEvidence) || mc === "N" ? "wording" : "none");
   return { id: i.id, at: i.at, first, broken: list, why, focusRef };
 }
 

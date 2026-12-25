@@ -25,6 +25,7 @@ import type { RootRuler } from "../app/lib/root-cause-diff";
 import { chainOf, chainLines, chainTally, checkChain, CHAIN_LINKS, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
 import { focusOfTakeuchiTurn, FOCUS_KINDS } from "../app/lib/conductor-focus";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { classifyMiss, isTextMiss, type MissRow } from "../app/lib/line-watch-miss-cause";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -34,7 +35,8 @@ const fail = (m: string): never => { console.error(`止めた: ${m}`); process.e
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 const FOCUS_SET: ReadonlySet<string> = new Set(FOCUS_KINDS);
 
-type Watch = { id: number; conversation_id: string; customer_turn_at: string; staff_first_at: string | null; decision_id: string | null; verdict: string; av: string | null; staff_texts: unknown; staff_aix: unknown };
+type Watch = { id: number; conversation_id: string; customer_turn_at: string; staff_first_at: string | null; decision_id: string | null; verdict: string; av: string | null; staff_texts: unknown; staff_aix: unknown;
+  scene_key: string | null; draft_last: string | null; path: string | null; facts: unknown; extra_acts: unknown; missing_acts: unknown; sim: string | null };
 type RcTurn = { at: number; verdicts: Array<{ layer: string; key: string }> };
 
 function readJsonl(path: string, label: string): Array<Record<string, unknown>> {
@@ -80,7 +82,8 @@ async function main() {
   // ① 見張りの外れ（竹内さんの番）
   const since = DAYS > 0 ? new Date(Date.now() - DAYS * 86_400_000).toISOString() : "2026-01-01T00:00:00Z";
   const { data: wData, error: we } = await fetchAllRowsResult<Watch>((f, t) => sb.from("line_watch_turns")
-    .select("id, conversation_id, customer_turn_at, staff_first_at, decision_id, verdict, av:verdict_detail->>aix_verdict, staff_texts, staff_aix")
+    // verdict_detail は分けに要る欄だけ（理由・文の理由・事実の差の文は読まない）
+    .select("id, conversation_id, customer_turn_at, staff_first_at, decision_id, verdict, av:verdict_detail->>aix_verdict, staff_texts, staff_aix, scene_key, draft_last, path:verdict_detail->>path, facts:verdict_detail->facts, extra_acts:verdict_detail->extra_acts, missing_acts:verdict_detail->missing_acts, sim:verdict_detail->>sim")
     .eq("verdict_detail->>staff_writer", "takeuchi").not("verdict", "is", null).not("verdict", "in", "(na,same,same_meaning)").gte("customer_turn_at", since)
     .order("id").range(f, t), { max: 20_000, label: "line_watch_turns（竹内さんの外れ）" });
   if (we || !wData) return fail(`line_watch_turns: ${we?.message}`);
@@ -119,7 +122,7 @@ async function main() {
 
   // 番ごとに組む
   const outs: ChainOut[] = [];
-  const cover = { rc: 0, hnet: 0, fc: 0, anat: 0, rule: 0, picker: 0 };
+  const cover = { rc: 0, hnet: 0, fc: 0, anat: 0, rule: 0, picker: 0, mc: 0 };
   const rows: Array<Record<string, unknown>> = [];
   for (const w of watch) {
     const turnMs = Date.parse(w.customer_turn_at), firstMs = w.staff_first_at ? Date.parse(w.staff_first_at) : turnMs;
@@ -130,21 +133,26 @@ async function main() {
     const route: "aix" | "reply" = aix0 && (!txt0 || String(aix0.at ?? "") <= String(txt0.at ?? "")) ? "aix" : "reply";
     const rule = aix0 || txt0 ? focusOfTakeuchiTurn({ route, aixType: aix0?.aix_type ?? null, text: String(txt0?.text ?? "") }) : null;
     const fc = w.decision_id ? fcOf.get(w.decision_id) ?? null : null;
-    const input: ChainInput = { id: Number(w.id), at: w.customer_turn_at, hasDecision: !!w.decision_id, av: w.av, fc, goldAnatomy: near?.focus ?? null, goldRule: rule, pickerMiss: picker.has(Number(w.id)) ? picker.get(Number(w.id))! : null, rc: rcT ? rcT.verdicts : null, hnet: hnet.has(Number(w.id)) ? { cause: hnet.get(Number(w.id))! } : null };
+    // 返信の道の文の外れの分け（毎週の表と同じ classifyMiss・分けの名前だけ使う＝理由の文は持たない）
+    const missRow: MissRow = { scene_key: w.scene_key, verdict: w.verdict, draft_last: w.draft_last, staff_texts: (Array.isArray(w.staff_texts) ? w.staff_texts : null) as MissRow["staff_texts"], staff_aix: (Array.isArray(w.staff_aix) ? w.staff_aix : null) as MissRow["staff_aix"],
+      verdict_detail: { path: w.path, facts: w.facts, extra_acts: w.extra_acts, missing_acts: w.missing_acts, sim: w.sim } };
+    const mc = isTextMiss(missRow) ? classifyMiss(missRow).cause : null;
+    const input: ChainInput = { id: Number(w.id), at: w.customer_turn_at, hasDecision: !!w.decision_id, av: w.av, fc, goldAnatomy: near?.focus ?? null, goldRule: rule, pickerMiss: picker.has(Number(w.id)) ? picker.get(Number(w.id))! : null, rc: rcT ? rcT.verdicts : null, hnet: hnet.has(Number(w.id)) ? { cause: hnet.get(Number(w.id))! } : null, mc };
     if (input.rc) cover.rc++;
     if (input.hnet) cover.hnet++;
     if (fc) cover.fc++;
     if (input.goldAnatomy) cover.anat++;
     if (rule) cover.rule++;
     if (input.pickerMiss != null) cover.picker++;
+    if (mc) cover.mc++;
     const o = chainOf(input);
     outs.push(o);
-    rows.push({ id: o.id, conv: w.conversation_id.slice(0, 8), at: o.at, verdict: w.verdict, first: o.first, broken: o.broken, why: o.why, focusRef: o.focusRef, has: { rc: !!input.rc, hnet: !!input.hnet, fc: !!fc, anat: !!input.goldAnatomy } });
+    rows.push({ id: o.id, conv: w.conversation_id.slice(0, 8), at: o.at, verdict: w.verdict, first: o.first, broken: o.broken, why: o.why, focusRef: o.focusRef, mc, has: { rc: !!input.rc, hnet: !!input.hnet, fc: !!fc, anat: !!input.goldAnatomy } });
   }
 
   const recentFrom = Date.now() - RECENT * 86_400_000;
   console.log(`返信の一致の外れ（竹内さんの番・見張り line_watch_turns・${DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録"}）${outs.length}番`);
-  console.log(`届いた材料: 直した例の差の層 ${cover.rc}（物差し ${RC_RULER}）・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}`);
+  console.log(`届いた材料: 直した例の差の層 ${cover.rc}（物差し ${RC_RULER}）・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}・文の外れの分け ${cover.mc}`);
   for (const l of chainLines(DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録", outs, EXAMPLES)) console.log(l);
   for (const l of chainLines(`直近 ${RECENT}日`, outs.filter((o) => Date.parse(o.at) >= recentFrom), EXAMPLES)) console.log(l);
   // 台帳の案（全部の記録で件数の多い順・つなぎだけ）
