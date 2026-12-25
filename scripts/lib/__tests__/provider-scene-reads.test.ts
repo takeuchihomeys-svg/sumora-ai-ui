@@ -1,7 +1,7 @@
 // 場面ごとの切り替えの表の DB の読み（scripts/lib/provider-scene-reads.ts）— 作り物の表・DB なし・LLM なし
 // 2026-12-26 作業員W1（統括役の頼み・台帳 #356）: 本番と同じく1回 1,000行で切る作り物の表で、1,000 を超えても切れないことを見る
 // 実行: npx tsx scripts/lib/__tests__/provider-scene-reads.test.ts（全 PASS で exit 0）
-import { readShadowRows, readRowsInConvs, type SceneDb, type SceneQuery } from "../provider-scene-reads";
+import { readShadowRows, readRowsInConvs, type SceneDb, type SceneQuery, type SceneRes } from "../provider-scene-reads";
 
 let passed = 0, failed = 0;
 async function it(name: string, fn: () => Promise<void> | void) {
@@ -11,6 +11,8 @@ async function it(name: string, fn: () => Promise<void> | void) {
 function eq<T>(a: T, b: T) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`expected ${JSON.stringify(b)} but got ${JSON.stringify(a)}`); }
 
 type Row = Record<string, unknown> & { id: number };
+/** 並びの比べ（数は数で・ほかは文字で） */
+const cmp = (a: unknown, b: unknown): number => (typeof a === "number" && typeof b === "number" ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
 /** 作り物の DB: in・eq・gte を当て、order を順に並べ、range を本番と同じく1回 1,000行で切る。呼ばれ方を残す */
 function fakeDb(tables: Record<string, Row[]>, failTable?: string) {
   const calls: Array<{ table: string; inLen: number; range: [number, number]; orders: string[] }> = [];
@@ -20,19 +22,19 @@ function fakeDb(tables: Record<string, Row[]>, failTable?: string) {
         select(_cols: string) {
           const f: { ins: Array<[string, readonly string[]]>; eqs: Array<[string, unknown]>; gtes: Array<[string, string]>; orders: Array<[string, boolean]>; range: [number, number] } = { ins: [], eqs: [], gtes: [], orders: [], range: [0, 999] };
           const q: SceneQuery = {
-            in(col, vals) { f.ins.push([col, vals]); return q; },
-            eq(col, v) { f.eqs.push([col, v]); return q; },
-            gte(col, v) { f.gtes.push([col, v]); return q; },
-            order(col, o) { f.orders.push([col, o.ascending]); return q; },
-            range(a, b) { f.range = [a, b]; return q; },
-            then(ok, ng) {
+            in(col: string, vals: readonly string[]) { f.ins.push([col, vals]); return q; },
+            eq(col: string, v: unknown) { f.eqs.push([col, v]); return q; },
+            gte(col: string, v: string) { f.gtes.push([col, v]); return q; },
+            order(col: string, o: { ascending: boolean }) { f.orders.push([col, o.ascending]); return q; },
+            range(a: number, b: number) { f.range = [a, b]; return q; },
+            then<A = SceneRes, B = never>(ok?: ((v: SceneRes) => A | PromiseLike<A>) | null, ng?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
               calls.push({ table, inLen: f.ins[0]?.[1].length ?? 0, range: f.range, orders: f.orders.map(([c]) => c) });
-              if (table === failTable) return Promise.resolve({ data: null, error: { message: "作り物の失敗" } }).then(ok, ng);
+              if (table === failTable) return Promise.resolve<SceneRes>({ data: null, error: { message: "作り物の失敗" } }).then(ok, ng);
               let rows = (tables[table] ?? []).filter((r) => f.ins.every(([c, vs]) => vs.includes(String(r[c]))) && f.eqs.every(([c, v]) => r[c] === v) && f.gtes.every(([c, v]) => String(r[c]) >= v));
-              rows = [...rows].sort((x, y) => { for (const [c, asc] of f.orders) { const a = x[c] as string | number, b = y[c] as string | number; if (a !== b) return (a < b ? -1 : 1) * (asc ? 1 : -1); } return 0; });
+              rows = [...rows].sort((x, y) => { for (const [c, asc] of f.orders) { const d = cmp(x[c], y[c]); if (d) return asc ? d : -d; } return 0; });
               const [a, b] = f.range;
               const data = rows.slice(a, Math.min(b, a + 999) + 1); // 本番の max-rows 1000
-              return Promise.resolve({ data, error: null }).then(ok, ng);
+              return Promise.resolve<SceneRes>({ data, error: null }).then(ok, ng);
             },
           };
           return q;
