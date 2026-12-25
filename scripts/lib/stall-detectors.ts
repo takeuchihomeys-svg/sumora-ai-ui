@@ -192,16 +192,28 @@ export function familyStalls(days: FamilyDays, refDay: string, opts: { writers?:
 /**
  * 2026-12-25 統括役（流れの点検の誤った赤）: 新しい60回が20時間に収まる仕事は「一日中回る」とみなしていたが、込む時だけ記録する仕事
  *   （keep-warm: 昼だけ10分ごとに記録・夜は記録せずに返す＝60回が昼の10時間）は夜に毎晩「止まっている」と赤になった（12/25 01時・本番では10分ごとに動いていた）。
- *   その仕事だけ、前の days 日の同じ時刻（±1時間）に回っていたかを読む所で数える（索引 (cron_name, started_at) の1行の読み × days）。
+ *   その仕事だけ、前の days 日の同じ時刻（手前1時間）に回っていたかを読む所で数える（索引 (cron_name, started_at) の1行の読み × days）。
+ * 2026-12-26 統括役（同じ型の取りこぼし）: 窓を ±1時間にしていたので、昼の始まりの手前（12/26 08:27・keep-warm は毎日 9:00〜21:30）は
+ *   前の日の 9:00〜9:20 の回が窓の後ろ半分に入り「一日中回る」とみなして朝に赤になった。今より後の時刻は「今の時間帯に回っているか」の答えにならない
+ *   ＝窓は前の日の同じ時刻の手前1時間だけ（cronCadence の「同じ時刻か1時間前」と同じ向き）。
+ *   同じ日に見つけた逆の見落とし: 新しい60回が20時間を少し超える形（keep-warm の昼: 今日の 9:00〜 と前の日の夕方〜21:30）は窓を読まず、
+ *   新しい60回の中に前の日の同じ時刻の回も無いので、昼に止まっても26時間まで赤にならなかった。「今の時刻にいつも回っているか」は
+ *   新しい60回ではなく前の日の同じ時刻で答える＝回の間が2時間以内の仕事は全部、窓を読む（読む所は1仕事あたり1行×3）。
  */
 export function needsSameHourProbe(runs: ReadonlyArray<CronRun>): boolean {
   if (runs.length < 3) return false;
-  const ts = runs.map((r) => Date.parse(r.at));
-  return Math.max(...ts) - Math.min(...ts) < 20 * H;
+  const ts = runs.map((r) => Date.parse(r.at)).sort((a, b) => b - a);
+  const gaps = ts.slice(1).map((t, i) => ts[i] - t).sort((a, b) => a - b);
+  return (gaps[Math.floor((gaps.length - 1) / 2)] ?? Infinity) <= 2 * H;
 }
-/** 前の days 日の、今と同じ時刻の ±1時間の窓（新しい日から） */
+/** 前の days 日の、今と同じ時刻の手前1時間の窓（新しい日から・12/26 に ±1時間から変えた＝今より後の時刻は入れない） */
 export function sameHourProbeWindows(nowMs: number, days = 3): Array<{ from: string; to: string }> {
-  return Array.from({ length: days }, (_, i) => ({ from: new Date(nowMs - (i + 1) * D - H).toISOString(), to: new Date(nowMs - (i + 1) * D + H).toISOString() }));
+  return Array.from({ length: days }, (_, i) => ({ from: new Date(nowMs - (i + 1) * D - H).toISOString(), to: new Date(nowMs - (i + 1) * D).toISOString() }));
+}
+/** 窓ごとに、その窓の中に回のあった日の数（読む所の数え方と同じ・試験と実物の照らし用の純関数） */
+export function sameHourDaysIn(runAts: ReadonlyArray<string>, windows: ReadonlyArray<{ from: string; to: string }>): number {
+  const ts = runAts.map((a) => Date.parse(a));
+  return windows.filter((w) => { const f = Date.parse(w.from), t = Date.parse(w.to); return ts.some((x) => x >= f && x <= t); }).length;
 }
 
 export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sameHourDays?: number | null } = {}): { state: CronState; ageH: number; everyText: string; failStreak: number; lastAt: string | null } {
@@ -226,10 +238,11 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sa
     if (failStreak >= 3) return out("failing", everyText);
     const jstHour = (ms: number) => new Date(ms + 9 * H).getUTCHours();
     const nowH = jstHour(nowMs), prevH = (nowH + 23) % 24;
-    // 60回が20時間に収まっても、前の3日の同じ時刻に回っていた日が2日に満たなければ一日中回るとは言えない（keep-warm・needsSameHourProbe の上）。
-    //   数えていない時（null・undefined）は今まで通り一日中回る扱い＝本当の止まりを見逃さない側
-    const allDay = spanMs < 20 * H && (o.sameHourDays == null || o.sameHourDays >= 2);
-    const usualNow = allDay || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
+    // 前の3日の同じ時刻（手前1時間）に回っていた日が2日以上なら「今の時刻にいつも回っている」（keep-warm・needsSameHourProbe の上）。
+    //   数えていない時（null・undefined）は今まで通り、60回が20時間に収まれば一日中回る扱い＝本当の止まりを見逃さない側。
+    //   12/26: 数えた時は60回の幅に関わらずその数で答える（幅が20時間を超える昼の止まりを26時間まで見逃していた）
+    const usualByProbe = o.sameHourDays != null ? o.sameHourDays >= 2 : spanMs < 20 * H;
+    const usualNow = usualByProbe || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
     // 昼の間の長い方（6時間未満の間の95番目）×1.5 も待つ＝込む時だけ記録する仕事（12/23 の keep-warm: 込まない時は記録せずに返す・昼の間が最大2時間）を静かな時間で赤にしない
     const intra = gaps.filter((x) => x < 6 * H).sort((a, b) => a - b);
     const p95 = intra.length ? intra[Math.min(intra.length - 1, Math.floor(intra.length * 0.95))] : 0;

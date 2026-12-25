@@ -687,6 +687,24 @@ t("晩の鍵は JST の12時で切る（11:59 は前の日の晩・12:00 から�
 t("前の晩が $13.58（12/23 の晩の形・作り物の値）＝赤", () => { const r = st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 1.08, own: 12.47, other: 0.03, total: 13.58, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap"); assert.equal(r.state, "bad"); assert.ok(r.why.includes("12-21 の晩 $13.58") && r.why.includes("手元 $12.47") && r.why.includes("$10.00"), r.why); });
 t("今晩が途中で越えた＝赤（朝まで待たない）", () => assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-22", main: 10.5, own: 0, other: 0, total: 10.5, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"));
 t("OpenAI の夜の2つ目の目は引く（12/10 の決め・別に数える）", () => { const n = { night: "2026-12-21", main: 10.4, own: 0, other: 0, total: 10.4, openaiEyeUsd: 0.6 }; assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [n] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"); });
+t("実物 12/25 の晩: 計 $11.83 のうち試験の OpenAI の余り $2.72 は引く（実の支払いが増えない・竹内さん 12/26 a92080dd）＝$9.11 で緑", () => {
+  const n = { night: "2026-12-21", main: 0, own: 9.12, other: 2.71, total: 11.83, openaiEyeUsd: 0, openaiUsd: 2.72 };
+  const r = st({ ...green, examNightCost: { cap: 10, nights: [n] } }, "exam_night_cost_cap");
+  assert.equal(r.state, "ok", r.why); assert.ok(r.why.includes("$9.11") && r.why.includes("OpenAI $2.72 を除く"), r.why);
+  assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, openaiUsd: undefined }] } }, "exam_night_cost_cap").state, "bad"); // 数えていない時は今まで通り
+  assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, openaiUsd: null }] } }, "exam_night_cost_cap").state, "bad"); // 読めない時は引かない側
+  assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, own: 12, total: 14.71 }] } }, "exam_night_cost_cap").state, "bad"); // 実の支払いが $11.99＝赤のまま
+  // 夜の目は OpenAI の全部に入っている＝二重に引かない（大きい方だけ）
+  assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 10.5, own: 0, other: 0, total: 10.5, openaiEyeUsd: 0.4, openaiUsd: 0.4 }] } }, "exam_night_cost_cap").state, "bad");
+});
+t("集計に OpenAI の欄（渡した時だけ・読めなければ null）・読む所は llm_usage_logs の手元の gpt- の行", () => {
+  const rows = [{ night: "2026-12-23", cat: "own", usd: 3 }];
+  assert.equal(examNightCostFromRows(rows, ["2026-12-23"], {}, 10, { "2026-12-23": 1.234 }).nights[0].openaiUsd, 1.23);
+  assert.equal(examNightCostFromRows(rows, ["2026-12-23"], {}, 10, null).nights[0].openaiUsd, null);
+  assert.equal("openaiUsd" in examNightCostFromRows(rows, ["2026-12-23"], {}, 10).nights[0], false);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes('.like("env", "local%").like("model", "gpt-%")') && src.includes("openaiByNightOf(oaRows.data, (r) => altUsageUsd(r))"));
+});
 t("上限ちょうどは緑・2晩より前の晩は見ない", () => { assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 10, own: 0, other: 0, total: 10, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-20", main: 30, own: 0, other: 0, total: 30, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); });
 t("読めない＝？・上限 off＝緑", () => { assert.equal(examNightCostVerdict(null, NOW).state, "unknown"); assert.equal(examNightCostVerdict({ cap: null, nights: [{ night: "2026-12-21", main: 99, own: 0, other: 0, total: 99, openaiEyeUsd: 0 }] }, NOW).state, "ok"); });
 t("集計の行を晩ごとに足す（分けの無い行は「ほか」・行の無い晩は0）", () => {

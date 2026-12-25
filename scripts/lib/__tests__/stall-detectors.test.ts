@@ -7,7 +7,7 @@ import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
 import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
-import { needsSameHourProbe, sameHourProbeWindows } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { needsSameHourProbe, sameHourProbeWindows, sameHourDaysIn } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
 
 let ok = 0;
@@ -114,12 +114,31 @@ t("実物: keep-warm（込む時だけ昼に10分ごと・60回が昼の10時間
   assert.equal(cronCadence(runs, now).state, "stale"); // 数えていない時は今まで通り（止まりを見逃さない側）
   assert.equal(cronCadence(runs, Date.parse("2026-12-25T14:00:00Z"), { sameHourDays: 0 }).state, "stale"); // 静かでも26時間を超えたら止まり
 });
-t("同じ時刻の窓を読むのは、60回が20時間に収まる仕事だけ・窓は前の日から ±1時間", () => {
+t("同じ時刻の窓を読むのは、60回が20時間に収まる仕事だけ・窓は前の日の同じ時刻の手前1時間（12/26 に ±1時間から変えた）", () => {
   assert.equal(needsSameHourProbe(every(60, D, 3 * H)), false); // 毎日の仕事は今まで通り日で見る
   assert.equal(needsSameHourProbe(every(2, 60_000, 0)), false);
   const w = sameHourProbeWindows(Date.parse("2026-12-24T16:10:00Z"), 3);
-  assert.deepEqual(w[0], { from: "2026-12-23T15:10:00.000Z", to: "2026-12-23T17:10:00.000Z" });
-  assert.equal(w.length, 3); assert.equal(w[2].from, "2026-12-21T15:10:00.000Z");
+  assert.deepEqual(w[0], { from: "2026-12-23T15:10:00.000Z", to: "2026-12-23T16:10:00.000Z" });
+  assert.equal(w.length, 3); assert.equal(w[2].from, "2026-12-21T15:10:00.000Z"); assert.equal(w[2].to, "2026-12-21T16:10:00.000Z");
+});
+t("実物: keep-warm（毎日 9:00〜21:30 JST に10分ごと）は、昼の始まりの手前（12/26 08:27 JST）に前の日の 9時台の回を窓に入れない＝赤にしない", () => {
+  // 12/23〜12/25 の 09:00〜21:30 JST（UTC 00:00〜12:30）に10分ごと・今は 12/26 08:27 JST（UTC 12/25 23:27）＝最後（12/25 21:30）から約11時間
+  const now = Date.parse("2026-12-25T23:27:00Z");
+  const day = (d: string): CronRun[] => Array.from({ length: 76 }, (_, i) => ({ at: iso(Date.parse(`${d}T00:00:00Z`) + i * 10 * 60_000), ok: true }));
+  const all = [...day("2026-12-23"), ...day("2026-12-24"), ...day("2026-12-25")];
+  const recent60 = [...all].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+  assert.equal(needsSameHourProbe(recent60), true);
+  const days = sameHourDaysIn(all.map((r) => r.at), sameHourProbeWindows(now, 3));
+  assert.equal(days, 0); // 前の日の 07:27〜08:27 JST に回は無い（±1時間なら 09:00〜09:27 の回が入って 3 だった）
+  assert.equal(cronCadence(recent60, now, { sameHourDays: days }).state, "ok");
+  // 守る側: 昼の間（前の日も同じ時刻に回っていた）に1時間を超えて記録が無ければ止まり（12/26 14:00 JST に最後が 12:30 JST）
+  const noon = Date.parse("2026-12-26T05:00:00Z");
+  const upTo1230 = [...all, ...Array.from({ length: 22 }, (_, i) => ({ at: iso(Date.parse("2026-12-26T00:00:00Z") + i * 10 * 60_000), ok: true }))];
+  const r60 = [...upTo1230].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+  assert.equal(needsSameHourProbe(r60), true); // 60回の幅が20時間を超えても（12/25 15:10〜12/26 12:30）窓を読む
+  const dNoon = sameHourDaysIn(upTo1230.map((r) => r.at), sameHourProbeWindows(noon, 3));
+  assert.equal(dNoon, 3);
+  assert.equal(cronCadence(r60, noon, { sameHourDays: dNoon }).state, "stale");
 });
 t("実物: situation-grasp（毎日）が 12/12 22:17 で止まり11日＝止まり", () => {
   const runs = Array.from({ length: 12 }, (_, i) => ({ at: iso(Date.parse("2026-12-12T13:17:00Z") - i * D), ok: true }));

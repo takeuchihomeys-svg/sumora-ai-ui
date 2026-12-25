@@ -59,6 +59,8 @@ import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作
 import { fitLoopFacts } from "./lib/fit-loop-files"; // 2026-12-25 作業員W2（#1721）: 当てはめの輪の晩ごとの1行（ファイルだけ）
 import { mergeWaitFacts } from "./lib/merge-wait"; // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち（work_log の14日の commit_ref と手元の git）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { openaiByNightOf } from "./lib/exam-cost-daily"; // 12/26 統括役（a92080dd）: 試験の OpenAI の余りを晩の上限と別に数える
+import { altUsageUsd } from "../app/lib/llm-price"; // 同上（audit-exam-cost-daily と同じ額の出し方）
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
 const H = 3_600_000, D = 24 * H;
@@ -265,7 +267,7 @@ export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs())
 
 /** exam_cost_by_night の行（晩・分け・名札・数・額）を晩ごとに足す（純・2026-12-24 W2）。nights の晩は行が無くても 0 で出す。
  *  eyeUsd＝晩ごとの夜の2つ目の目（OpenAI）の額（別に数える・統括役の決め 12/10） */
-export function examNightCostFromRows(rows: ReadonlyArray<{ night: unknown; cat: unknown; usd: unknown }>, nights: readonly string[], eyeUsd: Readonly<Record<string, number>>, cap: number | null): NonNullable<FlowFacts["examNightCost"]> {
+export function examNightCostFromRows(rows: ReadonlyArray<{ night: unknown; cat: unknown; usd: unknown }>, nights: readonly string[], eyeUsd: Readonly<Record<string, number>>, cap: number | null, openai?: Readonly<Record<string, number>> | null): NonNullable<FlowFacts["examNightCost"]> {
   const r2 = (x: number) => Math.round(x * 100) / 100;
   return {
     cap,
@@ -273,7 +275,8 @@ export function examNightCostFromRows(rows: ReadonlyArray<{ night: unknown; cat:
       const xs = rows.filter((r) => String(r.night ?? "").slice(0, 10) === night);
       const sum = (c: "main" | "own" | "other") => r2(xs.filter((r) => (c === "other" ? r.cat !== "main" && r.cat !== "own" : r.cat === c)).reduce((s, r) => s + (Number(r.usd) || 0), 0));
       const main = sum("main"), own = sum("own"), other = sum("other");
-      return { night, main, own, other, total: r2(main + own + other), openaiEyeUsd: r2(Math.max(0, eyeUsd[night] ?? 0)) };
+      // 12/26 統括役（a92080dd）: openai＝晩ごとの手元の OpenAI の全部（渡した時だけ欄を足す・読めなければ null＝引かない側）
+      return { night, main, own, other, total: r2(main + own + other), openaiEyeUsd: r2(Math.max(0, eyeUsd[night] ?? 0)), ...(openai !== undefined ? { openaiUsd: openai ? r2(Math.max(0, openai[night] ?? 0)) : null } : {}) };
     }),
   };
 }
@@ -291,7 +294,14 @@ export async function examNightCostFacts(sb: SupabaseClient, nowMs: number, resu
       if (Number.isFinite(v)) eye[night] = v;
     } catch { /* 読めなければ引かない（赤に寄る側） */ }
   }
-  return examNightCostFromRows((data ?? []) as Array<{ night: unknown; cat: unknown; usd: unknown }>, [prev, cur], eye, nightCapUsd());
+  // 12/26 統括役（竹内さん 12/26 a92080dd・12/25 の晩 $11.83 のうち OpenAI $2.72 を上限に数えて赤）: 試験の OpenAI の余りは実の支払いが増えない＝別に数える。
+  //   audit-exam-cost-daily と同じ読み（env local%・gpt-%・晩の窓＝前の晩の JST 12時〜今晩の次の日の JST 12時・2晩で数百行）。読めなければ null（引かない側）
+  const fromIso = new Date(Date.parse(`${prev}T12:00:00+09:00`)).toISOString(), toIso = new Date(Date.parse(`${cur}T12:00:00+09:00`) + D).toISOString();
+  const oaRows = await fetchAllRowsResult<{ created_at: string; model: string | null; action: string | null; input_uncached: number | null; cache_read: number | null; output_tokens: number | null }>((a, b) =>
+    sb.from("llm_usage_logs").select("created_at, model, action, input_uncached, cache_read, output_tokens").like("env", "local%").like("model", "gpt-%").gte("created_at", fromIso).lt("created_at", toIso).order("id").range(a, b),
+  { label: "check-improve-flow 試験の OpenAI", max: 20_000 }).catch(() => null);
+  const openai = !oaRows || oaRows.error || !oaRows.data ? null : openaiByNightOf(oaRows.data, (r) => altUsageUsd(r));
+  return examNightCostFromRows((data ?? []) as Array<{ night: unknown; cat: unknown; usd: unknown }>, [prev, cur], eye, nightCapUsd(), openai);
 }
 
 /** ブレインが見送る状態（unfollowed／blocked）で、7日以内のお客様の発言をブレインが読んでいない会話（見送る会話は数十なので軽い読み2本）。

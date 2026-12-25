@@ -179,12 +179,14 @@ export type FlowFacts = {
    *  （scripts/lib/merge-wait.mergeWaitFacts・work_log の14日の commit_ref と手元の git）。読めなければ null・読んでいなければ undefined */
   mergeWait?: MergeWaitFact | null;
   /** 晩ごとの試験の実費（DB の関数 exam_cost_by_night の集計＝quality_daily exam_cost:* と同じ数え・前の晩と今晩）と晩の上限（EXAM_NIGHT_CAP_USD・既定 10・off は null）。
-   *  openaiEyeUsd＝その晩の夜の2つ目の目（results/night-oa-<晩>.json の usd・統括役の決め 12/10 で別に数える）。読めなければ null（12/24 W2・KB 9e0ef8e5） */
+   *  openaiEyeUsd＝その晩の夜の2つ目の目（results/night-oa-<晩>.json の usd・統括役の決め 12/10 で別に数える）。読めなければ null（12/24 W2・KB 9e0ef8e5）
+   *  openaiUsd＝その晩の手元の OpenAI の全部（llm_usage_logs env local%・gpt-%・audit-exam-cost-daily と同じ数え・夜の目も含む）。試験の OpenAI の余りは実の支払いが増えない＝
+   *  晩の上限 $10（Claude と DeepSeek）とは別に数える（竹内さん 12/26 a92080dd・exam-openai-spare の注）。読めなければ null・無い時は今まで通り（12/26 統括役） */
   examNightCost?: ExamNightCostFacts | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
-export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number }> };
+export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number; openaiUsd?: number | null }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
@@ -299,9 +301,9 @@ export function examNightCostVerdict(c: ExamNightCostFacts | null | undefined, n
   if (c.cap == null) return { state: "ok", why: "晩の上限なし（EXAM_NIGHT_CAP_USD=off）" };
   const cur = examNightKeyOf(nowMs), prev = examNightKeyOf(nowMs - 24 * H);
   const r2 = (x: number) => Math.round(x * 100) / 100;
-  const of = (night: string) => { const n = c.nights.find((x) => x.night === night); const net = n ? Math.max(0, n.total - n.openaiEyeUsd) : 0; return { night, n, net: r2(net) }; };
+  const of = (night: string) => { const n = c.nights.find((x) => x.night === night); const oa = n ? Math.max(n.openaiEyeUsd, n.openaiUsd ?? 0) : 0; const net = n ? Math.max(0, n.total - oa) : 0; return { night, n, net: r2(net), oa: r2(oa) }; }; // 12/26 統括役: 試験の OpenAI の余り（夜の目を含む）も引く＝実の支払いだけを晩の上限と比べる（a92080dd）
   const xs = [of(prev), of(cur)];
-  const line = (x: ReturnType<typeof of>) => `${x.night.slice(5)} の晩 $${x.net.toFixed(2)}${x.n ? `（係 $${x.n.main.toFixed(2)}・手元 $${x.n.own.toFixed(2)}・ほか $${x.n.other.toFixed(2)}${x.n.openaiEyeUsd > 0 ? `・OpenAI の目 $${x.n.openaiEyeUsd.toFixed(2)} を除く` : ""}）` : ""}`;
+  const line = (x: ReturnType<typeof of>) => `${x.night.slice(5)} の晩 $${x.net.toFixed(2)}${x.n ? `（係 $${x.n.main.toFixed(2)}・手元 $${x.n.own.toFixed(2)}・ほか $${x.n.other.toFixed(2)}${x.n.openaiUsd != null && x.oa > 0 ? `・OpenAI $${x.oa.toFixed(2)} を除く（試験の余り・夜の目・実の支払いが増えない）` : x.n.openaiEyeUsd > 0 ? `・OpenAI の目 $${x.n.openaiEyeUsd.toFixed(2)} を除く` : ""}）` : ""}`;
   const over = xs.filter((x) => x.net > (c.cap as number));
   if (over.length) return { state: "bad", why: `${over.map(line).join("／")} ＞ 晩の上限 $${c.cap.toFixed(2)}` };
   return { state: "ok", why: `${xs.map((x, i) => (i ? `今晩（途中）${line(x).replace(/^\S+ の晩 /, "")}` : line(x))).join("・")}（上限 $${c.cap.toFixed(2)}）` };
@@ -1443,7 +1445,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     // 2026-12-24 W2（統括役の頼み）: 12/23 の晩は係の関所が cmd の依頼を数えずに「入る」と言い続けた（上の examNightCostVerdict の注）
     id: "exam_night_cost_cap",
     label: "晩の試験の実費が晩の上限（全員で $10・竹内さんの決め）を越えていない",
-    must: "前の晩と今晩の試験の実費（exam_cost_by_night＝係＋手元＋ほか・OpenAI の夜の2つ目の目は除く）が EXAM_NIGHT_CAP_USD（既定 $10）以下",
+    must: "前の晩と今晩の試験の実費（exam_cost_by_night＝係＋手元＋ほか・OpenAI の夜の2つ目の目と試験の OpenAI の余り＝実の支払いが増えない分は除く・12/26 a92080dd）が EXAM_NIGHT_CAP_USD（既定 $10）以下",
     owner: "統括役",
     next: "越えた晩の名札ごとの上位を scripts/audit-exam-cost-daily.ts --nights=2 で見る。係（main）なら関所が数えていない依頼の形（cmd の --cap-usd・夜の基準）を exam-cost-gate.nightJobOf に足す。手元（own）なら係を通さずに流した人に係の列（exam-conductor --add・--cap-usd 付き）で積み直してもらう。今晩が途中で越えたら、まだ流れていない依頼を withdrawn へ",
     judge: (f) => examNightCostVerdict(f.examNightCost, f.nowMs),
