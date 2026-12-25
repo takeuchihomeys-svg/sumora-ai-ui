@@ -29,7 +29,9 @@ const s = (v: unknown, n = 40): string | null => (typeof v === "string" && v.tri
 const asks = (m: M) => arr(obj(m.turn_contract)?.asks).map(obj).filter((a): a is M => !!a && !!s(a.quote));
 import { factCertaintyOf, askPartsOf } from "./compose-decided";
 import { checkResultReadyOf } from "./answer-source";
-/** 近い番の意見の1行（conductor-near-opinion.nearOpinionLine）を型・一手・なぜに分ける */
+import { nearOpinionTextOf } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（設計図の near と同じ）
+/** 近い番の意見の1行を型・一手・なぜに分ける。2026-12-26 作業員W1（#1793）: 読む物は nearOpinionTextOf（on＝読む側の1行 conductor-near-opinion.nearOpinionReadLine・
+ *   off＝meta.near_opinion の符号＝今まで通り一度も当たらない）。ブレインの材料の1行（nearOpinionLine）も旧の形なら読める */
 export function nearParts(line: unknown): { type: string | null; move: string | null; why: string | null } {
   const t = typeof line === "string" ? line : "";
   if (!t) return { type: null, move: null, why: null };
@@ -66,9 +68,9 @@ export const SUB_FIELDS: readonly SubField[] = [
   { field: "latent", sub: "latent.feeling", label: "気持ちと強さ", roles: ["latent"], now: "text", from: "latent_five.feeling（kind×strength）／今は customer_mindset.state", value: (m) => s(obj(m.customer_mindset)?.state, 12) },
   { field: "latent", sub: "latent.src", label: "出所（言葉か推測か）", roles: ["latent"], now: "none", from: "latent_five の各段の src（guess は言い切らない）", value: () => null },
   // 近い番の意見
-  { field: "near", sub: "near.type", label: "どの番の型か", roles: ["trust"], now: "text", from: "near_opinion の「一番近い番」（nearParts）", value: (m) => (nearParts(m.near_opinion).type ? "有" : null) },
-  { field: "near", sub: "near.move", label: "竹内さんがその時した一手", roles: ["bridge", "aix1"], now: "text", from: "near_opinion の「最初の一手」（nearParts）", value: (m) => nearParts(m.near_opinion).move },
-  { field: "near", sub: "near.why", label: "なぜ似ているか", roles: ["trust"], now: "text", from: "near_opinion の「N件のうち M件（P%）」（nearParts・近い番の数と同じ一手の割合）", value: (m) => nearParts(m.near_opinion).why },
+  { field: "near", sub: "near.type", label: "どの番の型か", roles: ["trust"], now: "text", from: "near_opinion の「一番近い番」（nearParts）", value: (m) => (nearParts(nearOpinionTextOf(m)).type ? "有" : null) },
+  { field: "near", sub: "near.move", label: "竹内さんがその時した一手", roles: ["bridge", "aix1"], now: "text", from: "near_opinion の「最初の一手」（nearParts）", value: (m) => nearParts(nearOpinionTextOf(m)).move },
+  { field: "near", sub: "near.why", label: "なぜ似ているか", roles: ["trust"], now: "text", from: "near_opinion の「N件のうち M件（P%）」（nearParts・近い番の数と同じ一手の割合）", value: (m) => nearParts(nearOpinionTextOf(m)).why },
   // こちら側の状態
   { field: "our_side", sub: "our.sent", label: "送った物件と順番", roles: ["head", "aix2"], now: "ok", from: "action_ledger.facts.propertiesSentCount（順番は our_side_note の文・OUR_SIDE_TO_COMPOSE 既定 off）", value: (m) => { const n = obj(obj(m.action_ledger)?.facts)?.propertiesSentCount; return typeof n === "number" ? String(n) : null; } },
   { field: "our_side", sub: "our.open_promise", label: "開いている約束と期日", roles: ["head", "trust", "aix2"], now: "ok", from: "action_ledger.facts.pickupPromisedUnfulfilled（期日の欄は無い）", value: (m) => (obj(obj(m.action_ledger)?.facts)?.pickupPromisedUnfulfilled === true ? "有" : null) },

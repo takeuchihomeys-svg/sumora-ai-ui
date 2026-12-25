@@ -9,7 +9,7 @@ import { generateEmbedding } from "@/app/lib/knowledge-utils";
 import { maskContactBits, APPLY_DOCS_RE } from "@/app/lib/conductor-turn-vectors";
 import { liveSituationV2 } from "@/app/lib/conductor-focus-server";
 import { nearAnatomyOn, nearAnatomyMajority, nearAnatomyLine, turnAnatomyOf } from "@/app/lib/turn-anatomy-fields";
-import { nearOpinion, nearOpinionLine, isPromiseText, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "@/app/lib/conductor-near-opinion";
+import { nearOpinion, nearOpinionLine, nearOpinionReadLine, isPromiseText, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "@/app/lib/conductor-near-opinion";
 import { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
 // 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
 export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
@@ -28,7 +28,8 @@ export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: 
 // 11/18 統括役の決め: h1115-nopar-on-p1/p2（7問・brain）で悪化0 → 既定 on（止める NEAR_OPINION_PARALLEL=off）
 export const nearOpinionParallelOn = (env: Record<string, string | undefined> = process.env): boolean => (env.NEAR_OPINION_PARALLEL ?? "").trim().toLowerCase() !== "off";
 /** end（#1789）: 読みが終えた時に先に終えた側を書く（ok＝答えを返した・cut〜err＝空で返した理由）。時計は brain-core が clock を書く。先に書いた方が残る */
-export type NearOpinionTrace = { stage: string; ms: Record<string, number>; end?: string };
+/** read（#1793）: 意見を返す時だけ、読む側の1行（conductor-near-opinion.nearOpinionReadLine）。brain-core が時計より先に終えた番だけ meta.near_opinion_line に写す（near-opinion-line.nearOpinionLineForMeta） */
+export type NearOpinionTrace = { stage: string; ms: Record<string, number>; end?: string; read?: string };
 
 /** minShare: 既定 0.8（入口の意見の線）。作業員5の 294（予算と止め時）は 0.65 等を渡して使う */
 export async function nearOpinionForTurn(sb: SupabaseClient, o: {
@@ -110,6 +111,8 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     mark("done");
     const line0 = nearOpinionLine(op, tText);
     const res: NearOpinionResult = { op, line: anatomyLine && op.move === "返信" && line0 ? `${line0}\n${anatomyLine}` : line0, inBand: rows.length };
+    // #1793: 読む側の1行（他のお客様の言葉なし）を trace に。作れない時は諦める（ここで投げるとブレインの材料の1行まで落ちる）
+    try { if (trace && res.line) trace.read = nearOpinionReadLine(op); } catch { /* 読む側の1行だけ無し */ }
     markNearOpinionEnd(trace, "ok"); // 返す値を作り終えてから（作る途中の例外は下の err）
     return res;
   } catch {

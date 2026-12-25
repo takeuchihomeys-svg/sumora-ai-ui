@@ -585,6 +585,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_BROUGHT_OURS_EMPTY", defaultStage: { kind: "all" } }, // 2026-12-25 W1（同 3）: 持ち込みが無い時は ▶ のこちらの物件（送った・オススメした物件）の名前だけ先入れ（件数に数えない・画面の型（物件あった／なかった）で +2・−0・空で送った通に入る 0＝既定 on・10/28 の決め）
   { name: "NEAR_OPINION_WAIT", defaultStage: { kind: "off" } }, // 2026-12-26 W1（台帳 #1765・統括役の OK・KB 4c9a9e9a／92c024b6）: 入口の意見（近い竹内さんの番）の読みを待つ秒を 2秒→5秒（本番 30日で 1,028回のうち時間切れ 769・conductor-near-opinion.nearOpinionWaitMs・brain-core は同じ行で関数に）。off は今の 2秒
   { name: "NEAR_OPINION_TOP2", defaultStage: { kind: "off" } }, // 2026-12-26 W1（同上・770c76bb ⑤ 決め打ちにしない）: 入口の意見の1行を「割合 0.8 以上の1つ」から「上位2つの一手と割合」に（返信は種類・AIX はボタン×ピッカー＝#1736 の鍵・conductor-near-opinion の中だけ）。off は今と1字も同じ
+  { name: "NEAR_OPINION_LINE_TO_COMPOSE", defaultStage: { kind: "off" } }, // 2026-12-26 W1（台帳 #1793・統括役の 05:00 の合図）: 近い番の意見を読む口（near-opinion-line.nearOpinionTextOf）を digest の符号（meta.near_opinion: timeout・-|n 等）から意見の番だけの読む側の1行（meta.near_opinion_line）に。本番で LLM に届くのは文の統括の設計図の注記だけ。off は今と1字も同じ
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
