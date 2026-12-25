@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
+import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
 import { backdataOf, backdataSrcOf } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../../../app/lib/action-ledger";
@@ -109,6 +109,20 @@ t("照らす札: 作業員D の区切りと同じ線で札にする（数の中�
   assert.equal(f["④手の後に進んだ割合"], "34〜66%"); assert.equal(f["④手の後に返事なしの割合"], "1〜33%"); assert.equal(f["⑤内覧済み"], "まだ");
   const g = meterFactsOf({ ...m, progress: null, acts: [], trust: { ...m.trust, kept: 0, late: 0, open: 0, reply_med_min: null, deep: [] } });
   assert.equal("①申込まで残り" in g, false); assert.equal(g["②約束の遅れ・期日過ぎ"], "約束なし"); assert.equal(g["②返事の速さ（中央）"], "不明"); assert.equal("④手の後に進んだ割合" in g, false);
+});
+t("④の返事なしの訳: 間にスタッフの別の通が入った手・お客様の通がまだ無い手を分ける（メーターの数は今まで通り）", () => {
+  const w0 = turnSilentWhyOf(base)!;
+  assert.deepEqual(w0, { n: w0.n, moved: w0.moved, silent: 0, noCustomerYet: 0, staffBetween: 0, other: 0 }, "返事が来た手は返事なしにしない");
+  assert.ok(w0.n >= 1 && w0.moved >= 1, `手 ${w0.n}・進んだ ${w0.moved}`);
+  // 物件を送った 30分後に別の通（お礼の一言）→ その後にお客様の前向きな返事＝台帳の決まりでは物件の送りは返事なし
+  const burst: TurnMetersInput = { ...base, msgs: [...msgs.slice(0, 5), { sender: "staff", text: "ご不明点があればお気軽にどうぞ", atMs: T0 + D + 30 * 60_000 }, msgs[5]] };
+  const wb = turnSilentWhyOf(burst)!, mb = turnMetersOf(burst)!;
+  assert.ok(wb.silent >= 1 && wb.staffBetween === wb.silent && wb.noCustomerYet === 0, JSON.stringify(wb));
+  assert.equal(mb.acts.reduce((s, a) => s + a.silent, 0), wb.silent, "メーターの返事なしと同じ数");
+  // 送信の時点でまだお客様の通が無い（物件を送った 1時間後の番）
+  const wp = turnSilentWhyOf({ ...base, sendMs: T0 + D + H })!;
+  assert.ok(wp.silent >= 1 && wp.noCustomerYet === wp.silent && wp.staffBetween === 0, JSON.stringify(wp));
+  assert.equal(turnSilentWhyOf({ ...base, postApply: true }), null);
 });
 t("学ばない並びの点: 設計の向き（近い・守った・速い・温かい・進んだ・内覧済みほど大きい）・数の無い所は null", () => {
   const m: TurnMeters = {

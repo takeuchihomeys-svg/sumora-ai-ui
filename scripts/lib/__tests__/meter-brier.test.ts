@@ -105,8 +105,11 @@ t("埋める台本の --brier は会話で分けて meterBrierOf を呼ぶ（会
   const src = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8").split(/\r?\n/);
   assert.ok(src.some((l) => /built\.push\(\{ key: r\.source_key, conv: r\.conversation_id, cols \}\)/.test(l)), "会話を持たせていない");
   assert.ok(src.some((l) => /const R = meterBrierOf\(xs\)/.test(l)), "meterBrierOf を呼んでいない");
-  const brierBlock = src.slice(src.findIndex((l) => /if \(flag\("brier"\)\)/.test(l)), src.findIndex((l) => /if \(!APPLY\)/.test(l)));
-  assert.ok(brierBlock.length > 3, "--brier の区切りが無い");
+  const from = src.findIndex((l) => /^\s*if \(BRIER\) \{/.test(l)), to = src.findIndex((l) => /if \(!APPLY\)/.test(l));
+  assert.ok(from > 0 && to > from, "--brier の区切りが無い");
+  const brierBlock = src.slice(from, to);
+  assert.ok(src.some((l) => /const APPLY = .*BRIER = flag\("brier"\)/.test(l)), "BRIER の印が無い");
+  assert.ok(src.some((l) => /const why4 = BRIER && sendIdx >= 0 \? turnSilentWhyOf\(\{/.test(l)), "④の返事なしの訳を --brier の時だけ作っていない");
   assert.ok(brierBlock.filter((l) => /console\.log/.test(l)).every((l) => !/\.conv\b/.test(l)), "会話の id を出している");
 });
 

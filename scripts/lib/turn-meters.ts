@@ -13,7 +13,7 @@
 //      札と数だけ（お客様の言葉・物件名・気にしている事の引用 worry は入れない）。ブレインには渡さない（渡すのは RELATION_*_LINE と #1765 の近い番の意見の側）。
 //   ④ 言い直し: 「ブレインに渡す関係の数と同じ部品で、その番の時点の5つのメーターを表の行に札と数だけで残す。どれが結末に効くかは後で照らす」。
 import { buildActionLedger, type LedgerAixRow, type LedgerTask } from "../../app/lib/action-ledger";
-import { trustMeterOf, actionEffectOf } from "../../app/lib/relation-meters";
+import { trustMeterOf, actionEffectOf, ACTION_KINDS, reactionGroupOf } from "../../app/lib/relation-meters";
 import { progressMeterOf, temperatureMeterOf, prospectMeterOf } from "../../app/lib/relation-meters-more";
 import { readCustomerMind } from "../../app/lib/customer-reaction-predict";
 import { detectFlowSignals, type FlowSignalKind } from "../../app/lib/flow-signals";
@@ -75,8 +75,8 @@ export function tasksAsOf(rows: ReadonlyArray<LedgerTask>, sendMs: number): Ledg
   return out;
 }
 
-/** その番の時点の5つのメーター（純関数）。申込以降・送信より前の通が無い番は null */
-export function turnMetersOf(i: TurnMetersInput): TurnMeters | null {
+/** 送信の時刻で切った通・AIX と、その時点で組み直した行動台帳（turnMetersOf と turnSilentWhyOf で同じ切り方） */
+function asOfSend(i: TurnMetersInput) {
   if (i.postApply || !Number.isFinite(i.sendMs)) return null;
   const msgs = [...i.msgs].filter((m) => Number.isFinite(m.atMs) && m.atMs < i.sendMs).sort((a, b) => a.atMs - b.atMs);
   if (!msgs.length) return null;
@@ -86,6 +86,14 @@ export function turnMetersOf(i: TurnMetersInput): TurnMeters | null {
     recentAixRows: aix, lineTasks: tasksAsOf(i.tasks, i.sendMs), now: i.sendMs,
   });
   const mm = msgs.map((m) => ({ sender: m.sender, text: m.text, createdAt: iso(m.atMs) }));
+  return { aix, ledger, mm };
+}
+
+/** その番の時点の5つのメーター（純関数）。申込以降・送信より前の通が無い番は null */
+export function turnMetersOf(i: TurnMetersInput): TurnMeters | null {
+  const a0 = asOfSend(i);
+  if (!a0) return null;
+  const { aix, ledger, mm } = a0;
   // ②信頼・④打った手と効き（作業員L の部品）
   const t = trustMeterOf({ entries: ledger.entries, msgs: mm, nowMs: i.sendMs });
   const fx = actionEffectOf({ entries: ledger.entries, msgs: mm });
@@ -114,6 +122,39 @@ export function turnMetersOf(i: TurnMetersInput): TurnMeters | null {
     acts: fx.map((r) => ({ k: r.kind, n: r.n, moved: r.moved, stopped: r.stopped, silent: r.silent, other: r.other, reply_med_min: r.replyMedianMin })),
     prospect: pr ? { tier: pr.tier, drop: pr.drop?.reason ?? null } : null,
   };
+}
+
+/**
+ * ④の「返事なし」の訳（#878 の点検・数だけ・メーターには入れない）。作業員L の actionEffectOf と同じ手の選び方（間にお客様の通が無い同じ種類の手は1回）で、
+ * 行動台帳 ⑦（app/lib/action-ledger.ts）が返事なし（none）にした手を分ける:
+ *   noCustomerYet＝手の後にお客様の通がまだ無い（送信の時点）／staffBetween＝お客様の通の前にスタッフの別の通（手から3分より後）が入った（台帳の決まりで none）／
+ *   other＝どちらでもない（台帳の通の読み方の違い）。12/26 04時台の --brier で ④の点が設計と逆向き寄りだった訳を数えるため
+ */
+export const LEDGER_ATTACH_WINDOW_MS = 3 * 60_000; // app/lib/action-ledger.ts の AIX_ATTACH_WINDOW_MS と同じ（export されていない）
+export type SilentWhy = { n: number; moved: number; silent: number; noCustomerYet: number; staffBetween: number; other: number };
+export function turnSilentWhyOf(i: TurnMetersInput): SilentWhy | null {
+  const a0 = asOfSend(i);
+  if (!a0) return null;
+  const at = (s: string | null | undefined) => (s ? Date.parse(s) : Number.NaN); // relation-meters の ms と同じ（台帳の at は null もある）
+  const cust = a0.mm.filter((m) => m.sender === "customer" && Number.isFinite(at(m.createdAt))).map((m) => at(m.createdAt)).sort((x, y) => x - y);
+  const staff = a0.mm.filter((m) => m.sender === "staff" && Number.isFinite(at(m.createdAt))).map((m) => at(m.createdAt));
+  const out: SilentWhy = { n: 0, moved: 0, silent: 0, noCustomerYet: 0, staffBetween: 0, other: 0 };
+  for (const k of ACTION_KINDS) {
+    const all = a0.ledger.entries.filter((e) => e.kind === k.kind && e.status === "done" && Number.isFinite(at(e.at))).sort((x, y) => at(x.at) - at(y.at));
+    const es = all.filter((e, j) => { const nx = all[j + 1]; return !nx || cust.some((c) => c > at(e.at) && c <= at(nx.at)); });
+    for (const e of es) {
+      out.n++;
+      const g = reactionGroupOf(e.customerReactionAfter);
+      if (g === "進んだ") out.moved++;
+      if (g !== "返事なし") continue;
+      out.silent++;
+      const t0 = at(e.at), c = cust.find((x) => x > t0);
+      if (c === undefined) out.noCustomerYet++;
+      else if (staff.some((s) => s > t0 + LEDGER_ATTACH_WINDOW_MS && s < c)) out.staffBetween++;
+      else out.other++;
+    }
+  }
+  return out;
 }
 
 /** 送信より前に済んだ一番新しい内覧の時刻（相談の台帳の viewing_held_at・無ければ null） */
