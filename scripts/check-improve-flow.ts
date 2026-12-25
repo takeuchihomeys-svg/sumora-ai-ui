@@ -680,6 +680,18 @@ export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["r
   return { night: String(r.day), cands: Number(r.value ?? 0), clash: Number(r.n ?? 0), decisions: Number(r.detail?.decisions ?? 0), problems: Array.isArray(r.detail?.problems) ? r.detail!.problems!.map(String) : [] };
 }
 
+/** 2026-12-26 作業員W2（#1764 ②）: バックデータの毎朝の点検の行（quality_daily backdata:*・JST の今日から9日）。一番新しい日の行と、その前の7日の行。読めなければ null（＝？）・行が無ければ空（＝赤） */
+export async function backdataFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["backdata"]> {
+  const today = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
+  const from = new Date(nowMs + 9 * 3_600_000 - 9 * 86_400_000).toISOString().slice(0, 10);
+  const { data, error } = await sb.from("quality_daily").select("day, metric, value, n, detail").like("metric", "backdata:%").eq("scope", "all").gte("day", from).order("day", { ascending: false }).limit(1000);
+  if (error) return null;
+  const rows = ((data ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: Record<string, unknown> | null }>).map((r) => ({ day: String(r.day), metric: r.metric, value: Number(r.value ?? 0), n: Number(r.n ?? 0), detail: r.detail ?? null }));
+  const last = rows.length ? rows[0].day : null;
+  const prevFrom = last ? new Date(Date.parse(`${last}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : null;
+  return { today, latest: rows.filter((r) => r.day === last), prev: rows.filter((r) => last !== null && prevFrom !== null && r.day < last && r.day >= prevFrom).map((r) => ({ day: r.day, metric: r.metric, value: r.value })) };
+}
+
 /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off の作戦の表への割り当て。scripts/strategy-builtoff-check.ts と同じ条件・同じ2回の読み（どちらも id の索引）。読めなければ null（＝？） */
 export async function strategyBuiltOffFacts(sb: SupabaseClient): Promise<FlowFacts["strategyBuiltOff"]> {
   const rowsQ = await fetchAllRowsResult<BuiltOffRow>((a, b) => sb.from("work_items").select("id,stage,switch_name,area,title").eq("stage", "built_off").order("id").range(a, b), { label: "flow strategy built_off" });
@@ -945,6 +957,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const backdata = await backdataFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1764 ②）
   const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
   const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
   // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
@@ -997,6 +1010,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examBrainNull: localBrainNullFacts(nowMs),
     examThinking,
     fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
+    backdata, // 2026-12-26 作業員W2（#1764 ②）: 近い過去の番の表のバックデータの毎朝の点検
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行

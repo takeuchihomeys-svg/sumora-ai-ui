@@ -13,6 +13,7 @@ import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAY
 import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700）
 import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)）
 import { coreRowFacts } from "../../check-improve-flow"; // 12/25 W2（#473）: 芯の物差しの行の読み
+import { backdataFacts } from "../../check-improve-flow"; // 12/26 W2（#1764 ②）: バックデータの毎朝の点検の行の読み
 import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
@@ -85,6 +86,16 @@ const green: FlowFacts = {
   examGuards: { at: "2026-12-22T19:00:00Z", typedGuards: true, counts: { aix_wrong: 233, pii: 2, promise_drop: 134 }, eff2: 69, complete: 69 },
   ruleVsBrain: { night: "2026-12-22", cands: 1, clash: 120, decisions: 30_000, problems: [] },
   fullRecord: { at: new Date(NOW - 86_400_000).toISOString(), turns: 1000, notInGuide: 20, aixFirst: 15, afterOther: 5, followup: 80, dedup: true },
+  // 12/26 W2（#1764 ②）: バックデータの毎朝の点検（12/26 の実物の形: 表の行 1226・埋まり 100%・竹内さんの番 2179 のうち表に 56%・表の後の番 0・結末の食い違い 0）
+  backdata: { today: "2026-12-23", latest: [
+    { day: "2026-12-23", metric: "backdata:rows", value: 1226, n: 1226 },
+    { day: "2026-12-23", metric: "backdata:filled", value: 100, n: 1226 },
+    { day: "2026-12-23", metric: "backdata:coverage", value: 56, n: 2179 },
+    { day: "2026-12-23", metric: "backdata:missing_turns", value: 959, n: 2179, detail: { before: 426, after: 0, inside: 533 } },
+    { day: "2026-12-23", metric: "backdata:mismatch:outcome_drift", value: 0, n: 1226 },
+    // 12/26 03時台 W2（#1736 の見張り）: AIX の番のピッカー（本番 12/26: 分母 391・鍵 372・つながらない 6）
+    { day: "2026-12-23", metric: "backdata:aix_pickers:keyed", value: 95.1, n: 391, detail: { unjoined: 6, empty: 13 } },
+  ], prev: [{ day: "2026-12-22", metric: "backdata:coverage", value: 56 }, { day: "2026-12-22", metric: "backdata:aix_pickers:keyed", value: 95.1 }] },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
@@ -1284,9 +1295,88 @@ async function coreRowReaderTest(): Promise<void> {
   assert.ok(/const coreRows = await coreRowFacts\(sb, nowMs\)/.test(src) && /\n\s+coreRows, \/\//.test(src), "collectFlowFacts の返す物に coreRows が無い");
   ok++;
 }
+// 2026-12-26 作業員W2（#1764 ②・統括役 12/26 0時台の頼み 2「落ちたら流れの点検で赤」）: 近い過去の番の表のバックデータの毎朝の点検の行
+t("バックデータの行: 集めていない／読めない＝？・行が無い／3日前／埋まり 95% より下／番の割合が5点落ちた／表の後の番／結末の食い違い 5% 超＝赤・12/26 の実物の形は緑・台帳 #1764・並びは晩の実費の行の後で研究の型の行の前", () => {
+  const K = "backdata_turns";
+  const bd = green.backdata!;
+  assert.equal(st(green, K).state, "ok");
+  assert.equal(st(green, K).why, "2026-12-23: 表の行 1226・埋まり 100%・竹内さんの番のうち表にある 56%・AIX の番のピッカー 95.1%");
+  // 12/26 03時台 W2（#1736 の見張り）: ピッカーにつながらない番が 5% 超（鎖が止まった）・鍵の割合が5点落ちた（押した記録に値が残らない）＝赤
+  const pkStale = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 88.4, n: 421, detail: { unjoined: 36 } } : r)) } }, K);
+  assert.equal(pkStale.state, "bad"); assert.match(pkStale.why, /つながらない番 36\/421/);
+  const pkDrop = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 90 } : r)) } }, K);
+  assert.equal(pkDrop.state, "bad"); assert.match(pkDrop.why, /90%（前の7日の高い時 95\.1% から 5点以上下がった/);
+  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 90.2 } : r)) } }, K).state, "ok", "鍵の割合の下がりが5点より少なければ緑");
+  assert.equal(st({ ...green, backdata: undefined }, K).state, "unknown");
+  assert.equal(st({ ...green, backdata: null }, K).state, "unknown");
+  const none = st({ ...green, backdata: { ...bd, latest: [], prev: [] } }, K);
+  assert.equal(none.state, "bad"); assert.match(none.why, /1行も無い/);
+  const old = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-20" })) } }, K);
+  assert.equal(old.state, "bad"); assert.match(old.why, /2026-12-20（3日前/);
+  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-21" })) } }, K).state, "ok", "2日前までは緑（朝の点検の前）");
+  const low = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:filled" ? { ...r, value: 94 } : r)) } }, K);
+  assert.equal(low.state, "bad"); assert.match(low.why, /埋まりが 94%/);
+  const drop = st({ ...green, backdata: { ...bd, prev: [{ day: "2026-12-20", metric: "backdata:coverage", value: 61 }] } }, K);
+  assert.equal(drop.state, "bad"); assert.match(drop.why, /61% から 5点以上/);
+  assert.equal(st({ ...green, backdata: { ...bd, prev: [{ day: "2026-12-20", metric: "backdata:coverage", value: 60.9 }] } }, K).state, "ok", "5点より少ない下がりは緑");
+  const after = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:missing_turns" ? { ...r, detail: { ...r.detail, after: 3 } } : r)) } }, K);
+  assert.equal(after.state, "bad"); assert.match(after.why, /表に無い番 3/);
+  const drift = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:mismatch:outcome_drift" ? { ...r, value: 62 } : r)) } }, K);
+  assert.equal(drift.state, "bad"); assert.match(drift.why, /62\/1226/);
+  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:mismatch:outcome_drift" ? { ...r, value: 61 } : r)) } }, K).state, "ok", "5% 以下は緑");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_night_cost_cap") + 1, "晩の試験の実費の行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.equal(row.ledgerItem, 1764, "赤は台帳 #1764 に結ぶ"); assert.deepEqual(row.kb, ["4c9a9e9a", "8a553342"]);
+});
+// 2026-12-26 作業員W2（#1764 ②）: バックデータの行の読み（quality_daily backdata:*・scope all・JST の今日から9日・新しい順・上限つき）
+async function backdataReaderTest(): Promise<void> {
+  type Row = { day: string; metric: string; value: number | null; n: number | null; detail?: Record<string, unknown> | null };
+  const fake = (o: { rows?: Row[]; err?: boolean }) => {
+    const calls: Array<{ table: string; cols: string; like: Array<[string, unknown]>; eq: Array<[string, unknown]>; gte: Array<[string, unknown]>; order: Array<[string, unknown]>; limit: number | null }> = [];
+    const sb = {
+      from(table: string) {
+        const c = { table, cols: "", like: [] as Array<[string, unknown]>, eq: [] as Array<[string, unknown]>, gte: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, limit: null as number | null };
+        calls.push(c);
+        const q = {
+          select: (cols: string) => { c.cols = cols; return q; },
+          like: (k: string, v: unknown) => { c.like.push([k, v]); return q; },
+          eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+          gte: (k: string, v: unknown) => { c.gte.push([k, v]); return q; },
+          order: (k: string, v: unknown) => { c.order.push([k, v]); return q; },
+          limit: async (n: number) => { c.limit = n; return o.err ? { data: null, error: { message: "x" } } : { data: o.rows ?? [], error: null }; },
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const at = Date.parse("2026-12-25T22:00:00Z"); // JST 12/26 07:00
+  const rows: Row[] = [
+    { day: "2026-12-26", metric: "backdata:rows", value: 1226, n: 1226, detail: null },
+    { day: "2026-12-26", metric: "backdata:coverage", value: 56, n: 2179, detail: { before: 426 } },
+    { day: "2026-12-25", metric: "backdata:coverage", value: 55, n: 2170, detail: null },
+    { day: "2026-12-18", metric: "backdata:coverage", value: 70, n: 2000, detail: null },
+  ];
+  const f = fake({ rows });
+  const got = await backdataFacts(f.sb, at);
+  assert.equal(got?.today, "2026-12-26");
+  assert.deepEqual(got?.latest.map((r) => [r.day, r.metric, r.value, r.n]), [["2026-12-26", "backdata:rows", 1226, 1226], ["2026-12-26", "backdata:coverage", 56, 2179]], "一番新しい日の行だけ");
+  assert.deepEqual(got?.prev, [{ day: "2026-12-25", metric: "backdata:coverage", value: 55 }], "前の7日（12/19〜12/25）の行だけ・8日前は入れない");
+  assert.equal(f.calls.length, 1);
+  const c = f.calls[0];
+  assert.equal(c.table, "quality_daily"); assert.deepEqual(c.like, [["metric", "backdata:%"]]); assert.deepEqual(c.eq, [["scope", "all"]]); assert.deepEqual(c.gte, [["day", "2026-12-17"]]); assert.equal(c.limit, 1000);
+  assert.deepEqual(c.order, [["day", { ascending: false }]], "新しい順（先頭が一番新しい日）");
+  assert.equal(await backdataFacts(fake({ err: true }).sb, at), null, "読めなければ null（？）");
+  assert.deepEqual(await backdataFacts(fake({ rows: [] }).sb, at), { today: "2026-12-26", latest: [], prev: [] }, "行が無ければ空（赤＝1行も無い）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/const backdata = await backdataFacts\(sb, nowMs\)/.test(src) && /\n\s+backdata, \/\//.test(src), "collectFlowFacts の返す物に backdata が無い");
+  ok++;
+}
 void (async () => {
   await reflectionReaderTest();
   await workerReaderTest();
   await coreRowReaderTest();
+  await backdataReaderTest();
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });

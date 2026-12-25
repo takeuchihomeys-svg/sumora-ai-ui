@@ -1,0 +1,61 @@
+// scripts/audit-backdata-daily.ts — バックデータの毎朝の点検（backdata:* を quality_daily に・台帳 #1764 ②・LLM 0・本文なし）
+//
+// 2026-12-26 作業員W2（竹内さん 12/26 0時「根本的な部分をちゃんと磨いて、改善していくっていう仕組みと土台を整える」・統括役 12/26 0時台の頼み 2）:
+//   数え方は scripts/lib/backdata-check.ts（純関数・試験 scripts/lib/__tests__/backdata-check.test.ts）。ここは読む・書くだけ。
+//   実行: npx tsx --env-file=.env.local scripts/audit-backdata-daily.ts [--write] [--record=<full-record の dir>]
+//     既定は数えるだけ。--write の時だけ quality_daily に backdata:* を書く（day・metric・scope で上書き）。
+//   読む: conductor_turn_vectors（鍵・時刻・段と、埋めた列の有る無しを見る列）・deal_outcomes（表の会話だけ）・竹内さんの全部の記録の表（手元 full-record の turns）
+//   軽い読み（行 1,226・台帳 300 ほど）＝朝の鎖で回してよい。落ちた時の赤は流れの点検（improve-flow-bottlenecks の backdata の詰まり）が読む。
+import { createClient } from "@supabase/supabase-js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { fetchAllRows } from "./lib/fetch-all-rows";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
+import type { BdDeal } from "./lib/turn-backdata";
+
+const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const WRITE = process.argv.includes("--write");
+
+async function main() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
+  const sb = createClient(url, key, { auth: { persistSession: false } });
+  const nowMs = Date.now();
+  const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
+
+  const cols = ["source_key", "conversation_id", "turn_at", "stage", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
+  // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（GenericStringError）＝行の型は overrideTypes で付ける（実行では this を返すだけ）
+  const selectCols: string = [...new Set(cols)].join(", ");
+  const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<CheckRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  const convs = [...new Set(rows.map((r) => r.conversation_id))];
+  const deals = new Map<string, BdDeal[]>();
+  for (let i = 0; i < convs.length; i += 50) {
+    const ds = await fetchAllRows<BdDeal & { conversation_id: string }>((a, b) => sb.from("deal_outcomes").select("conversation_id, episode_no, started_at, viewing_at, viewing_held_at, applied_at, screening_at, won_at, lost_at, result, max_stage").in("conversation_id", convs.slice(i, i + 50)).order("id").range(a, b), { label: "deal_outcomes" });
+    for (const d of ds) { if (!deals.has(d.conversation_id)) deals.set(d.conversation_id, []); deals.get(d.conversation_id)!.push(d); }
+  }
+  // 竹内さんの全部の記録の表（無い日は埋まりの分母を書かない）
+  const recDir = arg("record") || join(examCacheRoot(), "full-record");
+  const turnsFile = join(recDir, "turns.jsonl");
+  let owner: OwnerTurn[] | null = null, recordAt: string | null = null;
+  if (existsSync(turnsFile)) {
+    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as { conv: string; at: string }; return { conv: o.conv, at: o.at }; });
+    const sf = join(recDir, "summary.json");
+    if (existsSync(sf)) { const s = JSON.parse(readFileSync(sf, "utf8")) as { at?: string }; recordAt = typeof s.at === "string" ? s.at : null; }
+  }
+  const c = backdataCheckOf({ rows, ownerTurns: owner, recordAt, deals, nowMs });
+  const q = backdataQualityRows(c, day);
+  const cov = c.coverage;
+  console.log(`表の行 ${c.rows}・埋めた ${c.filled}（古い版 ${c.oldVersion}）・最後に埋めてから ${c.freshDays ?? "-"}日・表の最後の番から ${c.tableLagDays ?? "-"}日`);
+  console.log(cov ? `竹内さんの番 ${cov.owner}（記録 ${cov.recordAt ?? "-"}）のうち表にある ${cov.inTable}（${((100 * cov.inTable) / Math.max(1, cov.owner)).toFixed(1)}%）・無い番: 表の最初より前 ${cov.before}・最後より後 ${cov.after}・間 ${cov.inside}` : "竹内さんの全部の記録の表が無い＝埋まりの分母は書かない");
+  console.log(`列ごと: ${BACKDATA_CHECK_COLS.map((k) => `${k} ${c.fill[k]}`).join("・")}`);
+  const m = c.mismatch;
+  console.log(`食い違い（台帳あり ${m.checked}行）: 結末 ${m.outcomeDrift}・駅が申込の前なのに申込済み ${m.afterApply}・駅が内覧の後なのに内覧なし ${m.viewedNoViewing}・段は申込以降なのに駅が申込の前 ${m.stageAfterApply}`);
+  const p = c.pickers;
+  console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
+  if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
+  const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
+  console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);
+  if (error) process.exitCode = 1;
+}
+main().catch((e) => { console.error(`⛔ ${(e as Error).message}`); process.exitCode = 1; });
