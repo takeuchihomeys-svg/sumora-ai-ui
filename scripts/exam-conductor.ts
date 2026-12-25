@@ -300,6 +300,8 @@ let fcUsed: { day: string; at: number; n: number | null } | null = null;
  */
 // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: usd は実の払い（Claude と DeepSeek）だけ。OpenAI の分は枠の余りの内（実の支払いが増えない・
 //   月の線は W1 #1679 の試験の線）＝晩の上限には数えず、openaiUsd に別に持って記録に出す
+// 2026-12-26 統括役（W1 #1790 の続き・W1 が触らずに残した1語）: 読む欄に request_id を足す＝バッチ（batch:<id>）の Claude を llm-price の
+//   claudeUsageUsd が半額で数える（晩の上限は実の払い。バッチに出して直に戻った batchfb: と印なしは今まで通りの単価）
 let nightActual: { start: number; at: number; usd: number | null; openaiUsd: number | null } | null = null;
 async function nightActualUsdCached(nowMs = Date.now()): Promise<number | null> {
   const h = new Date(nowMs + 9 * 3600_000).getUTCHours();
@@ -315,7 +317,7 @@ async function nightActualUsdCached(nowMs = Date.now()): Promise<number | null> 
     const acc = { claudeUsd: 0, openaiUsd: 0, deepseekUsd: 0 };
     let lastId = Number.isFinite(firstId) ? firstId - 1 : NaN, done = !Number.isFinite(firstId);
     for (let p = 0; p < 40 && !done; p++) {
-      const { data, error } = await db().from("llm_usage_logs").select("id, created_at, model, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens").gt("id", lastId).like("route", "script:%").order("id", { ascending: true }).limit(1000);
+      const { data, error } = await db().from("llm_usage_logs").select("id, created_at, model, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id").gt("id", lastId).like("route", "script:%").order("id", { ascending: true }).limit(1000);
       if (error) throw new Error(error.message);
       const rows = (data ?? []) as Array<Parameters<typeof addRow>[1]>;
       for (const r of rows) { addRow(acc, r); lastId = Math.max(lastId, Number(r.id)); }
