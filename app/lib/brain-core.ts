@@ -4406,6 +4406,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         const asc = [...typedMessages].reverse().map((m) => ({ sender: m.sender, text: m.text ?? "", created_at: m.created_at }));
         const marks = SF.staleStrategyMarks({ cs: opts.strategy.closing_strategy, csAt: opts.strategy.strategy_msg_ts ?? null, messages: asc, knownNames: sentProps.map((p) => p.property_name ?? "").filter(Boolean) });
         const sl = SF.staleStrategyLine(marks);
+        materialMarks.topic_state_checked = 1; // 2026-12-25 作業員W2（#992・統括役の決め）: 確かめが動いた番の印（1行を足したかに依らない・連携の地図 read.topic_state が読む・記録だけ）
         if (sl) { customerStateBlockText += `\n\n${sl}`; materialMarks.topic_state = marks.length; materialBlocks.push({ key: "topic_state", text: sl, from: "cs" }); }
         console.log(JSON.stringify({ tag: "brain:strategy-stale", conversationId, marks: marks.map((m) => `${m.kind}:${m.name ?? "-"}`) }));
       }

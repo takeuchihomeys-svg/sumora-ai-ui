@@ -139,7 +139,7 @@ export function dutyCoverageGaps(o: { foundations: readonly string[]; duty: read
     noDuty: [...new Set(o.foundations)].filter((f) => !dutyIds.has(f)).sort(),
     orphanParts: o.ownRows.map((r) => r.key).filter((k) => !partKeys.has(k)).sort(),
     // 部品の印の脇の印（版ずれ・食い違い・外した数）は部品ではない
-    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped)$/.test(m)).sort(),
+    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped|checked)$/.test(m)).sort(), // 2026-12-25 作業員W2（#992）: _checked＝確かめが動いた番の印（部品の印ではない）
     undefinedParts: [...partKeys].filter((k) => !ownKeys.has(k)).sort(),
   };
 }

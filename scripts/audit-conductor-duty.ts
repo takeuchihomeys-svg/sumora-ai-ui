@@ -20,7 +20,8 @@ export async function liveLinkStatus(sb: SupabaseClient): Promise<(LinkStatus & 
   try {
     const rep = await runLinkageWatch(sb);
     const ids = (st: string[]) => new Set(rep.results.filter((r) => st.includes(r.status)).map((r) => r.id));
-    return { at: `${new Date().toISOString()}（今回した）`, cut: ids(["broken", "sparse"]), off: ids(["parent_off"]), unmeasured: ids(["unknown"]) };
+    // 2026-12-25 作業員W2（#992）: 数が少ない（few）行は測れない行に（見張りの記録の unmeasured と同じ）
+    return { at: `${new Date().toISOString()}（今回した）`, cut: ids(["broken", "sparse"]), off: ids(["parent_off"]), unmeasured: ids(["unknown", "few"]) };
   } catch { return null; }
 }
 

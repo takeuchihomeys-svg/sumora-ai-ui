@@ -26,9 +26,11 @@ export function weakLinksOf(
   rows: ReadonlyArray<{ id: string; status: string; why: string; fill: number | null }>,
   fields: ReadonlyArray<{ key: string; label?: string; val: number; writerOk: number; inDraft: number }>,
   ownerOf: (id: string) => string,
-): { score: number | null; measured: number; connected: number; weak: LinkWeak[]; noDenominator: Array<{ id: string; owner: string; why: string }>; onWait: Array<{ id: string; owner: string; why: string }> } {
+): { score: number | null; measured: number; connected: number; weak: LinkWeak[]; noDenominator: Array<{ id: string; owner: string; why: string }>; onWait: Array<{ id: string; owner: string; why: string }>; few: Array<{ id: string; owner: string; why: string }> } {
   // 2026-11-28 作業員L（台帳 #858・統括役の決め）: 作る側のスイッチが off（parent_off）の行は届く道の切れではなく on 待ち＝「on 待ち」の欄に分け、つながり % の分母から外す
-  const measured = rows.filter((r) => r.status !== "unknown" && r.status !== "parent_off");
+  // 2026-12-25 作業員W2（#992）: 数が少ない（few・分母が LINKAGE_MIN_DENOM 未満）行も測れた行に数えない（つながり % の分母の外・「記録に残らない」にも数えない）
+  const measured = rows.filter((r) => r.status !== "unknown" && r.status !== "parent_off" && r.status !== "few");
+  const few = rows.filter((r) => r.status === "few").map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
   const onWait = rows.filter((r) => r.status === "parent_off").map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
   const connected = measured.filter((r) => r.status === "connected").length;
   const weak: LinkWeak[] = [];
@@ -44,7 +46,27 @@ export function weakLinksOf(
   // 2026-11-29 統括役の決め（#866）: 分母を持たない道具の行（地図の fill が src none で読む側も無い＝next.measure など）は「記録に残らない」に数えない
   const toolRows = new Set(LINKAGE_MAP.filter((m) => m.fill.src === "none" && !m.readers.length).map((m) => m.id));
   const noDenominator = rows.filter((r) => r.status === "unknown" && !toolRows.has(r.id)).map((r) => ({ id: r.id, owner: ownerOf(r.id), why: r.why }));
-  return { score: measured.length ? Math.round((connected / measured.length) * 1000) / 10 : null, measured: measured.length, connected, weak, noDenominator, onWait };
+  return { score: measured.length ? Math.round((connected / measured.length) * 1000) / 10 : null, measured: measured.length, connected, weak, noDenominator, onWait, few };
+}
+
+/**
+ * 2026-12-25 作業員W2（台帳 #992 ④・統括役の決め 12/25）: 地図の「届いていない」行（切れている・空が多い＝weakLinksOf の not_delivered・地図の行だけ）を台帳の行に。
+ *   今までは self-improve の芯の行と直す一覧（coreFix）に出るだけで台帳に入らず、check-linkage --write も「記録に残らない」だけを足していた＝届いていない行に持ち主の行が無かった。
+ *   1つの題に1行: 開いている行の題にその id があれば、その題をそのまま使う（addFoundGaps が題で重ね、次の一手を足す）＝#992「連携: 届いていない3つ（read.topic_state・…）」に重ねる。
+ *   書き手の欄（writer.*）・物件オススメ→売上サポ（appeal.via_tool）は地図の行でないので入れない（芯の行には今まで通り出る）
+ */
+export function linkWeakLedgerItems(
+  weak: ReadonlyArray<LinkWeak>, openTitles: ReadonlyArray<string>, ownerOf: (owner: string, id: string) => string,
+  mapIds: ReadonlySet<string> = new Set(LINKAGE_MAP.map((r) => r.id)),
+): Array<{ title: string; owner: string; next: string; area: string }> {
+  const out: Array<{ title: string; owner: string; next: string; area: string }> = [];
+  for (const w of weak) {
+    if (w.kind !== "not_delivered" || !mapIds.has(w.id)) continue;
+    const title = openTitles.find((t) => t.includes(w.id)) ?? `連携の地図: 届いていない ${w.id}`;
+    if (out.some((x) => x.title === title)) continue;
+    out.push({ title, owner: ownerOf(w.owner, w.id), next: `check-linkage（芯③）: ${w.why.slice(0, 140)}（${w.rate ?? "—"}%）→ 作る側から読む側への届きを本番の記録で確かめて直す（#992）`, area: "土台" });
+  }
+  return out;
 }
 
 export async function checkLinkage() {
@@ -74,6 +96,7 @@ if (process.argv[1]?.endsWith("check-linkage.ts")) checkLinkage().then((r) => {
   console.log(`連携が弱い（地図のつながり ${r.score ?? "—"}%＝${r.connected}/${r.measured}・弱い所 ${r.weak.length}・低い順）`);
   console.log(`分母が無い（穴の型②・地図の行 ${r.noDenominator.length}）: ${r.noDenominator.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
   console.log(`on 待ち（作る側のスイッチが off・つながり % の分母の外・#858）${r.onWait.length}: ${r.onWait.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
+  console.log(`数が少ない（分母が少なく切れと言えない・つながり % の分母の外・#992）${r.few.length}: ${r.few.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
   if (process.argv.includes("--write")) void (async () => {
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
     const { data: open } = await sb.from("work_items").select("title").eq("origin", "found_gap").not("stage", "in", "(done,dropped)").limit(3000);
