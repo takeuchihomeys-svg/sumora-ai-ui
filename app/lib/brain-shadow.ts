@@ -56,6 +56,25 @@ export function outcomeOf(offCode: string, onCode: string, staff: ReadonlyArray<
   return { outcome: onHit && !offHit ? "closer" : offHit && !onHit ? "farther" : "same", offHit, onHit };
 }
 
+// 2026-12-25 作業員W1（台帳 #1592・統括役 12/25 4時の点検 M4/LOOP-05「影は近づいた0・遠のいた24…全部『スタッフは返信・on は AIX』の進めすぎの型」）:
+//   採点1行の決まりを1か所に（scoreShadowRuns と影の数えの台本 audit-shadow-split が同じ物を使う）。
+//   on を作れたかは on_reply_mode か on_action で見る。返信の判断は action が空＝on_action だけで見ると on＝返信 の行が採点の列に入らない
+//   （本番 12/25: on＝返信・off＝AIX の違った行は 12/09 から 47行・直近7日 28行が一度も採点されていない＝近づいた向きが数えに出られない片寄りの根）。
+//   採点の列を変えるのは SHADOW_SCORE_REPLY_ON（既定 off・brain-shadow-score-server）。前と後の数は scripts/audit-shadow-split.ts
+export const SHADOW_SCORE_CLOSE_DAYS = 3;
+export type ShadowCodesLite = { off_action?: string | null; off_reply_mode?: string | null; off_check_pattern?: string | null; on_action?: string | null; on_reply_mode?: string | null; on_check_pattern?: string | null };
+/** on のブレインの判断が行に入ったか（返信は action が空でも reply_mode がある） */
+export const shadowOnProduced = (r: ShadowCodesLite): boolean => !!(String(r.on_action ?? "").trim() || String(r.on_reply_mode ?? "").trim());
+/** 採点1行: 番の窓が閉じていない（evaluated でない）・作って3日以内は待つ＝null。番が無い・3日を過ぎた行は実際の一手なし＝unknown */
+export function shadowScoreOf(r: ShadowCodesLite & { created_at: string }, turn: { evaluated: boolean; staff: ReadonlyArray<string>; postApply: boolean } | null, nowMs: number): { outcome: ShadowOutcome; offHit: boolean | null; onHit: boolean | null; staff: string[] } | null {
+  const old = nowMs - Date.parse(r.created_at) > SHADOW_SCORE_CLOSE_DAYS * 86_400_000;
+  if (!turn?.evaluated && !old) return null;
+  const staff = turn ? [...turn.staff] : [];
+  const off = actionCodeOf({ action: r.off_action, reply_mode: r.off_reply_mode, check_pattern: r.off_check_pattern });
+  const on = actionCodeOf({ action: r.on_action, reply_mode: r.on_reply_mode, check_pattern: r.on_check_pattern });
+  return { ...outcomeOf(off, on, staff, { postApply: !!turn?.postApply }), staff };
+}
+
 // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER）: 行に provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で作り直す）。
 //   モデルの違いを差に混ぜないよう、数えは直しと provider の組ごと（provider の無い古い行は claude）
 export type ShadowProvider = "claude" | "deepseek";
@@ -67,8 +86,9 @@ export type ShadowVerdict = { switch_name: string; provider: ShadowProvider; n: 
   flipOff?: number; flipOn?: number };
 /** 数の線（直しごと・直近7日・differs かつ unknown 以外の番）。関所と朝の1枚がこの1か所を読む */
 export const SHADOW_LINES = { promoteCloserMin: 3, stopFartherMin: 2, windowDays: 7 } as const;
-export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now()): ShadowVerdict[] {
-  const since = nowMs - SHADOW_LINES.windowDays * 86_400_000;
+// 2026-12-25 作業員W1（#1592）: windowDays は数えの台本が7日以外で同じ線を当てる時だけ渡す（既定は SHADOW_LINES.windowDays＝今と同じ）
+export function shadowVerdictOf(rows: ReadonlyArray<ShadowRunLite>, nowMs: number = Date.now(), windowDays: number = SHADOW_LINES.windowDays): ShadowVerdict[] {
+  const since = nowMs - windowDays * 86_400_000;
   const by = new Map<string, ShadowRunLite[]>();
   const keyOf = (r: ShadowRunLite) => `${r.switch_name}|${providerOfRow(r.provider)}`;
   for (const r of rows) { if (Date.parse(r.created_at) < since || SHADOW_NOT_TARGET_NAMES.has(r.switch_name)) continue; const a = by.get(keyOf(r)) ?? []; a.push(r); by.set(keyOf(r), a); }
