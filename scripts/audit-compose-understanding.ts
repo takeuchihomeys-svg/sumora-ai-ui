@@ -19,6 +19,7 @@ import { decideMessageFocus, readComposeInputs, prevStaffKindOf, customerAskedNe
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { pickElementTypes, elementTypesOfText, orderTypeOf, type ElementKind } from "../app/lib/compose-order-table";
 import type { SentenceRole } from "../app/lib/takeuchi-anatomy-roles";
+import { examResultLineOf } from "./lib/exam-result-line";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -58,8 +59,8 @@ for (const f of arg("brains") ? [] : resultFiles()) {
   let txt = ""; try { txt = readFileSync(f, "utf8"); } catch { continue; }
   for (const line of txt.split("\n")) {
     if (!line.includes('"brain"')) continue;
-    const m = line.match(/^\{"id":"(q\d+)"/); if (!m || !ids.has(m[1])) continue;
-    let r: Row; try { r = JSON.parse(line) as Row; } catch { continue; }
+    // 2026-12-25 作業員W2: 前は行の頭の id（/^\{"id":"(q\d+)"/）で選び、11/24（#670）から行の先頭が {"profiles":… で答案 0番だった → JSON の id で選ぶ
+    const r = examResultLineOf<Row>(line, ids); if (!r) continue;
     if (!r.brain || !r.brain.turn_contract) continue;
     const prev = brainOf.get(r.id);
     if (!prev || (r.at ?? "") > prev.at) brainOf.set(r.id, { at: r.at ?? "", brain: r.brain, file: f });
