@@ -9,6 +9,7 @@
 //   出す物: 原因の軸×書き手×（全部・直近 N 日）／どう外れたか×書き手×期間／原因×どう外れたか／H5 の sub／H6 の決まりの名前（家族・戻すスイッチ）／
 //          repeat の aixHistory／見ていない層／例（会話の頭8字と番の時刻・JST）。本文・お客様の名前は読まない・出さない
 //   --json は番ごとの印（会話の頭8字・時刻・種類・書き手・印）を書く（本文なし・W2 と統括役の突き合わせ用）
+//   2026-12-25 作業員W1（#1727）: --json に見張りの行 id も書く（scripts/aix-layer-cross.ts が audit-aix-takeuchi-root.ts --json の根本の層と行 id で突き合わせる）
 //   竹内さんの試しの会話 YUMA（reference_yuma_test_account）は数えない
 //   --write（2026-12-25 W1・#1729 A・統括役 12/25「flipLine（行き過ぎの見張りの1行）は朝の頁に入れてよい。記録だけ」）: 行き過ぎの見張りを
 //          quality_daily の aix_flip:<先の駅の AIX>:<前の駅の AIX>（scope all／takeuchi・月ごとの先へ／遅れ）に書く。夜（JST 22〜8時）だけ（--force-day で外す）。
@@ -36,7 +37,7 @@ const jst = (t: number) => new Date(t + 9 * 3_600_000).toISOString().slice(5, 16
 const YUMA_CONV = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7";
 
 /** brain＝ブレインの AIX の鍵（返信の番は「返信」）・ph＝ブレインの段/決定論の段（H3 の組を見る）・silent＝72時間に後の手が何も無い（会話が静か） */
-type Row = { m: AixMissMark; w: WatchWriter; recent: boolean; kind: string; conv: string; at: number; brain: string; ph: string; silent: boolean };
+type Row = { id: number; m: AixMissMark; w: WatchWriter; recent: boolean; kind: string; conv: string; at: number; brain: string; ph: string; silent: boolean };
 
 async function main() {
   if (WRITE && !FORCE_DAY) {
@@ -79,7 +80,7 @@ async function main() {
     if (t.conversation_id === YUMA_CONV) continue;
     const b = watchMissInput(t, t.decision_id ? decisions.get(t.decision_id) ?? null : null, presses.get(t.conversation_id) ?? [], vocab, { turnsAt: turnsAt.get(t.conversation_id) ?? [] });
     if (!b) continue;
-    rows.push({ m: aixMissLayerOf(b.input), w: b.writer, recent: b.turnMs >= cut, kind: b.input.kind, conv: t.conversation_id.slice(0, 8), at: b.turnMs, brain: aixKeyOf(b.input.brainAix) ?? "返信", ph: `${b.input.brainPhase ?? "-"}/${b.input.customerStage ?? "-"}`, silent: !(b.input.after ?? []).some((a) => a.h > 0 && a.h <= 72) });
+    rows.push({ id: Number(t.id), m: aixMissLayerOf(b.input), w: b.writer, recent: b.turnMs >= cut, kind: b.input.kind, conv: t.conversation_id.slice(0, 8), at: b.turnMs, brain: aixKeyOf(b.input.brainAix) ?? "返信", ph: `${b.input.brainPhase ?? "-"}/${b.input.customerStage ?? "-"}`, silent: !(b.input.after ?? []).some((a) => a.h > 0 && a.h <= 72) });
   }
   const bad = rows.flatMap((r) => checkMissMark(r.m).map((p) => `${r.conv} ${p}`));
   console.log(`AIX の外れ ${rows.length}番（判断 ${decisions.size}・押した AIX の会話 ${presses.size}）・直近 ${DAYS}日 ${rows.filter((r) => r.recent).length}番・印の点検の問題 ${bad.length}${bad.length ? `（${bad.slice(0, 3).join(" / ")}）` : ""}`);
@@ -146,7 +147,7 @@ async function main() {
     console.log(`  ${g.slice(0, 40).padEnd(40)} ${xs.map((r) => `${r.conv} ${jst(r.at)}（${r.w}・${r.m.directionSub}）`).join(" / ")}`);
   }
   if (JSON_OUT) {
-    writeFileSync(JSON_OUT, rows.map((r) => JSON.stringify({ conv: r.conv, at: new Date(r.at).toISOString(), kind: r.kind, writer: r.w, cause: r.m.cause, causeSub: r.m.causeSub, direction: r.m.direction, directionSub: r.m.directionSub, hits: r.m.hits, unseen: r.m.unseen, overrideRule: r.m.overrideRule, repeatSeen: r.m.repeatSeen, stationGap: r.m.stationGap, destSeen: r.m.destSeen, firstAix: r.m.firstAix, destH: r.m.destH, brain: r.brain, notes: r.m.notes })).join("\n") + "\n", "utf8");
+    writeFileSync(JSON_OUT, rows.map((r) => JSON.stringify({ id: r.id, conv: r.conv, at: new Date(r.at).toISOString(), kind: r.kind, writer: r.w, cause: r.m.cause, causeSub: r.m.causeSub, direction: r.m.direction, directionSub: r.m.directionSub, hits: r.m.hits, unseen: r.m.unseen, overrideRule: r.m.overrideRule, repeatSeen: r.m.repeatSeen, stationGap: r.m.stationGap, destSeen: r.m.destSeen, firstAix: r.m.firstAix, destH: r.m.destH, brain: r.brain, notes: r.m.notes })).join("\n") + "\n", "utf8");
     console.log(`\n番ごとの印 ${rows.length}行 → ${JSON_OUT}`);
   }
   if (WRITE) {
