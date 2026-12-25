@@ -42,11 +42,18 @@ export function ownerIsCurrent(owner: string | null | undefined, people: Readonl
 }
 
 export type OwnerRequestRow = { id: number; stage: string; owner: string | null; next_step: string | null; owner_question_uuid?: string | null; origin?: string | null };
-export type OpenQuestion = { id: string; source_ref: string | null };
+export type OpenQuestion = { id: string; source_ref: string | null; question?: string | null };
 
-/** source_ref の「#<数字>」（#9730 は #973 ではない・全角の「＃９７３」も同じに見る） */
+/** source_ref の「#<数字>」（#9730 は #973 ではない・全角の「＃９７３」も同じに見る）
+ *  2026-12-25 統括役（19時台の見回り）: source_ref 全体が # の無い番号の並び（「5,12,45,77」「7、313」）の時も番号として読む。12/23 の問い f447b972・e78ef770 が
+ *  この形で、点検が紐づけを読めず、本当に竹内さんの答えを待っている行を「問いが無い」と赤にした（統括役がその赤を信じて12行を todo に動かしかけた）。
+ *  日付や KB の頭8字（「9/20」「701730c4」）を拾わないよう、並び以外の字が1つでもあれば並びとしては読まない */
 export function refIdsOf(sourceRef: string | null | undefined): Set<number> {
-  return new Set([...String(sourceRef ?? "").normalize("NFKC").matchAll(/#(\d+)(?!\d)/g)].map((m) => Number(m[1])));
+  const s = String(sourceRef ?? "").normalize("NFKC");
+  const ids = [...s.matchAll(/#(\d+)(?!\d)/g)].map((m) => Number(m[1]));
+  const bare = s.trim();
+  if (/^\d{1,5}(?:\s*[,、]\s*\d{1,5})*$/.test(bare)) ids.push(...bare.split(/\s*[,、]\s*/).map(Number));
+  return new Set(ids);
 }
 /** 開いた問いがその行を指しているか（問いの source_ref の #id・行の next_step の問いの頭8字・行の owner_question_uuid） */
 export function questionPointsTo(row: Pick<OwnerRequestRow, "id" | "next_step" | "owner_question_uuid">, q: OpenQuestion): boolean {
@@ -65,6 +72,9 @@ export type OwnerRequestFact = {
   unowned: Array<{ id: number; owner: string | null }>;
   /** ② waiting_owner なのに開いた問いが指していない行の id（id の順） */
   waitingNoQuestion: number[];
+  /** ② のうち、開いた問いの本文に「#<id>」が出る行と、その問いの頭8字（2026-12-25 統括役: 本文の番号だけでは指したことにしない＝受け皿として書いた番号で緑にしない。
+   *  直す人に「この問いの source_ref に #番号を足せば緑」と見せるだけ。12/24 の問い 50d09933 は本文にだけ #43・#47・#62・#126 があった） */
+  waitingHint?: Array<{ id: number; q8: string }>;
   /** 今いる人（名を1つにした物） */
   people: string[];
   openQuestions: number;
@@ -74,11 +84,17 @@ export function ownerRequestFactOf(rows: ReadonlyArray<OwnerRequestRow>, actors:
   const people = currentPeople(actors);
   const open = rows.filter((r) => !!r && (r.origin == null || r.origin === "owner_request") && !OWNER_REQUEST_CLOSED_STAGES.includes(String(r.stage)));
   const waiting = open.filter((r) => r.stage === "waiting_owner");
+  const waitingNoQuestion = waiting.filter((r) => !questions.some((q) => questionPointsTo(r, q))).map((r) => Number(r.id)).sort((a, b) => a - b);
+  const waitingHint = waitingNoQuestion.flatMap((id) => {
+    const q = questions.find((x) => [...String(x.question ?? "").normalize("NFKC").matchAll(/#(\d+)(?!\d)/g)].some((m) => Number(m[1]) === id));
+    return q ? [{ id, q8: String(q.id ?? "").slice(0, 8) }] : [];
+  });
   return {
     open: open.length,
     waiting: waiting.length,
     unowned: open.filter((r) => !ownerIsCurrent(r.owner, people)).map((r) => ({ id: Number(r.id), owner: r.owner ?? null })).sort((a, b) => a.id - b.id),
-    waitingNoQuestion: waiting.filter((r) => !questions.some((q) => questionPointsTo(r, q))).map((r) => Number(r.id)).sort((a, b) => a - b),
+    waitingNoQuestion,
+    waitingHint,
     people: [...people].sort(),
     openQuestions: questions.length,
   };
@@ -95,7 +111,11 @@ export function ownerRequestVerdict(f: OwnerRequestFact | null | undefined): { s
   })();
   const bad: string[] = [];
   if (f.unowned.length) bad.push(`① 持ち主が今いない ${f.unowned.length}行（${ex(f.unowned.map((u) => u.id))}・持ち主: ${who}）`);
-  if (f.waitingNoQuestion.length) bad.push(`② 答え待ち（waiting_owner）なのに開いた問いが指していない ${f.waitingNoQuestion.length}行（${ex(f.waitingNoQuestion)}）`);
+  if (f.waitingNoQuestion.length) {
+    const hint = f.waitingHint ?? [];
+    const hintText = hint.length ? `・うち ${hint.length}行は開いた問いの本文に #番号がある＝その問いの source_ref に #番号を足せば緑（${hint.slice(0, 4).map((h) => `#${h.id}→問い ${h.q8}`).join("・")}${hint.length > 4 ? ` ほか${hint.length - 4}` : ""}）` : "";
+    bad.push(`② 答え待ち（waiting_owner）なのに開いた問いが指していない ${f.waitingNoQuestion.length}行（${ex(f.waitingNoQuestion)}${hintText}）`);
+  }
   const base = `開いた竹内さんの頼み ${f.open}行・答え待ち ${f.waiting}行・開いた問い ${f.openQuestions}・今いる人 ${f.people.join("・")}`;
   return bad.length ? { state: "bad", why: `${bad.join("／")}（${base}）` } : { state: "ok", why: `持ち主なし 0・答え待ちは全部開いた問いを指す（${base}）` };
 }
@@ -110,7 +130,7 @@ export async function ownerRequestFacts(sb: Sb, nowMs: number): Promise<OwnerReq
   const since = new Date(nowMs - PEOPLE_WINDOW_HOURS * 3_600_000).toISOString();
   const actors = await fetchAllRowsResult<{ actor: string | null }>((a, b) => sb.from("work_log").select("actor").gte("created_at", since).not("actor", "is", null).order("id").range(a, b), { max: 20000, label: "work_log の actor（48時間）" });
   if (actors.error) throw new Error(`work_log: ${actors.error.message}`);
-  const qs = await fetchAllRowsResult<OpenQuestion>((a, b) => sb.from("owner_questions").select("id, source_ref").eq("status", "open").order("id").range(a, b), { max: 5000, label: "owner_questions の開いた問い" });
+  const qs = await fetchAllRowsResult<OpenQuestion>((a, b) => sb.from("owner_questions").select("id, source_ref, question").eq("status", "open").order("id").range(a, b), { max: 5000, label: "owner_questions の開いた問い" });
   if (qs.error) throw new Error(`owner_questions: ${qs.error.message}`);
   return ownerRequestFactOf(rows.data ?? [], (actors.data ?? []).map((r) => r.actor), qs.data ?? []);
 }

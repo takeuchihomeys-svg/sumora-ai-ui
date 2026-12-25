@@ -22,6 +22,10 @@ const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { f
 { // 問いが行を指すか
   t("source_ref の #id（#9730 は #973 でない）", refIdsOf("#973 と #996（#9730）").has(973) && refIdsOf("#973 と #996").has(996) && !refIdsOf("#9730").has(973));
   t("全角の「＃９７３」も #973", refIdsOf("台帳＃９７３").has(973) && refIdsOf(null).size === 0);
+  // 2026-12-25 統括役: 12/23 の問い f447b972・e78ef770 は source_ref が # の無い番号の並びだった（本番の形そのまま）
+  t("# の無い番号の並びも番号（f447b972 の形）", (() => { const s = refIdsOf("5,12,45,77,78,104,122,128,164,351,352,388,440,804"); return s.has(5) && s.has(12) && s.has(804) && !s.has(1) && !s.has(4) && s.size === 14; })());
+  t("読点の並び・1つだけの番号も番号", refIdsOf("7、313").has(313) && refIdsOf(" 973 ").has(973));
+  t("自己点検: 日付・KB の頭8字・字の混じった文は並びとして読まない", refIdsOf("KB 701730c4・9/20 同期").size === 0 && refIdsOf("2026-12-24 21時 竹内さん").size === 0 && refIdsOf("app/lib/line-webhook-text.ts 464・696").size === 0 && refIdsOf("5,12 の続き").size === 0);
   const q: OpenQuestion = { id: "524d96f7-1111-2222-3333-444455556666", source_ref: "台帳 #973 の答え待ち" };
   t("問いの source_ref が行の #id を持つ", questionPointsTo({ id: 973, next_step: null }, q) && !questionPointsTo({ id: 97, next_step: null }, q));
   t("行の next_step に問いの頭8字", questionPointsTo({ id: 1, next_step: "竹内さんの答え待ち（問い 524d96f7）" }, { id: q.id, source_ref: null }));
@@ -64,6 +68,14 @@ const ROWS: OwnerRequestRow[] = [
   // 自己点検: 悪い入力を止める（閉じた段に持ち主のいない行があっても赤にしない・問いが無くても答え待ちでない行は②にしない）
   const closedOnly = ownerRequestFactOf(OWNER_REQUEST_CLOSED_STAGES.map((s, i) => ({ id: 3000 + i, stage: s, owner: null, next_step: null })), ACT, []);
   t("自己点検: 閉じた段（done・dropped・on・passed）は見ない", closedOnly.open === 0 && ownerRequestVerdict(closedOnly).state === "ok");
+  // 2026-12-25 統括役: 12/24 の問い 50d09933 は source_ref に行の番号が無く、本文にだけ #43 があった（本番の形）
+  const hintQ: OpenQuestion = { id: "50d09933-aaaa-bbbb-cccc-000000000003", source_ref: "work_log の棚卸し（作業員W2 12/24）", question: "・#43 文の要素の弱い所 → compose-prod-daily が持つ\n・#473 が毎朝組む" };
+  const hinted = ownerRequestFactOf([{ id: 43, stage: "waiting_owner", owner: "統括役", next_step: null }, { id: 44, stage: "waiting_owner", owner: "統括役", next_step: null }], ACT, [hintQ]);
+  t("自己点検: 問いの本文の #番号だけでは指したことにしない（受け皿として書いた番号で緑にしない）", JSON.stringify(hinted.waitingNoQuestion) === JSON.stringify([43, 44]), hinted);
+  t("本文に #番号がある行は、直す先の問いの頭8字を出す（無い行は出さない）", JSON.stringify(hinted.waitingHint) === JSON.stringify([{ id: 43, q8: "50d09933" }]), hinted.waitingHint);
+  const hv = ownerRequestVerdict(hinted);
+  t("赤の訳に「source_ref に #番号を足せば緑」と #43→問い 50d09933", hv.state === "bad" && hv.why.includes("うち 1行は開いた問いの本文に #番号がある") && hv.why.includes("#43→問い 50d09933"), hv);
+  t("本文の無い問い（前の形の行）でも動く", JSON.stringify(ownerRequestFactOf([{ id: 43, stage: "waiting_owner", owner: "統括役", next_step: null }], ACT, [{ id: hintQ.id, source_ref: null }]).waitingHint) === "[]");
   const todoNoQ = ownerRequestFactOf([{ id: 4000, stage: "todo", owner: "統括役", next_step: null }], [], []);
   t("自己点検: 答え待ちでない行は問いが無くても②にしない・統括役は窓の外でも今いる人", todoNoQ.waitingNoQuestion.length === 0 && todoNoQ.unowned.length === 0);
 }
@@ -97,7 +109,7 @@ const fakeSb = (data: Record<string, unknown[]>, err?: string) => {
   const wi = calls.find((c) => c.table === "work_items"), wl = calls.find((c) => c.table === "work_log"), oq = calls.find((c) => c.table === "owner_questions");
   t("読み: work_items は origin=owner_request の閉じた段の外だけ", !!wi && JSON.stringify(wi.eq) === JSON.stringify([["origin", "owner_request"]]) && JSON.stringify(wi.not) === JSON.stringify([["stage", "in", "(done,dropped,on,passed)"]]) && /owner_question_uuid/.test(wi.select ?? ""), wi);
   t(`読み: work_log は ${PEOPLE_WINDOW_HOURS}時間の actor だけ`, !!wl && wl.select === "actor" && JSON.stringify(wl.gte) === JSON.stringify([["created_at", new Date(NOW - 48 * 3_600_000).toISOString()]]), wl);
-  t("読み: owner_questions は開いた問いだけ", !!oq && oq.select === "id, source_ref" && JSON.stringify(oq.eq) === JSON.stringify([["status", "open"]]), oq);
+  t("読み: owner_questions は開いた問いだけ", !!oq && oq.select === "id, source_ref, question" && JSON.stringify(oq.eq) === JSON.stringify([["status", "open"]]), oq);
   t("読み: 3回で事実（作り物の答えと同じ）", calls.length === 3 && JSON.stringify(f.waitingNoQuestion) === JSON.stringify([973, 996, 1006]) && f.unowned.length === 2, f);
   for (const tb of ["work_items", "work_log", "owner_questions"]) {
     let msg = ""; try { await ownerRequestFacts(fakeSb({}, tb).sb, NOW); } catch (e) { msg = String(e); }
