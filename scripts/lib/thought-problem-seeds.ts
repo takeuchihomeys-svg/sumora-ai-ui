@@ -26,6 +26,10 @@ export const THOUGHT_WORDS: ReadonlyArray<readonly [string, readonly string[]]> 
   ["or:estimate_next_by_stage", ["見積書を送った後", "見積の後", "見積書の後"]],
   ["or:invite_after_resolved", ["迷いが解け", "問題が無いと分か", "質問だけの番"]],
   ["or:confirm_before_add_viewing", ["内覧に足", "一緒にご案内", "足したい"]],
+  // 2026-12-25 作業員W1（#1667 ③）: 足した順番の考え3つ（second-takeuchi-thoughts の EXTRA_THOUGHTS）の語
+  ["or:check_before_estimate", ["7日以上", "古い資料", "最新の募集状況", "自分で見つけた", "確認を挟"]],
+  ["or:promise_then_aix", ["約束の返信", "確認出来次第", "作成しお送り", "約束を挟"]],
+  ["or:place_after_date_fixed", ["待ち合わせ", "日にちが決ま"]],
   ["ax:stage", ["内覧済", "内覧まだ", "内覧が決ま", "申込の経験", "申込したこと", "申込中", "審査中", "初回", "送付後", "申込から戻"]],
   ["ax:property_state", ["空室", "退去予定", "募集終了", "専任", "申込あり", "他の方の申込", "まだ見られない"]],
   ["ax:certainty", ["資料に", "確かめ", "確認した", "確認の結果", "空きが", "未確認", "分からない時"]],
@@ -156,4 +160,66 @@ export function planSeeds(o: { decisions: ReadonlyArray<SeedDecision>; thoughts:
     if (send) add({ ...base, problem_id: `seed:${kb8}:s1`, side: "yes", value: null, move: null, polarity: "must", gold_source: "owner_send", gold_record_id: send.recordId });
   }
   return { rows, decisions: o.decisions.length, withProblems: o.decisions.length - fresh.length, noThought, byThought, bySource };
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 2026-12-25 作業員W1（台帳 #1667 ③「考えと試験の問題をつなぐ（今 0）」・当てはめの輪 #1721 (e)「なぜ（基準）が同じか」の正解・
+//   統括役 12/25 4時 E8「thought_problems を試験の問題の札と同じ id で埋める」・12/25「(e)=第2の竹内の考えの id（W1）」）:
+//   上の planSeeds は問題の無い決めの種まで。試験に入っている問題（q###）は、その正解を決めた竹内さんの決め（spec.json の decisions 欄）から行にする。
+// ═════════════════════════════════════════════════════════════════════════════
+/** 試験の問題の決めの欄（spec.json: kb は8字・move は「2段:check」「AIX:estimate_sheet」「返信:…」・polarity は allow／forbid） */
+export type ExamDecisionSpec = { id: string; writer?: string | null; decisions?: ReadonlyArray<{ kb?: string | null; move?: string | null; polarity?: string | null }> | null };
+export type ExamThoughtRow = Omit<SeedRow, "status"> & { status: "in_exam" };
+export type ExamThoughtPlan = {
+  rows: ExamThoughtRow[];
+  /** 問題の数・決めの欄のある問題・行が1つでも付いた問題・従業員の正解の問題（入れない）・問題の id の形が違う */ problems: number; withDecisions: number; covered: number; employee: number; badProblemId: number;
+  /** 考えに当たらない決め（8字→問題の数）＝考えの表の穴 */ noThought: Record<string, number>;
+  /** 決めの記録（takeuchi_records の kb:<uuid>）が無い決め＝行にしない */ noRecord: string[];
+  byThought: Record<string, number>;
+  /** 同じ問題で同じ考えに当たる決めが2つ以上（表の主キー＝考え×問題なので1行に寄せた数） */ merged: number;
+};
+export const EXAM_THOUGHT_CREATED_BY = "thought-problems-exam（#1667）";
+const EXAM_PROBLEM_ID_RE = /^q\d{1,5}$/;
+/**
+ * 試験の問題（q###）→ 考え⇔問題の行（status in_exam・origin backfill）。純関数・DB なし・LLM なし。
+ *   考えは決めを根拠に持つ考え（kb_ids の先頭8字）だけ。語の表（THOUGHT_WORDS）は使わない＝正解は推測で埋めない（当たらない決めは noThought＝考えの表の穴に数える）。
+ *   向き: forbid → must_not（その手はしない）・allow → null（正解の1つ・must と言い切らない）。side は yes（その考えが当たる番）。
+ *   正解の出どころは決めの記録（decision_text・kb:<uuid> の記録の id）。記録の無い決めは noRecord（行にしない）。従業員の正解の問題（writer:"employee"）は入れない（表の CHECK と同じ線）。
+ *   同じ問題で同じ考えに当たる決めが2つ以上なら最初の1つを残し、forbid が混じる時は forbid の決めを残す（しない手の方が正解の線として強い）
+ */
+export function planExamThoughtRows(o: { specs: ReadonlyArray<ExamDecisionSpec>; thoughts: ReadonlyArray<SeedThought>; kbFull: ReadonlyMap<string, string>; recId: ReadonlyMap<string, number>; createdBy?: string }): ExamThoughtPlan {
+  const byKb = new Map<string, string[]>();
+  for (const t of o.thoughts) {
+    if (!ST2_THOUGHT_ID_RE.test(t.id)) continue;
+    for (const k of t.kb_ids) { const k8 = String(k).slice(0, 8).toLowerCase(); if (!(byKb.get(k8) ?? []).includes(t.id)) byKb.set(k8, [...(byKb.get(k8) ?? []), t.id]); }
+  }
+  const plan: ExamThoughtPlan = { rows: [], problems: o.specs.length, withDecisions: 0, covered: 0, employee: 0, badProblemId: 0, noThought: {}, noRecord: [], byThought: {}, merged: 0 };
+  for (const s of o.specs) {
+    const ds = Array.isArray(s.decisions) ? s.decisions : [];
+    if (!ds.length) continue;
+    plan.withDecisions++;
+    if (s.writer === "employee") { plan.employee++; continue; }
+    if (!EXAM_PROBLEM_ID_RE.test(String(s.id ?? ""))) { plan.badProblemId++; continue; }
+    const here = new Map<string, ExamThoughtRow>();
+    for (const d of ds) {
+      const kb8 = String(d?.kb ?? "").trim().toLowerCase().slice(0, 8);
+      if (!/^[0-9a-f]{8}$/.test(kb8)) continue;
+      const ts = byKb.get(kb8) ?? [];
+      if (!ts.length) { plan.noThought[kb8] = (plan.noThought[kb8] ?? 0) + 1; continue; }
+      const full = o.kbFull.get(kb8);
+      const rec = full ? o.recId.get(`kb:${full}`) : undefined;
+      if (!full || typeof rec !== "number") { if (!plan.noRecord.includes(kb8)) plan.noRecord.push(kb8); continue; }
+      const polarity = d?.polarity === "forbid" ? ("must_not" as const) : null;
+      for (const t of ts) {
+        const row: ExamThoughtRow = { thought_id: t, problem_id: s.id, side: "yes", value: null, kb_id: full, move: d?.move ? String(d.move) : null, polarity, gold_source: "decision_text", gold_record_id: rec, origin: "backfill", status: "in_exam", created_by: o.createdBy ?? EXAM_THOUGHT_CREATED_BY };
+        const had = here.get(t);
+        if (had) { plan.merged++; if (polarity === "must_not" && had.polarity !== "must_not") here.set(t, row); continue; }
+        here.set(t, row);
+      }
+    }
+    if (!here.size) continue;
+    plan.covered++;
+    for (const r of here.values()) { plan.rows.push(r); plan.byThought[r.thought_id] = (plan.byThought[r.thought_id] ?? 0) + 1; }
+  }
+  return plan;
 }
