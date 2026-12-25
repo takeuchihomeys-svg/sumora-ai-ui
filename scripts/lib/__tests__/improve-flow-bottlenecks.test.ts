@@ -92,7 +92,9 @@ const green: FlowFacts = {
     { day: "2026-12-23", metric: "backdata:coverage", value: 56, n: 2179 },
     { day: "2026-12-23", metric: "backdata:missing_turns", value: 959, n: 2179, detail: { before: 426, after: 0, inside: 533 } },
     { day: "2026-12-23", metric: "backdata:mismatch:outcome_drift", value: 0, n: 1226 },
-  ], prev: [{ day: "2026-12-22", metric: "backdata:coverage", value: 56 }] },
+    // 12/26 03時台 W2（#1736 の見張り）: AIX の番のピッカー（本番 12/26: 分母 391・鍵 372・つながらない 6）
+    { day: "2026-12-23", metric: "backdata:aix_pickers:keyed", value: 95.1, n: 391, detail: { unjoined: 6, empty: 13 } },
+  ], prev: [{ day: "2026-12-22", metric: "backdata:coverage", value: 56 }, { day: "2026-12-22", metric: "backdata:aix_pickers:keyed", value: 95.1 }] },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
@@ -1262,7 +1264,13 @@ t("バックデータの行: 集めていない／読めない＝？・行が無
   const K = "backdata_turns";
   const bd = green.backdata!;
   assert.equal(st(green, K).state, "ok");
-  assert.equal(st(green, K).why, "2026-12-23: 表の行 1226・埋まり 100%・竹内さんの番のうち表にある 56%");
+  assert.equal(st(green, K).why, "2026-12-23: 表の行 1226・埋まり 100%・竹内さんの番のうち表にある 56%・AIX の番のピッカー 95.1%");
+  // 12/26 03時台 W2（#1736 の見張り）: ピッカーにつながらない番が 5% 超（鎖が止まった）・鍵の割合が5点落ちた（押した記録に値が残らない）＝赤
+  const pkStale = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 88.4, n: 421, detail: { unjoined: 36 } } : r)) } }, K);
+  assert.equal(pkStale.state, "bad"); assert.match(pkStale.why, /つながらない番 36\/421/);
+  const pkDrop = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 90 } : r)) } }, K);
+  assert.equal(pkDrop.state, "bad"); assert.match(pkDrop.why, /90%（前の7日の高い時 95\.1% から 5点以上下がった/);
+  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:aix_pickers:keyed" ? { ...r, value: 90.2 } : r)) } }, K).state, "ok", "鍵の割合の下がりが5点より少なければ緑");
   assert.equal(st({ ...green, backdata: undefined }, K).state, "unknown");
   assert.equal(st({ ...green, backdata: null }, K).state, "unknown");
   const none = st({ ...green, backdata: { ...bd, latest: [], prev: [] } }, K);
