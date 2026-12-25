@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
+import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnBurstEffectOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
 import { backdataOf, backdataSrcOf } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../../../app/lib/action-ledger";
@@ -123,6 +123,14 @@ t("④の返事なしの訳: 間にスタッフの別の通が入った手・お
   const wp = turnSilentWhyOf({ ...base, sendMs: T0 + D + H })!;
   assert.ok(wp.silent >= 1 && wp.noCustomerYet === wp.silent && wp.staffBetween === 0, JSON.stringify(wp));
   assert.equal(turnSilentWhyOf({ ...base, postApply: true }), null);
+  // 直した数え方の試し: 続けて送った手も次のお客様の通への反応にする（前向きな返事＝進んだ）・まだ返事が無い手だけ返事なし
+  const bb = turnBurstEffectOf(burst)!;
+  assert.ok(bb.reclassified === wb.staffBetween && bb.silent === 0 && bb.moved >= 1, JSON.stringify(bb));
+  const b0 = turnBurstEffectOf(base)!;
+  assert.equal(b0.reclassified, 0, "台帳が反応を付けた手はそのまま");
+  assert.equal(b0.moved, turnMetersOf(base)!.acts.reduce((s, a) => s + a.moved, 0));
+  const bp = turnBurstEffectOf({ ...base, sendMs: T0 + D + H })!;
+  assert.ok(bp.silent >= 1 && bp.reclassified === 0, JSON.stringify(bp));
 });
 t("学ばない並びの点: 設計の向き（近い・守った・速い・温かい・進んだ・内覧済みほど大きい）・数の無い所は null", () => {
   const m: TurnMeters = {
