@@ -9,7 +9,7 @@
 // 今と同じ答えになる理由: rollout.stageOf は `<NAME>=on` を all・`=off` を off と読み、表が空で `<NAME>_STAGE` が無ければ env だけで決まる。
 //   既定 on の部品（`!== "off"`）は defaultStage=all で、既定 off の部品（`=== "on"`）は defaultStage=off で、今の読み手と同じ答え（テストで env の組すべてを比べる）。
 import { AsyncLocalStorage } from "node:async_hooks";
-import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, type RolloutOverride, type Stage } from "./rollout";
+import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, noteColdEmptyServed, type RolloutOverride, type Stage } from "./rollout";
 
 type Env = Record<string, string | undefined>;
 export type SwitchStageCtx = { conversationId: string | null; overrides: RolloutOverride[]; loadedAt: number; fellBack: boolean };
@@ -594,13 +594,15 @@ export async function loadOverridesSafe(
   noCtxTableOn: () => boolean = () => noCtxTableOnNow(),
 ): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); return { rows: k ?? [], fellBack: true }; };
+  // 2026-12-25 作業員W2（台帳 #1487 の続き・記録だけ）: 渡す表が2回とも落ちた後の空の控えなら cold-empty-served の ctx に数える（答えは変えない）
+  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); noteColdEmptyServed("ctx", k ?? []); return { rows: k ?? [], fellBack: true }; };
   // 冷えた起動（前に読めた表がまだ無い）の1回目だけ、待ちを COLD_PREPARE_TIMEOUT_MS まで延ばす（その実体の最初の1番だけ・2番目からは控えをすぐ返す）
   const waitMs = rolloutStaleOk() && lastKnownOverrides() === null && timeoutMs === PREPARE_TIMEOUT_MS ? COLD_PREPARE_TIMEOUT_MS : timeoutMs;
   try {
     const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), waitMs); });
     let failed = false;
     const rows = await Promise.race([load().catch(() => { failed = true; return null; }), timeout]);
+    if (rows) noteColdEmptyServed("ctx", rows);
     return rows ? { rows, fellBack: false } : fallback(failed ? "error" : "timeout");
   } catch { return fallback("error"); } finally { if (timer) clearTimeout(timer); }
 }
@@ -681,6 +683,7 @@ function noCtxTable(env: Env): RolloutOverride[] {
   if (typeof window !== "undefined") return [];
   const known = lastKnownOverrides();
   if (known === null && Date.now() - noCtxWarmAt > 60_000) { noCtxWarmAt = Date.now(); void loadRolloutOverrides().catch(() => undefined); }
+  if (known) noteColdEmptyServed("noctx", known); // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 前に読めた表が2回とも落ちた後の空なら数える
   if (!stageOn("SWITCH_NO_CTX_TABLE", null, env, known ?? [], { kind: "off" })) return [];
   return known ?? [];
 }

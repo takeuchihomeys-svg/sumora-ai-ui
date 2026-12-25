@@ -111,7 +111,7 @@ function sharedFetch(nowMs: number): Promise<RolloutOverride[]> {
 /** 試験・点検用: 読み直し中の1本があるか */
 export function rolloutReadInflight(): boolean { return !!inflight; }
 /** 試験用: 控えを消す・置く */
-export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; inflight = null; }
+export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; inflight = null; coldEmptySince = null; }
 
 /** opts.fresh: 控えを使わず必ず読み直す（見張りの cron rollout-watch 用・統括役の頼み③: 古い段から1段下げを書かない） */
 export async function loadRolloutOverrides(nowMs = Date.now(), opts?: { fresh?: boolean }): Promise<RolloutOverride[]> {
@@ -150,6 +150,7 @@ async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> 
   }
   // 読み直しで読めた時の控えの時刻は読み直した時（冷えた実体の先読みは起動の時刻の nowMs を持ったまま止まっている事がある＝古い時刻だと読めた行がすぐ「5分より古い」になる）
   cache = { at: got.retried ? nowMs + (Date.now() - t0) : nowMs, rows: got.rows };
+  coldEmptySince = null; // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 読めたら空の控えの印を消す
   return cache.rows;
 }
 /**
@@ -246,7 +247,7 @@ export const COLD_RETRY_MS = 5_000;
 const readErr = { error: 0, cold_error: 0 };
 let readErrLoggedAt = 0;
 function readFailed(nowMs: number): RolloutOverride[] {
-  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; }
+  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; if (coldEmptySince === null) coldEmptySince = Date.now(); }
   else { readErr.error++; cache = { at: nowMs, rows: cache!.rows }; }
   if (process.env.VERCEL && Date.now() - readErrLoggedAt >= 60_000) {
     readErrLoggedAt = Date.now();
@@ -256,8 +257,42 @@ function readFailed(nowMs: number): RolloutOverride[] {
 }
 /** 試験・点検用: 表の読みの失敗の回数（error＝前の行で読めた・cold_error＝前の行が無く空） */
 export function rolloutReadErrorCounts(): { error: number; cold_error: number } { return { ...readErr }; }
+/**
+ * 2026-12-25 作業員W2（台帳 #1487 の続き・記録だけ・答えは変えない）: 2回とも落ちた冷えた写し（前に読めた行が無い）は空の表を控える（readFailed）。
+ *   その後の番の読みは、控えの5秒（STALE_OK の時は前に読めた行として5分・lastKnownOverrides が [] を返す）の間、空の表＝env だけで答える。
+ *   [] は真なので loadOverridesSafe は倒れた印を付けず、read-error は落ちた読みの数で「空で答えた番の読み」の数ではない＝今は数えられない
+ *   （12/24 00:09 JST の読み直しの後〜12/25 17時の本番ログ: 2回とも落ちたのは23回・11の口・物件検索の口が多い・目で読んだ2つの写しは
+ *    1回目と2回目の読みが13分半離れた別の番に出た＝止まった実体をまたいだ見込み）。物件検索の口が読む名9つのうち6つは表 all・コードの既定 off。
+ *   番の読みが空の控えで答えた回数を [switch-stage:no-ctx] cold-empty-served に出す（本番だけ・1分に1回まで・数は写しの中の累計）。
+ *     ctx＝番の入口（loadOverridesSafe・倒れた時の前の表も含む）／now＝stageOnNow／noctx＝入れ物の外の読み（noCtxTable）／since_ms＝空の控えになってからの ms
+ *   印は readFailed の冷えた道で置き、表が読めたら消す（鍵が無い時の空・本当に空の表は印を置かない）。直し（空の控えで答えずに読み直す）は数を見てから
+ */
+let coldEmptySince: number | null = null;
+const coldEmptyServed = { ctx: 0, now: 0, noctx: 0 };
+let coldEmptyLoggedAt = 0;
+/** 今の控えが「2回とも落ちた後の空」か（印があり、控えの行が空） */
+export function rolloutColdEmptyNow(): boolean { return coldEmptySince !== null && !cache?.rows.length; }
+/** 番の読みが受け取った表（rows）が空で、今の控えが2回とも落ちた後の空なら数える（それ以外は何もしない・投げない） */
+export function noteColdEmptyServed(where: "ctx" | "now" | "noctx", rows: ReadonlyArray<unknown> | null | undefined): void {
+  try {
+    if (!rows || rows.length > 0 || !rolloutColdEmptyNow()) return;
+    coldEmptyServed[where]++;
+    if (!process.env.VERCEL || Date.now() - coldEmptyLoggedAt < 60_000) return;
+    coldEmptyLoggedAt = Date.now();
+    console.warn(coldEmptyServedLine());
+  } catch { /* 記録だけ */ }
+}
+/** cold-empty-served の1行（試験用に文を返す） */
+export function coldEmptyServedLine(nowMs = Date.now()): string {
+  const since = coldEmptySince === null ? "none" : String(Math.max(0, nowMs - coldEmptySince));
+  return `[switch-stage:no-ctx] cold-empty-served ctx=${coldEmptyServed.ctx} now=${coldEmptyServed.now} noctx=${coldEmptyServed.noctx} since_ms=${since} copy=${ROLLOUT_COPY_ID}`;
+}
+/** 試験・点検用: 空の控えで答えた番の読みの回数 */
+export function rolloutColdEmptyServedCounts(): { ctx: number; now: number; noctx: number } { return { ...coldEmptyServed }; }
 export async function stageOnNow(name: string, conversationId: string | null | undefined, defaultStage: Stage = { kind: "off" }): Promise<boolean> {
   // 2026-12-24 作業員W1（SHADOW_STAGE_ON_NOW・既定 off）: 影の比べの入れ物の中で影が上書きした名だけ、その行で読む（口は switch-stage の brainShadowOverrideOf・本番と試験は null＝今と同じ）
   const sh = (globalThis as { __brainShadowOverrideOf?: (n: string) => RolloutOverride | null }).__brainShadowOverrideOf?.(name) ?? null;
-  return stageOn(name, conversationId, process.env, sh ? [sh] : await loadRolloutOverrides(), defaultStage);
+  const rows = sh ? [sh] : await loadRolloutOverrides();
+  if (!sh) noteColdEmptyServed("now", rows); // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 空の控えで答えた数
+  return stageOn(name, conversationId, process.env, rows, defaultStage);
 }
