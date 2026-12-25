@@ -144,7 +144,8 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   ok("網: brain_fresh の網の後の null は網の null・aix_desk_consult は数えない", r3[0].screenStop && !r3[1].screenStop, JSON.stringify(r3));
   ok("網: 名札の既定は brain_full と brain_fresh・EXAM_SCREEN_ROUTES で戻せる", screenRoutes({}).join(",") === "brain_full,brain_fresh" && screenRoutes({ EXAM_SCREEN_ROUTES: "brain_full" }).join(",") === "brain_full" && screenRouteOf(fresh("x"), ["brain_full"]) === null);
   // 2026-12-09 作業員L2代目（統括役 14:27）: 正解が従業員の番の問題（守りの q187 が3本で回らず分母にだけ入った）
-  ok("従業員の番: スイッチは既定 off", !skipEmployeeOn({}) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
+  // 2026-12-24 作業員W2（#1606 の空振り・害0）: 既定 on・=off で止める
+  ok("従業員の番: スイッチは既定 on・=off で止まる", skipEmployeeOn({}) && !skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "off" }) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
   ok("従業員の番: writer:employee だけを拾う", [...employeeIdsOf([{ id: "q187", writer: "employee" }, { id: "q188", writer: "takeuchi" }, { id: "q189" }])].join(",") === "q187");
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);

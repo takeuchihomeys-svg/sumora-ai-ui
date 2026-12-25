@@ -167,6 +167,9 @@ let _sb: ReturnType<typeof createClient> | null = null;
 //   本番の調子を見る healthDb と同じ道（serviceKeyFrom: 環境のサービスの鍵 → .env.prod）で鍵を取る。どちらも無い時だけ公開キー（今まで通り）
 const db = () => (_sb ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", serviceKeyFrom(process.env, () => { try { return readFileSync(".env.prod", "utf8"); } catch { return null; } }) || (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "")));
 const readJson = <T>(f: string, d: T): T => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return d; } };
+// 2026-12-24 作業員W2（台帳 #1588・#1606）: 空振りで確かめて既定 on にした関所と判定（EXAM_ADD_SKIP_EMPLOYEE・EXAM_SPLIT_ZERO_STOP・EXAM_VERDICT_UNMEASURABLE・scripts/lib/exam-queue-usable.ts）は、
+//   傘 EXAM_QUEUE_USABLE=off で全部止まる。係の設定（config.json）の "queueUsable": "off" でも止まる（--add はどの作業ツリーの .env.local からも呼ばれる＝係と同じ置き場の1行で全部に効かせる）。env の名指しが先
+{ const q = readJson<{ queueUsable?: string }>(CONFIG, {}).queueUsable; if (q && (process.env.EXAM_QUEUE_USABLE ?? "").trim() === "") process.env.EXAM_QUEUE_USABLE = String(q); }
 
 export type ExamJob = {
   /** 2026-11-28 作業員L（#684）: --add の時の本番の余地の関所の答え（EXAM_ROOM_GATE・warn でも残す） */
@@ -942,7 +945,7 @@ async function addJob(): Promise<void> {
     // 2026-11-06 統括役（sce-on2 の見込み $0.24・実際 $0.35＝前を作った子 $0.17 が見込みに入っていなかった）: 今の main の版に前の答えが無い問題は「前を作る分」を見込む
     // 2026-11-07 統括役（弱い所 418・竹内さん「使い回して必要な試験を RAG で」・試験の統括ブレインの第1段）: 狙いの問題に近い守りを2問・1回だけ自動で足す。
     //   使い回せる（夜の基準あり・安定）を最優先・上限に入らなければ減らす。掘り（--dig）・狙いの無い依頼（RAG で選ぶ）には足さない。止める EXAM_AUTO_GUARDS=off
-    // 2026-12-09 作業員L2代目（統括役 14:27・EXAM_ADD_SKIP_EMPLOYEE=on・既定 off）: 正解が従業員の番の問題（brain-exam が回さない）は狙いと守りの候補から外す
+    // 2026-12-09 作業員L2代目（統括役 14:27・EXAM_ADD_SKIP_EMPLOYEE）: 正解が従業員の番の問題（brain-exam が回さない）は狙いと守りの候補から外す（12/24 #1606 から既定 on・=off で止める）
     const empSkip = (await import("./lib/exam-preflight")).skipEmployeeOn(process.env) && !flag("include-employee")
       ? (await import("./lib/exam-preflight")).employeeIdsOf(spec as unknown as Array<{ id: string; writer?: string | null }>) : new Set<string>();
     if (empSkip.size && job.runner === "brain-exam") {
@@ -2086,6 +2089,23 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         return L.compareLine({ ids, compared, eff: j.eff, guards: j.guards, reasons });
       } catch { return null; }
     })();
+    // 2026-12-24 作業員W2（台帳 #1606・既定 on・止める EXAM_VERDICT_UNMEASURABLE=off）: 試行の回で測れない問題（前も今も網の null・従業員の番）は分母から外す。
+    //   測れる問題が全部比べられ・測れる狙いが1問以上・測れない問題が2割まで の時だけ「確かな悪化0（試行で測れない n問…）」。悪化の数えは今まで通り比べた問題だけ。
+    //   外した問題は result の unmeasurable に残す＝自動の段上げ（night-results.autoOnCandidates）は同じスイッチの Claude の確かめで回るまで上げない
+    const um = await (async () => {
+      try {
+        const L = await import("./lib/exam-compare-line");
+        if (!L.verdictUnmeasurableOn(process.env) || !blFinal || noCompare || sureN !== 0 || cmpN >= ids.length) return null;
+        const curR = readRows(rowsFile), baseR = readRows(join(resultsDirOf(j.cwd), `${blFinal}.jsonl`));
+        const pf = await import("./lib/exam-preflight");
+        let screen = new Set<string>();
+        try { screen = new Set(pf.parseRowMarksText(readFileSync(outFile, "utf8")).filter((r) => r.screenStop).map((r) => r.id)); } catch { /* 口が読めなければ網は分からない＝外さない */ }
+        const emp = pf.employeeIdsOf(readJson<Array<{ id: string; writer?: string | null }>>(join(j.cwd, "scripts/brain-exam/spec.json"), []));
+        const r = L.unmeasurableRule({ ids, compared: comparedIds(curR, baseR), eff: j.eff, guards: j.guards, employee: emp, state: (id) => ({ cur: L.rowStateOf(curR as unknown as Array<{ id: string; error?: unknown }>, id, screen), base: L.rowStateOf(baseR as unknown as Array<{ id: string; error?: unknown }>, id, screen) }) });
+        if (r.unmeasurable.length) log(`  判定: ${r.line}${r.usable ? "（分母から外した・EXAM_VERDICT_UNMEASURABLE）" : "（使えるにしない）"}`);
+        return r;
+      } catch { return null; }
+    })();
     // 2026-11-04 作業員2（基準を merge-base にした時に読み違えない）: 比べた「前」の main の commit を結果の行に出す
     const baseCommit = readJson<{ commit?: string } | null>(join(resultsDirOf(j.cwd), `${j.label}.baseline.json`), null)?.commit;
     const baseNote = (baseCommit ? `・基準 ${baseCommit.slice(0, 7)}` : "") + (guard.note ? `・${guard.note}` : "");
@@ -2103,7 +2123,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         return i >= 0 ? r.line.slice(i) : "";
       } catch { return ""; }
     })();
-    const verdictBase = (noCompare ? `比べられない（基準の回が無い・両方で解いた 0/${ids.length}問・既定 on の判断に使わない${blFinal ? `・基準 ${blFinal}` : ""}）` : sureN == null ? "結果を読めない" : sureN === 0 ? (cl ? (cl.usable ? `確かな悪化0（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}）` : `比べた問題が少ない（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}・悪化0とは言わない・既定 on の判断に使わない）`) : cmpN < ids.length ? `比べた問題が少ない（両方で解いた ${cmpN}/${ids.length}問・悪化0とは言わない・既定 on の判断に使わない）` : `確かな悪化0（比べた ${cmpN}/${ids.length}問）`) : `確かな悪化 ${sureN}${sw ? `（${sw.sure.map((x) => `${x.id} ${x.why}`).join("／")}）` : ""}`) + (cl && sureN && cl.missNote ? `・${cl.missNote}` : "") + flakeNote + materialNote + tag + reuse + baseNote + pinNote + (j.dig ? "・掘り（--dig: 回数は --repeat のまま・揺れの切り分けと確かめ直し無し＝既定 on の判断に使わない）" : "");
+    const verdictBase = (noCompare ? `比べられない（基準の回が無い・両方で解いた 0/${ids.length}問・既定 on の判断に使わない${blFinal ? `・基準 ${blFinal}` : ""}）` : sureN == null ? "結果を読めない" : sureN === 0 ? (um?.usable ? `確かな悪化0（${um.line}）` : cl ? (cl.usable ? `確かな悪化0（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}）` : `比べた問題が少ない（${cl.line}${cl.missNote ? `・${cl.missNote}` : ""}・悪化0とは言わない・既定 on の判断に使わない）`) : cmpN < ids.length ? `比べた問題が少ない（両方で解いた ${cmpN}/${ids.length}問・悪化0とは言わない・既定 on の判断に使わない）` : `確かな悪化0（比べた ${cmpN}/${ids.length}問）`) : `確かな悪化 ${sureN}${sw ? `（${sw.sure.map((x) => `${x.id} ${x.why}`).join("／")}）` : ""}`) + (cl && sureN && cl.missNote ? `・${cl.missNote}` : "") + flakeNote + materialNote + tag + reuse + baseNote + pinNote + (j.dig ? "・掘り（--dig: 回数は --repeat のまま・揺れの切り分けと確かめ直し無し＝既定 on の判断に使わない）" : "");
     // 2026-11-06 作業員8（竹内さんの決定「試験から改善の仕方も強化・統括同士連携」・外れの自動の切り分け）: 外れた問題ごとに、どの段で道が変わったか（ブレインの生の答え→2段→場面の網→決まった書き換え→書き手→最終チェック）を記録から出す。
     //   悪化の問題は verdict に、外れの問題は全部 result の missStages に残す（持ち主の統括は連携の表・仮の表で引く）。LLM なし。止める: EXAM_MISS_STAGE=off
     const missStages = (() => {
@@ -2185,7 +2205,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
         }
       } catch (e) { log(`  弱い所の台帳: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
     }
-    finish(j, { label: j.label, owner: j.owner, switch: j.switch, only: j.only, repeat: j.repeat, reps: rp.reps, code, early, ...s, worseSure: sw?.sure ?? null, worseFlake: sw?.flake ?? null, materialDiff: sw?.material ?? null, missStages, essence, pathWorse: pw.path, essenceWorse: pw.ess, ...(wobbleIds.length ? { sameInputWobble: wobbleIds } : {}), ...(seqWorse.length ? { seqWorse } : {}), guards: j.guards ?? [], reflection: rf?.reflection ?? null, replan: rf?.replan ?? null, verdict, at: at() },
+    finish(j, { label: j.label, owner: j.owner, switch: j.switch, only: j.only, repeat: j.repeat, reps: rp.reps, code, early, ...s, worseSure: sw?.sure ?? null, worseFlake: sw?.flake ?? null, materialDiff: sw?.material ?? null, missStages, essence, pathWorse: pw.path, essenceWorse: pw.ess, ...(wobbleIds.length ? { sameInputWobble: wobbleIds } : {}), ...(seqWorse.length ? { seqWorse } : {}), ...(um?.usable ? { unmeasurable: um.unmeasurable } : {}), guards: j.guards ?? [], reflection: rf?.reflection ?? null, replan: rf?.replan ?? null, verdict, at: at() },
       `| ${at().slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict} | 合格 ${s.pass ?? "?"} | 良くなった ${s.better ?? "?"} | ${s.usd ?? "?"} |`,
       `試験 ${j.label}: ${verdict}・合格 ${s.pass ?? "?"}・良くなった ${s.better ?? "?"}・${s.usd ?? "?"}（${at().slice(5, 16).replace("T", " ")}Z）`);
     log(`  済み: ${j.label} → ${verdict}・合格 ${s.pass ?? "?"}・良くなった ${s.better ?? "?"}・費用 ${s.usd ?? "?"}`);
