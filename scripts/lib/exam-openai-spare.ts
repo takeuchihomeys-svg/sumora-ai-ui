@@ -7,7 +7,7 @@
 //   測る物: 12/23 の晩は審査の事情の網に当たる呼び出し 88回が試験の歯止めで止まり、その問題は比べに使えなかった（#1669 ③）。
 //     網に当たる呼び出しは DeepSeek には出さない（竹内さんの決め）＝余りの内だけ OpenAI へ（app/lib/llm-alt-provider.ts の examSpareTarget）。
 //   今の使用＝llm_usage_logs の gpt-%・text-embedding%（rpc llm_usage_tokens_by_model・影の止まりと同じ読み・全部の env）
-//     ＋記録の無い影の見積もり（W1 #1677 ② scripts/lib/shadow-cost-estimate.ts・12/10〜24 の影 1,028回は費用の行が無い・既定は幅の高い方）。
+//     ＋記録の無い影の見積もり（W1 #1677 ② scripts/lib/shadow-cost-estimate.ts・12/10〜24 の影 1,028回は費用の行が無い・既定は記録の1回あたり＝12/26 W2 #1680 ②・記録が少なければ幅の高い方）。
 //     竹内さんに聞いた管理画面の額があれば（EXAM_OPENAI_SPARE_USED_USD とその時刻 EXAM_OPENAI_SPARE_USED_AT）、その額＋その時刻からの記録。
 //   見込み＝前の7日の1日あたり（試験の OpenAI を除く・記録の無い影は見積もり）×区切りの終わりまでの日。
 //   歯止め: 今の使用が試験の線に届いたら回さない。線の正本は W1 #1679 の app/lib/budget-over-line.ts の openaiStopAtUsdFor("exam")
@@ -19,7 +19,8 @@
 import { openaiStopAtUsdFor } from "../../app/lib/budget-over-line";
 
 type Env = Record<string, string | undefined>;
-export type ShadowEst = { n: number; lowUsd: number; highUsd: number };
+/** recUsd＝記録のある回の1回あたり（名札ごと）で数えた額（shadow-cost-estimate の recUsd・記録が少なければ null） */
+export type ShadowEst = { n: number; lowUsd: number; highUsd: number; recUsd?: number | null };
 export type SpareFacts = {
   nowMs: number;
   periodStartMs: number;
@@ -61,7 +62,8 @@ export type SpareDecision = {
   perCallUsd: number;
   perCallFrom: "exam_p75" | "default";
   maxCalls: number;
-  est: "low" | "high";
+  /** 記録の無い影の数え方（rec＝記録の1回あたり・既定／high・low＝幅の高い方・低い方） */
+  est: "rec" | "low" | "high";
   line: string;
 };
 export const SPARE_NIGHT_MAX_USD_DEFAULT = 20;
@@ -135,8 +137,15 @@ const md = (ms: number) => { const d = new Date(ms + 9 * 3_600_000); return `${d
 /** 決め（純）。止める訳があれば hold・回数 0 */
 export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const mode = spareModeOf(env);
-  const est: "low" | "high" = lower(env.EXAM_OPENAI_SPARE_SHADOW_EST) === "low" ? "low" : "high";
-  const pick = (s: ShadowEst | null) => (s ? (est === "low" ? s.lowUsd : s.highUsd) : null);
+  // 2026-12-26 作業員W2（#1680 ②・統括役 12/26 02時「12/25 からの記録の1回あたりで・幅の高い方をやめる」）: 既定は記録の1回あたり（rec）。
+  //   区切りと前の7日の両方で記録の1回あたりが出せる時だけ rec（記録の無い回が 0 なら 0）・出せなければ幅の高い方（今まで通り・推測で安く数えない）。
+  //   EXAM_OPENAI_SPARE_SHADOW_EST=high／low で幅に戻せる
+  const wantEst = lower(env.EXAM_OPENAI_SPARE_SHADOW_EST);
+  const recOf = (s: ShadowEst | null): number | null => (!s ? null : s.n === 0 ? 0 : s.recUsd != null && Number.isFinite(s.recUsd) && s.recUsd >= 0 ? s.recUsd : null);
+  const recReady = recOf(f.shadowUnrecorded) != null && recOf(f.shadowUnrecorded7d) != null;
+  const est: "rec" | "low" | "high" = wantEst === "low" ? "low" : wantEst === "high" ? "high" : recReady ? "rec" : "high";
+  const recFellBack = wantEst !== "low" && wantEst !== "high" && !recReady;
+  const pick = (s: ShadowEst | null) => (s ? (est === "rec" ? recOf(s) : est === "low" ? s.lowUsd : s.highUsd) : null);
   const nightMax = numEnv(env, "EXAM_OPENAI_SPARE_NIGHT_MAX_USD", SPARE_NIGHT_MAX_USD_DEFAULT);
   const calls = f.examCalls7d ?? [];
   const pc = calls.length >= SPARE_PER_CALL_MIN_N ? p75(calls.map((c) => c.usd).filter((x) => x > 0)) : null;
@@ -162,7 +171,7 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const nightLeftUsd = Math.max(0, nightCapUsd - f.examTonightUsd);
   const maxCalls = Math.max(0, Math.floor(nightLeftUsd / perCallUsd + 1e-9));
   const n0 = { usedUsd, burnPerDayUsd, forecastUsd, spareUsd, nightCapUsd, nightLeftUsd, maxCalls };
-  const usedTxt = `今の使用 ${$(usedUsd)}（${f.baseUsd > 0 ? `管理画面の額 ${$(f.baseUsd)}＋その後の記録` : "記録"} ${$(f.recordedUsd)}＋記録の無い影 ${f.shadowUnrecorded!.n}回の見積もり ${$(sh)}〈${est === "high" ? "幅の高い方" : "幅の低い方"}〉）`;
+  const usedTxt = `今の使用 ${$(usedUsd)}（${f.baseUsd > 0 ? `管理画面の額 ${$(f.baseUsd)}＋その後の記録` : "記録"} ${$(f.recordedUsd)}＋記録の無い影 ${f.shadowUnrecorded!.n}回の見積もり ${$(sh)}〈${est === "rec" ? "記録の1回あたり" : est === "high" ? `幅の高い方${recFellBack ? "・記録の1回あたりは記録が少なく使えない" : ""}` : "幅の低い方"}〉）`;
   const body = `${usedTxt}・区切りの終わり（${md(f.periodEndMs)}）までの本番と裏の比べの見込み ${$(forecastUsd)}（1日 ${$(burnPerDayUsd)}×${daysLeft.toFixed(1)}日・試験の分は除く）＝余り ${$(spareUsd)}（枠 ${$(f.allowanceUsd)}×${f.stopShare}）`;
   if (stopAtUsd != null && usedUsd >= stopAtUsd) return { ...stop(`今の使用 ${$(usedUsd)} が試験の線 ${$(stopAtUsd)} に届いた（止める順 裏の比べ→試験→本番・本番を最後まで残す）`), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（今の使用が試験の線 ${$(stopAtUsd)} に届いた）` };
   if (!(spareUsd > 0)) return { ...stop("余りの見込みが無い"), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（余りの見込みが無い）` };

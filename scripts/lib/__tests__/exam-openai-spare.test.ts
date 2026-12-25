@@ -23,7 +23,7 @@ const base: SpareFacts = {
 };
 const exam7 = calls.reduce((a, c) => a + c.usd, 0);
 
-t("既定（影の見積もりは幅の高い方）: 余りの見込みが無ければ回さない", () => {
+t("記録の1回あたりが無い形の事実（前の形）は幅の高い方: 余りの見込みが無ければ回さない", () => {
   const d = decideExamSpare(base, {});
   assert.equal(d.est, "high");
   assert.equal(d.hold, true); assert.equal(d.apply, false); assert.equal(d.maxCalls, 0);
@@ -66,6 +66,29 @@ t("1晩の上限（EXAM_OPENAI_SPARE_NIGHT_MAX_USD）・1回の $ の既定と�
   assert.equal(d.maxCalls, Math.floor(5 / SPARE_PER_CALL_USD_DEFAULT));
   const d2 = decideExamSpare({ ...base, examCalls7d: [] }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
   assert.equal(d2.perCallUsd, 0.05); assert.equal(d2.maxCalls, 100);
+});
+// 2026-12-26 作業員W2（#1680 ②・統括役 12/26 02時「12/25 からの記録の1回あたりで・幅の高い方をやめる」）
+t("既定（12/26 から）: 影の記録の1回あたりがあれば、それで数える（幅の高い方をやめる）", () => {
+  const f: SpareFacts = { ...base, shadowUnrecorded: { n: 1028, lowUsd: 84.68, highUsd: 222.65, recUsd: 110 }, shadowUnrecorded7d: { n: 478, lowUsd: 39.4, highUsd: 103.5, recUsd: 51 } };
+  const d = decideExamSpare(f, {});
+  assert.equal(d.est, "rec");
+  assert.ok(Math.abs(d.usedUsd! - (53.67 + 110)) < 1e-9, `今の使用 ${d.usedUsd}`);
+  assert.ok(Math.abs(d.burnPerDayUsd! - (30 - exam7 + 51) / 7) < 1e-9, "1日あたりも記録の1回あたり");
+  assert.match(d.line, /〈記録の1回あたり〉/);
+  const h = decideExamSpare(f, { EXAM_OPENAI_SPARE_SHADOW_EST: "high" });
+  assert.equal(h.est, "high"); assert.ok(Math.abs(h.usedUsd! - (53.67 + 222.65)) < 1e-9, "名指しの high は今まで通り");
+  assert.doesNotMatch(h.line, /記録が少なく/);
+  assert.equal(decideExamSpare(f, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" }).est, "low");
+});
+t("記録の1回あたりが片方の窓で出せない時は幅の高い方に戻す（安く数えない）・記録の無い回が 0 の窓は 0", () => {
+  const f: SpareFacts = { ...base, shadowUnrecorded: { n: 1028, lowUsd: 84.68, highUsd: 222.65, recUsd: 110 }, shadowUnrecorded7d: { n: 478, lowUsd: 39.4, highUsd: 103.5, recUsd: null } };
+  const d = decideExamSpare(f, {});
+  assert.equal(d.est, "high"); assert.ok(Math.abs(d.usedUsd! - (53.67 + 222.65)) < 1e-9);
+  assert.match(d.line, /幅の高い方・記録の1回あたりは記録が少なく使えない/);
+  const d0 = decideExamSpare({ ...base, shadowUnrecorded: { n: 0, lowUsd: 0, highUsd: 0 }, shadowUnrecorded7d: { n: 0, lowUsd: 0, highUsd: 0 } }, {});
+  assert.equal(d0.est, "rec"); assert.ok(Math.abs(d0.usedUsd! - 53.67) < 1e-9);
+  const bad = decideExamSpare({ ...base, shadowUnrecorded: { n: 5, lowUsd: 1, highUsd: 2, recUsd: Number.NaN }, shadowUnrecorded7d: { n: 5, lowUsd: 1, highUsd: 2, recUsd: 1 } }, {});
+  assert.equal(bad.est, "high", "数でない recUsd は使わない");
 });
 t("管理画面の額（base）があれば、その額＋その後の記録で数える", () => {
   const d = decideExamSpare({ ...base, baseUsd: 150, recordedUsd: 5, shadowUnrecorded: { n: 0, lowUsd: 0, highUsd: 0 } }, {});

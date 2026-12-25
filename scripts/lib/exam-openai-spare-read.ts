@@ -35,7 +35,8 @@ async function rpcUsd(sb: SupabaseClient, sinceIso: string): Promise<number | nu
   }
   return usd;
 }
-const estOf = (e: { unrecordedN: number; lowUsd: number; highUsd: number } | null): ShadowEst | null => (e ? { n: e.unrecordedN, lowUsd: e.lowUsd, highUsd: e.highUsd } : null);
+// 2026-12-26 W2（#1680 ②）: 記録の1回あたりで数えた額（recUsd）も渡す（関所の既定はこちら）
+const estOf = (e: { unrecordedN: number; lowUsd: number; highUsd: number; recUsd?: number | null } | null): ShadowEst | null => (e ? { n: e.unrecordedN, lowUsd: e.lowUsd, highUsd: e.highUsd, recUsd: e.recUsd ?? null } : null);
 
 /** 関所の事実を読む。昼・枠が分からない時は skipped／null を入れて返す（決めの側で止める） */
 /**
