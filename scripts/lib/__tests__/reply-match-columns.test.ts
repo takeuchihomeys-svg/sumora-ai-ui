@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, COLUMNS, MAIN_COLUMNS, c932Columns, C932_MAIN, c932Report, c932VerdictKind, jstDayOf, inDayWindow, verdictDayValue, C932_KEPT_REASONS, C932_TEXT_REASONS, C932_PRESS_REASONS, type ColumnKey, type Cat, type C932Flip } from "../reply-match-columns";
+import { classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, COLUMNS, MAIN_COLUMNS, c932Columns, C932_MAIN, c932Report, c932VerdictKind, jstDayOf, inDayWindow, verdictDayValue, C932_KEPT_REASONS, C932_TEXT_REASONS, C932_PRESS_REASONS, C932_LATER, c932LaterFlips, type ColumnKey, type Cat, type C932Flip, type C932LaterFlip, type C932LaterB } from "../reply-match-columns";
 import type { WatchTurn } from "../reply-match-daily";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
@@ -124,8 +124,9 @@ t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { cons
   const rep = c932Report({ rows: rowsC, isTest, prodOn: PROD, mainDay: "2026-12-24", stored });
   const J = rep.json as { from: string; to: string; A: Record<string, Record<string, { judgeMatch: number; scope: number; replyMatch: number; replyTurns: number }>>; flipsA: C932Flip[]; flipsB: Array<{ id: number; kind: string; tk: boolean; test: boolean }>; B: Record<string, Record<string, { rate: number | null; hit: number; n: number }>>; kinds: Record<string, Record<string, number>>; tests: Record<string, number>; dayDiff: Record<string, number> | null };
   const cols = c932Columns(PROD);
-  t("c932 列: 全部 off／今の本番／KINDS だけ off／SAME_TEXT だけ off の順（no_both は並べない）", C932_MAIN.join() === "off,prod,no_kinds,no_same" && cols.map((x) => x.key).join() === "off,prod,no_kinds,no_same,no_both"
-    && cols[0].on.length === 0 && cols[1].on.join() === PROD.join() && cols[2].on.join() === "REPLY_MATCH_AIX_SAME_TEXT" && cols[3].on.join() === "REPLY_MATCH_AIX_BY_TEXT_KINDS" && cols[4].on.length === 0);
+  t("c932 列: 全部 off／今の本番／KINDS だけ off／SAME_TEXT だけ off／＋LATER_AIX だけ on の順（no_both は並べない）", C932_MAIN.join() === "off,prod,no_kinds,no_same,prod_later" && cols.map((x) => x.key).join() === "off,prod,no_kinds,no_same,no_both,prod_later"
+    && cols[0].on.length === 0 && cols[1].on.join() === PROD.join() && cols[2].on.join() === "REPLY_MATCH_AIX_SAME_TEXT" && cols[3].on.join() === "REPLY_MATCH_AIX_BY_TEXT_KINDS" && cols[4].on.length === 0
+    && cols[5].on.join() === "REPLY_MATCH_LATER_AIX,REPLY_MATCH_AIX_BY_TEXT_KINDS,REPLY_MATCH_AIX_SAME_TEXT" && cols[5].label === "今の本番＋LATER_AIX だけ on" && C932_LATER === "REPLY_MATCH_LATER_AIX");
   t("c932 列: 名簿に無い名前は落とし、並びは SWITCHES の順", c932Columns(["NOPE", "REPLY_MATCH_AIX_SAME_TEXT", "REPLY_MATCH_BURST_ROUTE"])[1].on.join() === "REPLY_MATCH_BURST_ROUTE,REPLY_MATCH_AIX_SAME_TEXT");
   t("c932 窓: reply_match_28d と同じ28日（主の日を含む・JST の日の境）", J.from === "2026-11-27" && J.to === "2026-12-24" && jstDayOf("2026-11-26T15:30:00Z") === "2026-11-27" && inDayWindow("2026-11-26T15:30:00Z", J.from, J.to) && !inDayWindow("2026-11-26T03:00:00Z", J.from, J.to) && !inDayWindow("2026-12-24T15:30:00Z", J.from, J.to) && inDayWindow("2026-12-24T10:00:00Z", J.from, J.to));
   const a = (sc: string, k: string) => J.A[sc][k];
@@ -147,8 +148,8 @@ t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { cons
   t("c932 保存の数と並べる: 日ごとの番の数の違い 竹内さん 0日・全体 2日", !!J.dayDiff && J.dayDiff.takeuchi === 0 && J.dayDiff.all === 2);
   const L = rep.lines;
   const idx = (s: string) => L.findIndex((l) => l.includes(s));
-  t("c932 出力の順: 窓 → 【1・2】(A) → 【1・2】(B) → 【3】(A) → 【3】(B) → 【4】(A) → 【4】(B)", [idx("窓: 2026-11-27〜2026-12-24"), idx("【1・2】(A)"), idx("【1・2】(B)"), idx("【3】(A)"), idx("【3】(B)"), idx("【4】(A)"), idx("【4】(B)")].every((v, i, xs) => v >= 0 && (i === 0 || v > xs[i - 1])));
-  t("c932 出力: 4列の判断の一致・返信の一致と 90% の数の今・揃え1・揃え2", L.includes("    竹内さん 判断の一致: 55.6%（5/9） ／ 77.8%（7/9） ／ 66.7%（6/9） ／ 66.7%（6/9）") && L.includes("    竹内さん 返信の一致: 33.3%（2/6） ／ 33.3%（2/6） ／ 33.3%（2/6） ／ 33.3%（2/6）")
+  t("c932 出力の順: 窓 → 【1・2】(A) → 【1・2】(B) → 【3】(A) → 【3】(B) → 【4】(A) → 【4】(B) → 【5】(A) LATER → 【6】(A) LATER", [idx("窓: 2026-11-27〜2026-12-24"), idx("【1・2】(A)"), idx("【1・2】(B)"), idx("【3】(A)"), idx("【3】(B)"), idx("【4】(A)"), idx("【4】(B)"), idx("【5】(A)"), idx("【6】(A)")].every((v, i, xs) => v >= 0 && (i === 0 || v > xs[i - 1])));
+  t("c932 出力: 4列の判断の一致・返信の一致と 90% の数の今・揃え1・揃え2", L.includes("    竹内さん 判断の一致: 55.6%（5/9） ／ 77.8%（7/9） ／ 66.7%（6/9） ／ 66.7%（6/9） ／ 77.8%（7/9）") && L.includes("    竹内さん 返信の一致: 33.3%（2/6） ／ 33.3%（2/6） ／ 33.3%（2/6） ／ 33.3%（2/6） ／ 33.3%（2/6）")
     && L.some((l) => l.includes("保存の値 71.1%（45番）／今の判定で数え直し 90%（9/10番）／揃え1（押さずに手打ちの一致を外れ）60%（6/10番）／揃え2（＋押した側も外れ・aix_same だけ一致）40%（4/10番）")));
   t("c932 出力: 答えが変わる番は id・会話の頭8字・場面・理由の名前だけ（お客様の文は出さない）", L.includes("    #101 c101-xxx hearing:conditions KINDS 本番=match 2本 off=judge_miss:scene") && L.some((l) => l.startsWith("    #107 test-con hearing:conditions 揃え1 exact 2026-12-10 テストの会話"))
     && !L.some((l) => /独立系|フォーマット|空いております|承知しました/.test(l)) && !JSON.stringify(rep.json).match(/独立系|フォーマット|空いております|承知しました/));
@@ -156,6 +157,8 @@ t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { cons
   // 自己点検（悪い入力）: 本番で2本とも off（env=off）なら、本番の列は全部 off と同じ・答えが変わる番は 0（数え違いで「変わる番」を作らない）
   const off = c932Report({ rows: rowsC, isTest, prodOn: [], mainDay: "2026-12-24" }).json as typeof J;
   t("c932 自己点検: 本番で2本とも off なら本番＝全部 off・変わる番 0・保存の数が無ければ並べない", off.flipsA.length === 0 && off.A.takeuchi.prod.judgeMatch === off.A.takeuchi.off.judgeMatch && off.dayDiff === null);
+  t("c932 LATER: LATER_AIX の型の番が無い窓では5列目＝今の本番・答えが変わる番 0・(B) の差 0", (J as unknown as { later: { flips: unknown[] } }).later.flips.length === 0 && a("takeuchi", "prod_later").judgeMatch === a("takeuchi", "prod").judgeMatch && a("all", "prod_later").judgeMatch === a("all", "prod").judgeMatch
+    && L.includes("    竹内さん 今の本番→＋LATER_AIX だけ on の差: 判断の一致 ±0・返信の一致 ±0・答えが変わる番 0"));
   // 同じ数え方の点検: 朝の 90% の数を書く側（self-improve measureDay・quality-daily-server.replyMatchOf）が判定 same／same_meaning の割合で、na と未判定を除くこと（書く側が変わったらここが赤＝c932 の (B) を直す）
   const ROOT = join(__dirname, "..", "..", "..");
   const qd = readFileSync(join(ROOT, "app", "lib", "quality-daily-server.ts"), "utf8"), si = readFileSync(join(ROOT, "scripts", "self-improve.ts"), "utf8"), judge = readFileSync(join(ROOT, "app", "lib", "line-watch-judge.ts"), "utf8");
@@ -163,5 +166,51 @@ t("列 all4 は 3本全部＋KINDS・主な列の最後に並ぶ", (() => { cons
   t("c932 同じ数え方: replyMatchOf は same／same_meaning の割合を 0.1 に丸める・na を除く", qd.includes(IS_MATCH) && qd.includes("Math.round((xs.filter((x) => isMatch(x.verdict)).length / xs.length) * 1000) / 10") && /from\("line_watch_turns"\)[^\n]*\.not\("verdict", "is", null\)\.neq\("verdict", "na"\)/.test(qd) && verdictDayValue(8, 9) === 88.9);
   t("c932 同じ数え方: measureDay も同じ一致で na を除き、reply_match_28d は replyCompletionOf（scope takeuchi）", si.includes(IS_MATCH) && /from\("line_watch_turns"\)[^\n]*\.not\("verdict", "is", null\)\.neq\("verdict", "na"\)/.test(si) && si.includes('metric: "reply_match_28d", scope: "takeuchi"') && si.includes("om.replyCompletionOf("));
   t("c932 理由の名簿は見張りの判定が出す名前（名前が変わったら赤）", [...C932_KEPT_REASONS, ...C932_TEXT_REASONS, ...C932_PRESS_REASONS, "same_via_mapping"].every((r) => new RegExp(`reason: (?:[a-z]+ \\? )?"${r}"`).test(judge)));
+}
+// 2026-12-25 W1 21時台（統括役「今夜の (A) の列に『今の本番＋LATER_AIX だけ on』を足し、reply_match_28d の今の数との差と、差になった番の数を出してください。竹内さんの番と全部の番の両方です」・文は作り物・DB なし）
+{
+  const PROD = ["REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT"];
+  const D = "2026-12-10T03:00:00Z";
+  const c = (id: number, o: Partial<R>): R => row(id, { customer_turn_at: D, customer_last_at: D, scene_key: "proposing:send", ...o });
+  const press = [{ aix_type: "property_send", at: D, burst: false }];
+  const said = [{ text: "承知しました！！", at: D, burst: true }];
+  const rowsL: R[] = [
+    c(201, { verdict: "same", verdict_detail: vd({ reason: "text_match" }), staff_texts: said, staff_aix: press }), // 竹内さん・同じ中身の返信の後に次の手の AIX＝LATER だけが一致に
+    c(202, { verdict: "same_meaning", verdict_detail: { staff_writer: "employee", reason: "text_match" }, staff_texts: said, staff_aix: press }), // 従業員・同じ型
+    c(203, { verdict: "same", verdict_detail: vd({ reason: "text_but_aix" }), staff_aix: press }), // 理由が text_but_＝LATER の外（外れのまま）
+    c(204, { conversation_id: "test-conv-later", verdict: "same", verdict_detail: vd({ reason: "text_match" }), staff_texts: said, staff_aix: press }), // テストの会話: (A) は数えない・(B) は数える
+    c(205, { verdict: "different", verdict_detail: vd({ reason: "text_match" }), staff_aix: press }), // 判定が外れ＝LATER の外
+    c(206, { verdict: "same", verdict_detail: vd({ reason: "text_match" }), staff_texts: said }), // AI もスタッフも返信で一致（どの列でも一致）
+    c(207, { customer_turn_at: "2026-11-26T03:00:00Z", verdict: "same", verdict_detail: vd({ reason: "text_match" }), staff_texts: said, staff_aix: press }), // 窓の前（数えない・並べない）
+  ];
+  const rep = c932Report({ rows: rowsL, isTest, prodOn: PROD, mainDay: "2026-12-24" });
+  type JL = { A: Record<string, Record<string, { judgeMatch: number; scope: number; judgeRate: number | null; replyMatch: number; replyTurns: number; replyRate: number | null }>>; B: Record<string, Record<string, { rate: number | null; hit: number; n: number }>>; later: { label: string; on: string[]; recountOn: string[]; flips: C932LaterFlip[]; B: Record<string, C932LaterB> } };
+  const J = rep.json as unknown as JL;
+  const a = (sc: string, k: string) => J.A[sc][k];
+  t("c932 LATER (A) 竹内さん: 判断の一致 本番 1/4 → ＋LATER 2/4（201 だけが変わる）・返信の一致は動かない 1/1", a("takeuchi", "prod").judgeMatch === 1 && a("takeuchi", "prod").scope === 4 && a("takeuchi", "prod_later").judgeMatch === 2 && a("takeuchi", "prod_later").scope === 4
+    && a("takeuchi", "prod").replyMatch === 1 && a("takeuchi", "prod").replyTurns === 1 && a("takeuchi", "prod_later").replyMatch === 1 && a("takeuchi", "prod_later").replyTurns === 1);
+  t("c932 LATER (A) 全体: 本番 1/5 → 3/5（201・202）・LATER は KINDS／SAME_TEXT の列を動かさない", a("all", "prod").judgeMatch === 1 && a("all", "prod").scope === 5 && a("all", "prod_later").judgeMatch === 3 && a("all", "no_kinds").judgeMatch === 1 && a("all", "off").judgeMatch === 1);
+  t("c932 LATER (A) 答えが変わる番: 201（竹内さん）・202（従業員）だけ＝判断の外れ（aix_as_reply）→一致・text_but_ の番・判定が外れ・テストの会話・窓の外は出ない", J.later.flips.map((x) => x.id).join() === "201,202" && J.later.flips[0].tk && !J.later.flips[1].tk
+    && J.later.flips.every((x) => x.prod === "judge_miss:aix_as_reply" && x.later === "match") && J.later.flips[0].conv === "c201-xxx" && J.later.flips[0].scene === "proposing:send");
+  const lb = (sc: string) => J.later.B[sc];
+  t("c932 LATER (B): LATER_AIX だけ on で数え直しても今と同じ（差 0・差になった番 0）＝見張りの判定はスイッチを読まない", lb("takeuchi").on.rate === J.B.takeuchi.now.rate && lb("takeuchi").on.rate === 80 && lb("takeuchi").diffRate === 0 && lb("takeuchi").diffTurns === 0
+    && lb("all").on.rate === J.B.all.now.rate && lb("all").on.rate === 83.3 && lb("all").diffRate === 0 && lb("all").diffTurns === 0
+    && J.later.recountOn.join() === "REPLY_MATCH_LATER_AIX,REPLY_MATCH_AIX_BY_TEXT_KINDS,REPLY_MATCH_AIX_SAME_TEXT"); // 数え直しは本当に LATER_AIX を on にして回した
+  t("c932 LATER (B): (A) で答えが変わる番は (B) では今も一致（テストの会話も入れる）竹内さん 2/2（テスト 1）・全体 3/3", lb("takeuchi").inB.n === 2 && lb("takeuchi").inB.match === 2 && lb("takeuchi").inB.tests === 1 && lb("all").inB.n === 3 && lb("all").inB.match === 3 && lb("all").inB.tests === 1);
+  t("c932 LATER (B) 参考: (B) の今で同じ番を外れにすると 竹内さん 40%（2/5）・全体 33.3%（2/6）", lb("takeuchi").asMiss.rate === 40 && lb("takeuchi").asMiss.hit === 2 && lb("takeuchi").asMiss.n === 5 && lb("all").asMiss.rate === 33.3 && lb("all").asMiss.n === 6);
+  const L = rep.lines;
+  t("c932 LATER 出力: 5列目・差の行・(B) の数え直しの行・【5】【6】の一覧（id・会話の頭8字・場面だけ）", L.includes("    竹内さん 判断の一致: 25%（1/4） ／ 25%（1/4） ／ 25%（1/4） ／ 25%（1/4） ／ 50%（2/4）")
+    && L.includes("    竹内さん 今の本番→＋LATER_AIX だけ on の差: 判断の一致 +25pt・返信の一致 ±0・答えが変わる番 1") && L.includes("    全体 今の本番→＋LATER_AIX だけ on の差: 判断の一致 +40pt・返信の一致 ±0・答えが変わる番 2")
+    && L.includes("    竹内さん LATER_AIX だけ on で数え直し: 80%（4/5番）（今との差 ±0・差になった番 0＝見張りの判定はスイッチを読まない）・(A) で答えが変わる番は (B) で一致 2/2番（テストの会話 1）・参考 (B) の今で同じ番を外れにすると 40%（2/5番）")
+    && L.includes("  【5】(A) 今の本番＋LATER_AIX だけ on で答えが変わる竹内さんの番 1") && L.includes("    #201 c201-xxx proposing:send 本番=judge_miss:aix_as_reply ＋LATER=match") && L.includes("  【6】(A) 今の本番＋LATER_AIX だけ on で答えが変わる全体の番 2")
+    && !L.some((l) => /承知しました/.test(l)) && !JSON.stringify(rep.json).includes("承知しました"));
+  t("c932 LATER env は呼んだ後に戻る", ["REPLY_MATCH_LATER_AIX", "REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT"].every((k) => process.env[k] === undefined));
+  // 自己点検（悪い入力）: 本番で LATER_AIX が既に on なら、5列目＝今の本番（答えが変わる番を作らない）・名前にそう書く
+  const already = c932Report({ rows: rowsL, isTest, prodOn: [...PROD, "REPLY_MATCH_LATER_AIX"], mainDay: "2026-12-24" }).json as unknown as JL;
+  t("c932 LATER 自己点検: 本番で既に on なら5列目＝今の本番・変わる番 0・名前に「本番で既に on」", already.later.flips.length === 0 && already.A.takeuchi.prod_later.judgeMatch === already.A.takeuchi.prod.judgeMatch && already.A.takeuchi.prod.judgeMatch === 2 && /本番で既に on/.test(already.later.label));
+  // 自己点検（部品）: c932LaterFlips は pick の外を出さず、同じ答えの番を出さない
+  const m: Cat = { kind: "match" }, jm: Cat = { kind: "judge_miss", cause: "aix_as_reply" };
+  const lf = c932LaterFlips([{ id: 1, conversation_id: "x1", scene_key: null }, { id: 2, conversation_id: "x2" }, { id: 3, conversation_id: "x3" }], [jm, jm, m], [m, m, m], [true, false, true], (i) => i !== 1);
+  t("c932 LATER 部品: pick の外（2）と同じ答え（3）は出さない・場面が無ければ「場面なし」", lf.map((x) => x.id).join() === "1" && lf[0].scene === "場面なし" && lf[0].prod === "judge_miss:aix_as_reply" && lf[0].later === "match");
 }
 console.log(`reply-match-columns: ${n} 件 OK`);
