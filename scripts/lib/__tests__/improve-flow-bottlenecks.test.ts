@@ -99,6 +99,8 @@ const green: FlowFacts = {
     { id: 12, stage: "waiting_owner", owner: "統括役", next_step: "問い 1a2b3c4d の答え待ち" },
     { id: 13, stage: "waiting_owner", owner: "作業員W1", next_step: null },
   ], ["作業員W1", "作業員W2"], [{ id: "1a2b3c4d-0000-0000-0000-000000000000", source_ref: null }, { id: "5e6f7a8b-0000-0000-0000-000000000000", source_ref: "#13 の決め" }]),
+  // 12/25 W2（#1721）: 当てはめの輪の晩ごとの1行（5時間前・120番×2段・返信の型の1つ目 P0 30% → P4 41%・読めない答え 2）
+  fitLoop: { last: { at: new Date(NOW - 5 * 3_600_000).toISOString(), night: "2026-12-22", v: "fit-v1", sys: "sys-v1", model: "gpt-6.2-sol", steps: ["P0", "P4"], turns: 120, calls: 240, usd: 3.1, parseFail: 2, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 }, P4: { kind1: 41, kind3: 70, button1: 60, bp1: 30, path1: 70 } } }, runs: 1 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1095,6 +1097,25 @@ t("#1723: 持ち主が今いない竹内さんの頼み・問いのない答え�
   assert.match(row.must, /直近48時間に work_log に出た人＋統括役/);
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/const ownerRequest = await ownerRequestFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+ownerRequest, \/\//.test(src), "collectFlowFacts の返す物に ownerRequest が無い");
+});
+// 2026-12-25 作業員W2（#1721・P0 当てはめの輪・KB 52a707ff）: 晩ごとの1行が古い・番が少ない・読めない答えが多い＝赤・まだ回っていない＝？・位置と結ぶ台帳・collectFlowFacts の読み
+t("#1721: 当てはめの輪の晩ごとの1行（36時間より古い・30番未満・読めない答え2割超＝赤・まだ回っていない＝？）・頼みの管理の行の後・台帳 #1721 に結ぶ", () => {
+  const K = "fit_loop_nightly";
+  assert.equal(st(green, K).state, "ok", st(green, K).why);
+  assert.match(st(green, K).why, /^2026-12-22 の晩 120番・240回 \$3\.1・返信の型の1つ目 P4 41%（P0 30%）・読めない答え 2$/);
+  const last = green.fitLoop!.last!;
+  const old = st({ ...green, fitLoop: { last: { ...last, at: new Date(NOW - 37 * 3_600_000).toISOString() }, runs: 1 } }, K);
+  assert.equal(old.state, "bad"); assert.match(old.why, /当てはめの輪が 37時間 回っていない（線 36時間）/);
+  assert.equal(st({ ...green, fitLoop: { last: { ...last, turns: 12 }, runs: 1 } }, K).state, "bad", "途中で止まった回");
+  assert.equal(st({ ...green, fitLoop: { last: { ...last, parseFail: 60 }, runs: 1 } }, K).state, "bad", "読めない答え 60/240");
+  assert.equal(st({ ...green, fitLoop: null }, K).state, "unknown"); assert.equal(st({ ...green, fitLoop: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("owner_request_managed") + 1, "頼みの管理の行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.equal(row.ledgerItem, 1721, "赤は台帳 #1721（当てはめの輪）に結ぶ"); assert.deepEqual(row.kb, ["52a707ff", "f5a47e76"]);
+  assert.match(row.must, /36時間以内・数えた番が 30番以上・読めない答えが 20% 以下/);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/\n\s+fitLoop: fitLoopFacts\(examCacheRoot\(\)\), \/\//.test(src), "collectFlowFacts の返す物に fitLoop が無い");
 });
 // 2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 作業員の読み（workerFacts）は 1,000行で切れず・並び付きの頁読み・名は normalizeActor（偽の DB で）
 async function workerReaderTest(): Promise<void> {
