@@ -203,7 +203,7 @@ const root = join(__dirname, "..", "..", "..");
 const SELF = "app/lib/__tests__/regex-lost-backslash.test.ts";
 // 2026-12-25 作業員W1（統括役 19時の答え 10）: compose-gold の2つ（lost_s_class・lost_s_quant）は W2 d65d04e8f で直って main に入った＝名簿から外した（戻ったら赤）
 const ALLOW: Record<string, string> = {
-  "scripts/lib/exam-conductor-core.ts:lost_s_class": "試験の鎖（W2）の直し待ち・2026-12-24 報告",
+  // 2026-12-25 作業員W2: exam-conductor-core の lost_s_class は 11936c4cc の残りの作り直し（今の main の上・#1725 の名簿の続き）で直した＝名簿から外した（戻ったら赤）
   "scripts/exam-handoff.ts:lost_s_quant": "わざと（digest.rk の shadow の印 s・app/lib/brain-recheck.ts recheckDigest）",
 };
 const EXTS = new Set([".ts", ".tsx", ".js", ".cjs", ".mjs"]);
