@@ -1,6 +1,8 @@
 // scripts/lib/aix-root-block.ts — 毎朝の self-improve の1ブロック「AIX のボタン・ピッカー: 竹内さんの押した物 vs ブレインの予測」（読むだけ）
 // 2026-12-10 作業員D（竹内さん 12/10 17:50 KB 8f01c623・基準 KB 76c249e0）。夜の数えは scripts/audit-aix-takeuchi-root.ts（quality_daily aix_match:*・aix_root:*・aix_retire:count）。
 //   出す: 一致率（竹内さん・前日比／他のスタッフは参考）・ピッカーの一致率・上位の原因5つ（竹内さんの番・staff_only は外す）・退役の案の件数・遡りの進み。
+import { aixFlipLines, type FlipQd } from "./aix-flip-watch";
+
 export type AixQd = { day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> | null };
 
 const TYPE_RE = /^aix_root:([a-z_]+):(.+)$/;
@@ -52,12 +54,15 @@ export function aixTextWeakLines(rows: ReadonlyArray<AixQd>, top = 5): string[] 
 export async function aixRootBlock(sb: { from: (t: string) => any }): Promise<string[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const since = new Date(Date.now() - 6 * 86400_000).toISOString().slice(0, 10);
   const q = () => sb.from("quality_daily").select("day,metric,scope,value,n,detail");
-  const [a, b, c, e, tw] = await Promise.all([
+  const [a, b, c, e, tw, fl] = await Promise.all([
     q().eq("metric", "aix_match:all").gte("day", since).limit(50),
     q().like("metric", "aix\\_root:%").eq("scope", "takeuchi").gte("day", since).limit(600),
     q().eq("metric", "aix_retire:count").gte("day", since).limit(10),
     q().eq("metric", "aix_root:progress").order("day", { ascending: false }).limit(1),
     q().like("metric", "aix\\_text\\_weak:%").eq("scope", "takeuchi").gte("day", since).limit(600),
+    // 2026-12-25 作業員W1（#1729 A）: 行き過ぎの見張り（夜 scripts/aix-miss-layers.ts --write・組3×書き手2×7晩＝42行まで・記録だけ）
+    q().like("metric", "aix\\_flip:%").gte("day", since).limit(100),
   ]);
-  return [...aixRootLines([a, b, c, e].flatMap((x) => (x.data ?? []) as AixQd[])), ...aixTextWeakLines((tw.data ?? []) as AixQd[])];
+  const flErr = fl.error ? String(fl.error.message ?? fl.error) : null;
+  return [...aixRootLines([a, b, c, e].flatMap((x) => (x.data ?? []) as AixQd[])), ...aixTextWeakLines((tw.data ?? []) as AixQd[]), ...aixFlipLines((fl.data ?? []) as FlipQd[], { readError: flErr })];
 }

@@ -54,6 +54,9 @@ export function qualityChainNightSteps(env: Record<string, string | undefined> =
     { name: "最終チェックの健康（quality_daily fc_health:*・#1719）", args: ["scripts/audit-final-check-health.ts", "--days=7", "--write"], timeoutMin: 10 },
     { name: "AIX の文が弱いボタン（quality_daily aix_text_weak:*・#1719）", args: ["scripts/audit-aix-text-weak.ts", "--days=30", "--write"], timeoutMin: 10 },
     { name: "下書きの頭のかしこまりの足し（quality_daily opener:*・#1719）", args: ["scripts/audit-opener-adders.ts", "--days=30", "--write"], timeoutMin: 10 },
+    // 2026-12-25 作業員W1（#1729 A・統括役 12/25「flipLine（行き過ぎの見張りの1行）は朝の頁に入れてよい。記録だけ」）: 見張りの AIX の外れの全部から、
+    //   組ごと・月ごとの先へ（skip の形）／遅れ（behind）を書く（scripts/lib/aix-flip-watch.ts・朝は aix-root-block・昨夜書いたかは quality-chain-health の NIGHT_JOBS）
+    { name: "AIX の順番の行き過ぎの見張り（quality_daily aix_flip:*・#1729 A・記録だけ）", args: ["scripts/aix-miss-layers.ts", "--write"], timeoutMin: 10 },
   ];
 }
 /** 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回しの上限（分）。段の時間の上限はこれ＋8分（回しきれない分は次の晩・state は20本ごとと終わりに書く） */
