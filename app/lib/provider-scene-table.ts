@@ -24,7 +24,11 @@ export const SCENE_LINE = {
 } as const;
 
 export type BrainAnswer = { mode: "aix" | "reply"; action: string | null };
-/** 影の出力（OpenAI の生の答え）からブレインの道を読む。読めなければ null（数えない） */
+const keyText = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+/** 影の出力（OpenAI の生の答え）からブレインの道を読む。読めなければ null（数えない）
+ *  2026-12-26 作業員W1（統括役の頼み・#1765 の後）: AIX の種類は aix の欄を先に読む。action は一手の説明の文で、
+ *  16日の影で AIX を選んだ 606件のうち action に種類 0・aix に 492（残り 114 は aix が null）＝action だけ読むと AIX の答えが当たりに数えられなかった。
+ *  aix の無い古い形の行は今までどおり action を読む */
 export function shadowBrainAnswerOf(output: string | null | undefined): BrainAnswer | null {
   const s = String(output ?? "").trim();
   if (!s) return null;
@@ -32,10 +36,10 @@ export function shadowBrainAnswerOf(output: string | null | undefined): BrainAns
   const i = body.indexOf("{"), j = body.lastIndexOf("}");
   if (i < 0 || j <= i) return null;
   try {
-    const o = JSON.parse(body.slice(i, j + 1)) as { reply_mode?: unknown; action?: unknown };
+    const o = JSON.parse(body.slice(i, j + 1)) as { reply_mode?: unknown; aix?: unknown; action?: unknown };
     const mode = String(o.reply_mode ?? "").trim();
     if (!mode) return null;
-    return mode === "aix" ? { mode: "aix", action: typeof o.action === "string" && o.action.trim() ? o.action.trim() : null } : { mode: "reply", action: null };
+    return mode === "aix" ? { mode: "aix", action: keyText(o.aix) ?? keyText(o.action) } : { mode: "reply", action: null };
   } catch { return null; }
 }
 

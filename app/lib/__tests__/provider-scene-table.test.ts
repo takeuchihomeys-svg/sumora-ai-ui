@@ -9,6 +9,26 @@ assert.deepEqual(shadowBrainAnswerOf('前置き {"reply_mode":"auto_reply","acti
 assert.equal(shadowBrainAnswerOf(""), null);
 assert.equal(shadowBrainAnswerOf("{壊れた"), null);
 assert.equal(shadowBrainAnswerOf('{"action":"x"}'), null);
+// 2026-12-26 作業員W1: 本番の影の答えの形（aix に種類・action は一手の説明の文）。AIX の種類は aix を先に読む（値は作り物）
+const realShape = (aix: string | null, action: string, mode = "aix") => JSON.stringify({ reply_mode: mode, aix, action, reason: "作り物の理由" });
+assert.deepEqual(shadowBrainAnswerOf(realShape("property_check_result", "空室と初期費用の確認の結果を送る")), { mode: "aix", action: "property_check_result" });
+assert.deepEqual(shadowBrainAnswerOf("```json\n" + realShape("viewing_invite", "内覧の日を聞く") + "\n```"), { mode: "aix", action: "viewing_invite" });
+// aix が null・空・欄が無い（古い形）は action を読む
+assert.deepEqual(shadowBrainAnswerOf(realShape(null, "estimate_sheet")), { mode: "aix", action: "estimate_sheet" });
+assert.deepEqual(shadowBrainAnswerOf(realShape("  ", "estimate_sheet")), { mode: "aix", action: "estimate_sheet" });
+// 返信の道は aix に種類が書いてあっても返信（本番の影に3件ある形）
+assert.deepEqual(shadowBrainAnswerOf(realShape("property_send", "候補を送ると伝える", "auto_reply")), { mode: "reply", action: null });
+// 構造: 同じ番で、Claude・スタッフが property_check_result の時、影の AIX が当たりに数えられる（前の読みでは action の文を種類として比べて外れだった）
+{
+  const A = (a: string) => ({ mode: "aix" as const, action: a });
+  const shadow = shadowBrainAnswerOf(realShape("property_check_result", "空室と初期費用の確認の結果を送る"));
+  const p = scenePairOf({ scene: "s", at: "t", shadow, claude: A("property_check_result"), truth: A("property_check_result") })!;
+  assert.equal(p.openaiOk, true);
+  assert.equal(p.agree, true);
+  // 悪い入力の自己点検: aix が null で action が説明の文だけ（種類を選んでいない）＝外れのまま
+  const vague = shadowBrainAnswerOf(realShape(null, "確認の結果を送る"));
+  assert.equal(scenePairOf({ scene: "s", at: "t", shadow: vague, claude: A("property_check_result"), truth: A("property_check_result") })!.openaiOk, false);
+}
 
 // ② スタッフの実際
 assert.equal(staffTruthOf({ matched: null, actual_aix_type: null }), null);
