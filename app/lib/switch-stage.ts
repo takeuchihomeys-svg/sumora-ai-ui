@@ -502,6 +502,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_MOVEIN_ABOUT_PICKER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さん 58ae93f3・KB【決定】P1）: 退去予定でない物件の入居日の問い→場面の証拠 about_move_in・now（AIX 物件について→入居日について を直接・確認の約束を挟まない）・退去予定は今まで通り（aix-movein-about.ts）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "AIX_TEMPLATE_VERBATIM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん KB 1eba4f39）: AIX の続きの決まった文（②申込時フォーマット（続き）等）は AI 最適化で書き直さずテンプレートの文のまま（aix-template-verbatim.ts）
+  { name: "PICKER_SUGGEST_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-25 作業員W1（台帳 #1664・AI 提案 dda1630f approved・竹内さん 12/24「設備についてのピッカーに、こう光ってたら押しやすい」）: 管理会社に確認した のおすすめを約束の要件名から（【必ず】と同じ表）・設備の網・画面から外したピッカーは光らせない（画面＝client-stages の名簿・picker-suggest.ts）
   { name: "PICKER_SUGGEST_LOG", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の決め①）: AIX を送った時のピッカーのおすすめと実際の選びを prefill.picker_suggest に（記録だけ・段を all に上げて使う）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
   { name: "PROPERTY_AGE_FROM_YEAR", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: お客様が送った物件の資料の築年を「築年月」の形からも取る（決定論の読み取り）
