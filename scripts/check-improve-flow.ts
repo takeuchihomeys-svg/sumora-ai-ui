@@ -39,6 +39,7 @@ import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
 import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
 import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
+import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない）
 import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
@@ -697,7 +698,7 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   const noCtx = over ? noCtxOfTable(over, root, files) : null;
   // 2026-12-23 統括役の頼み②: 口だけ（gated_entry）は本番ログの印（memory/switch_no_ctx_seen.json・48時間まで）で分ける
   const noCtxSeen = readNoCtxSeen(root, Date.now());
-  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen };
+  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen, extPlacement: readExtensionApiPlacement(root) };
 }
 
 // ── 試験の考え方の7つの原則の事実（2026-12-24 作業員W2 #1628・正本 scripts/lib/exam-thinking-canon.ts）────────────────
