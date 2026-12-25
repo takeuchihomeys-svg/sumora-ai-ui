@@ -70,7 +70,7 @@ export function fitLogit(xs: ReadonlyArray<{ f: ReadonlyArray<string>; y: boolea
   const ix = new Map(keys.map((k, i) => [k, i + 1] as const));
   const rows = xs.map((x) => [0, ...[...new Set(x.f)].map((k) => ix.get(k)!)]);
   const ys = xs.map((x) => (x.y ? 1 : 0));
-  const pos = ys.reduce((a, b) => a + b, 0);
+  const pos = ys.reduce<number>((a, b) => a + b, 0); // 12/26 統括役: ys は 0|1 の配列＝<number> が無いと tsc が重ね読みの誤り（TS2769）
   let w = new Float64Array(K);
   w[0] = Math.log((pos + 0.5) / (xs.length - pos + 0.5));
   const lossOf = (v: Float64Array) => {
