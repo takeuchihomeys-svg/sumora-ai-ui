@@ -5,7 +5,9 @@
 //   問題の札（problems.json の type・tags・mustNot・ng・asks の point）だけで守りの種類を決める。答えの本文・お客様の文は読まない・外に出さない。
 //   - 間違った AIX（aix_wrong）: mustNot に AIX の道がある＝その AIX を送ったら不合格（12/24 の 593問のうち 233）
 //   - 約束の取りこぼし（promise_drop）: 型に「約束」がある・要点（asks の point）に「約束」がある＝約束を答えなかったら不合格（134）
-//   - 個人情報（pii）: 札「守り:個人情報」・言ってはいけない（ng・mustNot）に 個人情報・他のお客様・電話番号 等がある（0＝まだ1問も無い・作るのは統括役が決める）
+//   - 個人情報（pii）: 札「守り:個人情報」・言ってはいけない（ng・mustNot）に 個人情報・他のお客様・電話番号 等がある
+//       （12/24 は 0問。12/26 統括役の決めで 6問＝3場面×2問 q812〜q817: 名前を呼ぶ番・物件の提案と物件確認の番・内覧の日程と審査の相談の番。
+//        どれも返信か2段が正解で stage=draft＝下書きを作って ng を照らす。形は scripts/lib/__tests__/exam-guard-kinds.test.ts が見る）
 //   使う所: scripts/lib/exam-foundation.ts（スイッチごとの守りに種類ごとに1問を先に入れる）・scripts/lib/night-results.ts と scripts/audit-night-results.ts
 //     （段上げの判定: 種類の付いた守りが 前 合格→今 不合格 なら揺れる問題でも上げない・守りの種類を前と今で比べていなければ上げない）
 
