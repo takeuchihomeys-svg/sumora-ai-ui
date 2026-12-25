@@ -201,10 +201,9 @@ for (const line of good) t(`見張りは止めない: ${line.slice(0, 40)}`, los
 // 本物の木を読む。名簿（ALLOW）は持ち主の直し待ち＝消えたら名簿からも外す（残っていても赤にはしない・注意だけ）
 const root = join(__dirname, "..", "..", "..");
 const SELF = "app/lib/__tests__/regex-lost-backslash.test.ts";
+// 2026-12-25 作業員W1（統括役 19時の答え 10）: compose-gold の2つ（lost_s_class・lost_s_quant）は W2 d65d04e8f で直って main に入った＝名簿から外した（戻ったら赤）
 const ALLOW: Record<string, string> = {
-  "scripts/lib/compose-gold.ts:lost_s_class": "試験の鎖（W2）の直し待ち・2026-12-24 報告",
   "scripts/lib/exam-conductor-core.ts:lost_s_class": "試験の鎖（W2）の直し待ち・2026-12-24 報告",
-  "scripts/lib/compose-gold.ts:lost_s_quant": "試験の鎖（W2）の直し待ち・2026-12-25 報告（#1725）",
   "scripts/exam-handoff.ts:lost_s_quant": "わざと（digest.rk の shadow の印 s・app/lib/brain-recheck.ts recheckDigest）",
 };
 const EXTS = new Set([".ts", ".tsx", ".js", ".cjs", ".mjs"]);
