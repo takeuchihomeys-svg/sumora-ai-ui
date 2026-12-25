@@ -26,12 +26,14 @@ import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-
 import { matchSubstateOf } from "../../app/lib/turn-aims-after";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { GRASP_DICT_VERSION, type GraspCell } from "../../app/lib/grasp-dictionary";
+import { TURN_METERS_VERSION, type TurnMeters } from "./turn-meters";
 
 // @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
 // @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
-export const BACKDATA_VERSION = "turn-backdata@3";
-/** 埋めた台本と版（同じ版の行は埋め直さない） */
-export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|grasp:${GRASP_DICT_VERSION}`;
+// @4（12/26 04時台・#878）: direction_detail.meters（その番の時点のお客様ごとの関係の5つのメーター・scripts/lib/turn-meters.ts・札と数だけ）を足した
+export const BACKDATA_VERSION = "turn-backdata@4";
+/** 埋めた台本と版（同じ版の行は埋め直さない・メーターと辞書の版も入れる＝どちらかが上がったら埋め直す） */
+export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|meters:${TURN_METERS_VERSION}|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -41,7 +43,7 @@ export const STALL_MS = 7 * D;
 /** 再開とみなす前の番からの間 */
 export const RESUME_GAP_MS = 7 * D;
 
-export type BdMsg = { id: string; sender: string; text: string | null; atMs: number };
+export type BdMsg = { id: string; sender: string; text: string | null; atMs: number; /** 行動台帳を組み直す時だけ（#878 のメーター） */ isAix?: boolean; lineMessageId?: string | null };
 export type BdTurn = {
   conv: string; n?: number; at: string; scope?: string | null; station?: string | null; branch?: string | null;
   aim?: string[] | null; act?: string | null; signal?: string[] | null;
@@ -73,6 +75,8 @@ export type OutcomeJson = {
 export type DirectionDetail = {
   node: string | null; prev_node: string | null; step: number | null; gap_days: number | null;
   main_idx: number | null; remaining_to_apply: number | null; recent_steps: number[]; days_to_move_in: number | null; outlook: string | null;
+  /** その番の時点の5つのメーター（#878・turn-meters の版つき・申込以降と通の無い番は null・渡さない呼び方では欄なし） */
+  meters?: TurnMeters | null;
 };
 export type BackdataCols = {
   map_version: string | null; route_node: string | null; route_branch: string | null; route_substate: string | null;
@@ -276,6 +280,8 @@ export type BackdataInput = {
   events: ReadonlyArray<BdEvent> | null;
   /** その時の把握（app/lib/grasp-dictionary.graspOfTurn の cell・判断を読んでいない／無い番は null か省く） */
   grasp?: GraspCell | null;
+  /** その番の時点の5つのメーター（scripts/lib/turn-meters.turnMetersOf・省いた時は direction_detail に欄を足さない） */
+  meters?: TurnMeters | null;
 };
 export function backdataOf(x: BackdataInput): BackdataCols {
   const send = x.msgs[x.sendIdx];
@@ -307,7 +313,7 @@ export function backdataOf(x: BackdataInput): BackdataCols {
     outcome_stage: oc?.stage ?? null,
     outcome: oc?.json ?? null,
     direction: dir?.direction ?? null,
-    direction_detail: dir?.detail ?? null,
+    direction_detail: dir ? (x.meters === undefined ? dir.detail : { ...dir.detail, meters: x.meters }) : null,
     grasp: x.grasp ?? null,
     backdata_at: iso(x.nowMs),
     backdata_src: x.src,
