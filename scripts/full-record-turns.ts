@@ -23,6 +23,7 @@ import { fullTurnsOf, customerSignalsOf, aimOfAct, materialGapsAt, daysToViewing
 import { loadCustomerStateInput, CUSTOMER_STATE_MESSAGE_LIMIT } from "../app/lib/customer-state-server";
 import type { CustomerStateInput, CustomerStateAixRow } from "../app/lib/customer-state";
 import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId } from "../app/lib/apply-route-map";
+import { currentMapVersion, mapDriftOf, type MapDrift, type MapTurnLike } from "./lib/route-map-version";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { TEST_CONVERSATION_IDS } from "../app/lib/test-conversations";
@@ -193,13 +194,17 @@ async function main() {
   const byMonth: Record<string, ReturnType<typeof yardOf>> = {}; for (const mo of [...new Set(inS.map((x) => jstDay(Date.parse(String(x.at))).slice(0, 7)))].sort()) byMonth[mo] = yardOf(inS.filter((x) => jstDay(Date.parse(String(x.at))).slice(0, 7) === mo).map((x) => x.agree as string | null));
   const days = inS.map((x) => jstDay(Date.parse(String(x.at)))).sort();
   const cmpPath = arg("compare");
-  let compare: (ReturnType<typeof pairedAgreeDiff> & { against: string }) | null = null;
+  let compare: (ReturnType<typeof pairedAgreeDiff> & { against: string; mapDrift: MapDrift }) | null = null;
   if (cmpPath && existsSync(cmpPath)) {
-    const old = readFileSync(cmpPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as PairRow & { scope?: string }).filter((x) => x.scope === "in");
-    compare = { ...pairedAgreeDiff(old, inS.map((x) => ({ conv: x.conv, at: String(x.at), agree: x.agree as string | null }))), against: cmpPath.split(/[\\/]/).pop() ?? cmpPath };
+    const old = readFileSync(cmpPath, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as PairRow & MapTurnLike & { scope?: string }).filter((x) => x.scope === "in");
+    // 2026-12-25 W2（地図の版）: 同じ番の駅・分かれ道・候補の食い違い＝語が同じで当て方の関数だけ変わった地図の直しを晩ごとに見る（版の印には出ない変化）
+    const now = inS.map((x) => ({ conv: x.conv, at: String(x.at), station: (x.station as string | null) ?? null, branch: (x.branch as string | null) ?? null, mapNext: (x.mapNext as string[] | null) ?? null }));
+    compare = { ...pairedAgreeDiff(old, inS.map((x) => ({ conv: x.conv, at: String(x.at), agree: x.agree as string | null }))), against: cmpPath.split(/[\\/]/).pop() ?? cmpPath, mapDrift: mapDriftOf(old, now) };
   }
   const summary = {
     at: new Date().toISOString(), by: "scripts/full-record-turns.ts（作業員W2・#1682 段1）", convs: convs.length, failedConv, turns: turnsOut.length, inScope: inS.length,
+    // 2026-12-25 W2（統括役 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」）: 表を作った時の地図の版の印（scripts/lib/route-map-version・語の指紋）
+    mapVersion: currentMapVersion(),
     unknownWriterTurns, guideTurnsTotal, notInGuide: turnsOut.filter((x) => !x.inGuide).length,
     // 2026-12-25 2時 W2（決め1）: 揃えた後（fullTurns）の地図の監査が数えない番・その時の切り替えの状態（off＝主はまだ旧の番）
     guideFullTurnsTotal, notInGuideFull: turnsOut.filter((x) => !x.inGuideFull).length, guideFullOn: routeFullTurnsOn(), aixFirst: turnsOut.filter((x) => x.firstIsAix).length, afterOther: turnsOut.filter((x) => x.joined === "after_other").length,
@@ -235,6 +240,8 @@ async function main() {
   console.log(`  主の物差し（全部の記録・地図の次の一手と竹内さんの合う側）: ${yl(yAll)}・最初 ${yl(byJoined.first)}・従業員の後 ${yl(byJoined.after_other)}・追客 ${yl(byJoined.followup)}`);
   console.log(`    月ごと: ${Object.entries(byMonth).map(([k, v]) => `${k} ${v.pct ?? "—"}%（n ${v.n}）`).join("・")}`);
   if (compare) console.log(`  前の表（${compare.against}）との答え合わせ: 同じ番 ${compare.both}・良くなった ${compare.better}・悪くなった ${compare.worse}（前だけ ${compare.onlyBefore}・後だけ ${compare.onlyAfter}）`);
+  const md = compare?.mapDrift;
+  console.log(`  地図の版 ${summary.mapVersion}（表に印を押した・比べと当てはめの輪は表の版ごとに数える）${md ? `・前の表と同じ番 ${md.common} のうち地図の当て方が変わった番 ${md.changed}（駅 ${md.station}・分かれ道 ${md.branch}・候補 ${md.next}${md.moves.length ? `・${md.moves.map((x) => `${x.move} ${x.n}`).join("・")}` : ""}）` : ""}`);
   console.log(`  状態: ${top(summary.status)}`);
   console.log(`  材料の欠け（対象の番）: ${top(summary.gaps)}・今の読み込み（新しい ${CUSTOMER_STATE_MESSAGE_LIMIT}通）の外 ${summary.beyondLoader}`);
   console.log(`  記録 ${recs.length} の行き先: ${top(summary.recordsByStatus)}`);

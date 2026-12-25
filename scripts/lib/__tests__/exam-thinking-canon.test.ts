@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  EXAM_THINKING_PRINCIPLES, examThinkingFlowRows, examThinkingFlowId, principleVerdict, sourceStale, canonProblems,
+  EXAM_THINKING_PRINCIPLES, examThinkingFlowRows, examThinkingFlowId, principleVerdict, sourceStale, canonProblems, chainNoteOf, type ChainRaw,
   forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, problemIdText,
   EXAM_PDCA_CHECKS, PDCA_STAGES, FORECAST_THIN_N, autoStageFact, missesToProblemsFact, pdcaStageVerdict, examPdcaCheckFlowId, examPdcaStageFlowId, flowShortName,
   type ExamPrinciple, type PrincipleFact, type SourceRaw, type CheckSpec, type ExamThinkingFacts,
@@ -15,7 +15,7 @@ import {
 import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, flowMorningLines, type FlowFacts, type FlowRow } from "../improve-flow-bottlenecks";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 import { QUALITY_LIMITS } from "../exam-quality";
-import { examThinkingFacts, nightOutHeadOf, readCacheJson, sourceRawOf } from "../../check-improve-flow";
+import { examThinkingFacts, nightOutHeadOf, readCacheJson, sourceRawOf, writerChainOf } from "../../check-improve-flow";
 
 let ok = 0;
 const t = (name: string, fn: () => void | Promise<void>) => { const r = fn(); if (r instanceof Promise) return r.then(() => { ok++; }); ok++; void name; return undefined; };
@@ -209,6 +209,62 @@ t("数の元の止まり: none＝まだ無い・night の番号 0 でない＝�
   assert.ok(sourceStale({ kind: "night", writer: "scripts/a.ts", staleHours: 36 }, { night: "2026-12-23", code: 2, at: fresh }, NOW)!.includes("落ちた"));
   assert.ok(sourceStale({ kind: "file", name: "a.json", writer: "scripts/a.ts", staleHours: 36 }, {}, NOW)!.includes("時刻"));
   assert.equal(sourceStale({ kind: "db", table: "t" }, {}, NOW), null);
+});
+// 12/25 W2（#1688 の見張り）: 晩の出力が無い・古い時、書き手が 鎖に無い／後から足した（次の晩が初回）／鎖が途中で止まった／今の晩の途中／晩の鎖が流れていない を文で分ける（赤と緑は変えない）
+t("書き手の鎖の読みの文（分かれ道6つ・読めない時は空）", () => {
+  const base: ChainRaw = { inChain: true, ranLast: false, laterRan: false, finalRan: false, lastNight: "2026-12-24", current: false, behind: false };
+  assert.equal(chainNoteOf("scripts/a.ts", null), "");
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, inChain: false }).includes("入っていない"));
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, behind: true, laterRan: true }).includes("晩の鎖が流れていない"));
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, ranLast: true }).includes("流れたのに新しくしていない"));
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, laterRan: true }).includes("次の晩が初回"));
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, current: true }).includes("途中＝まだ a.ts"));
+  assert.ok(chainNoteOf("scripts/a.ts", { ...base, current: true, finalRan: true }).includes("届かなかった"));
+  assert.ok(chainNoteOf("scripts/a.ts", base).includes("12-24 の鎖は a.ts まで届かなかった"));
+  // 止まりの文に付く: night は出力が無い時・file は無い／古い時だけ（新しい file・鎖の読みが無い時は今までの文）
+  const nightSpec = { kind: "night" as const, writer: "scripts/a.ts", staleHours: 36 };
+  const fileSpec = { kind: "file" as const, name: "a.json", writer: "scripts/a.ts", staleHours: 36 };
+  assert.ok(sourceStale(nightSpec, { night: null, chain: { ...base, laterRan: true } }, NOW)!.includes("次の晩が初回"));
+  assert.ok(sourceStale(nightSpec, { night: null }, NOW)!.includes("入っていない・まだ流れていない"));
+  assert.ok(sourceStale(fileSpec, { at: old, chain: { ...base, laterRan: true } }, NOW)!.includes("時間前（線 36時間）（書き手 a.ts は今の鎖"));
+  assert.ok(sourceStale(fileSpec, { missing: "a.json が無い", chain: { ...base, inChain: false } }, NOW)!.startsWith("a.json が無い（書き手 a.ts は今の晩の費用0の仕事に入っていない）"));
+  assert.equal(sourceStale(fileSpec, { at: fresh, chain: { ...base, laterRan: true } }, NOW), null);
+  assert.equal(sourceStale(nightSpec, { night: "2026-12-23", code: 0, at: fresh, chain: { ...base, inChain: false } }, NOW), null);
+});
+t("書き手の鎖の読み（係と同じ名・2回目は -2・最後の晩・もう流れているはずの晩）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "exam-chain-"));
+  try {
+    const root = join(dir, "night-out");
+    const steps = [{ args: ["scripts/a.ts"] }, { args: ["scripts/b.ts", "--x"] }, { args: ["scripts/c.ts"] }, { args: ["scripts/a.ts", "--again"] }];
+    const day = (d: string, names: string[]) => { mkdirSync(join(root, d), { recursive: true }); for (const n of names) writeFileSync(join(root, d, `${n}.txt`), "# 終わりの番号: 0・1秒・2026-12-24T13:05:00.000Z\n"); };
+    const T1 = Date.parse("2026-12-25T04:00:00Z"); // JST 12/25 13:00＝最後の晩は 12/24 のはず
+    const T2 = Date.parse("2026-12-24T14:00:00Z"); // JST 12/24 23:00＝12/24 の晩の途中
+    const T3 = Date.parse("2026-12-26T04:00:00Z"); // JST 12/26 13:00＝12/25 の晩が流れているはず
+    day("2026-12-23", ["a", "b", "c", "a-2"]);
+    day("2026-12-24", ["a", "c", "a-2"]); // b だけ無い＝その晩の鎖にまだ無かった
+    const b = writerChainOf("scripts/b.ts", root, { nowMs: T1, steps })!;
+    assert.deepEqual(b, { inChain: true, ranLast: false, laterRan: true, finalRan: true, lastNight: "2026-12-24", current: false, behind: false });
+    assert.ok(chainNoteOf("scripts/b.ts", b).includes("次の晩が初回"));
+    assert.equal(writerChainOf("scripts/z.ts", root, { nowMs: T1, steps })!.inChain, false);
+    assert.equal(writerChainOf("scripts/b.ts", root, { nowMs: T3, steps })!.behind, true);
+    // 鎖が a の後で切れた晩: 昼に見れば 届かなかった・その晩の途中に見れば 途中（最後の台本は a-2＝a.txt があっても終わっていない）
+    rmSync(join(root, "2026-12-24"), { recursive: true, force: true });
+    day("2026-12-24", ["a"]);
+    assert.ok(chainNoteOf("scripts/c.ts", writerChainOf("scripts/c.ts", root, { nowMs: T1, steps })).includes("届かなかった"));
+    const mid = writerChainOf("scripts/c.ts", root, { nowMs: T2, steps })!;
+    assert.equal(mid.current, true); assert.equal(mid.finalRan, false);
+    assert.ok(chainNoteOf("scripts/c.ts", mid).includes("途中"));
+    // sourceRawOf: night の出力が無い時・file が古い時だけ chain を付ける（新しい file には付けない）
+    const cache = dir;
+    const rn = sourceRawOf({ kind: "night", writer: "scripts/b.ts", staleHours: 36 }, cache, root, { nowMs: T1, steps });
+    assert.equal(rn.night, null); assert.equal(rn.chain!.inChain, true);
+    assert.equal(sourceRawOf({ kind: "night", writer: "scripts/a.ts", staleHours: 36 }, cache, root, { nowMs: T1, steps }).chain, undefined);
+    assert.ok(sourceRawOf({ kind: "file", name: "none.json", writer: "scripts/c.ts", staleHours: 36 }, cache, root, { nowMs: T1, steps }).chain);
+    writeFileSync(join(cache, "fresh.json"), JSON.stringify({ at: new Date(T1 - 3_600_000).toISOString() }));
+    assert.equal(sourceRawOf({ kind: "file", name: "fresh.json", writer: "scripts/c.ts", staleHours: 36 }, cache, root, { nowMs: T1, steps }).chain, undefined);
+    // 鎖の名が読めない（steps が壊れている）時は null＝今までの文
+    assert.equal(writerChainOf("scripts/b.ts", root, { nowMs: T1, steps: [{ args: null as unknown as string[] }] }), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ⑥ 事実を集める所（check-improve-flow の examThinkingFacts）が7つ全部の鍵を返す・晩の出力の先頭と JSON の時刻を読む

@@ -292,7 +292,7 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       else if (named) start = named.index;
       if (named) lines = named.lines;
       // 後ろの「）の駅（15分前後まで）」も言い方として覆う（分は rideMinutesNear が読む）
-      const tail = t.slice(end).match(/^s*[)）]?s*(?:の)?s*(?:駅)?s*[(（]?s*(?:約|およそ)?[0-9]{1,3}s*分s*(?:前後|くらい|ぐらい|程度|ほど)?s*(?:まで|以内)?s*[)）]?/);
+      const tail = t.slice(end).match(/^\s*[)）]?\s*(?:の)?\s*(?:駅)?\s*[(（]?\s*(?:約|およそ)?[0-9]{1,3}\s*分\s*(?:前後|くらい|ぐらい|程度|ほど)?\s*(?:まで|以内)?\s*[)）]?/);
       if (tail) spanEnd = end + tail[0].length;
     } else {
       // 「御堂筋線で1本」（目的の駅なし）

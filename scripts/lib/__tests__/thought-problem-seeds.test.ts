@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/thought-problem-seeds.test.ts
 // 2026-12-24 作業員W1（台帳 #1624）: 竹内さんの決めから試験の問題の種を作る（境目の読み・考えの選び・正解の出どころ・場面の順）。値はすべて合成
-import { splitDecisionTitle, decisionBoundaries, thoughtOfDecision, decisionPhrases, sendForDecision, decisionIdsInExam, sceneOrder, planSeeds, type SeedDecision, type SeedThought, type SeedSend } from "../thought-problem-seeds";
+import { splitDecisionTitle, decisionBoundaries, thoughtOfDecision, decisionPhrases, sendForDecision, decisionIdsInExam, sceneOrder, planSeeds, planExamThoughtRows, type SeedDecision, type SeedThought, type SeedSend } from "../thought-problem-seeds";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -85,6 +85,44 @@ console.log("種の計画");
   t("どの考えにも当たらない決めは種にせず数える", plan.noThought.length === 1 && plan.noThought[0].kb8 === "66666666");
   t("全部 seed・backfill・正解の出どころは3つのどれか", plan.rows.every((r) => r.status === "seed" && r.origin === "backfill" && ["owner_send", "decision_text", "owner_answer"].includes(r.gold_source)));
   t("同じ (考え, 問題) は1つ（表の主キー）", new Set(plan.rows.map((r) => `${r.thought_id}|${r.problem_id}`)).size === plan.rows.length);
+}
+
+// 2026-12-25 作業員W1（#1667 ③・当てはめの輪 (e) の正解）: 試験の問題（q###）の決めの欄 → 考え⇔問題の行。値はすべて合成
+console.log("試験の問題の行（planExamThoughtRows）");
+{
+  const th: SeedThought[] = [
+    { id: "or:check_before_estimate", kind: "order", kb_ids: ["aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"] },
+    { id: "or:promise_then_aix", kind: "order", kb_ids: ["bbbbbbbb-0000-4000-8000-000000000002", "cccccccc-0000-4000-8000-000000000003"] },
+    { id: "ax:timing", kind: "axis", kb_ids: ["dddddddd-0000-4000-8000-000000000004"] },
+    { id: "BAD id", kind: "axis", kb_ids: ["eeeeeeee-0000-4000-8000-000000000005"] },
+  ];
+  // dddddddd は8字→uuid は引けるが決めの記録（recId）が無い＝退役か取り込み前
+  const kbFull = new Map([["aaaaaaaa", "aaaaaaaa-0000-4000-8000-000000000001"], ["bbbbbbbb", "bbbbbbbb-0000-4000-8000-000000000002"], ["cccccccc", "cccccccc-0000-4000-8000-000000000003"], ["dddddddd", "dddddddd-0000-4000-8000-000000000004"], ["eeeeeeee", "eeeeeeee-0000-4000-8000-000000000005"]]);
+  const recId = new Map([["kb:aaaaaaaa-0000-4000-8000-000000000001", 101], ["kb:bbbbbbbb-0000-4000-8000-000000000002", 102], ["kb:cccccccc-0000-4000-8000-000000000003", 103], ["kb:eeeeeeee-0000-4000-8000-000000000005", 105]]);
+  const specs = [
+    { id: "q001", decisions: [{ kb: "aaaaaaaa", move: "AIX:property_check_result", polarity: "allow" }] },
+    { id: "q002", decisions: [{ kb: "bbbbbbbb", move: "2段:estimate", polarity: "allow" }] },
+    { id: "q003", decisions: [{ kb: "cccccccc", move: "AIX:estimate_sheet", polarity: "allow" }, { kb: "bbbbbbbb", move: "AIX:estimate_sheet", polarity: "forbid" }] },
+    { id: "q004", decisions: [{ kb: "ffffffff", move: "返信:answer", polarity: "allow" }] },
+    { id: "q005", decisions: [{ kb: "dddddddd", move: "AIX:phone_call", polarity: "allow" }] },
+    { id: "q006", writer: "employee", decisions: [{ kb: "aaaaaaaa", move: "AIX:property_check_result", polarity: "allow" }] },
+    { id: "q007" },
+    { id: "seed:1", decisions: [{ kb: "aaaaaaaa", move: "AIX:property_check_result", polarity: "allow" }] },
+    { id: "q008", decisions: [{ kb: "eeeeeeee", move: "AIX:estimate_sheet", polarity: "allow" }, { kb: "AAAAAAAA-0000", move: "AIX:property_check_result", polarity: "allow" }] },
+  ];
+  const p = planExamThoughtRows({ specs, thoughts: th, kbFull, recId });
+  const of = (q: string) => p.rows.filter((r) => r.problem_id === q);
+  t("決めを根拠に持つ考えが行になる（正解は決めの記録・試験に入っている問題）", of("q001").length === 1 && of("q001")[0].thought_id === "or:check_before_estimate" && of("q001")[0].gold_record_id === 101 && of("q001")[0].gold_source === "decision_text" && of("q001")[0].status === "in_exam" && of("q001")[0].origin === "backfill" && of("q001")[0].kb_id === "aaaaaaaa-0000-4000-8000-000000000001");
+  t("1つの決めが2つの考えの根拠なら2行（両方の考えの問題）", of("q002").map((r) => r.thought_id).sort().join() === "or:check_before_estimate,or:promise_then_aix");
+  t("allow は向きなし（null）・move は決めの欄のまま", of("q002").every((r) => r.polarity === null && r.move === "2段:estimate" && r.side === "yes"));
+  const q3 = of("q003");
+  t("同じ問題で同じ考えに2つの決め → 1行に寄せて forbid を残す（must_not）・寄せた数を数える", q3.length === 2 && q3.find((r) => r.thought_id === "or:promise_then_aix")?.polarity === "must_not" && q3.find((r) => r.thought_id === "or:promise_then_aix")?.kb_id.startsWith("bbbbbbbb") === true && p.merged === 1, JSON.stringify(q3));
+  t("考えに当たらない決めは行にせず穴に数える（推測で埋めない）", of("q004").length === 0 && p.noThought.ffffffff === 1);
+  t("決めの記録が無い決めは行にしない（noRecord）", of("q005").length === 0 && p.noRecord.join() === "dddddddd");
+  t("従業員の正解の問題は入れない・数える", of("q006").length === 0 && p.employee === 1);
+  t("決めの欄の無い問題は数えない・問題の id の形が違えば入れない", p.withDecisions === 8 && p.badProblemId === 1 && !p.rows.some((r) => r.problem_id === "seed:1"));
+  t("id の形の違う考えは使わない・決めの 8字は大文字でも先頭8字で読む", of("q008").length === 1 && of("q008")[0].thought_id === "or:check_before_estimate" && of("q008")[0].move === "AIX:property_check_result" && p.noThought.eeeeeeee === 1);
+  t("付いた問題の数・考えごとの数・主キーは1つ", p.covered === 4 && p.byThought["or:check_before_estimate"] === 4 && p.byThought["or:promise_then_aix"] === 2 && new Set(p.rows.map((r) => `${r.thought_id}|${r.problem_id}`)).size === p.rows.length, JSON.stringify(p.byThought));
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);

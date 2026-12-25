@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cardEmbeddingInput, cardOfProblem, diffQueryText, hashText, kbChanges, mergeAutoLinks, addFixedLink, selectProblems, type ExamCard, type KbLink, type SelectResult } from "./exam-rag";
-import { addPendingLinks, kbEmbeddings, loadCards, loadKbRows, loadLinks, matchKb, nearProblemsOf, readKbSnapshot, readPendingLinks, readPrefixes, kbTextMask, saveCards, scanCassetteForProblems, updateLinks, writeKbSnapshot, writePendingLinks, writePrefixes, type KbRow } from "./exam-rag-store";
+import { addPendingLinks, kbEmbeddings, loadCards, loadKbRows, loadLinks, matchKb, nearProblemsOf, readKbSnapshot, readPendingLinks, readPrefixes, kbTextMask, saveCards, scanCassetteForProblems, scanCassetteForProblemsIndexed, updateLinks, writeKbSnapshot, writePendingLinks, writePrefixes, type KbRow } from "./exam-rag-store";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { BRAIN_ENTRIES, DRAFT_ENTRIES, classifyFile, combineClasses, decideStageFromDiff, examGraph, stageOfClass, workingFiles, type StageDecision } from "./exam-scope";
@@ -40,7 +40,11 @@ export type IndexStats = { cards: number; embedded: number; tokens: number; usd:
 export async function buildIndex(sb: SupabaseClient, problems: P[], o: { stageOf: (p: P) => "brain" | "draft"; cassetteDir?: string; relink?: boolean; kbRows?: KbRow[]; log?: (s: string) => void }): Promise<IndexStats> {
   const log = o.log ?? console.log;
   const mask = await maskFn();
-  const prefixes = o.cassetteDir ? scanCassetteForProblems(o.cassetteDir) : readPrefixes();
+  // 2026-12-25 作業員W2（#1688）: 録音の名札の索引があれば索引で読む（12/25 の約22万個・19GB の全部読み 約11分 → 索引と前置きの候補だけ・同じ答え）。
+  //   索引が無い・読みが落ちた時は今まで通り全部読む（晩の段の上限 20分は変えない）
+  const scanned = o.cassetteDir ? (() => { try { return scanCassetteForProblemsIndexed(o.cassetteDir!); } catch (e) { log(`録音の索引を読めない（全部読みに戻す）: ${e instanceof Error ? e.message.slice(0, 80) : String(e)}`); return null; } })() : null;
+  if (scanned) log(`録音の読み: 索引で済んだ ${scanned.indexed}/${scanned.keys}・開いた録音 ${scanned.read}`);
+  const prefixes = o.cassetteDir ? (scanned?.out ?? scanCassetteForProblems(o.cassetteDir)) : readPrefixes();
   if (o.cassetteDir) writePrefixes(prefixes);
   const cur = await loadCards(sb);
   const cards: ExamCard[] = problems.map((p) => {

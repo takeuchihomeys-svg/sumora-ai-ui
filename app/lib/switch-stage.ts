@@ -9,7 +9,7 @@
 // 今と同じ答えになる理由: rollout.stageOf は `<NAME>=on` を all・`=off` を off と読み、表が空で `<NAME>_STAGE` が無ければ env だけで決まる。
 //   既定 on の部品（`!== "off"`）は defaultStage=all で、既定 off の部品（`=== "on"`）は defaultStage=off で、今の読み手と同じ答え（テストで env の組すべてを比べる）。
 import { AsyncLocalStorage } from "node:async_hooks";
-import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, type RolloutOverride, type Stage } from "./rollout";
+import { stageOn, loadRolloutOverrides, lastKnownOverrides, rolloutStaleOk, noteColdEmptyServed, type RolloutOverride, type Stage } from "./rollout";
 
 type Env = Record<string, string | undefined>;
 export type SwitchStageCtx = { conversationId: string | null; overrides: RolloutOverride[]; loadedAt: number; fellBack: boolean };
@@ -192,6 +192,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_SHADOW_FLIP_GUARD", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・W3 の調べ）: DeepSeek の影で off も on も2回ずつ回し、off の2回が割れた番は differs=null＋印 flip:off で効き・悪化から外す（on の割れは印 flip:on だけ・足す対象は最大2・$3 の上限はそのまま）
   { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
   { name: "SHADOW_MARKS_FROM_OFF", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・影の比べの対象の0回の穴③）: 当てる印に本番の off の判断の印（LLM の後に付く date_wish_s3_fired 等）も足す（brain-shadow.ts の shadowMatchMarks・on_marks に off:<印>）
+  { name: "SHADOW_SCORE_REPLY_ON", defaultStage: { kind: "off" } }, // 2026-12-25 作業員W1（台帳 #1592・統括役 12/25 4時の点検 M4/LOOP-05）: 影の比べの採点の列に on＝返信 の行も入れる（返信の判断は action が空で .not("on_action","is",null) に落ちていた＝12/09 から違った行 47 が未採点・近づいた向きが数えに出ない片寄りの根）。記録の採点だけ・朝の判定（段上げの1枚・試験の関所）の数が変わる＝前と後を scripts/audit-shadow-split.ts で見せてから
   { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
   { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
   { name: "SHADOW_MASK_APPLY_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・竹内さんの決め 414dc9d4）: 影の比べの申込の書類の門で会話ごと止めず、本番の DeepSeek の道と同じ伏せ方（maskAltBody＋影の網）で伏せてから回す・伏せきれない番は回さない（Claude にもしない）・印 gate:apply_docs_masked／error ds_mask_stop:
@@ -502,6 +503,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_MOVEIN_ABOUT_PICKER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さん 58ae93f3・KB【決定】P1）: 退去予定でない物件の入居日の問い→場面の証拠 about_move_in・now（AIX 物件について→入居日について を直接・確認の約束を挟まない）・退去予定は今まで通り（aix-movein-about.ts）
   { name: "SENT_SCOPE_EQUIPMENT_AIX", defaultStage: { kind: "off" } }, // 2026-12-08 作業員L2（竹内さん KB 379f3ca0）: 送った物件の中の設備の問い→材料の1行と check_pattern sent_equipment（AIX 物件について→設備について）
   { name: "AIX_TEMPLATE_VERBATIM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん KB 1eba4f39）: AIX の続きの決まった文（②申込時フォーマット（続き）等）は AI 最適化で書き直さずテンプレートの文のまま（aix-template-verbatim.ts）
+  { name: "PICKER_SUGGEST_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-25 作業員W1（台帳 #1664・AI 提案 dda1630f approved・竹内さん 12/24「設備についてのピッカーに、こう光ってたら押しやすい」）: 管理会社に確認した のおすすめを約束の要件名から（【必ず】と同じ表）・設備の網・画面から外したピッカーは光らせない（画面＝client-stages の名簿・picker-suggest.ts）
   { name: "PICKER_SUGGEST_LOG", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（統括役の決め①）: AIX を送った時のピッカーのおすすめと実際の選びを prefill.picker_suggest に（記録だけ・段を all に上げて使う）
   { name: "CHECK_NAME_FILL", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: 物件確認した の物件名の先入れと記録（決定論）
   { name: "PROPERTY_AGE_FROM_YEAR", defaultStage: { kind: "off" } }, // 2026-12-08 作業員C（同）: お客様が送った物件の資料の築年を「築年月」の形からも取る（決定論の読み取り）
@@ -594,13 +596,15 @@ export async function loadOverridesSafe(
   noCtxTableOn: () => boolean = () => noCtxTableOnNow(),
 ): Promise<{ rows: RolloutOverride[]; fellBack: boolean }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); return { rows: k ?? [], fellBack: true }; };
+  // 2026-12-25 作業員W2（台帳 #1487 の続き・記録だけ）: 渡す表が2回とも落ちた後の空の控えなら cold-empty-served の ctx に数える（答えは変えない）
+  const fallback = (why: "timeout" | "error") => { const k = lastKnown() ?? (noCtxTableOn() ? lastKnownOverrides() : null); noteFallback(k !== null, why); noteColdEmptyServed("ctx", k ?? []); return { rows: k ?? [], fellBack: true }; };
   // 冷えた起動（前に読めた表がまだ無い）の1回目だけ、待ちを COLD_PREPARE_TIMEOUT_MS まで延ばす（その実体の最初の1番だけ・2番目からは控えをすぐ返す）
   const waitMs = rolloutStaleOk() && lastKnownOverrides() === null && timeoutMs === PREPARE_TIMEOUT_MS ? COLD_PREPARE_TIMEOUT_MS : timeoutMs;
   try {
     const timeout = new Promise<null>((res) => { timer = setTimeout(() => res(null), waitMs); });
     let failed = false;
     const rows = await Promise.race([load().catch(() => { failed = true; return null; }), timeout]);
+    if (rows) noteColdEmptyServed("ctx", rows);
     return rows ? { rows, fellBack: false } : fallback(failed ? "error" : "timeout");
   } catch { return fallback("error"); } finally { if (timer) clearTimeout(timer); }
 }
@@ -681,6 +685,7 @@ function noCtxTable(env: Env): RolloutOverride[] {
   if (typeof window !== "undefined") return [];
   const known = lastKnownOverrides();
   if (known === null && Date.now() - noCtxWarmAt > 60_000) { noCtxWarmAt = Date.now(); void loadRolloutOverrides().catch(() => undefined); }
+  if (known) noteColdEmptyServed("noctx", known); // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 前に読めた表が2回とも落ちた後の空なら数える
   if (!stageOn("SWITCH_NO_CTX_TABLE", null, env, known ?? [], { kind: "off" })) return [];
   return known ?? [];
 }

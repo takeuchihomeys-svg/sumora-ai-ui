@@ -4123,7 +4123,7 @@ export default function Home() {
     const cid = selectedConversation.id;
     const msgs = (selectedConversation.messages ?? []).slice(-20).map((m) => ({ sender: m.sender, text: m.text ?? "" }));
     const base: PickerMaterial = {
-      customerTurn: latestCustomerTurnText(msgs), messages: msgs,
+      customerTurn: latestCustomerTurnText(msgs), messages: msgs, conversationId: cid, // 2026-12-25 #1664: おすすめの段（PICKER_SUGGEST_PROMISE）を会話つきで読む（yuma は YUMA だけ）
       decisionSource: (selectedConversation.suggestedAixMeta as { decision_source?: string } | null | undefined)?.decision_source ?? null,
     };
     const cached = cid ? pickerMetaCacheRef.current.get(cid) : undefined;

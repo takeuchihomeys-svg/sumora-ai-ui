@@ -9,6 +9,7 @@
 //   お客様の文・名前は入れない（引用は竹内さんの言葉だけ）。
 import { createClient } from "@supabase/supabase-js";
 import { pointerFromWorkItem, pointerKindsOf, pointerAreasOf, POINTER_KIND_JA, type PointerKind, type WorkItemLite } from "../app/lib/owner-pointers";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -25,7 +26,9 @@ async function backfill() {
   console.log(`埋める ${rows.length}行（${since} 以降の owner_request）・主の型 ${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${POINTER_KIND_JA[k as PointerKind]} ${n}`).join("・")}`);
   if (flag("dry")) return;
   // 一意の索引は部分索引（source_ref が null でない行だけ）なので PostgREST の onConflict に使えない＝先に入っている source_ref を読んで外す
-  const { data: have } = await sb().from("owner_pointers").select("source_ref").eq("source", "work_item").limit(5000);
+  // 2026-12-25 作業員W2（KB 4dfe36db と同じ型）: 帳面の読みは id の並びで全部（.limit(5000) は 1,000行で静かに切れる＝切れると入っている行をもう一度足す）
+  const pdb = sb();
+  const { data: have } = await fetchAllRowsResult((a, b) => pdb.from("owner_pointers").select("id,source_ref").eq("source", "work_item").order("id").range(a, b), { label: "owner_pointers work_item" });
   const seen = new Set(((have ?? []) as Array<{ source_ref: string }>).map((r) => r.source_ref));
   const fresh = rows.filter((r) => !seen.has(r.source_ref));
   for (let i = 0; i < fresh.length; i += 50) {
@@ -38,9 +41,13 @@ async function backfill() {
 }
 
 async function list() {
-  let q = sb().from("owner_pointers").select("id,said_at,quote,kinds,areas,state,work_item_ids").order("said_at", { ascending: false }).limit(2000);
-  if (arg("state")) q = q.eq("state", arg("state"));
-  const { data, error } = await q;
+  // 2026-12-25 作業員W2: 全部読む（.limit(2000) は 1,000行で切れ、「指摘 N行」の数と型ごとの数が 1,000 で止まる）
+  const ldb = sb(), stateArg = arg("state");
+  const { data, error } = await fetchAllRowsResult((a, b) => {
+    let q = ldb.from("owner_pointers").select("id,said_at,quote,kinds,areas,state,work_item_ids");
+    if (stateArg) q = q.eq("state", stateArg);
+    return q.order("said_at", { ascending: false }).order("id").range(a, b);
+  }, { label: "owner_pointers list" });
   if (error) throw new Error(error.message);
   const rows = data ?? [];
   const by: Record<string, number> = {}, st: Record<string, number> = {};
@@ -51,7 +58,8 @@ async function list() {
 
 /** 型と分野の決まりが変わった時に、台帳から来た行の kinds・areas だけを分け直す（状態・つなぎは触らない） */
 async function reclassify() {
-  const { data: ps, error } = await sb().from("owner_pointers").select("id,source_ref,kinds,areas").eq("source", "work_item").limit(5000);
+  const rdb = sb();
+  const { data: ps, error } = await fetchAllRowsResult((a, b) => rdb.from("owner_pointers").select("id,source_ref,kinds,areas").eq("source", "work_item").order("id").range(a, b), { label: "owner_pointers reclassify" });
   if (error) throw new Error(error.message);
   const ids = ((ps ?? []) as Array<{ source_ref: string }>).map((p) => Number(p.source_ref)).filter(Boolean);
   const { data: ws } = await sb().from("work_items").select("id,title,requested_quote,requested_at,created_at,stage,kb_ids,switch_name").in("id", ids).limit(5000);
@@ -80,7 +88,8 @@ async function fromKb() {
     .filter((r) => !(r.tags ?? []).includes("竹内さんの土台") && ((r.tags ?? []).includes("竹内さんの決定") || /竹内さん|【決定】|【絶対・最優先】|【大切な考え方】/.test(r.title)));
   const { data: wi } = await sb().from("work_items").select("kb_ids").not("kb_ids", "eq", "{}").limit(5000);
   const inLedger = new Set(((wi ?? []) as Array<{ kb_ids: string[] }>).flatMap((w) => (w.kb_ids ?? []).map((x) => String(x).slice(0, 8))));
-  const { data: have } = await sb().from("owner_pointers").select("source_ref").eq("source", "meeting").limit(5000);
+  const mdb = sb();
+  const { data: have } = await fetchAllRowsResult((a, b) => mdb.from("owner_pointers").select("id,source_ref").eq("source", "meeting").order("id").range(a, b), { label: "owner_pointers meeting" });
   const seen = new Set(((have ?? []) as Array<{ source_ref: string }>).map((r) => r.source_ref));
   const quoteOf = (r: { title: string; insight: string | null; context: string | null }) => {
     const m = `${r.context ?? ""} ${r.insight ?? ""}`.match(/竹内(?:さん)?[^「」]{0,16}「([^」]{4,200})」/);
@@ -141,7 +150,7 @@ async function fillExamples() {
   const { exampleTurnRefsOf } = await import("../app/lib/owner-pointers");
   const { attachExampleTurns } = await import("../app/lib/owner-pointers-server");
   const db = sb();
-  const { data: ps, error } = await db.from("owner_pointers").select("id,quote,source,source_ref,work_item_ids").neq("state", "closed").order("id").limit(5000);
+  const { data: ps, error } = await fetchAllRowsResult((a, b) => db.from("owner_pointers").select("id,quote,source,source_ref,work_item_ids").neq("state", "closed").order("id").range(a, b), { label: "owner_pointers fill-examples" });
   if (error) throw new Error(error.message);
   const rows = (ps ?? []) as Array<{ id: number; quote: string; source: string | null; source_ref: string | null; work_item_ids: number[] | null }>;
   // 設計知見は自分の決定（source=kb・meeting の source_ref＝KB の id）だけ読む（検索で足した kb_ids は別の決定なので見ない）

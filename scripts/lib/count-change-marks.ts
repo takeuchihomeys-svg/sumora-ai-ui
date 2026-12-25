@@ -14,6 +14,8 @@ export const COUNT_CHANGE_MARKS: ReadonlyArray<CountChangeMark> = [
   //   本番 12/25 9時の比べ: 3日の判断の記録 8→28 件・行の状態が変わったのは 4（ack_confirm・aix_desk が つながっている へ・aims_after・conductor.aims が 切れ→空が多い）。
   //   read.topic_state は確かめの印（topic_state_checked・brain-core の1行）が本番に出るまで 0 番＝切れている に見える（3日で埋まる）
   { day: "2026-12-26", what: "連携の地図の見張りが読む判断の記録を last_brain_meta に（3日の分母 5〜8→24〜28 件・分母 6 番未満の空は「数が少ない」・read.topic_state は確かめの印で数える）", switches: ["LINKAGE_META_FROM_LAST"] },
+  // 2026-12-25 作業員W2（台帳 #1695 ③・重点の型の台帳）: 指摘の型の点検の数え方（印の日は push の後の朝）。スイッチではなく数の名前を並べる
+  { day: "2026-12-26", what: "指摘の型の点検: 数える点検の無い型（連携が切れている ほか）の check_gaps を 0 でなく空に・物差しが無い の check_gaps_rows をスイッチの数に（1→約233）・重点の型の数 pointer_kind:* を毎朝", switches: ["check_gaps:link_broken", "check_gaps_rows:no_measure", "pointer_kind:*"] },
 ];
 /** 朝の1枚の1行（今日から days 日前までの印・無ければ null） */
 export function countChangeMorningLine(today: string, marks: ReadonlyArray<CountChangeMark> = COUNT_CHANGE_MARKS, days = 3): string | null {

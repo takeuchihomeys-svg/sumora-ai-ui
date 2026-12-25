@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { MAIN_ROUTE, type RouteNodeId } from "../app/lib/apply-route-map";
 import { aheadOf } from "../app/lib/route-backplan";
+import { thickHitsOf, thickHit2Row } from "./lib/backplan-hit";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 type Row = { conv: string; at: string; node: string | null; branch: string | null };
@@ -82,13 +83,17 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
   // 2026-11-26 #745 の直し④: 太い道の この先（route-backplan.aheadOf・3駅）でも比べる＝竹内さんの先読みとの一致（主の物差し）
   const thickHasPlant = withPlant.filter((o) => o.thick.includes(o.plant!)).length;
   const thickHit1 = outs.filter((o) => o.changes[0]).filter((o) => o.thick[0] === o.changes[0]).length, thickN1 = outs.filter((o) => o.changes[0]).length;
-  console.log(`  太い道の この先（3駅）に竹内さんの狙いが入っている: ${thickHasPlant}/${withPlant.length}（本線の2駅は ${mapHasPlant}/${withPlant.length}）・太い道の1手先の当たり ${thickHit1}/${thickN1}`);
+  // 2026-12-25 作業員W2（#745「2手先の当たりの物差し」）: 材料が出す太い道の2手先（route:backplan_hit2 は本線の固定の2駅＝材料の2手先ではない）。scripts/lib/backplan-hit.ts
+  const th = thickHitsOf(outs);
+  const main2N = outs.filter((o) => o.changes[1] && o.ahead[1]).length, main2H = outs.filter((o) => o.changes[1] && o.ahead[1] && o.changes[1] === o.ahead[1]).length;
+  console.log(`  太い道の この先（3駅）に竹内さんの狙いが入っている: ${thickHasPlant}/${withPlant.length}（本線の2駅は ${mapHasPlant}/${withPlant.length}）・太い道の1手先の当たり ${thickHit1}/${thickN1}・2手先 ${th.h2}/${th.n2}（2つ目の変わり目が この先3駅のどれか ${th.in3}/${th.n2}・本線の2手先は ${main2H}/${main2N}）`);
   if (process.argv.includes("--write")) {
     const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
     const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
     const qd = [
       { day, metric: "route:backplan_takeuchi_match", scope: "takeuchi", value: pct(thickHasPlant, withPlant.length), n: withPlant.length, detail: { main2: pct(mapHasPlant, withPlant.length), plant_came: pct(plantHit, withPlant.length) }, source: "scripts/audit-route-backplan-miss.ts（作業員A・#745）" },
       { day, metric: "route:backplan_thick_hit1", scope: "takeuchi", value: pct(thickHit1, thickN1), n: thickN1, source: "scripts/audit-route-backplan-miss.ts（作業員A・#745）" },
+      thickHit2Row(day, th, "scripts/audit-route-backplan-miss.ts（作業員W2・#745 2手先）", pct(main2H, main2N)),
     ];
     const { error } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" });
     if (error) throw new Error(error.message);

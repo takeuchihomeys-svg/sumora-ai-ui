@@ -8,6 +8,7 @@ import { pickerSourceOf } from "../check-source";
 import { propertyCheckKindFor } from "../aix-taxonomy";
 import { checkResultPickOf } from "../check-result-offer";
 import { BRAIN_CHECK_PATTERN_VALUES } from "../brain-check-pattern";
+import { CLIENT_STAGE_SWITCHES } from "../client-stages";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -17,7 +18,8 @@ const src = (p: string) => readFileSync(join(__dirname, "..", p), "utf8");
 t("既定 off", aixPickerMove1219On({}) === false);
 t("env on で on", aixPickerMove1219On({ AIX_PICKER_MOVE_1219: "on" }) === true);
 t("名簿にある（既定 off）", /name: "AIX_PICKER_MOVE_1219", defaultStage: \{ kind: "off" \}/.test(src("switch-stage.ts")));
-t("画面の段の名簿にある", /"AIX_PICKER_MOVE_1219"\]/.test(src("client-stages.ts")));
+// 2026-12-25 #1664: 名簿の最後とは限らない（PICKER_SUGGEST_PROMISE を後ろに足した）＝名簿の中身で見る
+t("画面の段の名簿にある", CLIENT_STAGE_SWITCHES.includes("AIX_PICKER_MOVE_1219"));
 t("画面から読まれる部品は switch-stage を import しない", !/from "\.\/switch-stage"/.test(src("aix-picker-move-1219.ts")) && /from "\.\/staged-global"/.test(src("aix-picker-move-1219.ts")));
 
 // ① 管理会社に確認した→募集状況について

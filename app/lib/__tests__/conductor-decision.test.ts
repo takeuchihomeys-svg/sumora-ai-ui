@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { conductorDecisionOf, recordConductorDecision, conductorDecisionDigest, conductorDecisionMorningLine, brainMoveOf, HAND_FIELDS } from "../conductor-decision";
+import { conductorDecisionOf, recordConductorDecision, conductorDecisionDigest, conductorDecisionMorningLine, brainMoveOf, HAND_FIELDS, HAND_METRIC_CANDS, HAND_METRIC_PICK } from "../conductor-decision";
 import { customerSignalsOf as csNew, applyIntentOf as aiNew, holdIntentOf, turnSceneOf as tsNew, SIGNALS as SIG_NEW } from "../turn-situation";
 import { customerSignalsOf as csOld, applyIntentOf as aiOld, turnSceneOf as tsOld, SIGNALS as SIG_OLD, monthsAheadOf } from "../../../scripts/lib/full-record-turns";
 import { brainDecisionDigestExtra } from "../brain-decision-ledger";
@@ -230,6 +230,21 @@ t("毎朝の1行: 記録の数・地図／統括と合う割合・物差し（�
   assert.ok(line.includes("35.4%（n127・前の日 40.9%・遅れ 14.2%・別の道 15%・先 6.3%）"), line);
   assert.ok(line.includes("今どこの読み違い 6.1%（n33）"), line);
   assert.ok(conductorDecisionMorningLine([], 0, []).includes("記録 0/0 番"));
+});
+t("毎朝の1行 ③ 手の一致: 一番新しい日の竹内さん・全体（scope で分ける）・候補にあったのに選ばない・まだ無い日は「まだ」", () => {
+  const yard = [
+    { day: "2026-12-25", metric: HAND_METRIC_CANDS, scope: "takeuchi", value: "100", n: 2 }, { day: "2026-12-25", metric: HAND_METRIC_PICK, scope: "takeuchi", value: "50", n: 2 },
+    { day: "2026-12-25", metric: HAND_METRIC_CANDS, scope: "all", value: "66.7", n: 30 }, { day: "2026-12-25", metric: HAND_METRIC_PICK, scope: "all", value: "40", n: 30 },
+    { day: "2026-12-24", metric: HAND_METRIC_CANDS, scope: "all", value: "10", n: 5 },
+    { day: "2026-12-25", metric: "route:station_misread_move", value: "35.4", n: 127 },
+  ];
+  const line = conductorDecisionMorningLine([], 0, yard);
+  assert.ok(line.includes("手の一致（スタッフの最初の一手・2026-12-25）: 竹内さん 候補に入る 100%・選んだ手と合う 50%（n2）／全体 66.7%・40%（n30・候補にあったのに選ばない 26.7%）"), line);
+  assert.ok(line.includes("重点と予測は v1 では測れない"), line);
+  assert.ok(line.includes("不一致 35.4%（n127"), "物差しの数は scope の無い行のまま");
+  assert.ok(conductorDecisionMorningLine([], 0, []).includes("手の一致: まだ"));
+  assert.equal(HAND_METRIC_CANDS, "conductor_decision:hand_cands");
+  assert.equal(HAND_METRIC_PICK, "conductor_decision:hand_pick");
 });
 
 console.log("■ 置き場と受け口");

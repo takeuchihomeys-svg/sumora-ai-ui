@@ -96,7 +96,7 @@ export function conductorLogHazards(logText: string, sinceIso: string): { stopKi
     const at = l.slice(0, 24);
     if (!/^\d{4}-\d\d-\d\dT/.test(at) || at < sinceIso) continue;
     const m1 = l.match(/止める印から \d+分で止まらない → 止める（([^）]+)）/); if (m1) stopKilled.push(m1[1]);
-    const m2 = /⚠ 古い brain-exam/.test(l) ? l.match(/（([^（・）]+)・[^（）]*）s*$/) : null; if (m2) oldWorktree.push(m2[1]);
+    const m2 = /⚠ 古い brain-exam/.test(l) ? l.match(/（([^（・）]+)・[^（）]*）\s*$/) : null; if (m2) oldWorktree.push(m2[1]);
   }
   return { stopKilled: [...new Set(stopKilled)], oldWorktree: [...new Set(oldWorktree)] };
 }

@@ -8,7 +8,9 @@
 //           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
 //           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
-//           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）
+//           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）・
+//           12/25 W2（KB 4a34cb19）: work_log の14日の commit_ref と、合流待ちの sha がある時だけ統括役の行（文は sha の近くの入れない決めを拾うだけ）・
+//           手元の git の origin/main（scripts/lib/merge-wait.ts・sha ごとに git を呼ばない）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
 //   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
@@ -39,7 +41,8 @@ import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer
 import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない）
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
-import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
+import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
 import type { GuardKind } from "./lib/exam-guard-kinds";
@@ -49,6 +52,8 @@ import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1�
 import { ownerRequestFacts } from "./lib/owner-request-managed"; // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（読み3回）
 import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
+import { fitLoopFacts } from "./lib/fit-loop-files"; // 2026-12-25 作業員W2（#1721）: 当てはめの輪の晩ごとの1行（ファイルだけ）
+import { mergeWaitFacts } from "./lib/merge-wait"; // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち（work_log の14日の commit_ref と手元の git）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
@@ -393,6 +398,19 @@ export async function metricFacts(sb: SupabaseClient, nowMs: number): Promise<Fl
   return { days: rows, lastFamilies, baseFamilies };
 }
 
+/** 2026-12-25 作業員W2（台帳 #473）: 芯の物差し（quality_daily の metric が core:）の JST の今日から8日の行の数（頭の数）と、行のある新しい2日の物差しの名前（1日 70行ほど・上限 500） */
+export async function coreRowFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["coreRows"]> {
+  const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
+  const days = Array.from({ length: 8 }, (_, i) => jstDay(nowMs - i * D));
+  const counts = await Promise.all(days.map((day) => sb.from("quality_daily").select("metric", { count: "exact", head: true }).eq("day", day).like("metric", "core:%")));
+  if (counts.some((c) => c.error)) return null;
+  const rows = days.map((day, i) => ({ day, rows: counts[i].count ?? 0 }));
+  const withRows = rows.filter((x) => x.rows > 0).slice(0, 2);
+  const names = await Promise.all(withRows.map((x) => sb.from("quality_daily").select("metric").eq("day", x.day).like("metric", "core:%").limit(500)));
+  const nameOf = (i: number) => (names[i] && !names[i].error ? [...new Set(((names[i].data ?? []) as Array<{ metric: string }>).map((m) => String(m.metric)))].sort() : null);
+  return { days: rows, latestNames: withRows.length >= 1 ? nameOf(0) : null, prevNames: withRows.length >= 2 ? nameOf(1) : null };
+}
+
 /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回（second-takeuchi-data の result_json.import）・記録の数・採点待ちの予想。表が無ければ null（頭の数だけ・全件は読まない）
  *  12/24 夜 W1（#1635）: 毎日の回の種類ごとの数え（result_json.coverage・新しい10回）も返す（second_takeuchi_coverage の判定） */
 export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["secondTakeuchi"]> {
@@ -675,16 +693,43 @@ export function readCacheJson(cache: string, name: string): { json: unknown; at:
     return { json: j, at: typeof j?.at === "string" ? j.at : mtime, missing: null };
   } catch (e) { return { json: null, at: null, missing: `${name} を読めない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）` }; }
 }
-/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭） */
-export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out")): SourceRaw {
-  if (s.kind === "file") { const r = readCacheJson(cache, s.name); return { at: r.at, missing: r.missing }; }
+/** 2026-12-25 作業員W2（#1688 の見張り）: 書き手が今の晩の鎖のどこにいて、最後の晩にどこまで流れたか（数の元が無い・古い時だけ読む・読めなければ null）。
+ *  名は係と同じ nightOutNameOf を鎖の順に（同じ台本の2回目は -2）。もう流れているはずの晩＝JST 12〜23時は前の晩（22時台は今の晩の最初の台本 約4〜25分がまだ書いていない）・
+ *  それ以外は今の晩の鍵。今の晩（current）＝最後の晩が今の晩の鍵で、JST 22時〜翌12時 */
+export function writerChainOf(writer: string, nightRoot: string, o: { nowMs?: number; steps?: ReadonlyArray<{ args: readonly string[] }> | null } = {}): ChainRaw | null {
+  try {
+    const nowMs = o.nowMs ?? Date.now();
+    const steps = o.steps ?? nightZeroCostSteps("x.json", { nowMs, env: process.env });
+    const used = new Set<string>();
+    const names = steps.map((st) => nightOutNameOf(st.args, used));
+    const w = nightOutNameOf([writer], new Set());
+    const idx = names.indexOf(w);
+    const lastNight = existsSync(nightRoot) ? (readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null) : null;
+    const has = (n: string | undefined) => !!(lastNight && n && existsSync(join(nightRoot, lastNight, `${n}.txt`)));
+    const key = nightKeyOf(nowMs);
+    const hJst = new Date(nowMs + 9 * 3_600_000).getUTCHours();
+    const due = hJst >= 12 && hJst < 23 ? new Date(Date.parse(`${key}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : key;
+    return {
+      inChain: idx >= 0, ranLast: idx >= 0 && has(w), laterRan: idx >= 0 && names.slice(idx + 1).some((n) => has(n)), finalRan: has(names[names.length - 1]),
+      lastNight, current: lastNight === key && !(hJst >= 12 && hJst < 22), behind: !lastNight || lastNight < due,
+    };
+  } catch { return null; }
+}
+/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭）。無い・古い時は書き手の鎖の読み chain も（#1688 の見張り） */
+export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out"), o: { nowMs?: number; steps?: ReadonlyArray<{ args: readonly string[] }> | null } = {}): SourceRaw {
+  const nowMs = o.nowMs ?? Date.now();
+  if (s.kind === "file") {
+    const r = readCacheJson(cache, s.name);
+    const old = r.missing != null || r.at == null || !Number.isFinite(Date.parse(r.at)) || (nowMs - Date.parse(r.at)) / 3_600_000 > s.staleHours;
+    return { at: r.at, missing: r.missing, ...(old ? { chain: writerChainOf(s.writer, nightRoot, { nowMs, steps: o.steps }) } : {}) };
+  }
   if (s.kind !== "night") return {};
   try {
     if (!existsSync(nightRoot)) return { night: null };
     const night = readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
     if (!night) return { night: null };
     const f = join(nightRoot, night, `${nightOutNameOf([s.writer], new Set())}.txt`);
-    if (!existsSync(f)) return { night: null };
+    if (!existsSync(f)) return { night: null, chain: writerChainOf(s.writer, nightRoot, { nowMs, steps: o.steps }) };
     const fd = openSync(f, "r"); const buf = Buffer.alloc(2048); const n = readSync(fd, buf, 0, 2048, 0); closeSync(fd);
     const h = nightOutHeadOf(buf.subarray(0, n).toString("utf8"));
     return { night, code: h.code, at: h.at };
@@ -750,11 +795,11 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const out: ExamThinkingFacts = {};
   for (const p of EXAM_THINKING_PRINCIPLES) {
     const f = built[p.key];
-    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache, undefined, { nowMs })) } : f;
   }
   for (const c of EXAM_PDCA_CHECKS) {
     const f = checks[c.key];
-    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache)) } : f;
+    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache, undefined, { nowMs })) } : f;
   }
   return out;
 }
@@ -807,6 +852,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
+  const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
+  const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -861,6 +908,9 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerRequest, // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの持ち主と答え待ちの問い
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
+    fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
+    coreRows, // 2026-12-25 作業員W2（#473）: 毎朝の自己改善の芯の物差しの行
+    mergeWait, // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち
     selfImprove,
     selfImproveSections,
     nightDbReads,

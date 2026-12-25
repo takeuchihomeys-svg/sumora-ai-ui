@@ -29,8 +29,8 @@ const sp = join(CACHE, "anatomy-roles", "split-r1-claude.json");
 if (existsSync(sp)) for (const x of JSON.parse(readFileSync(sp, "utf8")) as Array<{ id: string; i: number; role: SentenceRole; why: string }>) splitFix.set(`${x.id}#${x.i}`, { role: x.role, why: x.why });
 // gold の番そのもの（試験の問題と同じ送信）は束に入れない＝答えを見て当てない
 const goldIds = new Set((existsSync(resolve(arg("gold", "../compose-1105/scripts/compose-understanding/gold-1111.json"))) ? (JSON.parse(readFileSync(resolve(arg("gold", "../compose-1105/scripts/compose-understanding/gold-1111.json")), "utf8")) as { turns: Array<{ id: string }> }).turns : []).map((t) => t.id));
-const goldStaff = (JSON.parse(readFileSync(join(process.cwd(), "scripts/brain-exam/problems.json"), "utf8")) as Array<{ id: string; staffText?: string }>).filter((p) => goldIds.has(p.id)).map((p) => String(p.staffText ?? "").replace(/s+/g, ""));
-const isGoldTurn = (sents: string[]) => { const k = sents.map((x) => x.replace(/s+/g, "")).filter((x) => x.length >= 12).slice(0, 2); return k.length > 0 && goldStaff.some((g) => k.every((x) => g.includes(x))); };
+const goldStaff = (JSON.parse(readFileSync(join(process.cwd(), "scripts/brain-exam/problems.json"), "utf8")) as Array<{ id: string; staffText?: string }>).filter((p) => goldIds.has(p.id)).map((p) => String(p.staffText ?? "").replace(/\s+/g, ""));
+const isGoldTurn = (sents: string[]) => { const k = sents.map((x) => x.replace(/\s+/g, "")).filter((x) => x.length >= 12).slice(0, 2); return k.length > 0 && goldStaff.some((g) => k.every((x) => g.includes(x))); };
 let skippedGold = 0;
 const bank: Array<Exemplar & { hand: boolean }> = [];
 for (const o of r1) {

@@ -1,5 +1,5 @@
 // 実行: npx tsx scripts/lib/__tests__/second-takeuchi-thoughts.test.ts
-// 2026-12-24 作業員W1（台帳 #1613／#1624）: ②考えの最初の種（軸9・原則10・足した7）と、根拠の記録の id への引き直し（合成の id だけ）
+// 2026-12-24 作業員W1（台帳 #1613／#1624）: ②考えの最初の種（軸9・原則10・足した10＝12/25 #1667 で順番3本）と、根拠の記録の id への引き直し（合成の id だけ）
 import { seedThoughts, thoughtRows, ST2_THOUGHT_READERS } from "../second-takeuchi-thoughts";
 import { AXES, PRINCIPLES } from "../takeuchi-model";
 import { ST2_THOUGHT_ID_RE } from "../../../app/lib/second-takeuchi-records";
@@ -9,7 +9,15 @@ function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console
 
 const seeds = seedThoughts();
 console.log("種");
-t("軸9・原則10・足した7（書き方4・順番3）", seeds.length === AXES.length + PRINCIPLES.length + 7 && seeds.filter((s) => s.kind === "style").length === 4 && seeds.filter((s) => s.kind === "order").length === 3, String(seeds.length));
+t("軸9・原則10・足した10（書き方4・順番6）", seeds.length === AXES.length + PRINCIPLES.length + 10 && seeds.filter((s) => s.kind === "style").length === 4 && seeds.filter((s) => s.kind === "order").length === 6, String(seeds.length));
+// 2026-12-25 作業員W1（#1667 ③・当てはめの輪 (e) の正解の考え）: 足した順番の考え3つは分かれ道の形（両側）・根拠は試験の問題の決め
+{
+  const pr = seeds.find((s) => s.id === "or:promise_then_aix"), ck = seeds.find((s) => s.id === "or:check_before_estimate"), pl = seeds.find((s) => s.id === "or:place_after_date_fixed");
+  t("順番の考え3つがある（約束の返信が先か・見積の前の確認・日にちが決まったら待ち合わせ）", !!pr && !!ck && !!pl && [pr, ck, pl].every((s) => s!.kind === "order"));
+  t("約束の返信と見積の前の確認は分かれ道（when_yes と when_no の両方）", !!pr?.when_yes && !!pr?.when_no && !!ck?.when_yes && !!ck?.when_no);
+  t("根拠の決め（初期費用は返信が先 a55046e1・7日以上は確認が先 72696e93・待ち合わせが先 5cb26143）", !!pr?.kb8.includes("a55046e1") && !!ck?.kb8.includes("72696e93") && !!ck?.kb8.includes("aa2c50ef") && pl?.kb8.join() === "5cb26143");
+  t("持ち込みの見積の決め 7b18f795 は両方の考えの根拠（約束が先・確認が先）", !!pr?.kb8.includes("7b18f795") && !!ck?.kb8.includes("7b18f795"));
+}
 t("id は表の CHECK の形・重ならない", seeds.every((s) => ST2_THOUGHT_ID_RE.test(s.id)) && new Set(seeds.map((s) => s.id)).size === seeds.length, seeds.filter((s) => !ST2_THOUGHT_ID_RE.test(s.id)).map((s) => s.id).join());
 t("軸は ax:・原則は pr:（takeuchi-model の id のまま）", AXES.every((a) => seeds.some((s) => s.id === `ax:${a.id}` && s.kind === "axis")) && PRINCIPLES.every((p) => seeds.some((s) => s.id === `pr:${p.id}` && s.kind === "principle" && s.rank === p.rank)));
 t("根拠の id は8字の小文字の16進だけ", seeds.every((s) => [...s.kb8, ...s.q8].every((x) => /^[0-9a-f]{8}$/.test(x))));

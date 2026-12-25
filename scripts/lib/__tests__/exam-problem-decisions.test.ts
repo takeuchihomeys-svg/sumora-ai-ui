@@ -203,6 +203,24 @@ t("足す入口3つが門を通す・表は門を通さず数だけ出す・数�
     && (q.retiredReviewed ?? []).some((r) => r.kb === "b1aa3683" && r.note.length > 10));
   for (const id of ["q049", "q050"]) { const p = spec.find((x) => x.id === id)!; t(`${id}: 決めの「その日に空きが分かる部屋」の側＝返信のまま・欄に ba80c252`, () => p.accept.includes("返信") && (p.decisions ?? []).some((d) => d.kb === "ba80c252" && d.move === "返信" && d.polarity === "allow")); }
 }
+// 2026-12-25 W2（台帳 #1689）: 退役した決めを持つ問題の見直し。新しい決めで読み直して正解を変えない 29組（22問）に印（retiredReviewed）を書いた。
+//   正解の直しが要る5組（q014・q120・q133 の 5aa28356＝AIX 直接の前の形が正解に残る／q039 の d5c33e6e＝acceptStrict が 11/05 の前の形／
+//   q666 の 95a09d19＝返信が正解で f9df2089「返信だけで済ませない」と逆）は印を付けない＝見直し待ちに残す（統括役の OK と brain-exam の前後の後）
+{
+  type Mark = { kb: string; at?: string; note: string };
+  const spec = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as Array<{ id: string; accept?: string[]; acceptStrict?: string[]; mustNot?: string[]; retiredReviewed?: Mark[] }>;
+  const raw = spec.reduce((a, p) => a + (Array.isArray(p.retiredReviewed) ? p.retiredReviewed.length : 0), 0);
+  const pairs = reviewedPairsOf(spec);
+  t("spec.json の見直しの印は全部使える形（頭8字・理由つき・同じ組の二重なし）＝黙って捨てられる印が無い", () => raw >= 30 && raw === [...pairs.values()].reduce((a, s) => a + s.size, 0));
+  const want = "q013:5aa28356 q016:5aa28356 q074:5aa28356 q099:5aa28356 q130:4ecf3d3e q380:4ecf3d3e q381:4ecf3d3e q383:4ecf3d3e q094:aca164df q110:aca164df q112:aca164df q204:aca164df q094:2b1e0044 q110:2b1e0044 q112:2b1e0044 q110:145ef501 q112:145ef501 q585:944f1baa q586:944f1baa q406:d4da3919 q503:d4da3919 q038:d5c33e6e q565:11a2c493 q163:4696868e q163:df2c22ab q163:585f3b97 q059:4bde71a3 q034:9cc96432 q439:e199984b".split(" ");
+  t("12/25 の見直しの 29組がそろう・理由に #1689 と見直しの中身", () => want.length === 29 && want.every((x) => { const [id, kb] = x.split(":"); const p = spec.find((q) => q.id === id); return !!pairs.get(id)?.has(kb) && (p?.retiredReviewed ?? []).some((r) => r.kb === kb && r.at === "2026-12-25" && r.note.includes("#1689") && r.note.length > 30); }));
+  // 印を付けてよいのは正解を直した後だけ（付けたら前の形が残っていないこと）
+  const g = (id: string) => spec.find((q) => q.id === id)!;
+  const fixedOr = (id: string, kb: string, fixed: (p: ReturnType<typeof g>) => boolean) => !pairs.get(id)?.has(kb) || fixed(g(id));
+  t("q014・q120・q133: 印は AIX 直接（前の 5aa28356 の形）を正解から外した後だけ", () => ["q014", "q120", "q133"].every((id) => fixedOr(id, "5aa28356", (p) => !(p.accept ?? []).some((a) => a === "AIX:estimate_sheet" || a === "AIX:property_check_result"))));
+  t("q039: 印は acceptStrict を前の形（別の物件）から直した後だけ", () => fixedOr("q039", "d5c33e6e", (p) => !(p.acceptStrict ?? []).some((a) => a === "AIX:property_recommendation" || a === "2段:pickup")));
+  t("q666: 印は返信だけの正解を外した後だけ（f9df2089 返信だけで済ませない）", () => fixedOr("q666", "95a09d19", (p) => !(p.accept ?? []).includes("返信")));
+}
 
 console.log(`exam-problem-decisions: ${ok} OK / ${ng} NG`);
 if (ng) process.exit(1);

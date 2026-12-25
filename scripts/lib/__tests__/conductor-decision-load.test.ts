@@ -3,7 +3,7 @@
 //   読む形（digest の cdv だけ・source=brain_core・YUMA を外す・件数の上限）と、読めない時の1行・試しの番を数えない事を止める
 import assert from "node:assert/strict";
 import { conductorDecisionMorningLineLoad, DECISION_YARD_METRICS } from "../conductor-decision-load";
-import { CONDUCTOR_DECISION_VERSION } from "../../../app/lib/conductor-decision";
+import { CONDUCTOR_DECISION_VERSION, HAND_METRIC_CANDS, HAND_METRIC_PICK } from "../../../app/lib/conductor-decision";
 import { YUMA_CONVERSATION_ID } from "../../../app/lib/test-conversations";
 
 type Op = [string, unknown[]];
@@ -31,7 +31,7 @@ async function t(name: string, fn: () => Promise<void>) {
 }
 
 (async () => {
-  await t("読む形: digest の cdv だけ・source=brain_core・YUMA を外す・上限つき／物差しは決めた5つだけ", async () => {
+  await t("読む形: digest の cdv だけ・source=brain_core・YUMA を外す・上限つき／物差しは決めた5つと手の一致の2本だけ（scope も読む）", async () => {
     const { sb, calls } = fakeSb({ brain_decision_logs: { data: [], count: 0 }, quality_daily: { data: [] } });
     await conductorDecisionMorningLineLoad(sb as never, Date.parse("2026-12-25T00:00:00Z"));
     const bd = opsOf(calls, "brain_decision_logs");
@@ -45,7 +45,22 @@ async function t(name: string, fn: () => Promise<void>) {
     assert.ok(!bd.some(([o]) => o === "limit"), "1回の limit で切らない");
     const qd = opsOf(calls, "quality_daily");
     assert.deepEqual(qd.find(([o]) => o === "in")?.[1], ["metric", [...DECISION_YARD_METRICS]]);
-    assert.ok(qd.some(([o, a]) => o === "limit" && typeof a[0] === "number"));
+    assert.ok(qd.some(([o, a]) => o === "limit" && typeof a[0] === "number" && a[0] >= 4 * 11 && a[0] <= 1000), "4日×11組が入り・1,000行以下");
+    // 2026-12-25 W2（#1720 ③）: 手の一致の2本は scope つき（竹内さん・全体）＝scope も読む
+    assert.ok(DECISION_YARD_METRICS.includes(HAND_METRIC_CANDS) && DECISION_YARD_METRICS.includes(HAND_METRIC_PICK));
+    assert.ok(String(qd.find(([o]) => o === "select")?.[1]?.[0]).split(",").map((x) => x.trim()).includes("scope"));
+  });
+
+  await t("③ 手の一致: quality_daily の scope つきの行が毎朝の1行に（竹内さん・全体）", async () => {
+    const { sb } = fakeSb({
+      brain_decision_logs: { data: [] },
+      quality_daily: { data: [
+        { day: "2026-12-25", metric: HAND_METRIC_CANDS, scope: "takeuchi", value: 50, n: 2 }, { day: "2026-12-25", metric: HAND_METRIC_PICK, scope: "takeuchi", value: 50, n: 2 },
+        { day: "2026-12-25", metric: HAND_METRIC_CANDS, scope: "all", value: 70, n: 20 }, { day: "2026-12-25", metric: HAND_METRIC_PICK, scope: "all", value: 45, n: 20 },
+      ] },
+    });
+    const line = await conductorDecisionMorningLineLoad(sb as never);
+    assert.ok(line.includes("竹内さん 候補に入る 50%・選んだ手と合う 50%（n2）／全体 70%・45%（n20・候補にあったのに選ばない 25%）"), line);
   });
 
   await t("読めない時は理由の1行（会話 id を出さない）", async () => {

@@ -81,8 +81,8 @@ export function ownerPurposeFromCode(src: string, sw: string): { owner: string |
     if (o) return { owner: `作業員${o[1]}`, purpose: clip(t.replace(/^.*?[:：]\s*/, ""), 80) || null, madeAt: d ? `${d}T00:00:00.000Z` : null };
   }
   // 名前の近くに無ければファイルの頭（先頭 6 行）の持ち主（部品のファイルを作った人）
-  const head = lines.slice(0, 6).join(" "); const ho = head.match(/作業員s?([A-Z][A-Z0-9]?|[0-9]+)/);
-  if (ho && src.includes(sw)) { const d = head.match(/20dd-[01]d-[0-3]d/)?.[0] ?? null; return { owner: `作業員${ho[1]}`, purpose: null, madeAt: d ? `${d}T00:00:00.000Z` : null }; }
+  const head = lines.slice(0, 6).join(" "); const ho = head.match(/作業員\s?([A-Z][A-Z0-9]?|[0-9]+)/);
+  if (ho && src.includes(sw)) { const d = head.match(/20\d\d-[01]\d-[0-3]\d/)?.[0] ?? null; return { owner: `作業員${ho[1]}`, purpose: null, madeAt: d ? `${d}T00:00:00.000Z` : null }; }
   return { owner: null, purpose: null };
 }
 /** 表の1行の文（朝の1枚・--table） */

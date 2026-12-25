@@ -17,6 +17,8 @@
 //   ・遡りの印を読めない晩は印を書かない（「初めての夜」と取り違えて全期間の数を消さない）
 //   ・aix_match:all の detail に button_miss（ボタンが違う番）・picker_miss（ボタンは合いピッカーが違う番）＝切れ目の物差し（scripts/lib/link-break-metrics.ts）
 //   ・控えの置き場は exam-cache の根（examCacheRoot・今までは cwd から ../../ で、作業ツリーの外から流すと倉庫の外に書いた）
+// 2026-12-25 作業員W1（#1727・統括役「aix-miss-layer と aix-root-layer を1つにする」）: --json=<path> で番ごとの層の印を1行ずつ（見張りの行 id・会話の頭8字・時刻・書き手・採点・
+//   分母の内か・合うか・ピッカー・層・鍵だけ・本文なし）。scripts/aix-layer-cross.ts が aix-miss-layers.ts --json の H の網と行 id で突き合わせる。書く物（quality_daily・台帳）は変えない
 // 実行（22時以降）: npx tsx --env-file=.env.local scripts/audit-aix-takeuchi-root.ts [--days=30] [--write] [--backfill] [--ledger [--ledger-max=5] [--ledger-owner=統括役]] [--list] [--self-test]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -194,6 +196,11 @@ async function main() {
   const ctx: OldCtx = { feedback: (fb ?? []) as FeedbackRow[], transTop };
 
   const rows = await judgeWindow(sb, new Date(nowMs - days * DAY_MS).toISOString(), nowIso, ctx);
+  const jsonOut = arg("json");
+  if (jsonOut) {
+    writeFileSync(jsonOut, rows.map(({ t, v }) => JSON.stringify({ id: t.id, conv: t.conv.slice(0, 8), at: t.at, writer: t.writer, av: t.av, inScope: v.inScope, match: v.match, pickerMatch: v.pickerMatch, layer: v.layer, key: v.key })).join("\n") + (rows.length ? "\n" : ""));
+    console.log(`番ごとの層の印 ${rows.length}行 → ${jsonOut}`);
+  }
   const W: Array<Writer | "all"> = ["takeuchi", "employee", "all"];
   console.log(`=== AIX のボタン・ピッカー: 押した物 vs ブレインの予測（直近 ${days}日・見張りの番 ${rows.length}・分母 ${rows.filter((x) => x.v.inScope).length}）===`);
   for (const w of W) {

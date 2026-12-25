@@ -77,7 +77,7 @@ export function lineSecondStationsOf(raw: string, idx: StationTokenIndex): { sta
 
 // 「蒲生4丁目」と「蒲生四丁目」は同じ駅（監査 06db94a8）
 const KANJI_DIGIT = "〇一二三四五六七八九";
-const key = (s: string) => { const x = String(s ?? "").replace(/(d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
+const key = (s: string) => { const x = String(s ?? "").replace(/(\d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
 const uniqPush = (xs: string[], x: string) => { if (x && !xs.includes(x)) xs.push(x); };
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 

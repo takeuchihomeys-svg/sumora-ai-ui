@@ -188,11 +188,16 @@ export function examSpareVerdict(f: ExamSpareFact | null | undefined, nowMs: num
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   if (f === null) return { state: "unknown", why: "試験の記録（exam-cache/openai-spare/runs.jsonl）が無い＝この見張りの入った後の試験がまだ無い" };
   const since = nowMs - SPARE_WATCH_HOURS * 3_600_000;
-  const runs = f.runs.filter((r) => Date.parse(r.at) >= since);
-  if (!runs.length) return { state: "unknown", why: `${SPARE_WATCH_HOURS}時間の試験の記録が無い` };
+  // 2026-12-25 W2（#1721 の点検で見つけた同じ型）: 行は runs.jsonl の生の JSON＝欄の欠けた行（古い版・途中で切れた行）は数が NaN になり「止まった 0」の緑と言っていた。
+  //   数の欄が数でない行は数えない（読めない行の数は訳に出す）・読める行が無ければ ？（緑と言わない）
+  const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+  const inWin = f.runs.filter((r) => r && Date.parse(String(r.at)) >= since);
+  const runs = inWin.filter((r) => isNum(r.blockedScreening) && isNum(r.openaiCalls)).map((r) => ({ ...r, route: String(r.route ?? "?") }));
+  const unreadable = inWin.length - runs.length;
+  if (!runs.length) return { state: "unknown", why: unreadable ? `${SPARE_WATCH_HOURS}時間の試験の記録 ${unreadable}行が読めない（数の欄が無い・古い版の行）` : `${SPARE_WATCH_HOURS}時間の試験の記録が無い` };
   const blocked = runs.reduce((a, r) => a + Math.max(0, r.blockedScreening), 0);
   const oa = runs.reduce((a, r) => a + Math.max(0, r.openaiCalls), 0);
-  const base = `${SPARE_WATCH_HOURS}時間の試験 ${runs.length}回: 審査の事情で止まった呼び出し ${blocked}・OpenAI ${oa}回`;
+  const base = `${SPARE_WATCH_HOURS}時間の試験 ${runs.length}回: 審査の事情で止まった呼び出し ${blocked}・OpenAI ${oa}回${unreadable ? `（読めない行 ${unreadable}）` : ""}`;
   if (!blocked) return { state: "ok", why: base };
   // 2026-12-25 W2（#1680 ③）: 名簿の回は「名簿の問題なのに止まった」だけが抜け（名簿の外の問題が止まるのは main と on で同じ＝余りの回数の外）
   const leakAssigned = runs.filter((r) => r.spareOn && r.spareMode === "problem" && (r.blockedAssigned ?? 0) > 0);

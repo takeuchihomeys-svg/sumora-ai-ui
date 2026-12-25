@@ -17,12 +17,14 @@ const t = (name: string, cond: boolean, info?: unknown) => {
 // ── 1. 第2の竹内の考え ──
 {
   const seeds = seedThoughts().map((s) => s.id);
-  t("考えの種は 26（軸9・原則10・足した7）", seeds.length === 26, seeds.length);
+  t("考えの種は 29（軸9・原則10・足した10＝書き方4・順番6）", seeds.length === 29, seeds.length);
   t("考えは全部、葉に結んだか外す訳がある", thoughtUnlinked(seeds).length === 0, thoughtUnlinked(seeds));
   t("結んだ考えは全部、種に在る（古い id が残らない）", STRATEGY_THOUGHT_LINKS.every((x) => seeds.includes(x.id)), STRATEGY_THOUGHT_LINKS.filter((x) => !seeds.includes(x.id)).map((x) => x.id));
   t("考えの id の形は第2の竹内と同じ", STRATEGY_THOUGHT_ID_RE.source === ST2_THOUGHT_ID_RE.source);
   t("増えた考えは穴になる（書き方は外す）", JSON.stringify(thoughtUnlinked([...seeds, "or:new_order", "st:new_style"])) === JSON.stringify(["or:new_order"]));
   t("進める／待つの原則は進める／待つの欄に結ぶ", STRATEGY_THOUGHT_LINKS.filter((x) => x.id === "pr:move_next_step" || x.id === "pr:no_push").every((x) => x.field === "push"));
+  const orders = STRATEGY_THOUGHT_LINKS.filter((x) => x.id.startsWith("or:"));
+  t("順番の考えは全部、手の欄で葉に結ぶ（all にしない）", orders.length === seeds.filter((s) => s.startsWith("or:")).length && orders.every((x) => x.field === "moves" && x.leaves !== "all" && x.leaves.length >= 2), orders.filter((x) => x.field !== "moves" || x.leaves === "all").map((x) => x.id));
 }
 
 // ── 2. 話題と語 ──

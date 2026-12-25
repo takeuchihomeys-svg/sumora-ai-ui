@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { examCacheRoot } from "./llm-cassette";
+import { examCacheRoot, NEAR_INDEX_BUILT, NEAR_INDEX_DIR, nearIndexFile } from "./llm-cassette";
 import { atomicWriteJson, updateJsonFile } from "./exam-shared-file";
 import { cosine, prefixKeyOfBody, type ExamCard, type KbLink, type KbSnapshot, type Vec } from "./exam-rag";
 
@@ -157,11 +157,12 @@ export function nearProblemsOf(kbVec: Vec, cards: ExamCard[], k = 3, min = 0.35)
 
 // ─── 録音から: 問題ごとの前置きの印と、見た名札 ───────────────────────────
 export type PrefixInfo = { prefix: string | null; actions: string[]; at: string };
-/** 録音の置き場を一度読んで、問題ごとに「ブレインの前置きの印（一番新しい録音）」と「名札の一覧」を作る */
-export function scanCassetteForProblems(dir: string): Record<string, PrefixInfo> {
+/** 録音の置き場を一度読んで、問題ごとに「ブレインの前置きの印（一番新しい録音）」と「名札の一覧」を作る（onlySubs＝小分けを絞る・照らしの試し用） */
+export function scanCassetteForProblems(dir: string, o: { onlySubs?: ReadonlySet<string> } = {}): Record<string, PrefixInfo> {
   const out: Record<string, PrefixInfo & { _at?: string }> = {};
   if (!existsSync(dir)) return out;
   for (const sub of readdirSync(dir)) {
+    if (o.onlySubs && !o.onlySubs.has(sub)) continue;
     const d = join(dir, sub);
     try { if (!statSync(d).isDirectory()) continue; } catch { continue; }
     for (const f of readdirSync(d)) {
@@ -178,6 +179,74 @@ export function scanCassetteForProblems(dir: string): Record<string, PrefixInfo>
   }
   for (const v of Object.values(out)) v.actions.sort();
   return out;
+}
+/** 2026-12-25 作業員W2（#1688・#1623 の晩の1回目の前・LLM 0・DB 0）: 上の全部読みは録音を全部開いて JSON を読む。12/25 の置き場は約22万個・19GB
+ *  （小分け1つ 約870個・75MB を2つ読んで 5.3秒＝256個で約11分）で、晩の段の上限 20分に迫り、録音が増えるたびに伸びる。
+ *  名札ごとの索引（llm-cassette の _index/<名札の hash>.jsonl・{k 鍵, p 問題, at 初めて録った時}・12/09 から録るたびに足す・それより前は cassette-index-build が作った）で、
+ *  問題ごとの名札は索引から、前置きの印は brain_full/fresh の新しい順に、印が取れるまでその録音だけを読む。
+ *  全部読みと同じ答えにする所: ①今ある録音の鍵は小分けの名から（消えた録音の索引の行は使わない）②索引に無い録音（_index の前に録った・書けなかった・
+ *  名札の名が確かめられない索引）はファイルを読む ③前置きの印＝印の取れる録音のうち初めて録った時が一番新しい物・同じ時は小分け→ファイルの名の順で先の物（全部読みの > と同じ）。
+ *  索引が無い（_built.txt が無い）時は null＝呼ぶ側が全部読む。indexed＝索引で済んだ録音・read＝開いた録音 */
+export function scanCassetteForProblemsIndexed(dir: string, o: { onlySubs?: ReadonlySet<string> } = {}): { out: Record<string, PrefixInfo>; indexed: number; read: number; keys: number } | null {
+  const idxDir = join(dir, NEAR_INDEX_DIR);
+  if (!existsSync(join(idxDir, NEAR_INDEX_BUILT))) return null;
+  // ① 今ある録音の鍵（小分けの名だけ・中身は読まない）。順は全部読みと同じ（小分け→ファイル）
+  const keys = new Map<string, string>();
+  for (const sub of readdirSync(dir)) {
+    if (sub === NEAR_INDEX_DIR || (o.onlySubs && !o.onlySubs.has(sub))) continue;
+    const d = join(dir, sub);
+    try { if (!statSync(d).isDirectory()) continue; } catch { continue; }
+    for (const f of readdirSync(d)) if (f.endsWith(".json")) keys.set(f.slice(0, -5), sub);
+  }
+  const fileOf = (k: string) => join(dir, keys.get(k)!, `${k}.json`);
+  type Entry = { action: string | null; tag?: Record<string, string>; firstAt: string; normBody: string };
+  const readOne = (k: string): Entry | null => { try { return JSON.parse(readFileSync(fileOf(k), "utf8")) as Entry; } catch { return null; } };
+  let read = 0;
+  // ② 索引: 索引のファイルごとに行を読み、名札の名は今ある録音を1つ読んで hash が合うかで確かめる（合わない・読めない索引の鍵はファイルで読む）
+  const ix = new Map<string, { p: string | null; at: string; action: string | null }>();
+  for (const f of readdirSync(idxDir)) {
+    if (!f.endsWith(".jsonl")) continue;
+    const lines: Array<{ k: string; p: string | null; at: string | null }> = [];
+    for (const l of readFileSync(join(idxDir, f), "utf8").split("\n")) {
+      if (!l) continue;
+      try { const x = JSON.parse(l) as { k?: unknown; p?: unknown; at?: unknown }; if (typeof x.k === "string" && keys.has(x.k)) lines.push({ k: x.k, p: typeof x.p === "string" ? x.p : null, at: typeof x.at === "string" ? x.at : null }); } catch { /* 書きかけの行 */ }
+    }
+    let action: string | null | undefined;
+    for (const l of lines.slice(0, 50)) {
+      const e = readOne(l.k); read++;
+      if (e && nearIndexFile(dir, e.action) === join(idxDir, f)) { action = e.action ?? null; break; }
+    }
+    if (action === undefined) continue;
+    for (const l of lines) if (!ix.has(l.k)) ix.set(l.k, { p: l.p, at: l.at ?? "", action });
+  }
+  // ③ 問題ごとの名札（索引か、索引に無い録音はファイル）と、前置きの印の候補（brain_full/fresh）
+  const out: Record<string, PrefixInfo> = {};
+  const cands = new Map<string, Array<{ k: string; at: string }>>();
+  const add = (pid: string, action: string | null, k: string, at: string) => {
+    const cur = (out[pid] ??= { prefix: null, actions: [], at: "" });
+    const a = action ?? "(名札なし)";
+    if (!cur.actions.includes(a)) cur.actions.push(a);
+    if (/^brain_(?:full|fresh)/.test(a)) { const xs = cands.get(pid) ?? []; xs.push({ k, at }); cands.set(pid, xs); }
+  };
+  let indexed = 0;
+  for (const k of keys.keys()) {
+    const x = ix.get(k);
+    if (x) { indexed++; if (x.p) add(x.p, x.action, k, x.at); continue; }
+    const e = readOne(k); read++;
+    const pid = e?.tag?.problem;
+    if (e && pid) add(pid, e.action ?? null, k, e.firstAt);
+  }
+  for (const [pid, xs] of cands) {
+    const sorted = [...xs].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)); // 新しい順・同じ時は元の順（安定）
+    for (const c of sorted) {
+      if (!(c.at > "")) break;
+      const e = readOne(c.k); read++;
+      const pk = e ? prefixKeyOfBody(e.normBody) : null;
+      if (pk) { out[pid].prefix = pk; out[pid].at = c.at; break; }
+    }
+  }
+  for (const v of Object.values(out)) v.actions.sort();
+  return { out, indexed, read, keys: keys.size };
 }
 export function readPrefixes(): Record<string, PrefixInfo> { return readJson<Record<string, PrefixInfo>>(PREFIX_FILE, {}); }
 export function writePrefixes(m: Record<string, PrefixInfo>): void { atomicWriteJson(PREFIX_FILE, m); }

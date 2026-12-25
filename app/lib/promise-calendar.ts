@@ -391,10 +391,10 @@ export function confirmReportAnswers(promiseObj: string | null | undefined, repo
 }
 /** 行の見出しの（物件名） */
 function propertyOfHeadline(notes: string | null | undefined): string | null {
-  const m = headlineOf(notes).replace(AWAIT_CUSTOMER_MARK, "").match(/（([^）]+)）s*$/);
+  const m = headlineOf(notes).replace(AWAIT_CUSTOMER_MARK, "").match(/（([^）]+)）\s*$/);
   return m ? m[1].trim() : null;
 }
-const normName = (s: string) => s.normalize("NFKC").replace(/s+/g, "").toLowerCase();
+const normName = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 const sameProperty = (a: string, b: string) => { const x = normName(a), y = normName(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
 
 /**

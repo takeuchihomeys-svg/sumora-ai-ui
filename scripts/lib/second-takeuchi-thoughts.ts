@@ -1,7 +1,7 @@
 // scripts/lib/second-takeuchi-thoughts.ts — 第2の竹内 ②考え（takeuchi_thoughts）の最初の種（純関数・DB なし・LLM なし）
 //
 // 2026-12-24 作業員W1（竹内さんの決め KB 20a19fea「第2の竹内」・6241d4b1「表は4つ」・台帳 #1613／#1624）:
-//   軸9本と原則10本は scripts/lib/takeuchi-model.ts（#1600 の表）の写し。足した7本（書き方4・順番3）は 12/24 の竹内さんの決め（P1）から。
+//   軸9本と原則10本は scripts/lib/takeuchi-model.ts（#1600 の表）の写し。足した10本（書き方4・順番6）は竹内さんの決め（P1）から（12/24 に7本・12/25 #1667 に順番3本）。
 //   根拠＝①記録（takeuchi_records）の id。竹内さんの決めの記録（kb:<uuid>）と答えの記録（oq:<uuid>）だけ（表の CHECK＝根拠の記録が1つも無い考えは入れない）。
 //   全部 hypothesis（仮説）。confirmed にするのは統括役の採点・竹内さんの答えの後（ここでは付けない）。一度入った考えは書き換えない（台本は ignoreDuplicates）
 //   id の形は ST2_THOUGHT_ID_RE（ax|pr|or|em|st ＋英小文字）＝試験の問題の thoughts 欄と同じ形（W2 に渡した形）
@@ -19,7 +19,7 @@ export type ThoughtSeed = {
 export const ST2_THOUGHT_READERS: readonly string[] = ["question", "self_improve", "exam", "report"];
 export const ST2_THOUGHT_CREATED_BY = "second-takeuchi-import --thoughts";
 
-/** 足した7本（12/24 の竹内さんの決め・言い回しは私の要約・正本は kb8 の決め） */
+/** 足した10本（竹内さんの決め・言い回しは私の要約・正本は kb8 の決め） */
 const EXTRA_THOUGHTS: ThoughtSeed[] = [
   { id: "st:nanitozo_by_end_role", kind: "style", name: "2回目以降の「何卒」は通の終わり方で決める",
     statement: "2回目以降の「何卒よろしくお願い致します」は場面でなく、その通が何で終わるか（誘い・確認の約束・了承・新着で続ける・締め・サポートの姿勢）で付けるかを決める",
@@ -49,13 +49,29 @@ const EXTRA_THOUGHTS: ThoughtSeed[] = [
     statement: "決まった内覧に前に送った部屋を足したいと言われた時は、その日に空きが分かる部屋（当日に送った・その日に確かめた）だけそのまま一緒に案内し、それ以外は確かめてから",
     when_yes: "その日に空きが分かる部屋", when_no: "それ以外の部屋（確かめてから）",
     axis_values: null, rank: null, scenes: ["viewing"], kb8: ["ba80c252"], q8: ["38de9ae9"] },
+  // 2026-12-25 作業員W1（台帳 #1667 ③・当てはめの輪 #1721 (e)「なぜ（基準）が同じか」の正解＝第2の竹内の考えの id・統括役 12/25）:
+  //   試験の問題の正解を決めた竹内さんの決め（spec.json の decisions 欄・119問）のうち、考えの表に当たるのは 23問だけだった。当たらない決めの多くは
+  //   順番の決め（約束の返信が先か AIX で果たすか・見積の前に確認を挟むか）で、順番の考えが3本しか無かった。決めの記録を根拠に順番の考えを3本足す（当たる問題 23 → 76）。
+  //   どれも「分かれ道」の形（when_yes／when_no の2つの側）。言い回しは私の要約・正本は kb8 の決め
+  { id: "or:promise_then_aix", kind: "order", name: "まだ無い結果は約束の返信が先→後で AIX",
+    statement: "手元にまだ無い結果（募集状況・御見積書・管理会社の答え）は、先に約束の返信（確認出来次第ご連絡・御見積書を作成しお送りします）をして、確かめた後に AIX で送る。お客様が持ち込んだ部屋・初めての連絡の物件の画像の約束は「募集状況の確認＋最大限割引した御見積書」の両方。約束が開いている時のお礼・了承だけの番は返信を挟まず AIX で約束を果たす。管理会社に聞く条件（ライフライン・二人入居・入居者の条件）と見積書の2通目は約束を挟まず AIX",
+    when_yes: "こちらが送った物件の初期費用の問い・持ち込みの部屋の見積・同じ日の2件目の確認（約束の返信が先）", when_no: "開いた約束へのお礼・了承だけ（AIX で果たす）・見積書の2通目・ライフライン／二人入居／入居者の条件（すぐ AIX）",
+    axis_values: null, rank: null, scenes: [], kb8: ["a55046e1", "0f475703", "7b18f795", "cf241dbd", "2d0f33cf", "8f2f88aa", "7e13c776", "44fd05d5", "64e49bc9"], q8: [] },
+  { id: "or:check_before_estimate", kind: "order", name: "見積の前に最新の募集状況の確認を挟むか",
+    statement: "見積を頼まれた部屋が、こちらが送ってから7日以上たった物件・古い資料・お客様が自分で見つけた（持ち込んだ）部屋・「確認＋見積」を約束した部屋なら、先に最新の募集状況を確かめて AIX【物件確認した】→その後に見積書。見積だけを約束した7日以内の部屋と、こちらが送った資料をそのまま送り返された部屋は確認を挟まない",
+    when_yes: "送って7日以上・古い資料・持ち込み・物件オススメの後に自分で見つけた部屋・確認＋見積の約束の後の催促", when_no: "見積だけの約束の後の催促（7日以内）・こちらが送った資料の送り返し（確認しない）",
+    axis_values: null, rank: null, scenes: ["cost"], kb8: ["72696e93", "3504ca83", "a092eb66", "a95995dd", "aa2c50ef", "7b18f795"], q8: [] },
+  { id: "or:place_after_date_fixed", kind: "order", name: "内覧の日にちが決まった番は待ち合わせが先",
+    statement: "内覧の日にちが決まった番は AIX【待ち合わせ】で場所と時間を先に送り、同じ番の別の用（ほかの物件の見積の依頼 等）は後の返信で伝える（どちらか1つに寄せない）",
+    when_yes: "お客様が内覧の日にちを決めた番", when_no: null,
+    axis_values: null, rank: null, scenes: ["viewing"], kb8: ["5cb26143"], q8: [] },
 ];
 /** 軸の根拠に足す決め（ax:stage ＝「申込したことある人」の定義・12/24） */
 const AXIS_EXTRA_KB: Readonly<Record<string, readonly string[]>> = { stage: ["337c7690"] };
 
 const uniq = (xs: ReadonlyArray<string>) => [...new Set(xs.map((x) => x.trim().toLowerCase().slice(0, 8)).filter((x) => /^[0-9a-f]{8}$/.test(x)))];
 
-/** 最初の種（軸9・原則10・足した7） */
+/** 最初の種（軸9・原則10・足した10） */
 export function seedThoughts(): ThoughtSeed[] {
   const axes: ThoughtSeed[] = AXES.map((a) => ({
     id: `ax:${a.id}`, kind: "axis", name: a.name, statement: a.question, when_yes: null, when_no: null,
