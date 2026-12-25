@@ -43,6 +43,19 @@ export function shadowBrainAnswerOf(output: string | null | undefined): BrainAns
   } catch { return null; }
 }
 
+// ─── 2026-12-26 作業員W1（統括役の頼み）: Claude の判断の出どころで比べを分ける（表に出すだけ・段の計算は変えない）───
+//   影は OpenAI の生の答え（決め打ちの前）・Claude は brain_decision_logs の最後の答え（決め打ちの後）＝決め打ちの番は同じ物を比べていない。
+//   16日・組 768（直した読み）: 決め打ち n392 Claude 67.1%・OpenAI 25.3%／llm n140 Claude 27.1%・OpenAI 34.3%／なし n236 Claude 93.2%・OpenAI 55.1%
+export type ClaudeSource = "決め打ち" | "llm" | "なし";
+export const CLAUDE_SOURCES: readonly ClaudeSource[] = ["決め打ち", "llm", "なし"];
+/** brain_decision_logs.decision_source を3つに。llm だけが Claude の LLM の答えのまま。
+ *  no_aix:…（AIX を外した番の記録・no_aix:llm も LLM の AIX を後で外した番）・llm+…（後の直し）・rule・guard・signal・promise ほかは決め打ち。空は なし */
+export function claudeSourceOf(ds: string | null | undefined): ClaudeSource {
+  const s = String(ds ?? "").trim();
+  if (!s || s === "no_aix:") return "なし";
+  return s === "llm" ? "llm" : "決め打ち";
+}
+
 /** スタッフの実際（brain_decision_logs の matched・actual_aix_type）。まだ決まっていなければ null */
 export function staffTruthOf(r: { matched: boolean | null; actual_aix_type: string | null }): BrainAnswer | null {
   if (r.matched == null) return null;
@@ -50,11 +63,11 @@ export function staffTruthOf(r: { matched: boolean | null; actual_aix_type: stri
 }
 const sameRoute = (a: BrainAnswer, b: BrainAnswer) => a.mode === b.mode && (a.mode === "reply" || a.action === b.action);
 
-export type ScenePair = { scene: string; at: string; claudeOk: boolean; openaiOk: boolean; agree: boolean };
+export type ScenePair = { scene: string; at: string; claudeOk: boolean; openaiOk: boolean; agree: boolean; /** 2026-12-26: Claude の答えの出どころ（ブレインの組だけ） */ source?: ClaudeSource };
 /** 1つの番の比べ（影の答え・Claude の答え・スタッフの実際）。どれかが読めなければ null */
-export function scenePairOf(i: { scene: string | null; at: string; shadow: BrainAnswer | null; claude: BrainAnswer | null; truth: BrainAnswer | null }): ScenePair | null {
+export function scenePairOf(i: { scene: string | null; at: string; shadow: BrainAnswer | null; claude: BrainAnswer | null; truth: BrainAnswer | null; source?: ClaudeSource | null }): ScenePair | null {
   if (!i.shadow || !i.claude || !i.truth) return null;
-  return { scene: i.scene || "(場面なし)", at: i.at, claudeOk: sameRoute(i.claude, i.truth), openaiOk: sameRoute(i.shadow, i.truth), agree: sameRoute(i.shadow, i.claude) };
+  return { scene: i.scene || "(場面なし)", at: i.at, claudeOk: sameRoute(i.claude, i.truth), openaiOk: sameRoute(i.shadow, i.truth), agree: sameRoute(i.shadow, i.claude), ...(i.source ? { source: i.source } : {}) };
 }
 
 export type SceneStat = { scene: string; n: number; claudeRate: number; openaiRate: number; agreeRate: number };
@@ -64,6 +77,11 @@ export function sceneStatsOf(pairs: readonly ScenePair[]): SceneStat[] {
   const r = (xs: ScenePair[], f: (p: ScenePair) => boolean) => (xs.length ? xs.filter(f).length / xs.length : 0);
   return [...by].map(([scene, xs]) => ({ scene, n: xs.length, claudeRate: r(xs, (p) => p.claudeOk), openaiRate: r(xs, (p) => p.openaiOk), agreeRate: r(xs, (p) => p.agree) }))
     .sort((a, b) => b.n - a.n || a.scene.localeCompare(b.scene));
+}
+/** 2026-12-26: 出どころごとの数（sceneStatsOf と同じ形・scene の欄に出どころ・並びは 決め打ち→llm→なし）。出どころの無い組は数えない */
+export function sourceStatsOf(pairs: readonly ScenePair[]): SceneStat[] {
+  const st = sceneStatsOf(pairs.filter((p) => p.source).map((p) => ({ ...p, scene: String(p.source) })));
+  return CLAUDE_SOURCES.flatMap((s) => st.filter((x) => x.scene === s));
 }
 
 export type SceneMove = { scene: string; from: SceneStage; to: SceneStage; why: string; stat: SceneStat };
