@@ -197,6 +197,17 @@ ok("残す: それ以外はもう少し見る", keepOf({ rows: 6, comparable: 1,
   const bad3 = { total: fix.total, groups: [{ ...g0, on: { ...g0.on, drop: g0.on.drop + 50 } }, ...fix.groups.slice(1)] };
   ok("自己点検: 型の和・型の置き場の外れを止める", checkShadowSplit(bad3).some((e) => /型の和/.test(e)) && checkShadowSplit(bad3).some((e) => /取りこぼし＋取り違え/.test(e)));
   ok("自己点検: 片側の型は6つ", SIDE_JUDGES.length === 6);
+  ok("1枚: 影の off と本番の一手（判断の欄がある 7・全部同じ）", fix.total.fidelity.known === 7 && fix.total.fidelity.same === 7, fix.total.fidelity);
+  // 影の off と本番の違いの向き
+  {
+    const fr = [run({ off_action: "viewing_invite", off_reply_mode: "aix" }), run({ off_action: "estimate", off_reply_mode: "aix" }), run({ off_action: null, off_reply_mode: "auto_reply" }), run({ off_action: "estimate", off_reply_mode: "aix" }), run({ off_action: "viewing_invite", off_reply_mode: "aix", marked: false })];
+    const fp: Array<SplitTurn> = [T({ prod_reply_mode: "auto_reply" }), T({ prod_reply_mode: "auto_reply" }), T({ prod_action: "viewing_invite", prod_reply_mode: "aix" }), T({ prod_action: "viewing_invite", prod_reply_mode: "aix" }), T({ prod_reply_mode: "auto_reply" })];
+    const fv = shadowSplitOf({ rows: fr, nowMs: NOW, replyScored: true, turnOf: (r) => fp[fr.indexOf(r)] ?? null });
+    ok("本番との違いの向き: 影の off が AIX で本番は返信 2・返信で本番は AIX 1・種類違い 1・印の無い行は数えない", fv.total.fidelity.known === 4 && fv.total.fidelity.offAixProdReply === 2 && fv.total.fidelity.offReplyProdAix === 1 && fv.total.fidelity.kindDiff === 1 && fv.errors.length === 0, fv.total.fidelity);
+    ok("本番との違いの行が1枚に出る", /影の off と本番の一手（ブレインまで回った行で本番の判断が分かる 4）: 同じ 0（0%）・影の off が AIX で本番は返信 2・影の off が返信で本番は AIX 1/.test(shadowSplitLines(fv).join("\n")));
+    const bad4 = { total: { ...fv.total, fidelity: { ...fv.total.fidelity, known: fv.total.fidelity.known + 1 } }, groups: fv.groups };
+    ok("自己点検: 本番との同じの和の外れを止める", checkShadowSplit(bad4).some((e) => /本番との同じの和/.test(e)));
+  }
   // 番を読まない見え方（turnOf なし）では未採点は待ち・実際の一手なしは分けない
   const bare = shadowSplitOf({ rows, nowMs: NOW, replyScored: true });
   ok("番を読まない見え方: 未採点は待ち（作り直さない）", bare.total.reasons.waiting >= 4 && bare.total.reasons.unscored_reply === 0 && bare.errors.length === 0, bare.total.reasons);

@@ -184,6 +184,8 @@ export type SplitGroup = {
   closer: number; farther: number; same: number;
   verdict: SplitVerdictKind; why: string;
   anchor: { seen: number; before: number; unknown: number; prodKnown: number; prodEqOn: number; prodEqOff: number; staffFollowProd: number };
+  /** 影の off と本番（お客様に出た方）の一手の同じ（ブレインまで回った行で番の判断の欄がある物）。DeepSeek の影は off も作り直す＝本番の Claude と違う番はモデルの違いが混ざる */
+  fidelity: { known: number; same: number; offAixProdReply: number; offReplyProdAix: number; kindDiff: number };
   /** 引きずられない番（anchor=before）だけの分けた判定（行が無ければ null） */
   beforeOnly: { rows: number; verdict: SplitVerdictKind; why: string } | null;
   keep: KeepKind; keepWhy: string;
@@ -194,7 +196,8 @@ type Acc = { g: SplitGroup; turnSet: Set<string>; cmpTurnSet: Set<string>; bOff:
 const newAcc = (sw: string, prov: ShadowProvider | "all"): Acc => ({
   g: { switch_name: sw, provider: prov, rows: 0, turns: 0, usd: 0, reasons: emptyReasons(), usdBy: emptyReasons(), errorKinds: {}, comparable: 0, comparableTurns: 0,
     staffAix: 0, staffNoAix: 0, off: zeroCounts(), on: zeroCounts(), overRate: { off: null, on: null }, dropRate: { off: null, on: null },
-    closer: 0, farther: 0, same: 0, verdict: "few", why: "", anchor: { seen: 0, before: 0, unknown: 0, prodKnown: 0, prodEqOn: 0, prodEqOff: 0, staffFollowProd: 0 }, beforeOnly: null, keep: "watch_more", keepWhy: "" },
+    closer: 0, farther: 0, same: 0, verdict: "few", why: "", anchor: { seen: 0, before: 0, unknown: 0, prodKnown: 0, prodEqOn: 0, prodEqOff: 0, staffFollowProd: 0 },
+    fidelity: { known: 0, same: 0, offAixProdReply: 0, offReplyProdAix: 0, kindDiff: 0 }, beforeOnly: null, keep: "watch_more", keepWhy: "" },
   turnSet: new Set(), cmpTurnSet: new Set(), bOff: zeroCounts(), bOn: zeroCounts(), bRows: 0,
 });
 const rate = (n: number, d: number): number | null => (d > 0 ? Math.round((n / d) * 1000) / 1000 : null);
@@ -255,6 +258,14 @@ export function shadowSplitOf(i: SplitInput): SplitView {
     for (const a of [acc, total]) {
       a.g.rows++; a.g.usd += usd; a.g.reasons[reason]++; a.g.usdBy[reason] += usd; a.turnSet.add(tk);
       if (reason === "error") { const k = errorKindOf(r.error); a.g.errorKinds[k] = (a.g.errorKinds[k] ?? 0) + 1; }
+    }
+    // 影の off と本番の一手（ブレインまで回った行だけ・試しの会話は外す）
+    const ranBrain = reason !== "test_conv" && reason !== "skip_row" && reason !== "error" && reason !== "no_mark" && reason !== "no_on";
+    const prodAll = ranBrain ? prodCodeOf(turn ?? null) : null;
+    if (prodAll) {
+      const off = offCodeOf(r);
+      const k: keyof SplitGroup["fidelity"] = off === prodAll ? "same" : isAixCode(off) && !isAixCode(prodAll) ? "offAixProdReply" : !isAixCode(off) && isAixCode(prodAll) ? "offReplyProdAix" : "kindDiff";
+      for (const a of [acc, total]) { a.g.fidelity.known++; a.g.fidelity[k]++; }
     }
     if (reason !== "comparable" || (s.state !== "scored" && s.state !== "simulated")) continue;
     const staff = s.staff;
@@ -320,6 +331,8 @@ export function checkShadowSplit(v: Pick<SplitView, "total" | "groups">): string
     if (g.closer + g.farther + g.same !== g.comparable) errs.push(`${name}: 今の採点の和 ${g.closer + g.farther + g.same} ≠ 比べられた ${g.comparable}`);
     if (g.anchor.seen + g.anchor.before + g.anchor.unknown !== g.comparable) errs.push(`${name}: 引きずりの和 ≠ 比べられた`);
     if (splitVerdictOf(g.off, g.on).verdict !== g.verdict) errs.push(`${name}: 判定が決まりと違う（${g.verdict}）`);
+    const f = g.fidelity;
+    if (f.same + f.offAixProdReply + f.offReplyProdAix + f.kindDiff !== f.known) errs.push(`${name}: 本番との同じの和 ≠ 分かる行`);
   }
   const sumRows = v.groups.reduce((x, g) => x + g.rows, 0);
   if (sumRows !== v.total.rows) errs.push(`全部の行 ${v.total.rows} ≠ 組の和 ${sumRows}`);
@@ -341,6 +354,8 @@ export function shadowSplitLines(v: SplitView, o: { top?: number } = {}): string
   if (ek.length) out.push(`  失敗の種類: ${ek.join("・")}`);
   out.push(`  片寄り（今の物差し）: ${v.skew.why}${v.skew.red ? " → 赤" : " → 緑"}`);
   out.push(`  分けた数（全部）: 進めすぎ off ${frac(t.off.over + t.off.early, t.staffNoAix)}→on ${frac(t.on.over + t.on.early, t.staffNoAix)}（うち後で押した off ${t.off.early}・on ${t.on.early}）・取りこぼし off ${frac(t.off.drop, t.staffAix)}→on ${frac(t.on.drop, t.staffAix)}・取り違え off ${t.off.mix}→on ${t.on.mix}・黙り off ${t.off.silent}→on ${t.on.silent}`);
+  const fd = t.fidelity;
+  out.push(`  影の off と本番の一手（ブレインまで回った行で本番の判断が分かる ${fd.known}）: 同じ ${fd.same}（${pct(fd.same, fd.known)}）・影の off が AIX で本番は返信 ${fd.offAixProdReply}・影の off が返信で本番は AIX ${fd.offReplyProdAix}・AIX の種類違い ${fd.kindDiff}`);
   out.push(`  引きずり（比べられた ${t.comparable}行）: 本番の出した物が先 ${t.anchor.seen}・引きずられない ${t.anchor.before}・分からない ${t.anchor.unknown}／本番の一手が分かる ${t.anchor.prodKnown}（on と同じ ${t.anchor.prodEqOn}・off と同じ ${t.anchor.prodEqOff}・スタッフが本番どおり ${t.anchor.staffFollowProd}）`);
   const oldOf = new Map(v.oldVerdicts.map((x) => [`${x.switch_name}|${x.provider}`, x]));
   for (const g of v.groups.slice(0, o.top ?? 40)) {
