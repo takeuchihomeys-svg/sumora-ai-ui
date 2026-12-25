@@ -226,7 +226,17 @@ export function handTypedAixTopic(text: string | null | undefined): string | nul
 
 // ─── お手本の伏せ方（保存してよい形） ─────────────────────────────────────────────────────
 
-/** お手本に残さない物: 物件名（【】の中）・住所・URL・電話・メール・数字の多い行。名前の伏せは呼ぶ側（maskExamText）で先に行う */
+// 2026-12-26 作業員W2（統括役 12/25 夜「伏せの穴: 括弧の外の建物の名がお手本 12 に残る。maskExemplar で〇〇号室の前の建物の名を伏せ、悪い入力の試験を付ける」・
+//   担当の札 aix_desk_cards と学んだ意味のお手本は LLM にも渡る＝根本の安全）:
+//   号室・部屋番号を伏せた後、その直前に続く建物の名（カナ・漢字・英字・数字・中黒・間の空白＋かなの地名 4字まで）を（物件名）にする。
+//   触らない物: 間取りだけ（1LDK の）・数字だけ（日付の 25 等）・名の字が無い前置き（こちらの・お部屋が）・号室の続き（〇〇号室と〇〇号室 の「室と」）。
+//   名の字の続きの頭は中黒・記号にしない（〇〇号室・〇〇号室 の「・」だけを名と読まない）。多めに伏せるのは良い（お手本の言い回しが1語減るだけ）・少なく伏せるのは駄目
+const BUILDING_NAME_HEAD = "ァ-ヶーｦ-ﾟA-Za-zＡ-Ｚａ-ｚ0-9０-９一-龠々〆Ⅰ-Ⅻ";
+const BUILDING_NAME_CH = `${BUILDING_NAME_HEAD}・･＆&'’\\-－`;
+const BUILDING_BEFORE_ROOM = new RegExp(`(?<![〇号])[${BUILDING_NAME_HEAD}](?:[${BUILDING_NAME_CH} 　]{0,39}[${BUILDING_NAME_CH}])?[ぁ-ん]{0,4}(?=[ 　]?(?:〇〇号室|〇〇〇))`, "g");
+const LAYOUT_OR_DIGITS_ONLY = /^(?:[0-9０-９]*[SLDKRＳＬＤＫＲ]+|[0-9０-９]+)[ぁ-ん]{0,4}$/;
+
+/** お手本に残さない物: 物件名（【】の中・号室や部屋番号の前の建物の名）・住所・URL・電話・メール・数字の多い行。名前の伏せは呼ぶ側（maskExamText）で先に行う */
 export function maskExemplar(text: string): string {
   return String(text ?? "")
     .replace(/【[^】]{1,40}】/g, "【物件名】")
@@ -234,6 +244,8 @@ export function maskExemplar(text: string): string {
     .replace(/[0-9０-９]{1,5}\s*号室/g, "〇〇号室")
     // 2026-10-23 レビュー: 「…Eminence 1212」「…星田303」の様に物件名の後の部屋番号（3〜4桁）も伏せる
     .replace(/([A-Za-zぁ-んァ-ヶ一-龠ー])[ 　]?[0-9０-９]{3,4}(?![0-9０-９,.，円万千年月日時分秒㎡%％件人歳回階号kKmM])/g, "$1 〇〇〇")
+    // 2026-12-26 W2: 伏せた号室・部屋番号の直前の建物の名（括弧の外）を伏せる（上の BUILDING_BEFORE_ROOM の注）
+    .replace(BUILDING_BEFORE_ROOM, (m0) => (LAYOUT_OR_DIGITS_ONLY.test(m0) ? m0 : "（物件名）"))
     .replace(/[A-Za-z][A-Za-z0-9_.-]{0,15}(さん|様)/g, (m0, h) => (/^YUMA/.test(m0) ? m0 : `YUMA${h}`))
     .replace(/https?:\/\/[^\s　]+/g, "（URL）")
     .replace(/[^\n]*(?:住所|〒|丁目|番地|[0-9０-９]+\s*-\s*[0-9０-９]+\s*-\s*[0-9０-９]+)[^\n]*/g, "（住所の行）")
