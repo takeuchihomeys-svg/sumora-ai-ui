@@ -176,6 +176,7 @@ const kinds = (cs: ReadonlyArray<{ kind: string }>) => cs.map((c) => c.kind);
   ok("朝の1行: 止まる物があれば 🔴 と種類ごとの数", conflictLine([{ kind: "scene_missing", stop: true, button: "x", where: "w", nums: "n" }, { kind: "scene_missing", stop: true, button: "y", where: "w", nums: "n" }]) === "🔴 辞書・一覧と竹内さんの記録の食い違い: 止まる 2（scene_missing 2）・知らせるだけ 0");
   const e = buildTables([], [], null);
   ok("空の入力: 表も点検も空（止まらない）", e.buttons.length === 0 && e.route.length === 0 && tableConflicts(e, refsOf({}, [])).length === 0);
+  cutDbEnv(process.env); // 本物の塊（catalogBlockForBrain）が段を引く時に表を読みに行かない（試験の門の網の外へ出ない・台本と同じ守り）
   const real = defaultConflictRefs({});
   const card = real.cardOf("property_check_result");
   ok("本物の口: 物件確認した の札に前提と返信の境目がある（aixDictCard）", !!card && card.premise.length > 0 && card.neighbors.includes(REPLY_NEIGHBOR));
