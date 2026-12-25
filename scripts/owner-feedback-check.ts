@@ -18,6 +18,7 @@ import { POINTER_KIND_JA, POINTER_KINDS, type PointerKind } from "../app/lib/own
 import { checkUnread } from "./check-unread";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { hasSceneTag, isSceneRuleTarget, kbSceneUntaggedLine } from "./lib/kb-scene-estimate";
+import { currentOwnerOf } from "./lib/live-owner";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -131,10 +132,13 @@ export const STAGE_OWNER: Record<string, string> = {
   writer: "作業員M", conductor: "作業員M", staff: "作業員M", check: "作業員H", tool_cond: "作業員K2", tool_rank: "作業員K2", tool_api: "作業員K2", tool_react: "作業員K2",
 };
 export const KIND_OWNER: Partial<Record<PointerKind, string>> = { unread: "作業員G", left_off: "統括役", no_measure: "統括役", exam: "作業員H", link_broken: "作業員L" };
+// 2026-12-25 作業員W2（#1695 ③）: 上の2つの表の名前（作業員L・M・H・K2・G＝11/21 の割り振りのまま）をそのまま台帳の行の持ち主に書いていた
+//   （kb-insert・owner-pointers --check・work-items の口から流れる --write・12/01 から 作業員G の行 2）。読み替えの表 live-owner の1か所を通す:
+//   段は live-owner の STAGE_TO_LIVE（段の持ち場）・型の名前は今いる作業員へ（もういない名前は統括役）
 export function gapOwnerOf(g: { kind: PointerKind; title: string }): string {
   const st = g.title.match(/連携の地図の段 ([a-z_]+):/)?.[1];
-  if (st) return STAGE_OWNER[st] ?? "統括役";
-  return KIND_OWNER[g.kind] ?? "統括役";
+  if (st) return STAGE_OWNER[st] ? currentOwnerOf(st) : "統括役";
+  return currentOwnerOf(KIND_OWNER[g.kind] ?? "統括役");
 }
 
 async function writeResults(outs: CheckOut[], fromId: number | null) {

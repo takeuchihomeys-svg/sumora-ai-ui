@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { staleCronsOf, staleMetricsOf, cronNameOf, type Stale } from "./lib/stale-runs";
 import { FOUNDATION_N } from "./lib/foundation-table";
 import { inOriginMain } from "./check-foundation";
+import { currentOwnerOf } from "./lib/live-owner";
 
 const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 const has = (p: string) => existsSync(p) || inOriginMain(p);
@@ -73,8 +74,10 @@ if (process.argv[1]?.endsWith("check-stale.ts")) (async () => {
     for (const s of items) {
       const title = `作ったのに回っていない: ${s.name}（${KIND_JA[s.kind]}）`;
       if (have.has(title)) continue;
-      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner: s.owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
-      if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-stale", kind: "assign", note: `持ち主 ${s.owner}・#505 の子` }); }
+      // 2026-12-25 作業員W2: 表の名前（作業員K2・G・N＝11/21 のまま）をそのまま書いていた → 読み替えの表 live-owner の1か所を通す（もういない名前は統括役）
+      const owner = currentOwnerOf(s.owner);
+      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
+      if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-stale", kind: "assign", note: `持ち主 ${owner}・#505 の子` }); }
     }
     console.log(`台帳に足した ${added}行`);
   }

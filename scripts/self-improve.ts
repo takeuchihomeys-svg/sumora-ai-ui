@@ -1527,7 +1527,8 @@ async function main() {
     // 2026-12-25 作業員W2（KB 4dfe36db と同じ型・.limit(1000) は 1,000行で静かに切れる）: todo/building は 502行（12/25・開いた行の全部は 1,078 でもう切れていた・この7日に新しく開いた行 271）＝1,000 を超える前に id の並びで全部読む
     const { data: openWi, error: owe } = await fetchAllRowsResult((a, b) => sb.from("work_items").select("id,title,owner,stage,priority,updated_at,next_step,switch_name,blocker").in("stage", ["todo", "building"]).order("id").range(a, b), { label: "worker-assign open" });
     if (owe) lines.push(`### 作業員ごとの割り振り`, `- 台帳が読めない: ${owe.message}`);
-    else { const { workerPlans, workerPlanLines } = await import("./lib/worker-assign"); lines.push(...workerPlanLines(workerPlans((openWi ?? []) as import("./lib/worker-assign").AssignItem[], coreFix, now), now)); }
+    // 2026-12-25 作業員W2: 持ち主の表のずれ（開いた行の持ち主なのに live-owner の表に無い名前）を割り振りの頭に1行（ownerTableDrift・#1601 ④）
+    else { const { workerPlans, workerPlanLines, ownerTableDrift } = await import("./lib/worker-assign"); const wi = (openWi ?? []) as import("./lib/worker-assign").AssignItem[]; lines.push(...workerPlanLines(workerPlans(wi, coreFix, now), now, ownerTableDrift(wi))); }
   }
 
   // 2026-12-07 作業員C: off の棚卸しの節（4つの分け・値打ちの上位・今夜の口の案）と quality_daily core:off_backlog（明日の「前日 ±」の元）

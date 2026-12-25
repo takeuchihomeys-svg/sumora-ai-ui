@@ -1,6 +1,7 @@
 // scripts/lib/__tests__/owner-feedback-check.test.ts — 指摘の型の点検の純関数（2026-11-21 作業員N）
 //   実行: npx tsx scripts/lib/__tests__/owner-feedback-check.test.ts
-import { multiMeaningKeys, gapOwnerOf, mergeCheckDetail } from "../../owner-feedback-check";
+import { multiMeaningKeys, gapOwnerOf, mergeCheckDetail, STAGE_OWNER } from "../../owner-feedback-check";
+import { STAGE_TO_LIVE, LIVE_WORKERS } from "../live-owner";
 import { weakLinksOf } from "../../check-linkage";
 import { missOf } from "../../check-conductor";
 
@@ -30,10 +31,14 @@ t("ブレイン AIX・竹内さん返信＝読み違い", missOf("different", "a
 t("返信どうしで事実の食い違い＝材料", missOf("different", "auto_reply", null, { reason: "fact_conflict" })?.cause === "material");
 t("一致は外れにしない", missOf("same", "aix", "x", {}) === null);
 
-t("段から持ち主", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 tool_rank: 値の来る所が決まっていない行 1" }) === "作業員K2" && gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 read: 値の来る所が決まっていない行 15" }) === "作業員L");
-t("check は H・staff は M（統括役の決め 11/21）", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 check: 値の来る所が決まっていない行 1" }) === "作業員H" && gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 staff: 値の来る所が決まっていない行 3" }) === "作業員M");
+// 2026-12-25 作業員W2: 持ち主は読み替えの表 live-owner の1か所を通す（前は 11/21 の名前 K2・L・H・M・G をそのまま台帳に書いていた＝12/01 から 作業員G の行 2）。
+//   段は live-owner の段の持ち場（今は統括役の決め待ち＝統括役）・型の名前は今いる作業員へ（もういない名前は統括役）
+t("段から持ち主（live-owner の段の持ち場）", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 tool_rank: 値の来る所が決まっていない行 1" }) === STAGE_TO_LIVE.tool_rank && gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 read: 値の来る所が決まっていない行 15" }) === STAGE_TO_LIVE.read);
+t("check・staff も段の持ち場（11/21 の H・M はもういない）", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 check: 値の来る所が決まっていない行 1" }) === STAGE_TO_LIVE.check && gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 staff: 値の来る所が決まっていない行 3" }) === STAGE_TO_LIVE.staff);
 t("決まらない段は統括役", gapOwnerOf({ kind: "not_subdivided", title: "連携の地図の段 zzz: 値の来る所が決まっていない行 1" }) === "統括役");
-t("型から持ち主", gapOwnerOf({ kind: "unread", title: "読めていない" }) === "作業員G" && gapOwnerOf({ kind: "other", title: "x" }) === "統括役");
+t("型から持ち主（もういない G は統括役）", gapOwnerOf({ kind: "unread", title: "読めていない" }) === "統括役" && gapOwnerOf({ kind: "other", title: "x" }) === "統括役");
+t("段の鍵は live-owner と同じ13（片方だけに足すと段の持ち場が読めない）", Object.keys(STAGE_OWNER).sort().join(",") === Object.keys(STAGE_TO_LIVE).sort().join(","));
+t("台帳に書く持ち主はいつも今いる作業員か統括役（全部の段と型）", [...Object.keys(STAGE_OWNER).map((st) => ({ kind: "not_subdivided" as const, title: `連携の地図の段 ${st}: x` })), ...(["unread", "left_off", "no_measure", "exam", "link_broken", "other"] as const).map((kind) => ({ kind, title: "x" }))].every((g) => { const w = gapOwnerOf(g); return w === "統括役" || LIVE_WORKERS.includes(w); }));
 
 // 2026-12-23 作業員W1: 型が複数ある行の点検の記録（前は最後の型で上書き・P515 は穴 7＋1 なのに 0）
 const m1 = mergeCheckDetail(null, [{ kind: "not_subdivided", ran: "地図", gaps: Array.from({ length: 7 }, (_, i) => ({ title: "g" + i })) }, { kind: "no_measure", ran: "台本", gaps: [{ title: "m" }] }, { kind: "exam", ran: "係", gaps: [] }], "2026-12-23T05:00:00Z");
