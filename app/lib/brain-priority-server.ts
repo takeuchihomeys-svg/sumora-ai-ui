@@ -13,6 +13,8 @@ import kbSituationsJson from "@/app/lib/kb-situations.json";
 import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
 /** brain-core が pullPriorityKb と同じ取り寄せ（同じ import の行）で受け取る＝brain-core に import の行を足さない */
 export { lastStaffOf } from "@/app/lib/kb-situation-context";
+// 2026-12-24 作業員W2（統括役 案2・BRAIN_KB_SIT_TURN_QUAL 既定 off）: 番の側で作らない条件（出し切り・退去予定・古い資料・確認の結果）を作る・決めの側の札を番の意味に合わせる
+import { kbSitTurnQualOn, refineForTurnQual } from "@/app/lib/kb-sit-turn-qual";
 /** 決定の状況（app/lib/kb-situations.json・scripts/kb-situation.ts --structure）。id → 状況 */
 const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJson as { items?: KbSituation[] }).items ?? []).map((s) => [s.id, s]));
 /** 状況で引く P1 の上限（状況が同じ決定だけ・少なく） */
@@ -82,7 +84,7 @@ export const PULL_P0_MAX = 4;
 export const PULL_P1_K = 5;
 
 /** 純: 行の一覧 → 引く行（P0 は先頭・場面の P1 の決定を上位 k）。テストできるように DB と分けた */
-export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null } = {}): PulledKbRow[] {
+export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null; turnQual?: { on: boolean } | null } = {}): PulledKbRow[] {
   const cur = rows.filter((r) => r.is_current);
   const p0 = cur.filter(isReplyP0).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, PULL_P0_MAX);
   const brief0 = (r: RagRow): PulledKbRow => ({ id: r.id, title: r.title, insight: String(r.insight ?? "").replace(/\s+/g, " ").trim().slice(0, 160), priority: r.priority ?? null });
@@ -94,7 +96,9 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
     // 2026-12-23 作業員W1（#818・R2・BRAIN_KB_SIT_CONTEXT=on の時だけ）: (a) 一手を決める中身の決めも引く (b) 前のこちらの通の条件 (c) 前のこちらの通で確かめた決めを先に（kb-situation-context の注）
     const ctxOn = !!opts.context?.on;
     const situation: TurnSituation = ctxOn ? { ...opts.situation, qualifiers: [...new Set([...(opts.situation.qualifiers ?? []), ...contextQualifiersOf(opts.context?.lastStaff)])] } : opts.situation;
-    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); return { ...(ctxOn ? refineForContext(s0, r.title) : s0), topics: factTopicsOf(r.title) }; });
+    // 2026-12-24 W2（案2・BRAIN_KB_SIT_TURN_QUAL=on の時だけ）: 番の側の4つの条件の意味に合わない札（結果を送る前の決め・題の列挙や否定で付いた退去予定）は今まで通り引かない（kb-sit-turn-qual の注）
+    const tqOn = !!opts.turnQual?.on;
+    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); const s1 = ctxOn ? refineForContext(s0, r.title) : s0; return { ...(tqOn ? refineForTurnQual(s1, sits.get(r.id), r.title, situation) : s1), topics: factTopicsOf(r.title) }; });
     const refinedById = new Map(refined.map((s) => [s.id, s]));
     const hits = ctxOn
       ? preferContextMatches(matchKbSituations(refined, situation, refined.length), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
@@ -123,7 +127,9 @@ export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, t
     const rows = await rowsOf(sb, !!situation);
     // 2026-12-23 作業員W1（#818・R2）: BRAIN_KB_SIT_CONTEXT=on の時だけ前のこちらの通（facts.lastStaff）を当て方に渡す（off は今と同じ）
     const context = situation && kbSitContextOn() ? { on: true, lastStaff: facts?.lastStaff ?? null } : null;
-    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
+    // 2026-12-24 W2（案2）: BRAIN_KB_SIT_TURN_QUAL=on の時だけ決めの側の札を番の意味に合わせる（番の側の条件は facts.turnQualifiers＝off は facts に無い）
+    const turnQual = situation && kbSitTurnQualOn() ? { on: true } : null;
+    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context, turnQual }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
   } catch (e) {
     return { rows: [], ms: Date.now() - t0, err: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
   }

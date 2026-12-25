@@ -71,6 +71,7 @@ const green: FlowFacts = {
   writerLabels: { builtAt: "2026-12-22T13:00:00Z", problems: 595, counts: { "writer:takeuchi": 162, "writer:employee": 103, "writer:unknown": 330, "rebuild:pending": 433 }, unlabeled: [], problemsMtime: null },
   ownerTurnN: [22, 21, 20].map((d) => ({ day: `2026-12-${d}`, n: { reply_match: 2, aix_first_match: 0, "growth:combo:本当の一致": 23, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } })),
   forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
+  metricFamilies: { refDay: "2026-12-22", days: { core: Array.from({ length: 14 }, (_, i) => `2026-12-${String(22 - i).padStart(2, "0")}`), watch: ["2026-12-21", "2026-12-22"] }, writers: {} },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
@@ -431,6 +432,26 @@ t("見込み: 読めない＝？・緑は数と物差しの最新の n を出す
   const r = st(green, "forecast_judgeable");
   assert.equal(r.state, "ok"); assert.ok(r.why.includes("窓を過ぎた見込み 14 のうち pending 2・細い（n<MIN_N）で別に数えた 185・物差し watch:match_7d の n 126（12-22）"), r.why);
   assert.ok(st({ ...green, forecastHealth: { ...green.forecastHealth!, nDays: [] } }, "forecast_judgeable").why.includes("の行はまだ無い"));
+});
+// 2026-12-24 W2（KB 9e0ef8e5）: 物差しの族ごとの黙った止まり。日の並びは 12/24 朝の本番の形（refDay＝JST の昨日 12/23）
+t("実物⑰: 毎朝の cost:* が 12/11 で止まった・brain_dir_loss が 12/10 の1回だけで書き手が晩の一覧に無い＝赤（族・最後の日・書き手を出す）", () => {
+  const span = (a: string, b: string) => { const o: string[] = []; for (let d = Date.parse(`${a}T00:00:00Z`); d <= Date.parse(`${b}T00:00:00Z`); d += 86_400_000) o.push(new Date(d).toISOString().slice(0, 10)); return o; };
+  const days = { cost: [...span("2026-11-25", "2026-12-07"), "2026-12-11"], brain_dir_loss: ["2026-12-10"], route: ["2026-12-10", "2026-12-11", "2026-12-23"], image_mismatch: ["2026-12-08", "2026-12-10"] };
+  const writers = { cost: { source: "scripts/self-improve.ts", where: "runner" as const }, brain_dir_loss: { source: "scripts/audit-brain-direction-loss.ts", where: "none" as const }, image_mismatch: { source: "scripts/image-field-fill-daily.ts", where: "runner" as const } };
+  const r = st({ ...green, metricFamilies: { refDay: "2026-12-23", days, writers } }, "metric_families_flowing");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("止まった 1（cost 最後 12-11・いつもは毎日・self-improve〔朝の自己改善・係〕）"), r.why);
+  assert.ok(r.why.includes("書き手がどこからも流れない 1（brain_dir_loss 12-10・audit-brain-direction-loss）"), r.why);
+  assert.ok(r.why.includes("参考: 1〜2日だけ 1（image_mismatch 12-10）"), r.why);
+  // 晩の一覧に足し、cost も書き直せば緑（一度きりの族は参考のまま）
+  const fixed = st({ ...green, metricFamilies: { refDay: "2026-12-23", days: { ...days, cost: [...days.cost, "2026-12-23"] }, writers: { ...writers, brain_dir_loss: { source: writers.brain_dir_loss.source, where: "night" as const } } } }, "metric_families_flowing");
+  assert.equal(fixed.state, "ok", fixed.why);
+  assert.equal(st({ ...green, metricFamilies: null }, "metric_families_flowing").state, "unknown");
+  assert.equal(st({ ...green, metricFamilies: { refDay: "2026-12-23", days: {}, writers: {} } }, "metric_families_flowing").state, "unknown");
+  // 一度きりで流れ先の無い族だけでも赤（12/24 の brain_dir_loss の形そのもの）
+  const only = st({ ...green, metricFamilies: { refDay: "2026-12-23", days: { route: days.route, brain_dir_loss: days.brain_dir_loss }, writers: { brain_dir_loss: writers.brain_dir_loss } } }, "metric_families_flowing");
+  assert.equal(only.state, "bad", only.why);
+  assert.ok(!only.why.includes("止まった "), only.why);
 });
 t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（situation-grasp 11日）・記録の無い cron＝赤", () => {
   const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));

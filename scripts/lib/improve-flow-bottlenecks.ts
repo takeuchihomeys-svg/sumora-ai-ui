@@ -19,7 +19,7 @@
 import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
-import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
@@ -102,6 +102,9 @@ export type FlowFacts = {
   /** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 窓を過ぎた見込み（細い物を除く）・そのうち pending・細い（n<MIN_N）で外した物・
    *  今の見込みの物差し（FORECAST_WATCH_TURNS が on＝watch:match_7d・off＝core:conductor_aix）とその quality_daily の n（8日）。読めなければ null */
   forecastHealth?: { metric: string; minN: number; past: number; pendingPast: number; thin: number; nDays: Array<{ day: string; n: number | null }> } | null;
+  /** quality_daily の物差しの族（metric の「:」の前）ごとの書かれた日（今日＋前の14日の読み＋控え exam-cache/metric-family-days.json・45日まで）と、
+   *  止まりの候補の族の書き手（最後の日の行の source とどこから流れるか）。refDay＝JST の昨日（12/24 W2・KB 9e0ef8e5）。読めなければ null */
+  metricFamilies?: { refDay: string; days: FamilyDays; writers: Record<string, FamilyWriter> } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
   cronJobs?: Array<{ name: string; runs: CronRun[]; /** 前の3日の同じ時刻（±1時間）に回っていた日の数（60回が20時間に収まる仕事だけ数える・読めなければ null）12/25 */ sameHourDays?: number | null }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
@@ -202,6 +205,30 @@ const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / (24 * H));
 const head = (xs: string[], n = 6) => (xs.length > n ? `${xs.slice(0, n).join("・")} ほか${xs.length - n}本` : xs.join("・"));
+
+const FAMILY_STALL_GAP_TEXT = `${FAMILY_STALL_MIN_GAP}日`;
+const WHERE_JA: Record<FamilyWriter["where"], string> = { night: "晩の一覧", runner: "朝の自己改善・係", cron: "cron", none: "どこからも流れない", unknown: "流れ先が分からない" };
+/** 書き手の短い名（scripts/ と .ts と（説明）を外す） */
+const writerShort = (w: FamilyWriter | null) => (w?.source ? w.source.replace(/（.*$/, "").replace(/^scripts\//, "").replace(/\.ts$/, "").replace(/^app\/api\//, "") : "書き手 ?");
+/** 物差しの族の止まりの判定（12/24 W2）。赤＝続けて書かれていたのに止まった族・1〜2日だけで書き手がどこからも流れない族 */
+export function metricFamiliesVerdict(m: FlowFacts["metricFamilies"]): { state: FlowState; why: string } {
+  if (!m) return { state: "unknown", why: "物差しの族の書かれた日を読めなかった" };
+  const xs: FamilyStall[] = familyStalls(m.days, m.refDay, { writers: m.writers });
+  if (!xs.length) return { state: "unknown", why: "物差しの族が1つも読めなかった" };
+  const md = (d: string) => d.slice(5);
+  const every = (x: FamilyStall) => (x.everyDays == null ? "?" : x.everyDays <= 1 ? "毎日" : `${x.everyDays}日ごと`);
+  const wr = (x: FamilyStall) => `${writerShort(x.writer)}〔${x.writer ? WHERE_JA[x.writer.where] : "流れ先が分からない"}〕`;
+  const stalled = xs.filter((x) => x.state === "stalled"), onceNone = xs.filter((x) => x.state === "once_unscheduled"), once = xs.filter((x) => x.state === "once");
+  const live = xs.filter((x) => x.state !== "retired").length, retired = xs.filter((x) => x.state === "retired").length;
+  const tail = `／見ている ${live}族${retired ? `・退いた ${retired}族` : ""}${once.length ? `・参考: 1〜2日だけ ${once.length}（${head(once.map((x) => `${x.family} ${md(x.lastDay)}`), 4)}）` : ""}`;
+  if (stalled.length || onceNone.length) {
+    return { state: "bad", why: [
+      stalled.length ? `止まった ${stalled.length}（${head(stalled.map((x) => `${x.family} 最後 ${md(x.lastDay)}・いつもは${every(x)}・${wr(x)}`), 5)}）` : "",
+      onceNone.length ? `1〜2日だけ書かれて止まり書き手がどこからも流れない ${onceNone.length}（${head(onceNone.map((x) => `${x.family} ${md(x.lastDay)}・${writerShort(x.writer)}`), 5)}）` : "",
+    ].filter(Boolean).join("・") + tail };
+  }
+  return { state: "ok", why: `族はいつもの間隔で書かれている${tail}` };
+}
 
 /** 見送る状態（unfollowed／blocked）の会話のうち、7日以内のお客様の最後の発言をブレインが読んでいない物だけ残す
  *  （brain_full_analyzed_at が発言より前か無い。話した後にブロックした正しい会話は、ブレインが読んだ後なので外れる） */
@@ -1040,6 +1067,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const last = [...h.nDays].sort((a, b) => b.day.localeCompare(a.day))[0];
       return { state: "ok", why: `窓を過ぎた見込み ${h.past} のうち pending ${h.pendingPast}・${thinPart}・物差し ${h.metric}${last ? ` の n ${last.n ?? "—"}（${md(last.day)}）` : " の行はまだ無い"}` };
     },
+  },
+  {
+    // 2026-12-24 作業員W2（統括役 12/24 10:50・KB 9e0ef8e5）: 12/24 の実物 brain_dir_loss:*（D の夜の数え）は晩の一覧に入れ忘れ、quality_daily には 12/10 の手の1回だけ。
+    //   上の行（行の数の合計）では1つの族が黙っても気づかない。族ごとの「いつもの間隔」で止まりを数える（判定は stall-detectors.familyStalls・上の metricFamiliesVerdict）
+    id: "metric_families_flowing",
+    label: "物差しの族（quality_daily の metric の頭の語）ごとに、続けて書かれていたのに黙って止まった物が無い",
+    must: `族ごとに、3日以上書かれていた族が、いつもの間隔（毎日なら${FAMILY_STALL_GAP_TEXT}・g 日ごとなら 2g+1 日）を超えて書かれていない事が無い。1〜2日だけ書かれて止まった族は、書き手の台本が晩の一覧・朝の自己改善・係・cron のどこかから流れる。` +
+      "30日より前に止まった族・わざと止めた族（stall-detectors の RETIRED_METRIC_FAMILIES・理由つき）は退いた扱い。書く物が無い日は書かない族（CONDITIONAL_METRIC_FAMILIES）は待つ日数まで待つ",
+    owner: "統括役",
+    next: "止まった族の書き手（quality_daily の source＝台本・cron の route）を探し、晩の一覧（scripts/lib/exam-night-jobs.ts の nightZeroCostSteps）と cron_run_logs（その名前の最後の回・error_message）を確かめる。" +
+      "一覧に無ければ足す（12/24 の brain_dir_loss は入れ忘れ）・回っているのに書かないなら書く所の try の中の誤り（朝の1枚の「読めない」の行・night-out の出力）を読む・わざと止めたなら RETIRED_METRIC_FAMILIES に理由と日付を足し設計知見に残す",
+    judge: (f) => metricFamiliesVerdict(f.metricFamilies),
   },
   {
     // 12/23 の実物: situation-grasp（係の晩の仕事・毎日）の記録が 12/12 22:17 で止まり、11日誰も気づかなかった。

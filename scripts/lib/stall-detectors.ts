@@ -79,6 +79,107 @@ export function lowNStreak(
 /** 物差しの種類（metric の「:」の前） */
 export const metricFamily = (metric: string) => metric.split(":")[0];
 
+// ── 物差しの族ごとの黙った止まり（2026-12-24 作業員W2・統括役 12/24 10:50・KB 9e0ef8e5「ボトルネックは見つけ次第埋める」）──
+//   12/24 の実物: D の brain_dir_loss:*（ブレインの手が文で消える型）は 04599a2b1（12/10）で「毎晩の仕組みに」としたのに晩の一覧
+//   （scripts/lib/exam-night-jobs.ts）に入らず、quality_daily には 12/10 に手で流した1回しか無かった。毎朝の self-improve は 12/10 の数を読み続けた。
+//   上の metricsFlow は行の数の合計しか見ないので、族が1つ黙っても気づかない。族（metric の「:」の前）ごとに「いつもの間隔」を超えた物を数える。
+//   同じ日の同じ形: D が 12/10 に作った「毎晩」の数え（aix_root・aix_match・aix_retire・aix_text_weak・fc_health・opener）も一覧に無く 12/10 の1回だけ。
+//   毎朝の cost:*（self-improve の API の使用額）は 11/25〜12/07 は毎日・12/11 で止まった（try の中で落ちて「読めない」を出すだけ）
+/** 族 → 書かれた日（quality_daily.day・YYYY-MM-DD） */
+export type FamilyDays = Record<string, string[]>;
+/** 書き手の台本がどこから流れるか: night＝係の晩の一覧・runner＝朝の自己改善・係の台本の中・cron＝vercel.json の cron・none＝どこにも無い・unknown＝分からない */
+export type WriterWhere = "night" | "runner" | "cron" | "none" | "unknown";
+export type FamilyWriter = { source: string | null; where: WriterWhere };
+/** ok・stalled＝続けて書かれていたのに止まった・once_unscheduled＝1〜2日だけ書かれて止まり、書き手がどこからも流れない・once＝1〜2日だけ（書き手は流れている／分からない）・
+ *  retired＝退いた（30日より前に止まった・わざと止めた）。書く物が無い日は書かない族は、待つ日数を超えるまで ok */
+export type FamilyStallState = "ok" | "stalled" | "once_unscheduled" | "once" | "retired";
+export type FamilyStall = { family: string; state: FamilyStallState; lastDay: string; gapDays: number; writtenDays: number; everyDays: number | null; writer: FamilyWriter | null; note: string | null };
+
+/** 直近で書かれていない日の数がこれ以上で止まりの候補（毎日の族は3日＝昨日・おととい・その前） */
+export const FAMILY_STALL_MIN_GAP = 3;
+/** 最後に書かれてからこの日数を超えた族は退いた扱い（赤にしない・cron の行と同じ考え） */
+export const FAMILY_RETIRE_DAYS = 30;
+/** 「続けて書かれていた」とみなす書かれた日の数（これより少ない族は once） */
+export const FAMILY_MIN_RUN = 3;
+/** 控え（exam-cache/metric-family-days.json）に残す日数 */
+export const FAMILY_KEEP_DAYS = 45;
+/** わざと止めた族（退いた）: 族 → 理由と日付（止めた事を設計知見にも残す）。足す時は理由を必ず書く */
+export const RETIRED_METRIC_FAMILIES: Readonly<Record<string, string>> = {};
+/** 書く物が無い日は書かない族: 待つ日数（これを超えたら止まり）と理由 */
+export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: number; why: string }>> = {
+  // app/lib/search-miss-daily-server.ts（cron search-audit-daily・前の日の検索の回が0なら書かない）。12/18・19・21・22 は検索0回
+  pro_search_miss: { maxGapDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily）" },
+  pro_search_miss_weakest: { maxGapDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily）" },
+};
+
+const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / D);
+const dayOfNum = (n: number) => new Date(n * D).toISOString().slice(0, 10);
+
+/** 控えと今回の読みを合わせる（日は重ねない・refDay から keepDays より前は捨てる） */
+export function mergeFamilyDays(prev: FamilyDays | null | undefined, fresh: FamilyDays, refDay: string, keepDays = FAMILY_KEEP_DAYS): FamilyDays {
+  const floor = dayOfNum(dayNum(refDay) - keepDays);
+  const out: FamilyDays = {};
+  for (const src of [prev ?? {}, fresh]) for (const [f, ds] of Object.entries(src)) {
+    const keep = (ds ?? []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= floor);
+    if (!keep.length) continue;
+    out[f] = [...new Set([...(out[f] ?? []), ...keep])].sort();
+  }
+  return out;
+}
+
+/** quality_daily の source（「scripts/x.ts（説明）」「cron/x」「app/api/cron/x」等）から、書き手がどこから流れるかを決める。
+ *  night＝晩の一覧の台本の道（nightPaths）・runner＝朝の自己改善・係の台本の文に引用符つきで道がある（コメントの言及は数えない）・cron＝vercel.json の cron の最後の区切り。
+ *  scripts/ の直下の台本でどこにも無い物だけ none（それ以外の形は unknown） */
+export function writerWhereOf(source: string | null | undefined, runners: { nightPaths: ReadonlyArray<string>; runnerSrc: string; cronNames: ReadonlyArray<string> }): FamilyWriter {
+  const s = String(source ?? "").trim();
+  if (!s) return { source: null, where: "unknown" };
+  const path = s.match(/^((?:scripts|app)\/[\w./-]+?\.ts)/)?.[1] ?? null;
+  if (path) {
+    if (runners.nightPaths.includes(path)) return { source: s, where: "night" };
+    if (path === "scripts/self-improve.ts" || new RegExp(`["'\`]${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`]`).test(runners.runnerSrc)) return { source: s, where: "runner" };
+    if (/^scripts\/[\w.-]+\.ts$/.test(path)) return { source: s, where: "none" };
+    return { source: s, where: "unknown" };
+  }
+  const name = s.match(/(?:^|\/)cron\/([\w-]+)/)?.[1] ?? (/^[\w-]+$/.test(s) ? s : null);
+  if (name && runners.cronNames.includes(name)) return { source: s, where: "cron" };
+  return { source: s, where: "unknown" };
+}
+
+/**
+ * 族ごとの止まり（純関数）。refDay＝見る日（JST の昨日・今日の分は「書かれた」には数えるが、まだ書かれていない事は数えない）。
+ *   書かれた日が FAMILY_MIN_RUN 以上: 間の中央値 g 日で、最後から max(3, 2g+1) 日以上書かれていなければ止まり（毎日なら3日・2日ごとなら5日・毎週なら15日）
+ *   それより少ない: 書き手がどこからも流れない（none）なら once_unscheduled（12/24 の brain_dir_loss と同じ形）・他は once（赤にしない）
+ *   30日より前に止まった族・RETIRED_METRIC_FAMILIES の族は退いた扱い。CONDITIONAL_METRIC_FAMILIES は待つ日数を超えるまで ok
+ */
+export function familyStalls(days: FamilyDays, refDay: string, opts: { writers?: Readonly<Record<string, FamilyWriter>>; retired?: Readonly<Record<string, string>>; conditional?: Readonly<Record<string, { maxGapDays: number; why: string }>>; minGap?: number; retireDays?: number; minRun?: number } = {}): FamilyStall[] {
+  const retired = opts.retired ?? RETIRED_METRIC_FAMILIES, conditional = opts.conditional ?? CONDITIONAL_METRIC_FAMILIES;
+  const minGap = opts.minGap ?? FAMILY_STALL_MIN_GAP, retireDays = opts.retireDays ?? FAMILY_RETIRE_DAYS, minRun = opts.minRun ?? FAMILY_MIN_RUN;
+  const ref = dayNum(refDay);
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+  const out: FamilyStall[] = [];
+  for (const [family, ds0] of Object.entries(days)) {
+    const ds = [...new Set(ds0)].sort();
+    if (!ds.length) continue;
+    const lastDay = ds[ds.length - 1];
+    const gapDays = ref - dayNum(lastDay);
+    const nums = ds.map(dayNum);
+    const everyDays = nums.length >= 2 ? median(nums.slice(1).map((n, i) => n - nums[i])) : null;
+    const writer = opts.writers?.[family] ?? null;
+    const base = { family, lastDay, gapDays, writtenDays: ds.length, everyDays, writer };
+    const cond = conditional[family];
+    let state: FamilyStallState, note: string | null = null;
+    if (retired[family]) { state = "retired"; note = retired[family]; }
+    else if (gapDays > retireDays) { state = "retired"; note = `${retireDays}日より前に止まった`; }
+    else if (cond) { state = gapDays > cond.maxGapDays ? "stalled" : "ok"; note = `${cond.why}・${cond.maxGapDays}日まで待つ`; }
+    else if (gapDays < minGap) state = "ok";
+    else if (ds.length >= minRun) state = gapDays >= Math.max(minGap, 2 * (everyDays ?? 1) + 1) ? "stalled" : "ok";
+    else state = writer?.where === "none" ? "once_unscheduled" : "once";
+    out.push({ ...base, state, note });
+  }
+  const rank: Record<FamilyStallState, number> = { stalled: 0, once_unscheduled: 1, once: 2, ok: 3, retired: 4 };
+  return out.sort((a, b) => rank[a.state] - rank[b.state] || b.gapDays - a.gapDays || a.family.localeCompare(b.family));
+}
+
 /**
  * 繰り返す仕事のいつもの間隔と今の止まり。runs は新しい順（最大60回くらい）。
  *   回の間の中央値 M が2時間以内で、ほぼ毎日回る仕事（回のあった日が間の日の6割以上・または60回が1日に収まる）: 最後から max(3M, 60分) を超え、かつ「今の時間帯にいつも回っている」時に止まり

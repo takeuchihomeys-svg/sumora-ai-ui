@@ -238,6 +238,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
   { name: "BRAIN_PRIORITY_KB_SITUATION", defaultStage: { kind: "off" } }, // 2026-12-01 作業員L（#902）: 竹内さんの決め（P1）を状況で引く // 2026-12-01 作業員L（#888）: 全体分析の層のお手本を同じ段階の RAG（手打ちの返信だけ）で // 2026-12-01 作業員L: 今回の層の B（前回の全体分析）を最後へ（キャッシュ・並びが答えを動かしうる＝試験で比べてから）
   { name: "BRAIN_KB_SIT_CONTEXT", defaultStage: { kind: "off" } }, // 2026-12-23 作業員W1（台帳 #818・R2）: 状況の表の当て方の直し（一手を決める中身の決めも引く・前のこちらの通の条件 no_vacancy_result・前のこちらの通で確かめた決めを先に）＝BRAIN_PRIORITY_KB_SITUATION の時だけ効く
+  { name: "BRAIN_KB_SIT_TURN_QUAL", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役 案2）: 状況の表の番の側で作らない条件（出し切り・退去予定・古い資料・確認の結果）を作る（kb-sit-turn-qual.ts）＝BRAIN_PRIORITY_KB_SITUATION の時だけ効く
   { name: "PROMISE_WEEKEND_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）月曜の朝に週末の約束を // 2026-11-30 作業員L（#878 ② の照らし a59bedf9）見積の約束の続ける形 // 2026-11-30 作業員L（#878 ② の照らし）見送りの取りこぼし（指し示し＋件数・好みでない言い方） // 2026-11-29 竹内さんの決定（KB 380bc8eb）支払いの文の順 // #669 電話・内覧の調整の約束の果たした印（11/28 L）
   // 2026-12-01 作業員D（台帳 #878・関係の地図を統括へ・app/lib/relation-wire.ts）: 4本とも既定 off
   { name: "RELATION_PROMISE_LINE", defaultStage: { kind: "off" } }, // ① 約束の数をこちら側の状態の開いた約束の行へ
@@ -496,9 +497,11 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_DICT_CARD", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（#688・竹内さん 11/25「ここ大切に」）: 次の一手の候補の AIX の札（使う時・前提・隣との境目・手本を1か所で・aix-dict-card）。読み手はまだつないでいない（案は aix-dict-card の頭）
   { name: "PROMISE_STALE_CHECK_SKIP", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 確認（＋見積）の約束を 物件確認した の結果で返した後の探す約束の番は、古い確認・見積の約束を先にしない（aix-task-link・pickupAfterCheckResult）
   { name: "VIEWING_MEETING_RANGE_PICK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 幅の候補日の中の時刻・「その時間帯で」を選んだ番は signal:viewing_flow_meeting_too_early で内覧調整に戻さない（viewing-range-pick.ts）
+  { name: "VIEWING_MEETING_AGREED_WIDE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役「両方 AIX で種類が違う番」の残り20番・網 meeting_too_early の30日4回はスタッフの内覧調整0）: 時刻1つの打診を受けた番・日時を書いた後に住所を尋ねた番も、ブレインの待ち合わせ場所を内覧調整に戻さない（viewing-range-pick.ts）
   { name: "VIEWING_DECL_POSSIBLE_REASON", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W2（統括役・根本点検 A2b）: こちらの「12/18日16:00よりお部屋ご案内可能ですので2部屋ご案内させていただきます」の「可能ですので」（言い切りの理由）を打診の語として外さず、内覧の確定の宣言と読む（viewing-premature.findStaffViewingDeclaration・段の読み・台帳・出口の免除が同じ値を見る）
   { name: "ESTIMATE_PROMISE_FIRST", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 読み込み時の定数（turn-contract の BRAIN_TURN_CONTRACT_RULES＝プロンプトの固定部分）＝上げるのは all か env だけ。2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】）: answerableDirectRule の★の見積・初期費用／sentCostEstimateRule の送った物件の見積を約束の返信が先に・すぐ AIX(estimate)・two_choice_narrow(estimate)・主のお部屋の見積書の上書きも揃える（持ち込みの見積は触らない・estimate-promise-first.ts）
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
+  { name: "ESTIMATE_CHECK_FIRST_WIDE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役「見積書送る⇄物件確認した の11番」・23460・a092eb66 ①）: 確認＋見積の約束を「確認し、」の形と、最後の文でない（後に別の約束を書いた）まだ果たしていない見積の約束からも読む（estimate-check-first.ts・ESTIMATE_CHECK_FIRST も on の時だけ）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）
   { name: "AIX_MOVEIN_ABOUT_PICKER", defaultStage: { kind: "off" } }, // 2026-12-11 作業員C（竹内さん 58ae93f3・KB【決定】P1）: 退去予定でない物件の入居日の問い→場面の証拠 about_move_in・now（AIX 物件について→入居日について を直接・確認の約束を挟まない）・退去予定は今まで通り（aix-movein-about.ts）

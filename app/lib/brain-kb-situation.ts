@@ -151,6 +151,10 @@ export type TurnFacts = {
   firstContact?: boolean;
   /** 2026-12-23 作業員W1（#818・R2）: 直前のこちらの通の文（BRAIN_KB_SIT_CONTEXT の時だけ当て方に使う・無ければ前のこちらの通の条件は確かめられない＝その決めは引かない） */
   lastStaff?: string | null;
+  /** 2026-12-24 作業員W2（統括役 案2・BRAIN_KB_SIT_TURN_QUAL の時だけ入る・既定 off）: 番の側で作る条件（出し切り・退去予定・古い資料・確認の結果）。kb-sit-turn-qual.kbSitTurnQualFacts が作る。無ければ今と同じ */
+  turnQualifiers?: Qualifier[];
+  /** 2026-12-24 W2（案2）: 確認の結果を伝えた直後の番の、伝えた結果の種類（AIX の check_pattern）。題が種類を名指す決めの照らしに使う（kb-sit-turn-qual.refineForTurnQual） */
+  turnResultKinds?: string[];
 };
 export type TurnSituation = {
   triggers: Trigger[];
@@ -162,6 +166,8 @@ export type TurnSituation = {
   qualifiers: Qualifier[];
   /** 物件の中身の問いの種類（factTopicsOf） */
   topics?: string[];
+  /** 2026-12-24 W2（案2）: 伝えた確認の結果の種類（facts.turnResultKinds がある時だけ） */
+  resultKinds?: string[];
 };
 
 const REQUEST_TRIGGERS: ReadonlySet<Trigger> = new Set<Trigger>(["cost_request", "discount_request", "payment_question", "availability", "property_fact", "property_share", "conditions", "viewing_request", "viewing_time", "apply_intent", "apply_process", "screening_result", "move_in_date", "company_question"]);
@@ -392,7 +398,10 @@ export function turnSituationOf(f: TurnFacts): TurnSituation {
   const triggers = triggersOf(f.text, { hasImage: f.hasImage, estimateSent: f.estimateSent, status: f.status });
   const knower: TurnSituation["knower"] = {};
   for (const t of triggers) { const k = knowerOf(t, sent); if (k) knower[t] = k; }
-  return { triggers, sent, stage: stageOfStatus(f.status), knower, qualifiers: qualifiersOf(f.text, triggers, f), topics: factTopicsOf(customerParts(String(f.text ?? "").normalize("NFKC")).join(" ")) };
+  const q0 = qualifiersOf(f.text, triggers, f);
+  // 2026-12-24 W2（案2）: 番の側の条件は入っている時だけ足す（off は facts に無い＝今と同じ配列）
+  const qualifiers = f.turnQualifiers?.length ? [...new Set([...q0, ...f.turnQualifiers])] : q0;
+  return { triggers, sent, stage: stageOfStatus(f.status), knower, qualifiers, topics: factTopicsOf(customerParts(String(f.text ?? "").normalize("NFKC")).join(" ")), ...(f.turnResultKinds?.length ? { resultKinds: f.turnResultKinds } : {}) };
 }
 
 // ── ③ 当て方 ───────────────────────────────────────────────────────────────
