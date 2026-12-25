@@ -3,6 +3,7 @@
 //   書くのは brain_action_reach_stats だけ（集計の置き場・毎日作り直す）。元の表（deal_outcomes・outcome_events）は読むだけ。
 import { supabase } from "@/app/lib/supabase-server";
 import { isTestConversation } from "@/app/lib/test-conversations";
+import { ROLLOUT_COPY_ID } from "@/app/lib/rollout";
 import {
   computeReachStats, buildReachNote, reachMinN, REACH_WINDOW_DAYS, confirmedWinWeight, confirmedWinWeightEnabled,
   withConfirmedWinMark, isConfirmedWinNotes, CONFIRMED_WIN_IMPORTANCE, reachStrictEnabled,
@@ -82,18 +83,70 @@ export async function refreshReachStats(opts: { db?: Sb; nowMs?: number } = {}):
 let cache: { at: number; rows: ReachStatRow[]; computedAt: string | null } | null = null;
 const CACHE_MS = 10 * 60_000;
 
+/**
+ * 2026-12-25 作業員W2（台帳 #1487 の続き・記録だけ・答えは変えない・統括役 12/25 19時「application-reach の空の10分の控えは数えるだけ」）:
+ *   注記の表（brain_action_reach_stats）を2回とも読めない時は空の表を10分控え、その間の番は読み直さずに注記なし（""）で答える。
+ *   読めても0行なら同じく10分空のまま。表は毎日 9:30 JST（cron outcome-ledger の refreshReachStats）に全部消してから入れ直す＝
+ *   別の写しがその間に読むと0行を10分控え、入れ直しが落ちると次の日まで空（12/25 夜の DB: 94行・作り直しは 9:30:45 の1回分・列 won あり）。
+ *   どちらも今はログに出ない（読めない時は "" を返すだけ・0行は成功の読み）→ 空の控えで番が答えた数を本番ログの1行に出す（本番 VERCEL だけ・1分に1回まで・写しの中の累計）:
+ *     [application-reach] empty-cache-served err=N empty=M fill_err=A fill_empty=B kind=K since_ms=S copy=X
+ *     err／empty＝空の控えのまま読み直さずに答えた番（読めなかった控え／0行の控え）・fill_err／fill_empty＝空の控えを置いた番（その番も ""）
+ *     kind＝今の控え（err・empty・none）・since_ms＝行のある読みが無いまま空になってからの ms・copy＝rollout の写しの印（同じ写しの行と並べる）
+ *   印は空の控えを置いた時に付け、行のある読みで消す（場面か段階が無い呼び出しは控えを読まないので数えない・投げた時は控えを置かないので数えない）。
+ *   直し（空の控えを短くする・読み直す・作り直しを入れ替えにする）は数を見てから統括役が決める
+ */
+type ReachEmptyKind = "err" | "empty";
+const reachEmpty = { err: 0, empty: 0, fill_err: 0, fill_empty: 0 };
+let reachEmptyKind: ReachEmptyKind | null = null;
+let reachEmptySince: number | null = null;
+let reachEmptyLoggedAt = 0;
+function reachEmptyLog(): void {
+  if (!process.env.VERCEL || Date.now() - reachEmptyLoggedAt < 60_000) return;
+  reachEmptyLoggedAt = Date.now();
+  console.warn(reachEmptyServedLine());
+}
+/** 控えを置いた時の印（kind＝空の控えの訳・null＝行のある読み＝印を消す）。投げない */
+function markReachEmptyFill(kind: ReachEmptyKind | null): void {
+  try {
+    if (kind === null) { reachEmptyKind = null; reachEmptySince = null; return; }
+    reachEmpty[kind === "err" ? "fill_err" : "fill_empty"]++;
+    reachEmptyKind = kind;
+    if (reachEmptySince === null) reachEmptySince = Date.now();
+    reachEmptyLog();
+  } catch { /* 記録だけ */ }
+}
+/** 控えのまま答える番: 今の控えが空の控え（印あり・行が空）なら数える（それ以外は何もしない・投げない） */
+function noteReachEmptyServed(): void {
+  try {
+    if (!cache || cache.rows.length > 0 || reachEmptyKind === null) return;
+    reachEmpty[reachEmptyKind]++;
+    reachEmptyLog();
+  } catch { /* 記録だけ */ }
+}
+/** empty-cache-served の1行（試験用に文を返す） */
+export function reachEmptyServedLine(nowMs = Date.now()): string {
+  const since = reachEmptySince === null ? "none" : String(Math.max(0, nowMs - reachEmptySince));
+  return `[application-reach] empty-cache-served err=${reachEmpty.err} empty=${reachEmpty.empty} fill_err=${reachEmpty.fill_err} fill_empty=${reachEmpty.fill_empty} kind=${reachEmptyKind ?? "none"} since_ms=${since} copy=${ROLLOUT_COPY_ID}`;
+}
+/** 試験・点検用: 空の控えの数（写しの中の累計） */
+export function reachEmptyServedCounts(): { err: number; empty: number; fill_err: number; fill_empty: number } { return { ...reachEmpty }; }
+/** 試験用: 控えと印を消す（数は消さない＝試験は前と後の差で見る）・控えの時刻をずらす */
+export function __setReachCacheForTest(c: { at: number; rows: ReachStatRow[]; computedAt: string | null } | null): void { cache = c; if (!c || c.rows.length) { reachEmptyKind = null; reachEmptySince = null; } }
+
 /** ブレインに渡す注記（場面と段階が合い、線を超えた判断が2つ以上の時だけ・無ければ ""）。表が無い・読めない時も "" */
-export async function loadReachNote(scene: string | null | undefined, bucket: StageBucket | null | undefined, opts: { labels?: Record<string, string> } = {}): Promise<string> {
+export async function loadReachNote(scene: string | null | undefined, bucket: StageBucket | null | undefined, opts: { labels?: Record<string, string>; db?: Sb } = {}): Promise<string> {
   if (!scene || !bucket) return "";
+  const db = opts.db ?? supabase;
   try {
     if (!cache || Date.now() - cache.at > CACHE_MS) {
-      let res = await supabase.from("brain_action_reach_stats").select("scene_key, stage_bucket, action, n, reached, rate, won, computed_at").limit(2000);
-      if (res.error) res = await supabase.from("brain_action_reach_stats").select("scene_key, stage_bucket, action, n, reached, rate, computed_at").limit(2000) as typeof res;
+      let res = await db.from("brain_action_reach_stats").select("scene_key, stage_bucket, action, n, reached, rate, won, computed_at").limit(2000);
+      if (res.error) res = await db.from("brain_action_reach_stats").select("scene_key, stage_bucket, action, n, reached, rate, computed_at").limit(2000) as typeof res;
       const { data, error } = res;
-      if (error) { cache = { at: Date.now(), rows: [], computedAt: null }; return ""; }
+      if (error) { cache = { at: Date.now(), rows: [], computedAt: null }; markReachEmptyFill("err"); return ""; }
       const rows = ((data ?? []) as Array<ReachStatRow & { computed_at: string | null }>).map((r) => ({ ...r, n: Number(r.n), reached: Number(r.reached), rate: Number(r.rate), won: Number(r.won ?? 0) }));
       cache = { at: Date.now(), rows, computedAt: rows[0]?.computed_at ?? null };
-    }
+      markReachEmptyFill(rows.length ? null : "empty");
+    } else noteReachEmptyServed();
     return buildReachNote(cache.rows, scene, bucket, { minN: reachMinN(process.env), computedAt: cache.computedAt, labels: opts.labels, winWeight: confirmedWinWeight(process.env), strict: reachStrictEnabled(process.env) });
   } catch {
     return "";
