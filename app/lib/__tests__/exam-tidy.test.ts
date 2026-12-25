@@ -40,13 +40,23 @@ it("退役の見張りの結果: 古い（3日前）なら見直し待ちは nul
 it("同じ番の重なりは 同じ会話・同じ時刻・同じ型 だけ（型が違うのはわざと分けた物）", () => {
   const at = "2026-12-01T01:00:00Z";
   const ps: ExamProblemLite[] = [
-    { id: "q591", conv: C1, at, type: "AIXの種類" }, { id: "q595", conv: C1, at, type: "AIXの種類" },          // 重なり（12/26 の本物と同じ形）
+    { id: "q801", conv: C1, at, type: "AIXの種類" }, { id: "q802", conv: C1, at, type: "AIXの種類" },          // 重なり（同じ会話・時刻・型・入力）
     { id: "q200", conv: C2, at, type: "具体に答える" }, { id: "q626", conv: C2, at, type: "条件の欄が増えた時の守り" }, // 型が違う＝数えない
     { id: "q700", conv: C1, at: "2026-12-01T01:00:01Z", type: "AIXの種類" },                                   // 時刻が違う
     { id: "q701", conv: C1, at, type: "AIXの種類", writer: "employee" },                                       // 従業員の番は外す
     { id: "q702", conv: null, at, type: "AIXの種類" },                                                         // 会話が無い
   ];
-  eq(sameTurnTypeGroups(ps), [["q591", "q595"]]);
+  eq(sameTurnTypeGroups(ps), [["q801", "q802"]]);
+});
+it("同じ番・同じ型でも入力が違う写し（条件の行を pcAssume で置いた q595 の形）は重なりにしない・入力も同じなら重なり", () => {
+  const at = "2026-12-10T04:32:45.122Z";
+  const ps: ExamProblemLite[] = [
+    { id: "q591", conv: C1, at, type: "AIXの種類" },
+    { id: "q595", conv: C1, at, type: "AIXの種類", pcAssume: { desired_area: "作り物の区", floor_plan: "1LDK" } }, // 12/26 3時に重なりと数えた読み違いの形
+    { id: "q900", conv: C2, at, type: "画像", afterOurs: true },
+    { id: "q901", conv: C2, at, type: "画像", afterOurs: true },                                                 // 入力も同じ＝重なり
+  ];
+  eq(sameTurnTypeGroups(ps), [["q900", "q901"]]);
 });
 it("型の点検の札: tsc- で始まる・-tsc で終わる／-tsc2・-tsc- を含む。似た名前は外さない", () => {
   ok(isTscLabel("tsc-w1-near-1658-1226"));

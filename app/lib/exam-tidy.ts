@@ -13,11 +13,18 @@
 //   tidy:exam_problems             問題の数（従業員の番を除く）
 //   tidy:exam_gold_linked_share    試す決めの欄（decisions）を持つ問題の割合（%・線なし＝広げていく数・spec だけで数える）
 //   tidy:exam_gold_retired         退役した決めを持つ問題＝見直し待ち（退役の見張りの counts.holding・見張りが2日より古ければ書かない＋赤）
-//   tidy:exam_same_turn_type       同じ会話・同じ時刻・同じ型の問題の組（型が違う物は同じ番の別の面を見るためにわざと分けた物＝数えない）
+//   tidy:exam_same_turn_type       同じ会話・同じ時刻・同じ型・同じ入力（INPUT_VARIANT_KEYS）の問題の組（型か入力が違う物は同じ番の別の面・別の場面を見るためにわざと分けた物＝数えない）
 //   tidy:exam_runs_unlinked_share  14日の試験（型の点検を除く）のうち、台帳の全部の行の試験の札から辿れない割合（%）
 //   tidy:exam_labels_no_run_share  14日に動いた台帳の行の試験の札（型の点検を除く）のうち、全部の試験の記録（exam_runs）に無い割合（%）
-//   12/26 3時の数: 問題 641・欄を持つ 18.1%・見直し待ち 7・同じ番で同じ型 1（q591+q595）・辿れない 99.3%（149本中 148）・記録の無い札 74.1%（58本中 43）
+//   12/26 3時の数: 問題 641・欄を持つ 18.1%・見直し待ち 7・同じ番で同じ型 1（q591+q595＝入力が違う読み違い・下の INPUT_VARIANT_KEYS で 0）・辿れない 99.3%（149本中 148）・記録の無い札 74.1%（58本中 43）
 import type { TidyRed } from "./db-tidy";
+
+/**
+ * 同じ番でもブレインへの入力を変える欄（brain-exam-add・brain-exam が読む）。これが違う問題は「同じ番の別の場面」で重なりではない。
+ *   12/26 統括役: q591 と q595 は同じ会話・同じ時刻・同じ型だが、q595 は条件の行を pcAssume で置いた写し（TIERS_READY_INITIAL_COST_NO_RENT を試す）＝重なりと数えたのは読み違い。
+ *   brain-exam-add の足す門（同じ会話・60秒以内・pcAssume の有無が同じ＝もうある）とも合わせた
+ */
+export const INPUT_VARIANT_KEYS = ["pcAssume", "afterOurs", "noDateShift", "textFrom", "firstPick", "property"] as const;
 
 export type ExamProblemLite = {
   id: string;
@@ -26,7 +33,7 @@ export type ExamProblemLite = {
   at?: string | null;
   writer?: string | null;
   decisions?: ReadonlyArray<{ kb?: string | null } | null> | null;
-};
+} & Partial<Record<(typeof INPUT_VARIANT_KEYS)[number], unknown>>;
 
 /** 試す決めの欄（decisions）に頭8字の決めを1つ以上持つ問題の数（従業員の番を除く） */
 export function goldLinkedOf(ps: readonly ExamProblemLite[]): { problems: number; linked: number } {
@@ -58,12 +65,13 @@ export function retiredWatchOf(json: unknown, nowMs: number, maxAgeDays = 2): Re
   };
 }
 
-/** 同じ会話・同じ時刻・同じ型の問題の組（2問以上）。会話か時刻が無い問題・従業員の番は数えない */
+/** 同じ会話・同じ時刻・同じ型・同じ入力（INPUT_VARIANT_KEYS）の問題の組（2問以上）。会話か時刻が無い問題・従業員の番は数えない */
 export function sameTurnTypeGroups(ps: readonly ExamProblemLite[]): string[][] {
   const g = new Map<string, string[]>();
   for (const p of ps) {
     if (!p.conv || !p.at || p.writer === "employee") continue;
-    const k = `${p.conv}|${p.at}|${p.type ?? ""}`;
+    const input = JSON.stringify(INPUT_VARIANT_KEYS.map((k) => p[k] ?? null));
+    const k = `${p.conv}|${p.at}|${p.type ?? ""}|${input}`;
     g.set(k, [...(g.get(k) ?? []), p.id]);
   }
   return [...g.values()].filter((v) => v.length > 1);
