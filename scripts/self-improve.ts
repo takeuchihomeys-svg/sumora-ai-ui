@@ -542,11 +542,13 @@ async function main() {
     } catch (e) { lines.push(`- 地図の駅ごとの土台: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
     // 2026-11-25 作業員A（#745・竹内さん「2手先・逆算」）: 逆算の計画の この先 の駅が竹内さん本人の会話で当たった割合（audit-route-backplan-hit --write の最新）
     try {
-      const { data: bq } = await sb.from("quality_daily").select("metric,value,n").in("metric", ["route:backplan_hit1", "route:backplan_hit2", "route:backplan_takeuchi_match"]).order("day", { ascending: false }).limit(6);
-      const bh = (bq ?? []) as Array<{ metric: string; value: number | null; n: number | null }>;
+      // 2026-12-25 作業員W2（#745「2手先の当たりの物差し」）: 材料が出す太い道の1手先・2手先も並べる（本線の2手先は材料の2手先ではない・scripts/lib/backplan-hit.ts）
+      const { data: bq } = await sb.from("quality_daily").select("metric,value,n,detail").in("metric", ["route:backplan_hit1", "route:backplan_hit2", "route:backplan_takeuchi_match", "route:backplan_thick_hit1", "route:backplan_thick_hit2"]).order("day", { ascending: false }).limit(10);
+      const bh = (bq ?? []) as Array<{ metric: string; value: number | null; n: number | null; detail?: { in3?: number | null } | null }>;
       const b1 = bh.find((x) => x.metric === "route:backplan_hit1"), b2 = bh.find((x) => x.metric === "route:backplan_hit2");
       const bt = bh.find((x) => x.metric === "route:backplan_takeuchi_match");
-      if (b1 || b2 || bt) lines.push(`- 地図の先読み: 竹内さんの先読みとの一致（竹内さんの仕込みの狙いが太い道の この先 に入っている）${bt?.value ?? "—"}%（${bt?.n ?? 0}番）／並べて見る: 本線の1手先 ${b1?.value ?? "—"}%（${b1?.n ?? 0}番）・2手先 ${b2?.value ?? "—"}%（${b2?.n ?? 0}番）（作業員A・#745）`);
+      const t1 = bh.find((x) => x.metric === "route:backplan_thick_hit1"), t2 = bh.find((x) => x.metric === "route:backplan_thick_hit2");
+      if (b1 || b2 || bt) lines.push(`- 地図の先読み: 竹内さんの先読みとの一致（竹内さんの仕込みの狙いが太い道の この先 に入っている）${bt?.value ?? "—"}%（${bt?.n ?? 0}番）／材料の太い道: 1手先 ${t1?.value ?? "—"}%（${t1?.n ?? 0}番）・2手先 ${t2?.value ?? "—"}%（${t2?.n ?? 0}番・2つ目の変わり目が この先3駅のどれか ${t2?.detail?.in3 ?? "—"}%）／並べて見る: 本線の1手先 ${b1?.value ?? "—"}%（${b1?.n ?? 0}番）・2手先 ${b2?.value ?? "—"}%（${b2?.n ?? 0}番）（作業員A・#745）`);
     } catch (e) { lines.push(`- 地図の先読みの数: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
     // 2026-11-24 作業員A（統括役の決め・COMPOSE_PLAN_REUSE=shadow 既定）: 前の日の返信の番で、設計図が作られた番・使い回しで作れた番（shadow の印）・作られなかった番（軽い読み・日付で絞る）
     try {
