@@ -1163,6 +1163,21 @@ t("#1721: 当てはめの輪の晩ごとの1行（36時間より古い・30番�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/\n\s+fitLoop: fitLoopFacts\(examCacheRoot\(\)\), \/\//.test(src), "collectFlowFacts の返す物に fitLoop が無い");
 });
+// 2026-12-25 作業員W2（台帳 #1754・統括役 12/25 23時台）: ③ todo のまま動いていない竹内さんの頼みも1行から赤（#1585 の形＝持ち主は今いる人・答え待ちでもない＝①②では緑だった）・線は must に
+t("#1754: todo のまま P0/P1 は24時間・P2 以下は72時間を超えて動いていない竹内さんの頼みは①②が緑でも赤・追記の印で動いた扱い", () => {
+  const K = "owner_request_managed";
+  const ago = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  const row = { id: 1585, stage: "todo", owner: "作業員W2", next_step: "W2 の今の仕事の後: 突き合わせの台本", priority: 1, created_at: ago(34), updated_at: ago(33.5) };
+  const stale = st({ ...green, ownerRequest: ownerRequestFactOf([row], ["作業員W2"], [], NOW) }, K);
+  assert.equal(stale.state, "bad", stale.why);
+  assert.match(stale.why, /^③ todo のまま動いていない 1行（.*#1585・P0\/P1 1・P2 以下 0・いちばん長い #1585 33時間）/, "①② は当たらず ③ だけ");
+  // 統括役の追記の印（JST 12/23 10:30＝NOW の30分前）が付けば動いた扱い
+  assert.equal(st({ ...green, ownerRequest: ownerRequestFactOf([{ ...row, next_step: `${row.next_step}\n[12/23 10:30 統括役] 順番を組み直した` }], ["作業員W2"], [], NOW) }, K).state, "ok");
+  assert.equal(st({ ...green, ownerRequest: ownerRequestFactOf([{ ...row, priority: 2 }], ["作業員W2"], [], NOW) }, K).state, "ok", "P2 以下は72時間まで緑");
+  const def = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.match(def.must, /todo の行は作った時か最後の更新・追記から P0\/P1 は24時間・P2 以下は72時間の内に動く/);
+  assert.match(def.next, /③ todo のまま止まった行/);
+});
 // 2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 作業員の読み（workerFacts）は 1,000行で切れず・並び付きの頁読み・名は normalizeActor（偽の DB で）
 async function workerReaderTest(): Promise<void> {
   const fake = (rows: Array<{ actor: string; created_at: string }>, o: { err?: boolean } = {}) => {

@@ -34,7 +34,7 @@ import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; 
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
-import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
+import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_TODO_HOURS_P2, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（③ todo の止まりの線は W2 #1754）
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 
@@ -1386,11 +1386,13 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   31行が答え待ち（waiting_owner）なのに竹内さんへの問いが1つも無かった（12/23 の棚卸しで済み・置き換えと判定→竹内さんなしで閉じない決まりで止まり、問いを作る人がいなかった）。
     //   赤の線（ownerRequestVerdict）: ① 閉じた段（done・dropped・on・passed）の外で、持ち主が今いる人（直近の work_log の actor＋統括役・「W2」と「作業員W2」は同じに見る）でない
     //   ② waiting_owner なのに、開いた問いが指していない（問いの source_ref の #id・行の next_step の問いの頭8字・行の owner_question_uuid のどれも無い）。どちらも1行から赤（数と例の id を why に）
+    // 2026-12-25 作業員W2（台帳 #1754・統括役 12/25 23時台）: ③ todo のまま動いていない頼み。#1585 は W2 の todo のまま34時間止まっていたのに①②に当たらず緑だった。
+    //   作った時・最後の更新・next_step の追記の印（[月/日 時:分）のいちばん新しい時から P0/P1 は24時間・P2 以下と段の無い行は72時間を超えた todo の行を1行から赤
     id: "owner_request_managed",
-    label: "竹内さんの頼み（台帳の origin=owner_request）が、持ち主のいないまま・問いのない答え待ちのまま残らない",
-    must: `閉じていない竹内さんの頼みは全部、今いる人（直近${PEOPLE_WINDOW_HOURS}時間に work_log に出た人＋統括役）が持ち主・waiting_owner の行は全部、開いた竹内さんへの問い（owner_questions の open）が指している`,
+    label: "竹内さんの頼み（台帳の origin=owner_request）が、持ち主のいないまま・問いのない答え待ちのまま・todo のまま止まって残らない",
+    must: `閉じていない竹内さんの頼みは全部、今いる人（直近${PEOPLE_WINDOW_HOURS}時間に work_log に出た人＋統括役）が持ち主・waiting_owner の行は全部、開いた竹内さんへの問い（owner_questions の open）が指している・todo の行は作った時か最後の更新・追記から P0/P1 は${STALE_TODO_HOURS_P01}時間・P2 以下は${STALE_TODO_HOURS_P2}時間の内に動く`,
     owner: "統括役",
-    next: "① 持ち主が今いない行: 統括役が今いる作業員か統括役に振り直す（竹内さんなしで閉じない）。② 問いのない答え待ち: 竹内さんに聞く事（済みにしてよいか・合流してよいか・決め）が残っていれば問いを作って source_ref に #<id> を書く。竹内さんでなくほかの行の完成を待つだけなら waiting_owner をやめ、待つ先の #id を next_step に書く（どの段にするかは統括役が決める）",
+    next: "① 持ち主が今いない行: 統括役が今いる作業員か統括役に振り直す（竹内さんなしで閉じない）。② 問いのない答え待ち: 竹内さんに聞く事（済みにしてよいか・合流してよいか・決め）が残っていれば問いを作って source_ref に #<id> を書く。竹内さんでなくほかの行の完成を待つだけなら waiting_owner をやめ、待つ先の #id を next_step に書く（どの段にするかは統括役が決める）。③ todo のまま止まった行: 持ち主が始める（段を building に）か、まだ始めない訳と待つ先の #id を「[月/日 時:分 誰]」の印で next_step に追記する（順番を組み直した時も追記する・持ち主が手一杯なら統括役が振り直す）",
     kb: ["9e0ef8e5"],
     ledgerItem: 1723,
     judge: (f) => ownerRequestVerdict(f.ownerRequest),
