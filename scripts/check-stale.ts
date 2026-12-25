@@ -28,6 +28,8 @@ export function expectedMetrics(): Array<{ metric: string; owner: string }> {
   if (has("scripts/audit-event-write-gaps.ts")) out.push({ metric: "growth:event_write:%", owner: "作業員K2" });
   if (has("scripts/audit-pickup-ready-daily.ts")) out.push({ metric: "growth:pickup_ready:%", owner: "作業員K2" });
   if (has("scripts/audit-pickup-select-link.ts")) out.push({ metric: "growth:pickup_select:%", owner: "作業員K2" });
+  // 2026-12-25 作業員W2（#1720 ③ 手の一致）: 見張りの判定の後に line-watch-eval が毎日書く（判断書の候補・選んだ手とスタッフの最初の一手）。止まったら「作ったのに回っていない」
+  if (has("app/lib/conductor-decision-hand.ts")) out.push({ metric: "conductor_decision:hand_cands", owner: "作業員W2" });
   return [...new Map(out.map((x) => [x.metric, x])).values()];
 }
 
