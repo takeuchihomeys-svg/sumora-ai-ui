@@ -35,7 +35,7 @@ export const PRESS_COLS = "id, conversation_id, aix_type, check_pattern, created
 type TurnRow = { id: number; conversation_id: string; customer_turn_at: string; customer_last_at: string | null; brain_analyzed_msg_ts: string | null; conv_status: string | null; verdict: string | null; evaluated_at: string | null;
   staff_first_at: string | null; draft_first_at: string | null; draft_sentinel_at: string | null; brain_at: string | null; brain_versions: number | null;
   brain_action: string | null; brain_reply_mode: string | null; brain_check_pattern: string | null; staff_aix: unknown; t0: string | null };
-type PressRow = { id: number; conversation_id: string; aix_type: string | null; check_pattern: string | null; created_at: string };
+type PressRow = { id: string; conversation_id: string; aix_type: string | null; check_pattern: string | null; created_at: string };
 
 const P = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
 
