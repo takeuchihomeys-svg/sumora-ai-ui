@@ -15,6 +15,8 @@ import { FOCUS_KINDS, FOCUS_LABEL, openPromiseAt, sentAt, stageAt, type Focus, t
 import { aimOfAct } from "./full-record-turns";
 import { missTypeCore, type CmpTurn, type EvalRec, type MapLevel, type MissType } from "./rag-map-compare";
 import { OUTCOME_LABELS, type OutcomeLabel, type TurnOutcome } from "./turn-outcomes";
+// 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」）: 行・晩の表・晩の1行に表の地図の版（mapV）
+import { oneMapVersionOf } from "./route-map-version";
 
 export const FIT_LOOP_VERSION = "fit-v1";
 export const FIT_SYSTEM_VERSION = "sys-v1";
@@ -432,6 +434,8 @@ export type FitRow = {
   ans: FitAnswer | null;
   truth: { act: string; picker: string | null; aim: string[]; scene: string | null; station: string | null };
   score: FitScore | null;
+  /** 表の地図の版（scripts/lib/route-map-version・地図の塊と駅の正解はこの版の表から）。欄の無い古い行は null 扱い */
+  mapV?: string | null;
 };
 const pct1 = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
@@ -486,6 +490,8 @@ export type FitSummary = {
   /** ② 試験のやり方の点検: 段で当たりが変わった番（部品の効きが見える番）・どの段も上位3つに入らなかった番（足りない物がある場面） */
   informative: Array<{ scene: string; turns: number; differ: number; allMiss: number }>;
   calls: number; usd: number; usage: FitUsage;
+  /** 表の地図の版（行の mapV を1つに・混ざった晩は mixed:…・欄が無ければ null） */
+  mapV: string | null;
 };
 export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string; at: string }): FitSummary {
   const steps = [...new Set(rows.map((r) => r.step))].sort((a, b) => STEP_ORDER[a] - STEP_ORDER[b]);
@@ -514,10 +520,11 @@ export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string;
     v: FIT_LOOP_VERSION, sys: FIT_SYSTEM_VERSION, night: meta.night, at: meta.at, model: rows[0]?.model ?? null, steps, groups,
     informative: [...sc.entries()].sort((a, b) => b[1].turns - a[1].turns).map(([scene, v]) => ({ scene, ...v })),
     calls: rows.length, usd: Math.round(rows.reduce((s, r) => s + (r.usd || 0), 0) * 10000) / 10000, usage,
+    mapV: oneMapVersionOf(rows.map((r) => r.mapV)),
   };
 }
 /** 晩ごとの1行（runs.jsonl・流れの点検が読む） */
-export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null }>> };
+export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null }>>; mapV?: string | null };
 export function runLineOf(s: FitSummary): FitRunLine {
   const fit = s.groups.fit;
   const head: FitRunLine["head"] = {};
@@ -526,7 +533,7 @@ export function runLineOf(s: FitSummary): FitRunLine {
     if (x) head[st] = { kind1: x.hit.kind.at[0], kind3: x.hit.kind.at[2], button1: x.hit.button.at[0], bp1: x.hit.button_picker.at[0], path1: x.hit.path.at[0] };
   }
   const parseFail = Object.values(fit?.byStep ?? {}).reduce((t, x) => t + (x?.parseFail ?? 0), 0);
-  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head };
+  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null };
 }
 
 // 流れの点検の行（fit_loop_nightly）の判定は scripts/lib/fit-loop-files.ts（流れの点検がこの台本の部品を全部読み込まないように・型だけをここから読む）

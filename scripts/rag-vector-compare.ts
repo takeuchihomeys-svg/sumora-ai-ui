@@ -4,12 +4,16 @@
 //   一番質上がる最善の方法を徹底的にみつける AIXブレインによるれんけいしたRAGと地図の連携」・KB ccd50d9a）:
 //   --plan  手元の物だけ（DB 0）: 比べる番・手元の埋め込みの有無と日付
 //   --fetch 夜だけ（JST 22時〜翌8時半・重い読み）: 近い過去の番の表 conductor_turn_vectors の埋め込み（v1・v2）と進み（その番の時点の見張りの status）、
-//           見張りの番 line_watch_turns の brain_action を <exam-cache>/rag-compare/ に置く（会話 id は頭8字・時刻・数だけ＝本文は読まない・埋め込みは呼ばない）
-//   --run   LLM 0・DB 0: A0〜A6 を同じ番で比べる（純関数は scripts/lib/rag-vector-compare.ts・A6 の重みは当てはめる組で決めて取っておいた組で測る）
-//           [--k=30 --tau=0.05 --beta=0.5 --min-past=5 --min-share=0.02] [--sweep＝近さの数と温度・ブレインの重みを当てはめる組で選んで取っておいた組で測る]
-//   A7（統括の判断書 v1）は 12/25 からの記録だけ＝昔の番に無い＝測れない（行に出す）
-// 実行: npx tsx --env-file=.env.local scripts/rag-vector-compare.ts --fetch ／ npx tsx scripts/rag-vector-compare.ts --run [--sweep]
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+//           見張りの番 line_watch_turns の brain_action、設計知見の竹内さんの決定（P0/P1・日付と手に結んだ鍵だけ＝題は置かない）を <exam-cache>/rag-compare/ に置く
+//           （会話 id は頭8字・時刻・数だけ＝本文は読まない・埋め込みは呼ばない）
+//   --run   LLM 0・DB 0: A0〜A7 を同じ番で比べる（純関数は scripts/lib/rag-vector-compare.ts・A6 の重みは当てはめる組で決めて取っておいた組で測る）
+//           [--k=30 --tau=0.05 --beta=0.5 --min-past=5 --min-share=0.02 --gamma=0.5 --half-life=30]
+//           [--sweep＝近さの数と温度・ブレインの重み・決定の γ・半減期を当てはめる組で選んで取っておいた組で測る]
+//   A7＝決定の版（その手の竹内さんの決定より前の事例を軽く）・A7r＝新しさ（対照）。A5 の「AIX の辞書で押せる物」は #688 待ち
+//   --pin   DB 0・LLM 0: 表（turns・convs・summary・turn-outcomes）を固定の写し <exam-cache>/full-record-pin/<地図の版>-<表の日>/ に置く（今夜の比べはこの写しを --dir で読む）
+//   地図の版（2026-12-25 W2・統括役 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」・scripts/lib/route-map-version）: 見出し・出力の名・出力の map に表の版
+// 実行: npx tsx --env-file=.env.local scripts/rag-vector-compare.ts --fetch ／ npx tsx scripts/rag-vector-compare.ts --run [--sweep] [--dir=<固定の写し>]
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -17,9 +21,12 @@ import { DEFAULT_OPTS, GRAINS, GRAIN_NOTE, MISS_NOTE, compareRecords, type CmpTu
 import { OUTCOME_LABELS, type Milestones } from "./lib/turn-outcomes";
 import { fitNightOk } from "./lib/fit-loop";
 import {
-  VEC_DEFAULT, VEC_METHOD_NOTE, applyMix, brainActOf, fitMixWeights, matchRowsToTurns, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords,
-  type MixWeights, type VMethod, type VecCompareOpts, type VecInput, type VecRec, type VecRunStats,
+  VEC_DEFAULT, VEC_METHOD_NOTE, applyMix, brainActOf, decisionActsOf, fitMixWeights, isOwnerDecision, matchRowsToTurns, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords,
+  type DecisionEvent, type MixWeights, type VMethod, type VecCompareOpts, type VecInput, type VecRec, type VecRunStats,
 } from "./lib/rag-vector-compare";
+// 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて、今夜の比べは今の apply-route-map の固定の写しで回して・版が変わったら表を版ごとに分けて出す」）
+import { MAP_PIN_DIR, MAP_PIN_FILES, currentMapVocab, pinNameOf, tableMapVersionOf, type MapPin } from "./lib/route-map-version";
+import { fnv1a } from "../app/lib/switch-fingerprint";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -36,6 +43,7 @@ const rcDir = join(cacheRoot(), "rag-compare");
 const VEC_BIN = join(rcDir, "turn-vectors.f32");
 const VEC_IDX = join(rcDir, "turn-vectors-index.json");
 const BRAIN_FILE = join(rcDir, "brain-moves.json");
+const DECISION_FILE = join(rcDir, "kb-decisions.json");
 const DIMS = 1536;
 const readJsonl = <T>(f: string): T[] => readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as T);
 const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -43,6 +51,7 @@ const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(
 type IndexRow = { conv: string; atMs: number; stage: string | null; v1: boolean; v2: boolean };
 type VecIndex = { at: string; dims: number; rows: IndexRow[]; badDim: number; source: string };
 type BrainFile = { at: string; rows: Array<{ conv: string; sec: number; a: string | null }> };
+type DecisionFile = { at: string; read: number; owner: number; rows: DecisionEvent[] };
 
 // ─── 読み（夜だけ）─────────────────────────────────────────────────────────
 const sbOf = (): SupabaseClient => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -97,12 +106,31 @@ async function fetchAll(): Promise<void> {
     if (xs.length < 1000) break;
   }
   writeFileSync(BRAIN_FILE, JSON.stringify({ at, rows: brain } satisfies BrainFile));
+  // 竹内さんの決定（A7）: 段 P0/P1 を退役も含めて読む（退役した決定も「その時に決まりが変わった」印）。題は手元に置かず、日付と手の鍵だけ
+  const decisions: DecisionEvent[] = [];
+  let kbRead = 0, kbOwner = 0;
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await sb.from("system_design_thinking").select("id, title, tags, priority, created_at").lte("priority", 1).order("created_at", { ascending: true }).range(i, i + 999);
+    if (error) throw new Error(`system_design_thinking: ${error.message}`);
+    const xs = (data ?? []) as Array<{ id: string; title: string | null; tags: string[] | null; priority: number | null; created_at: string | null }>;
+    kbRead += xs.length;
+    for (const x of xs) {
+      if (!isOwnerDecision(x.title, x.tags, x.priority)) continue;
+      kbOwner++;
+      const atMs = Date.parse(String(x.created_at ?? ""));
+      const acts = decisionActsOf(x.title, x.tags);
+      if (Number.isFinite(atMs) && acts.length) decisions.push({ id8: String(x.id).slice(0, 8), atMs, acts });
+    }
+    if (xs.length < 1000) break;
+  }
+  writeFileSync(DECISION_FILE, JSON.stringify({ at, read: kbRead, owner: kbOwner, rows: decisions } satisfies DecisionFile));
   const kinds = { reply: 0, aix: 0, none: 0 };
   for (const b of brain) { const k = brainActOf(b.a); if (!k) kinds.none++; else if (k === "reply") kinds.reply++; else kinds.aix++; }
   console.log([
     `# 読み（${Math.round((Date.now() - t0) / 100) / 10}秒・本文なし・会話 id は頭8字）`,
     `近い過去の番の表: ${rows.length}行（v1 ${rows.filter((r) => r.v1).length}・v2 ${rows.filter((r) => r.v2).length}・次元の合わない埋め込み ${badDim}）→ ${VEC_BIN}（${Math.round(all.byteLength / 1e5) / 10} MB）`,
     `見張りの番の brain_action: ${brain.length}行（返信 ${kinds.reply}・AIX ${kinds.aix}・回っていない ${kinds.none}）→ ${BRAIN_FILE}`,
+    `設計知見の P0/P1: ${kbRead}行・竹内さんの決定 ${kbOwner}・手に結べた ${decisions.length} → ${DECISION_FILE}`,
   ].join("\n"));
 }
 
@@ -110,12 +138,32 @@ async function fetchAll(): Promise<void> {
 function loadTable() {
   const turnsAll = readJsonl<CmpTurn>(join(dir, "turns.jsonl"));
   const convs = readJsonl<{ conv: string; milestones?: Milestones }>(join(dir, "convs.jsonl"));
-  const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string };
+  const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; mapVersion?: unknown };
   const snapshotMs = Date.parse(summary.at ?? "");
   if (!Number.isFinite(snapshotMs)) throw new Error("summary.json の at が読めない（表を作った時刻）");
   const ms = new Map(convs.map((c) => [c.conv, c.milestones ?? {}]));
   const turns = turnsAll.filter((t) => t.scope === "in");
-  return { turns, ms, snapshotMs, tableAt: summary.at ?? "" };
+  return { turns, ms, snapshotMs, tableAt: summary.at ?? "", map: tableMapVersionOf(summary, turns, currentMapVocab()) };
+}
+const pinRoot = join(cacheRoot(), MAP_PIN_DIR);
+/** 固定の写し（DB 0・LLM 0）: 表の4つのファイルを <exam-cache>/full-record-pin/<版>-<表の日>/ に写し、pin.json（版・確かめ・ファイルの大きさと指紋）を置く。もうあれば触らない */
+function pin(): void {
+  const { tableAt, map } = loadTable();
+  if (map.how === "table") { console.error(`⛔ ${map.note}（写す前に表を作り直すか、統括役に聞く）`); process.exitCode = 1; return; }
+  const to = join(pinRoot, pinNameOf(map.v, tableAt));
+  if (existsSync(join(to, "pin.json"))) { console.log(`もうある: ${to}（触らない）\n使う: --dir="${to}"`); return; }
+  mkdirSync(to, { recursive: true });
+  const files: MapPin["files"] = [];
+  for (const name of MAP_PIN_FILES) {
+    const from = join(dir, name);
+    if (!existsSync(from)) { if (name === "turn-outcomes.jsonl") continue; throw new Error(`表のファイルが無い: ${from}`); }
+    copyFileSync(from, join(to, name));
+    const text = readFileSync(join(to, name), "utf8");
+    files.push({ name, bytes: statSync(join(to, name)).size, fp: fnv1a(text) });
+  }
+  const p: MapPin = { v: map.v, how: map.how, note: map.note, current: map.current, table: tableAt, from: dir, pinnedAt: new Date().toISOString(), files };
+  writeFileSync(join(to, "pin.json"), JSON.stringify(p, null, 1));
+  console.log(`写した: ${to}（地図の版 ${map.v}・${map.note}）\n${files.map((f) => `  ${f.name} ${f.bytes} bytes fp ${f.fp}`).join("\n")}\n使う: --dir="${to}"（fit-loop・rag-vector-compare・rag-map-compare）`);
 }
 function loadVectors(turns: ReadonlyArray<CmpTurn>) {
   const idx = JSON.parse(readFileSync(VEC_IDX, "utf8")) as VecIndex;
@@ -146,7 +194,9 @@ function loadVectors(turns: ReadonlyArray<CmpTurn>) {
       brain.set(key, a);
     }
   }
-  return { idx, match, vec, brain, bc };
+  const df = existsSync(DECISION_FILE) ? (JSON.parse(readFileSync(DECISION_FILE, "utf8")) as DecisionFile) : null;
+  const decisions = df ? df.rows.filter((d) => Number.isFinite(d.atMs) && Array.isArray(d.acts) && d.acts.length) : undefined;
+  return { idx, match, vec, brain, bc, decisions, df };
 }
 
 // ─── 表の書き方 ─────────────────────────────────────────────────────────────
@@ -164,33 +214,39 @@ function showCI(recs: ReadonlyArray<VecRec>, pairs: Array<[VMethod, VMethod]>) {
 const score12 = (recs: ReadonlyArray<VecRec>, m: VMethod) => { const h = vecHitTable(recs, [m]); return (h.hit[m]!.kind[0] ?? 0) + (h.hit[m]!.kind[1] ?? 0); };
 
 function runCompare(): void {
-  const { turns, ms, snapshotMs, tableAt } = loadTable();
+  const { turns, ms, snapshotMs, tableAt, map } = loadTable();
   if (!existsSync(VEC_IDX) || !existsSync(VEC_BIN)) { console.error(`⛔ 手元に埋め込みが無い（${VEC_IDX}）＝夜に --fetch`); process.exitCode = 1; return; }
-  const { idx, match, vec, brain, bc } = loadVectors(turns);
-  const o: VecCompareOpts = { ...VEC_DEFAULT, k: num("k", VEC_DEFAULT.k), tau: num("tau", VEC_DEFAULT.tau), betaBrain: num("beta", VEC_DEFAULT.betaBrain), minPast: num("min-past", VEC_DEFAULT.minPast), minShare: num("min-share", VEC_DEFAULT.minShare) };
+  const { idx, match, vec, brain, bc, decisions, df } = loadVectors(turns);
+  const o: VecCompareOpts = {
+    ...VEC_DEFAULT, k: num("k", VEC_DEFAULT.k), tau: num("tau", VEC_DEFAULT.tau), betaBrain: num("beta", VEC_DEFAULT.betaBrain), minPast: num("min-past", VEC_DEFAULT.minPast),
+    minShare: num("min-share", VEC_DEFAULT.minShare), gammaDecision: num("gamma", VEC_DEFAULT.gammaDecision), halfLifeDays: num("half-life", VEC_DEFAULT.halfLifeDays),
+  };
   const recs: EvalRec[] = compareRecords(turns, ms, snapshotMs, DEFAULT_OPTS);
-  const run = (oo: VecCompareOpts) => vectorRecords({ turns, recs, vec, brain, ms, snapshotMs }, oo);
+  const run = (oo: VecCompareOpts) => vectorRecords({ turns, recs, vec, brain, decisions, ms, snapshotMs }, oo);
   const { recs: vr, stats } = run(o);
   const mix = fitMixWeights(vr.filter((r) => r.group === "fit"));
   applyMix(vr, mix.w);
   const fit = vr.filter((r) => r.group === "fit"), hold = vr.filter((r) => r.group === "hold");
   const withB = vr.filter((r) => !!r.brain);
 
-  L.push(`# 統括の判断の引き方の比べ A2〜A6（#1726・LLM 0・DB 0）表 ${tableAt}・埋め込み ${idx.at}・近さ k=${o.k}・温度 ${o.tau}・段の最少 ${o.minPast}・縮め ${o.shrink}・材料の足し 進み ${o.alphaStage}／前の一手 ${o.alphaPrev}・ブレイン ${o.betaBrain}・絞った点数の切り ${o.minShare}`);
+  L.push(`# 統括の判断の引き方の比べ A2〜A7（#1726・LLM 0・DB 0）表 ${tableAt}（${dir}・地図の版 ${map.v}＝${map.note}）・埋め込み ${idx.at}・近さ k=${o.k}・温度 ${o.tau}・段の最少 ${o.minPast}・縮め ${o.shrink}・材料の足し 進み ${o.alphaStage}／前の一手 ${o.alphaPrev}・ブレイン ${o.betaBrain}・絞った点数の切り ${o.minShare}・決定 γ ${o.gammaDecision}・半減期 ${o.halfLifeDays}日`);
   L.push(`届き: 比べの行（A0/A1）${stats.evalRecs}番のうち 埋め込みのある番 ${stats.withVec}（${Math.round((stats.withVec / Math.max(1, stats.evalRecs)) * 1000) / 10}%）・作れた ${stats.built}・前の事例が少ない ${stats.fewPast}`
     + `｜表の行 ${idx.rows.length} のうち 番に結べない ${match.noConv + match.outside}（会話が表に無い ${match.noConv}・7日の内に竹内さんの番が無い ${match.outside}）・次元の合わない埋め込み ${idx.badDim}`);
   L.push(`ブレインの一手: 見張りの番 ${bc.rows}行・結べた番 ${bc.found}（回っていない ${bc.none}）・比べに使えた ${stats.withBrain}（道とボタンまで＝返信の型は記録に無い）`);
-  L.push(`方法: ${(["A2v1", "A2", "A3", "A4", "A5", "B", "A6"] as VMethod[]).map((m) => `${m}＝${VEC_METHOD_NOTE[m]}`).join("／")}`);
-  L.push(`A7（統括の判断書 v1）: 測れない（12/25 からの記録だけ＝昔の番に無い）`);
+  L.push(`方法: ${(["A2v1", "A2", "A3", "A4", "A5", "B", "A6", "A7", "A7r"] as VMethod[]).map((m) => `${m}＝${VEC_METHOD_NOTE[m]}`).join("／")}`);
+  L.push(df
+    ? `A7 決定の版: 設計知見の P0/P1 ${df.read}行・竹内さんの決定 ${df.owner}・手に結べた ${decisions?.length ?? 0}（${df.at}）・近い事例のどれかが軽くなった番 ${stats.decisionTouched}`
+    : `A7 決定の版: 決定の読みが無い（夜の --fetch で kb-decisions.json）＝A7 は出さない・A7r（新しさ）だけ`);
 
-  const main: VMethod[] = ["A0", "A1", "A2v1", "A2", "A3", "A4"];
+  const hasA7 = vr.some((r) => !!r.cand.A7);
+  const main: VMethod[] = ["A0", "A1", "A2v1", "A2", "A3", "A4", ...(hasA7 ? (["A7"] as VMethod[]) : []), "A7r"];
   const hMain = showHits("全部（埋め込みのある番・A6 は当てはめる組が混ざるのでここには出さない）", vr, main);
-  showCI(vr, [["A2", "A1"], ["A3", "A1"], ["A4", "A1"], ["A4", "A3"], ["A2", "A2v1"]]);
+  showCI(vr, [["A2", "A1"], ["A3", "A1"], ["A4", "A1"], ["A4", "A3"], ["A2", "A2v1"], ...(hasA7 ? ([["A7", "A4"]] as Array<[VMethod, VMethod]>) : []), ["A7r", "A4"]]);
   const lv = new Map<string, number>(); for (const r of vr) lv.set(r.level3, (lv.get(r.level3) ?? 0) + 1);
   L.push(`  A3 が使った段: ${["L3", "L2", "L1", "L0", "A2"].map((k) => `${k} ${lv.get(k) ?? 0}`).join("・")}`);
-  const bt = vecBrierTable(vr, main);
-  L.push(`  行き先の Brier（小さいほど良い）と A0 に対する技量: ${OUTCOME_LABELS.map((lab) => `${lab} n${bt[lab].n} 陽${bt[lab].base}% ${main.filter((m) => bt[lab].by[m] !== undefined).map((m) => `${m} ${bt[lab].by[m]}${m === "A0" ? "" : `（${bt[lab].skillVsA0[m]}%）`}`).join(" ")}`).join("｜")}`);
-  const best = (["A2v1", "A2", "A3", "A4"] as VMethod[]).slice().sort((a, b) => score12(vr, b) - score12(vr, a))[0];
+  const bt = vecBrierTable(vr, ["A0", "A1", "A2v1", "A2", "A3", "A4"]);
+  L.push(`  行き先の Brier（小さいほど良い）と A0 に対する技量: ${OUTCOME_LABELS.map((lab) => `${lab} n${bt[lab].n} 陽${bt[lab].base}% ${(["A0", "A1", "A2v1", "A2", "A3", "A4"] as VMethod[]).filter((m) => bt[lab].by[m] !== undefined).map((m) => `${m} ${bt[lab].by[m]}${m === "A0" ? "" : `（${bt[lab].skillVsA0[m]}%）`}`).join(" ")}`).join("｜")}`);
+  const best = (["A2v1", "A2", "A3", "A4", ...(hasA7 ? (["A7"] as VMethod[]) : []), "A7r"] as VMethod[]).slice().sort((a, b) => score12(vr, b) - score12(vr, a))[0];
   for (const m of ["A1", best] as VMethod[]) {
     const mt = vecMissTable(vr, m);
     L.push(`  ${m} の1つ目の外れの型（外れ ${mt.reduce((s, x) => s + x.n, 0)}）: ${mt.map((x) => `${MISS_NOTE[x.type].split("（")[0]} ${x.n}（${x.pct}%）`).join("・")}`);
@@ -201,7 +257,7 @@ function runCompare(): void {
   showCI(withB, [["A5", "A4"], ["B", "A4"], ["A5", "A1"]]);
 
   L.push(`\n## A6 混ぜの重み（当てはめる組 ${fit.length}番で決めた・${mix.tried}組を試した）: A1 ${mix.w.A1}・A2 ${mix.w.A2}・A4 ${mix.w.A4}・ブレイン ${mix.w.brain}（当てはめる組の返信の型 1つ目 ${mix.kind1}%・2つ目まで ${mix.kind2}%）`);
-  const hHold = showHits("取っておいた組（会話の5分の1・A6 の重みを決めていない組）", hold, ["A0", "A1", "A2", "A3", "A4", "A6"]);
+  const hHold = showHits("取っておいた組（会話の5分の1・A6 の重みを決めていない組）", hold, ["A0", "A1", "A2", "A3", "A4", "A6", ...(hasA7 ? (["A7"] as VMethod[]) : []), "A7r"]);
   showCI(hold, [["A6", "A1"], ["A6", "A4"], ["A4", "A1"]]);
   const holdB = hold.filter((r) => !!r.brain);
   if (holdB.length) showHits("取っておいた組のうちブレインの一手がある番", holdB, ["A1", "A4", "A5", "B", "A6"]);
@@ -233,13 +289,33 @@ function runCompare(): void {
     }
     const h5 = vecHitTable(holdOf({ ...o, k: bestA4.k, tau: bestA4.tau, betaBrain: bestB.beta }).filter((r) => !!r.brain), ["A4", "A5"]);
     L.push(`  ブレインの重み（当てはめる組・ブレインのある番）: ${betas.map((b) => `β${b.beta} ${Math.round(b.fitA5 * 10) / 10}`).join("・")} → 選んだ β${bestB.beta} → 取っておいた組 A5 ${h5.hit.A5?.kind.join("/")}%（A4 ${h5.hit.A4?.kind.join("/")}%・n${h5.n}）`);
-    sweep = { grid, bestA3, bestA4, holdA3: h3, holdA4: h4, betas, bestBeta: bestB, holdA5: h5 };
+    // 決定の γ（A7）と半減期（A7r）。γ=1・半減期が長い＝A4 と同じ
+    const gammas: Array<{ gamma: number; fitA7: number | null }> = [], lifes: Array<{ days: number; fitA7r: number }> = [];
+    let bestG = { gamma: o.gammaDecision, v: -1 }, bestL = { days: o.halfLifeDays, v: -1 };
+    const o4 = { ...o, k: bestA4.k, tau: bestA4.tau };
+    if (hasA7) for (const gamma of [1, 0.7, 0.5, 0.3]) {
+      const v = score12(run({ ...o4, gammaDecision: gamma }).recs.filter((r) => r.group === "fit"), "A7");
+      gammas.push({ gamma, fitA7: v });
+      if (v > bestG.v) bestG = { gamma, v };
+    }
+    for (const days of [7, 30, 90, 365]) {
+      const v = score12(run({ ...o4, halfLifeDays: days }).recs.filter((r) => r.group === "fit"), "A7r");
+      lifes.push({ days, fitA7r: v });
+      if (v > bestL.v) bestL = { days, v };
+    }
+    const h7 = hasA7 ? vecHitTable(holdOf({ ...o4, gammaDecision: bestG.gamma }), ["A4", "A7"]) : null;
+    const h7r = vecHitTable(holdOf({ ...o4, halfLifeDays: bestL.days }), ["A4", "A7r"]);
+    if (h7) L.push(`  決定の γ（当てはめる組）: ${gammas.map((g) => `γ${g.gamma} ${Math.round((g.fitA7 ?? 0) * 10) / 10}`).join("・")} → 選んだ γ${bestG.gamma} → 取っておいた組 A7 ${h7.hit.A7?.kind.join("/")}%（A4 ${h7.hit.A4?.kind.join("/")}%・n${h7.n}）`);
+    L.push(`  新しさの半減期（当てはめる組）: ${lifes.map((x) => `${x.days}日 ${Math.round(x.fitA7r * 10) / 10}`).join("・")} → 選んだ ${bestL.days}日 → 取っておいた組 A7r ${h7r.hit.A7r?.kind.join("/")}%（A4 ${h7r.hit.A4?.kind.join("/")}%・n${h7r.n}）`);
+    sweep = { grid, bestA3, bestA4, holdA3: h3, holdA4: h4, betas, bestBeta: bestB, holdA5: h5, gammas, bestGamma: bestG, holdA7: h7, lifes, bestLife: bestL, holdA7r: h7r };
   }
 
-  const out = arg("out") || join(rcDir, `A2A6-${jstDay(snapshotMs)}.json`);
+  // 出力の名に表の地図の版（版が変わった表の結果は別のファイル＝版ごとに分けて出す）
+  const out = arg("out") || join(rcDir, `A2A7-${jstDay(snapshotMs)}-${map.v}.json`);
   mkdirSync(dirname(out), { recursive: true });
-  const summaryOut: { at: string; table: string; vectors: string; opts: VecCompareOpts; stats: VecRunStats; match: { noConv: number; outside: number; rows: number }; brain: typeof bc; mix: { w: MixWeights; kind1: number | null; kind2: number | null }; hit: { main: typeof hMain; brain: typeof hBrain; hold: typeof hHold }; brier: typeof bt; best: VMethod; sweep: typeof sweep } = {
-    at: new Date().toISOString(), table: tableAt, vectors: idx.at, opts: o, stats, match: { noConv: match.noConv, outside: match.outside, rows: idx.rows.length }, brain: bc,
+  const summaryOut: { at: string; table: string; map: { v: string; how: string; current: string; note: string; dir: string }; vectors: string; opts: VecCompareOpts; stats: VecRunStats; match: { noConv: number; outside: number; rows: number }; brain: typeof bc; decisions: { read: number; owner: number; used: number } | null; mix: { w: MixWeights; kind1: number | null; kind2: number | null }; hit: { main: typeof hMain; brain: typeof hBrain; hold: typeof hHold }; brier: typeof bt; best: VMethod; sweep: typeof sweep } = {
+    at: new Date().toISOString(), table: tableAt, map: { v: map.v, how: map.how, current: map.current, note: map.note, dir }, vectors: idx.at, opts: o, stats, match: { noConv: match.noConv, outside: match.outside, rows: idx.rows.length }, brain: bc,
+    decisions: df ? { read: df.read, owner: df.owner, used: decisions?.length ?? 0 } : null,
     mix: { w: mix.w, kind1: mix.kind1, kind2: mix.kind2 }, hit: { main: hMain, brain: hBrain, hold: hHold }, brier: bt, best, sweep,
   };
   writeFileSync(out, JSON.stringify(summaryOut, null, 1));
@@ -248,13 +324,15 @@ function runCompare(): void {
 }
 
 function plan(): void {
-  const { turns, ms, snapshotMs, tableAt } = loadTable();
+  const { turns, ms, snapshotMs, tableAt, map } = loadTable();
   const recs = compareRecords(turns, ms, snapshotMs, DEFAULT_OPTS);
   const has = existsSync(VEC_IDX) && existsSync(VEC_BIN);
   const idx = has ? (JSON.parse(readFileSync(VEC_IDX, "utf8")) as VecIndex) : null;
+  const pinDir = join(pinRoot, pinNameOf(map.v, tableAt));
   console.log([
     `# 段取り（DB 0・LLM 0）表 ${tableAt}・竹内さんの番（申込より前）${turns.length}・比べの行（A0/A1）${recs.length}・会話 ${new Set(recs.map((r) => r.conv)).size}`,
-    has && idx ? `手元の埋め込み: ${idx.rows.length}行（${idx.at}・${Math.round(statSync(VEC_BIN).size / 1e5) / 10} MB）・ブレインの一手 ${existsSync(BRAIN_FILE) ? "あり" : "無し"}` : `手元の埋め込み: 無し＝夜に --fetch（近い過去の番の表の埋め込み v1/v2 と見張りの番の brain_action・本文は読まない）`,
+    `地図の版 ${map.v}（${map.note}）・固定の写し ${existsSync(join(pinDir, "pin.json")) ? `あり ${pinDir}` : "無し＝--pin で作る"}${dir.startsWith(pinRoot) ? "・今は写しを読んでいる" : ""}`,
+    has && idx ? `手元の埋め込み: ${idx.rows.length}行（${idx.at}・${Math.round(statSync(VEC_BIN).size / 1e5) / 10} MB）・ブレインの一手 ${existsSync(BRAIN_FILE) ? "あり" : "無し"}・竹内さんの決定 ${existsSync(DECISION_FILE) ? "あり" : "無し"}` : `手元の埋め込み: 無し＝夜に --fetch（近い過去の番の表の埋め込み v1/v2・見張りの番の brain_action・設計知見の竹内さんの決定の日付と手の鍵・本文は読まない）`,
     `次: ${has ? "npx tsx scripts/rag-vector-compare.ts --run [--sweep]" : `npx tsx --env-file=.env.local scripts/rag-vector-compare.ts --fetch（JST 22時〜翌8時半）→ --run --sweep`}`,
   ].join("\n"));
 }
@@ -262,6 +340,7 @@ function plan(): void {
 async function main() {
   if (argv.includes("--fetch")) return fetchAll();
   if (argv.includes("--run")) return runCompare();
+  if (argv.includes("--pin")) return pin();
   return plan();
 }
 main().catch((e) => { console.error(`⛔ ${(e as Error).message}`); process.exitCode = 1; });

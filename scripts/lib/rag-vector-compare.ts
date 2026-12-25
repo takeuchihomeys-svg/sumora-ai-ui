@@ -7,15 +7,19 @@
 //      埋め込みの文はその番より前の物だけ（場面・進み・直前のこちら・開いている約束・送った物・お客様の文＝turnSituationText／V2・正解の列 actual は別）。
 //      候補はその番より前・ほかの会話の番だけ。行き先の割合はその番の時刻までに窓が閉じた番だけ（#1726 A1 と同じ）。
 //      本番のブレインの一手（line_watch_turns.brain_action）は 09/06 から・道とボタンまで（返信の型は記録に無い＝"auto_reply" だけ）。
-//      A7（統括の判断書 v1）は 12/25 からの記録だけ＝昔の番には無い＝測れない（数だけ出す）。
-//   ③ 入れ物: 比べの行 EvalRec は A0/A1 の形のまま＝ここは VecRec で A2〜A6 を足す。表は比べる方法が全部そろう番だけで数える。
-//   ④ 言い直し: 地図だけ（A1）・文の近さだけ（A2）・地図で絞って文の近さで並べる（A3）・＋手元の材料（A4）・＋ブレインの一手（A5）・混ぜる（A6）を同じ番で比べ、
-//      竹内さんの一手に一番当たる引き方を #1720 統括の判断 v1 の作り方にする。
+//      A5 の「AIX の辞書で押せる物」（台帳 #1726 の A5）は #688 の辞書の作り直し待ち＝まだ入れていない（ブレインの一手だけ）。
+//      A7＝決定の版（台帳 #1726「決まりが変わる前の事例を軽く・KB の決定の日付」）: 竹内さんの決定（P0/P1・【決定】【絶対・最優先】・札 竹内さんの決定）を
+//      題と札の言葉で手に結び、事例の時刻とその番の時刻の間にその手の決定があった数だけ γ 倍で軽くする（決定はその番の時刻までの物だけ）。
+//      A7r＝新しい事例を重く（半減期）＝決定の日付が時間の古さ以上に効くかを見る対照。
+//      ※ 12/25 11時台の版で A7 を「統括の判断書 v1＝測れない」と書いたのは台帳の読み違い（W2）。台帳の定義に直した。
+//   ③ 入れ物: 比べの行 EvalRec は A0/A1 の形のまま＝ここは VecRec で A2〜A7 を足す。表は比べる方法が全部そろう番だけで数える。
+//   ④ 言い直し: 地図だけ（A1）・文の近さだけ（A2）・地図で絞って文の近さで並べる（A3）・＋手元の材料（A4）・＋ブレインの一手（A5）・混ぜる（A6）・
+//      決まりが変わる前の事例を軽く（A7）を同じ番で比べ、竹内さんの一手に一番当たる引き方を #1720 統括の判断 v1 の作り方にする。
 import { BACKOFF, GRAINS, GRAIN_OF, MAP_LEVELS, missTypeCore, seededRandom, type CmpTurn, type EvalRec, type Grain, type MapLevel, type MissType } from "./rag-map-compare";
 import { OUTCOME_LABELS, OUTCOME_WINDOW_H, turnOutcomeOf, type Milestones, type OutcomeLabel, type TurnOutcome } from "./turn-outcomes";
 import { groupOfConv } from "./fit-loop";
 
-export const VEC_METHODS = ["A0", "A1", "A2v1", "A2", "A3", "A4", "A5", "B", "A6"] as const;
+export const VEC_METHODS = ["A0", "A1", "A2v1", "A2", "A3", "A4", "A5", "B", "A6", "A7", "A7r"] as const;
 export type VMethod = (typeof VEC_METHODS)[number];
 export const VEC_METHOD_NOTE: Readonly<Record<VMethod, string>> = {
   A0: "引かない（その番より前の竹内さんの番の全体の多さ）",
@@ -24,10 +28,52 @@ export const VEC_METHOD_NOTE: Readonly<Record<VMethod, string>> = {
   A2: "文の近さだけ（埋め込み v2＝v1＋開いている約束・送った物）",
   A3: "地図で絞って文の近さ（v2）で並べる（事例が足りなければ上の段へ・最後は A2・足りない枠は全体の近い事例→地図の多さで埋める）",
   A4: "A3＋手元の材料（進みが同じ・この会話の竹内さんの前の一手が同じ事例を重く）",
-  A5: "A4＋本番のブレインの一手（道とボタン・09/06 から）",
+  A5: "A4＋本番のブレインの一手（道とボタン・09/06 から・AIX の辞書で押せる物は #688 待ち）",
   B: "本番のブレインの一手だけ（道とボタン・返信の型は A4 の並び・参考）",
   A6: "点数を混ぜる（A1 の割合・A2・A4・ブレイン・重みは当てはめる組で決めて取っておいた組で測る）",
+  A7: "A4＋決定の版（その手の竹内さんの決定より前の事例を γ 倍で軽く・KB の決定の日付）",
+  A7r: "A4＋新しい事例を重く（半減期・A7 の対照）",
 };
+
+// ─── 決定の版（A7）───────────────────────────────────────────────────────
+export type DecisionEvent = { id8: string; atMs: number; acts: string[] };
+/** 竹内さんの決定か（段 P0/P1 で、題が【決定】【絶対・最優先】か札に 竹内さんの決定・訂正・承認・指示） */
+export function isOwnerDecision(title: string | null | undefined, tags: ReadonlyArray<string> | null | undefined, priority: number | null | undefined): boolean {
+  if (priority === null || priority === undefined || priority > 1) return false;
+  const t = String(title ?? "");
+  return /^\s*【(決定|絶対・最優先)】/.test(t) || (tags ?? []).some((x) => /^竹内さんの(決定|訂正|承認|指示)$/.test(x));
+}
+/** 決定の題と札の言葉 → その決定が「いつ使うか」を変える手（決まった言葉だけ・当たらなければ空＝A7 に使わない） */
+export const DECISION_ACT_WORDS: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+  [/見積|初期費用|費用の内訳|場面:初期費用/, ["aix:estimate_sheet", "reply:invite_estimate", "aix:cost_explain", "aix:cost_breakdown"]],
+  [/内覧|場面:内覧/, ["aix:viewing_invite", "reply:invite_viewing", "reply:ask_schedule", "aix:meeting_place", "aix:greeting_viewing"]],
+  [/待ち合わせ|集合場所/, ["aix:meeting_place"]],
+  [/物件確認|空き(の)?確認|確認の約束|確かめる約束|確認した/, ["aix:property_check_result", "reply:promise"]],
+  [/ピックアップ|物件を送|送った物件|物件出し|オススメ|おすすめ/, ["aix:property_recommendation", "aix:property_send"]],
+  [/条件(の)?ヒアリング|ヒアリング/, ["aix:condition_hearing"]],
+  [/申込|申し込み|場面:申込/, ["aix:application_push", "reply:invite_apply"]],
+  [/探す約束|約束/, ["reply:promise"]],
+  [/電話/, ["aix:phone_call"]],
+  [/保証/, ["aix:guarantor_info"]],
+];
+export function decisionActsOf(title: string | null | undefined, tags: ReadonlyArray<string> | null | undefined): string[] {
+  const text = `${title ?? ""} ${(tags ?? []).join(" ")}`;
+  const out = new Set<string>();
+  for (const [re, acts] of DECISION_ACT_WORDS) if (re.test(text)) for (const a of acts) out.add(a);
+  return [...out].sort();
+}
+/** 手ごとの決定の時刻（昇順） */
+export function decisionTimesByAct(ds: ReadonlyArray<DecisionEvent>): Map<string, number[]> {
+  const m = new Map<string, number[]>();
+  for (const d of ds) if (Number.isFinite(d.atMs)) for (const a of d.acts) { if (!m.has(a)) m.set(a, []); m.get(a)!.push(d.atMs); }
+  for (const xs of m.values()) xs.sort((a, b) => a - b);
+  return m;
+}
+/** 昇順の xs のうち lo < x ≤ hi の数 */
+export function countBetween(xs: ReadonlyArray<number>, lo: number, hi: number): number {
+  const ub = (v: number) => { let a = 0, b = xs.length; while (a < b) { const m = (a + b) >> 1; if (xs[m] <= v) a = m + 1; else b = m; } return a; };
+  return hi <= lo ? 0 : Math.max(0, ub(hi) - ub(lo));
+}
 export const turnKeyMs = (conv: string, atMs: number) => `${conv}|${atMs}`;
 
 // ─── 表の行と番を結ぶ（表の turn_at＝竹内さんの送信の直前のお客様の通の塊の最初の時刻・conductor-turn-vectors-server 107行）───────────
@@ -80,8 +126,10 @@ export type VecCompareOpts = {
   /** 材料が同じ事例の重みの足し（進み・前の一手） */ alphaStage: number; alphaPrev: number;
   /** ブレインの一手の足し（点数の和は1） */ betaBrain: number;
   /** 地図で絞った点数（A3〜A5）のうち、この割合より小さい手は使わず足りない枠に回す（遠い事例の名残で3〜4つ目を埋めない） */ minShare: number;
+  /** A7: その手の決定1本ごとに事例の重みを γ 倍 */ gammaDecision: number;
+  /** A7r: 事例の重みの半減期（日） */ halfLifeDays: number;
 };
-export const VEC_DEFAULT: VecCompareOpts = { k: 30, tau: 0.05, minPast: 5, shrink: 5, alphaStage: 1, alphaPrev: 1, betaBrain: 0.5, minShare: 0.02 };
+export const VEC_DEFAULT: VecCompareOpts = { k: 30, tau: 0.05, minPast: 5, shrink: 5, alphaStage: 1, alphaPrev: 1, betaBrain: 0.5, minShare: 0.02, gammaDecision: 0.5, halfLifeDays: 30 };
 export type VecInput = { stage: string | null; v1: Float32Array | null; v2: Float32Array | null };
 export type MixKey = "A1" | "A2" | "A4" | "brain";
 export type VecRec = {
@@ -93,7 +141,7 @@ export type VecRec = {
   /** A3 が使った段 */ level3: MapLevel | "A2";
   brain: string | null;
 };
-export type VecRunStats = { evalRecs: number; withVec: number; built: number; fewPast: number; withBrain: number };
+export type VecRunStats = { evalRecs: number; withVec: number; built: number; fewPast: number; withBrain: number; /** A7 で近い事例のどれかが軽くなった番 */ decisionTouched: number };
 
 const topKBy = (idx: ReadonlyArray<number>, sim: (j: number) => number, k: number): Array<{ j: number; s: number }> =>
   idx.map((j) => ({ j, s: sim(j) })).sort((a, b) => b.s - a.s || a.j - b.j).slice(0, k);
@@ -143,11 +191,13 @@ export function brainOnly(brain: string, replyShares: Readonly<Record<string, nu
 }
 
 /**
- * 比べの行に A2〜A5・B を足す（純関数）。turns は compareRecords に渡した番（scope=in）・recs はその結果（A0/A1）・vec は 番の鍵（会話|時刻 ms）→ 埋め込み（長さ1）。
- * 候補はその番より前・ほかの会話・埋め込みのある番だけ。A6 は fitMixWeights と applyMix で後から（重みを当てはめる組で決める）
+ * 比べの行に A2〜A5・B・A7・A7r を足す（純関数）。turns は compareRecords に渡した番（scope=in）・recs はその結果（A0/A1）・vec は 番の鍵（会話|時刻 ms）→ 埋め込み（長さ1）。
+ * 候補はその番より前・ほかの会話・埋め込みのある番だけ。A6 は fitMixWeights と applyMix で後から（重みを当てはめる組で決める）。
+ * decisions（竹内さんの決定）を渡した時だけ A7 を作る（決定はその番の時刻までの物だけを数える）
  */
-export function vectorRecords(input: { turns: ReadonlyArray<CmpTurn>; recs: ReadonlyArray<EvalRec>; vec: ReadonlyMap<string, VecInput>; brain?: ReadonlyMap<string, string>; ms: ReadonlyMap<string, Milestones>; snapshotMs: number }, o: VecCompareOpts = VEC_DEFAULT): { recs: VecRec[]; stats: VecRunStats } {
+export function vectorRecords(input: { turns: ReadonlyArray<CmpTurn>; recs: ReadonlyArray<EvalRec>; vec: ReadonlyMap<string, VecInput>; brain?: ReadonlyMap<string, string>; decisions?: ReadonlyArray<DecisionEvent>; ms: ReadonlyMap<string, Milestones>; snapshotMs: number }, o: VecCompareOpts = VEC_DEFAULT): { recs: VecRec[]; stats: VecRunStats } {
   const H = 3_600_000;
+  const decTimes = input.decisions ? decisionTimesByAct(input.decisions) : null;
   const xs = input.turns.filter((t) => t.act && Number.isFinite(Date.parse(t.at))).slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.n ?? 0) - (b.n ?? 0));
   const atMs = xs.map((t) => Date.parse(t.at));
   const tk = xs.map((t, i) => turnKeyMs(t.conv, atMs[i]));
@@ -160,7 +210,7 @@ export function vectorRecords(input: { turns: ReadonlyArray<CmpTurn>; recs: Read
   const withVec = xs.map((_, i) => i).filter((i) => !!vecOf(i)?.v2 || !!vecOf(i)?.v1);
   const recByKey = new Map(input.recs.map((r) => [turnKeyMs(r.conv, Date.parse(r.at)), r] as const));
   const actOf = (j: number) => String(xs[j].act);
-  const stats: VecRunStats = { evalRecs: input.recs.length, withVec: 0, built: 0, fewPast: 0, withBrain: 0 };
+  const stats: VecRunStats = { evalRecs: input.recs.length, withVec: 0, built: 0, fewPast: 0, withBrain: 0, decisionTouched: 0 };
   const out: VecRec[] = [];
   // 近さはその番ごとに1回だけ計る（v1・v2 の片方しか無い行は、ある方で比べる）
   const S1 = new Float64Array(xs.length), S2 = new Float64Array(xs.length);
@@ -202,6 +252,13 @@ export function vectorRecords(input: { turns: ReadonlyArray<CmpTurn>; recs: Read
     const brain = input.brain?.get(tk[i]) ?? null;
     if (brain) stats.withBrain++;
     const sc5 = withBrain(sc4, brain, o.betaBrain);
+    // A7（決定の版: その手の決定が事例の後・この番の時刻までに n 本あれば γ^n）・A7r（新しさ: 半減期）
+    const decN = (j: number) => (decTimes ? countBetween(decTimes.get(actOf(j)) ?? [], atMs[j], atMs[i]) : 0);
+    const extra7 = (j: number) => extra4(j) * Math.pow(o.gammaDecision, decN(j));
+    const extra7r = (j: number) => extra4(j) * Math.pow(0.5, (atMs[i] - atMs[j]) / (o.halfLifeDays * 24 * H));
+    if (decTimes && nb3.some(({ j }) => decN(j) > 0)) stats.decisionTouched++;
+    const sc7 = decTimes ? knnScores(nb3, actOf, o.tau, extra7) : null;
+    const sc7r = knnScores(nb3, actOf, o.tau, extra7r);
     // A1 の割合（混ぜの元・埋め込みの無い番も含む全部の過去の番から・#1726 A1 と同じ最初の段・どの段も足りなければ全体）
     const allPast: number[] = [];
     for (let j = 0; j < xs.length; j++) if (atMs[j] < atMs[i] && xs[j].conv !== xs[i].conv) allPast.push(j);
@@ -237,6 +294,7 @@ export function vectorRecords(input: { turns: ReadonlyArray<CmpTurn>; recs: Read
         A0: r.cand.A0, A1: r.cand.A1,
         A2v1: rankOfScores(sc2v1, fillA0), A2: rankOfScores(sc2, fillA0), A3: rankOfScores(sc3, fill3, o.minShare), A4: rankOfScores(sc4, fill3, o.minShare),
         ...(brain ? { A5: rankOfScores(sc5, fill3, o.minShare), B: rankOfScores(brainOnly(brain, sc4), rankOfScores(sc4, fill3, o.minShare)) } : {}),
+        ...(sc7 ? { A7: rankOfScores(sc7, fill3, o.minShare) } : {}), A7r: rankOfScores(sc7r, fill3, o.minShare),
       },
       pred: {
         A0: r.pred.A0, A1: r.pred.A1,

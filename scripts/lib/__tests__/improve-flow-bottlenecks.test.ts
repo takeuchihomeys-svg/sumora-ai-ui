@@ -1102,8 +1102,10 @@ t("#1723: 持ち主が今いない竹内さんの頼み・問いのない答え�
 t("#1721: 当てはめの輪の晩ごとの1行（36時間より古い・30番未満・読めない答え2割超＝赤・まだ回っていない＝？）・頼みの管理の行の後・台帳 #1721 に結ぶ", () => {
   const K = "fit_loop_nightly";
   assert.equal(st(green, K).state, "ok", st(green, K).why);
-  assert.match(st(green, K).why, /^2026-12-22 の晩 120番・240回 \$3\.1・返信の型の1つ目 P4 41%（P0 30%）・読めない答え 2$/);
+  // 2026-12-25 W2（地図の版・統括役 12時台）: 1行の終わりに表の地図の版（欄の無い古い行は —）
+  assert.match(st(green, K).why, /^2026-12-22 の晩 120番・240回 \$3\.1・返信の型の1つ目 P4 41%（P0 30%）・読めない答え 2・地図の版 —$/);
   const last = green.fitLoop!.last!;
+  assert.match(st({ ...green, fitLoop: { last: { ...last, mapV: "m22fcdda4" }, runs: 1 } }, K).why, /・地図の版 m22fcdda4$/);
   const old = st({ ...green, fitLoop: { last: { ...last, at: new Date(NOW - 37 * 3_600_000).toISOString() }, runs: 1 } }, K);
   assert.equal(old.state, "bad"); assert.match(old.why, /当てはめの輪が 37時間 回っていない（線 36時間）/);
   assert.equal(st({ ...green, fitLoop: { last: { ...last, turns: 12 }, runs: 1 } }, K).state, "bad", "途中で止まった回");

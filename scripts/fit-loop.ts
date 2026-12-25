@@ -8,7 +8,10 @@
 //   --dry        … LLM 0・DB は会話 --convs=1 つ分の軽い読み: 指示文と段ごとの文の大きさ（字・トークンの見込み）と飛ばした番の訳を出す（本文は出さない）
 //   --run        … 夜だけ（JST 22時〜翌8時半）・OpenAI の余り（個人情報は伏せる・文は残さない）・テストの入口（scripts/lib/llm-test-harness）を通す・上限 --max-usd（既定 8・10 まで）
 //   --summarize  … LLM 0・DB 0: 晩の rows.jsonl から表を作り直す（--night=YYYY-MM-DD・--append-run で runs.jsonl に1行）
+//   --trend      … LLM 0・DB 0: 晩ごとの1行（runs.jsonl）を表の地図の版ごとに分けて並べる（版の違う晩を並べて比べない）
 //   共通: --steps=P0,P1,P2,P4（既定）--max-turns=120 --per-conv=4 --group=fit|hold --model=<gpt-…> --concurrency=3
+//         --dir=<表の置き場>（既定 <exam-cache>/full-record・今夜は固定の写し <exam-cache>/full-record-pin/<版>-<日>＝rag-vector-compare --pin）
+//   地図の版（2026-12-25 W2・統括役 12時台）: 表の版（scripts/lib/route-map-version）を見出し・行（mapV）・晩の表・晩の1行に書く。同じ晩の続きで版が変われば止める
 //   実行（夜）: LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run
 //   出す物: <exam-cache>/fit-loop/<晩>/rows.jsonl（番×段の行・札と数だけ）・summary.json・<exam-cache>/fit-loop/runs.jsonl（晩ごとの1行・流れの点検 fit_loop_nightly が読む）
 //   伏せ: お客様の表示名（compose-name-mask）＋maskPII（日付は残す keepDates＝内覧・入居の日が流れの読みに要る・生年月日は申込の書類の切りと出口の網）＋〔URL〕〔電話〕〔〒〕。
@@ -26,6 +29,8 @@ import {
   type FitRow, type FitSetEntry, type FitStep, type FitSummary, type FitTurnIn, type FitUsage, type FlowItem,
 } from "./lib/fit-loop";
 import { FIT_LOOP_DIR } from "./lib/fit-loop-files";
+// 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて、今夜の比べは今の apply-route-map の固定の写しで回して・版が変わったら表を版ごとに分けて出す」）
+import { currentMapVocab, groupByMapVersion, tableMapVersionOf, type TableMapVersion } from "./lib/route-map-version";
 import { maskPII } from "../app/lib/pii-mask";
 import { customerNameTokens, maskCustomerNames } from "../app/lib/compose-name-mask";
 import { maskContactBits } from "../app/lib/conductor-turn-vectors";
@@ -51,18 +56,18 @@ const ROUTE = "conductor_fit";
 const readJsonl = <T,>(f: string): T[] => readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as T);
 
 // ─── 表（全部の記録の番の表・#1726 の比べの行）────────────────────────────────────
-type Table = { turns: FitTurnIn[]; recs: Map<string, EvalRec>; snapshotAt: string; byConv: Map<string, FitTurnIn[]> };
+type Table = { turns: FitTurnIn[]; recs: Map<string, EvalRec>; snapshotAt: string; byConv: Map<string, FitTurnIn[]>; map: TableMapVersion };
 function loadTable(): Table {
   const turns = readJsonl<FitTurnIn>(join(FR, "turns.jsonl")).filter((t) => t.scope === "in");
   const convs = readJsonl<{ conv: string; milestones?: Milestones }>(join(FR, "convs.jsonl"));
-  const summary = JSON.parse(readFileSync(join(FR, "summary.json"), "utf8")) as { at?: string };
+  const summary = JSON.parse(readFileSync(join(FR, "summary.json"), "utf8")) as { at?: string; mapVersion?: unknown };
   const snapshotMs = Date.parse(summary.at ?? "");
   if (!Number.isFinite(snapshotMs)) throw new Error("full-record/summary.json の at が読めない");
   const recs = new Map(compareRecords(turns, new Map(convs.map((c) => [c.conv, c.milestones ?? {}])), snapshotMs, DEFAULT_OPTS).map((r) => [turnKeyOf(r), r] as const));
   const byConv = new Map<string, FitTurnIn[]>();
   for (const t of turns) { if (!byConv.has(t.conv)) byConv.set(t.conv, []); byConv.get(t.conv)!.push(t); }
   for (const xs of byConv.values()) xs.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return { turns, recs, snapshotAt: String(summary.at), byConv };
+  return { turns, recs, snapshotAt: String(summary.at), byConv, map: tableMapVersionOf(summary, turns, currentMapVocab()) };
 }
 type SetFile = { v: string; at: string; table: string; fit: FitSetEntry[]; hold: FitSetEntry[] };
 /** 組（毎晩同じ番＝置いた物を読む・無ければ作って置く・--reset-set で作り直す） */
@@ -178,7 +183,8 @@ function buildTurn(tb: Table, cd: ConvData, pp: Prepared, t: FitTurnIn, rec: Eva
 // ─── 出す物 ───────────────────────────────────────────────────────────────────
 const fmt = (x: number | null | undefined) => (x === null || x === undefined ? "—" : String(x));
 function printSummary(s: FitSummary, L: string[]) {
-  L.push(`\n## 当てはめの輪 ${s.night}（${s.v}・${s.sys}・${s.model ?? "?"}・${s.calls}回・$${s.usd}・入力 ${s.usage.in}（うちキャッシュ ${s.usage.cached}）・出力 ${s.usage.out}（考える分 ${s.usage.reasoning})）`);
+  L.push(`\n## 当てはめの輪 ${s.night}（${s.v}・${s.sys}・${s.model ?? "?"}・${s.calls}回・$${s.usd}・入力 ${s.usage.in}（うちキャッシュ ${s.usage.cached}）・出力 ${s.usage.out}（考える分 ${s.usage.reasoning})・地図の版 ${s.mapV ?? "—"}）`);
+  if (s.mapV?.startsWith("mixed:")) L.push("  ⚠ この晩の行に地図の版が2つ以上ある＝表が途中で変わった（数は版ごとに見る・--trend）");
   for (const g of ["fit", "hold"] as const) {
     const G = s.groups[g];
     if (!G) continue;
@@ -216,11 +222,23 @@ async function main() {
     console.log(L.join("\n"));
     return;
   }
+  // 2026-12-25 W2（統括役「版が変わったら表を版ごとに分けて出す」）: 晩ごとの1行を地図の版ごとに分けて並べる（LLM 0・DB 0・版の違う晩の数を並べて比べない）
+  if (has("trend")) {
+    const f = join(FL, "runs.jsonl");
+    if (!existsSync(f)) { console.error(`晩の1行が無い: ${f}`); process.exitCode = 1; return; }
+    const lines = readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as ReturnType<typeof runLineOf>]; } catch { return []; } });
+    for (const g of groupByMapVersion(lines)) {
+      L.push(`■ 地図の版 ${g.mapV}（${g.items.length}晩）`);
+      for (const x of g.items) L.push(`  ${x.night ?? "?"} ${x.turns ?? 0}番・${x.calls ?? 0}回 $${x.usd ?? 0}・${x.model ?? "?"}・返信の型の1つ目／3つ目まで: ${Object.entries(x.head ?? {}).map(([st, h]) => `${st} ${fmt(h?.kind1)}/${fmt(h?.kind3)}%`).join("・") || "—"}`);
+    }
+    console.log(L.join("\n") || "（晩の1行が読めない）");
+    return;
+  }
 
   const tb = loadTable();
   const set = loadSet(tb);
   const tonight = (group === "fit" ? set.fit : set.hold).slice(0, maxTurns);
-  L.push(`# 当てはめの輪（#1721・${FIT_LOOP_VERSION}・${FIT_SYSTEM_VERSION}）表 ${tb.snapshotAt}・組 ${SET_FILE}（${set.at}・当てはめる組 ${set.fit.length}番／取っておいた組 ${set.hold.length}番）`);
+  L.push(`# 当てはめの輪（#1721・${FIT_LOOP_VERSION}・${FIT_SYSTEM_VERSION}）表 ${tb.snapshotAt}（${FR}・地図の版 ${tb.map.v}＝${tb.map.note}）・組 ${SET_FILE}（${set.at}・当てはめる組 ${set.fit.length}番／取っておいた組 ${set.hold.length}番）`);
   L.push(`今夜の組: ${group === "fit" ? "当てはめる組" : "取っておいた組"} ${tonight.length}番・${new Set(tonight.map((e) => e.conv)).size}会話・段 ${steps.join(",")}（${steps.map((s) => `${s}=${blocksOfStep(s, steps).length ? `流れ＋${blocksOfStep(s, steps).join("＋")}` : "流れだけ"}`).join("・")}）`);
   const cnt = (f: (t: FitTurnIn) => string) => { const m = new Map<string, number>(); for (const e of tonight) { const t = turnOf(tb, e); if (t) m.set(f(t), (m.get(f(t)) ?? 0) + 1); } return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `${k} ${v}`).join("・"); };
   L.push(`  竹内さんの一手: ${cnt((t) => String(t.act))}`);
@@ -295,7 +313,11 @@ async function main() {
     const outDir = join(FL, night);
     mkdirSync(outDir, { recursive: true });
     const rowsFile = join(outDir, "rows.jsonl");
-    const done = new Set(existsSync(rowsFile) ? readJsonl<FitRow>(rowsFile).map((r) => `${turnKeyOf(r)}|${r.step}|${r.model}`) : []);
+    const before = existsSync(rowsFile) ? readJsonl<FitRow>(rowsFile) : [];
+    // 2026-12-25 W2: 同じ晩の続きで表の地図の版が変わっていたら止める（続けると1晩の数に2つの版が混ざる・前の写しを --dir で渡すか次の晩に）
+    const otherV = [...new Set(before.map((r) => r.mapV ?? null))].filter((v) => v !== tb.map.v);
+    if (otherV.length) throw new Error(`今夜の行は地図の版 ${otherV.map((v) => v ?? "（欄なし）").join("・")} で始めた・今の表は ${tb.map.v}＝続けると混ざる（--dir=<前の固定の写し> で続けるか、次の晩に）`);
+    const done = new Set(before.map((r) => `${turnKeyOf(r)}|${r.step}|${r.model}`));
     let usd = 0, calls = 0, stopWhy: string | null = null;
     const skips = new Map<string, number>();
     const skip = (k: string, n = 1) => skips.set(k, (skips.get(k) ?? 0) + n);
@@ -363,7 +385,7 @@ async function main() {
             const score = ans ? scoreFit(ans, { ...truth, near: rec.near, y: rec.y, base: { A0: rec.pred.A0, A1: rec.pred.A1 } }) : null;
             const row: FitRow = {
               v: FIT_LOOP_VERSION, sys: FIT_SYSTEM_VERSION, night, group, conv: e.conv, n: e.n, at: e.at, step: s, blocks: blocksOfStep(s, steps), model,
-              ok: !!ans, err: r.err ?? (ans ? null : "parse"), ms: r.ms, usage: r.usage, usd: Math.round(cost * 1e6) / 1e6, ans, truth, score,
+              ok: !!ans, err: r.err ?? (ans ? null : "parse"), ms: r.ms, usage: r.usage, usd: Math.round(cost * 1e6) / 1e6, ans, truth, score, mapV: tb.map.v,
             };
             appendFileSync(rowsFile, JSON.stringify(row) + "\n");
           }

@@ -10,6 +10,8 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { OUTCOME_LABELS, LABEL_NOISE_NOTE, labelNoiseOf, nearActsOf, turnOutcomeOf, type Milestones } from "./lib/turn-outcomes";
 import { BACKOFF, DEFAULT_OPTS, GRAINS, GRAIN_NOTE, METHODS, MISS_NOTE, brierTable, compareRecords, convBootstrap, hitAt, hitDiff, hitTable, missTable, sliceTable, type CmpTurn, type CompareOpts, type EvalRec } from "./lib/rag-map-compare";
+// 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」）: 見出しに表の地図の版（A1 の鍵＝表の駅・分かれ道はこの版の物）
+import { currentMapVocab, tableMapVersionOf } from "./lib/route-map-version";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -26,13 +28,14 @@ const readJsonl = <T>(f: string): T[] => readFileSync(f, "utf8").split(/\r?\n/).
 function main() {
   const turnsAll = readJsonl<CmpTurn>(join(dir, "turns.jsonl"));
   const convs = readJsonl<{ conv: string; milestones?: Milestones }>(join(dir, "convs.jsonl"));
-  const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string };
+  const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; mapVersion?: unknown };
   const snapshotMs = Date.parse(summary.at ?? "");
   if (!Number.isFinite(snapshotMs)) throw new Error("summary.json の at が読めない（表を作った時刻）");
   const ms = new Map(convs.map((c) => [c.conv, c.milestones ?? {}]));
   const turns = turnsAll.filter((t) => t.scope === "in");
+  const map = tableMapVersionOf(summary, turns, currentMapVocab());
   const L: string[] = [];
-  L.push(`# 統括の判断の引き方の比べ A0／A1（#1726・LLM 0・DB 0）表 ${summary.at}・竹内さんの番（申込より前）${turns.length}・会話 ${new Set(turns.map((t) => t.conv)).size}`);
+  L.push(`# 統括の判断の引き方の比べ A0／A1（#1726・LLM 0・DB 0）表 ${summary.at}（${dir}・地図の版 ${map.v}＝${map.note}）・竹内さんの番（申込より前）${turns.length}・会話 ${new Set(turns.map((t) => t.conv)).size}`);
 
   // ── 番ごとの行き先の印（W1 #1727 も読む） ──
   if (!argv.includes("--no-outcomes")) {
@@ -83,9 +86,10 @@ function main() {
   show("参考: 同じ会話の前の番も引く（流れと重なる）", allPast);
   for (const mp of [3, 10]) show(`感度: 段の最少 ${mp}`, run({ ...DEFAULT_OPTS, minPast: mp }));
 
-  const out = arg("out") || join(cacheRoot(), "rag-compare", `A0A1-${new Date(snapshotMs + 9 * 3_600_000).toISOString().slice(0, 10)}.json`);
+  // 出力の名に表の地図の版（版が変わった表の結果は別のファイル）
+  const out = arg("out") || join(cacheRoot(), "rag-compare", `A0A1-${new Date(snapshotMs + 9 * 3_600_000).toISOString().slice(0, 10)}-${map.v}.json`);
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), table: summary.at, n: recs.length, opts: DEFAULT_OPTS, hit: hitTable(recs), brier: bt, miss: mt, hitAllPast: hitTable(allPast) }, null, 1));
+  writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), table: summary.at, map: { v: map.v, how: map.how, current: map.current, note: map.note, dir }, n: recs.length, opts: DEFAULT_OPTS, hit: hitTable(recs), brier: bt, miss: mt, hitAllPast: hitTable(allPast) }, null, 1));
   L.push(`\n結果: ${out}`);
   console.log(L.join("\n"));
   if (!existsSync(out)) process.exitCode = 1;
