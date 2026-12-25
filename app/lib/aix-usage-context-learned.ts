@@ -1,25 +1,25 @@
 // app/lib/aix-usage-context-learned.ts — 生成物（scripts/learn-aix-usage-context.ts が作る・手で直さない・台帳 #688）
-// 作った時: 2026-11-30 07:00 JST・200日・竹内さん本人の動き 1503（AIX 783・返信 720）・申込以降とテストの会話は除く。数だけ（本文・名前・物件名は無い）
+// 作った時: 2026-12-25 22:21 JST・200日・竹内さん本人の動き 1568（AIX 814・返信 754）・申込以降とテストの会話は除く。数だけ（本文・名前・物件名は無い）
 import type { UsageProfile } from "./aix-usage-context";
 
-export const AIX_USAGE_CONTEXT_GENERATED_AT = "2026-11-30 07:00";
-/** 作った時の分け方の版（aix-usage-context.OURS_KIND_VERSION）。この表は初めの7種の分け方で作った（版を持つ前の表＝v1 と書き足した・11/30） */
-export const AIX_USAGE_CONTEXT_KIND_VERSION = "v1";
+export const AIX_USAGE_CONTEXT_GENERATED_AT = "2026-12-25 22:21";
+/** 作った時の分け方の版（aix-usage-context.OURS_KIND_VERSION） */
+export const AIX_USAGE_CONTEXT_KIND_VERSION = "v4";
 export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
  "application_push": {
-  "n": 26,
+  "n": 27,
   "cust": [
    [
     "申込・審査",
-    0.42
+    0.41
    ],
    [
     "お礼・了承",
-    0.31
+    0.33
    ],
    [
     "費用",
-    0.08
+    0.07
    ],
    [
     "物件の質問",
@@ -28,30 +28,30 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ],
   "ours": [
    [
-    "その他",
-    0.54
-   ],
-   [
-    "見積の案内",
-    0.23
+    "申込の案内",
+    0.33
    ],
    [
     "内覧の日程",
-    0.12
+    0.15
+   ],
+   [
+    "確認の結果",
+    0.15
    ],
    [
     "確認の約束",
-    0.08
+    0.11
    ]
   ],
   "prevAix": [
    [
-    "estimate_sheet",
-    0.31
+    "property_check_result",
+    0.3
    ],
    [
-    "property_check_result",
-    0.27
+    "estimate_sheet",
+    0.3
    ],
    [
     "property_recommendation",
@@ -59,122 +59,88 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "greeting_viewing",
-    0.08
+    0.07
    ]
   ],
   "priors": [
    [
     "property_send",
-    0.77
+    0.78
    ],
    [
     "property_recommendation",
-    0.73
+    0.74
    ],
    [
     "estimate_sheet",
-    0.65
+    0.67
    ]
   ],
-  "gapMedianMin": 15,
+  "gapMedianMin": 13,
   "neighbors": [
    {
-    "ctx": "お礼・了承|その他|estimate_sheet",
-    "n": 9,
-    "self": 0.22,
+    "ctx": "お礼・了承|申込の案内|property_check_result",
+    "n": 7,
+    "self": 0.43,
     "others": [
      [
       "返信",
-      0.33
+      0.43
      ],
      [
       "property_recommendation",
-      0.23
-     ],
-     [
-      "estimate_sheet",
-      0.23
-     ]
-    ]
-   },
-   {
-    "ctx": "申込・審査|見積の案内|estimate_sheet",
-    "n": 7,
-    "self": 0.29,
-    "others": [
-     [
-      "返信",
-      0.29
-     ],
-     [
-      "property_check_result",
       0.14
-     ],
-     [
-      "phone_call",
-      0.14
-     ]
-    ]
-   },
-   {
-    "ctx": "申込・審査|その他|property_check_result",
-    "n": 6,
-    "self": 0.33,
-    "others": [
-     [
-      "返信",
-      0.67
      ]
     ]
    }
   ]
  },
  "condition_hearing": {
-  "n": 27,
+  "n": 30,
   "cust": [
    [
     "お礼・了承",
-    0.26
-   ],
-   [
-    "その他",
-    0.15
+    0.23
    ],
    [
     "物件の共有",
-    0.15
+    0.23
+   ],
+   [
+    "その他",
+    0.13
    ],
    [
     "条件",
-    0.11
+    0.1
    ]
   ],
   "ours": [
    [
     "なし",
-    0.52
-   ],
-   [
-    "見積の案内",
-    0.19
+    0.57
    ],
    [
     "確認の約束",
-    0.15
+    0.17
    ],
    [
-    "その他",
-    0.07
+    "物件を送った",
+    0.13
+   ],
+   [
+    "確認の結果",
+    0.03
    ]
   ],
   "prevAix": [
    [
     "なし",
-    0.7
+    0.73
    ],
    [
     "estimate_sheet",
-    0.22
+    0.2
    ],
    [
     "property_check_result",
@@ -182,31 +148,50 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ]
   ],
   "priors": [],
-  "gapMedianMin": 30,
+  "gapMedianMin": 34,
   "neighbors": [
    {
-    "ctx": "その他|なし|なし",
-    "n": 9,
-    "self": 0.44,
+    "ctx": "物件の共有|なし|なし",
+    "n": 62,
+    "self": 0.1,
     "others": [
      [
       "返信",
-      0.44
+      0.57
+     ],
+     [
+      "estimate_sheet",
+      0.26
      ],
      [
       "property_check_result",
-      0.11
+      0.08
+     ]
+    ]
+   },
+   {
+    "ctx": "その他|なし|なし",
+    "n": 10,
+    "self": 0.4,
+    "others": [
+     [
+      "返信",
+      0.5
+     ],
+     [
+      "property_check_result",
+      0.1
      ]
     ]
    },
    {
     "ctx": "条件|なし|なし",
-    "n": 24,
-    "self": 0.13,
+    "n": 25,
+    "self": 0.12,
     "others": [
      [
       "返信",
-      0.62
+      0.64
      ],
      [
       "property_recommendation",
@@ -214,41 +199,22 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
      ],
      [
       "property_send",
-      0.09
-     ]
-    ]
-   },
-   {
-    "ctx": "物件の共有|なし|なし",
-    "n": 53,
-    "self": 0.06,
-    "others": [
-     [
-      "返信",
-      0.6
-     ],
-     [
-      "estimate_sheet",
-      0.3
-     ],
-     [
-      "property_check_result",
-      0.04
+      0.08
      ]
     ]
    }
   ]
  },
  "estimate_sheet": {
-  "n": 177,
+  "n": 183,
   "cust": [
    [
     "物件の共有",
-    0.34
+    0.33
    ],
    [
     "費用",
-    0.3
+    0.29
    ],
    [
     "お礼・了承",
@@ -256,31 +222,31 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "その他",
-    0.07
+    0.09
    ]
   ],
   "ours": [
    [
-    "見積の案内",
-    0.31
-   ],
-   [
-    "その他",
-    0.21
-   ],
-   [
-    "内覧の日程",
-    0.18
+    "物件を送った",
+    0.22
    ],
    [
     "確認の約束",
-    0.17
+    0.2
+   ],
+   [
+    "見積の案内",
+    0.11
+   ],
+   [
+    "内覧の日程",
+    0.1
    ]
   ],
   "prevAix": [
    [
     "property_recommendation",
-    0.44
+    0.43
    ],
    [
     "なし",
@@ -308,106 +274,110 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   "gapMedianMin": 120,
   "neighbors": [
    {
-    "ctx": "費用|内覧の日程|property_recommendation",
-    "n": 35,
+    "ctx": "費用|物件を送った|property_recommendation",
+    "n": 42,
     "self": 0.57,
     "others": [
      [
       "返信",
-      0.34
+      0.33
      ],
      [
       "property_recommendation",
-      0.06
+      0.05
      ],
      [
-      "property_send",
+      "viewing_invite",
       0.03
      ]
     ]
    },
    {
     "ctx": "物件の共有|なし|なし",
-    "n": 53,
-    "self": 0.3,
+    "n": 62,
+    "self": 0.26,
     "others": [
      [
       "返信",
-      0.6
+      0.56
      ],
      [
       "condition_hearing",
-      0.06
+      0.1
      ],
      [
       "property_check_result",
-      0.03
+      0.08
      ]
     ]
    },
    {
-    "ctx": "お礼・了承|見積の案内|property_recommendation",
-    "n": 25,
-    "self": 0.36,
+    "ctx": "お礼・了承|確認の約束|なし",
+    "n": 28,
+    "self": 0.43,
     "others": [
      [
-      "property_recommendation",
-      0.28
+      "property_check_result",
+      0.18
      ],
      [
       "返信",
-      0.28
+      0.14
      ],
      [
-      "property_check_result",
-      0.04
+      "property_send",
+      0.11
      ]
     ]
    }
   ]
  },
  "meeting_place": {
-  "n": 33,
+  "n": 35,
   "cust": [
    [
     "お礼・了承",
-    0.42
+    0.4
    ],
    [
     "物件の質問",
-    0.24
-   ],
-   [
-    "費用",
-    0.12
+    0.26
    ],
    [
     "内覧",
-    0.09
+    0.11
+   ],
+   [
+    "費用",
+    0.11
    ]
   ],
   "ours": [
    [
     "内覧の日程",
-    0.73
+    0.69
    ],
    [
     "その他",
-    0.24
+    0.11
    ],
    [
-    "問い返し",
-    0.03
+    "確認の結果",
+    0.09
+   ],
+   [
+    "探す約束",
+    0.06
    ]
   ],
   "prevAix": [
    [
     "viewing_invite",
-    0.67
+    0.69
    ],
    [
     "property_check_result",
-    0.18
+    0.17
    ],
    [
     "meeting_place",
@@ -421,31 +391,31 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   "priors": [
    [
     "viewing_invite",
-    0.82
+    0.83
    ],
    [
     "property_send",
-    0.79
+    0.8
    ],
    [
     "property_recommendation",
-    0.79
+    0.8
    ],
    [
     "estimate_sheet",
-    0.67
+    0.63
    ]
   ],
-  "gapMedianMin": 9,
+  "gapMedianMin": 11,
   "neighbors": [
    {
     "ctx": "お礼・了承|内覧の日程|viewing_invite",
-    "n": 12,
-    "self": 0.75,
+    "n": 11,
+    "self": 0.73,
     "others": [
      [
       "返信",
-      0.25
+      0.27
      ]
     ]
    },
@@ -461,21 +431,6 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
      [
       "返信",
       0.13
-     ]
-    ]
-   },
-   {
-    "ctx": "お礼・了承|内覧の日程|property_check_result",
-    "n": 5,
-    "self": 0.4,
-    "others": [
-     [
-      "property_recommendation",
-      0.4
-     ],
-     [
-      "property_send",
-      0.2
      ]
     ]
    }
@@ -503,19 +458,19 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ],
   "ours": [
    [
-    "問い返し",
-    0.33
-   ],
-   [
-    "見積の案内",
-    0.33
-   ],
-   [
-    "内覧の日程",
+    "確認の結果",
     0.17
    ],
    [
-    "その他",
+    "確認の約束",
+    0.17
+   ],
+   [
+    "電話の案内",
+    0.17
+   ],
+   [
+    "問い返し",
     0.17
    ]
   ],
@@ -544,38 +499,18 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ]
   ],
   "gapMedianMin": 9,
-  "neighbors": [
-   {
-    "ctx": "申込・審査|見積の案内|estimate_sheet",
-    "n": 7,
-    "self": 0.14,
-    "others": [
-     [
-      "application_push",
-      0.28
-     ],
-     [
-      "返信",
-      0.28
-     ],
-     [
-      "property_check_result",
-      0.15
-     ]
-    ]
-   }
-  ]
+  "neighbors": []
  },
  "property_check_result": {
-  "n": 108,
+  "n": 116,
   "cust": [
    [
     "物件の共有",
-    0.49
+    0.51
    ],
    [
     "お礼・了承",
-    0.25
+    0.23
    ],
    [
     "物件の質問",
@@ -583,39 +518,39 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "その他",
-    0.05
+    0.04
    ]
   ],
   "ours": [
    [
-    "その他",
-    0.44
-   ],
-   [
     "確認の約束",
-    0.2
+    0.23
    ],
    [
-    "見積の案内",
-    0.19
+    "物件を送った",
+    0.22
    ],
    [
-    "内覧の日程",
-    0.09
+    "探す約束",
+    0.12
+   ],
+   [
+    "確認の結果",
+    0.11
    ]
   ],
   "prevAix": [
    [
     "property_recommendation",
-    0.42
+    0.4
+   ],
+   [
+    "なし",
+    0.18
    ],
    [
     "property_check_result",
     0.17
-   ],
-   [
-    "なし",
-    0.16
    ],
    [
     "estimate_sheet",
@@ -625,76 +560,76 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   "priors": [
    [
     "property_recommendation",
-    0.72
+    0.7
    ],
    [
     "property_send",
-    0.7
+    0.68
    ]
   ],
-  "gapMedianMin": 131,
+  "gapMedianMin": 129,
   "neighbors": [
    {
-    "ctx": "物件の共有|その他|property_recommendation",
-    "n": 32,
-    "self": 0.25,
+    "ctx": "物件の共有|物件を送った|property_recommendation",
+    "n": 44,
+    "self": 0.23,
     "others": [
      [
       "返信",
-      0.43
+      0.36
      ],
      [
       "estimate_sheet",
-      0.1
-     ],
-     [
-      "property_send",
-      0.1
-     ]
-    ]
-   },
-   {
-    "ctx": "物件の共有|その他|property_check_result",
-    "n": 17,
-    "self": 0.41,
-    "others": [
-     [
-      "返信",
-      0.29
-     ],
-     [
-      "estimate_sheet",
-      0.18
+      0.16
      ],
      [
       "property_recommendation",
-      0.06
+      0.12
      ]
     ]
    },
    {
     "ctx": "お礼・了承|確認の約束|property_recommendation",
-    "n": 16,
-    "self": 0.44,
+    "n": 22,
+    "self": 0.41,
     "others": [
      [
       "estimate_sheet",
-      0.32
+      0.27
+     ],
+     [
+      "返信",
+      0.18
      ],
      [
       "property_recommendation",
-      0.12
+      0.09
+     ]
+    ]
+   },
+   {
+    "ctx": "物件の共有|確認の結果|property_check_result",
+    "n": 24,
+    "self": 0.29,
+    "others": [
+     [
+      "estimate_sheet",
+      0.29
+     ],
+     [
+      "返信",
+      0.29
      ],
      [
       "property_send",
-      0.06
+      0.04
      ]
     ]
    }
   ]
  },
  "property_recommendation": {
-  "n": 205,
+  "n": 207,
   "cust": [
    [
     "お礼・了承",
@@ -715,20 +650,20 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ],
   "ours": [
    [
-    "その他",
-    0.44
-   ],
-   [
-    "見積の案内",
-    0.25
-   ],
-   [
-    "内覧の日程",
-    0.12
-   ],
-   [
     "探す約束",
+    0.43
+   ],
+   [
+    "物件を送った",
+    0.23
+   ],
+   [
+    "確認の結果",
     0.08
+   ],
+   [
+    "確認の約束",
+    0.07
    ]
   ],
   "prevAix": [
@@ -756,64 +691,64 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "property_recommendation",
-    0.62
+    0.61
    ]
   ],
-  "gapMedianMin": 525,
+  "gapMedianMin": 564,
   "neighbors": [
    {
-    "ctx": "お礼・了承|その他|property_recommendation",
-    "n": 50,
-    "self": 0.3,
+    "ctx": "お礼・了承|探す約束|なし",
+    "n": 81,
+    "self": 0.37,
+    "others": [
+     [
+      "property_send",
+      0.38
+     ],
+     [
+      "返信",
+      0.22
+     ],
+     [
+      "estimate_sheet",
+      0.01
+     ]
+    ]
+   },
+   {
+    "ctx": "お礼・了承|探す約束|property_recommendation",
+    "n": 49,
+    "self": 0.39,
+    "others": [
+     [
+      "property_send",
+      0.29
+     ],
+     [
+      "返信",
+      0.12
+     ],
+     [
+      "estimate_sheet",
+      0.1
+     ]
+    ]
+   },
+   {
+    "ctx": "物件の質問|物件を送った|property_recommendation",
+    "n": 32,
+    "self": 0.31,
     "others": [
      [
       "返信",
-      0.3
-     ],
-     [
-      "property_send",
-      0.24
+      0.31
      ],
      [
       "property_check_result",
-      0.14
-     ]
-    ]
-   },
-   {
-    "ctx": "お礼・了承|その他|なし",
-    "n": 48,
-    "self": 0.29,
-    "others": [
+      0.22
+     ],
      [
       "property_send",
-      0.29
-     ],
-     [
-      "返信",
-      0.29
-     ],
-     [
-      "estimate_sheet",
-      0.11
-     ]
-    ]
-   },
-   {
-    "ctx": "お礼・了承|見積の案内|なし",
-    "n": 43,
-    "self": 0.3,
-    "others": [
-     [
-      "property_send",
-      0.37
-     ],
-     [
-      "返信",
-      0.16
-     ],
-     [
-      "estimate_sheet",
       0.12
      ]
     ]
@@ -821,7 +756,7 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ]
  },
  "property_send": {
-  "n": 135,
+  "n": 137,
   "cust": [
    [
     "お礼・了承",
@@ -829,7 +764,7 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "その他",
-    0.13
+    0.14
    ],
    [
     "条件",
@@ -842,26 +777,26 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ],
   "ours": [
    [
-    "その他",
-    0.44
-   ],
-   [
-    "見積の案内",
-    0.2
-   ],
-   [
     "探す約束",
-    0.11
+    0.56
+   ],
+   [
+    "物件を送った",
+    0.13
    ],
    [
     "なし",
     0.08
+   ],
+   [
+    "確認の結果",
+    0.07
    ]
   ],
   "prevAix": [
    [
     "なし",
-    0.46
+    0.47
    ],
    [
     "property_recommendation",
@@ -877,69 +812,69 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ]
   ],
   "priors": [],
-  "gapMedianMin": 484,
+  "gapMedianMin": 487,
   "neighbors": [
    {
-    "ctx": "お礼・了承|見積の案内|なし",
-    "n": 43,
-    "self": 0.37,
+    "ctx": "お礼・了承|探す約束|なし",
+    "n": 81,
+    "self": 0.38,
     "others": [
      [
       "property_recommendation",
-      0.3
+      0.37
      ],
      [
       "返信",
-      0.16
+      0.22
      ],
      [
       "estimate_sheet",
-      0.12
+      0.01
      ]
     ]
    },
    {
-    "ctx": "お礼・了承|その他|なし",
-    "n": 48,
+    "ctx": "お礼・了承|探す約束|property_recommendation",
+    "n": 49,
     "self": 0.29,
     "others": [
      [
       "property_recommendation",
-      0.29
+      0.39
      ],
      [
       "返信",
-      0.29
+      0.12
      ],
      [
       "estimate_sheet",
-      0.11
+      0.1
      ]
     ]
    },
    {
-    "ctx": "お礼・了承|その他|property_recommendation",
-    "n": 50,
-    "self": 0.24,
+    "ctx": "費用|なし|なし",
+    "n": 107,
+    "self": 0.07,
     "others": [
      [
-      "property_recommendation",
-      0.3
-     ],
-     [
       "返信",
-      0.3
+      0.84
      ],
      [
-      "property_check_result",
-      0.14
+      "property_recommendation",
+      0.07
+     ],
+     [
+      "condition_hearing",
+      0.01
      ]
     ]
    }
   ]
  },
  "viewing_invite": {
-  "n": 47,
+  "n": 53,
   "cust": [
    [
     "内覧",
@@ -947,11 +882,11 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "その他",
-    0.17
+    0.15
    ],
    [
     "物件の共有",
-    0.11
+    0.13
    ],
    [
     "物件の質問",
@@ -960,30 +895,30 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
   ],
   "ours": [
    [
+    "物件を送った",
+    0.3
+   ],
+   [
     "内覧の日程",
-    0.55
+    0.3
    ],
    [
-    "その他",
-    0.26
+    "確認の結果",
+    0.17
    ],
    [
-    "見積の案内",
-    0.13
-   ],
-   [
-    "問い返し",
-    0.04
+    "検討の待ち",
+    0.06
    ]
   ],
   "prevAix": [
    [
     "estimate_sheet",
-    0.38
+    0.34
    ],
    [
     "property_recommendation",
-    0.26
+    0.28
    ],
    [
     "viewing_invite",
@@ -991,55 +926,52 @@ export const AIX_USAGE_CONTEXT: Readonly<Record<string, UsageProfile>> = {
    ],
    [
     "property_check_result",
-    0.09
+    0.11
    ]
   ],
   "priors": [
    [
     "property_send",
-    0.79
-   ],
-   [
-    "property_recommendation",
     0.77
    ],
    [
+    "property_recommendation",
+    0.75
+   ],
+   [
     "estimate_sheet",
-    0.66
+    0.6
    ]
   ],
-  "gapMedianMin": 35,
+  "gapMedianMin": 44,
   "neighbors": [
    {
-    "ctx": "内覧|内覧の日程|property_recommendation",
-    "n": 9,
-    "self": 0.67,
+    "ctx": "内覧|物件を送った|property_recommendation",
+    "n": 5,
+    "self": 0.8,
     "others": [
      [
-      "返信",
-      0.33
+      "property_check_result",
+      0.2
      ]
     ]
    },
    {
-    "ctx": "内覧|内覧の日程|estimate_sheet",
-    "n": 7,
-    "self": 0.71,
+    "ctx": "物件の共有|物件を送った|property_recommendation",
+    "n": 44,
+    "self": 0.09,
     "others": [
      [
       "返信",
-      0.29
-     ]
-    ]
-   },
-   {
-    "ctx": "内覧|その他|estimate_sheet",
-    "n": 4,
-    "self": 0.75,
-    "others": [
+      0.36
+     ],
      [
-      "返信",
-      0.25
+      "property_check_result",
+      0.23
+     ],
+     [
+      "estimate_sheet",
+      0.16
      ]
     ]
    }
