@@ -570,8 +570,8 @@ export type SuggestedAixMeta = {
   flow_signals?: string[];
   /** 2026-11-03 決定 No.15・17・19・21 の材料を渡した番（n15/n17/n19/n21） */
   decisions_1103?: string[];
-  /** 2026-11-11 作業員4: 入口の意見の1語（digest.nop・CONDUCTOR_NEAR_OPINION の見張り） */
-  near_opinion?: string;
+  near_opinion?: string; // 2026-11-11 作業員4: 入口の意見の1語（digest.nop・CONDUCTOR_NEAR_OPINION の見張り）
+  near_opinion_end?: string; // 2026-12-26 作業員W1（#1789・記録だけ）: near_opinion が "timeout" の番だけ、先に終えた側（clock／cut・sit・emb・rpc・err／unk）→ digest.noe（near-opinion-end.ts）
   /** 2026-11-12 作業員4（OUR_SIDE_TO_COMPOSE）: こちら側の状態の文の材料（ブレインの判断には渡さない・文の統括と AIX の文だけ） */
   our_side_note?: string;
   /** 2026-11-03 この番に呼ぶ役の候補（網・記録だけ）→ digest.rl */
@@ -2370,17 +2370,17 @@ async function analyzeConversationCore(
   const mpf = mpMod.createMaterialPrefetch(mpOn, mpMod.materialParallelMax(), mpEarly);
   const mpJobs = (await import("@/app/lib/material-prefetch-server")).materialEarlyJobs(supabase, conversationId);
   const mpTurn = unrepliedCustomerTurn(typedMessages);
-  const mpNearTrace = { stage: "start", ms: {} as Record<string, number> };
+  const mpNearTrace: { stage: string; ms: Record<string, number>; end?: string } = { stage: "start", ms: {} }; // #1789: end＝読みと時計の先に終えた側（記録だけ・near-opinion-end.ts）
   {
     const custTurnNow = typedMessages[0]?.sender === "customer";
     const notPostApply = !isPostApplyStatus(convStatus);
     mpf.register("offline", mpJobs.offline, notPostApply);
     mpf.register("ptNote", mpJobs.ptNote);
     mpf.register("nearOpinion", async () => {
-      const { nearOpinionForTurn } = await import("@/app/lib/conductor-near-opinion-server");
+      const { nearOpinionForTurn, nearOpinionWaitMs, markNearOpinionEnd } = await import("@/app/lib/conductor-near-opinion-server");
       return Promise.race([
         nearOpinionForTurn(supabase, { conversationId, propertyCustomerId: propertyCustomerId ?? null, turnAt: typedMessages[0].created_at, scene: resolveReplyScene({ customerText: mpTurn.text ?? "" }).scene, customerTurn: mpTurn.text ?? "" }, mpNearTrace),
-        new Promise<null>((res) => setTimeout(() => res(null), 2_000)),
+        new Promise<null>((res) => setTimeout(() => { markNearOpinionEnd(mpNearTrace, "clock"); res(null); }, nearOpinionWaitMs())), // #1789: 時計が先なら clock（読みが先に終えていれば残らない）
       ]);
     }, custTurnNow && notPostApply && !!conversationId && (await import("@/app/lib/conductor-near-opinion")).nearOpinionOn());
     mpf.register("sentBundles", async () => { const { loadSentBundles } = await import("@/app/lib/sent-bundles-server"); return Promise.race([loadSentBundles(conversationId), new Promise<[]>((r) => setTimeout(() => r([]), 4_000))]); }, notPostApply && (await import("@/app/lib/sent-bundles")).sentBundlesEnabled()); // 置き場は「申込以降でない」の中
@@ -4397,7 +4397,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       const r = await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion");
       if (r?.line) customerStateBlockText += `\n\n${r.line}`;
       nearOpinionNote = r === null ? "timeout" : `${nearOpinionDigest(r.op)}|${r.inBand}`;
-      console.log(JSON.stringify({ tag: "brain:near-opinion", conversationId, op: nearOpinionDigest(r?.op ?? null), inBand: r?.inBand ?? null, timeout: r === null, stage: r === null ? nearTrace.stage : undefined, stageMs: r === null ? nearTrace.ms : undefined }));
+      console.log(JSON.stringify({ tag: "brain:near-opinion", conversationId, op: nearOpinionDigest(r?.op ?? null), inBand: r?.inBand ?? null, timeout: r === null, end: r === null ? (nearTrace.end ?? "unk") : undefined, stage: r === null ? nearTrace.stage : undefined, stageMs: r === null ? nearTrace.ms : undefined })); // #1789: end＝空の番の先に終えた側
     } catch (e) { console.warn("[brain-core] near-opinion skipped:", e instanceof Error ? e.message : String(e)); }
   }
   // 2026-11-13 作業員5（統括役・主と従と鮮度・S1・S10）: 前回の全体分析（closing_strategy）が、お客様が外した物件・結果を送って済んだ確認・別の物件へ移った前の物件を
@@ -7882,7 +7882,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       flow_signals: flowSignalsRec?.kinds.length ? [...flowSignalsRec.kinds] : undefined,
       // 2026-11-03 決定 No.15・17・19・21 の材料を渡した番（"n21"＝お礼の番で申込への AIX を候補にした・作業員1の AIX の統括が読む）
       decisions_1103: decisions1103.length ? decisions1103 : undefined,
-      near_opinion: nearOpinionNote ?? undefined,
+      near_opinion: nearOpinionNote ?? undefined, near_opinion_end: nearOpinionNote === "timeout" ? (mpNearTrace.end ?? "unk") : undefined, // #1789: nop は変えない・空の番だけ先に終えた側（記録だけ・digest.noe）
       // 2026-11-12 作業員4: OUR_SIDE_TO_COMPOSE=on（既定 off）の時だけ、こちら側の状態を文の材料として残す（判断の材料には足さない）
       our_side_note: await (async () => { try { const os = await import("@/app/lib/conductor-our-side"); if (!os.ourSideToComposeOn() || !typedMessages[0]) return undefined; const n = os.ourSideComposeNote({ msgs: typedMessages, aix: aixLogs.filter((a): a is AixLog & { aix_type: string } => !!a.aix_type), nowMs: Date.parse(typedMessages[0].created_at) }); return n ? maskBrain(n) : undefined; } catch { return undefined; } })(),
       conductor_meta: CONDUCTOR_META_MODE !== "off" ? ((nd) => withSearchPlan(withMaterials(buildConductorMeta({

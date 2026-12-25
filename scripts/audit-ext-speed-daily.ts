@@ -3,10 +3,11 @@
 // 2026-12-23 作業員W2（台帳 #1481）: 数え方は scripts/lib/ext-speed-daily.ts（純関数）。ここは読む・書くだけ。
 //   読む: その日（JST）の search_audits の steps（1日 数十回）・brain_decision_logs の digest.nop・ci・mtk（1日分・その3つの鍵だけ）
 //   書く（--write の時だけ）: quality_daily の ext:judge_srv_ms・ext:judge_srv_ms_p90・brain:material_timeout:near_opinion・brain:material_timeout:overdue（scope=all）
+//   2026-12-26 作業員W1（#1789）: digest.noe も読み、時計で切れた番だけの brain:material_timeout:near_opinion_clock を足す（near_opinion の数は今まで通り nop だけ）
 //   呼ぶ所: 毎朝の自己改善（scripts/self-improve.ts・主の日）。JST 9〜22時は読まない（昼の重い読みの決まり）
 // 実行: npx tsx --env-file=.env.local scripts/audit-ext-speed-daily.ts [--day=2026-12-22] [--write]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { judgeSrvDaily, nearOpinionTimeoutDaily, overdueTimeoutDaily, extSpeedRows, extSpeedMorningLine, type SpeedStep } from "./lib/ext-speed-daily";
+import { judgeSrvDaily, nearOpinionTimeoutDaily, nearOpinionClockDaily, overdueTimeoutDaily, extSpeedRows, extSpeedMorningLine, type SpeedStep } from "./lib/ext-speed-daily";
 
 const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 const jstHour = (ms: number) => new Date(ms + 9 * 3600e3).getUTCHours();
@@ -25,25 +26,28 @@ export async function runExtSpeedDaily(o: { sb: SupabaseClient; day?: string; wr
     if (!data || data.length < 250) break;
   }
   const nops: Array<string | null> = [];
+  const nearRows: Array<{ nop: string | null; noe: string | null }> = [];
   const odRows: Array<{ ci: string | null; mtk: string | null }> = [];
   for (let i = 0; i < MAX_DECISIONS; i += 1000) {
-    const { data, error } = await o.sb.from("brain_decision_logs").select("nop:digest->>nop, ci:digest->>ci, mtk:digest->>mtk").gte("created_at", from).lt("created_at", to).order("created_at").range(i, i + 999);
+    const { data, error } = await o.sb.from("brain_decision_logs").select("nop:digest->>nop, noe:digest->>noe, ci:digest->>ci, mtk:digest->>mtk").gte("created_at", from).lt("created_at", to).order("created_at").range(i, i + 999);
     if (error) throw new Error(`brain_decision_logs: ${error.message}`);
-    const ds = (data ?? []) as unknown as Array<{ nop: string | null; ci: string | null; mtk: string | null }>;
+    const ds = (data ?? []) as unknown as Array<{ nop: string | null; noe: string | null; ci: string | null; mtk: string | null }>;
     nops.push(...ds.map((r) => r.nop));
+    nearRows.push(...ds.map((r) => ({ nop: r.nop, noe: r.noe })));
     odRows.push(...ds.map((r) => ({ ci: r.ci, mtk: r.mtk })));
     if (!data || data.length < 1000) break;
   }
   const judge = judgeSrvDaily(audits);
   const near = nearOpinionTimeoutDaily(nops);
+  const nearClock = nearOpinionClockDaily(nearRows); // #1789: 時計だけ（near の数は nops だけ＝変わらない）
   // 前の日（同じ数）を並べる（quality_daily の数行だけ）
   const prevDay = jstDay(Date.parse(from) - 86_400_000);
-  const { data: pq } = await o.sb.from("quality_daily").select("metric,value").eq("day", prevDay).eq("scope", "all").in("metric", ["ext:judge_srv_ms", "brain:material_timeout:near_opinion", "brain:material_timeout:overdue"]);
+  const { data: pq } = await o.sb.from("quality_daily").select("metric,value").eq("day", prevDay).eq("scope", "all").in("metric", ["ext:judge_srv_ms", "brain:material_timeout:near_opinion", "brain:material_timeout:overdue", "brain:material_timeout:near_opinion_clock"]);
   const pv = new Map(((pq ?? []) as unknown as Array<{ metric: string; value: number | null }>).map((r) => [r.metric, r.value] as const));
   // 期日超えの時間切れの印は 12/23 の直しの出しから＝前の日に行があるか、その日に切れた番がある時だけ「数えている」
   const overdue = { day: overdueTimeoutDaily(odRows), live: pv.has("brain:material_timeout:overdue") };
-  const rows = extSpeedRows(judge, near, overdue);
-  const line = extSpeedMorningLine(day, judge, near, { judgeP50: pv.get("ext:judge_srv_ms") ?? null, nearShare: pv.get("brain:material_timeout:near_opinion") ?? null, overdueShare: pv.get("brain:material_timeout:overdue") ?? null }, overdue);
+  const rows = extSpeedRows(judge, near, overdue, nearClock);
+  const line = extSpeedMorningLine(day, judge, near, { judgeP50: pv.get("ext:judge_srv_ms") ?? null, nearShare: pv.get("brain:material_timeout:near_opinion") ?? null, overdueShare: pv.get("brain:material_timeout:overdue") ?? null, nearClockShare: pv.get("brain:material_timeout:near_opinion_clock") ?? null }, overdue, nearClock);
   if (o.write && rows.length) {
     const payload = rows.map((r) => ({ day, metric: r.metric, scope: "all", value: r.value, n: r.n, source: "audit-ext-speed-daily", detail: r.detail }));
     const { error } = await o.sb.from("quality_daily").upsert(payload, { onConflict: "day,metric,scope" });

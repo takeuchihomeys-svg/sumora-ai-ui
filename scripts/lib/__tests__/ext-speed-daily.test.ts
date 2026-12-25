@@ -1,6 +1,6 @@
 // 2026-12-23 W2（台帳 #1481）: 拡張の判定のサーバーの秒・近い番の意見の時間切れの日ごとの数え（ext-speed-daily.ts）
 import assert from "node:assert/strict";
-import { judgeSrvFromOneSend, judgeSrvFromApiWait, judgeSrvDaily, nearOpinionTimeoutDaily, overdueTimeoutDaily, extSpeedRows, extSpeedMorningLine } from "../ext-speed-daily";
+import { judgeSrvFromOneSend, judgeSrvFromApiWait, judgeSrvDaily, nearOpinionTimeoutDaily, nearOpinionClockDaily, overdueTimeoutDaily, extSpeedRows, extSpeedMorningLine } from "../ext-speed-daily";
 
 let n = 0;
 // 拡張 bulk-dl.js の実の形: "判定" + judgeMs + "s" + "(srv" + judgeSrvMs + "s)" + " 送り" …
@@ -58,4 +58,47 @@ assert.deepEqual(overdueTimeoutDaily([]), { total: 0, timeout: 0, share: null })
   assert.ok(l1.includes("期日超えの約束の読みの時間切れ 50%（2/4番・前の日 10%）"), l1); n++;
 }
 assert.deepEqual(extSpeedRows(j, near).map((r) => r.metric), ["ext:judge_srv_ms", "ext:judge_srv_ms_p90", "brain:material_timeout:near_opinion"], "期日超えを渡さない呼び方は前と同じ"); n++;
+
+// 2026-12-26 作業員W1（台帳 #1789）: 時計だけの数（digest.noe）。今の brain:material_timeout:near_opinion の数は変わらない
+{
+  // 同じ1日の判断の記録を、#1789 の前（noe なし）と後（noe あり）の2通りで持つ。nop は同じ（brain-core は nop を変えない）
+  const after = [
+    { nop: "timeout", noe: "clock" }, { nop: "timeout", noe: "clock" }, { nop: "timeout", noe: "cut" }, { nop: "timeout", noe: "emb" }, { nop: "timeout", noe: "rpc" },
+    { nop: "-|12", noe: null }, { nop: "返信/promise_make:30:0.93|30", noe: null }, { nop: "T2/A:property_send=40;R:relation=20|40", noe: null },
+    { nop: null, noe: null }, { nop: "-|3", noe: "clock" }, // 意見を読まない番（数えない）・答えの番に紛れた noe（悪い入力＝数えない）
+  ];
+  const before = after.map((r) => ({ nop: r.nop, noe: null }));
+  const nearBefore = nearOpinionTimeoutDaily(before.map((r) => r.nop)), nearAfter = nearOpinionTimeoutDaily(after.map((r) => r.nop));
+  assert.deepEqual(nearAfter, nearBefore, "near_opinion の数は nop だけ＝noe があっても同じ"); n++;
+  assert.deepEqual(nearAfter, { total: 9, timeout: 5, share: 55.6 }); n++;
+  const clock = nearOpinionClockDaily(after);
+  assert.equal(clock.total, nearAfter.total, "分母は near_opinion と同じ"); n++;
+  assert.deepEqual({ timeout: clock.ends.timeout, clock: clock.ends.clock, noMark: clock.ends.noMark, nullBy: clock.ends.nullBy, share: clock.share, live: clock.live },
+    { timeout: 5, clock: 2, noMark: 0, nullBy: { cut: 1, sit: 0, emb: 1, rpc: 1, err: 0, unk: 0 }, share: 22.2, live: true }, "時計 2/9・空 3（cut・emb・rpc）"); n++;
+  const oldRows = extSpeedRows(j, nearBefore, null);
+  const newRows = extSpeedRows(j, nearAfter, null, clock);
+  assert.deepEqual(newRows.filter((r) => r.metric !== "brain:material_timeout:near_opinion_clock"), oldRows, "時計の行を足しても、今までの行は1字も同じ（near_opinion の値・n・detail）"); n++;
+  const cr = newRows.find((r) => r.metric === "brain:material_timeout:near_opinion_clock");
+  assert.ok(cr && cr.value === 22.2 && cr.n === 9 && (cr.detail as { clock: number }).clock === 2 && (cr.detail as { timeout: number }).timeout === 5, JSON.stringify(cr)); n++;
+  assert.deepEqual(newRows.map((r) => r.metric), ["ext:judge_srv_ms", "ext:judge_srv_ms_p90", "brain:material_timeout:near_opinion", "brain:material_timeout:near_opinion_clock"]); n++;
+  // 前の記録だけの日（noe 0）: 時計の行は書かない・朝の1行は今までと1字も同じ
+  const pre = nearOpinionClockDaily(before);
+  assert.ok(pre.share === null && !pre.live && pre.ends.noMark === 5, "印の無い時間切れが残る日は数えない"); n++;
+  assert.deepEqual(extSpeedRows(j, nearBefore, null, pre), oldRows, "前の記録だけの日は行が増えない"); n++;
+  assert.equal(extSpeedMorningLine("2026-12-25", j, nearBefore, { nearShare: 60 }, null, pre), extSpeedMorningLine("2026-12-25", j, nearBefore, { nearShare: 60 }), "前の記録だけの日の朝の1行は今までと同じ"); n++;
+  // 出しの日（前の記録と後の記録が混ざる）: 時計の行は書かない（"0" と「数えていない」を混ぜない）・朝の1行に印なしの数
+  const mixed = nearOpinionClockDaily([...after, { nop: "timeout", noe: null }]);
+  assert.ok(mixed.share === null && mixed.live && mixed.ends.noMark === 1, JSON.stringify(mixed)); n++;
+  assert.ok(!extSpeedRows(null, nearOpinionTimeoutDaily([...after.map((r) => r.nop), "timeout"]), null, mixed).some((r) => r.metric === "brain:material_timeout:near_opinion_clock"), "混ざった日は時計の行なし"); n++;
+  const lm = extSpeedMorningLine("2026-12-26", null, nearOpinionTimeoutDaily([...after.map((r) => r.nop), "timeout"]), {}, null, mixed);
+  assert.ok(lm.includes("うち時計 数え無し（印 noe の無い時間切れ 1番）"), lm); n++;
+  // 時間切れ 0 の日は時計も 0%（本当の 0）
+  const none = nearOpinionClockDaily([{ nop: "-|12" }, { nop: "返信:5:1|5" }]);
+  assert.ok(none.share === 0 && extSpeedRows(null, null, null, none).some((r) => r.metric === "brain:material_timeout:near_opinion_clock" && r.value === 0), JSON.stringify(none)); n++;
+  // 朝の1行（時計と空の理由・前の日）・知らない語は「印の付け忘れ」
+  const l2 = extSpeedMorningLine("2026-12-27", null, nearAfter, { nearShare: 50, nearClockShare: 30 }, null, clock);
+  assert.ok(l2.includes("近い番の意見の時間切れ 55.6%（5/9番・前の日 50%）・うち時計 22.2%（2番・前の日 30%）・読みが空 3番（申込の線 1・状況の文 0・埋め込み 1・近さの引き 1・例外 0）"), l2); n++;
+  const odd = nearOpinionClockDaily([{ nop: "timeout", noe: "zzz" }, { nop: "-|1" }]);
+  assert.ok(odd.ends.nullBy.unk === 1 && extSpeedMorningLine("d", null, nearOpinionTimeoutDaily(["timeout", "-|1"]), {}, null, odd).includes("印の付け忘れ 1"), JSON.stringify(odd)); n++;
+}
 console.log(`ext-speed-daily: ${n} 通り OK`);

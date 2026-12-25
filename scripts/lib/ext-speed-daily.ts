@@ -9,7 +9,12 @@
 //   ・brain:material_timeout:overdue … 期日超えの約束の読み（入口の統括・conductor-overdue-promises）が待ちの上限で切れた番の割合。
 //       12/23 まで timedOut は console だけだった→ 切れた番に material_marks.overdue_timeout=1（markOverdueTimeout・digest の mtk に入る）。分母は入口の統括が回った番（digest の ci）。
 //       印が出る版より前の日は 0 と区別できない＝その日に切れた番があるか、前の日に行がある時だけ書く（"0" と「数えていない」を混ぜない）
+//   ・brain:material_timeout:near_opinion_clock … 2026-12-26 作業員W1（台帳 #1789・記録だけ）: 上の near_opinion のうち時計で切れた番だけの割合（分母は同じ＝nop のある番）。
+//       nop "timeout" には、時計の前に読みが空で返った番（申込の線の内側 cut・状況の文 sit・埋め込み emb・近さの引き rpc・例外 err）が混ざっていた（30日 769 のうち 248 は線の内側）。
+//       先に終えた側は digest.noe（app/lib/near-opinion-end.ts）。near_opinion の数は今まで通り nop だけで数える＝変わらない。
+//       noe の無い時間切れ（出しより前の記録）が1つでも残る日は書かない（"0" と「数えていない」を混ぜない）
 import { pct } from "./ext-heavy-metrics";
+import { nearOpinionEndCounts, nearOpinionNullTotal, type NearOpinionEndCounts } from "../../app/lib/near-opinion-end";
 
 export type SpeedStep = { k?: string; d?: string };
 
@@ -48,6 +53,16 @@ export function nearOpinionTimeoutDaily(nops: ReadonlyArray<string | null | unde
   return { total: got.length, timeout, share: got.length ? Math.round((timeout / got.length) * 1000) / 10 : null };
 }
 
+export type NearClockDaily = { total: number; ends: NearOpinionEndCounts; live: boolean; share: number | null };
+/** 2026-12-26 作業員W1（#1789）: 時計で切れた番だけの割合（%・小数1桁）。分母は nearOpinionTimeoutDaily と同じ（nop のある番）。
+ *  share は時間切れの番が全部 noe（先に終えた側）を持つ時だけ（時間切れ 0 の日は 0%）。live＝その日に noe が1つでもある */
+export function nearOpinionClockDaily(rows: ReadonlyArray<{ nop?: string | null; noe?: string | null }>): NearClockDaily {
+  const total = rows.filter((r) => typeof r.nop === "string" && r.nop.length > 0).length;
+  const ends = nearOpinionEndCounts(rows);
+  const live = rows.some((r) => typeof r.noe === "string" && r.noe.trim().length > 0);
+  return { total, ends, live, share: total > 0 && ends.noMark === 0 ? Math.round((ends.clock / total) * 1000) / 10 : null };
+}
+
 /** digest の ci（入口の統括が回った番）と mtk（material_marks の鍵の並び）から、期日超えの約束の読みが切れた番の割合（%・小数1桁）。
  *  分母は ci のある番（mtk に overdue_timeout があれば ci が無くても分母に入れる） */
 export function overdueTimeoutDaily(rows: ReadonlyArray<{ ci?: string | null; mtk?: string | null }>): MaterialTimeoutDaily {
@@ -62,7 +77,7 @@ export function overdueTimeoutDaily(rows: ReadonlyArray<{ ci?: string | null; mt
 
 export type SpeedRow = { metric: string; value: number; n: number; detail: Record<string, unknown> };
 /** quality_daily の行（scope=all）。数が無い物は行を作らない＝「0」と「数えていない」を混ぜない */
-export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null): SpeedRow[] {
+export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null): SpeedRow[] {
   const out: SpeedRow[] = [];
   if (judge && judge.n > 0 && judge.p50 != null) {
     out.push({ metric: "ext:judge_srv_ms", value: judge.p50, n: judge.n, detail: { p90: judge.p90, max: judge.max, api_wait_slow: judge.apiWaitN, api_wait_p50: judge.apiWaitP50, from: "search_audits.steps dl:one_send_ms(srv)" } });
@@ -70,6 +85,10 @@ export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutD
   }
   if (near && near.total > 0 && near.share != null) {
     out.push({ metric: "brain:material_timeout:near_opinion", value: near.share, n: near.total, detail: { timeout: near.timeout, from: "brain_decision_logs.digest.nop=timeout" } });
+  }
+  // #1789: 時計で切れた番だけ（時間切れが全部 noe を持つ日だけ）。上の near_opinion の行は nearClock を渡しても1字も変わらない
+  if (nearClock && nearClock.share != null) {
+    out.push({ metric: "brain:material_timeout:near_opinion_clock", value: nearClock.share, n: nearClock.total, detail: { clock: nearClock.ends.clock, timeout: nearClock.ends.timeout, null: { ...nearClock.ends.nullBy }, from: "brain_decision_logs.digest.noe=clock / digest.nop" } });
   }
   // 期日超えの読みの時間切れ: 印が出ている（その日に切れた番がある・前の日に行がある）時だけ。印の無い版の日の 0 を書かない
   if (overdue && overdue.day.total > 0 && overdue.day.share != null && (overdue.day.timeout > 0 || overdue.live)) {
@@ -79,10 +98,15 @@ export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutD
 }
 
 /** 朝の1枚の行（前の日と比べる） */
-export function extSpeedMorningLine(day: string, judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, prev?: { judgeP50?: number | null; nearShare?: number | null; overdueShare?: number | null }, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null): string {
+export function extSpeedMorningLine(day: string, judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, prev?: { judgeP50?: number | null; nearShare?: number | null; overdueShare?: number | null; nearClockShare?: number | null }, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null): string {
   const s = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)}秒`);
   const j = judge && judge.n ? `判定のサーバーの秒 中央 ${s(judge.p50)}・上位1割 ${s(judge.p90)}・最長 ${s(judge.max)}（${judge.n}件${judge.apiWaitN ? `・2秒以上の待ち ${judge.apiWaitN}回` : ""}${prev?.judgeP50 != null ? `・前の日 ${s(prev.judgeP50)}` : ""}）` : "判定のサーバーの秒 数え無し（srv の無い回だけ）";
-  const nr = near && near.total ? `近い番の意見の時間切れ ${near.share}%（${near.timeout}/${near.total}番${prev?.nearShare != null ? `・前の日 ${prev.nearShare}%` : ""}）` : "近い番の意見の時間切れ 数え無し";
+  // #1789: 時計だけの数と空の理由は noe がある日だけ足す（noe の無い日は今までと1字も同じ）
+  const nb = nearClock?.ends.nullBy;
+  const nc = !nearClock || !nb ? ""
+    : nearClock.share != null ? `・うち時計 ${nearClock.share}%（${nearClock.ends.clock}番${prev?.nearClockShare != null ? `・前の日 ${prev.nearClockShare}%` : ""}）・読みが空 ${nearOpinionNullTotal(nearClock.ends)}番（申込の線 ${nb.cut}・状況の文 ${nb.sit}・埋め込み ${nb.emb}・近さの引き ${nb.rpc}・例外 ${nb.err}${nb.unk ? `・印の付け忘れ ${nb.unk}` : ""}）`
+    : nearClock.live ? `・うち時計 数え無し（印 noe の無い時間切れ ${nearClock.ends.noMark}番）` : "";
+  const nr = near && near.total ? `近い番の意見の時間切れ ${near.share}%（${near.timeout}/${near.total}番${prev?.nearShare != null ? `・前の日 ${prev.nearShare}%` : ""}）${nc}` : "近い番の意見の時間切れ 数え無し";
   const od = overdue && overdue.day.total && (overdue.day.timeout > 0 || overdue.live)
     ? `期日超えの約束の読みの時間切れ ${overdue.day.share}%（${overdue.day.timeout}/${overdue.day.total}番${prev?.overdueShare != null ? `・前の日 ${prev.overdueShare}%` : ""}）`
     : "期日超えの約束の読みの時間切れ 数え無し（印 overdue_timeout がまだ出ていない）";

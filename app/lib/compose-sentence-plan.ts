@@ -823,6 +823,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   judge_next: "plan",
   // 2026-11-13 作業員22: 近い番の意見（CONDUCTOR_NEAR_OPINION 既定 on）を設計図の読みの行へ（COMPOSE_DECIDED=on の時だけ出る）
   near_opinion: "plan",
+  // 2026-12-26 作業員W1（#1789）: 近い番の意見の読みが空の番の、先に終えた側（時計か空の理由か・記録だけ＝digest.noe）は文に渡さない
+  near_opinion_end: "none",
   // 2026-11-12 作業員22: 作業員16 の今と後・読みの候補・受け取られ方（どれも既定 off・道の前の事実の欄＝判断のブレインが読む）と、
   //   判断の順番の型の記録（CHECK_ORDER_TABLE・配分が読む）は記録の欄＝文の統括には渡さない（作業員10 の文の型の表が型の id を読む時に plan にする）
   now_vs_later: "other", read_candidates: "other", read_handoff: "other", our_send_uptake: "other",
