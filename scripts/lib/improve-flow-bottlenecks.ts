@@ -33,6 +33,7 @@ import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
+import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -151,6 +152,9 @@ export type FlowFacts = {
   qualityChain?: QualityChainFact | null;
   /** 2026-12-25 作業員W2（#1704）: 朝の audit-night-results のスイッチごとの効きの判定の控えの頭（scripts/lib/switch-effect-files.switchEffectFacts）。控えが無ければ null・読んでいなければ undefined */
   switchEffect?: SwitchEffectFact | null;
+  /** 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30「古さが見える1行…赤の線も理由と一緒に」）: 分野の今の決まりのまとめ（design_rules_digest）の作った日と、
+   *  まだ週のまとめに入っていない P0/P1 の本数・一番古い日（scripts/lib/kb-digest-plan.kbDigestFacts・読み2回）。読めなければ null・読んでいなければ undefined */
+  kbDigest?: KbDigestFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1251,6 +1255,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["a42e7458"],
     ledgerItem: 1704,
     judge: (f) => switchEffectFlowVerdict(f.switchEffect, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1701 ③・統括役 12/25 09:30）: 分野の今の決まりのまとめは週1回（月曜 04:40 JST の /api/cron/design-knowledge）だけ作られ、
+    //   英語の分野の古い行（11/13）が同じファイルに勝って4分野のファイルが空の版のまま 11/14 からコミットされていた・12/21 より後の P0/P1 の決めがどのまとめにも
+    //   入っていなかった＝作業の前に読む今の決まりに今週の決めが届かない（根本①）。直しは kb-digest --write の「まだ週のまとめに入っていない新しい決まり」の塊。
+    //   赤の線（kbDigestVerdict の注）: 入っていない P0/P1 の一番古い行が 8日を超えた＝週の整理が1回抜けた（動いていれば遅くとも7日で入る・1日の遅れは許す）／
+    //   分野のまとめの行が無い・作った日が無い。本数は赤にしない（決めの多い週は正しく多い）。分野に当たらない P1 は数だけ出す（週の整理でも入らない＝①に入れると毎週赤）
+    id: "kb_digest_fresh",
+    label: "分野の今の決まりのまとめ（memory/rules_digest_<分野>.md の元）に、週の整理より後の P0/P1 の決めが長く残らない",
+    must: `design_rules_digest の分野（AREAS の8つ）ごとに行があり作った日がある・まだ週のまとめに入っていない P0/P1 の一番古い行が ${KB_DIGEST_STALE_DAYS}日以内（週1回の整理が抜けていない）`,
+    owner: "作業員W1",
+    next: `${KB_DIGEST_STALE_DAYS}日を超えた: /api/cron/design-knowledge の回の記録（cron_run_logs）と Vercel の記録で月曜 04:40 の回が落ちたかを見る→落ちていれば統括役がその回をもう1回回す（週の整理と同じ退役も入るので手元の kb-curate --apply では代えない）→ scripts/kb-digest.ts --write で memory/ に写してコミット。分野の行が無い: buildDigest の AREAS と cron の分野の並びを見る。どの時も作業の前は scripts/kb-digest.ts --write の後のファイル（終わりの「まだ週のまとめに入っていない新しい決まり」の塊）を読む`,
+    kb: ["9e0ef8e5"],
+    judge: (f) => kbDigestVerdict(f.kbDigest, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

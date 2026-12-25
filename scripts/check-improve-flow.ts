@@ -43,6 +43,7 @@ import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; //
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
 import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
+import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ（読み2回）
 import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
@@ -810,6 +811,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
   // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
   const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
+  const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -860,6 +862,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
     qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
+    kbDigest, // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
     selfImprove,

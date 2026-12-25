@@ -284,13 +284,20 @@ export const DIGEST_RULE = { decisions: 30, recent: 25, titleMax: 140 } as const
 export function isOwnerDecision(r: KbRow): boolean {
   return /竹内(さん)?[「『（]|竹内さんの(決定|指示|訂正)|竹内(さん)?「/.test(r.insight + "\n" + (r.context ?? ""));
 }
+/**
+ * まとめの1行（題 ［日付・id の先頭8字］）。buildDigest と、kb-digest の「まだ週のまとめに入っていない新しい決まり」の塊（scripts/lib/kb-digest-plan.ts）で同じ形
+ *   2026-12-25 作業員W1（台帳 #1701）: buildDigest の中の1行の作り方を外に出しただけ（文字は1つも変えない・同じ形を2か所に書かない）
+ */
+export function digestLine(r: Pick<KbRow, "id" | "title" | "created_at">): string {
+  const t = r.title.replace(/\s+/g, " ");
+  return `- ${t.length > DIGEST_RULE.titleMax ? t.slice(0, DIGEST_RULE.titleMax) + "…" : t} ［${r.created_at.slice(0, 10)}・${r.id.slice(0, 8)}］`;
+}
 // 2026-10-07 段（優先順位）の順に並べる: ① P0 絶対・最優先（分野に関係なく全部の分野の先頭）② 整理が見張る決定 ③ P1 今の決まり
 //   ④ 竹内さんの言葉がある P2 ⑤ 最近の型・直し（P2）。P3（事例・経緯）はまとめに入れない（kb.ts で引く）
 export function buildDigest(rows: KbRow[], area: string, nowIso: string): { markdown: string; ids: string[] } {
   const cur = rows.filter((r) => r.is_current && areasOf(r).includes(area));
   cur.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-  const short = (t: string) => (t.length > DIGEST_RULE.titleMax ? t.slice(0, DIGEST_RULE.titleMax) + "…" : t);
-  const line = (r: KbRow) => `- ${short(r.title.replace(/\s+/g, " "))} ［${r.created_at.slice(0, 10)}・${r.id.slice(0, 8)}］`;
+  const line = digestLine;
   const p0 = rows.filter((r) => r.is_current && effectivePriority(r) === 0).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   const p0Ids = new Set(p0.map((r) => r.id));
   const rest = cur.filter((r) => !p0Ids.has(r.id) && effectivePriority(r) !== 3);

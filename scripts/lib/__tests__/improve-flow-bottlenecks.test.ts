@@ -15,6 +15,7 @@ import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../impro
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
 import { CHAIN_RED_NIGHTS, type QualityChainFact, type ChainRedKind } from "../quality-chain-health"; // 12/25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
+import { KB_DIGEST_STALE_DAYS } from "../kb-digest-plan"; // 12/25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
@@ -88,6 +89,8 @@ const green: FlowFacts = {
   realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
   // 12/25 W2（#1704）: 朝の判定の控え（2時間前・2晩・候補 10本のうち 6本を確かめた）
   switchEffect: { at: new Date(NOW - 2 * 3_600_000).toISOString(), nights: 2, latestNight: "2026-12-22", onN: 10, checked: 6, counts: { 効きあり: 4, 効きの外れ: 2, どちらとも: 1, まだ少ない: 1, 寄せられない: 1, 届いていない: 1, 印なし: 0 }, line: "全部 on の組の効き（#1704・2晩）: 確かめた 6/10本" },
+  // 12/25 W1（#1701 ③）: まとめは4日前・まだ週のまとめに入っていない P0/P1 5本（一番古いのは2日前）・分野に当たらない P1 2本・英語の古い行 8
+  kbDigest: { files: [{ file: "rules_digest_aix.md", area: "AIX", generatedAt: new Date(NOW - 4 * 86_400_000).toISOString() }], ignored: 8, missingAreas: [], badGeneratedAt: [], pending: 5, pendingP0: 0, oldestPendingAt: new Date(NOW - 2 * 86_400_000).toISOString(), unmatchedP1: 2, truncated: false },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1045,6 +1048,27 @@ t("#1719: 質の仕組みの朝の点検の赤が3晩続いたら流れの点検
   // 読み手: collectFlowFacts の返す物に入っている（読めない時は null）
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/const qualityChain = await qualityChainFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+qualityChain, \/\//.test(src), "collectFlowFacts の返す物に qualityChain が無い");
+});
+// 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30）: 分野の今の決まりのまとめの古さ（赤の線は kbDigestVerdict の注）
+t("#1701: まだ週のまとめに入っていない P0/P1 の一番古い行が8日を超えたら赤・分野の行が無い／作った日が無い＝赤・本数と当たらない数では赤にしない・読めない＝？", () => {
+  const K = "kb_digest_fresh";
+  const g = green.kbDigest!;
+  assert.equal(st(green, K).state, "ok");
+  assert.match(st(green, K).why, /週のまとめに入っていない P0\/P1 5本（P0 0）・一番古い \d\d\/\d\d（2\.0日）/);
+  const stale = st({ ...green, kbDigest: { ...g, oldestPendingAt: new Date(NOW - 8.5 * 86_400_000).toISOString() } }, K);
+  assert.equal(stale.state, "bad"); assert.match(stale.why, /8日を超えた＝月曜 04:40 の週の整理/);
+  assert.equal(st({ ...green, kbDigest: { ...g, oldestPendingAt: new Date(NOW - 7.5 * 86_400_000).toISOString() } }, K).state, "ok", "8日までは緑（週1回の整理の間）");
+  assert.equal(st({ ...green, kbDigest: { ...g, pending: 300, unmatchedP1: 80 } }, K).state, "ok", "本数・分野に当たらない数では赤にしない");
+  assert.equal(st({ ...green, kbDigest: { ...g, missingAreas: ["費用"] } }, K).state, "bad");
+  assert.equal(st({ ...green, kbDigest: { ...g, badGeneratedAt: ["内覧"] } }, K).state, "bad");
+  assert.equal(st({ ...green, kbDigest: null }, K).state, "unknown"); assert.equal(st({ ...green, kbDigest: undefined }, K).state, "unknown");
+  assert.equal(KB_DIGEST_STALE_DAYS, 8, "週1回の整理＋1日の遅れ");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("switch_effect_loop") + 1, "輪の効きの行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W1"); assert.equal(row.ledgerItem, undefined, "赤は流れの点検の台帳の同期が1行作る（結ぶ行を持たない）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const kbDigest = await kbDigestFacts\(sb\)\.catch\(\(\) => null\)/.test(src) && /\n\s+kbDigest, \/\//.test(src), "collectFlowFacts の返す物に kbDigest が無い");
 });
 void (async () => {
   await reflectionReaderTest();
