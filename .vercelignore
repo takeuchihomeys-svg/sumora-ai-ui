@@ -11,3 +11,5 @@ scripts/.replay-out
 scripts/brain-exam/results
 *.log
 tsconfig.tsbuildinfo
+# 2026-12-25 統括役: problems.json などの控え（.bak・未追跡・exam-night で 281MB）を上げない（上げる一覧が 300MB を超えて exam-conductor-remote の試験が落ちた）
+scripts/brain-exam/*.bak*
