@@ -7,7 +7,7 @@
 //   スイッチ APPEAL_EFFECT_STUCK_LINE（既定 off・段階の名簿・画面からも読まれ得るので globalThis.__switchStagedOn の口）。
 //   印は書き手の印 appeal_effect_stuck（writer-mark・brain-exam の row.writerMarks）。申込以降の会話には使わない（呼ぶ側で外す）
 import type { LedgerEntry } from "./action-ledger";
-import { ACTION_KINDS, reactionGroupOf } from "./relation-meters";
+import { ACTION_KINDS, actionSendsOf, type MeterMsg } from "./relation-meters";
 import { noteWriterMark } from "./writer-mark";
 
 type Env = Record<string, string | undefined>;
@@ -17,25 +17,25 @@ export const appealEffectStuckLineOn = (env: Env = typeof process !== "undefined
   return g ? g("APPEAL_EFFECT_STUCK_LINE", env, { kind: "off" }) : (env.APPEAL_EFFECT_STUCK_LINE ?? "").trim().toLowerCase() === "on";
 };
 
-type Msg = { sender: string; createdAt?: string | null };
+// msgs の本文（text）は手の後のお客様の通の分け直しに使う（2026-12-26・無い呼び方は空の文として分ける＝台帳 ⑦ と同じ）
+type Msg = MeterMsg;
 const ms = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
 export type EffectStuck = { kind: string; ja: string; run: number; stopped: number; silent: number; other: number };
 
 /** こちらの一番新しい手の種類が、直近 minRun 回続けて進まなかったか（純関数）。進まなかった＝止まった・返事なし・その他 */
 export function effectStuckOf(i: { entries: readonly LedgerEntry[]; msgs: readonly Msg[]; minRun?: number }): EffectStuck | null {
   const minRun = i.minRun ?? 2;
-  const cust = i.msgs.filter((m) => m.sender === "customer" && Number.isFinite(ms(m.createdAt))).map((m) => ms(m.createdAt)).sort((a, b) => a - b);
   const kinds = new Map(ACTION_KINDS.map((a) => [a.kind, a.ja]));
   const done = i.entries.filter((e) => kinds.has(e.kind) && e.status === "done" && Number.isFinite(ms(e.at))).sort((x, y) => ms(x.at) - ms(y.at));
   const last = done[done.length - 1];
   if (!last) return null;
-  const all = done.filter((e) => e.kind === last.kind);
-  // 間にお客様の通が無い同じ種類の手は1回の送り（relation-meters.actionEffectOf と同じ）
-  const sends = all.filter((e, k) => { const nx = all[k + 1]; return !nx || cust.some((c) => c > ms(e.at) && c <= ms(nx.at)); });
+  // 2026-12-26 作業員W2（統括役の決め②・#878 ④・正本1つ）: 送りのまとめ（間にお客様の通が無い同じ種類の手は1回の送り）と手の反応は
+  //   relation-meters.actionSendsOf（actionEffectOf と同じ関数）。台帳 ⑦ の none でもお客様が返していた手は、その通で分け直す（返事なしの誤りを消す）
+  const sends = actionSendsOf({ entries: i.entries, msgs: i.msgs, kind: last.kind });
   if (sends.length < minRun) return null;
   let run = 0, stopped = 0, silent = 0, other = 0;
   for (let k = sends.length - 1; k >= 0; k--) {
-    const g = reactionGroupOf(sends[k].customerReactionAfter);
+    const g = sends[k].group;
     if (g === "進んだ") break;
     run++; if (g === "止まった") stopped++; else if (g === "返事なし") silent++; else other++;
   }

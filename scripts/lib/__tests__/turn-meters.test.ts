@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnBurstEffectOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
+import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
 import { backdataOf, backdataSrcOf } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../../../app/lib/action-ledger";
@@ -110,7 +110,7 @@ t("照らす札: 作業員D の区切りと同じ線で札にする（数の中�
   const g = meterFactsOf({ ...m, progress: null, acts: [], trust: { ...m.trust, kept: 0, late: 0, open: 0, reply_med_min: null, deep: [] } });
   assert.equal("①申込まで残り" in g, false); assert.equal(g["②約束の遅れ・期日過ぎ"], "約束なし"); assert.equal(g["②返事の速さ（中央）"], "不明"); assert.equal("④手の後に進んだ割合" in g, false);
 });
-t("④の返事なしの訳: 間にスタッフの別の通が入った手・お客様の通がまだ無い手を分ける（メーターの数は今まで通り）", () => {
+t("④の返事なしの訳: 間にスタッフの別の通が入った手・お客様の通がまだ無い手を分ける（メーターは直した数え方＝turn-meters@2）", () => {
   const w0 = turnSilentWhyOf(base)!;
   assert.deepEqual(w0, { n: w0.n, moved: w0.moved, silent: 0, noCustomerYet: 0, staffBetween: 0, other: 0 }, "返事が来た手は返事なしにしない");
   assert.ok(w0.n >= 1 && w0.moved >= 1, `手 ${w0.n}・進んだ ${w0.moved}`);
@@ -118,19 +118,20 @@ t("④の返事なしの訳: 間にスタッフの別の通が入った手・お
   const burst: TurnMetersInput = { ...base, msgs: [...msgs.slice(0, 5), { sender: "staff", text: "ご不明点があればお気軽にどうぞ", atMs: T0 + D + 30 * 60_000 }, msgs[5]] };
   const wb = turnSilentWhyOf(burst)!, mb = turnMetersOf(burst)!;
   assert.ok(wb.silent >= 1 && wb.staffBetween === wb.silent && wb.noCustomerYet === 0, JSON.stringify(wb));
-  assert.equal(mb.acts.reduce((s, a) => s + a.silent, 0), wb.silent, "メーターの返事なしと同じ数");
-  // 送信の時点でまだお客様の通が無い（物件を送った 1時間後の番）
+  // 2026-12-26（統括役の決め②）: メーターの ④ は台帳の none でもお客様の通がある手をその通で分け直す＝前向きな返事は進んだ・返事なしにしない
+  assert.equal(mb.acts.reduce((s, a) => s + a.silent, 0), 0, "メーターは台帳の決まりの返事なしを数えない");
+  assert.equal(mb.acts.reduce((s, a) => s + a.moved, 0), turnMetersOf(base)!.acts.reduce((s, a) => s + a.moved, 0), "間の通が無い時と同じく進んだ");
+  // 送信の時点でまだお客様の通が無い（物件を送った 1時間後の番）＝台帳もメーターも返事なし
   const wp = turnSilentWhyOf({ ...base, sendMs: T0 + D + H })!;
   assert.ok(wp.silent >= 1 && wp.noCustomerYet === wp.silent && wp.staffBetween === 0, JSON.stringify(wp));
+  assert.equal(turnMetersOf({ ...base, sendMs: T0 + D + H })!.acts.reduce((s, a) => s + a.silent, 0), wp.silent, "まだ返事が無い手だけ返事なし");
   assert.equal(turnSilentWhyOf({ ...base, postApply: true }), null);
-  // 直した数え方の試し: 続けて送った手も次のお客様の通への反応にする（前向きな返事＝進んだ）・まだ返事が無い手だけ返事なし
-  const bb = turnBurstEffectOf(burst)!;
-  assert.ok(bb.reclassified === wb.staffBetween && bb.silent === 0 && bb.moved >= 1, JSON.stringify(bb));
-  const b0 = turnBurstEffectOf(base)!;
-  assert.equal(b0.reclassified, 0, "台帳が反応を付けた手はそのまま");
-  assert.equal(b0.moved, turnMetersOf(base)!.acts.reduce((s, a) => s + a.moved, 0));
-  const bp = turnBurstEffectOf({ ...base, sendMs: T0 + D + H })!;
-  assert.ok(bp.silent >= 1 && bp.reclassified === 0, JSON.stringify(bp));
+});
+t("④の数え方は1つの正本（relation-meters.actionSendsOf）を呼ぶ・試しの関数は残っていない", () => {
+  const code = readFileSync(join(__dirname, "..", "turn-meters.ts"), "utf8").split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
+  assert.ok(code.some((l) => /actionSendsOf\(\{ entries: a0\.ledger\.entries, msgs: a0\.mm, kind: k\.kind \}\)/.test(l)), "turnSilentWhyOf が正本の手の選び方を使っていない");
+  assert.ok(!code.some((l) => /classifyCustomerResponse|turnBurstEffectOf/.test(l)), "分け直しを台本の側でもう1つ持っている");
+  assert.equal(TURN_METERS_VERSION, "turn-meters@2");
 });
 t("学ばない並びの点: 設計の向き（近い・守った・速い・温かい・進んだ・内覧済みほど大きい）・数の無い所は null", () => {
   const m: TurnMeters = {

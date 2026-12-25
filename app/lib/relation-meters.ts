@@ -3,7 +3,10 @@
 //   重みは付けない＝「高い・低い」を決めない。数（守った約束・返事の速さ・深い質問・手の後の反応）だけを出し、
 //   重みは deal_outcomes で申込に届いた合図を照らして決める（#878 ③・人の勘で決めない）。申込以降の会話には使わない（呼ぶ側で外す）。
 //   材料: 行動台帳（action-ledger の entries＝約束の履行 fulfilledBy・手の後の最初の反応 customerReactionAfter）と会話の通。
-import type { LedgerEntry, LedgerKind } from "./action-ledger";
+//   2026-12-26 作業員W2（統括役の決め②・台帳 #878）: ④の手の反応は actionSendsOf（下）が正本。台帳 ⑦ の反応が none でも手の後にお客様の通があれば、
+//   その最初の通で分け直す（返事なしの誤りだけ消す・台帳 ⑦ の決まりは変えない）。作業員A の effectStuckOf と scripts の turn-meters も同じ関数を呼ぶ。
+import { staffKindOf, type LedgerEntry, type LedgerKind } from "./action-ledger";
+import { analyzeSubstance, classifyCustomerResponse, type StaffTurn } from "./reply-context";
 
 export type MeterMsg = { sender: string; text?: string | null; createdAt?: string | null };
 const ms = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
@@ -89,21 +92,53 @@ export function reactionGroupOf(r: string | null | undefined): "進んだ" | "�
   if (r === "concern" || r === "decline" || r === "property_pass") return "止まった";
   return "その他";
 }
+
+/** お客様の通（時刻順・本文は手の反応の分け直しにだけ使う・返さない） */
+type CustMsg = { t: number; text: string };
+const customerMsgsOf = (msgs: readonly MeterMsg[]): CustMsg[] =>
+  msgs.filter((m) => m.sender === "customer" && Number.isFinite(ms(m.createdAt))).map((m) => ({ t: ms(m.createdAt), text: m.text ?? "" })).sort((a, b) => a.t - b.t);
+/**
+ * ④ 手1つの反応（2026-12-26 作業員W2・台帳 #878・統括役の決め②「返事なしの誤りだけ消す」）:
+ *   台帳 ⑦ の customerReactionAfter はそのまま読む。none でも手の後にお客様の通があれば、その最初の通を ⑦ と同じ分け方
+ *   （analyzeSubstance → classifyCustomerResponse・手の種類は staffKindOf）でこの手への反応にする＝間にスタッフの別の通があっても。
+ *   近い過去の番の表（979番）で none の 971 が全部「お客様の通の前にスタッフの別の通（手から3分より後）」だった。本番のお客様の1会話で見た 10件は、
+ *   間の通の多くが同じ AIX の続きの通（送ってから2〜5分・台帳の窓 3分の外）。⑦ は「最後のスタッフの通への反応」の決まりで返信の材料にはそれで良いが、
+ *   ④は「手への反応」を数える＝目的が違う。⑦ の決まりは変えない（メーターの側で数え直す）。お客様の通がまだ無い手だけが返事なし（none）
+ */
+function reactionWith(e: LedgerEntry, cust: readonly CustMsg[]): string {
+  const r = e.customerReactionAfter;
+  if (r && r !== "none") return r;
+  const t = ms(e.at);
+  const c = Number.isFinite(t) ? cust.find((x) => x.t > t) : undefined;
+  if (!c) return "none";
+  const staffTurn: StaffTurn = { kind: staffKindOf(e) ?? "other", source: "ledger", evidence: e.evidence };
+  return classifyCustomerResponse(analyzeSubstance(c.text, undefined, { staffAskedQuestion: e.kind === "question_asked" }), staffTurn).kind;
+}
+export type ActionSend = { e: LedgerEntry; atMs: number; reaction: string; group: ReturnType<typeof reactionGroupOf> };
+// 2026-11-30 照らし（bfde8950・72dd34a6）: 間にお客様の通が無い同じ種類の手は1回の送り（反応は後の方）
+function sendsWith(entries: readonly LedgerEntry[], kind: LedgerKind, cust: readonly CustMsg[]): ActionSend[] {
+  const all = entries.filter((e) => e.kind === kind && e.status === "done" && Number.isFinite(ms(e.at))).sort((x, y) => ms(x.at) - ms(y.at));
+  const es = all.filter((e, k) => { const nx = all[k + 1]; return !nx || cust.some((c) => c.t > ms(e.at) && c.t <= ms(nx.at)); });
+  return es.map((e) => { const reaction = reactionWith(e, cust); return { e, atMs: ms(e.at), reaction, group: reactionGroupOf(reaction) }; });
+}
+/** ④ の数え方の正本: 種類 kind の打った手を送りにまとめ、送りごとの反応と分けを付ける（時刻順）。actionEffectOf・作業員A の effectStuckOf・scripts/lib/turn-meters が呼ぶ */
+export function actionSendsOf(i: { entries: readonly LedgerEntry[]; msgs: readonly MeterMsg[]; kind: LedgerKind }): ActionSend[] {
+  return sendsWith(i.entries, i.kind, customerMsgsOf(i.msgs));
+}
+
 export type ActionEffectRow = { kind: LedgerKind; ja: string; n: number; moved: number; stopped: number; silent: number; other: number; replyMedianMin: number | null };
 export function actionEffectOf(i: { entries: readonly LedgerEntry[]; msgs: readonly MeterMsg[] }): ActionEffectRow[] {
-  const cust = i.msgs.filter((m) => m.sender === "customer" && Number.isFinite(ms(m.createdAt))).map((m) => ms(m.createdAt)).sort((a, b) => a - b);
+  const cust = customerMsgsOf(i.msgs);
   const out: ActionEffectRow[] = [];
   for (const a of ACTION_KINDS) {
-    // 2026-11-30 照らし（bfde8950・72dd34a6）: 間にお客様の通が無い同じ種類の手は1回の送り（反応は後の方）
-    const all = i.entries.filter((e) => e.kind === a.kind && e.status === "done" && Number.isFinite(ms(e.at))).sort((x, y) => ms(x.at) - ms(y.at));
-    const es = all.filter((e, k) => { const nx = all[k + 1]; return !nx || cust.some((c) => c > ms(e.at) && c <= ms(nx.at)); });
+    const es = sendsWith(i.entries, a.kind, cust);
     if (!es.length) continue;
     const row: ActionEffectRow = { kind: a.kind, ja: a.ja, n: es.length, moved: 0, stopped: 0, silent: 0, other: 0, replyMedianMin: null };
     const gaps: number[] = [];
-    for (const e of es) {
-      const g = reactionGroupOf(e.customerReactionAfter);
+    for (const s of es) {
+      const g = s.group;
       if (g === "進んだ") row.moved++; else if (g === "止まった") row.stopped++; else if (g === "返事なし") row.silent++; else row.other++;
-      if (g !== "返事なし") { const t = ms(e.at); const nx = cust.find((c) => c > t); if (nx != null) gaps.push(Math.round((nx - t) / 60_000)); }
+      if (g !== "返事なし") { const nx = cust.find((c) => c.t > s.atMs); if (nx != null) gaps.push(Math.round((nx.t - s.atMs) / 60_000)); }
     }
     row.replyMedianMin = median(gaps);
     out.push(row);
