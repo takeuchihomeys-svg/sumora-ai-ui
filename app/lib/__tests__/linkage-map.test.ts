@@ -46,7 +46,10 @@ const sw = (vals: Record<string, string>) => (name: string) => switchStateOf(nam
 t("状態: 親が off・読む側が off・欄が全部空・空が多い・つながっている・onWhen", () => {
   assert.equal(rowStatus(row({ switches: ["A"] }), sw({ A: "off" }), {}).status, "parent_off");
   assert.equal(rowStatus(row({ readerSwitches: ["B"] }), sw({ B: "off" }), { "x.y": { rate: 1, n: 3 } }).status, "broken");
-  assert.equal(rowStatus(row({}), sw({}), { "x.y": { rate: 0, n: 5 } }).status, "broken");
+  // 2026-12-26 統括役: 12/25 の #992（統括役の決め (d)・c3f9a04e4）で meta の行は分母が LINKAGE_MIN_DENOM（6）番未満なら「数が少ない」になった。
+  //   前の行（n 5 で broken）は、その上の既定のファイルの落ち（12/10 から）に隠れて直されていなかった＝5 番は few・切れは 6 番以上で全部空
+  assert.equal(rowStatus(row({}), sw({}), { "x.y": { rate: 0, n: 5 } }).status, "few");
+  assert.equal(rowStatus(row({}), sw({}), { "x.y": { rate: 0, n: 10 } }).status, "broken");
   assert.equal(rowStatus(row({}), sw({}), { "x.y": { rate: 0.1, n: 10 } }).status, "sparse");
   assert.equal(rowStatus(row({}), sw({}), { "x.y": { rate: 0.8, n: 10 } }).status, "connected");
   assert.equal(rowStatus(row({ switches: ["T"], onWhen: { T: ["on"] } }), sw({ T: "log" }), {}).status, "parent_off");

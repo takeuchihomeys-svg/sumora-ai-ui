@@ -14,6 +14,7 @@ import {
   cleanPlaybookName,
   normalizePlaybookSteps,
 } from "../action-playbook";
+import { AUTO_RULES } from "../auto-procedure-rules";
 
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
@@ -52,10 +53,18 @@ assert(
   (pb.extra_guides.find((g) => g.id === "clear")?.steps.length || 0) >= 5,
   "clear guide has fine steps (>=5)",
 );
-assert(
-  pb.extra_guides.find((g) => g.id === "clear")!.steps.some((t) => /名前付き|1つずつ言う/.test(t)),
-  "clear guide names grasp",
-);
+// 2026-12-26 統括役: 12/07 の 2.8.333 で ③ の手の「名前付きで空か」の文が秒の鎖の文に変わった。名前付きの把握は付いた決まり
+//   clear_detail_grasp が持つ（clear-detail-grasp.test.ts と同じ見方）＝手の文か、付いた決まりの文のどちらかにあればよい
+{
+  const cg = pb.extra_guides.find((g) => g.id === "clear")!;
+  const cgRules = PLAYBOOK_EXTRA_GUIDES.find((g) => g.id === "clear")?.rules ?? [];
+  const namedRule = AUTO_RULES.find((r) => r.id === "clear_detail_grasp");
+  assert(
+    cg.steps.some((t) => /名前付き|1つずつ言う/.test(t)) ||
+      (cgRules.includes("clear_detail_grasp") && /名前付き/.test(String(namedRule?.text ?? "")) && cg.steps.some((t) => /空を確かめる|reset_empty_check/.test(t))),
+    "clear guide names grasp（手の文か、付いた決まり clear_detail_grasp）",
+  );
+}
 
 const search = pb.scenes.find((s) => s.scene === "search");
 assert(!!search, "search scene");

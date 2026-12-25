@@ -83,7 +83,14 @@ console.log("■ 外す側: 抜け点検（配線）");
   orderIn(body, "_guideLikeAfterClearCheck", "clear_then_fill", "after→then_fill");
   const clearG = PLAYBOOK_EXTRA_GUIDES.find((g) => g.id === "clear")!;
   assert(clearG.steps.length >= 5, "clear手>=5");
-  assert(clearG.steps.some((t) => /名前付き|1つずつ言う/.test(t)), "clear名前");
+  // 2026-12-26 統括役: 12/07 の 2.8.333 で ③ の手の「名前付きで空か」の文が秒の鎖の文に変わった。名前付きの把握は付いた決まり
+  //   clear_detail_grasp が持つ（clear-detail-grasp.test.ts と同じ見方）＝手の文か、付いた決まりの文のどちらかにあればよい
+  const namedRule = AUTO_RULES.find((r) => r.id === "clear_detail_grasp");
+  assert(
+    clearG.steps.some((t) => /名前付き|1つずつ言う/.test(t)) ||
+      (clearG.rules.includes("clear_detail_grasp") && /名前付き/.test(String(namedRule?.text ?? "")) && clearG.steps.some((t) => /空を確かめる|reset_empty_check/.test(t))),
+    "clear名前（手の文か、付いた決まり clear_detail_grasp）",
+  );
   console.log("  ✓ 外す配線・手順書 clear 手に抜けなし");
 }
 

@@ -10,13 +10,22 @@ import {
   buildPlaybook,
 } from "../action-playbook";
 import { AUTO_RULES } from "../auto-procedure-rules";
+import { branchesOf } from "../loop-flow-map";
 
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
 }
 
 assert(PLAYBOOK_BUILD_V >= 8, "build_v >= 8");
-assert(PLAYBOOK_LIST_AD_SORT_STEPS.length === 8, "①〜④の AD 手＋④の1〜3（場合分け）＋⑤客完了→リセット");
+// 2026-12-26 統括役（全部の試験の晩・main で落ちていた）: 手の数を 8（④の場合分けが3つの頃）で決め打ちしていた。
+//   2.8.360 で ④の4（検索後に物件取得が始まらない＝0件・acquire_timeout_no_rows）が流れの地図に入って 9 になった。
+//   ④から先は地図（loop-flow-map.ts の list_press の分かれ道）から作る決まり（2026-11-27 竹内さん）なので、数も地図から決める:
+//   ①②③（並べ替え）＋④（物件取得）＋④の場合分け（地図の分かれ道の数）＋⑤客完了→リセット
+const listBranches = branchesOf("list_press").length;
+assert(listBranches >= 3, "④の場合分けは3つ以上（全部送付済み・次頁も・0件）");
+assert(PLAYBOOK_LIST_AD_SORT_STEPS.length === 3 + 1 + listBranches + 1, "①〜③の AD 手＋④＋④の場合分け（地図の分かれ道の数）＋⑤客完了→リセット");
+assert(PLAYBOOK_LIST_AD_SORT_STEPS.filter((s) => /^④の\d/.test(s)).length === listBranches, "④の k は地図の分かれ道の数だけ（通し番号にしない）");
+assert(/^⑤客完了/.test(PLAYBOOK_LIST_AD_SORT_STEPS[PLAYBOOK_LIST_AD_SORT_STEPS.length - 1]), "最後は⑤客完了（合流）");
 assert(PLAYBOOK_LIST_AD_SORT_STEPS[0].includes("並べ替え"), "step1");
 assert(PLAYBOOK_LIST_AD_SORT_STEPS[1].includes("AD"), "step2");
 assert(PLAYBOOK_LIST_AD_SORT_STEPS[2].includes("高→低"), "step3");

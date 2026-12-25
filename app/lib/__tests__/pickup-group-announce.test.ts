@@ -99,7 +99,8 @@ console.log("\n■ 配線（merge-pdfs・まとめの完了）");
   const root = join(__dirname, "..", "..", "..");
   const mp = readFileSync(join(root, "app/api/merge-pdfs/route.ts"), "utf8");
   t("merge-pdfs: 送る前に groupNoticePlan で決める", /groupNoticePlan\(\{ sendToLine: !!send_to_line, brainMode: brain_mode, staffMode: staff_mode, hasCustomer: !!resolvedCustomerId/.test(mp));
-  t("merge-pdfs: 検索のたびの送信は perSearch の時だけ", /if \(notice\.perSearch\) await pushLineMessage\(groupId, lineText\)/.test(mp));
+  // 2026-12-26 統括役: 12/20 の 326d7fd79（merge-pdfs の時間の内訳）で送信が timer.time("line", () => …) に包まれた＝包みの有無のどちらでも読む
+  t("merge-pdfs: 検索のたびの送信は perSearch の時だけ", /if \(notice\.perSearch\) await (?:timer\.time\("line", \(\) => )?pushLineMessage\(groupId, lineText\)/.test(mp));
   t("merge-pdfs: 記録に印を渡す", /groupNotice: notice\.deferred \? "deferred" : null/.test(mp));
   t("merge-pdfs: 記録できなかった時は今まで通り送る", /rec\.groupNotice !== "deferred"\)\) await fallbackPush/.test(mp) && /fallbackPush\("record_throw"\)/.test(mp));
   const pc = readFileSync(join(root, "app/lib/pickup-complete-server.ts"), "utf8");

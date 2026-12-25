@@ -64,5 +64,5 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   SITUATION_WRITER_TIMELINE_PROMISES: "off",
   TASK_RESULT_FROM_AIX: "on",
   TURN_AIMS_AFTER: "on",
-  TURN_READ: "log",
+  TURN_READ: "log", // 読み方が割れている
 };
