@@ -109,3 +109,22 @@ export function branchSweep(samples: ReadonlyArray<BranchSample>, days: readonly
   }
   return out;
 }
+
+// ── 竹内さんの全部の記録（W2 の exam-cache/full-record・7/11〜・竹内さん本人の番）で同じ分かれ道を当てる（統括役 12/24「質の物差しは全部の記録で」feedback_all_history_not_window）
+//   見張り（line_watch_turns）の直近の外れはほとんど従業員の番＝竹内さんの決めの物差しには竹内さん本人の番を使う。
+//   番の手（act）と72時間の後の手（turn-outcomes の near72.next）から「見積書と物件確認したのどちらを先に押したか」を読む（返信の約束はその前に挟まってよい・7b18f795・ce45f2ac）
+
+/** 費用の番（W2 の全部の記録の印: 合図に「費用を気にする」か場面が cost） */
+export function isCostTurn(r: { signal?: unknown; scene?: unknown }): boolean {
+  return (Array.isArray(r.signal) && r.signal.includes("費用を気にする")) || r.scene === "cost";
+}
+export type NearAct = { act: string; h: number };
+/** その番の手（h=0）と72時間の後の手のうち、最初の 見積書／物件確認した（どちらも無ければ null）。返信や別の AIX は飛ばす */
+export function firstEstimateCheckOf(act: string, next: ReadonlyArray<NearAct> | null | undefined, withinH = 72): { aix: "estimate_sheet" | "property_check_result"; h: number } | null {
+  const seq: NearAct[] = [{ act, h: 0 }, ...[...(next ?? [])].filter((x) => Number.isFinite(x.h) && x.h >= 0 && x.h <= withinH).sort((a, b) => a.h - b.h)];
+  for (const x of seq) {
+    if (x.act === "aix:estimate_sheet") return { aix: "estimate_sheet", h: x.h };
+    if (x.act === "aix:property_check_result") return { aix: "property_check_result", h: x.h };
+  }
+  return null;
+}

@@ -4,7 +4,7 @@
 //   本番の新しさの名簿（brain-core・stale-material）が変わったら止まる・出来事の名が customer-state に実在するか・線の表（誤って変える数）・夜の台本の形
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { estimateBranchOf, freshAgeDays, lastStaffTextOf, ageBucketOf, branchSweep, FRESH_VARIANTS, FRESH_VARIANT_KINDS, BRANCH_FRESH_DAYS, BRANCH_CHECK_FIRST, BRANCH_NOTE, ESTIMATE_BRANCHES, AGE_BUCKETS, type BranchRoom, type BranchSample } from "../estimate-check-branch";
+import { estimateBranchOf, freshAgeDays, lastStaffTextOf, ageBucketOf, branchSweep, isCostTurn, firstEstimateCheckOf, FRESH_VARIANTS, FRESH_VARIANT_KINDS, BRANCH_FRESH_DAYS, BRANCH_CHECK_FIRST, BRANCH_NOTE, ESTIMATE_BRANCHES, AGE_BUCKETS, type BranchRoom, type BranchSample } from "../estimate-check-branch";
 import { focusedEstimateCheckFirst, ESTIMATE_FRESH_DAYS } from "../../../app/lib/estimate-check-first";
 
 let pass = 0, fail = 0;
@@ -91,6 +91,13 @@ t("分かれ道は全部、先の手と注を持つ", ESTIMATE_BRANCHES.every((b
   t("線の表: 数え方×日数の全部の組を出す（3×2＝6行）", branchSweep(samples, [5, 7]).length === 6);
 }
 
+// ── 竹内さんの全部の記録（費用の番・最初の 見積書／物件確認した）
+t("費用の番: 合図「費用を気にする」か場面 cost", isCostTurn({ signal: ["費用を気にする", "比べている"] }) && isCostTurn({ scene: "cost", signal: ["その他"] }) && !isCostTurn({ signal: ["その他"], scene: "ack" }) && !isCostTurn({ signal: "費用を気にする" }));
+t("最初の見積書／物件確認した: その番の AIX が先", JSON.stringify(firstEstimateCheckOf("aix:estimate_sheet", [{ act: "aix:property_check_result", h: 1 }])) === JSON.stringify({ aix: "estimate_sheet", h: 0 }));
+t("最初の見積書／物件確認した: 返信の約束の後の72時間から（時刻の順に並べ直す）", JSON.stringify(firstEstimateCheckOf("reply:promise", [{ act: "aix:estimate_sheet", h: 30 }, { act: "aix:property_check_result", h: 5 }])) === JSON.stringify({ aix: "property_check_result", h: 5 }));
+t("最初の見積書／物件確認した: 別の AIX は飛ばす・72時間より後と負の時刻は数えない", firstEstimateCheckOf("reply:answer", [{ act: "aix:viewing_invite", h: 2 }, { act: "aix:estimate_sheet", h: 80 }, { act: "aix:estimate_sheet", h: -1 }]) === null);
+t("最初の見積書／物件確認した: 72時間ちょうどは数える", firstEstimateCheckOf("reply:promise", [{ act: "aix:estimate_sheet", h: 72 }])?.aix === "estimate_sheet");
+
 // ── 夜の台本の形（読むだけ・本文と物件名を出さない・昼は止まる）
 {
   const s = src("scripts/audit-estimate-check-branch.ts");
@@ -101,6 +108,7 @@ t("分かれ道は全部、先の手と注を持つ", ESTIMATE_BRANCHES.every((b
   const logs = s.split(/\r?\n/).filter((l) => /console\.(log|error)\(/.test(l));
   t("台本: 出す行に本文・物件名・建物の鍵を入れない（.text／.name／property_name／building_key を console に渡さない）", logs.length > 5 && logs.every((l) => !/\.text\b|\.name\b|property_name|building_key|focusName/.test(l)), logs.filter((l) => /\.text\b|\.name\b|property_name|building_key|focusName/.test(l)).map((l) => l.trim().slice(0, 80)));
   t("台本: DB に書かない（insert・upsert・update・delete が無い）", !/\.(insert|upsert|update|delete)\(/.test(s));
+  t("台本: 全部の記録は費用の番の最初の見積書／物件確認したを読み、竹内さんの最初の通の5秒前で切り、頭8字が1つに決まらない会話は数えない", s.includes("isCostTurn(t)") && s.includes("firstEstimateCheckOf(t.act") && s.includes("Date.parse(x.t.at) - 5_000") && /\.length === 1\)/.test(s) && s.includes("id.like.${p}*"));
 }
 
 console.log(`estimate-check-branch: ${pass} pass / ${fail} fail`);
