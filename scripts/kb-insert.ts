@@ -9,6 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import * as fs from "fs";
 import { embedKbRows, neighborsOf } from "../app/lib/design-knowledge-rag-server";
 import { sceneTagsToAdd } from "./kb-scene-tag";
+import { entrySceneTags, SCENE_NAMES_JA } from "./lib/kb-scene-estimate";
 import { inferPriority, normalizeTags, ownerDecisionFloor, P0_TAG, PRIORITY_LABEL, planP0Insert, type KbPriority } from "../app/lib/design-knowledge-priority";
 import { mojibakeFields, isDraftKbRow } from "../app/lib/design-knowledge-curation";
 
@@ -94,6 +95,15 @@ async function main() {
     autoParent.push(plan.autoParent);
     if (plan.note) console.log(`  🌳 ${plan.note}: ${String(row.title).slice(0, 50)}`);
     if (plan.askOwner) ownerDrafts.push(`- 【P0 にするか】「${String(row.title).slice(0, 70)}」を札「${P0_TAG}」で入れようとした。P0 の木（親5本）に合わせて子 P1 で入れた。新しい親（6本目）にするか、どれかの親と入れ替えるかは竹内さんへ。推奨: 子 P1 のまま`);
+  }
+  // 2026-12-25 作業員W1（台帳 #506 ①入口の根）: 題の型（上の sceneTagsToAdd）に当たらない返信・AIX の決まり（P0/P1）は、題の AIX の名と機能の札の表
+  //   （scripts/lib/kb-scene-estimate.ts）でも場面を推定して札を足す。それでも推定できない行は入れるが ⚠ を出す（決めの記録は止めない＝CLAUDE.md 7）。
+  //   12/25 の本番: 直近30日に入った返信・AIX の決まり 203行のうち 84行（41%）が札なし・直近7日の36行は全部この入口（33行が題【決定】）。
+  //   札なしの行は週の整理の「同じ場面の P0/P1 の食い違い」の組に入らず、第2の竹内の記録の場面も空になる
+  for (const row of rows) {
+    const es = entrySceneTags({ title: String(row.title), tags: (row.tags as string[] | undefined) ?? [], priority: Number(row.priority) });
+    if (es.add.length) { row.tags = [...((row.tags as string[] | undefined) ?? []), ...es.add]; console.log(`  場面を推定（題の AIX の名・機能の札）: ${es.add.join("・")} — 違えば JSON の tags に 場面:〇〇 を書く: ${String(row.title).slice(0, 50)}`); }
+    else if (es.warn) console.log(`  ⚠ 場面が推定できない返信・AIX の決まり（札なしで入る）: JSON の tags に 場面:〇〇（${SCENE_NAMES_JA}）か 場面:その他 を書いて入れ直すと kb.ts --scene と週の整理の食い違いの点検に入る（後で埋める: scripts/kb-scene-fill.ts）: ${String(row.title).slice(0, 50)}`);
   }
   let { data, error } = await sb.from("system_design_thinking").insert(rows).select("id");
   if (error && /priority/.test(error.message)) {

@@ -1,4 +1,4 @@
-// scripts/reply-miss-chain.ts — 返信の一致の外れ（竹内さんの番）を「最初に切れたつなぎ」で数える夜の台本（台帳 #1722・LLM 0・DB に書かない・本文を出さない）
+// scripts/reply-miss-chain.ts — 返信の一致の外れ（竹内さんの番）を「最初に切れたつなぎ」で数える夜の台本（台帳 #1722・LLM 0・DB は --write の時だけ quality_daily に数を書く・本文を出さない）
 //
 // 2026-12-25 作業員W1（統括役 12/25 08:25「返信の一致の外れを最初に切れたつなぎで数える…全部の記録で切れ目の件数の多い順に台帳へ」・KB f4aa3d24 ④）:
 //   つなぎと順・切れの決め方は scripts/lib/reply-miss-chain.ts（純関数）。
@@ -16,13 +16,17 @@
 // 実行（夜 22〜8時だけ・--force-day は統括役の OK の時だけ）:
 //   npx tsx --env-file=.env.local scripts/reply-miss-chain.ts --rc=<dir> --miss=<jsonl> [--rc-ruler=now|next] [--root=<jsonl>] [--days=0] [--recent=28] [--json=<file>] [--examples=3]
 //   --rc-ruler: 差の層をどちらの物差しで読むか（既定 now＝今の数え・next＝出口の控えを1文ずつ・書き手の書き直しは gen）。写しの主の物差しと違う時は写しの cmp（違った番だけ載る）を読む
+//   --write（2026-12-25 W1・台帳 #1722 ②・統括役「quality_daily root_chain:* と LINKS へ足してよい（記録だけ）」）: 最初に切れたつなぎの数を quality_daily に書く
+//     （root_chain:all・root_chain:<つなぎ>・直近 --recent 日は :28d のように付ける・scope takeuchi・晩の鍵の日＝nightKeyOf）。行の形は lib の chainQualityRows。
+//     書くのは 今の物差し（--rc-ruler=now）・全部の記録（--days なし）・点検に問題が無い時だけ（ほかは「書かない:」と出して数えは並べる）。朝の切れ目の物差し（link-break-metrics の ③ 統括→ブレイン）が読む
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { verdictsOfRuler } from "./lib/root-cause-ruler";
 import type { RootRuler } from "../app/lib/root-cause-diff";
-import { chainOf, chainLines, chainTally, checkChain, rankLinks, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
+import { chainOf, chainLines, chainTally, checkChain, rankLinks, chainQualityRows, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
+import { nightKeyOf } from "./lib/quality-chain-health";
 import { focusOfTakeuchiTurn, FOCUS_KINDS } from "../app/lib/conductor-focus";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { classifyMiss, isTextMiss, type MissRow } from "../app/lib/line-watch-miss-cause";
@@ -30,7 +34,7 @@ import { classifyMiss, isTextMiss, type MissRow } from "../app/lib/line-watch-mi
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const has = (k: string) => process.argv.includes(`--${k}`);
 const RC = arg("rc"), MISS = arg("miss"), ROOT = arg("root"), JSON_OUT = arg("json"), RC_RULER = arg("rc-ruler") || "now";
-const DAYS = Number(arg("days") || 0), RECENT = Number(arg("recent") || 28), EXAMPLES = Number(arg("examples") || 3);
+const DAYS = Number(arg("days") || 0), RECENT = Number(arg("recent") || 28), EXAMPLES = Number(arg("examples") || 3), WRITE = has("write");
 const fail = (m: string): never => { console.error(`止めた: ${m}`); process.exit(1); };
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 const FOCUS_SET: ReadonlySet<string> = new Set(FOCUS_KINDS);
@@ -164,6 +168,19 @@ async function main() {
   if (sure.map(([l]) => l).join(",") !== ranked.map(([l]) => l).join(",")) console.log(`  判定の迷いを除くと: ${sure.map(([l, n], k) => `${k + 1}. ${CHAIN_LABEL[l]} ${n}`).join("・")}`);
   const bad = checkChain(outs, t);
   console.log(bad.length ? `点検の問題 ${bad.length}: ${bad.slice(0, 8).join("／")}` : "点検: 問題なし（最初の印の和＝番の数・最初は切れた中で一番上・切れはつなぎの順）");
+  // 2026-12-25 W1（#1722 ②）: quality_daily root_chain:*（記録だけ）。物差しを混ぜない・全部の記録の数だけ・壊れた数は残さない
+  if (WRITE) {
+    if (RC_RULER !== "now") console.log("書かない: --write は今の物差し（--rc-ruler=now）の時だけ（next は数えを並べるだけ＝物差しを混ぜない）");
+    else if (DAYS > 0) console.log("書かない: --write は全部の記録（--days なし）の時だけ（root_chain:all は全部の記録の数）");
+    else if (bad.length) console.log("書かない: 点検に問題がある（数えの形が壊れた数は残さない）");
+    else {
+      const day = nightKeyOf(Date.now());
+      const q = chainQualityRows(outs, { day, recentFromMs: recentFrom, recentDays: RECENT, ruler: RC_RULER, source: "scripts/reply-miss-chain.ts（#1722 ②）" });
+      const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
+      if (error) return fail(`quality_daily: ${error.message}`);
+      console.log(`quality_daily に ${q.length}行（${day}・root_chain:*・scope takeuchi）`);
+    }
+  }
   if (JSON_OUT) { writeFileSync(JSON_OUT, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "")); console.log(`番ごとの印 ${rows.length}行 → ${JSON_OUT}`); }
   if (bad.length) process.exit(1);
 }

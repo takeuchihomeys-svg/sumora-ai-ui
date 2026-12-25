@@ -177,6 +177,33 @@ export function checkChain(outs: ReadonlyArray<ChainOut>, tally: ChainTally): st
   return bad;
 }
 
+/**
+ * 2026-12-25 W1（台帳 #1722 ②・統括役 12/25 19:2x「quality_daily root_chain:* と LINKS へ足してよい（記録だけ）」）: 最初に切れたつなぎの数を quality_daily に残す行（純関数）。
+ *   scope は takeuchi（台本は竹内さんの番だけを数える）。窓は2つ: 全部の記録（接尾なし）と直近 recentDays 日（`:28d` のように付ける＝朝の切れ目の物差し LINKS が読む）。
+ *   root_chain:all … value＝外れの番・n＝外れの番・detail に最初の印ごとの数・どこかで切れた番・判定の迷い・重点の参考
+ *   root_chain:<つなぎ> … value＝最初にそこで切れた番・n＝外れの番（割合の分母）・detail に どこかで切れた番・うち判定の迷い・印の上位5（`つなぎ:` を外した名前）
+ *   切れが0のつなぎも書く（前の晩との差が読める）。例の id は書かない（数だけ）。物差し ruler は detail に残す（書くのは今の物差し now の時だけ＝台本が止める）
+ */
+export type ChainQualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
+export const CHAIN_QUALITY_VERSION = 1;
+export function chainQualityRows(outs: ReadonlyArray<ChainOut>, o: { day: string; recentFromMs: number; recentDays: number; ruler: string; source: string; scope?: string }): ChainQualityRow[] {
+  const scope = o.scope ?? "takeuchi";
+  const rows: ChainQualityRow[] = [];
+  const obj = <K extends string>(m: Map<K, number>) => Object.fromEntries([...m].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))));
+  const put = (suffix: string, xs: ReadonlyArray<ChainOut>, window: string) => {
+    const t = chainTally(xs, 0);
+    const base = { v: CHAIN_QUALITY_VERSION, ruler: o.ruler, window };
+    rows.push({ day: o.day, metric: `root_chain:all${suffix}`, scope, value: t.n, n: t.n, source: o.source, detail: { ...base, first: obj(t.first), any: obj(t.any), doubt: obj(t.doubt), focus_ref: { ...t.focusRef } } });
+    for (const l of CHAIN_LINKS) {
+      const keys = [...t.keys].filter(([w]) => w.startsWith(`${l}:`)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5).map(([w, n]) => [w.slice(l.length + 1), n] as const);
+      rows.push({ day: o.day, metric: `root_chain:${l}${suffix}`, scope, value: t.first.get(l) ?? 0, n: t.n, source: o.source, detail: { ...base, any: t.any.get(l) ?? 0, doubt: t.doubt.get(l) ?? 0, keys: Object.fromEntries(keys) } });
+    }
+  };
+  put("", outs, "all");
+  put(`:${o.recentDays}d`, outs.filter((x) => Date.parse(x.at) >= o.recentFromMs), `${o.recentDays}d`);
+  return rows;
+}
+
 /** 台帳の案の順（最初に切れたつなぎの件数の多い順・同じ数はつなぎの順）。sure＝判定の迷いの番を除いた数で並べる */
 export function rankLinks(t: ChainTally, sure = false): Array<readonly [ChainLink, number]> {
   return CHAIN_LINKS.map((l) => [l, (t.first.get(l) ?? 0) - (sure ? t.doubt.get(l) ?? 0 : 0)] as const)

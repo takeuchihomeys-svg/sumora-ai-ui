@@ -6,7 +6,11 @@
 //   ① ブレイン→文: ブレインの方向（手）がある送った例のうち、手が文で消えた例（quality_daily brain_dir_loss:all・n＝見た例・detail.turns＝消えた例・detail.gen_turns＝うち生成で）
 //   ② ブレイン→AIX: AIX のボタンかピッカーが竹内さんと違う番（quality_daily aix_match:all・n＝番・n − detail.hit・内訳 detail.button_miss／picker_miss）
 //   数えは晩の費用0の仕事（scripts/lib/exam-night-jobs.ts qualityChainNightSteps）。昨夜の数えが無い時は「⚠ 昨夜の数えが無い」・形が古い／行が無い時は数を作らない（作り話の数を出さない）。
-//   つなぎを足す時は LINKS に1行（同じ形の数・metric・読み方）。統括→ブレイン（重点が竹内さんと違う）は root-cause-diff の層（台帳 #1722）が出来たらここに足す
+//   つなぎを足す時は LINKS に1行（同じ形の数・metric・読み方）。
+//   ③ 統括→ブレイン（2026-12-25 W1・台帳 #1722 ②・統括役「quality_daily root_chain:* と LINKS へ足してよい（記録だけ）」）: 返信の一致の外れ（竹内さんの番・直近28日）のうち、
+//     最初に統括の重点で切れた番（重点 digest.fc が竹内さんの解剖の重点と違う・quality_daily root_chain:focus:28d・n＝外れの番・value＝最初に重点で切れた番・
+//     detail.any＝どこかで重点が切れた番・doubt＝うち判定の迷い）。書くのは scripts/reply-miss-chain.ts --write（今の物差し now・全部の記録の時だけ）＝今は W1 の晩の鎖。
+//     毎晩の費用0の仕事（qualityChainNightSteps）には入っていない（差の層の写し root-cause-diff と aix-miss-layers の json が要る）＝回らない晩は「⚠ 昨夜の数えが無い」
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { nightKeyOf } from "./quality-chain-health";
 
@@ -36,6 +40,15 @@ export const LINKS: ReadonlyArray<LinkDef> = [
       if (seen == null || hit == null || hit > seen) return null;
       const b = num(r.detail?.button_miss), p = num(r.detail?.picker_miss);
       return { broken: seen - hit, seen, parts: b != null && p != null ? [["ボタン", b], ["ピッカー", p]] : [] };
+    },
+  },
+  {
+    id: "conductor_brain", label: "③ 統括→ブレイン（返信の外れのうち、最初に統括の重点で切れた番）", metric: "root_chain:focus:28d", unit: "番", partsSum: false,
+    of: (r) => {
+      const seen = num(r.n), broken = num(r.value);
+      if (seen == null || broken == null || broken > seen || r.detail?.v !== 1) return null; // 形の版（reply-miss-chain の CHAIN_QUALITY_VERSION）が違う行は数にしない
+      const any = num(r.detail?.any), d = num(r.detail?.doubt);
+      return { broken, seen, parts: [...(any != null ? [["どこかで重点が切れた", any] as [string, number]] : []), ...(d != null ? [["うち判定の迷い", d] as [string, number]] : [])] };
     },
   },
 ];

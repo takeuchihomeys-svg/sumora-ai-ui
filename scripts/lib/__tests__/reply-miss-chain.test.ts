@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/reply-miss-chain.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, rankLinks, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, OTHER_DRAFT_KEY, type ChainInput, type ChainOut } from "../reply-miss-chain";
+import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, rankLinks, chainQualityRows, CHAIN_QUALITY_VERSION, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, OTHER_DRAFT_KEY, type ChainInput, type ChainOut } from "../reply-miss-chain";
 import { FOCUS_KINDS } from "../../../app/lib/conductor-focus";
 
 let pass = 0, fail = 0;
@@ -101,10 +101,10 @@ t("行: 迷いが無ければまとめの行を出さない", !chainLines("x", o
 
 // ── 台本の形（scripts/reply-miss-chain.ts を文字で読む）──
 const src = readFileSync(join(__dirname, "..", "..", "reply-miss-chain.ts"), "utf8");
-t("台本: DB に書かない", !/\.(insert|upsert|update|delete)\(/.test(src));
+t("台本: DB に書くのは --write の quality_daily の upsert 1か所だけ（12/25 #1722 ②・ほかは書かない）", (src.match(/\.(insert|upsert|update|delete)\(/g) ?? []).length === 1 && /sb\.from\("quality_daily"\)\.upsert\(q, \{ onConflict: "day,metric,scope" \}\)/.test(src));
 t("台本: 昼は読まない（--force-day だけ）", /if \(h >= 8 && h < 22 && !has\("force-day"\)\)/.test(src));
 t("台本: 竹内さんの番・外れだけ", /\.eq\("verdict_detail->>staff_writer", "takeuchi"\)/.test(src) && /\.not\("verdict", "in", "\(na,same,same_meaning\)"\)/.test(src));
-t("台本: 読みは全部 頁読み（1回 1,000行で切れない）", (src.match(/sb\.from\(/g) ?? []).length === (src.match(/fetchAllRowsResult</g) ?? []).length && (src.match(/sb\.from\(/g) ?? []).length === 4);
+t("台本: 読みは全部 頁読み（1回 1,000行で切れない・書く1か所を除く）", (src.match(/sb\.from\(/g) ?? []).length - 1 === (src.match(/fetchAllRowsResult</g) ?? []).length && (src.match(/fetchAllRowsResult</g) ?? []).length === 4);
 t("台本: digest は fc だけ（st・lp・mm を読まない）", /select\("id, fc:digest->>fc"\)/.test(src) && !/digest->>(st|lp|mm)|digest->(st|lp|mm)|"digest"|, digest,/.test(src));
 t("台本: 解剖は重点と割れの印だけ（本文・お客様の要約を読まない）", /select\("message_id, sent_at, focus:anatomy->>focus, votes:anatomy->focus_votes"\)/.test(src) && !/body|main_line|customer_gist/.test(src.replace(/\/\/.*$/gm, "")));
 t("台本: 試しの会話を数えない", /!isTestConversation\(w\.conversation_id\)/.test(src));
@@ -122,6 +122,37 @@ t("台本: verdict_detail は分けに要る欄だけ（理由・文の理由・
 
 t("台本: 判定の迷いは verdict_detail.uncertain（文字の true だけ）を番の材料に・数えを出す", /unc:verdict_detail->>uncertain/.test(src) && /judgeDoubt: w\.unc === "true"/.test(src) && /if \(input\.judgeDoubt\) cover\.doubt\+\+;/.test(src) && /・判定の迷い \$\{cover\.doubt\}/.test(src));
 t("台本: 台帳の案は lib の rankLinks（迷いを除いた順が違う時だけ1行）", /const ranked = rankLinks\(t\), sure = rankLinks\(t, true\);/.test(src) && /if \(sure\.map\(\(\[l\]\) => l\)\.join\(","\) !== ranked\.map\(\(\[l\]\) => l\)\.join\(","\)\) console\.log\(`  判定の迷いを除くと: /.test(src) && !/CHAIN_LINKS\.map/.test(src));
+
+// ── 2026-12-25 W1（#1722 ②）: quality_daily root_chain:* の行（作った番・DB なし）──
+{
+  const NOW = Date.parse("2026-12-25T13:00:00Z");
+  const at = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
+  const o = (id: number, d: number, first: ChainOut["first"], broken: ChainOut["broken"], why: string[], doubt = false, focusRef: ChainOut["focusRef"] = null): ChainOut => ({ id, at: at(d), first, broken, why, focusRef, doubt });
+  const outs: ChainOut[] = [
+    o(1, 3, "focus", ["focus", "gen"], ["focus:fc_vs_anatomy", "gen:no_hand"], true, "miss"),
+    o(2, 5, "material", ["material", "focus"], ["material:fact_missing", "focus:fc_vs_anatomy"]),
+    o(3, 10, "gen", ["gen"], ["gen:no_hand", "gen:extra_hand"]),
+    o(4, 40, "focus", ["focus"], ["focus:fc_vs_anatomy"], false, "hit"),
+    o(5, 2, "wording", [], []),
+    o(6, 60, "out", [], []),
+  ];
+  const rows = chainQualityRows(outs, { day: "2026-12-25", recentFromMs: NOW - 28 * 86_400_000, recentDays: 28, ruler: "now", source: "test" });
+  const r = (m: string) => rows.find((x) => x.metric === m)!;
+  t("root_chain: 窓2つ×（all＋つなぎ9）＝20行・名前は root_chain:<つなぎ>（直近は :28d）・scope takeuchi・晩の日", rows.length === 20 && rows.every((x) => x.scope === "takeuchi" && x.day === "2026-12-25" && x.source === "test")
+    && ["all", ...CHAIN_LINKS].every((l) => !!r(`root_chain:${l}`) && !!r(`root_chain:${l}:28d`)), rows.map((x) => x.metric));
+  t("root_chain:all: value＝n＝外れの番・最初の印の和＝外れの番（全部 6・28日 4）", r("root_chain:all").value === 6 && r("root_chain:all").n === 6 && r("root_chain:all:28d").value === 4
+    && Object.values(r("root_chain:all").detail.first as Record<string, number>).reduce((a, b) => a + b, 0) === 6 && Object.values(r("root_chain:all:28d").detail.first as Record<string, number>).reduce((a, b) => a + b, 0) === 4);
+  t("root_chain:<つなぎ>: value＝最初にそこで切れた番・n＝外れの番（分母）・どこかで切れた番・うち迷い", r("root_chain:focus").value === 2 && r("root_chain:focus").n === 6 && r("root_chain:focus").detail.any === 3 && r("root_chain:focus").detail.doubt === 1
+    && r("root_chain:focus:28d").value === 1 && r("root_chain:focus:28d").n === 4 && r("root_chain:focus:28d").detail.any === 2 && r("root_chain:gen:28d").value === 1 && r("root_chain:gen:28d").detail.any === 2);
+  t("root_chain: 切れが0のつなぎも書く（前の晩との差が読める）・つなぎの和は外れの番を超えない", r("root_chain:final").value === 0 && r("root_chain:no_brain:28d").value === 0 && CHAIN_LINKS.reduce((a, l) => a + r(`root_chain:${l}`).value, 0) <= r("root_chain:all").value);
+  t("root_chain: 印の上位はつなぎの名を外して数（多い順・5まで）・例の id は書かない", JSON.stringify(r("root_chain:gen").detail.keys) === JSON.stringify({ no_hand: 2, extra_hand: 1 }) && !JSON.stringify(rows).includes('"examples"'));
+  t("root_chain: 形の版・物差し・窓を detail に残す・重点の参考は all の行だけ", rows.every((x) => x.detail.v === CHAIN_QUALITY_VERSION && x.detail.ruler === "now") && r("root_chain:all").detail.window === "all" && r("root_chain:all:28d").detail.window === "28d"
+    && JSON.stringify(r("root_chain:all").detail.focus_ref) === JSON.stringify({ hit: 1, miss: 1, human: 0 }) && r("root_chain:focus").detail.focus_ref === undefined);
+  const empty = chainQualityRows([], { day: "2026-12-25", recentFromMs: NOW, recentDays: 28, ruler: "now", source: "test" });
+  t("root_chain 自己点検: 外れが0でも20行・数は0（NaN を作らない）", empty.length === 20 && empty.every((x) => x.value === 0 && x.n === 0 && Number.isFinite(x.value)));
+  const iBad = src.indexOf("const bad = checkChain(outs, t);"), iW = src.indexOf("if (WRITE) {"), iJ = src.indexOf("if (JSON_OUT)");
+  t("台本: --write は点検の後・番ごとの印の書き出しの前（壊れた数は書かない）・書かない時は「書かない:」で止めない", iBad > 0 && iW > iBad && iJ > iW && !/if \(WRITE\) \{[\s\S]{0,400}return fail\("書かない/.test(src) && /WRITE = has\("write"\)/.test(src));
+}
 
 console.log(`reply-miss-chain: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
