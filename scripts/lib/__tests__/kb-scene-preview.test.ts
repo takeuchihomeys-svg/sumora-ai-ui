@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/kb-scene-preview.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tagsAfterAdd, rowsAfterPlan, priorityPool, previewScenePlan, previewLines, gridDiff, fakeKbSb, PREVIEW_SCENES, NOT_REPLY_SCENES, TAG_MAX, type PreviewRow, type PlanAdd } from "../kb-scene-preview";
+import { tagsAfterAdd, rowsAfterPlan, priorityPool, previewScenePlan, previewLines, gridDiff, fakeKbSb, parseSceneSkip, applySceneSkip, PREVIEW_SCENES, NOT_REPLY_SCENES, TAG_MAX, type PreviewRow, type PlanAdd } from "../kb-scene-preview";
 import { KB_SCENES, type KbScene, type RagRow } from "../../../app/lib/design-knowledge-rag";
 import { fetchAllRowsResult } from "../fetch-all-rows";
 
@@ -28,6 +28,21 @@ const ID = (id: string) => `${id}-0000-4000-8000-000000000000`;
   ok("計画の行だけ札が変わる（ほかの行はそのまま・前の行は書き換えない）", after[0] === rs[0] && eq(after[1].tags, ["AIX", T("apply")]) && eq(rs[1].tags, ["AIX"]));
   const tag = src("scripts/kb-scene-tag.ts");
   ok("元の applyPlan の足し方の2行がある（写しの見張り）", tag.includes("for (const t of p.add) if (!next.includes(t) && !sk.includes(t)) next.push(t);") && tag.includes("if (!next.some((t) => SCENE_TAG_SET.has(t))) next.push(KB_SCENES.other.tag);"));
+}
+
+// ── 足さない札（--skip・統括役 12/25 20時台の (b)） ──
+{
+  const m = parseSceneSkip("aaaa0001:質問, aaaa0002:場面:質問,aaaa0002:申込,,bad,:質問");
+  ok("--skip: 場面の名だけでも 場面: つきでも同じ札・最初の : で分ける・空と形の悪い物は捨てる", eq([...m], [["aaaa0001", [T("question")]], ["aaaa0002", [T("question"), T("apply")]]]), [...m]);
+  const plan: PlanAdd[] = [{ id: ID("aaaa0001"), add: [T("property_send"), T("question")] }, { id: ID("aaaa0002"), add: [T("question"), T("apply")] }, { id: ID("aaaa0003"), add: [T("viewing")] }];
+  const r = applySceneSkip(plan, m);
+  ok("--skip: 指定の札だけ外す・札が全部外れた行は計画から外す・ほかの行はそのまま", eq(r.plan, [{ id: ID("aaaa0001"), add: [T("property_send")] }, { id: ID("aaaa0003"), add: [T("viewing")] }]) && r.skipped === 3 && !r.unused.length, r);
+  const r2 = applySceneSkip(plan, parseSceneSkip("aaaa0009:質問,aaaa0003:内覧,aaaa0003:申込"));
+  ok("--skip: 計画の札に当たらない指定は unused（id の打ち間違い・もう無い札）", eq(r2.unused, ["aaaa0009:場面:質問", "aaaa0003:場面:申込"]) && r2.skipped === 1, r2.unused);
+  ok("--skip: 空なら計画はそのまま", eq(applySceneSkip(plan, parseSceneSkip("")).plan, plan));
+  const fill = src("scripts/kb-scene-fill.ts");
+  ok("kb-scene-fill: --skip は下見と --plan-out の両方の計画（strongP1）から外す・当たらない指定は止める",
+    /const strongP1 = sk\.plan;/.test(fill) && /previewScenePlan\(all as PreviewRow\[\], strongP1\)/.test(fill) && /strongP1\.map\(\(x\) => \(\{ id: x\.id, title: "", priority: 1/.test(fill) && /if \(sk\.unused\.length\) throw new Error/.test(fill));
 }
 
 // ── brain-priority の選ぶ元（写し） ──

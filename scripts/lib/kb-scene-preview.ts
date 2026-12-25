@@ -36,6 +36,33 @@ export function tagsAfterAdd(cur: ReadonlyArray<string> | null, add: ReadonlyArr
   if (!next.some((t) => SCENE_TAG_SET.has(t))) next.push(KB_SCENES.other.tag);
   return next;
 }
+/**
+ * 足さない札（--skip=<id8:場面,…>・kb-scene-tag の applyPlan の --skip と同じ書き方・場面は「質問」でも「場面:質問」でも）を計画から外す。
+ *   2026-12-25 統括役 20時台「#506 の ④ の2行は (b)（--skip=95d3831d:質問,b87bfd8c:質問）。私の線は今いる場面から外れる行を 0。質問に入らないのは
+ *   足し損ねるだけで済む＝間違った所へ移すより安全」。計画の札に当たらない指定（id の打ち間違い・もう無い札）は unused で返す（呼ぶ側で止める）
+ */
+export function parseSceneSkip(s: string): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  for (const x of s.split(",").map((y) => y.trim()).filter(Boolean)) {
+    // 最初の「:」だけで分ける（「id8:場面:質問」も「id8:質問」も同じ札＝kb-scene-tag の split(":") は 場面:場面 になる）
+    const i = x.indexOf(":");
+    const id8 = i > 0 ? x.slice(0, i) : "", tag = i > 0 ? x.slice(i + 1) : "";
+    if (!id8 || !tag) continue;
+    m.set(id8, [...(m.get(id8) ?? []), tag.startsWith("場面:") ? tag : `場面:${tag}`]);
+  }
+  return m;
+}
+export function applySceneSkip(plan: ReadonlyArray<PlanAdd>, skip: ReadonlyMap<string, ReadonlyArray<string>>): { plan: PlanAdd[]; skipped: number; unused: string[] } {
+  const used = new Set<string>();
+  let skipped = 0;
+  const out = plan.map((p) => {
+    const sk = skip.get(p.id.slice(0, 8)) ?? [];
+    const add = p.add.filter((t) => { const hit = sk.includes(t); if (hit) { used.add(`${p.id.slice(0, 8)}:${t}`); skipped++; } return !hit; });
+    return { id: p.id, add };
+  });
+  const unused = [...skip].flatMap(([id8, ts]) => ts.map((t) => `${id8}:${t}`)).filter((k) => !used.has(k));
+  return { plan: out.filter((p) => p.add.length), skipped, unused };
+}
 /** 計画を当てた後の行（計画に無い行はそのまま） */
 export function rowsAfterPlan<T extends PreviewRow>(rows: ReadonlyArray<T>, plan: ReadonlyArray<PlanAdd>): T[] {
   const m = new Map(plan.map((p) => [p.id, p.add]));
