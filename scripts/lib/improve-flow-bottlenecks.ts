@@ -1359,7 +1359,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "作業員が sha で報告した直しが main に入る（入れない物は統括役が理由と一緒に書く）",
     must: `作業員が work_log に sha で報告してから ${MERGE_WAIT_HOURS}時間を過ぎても origin/main に入っていない sha が 0（統括役の行で sha のすぐ後に 入れない・見送り・保留・取り下げ・代わり・作り直し と書いた sha は数えない）`,
     owner: "統括役",
-    next: "理由の一覧の sha を 合流／入れない に分ける。合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
+    next: "理由の一覧の sha を 合流／入れない に分ける。「合流の枝で push 待ち」の物は、その合流の枝（tmp-merge-*）の試験と tsc の後に push。ほかの合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
     kb: ["4a34cb19", "c6a9eb08"],
     judge: (f) => mergeWaitVerdict(f.mergeWait, f.nowMs),
   },

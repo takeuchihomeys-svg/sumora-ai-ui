@@ -13,7 +13,8 @@
 //   題が wip／統括役の行で sha のすぐ後（同じ句の16字まで・次の sha の手前まで）か前（6字まで）に 入れない・見送り・保留・取り下げ・やめる・代わり・作り直し・合流しない と書いた sha。
 //   手元に無い sha（他の PC・打ち間違い）は数だけ出す（確かめられない＝赤にしない）。git か work_log を読めなければ null＝？
 //   読み: work_log の14日の commit_ref の行（3つの欄だけ）と、待ちの sha がある時だけ統括役の行（一番古い待ちの報告の6時間前から）。
-//   git は4回（rev-parse・main の log 5,000本・cat-file --batch-check・main に無い sha の log）＝名前ごとに1回ずつは呼ばない
+//   git は6回まで（rev-parse・main の log 5,000本・合流の枝の頭・push 前の合流の枝の rev-list・cat-file --batch-check・main に無い sha の log）＝sha ごとには呼ばない。
+//   待ちのうち統括役の合流の枝（tmp-merge-*）にある物は「合流の枝で push 待ち」と分けて出す（12/25 12:06 の tmp-merge-1225m に 390d3f819 ほか＝列に無い物と直す手が違う）
 import { execFileSync } from "node:child_process";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
@@ -48,13 +49,17 @@ export type MergeWaitGit = {
   resolved: ReadonlyMap<string, string | null>;
   /** main に無い sha の親と題 */
   commits: ReadonlyMap<string, { parents: string[]; subject: string }>;
+  /** 合流の枝（MERGE_QUEUE_REF_GLOB）にあって main に無いコミット＝統括役が合流の枝に入れて push 待ち（読めなければ空） */
+  queued?: ReadonlySet<string>;
 };
-/** 流れの点検の事実。waiting は報告の古い順・sha は頭9字 */
+/** 流れの点検の事実。waiting は報告の古い順・sha は頭9字・queued＝合流の枝にある（push 待ち） */
 export type MergeWaitFact = {
   mainHead: string; reports: number; inMain: number; sameSubject: number; absorbed: number; wip: number; missing: number;
   declined: Array<{ sha: string; at: string }>;
-  waiting: Array<{ sha: string; actor: string; at: string }>;
+  waiting: Array<{ sha: string; actor: string; at: string; queued?: boolean }>;
 };
+/** 統括役の合流の枝（12/24〜25 の実物: tmp-merge-1225a〜m・合流して試験と tsc の後に push する） */
+export const MERGE_QUEUE_REF_GLOB = "refs/heads/tmp-merge-*";
 export type GitRun = (args: string[], input?: string) => string;
 
 /** commit_ref の欄の sha（7〜40字の16進・小文字・重ねない） */
@@ -131,15 +136,16 @@ export function planMergeWait(reports: ReadonlyArray<MergeWaitReport>, g: MergeW
     else if (s === "missing") f.missing++;
     else {
       const d = declines.get(r.sha.slice(0, 7));
+      const full = g.resolved.get(r.sha);
       if (d) f.declined.push({ sha: r.sha.slice(0, 9), at: d });
-      else f.waiting.push({ sha: r.sha.slice(0, 9), actor: r.actor, at: r.at });
+      else f.waiting.push({ sha: r.sha.slice(0, 9), actor: r.actor, at: r.at, ...(full && g.queued?.has(full) ? { queued: true } : {}) });
     }
   }
   f.waiting.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return f;
 }
 
-/** 手元の git を読む（origin/main が無い・読めなければ null）。sha の名ごとに git を呼ばない（cat-file --batch-check と log --no-walk で1回ずつ） */
+/** 手元の git を読む（origin/main が無い・読めなければ null）。sha ごとに git を呼ばない（cat-file --batch-check と log --no-walk で1回ずつ）。合流の枝が読めない時は queued が空 */
 export function readMergeGit(run: GitRun, shas: ReadonlyArray<string>): MergeWaitGit | null {
   let head: string;
   try { head = run(["rev-parse", "--verify", "origin/main^{commit}"]).trim(); } catch { return null; }
@@ -154,6 +160,12 @@ export function readMergeGit(run: GitRun, shas: ReadonlyArray<string>): MergeWai
     }
   } catch { return null; }
   if (!mainShas.has(head)) return null;
+  // 合流の枝にあって main に無いコミット（push 待ち）。main に入った古い枝の頭は外す＝rev-list は push 前の枝だけ。読めなくても待ちの数は出す（印だけ無し）
+  const queued = new Set<string>();
+  try {
+    const tips = run(["for-each-ref", "--format=%(objectname)", MERGE_QUEUE_REF_GLOB]).split(/\r?\n/).map((x) => x.trim()).filter((x) => /^[0-9a-f]{40}$/.test(x) && !mainShas.has(x));
+    if (tips.length) for (const l of run(["rev-list", ...tips, "--not", "origin/main"]).split(/\r?\n/)) { const x = l.trim(); if (/^[0-9a-f]{40}$/.test(x)) queued.add(x); }
+  } catch { queued.clear(); }
   const want = shas.filter((s) => /^[0-9a-f]{7,40}$/.test(s));
   const resolved = new Map<string, string | null>();
   if (want.length) {
@@ -173,7 +185,7 @@ export function readMergeGit(run: GitRun, shas: ReadonlyArray<string>): MergeWai
       }
     } catch { return null; }
   }
-  return { mainHead: head, mainShas, mainSubjects, resolved, commits };
+  return { mainHead: head, mainShas, mainSubjects, resolved, commits, queued };
 }
 
 /** 事実を集める（work_log の14日の commit_ref・手元の git・待ちがある時だけ統括役の行）。どれかが読めなければ null＝？ */
@@ -206,10 +218,11 @@ export function mergeWaitVerdict(f: MergeWaitFact | null | undefined, nowMs: num
   if (!f) return { state: "unknown", why: "work_log の sha か手元の git（origin/main）を読めなかった" };
   const ageH = (at: string) => (nowMs - Date.parse(at)) / H;
   const part = (label: string, n: number) => (n ? `・${label} ${n}` : "");
-  const base = `${MERGE_WAIT_WINDOW_DAYS}日に作業員が報告した sha ${f.reports}: main に入った ${f.inMain}${part("同じ題で入った", f.sameSubject)}${part("合流の枝で入った", f.absorbed)}・統括役が入れない ${f.declined.length}・待ち ${f.waiting.length}${part("手元に無い", f.missing)}${part("wip", f.wip)}（origin/main ${f.mainHead}）`;
+  const queued = f.waiting.filter((w) => w.queued).length;
+  const base = `${MERGE_WAIT_WINDOW_DAYS}日に作業員が報告した sha ${f.reports}: main に入った ${f.inMain}${part("同じ題で入った", f.sameSubject)}${part("合流の枝の merge で入った", f.absorbed)}・統括役が入れない ${f.declined.length}・待ち ${f.waiting.length}${queued ? `（合流の枝にあって push 待ち ${queued}）` : ""}${part("手元に無い", f.missing)}${part("wip", f.wip)}（origin/main ${f.mainHead}）`;
   const late = f.waiting.filter((w) => ageH(w.at) > MERGE_WAIT_HOURS);
   if (late.length) {
-    const list = late.map((w) => `${w.sha}（${w.actor.replace(/^作業員/, "")} ${jstMdHm(w.at)}・${Math.floor(ageH(w.at))}時間）`);
+    const list = late.map((w) => `${w.sha}（${w.actor.replace(/^作業員/, "")} ${jstMdHm(w.at)}・${Math.floor(ageH(w.at))}時間${w.queued ? "・合流の枝で push 待ち" : ""}）`);
     return { state: "bad", why: `報告から ${MERGE_WAIT_HOURS}時間を超えて main に入っていない sha ${late.length}（${headList(list, 6)}）・${base}` };
   }
   const oldest = f.waiting[0];

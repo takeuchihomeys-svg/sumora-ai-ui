@@ -41,12 +41,15 @@ const outCommits: Record<string, { parents: string[]; subject: string }> = {
   [full("1bb1bb1bb")]: { parents: [full("aaaa00008")], subject: "fix(作り直して入った版の題)" },
 };
 const missing = new Set(["abc1234"]);
-function fakeGit(o: { noMain?: boolean; badHead?: boolean; headNotInLog?: boolean; shortCat?: boolean } = {}): { run: GitRun; calls: Array<{ args: string[]; input?: string }> } {
+function fakeGit(o: { noMain?: boolean; badHead?: boolean; headNotInLog?: boolean; shortCat?: boolean; queueErr?: boolean } = {}): { run: GitRun; calls: Array<{ args: string[]; input?: string }> } {
   const calls: Array<{ args: string[]; input?: string }> = [];
   const run: GitRun = (args, input) => {
     calls.push({ args, input });
     if (args[0] === "rev-parse") { if (o.noMain) throw new Error("fatal: Needed a single revision"); return o.badHead ? "origin/main\n" : `${o.headNotInLog ? full("999999999") : MAIN}\n`; }
     if (args[0] === "log" && args[1].startsWith("--max-count=")) return mainLog.map(([h, s]) => `${h}\t${s}`).join("\n") + "\n";
+    // 合流の枝: tmp-merge の頭2つ（1つは main に入った古い枝＝rev-list に渡さない）。push 前の枝には 7070faa47 がある
+    if (args[0] === "for-each-ref") { if (o.queueErr) throw new Error("x"); return `${MAIN}\n${full("ccc000001")}\n`; }
+    if (args[0] === "rev-list") { assert.deepEqual(args, ["rev-list", full("ccc000001"), "--not", "origin/main"], "main に入った枝の頭は渡さない"); return `${full("ccc000001")}\n${full("7070faa47")}\n`; }
     if (args[0] === "cat-file") {
       const lines = String(input ?? "").split("\n").filter(Boolean).map((p) => {
         if (missing.has(p)) return `${p} missing`;
@@ -103,23 +106,27 @@ t("報告: 作業員の行だけ（W2→作業員W2・統括役の棚卸しは�
   assert.equal(reportsOf([{ actor: "作業員W2", created_at: "x", commit_ref: "fc3a865d1" }]).length, 0, "時刻の無い行は飛ばす");
 });
 
-t("git の読み: 4回だけ（sha ごとに呼ばない）・手元に無い／曖昧は null・main に無い物だけ親と題を読む", () => {
+t("git の読み: 6回まで（sha ごとに呼ばない）・手元に無い／曖昧は null・main に無い物だけ親と題を読む・合流の枝は push 前の枝だけ", () => {
   const g0 = fakeGit();
   const shas = [...reportsOf(reportRows).map((r) => r.sha), "dead000"];
   const g = readMergeGit(g0.run, shas)!;
   assert.ok(g);
-  assert.deepEqual(g0.calls.map((c) => c.args.slice(0, 2)), [["rev-parse", "--verify"], ["log", `--max-count=${MERGE_WAIT_MAIN_LOG}`], ["cat-file", "--batch-check"], ["log", "--no-walk=unsorted"]]);
+  assert.deepEqual(g0.calls.map((c) => c.args.slice(0, 2)), [["rev-parse", "--verify"], ["log", `--max-count=${MERGE_WAIT_MAIN_LOG}`], ["for-each-ref", "--format=%(objectname)"], ["rev-list", full("ccc000001")], ["cat-file", "--batch-check"], ["log", "--no-walk=unsorted"]]);
+  assert.equal(g0.calls[2].args[2], "refs/heads/tmp-merge-*", "統括役の合流の枝");
   assert.equal(g.mainHead, MAIN);
+  assert.deepEqual([...g.queued!], [full("ccc000001"), full("7070faa47")]);
   assert.equal(g.resolved.get("abc1234"), null); assert.equal(g.resolved.get("dead000"), null);
   assert.equal(g.resolved.get("cd9a1481d"), full("cd9a1481d"));
-  assert.ok(!g0.calls[3].args.includes(full("cd9a1481d")), "main に入った sha の親と題は読まない");
+  assert.ok(!g0.calls[5].args.includes(full("cd9a1481d")), "main に入った sha の親と題は読まない");
+  const gq = readMergeGit(fakeGit({ queueErr: true }).run, shas)!;
+  assert.ok(gq && gq.queued!.size === 0 && gq.resolved.get("cd9a1481d") === full("cd9a1481d"), "合流の枝が読めなくても null にしない（push 待ちの印だけ無し）");
   assert.deepEqual(g.commits.get(full("9b9f7c989"))!.parents, [full("48a38896d"), full("0c4106c5a")]);
   assert.equal(readMergeGit(fakeGit({ noMain: true }).run, shas), null, "origin/main が無い＝null");
   assert.equal(readMergeGit(fakeGit({ badHead: true }).run, shas), null, "頭が sha でない＝null");
   assert.equal(readMergeGit(fakeGit({ headNotInLog: true }).run, shas), null, "頭が main の log に無い＝null");
   assert.equal(readMergeGit(fakeGit({ shortCat: true }).run, shas), null, "cat-file の行の数が合わない＝null（取り違えない）");
   const g1 = fakeGit(); readMergeGit(g1.run, ["cd9a1481d"]);
-  assert.equal(g1.calls.length, 3, "main に無い sha が無ければ4回目を呼ばない");
+  assert.ok(!g1.calls.some((c) => c.args[1] === "--no-walk=unsorted"), "main に無い sha が無ければ親と題を読まない");
 });
 
 t("1本ごとの分け: 入った・同じ題・合流の枝（親が全部 main）・wip・手元に無い・待ち", () => {
@@ -173,13 +180,18 @@ t("事実: 入った・同じ題・合流の枝・入れない・待ち（古い
     declined: [{ sha: "7c2bd73ad", at: jst("2026-12-24T18:14") }],
     waiting: ["fc3a865d1", "2befda2fe", "7070faa47", "21768002a", "e463e61b0"],
   });
+  assert.deepEqual(f.waiting.filter((w) => w.queued).map((w) => w.sha), ["7070faa47"], "合流の枝にある待ちだけ push 待ちの印");
+  assert.ok(!("queued" in f.waiting[0]), "合流の枝に無い待ちには印の欄を置かない");
 });
 
 t(`判定: 報告から ${MERGE_WAIT_HOURS}時間を超えた待ちが1本でも赤（古い順・名と JST の時刻と時間）・線ちょうどは緑・読めない＝？`, () => {
   const f = plan();
   const bad = mergeWaitVerdict(f, NOW);
   assert.equal(bad.state, "bad");
-  assert.equal(bad.why, `報告から 30時間を超えて main に入っていない sha 2（fc3a865d1（W2 12-24 04:18・37時間）・2befda2fe（W2 12-24 10:49・31時間））・${MERGE_WAIT_WINDOW_DAYS}日に作業員が報告した sha 11: main に入った 1・同じ題で入った 1・合流の枝で入った 1・統括役が入れない 1・待ち 5・手元に無い 1・wip 1（origin/main 6ca1fb62f）`);
+  assert.equal(bad.why, `報告から 30時間を超えて main に入っていない sha 2（fc3a865d1（W2 12-24 04:18・37時間）・2befda2fe（W2 12-24 10:49・31時間））・${MERGE_WAIT_WINDOW_DAYS}日に作業員が報告した sha 11: main に入った 1・同じ題で入った 1・合流の枝の merge で入った 1・統括役が入れない 1・待ち 5（合流の枝にあって push 待ち 1）・手元に無い 1・wip 1（origin/main 6ca1fb62f）`);
+  const lateQ = mergeWaitVerdict({ ...f, waiting: [{ sha: "390d3f819", actor: "作業員W2", at: jst("2026-12-24T10:36"), queued: true }] }, NOW);
+  assert.equal(lateQ.state, "bad", "合流の枝にあっても main に無ければ本番に届いていない＝赤");
+  assert.match(lateQ.why, /^報告から 30時間を超えて main に入っていない sha 1（390d3f819（W2 12-24 10:36・31時間・合流の枝で push 待ち））・/);
   const edge = { ...f, waiting: [{ sha: "7070faa47", actor: "作業員W2", at: new Date(NOW - MERGE_WAIT_HOURS * H).toISOString() }] };
   const okv = mergeWaitVerdict(edge, NOW);
   assert.equal(okv.state, "ok", "線ちょうど（30時間）は緑");
