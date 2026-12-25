@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareRecords, DEFAULT_OPTS, type CmpTurn } from "../rag-map-compare";
 import {
-  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, dot, fitMixWeights, knnScores, matchRowsToTurns, mixScores, rankOfScores,
-  turnKeyMs, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords, withBrain, type VecInput, type VecRec,
+  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, countBetween, decisionActsOf, dot, fitMixWeights, isOwnerDecision, knnScores, matchRowsToTurns, mixScores, rankOfScores,
+  turnKeyMs, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords, withBrain, type DecisionEvent, type VecInput, type VecRec,
 } from "../rag-vector-compare";
 
 let pass = 0, fail = 0;
@@ -191,6 +191,46 @@ t("行き先: 近い事例のうちその番の時刻までに窓が閉じた番
   const expect = (1 + VO.shrink * 0.5) / (1 + w1 + VO.shrink);
   assert.ok(near(r.pred.A2!.reply24!, expect), `窓の閉じていない番2（近さ1・返事あり）は入らない ${r.pred.A2!.reply24} ≈ ${expect}`);
 });
+t("A7 決定の版: 竹内さんの決定を題と札の言葉で手に結ぶ・事例の後でこの番までのその手の決定の数だけ軽く・この番より後の決定は数えない", () => {
+  assert.equal(isOwnerDecision("【決定】見積の催促はすぐ見積書", [], 1), true);
+  assert.equal(isOwnerDecision("【絶対・最優先】AIX と返信の分け方", [], 0), true);
+  assert.equal(isOwnerDecision("見送りの後は条件ヒアリング", ["竹内さんの決定"], 1), true);
+  assert.equal(isOwnerDecision("【決定】段が P2 の行", [], 2), false, "P2 は決定に数えない");
+  assert.equal(isOwnerDecision("ただの知見", ["汎用"], 1), false);
+  assert.equal(isOwnerDecision("【決定】x", [], null), false);
+  assert.ok(decisionActsOf("【決定】見積の催促はすぐ見積書の AIX", []).includes("aix:estimate_sheet"));
+  assert.ok(decisionActsOf("【決定】確認後の内覧", ["場面:内覧"]).includes("aix:viewing_invite"));
+  assert.deepEqual(decisionActsOf("【決定】作業の地図は今の場所の把握", ["地図"]), [], "手に結べない決定は使わない");
+  assert.equal(countBetween([1, 2, 3, 5], 1, 3), 2);
+  assert.equal(countBetween([1, 2, 3, 5], 3, 3), 0);
+  assert.equal(countBetween([1, 2, 3, 5], 0, 10), 4);
+  assert.equal(countBetween([], 0, 10), 0);
+  const xs = [
+    mk(0, "a", "aix:estimate_sheet"), mk(1, "b", "reply:ask"),
+    { ...mk(2, "c", "reply:answer"), at: new Date(T0 + 4 * D).toISOString() }, { ...mk(3, "d", "reply:answer"), at: new Date(T0 + 6 * D).toISOString() },
+  ];
+  const vs = [[1, 0, 0], [0, 0, 1], [1, 0, 0], [1, 0, 0]];
+  const recs = compareRecords(xs, new Map(), SNAP, CMP);
+  const vec = new Map<string, VecInput>(xs.map((x, i) => [turnKeyMs(x.conv, Date.parse(x.at)), { stage: null, v1: unitize(vs[i]), v2: unitize(vs[i]) }]));
+  const runWith = (ds: DecisionEvent[] | undefined, o = VO) => vectorRecords({ turns: xs, recs, vec, decisions: ds, ms: new Map(), snapshotMs: SNAP }, o);
+  const target = (res: ReturnType<typeof runWith>) => res.recs.find((r) => r.at === xs[3].at)!;
+  const before = { id8: "d1", atMs: T0 + D, acts: ["aix:estimate_sheet"] }, after = { id8: "d2", atMs: T0 + 7 * D, acts: ["aix:estimate_sheet"] };
+  assert.equal(target(runWith(undefined)).cand.A4!.kind[0], "aix:estimate_sheet", "同じ点数なら名前の順");
+  assert.equal(target(runWith(undefined)).cand.A7, undefined, "決定を渡さなければ A7 は作らない");
+  const w = runWith([before]);
+  assert.equal(target(w).cand.A7!.kind[0], "reply:answer", "見積の決定より前の見積の事例が軽くなる");
+  assert.equal(w.stats.decisionTouched, 2, "番2（4日目）と番3（6日目）の両方で、決定（1日目）より前の見積の事例（0日目）が近い事例に入る");
+  assert.equal(target(runWith([after])).cand.A7!.kind[0], "aix:estimate_sheet", "この番より後の決定は数えない");
+  assert.equal(target(runWith([{ ...before, acts: ["aix:viewing_invite"] }])).cand.A7!.kind[0], "aix:estimate_sheet", "ほかの手の決定は効かない");
+  // A7r: 新しい事例を重く（見積の古い事例2つ・答えの新しい事例1つ）
+  const ys = [mk(0, "a", "aix:estimate_sheet"), mk(1, "b", "aix:estimate_sheet"), mk(2, "c", "reply:answer"), mk(3, "d", "reply:answer")];
+  const recs2 = compareRecords(ys, new Map(), SNAP, CMP);
+  const vec2 = new Map<string, VecInput>(ys.map((x) => [turnKeyMs(x.conv, Date.parse(x.at)), { stage: null, v1: unitize([1, 0, 0]), v2: unitize([1, 0, 0]) }]));
+  const r2 = (o: typeof VO) => vectorRecords({ turns: ys, recs: recs2, vec: vec2, ms: new Map(), snapshotMs: SNAP }, o).recs.find((r) => r.at === ys[3].at)!;
+  assert.equal(r2(VO).cand.A4!.kind[0], "aix:estimate_sheet", "A4 は数の多い見積");
+  assert.equal(r2({ ...VO, halfLifeDays: 1 }).cand.A7r!.kind[0], "reply:answer", "半減期 1日なら新しい事例が勝つ");
+  assert.equal(r2({ ...VO, halfLifeDays: 1e9 }).cand.A7r!.kind[0], "aix:estimate_sheet", "半減期がとても長ければ A4 と同じ");
+});
 const vr = (conv: string, kind: string, score: VecRec["score"], o: Partial<VecRec> = {}): VecRec => ({
   conv, at: "", group: "fit", station: "s", scene: "ack", aim: [], near: { next: [], prev: [] },
   truth: { path: kind.startsWith("aix:") ? "aix" : "reply", button: kind.startsWith("aix:") ? kind : "reply", kind }, y: { reply24: null, viewing14: null, apply30: null, stop7: null },
@@ -244,7 +284,7 @@ t("台本の形: 純関数は DB・LLM を読み込まない／台本は DB を�
   const cli = strip(readFileSync(join(__dirname, "..", "..", "rag-vector-compare.ts"), "utf8"));
   assert.ok(!/llm-alt-provider|llm-cassette|anthropic|deepseek|embedBatch|embeddings\.create/i.test(cli), "LLM・埋め込みを呼ばない");
   const froms = cli.match(/(?<!\b(?:Array|Buffer))\.from\([^;]*;/g) ?? [];
-  assert.ok(froms.length >= 2, "表を2つ読む");
+  assert.ok(froms.length >= 3, "表を3つ読む（埋め込み・見張りの番・設計知見の決定）");
   for (const s of froms) assert.ok(/\.range\(|\.limit\(/.test(s), `頁読み: ${s.slice(0, 60)}`);
   assert.ok(/fitNightOk\(Date\.now\(\)\)/.test(cli), "読みは夜だけ");
   assert.ok(/fitMixWeights\(\s*\w+\.filter\(\(r\) => r\.group === "fit"\)/.test(cli), "重みは当てはめる組だけ");

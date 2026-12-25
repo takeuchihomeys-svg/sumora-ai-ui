@@ -113,7 +113,9 @@ export async function sweepPointers(sb: SupabaseClient, o: { sinceIso: string; d
     o.only === "work_items" ? { data: [], error: null } : sb.from("system_design_thinking").select("id,title,insight,context,tags,created_at").eq("is_current", true).gte("created_at", o.sinceIso).order("created_at").limit(2000),
     // 2026-12-24 作業員W1（KB 4dfe36db）: 台帳の読みは .range で全部（.limit(2000) は 1,000行で静かに切れる）
     o.only === "kb" ? { data: [], error: null } : readRowsUpTo<WorkItemLite>((a, b) => sb.from("work_items").select("id,title,requested_quote,requested_at,created_at,stage,kb_ids,switch_name").eq("origin", "owner_request").gte("created_at", o.sinceIso).order("created_at").order("id").range(a, b), 200_000, true),
-    sb.from("owner_pointers").select(POINTER_LITE_COLS).order("id").limit(5000),
+    // 2026-12-25 作業員W2（同じ型）: 帳面も .limit(5000) は 1,000行で切れる（12/25 15時に 816行・1日 約80行）。切れると id の大きい（新しい）指摘が見えず、
+    //   帳面にある決定をもう一度足す（重なりが増える）→ id の並びで全部読む
+    readRowsUpTo<PointerLite>((a, b) => sb.from("owner_pointers").select(POINTER_LITE_COLS).order("id").range(a, b), 200_000, true),
   ]);
   for (const r of [kb, wi, ps]) if (r.error) throw new Error(`帳面の掃きの読み: ${r.error.message}`);
   const plan = planPointerSweep({ kbRows: (kb.data ?? []) as KbLite[], workItems: (wi.data ?? []) as WorkItemLite[], pointers: (ps.data ?? []) as PointerLite[], requireQuote: o.requireQuote });

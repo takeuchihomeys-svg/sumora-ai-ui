@@ -190,9 +190,14 @@ function suggestDigest(by: Record<string, unknown> | null): Record<string, strin
 }
 
 export type DecisionDigestRow = { cdv?: unknown };
-export type YardRow = { day: string; metric: string; value: number | string | null; n: number | null };
+/** 2026-12-25 W2（#1720 ③ 手の一致）: 見張りの判定の後に quality_daily へ書く2本（app/lib/conductor-decision-hand.ts・scope は all／takeuchi／employee）。
+ *  名前だけここに置く（毎朝の1行が読む・conductor-decision-hand は watch-first-move を読むので、こちらからは import しない） */
+export const HAND_METRIC_CANDS = "conductor_decision:hand_cands";
+export const HAND_METRIC_PICK = "conductor_decision:hand_pick";
+export type YardRow = { day: string; metric: string; value: number | string | null; n: number | null; scope?: string | null };
 /** 毎朝の1行（判断書の記録の数・ブレインの手が地図の次の手／AIX の統括と合う割合・物差し＝竹内さんの手と地図の位置の不一致 route:station_misread_move と今どこの読み違い route:station_misread）。
- *  物差しは統括役 12/25「判断書でもこの数を毎日見て、減るかを物差しにしてください」（12/25 の朝 35.4%・n127＝遅れ 14.2・別の道 15・先 6.3・読み違い 6.1%・n33） */
+ *  物差しは統括役 12/25「判断書でもこの数を毎日見て、減るかを物差しにしてください」（12/25 の朝 35.4%・n127＝遅れ 14.2・別の道 15・先 6.3・読み違い 6.1%・n33）
+ *  2026-12-25 W2（#1720 ③）: 手の一致（スタッフの最初の一手が判断書の候補に入るか・選んだ手と合うか）を竹内さんの番と全体で足した。重点と予測は v1 では測れない */
 export function conductorDecisionMorningLine(rows: ReadonlyArray<DecisionDigestRow>, total: number, yard: ReadonlyArray<YardRow>): string {
   const ds = rows.map((r) => conductorDecisionDigestRead(r.cdv)).filter((x): x is NonNullable<ReturnType<typeof conductorDecisionDigestRead>> => !!x && !x.t);
   const pct = (k: number, n: number) => (n ? `${Math.round((k / n) * 1000) / 10}%` : "—");
@@ -204,7 +209,16 @@ export function conductorDecisionMorningLine(rows: ReadonlyArray<DecisionDigestR
   const f = (x: number | null) => (x == null ? "—" : `${x}%`);
   const sub = ["behind", "other_path", "ahead"].map((k) => `${({ behind: "遅れ", other_path: "別の道", ahead: "先" } as Record<string, string>)[k]} ${f(yv(`route:station_misread_move:${k}`).now)}`).join("・");
   const mr = yv("route:station_misread");
-  return `- 統括の判断書（記録だけ・v1・3日）: 記録 ${ds.length}/${total} 番｜ブレインの手が地図の次の手と合う ${pct(mapN.filter((d) => d.mp === 1).length, mapN.length)}（${mapN.length}）・AIX の統括の選びと合う ${pct(deskN.filter((d) => d.dk === 1).length, deskN.length)}（${deskN.length}）｜物差し: 竹内さんの手と地図の位置の不一致 ${f(mv.now)}（n${mv.n ?? "—"}・前の日 ${f(mv.prev)}・${sub}）・今どこの読み違い ${f(mr.now)}（n${mr.n ?? "—"}）`;
+  // 手の一致: 一番新しい日の行（候補に入る・選んだ手と合うは同じ日に一緒に書く）
+  const handDay = yard.filter((y) => y.metric === HAND_METRIC_CANDS).map((y) => y.day).sort().pop() ?? null;
+  const hv = (metric: string, scope: string) => { const r = yard.find((y) => y.metric === metric && y.day === handDay && (y.scope ?? "all") === scope); return { v: r && r.value != null ? Number(r.value) : null, n: r?.n ?? null }; };
+  const hand = (scope: string) => ({ c: hv(HAND_METRIC_CANDS, scope), p: hv(HAND_METRIC_PICK, scope) });
+  const tk = hand("takeuchi"), al = hand("all");
+  const gap = al.c.v != null && al.p.v != null ? Math.round((al.c.v - al.p.v) * 10) / 10 : null;
+  const handText = handDay
+    ? `手の一致（スタッフの最初の一手・${handDay}）: 竹内さん 候補に入る ${f(tk.c.v)}・選んだ手と合う ${f(tk.p.v)}（n${tk.c.n ?? 0}）／全体 ${f(al.c.v)}・${f(al.p.v)}（n${al.c.n ?? 0}・候補にあったのに選ばない ${f(gap)}）・重点と予測は v1 では測れない`
+    : "手の一致: まだ（見張りの判定の後に初回）";
+  return `- 統括の判断書（記録だけ・v1・3日）: 記録 ${ds.length}/${total} 番｜ブレインの手が地図の次の手と合う ${pct(mapN.filter((d) => d.mp === 1).length, mapN.length)}（${mapN.length}）・AIX の統括の選びと合う ${pct(deskN.filter((d) => d.dk === 1).length, deskN.length)}（${deskN.length}）｜物差し: 竹内さんの手と地図の位置の不一致 ${f(mv.now)}（n${mv.n ?? "—"}・前の日 ${f(mv.prev)}・${sub}）・今どこの読み違い ${f(mr.now)}（n${mr.n ?? "—"}）｜${handText}`;
 }
 function conductorDecisionDigestRead(x: unknown): { mp: number | null; dk: number | null; t?: number } | null {
   const o = obj(x);

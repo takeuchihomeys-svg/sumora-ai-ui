@@ -46,7 +46,7 @@ export function fitLoopVerdict(f: FitLoopFact | null | undefined, nowMs: number)
   const head = L.head && typeof L.head === "object" ? L.head : {};
   const best = (Object.entries(head) as Array<[FitStep, NonNullable<FitRunLine["head"][FitStep]>]>).filter(([, v]) => v && typeof v.kind1 === "number").sort((a, b) => (b[1].kind1 ?? 0) - (a[1].kind1 ?? 0))[0];
   const p0 = head.P0?.kind1;
-  const line = `${L.night ?? "?"} の晩 ${turns}番・${calls}回 $${num(L.usd)}・返信の型の1つ目 ${best ? `${best[0]} ${best[1].kind1}%` : "—"}（P0 ${p0 ?? "—"}%）・読めない答え ${parseFail}`;
+  const line = `${L.night ?? "?"} の晩 ${turns}番・${calls}回 $${num(L.usd)}・返信の型の1つ目 ${best ? `${best[0]} ${best[1].kind1}%` : "—"}（P0 ${p0 ?? "—"}%）・読めない答え ${parseFail}・地図の版 ${typeof L.mapV === "string" && L.mapV ? L.mapV : "—"}`;
   if (!Number.isFinite(age) || age > FIT_LOOP_STALE_HOURS) return { state: "bad", why: `当てはめの輪が ${Number.isFinite(age) ? `${Math.round(age)}時間` : "?"} 回っていない（線 ${FIT_LOOP_STALE_HOURS}時間）・前の回 ${line}` };
   if (turns < FIT_LOOP_MIN_TURNS) return { state: "bad", why: `数えた番が少ない（${turns}番・線 ${FIT_LOOP_MIN_TURNS}）・${line}` };
   if (calls && parseFail / calls > FIT_LOOP_PARSE_FAIL_LINE) return { state: "bad", why: `読めない答えが多い（${parseFail}/${calls}・線 ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}%）・${line}` };

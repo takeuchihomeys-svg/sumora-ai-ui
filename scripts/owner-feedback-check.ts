@@ -48,7 +48,8 @@ async function checkUnmeasured(): Promise<CheckOut> {
   const { data } = await sb().from("work_items").select("switch_name").not("switch_name", "is", null).not("stage", "in", "(done,dropped)").limit(3000);
   const names = new Set<string>([...LINKAGE_MAP.flatMap((r) => r.switches ?? []), ...((data ?? []) as Array<{ switch_name: string }>).map((r) => r.switch_name)]);
   const un = [...names].filter((n) => /^[A-Z0-9_]{4,}$/.test(n) && !txt.includes(n)).sort();
-  return { kind: "no_measure", ran: "scripts/ の台本の中のスイッチの名前", gaps: un.length ? [{ kind: "no_measure", title: `物差しが無いスイッチ ${un.length}個（scripts/ の台本に名前が出ない）`, detail: un.slice(0, 40).join(",") }] : [] };
+  // 2026-12-25 作業員W2（#1695 ③）: rows（まとまりが表す行の数）＝スイッチの数（前は rows が無く check_gaps_rows:no_measure は毎日 1・重点の型の台帳の数はこれを読む）
+  return { kind: "no_measure", ran: "scripts/ の台本の中のスイッチの名前", gaps: un.length ? [{ kind: "no_measure", title: `物差しが無いスイッチ ${un.length}個（scripts/ の台本に名前が出ない）`, detail: un.slice(0, 40).join(","), rows: un.length }] : [] };
 }
 
 /** 細分化が足りない（純関数の部分）: 1つの欄に複数の意味（同じ key を複数の行が使う・読む側が4つ以上）*/
@@ -96,6 +97,10 @@ async function checkUnreadOut(days: number): Promise<CheckOut> {
   return { kind: "unread", ran: `scripts/check-unread.ts（${days}日）`, gaps };
 }
 
+/** 2026-12-25 作業員W2（#1695 ③）: この型を数える点検が無い印（runChecks が今ある点検の名前だけを返した）。穴 0 は「無い」でなく「数えていない」 */
+export const STUB_RAN = "今ある点検";
+export const isStubCheck = (o: { ran: string }): boolean => o.ran === STUB_RAN;
+
 export async function runChecks(kinds: PointerKind[], days: number): Promise<CheckOut[]> {
   const out: CheckOut[] = [];
   for (const k of kinds) {
@@ -103,7 +108,7 @@ export async function runChecks(kinds: PointerKind[], days: number): Promise<Che
     else if (k === "no_measure") out.push(await checkUnmeasured());
     else if (k === "not_subdivided") out.push(await checkSubdivide());
     else if (k === "left_off") out.push(await checkLeftOff());
-    else out.push({ kind: k, ran: "今ある点検", gaps: [], note: EXISTING[k] ?? "点検なし（other）" });
+    else out.push({ kind: k, ran: STUB_RAN, gaps: [], note: EXISTING[k] ?? "点検なし（other）" });
   }
   return out;
 }
@@ -146,9 +151,12 @@ async function writeResults(outs: CheckOut[], fromId: number | null) {
   //   （P515 は細分化 7・物差し 1 の穴なのに 0）→ 行ごとに型を集めて by_kind に残し（前の回の型も残す）、穴の数はその合計で1回だけ書く
   const per = new Map<number, { state: string; workItemIds: number[]; prev: unknown; kinds: CheckOut[] }>();
   for (const o of outs) {
-    let q = db.from("owner_pointers").select("id,state,work_item_ids,check_detail").contains("kinds", [o.kind]).neq("state", "closed");
-    if (fromId) q = q.eq("id", fromId);
-    const { data: ps } = await q.limit(3000);
+    // 2026-12-25 作業員W2（KB 4dfe36db と同じ型）: .limit(3000) は 1,000行で静かに切れる（型ごとの閉じていない指摘は 12/25 に最大 329・帳面は 1日 約80行）→ id の並びで全部読む
+    const { data: ps } = await fetchAllRowsResult((a, b) => {
+      let q = db.from("owner_pointers").select("id,state,work_item_ids,check_detail").contains("kinds", [o.kind]).neq("state", "closed");
+      if (fromId) q = q.eq("id", fromId);
+      return q.order("id").range(a, b);
+    }, { label: `owner_pointers ${o.kind}` });
     for (const p of (ps ?? []) as Array<{ id: number; state: string; work_item_ids: number[] | null; check_detail: unknown }>) {
       const cur = per.get(p.id) ?? { state: p.state, workItemIds: p.work_item_ids ?? [], prev: p.check_detail, kinds: [] };
       cur.kinds.push(o);
