@@ -10,6 +10,8 @@ import { maskContactBits, APPLY_DOCS_RE } from "@/app/lib/conductor-turn-vectors
 import { liveSituationV2 } from "@/app/lib/conductor-focus-server";
 import { nearAnatomyOn, nearAnatomyMajority, nearAnatomyLine, turnAnatomyOf } from "@/app/lib/turn-anatomy-fields";
 import { nearOpinion, nearOpinionLine, isPromiseText, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "@/app/lib/conductor-near-opinion";
+// 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
+export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
 
 export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: number };
 

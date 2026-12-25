@@ -2377,10 +2377,10 @@ async function analyzeConversationCore(
     mpf.register("offline", mpJobs.offline, notPostApply);
     mpf.register("ptNote", mpJobs.ptNote);
     mpf.register("nearOpinion", async () => {
-      const { nearOpinionForTurn } = await import("@/app/lib/conductor-near-opinion-server");
+      const { nearOpinionForTurn, nearOpinionWaitMs } = await import("@/app/lib/conductor-near-opinion-server");
       return Promise.race([
         nearOpinionForTurn(supabase, { conversationId, propertyCustomerId: propertyCustomerId ?? null, turnAt: typedMessages[0].created_at, scene: resolveReplyScene({ customerText: mpTurn.text ?? "" }).scene, customerTurn: mpTurn.text ?? "" }, mpNearTrace),
-        new Promise<null>((res) => setTimeout(() => res(null), 2_000)),
+        new Promise<null>((res) => setTimeout(() => res(null), nearOpinionWaitMs())),
       ]);
     }, custTurnNow && notPostApply && !!conversationId && (await import("@/app/lib/conductor-near-opinion")).nearOpinionOn());
     mpf.register("sentBundles", async () => { const { loadSentBundles } = await import("@/app/lib/sent-bundles-server"); return Promise.race([loadSentBundles(conversationId), new Promise<[]>((r) => setTimeout(() => r([]), 4_000))]); }, notPostApply && (await import("@/app/lib/sent-bundles")).sentBundlesEnabled()); // 置き場は「申込以降でない」の中
