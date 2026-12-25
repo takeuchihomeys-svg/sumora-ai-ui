@@ -34,6 +34,7 @@ import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; 
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -155,6 +156,9 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30「古さが見える1行…赤の線も理由と一緒に」）: 分野の今の決まりのまとめ（design_rules_digest）の作った日と、
    *  まだ週のまとめに入っていない P0/P1 の本数・一番古い日（scripts/lib/kb-digest-plan.kbDigestFacts・読み2回）。読めなければ null・読んでいなければ undefined */
   kbDigest?: KbDigestFact | null;
+  /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 10:05）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
+   *  答え待ちの行を開いた問いが指しているか（scripts/lib/owner-request-managed.ownerRequestFacts・読み3回）。読めなければ null・読んでいなければ undefined */
+  ownerRequest?: OwnerRequestFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1269,6 +1273,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: `${KB_DIGEST_STALE_DAYS}日を超えた: /api/cron/design-knowledge の回の記録（cron_run_logs）と Vercel の記録で月曜 04:40 の回が落ちたかを見る→落ちていれば統括役がその回をもう1回回す（週の整理と同じ退役も入るので手元の kb-curate --apply では代えない）→ scripts/kb-digest.ts --write で memory/ に写してコミット。分野の行が無い: buildDigest の AREAS と cron の分野の並びを見る。どの時も作業の前は scripts/kb-digest.ts --write の後のファイル（終わりの「まだ週のまとめに入っていない新しい決まり」の塊）を読む`,
     kb: ["9e0ef8e5"],
     judge: (f) => kbDigestVerdict(f.kbDigest, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1723・#1701 の束の (4)・統括役 12/25 10:05）: 今朝 #1723 で開いた竹内さんの頼みを全部見ると 107行が持ち主なし／もういない作業員の物で、
+    //   31行が答え待ち（waiting_owner）なのに竹内さんへの問いが1つも無かった（12/23 の棚卸しで済み・置き換えと判定→竹内さんなしで閉じない決まりで止まり、問いを作る人がいなかった）。
+    //   赤の線（ownerRequestVerdict）: ① 閉じた段（done・dropped・on・passed）の外で、持ち主が今いる人（直近の work_log の actor＋統括役・「W2」と「作業員W2」は同じに見る）でない
+    //   ② waiting_owner なのに、開いた問いが指していない（問いの source_ref の #id・行の next_step の問いの頭8字・行の owner_question_uuid のどれも無い）。どちらも1行から赤（数と例の id を why に）
+    id: "owner_request_managed",
+    label: "竹内さんの頼み（台帳の origin=owner_request）が、持ち主のいないまま・問いのない答え待ちのまま残らない",
+    must: `閉じていない竹内さんの頼みは全部、今いる人（直近${PEOPLE_WINDOW_HOURS}時間に work_log に出た人＋統括役）が持ち主・waiting_owner の行は全部、開いた竹内さんへの問い（owner_questions の open）が指している`,
+    owner: "統括役",
+    next: "① 持ち主が今いない行: 統括役が今いる作業員か統括役に振り直す（竹内さんなしで閉じない）。② 問いのない答え待ち: 竹内さんに聞く事（済みにしてよいか・合流してよいか・決め）が残っていれば問いを作って source_ref に #<id> を書く。竹内さんでなくほかの行の完成を待つだけなら waiting_owner をやめ、待つ先の #id を next_step に書く（どの段にするかは統括役が決める）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 1723,
+    judge: (f) => ownerRequestVerdict(f.ownerRequest),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
