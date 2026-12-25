@@ -14,6 +14,7 @@ import { reflectionFacts } from "../../check-improve-flow"; // 12/25 W1（#1700�
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
+import { CHAIN_RED_NIGHTS, type QualityChainFact, type ChainRedKind } from "../quality-chain-health"; // 12/25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
@@ -80,6 +81,7 @@ const green: FlowFacts = {
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
   changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0 } }, // 12/25 W1（#1709 の記録）
+  qualityChain: { nights: Array.from({ length: 7 }, (_, i) => ({ night: new Date(Date.parse("2026-12-22T00:00:00Z") - i * 86_400_000).toISOString().slice(0, 10), items: [] })), maxNights: 7 }, // 12/25 W1（#1719）
   reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
   // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
@@ -890,7 +892,10 @@ t("輪の効き: 確かめた本数が候補の半分以上＝緑・半分未満
   assert.equal(st({ ...green, switchEffect: null }, "switch_effect_loop").state, "unknown");
   assert.equal(st({ ...green, switchEffect: undefined }, "switch_effect_loop").state, "unknown");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
-  assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("changed_tests_main_head") + 1, "変えたファイルの試験の行（本物の外れの表・全部の試験の行の後）の後・研究の型の行（配列の最後）の前");
+  // 2026-12-25 統括役（合流 W1 #1719 × W2 #1704）: 変えたファイルの試験の行 → 質の仕組みの晩の数えの2行（W1）→ 輪の効き（W2）→ 研究の型の行（配列の最後）
+  assert.equal(ids.indexOf("quality_chain_jobs_3nights"), ids.indexOf("changed_tests_main_head") + 1, "質の仕組みの晩の数えの行は変えたファイルの試験の行の後");
+  assert.equal(ids.indexOf("quality_chain_ledger_3nights"), ids.indexOf("quality_chain_jobs_3nights") + 1, "台帳の口の行は晩の数えの行の後");
+  assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("quality_chain_ledger_3nights") + 1, "輪の効きの行は質の仕組みの2行の後・研究の型の行（配列の最後）の前");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/switchEffect: switchEffectFacts\(examCacheRoot\(\)\)/.test(src), "collectFlowFacts の返す物に switchEffect が無い");
 });
@@ -1010,6 +1015,36 @@ t("changed-tests の回の記録: 無い＝赤・main の頭か祖先の記録�
   try { assert.equal(changedTestsFacts(dir), null); } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/changedTests: changedTestsFacts\(\)/.test(src), "collectFlowFacts の返す物に changedTests が無い");
+});
+// 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「quality-chain-health の赤を流れの点検の行にする（3日続いたら台帳に1行・同じ題は1行）」）
+t("#1719: 質の仕組みの朝の点検の赤が3晩続いたら流れの点検の赤（晩の数え・台帳の2行に分ける）", () => {
+  const q = (ks: ChainRedKind[][]): QualityChainFact => ({ nights: ks.map((k, i) => ({ night: new Date(Date.parse("2026-12-24T00:00:00Z") - i * 86_400_000).toISOString().slice(0, 10), items: k.map((x) => ({ kind: x, text: `🔴 ${x} の赤` })) })), maxNights: 7 });
+  const J = "quality_chain_jobs_3nights", L = "quality_chain_ledger_3nights";
+  const j3 = q([["job"], ["back"], ["job", "ledger"], [], [], [], []]);
+  assert.equal(st({ ...green, qualityChain: j3 }, J).state, "bad");
+  assert.match(st({ ...green, qualityChain: j3 }, J).why, /^2026-12-24 の晩まで 3晩続いた赤 1: job の赤$/);
+  assert.equal(st({ ...green, qualityChain: j3 }, L).state, "ok", "晩の数えの赤（書いていない・遡り）は台帳の行に数えない");
+  const j2 = q([["job"], ["job"], [], ["job"], ["job"], ["job"], []]);
+  assert.equal(st({ ...green, qualityChain: j2 }, J).state, "ok", "2晩までは緑・続きは新しい晩から数える（間が空けば数え直し）");
+  assert.match(st({ ...green, qualityChain: j2 }, J).why, /（2晩目・3晩続いたら赤）/);
+  const l3 = q([["ledger"], ["effect"], ["ledger"], [], [], [], []]);
+  assert.equal(st({ ...green, qualityChain: l3 }, L).state, "bad");
+  assert.equal(st({ ...green, qualityChain: l3 }, J).state, "ok");
+  assert.match(st({ ...green, qualityChain: q(Array.from({ length: 7 }, () => ["back"] as ChainRedKind[])) }, J).why, /7晩以上続いた赤/);
+  assert.equal(st({ ...green, qualityChain: undefined }, J).state, "unknown");
+  assert.equal(st({ ...green, qualityChain: null }, L).state, "unknown", "読めない＝？（読めずに赤と取り違えない）");
+  assert.equal(st({ ...green, qualityChain: { nights: [], maxNights: 7 } }, J).state, "unknown");
+  assert.equal(st(green, J).state, "ok"); assert.equal(st(green, L).state, "ok");
+  assert.equal(CHAIN_RED_NIGHTS, 3, "統括役の決め: 3晩続いたら");
+  const rows = [J, L].map((id) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id));
+  assert.equal(rows[0]?.owner, "作業員W1"); assert.equal(rows[1]?.owner, "統括役");
+  assert.equal(rows[0]?.ledgerItem, 1719, "晩の数えの赤は数えを晩に入れる作業 #1719 に結ぶ（開いている間は新しい行を作らない）");
+  assert.equal(rows[1]?.ledgerItem, undefined, "台帳の赤は流れの点検の台帳の同期が1行作る（結ぶ行を持たない）");
+  const titles = judgeFlow({ ...green, qualityChain: q([["job", "ledger"], ["job", "ledger"], ["job", "ledger"]]) }).filter((r) => r.id === J || r.id === L).map(flowLedgerTitle);
+  assert.equal(new Set(titles).size, 2, "2行の台帳の題は別（同じ題は1行の決まりで、晩の数えと台帳の赤が1行に潰れない）");
+  // 読み手: collectFlowFacts の返す物に入っている（読めない時は null）
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const qualityChain = await qualityChainFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+qualityChain, \/\//.test(src), "collectFlowFacts の返す物に qualityChain が無い");
 });
 void (async () => {
   await reflectionReaderTest();

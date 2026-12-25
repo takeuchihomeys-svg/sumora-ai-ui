@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
-  selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, CHANGED_TESTS_RUNS_FILE, type TestPick,
+  selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick,
 } from "../changed-tests";
 
 let ok = 0;
@@ -170,7 +170,7 @@ t("結果の見分け: 終わりの番号・時間切れ・終わりの番号 0 
 t("回の記録（統括役 12/25 05:36）: 時刻・base・head・作業中か・回した数・OK・NG・時間切れ・既知の赤・上限で回していない数・止める CHANGED_TESTS_RECORD=off", () => {
   const r = changedTestsRecordOf({ at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7,
     ran: [{ mark: "OK" }, { mark: "OK" }, { mark: "NG" }, { mark: "TO" }, { mark: "既知の赤" }], skipped: 2, untested: 1, sec: 12.6 });
-  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, skipped: 2, untested: 1, sec: 13 });
+  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, copy: 0, skipped: 2, untested: 1, sec: 13 });
   assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: true, label: "--files", changed: 0, picks: 0, ran: [], skipped: 0, untested: 0, sec: 0 }).ran, 0, "変えたファイル 0 の回も1行");
   assert.equal(changedTestsRecordOn({}), true); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: " OFF " }), false); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: "on" }), true);
   assert.equal(CHANGED_TESTS_RUNS_FILE, "changed-tests/runs.jsonl", "流れの点検の読み手と同じ置き場");
@@ -229,6 +229,32 @@ t("1行の形とまとめ: 印・試験・訳（import は段）・変えたフ�
   assert.equal(s, "変えたファイル 3・試験 2（試験そのもの 0・対 1・名前で読む 0・import 1）・回した 2：OK 1・NG 1・時間切れ 0・既知の赤 0・上限で回していない 4（--max=0 で全部）・試験の無い変えたファイル 1");
 });
 
+t("写しの都合（統括役 12/25 7時40分・pdf-sheet-crop）: node_modules の無い写しで cwd の node_modules を見る落ちだけ分ける・NG に数えない・ある写しでは分けない", () => {
+  // 本物の形（この写しで pdf-sheet-crop を回した時の警告の1行・13 passed, 7 failed）
+  const pdf = "Warning: loadFont - translateFont failed: \"UnknownErrorException: Ensure that the `cMapUrl` API parameter is provided.\".\n13 passed, 7 failed";
+  assert.ok(copyOnlyWhyOf(false, pdf)?.includes("cMap"), "node_modules の無い写しの cMap の落ちは写しの都合");
+  assert.equal(copyOnlyWhyOf(true, pdf), null, "node_modules のある写しでは本物の落ち（分けない）");
+  assert.ok(copyOnlyWhyOf(false, "Error: ENOENT: no such file or directory, open 'C:\\w\\node_modules\\pdfjs-dist\\cmaps\\H.bcmap'"), "写しの node_modules の下を直に開いた");
+  assert.equal(copyOnlyWhyOf(false, "AssertionError: 1 !== 2\n3 passed, 1 failed"), null, "印の無い落ちは分けない（本物の NG）");
+  assert.equal(copyOnlyWhyOf(false, "Error: Cannot find module 'zzz'"), null, "上の階でも解けない module は本物の欠け");
+  assert.equal(copyOnlyWhyOf(false, "Error: ENOENT: no such file or directory, open 'C:\\w\\data\\x.json'"), null, "node_modules でない置き場の ENOENT は分けない");
+  const p: TestPick = { test: "app/lib/__tests__/pdf-sheet-crop.test.ts", why: "self", via: "app/lib/__tests__/pdf-sheet-crop.test.ts", vias: [], depth: 0, reasons: 1 };
+  const line = resultLine(p, { mark: "NG", last: "13 passed, 7 failed", why: "終わりの番号 1" }, 3, false, "pdfjs の cMap");
+  assert.match(line, /^写し /); assert.ok(line.includes("（写しの都合: pdfjs の cMap・node_modules のある写しで回すと決まる）"));
+  assert.match(resultLine(p, { mark: "NG", last: "x", why: "終わりの番号 1" }, 3, true, "pdfjs の cMap"), /^既知の赤 /, "既知の赤が先");
+  assert.match(resultLine(p, { mark: "OK", last: "ok", why: null }, 3, false, "pdfjs の cMap"), /^OK  /, "通った試験は写しにしない");
+  const s = summaryLine(1, [p], [{ mark: "写し" }, { mark: "OK" }], 0, 0);
+  assert.ok(s.includes("NG 0") && s.includes("・写しの都合 1（node_modules のある写しで回すと決まる）"), s);
+  assert.ok(!summaryLine(1, [p], [{ mark: "OK" }], 0, 0).includes("写し"), "写しが無ければ出さない");
+  assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: false, label: "x", changed: 1, picks: 1, ran: [{ mark: "写し" }], skipped: 0, untested: 0, sec: 1 }).copy, 1, "記録に写しの数");
+  // 台本の配線（落ちた NG だけを見分けに渡す・既知の赤が先・終わりの番号は NG と時間切れだけ＝写しでは 1 にしない）
+  const cli = readFileSync(join(__dirname, "..", "..", "changed-tests.ts"), "utf8");
+  assert.ok(/const hasNm = existsSync\(join\(ROOT, "node_modules"\)\);/.test(cli), "写しに node_modules があるかを1回だけ見る");
+  assert.ok(cli.includes('const cw = o.mark === "NG" && !kr ? copyOnlyWhyOf(hasNm, r.out) : null;'), "落ちた NG の出力だけを見分けに渡す");
+  assert.ok(cli.includes('mark: kr ? "既知の赤" : cw ? "写し" : o.mark'), "記録とまとめに写しを渡す");
+  assert.ok(cli.includes('if (ran.some((r) => r.mark === "NG" || r.mark === "TO")) process.exitCode = 1;'), "終わりの番号は NG と時間切れだけ");
+});
+
 t("子の env: DB・LLM・鍵を名前で外す（試験が本番に届かない）・ほかは渡す", () => {
   const env = childEnvOf({ PATH: "p", NODE_ENV: "test", TZ: "Asia/Tokyo", LLM_TEST_MODE: "deepseek-all", SUPABASE_SERVICE_ROLE_KEY: "s", NEXT_PUBLIC_SUPABASE_URL: "u", NEXT_PUBLIC_SUPABASE_ANON_KEY: "a",
     ANTHROPIC_API_KEY: "k", OPENAI_API_KEY: "k", DEEPSEEK_API_KEY: "k", CRON_SECRET: "c", GITHUB_TOKEN: "g", DATABASE_URL: "d" });
@@ -264,8 +290,9 @@ t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGE
   try {
     const cli = resolveTsxCli();
     assert.ok(cli, "tsx の cli.mjs が見つからない");
+    // 2026-12-25 W1: 呼んだ側の CHANGED_TESTS_RECORD（=off で回した changed-tests の中でこの試験が回る時）を引き継がない＝既定（書く）の形で始める
     const run = (args: string[], extra: Record<string, string> = {}) => {
-      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), EXAM_CACHE_DIR: ec, ...extra } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
+      const r = spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "changed-tests.ts"), ...args], { cwd: ROOT, env: { ...childEnvOf(process.env), CHANGED_TESTS_RECORD: "", EXAM_CACHE_DIR: ec, ...extra } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 120_000, windowsHide: true });
       assert.equal(r.status, 0, `台本が落ちた: ${(r.stdout + r.stderr).slice(-300)}`);
     };
     const file = join(ec, ...CHANGED_TESTS_RUNS_FILE.split("/"));
