@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   aixMissLayerOf, checkMissMark, aixStationsOf, AIX_STATIONS, aixContinuationOf, overrideFamilyOf, parseRewrite, aixKeyOf, missKindOf,
-  labelFromNoise, labelFromWatch, aixKeysInSteps, STAGE_ORDER, MISS_NET_ORDER, ONE_SHOT_AIX, type AixMissInput, type AixMissMark,
+  labelFromNoise, labelFromWatch, aixKeysInSteps, STAGE_ORDER, MISS_NET_ORDER, ONE_SHOT_AIX, flipByMonth, flipLine, type AixMissInput, type AixMissMark,
 } from "../aix-miss-layer";
 import { ROUTE_NODES, MAIN_ROUTE } from "../apply-route-map";
 import { STAGE_LABEL } from "../customer-state";
@@ -46,10 +46,18 @@ m = run({ ...base, before: [{ act: "aix:estimate_sheet", h: 400 }] });
 t("14日より前は repeat にしない", m.directionSub !== "repeat");
 m = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [{ act: "aix:estimate_sheet", h: 30 }] });
 t("skip: 実際に先に押した物件確認が見積より前の駅（例: 見積書の前に物件確認した）", m.cause === "H5" && m.directionSub === "skip" && m.stationGap === -1 && m.destSeen === true);
+m = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [{ act: "turn:customer", h: 5 }, { act: "reply:answer", h: 6 }] });
+t("skip の形で行き先が72時間に出ず、会話は続いた → H4 skip_back（前の駅へ戻った）", m.cause === "H4" && m.direction === "other_dest" && m.directionSub === "skip_back" && m.stationGap === -1 && m.destSeen === false);
 m = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [] });
-t("skip は行き先が後に出たかを問わない（destSeen=false で分けて見せる）", m.directionSub === "skip" && m.destSeen === false);
+t("skip の形で、その間に会話が静か（後の手が何も無い）→ 分からない skip_quiet", m.direction === "unknown" && m.directionSub === "skip_quiet" && m.unseen.includes("H5") && m.unseen.includes("H4"));
+m = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: null });
+t("skip の形で後を見ていない → 分からない no_after", m.direction === "unknown" && m.directionSub === "no_after");
+m = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [{ act: "aix:estimate_sheet", h: 80 }, { act: "turn:customer", h: 90 }] });
+t("72時間の外の行き先・会話は数えない（窓の中は何も無い）→ skip_quiet", m.directionSub === "skip_quiet");
 m = run({ ...base, brainAix: "viewing_invite", after: [{ act: "reply:answer", h: 2 }, { act: "aix:property_check_result", h: 10 }] });
-t("skip（押さずに文の番）: 後で先に押した AIX が前の駅", m.directionSub === "skip" && m.stationGap === -2);
+t("押さずに文の番: 後で先に押した AIX が前の駅で、行き先が出ない → skip_back", m.directionSub === "skip_back" && m.stationGap === -2 && m.cause === "H4");
+m = run({ ...base, brainAix: "viewing_invite", after: [{ act: "reply:answer", h: 2 }, { act: "aix:property_check_result", h: 10 }, { act: "aix:meeting_place", h: 40 }] });
+t("押さずに文の番: 前の駅の後に行き先の続き（待ち合わせ）が出た → H5 skip", m.directionSub === "skip" && m.cause === "H5" && m.destSeen === true);
 m = run({ ...base, kind: "other", brainAix: "property_check_result", staffAix: ["estimate_sheet"] });
 t("behind: 実際の AIX がブレインの続きの駅（ブレインが遅い）", m.directionSub === "behind" && m.stationGap === 1);
 m = run({ ...base, brainAix: "viewing_invite", after: [{ act: "aix:meeting_place", h: 20 }] });
@@ -196,9 +204,9 @@ t("当たった層を網の順に全部残す", JSON.stringify(allHits) === JSON
 
 console.log("■ 地図を変えると読みが変わる（自己点検・手で書いた表でない）");
 const rev = aixStationsOf(ROUTE_NODES, [...MAIN_ROUTE].reverse());
-const fwd = run({ ...base, kind: "other", staffAix: ["property_check_result"] });
-const bwd = run({ ...base, kind: "other", staffAix: ["property_check_result"] }, { stations: rev });
-t("本線を逆にすると skip が skip でなくなる", fwd.directionSub === "skip" && bwd.directionSub !== "skip");
+const fwd = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [{ act: "aix:estimate_sheet", h: 30 }] });
+const bwd = run({ ...base, kind: "other", staffAix: ["property_check_result"], after: [{ act: "aix:estimate_sheet", h: 30 }] }, { stations: rev });
+t("本線を逆にすると skip が skip でなくなる", fwd.directionSub === "skip" && !bwd.directionSub.startsWith("skip"));
 
 console.log("■ 呼ぶ側の口");
 t("aixKeyOf: ピッカー・aix: を外す／返信・unknown は null", aixKeyOf("aix:property_check_result/mgmt_move_in") === "property_check_result" && aixKeyOf("reply:promise") === null && aixKeyOf("aix:unknown") === null && aixKeyOf("返信") === null);
@@ -224,6 +232,22 @@ t("labelFromWatch: 手書きがブレインと一致（match）の時は staffHa
 t("aixKeysInSteps: ボタン名から鍵（「（」の前でも）", JSON.stringify(aixKeysInSteps(["Step1（今すぐ）: 確認の約束を返す", "Step2: AIX【物件確認した】で結果を送る", "Step3: AIX【見積書送る】へ・AIX【物件確認した（募集状況）】"])) === JSON.stringify(["property_check_result", "estimate_sheet"]));
 t("aixKeysInSteps: 知らない名前・形でない物は空", aixKeysInSteps(["AIX【知らないボタン】"]).length === 0 && aixKeysInSteps(null).length === 0 && aixKeysInSteps({}).length === 0);
 t("段の順は customer-state の段（見送りを除く）と同じ", JSON.stringify(STAGE_ORDER) === JSON.stringify(Object.keys(STAGE_LABEL).filter((s) => s !== "dropped")));
+
+console.log("■ 行き過ぎの見張り（月ごとの 先へ出すぎ／遅れ）");
+const fr = (at: string, brain: string, firstAix: string | null, directionSub: string) => ({ at, brain, firstAix, directionSub });
+const flips = flipByMonth([
+  fr("2026-09-10T03:00:00Z", "property_check_result", "estimate_sheet", "behind"),
+  fr("2026-09-20T03:00:00Z", "property_check_result", "estimate_sheet", "behind"),
+  fr("2026-11-05T03:00:00Z", "estimate_sheet", "property_check_result", "skip"),
+  fr("2026-11-06T03:00:00Z", "estimate_sheet", "property_check_result", "skip_back"),
+  fr("2026-11-07T03:00:00Z", "estimate_sheet", "property_check_result", "skip_quiet"),
+  fr("2026-11-08T03:00:00Z", "estimate_sheet", "property_check_result", "early"),
+  fr("2026-11-09T03:00:00Z", "estimate_sheet", "viewing_invite", "skip"),
+  fr("2026-09-30T16:00:00Z", "property_check_result", "estimate_sheet", "behind"),
+], "estimate_sheet", "property_check_result");
+t("月ごと: 9月は遅れ 2・JST で10月に入る番は10月・11月は skip の形 3（early と別の組は数えない）", JSON.stringify(flips) === JSON.stringify([{ month: "2026-09", ahead: 0, lag: 2 }, { month: "2026-10", ahead: 0, lag: 1 }, { month: "2026-11", ahead: 3, lag: 0 }]));
+t("見張りの1行はボタン名と月ごとの数", flipLine([fr("2026-11-05T03:00:00Z", "estimate_sheet", "property_check_result", "skip")], "estimate_sheet", "property_check_result").includes("2026-11 先へ 1・遅れ 0"));
+t("見張りの1行: 該当なし", flipLine([], "estimate_sheet", "property_check_result").endsWith("該当なし"));
 
 console.log("■ 自己点検（全部の印・壊れた印）");
 const bad = marks.flatMap((x, i) => checkMissMark(x).map((p) => `#${i} ${p}`));

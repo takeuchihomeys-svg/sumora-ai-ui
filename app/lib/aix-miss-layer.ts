@@ -28,8 +28,10 @@
 //   H5 順番の読み違い（行き先は合う）… 上から順に repeat（前14日に同じ1回きりの AIX）→ skip（実際に先に押された AIX がブレインの AIX より前の駅）→
 //      behind（実際の AIX がブレインの AIX の続きの駅＝ブレインが遅い・3つに当たらない4つ目）→ early（ブレインの AIX かその続きが72時間以内に押された）。
 //      返信の番（unexpected）で計画の AIX が後に来たのに先の AIX が前の駅でない時だけ order_other（残り）
-//      ※ skip は「行き先が後に出たか」を問わない（統括役の定義のまま）。出たかは destSeen に残し、表で分けて見せる
-//   H4 行き先の読み違い … ブレインの AIX もその続きも72時間に出てこない: 別の AIX へ行った（elsewhere）／AIX が出てこない（quiet）
+//      ※ skip の形（先に前の駅）は、行き先（ブレインの AIX かその続き）が72時間に出た時だけ H5 skip。出ずに会話が続いた番は H4 skip_back（前の駅へ戻った）、
+//        その間に会話が静かだった番（後の手が何も無い）は分からない skip_quiet（統括役 12/25 (d) の答え「H5＝行き先が合う、という軸の決めに合わせる」・skip の形は sub で両方に残る）
+//   H4 行き先の読み違い … ブレインの AIX もその続きも72時間に出てこない: 別の AIX へ行った（elsewhere）／AIX が出てこない（quiet）／前の駅へ戻った（skip_back）
+//      後の手（after）には AIX のほか、会話が続いた印（返信の手 "reply:<型>"・お客様の次の番 "turn:customer" など AIX でない手）を入れてよい。AIX でない手は skip_back と skip_quiet を分けるだけに使う
 //   中身が同じ H7（label_same の印）は「行き先が合う」の label_same にする（順番の外れでないので H5 は付けない）
 // 駅は申込までの地図の正本（apply-route-map の ROUTE_NODES・MAIN_ROUTE の next.aix）から作る（手で書かない）。続き＝駅の +1〜+2。
 // 試験: app/lib/__tests__/aix-miss-layer.test.ts（網の順・軸2つ・H5 の sub の順・地図から駅・決め打ちの名前の表と brain-core の照らし合わせ・自己点検）
@@ -284,7 +286,12 @@ function directionOf(x: AixMissInput, B: string | null, nowKeys: readonly string
   const gap = sB != null && sF != null ? sF - sB : null;
   const R = (dir: MissDirection, sub: string): Dir => ({ dir, sub, gap, destSeen, firstAix: first, destH: destNow ? 0 : destAfterH });
   if (ONE_SHOT_AIX.has(B) && (before ?? []).some((a) => sameAixLoose(a.key, B))) return R("same_dest", "repeat");
-  if (gap != null && gap < 0) return R("same_dest", "skip");
+  if (gap != null && gap < 0) {
+    // skip の形（先に前の駅）: 行き先が出れば H5 skip・出ずに会話が続けば H4 skip_back・後を見ていない／会話が静かなら分からない
+    if (destSeen === true) return R("same_dest", "skip");
+    if (after == null) return R("unknown", "no_after");
+    return after.length ? R("other_dest", "skip_back") : R("unknown", "skip_quiet");
+  }
   if (destNow) return R("same_dest", "behind");
   if (after == null) return R("unknown", "no_after");
   if (destLater) return R("same_dest", "early");
@@ -398,6 +405,38 @@ export function checkMissMark(m: AixMissMark): string[] {
   if (m.hits.some((h) => m.unseen.includes(h.layer))) out.push("当たった層が見ていない層にもある");
   if ((m.directionSub === "repeat") !== (m.repeatSeen != null)) out.push("repeat の番だけに aixHistory の印を付ける");
   return out;
+}
+
+// ── 行き過ぎの見張り（#1729 A・統括役 12/25「月ごとの skip 見積→確認 と behind 確認→見積 を並べる見張りの1行」）──
+/** 番の印の行（台本の --json と同じ欄）。brain＝ブレインの AIX の鍵（返信の番は「返信」） */
+export type FlipRow = { at: string; brain: string | null; firstAix: string | null; directionSub: string };
+const SKIP_SHAPE: ReadonlySet<string> = new Set(["skip", "skip_back", "skip_quiet"]);
+/**
+ * 前の直しが反対側へ行き過ぎていないかを月ごとに並べる（JST の月）。ahead＝先の駅の AIX・back＝前の駅の AIX（例 見積書 と 物件確認した）。
+ *   前へ出すぎ（ahead）: ブレインは ahead、実際は先に back を押した skip の形（skip・skip_back・skip_quiet）
+ *   遅れ（lag）: ブレインは back、実際は ahead を押した behind
+ *   どちらかが月をまたいで増え、もう片方が減ったら、寄せた直しが反対側へ越えた合図（9〜10月 lag 竹内さん 11 → 11月以降 ahead 25 の型）
+ */
+export function flipByMonth(rows: readonly FlipRow[], ahead: string, back: string): Array<{ month: string; ahead: number; lag: number }> {
+  const m = new Map<string, { ahead: number; lag: number }>();
+  for (const r of rows) {
+    const t = Date.parse(r.at);
+    if (!Number.isFinite(t)) continue;
+    const isAhead = r.brain === ahead && r.firstAix === back && SKIP_SHAPE.has(r.directionSub);
+    const isLag = r.brain === back && r.firstAix === ahead && r.directionSub === "behind";
+    if (!isAhead && !isLag) continue;
+    const month = new Date(t + 9 * 3_600_000).toISOString().slice(0, 7);
+    const c = m.get(month) ?? { ahead: 0, lag: 0 };
+    if (isAhead) c.ahead++; else c.lag++;
+    m.set(month, c);
+  }
+  return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([month, c]) => ({ month, ...c }));
+}
+/** 見張りの1行（例「見積書↔物件確認した 2026-09 先へ 6・遅れ 10｜2026-10 …」）。無ければ「該当なし」 */
+export function flipLine(rows: readonly FlipRow[], ahead: string, back: string): string {
+  const xs = flipByMonth(rows, ahead, back);
+  const name = (k: string) => AIX_BUTTON_LABELS[k as keyof typeof AIX_BUTTON_LABELS] ?? k;
+  return `${name(ahead)}↔${name(back)} ${xs.length ? xs.map((x) => `${x.month} 先へ ${x.ahead}・遅れ ${x.lag}`).join("｜") : "該当なし"}`;
 }
 
 // ── 呼ぶ側の口（本番の見張り・W2 の輪）──

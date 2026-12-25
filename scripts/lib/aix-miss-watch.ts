@@ -4,6 +4,8 @@
 //   その番の押した AIX（staff_aix の at）は「後」に入れない（その番の分は staffAix）。後＝番の時刻から72時間・前＝14日。
 //   書き手は verdict_detail.staff_writer（takeuchi／employee／無し＝9〜10月の書き手の印の前）。
 //   ピッカーの辞書のずれ（H1 dict）は、その番に物件確認した（property_check_result）を押した時だけ見る（ブレインが出せるピッカーの名簿 vocab の外＝picker:<値>）。
+//   会話が続いた印（統括役 12/25 (d)・skip_back と skip_quiet の分け）: o.turnsAt＝この会話のお客様の番の時刻（line_watch_turns の customer_turn_at）。
+//     その番より後で72時間の中の番を "turn:customer" の手で後に入れる。渡さない時は会話が続いたか分からない（skip の形で AIX が後に無ければ skip_quiet＝分からない）
 import { labelFromWatch, aixKeysInSteps, type AixMissInput, type MissBlocks, type MissKind, type NearAct } from "../../app/lib/aix-miss-layer";
 
 export type WatchMissRow = {
@@ -27,7 +29,7 @@ export function watchWriterOf(w: string | null | undefined): WatchWriter {
 }
 
 /** 外れ1番 → aixMissLayerOf の入力（外れの種類でない番は null）。presses はこの会話の押した AIX（時刻順でなくてよい） */
-export function watchMissInput(r: WatchMissRow, d: DecisionRow | null, presses: readonly PressRow[], vocab: ReadonlySet<string>, o: { afterH?: number; beforeH?: number } = {}): { input: AixMissInput; writer: WatchWriter; turnMs: number } | null {
+export function watchMissInput(r: WatchMissRow, d: DecisionRow | null, presses: readonly PressRow[], vocab: ReadonlySet<string>, o: { afterH?: number; beforeH?: number; turnsAt?: readonly string[] | null } = {}): { input: AixMissInput; writer: WatchWriter; turnMs: number } | null {
   const kind = r.aix_verdict && MISS_KINDS.has(r.aix_verdict) ? (r.aix_verdict as MissKind) : null;
   const turnMs = ms(r.customer_turn_at);
   if (!kind || turnMs == null) return null;
@@ -43,6 +45,10 @@ export function watchMissInput(r: WatchMissRow, d: DecisionRow | null, presses: 
     if (t == null) continue;
     if (t > turnMs && t <= turnMs + afterH * H && !isNow(t)) after.push({ act: `aix:${p.aix_type}`, h: (t - turnMs) / H });
     else if (t < turnMs && t >= turnMs - beforeH * H) before.push({ act: `aix:${p.aix_type}`, h: (turnMs - t) / H });
+  }
+  for (const at of o.turnsAt ?? []) {
+    const t = ms(at);
+    if (t != null && t > turnMs && t <= turnMs + afterH * H) after.push({ act: "turn:customer", h: (t - turnMs) / H });
   }
   const { label, staffHandAix } = labelFromWatch(kind, r.verdict, { reason: r.reason, should_be: (r.should_be ?? null) as { key?: string | null; via?: string | null; match?: boolean | string | null } | null });
   const bAix = str(r.brain_aix);

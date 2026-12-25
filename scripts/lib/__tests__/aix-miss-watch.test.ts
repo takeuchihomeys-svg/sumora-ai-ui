@@ -26,6 +26,15 @@ t("返信の番でなければ計画の AIX は読まない", b.input.brainNext 
 t("物件確認した を押していない番はピッカーのずれを見ない（null）", b.input.dictGaps === null);
 t("時間の印: 判断あり・古くない・スタッフの前", b.input.timing?.noBrain === false && b.input.timing?.stale === false && b.input.timing?.afterStaff === false);
 
+const skipRow = row({ staff_aix: [{ at: iso(0.5), aix_type: "property_check_result" }], aix_verdict: "other", brain_aix: "estimate_sheet", vd_staff_aix: ["property_check_result"] });
+b = watchMissInput(skipRow, dec, [press(0.5, "property_check_result")], vocab, { turnsAt: [iso(0), iso(6), iso(100)] })!;
+t("会話が続いた印: お客様の次の番（72時間の中・その番は入れない）を turn:customer で後に入れる", JSON.stringify(b.input.after) === JSON.stringify([{ act: "turn:customer", h: 6 }]));
+t("前の駅を押して行き先が出ず、お客様の次の番がある → H4 skip_back", aixMissLayerOf(b.input).directionSub === "skip_back" && aixMissLayerOf(b.input).cause === "H4");
+b = watchMissInput(skipRow, dec, [press(0.5, "property_check_result")], vocab)!;
+t("次の番を渡さない（会話が続いたか分からない）→ skip_quiet（分からない）", aixMissLayerOf(b.input).directionSub === "skip_quiet" && aixMissLayerOf(b.input).direction === "unknown");
+b = watchMissInput(skipRow, dec, [press(0.5, "property_check_result"), press(30, "estimate_sheet")], vocab, { turnsAt: [iso(6)] })!;
+t("前の駅の後に行き先（見積書）が出た → H5 skip のまま", aixMissLayerOf(b.input).directionSub === "skip" && aixMissLayerOf(b.input).cause === "H5");
+
 b = watchMissInput(row({ staff_aix: [{ at: iso(0.5), aix_type: "estimate_sheet" }], aix_verdict: "other", brain_aix: "property_check_result", vd_staff_aix: ["estimate_sheet"] }), dec, [press(0.5, "estimate_sheet"), press(10, "viewing_invite")], vocab)!;
 t("その番に押した物（staff_aix の at）は後に入れない", JSON.stringify(b.input.after) === JSON.stringify([{ act: "aix:viewing_invite", h: 10 }]) && JSON.stringify(b.input.staffAix) === JSON.stringify(["estimate_sheet"]));
 t("印: 確認→見積はブレインが遅い（behind）", aixMissLayerOf(b.input).directionSub === "behind");

@@ -4,6 +4,7 @@
 //   使い方: npx tsx --env-file=.env.local scripts/aix-miss-layers.ts [--days=28] [--examples=3] [--json=<path>]
 //   読む物: line_watch_turns の外れ（判定あり・na を除く・aix_verdict が other／not_pressed／unexpected。JSON の欄は道で切り出す）・
 //          その番の判断（brain_decision_logs の digest・suggested_next_steps＝AIX【ボタン名】だけ読む）・
+//          外れの会話のお客様の番の時刻（line_watch_turns の customer_turn_at だけ・会話が続いたか＝skip_back と skip_quiet の分け・統括役 12/25 (d)）・
 //          押した AIX（aix_usage_logs の会話・種類・ピッカー・時刻・pickup_type だけ）
 //   出す物: 原因の軸×書き手×（全部・直近 N 日）／どう外れたか×書き手×期間／原因×どう外れたか／H5 の sub／H6 の決まりの名前（家族・戻すスイッチ）／
 //          repeat の aixHistory／見ていない層／例（会話の頭8字と番の時刻・JST）。本文・お客様の名前は読まない・出さない
@@ -12,7 +13,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { aixMissLayerOf, checkMissMark, overrideFamilyOf, aixKeyOf, MISS_NET_ORDER, MISS_LAYER_NOTE, MISS_DIRECTION_NOTE, type AixMissMark, type MissCause, type MissDirection } from "../app/lib/aix-miss-layer";
+import { aixMissLayerOf, checkMissMark, overrideFamilyOf, aixKeyOf, flipLine, MISS_NET_ORDER, MISS_LAYER_NOTE, MISS_DIRECTION_NOTE, type AixMissMark, type MissCause, type MissDirection } from "../app/lib/aix-miss-layer";
 import { watchMissInput, WATCH_WRITERS, type WatchMissRow, type DecisionRow, type PressRow, type WatchWriter } from "./lib/aix-miss-watch";
 import { BRAIN_CHECK_PATTERN_VALUES } from "../app/lib/brain-check-pattern";
 import { overrideDemoted } from "../app/lib/override-demote";
@@ -26,8 +27,8 @@ const fail = (m: string): never => { console.error(`止めた: ${m}`); process.e
 const jst = (t: number) => new Date(t + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ");
 const YUMA_CONV = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7";
 
-/** brain＝ブレインの AIX の鍵（返信の番は「返信」）・ph＝ブレインの段/決定論の段（H3 の組を見る） */
-type Row = { m: AixMissMark; w: WatchWriter; recent: boolean; kind: string; conv: string; at: number; brain: string; ph: string };
+/** brain＝ブレインの AIX の鍵（返信の番は「返信」）・ph＝ブレインの段/決定論の段（H3 の組を見る）・silent＝72時間に後の手が何も無い（会話が静か） */
+type Row = { m: AixMissMark; w: WatchWriter; recent: boolean; kind: string; conv: string; at: number; brain: string; ph: string; silent: boolean };
 
 async function main() {
   const { data: turns, error: te } = await fetchAllRowsResult<WatchMissRow>((from, to) => sb.from("line_watch_turns")
@@ -52,14 +53,21 @@ async function main() {
     if (error || !data) return fail(`aix_usage_logs: ${error?.message}`);
     for (const p of data) { const a = presses.get(p.conversation_id) ?? []; a.push(p); presses.set(p.conversation_id, a); }
   }
+  const turnsAt = new Map<string, string[]>();
+  for (let i = 0; i < convs.length; i += 50) {
+    const chunk = convs.slice(i, i + 50);
+    const { data, error } = await fetchAllRowsResult<{ id: string; conversation_id: string; customer_turn_at: string }>((from, to) => sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at").in("conversation_id", chunk).order("id").range(from, to), { max: 20_000, label: "line_watch_turns（外れの会話の番の時刻）" });
+    if (error || !data) return fail(`line_watch_turns（番の時刻）: ${error?.message}`);
+    for (const r of data) { const a = turnsAt.get(r.conversation_id) ?? []; a.push(r.customer_turn_at); turnsAt.set(r.conversation_id, a); }
+  }
   const vocab = new Set<string>([...BRAIN_CHECK_PATTERN_VALUES, "available", "unavailable", "alternative"]);
   const nowMs = Date.now(), cut = nowMs - DAYS * 86_400_000;
   const rows: Row[] = [];
   for (const t of turns) {
     if (t.conversation_id === YUMA_CONV) continue;
-    const b = watchMissInput(t, t.decision_id ? decisions.get(t.decision_id) ?? null : null, presses.get(t.conversation_id) ?? [], vocab);
+    const b = watchMissInput(t, t.decision_id ? decisions.get(t.decision_id) ?? null : null, presses.get(t.conversation_id) ?? [], vocab, { turnsAt: turnsAt.get(t.conversation_id) ?? [] });
     if (!b) continue;
-    rows.push({ m: aixMissLayerOf(b.input), w: b.writer, recent: b.turnMs >= cut, kind: b.input.kind, conv: t.conversation_id.slice(0, 8), at: b.turnMs, brain: aixKeyOf(b.input.brainAix) ?? "返信", ph: `${b.input.brainPhase ?? "-"}/${b.input.customerStage ?? "-"}` });
+    rows.push({ m: aixMissLayerOf(b.input), w: b.writer, recent: b.turnMs >= cut, kind: b.input.kind, conv: t.conversation_id.slice(0, 8), at: b.turnMs, brain: aixKeyOf(b.input.brainAix) ?? "返信", ph: `${b.input.brainPhase ?? "-"}/${b.input.customerStage ?? "-"}`, silent: !(b.input.after ?? []).some((a) => a.h > 0 && a.h <= 72) });
   }
   const bad = rows.flatMap((r) => checkMissMark(r.m).map((p) => `${r.conv} ${p}`));
   console.log(`AIX の外れ ${rows.length}番（判断 ${decisions.size}・押した AIX の会話 ${presses.size}）・直近 ${DAYS}日 ${rows.filter((r) => r.recent).length}番・印の点検の問題 ${bad.length}${bad.length ? `（${bad.slice(0, 3).join(" / ")}）` : ""}`);
@@ -85,7 +93,7 @@ async function main() {
     for (const k of keys.slice(0, limit)) console.log(`  ${k.slice(0, 32).padEnd(32)}${both(rows.filter((r) => pick(r) === k))}`);
     if (keys.length > limit) console.log(`  ほか ${keys.length - limit} 組（${rows.filter((r) => { const v = pick(r); return !!v && !keys.slice(0, limit).includes(v); }).length}番）`);
   };
-  subTable("どう外れたかの sub（行き先が合う＝repeat/skip/behind/early/label_same・違う＝elsewhere/quiet）", (r) => `${r.m.direction === "same_dest" ? "合う" : r.m.direction === "other_dest" ? "違う" : "不明"}:${r.m.directionSub}`);
+  subTable("どう外れたかの sub（合う＝repeat/skip/behind/early/label_same・違う＝elsewhere/quiet/skip_back・不明＝no_brain_aix/skip_quiet/no_after）", (r) => `${r.m.direction === "same_dest" ? "合う" : r.m.direction === "other_dest" ? "違う" : "不明"}:${r.m.directionSub}`);
   subTable("skip の行き先が後に出たか（destSeen）と駅の差", (r) => (r.m.directionSub === "skip" ? `skip 出た=${r.m.destSeen}・差${r.m.stationGap}` : null));
   subTable("H4 elsewhere の駅の差（前の駅へ＝負・先の駅へ＝正・本線の外＝null）", (r) => (r.m.directionSub === "elsewhere" ? `elsewhere 差${r.m.stationGap}` : null));
   subTable("repeat の番の aixHistory（seen＝見えていたのに繰り返した・empty＝空＝H2）", (r) => (r.m.repeatSeen ? `repeat ${r.m.repeatSeen}` : null));
@@ -100,6 +108,13 @@ async function main() {
   const hb = (h: number | null) => (h == null ? "出ない" : h === 0 ? "その番" : h <= 1 ? "1時間まで" : h <= 6 ? "6時間まで" : h <= 24 ? "24時間まで" : "72時間まで");
   subTable("行き先（ブレインの AIX かその続き）が出るまでの時間", (r) => (["early", "skip", "order_other", "behind"].includes(r.m.directionSub) ? `${r.m.directionSub} ${hb(r.m.destH)}` : null));
   subTable("H3 の段の組（主が H3 の番・ブレインの段/決定論の段）", (r) => (r.m.cause === "H3" ? `${r.m.causeSub} ${r.ph}` : null), 12);
+  subTable("skip の形の分け（行き先が出た skip＝H5／会話は続いたが出ない skip_back＝H4／会話が静か skip_quiet＝分からない）", (r) => (r.m.directionSub.startsWith("skip") ? r.m.directionSub : null));
+  subTable("参考（決めの外・今は数えを変えない）: H4 quiet のうち72時間に会話が静か（後の手が何も無い）", (r) => (r.m.directionSub === "quiet" ? `quiet 静か=${r.silent}` : null));
+  // 行き過ぎの見張り（#1729 A）: 前の直しが反対側へ越えていないか（先へ出すぎ＝skip の形／遅れ＝behind）を月ごとに1行
+  const flipRows = rows.map((r) => ({ at: new Date(r.at).toISOString(), brain: r.brain, firstAix: r.m.firstAix, directionSub: r.m.directionSub }));
+  console.log(`\n■ 行き過ぎの見張り（月ごと・JST・先へ＝ブレインが先の駅で実際は前の駅が先・遅れ＝ブレインが前の駅で実際は先の駅）`);
+  for (const [a, k] of [["estimate_sheet", "property_check_result"], ["viewing_invite", "property_check_result"], ["meeting_place", "viewing_invite"]] as const) console.log(`  ${flipLine(flipRows, a, k)}`);
+  console.log(`  竹内さんの番だけ: ${flipLine(flipRows.filter((_, i) => rows[i].w === "竹内さん"), "estimate_sheet", "property_check_result")}`);
   // H6 の決まりの名前（BRAIN_DEMOTE_* の 4-3〜4-5 と同じ形: 決まり → 家族 → 戻すスイッチ・今の既定）
   const h6 = rows.filter((r) => r.m.cause === "H6");
   const rules = [...new Set(h6.map((r) => r.m.causeSub))].sort((a, b) => h6.filter((r) => r.m.causeSub === b).length - h6.filter((r) => r.m.causeSub === a).length);
