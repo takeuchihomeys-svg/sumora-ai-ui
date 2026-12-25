@@ -213,7 +213,9 @@ async function main() {
       sweepLine = `- 帳面の入口の取りこぼし（14日・12/12 より前は見ない）: 設計知見の決定 ${sw.kbAdd}・台帳 ${sw.wiAdd}・台帳のつなぎ ${sw.wiLink}${flag("write") ? `→ 足した ${sw.added.length}・つないだ ${sw.linked.length}` : "（--write で足す）"}${sw.errors.length ? `・🔴 入らない ${sw.errors.length}` : ""}`;
     } catch (e) { sweepLine = `- 🔴 帳面の入口の取りこぼし: 読めない（${String(e).slice(0, 100)}）`; }
   }
-  const { data: ptr } = await sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").limit(2000);
+  // 2026-12-25 作業員W2（KB 4dfe36db と同じ型・#1695 ③ の重点の型の元）: .limit(2000) は1回 1,000行で静かに切れる。閉じていない指摘は 12/25 15時に 814行・1日 約80行増える
+  //   （12/27〜28 に 1,000 を超える）→ 並びの無い 1,000行だけで重みを数え、上位3型と重点の型の台帳が黙って変わる。id の並びで全部読む
+  const { data: ptr } = await fetchAllRowsResult((a, b) => sb.from("owner_pointers").select("id,kinds,areas,said_at,state,quote,kb_draft,source").neq("state", "closed").order("id").range(a, b), { label: "owner_pointers open" });
   const pointers = (ptr ?? []) as Array<{ id: number; kinds: string[]; areas: string[]; said_at: string; state: string; quote: string; kb_draft: string | null; source: string | null }>;
   const focus = focusOf(pointers, now);
   if (doPolicy) lines.push("## 1. 方針（竹内さんの指摘から・閉じていない " + pointers.length + "行）",
