@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { POINTER_KIND_JA, type PointerKind } from "../app/lib/owner-pointers";
 import { pointersForExam } from "../app/lib/owner-pointers-server";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
-import { runChecks, gapRowsOf } from "./owner-feedback-check";
+import { runChecks, gapRowsOf, isStubCheck } from "./owner-feedback-check";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { checkLinkage, linkWeakLedgerItems } from "./check-linkage";
 import { loadLinkStatus } from "./audit-conductor-duty";
@@ -272,6 +272,11 @@ async function main() {
   const kinds = focus.kinds.map((x) => x.k as PointerKind);
   const checkKinds = [...new Set<PointerKind>([...kinds, "unread", "no_measure", "left_off"])];
   const outs = doChecks ? await runChecks(checkKinds, 1) : [];
+  // 2026-12-25 作業員W2（#1695 ③・統括役 12/25 4時）: 重点の型の台帳の数（型ごと・その朝の点検の行の数）と穴の上位（行の次の一手に添える）。
+  //   数える点検のある型は点検の行の数（gapRowsOf）・連携が切れている は芯③ の弱い所・細分化が足りない は芯② の項目で上書き（上位3の外でも開いた行を数で閉じる）
+  const kindCounts: Partial<Record<PointerKind, number | null>> = {};
+  const kindDetail: Partial<Record<PointerKind, string>> = {};
+  for (const o of outs) if (!isStubCheck(o)) kindCounts[o.kind] = gapRowsOf(o.gaps);
   // 物差しが無いスイッチは多いので、台帳の priority と本番で on の物から上位だけ（統括役 11/21）
   const { data: wi } = await sb.from("work_items").select("id,switch_name,priority,stage").not("switch_name", "is", null).not("stage", "in", "(done,dropped)").limit(3000);
   const prio = new Map(((wi ?? []) as Array<{ switch_name: string; priority: number | null }>).map((r) => [r.switch_name, r.priority ?? 999]));
@@ -281,6 +286,10 @@ async function main() {
       const names = o.gaps[0].detail.split(",");
       const ranked = names.sort((a, b) => (LINKAGE_SWITCH_DEFAULTS[b] === "on" ? 1 : 0) - (LINKAGE_SWITCH_DEFAULTS[a] === "on" ? 1 : 0) || (prio.get(a) ?? 999) - (prio.get(b) ?? 999)).slice(0, 8);
       lines.push(`- ${POINTER_KIND_JA[o.kind]}: ${o.gaps[0].title}｜上位（本番で on・台帳の優先の順）${ranked.join("・")}`);
+      kindDetail.no_measure = ranked.slice(0, 5).join("・");
+    } else if (isStubCheck(o)) {
+      // 2026-12-25 作業員W2（#1695 ③）: 数える点検の無い型は「穴 0」と書かない（12/24 の朝は重点の1位「連携が切れている」が 穴 0 のまま「この型の穴から直す」と出ていた）
+      lines.push(`- ${POINTER_KIND_JA[o.kind]}: この型を数える点検は無い（穴 0 は数えていない印）${o.kind === "link_broken" ? "｜数は芯③ 連携が弱い の弱い所（重点の型の台帳）" : ""}${o.note ? `｜今ある点検 ${o.note}` : ""}`);
     } else lines.push(`- ${POINTER_KIND_JA[o.kind]}: 穴 ${o.gaps.length}${o.gaps.length ? `（${o.gaps.slice(0, 3).map((g) => g.title).join("／")}）` : ""}${o.note ? `｜今ある点検 ${o.note}` : ""}`);
   }
 
@@ -339,6 +348,9 @@ async function main() {
     if (cl) {
       // 2026-11-28 作業員L（#858）: core:linkage の分母から親が off（on 待ち）の行を外した（この日から % の線が上がる・数え方の変わり目）。on 待ちの数は core:on_wait
       coreRows.push({ metric: "core:linkage", value: cl.score, n: cl.measured }, { metric: "core:no_denominator", value: cl.noDenominator.length, n: cl.measured + cl.noDenominator.length }, { metric: "core:on_wait", value: cl.onWait.length, n: cl.measured + cl.onWait.length });
+      // 2026-12-25 作業員W2（#1695 ③）: 重点の型「連携が切れている」の数＝芯③ の弱い所（owner-feedback-check にこの型の点検は無い）
+      kindCounts.link_broken = cl.weak.length;
+      kindDetail.link_broken = cl.weak.slice(0, 5).map((w) => `${w.label}（${w.rate ?? "—"}%）`).join("・");
       if (cl.noDenominator.length) { lines.push(`### 芯: 記録に残らない（分母が無い・地図の行 ${cl.noDenominator.length}）`, ...cl.noDenominator.slice(0, 8).map((x) => `- ${x.id}｜${currentOwnerOf(x.owner, x.id)}｜${x.why.slice(0, 70)}`)); for (const x of cl.noDenominator.slice(0, 3)) coreFix.push(`記録に残らない（分母が無い）: ${x.id} → ${currentOwnerOf(x.owner, x.id)}`); }
       lines.push(`### 芯: 連携が弱い（地図のつながり ${cl.score ?? "—"}%＝${cl.connected}/${cl.measured}・弱い所 ${cl.weak.length}・on 待ち ${cl.onWait.length}・数が少ない ${cl.few.length}）`, ...cl.weak.slice(0, 8).map((w) => `- ${w.kind === "not_delivered" ? "届いていない" : "使われていない"}｜${w.label}｜${w.rate ?? "—"}%｜${currentOwnerOf(w.owner, w.id)}｜${w.why.slice(0, 70)}`));
       for (const w of cl.weak.slice(0, 5)) coreFix.push(`連携が弱い: ${w.label}（${w.kind === "not_delivered" ? "届いていない" : "使われていない"}・${w.rate ?? "—"}%）→ ${currentOwnerOf(w.owner, w.id)}`);
@@ -653,6 +665,9 @@ async function main() {
     if (sd) {
       const items = sd.gaps.reduce((acc, g) => acc + Number((g.title.match(/(\d+)(?:行|欄)?\s*$/) ?? [])[1] ?? 0), 0); // 題の最後の数（行・欄の数）の合計
       coreRows.push({ metric: "core:subdivide", value: items, n: sd.gaps.length });
+      // 2026-12-25 作業員W2（#1695 ③）: 重点の型「細分化が足りない」の数＝この項目（上位3の外でも毎朝読めて、開いた行を数で閉じられる）
+      kindCounts.not_subdivided = items;
+      kindDetail.not_subdivided = sd.gaps.map((g) => g.title).slice(0, 3).join("／");
       lines.push(`### 芯: 細分化が足りない（項目 ${items}・${sd.gaps.length}種）`, ...sd.gaps.filter((g) => !g.title.startsWith("連携の地図の段")).map((g) => `- ${g.title}`), `- 連携の地図で値の来る所が決まっていない行: ${sd.gaps.filter((g) => g.title.startsWith("連携の地図の段")).reduce((x, g) => x + g.detail.split(",").length, 0)}`);
       for (const g of sd.gaps.filter((g) => !g.title.startsWith("連携の地図の段"))) coreFix.push(`細分化が足りない: ${g.title} → 統括役が割り振る（決まりは持ち主の分野・欄は連携の地図の持ち主）`);
     }
@@ -754,6 +769,26 @@ async function main() {
         if (nr.length) coreFix.push(`地図の穴で統括に届いていない ${nr.length}行（${nr.slice(0, 5).map((r) => `#${r.id}`).join("・")}）→ 統括役が持ち主と統括の学び（conductor_lessons の leaf_keys）を決める`);
       }
     }
+  }
+
+  // 2026-12-25 作業員W2（台帳 #1695 ③・#797・統括役 12/25 4時「毎朝 self-improve の重みの上位3型を『細分化:』『連携:』の行に（持ち主は持ち場・完了は『その型の数が線の下』・
+  //   戻れば自動で閉じる）。作業員の1日の仕事に上位の型を1本」）: 重点の型の台帳（scripts/lib/pointer-kind-ledger.ts・LLM なし・読むのは題に「重点の型「」のある台帳の行だけ）。
+  //   全部の回だけ（--only の回はしない）・台帳に書くのは --write の時だけ。止める POINTER_KIND_LEDGER=off
+  let kindQd: Array<{ day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> }> = [];
+  let kindTopNote = "";
+  if (doChecks && doCore && (process.env.POINTER_KIND_LEDGER ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const pk = await import("./lib/pointer-kind-ledger");
+      const { data: kl, error: ke } = await sb.from("work_items").select("id,title,stage,owner").like("title", "%重点の型「%").order("id").limit(500);
+      if (ke) throw new Error(ke.message);
+      const plan = pk.planKindLedger({ focus: focus.kinds, counts: kindCounts, details: kindDetail, ledger: (kl ?? []) as Array<{ id: number; title: string; stage: string; owner: string | null }> });
+      const res = flag("write") ? await pk.writeKindLedger(sb as never, plan, now) : null;
+      lines.push(...pk.kindLedgerLines(plan, res));
+      kindQd = pk.kindCountRows(plan, kindCounts, jstDay(now));
+      const f0 = plan.focus[0];
+      const id0 = f0 ? (f0.action === "create" ? res?.created.find((x) => x.kind === f0.kind)?.id ?? null : f0.rowId) : null;
+      if (f0 && id0 != null) kindTopNote = `・台帳 #${id0}（${f0.owner}）`;
+    } catch (e) { lines.push(`### 芯: 重点の型の台帳（止まった: ${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
   }
 
   // 2 外れ: 伸びしろの3つ（竹内さん 11/21「伸びしろの部分は自己改善で改善されるようになっているのか」）
@@ -1457,7 +1492,7 @@ async function main() {
     ...((oq ?? []) as Array<{ topic: string; question: string; recommended: string | null }>).map((q) => `- ${q.topic}: ${q.question.slice(0, 60)}${q.recommended ? `（推奨: ${q.recommended.slice(0, 40)}）` : ""}`),
     ...drafts.slice(0, 5).map((p) => `- 下書き P${p.id}: ${String(p.kb_draft).slice(0, 80)}`), "",
     "## 4. 次に何をなぜ（決まった計算）",
-    `- 重点の型「${POINTER_KIND_JA[(kinds[0] ?? "other") as PointerKind] ?? "-"}」の穴から直す（竹内さんの指摘の重みが一番大きい）`,
+    `- 重点の型「${POINTER_KIND_JA[(kinds[0] ?? "other") as PointerKind] ?? "-"}」の穴から直す（竹内さんの指摘の重みが一番大きい${kindTopNote}）`,
     `- 本番の一致が前の日より下がった物差しがあれば、その日の on のコミットを先に疑う（③の on は一致の線が戻ってから）`, ...(linkNextWhy ? [linkNextWhy] : []));
   // 2026-11-28 作業員L（台帳 #473 の 作業員の割り振り）: 組んだ物を誰が次に取るか（持ち主ごとに todo/building を priority の小さい順・止まっている・次の手が空・芯の直しの宛先）
   if (doCandidates) {
@@ -1496,9 +1531,12 @@ async function main() {
       // 2026-12-24 作業員W2（#1631）: 前の晩の手元の DB の要求（value＝一番多い1時間・n＝晩の窓の合計）
       ...dbReadRows,
       ...(!only ? [{ day: jstDay(now), metric: "self_improve:section_fail", scope: "all", value: sectionFails.length, n: null, detail: { names: sectionFails } }] : []),
-      ...outs.map((o) => ({ day, metric: `check_gaps:${o.kind}`, scope: "all", value: o.gaps.length, n: null })),
+      // 2026-12-25 作業員W2（#1695 ③）: 数える点検の無い型（isStubCheck）は 0 でなく空（null）＝「穴が無い」と読ませない（check_gaps:link_broken は毎日 0 だった）
+      ...outs.map((o) => ({ day, metric: `check_gaps:${o.kind}`, scope: "all", value: isStubCheck(o) ? null : o.gaps.length, n: null })),
       // 2026-11-23 作業員N2（統括役の頼み）: 穴のまとまりの数（上）は残し、まとまりが表す行の数を並べる（not_subdivided の 8 は地図の7行＋設計知見 89行＋欄4つ）
-      ...outs.map((o) => ({ day, metric: `check_gaps_rows:${o.kind}`, scope: "all", value: gapRowsOf(o.gaps), n: o.gaps.length })),
+      ...outs.map((o) => ({ day, metric: `check_gaps_rows:${o.kind}`, scope: "all", value: isStubCheck(o) ? null : gapRowsOf(o.gaps), n: isStubCheck(o) ? null : o.gaps.length })),
+      // 2026-12-25 作業員W2（#1695 ③）: 重点の型の台帳の数（pointer_kind:<型>＝数・n は線／pointer_kind:focus_over＝上位のうち線を超えた型の数）
+      ...kindQd,
       ...growthRows.map((r) => ({ day, metric: r.metric, scope: r.key === "writer_link" ? "all" : "takeuchi", value: r.value, n: r.n })),
       ...Object.entries(ed.features).map(([k, n]) => ({ day, metric: `growth:pickup_edit_feature:${k}`, scope: "takeuchi", value: n, n: null })),
       ...coreRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),

@@ -30,6 +30,8 @@ export function expectedMetrics(): Array<{ metric: string; owner: string }> {
   if (has("scripts/audit-pickup-select-link.ts")) out.push({ metric: "growth:pickup_select:%", owner: "作業員K2" });
   // 2026-12-25 作業員W2（#1720 ③ 手の一致）: 見張りの判定の後に line-watch-eval が毎日書く（判断書の候補・選んだ手とスタッフの最初の一手）。止まったら「作ったのに回っていない」
   if (has("app/lib/conductor-decision-hand.ts")) out.push({ metric: "conductor_decision:hand_cands", owner: "作業員W2" });
+  // 2026-12-25 作業員W2（#1695 ③ 重点の型の台帳）: 毎朝の全部の回が書く（上位3の型の数と線）。止まったら台帳の行も作られず閉じられない
+  if (has("scripts/lib/pointer-kind-ledger.ts")) out.push({ metric: "pointer_kind:focus_over", owner: "作業員W2" });
   return [...new Map(out.map((x) => [x.metric, x])).values()];
 }
 
