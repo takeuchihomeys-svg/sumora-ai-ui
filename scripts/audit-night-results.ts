@@ -23,6 +23,12 @@ import type { ShadowRunLite } from "../app/lib/brain-shadow";
 import { stageUpHold } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない
 import { guardKindIndex, requiredGuardKinds, guardGateMode, GUARD_KINDS, GUARD_KIND_JA, type GuardKindIndex, type GuardProblemLite } from "./lib/exam-guard-kinds";
 import { ownerStandardIndex, ownerStandardOn, ownerStandardLine, type OwnerStdIndex } from "./lib/exam-owner-standard";
+// 2026-12-25 作業員W2（台帳 #1704）: 全部 on の組からスイッチごとの効き（効きあり→段上げの判定の組・効きの外れ＋本番の影の止める候補→台帳）
+import { aggregateSwitchEffect, effectMissGapsOf, switchEffectFactOf, switchEffectGroups, switchEffectLine, switchEffectQualityRows, type SwitchEffectAgg } from "./lib/switch-effect";
+import { buildMissingNights, readNightEffects, writeVerdictFile } from "./lib/switch-effect-files";
+import { addFoundGaps } from "./lib/found-gap-ledger";
+import { shadowVerdictOf } from "../app/lib/brain-shadow";
+import { stageOf, stageText, type RolloutOverride } from "../app/lib/rollout";
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -124,6 +130,30 @@ const readRows = (p: string): ProbRow[] => {
   for (const g of refG) console.log(`    参考（2cea51db・数えない）${g.label}: ${[g.worseRef?.length ? `悪化 ${g.worseRef.join(",")}` : "", g.effectRef?.length ? `効き ${g.effectRef.join(",")}` : "", g.guardWorseRef?.length ? `守りの悪化 ${g.guardWorseRef.join(",")}` : ""].filter(Boolean).join("・")}`);
   if (flakyOn()) console.log(`  （揺れの元: 比べる元が当てにならない ${DISTRUST.size}問・試験の土台の印 ${FOUNDATION.fresh ? `${FOUNDATION.ids.size}問（${FOUNDATION.at}）` : `使わない（${FOUNDATION.at ? `古い表 ${FOUNDATION.at}` : "表が無い・読めない"}）`}・係の揺れの記録）`);
 
+  // 2026-12-25 作業員W2（台帳 #1704・統括役 12/25 06:50「全部 on の組は1本ずつのスイッチに分けられないので、自動の段上げの判定に1度も入らない」・06:52 ①〜③）:
+  //   全部 on の組（本物の外れの表）の晩の控え（exam-cache/switch-effect/・無い組は結果から作る）を足し上げ、スイッチごとの効きを決める（決まりは scripts/lib/switch-effect.ts）。
+  //   揺れる問題（この台本の揺れの元 isFlaky）と参考の問題（#1640）は数えない。効きありは合成の組（on は1本・DeepSeek）として段上げの判定に入れる＝Claude の確かめは今まで通り別の組が要る。
+  //   判定の控え exam-cache/switch-effect-verdict.json は流れの点検（switch_effect_loop）が読む。止める: EXAM_SWITCH_EFFECT=off（判定に入れない・控えも台帳も書かない）
+  const effectOn = String(process.env.EXAM_SWITCH_EFFECT ?? "").trim().toLowerCase() !== "off";
+  let effectAgg: SwitchEffectAgg | null = null;
+  if (effectOn) {
+    try {
+      const built = buildMissingNights(join("scripts", "brain-exam", "results"), examCacheRoot());
+      effectAgg = aggregateSwitchEffect(readNightEffects(examCacheRoot(), Date.now()), { ...(flakyOn() ? { flaky: isFlaky } : {}), ...(OWNER_IX?.readable ? { ref: (id: string) => OWNER_IX!.of(id) === "ref" } : {}) });
+      const ea = effectAgg;
+      console.log(`\n### 全部 on の組からスイッチごとの効き（#1704・on の側にだけ立った印で寄せる・揺れる問題と参考の問題は数えない）`);
+      console.log(`  ${switchEffectLine(ea)}${built.built.length ? `（晩の控えを作った ${built.built.join(",")}）` : ""}`);
+      for (const r of ea.rows.filter((x) => x.verdict === "効きあり" || x.verdict === "効きの外れ")) console.log(`  - ${r.verdict === "効きあり" ? "◎" : "✕"} ${r.verdict} ${r.sw}: ${r.why}${r.verdict === "効きあり" ? " → 段上げの判定の組へ（Claude の確かめは今まで通り）" : " → 台帳（効きの外れの入口・--apply の時）"}`);
+      const names = (v: string, k = 12) => { const xs = ea.rows.filter((x) => x.verdict === v).map((x) => x.sw); return xs.length ? `${xs.slice(0, k).join(",")}${xs.length > k ? ` ほか${xs.length - k}` : ""}` : "なし"; };
+      console.log(`  寄せられない（1本ずつの組・半分ずつで分ける）: ${names("寄せられない")}`);
+      console.log(`  届いていない（#1695 の届きの点検へ）: ${names("届いていない")}`);
+      for (const n of ea.nights) if (n.unexplained.better.length + n.unexplained.worse.length) console.log(`  印の立たない動き（${n.night.slice(5)}・印の無い候補か揺れ）: 良 ${n.unexplained.better.join(",") || "0"}／悪 ${n.unexplained.worse.join(",") || "0"}`);
+      for (const s of ea.skipped.slice(0, 4)) console.log(`  寄せない晩: ${s.on}（${s.why}）`);
+      writeVerdictFile(examCacheRoot(), { ...switchEffectFactOf(ea, new Date().toISOString()), rows: ea.rows.filter((r) => r.touched > 0 || r.verdict === "寄せられない").map((r) => ({ sw: r.sw, verdict: r.verdict, why: r.why, touched: r.touched, better: r.better.length, worse: r.worse.length, betterW: r.betterW, worseW: r.worseW })), skipped: ea.skipped });
+    } catch (e) { console.log(`全部 on の組の効き（#1704）: 読めない（${e instanceof Error ? e.message : String(e)}）`); effectAgg = null; }
+  }
+  const effectGroups = effectAgg ? switchEffectGroups(effectAgg, { at: new Date().toISOString(), ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}) }) : [];
+
   // 自動で on の候補
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } }); // 12/06 作業員L 2代目: 手元の .env.local に service の鍵が無く落ちていた＝他の台本と同じく公開の鍵へ
   const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
@@ -132,7 +162,7 @@ const readRows = (p: string): ProbRow[] => {
   const dutyOpt = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT };
   const gateMode = dutyGateMode(), dutyBase = loadDutyBaseline(() => readFileSync(join(__dirname, "..", DUTY_BASELINE_FILE), "utf8"));
   const guardReq = GUARD_IX ? requiredGuardKinds(GUARD_IX) : [];
-  const decisions = autoOnCandidates(groups, { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending, ...(gateMode !== "off" ? { dutyOf: (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) } : {}),
+  const decisions = autoOnCandidates([...groups, ...effectGroups], { staged: new Set(STAGED_SWITCHES.map((s) => s.name)), pending, ...(gateMode !== "off" ? { dutyOf: (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) } : {}),
     ...(GUARD_IX ? { guardGate: GUARD_GATE, guardKindsRequired: guardReq } : {}) });
   console.log(`\n### 自動で on にしてよいか（3つ: 悪化0・効いた問題・Claude の確かめ）`);
   // 2026-12-24 #1587 の足し: 守りの関所の1行（種類ごとの問題の数・求める種類・守りが悪くなった組の数）
@@ -154,12 +184,13 @@ const readRows = (p: string): ProbRow[] => {
 
   // 2026-12-06 作業員L 2代目（統括役の決め）: 影の比べ（本番の会話・直近7日）の判定を1行ずつ。cron は呼ばない・読むだけ・文は A の shadowMorningLine（cron の lines と同じ）
   console.log(`\n### 影の比べ（本番の会話・直近7日・段上げの材料）`);
+  let shadowRows: ShadowRunLite[] | null = null; // 2026-12-25 作業員W2（#1704 ④）: 止める候補を効きの外れの入口へ（--apply）
   try {
     const sinceShadow = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const { data: sr, error: se } = await sb.from("shadow_brain_runs").select("switch_name, differs, outcome, created_at, provider").gte("created_at", sinceShadow).eq("marked", true).is("error", null).limit(5000);
     const { data: st } = await sb.from("shadow_targets").select("switch_name, claude_check");
     if (se) console.log(`影の比べ: 読めない（${se.message}）`);
-    else for (const l of shadowMorningSection((sr ?? []) as ShadowRunLite[], new Map(((st ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check])))) console.log(l);
+    else { shadowRows = (sr ?? []) as ShadowRunLite[]; for (const l of shadowMorningSection(shadowRows, new Map(((st ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check])))) console.log(l); }
   } catch (e) { console.log(`影の比べ: 読めない（${e instanceof Error ? e.message : String(e)}）`); }
 
   // 自動で on（既定 off）
@@ -187,12 +218,34 @@ const readRows = (p: string): ProbRow[] => {
     // 2026-12-24 作業員W2（台帳 #1640 ③・統括役「断った訳を毎晩 quality_daily に数で」）: 段上げの on/off と別に、判定の訳の数を毎晩1行（記録だけ・止める AUTO_STAGE_REFUSALS=off）。
     //   14日で判定61本・上がった0本の時に、どこで止まっているか（束だけ・効いた問題0・Claude の確かめがまだ…）を朝の流れの点検（試験の PDCA の A の段）が同じ行で出す
     if (String(process.env.AUTO_STAGE_REFUSALS ?? "").trim().toLowerCase() !== "off") {
-      const row = refusalRowOf(day, decisions, { hours, groups: groups.length, autoOn, applied, applySkip });
+      const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip });
       const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
       console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
     }
+    // 2026-12-25 作業員W2（#1704 ②③④）: スイッチごとの効きを quality_daily に（触れた物ごとの switch_effect:<名>・まとめの switch_effect）と、
+    //   効きの外れの入口（全部 on の組の効きの外れ・本番の影の比べの止める候補＝遠のいた＞近づいた）を台帳に（題の頭「効きの外れ: 名」で重ねない＝同じ行は次の一手だけ更新）
+    if (effectOn && effectAgg) {
+      const qRows = switchEffectQualityRows(day, effectAgg, "scripts/audit-night-results.ts（作業員W2・#1704）");
+      let qErr = "";
+      for (let i = 0; i < qRows.length && !qErr; i += 100) { const { error } = await sb.from("quality_daily").upsert(qRows.slice(i, i + 100), { onConflict: "day,metric,scope" }); if (error) qErr = error.message; }
+      console.log(qErr ? `  スイッチごとの効きを書けない（${qErr}）` : `  スイッチごとの効き（quality_daily switch_effect）: ${qRows.length}行`);
+    }
+    if (effectOn) {
+      const stops = shadowRows ? shadowVerdictOf(shadowRows).filter((v) => v.verdict === "stop") : [];
+      const exam = effectAgg?.rows ?? [];
+      if (stops.length || exam.some((r) => r.verdict === "効きの外れ")) {
+        try {
+          const { data: ov } = await sb.from("rollout_overrides").select("switch_name, stage");
+          const ovs = (ov ?? []) as RolloutOverride[];
+          const stageOfName = (sw: string) => stageText(stageOf(sw, {}, ovs, STAGED_SWITCHES.find((s) => s.name === sw)?.defaultStage ?? { kind: "off" }));
+          const gaps = effectMissGapsOf({ exam, shadow: stops, stageOf: stageOfName });
+          const added = await addFoundGaps(sb, gaps, "audit-night-results（#1704）");
+          console.log(`  効きの外れの入口（#1704）: ${gaps.length}本（全部 on の組 ${exam.filter((r) => r.verdict === "効きの外れ").length}・本番の影の止める候補 ${stops.length}）・台帳に新しく ${added.length}行${added.length ? `（#${added.join(",#")}）` : ""}（同じ題の開いた行は次の一手だけ更新）`);
+        } catch (e) { console.log(`  効きの外れの入口（#1704）を書けない（${e instanceof Error ? e.message : String(e)}）`); }
+      }
+    }
   }
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped, switchEffect: effectAgg ? { line: switchEffectLine(effectAgg), counts: effectAgg.counts, nights: effectAgg.nights, groups: effectGroups.map((g) => g.switch) } : null }, null, 1));
   // L の学びの入口（--from）が読む形: { v: 1, night, results: ExamResultLite[] }（--lessons-out=<ファイル>）
   if (arg("lessons-out")) { writeFileSync(arg("lessons-out"), JSON.stringify({ v: 1, night: new Date(Date.now() + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10), results: lessonsOut }, null, 1)); console.log(`学びの入口へ: ${arg("lessons-out")}（${lessonsOut.length}組）`); }
   process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）
