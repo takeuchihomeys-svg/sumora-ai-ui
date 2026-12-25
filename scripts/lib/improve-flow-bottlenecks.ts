@@ -15,9 +15,28 @@
 //   12/23 昼 W2 が足した1行（竹内さん 12/23「駅とかを拡張ツール側が押せへんかったところ…自己学習できる方法にしたい」・KB 1c8fe0f8）:
 //     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
+// 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
+import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
+import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
-import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, type LedgerRow, type ThreadLast, type CronRun } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
+import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
+import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
+// 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
+import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
+import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
+import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
+import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
+import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
+import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
+import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
+import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
+import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
+import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
+import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
+import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -69,8 +88,22 @@ export type FlowFacts = {
   workers?: Array<{ name: string; building: number; lastMoveAt: string | null }> | null;
   /** quality_daily の日ごとの行の数（JST の昨日から新しい順に15日）と、昨日・多い日の種類（metric の「:」の前）。読めなければ null */
   metrics?: { days: Array<{ day: string; rows: number }>; lastFamilies: string[] | null; baseFamilies: string[] | null } | null;
+  /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回の最後の成功（cron_run_logs second-takeuchi-data の result_json.import.ok）・最後の回の誤り・記録の数・
+   *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内）。表が無い（DDL の前）・読めなければ null */
+  secondTakeuchi?: {
+    lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number;
+    /** 毎日の回の種類ごとの数え（result_json.coverage・新しい順・12/24 夜 W1 #1635）。読めなければ null・前の版の回は coverage が null */
+    coverage?: Array<{ at: string; coverage: unknown }> | null;
+  } | null;
+  /** 試験の問題の書き手の札（12/24 夜 W1・#1649・writer-labels.json の数・札の付かない問題と最初の時刻・problems.json の更新の時刻）。札の表が無ければ null */
+  writerLabels?: WriterLabelFacts;
+  /** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric を日（主の日）ごとに・新しい順に10日まで。読めなければ null */
+  ownerTurnN?: Array<{ day: string; n: Record<string, number | null> }> | null;
+  /** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 窓を過ぎた見込み（細い物を除く）・そのうち pending・細い（n<MIN_N）で外した物・
+   *  今の見込みの物差し（FORECAST_WATCH_TURNS が on＝watch:match_7d・off＝core:conductor_aix）とその quality_daily の n（8日）。読めなければ null */
+  forecastHealth?: { metric: string; minN: number; past: number; pendingPast: number; thin: number; nDays: Array<{ day: string; n: number | null }> } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
-  cronJobs?: Array<{ name: string; runs: CronRun[] }> | null;
+  cronJobs?: Array<{ name: string; runs: CronRun[]; /** 前の3日の同じ時刻（±1時間）に回っていた日の数（60回が20時間に収まる仕事だけ数える・読めなければ null）12/25 */ sameHourDays?: number | null }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
   cronUnlogged?: string[] | null;
   /** 記録の無い cron を route の文で分けた物（包んでいない／GET が無い＝405／包んだがまだ回っていない・2026-12-23 作業員W1 #1458）。無ければ分けずに出す */
@@ -85,14 +118,79 @@ export type FlowFacts = {
   examBrainNull?: ExamNullGroup[] | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
+  /** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate が上限に当たった日に notifiedDay を書く・12/24 統括役）。読めなければ null */
+  tscDaily?: { day: string | null; n: number | null; notifiedDay: string | null } | null;
+  /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
+   *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
+  selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
+  /** 試験の考え方の7つの原則の事実（scripts/lib/exam-thinking-canon.ts の数の元・check-improve-flow の examThinkingFacts・12/24 W2 #1628）。集めていなければ無し＝？ */
+  examThinking?: ExamThinkingFacts | null;
+  /** 研究の型の点検表の事実（scripts/lib/research-checks-canon.ts・数を作る作業が出来た点検から check-improve-flow の researchFacts が集める・12/24 W2 #1648）。集めていなければ無し＝？ */
+  research?: ResearchFacts | null;
+  /** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が db-throttle の数えの行を晩で合わせて書く・12/24 W2 #1631）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  nightDbReads?: { night: string; maxHourN: number; maxHour: string | null; total: number; line: number; processes?: number } | null;
+  /** 試験の守りの種類（exam-foundation.json の guardKindCounts・typedGuards・効く問題が2問以上のスイッチで種類がそろった数・12/24 W2 #1587 の足し）。読めない・数が無ければ null・集めていなければ無し＝？ */
+  examGuards?: ExamGuardFact | null;
+  /** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事 scripts/audit-rule-vs-brain.ts が書く・12/24 W2 #1644）。
+   *  読めない・行が無ければ null・集めていなければ無し＝？ */
+  ruleVsBrain?: RuleVsBrainFact | null;
+  /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（exam-cache/full-record/summary.json）。表が無ければ null・読んでいなければ undefined */
+  fullRecord?: FullRecordFact | null;
+  /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
+  strategyBuiltOff?: StrategyBuiltOffFact | null;
+  /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
+  examSpare?: ExamSpareFact | null;
+  /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（exam-cache/strategy-table/summary.json の時刻・材料の表の時刻・朝の1行）。表が無ければ null・読んでいなければ undefined */
+  strategyReadout?: StrategyReadoutFact | null;
+  /** 2026-12-25 作業員W1（#1700・統括役 12/25 4時）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind）と回の記録の新しい5回（cron_run_logs の conductor-reflection）。読めなければ null・読んでいなければ undefined */
+  reflection?: ReflectionFlowFact | null;
+  /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（exam-cache/all-tests-night.json）。無ければ null・読んでいなければ undefined */
+  allTests?: AllTestsFact | null;
+  /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
+  realmissNights?: RealmissNightsFact | null;
+  /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
+  changedTests?: ChangedTestsFact | null;
+  /** 2026-12-25 作業員W1（#1719・統括役 12/25 08:05「quality-chain-health の赤を流れの点検の行にする（3日続いたら台帳に1行・同じ題は1行）」）: 朝の質の仕組みの点検を晩ごとに当て直した赤（新しい晩が先頭・quality-chain-health の qualityChainFacts）。読めなければ null・読んでいなければ undefined */
+  qualityChain?: QualityChainFact | null;
+  /** 2026-12-25 作業員W2（#1704）: 朝の audit-night-results のスイッチごとの効きの判定の控えの頭（scripts/lib/switch-effect-files.switchEffectFacts）。控えが無ければ null・読んでいなければ undefined */
+  switchEffect?: SwitchEffectFact | null;
+  /** 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30「古さが見える1行…赤の線も理由と一緒に」）: 分野の今の決まりのまとめ（design_rules_digest）の作った日と、
+   *  まだ週のまとめに入っていない P0/P1 の本数・一番古い日（scripts/lib/kb-digest-plan.kbDigestFacts・読み2回）。読めなければ null・読んでいなければ undefined */
+  kbDigest?: KbDigestFact | null;
+  /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 09:26）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
+   *  答え待ちの行を開いた問いが指しているか（scripts/lib/owner-request-managed.ownerRequestFacts・読み3回）。読めなければ null・読んでいなければ undefined */
+  ownerRequest?: OwnerRequestFact | null;
+  /** 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・KB 52a707ff ⑤）: 当てはめの輪の晩ごとの1行の一番新しい物と回の数（scripts/lib/fit-loop-files.fitLoopFacts・ファイルだけ）。
+   *  置き場が無ければ null・読んでいなければ undefined */
+  fitLoop?: FitLoopFact | null;
+  /** 2026-12-25 作業員W2（台帳 #473・統括役 #1723）: 毎朝の自己改善の芯の物差し（quality_daily の metric が core:）の JST の日ごとの行の数（今日から8日・頭の数）と、
+   *  行のある新しい2日の物差しの名前（check-improve-flow の coreRowFacts）。読めなければ null・読んでいなければ undefined */
+  coreRows?: CoreRowFacts | null;
+  /** 2026-12-25 作業員W2（竹内さん 12/24 KB 4a34cb19「本番に反映されるつなぐ部分」）: 作業員が work_log に sha で報告した直しが origin/main に入ったか・統括役が入れないと書いたか
+   *  （scripts/lib/merge-wait.mergeWaitFacts・work_log の14日の commit_ref と手元の git）。読めなければ null・読んでいなければ undefined */
+  mergeWait?: MergeWaitFact | null;
 };
+/** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
+export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
-export type FlowRow = { id: string; label: string; must: string; owner: string; next: string; judge: (f: FlowFacts) => { state: FlowState; why: string } };
-export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string };
+/** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
+/** 判定。stopped（任意）＝点検が動いていない（数の元が無い・止まった・直近の出力が0）＝段の行（members）が使う・この行の赤緑は変えない（12/24 W2 #1628 PDCA） */
+export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean };
+/** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、1回目の結果を id で引いて決める（無い id は undefined）。
+ *  deferTo（任意）: 同じ数を見る別の行の id。その行が正本（rows）にあれば、この行は結果に出さない（同じ数を2回赤にしない・台帳もその行の1本）。無ければこの行が自分で判定する（合流の順に強い） */
+export type FlowRow = {
+  id: string; label: string; must: string; owner: string; next: string; kb?: string[]; judge: (f: FlowFacts) => FlowJudgement;
+  members?: ReadonlyArray<string>; judgeMembers?: (get: (id: string) => FlowResult | undefined, f: FlowFacts) => FlowJudgement;
+  deferTo?: string;
+  /** ledgerItem（任意・12/24 W2 #1648）: 赤の時に結ぶ台帳の行（その数を作る作業）。開いていれば流れの点検の台帳の行を新しく作らない（同じ作業を2行にしない・flow-ledger-sync の linked） */
+  ledgerItem?: number;
+};
+export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean; ledgerItem?: number };
 
 const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
@@ -190,6 +288,212 @@ const nullText = (g: ExamNullGroup) => `${g.label} ${g.nullProblems}/${g.problem
 
 /** 判定（純）: 問題が EXAM_NULL_MIN_PROBLEMS 以上の回だけ見る。赤＝null の割合が EXAM_NULL_RATE_BAD 以上の組がある、
  *  または比べる組の割合の差が EXAM_NULL_GAP_BAD 以上で問題の差が EXAM_NULL_GAP_MIN 以上（片方の組だけ高い）。読めなければ ？ */
+/**
+ * 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44・竹内さん「ここ4週間っていう縛りが毎回出てくるんかな。ここがボトルネックやん」）:
+ *   全部の記録の番の表（scripts/full-record-turns.ts）を作ると、guideTurnsOf（申込までの地図の監査・route:progress の元）が竹内さんの番のうち
+ *   「最初の通が AIX」「従業員が先に返し、同じ並びで竹内さんが続けた」番を数えていなかった（2会話の試しで 45番中 22）。
+ *   赤＝表が無い・FULL_RECORD_STALE_DAYS 日より古い・地図の監査が数えない番の割合が FULL_RECORD_GUIDE_GAP_BAD を超える（直すまで赤のまま見せる）
+ */
+/** 2026-12-25 1時 W2（統括役の点検）: followup＝追客の番の数・dedup＝押した AIX の二重を落とした後の表か（false＝落とす前の古い形＝作り直す） */
+export type FullRecordFact = { at: string; turns: number; notInGuide: number; aixFirst: number; afterOther: number; followup?: number; dedup?: boolean;
+  /** 2026-12-25 2時 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 揃えた後の地図の監査（guideTurnsOf の fullTurns）が数えない番（表がこの欄を持つ時だけ） */ notInGuideFull?: number;
+  /** 地図の監査の番の数え方の切り替え ROUTE_PROGRESS_FULL_TURNS が今 on か（点検の時に読む・記録だけ・既定 off） */ guideFullOn?: boolean;
+  /** 旧と新の2つの数の並べ（exam-cache/route-progress-full-turns/compare.jsonl・地図の木の回 days=60 を先に）。並べが無ければ null */ compare?: { label: string; nights: number; first: string; line: string } | null };
+export const FULL_RECORD_STALE_DAYS = 8;
+export const FULL_RECORD_GUIDE_GAP_BAD = 0.10;
+export function fullRecordVerdict(f: FullRecordFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "全部の記録の番の表が無い（exam-cache/full-record/summary.json）" };
+  const ageD = (nowMs - Date.parse(f.at)) / 86_400_000;
+  const oldShare = f.turns ? f.notInGuide / f.turns : 0;
+  // 2026-12-25 2時 W2（統括役の決め1）: 切り替え（ROUTE_PROGRESS_FULL_TURNS）が on なら揃えた後の地図の監査が数えない番で見る。off の間は旧の番のまま＝赤のまま見せる（3日並べて on）
+  const on = !!f.guideFullOn;
+  const share = on && f.notInGuideFull != null ? (f.turns ? f.notInGuideFull / f.turns : 0) : oldShare;
+  const base = `${f.at.slice(0, 10)} の表: 竹内さんの番 ${f.turns}・地図の監査（guideTurnsOf）が数えない番 ${f.notInGuide}（${Math.round(oldShare * 100)}%・最初の通が AIX ${f.aixFirst}・従業員の後に続けた ${f.afterOther}${f.followup != null ? `・追客 ${f.followup}` : ""}）`
+    + (f.notInGuideFull != null ? `・揃えた後（fullTurns）が数えない番 ${f.notInGuideFull}` : "");
+  const sw = f.guideFullOn === undefined ? "" : `・切り替え ROUTE_PROGRESS_FULL_TURNS ${on ? "on" : "off（記録だけ・旧と新の数を並べて3日以内に on）"}`
+    + (f.compare ? `・並べた晩 ${f.compare.nights}（${f.compare.first.slice(5)}〜・${f.compare.line}）` : f.compare === null ? "・並べはまだ無い（次の晩の地図の監査から）" : "");
+  if (f.dedup === false) return { state: "bad", why: `${base}${sw}・押した AIX の二重（AIX の送信の2通目以降）を落とす前の古い形＝full-record-turns.ts で作り直す` };
+  if (!(ageD <= FULL_RECORD_STALE_DAYS)) return { state: "bad", why: `${base}${sw}・${Number.isFinite(ageD) ? Math.floor(ageD) : "?"}日前で古い` };
+  if (on && f.notInGuideFull == null) return { state: "bad", why: `${base}${sw}＝表が切り替えの前の形（揃えた後の数が無い）＝full-record-turns.ts を晩に流し直す` };
+  if (share > FULL_RECORD_GUIDE_GAP_BAD) return { state: "bad", why: on ? `${base}${sw}＝揃えた後も地図の監査が数えない番が多い（申込の駅の番の外し方を見る）` : `${base}${sw}＝申込までの地図の一致（route:progress）はこの番を見ていない` };
+  return { state: "ok", why: `${base}${sw}` };
+}
+
+/**
+ * 2026-12-25 統括役（台帳 #1681 段1・W1 の頼み「strategy-builtoff-check を流れの点検に1行」・竹内さん 12/25「作戦の表を…めちゃくちゃ優先」KB 0769f158）:
+ *   地図まわりの「作ったまま off」（work_items の stage=built_off で ROUTE／地図／駅・次の一手・逆算・分かれ道）が、作戦の表（app/lib/strategy-table.ts）の
+ *   葉に割り当ててあるか（地図でない物は外す訳）。割り当ての無い直しは、表がその番の一手として選べない＝作ったまま眠る。
+ *   赤＝割り当て無しが1行でもある。built_off でなくなった割り当て（on にした・退役した）は知らせだけ（赤にしない・W1 の見張りと同じ）
+ */
+export type StrategyBuiltOffFact = { hit: number; assigned: number; excluded: number; unassigned: number[]; stale: number[] };
+export function strategyBuiltOffVerdict(f: StrategyBuiltOffFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "unknown", why: "台帳（work_items の built_off）を読めなかった" };
+  const ids = (xs: number[]) => xs.slice(0, 8).map((x) => `#${x}`).join("・") + (xs.length > 8 ? " ほか" : "");
+  const base = `地図まわりの作ったまま off ${f.hit}行・葉に割り当て ${f.assigned}・地図でない物 ${f.excluded}${f.stale.length ? `・built_off でなくなった割り当て ${f.stale.length}（${ids(f.stale)}＝表の割り当てを外すか段の印を見直す）` : ""}`;
+  if (f.unassigned.length) return { state: "bad", why: `${base}・割り当て無し ${f.unassigned.length}（${ids(f.unassigned)}）＝作戦の表がその直しを番の一手として選べない` };
+  return { state: "ok", why: base };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1681・統括役 12/25 03:43 の流れの点検「全部の記録の表も作戦の表の読み出しも毎晩の鎖に入っていない」）:
+ *   作戦の表の読み出し（scripts/strategy-table-readout.ts・晩の費用0の仕事で全部の記録の表のすぐ後）が新しく、朝の1行（summary.json の morningLine）が出ているか。
+ *   赤＝読み出しが無い・STRATEGY_READOUT_STALE_HOURS 時間より古い・材料の全部の記録の表（source.mtime）が古い（表が落ちて前の表を読み直しただけ）・朝の1行が空。
+ *   why には朝の1行をそのまま出す（統括役の頼み・赤の時は前に訳を付ける）。時刻が読めない時は新しいと読まない（赤）
+ */
+export type StrategyReadoutFact = { generatedAt: string; sourceMtime: string | null; turnsIn: number | null; morningLine: string };
+export const STRATEGY_READOUT_STALE_HOURS = 30;
+/** summary.json の中身から事実を作る（generatedAt が無い・読めない形は null）。純関数 */
+export function strategyReadoutFactOf(s: unknown): StrategyReadoutFact | null {
+  if (!s || typeof s !== "object") return null;
+  const o = s as { generatedAt?: unknown; source?: { mtime?: unknown; turns?: unknown } | null; turnsIn?: unknown; morningLine?: unknown };
+  if (typeof o.generatedAt !== "string" || !o.generatedAt) return null;
+  const mt = o.source && typeof o.source.mtime === "string" && o.source.mtime ? o.source.mtime : null;
+  const n = typeof o.turnsIn === "number" ? o.turnsIn : o.source && typeof o.source.turns === "number" ? o.source.turns : null;
+  return { generatedAt: o.generatedAt, sourceMtime: mt, turnsIn: n, morningLine: typeof o.morningLine === "string" ? o.morningLine : "" };
+}
+export function strategyReadoutVerdict(f: StrategyReadoutFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "作戦の表の読み出しが無い（exam-cache/strategy-table/summary.json）＝晩の費用0の仕事で流れていない" };
+  const hoursOf = (iso: string | null) => (iso ? (nowMs - Date.parse(iso)) / 3_600_000 : NaN);
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const line = f.morningLine.trim();
+  const h = hoursOf(f.generatedAt), hs = hoursOf(f.sourceMtime);
+  if (!(h <= STRATEGY_READOUT_STALE_HOURS)) return { state: "bad", why: `読み出しが古い（${jst(f.generatedAt)}${Number.isFinite(h) ? `・${Math.floor(h)}時間前` : ""}）｜${line || "朝の1行なし"}` };
+  if (!(hs <= STRATEGY_READOUT_STALE_HOURS)) return { state: "bad", why: `読み出しは新しいが材料の全部の記録の表が古い（${f.sourceMtime ? `${jst(f.sourceMtime)}${Number.isFinite(hs) ? `・${Math.floor(hs)}時間前` : ""}` : "時刻なし"}）＝表が落ちて前の表を読み直しただけ｜${line || "朝の1行なし"}` };
+  if (!line) return { state: "bad", why: `読み出し（${jst(f.generatedAt)}）に朝の1行（morningLine）が無い` };
+  return { state: "ok", why: line };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）:
+ *   週の振り返り（/api/cron/conductor-reflection・月曜 JST 4:10）の竹内さんへの問い（owner_questions の source_kind='conductor_reflection'）が REFLECTION_QUESTION_DAYS 日以内に入ったか。
+ *   11/09〜12/21 の7回は kind が制約の外で毎週落ち、cron_run_logs は ok のまま＝問い 16行が1行も届かなかった（見張りは「回った」だけを見ていた）。
+ *   緑＝日数の内に問いが入った・または日数の内の回が書く形で弱い場面0（問いの要らない週）。
+ *   赤＝回っていない・落ちた（ok=false）・書かない形で回った（CONDUCTOR_REFLECTION=off か ?dry=1）・弱い場面があるのに問いが無い・回の記録に数が無い（直す前の route＝本番に届いていない）。
+ *   営業時間に呼ばれて動かなかった回（skipped）と、鍵なしの呼び（status 401）は回に数えない
+ */
+export type ReflectionRunFact = { at: string; ok: boolean | null; skipped: boolean; write: boolean | null; weak: number | null; asked: number | null; qError: string | null };
+export type ReflectionFlowFact = { lastQuestionAt: string | null; runs: ReflectionRunFact[] };
+export const REFLECTION_QUESTION_DAYS = 8;
+/** cron_run_logs の1行（started_at・ok・result_json）から回の事実を作る（started_at が無い形は null）。純関数 */
+export function reflectionRunFactOf(r: unknown): ReflectionRunFact | null {
+  if (!r || typeof r !== "object") return null;
+  const o = r as { started_at?: unknown; ok?: unknown; result_json?: unknown };
+  if (typeof o.started_at !== "string" || !o.started_at) return null;
+  const j = o.result_json && typeof o.result_json === "object" ? (o.result_json as Record<string, unknown>) : {};
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const skipped = (typeof j.skipped === "string" && j.skipped !== "") || j.status === 401;
+  return { at: o.started_at, ok: typeof o.ok === "boolean" ? o.ok : null, skipped, write: typeof j.write === "boolean" ? j.write : null, weak: num(j.weak), asked: num(j.asked), qError: typeof j.qError === "string" && j.qError ? j.qError : null };
+}
+export function reflectionQuestionVerdict(f: ReflectionFlowFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "週の振り返りの問い（owner_questions）か回の記録（cron_run_logs）を読めなかった" };
+  const lim = REFLECTION_QUESTION_DAYS * 86_400_000;
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const qMs = f.lastQuestionAt ? Date.parse(f.lastQuestionAt) : NaN;
+  if (f.lastQuestionAt && Number.isFinite(qMs) && nowMs - qMs <= lim) return { state: "ok", why: `週の振り返りの問いが入った（${jst(f.lastQuestionAt)}）` };
+  const q = f.lastQuestionAt ? `最後の問い ${jst(f.lastQuestionAt)}` : "問いは1行も無い";
+  const last = f.runs.find((r) => !r.skipped);
+  const lastMs = last ? Date.parse(last.at) : NaN;
+  const err = (r: ReflectionRunFact) => (r.qError ? `・${r.qError.slice(0, 120)}` : "");
+  if (!last || !Number.isFinite(lastMs) || nowMs - lastMs > lim) return { state: "bad", why: `週の振り返りが${REFLECTION_QUESTION_DAYS}日回っていない（最後の回 ${last ? jst(last.at) : "記録なし"}・${q}）` };
+  if (last.ok === false) return { state: "bad", why: `週の振り返りが落ちた（${jst(last.at)}・弱い場面 ${last.weak ?? "?"}・問い ${last.asked ?? "?"}${err(last)}・${q}）` };
+  if (last.write === false) return { state: "bad", why: `週の振り返りが書かない形で回った（${jst(last.at)}・CONDUCTOR_REFLECTION=off か ?dry=1・${q}）` };
+  if (last.weak === 0) return { state: "ok", why: `${jst(last.at)} の回は弱い場面なし＝問いの要らない週（${q}）` };
+  if (last.weak == null) return { state: "bad", why: `${q}・回の記録（${jst(last.at)}）に弱い場面の数が無い＝直す前の route のまま（本番に届いていない）` };
+  return { state: "bad", why: `弱い場面 ${last.weak} なのに問いが入っていない（${jst(last.at)}・問い ${last.asked ?? "?"}${err(last)}・${q}）` };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1709 ②・統括役 12/25 05:05「main で落ちている数＝0 が緑・赤は #1709 に結ぶ」・KB 02bcc683）:
+ *   全部の試験の晩の回し（scripts/all-tests-night.ts・晩の費用0の仕事の一番後）の要約 exam-cache/all-tests-night.json。
+ *   赤＝要約が無い・ALL_TESTS_STALE_HOURS 時間より古い・main で落ちている試験がある（名前と落ちた日）・門で止めた試験がある（外す名簿に理由つきで足す）・7日で回っていない試験がある。
+ *   12/25 に合流で見つかった2本（exam-env-check は 12/15 から・exam-service-key-refresh は 12/24 から）は、全部を回す仕事が無く10日と1日気づかれなかった。時刻が読めない時は新しいと読まない（赤）
+ */
+/** failing の knownRed＝既知の赤（拡張の _known-red.json・前の pre-commit の knownFail・持ち主と台帳つき）＝名と数は出すが赤にしない */
+export type AllTestsFact = { at: string; failing: Array<{ test: string; since: string | null; mark: string; knownRed?: boolean }>; guarded: Array<{ test: string; reason: string | null }>; notRun7d: number; neverRun: number; ranNow: number; considered: number };
+export const ALL_TESTS_STALE_HOURS = 30;
+/** all-tests-night.json の中身から事実を作る（at が無い・読めない形は null）。純関数 */
+export function allTestsFactOf(j: unknown): AllTestsFact | null {
+  if (!j || typeof j !== "object") return null;
+  const o = j as Record<string, unknown>;
+  if (typeof o.at !== "string" || !o.at) return null;
+  const arr = (x: unknown) => (Array.isArray(x) ? x : []) as Array<Record<string, unknown>>;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  return {
+    at: o.at,
+    failing: arr(o.failing).map((r) => ({ test: String(r.test ?? ""), since: typeof r.since === "string" ? r.since : null, mark: String(r.mark ?? "NG"), ...(r.knownRed === true ? { knownRed: true } : {}) })).filter((r) => r.test),
+    guarded: arr(o.guarded).map((r) => ({ test: String(r.test ?? ""), reason: typeof r.reason === "string" ? r.reason : null })).filter((r) => r.test),
+    notRun7d: n(o.notRun7d), neverRun: n(o.neverRun), ranNow: n(o.ranNow), considered: n(o.considered),
+  };
+}
+export function allTestsVerdict(f: AllTestsFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "全部の試験の晩の回しの要約が無い（exam-cache/all-tests-night.json）＝晩の費用0の仕事で流れていない（ALL_TESTS_NIGHT=off か段が落ちた）" };
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const name = (t: string) => t.slice(t.lastIndexOf("/") + 1).replace(/\.test\.(tsx?|jsx?|mjs|cjs)$/, "");
+  const md = (d: string | null) => (d ? `${d.slice(5, 7)}/${d.slice(8, 10)}` : "?");
+  const head = `この晩 ${f.ranNow}本・候補 ${f.considered}・まだ回していない ${f.neverRun}`;
+  const h = (nowMs - Date.parse(f.at)) / 3_600_000;
+  if (!(h <= ALL_TESTS_STALE_HOURS)) return { state: "bad", why: `要約が古い（${jst(f.at)}${Number.isFinite(h) ? `・${Math.floor(h)}時間前` : ""}）｜${head}` };
+  const bits: string[] = [];
+  const fresh = f.failing.filter((x) => !x.knownRed), known = f.failing.length - fresh.length;
+  const kr = known ? `・既知の赤 ${known}（赤にしない）` : "";
+  if (fresh.length) bits.push(`main で落ちている ${fresh.length}（${fresh.slice(0, 3).map((x) => `${name(x.test)} ${md(x.since)} から${x.mark === "TO" ? "・時間切れ" : ""}`).join("・")}${fresh.length > 3 ? `・ほか ${fresh.length - 3}` : ""}）`);
+  if (f.guarded.length) bits.push(`門で止めた ${f.guarded.length}（${f.guarded.slice(0, 2).map((x) => `${name(x.test)}＝${x.reason ?? "?"}`).join("・")}＝外す名簿に理由つきで足す）`);
+  if (f.notRun7d) bits.push(`7日で回っていない ${f.notRun7d}`);
+  if (bits.length) return { state: "bad", why: `${bits.join("・")}${kr}｜${head}` };
+  return { state: "ok", why: `main で落ちている 0・門で止めた 0${kr}｜${head}` };
+}
+
+/**
+ * 2026-12-25 作業員W1（台帳 #1709・統括役 12/25 05:36「流れの点検に「main の頭の sha（または合流の sha）に changed-tests の記録があり NG 0」の行（赤は #1709 に結ぶ）」）:
+ *   rec＝main の頭と同じ sha の記録（exact）か、無ければ頭の祖先で一番新しい記録（作業中でない物）。sinceFiles＝その記録の後に main で変わったコードと試験のファイル。
+ *   赤＝記録が無い・main の頭（または祖先）の記録が無い・記録で NG か時間切れ・祖先の記録の後にコードか試験が変わった（合流の後に回していない）。
+ *   古い pre-commit（#822）は 11/28 から動いていなかったのに誰も気づかなかった（回したかが見えなかった）＝回したかを見える形にする
+ */
+export type ChangedTestsFact = {
+  mainHead: string | null; records: number; exact: boolean; sinceFiles: string[];
+  rec: { head: string; at: string; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number } | null;
+};
+export function changedTestsVerdict(f: ChangedTestsFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "changed-tests の回の記録が無い（exam-cache/changed-tests/runs.jsonl）＝合流の後に回していない（または CHANGED_TESTS_RECORD=off）" };
+  if (!f.mainHead) return { state: "unknown", why: "origin/main の頭を読めない" };
+  const s8 = (x: string) => x.slice(0, 9);
+  if (!f.rec) return { state: "bad", why: `main の頭 ${s8(f.mainHead)} とその祖先に changed-tests の記録が無い（記録 ${f.records} 行）＝合流の後に回していない` };
+  const jst = (iso: string) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない"; };
+  const r = f.rec;
+  const tail = `｜記録 ${s8(r.head)}${f.exact ? "＝main の頭" : `（main の頭 ${s8(f.mainHead)} の祖先）`}・${jst(r.at)}・回した ${r.ran}・OK ${r.ok}${r.knownRed ? `・既知の赤 ${r.knownRed}` : ""}${r.skipped ? `・上限で回していない ${r.skipped}` : ""}`;
+  if (r.ng || r.to) return { state: "bad", why: `main の頭の changed-tests で NG ${r.ng}・時間切れ ${r.to}${tail}` };
+  if (!f.exact && f.sinceFiles.length) return { state: "bad", why: `記録の後に main でコードと試験が ${f.sinceFiles.length} ファイル変わった（${f.sinceFiles.slice(0, 3).join("・")}${f.sinceFiles.length > 3 ? "・ほか" : ""}）＝その後に回していない（--base=${s8(r.head)} で回すと足りる）${tail}` };
+  return { state: "ok", why: `main の頭の changed-tests の記録あり・NG 0・時間切れ 0${tail}` };
+}
+/** runs.jsonl の行から、main の頭の記録を選ぶ（作業中の記録は数えない・新しい順）。祖先かとその後の変わったファイルは git で（引数で渡す）。純関数に近い */
+export function changedTestsFactOf(text: string, mainHead: string | null, isAncestor: (a: string, b: string) => boolean, changedSince: (a: string, b: string) => string[]): ChangedTestsFact | null {
+  const rows = text.split(/\r?\n/).filter((l) => l.trim()).slice(-300).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return null; } })
+    .filter((x): x is Record<string, unknown> => !!x && typeof x.head === "string" && typeof x.at === "string");
+  if (!rows.length) return null;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const recOf = (x: Record<string, unknown>) => ({ head: String(x.head), at: String(x.at), ran: n(x.ran), ok: n(x.ok), ng: n(x.ng), to: n(x.to), knownRed: n(x.knownRed), skipped: n(x.skipped) });
+  const clean = rows.filter((x) => x.dirty !== true).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (!mainHead) return { mainHead: null, records: rows.length, exact: false, sinceFiles: [], rec: null };
+  const exact = clean.find((x) => x.head === mainHead);
+  if (exact) return { mainHead, records: rows.length, exact: true, sinceFiles: [], rec: recOf(exact) };
+  const seen = new Set<string>();
+  for (const x of clean) {
+    const h = String(x.head);
+    if (seen.has(h)) continue;
+    seen.add(h);
+    if (seen.size > 10) break;
+    if (!isAncestor(h, mainHead)) continue;
+    return { mainHead, records: rows.length, exact: false, sinceFiles: changedSince(h, mainHead), rec: recOf(x) };
+  }
+  return { mainHead, records: rows.length, exact: false, sinceFiles: [], rec: null };
+}
+
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
   if (!groups) return { state: "unknown", why: "試験の結果の置き場を読めなかった" };
   const big = groups.filter((g) => g.problems >= EXAM_NULL_MIN_PROBLEMS);
@@ -239,6 +543,51 @@ export function selfImproveSuccessVerdict(s: SelfImproveFacts | null | undefined
   const age = Math.floor((nowMs - Date.parse(s.lastOkAt)) / H);
   if (nowMs - Date.parse(s.lastOkAt) > SELF_IMPROVE_OK_MAX_HOURS * H) return { state: "bad", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前・${SELF_IMPROVE_OK_MAX_HOURS}時間を超えた）${fails}${mark}` };
   return { state: "ok", why: `最後の成功 ${jstMd(s.lastOkAt)} JST（${age}時間前）${mark}` };
+}
+
+/**
+ * 2026-12-24 統括役（KB 9e0ef8e5「ボトルネックは見つけ次第埋める」）: 型の点検の1日の上限（EXAM_TSC_DAILY_CAP・50 は竹内さんの承認）に JST 07:40 で当たり、
+ *   その日の合流・晩の本番の出しが JST 0時まで止まった。作業員の枝の点検＋統括役の合流の点検＋main 側の点検で重ねて数えていた。
+ *   係は上限に当たった日に notifiedDay を書く＝その日の notifiedDay があれば赤（上げるのは竹内さんの許可だけ・点検を減らす側で埋める）
+ */
+export function tscCapVerdict(t: FlowFacts["tscDaily"], nowMs: number): { state: FlowState; why: string } {
+  if (!t) return { state: "unknown", why: "型の点検の回数（exam-queue/tsc-daily.json）を読めなかった（このPCでない？）" };
+  const today = jstDayOf(nowMs);
+  if (t.day !== today) return { state: "ok", why: `今日（JST ${today}）はまだ0回` };
+  if (t.notifiedDay === today) return { state: "bad", why: `型の点検の1日の上限に今日（JST ${today}）当たった（${t.n ?? "?"}回）→ JST 0時まで合流と晩の本番の出しが止まる` };
+  return { state: "ok", why: `今日 ${t.n ?? "?"}回（上限の手前）` };
+}
+
+/** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
+export function selfImproveSectionsVerdict(runs: FlowFacts["selfImproveSections"]): { state: FlowState; why: string } {
+  if (!runs) return { state: "unknown", why: "自己改善の回の記録（cron_run_logs の self-improve）を読めなかった" };
+  const s = sectionFailStreak(runs, 2);
+  if (s.measured < 2) return { state: "unknown", why: `落ちた節を残した回がまだ ${s.measured}回（2回そろってから判定・12/24 の版から残す）` };
+  if (s.names.length) return { state: "bad", why: `新しい2回とも落ちた節 ${s.names.length}（${head(s.names, 4)}）` };
+  return { state: "ok", why: `新しい2回で続けて落ちた節は無い（最新の回 ${jstMd(s.lastAt!)} JST の落ち ${s.lastFails ?? 0}）` };
+}
+
+/** 芯の物差しの欠けを赤にする数（前の日にあって次の日に無い core: の物差しの数・12/23〜25 は 0＝増えただけ。1〜2 は理由に出すだけ） */
+export const CORE_ROWS_LOST_LINE = 3;
+/**
+ * 判定（純・12/25 W2 #473）: 毎朝の自己改善の芯の物差しが quality_daily に入ったか（回が成功したか＝self_improve_success_26h・節が落ちたか＝self_improve_sections とは別に、書いた行そのものを見る）。
+ *   赤: 8日 core の行が無い／一番新しい日が JST の昨日より古い（朝の前は昨日で緑）／その日の行が前の7日の多い日の半分より少ない／前の日の物差しが CORE_ROWS_LOST_LINE 以上欠けた。
+ *   12/14〜12/22 は芯の行が毎日 0（朝の自己改善が走っていなかった）＝この行なら毎朝赤だった形
+ */
+export function coreRowsVerdict(f: CoreRowFacts | null | undefined, nowMs: number): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (!f) return { state: "unknown", why: "芯の物差しの行の数（quality_daily の core:）を読めなかった" };
+  const md = (d: string) => d.slice(5);
+  const days = [...f.days].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.day)).sort((a, b) => (a.day < b.day ? 1 : -1));
+  const latest = days.find((d) => d.rows > 0);
+  if (!latest) return { state: "bad", why: `芯の物差しの行が ${days.length}日 1行も無い（朝の自己改善が走っていないか、書く所が落ちた）` };
+  const yesterday = jstDayOf(nowMs - 24 * H);
+  if (latest.day < yesterday) return { state: "bad", why: `芯の物差しの一番新しい日が ${md(latest.day)}（${latest.rows}行）＝今日も昨日も入っていない` };
+  const base = Math.max(0, ...days.filter((d) => d.day !== latest.day).slice(0, 7).map((d) => d.rows));
+  if (base > 0 && latest.rows < base / 2) return { state: "bad", why: `${md(latest.day)} の芯の物差しの行 ${latest.rows}＝前の7日の多い日 ${base}行の半分より少ない（節が落ちたか、書きが途中で切れた）` };
+  const lost = f.latestNames && f.prevNames ? f.prevNames.filter((x) => !f.latestNames!.includes(x)) : null;
+  if (lost && lost.length >= CORE_ROWS_LOST_LINE) return { state: "bad", why: `${md(latest.day)} に前の日の芯の物差しが ${lost.length}つ無い（${head(lost, 6)}）` };
+  return { state: "ok", why: `${md(latest.day)} の芯の物差し ${latest.rows}行（前の7日の多い日 ${base}行）${lost == null ? "・名前は読めなかった" : lost.length ? `・前の日から無くなった ${lost.length}（${head(lost, 3)}）` : ""}` };
 }
 
 /** 正本の表（足す時は1行。id は朝の1枚と台帳の題の鍵になるので変えない） */
@@ -584,6 +933,89 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 12/24 の実物: 竹内さんの言葉と行動が、手本の表（1,366・181・412）・決め（P0/P1 1,292）・答え（133）・帳面（738）に別々にあり、1か所に集める表が無かった
+    //   （第2の竹内 ①記録〜④考えと問題・KB 20a19fea・6241d4b1）。毎日の取り込み（/api/cron/second-takeuchi-data の中・JST 5:20）が止まると、考えの根拠と予想の当たり外れが古くなる。
+    //   採点を見るのは ai_verdict で予想を書いた問いだけ（統括役が owner_verdict を付けると決めた物・12/24 で 13問中12問）
+    id: "second_takeuchi_import",
+    label: "第2の竹内の取り込み（竹内さんの言葉と行動の記録・問いの予想）が毎日回り、答えの来た予想が採点されている",
+    must: "second-takeuchi-data の毎日の回で取り込み（result_json.import.ok）が26時間以内に成功している・答えが来て3日を過ぎても当たり外れの無い ai_verdict の予想（14日以内）が3件以下",
+    owner: "統括役",
+    next: "止まり: cron_run_logs の second-takeuchi-data の result_json.import（error）と Vercel の get_runtime_errors を見る・SECOND_TAKEUCHI_IMPORT を off にしたなら理由を設計知見に残す。採点待ち: owner_questions の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）を付ける（次の回で予想の表に入る）",
+    judge: (f) => {
+      const s = f.secondTakeuchi;
+      if (!s) return { state: "unknown", why: "第2の竹内の表を読めなかった（表がまだ無い＝DDL の前か、読みの誤り）" };
+      const ageH = s.lastImportOkAt ? Math.round((f.nowMs - Date.parse(s.lastImportOkAt)) / H) : null;
+      if (ageH == null || ageH > 26) return { state: "bad", why: `取り込みの成功が${ageH == null ? "まだ無い" : `${ageH}時間前`}${s.lastImportError ? `（最後の回の誤り: ${s.lastImportError.slice(0, 80)}）` : ""}・記録 ${s.records}行` };
+      if (s.unscored3d > 3) return { state: "bad", why: `答えが来て3日を過ぎても当たり外れの無い予想が ${s.unscored3d}件（ai_verdict の予想・14日以内）＝owner_verdict の採点が止まっている` };
+      return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件` };
+    },
+  },
+  {
+    // 12/24 夜 W1（#1635・統括役 12/24 20時「11種類すべて・元の数と takeuchi_records の数・2日続けば赤・書き手の分からない送信は別に数える」）:
+    //   取り込みが毎日成功していても、入るはずの行が入らない形があった（数えを作って見つけた・表の前＝本番の行はまだ無い）:
+    //   ①既に表にある行（ignoreDuplicates）に窓の中で当てた印が入らない ②書き方の手本を送信の時刻で窓に入れ、週1の作り直しで入る古い送信の手本が毎日の窓に入らない。
+    //   毎日の回（月曜を除く）が閉じた窓（8日前〜1日前）で種類ごとに数え、result_json.coverage に残す。1回だけの抜けは待つ（次の回の取り込みが埋める事がある）
+    id: "second_takeuchi_coverage",
+    label: "第2の竹内の記録が、元の表と同じ数（11種類・二重の印）で入っている",
+    must: "毎日の回（second-takeuchi-data・月曜を除く）の result_json.coverage で、数え切れた新しい2回が続けて同じ種類か印で抜けていない・新しい2回が続けて数え切れない事が無い",
+    owner: "統括役",
+    next: "抜けた所の8字の id を scripts/second-takeuchi-import.ts --since=<窓の頭> --until=<窓の尻> --coverage で確かめ、窓を広げて埋める（--days=8 --write の後にもう一度 --coverage）。数え切れない時は result_json.coverage.why（時間切れ・読みの誤り・読んだ数と行き先の和の差）",
+    judge: (f) => (f.secondTakeuchi ? st2CoverageVerdict(f.secondTakeuchi.coverage ?? []) : { state: "unknown", why: "第2の竹内の表を読めなかった（表がまだ無い＝DDL の前か、読みの誤り）" }),
+  },
+  {
+    // 12/24 夜 W1（#1649・竹内さんの決め be7569b1・統括役 12/24 夜）: 試験の595問のうち、W2 の書き手の札は100問・writer の欄は5問だけで、
+    //   竹内さんの番か従業員の番か分からないまま、従業員がした事も正解にして判定していた（11/04 の決め 41dadfe6「試験の正解は竹内さん本人の番だけ」）。
+    //   札と作り直しの印は scripts/brain-exam/writer-labels.json だけに置き、毎晩の係の仕事で付ける（problems.json は W2 の物＝触らない）
+    id: "exam_writer_labels",
+    label: "試験の問題に書き手の札（竹内さん・従業員・分からない）と作り直しの印が毎晩付いている",
+    must: "writer-labels.json の最後の晩が50時間以内・2晩続けて札の付かない問題が無い（札は問題の中身の印が同じ時だけ使う）",
+    owner: "統括役",
+    next: "止まり: 係の晩の費用0の仕事の出力（night-out/<晩>/exam-writer-labels.txt）を見る。札の付かない問題: messages の読みの誤りを見てから、係の作業ツリーで npx tsx --env-file=.env.local scripts/exam-writer-labels.ts --write を流し直す",
+    judge: (f) => writerLabelVerdict(f.writerLabels ?? undefined, f.nowMs),
+  },
+  {
+    // 12/24 の実物（#1600）: 朝の報告の「返信の一致（竹内さんの番）」は reply_match（takeuchi）の1日の値で、12/21〜23 は3日続けて0番・12/10〜23 の14日のうち7日が0番だった。
+    //   「—%（0番）」は赤にならず、読めない数が毎朝並んでも誰も気づかなかった（AIX の最初の一手 aix_first_match も 12/22・23 は0番）。直しは14日の窓（owner_model:takeuchi_turn・self-improve の reply_match の所）。
+    //   判定は stall-detectors の lowNStreak（組＝1日の値と14日の窓・どれかが n≥10 ならその日は読める）。統括役の決め 12/24 17時台「n<10 の日が3日続いたら赤」
+    id: "owner_turn_metric_readable",
+    label: "朝の報告の竹内さんの番の物差し（文・一手・両方）が、読める数（n≥10）で出ている",
+    must: `物差しのある新しい3日のうち少なくとも1日、組ごとに n≥10（${Object.entries(OWNER_TURN_MEASURES).map(([k, v]) => `${k}＝${v.join("／")}`).join("・")}）`,
+    owner: "統括役",
+    next: "窓の物差し（owner_model:takeuchi_turn・:move・:text）が書かれているか確かめる（朝の自己改善の「竹内さんの考えの当たり」の行・読めないの文・SELF_IMPROVE_OWNER_MODEL）。窓でも n<10 なら、竹内さん本人の番が記録に残っていない形を疑う（messages.staff_writer と staff_writer_source=device・line_watch_turns の verdict_detail.staff_writer・見張りの判定の追いつき）",
+    judge: (f) => {
+      const r = f.ownerTurnN ? lowNStreak(f.ownerTurnN) : null;
+      if (!f.ownerTurnN || !r) return { state: "unknown", why: "竹内さんの番の物差しの行を読めなかった（物差しのある日が3日に足りない）" };
+      const md = (d: string) => d.slice(5);
+      const show = (b: number[]) => b.join("・");
+      if (r.low.length) return { state: "bad", why: `${r.days.map(md).join("・")} の3日とも n<10: ${r.low.map((x) => `${x.measure}（${show(x.best)}）`).join("・")}＝朝の報告の竹内さんの番の数が読めない` };
+      return { state: "ok", why: `新しい3日（${r.days.map(md).join("・")}）の一番多い n: ${Object.entries(r.best).map(([k, b]) => `${k} ${show(b)}`).join("・")}` };
+    },
+  },
+  {
+    // 12/24 の実物（#1591）: 自動の見込みの物差し core:conductor_aix は竹内さんの AIX の番だけ（7日で n 2〜7）で MIN_N 5 に届かず、
+    //   見込みの pending が 177・窓（7日）を過ぎた物が 162 積もっていた（判定できたのは in 10・below 2）＝原則1の点検の数（判定できた見込み 16/208）の根。
+    //   「判断保留」は赤にならないので、7日・14日の突き合わせが空回りしても誰も気づかなかった。統括役の決め 2（12/24 18:5x）の1行
+    //   細い（n<MIN_N）として pending から外した物（統括役の決め 3）は別に数え、分母に入れない（入れると古い細い物の山で、新しい pending の積もりが見えなくなる）
+    id: "forecast_judgeable",
+    label: "C 確かめ: 見込みの突き合わせが判定できている（窓を過ぎた pending が半分以下・見込みの物差しの n が7日続けて MIN_N 未満でない）",
+    must: "窓を過ぎた見込み（細い（n<MIN_N）として外した物は別に数え、分母に入れない）のうち pending が半分以下・今の見込みの物差しの quality_daily の n が7日続けて MIN_N 未満でない",
+    owner: "統括役",
+    next: "pending が多い: 朝の1枚の「見込みと実測の突き合わせ（C 確かめ）」の行で保留の理由（前の7日に番が無い・幅も前の値も無い・夜に回した）を読む。FORECAST_WATCH_TURNS が off なら細い物も外れない。物差しの n が細い: watch:match_7d の行が毎朝書かれているか（metric-map-server の mapDaily）・見張り line_watch_turns が止まっていないか",
+    judge: (f) => {
+      const h = f.forecastHealth;
+      if (!h) return { state: "unknown", why: "見込みの台帳か物差しの行を読めなかった" };
+      const st = thinStreakOf(h.nDays, h.minN);
+      const half = h.past > 0 && h.pendingPast * 2 > h.past;
+      const md = (d: string) => d.slice(5);
+      const thinPart = `細い（n<MIN_N）で別に数えた ${h.thin}`;
+      if (half || st.streak) {
+        return { state: "bad", why: [half ? `窓を過ぎた見込み ${h.past} のうち pending ${h.pendingPast}（半分を超える）` : "", st.streak ? `物差し ${h.metric} の n が7日続けて MIN_N ${h.minN} 未満（${st.days.map(md).join("・")}: ${st.ns.map((n) => n ?? "—").join("・")}）` : "", thinPart].filter(Boolean).join("・") };
+      }
+      const last = [...h.nDays].sort((a, b) => b.day.localeCompare(a.day))[0];
+      return { state: "ok", why: `窓を過ぎた見込み ${h.past} のうち pending ${h.pendingPast}・${thinPart}・物差し ${h.metric}${last ? ` の n ${last.n ?? "—"}（${md(last.day)}）` : " の行はまだ無い"}` };
+    },
+  },
+  {
     // 12/23 の実物: situation-grasp（係の晩の仕事・毎日）の記録が 12/12 22:17 で止まり、11日誰も気づかなかった。
     //   self-improve は 12/15〜22 の毎朝4秒で落ちていた。名前ごとの「いつもの間隔」で数え、止まり・落ち続けを赤にする（名前は vercel.json の cron と記録から自動で集める）
     id: "recurring_jobs_running",
@@ -594,7 +1026,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => {
       if (!f.cronJobs) return { state: "unknown", why: "繰り返す仕事の記録を読めなかった" };
       const unlogged = f.cronUnlogged ?? [];
-      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs) }));
+      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs, { sameHourDays: j.sameHourDays }) }));
       const md = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ") : "—");
       const stale = res.filter((x) => x.state === "stale"), failing = res.filter((x) => x.state === "failing");
       const live = res.filter((x) => x.state === "ok" || x.state === "stale" || x.state === "failing").length;
@@ -615,8 +1047,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   その間に材料の印の無い既定 off のスイッチが10本入り、試験で届きを測れないまま off に溜まった。main への push ごとに GitHub Actions
     //   （.github/workflows/gate-tests.yml）が3本を流して gate-result/main の枝に結果を置き、この行がそれを読む
     id: "gate_tests_green",
-    label: "関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込みの4本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
-    must: "今の main の版で4本とも ok（gate-tests.yml の for の名簿・12/24 に core-material-marks を4本目に）。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
+    label: "関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込み・正規表現の \\ 抜けの5本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
+    must: "今の main の版で5本とも ok（gate-tests.yml の for の名簿・12/24 に core-material-marks を4本目に・同日 regex-lost-backslash を5本目に）。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
     owner: "統括役",
     next: "ng: 落ちた試験を手元で流して（npx tsx <試験>）直し、tsc-remote 0 の後に合流する。新しいスイッチなら名簿（STAGED_SWITCHES）・段階で読む口（stagedOn／stagedOnGlobal）・材料の印（SWITCH_TARGET_MARK か理由つきの MARK_EXEMPT）を足す／古い・無い: GitHub の Actions で gate-tests が動いたか見る",
     judge: (f) => {
@@ -673,14 +1105,280 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
   },
+  {
+    id: "tsc_cap_left",
+    label: "型の点検の1日の上限に当たっていない（合流が止まらない）",
+    must: "その日（JST）の型の点検が上限（EXAM_TSC_DAILY_CAP）に当たっていない",
+    owner: "統括役",
+    next: "上限は上げない（竹内さんの許可だけ）。作業員は自分の枝の点検を列に足さず sha を報告するだけ・統括役は合流の後に1回だけ点検する。点検した sha の一覧を覚える（tsc-gh.rememberCheckedList）ので、そのまま main に上げた後は main 側を点検し直さない。当たった日の合流は JST 0時の後",
+    judge: (f) => tscCapVerdict(f.tscDaily, f.nowMs),
+  },
+  // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
+  ...examThinkingFlowRows(),
+  // 2026-12-24 作業員W2（#1625・統括役 12/24「W2 の行は配列の最後に」＝W1 は metrics_flowing の後に足す）
+  {
+    // 12/24 W2（台帳 #1625・統括役・KB 9e0ef8e5 の手順4）: 毎朝の1枚は節ごとに catch して続ける＝落ちた節は1行（「- 名前: 失敗（…）」）か console.warn だけで、
+    //   全体の成功（上の self_improve_success_26h）は緑のまま。12/12・12/22・12/23 の1枚は「### API の使用額」の節が3回続けて無かった（誰も気づかなかった）
+    id: "self_improve_sections",
+    label: "毎朝の自己改善の節が、2回続けて落ちていない",
+    must: "cron_run_logs の self-improve（ok=true・--only でない回）の result_json.sectionFails を新しい2回で見て、両方に出た節が無い",
+    owner: "統括役",
+    next: "落ちた節の名前で scripts/self-improve.ts の catch を探し、22時以降に self-improve.ts（--write なし）を流して誤りを読む（9〜22時は重い読みをしない）。読めない元（表・ファイル・鍵）を直す。直せない節は外すか止める（黙って落ち続けさせない）",
+    kb: ["9e0ef8e5"],
+    judge: (f) => selfImproveSectionsVerdict(f.selfImproveSections),
+  },
+  // 2026-12-24 作業員W2（#1631・統括役 12/24「流れの点検に『夜の DB の読みが1時間○本を超えない』の行を足す（正本の配列の最後）」）
+  {
+    // 12/23 23時台に手元の DB の要求 51,966本/時（全体 54,296）で本番の 5xx 122本（rollout_overrides の読みの 522／504）。5xx の無かった重い1時間は全体 31,458・41,404。
+    //   線は手元 22,000本/時（全体 25,000＝壊れた1時間の約半分から夜の本番 約3千を引く）。待ち（区切りの既定 6／秒）は 1時間 21,600本＝線の内に収まる設計
+    id: "night_db_reads",
+    label: `夜の手元の DB の読みが1時間 ${DB_READS_HOUR_LINE.toLocaleString("en-US")}本を超えない（全体 25,000本・12/23 は手元 51,966本で本番の 5xx 122本）`,
+    must: "quality_daily の db_reads:night（毎朝の1枚が db-throttle の数えの行を晩で合わせて書く）の新しい行の一番多い1時間が線の内で、2日より古くない",
+    owner: "統括役",
+    next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
+    kb: [],
+    judge: (f) => nightDbReadsVerdict(f.nightDbReads, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1644・統括役の頼み「古い決め打ちと今のブレインを毎晩並べる」・W2 の行は配列の最後に）
+  {
+    // 12/23 の試験の外れの層 166番のうち 上書き 27・最終の点検 28。決め打ちの家族ごとに実際の一手（竹内さん・スタッフ）と比べる表は 10/15 の audit-rest-1015 の1回きりで、
+    //   12/10 の override-watch は two_stage_promise の細かい型だけだった＝古い決め打ちがブレインより外れていても、誰も数えない。毎晩の表が止まる・読めていない・自己点検に問題 を赤に。
+    //   ブレインの方が実際に合う家族（下げの候補）は表が自分で台帳に足す（origin=found_gap・同じ題の開いた行があれば足さない）
+    id: "rule_vs_brain",
+    label: "古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain）が2晩より古くなく、読めていて、表の自己点検に問題が無い",
+    must: "quality_daily rule_vs_brain の新しい行が2晩以内・読んだ判断が1行以上（千行以上なら ぶつかった番も1以上）・detail.problems が空",
+    owner: "統括役",
+    next: "古い: 係の晩の費用0の仕事（exam-night-jobs の「古い決め打ちとブレイン」）が流れたか night-out を見る（昼に流す時は --force）。読めていない: サーバーの鍵と brain_decision_logs の digest.la を確かめる。自己点検: 出た文（内訳の合計・判定の数・安全の決定論）を scripts/lib/rule-vs-brain.ts で直す。候補は台帳の「古い決め打ちの下げの候補」の行で、下げる前に悪化0の試験と竹内さん本人の番を見る",
+    kb: ["9eb6aa9c"],
+    judge: (f) => ruleVsBrainVerdict(f.ruleVsBrain, lastNightKeyOf(f.nowMs)),
+  },
+  // 2026-12-24 作業員W2（#1587 の足し・統括役 12/24 20時「研究の見方の足し: 守りの問題（間違った AIX・個人情報・約束の取りこぼし）を試験の土台に付け、一致が上がっても守りが悪くなったら上げない」）
+  {
+    // 守りは場面と前の依頼だけで選んでいた（6e6f61512）＝種類を持たず、段上げの判定に「守りが悪くなったか」の欄が無かった（18晩 232組で 悪化0かつ効いた問題のある組は 1組・
+    //   その組は揺れる悪化 1 を悪化0 に読み替えていた）。12/24 の問題 593 のうち 間違った AIX 233・約束の取りこぼし 134・個人情報 0＝個人情報は段上げで求めようがない。
+    //   赤は #1587 の行に結ぶ（新しい行は作らない）。研究の型の行（下）は配列の最後のまま
+    id: "exam_guard_kinds",
+    label: "試験の守りに種類（間違った AIX・個人情報・約束の取りこぼし）の問題があり、効く問題のあるスイッチの守りに種類ごとに1問入っている（段上げは守りの悪化で止まる）",
+    must: "exam-foundation.json の guardKindCounts が3つとも1問以上・typedGuards が on・効く問題が2問以上のスイッチは全部 種類がそろう・48時間以内に作った",
+    owner: "統括役",
+    next: "0問の種類: 本番の番から守りの問題を作る（何問・どの場面からは統括役が決める・作った問題に札 守り:個人情報 等を付けると数える）。古い: 晩の build-exam-foundation が流れたか night-out を見る。止めている: EXAM_FOUNDATION_TYPED_GUARDS を戻す",
+    kb: ["eeccf8e4", "e6103ed5"],
+    ledgerItem: 1587,
+    judge: (f) => examGuardVerdict(f.examGuards, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（#1682 段1・統括役 12/25 0時「作戦の表をめちゃくちゃ優先」KB 0769f158）: 全部の記録の番の表が古い・地図の監査が竹内さんの番を数えていない（上の fullRecordVerdict の注）
+    id: "full_record_turns",
+    // 2026-12-25 統括役（03:43 の流れの点検で、作業の行 #1682 があるのに赤が別の行 #1699 を新しく作った）: 作業の行に結ぶ
+    ledgerItem: 1682,
+    label: "竹内さんの全部の記録の番の表が新しく、申込までの地図の監査がその番を数えている",
+    must: `exam-cache/full-record/summary.json が ${FULL_RECORD_STALE_DAYS}日以内・地図の監査（guideTurnsOf）が数えない竹内さんの番が ${Math.round(FULL_RECORD_GUIDE_GAP_BAD * 100)}% 以下`,
+    owner: "作業員W2",
+    // 2026-12-25 2時 W2（統括役の決め1「guideTurnsOf を fullTurnsOf に揃える（はい）」）: 揃え方は作った（turn-segments の正本・guideTurnsOf の fullTurns・切り替え ROUTE_PROGRESS_FULL_TURNS 記録だけ）。残りは on にするだけ
+    next: "古い時は scripts/full-record-turns.ts を晩に流す（JST 22〜9時）。数えない番が多い時: 切り替え ROUTE_PROGRESS_FULL_TURNS（記録だけ・既定 off）の旧と新の数を scripts/route-full-turns.ts で3晩並べて見て on に（段の表かコードの既定）→ on の日に scripts/route-full-turns.ts --rebase-forecast --apply で台帳の見込み（#608・#617・#650）を新しい数で始め直す",
+    judge: (f) => fullRecordVerdict(f.fullRecord, f.nowMs),
+  },
+  {
+    // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off が作戦の表の葉に割り当てられているか（上の strategyBuiltOffVerdict の注）
+    id: "strategy_builtoff_assigned",
+    label: "地図まわりの「作ったまま off」が全部、作戦の表の葉に割り当てられている（地図でない物は外す訳がある）",
+    must: "work_items の stage=built_off で ROUTE／地図／駅・次の一手・逆算・分かれ道に当たる行が全部、app/lib/strategy-table.ts の STRATEGY_BUILT_OFF か STRATEGY_BUILT_OFF_EXCLUDED にある",
+    owner: "作業員W1",
+    next: "割り当て無しの行: app/lib/strategy-table.ts の STRATEGY_BUILT_OFF に { id, sw, leaves, role } を1行（地図でない物は STRATEGY_BUILT_OFF_EXCLUDED に { id, sw, why }）。確かめ: npx tsx --env-file=.env.local scripts/strategy-builtoff-check.ts",
+    kb: ["0769f158"],
+    ledgerItem: 1681,
+    judge: (f) => strategyBuiltOffVerdict(f.strategyBuiltOff),
+  },
+  {
+    // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d「試験のところとかも、もしあまりそうやったら全然オープン AI の方のやつ使えるんや使ってもいいし」）:
+    //   12/23 の晩は審査の事情の網に当たる呼び出し 88回が試験の歯止めで止まり、その問題は比べに使えなかった（#1669 ③）。網に当たる呼び出しは DeepSeek には出さない（竹内さんの決め）
+    //   ＝OpenAI の余りの内で測る道（app/lib/llm-alt-provider の examSpareTarget・回数は積む前の関所 exam-openai-spare）。赤＝止まったのに道が off・上限の内なのに止まった（道の抜け）
+    id: "exam_openai_spare",
+    label: "審査の事情の網で止まる試験の呼び出しが、OpenAI の余りの内で測れている（DeepSeek には出さない・決め 061d883d）",
+    must: `${SPARE_WATCH_HOURS}時間の試験で、審査の事情の網で止まった呼び出しが 0・または余りの道が on で上限まで使った（関所が回さないと決めた時は理由つき）`,
+    owner: "作業員W2",
+    next: "道が off: 試験の係の env に EXAM_OPENAI_SPARE=on と枠（EXAM_OPENAI_SPARE_ALLOWANCE_USD=500・EXAM_OPENAI_SPARE_RESET_DAY=10）を書く（統括役の決め・関所は余りの見込みと試験の線 $450 で回数を決める）。道の抜け: app/lib/llm-alt-provider.ts の examSpareTarget の前で Claude に回る道を探し、app/lib/__tests__/exam-openai-spare-route.test.ts に足す",
+    kb: ["061d883d"],
+    ledgerItem: 1680,
+    judge: (f) => examSpareVerdict(f.examSpare, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1681・統括役 12/25 03:43「全部の記録の表も作戦の表の読み出しも毎晩の鎖に入っていない」）: 作戦の表の読み出しが新しく、朝の1行が出ているか（上の strategyReadoutVerdict の注）
+    id: "strategy_readout_fresh",
+    label: "作戦の表の読み出しが新しく、朝の1行が出ている（材料の全部の記録の表も同じ晩の物）",
+    must: `exam-cache/strategy-table/summary.json と材料の full-record/turns.jsonl が ${STRATEGY_READOUT_STALE_HOURS}時間以内・朝の1行（morningLine）がある`,
+    owner: "作業員W1",
+    next: "古い: 晩の費用0の仕事（scripts/lib/exam-night-jobs.ts の 全部の記録の表 → 作戦の表の読み出し）が流れたか night-out を見る。手で流すなら JST 22〜9時に npx tsx --env-file=.env.local scripts/full-record-turns.ts → npx tsx scripts/strategy-table-readout.ts。材料だけ古い: 全部の記録の表が落ちた（時間切れ・DB の読み）＝W2 に知らせる",
+    kb: ["0769f158"],
+    ledgerItem: 1681,
+    judge: (f) => strategyReadoutVerdict(f.strategyReadout, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）: 週の振り返りの竹内さんへの問いが届いているか（上の reflectionQuestionVerdict の注）
+    id: "reflection_questions_week",
+    label: `週の振り返りの竹内さんへの問いが${REFLECTION_QUESTION_DAYS}日以内に入った（弱い場面0の週は要らない）`,
+    must: `owner_questions に source_kind='conductor_reflection' の行が ${REFLECTION_QUESTION_DAYS}日以内に入った・または ${REFLECTION_QUESTION_DAYS}日以内の回（cron_run_logs の conductor-reflection）が書く形で弱い場面0`,
+    owner: "作業員W1",
+    next: "落ちた: cron_run_logs の conductor-reflection の result_json（qError・wError）を読む。制約: app/lib/conductor-reflection.ts questionRow の kind が app/lib/owner-questions.ts OWNER_QUESTION_KINDS（制約 owner_questions_kind_chk）の中か＝試験 npx tsx app/lib/__tests__/conductor-reflection.test.ts。数が無い: 直した route が本番に届いたか（READY の sha）。手で回すなら JST 22〜9時に CRON_SECRET 付きで GET /api/cron/conductor-reflection（?dry=1 は書かない）",
+    kb: ["8b4e8c53"],
+    ledgerItem: 1700,
+    judge: (f) => reflectionQuestionVerdict(f.reflection, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（#1707・統括役 12/25 4時・KB dcf0dfa4 ④・竹内さんの決め 12/23 a42e7458「毎晩 main と作った直しを全部 on を比べる」）: 12/25 までの14晩で試験0回の晩が5・
+    //   人が積んだ晩だけ流れ、流れなかった事も朝に出なかった。係が晩の窓に自分で積む（exam-conductor の realmissAutoHook）。赤＝判定する晩（一番新しい途中の晩はその前）が
+    //   積まれなかった（関所で止めた・積めなかった・係の印も結果も無い）か壊れた（終わりの番号・全部 on が流れない・比べが空）。赤は #1707 の行に結ぶ
+    id: "realmiss_nightly",
+    label: "毎晩の本物の外れの表（main・全部 on）が係の手で積まれ、前の晩は2組とも流れて比べが出来た",
+    must: "前の晩の rt-main-MMDD・rt-on-MMDD の結果（exam-queue/results）が2つとも終わりの番号 0・比べが空でない（積まない晩は係の印に関所の訳がある）",
+    owner: "作業員W2",
+    next: "積まれなかった: 係の印 exam-cache/realmiss-auto/<晩>.json の訳（関所で止めた＝測れない問題が線より下〔<晩>-gate.json〕・積めなかった＝--add の断り〔<晩>-gate.out.txt〕・印が無い＝係が窓 22時〜翌2時に回らなかった）。壊れた: exam-queue/results/rt-*-MMDD.out.log と朝の『比べられない』の行。止めている: EXAM_REALMISS_AUTO を戻す",
+    kb: ["dcf0dfa4", "a42e7458"],
+    ledgerItem: 1707,
+    judge: (f) => realmissFlowVerdict(f.realmissNights, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05「main で落ちている数＝0 が緑・赤は #1709 に結ぶ」）: 全部の試験の晩の回し（上の allTestsVerdict の注）
+    id: "all_tests_main_green",
+    label: "全部の試験を晩に回して main で落ちている数が 0（門で止めた 0・7日で全部回る・既知の赤は数えない）",
+    must: `exam-cache/all-tests-night.json が ${ALL_TESTS_STALE_HOURS}時間以内・main で落ちている 0（既知の赤＝tests/chrome-extension/_known-red.json と scripts/hooks/lib-tests-known.json の knownFail は名前を出すだけで数えない）・門で止めた 0・7日で回っていない 0`,
+    owner: "作業員W1",
+    next: "落ちている: exam-cache/all-tests/out/<名>.txt の終わりの80行と朝の1行の「最後の変え」を見て、試験が古いのか（当て方を今の決まりに）コードが壊れたのか（直す）を分ける。門で止めた: scripts/lib/all-tests-excluded.json に訳（db・net・env・llm・child_env・heavy）つきで足す。古い: night-out の「全部の試験を1回」の段を見る（手で: npx tsx scripts/all-tests-night.ts --budget-min=40）",
+    kb: ["02bcc683"],
+    ledgerItem: 1709,
+    judge: (f) => allTestsVerdict(f.allTests, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1709・統括役 12/25 05:36「changed-tests が回るたびに…1行・流れの点検に main の頭の sha に記録があり NG 0 の行」）: 上の changedTestsVerdict の注
+    id: "changed_tests_main_head",
+    label: "合流の後に変えたファイルの試験を回し、main の頭で NG 0（changed-tests の記録）",
+    must: "exam-cache/changed-tests/runs.jsonl に origin/main の頭（または頭の祖先で、その後にコードと試験の変更が無い sha）の記録があり NG 0・時間切れ 0",
+    owner: "統括役",
+    next: "合流の後（tsc の直しのコミットの後も）に npx tsx scripts/changed-tests.ts --base=<合流の前の sha か前の記録の sha> を回す（回すと記録が1行増える）・NG は1行ずつ: 試験が古いのか（当て方を今の決まりに）コードが壊れたのかを分けて直す",
+    kb: ["02bcc683"],
+    ledgerItem: 1709,
+    judge: (f) => changedTestsVerdict(f.changedTests),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05・KB b8320f9a「作ったまま止まる形」）: 作業員D の 12/10 の晩の台本5本が晩の予定に無く、朝の quality-chain-health の
+    //   「書いていない」の赤が 12/11 から出たまま誰も拾わなかった（朝の1枚の中の1行で、流れの点検にも台帳にも上がらなかった）。朝の点検を晩ごとに当て直し、
+    //   ①書いた・②遡りが進んだの赤が CHAIN_RED_NIGHTS 晩続いたら赤（台帳の1行は flow-ledger-sync・同じ題は1行）。2晩までは緑のまま何晩目かを出す
+    id: "quality_chain_jobs_3nights",
+    label: "質の仕組みの晩の数え（差の根本の層・ブレインの手が文で消える型・AIX のボタン比べ・最終チェックの健康・AIX の文が弱いボタン・下書きの頭）が毎晩書き、遡りが進む",
+    must: `朝の quality-chain-health の①（昨夜 quality_daily に書いた）と②（遡りの印が前の晩より進んだ・済みは良し）の赤が ${CHAIN_RED_NIGHTS}晩続かない（晩の費用0の仕事 qualityChainNightSteps の5本＋作業員F の差の根本の層）`,
+    owner: "作業員W1",
+    next: "書いていない: exam-cache/night-out/<晩>/ のその段（ブレインの手が文で消える型 ほか5本・差の根本の層）の終わりの行＝終わりの番号 1 は読みが途中で落ちて書かなかった（印は進めない）・「昼は数えない」は晩の鎖が8時を過ぎた。遡りが進まない: quality_daily の brain_dir_loss:cursor・aix_root:progress・root_layer:progress の detail（done・oldest）。手で: npx tsx --env-file=.env.local scripts/audit-brain-direction-loss.ts --days=30 --write --backfill（22時以降）。止めている: QUALITY_CHAIN_NIGHT を戻す",
+    kb: ["b8320f9a", "9e0ef8e5"],
+    // 合流の日は 12/10 から15晩止まったままの赤（今夜の晩の鎖が初めて流す）＝その作業の #1719 に結ぶ（開いている間は流れの点検の台帳の行を新しく作らない・閉じた後の赤は新しい1行）
+    ledgerItem: 1719,
+    judge: (f) => qualityChainVerdict(f.qualityChain, "jobs"),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1719）: 同じ朝の点検の③（上位の型が台帳の行になったか・行が7日止まらないか）と④（段上げした直しの効き目）。台帳の口は1晩 QUALITY_CHAIN_LEDGER_MAX 行・持ち主は統括役
+    id: "quality_chain_ledger_3nights",
+    label: "質の仕組みの数えの上位の型が台帳の行になって動き、段上げした直しの効き目が測れる",
+    must: `朝の quality-chain-health の③（上位5の型に台帳の行「材料に下げる: <鍵>」「AIX の根本: <鍵>」がある・その行が7日止まらない）と④（段上げから7日で30日の件数が減った）の赤が ${CHAIN_RED_NIGHTS}晩続かない`,
+    owner: "統括役",
+    next: `行が無い: 晩の --ledger の口（1晩 ${QUALITY_CHAIN_LEDGER_MAX}行まで・持ち主 ${QUALITY_CHAIN_LEDGER_OWNER}・上限の外は次の晩）が回ったかを night-out の段の「台帳: 足した・受け持ち済み・次の晩へ」で見る（①の行が赤ならそちらが先）。7日止まった行: 持ち主に割り振る（作業員D の行は誰も拾わない）。効いていない直し: その鍵の直しを戻すか型を細分化する`,
+    kb: ["9e0ef8e5"],
+    judge: (f) => qualityChainVerdict(f.qualityChain, "ledger"),
+  },
+  {
+    // 2026-12-25 作業員W2（#1704・統括役 12/25 06:52 ⑤「流れの点検の『輪の効き』の行（確かめた本数／on の本数・50% 未満で赤）」）: 毎晩の全部 on の組を流しても、
+    //   1本ずつのスイッチの効きが決まらず段上げにも台帳にもつながらなかった（朝の audit-night-results は「判定 0・断った 0（判定の組が無い）」）。確かめた＝効きあり＋効きの外れ・
+    //   on＝一番新しい寄せられる晩の全部 on の候補。赤は #1704 の行に結ぶ（印なし・届いていない・寄せられない・まだ少ないのどれが多いかを訳に出す）
+    id: "switch_effect_loop",
+    label: "輪の効き: 全部 on の組で効きを確かめたスイッチが候補の半分以上（効きあり・効きの外れ）",
+    must: "朝の audit-night-results の判定の控え（exam-cache/switch-effect-verdict.json・36時間以内）で 確かめた本数／全部 on の候補の本数 ≧ 50%",
+    owner: "作業員W2",
+    next: "印なしが多い: 候補に印（SWITCH_TARGET_MARK・書き手の表・SWITCH_REACH）を足す（audit-switch-marks）。届いていない: #1695 の届きの点検。寄せられない: 1本ずつの組か --bisect。まだ少ない: 晩を重ねる（1晩は揺れか本物か分からない）。控えが無い・古い: 朝の audit-night-results の出力（係の置き場 night-out の audit-night-results-morning）と EXAM_SWITCH_EFFECT",
+    kb: ["a42e7458"],
+    ledgerItem: 1704,
+    judge: (f) => switchEffectFlowVerdict(f.switchEffect, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1701 ③・統括役 12/25 09:30）: 分野の今の決まりのまとめは週1回（月曜 04:40 JST の /api/cron/design-knowledge）だけ作られ、
+    //   英語の分野の古い行（11/13）が同じファイルに勝って4分野のファイルが空の版のまま 11/14 からコミットされていた・12/21 より後の P0/P1 の決めがどのまとめにも
+    //   入っていなかった＝作業の前に読む今の決まりに今週の決めが届かない（根本①）。直しは kb-digest --write の「まだ週のまとめに入っていない新しい決まり」の塊。
+    //   赤の線（kbDigestVerdict の注）: 入っていない P0/P1 の一番古い行が 8日を超えた＝週の整理が1回抜けた（動いていれば遅くとも7日で入る・1日の遅れは許す）／
+    //   分野のまとめの行が無い・作った日が無い。本数は赤にしない（決めの多い週は正しく多い）。横断の P1（どの分野にも当たらない）は #1701 (i) から全部のファイルに出す＝P0 と同じく数える
+    id: "kb_digest_fresh",
+    label: "分野の今の決まりのまとめ（memory/rules_digest_<分野>.md の元）に、週の整理より後の P0/P1 の決めが長く残らない",
+    must: `design_rules_digest の分野（AREAS の8つ）ごとに行があり作った日がある・まだ週のまとめに入っていない P0/P1 の一番古い行が ${KB_DIGEST_STALE_DAYS}日以内（週1回の整理が抜けていない）`,
+    owner: "作業員W1",
+    next: `${KB_DIGEST_STALE_DAYS}日を超えた: /api/cron/design-knowledge の回の記録（cron_run_logs）と Vercel の記録で月曜 04:40 の回が落ちたかを見る→落ちていれば統括役がその回をもう1回回す（週の整理と同じ退役も入るので手元の kb-curate --apply では代えない）→ scripts/kb-digest.ts --write で memory/ に写してコミット。分野の行が無い: buildDigest の AREAS と cron の分野の並びを見る。どの時も作業の前は scripts/kb-digest.ts --write の後のファイル（終わりの「まだ週のまとめに入っていない新しい決まり」の塊）を読む`,
+    kb: ["9e0ef8e5"],
+    judge: (f) => kbDigestVerdict(f.kbDigest, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1723・#1701 の束の (4)・統括役 12/25 09:26）: 今朝 #1723 で開いた竹内さんの頼みを全部見ると 107行が持ち主なし／もういない作業員の物で、
+    //   31行が答え待ち（waiting_owner）なのに竹内さんへの問いが1つも無かった（12/23 の棚卸しで済み・置き換えと判定→竹内さんなしで閉じない決まりで止まり、問いを作る人がいなかった）。
+    //   赤の線（ownerRequestVerdict）: ① 閉じた段（done・dropped・on・passed）の外で、持ち主が今いる人（直近の work_log の actor＋統括役・「W2」と「作業員W2」は同じに見る）でない
+    //   ② waiting_owner なのに、開いた問いが指していない（問いの source_ref の #id・行の next_step の問いの頭8字・行の owner_question_uuid のどれも無い）。どちらも1行から赤（数と例の id を why に）
+    id: "owner_request_managed",
+    label: "竹内さんの頼み（台帳の origin=owner_request）が、持ち主のいないまま・問いのない答え待ちのまま残らない",
+    must: `閉じていない竹内さんの頼みは全部、今いる人（直近${PEOPLE_WINDOW_HOURS}時間に work_log に出た人＋統括役）が持ち主・waiting_owner の行は全部、開いた竹内さんへの問い（owner_questions の open）が指している`,
+    owner: "統括役",
+    next: "① 持ち主が今いない行: 統括役が今いる作業員か統括役に振り直す（竹内さんなしで閉じない）。② 問いのない答え待ち: 竹内さんに聞く事（済みにしてよいか・合流してよいか・決め）が残っていれば問いを作って source_ref に #<id> を書く。竹内さんでなくほかの行の完成を待つだけなら waiting_owner をやめ、待つ先の #id を next_step に書く（どの段にするかは統括役が決める）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 1723,
+    judge: (f) => ownerRequestVerdict(f.ownerRequest),
+  },
+  {
+    // 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・統括役 12/25 10時台・KB 52a707ff・物差し f5a47e76）: 竹内さんの番に、その番より前の流れだけを渡して
+    //   次の一手（上位3つ）と行き先を当て、部品を1つずつ足した段（P0 流れだけ→P1 地図の位置→P2 過去の事例→P3 AIX の辞書→P4 手元の材料）で同じ番に繰り返す輪。
+    //   今までは当てはめの試験が表示だけで、回した記録の置き場も見張りも無かった＝どの部品が一致を上げるかが晩ごとに積もらない。
+    //   赤の線（fitLoopVerdict）: 一番新しい晩の1行が 36時間より古い／数えた番が 30 未満（途中で止まった回）／読めない答えが 2割を超えた。まだ1回も回っていない間は「？」
+    id: "fit_loop_nightly",
+    label: "当てはめの輪: 竹内さんの番に段ごとの部品を足して次の一手を当てる回が毎晩回り、晩ごとの1行が残る",
+    must: `exam-cache/fit-loop/runs.jsonl の一番新しい行が ${FIT_LOOP_STALE_HOURS}時間以内・数えた番が ${FIT_LOOP_MIN_TURNS}番以上・読めない答えが ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}% 以下`,
+    owner: "作業員W2",
+    next: "古い: JST 22時すぎに LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run（OpenAI の余り・上限 $8・既定 120番×P0/P1/P2/P4）を回す（毎晩の仕事に入れるかは統括役の決め）。番が少ない: 止まった訳（上限の手前・夜の窓の終わり）と飛ばした番（pos・docs・pii・id）を --summarize の出力で見る。読めない答えが多い: rows.jsonl の err を数え、指示文の版（sys）と答えの読み（parseFitAnswer）の食い違いを直す",
+    kb: ["52a707ff", "f5a47e76"],
+    ledgerItem: 1721,
+    judge: (f) => fitLoopVerdict(f.fitLoop, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（台帳 #473「自己改善の統括」・統括役 12/25 08:30 #1723 の完了の条件「12/24〜12/30 の7日で朝の自己改善が毎日回り、quality_daily の core の行が毎日入る事を
+    //   改善の流れの点検で確かめてから竹内さんに確認して閉じる」）: 走ったか（morning_report_daily・self_improve_success_26h）と落ちた節（self_improve_sections）は見ていたが、
+    //   書いた芯の行そのものを見る行が無かった（metrics_flowing は全部の行の数＝芯の 70行ほどが消えても 1,600行の半分を割らない）。12/19〜22 は芯の行 0・12/23 63・12/24 65・12/25 72
+    id: "core_rows_daily",
+    label: "毎朝の自己改善の芯の物差し（quality_daily の core:）が毎日入り、前の日の物差しが欠けていない",
+    must: `core: の行の一番新しい日が JST の今日か昨日・その日の行が前の7日の多い日の半分以上・前の日にあった core: の物差しが ${CORE_ROWS_LOST_LINE}つ以上は欠けていない`,
+    owner: "統括役",
+    next: "入っていない: 上の self_improve_success_26h と morning_report_daily で朝の自己改善が走ったかを見る（走っていなければそちらを直す）。走ったのに少ない・欠けた: self_improve_sections の落ちた節と、欠けた物差しの名前で scripts/self-improve.ts の書く所を探し、22時以降に self-improve.ts（--write なし）で誤りを読む（9〜22時は重い読みをしない）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 473,
+    judge: (f) => coreRowsVerdict(f.coreRows, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（竹内さん 12/24「ちゃんと本番に反映されるっていうつなぐ部分。ここもちょっと重点的に」KB 4a34cb19・作業の完了はマスト KB c6a9eb08）:
+    //   作業員が sha で報告した直しが main に入るか、統括役が入れないと書くまでを sha で見る（scripts/lib/merge-wait.ts）。12/25 18時: 12/24 に報告した 15本が 23〜38時間
+    //   main に無いのに、見る行が無かった（台帳は作業の段・W1 の本番までの道の地図 #1641 はスイッチの名で見る＝スイッチの無い直しは見ない）
+    id: "worker_merge_wait",
+    label: "作業員が sha で報告した直しが main に入る（入れない物は統括役が理由と一緒に書く）",
+    must: `作業員が work_log に sha で報告してから ${MERGE_WAIT_HOURS}時間を過ぎても origin/main に入っていない sha が 0（統括役の行で sha のすぐ後に 入れない・見送り・保留・取り下げ・代わり・作り直し と書いた sha は数えない）`,
+    owner: "統括役",
+    next: "理由の一覧の sha を 合流／入れない に分ける。「合流の枝で push 待ち」の物は、その合流の枝（tmp-merge-*）の試験と tsc の後に push。ほかの合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
+    kb: ["4a34cb19", "c6a9eb08"],
+    judge: (f) => mergeWaitVerdict(f.mergeWait, f.nowMs),
+  },
+  // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
+  ...researchFlowRows(),
 ];
 
 export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_FLOW_BOTTLENECKS): FlowResult[] {
-  return rows.map((r) => {
-    let j: { state: FlowState; why: string };
-    try { j = r.judge(f); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
-    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next };
-  });
+  const resultOf = (r: FlowRow, run: () => FlowJudgement): FlowResult => {
+    let j: FlowJudgement;
+    try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
+    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}), ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) };
+  };
+  // 任せた行（deferTo の行が正本にある）は出さない。1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・1回目の結果を id で引く・段の行どうしは見ない）
+  const present = new Set(rows.map((r) => r.id));
+  const live = rows.filter((r) => !(r.deferTo && r.deferTo !== r.id && present.has(r.deferTo)));
+  const first = live.map((r) => (r.judgeMembers ? null : resultOf(r, () => r.judge(f))));
+  const byId = new Map(first.filter((x): x is FlowResult => !!x).map((x) => [x.id, x] as const));
+  return live.map((r, i) => first[i] ?? resultOf(r, () => r.judgeMembers!((id) => byId.get(id), f)));
 }
 
 /** 台帳の題（題の頭で重ねない＝毎朝同じ題なら next_step だけ更新される） */

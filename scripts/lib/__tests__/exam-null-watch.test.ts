@@ -45,6 +45,8 @@ t("回は6つ", rows.length === 6, JSON.stringify(rows.map((r) => r.id)));
 const by = (id: string) => rows.find((r) => r.id === id)!;
 t("q556 は網の null・語 出所", by("q556").brainNull && by("q556").screenStop && by("q556").words.join() === "出所");
 t("q101 は合格・網の null でない", by("q101").pass && !by("q101").screenStop);
+// 2026-12-25 W2（#1669 ②）: 網の止まりの区分（cats）を語と別に残す（exam-net-gate の前の回の止まりの控えに使う・語は残さない）
+t("q556 の区分は 前科（語の 出所 は区分に入れない）・止まらなかった回は区分なし", by("q556").cats?.join() === "前科" && (by("q101").cats ?? []).length === 0);
 t("q102 は網でない null（aix_template の網はブレインの網でない）", by("q102").brainNull && !by("q102").screenStop);
 t("q103 の理由は 402", by("q103").reason === "DeepSeek の失敗（brain_full・402）", String(by("q103").reason));
 t("q104 は外れだが null でない", !by("q104").brainNull && !by("q104").pass);

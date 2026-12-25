@@ -25,9 +25,12 @@ const POST_ONLY = ["/api/cron/update-template-suggest-quality"];
 const srcOf = (path: string) => { try { return readFileSync(join(ROOT, "app", ...path.split("/").filter(Boolean), "route.ts"), "utf8"); } catch { return null; } };
 const vercel = JSON.parse(readFileSync(join(ROOT, "vercel.json"), "utf8")) as { crons: Array<{ path: string }> };
 
-t("7本とも vercel.json の cron にある（点検が名を出した物）", () => {
+// 2026-12-25 作業員W1（#1709 の初めの1件）: POST だけの1本は efec4e62d（12/24 22:37）で crons から外れた（竹内さんの決め KB b5890470「一度も動いていない update-template-suggest-quality を crons から外す」）。
+//   vercel.json を変えたのにこの試験（vercel.json を読む側）を回さず、main で 12/24 22:37 から赤のままだった＝変えたファイルを読む側の試験も回す（scripts/changed-tests.ts）
+t("包んだ6本は vercel.json の cron にある・POST だけの1本は外した（竹内さんの決め KB b5890470・12/24）", () => {
   const paths = new Set(vercel.crons.map((c) => c.path.split("?")[0]));
-  assert.deepEqual(SEVEN.filter((p) => !paths.has(p)), []);
+  assert.deepEqual(SEVEN.filter((p) => !POST_ONLY.includes(p) && !paths.has(p)), []);
+  assert.deepEqual(POST_ONLY.filter((p) => paths.has(p)), [], "外した1本が vercel.json に戻った（竹内さんの決め b5890470 と違う）");
 });
 
 // 判定の関数（unloggedCrons）に、route の文から読んだ名前を記録として渡す＝コードが cron の名前で記録するなら「記録あり」になる

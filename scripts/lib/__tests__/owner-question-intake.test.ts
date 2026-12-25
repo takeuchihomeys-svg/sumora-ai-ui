@@ -28,3 +28,22 @@ import { sceneRuleQuestionsOf } from "../owner-question-intake";
   assert.equal(r.counting, 1);
   console.log("owner-question-intake 場面の決まり ok 2");
 }
+// 2026-12-25 作業員W1（#1700 の続き）: 終わりの1行と番号（書けなかった・読めなかったを「書いた」と言わない）
+import { intakeOutcomeOf } from "../owner-question-intake";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+{
+  assert.deepEqual(intakeOutcomeOf({ write: true, fresh: 3, writeError: null, readErrors: [] }), { line: "書いた 3", failed: false });
+  const w = intakeOutcomeOf({ write: true, fresh: 3, writeError: 'new row violates check constraint "owner_questions_kind_chk"', readErrors: [] });
+  assert.equal(w.failed, true, "書けなかった＝終わりの番号 1（#1700 の型）"); assert.match(w.line, /^⚠ 書けなかった 3（new row violates check constraint/);
+  assert.ok(!/書いた/.test(w.line), "書けなかった時に「書いた」と言わない");
+  const r2 = intakeOutcomeOf({ write: false, fresh: 2, writeError: null, readErrors: ["表の dedupe_key: timeout", "答えの行: 502"] });
+  assert.equal(r2.failed, true, "読めなかった＝番号 1（「表にもうある 0」に見えない）"); assert.equal(r2.line, "記録だけ（表に書かない）・⚠ 読めない 2（表の dedupe_key: timeout・答えの行: 502）");
+  assert.deepEqual(intakeOutcomeOf({ write: false, fresh: 0, writeError: null, readErrors: [] }), { line: "記録だけ（表に書かない）", failed: false }, "晩の段（--db --kb-drafts・書かない）は 0");
+  assert.equal(intakeOutcomeOf({ write: true, fresh: 0, writeError: null, readErrors: ["x"] }).failed, true);
+  // 自己点検: 台本が終わりの番号をこの1つから決める（前の「process.exitCode = 0」の決め打ちが残っていない）
+  const src = readFileSync(join(__dirname, "..", "..", "owner-question-intake.ts"), "utf8");
+  assert.ok(/process\.exitCode = oc\.failed \? 1 : 0;/.test(src) && !/^\s*process\.exitCode = 0;\s*$/m.test(src), "台本の終わりの番号が intakeOutcomeOf から決まっていない");
+  assert.ok(/writeError = error\.message/.test(src), "書けなかった訳を拾っていない");
+  console.log("owner-question-intake 終わりの1行 ok 9");
+}

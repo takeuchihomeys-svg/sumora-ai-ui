@@ -202,19 +202,24 @@ export function fixedNoteProblem(note: { decision?: unknown; fixed?: unknown } |
  *   表の正解はスタッフの道で作るので、決めの直し（FIRST_CONTACT_SNS_DETAIL_CHECK）が当たっても外れに数えた。→ 型の字のファイルの read に accept・kb を書いた番は決めの道を正解にする。
  *   kb は KB の id 頭8字（札「決め:<kb>」にもする）。スタッフの道は表の staff のまま残す（何と違ったかを見える形に）
  */
-export type OwnerAccept = { accept: ReadonlyArray<string>; kb: string; why?: string; /** 2026-12-23 W2: 決めが2つ以上の番の1つずつの id（kb は「,」でつないだ字） */ kbs?: ReadonlyArray<string> };
+export type OwnerAccept = { accept: ReadonlyArray<string>; kb: string; why?: string; /** 2026-12-23 W2: 決めが2つ以上の番の1つずつの id（kb は「,」でつないだ字） */ kbs?: ReadonlyArray<string>;
+  /** 2026-12-24 W2（統括役 12/24・決め 5cb26143「AIX→返信の2つ」）: 組の後の手（決めで正解の手の後に一緒に要る返信）。
+   *  accept は「どれか1つで合格」なので、組の後の手を accept に入れると、それだけの答え（本番の AI の外れそのもの）が合格になる。
+   *  → accept は最初の手だけ・組の後の手は pair に書く＝言ってはいけない側に入れない・それだけでは外れのまま（後の手は spec の asks の約束で見る） */
+  pair?: ReadonlyArray<string> };
 export const OWNER_KB_RE = /^[0-9a-f]{8}$/;
 /**
  * 正解を上書きする決め（read の欄）。accept が空・kb が id 頭8字でない物は使わない（null）。
  * 2026-12-23 W2（統括役 12/23「q680 は探している番の決めと見積の依頼の決めの KB id を必ず欄の kb に」）: kb は id 頭8字を「,」でつないだ字か配列でもよい
  *   （1つでも id 頭8字でなければ使わない）。札「決め:<id>」は1つずつ付ける
  */
-export function ownerAcceptOf(note: { accept?: unknown; kb?: unknown; why?: unknown } | null | undefined): OwnerAccept | null {
+export function ownerAcceptOf(note: { accept?: unknown; kb?: unknown; why?: unknown; pair?: unknown } | null | undefined): OwnerAccept | null {
   const accept = arr(note?.accept).map(String).map((x) => x.trim()).filter(Boolean);
   const raw = note?.kb;
   const kbs = uniq((Array.isArray(raw) ? raw.map(String) : String(raw ?? "").split(",")).map((x) => x.trim()).filter(Boolean));
   if (!accept.length || !kbs.length || !kbs.every((k) => OWNER_KB_RE.test(k))) return null;
-  return { accept: uniq(accept), kb: kbs.join(","), kbs, why: typeof note?.why === "string" ? note.why : undefined };
+  const pair = uniq(arr(note?.pair).map(String).map((x) => x.trim()).filter(Boolean)).filter((x) => !accept.includes(x));
+  return { accept: uniq(accept), kb: kbs.join(","), kbs, why: typeof note?.why === "string" ? note.why : undefined, ...(pair.length ? { pair } : {}) };
 }
 /** 上書きの決めの KB id（1つずつ） */
 export const ownerKbsOf = (o: OwnerAccept): string[] => [...(o.kbs ?? o.kb.split(","))];
@@ -257,7 +262,7 @@ export type TableSpec = {
   watch: number;
 };
 /** burstMoved: まとまりの道が本番の物差し（classifyTurn・まとまりの外の AIX も数える）と違う番 */
-export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean; ownerAccept?: string[]; ownerKb?: string; /** 2026-12-24 W2: 直し済みの印の部品 */ fixed?: string };
+export type TableMeta = { watchId: number; kind: "miss" | "guard"; scene: string; missType: string; aiCodes: string[]; staffCodes: string[]; writer: "takeuchi" | "employee"; staffOnlyAix: boolean; burstMoved: boolean; ownerAccept?: string[]; ownerKb?: string; /** 2026-12-24 W2: 組の後の手（read の pair） */ ownerPair?: string[]; /** 2026-12-24 W2: 直し済みの印の部品 */ fixed?: string };
 /** 竹内さんの決めで正解を上書きした番の札（決め:<kb> と一緒に付ける） */
 export const OWNER_ACCEPT_TAG = "正解:竹内さんの決め";
 /**
@@ -284,9 +289,17 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const owner = opts.owner ? ownerAcceptOf(opts.owner) : null;
   const accept = owner ? [...owner.accept] : staffAccept;
   const ai = aiCodesOf(r, c.aiRoute);
-  const mustNot = ai.filter((x) => !accept.includes(x));
+  // 2026-12-24 W2（統括役 12/24「表の4行は、決めに合わせて」・決め 5cb26143／ebf25577・9c749549）: 言ってはいけない側に入れない物が2つ
+  //   ① 組の後の手（read の pair）: q587 #22160 は決めが AIX【待ち合わせ】→ その後の返信で見積書の約束。AI の 2段:estimate は組の後の手（言ってはいけないではない）だが、
+  //      それだけでは最初の手（AIX）が無い＝外れのまま
+  //   ② 正解がピッカーまでの符号（AIX:property_check_result/<ピッカー>）の時の AI の族の符号: 見張りの行は AI のピッカーを持たない（brain_action だけ）ので、
+  //      族（AIX:property_check_result）を言ってはいけない側に入れると、正しいピッカーの答えも止まる。族だけでは正解に当たらない（試験の codeMatches と同じ）＝外れのまま
+  //   外れかどうかは「AI の符号が全部 正解の中か」で決める（①②が無い番は言ってはいけない側が空かと同じ）
+  const ownerPair = owner?.pair ?? [];
+  const pickerOf = (x: string) => accept.some((a) => a.startsWith(`${x}/`));
+  const mustNot = ai.filter((x) => !accept.includes(x) && !ownerPair.includes(x) && !pickerOf(x));
   // 道の符号が同じ: まとまりで見て道が動いた番・まとまりの後の AIX で約束を果たした番は「まとまりで一致」、それ以外は中身だけの外れ
-  if (!mustNot.length) return { skip: !owner && (burstMoved || accept.length > staffCodesBurstOnly(r, staffRoute).length) ? SKIP.burstSame : SKIP.sameCode };
+  if (ai.every((x) => accept.includes(x))) return { skip: !owner && (burstMoved || accept.length > staffCodesBurstOnly(r, staffRoute).length) ? SKIP.burstSame : SKIP.sameCode };
   const vd = r.verdict_detail ?? {};
   const staffOnlyAix = staffRoute === "aix" && nonName((vd.facts as { staffOnly?: unknown } | undefined)?.staffOnly).length > 0;
   const writer: TableMeta["writer"] = c.writerTakeuchi ? "takeuchi" : "employee";
@@ -297,8 +310,11 @@ export function missSpecOf(r: RealmissRow, c: TurnClassLite, type: string, windo
   const main = staffAccept.filter((x) => !x.startsWith("2段") || (staffRoute === "reply" && replyCodesOfRow(r).includes(x)));
   // 2026-12-24 W1（統括役 12/24・決め 9391e150）: 決めで外した約束（言ってはいけない側）を「も可」と書かない（#19605 q719 の why が「2段:check も可」と言ってはいけない 2段:check で食い違っていた）
   const extra = staffAccept.filter((x) => !main.includes(x) && accept.includes(x));
-  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}（スタッフの一手と決めが違う番＝決めを正解に）` : ""}`;
-  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb } : {}), ...(opts.fixed ? { fixed: opts.fixed.fix } : {}) } };
+  // 2026-12-24 W1（統括役 12/24・q792 #22018 決め f86ec2de）: 決めの正解がスタッフの一手も残す番（見送り＋他を頼む＝スタッフの探す約束も正解）は、why に「残した一手」と「足した決めの道」を両方書く（W2 の組の文はその前にそのまま）
+  const ownerKept = owner ? main.filter((x) => accept.includes(x)) : [];
+  const ownerAdded = owner ? accept.filter((x) => !staffAccept.includes(x)) : [];
+  const why = `本物の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}）: 本番の AI は ${ai.join("・")}、スタッフは返事のまとまりで ${main.join("・") || "返信"}${extra.length ? `（その AIX を果たす約束 ${extra.join("・")} も可）` : ""}。道だけを見る（言葉の採点なし）${owner ? `。正解は竹内さんの決め ${ownerKbsOf(owner).join("・")} の ${accept.join("・")}${ownerPair.length ? `（組: その後の返信で ${ownerPair.join("・")}＝それだけでは足りない）` : ""}（${ownerKept.length && ownerAdded.length ? `スタッフの一手 ${ownerKept.join("・")} は残し、決めの ${ownerAdded.join("・")} を足した` : "スタッフの一手と決めが違う番＝決めを正解に"}）` : ""}`;
+  return { spec: { conv: r.conversation_id, at: atOf(r), watch: r.id, type: "本物の外れ", accept, mustNot, why, tags, stage: "draft", source: TABLE_SOURCE, addedBy: "W2 realmiss-table-build" }, meta: { watchId: r.id, kind: "miss", scene: r.scene_key || "場面なし", missType: type || "-", aiCodes: ai, staffCodes: staffAccept, writer, staffOnlyAix, burstMoved, ...(owner ? { ownerAccept: accept, ownerKb: owner.kb, ...(ownerPair.length ? { ownerPair: [...ownerPair] } : {}) } : {}), ...(opts.fixed ? { fixed: opts.fixed.fix } : {}) } };
 }
 /** まとまりの送信だけの符号（まとまりの後に果たした約束を足す前） */
 function staffCodesBurstOnly(r: RealmissRow, staffRoute: "reply" | "aix"): string[] {

@@ -9,6 +9,7 @@
 //     1日の額が前の週の1日平均の LLM_SPEND_DAY_RATIO 倍（既定 3）を超え、かつ $LLM_SPEND_ALERT_MIN_USD 以上
 //   LLM_SPEND_AUDIT=off で見張りから外す（戻す時は消すだけ）
 import { claudeUsageUsd, claudePriceOf, altUsageUsd, altPriceOf } from "@/app/lib/llm-price";
+import { weeklyFromSnapshots, sumProv, type DaySpend, type SnapRow } from "@/app/lib/spend-daily";
 
 export type SpendRow = {
   id?: number; created_at: string; model: string | null; env?: string | null;
@@ -27,6 +28,9 @@ export type LlmSpendReport = {
   /** 単価の無いモデル（0 で数えた・回数） */
   unpriced: Record<string, number>;
   alerts: string[];
+  /** 2026-12-24 作業員W2（#1625）: 数えた元。budget:month_sums＝毎時の控えの日の差（回数・単価の無い模型は控えに無い＝calls 0・unpriced 空・
+   *  byEnv は production＝本番（route が script: でない・手元の道具を含む）／local＝試験（route が script:）で読み替え・jev は 0） */
+  source?: "llm_usage_logs" | "budget:month_sums";
 };
 
 const zero = (): FamilyUsd => ({ claude: 0, deepseek: 0, jev: 0, other: 0 });
@@ -76,16 +80,42 @@ export function summarizeLlmSpend(rows: SpendRow[], opts: { days?: number; now?:
   const diff = { usd: r2(W.usd - P.usd), ratio: P.usd > 0 ? Math.round((W.usd / P.usd) * 100) / 100 : null, byFamily: zero() };
   for (const k of Object.keys(diff.byFamily) as Family[]) diff.byFamily[k] = r2(W.byFamily[k] - P.byFamily[k]);
 
+  const alerts = spendAlertsOf(W, P, daily, days, diff.ratio);
+  return { days, since: new Date(sinceMs).toISOString(), prevSince: new Date(prevMs).toISOString(), daily, week: W, prevWeek: P, diff, unpriced, alerts, source: "llm_usage_logs" };
+}
+
+/** 印（純関数・線は上の決め）: 週の合計・Claude・DeepSeek が前の週の ratio 倍かつ $minUsd 以上増えた／1日が前の週の1日平均の dayRatio 倍かつ $minUsd 以上 */
+export function spendAlertsOf(W: { usd: number; byFamily: FamilyUsd }, P: { usd: number; byFamily: FamilyUsd }, daily: ReadonlyArray<{ day: string; usd: number }>, days: number, wRatio: number | null): string[] {
   const alerts: string[] = [];
   const ratio = envNum("LLM_SPEND_ALERT_RATIO", 1.5), minUsd = envNum("LLM_SPEND_ALERT_MIN_USD", 10), dayRatio = envNum("LLM_SPEND_DAY_RATIO", 3);
-  if (W.usd - P.usd >= minUsd && (P.usd === 0 || W.usd / P.usd > ratio)) alerts.push(`LLM の使用額が前の週の ${diff.ratio ?? "∞"}倍（$${P.usd}→$${W.usd}）`);
+  if (W.usd - P.usd >= minUsd && (P.usd === 0 || W.usd / P.usd > ratio)) alerts.push(`LLM の使用額が前の週の ${wRatio ?? "∞"}倍（$${P.usd}→$${W.usd}）`);
   for (const k of ["claude", "deepseek"] as const) {
     const a = W.byFamily[k], p = P.byFamily[k];
     if (a - p >= minUsd && (p === 0 || a / p > ratio)) alerts.push(`${k === "claude" ? "Claude" : "DeepSeek"} の使用額が前の週の ${p ? Math.round((a / p) * 100) / 100 : "∞"}倍（$${p}→$${a}）`);
   }
   const prevDayAvg = P.usd / days;
   for (const d of daily) if (d.usd >= minUsd && prevDayAvg > 0 && d.usd > prevDayAvg * dayRatio) alerts.push(`${d.day} の LLM 使用額 $${d.usd}（前の週の1日平均 $${r2(prevDayAvg)} の ${Math.round((d.usd / prevDayAvg) * 10) / 10}倍）`);
-  return { days, since: new Date(sinceMs).toISOString(), prevSince: new Date(prevMs).toISOString(), daily, week: W, prevWeek: P, diff, unpriced, alerts };
+  return alerts;
+}
+
+/**
+ * 2026-12-24 作業員W2（台帳 #1625・統括役 12/24「reading-audit-weekly が3回続けて llmSpend: llm_usage_logs: statement timeout」「費用の合計だけで足りるなら同じ控えの差で」）:
+ *   印は額だけで決まる＝毎時の控え（quality_daily の budget:month_sums）の日の差で同じ形を作る（純関数・読む行は 2×days＋数日の数十行）。
+ *   会社の分け: claude＝Claude・deepseek＝DeepSeek・other＝OpenAI（控えは gpt-／text-embedding を OpenAI に数える）・jev は控えに無い（0）
+ */
+export function summarizeSnapshotSpend(w: { week: ReadonlyArray<DaySpend>; prev: ReadonlyArray<DaySpend> }, opts: { days: number }): LlmSpendReport {
+  const fam = (d: DaySpend): FamilyUsd => ({ claude: d.total.claude, deepseek: d.total.deepseek, jev: 0, other: d.total.openai });
+  const sum = (xs: ReadonlyArray<DaySpend>) => {
+    const byFamily = zero(); let usd = 0, production = 0, local = 0;
+    for (const d of xs) { const f = fam(d); for (const k of Object.keys(byFamily) as Family[]) byFamily[k] += f[k]; usd += sumProv(d.total); production += sumProv(d.prod); local += sumProv(d.exam); }
+    return { usd: r2(usd), calls: 0, byFamily: { claude: r2(byFamily.claude), deepseek: r2(byFamily.deepseek), jev: 0, other: r2(byFamily.other) }, byEnv: { production: r2(production), local: r2(local) } };
+  };
+  const W = sum(w.week), P = sum(w.prev);
+  const daily = w.week.map((d) => ({ day: d.day, calls: 0, usd: sumProv(d.total), ...fam(d) }));
+  const diff = { usd: r2(W.usd - P.usd), ratio: P.usd > 0 ? Math.round((W.usd / P.usd) * 100) / 100 : null, byFamily: zero() };
+  for (const k of Object.keys(diff.byFamily) as Family[]) diff.byFamily[k] = r2(W.byFamily[k] - P.byFamily[k]);
+  const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : "");
+  return { days: opts.days, since: iso(w.week[0]?.fromMs), prevSince: iso(w.prev[0]?.fromMs), daily, week: W, prevWeek: P, diff, unpriced: {}, alerts: spendAlertsOf(W, P, daily, opts.days, diff.ratio), source: "budget:month_sums" };
 }
 
 /** サーバー: llm_usage_logs の 2×days 日分を id の順にページで読む（必要な列だけ） */
@@ -93,6 +123,16 @@ export async function fetchLlmSpend(opts: { days?: number; now?: number } = {}):
   const { supabase } = await import("@/app/lib/supabase-server");
   const days = opts.days ?? 7;
   const now = opts.now ?? Date.now();
+  // 2026-12-24 作業員W2（#1625）: 先に毎時の控えの日の差（数十行）。控えが続いていない時だけ下の llm_usage_logs の読み（2×days 日・数十万行）。戻す LLM_SPEND_AUDIT_SOURCE=raw
+  if ((process.env.LLM_SPEND_AUDIT_SOURCE ?? "").trim().toLowerCase() !== "raw") {
+    try {
+      const { BUDGET_SNAPSHOT_METRIC } = await import("@/app/lib/llm-budget-route-server");
+      const fromDay = jstDay(new Date(now - (2 * days + 3) * 86400_000).toISOString());
+      const { data, error } = await supabase.from("quality_daily").select("day, detail").eq("scope", "all").eq("metric", BUDGET_SNAPSHOT_METRIC).gte("day", fromDay).order("day", { ascending: true }).limit(80);
+      const w = error ? null : weeklyFromSnapshots((data ?? []) as SnapRow[], { days, nowMs: now });
+      if (w) return summarizeSnapshotSpend(w, { days });
+    } catch { /* 控えが読めなければ今まで通り llm_usage_logs */ }
+  }
   const prevIso = new Date(now - 2 * days * 86400_000).toISOString();
   const rows: SpendRow[] = [];
   // 2026-12-23 統括役: 最初のページを「created_at >= 〜 を id の順に」で読むと、Postgres が主キーの順に表の頭（30万行・334MB）から

@@ -90,6 +90,20 @@ export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> =
   tier2_stale_tier1_marks: "handoff_next",
   // ★ 2.8.376: 止めてリセットのあと古いループ・再開が続くのは、次に押す前の状態が空でない（押す前）
   stop_reset_verify_empty: "before_press",
+  // ★ 2.8.381: 止めてリセットのあと条件が残って検索されるのは、次に入れる前の状態が空でない
+  stop_reset_form_clear: "before_press",
+  // ★ 2.8.383: 止めてリセットを押したのに記録が残らないのは、次に入れる前の状態を後から追えない（押す前）
+  stop_reset_press_record: "before_press",
+  // ★ 2.8.382: 個別検索の第1希望のあと第2希望へ進まず、古い一括が同じ客を第1希望からやり直すのは次客への橋
+  individual_search_tier2: "handoff_next",
+  // ★ 2.8.384: 一括の第1希望のあと第2希望へ進まず、同じ客を第1希望から繰り返すのは次客への橋
+  bulk_tier2_then_next: "handoff_next",
+  // ★ 2.8.385: 送付のあとリセットを繰り返し、第2希望の検索が始まらないのは次客への橋
+  bulk_handoff_tier2_next: "handoff_next",
+  bulk_tier2_after_not_again: "handoff_next",
+  bulk_tier_done_grasp: "handoff_next",
+  bulk_tier_link_individual: "handoff_next",
+  bulk_handoff_reset_repeat: "handoff_next",
 };
 
 /** LOOP_WAITS → 層（待ちがどの層の時計か） */

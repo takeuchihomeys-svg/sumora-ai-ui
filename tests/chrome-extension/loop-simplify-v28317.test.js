@@ -112,7 +112,8 @@ console.log("\n■ ① リセット＝押して待つだけ");
 console.log("\n■ ① 最初の客・前客リセット済みの客は入れる前にリセットしない");
 {
   ok("最初の客は見送る", /_bi === _startIndex && !_resume/.test(bg) && /この一括の最初の客はリセットしない/.test(bg));
-  ok("前客のリセットが済んでいれば見送る", /前客のリセットが空と確かめ済み（そのまま入れる）/.test(bg) && /String\(_lp0\.cid\) === String\(_prevT0\.id\)/.test(bg));
+  // 2.8.385: 前客の印は _axlxLastPsReset の直読みではなく、この客のリセットOK（_thisCidResetOk）で見る
+  ok("前客のリセットが済んでいれば見送る", /前客のリセットが空と確かめ済み（そのまま入れる）/.test(bg) && /_prevOkFill = await _thisCidResetOk\(String\(_prevT0\.id\)\)/.test(bg));
   ok("見送りは reset_before_fill に残す", /"見送り=" \+ _skipPreFill/.test(bg));
   ok("見送らない時は従来どおり _resetBeforeFill", /await _resetBeforeFill\(_bc, _bulkAudit/.test(bg));
 }

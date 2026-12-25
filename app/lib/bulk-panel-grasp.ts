@@ -49,7 +49,13 @@ function playbookAction(a: string): string {
  *   入れる前のリセット（pre_fill）＝いまの客、送付のあと（post_send・位置が分からない時も）＝次の客。
  *   地図の言葉の {after} をその名前に置き換える。
  */
-export function resetAfterName(cur: string, nxt: string, resetPos: string | null | undefined): string {
+export function resetAfterName(
+  cur: string,
+  nxt: string,
+  resetPos: string | null | undefined,
+  nextIsTier2?: boolean | null,
+): string {
+  if (nextIsTier2) return (cur || "このお客さん") + "の第2希望";
   if (resetPos === "pre_fill") return cur || "このお客さん";
   return nxt || "次のお客さん";
 }
@@ -115,6 +121,12 @@ export type BulkPanelGraspInput = {
     summary?: string | null;
     count?: number | null;
   } | null;
+  /** ★ 2.8.386: 第1希望のあと、つぎは第2希望。次のお客さんは第2希望の次 */
+  nextIsTier2?: boolean | null;
+  /** ★ 2.8.388: どの希望が完了したか。完了が分からないと次の行動がずれる */
+  doneTier?: string | null;
+  doneCount?: number | null;
+  lastDone?: string | null;
 };
 
 export type BulkPanelGraspLines = {
@@ -183,9 +195,19 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     /リセットを押/.test(act) ||
     /リセット後/.test(act) ||
     /空確認後/.test(act);
-  const afterName = resetAfterName(cur, nxt, g.resetPos);
+  const nextIsTier2 = !!g.nextIsTier2;
+  const afterName = resetAfterName(cur, nxt, g.resetPos, nextIsTier2);
   let next = "";
-  if (resetting && g.resetPos === "pre_fill") {
+  if (nextIsTier2) {
+    // ★ 2.8.386 竹内さん「第二希望あればつぎは第二希望で第二希望の次が次のお客さん」
+    next = "次は 第2希望";
+    if (nxt) next += "／第2希望の次は " + nxt;
+    if (resetting) {
+      next += "／次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName);
+    } else if (move) {
+      next += "／次の動き:" + fillAfter(move, afterName);
+    }
+  } else if (resetting && g.resetPos === "pre_fill") {
     // 入れる前のリセット: 次に入れるのはいまの客。列の次の客は「その次」として言う（「次は 次の客」と言わない）
     next = "次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName) + (nxt ? "／その次の客は " + nxt : "");
   } else {
@@ -202,6 +224,12 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
       }
     }
   }
+  // ★ 2.8.388: 完了した希望を、つぎの行動の前に言う
+  const doneTier = String(g.doneTier || "").trim().slice(0, 8);
+  if (doneTier === "第1希望" || doneTier === "第2希望") {
+    const doneBit = doneTier + "が完了" + (g.doneCount != null && Number.isFinite(Number(g.doneCount)) ? "・" + Math.max(0, Math.floor(Number(g.doneCount))) + "件" : "");
+    next = doneBit + (next ? "／" + next : "");
+  }
   // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
   const prevLine = lastSearchLine(g.lastSearch);
   const whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
@@ -215,8 +243,9 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     "一括" + total + "人" + (graspOk ? " ✓把握" : " ✗未把握") +
     (cur ? "／いま" + cur.replace(/さん$/, "") : "") +
     (act ? "／行" + act.slice(0, 10) : "") +
-    (nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
+    (nextIsTier2 ? "／次 第2希望" + (nxt ? "／その次" + nxt.replace(/さん$/, "") : "") : nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
     (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "") +
+    (doneTier ? "／完了" + doneTier : "") +
     (lsName ? "／直前" + lsName.replace(/さん$/, "") + (lsTier || "") : "");
 
   return { now, next, grasp, graspOk };

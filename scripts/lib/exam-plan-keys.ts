@@ -43,7 +43,9 @@ export const PLAN_KEYS = ["current_property", "reply_mode", "action", "check_pat
   // 2026-12-01 作業員A（CONDUCTOR_ACK_KEEP_FOCUS）: 送れる候補があったか（了承×探す約束の番で重点を読み直すかの分かれ目・竹内さんの決め 11/26）
   "pickup_ready",
   // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（D の決めと試験の照らしが読む）
-  "owner_book_cards"] as const;
+  "owner_book_cards",
+  // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1・記録だけ）: 番ごとの1枚（候補 2〜4・選んだ手・出所ごとの勧め・手元の材料）。#1721 当てはめの試験が答案から読む
+  "conductor_decision"] as const;
 export function planOf(meta: Record<string, unknown> | null): Record<string, unknown> {
   if (!meta) return {};
   const out: Record<string, unknown> = {};

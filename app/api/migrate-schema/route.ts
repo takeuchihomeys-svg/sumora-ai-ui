@@ -501,13 +501,28 @@ RETURNS void LANGUAGE sql AS $$
   ON CONFLICT (knowledge_id) DO UPDATE
     SET used_delta = knowledge_usage.used_delta + 1, last_used_at = now(), updated_at = now();
 $$;
--- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。戻した行の数を返す。消えたナレッジの分は捨てる
-CREATE OR REPLACE FUNCTION fold_knowledge_usage()
+-- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。消えたナレッジの分は捨てる
+-- 2026-12-24 統括役（竹内さんの決め KB b072a32c・owner_questions 5780f8a0「はい」・12/24 22:50 に本番へ入れた）:
+--   12/23・12/24 に statement timeout。ai_reply_knowledge の更新は HOT が 9% で毎回 HNSW を含む索引に書く（100行で約5秒）。
+--   1回に回す件数（p_limit・既定 100・残りは次の回へ）と FOR UPDATE SKIP LOCKED（ロックで待たない）。返り値はこの回に畳んだ行の数。
+--   呼ぶ側（app/lib/knowledge-usage.ts foldKnowledgeUsage）は、返り値が p_limit より小さくなるまで、回数と時間の中で繰り返す。
+--   引数なしの古い版は消す（同じ名前が2つあると引数なしの呼び出しが「どちらか決まらない」で落ちる）。
+--   2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる → USING と WHERE で消す
+DROP FUNCTION IF EXISTS fold_knowledge_usage();
+CREATE OR REPLACE FUNCTION fold_knowledge_usage(p_limit integer DEFAULT 100)
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE n integer;
 BEGIN
-  -- 2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる（毎晩「DELETE requires a WHERE clause」）＝ WHERE true を付ける
-  WITH d AS (DELETE FROM knowledge_usage WHERE true RETURNING knowledge_id, used_delta, last_used_at),
+  WITH pick AS (
+    SELECT knowledge_id FROM knowledge_usage
+    ORDER BY last_used_at
+    LIMIT GREATEST(COALESCE(p_limit, 100), 1)
+    FOR UPDATE SKIP LOCKED
+  ),
+  d AS (
+    DELETE FROM knowledge_usage ku USING pick WHERE ku.knowledge_id = pick.knowledge_id
+    RETURNING ku.knowledge_id, ku.used_delta, ku.last_used_at
+  ),
   u AS (
     UPDATE ai_reply_knowledge k
     SET used_count = COALESCE(k.used_count, 0) + d.used_delta,
@@ -515,7 +530,7 @@ BEGIN
     FROM d WHERE k.id = d.knowledge_id AND d.used_delta > 0
     RETURNING k.id
   )
-  SELECT count(*) INTO n FROM u;
+  SELECT count(*) INTO n FROM d;
   RETURN n;
 END $$;
 
@@ -5287,6 +5302,9 @@ CREATE INDEX IF NOT EXISTS idx_exam_runs_created ON exam_runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_exam_runs_ran ON exam_runs(ran_at DESC);
 ALTER TABLE exam_runs ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE exam_runs IS '試験の統括（exam-conductor）の1回分の結果。計画・点・不合格の内訳・費用。手元のファイルから同期する。2026-11-13 竹内さん承認';
+-- 2026-12-24 作業員W2（台帳 #1589 p0・統括役の DDL）: 回ごとに試したスイッチの名（単独は1本・束は on にした全部）。係の finish が書く（scripts/lib/exam-ledger-attach.ts）・
+--   無かった間（12/09〜12/24）は台帳の exam_labels が手でしか付かず、作ったまま off の 184行の名が30日の exam_runs に1本も出なかった。付け直しは scripts/exam-ledger-backfill.ts
+ALTER TABLE exam_runs ADD COLUMN IF NOT EXISTS switch_names TEXT[];
 
 -- 2026-10-24 竹内さん「会話大切な部分データベースにいれているのか」→「それでおねがい」:
 --   work_log … 作業の途中経過（何の作業が・どこまで・どの枝とコミット・次にやる事・待っている事）。始めた時・区切り・止まる前に1行ずつ足す（上書きしない）。
@@ -6358,6 +6376,132 @@ ALTER TABLE shadow_brain_runs ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DE
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check TEXT;
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_at TIMESTAMPTZ;
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_note TEXT;
+-- 2026-12-24 作業員W1（竹内さんの決め KB 20a19fea「第2の竹内」・台帳 #1613・統括役の確かめ）: 竹内さんの言葉と行動を1か所に持つ表3つ。
+--   takeuchi_records … ①記録。言葉（決め・指示・訂正・問いの答え・打ち合わせ・スクショへの指摘・記憶の注）と行動（送った LINE・押した AIX・直した下書き・手本）。
+--     文は伏せ字済み（お客様の名前・連絡先・住所・申込の書類の値）。元が退役しても消さない（retired_at）。origin_ref（kb:・op:・oq:・mem:・msg:・aix:・turn:・tx:・st2:）で二重を防ぐ
+--   takeuchi_thoughts … ②考え（軸・原則・順番・重点・書き方）。id は ax:｜pr:｜or:｜em:｜st: ＋英小文字（試験の問題の thoughts 欄と同じ形）。根拠の記録が1つも無い行は入らない（CHECK）
+--   takeuchi_predictions … ③予想と当たり。竹内さんが答える・送る前の材料だけで予想し、当たり／外れ／はみ出しと外れた層（軸・原則・順番・重点・書き方・材料）を残す
+--   書くのはサーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。4つ目の takeuchi_thought_problems（考え⇔試験の問題）は下（竹内さん 12/24 15:45「4つにする」）
+CREATE TABLE IF NOT EXISTS takeuchi_records (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  origin_ref TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('decision','instruction','correction','answer','meeting','pointer','memory_note','sent_line','pressed_aix','edited_draft','exemplar')),
+  said_at TIMESTAMPTZ NOT NULL,
+  scene TEXT,
+  scene_raw TEXT,
+  source_table TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  also_in TEXT[] NOT NULL DEFAULT '{}',
+  quote TEXT NOT NULL,
+  context TEXT,
+  verbatim BOOLEAN NOT NULL DEFAULT false,
+  axis_values JSONB NOT NULL DEFAULT '{}'::jsonb,
+  axis_values_by TEXT,
+  conversation_id TEXT,
+  turn_id BIGINT,
+  kb_ids UUID[] NOT NULL DEFAULT '{}',
+  mask_version TEXT NOT NULL,
+  retired_at TIMESTAMPTZ,
+  retired_reason TEXT,
+  ingested_by TEXT NOT NULL,
+  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_kind ON takeuchi_records(kind, said_at DESC);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_scene ON takeuchi_records(scene, said_at DESC);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_kb ON takeuchi_records USING GIN (kb_ids);
+ALTER TABLE takeuchi_records ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_records FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS takeuchi_thoughts (
+  id TEXT PRIMARY KEY CHECK (id ~ '^(ax|pr|or|em|st):[a-z][a-z0-9_]{1,39}$'),
+  kind TEXT NOT NULL CHECK (kind IN ('axis','principle','order','emphasis','style')),
+  name TEXT NOT NULL,
+  statement TEXT NOT NULL,
+  when_yes TEXT,
+  when_no TEXT,
+  axis_values JSONB,
+  rank SMALLINT,
+  scenes TEXT[] NOT NULL DEFAULT '{}',
+  readers TEXT[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'hypothesis' CHECK (status IN ('hypothesis','confirmed','retired')),
+  confirmed_by TEXT,
+  confirmed_at TIMESTAMPTZ,
+  evidence_record_ids BIGINT[] NOT NULL CHECK (cardinality(evidence_record_ids) >= 1),
+  counter_record_ids BIGINT[] NOT NULL DEFAULT '{}',
+  kb_ids UUID[] NOT NULL DEFAULT '{}',
+  hit_n INTEGER NOT NULL DEFAULT 0,
+  miss_n INTEGER NOT NULL DEFAULT 0,
+  outside_n INTEGER NOT NULL DEFAULT 0,
+  last_scored_at TIMESTAMPTZ,
+  version INTEGER NOT NULL DEFAULT 1,
+  supersedes TEXT,
+  retired_by TEXT,
+  retired_reason TEXT,
+  embedding vector(1536),
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thoughts_kind ON takeuchi_thoughts(kind, status);
+ALTER TABLE takeuchi_thoughts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_thoughts FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS takeuchi_predictions (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  target_kind TEXT NOT NULL CHECK (target_kind IN ('owner_question','send','decision')),
+  target_ref TEXT NOT NULL,
+  basis_at TIMESTAMPTZ NOT NULL,
+  predicted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  made_before BOOLEAN NOT NULL,
+  predicted TEXT NOT NULL,
+  predicted_option TEXT,
+  confidence TEXT CHECK (confidence IN ('高','中','低')),
+  elements JSONB,
+  thought_ids TEXT[] NOT NULL DEFAULT '{}',
+  thought_versions JSONB,
+  predicted_by TEXT NOT NULL,
+  model TEXT,
+  cost_usd NUMERIC NOT NULL DEFAULT 0,
+  actual TEXT,
+  actual_record_id BIGINT REFERENCES takeuchi_records(id),
+  resolved_at TIMESTAMPTZ,
+  verdict TEXT CHECK (verdict IN ('当たり','外れ','はみ出し')),
+  miss_layer TEXT CHECK (miss_layer IN ('axis','principle','order','emphasis','style','material')),
+  miss_thought_id TEXT REFERENCES takeuchi_thoughts(id),
+  new_axis TEXT,
+  verdict_by TEXT,
+  verdict_at TIMESTAMPTZ,
+  note TEXT,
+  UNIQUE (target_kind, target_ref, predicted_by)
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_open ON takeuchi_predictions(predicted_at) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_verdict ON takeuchi_predictions(verdict, verdict_at DESC);
+ALTER TABLE takeuchi_predictions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_predictions FROM anon, authenticated;
+-- 2026-12-24 作業員W1（竹内さんの決め KB 4d192a1b・台帳 #1624 (a)・竹内さんの答え owner_questions 95dac0f2「4つにする」12/24 15:45）: takeuchi_thought_problems … ②考え⇔試験の問題（両方向に引く）。
+--   problem_id は q### か作る前の種 'seed:<n>'。正解の出どころ（gold_source）は竹内さんの送った文・決めの文・竹内さんの答えだけ（スタッフの番は正解にしない・CHECK）。
+--   決めが退役したら kb_id で引いた問題をまとめて正解の見直しに回す。problems.json の thoughts 欄はこの表の写し（W2 の夜の作り直しが書く）
+CREATE TABLE IF NOT EXISTS takeuchi_thought_problems (
+  thought_id TEXT NOT NULL REFERENCES takeuchi_thoughts(id),
+  problem_id TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('yes','no','guard')),
+  value TEXT,
+  kb_id UUID,
+  move TEXT,
+  polarity TEXT CHECK (polarity IN ('must','must_not')),
+  gold_source TEXT NOT NULL CHECK (gold_source IN ('owner_send','decision_text','owner_answer')),
+  gold_record_id BIGINT REFERENCES takeuchi_records(id),
+  origin TEXT NOT NULL CHECK (origin IN ('new_decision','miss_seed','backfill','manual')),
+  prediction_id BIGINT REFERENCES takeuchi_predictions(id),
+  status TEXT NOT NULL DEFAULT 'seed' CHECK (status IN ('seed','built','in_exam','retired')),
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  built_at TIMESTAMPTZ,
+  retired_at TIMESTAMPTZ,
+  PRIMARY KEY (thought_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_problem ON takeuchi_thought_problems(problem_id);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_kb ON takeuchi_thought_problems(kb_id);
+ALTER TABLE takeuchi_thought_problems ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_thought_problems FROM anon, authenticated;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

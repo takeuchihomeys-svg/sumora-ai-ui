@@ -104,6 +104,29 @@ function trailingAnchor(s: string): { station: string; word: string; start: numb
 }
 
 /**
+ * 2026-12-25 竹内さん（KB 314dcf52・統括役 12/25 08:40）: 「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」は御堂筋線の駅だけ
+ *   （北急の緑地公園も入れる・今の本番の17駅のまま・全部の線には広げない）。括弧なしの書き方（「御堂筋梅田乗り換えなし」）も、
+ *   目的駅の直前で名指しした線に絞る。名指しが無ければ null（今まで通り全部の線）。
+ *   ・「線」が付く言い方（「御堂筋線梅田」「御堂筋線で梅田」）は linesInText で読む。目的駅を付けて読む＝「阪急梅田」「京阪京橋」は
+ *     会社名＋駅名なので線にしない（linesInText の決まり）
+ *   ・「線」が無い言い方（「御堂筋梅田」）は、駅名・会社名で終わらない時だけ「線」を足して読む
+ *     （「千里中央梅田」の中央・「箕面梅田」の箕面・「四ツ橋なんば」の四ツ橋を線にしない）
+ */
+function namedLineBefore(head: string, anchorWord: string): { lines: string[]; index: number } | null {
+  const h = head.replace(/[\s(（]+$/, "").replace(/(線)\s*[での]$/, "$1");
+  if (!h) return null;
+  const endsAt = (x: string) => linesInText(x + anchorWord).find((l) => l.index + l.word.length === x.length && l.lines.length > 0) ?? null;
+  const hit = endsAt(h);
+  if (hit) return { lines: hit.lines, index: hit.index };
+  if (/線$/.test(h) || /(?:阪急|阪神|京阪|近鉄|南海|JR|電車|地下鉄|メトロ)$/.test(h)) return null;
+  const st = stationsInText(h);
+  const last = st[st.length - 1];
+  if (last && last.index + last.word.length === h.length) return null;
+  const add = endsAt(h + "線");
+  return add ? { lines: add.lines, index: add.index } : null;
+}
+
+/**
  * 「A・Bに出やすい」「梅田か難波にアクセス良い」「大阪駅へのアクセス重視」の地点を読む（分の指定がある言い方は area-want の通勤が読む）。
  * タクシー: 「タクシーで帰宅してもそこまでかからない」＝ RELATIVE_AREA_RULE.taxiKm（分の指定がある「タクシーで10分」は読まない）
  */
@@ -255,16 +278,21 @@ export function readRideAsks(text: string | null | undefined): RelativeAreaWant 
       if (found.length && lm) { const l = linesInText(lm[1])[0]; if (l) { lines = l.lines; start = s.length - lm[0].length; } }
     } else if (areaPlanMoreFormsOn() && transfers === 0 && trailingAnchor(s.replace(/\s*[(（]\s*$/, ""))) {
       // 2026-12-05 作業員D（C の正解の束 ap05・ap28・実物「大阪駅、御堂筋線（梅田乗り換えなし）の駅（15分前後まで）」）:
-      //   「梅田乗り換えなし」＝梅田へ乗り換えなし（まで・へ が無い形）。前の「御堂筋線（」は範囲を線に絞らず言い方として覆う（正解の束: 福島・塚本・京橋も入る）。
-      //   AREA_PLAN_MORE_FORMS（既定 off）
+      //   「梅田乗り換えなし」＝梅田へ乗り換えなし（まで・へ が無い形）。AREA_PLAN_MORE_FORMS（既定 off・本番は段 all）
+      // 2026-12-25 竹内さん（KB 314dcf52）: 前で名指しした線（「御堂筋線」「御堂筋」）があれば、その線に絞る（括弧の形 LINE_HUB_PAREN_RE と同じ17駅）。
+      //   12/05 の「前の御堂筋線（は範囲を線に絞らず言い方として覆う（正解の束: 福島・塚本・京橋も入る）」は竹内さんに聞いていない読みだった→この日に改めた。
+      //   名指しが無い（「梅田乗り換えなし」）・会社名＋駅名（「阪急梅田」）は今まで通り全部の線。止める時は AREA_PLAN_MORE_FORMS=off（この形ごと作らない）
       const s0 = s.replace(/\s*[(（]\s*$/, "");
       const a = trailingAnchor(s0)!;
       found.push({ station: a.station, word: a.word });
       start = a.start;
       const lm = s0.slice(0, a.start).match(/([^\s、。,]{1,12}線?)\s*[(（]?\s*$/);
+      const named = namedLineBefore(s0.slice(0, a.start), a.word);
       if (lm && linesInText(lm[1]).length) start = a.start - lm[0].length;
+      else if (named) start = named.index;
+      if (named) lines = named.lines;
       // 後ろの「）の駅（15分前後まで）」も言い方として覆う（分は rideMinutesNear が読む）
-      const tail = t.slice(end).match(/^s*[)）]?s*(?:の)?s*(?:駅)?s*[(（]?s*(?:約|およそ)?[0-9]{1,3}s*分s*(?:前後|くらい|ぐらい|程度|ほど)?s*(?:まで|以内)?s*[)）]?/);
+      const tail = t.slice(end).match(/^\s*[)）]?\s*(?:の)?\s*(?:駅)?\s*[(（]?\s*(?:約|およそ)?[0-9]{1,3}\s*分\s*(?:前後|くらい|ぐらい|程度|ほど)?\s*(?:まで|以内)?\s*[)）]?/);
       if (tail) spanEnd = end + tail[0].length;
     } else {
       // 「御堂筋線で1本」（目的の駅なし）

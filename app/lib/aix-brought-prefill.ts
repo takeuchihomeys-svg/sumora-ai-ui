@@ -12,7 +12,8 @@
 import type { PropertyThreadState } from "@/app/lib/property-thread";
 import { stagedOnGlobal } from "@/app/lib/staged-global";
 
-export type BroughtRoom = { name: string | null; at: string; source: string | null };
+/** key＝台帳の部屋の鍵（2026-12-25 W1 #1662: 並べ直し aix-brought-order.ts が部屋の出来事を引く用・画面は使わない） */
+export type BroughtRoom = { name: string | null; at: string; source: string | null; key?: string };
 export type BroughtPrefill = { rooms: BroughtRoom[]; count: number; lastCheckAt: string | null };
 
 const PLACEHOLDER_RE = /^(?:物件|お部屋)\s*[①-⑳0-9０-９]*$/;
@@ -52,7 +53,7 @@ export function broughtForCheck(s: PropertyThreadState | null | undefined, opts:
   const newest = shared.reduce((a, b) => (a.at >= b.at ? a : b)).at;
   const win = (opts.windowHours ?? 72) * 3600_000;
   const rooms = shared.filter((x) => Date.parse(newest) - Date.parse(x.at) <= win).sort((a, b) => a.at.localeCompare(b.at))
-    .map(({ name, at, source }) => ({ name, at, source }));
+    .map(({ key, name, at, source }) => ({ key, name, at, source }));
   return { rooms, count: rooms.length, lastCheckAt };
 }
 

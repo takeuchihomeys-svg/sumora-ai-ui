@@ -7,6 +7,7 @@ import { LLM_ACTION_HEADER } from "@/app/lib/llm-usage-recorder";
 import { selectWarmTargets, KEEP_WARM_DEFAULTS, KEEP_WARM_TAIL_TEXT, KEEP_WARM_BUSY, isBusyHourJst, countSameJstHour, type WarmBlock, type WarmPrefixRow } from "@/app/lib/reply-warm-prefix";
 import { stagedOn, STAGE_OFF, loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage";
 import { claudePriceOf } from "@/app/lib/llm-price";
+import { overLineWarmSkipNow } from "@/app/lib/llm-budget-route-server";
 
 // ── keep-warm: 返信生成のプロンプトキャッシュを温め続ける（10分毎）──────────────────
 // 2026-09-17 竹内（返信生成の keep-warm）: /api/generate-reply の本体（Sonnet 5・system 2＋human 2 の cache_control 1h）は hit 93% だが、
@@ -108,6 +109,9 @@ export async function GET(req: NextRequest) {
     if (!busy.busy) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: `not_busy(${busy.perDay ?? "表"}回/時)` });
   }
 
+  // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物の書き手が OpenAI に回っている間は Claude の前置きを読み直さない（読まれない）
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "over_line_openai" });
   const runLogId = await startCronLog("keep-warm");
   const hoursJst = process.env.KEEP_WARM_HOURS_JST || KEEP_WARM_DEFAULTS.hoursJst;
 

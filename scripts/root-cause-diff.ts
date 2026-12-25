@@ -14,12 +14,19 @@
 // 実行（重い読み＝夜 22時〜8時だけ）:
 //   npx tsx --env-file=.env.local scripts/root-cause-diff.ts [--days=30] [--write] [--llm-budget=0] [--examples=5]
 //   npx tsx --env-file=.env.local scripts/root-cause-diff.ts --backfill [--write] [--llm-budget=0]
+// 2026-12-25 作業員W1（台帳 #1722・統括役「final:unknown_exit の出口を分ける」・「全部の記録で切れ目の件数の多い順に」）:
+//   --ruler=now|next（既定 now＝今の物差しで書く）: 次の物差し（app/lib/root-cause-diff.ts の ①出口の控えを1文ずつ ②final:unknown_exit を版の跡で3つ）。
+//     どちらで書いても、もう一方の物差しも同じ番に当てて「■ 物差しの比べ」に層の数・鍵の移りを並べ、番ごとの cmp（違う時だけ・ラベルだけ）を写しに残す＝竹内さんに新旧の数を見せる元
+//     （比べの数え方は scripts/lib/root-cause-ruler.ts）
+//   --to=<ISO> --days=N --cache=<本番の写しでない置き場>（読むだけ・--write と --backfill とは一緒に使えない）: [to − N日, to) を今の物差しで読み直す。
+//     全部の記録の切れ目の数え（scripts/reply-miss-chain.ts）が、同じ物差しの番ごとの層を 30日ずつ揃えて使う（本番の写し exam-cache/root-cause は触らない）
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { maskPII } from "../app/lib/pii-mask";
-import { readTurn, partOf, safeKey, isFixedKey, ROOT_LAYERS, PART_JA, type RootTurn, type DiffItem, type Part, type Verdict, type Move, type LedgerLookup } from "../app/lib/root-cause-diff";
+import { readTurn, partOf, safeKey, isFixedKey, ROOT_LAYERS, PART_JA, RULER_NEXT_NAME, type RootTurn, type RootRuler, type DiffItem, type Part, type Verdict, type Move, type LedgerLookup } from "../app/lib/root-cause-diff";
+import { firstRaw, genNoteOf, lastRawOf, otherRuler, rawVersionsOf, rulerCompareLines, type GenNote } from "./lib/root-cause-ruler";
 import { ledgerOfDs, ledgerOfExit } from "./lib/brain-override-ledger";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { setupLlmTest } from "./lib/llm-test-harness";
@@ -33,9 +40,16 @@ const WRITE = has("write");
 const BACKFILL = has("backfill");
 const LLM_BUDGET = Number(arg("llm-budget", "0")); // 12/10 の1日の比べ: DeepSeek の分けは向き（lost/extra）を取り違え、決定論の分けの方が 54f412ce を正しく読んだ→既定は決定論（費用0）
 const EXAMPLES = Number(arg("examples", "5"));
-const CACHE = arg("cache", join(process.cwd(), "..", "..", "exam-cache", "root-cause"));
+const CACHE_DEFAULT = join(process.cwd(), "..", "..", "exam-cache", "root-cause");
+const CACHE = arg("cache", CACHE_DEFAULT);
+/** 2026-12-25 W1（#1722）: 書く物差し（既定 now）・読む期間の終わり（読むだけの読み直し） */
+const RULER_ARG = arg("ruler", "now");
+const TO_ARG = arg("to", "");
 const EARLIEST = "2026-05-01T00:00:00Z";
 const SOURCE = "root-cause-diff";
+// 2026-12-24 W2（#1665）: 物差しの版。この日から 気遣い・名乗り・探す約束・内覧の誘い・申込の後の番・待ち合わせ・古い判断 を読み違い（read:missing_*）に数えない
+//   （同じ30日で read:missing_answer 17→2・missing_proposal 9→2・missing_next 12→14・3つの合計 38→18）＝数が落ちたのは物差しの直しで、質が上がったのではない
+const RULER = "2026-12-24-w2-1665";
 
 const L: LedgerLookup = {
   ofExit: (e) => { const r = ledgerOfExit(e); return r ? { id: r.id, layer: r.layer } : null; },
@@ -43,18 +57,14 @@ const L: LedgerLookup = {
 };
 
 type Ex = { id: string; conversation_id: string; created_at: string; customer_message: string | null; ai_draft: string; sent_reply: string;
-  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null; bsd: string | null; bdm: string | null; bss: string | null };
+  raw: string | null; ee: unknown; bdir: string | null; erd: string | null; cell: string | null; misses: unknown; lsh: string | null; mats: string | null; scm: string | null; bsd: string | null; bdm: string | null; bss: string | null;
+  /** 2026-12-24 W2（#1665）: 番の本質の出所（turnContract.source）・お礼の型（isGratitudeReplyTPO） */
+  tcs?: string | null; grat?: string | null };
 
 /** 名前（〇〇さん・様）・電話・住所を伏せる */
 const NAME_HON_RE = /[一-龥ぁ-んァ-ヶーA-Za-zＡ-Ｚａ-ｚ]{1,12}(?=さん|様|ちゃん|くん)/g;
 export const maskText = (s: string | null | undefined) => maskPII(String(s ?? "").replace(NAME_HON_RE, "〇〇"));
-/** rawGen は版の配列の文字列のことがある（[gen1, gen2…]）→ 最初の版＝最終チェックの前 */
-function firstRaw(raw: string | null): string | null {
-  const t = String(raw ?? "").trim();
-  if (!t) return null;
-  if (t.startsWith("[")) { try { const a = JSON.parse(t); if (Array.isArray(a) && typeof a[0] === "string") return a[0]; } catch { /* そのまま */ } }
-  return t;
-}
+// rawGen の最初の版の読み（firstRaw）は 2026-12-25 から scripts/lib/root-cause-ruler.ts（中身は同じ・最後の版の読み lastRawOf と並べた）
 const asArr = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 
 // ── DeepSeek: 差を部分に分ける（伏せた文だけ）──────────────────────────────
@@ -89,11 +99,18 @@ async function llmDiffs(t: { customer: string; draft: string; sent: string }, sp
   } catch { spent.fail++; return null; }
 }
 
-type TurnOut = { id8: string; conv8: string; at: string; cell: string | null; takeuchi: boolean; split: "llm" | "rule"; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key" | "pregen" | "why">>; staff: Move; brain: Move | null; match: boolean | null };
+type TurnOut = { id8: string; conv8: string; at: string; cell: string | null; takeuchi: boolean; split: "llm" | "rule"; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key" | "pregen" | "why">>; staff: Move; brain: Move | null; match: boolean | null;
+  /** 2026-12-25 W1（#1722）: もう一方の物差しの層（書いた物差しと違う番だけ・ラベルだけ） */
+  cmp?: { ruler: RootRuler; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key">> };
+  /** 2026-12-25 W1（#1722）: 跡の無い差のある番だけ、版の数・長さ・下書きの重なり・出口の名前（数だけ・文なし） */
+  gv?: GenNote };
 
 async function main() {
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
   if (h >= 8 && h < 22 && !has("small")) { console.error("重い読みは 22時〜8時だけ（--small で 1日分・書かずに試せる）"); process.exit(1); }
+  if (RULER_ARG !== "now" && RULER_ARG !== "next") { console.error(`止めた: --ruler は now か next（${RULER_ARG}）`); process.exit(1); }
+  if (TO_ARG && (WRITE || BACKFILL || CACHE === CACHE_DEFAULT || !Number.isFinite(Date.parse(TO_ARG)))) { console.error("止めた: --to は読むだけ（--write・--backfill と一緒に使えない・--cache に本番の写しでない置き場・ISO の時刻）"); process.exit(1); }
+  const ruler = RULER_ARG as RootRuler, other = otherRuler(ruler);
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   mkdirSync(CACHE, { recursive: true });
   const stateF = join(CACHE, "state.json"), pastF = join(CACHE, "past.json"), recentF = join(CACHE, "recent.json");
@@ -111,14 +128,15 @@ async function main() {
     if (oldest <= EARLIEST) { console.log(`遡り: 全期間を読み切っています（${oldest.slice(0, 10)} まで）`); return; }
     to = oldest; from = new Date(Math.max(Date.parse(EARLIEST), Date.parse(oldest) - 30 * 86_400_000)).toISOString();
   } else {
-    to = new Date().toISOString(); from = new Date(Date.now() - (has("small") ? 1 : DAYS) * 86_400_000).toISOString();
+    const end = TO_ARG ? Date.parse(TO_ARG) : Date.now();
+    to = new Date(end).toISOString(); from = new Date(end - (has("small") ? 1 : DAYS) * 86_400_000).toISOString();
   }
   console.log(`読む期間: ${from.slice(0, 10)} 〜 ${to.slice(0, 10)}（${BACKFILL ? "遡り" : "直近"}）`);
 
   const rows: Ex[] = [];
   for (let off = 0; ; off += 200) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, bsd:reply_context_snapshot->>brainStrategyDirection, bdm:reply_context_snapshot->>brainDirMissing, bss:reply_context_snapshot->>brainStrategySource")
+      .select("id, conversation_id, created_at, customer_message, ai_draft, sent_reply, raw:reply_context_snapshot->postprocess->>rawGen, ee:reply_context_snapshot->postprocess->exitEdits, bdir:reply_context_snapshot->>brainReplyDirection, erd:reply_context_snapshot->>effectiveReplyDirection, cell:reply_context_snapshot->turnPair->>ruleId, misses:reply_context_snapshot->turnContract->misses, lsh:reply_context_snapshot->>lastStaffMsgHead, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, bsd:reply_context_snapshot->>brainStrategyDirection, bdm:reply_context_snapshot->>brainDirMissing, bss:reply_context_snapshot->>brainStrategySource, tcs:reply_context_snapshot->turnContract->>source, grat:reply_context_snapshot->>isGratitudeReplyTPO")
       .gte("created_at", from).lt("created_at", to).eq("was_ai_modified", true).not("entry_source", "like", "aix%").not("ai_draft", "is", null).not("sent_reply", "is", null)
       .order("created_at", { ascending: true }).range(off, off + 199);
     if (error) { console.error("読めない:", error.message); process.exit(1); }
@@ -153,9 +171,13 @@ async function main() {
   const out: TurnOut[] = [];
   const reconnect: ReconnectRow[] = []; // --reconnect: 読み違いの番 → exam-cache/root-cause/reconnect-<日>.json（12/11 統括役 04:20 の下書き・つなぎは別）
   const eyes: Array<{ id8: string; conv8: string; customer: string; bdir: string; erdHead: string; raw: string; draft: string; sent: string; verdicts: TurnOut["verdicts"] }> = [];
+  // 2026-12-24 W2（#1665）: 同じ会話の前の番と同じブレインの方向＝古い判断の使い回し（758091e4 は朝の内覧の前の方向を夕方の内覧の後に使っていた）
+  const prevBdir = new Map<string, string>();
   for (const r of turns) {
+    const repeated = !!r.bdir && prevBdir.get(r.conversation_id) === r.bdir;
+    if (r.bdir) prevBdir.set(r.conversation_id, r.bdir);
     const t: RootTurn = {
-      customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw),
+      customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw), rawGenLast: lastRawOf(r.raw).last, rawGenVersions: lastRawOf(r.raw).n, rawGenAll: rawVersionsOf(r.raw),
       // 12/10: last_brain_meta の方針で生成した番は brainStrategyDirection に残る（それより前の番は理由だけ brainStrategySource で分ける）
       brainDir: r.bdir || r.bsd || null, noDirReason: r.bdm ?? (r.bss === "last_brain_meta" ? "last_brain_meta_only" : r.bss === "none" ? "no_brain" : r.bss ? "meta_without_direction" : "no_snapshot"), effectiveDir: r.erd, cell: r.cell, tcMisses: asArr<string>(r.misses).map(String),
       exitEdits: asArr<{ exit?: string; removed?: string[]; added?: string[] }>(r.ee).map((e) => ({ exit: String(e.exit ?? ""), removed: asArr<string>(e.removed), added: asArr<string>(e.added) })),
@@ -163,11 +185,17 @@ async function main() {
       brainAix: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.aix ?? null,
       brainPicker: lastBefore(dsOf.get(r.conversation_id), r.created_at)?.picker ?? null,
       knownText: [r.lsh, r.mats, r.scm].filter(Boolean).join("\n"),
+      brainStale: (!r.bdir && !!r.bsd) || repeated,
+      brainBlocked: r.tcs !== "brain" && r.grat === "true",
     };
     const items = LLM_BUDGET > 0 ? await llmDiffs(t, spent) : null;
-    const res = readTurn(t, L, items ?? undefined);
+    const res = readTurn(t, L, items ?? undefined, { ruler });
+    const alt = readTurn(t, L, items ?? undefined, { ruler: other });
+    const differs = alt.verdicts.some((v, i) => v.key !== res.verdicts[i]?.key || v.layer !== res.verdicts[i]?.layer);
+    const gv = genNoteOf(t, res.verdicts, alt.verdicts);
     const o: TurnOut = { id8: r.id.slice(0, 8), conv8: r.conversation_id.slice(0, 8), at: r.created_at, cell: r.cell, takeuchi: nearest(writerOf.get(r.conversation_id), r.created_at) === "takeuchi",
-      split: items ? "llm" : "rule", verdicts: res.verdicts.map(({ part, kind, layer, key, pregen, why }) => ({ part, kind, layer, key, pregen, why })), staff: res.staff, brain: res.brain, match: res.match };
+      split: items ? "llm" : "rule", verdicts: res.verdicts.map(({ part, kind, layer, key, pregen, why }) => ({ part, kind, layer, key, pregen, why })), staff: res.staff, brain: res.brain, match: res.match,
+      ...(differs ? { cmp: { ruler: other, verdicts: alt.verdicts.map(({ part, kind, layer, key }) => ({ part, kind, layer, key })) } } : {}), ...(gv ? { gv } : {}) };
     out.push(o);
     if (has("reconnect")) {
       const row = reconnectRowOf({ conv: r.conversation_id, at: r.created_at, scene: resolveReplyScene({ customerText: t.customer }).scene, customer: maskText(t.customer), brainDir: maskText(t.brainDir), sent: maskText(t.sent), verdicts: res.verdicts, writer: o.takeuchi ? "takeuchi" : "unknown" });
@@ -212,13 +240,15 @@ async function main() {
   if (fixed.length) console.log(`  （直った型 ${fixed.length}: ${fixed.slice(0, 8).map(([k, c]) => `${k}=${c.all}`).join("・")}）`);
   console.log(`\n■ ブレインの読みと送った文の手の一致（答えたか約束したか・内覧・提案）`);
   for (const [k, c] of [...matchBy.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 12)) console.log(`  ${k.padEnd(22)} ${(100 * c.m / c.n).toFixed(0)}%（${c.m}/${c.n}）`);
+  console.log(`\n${rulerCompareLines(out, ruler).join("\n")}`);
   console.log(`\n■ 目で読む実例 ${eyes.length}（伏せた文）`);
   for (const e of eyes) {
     console.log(`--- ${e.conv8}/${e.id8}\n お客様: ${e.customer}\n ブレイン: ${e.bdir}\n 方向の先頭: ${e.erdHead}\n rawGen: ${e.raw}\n 下書き: ${e.draft}\n 送った: ${e.sent}`);
     for (const v of e.verdicts) console.log(`   → ${PART_JA[v.part]}（${v.kind}）: ${v.layer} ${v.key}｜${v.why}`);
   }
 
-  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${day}.json`), JSON.stringify({ day, from, to, n, nT, spent, turns: out, eyes }, null, 1));
+  // --to の読み直しは窓の終わりの日を名前に（同じ晩に 30日ずつ何本も読むので、晩の名前だと上書きになる）
+  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`), JSON.stringify({ day, from, to, n, nT, spent, ruler, turns: out, eyes }, null, 1));
   if (!BACKFILL) writeFileSync(recentF, JSON.stringify({ day, keys: Object.fromEntries(ranked.map(([k, c]) => [k, c.all])) }));
 
   if (has("reconnect")) {
@@ -233,12 +263,12 @@ async function main() {
     const pastKeys = existsSync(pastF) ? (JSON.parse(readFileSync(pastF, "utf8")) as { keys: Record<string, { n: number }> }).keys : {};
     for (const l of ROOT_LAYERS) {
       const c = byLayer.get(l) ?? { all: 0, tk: 0, pregen: 0 };
-      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3) } });
+      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3), ruler: ruler === "next" ? RULER_NEXT_NAME : RULER } });
       up.push({ day, metric: `root_layer:${l}`, scope: "takeuchi", value: c.tk, n: nT, source: SOURCE, detail: { layer: l } });
     }
     for (const [k, c] of ranked) {
       const [layer] = k.split(":");
-      const base = { layer, key: k.slice(layer.length + 1), examples: c.ex, ledger: c.ledger, fix: null, part: Object.entries(c.parts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, recent7: c.recent7, total: c.all + (pastKeys[k]?.n ?? 0) };
+      const base = { layer, key: k.slice(layer.length + 1), examples: c.ex, ledger: c.ledger, fix: null, part: Object.entries(c.parts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, recent7: c.recent7, total: c.all + (pastKeys[k]?.n ?? 0), ruler: ruler === "next" ? RULER_NEXT_NAME : RULER };
       up.push({ day, metric: `${fixedNow(c) ? "root_layer_fixed" : "root_layer"}:${k}`, scope: "all", value: c.all, n, source: SOURCE, detail: base });
       if (c.tk) up.push({ day, metric: `${fixedNow(c) ? "root_layer_fixed" : "root_layer"}:${k}`, scope: "takeuchi", value: c.tk, n: nT, source: SOURCE, detail: base });
     }

@@ -176,10 +176,65 @@
     return n < min;
   }
 
+  function _finiteCount(v) {
+    if (v == null || v === "") return null;
+    var n = Number(v);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+  }
+
+  /**
+   * ★ 2.8.382 竹内さん（12/23「進めてよい。それで大丈夫やで」）:
+   *   一括・再開・個別検索で第2希望へ進むかを、この1つの関数だけで決める。
+   *   件数は「送れた件数」を先に使い、送れた件数が無い時だけ検索の件数を使う。
+   *   線（既定5）と段の作り方は変えない。
+   *   branch: tier2 / enough / no_tier2 / already_tier2 / count_unknown / count_missing
+   */
+  function decideRetry(input) {
+    var o = input || {};
+    var min = Number(o.minResults);
+    if (!(Number.isFinite(min) && min > 0)) min = 5;
+    var sent = _finiteCount(o.sentCount);
+    var search = _finiteCount(o.searchCount);
+    var count = null;
+    var countFrom = "none";
+    if (sent != null) { count = sent; countFrom = "sent"; }
+    else if (search != null) { count = search; countFrom = "search"; }
+    var branch = "enough";
+    if (o.alreadyTier2 || Number(o.rank) === 2) branch = "already_tier2";
+    else if (!o.hasRetry) branch = "no_tier2";
+    else if (o.countUnknown) branch = "count_unknown";
+    else if (count == null) branch = "count_missing";
+    else if (shouldRetry(min, count, false)) branch = "tier2";
+    else branch = "enough";
+    return {
+      needTier2: branch === "tier2",
+      branch: branch,
+      count: count,
+      countFrom: countFrom,
+      sentCount: sent,
+      searchCount: search,
+      minResults: min,
+    };
+  }
+
+  function decideRetryText(d) {
+    var x = d || {};
+    var src = x.countFrom === "sent" ? "送った件数" : (x.countFrom === "search" ? "検索の件数" : "件数なし");
+    return ("枝=" + String(x.branch || "-")
+      + " 件数=" + (x.count == null ? "?" : x.count)
+      + " 出所=" + src
+      + " 線=" + (x.minResults == null ? 5 : x.minResults)
+      + (x.searchCount == null ? "" : " 検索=" + x.searchCount)
+      + (x.sentCount == null ? "" : " 送付=" + x.sentCount)).slice(0, 120);
+  }
+
   var api = {
     tiersOf: tiersOf,
     apply: apply,
     shouldRetry: shouldRetry,
+    decideRetry: decideRetry,
+    decideRetryText: decideRetryText,
     labelOf: labelOf,
     passOf: passOf,
     minResultsOf: minResultsOf,

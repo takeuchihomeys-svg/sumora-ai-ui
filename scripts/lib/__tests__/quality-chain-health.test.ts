@@ -1,13 +1,26 @@
 // 質の仕組みの点検（scripts/lib/quality-chain-health.ts）の遡りの印の比べ（2026-12-11 作業員C）
+// 2026-12-25 作業員W1（台帳 #1719）: ① の6本・赤の種類・台帳の口の決まり（受け持ち・上限・順）・晩ごとの赤の続き・流れの点検の判定・読み（1,000行の頁・読めない時）・
+//   書く台本 → 晩の予定 → 読み の鎖（書く台本の metric と ① の名簿と読みが同じか）
 // 実行: npx tsx scripts/lib/__tests__/quality-chain-health.test.ts（自己完結・LLM も DB も使わない。全 PASS で exit 0）
-import { chainHealth, type QRow } from "../quality-chain-health";
+import {
+  chainHealth, chainNights, chainRefMs, redStreakOf, qualityChainVerdict, qualityChainFacts, qualityChainHealth, readChainInputs,
+  ledgerKeyCovered, planLedgerAdds, ledgerMaxArg, NIGHT_JOBS, LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, CHAIN_RED_NIGHTS,
+  type QRow, type LedRow, type ChainNight,
+} from "../quality-chain-health";
+import { qualityChainNightSteps } from "../exam-night-jobs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let fail = 0, pass = 0;
-const ok = (name: string, cond: boolean) => { if (cond) pass++; else { fail++; console.log(`FAIL ${name}`); } };
+const ok = (name: string, cond: boolean, d?: unknown) => { if (cond) pass++; else { fail++; console.log(`FAIL ${name}${d !== undefined ? "  " + JSON.stringify(d).slice(0, 400) : ""}`); } };
 
 const now = Date.parse("2026-12-10T23:30:00Z"); // 12/11 08:30 JST → 昨夜＝2026-12-10
 const cur = (day: string, oldest: string): QRow => ({ day, metric: "brain_dir_loss:cursor", scope: "all", value: 22, n: 1, detail: { oldest, done: false } });
 const prog = (day: string, value: number): QRow => ({ day, metric: "root_layer:progress", scope: "all", value, n: 1, detail: { oldest: "2026-09-11T14:01:23Z", done: false } });
+const q = (day: string, metric: string, value = 1, scope = "all"): QRow => ({ day, metric, scope, value, n: 100, detail: null });
+const JOB_METRICS = ["root_layer:read", "brain_dir_loss:all", "aix_match:all", "fc_health:miss_rate", "aix_text_weak:all", "opener:all", "aix_flip:estimate_sheet:property_check_result"];
+const jobs = (day: string) => JOB_METRICS.map((m) => q(day, m));
+const jst = (s: string) => Date.parse(`${s}+09:00`);
 
 // ① 同じ行が2つ（2つの読みが同じ行を取った）→ 初回の1行なので進んだ扱い・赤なし
 {
@@ -21,7 +34,150 @@ const prog = (day: string, value: number): QRow => ({ day, metric: "root_layer:p
 {
   const h = chainHealth([cur("2026-12-10", "2026-11-10T13:08:19Z"), cur("2026-12-09", "2026-11-10T13:08:19Z")], [], [], now);
   ok("別の日で oldest が同じ: 進まずの赤", h.reds.some((r) => r.includes("brain_dir_loss:cursor") && r.includes("進んでいない") && r.includes("2026-12-09")));
+  ok("赤の種類: 遡りの進まずは back", h.items.some((x) => x.kind === "back" && x.text.includes("進んでいない")) && h.reds.length === h.items.length);
 }
-
-console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
-process.exit(fail ? 1 : 0);
+// ③ ① の名簿は7本（F 1・D 5＝12/10 の D の晩の台本の全部・W1 1＝12/25 の行き過ぎの見張り #1729 A）
+{
+  ok("①: 名簿は7本（F 1・D 5・W1 1）", NIGHT_JOBS.length === 7 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 1);
+  const h0 = chainHealth([], [], [], now);
+  ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
+  ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
+  ok("①: 晩の鍵の翌日の日付（JST の日付で書く台本）も昨夜の書き", chainHealth(jobs("2026-12-11"), [], [], now).line.includes("昨夜の書き 7/7"));
+  ok("①: 2晩前の行は昨夜の書きにしない", chainHealth(jobs("2026-12-09"), [], [], now).line.includes("昨夜の書き 0/7"));
+  const hf = chainHealth(jobs("2026-12-10").filter((r) => !r.metric.startsWith("aix_flip:")), [], [], now);
+  ok("①: 行き過ぎの見張りだけ書いていない＝その1本の赤（W1）", hf.reds.length === 1 && hf.reds[0].includes("AIX の順番の行き過ぎ（W1）"), hf.reds);
+  const h5 = chainHealth(jobs("2026-12-10").filter((r) => !r.metric.startsWith("opener:")), [], [], now);
+  ok("①: 1本だけ書いていない＝その1本の赤（下書きの頭・D）", h5.reds.length === 1 && h5.reds[0].includes("下書きの頭のかしこまり（D）"), h5.reds);
+}
+// ④ 上位の型と台帳（W 行の受け持ち）・効き目
+{
+  const by = (key: string, v: number): QRow => q("2026-12-10", `brain_dir_loss:by:${key}`, v);
+  const led = (id: number, title: string, stage = "todo"): LedRow => ({ id, title, stage, updated_at: "2026-12-10T10:00:00Z", created_at: "2026-12-10T10:00:00Z" });
+  const h = chainHealth([by("W14:CR_ANY", 9), by("W18", 5), by("W02", 4)], [led(1, "材料に下げる: W14（方向の型）")], [], now);
+  ok("③: W 行の台帳は往復の型つきの鍵も受け持つ（W14 → W14:CR_ANY）", !h.reds.some((r) => r.includes("W14:CR_ANY")), h.reds);
+  ok("③: 台帳の行の無い上位の型（5件以上）は ledger の赤・4件は数えない", h.items.filter((x) => x.kind === "ledger").length === 1 && h.reds.some((r) => r.includes("W18（5件）")) && !h.reds.some((r) => r.includes("W02")), h.items);
+  const onLed: LedRow = { id: 7, title: "材料に下げる: W05", stage: "on", updated_at: "2026-11-20T00:00:00Z", created_at: "2026-11-01T00:00:00Z" };
+  const ev = [{ item_id: 7, at: "2026-11-25T00:00:00Z", to_stage: "on" }];
+  const s = (day: string, v: number): QRow => q(day, "brain_dir_loss:by:W05", v);
+  ok("④: 段上げから7日たって減っていない直しは effect の赤", chainHealth([s("2026-11-24", 10), s("2026-12-10", 12)], [onLed], ev, now).items.some((x) => x.kind === "effect" && x.text.includes("W05 10→12")));
+  ok("④: 減っていれば赤なし", !chainHealth([s("2026-11-24", 10), s("2026-12-10", 3)], [onLed], ev, now).items.some((x) => x.kind === "effect"));
+  // W 行（W14）の台帳は往復の型つきの鍵の和で見る（数えは鍵ごとの行しか書かない＝和で見ないと W 行の効き目が測れず素通り）
+  const wLed: LedRow = { ...onLed, id: 8, title: "材料に下げる: W14（方向の型）" };
+  const wEv = [{ item_id: 8, at: "2026-11-25T00:00:00Z", to_stage: "on" }];
+  const w = (day: string, sub: string, v: number): QRow => q(day, `brain_dir_loss:by:W14:${sub}`, v);
+  const wRows = [w("2026-11-24", "CR_ANY", 6), w("2026-11-24", "A1", 4), w("2026-12-10", "CR_ANY", 7), w("2026-12-10", "A1", 5)];
+  ok("④: W 行は往復の型つきの鍵の和で見る（10→12＝効いていない）", chainHealth(wRows, [wLed], wEv, now).items.some((x) => x.kind === "effect" && x.text.includes("W14 10→12")), chainHealth(wRows, [wLed], wEv, now).items);
+  ok("④: 和が減っていれば赤なし（10→3）", !chainHealth([w("2026-11-24", "CR_ANY", 6), w("2026-11-24", "A1", 4), w("2026-12-10", "CR_ANY", 3)], [wLed], wEv, now).items.some((x) => x.kind === "effect"));
+  const after2 = [w("2026-12-10", "CR_ANY", 3), w("2026-12-10", "A1", 3)];
+  ok("④: 同じ行が2つでも和に2回入れない（10→6 は効いている・2回入れると 10→12 に見える）", !chainHealth([...wRows.slice(0, 2), ...after2, ...after2], [wLed], wEv, now).items.some((x) => x.kind === "effect"));
+  ok("④: W の頭が同じ別の鍵（W140）は和に入れない", !chainHealth([w("2026-11-24", "CR_ANY", 10), q("2026-12-10", "brain_dir_loss:by:W140:X", 50), w("2026-12-10", "CR_ANY", 2)], [wLed], wEv, now).items.some((x) => x.kind === "effect"));
+}
+// ⑤ 台帳の口（audit-brain-direction-loss・audit-aix-takeuchi-root の --ledger と ③ が同じ決まり）
+{
+  const c = [{ key: "W03", n: 7 }, { key: "W14:CR_ANY", n: 20 }, { key: "W09", n: 12 }, { key: "W11", n: 9 }, { key: "W02", n: 5 }, { key: "W04", n: 6 }, { key: "W07", n: 8 }];
+  const p = planLedgerAdds(c, new Set(["W14"]), 3);
+  ok("口: 受け持つ行がある型は足さない（W14 → W14:CR_ANY）", p.covered.map((x) => x.key).join() === "W14:CR_ANY", p);
+  ok("口: 残りを件数の多い順に上限まで・上限の外は次の晩", p.add.map((x) => x.key).join() === "W09,W11,W07" && p.deferred.map((x) => x.key).join() === "W03,W04,W02", p);
+  ok("口: 同じ鍵が2つあっても1行（足した鍵はその晩の受け持ち）", (() => { const r = planLedgerAdds([{ key: "W03", n: 7 }, { key: "W03", n: 6 }], new Set(), 5); return r.add.length === 1 && r.covered.length === 1; })());
+  ok("口: W の行の鍵を足すと、同じ晩の往復の型つきは受け持ち", planLedgerAdds([{ key: "W09", n: 9 }, { key: "W09:CR_ANY", n: 8 }], new Set(), 5).covered.map((x) => x.key).join() === "W09:CR_ANY");
+  ok("口: 上限 0・壊れた上限は足さない（全部次の晩）", planLedgerAdds(c, new Set(), 0).add.length === 0 && planLedgerAdds(c, new Set(), Number.NaN).add.length === 0 && planLedgerAdds(c, new Set(), -2).deferred.length === c.length);
+  ok("口: AIX の根本は同じ鍵だけで受け持つ（覆いの決まりを渡せる）", planLedgerAdds([{ key: "material:no_read", n: 9 }], new Set(["material"]), 5, (h, k) => h.has(k)).add.length === 1);
+  ok("口: 入力の並びを変えない（並べ替えは写しで）", c[0].key === "W03" && c[1].key === "W14:CR_ANY");
+  ok("受け持ち: 同じ鍵・W の頭の往復の型だけ（W140・W14: ・B14:x は受け持たない）", ledgerKeyCovered(new Set(["W14"]), "W14") && ledgerKeyCovered(new Set(["W14"]), "W14:CR_ANY") && !ledgerKeyCovered(new Set(["W14"]), "W140") && !ledgerKeyCovered(new Set(["W14"]), "W14:") && !ledgerKeyCovered(new Set(["B14"]), "B14:x"));
+  ok("--ledger-max: 数字だけ読む・ほかは既定", ledgerMaxArg(undefined) === QUALITY_CHAIN_LEDGER_MAX && ledgerMaxArg("3") === 3 && ledgerMaxArg(" 0 ") === 0 && ledgerMaxArg("-1") === QUALITY_CHAIN_LEDGER_MAX && ledgerMaxArg("2.5") === QUALITY_CHAIN_LEDGER_MAX && ledgerMaxArg("abc") === QUALITY_CHAIN_LEDGER_MAX && ledgerMaxArg("") === QUALITY_CHAIN_LEDGER_MAX);
+  ok("口の既定: 上限＝③ の上位の数（5）・持ち主は統括役", LEDGER_TOP_CHECK === 5 && QUALITY_CHAIN_LEDGER_MAX === LEDGER_TOP_CHECK && QUALITY_CHAIN_LEDGER_OWNER === "統括役");
+}
+// ⑥ 晩ごとの赤の続き（流れの点検が読む）
+{
+  ok("基準の朝: 8:30 は同じ日の 7:00", chainRefMs(jst("2026-12-11T08:30:00")) === jst("2026-12-11T07:00:00"));
+  ok("基準の朝: 6:59 は前の日の 7:00", chainRefMs(jst("2026-12-11T06:59:00")) === jst("2026-12-10T07:00:00"));
+  ok("基準の朝: 23:00（晩の鎖の途中）は同じ日の 7:00＝まだ終わっていない晩を見ない", chainRefMs(jst("2026-12-10T23:00:00")) === jst("2026-12-10T07:00:00"));
+  ok("基準の朝: ちょうど 7:00 はその時刻", chainRefMs(jst("2026-12-11T07:00:00")) === jst("2026-12-11T07:00:00"));
+  const ns = chainNights([...jobs("2026-12-09"), ...jobs("2026-12-10")], [], [], jst("2026-12-13T08:30:00"), 7);
+  ok("晩ごと: 新しい晩が先頭・7晩", ns.length === 7 && ns[0].night === "2026-12-12" && ns[6].night === "2026-12-06", ns.map((x) => x.night));
+  // 晩の鍵の翌日の行も昨夜の書き（JST の日付で書く台本のため）＝書いた晩の前の晩（12/08）は緑に見える。先頭からの続き（今の赤の長さ）はずれない
+  const pat = ns.map((x) => (x.items.some((i) => i.kind === "job") ? "R" : "G")).join("");
+  ok("晩ごと: 書いた晩（12/10・12/09）と前の晩は緑・書いていない晩は赤", pat === "RRGGGRR", pat);
+  ok("続き: 新しい晩から job の赤が2晩・台帳の赤は0晩", redStreakOf(ns, ["job"]) === 2 && redStreakOf(ns, ["ledger", "effect"]) === 0);
+  ok("続き: 全部赤なら読んだ晩の数", redStreakOf(chainNights([], [], [], jst("2026-12-13T08:30:00"), 4), ["job"]) === 4);
+  ok("続き: 1晩も読めない時は0", redStreakOf([], ["job"]) === 0);
+  // 後の晩の行で前の晩を見ない: 遡りの印が 12/09・12/10・12/12 に後ろへ進む。12/10 の晩の朝には 12/12 の印は見えない（見えると「昨夜書かれていない（最後 12/12）」の赤になる）
+  const cs = [cur("2026-12-09", "2026-11-20T00:00:00Z"), cur("2026-12-10", "2026-11-10T00:00:00Z"), cur("2026-12-12", "2026-11-01T00:00:00Z")];
+  const n10 = chainNights(cs, [], [], jst("2026-12-13T08:30:00"), 3).find((x) => x.night === "2026-12-10");
+  ok("晩ごと: その朝に見えていた行だけで当てる（後の晩の印で前の晩を赤にしない）", !!n10 && !n10.items.some((x) => x.kind === "back"), n10);
+}
+// ⑦ 流れの点検の判定
+{
+  const f = (ks: Array<Array<"job" | "back" | "ledger" | "effect">>, maxNights = 7) => ({ nights: ks.map((k, i): ChainNight => ({ night: `2026-12-${String(24 - i).padStart(2, "0")}`, items: k.map((kind) => ({ kind, text: `🔴 ${kind}` })) })), maxNights });
+  ok("判定: 読んでいない＝？・読めない＝？", qualityChainVerdict(undefined, "jobs").state === "unknown" && qualityChainVerdict(null, "ledger").state === "unknown" && qualityChainVerdict({ nights: [], maxNights: 7 }, "jobs").state === "unknown");
+  ok("判定: 晩の数え＝job と back・台帳＝ledger と effect", qualityChainVerdict(f([["back"], ["job"], ["back"]]), "jobs").state === "bad" && qualityChainVerdict(f([["back"], ["job"], ["back"]]), "ledger").state === "ok" && qualityChainVerdict(f([["effect"], ["ledger"], ["effect"]]), "ledger").state === "bad");
+  ok(`判定: ${CHAIN_RED_NIGHTS}晩続いたら赤・それより短い赤は緑のまま何晩目か`, CHAIN_RED_NIGHTS === 3 && qualityChainVerdict(f([["job"], ["job"], []]), "jobs").state === "ok" && /（2晩目・3晩続いたら赤）/.test(qualityChainVerdict(f([["job"], ["job"], []]), "jobs").why));
+  ok("判定: 赤の文は新しい晩の物を3つまで・ほか", /^2026-12-24 の晩まで 3晩続いた赤 4: job／job／job ほか1$/.test(qualityChainVerdict(f([["job", "job", "job", "job"], ["job"], ["job"]]), "jobs").why), qualityChainVerdict(f([["job", "job", "job", "job"], ["job"], ["job"]]), "jobs").why);
+  ok("判定: 読んだ晩が全部赤＝N晩以上", /7晩以上続いた赤/.test(qualityChainVerdict(f(Array.from({ length: 7 }, () => ["job"] as Array<"job">)), "jobs").why) && /3晩続いた赤/.test(qualityChainVerdict(f([["job"], ["job"], ["job"]], 7), "jobs").why));
+}
+// ⑧ 読み（偽の DB・PostgREST と同じく1回 1,000行で切る）と、書く台本 → 晩の予定 → 読み の鎖
+type Tab = Record<string, Array<Record<string, unknown>>>;
+const likeRe = (p: string) => new RegExp(`^${p.replace(/\\(.)|%|_|[.*+?^${}()|[\]\\]/g, (m, esc: string | undefined) => (esc !== undefined ? esc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : m === "%" ? ".*" : m === "_" ? "." : `\\${m}`))}$`);
+function fakeSb(tab: Tab, o: { failLike?: RegExp } = {}) {
+  return {
+    from: (t: string) => {
+      let rows = [...(tab[t] ?? [])]; let cols: string[] | null = null; let err = false; let lim = 1000;
+      const pick = (r: Record<string, unknown>) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : r);
+      const done = (xs: Array<Record<string, unknown>>) => Promise.resolve(err ? { data: null, error: { message: "fake down" } } : { data: xs.map(pick), error: null });
+      const b: Record<string, (...a: never[]) => unknown> = {
+        select: (c: string) => { cols = c.split(",").map((s) => s.trim()); return b; },
+        like: (c: string, p: string) => { if (o.failLike?.test(p)) err = true; const re = likeRe(p); rows = rows.filter((r) => re.test(String(r[c]))); return b; },
+        eq: (c: string, v: unknown) => { rows = rows.filter((r) => r[c] === v); return b; },
+        in: (c: string, vs: unknown[]) => { rows = rows.filter((r) => vs.includes(r[c])); return b; },
+        gte: (c: string, v: string) => { rows = rows.filter((r) => String(r[c]) >= v); return b; },
+        order: () => b,
+        limit: (n: number) => { lim = n; return b; },
+        range: (a: number, z: number) => done(rows.slice(a, Math.min(z, a + 999) + 1)),
+        then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => done(rows.slice(0, Math.min(lim, 1000))).then(res, rej),
+      };
+      return b;
+    },
+  };
+}
+void (async () => {
+  const night = "2026-12-10";
+  const tab: Tab = {
+    quality_daily: [
+      ...Array.from({ length: 1200 }, (_, i) => ({ day: night, metric: `root_layer:read:K${i}`, scope: "all", value: 1, n: 1, detail: { examples: "x" } })),
+      ...JOB_METRICS.filter((m) => !m.startsWith("root_layer:")).map((m) => ({ day: night, metric: m, scope: m.startsWith("aix_") ? "takeuchi" : "all", value: 1, n: 10, detail: { hit: 3 } })),
+      { day: night, metric: "brain_dir_loss:cursor", scope: "all", value: 22, n: 1, detail: { oldest: "2026-11-10T00:00:00Z", done: false } },
+      { day: "2026-12-09", metric: "brain_dir_loss:cursor", scope: "all", value: 22, n: 1, detail: { oldest: "2026-11-20T00:00:00Z", done: false } },
+      { day: night, metric: "root_layer:progress", scope: "all", value: 90, n: 1, detail: { oldest: "2026-09-11T00:00:00Z", done: false } },
+      { day: night, metric: "aix_root:progress", scope: "all", value: 1, n: 1, detail: { oldest: "2026-11-01T00:00:00Z", done: false } },
+      { day: night, metric: "aix_root:material:material:no_read", scope: "employee", value: 9, n: 10, detail: null },
+    ],
+    work_items: [{ id: 3, title: "材料に下げる: W18", stage: "todo", updated_at: "2026-12-10T00:00:00Z", created_at: "2026-12-10T00:00:00Z" }, { id: 4, title: "別の仕事", stage: "todo", updated_at: null, created_at: null }],
+    work_item_events: [{ id: 1, item_id: 3, at: "2026-12-10T00:00:00Z", to_stage: "todo" }],
+  };
+  const r = await readChainInputs(fakeSb(tab), now, 0);
+  ok("読み: 読めた（errors なし）", r.errors.length === 0, r.errors);
+  ok("読み: 1晩 1,000行を超える層の行も全部（頁で読む・.limit で切らない）", r.rows.filter((x) => /^root_layer:read:/.test(x.metric)).length === 1200, r.rows.length);
+  ok("読み: 印の行は1つずつ・detail つき（value だけの読みの同じ行と重ねない）", r.rows.filter((x) => x.metric === "root_layer:progress").length === 1 && r.rows.find((x) => x.metric === "root_layer:progress")?.detail?.oldest === "2026-09-11T00:00:00Z" && r.rows.filter((x) => x.metric === "brain_dir_loss:cursor").length === 2);
+  ok("読み: 印でない行は detail を読まない（軽い読み）", r.rows.filter((x) => /^root_layer:read:/.test(x.metric)).every((x) => x.detail === null) && r.rows.find((x) => x.metric === "aix_match:all")?.detail === null);
+  ok("読み: AIX の根本は竹内さん本人の番だけ", !r.rows.some((x) => x.metric.startsWith("aix_root:material") && x.scope !== "takeuchi"));
+  ok("読み: 台帳は2つの頭の行だけ・その出来事", r.led.map((l) => l.id).join() === "3" && r.ev.length === 1 && r.ev[0].item_id === 3);
+  // 段上げした W 行の効き目: 7日より前の往復の型つきの鍵の行も読む（④ が和で見る）
+  const tabW: Tab = { ...tab, work_items: [...tab.work_items, { id: 9, title: "材料に下げる: W14", stage: "on", updated_at: "2026-11-25T00:00:00Z", created_at: "2026-11-01T00:00:00Z" }], quality_daily: [...tab.quality_daily, { day: "2026-11-20", metric: "brain_dir_loss:by:W14:CR_ANY", scope: "all", value: 8, n: 100, detail: null }] };
+  const rW = await readChainInputs(fakeSb(tabW), now, 0);
+  ok("読み: 段上げした W 行は往復の型つきの鍵の40日の行も読む", rW.errors.length === 0 && rW.rows.some((x) => x.day === "2026-11-20" && x.metric === "brain_dir_loss:by:W14:CR_ANY"), rW.rows.filter((x) => x.metric.includes("W14")));
+  const h = chainHealth(r.rows, r.led, r.ev, now);
+  ok("鎖: ① の7本の metric は全部読みに入る（名簿に足して読みを忘れると「書いていない」に見える）", h.line.includes("昨夜の書き 7/7"), h.line);
+  const facts = await qualityChainFacts(fakeSb(tab), now, 3);
+  ok("事実: 読めれば晩ごとの赤（3晩）", !!facts && facts.nights.length === 3 && facts.maxNights === 3 && facts.nights[0].night === night, facts?.nights.map((x) => x.night));
+  ok("事実: 読めない所があれば null（読めずに「書いていない」と取り違えない）", (await qualityChainFacts(fakeSb(tab, { failLike: /opener/ }), now, 3)) === null);
+  const hb = await qualityChainHealth(fakeSb(tab, { failLike: /opener/ }), now);
+  ok("朝の1行: 読めない時は赤の先頭に「読みが落ちた」", hb.reds[0]?.startsWith("🔴 質の仕組みの点検の読みが落ちた（") && hb.items[0]?.kind === "job" && hb.reds.length === hb.items.length, hb.reds.slice(0, 2));
+  // 書く台本 → 晩の予定 → 読み: ① の名簿の各 metric を書く台本が晩の費用0の仕事にある（F の差の根本の層は F の段）
+  const ROOT = join(__dirname, "..", "..", "..");
+  const writers: Array<[string, RegExp]> = [["scripts/audit-brain-direction-loss.ts", /metric: "brain_dir_loss:all"/], ["scripts/audit-aix-takeuchi-root.ts", /metric: "aix_match:all"/], ["scripts/audit-final-check-health.ts", /metric: "fc_health:/], ["scripts/audit-aix-text-weak.ts", /metric: `aix_text_weak:/], ["scripts/audit-opener-adders.ts", /metric: "opener:all"/]];
+  ok("鎖: D の5本は ① の名簿の metric を書く", writers.every(([f, re]) => re.test(readFileSync(join(ROOT, f), "utf8"))));
+  ok("鎖: D の5本は晩の費用0の仕事に1本ずつ", writers.every(([f]) => qualityChainNightSteps({}).filter((s) => s.args[0] === f).length === 1));
+  ok("自己点検: 名簿の D の5本と書く台本の5本は同じ数", NIGHT_JOBS.filter((j) => j.owner === "D").length === writers.length);
+  console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
+  process.exit(fail ? 1 : 0);
+})();

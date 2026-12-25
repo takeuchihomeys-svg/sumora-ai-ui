@@ -1,15 +1,16 @@
 // scripts/test-llm-usage.ts — テストの LLM の使い方を llm_usage_logs で確かめる（読み取りのみ・LLM は呼ばない）
 //
 // 2026-10-01 竹内「テスト行う際必ずこのやりかた（ブレインのぶぶん）読むようにしたらいける。1～4すべて改善する」（手順書 memory/test_protocol_brain.md）
-//   テストの報告に必ず付ける数（model・回数・費用・漏れ・止めた呼び出し・YUMA 以外）を1回で出す。
+//   テストの報告に必ず付ける数（model・回数・費用・漏れ・止めた呼び出し・試験の会話以外）を1回で出す。
 //   ① env=local*（手元）の行を env × route × action × model で数え、費用（llm-price の単価・DeepSeek は時間帯で倍）を出す
 //   ② 漏れ: env=local:deepseek-all で Claude（status<400）に行った行（0 でなければ漏れ）
 //   ③ 止めた: error_type=test_blocked の行（テストの歯止めが止めた呼び出し・費用0）
-//   ④ YUMA 以外の会話の行（テストでは 0 のはず）
+//   ④ 試験の会話（YUMA・YUMA2〜＝isTestOnlyConversation）以外の会話の行（テストでは 0 のはず）
+//     2026-12-25 作業員W2（統括役の頼み）: 前は YUMA だけを試験の会話と見て、試験のレーン（YUMA2〜）の行を全部 ⛔ と数えた（12/24 の晩 485回）＝scripts/lib/test-usage-foreign.ts
 // 実行: npx tsx --env-file=.env.local scripts/test-llm-usage.ts [--since=2026-10-01T08:00:00Z|--hours=3] [--route=script:yuma-xxx] [--rows]
 import { createClient } from "@supabase/supabase-js";
 import { claudeUsageUsd, altUsageUsd } from "../app/lib/llm-price";
-import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
+import { convHead, foreignTestRows } from "./lib/test-usage-foreign";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
@@ -48,9 +49,9 @@ async function main() {
   const blocked = rows.filter((r) => r.error_type === "test_blocked");
   console.log(`③ テストの歯止めで止めた: ${blocked.length}回`);
   for (const r of blocked.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.route ?? "-"} ${r.action ?? "(名札なし)"}`);
-  const foreign = rows.filter((r) => r.conversation_id && r.conversation_id !== YUMA_CONVERSATION_ID && r.env !== "local");
-  console.log(`④ YUMA 以外の会話（テストの env）: ${foreign.length}回 ${foreign.length ? "⛔" : "✓"}`);
-  for (const r of foreign.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.env} ${r.action} ${r.conversation_id}`);
+  const foreign = foreignTestRows(rows);
+  console.log(`④ 試験の会話（YUMA・YUMA2〜）以外の会話（テストの env）: ${foreign.length}回 ${foreign.length ? "⛔" : "✓"}`);
+  for (const r of foreign.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.env} ${r.action} ${convHead(r.conversation_id)}`);
   if (process.argv.includes("--rows")) for (const r of rows) console.log(`  ${r.created_at.slice(11, 19)} ${r.env} ${r.route ?? "-"} ${r.action ?? "-"} ${r.model} st=${r.status} ${r.error_type ?? ""} conv=${String(r.conversation_id ?? "-").slice(0, 8)} $${usd(r).toFixed(4)}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

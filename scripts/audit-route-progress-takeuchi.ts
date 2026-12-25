@@ -9,6 +9,10 @@
 //   本文は出さない（会話 id の頭8字と数だけ）。
 // 実行: npx tsx --env-file=.env.local scripts/audit-route-progress-takeuchi.ts [--days=60] [--max-conv=400] [--json=<出力>]
 //   重い読み（会話ごとに customer-state の材料を読む）。JST 9〜22時は --days=2 --max-conv=10 に絞る（--force で外す）。
+//   2026-12-25 作業員W2（台帳 #1682・統括役の決め1 12/25 2時「guideTurnsOf を fullTurnsOf に揃える（はい）」）: 番は旧（guideTurnsOf の番＝今まで）と
+//   新（全部の記録の番＝最初の通が AIX・従業員の後に竹内さんが続けた・追客の番も数える・turn-segments の正本）を両方作る。主（json・下の数）は
+//   スイッチ ROUTE_PROGRESS_FULL_TURNS（記録だけ・既定 off＝旧）。2つの数は「## 番の数え方」の行と <exam-cache>/route-progress-full-turns/compare.jsonl に並べる
+//   （窓を絞った回・--convs の回は並べに書かない）・もう片方の行は <json>.<old|full>-turns.json。--full-turns／--old-turns で主を上書き（比べの試し）
 import { createClient } from "@supabase/supabase-js";
 import { sameRouteStation } from "./lib/flex-daily";
 import { writeFileSync } from "node:fs";
@@ -31,7 +35,9 @@ import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-ser
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
 import { locateAt as locateAtLib } from "./lib/route-locate-at";
 import { oursKindOf } from "../app/lib/aix-usage-context";
-const locateAt = (input: CustomerStateInput, T: number, envV2: boolean) => locateAtLib(input, T, envV2, { farMoveIn: FAR_MOVE_IN });
+import { routeFullTurnsOn, turnsModeArg, turnsSummaryOf, appendCompare, runLabelOf, nightOfMs, compareLineText, type CompareLine } from "./lib/route-full-turns";
+// 2026-12-25 W2（決め1）: 追客の番は、こちらの通の直前（最後の通がこちら）で地図に当てる＝lastStaffAt（full-record-turns と同じ当て方・本番 brain-core の lastStaffAtIfStaffLast）
+const locateAt = (input: CustomerStateInput, T: number, envV2: boolean, lastStaffAt?: string | null) => locateAtLib(input, T, envV2, { farMoveIn: FAR_MOVE_IN, ...(lastStaffAt ? { lastStaffAt } : {}) });
 const FAR_MOVE_IN = process.argv.includes("--far-move-in");
 // 2026-11-23 作業員A: --first-move（既定なし＝今と同じ）＝竹内さんの一手を「最初の通から2時間以内の AIX」に限る（guide-measure の firstMoveH）。後で時刻で送った AIX は laterAix に分ける
 const FIRST_MOVE = process.argv.includes("--first-move");
@@ -64,6 +70,7 @@ type Row = {
   oursKind?: string;
   conv: string; at: string; writer?: string | null; writerSrc?: string | null; reached: boolean; node: RouteNodeId | null; branch: string | null; digestNode: RouteNodeId | null; act: string;
   /** 2026-12-09 作業員L2: AIX の後の手打ちの誘い（guide-measure の handInvite・v3） */ hand?: string | null;
+  /** 2026-12-25 W2（決め1）: 全部の記録の番だけ: 番の始まりの形（first・after_other・followup）。旧の番の行には付かない */ joined?: string | null;
   dir: ActDirection | null; agree: Agreement; agree2: Agreement; rule2: string | null; agree3: Agreement; rule3: string | null; agree4: Agreement; rule4: string | null; laterAix: string | null; rt: string | null; detail: string | null; outcome: GuideTurn["outcome"]; after: RouteNodeId | null; sub1: string | null; sub2: string | null; subAt1: boolean | null; subAt2: boolean | null; nextAix: string[]; afterBranch?: string | null; sentBefore?: Record<string, string>; promiseWait?: GuideTurn["promiseWait"];
 };
 
@@ -72,7 +79,8 @@ type Row = {
   const h = (new Date().getUTCHours() + 9) % 24;
   // 2026-11-23 作業員A: --convs=<会話の頭8字,…> の時は、その会話だけを会話ごとに読む（全件の読みをしない＝昼でも日数を絞らない）
   const CONVS = arg("convs", "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (h >= 9 && h < 22 && !process.argv.includes("--force") && !CONVS.length) { days = Math.min(days, 2); maxConv = Math.min(maxConv, 10); console.log(`営業時間なので --days=${days} --max-conv=${maxConv} に絞った`); }
+  const narrowed = h >= 9 && h < 22 && !process.argv.includes("--force") && !CONVS.length;
+  if (narrowed) { days = Math.min(days, 2); maxConv = Math.min(maxConv, 10); console.log(`営業時間なので --days=${days} --max-conv=${maxConv} に絞った`); }
   // 2026-11-29 作業員L（竹内さん「竹内さん本人の番は過去の LINE を見たら良い」・統括役の決め）: --since=YYYY-MM-DD（JST の0時から）で窓を日付で決める（--days より先）。
   //   本人の通は9月が一番多い・材料はブレインの記録 9/5〜・行動台帳 9/14〜でそろう＝晩の仕事は --since=2026-09-01
   const sinceArg = arg("since", "");
@@ -90,8 +98,10 @@ type Row = {
     const tk = await fetchAllRows<{ conversation_id: string }>((f, t) => sb.from("messages").select("conversation_id").eq("sender", "staff").in("staff_writer", ALL_WRITERS ? ["takeuchi", "employee"] : ["takeuchi"]).gte("created_at", since).order("id").range(f, t), { label: "route-progress staff 通" });
     convs = [...new Set(((tk ?? []) as Array<{ conversation_id: string }>).map((r) => r.conversation_id))].filter((c) => !skip.has(c)).slice(0, maxConv);
   }
-  const rows: Row[] = [];
-  let convDone = 0, cutPost = 0, failed = 0, timedSkip = 0;
+  // 2026-12-25 W2（決め1）: 旧の番（old）と全部の記録の番（full）を両方作る。主は下の PRIMARY（スイッチ）
+  const rowsBy = { old: [] as Row[], full: [] as Row[] };
+  const cutPostBy = { old: 0, full: 0 }, timedSkipBy = { old: 0, full: 0 };
+  let convDone = 0, failed = 0;
   for (const c of convs) {
     const [m, a, d, deals, a30] = await Promise.all([
       sb.from("messages").select("sender, text, created_at, staff_writer, staff_writer_source, is_aix_generated").eq("conversation_id", c).gte("created_at", since).order("created_at").limit(2000),
@@ -102,7 +112,9 @@ type Row = {
       sb.from("aix_usage_logs").select("aix_type, sent_at, created_at").eq("conversation_id", c).gte("created_at", new Date(Date.parse(since) - 30 * 86_400_000).toISOString()).limit(1000),
     ]);
     const decisions: GDecision[] = ((d.data ?? []) as Array<{ created_at: string; digest: { sg?: string; cp?: string } | null }>).map((x) => ({ created_at: x.created_at, stage: x.digest?.sg ?? x.digest?.cp ?? null }));
-    const turns = guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, { promiseWait: true, viewingWait: true, ...(FIRST_MOVE ? { firstMoveH: 2 } : {}), ...(ALL_WRITERS ? { allWriters: true } : {}), ...(HAND_INVITE ? { handInviteWithAix: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5]);
+    const gOpts = { promiseWait: true, viewingWait: true, ...(FIRST_MOVE ? { firstMoveH: 2 } : {}), ...(ALL_WRITERS ? { allWriters: true } : {}), ...(HAND_INVITE ? { handInviteWithAix: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5];
+    // 2026-12-25 W2（決め1）: 旧の番（今まで）と全部の記録の番（fullTurns・turn-segments の正本）
+    const turnsBy = { old: guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, gOpts), full: guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, { ...gOpts, fullTurns: true }) };
     const appliedAts = ((deals.data ?? []) as Array<{ applied_at: string | null; screening_at: string | null }>).map((x) => x.applied_at ?? x.screening_at).filter((x): x is string => !!x).map((x) => Date.parse(x)).sort((x, y) => x - y);
     const firstApplied = appliedAts[0] ?? Infinity;
     const reached = appliedAts.length > 0;
@@ -112,23 +124,36 @@ type Row = {
     // 2026-11-24 作業員A: 仮抑え・提携会社への引き継ぎの後の番も外す（申込以降と同じ・guide-measure.outOfScopeAtOf）
     const outAt = outOfScopeAtOf((m.data ?? []) as GMsg[]);
     const outMs = outAt ? Date.parse(outAt) : Infinity;
-    const pre = turns.filter((t) => Date.parse(t.at) < firstApplied && Date.parse(t.at) < outMs && !turnApplicationReason(gateRec, t.at));
-    cutPost += turns.length - pre.length;
-    if (!pre.length) continue;
+    const inScope = (t: GuideTurn) => Date.parse(t.at) < firstApplied && Date.parse(t.at) < outMs && !turnApplicationReason(gateRec, t.at);
+    const preBy = { old: turnsBy.old.filter(inScope), full: turnsBy.full.filter(inScope) };
+    cutPostBy.old += turnsBy.old.length - preBy.old.length; cutPostBy.full += turnsBy.full.length - preBy.full.length;
+    if (!preBy.old.length && !preBy.full.length) continue;
     let input: CustomerStateInput | null = null;
     try { input = await loadCustomerStateInput(c); } catch { input = null; }
     if (!input) { failed++; continue; }
     convDone++;
-    for (const t of pre) {
+    // 地図の当ては T（と追客の lastStaffAt）だけで決まる＝旧と新で同じ番は1回だけ当てる（晩の時間を倍にしない）
+    const inp: CustomerStateInput = input;
+    const locCache = new Map<string, ReturnType<typeof locateAt> | null>();
+    const locOnce = (T: number, lastStaffAt?: string | null): ReturnType<typeof locateAt> => {
+      const key = `${T}|${lastStaffAt ?? ""}`;
+      if (!locCache.has(key)) { try { locCache.set(key, locateAt(inp, T, false, lastStaffAt)); } catch { locCache.set(key, null); } }
+      const v = locCache.get(key);
+      if (!v) throw new Error("地図に当てられない");
+      return v;
+    };
+    for (const mode of ["old", "full"] as const) for (const t of preBy[mode]) {
       const tAt = Date.parse(t.at);
+      const followup = t.joined === "followup";
       const lastCust = [...input.messages].reverse().find((x) => x.sender === "customer" && Date.parse(x.createdAt) < tAt);
       if (!lastCust) continue;
       // 2026-11-25 作業員A（#687・統括役の頼み「番の時刻が AIX の送信と重なる番を外す」）: 竹内さんの一手が、お客様の通の後の別の日に時刻で送った
       //   AIX【当日のご挨拶】（内覧の日の朝に送る物）の番は、お客様の通への一手ではない（3db9db75 10/24: 一手の時刻＝ご挨拶の送信・お客様の通は前の日）＝外して別に数える。止める --keep-timed
-      { const jd = (ms: number) => Math.floor((ms + 9 * 3_600_000) / 86_400_000); if (!process.argv.includes("--keep-timed") && /greeting_viewing/.test(String(t.act ?? "")) && jd(tAt) !== jd(Date.parse(lastCust.createdAt))) { timedSkip++; continue; } }
-      const T = Date.parse(lastCust.createdAt) + 1000;
+      { const jd = (ms: number) => Math.floor((ms + 9 * 3_600_000) / 86_400_000); if (!process.argv.includes("--keep-timed") && /greeting_viewing/.test(String(t.act ?? "")) && jd(tAt) !== jd(Date.parse(lastCust.createdAt))) { timedSkipBy[mode]++; continue; } }
+      // 2026-12-25 W2（決め1）: 追客の番は竹内さんの通の直前・最後の通がこちら（lastStaffAt＝こちらの前の通）で地図に当てる（音信不通の分かれ道が見える）。ほかは今まで通り
+      const T = followup ? tAt - 1000 : Date.parse(lastCust.createdAt) + 1000;
       let r: ReturnType<typeof locateAt>;
-      try { r = locateAt(input, T, false); } catch { continue; }
+      try { r = locOnce(T, followup ? t.prevOursAt ?? null : null); } catch { continue; }
       // 2026-11-23 作業員A（P の地図の進み・route:progress_60d と毎朝の route:station:<駅>:progress）: 分かれ道の番は、竹内さんの一手の後の
       //   お客様の返事（48時間以内・連投の最後）の時点で地図をもう一度当て、分かれ道が閉じたか（afterBranch＝その時の分かれ道・閉じたら null）を残す。
       //   返事が無い番・分かれ道でない番は欄を付けない（undefined）＝「本線に戻った」と数えない
@@ -138,12 +163,12 @@ type Row = {
         if (nx) {
           let k = input.messages.indexOf(nx);
           while (k + 1 < input.messages.length && input.messages[k + 1].sender === "customer") k++;
-          try { afterBranch = locateAt(input, Date.parse(input.messages[k].createdAt) + 1000, false).loc.branch ?? null; } catch { afterBranch = undefined; }
+          try { afterBranch = locOnce(Date.parse(input.messages[k].createdAt) + 1000).loc.branch ?? null; } catch { afterBranch = undefined; }
         }
       }
       const s1 = r.sub1 ? SUBSTATES.find((x) => x.id === r.sub1) : null, s2 = r.sub2 ? SUBSTATES.find((x) => x.id === r.sub2) : null;
       const atOk = (s: typeof s1) => (s ? s.at === r.loc.node || s.at === r.loc.branch : null);
-      rows.push({
+      rowsBy[mode].push({
         conv: c.slice(0, 8), at: t.at, writer: (t as { writer?: string | null }).writer ?? null, writerSrc: (t as { writerSrc?: string | null }).writerSrc ?? null, reached, node: r.loc.node, branch: r.loc.branch, digestNode: t.before, act: t.act,
         dir: actDirection(r.loc.node, t.act, t.handInvite), hand: t.handInvite ?? null, agree: routeAgreement(r.loc, t.act, t.handInvite), agree2: routeAgreement(r.loc2, t.act, t.handInvite), rule2: r.loc2.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null,
         agree3: routeAgreement(r.loc3, t.act, t.handInvite), rule3: r.loc3.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, agree4: routeAgreement(r.loc4, t.act, t.handInvite), rule4: r.loc4.evidence.find((e) => e.startsWith("次の一手を番で選び直し:"))?.split(":")[1] ?? null, laterAix: t.laterAix ? `${t.laterAix}@${t.laterAixH}h` : null, rt: r.rt, detail: r.detail, outcome: t.outcome, after: t.after,
@@ -152,13 +177,29 @@ type Row = {
         sentBefore: sentBeforeOf(((a30.data ?? []) as GAix[]), T),
         oursKind: (() => { const i = input.messages.indexOf(lastCust); let k = i; while (k > 0 && input.messages[k - 1].sender === "customer") k--; return oursKindOf(k > 0 ? input.messages[k - 1].text : null); })(),
         ...(t.promiseWait ? { promiseWait: t.promiseWait } : {}), // 2026-11-24 作業員A: こちらの約束待ちを駅の数で分ける（route-station-trust.our_wait）
+        ...(t.joined ? { joined: t.joined } : {}), // 2026-12-25 W2（決め1）: 全部の記録の番の始まりの形
       });
     }
   }
+  // 2026-12-25 作業員W2（#1682・統括役の決め1）: 主の番の数え方＝スイッチ ROUTE_PROGRESS_FULL_TURNS（記録だけ・既定 off＝旧＝今と同じ）。--full-turns／--old-turns で上書き
+  const PRIMARY: "old" | "full" = turnsModeArg(process.argv) ?? (routeFullTurnsOn() ? "full" : "old");
+  const OTHER: "old" | "full" = PRIMARY === "full" ? "old" : "full";
+  const rows = rowsBy[PRIMARY], cutPost = cutPostBy[PRIMARY], timedSkip = timedSkipBy[PRIMARY];
   const N = rows.length;
   const nm = (n: RouteNodeId | null) => (n ? ROUTE_NODES[n].name : "不明");
   console.log(`■ 申込までの地図 × 竹内さん本人の番（${days}日・会話 ${convs.length}→測った ${convDone}・読めない ${failed}・申込以降で外した番 ${cutPost}・番 ${N}・申込に届いた会話の番 ${rows.filter((r) => r.reached).length}）`);
   console.log(`  別の日に時刻で送った当日のご挨拶の番（お客様の通への一手でない・外した）: ${timedSkip}（--keep-timed で入れる）`);
+  {
+    // 2026-12-25 W2（決め1・統括役「旧と新の2つの数を3日並べて出し、3日以内に on」）: 2つの数（候補の一致＝route:next_match・進み＝route:progress は metric-map の木と同じ数え方）
+    const cmp: CompareLine = {
+      at: new Date().toISOString(), night: nightOfMs(Date.now()), mode: PRIMARY, convs: convs.length, measured: convDone, old: turnsSummaryOf(rowsBy.old), full: turnsSummaryOf(rowsBy.full),
+      label: runLabelOf({ days, since: /^\d{4}-\d{2}-\d{2}$/.test(sinceArg) && !narrowed ? sinceArg : null, maxConv, firstMove: FIRST_MOVE, allWriters: ALL_WRITERS, deviceOnly: DEVICE_ONLY, handInvite: HAND_INVITE }),
+    };
+    console.log(`\n## 番の数え方（ROUTE_PROGRESS_FULL_TURNS・記録だけ・既定 off）: 主＝${PRIMARY === "full" ? "新（全部の記録の番）" : "旧（guideTurnsOf の番）"}・申込以降で外した番 旧 ${cutPostBy.old}・新 ${cutPostBy.full}・時刻で送った挨拶 旧 ${timedSkipBy.old}・新 ${timedSkipBy.full}`);
+    console.log(`   ${compareLineText(cmp)}`);
+    // 窓を絞った回（昼）・会話を選んだ回は並べない（毎晩の同じ札の回どうしで並べる）
+    if (!narrowed && !CONVS.length) { try { appendCompare(cmp); } catch (e) { console.log(`   （並べの記録を書けなかった: ${e instanceof Error ? e.message : String(e)}）`); } }
+  }
   console.log(`\n## A 位置: 地図の駅 ${cnt(rows.map((r) => nm(r.node)))}`);
   console.log(`   分かれ道: ${cnt(rows.map((r) => (r.branch ? ROUTE_BRANCHES[r.branch as keyof typeof ROUTE_BRANCHES].name : "なし")))}`);
   const both = rows.filter((r) => r.node && r.digestNode);
@@ -223,5 +264,9 @@ type Row = {
   console.log(`   other_aix（違う AIX）: ${cnt(rows.filter((r) => r.agree === "other_aix").map((r) => `${keyOf(r)}:${r.nextAix[0] ?? ""}→${r.act}`)).slice(0, 500)}`);
   console.log(`   pushed_off_map（地図は返信・竹内さんは動かした）: ${cnt(rows.filter((r) => r.agree === "pushed_off_map").map((r) => `${keyOf(r)}→${r.act}`)).slice(0, 400)}`);
   console.log(`   抜き取り（会話 id 頭8字・時刻）: ${rows.filter((r) => !good(r) && r.agree !== "no_next").slice(0, 25).map((r) => `${r.conv}@${r.at.slice(5, 16)}`).join(" ")}`);
-  if (arg("json", "")) writeFileSync(arg("json", ""), JSON.stringify(rows, null, 1));
+  if (arg("json", "")) {
+    writeFileSync(arg("json", ""), JSON.stringify(rows, null, 1));
+    // 2026-12-25 W2（決め1）: もう片方の番の行（off の間は新の番・on の後は旧の番）＝同じ json を読む台本で並べて見られる
+    writeFileSync(`${arg("json", "")}.${OTHER}-turns.json`, JSON.stringify(rowsBy[OTHER], null, 1));
+  }
 })().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });

@@ -18,13 +18,15 @@
 //   ③ 1問足す（正解は自分で決めて書く。決まらない番は足さない）
 //      npx tsx --env-file=.env.local scripts/brain-exam-add.ts --add --conv=<会話id> --at=<お客様の最後の通の ISO> --type=出し切り \
 //        --accept=返信,AIX:zenryoku_support --must-not=2段:pickup,AIX:物件 --ask="もう少し探して|reply|新着を随時確認し出次第お送りする" \
-//        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）"
+//        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）" \
+//        --decision="<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>"（何本でも・2026-12-24 #1622: 試す決めの欄が無い・正解と食い違う問題は足さない・止める EXAM_ADD_DECISIONS=off）
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
 import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
 import { baseShrinkRefusal } from "./lib/exam-base-problems";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../app/lib/test-pii-guard";
+import { dropApplicationMaterial, lateSceneCutReason } from "./lib/exam-scene-pii";
 // 2026-11-12 作業員10（統括役）: 申込の記録で引く門も通す（文の網だけでは q036・q054・q100・q139 が残った）
 // 2026-12-24 W2（統括役 12/24）: 門は試験と表の側の形（A 戻しは番より前の記録とだけ比べる・B スタッフの側の記録はお客様の記入・書類が続く時だけ・D 申込以降の番も戻しを見る）
 import { gateCheckSpecs, writeGateExcluded, readGateExcluded, examTurnApplicationReason, openPostStart } from "./lib/exam-application-gate";
@@ -44,6 +46,11 @@ import { publishProblems, readSharedProblem, sharedProblemsEnabled, SHARED_PROBL
 import { ensureLedger, nextIdNumber, withSpec, writeLedger } from "./lib/exam-id-ledger";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { sceneSliceOf } from "./lib/exam-after-ours";
+// 2026-12-24 W2（台帳 #1622・統括役の頼み）: 問題が試す竹内さんの決めの欄（形は decision-exam-align の linked と同じ {kb, move, polarity, quote}）
+import { parseDecisionArg, DECISION_ARG_HELP, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { decisionGateRefusal } from "./lib/exam-problem-decisions-server";
+// 2026-12-25 W2（台帳 #1708 段2 ①②・作戦の表 #1681）: 問題の作戦の欄（全部の記録の表から費用0）と足す入口の門
+import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE, type ExamOutcome, type ExamStrategy } from "./lib/exam-strategy-fields";
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
 function nextNumber(spec: ExamSpec[]): number { try { return nextIdNumber(spec, ensureLedger(examCacheRoot(), process.cwd(), spec)); } catch { return nextIdNumber(spec, null); } }
@@ -75,6 +82,21 @@ export type ExamSpec = {
   property?: string;
   /** 2026-10-15 回す所（brain-exam.ts --stage=auto の時）: brain＝ブレインまで／draft＝下書きまで。無ければ scripts/brain-exam/stage-by-type.json の型 → brain */
   stage?: "brain" | "draft";
+  /**
+   * 2026-12-24 W2（台帳 #1622・統括役の頼み・竹内さん 12/24 KB 4d192a1b「試験の土台をちゃんと整備して」）: この問題が試す竹内さんの決め。
+   *   形は decision-exam-align の linked の1行と同じ（kb＝決めの頭8字・move＝試験の符号・polarity＝allow（正解の accept に入る）／forbid（mustNot に入る）・quote＝決めの言葉）。
+   *   足す入口（--add・--add-batch・realmiss-add-watch）は欄が無い・正解と食い違う物を断る。今ある問題は scripts/exam-problem-decisions.ts が費用0で付ける。
+   *   問題の中身の hash（problemHash）・正解の hash（specHashOf）には入れない＝付けても前の取り置き・共有の置き場を作り直さない
+   */
+  decisions?: ProblemDecision[];
+  /**
+   * 2026-12-25 W2（台帳 #1708 段2 ①・作戦の表 #1681 と組）: この番の竹内さんの作戦（全部の記録の表 <exam-cache>/full-record/turns.jsonl から費用0・scripts/lib/exam-strategy-fields.ts）。
+   *   strategy＝作戦の表の葉（葉 id・作戦・考え方・進める／待つ・葉に入らない訳）・station＝番の駅・aimStation＝竹内さんの一手がめがけた所（全部の記録の aim の言葉）・
+   *   nextMoves＝竹内さんのこの番と次の番の一手・outcome＝会話の結末と番の後の最初の節目（deal_outcomes は表が会話ごとに合わせ済み）。
+   *   足す入口（--add・--add-batch・realmiss-add-watch）は付けられない問題を断る（止める EXAM_ADD_STRATEGY_GATE=off・writer:"employee" は通す）。
+   *   今ある問題は scripts/exam-problem-strategy.ts --apply が付ける。problemHash・specHashOf に入れない（decisions と同じ＝付けても前の取り置き・共有の置き場を作り直さない）
+   */
+  strategy?: ExamStrategy; station?: string | null; aimStation?: string | null; nextMoves?: string[]; outcome?: ExamOutcome;
 };
 export type ExamMsg = {
   s: "customer" | "staff"; t: string; aix: boolean; ago: number;
@@ -234,10 +256,15 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
       //   引用先（LOCHAS豊中稲津町の🌟の文）が写しに無く、ブレインは直前に送ったルッソ豊中蛍池を指していた（答案 15行とも）。こちらの通だけ（お客様の通は書類の恐れ）。戻す EXAM_OLD_QUOTE_TEXT=off
       const quoteText = (process.env.EXAM_OLD_QUOTE_TEXT ?? "").trim().toLowerCase() !== "off";
       const olds = ((qd ?? []) as Msg[]).filter((m) => m.sender !== "customer" && (!!m.image_url || (quoteText && !!(m.text ?? "").trim())) && ms(m.created_at) < ms(ctx[0]?.created_at ?? cust[0].created_at)).sort((a, b) => ms(a.created_at) - ms(b.created_at));
-      if (olds.length) ctx = [...olds, ...ctx];
+      // 2026-12-24 W2（q729・統括役 12/24）: 古い引用の写しは申込の書類の切り（上の cutBeforeApplicationMaterial）の後に足すので、切りを通っていなかった。
+      //   q729 は約49日前のこちらの通（申込フォームの欄）が場面の頭に入った＝足す通にも1通ずつ同じ切りを当て、当たる通は写さない（scripts/lib/exam-scene-pii.ts）
+      const safeOlds = dropApplicationMaterial(olds).kept;
+      if (safeOlds.length) ctx = [...safeOlds, ...ctx];
     }
   }
   const sceneMsgs = [...ctx, ...cust, ...tail];
+  // 2026-12-24 W2（q729）: 組み終えた場面にもう一度切りを当てる（後から足す通が増えても、申込の書類・個人の値の通を場面に入れない）
+  { const late = lateSceneCutReason(sceneMsgs); if (late) return late; }
   const quotedIds = new Set(sceneMsgs.map((m) => m.quoted_message_id).filter((x): x is string => !!x && sceneMsgs.some((o) => o.line_message_id === x)));
   const context: ExamMsg[] = sceneMsgs.map((m) => ({
     s: m.sender === "customer" ? "customer" : "staff", t: mask(m.text) || "[画像]", aix: !!m.is_aix_generated, ago: Math.round((at - ms(m.created_at)) / 60_000),
@@ -345,6 +372,11 @@ async function add() {
   const accept = arg("accept").split(",").map((x) => x.trim()).filter(Boolean);
   if (!conv || !at || !type || !accept.length || !why) throw new Error("--conv --at --type --accept --why は必須（正解が決まらない番は足さない）");
   const asks: ExamAsk[] = argAll("ask").map((a) => { const [q, route, point] = a.split("|"); if (!/^(reply|promise|aix|none)$/.test(route ?? "")) throw new Error(`--ask の答え方は reply|promise|aix|none: ${a}`); return { q, route: route as ExamAsk["route"], point: point ?? "" }; });
+  // 2026-12-24 W2（#1622）: --decision="<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>"（何本でも）
+  const parsed = argAll("decision").map((d) => ({ raw: d, r: parseDecisionArg(d) }));
+  const badDec = parsed.filter((x) => typeof x.r === "string");
+  if (badDec.length) throw new Error(`--decision の形が違う: ${badDec.map((x) => `${x.raw}（${String(x.r)}）`).join("／")}。${DECISION_ARG_HELP}`);
+  const decisions = parsed.map((x) => x.r as ProblemDecision);
   const spec = readSpec();
   if (spec.some((s) => s.conv === conv && Math.abs(ms(s.at) - ms(at)) < 60_000)) throw new Error("同じ番はもう入っています");
   const n = nextNumber(spec);
@@ -353,7 +385,13 @@ async function add() {
     conv, at, accept, mustNot: arg("must-not").split(",").map((x) => x.trim()).filter(Boolean), asks, ng: argAll("ng"), why,
     addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: arg("by", "brain-exam-add"),
     ...(arg("property") ? { property: arg("property") } : {}),
+    ...(decisions.length ? { decisions } : {}),
   };
+  // 2026-12-24 W2（#1622）: 試す決めの欄の門（欄が無い・形が違う・退役した決め・正解と食い違う・その一手を試していない → 足さない）
+  const refusal = await decisionGateRefusal(sb, s);
+  if (refusal) throw new Error(refusal);
+  // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表にこの番の竹内さんの一手が無い問題は足さない）。付けられる時は欄を付ける
+  { const st = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRoot())); const r = strategyGateRefusal(s, st); if (r) throw new Error(r); if (st.idx) Object.assign(s, withStrategyFields(s as unknown as Record<string, unknown>, st.idx).p); }
   const built = await buildProblem(s);
   if (typeof built === "string") throw new Error(`この番は問題にできません: ${built}`);
   writeFileSync(SPEC_FILE, JSON.stringify([...spec, s], null, 1)); noteIds([...spec, s]);
@@ -471,8 +509,13 @@ async function addBatch() {
   const spec = readSpec(), probs = readProblems();
   let n = nextNumber(spec) - 1;
   const skipped: string[] = [];
+  const strategyLoaded = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRoot()));
   for (const it of items) {
     if (!it.conv || !it.at || !it.type || !it.accept?.length || !it.why) { skipped.push(`${it.conv}: 必須が無い`); continue; }
+    // 2026-12-24 W2（#1622）: 試す決めの欄（decisions）の門＝欄が無い・正解と食い違う番は足さない
+    { const refusal = await decisionGateRefusal(sb, it as never); if (refusal) { skipped.push(`${it.conv} ${it.at}: ${refusal}`); continue; } }
+    // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表は1回だけ読む）。付けられる時は欄を付ける
+    { const r = strategyGateRefusal(it, strategyLoaded); if (r) { skipped.push(`${it.conv} ${it.at}: ${r}`); continue; } if (strategyLoaded.idx) Object.assign(it, withStrategyFields(it as unknown as Record<string, unknown>, strategyLoaded.idx).p); }
     if (spec.some((s) => s.conv === it.conv && Math.abs(ms(s.at) - ms(it.at)) < 60_000 && !!s.pcAssume === !!it.pcAssume)) { skipped.push(`${it.conv} ${it.at}: もう入っている`); continue; }
     const s: ExamSpec = { ...it, id: `q${String(n + 1).padStart(3, "0")}`, addedAt: new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10), addedBy: it.addedBy ?? "brain-exam-add --add-batch" } as ExamSpec;
     const built = await buildProblem(s);
@@ -542,6 +585,6 @@ if (require.main === module) {
     else if (flag("suggest-sends")) await suggestSends();
     else if (flag("suggest-scenes")) await suggestScenes();
     else if (arg("add-batch")) await addBatch();
-    else console.log("使い方: --rebuild [--only=q001,q002] ／ --gate-check [--remove-from-problems] ／ --suggest [--days=14] ／ --add --conv= --at= --type= --accept= --why= [--must-not=] [--ask=] [--ng=] [--tags=]");
+    else console.log("使い方: --rebuild [--only=q001,q002] ／ --gate-check [--remove-from-problems] ／ --suggest [--days=14] ／ --add --conv= --at= --type= --accept= --why= --decision=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> [--must-not=] [--ask=] [--ng=] [--tags=]");
   })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
 }

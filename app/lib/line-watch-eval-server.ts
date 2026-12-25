@@ -26,6 +26,8 @@ import { detectOutgoingResidue } from "./outgoing-residue";
 import { draftToSendableText } from "./draft-text";
 import { shadowAutoGate, shadowAutoGateEnabled, watchGroundText, type ShadowGate } from "./shadow-auto-gate";
 import { shadowUnlockTable, type UnlockTurn } from "./shadow-unlock";
+import { currentSwitchStage, runWithSwitchStage } from "./switch-stage";
+import { loadRolloutOverrides } from "./rollout";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -129,6 +131,17 @@ export type EvalResult = {
  *   窓が閉じて同じ版で判定済みの番は読み直さない。
  */
 export async function evaluateLineWatchTurns(sb: SupabaseClient, opt: EvalOptions = {}): Promise<EvalResult> {
+  // 2026-12-25 作業員W2（#1720 ③ の下調べで見つけた「決めたのに届いていない」）: 判定の中で段階で読むスイッチ（WATCH_FIRST_MOVE・LINE_WATCH_EVAL_V2）は
+  //   入れ物（ALS）の外だと表（rollout_overrides）が効かず、手元の付け直し（scripts/line-watch-rejudge.ts --same-as-cron --apply）は env だけで読む
+  //   ＝WATCH_FIRST_MOVE は表で all（12/17〜）なのに 12/23 23時の付け直し 585行・12/25 6時の 7行で verdict_detail.first_move が全部落ちた（cron の 12/24 20:40 は 27/27）。
+  //   入れ物が無い時だけ、会話 id なし（表の all／off だけ効く＝今の入れ物の外の読みと同じ範囲）の入れ物で回す。
+  //   表は毎回読み直す（rollout-watch と同じ fresh・番ごとの 0.3秒の待ちの上限は付けない＝まとめて回す仕事なので待ってよい）。表が読めない時は今まで通り（入れ物なし）
+  if (currentSwitchStage()) return evaluateLineWatchTurnsIn(sb, opt);
+  const overrides = await loadRolloutOverrides(Date.now(), { fresh: true }).catch(() => null);
+  if (!overrides) return evaluateLineWatchTurnsIn(sb, opt);
+  return runWithSwitchStage({ conversationId: null, overrides, loadedAt: Date.now(), fellBack: false }, () => evaluateLineWatchTurnsIn(sb, opt));
+}
+async function evaluateLineWatchTurnsIn(sb: SupabaseClient, opt: EvalOptions): Promise<EvalResult> {
   const nowMs = opt.nowMs ?? Date.now();
   const dry = !!opt.dry;
   const res: EvalResult = { ok: true, dry, judgeVersion: JUDGE_VERSION, read: 0, judged: 0, pending: 0, skippedFinal: 0, updated: 0, failed: 0, orphans: 0, verdicts: {}, reasons: {}, scenes: {}, mapping: { hand: 0, mis_press: 0, unmatched: 0 }, samples: [], shadow: { recorded: 0, would_send: 0, reasons: {} }, errors: [] };

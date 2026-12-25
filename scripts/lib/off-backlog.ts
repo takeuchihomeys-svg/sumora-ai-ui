@@ -2,25 +2,31 @@
 //
 // 2026-12-07 作業員C（竹内さんの決定 12/07「改善の循環を仕組みとして強化し速くする」P1・統括役の頼み）。
 //   1行＝台帳の built_off の1行。4つに分ける（強い証拠から順に）:
-//     stop        止める理由がある: 試験で悪化あり／竹内さん待ち／材料・土台が足りない（scripts/audit-off-switch-inventory.ts の offReasonOf と同じ線）
+//     stop        止める理由がある: 試験で悪化あり／竹内さん待ち／影の比べで止める（12/24・blocker／next_step の shadowStopLine）／材料・土台が足りない（scripts/audit-off-switch-inventory.ts の offReasonOf と同じ線）
 //     record_only 記録だけ（試験なしで on 可）: スイッチの登録・読む所のコメント、台帳の題・次の一手に「記録だけ」（11/29 竹内さんの決め: 記録だけは試験しない）
 //     shadow      本番の記録・影の比べで先に絞れる: ブレインの印（SWITCH_TARGET_MARK）か書き手の印（writer-marks-table）がある
 //     needs_exam  夜の試験が要る: 上のどれでもない
 //   別に数える: already_on（コードの既定か上書きで on＝台帳の直しだけ）・no_switch（台帳にスイッチの名前が無い）
+//     rolling（2026-12-24 W1・統括役の頼み）: 段の表（rollout_overrides）で pct:N＝本番で段上げの途中。off 残りに数えない（前は on でないので off に入れ、
+//     影の比べ・試験が要るに混ざっていた＝12/24 の振り分けで built_off の 21行）。止める理由が台帳にあれば why に添える
 //   値打ち＝余地（効く問題のうち今の off で過半数外れている数）×重み（その型が竹内さんの番に出る割合）÷費用（exam-worth と同じ）。
 //     効く問題が無い行は台帳の優先（priority）を小さく足すだけ（並びの手がかり）。
 //   on は 11/29 の自動 on の3条件（悪化0・効いた問題あり・最後の Claude 通過）のまま＝ここは on にしない。
 import { costOf, roomOf, weightOf, type OffPass } from "./exam-worth";
 
-export type OffKind = "stop" | "record_only" | "shadow" | "needs_exam" | "already_on" | "no_switch";
+export type OffKind = "stop" | "record_only" | "shadow" | "needs_exam" | "already_on" | "no_switch" | "rolling";
 export const OFF_KIND_JA: Record<OffKind, string> = {
   stop: "止める理由がある", record_only: "記録だけ（試験なしで on 可）", shadow: "本番の記録・影の比べで先に絞れる", needs_exam: "夜の試験が要る",
-  already_on: "もう on（台帳の直しだけ）", no_switch: "スイッチの名前が無い",
+  already_on: "もう on（台帳の直しだけ）", no_switch: "スイッチの名前が無い", rolling: "本番で段上げの途中（pct・off 残りに数えない）",
 };
+/** 段の表の段が本番の段上げの途中（pct:N）か。途中ならその段の字、でなければ null */
+export const rollingStageOf = (stage: string | null | undefined): string | null => (/^pct:\d+$/i.test(String(stage ?? "").trim()) ? String(stage).trim() : null);
 export type OffRow = { id: number; title: string; switch_name: string | null; stage: string; exam_result: string | null; blocker: string | null; next_step: string | null; priority: number | null };
 export type OffCtx = {
   /** コード（app・scripts/lib）で既定 on か、上書き（rollout_overrides）で all・on か */
   isOn: (sw: string) => boolean;
+  /** 段の表（か名簿の既定）で段上げの途中（pct:N）ならその段の字（2026-12-24 W1）。無ければ途中ではない扱い */
+  rollingOf?: (sw: string) => string | null;
   /** スイッチの登録の行・読む所の行に「記録だけ」があるか */
   recordOnlyInCode: (sw: string) => boolean;
   /** 目で確かめた分け（scripts/lib/off-backlog-verified.json）。自動の「記録だけ」「影」の読みより先に当てる */
@@ -49,6 +55,41 @@ const RECORD_ONLY_RE = /記録だけ|記録のみ|ログだけ/;
 // 2026-12-11 作業員D（統括役の頼み・記録だけ 97 の振り分け）: 12/10 夜の一括で足した台帳の行の次の一手「振り分け前（試験が要るか・記録だけかを持ち主が決める）」を
 //   記録だけと読み、97件中 97件が誤り（ブレインの材料・書き手・AIX の文・検索の条件を変える物）だった → 「記録だけか」（問い）と「振り分け前」の行は数えない
 export const recordOnlyLine = (line: string) => RECORD_ONLY_RE.test(line) && !/shadow|影の|\blog\b|記録だけでなく|記録だけで終わらせ|記録だけか|振り分け前/i.test(line);
+// 2026-12-24 W1（統括役 12/24・今朝の仕分けの取り違え）: コードの1行に名前と「記録だけ」が並ぶだけで記録だけに数え、
+//   on で材料・プロンプト・ブレインの出力が変わる5本を「試験なしで on 可」に出していた（5本の名前と実物の行は試験 __tests__/off-backlog.test.ts に）。
+//   その行の「記録だけ」が、そのスイッチの効き目の事か を読んでから数える。数えない形は3つ:
+//   ① 印の注: 「記録だけ」の直前（同じ括弧の中か、括弧の前の24字）に「印」がある（形「材料の印 x（スイッチ=on の時だけ…・記録だけ・答えは変えない）」）
+//   ② 印の入れ物に足す行の注: コードの側が materialMarks.x = …／ctx.marks.x = …（その行の注の「記録だけ」は印の事）
+//   ③ 別のスイッチの事: 「記録だけ」のすぐ前に出るスイッチの名前がこのスイッチでない（名簿の行 name: "X" の注は全部 X の事・
+//      形「X の行: 残すだけ（記録だけ・…1行 Y は次の段）」は X の事で Y の事ではない）
+//   迷う形は数えない側に倒す（記録だけに入ると試験なしで on の候補になる＝取りこぼしより入れすぎの方が重い）。
+//   ※ この注にスイッチの実名を「記録だけ」と同じ行に書かない（この台本は scripts/lib も読む＝自分の注に当たる・12/24 に当たった）
+const SWITCH_NAME_RE = /(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])/g;
+const MARK_ASSIGN_RE = /[A-Za-z]*[Mm]arks?(?:\.[A-Za-z_]\w*|\[[^\]]+\])\s*(?:=(?!=)|\+=|\+\+)/;
+const ROSTER_NAME_RE = /\bname:\s*"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"/;
+/** その行の「記録だけ」の後ろ盾になるスイッチの名前（印の注・別のスイッチの事は除く）。無ければ空 */
+export function recordOnlyOwners(line: string): string[] {
+  if (!recordOnlyLine(line)) return [];
+  const ci = line.indexOf("//");
+  if (ci > 0 && MARK_ASSIGN_RE.test(line.slice(0, ci))) return []; // ②
+  const roster = ROSTER_NAME_RE.exec(line)?.[1] ?? null;
+  const owners = new Set<string>();
+  const re = new RegExp(RECORD_ONLY_RE.source, "g");
+  for (let m = re.exec(line); m; m = re.exec(line)) {
+    const p = m.index;
+    const stack: number[] = [];
+    for (let i = 0; i < p; i++) { const ch = line[i]; if (ch === "（" || ch === "(") stack.push(i); else if ((ch === "）" || ch === ")") && stack.length) stack.pop(); }
+    const open = stack.length ? stack[stack.length - 1] : -1;
+    if (/印/.test(line.slice(Math.max(0, (open >= 0 ? open : p) - 24), p))) continue; // ①
+    if (roster) { owners.add(roster); continue; } // ③ 名簿の行は X の事
+    const before = [...line.slice(0, p).matchAll(SWITCH_NAME_RE)];
+    const owner = before.length ? before[before.length - 1][0] : line.slice(p).match(SWITCH_NAME_RE)?.[0] ?? null; // ③ すぐ前の名前（前に無ければすぐ後）
+    if (owner) owners.add(owner);
+  }
+  return [...owners];
+}
+/** コードの行の中に、このスイッチの効き目が記録だけと書いた行があるか（scripts/off-backlog.ts の recordOnlyInCode） */
+export const recordOnlyFor = (line: string, sw: string): boolean => hasName(line, sw) && recordOnlyOwners(line).includes(sw);
 /** 名前の境目（PROMISE_KIND_WIDE が PROMISE_KIND_WIDE2 に当たらない） */
 export const hasName = (line: string, sw: string) => new RegExp(`(?<![A-Z0-9_])${sw}(?![A-Z0-9_])`).test(line);
 /** スイッチの段の説明に shadow がある行（off／shadow／on・=shadow・"shadow"） */
@@ -77,6 +118,20 @@ export function leafMissOf(gaps: ReadonlyArray<{ source?: string; what?: string;
   return m;
 }
 
+/** 影の比べ（本番の shadow_brain_runs・off で出して on は裏で記録）で止めた理由が台帳の blocker／next_step にあるか（2026-12-24 統括役の頼み・#1330 で初め）。
+ *  当たる形: ①「止める（…影の比べ…）」で始まる ②「影の比べで止める／止めた」 ③影の比べの数えで「近づく 0 … 遠ざかる N（N>0）」。
+ *  当てない形: 「朝の影の比べで悪化を見て all/off」（これから見る予定）・「効き目は影の比べか問題の追加で」（測り方の案）・「影の比べは続ける」だけ */
+export const shadowStopLine = (text: string): boolean => {
+  const s = String(text ?? "");
+  if (/^\s*止める（[^）]{0,80}影の比べ/.test(s) || /影の比べで止め(?:る|た)/.test(s)) return true;
+  return /影の比べ/.test(s) && /近づく\s*0[^。]{0,40}遠ざかる\s*[1-9]/.test(s);
+};
+/** 材料・土台が「足りない」と書いた行か（2026-12-24 W1・統括役の頼み）。前の網 /材料|土台|…/ は直しの種類の書き方
+ *  （「材料に1行足す」「材料を変える」「型を材料に下げる」「ブレインの判断を変える（材料）」「材料（プロンプト）は変えていない」）にも当たり、
+ *  試験が要るだけの built_off 7行を「止める」に入れていた。材料・土台はすぐ後に足りない形（が／は／に＋足りない・無い・届いていない…／不足・待ち・が先）が来る時だけ。
+ *  欄が無い・配線が無い・記録が無い・データが無い・n が足りない は前のまま（audit-off-switch-inventory.ts の offReasonOf も同じ線に写す） */
+export const MATERIAL_LACK_RE = /欄が無い|配線が無い|記録が無い|データが無い|n が足りない|(?:材料|土台)(?:の[^。、\s（）()]{1,10})?(?:が|は|に)(?:まだ)?(?:足りない|足らない|無い|ない|欠けて|届いていない|届かない|そろっていない|揃っていない|整っていない|入っていない)|(?:材料|土台)(?:不足|待ち|が先)/;
+export const materialLackLine = (text: string): boolean => MATERIAL_LACK_RE.test(String(text ?? ""));
 /** 止める理由（audit-off-switch-inventory.ts の offReasonOf と同じ線・あちらは取り込むと動くので写す） */
 export function stopReasonOf(r: Pick<OffRow, "stage" | "exam_result" | "blocker" | "next_step">): string | null {
   const ex = String(r.exam_result ?? ""), bl = String(r.blocker ?? ""), nx = String(r.next_step ?? "");
@@ -84,7 +139,8 @@ export function stopReasonOf(r: Pick<OffRow, "stage" | "exam_result" | "blocker"
   const worseN = [...ex.matchAll(/悪化\s*(\d+)/g)].map((m) => Number(m[1]));
   if (worseN.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "試験で悪化あり";
   if (/狙いの[^。]{0,30}→今 0|前 \d+\/\d+→今 0\//.test(ex)) return "狙いの問題が下がった";
-  if (/材料|土台|欄が無い|配線が無い|記録が無い|データが無い|n が足りない/.test(bl + nx) && !/悪化\s*0|合格/.test(ex)) return "材料・土台が足りない";
+  if (shadowStopLine(bl) || shadowStopLine(nx)) return "影の比べで止める";
+  if ((materialLackLine(bl) || materialLackLine(nx)) && !/悪化\s*0|合格/.test(ex)) return "材料・土台が足りない";
   return null;
 }
 
@@ -103,6 +159,8 @@ export function classifyOff(row: OffRow, ctx: OffCtx): OffVerdict {
   const v = { ...base, mark, eff, room: r.room, weight, usd, worth, leaves, prodMiss, inTable: ctx.inTable ? ctx.inTable(sw) : true };
   if (ctx.isOn(sw)) return { ...v, kind: "already_on", why: "コードの既定か上書きで on（台帳を on に直すだけ）" };
   const stop = stopReasonOf(row);
+  const roll = ctx.rollingOf?.(sw) ?? null;
+  if (roll) return { ...v, kind: "rolling", why: `段の表で ${roll}（本番で段上げの途中・悪化は見張り rollout-watch が見て下げる）${stop ? `・台帳に止める理由も: ${stop}` : ""}` };
   if (stop) return { ...v, kind: "stop", why: stop };
   const ver = ctx.verified?.[sw];
   if (ver) return { ...v, kind: ver.kind, why: `目で確かめた: ${ver.why}` };

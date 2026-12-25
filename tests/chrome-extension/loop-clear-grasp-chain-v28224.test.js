@@ -30,7 +30,7 @@ ok("rules ≥2.8.224", vge((rules.match(/AUTO_RULES_REVIEWED_UP_TO = "([^"]+)"/)
 console.log("\n■ ループチェーン（外す把握）");
 ok("1 取得完了 list_done（bulk）", /_graspCustomerLoopPhase\("list_done", "bulk_done→外す"\)/.test(ps));
 ok("2 bulk を fill と誤らない", !/_graspCustomerLoopPhase\("fill", "bulk_grasp"\)/.test(ps));
-ok("3 bulk nextMove=外す", /nextMove: "リセットで空にして次のお客さんへ"/.test(bd));
+ok("3 bulk nextMove=外す", /moveWord = bg\.nextIsTier2 \? "リセットで空にして第2希望へ" : "リセットで空にして次へ"/.test(bd) && /nextMove: moveWord/.test(bd));
 ok("4 leftover_scan で clear 段", /_graspCustomerLoopPhase\("clear", "leftover_scan"\)/.test(ps));
 // 今の形: 外しの段そのものは clear_stage:／leftover_scan で "clear"、外し完了の移行（clear_then_fill）では "fill" へ進めて把握する
 // 退役（段階1・2026-11-27）: 1つずつ外しを廃止したため確認対象外 — 5 clear_then_fill で外し→入れの移行を把握

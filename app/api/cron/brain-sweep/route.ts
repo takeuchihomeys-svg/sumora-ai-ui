@@ -18,6 +18,7 @@ import { pendingApplySummaryConversations, ensureApplyPeriodSummary } from "@/ap
 // 2026-09-29 竹内「クロードの部分、キャッシュを営業時間中温める」: 最終チェック4段・お客様の要約・次の一手の前置きもここ（対象0件の分岐）で温める
 import { tryPrefixWarms, compactPrefixWarmResults, PREFIX_WARM_QUIET_REASONS, type PrefixWarmResult } from "@/app/lib/prefix-warm-server";
 import { tryConvWarms } from "@/app/lib/cache-warm-switch-server";
+import { overLineWarmSkipNow } from "@/app/lib/llm-budget-route-server"; // 2026-12-25 作業員W1（#1679）
 import { brainSweepQueueDraftOn, shouldQueueDraftAfterSweep, type BrainDraftMeta } from "@/app/lib/brain-draft-skip";
 import { loadPostApplyBrainGate } from "@/app/lib/post-apply-brain-gate-server";
 import { loadSwitchStageCtx, enterSwitchStage, runWithSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
@@ -88,6 +89,9 @@ async function tryBrainWarm(nowMs: number): Promise<BrainWarmResult> {
   const altRouted = enabled ? willRouteAlt("brain_fresh") : false;
   const pre = decideBrainWarm({ nowMs, lastRealCallMs: null, lastWarmedMs: null, retiredMs: null, warmedTodayCount: 0, hoursJst, enabled, altRouted });
   if (!pre.warm && pre.reason !== "no_prior_call") return { warmed: false, reason: pre.reason };
+  // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物のブレインが OpenAI に回っている間は Claude の前置きを温めない（読まれない）
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) return { warmed: false, reason: "over_line_openai" };
 
   const sys = buildBrainSystemBlocks(await loadBrainSystemInputs());
   const key = brainSysKeyFull(sys);
@@ -352,7 +356,7 @@ export async function GET(req: NextRequest) {
       // 2026-09-24: 分析が0件の時だけ前置きを温める（分析が走った回はそれ自体が温め。llm_usage_logs の非同期遅れで直後に二重に温めるのも防ぐ）。
       //   失敗しても sweep を壊さない。too_soon は5分毎に出るので console ではなく cron_run_logs の result だけに残す
       const warm = await tryBrainWarm(Date.now()).catch((e): BrainWarmResult => ({ warmed: false, reason: "error:" + (e instanceof Error ? e.message : String(e)).slice(0, 200) }));
-      if (!warm.warmed && warm.reason !== "too_soon" && !warm.reason.startsWith("outside_hours_jst") && warm.reason !== "disabled") {
+      if (!warm.warmed && warm.reason !== "too_soon" && !warm.reason.startsWith("outside_hours_jst") && warm.reason !== "disabled" && warm.reason !== "over_line_openai") {
         console.log(JSON.stringify({ tag: "brain-warm:skip", reason: warm.reason, gapMinutes: warm.gapMinutes ?? null, key: warm.key ?? null }));
       }
       // 2026-09-29: 最終チェック4段・お客様の要約・次の一手の前置き（prefix-warm-server）。ブレインの温めと同じ窓（50〜58分・JST 9〜22）。

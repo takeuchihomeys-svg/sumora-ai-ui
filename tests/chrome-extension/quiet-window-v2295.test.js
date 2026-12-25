@@ -63,7 +63,7 @@ ok("一括の終わり・止める・kick の終わりで窓を外す",
   (bg.match(/_quietClear\(null, "(bulk_end|bulk_stop|kick_end)"\)/g) || []).length === 3
   || (/_quietClear\(null, "bulk_end"\)/.test(bg) && /_quietClear\(null, "kick_end"\)/.test(bg)
     && /async function _bulkClearState\(w, keepWaiters\) \{[\s\S]{0,400}_quietClear\(null, "wipe:" \+ w\)/.test(bg)
-    && /async function _bulkWipeLeftovers\(why\) \{[\s\S]*?_bulkClearState\(w/.test(bg) && /_bulkWipeLeftovers\(why \|\| "on_stop"\)/.test(bg)));
+    && /async function _bulkWipeLeftovers\(why(?:, opt)?\) \{[\s\S]*?_bulkClearState\(w/.test(bg) && /_bulkWipeLeftovers\(why \|\| "on_stop"\)/.test(bg)));
 ok("条件を入れる前に前の回のリセットを引き継いで待つ（リアプロ）", /await _waitAfterHumanReset\(_bulkAudit[\s\S]{0,300}await _waitInheritedReset\(_bulkAudit/.test(bg));
 const iPoll = bg.indexOf("async function _pollAndRunBatch() {");
 ok("_pollAndRunBatch の頭で一括中・窓の間は拾わない（アラームと poll-now の両方）", /^async function _pollAndRunBatch\(\) \{[\s\S]{0,600}if \(_manualBulkAlive \|\| _quietNow\(\)\) \{\s*_quietDefer\("poll_batch"/.test(bg.slice(iPoll)));

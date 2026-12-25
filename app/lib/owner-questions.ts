@@ -4,7 +4,10 @@
 //   kind=question（普通の質問・推奨の答えを1つ添える）／gold（この場面の正解はどれ？・試験の問題 id か見張りの番 id）／
 //   judge_check（AI の判定 line_watch_turns.verdict と竹内さんの判断の比べ）。
 //   答えたら scripts/owner-questions.ts --answer が状態を answered にして設計知見（P1・札 竹内さんの決定）を作る。
-export type OwnerQuestionKind = "question" | "gold" | "judge_check";
+// 2026-12-25 作業員W1（#1700・KB 8b4e8c53）: 制約 owner_questions_kind_chk と同じ3つ（正本は app/api/migrate-schema/route.ts の CHECK・試験 conductor-reflection.test が突き合わせる）。
+//   週の振り返りが kind='conductor_reflection' で書き、11/09〜12/21 の7回とも制約で落ちていた（問い 16行が届かず・route は ok のまま）。書く側はこの型で kind を縛る
+export const OWNER_QUESTION_KINDS = ["question", "gold", "judge_check"] as const;
+export type OwnerQuestionKind = (typeof OWNER_QUESTION_KINDS)[number];
 export type OwnerQuestionStatus = "open" | "answered" | "obsolete";
 export type OwnerQuestion = {
   id: string; kind: OwnerQuestionKind; topic: string; question: string; options: unknown; recommended: string | null; why: string | null;

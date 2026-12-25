@@ -7,6 +7,7 @@
 //   → 1日分の search_audits と、その回のお客様の地図（condition_tiers.pref_map）から、外れを3つの型で数える:
 //     ① zero          … 0件（ZERO_CONFIRMED／ZERO_UNCONFIRMED・result.property_count=0・手順の印 rows=0＝count_from_steps）
 //                        ※「前回の検索の後に新しい物件なし」（zero_confirmed:*:no_newer_than_last）は外れでない（数えない）
+//                        ※ 2026-12-25（#474）1件でも送った回・失敗で終わった回（error_kind・時間切れ・ERROR_* の札）も0件でない（isZeroRun）
 //     ② cond          … 条件違い（入れようとした条件とお客様の登録・入った値が違う札: RENT_MISMATCH・FLOOR_PLAN_DROPPED・
 //                        CONDITION_STALE・CONDITION_DRIFT（bad）・CONDITION_MISREAD）
 //     ③ pref_must     … 地図の必須・第一（must/first）の項目が、検索に入っていない（入れようとした条件に値が無い）
@@ -88,8 +89,17 @@ export function condItemOf(c: Pick<AuditCheck, "code" | "cause_key" | "severity"
 }
 
 /** 0件だったか（読めなければ false） */
-export function isZeroRun(r: Pick<MissRun, "checks" | "result" | "steps">): boolean {
+export function isZeroRun(r: Pick<MissRun, "checks" | "result" | "steps"> & Partial<Pick<MissRun, "error_kind">>): boolean {
+  // 2026-12-25 作業員W2（#474）: 1件でも送った回は0件ではない。点検の札（ZERO_*）は書いた時の決まりのまま DB に残る＝12/13〜23 の送った回の札（read_rows が送った回でも 0）を信じない
+  const sent = Number((r.result ?? {}).sent_count);
+  if (Number.isFinite(sent) && sent > 0) return false;
   const checks = r.checks ?? [];
+  // 2026-12-25 作業員W2（#474・同じ型）: 失敗で終わった回も0件ではない（結果を読み終わる前に止まった）。点検の札の決まりと揃える＝search-audit-check の結果の所は
+  //   失敗の種類（error_kind・失敗の文の推定）も結果の読み終わりの時間切れも無い時だけ0件を見る（裏が落ちた loop_lost は zero: false・「0件とは限らない」）。
+  //   下の札の無い回の代わりの読み（property_count・手順の印）は、拡張 2.8.341 から数えていない数も 0 になるので、失敗の回を0件にしていた（12/17 の idle_close の1回＝11/25〜12/24 の失敗で終わった回 2回のうち1回）
+  if (r.error_kind) return false;
+  if ((r.result ?? {}).batch_timed_out === true) return false;
+  if (checks.some((c) => String(c.code).startsWith("ERROR_") || c.code === "LOOP_LOST")) return false;
   if (checks.some((c) => c.code === "ZERO_CONFIRMED" && /:no_newer_than_last$/.test(String(c.cause_key)))) return false;
   if (checks.some((c) => c.code === "ZERO_CONFIRMED" || c.code === "ZERO_UNCONFIRMED")) return true;
   const res = r.result ?? {};

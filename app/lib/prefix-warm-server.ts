@@ -26,6 +26,7 @@ import { warmRealCallEnv } from "./brain-warm";
 import { jstDayStartMs } from "./jst-date";
 import { sumoraLlmMarks, systemFullKey } from "./llm-usage-recorder";
 import { suggestNextActionLlmEnabled } from "./next-action-unify";
+import { overLineWarmSkipNow } from "./llm-budget-route-server";
 
 export type PrefixWarmResult = {
   name: string;
@@ -195,6 +196,9 @@ export async function tryPrefixWarms(nowMs: number): Promise<PrefixWarmResult[]>
     const h = parseHoursJst(hoursJst);
     return [{ name: "*", warmed: false, reason: `outside_hours_jst(${h.start}-${h.end})` }];
   }
+  // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物が OpenAI に回っている間は Claude の前置きを温めない（温めても読まれない・その間の温め 12/10〜24 は約550回）
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) return [{ name: "*", warmed: false, reason: "over_line_openai" }];
   const targets = buildPrefixWarmTargets(await loadPrefixWarmInputs());
   // 2026-11-11 作業員2（C1）: 返信の書き手の system の温め（11/11 竹内さんの OK で既定 on・止める REPLY_WRITER_WARM=off）。温める番の時だけ本物の前置きを読む
   const pre: PrefixWarmResult[] = [];
@@ -254,7 +258,7 @@ export async function loadReplyWriterWarmTarget(nowMs: number, hoursJst: string)
 }
 
 /** cron_run_logs に残す短い形・console に出す価値の無い理由 */
-export const PREFIX_WARM_QUIET_REASONS = new Set(["too_soon", "disabled", "no_prior_call"]);
+export const PREFIX_WARM_QUIET_REASONS = new Set(["too_soon", "disabled", "no_prior_call", "over_line_openai"]);
 export function compactPrefixWarmResults(rs: PrefixWarmResult[]): Array<{ name: string; reason: string; kind?: PrefixWarmUsageKind; gapMinutes?: number | null }> {
   return rs.map((r) => ({ name: r.name, reason: r.reason, ...(r.kind ? { kind: r.kind } : {}), ...(r.gapMinutes !== undefined ? { gapMinutes: r.gapMinutes } : {}) }));
 }

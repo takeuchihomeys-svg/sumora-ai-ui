@@ -5,9 +5,12 @@
 //     aix_text_weak:aix:<種類/ピッカー>:<部分>（F の root-cause-diff の鍵と同じ形）
 //   朝は scripts/lib/aix-root-block.ts が上位5を出す
 // 実行（22時以降）: npx tsx --env-file=.env.local scripts/audit-aix-text-weak.ts [--days=30] [--write] [--list] [--self-test]
+// 2026-12-25 作業員W1（台帳 #1719・同じ型の数え）: 12/10 から晩の予定に無く止まっていた（朝の aix-root-block の行は「まだ夜の数えが無い」）＝晩の費用0の仕事に入れた。
+//   書き手の読み（messages）は .limit(20000) でも1回 1,000行で切れ、竹内さんの番が少なく数えられていた＝頁を読む。読みが落ちた晩は書かない
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { buttonOf, dice, editedParts, turnOf, weakGroups, type AixTextRow, type AixTextTurn } from "./lib/aix-text-weak";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -59,8 +62,9 @@ async function main() {
   const convs = [...new Set(rows.map((r) => r.conversation_id))];
   const writerOf = new Map<string, Array<{ at: number; w: string }>>();
   for (let i = 0; i < convs.length; i += 100) {
-    const { data } = await sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", convs.slice(i, i + 100)).neq("sender", "customer").gte("created_at", from).limit(20000);
-    for (const m of (data ?? []) as Array<{ conversation_id: string; created_at: string; staff_writer: string | null }>) {
+    const { data, error } = await fetchAllRowsResult<{ conversation_id: string; created_at: string; staff_writer: string | null }>((a, b) => sb.from("messages").select("id, conversation_id, created_at, staff_writer").in("conversation_id", convs.slice(i, i + 100)).neq("sender", "customer").gte("created_at", from).order("id").range(a, b), { label: "aix-text-weak の書き手", enabled: true });
+    if (error) { console.log(`書き手を読めない: ${error.message}＝書かない`); process.exitCode = 1; return; }
+    for (const m of data ?? []) {
       const a = writerOf.get(m.conversation_id) ?? []; a.push({ at: Date.parse(m.created_at), w: String(m.staff_writer ?? "") }); writerOf.set(m.conversation_id, a);
     }
   }

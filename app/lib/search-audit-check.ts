@@ -718,7 +718,11 @@ export function runSearchAuditChecks(a: AuditInput, nowMs: number = Date.now()):
   let zero = false;
   if (r && !r.batch_timed_out && !kind) {
     const readRows = typeof r.read_rows === "number" ? r.read_rows : null;
-    zero = readRows === 0 || (readRows == null && r.property_count === 0 && r.sendable_rows == null);
+    // 2026-12-25 作業員W2（台帳 #474・本番の search_audits を読んで）: 物件を1件でも送った回は0件ではない。
+    //   12/09 の拡張 2.8.341（件数を必ず数に）から、リアプロの read_rows は送った回でも 0（読んだ行の数え readCount が今の送り方で増えない）。
+    //   12/13〜12/23 の自動の回で、送った 1〜25件の9回が全部「0件（検索できていたか確かめられない）」（bad）になり、見張りが6回「0件の疑い」で広げてを止めていた
+    const sentAny = typeof r.sent_count === "number" && r.sent_count > 0;
+    zero = !sentAny && (readRows === 0 || (readRows == null && r.property_count === 0 && r.sendable_rows == null));
     const uo = r.stopped_at_last_search ?? null;
     if (uo) {
       // 2026-09-30 v2.5.43 更新日順で前回の検索より古い行で止めた（止めた行・前回の時刻）。止めた事そのものは異常ではない（ok）

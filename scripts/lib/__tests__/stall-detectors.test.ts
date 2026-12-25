@@ -1,11 +1,14 @@
 // scripts/lib/__tests__/stall-detectors.test.ts — 型で数える止まりの見張りと、赤い行を台帳に入れる計画（KB ec8cb2ad・c6a9eb08・12/23 の実物で）
 //   実行: npx tsx scripts/lib/__tests__/stall-detectors.test.ts
 import assert from "node:assert/strict";
-import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, type CronRun, type LedgerRow } from "../stall-detectors";
+import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, sectionFailsOfLines, sectionFailStreak, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
+import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
+import { needsSameHourProbe, sameHourProbeWindows } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -51,6 +54,39 @@ t("昨日が14日の3番目に多い日の半分を下回る＝落ちた形が�
 });
 t("8日分に足りなければ判断しない", () => assert.equal(metricsFlow([{ day: "a", rows: 1 }]), null));
 
+// ── 朝の報告の竹内さんの番の物差しが読める数か（12/24 W1・#1600・統括役の決め「n<10 の日が3日続いたら赤」）──
+t("12/24 の実物: 文が3日続けて0番・両方の行なし＝読めない組・一手は窓（growth:combo）で読める", () => {
+  const days: Array<{ day: string; n: Record<string, number | null> }> = [
+    { day: "2026-12-23", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
+    { day: "2026-12-22", n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": 23 } },
+    { day: "2026-12-21", n: { reply_match: 0 } },
+    { day: "2026-12-10", n: { reply_match: 13 } },
+  ];
+  const r = lowNStreak(days)!;
+  assert.deepEqual(r.days, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+  assert.deepEqual(r.low.map((x) => x.measure), ["文", "両方"]);
+  assert.deepEqual(r.best["一手"], [23, 23, 0]);
+});
+t("窓が n≥10 なら1日の値が0番でも読める", () => {
+  const d = (day: string) => ({ day, n: { reply_match: 0, aix_first_match: 0, "owner_model:takeuchi_turn:text": 37, "owner_model:takeuchi_turn:move": 23, "owner_model:takeuchi_turn": 18 } });
+  assert.equal(lowNStreak([d("2026-12-26"), d("2026-12-25"), d("2026-12-24")])!.low.length, 0);
+});
+t("3日のうち1日でも読めれば続いていない・日は新しい順に直す・null は0", () => {
+  const r = lowNStreak([{ day: "2026-12-21", n: { reply_match: 12 } }, { day: "2026-12-23", n: { reply_match: 3 } }, { day: "2026-12-22", n: { reply_match: null } }], { 文: ["reply_match"] })!;
+  assert.deepEqual(r.days, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+  assert.equal(r.low.length, 0);
+  assert.deepEqual(r.best["文"], [3, 0, 12]);
+});
+t("物差しのある日が3日に足りなければ判断しない・線と日数は変えられる", () => {
+  assert.equal(lowNStreak([{ day: "a", n: {} }, { day: "b", n: {} }]), null);
+  assert.equal(lowNStreak([{ day: "b", n: { x: 5 } }, { day: "a", n: { x: 5 } }], { x: ["x"] }, { min: 5, streak: 2 })!.low.length, 0);
+  assert.equal(lowNStreak([{ day: "b", n: { x: 4 } }, { day: "a", n: { x: 4 } }], { x: ["x"] }, { min: 5, streak: 2 })!.low.length, 1);
+});
+t("組は朝の報告の3つ（文・一手・両方）で、14日の窓の物差しを含む", () => {
+  assert.deepEqual(Object.keys(OWNER_TURN_MEASURES), ["文", "一手", "両方"]);
+  assert.ok(OWNER_TURN_MEASURES["文"].includes("owner_model:takeuchi_turn:text") && OWNER_TURN_MEASURES["一手"].includes("growth:combo:本当の一致") && OWNER_TURN_MEASURES["両方"].includes("owner_model:takeuchi_turn"));
+});
+
 // ── 繰り返す仕事 ──
 const every = (n: number, gapMs: number, lastAgoMs: number, ok = true): CronRun[] => Array.from({ length: n }, (_, i) => ({ at: iso(NOW - lastAgoMs - i * gapMs), ok }));
 t("毎分の仕事（60回が1時間）: 2時間止まれば止まり・30分なら動いている", () => {
@@ -66,6 +102,24 @@ t("夜だけ3回まとめて回る仕事を、昼に止まりと数えない・2
   const nightly = (days: number, skipLatestDays = 0): CronRun[] => Array.from({ length: days }, (_, d) => [16, 17, 18].map((h) => ({ at: iso(Date.parse("2026-12-22T00:00:00Z") - (d + skipLatestDays) * D + h * H), ok: true }))).flat();
   assert.equal(cronCadence(nightly(20), NOW).state, "ok"); // 最後は 12/23 03:00 JST＝11時間前
   assert.equal(cronCadence(nightly(20, 2), NOW).state, "stale"); // 最後が2日前の晩
+});
+t("実物: keep-warm（込む時だけ昼に10分ごと・60回が昼の10時間）は、前の3日の同じ時刻に回っていなければ夜の静けさを止まりと数えない", () => {
+  // 12/24 11:00〜20:50 JST に10分ごと（UTC 02:00〜11:50）・今は 12/25 01:10 JST（UTC 12/24 16:10）＝最後から4時間20分（12/25 の流れの点検の誤った赤）
+  const now = Date.parse("2026-12-24T16:10:00Z");
+  const runs: CronRun[] = Array.from({ length: 60 }, (_, i) => ({ at: iso(Date.parse("2026-12-24T11:50:00Z") - i * 10 * 60_000), ok: true }));
+  assert.equal(needsSameHourProbe(runs), true);
+  assert.equal(cronCadence(runs, now, { sameHourDays: 0 }).state, "ok");
+  assert.equal(cronCadence(runs, now, { sameHourDays: 1 }).state, "ok");
+  assert.equal(cronCadence(runs, now, { sameHourDays: 2 }).state, "stale"); // 前の晩も同じ時刻に回っていた＝本当の止まり
+  assert.equal(cronCadence(runs, now).state, "stale"); // 数えていない時は今まで通り（止まりを見逃さない側）
+  assert.equal(cronCadence(runs, Date.parse("2026-12-25T14:00:00Z"), { sameHourDays: 0 }).state, "stale"); // 静かでも26時間を超えたら止まり
+});
+t("同じ時刻の窓を読むのは、60回が20時間に収まる仕事だけ・窓は前の日から ±1時間", () => {
+  assert.equal(needsSameHourProbe(every(60, D, 3 * H)), false); // 毎日の仕事は今まで通り日で見る
+  assert.equal(needsSameHourProbe(every(2, 60_000, 0)), false);
+  const w = sameHourProbeWindows(Date.parse("2026-12-24T16:10:00Z"), 3);
+  assert.deepEqual(w[0], { from: "2026-12-23T15:10:00.000Z", to: "2026-12-23T17:10:00.000Z" });
+  assert.equal(w.length, 3); assert.equal(w[2].from, "2026-12-21T15:10:00.000Z");
 });
 t("実物: situation-grasp（毎日）が 12/12 22:17 で止まり11日＝止まり", () => {
   const runs = Array.from({ length: 12 }, (_, i) => ({ at: iso(Date.parse("2026-12-12T13:17:00Z") - i * D), ok: true }));
@@ -127,12 +181,21 @@ t("赤で開いた行が無い物を作る・題は毎朝の自己改善と同�
 });
 t("赤で開いた行があれば作らない・触れない（更新の時刻を動かさない）", () => {
   const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "building" }], must);
-  assert.deepEqual(p, { create: [], close: [] });
+  assert.deepEqual(p, { create: [], close: [], linked: [] });
 });
 t("緑に戻ったら開いた行を done で閉じる・？の時は閉じない", () => {
   const ledger = [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "todo" }, { id: 11, title: `${FLOW_LEDGER_PREFIX}行 c`, stage: "todo" }];
   const p = planFlowLedger([res("a", "ok"), res("c", "unknown")], ledger, must);
   assert.deepEqual(p.close.map((c) => [c.ledgerId, c.stage]), [[10, "done"]]);
+});
+// 12/24 W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時
+t("赤で数を作る作業の行が開いていれば作らずに結ぶ・閉じていれば・読めなければ今まで通り作る・緑でもその行は閉じない", () => {
+  const r = { ...res("a", "bad"), ledgerItem: 1588 };
+  assert.deepEqual(planFlowLedger([r], [{ id: 1588, title: "判断に使えない試験を積む前に止める", stage: "building" }], must), { create: [], close: [], linked: [{ flowId: "a", ledgerId: 1588 }] });
+  assert.equal(planFlowLedger([r], [{ id: 1588, title: "x", stage: "done" }], must).create.length, 1);
+  assert.equal(planFlowLedger([r], [], must).create.length, 1);
+  assert.deepEqual(planFlowLedger([{ ...r, state: "ok" }], [{ id: 1588, title: "x", stage: "building" }], must).close, [], "題が流れの点検の物でない行は閉じない");
+  assert.deepEqual(planFlowLedger([r], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "todo" }, { id: 1588, title: "x", stage: "building" }], must), { create: [], close: [], linked: [] }, "流れの点検の行が開いていればそのまま");
 });
 t("閉じた後にまた赤＝新しい行（再発が見える）", () => {
   const p = planFlowLedger([res("a", "bad")], [{ id: 10, title: `${FLOW_LEDGER_PREFIX}行 a`, stage: "done" }], must);
@@ -204,5 +267,55 @@ t("道具の dropped の --note は理由の欄に写り、点検は理由あり
   assert.equal(stopReasonBlocker("todo", "拾い直し", "", null), null);
   assert.equal(stopReasonBlocker("waiting_owner", "確認事項 f447b972 で竹内さんに確認", "", null), "確認事項 f447b972 で竹内さんに確認");
   assert.equal(stopReasonBlocker("blocked", "  ", "", null), null);
+});
+// 12/24 W2（#1625）: 毎朝の自己改善の節の落ち（self-improve の catch が出す行の形は実物から）
+t("落ちた節の名前を行から拾う（「- 名前: 失敗（」「読めない（」「止まった（」・🔴・字下げ・### 芯:）", () => {
+  const lines = [
+    "# 自己改善の統括 毎朝の1枚（2026-12-23 の分）", "### 試験（前の24時間に走った回・exam_runs）", "- 本 1・費用 $2.29（回の記録の額＝照らし）・確かな悪化のあった本 0",
+    "- 条件の読み残し: 失敗（statement timeout）", "- 🔴 Vercel の今月: 読めない（vercel usage が 401）", "  - 受け持ち表の抜け: 失敗（ENOENT）",
+    "### 芯: 仕組みの点検（止まった: timeout）", "- 学びの葉の印: 止まった（読めない）", "- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（x）",
+    "- 条件の読み残し: 失敗（2回目）", "- 試験の費用（昨日・実際）: $0.37（回の記録を読めない＝判断に使えた回は出せない）", "- 台帳が読めない: permission denied", "- ⚠ 試験の効率の数が古い（12-21）",
+  ];
+  assert.deepEqual(sectionFailsOfLines(lines), ["条件の読み残し", "Vercel の今月", "受け持ち表の抜け", "仕組みの点検", "学びの葉の印", "AIX のボタン・ピッカー（竹内さん vs ブレイン）"]);
+  assert.deepEqual(sectionFailsOfLines(["- API の費用（昨日・控えの差）: 合計 $17.99", "### API の費用（控え quality_daily の budget:month_sums）"]), []);
+});
+t("2回続けて落ちた節だけ（新しい順に並べ直す・残していない回は数えない・2回に足りなければ判定しない）", () => {
+  const runs = [
+    { at: "2026-12-23T21:30:00Z", fails: ["API の使用額を読めない", "晩の空き枠を出せない"] },
+    { at: "2026-12-24T21:30:00Z", fails: ["API の使用額を読めない"] },
+    { at: "2026-12-22T21:30:00Z", fails: null },
+  ];
+  const s = sectionFailStreak(runs, 2);
+  assert.deepEqual(s.names, ["API の使用額を読めない"]);
+  assert.equal(s.measured, 2);
+  assert.equal(s.lastAt, "2026-12-24T21:30:00Z");
+  assert.equal(s.lastFails, 1);
+  assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: null }], 2), { names: [], measured: 1, lastAt: "2026-12-24T21:30:00Z", lastFails: 1 });
+  assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: [] }], 2).names, []);
+});
+// ── 今の作業員と最後の動き（2026-12-25 作業員W1・台帳 #1701 (ii)・統括役 12/25 10:07: 名は normalizeActor で1つに） ──
+t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・最後の動きは work_log と台帳の新しい方・統括役は数えない・台帳だけの名は数えない", () => {
+  const lr = (id: number, owner: string, ageH: number, stage = "building"): LedgerRow => ({ id, stage, priority: 1, owner, updatedAt: iso(NOW - ageH * H), title: `作り物 ${id}` });
+  const recent = [
+    { actor: "作業員W1", created_at: iso(NOW - 5 * H) }, { actor: "作業員W1", created_at: iso(NOW - 1 * H) }, { actor: "作業員W1", created_at: iso(NOW - 9 * H) },
+    { actor: "W2", created_at: iso(NOW - 8 * H) }, { actor: "作業員 W2", created_at: iso(NOW - 30 * H) },
+    { actor: "統括役（棚卸し）", created_at: iso(NOW - 0.5 * H) }, { actor: "session", created_at: iso(NOW - 2 * H) },
+  ];
+  const ledger = [lr(1, "W1", 20), lr(2, "作業員W1", 3, "testing"), lr(3, "作業員W2", 7), lr(4, "統括役", 1), lr(5, "作業員A", 0.2), lr(6, "作業員W1・統括役", 40), lr(7, "作業員W2", 0.1, "waiting_owner")];
+  const w = workersOf(recent, ledger);
+  assert.deepEqual(w, [
+    { name: "作業員W1", building: 3, lastMoveAt: iso(NOW - 1 * H) }, // 「W1」「作業員W1」「作業員W1・統括役」の3行・work_log の 1時間前が台帳の 3時間前より新しい
+    { name: "作業員W2", building: 1, lastMoveAt: iso(NOW - 7 * H) }, // work_log は「W2」「作業員 W2」の 8時間前が一番新しい・台帳の 7時間前の方が新しい・waiting_owner は数えない
+  ]);
+  // 自己点検: 前の完全一致（台帳の持ち主＝work_log の名の文字そのまま・統括役のある欄は行ごと外す）だと「W1」の行と「W2」の名を落とす
+  const exact = (rs: typeof recent, ls: LedgerRow[]) => {
+    const active = new Set(rs.map((r) => String(r.actor)));
+    const mine = ls.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
+    return [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort().map((name) => ({ name, building: mine.filter((r) => r.owner === name).length }));
+  };
+  assert.deepEqual(exact(recent, ledger), [{ name: "作業員W1", building: 1 }], "作り物が前の不具合（W1 の行・W2 の名が落ちる）を再現する");
+  assert.deepEqual(workersOf([], ledger), [], "3日に work_log の無い名は台帳に行があっても数えない（12/23 の作業員A）");
+  assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: null }, { actor: "作業員W1", created_at: "壊れた時刻" }], [lr(1, "作業員W1", 2)]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - 2 * H) }], "時刻の読めない行は今いる印だけ（最後の動きは台帳）");
+  assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: iso(NOW - H) }], [{ ...lr(1, "作業員W1", 2), updatedAt: "" }]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - H) }], "台帳の更新の時刻が空でも work_log の時刻");
 });
 console.log(`stall-detectors: ${ok} ok`);

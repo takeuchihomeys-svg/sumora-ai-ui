@@ -77,7 +77,7 @@ export function lineSecondStationsOf(raw: string, idx: StationTokenIndex): { sta
 
 // 「蒲生4丁目」と「蒲生四丁目」は同じ駅（監査 06db94a8）
 const KANJI_DIGIT = "〇一二三四五六七八九";
-const key = (s: string) => { const x = String(s ?? "").replace(/(d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
+const key = (s: string) => { const x = String(s ?? "").replace(/(\d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
 const uniqPush = (xs: string[], x: string) => { if (x && !xs.includes(x)) xs.push(x); };
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 
@@ -211,7 +211,7 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   if (from === "adjacent") for (const s of stationOnlyArea(t, kinds) ?? []) firstKeys.add(key(s));
   // お客様が書いた語そのもの（駅の表で読めなかった「蒲生4丁目」も）は第一＝第二に入れない（監査 06db94a8）
   //   順の言い方（「第二希望: 吹田駅」）の時は書いた語に第二の場所も入るので、駅だけで書いた人（前後1駅）の時だけ
-  if (from === "adjacent") for (const p of t.split(/[、,，・/／s()（）.]+/)) { const w = p.replace(/駅$/, "").trim(); if (w) firstKeys.add(key(w)); }
+  if (from === "adjacent") for (const p of t.split(/[、,，・/／\s()（）.]+/)) { const w = p.replace(/駅$/, "").trim(); if (w) firstKeys.add(key(w)); }
   const stations = st.filter((s) => !firstKeys.has(key(s)));
   const wards = wd.filter((w) => !firstWards.has(w));
   if (!stations.length && !wards.length) return null;

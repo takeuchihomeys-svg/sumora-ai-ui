@@ -6,6 +6,14 @@
 //   ③ 上位の型が台帳「材料に下げる: <鍵>」「AIX の根本: <鍵>」の行になったか・その行の段（案→試験→段上げ→直った）。7日動いていない行は赤
 //   ④ 直した型（段が on／done）の件数が段上げの後に減ったか（効き目）。7日たって減っていなければ「効いていない直し」で赤
 //   晩の鍵（nightKeyOf と同じ・JST の日付を12時で切る）。朝に読む「昨夜」は nightKeyOf(今−12時間)。
+// 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「作ったまま止まる形」KB b8320f9a）:
+//   D の晩の台本は5本とも晩の予定に無く、12/10 から1行も書いていなかった（①の赤は 12/11 から出ていたが、朝の報告が 12/14〜22 に走らず・走った朝も直す人がいなかった）。
+//   台本は晩の費用0の仕事に入れた（scripts/lib/exam-night-jobs.ts qualityChainNightSteps）。ここで足した物:
+//   ・① に同じ型の残り2本（AIX の文が弱いボタン aix_text_weak・下書きの頭のかしこまり opener）
+//   ・読みの切れの直し: root_layer は1晩 58行あり .limit(50) で昨夜の行が落ちうる／brain_dir_loss・aix_root は .limit(3000/4000) でも 1,000行で切れる／
+//     印の3つを .limit(12) で取ると、毎晩書く F の印だけで埋まり止まった D の印が「印なし」に見える＝全部 fetchAllRowsResult で頁を読む（③④は value だけ使う＝detail は印の行だけ読む）
+//   ・③ の台帳の受け持ち: W 行（W14）の行は往復の型つきの鍵（W14:CR_ANY）も受け持つ（12/24 に W01〜W32 の行がある・同じ直しを2行にしない）。台帳の口も同じ決まり（planLedgerAdds）
+//   ・赤の種類（items の kind）と、晩ごとの赤の続き（chainRedStreak）＝流れの点検の2行（晩の数え・台帳）が「3晩続いたら赤」で読む（台帳に1行・同じ題は1行は flow-ledger-sync）
 import { fetchAllRowsResult } from "./fetch-all-rows";
 export type QRow = { day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> | null };
 export type LedRow = { id: number; title: string; stage: string; updated_at: string | null; created_at: string | null };
@@ -13,6 +21,7 @@ export type LedEvent = { item_id: number; at: string; to_stage: string | null };
 
 export const nightKeyOf = (ms: number) => new Date(ms + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10);
 const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const H_MS = 3_600_000, D_MS = 86_400_000;
 
 /** 点検する夜の台本（metric の頭） */
 export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp }> = [
@@ -20,22 +29,62 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   { name: "brain-dir-loss", owner: "D", re: /^brain_dir_loss:/ },
   { name: "AIX のボタン比べ", owner: "D", re: /^aix_match:all$/ },
   { name: "fc-health", owner: "D", re: /^fc_health:/ },
+  // 2026-12-25 作業員W1（#1719・同じ型の数え）: 同じ 12/10 の D の晩の台本の残り2本（どちらも 12/10 から止まっていた・aix_text_weak は朝の aix-root-block が読む）
+  { name: "AIX の文が弱いボタン", owner: "D", re: /^aix_text_weak:/ },
+  { name: "下書きの頭のかしこまり", owner: "D", re: /^opener:/ },
+  // 2026-12-25 作業員W1（#1729 A）: 行き過ぎの見張り（scripts/aix-miss-layers.ts --write・朝は aix-root-block が読む・記録だけ）
+  { name: "AIX の順番の行き過ぎ", owner: "W1", re: /^aix_flip:/ },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
 const STAGE_JA: Record<string, string> = { todo: "案", building: "作っている", built_off: "試験待ち", testing: "試験中", passed: "試験済み", on: "段上げ済み", done: "直った", blocked: "止まっている", waiting_owner: "竹内さん待ち", dropped: "やめた" };
 
-export type Health = { line: string; reds: string[] };
+// ─── 台帳の口（audit-brain-direction-loss・audit-aix-takeuchi-root の --ledger と ③ が同じ決まりで読む）──────────
+/** ③ が見る上位の型の数（直近の晩・5件以上） */
+export const LEDGER_TOP_CHECK = 5;
+/** 台帳の口の1晩の上限（--ledger-max の既定）。止まっていた間の分を一度に足しすぎない。③ の上位5より小さいと、上限で次の晩に回した型が ③ で赤になる＝同じ数にする */
+export const QUALITY_CHAIN_LEDGER_MAX = LEDGER_TOP_CHECK;
+/** 台帳の口の持ち主の既定（--ledger-owner）。12/10 は作業員D（もういない＝誰も拾わない）→ 割り振る統括役 */
+export const QUALITY_CHAIN_LEDGER_OWNER = "統括役";
+/** --ledger-max の値（0 以上の整数・読めなければ既定） */
+export function ledgerMaxArg(raw: string | null | undefined): number {
+  const s = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s)) return QUALITY_CHAIN_LEDGER_MAX;
+  return Number(s);
+}
+/** 台帳の行がその型を受け持つか: 同じ鍵の行、または往復の型つきの方向の鍵（W14:CR_ANY）なら W 行（W14）の行 */
+export function ledgerKeyCovered(have: ReadonlySet<string>, key: string): boolean {
+  if (have.has(key)) return true;
+  const m = /^(W\d{2}):./.exec(key);
+  return !!m && have.has(m[1]);
+}
+/** 台帳に足す案（純関数）: 受け持つ行がある型は足さない・残りを件数の多い順に上限まで（足した鍵はその後の受け持ちに入る）・上限の外は次の晩へ */
+export function planLedgerAdds<T extends { key: string; n: number }>(cands: ReadonlyArray<T>, have: ReadonlySet<string>, max: number, covers: (have: ReadonlySet<string>, key: string) => boolean = ledgerKeyCovered): { add: T[]; covered: T[]; deferred: T[] } {
+  const h = new Set(have);
+  const lim = Math.max(0, Math.floor(Number.isFinite(max) ? max : 0));
+  const add: T[] = [], covered: T[] = [], deferred: T[] = [];
+  for (const c of [...cands].sort((a, b) => b.n - a.n)) {
+    if (covers(h, c.key)) covered.push(c);
+    else if (add.length < lim) { add.push(c); h.add(c.key); }
+    else deferred.push(c);
+  }
+  return { add, covered, deferred };
+}
+
+/** 赤の種類: 晩の台本が書いていない（job）・遡りが止まった（back）・台帳の行が動かない／上位の型に行が無い（ledger）・段上げした直しが効いていない（effect） */
+export type ChainRedKind = "job" | "back" | "ledger" | "effect";
+export type Health = { line: string; reds: string[]; items: Array<{ kind: ChainRedKind; text: string }> };
 
 /** 純関数: 行・台帳・出来事 → 1行と赤 */
 export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow>, ev: ReadonlyArray<LedEvent>, nowMs: number): Health {
   const night = nightKeyOf(nowMs - 12 * 3_600_000);
   const okDays = new Set([night, addDay(night, 1)]);
-  const reds: string[] = [];
+  const items: Health["items"] = [];
+  const red = (kind: ChainRedKind, text: string) => items.push({ kind, text });
   const parts: string[] = [];
   // ① 書いたか
   const wrote = NIGHT_JOBS.map((j) => ({ j, n: rows.filter((r) => okDays.has(r.day) && j.re.test(r.metric)).length }));
-  for (const w of wrote) if (!w.n) reds.push(`🔴 ${w.j.name}（${w.j.owner}）が昨夜（${night}）quality_daily に書いていない`);
+  for (const w of wrote) if (!w.n) red("job", `🔴 ${w.j.name}（${w.j.owner}）が昨夜（${night}）quality_daily に書いていない`);
   parts.push(`昨夜の書き ${wrote.filter((w) => w.n).length}/${wrote.length}`);
   // ② 遡り
   // 2026-12-11 作業員C（12/11 朝の 🔴「遡り D 返信…前の晩（2026-12-10）から進んでいない」は数え違い）: 読みの b（brain_dir_loss:%）・a（root_layer:%）と
@@ -48,8 +97,8 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
     if (a.detail?.done) { back.push(`${name} 済み`); continue; }
     const oldest = (r: QRow) => (typeof r.detail?.oldest === "string" ? Date.parse(r.detail.oldest as string) : NaN);
     const moved = b ? (metric === "root_layer:progress" ? (a.value ?? 0) > (b.value ?? 0) : oldest(a) < oldest(b)) : true;
-    if (!okDays.has(a.day)) { reds.push(`🔴 遡り ${name}（${metric}）が昨夜書かれていない（最後 ${a.day}）`); back.push(`${name} 止まり`); }
-    else if (!moved) { reds.push(`🔴 遡り ${name}（${metric}）が前の晩（${b!.day}）から進んでいない`); back.push(`${name} 進まず`); }
+    if (!okDays.has(a.day)) { red("back", `🔴 遡り ${name}（${metric}）が昨夜書かれていない（最後 ${a.day}）`); back.push(`${name} 止まり`); }
+    else if (!moved) { red("back", `🔴 遡り ${name}（${metric}）が前の晩（${b!.day}）から進んでいない`); back.push(`${name} 進まず`); }
     else back.push(`${name} ${String(a.detail?.oldest ?? "").slice(0, 10) || `${a.value}日前`}まで`);
   }
   parts.push(`遡り ${back.join("・")}`);
@@ -57,7 +106,7 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
   const mine = led.filter((l) => LEDGER_HEADS.some((h) => l.title.startsWith(h)));
   const lastMove = (l: LedRow) => Math.max(Date.parse(l.updated_at ?? l.created_at ?? "") || 0, ...ev.filter((e) => e.item_id === l.id).map((e) => Date.parse(e.at) || 0));
   const stale = mine.filter((l) => ACTIVE.has(l.stage) && nowMs - lastMove(l) > 7 * 86_400_000);
-  for (const l of stale.slice(0, 5)) reds.push(`🔴 台帳 #${l.id}「${l.title.slice(0, 50)}」が${STAGE_JA[l.stage] ?? l.stage}のまま7日動いていない`);
+  for (const l of stale.slice(0, 5)) red("ledger", `🔴 台帳 #${l.id}「${l.title.slice(0, 50)}」が${STAGE_JA[l.stage] ?? l.stage}のまま7日動いていない`);
   const byStage = new Map<string, number>(); for (const l of mine) byStage.set(STAGE_JA[l.stage] ?? l.stage, (byStage.get(STAGE_JA[l.stage] ?? l.stage) ?? 0) + 1);
   parts.push(`台帳 ${mine.length}行（${[...byStage].map(([k, n]) => `${k} ${n}`).join("・") || "—"}）`);
   // 上位の型（直近の晩・5件以上）が台帳の行になっていない
@@ -68,9 +117,9 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
   const tops = [
     ...rows.filter((r) => r.day === dDay && r.scope === "all" && r.metric.startsWith("brain_dir_loss:by:")).map((r) => ({ key: r.metric.slice(18), n: r.value ?? 0 })),
     ...rows.filter((r) => r.day === aDay && r.scope === "takeuchi" && /^aix_root:(material|override|old_data|screen):/.test(r.metric)).map((r) => ({ key: r.metric.replace(/^aix_root:[a-z_]+:/, ""), n: r.value ?? 0 })),
-  ].filter((x) => x.n >= 5 && !/^(?:brain|none)(?::|$)/.test(x.key)).sort((a, b) => b.n - a.n).slice(0, 5);
-  const unled = tops.filter((x) => !ledKeys.has(x.key));
-  for (const x of unled) reds.push(`🔴 上位の型 ${x.key}（${x.n}件）が台帳の行になっていない（--ledger が回っていない？）`);
+  ].filter((x) => x.n >= 5 && !/^(?:brain|none)(?::|$)/.test(x.key)).sort((a, b) => b.n - a.n).slice(0, LEDGER_TOP_CHECK);
+  const unled = tops.filter((x) => !ledgerKeyCovered(ledKeys, x.key));
+  for (const x of unled) red("ledger", `🔴 上位の型 ${x.key}（${x.n}件）が台帳の行になっていない（--ledger が回っていない？）`);
   // ④ 効き目: 段が on／done の行の型の件数が段上げの前より減ったか（7日たってから見る）
   const noEffect: string[] = [];
   for (const l of mine.filter((x) => x.stage === "on" || x.stage === "done")) {
@@ -78,38 +127,131 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
     const onAt = ev.filter((e) => e.item_id === l.id && (e.to_stage === "on" || e.to_stage === "done")).map((e) => Date.parse(e.at)).sort((a, b) => a - b)[0];
     if (!onAt || nowMs - onAt < 7 * 86_400_000) continue;
     const onNight = nightKeyOf(onAt);
-    const series = rows.filter((r) => (r.metric === `brain_dir_loss:by:${key}` && r.scope === "all") || (r.scope === "takeuchi" && r.metric.endsWith(`:${key}`) && r.metric.startsWith("aix_root:")));
-    const before = series.filter((r) => r.day <= onNight).sort((a, b) => b.day.localeCompare(a.day))[0];
-    const after = series.filter((r) => r.day > onNight).sort((a, b) => b.day.localeCompare(a.day))[0];
-    if (before && after && (after.value ?? 0) >= (before.value ?? 0)) noEffect.push(`${key} ${before.value}→${after.value}`);
+    // 2026-12-25 作業員W1（#1719）: W 行（W14）の台帳は往復の型つきの鍵（W14:CR_ANY ほか）の数の和で見る。数えは鍵ごとの行しか書かない＝12/24 に足した W01〜W32 の行は
+    //   段上げしても効き目の数が無く「効き目 赤なし」に見えた（静かに素通り）。同じ行（日・metric・scope）は1つに数える
+    const base = /^W\d{2}$/.test(key);
+    const isSeries = (r: QRow) => (r.scope === "all" && (r.metric === `brain_dir_loss:by:${key}` || (base && r.metric.startsWith(`brain_dir_loss:by:${key}:`)))) || (r.scope === "takeuchi" && r.metric.endsWith(`:${key}`) && r.metric.startsWith("aix_root:"));
+    const one = new Map<string, QRow>();
+    for (const r of rows) if (isSeries(r)) one.set(`${r.day}|${r.metric}|${r.scope}`, r);
+    const byDay = new Map<string, number>();
+    for (const r of one.values()) byDay.set(r.day, (byDay.get(r.day) ?? 0) + (r.value ?? 0));
+    const days = [...byDay.keys()].sort().reverse();
+    const bDay = days.find((d) => d <= onNight), aDay = days.find((d) => d > onNight);
+    if (bDay && aDay && (byDay.get(aDay) ?? 0) >= (byDay.get(bDay) ?? 0)) noEffect.push(`${key} ${byDay.get(bDay)}→${byDay.get(aDay)}`);
   }
-  for (const x of noEffect) reds.push(`🔴 効いていない直し: ${x}（段上げから7日以上・30日の件数が減っていない）`);
+  for (const x of noEffect) red("effect", `🔴 効いていない直し: ${x}（段上げから7日以上・30日の件数が減っていない）`);
   parts.push(`効き目 ${noEffect.length ? `効いていない ${noEffect.length}` : "赤なし"}`);
-  return { line: `- 質の仕組みが回ったか（${night} の晩）: ${reds.length ? `🔴 ${reds.length}` : "✓"}・${parts.join("・")}`, reds };
+  const reds = items.map((x) => x.text);
+  return { line: `- 質の仕組みが回ったか（${night} の晩）: ${reds.length ? `🔴 ${reds.length}` : "✓"}・${parts.join("・")}`, reds, items };
 }
 
-/** self-improve から呼ぶ（軽い読み: 直近40日の該当 metric・台帳の該当行・その出来事） */
-export async function qualityChainHealth(sb: { from: (t: string) => any }, nowMs = Date.now()): Promise<Health> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const since = new Date(nowMs - 40 * 86_400_000).toISOString().slice(0, 10);
-  const recent = new Date(nowMs - 3 * 86_400_000).toISOString().slice(0, 10);
-  const q = () => sb.from("quality_daily").select("day,metric,scope,value,n,detail");
-  const [a, b, c, d, e, f, g1, g2] = await Promise.all([
-    q().like("metric", "root\\_layer:%").gte("day", recent).limit(50),
-    q().like("metric", "brain\\_dir\\_loss:%").gte("day", since).limit(3000),
-    q().like("metric", "aix\\_root:%").eq("scope", "takeuchi").gte("day", since).limit(4000),
-    q().eq("metric", "aix_match:all").gte("day", recent).limit(20),
-    q().like("metric", "fc\\_health:%").gte("day", recent).limit(20),
-    q().in("metric", ["root_layer:progress", "brain_dir_loss:cursor", "aix_root:progress"]).order("day", { ascending: false }).limit(12),
-    sb.from("work_items").select("id,title,stage,updated_at,created_at").like("title", `${LEDGER_HEADS[0]}%`).limit(500),
-    sb.from("work_items").select("id,title,stage,updated_at,created_at").like("title", `${LEDGER_HEADS[1]}%`).limit(500),
-  ]);
-  const rows = [a, b, c, d, e, f].flatMap((x) => (x.data ?? []) as QRow[]);
+// ─── 晩ごとの赤の続き（流れの点検が読む）──────────────────────────────────────
+/** 朝の点検の基準の時刻＝JST 7:00（朝の self-improve の頃）の nowMs 以前で一番新しい物。晩の鎖（22:05〜）の途中に読んでも、まだ終わっていない晩を「書いていない」と取らない */
+export function chainRefMs(nowMs: number): number {
+  const jst = nowMs + 9 * H_MS;
+  let ref = Math.floor(jst / D_MS) * D_MS + 7 * H_MS;
+  if (ref > jst) ref -= D_MS;
+  return ref - 9 * H_MS;
+}
+/** 赤が何晩続いたら流れの点検の赤にするか（統括役 12/25 08:05「3日続いたら台帳に1行」） */
+export const CHAIN_RED_NIGHTS = 3;
+export type ChainNight = { night: string; items: Health["items"] };
+/** 晩ごとの赤（純関数）: 基準の朝から1日ずつ戻り、その朝に見えていた行（day ≦ 晩＋1）だけで chainHealth を当てる（新しい晩が先頭） */
+export function chainNights(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow>, ev: ReadonlyArray<LedEvent>, nowMs: number, maxNights = 7): ChainNight[] {
+  const ref = chainRefMs(nowMs);
+  const out: ChainNight[] = [];
+  for (let i = 0; i < Math.max(1, maxNights); i++) {
+    const at = ref - i * D_MS;
+    const night = nightKeyOf(at - 12 * H_MS);
+    const lim = addDay(night, 1);
+    out.push({ night, items: chainHealth(rows.filter((r) => r.day <= lim), led, ev, at).items });
+  }
+  return out;
+}
+/** 種類（kinds）の赤が新しい晩から何晩続いたか（読んだ晩を全部続けば nights.length） */
+export function redStreakOf(nights: ReadonlyArray<ChainNight>, kinds: ReadonlyArray<ChainRedKind>): number {
+  const i = nights.findIndex((n) => !n.items.some((x) => kinds.includes(x.kind)));
+  return i < 0 ? nights.length : i;
+}
+/** 流れの点検の事実（2行で読む: 晩の数え＝job・back／台帳＝ledger・effect） */
+export type QualityChainFact = { nights: ChainNight[]; maxNights: number };
+export const CHAIN_FLOW_KINDS: Readonly<Record<"jobs" | "ledger", ReadonlyArray<ChainRedKind>>> = { jobs: ["job", "back"], ledger: ["ledger", "effect"] };
+/** 流れの点検の判定（純関数）。読めない＝？・続いた晩が CHAIN_RED_NIGHTS 以上＝赤・それより短い赤は緑のまま何晩目かを出す */
+export function qualityChainVerdict(f: QualityChainFact | null | undefined, which: "jobs" | "ledger"): { state: "ok" | "bad" | "unknown"; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null || !f.nights.length) return { state: "unknown", why: "quality_daily か台帳を読めなかった（質の仕組みの点検の読み）" };
+  const kinds = CHAIN_FLOW_KINDS[which];
+  const streak = redStreakOf(f.nights, kinds);
+  const head = f.nights[0];
+  const texts = head.items.filter((x) => kinds.includes(x.kind)).map((x) => x.text.replace(/^🔴\s*/, ""));
+  const top = `${texts.slice(0, 3).join("／")}${texts.length > 3 ? ` ほか${texts.length - 3}` : ""}`;
+  const len = streak >= f.nights.length && f.nights.length >= f.maxNights ? `${f.maxNights}晩以上` : `${streak}晩`;
+  if (streak >= CHAIN_RED_NIGHTS) return { state: "bad", why: `${head.night} の晩まで ${len}続いた赤 ${texts.length}: ${top}` };
+  if (streak > 0) return { state: "ok", why: `${head.night} の晩は赤 ${texts.length}（${streak}晩目・${CHAIN_RED_NIGHTS}晩続いたら赤）: ${top}` };
+  return { state: "ok", why: `${head.night} の晩は赤なし` };
+}
+
+// ─── 読み（朝の self-improve と流れの点検が同じ物を読む）──────────────────────────
+type Sb = { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+/** 印の3つ（detail を読む）。ほかの行は value だけ使う＝detail は読まない */
+const PROGRESS_METRICS = ["root_layer:progress", "brain_dir_loss:cursor", "aix_root:progress"] as const;
+const likeEsc = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const titleKeyOf = (t: string) => { const h = LEDGER_HEADS.find((x) => t.startsWith(x)); return h ? t.slice(h.length).split("（")[0].trim() || null : null; };
+/** 読み（軽い）: ①②は直近3日（＋back）・③の型は直近7日（＋back）・④は段が on／done の行の鍵だけ40日（＋back）・印の3つ・台帳の該当行とその出来事。
+ *  back＝昔の晩も当てる日数（流れの点検は 7）。読めない所は errors に出す（読めずに「書いていない」と取り違えない） */
+export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Promise<{ rows: QRow[]; led: LedRow[]; ev: LedEvent[]; errors: string[] }> {
+  const dayAgo = (d: number) => new Date(nowMs - d * D_MS).toISOString().slice(0, 10);
+  const since = dayAgo(40 + back), week = dayAgo(7 + back), recent = dayAgo(3 + back);
+  const errors: string[] = [];
+  const ledQ = (h: string) => sb.from("work_items").select("id,title,stage,updated_at,created_at").like("title", `${h}%`).limit(500);
+  const [g1, g2] = await Promise.all([ledQ(LEDGER_HEADS[0]), ledQ(LEDGER_HEADS[1])]);
+  for (const g of [g1, g2]) if (g.error) errors.push(String(g.error.message).slice(0, 80));
   const led = [...((g1.data ?? []) as LedRow[]), ...((g2.data ?? []) as LedRow[])];
+  const onKeys = [...new Set(led.filter((l) => l.stage === "on" || l.stage === "done").map((l) => titleKeyOf(l.title)).filter((k): k is string => !!k))];
+  const lite = (label: string, f: (q: any) => any, from: string) => fetchAllRowsResult<QRow>((a, b) => f(sb.from("quality_daily").select("day,metric,scope,value,n")).gte("day", from).order("day").order("metric").order("scope").range(a, b), { label: `quality-chain ${label}`, enabled: true }); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const reads = await Promise.all([
+    lite("root_layer", (q) => q.like("metric", "root\\_layer:%"), recent),
+    lite("brain_dir_loss", (q) => q.like("metric", "brain\\_dir\\_loss:%"), week),
+    lite("aix_root", (q) => q.like("metric", "aix\\_root:%").eq("scope", "takeuchi"), week),
+    lite("aix_match", (q) => q.eq("metric", "aix_match:all"), recent),
+    lite("fc_health", (q) => q.like("metric", "fc\\_health:%"), recent),
+    lite("aix_text_weak", (q) => q.like("metric", "aix\\_text\\_weak:%"), recent),
+    lite("opener", (q) => q.like("metric", "opener:%"), recent),
+    lite("aix_flip", (q) => q.like("metric", "aix\\_flip:%"), recent),
+    ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
+    // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
+    ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
+    ...onKeys.map((k) => lite(`effect aix_root ${k}`, (q) => q.like("metric", `aix\\_root:%:${likeEsc(k)}`).eq("scope", "takeuchi"), since)),
+  ]);
+  const prog = await fetchAllRowsResult<QRow>((a, b) => sb.from("quality_daily").select("day,metric,scope,value,n,detail").in("metric", [...PROGRESS_METRICS]).gte("day", since).order("day").order("metric").order("scope").range(a, b), { label: "quality-chain progress", enabled: true });
+  for (const r of [...reads, prog]) if (r.error) errors.push(r.error.message.slice(0, 80));
+  // 同じ行（日・metric・scope）は1つ。印の行は detail のある読みの物だけ使う（value だけの読みの同じ行と重ねない）
+  const progress = new Set<string>(PROGRESS_METRICS);
+  const byKey = new Map<string, QRow>();
+  for (const x of reads.flatMap((r) => (r.data ?? []) as QRow[])) if (!progress.has(x.metric)) byKey.set(`${x.day}|${x.metric}|${x.scope}`, { ...x, detail: null });
+  for (const x of (prog.data ?? []) as QRow[]) byKey.set(`${x.day}|${x.metric}|${x.scope}`, x);
   const ids = led.map((l) => l.id);
   const ev: LedEvent[] = [];
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await fetchAllRowsResult<LedEvent>((a, b) => sb.from("work_item_events").select("item_id,at,to_stage").in("item_id", ids.slice(i, i + 200)).order("id").range(a, b), { label: "quality-chain work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(2000)→.range
+    const { data, error } = await fetchAllRowsResult<LedEvent>((a, b) => sb.from("work_item_events").select("item_id,at,to_stage").in("item_id", ids.slice(i, i + 200)).order("id").range(a, b), { label: "quality-chain work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(2000)→.range
+    if (error) errors.push(error.message.slice(0, 80));
     ev.push(...((data ?? []) as LedEvent[]));
   }
-  return chainHealth(rows, led, ev, nowMs);
+  return { rows: [...byKey.values()], led, ev, errors };
+}
+
+/** self-improve から呼ぶ（朝の1行と赤）。読めない所があれば赤の先頭に出す（読めずに「書いていない」と取り違えない） */
+export async function qualityChainHealth(sb: Sb, nowMs = Date.now()): Promise<Health> {
+  const r = await readChainInputs(sb, nowMs, 0);
+  const h = chainHealth(r.rows, r.led, r.ev, nowMs);
+  if (!r.errors.length) return h;
+  const t = `🔴 質の仕組みの点検の読みが落ちた（${r.errors.slice(0, 2).join("／")}）＝下の赤は読めなかった分を含む`;
+  return { ...h, reds: [t, ...h.reds], items: [{ kind: "job", text: t }, ...h.items] };
+}
+
+/** 流れの点検から呼ぶ（7晩を1回の読みで当てる・読めない所があれば null＝？） */
+export async function qualityChainFacts(sb: Sb, nowMs = Date.now(), maxNights = 7): Promise<QualityChainFact | null> {
+  const r = await readChainInputs(sb, nowMs, maxNights);
+  if (r.errors.length) return null;
+  return { nights: chainNights(r.rows, r.led, r.ev, nowMs, maxNights), maxNights };
 }

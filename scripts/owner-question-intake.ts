@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { questionOfPlan, questionOfUnplaced, dedupeQuestions, kbDraftOfAnswer, sceneRuleQuestionsOf, type OwnerQuestionRow, type PlanLike, type UnplacedLike } from "./lib/owner-question-intake";
+import { questionOfPlan, questionOfUnplaced, dedupeQuestions, kbDraftOfAnswer, sceneRuleQuestionsOf, intakeOutcomeOf, type OwnerQuestionRow, type PlanLike, type UnplacedLike } from "./lib/owner-question-intake";
 import { plansOf } from "./morning-a-digest";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -28,10 +28,12 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
   for (const p of gi?.unplaced?.items ?? []) if (p.needsOwner || p.n >= 5) rows.push(questionOfUnplaced(p));
   let existing = new Set<string>();
   let sb: import("@supabase/supabase-js").SupabaseClient | null = null;
+  const readErrors: string[] = []; // 2026-12-25 作業員W1（#1700 の続き）: 読めなかった事を終わりの1行と番号に（intakeOutcomeOf）
   if (process.argv.includes("--db")) {
     const { createClient } = await import("@supabase/supabase-js");
     sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-    const { data } = await sb.from("owner_questions").select("dedupe_key").like("dedupe_key", "loop:%").limit(5000);
+    const { data, error: exErr } = await sb.from("owner_questions").select("dedupe_key").like("dedupe_key", "loop:%").limit(5000);
+    if (exErr) readErrors.push(`表の dedupe_key: ${exErr.message}`);
     existing = new Set(((data ?? []) as Array<{ dedupe_key: string | null }>).map((r) => r.dedupe_key ?? "").filter(Boolean));
     // 2026-11-30 作業員L: 場面の決まりの空き（最新の日の found:*:*:scene_rules が 0 の欄・数で決める台本が無い土台だけ問いに）
     try {
@@ -45,21 +47,26 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
         rows.push(...sr.questions);
         console.log(`  場面の決まりの空き（${last}）: 問い ${sr.questions.length}・数で決める途中（台本あり）${sr.counting}`);
       }
-    } catch (e) { console.warn("場面の決まりの空きを読めない:", String(e).slice(0, 100)); }
+    } catch (e) { console.warn("場面の決まりの空きを読めない:", String(e).slice(0, 100)); readErrors.push(`場面の決まりの空き: ${String(e).slice(0, 100)}`); }
   }
   const fresh = dedupeQuestions(rows, existing);
-  console.log(`- 竹内さんへの質問の貯め口（owner_questions・${dir ? dir.split(/[\\/]/).pop() : "置き場なし"}）: 新しい ${fresh.length}（元 ${rows.length}・表にもうある ${rows.length - fresh.length}）${process.argv.includes("--write") ? "・書いた" : "・記録だけ"}`);
+  const write = !!sb && process.argv.includes("--write");
+  console.log(`- 竹内さんへの質問の貯め口（owner_questions・${dir ? dir.split(/[\\/]/).pop() : "置き場なし"}）: 新しい ${fresh.length}（元 ${rows.length}・表にもうある ${rows.length - fresh.length}）${write ? "・書く" : "・記録だけ"}`);
   for (const r of fresh.slice(0, 8)) console.log(`  [${r.topic}] ${r.question.slice(0, 80)}｜推奨: ${r.recommended ?? "-"}`);
   writeFileSync(join(C, "owner-questions-pending.json"), JSON.stringify({ at: new Date().toISOString(), day, dir, rows: fresh }, null, 1));
-  if (sb && process.argv.includes("--write") && fresh.length) {
+  let writeError: string | null = null;
+  if (sb && write && fresh.length) {
     const { error } = await sb.from("owner_questions").upsert(fresh, { onConflict: "dedupe_key", ignoreDuplicates: true });
-    if (error) console.warn("owner_questions に書けない:", error.message);
+    if (error) { writeError = error.message; console.warn("owner_questions に書けない:", error.message); }
   }
   if (sb && process.argv.includes("--kb-drafts")) {
-    const { data } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).not("answer", "is", null).is("kb_id", null).limit(200);
+    const { data, error: kbErr } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).not("answer", "is", null).is("kb_id", null).limit(200);
+    if (kbErr) readErrors.push(`答えの行: ${kbErr.message}`);
     const drafts = ((data ?? []) as Array<Parameters<typeof kbDraftOfAnswer>[0]>).map(kbDraftOfAnswer);
     writeFileSync(join(C, `owner-answers-kb-drafts-${day}.json`), JSON.stringify(drafts, null, 1));
     console.log(`  答えから設計知見の下書き ${drafts.length}（owner-answers-kb-drafts-${day}.json・入れるのは統括役）`);
   }
-  process.exitCode = 0;
+  const oc = intakeOutcomeOf({ write, fresh: fresh.length, writeError, readErrors });
+  console.log(`  貯め口の終わり: ${oc.line}`);
+  process.exitCode = oc.failed ? 1 : 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

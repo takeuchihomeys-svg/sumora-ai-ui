@@ -39,7 +39,7 @@ ok("検索終わりの印を残す", /function _stampLastSearchDone/.test(bg) &&
 ok("済んだ客の行き先を決める", /async function _bulkFinishedPlan/.test(bg));
 ok("検索の印だけでは次客へ進めない", /if \(!done && !\(last && resetOk\)\) return out/.test(bg)
   && /out\.searched = true/.test(bg));
-ok("件数が足りれば第2希望にしない", /shouldRetry\(meta\.minResults, out\.count, false\)/.test(bg));
+ok("件数が足りれば第2希望にしない", /decideRetry\(/.test(bg) && /sentCount: out\.count/.test(bg));
 ok("kick は済んだ客を第1希望からやり直さない", /検索が済んだ客は stage=pre でも第1希望からやり直さない/.test(bg)
   && /_finPlan\.finished && !_finPlan\.needTier2/.test(bg)
   && /start = idx \+ 1/.test(bg));
@@ -47,7 +47,7 @@ ok("検索済・送付待ちは入れ直さない", /_finPlan\.searched && !_fin
   && /search_done_wait/.test(bg));
 ok("件数少ない時だけ同じ客の第2希望", /_finPlan\.finished && _finPlan\.needTier2/.test(bg)
   && /_startRank = 2/.test(bg)
-  && /_startRank !== 2/.test(bg));
+  && /_startRank === 2/.test(bg));
 ok("再開はキューを読んで済んだ客を飛ばす", /if \(_resume\) \{\s*try \{ await _bulkQueueLoad/.test(bg)
   && /済んだ客を飛ばす/.test(bg)
   && /_finSkip\.finished && !_finSkip\.needTier2 && _resetSkip/.test(bg));

@@ -157,6 +157,60 @@ export const LATEST_IMPROVE_GATES: readonly LatestImproveGate[] = [
     path: "tests/chrome-extension/stop-reset-verify-empty-v28376.test.js",
   },
   {
+    id: "stop_reset_form_clear",
+    why: "止めてリセットで入力を止め、入れていたお客さんと条件を空にする（リアプロのリセットは押さない・2.8.381）",
+    kind: "node",
+    path: "tests/chrome-extension/stop-reset-form-v28381.test.js",
+  },
+  {
+    id: "stop_reset_press_record",
+    why: "止めてリセットを押した記録を毎回残し、開いている回は個別検索も含めて閉じる（2.8.383）",
+    kind: "node",
+    path: "tests/chrome-extension/stop-reset-record-v28383.test.js",
+  },
+  {
+    id: "individual_search_tier2",
+    why: "個別検索でも第1希望が足りなければ第2希望へ。判断は一括と同じ関数（2.8.382）",
+    kind: "node",
+    path: "tests/chrome-extension/individual-tier2-v28382.test.js",
+  },
+  {
+    id: "bulk_tier2_then_next",
+    why: "一括は第1希望のあと、足りなければ第2希望、第2希望のあと次のお客さん。印が20分で切れても第1希望からやり直さない（2.8.384）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-tier2-handoff-v28384.test.js",
+  },
+  {
+    id: "bulk_handoff_reset_repeat",
+    why: "送付の途中で裏が落ちても、回をすぐ閉じず、この客のリセットが済んでいれば入れる前のリセットを繰り返さない（2.8.385）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-handoff-reset-repeat-v28385.test.js",
+  },
+  {
+    id: "bulk_handoff_tier2_next",
+    why: "客完了のつぎは、第2希望があれば第2希望。その次が次のお客さん（2.8.386）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-handoff-tier2-next-v28386.test.js",
+  },
+  {
+    id: "bulk_tier2_chain",
+    why: "第1希望→第2希望→次のお客さん→その客の第2希望。第2希望のあとつぎをまた第2希望にしない（2.8.387）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-tier2-chain-v28387.test.js",
+  },
+  {
+    id: "bulk_tier_done_grasp",
+    why: "第1希望が完了したと分かってから第2希望へ。第2希望が完了したと分かってから次のお客さんへ（2.8.388）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-tier-done-grasp-v28388.test.js",
+  },
+  {
+    id: "bulk_tier_link_individual",
+    why: "個別の完了と一括の誤認でも、把握・いま・つぎ・行動を第2希望へつなぐ（2.8.389）",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-tier-link-v28389.test.js",
+  },
+  {
     id: "api_gap_merge",
     why: "空確認後の20秒と読み直し後の20秒を1つにまとめる（タブの読み直し後・最初の客・90秒過ぎは20秒・2.8.377）",
     kind: "node",
@@ -254,6 +308,12 @@ export const LATEST_IMPROVE_GATES: readonly LatestImproveGate[] = [
     why: "Cursor×Claude Code 改善完了線の配線抜け0",
     kind: "tsx",
     path: "scripts/check-improve-parity-claude.ts",
+  },
+  {
+    id: "improve_until_done",
+    why: "原因の報告で止めず、同じ回で直して試験する（2026-12-23）",
+    kind: "tsx",
+    path: "app/lib/__tests__/improve-until-done.test.ts",
   },
 ] as const;
 

@@ -11,6 +11,8 @@
 import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-reaction-predict";
 import { applyInviteOf, closeSentencesOf, isAddonCloseSentence, isAddonAfterAix } from "../../app/lib/closing-chance";
 import { MAIN_ROUTE, type RouteNodeId } from "../../app/lib/apply-route-map";
+// 2026-12-25 作業員W2（台帳 #1682・統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: opts.fullTurns の番の切り方の正本（全部の記録の物差しと同じ）
+import { turnSegmentsOf, type TurnJoined } from "./turn-segments";
 
 export type GMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; is_aix_generated?: boolean | null; /** 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: 書き手の出所（device・group_speaker・style …） */ staff_writer_source?: string | null };
 /** 端末で決まった書き手の出所（L の replay-turns の REPLAY_WRITER_SOURCES と同じ） */
@@ -77,6 +79,10 @@ export type GuideTurn = {
   laterAixH?: number;
   /** opts.handInviteWithAix の時だけ: 一手が AIX の番で、AIX を送った後 30分以内・次のお客様の通より前の手打ちの誘い（invite_viewing／invite_apply） */
   handInvite?: "invite_viewing" | "invite_apply";
+  /** 2026-12-25 W2（決め1）: opts.fullTurns の時だけ: first＝お客様の束の直後から／after_other＝ほかのスタッフが先に返した並びで竹内さんが続けた／followup＝追客（24時間以上空けて続けた送信） */
+  joined?: TurnJoined;
+  /** opts.fullTurns の追客の番だけ: こちらの前の通の時刻（地図に当てる時の lastStaffAt） */
+  prevOursAt?: string;
 };
 
 /**
@@ -119,7 +125,7 @@ export const BROUGHT_SCENE_RE = /^返信:持ち込み物件$|^AIX:property_check
  * opts.promiseWait（2026-11-21 作業員L・台帳 #414/#102・既定 false＝今と同じ）: 約束の番（reply:promise）の直後の返事が「ありがとう」だけの時は
  *   約束を待つお礼で窓が閉じている（#414 の掘りで36番中14番）。果たした AIX（72時間以内）の後の最初のお客様の返事で駅と結果を測り直す。果たさなければ left（promiseWait=not_fulfilled）
  */
-export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean } = {}): GuideTurn[] {
+export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean; fullTurns?: boolean } = {}): GuideTurn[] {
   // 2026-11-23 作業員L（作業員R の見つけ・台帳 #102・#414）: opts.sgOnly（既定 false＝今と同じ）の時は、cp から駅を取った判断を使わない
   //   （11/03 より前は sg が無く、cp の5段では駅の中で進んでも「止まった」に数えられる）。直前の判断が cp だけの番は数えない
   // 2026-11-23 作業員L（台帳 #102・統括役の頼み）: 返事の後の駅は「返事の始まりの後の最初の判断」で取っていた。お客様が続けて質問し同じ流れで
@@ -152,43 +158,68 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     return d ? nodeOfStage(d.stage) : null;
   };
   const out: GuideTurn[] = [];
-  for (let i = 0; i < ms.length; i++) {
+  const allW = !!(opts as { allWriters?: boolean }).allWriters, deviceOnly = !!(opts as { deviceOnly?: boolean }).deviceOnly;
+  // 2026-12-25 作業員W2（台帳 #1682・統括役の決め1 12/25 2時「guideTurnsOf を fullTurnsOf に揃える（はい）」）: 番の候補（i＝番の最初のこちらの通・k＝番の終わり・
+  //   束＝番の前のお客様の通・replyAt＝お客様の返事の始め／-1＝返事の前に自分の追客）。opts.fullTurns（既定 false＝今と同じ・ROUTE_PROGRESS_FULL_TURNS）の時は
+  //   全部の記録の番（turn-segments の正本＝fullTurnsOf と同じ）: 最初の通が AIX の番・ほかのスタッフが先に返した並びで竹内さんが続けた番・追客の番も数える
+  type Cand = { i: number; k: number; endAt: string | null; burstFrom: number; burstTo: number; replyAt: number; writer: string | null; writerSrc: string | null; joined?: TurnJoined; prevOursAt?: string | null };
+  const cands: Cand[] = [];
+  if (opts.fullTurns) {
+    for (const sg of turnSegmentsOf(ms, { writer: allW ? "*" : "takeuchi" })) {
+      const src = ms.slice(sg.start, sg.to).find((x) => x.staff_writer_source)?.staff_writer_source ?? null;
+      if (deviceOnly && !DEVICE_WRITER_SOURCES.includes(String(src ?? ""))) continue;
+      cands.push({ i: sg.start, k: sg.to, endAt: sg.endAt, burstFrom: sg.burstFrom, burstTo: sg.burstTo, replyAt: sg.last ? sg.nextCust : -1, writer: sg.writer, writerSrc: src, joined: sg.joined, prevOursAt: sg.prevOursAt });
+    }
+  } else {
+    for (let i = 0; i < ms.length; i++) {
+      const m = ms[i];
+      // 2026-11-27 作業員A（#804・地図を全部の番に広げる）: opts.allWriters の時はスタッフ全員の番（既定 false＝竹内さんだけ・今と同じ）
+      if (m.sender !== "staff" || m.is_aix_generated || (!allW && m.staff_writer !== "takeuchi")) continue;
+      // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: deviceOnly の時は書き手が端末で決まった番だけ
+      if (deviceOnly && !DEVICE_WRITER_SOURCES.includes(String(m.staff_writer_source ?? ""))) continue;
+      // 番＝お客様の束の後の、竹内さんの最初の通（同じ番の続きの通は数えない）
+      if (i > 0 && ms[i - 1].sender === "staff") continue;
+      let j = i; while (j > 0 && ms[j - 1].sender === "customer") j--;
+      if (j === i) continue;
+      // この番のこちらの通（次のお客様の通まで）
+      let k = i; while (k < ms.length && ms[k].sender !== "customer") k++;
+      cands.push({ i, k, endAt: k < ms.length ? ms[k].created_at : null, burstFrom: j, burstTo: i, replyAt: k, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null });
+    }
+  }
+  for (const c of cands) {
+    const { i, k, endAt } = c;
     const m = ms[i];
-    // 2026-11-27 作業員A（#804・地図を全部の番に広げる）: opts.allWriters の時はスタッフ全員の番（既定 false＝竹内さんだけ・今と同じ）
-    if (m.sender !== "staff" || m.is_aix_generated || (!(opts as { allWriters?: boolean }).allWriters && m.staff_writer !== "takeuchi")) continue;
-    // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: deviceOnly の時は書き手が端末で決まった番だけ
-    if ((opts as { deviceOnly?: boolean }).deviceOnly && !DEVICE_WRITER_SOURCES.includes(String(m.staff_writer_source ?? ""))) continue;
-    // 番＝お客様の束の後の、竹内さんの最初の通（同じ番の続きの通は数えない）
-    if (i > 0 && ms[i - 1].sender === "staff") continue;
-    const prevCust: string[] = []; for (let j = i - 1; j >= 0 && ms[j].sender === "customer"; j--) prevCust.unshift(String(ms[j].text ?? ""));
-    if (!prevCust.length) continue;
-    // この番のこちらの通（次のお客様の通まで）と、同じ間の AIX
-    let k = i; const ours: string[] = []; while (k < ms.length && ms[k].sender !== "customer") { if (!ms[k].is_aix_generated) ours.push(String(ms[k].text ?? "")); k++; }
-    const endAt = k < ms.length ? ms[k].created_at : null;
-    const inTurn = (a: GAix) => { const at = a.sent_at ?? a.created_at; return at >= m.created_at && (!endAt || at < endAt); };
+    const full = !!opts.fullTurns;
+    const prevCust = ms.slice(c.burstFrom, c.burstTo).map((x) => String(x.text ?? ""));
+    const ours = ms.slice(i, k).filter((x) => !x.is_aix_generated).map((x) => String(x.text ?? ""));
+    // 同じ間の AIX。全部の記録の番は fullTurnsOf と同じく、AIX の記録の時刻が通より少し前でも番に入れる（1秒）・AIX が2つなら早い方
+    const inTurn = (a: GAix) => { const at = a.sent_at ?? a.created_at; return (full ? Date.parse(at) >= Date.parse(m.created_at) - 1000 : at >= m.created_at) && (!endAt || at < endAt); };
     // 2026-11-23 作業員A（R の代わり）: opts.firstMoveH（既定なし＝今と同じ）の時は、番の一手の AIX を「竹内さんの通から firstMoveH 時間以内」に限る。
     //   それより後（次のお客様の通の前）の AIX は laterAix に分ける＝内覧の日の朝に時刻で送った当日のご挨拶を、何日も前のお礼の番の一手と数えない
     //   （申込までの地図の監査で、段取りの後のお礼 5番が「AIX【当日のご挨拶】」と数えられ、実物の最初の一手は5番とも手打ちの受けだけだった）
     const inFirst = (a: GAix) => opts.firstMoveH == null || Date.parse(a.sent_at ?? a.created_at) - Date.parse(m.created_at) <= opts.firstMoveH * 36e5;
-    const aixHere = aix.find((a) => inTurn(a) && inFirst(a));
+    const aixHere = full ? aix.filter((a) => inTurn(a) && inFirst(a)).sort((x, y) => (x.sent_at ?? x.created_at).localeCompare(y.sent_at ?? y.created_at))[0] : aix.find((a) => inTurn(a) && inFirst(a));
     const laterAix = opts.firstMoveH == null ? undefined : aix.filter((a) => inTurn(a) && !inFirst(a)).sort((x, y) => (x.sent_at ?? x.created_at).localeCompare(y.sent_at ?? y.created_at))[0];
     //   返信の締めの型も、firstMoveH の時は窓の中の手打ちの通だけで見る（何日も後の手打ちの「ご案内」の文で誘いと数えない）
     const oursFirst = opts.firstMoveH == null ? ours : ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH! * 36e5).map((x) => String(x.text ?? ""));
-    const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : `reply:${closeKindOf(oursFirst.join("\n"))}`;
+    // 全部の記録の番: AIX の通があるのに AIX の記録が無い番は aix:unknown（fullTurnsOf と同じ・手打ちの締めで数えない）。firstMoveH の時は窓の中の通だけ
+    const anyAixMsg = full && ms.slice(i, k).some((x) => x.is_aix_generated && (opts.firstMoveH == null || Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH * 36e5));
+    const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(oursFirst.join("\n"))}`;
     // 2026-12-09 作業員L2: AIX の番でも、AIX の後 30分以内・次のお客様の通より前の手打ちの誘いを一手に入れる（opts.handInviteWithAix・既定 false＝今と同じ）
     let handInvite: GuideTurn["handInvite"];
-    if (opts.handInviteWithAix && aixHere?.aix_type) {
-      const a0 = Date.parse(aixHere.sent_at ?? aixHere.created_at);
+    if (opts.handInviteWithAix && (aixHere?.aix_type || anyAixMsg)) {
+      const a0 = aixHere ? Date.parse(aixHere.sent_at ?? aixHere.created_at) : Date.parse(m.created_at);
       const aixMsgs = ms.slice(i, k).filter((x) => x.is_aix_generated).map((x) => ({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: true }));
       handInvite = handInviteOf(ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) >= a0 && Date.parse(x.created_at) - a0 <= HAND_INVITE_AFTER_AIX_MS).map((x) => ({ text: String(x.text ?? ""), afterAix10: isAddonAfterAix({ at: Date.parse(x.created_at), writer: x.staff_writer ?? null, aix: false }, aixMsgs) })));
     }
     const before = stageAt(m.created_at, false);
     if (before && POST_APPLY.has(before)) continue; // 申込以降は外す
     if (opts.sgOnly && !before) continue; // sg の駅が無い番は数えない（cp の時代）
-    const reply: string[] = []; for (let j = k; j < ms.length && ms[j].sender === "customer"; j++) reply.push(String(ms[j].text ?? ""));
-    const hours = endAt ? (Date.parse(endAt) - Date.parse(m.created_at)) / 36e5 : null;
+    // 返事: 全部の記録の番で、次が自分の追客の切れ（replyAt=-1）はお客様の返事が来ていない＝離れた（返事はその追客の番に数える）
+    const reply: string[] = []; if (c.replyAt >= 0) for (let j = c.replyAt; j < ms.length && ms[j].sender === "customer"; j++) reply.push(String(ms[j].text ?? ""));
+    const hours = c.replyAt >= 0 && endAt ? (Date.parse(endAt) - Date.parse(m.created_at)) / 36e5 : null;
     const replied = hours != null && hours <= windowH;
-    const after = replied ? afterOf(k) : before;
+    const after = replied ? afterOf(c.replyAt) : before;
     const replyCat = replied ? classifyCustomerBurst(reply) : "silent";
     // 2026-11-21 作業員L（#414 の掘り・統括役の決め）: 物件提案中に送った物件へ質問が返る番は、駅が変わらなくても関わりが続いている形＝「止まった」と分ける（engaged）
     const outcome: Outcome = !replied ? "left" : idx(after) > idx(before) ? "advanced" : idx(after) < idx(before) && idx(after) >= 0 ? "back"
@@ -197,12 +228,14 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     //   （旧は判断の sg=searching から pickup と読み、物件の募集状況と見積の確認の番が探す番に混ざった）。呼ぶ側が sceneOf を渡さない時は今まで通り before
     //   見るのは送信の前 30分のお客様の通だけ（82c4d3e8: お客様の束が前日の質問から続いていて、前日の見張りの番「返信:質問」を拾っていた）
     const recentFrom = Date.parse(m.created_at) - BROUGHT_RECENT_MS;
-    let ri = i; while (ri > 0 && ms[ri - 1].sender === "customer" && Date.parse(ms[ri - 1].created_at) >= recentFrom) ri--;
-    const recentCust = ms.slice(ri, i).map((x) => String(x.text ?? ""));
-    const sceneKey = opts.sceneOf && ri < i ? opts.sceneOf(ms[ri].created_at, m.created_at) : null;
+    //   全部の記録の番（従業員の後に続けた・追客）は番の前のお客様の束（burstTo の前）から見る（旧の番は burstTo＝i なので同じ）
+    let ri = c.burstTo; while (ri > 0 && ms[ri - 1].sender === "customer" && Date.parse(ms[ri - 1].created_at) >= recentFrom) ri--;
+    const recentCust = ms.slice(ri, c.burstTo).map((x) => String(x.text ?? ""));
+    const sceneKey = opts.sceneOf && ri < c.burstTo ? opts.sceneOf(ms[ri].created_at, m.created_at) : null;
     //   見張りの番が無い番（82c4d3e8 の 11/22 05:26: 見張りの番は次のお客様の通から始まっていた）は、お客様の通の物件の画面の見出し・物件サイトの URL で読む
     const station = (sceneKey && BROUGHT_SCENE_RE.test(sceneKey)) || (!sceneKey && BROUGHT_TEXT_RE.test(recentCust.join("\n"))) ? "brought_property" : before;
-    const row: GuideTurn = { conv, at: m.created_at, writer: m.staff_writer ?? null, writerSrc: m.staff_writer_source ?? null, act, actKind: aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome, ...(handInvite ? { handInvite } : {}) };
+    const row: GuideTurn = { conv, at: m.created_at, writer: c.writer, writerSrc: c.writerSrc, act, actKind: full ? (act.startsWith("aix:") ? "aix" : "reply") : aixHere ? "aix" : "reply", before, after, station, mood: classifyCustomerBurst(prevCust), reply: replyCat, hours: hours == null ? null : Math.round(hours * 10) / 10, outcome, ...(handInvite ? { handInvite } : {}),
+      ...(c.joined ? { joined: c.joined, ...(c.prevOursAt ? { prevOursAt: c.prevOursAt } : {}) } : {}) };
     if (laterAix?.aix_type) { row.laterAix = laterAix.aix_type; row.laterAixH = Math.round((Date.parse(laterAix.sent_at ?? laterAix.created_at) - Date.parse(m.created_at)) / 36e5 * 10) / 10; }
     if (opts.promiseWait && act === "reply:promise" && replied && replyCat === "thanks") {
       const t0 = Date.parse(m.created_at);

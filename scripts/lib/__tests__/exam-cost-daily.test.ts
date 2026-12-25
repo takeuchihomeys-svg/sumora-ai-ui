@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/exam-cost-daily.test.ts
 import assert from "node:assert/strict";
-import { nightCostsOf, qualityRowsOf, examCostMorningLines } from "../exam-cost-daily";
+import { nightCostsOf, qualityRowsOf, examCostMorningLines, examRunsWindow, examCostGapLine, openaiByNightOf } from "../exam-cost-daily";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 const rows = [
   { night: "2026-11-24", cat: "main", route: null, n: 670, usd: 2.58 },
@@ -23,4 +23,47 @@ assert.match(lines[1], /⚠ 係の外の試験 \$2\.51（\$1 超え）: brain-ex
 assert.equal(examCostMorningLines(qualityRowsOf(c[1], "t") as never).length, 1);
 assert.deepEqual(examCostMorningLines([]), []);
 assert.ok(nightZeroCostSteps("x.json").some((s) => s.args[0] === "scripts/audit-exam-cost-daily.ts" && s.args.includes("--write")));
-console.log("exam-cost-daily ok 10");
+// 2026-12-24 W2（#1669 追記）: 12/23 の形＝取り込み直しの 180行（12/15〜21 に流れた・12/23 01:26 に作られた）は朝の「前の24時間」に入れない
+{
+  const since = Date.parse("2026-12-22T22:30:00Z"), until = Date.parse("2026-12-23T22:30:00Z");
+  const imported = Array.from({ length: 180 }, (_, i) => ({ cost_usd: i < 179 ? 0.118 : 21.28 - 0.118 * 179, ran_at: `2026-12-${15 + (i % 7)}T03:00:00Z`, created_at: "2026-12-23T01:26:30Z" }));
+  const ranIn = Array.from({ length: 78 }, (_, i) => ({ cost_usd: i < 77 ? 0.1 : 7.77 - 0.1 * 77, ran_at: "2026-12-23T15:00:00Z", created_at: "2026-12-23T15:01:00Z" }));
+  const sum = (xs: Array<{ cost_usd: number }>) => Math.round(xs.reduce((a, r) => a + r.cost_usd, 0) * 100) / 100;
+  assert.equal(sum([...imported, ...ranIn]), 29.05); // 今までの数え（作った時刻の窓）
+  const w = examRunsWindow([...imported, ...ranIn], since, until);
+  assert.equal(w.length, 78); assert.equal(sum(w), 7.77); // 流した時刻の窓＝名札で数えた払い $7.93 とほぼ同じ
+  assert.equal(examRunsWindow([{ ran_at: null, created_at: "2026-12-23T10:00:00Z" }], since, until).length, 1); // ran_at が無い行は作った時刻
+  assert.equal(examRunsWindow([{ ran_at: "壊れた", created_at: null }], since, until).length, 0);
+}
+assert.match(examCostGapLine(29.05, 7.93) ?? "", /食い違う/); // 12/23 の今までの数え
+assert.equal(examCostGapLine(7.77, 7.93), null); // 流した時刻で数えた後
+assert.equal(examCostGapLine(1.5, 0.8), null); // 差が $1 以下
+assert.equal(examCostGapLine(5, null), null);
+assert.match(examCostGapLine(29.05, "7.93") ?? "", /\$7\.93/); // DB の numeric が文字で来ても読む
+// 2026-12-25 W2（#1680・KB 061d883d）: 試験の OpenAI の分は夜の上限（実の払い）と別に数えて分けて出す
+{
+  const oaRows = [
+    { created_at: "2026-11-24T14:00:00Z", model: "gpt-6.2-sol", action: "brain_full" }, // 11/24 23時 JST＝11/24 の晩
+    { created_at: "2026-11-25T02:00:00Z", model: "gpt-6.1-terra", action: "conductor_intake" }, // 11/25 11時 JST＝まだ 11/24 の晩
+    { created_at: "2026-11-25T04:00:00Z", model: "gpt-6.2-sol", action: null }, // 11/25 13時 JST＝11/25 の晩
+    { created_at: "2026-11-24T15:00:00Z", model: "deepseek-v4-pro", action: "brain_full" }, // OpenAI でない
+    { created_at: "2026-11-24T15:00:00Z", model: "gpt-6.2-sol", action: "learn_supervisor_pro" }, // 学びは試験でない
+  ];
+  const usd: Record<string, number> = { brain_full: 1.004, conductor_intake: 0.5, "": 0.2, learn_supervisor_pro: 9 };
+  const by = openaiByNightOf(oaRows, (r) => usd[String(r.action ?? "")] ?? 0);
+  assert.deepEqual(by, { "2026-11-24": 1.5, "2026-11-25": 0.2 });
+  const q2 = qualityRowsOf(c[0], "t", { openaiUsd: by["2026-11-24"] });
+  const t2 = q2.find((r) => r.metric === "exam_cost:total")!;
+  assert.deepEqual(t2.detail, { cap: 10, openai: 1.5, real: 3.7 });
+  assert.equal(t2.value, 5.2, "計は今まで通り（DB の関数の数え）");
+  const l2 = examCostMorningLines(q2.map((r) => ({ day: r.day, metric: r.metric, value: r.value, detail: r.detail })));
+  assert.equal(l2[0], "- 試験の費用（llm_usage_logs の名札・2026-11-24 の晩）: 係の試験 $2.58・手元の試験 $2.51・ほか $0.11・計 $5.20（うち OpenAI の余り $1.50・実の払い $3.70）／夜の上限 $10 の 37%（実の払いで）");
+  // 上限の判定も実の払いで: 計 $12 でも OpenAI $5 なら実の払い $7＝超えていない
+  const big = nightCostsOf([{ night: "2026-12-25", cat: "main", route: null, n: 10, usd: 12 }])[0];
+  assert.doesNotMatch(examCostMorningLines(qualityRowsOf(big, "t", { openaiUsd: 5 }) as never)[0], /超えた/);
+  assert.match(examCostMorningLines(qualityRowsOf(big, "t") as never)[0], /⚠ 上限を超えた/, "OpenAI の分が分からない晩は今まで通り計で見る");
+  // OpenAI の分は計を超えない（DB の関数と読みの時刻のずれ）・読めない（null）なら detail は今まで通り
+  assert.deepEqual(qualityRowsOf(c[1], "t", { openaiUsd: 99 }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10, openai: 0.18, real: 0 });
+  assert.deepEqual(qualityRowsOf(c[1], "t", { openaiUsd: null }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10 });
+}
+console.log("exam-cost-daily ok 26");

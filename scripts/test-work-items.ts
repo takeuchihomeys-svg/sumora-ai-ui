@@ -130,3 +130,24 @@ import { planLink, linkWorkLogTask } from "./work-items";
     console.log(process.exitCode ? "work-items link FAILED" : "work-items link ok 13");
   })();
 }
+
+// 2026-12-24 作業員W1（統括役の頼み「スイッチの名前が無い4本は中身を読んで名前を付ける」）: 名前の無い行に後から名前を付ける（--name-switch）
+import { planNameSwitch, SWITCH_NAME_FORM } from "./work-items";
+import { readFileSync as readFs } from "node:fs";
+{
+  const ok5 = (n: string, c: boolean) => { console.log(`${c ? "  ✓" : "  ✗"} ${n}`); if (!c) process.exitCode = 1; };
+  const it = (switch_name: string | null) => ({ id: 1464, switch_name });
+  const P = (o: Partial<Parameters<typeof planNameSwitch>[0]>) => planNameSwitch({ id: 1464, name: "SECOND_RANK_DECLINE_CONTINUE", item: it(null), namedElsewhere: [], inRoster: true, ...o });
+  ok5("名前の無い行に付ける", P({}).kind === "set");
+  ok5("同じ名前が既に＝何もしない", P({ item: it("SECOND_RANK_DECLINE_CONTINUE"), namedElsewhere: [{ id: 1464 }] }).kind === "same");
+  ok5("別の行に同じ名前＝付けない（取り込みの鍵が重なる）", P({ namedElsewhere: [{ id: 9 }] }).kind === "refuse");
+  ok5("名簿に無い名前は付けない・--force で通す", P({ inRoster: false }).kind === "refuse" && P({ inRoster: false, force: true }).kind === "set");
+  ok5("名前の形でない物は --force でも付けない", P({ name: "second_rank", force: true }).kind === "refuse" && P({ name: "X", force: true }).kind === "refuse" && P({ name: "  " }).kind === "refuse");
+  ok5("無い行には付けない", P({ item: null }).kind === "refuse");
+  ok5("別の名前が付いている行は --replace と理由の両方が要る", P({ item: it("OLD_NAME") }).kind === "refuse" && P({ item: it("OLD_NAME"), replace: true }).kind === "refuse"
+    && (() => { const r = P({ item: it("OLD_NAME"), replace: true, note: "中身を読んだら別のスイッチ" }); return r.kind === "replace" && r.from === "OLD_NAME"; })());
+  // 名簿の行の形（cmdNameSwitch は `name: "X"` を名簿の文から探す）: 今朝付けた4本が名簿にその形で在る
+  const roster = readFs(new URL("../app/lib/switch-stage.ts", `file://${__filename.replace(/\\/g, "/")}`), "utf8");
+  ok5("今朝の4本は名簿に `name: \"X\"` の形で在る", ["VIEWING_CHECK_OTHER_APPLICATION", "STATION_MAP_SERVE_STATIONS_ONLY", "BRAIN_DEMOTE_WORK_SUPPORT", "SECOND_RANK_DECLINE_CONTINUE"].every((n) => SWITCH_NAME_FORM.test(n) && roster.includes(`name: "${n}"`)));
+  console.log(process.exitCode ? "work-items name-switch FAILED" : "work-items name-switch ok 8");
+}

@@ -110,6 +110,18 @@ export const IMPROVE_PARITY_ITEMS: readonly ParityItem[] = [
     humanOrClaude: true,
   },
   {
+    id: "improve_until_done",
+    claudeHas: "原因を見つけたら同じ回で直し、試験まで閉じる",
+    cursorNeed: "improve-until-done の正本と、原因だけで止めた入力を赤にする試験。連携は模擬の印まで見る",
+    wired: (r) =>
+      has(r, "app/lib/improve-until-done.ts", /evaluateImproveUntilDone/) &&
+      has(r, "app/lib/improve-until-done.ts", /checkImproveLinkCoverage/) &&
+      has(r, "scripts/improve-until-done.ts", /checkImproveLinkCoverage/) &&
+      has(r, "scripts/change-premise.ts", /checkImproveLinkCoverage/) &&
+      has(r, "tests/chrome-extension/bulk-tier-link-v28389.test.js", /trigger: "single"/),
+    next: "原因の報告で止めない関所を change-premise と improve-best に残す",
+  },
+  {
     id: "dual_source_soft_rules",
     claudeHas: "秒・表の正本は1つ（写しは試験で突合）",
     cursorNeed: "now-wait-sync-rules.ts ↔ bulk-dl 契約試験",
