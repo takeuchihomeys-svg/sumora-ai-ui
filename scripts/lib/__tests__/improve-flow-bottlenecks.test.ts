@@ -1018,7 +1018,8 @@ t("#1719: 質の仕組みの朝の点検の赤が3晩続いたら流れの点検
   assert.equal(CHAIN_RED_NIGHTS, 3, "統括役の決め: 3晩続いたら");
   const rows = [J, L].map((id) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id));
   assert.equal(rows[0]?.owner, "作業員W1"); assert.equal(rows[1]?.owner, "統括役");
-  assert.ok(rows.every((r) => r && r.ledgerItem == null), "台帳の1行は流れの点検の台帳の同期が作る（結ぶ行を持たない）");
+  assert.equal(rows[0]?.ledgerItem, 1719, "晩の数えの赤は数えを晩に入れる作業 #1719 に結ぶ（開いている間は新しい行を作らない）");
+  assert.equal(rows[1]?.ledgerItem, undefined, "台帳の赤は流れの点検の台帳の同期が1行作る（結ぶ行を持たない）");
   const titles = judgeFlow({ ...green, qualityChain: q([["job", "ledger"], ["job", "ledger"], ["job", "ledger"]]) }).filter((r) => r.id === J || r.id === L).map(flowLedgerTitle);
   assert.equal(new Set(titles).size, 2, "2行の台帳の題は別（同じ題は1行の決まりで、晩の数えと台帳の赤が1行に潰れない）");
   // 読み手: collectFlowFacts の返す物に入っている（読めない時は null）

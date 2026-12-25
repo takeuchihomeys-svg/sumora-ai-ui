@@ -1222,6 +1222,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "作業員W1",
     next: "書いていない: exam-cache/night-out/<晩>/ のその段（ブレインの手が文で消える型 ほか5本・差の根本の層）の終わりの行＝終わりの番号 1 は読みが途中で落ちて書かなかった（印は進めない）・「昼は数えない」は晩の鎖が8時を過ぎた。遡りが進まない: quality_daily の brain_dir_loss:cursor・aix_root:progress・root_layer:progress の detail（done・oldest）。手で: npx tsx --env-file=.env.local scripts/audit-brain-direction-loss.ts --days=30 --write --backfill（22時以降）。止めている: QUALITY_CHAIN_NIGHT を戻す",
     kb: ["b8320f9a", "9e0ef8e5"],
+    // 合流の日は 12/10 から15晩止まったままの赤（今夜の晩の鎖が初めて流す）＝その作業の #1719 に結ぶ（開いている間は流れの点検の台帳の行を新しく作らない・閉じた後の赤は新しい1行）
+    ledgerItem: 1719,
     judge: (f) => qualityChainVerdict(f.qualityChain, "jobs"),
   },
   {
