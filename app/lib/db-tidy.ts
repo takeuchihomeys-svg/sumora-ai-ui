@@ -18,7 +18,7 @@
 //   tidy:worklog_open / worklog_open14                    途中経過の続きのある作業（最後の状態が done・stopped でない）・そのうち最後の行が14日より前
 //   tidy:owner_questions_open                             竹内さんへの開いている問い
 //   tidy:red                                              線を越えた物の数（detail に中身・試験の赤も入る）
-//   tidy:exam_*                                           試験の整理（正解の鮮度・同じ番の重なり・結果と台帳のつながり）＝名前と線は app/lib/exam-tidy.ts（#1787）
+//   tidy:exam_*                                           試験の整理（正解の見直し待ち＝退役の見張り #1623 の結果を読むだけ・同じ番の重なり・結果と台帳のつながり）＝名前と線は app/lib/exam-tidy.ts（#1787）
 
 /** 今いる持ち主（12/26 時点・作業員を替えたらここを直す＝静的な名簿） */
 export const CURRENT_OWNERS = ["作業員W1", "作業員W2", "統括役"] as const;

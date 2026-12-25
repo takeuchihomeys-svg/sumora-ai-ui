@@ -6,16 +6,18 @@
 //   work_log（task・status・時刻だけ）・owner_questions（数だけ）。書く: --write の時だけ quality_daily の tidy:*（scope all・朝の日付 JST）。
 //   quality_daily の名前の読みは約3万行なので、昼（JST 9〜22時）は読まない（--force で外す）。朝は Windows の予定の毎朝の自己改善の後に回す。
 //   2026-12-26 統括役（柱9 の子 #1787）: ⑤ 試験の整理（tidy:exam_*・数え方は app/lib/exam-tidy.ts）。読む: scripts/brain-exam/spec.json（この作業ツリーの）・
-//   system_design_thinking（id と is_current だけ）・exam_runs（14日の label だけ）・work_items（14日に動いた行の exam_labels だけ）。
+//   退役の見張りの結果（<exam-cache>/problem-decisions-retired.json・W2 #1623 が毎晩の仕事で書く＝正本・ここでは数え直さない）・
+//   exam_runs（label と created_at だけ）・work_items（exam_labels と updated_at だけ）。
 // 実行: npx tsx --env-file=.env.local scripts/audit-db-tidy.ts [--write] [--force] [--examples]
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { CURRENT_OWNERS, TIDY_LINES, isStale, kbP1Share, nearDupPairs, openWorklog, tidyReds, type TidyCounts } from "../app/lib/db-tidy";
 import {
-  EXAM_TIDY_LINES, examGoldFreshness, examLinkCounts, examTidyCountsOf, examTidyReds, id8Of, kbIdsOfProblems, sameTurnTypeGroups,
-  type ExamProblemLite, type ExamTidyCounts, type GoldFreshness, type LinkCounts,
+  EXAM_TIDY_LINES, examLinkCounts, examTidyCountsOf, examTidyReds, goldLinkedOf, retiredWatchOf, sameTurnTypeGroups,
+  type ExamProblemLite, type ExamTidyCounts, type LinkCounts, type RetiredWatch,
 } from "../app/lib/exam-tidy";
+import { RETIRED_FILE } from "./exam-problem-decisions";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -74,24 +76,23 @@ async function main() {
   if (wl.error || !wl.data) { console.log(`途中経過を読めない: ${wl.error?.message}＝書かない`); process.exitCode = 1; return; }
   const w = openWorklog(wl.data, nowMs, 14);
 
-  // ⑤ 試験（#1787）: 正解の鮮度・同じ番の重なり・結果と台帳のつながり。読めなければ試験の数だけ書かない（他は書く）
+  // ⑤ 試験（#1787）: 正解の見直し待ち（見張りの結果を読むだけ）・同じ番の重なり・結果と台帳のつながり。読めなければ試験の数だけ書かない（他は書く）
   let ex: ExamTidyCounts | null = null;
-  let exParts: { fresh: GoldFreshness; groups: string[][]; link: LinkCounts } | null = null;
+  let exParts: { gold: { problems: number; linked: number }; watch: RetiredWatch; groups: string[][]; link: LinkCounts } | null = null;
   try {
     const spec = JSON.parse(readFileSync(resolve(process.cwd(), "scripts/brain-exam/spec.json"), "utf8"));
     const problems: ExamProblemLite[] = Array.isArray(spec) ? spec : spec.problems ?? Object.values(spec);
-    const kbRows = await fetchAllRowsResult<{ id: string; is_current: boolean | null }>((a, b) => sb.from("system_design_thinking").select("id, is_current").order("id").range(a, b), { label: "設計知見の名簿" });
-    if (kbRows.error || !kbRows.data) throw new Error(`設計知見の名簿: ${kbRows.error?.message}`);
-    const want = new Set(kbIdsOfProblems(problems));
-    const kbCur = new Map<string, boolean>();
-    for (const r of kbRows.data) { const k = id8Of(r.id); if (want.has(k)) kbCur.set(k, kbCur.get(k) === true || r.is_current === true); }
+    // 見張りの結果が無い・読めない時は null を渡す（古さも null＝赤「見張りの結果が無い」・見直し待ちは書かない）
+    let watchJson: unknown = null;
+    try { watchJson = JSON.parse(readFileSync(RETIRED_FILE(), "utf8")); } catch { watchJson = null; }
+    const watch = retiredWatchOf(watchJson, nowMs, EXAM_TIDY_LINES.retiredWatchAgeDays);
     // 辿れない試験＝14日の試験を台帳の全部の札と比べる／記録の無い札＝14日に動いた行の札を全部の試験の記録と比べる（label と exam_labels だけ読む）
     const recent = (iso: string | null | undefined) => Date.parse(String(iso ?? "")) >= nowMs - 14 * 86_400_000;
     const runs = await fetchAllRowsResult<{ label: string | null; created_at: string }>((a, b) => sb.from("exam_runs").select("label, created_at").order("id").range(a, b), { label: "exam_runs" });
     if (runs.error || !runs.data) throw new Error(`exam_runs: ${runs.error?.message}`);
     const led = await fetchAllRowsResult<{ exam_labels: string[] | null; updated_at: string }>((a, b) => sb.from("work_items").select("exam_labels, updated_at").not("exam_labels", "is", null).order("id").range(a, b), { label: "台帳の試験の札" });
     if (led.error || !led.data) throw new Error(`台帳の試験の札: ${led.error?.message}`);
-    const fresh = examGoldFreshness(problems, kbCur);
+    const gold = goldLinkedOf(problems);
     const groups = sameTurnTypeGroups(problems);
     const link = examLinkCounts({
       recentRuns: runs.data.filter((r) => recent(r.created_at)).map((r) => r.label ?? ""),
@@ -99,8 +100,8 @@ async function main() {
       recentLabels: led.data.filter((r) => recent(r.updated_at)).flatMap((r) => r.exam_labels ?? []),
       allLabels: led.data.flatMap((r) => r.exam_labels ?? []),
     });
-    ex = examTidyCountsOf(fresh, groups, link);
-    exParts = { fresh, groups, link };
+    ex = examTidyCountsOf(gold, watch, groups, link);
+    exParts = { gold, watch, groups, link };
   } catch (e) { console.log(`試験の整理を数えられない: ${e instanceof Error ? e.message : String(e)}（試験の数は書かない）`); }
 
   const c: TidyCounts = {
@@ -123,7 +124,7 @@ async function main() {
   console.log(`  設計知見: 現行 ${c.kbCurrent}・P0 ${c.kbP0}・P1 ${kbP1Share(c)}%・7日で ${c.kbNew7}`);
   console.log(`  物差し: ${c.metricNames ?? "（読まない）"}種類・7日書かれていない ${c.metricStale7 ?? "-"}・2回以下 ${c.metricTiny ?? "-"}`);
   console.log(`  途中経過: 続きのある作業 ${c.worklogOpen}・14日放っておかれた ${c.worklogOpen14}／竹内さんへの開いている問い ${c.ownerQuestionsOpen}`);
-  if (ex && exParts) console.log(`  試験: 問題 ${ex.problems}・正解の決めを設計知見に結んだ ${ex.goldLinkedShare ?? "-"}%・退役した決めに触れて読み直していない ${ex.goldRetired}（${exParts.fresh.retired.map((r) => `${r.id}:${r.kb.join("/")}`).join(" ") || "なし"}）・同じ番で同じ型 ${ex.sameTurnType}（${exParts.groups.map((g) => g.join("+")).join(" ") || "なし"}）／14日の試験 ${exParts.link.runs}本のうち台帳から辿れない ${ex.runsUnlinkedShare ?? "-"}%・台帳の試験の札 ${exParts.link.labels}本のうち試験の記録が無い ${ex.labelsNoRunShare ?? "-"}%`);
+  if (ex && exParts) console.log(`  試験: 問題 ${ex.problems}・試す決めの欄を持つ ${ex.goldLinkedShare ?? "-"}%・正解の見直し待ち ${ex.retiredPending ?? "-"}（見張り #1623 の結果・${ex.retiredWatchAgeDays === null ? "結果が無い" : `${ex.retiredWatchAgeDays}日前`}・${exParts.watch.examples.map((r) => `${r.kb}→${r.by ?? "?"}:${r.problems.join("/")}`).join(" ") || "なし"}）・同じ番で同じ型 ${ex.sameTurnType}（${exParts.groups.map((g) => g.join("+")).join(" ") || "なし"}）／14日の試験 ${exParts.link.runs}本のうち台帳から辿れない ${ex.runsUnlinkedShare ?? "-"}%・台帳の試験の札 ${exParts.link.labels}本のうち試験の記録が無い ${ex.labelsNoRunShare ?? "-"}%`);
   console.log(reds.length ? `  赤 ${reds.length}: ${reds.map((r) => `${r.label} ${r.value}（線 ${r.line}）`).join("／")}` : "  赤 0");
   if (flag("examples")) for (const e of dup.examples) console.log(`  似た題の例: #${e.a} と #${e.b}（近さ ${e.sim}）`);
 
@@ -148,9 +149,13 @@ async function main() {
   if (ex && exParts) {
     rows.push(
       { metric: "tidy:exam_problems", value: ex.problems },
-      { metric: "tidy:exam_gold_retired", value: ex.goldRetired, detail: { line: EXAM_TIDY_LINES.goldRetired, examples: exParts.fresh.retired.slice(0, 20) } },
       { metric: "tidy:exam_same_turn_type", value: ex.sameTurnType, detail: { line: EXAM_TIDY_LINES.sameTurnType, groups: exParts.groups.slice(0, 10) } },
     );
+    // 見直し待ちは見張りの結果が新しい時だけ（古い・無い時は書かず、赤 exam_retired_watch_* が出る）
+    if (ex.retiredPending !== null) rows.push({ metric: "tidy:exam_gold_retired", value: ex.retiredPending, detail: {
+      line: EXAM_TIDY_LINES.retiredPending, from: "scripts/exam-problem-decisions.ts --retired-watch（#1623）", ageDays: ex.retiredWatchAgeDays,
+      reviewed: exParts.watch.reviewed, examples: exParts.watch.examples,
+    } });
     if (ex.goldLinkedShare !== null) rows.push({ metric: "tidy:exam_gold_linked_share", value: ex.goldLinkedShare, n: ex.problems });
     if (ex.runsUnlinkedShare !== null) rows.push({ metric: "tidy:exam_runs_unlinked_share", value: ex.runsUnlinkedShare, n: exParts.link.runs, detail: { line: EXAM_TIDY_LINES.runsUnlinkedShare, examples: exParts.link.unlinkedExamples } });
     if (ex.labelsNoRunShare !== null) rows.push({ metric: "tidy:exam_labels_no_run_share", value: ex.labelsNoRunShare, n: exParts.link.labels, detail: { line: EXAM_TIDY_LINES.labelsNoRunShare, examples: exParts.link.noRunExamples } });
