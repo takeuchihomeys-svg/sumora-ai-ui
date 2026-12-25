@@ -11,7 +11,7 @@
 // 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」・KB 246945a7）: 5本目 REPLY_MATCH_AIX_SAME_TEXT（AI の AIX・手打ちが下書きと同じ文）と6本目 REPLY_MATCH_AIX_ESTIMATE_BY_TEXT
 //   （AI の見積書の AIX・まとまりで見積書を手で送った）を名簿に足し、列「5本（＋同じ文）」「6本全部（＋見積の手送り）」を 4本全部の隣に並べる。前の列は2本を off に決めて回す。
 //   4本全部の上で同じ文が変える番・5本の上で見積の手送りが変える番も出す（overlapOf の sameTextOnTopOfAll4・estimateOnTopOfAll5）
-import { classifyTurn, type WatchTurn, type TurnClass } from "./reply-match-daily";
+import { classifyTurn, withReplyMatchMeasures, replyMatchMeasuresOn, type WatchTurn, type TurnClass } from "./reply-match-daily";
 import { replyCompletionOf, replyCompletionFrom, type ReplyCompletion } from "./owner-model-metrics"; // 2026-12-25 W1（c932 の数え・朝の 90% の数と同じ式）
 
 export const SWITCHES = ["REPLY_MATCH_BURST_ROUTE", "REPLY_MATCH_AIX_BY_TEXT", "REPLY_MATCH_LATER_AIX", "REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT", "REPLY_MATCH_AIX_ESTIMATE_BY_TEXT"] as const;
@@ -133,11 +133,17 @@ export function byHumanType(ids: ReadonlyArray<number>, types: Readonly<Record<s
 //       ただし見張りの判定（line-watch-judge v7・v8）が、AI は AIX の番で押さずに手打ち（aix_by_text_staff_fact・文の判定 exact／acts_equal_close／acts_equal_employee_wording・
 //       aix_ack_by_text・aix_estimate_by_text_v2・手打ちの same_via_mapping）と、押したのが同じ系統の別の AIX・窓の中で後から押した（aix_same_family_v2・aix_in_window・押し間違いの same_via_mapping）を
 //       same／same_meaning にしている。揃え1＝押さずに手打ちの一致を外れに・揃え2＝揃え1＋押した側も外れに（ブレインと同じ AIX を押した aix_same だけを一致に残す・W1 の決めた線）
+// 2026-12-25 W1 21時台（統括役「今夜の (A) の列に『今の本番＋LATER_AIX だけ on』を足し、reply_match_28d の今の数との差と、差になった番の数を出してください。竹内さんの番と全部の番の両方です」）:
+//   REPLY_MATCH_LATER_AIX（AI は返信・スタッフは AIX の番で判定が same／same_meaning＝返信は同じ中身でその後に次の手の AIX を押した番を判断の一致に数える）は、決めの3つの型（手打ち・押し間違え・時刻の窓 H7）に
+//   入らない＝段の表に行を置かず、古い数と新しい数を並べて竹内さんに聞く（統括役）。(A) に5列目を足し、今の本番からの差と答えが変わる番を出す。
+//   (B) は見張りの判定を読む＝スイッチを読まない。LATER_AIX を on にして (B) を数え直し、差（今と同じはず）を決め打ちにせず数えて出す。
+//   (A) で答えが変わる番は (B) では判定 same／same_meaning＝今も一致。参考に「(B) の今で同じ番を外れにした時」（(A) の今の本番に揃える向き・テストの会話も入れる＝measureDay と同じ）も並べる
 export const C932_SWITCHES: ReadonlyArray<SwitchName> = ["REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT"];
-export type C932Key = "off" | "prod" | "no_kinds" | "no_same" | "no_both";
+export type C932Key = "off" | "prod" | "no_kinds" | "no_same" | "no_both" | "prod_later";
 export type C932Column = { key: C932Key; label: string; on: SwitchName[] };
-/** 頼みの4列（no_both は答えを変える番の出所を分ける用・並べない） */
-export const C932_MAIN: ReadonlyArray<C932Key> = ["off", "prod", "no_kinds", "no_same"];
+/** 頼みの4列（no_both は答えを変える番の出所を分ける用・並べない）＋5列目 今の本番＋LATER_AIX だけ on（2026-12-25 W1 21時台・統括役） */
+export const C932_MAIN: ReadonlyArray<C932Key> = ["off", "prod", "no_kinds", "no_same", "prod_later"];
+export const C932_LATER: SwitchName = "REPLY_MATCH_LATER_AIX";
 const shortSw = (k: string) => k.replace(/^REPLY_MATCH_/, "");
 /** 今の本番の on（replyMatchMeasuresOn の名前）から列を作る */
 export function c932Columns(prodOn: ReadonlyArray<string>): C932Column[] {
@@ -149,6 +155,7 @@ export function c932Columns(prodOn: ReadonlyArray<string>): C932Column[] {
     { key: "no_kinds", label: "KINDS だけ off", on: minus("REPLY_MATCH_AIX_BY_TEXT_KINDS") },
     { key: "no_same", label: "SAME_TEXT だけ off", on: minus("REPLY_MATCH_AIX_SAME_TEXT") },
     { key: "no_both", label: "KINDS と SAME_TEXT を off（本番の残りの on）", on: minus("REPLY_MATCH_AIX_BY_TEXT_KINDS", "REPLY_MATCH_AIX_SAME_TEXT") },
+    { key: "prod_later", label: prod.includes(C932_LATER) ? "今の本番＋LATER_AIX だけ on（本番で既に on＝今の本番と同じ）" : "今の本番＋LATER_AIX だけ on", on: SWITCHES.filter((k) => prod.includes(k) || k === C932_LATER) },
   ];
 }
 /** JST の日（YYYY-MM-DD） */
@@ -167,6 +174,18 @@ export function c932Flips(rows: ReadonlyArray<{ id: number; conversation_id: str
     if (!k && !s && nb === p) continue;
     const by: C932By = k && s ? "KINDS・SAME_TEXT" : k ? "KINDS" : s ? "SAME_TEXT" : "両方（1本ずつでは変わらない）";
     out.push({ id: rows[i].id, conv: String(rows[i].conversation_id).slice(0, 8), scene: String(rows[i].scene_key || "場面なし"), tk: !!tk[i], by, prod: p, without: nb });
+  }
+  return out;
+}
+
+/** 2026-12-25 W1 21時台（統括役）: 今の本番 → ＋LATER_AIX だけ on で答えが変わる番（行の id・会話の頭8字・場面だけ・お客様の文と名前は持たない） */
+export type C932LaterFlip = { id: number; conv: string; scene: string; tk: boolean; prod: string; later: string };
+export function c932LaterFlips(rows: ReadonlyArray<{ id: number; conversation_id: string; scene_key?: string | null }>, prod: ReadonlyArray<Cat>, later: ReadonlyArray<Cat>, tk: ReadonlyArray<boolean>, pick: (i: number) => boolean = () => true): C932LaterFlip[] {
+  const out: C932LaterFlip[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (!pick(i)) continue;
+    const p = catKey(prod[i]), l = catKey(later[i]);
+    if (p !== l) out.push({ id: rows[i].id, conv: String(rows[i].conversation_id).slice(0, 8), scene: String(rows[i].scene_key || "場面なし"), tk: !!tk[i], prod: p, later: l });
   }
   return out;
 }
@@ -238,6 +257,8 @@ export function c932VerdictBlock(rows: ReadonlyArray<WatchTurn & { id: number }>
 /** 保存されている数（quality_daily の reply_match_28d の主の日の1行・窓の日ごとの reply_match）。台本が読んで渡す（見本の時は無し） */
 export type C932Stored = { r28: { value: number | null; n: number } | null; daily: ReadonlyArray<{ day: string; scope: string; n: number }> };
 export type C932Out = { lines: string[]; json: Record<string, unknown> };
+/** (B) の側の LATER_AIX: on＝LATER_AIX を on にして数え直した 90% の数・diffRate／diffTurns＝今との差と差になった番（日ごとの一致の数の差の和）・inB＝(A) で答えが変わる番（テストの会話も入れる）の (B) での一致・asMiss＝参考 (B) の今で同じ番を外れにした時 */
+export type C932LaterB = { on: ReplyCompletion; diffRate: number | null; diffTurns: number; inB: { n: number; match: number; tests: number }; asMiss: ReplyCompletion };
 const SCOPE_JA: Record<C932Scope, string> = { takeuchi: "竹内さん", all: "全体" };
 const KIND_JA: Record<"text" | "press", string> = { text: "押さずに手打ち", press: "押した側（同じ系統の別の AIX・窓の中で後から・押し間違い）" };
 /**
@@ -257,6 +278,31 @@ export function c932Report(o: { rows: ReadonlyArray<WatchTurn & { id: number }>;
   const flipsA = c932Flips(o.rows, cats, tkOf, (i) => win[i]);
   const vb = c932VerdictBlock(o.rows, fromDay, o.mainDay, o.isTest);
   const comp = (xs: ReadonlyArray<VerdictDay>): ReplyCompletion => replyCompletionOf(xs.map((d) => ({ day: d.day, value: d.value, n: d.n })), o.mainDay);
+  // 2026-12-25 W1 21時台（統括役）: 今の本番＋LATER_AIX だけ on（(A) の5列目・(B) の数え直し・(A) で答えが変わる番の (B) での数え）
+  const laterCol = cols.find((c) => c.key === "prod_later")!;
+  const flipsL = c932LaterFlips(o.rows, cats.prod, cats.prod_later, tkOf, (i) => win[i]);
+  let recountOn: string[] = []; // 数え直しの間に on だった物差し（朝に読む人が確かめられるように JSON に残す）
+  const vbL = withReplyMatchMeasures(laterCol.on, () => { recountOn = replyMatchMeasuresOn(); return c932VerdictBlock(o.rows, fromDay, o.mainDay, o.isTest); });
+  const noTest = () => false; // (B) はテストの会話も数える＝(A) で答えが変わる番もテストの会話を入れて数え直す
+  const ntProd = classifyWith(o.rows, cols.find((c) => c.key === "prod")!.on, noTest).map(catOf), ntLater = classifyWith(o.rows, laterCol.on, noTest).map(catOf);
+  const laterB = Object.fromEntries((["takeuchi", "all"] as const).map((sc) => {
+    const inB = { n: 0, match: 0, tests: 0 };
+    const minus = new Map<string, number>();
+    o.rows.forEach((t, i) => {
+      if (!t.verdict || t.verdict === "na" || !inDayWindow(t.customer_turn_at, fromDay, o.mainDay)) return; // (B) が数える番だけ
+      if (sc === "takeuchi" && ((t.verdict_detail ?? {}) as Record<string, unknown>).staff_writer !== "takeuchi") return;
+      if (catKey(ntProd[i]) === catKey(ntLater[i])) return;
+      inB.n++; if (o.isTest(t.conversation_id)) inB.tests++;
+      if (isVerdictMatch(t.verdict)) { inB.match++; const d = jstDayOf(t.customer_turn_at); minus.set(d, (minus.get(d) ?? 0) + 1); }
+    });
+    const mOf = (xs: ReadonlyArray<VerdictDay>) => new Map(xs.map((d) => [d.day, d.match]));
+    const a = mOf(vb.scopes[sc].days), b = mOf(vbL.scopes[sc].days);
+    const diffTurns = [...new Set([...a.keys(), ...b.keys()])].reduce((s, d) => s + Math.abs((a.get(d) ?? 0) - (b.get(d) ?? 0)), 0);
+    const on = comp(vbL.scopes[sc].days), now = comp(vb.scopes[sc].days);
+    const asMiss = comp(vb.scopes[sc].days.map((d) => { const m = d.match - (minus.get(d.day) ?? 0); return { day: d.day, n: d.n, match: m, value: verdictDayValue(m, d.n) }; }));
+    const x: C932LaterB = { on, diffRate: on.rate == null || now.rate == null ? null : Math.round((on.rate - now.rate) * 10) / 10, diffTurns, inB, asMiss };
+    return [sc, x];
+  })) as Record<C932Scope, C932LaterB>;
   const B = Object.fromEntries((["takeuchi", "all"] as const).map((sc) => [sc, { now: comp(vb.scopes[sc].days), align1: comp(vb.scopes[sc].align1), align2: comp(vb.scopes[sc].align2) }])) as Record<C932Scope, Record<"now" | "align1" | "align2", ReplyCompletion>>;
   const dayDiff = (sc: C932Scope): number | null => {
     if (!o.stored) return null;
@@ -266,6 +312,7 @@ export function c932Report(o: { rows: ReadonlyArray<WatchTurn & { id: number }>;
   };
   const f = (r: number | null, a: number, b: number) => `${r ?? "—"}%（${a}/${b}）`;
   const fc = (c: ReplyCompletion) => `${c.rate ?? "—"}%（${c.hit}/${c.n}番）`;
+  const dl = (a: number | null, b: number | null) => { if (a == null || b == null) return "—"; const d = Math.round((b - a) * 10) / 10; return d === 0 ? "±0" : `${d > 0 ? "+" : ""}${d}pt`; };
   const byOf = (xs: ReadonlyArray<C932Flip>) => (["KINDS", "SAME_TEXT", "KINDS・SAME_TEXT", "両方（1本ずつでは変わらない）"] as const).map((b) => [b, xs.filter((x) => x.by === b).length] as const).filter(([, n]) => n).map(([b, n]) => `${b} ${n}`).join("・") || "なし";
   const reasonsOf = (sc: C932Scope) => Object.entries(vb.scopes[sc].reasons).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([r, n]) => `${r} ${n}`).join("・") || "なし";
   const L: string[] = [];
@@ -278,6 +325,10 @@ export function c932Report(o: { rows: ReadonlyArray<WatchTurn & { id: number }>;
     L.push(`    ${SCOPE_JA[sc]} 返信の一致: ${C932_MAIN.map((k) => f(A[sc][k].replyRate, A[sc][k].replyMatch, A[sc][k].replyTurns)).join(" ／ ")}`);
   }
   L.push(`    ※ KINDS・SAME_TEXT が変えるのは判断の一致だけ（AI は AIX・スタッフは返信の番の判断）。返信の一致は AI も返信で中身が一致の番＝AI が AIX の番は分子に入らない`);
+  for (const sc of ["takeuchi", "all"] as const) {
+    L.push(`    ${SCOPE_JA[sc]} 今の本番→＋LATER_AIX だけ on の差: 判断の一致 ${dl(A[sc].prod.judgeRate, A[sc].prod_later.judgeRate)}・返信の一致 ${dl(A[sc].prod.replyRate, A[sc].prod_later.replyRate)}・答えが変わる番 ${flipsL.filter((x) => sc === "all" || x.tk).length}`);
+  }
+  L.push(`    ※ LATER_AIX が変えるのも判断の一致だけ（AI は返信・スタッフは AIX の番で判定が same／same_meaning＝返信は同じ中身でその後に次の手の AIX を押した番）。返信の一致の分母はスタッフが返信の番＝動かない`);
   L.push(`  【1・2】(B) 朝の 90% の数（reply_match_28d・見張りの判定 same／same_meaning の割合・スイッチを読まない・テストの会話も入る＝measureDay と同じ）`);
   for (const sc of ["takeuchi", "all"] as const) {
     const st = sc === "takeuchi" && o.stored?.r28 ? `保存の値 ${o.stored.r28.value ?? "—"}%（${o.stored.r28.n}番）／` : sc === "all" ? "（朝の1枚に全体の28日の行は無い・同じ式）" : o.stored ? "保存の値 無し／" : "";
@@ -286,16 +337,22 @@ export function c932Report(o: { rows: ReadonlyArray<WatchTurn & { id: number }>;
   L.push(`    AI は AIX で一致の番（竹内さん／全体）: ブレインと同じ AIX を押した ${vb.scopes.takeuchi.kinds.kept}／${vb.scopes.all.kinds.kept}・押さずに手打ち ${vb.scopes.takeuchi.kinds.text}／${vb.scopes.all.kinds.text}・押した側 ${vb.scopes.takeuchi.kinds.press}／${vb.scopes.all.kinds.press}・名簿に無い理由（一致のまま）${vb.scopes.takeuchi.kinds.other}／${vb.scopes.all.kinds.other}`);
   L.push(`      理由（竹内さん）: ${reasonsOf("takeuchi")}`);
   L.push(`      理由（全体）: ${reasonsOf("all")}`);
+  for (const sc of ["takeuchi", "all"] as const) {
+    const x = laterB[sc];
+    L.push(`    ${SCOPE_JA[sc]} LATER_AIX だけ on で数え直し: ${fc(x.on)}（今との差 ${x.diffRate == null ? "—" : x.diffRate === 0 ? "±0" : `${x.diffRate > 0 ? "+" : ""}${x.diffRate}pt`}・差になった番 ${x.diffTurns}＝見張りの判定はスイッチを読まない）・(A) で答えが変わる番は (B) で一致 ${x.inB.match}/${x.inB.n}番（テストの会話 ${x.inB.tests}）・参考 (B) の今で同じ番を外れにすると ${fc(x.asMiss)}`);
+  }
   if (o.stored) L.push(`    保存の日ごとの reply_match と今の数え直しで番の数が違う日: 竹内さん ${dayDiff("takeuchi")}日・全体 ${dayDiff("all")}日（判定の付け直し・窓の閉じ）`);
   const listA = (sc: C932Scope) => { const xs = flipsA.filter((x) => sc === "all" || x.tk); L.push(`  【${sc === "takeuchi" ? "3" : "4"}】(A) KINDS と SAME_TEXT が答えを変える${SCOPE_JA[sc]}の番 ${xs.length}（${byOf(xs)}）`); for (const x of xs.slice(0, cap)) L.push(`    #${x.id} ${x.conv} ${x.scene} ${x.by} 本番=${x.prod} 2本 off=${x.without}`); if (xs.length > cap) L.push(`    …ほか ${xs.length - cap}（JSON に全部）`); };
   const listB = (sc: C932Scope) => { const xs = vb.flips.filter((x) => sc === "all" || x.tk); L.push(`  【${sc === "takeuchi" ? "3" : "4"}】(B) 揃え1・揃え2 で外れに変わる${SCOPE_JA[sc]}の番 ${xs.length}（${KIND_JA.text} ${xs.filter((x) => x.kind === "text").length}・押した側 ${xs.filter((x) => x.kind === "press").length}）`); for (const x of xs.slice(0, cap)) L.push(`    #${x.id} ${x.conv} ${x.scene} ${x.kind === "text" ? "揃え1" : "揃え2"} ${x.reason} ${x.day}${x.test ? " テストの会話" : ""}`); if (xs.length > cap) L.push(`    …ほか ${xs.length - cap}（JSON に全部）`); };
-  listA("takeuchi"); listB("takeuchi"); listA("all"); listB("all");
+  const listL = (sc: C932Scope) => { const xs = flipsL.filter((x) => sc === "all" || x.tk); L.push(`  【${sc === "takeuchi" ? "5" : "6"}】(A) 今の本番＋LATER_AIX だけ on で答えが変わる${SCOPE_JA[sc]}の番 ${xs.length}`); for (const x of xs.slice(0, cap)) L.push(`    #${x.id} ${x.conv} ${x.scene} 本番=${x.prod} ＋LATER=${x.later}`); if (xs.length > cap) L.push(`    …ほか ${xs.length - cap}（JSON に全部）`); };
+  listA("takeuchi"); listB("takeuchi"); listA("all"); listB("all"); listL("takeuchi"); listL("all");
   const slim = (t: ColTally) => ({ judgeMatch: t.judgeMatch, scope: t.scope, judgeRate: t.judgeRate, replyMatch: t.replyMatch, replyTurns: t.replyTurns, replyRate: t.replyRate });
   const json = {
     from: fromDay, to: o.mainDay, columns: cols.map((c) => ({ key: c.key, label: c.label, on: c.on })),
     A: Object.fromEntries((["takeuchi", "all"] as const).map((sc) => [sc, Object.fromEntries(C932_MAIN.map((k) => [k, slim(A[sc][k])]))])),
     flipsA, B, kinds: { takeuchi: vb.scopes.takeuchi.kinds, all: vb.scopes.all.kinds }, reasons: { takeuchi: vb.scopes.takeuchi.reasons, all: vb.scopes.all.reasons },
-    tests: { takeuchi: vb.scopes.takeuchi.tests, all: vb.scopes.all.tests }, flipsB: vb.flips, stored: o.stored ?? null, dayDiff: o.stored ? { takeuchi: dayDiff("takeuchi"), all: dayDiff("all") } : null,
+    tests: { takeuchi: vb.scopes.takeuchi.tests, all: vb.scopes.all.tests }, flipsB: vb.flips,
+    later: { label: laterCol.label, on: laterCol.on, recountOn, flips: flipsL, B: laterB }, stored: o.stored ?? null, dayDiff: o.stored ? { takeuchi: dayDiff("takeuchi"), all: dayDiff("all") } : null,
   };
   return { lines: L, json };
 }
