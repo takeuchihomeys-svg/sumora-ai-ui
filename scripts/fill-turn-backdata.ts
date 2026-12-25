@@ -30,12 +30,12 @@ import {
 } from "./lib/turn-backdata";
 import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type GraspDecision, type GraspMiss } from "../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
-import { liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnMetersOf, viewedAsOf, type TurnMeters } from "./lib/turn-meters";
+import { liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnBurstEffectOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type BurstEffect, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
 import { convSplitOf, meterBrierOf, scoreAucOf, type BrierSample } from "./lib/meter-brier";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
-const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-day");
+const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-day"), BRIER = flag("brier");
 const LIMIT = Math.min(5000, Math.max(1, Number(arg("limit", "1500")) || 1500));
 const CHUNK = 15;
 
@@ -148,6 +148,8 @@ async function main() {
   const built: Array<{ key: string; conv: string; cols: BackdataCols }> = [];
   let noSend = 0, sendFar = 0;
   const graspWhy = new Map<GraspMiss, number>();
+  const why4By = new Map<string, SilentWhy>(); // ④の返事なしの訳（--brier の時だけ・鍵は source_key・数だけ）
+  const burstBy = new Map<string, BurstEffect>(); // ④を直した数え方の試し（--brier の時だけ・数だけ）
   for (const { r, i } of todo) {
     const msgs = msgsBy.get(r.conversation_id) ?? [];
     const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
@@ -164,6 +166,17 @@ async function main() {
       sendMs, msgs, aix: axBy.get(r.conversation_id) ?? [], tasks: tkBy.get(r.conversation_id) ?? [],
       node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: viewedAsOf(dealsBy.get(r.conversation_id), sendMs),
     }) : null;
+    // ④の返事なしの訳（--brier の時だけ・メーターには入れない・内覧は使わない）
+    const why4 = BRIER && sendIdx >= 0 ? turnSilentWhyOf({
+      sendMs, msgs, aix: axBy.get(r.conversation_id) ?? [], tasks: tkBy.get(r.conversation_id) ?? [],
+      node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: null,
+    }) : null;
+    if (why4) why4By.set(r.source_key, why4);
+    const burst4 = BRIER && sendIdx >= 0 ? turnBurstEffectOf({
+      sendMs, msgs, aix: axBy.get(r.conversation_id) ?? [], tasks: tkBy.get(r.conversation_id) ?? [],
+      node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: null,
+    }) : null;
+    if (burst4) burstBy.set(r.source_key, burst4);
     const cols = backdataOf({
       nowMs, src, mapVersion, msgs, sendIdx, turn, sameConvTurns: turn ? turnsByConv.get(turn.conv) ?? [] : [], pickOf,
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
@@ -213,17 +226,24 @@ async function main() {
       for (const c of flip.slice(0, 3)) console.log(`  （逆）${c.fact}=${c.value}: 前 ${sg(c.inDiff)}（${c.inN}番）・後 ${sg(c.outDiff)}（${c.outN}番）`);
     }
   }
-  if (flag("brier")) {
+  if (BRIER) {
     // #878 ③ の次: メーターを足すと駅だけより後の会話の結末をよく当てられるか（scripts/lib/meter-brier.ts・会話で前と後に分ける・前だけで学ぶ・数だけ・会話の id は出さない）
     const sg = (x: number | null) => (x === null ? "-" : `${x >= 0 ? "+" : ""}${x}`);
     // --since=<ISO>: その時刻より後の番だけ（期間をそろえて比べる時）
     const sinceArg = arg("since"), since = sinceArg ? Date.parse(sinceArg) : Number.NEGATIVE_INFINITY;
     if (sinceArg) console.log(`当てる: ${sinceArg} より後の番だけ`);
+    {
+      // ④の返事なしの訳（番ごとの数の合計＝同じ手は番ごとに数え直す・行動台帳 ⑦ の決まりで none になった手を分ける）
+      const ws = [...why4By.values()], sum = (k: keyof SilentWhy) => ws.reduce((a, w) => a + w[k], 0);
+      const bs = [...burstBy.values()], bsum = (k: keyof BurstEffect) => bs.reduce((a, w) => a + w[k], 0);
+      console.log(`④を直した数え方の試し（${bs.length}番の合計）: 手 ${bsum("n")}・分け直した手 ${bsum("reclassified")}・進んだ ${bsum("moved")}・止まった ${bsum("stopped")}・返事なし ${bsum("silent")}・その他 ${bsum("other")}`);
+      console.log(`④の返事なしの訳（${ws.length}番の合計）: 手 ${sum("n")}・返事なし ${sum("silent")}（お客様の通がまだ無い ${sum("noCustomerYet")}・お客様の通の前にスタッフの別の通 ${sum("staffBetween")}・ほか ${sum("other")}）・進んだ ${sum("moved")}・返事なしが1つ以上ある番 ${ws.filter((w) => w.silent > 0).length}`);
+    }
     for (const label of ["apply30", "viewing14", "stop7", "reply24"] as const) {
       const rowsL = built.flatMap((b) => {
         const m = b.cols.direction_detail?.meters, w = b.cols.outcome?.win, at = msOf(b.cols.outcome?.at ?? null);
         const y = w ? w[label] : null;
-        return m && typeof y === "boolean" && at !== null && at >= since ? [{ conv: b.conv, at, node: b.cols.route_node ?? "none", m, y }] : [];
+        return m && typeof y === "boolean" && at !== null && at >= since ? [{ conv: b.conv, at, node: b.cols.route_node ?? "none", m, y, why: why4By.get(b.key) ?? null, burst: burstBy.get(b.key) ?? null }] : [];
       });
       const xs: BrierSample[] = rowsL.map((r) => ({ conv: r.conv, at: r.at, node: r.node, facts: meterFactsOf(r.m), y: r.y }));
       const R = meterBrierOf(xs);
@@ -242,6 +262,26 @@ async function main() {
         return `${nm} ${f4(a.auc) ?? "-"}（${(flipS ? f4(a.hi) : f4(a.lo)) ?? "-"}〜${(flipS ? f4(a.lo) : f4(a.hi)) ?? "-"}・${a.n}番）`;
       });
       console.log(`  学ばない並び（設計の向き・AUC・0.5＝当てずっぽう${flipS ? "・止まりは逆向き＝1 − AUC" : ""}）: ${cells.join("・")}`);
+      // ④を直した点: お客様の通の前にスタッフの別の通が入った手（台帳の決まりで返事なし）を分母から除く
+      const fixed4 = (nm: string, f: (w: SilentWhy) => number | null) => {
+        const a = scoreAucOf(rowsL.map((r) => ({ conv: r.conv, score: r.why ? f(r.why) : null, y: r.y })));
+        const f4 = (v: number | null) => (v === null ? null : Math.round((flipS ? 1 - v : v) * 1000) / 1000);
+        return `${nm} ${f4(a.auc) ?? "-"}（${(flipS ? f4(a.hi) : f4(a.lo)) ?? "-"}〜${(flipS ? f4(a.lo) : f4(a.hi)) ?? "-"}・${a.n}番）`;
+      };
+      const den = (w: SilentWhy) => w.n - w.staffBetween;
+      const fixedB = (nm: string, f: (w: BurstEffect) => number | null) => {
+        const a = scoreAucOf(rowsL.map((r) => ({ conv: r.conv, score: r.burst ? f(r.burst) : null, y: r.y })));
+        const f4 = (v: number | null) => (v === null ? null : Math.round((flipS ? 1 - v : v) * 1000) / 1000);
+        return `${nm} ${f4(a.auc) ?? "-"}（${(flipS ? f4(a.hi) : f4(a.lo)) ?? "-"}〜${(flipS ? f4(a.lo) : f4(a.hi)) ?? "-"}・${a.n}番）`;
+      };
+      console.log(`  ④を直した数え方の試し（次のお客様の通までの手を全部その通への反応に）: ${[
+        fixedB("④進んだ割合", (w) => (w.n ? w.moved / w.n : null)),
+        fixedB("④止まった割合の少なさ", (w) => (w.n ? 1 - w.stopped / w.n : null)),
+      ].join("・")}`);
+      console.log(`  ④を直した点（間にスタッフの通が入った手を除く）: ${[
+        fixed4("④返事が来た割合", (w) => (den(w) > 0 ? (w.n - w.silent) / den(w) : null)),
+        fixed4("④進んだ割合", (w) => (den(w) > 0 ? w.moved / den(w) : null)),
+      ].join("・")}`);
     }
   }
   if (!APPLY) { console.log("書いていない（--apply で書く）"); return; }
