@@ -280,7 +280,9 @@ export function updateReleaseOrder(md: string, switchName: string, status: strin
   for (let i = hdr + 2; i < lines.length && lines[i].startsWith("|"); i++) {
     const cells = lines[i].split("|");
     if (cells.length <= Math.max(swCol, stCol)) continue;
-    if (!switchName.split(/[,s]+/).filter(Boolean).some((n) => cells[swCol].includes(n))) continue;
+    // 2026-12-24 作業員W2（W1 の正規表現の \ の抜けの見張り・統括役の頼み）: 前は /[,s]+/ で、空白で切らず小文字の s で切っていた（"A B" は1つの名のまま・s を含む名は割れる）
+    //   12/25 夜に今の main の上で作り直した（11936c4cc の残り・compose-gold の2行は d65d04e8f で main に入っていた）
+    if (!switchName.split(/[,\s]+/).filter(Boolean).some((n) => cells[swCol].includes(n))) continue;
     cells[stCol] = ` ${safe} `;
     lines[i] = cells.join("|");
     changed = true;

@@ -43,5 +43,8 @@ ok("物差しの要素に「事実（中身）」「事実（話題だけ）」�
   const r2 = compareProdTurn(T, `${D}\nよろしければご都合よろしいお日にちにお部屋ご案内させて頂きます！！`);
   ok("下書きの1通に2通目の役目が入っていれば当たり", r2.find((x) => x.el === "2通目")!.hit);
 }
+// 2026-12-24 作業員W2（正規表現の \ の抜け・前は [s！!…]・直しは d65d04e8f で main に入った）: 空白・改行は並びに数えない（同じ文が改行の位置だけ違っても 1）・小文字の s は消さない
+ok("空白・改行の位置だけ違う同じ文は重なり 1", factContentRatio("家賃 8万円\n管理費 5千円", "家賃8万円 管理費5千円").ratio === 1, String(factContentRatio("家賃 8万円\n管理費 5千円", "家賃8万円 管理費5千円").ratio));
+ok("小文字の s を消さない（s をまたいで並びを作らない）", factContentRatio("3s4", "34").ratio === 0, String(factContentRatio("3s4", "34").ratio));
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
