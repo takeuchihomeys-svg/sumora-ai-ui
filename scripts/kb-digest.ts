@@ -40,7 +40,7 @@ async function main() {
     for (const [i, f] of files.entries()) {
       const p = plan.picks[i];
       const n = pendingForArea(p.area, p.generatedAt, plan.pending);
-      console.log("書きました:", f, n ? `（まだ週のまとめに入っていない P0 ${n.p0.length}・P1 ${n.p1.length}）` : "（新しい決まりの塊なし＝分野の外）");
+      console.log("書きました:", f, n ? `（まだ週のまとめに入っていない P0 ${n.p0.length}・横断 ${n.cross.length}・P1 ${n.p1.length}）` : "（新しい決まりの塊なし＝分野の外）");
     }
     return;
   }

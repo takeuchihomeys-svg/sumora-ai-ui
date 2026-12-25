@@ -24,6 +24,7 @@ import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type Com
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
@@ -361,25 +362,16 @@ export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise
 
 /** 今の作業員＝3日以内に work_log に書いた名（actor）のうち building・testing の行を持つ物（統括役は除く）。
  *  最後の動き＝その名の work_log の最後の行と台帳の更新の新しい方。台帳の更新だけで今の作業員に数えない
- *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた） */
+ *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた）
+ *  2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 3日の名は並び（id）を付けて 1,000行ずつ頁で読む（前の .limit(5000) は1回 1,000行で静かに切れ、
+ *  並びも無いのでどの名が落ちるか決まらなかった・12/25 10時の本番で3日 915行＝もうすぐ切れる所）。名の比べと最後の動きは stall-detectors の workersOf
+ *  （normalizeActor で「W1」と「作業員W1」を1つに・名ごとの work_log の読みは無くした＝3日の読みの一番新しい行と同じ値） */
 export async function workerFacts(sb: SupabaseClient, nowMs: number, ledger: LedgerRow[] | null): Promise<FlowFacts["workers"]> {
   if (!ledger) return null;
-  const { data: recent, error: re } = await sb.from("work_log").select("actor").gte("created_at", new Date(nowMs - 3 * D).toISOString()).not("actor", "is", null).limit(5000);
+  const since = new Date(nowMs - 3 * D).toISOString();
+  const { data: recent, error: re } = await fetchAllRowsResult((from, to) => sb.from("work_log").select("actor, created_at").gte("created_at", since).not("actor", "is", null).order("id").range(from, to), { max: 20_000, label: "work_log（3日の名）" });
   if (re) return null;
-  const active = new Set(((recent ?? []) as Array<{ actor: string | null }>).map((r) => String(r.actor)));
-  const mine = ledger.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
-  const names = [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort();
-  const out: NonNullable<FlowFacts["workers"]> = [];
-  for (const name of names) {
-    const { data, error } = await sb.from("work_log").select("created_at").eq("actor", name).order("created_at", { ascending: false }).limit(1);
-    if (error) return null;
-    const logAt = ((data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null;
-    const own = mine.filter((r) => r.owner === name);
-    const ledgerAt = own.map((r) => r.updatedAt).sort().reverse()[0] ?? null;
-    const lastMoveAt = [logAt, ledgerAt].filter((x): x is string => !!x).sort().reverse()[0] ?? null;
-    out.push({ name, building: own.length, lastMoveAt });
-  }
-  return out;
+  return workersOf((recent ?? []) as Array<{ actor: string | null; created_at: string | null }>, ledger);
 }
 
 /** quality_daily の日ごとの行の数（JST の昨日から15日・頭の数だけ）と、昨日・多い日の物差しの種類 */

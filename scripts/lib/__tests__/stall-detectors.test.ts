@@ -8,6 +8,7 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
 import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
 import { needsSameHourProbe, sameHourProbeWindows } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -291,5 +292,30 @@ t("2回続けて落ちた節だけ（新しい順に並べ直す・残してい�
   assert.equal(s.lastFails, 1);
   assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: null }], 2), { names: [], measured: 1, lastAt: "2026-12-24T21:30:00Z", lastFails: 1 });
   assert.deepEqual(sectionFailStreak([{ at: "2026-12-24T21:30:00Z", fails: ["x"] }, { at: "2026-12-23T21:30:00Z", fails: [] }], 2).names, []);
+});
+// ── 今の作業員と最後の動き（2026-12-25 作業員W1・台帳 #1701 (ii)・統括役 12/25 10:07: 名は normalizeActor で1つに） ──
+t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・最後の動きは work_log と台帳の新しい方・統括役は数えない・台帳だけの名は数えない", () => {
+  const lr = (id: number, owner: string, ageH: number, stage = "building"): LedgerRow => ({ id, stage, priority: 1, owner, updatedAt: iso(NOW - ageH * H), title: `作り物 ${id}` });
+  const recent = [
+    { actor: "作業員W1", created_at: iso(NOW - 5 * H) }, { actor: "作業員W1", created_at: iso(NOW - 1 * H) }, { actor: "作業員W1", created_at: iso(NOW - 9 * H) },
+    { actor: "W2", created_at: iso(NOW - 8 * H) }, { actor: "作業員 W2", created_at: iso(NOW - 30 * H) },
+    { actor: "統括役（棚卸し）", created_at: iso(NOW - 0.5 * H) }, { actor: "session", created_at: iso(NOW - 2 * H) },
+  ];
+  const ledger = [lr(1, "W1", 20), lr(2, "作業員W1", 3, "testing"), lr(3, "作業員W2", 7), lr(4, "統括役", 1), lr(5, "作業員A", 0.2), lr(6, "作業員W1・統括役", 40), lr(7, "作業員W2", 0.1, "waiting_owner")];
+  const w = workersOf(recent, ledger);
+  assert.deepEqual(w, [
+    { name: "作業員W1", building: 3, lastMoveAt: iso(NOW - 1 * H) }, // 「W1」「作業員W1」「作業員W1・統括役」の3行・work_log の 1時間前が台帳の 3時間前より新しい
+    { name: "作業員W2", building: 1, lastMoveAt: iso(NOW - 7 * H) }, // work_log は「W2」「作業員 W2」の 8時間前が一番新しい・台帳の 7時間前の方が新しい・waiting_owner は数えない
+  ]);
+  // 自己点検: 前の完全一致（台帳の持ち主＝work_log の名の文字そのまま・統括役のある欄は行ごと外す）だと「W1」の行と「W2」の名を落とす
+  const exact = (rs: typeof recent, ls: LedgerRow[]) => {
+    const active = new Set(rs.map((r) => String(r.actor)));
+    const mine = ls.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
+    return [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort().map((name) => ({ name, building: mine.filter((r) => r.owner === name).length }));
+  };
+  assert.deepEqual(exact(recent, ledger), [{ name: "作業員W1", building: 1 }], "作り物が前の不具合（W1 の行・W2 の名が落ちる）を再現する");
+  assert.deepEqual(workersOf([], ledger), [], "3日に work_log の無い名は台帳に行があっても数えない（12/23 の作業員A）");
+  assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: null }, { actor: "作業員W1", created_at: "壊れた時刻" }], [lr(1, "作業員W1", 2)]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - 2 * H) }], "時刻の読めない行は今いる印だけ（最後の動きは台帳）");
+  assert.deepEqual(workersOf([{ actor: "作業員W1", created_at: iso(NOW - H) }], [{ ...lr(1, "作業員W1", 2), updatedAt: "" }]), [{ name: "作業員W1", building: 1, lastMoveAt: iso(NOW - H) }], "台帳の更新の時刻が空でも work_log の時刻");
 });
 console.log(`stall-detectors: ${ok} ok`);

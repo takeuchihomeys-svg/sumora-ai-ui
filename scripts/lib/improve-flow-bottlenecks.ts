@@ -156,7 +156,7 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W1（#1701 ③・統括役 12/25 09:30「古さが見える1行…赤の線も理由と一緒に」）: 分野の今の決まりのまとめ（design_rules_digest）の作った日と、
    *  まだ週のまとめに入っていない P0/P1 の本数・一番古い日（scripts/lib/kb-digest-plan.kbDigestFacts・読み2回）。読めなければ null・読んでいなければ undefined */
   kbDigest?: KbDigestFact | null;
-  /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 10:05）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
+  /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 09:26）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
    *  答え待ちの行を開いた問いが指しているか（scripts/lib/owner-request-managed.ownerRequestFacts・読み3回）。読めなければ null・読んでいなければ undefined */
   ownerRequest?: OwnerRequestFact | null;
 };
@@ -1265,7 +1265,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   英語の分野の古い行（11/13）が同じファイルに勝って4分野のファイルが空の版のまま 11/14 からコミットされていた・12/21 より後の P0/P1 の決めがどのまとめにも
     //   入っていなかった＝作業の前に読む今の決まりに今週の決めが届かない（根本①）。直しは kb-digest --write の「まだ週のまとめに入っていない新しい決まり」の塊。
     //   赤の線（kbDigestVerdict の注）: 入っていない P0/P1 の一番古い行が 8日を超えた＝週の整理が1回抜けた（動いていれば遅くとも7日で入る・1日の遅れは許す）／
-    //   分野のまとめの行が無い・作った日が無い。本数は赤にしない（決めの多い週は正しく多い）。分野に当たらない P1 は数だけ出す（週の整理でも入らない＝①に入れると毎週赤）
+    //   分野のまとめの行が無い・作った日が無い。本数は赤にしない（決めの多い週は正しく多い）。横断の P1（どの分野にも当たらない）は #1701 (i) から全部のファイルに出す＝P0 と同じく数える
     id: "kb_digest_fresh",
     label: "分野の今の決まりのまとめ（memory/rules_digest_<分野>.md の元）に、週の整理より後の P0/P1 の決めが長く残らない",
     must: `design_rules_digest の分野（AREAS の8つ）ごとに行があり作った日がある・まだ週のまとめに入っていない P0/P1 の一番古い行が ${KB_DIGEST_STALE_DAYS}日以内（週1回の整理が抜けていない）`,
@@ -1275,7 +1275,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => kbDigestVerdict(f.kbDigest, f.nowMs),
   },
   {
-    // 2026-12-25 作業員W1（台帳 #1723・#1701 の束の (4)・統括役 12/25 10:05）: 今朝 #1723 で開いた竹内さんの頼みを全部見ると 107行が持ち主なし／もういない作業員の物で、
+    // 2026-12-25 作業員W1（台帳 #1723・#1701 の束の (4)・統括役 12/25 09:26）: 今朝 #1723 で開いた竹内さんの頼みを全部見ると 107行が持ち主なし／もういない作業員の物で、
     //   31行が答え待ち（waiting_owner）なのに竹内さんへの問いが1つも無かった（12/23 の棚卸しで済み・置き換えと判定→竹内さんなしで閉じない決まりで止まり、問いを作る人がいなかった）。
     //   赤の線（ownerRequestVerdict）: ① 閉じた段（done・dropped・on・passed）の外で、持ち主が今いる人（直近の work_log の actor＋統括役・「W2」と「作業員W2」は同じに見る）でない
     //   ② waiting_owner なのに、開いた問いが指していない（問いの source_ref の #id・行の next_step の問いの頭8字・行の owner_question_uuid のどれも無い）。どちらも1行から赤（数と例の id を why に）

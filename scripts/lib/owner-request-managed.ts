@@ -1,6 +1,6 @@
 // scripts/lib/owner-request-managed.ts — 竹内さんの頼み（work_items の origin=owner_request）の管理の見張り（台帳 #1723・#1701 の束の (4)・LLM なし・DB に書かない）
 //
-// 2026-12-25 作業員W1（統括役 12/25 10:05 の頼み）: 今朝 #1723 で台帳を全部見ると、開いている竹内さんの頼みのうち 107行が持ち主なし／もういない作業員の物だった。
+// 2026-12-25 作業員W1（統括役 12/25 09:26 の頼み）: 今朝 #1723 で台帳を全部見ると、開いている竹内さんの頼みのうち 107行が持ち主なし／もういない作業員の物だった。
 //   そのうち 31行は 12/23 の棚卸しで「済み」「置き換え」と判定されたのに、竹内さんなしで閉じない決まりのため waiting_owner のまま止まり、竹内さんへの問いが
 //   1つも作られていなかった（#973 は待っていた問い 524d96f7 が obsolete・#996・#997 は待つ先の問いが無いまま 12/08 から）。同じ形を流れの点検で自動で見つける。
 //   赤の条件（ownerRequestVerdict）:
@@ -32,10 +32,13 @@ export function currentPeople(actors: ReadonlyArray<string | null | undefined>):
   for (const a of actors) { const n = normalizeActor(a); if (n) s.add(n); }
   return s;
 }
+/** 持ち主の欄の名を1人ずつ（「作業員W1・W2」→ 作業員W1・作業員W2・名は normalizeActor・重なりなし）。流れの点検の作業員の見張り（stall-detectors の workersOf）も使う */
+export function ownerParts(owner: string | null | undefined): string[] {
+  return [...new Set(String(owner ?? "").split(/[・／/、,]/).map(normalizeActor).filter(Boolean))];
+}
 /** 持ち主の欄に名が2つ以上ある時（「作業員W1・W2」）は、どれか1人が今いれば今いる人の物 */
 export function ownerIsCurrent(owner: string | null | undefined, people: ReadonlySet<string>): boolean {
-  const parts = String(owner ?? "").split(/[・／/、,]/).map(normalizeActor).filter(Boolean);
-  return parts.some((p) => people.has(p));
+  return ownerParts(owner).some((p) => people.has(p));
 }
 
 export type OwnerRequestRow = { id: number; stage: string; owner: string | null; next_step: string | null; owner_question_uuid?: string | null; origin?: string | null };

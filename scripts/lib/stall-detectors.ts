@@ -6,6 +6,8 @@
 //   12/23 の実物: 台帳の building・testing・blocked 102行のうち96行が3日以上動かず（持ち主の作業員A・L 等はもういない）、
 //   work_log は 762作業のうち約660が閉じていない、quality_daily の行は 12/11 の1,598行から 12/14〜21 は毎日39行に落ちていた（8日誰も気づかなかった）。
 
+import { normalizeActor, ownerParts } from "./owner-request-managed"; // 2026-12-25 作業員W1（#1701 (ii)）: 名の表記ゆれは竹内さんの頼みの見張りと同じ1つ
+
 const H = 3_600_000;
 const D = 24 * H;
 
@@ -239,4 +241,37 @@ export function sectionFailStreak(runs: ReadonlyArray<{ at: string; fails: Reado
   const last = xs[0] ?? null;
   if (xs.length < n) return { names: [], measured: xs.length, lastAt: last?.at ?? null, lastFails: last ? (last.fails ?? []).length : null };
   return { names: (last!.fails ?? []).filter((name) => xs.every((r) => (r.fails ?? []).includes(name))), measured: xs.length, lastAt: last!.at, lastFails: (last!.fails ?? []).length };
+}
+
+/**
+ * 今の作業員と最後の動き（流れの点検の workers_moving の事実・check-improve-flow の workerFacts の中身）。
+ * 2026-12-25 作業員W1（台帳 #1701 (ii)・統括役 12/25 10:07「並びを付けて fetchAllRowsResult で頁読み、名は normalizeActor を使い回す」）:
+ *   今いる＝recent（直近3日の work_log の actor と時刻・読みは頁読み）に出た名。台帳の持ち主と work_log の名は normalizeActor で1つにして比べる
+ *   （前は完全一致＝台帳の「W1」と work_log の「作業員W1」・「統括役（棚卸し）」が別の人に見えた）。持ち主の欄に名が2つ以上の時は1人ずつ（ownerParts）。
+ *   統括役は数えない（前と同じ・前は欄に統括役があると行ごと外した＝今は統括役だけ外し、もう1人の作業員の行には数える）。
+ *   最後の動き＝その名の recent の一番新しい時刻と、その名の building・testing の行の更新の新しい方（前は名ごとに work_log を1回ずつ読んだ＝今いる名なら
+ *   3日の中の一番新しい行と同じ値・読みが名の数だけ減る）。台帳の更新だけでは今の作業員に数えない（12/23: もういない作業員A が「3時間前に動いた」に見えた）
+ */
+export type WorkerMove = { name: string; building: number; lastMoveAt: string | null };
+export function workersOf(recent: ReadonlyArray<{ actor: string | null; created_at: string | null }>, ledger: ReadonlyArray<LedgerRow>): WorkerMove[] {
+  const msOf = (s: string | null | undefined) => { const ms = Date.parse(String(s ?? "")); return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY; };
+  const newest = (xs: ReadonlyArray<string | null | undefined>): string | null => {
+    let best: string | null = null;
+    for (const x of xs) if (x && Number.isFinite(msOf(x)) && (best === null || msOf(x) > msOf(best))) best = x;
+    return best;
+  };
+  const logs = new Map<string, Array<string | null>>();
+  for (const r of recent) {
+    const n = normalizeActor(r.actor);
+    if (n) logs.set(n, [...(logs.get(n) ?? []), r.created_at]);
+  }
+  const own = new Map<string, LedgerRow[]>();
+  for (const r of ledger) {
+    if (r.stage !== "building" && r.stage !== "testing") continue;
+    for (const p of ownerParts(r.owner)) if (!/統括役/.test(p) && logs.has(p)) own.set(p, [...(own.get(p) ?? []), r]);
+  }
+  return [...own.keys()].sort().map((name) => {
+    const rows = own.get(name)!;
+    return { name, building: rows.length, lastMoveAt: newest([newest(logs.get(name) ?? []), newest(rows.map((r) => r.updatedAt))]) };
+  });
 }

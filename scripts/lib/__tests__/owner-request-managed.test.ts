@@ -1,7 +1,7 @@
 // 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723）: 竹内さんの頼みの管理の見張り（scripts/lib/owner-request-managed.ts）
 // 実行: npx tsx scripts/lib/__tests__/owner-request-managed.test.ts（自己完結・LLM も DB も使わない・行と問いは作り物）
 import {
-  normalizeActor, currentPeople, ownerIsCurrent, refIdsOf, questionPointsTo, ownerRequestFactOf, ownerRequestVerdict, ownerRequestFacts,
+  normalizeActor, currentPeople, ownerIsCurrent, ownerParts, refIdsOf, questionPointsTo, ownerRequestFactOf, ownerRequestVerdict, ownerRequestFacts,
   OWNER_REQUEST_CLOSED_STAGES, PEOPLE_WINDOW_HOURS, COORDINATOR, type OwnerRequestRow, type OpenQuestion,
 } from "../owner-request-managed";
 
@@ -14,6 +14,7 @@ const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { f
   t("全角は半角に（作業員Ｗ１＝作業員W1）", normalizeActor("作業員Ｗ１") === "作業員W1");
   t("空・null は空の名", normalizeActor(null) === "" && normalizeActor("  ") === "");
   t("中の（…）は消さない（終わりだけ）", normalizeActor("作業員（夜）W3") === "作業員(夜)W3");
+  t("持ち主の欄を1人ずつ（区切り ・／/、, ・名は1つに・重なりなし・空は無し）", JSON.stringify(ownerParts("作業員W1・W2")) === JSON.stringify(["作業員W1", "作業員W2"]) && JSON.stringify(ownerParts("W1／作業員W1、統括役（棚卸し）,")) === JSON.stringify(["作業員W1", "統括役"]) && ownerParts(null).length === 0 && ownerParts(" ").length === 0, ownerParts("W1／作業員W1、統括役（棚卸し）,"));
   const people = currentPeople(["作業員W1", "W2", "統括役（棚卸し）", null, "session"]);
   t("今いる人: 名を1つにして・統括役はいつも", people.has("作業員W1") && people.has("作業員W2") && people.has(COORDINATOR) && !people.has("W2") && currentPeople([]).has(COORDINATOR));
   t("持ち主が今いる人か（2人の欄はどちらか）", ownerIsCurrent("作業員W1", people) && ownerIsCurrent("作業員A・W2", people) && !ownerIsCurrent("作業員A", people) && !ownerIsCurrent("", people) && !ownerIsCurrent(null, people));

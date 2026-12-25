@@ -13,10 +13,12 @@
 //        created_at > その分野の generated_at だけ（readPendingRules・昼でも軽い読み・全件は読まない）。分野は buildDigest と同じ AREAS（areasOf）、
 //        P0（札「絶対・最優先」の段）は buildDigest の★と同じく全部の分野に出す、行は buildDigest と同じ digestLine。分野の外（要確認・英語の名）には足さない。
 //   ③ 古さの1行: 流れの点検の行 kb_digest_fresh（kbDigestFacts → kbDigestVerdict）。赤の線は KB_DIGEST_STALE_DAYS の注。
+//   (i) 2026-12-25 統括役 10:07: どの分野にも当たらない P1（横断の決まり・isCrossRule）は P0 と同じく全部の分野に出す（週の cron の buildDigest にも同じ節）。
+//      前は「分野に当たらない P1」として数だけ出し、どのファイルにも入らなかった（12/21 より後 37本・現行 267本）
 // テスト: scripts/lib/__tests__/kb-digest-plan.test.ts
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AREAS, areasOf, digestLine, type KbRow } from "../../app/lib/design-knowledge-curation";
+import { AREAS, areasOf, digestLine, isCrossRule, CROSS_HEADING, type KbRow } from "../../app/lib/design-knowledge-curation";
 
 /** 分野 → ファイルの名（memory/rules_digest_<名>.md）。2026-12-25 #1701 で scripts/kb-digest.ts から移した（kb-digest.ts は同じ物を出し直す） */
 export const AREA_FILE: Record<string, string> = {
@@ -73,15 +75,19 @@ const asKb = (r: PendingRule): KbRow => ({ id: r.id, title: r.title, tags: r.tag
 const isP01 = (r: PendingRule | null | undefined): r is PendingRule => !!r && r.is_current !== false && (r.priority === 0 || r.priority === 1) && typeof r.title === "string" && typeof r.id === "string";
 
 /**
- * その分野の「まだ週のまとめに入っていない新しい決まり」（P0 は全部の分野・P1 は areasOf が当たる分野だけ・新しい順）。
+ * その分野の「まだ週のまとめに入っていない新しい決まり」（P0 と横断の P1＝どの分野にも当たらない P1 は全部の分野・P1 は areasOf が当たる分野だけ・新しい順）。
  *   分野が AREAS の外（要確認・英語の名）は null＝塊を足さない。作った日が無い時は数えない（空・流れの点検が赤にする）
  */
-export function pendingForArea(area: string, generatedAt: string | null, rows: ReadonlyArray<PendingRule>): { p0: PendingRule[]; p1: PendingRule[] } | null {
+export function pendingForArea(area: string, generatedAt: string | null, rows: ReadonlyArray<PendingRule>): { p0: PendingRule[]; cross: PendingRule[]; p1: PendingRule[] } | null {
   if (!isRuleArea(area)) return null;
   const since = msOf(generatedAt);
-  if (!Number.isFinite(since)) return { p0: [], p1: [] };
+  if (!Number.isFinite(since)) return { p0: [], cross: [], p1: [] };
   const fresh = rows.filter(isP01).filter((r) => msOf(r.created_at) > since).sort((a, b) => msOf(b.created_at) - msOf(a.created_at));
-  return { p0: fresh.filter((r) => r.priority === 0), p1: fresh.filter((r) => r.priority === 1 && areasOf(asKb(r)).includes(area)) };
+  return {
+    p0: fresh.filter((r) => r.priority === 0),
+    cross: fresh.filter((r) => r.priority === 1 && isCrossRule(asKb(r))),
+    p1: fresh.filter((r) => r.priority === 1 && areasOf(asKb(r)).includes(area)),
+  };
 }
 
 export const PENDING_START = "<!-- kb-digest-pending:start -->";
@@ -99,10 +105,14 @@ export function pendingBlock(area: string, generatedAt: string | null, rows: Rea
     "",
   ];
   if (!Number.isFinite(msOf(generatedAt))) lines.push("- （このまとめの作った日が無いので数えていない）");
-  else if (!p.p0.length && !p.p1.length) lines.push("- （なし）");
+  else if (!p.p0.length && !p.cross.length && !p.p1.length) lines.push("- （なし）");
   else {
-    if (p.p0.length) lines.push("### ★ 絶対・最優先（P0・全部の分野で先に守る）", ...p.p0.map(digestLine), ...(p.p1.length ? [""] : []));
-    if (p.p1.length) lines.push("### 今の決まり（P1・新しい順）", ...p.p1.map(digestLine));
+    // 並びは週のまとめと同じ（★P0 → 横断の決まり → その分野の P1）・節の間は空行1つ
+    const secs: string[][] = [];
+    if (p.p0.length) secs.push(["### ★ 絶対・最優先（P0・全部の分野で先に守る）", ...p.p0.map(digestLine)]);
+    if (p.cross.length) secs.push([`#${CROSS_HEADING}`, ...p.cross.map(digestLine)]);
+    if (p.p1.length) secs.push(["### 今の決まり（P1・新しい順）", ...p.p1.map(digestLine)]);
+    secs.forEach((s, i) => { if (i) lines.push(""); lines.push(...s); });
   }
   if (o.truncated) lines.push("", "- （読みの上限で切った・残りは `scripts/kb.ts --max-p=1` で引く）");
   lines.push(PENDING_END);
@@ -164,13 +174,13 @@ export type KbDigestFact = {
   missingAreas: string[];
   /** AREAS の分野で作った日が無い物 */
   badGeneratedAt: string[];
-  /** 週のまとめに入っていない P0/P1 のうち、次の週の整理で入る物（P0 と分野に当たる P1・1本1回） */
+  /** 週のまとめに入っていない P0/P1（次の週の整理で入る物＝P0・横断の P1・分野に当たる P1・1本1回）。入るはずの分野のまとめがその行より新しければ数えない */
   pending: number;
   pendingP0: number;
-  /** その中で一番古い created_at（次の週の整理で入る物だけ） */
+  /** その中の横断の P1（どの分野にも当たらない・#1701 (i) から全部のファイルに出す） */
+  crossP1: number;
+  /** その中で一番古い created_at */
   oldestPendingAt: string | null;
-  /** 分野に当たらない P1（週の整理でもどのまとめにも入らない・数だけ出す） */
-  unmatchedP1: number;
   truncated: boolean;
 };
 
@@ -179,15 +189,16 @@ export function kbDigestFactsOf(digest: ReadonlyArray<DigestRow>, pending: Reado
   const areaPicks = AREAS.map((a) => ({ area: a.area, pick: picks.find((p) => p.area === a.area) ?? null }));
   const timed = areaPicks.filter((x) => x.pick && Number.isFinite(msOf(x.pick.generatedAt))).map((x) => ({ area: x.area, since: msOf(x.pick!.generatedAt) }));
   const seen = new Set<string>();
-  let n = 0, p0 = 0, unmatched = 0, oldest = Number.POSITIVE_INFINITY;
+  let n = 0, p0 = 0, cross = 0, oldest = Number.POSITIVE_INFINITY;
   for (const r of pending) {
     if (!isP01(r) || seen.has(r.id)) continue;
     seen.add(r.id);
     const ms = msOf(r.created_at);
-    const after = timed.filter((t) => ms > t.since).map((t) => t.area);
-    if (!after.length) continue; // どの分野のまとめにももう入っている
-    if (r.priority === 1 && !areasOf(asKb(r)).some((a) => after.includes(a))) { unmatched++; continue; }
-    n++; if (r.priority === 0) p0++;
+    const isCross = r.priority === 1 && isCrossRule(asKb(r));
+    // その行が入るはずの分野（P0 と横断は全部・ほかの P1 は当たる分野）のうち、まとめがその行より古い分野。無ければもう入っている
+    const targets = r.priority === 0 || isCross ? timed.map((t) => t.area) : areasOf(asKb(r));
+    if (!timed.some((t) => targets.includes(t.area) && ms > t.since)) continue;
+    n++; if (r.priority === 0) p0++; if (isCross) cross++;
     oldest = Math.min(oldest, ms);
   }
   return {
@@ -195,9 +206,8 @@ export function kbDigestFactsOf(digest: ReadonlyArray<DigestRow>, pending: Reado
     ignored: picks.reduce((s, p) => s + p.ignored.length, 0),
     missingAreas: areaPicks.filter((x) => !x.pick).map((x) => x.area),
     badGeneratedAt: areaPicks.filter((x) => x.pick && !Number.isFinite(msOf(x.pick.generatedAt))).map((x) => x.area),
-    pending: n, pendingP0: p0,
+    pending: n, pendingP0: p0, crossP1: cross,
     oldestPendingAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null,
-    unmatchedP1: unmatched,
     truncated,
   };
 }
@@ -213,7 +223,7 @@ export async function kbDigestFacts(sb: Sb): Promise<KbDigestFact> {
  *   ① まとめに入っていない P0/P1（次の週の整理で入る物）の一番古い行が KB_DIGEST_STALE_DAYS（8）日を超えた
  *      ＝月曜 04:40 の週の整理が1回抜けた（動いていれば遅くとも7日で入る・1日の遅れは許す）。本数は赤にしない（決めの多い週は正しく多い）。
  *   ② AREAS の分野のまとめの行が無い・作った日が無い（その分野のファイルが作れない／新しい決まりを数えられない）。
- *   分野に当たらない P1 は数だけ出す（週の整理でも入らないので①に入れると毎週赤のままになる・分け方は buildDigest の AREAS の持ち主が決める）。
+ *   横断の P1（どの分野にも当たらない）は #1701 (i) から週の整理の buildDigest も全部の分野に出す＝P0 と同じく①に数える（前は入らないので数だけ出していた）。
  */
 export const KB_DIGEST_STALE_DAYS = 8;
 export function kbDigestVerdict(f: KbDigestFact | null | undefined, nowMs: number): { state: "ok" | "bad" | "unknown"; why: string } {
@@ -223,9 +233,8 @@ export function kbDigestVerdict(f: KbDigestFact | null | undefined, nowMs: numbe
   const gens = f.files.filter((x) => isRuleArea(x.area) && x.generatedAt).map((x) => x.generatedAt as string).sort();
   const age = f.oldestPendingAt ? (nowMs - Date.parse(f.oldestPendingAt)) / 86_400_000 : 0;
   const base = [
-    `週のまとめに入っていない P0/P1 ${f.pending}本（P0 ${f.pendingP0}）${f.oldestPendingAt ? `・一番古い ${md(f.oldestPendingAt)}（${age.toFixed(1)}日）` : ""}`,
+    `週のまとめに入っていない P0/P1 ${f.pending}本（P0 ${f.pendingP0}・横断 ${f.crossP1}）${f.oldestPendingAt ? `・一番古い ${md(f.oldestPendingAt)}（${age.toFixed(1)}日）` : ""}`,
     `まとめ ${gens.length ? md(gens[gens.length - 1]) : "？"}`,
-    ...(f.unmatchedP1 ? [`分野に当たらない P1 ${f.unmatchedP1}本（どのまとめにも入らない）`] : []),
     ...(f.ignored ? [`同じファイルの古い行 ${f.ignored} は使わない`] : []),
     ...(f.truncated ? ["読みの上限で切った"] : []),
   ].join("・");
