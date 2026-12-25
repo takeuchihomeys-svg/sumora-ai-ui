@@ -31,6 +31,7 @@ import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
+import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -145,6 +146,8 @@ export type FlowFacts = {
   realmissNights?: RealmissNightsFact | null;
   /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
   changedTests?: ChangedTestsFact | null;
+  /** 2026-12-25 作業員W1（#1719・統括役 12/25 08:05「quality-chain-health の赤を流れの点検の行にする（3日続いたら台帳に1行・同じ題は1行）」）: 朝の質の仕組みの点検を晩ごとに当て直した赤（新しい晩が先頭・quality-chain-health の qualityChainFacts）。読めなければ null・読んでいなければ undefined */
+  qualityChain?: QualityChainFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1208,6 +1211,30 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["02bcc683"],
     ledgerItem: 1709,
     judge: (f) => changedTestsVerdict(f.changedTests),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05・KB b8320f9a「作ったまま止まる形」）: 作業員D の 12/10 の晩の台本5本が晩の予定に無く、朝の quality-chain-health の
+    //   「書いていない」の赤が 12/11 から出たまま誰も拾わなかった（朝の1枚の中の1行で、流れの点検にも台帳にも上がらなかった）。朝の点検を晩ごとに当て直し、
+    //   ①書いた・②遡りが進んだの赤が CHAIN_RED_NIGHTS 晩続いたら赤（台帳の1行は flow-ledger-sync・同じ題は1行）。2晩までは緑のまま何晩目かを出す
+    id: "quality_chain_jobs_3nights",
+    label: "質の仕組みの晩の数え（差の根本の層・ブレインの手が文で消える型・AIX のボタン比べ・最終チェックの健康・AIX の文が弱いボタン・下書きの頭）が毎晩書き、遡りが進む",
+    must: `朝の quality-chain-health の①（昨夜 quality_daily に書いた）と②（遡りの印が前の晩より進んだ・済みは良し）の赤が ${CHAIN_RED_NIGHTS}晩続かない（晩の費用0の仕事 qualityChainNightSteps の5本＋作業員F の差の根本の層）`,
+    owner: "作業員W1",
+    next: "書いていない: exam-cache/night-out/<晩>/ のその段（ブレインの手が文で消える型 ほか5本・差の根本の層）の終わりの行＝終わりの番号 1 は読みが途中で落ちて書かなかった（印は進めない）・「昼は数えない」は晩の鎖が8時を過ぎた。遡りが進まない: quality_daily の brain_dir_loss:cursor・aix_root:progress・root_layer:progress の detail（done・oldest）。手で: npx tsx --env-file=.env.local scripts/audit-brain-direction-loss.ts --days=30 --write --backfill（22時以降）。止めている: QUALITY_CHAIN_NIGHT を戻す",
+    kb: ["b8320f9a", "9e0ef8e5"],
+    // 合流の日は 12/10 から15晩止まったままの赤（今夜の晩の鎖が初めて流す）＝その作業の #1719 に結ぶ（開いている間は流れの点検の台帳の行を新しく作らない・閉じた後の赤は新しい1行）
+    ledgerItem: 1719,
+    judge: (f) => qualityChainVerdict(f.qualityChain, "jobs"),
+  },
+  {
+    // 2026-12-25 作業員W1（台帳 #1719）: 同じ朝の点検の③（上位の型が台帳の行になったか・行が7日止まらないか）と④（段上げした直しの効き目）。台帳の口は1晩 QUALITY_CHAIN_LEDGER_MAX 行・持ち主は統括役
+    id: "quality_chain_ledger_3nights",
+    label: "質の仕組みの数えの上位の型が台帳の行になって動き、段上げした直しの効き目が測れる",
+    must: `朝の quality-chain-health の③（上位5の型に台帳の行「材料に下げる: <鍵>」「AIX の根本: <鍵>」がある・その行が7日止まらない）と④（段上げから7日で30日の件数が減った）の赤が ${CHAIN_RED_NIGHTS}晩続かない`,
+    owner: "統括役",
+    next: `行が無い: 晩の --ledger の口（1晩 ${QUALITY_CHAIN_LEDGER_MAX}行まで・持ち主 ${QUALITY_CHAIN_LEDGER_OWNER}・上限の外は次の晩）が回ったかを night-out の段の「台帳: 足した・受け持ち済み・次の晩へ」で見る（①の行が赤ならそちらが先）。7日止まった行: 持ち主に割り振る（作業員D の行は誰も拾わない）。効いていない直し: その鍵の直しを戻すか型を細分化する`,
+    kb: ["9e0ef8e5"],
+    judge: (f) => qualityChainVerdict(f.qualityChain, "ledger"),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

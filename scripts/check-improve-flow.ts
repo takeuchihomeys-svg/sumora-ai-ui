@@ -43,6 +43,7 @@ import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; //
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
 import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
+import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
@@ -806,6 +807,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
   const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
   const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
+  // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
+  const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -855,6 +858,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
+    qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     selfImprove,
     selfImproveSections,

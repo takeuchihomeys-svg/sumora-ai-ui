@@ -4,6 +4,7 @@
 //   ② AIX の外れの組ごとの数: audit-aix-miss-causes --days=30 --write（台帳 #688・毎朝の self-improve も数えるが、晩にも書いておく）
 //   ③ 前の on の回から覚えた表: build-learned-reach --days=60（exam-cache/learned-reach.json・台帳 #683）
 //   晩＝JST 22時〜翌6時。晩の鍵は「JST の日付を12時で切った日」（22時と翌2時は同じ晩）。止める: EXAM_NIGHT_ZERO_COST=off
+import { QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "./quality-chain-health";
 export function nightKeyOf(nowMs: number): string { return new Date(nowMs + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10); }
 export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: number, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
   const key = nightKeyOf(nowMs);
@@ -37,6 +38,22 @@ export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, stri
   return [
     { name: `試験の問題の目録とつなぎの作り直し（exam_problem_index・exam_problem_kb_links${sunday ? "・日曜は全部付け直す" : ""}）`, args: ["scripts/exam-rag.ts", "--index", ...(sunday ? ["--relink"] : [])], timeoutMin: 20 },
     { name: "試験の問題を近さで選ぶ記録（exam-problem-rag.json・EXAM_PROBLEM_RAG は記録だけ）", args: ["scripts/exam-problem-rag.ts", "--all-marked", "--wait-min=10"], timeoutMin: 25 },
+  ];
+}
+/** 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「作ったまま止まる形」KB b8320f9a）: 作業員D の 12/10 の晩の台本5本は晩の予定に無く、12/10 から quality_daily に1行も無い
+ *  （朝の quality-chain-health が「書いていない」の赤を出し続け・AIX の文が弱いボタンの朝の行は「まだ夜の数えが無い」・台帳の口「AIX の根本」は1行も無い）。
+ *  どれも LLM 0（import をたどって LLM の呼び出し 0）・DB は読む＋quality_daily と台帳の足し。台本の中の 22〜8時の門はそのまま（晩の初め 22:05 の鎖の中で流れる）。
+ *  遡りの印（brain_dir_loss:cursor・aix_root:progress）は毎晩 --backfill で前へと後ろへ30日ずつ続ける。台帳の口は1晩 QUALITY_CHAIN_LEDGER_MAX 行まで（止まっていた間の分を一度に足さない・
+ *  朝の点検の③が見る上位5は必ずその晩に入る数）・持ち主は統括役（作業員D はもういない）。読みが途中で落ちた台本は書かずに終わりの番号 1（印を進めない）。止める QUALITY_CHAIN_NIGHT=off */
+export function qualityChainNightSteps(env: Record<string, string | undefined> = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  if ((env.QUALITY_CHAIN_NIGHT ?? "").trim().toLowerCase() === "off") return [];
+  const led = [`--ledger-max=${QUALITY_CHAIN_LEDGER_MAX}`, `--ledger-owner=${QUALITY_CHAIN_LEDGER_OWNER}`];
+  return [
+    { name: "ブレインの手が文で消える型（quality_daily brain_dir_loss:*・竹内さんの番と分けて・遡り・台帳「材料に下げる」・#1719）", args: ["scripts/audit-brain-direction-loss.ts", "--days=30", "--write", "--backfill", "--ledger", ...led], timeoutMin: 25 },
+    { name: "AIX のボタン・ピッカー 竹内さん vs ブレイン（quality_daily aix_match:all・aix_root:*・遡り・台帳「AIX の根本」・#1719）", args: ["scripts/audit-aix-takeuchi-root.ts", "--days=30", "--write", "--backfill", "--ledger", ...led], timeoutMin: 25 },
+    { name: "最終チェックの健康（quality_daily fc_health:*・#1719）", args: ["scripts/audit-final-check-health.ts", "--days=7", "--write"], timeoutMin: 10 },
+    { name: "AIX の文が弱いボタン（quality_daily aix_text_weak:*・#1719）", args: ["scripts/audit-aix-text-weak.ts", "--days=30", "--write"], timeoutMin: 10 },
+    { name: "下書きの頭のかしこまりの足し（quality_daily opener:*・#1719）", args: ["scripts/audit-opener-adders.ts", "--days=30", "--write"], timeoutMin: 10 },
   ];
 }
 /** 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回しの上限（分）。段の時間の上限はこれ＋8分（回しきれない分は次の晩・state は20本ごとと終わりに書く） */
@@ -261,6 +278,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-24 作業員W2（#1644・統括役の頼み「古い決め打ちと今のブレインを毎晩並べ、ブレインの方が実際に合う家族は下げの候補（台帳＋試験）」）: 判断の段（digest.la と最後の一手が違う番）と
     //   最終の点検（消した文が送った文に残ったか）を30日で実際の一手と比べる（LLM 0・読むだけ＋quality_daily rule_vs_brain・候補は台帳 origin=found_gap・RULE_VS_BRAIN_LEDGER=off で台帳だけ止まる）
     { name: "古い決め打ちとブレイン（rule-vs-brain・quality_daily rule_vs_brain・下げの候補）", args: ["scripts/audit-rule-vs-brain.ts", "--days=30", "--write"], timeoutMin: 20 },
+    // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（差の根本の層の後・朝の quality-chain-health と切れ目の物差しが読む・他の仕事の json を読まない）
+    ...qualityChainNightSteps(env),
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },
