@@ -58,6 +58,15 @@ export function fitWhyLine(c: { mode: FitWhyTally; thought: FitWhyTally }): stri
   return `(e) なぜ: 考え方 ${one(c.mode)}｜考え ${one(c.thought)}`;
 }
 
+/**
+ * 順番の外れの対（ブレインが押した AIX → 実際に押した AIX）→ 外れた順番の考え（thoughtMissOf の H5 が読む）。
+ * 対の2つの AIX は、作戦の表（app/lib/strategy-table.ts の STRATEGY_THOUGHT_LINKS）でその考えを結んだ葉の手に両方ある（試験が見る）
+ */
+export const THOUGHT_ORDER_PAIRS: readonly { brain: string; actual: string; thought: string }[] = [
+  { brain: "estimate_sheet", actual: "property_check_result", thought: "or:check_before_estimate" },
+  { brain: "viewing_invite", actual: "meeting_place", thought: "or:place_after_date_fixed" },
+];
+
 /** takeuchi_predictions.miss_layer の CHECK の値（作戦の層 strategy は DDL の後） */
 export type ThoughtMissLayer = "axis" | "principle" | "order" | "emphasis" | "style" | "material";
 /**
@@ -70,9 +79,8 @@ export function thoughtMissOf(cause: MissCause | null | undefined, brainAix?: st
   const b = aixKeyOf(brainAix ?? null), a = aixKeyOf(actualAix ?? null);
   switch (cause) {
     case "H5": {
-      if (b === "estimate_sheet" && a === "property_check_result") return { layer: "order", thought: "or:check_before_estimate" };
-      if (b === "viewing_invite" && a === "meeting_place") return { layer: "order", thought: "or:place_after_date_fixed" };
-      return { layer: "order", thought: null };
+      const pair = THOUGHT_ORDER_PAIRS.find((p) => p.brain === b && p.actual === a);
+      return { layer: "order", thought: pair ? pair.thought : null };
     }
     case "H3": return { layer: "axis", thought: "ax:stage" };
     case "H6": return { layer: "principle", thought: "pr:no_fixed_rule" };

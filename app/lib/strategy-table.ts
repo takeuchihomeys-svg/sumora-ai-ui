@@ -663,6 +663,9 @@ export const STRATEGY_THOUGHT_LINKS: readonly StrategyThoughtLink[] = [
   { id: "or:estimate_next_by_stage", field: "moves", leaves: ["ec_sheet", "ec_answer"], how: "見積書の後のお礼だけの番は段で次の扉: 内覧まだ→va_invite・内覧済みか申込の経験あり→申込（hf_invite→合流）" },
   { id: "or:invite_after_resolved", field: "moves", leaves: ["cr_result", "aw_answer", "va_invite"], how: "迷いが解けた質問の番は最後の1行で内覧へ（答えて待つ→内覧へ替える）。「迷いが解けた」は入る合図（STRATEGY_SIGNALS）に無い＝段2 で替える合図にする候補" },
   { id: "or:confirm_before_add_viewing", field: "moves", leaves: ["va_schedule", "cr_promise"], how: "決まった内覧に足す部屋は空きが分かる物だけそのまま・ほかは確かめてから（確認の約束）" },
+  { id: "or:promise_then_aix", field: "moves", leaves: ["cr_promise", "cr_result", "ec_promise", "ec_sheet"], how: "手元にまだ無い結果（募集状況・御見積書・管理会社の答え）は約束の返信（cr_promise・ec_promise）が先→確かめた後に AIX（cr_result・ec_sheet）。開いた約束へのお礼・了承だけの番は約束を重ねず AIX で果たす" },
+  { id: "or:check_before_estimate", field: "moves", leaves: ["cr_promise", "cr_result", "ec_promise", "ec_sheet"], how: "見積の前に最新の募集状況の確認を挟む（cr_promise→cr_result→ec_sheet）のは、送って7日以上・古い資料・持ち込み・自分で見つけた部屋・確認＋見積の約束の後の催促。見積だけの約束の後の催促（7日以内）・こちらが送った資料の送り返しは挟まない（ec_promise→ec_sheet）" },
+  { id: "or:place_after_date_fixed", field: "moves", leaves: ["va_slots", "va_meet", "ec_promise"], how: "内覧の日にちが決まった番は AIX【待ち合わせ】（va_meet）を先に送る（内覧日調整 va_slots の次）・同じ番の別の用（見積の依頼 等）は後の返信で（ec_promise）。どちらか1つに寄せない" },
 ];
 /** 結ばない考え（訳つき） */
 export const STRATEGY_THOUGHT_EXCLUDED: readonly { prefix: string; why: string }[] = [

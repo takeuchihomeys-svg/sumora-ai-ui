@@ -2,8 +2,8 @@
 // 2026-12-25 作業員W1（台帳 #1667 ③・当てはめの輪 #1721 (e)）: なぜの正解（考え方・考えの id）・当て方・数え・#1727 の原因→外れた層。値はすべて合成
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIT_WHY_MODES, FIT_WHY_MAX_THOUGHTS, fitWhyGoldOf, fitWhyMatch, fitWhyCount, fitWhyLine, thoughtMissOf } from "../fit-why";
-import { STRATEGY_MODE_JA } from "../../../app/lib/strategy-table";
+import { FIT_WHY_MODES, FIT_WHY_MAX_THOUGHTS, fitWhyGoldOf, fitWhyMatch, fitWhyCount, fitWhyLine, thoughtMissOf, THOUGHT_ORDER_PAIRS } from "../fit-why";
+import { STRATEGY_MODE_JA, STRATEGY_THOUGHT_LINKS, strategyLeaf } from "../../../app/lib/strategy-table";
 import { seedThoughts } from "../second-takeuchi-thoughts";
 import { MISS_NET_ORDER } from "../../../app/lib/aix-miss-layer";
 
@@ -48,6 +48,19 @@ console.log("#1727 の原因 → 外れた層と考え");
   t("順番の外れ: 見積書→実際は物件確認した＝見積の前の確認の考え", JSON.stringify(thoughtMissOf("H5", "estimate_sheet", "aix:property_check_result/available")) === JSON.stringify({ layer: "order", thought: "or:check_before_estimate" }));
   t("順番の外れ: 内覧の案内→実際は待ち合わせ＝日にちが決まったら待ち合わせの考え", thoughtMissOf("H5", "aix:viewing_invite", "meeting_place").thought === "or:place_after_date_fixed");
   t("ほかの順番の外れは層だけ（考えは不明）・逆向きの組は当てない", thoughtMissOf("H5", "property_check_result", "estimate_sheet").thought === null && thoughtMissOf("H5", "property_check_result", "estimate_sheet").layer === "order");
+  t("順番の対は重ならない（同じ組が2回無い）・考えは順番の種類", new Set(THOUGHT_ORDER_PAIRS.map((p) => `${p.brain}>${p.actual}`)).size === THOUGHT_ORDER_PAIRS.length && THOUGHT_ORDER_PAIRS.every((p) => p.thought.startsWith("or:")));
+  t("順番の対はどれも H5 で当たる", THOUGHT_ORDER_PAIRS.every((p) => thoughtMissOf("H5", p.brain, p.actual).thought === p.thought));
+  t("片側だけ合う組は当てない（見積書→内覧日調整・見積書→待ち合わせ）", thoughtMissOf("H5", "estimate_sheet", "viewing_invite").thought === null && thoughtMissOf("H5", "estimate_sheet", "meeting_place").thought === null);
+  {
+    const aixOfThought = (id: string): Set<string> => {
+      const link = STRATEGY_THOUGHT_LINKS.find((x) => x.id === id);
+      if (!link || link.leaves === "all") return new Set();
+      return new Set(link.leaves.flatMap((leaf) => { const l = strategyLeaf(leaf); return l ? [...l.moves, ...(l.alt ?? [])] : []; }).flatMap((m) => (m.kind === "aix" ? [m.aix] : [])));
+    };
+    const bad = THOUGHT_ORDER_PAIRS.filter((p) => { const s = aixOfThought(p.thought); return !s.has(p.brain) || !s.has(p.actual); }).map((p) => p.thought);
+    t("順番の対の2つの AIX は、作戦の表でその考えを結んだ葉の手に両方ある", bad.length === 0, bad.join("・"));
+    t("自己点検: 結びの無い考えは空（どの対も素通りしない）", aixOfThought("or:no_such_thought").size === 0);
+  }
   t("位置＝段の軸・上書き＝固定の規則にしない原則・意味と材料＝材料", thoughtMissOf("H3").thought === "ax:stage" && thoughtMissOf("H3").layer === "axis" && thoughtMissOf("H6").thought === "pr:no_fixed_rule" && thoughtMissOf("H6").layer === "principle" && thoughtMissOf("H1").layer === "material" && thoughtMissOf("H2").layer === "material" && thoughtMissOf("H2").thought === null);
   t("行き先・印の揺れ・時間切れ・不明・無しは層も考えも null（推測で埋めない）", (["H4", "H7", "H8", "unknown"] as const).every((c) => thoughtMissOf(c).layer === null && thoughtMissOf(c).thought === null) && thoughtMissOf(null).layer === null);
 }
