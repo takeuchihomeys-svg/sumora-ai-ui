@@ -36,6 +36,7 @@ import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
+import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -166,6 +167,9 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W2（台帳 #473・統括役 #1723）: 毎朝の自己改善の芯の物差し（quality_daily の metric が core:）の JST の日ごとの行の数（今日から8日・頭の数）と、
    *  行のある新しい2日の物差しの名前（check-improve-flow の coreRowFacts）。読めなければ null・読んでいなければ undefined */
   coreRows?: CoreRowFacts | null;
+  /** 2026-12-25 作業員W2（竹内さん 12/24 KB 4a34cb19「本番に反映されるつなぐ部分」）: 作業員が work_log に sha で報告した直しが origin/main に入ったか・統括役が入れないと書いたか
+   *  （scripts/lib/merge-wait.mergeWaitFacts・work_log の14日の commit_ref と手元の git）。読めなければ null・読んでいなければ undefined */
+  mergeWait?: MergeWaitFact | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
@@ -1346,6 +1350,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 473,
     judge: (f) => coreRowsVerdict(f.coreRows, f.nowMs),
+  },
+  {
+    // 2026-12-25 作業員W2（竹内さん 12/24「ちゃんと本番に反映されるっていうつなぐ部分。ここもちょっと重点的に」KB 4a34cb19・作業の完了はマスト KB c6a9eb08）:
+    //   作業員が sha で報告した直しが main に入るか、統括役が入れないと書くまでを sha で見る（scripts/lib/merge-wait.ts）。12/25 18時: 12/24 に報告した 15本が 23〜38時間
+    //   main に無いのに、見る行が無かった（台帳は作業の段・W1 の本番までの道の地図 #1641 はスイッチの名で見る＝スイッチの無い直しは見ない）
+    id: "worker_merge_wait",
+    label: "作業員が sha で報告した直しが main に入る（入れない物は統括役が理由と一緒に書く）",
+    must: `作業員が work_log に sha で報告してから ${MERGE_WAIT_HOURS}時間を過ぎても origin/main に入っていない sha が 0（統括役の行で sha のすぐ後に 入れない・見送り・保留・取り下げ・代わり・作り直し と書いた sha は数えない）`,
+    owner: "統括役",
+    next: "理由の一覧の sha を 合流／入れない に分ける。合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
+    kb: ["4a34cb19", "c6a9eb08"],
+    judge: (f) => mergeWaitVerdict(f.mergeWait, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

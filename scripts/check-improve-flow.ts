@@ -8,7 +8,9 @@
 //           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
 //           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
-//           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）
+//           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）・
+//           12/25 W2（KB 4a34cb19）: work_log の14日の commit_ref と、合流待ちの sha がある時だけ統括役の行（文は sha の近くの入れない決めを拾うだけ）・
+//           手元の git の origin/main（scripts/lib/merge-wait.ts・sha ごとに git を呼ばない）
 // 実行: npx tsx --env-file=.env.local scripts/check-improve-flow.ts [--json] [--ledger]
 //   --ledger（12/23 竹内さん「見つかったらそこもちゃんと整える」）: 赤い行を台帳 work_items に1行ずつ作り（題「改善の流れの詰まり: <行の名>」＝毎朝の自己改善と同じ・
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
@@ -50,6 +52,7 @@ import { ownerRequestFacts } from "./lib/owner-request-managed"; // 2026-12-25 �
 import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 import { fitLoopFacts } from "./lib/fit-loop-files"; // 2026-12-25 作業員W2（#1721）: 当てはめの輪の晩ごとの1行（ファイルだけ）
+import { mergeWaitFacts } from "./lib/merge-wait"; // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち（work_log の14日の commit_ref と手元の git）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
@@ -849,6 +852,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
+  const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -905,6 +909,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
     fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
     coreRows, // 2026-12-25 作業員W2（#473）: 毎朝の自己改善の芯の物差しの行
+    mergeWait, // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち
     selfImprove,
     selfImproveSections,
     nightDbReads,

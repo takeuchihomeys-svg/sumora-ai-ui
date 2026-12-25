@@ -107,6 +107,8 @@ const green: FlowFacts = {
   fitLoop: { last: { at: new Date(NOW - 5 * 3_600_000).toISOString(), night: "2026-12-22", v: "fit-v1", sys: "sys-v1", model: "gpt-6.2-sol", steps: ["P0", "P4"], turns: 120, calls: 240, usd: 3.1, parseFail: 2, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 }, P4: { kind1: 41, kind3: 70, button1: 60, bp1: 30, path1: 70 } } }, runs: 1 },
   // 12/25 W2（#473）: 芯の物差しの行（今日 63・昨日 60・同じ名前）
   coreRows: { days: coreDays("2026-12-23", [63, 60, 58, 61, 0, 0, 0, 0]), latestNames: ["core:a", "core:b"], prevNames: ["core:a", "core:b"] },
+  // 12/25 W2（KB 4a34cb19）: 報告した sha 3 のうち main に2・待ち1（2時間前＝線の内）。行の試験は merge-wait.test.ts
+  mergeWait: { mainHead: "6ca1fb62f", reports: 3, inMain: 2, sameSubject: 0, absorbed: 0, wip: 0, missing: 0, declined: [], waiting: [{ sha: "e463e61b0", actor: "作業員W2", at: new Date(NOW - 2 * 3_600_000).toISOString() }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
