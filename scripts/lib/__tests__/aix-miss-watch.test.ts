@@ -1,0 +1,63 @@
+// scripts/lib/__tests__/aix-miss-watch.test.ts — 2026-12-25 作業員W1（台帳 #1727）本番の見張りの外れ1番 → aix-miss-layer の入力（純関数）
+//   実行: npx tsx scripts/lib/__tests__/aix-miss-watch.test.ts
+//   値は全部つくり物（会話の id・時刻・AIX の種類だけ）。窓（後72時間・前14日）・その番の押下を後に入れない・書き手・見ていない欄の区別を見る。
+import { watchMissInput, watchWriterOf, type WatchMissRow, type PressRow, type DecisionRow } from "../aix-miss-watch";
+import { aixMissLayerOf } from "../../../app/lib/aix-miss-layer";
+
+let pass = 0, fail = 0;
+const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
+const T0 = Date.parse("2026-11-10T03:00:00Z");
+const iso = (hFromTurn: number) => new Date(T0 + hFromTurn * 3_600_000).toISOString();
+const vocab = new Set(["availability", "available", "unavailable", "mgmt_pet"]);
+const row = (o: Partial<WatchMissRow> = {}): WatchMissRow => ({
+  id: "r1", conversation_id: "conv-a", customer_turn_at: iso(0), customer_last_at: iso(0.01), brain_at: iso(0.02), brain_analyzed_msg_ts: iso(0.01),
+  staff_first_at: iso(0.5), staff_aix: [], decision_id: "d1", verdict: "different", aix_verdict: "not_pressed", reason: "aix_but_text",
+  brain_aix: "estimate_sheet", vd_staff_aix: [], writer: "takeuchi", should_be: null, blocks: null, ...o,
+});
+const dec: DecisionRow = { id: "d1", digest: { rw: null, cp: "proposing", sg: "interested" }, suggested_next_steps: ["Step1（今すぐ）: 約束", "Step2: AIX【見積書送る】で送る"] };
+const press = (h: number, aix: string, o: Partial<PressRow> = {}): PressRow => ({ conversation_id: "conv-a", aix_type: aix, check_pattern: null, created_at: iso(h), ...o });
+
+let b = watchMissInput(row(), dec, [press(0.5, "estimate_sheet"), press(80, "viewing_invite"), press(-30, "property_send"), press(-400, "condition_hearing"), press(5, "estimate_sheet", { conversation_id: "conv-b" })], vocab)!;
+t("後は72時間まで・前は14日まで・別の会話は入れない", JSON.stringify(b.input.after) === JSON.stringify([{ act: "aix:estimate_sheet", h: 0.5 }]) && JSON.stringify(b.input.before) === JSON.stringify([{ act: "aix:property_send", h: 30 }]));
+t("書き手 takeuchi → 竹内さん・番の時刻", b.writer === "竹内さん" && b.turnMs === T0);
+t("判断の記録があり rw なし → rewrite は null（見た・上書きなし）", b.input.rewrite === null);
+t("段: digest の cp・sg", b.input.brainPhase === "proposing" && b.input.customerStage === "interested");
+t("返信の番でなければ計画の AIX は読まない", b.input.brainNext === null);
+t("物件確認した を押していない番はピッカーのずれを見ない（null）", b.input.dictGaps === null);
+t("時間の印: 判断あり・古くない・スタッフの前", b.input.timing?.noBrain === false && b.input.timing?.stale === false && b.input.timing?.afterStaff === false);
+
+b = watchMissInput(row({ staff_aix: [{ at: iso(0.5), aix_type: "estimate_sheet" }], aix_verdict: "other", brain_aix: "property_check_result", vd_staff_aix: ["estimate_sheet"] }), dec, [press(0.5, "estimate_sheet"), press(10, "viewing_invite")], vocab)!;
+t("その番に押した物（staff_aix の at）は後に入れない", JSON.stringify(b.input.after) === JSON.stringify([{ act: "aix:viewing_invite", h: 10 }]) && JSON.stringify(b.input.staffAix) === JSON.stringify(["estimate_sheet"]));
+t("印: 確認→見積はブレインが遅い（behind）", aixMissLayerOf(b.input).directionSub === "behind");
+
+b = watchMissInput(row({ decision_id: null }), null, [], vocab)!;
+t("判断の記録が無い → rewrite は undefined（H6 は見ていない）", b.input.rewrite === undefined && aixMissLayerOf(b.input).unseen.includes("H6"));
+b = watchMissInput(row({ brain_at: null, brain_analyzed_msg_ts: null }), dec, [], vocab)!;
+t("ブレインが動いていない → H8 no_brain・古さは分からない（null）", b.input.timing?.noBrain === true && b.input.timing?.stale === null && aixMissLayerOf(b.input).cause === "H8");
+b = watchMissInput(row({ brain_analyzed_msg_ts: iso(-1) }), dec, [], vocab)!;
+t("前の発言への判断 → stale", b.input.timing?.stale === true);
+b = watchMissInput(row({ brain_at: iso(0.6) }), dec, [], vocab)!;
+t("スタッフの後の判断 → afterStaff", b.input.timing?.afterStaff === true);
+
+b = watchMissInput(row({ aix_verdict: "unexpected", brain_aix: null, staff_aix: [{ at: iso(0.5), aix_type: "estimate_sheet" }], vd_staff_aix: ["estimate_sheet"] }), dec, [press(0.5, "estimate_sheet")], vocab)!;
+t("返信の番: 計画の AIX を次の一手の文から読む", JSON.stringify(b.input.brainNext) === JSON.stringify(["estimate_sheet"]) && b.input.brainAix === null && aixMissLayerOf(b.input).directionSub === "behind");
+
+b = watchMissInput(row({ aix_verdict: "other", brain_aix: "property_send", staff_aix: [{ at: iso(0.5), aix_type: "property_recommendation" }], vd_staff_aix: ["property_recommendation"] }), dec, [press(0.5, "property_recommendation", { pickup_type: null })], vocab)!;
+t("物件の束で pickup_type が空 → pickupTypeEmpty", b.input.label?.pickupTypeEmpty === true && aixMissLayerOf(b.input).cause === "H7");
+b = watchMissInput(row({ aix_verdict: "other", brain_aix: "property_send", staff_aix: [{ at: iso(0.5), aix_type: "property_recommendation" }], vd_staff_aix: ["property_recommendation"] }), dec, [press(0.5, "property_recommendation", { pickup_type: "pickup" })], vocab)!;
+t("pickup_type があれば付けない", !b.input.label?.pickupTypeEmpty);
+
+b = watchMissInput(row({ aix_verdict: "other", brain_aix: "estimate_sheet", staff_aix: [{ at: iso(0.5), aix_type: "property_check_result", check_pattern: "other_room_check" }, { at: iso(0.6), aix_type: "property_check_result", check_pattern: "available" }], vd_staff_aix: ["property_check_result"] }), dec, [], vocab)!;
+t("物件確認した のピッカーが名簿の外 → picker:<値>（名簿の内は入れない）", JSON.stringify(b.input.dictGaps) === JSON.stringify(["picker:other_room_check"]));
+b = watchMissInput(row({ aix_verdict: "other", brain_aix: "estimate_sheet", staff_aix: [{ at: iso(0.5), aix_type: "property_check_result", check_pattern: "mgmt_pet" }], vd_staff_aix: ["property_check_result"] }), dec, [], vocab)!;
+t("名簿の内だけ → ずれ無し（[]＝見た）", Array.isArray(b.input.dictGaps) && b.input.dictGaps.length === 0);
+
+b = watchMissInput(row({ verdict: "same", reason: "exact" }), dec, [], vocab)!;
+t("見張りの文の判定 same → 注記 draft_same・H7 にしない", b.input.label?.draftSame === true && !aixMissLayerOf(b.input).hits.some((h) => h.layer === "H7") && aixMissLayerOf(b.input).notes.includes("draft_same"));
+b = watchMissInput(row({ should_be: { key: "viewing_invite", via: "hand", match: "false" } }), dec, [], vocab)!;
+t("手書きがブレインと違う AIX → staffHandAix", b.input.staffHandAix === "viewing_invite");
+t("外れの種類でない番は null", watchMissInput(row({ aix_verdict: "same" }), dec, [], vocab) === null && watchMissInput(row({ aix_verdict: null }), dec, [], vocab) === null);
+t("書き手の3つ", watchWriterOf("takeuchi") === "竹内さん" && watchWriterOf("employee") === "従業員" && watchWriterOf(null) === "不明");
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);
