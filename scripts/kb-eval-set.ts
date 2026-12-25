@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-25 統括役（竹内さんの決め 648a656e 今ある中で質を大きく上げる・今の把握・連携・RAG・各ブレインの引き方・12/25 夜）:
+  { q: "今ある中で質を上げる時、新しい物を足すより先にどこを強くするか", gold: ["648a656e"] },
+  { q: "RAG の引き方は返信のブレインだけでなく AIX のブレインや統括でも同じ順で揃えるか", gold: ["648a656e"] },
+  { q: "足りない土台や連携の穴が見つかった時、後回しにせずその場で深く細かく強くするか", gold: ["648a656e"], ho: true },
   // 2026-12-25 統括役（竹内さんの決め e7c64063 外からの止まりの見張り LOCAL_STALL_WATCH を本番で on・12/25 夜「LOCAL_STALL_WATCH=on を足してよい」）:
   { q: "この PC や Claude のセッションが止まった時に竹内さんへ知らせる見張りはあるか・どこから見ているか", gold: ["e7c64063"] },
   { q: "手元の台本や夜の試験の記録が何時間古くなったら止まりとして LINE を送るか・宛先は誰か", gold: ["e7c64063"] },
