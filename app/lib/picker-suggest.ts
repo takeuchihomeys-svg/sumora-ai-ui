@@ -13,7 +13,21 @@
 //   ③ お客様の今の番の言葉（最後のこちらの文より後の連投）
 //   こちらの文（見積・物件のご紹介）は材料にしない。1つの層で候補が2つ以上に割れたら、その層ではおすすめを付けない（次の層へ進まない）。
 //   どの層にも根拠が無ければおすすめは付けない（null・一番上を決め打ちしない）。
+//
+// 2026-12-25 作業員W1（台帳 #1664・AI 提案タブ dda1630f approved・竹内さん 12/24「お客さんが設備について聞きたいとかっていうやつとかも、
+//   AIX の確認したから送るんだけど、そこでも設備についてのピッカーに、こう光ってたら押しやすいから」）。スイッチ PICKER_SUGGEST_PROMISE（段・既定 off）。
+//   原因（コードの読み）: ①の約束の中身（check_tag.o＝台帳の要件名「設備」「ライフライン」「契約の条件」…）を、①〜③共通の語の網 CHECK_TOPIC_RES で読んでいた。
+//     網に 設備 が無い＝約束が「設備」でもお客様が「エアコン…？」でも 設備について は光らない（ライフライン・申込状況・契約の条件・家賃の交渉・周辺の様子・入居者の条件も同じ）。
+//     「退去時費用」の約束は網の 退去 と 費用 に割れて何も光らなかった（契約の条件について が正しい）。【必ず】から開くピッカー（promiseCheckPatternOf）は同じ要件名を
+//     action-ledger の checkPatternForConfirmTopic（1つの表）で読む＝同じ約束で、【必ず】は 設備について を開き、おすすめは光らない、と食い違っていた。
+//   on の時: ①は約束の要件名を同じ表（checkPatternForConfirmTopic）で読む（表に無い名前は今まで通り網）／網に 設備（EQUIP_ASK_RE）を足す／
+//     画面から外したピッカー（AIX_PICKER_MOVE_1219 の 募集状況について）は光らせない。外した物だけが根拠の層は、おすすめを付けずに止める
+//     （約束は「空き」＝物件確認した の番。下の層の語で上の層の約束を上書きしない＝割れた時と同じ考え方）。
+//   off の時は今までと同じ答え（試験で固定）。画面からも読まれるので switch-stage は import しない（client-stages の会話つきの口）。
 import { requestedViewingDatesFromMessages } from "./viewing-date-request";
+import { checkPatternForConfirmTopic } from "./action-ledger";
+import { clientStagedOnFor } from "./client-stages";
+import { aixPickerMove1219On, mgmtMenuVisible } from "./aix-picker-move-1219";
 
 export type PickerMaterial = {
   /** 開いている確認の約束の「何を確かめるか」（check_tag.o。s が open/in_hand の時だけ） */
@@ -29,7 +43,14 @@ export type PickerMaterial = {
   customerTurn: string;
   /** 内覧日の読み（viewing ピッカー）に使う会話（古い順・お客様の文だけで読む） */
   messages?: ReadonlyArray<{ sender: string; text?: string | null }>;
+  /** 2026-12-25 #1664: 今の会話（画面で段 yuma・pct を会話つきで読む。無ければ会話なしの段） */
+  conversationId?: string | null;
 };
+
+/** 2026-12-25 #1664: おすすめを約束の要件から決める・設備の網・外したピッカーを光らせない（段・既定 off・画面とサーバーの両方で読む） */
+export const PICKER_SUGGEST_PROMISE_SWITCH = "PICKER_SUGGEST_PROMISE";
+export const pickerSuggestPromiseOn = (conversationId?: string | null, env?: Record<string, string | undefined>): boolean =>
+  clientStagedOnFor("PICKER_SUGGEST_PROMISE", conversationId, env);
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -37,7 +58,29 @@ const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
 export type CheckTopic =
   | "mgmt_move_in" | "mgmt_initial_cost" | "vacate_date" | "mgmt_parking" | "mgmt_pet" | "mgmt_guarantor"
-  | "mgmt_availability" | "mgmt_two_person" | "mgmt_proxy";
+  | "mgmt_availability" | "mgmt_two_person" | "mgmt_proxy"
+  // 2026-12-25 #1664（PICKER_SUGGEST_PROMISE が on の時だけ出る）: 約束の要件名から（【必ず】と同じ表）と 設備 の網。どれも 管理会社に確認した の画面にある鍵
+  | "mgmt_equipment" | "mgmt_lifeline" | "mgmt_occupant" | "mgmt_application_status" | "mgmt_contract_terms" | "mgmt_rent_negotiation" | "mgmt_surroundings";
+
+/** おすすめにできる鍵（管理会社に確認した の画面の鍵だけ・試験が page.tsx の画面の鍵と突き合わせる） */
+export const CHECK_TOPICS: ReadonlyArray<CheckTopic> = [
+  "mgmt_move_in", "mgmt_initial_cost", "vacate_date", "mgmt_parking", "mgmt_pet", "mgmt_guarantor", "mgmt_availability", "mgmt_two_person", "mgmt_proxy",
+  "mgmt_equipment", "mgmt_lifeline", "mgmt_occupant", "mgmt_application_status", "mgmt_contract_terms", "mgmt_rent_negotiation", "mgmt_surroundings",
+];
+
+/**
+ * 2026-12-25 #1664: 設備の語の網（on の時だけ checkTopicsOf に足す）。台帳の要件「設備」の語（action-ledger の確認の要件の表）と
+ *   お客様の言い方（温水洗浄便座・床暖房・食洗機・クーラー・エレベーター…）を1つに。
+ *   「何畳」の 畳・費用の 鍵交換 は入れない（広さ・初期費用の問いを 設備 にしない）。IH は前後が英字でない時だけ（URL の中の字に当てない）。
+ *   ※ 設備の網は他に4か所（aix-confirm-items・aix-gap-topics・check-result-topic・action-ledger の CUSTOMER_EQUIP_RE）＝1つにするのは別の行
+ */
+export const EQUIP_ASK_RE = /設備|エアコン|クーラー|冷暖房|宅配(?:ボックス|BOX|便ボックス)|コンロ|(?<![A-Za-z])IH(?![A-Za-z])|温水洗浄|洗浄便座|ウォシュレット|洗濯機|洗濯パン|室内洗濯|室内干し|インターネット|ネット(?:回線|無料|環境|使い放題)|光回線|[Ww][Ii]-?[Ff][Ii]|オートロック|モニター付|インターホン|浴室乾燥|浴乾|追い?焚|追焚|独立洗面|洗面台|床暖|食洗|食器洗|給湯|エレベータ|網戸|照明|カーテン|収納|クローゼット|表替|壁紙/;
+
+/** 約束の要件名（台帳の 設備・入居時期・ライフライン…）→ このピッカーの鍵。【必ず】から開くピッカーと同じ表（checkPatternForConfirmTopic）。表に無い・この画面に無い物は null */
+export function promiseTopicOf(object: string | null | undefined): CheckTopic | null {
+  const cp = checkPatternForConfirmTopic(object);
+  return cp && (CHECK_TOPICS as ReadonlyArray<string>).includes(cp) ? (cp as CheckTopic) : null;
+}
 
 /** 語の網（お客様の言葉・ブレインの読み・約束の中身に当てる。こちらの文には当てない） */
 export const CHECK_TOPIC_RES: ReadonlyArray<[CheckTopic, RegExp]> = [
@@ -53,10 +96,11 @@ export const CHECK_TOPIC_RES: ReadonlyArray<[CheckTopic, RegExp]> = [
   ["mgmt_proxy", /代理契約|親(?:名義|が契約)|名義/],
 ];
 
-export function checkTopicsOf(text: string | null | undefined): CheckTopic[] {
+export function checkTopicsOf(text: string | null | undefined, o: { equip?: boolean } = {}): CheckTopic[] {
   const t = N(text);
   if (!t.trim()) return [];
   const hit = CHECK_TOPIC_RES.filter(([, re]) => re.test(t)).map(([k]) => k);
+  if (o.equip && EQUIP_ASK_RE.test(t)) hit.push("mgmt_equipment"); // 2026-12-25 #1664（on の時だけ）
   // 入居日の問いの中の「即入居」等は入居日、「日割」は入居日の話の付き物（入居日だけを残す）
   if (hit.includes("mgmt_move_in") && hit.includes("mgmt_initial_cost") && !/初期費用|礼金|敷金|敷礼|仲介|手数料|いくら|総額|費用/.test(t)) return hit.filter((k) => k !== "mgmt_initial_cost");
   return hit;
@@ -72,23 +116,37 @@ function oneOf<T>(xs: ReadonlyArray<T>): T | null | undefined {
 export type SuggestFrom = "check" | "brain" | "customer" | null;
 export type Suggest<T> = { key: T | null; from: SuggestFrom };
 
-function layered<T>(m: PickerMaterial, pick: (text: string) => ReadonlyArray<T>): Suggest<T> {
-  const layers: Array<[SuggestFrom, string[]]> = [
-    ["check", [m.checkObject ?? ""]],
-    ["brain", [...(m.brainTexts ?? [])]],
-    ["customer", [m.customerTurn]],
+/** 2026-12-25 #1664: check＝①の約束の層だけの読み方（無ければ pick）／visible＝画面に出ている鍵か（無ければ全部） */
+type LayerOpts<T> = { check?: (text: string) => ReadonlyArray<T>; visible?: (k: T) => boolean };
+
+function layered<T>(m: PickerMaterial, pick: (text: string) => ReadonlyArray<T>, opt: LayerOpts<T> = {}): Suggest<T> {
+  const layers: Array<[SuggestFrom, string[], (text: string) => ReadonlyArray<T>]> = [
+    ["check", [m.checkObject ?? ""], opt.check ?? pick],
+    ["brain", [...(m.brainTexts ?? [])], pick],
+    ["customer", [m.customerTurn], pick],
   ];
-  for (const [from, texts] of layers) {
-    const r = oneOf(texts.flatMap((t) => pick(t)));
+  for (const [from, texts, read] of layers) {
+    const all = texts.flatMap((t) => read(t));
+    const xs = opt.visible ? all.filter(opt.visible) : all;
+    // 2026-12-25 #1664: 画面から外したピッカーだけが根拠の層は、おすすめを付けずに止める（下の層の語で上の層を上書きしない）
+    if (all.length > 0 && xs.length === 0) return { key: null, from: null };
+    const r = oneOf(xs);
     if (r === undefined) continue;
     return { key: r, from: r === null ? null : from };
   }
   return { key: null, from: null };
 }
 
-/** 管理会社に確認した →「何について確認しましたか？」 */
-export function suggestMgmtCheck(m: PickerMaterial): Suggest<CheckTopic> {
-  return layered(m, checkTopicsOf);
+/** 管理会社に確認した →「何について確認しましたか？」
+ *  2026-12-25 #1664（PICKER_SUGGEST_PROMISE が on の時）: ①は約束の要件名を【必ず】と同じ表で・網に設備・画面から外した物は光らせない。o で段を渡せる（試験・台本） */
+export function suggestMgmtCheck(m: PickerMaterial, o: { on?: boolean; hideMove1219?: boolean } = {}): Suggest<CheckTopic> {
+  if (!(o.on ?? pickerSuggestPromiseOn(m.conversationId))) return layered(m, (t) => checkTopicsOf(t));
+  const hide = o.hideMove1219 ?? aixPickerMove1219On();
+  const words = (t: string): CheckTopic[] => checkTopicsOf(t, { equip: true });
+  return layered<CheckTopic>(m, words, {
+    check: (t) => { const k = promiseTopicOf(t); return k ? [k] : words(t); },
+    visible: (k) => mgmtMenuVisible(k, hide),
+  });
 }
 
 /** 代表・オーナーに確認した: 初期費用について確認した／その他（初期費用の根拠がある時だけ initial_cost・他の話題なら other） */

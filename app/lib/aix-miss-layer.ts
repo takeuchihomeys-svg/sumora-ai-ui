@@ -239,8 +239,8 @@ function stagePhaseOf(s: string | null | undefined): number | null {
   if (v === "won") return 4;
   return null;
 }
-/** 押した事が決定論の段の下限になる節目の AIX */
-const MILESTONE_STAGE: Readonly<Record<string, CustomerStage>> = { estimate_sheet: "estimate_sent", viewing_invite: "viewing_arranging", meeting_place: "viewing_scheduled", application_push: "apply_prep" };
+/** 押した事が決定論の段の下限になる節目の AIX（2026-12-25 W1 #1733 E: 下限の案の夜の数え scripts/lib/apply-stage-audit.ts が同じ線で読むので export） */
+export const MILESTONE_STAGE: Readonly<Record<string, CustomerStage>> = { estimate_sheet: "estimate_sent", viewing_invite: "viewing_arranging", meeting_place: "viewing_scheduled", application_push: "apply_prep" };
 
 type BlockState = "present" | "empty" | "absent";
 function blockState(b: MissBlocks, name: string): BlockState {

@@ -18,7 +18,7 @@ const now = Date.parse("2026-12-10T23:30:00Z"); // 12/11 08:30 JST → 昨夜＝
 const cur = (day: string, oldest: string): QRow => ({ day, metric: "brain_dir_loss:cursor", scope: "all", value: 22, n: 1, detail: { oldest, done: false } });
 const prog = (day: string, value: number): QRow => ({ day, metric: "root_layer:progress", scope: "all", value, n: 1, detail: { oldest: "2026-09-11T14:01:23Z", done: false } });
 const q = (day: string, metric: string, value = 1, scope = "all"): QRow => ({ day, metric, scope, value, n: 100, detail: null });
-const JOB_METRICS = ["root_layer:read", "brain_dir_loss:all", "aix_match:all", "fc_health:miss_rate", "aix_text_weak:all", "opener:all"];
+const JOB_METRICS = ["root_layer:read", "brain_dir_loss:all", "aix_match:all", "fc_health:miss_rate", "aix_text_weak:all", "opener:all", "aix_flip:estimate_sheet:property_check_result"];
 const jobs = (day: string) => JOB_METRICS.map((m) => q(day, m));
 const jst = (s: string) => Date.parse(`${s}+09:00`);
 
@@ -36,14 +36,16 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   ok("別の日で oldest が同じ: 進まずの赤", h.reds.some((r) => r.includes("brain_dir_loss:cursor") && r.includes("進んでいない") && r.includes("2026-12-09")));
   ok("赤の種類: 遡りの進まずは back", h.items.some((x) => x.kind === "back" && x.text.includes("進んでいない")) && h.reds.length === h.items.length);
 }
-// ③ ① の名簿は6本（F 1・D 5＝12/10 の D の晩の台本の全部）
+// ③ ① の名簿は7本（F 1・D 5＝12/10 の D の晩の台本の全部・W1 1＝12/25 の行き過ぎの見張り #1729 A）
 {
-  ok("①: 名簿は6本（F 1・D 5）", NIGHT_JOBS.length === 6 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1);
+  ok("①: 名簿は7本（F 1・D 5・W1 1）", NIGHT_JOBS.length === 7 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 1);
   const h0 = chainHealth([], [], [], now);
-  ok("①: 何も書いていない晩は6本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 6 && h0.line.includes("昨夜の書き 0/6"), h0.line);
-  ok("①: 6本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
-  ok("①: 晩の鍵の翌日の日付（JST の日付で書く台本）も昨夜の書き", chainHealth(jobs("2026-12-11"), [], [], now).line.includes("昨夜の書き 6/6"));
-  ok("①: 2晩前の行は昨夜の書きにしない", chainHealth(jobs("2026-12-09"), [], [], now).line.includes("昨夜の書き 0/6"));
+  ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
+  ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
+  ok("①: 晩の鍵の翌日の日付（JST の日付で書く台本）も昨夜の書き", chainHealth(jobs("2026-12-11"), [], [], now).line.includes("昨夜の書き 7/7"));
+  ok("①: 2晩前の行は昨夜の書きにしない", chainHealth(jobs("2026-12-09"), [], [], now).line.includes("昨夜の書き 0/7"));
+  const hf = chainHealth(jobs("2026-12-10").filter((r) => !r.metric.startsWith("aix_flip:")), [], [], now);
+  ok("①: 行き過ぎの見張りだけ書いていない＝その1本の赤（W1）", hf.reds.length === 1 && hf.reds[0].includes("AIX の順番の行き過ぎ（W1）"), hf.reds);
   const h5 = chainHealth(jobs("2026-12-10").filter((r) => !r.metric.startsWith("opener:")), [], [], now);
   ok("①: 1本だけ書いていない＝その1本の赤（下書きの頭・D）", h5.reds.length === 1 && h5.reds[0].includes("下書きの頭のかしこまり（D）"), h5.reds);
 }
@@ -164,7 +166,7 @@ void (async () => {
   const rW = await readChainInputs(fakeSb(tabW), now, 0);
   ok("読み: 段上げした W 行は往復の型つきの鍵の40日の行も読む", rW.errors.length === 0 && rW.rows.some((x) => x.day === "2026-11-20" && x.metric === "brain_dir_loss:by:W14:CR_ANY"), rW.rows.filter((x) => x.metric.includes("W14")));
   const h = chainHealth(r.rows, r.led, r.ev, now);
-  ok("鎖: ① の6本の metric は全部読みに入る（名簿に足して読みを忘れると「書いていない」に見える）", h.line.includes("昨夜の書き 6/6"), h.line);
+  ok("鎖: ① の7本の metric は全部読みに入る（名簿に足して読みを忘れると「書いていない」に見える）", h.line.includes("昨夜の書き 7/7"), h.line);
   const facts = await qualityChainFacts(fakeSb(tab), now, 3);
   ok("事実: 読めれば晩ごとの赤（3晩）", !!facts && facts.nights.length === 3 && facts.maxNights === 3 && facts.nights[0].night === night, facts?.nights.map((x) => x.night));
   ok("事実: 読めない所があれば null（読めずに「書いていない」と取り違えない）", (await qualityChainFacts(fakeSb(tab, { failLike: /opener/ }), now, 3)) === null);

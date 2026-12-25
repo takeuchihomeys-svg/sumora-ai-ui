@@ -1,7 +1,7 @@
 // scripts/lib/exam-guard-kinds.ts（守りの問題の種類・#1587 の足し）
 // 実行: npx tsx scripts/lib/__tests__/exam-guard-kinds.test.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { guardKindsOf, guardKindIndex, requiredGuardKinds, guardGateMode, typedGuardsOn, GUARD_KINDS, GUARD_KIND_JA, GUARD_KIND_TAG, type GuardProblemLite } from "../exam-guard-kinds";
 
@@ -35,8 +35,12 @@ assert.equal(guardGateMode({ AUTO_STAGE_GUARD_GATE: "off" }), "off");
 assert.equal(typedGuardsOn({}), true); assert.equal(typedGuardsOn({ EXAM_FOUNDATION_TYPED_GUARDS: "off" }), false);
 
 // 本物の問題（費用0・本文は出さない）: 間違った AIX と約束の取りこぼしは1問以上ある＝段上げの判定で求める種類になる
-{
-  const probs = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "problems.json"), "utf8")) as GuardProblemLite[];
+// 2026-12-25 作業員W1: problems.json は .gitignore（係の写し exam-night と本体にだけある）＝無い写しでは ENOENT で落ちていた。
+//   他の試験（exam-after-ours・exam-scene-pii・exam-screening-mask）と同じく、ある時だけ読む（無い時は飛ばしたと出す）
+const PROBLEMS_JSON = join(__dirname, "..", "..", "brain-exam", "problems.json");
+if (!existsSync(PROBLEMS_JSON)) console.log("exam-guard-kinds real: problems.json が無い写し＝本物の問題の点検は飛ばした");
+else {
+  const probs = JSON.parse(readFileSync(PROBLEMS_JSON, "utf8")) as GuardProblemLite[];
   const real = guardKindIndex(probs);
   assert.ok(real.counts.aix_wrong > 0 && real.counts.promise_drop > 0, JSON.stringify(real.counts));
   assert.ok(requiredGuardKinds(real).includes("aix_wrong") && requiredGuardKinds(real).includes("promise_drop"));

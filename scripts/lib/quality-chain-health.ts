@@ -32,6 +32,8 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-25 作業員W1（#1719・同じ型の数え）: 同じ 12/10 の D の晩の台本の残り2本（どちらも 12/10 から止まっていた・aix_text_weak は朝の aix-root-block が読む）
   { name: "AIX の文が弱いボタン", owner: "D", re: /^aix_text_weak:/ },
   { name: "下書きの頭のかしこまり", owner: "D", re: /^opener:/ },
+  // 2026-12-25 作業員W1（#1729 A）: 行き過ぎの見張り（scripts/aix-miss-layers.ts --write・朝は aix-root-block が読む・記録だけ）
+  { name: "AIX の順番の行き過ぎ", owner: "W1", re: /^aix_flip:/ },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -215,6 +217,7 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("fc_health", (q) => q.like("metric", "fc\\_health:%"), recent),
     lite("aix_text_weak", (q) => q.like("metric", "aix\\_text\\_weak:%"), recent),
     lite("opener", (q) => q.like("metric", "opener:%"), recent),
+    lite("aix_flip", (q) => q.like("metric", "aix\\_flip:%"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
