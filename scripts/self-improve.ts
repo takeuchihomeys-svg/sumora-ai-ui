@@ -414,7 +414,8 @@ async function main() {
         const prevMap: Record<string, number> = {}; for (const x of rowsPq.filter((y) => y.day === lastDay)) if (x.value != null) prevMap[x.metric.replace("core:conductor_duty:f:", "")] = x.value;
         const ch = dutyChanges(dr, prevMap);
         lines.push(lastDay ? `  - ${lastDay} からの変わり: 増えた ${ch.up.join("・") || "なし"}／減った ${ch.down.join("・") || "なし"}` : "  - 前の日の土台ごとの数がまだ無い（今日から書く）");
-        const { data: wi } = await sb.from("work_items").select("id, switch_name, stage, title").not("stage", "in", "(done,dropped)").limit(1000);
+        // 2026-12-25 作業員W2（KB 4dfe36db と同じ型）: 開いた行は 1,078行（12/25）＝.limit(1000) は並びの無い 78行を黙って落とす（12/25 の欠けた段6つの行は #246〜#697 の古い行で今日の答えは同じ・新しい行に結ぶ時に落ちる）＝id の並びで全部読む
+        const { data: wi } = await fetchAllRowsResult<DutyLedgerItem>((a, b) => sb.from("work_items").select("id, switch_name, stage, title").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "conductor-duty open" });
         const links = dutyGapLinks(dr, LINKAGE_MAP, (wi ?? []) as DutyLedgerItem[]);
         const none = links.filter((l) => !l.items.length);
         lines.push(`  - 欠けた段 ${links.length}・次の直しが台帳にある ${links.length - none.length}${none.length ? `・台帳に無い ${none.map((l) => `${l.duty}の${l.row}`).join("・")}` : ""}`);
@@ -1523,7 +1524,8 @@ async function main() {
     `- 本番の一致が前の日より下がった物差しがあれば、その日の on のコミットを先に疑う（③の on は一致の線が戻ってから）`, ...(linkNextWhy ? [linkNextWhy] : []));
   // 2026-11-28 作業員L（台帳 #473 の 作業員の割り振り）: 組んだ物を誰が次に取るか（持ち主ごとに todo/building を priority の小さい順・止まっている・次の手が空・芯の直しの宛先）
   if (doCandidates) {
-    const { data: openWi, error: owe } = await sb.from("work_items").select("id,title,owner,stage,priority,updated_at,next_step,switch_name,blocker").in("stage", ["todo", "building"]).limit(1000);
+    // 2026-12-25 作業員W2（KB 4dfe36db と同じ型・.limit(1000) は 1,000行で静かに切れる）: todo/building は 502行（12/25・開いた行の全部は 1,078 でもう切れていた・この7日に新しく開いた行 271）＝1,000 を超える前に id の並びで全部読む
+    const { data: openWi, error: owe } = await fetchAllRowsResult((a, b) => sb.from("work_items").select("id,title,owner,stage,priority,updated_at,next_step,switch_name,blocker").in("stage", ["todo", "building"]).order("id").range(a, b), { label: "worker-assign open" });
     if (owe) lines.push(`### 作業員ごとの割り振り`, `- 台帳が読めない: ${owe.message}`);
     else { const { workerPlans, workerPlanLines } = await import("./lib/worker-assign"); lines.push(...workerPlanLines(workerPlans((openWi ?? []) as import("./lib/worker-assign").AssignItem[], coreFix, now), now)); }
   }
