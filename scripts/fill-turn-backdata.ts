@@ -5,6 +5,7 @@
 //   実行: npx tsx --env-file=.env.local scripts/fill-turn-backdata.ts [--pin=<写しの dir>] [--apply] [--limit=1500] [--refill] [--force-day]
 //     既定は数えるだけ（書かない）。--apply の時だけ表の列を書く（source_key ごとの update・今の読みの列は触らない）。
 //     同じ版（backdata_src）の行は飛ばす（--refill で埋め直す）。1回の上限 --limit（既定 1500・最大 5000）。
+//     ただし結末がまだ決まっていない行（won・lost 以外・番から90日の内）は、前に埋めてから20時間たったら埋め直す（台帳が後から進む）。
 //     夜だけ（JST 22時〜翌9時・DB の重い読みの決まり）。昼に流す時は --force-day（統括役の OK の時だけ）。
 //   読む: conductor_turn_vectors（鍵・会話・時刻・版だけ）・messages（その会話の通＝種類の判定にだけ使う・書かない・出さない）・deal_outcomes・
 //         手元の印の5つの表（property_pickup_completions・line_tasks・calendar_events・aix_action_items・aix_usage_logs の種類と時刻と段だけ）
@@ -42,7 +43,7 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => { const out: T[][] = [
 const msOf = (v: unknown): number | null => (typeof v === "string" && v ? (Number.isFinite(Date.parse(v)) ? Date.parse(v) : null) : null);
 const tally = (xs: ReadonlyArray<string | null | undefined>) => { const m = new Map<string, number>(); for (const x of xs) m.set(x ?? "(空)", (m.get(x ?? "(空)") ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・"); };
 
-type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null };
+type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null; backdata_at: string | null; outcome_stage: string | null };
 type PinTurn = BdTurn & { n: number };
 
 async function main() {
@@ -70,7 +71,7 @@ async function main() {
   console.log(`写し ${pinName}（地図の版 ${mapVersion ?? "なし"}）: 番 ${turns.length}・行き先 ${outcomes.length}・ピッカー ${pickers.length}／版 ${src}`);
 
   // ── 表の行と番を結ぶ ──
-  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, backdata_src").order("source_key").range(a, b), { label: "conductor_turn_vectors" });
+  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage").order("source_key").range(a, b), { label: "conductor_turn_vectors" });
   const lite = rows.map((r) => ({ conv: r.conversation_id.slice(0, 8), atMs: Date.parse(r.turn_at) }));
   const { byTurn, noConv, outside } = matchRowsToTurns(lite, turns);
   const turnOfRow = new Map<number, PinTurn>();
@@ -81,8 +82,11 @@ async function main() {
   const sameVer = rows.filter((r) => r.backdata_src === src).length;
   console.log(`表の行 ${rows.length}（会話 ${c8Full.size}・頭8字の重なり ${c8Clash}）: 番に結べた ${turnOfRow.size}・会話が写しに無い ${noConv}・7日の内に番が無い ${outside}・同じ番の2行目 ${rows.length - turnOfRow.size - noConv - outside}／同じ版で埋まっている ${sameVer}`);
 
-  const todo = rows.map((r, i) => ({ r, i })).filter(({ r }) => REFILL || r.backdata_src !== src).slice(0, LIMIT);
-  if (!todo.length) { console.log("埋める行なし（同じ版で全部埋まっている）"); return; }
+  // 同じ版でも、結末がまだ決まっていない行（won・lost 以外・番から 90日の内）は1日おきに結末を埋め直す（台帳が後から進む＝毎朝の点検の outcome_drift を増やさない）
+  const stale = (r: TableRow) => r.backdata_src === src && !REFILL && r.outcome_stage !== "won" && r.outcome_stage !== "lost" && nowMs - Date.parse(r.turn_at) <= 90 * 86_400_000 && nowMs - (Date.parse(r.backdata_at ?? "") || 0) >= 20 * 3_600_000;
+  const todo = rows.map((r, i) => ({ r, i })).filter(({ r }) => REFILL || r.backdata_src !== src || stale(r)).slice(0, LIMIT);
+  console.log(`埋める行 ${todo.length}（版が違う・まだ ${rows.filter((r) => r.backdata_src !== src).length}／結末の埋め直し ${rows.filter(stale).length}／上限 ${LIMIT}）`);
+  if (!todo.length) { console.log("埋める行なし（同じ版で全部埋まっている・結末の埋め直しも無い）"); return; }
   const convIds = [...new Set(todo.map(({ r }) => r.conversation_id))];
 
   // ── 読む（会話ごと・種類と時刻だけを手元に） ──

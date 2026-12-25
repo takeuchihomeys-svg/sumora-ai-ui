@@ -24,7 +24,8 @@ import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-
 import { matchSubstateOf } from "../../app/lib/turn-aims-after";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 
-export const BACKDATA_VERSION = "turn-backdata@1";
+// @2（12/26 01時）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
+export const BACKDATA_VERSION = "turn-backdata@2";
 /** 埋めた台本と版（同じ版の行は埋め直さない） */
 export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1`;
 
@@ -59,6 +60,8 @@ export type Direction = "最初" | "前進" | "足踏み" | "後退" | "止ま�
 export const DIRECTIONS: readonly Direction[] = ["最初", "前進", "足踏み", "後退", "止まりそう", "再開", "申込以降"];
 export type NextAct = { kind: ActKind | null; aix_type: string | null; pickers: string | null; at: string; h: number };
 export type OutcomeJson = {
+  /** 結末を数えた番の時刻（竹内さんの番の時刻・無ければ送信の時刻） */
+  at: string;
   viewing: string | null; viewing_held: boolean; applied: string | null; won: string | null; lost: string | null;
   days: { viewing: number | null; applied: number | null; won: number | null; lost: number | null };
   result: string | null; max_stage: string | null; episode: number | null; win: BdWin | null; src: "deal_outcomes" | "none";
@@ -217,6 +220,7 @@ export function outcomeOf(deal: BdDeal | null, turnMs: number, nextCustAtMs: num
   const vMs = vHeld ?? vSet;
   const dd = (m: number | null) => (m === null ? null : r1((m - turnMs) / D));
   const json: OutcomeJson = {
+    at: iso(turnMs),
     viewing: vMs === null ? null : jstDay(vMs), viewing_held: vHeld !== null, applied: ap === null ? null : jstDay(ap), won: won === null ? null : jstDay(won), lost: lost === null ? null : jstDay(lost),
     days: { viewing: dd(vMs), applied: dd(ap), won: dd(won), lost: dd(lost) },
     result: deal?.result ?? null, max_stage: deal?.max_stage ?? null, episode: deal?.episode_no ?? null, win: win ?? null, src: deal ? "deal_outcomes" : "none",

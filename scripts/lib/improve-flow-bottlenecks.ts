@@ -37,6 +37,7 @@ import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-d
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
+import { backdataFlowVerdict, type BackdataFlowFact } from "./backdata-red"; // 2026-12-26 W2（#1764 ②・KB 4c9a9e9a・8a553342）: 近い過去の番の表のバックデータの毎朝の点検
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -139,6 +140,8 @@ export type FlowFacts = {
   ruleVsBrain?: RuleVsBrainFact | null;
   /** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（exam-cache/full-record/summary.json）。表が無ければ null・読んでいなければ undefined */
   fullRecord?: FullRecordFact | null;
+  /** 2026-12-26 作業員W2（#1764 ②）: quality_daily の backdata:*（一番新しい日の行と前の7日の行）。読めなければ null・集めていなければ undefined */
+  backdata?: BackdataFlowFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -1403,6 +1406,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "越えた晩の名札ごとの上位を scripts/audit-exam-cost-daily.ts --nights=2 で見る。係（main）なら関所が数えていない依頼の形（cmd の --cap-usd・夜の基準）を exam-cost-gate.nightJobOf に足す。手元（own）なら係を通さずに流した人に係の列（exam-conductor --add・--cap-usd 付き）で積み直してもらう。今晩が途中で越えたら、まだ流れていない依頼を withdrawn へ",
     judge: (f) => examNightCostVerdict(f.examNightCost, f.nowMs),
+  },
+  {
+    // 2026-12-26 作業員W2（#1764 ②・竹内さん 12/26 0時「根本的な部分をちゃんと磨いて、改善していくっていう仕組みと土台を整える」・KB 4c9a9e9a・8a553342 柱1）:
+    //   近い過去の番の表（conductor_turn_vectors）のバックデータの列が埋まり、毎朝数えている（scripts/lib/backdata-red.ts の注）
+    //   置き場所: 晩の試験の実費の行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "backdata_turns",
+    ledgerItem: 1764,
+    label: "近い過去の番の表のバックデータ（地図の位置・手元の印・一手・次に起きた事・結末・向き）が埋まり、毎朝数えている",
+    must: "quality_daily の backdata:* が2日以内・表の行の埋まり 95% 以上・竹内さんの番のうち表にある割合が前の7日の高い時から5点より下がらない・表の最後より後で表に無い竹内さんの番 0・結末が台帳と食い違う行 5% 以下",
+    owner: "作業員W2",
+    next: "行が無い・古い: scripts/audit-backdata-daily.ts --write を朝の鎖に（統括役）。埋まりが落ちた・結末の食い違い: scripts/fill-turn-backdata.ts --apply を夜に（同じ版は飛ばす・結末は20時間ごとに埋め直す）。表の後の番: 近い過去の番の表の作り（cron conductor-turn-vectors）と書き手の印（messages.staff_writer）を見る",
+    kb: ["4c9a9e9a", "8a553342"],
+    judge: (f) => backdataFlowVerdict(f.backdata),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
