@@ -26,7 +26,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { maskPII } from "../app/lib/pii-mask";
 import { readTurn, partOf, safeKey, isFixedKey, ROOT_LAYERS, PART_JA, RULER_NEXT_NAME, type RootTurn, type RootRuler, type DiffItem, type Part, type Verdict, type Move, type LedgerLookup } from "../app/lib/root-cause-diff";
-import { firstRaw, lastRawOf, otherRuler, rulerCompareLines } from "./lib/root-cause-ruler";
+import { firstRaw, genNoteOf, lastRawOf, otherRuler, rawVersionsOf, rulerCompareLines, type GenNote } from "./lib/root-cause-ruler";
 import { ledgerOfDs, ledgerOfExit } from "./lib/brain-override-ledger";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { setupLlmTest } from "./lib/llm-test-harness";
@@ -101,7 +101,9 @@ async function llmDiffs(t: { customer: string; draft: string; sent: string }, sp
 
 type TurnOut = { id8: string; conv8: string; at: string; cell: string | null; takeuchi: boolean; split: "llm" | "rule"; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key" | "pregen" | "why">>; staff: Move; brain: Move | null; match: boolean | null;
   /** 2026-12-25 W1（#1722）: もう一方の物差しの層（書いた物差しと違う番だけ・ラベルだけ） */
-  cmp?: { ruler: RootRuler; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key">> } };
+  cmp?: { ruler: RootRuler; verdicts: Array<Pick<Verdict, "part" | "kind" | "layer" | "key">> };
+  /** 2026-12-25 W1（#1722）: 跡の無い差のある番だけ、版の数・長さ・下書きの重なり・出口の名前（数だけ・文なし） */
+  gv?: GenNote };
 
 async function main() {
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
@@ -175,7 +177,7 @@ async function main() {
     const repeated = !!r.bdir && prevBdir.get(r.conversation_id) === r.bdir;
     if (r.bdir) prevBdir.set(r.conversation_id, r.bdir);
     const t: RootTurn = {
-      customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw), rawGenLast: lastRawOf(r.raw).last, rawGenVersions: lastRawOf(r.raw).n,
+      customer: String(r.customer_message ?? ""), draft: String(r.ai_draft), sent: String(r.sent_reply), rawGen: firstRaw(r.raw), rawGenLast: lastRawOf(r.raw).last, rawGenVersions: lastRawOf(r.raw).n, rawGenAll: rawVersionsOf(r.raw),
       // 12/10: last_brain_meta の方針で生成した番は brainStrategyDirection に残る（それより前の番は理由だけ brainStrategySource で分ける）
       brainDir: r.bdir || r.bsd || null, noDirReason: r.bdm ?? (r.bss === "last_brain_meta" ? "last_brain_meta_only" : r.bss === "none" ? "no_brain" : r.bss ? "meta_without_direction" : "no_snapshot"), effectiveDir: r.erd, cell: r.cell, tcMisses: asArr<string>(r.misses).map(String),
       exitEdits: asArr<{ exit?: string; removed?: string[]; added?: string[] }>(r.ee).map((e) => ({ exit: String(e.exit ?? ""), removed: asArr<string>(e.removed), added: asArr<string>(e.added) })),
@@ -190,9 +192,10 @@ async function main() {
     const res = readTurn(t, L, items ?? undefined, { ruler });
     const alt = readTurn(t, L, items ?? undefined, { ruler: other });
     const differs = alt.verdicts.some((v, i) => v.key !== res.verdicts[i]?.key || v.layer !== res.verdicts[i]?.layer);
+    const gv = genNoteOf(t, res.verdicts, alt.verdicts);
     const o: TurnOut = { id8: r.id.slice(0, 8), conv8: r.conversation_id.slice(0, 8), at: r.created_at, cell: r.cell, takeuchi: nearest(writerOf.get(r.conversation_id), r.created_at) === "takeuchi",
       split: items ? "llm" : "rule", verdicts: res.verdicts.map(({ part, kind, layer, key, pregen, why }) => ({ part, kind, layer, key, pregen, why })), staff: res.staff, brain: res.brain, match: res.match,
-      ...(differs ? { cmp: { ruler: other, verdicts: alt.verdicts.map(({ part, kind, layer, key }) => ({ part, kind, layer, key })) } } : {}) };
+      ...(differs ? { cmp: { ruler: other, verdicts: alt.verdicts.map(({ part, kind, layer, key }) => ({ part, kind, layer, key })) } } : {}), ...(gv ? { gv } : {}) };
     out.push(o);
     if (has("reconnect")) {
       const row = reconnectRowOf({ conv: r.conversation_id, at: r.created_at, scene: resolveReplyScene({ customerText: t.customer }).scene, customer: maskText(t.customer), brainDir: maskText(t.brainDir), sent: maskText(t.sent), verdicts: res.verdicts, writer: o.takeuchi ? "takeuchi" : "unknown" });
@@ -245,7 +248,7 @@ async function main() {
   }
 
   // --to の読み直しは窓の終わりの日を名前に（同じ晩に 30日ずつ何本も読むので、晩の名前だと上書きになる）
-  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`), JSON.stringify({ day, from, to, n, nT, spent, turns: out, eyes }, null, 1));
+  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`), JSON.stringify({ day, from, to, n, nT, spent, ruler, turns: out, eyes }, null, 1));
   if (!BACKFILL) writeFileSync(recentF, JSON.stringify({ day, keys: Object.fromEntries(ranked.map(([k, c]) => [k, c.all])) }));
 
   if (has("reconnect")) {

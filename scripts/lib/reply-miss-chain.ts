@@ -13,6 +13,8 @@
 //     override ⑥ 上書き（差の層 override＝古い決まり・往復の型・台帳の行／AIX の外れの H6 決め打ちの上書き）
 //     gen      ⑦ 書き手（差の層 gen＝ブレインの方向にある手を生成が書かない・ない手を書く）
 //     final    ⑧ 最終の点検・出口（差の層 final＝出口・最終チェックが消した・足した）
+//       ただし次の物差しの final:unknown_exit:other_draft（下書きがどの版とも重ならない＝写しの生成と別の下書き。画面の ✨ 改善・整えるは
+//       aiDraftRef だけを変え、写し tpo_debug は前の生成のまま＝app/page.tsx handleEnhanceReply・polish-draft）は切れたか分からない差＝印にしない
 //   切れ目なし（数えるが、つなぎの切れにしない）: wording＝直した例の差が言い回しだけ（差の部分が無い番も）／label＝AIX の外れの H7 正解の印の揺れ／
 //     none＝差の記録が無い（直した例も、AIX の外れの印も、AIX の判定の外れも無い＝どこで切れたか分からない。推測で埋めない）
 //   対象外: 申込の後の番（差の層 judge:post_apply＝project_post_apply_out_of_scope）
@@ -23,6 +25,8 @@
 import { focusHumanOnlyMiss, FOCUS_KINDS } from "../../app/lib/conductor-focus";
 
 export const CHAIN_LINKS = ["no_brain", "material", "read", "focus", "route", "aix", "override", "gen", "final"] as const;
+/** 次の物差しの「下書きが写しの生成と別」の鍵（app/lib/root-cause-diff.ts unknownExitSubOf の other_draft） */
+export const OTHER_DRAFT_KEY = "final:unknown_exit:other_draft";
 export type ChainLink = typeof CHAIN_LINKS[number];
 export const CHAIN_LABEL: Readonly<Record<ChainLink, string>> = {
   no_brain: "⓪ ブレインの判断が無い・届かない",
@@ -87,6 +91,8 @@ export function chainOf(i: ChainInput): ChainOut {
       if (v.key.slice(NO_DIR.length) !== "no_snapshot") add("no_brain", v.key); else noEvidence = true;
       continue;
     }
+    // 写しの生成と別の下書き（✨ 改善・整える 等）の差は、どの出口が切ったか言えない＝印にしない（推測で埋めない）
+    if (v.key === OTHER_DRAFT_KEY) { noEvidence = true; continue; }
     if (v.layer === "material") add("material", v.key);
     else if (v.layer === "read") add("read", v.key);
     else if (v.layer === "judge") add("route", v.key);

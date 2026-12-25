@@ -14,18 +14,21 @@
 //   出す物: 全部の記録と直近 --recent 日の 最初に切れたつなぎ×件数（多い順）・どこかで切れた番・印の上位・例（見張りの行 id）・届いた材料の数・点検
 //   --json=<file>: 番ごとの印（行 id・会話の頭8字・時刻・最初・切れ・印・材料の有無）。本文なし
 // 実行（夜 22〜8時だけ・--force-day は統括役の OK の時だけ）:
-//   npx tsx --env-file=.env.local scripts/reply-miss-chain.ts --rc=<dir> --miss=<jsonl> [--root=<jsonl>] [--days=0] [--recent=28] [--json=<file>] [--examples=3]
+//   npx tsx --env-file=.env.local scripts/reply-miss-chain.ts --rc=<dir> --miss=<jsonl> [--rc-ruler=now|next] [--root=<jsonl>] [--days=0] [--recent=28] [--json=<file>] [--examples=3]
+//   --rc-ruler: 差の層をどちらの物差しで読むか（既定 now＝今の数え・next＝出口の控えを1文ずつ・書き手の書き直しは gen）。写しの主の物差しと違う時は写しの cmp（違った番だけ載る）を読む
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { verdictsOfRuler } from "./lib/root-cause-ruler";
+import type { RootRuler } from "../app/lib/root-cause-diff";
 import { chainOf, chainLines, chainTally, checkChain, CHAIN_LINKS, CHAIN_LABEL, type ChainInput, type ChainOut } from "./lib/reply-miss-chain";
 import { focusOfTakeuchiTurn, FOCUS_KINDS } from "../app/lib/conductor-focus";
 import { isTestConversation } from "../app/lib/test-conversations";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const has = (k: string) => process.argv.includes(`--${k}`);
-const RC = arg("rc"), MISS = arg("miss"), ROOT = arg("root"), JSON_OUT = arg("json");
+const RC = arg("rc"), MISS = arg("miss"), ROOT = arg("root"), JSON_OUT = arg("json"), RC_RULER = arg("rc-ruler") || "now";
 const DAYS = Number(arg("days") || 0), RECENT = Number(arg("recent") || 28), EXAMPLES = Number(arg("examples") || 3);
 const fail = (m: string): never => { console.error(`止めた: ${m}`); process.exit(1); };
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
@@ -41,19 +44,21 @@ function readJsonl(path: string, label: string): Array<Record<string, unknown>> 
   return out;
 }
 /** 差の層の写し（root-cause-diff の *.json）→ 会話の頭8字ごとの番。同じ例（id8）が2つの写しにある時は新しい晩の写しを採る */
-function readRc(dir: string): Map<string, RcTurn[]> {
+function readRc(dir: string, want: RootRuler): Map<string, RcTurn[]> {
   if (!existsSync(dir)) return fail(`--rc の置き場が無い（${dir}）`);
   const files = readdirSync(dir).filter((f) => /^(recent|past)-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().reverse();
   if (!files.length) return fail(`--rc に写しが無い（${dir}）`);
   const seen = new Set<string>(), by = new Map<string, RcTurn[]>();
   for (const f of files) {
-    let j: { turns?: Array<{ id8?: string; conv8?: string; at?: string; verdicts?: Array<{ layer?: string; key?: string }> }> };
+    type V = { layer?: string; key?: string };
+    let j: { ruler?: string; turns?: Array<{ id8?: string; conv8?: string; at?: string; verdicts?: V[]; cmp?: { ruler?: string; verdicts?: V[] } }> };
     try { j = JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { return fail(`--rc の ${f} が読めない`); }
     for (const t of j.turns ?? []) {
       if (!t.id8 || !t.conv8 || !t.at || seen.has(t.id8)) continue;
       seen.add(t.id8);
       const a = by.get(t.conv8) ?? [];
-      a.push({ at: Date.parse(t.at), verdicts: (t.verdicts ?? []).map((v) => ({ layer: String(v.layer ?? ""), key: String(v.key ?? "") })) });
+      // 写しの主の物差し（j.ruler・前の写しは無い＝now）と欲しい物差しが違えば cmp を読む
+      a.push({ at: Date.parse(t.at), verdicts: verdictsOfRuler<V>(t, want, j.ruler === "next" ? "next" : "now").map((v) => ({ layer: String(v.layer ?? ""), key: String(v.key ?? "") })) });
       by.set(t.conv8, a);
     }
   }
@@ -65,7 +70,8 @@ async function main() {
   const h = new Date(Date.now() + 9 * 3_600_000).getUTCHours();
   if (h >= 8 && h < 22 && !has("force-day")) return fail(`昼（JST ${h}時）は読まない（夜 22〜8時・--force-day は統括役の OK の時だけ）`);
   if (!RC || !MISS) return fail("--rc=<root-cause-diff の写しの置き場> と --miss=<aix-miss-layers --json> が要る");
-  const rc = readRc(RC);
+  if (RC_RULER !== "now" && RC_RULER !== "next") return fail(`--rc-ruler は now か next（${RC_RULER}）`);
+  const rc = readRc(RC, RC_RULER as RootRuler);
   const hnet = new Map<number, string>();
   for (const r of readJsonl(MISS, "--miss")) if (typeof r.id === "number" && typeof r.cause === "string") hnet.set(r.id, r.cause);
   const picker = new Map<number, boolean>();
@@ -138,7 +144,7 @@ async function main() {
 
   const recentFrom = Date.now() - RECENT * 86_400_000;
   console.log(`返信の一致の外れ（竹内さんの番・見張り line_watch_turns・${DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録"}）${outs.length}番`);
-  console.log(`届いた材料: 直した例の差の層 ${cover.rc}・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}`);
+  console.log(`届いた材料: 直した例の差の層 ${cover.rc}（物差し ${RC_RULER}）・AIX の外れの印 ${cover.hnet}・重点 fc ${cover.fc}・解剖の重点 ${cover.anat}・決まった札の重点 ${cover.rule}（参考）・ピッカーの比べ ${cover.picker}`);
   for (const l of chainLines(DAYS > 0 ? `直近 ${DAYS}日` : "全部の記録", outs, EXAMPLES)) console.log(l);
   for (const l of chainLines(`直近 ${RECENT}日`, outs.filter((o) => Date.parse(o.at) >= recentFrom), EXAMPLES)) console.log(l);
   // 台帳の案（全部の記録で件数の多い順・つなぎだけ）

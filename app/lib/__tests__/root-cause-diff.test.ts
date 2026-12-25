@@ -1,6 +1,6 @@
 // 差の根本の層（app/lib/root-cause-diff.ts）の試験。実物は はたけ 54f412ce 12/10 08:08Z（名前・物件名は伏せた）
 // 実行: npx tsx app/lib/__tests__/root-cause-diff.test.ts
-import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, directionClauses, typeReplacedBrain, POST_APPLY_RE, exitHitBySentence, unknownExitSubOf, contain, EXIT_SENT_MIN, UNKNOWN_EXIT_SUBS, type RootTurn, type LedgerLookup } from "../root-cause-diff";
+import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, directionClauses, typeReplacedBrain, POST_APPLY_RE, exitHitBySentence, unknownExitSubOf, contain, dice, EXIT_SENT_MIN, UNKNOWN_EXIT_SUBS, WRITER_REWRITE_KEY, type RootTurn, type LedgerLookup } from "../root-cause-diff";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -132,14 +132,42 @@ t("直った型", isFixedKey(0, 5) && !isFixedKey(1, 5) && !isFixedKey(0, 2));
   t("今の物差しで当たった出口は次でも変えない（F01）", readTurn(t2, L, undefined, { ruler: "next" }).verdicts[0]?.key === "F01" && readTurn(t2, L).verdicts[0]?.key === "F01");
   // ② 控えに跡の無い差の3つ（版の跡）
   const NOEE: RootTurn = { ...T, exitEdits: [] };
-  t("消えた差・版2・最後の版にも無い → regen", unknownExitSubOf(LOST, NOEE) === "regen" && layerOf(LOST, NOEE, LX, { ruler: "next" }).key === "final:unknown_exit:regen", layerOf(LOST, NOEE, LX, { ruler: "next" }));
+  // 作り直しの控え（final_check_regen）はあるが、その控えの文では当たらない（6文の外・短い文の型）→ regen
+  const REGEN_EE: RootTurn = { ...T, exitEdits: [{ exit: "final_check_regen", removed: [S2], added: [] }] };
+  t("消えた差・元の版が最後の版で作り直しの控えあり → regen", unknownExitSubOf(LOST, REGEN_EE) === "regen" && layerOf(LOST, REGEN_EE, LX, { ruler: "next" }).key === "final:unknown_exit:regen", layerOf(LOST, REGEN_EE, LX, { ruler: "next" }));
+  t("消えた差・元の版が後の版で作り直しの控えなし → rewrite（書き手の書き直し・層 gen）", unknownExitSubOf(LOST, NOEE) === "rewrite" && layerOf(LOST, NOEE, LX, { ruler: "next" }).key === WRITER_REWRITE_KEY && layerOf(LOST, NOEE, LX, { ruler: "next" }).layer === "gen", layerOf(LOST, NOEE, LX, { ruler: "next" }));
   t("消えた差・最後の版にはある（版1）→ after_gen", unknownExitSubOf(LOST, { ...NOEE, draft: [S1, S2, S3, S4].join("\n"), rawGenLast: RAW1, rawGenVersions: 1 }) === "after_gen");
   t("下書きが最後の版とほとんど重ならない → other_draft", unknownExitSubOf(LOST, { ...NOEE, draft: "全く別の文面でございます。土日のご予定はいかがでしょうか。" }) === "other_draft");
-  t("足された差・版2・最後の版にある → regen", unknownExitSubOf(EXTRA, NOEE) === "regen");
+  t("足された差・元の版（最後の版）にある・作り直しの控えあり → regen", unknownExitSubOf(EXTRA, REGEN_EE) === "regen" && layerOf(EXTRA, REGEN_EE, LX, { ruler: "next" }).key === "final:unknown_exit:regen", layerOf(EXTRA, REGEN_EE, LX, { ruler: "next" }));
+  t("足された差・元の版（後の版）にある・作り直しの控えなし → rewrite", unknownExitSubOf(EXTRA, NOEE) === "rewrite");
   t("足された差・最後の版にも無い → after_gen", unknownExitSubOf(EXTRA, { ...NOEE, rawGenLast: RAW1, rawGenVersions: 1, draft: [S1, S2, S3, KEEP, S4, ADDED].join("\n") }) === "after_gen");
   t("版の数が1なのに最後の版が違う（壊れた控え）は作り直しと言わない → after_gen", unknownExitSubOf(LOST, { draft: [S1, S2, S3, S4].join("\n"), rawGen: RAW1, rawGenLast: [S1, S2, S3, S4].join("\n"), rawGenVersions: 1 }) === "after_gen");
   t("版の数が無い控え（前の写し）は rawGen の1版として読む", unknownExitSubOf(LOST, { draft: [S1, S2].join("\n"), rawGen: RAW1 }) === "after_gen");
-  t("分けの名前は3つ", UNKNOWN_EXIT_SUBS.length === 3 && UNKNOWN_EXIT_SUBS.every((s) => /^[a-z_]+$/.test(s)));
+  t("分けの名前は4つ（rewrite は層 gen の鍵）", UNKNOWN_EXIT_SUBS.length === 4 && UNKNOWN_EXIT_SUBS.every((s) => /^[a-z_]+$/.test(s)) && WRITER_REWRITE_KEY === "gen:writer_rewrite");
+  // 元の版の選び方（12/25 15時台 route を読んで直した: 書き直しを使わなかった番も版は積まれる＝最後の版を元と決めない）
+  const RW_UNUSED = [S1, S2, S3, "お部屋の詳しい資料もお送りさせて頂きますのでご確認くださいませ！！", S4].join("\n"); // 内覧の文を落として別の文を足した書き直し（使わなかった）
+  const UNUSED: RootTurn = { ...NOEE, draft: [S1, S2, S3, S4].join("\n"), rawGenAll: [RAW1, RW_UNUSED], rawGenLast: RW_UNUSED, rawGenVersions: 2 };
+  t("使わなかった書き直し: 元の版は最初の版（Dice）→ 後処理で消えた after_gen（前の読みなら regen と取り違えた）", unknownExitSubOf(LOST, UNUSED) === "after_gen" && dice(UNUSED.draft, RAW1) > dice(UNUSED.draft, RW_UNUSED) && contain(KEEP, RW_UNUSED) < 0.5, { sub: unknownExitSubOf(LOST, UNUSED), d1: dice(UNUSED.draft, RAW1), d2: dice(UNUSED.draft, RW_UNUSED) });
+  const ASK = "ご都合のよろしい日時をお知らせくださいませ！！";
+  const USED_RW = [S1, S2, S3, S4, ASK].join("\n"); // 使った書き直し（内覧の文を落として日時の文を足した）
+  const USED: RootTurn = { ...NOEE, draft: USED_RW, rawGenAll: [RAW1, USED_RW], rawGenLast: USED_RW, rawGenVersions: 2 };
+  t("使った書き直し: 元の版は後の版 → 消えた差も足された差も rewrite", unknownExitSubOf(LOST, USED) === "rewrite" && unknownExitSubOf({ part: "next", kind: "extra", sentText: "", draftText: ASK }, USED) === "rewrite");
+  t("版が3つ（書き直し＋作り直し）: 元の版が最後で控えあり → regen・元の版が真ん中 → rewrite", (() => {
+    const three: RootTurn = { ...REGEN_EE, draft: RAW2, rawGenAll: [RAW1, USED_RW, RAW2], rawGenLast: RAW2, rawGenVersions: 3 };
+    const mid: RootTurn = { ...REGEN_EE, draft: USED_RW, rawGenAll: [RAW1, USED_RW, RAW2], rawGenLast: RAW2, rawGenVersions: 3 };
+    return unknownExitSubOf(LOST, three) === "regen" && unknownExitSubOf(LOST, mid) === "rewrite";
+  })());
+  t("元の版のままの差（後の版が元でも、その版に差が残っている）→ after_gen", unknownExitSubOf(LOST, { ...USED, rawGenAll: [RAW1, [S1, S2, KEEP].join("\n"), USED_RW], draft: [S1, S2].join("\n") }) === "after_gen");
+  t("同点は後の版を元にする（Dice が同じ・後の版で消えた → rewrite）", unknownExitSubOf({ part: "answer", kind: "lost", sentText: "ijklmnop", draftText: "" }, { draft: "abcdefgh", rawGen: "abcdefgh\nijklmnop", rawGenAll: ["abcdefgh\nijklmnop", "abcdefgh\nqrstuvwx"], exitEdits: [] }) === "rewrite" && dice("abcdefgh", "abcdefgh\nijklmnop") === dice("abcdefgh", "abcdefgh\nqrstuvwx"));
+  t("どの版も下書きの半分を持たない → other_draft（全部の版で見る）", unknownExitSubOf(LOST, { ...UNUSED, draft: "全く別の文面でございます。土日のご予定はいかがでしょうか。" }) === "other_draft");
+  t("最初の版だけが下書きを持つ（最後の版とは重ならない）→ other_draft にしない", unknownExitSubOf(LOST, { ...UNUSED, rawGenAll: [RAW1, "全く別の文面でございます。土日のご予定はいかがでしょうか。"] }) === "after_gen");
+  t("全部の版の読みが無い写しは rawGen と rawGenLast の2つ（版2）で読む", unknownExitSubOf(LOST, { ...UNUSED, rawGenAll: undefined }) === "after_gen" && unknownExitSubOf(LOST, { ...USED, rawGenAll: undefined }) === "rewrite");
+  t("版が1つしか無い番は、どの版にも無い差でも書き直し・作り直しと言わない → after_gen", unknownExitSubOf({ part: "answer", kind: "lost", sentText: "管理会社へ空室の確認を取ります！！", draftText: "" }, { draft: RAW1, rawGen: RAW1 }) === "after_gen" && contain("管理会社へ空室の確認を取ります！！", RAW1) < 0.5);
+  t("版の文が空白だけ（読める版が無い）→ 前と同じ after_gen", unknownExitSubOf({ part: "next", kind: "extra", sentText: "", draftText: ADDED }, { draft: ADDED, rawGen: "  ", rawGenAll: ["", " "] }) === "after_gen");
+  t("空の版は数えない（空だけなら rawGen の読み）", unknownExitSubOf(LOST, { ...UNUSED, rawGenAll: ["", "  "] }) === unknownExitSubOf(LOST, { ...UNUSED, rawGenAll: undefined }));
+  t("Dice は向きなし・空は0・同じ文は1", dice("あいうえ", "いうえお") === dice("いうえお", "あいうえ") && dice("", "あい") === 0 && dice("あい", "") === 0 && dice("あいう", "あいう") === 1);
+  { const a2 = readTurn(USED, LX), b2 = readTurn(USED, LX, undefined, { ruler: "next" });
+    t("書き手の書き直しの差: 今の物差しは final:unknown_exit・次は層 gen（差の数・部分・向きは同じ）", a2.verdicts.length === b2.verdicts.length && a2.verdicts.every((v, i) => v.part === b2.verdicts[i].part && v.kind === b2.verdicts[i].kind) && a2.verdicts.some((v) => v.key === "final:unknown_exit") && b2.verdicts.some((v) => v.key === WRITER_REWRITE_KEY && v.layer === "gen") && !b2.verdicts.some((v) => v.key.startsWith("final:unknown_exit")), { a: a2.verdicts.map((v) => v.key), b: b2.verdicts.map((v) => v.key) }); }
   t("今の物差しの鍵は前のまま（分けない）", layerOf(LOST, NOEE, LX).key === "final:unknown_exit");
   // 層の合計は物差しで変わらない（final のまま・差の数も同じ）
   const a = readTurn(T, LX), b = readTurn(T, LX, undefined, { ruler: "next" });

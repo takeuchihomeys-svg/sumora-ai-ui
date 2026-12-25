@@ -17,8 +17,13 @@
 //     ① 出口の控えを1文ずつも当てる: 今は消えた文・足された文を全部つないでから比べるので、最終チェックの作り直し（final_check_regen＝下書きを丸ごと書き直す・6文まで）の
 //        中の1文は、つないだ文の中で薄まって当たらない（0.5 に届かない）→ 控えのある出口なのに final:unknown_exit に落ちていた。今の物差しで当たらない番だけ 2回目に1文ずつ見る
 //        （8字に満たない文は偶然の当たりになるので見ない・消えた文と足された文が同じ中身の組＝言い直しの文は見ない・今の物差しで当たった番の出口は変えない）
-//     ② 控えに跡の無い差を rawGen の版の跡で3つに分ける（unknownExitSubOf）: regen＝最終チェックの作り直しの版で消えた／足された・after_gen＝最後の版にはあり、
-//        控えの無い後処理で変わった・other_draft＝下書きが最後の版とほとんど重ならない（控えと下書きが別の生成）。層の合計（final）は変えない
+//     ② 控えに跡の無い差を rawGen の版の跡で分ける（unknownExitSubOf）: 下書きの元の版＝下書きと一番近い版（2字の組の Dice・同点は後の版）。
+//        regen＝元の版が最終チェックの作り直し（最後の版・控えに final_check_regen あり）で、その版で消えた／足された・
+//        rewrite＝元の版が書き手の書き直し（flash の確かめ・文の統括の書き直し＝route で draftBody = genR.body・控えに残らない）で、その版で変わった
+//          → 出口でなく書き手の差なので層は gen（gen:writer_rewrite・最初に切れたつなぎの ⑦）・
+//        after_gen＝元の版のままなのに下書きで変わった（控えの無い後処理: applyLedgerFixToDraft 等）・other_draft＝下書きの半分以上を持つ版が無い（控えと下書きが別の生成）。
+//        書き直しを使わなかった番も版は積まれる（consumeGeneration が毎回積む）ので「最後の版＝下書きの元」とは決めない
+//        （12/25 15時台に route を読んで直した: 前は最後の版を元とみなし、使わなかった書き直しの版で消えた差を regen と取り違えうる）
 //     数が変わるので（鍵の名前・出口へ移る差）既定は今の物差し。夜に今と次を並べて出し（scripts/root-cause-diff.ts）、竹内さんに新旧の数を見せてから --ruler=next にする
 
 export type Part = "accept" | "answer" | "next" | "proposal" | "viewing" | "fact";
@@ -53,16 +58,20 @@ export type RootTurn = {
   brainStale?: boolean;
   /** 2026-12-24 W2（#1665）: 本質の行が無く（turnContract≠brain）お礼の型が方向を丸ごと決めた番＝ブレインの中身が書き手に届かない（「上記以外のアクション…絶対禁止」） */
   brainBlocked?: boolean;
-  /** 2026-12-25 W1（#1722）: rawGen の最後の版（最終チェックの作り直しの後の素の文・版が1つなら rawGen と同じ）と版の数。次の物差しで final:unknown_exit を分ける */
+  /** 2026-12-25 W1（#1722）: rawGen の最後の版（作り直し・書き直しの後の素の文。使わなかった書き直しの版のこともある・版が1つなら rawGen と同じ）と版の数 */
   rawGenLast?: string | null;
   rawGenVersions?: number;
+  /** 2026-12-25 W1（#1722）: rawGen の全部の版（古い順・使わなかった書き直しの版も入る）。次の物差しで下書きの元の版を選ぶ（無い写しは rawGen と rawGenLast の2つで読む） */
+  rawGenAll?: string[];
 };
 export type DiffItem = { part: Part; kind: "lost" | "extra" | "changed"; sentText: string; draftText: string };
 /** 2026-12-25 W1（#1722）: 物差しの版。now＝今の数え（夜の --write の既定）・next＝出口の控えを1文ずつも当て、final:unknown_exit を版の跡で分ける */
 export type RootRuler = "now" | "next";
 export type LayerOpts = { ruler?: RootRuler };
 export const RULER_NEXT_NAME = "2026-12-25-w1-1722";
-export const UNKNOWN_EXIT_SUBS = ["regen", "after_gen", "other_draft"] as const;
+/** rewrite だけは層が gen に移る（WRITER_REWRITE_KEY）・ほかは final:unknown_exit:<分け> */
+export const UNKNOWN_EXIT_SUBS = ["regen", "rewrite", "after_gen", "other_draft"] as const;
+export const WRITER_REWRITE_KEY = "gen:writer_rewrite";
 export type UnknownExitSub = typeof UNKNOWN_EXIT_SUBS[number];
 export type Verdict = DiffItem & { layer: RootLayer; key: string; pregen: boolean; why: string };
 
@@ -70,6 +79,8 @@ const norm = (s: string) => String(s ?? "").normalize("NFKC").replace(/[\s！!�
 function bigrams(s: string): Set<string> { const t = norm(s); const o = new Set<string>(); for (let i = 0; i < t.length - 1; i++) o.add(t.slice(i, i + 2)); return o; }
 /** a の2字の組がどれだけ b に入っているか（0〜1） */
 export function contain(a: string, b: string): number { const A = bigrams(a); if (!A.size) return 0; const B = bigrams(b); let h = 0; for (const x of A) if (B.has(x)) h++; return h / A.size; }
+/** a と b の2字の組の重なり（Dice・0〜1・向きなし）＝下書きの元の版を選ぶ（2026-12-25 W1 #1722） */
+export function dice(a: string, b: string): number { const A = bigrams(a), B = bigrams(b); if (!A.size || !B.size) return 0; let h = 0; for (const x of A) if (B.has(x)) h++; return (2 * h) / (A.size + B.size); }
 
 /** 文に分ける（挨拶・名前だけ・締めの決まり文句は落とす） */
 const GREET_RE = /お世話になっております|お疲れ様です|こんにちは|こんばんは|おはようございます/;
@@ -220,15 +231,24 @@ export function exitHitBySentence(e: ExitEdit, item: DiffItem, t: Pick<RootTurn,
   return false;
 }
 /** 次の物差し ②: 出口の控えに跡の無い最終の差を、rawGen の版の跡で分ける（決定論）。
- *  other_draft: 下書きが最後の版とほとんど重ならない（0.5 未満）＝控えと下書きが別の生成で、版の比べが当てにならない
- *  regen: 版が2つ以上で、消えた差は最後の版にも無い／足された差は最後の版にはある＝最終チェックの作り直しの版で変わった（控えの6文の外・言い直しの扱いの出口）
- *  after_gen: 最後の版のままなのに下書きで変わった＝控えの無い後処理（出口の控えより後の書き換え・画面の側） */
-export function unknownExitSubOf(item: DiffItem, t: Pick<RootTurn, "draft" | "rawGen" | "rawGenLast" | "rawGenVersions">): UnknownExitSub {
-  const last = String(t.rawGenLast ?? t.rawGen ?? "");
-  const vers = t.rawGenVersions ?? (t.rawGen ? 1 : 0);
-  if (last && contain(t.draft, last) < 0.5) return "other_draft";
-  if (item.kind === "extra") return vers >= 2 && contain(item.draftText, last) >= 0.35 ? "regen" : "after_gen";
-  return vers >= 2 && contain(item.sentText, last) < 0.5 ? "regen" : "after_gen";
+ *  元の版＝下書きと一番近い版（Dice・同点は後の版）。書き直しを使わなかった番も版は積まれるので、最後の版を元と決めない
+ *  other_draft: 下書きの半分以上を持つ版が無い（どの版とも 0.5 未満）＝控えと下書きが別の生成で、版の比べが当てにならない
+ *  regen: 元の版が最後の版で最終チェックの作り直し（控えに final_check_regen）・消えた差はその版に無い／足された差はその版にある（控えの6文の外・短い文）
+ *  rewrite: 元の版が後の版だが作り直しではない＝書き手の書き直し（flash の確かめ・文の統括）の版で変わった（layerOf は gen:writer_rewrite）
+ *  after_gen: 元の版のままなのに下書きで変わった＝控えの無い後処理（applyLedgerFixToDraft・出口の控えより後の書き換え・画面の側） */
+export function unknownExitSubOf(item: DiffItem, t: Pick<RootTurn, "draft" | "rawGen" | "rawGenLast" | "rawGenVersions" | "rawGenAll"> & { exitEdits?: RootTurn["exitEdits"] }): UnknownExitSub {
+  const all = (t.rawGenAll ?? []).map((s) => String(s ?? "")).filter((s) => s.trim());
+  const first = String(t.rawGen ?? ""), last = String(t.rawGenLast ?? "");
+  // 全部の版が無い写しは rawGen（最初）と rawGenLast（最後・版が2つ以上の時だけ）で読む
+  const vs = all.length ? all : [first, ...((t.rawGenVersions ?? 1) >= 2 && last.trim() && last !== first ? [last] : [])].filter((s) => s.trim());
+  if (!vs.length) return "after_gen";
+  if (Math.max(...vs.map((v) => contain(t.draft, v))) < 0.5) return "other_draft";
+  let b = 0, best = -1;
+  vs.forEach((v, i) => { const d = dice(t.draft, v); if (d >= best) { best = d; b = i; } });
+  const base = vs[b];
+  const changedThere = b > 0 && (item.kind === "extra" ? contain(item.draftText, base) >= 0.35 : contain(item.sentText, base) < 0.5);
+  if (!changedThere) return "after_gen";
+  return b === vs.length - 1 && (t.exitEdits ?? []).some((e) => e.exit === "final_check_regen") ? "regen" : "rewrite";
 }
 
 /** 1つの差の根本の層（順: final → material → override/read/gen → wording）。opts.ruler="next" は次の物差し（上の ①②・既定は今の物差し） */
@@ -256,7 +276,12 @@ export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup, opts: Laye
     return v("final", hit?.id ?? `exit:${e.exit}`, `出口 ${e.exit} が${item.kind === "extra" ? "足した" : "消した"}（控えの1文で当たった）`);
   }
   if (t.rawGen) {
-    const unk = (why: string) => v("final", next ? `final:unknown_exit:${unknownExitSubOf(item, t)}` : "final:unknown_exit", why);
+    const unk = (why: string) => {
+      if (!next) return v("final", "final:unknown_exit", why);
+      const sub = unknownExitSubOf(item, t);
+      // rewrite は出口でなく書き手の書き直しの版で変わった差＝層は gen（書き手・最初に切れたつなぎの ⑦）
+      return sub === "rewrite" ? v("gen", WRITER_REWRITE_KEY, `${why}・書き手の書き直しの版で変わった（控えに残らない書き直し）`) : v("final", `final:unknown_exit:${sub}`, why);
+    };
     if (item.kind !== "extra" && contain(item.sentText, t.rawGen) >= 0.5 && contain(item.sentText, t.draft) < 0.5) return unk("rawGen にはあったのに下書きで消えた（出口の控えに無い）");
     if (item.kind === "extra" && contain(item.draftText, t.rawGen) < 0.35) return unk("rawGen に無いのに下書きで足された");
   }

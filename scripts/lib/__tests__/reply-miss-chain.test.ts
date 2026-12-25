@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/reply-miss-chain.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, type ChainInput, type ChainOut } from "../reply-miss-chain";
+import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, OTHER_DRAFT_KEY, type ChainInput, type ChainOut } from "../reply-miss-chain";
 import { FOCUS_KINDS } from "../../../app/lib/conductor-focus";
 
 let pass = 0, fail = 0;
@@ -32,6 +32,10 @@ t("直した例も印も無い → none", chainOf(I({})).first === "none");
 t("申込の後の番 → 対象外", chainOf(I({ rc: [{ layer: "judge", key: "judge:post_apply" }, { layer: "material", key: "material:x" }] })).first === "out");
 t("返信の欄で送った確認の結果（judge）→ ④ 道", chainOf(I({ rc: [{ layer: "judge", key: "judge:aix_not_reply:brain_reply" }] })).first === "route");
 t("上書き・最終の層", chainOf(I({ rc: [{ layer: "override", key: "B03" }] })).first === "override" && chainOf(I({ rc: [{ layer: "final", key: "F02" }] })).first === "final");
+// 次の物差しの other_draft（下書きが写しの生成と別＝✨ 改善・整える の後も写しは前の生成のまま）は切れにしない
+t("写しの生成と別の下書きの差だけ → 分からない（none・⑧ にしない）", OTHER_DRAFT_KEY === "final:unknown_exit:other_draft" && chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }] })).first === "none" && !chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }] })).broken.includes("final"));
+t("写しの生成と別の下書きの差＋材料 → ① 材料（ほかの差は数える）", chainOf(I({ rc: [{ layer: "final", key: OTHER_DRAFT_KEY }, { layer: "material", key: "material:x" }] })).first === "material");
+t("ほかの分けの unknown_exit（after_gen・regen）は ⑧ のまま", chainOf(I({ rc: [{ layer: "final", key: "final:unknown_exit:after_gen" }] })).first === "final" && chainOf(I({ rc: [{ layer: "final", key: "final:unknown_exit:regen" }] })).first === "final" && chainOf(I({ rc: [{ layer: "gen", key: "gen:writer_rewrite" }] })).first === "gen");
 // AIX の判定
 t("ブレインは返信・竹内さんは AIX（unexpected）→ ④ 道", chainOf(I({ av: "unexpected" })).first === "route" && chainOf(I({ av: "not_pressed" })).first === "route");
 t("どちらも AIX でボタンが違う（other）→ ⑤", chainOf(I({ av: "other" })).first === "aix");
@@ -87,6 +91,9 @@ t("台本: 読めない時は 止めた: で終わる", /const fail = \(m: strin
 t("台本: 点検に問題があれば終わりの番号 1", /if \(bad\.length\) process\.exit\(1\);/.test(src));
 t("台本: 直した例は会話の頭8字と時刻の窓で結ぶ（お客様の番の1分前〜最初の手の30分後・一番近い例）", /x\.at >= turnMs - 60_000 && x\.at <= firstMs \+ 30 \* 60_000/.test(src));
 t("台本: 解剖は最初の手の前後3分", /Math\.abs\(x\.at - firstMs\) <= 3 \* 60_000/.test(src));
+t("台本: --rc-ruler は now か next（ほかは止める）・既定 now", /RC_RULER = arg\("rc-ruler"\) \|\| "now"/.test(src) && /if \(RC_RULER !== "now" && RC_RULER !== "next"\) return fail\(/.test(src));
+t("台本: 写しの主の物差しと違えば cmp を読む（前の写しは now）", /verdictsOfRuler<V>\(t, want, j\.ruler === "next" \? "next" : "now"\)/.test(src) && /readRc\(RC, RC_RULER as RootRuler\)/.test(src));
+t("台本: 使った物差しを出す", /直した例の差の層 \$\{cover\.rc\}（物差し \$\{RC_RULER\}）/.test(src));
 
 console.log(`reply-miss-chain: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

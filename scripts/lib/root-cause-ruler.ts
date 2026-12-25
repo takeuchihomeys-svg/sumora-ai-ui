@@ -1,11 +1,11 @@
 // scripts/lib/root-cause-ruler.ts — 差の根本の層の物差しの比べ（今 now ↔ 次 next）と rawGen の版の読み（純関数・DB なし・LLM なし）
 //
 // 2026-12-25 作業員W1（台帳 #1722・統括役「final:unknown_exit（直近30日 18・一番多い）の出口を分ける」）:
-//   scripts/root-cause-diff.ts が使う。次の物差しの中身は app/lib/root-cause-diff.ts（①出口の控えを1文ずつも当てる ②final:unknown_exit を版の跡で3つ）。
+//   scripts/root-cause-diff.ts が使う。次の物差しの中身は app/lib/root-cause-diff.ts（①出口の控えを1文ずつも当てる ②final:unknown_exit を版の跡で分ける・書き手の書き直しは gen:writer_rewrite へ）。
 //   どちらの物差しで書いても、もう一方も同じ番に当て、層の数・鍵の移り・unknown_exit の分けを並べる（竹内さんに新旧の数を見せる元）。
 //   注: 2026-12-24 の写し（exam-cache/root-cause/recent-2026-12-24.json）は W2 の #1665 の直し（12/24 22:50）より前の物差しで数えた物。
 //       「18」はその物差しの数で、今の物差しの数は 12/25 の晩に出る（同じ番 abd833f0 は今の物差しでは unknown_exit に入らない）
-import { ROOT_LAYERS, type RootRuler, type Verdict } from "../../app/lib/root-cause-diff";
+import { ROOT_LAYERS, WRITER_REWRITE_KEY, contain, type RootRuler, type RootTurn, type Verdict } from "../../app/lib/root-cause-diff";
 
 /** rawGen は版の配列の文字列のことがある（[gen1, gen2…]）→ 最初の版＝最終チェックの前（前から scripts/root-cause-diff.ts にあった読みをそのまま移した） */
 export function firstRaw(raw: string | null): string | null {
@@ -22,7 +22,31 @@ export function lastRawOf(raw: string | null): { last: string | null; n: number 
   return { last: f, n: f ? 1 : 0 };
 }
 
+/** rawGen の全部の版（古い順・使わなかった書き直しの版も入る）。文の配列でなければ firstRaw の1つ・無ければ空＝次の物差しで下書きの元の版を選ぶ */
+export function rawVersionsOf(raw: string | null): string[] {
+  const t = String(raw ?? "").trim();
+  if (t.startsWith("[")) { try { const a = JSON.parse(t); if (Array.isArray(a) && a.length && a.every((x) => typeof x === "string")) return a as string[]; } catch { /* そのまま */ } }
+  const f = firstRaw(raw);
+  return f ? [f] : [];
+}
+
+/** 跡の無い差（final:unknown_exit・書き手の書き直し）のある番だけ、版の数・下書きと版の長さ・下書きが各版に入っている割合・出口の名前を数で残す
+ *  （文は残さない）＝ other_draft（どの版とも重ならない）の訳を夜に数で読む: 下書きが 1,200字を超える（版は 1,200字で切って積む）・版が無い・出口の名前 等 */
+export type GenNote = { n: number; dl: number; rl: number[]; dc: number[]; ee: string[] };
+export function genNoteOf(t: Pick<RootTurn, "draft" | "rawGenAll"> & { exitEdits?: RootTurn["exitEdits"] }, ...vss: ReadonlyArray<ReadonlyArray<Pick<Verdict, "key">>>): GenNote | null {
+  if (!vss.some((vs) => vs.some((v) => v.key.startsWith("final:unknown_exit") || v.key === WRITER_REWRITE_KEY))) return null;
+  const all = t.rawGenAll ?? [];
+  return { n: all.length, dl: t.draft.length, rl: all.map((s) => s.length), dc: all.map((s) => Math.round(contain(t.draft, s) * 100) / 100), ee: [...new Set((t.exitEdits ?? []).map((e) => e.exit))].slice(0, 12) };
+}
+
 export const otherRuler = (r: RootRuler): RootRuler => (r === "now" ? "next" : "now");
+/** 写しの番から、欲しい物差しの層を取り出す（scripts/reply-miss-chain.ts --rc-ruler）。
+ *  写しの主の物差し（fileRuler・前の写しは now）が欲しい物差しなら verdicts・違えば cmp（違った番だけ載る・cmp.ruler が欲しい物差しの時だけ）・cmp の無い番は両方同じなので verdicts */
+export function verdictsOfRuler<V>(turn: { verdicts?: V[]; cmp?: { ruler?: string; verdicts?: V[] } }, want: RootRuler, fileRuler: RootRuler): V[] {
+  if (fileRuler === want) return turn.verdicts ?? [];
+  if (turn.cmp && turn.cmp.ruler === want && Array.isArray(turn.cmp.verdicts)) return turn.cmp.verdicts;
+  return turn.verdicts ?? [];
+}
 type Lab = Pick<Verdict, "layer" | "key">;
 /** 写しの番（書いた物差しの層 verdicts と、違う時だけ もう一方の層 cmp） */
 export type CmpTurn = { verdicts: ReadonlyArray<Lab>; cmp?: { ruler: RootRuler; verdicts: ReadonlyArray<Lab> } };
@@ -37,7 +61,11 @@ export function rulerCompare(out: ReadonlyArray<CmpTurn>, main: RootRuler): Rule
     const alt = o.cmp ? o.cmp.verdicts : o.verdicts;
     for (const l of new Set(o.verdicts.map((v) => v.layer))) layerMain.set(l, (layerMain.get(l) ?? 0) + 1);
     for (const l of new Set(alt.map((v) => v.layer))) layerOther.set(l, (layerOther.get(l) ?? 0) + 1);
-    for (const v of main === "next" ? o.verdicts : alt) if (v.key.startsWith("final:unknown_exit:")) unknownSplit.set(v.key.slice("final:unknown_exit:".length), (unknownSplit.get(v.key.slice("final:unknown_exit:".length)) ?? 0) + 1);
+    for (const v of main === "next" ? o.verdicts : alt) {
+      // 書き手の書き直し（層 gen へ移った分け）も分けの中に並べる
+      const k = v.key.startsWith("final:unknown_exit:") ? v.key.slice("final:unknown_exit:".length) : v.key === WRITER_REWRITE_KEY ? "rewrite（書き手・層 gen）" : null;
+      if (k) unknownSplit.set(k, (unknownSplit.get(k) ?? 0) + 1);
+    }
     if (!o.cmp) continue;
     changedTurns++;
     o.verdicts.forEach((v, i) => {
