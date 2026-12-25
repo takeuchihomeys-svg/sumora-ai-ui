@@ -5680,6 +5680,38 @@ GRANT EXECUTE ON FUNCTION match_conductor_focus(vector, TIMESTAMPTZ, TEXT, UUID,
 -- 戻す時: DROP FUNCTION IF EXISTS match_conductor_focus(vector, TIMESTAMPTZ, TEXT, UUID, INT, FLOAT, TEXT); DROP INDEX IF EXISTS conductor_turn_vectors_emb_v2_idx;
 --   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS situation_v2, DROP COLUMN IF EXISTS embedding_v2, DROP COLUMN IF EXISTS focus;
 
+-- 2026-12-26 統括役（竹内さんの OK 12/26 0時「列を足していい。その形で進めて」・KB 4c9a9e9a バックデータの DB が最重要・台帳 #1764・本番に流した: conductor_turn_vectors_backdata_columns_1226）:
+--   近い過去の番の表を「地図の上の事例」（バックデータ）にする列。竹内さんの全部の番（7/11〜）を、地図の位置・その番の手元の印・竹内さんの一手（返信／AIX のボタンとピッカー）・
+--   次に起きた事・結末つきで持つ。埋めるのは夜の台本（LLM 0・#1764 W2）。全部 NULL 可＝今の読み（match_conductor_turns・match_conductor_focus）は変えない。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS map_version TEXT;          -- 地図の版（scripts/lib/route-map-version）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_node TEXT;           -- 申込までの地図の駅（RouteNodeId）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_branch TEXT;         -- 分かれ道（RouteBranchId・無ければ NULL）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_substate TEXT;       -- 細かい状態（apply-route-substate）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS customer_kind TEXT;        -- お客様の通の種類（大きな地図の木の深さ3）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aims TEXT[];               -- その番の意図（turn-aims）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS staff_at_hand TEXT[];      -- その番の時点のスタッフの手元の印（物件ピックアップの完了・見積の記録・物件確認の結果・電話の結果 など）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS act_kind TEXT;             -- 竹内さんの一手の道（reply｜aix｜both）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aix_type TEXT;             -- 押した AIX の型（ボタン）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aix_pickers JSONB;         -- 選んだピッカー（aix_usage_logs.picker_choices・#1736）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_customer_kind TEXT;   -- お客様の次の通の種類
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_act JSONB;            -- 竹内さんの次の一手（{kind, aix_type, pickers, at}）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_at TIMESTAMPTZ;       -- お客様の次の通の時刻
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS episode_no INT;            -- deal_outcomes の何回目の相談か
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS outcome_stage TEXT;        -- この番の後の結末（viewing_set｜viewed｜applied｜won｜lost｜stalled｜open）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS outcome JSONB;             -- 結末の時刻と日数（scripts/lib/turn-outcomes の Milestones の形）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS backdata_at TIMESTAMPTZ;   -- 上の列を埋めた時刻
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS backdata_src TEXT;         -- 埋めた台本と版
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_route_idx ON conductor_turn_vectors (route_node, route_branch, turn_at DESC);
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_aix_idx ON conductor_turn_vectors (aix_type, turn_at DESC);
+COMMENT ON COLUMN conductor_turn_vectors.route_node IS '申込までの地図の駅（RouteNodeId）・バックデータ（#1764）';
+COMMENT ON COLUMN conductor_turn_vectors.staff_at_hand IS 'その番の時点のスタッフの手元の印（物件ピックアップの完了・見積の記録・物件確認の結果・電話の結果 など）';
+COMMENT ON COLUMN conductor_turn_vectors.outcome_stage IS 'この番の後の結末（viewing_set|viewed|applied|won|lost|stalled|open）';
+-- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_route_idx; DROP INDEX IF EXISTS conductor_turn_vectors_aix_idx;
+--   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS map_version, DROP COLUMN IF EXISTS route_node, DROP COLUMN IF EXISTS route_branch, DROP COLUMN IF EXISTS route_substate,
+--     DROP COLUMN IF EXISTS customer_kind, DROP COLUMN IF EXISTS aims, DROP COLUMN IF EXISTS staff_at_hand, DROP COLUMN IF EXISTS act_kind, DROP COLUMN IF EXISTS aix_type,
+--     DROP COLUMN IF EXISTS aix_pickers, DROP COLUMN IF EXISTS next_customer_kind, DROP COLUMN IF EXISTS next_act, DROP COLUMN IF EXISTS next_at, DROP COLUMN IF EXISTS episode_no,
+--     DROP COLUMN IF EXISTS outcome_stage, DROP COLUMN IF EXISTS outcome, DROP COLUMN IF EXISTS backdata_at, DROP COLUMN IF EXISTS backdata_src;
+
 -- 戻す時（了承の後に流して、取りやめる場合）:
 -- DROP FUNCTION IF EXISTS match_conductor_turns(vector, TEXT, UUID, INT, FLOAT, TEXT);
 -- DROP TABLE IF EXISTS conductor_turn_vectors;
