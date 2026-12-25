@@ -892,7 +892,10 @@ t("輪の効き: 確かめた本数が候補の半分以上＝緑・半分未満
   assert.equal(st({ ...green, switchEffect: null }, "switch_effect_loop").state, "unknown");
   assert.equal(st({ ...green, switchEffect: undefined }, "switch_effect_loop").state, "unknown");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
-  assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("changed_tests_main_head") + 1, "変えたファイルの試験の行（本物の外れの表・全部の試験の行の後）の後・研究の型の行（配列の最後）の前");
+  // 2026-12-25 統括役（合流 W1 #1719 × W2 #1704）: 変えたファイルの試験の行 → 質の仕組みの晩の数えの2行（W1）→ 輪の効き（W2）→ 研究の型の行（配列の最後）
+  assert.equal(ids.indexOf("quality_chain_jobs_3nights"), ids.indexOf("changed_tests_main_head") + 1, "質の仕組みの晩の数えの行は変えたファイルの試験の行の後");
+  assert.equal(ids.indexOf("quality_chain_ledger_3nights"), ids.indexOf("quality_chain_jobs_3nights") + 1, "台帳の口の行は晩の数えの行の後");
+  assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("quality_chain_ledger_3nights") + 1, "輪の効きの行は質の仕組みの2行の後・研究の型の行（配列の最後）の前");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/switchEffect: switchEffectFacts\(examCacheRoot\(\)\)/.test(src), "collectFlowFacts の返す物に switchEffect が無い");
 });
