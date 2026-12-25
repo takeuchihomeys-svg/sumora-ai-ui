@@ -18,4 +18,7 @@ $npx = Join-Path $env:ProgramFiles "nodejs\npx.cmd"
 # 2026-12-26 統括役（柱9 #1784・竹内さん 12/26 1時「ぐちゃぐちゃやったら意味ない」）: 自己改善の後に整理の点検（台帳・設計知見・物差し・途中経過の散らかりを
 #   quality_daily の tidy:* に書く・LLM なし）。昼（9〜22時）に回った時は物差しの名前の読み（約3万行）だけ飛ばす。始めの表示（hook）が一番新しい tidy:red を出す
 & $npx tsx --env-file=.env.local scripts/audit-db-tidy.ts --write 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+# 2026-12-26 統括役（台帳 #1761「次の予想が当たったかを毎朝数える」・W2 の df89db637 の後）: 次に来やすい通の備え（判断の記録の digest.nl）の当たりを
+#   quality_daily の next_line:ready_<窓> に書く（LLM なし・読むのは判断の記録と、その会話の番の後のお客様の通だけ）
+& $npx tsx --env-file=.env.local scripts/audit-next-line-ready.ts --write 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 ("=== " + (Get-Date -Format o) + " end rc=" + $LASTEXITCODE) | Out-File -Append -Encoding utf8 $log
