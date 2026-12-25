@@ -496,8 +496,6 @@
   "scripts/brain-exam-watch-candidates.ts|line_watch_turns": 1,
   "scripts/brain-judge-examples-build.ts|conversations": 1,
   "scripts/brain-route-type-build.ts|conversations": 1,
-  "scripts/build-provider-scene-table.ts|?table": 1,
-  "scripts/build-provider-scene-table.ts|provider_shadow_logs": 1,
   "scripts/check-conductor.ts|messages": 1,
   "scripts/check-count-verified.ts|quality_daily": 1,
   "scripts/check-ext-speed-same.ts|property_brain_judgments|1000ちょうど": 1,

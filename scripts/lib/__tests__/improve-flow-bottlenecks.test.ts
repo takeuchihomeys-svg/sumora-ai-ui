@@ -1333,18 +1333,21 @@ t("バックデータの行: 集めていない／読めない＝？・行が無
 async function backdataReaderTest(): Promise<void> {
   type Row = { day: string; metric: string; value: number | null; n: number | null; detail?: Record<string, unknown> | null };
   const fake = (o: { rows?: Row[]; err?: boolean }) => {
-    const calls: Array<{ table: string; cols: string; like: Array<[string, unknown]>; eq: Array<[string, unknown]>; gte: Array<[string, unknown]>; order: Array<[string, unknown]>; limit: number | null }> = [];
+    const calls: Array<{ table: string; cols: string; like: Array<[string, unknown]>; eq: Array<[string, unknown]>; gte: Array<[string, unknown]>; order: Array<[string, unknown]>; limit: number | null; range: Array<[number, number]> }> = [];
     const sb = {
       from(table: string) {
-        const c = { table, cols: "", like: [] as Array<[string, unknown]>, eq: [] as Array<[string, unknown]>, gte: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, limit: null as number | null };
+        const c = { table, cols: "", like: [] as Array<[string, unknown]>, eq: [] as Array<[string, unknown]>, gte: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, limit: null as number | null, range: [] as Array<[number, number]> };
         calls.push(c);
+        const res = (a: number, b: number) => (o.err ? { data: null, error: { message: "x" } } : { data: (o.rows ?? []).slice(a, b + 1), error: null });
         const q = {
           select: (cols: string) => { c.cols = cols; return q; },
           like: (k: string, v: unknown) => { c.like.push([k, v]); return q; },
           eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
           gte: (k: string, v: unknown) => { c.gte.push([k, v]); return q; },
           order: (k: string, v: unknown) => { c.order.push([k, v]); return q; },
-          limit: async (n: number) => { c.limit = n; return o.err ? { data: null, error: { message: "x" } } : { data: o.rows ?? [], error: null }; },
+          limit: async (n: number) => { c.limit = n; return res(0, n - 1); },
+          // 2026-12-26 統括役: backdataFacts は .limit(1000)（1回で黙って切れる）から頁の読み（.order("id").range）に直した
+          range: async (a: number, b: number) => { c.range.push([a, b]); return res(a, b); },
         };
         return q;
       },
@@ -1365,8 +1368,9 @@ async function backdataReaderTest(): Promise<void> {
   assert.deepEqual(got?.prev, [{ day: "2026-12-25", metric: "backdata:coverage", value: 55 }], "前の7日（12/19〜12/25）の行だけ・8日前は入れない");
   assert.equal(f.calls.length, 1);
   const c = f.calls[0];
-  assert.equal(c.table, "quality_daily"); assert.deepEqual(c.like, [["metric", "backdata:%"]]); assert.deepEqual(c.eq, [["scope", "all"]]); assert.deepEqual(c.gte, [["day", "2026-12-17"]]); assert.equal(c.limit, 1000);
-  assert.deepEqual(c.order, [["day", { ascending: false }]], "新しい順（先頭が一番新しい日）");
+  assert.equal(c.table, "quality_daily"); assert.deepEqual(c.like, [["metric", "backdata:%"]]); assert.deepEqual(c.eq, [["scope", "all"]]); assert.deepEqual(c.gte, [["day", "2026-12-17"]]);
+  assert.equal(c.limit, null, "1回で切れる .limit は使わない"); assert.deepEqual(c.range, [[0, 999]], "1000行ずつの頁（行が足りなければ1頁で終わる）");
+  assert.deepEqual(c.order, [["day", { ascending: false }], ["id", undefined]], "新しい順（先頭が一番新しい日）・頁の並びは id で固める");
   assert.equal(await backdataFacts(fake({ err: true }).sb, at), null, "読めなければ null（？）");
   assert.deepEqual(await backdataFacts(fake({ rows: [] }).sb, at), { today: "2026-12-26", latest: [], prev: [] }, "行が無ければ空（赤＝1行も無い）");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");

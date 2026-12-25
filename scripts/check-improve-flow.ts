@@ -541,7 +541,8 @@ export async function metricFamilyFacts(sb: SupabaseClient, nowMs: number, cache
   const windowStart = days[days.length - 1];
   const backFrom = new Date(Date.parse(`${refDay}T00:00:00Z`) - FAMILY_RETIRE_DAYS * D).toISOString().slice(0, 10);
   for (const x of familyStalls(merged, refDay).filter((s) => s.state === "once" && safe(s.family) && lookedBack[s.family] !== refDay).slice(0, 20)) {
-    const { data, error } = await sb.from("quality_daily").select("day,metric").gte("day", backFrom).lt("day", windowStart).or(famFilter(x.family)).order("day", { ascending: false }).limit(1000);
+    // 2026-12-26 統括役（上限の門・1000ちょうど）: .limit(1000) は1回の読みで黙って切れる＝頁で全部読む（族の行は日×名で1000を超えうる・id で並びを固める）
+    const { data, error } = await fetchAllRowsResult<{ day: string; metric: string }>((a, b) => sb.from("quality_daily").select("day,metric").gte("day", backFrom).lt("day", windowStart).or(famFilter(x.family)).order("day", { ascending: false }).order("id").range(a, b), { label: "flow family back" });
     if (error) continue;
     const add = [...new Set(((data ?? []) as Array<{ day: string; metric: string }>).filter((r) => metricFamily(String(r.metric)) === x.family).map((r) => r.day))];
     if (add.length) merged = mergeFamilyDays(merged, { [x.family]: add }, refDay);
@@ -684,7 +685,8 @@ export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["r
 export async function backdataFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["backdata"]> {
   const today = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
   const from = new Date(nowMs + 9 * 3_600_000 - 9 * 86_400_000).toISOString().slice(0, 10);
-  const { data, error } = await sb.from("quality_daily").select("day, metric, value, n, detail").like("metric", "backdata:%").eq("scope", "all").gte("day", from).order("day", { ascending: false }).limit(1000);
+  // 2026-12-26 統括役（上限の門・1000ちょうど）: 9日×backdata:* の行（1日 30行前後）でも、名が増えると1回の読みで黙って切れる＝頁で全部読む
+  const { data, error } = await fetchAllRowsResult<{ day: string; metric: string; value: number | null; n: number | null; detail: Record<string, unknown> | null }>((a, b) => sb.from("quality_daily").select("day, metric, value, n, detail").like("metric", "backdata:%").eq("scope", "all").gte("day", from).order("day", { ascending: false }).order("id").range(a, b), { label: "flow backdata" });
   if (error) return null;
   const rows = ((data ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: Record<string, unknown> | null }>).map((r) => ({ day: String(r.day), metric: r.metric, value: Number(r.value ?? 0), n: Number(r.n ?? 0), detail: r.detail ?? null }));
   const last = rows.length ? rows[0].day : null;
