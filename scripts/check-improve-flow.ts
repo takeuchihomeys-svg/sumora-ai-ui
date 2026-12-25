@@ -48,6 +48,7 @@ import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1�
 import { ownerRequestFacts } from "./lib/owner-request-managed"; // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（読み3回）
 import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
+import { fitLoopFacts } from "./lib/fit-loop-files"; // 2026-12-25 作業員W2（#1721）: 当てはめの輪の晩ごとの1行（ファイルだけ）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
@@ -860,6 +861,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerRequest, // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの持ち主と答え待ちの問い
     realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
     switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
+    fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
     selfImprove,
     selfImproveSections,
     nightDbReads,

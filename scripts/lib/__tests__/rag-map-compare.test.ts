@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { brierTable, compareRecords, convBootstrap, hitAt, hitTable, missTypeOf, sliceTable, DEFAULT_OPTS, type CmpTurn, type EvalRec } from "../rag-map-compare";
+import { brierTable, compareRecords, convBootstrap, hitAt, hitTable, missTypeCore, missTypeOf, shareTop, sliceTable, DEFAULT_OPTS, type CmpTurn, type EvalRec } from "../rag-map-compare";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -41,6 +41,12 @@ t("地図の位置: 細かい段に事例が足りれば、その段の多い手
   assert.equal(r.cand.A0.kind[0], "reply:answer", "引かない時は全体の多さ");
   assert.equal(hitAt("A1", "kind", 1)([r]), 100);
   assert.equal(hitAt("A0", "kind", 1)([r]), 0);
+  // #1721 当てはめの輪の P2 の塊: 揃えた段の事例の数と一手の割合（一番細かい使えた段・全体へ戻した時は G）
+  assert.deepEqual(r.cases, { level: "L3", n: 2, top: [{ act: "aix:viewing_invite", share: 1 }] });
+  const g = compareRecords(xs, new Map(), SNAP, OPTS).find((x) => x.at === xs[2].at)!;
+  assert.equal(g.cases?.level, g.level, "事例の段は候補の段と同じ");
+  assert.ok((g.cases?.n ?? 0) >= 2 && (g.cases?.top ?? []).every((x) => x.share > 0 && x.share <= 1));
+  assert.deepEqual(shareTop(["a", "b", "a", "c", "a", "b"], 2), [{ act: "a", share: 0.5 }, { act: "b", share: 0.333 }], "多い順・小数3桁・k まで");
 });
 t("行き先の割合は、その番の時刻までに窓が閉じた番だけ（先の結末を覗かない）", () => {
   // 最後の番の 1時間前の番は 24時間の窓が閉じていない＝割合に入れない
@@ -74,6 +80,11 @@ t("外れの型: 約束と出たが手元の材料・一手が早い・もう済
   assert.equal(missTypeOf(rec("aix:viewing_invite", "aix:meeting_place")), "other_aix");
   assert.equal(missTypeOf(rec("reply:answer", "reply:wait")), "reply_kind");
   assert.equal(missTypeOf(rec("reply:answer", "reply:answer")), null);
+  // #1721 当てはめの輪は同じ決まりを missTypeCore で使う（比べの行が無くても数えられる）
+  for (const [p, y] of [["reply:promise", "aix:property_send"], ["aix:viewing_invite", "aix:meeting_place"], ["reply:answer", "reply:wait"], ["reply:invite_viewing", "aix:property_recommendation"]] as const) {
+    assert.equal(missTypeCore(p, y, [], { next: [], prev: [] }), missTypeOf(rec(p, y)), `${p}→${y}`);
+  }
+  assert.equal(missTypeCore(undefined, "reply:answer", [], { next: [], prev: [] }), null, "答えが無ければ外れの型も無い");
 });
 t("会話で束ねたブートストラップ: 同じ種で同じ幅・1つの会話だけなら幅は点", () => {
   const xs = [mk(0, "a", "reply:answer"), mk(1, "b", "reply:answer"), mk(2, "c", "reply:answer"), mk(3, "d", "reply:promise"), mk(4, "e", "reply:answer")];

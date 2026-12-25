@@ -50,13 +50,18 @@ export type EvalRec = {
   pred: Record<Method, Partial<Record<OutcomeLabel, number>>>;
   y: TurnOutcome;
   near: { next: string[]; prev: string[] };
+  /** 2026-12-25 W2（#1721 当てはめの輪の P2 の材料）: A1 が最初に使った段の事例の数と、竹内さんの一手（返信の型の粒）の割合の上位5つ（無い段は全体の事例） */
+  cases?: { level: MapLevel | "G"; n: number; top: Array<{ act: string; share: number }> };
 };
 
-const rankCounts = (xs: ReadonlyArray<string>): string[] => {
+const countSorted = (xs: ReadonlyArray<string>): Array<[string, number]> => {
   const m = new Map<string, number>();
   for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k]) => k);
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 };
+const rankCounts = (xs: ReadonlyArray<string>): string[] => countSorted(xs).map(([k]) => k);
+/** 割合の上位 k（小数3桁） */
+export const shareTop = (xs: ReadonlyArray<string>, k = 5): Array<{ act: string; share: number }> => countSorted(xs).slice(0, k).map(([act, c]) => ({ act, share: Math.round((c / Math.max(1, xs.length)) * 1000) / 1000 }));
 
 /** 番ごとの比べの行（純関数）。turns は竹内さんの番（scope=in だけを渡す）・ms は会話ごとの節目・snapshotMs は表を作った時刻 */
 export function compareRecords(turns: ReadonlyArray<CmpTurn>, ms: ReadonlyMap<string, Milestones>, snapshotMs: number, o: CompareOpts = DEFAULT_OPTS): EvalRec[] {
@@ -79,11 +84,12 @@ export function compareRecords(turns: ReadonlyArray<CmpTurn>, ms: ReadonlyMap<st
     // ── 候補 ──
     const globalRank = Object.fromEntries(GRAINS.map((g) => [g, rankCounts(pastIdx.map((j) => GRAIN_OF[g](String(xs[j].act))))])) as Record<Grain, string[]>;
     let level: MapLevel | "G" = "G";
+    let cases: NonNullable<EvalRec["cases"]> | null = null;
     const a1 = Object.fromEntries(GRAINS.map((g) => [g, [] as string[]])) as Record<Grain, string[]>;
     for (const L of BACKOFF) {
       const m = pastIdx.filter((j) => keys[j][L] === keys[i][L]);
       if (m.length < o.minPast) continue;
-      if (level === "G") level = L;
+      if (level === "G") { level = L; cases = { level: L, n: m.length, top: shareTop(m.map((j) => String(xs[j].act)), 5) }; }
       for (const g of GRAINS) for (const c of rankCounts(m.map((j) => GRAIN_OF[g](String(xs[j].act))))) if (!a1[g].includes(c) && a1[g].length < 4) a1[g].push(c);
       if (GRAINS.every((g) => a1[g].length >= 4)) break;
     }
@@ -113,6 +119,7 @@ export function compareRecords(turns: ReadonlyArray<CmpTurn>, ms: ReadonlyMap<st
       cand: { A0: Object.fromEntries(GRAINS.map((g) => [g, globalRank[g].slice(0, 4)])) as Record<Grain, string[]>, A1: a1 },
       pred: { A0: p0, A1: p1 }, y: ys[i],
       near: { next: near.next.map((x) => x.act), prev: near.prev.map((x) => x.act) },
+      cases: cases ?? { level: "G", n: pastIdx.length, top: shareTop(pastIdx.map((j) => String(xs[j].act)), 5) },
     });
   }
   return out;
@@ -179,15 +186,17 @@ export const MISS_NOTE: Readonly<Record<MissType, string>> = {
   reply_kind: "返信の型の違い",
 };
 const ONHAND_ACTS = new Set(["aix:property_check_result", "aix:property_send", "aix:property_recommendation", "aix:estimate_sheet", "reply:answer"]);
-export function missTypeOf(r: EvalRec, m: Method = "A1"): MissType | null {
-  const p = r.cand[m].kind[0];
-  const y = r.truth.kind;
+/** 外れの型の芯（勧めた1つ目の手 p・竹内さんの手 y・めがけた所・前後 72時間の竹内さんの手）。2026-12-25 W2: 当てはめの輪（#1721・scripts/lib/fit-loop.ts）も同じ芯を読む */
+export function missTypeCore(p: string | null | undefined, y: string, aim: ReadonlyArray<string>, near: { next: ReadonlyArray<string>; prev: ReadonlyArray<string> }): MissType | null {
   if (!p || p === y) return null;
-  if (p === "reply:promise" && (ONHAND_ACTS.has(y) || r.aim.includes("確かめた結果"))) return "promise_but_onhand";
-  if (r.near.next.includes(p)) return "early";
-  if (r.near.prev.includes(p)) return "done";
+  if (p === "reply:promise" && (ONHAND_ACTS.has(y) || aim.includes("確かめた結果"))) return "promise_but_onhand";
+  if (near.next.includes(p)) return "early";
+  if (near.prev.includes(p)) return "done";
   if (GRAIN_OF.path(p) !== GRAIN_OF.path(y)) return "reply_vs_aix";
   return p.startsWith("aix:") ? "other_aix" : "reply_kind";
+}
+export function missTypeOf(r: EvalRec, m: Method = "A1"): MissType | null {
+  return missTypeCore(r.cand[m].kind[0], r.truth.kind, r.aim, r.near);
 }
 export function missTable(recs: ReadonlyArray<EvalRec>, m: Method = "A1"): Array<{ type: MissType; n: number; pctOfMiss: number | null }> {
   const ms = recs.map((r) => missTypeOf(r, m)).filter((x): x is MissType => !!x);

@@ -35,6 +35,7 @@ import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALIT
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
+import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -159,6 +160,9 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 09:26）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
    *  答え待ちの行を開いた問いが指しているか（scripts/lib/owner-request-managed.ownerRequestFacts・読み3回）。読めなければ null・読んでいなければ undefined */
   ownerRequest?: OwnerRequestFact | null;
+  /** 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・KB 52a707ff ⑤）: 当てはめの輪の晩ごとの1行の一番新しい物と回の数（scripts/lib/fit-loop-files.fitLoopFacts・ファイルだけ）。
+   *  置き場が無ければ null・読んでいなければ undefined */
+  fitLoop?: FitLoopFact | null;
 };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
@@ -1287,6 +1291,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 1723,
     judge: (f) => ownerRequestVerdict(f.ownerRequest),
+  },
+  {
+    // 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・統括役 12/25 10時台・KB 52a707ff・物差し f5a47e76）: 竹内さんの番に、その番より前の流れだけを渡して
+    //   次の一手（上位3つ）と行き先を当て、部品を1つずつ足した段（P0 流れだけ→P1 地図の位置→P2 過去の事例→P3 AIX の辞書→P4 手元の材料）で同じ番に繰り返す輪。
+    //   今までは当てはめの試験が表示だけで、回した記録の置き場も見張りも無かった＝どの部品が一致を上げるかが晩ごとに積もらない。
+    //   赤の線（fitLoopVerdict）: 一番新しい晩の1行が 36時間より古い／数えた番が 30 未満（途中で止まった回）／読めない答えが 2割を超えた。まだ1回も回っていない間は「？」
+    id: "fit_loop_nightly",
+    label: "当てはめの輪: 竹内さんの番に段ごとの部品を足して次の一手を当てる回が毎晩回り、晩ごとの1行が残る",
+    must: `exam-cache/fit-loop/runs.jsonl の一番新しい行が ${FIT_LOOP_STALE_HOURS}時間以内・数えた番が ${FIT_LOOP_MIN_TURNS}番以上・読めない答えが ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}% 以下`,
+    owner: "作業員W2",
+    next: "古い: JST 22時すぎに LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run（OpenAI の余り・上限 $8・既定 120番×P0/P1/P2/P4）を回す（毎晩の仕事に入れるかは統括役の決め）。番が少ない: 止まった訳（上限の手前・夜の窓の終わり）と飛ばした番（pos・docs・pii・id）を --summarize の出力で見る。読めない答えが多い: rows.jsonl の err を数え、指示文の版（sys）と答えの読み（parseFitAnswer）の食い違いを直す",
+    kb: ["52a707ff", "f5a47e76"],
+    ledgerItem: 1721,
+    judge: (f) => fitLoopVerdict(f.fitLoop, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

@@ -117,6 +117,15 @@ t("見張り: 審査の事情で止まった呼び出しが 0＝緑", () => {
   const v = examSpareVerdict({ runs: [run({}), run({ openaiCalls: 3 })], gates: [] }, NOW);
   assert.equal(v.state, "ok"); assert.match(v.why, /止まった呼び出し 0・OpenAI 3回/);
 });
+t("見張り: 欄の欠けた行（古い版・途中で切れた行）は数えない・読める行が無ければ ？（NaN の緑と言わない・12/25 #1721 の点検で見つけた型）", () => {
+  const atOnly = { at: "2026-12-24T17:00:00Z" } as unknown as SpareRunLine;
+  const only = examSpareVerdict({ runs: [atOnly], gates: [] }, NOW);
+  assert.equal(only.state, "unknown"); assert.match(only.why, /1行が読めない/); assert.ok(!only.why.includes("NaN"));
+  const mixed = examSpareVerdict({ runs: [atOnly, run({ openaiCalls: 2 })], gates: [] }, NOW);
+  assert.equal(mixed.state, "ok"); assert.match(mixed.why, /1回: 審査の事情で止まった呼び出し 0・OpenAI 2回（読めない行 1）/);
+  const noRoute = examSpareVerdict({ runs: [{ ...run({ blockedScreening: 2, spareOn: true, spareTaken: 3, spareMax: 50 }), route: undefined as unknown as string }], gates: [] }, NOW);
+  assert.equal(noRoute.state, "bad", "route の無い行でも投げずに赤（投げると流れの点検で ？ のまま）");
+});
 t("見張り: 止まったのに余りの道が off＝赤（12/23 の 88回の形）", () => {
   const v = examSpareVerdict({ runs: [run({ blockedScreening: 44 }), run({ blockedScreening: 44, route: "script:brain-exam-rt-main-1225" })], gates: [] }, NOW);
   assert.equal(v.state, "bad"); assert.match(v.why, /止まった呼び出し 88/); assert.match(v.why, /余りの道が off/);
