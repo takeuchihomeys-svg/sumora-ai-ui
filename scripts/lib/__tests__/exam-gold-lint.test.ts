@@ -41,10 +41,9 @@ t("なし・返信の符号: 禁止なしは なし の正解に当たる・返�
   && goldContradictionsOf({ id: "y11", accept: ["返信"], mustNot: ["なし"] }).length === 0);
 
 // ── 今の spec.json（名簿は 12/25 に見つけた4問・直す案は統括役へ）──────────────
-//   q039: acceptStrict が 11/05（8cc9bade0）の前の形のまま＝厳しい採点では何を出しても合格しない
+//   q039: acceptStrict が 11/05（8cc9bade0）の前の形のまま＝厳しい採点では何を出しても合格しない → 12/26 統括役の正解の見直し（08da9f864）で直した＝名簿から外した
 //   q520・q524・q525: 禁止 AIX:property_send が族の採点で正解 AIX:property_recommendation に当たる（12/01 brain-exam-add --add-batch）
 const KNOWN = [
-  "q039 acceptStrict AIX:property_recommendation", "q039 acceptStrict 2段:pickup",
   "q520 accept AIX:property_recommendation", "q524 accept AIX:property_recommendation", "q525 accept AIX:property_recommendation",
 ];
 {
