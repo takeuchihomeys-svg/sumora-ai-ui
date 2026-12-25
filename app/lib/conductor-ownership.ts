@@ -12,8 +12,62 @@ export type OwnRow = {
   mark: string | null;
   /** その番の目当ての AIX（null＝返信が目当て・undefined＝決められない） */
   want?: (d: Record<string, unknown>) => string | null | undefined;
+  /** 2026-12-25 作業員W2（統括役 12/25 (c)）: ① 持つを材料の印でなく判断の記録（digest）から決める行（判断書の cdv 等・mark は null のまま） */
+  has?: (d: Record<string, unknown>) => boolean;
+  /** 2026-12-25 作業員W2（統括役 12/25 (c)）: ② 使うの目印（USED_MARKERS に行が無い部品の分・同じ形＝digest の最終の AIX と比べる・決められない番は null） */
+  used?: (d: Record<string, unknown>) => boolean | null;
 };
 const BPN_AIX: Record<string, string> = { estimate: "estimate_sheet", viewing_arrange: "viewing_invite", viewing_scheduled: "meeting_place", apply_prep: "application_push", proposing: "property_send" };
+/**
+ * 2026-12-25 作業員W2（統括役 12/25 (c)「判断書の欄を、受け持ち表の『使う・反映』の印にする（conductor_todos のような印の無い部品の印も、ここから作る）」）:
+ *   判断書（app/lib/conductor-decision.ts・meta.conductor_decision・CONDUCTOR_DECISION_RECORD）の短い形 digest.cdv.sg＝出所ごとの勧め
+ *   （d＝AIX の統括の選び・m＝地図の次の手（"" は返信）・f＝気持ちの表の次・p＝優先の AIX・複数は + でつなぐ）を、ほかの目印と同じく
+ *   最終の AIX（digest.aix）と比べる（竹内さんの一手に差し替えても同じ読み）。② 使う＝勧めどおりの手（勧めの AIX の鍵のどれか／返信の勧めに返信）・
+ *   ③ 反映＝勧めの AIX（先頭）が2時間の内に出た（返信の勧めは数えない）。勧めの無い番は数えない。判断書が本番に出る前の番は数えない（cdv が無い）
+ */
+export type DecisionSource = "d" | "m" | "f" | "p";
+const finalAixOf = (d: Record<string, unknown>) => String(d.aix ?? "").trim();
+export function decisionSuggestOf(d: Record<string, unknown>, k: DecisionSource): string | null {
+  const c = d.cdv;
+  const sg = c && typeof c === "object" ? (c as Record<string, unknown>).sg : null;
+  const v = sg && typeof sg === "object" ? (sg as Record<string, unknown>)[k] : null;
+  return typeof v === "string" ? v : null;
+}
+export function decisionSourceUsed(d: Record<string, unknown>, k: DecisionSource): boolean | null {
+  const v = decisionSuggestOf(d, k);
+  if (v == null) return null;
+  const aix = finalAixOf(d);
+  if (v === "") return aix === "";
+  return !!aix && v.split("+").some((x) => !!x && aix.startsWith(x));
+}
+export function decisionSourceWant(d: Record<string, unknown>, k: DecisionSource): string | null | undefined {
+  const v = decisionSuggestOf(d, k);
+  if (v == null) return undefined;
+  return v === "" ? null : v.split("+")[0] || null;
+}
+/** やる事の一覧（digest.td＝"答0/2,A0/1" の形）の AIX のやる事の数（一覧が無い番は null） */
+function todoAixCount(d: Record<string, unknown>): number | null {
+  const td = typeof d.td === "string" && d.td ? d.td : null;
+  if (!td) return null;
+  const m = /(?:^|,)A\d+\/(\d+)/.exec(td);
+  return m ? Number(m[1]) : 0;
+}
+/** conductor_todos の ② 使う: AIX のやる事がある番は最終が AIX・無い番は返信＝一覧どおり。
+ *   一覧は最終の AIX からも足される（conductor-roles の initTurnTodos）ので、外れるのは「頼みを AIX と読んだのに最終が返信」等の番だけ＝弱い印
+ *   （本番 12/22〜12/25 朝の3日・試しの会話を除く 135番: 合う 116・外れ 4・一覧なし 15）。本当に使ったかは一覧を読む所が要る（今は記録だけで読む所が無い） */
+export function todosUsed(d: Record<string, unknown>): boolean | null {
+  const n = todoAixCount(d);
+  if (n == null) return null;
+  const aix = finalAixOf(d);
+  return n > 0 ? !!aix : aix === "";
+}
+/** conductor_todos の ③ 反映の目当て: AIX のやる事があり最終が AIX の番はその AIX（一覧に鍵が残らない＝最終の AIX で読む）・ほかは数えない */
+export function todosWant(d: Record<string, unknown>): string | null | undefined {
+  const n = todoAixCount(d);
+  if (n == null) return undefined;
+  const aix = finalAixOf(d);
+  return n > 0 && aix ? aix : null;
+}
 export const OWN_ROWS: readonly OwnRow[] = [
   { key: "intake_route", name: "入口の駅（CONDUCTOR_INTAKE_ROUTE）", owner: "作業員A", mark: null },
   { key: "next_stone", name: "次の石（ROUTE_NEXT_STONE_LINE・未配線）", owner: "作業員A", mark: "next_stone" },
@@ -50,7 +104,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "prorated_rent_line", name: "日割の家賃の1行（PRORATED_RENT_LINE）", owner: "作業員A", mark: "prorated_rent_line" },
   // 2026-11-30 作業員A（#662・統括役の決め: 部品の表に無い材料の印は作った作業員が振り分ける・分からない物は A）: A の分 47（目当ての AIX は決めない＝反映は数えない）
   { key: "ack_confirm", name: "ACK_FORM_BRAIN・ACK_CONFIRM_AIX_PATH", owner: "作業員A", mark: "ack_confirm" },
-  { key: "conductor_todos", name: "CONDUCTOR_TODOS", owner: "作業員A", mark: "conductor_todos" },
+  { key: "conductor_todos", name: "CONDUCTOR_TODOS", owner: "作業員A", mark: "conductor_todos", used: todosUsed, want: todosWant }, // 2026-12-25 W2（(c)）: ②③ は判断の記録の td と最終の AIX から（弱い印・上の todosUsed）
   { key: "topic_state", name: "CONDUCTOR_TOPIC_STATE", owner: "作業員A", mark: "topic_state" },
   { key: "ack_pickup_path", name: "ACK_PICKUP_AIX_PATH", owner: "作業員A", mark: "ack_pickup_path" },
   { key: "answerable_direct_fired", name: "BRAIN_DEMOTE_ANSWERABLE_DIRECT", owner: "作業員A", mark: "answerable_direct_fired" },
@@ -172,6 +226,12 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "seven_fields", name: "ブレインの7つの欄（BRAIN_SEVEN_FIELDS）", owner: "作業員L", mark: "seven_fields" },
   { key: "timeline_wide", name: "時系列の窓を広げる（SITUATION_TIMELINE_WIDE）", owner: "作業員L", mark: "timeline_wide" },
   { key: "viewing_confirmed_ack", name: "内覧が決まった後の了承だけの1行（VIEWING_CONFIRMED_ACK_WAIT）", owner: "作業員L", mark: "viewing_confirmed_ack" },
+  // 2026-12-25 作業員W2（統括役 12/25 (c)）: 判断書の出所ごとの勧めの行（① は判断の記録の cdv.sg に勧めがあった番・② は最終の AIX と比べる・③ は勧めの AIX が2時間の内に出たか）。
+  //   名前にスイッチ名を入れない（brain-reach・switch-duty-gate の名前の読みは材料の印の行の物・記録だけのスイッチ CONDUCTOR_DECISION_RECORD は印で測らない）
+  { key: "decision_desk", name: "判断書の勧め: AIX の統括の選び（aix_desk の pick）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "d") != null, used: (d) => decisionSourceUsed(d, "d"), want: (d) => decisionSourceWant(d, "d") },
+  { key: "decision_map", name: "判断書の勧め: 地図の次の手（apply_route の next_aix・無い駅は返信）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "m") != null, used: (d) => decisionSourceUsed(d, "m"), want: (d) => decisionSourceWant(d, "m") },
+  { key: "decision_feel", name: "判断書の勧め: 気持ちの表の次（feeling_conductor の next）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "f") != null, used: (d) => decisionSourceUsed(d, "f"), want: (d) => decisionSourceWant(d, "f") },
+  { key: "decision_pri", name: "判断書の勧め: 優先の AIX（priorities）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "p") != null, used: (d) => decisionSourceUsed(d, "p"), want: (d) => decisionSourceWant(d, "p") },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };
@@ -183,9 +243,9 @@ export function ownershipTable(ds: readonly OwnDecision[], aix: readonly OwnAix[
   for (const a of aix) byConv.set(a.conv, [...(byConv.get(a.conv) ?? []), a]);
   const markedRows = ds.filter((d) => typeof d.digest.mtk === "string");
   return rows.map((r) => {
-    const has = r.mark ? markedRows.filter((d) => keysOf(d.digest.mtk).includes(r.mark!)) : [];
+    const has = r.mark ? markedRows.filter((d) => keysOf(d.digest.mtk).includes(r.mark!)) : r.has ? ds.filter((d) => r.has!(d.digest)) : [];
     const head = has.filter((d) => keysOf(String(d.digest.mpr ?? "").split("|")[3]).includes(r.key));
-    const um = USED_MARKERS[r.key];
+    const um = USED_MARKERS[r.key] ?? r.used;
     let usedOk = 0, usedOf = 0, reflectOk = 0, reflectOf = 0;
     for (const d of has) {
       const u = um ? um(d.digest) : null; if (u != null) { usedOf++; if (u) usedOk++; }
@@ -197,11 +257,11 @@ export function ownershipTable(ds: readonly OwnDecision[], aix: readonly OwnAix[
       }
     }
     const gaps: string[] = [];
-    if (!r.mark) gaps.push("① 持つの印が無い（ブレインの材料ではない・記録に欄が無い）");
+    if (!r.mark && !r.has) gaps.push("① 持つの印が無い（ブレインの材料ではない・記録に欄が無い）");
     if (!um) gaps.push("② 使ったの目印が無い（USED_MARKERS に行が無い）");
     else if (r.key === "station_state") gaps.push("② 使ったの目印がいつも決められない（null）");
     if (!r.want) gaps.push("③ 反映の目当てが無い（目当ての AIX を決められない・返信の文の印が無い）");
-    return { key: r.key, name: r.name, owner: r.owner, hold: r.mark ? has.length : null, head: r.mark ? head.length : null, usedOk, usedOf, reflectOk, reflectOf, gaps };
+    return { key: r.key, name: r.name, owner: r.owner, hold: r.mark || r.has ? has.length : null, head: r.mark ? head.length : null, usedOk, usedOf, reflectOk, reflectOf, gaps };
   });
 }
 /** 毎朝の1枚: 土台（CONDUCTOR_DUTY の行）の段の下に部品ごとの数を1行（受け持ち表は1つの題・2026-11-26 統括役の決め） */
