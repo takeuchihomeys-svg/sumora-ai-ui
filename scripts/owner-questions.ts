@@ -17,6 +17,7 @@ import { aggregateUnknowns, unknownsFromExamReasons, UNKNOWN_KIND_JA, type Unkno
 import { upsertUnknowns } from "../app/lib/brain-unknowns-server";
 import { embedKbRows } from "../app/lib/design-knowledge-rag-server";
 import { normalizeTags } from "../app/lib/design-knowledge-priority";
+import { entrySceneTags } from "./lib/kb-scene-estimate";
 import { mojibakeFields } from "../app/lib/design-knowledge-curation";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -46,6 +47,9 @@ async function allRows(): Promise<OwnerQuestion[]> {
 
 async function insertKb(row: Record<string, unknown>): Promise<string> {
   row.tags = normalizeTags(row.tags as string[]).tags;
+  // 2026-12-25 作業員W1（台帳 #506 ①入口の根）: 答えの決め（P1）にも場面の札（kb-insert と同じ表＝題の型・題の AIX の名・機能の札）。
+  //   前は札を1つも足さずに入っていた（12/25 の本番: 札なしの返信・AIX の決まり 180行のうち札「質問の台帳」の 10行がこの入口）
+  { const es = entrySceneTags({ title: String(row.title), tags: row.tags as string[], priority: Number(row.priority ?? 1) }); if (es.add.length) row.tags = [...(row.tags as string[]), ...es.add]; }
   const mb = mojibakeFields(row as Parameters<typeof mojibakeFields>[0]);
   if (mb.length) throw new Error(`文字化けしています（${mb.join("・")}）`);
   const { data, error } = await sb.from("system_design_thinking").insert([row]).select("id");

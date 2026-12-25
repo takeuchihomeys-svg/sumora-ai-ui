@@ -17,6 +17,7 @@ import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { POINTER_KIND_JA, POINTER_KINDS, type PointerKind } from "../app/lib/owner-pointers";
 import { checkUnread } from "./check-unread";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { hasSceneTag, isSceneRuleTarget, kbSceneUntaggedLine } from "./lib/kb-scene-estimate";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -75,11 +76,14 @@ async function checkSubdivide(): Promise<CheckOut> {
   for (const r of rows) (byStage[r.stage] = byStage[r.stage] ?? []).push(r.id);
   const gaps: Gap[] = Object.entries(byStage).map(([st, ids]) => ({ kind: "not_subdivided" as const, title: `連携の地図の段 ${st}: 値の来る所が決まっていない行 ${ids.length}`, detail: ids.join(","), rows: ids.length }));
   // 2026-11-29 作業員L: 現行の P0/P1 は 1,230行（11/29）＝.limit(3000) は 1,000行で切れていた。全部を頁で読む
-  const { data: kb } = await fetchAllRowsResult<{ id: string; title: string; tags: string[] | null; priority: number | null }>((f, t) => sb().from("system_design_thinking").select("id,title,tags,priority").eq("is_current", true).lte("priority", 1).order("id").range(f, t), { label: "owner-feedback-check の設計知見" });
-  const noScene = ((kb ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null }>).filter((r) => !(r.tags ?? []).some((t) => t.startsWith("場面:")) && !(r.tags ?? []).includes("Chrome拡張")
-    // 返信・AIX の決まりだけ（場面で分かれるべき物）。考え方・回し方の原則は場面に分けない
-    && ((r.tags ?? []).some((t) => /^(?:AIX|line-reply|generate-reply|返信|内覧|見積書|申込|TPO)$/.test(t)) || /返信|AIX|内覧|見積|申込/.test(r.title)));
-  if (noScene.length) gaps.push({ kind: "not_subdivided", title: `場面で分かれていない返信・AIX の決まり（P0/P1・札「場面:」なし）${noScene.length}行`, detail: noScene.slice(0, 20).map((r) => r.id.slice(0, 8)).join(","), rows: noScene.length });
+  const { data: kb } = await fetchAllRowsResult<{ id: string; title: string; tags: string[] | null; priority: number | null; created_at: string }>((f, t) => sb().from("system_design_thinking").select("id,title,tags,priority,created_at").eq("is_current", true).lte("priority", 1).order("id").range(f, t), { label: "owner-feedback-check の設計知見" });
+  // 返信・AIX の決まりだけ（場面で分かれるべき物）。考え方・回し方の原則は場面に分けない
+  // 2026-12-25 作業員W1（台帳 #506）: 定義を scripts/lib/kb-scene-estimate.ts の isSceneRuleTarget に1つにした（埋める計画の kb-scene-fill と同じ数え・中身は前と同じ）。
+  //   題は変えない（台帳の行の重なりは題の数字を # にして見る）＝入口の漏れ（直近7日に入った札なし）と表で埋まる数は detail の頭に出す
+  const kbRows = (kb ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null; created_at: string }>;
+  const noScene = kbRows.filter((r) => isSceneRuleTarget(r) && !hasSceneTag(r));
+  const sceneWatch = kbSceneUntaggedLine(kbRows, Date.now(), 7);
+  if (noScene.length) gaps.push({ kind: "not_subdivided", title: `場面で分かれていない返信・AIX の決まり（P0/P1・札「場面:」なし）${noScene.length}行`, detail: `入口の直近7日 ${sceneWatch.entry}行・表で埋まる ${sceneWatch.byCls.strong}・その他の候補 ${sceneWatch.byCls.cross}・分からない ${sceneWatch.byCls.unknown}（埋める計画: scripts/kb-scene-fill.ts）／${noScene.slice(0, 20).map((r) => r.id.slice(0, 8)).join(",")}`, rows: noScene.length });
   const mm = multiMeaningKeys(LINKAGE_MAP.map((r) => ({ id: r.id, key: String(r.key ?? ""), readers: r.readers ?? [] })));
   if (mm.length) gaps.push({ kind: "not_subdivided", title: `1つの欄に複数の意味の候補（同じ欄を複数の行が使う・読む側4つ以上）${mm.length}欄`, detail: mm.slice(0, 12).map((m) => `${m.key}（行 ${m.ids.length}・読む側 ${m.readers}）`).join("／"), rows: mm.length });
   return { kind: "not_subdivided", ran: "連携の地図（fill.src=none・同じ欄の複数の意味）・設計知見 P0/P1 の場面の札", gaps, note: "網に当たらない番の多い分け方（作業員M の地図の外れ）は M の台本の出力の置き場ができたら読む" };
