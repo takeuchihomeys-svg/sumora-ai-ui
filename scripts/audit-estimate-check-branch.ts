@@ -144,7 +144,7 @@ async function main() {
   table("見積る部屋の状況（その時の customer-state の部屋の段・確認が済んだ＝available 等）", [], (r) => r.roomStatus);
   table("駅（その番の digest.ar の駅）", [], (r) => r.station);
   table("判断の出所（brain_decision_logs.decision_source）", [], (r) => r.ds);
-  table("お客様が7日以内に出し直した部屋（customer_shared）× 分かれ道", [], (r) => `出し直し=${r.sharedRecent}:${r.branch}`);
+  table("お客様が7日以内に出し直した部屋（customer_shared・aa2c50ef の送り返しと 72696e93 の7日が向き違いになり得る番）× 分かれ道", [], (r) => `出し直し=${r.sharedRecent}:${r.branch}`);
   table("新しさの数え方の違い（ecf→two_stage→note の分かれ道が違う番だけ）", [], (r) => (r.branch === r.branchTwoStage && r.branch === r.branchNote ? "3つとも同じ" : `${r.branch}→${r.branchTwoStage}→${r.branchNote}`));
 
   for (const [name, xs] of [["全部", samples], ["竹内さんの番だけ", samples.filter((s) => s.writer === "竹内さん")]] as const) {
