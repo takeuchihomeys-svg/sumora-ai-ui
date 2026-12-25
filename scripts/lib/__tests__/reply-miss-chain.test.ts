@@ -1,0 +1,92 @@
+// scripts/lib/reply-miss-chain.ts の試験（2026-12-25 作業員W1・台帳 #1722）＋ scripts/reply-miss-chain.ts の形（DB なし・値は作った値）
+// 実行: npx tsx scripts/lib/__tests__/reply-miss-chain.test.ts
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chainOf, chainTally, checkChain, chainLines, fcFocusOf, CHAIN_LINKS, CHAIN_LABEL, CHAIN_REST, type ChainInput, type ChainOut } from "../reply-miss-chain";
+import { FOCUS_KINDS } from "../../../app/lib/conductor-focus";
+
+let pass = 0, fail = 0;
+const t = (name: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
+const base: ChainInput = { id: 1, at: "2026-12-20T03:00:00Z", hasDecision: true, av: null, fc: null, goldAnatomy: null, goldRule: null, pickerMiss: null, rc: null, hnet: null };
+const I = (o: Partial<ChainInput>): ChainInput => ({ ...base, ...o });
+
+// ── 名簿と順（KB f4aa3d24 の順: 材料→読み→統括の重点→ブレインの道→AIX のボタン・ピッカー→書き手→最終の点検・上書きは書き手の前・判断が無いのは一番上）──
+t("つなぎの順", CHAIN_LINKS.join(",") === "no_brain,material,read,focus,route,aix,override,gen,final");
+t("札の番号がつなぎの順（⓪〜⑧）", CHAIN_LINKS.every((l, k) => CHAIN_LABEL[l].startsWith("⓪①②③④⑤⑥⑦⑧"[k])), CHAIN_LINKS.map((l) => CHAIN_LABEL[l]));
+t("切れ目なしの3つ", CHAIN_REST.join(",") === "wording,label,none");
+t("重点の種類は conductor-focus の名簿", FOCUS_KINDS.includes("relation") && FOCUS_KINDS.includes("promise_keep"));
+
+// ── digest.fc の読み ──
+t("fc: 下の種類と束を外す", fcFocusOf("promise_make:check_estima") === "promise_make" && fcFocusOf("close|束:close(30件・64%)") === "close" && fcFocusOf("answer:fact|束:promise_keep(30件・36%)") === "answer");
+t("fc: 種類でない・空は null", fcFocusOf("xyz|束") === null && fcFocusOf(null) === null && fcFocusOf("") === null);
+
+// ── 1番の切れ目 ──
+t("判断が無い → ⓪", chainOf(I({ hasDecision: false })).first === "no_brain");
+const m1 = chainOf(I({ rc: [{ layer: "gen", key: "gen:dropped_next" }, { layer: "material", key: "material:fact_not_in_material" }, { layer: "read", key: "read:missing_answer" }] }));
+t("材料・読み・書き手が切れた番は一番上の材料・broken はつなぎの順", m1.first === "material" && m1.broken.join(",") === "material,read,gen", m1);
+t("控えにブレインの方向が無い（古い方針の使い回し）→ ⓪ 届かない", chainOf(I({ rc: [{ layer: "read", key: "read:no_brain_direction:stale" }] })).first === "no_brain");
+t("前の写しで控えそのものが無い差だけ → 分からない（none）", chainOf(I({ rc: [{ layer: "read", key: "read:no_brain_direction:no_snapshot" }] })).first === "none");
+t("控えが無い差と言い回し → 分からない（言い回しだけにしない）", chainOf(I({ rc: [{ layer: "read", key: "read:no_brain_direction:no_snapshot" }, { layer: "wording", key: "wording:-" }] })).first === "none");
+t("直した例の差が言い回しだけ → wording", chainOf(I({ rc: [{ layer: "wording", key: "wording:-" }] })).first === "wording" && chainOf(I({ rc: [] })).first === "wording");
+t("直した例も印も無い → none", chainOf(I({})).first === "none");
+t("申込の後の番 → 対象外", chainOf(I({ rc: [{ layer: "judge", key: "judge:post_apply" }, { layer: "material", key: "material:x" }] })).first === "out");
+t("返信の欄で送った確認の結果（judge）→ ④ 道", chainOf(I({ rc: [{ layer: "judge", key: "judge:aix_not_reply:brain_reply" }] })).first === "route");
+t("上書き・最終の層", chainOf(I({ rc: [{ layer: "override", key: "B03" }] })).first === "override" && chainOf(I({ rc: [{ layer: "final", key: "F02" }] })).first === "final");
+// AIX の判定
+t("ブレインは返信・竹内さんは AIX（unexpected）→ ④ 道", chainOf(I({ av: "unexpected" })).first === "route" && chainOf(I({ av: "not_pressed" })).first === "route");
+t("どちらも AIX でボタンが違う（other）→ ⑤", chainOf(I({ av: "other" })).first === "aix");
+t("ボタンは合いピッカーが違う → ⑤（分からない時は数えない）", chainOf(I({ av: "same", pickerMiss: true })).first === "aix" && chainOf(I({ av: "same", pickerMiss: null })).first === "none");
+// AIX の外れの原因の軸
+t("H2 → ①・H3/H4/H5 → ②・H6 → ⑥・H1 → ⑤・H8 → ⓪", chainOf(I({ av: "other", hnet: { cause: "H2" } })).first === "material" && ["H3", "H4", "H5"].every((c) => chainOf(I({ av: "other", hnet: { cause: c } })).first === "read")
+  && chainOf(I({ av: "other", hnet: { cause: "H6" } })).first === "aix" && chainOf(I({ hnet: { cause: "H6" } })).first === "override" && chainOf(I({ hnet: { cause: "H1" } })).first === "aix" && chainOf(I({ av: "other", hnet: { cause: "H8" } })).first === "no_brain");
+t("H6 と other は上の ⑤ が最初・⑥ も broken に残る", chainOf(I({ av: "other", hnet: { cause: "H6" } })).broken.join(",") === "aix,override");
+t("H7（正解の印の揺れ）だけ → label・H7 でも切れがあればそちら", chainOf(I({ hnet: { cause: "H7" } })).first === "label" && chainOf(I({ av: "other", hnet: { cause: "H7" } })).first === "aix");
+// 統括の重点（解剖の正解だけで切れに数える）
+t("重点が解剖と違う → ③", chainOf(I({ fc: "relation|束:close(30件・47%)", goldAnatomy: "promise_make" })).first === "focus");
+t("重点が合う → 切れなし", chainOf(I({ fc: "promise_make:search", goldAnatomy: "promise_make" })).first === "none");
+t("人だけが知る事で分かれる組（relation↔promise_keep）は切れにしない", chainOf(I({ fc: "relation", goldAnatomy: "promise_keep" })).first === "none" && chainOf(I({ fc: "promise_keep", goldAnatomy: "relation" })).first === "none");
+t("解剖が無ければ重点の切れは数えない（決まった札は参考だけ）", chainOf(I({ fc: "relation", goldRule: "promise_make" })).first === "none" && chainOf(I({ fc: "relation", goldRule: "promise_make" })).focusRef === "miss");
+t("参考の合う・人だけ", chainOf(I({ fc: "close", goldRule: "close" })).focusRef === "hit" && chainOf(I({ fc: "relation", goldRule: "promise_keep" })).focusRef === "human" && chainOf(I({ fc: null, goldRule: "close" })).focusRef === null);
+t("重点（③）は道（④）より上", chainOf(I({ fc: "relation", goldAnatomy: "close", av: "unexpected" })).first === "focus" && chainOf(I({ fc: "relation", goldAnatomy: "close", av: "unexpected" })).broken.join(",") === "focus,route");
+t("読み（②）は重点（③）より上", chainOf(I({ fc: "relation", goldAnatomy: "close", rc: [{ layer: "read", key: "read:missing_next" }] })).first === "read");
+t("正解の重点が名簿の外なら数えない", chainOf(I({ fc: "relation", goldAnatomy: "xyz" })).first === "none");
+t("印（why）は つなぎ:鍵", m1.why.join(",") === "gen:gen:dropped_next,material:material:fact_not_in_material,read:read:missing_answer", m1.why);
+
+// ── 数えと点検 ──
+const outs: ChainOut[] = [
+  chainOf(I({ id: 1, av: "other" })), chainOf(I({ id: 2, av: "other", hnet: { cause: "H2" } })), chainOf(I({ id: 3, rc: [{ layer: "gen", key: "gen:dropped_next" }] })),
+  chainOf(I({ id: 4, rc: [{ layer: "wording", key: "wording:-" }] })), chainOf(I({ id: 5, hasDecision: false, av: "unexpected" })), chainOf(I({ id: 6, av: "other" })),
+];
+const tl = chainTally(outs);
+t("最初の数: aix 2・material 1・gen 1・wording 1・no_brain 1", tl.first.get("aix") === 2 && tl.first.get("material") === 1 && tl.first.get("gen") === 1 && tl.first.get("wording") === 1 && tl.first.get("no_brain") === 1, [...tl.first]);
+t("どこかで切れた番: aix 3（最初でない 2 番の分も）・route 1", tl.any.get("aix") === 3 && tl.any.get("route") === 1, [...tl.any]);
+t("例は行 id", JSON.stringify(tl.examples.get("aix")) === "[1,6]");
+t("点検: 正しい数えは問題なし", checkChain(outs, tl).length === 0, checkChain(outs, tl));
+// 悪い入力の止め（壊れた数え・最初が一番上でない・順が逆）
+t("点検: 最初が一番上でない番を止める", checkChain([{ id: 9, at: "", first: "gen", broken: ["material", "gen"], why: [], focusRef: null }], chainTally([{ id: 9, at: "", first: "gen", broken: ["material", "gen"], why: [], focusRef: null }])).some((b) => /一番上の material でない/.test(b)));
+t("点検: broken の順が逆を止める", checkChain([{ id: 9, at: "", first: "material", broken: ["gen", "material"], why: [], focusRef: null }], chainTally([{ id: 9, at: "", first: "material", broken: ["gen", "material"], why: [], focusRef: null }])).some((b) => /つなぎの順でない/.test(b)));
+t("点検: 切れが無いのにつなぎの印を止める", checkChain([{ id: 9, at: "", first: "aix", broken: [], why: [], focusRef: null }], chainTally([{ id: 9, at: "", first: "aix", broken: [], why: [], focusRef: null }])).some((b) => /切れが無いのに/.test(b)));
+t("点検: 和が番の数と違う（数えの取り違え）を止める", checkChain(outs, chainTally(outs.slice(1))).some((b) => /和/.test(b)));
+t("点検: 名簿に無い印を止める", checkChain([{ id: 9, at: "", first: "xyz" as never, broken: [], why: [], focusRef: null }], chainTally([{ id: 9, at: "", first: "xyz" as never, broken: [], why: [], focusRef: null }])).some((b) => /名簿に無い/.test(b)));
+const lines = chainLines("全部の記録", outs);
+t("行: 見出しに番の数・多い順（aix が先頭）", /外れ 6番/.test(lines[0]) && /⑤ AIX のボタン・ピッカー/.test(lines[1]) && /どこかで切れた番 3/.test(lines[1]) && /例 1 6/.test(lines[1]), lines);
+t("行: 最初でないが切れていたつなぎ（route）", lines.some((l) => /最初ではないが切れていた: ④ ブレインの道（返信か AIX か） 1/.test(l)), lines);
+t("行: 参考の重点（ある時だけ）", !lines.some((l) => /参考: 重点/.test(l)) && chainLines("x", [chainOf(I({ fc: "close", goldRule: "close" }))]).some((l) => /参考: 重点を決まった札.*合う 1/.test(l)));
+
+// ── 台本の形（scripts/reply-miss-chain.ts を文字で読む）──
+const src = readFileSync(join(__dirname, "..", "..", "reply-miss-chain.ts"), "utf8");
+t("台本: DB に書かない", !/\.(insert|upsert|update|delete)\(/.test(src));
+t("台本: 昼は読まない（--force-day だけ）", /if \(h >= 8 && h < 22 && !has\("force-day"\)\)/.test(src));
+t("台本: 竹内さんの番・外れだけ", /\.eq\("verdict_detail->>staff_writer", "takeuchi"\)/.test(src) && /\.not\("verdict", "in", "\(na,same,same_meaning\)"\)/.test(src));
+t("台本: 読みは全部 頁読み（1回 1,000行で切れない）", (src.match(/sb\.from\(/g) ?? []).length === (src.match(/fetchAllRowsResult</g) ?? []).length && (src.match(/sb\.from\(/g) ?? []).length === 4);
+t("台本: digest は fc だけ（st・lp・mm を読まない）", /select\("id, fc:digest->>fc"\)/.test(src) && !/digest->>(st|lp|mm)|digest->(st|lp|mm)|"digest"|, digest,/.test(src));
+t("台本: 解剖は重点と割れの印だけ（本文・お客様の要約を読まない）", /select\("message_id, sent_at, focus:anatomy->>focus, votes:anatomy->focus_votes"\)/.test(src) && !/body|main_line|customer_gist/.test(src.replace(/\/\/.*$/gm, "")));
+t("台本: 試しの会話を数えない", /!isTestConversation\(w\.conversation_id\)/.test(src));
+t("台本: 写しの行に文を入れない（鍵の名簿）", /rows\.push\(\{ id: o\.id, conv: w\.conversation_id\.slice\(0, 8\), at: o\.at, verdict: w\.verdict, first: o\.first, broken: o\.broken, why: o\.why, focusRef: o\.focusRef, has: \{ rc: !!input\.rc, hnet: !!input\.hnet, fc: !!fc, anat: !!input\.goldAnatomy \} \}\)/.test(src));
+t("台本: 読めない時は 止めた: で終わる", /const fail = \(m: string\): never => \{ console\.error\(`止めた: \$\{m\}`\); process\.exit\(1\); \}/.test(src) && (src.match(/return fail\(/g) ?? []).length >= 8);
+t("台本: 点検に問題があれば終わりの番号 1", /if \(bad\.length\) process\.exit\(1\);/.test(src));
+t("台本: 直した例は会話の頭8字と時刻の窓で結ぶ（お客様の番の1分前〜最初の手の30分後・一番近い例）", /x\.at >= turnMs - 60_000 && x\.at <= firstMs \+ 30 \* 60_000/.test(src));
+t("台本: 解剖は最初の手の前後3分", /Math\.abs\(x\.at - firstMs\) <= 3 \* 60_000/.test(src));
+
+console.log(`reply-miss-chain: ${pass} pass / ${fail} fail`);
+process.exit(fail ? 1 : 0);

@@ -13,6 +13,13 @@
 //     gen ④ 生成の段で弱くなった（ブレインの方向にもその手があり、方向も先頭なのに rawGen に無い）
 //     wording 言い回し（同じ部分が両方にあり中身が近い・受け入れの言い方）
 //   台帳の id は scripts/lib/brain-override-ledger.ts（B・P・X・F・D）。生成の前の往復の型（pregen）は作業員D の W 行が型ごとに数える（F は層の合計だけ）。
+//   2026-12-25 作業員W1（台帳 #1722・統括役「final:unknown_exit（直近30日 18・一番多い）の出口を分ける」）: 次の物差し（opts.ruler="next"・既定は今の物差しのまま）。
+//     ① 出口の控えを1文ずつも当てる: 今は消えた文・足された文を全部つないでから比べるので、最終チェックの作り直し（final_check_regen＝下書きを丸ごと書き直す・6文まで）の
+//        中の1文は、つないだ文の中で薄まって当たらない（0.5 に届かない）→ 控えのある出口なのに final:unknown_exit に落ちていた。今の物差しで当たらない番だけ 2回目に1文ずつ見る
+//        （8字に満たない文は偶然の当たりになるので見ない・消えた文と足された文が同じ中身の組＝言い直しの文は見ない・今の物差しで当たった番の出口は変えない）
+//     ② 控えに跡の無い差を rawGen の版の跡で3つに分ける（unknownExitSubOf）: regen＝最終チェックの作り直しの版で消えた／足された・after_gen＝最後の版にはあり、
+//        控えの無い後処理で変わった・other_draft＝下書きが最後の版とほとんど重ならない（控えと下書きが別の生成）。層の合計（final）は変えない
+//     数が変わるので（鍵の名前・出口へ移る差）既定は今の物差し。夜に今と次を並べて出し（scripts/root-cause-diff.ts）、竹内さんに新旧の数を見せてから --ruler=next にする
 
 export type Part = "accept" | "answer" | "next" | "proposal" | "viewing" | "fact";
 export type RootLayer = "judge" | "final" | "material" | "override" | "read" | "gen" | "wording";
@@ -46,8 +53,17 @@ export type RootTurn = {
   brainStale?: boolean;
   /** 2026-12-24 W2（#1665）: 本質の行が無く（turnContract≠brain）お礼の型が方向を丸ごと決めた番＝ブレインの中身が書き手に届かない（「上記以外のアクション…絶対禁止」） */
   brainBlocked?: boolean;
+  /** 2026-12-25 W1（#1722）: rawGen の最後の版（最終チェックの作り直しの後の素の文・版が1つなら rawGen と同じ）と版の数。次の物差しで final:unknown_exit を分ける */
+  rawGenLast?: string | null;
+  rawGenVersions?: number;
 };
 export type DiffItem = { part: Part; kind: "lost" | "extra" | "changed"; sentText: string; draftText: string };
+/** 2026-12-25 W1（#1722）: 物差しの版。now＝今の数え（夜の --write の既定）・next＝出口の控えを1文ずつも当て、final:unknown_exit を版の跡で分ける */
+export type RootRuler = "now" | "next";
+export type LayerOpts = { ruler?: RootRuler };
+export const RULER_NEXT_NAME = "2026-12-25-w1-1722";
+export const UNKNOWN_EXIT_SUBS = ["regen", "after_gen", "other_draft"] as const;
+export type UnknownExitSub = typeof UNKNOWN_EXIT_SUBS[number];
 export type Verdict = DiffItem & { layer: RootLayer; key: string; pregen: boolean; why: string };
 
 const norm = (s: string) => String(s ?? "").normalize("NFKC").replace(/[\s！!？?。、,.・「」『』（）()〜~ー…\u{1F000}-\u{1FFFF}☀-➿]/gu, "");
@@ -190,8 +206,33 @@ export function typeReplacedBrain(effectiveDir: string | null, brainDir: string 
 type LedgerHit = { id: string; layer: string } | null;
 export type LedgerLookup = { ofExit: (exit: string) => LedgerHit; ofDs: (ds: string | null) => LedgerHit };
 
-/** 1つの差の根本の層（順: final → material → override/read/gen → wording） */
-export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup): Verdict {
+/** 1文ずつ当てる時の短い文の下限（字・記号と空白を外した数）。「はい」「承知しました」のような短い文は どの差にも偶然に当たる */
+export const EXIT_SENT_MIN = 8;
+/** 次の物差し ①: 出口の控えの1文ずつが、この差の中身に当たるか（消えた文＝スタッフが書いた部分・足された文＝下書きの部分）。
+ *  同じ中身の言い直し（消えた文と足された文が互いに 0.5 以上・物件名を伏せた等）の文は見ない。今の物差しは出口の丸ごとで言い直しを見るが、
+ *  作り直し（final_check_regen）は言い直しの文と新しい文が混ざるので、1文ずつの時は組になる文だけを外す */
+export function exitHitBySentence(e: ExitEdit, item: DiffItem, t: Pick<RootTurn, "draft" | "sent">): boolean {
+  const removed = e.removed ?? [], added = e.added ?? [];
+  const long = (s: string) => norm(s).length >= EXIT_SENT_MIN;
+  const restated = (s: string, others: string[]) => others.some((o) => contain(o, s) >= 0.5 && contain(s, o) >= 0.5);
+  if (item.kind !== "extra" && contain(item.sentText, t.draft) < 0.5 && removed.some((r) => long(r) && contain(r, item.sentText) >= 0.5 && !restated(r, added))) return true;
+  if (item.kind !== "lost" && contain(item.draftText, t.sent) < 0.35 && added.some((a) => long(a) && contain(a, item.draftText) >= 0.5 && !restated(a, removed))) return true;
+  return false;
+}
+/** 次の物差し ②: 出口の控えに跡の無い最終の差を、rawGen の版の跡で分ける（決定論）。
+ *  other_draft: 下書きが最後の版とほとんど重ならない（0.5 未満）＝控えと下書きが別の生成で、版の比べが当てにならない
+ *  regen: 版が2つ以上で、消えた差は最後の版にも無い／足された差は最後の版にはある＝最終チェックの作り直しの版で変わった（控えの6文の外・言い直しの扱いの出口）
+ *  after_gen: 最後の版のままなのに下書きで変わった＝控えの無い後処理（出口の控えより後の書き換え・画面の側） */
+export function unknownExitSubOf(item: DiffItem, t: Pick<RootTurn, "draft" | "rawGen" | "rawGenLast" | "rawGenVersions">): UnknownExitSub {
+  const last = String(t.rawGenLast ?? t.rawGen ?? "");
+  const vers = t.rawGenVersions ?? (t.rawGen ? 1 : 0);
+  if (last && contain(t.draft, last) < 0.5) return "other_draft";
+  if (item.kind === "extra") return vers >= 2 && contain(item.draftText, last) >= 0.35 ? "regen" : "after_gen";
+  return vers >= 2 && contain(item.sentText, last) < 0.5 ? "regen" : "after_gen";
+}
+
+/** 1つの差の根本の層（順: final → material → override/read/gen → wording）。opts.ruler="next" は次の物差し（上の ①②・既定は今の物差し） */
+export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup, opts: LayerOpts = {}): Verdict {
   const v = (layer: RootLayer, key: string, why: string, pregen = false): Verdict => ({ ...item, layer, key, pregen, why });
   // 2026-12-24 W2（#1665）: 申込の後の番（重説・契約の書類）は対象外＝どの層にも数えない（judge:post_apply）
   if (POST_APPLY_RE.test(`${t.customer}\n${t.sent}`)) return v("judge", "judge:post_apply", "申込の後の番（重説・契約の書類）＝対象外");
@@ -207,9 +248,17 @@ export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup): Verdict {
       return v("final", hit?.id ?? `exit:${e.exit}`, `出口 ${e.exit} が${item.kind === "extra" ? "足した" : "消した"}`);
     }
   }
+  const next = opts.ruler === "next";
+  // 次の物差し ①: つないだ文で当たらなかった差だけ、出口の控えを1文ずつ見る（今の物差しで当たった出口は変えない）
+  if (next) for (const e of t.exitEdits ?? []) {
+    if (!exitHitBySentence(e, item, t)) continue;
+    const hit = L.ofExit(e.exit);
+    return v("final", hit?.id ?? `exit:${e.exit}`, `出口 ${e.exit} が${item.kind === "extra" ? "足した" : "消した"}（控えの1文で当たった）`);
+  }
   if (t.rawGen) {
-    if (item.kind !== "extra" && contain(item.sentText, t.rawGen) >= 0.5 && contain(item.sentText, t.draft) < 0.5) return v("final", "final:unknown_exit", "rawGen にはあったのに下書きで消えた（出口の控えに無い）");
-    if (item.kind === "extra" && contain(item.draftText, t.rawGen) < 0.35) return v("final", "final:unknown_exit", "rawGen に無いのに下書きで足された");
+    const unk = (why: string) => v("final", next ? `final:unknown_exit:${unknownExitSubOf(item, t)}` : "final:unknown_exit", why);
+    if (item.kind !== "extra" && contain(item.sentText, t.rawGen) >= 0.5 && contain(item.sentText, t.draft) < 0.5) return unk("rawGen にはあったのに下書きで消えた（出口の控えに無い）");
+    if (item.kind === "extra" && contain(item.draftText, t.rawGen) < 0.35) return unk("rawGen に無いのに下書きで足された");
   }
   // 受け入れの言い方は言い回し（中身の差ではない）
   if (item.part === "accept") return v("wording", "wording:-", "受け入れの言い方");
@@ -275,10 +324,10 @@ export function layerOf(item: DiffItem, t: RootTurn, L: LedgerLookup): Verdict {
 }
 
 /** 1つの番を読む（差を部分に分け、部分ごとに層） */
-export function readTurn(t: RootTurn, L: LedgerLookup, items?: DiffItem[]): { verdicts: Verdict[]; staff: Move; brain: Move | null; match: boolean | null } {
+export function readTurn(t: RootTurn, L: LedgerLookup, items?: DiffItem[], opts: LayerOpts = {}): { verdicts: Verdict[]; staff: Move; brain: Move | null; match: boolean | null } {
   const diffs = items ?? diffParts(t.draft, t.sent);
   const staff = moveOfText(t.sent), brain = moveOfDirection(t.brainDir);
-  return { verdicts: diffs.map((d) => layerOf(d, t, L)), staff, brain, match: moveMatch(brain, staff) };
+  return { verdicts: diffs.map((d) => layerOf(d, t, L, opts)), staff, brain, match: moveMatch(brain, staff) };
 }
 
 /** 型の鍵を quality_daily の metric に入れられる形に（英数字と : _ - だけ） */

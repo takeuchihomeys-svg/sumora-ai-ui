@@ -1,6 +1,6 @@
 // 差の根本の層（app/lib/root-cause-diff.ts）の試験。実物は はたけ 54f412ce 12/10 08:08Z（名前・物件名は伏せた）
 // 実行: npx tsx app/lib/__tests__/root-cause-diff.test.ts
-import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, directionClauses, typeReplacedBrain, POST_APPLY_RE, type RootTurn, type LedgerLookup } from "../root-cause-diff";
+import { diffParts, readTurn, layerOf, partOf, cellFirst, unknownFacts, moveOfDirection, moveOfText, safeKey, isFixedKey, directionClauses, typeReplacedBrain, POST_APPLY_RE, exitHitBySentence, unknownExitSubOf, contain, EXIT_SENT_MIN, UNKNOWN_EXIT_SUBS, type RootTurn, type LedgerLookup } from "../root-cause-diff";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, d?: unknown) => { if (ok) pass++; else { fail++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -104,6 +104,47 @@ t("直った型", isFixedKey(0, 5) && !isFixedKey(1, 5) && !isFixedKey(0, 2));
   t("型の丸ごとの見分け（参考の印・ブレインの先頭は丸ごとでない）", typeReplacedBrain(GRAT, TG.brainDir) && !typeReplacedBrain(GRAT + " brain方向性（参考）:「x」", TG.brainDir) && !typeReplacedBrain("ブレインの方向（主）:「x」", "y") && !typeReplacedBrain(null, "x"));
   // 申込の一言が両方にある（物件名の有無だけ）→ 言い方の差
   t("申込の一言が両方 → wording", layerOf({ part: "proposal", kind: "changed", sentText: "〇〇お気に召されましたらお申込しお部屋抑えさせて頂きます！", draftText: "お申込しお部屋抑えさせて頂きます！" }, { ...T0, customer: "ありがとうございます", sent: "〇〇お気に召されましたらお申込しお部屋抑えさせて頂きます！", brainDir: "お礼を受け止める" }, L0).key === "wording:-");
+}
+// 2026-12-25 作業員W1（#1722・次の物差し）: ①出口の控えを1文ずつも当てる ②final:unknown_exit を版の跡で3つ。文は作った文（実物の本文は使わない）
+{ const LX: LedgerLookup = { ofExit: (e) => (e === "final_check_regen" ? { id: "F02", layer: "final_check" } : null), ofDs: () => null };
+  const KEEP = "内覧のご案内は土日の午前中でしたら可能でございます！！";
+  const S1 = "かしこまりました！！", S2 = "初期費用は敷金礼金なしのお部屋でございます！！", S3 = "最寄り駅からは徒歩で八分ほどの距離となります！！", S4 = "ご不明点がございましたらご連絡くださいませ！！";
+  const RAW1 = [S1, S2, S3, KEEP, S4].join("\n"), RAW2 = [S1, "お部屋の詳しい資料を改めてお送りさせて頂きます！！", S4].join("\n");
+  // 最終チェックの作り直しが下書きを丸ごと書き直した（消えた文 5・その1つがスタッフの書いた内覧の文）
+  const T: RootTurn = { customer: "内覧はできますか？", draft: RAW2, sent: [S1, KEEP].join("\n"), rawGen: RAW1, rawGenLast: RAW2, rawGenVersions: 2, brainDir: "内覧の可否を答える", effectiveDir: null, cell: null, tcMisses: [],
+    exitEdits: [{ exit: "final_check_regen", removed: [S1, S2, S3, KEEP, S4], added: [S1, "お部屋の詳しい資料を改めてお送りさせて頂きます！！", S4] }], ds: null, knownText: "" };
+  const LOST = { part: "viewing" as const, kind: "lost" as const, sentText: KEEP, draftText: "" };
+  t("前提: つないだ消えた文では内覧の文が薄まる（0.5 未満）", contain([S1, S2, S3, KEEP, S4].join(""), KEEP) < 0.5 && contain(KEEP, KEEP) === 1);
+  t("今の物差し: 控えのある作り直しなのに final:unknown_exit（今の数えのまま）", layerOf(LOST, T, LX).key === "final:unknown_exit", layerOf(LOST, T, LX));
+  t("次の物差し: 控えの1文で当たる → 作り直しの台帳 F02", layerOf(LOST, T, LX, { ruler: "next" }).key === "F02" && layerOf(LOST, T, LX, { ruler: "next" }).layer === "final", layerOf(LOST, T, LX, { ruler: "next" }));
+  t("1文ずつの当たりの関数", exitHitBySentence(T.exitEdits[0], LOST, T) && !exitHitBySentence({ exit: "x", removed: [S2], added: [] }, LOST, T));
+  // 悪い入力の止め: 短い文は偶然に当たる→見ない・同じ中身の言い直しの出口は見ない・下書きに残っている差は見ない
+  const SHORT = { part: "accept" as const, kind: "lost" as const, sentText: "承知しました！", draftText: "" };
+  t(`短い文（${EXIT_SENT_MIN}字に満たない）の1文は当てない`, !exitHitBySentence({ exit: "x", removed: ["承知しました！", S2, S3], added: [] }, SHORT, { draft: "はい", sent: "承知しました！" }));
+  t("同じ中身の言い直しの出口は当てない", !exitHitBySentence({ exit: "x", removed: [KEEP], added: [KEEP.replace("！！", "😊！！")] }, LOST, T));
+  t("下書きに残っている差は当てない", !exitHitBySentence(T.exitEdits[0], LOST, { draft: KEEP, sent: KEEP }));
+  // 足された差（extra）: 作り直しが足した文を、スタッフは送らなかった
+  const ADDED = "お部屋の詳しい資料を改めてお送りさせて頂きます！！";
+  const EXTRA = { part: "next" as const, kind: "extra" as const, sentText: "", draftText: ADDED };
+  t("足された文が消えた文の言い直し（同じ中身）なら当てない", !exitHitBySentence({ exit: "x", removed: [ADDED.replace("！！", "です。")], added: [ADDED] }, EXTRA, { draft: ADDED, sent: S1 }) && exitHitBySentence({ exit: "x", removed: [S3], added: [ADDED] }, EXTRA, { draft: ADDED, sent: S1 }));
+  t("足された差も1文で当たる → F02", layerOf(EXTRA, { ...T, exitEdits: [{ exit: "final_check_regen", removed: [S2, S3], added: [ADDED, S2.replace("！！", "です"), S3.replace("！！", "です"), "ほかに何かございましたら"] }] }, LX, { ruler: "next" }).key === "F02");
+  // 今の物差しで当たった出口は次の物差しでも同じ（前の試験の t2 = F01）
+  t("今の物差しで当たった出口は次でも変えない（F01）", readTurn(t2, L, undefined, { ruler: "next" }).verdicts[0]?.key === "F01" && readTurn(t2, L).verdicts[0]?.key === "F01");
+  // ② 控えに跡の無い差の3つ（版の跡）
+  const NOEE: RootTurn = { ...T, exitEdits: [] };
+  t("消えた差・版2・最後の版にも無い → regen", unknownExitSubOf(LOST, NOEE) === "regen" && layerOf(LOST, NOEE, LX, { ruler: "next" }).key === "final:unknown_exit:regen", layerOf(LOST, NOEE, LX, { ruler: "next" }));
+  t("消えた差・最後の版にはある（版1）→ after_gen", unknownExitSubOf(LOST, { ...NOEE, draft: [S1, S2, S3, S4].join("\n"), rawGenLast: RAW1, rawGenVersions: 1 }) === "after_gen");
+  t("下書きが最後の版とほとんど重ならない → other_draft", unknownExitSubOf(LOST, { ...NOEE, draft: "全く別の文面でございます。土日のご予定はいかがでしょうか。" }) === "other_draft");
+  t("足された差・版2・最後の版にある → regen", unknownExitSubOf(EXTRA, NOEE) === "regen");
+  t("足された差・最後の版にも無い → after_gen", unknownExitSubOf(EXTRA, { ...NOEE, rawGenLast: RAW1, rawGenVersions: 1, draft: [S1, S2, S3, KEEP, S4, ADDED].join("\n") }) === "after_gen");
+  t("版の数が1なのに最後の版が違う（壊れた控え）は作り直しと言わない → after_gen", unknownExitSubOf(LOST, { draft: [S1, S2, S3, S4].join("\n"), rawGen: RAW1, rawGenLast: [S1, S2, S3, S4].join("\n"), rawGenVersions: 1 }) === "after_gen");
+  t("版の数が無い控え（前の写し）は rawGen の1版として読む", unknownExitSubOf(LOST, { draft: [S1, S2].join("\n"), rawGen: RAW1 }) === "after_gen");
+  t("分けの名前は3つ", UNKNOWN_EXIT_SUBS.length === 3 && UNKNOWN_EXIT_SUBS.every((s) => /^[a-z_]+$/.test(s)));
+  t("今の物差しの鍵は前のまま（分けない）", layerOf(LOST, NOEE, LX).key === "final:unknown_exit");
+  // 層の合計は物差しで変わらない（final のまま・差の数も同じ）
+  const a = readTurn(T, LX), b = readTurn(T, LX, undefined, { ruler: "next" });
+  t("差の数・部分・向きは物差しで変わらない", a.verdicts.length === b.verdicts.length && a.verdicts.every((v, i) => v.part === b.verdicts[i].part && v.kind === b.verdicts[i].kind));
+  t("readTurn は物差しを渡す（今は unknown_exit 2つ・次は作り直しの台帳 F02 が2つ）", a.verdicts.length === 2 && a.verdicts.every((v) => v.key === "final:unknown_exit") && b.verdicts.every((v) => v.key === "F02"), { a: a.verdicts.map((v) => v.key), b: b.verdicts.map((v) => v.key) });
 }
 console.log(`root-cause-diff: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
