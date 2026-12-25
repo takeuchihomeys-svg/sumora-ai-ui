@@ -11,7 +11,8 @@ type Sums = { since: string; lastId: number; claudeUsd: number; openaiUsd: numbe
 let cache: Sums | null = null;
 
 const COLS = "id, model, route, created_at, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens";
-type Row = { id: number; model: string | null; created_at: string; input_uncached: number | null; cache_read: number | null; cache_write: number | null; cache_write_5m: number | null; cache_write_1h: number | null; output_tokens: number | null };
+// 2026-12-26 作業員W1（#1790）: request_id は読む側の select にある時だけ（バッチ batch:<id> の Claude は llm-price が半額で数える）。この月の数え（COLS）は読まない＝今まで通り
+type Row = { id: number; model: string | null; created_at: string; input_uncached: number | null; cache_read: number | null; cache_write: number | null; cache_write_5m: number | null; cache_write_1h: number | null; output_tokens: number | null; request_id?: string | null };
 
 /** 1行の費用を会社ごとに足す（純関数） */
 export function addRow(s: Pick<Sums, "claudeUsd" | "openaiUsd" | "deepseekUsd">, r: Row): void {

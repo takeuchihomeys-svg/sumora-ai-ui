@@ -69,7 +69,7 @@ function resultDirs(): string[] {
   for (const [i, [a, b]] of wins.entries()) {
     let lastId = 0;
     for (let page = 0; page < 200; page++) {
-      const { data, error } = await sb.from("llm_usage_logs").select("id, model, created_at, status, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens")
+      const { data, error } = await sb.from("llm_usage_logs").select("id, model, created_at, status, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id") // #1790: request_id が batch:<id> の Claude は半額（llm-price）
         .gte("created_at", new Date(a).toISOString()).lt("created_at", new Date(b).toISOString()).like("route", win === "gate" ? "script:%" : "script:brain-exam%").gt("id", lastId).order("id", { ascending: true }).limit(1000);
       if (error) throw new Error(error.message);
       const rs = (data ?? []) as Array<{ id: number; model: string | null; status: number | null; created_at: string }>;

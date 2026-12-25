@@ -7,9 +7,11 @@
 //   ③ 止めた: error_type=test_blocked の行（テストの歯止めが止めた呼び出し・費用0）
 //   ④ 試験の会話（YUMA・YUMA2〜＝isTestOnlyConversation）以外の会話の行（テストでは 0 のはず）
 //     2026-12-25 作業員W2（統括役の頼み）: 前は YUMA だけを試験の会話と見て、試験のレーン（YUMA2〜）の行を全部 ⛔ と数えた（12/24 の晩 485回）＝scripts/lib/test-usage-foreign.ts
+// 2026-12-26 作業員W1（#1790）: Claude のバッチ（request_id が batch:<id>）は半額で数え（llm-price）、うちバッチの回数と額・Claude の秒を道ごと（直とバッチを混ぜない）に出す
 // 実行: npx tsx --env-file=.env.local scripts/test-llm-usage.ts [--since=2026-10-01T08:00:00Z|--hours=3] [--route=script:yuma-xxx] [--rows]
 import { createClient } from "@supabase/supabase-js";
 import { claudeUsageUsd, altUsageUsd } from "../app/lib/llm-price";
+import { isBatchRequestId, llmSecondsByRoute, llmSecondsLine } from "../app/lib/llm-batch-mark";
 import { convHead, foreignTestRows } from "./lib/test-usage-foreign";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -18,12 +20,12 @@ const since = arg("since") ?? new Date(Date.now() - Number(arg("hours") ?? "3") 
 const route = arg("route");
 
 type Row = { created_at: string; route: string | null; model: string | null; status: number; error_type: string | null; action: string | null; conversation_id: string | null; env: string | null;
-  input_uncached: number; cache_read: number; cache_write_5m: number; cache_write_1h: number; cache_write: number; output_tokens: number };
+  input_uncached: number; cache_read: number; cache_write_5m: number; cache_write_1h: number; cache_write: number; output_tokens: number; request_id: string | null; duration_ms: number | null };
 
 async function main() {
   const rows: Row[] = [];
   for (let p = 0; p < 50; p++) {
-    let q = sb.from("llm_usage_logs").select("created_at, route, model, status, error_type, action, conversation_id, env, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens")
+    let q = sb.from("llm_usage_logs").select("created_at, route, model, status, error_type, action, conversation_id, env, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens, request_id, duration_ms")
       .gte("created_at", since).like("env", "local%").order("created_at").range(p * 1000, p * 1000 + 999);
     if (route) q = q.eq("route", route);
     const { data, error } = await q;
@@ -43,6 +45,9 @@ async function main() {
   const claude = rows.filter((r) => isClaude(r) && r.status > 0 && r.status < 400);
   const alt = rows.filter((r) => !isClaude(r) && r.error_type !== "test_blocked");
   console.log(`\n費用: Claude ${claude.length}回 $${claude.reduce((s, r) => s + usd(r), 0).toFixed(4)}／DeepSeek・Jev 等 ${alt.length}回 $${alt.reduce((s, r) => s + usd(r), 0).toFixed(4)}`);
+  const batch = claude.filter((r) => isBatchRequestId(r.request_id));
+  if (batch.length) console.log(`  うちバッチ（半額で数えた） ${batch.length}回 $${batch.reduce((s, r) => s + usd(r), 0).toFixed(4)}`);
+  { const sec = llmSecondsLine(llmSecondsByRoute(claude)); if (sec) console.log(`  ${sec}`); }
   const leaks = claude.filter((r) => r.env?.endsWith(":deepseek-all"));
   console.log(`② 漏れ（deepseek-all で Claude）: ${leaks.length}回 ${leaks.length ? "⛔" : "✓"}`);
   for (const r of leaks.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.route ?? "-"} ${r.action ?? "(名札なし)"} ${r.model}`);

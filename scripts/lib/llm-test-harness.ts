@@ -25,6 +25,7 @@ import { readTestRun, readTestMode, readFinalClaude, readAllowClaude, testBlocke
 import * as testModeLib from "../../app/lib/llm-test-mode";
 import { YUMA_CONVERSATION_ID, isTestOnlyConversation } from "../../app/lib/test-conversations";
 import { claudeUsageUsd, altUsageUsd } from "../../app/lib/llm-price";
+import { isBatchRequestId, llmSecondsByRoute, llmSecondsLine, type LlmSecondsByRoute } from "../../app/lib/llm-batch-mark";
 import { cutBeforeApplicationMaterial, applicationMaterialReason } from "../../app/lib/test-pii-guard";
 
 export const YUMA = YUMA_CONVERSATION_ID;
@@ -33,6 +34,8 @@ export type UsageSummary = {
   rows: number; claudeCalls: number; claudeUsd: number; altCalls: number; altUsd: number; blocked: number;
   /** 2026-12-25 作業員W2（#1680・KB 061d883d）: altCalls・altUsd のうち OpenAI（gpt-*）。OpenAI の余りの内＝1日 $5〜10 の試験の上限（Claude と DeepSeek）とは別に数える */
   openaiCalls: number; openaiUsd: number;
+  /** 2026-12-26 作業員W1（#1790）: claudeCalls・claudeUsd のうちバッチ（半額で数えた額）と、Claude の秒を道ごと（直とバッチを混ぜない） */
+  claudeBatchCalls: number; claudeBatchUsd: number; claudeSec: LlmSecondsByRoute;
   byKey: Array<{ key: string; calls: number; usd: number }>;
 };
 
@@ -197,22 +200,23 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     await rec.flushLlmUsage();
     await new Promise((r) => setTimeout(r, 800));
     const { data } = await sb().from("llm_usage_logs")
-      .select("created_at, action, model, status, error_type, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens")
+      .select("created_at, action, model, status, error_type, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens, request_id, duration_ms")
       .eq("route", routeLabel).gte("created_at", t0).order("created_at").limit(5000);
-    const rows = (data ?? []) as Array<Record<string, unknown> & { model: string | null; action: string | null; status: number; error_type: string | null; created_at: string }>;
+    const rows = (data ?? []) as Array<Record<string, unknown> & { model: string | null; action: string | null; status: number; error_type: string | null; created_at: string; request_id?: string | null; duration_ms?: number | null }>;
     const by = new Map<string, { calls: number; usd: number }>();
-    let claudeCalls = 0, claudeUsd = 0, altCalls = 0, altUsd = 0, blocked = 0, openaiCalls = 0, openaiUsd = 0;
+    let claudeCalls = 0, claudeUsd = 0, altCalls = 0, altUsd = 0, blocked = 0, openaiCalls = 0, openaiUsd = 0, claudeBatchCalls = 0, claudeBatchUsd = 0;
+    const claudeOk: typeof rows = [];
     for (const r of rows) {
       const isClaude = /claude/.test(r.model ?? "");
       if (r.error_type === "test_blocked") { blocked++; continue; }
-      const usd = isClaude ? claudeUsageUsd(r) : altUsageUsd(r);
-      if (isClaude && r.status < 400) { claudeCalls++; claudeUsd += usd; } else if (!isClaude) { altCalls++; altUsd += usd; }
+      const usd = isClaude ? claudeUsageUsd(r) : altUsageUsd(r); // #1790: request_id が batch:<id> の行は半額（llm-price）
+      if (isClaude && r.status < 400) { claudeCalls++; claudeUsd += usd; if (r.status > 0) claudeOk.push(r); if (isBatchRequestId(r.request_id)) { claudeBatchCalls++; claudeBatchUsd += usd; } } else if (!isClaude) { altCalls++; altUsd += usd; }
       if (!isClaude && /^gpt-/.test(r.model ?? "")) { openaiUsd += usd; if (r.status > 0 && r.status < 400) openaiCalls++; }
       const k = `${r.action ?? "(名札なし)"} ${r.model}${r.status >= 400 || r.status === 0 ? ` status=${r.status}` : ""}`;
       const v = by.get(k) ?? { calls: 0, usd: 0 };
       v.calls++; v.usd += usd; by.set(k, v);
     }
-    return { rows: rows.length, claudeCalls, claudeUsd, altCalls, altUsd, blocked, openaiCalls, openaiUsd, byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd) };
+    return { rows: rows.length, claudeCalls, claudeUsd, altCalls, altUsd, blocked, openaiCalls, openaiUsd, claudeBatchCalls, claudeBatchUsd, claudeSec: llmSecondsByRoute(claudeOk), byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd) };
   };
 
   const finish = async () => {
@@ -225,6 +229,9 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     console.log(`\n=== llm_usage_logs（route=${routeLabel}・この回）: ${s.rows}行 ===`);
     for (const b of s.byKey) console.log(`  ${String(b.calls).padStart(3)}回 $${b.usd.toFixed(4)}  ${b.key}`);
     console.log(`  Claude ${s.claudeCalls}回 $${s.claudeUsd.toFixed(4)}／DeepSeek・Jev 等 ${s.altCalls}回 $${s.altUsd.toFixed(4)}／止めた ${Math.max(s.blocked, blockedLog.length)}回`);
+    // 2026-12-26 作業員W1（#1790）: Claude の額のうちバッチ（半額で数えた分）と、Claude の秒を道ごと（直とバッチを混ぜない）。上の行の形は変えない（係の summarize が読む）
+    if (s.claudeBatchCalls) console.log(`  うちバッチ（半額で数えた） ${s.claudeBatchCalls}回 $${s.claudeBatchUsd.toFixed(4)}`);
+    { const sec = llmSecondsLine(s.claudeSec); if (sec) console.log(`  ${sec}`); }
     // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: OpenAI の分は余りの内＝試験の上限（Claude と DeepSeek）とは別に数える（係の summarize が「うち OpenAI」を読む）。
     //   網に当たって止まった呼び出し・余りの道の回数を exam-cache/openai-spare/runs.jsonl に1行（流れの点検 exam_openai_spare が読む・本文は書かない）
     {
@@ -253,7 +260,7 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     if (run === "final-claude") {
       try {
         const since = testModeLib.jstDayStartIso?.() ?? new Date(Date.now() - 86_400_000).toISOString();
-        const { data } = await sb().from("llm_usage_logs").select("created_at, model, status, error_type, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens")
+        const { data } = await sb().from("llm_usage_logs").select("created_at, model, status, error_type, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens, request_id") // #1790: バッチは半額
           .eq("env", envLabel).gte("created_at", since).limit(10000);
         const rows = (data ?? []) as Array<Record<string, unknown> & { model: string | null; status: number; created_at: string }>;
         const cl = rows.filter((r) => /claude/.test(r.model ?? "") && r.status > 0 && r.status < 400);

@@ -13,8 +13,11 @@
 //   「会話を合わせる」系 11 経路が1つの sys_key に潰れ、AIX の種類ごと・会話ごとの費用が読めない。
 //   → 呼び出し側がリクエストの headers に x-sumora-llm-action / x-sumora-llm-conversation を付け、出口で読んで action / conversation_id に残す。
 //   この2つは Anthropic に送らない（送る前に取り除く）。sys_key_full は system 全ブロックを "\n\n" で結合した全文のハッシュ（プロンプト変更の検出用）。
+// 2026-12-26 作業員W1（#1790）: 試験の Claude のバッチ（scripts/lib/llm-claude-batch.ts・この包みの内側）の答えは request_id を "batch:<バッチの id>"、
+//   バッチから直に戻った答えは "batchfb:<request-id>" にする（app/lib/llm-batch-mark.ts）。本番はバッチの頭が無い＝今まで通り request-id のまま
 
 import { serverSupabaseKey } from "@/app/lib/supabase-server-key";
+import { usageRequestIdOf } from "./llm-batch-mark";
 import { usageEnvLabel, readTestRun, testConversationRefusal, strictClaudeBlockReason, noteTestBlocked, finalClaudeDailyCapReason, jstDayStartIso, outsideHarnessRefusal, isScriptProcess, underLlmTestHarness } from "./llm-test-mode";
 import { sendWithClaudeModelMap, effectiveActionName, type ClaudeModelEnv } from "./claude-model-map";
 import { testPiiRefusal } from "./test-pii-guard";
@@ -365,7 +368,7 @@ export function wrapFetchWithLlmUsageRecorder(original: FetchLike, deps: Recorde
     try {
       const clone = res.clone();
       const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream");
-      const requestId = res.headers.get("request-id");
+      const requestId = usageRequestIdOf(res.headers); // #1790: バッチの答えは batch:<id>・直に戻った答えは batchfb:<request-id>・ほかは request-id のまま
       const status = res.status;
       deps.keepAlive(
         clone.text()
