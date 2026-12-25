@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-25 統括役（竹内さんの決め e7c64063 外からの止まりの見張り LOCAL_STALL_WATCH を本番で on・12/25 夜「LOCAL_STALL_WATCH=on を足してよい」）:
+  { q: "この PC や Claude のセッションが止まった時に竹内さんへ知らせる見張りはあるか・どこから見ているか", gold: ["e7c64063"] },
+  { q: "手元の台本や夜の試験の記録が何時間古くなったら止まりとして LINE を送るか・宛先は誰か", gold: ["e7c64063"] },
+  { q: "手元の見張りが PC と一緒に止まって10日気づかなかった件の後、外から見張る仕組みを本番で動かしてよいと決まったか", gold: ["e7c64063"], ho: true },
   // 2026-12-25 統括役（竹内さんの決め c932b191 AIX の一致の数え方は今のまま全部外れ・owner_questions 474e633d）:
   { q: "AIX の一致を数える時、スタッフがボタンを押さずに同じ中身を文で書いた番は一致に数えるか", gold: ["c932b191"] },
   { q: "内覧の挨拶のように時刻が来たら押す AIX の番は AIX の一致の外れから外すか", gold: ["c932b191"] },
