@@ -4,6 +4,7 @@
 //   11/04 の8件の型ごとに、台本で見つけられる物をここに置く（台本で見つからない型は memory/hazard_checklist.md に1行）:
 //   (a) 既定 off で竹内さんの決定があるスイッチ（取り残し）の前日との差分 … ④（作業員1の off-switch-inventory と同じ見つけ方）
 //   (b) 1,000行切れの読み … ③（1000行で黙って切れる）。12/24 から数えるのは関所（scripts/lib/supabase-limit-scan.ts・名簿 supabase-limit-allow.json）だけで、ここは結果の1行（名簿どおりか・増えた・減った）
+//   (b2) 名簿に残る 1,000超の読みの表で表の行が 1,000 に近い（700〜1,499）… ③の前触れ（2026-12-25 W2・scripts/lib/limit-near-cap.ts）
 //   (c) 作業ツリーの node_modules がリンク（ジャンクション）か・本体の node_modules の件数 … ①（写しを消すと本体の中身が消える）
 //   (d) publication の行の条件の列が replica identity に入っているか … ⑤（入っていないと本番の UPDATE が断られる）
 //   (e) 本番の LP の「◯月実績」が今月か … ⑦（表示が止まったまま）
@@ -31,6 +32,7 @@ import { createClient } from "@supabase/supabase-js";
 import { pickupTriggerStillSkips } from "./lib/exam-pickup-copy";
 import { cmdSplitHazards, findOffSwitches, lpMonthOk, commitsWithoutTsc, rowFilterMissingCols, hollowNoWorse, unknownsOpenLine, conductorLogHazards, laneDupConvs, dupProblemIds, idContentClashes, deepseekFailLine, deepseekWithoutCutoff, examConvMismatch, execSqlRows, EXEC_SQL_VOID_NOTE, unownedTopWeaknesses, type WeaknessLite, type OffSwitch } from "./lib/hazard-audit-core";
 import { scanRepo, readAllowList, limitGuardCheck } from "./lib/supabase-limit-scan"; // 2026-12-24 W1: (b) は関所の結果を出すだけ
+import { allowTablesOf, nearCapOf, nearCapCheck } from "./lib/limit-near-cap"; // 2026-12-25 W2: (b2) 名簿の表の行が 1,000 に近い
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const git = (args: string[], cwd = process.cwd()) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
@@ -57,7 +59,8 @@ async function main() {
   const files = readFiles(["app"]);
   if (!existsSync(SNAP_DIR)) mkdirSync(SNAP_DIR, { recursive: true });
   const prevFile = join(SNAP_DIR, "last.json");
-  const prev = existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, "utf8")) as { off?: OffSwitch[] } : {};
+  const prev = existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, "utf8")) as { off?: OffSwitch[]; nearCap?: string[] } : {};
+  let nearCapNow: string[] | null = null; // (b2) の今日の表（控えに残し、明日は新しく近づいた表だけを × にする）
 
   // (a) 既定 off で竹内さんの決定があるスイッチ
   const off = findOffSwitches(files).filter((s) => s.decided);
@@ -69,6 +72,24 @@ async function main() {
 
   // (b) 1,000行切れの読み: 数えるのは関所だけ（前日の控えとの比べはしない・名簿との比べが正本）
   checks.push({ key: "b", ...limitGuardCheck(scanRepo(here), readAllowList(here)) });
+
+  // (b2) 2026-12-25 作業員W2（d37da9440 と同じ型）: 名簿に残る 1,000超の読みの表で、表の行が 1,000 に近い（700〜1,499）表。名簿の関所は場所の数だけを見るので、
+  //   表が伸びて黙って切れ始める前に気づけない（指摘の帳面は 816行で 12/27〜28 に切れ始めるところだった）。表ごとに行の数を1回（count=estimated・行は読まない）
+  if (flag("no-db") || !process.env.SUPABASE_SERVICE_ROLE_KEY) checks.push({ key: "b2", ok: null, line: "名簿の表の行: 見ない（--no-db かサーバーの鍵なし）", detail: [] });
+  else {
+    try {
+      const allow = readAllowList(here);
+      const sbn = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const rowsOf: Record<string, number | null> = {};
+      for (const t of allowTablesOf(allow).keys()) {
+        const { count, error } = await sbn.from(t).select("*", { count: "estimated", head: true });
+        rowsOf[t] = error ? null : count ?? null;
+      }
+      const nc = nearCapOf(allow, rowsOf);
+      checks.push({ key: "b2", ...nearCapCheck(nc, prev.nearCap ?? null) });
+      nearCapNow = nc.hits.map((h) => h.table);
+    } catch (e) { checks.push({ key: "b2", ok: null, line: `名簿の表の行: 不明（${String(e).slice(0, 60)}）`, detail: [] }); }
+  }
 
   // (c) 作業ツリーの node_modules
   const wtDir = join(repoRoot, ".claude", "worktrees");
@@ -290,7 +311,9 @@ async function main() {
   const summary = `危ない所の見張り ${new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ")}: ` + checks.map((c) => `(${c.key})${mark(c)} ${c.line}`).join("／");
   if (flag("json")) console.log(JSON.stringify({ summary, checks }, null, 1));
   else { console.log(summary); for (const c of checks) if (c.detail.length) { console.log(`\n(${c.key}) ${c.line}`); for (const d of c.detail.slice(0, 20)) console.log(`  - ${d}`); } }
-  if (flag("save")) writeFileSync(prevFile, JSON.stringify({ at: new Date().toISOString(), off }, null, 1));
+  // 2026-12-25 W2: (b2) の表も控えに（読めなかった日は前の控えを残す＝次の日に全部を「新しい」と読まない）
+  const nearCapSave = nearCapNow ?? prev.nearCap;
+  if (flag("save")) writeFileSync(prevFile, JSON.stringify({ at: new Date().toISOString(), off, ...(nearCapSave ? { nearCap: nearCapSave } : {}) }, null, 1));
   void statSync;
 }
 main().catch((e) => { console.error(e); process.exit(1); });
