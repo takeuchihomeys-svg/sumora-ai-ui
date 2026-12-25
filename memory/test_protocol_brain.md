@@ -16,7 +16,9 @@ YUMA でブレイン・返信・AIX を試す時は、**毎回この順番**で�
 2. **起動の印を必ず付ける**: 試行錯誤は `LLM_TEST_MODE=deepseek-all`、最後の Claude は `LLM_TEST_FINAL_CLAUDE=1`。どちらも無いとスクリプトは止まる。`.env.local` には書かない。
 3. **スクリプトは共通の入口** `scripts/lib/llm-test-harness.ts` の `setupLlmTest()` を最初に呼ぶ。LLM を呼ぶモジュール（brain-core 等）はその**後に** dynamic import。終わりは `finally` で `h.finish()`。
 4. **試行錯誤は全部 DeepSeek**（ブレインも返信も判定も最終チェックも）。Claude に行こうとした呼び出しは**止まる**（黙って払わない）。
+   **2026-12-26 から（竹内さんの決め KB a92080dd）: OpenAI の余りがある夜は、試験のブレインと書き手を OpenAI で先に**（`EXAM_BRAIN_PROVIDER=openai`・`EXAM_WRITER_PROVIDER=openai`・off と on を同じ送り先に・積む前の関所 `scripts/lib/exam-openai-spare.ts` の1晩の上限の内）。余りが無い夜・上限を使い切った後は今まで通り DeepSeek。OpenAI の $500 は月の枠で実の支払いが増えない＝先に使う。今は統括役が関所の上限を見て手で積む（自動で送り先を決めるのは台帳 #1680 の続き）。
 5. **最後の Claude は場面ごとに1〜2回**だけ（`LLM_TEST_FINAL_CLAUDE=1`）。方向が決まってから。
+   本番のブレインが OpenAI に回っている間（Claude の区切りの使用が線 $190 を越えた後・`BRAIN_BUDGET_AUTO_OPENAI`）は、最後の確かめも OpenAI（本番と同じ物で確かめる・線を越えた Claude を使わない・KB a92080dd）。
 6. **他の実行と混ぜない**: 場面は未来の時刻に置き、流す前に他の実行の行（未来の時刻の行も）が無いか見る。混ざった回は数えない。
 7. **個人情報を材料に入れない**: 本番の会話から作る場面・再生は、申込の書類・本人確認書類・収入の書類・個人の値（携帯番号・生年月日・メール・年収）の**手前で切り**、名前・番号を伏せる。申込以降の会話は対象外。
 8. **片付けは自分が作った物だけ・名前を並べて消す**。共有のフォルダでワイルドカード削除（`rm scripts/tmp-*.ts` 等）をしない。消す前に `git status` を見る。報告には必ず **model・回数・費用** を書く。
@@ -58,7 +60,9 @@ LLM_TEST_MODE=deepseek-all LINE_STAFF_GROUP_ID=invalid … npx next dev --webpac
   画像つき（DeepSeek は文字だけ。例 `extract_estimate`）／申込以降の会話／他の会話／時刻の線の印が blocked／個人の値／DeepSeek の包みが無い。
   - 画像の読み取りなどどうしても Claude で回す名札だけ `LLM_TEST_ALLOW_CLAUDE=extract_estimate` のように名前ごとに通す（`*` は不可・費用は報告に書く）。
   - 入口の読みだけ、審査の事情に当たる番は本番と同じく OpenAI（竹内さんの決め 11/25・11/27）。DeepSeek には出さない（`LLM_TEST_ALLOW_INTAKE_OPENAI=on`・名札 `conductor_intake` だけ・試験の係が夜だけ on・ログの印 `llm-test:intake-screening`）。
-  - **OpenAI の余り（2026-12-25・竹内さんの決め 12/24 KB 061d883d・台帳 #1680）**: ほかの名札でも審査の事情に当たって止まる番は、`EXAM_OPENAI_SPARE=on` の時だけ OpenAI の余りの内で答える（DeepSeek には出さない・Claude に戻さない・ログの印 `llm-test:spare-screening`）。
+  - **OpenAI の余り（2026-12-25・竹内さんの決め 12/24 KB 061d883d → 12/26 a92080dd に改めた・台帳 #1680）**: 12/26 から余りがある夜は試験のブレインと書き手を OpenAI で先に（0. の4）。止める順は 裏の比べ→試験→本番（本番は最後まで残す）。
+    今の使用の数えの穴: 12/10〜24 の裏の比べ 1,028回は費用の記録が無い（#1677・12/25 から記録あり）＝関所は高い方の見積もりで数える。竹内さんの管理画面の額が分かれば係の env に `EXAM_OPENAI_SPARE_USED_USD`／`EXAM_OPENAI_SPARE_USED_AT`。
+    ほかの名札でも審査の事情に当たって止まる番は、`EXAM_OPENAI_SPARE=on` の時だけ OpenAI の余りの内で答える（DeepSeek には出さない・Claude に戻さない・ログの印 `llm-test:spare-screening`）。
     回数は積む前の関所（`scripts/lib/exam-openai-spare.ts`・brain-exam が流す前に数える）が決めて `EXAM_OPENAI_SPARE_MAX_CALLS` に入れる＝余りの見込み（枠×0.95−今の使用（記録の無い影の見積もりを含む）−区切りの終わりまでの本番と影の見込み）÷残りの晩、1晩 $20 まで。
     今の使用が試験の線（`app/lib/budget-over-line.ts` の `openaiStopAtUsdFor("exam")`・既定 $450）に届いた・昼（JST 9〜22時）・枠が分からない（係の env に `EXAM_OPENAI_SPARE_ALLOWANCE_USD`・`EXAM_OPENAI_SPARE_RESET_DAY`）時は 0＝今まで通り止まる。関所の形は `EXAM_OPENAI_SPARE_GATE`（off／shadow／既定 on）。
     1回ごとの記録は `exam-cache/openai-spare/runs.jsonl`（止まった数・OpenAI の回数と額・余りの道の回数）・関所は `gate.jsonl`。流れの点検の行 `exam_openai_spare` が読む。

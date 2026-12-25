@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-26 統括役（竹内さんの決め a92080dd 試験も OpenAI を先に使う・余りが無い夜だけ DeepSeek・前の 061d883d を退役・12/26 1時台）:
+  { q: "夜の試験のブレインと書き手を DeepSeek と OpenAI のどちらに送るか、先に使う方はどちらか", gold: ["a92080dd"] },
+  { q: "本番のブレインが Claude の線を越えて OpenAI に回っている間、試験の最後の確かめは何で行うか", gold: ["a92080dd"] },
+  { q: "OpenAI の枠が線に近づいた時、裏の比べと試験と本番のどれから止めるか", gold: ["a92080dd"], ho: true },
   // 2026-12-26 統括役（竹内さんの決め 80941503 DB の整理整頓を土台にする・柱9／f539dace 台帳に柱の親・柱の中の順・本当に進んだ時刻の3列・12/26 1時）:
   { q: "台帳や設計知見や物差しがぐちゃぐちゃに増えて把握できない時、何を正本にしてどう整えるか", gold: ["80941503"] },
   { q: "自動で見つけた穴の行が同じ型で何十本も台帳に並んでいる時どうするか", gold: ["80941503"] },
