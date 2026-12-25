@@ -1,0 +1,214 @@
+// 2026-12-26 作業員W2（台帳 #1769）: 判断の記録の欄の辞書と、その時の把握（grasp）
+// 実行: npx tsx app/lib/__tests__/grasp-dictionary.test.ts
+// 見る物（構造）: 辞書の欄の決まり・本番の 85 の鍵が全部ある・書く所の走査で辞書に無い鍵／辞書にだけある鍵が無い・同じ鍵を2つの書く所が書く時は clash がある・
+//   悪い入力（辞書に無い鍵を書く・衝突）を止める・本文と名前が grasp に漏れない・番の窓（束を読んだ・送信より前）
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  CONCERN_TOPICS, DIGEST_FIELDS, DIGEST_SINCE, DIGEST_WRITERS, GRASP_DICT_VERSION, GRASP_FIELDS, digestDictSummary, digestFieldOf, digestFromSelected,
+  digestKeysInSource, digestWriterRegion, graspFieldsOf, graspOfTurn, graspSelectOf, undocumentedKeys, type GraspDecision,
+} from "../grasp-dictionary";
+import { GRASP_LEAF_JA } from "../grasp-linkage";
+
+let pass = 0, fail = 0;
+const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`ok - ${name}`); } catch (e) { fail++; console.log(`NG - ${name}\n   ${(e as Error).message}`); } };
+const ROOT = join(__dirname, "..", "..", "..");
+
+// 12/26 01時の本番の brain_decision_logs.digest に出た鍵（85）と、コードにだけある鍵（23）。消したら止まる
+const PROD_KEYS = "ac ad aix al am ar cb cdv ci ck cm co concern cond cp cs cw dc dir dm dp drop ds dv emo emoF emoSrc fa fc fl fs hc hes intent itm la li lp ltc mcl mg mh mif mk mks mm mpr ms msm mtk nl nop odn odp op or pp pr prop q rc rdir rk rl rp rst rv rw sg shift shr sig sn st ta tb tc td timeline tm ts tt tw ver zc".split(" ");
+const CODE_ONLY_KEYS = "nd pa cf tl mp dr dpr fg cpf ppf bpn abd dct obc mx ds0 tr tf jbr cxw ls lsm ld".split(" ");
+
+t("欄の決まり: 鍵と名前は1つずつ・名前は snake_case・意味と出どころと読む所がある・in は札と数の形だけ・part は取り出し方・out は理由", () => {
+  const keys = DIGEST_FIELDS.map((f) => f.key), names = DIGEST_FIELDS.map((f) => f.name);
+  assert.equal(new Set(keys).size, keys.length, "鍵が重なっている");
+  assert.equal(new Set(names).size, names.length, "名前が重なっている");
+  for (const f of DIGEST_FIELDS) {
+    assert.match(f.name, /^[a-z][a-z0-9_]*$/, `${f.key} の名前`);
+    assert.ok(f.ja && f.meaning && f.from && f.reads, `${f.key} の ja・meaning・from・reads`);
+    assert.match(f.since, /^(2026-\d\d-\d\d|コード)$/, `${f.key} の since`);
+    assert.ok(Number.isInteger(f.seen) && f.seen >= 0, `${f.key} の seen`);
+    assert.equal(f.since === "コード", f.seen === 0, `${f.key}: 本番に出ていない欄だけ since=コード`);
+    if (f.leaf) assert.ok(f.leaf in GRASP_LEAF_JA, `${f.key} の葉`);
+    if (f.grasp === "out") assert.ok(f.why, `${f.key}: out には理由`);
+    if (f.grasp === "part") assert.ok(f.pick && f.why, `${f.key}: part には取り出し方と理由`);
+    if (f.grasp === "in") { assert.ok(["label", "labels", "code", "number", "flag"].includes(f.kind), `${f.key}: in は札と数だけ（${f.kind}）`); assert.equal(f.pick, undefined, `${f.key}: in は取り出し方を持たない`); }
+    if (f.kind === "text" || f.kind === "object" || f.kind === "time") assert.notEqual(f.grasp, "in", `${f.key}: 文・物・時刻はそのまま入れない`);
+  }
+  assert.ok(GRASP_FIELDS.every((f) => f.grasp !== "out"));
+});
+
+t("本番の 85 の鍵とコードにだけある 23 の鍵が全部辞書にある（本番は seen>0・コードだけは seen=0）", () => {
+  assert.equal(PROD_KEYS.length, 85);
+  assert.equal(CODE_ONLY_KEYS.length, 23);
+  for (const k of PROD_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無い本番の鍵 ${k}`); assert.ok(f!.seen > 0, `${k} の seen`); }
+  for (const k of CODE_ONLY_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無いコードの鍵 ${k}`); assert.equal(f!.seen, 0, `${k} の seen`); }
+  assert.equal(DIGEST_FIELDS.length, PROD_KEYS.length + CODE_ONLY_KEYS.length, "辞書の欄＝本番＋コードだけ");
+  const s = digestDictSummary();
+  assert.deepEqual([s.fields, s.inProd, s.codeOnly], [108, 85, 23]);
+  assert.equal(s.grasp, s.graspIn + s.graspPart);
+});
+
+t("書く所の走査: どの書く所も範囲が取れる・書いている鍵は全部辞書にある・辞書の鍵は全部どこかが書いている・2つの書く所が書く鍵には clash がある", () => {
+  const per = new Map<string, Set<string>>();
+  for (const w of DIGEST_WRITERS) {
+    const text = readFileSync(join(ROOT, w.file), "utf8");
+    const r = digestWriterRegion(text, w);
+    assert.ok(r, `${w.file} に「${w.anchor}」が無い（書く所が動いた＝DIGEST_WRITERS を直す）`);
+    const ks = digestKeysInSource(r!);
+    assert.ok(ks.length > 0, `${w.file} の鍵が0`);
+    assert.deepEqual(undocumentedKeys(ks), [], `${w.file} が辞書に無い鍵を書いている（辞書に1行足す・版を上げる）`);
+    for (const k of ks) { if (!per.has(k)) per.set(k, new Set()); per.get(k)!.add(w.file); }
+  }
+  const stale = DIGEST_FIELDS.map((f) => f.key).filter((k) => !per.has(k));
+  assert.deepEqual(stale, [], "辞書にあるのに書く所が無い鍵（書く所が消えた＝retired を書くか DIGEST_WRITERS を足す）");
+  const multi = [...per].filter(([, fs]) => fs.size > 1).map(([k]) => k).sort();
+  assert.deepEqual(multi.filter((k) => !digestFieldOf(k)?.clash), [], "2つの書く所が同じ鍵を書くのに clash が無い");
+  assert.deepEqual(multi, ["fs", "rp", "tt"], "12/26 の衝突は fs・rp・tt の3つ");
+});
+
+t("悪い入力の自己点検: 辞書に無い鍵を書く書く所・同じ鍵を書く2つ目の書く所を止める", () => {
+  const fake = [
+    "export function fakeDigest(meta: Record<string, unknown>) {",
+    "  const out: Record<string, unknown> = {};",
+    "  (out as Record<string, unknown>).zz9 = meta.x;",
+    "  out.qq7 = 1;",
+    "  ...(meta.y ? { qq8: 1 } : {}),",
+    "  if (out.zz9 === 1) out.intent = \"x\";",
+    "  return out;",
+    "}",
+    "export function after() {",
+    "  (out as Record<string, unknown>).nope = 1;",
+    "}",
+  ].join("\r\n");
+  const r = digestWriterRegion(fake, { file: "fake.ts", anchor: "export function fakeDigest(", until: "fn", note: "fake" });
+  assert.ok(r && !r.includes("nope"), "関数の終わりで止まる（CRLF でも）");
+  const ks = digestKeysInSource(r!);
+  assert.deepEqual(undocumentedKeys(ks), ["qq7", "qq8", "zz9"]);
+  assert.ok(ks.includes("intent") && !ks.includes("nope"));
+  // 2つ目の書く所が intent（clash なし）を書く＝衝突として止まる
+  assert.equal(digestFieldOf("intent")?.clash, undefined);
+  assert.deepEqual(digestKeysInSource("  update({ digest: { ...dg, rdir, rst, zz1 } })"), ["rdir", "rst", "zz1"]);
+  assert.deepEqual(digestKeysInSource("  update({ digest: { ...(row.digest ?? {}), rp } })"), ["rp"]);
+  assert.deepEqual(digestKeysInSource("    mg: (() => { return g ? { p: g.property, pt: g.point, s: g.solve, q: g.quote } : null; })(),"), ["mg", "q"], "mg の中の p・pt・s は鍵ではない");
+  assert.deepEqual(digestKeysInSource("  ...(cacheWarm ? { cw: compactCacheWarm(cacheWarm, cacheWarmModeNow, h ?? null) } : {}),"), ["cw"], "呼び出しの引数を鍵にしない");
+});
+
+// 本文・名前の見本（作り物）。grasp に1字も出てはいけない
+const NAME = "テスト荘101号室", BODY = "本文ダミー";
+const leakyDigest = (): Record<string, unknown> => ({
+  ts: "2026-12-20T01:00:00Z", intent: "question", q: [`${NAME}は空いていますか${BODY}`, "初期費用は？"], concern: `費用:${NAME}の家賃`, cond: "rent_change", hes: "thinking",
+  emo: "前向き", aix: null, prop: NAME, sig: "soft", dir: `${NAME}を勧める${BODY}`, timeline: `${BODY}3月`, shift: "decision", drop: BODY, tc: "1:r0p1a0n0",
+  la: "property_send", ds: "rule", rw: "a→b@rule", dm: 1, nd: "dh:x", pa: `${BODY}|s`, tl: BODY, ci: `ack|h|${NAME}|a1`, hc: "ax:x", cm: `other|ln,cp|st4|m`, rk: "s0/1", dr: "x",
+  dpr: "due:x", dp: "d:複数の依頼", rl: "cp,wr", fc: `promise_make:check|${NAME}`, tt: "m1s1", fg: "c2", tm: "single:R", or: "judge>writer", al: "T9/d:judge", co: "T5|ack",
+  itm: "1.0|2.0|1", mpr: "mp-v2|s", cpf: "a", ppf: "r", bpn: "viewing_arrange", abd: "reply", dct: "a+b", msm: "a:property_send", mtk: "k1,k2", obc: "abcd1234",
+  cb: "T9|p:answer|m:2", fl: "m:10-0|viewing_flow|f:-|p:-|n:-|?:", fa: "x:y", dv: "4/4|8/10", mh: "2/2", td: "約0/1", tb: "sonnet", rp: "keep", mp: BODY,
+  fs: "sent_ignored,shorter", cf: "stage", lp: NAME, ltc: "1:r0p1a0n0", zc: true, op: `${NAME}様、お世話になっております`, ms: "急いでいる|-|-|-",
+  mg: { p: NAME, pt: "費用", s: "a", q: BODY }, shr: "x:1|2ms", mif: "期限なし", nl: "お礼・了承・質問", cw: { on: false, r: "below_threshold", n: 1, th: 3, m: "shadow", h: "abc" },
+  emoF: "急いでいる", emoSrc: "brain", rv: { p: "返信", s: "返信（手打ち）", m: "diff", w: "takeuchi", g: "forward", x: NAME }, sg: "proposing", mx: [BODY],
+  mm: [`${NAME}の募集状況`], mk: ["vacancy_status"], mks: true, pr: { n: 2, asks: 1, asked: 0, convey: 1, dropped: 0, toConfirm: 1, mismatch: 0, noItem: false, h: { x: NAME }, pulled: { y: NAME } },
+  ad: { pick: "viewing_invite/通常", brain: "property_send/normal", changed: true, sb: "promise", why: `${NAME}の理由`, cf: NAME, also: [NAME], cands: ["a", "b", "c"], mode: "shadow" },
+  am: { want: NAME, why: BODY, topic: NAME }, ac: { answer: "promise", key: null, cands: ["a"], why: [NAME], note: BODY, mode: "shadow" }, rc: "promise",
+  dc: { before: "1:r0p1a0n0", topics: [NAME] }, ver: { sw: "1b545e72" }, nop: "timeout", tw: true, pp: true,
+  cdv: { v: "v1", p: "reply", r: 1, c: [NAME, "x"], mp: 1, dk: null, n: "pickup", b: null, sc: "ack", o: [`${NAME}の約束`], sg: { q: NAME }, t: 0 },
+  ds0: "rule", cp: "proposing", cs: `${NAME}${BODY}`, st: `${NAME}${BODY}`, jbr: { u: BODY }, mcl: { o: 1, p: NAME }, cxw: 1,
+  sn: { tw: 1, tv: 0, se: 2, ch: 1, oi: 0, ou: 1, po: 1, ao: 0, cf: 0, x: NAME }, ls: "a,b", lsm: "m", ar: "proposing|brought_property|-|v1", ld: "e:1|p:0|d:0|k:1",
+  odp: "1|check|0", odn: "0|0|0", ck: `closed|募集状況|3|${NAME}`, ta: [`vacancy:${NAME}`, `t:${BODY}の話`, "procedure"], li: BODY, tr: `property|${NAME}|q||`, tf: "a×b",
+  rdir: "promise", rst: "hold",
+});
+
+t("本文と名前は grasp に1字も出ない（文の欄は out か数・有る無し・札の部分だけ）", () => {
+  const g = graspFieldsOf(leakyDigest());
+  const s = JSON.stringify(g);
+  assert.ok(!s.includes(NAME) && !s.includes("テスト荘"), `名前が漏れた: ${s.slice(0, 300)}`);
+  assert.ok(!s.includes(BODY), "本文が漏れた");
+  for (const f of DIGEST_FIELDS.filter((x) => x.grasp === "out")) assert.ok(!(f.name in g), `out の ${f.key} が入った`);
+  for (const k of Object.keys(g)) assert.ok(GRASP_FIELDS.some((f) => f.name === k), `辞書の名前でない ${k}`);
+});
+
+t("取り出し: 札と数の形（aix の null は reply・2択の古い印 tc=true と fast_slow の物は入れない・懸念は12の話題だけ）", () => {
+  const g = graspFieldsOf(leakyDigest());
+  assert.equal(g.customer_intent, "question");
+  assert.equal(g.brain_move, "reply", "aix の null＝返信");
+  assert.equal(g.questions_n, 2);
+  assert.equal(g.concern_topic, "費用");
+  assert.equal(g.has_property, true);
+  assert.equal(g.has_timeline, true);
+  assert.equal(g.ask_routes, "1:r0p1a0n0");
+  assert.equal(g.intake_scene, "ack|h");
+  assert.equal(g.conductor_scene, "other");
+  assert.equal(g.focus, "promise_make:check");
+  assert.equal(g.brief, "T9|p:answer");
+  assert.equal(g.check_tag, "closed|募集状況|3");
+  assert.deepEqual(g.asks_about, ["vacancy", "t", "procedure"]);
+  assert.equal(g.flow_signals, "sent_ignored,shorter");
+  assert.equal(g.feeling_table, "m:10-0|viewing_flow|f:-|p:-|n:-|?:");
+  assert.deepEqual(g.aix_desk, { pick: "viewing_invite/通常", brain: "property_send/normal", changed: true, sb: "promise", n_cands: 3 });
+  assert.deepEqual(g.aix_consult, { answer: "promise", n_cands: 1 });
+  assert.equal(g.aix_missing, true);
+  assert.deepEqual(g.priority_counts, { n: 2, asks: 1, asked: 0, convey: 1, dropped: 0, toConfirm: 1, mismatch: 0, noItem: false });
+  assert.deepEqual(g.situation_counts, { tw: 1, tv: 0, se: 2, ch: 1, oi: 0, ou: 1, po: 1, ao: 0, cf: 0 });
+  assert.deepEqual(g.last_review, { p: "返信", s: "返信（手打ち）", m: "diff", w: "takeuchi", g: "forward" });
+  assert.deepEqual(g.conductor_decision, { v: "v1", p: "reply", r: 1, n: "pickup", sc: "ack", mp: 1, n_cands: 2, n_open: 1 });
+  assert.deepEqual(g.material_missing_keys, ["vacancy_status"]);
+  assert.equal(g.two_choice, true);
+  assert.equal(g.route, "proposing|brought_property|-|v1");
+  const old = graspFieldsOf({ tc: true, fs: { mode: "fast" }, concern: "家賃以外:語", fl: "m:10-0|気持ち|f:-", aix: "property_send", q: "形が違う" });
+  assert.equal(old.ask_routes, undefined, "tc=true（2択の古い印）は入れない");
+  assert.equal(old.flow_signals, undefined, "fast_slow の物は入れない");
+  assert.equal(old.concern_topic, undefined, "12の話題に無い topic は入れない");
+  assert.equal(old.feeling_table, undefined, "ASCII でない表の行は入れない");
+  assert.equal(old.brain_move, "property_send");
+  assert.equal(old.questions_n, undefined);
+  assert.ok(CONCERN_TOPICS.includes("ペット駐車場"));
+  assert.deepEqual(graspFieldsOf({}), {}, "鍵の無い欄は入れない（aix も）");
+  assert.deepEqual(graspFieldsOf(null), {});
+});
+
+const MS = Date.parse("2026-12-20T03:00:00Z"), MIN = 60_000, H = 3_600_000;
+const dec = (id: string, createdMs: number, msgMs: number | null, digest: Record<string, unknown> | null = { intent: "question", aix: null }): GraspDecision => ({ id, createdMs, msgMs, digest });
+t("番の窓: 束のお客様の通を読み・送信より前に作られた一番新しい判断（前の束だけ＝stale・送信の後だけ＝late・無い＝none・digest の前＝before_digest）", () => {
+  const turnAt = MS, send = MS + 30 * MIN;
+  const ds = [
+    dec("prev", MS - 2 * H, MS - 2 * H - MIN), // 前の束を読んだ
+    dec("a", MS + 2 * MIN, MS + MIN, { intent: "question", aix: "property_send" }),
+    dec("b", MS + 20 * MIN, MS + 10 * MIN, { intent: "desire", aix: null }), // 一番新しい（読んだ通が後）
+    dec("late", MS + 40 * MIN, MS + 25 * MIN, { intent: "decision", aix: "x" }), // 送信の後に作った＝入れない
+    dec("nodg", MS + 25 * MIN, MS + 24 * MIN, null), // digest が無い
+  ];
+  const r = graspOfTurn(ds, turnAt, send);
+  assert.equal(r.why, "ok");
+  assert.equal(r.cell?.id, "b");
+  assert.equal(r.cell?.n, 2, "束を読んで送信より前の判断は a と b");
+  assert.equal(r.cell?.lag_min, 10);
+  assert.equal(r.cell?.msg_at, new Date(MS + 10 * MIN).toISOString());
+  assert.equal(r.cell?.v, GRASP_DICT_VERSION);
+  assert.deepEqual(r.cell?.f, { customer_intent: "desire", brain_move: "reply" });
+  assert.equal(graspOfTurn([ds[0], ds[3]], turnAt, send).why, "late", "束を読んだ判断が送信の後だけ");
+  assert.equal(graspOfTurn([ds[0]], turnAt, send).why, "stale", "前の束の判断だけ（24時間の内）");
+  assert.equal(graspOfTurn([dec("old", MS - 3 * 24 * H, MS - 3 * 24 * H)], turnAt, send).why, "none");
+  assert.equal(graspOfTurn([], turnAt, send).why, "none");
+  assert.equal(graspOfTurn(ds, turnAt, Number.NaN).why, "no_send");
+  assert.equal(graspOfTurn(ds, Date.parse("2026-09-01T00:00:00Z"), Date.parse(DIGEST_SINCE) - 1).why, "before_digest");
+  // 読んだ通の時刻が無い行は作った時刻で窓に入れる
+  const noTs = graspOfTurn([dec("c", MS + 5 * MIN, null)], turnAt, send);
+  assert.equal(noTs.cell?.id, "c");
+  assert.equal(noTs.cell?.msg_at, null);
+  // 束の最初の1秒前までは同じ束（表の turn_at と通の時刻のずれ）
+  assert.equal(graspOfTurn([dec("edge", MS + MIN, MS - 500)], turnAt, send).cell?.id, "edge");
+});
+
+t("読む所: select は grasp に入れる欄だけ（out の文の欄は取らない）・行から digest の形に戻す（取った欄は null も入れる）", () => {
+  const sel = graspSelectOf();
+  assert.ok(sel.includes("g_intent:digest->intent") && sel.includes("g_emoF:digest->emoF"));
+  for (const k of ["dir", "li", "st", "cs", "mg", "op", "lp", "mm", "drop", "ts"]) assert.ok(!sel.includes(`digest->${k},`) && !sel.endsWith(`digest->${k}`), `out の ${k} を取っている`);
+  assert.equal(sel.split(", ").length, GRASP_FIELDS.length);
+  const d = digestFromSelected({ g_intent: "chat", g_aix: null, id: 1 });
+  assert.equal(d.intent, "chat");
+  assert.ok("aix" in d && d.aix === null);
+  assert.equal(graspFieldsOf(d).brain_move, "reply");
+  assert.equal(Object.keys(d).length, GRASP_FIELDS.length);
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);

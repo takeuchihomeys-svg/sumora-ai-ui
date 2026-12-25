@@ -5,6 +5,7 @@ import {
   nextActOf, nextCustomerOf, outcomeOf, staffAtHandOf, substateIdOf, customerKindOf,
   type BdDeal, type BdEvent, type BdMsg, type BdTurn,
 } from "../turn-backdata";
+import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -177,6 +178,17 @@ t("埋まりの数え: null だけを空とみなし、手元の印の空の配�
   assert.equal(c.staff_at_hand, 1);
   assert.equal(c.aims, 0);
   assert.equal(Object.keys(c).length, BACKDATA_COLS.length);
+});
+t("その時の把握（grasp・#1769）: 渡した cell をそのまま書く・渡さない行は null・版は src に辞書の版・列は重ならない", () => {
+  const cell = { v: GRASP_DICT_VERSION, id: "bdl-1", at: iso(T0 - 5 * MIN), msg_at: iso(T0 - 10 * MIN), lag_min: 5, n: 1, f: { customer_intent: "question", brain_move: "reply" } };
+  const base = { nowMs: T0 + D, src: backdataSrcOf("mtest-20261226"), mapVersion: null, msgs, sendIdx: 3, turn: null, sameConvTurns: [], pickOf: () => null, win: null, deals: null, events: null };
+  assert.deepEqual(backdataOf({ ...base, grasp: cell }).grasp, cell);
+  assert.equal(backdataOf(base).grasp, null, "渡さない行は null");
+  assert.equal(backdataOf({ ...base, grasp: null }).grasp, null);
+  assert.ok(backdataSrcOf("mtest-20261226").endsWith(`|grasp:${GRASP_DICT_VERSION}`), "辞書の版が上がったら埋め直す");
+  assert.ok(BACKDATA_COLS.includes("grasp"));
+  assert.equal(new Set(BACKDATA_COLS).size, BACKDATA_COLS.length, "列が重なっていない");
+  assert.equal(fillCountsOf([{ grasp: cell }, { grasp: null }]).grasp, 1);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

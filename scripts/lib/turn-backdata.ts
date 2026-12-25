@@ -20,14 +20,18 @@
 //     aix_pickers … {key: ボタン/ピッカーの鍵, status}（#1736 の turn-pickers・picker_choices の値そのものは書かない＝鍵だけ）
 //     outcome_stage … この番の後に同じ相談（deal_outcomes の episode）で一番先まで行った所: won > applied > viewed > viewing_set > lost > stalled > open
 //     direction … 番の並びから（地図の主の道 MAIN_ROUTE の上で 前進／足踏み／後退・7日以上あいたら 再開・最初・申込以降）。#878・#745 の部品が出来たら差し替える
+//     grasp … その時の把握（台帳 #1769・KB c464b0ad）: 竹内さんが送る前に、ブレインがその番のお客様の通を読んだ判断の記録（brain_decision_logs.digest）を
+//       辞書 app/lib/grasp-dictionary.ts の名前の札と数だけにした物（graspOfTurn・本文と名前は入れない）。判断が無い番は null（理由は埋める台本が数える）
 import { classifyCustomerBurst, type ReactionCat } from "../../app/lib/customer-reaction-predict";
 import { matchSubstateOf } from "../../app/lib/turn-aims-after";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
+import { GRASP_DICT_VERSION, type GraspCell } from "../../app/lib/grasp-dictionary";
 
-// @2（12/26 01時）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
-export const BACKDATA_VERSION = "turn-backdata@2";
+// @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
+// @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
+export const BACKDATA_VERSION = "turn-backdata@3";
 /** 埋めた台本と版（同じ版の行は埋め直さない） */
-export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1`;
+export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -77,12 +81,13 @@ export type BackdataCols = {
   next_customer_kind: ReactionCat | null; next_act: NextAct | null; next_at: string | null;
   episode_no: number | null; outcome_stage: OutcomeStage | null; outcome: OutcomeJson | null;
   direction: Direction | null; direction_detail: DirectionDetail | null;
+  grasp: GraspCell | null;
   backdata_at: string; backdata_src: string;
 };
 /** 埋まりを数える列（backdata_at・backdata_src は数えない） */
 export const BACKDATA_COLS = [
   "map_version", "route_node", "route_branch", "route_substate", "customer_kind", "aims", "staff_at_hand", "act_kind", "aix_type", "aix_pickers",
-  "next_customer_kind", "next_act", "next_at", "episode_no", "outcome_stage", "outcome", "direction", "direction_detail",
+  "next_customer_kind", "next_act", "next_at", "episode_no", "outcome_stage", "outcome", "direction", "direction_detail", "grasp",
 ] as const;
 export type BackdataCol = (typeof BACKDATA_COLS)[number];
 
@@ -269,6 +274,8 @@ export type BackdataInput = {
   win: BdWin | null;
   deals: ReadonlyArray<BdDeal> | null;
   events: ReadonlyArray<BdEvent> | null;
+  /** その時の把握（app/lib/grasp-dictionary.graspOfTurn の cell・判断を読んでいない／無い番は null か省く） */
+  grasp?: GraspCell | null;
 };
 export function backdataOf(x: BackdataInput): BackdataCols {
   const send = x.msgs[x.sendIdx];
@@ -301,6 +308,7 @@ export function backdataOf(x: BackdataInput): BackdataCols {
     outcome: oc?.json ?? null,
     direction: dir?.direction ?? null,
     direction_detail: dir?.detail ?? null,
+    grasp: x.grasp ?? null,
     backdata_at: iso(x.nowMs),
     backdata_src: x.src,
   };

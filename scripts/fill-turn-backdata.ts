@@ -8,7 +8,8 @@
 //     ただし結末がまだ決まっていない行（won・lost 以外・番から90日の内）は、前に埋めてから20時間たったら埋め直す（台帳が後から進む）。
 //     夜だけ（JST 22時〜翌9時・DB の重い読みの決まり）。昼に流す時は --force-day（統括役の OK の時だけ）。
 //   読む: conductor_turn_vectors（鍵・会話・時刻・版だけ）・messages（その会話の通＝種類の判定にだけ使う・書かない・出さない）・deal_outcomes・
-//         手元の印の5つの表（property_pickup_completions・line_tasks・calendar_events・aix_action_items・aix_usage_logs の種類と時刻と段だけ）
+//         手元の印の5つの表（property_pickup_completions・line_tasks・calendar_events・aix_action_items・aix_usage_logs の種類と時刻と段だけ）・
+//         brain_decision_logs（id・時刻と、digest のうち grasp に入れる欄だけ＝app/lib/grasp-dictionary.graspSelectOf。文の欄は数・有る無しにしてから捨てる）
 //   写し: full-record-pin（turns・turn-outcomes・turn-pickers・pin.json）。--pin が無ければ一番新しい写し
 //   出す物: 数だけ（会話の id も出さない）
 import { createClient } from "@supabase/supabase-js";
@@ -22,6 +23,7 @@ import {
   BACKDATA_COLS, backdataOf, backdataSrcOf, fillCountsOf,
   type BackdataCols, type BdDeal, type BdEvent, type BdMsg, type BdPick, type BdTurn, type BdWin,
 } from "./lib/turn-backdata";
+import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type GraspDecision, type GraspMiss } from "../app/lib/grasp-dictionary";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -90,9 +92,10 @@ async function main() {
   const convIds = [...new Set(todo.map(({ r }) => r.conversation_id))];
 
   // ── 読む（会話ごと・種類と時刻だけを手元に） ──
-  const msgsBy = new Map<string, BdMsg[]>(), dealsBy = new Map<string, BdDeal[]>(), evsBy = new Map<string, BdEvent[]>();
+  const msgsBy = new Map<string, BdMsg[]>(), dealsBy = new Map<string, BdDeal[]>(), evsBy = new Map<string, BdEvent[]>(), decBy = new Map<string, GraspDecision[]>();
   const pushEv = (c: string, e: BdEvent) => { if (!evsBy.has(c)) evsBy.set(c, []); evsBy.get(c)!.push(e); };
-  let nMsg = 0, nEv = 0;
+  const graspSelect = graspSelectOf();
+  let nMsg = 0, nEv = 0, nDec = 0;
   for (const cs of chunks(convIds, CHUNK)) {
     const ms = await fetchAllRows<{ id: string; conversation_id: string; sender: string; text: string | null; created_at: string }>((a, b) => sb.from("messages").select("id, conversation_id, sender, text, created_at").in("conversation_id", cs).order("created_at").order("id").range(a, b), { label: "messages" });
     for (const m of ms) { const at = msOf(m.created_at); if (at === null) continue; if (!msgsBy.has(m.conversation_id)) msgsBy.set(m.conversation_id, []); msgsBy.get(m.conversation_id)!.push({ id: m.id, sender: m.sender, text: m.text, atMs: at }); nMsg++; }
@@ -109,12 +112,21 @@ async function main() {
     for (const r of fl) { pushEv(r.conversation_id, { s: "flag", ty: r.action ?? null, st: r.status ?? null, t0: msOf(r.created_at), t1: r.status === "dismissed" ? msOf(r.updated_at) : msOf(r.done_at), due: null, n: msOf(r.notified_at) }); nEv++; }
     const ax = await fetchAllRows<{ conversation_id: string; aix_type: string | null; created_at: string | null; sent_at: string | null }>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at, sent_at").in("conversation_id", cs).order("created_at").range(a, b), { label: "aix_usage_logs" });
     for (const r of ax) { pushEv(r.conversation_id, { s: "aix", ty: r.aix_type ?? null, st: r.sent_at ? "sent" : "unsent", t0: msOf(r.created_at), t1: msOf(r.sent_at), due: null, n: null }); nEv++; }
+    // その時の把握（#1769）: 判断の記録は grasp に入れる欄だけ取る（digest が null の行は取らない）。文の欄（q・prop・timeline・concern）は数・有る無し・話題の札にしてから捨てる
+    const bd = await fetchAllRows<Record<string, unknown> & { id: string | number; conversation_id: string; created_at: string; analyzed_msg_ts: string | null }>((a, b) => sb.from("brain_decision_logs").select(`id, conversation_id, created_at, analyzed_msg_ts, ${graspSelect}`).in("conversation_id", cs).not("digest", "is", null).order("created_at").order("id").range(a, b), { label: "brain_decision_logs" });
+    for (const d of bd) {
+      const at = msOf(d.created_at); if (at === null) continue;
+      if (!decBy.has(d.conversation_id)) decBy.set(d.conversation_id, []);
+      decBy.get(d.conversation_id)!.push({ id: String(d.id), createdMs: at, msgMs: msOf(d.analyzed_msg_ts), digest: digestFromSelected(d) });
+      nDec++;
+    }
   }
-  console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}`);
+  console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}・判断の記録 ${nDec}（grasp の欄だけ）`);
 
   // ── 作る ──
   const built: Array<{ key: string; cols: BackdataCols }> = [];
   let noSend = 0, sendFar = 0;
+  const graspWhy = new Map<GraspMiss, number>();
   for (const { r, i } of todo) {
     const msgs = msgsBy.get(r.conversation_id) ?? [];
     const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
@@ -122,9 +134,13 @@ async function main() {
     if (sendIdx < 0) noSend++;
     const turn = turnOfRow.get(i) ?? null;
     if (turn && sendIdx >= 0 && Math.abs(msgs[sendIdx].atMs - Date.parse(turn.at)) > 2 * 60_000) sendFar++;
+    // その時の把握: 束（表の turn_at〜送信）のお客様の通を読み、送信より前に作られた判断（無い番は null・理由を数える）
+    const g = graspOfTurn(decBy.get(r.conversation_id) ?? [], Date.parse(r.turn_at), sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);
+    graspWhy.set(g.why, (graspWhy.get(g.why) ?? 0) + 1);
     const cols = backdataOf({
       nowMs, src, mapVersion, msgs, sendIdx, turn, sameConvTurns: turn ? turnsByConv.get(turn.conv) ?? [] : [], pickOf,
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
+      grasp: g.cell,
     });
     built.push({ key: r.source_key, cols });
   }
@@ -136,6 +152,14 @@ async function main() {
   console.log(`一手の道: ${tally(built.map((b) => b.cols.act_kind))}／向き: ${tally(built.map((b) => b.cols.direction))}`);
   console.log(`お客様の束: ${tally(built.map((b) => b.cols.customer_kind))}／次の通: ${tally(built.map((b) => b.cols.next_customer_kind))}`);
   console.log(`手元の印あり ${built.filter((b) => (b.cols.staff_at_hand ?? []).length > 0).length}: ${tally(built.flatMap((b) => (b.cols.staff_at_hand ?? []).map((x) => x.split(":")[0])))}`);
+  {
+    const cells = built.map((b) => b.cols.grasp).filter((c): c is NonNullable<BackdataCols["grasp"]> => c !== null);
+    const med = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+    const byName = new Map<string, number>();
+    for (const c of cells) for (const k of Object.keys(c.f)) byName.set(k, (byName.get(k) ?? 0) + 1);
+    console.log(`その時の把握（grasp）: ${[...graspWhy].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${GRASP_MISS_JA[w]} ${n}`).join("・")}／欄の数の中央値 ${med(cells.map((c) => Object.keys(c.f).length)) ?? "-"}・判断から送信までの分の中央値 ${med(cells.map((c) => c.lag_min)) ?? "-"}`);
+    console.log(`grasp の名前ごとの埋まり（作れた ${cells.length} 行のうち）: ${[...byName].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
+  }
   if (!APPLY) { console.log("書いていない（--apply で書く）"); return; }
 
   // ── 書く（source_key ごと・4つずつ） ──

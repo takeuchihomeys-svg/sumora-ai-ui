@@ -10,10 +10,11 @@
 import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
 import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
+import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary";
 
 export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
-/** 点検する列（埋めた列＋統括役が後で足した列） */
-export const BACKDATA_CHECK_COLS = [...BACKDATA_COLS, "grasp"] as const;
+/** 点検する列（埋めた列。grasp は 12/26 02時台に BACKDATA_COLS に入った＝重ねて足さない。重ねると backdata:fill:grasp が1回の upsert に2行＝quality_daily の書き込みが落ちる） */
+export const BACKDATA_CHECK_COLS = BACKDATA_COLS;
 export type BackdataCheckCol = (typeof BACKDATA_CHECK_COLS)[number];
 
 export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
@@ -33,6 +34,8 @@ export type BackdataCheck = {
   coverage: { owner: number; inTable: number; before: number; after: number; inside: number; recordAt: string | null } | null;
   freshDays: number | null; tableLagDays: number | null;
   mismatch: { outcomeDrift: number; afterApply: number; viewedNoViewing: number; stageAfterApply: number; checked: number };
+  /** その時の把握: digest が入り始めた後の番（eligible）のうち grasp がある行・今の辞書の版の行 */
+  grasp: { eligible: number; filled: number; current: number };
 };
 
 /** 点検（純関数）。ownerTurns が null の日は埋まりの分母を書かない */
@@ -85,7 +88,12 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
     const v = msOf(d?.viewing_held_at) ?? msOf(d?.viewing_at);
     if (node && VIEWED_OR_LATER.has(node) && (v === null || v > tMs)) viewedNoViewing++;
   }
-  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked } };
+  // その時の把握: 判断の記録に digest が入り始めた後の番だけが分母（それより前の番は grasp を作れない）
+  const since = Date.parse(DIGEST_SINCE);
+  const eligibleRows = rows.filter((r) => (msOf(r.turn_at) ?? -Infinity) >= since);
+  const graspOf = (r: CheckRow) => (r.grasp && typeof r.grasp === "object" ? (r.grasp as { v?: unknown }) : null);
+  const grasp = { eligible: eligibleRows.length, filled: eligibleRows.filter((r) => graspOf(r) !== null).length, current: rows.filter((r) => graspOf(r)?.v === GRASP_DICT_VERSION).length };
+  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp };
 }
 
 /** quality_daily の行（backdata:*） */
@@ -105,6 +113,7 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   out.push(row("backdata:mismatch:after_apply", m.afterApply, m.checked, { unit: "行", note: "駅が申込の前なのに、台帳では1日より前に申込済み" }));
   out.push(row("backdata:mismatch:viewed_no_viewing", m.viewedNoViewing, m.checked, { unit: "行", note: "駅が内覧の後なのに、台帳に番より前の内覧が無い" }));
   out.push(row("backdata:mismatch:stage_after_apply", m.stageAfterApply, c.filled, { unit: "行", note: "その時の会話の段は申込以降なのに、駅が申込の前" }));
+  out.push(row("backdata:grasp:since_digest", pct(c.grasp.filled, c.grasp.eligible), c.grasp.eligible, { unit: "%", since: DIGEST_SINCE, eligible: c.grasp.eligible, filled: c.grasp.filled, current_version: c.grasp.current, version: GRASP_DICT_VERSION, note: "digest が入り始めた後の番のうち、その時の把握（grasp）がある割合（無い理由は fill-turn-backdata の出力）" }));
   return out;
 }
 

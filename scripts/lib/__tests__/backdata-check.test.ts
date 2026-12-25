@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, type CheckRow } from "../backdata-check";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
+import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -72,6 +73,23 @@ t("quality_daily の行: backdata:* の名前・割合は 0〜100・数は数・
   assert.equal(g("backdata:fill:route_node")?.value, 100);
   assert.ok(q.every((r) => r.metric.startsWith("backdata:") && r.scope === "all" && r.source === "audit-backdata-daily" && r.day === "2026-12-26"));
   assert.ok(q.some((r) => r.metric === "backdata:fill:grasp"));
+});
+t("quality_daily の行は名前が1つずつ（同じ名前が2行だと upsert が落ちる）・把握は digest が入り始めた後の番だけが分母", () => {
+  const rows = [
+    row({ source_key: "msg:1", turn_at: "2026-09-01T00:00:00.000Z" }), // digest の前＝分母に入れない
+    row({ source_key: "msg:2", turn_at: iso(T0), grasp: { v: GRASP_DICT_VERSION, f: {} } }),
+    row({ source_key: "msg:3", turn_at: iso(T0), grasp: { v: "grasp-dict@0", f: {} } }),
+    row({ source_key: "msg:4", turn_at: iso(T0), grasp: null }),
+  ];
+  const c = backdataCheckOf({ rows, ownerTurns: [{ conv: "abcd1234", at: iso(T0 + 60_000) }], deals: new Map(), nowMs: T0 + D });
+  assert.deepEqual(c.grasp, { eligible: 3, filled: 2, current: 1 });
+  const q = backdataQualityRows(c, "2026-12-26");
+  const names = q.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length, `重なった名前: ${names.filter((n, i) => names.indexOf(n) !== i).join(",")}`);
+  const g = q.find((r) => r.metric === "backdata:grasp:since_digest");
+  assert.equal(g?.value, 66.7);
+  assert.equal(g?.n, 3);
+  assert.equal(new Set(BACKDATA_CHECK_COLS).size, BACKDATA_CHECK_COLS.length, "点検の列が重なっていない");
 });
 t("赤: 行が無い・点検が止まった・埋まり 95% より下・埋まりが 5点下がった・表の後の番がある・結末の食い違いが 5% より多い", () => {
   assert.equal(backdataRedOf([], [], "2026-12-26").red, true);
