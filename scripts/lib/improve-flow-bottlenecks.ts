@@ -112,7 +112,9 @@ export type FlowFacts = {
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
    *  段の表で pct・yuma なのに入れ物の外でしか読まれない名前（how: outside_only／gated_entry＝API_SWITCH_STAGE_ENTRY の口だけ／ctx_no_id＝入れ物の中だが会話 id が無い口だけ・12/23 W1／load_time＝読み込み時の定数）。読めなければ null */
-  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null } | null;
+  settingsReach?: { regionMiss: Array<{ route: string; want: string[]; got: string | null; via: string }>; regionOk: number; regionUnknown: string[]; noCtx: Array<{ name: string; stage: string; how: string }> | null; noCtxSeen?: NoCtxSeen | null;
+    /** 拡張が呼ぶ口の場所（scripts/lib/extension-api-regions.ts・#1633 W2 12/24）。sin1 にも残す名簿にも無い口・名簿の食い違い。読めなければ null・集めていなければ無し */
+    extPlacement?: { total: number; sin1: number; stay: number; unplaced: Array<{ route: string; files: string[] }>; stayButSin1: string[] } | null } | null;
   /** 直近48時間の試験の回ごとの、全部の回でブレインが null（ふるい・審査の網で止まった）の問題の数（scripts/check-improve-flow.ts の localBrainNullFacts・12/24 W1）。
    *  pair は比べる相手の組の名（「-main-」⇔「-on-」・前＝base-snap は「<名>（前）」）。結果の置き場を読めなければ null */
   examBrainNull?: ExamNullGroup[] | null;
@@ -170,9 +172,13 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W2（竹内さん 12/24 KB 4a34cb19「本番に反映されるつなぐ部分」）: 作業員が work_log に sha で報告した直しが origin/main に入ったか・統括役が入れないと書いたか
    *  （scripts/lib/merge-wait.mergeWaitFacts・work_log の14日の commit_ref と手元の git）。読めなければ null・読んでいなければ undefined */
   mergeWait?: MergeWaitFact | null;
+  /** 晩ごとの試験の実費（DB の関数 exam_cost_by_night の集計＝quality_daily exam_cost:* と同じ数え・前の晩と今晩）と晩の上限（EXAM_NIGHT_CAP_USD・既定 10・off は null）。
+   *  openaiEyeUsd＝その晩の夜の2つ目の目（results/night-oa-<晩>.json の usd・統括役の決め 12/10 で別に数える）。読めなければ null（12/24 W2・KB 9e0ef8e5） */
+  examNightCost?: ExamNightCostFacts | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
+export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
@@ -249,6 +255,26 @@ export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; 
     openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
     closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
   };
+}
+
+// ── 晩の試験の実費が上限を越えていない（12/24 W2・統括役の頼み・KB 9e0ef8e5）────────────────────
+//   12/23 の晩: 係の晩の上限の関所が runner=cmd の依頼（rt-main-1223・rt-on-1223 の上限 $5 ずつ）を数えておらず、関所は「入る」と言い続けた
+//   （exam-cost-gate.nightJobOf で直した）。係を通らない手元の試験（名札 own）は関所では止められない＝実費を見る所がここ。
+//   quality_daily の exam_cost:* は晩の初めに書く（--nights=3）ので、朝の点検の時に前の晩はまだ半分の値＝そのまま読むと赤にならない。だから集計の関数を直に読む。
+/** 晩の鍵（JST の 12時で切る日＝exam_cost_by_night・exam-cost-gate.nightStartMs と同じ） */
+export const examNightKeyOf = (ms: number) => new Date(ms + 9 * H - 12 * H).toISOString().slice(0, 10);
+/** 判定（純）: 前の晩（終わった晩）と今晩（途中）の実費から OpenAI の目を引いた額が上限を越えたら赤。読めなければ ？・上限なし（off）は緑 */
+export function examNightCostVerdict(c: ExamNightCostFacts | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (!c) return { state: "unknown", why: "晩の試験の費用（exam_cost_by_night）を読めなかった" };
+  if (c.cap == null) return { state: "ok", why: "晩の上限なし（EXAM_NIGHT_CAP_USD=off）" };
+  const cur = examNightKeyOf(nowMs), prev = examNightKeyOf(nowMs - 24 * H);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const of = (night: string) => { const n = c.nights.find((x) => x.night === night); const net = n ? Math.max(0, n.total - n.openaiEyeUsd) : 0; return { night, n, net: r2(net) }; };
+  const xs = [of(prev), of(cur)];
+  const line = (x: ReturnType<typeof of>) => `${x.night.slice(5)} の晩 $${x.net.toFixed(2)}${x.n ? `（係 $${x.n.main.toFixed(2)}・手元 $${x.n.own.toFixed(2)}・ほか $${x.n.other.toFixed(2)}${x.n.openaiEyeUsd > 0 ? `・OpenAI の目 $${x.n.openaiEyeUsd.toFixed(2)} を除く` : ""}）` : ""}`;
+  const over = xs.filter((x) => x.net > (c.cap as number));
+  if (over.length) return { state: "bad", why: `${over.map(line).join("／")} ＞ 晩の上限 $${c.cap.toFixed(2)}` };
+  return { state: "ok", why: `${xs.map((x, i) => (i ? `今晩（途中）${line(x).replace(/^\S+ の晩 /, "")}` : line(x))).join("・")}（上限 $${c.cap.toFixed(2)}）` };
 }
 
 // ── 試験の回でブレインが null の問題（12/24 W1・統括役の頼み）────────────────────────────
@@ -1087,13 +1113,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const chkNote = chk.length ? `・要確認 ${chk.length}（${head(chk, 4)}・API_SWITCH_STAGE_ENTRY の口だけ・本番ログの [switch-stage:no-ctx] <名> を数えて memory/switch_no_ctx_seen.json へ・段は上げない）` : "";
       const okNote = okIn.length ? `・口の中で読まれている見込み ${okIn.length}（${head(okIn, 4)}・本番ログ ${s.noCtxSeen?.hours ?? "?"}時間に印0）` : "";
       const tableNote = s.noCtx === null ? "・段の表は読めなかった" : "";
-      if (miss.length || noCtx.length) {
-        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : ""].filter(Boolean).join("・") + chkNote + okNote + tableNote };
+      // 2026-12-24 作業員W2（#1633・KB 14097f34）: 拡張が呼ぶ口のうち sin1（vercel.json）にも iad1 に残す名簿（scripts/lib/extension-api-regions.ts）にも無い口＝場所が決まっていない
+      //   （#1481 で名簿を手で並べ、40 の口のうち 17 が iad1 のまま残った）。名簿の食い違い（残すのに sin1 に書いた）も赤
+      const ep = s.extPlacement;
+      const unplaced = ep ? ep.unplaced.map((u) => `${u.route}（${u.files.join(",")}）`) : [];
+      const stayConflict = ep ? ep.stayButSin1 : [];
+      const extNote = ep ? `・拡張の口 ${ep.total}（sin1 ${ep.sin1}・iad1 に残す ${ep.stay}）` : ep === null ? "・拡張の口の場所は読めなかった" : "";
+      if (miss.length || noCtx.length || unplaced.length || stayConflict.length) {
+        return { state: "bad", why: [miss.length ? `場所が違う ${miss.length}（${head(miss, 3)}）` : "", noCtx.length ? `段が効かない ${noCtx.length}（${head(noCtx, 4)}）` : "", unplaced.length ? `拡張が呼ぶ口で場所が決まっていない ${unplaced.length}（${head(unplaced, 4)}・vercel.json に sin1 を書くか extension-api-regions.ts の残す名簿にわけを足す）` : "", stayConflict.length ? `残す名簿にあるのに sin1 に書いた ${stayConflict.length}（${head(stayConflict, 4)}）` : ""].filter(Boolean).join("・") + chkNote + okNote + tableNote + extNote };
       }
       const checked = s.regionOk + s.regionUnknown.length;
       if (checked && !s.regionOk && s.noCtx === null) return { state: "unknown", why: `口の本当の場所が ${s.regionUnknown.length}本とも読めず、段の表も読めなかった` };
       if (chk.length) return { state: "unknown", why: `書いた場所どおり ${s.regionOk}本${chkNote.replace(/^・/, "・段の表の ")}${okNote}${tableNote}` };
-      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}` };
+      return { state: "ok", why: `書いた場所どおり ${s.regionOk}本${s.regionUnknown.length ? `（読めない ${s.regionUnknown.length}本）` : ""}・段の表の pct／yuma は入れ物の中で読まれる${okNote}${tableNote}${extNote}` };
     },
   },
   {
@@ -1362,6 +1394,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "理由の一覧の sha を 合流／入れない に分ける。「合流の枝で push 待ち」の物は、その合流の枝（tmp-merge-*）の試験と tsc の後に push。ほかの合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
     kb: ["4a34cb19", "c6a9eb08"],
     judge: (f) => mergeWaitVerdict(f.mergeWait, f.nowMs),
+  },
+  {
+    // 2026-12-24 W2（統括役の頼み）: 12/23 の晩は係の関所が cmd の依頼を数えずに「入る」と言い続けた（上の examNightCostVerdict の注）
+    id: "exam_night_cost_cap",
+    label: "晩の試験の実費が晩の上限（全員で $10・竹内さんの決め）を越えていない",
+    must: "前の晩と今晩の試験の実費（exam_cost_by_night＝係＋手元＋ほか・OpenAI の夜の2つ目の目は除く）が EXAM_NIGHT_CAP_USD（既定 $10）以下",
+    owner: "統括役",
+    next: "越えた晩の名札ごとの上位を scripts/audit-exam-cost-daily.ts --nights=2 で見る。係（main）なら関所が数えていない依頼の形（cmd の --cap-usd・夜の基準）を exam-cost-gate.nightJobOf に足す。手元（own）なら係を通さずに流した人に係の列（exam-conductor --add・--cap-usd 付き）で積み直してもらう。今晩が途中で越えたら、まだ流れていない依頼を withdrawn へ",
+    judge: (f) => examNightCostVerdict(f.examNightCost, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

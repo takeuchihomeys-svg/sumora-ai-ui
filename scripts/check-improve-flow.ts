@@ -7,6 +7,7 @@
 //           晩の費用0の仕事の出力（night-out の最後の晩・終わりの番号と誤りの型）・.env.local の鍵の行の有無（値は読み出さない）・
 //           12/23 14時から（KB ec8cb2ad・c6a9eb08）: 台帳 work_items の building・testing・blocked の行・work_log の作業ごとの最後の行・作業員の最後の動き・
 //           quality_daily の日ごとの行の数（頭の数）と種類・cron_run_logs の名前ごとの新しい60回（名前は索引を1歩ずつ飛んで集め1日控える）。本文は読まない。
+//           12/24 W2: 前の晩と今晩の試験の実費（DB の関数 exam_cost_by_night の集計1本・名札ごとの行だけ）と係の results/night-oa-<晩>.json の usd。
 //           search_audit_causes（原因の鍵・状態・時刻だけ・260行ほど）・本番の GET /api/station-map（配っている行の source だけ数える・W2 12/23・KB 1c8fe0f8）・
 //           本番の口へ OPTIONS（関数の場所の X-Vercel-Id だけ・preferredRegion／vercel.json の functions.regions を書いた口・W2 12/23・#1481）と app の下のコード（段の読む所）・
 //           12/25 W2（KB 4a34cb19）: work_log の14日の commit_ref と、合流待ちの sha がある時だけ統括役の行（文は sha の近くの入れない決めを拾うだけ）・
@@ -20,7 +21,7 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, examNightKeyOf, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
 import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
 import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
 import { stationMapServable } from "../app/lib/station-miss-learn";
@@ -38,6 +39,8 @@ import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
 import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
 import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
+import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない）
+import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
@@ -256,6 +259,37 @@ export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs())
     for (const g of seen.values()) if (!g.pair) g.pair = examPairLabel(g.label, names);
     return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
   } catch { return null; }
+}
+
+/** exam_cost_by_night の行（晩・分け・名札・数・額）を晩ごとに足す（純・2026-12-24 W2）。nights の晩は行が無くても 0 で出す。
+ *  eyeUsd＝晩ごとの夜の2つ目の目（OpenAI）の額（別に数える・統括役の決め 12/10） */
+export function examNightCostFromRows(rows: ReadonlyArray<{ night: unknown; cat: unknown; usd: unknown }>, nights: readonly string[], eyeUsd: Readonly<Record<string, number>>, cap: number | null): NonNullable<FlowFacts["examNightCost"]> {
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return {
+    cap,
+    nights: nights.map((night) => {
+      const xs = rows.filter((r) => String(r.night ?? "").slice(0, 10) === night);
+      const sum = (c: "main" | "own" | "other") => r2(xs.filter((r) => (c === "other" ? r.cat !== "main" && r.cat !== "own" : r.cat === c)).reduce((s, r) => s + (Number(r.usd) || 0), 0));
+      const main = sum("main"), own = sum("own"), other = sum("other");
+      return { night, main, own, other, total: r2(main + own + other), openaiEyeUsd: r2(Math.max(0, eyeUsd[night] ?? 0)) };
+    }),
+  };
+}
+/** 前の晩と今晩の試験の実費（DB の関数 exam_cost_by_night の集計1本・0.5秒ほど＝軽い読み）と夜の2つ目の目の額（係の結果のファイル）。読めなければ null */
+export async function examNightCostFacts(sb: SupabaseClient, nowMs: number, resultsDir = join(examCacheRoot(), "exam-queue", "results")): Promise<FlowFacts["examNightCost"]> {
+  const cur = examNightKeyOf(nowMs), prev = examNightKeyOf(nowMs - D);
+  const { data, error } = await sb.rpc("exam_cost_by_night", { p_from: prev, p_to: cur });
+  if (error) return null;
+  const eye: Record<string, number> = {};
+  for (const night of [prev, cur]) {
+    try {
+      const p = join(resultsDir, `night-oa-${night}.json`);
+      if (!existsSync(p)) continue;
+      const v = Number(String((JSON.parse(readFileSync(p, "utf8")) as { usd?: unknown }).usd ?? "").replace(/[^0-9.]/g, ""));
+      if (Number.isFinite(v)) eye[night] = v;
+    } catch { /* 読めなければ引かない（赤に寄る側） */ }
+  }
+  return examNightCostFromRows((data ?? []) as Array<{ night: unknown; cat: unknown; usd: unknown }>, [prev, cur], eye, nightCapUsd());
 }
 
 /** ブレインが見送る状態（unfollowed／blocked）で、7日以内のお客様の発言をブレインが読んでいない会話（見送る会話は数十なので軽い読み2本）。
@@ -664,7 +698,7 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   const noCtx = over ? noCtxOfTable(over, root, files) : null;
   // 2026-12-23 統括役の頼み②: 口だけ（gated_entry）は本番ログの印（memory/switch_no_ctx_seen.json・48時間まで）で分ける
   const noCtxSeen = readNoCtxSeen(root, Date.now());
-  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen };
+  return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen, extPlacement: readExtensionApiPlacement(root) };
 }
 
 // ── 試験の考え方の7つの原則の事実（2026-12-24 作業員W2 #1628・正本 scripts/lib/exam-thinking-canon.ts）────────────────
@@ -826,7 +860,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
-  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove] = await Promise.all([
+  const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove, examNightCost] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
     ownerPointerFacts(sb, nowMs).catch(() => null),
@@ -836,6 +870,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronFacts(sb, nowMs).catch(() => null),
     droppedFacts(sb, nowMs).catch(() => null),
     selfImproveFacts(sb).catch(() => null),
+    examNightCostFacts(sb, nowMs).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
@@ -910,6 +945,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
     coreRows, // 2026-12-25 作業員W2（#473）: 毎朝の自己改善の芯の物差しの行
     mergeWait, // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち
+    examNightCost,
     selfImprove,
     selfImproveSections,
     nightDbReads,

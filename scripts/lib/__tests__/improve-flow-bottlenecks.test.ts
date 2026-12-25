@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
 import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
@@ -23,7 +23,7 @@ import { ownerRequestFactOf } from "../owner-request-managed"; // 12/25 W1（#17
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
-import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup } from "../improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
 // 2026-12-24 作業員W2（#1628）: 試験の考え方の7つの原則の行（正本 exam-thinking-canon.ts）も、事実がそろえば緑。数の元がまだ無い原則（⑦ 型の帳面 #1601）だけは赤のまま＝わざと
 // 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
@@ -109,6 +109,7 @@ const green: FlowFacts = {
   coreRows: { days: coreDays("2026-12-23", [63, 60, 58, 61, 0, 0, 0, 0]), latestNames: ["core:a", "core:b"], prevNames: ["core:a", "core:b"] },
   // 12/25 W2（KB 4a34cb19）: 報告した sha 3 のうち main に2・待ち1（2時間前＝線の内）。行の試験は merge-wait.test.ts
   mergeWait: { mainHead: "6ca1fb62f", reports: 3, inMain: 2, sameSubject: 0, absorbed: 0, wip: 0, missing: 0, declined: [], waiting: [{ sha: "e463e61b0", actor: "作業員W2", at: new Date(NOW - 2 * 3_600_000).toISOString() }] },
+  examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 0.63, own: 0, other: 0, total: 0.63, openaiEyeUsd: 0.5 }, { night: "2026-12-22", main: 0, own: 0, other: 0.05, total: 0.05, openaiEyeUsd: 0 }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -649,6 +650,20 @@ t("点検の台本の cron の読みは --only の回を読む所で外す（cro
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('.is("result_json->>only", null).order("started_at", { ascending: false }).limit(60)') && src.includes("const runs = cronRunsOf("));
 });
+// ── 2026-12-24 W2: 晩の試験の実費が晩の上限を越えていない（exam_night_cost_cap・KB 9e0ef8e5）──
+t("晩の鍵は JST の12時で切る（11:59 は前の日の晩・12:00 から今日の晩）", () => { assert.equal(examNightKeyOf(Date.parse("2026-12-24T02:59:59Z")), "2026-12-23"); assert.equal(examNightKeyOf(Date.parse("2026-12-24T03:00:00Z")), "2026-12-24"); });
+t("前の晩が $13.58（12/23 の晩の形・作り物の値）＝赤", () => { const r = st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 1.08, own: 12.47, other: 0.03, total: 13.58, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap"); assert.equal(r.state, "bad"); assert.ok(r.why.includes("12-21 の晩 $13.58") && r.why.includes("手元 $12.47") && r.why.includes("$10.00"), r.why); });
+t("今晩が途中で越えた＝赤（朝まで待たない）", () => assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-22", main: 10.5, own: 0, other: 0, total: 10.5, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"));
+t("OpenAI の夜の2つ目の目は引く（12/10 の決め・別に数える）", () => { const n = { night: "2026-12-21", main: 10.4, own: 0, other: 0, total: 10.4, openaiEyeUsd: 0.6 }; assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [n] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ ...n, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "bad"); });
+t("上限ちょうどは緑・2晩より前の晩は見ない", () => { assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 10, own: 0, other: 0, total: 10, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); assert.equal(st({ ...green, examNightCost: { cap: 10, nights: [{ night: "2026-12-20", main: 30, own: 0, other: 0, total: 30, openaiEyeUsd: 0 }] } }, "exam_night_cost_cap").state, "ok"); });
+t("読めない＝？・上限 off＝緑", () => { assert.equal(examNightCostVerdict(null, NOW).state, "unknown"); assert.equal(examNightCostVerdict({ cap: null, nights: [{ night: "2026-12-21", main: 99, own: 0, other: 0, total: 99, openaiEyeUsd: 0 }] }, NOW).state, "ok"); });
+t("集計の行を晩ごとに足す（分けの無い行は「ほか」・行の無い晩は0）", () => {
+  const c = examNightCostFromRows([{ night: "2026-12-23", cat: "main", usd: 1.076 }, { night: "2026-12-23", cat: "own", usd: "1.854" }, { night: "2026-12-23", cat: "own", usd: 1.834 }, { night: "2026-12-23", cat: "other", usd: 0.032 }, { night: "2026-12-23T00:00:00", cat: null, usd: 0.01 }], ["2026-12-22", "2026-12-23"], { "2026-12-23": 0.428 }, 10);
+  assert.deepEqual(c.nights[0], { night: "2026-12-22", main: 0, own: 0, other: 0, total: 0, openaiEyeUsd: 0 });
+  assert.deepEqual(c.nights[1], { night: "2026-12-23", main: 1.08, own: 3.69, other: 0.04, total: 4.81, openaiEyeUsd: 0.43 });
+  assert.equal(c.cap, 10);
+});
+t("点検の台本は exam_cost_by_night を前の晩と今晩で1本だけ読む", () => { const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8"); assert.ok(src.includes('sb.rpc("exam_cost_by_night", { p_from: prev, p_to: cur })') && src.includes("examNightCostFacts(sb, nowMs).catch(() => null)") && src.includes("    examNightCost,")); });
 // 12/24 W2（#1625・統括役「W2 の行は最後に」）: 節が黙って落ち続ける（12/12・12/22・12/23 の1枚は「### API の使用額」の節が無かった）
 t("毎朝の自己改善の節: 新しい2回とも落ちた節があれば赤・1回だけなら緑・残した回が足りなければ ？", () => {
   const two = [{ at: "2026-12-23T21:30:00Z", fails: ["API の使用額を読めない"] }, { at: "2026-12-22T21:30:00Z", fails: ["API の使用額を読めない", "晩の空き枠を出せない"] }];
