@@ -5706,6 +5706,15 @@ CREATE INDEX IF NOT EXISTS conductor_turn_vectors_aix_idx ON conductor_turn_vect
 COMMENT ON COLUMN conductor_turn_vectors.route_node IS '申込までの地図の駅（RouteNodeId）・バックデータ（#1764）';
 COMMENT ON COLUMN conductor_turn_vectors.staff_at_hand IS 'その番の時点のスタッフの手元の印（物件ピックアップの完了・見積の記録・物件確認の結果・電話の結果 など）';
 COMMENT ON COLUMN conductor_turn_vectors.outcome_stage IS 'この番の後の結末（viewing_set|viewed|applied|won|lost|stalled|open）';
+-- 2026-12-26 統括役（竹内さん 12/26 0時「状況把握…次の手を読まへんと…中長期的にどういった方向に向かっているのかっていうのを把握する能力っていうのを上げるためにも、必要な土台…欠けてる部分…強化する」・#1764・本番に流した: conductor_turn_vectors_backdata_grasp_direction_1226）:
+--   バックデータの番に「その時の把握」と「中長期の向き」を持たせる列。全部 NULL 可。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS grasp JSONB;             -- その番の時点の把握（brain_decision_logs.digest を読める名前にした物＋その時に分かっていた事実）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS direction TEXT;          -- 中長期の向き（前進｜足踏み｜後退｜止まりそう｜再開 など）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS direction_detail JSONB;  -- 向きの中身（直近の番の進みの変わり方・申込までの残り・入居の期限までの日数・その時の行き先の見込み）
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_direction_idx ON conductor_turn_vectors (direction, turn_at DESC);
+COMMENT ON COLUMN conductor_turn_vectors.grasp IS 'その番の時点の把握（brain_decision_logs.digest を読める名前にした物＋事実）・バックデータ（#1764）';
+COMMENT ON COLUMN conductor_turn_vectors.direction IS '中長期の向き（前進|足踏み|後退|止まりそう|再開 など）・バックデータ（#1764）';
+-- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_direction_idx; ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS grasp, DROP COLUMN IF EXISTS direction, DROP COLUMN IF EXISTS direction_detail;
 -- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_route_idx; DROP INDEX IF EXISTS conductor_turn_vectors_aix_idx;
 --   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS map_version, DROP COLUMN IF EXISTS route_node, DROP COLUMN IF EXISTS route_branch, DROP COLUMN IF EXISTS route_substate,
 --     DROP COLUMN IF EXISTS customer_kind, DROP COLUMN IF EXISTS aims, DROP COLUMN IF EXISTS staff_at_hand, DROP COLUMN IF EXISTS act_kind, DROP COLUMN IF EXISTS aix_type,
