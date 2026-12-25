@@ -95,6 +95,9 @@ async function main() {
   const msgsBy = new Map<string, BdMsg[]>(), dealsBy = new Map<string, BdDeal[]>(), evsBy = new Map<string, BdEvent[]>(), decBy = new Map<string, GraspDecision[]>();
   const pushEv = (c: string, e: BdEvent) => { if (!evsBy.has(c)) evsBy.set(c, []); evsBy.get(c)!.push(e); };
   const graspSelect = graspSelectOf();
+  // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（ParserError）＝string に広げ、行の型は overrideTypes で付ける（実行では this を返すだけ）
+  type DecRow = Record<string, unknown> & { id: string | number; conversation_id: string; created_at: string; analyzed_msg_ts: string | null };
+  const decSelect: string = `id, conversation_id, created_at, analyzed_msg_ts, ${graspSelect}`;
   let nMsg = 0, nEv = 0, nDec = 0;
   for (const cs of chunks(convIds, CHUNK)) {
     const ms = await fetchAllRows<{ id: string; conversation_id: string; sender: string; text: string | null; created_at: string }>((a, b) => sb.from("messages").select("id, conversation_id, sender, text, created_at").in("conversation_id", cs).order("created_at").order("id").range(a, b), { label: "messages" });
@@ -113,7 +116,7 @@ async function main() {
     const ax = await fetchAllRows<{ conversation_id: string; aix_type: string | null; created_at: string | null; sent_at: string | null }>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at, sent_at").in("conversation_id", cs).order("created_at").range(a, b), { label: "aix_usage_logs" });
     for (const r of ax) { pushEv(r.conversation_id, { s: "aix", ty: r.aix_type ?? null, st: r.sent_at ? "sent" : "unsent", t0: msOf(r.created_at), t1: msOf(r.sent_at), due: null, n: null }); nEv++; }
     // その時の把握（#1769）: 判断の記録は grasp に入れる欄だけ取る（digest が null の行は取らない）。文の欄（q・prop・timeline・concern）は数・有る無し・話題の札にしてから捨てる
-    const bd = await fetchAllRows<Record<string, unknown> & { id: string | number; conversation_id: string; created_at: string; analyzed_msg_ts: string | null }>((a, b) => sb.from("brain_decision_logs").select(`id, conversation_id, created_at, analyzed_msg_ts, ${graspSelect}`).in("conversation_id", cs).not("digest", "is", null).order("created_at").order("id").range(a, b), { label: "brain_decision_logs" });
+    const bd = await fetchAllRows<DecRow>((a, b) => sb.from("brain_decision_logs").select(decSelect).in("conversation_id", cs).not("digest", "is", null).order("created_at").order("id").range(a, b).overrideTypes<DecRow[], { merge: false }>(), { label: "brain_decision_logs" });
     for (const d of bd) {
       const at = msOf(d.created_at); if (at === null) continue;
       if (!decBy.has(d.conversation_id)) decBy.set(d.conversation_id, []);

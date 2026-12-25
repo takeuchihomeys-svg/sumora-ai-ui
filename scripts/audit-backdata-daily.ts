@@ -25,7 +25,9 @@ async function main() {
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
 
   const cols = ["source_key", "conversation_id", "turn_at", "stage", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
-  const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select([...new Set(cols)].join(", ")).order("source_key").range(a, b), { label: "conductor_turn_vectors" });
+  // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（GenericStringError）＝行の型は overrideTypes で付ける（実行では this を返すだけ）
+  const selectCols: string = [...new Set(cols)].join(", ");
+  const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<CheckRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
   const convs = [...new Set(rows.map((r) => r.conversation_id))];
   const deals = new Map<string, BdDeal[]>();
   for (let i = 0; i < convs.length; i += 50) {
