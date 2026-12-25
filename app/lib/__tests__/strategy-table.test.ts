@@ -109,7 +109,7 @@ const aixIndex: StrategyAixIndex = {
     const spec = JSON.parse(readFileSync(specPath, "utf8")) as { type?: string }[];
     for (const ty of STRATEGY_GUARD_EXAM_TYPES) t(`守りの型「${ty}」が spec にある`, spec.some((p) => p.type === ty));
   }
-  t("作ったまま off は 12/25 の30件を全部、割り当てか外すにした", STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 30);
+  t("作ったまま off は 12/25 の30件と 12/26 の #1764（バックデータの表）を全部、割り当てか外すにした", STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 31);
   t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^EXAM_|^REPLY_MATCH/.test(e.sw)));
   const rows: BuiltOffRow[] = [
     { id: 617, stage: "built_off", switch_name: "APPLY_ROUTE_NEXT_BY_TURN", area: "ブレイン", title: "地図の次の一手" },
