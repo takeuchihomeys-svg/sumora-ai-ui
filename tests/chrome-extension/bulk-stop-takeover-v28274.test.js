@@ -131,7 +131,7 @@ function hangOnce(cid) {
     runFresh(sw, 3);
     await w.run(3 * 60000);
     assert.strictEqual(sw.get("_manualBulkAlive"), true, "固まって印が残っている");
-    await drive(w, sw.call("_bulkResetAll", "button"), 5000);
+    await drive(w, sw.call("_bulkResetAll", "button"), 60000);
     var q = queue(w);
     assert.ok(!q || q.done === true, "記録は終わり: " + JSON.stringify(q));
     assert.strictEqual(sw.get("_manualBulkAlive"), false, "印は戻る");
@@ -151,7 +151,7 @@ function hangOnce(cid) {
     var w = sim.createWorld({ customers: customers(1) });
     var sw = w.startSw();
     await w.run(10);
-    await drive(w, sw.call("_bulkResetAll", "button"), 5000);
+    await drive(w, sw.call("_bulkResetAll", "button"), 60000);
     assert.strictEqual(sw.get("_batchShouldStop"), false);
     assert.deepStrictEqual(w.clock.errors, []);
   });

@@ -17,7 +17,7 @@ import { pointersForExam } from "../app/lib/owner-pointers-server";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 import { runChecks, gapRowsOf } from "./owner-feedback-check";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
-import { checkLinkage } from "./check-linkage";
+import { checkLinkage, linkWeakLedgerItems } from "./check-linkage";
 import { loadLinkStatus } from "./audit-conductor-duty";
 import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { CONDUCTOR_DUTY, conductorDutyOf, conductorDutySummary, conductorDutyGapsToAdd, dutyGapLinks, dutyDoneCount, dutyChanges, type DutyLedgerItem } from "./lib/conductor-duty";
@@ -60,6 +60,7 @@ import { isHoleReachDay, holesNotReached, holesMaxNew, type HoleRow } from "./li
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { brainLossBlock } from "./lib/brain-loss-block"; // 2026-12-10 作業員D: ブレインの手が文で消える型の上位5（読むだけ）
 import { aixRootBlock } from "./lib/aix-root-block"; // 2026-12-10 作業員D: AIX のボタン・ピッカー 竹内さんの押した物 vs ブレインの予測（読むだけ・KB 8f01c623）
+import { linkBreakBlock } from "./lib/link-break-metrics"; // 2026-12-25 作業員W1（#1719）: 切れ目の物差し（つなぎ別・ブレイン→文／ブレイン→AIX・読むだけ）
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -167,6 +168,15 @@ async function main() {
   }
   const doPolicy = !only || only === "policy", doMetrics = !only || only === "metrics", doChecks = !only, doCandidates = !only || only === "candidates", doCore = !only || only === "core";
   const lines: string[] = [`# 自己改善の統括 毎朝の1枚（${day} の分・${new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ")} JST に作った・LLM なし）`, ""];
+  // 2026-12-24 作業員W2（台帳 #1625・統括役 12/24「self-improve の節が catch→console.warn で黙って落ちる」・KB 9e0ef8e5 の手順4）:
+  //   console.warn だけで落ちていた節（7か所）は、その場に「- 名前: 失敗（…）」の1行を出す（ほかの節が catch で出す形と同じ）。落ちた節の名前は終わりに
+  //   行から拾い（scripts/lib/stall-detectors.ts の sectionFailsOfLines）、その回の記録（cron_run_logs の result_json.sectionFails・quality_daily の
+  //   self_improve:section_fail）に残す。2回続けて落ちた節は流れの点検（improve-flow-bottlenecks の self_improve_sections）が赤にする
+  const sectionFail = (name: string, e: unknown) => {
+    const msg = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 120);
+    console.warn(`[self-improve] ${name}: ${msg}`);
+    lines.push(`- ${name}: 失敗（${msg}）`);
+  };
   // 2026-11-30 作業員L（竹内さん 11/30「完全に強化されるようになるまで」・統括役の頼み）: 完成度の1行を一番上に（晩の audit-completeness の completeness.json・36時間の内だけ）
   //   2026-11-30 統括役の頼み（15:57）: 晩の置き場から作る行は morning-cache-lines に1つにまとめた（一番上＝完成度・今日いちばん弱い所 上位3／本文＝下の方の1か所）
   const cacheLines = await (async () => { try { const [{ examCacheRoot }, { morningCacheLines }] = await Promise.all([import("./lib/llm-cassette"), import("./lib/morning-cache-lines")]); return morningCacheLines(examCacheRoot()); } catch { return { top: [] as string[], body: [] as string[] }; } })();
@@ -231,12 +241,32 @@ async function main() {
     const f = (q: number | null) => (v == null || q == null ? "—" : `${v - q >= 0 ? "+" : ""}${Math.round((v - q) * 10) / 10}`);
     return `前の日 ${f(x)}・前の週 ${f(y)}`;
   };
+  // 2026-12-24 作業員W1（竹内さんの決め owner_questions e63bb2f8・台帳 #1634／#1600・PDCA の C＝確かめ KB d746ec63）: 返信の完成の目安＝直近4週間（主の日まで28日）の
+  //   竹内さんとの一致（reply_match scope=takeuchi）を番の数で重みづけ。主の日は今の回の数・前の27日は quality_daily の日ごとの行（読むのは28行まで・顧客の文は読まない）。
+  //   30番未満は「番が少ない」と添えて判定しない。2週間の窓は ±9点揺れるので使わない（14日の owner_model の行はそのまま）。純関数は scripts/lib/owner-model-metrics.ts
+  let completionLine = "";
+  let completionQd: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; detail: Record<string, unknown> }> = [];
+  if (doMetrics) {
+    try {
+      const om = await import("./lib/owner-model-metrics");
+      const { data: rm, error: rmErr } = await sb.from("quality_daily").select("day,value,n").eq("metric", "reply_match").eq("scope", "takeuchi")
+        .gte("day", om.replyCompletionFrom(day)).lt("day", day).order("day", { ascending: false }).range(0, 99);
+      if (rmErr) throw new Error(rmErr.message);
+      const c = om.replyCompletionOf([{ day, value: mTk.match, n: mTk.n }, ...((rm ?? []) as Array<{ day: string; value: number | string | null; n: number | string | null }>)], day);
+      completionLine = om.replyCompletionLine(c);
+      completionQd = [{ day, metric: "reply_match_28d", scope: "takeuchi", value: c.rate, n: c.n,
+        detail: { se: c.se, state: c.state, days: c.days, hit: c.hit, from: c.from, gap_pt: c.gapPt, target_pct: om.COMPLETION_TARGET_PCT, min_n: om.COMPLETION_MIN_N, pdca: "C" } }];
+    } catch (e) { completionLine = `- 返信の完成の目安（直近4週間・C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`; }
+  }
   if (doMetrics) lines.push("## 2. 外れ", `### 本番の物差し（主: ${day}・${mainLag === 2 ? "判定がそろった日" : `前の日・判定 ${mainCover ? `${mainCover.judged}/${mainCover.n}番（残り ${mainCover.n - mainCover.judged} は窓が開いている）` : "—"}`}）${evalNote}`,
     `- 返信の一致（竹内さんの番）: ${mTk.match ?? "—"}%（${mTk.n}番）｜${diff(mTk.match, "reply_match", "takeuchi")}`,
+    ...(completionLine ? [completionLine] : []),
     `- 返信の一致（全体）: ${mAll.match ?? "—"}%（${mAll.n}番）｜${diff(mAll.match, "reply_match", "all")}`,
     `- AIX の最初の一手の一致（竹内さんの番・audit-aix-first-move と同じ数え方）: ${mMain.firstTk.rate ?? "—"}%（${mMain.firstTk.n}番・ブレインは返信 ${mMain.firstTk.reply}・別の AIX ${mMain.firstTk.other}）｜${diff(mMain.firstTk.rate, "aix_first_match", "takeuchi")}`,
     `- AIX の最初の一手の一致（全体）: ${mMain.firstAll.rate ?? "—"}%（${mMain.firstAll.n}番）｜${diff(mMain.firstAll.rate, "aix_first_match", "all")}`,
     ...(mPre ? [`- ${preLabel}: 返信の一致 竹内さん ${mPre.takeuchi.match ?? "—"}%（${mPre.takeuchi.n}番）・全体 ${mPre.all.match ?? "—"}%（${mPre.all.n}番）／AIX の最初の一手 竹内さん ${mPre.firstTk.rate ?? "—"}%（${mPre.firstTk.n}番）`] : []));
+  // 2026-12-24 作業員W1（#1600）: 竹内さんの考えの当たり（C 確かめ・14日）の1行を入れる場所＝本番の物差しの終わり（組の本当の一致が出た後に、下の owner_model の所で入れる）
+  const ownerModelAt = lines.length;
 
   // 2 外れ: 重点の型の点検（軽い物だけ・unread は1日）
   const kinds = focus.kinds.map((x) => x.k as PointerKind);
@@ -263,7 +293,7 @@ async function main() {
   const mapQd: QdOut[] = []; // 芯 ⑤ 数ごとの地図（map:* / forecast:*・detail 付きで別に書く）
   // 2026-11-29 作業員L（統括役の決め）: 数え方の変わり目の印（scripts/lib/count-change-marks.ts・3日の内）
   { const cc = countChangeMorningLine(jstDay(now)); if (cc) lines.push(cc); }
-  // 2026-12-10 作業員L2代目（統括役・KB 944f1baa の「なぜ見つからなかったか」の一番の穴）: 影（机・最終の点検の門）が赤なのにそのまま出した数（記録だけ）
+  // 2026-12-10 作業員L2代目（統括役・KB 944f1baa→34c4e0e6 の「なぜ見つからなかったか」の一番の穴）: 影（机・最終の点検の門）が赤なのにそのまま出した数（記録だけ）
   // 2026-12-11 作業員F（竹内さん 12/11 昼「何でこれ読みとるの弱いのか…細部にこだわって強化する」）: 条件の読み残しの言い方 上位10と人数（記録だけ・COND_UNREAD_DAILY）
   try { const { stagedOn, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (stagedOn("COND_UNREAD_DAILY", process.env, SO)) { const cu = await import("./lib/cond-unread-daily"); lines.push((await cu.runCondUnread(sb as never, { days: 7, write: process.argv.includes("--write"), day: jstDay(now) })).line); } } catch (e) { lines.push(`- 条件の読み残し: 失敗（${String(e).slice(0, 60)}）`); }
   // 2026-12-16 作業員W1（台帳 #815・KB 2ac1b4b9・3eb5ed5b）: スタッフが足した一言の型（書き直しを除いた番で足した／消した割合・過半数の型の数・記録だけ・STAFF_ADDED_PHRASES_MORNING 既定 off）
@@ -289,6 +319,9 @@ async function main() {
   try { const { stagedOn: so, STAGE_OFF: SO } = await import("../app/lib/switch-stage"); if (so("EXAM_QUALITY_METRICS", process.env, SO)) { const { runExamQuality } = await import("./audit-exam-quality"); const eq = await runExamQuality({}); if (eq.line) lines.push(eq.line); } } catch { /* 晩の仕事がまだ・off */ }
   // 2026-12-12 作業員R3（統括役の頼み・狙いの問題の null が何晩も「比べた問題が少ない」で流れた）: 明けた晩の試験の null の回数と網の止まり・当たった語／網でない理由（2割超えで 🔴・EXAM_NULL_WATCH=off で止まる）
   try { const nw = await import("./lib/exam-null-watch"); if (nw.examNullWatchOn()) { const { nightKeyOf } = await import("./lib/exam-night-jobs"); const h = new Date(Date.now() + 9 * 3_600_000).getUTCHours(); const night = h >= 12 ? nightKeyOf(Date.now() - 24 * 3_600_000) : nightKeyOf(Date.now()); lines.push(nw.runExamNullWatch(join(examCacheRootTm(), "exam-queue", "results"), night).line); } } catch (e) { lines.push(`- 試験の null: 読めない（${String(e).slice(0, 60)}）`); }
+  // 2026-12-24 夜 作業員W1（台帳 #1649・竹内さんの決め be7569b1・統括役「竹内さんの問題での通り具合は、別の読む台本（結果＋札 → quality_daily と朝の報告の1行）で」）: 本物の外れの表の夜の比べを
+  //   書き手の札で分けた1行（C 確かめ・竹内さん本人の札の問題だけで main → 全部 on・従業員と分からないは作り直し待ちの数だけ）。ファイルだけ読む・--write の時だけ quality_daily exam_owner_pass:*
+  try { const { runExamOwnerPass } = await import("./exam-owner-pass"); lines.push((await runExamOwnerPass({ sb: sb as never, write: process.argv.includes("--write"), quiet: true })).line); } catch (e) { lines.push(`- 試験の竹内さんの問題: 読めない（${String(e).slice(0, 60)}）`); }
   // 2026-12-15 作業員W2（統括役・試験の網の null の根）: AIX の担当の札が審査の事情の網に当たり、取り除く表に無い行（週1の作り直しで黙って外れた時に 🔴・記録だけ・DESK_CARD_SCREENING_MORNING=off で止まる）
   try { const dw = await import("../app/lib/desk-card-screening-watch"); if (dw.deskCardScreeningMorningOn()) { const { data, error } = await sb.from("aix_desk_cards").select("key, card_text, generated_at"); if (error) throw new Error(error.message); const rows = (data ?? []) as Array<{ key: string; card_text: string | null; generated_at: string | null }>; lines.push(dw.deskCardScreeningMorningLine(dw.deskCardScreeningSummary(dw.deskCardScreeningHits(rows.map((r) => ({ key: r.key, text: r.card_text })))), { cards: rows.length, generatedAt: rows.map((r) => r.generated_at ?? "").sort().pop() ?? null })); } } catch (e) { lines.push(`- 札の審査の事情の網: 読めない（${String(e).slice(0, 60)}）`); }
   // 2026-12-15 作業員W2（統括役 12/10・台帳 #1085: was_edited は1字でも違えば「直した」）: AIX の直しの大きさ（近さ・ずれの型）をボタン×ピッカーごとに（14日・竹内さんの送信とスタッフ全員の2行・記録だけ・AIX_EDIT_SIZE_MORNING 既定 off）
@@ -307,8 +340,10 @@ async function main() {
       // 2026-11-28 作業員L（#858）: core:linkage の分母から親が off（on 待ち）の行を外した（この日から % の線が上がる・数え方の変わり目）。on 待ちの数は core:on_wait
       coreRows.push({ metric: "core:linkage", value: cl.score, n: cl.measured }, { metric: "core:no_denominator", value: cl.noDenominator.length, n: cl.measured + cl.noDenominator.length }, { metric: "core:on_wait", value: cl.onWait.length, n: cl.measured + cl.onWait.length });
       if (cl.noDenominator.length) { lines.push(`### 芯: 記録に残らない（分母が無い・地図の行 ${cl.noDenominator.length}）`, ...cl.noDenominator.slice(0, 8).map((x) => `- ${x.id}｜${currentOwnerOf(x.owner, x.id)}｜${x.why.slice(0, 70)}`)); for (const x of cl.noDenominator.slice(0, 3)) coreFix.push(`記録に残らない（分母が無い）: ${x.id} → ${currentOwnerOf(x.owner, x.id)}`); }
-      lines.push(`### 芯: 連携が弱い（地図のつながり ${cl.score ?? "—"}%＝${cl.connected}/${cl.measured}・弱い所 ${cl.weak.length}・on 待ち ${cl.onWait.length}）`, ...cl.weak.slice(0, 8).map((w) => `- ${w.kind === "not_delivered" ? "届いていない" : "使われていない"}｜${w.label}｜${w.rate ?? "—"}%｜${currentOwnerOf(w.owner, w.id)}｜${w.why.slice(0, 70)}`));
+      lines.push(`### 芯: 連携が弱い（地図のつながり ${cl.score ?? "—"}%＝${cl.connected}/${cl.measured}・弱い所 ${cl.weak.length}・on 待ち ${cl.onWait.length}・数が少ない ${cl.few.length}）`, ...cl.weak.slice(0, 8).map((w) => `- ${w.kind === "not_delivered" ? "届いていない" : "使われていない"}｜${w.label}｜${w.rate ?? "—"}%｜${currentOwnerOf(w.owner, w.id)}｜${w.why.slice(0, 70)}`));
       for (const w of cl.weak.slice(0, 5)) coreFix.push(`連携が弱い: ${w.label}（${w.kind === "not_delivered" ? "届いていない" : "使われていない"}・${w.rate ?? "—"}%）→ ${currentOwnerOf(w.owner, w.id)}`);
+      // 2026-12-25 作業員W2（#992 ④・統括役の決め）: 地図の「届いていない」行を台帳へ（1つの題に1行・開いている行の題にその id があればその題に重ねる・--write の時だけ書く）
+      try { const { data: openLk } = await sb.from("work_items").select("title").like("title", "%連携%").not("stage", "in", "(done,dropped)").limit(300); ledger.push(...linkWeakLedgerItems(cl.weak, ((openLk ?? []) as Array<{ title: string }>).map((x) => x.title), currentOwnerOf)); } catch (e) { lines.push(`- 連携の台帳の入口: 失敗（${String(e).slice(0, 60)}）`); }
     }
     // 2026-11-23 作業員A（竹内さん 11/23・P0・#662「統括は全部管理して細かく細分化して反映できるように」）: 統括の受け持ち（土台ごとに 持つ／使う／反映）。
     //   段の状態は連携の地図の見張りの最新（無ければ今回す）。欠けのある土台は台帳へ（同じ土台の行が開いていれば足さない・--write の時だけ）
@@ -375,6 +410,8 @@ async function main() {
     } catch (e) { lines.push(`- 統括の受け持ち: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
     // 2026-11-24 作業員A（統括役の決め・新しい cron は作らない）: 今どこの読み違い（判断の駅×その後の一手・7日・軽い読み）をここで数えて quality_daily に（--write の時だけ書く）
     try { const { runMisreadMove } = await import("./audit-route-misread-move"); await runMisreadMove({ sb: sb as never, days: 7, write: process.argv.includes("--write"), quiet: true }); } catch (e) { lines.push(`- 今どこの読み違いの数え: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-12-25 作業員W2（統括役の決め (a)「判断書でもこの数を毎日見て、減るかを物差しに」）: 統括の判断書の記録の数と、物差し（竹内さんの手と地図の位置の不一致・今どこの読み違い）を1行（上の数えの後に読む・CONDUCTOR_DECISION_RECORD=off で出さない）
+    try { const cdl = await import("./lib/conductor-decision-load"); if (cdl.on()) lines.push(await cdl.conductorDecisionMorningLineLoad(sb as never)); } catch (e) { lines.push(`- 統括の判断書: 失敗（${String(e).slice(0, 60)}）`); }
     // 2026-12-23 作業員W2（台帳 #1481・竹内さん「土台整えて改善」「質が悪くなったら一番あかん」）: 拡張の判定のサーバーの秒（ext:judge_srv_ms）と近い番の意見の時間切れ（brain:material_timeout:near_opinion）を主の日で数えて quality_daily に（--write の時だけ書く・昼は読まない・audit-ext-speed-daily）
     try { const { runExtSpeedDaily } = await import("./audit-ext-speed-daily"); const es = await runExtSpeedDaily({ sb: sb as never, day, write: process.argv.includes("--write"), quiet: true }); lines.push(es.line); } catch (e) { lines.push(`- 拡張の重さ・材料の時間切れの数え: 失敗（${String(e).slice(0, 60)}・作業員W2）`); }
     // 2026-11-25 作業員A（台帳 #687・竹内さん「今どこかちゃんと把握して申込に向かって進んでいるのか・地図を細分化して強化」）: 駅ごとの物差しと一番弱い駅（軽い読み・
@@ -439,6 +476,7 @@ async function main() {
     //   ブレインの読み・手が文で消える型の上位5（読むだけ・数えは夜の scripts/audit-brain-direction-loss.ts＝D の brain_dir_loss と F の root-cause-diff＝root_layer:*）。
     //   直近30日と全期間（遡りの印）・前日比・実例・台帳の状態（材料に下げる案あり／試験待ち／段上げ済み）・どちらの台帳にも無い鍵は「台帳の行の案」
     if (qHealth) lines.push(qHealth.line);
+    try { lines.push(...(await linkBreakBlock(sb as never))); } catch (e) { lines.push(`- 切れ目の物差し（つなぎ別）: 読めない（${String(e).slice(0, 60)}・作業員W1）`); }
     try { lines.push(...(await brainLossBlock(sb as never))); } catch (e) { lines.push(`- ブレインの手が文で消える型: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
     try { lines.push(...(await aixRootBlock(sb as never))); } catch (e) { lines.push(`- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
     // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
@@ -576,6 +614,16 @@ async function main() {
           // 12/11 作業員D（統括役の頼み a・b）: 止めたまま3日超（★＝決めの向きが off かも を除く）・一部だけ（pct）
           { metric: "core:decision_off_days_gt3", value: dr.offDaysGt3, n: dr.byStatus.built_off }, { metric: "core:decision_partial", value: dr.byStatus.partial, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
+        // 2026-12-24 作業員W1（台帳 #1636 ③・統括役の頼み・C 確かめ）: 決めの木の親6本ごとに 本番に入った／作ったまま off／作っていない（上の分けを根で数える）。
+        //   読むのは木の線（id・親・段・現行の4列・約4回）だけ。quality_daily core:decision_tree:<A〜F|outside>＝入っていない数（作ったまま off＋作っていない＋作りかけ）・n＝決めの数
+        try {
+          const { loadTreeLinks } = await import("./lib/kb-tree-attach-server");
+          const tm = await import("../app/lib/kb-tree-attach");
+          const { byId } = await loadTreeLinks(sb as never);
+          const tc = tm.treeDecisionCounts(dr.verdicts ?? [], byId);
+          lines.push(...tm.treeDecisionLines(tc));
+          coreRows.push(...tc.map((c) => ({ metric: `core:decision_tree:${c.root ? (tm.KB_TREE_ROOTS.find((r) => r.id === c.root)?.key ?? c.root.slice(0, 8)) : "outside"}`, value: c.built_off + c.not_built + c.in_ledger, n: c.n })));
+        } catch (e) { lines.push(`- 決めの木の親ごとの入り方（C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
         for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
         coreFix.push(...offFixTop(dr, 3));
       }
@@ -657,8 +705,9 @@ async function main() {
       let afLines: string[] = [];
       if ((process.env.AUTO_FORECAST ?? "on").toLowerCase() !== "off") {
         try {
-          const [{ applyAutoForecasts }, { MARK_EXEMPT }, { writerMarkTable }] = await Promise.all([import("./lib/auto-forecast"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need")]);
-          afLines = (await applyAutoForecasts(sb as never, { write: flag("write"), now, exempt: MARK_EXEMPT, writer: writerMarkTable() })).lines;
+          const [{ applyAutoForecasts }, { MARK_EXEMPT }, { writerMarkTable }, { forecastWatchTurnsOn }] = await Promise.all([import("./lib/auto-forecast"), import("./audit-switch-marks"), import("./lib/exam-snapshot-need"), import("./lib/forecast-watch-turns")]);
+          // 2026-12-24 作業員W1（#1591・統括役の決め 3）: FORECAST_WATCH_TURNS（既定 all）が on なら、これからの自動の見込みは見張りの番（watch:match_7d）
+          afLines = (await applyAutoForecasts(sb as never, { write: flag("write"), now, exempt: MARK_EXEMPT, writer: writerMarkTable(), watchTurns: await forecastWatchTurnsOn().catch(() => false) })).lines;
         } catch (e) { afLines = [`- 見込みの自動: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`]; }
       }
       const mp = await mapDaily(sb, { now, write: flag("write"), night: isNightJst(now) }).catch((e) => { lines.push(`### 芯: 数ごとの地図（止まった: ${e instanceof Error ? e.message.slice(0, 120) : e}）`); return null; });
@@ -771,6 +820,26 @@ async function main() {
     if (dc) growthFix.push(`返信と AIX の組の一致が${dc === "down" ? "前の日より下がった" : "前の週から上がっていない"}（${cd.sameRate}%）→ 作業員A・台帳 #405・#32・#624`);
     lines.push(`- 組の外れ（14日・竹内さん本人の番 ${cd.n}）: AIX→返信の外れ ${cd.aixToReply}（${Object.entries(cd.aixToReplyByKind).map(([k, n]) => `${k} ${n}`).join("・") || "—"}）・返信→AIX の外れ ${cd.replyToAix}・2つ目の AIX の取りこぼし ${cd.secondAixMiss}｜会話 ${cd.examples.comboMiss.join(",") || "—"}`);
     lines.push(`- 要件の帳面（14日・竹内さん本人の番・記録なしを除く ${cd.ask.n}）: 合う ${cd.ask.合う率 ?? "—"}%・取りこぼし ${cd.ask.取りこぼし}・重ね ${cd.ask.重ね}・取り違え ${cd.ask.取り違え}・種類違い ${cd.ask.種類違い}｜外れの会話 ${cd.ask.misses.slice(0, 8).map((x) => `${x.conv}（${x.cls}）`).join(",") || "—"}（作業員M・台帳 #520）`);
+  }
+  // 2026-12-24 作業員W1（#1600・統括役の決め 12/24 17時台「物差し2本は2本とも・reply_match の所・朝の報告の 2. 外れ に1行・おすすめあり／なしを分ける」・PDCA の C＝確かめ KB d746ec63）:
+  //   ① owner_model:question_hit＝問いの予想（ai_verdict）の当たり ② owner_model:takeuchi_turn＝竹内さん本人の番の一手（組の本当の一致）・文（見張りの判定）・両方。どれも14日の窓・SE 付き。
+  //   読むのは問い（28日で数十行）と竹内さんの番の判定（14日で数十番）と前の窓の1行だけ・LLM なし（scripts/lib/owner-model-metrics.ts）。止める SELF_IMPROVE_OWNER_MODEL=off
+  let ownerModelQd: Array<{ day: string; metric: string; scope: string; value: number | null; n: number; detail: Record<string, unknown> }> = [];
+  if (doMetrics && (process.env.SELF_IMPROVE_OWNER_MODEL ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const om = await import("./lib/owner-model-metrics");
+      const w = om.ownerModelWindow(day), wp = { fromMs: w.fromMs - om.OWNER_MODEL_WINDOW_DAYS * 86_400_000, toMs: w.fromMs };
+      const qs = await om.readOwnerQuestions(sb as never, wp.fromMs, w.toMs);
+      const q = om.questionHitMetric(qs, w.fromMs, w.toMs), qPrev = om.questionHitMetric(qs, wp.fromMs, wp.toMs);
+      const turn = cd?.net?.judged ? om.takeuchiTurnMetric(cd.net.judged, await om.readTakeuchiTurnTexts(sb as never, w.fromMs, w.toMs)) : null;
+      // 前の14日の両方は、14日前の主の日（無ければその前の3日のうち新しい日）に書いた行（書き始めの2週間は無い＝—）
+      const prevDayMs = Date.parse(dayStart) - om.OWNER_MODEL_WINDOW_DAYS * 86_400_000;
+      const { data: tp } = await sb.from("quality_daily").select("value, n, detail").eq("metric", "owner_model:takeuchi_turn").eq("scope", "takeuchi")
+        .lte("day", jstDay(prevDayMs)).gte("day", jstDay(prevDayMs - 3 * 86_400_000)).order("day", { ascending: false }).limit(1);
+      const turnPrev = om.bothFromRow(((tp ?? []) as Array<{ value: number | string | null; n: number | null; detail: unknown }>)[0]);
+      lines.splice(ownerModelAt, 0, om.ownerModelLine({ q, qPrev, turn, turnPrev }));
+      ownerModelQd = om.ownerModelRows(day, q, turn);
+    } catch (e) { lines.splice(ownerModelAt, 0, `- 竹内さんの考えの当たり（C 確かめ・14日）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
   }
   // 物件オススメが売上サポ（AIX ツール）を通っているか（作業員K2 の audit-appeal-vs-codes・台帳 #479・竹内さん 11/21「ここもちゃんと自己改善のところにいれる」・前の1日・書き手 all）
   const av = doMetrics ? appealViaToolNow(1, (x) => existsSyncPU(x)) : null;
@@ -1008,12 +1077,18 @@ async function main() {
   if (only === "metrics" && growthFix.length) lines.push("### 直しの候補（伸びしろが下がった・上がらない）", ...growthFix.map((x) => `- ${x}`));
   if (Object.keys(ed.features).length) lines.push(`- ピックアップの直しの中身（竹内さん）: ${Object.entries(ed.features).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
 
-  // 2 外れ: 試験（前の24時間の exam_runs）
-  const { data: er } = await sb.from("exam_runs").select("label,cost_usd,summary").gte("created_at", new Date(now - 86_400_000).toISOString()).limit(300);
-  const runs = (er ?? []) as Array<{ label: string; cost_usd: number | null; summary: string | null }>;
+  // 2 外れ: 試験（前の24時間に走った exam_runs）
+  // 2026-12-24 作業員W2（台帳 #1625・統括役「この3つの物差しの書き手を直すか止めてください」）: 前は created_at の24時間で数え、12/23 は 12/15〜12/21 に走った回を
+  //   後から入れた分（70本・$21.28）まで足して exam_cost_usd を $29.05 と書いた（その24時間に走った回は $7.77）。走った時刻（ran_at・無ければ created_at）で数え、
+  //   型の確かめ（tsc・費用 $0）は本に数えない。追いつきで入れた回は別に出す。ここの額は回の記録の額（照らし）・正の額は下の「API の費用」の節（控えの差＝llm_usage_logs）
+  const erSince = new Date(now - 86_400_000).toISOString();
+  const { data: er } = await sb.from("exam_runs").select("label,cost_usd,summary,ran_at,created_at").or(`ran_at.gte.${erSince},created_at.gte.${erSince}`).limit(1000);
+  const { examRunsInWindow } = await import("../app/lib/spend-daily");
+  const erWin = examRunsInWindow((er ?? []) as Array<{ label: string; cost_usd: number | null; summary: string | null; ran_at: string | null; created_at: string | null }>, now - 86_400_000, now + 60_000);
+  const runs = erWin.runs;
   const worse = runs.filter((r) => /確かな悪化 [1-9]/.test(String(r.summary ?? "")));
-  const cost = Math.round(runs.reduce((a, r) => a + Number(r.cost_usd ?? 0), 0) * 100) / 100;
-  if (!only || doCandidates) lines.push("### 試験（前の24時間）", `- 本 ${runs.length}・費用 $${cost}・確かな悪化のあった本 ${worse.length}${worse.length ? `（${worse.slice(0, 5).map((r) => r.label).join("・")}）` : ""}`, "");
+  const cost = erWin.usd;
+  if (!only || doCandidates) lines.push("### 試験（前の24時間に走った回・exam_runs）", `- 本 ${runs.length}・費用 $${cost}（回の記録の額＝照らし）・確かな悪化のあった本 ${worse.length}${worse.length ? `（${worse.slice(0, 5).map((r) => r.label).join("・")}）` : ""}${erWin.tsc ? `・型の確かめ ${erWin.tsc}本は数えない` : ""}${erWin.backfill.n ? `・追いつきで後から入れた ${erWin.backfill.n}本 $${erWin.backfill.usd} は走った日の分（ここに足さない）` : ""}`, "");
   // 2026-11-27 作業員L（作業員A の #817 の欄に渡す）: 晩の空き枠の1行
   let nightCapLine: string | null = null;
   // 2026-11-24 作業員L（台帳 #686・竹内さん「試験の費用も抑えて、質も上げていく仕組み」）: 試験の効率の物差し（scripts/audit-night-cost.ts --write が書いた test:efficiency:*）を1行で
@@ -1029,7 +1104,7 @@ async function main() {
       // 2026-11-28 作業員L（#803 ①）: 晩に数え直していないと古い数が出続ける（test:efficiency は 11/25 に1回書いたきりだった）＝2日より古ければ印
       { const efDay = (ef[0] as { day: string } | undefined)?.day; if (efDay && now - Date.parse(`${efDay}T00:00:00+09:00`) > 2 * 86_400_000) lines.push(`  - ⚠ 試験の効率の数が古い（${efDay}・晩の費用0の仕事の audit-night-cost が書いていない）`); }
       // 2026-11-27 作業員L（#803・統括役の決め）: 晩の空き枠（上限 $10 の内）と流れ残った組（朝に列に残った試験の組）
-      try { const { nightCapacity, leftoverJobs } = await import("./lib/night-capacity"); const { nightJobsOf } = await import("./build-exam-dictionary"); const { examCacheRoot } = await import("./lib/llm-cassette"); const { readdirSync: rd, readFileSync: rf } = await import("node:fs"); const Q = `${examCacheRoot()}/exam-queue`; const last = nightJobsOf(`${Q}/results`, 1); const spent = last.reduce((a, j) => a + j.usd, 0); const d0 = new Date(now + 9 * 3_600_000 - 864e5).toISOString().slice(0, 10); const ns = Date.parse(`${d0}T22:00:00+09:00`); const q = rd(Q).filter((f) => f.endsWith(".json") && !["config.json", "scene-map.json", "prod-env.json"].includes(f)).map((f) => { try { return JSON.parse(rf(`${Q}/${f}`, "utf8")); } catch { return {}; } }); const nc = nightCapacity({ spentUsd: spent, jobs: last.length, leftover: leftoverJobs(q, ns), openaiUsd: v("usd_openai") }); nightCapLine = nc.line; lines.push(nc.line, ""); } catch (e) { console.warn("[self-improve] 晩の空き枠を出せない:", e instanceof Error ? e.message : String(e)); }
+      try { const { nightCapacity, leftoverJobs } = await import("./lib/night-capacity"); const { nightJobsOf } = await import("./build-exam-dictionary"); const { examCacheRoot } = await import("./lib/llm-cassette"); const { readdirSync: rd, readFileSync: rf } = await import("node:fs"); const Q = `${examCacheRoot()}/exam-queue`; const last = nightJobsOf(`${Q}/results`, 1); const spent = last.reduce((a, j) => a + j.usd, 0); const d0 = new Date(now + 9 * 3_600_000 - 864e5).toISOString().slice(0, 10); const ns = Date.parse(`${d0}T22:00:00+09:00`); const q = rd(Q).filter((f) => f.endsWith(".json") && !["config.json", "scene-map.json", "prod-env.json"].includes(f)).map((f) => { try { return JSON.parse(rf(`${Q}/${f}`, "utf8")); } catch { return {}; } }); const nc = nightCapacity({ spentUsd: spent, jobs: last.length, leftover: leftoverJobs(q, ns), openaiUsd: v("usd_openai") }); nightCapLine = nc.line; lines.push(nc.line, ""); } catch (e) { sectionFail("晩の空き枠", e); }
     }
   }
   // 2026-11-25 作業員L（台帳 #727）: 約束の一生の段ごとの数（audit-promise-lifecycle --write の promise_life:*・一番新しい日）
@@ -1121,6 +1196,8 @@ async function main() {
     const { data: ec0 } = await sb.from("quality_daily").select("day, metric, value, detail").eq("scope", "all").like("metric", "exam_cost:%").lte("day", jstDay(now)).order("day", { ascending: false }).limit(8);
     const ec = ((ec0 ?? []) as Array<{ day: string; metric: string; value: number | null; detail?: unknown }>).filter((r, _i, a) => r.day === a[0]?.day);
     if (ec.length) lines.push(...(await import("./lib/exam-cost-daily")).examCostMorningLines(ec));
+    // 2026-12-24 作業員W2（#1669 追記）: 2つの数の食い違いの見張り（12/23 は $29.05 と $7.93）
+    if (ec.length) { const gl = (await import("./lib/exam-cost-daily")).examCostGapLine(cost, ec.find((r) => r.metric === "exam_cost:total")?.value ?? null); if (gl) lines.push(gl); }
   }
   // 2026-11-28 作業員L（台帳 #806 お客様のカルテ）: 晩の費用0の仕事（scripts/audit-customer-karte.ts --write）が書いた quality_daily karte:*（一番新しい日）の1行
   if (!only || doCandidates) {
@@ -1167,9 +1244,9 @@ async function main() {
         const m = materialPriorityMeasures(ds);
         lines.push(`- 統括の入口→ブレイン（前の24時間・判断 ${ds.length}番・入口を呼ぶ番 ${elig}）: 入口の読みが間に合った ${elig ? Math.round((eligCi / elig) * 100) : "—"}%（${eligCi}/${elig}・全部の判断では ${ci}）${m.picked ? `｜まず見る: 選んだ番 ${m.picked}（入口の答えあり ${m.ready}）・①先頭に来た ${m.headShare ?? "—"}%・②使った ${m.usedOf ? `${Math.round((m.used / m.usedOf) * 100)}%（${m.used}/${m.usedOf}）` : "—"}` : "｜まず見る: off"}`, "");
         // 2026-11-26 作業員L（竹内さん「統括の連携と優先度・かなり重要」）: MATERIAL_PRIORITY の shadow の当たり（入口が選んだ3つ × 竹内さん本人の一手 × USED_MARKERS・記録は晩の費用0の仕事 mp:shadow_hit）
-        try { const { measurePriorityHits } = await import("./audit-material-priority-hit"); const ph = await measurePriorityHits(sb, new Date(now - 86_400_000).toISOString(), new Date(now).toISOString()); lines.push(`- MATERIAL_PRIORITY の shadow の当たり（mpr のある判断 ${ph.withMpr}・竹内さん本人の番 ${ph.turns}）: 当たり ${ph.hit}・外れ ${ph.miss}・決められない ${ph.undecided}${ph.rate != null ? `（${ph.rate}%）` : ""}${Object.keys(ph.byKey).length ? `・目印ごと ${Object.entries(ph.byKey).map(([k, v]) => `${k} ${v.hit}/${v.of}`).join("・")}` : ""}`); } catch (e) { console.warn("[self-improve] shadow の当たりを数えられない:", e instanceof Error ? e.message : String(e)); }
+        try { const { measurePriorityHits } = await import("./audit-material-priority-hit"); const ph = await measurePriorityHits(sb, new Date(now - 86_400_000).toISOString(), new Date(now).toISOString()); lines.push(`- MATERIAL_PRIORITY の shadow の当たり（mpr のある判断 ${ph.withMpr}・竹内さん本人の番 ${ph.turns}）: 当たり ${ph.hit}・外れ ${ph.miss}・決められない ${ph.undecided}${ph.rate != null ? `（${ph.rate}%）` : ""}${Object.keys(ph.byKey).length ? `・目印ごと ${Object.entries(ph.byKey).map(([k, v]) => `${k} ${v.hit}/${v.of}`).join("・")}` : ""}`); } catch (e) { sectionFail("shadow の当たりの数え", e); }
       }
-    } catch (e) { console.warn("[self-improve] 入口→ブレインの行を作れない:", e instanceof Error ? e.message : String(e)); }
+    } catch (e) { sectionFail("入口→ブレインの行", e); }
   }
 
   // 2026-11-26 作業員L（統括役の決め・今月の昼の試験 $161 が晩の関所の外だった）: 前の日の昼（JST 8〜22時）に流れた試験の DeepSeek の額（0 でなければ ⚠）。日付と route で絞った軽い読み
@@ -1186,7 +1263,7 @@ async function main() {
         if (rs.length < 1000) break;
       }
       lines.push(`- 昼の試験（${d0} の 8〜22時・DeepSeek）: ${n ? `⚠ $${usd.toFixed(2)}（${n}回）＝晩の上限の外で流れた（EXAM_DAY_HOLD）` : "0"}`, "");
-    } catch (e) { console.warn("[self-improve] 昼の試験の行を作れない:", e instanceof Error ? e.message : String(e)); }
+    } catch (e) { sectionFail("昼の試験の行", e); }
     // 2026-11-26 作業員L（台帳 #799 ①）: 晩の煙の1問（係の印 conductor-marks/night-smoke-last.json・止めた晩は ⚠）
     try {
       const { smokeMorningLine, SMOKE_MARK_FILE } = await import("./lib/exam-night-smoke");
@@ -1194,46 +1271,109 @@ async function main() {
       const { existsSync: ex, readFileSync: rf } = await import("node:fs");
       const p = `${examCacheRoot()}/conductor-marks/${SMOKE_MARK_FILE}`;
       lines.push(smokeMorningLine(ex(p) ? JSON.parse(rf(p, "utf8")) : null, now), "");
-    } catch (e) { console.warn("[self-improve] 晩の煙の1問の行を作れない:", e instanceof Error ? e.message : String(e)); }
+    } catch (e) { sectionFail("晩の煙の1問の行", e); }
   }
 
-  // 2026-11-24 作業員L（台帳 #670・竹内さん 11/24: Claude の月の特典 $200・OpenAI $100）: 今月の API の使用額と月末の見込み（llm_usage_logs×llm-price・月初から・朝の夜の窓で読む）
+  // 2026-11-24 作業員L（台帳 #670・竹内さん 11/24: Claude の月の特典 $200・OpenAI $100）: 今月の API の使用額と月末の見込み（llm_usage_logs×llm-price）
+  // 2026-12-24 作業員W2（台帳 #1625・竹内さんの決め e7fc620c・統括役 12/24「日の数は quality_daily metric='budget:month_sums'・scope='all' の前日の行との差」
+  //   「朝の報告の今月の API の使用額も monthSums（maxPages 500）をやめて控えの最新の行を読む形に」）: 月の全部の行（最大50万行）を読む作りをやめ、
+  //   毎時の控え（ops-anomaly が毎時0〜4分に、その日の1行を上書き）の最新の行を読む。日の数は前の日の行との差（区切りの日は差を取らずにその日の値・
+  //   app/lib/spend-daily.ts）。試験＝全体−prod。手元の道具（env が local・route が script: でない）は prod に入るので、前の日の窓だけ llm_usage_logs を
+  //   数えて本番から外す（全部の回だけ・数百行）。見込みは暦の月でなく区切り（10日）の窓で出す（前の monthSpendLine は暦の月の割合で、12/24 の Claude を
+  //   「月末の見込み $219」と出した・区切りの終わり 1/10 の見込みは約 $355）。12/12・12/22・12/23 の1枚はこの節が無かった（読めずに黙って飛ばした）
   const spendRows: Array<{ metric: string; value: number; n: number | null }> = [];
+  const dayCostRows: Array<{ day: string; metric: string; scope: string; value: number; n: number | null; detail: Record<string, unknown> }> = [];
   let healthSpendLs: Array<{ provider: string; spendUsd: number | string; forecastUsd: number | string; creditUsd?: number | string | null; overCredit?: boolean }> = []; // #817 ブレインの健康の費用（下の欄で使う）
   try {
-    const [{ monthSums, resetBudgetCache }, { monthSpendLine, readBudgetConfig, spendWindowStart, claudeMonthSpendUsd }] = await Promise.all([import("../app/lib/llm-budget-route-server"), import("../app/lib/llm-budget-route")]);
-    resetBudgetCache();
-    // 2026-11-25 作業員L（統括役の頼み）: 月の全部の行を読む（前は 50頁＝5万行で止まり $142 と出た・audit-llm-month-cost は $291）。基準（CLAUDE_SPEND_BASE_*）も本番と同じ式で足す
+    const [{ BUDGET_SNAPSHOT_METRIC, addRow }, { readBudgetConfig, spendWindowStart, claudeMonthSpendUsd }, sd] = await Promise.all([import("../app/lib/llm-budget-route-server"), import("../app/lib/llm-budget-route"), import("../app/lib/spend-daily")]);
     // 2026-11-25 18:43 の 1枚で「LLM_BUDGET_ROUTE=off・Claude 142.29」と出た（手元の env で読んだ）→ 使用額と切り替えの名前は本番のスイッチの組（prod-env.json）で読む
     const { budgetEnvFrom, readBudgetProdEnv } = await import("./lib/budget-prod-env");
     const pe = readBudgetProdEnv();
     const be = budgetEnvFrom(process.env, pe?.env ?? null);
-    const bc = readBudgetConfig(be.env);
-    const ms = await monthSums(sb as never, now, be.env, { maxPages: 500 });
-    if (ms) {
-      const ls = [
-        monthSpendLine({ provider: "Claude", spendUsd: claudeMonthSpendUsd(bc, { useBase: spendWindowStart(bc, now).useBase, sinceUsd: ms.claudeUsd }), creditUsd: bc.claudeCreditUsd, nowMs: now }),
-        monthSpendLine({ provider: "OpenAI", spendUsd: ms.openaiUsd, creditUsd: bc.openaiCreditUsd, nowMs: now }),
-        monthSpendLine({ provider: "DeepSeek", spendUsd: ms.deepseekUsd, creditUsd: 0, nowMs: now }),
-      ];
-      healthSpendLs = ls as unknown as typeof healthSpendLs;
-      if (!only || doCandidates) lines.push(`### API の使用額（今月・llm_usage_logs の記録から・Console と合わない分は CLAUDE_COST_FACTOR）${ms.partial ? "（⚠ 行が多く途中まで）" : ""}`,
-        ...ls.map((l) => `- ${l.provider}: ${l.spendUsd}・月末の見込み ${l.forecastUsd}${l.creditUsd ? `（特典 ${l.creditUsd}${l.overCredit ? "・超える見込み" : ""}）` : ""}`),
-        // 2026-11-25 統括役の頼み: 本番（route が script: でない）と試験を分けて出す（前は混ぜて「本番のブレインは DeepSeek」と読み違えた）
-        `- うち本番（試験を除く）: Claude ${(ms.prod?.claudeUsd ?? 0).toFixed(2)}・OpenAI ${(ms.prod?.openaiUsd ?? 0).toFixed(2)}・DeepSeek ${(ms.prod?.deepseekUsd ?? 0).toFixed(2)}／試験: Claude ${(ms.claudeUsd - (ms.prod?.claudeUsd ?? 0)).toFixed(2)}・OpenAI ${(ms.openaiUsd - (ms.prod?.openaiUsd ?? 0)).toFixed(2)}・DeepSeek ${(ms.deepseekUsd - (ms.prod?.deepseekUsd ?? 0)).toFixed(2)}（Claude は基準より後の行だけ）`,
-        `- 切り替え: LLM_BUDGET_ROUTE=${bc.mode}・線 ${bc.switchAtUsd == null ? "未設定" : `${bc.switchAtUsd}`}（${be.from === "prod" ? `本番のスイッチの組 ${pe?.hash.slice(0, 8)}・無い名前はコードの既定` : "⚠ 本番の控えが無く手元の env"}${be.dropped.length ? `・手元の env と違うので捨てた: ${be.dropped.join(" ")}` : ""}）`);
-      // 2026-11-30 作業員A（竹内さんの決め 11/30「案だけ出す」・BUDGET_FORECAST_ADVICE・段階で読む・既定 off）: Claude の月末の見込みが特典を越えそうな時だけ、線を前に動かす案を1行（線は自動で動かさない）
+    const bc = readBudgetConfig(be.env, now);
+    const { data: snap0, error: snapErr } = await sb.from("quality_daily").select("day, detail").eq("scope", "all").eq("metric", BUDGET_SNAPSHOT_METRIC).gte("day", jstDay(now - 10 * 86_400_000)).lte("day", jstDay(now)).order("day", { ascending: true }).limit(20);
+    if (snapErr) throw new Error(`控え（budget:month_sums）が読めない: ${snapErr.message}`);
+    const snaps = (snap0 ?? []) as import("../app/lib/spend-daily").SnapRow[];
+    const latest = snaps[snaps.length - 1];
+    if (!latest?.detail) throw new Error("控え（budget:month_sums）が10日分無い（ops-anomaly の毎時の控えが止まっていないか）");
+    const y = jstDay(now - 86_400_000);
+    const past = sd.dailySpendOf(snaps, { claudeFactor: bc.factor }).filter((x) => x.day <= y);
+    const yd = past.find((x) => x.day === y) ?? null;
+    let tools: { usd: number; n: number } | null = null, examUse: import("../app/lib/spend-daily").ExamDayUse | null = null;
+    if (!only && yd?.fromMs && yd.toMs) {
+      // 手元の道具（env が local・route が script: でない）＝控えの prod に入る分。前の日の窓だけ（12/23 は 108回・12/24 は朝6時までに 156回）
+      // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(20000) は1回 1,000行で切れる＝1,000行ずつ回して読む（20,000行まで）
+      const ydFromIso = new Date(yd.fromMs).toISOString(), ydToIso = new Date(yd.toMs).toISOString(); // 回して読む関数の中では yd の絞りが効かない＝先に字にする
+      const { data: tl, error: te } = await fetchAllRowsResult((from, to) => sb.from("llm_usage_logs").select("model, route, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens").gte("created_at", ydFromIso).lt("created_at", ydToIso).like("env", "local%").order("id").range(from, to), { max: 20000, label: "手元の道具（前の日）" });
+      if (!te) {
+        const acc = { claudeUsd: 0, openaiUsd: 0, deepseekUsd: 0 }; let n = 0;
+        for (const r of (tl ?? []) as Array<Parameters<typeof addRow>[1] & { route?: string | null }>) { if (/^script:/.test(String(r.route ?? ""))) continue; addRow(acc, r); n++; }
+        tools = { usd: Math.round((acc.claudeUsd * bc.factor + acc.openaiUsd + acc.deepseekUsd) * 100) / 100, n };
+      }
+      // 判断に使えた回（係の結果のファイル・audit-exam-unusable と同じ分け方・窓は控えの差と同じ）
       try {
-        const { stagedOn, STAGE_OFF } = await import("../app/lib/switch-stage");
-        if (stagedOn("BUDGET_FORECAST_ADVICE", be.env, STAGE_OFF) && (!only || doCandidates)) {
-          const { budgetForecastAdvice } = await import("./lib/budget-forecast-advice");
-          const c = ls[0]; const adv = budgetForecastAdvice({ provider: c.provider, spendUsd: c.spendUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, lineUsd: bc.switchAtUsd ?? null });
-          if (adv.line) lines.push(adv.line);
-        }
-      } catch { /* 案は出さないだけ */ }
-      for (const l of ls) spendRows.push({ metric: `cost:${l.provider.toLowerCase()}_month_usd`, value: l.spendUsd, n: null }, { metric: `cost:${l.provider.toLowerCase()}_month_forecast_usd`, value: l.forecastUsd, n: null });
+        const [{ collectRunsIn }, { summarizeNight }] = await Promise.all([import("./audit-exam-unusable"), import("./lib/exam-unusable")]);
+        const su = summarizeNight(y, collectRunsIn(yd.fromMs, yd.toMs), []);
+        examUse = { runs: su.runs, usable: su.usable, unusableUsd: Math.round(su.usdUnusable * 100) / 100, usdAll: Math.round(su.usdAll * 100) / 100 };
+      } catch { examUse = null; }
     }
-  } catch (e) { console.warn("[self-improve] API の使用額を読めない:", e instanceof Error ? e.message : String(e)); }
+    const d = latest.detail;
+    const ageH = Number.isFinite(Number(d.at)) ? (now - Number(d.at)) / 3_600_000 : null;
+    const useBase = spendWindowStart(bc, now).useBase;
+    const claudeNow = claudeMonthSpendUsd(bc, { useBase, sinceUsd: Number(d.claudeUsd ?? 0) });
+    const credits = [
+      sd.creditStateOf({ provider: "Claude", spentUsd: claudeNow, creditUsd: bc.claudeCreditUsd, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "claude") }),
+      sd.creditStateOf({ provider: "OpenAI", spentUsd: Number(d.openaiUsd ?? 0), creditUsd: bc.openaiCreditUsd, resetDay: bc.openaiResetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "openai") }),
+      sd.creditStateOf({ provider: "DeepSeek", spentUsd: Number(d.deepseekUsd ?? 0), creditUsd: 0, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "deepseek") }),
+    ];
+    healthSpendLs = credits.map((c) => ({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, overCredit: c.creditUsd > 0 && (c.over || c.forecastUsd > c.creditUsd) }));
+    const prodC = Number(d.prod?.claudeUsd ?? 0) * bc.factor, prodO = Number(d.prod?.openaiUsd ?? 0), prodD = Number(d.prod?.deepseekUsd ?? 0);
+    const atJst = ageH == null ? "書いた時刻が無い" : `${new Date(Number(d.at) + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ")} JST の行`;
+    if (!only || doCandidates) lines.push(`### API の費用（控え quality_daily の budget:month_sums・${atJst}${ageH != null && ageH > 3 ? `・⚠ 控えが ${Math.round(ageH)}時間古い（ops-anomaly の毎時の控えが止まっていないか）` : ""}・Console と合わない分は CLAUDE_COST_FACTOR）`,
+      ...sd.spendMorningLines(yd, { tools, exam: examUse, credits }),
+      // 2026-11-25 統括役の頼み: 本番（route が script: でない）と試験を分けて出す（前は混ぜて「本番のブレインは DeepSeek」と読み違えた）
+      `- 区切りからの本番（試験を除く・手元の道具を含む）: Claude ${prodC.toFixed(2)}・OpenAI ${prodO.toFixed(2)}・DeepSeek ${prodD.toFixed(2)}／試験: Claude ${(Number(d.claudeUsd ?? 0) * bc.factor - prodC).toFixed(2)}・OpenAI ${(Number(d.openaiUsd ?? 0) - prodO).toFixed(2)}・DeepSeek ${(Number(d.deepseekUsd ?? 0) - prodD).toFixed(2)}（Claude は${useBase ? "基準" : "区切り"}より後の行だけ）`,
+      `- 切り替え: LLM_BUDGET_ROUTE=${bc.mode}・線 ${bc.switchAtUsd == null ? "未設定" : `${bc.switchAtUsd}`}（${be.from === "prod" ? `本番のスイッチの組 ${pe?.hash.slice(0, 8)}・無い名前はコードの既定` : "⚠ 本番の控えが無く手元の env"}${be.dropped.length ? `・手元の env と違うので捨てた: ${be.dropped.join(" ")}` : ""}）`);
+    // 2026-11-30 作業員A（竹内さんの決め 11/30「案だけ出す」・BUDGET_FORECAST_ADVICE・段階で読む・既定 off）: Claude の見込みが特典を越えそうな時だけ、線を前に動かす案を1行（線は自動で動かさない）
+    try {
+      const { stagedOn, STAGE_OFF } = await import("../app/lib/switch-stage");
+      if (stagedOn("BUDGET_FORECAST_ADVICE", be.env, STAGE_OFF) && (!only || doCandidates)) {
+        const { budgetForecastAdvice } = await import("./lib/budget-forecast-advice");
+        const c = credits[0]; const adv = budgetForecastAdvice({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, lineUsd: bc.switchAtUsd ?? null });
+        if (adv.line) lines.push(adv.line);
+      }
+    } catch { /* 案は出さないだけ */ }
+    // 2026-12-25 W1（#1677 ②・統括役 12/24 夜）: 影（PROVIDER_SHADOW）の費用は 12/10〜24 記録されていなかった＝記録の無い回を同じ要求の Claude の行から見積もる1行（幅つき）
+    // 2026-12-25 統括役（合流）: W2 #1625 の控え（budget:month_sums）の形に合わせ、OpenAI の額は credits の OpenAI の行から読む（W1 の版は monthSums の ms.openaiUsd）
+    try {
+      const [{ loadShadowCostEstimate, shadowCostLine }, { openaiWindowStart }, { altPriceOf }] = await Promise.all([import("./lib/shadow-cost-estimate"), import("../app/lib/llm-budget-route"), import("../app/lib/llm-price")]);
+      const est = await loadShadowCostEstimate(sb as never, openaiWindowStart(bc, now), altPriceOf(process.env.PROVIDER_SHADOW_MODEL_FOR_ESTIMATE ?? "gpt-6.2-sol"));
+      const openaiNow = credits.find((c) => c.provider === "OpenAI")?.spentUsd ?? 0;
+      if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: openaiNow, allowanceUsd: bc.openaiAllowanceUsd }));
+    } catch (e) { console.warn("[self-improve] 影の費用の見積もりを作れない:", e instanceof Error ? e.message : String(e)); }
+    // 2026-12-25 W1（#1679・統括役 12/24 夜「回った後の場面ごとの一致を、朝の報告に出す1行」）: Claude の線を越えた後に OpenAI で動いた回数と、
+    //   場面ごとの一致（見張りの verdict・番のブレインの相手で分ける・同じ場面の Claude と並べる）。段は本番のスイッチの組と表で読む。LLM なし
+    // 2026-12-25 統括役（合流）: W2 #1625 の控えの形に合わせ、Claude の額は credits の Claude の行から読む（W1 の版は ls[0].spendUsd）
+    try {
+      const [{ loadOverLineMorning }, ol, { stageOn, loadRolloutOverrides }] = await Promise.all([import("./lib/over-line-morning"), import("../app/lib/budget-over-line"), import("../app/lib/rollout")]);
+      const on = stageOn(ol.OVER_LINE_SWITCH, null, be.env, await loadRolloutOverrides(), { kind: "all" });
+      const r = await loadOverLineMorning(sb as never, { nowMs: now, days: 7, on, claudeSpendUsd: credits.find((c) => c.provider === "Claude")?.spentUsd ?? 0, lineUsd: ol.overLineUsdOf(be.env, bc.claudeCreditUsd) });
+      if (r && (!only || doCandidates)) lines.push(r.line);
+    } catch (e) { console.warn("[self-improve] 線を越えた後の OpenAI の行を作れない:", e instanceof Error ? e.message : String(e)); }
+    for (const c of credits) spendRows.push({ metric: `cost:${c.provider.toLowerCase()}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${c.provider.toLowerCase()}_month_forecast_usd`, value: c.forecastUsd, n: null });
+    if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
+  } catch (e) { sectionFail("API の使用額", e); }
+
+  // 2026-12-24 作業員W2（台帳 #1631・統括役「晩ごとの DB の読みの数を quality_daily に記録」）: 前の晩（22〜9時 JST）の手元の係の子の DB の要求の数。
+  //   db-throttle.cjs の数えの行（<exam-cache>/db-reads/<晩>.jsonl と途中の数 live/）を読むだけ（DB は読まない）。流れの点検の night_db_reads が読む
+  const dbReadRows: Array<{ day: string; metric: string; scope: string; value: number; n: number | null; detail: Record<string, unknown> }> = [];
+  try {
+    const [dr, { examCacheRoot }] = await Promise.all([import("./lib/db-reads-night"), import("./lib/llm-cassette")]);
+    const night = dr.lastNightKeyOf(now);
+    const r = dr.nightDbReadsOf(dr.readDbReadLines(join(examCacheRoot(), "db-reads"), night), night);
+    lines.push(dr.nightDbReadsLine(r.processes ? r : null, night));
+    if (r.processes && !only) dbReadRows.push(dr.nightDbReadsRow(r, jstDay(now)));
+  } catch (e) { sectionFail("夜の DB の読み", e); }
 
   // 2026-11-27 作業員A（#817・統括役の頼み「朝の1枚にブレインの健康」）: 今ある物差しを1つの欄に束ねる（新しく数えない）。悪い所→変わらない所→分からない所。
   //   悪い所は BRAIN_HEALTH_LEDGER=on かつ --write の時だけ台帳（work_items・origin=found_gap）に積む（既定 off・記録だけから・題で重ねない）
@@ -1297,7 +1437,7 @@ async function main() {
         const { data: openH } = await sb.from("work_items").select("title").like("title", "ブレインの健康: %").not("stage", "in", "(done,dropped)").limit(300);
         for (const r of bh.brainHealthLedger(items, ((openH ?? []) as Array<{ title: string }>).map((x) => x.title))) ledger.push({ title: r.title, owner: r.owner, next: r.next, area: r.area, priority: r.priority });
       }
-    } catch (e) { console.warn("[self-improve] ブレインの健康の欄を作れない:", e instanceof Error ? e.message : String(e)); }
+    } catch (e) { sectionFail("ブレインの健康の欄", e); }
   }
 
   // 3 組む
@@ -1335,6 +1475,10 @@ async function main() {
     }
   }
 
+  // 2026-12-24 作業員W2（#1625）: 落ちた節（「- 名前: 失敗（…）」等の行）を拾ってその回の記録に残す・1枚にもまとめて1行
+  const { sectionFailsOfLines } = await import("./lib/stall-detectors");
+  const sectionFails = sectionFailsOfLines(lines);
+  if (sectionFails.length) lines.push("", `### 落ちた節（${sectionFails.length}・この回の記録 cron_run_logs の sectionFails・2回続けば流れの点検 self_improve_sections が赤）`, `- ${sectionFails.join("・")}`, "");
   // 2026-11-23 作業員N2（台帳 #473・統括役の頼み）: 竹内さんが朝に読む順に並べ直す（中身は変えない・止める SELF_IMPROVE_SHEET_ORDER=off）
   const sheet = (process.env.SELF_IMPROVE_SHEET_ORDER ?? "").trim().toLowerCase() === "off" ? lines : orderSheetLines(lines);
   const md = sheet.join("\n") + "\n";
@@ -1347,6 +1491,11 @@ async function main() {
       ...spendRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       ...intakeReachRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       { day, metric: "exam_cost_usd", scope: "all", value: cost, n: runs.length }, { day, metric: "exam_worse_runs", scope: "all", value: worse.length, n: runs.length },
+      // 2026-12-24 作業員W2（#1625）: 前の日の費用（控えの差・合計／本番／試験／手元の道具／判断に使えた回）と、この回の落ちた節
+      ...dayCostRows,
+      // 2026-12-24 作業員W2（#1631）: 前の晩の手元の DB の要求（value＝一番多い1時間・n＝晩の窓の合計）
+      ...dbReadRows,
+      ...(!only ? [{ day: jstDay(now), metric: "self_improve:section_fail", scope: "all", value: sectionFails.length, n: null, detail: { names: sectionFails } }] : []),
       ...outs.map((o) => ({ day, metric: `check_gaps:${o.kind}`, scope: "all", value: o.gaps.length, n: null })),
       // 2026-11-23 作業員N2（統括役の頼み）: 穴のまとまりの数（上）は残し、まとまりが表す行の数を並べる（not_subdivided の 8 は地図の7行＋設計知見 89行＋欄4つ）
       ...outs.map((o) => ({ day, metric: `check_gaps_rows:${o.kind}`, scope: "all", value: gapRowsOf(o.gaps), n: o.gaps.length })),
@@ -1363,13 +1512,17 @@ async function main() {
         // 2026-11-22 作業員N2（作業員M の頼み・台帳 #520）: 要件の帳面の分け（combo-daily の同じ番・14日・記録なしは分母外）。合うは合う率（%）
         { day, metric: "growth:ask:取りこぼし", scope: "takeuchi", value: cd.ask.取りこぼし, n: cd.ask.n }, { day, metric: "growth:ask:重ね", scope: "takeuchi", value: cd.ask.重ね, n: cd.ask.n },
         { day, metric: "growth:ask:取り違え", scope: "takeuchi", value: cd.ask.取り違え, n: cd.ask.n }, { day, metric: "growth:ask:合う", scope: "takeuchi", value: cd.ask.合う率, n: cd.ask.n }] : []),
-    ].filter((r) => (r.metric.startsWith("core:") ? doCore : true) && (doMetrics || r.metric.startsWith("core:") || !/^(?:reply_match|aix_first_match|growth:)/.test(r.metric)) && (doChecks || !/^check_gaps(?:_rows)?:/.test(r.metric)) && (!only || only === "metrics" || !/^exam_/.test(r.metric) || doCandidates))
+      // 2026-12-24 作業員W1（#1600）: 竹内さんの考えの当たり（C 確かめ・14日の窓・detail に SE・PDCA の段・おすすめあり／なし）
+      ...ownerModelQd,
+      // 2026-12-24 作業員W1（#1634／#1600）: 返信の完成の目安（28日・番の数で重み・detail に SE・判定の状態）。名前が reply_match で始まるので --only=core と doMetrics の外では書かない
+      ...completionQd,
+    ].filter((r) => (r.metric.startsWith("core:") ? doCore : true) && (doMetrics || r.metric.startsWith("core:") || !/^(?:reply_match|aix_first_match|growth:|owner_model:)/.test(r.metric)) && (doChecks || !/^check_gaps(?:_rows)?:/.test(r.metric)) && (!only || only === "metrics" || !/^exam_/.test(r.metric) || doCandidates))
      .filter((r) => !only || only === "metrics" || (only === "core" && r.metric.startsWith("core:")))
      .map((r) => ({ ...r, source: only ? `scripts/self-improve.ts --only=${only}` : "scripts/self-improve.ts" }));
     if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) throw new Error(`quality_daily: ${error.message}`); }
     if (mapQd.length) { const { error } = await sb.from("quality_daily").upsert(mapQd.map((r) => ({ ...r, source: "scripts/self-improve.ts（芯 ⑤ 地図・#610）" })), { onConflict: "day,metric,scope" }); if (error) console.log(`quality_daily（地図）: ${error.message}`); }
     if (ledger.length) { const added = await addFoundGaps(sb, ledger, "self-improve").catch(() => []); if (added.length) console.log(`台帳に足した（穴の型③〜⑤）${added.length}行: #${added.join("・#")}`); }
-    await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length }, file: out } });
+    await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length, tsc: erWin.tsc, backfill: erWin.backfill }, sectionFails, file: out } });
     console.log(`書いた: ${only ? `--only=${only}` : out}・quality_daily ${rows.length}行・cron_run_logs`);
   }
   console.log(md);

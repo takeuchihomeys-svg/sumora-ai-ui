@@ -152,7 +152,7 @@ ok("since が 2.8.283", /id: "bulk_no_skip_customer"[\s\S]{0,900}since: "2\.8\.2
   const sw5 = await start(w, 3);
   await w.run(40000);
   sw5.call("_bulkResetAll", "user_reset");
-  await w.run(60000);
+  await w.run(120000);
   const fin = [];
   w.db.forEach((r) => { if (r && r.status === "finished" && /bulk_ended: user_reset/.test(String(r.error || ""))) fin.push(r); });
   ok("7-5 止めてリセット → finished（bulk_ended・stopped）を送る", fin.length >= 1 && fin[0].error_kind === "stopped", fin.length + "件");

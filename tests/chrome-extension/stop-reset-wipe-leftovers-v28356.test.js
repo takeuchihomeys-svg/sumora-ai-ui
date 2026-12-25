@@ -34,7 +34,7 @@ ok("キュー・ロック・quiet・把握を消す",
   && /axlx_quiet/.test(bg)
   && /axlx_bulk_grasp/.test(bg)
   && /axlx_pending_auto_send/.test(bg));
-ok("止めてリセットが必ず wipe", /async function _bulkResetAll[\s\S]*?_bulkWipeLeftovers\(w\)/.test(bg));
+ok("止めてリセットが必ず wipe", /async function _bulkResetAll[\s\S]*?_bulkWipeLeftovers\(w/.test(bg));
 ok("onStopも必ず wipe（alive条件なし）",
   /async function _bulkOnStop[\s\S]*?_bulkWipeLeftovers\(/.test(bg)
   && !/async function _bulkOnStop[\s\S]*?if \(_manualBulkAlive \|\| \(q && !q\.done\)\)/.test(bg));

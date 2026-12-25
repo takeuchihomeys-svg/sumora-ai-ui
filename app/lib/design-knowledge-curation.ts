@@ -284,16 +284,35 @@ export const DIGEST_RULE = { decisions: 30, recent: 25, titleMax: 140 } as const
 export function isOwnerDecision(r: KbRow): boolean {
   return /竹内(さん)?[「『（]|竹内さんの(決定|指示|訂正)|竹内(さん)?「/.test(r.insight + "\n" + (r.context ?? ""));
 }
+/**
+ * まとめの1行（題 ［日付・id の先頭8字］）。buildDigest と、kb-digest の「まだ週のまとめに入っていない新しい決まり」の塊（scripts/lib/kb-digest-plan.ts）で同じ形
+ *   2026-12-25 作業員W1（台帳 #1701）: buildDigest の中の1行の作り方を外に出しただけ（文字は1つも変えない・同じ形を2か所に書かない）
+ */
+export function digestLine(r: Pick<KbRow, "id" | "title" | "created_at">): string {
+  const t = r.title.replace(/\s+/g, " ");
+  return `- ${t.length > DIGEST_RULE.titleMax ? t.slice(0, DIGEST_RULE.titleMax) + "…" : t} ［${r.created_at.slice(0, 10)}・${r.id.slice(0, 8)}］`;
+}
+/**
+ * 横断の決まり（2026-12-25 作業員W1・台帳 #1701 (i)・統括役 12/25 10:07）: どの分野にも当たらない P1（統括・試験・土台・第2の竹内の決め＝全部の作業に効く・
+ *   12/25 の現行 267本）は、全部の分野のファイルにこの節で出す（P0 の★と同じく分野に関係なく・AREAS に分野は足さない）。
+ *   見分けは buildDigest と kb-digest の「まだ週のまとめに入っていない新しい決まり」の塊（scripts/lib/kb-digest-plan.ts）で同じ物を使う
+ */
+export const CROSS_HEADING = "## 横断の決まり（どの分野にも当たらない P1）";
+export function isCrossRule(r: KbRow): boolean {
+  return r.is_current !== false && effectivePriority(r) === 1 && areasOf(r).length === 0;
+}
 // 2026-10-07 段（優先順位）の順に並べる: ① P0 絶対・最優先（分野に関係なく全部の分野の先頭）② 整理が見張る決定 ③ P1 今の決まり
+//   （2026-12-25 #1701 (i): ① の次に 横断の決まり＝どの分野にも当たらない P1 を全部の分野に・新しい順に DIGEST_RULE.decisions まで・残りは数だけ）
 //   ④ 竹内さんの言葉がある P2 ⑤ 最近の型・直し（P2）。P3（事例・経緯）はまとめに入れない（kb.ts で引く）
 export function buildDigest(rows: KbRow[], area: string, nowIso: string): { markdown: string; ids: string[] } {
   const cur = rows.filter((r) => r.is_current && areasOf(r).includes(area));
   cur.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-  const short = (t: string) => (t.length > DIGEST_RULE.titleMax ? t.slice(0, DIGEST_RULE.titleMax) + "…" : t);
-  const line = (r: KbRow) => `- ${short(r.title.replace(/\s+/g, " "))} ［${r.created_at.slice(0, 10)}・${r.id.slice(0, 8)}］`;
+  const line = digestLine;
   const p0 = rows.filter((r) => r.is_current && effectivePriority(r) === 0).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   const p0Ids = new Set(p0.map((r) => r.id));
   const rest = cur.filter((r) => !p0Ids.has(r.id) && effectivePriority(r) !== 3);
+  const cross = rows.filter((r) => r.is_current && !p0Ids.has(r.id) && isCrossRule(r)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  const crossShown = cross.slice(0, DIGEST_RULE.decisions);
   const p1 = rest.filter((r) => effectivePriority(r) === 1).slice(0, DIGEST_RULE.decisions);
   const p1Ids = new Set(p1.map((r) => r.id));
   const dec = rest.filter((r) => !p1Ids.has(r.id) && isOwnerDecision(r)).slice(0, DIGEST_RULE.decisions);
@@ -307,6 +326,7 @@ export function buildDigest(rows: KbRow[], area: string, nowIso: string): { mark
     `> この分野の現行 ${cur.length}行。手で直さない（毎週 /api/cron/design-knowledge と scripts/kb-curate.ts が作り直す）。`,
     "",
     ...(p0.length ? ["## ★ 絶対・最優先（P0・全部の分野で先に守る）", ...p0.map(line), ""] : []),
+    ...(crossShown.length ? [CROSS_HEADING, ...crossShown.map(line), ...(cross.length > crossShown.length ? [`- （ほか ${cross.length - crossShown.length}本・古い方は \`scripts/kb.ts --max-p=1\` で引く）`] : []), ""] : []),
     ...(decRules.length ? ["## 竹内さんの決定（整理の仕組みが見張っている物）", ...decRules.map((d) => `- ${d.label}`), ""] : []),
     ...(p1.length ? ["## 今の決まり（P1・新しい順）", ...p1.map(line), ""] : []),
     "## 竹内さんの言葉がある行（P2・新しい順）",
@@ -316,5 +336,5 @@ export function buildDigest(rows: KbRow[], area: string, nowIso: string): { mark
     ...(recent.length ? recent.map(line) : ["- （なし）"]),
     "",
   ].join("\n");
-  return { markdown: md, ids: [...p0, ...p1, ...dec, ...recent].map((r) => r.id) };
+  return { markdown: md, ids: [...p0, ...crossShown, ...p1, ...dec, ...recent].map((r) => r.id) };
 }

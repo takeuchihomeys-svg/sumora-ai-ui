@@ -193,7 +193,8 @@ console.log("\n■ _bulkKick の決め方（vm で動かす）");
   ok("押さずに終わった時も見張り開始", /_armHandoffWatch\(cid, sentSoFar/.test(bd));
   ok("15秒ごと", /HANDOFF_POLL_MS = 15000/.test(bd));
   ok("裏に段を聞く", /type: "axlx-bulk-status"/.test(bd));
-  ok("裏のループが無ければ指示", /if \(!r\.alive\) \{[\s\S]{0,500}_handoffKick/.test(bd));
+  // 2.8.385: リセット中は待つので、!r.alive から kick までが 500字を超える。指示そのものは残る
+  ok("裏のループが無ければ指示", /if \(!r\.alive\) \{[\s\S]{0,1200}_handoffKick/.test(bd));
   ok("段が止まっていれば指示", /if \(r\.stuck\) \{ _handoffKick/.test(bd));
   ok("裏がまだ送付完了待ちなら合図を出し直させる", /p\.phase === "wait_batch_done"[\s\S]{0,200}_handoffKick/.test(bd));
   ok("次の客が始まったら外す", /_stopHandoffWatch\(w, "advanced"\)/.test(bd));

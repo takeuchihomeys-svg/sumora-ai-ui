@@ -14,8 +14,14 @@ import { weakStationHolesOf } from "./hole-reach-weekly";
 import {
   MAP_ROOTS, rootOf, covers, buildTree, sumMismatches, rankLeaves, leavesOf, forecastVerdictOf, dueChecksOf, gapCauseHintOf, sceneOfWatchKey, relatedFoundationOf, ownerOfLeaf,
   itemsForRoot, rebaseKey, deviceTurnsOf, routeTurnsOf, holesOf, decidedTurnIdsOf, decidedRouteIdxOf, routeProgressTurnsOf, closingTurnsOf, promiseMapTurnsOf, jsonTurnsOf, conductorReachOf, type LinkageStatus, sideOf, deviceMoveRowOf, type SideMark, leafJa, missBreakdownOf, BROUGHT_SHAPE_RE, fixedSinceOf, ackPlusCheckPromiseOf, type DeviceTurnRow, type RouteTurnRow,
-  MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause,
+  MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, countVersionOf, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause, type ForecastVerdict,
 } from "../../app/lib/metric-map";
+// 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差しを見張りの番に・細い見込みを pending から外す（純な計算は forecast-watch-turns）
+import { WATCH_FORECAST_METRIC, watchWindowVerdict, watchRateOf, thinSweepOf, thinNoteOf, isThinForecast, forecastWatchTurnsOn, type WatchTurnLite } from "./forecast-watch-turns";
+// 2026-12-25 作業員W2（#1682・統括役の決め1）: 申込までの地図の番の数え方の切り替え（on の日から数え方の版 v7）
+import { routeFullTurnsOn } from "./route-full-turns";
+import { isJudgedVerdict, isMatchVerdict } from "../../app/lib/rollout-watch";
+import { isTestConversation } from "../../app/lib/test-conversations";
 
 export const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 export const isNightJst = (ms = Date.now()) => { const h = new Date(ms + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 9; };
@@ -240,16 +246,61 @@ async function beforeValueOf(sb: SupabaseClient, it: ItemRow, scope: string, sta
 
 /** 見込みの幅が無い作業の悪化の線（前の値からの下げ幅・pt） */
 export const NO_BAND_TOL = 2;
-export type ForecastCheckOut = { lines: string[]; fix: string[]; checked: number; inBand: number; due: number; misses: Array<{ id: number; title: string; owner: string | null; verdict: string; value: number | null; low: number | null; high: number | null; hint: MapCause | null }> };
+export type ForecastCheckOut = { lines: string[]; fix: string[]; checked: number; inBand: number; due: number; misses: Array<{ id: number; title: string; owner: string | null; verdict: string; value: number | null; low: number | null; high: number | null; hint: MapCause | null }>;
+  /** 2026-12-24 W1（#1591・決め 3）: 細い（n<MIN_N）として pending から外した見込み（別に数える・突き合わせ済みに入れない）・今回外した数・切替 FORECAST_WATCH_TURNS */
+  thin: number; swept: number; watchOn: boolean };
+/** 2026-12-24 作業員W1（#1591・決め 3）: 見張りの番（判定のある番・テスト用の会話を除く）を sinceMs から読む。読むのは会話の id・時刻・判定だけ（本文は読まない） */
+export async function loadWatchTurnsLite(sb: SupabaseClient, sinceMs: number): Promise<WatchTurnLite[]> {
+  const { data, error } = await fetchAllRowsResult<{ conversation_id: string; customer_turn_at: string; verdict: string | null }>((a, b) => sb.from("line_watch_turns").select("conversation_id,customer_turn_at,verdict").gte("customer_turn_at", new Date(sinceMs).toISOString()).order("id").range(a, b), { label: "forecast watch turns", enabled: true });
+  if (error) throw new Error(`line_watch_turns: ${error.message}`);
+  return (data ?? []).filter((t) => isJudgedVerdict(t.verdict) && !isTestConversation(t.conversation_id)).map((t) => ({ at: Date.parse(t.customer_turn_at), match: isMatchVerdict(t.verdict) }));
+}
+/** 見張りの番を読む窓（14日の突き合わせの前の7日＋朝の1枚が止まった日の分の余り） */
+export const WATCH_TURNS_READ_DAYS = 45;
 /**
  * 見込みの突き合わせ: 本番に入って 7日・14日経った作業の実測を、同じ数え方・同じ書き手の選び方で出し、幅の外なら要確認に。
  *   builder のある根（AIX の番の一致）は、本番に入った後の番だけで数え直す（60日の窓に前の番を混ぜない）。ほかは quality_daily の入った後の最新。
  *   原因の候補は、後の木で作業の葉の下に残った外れの一番多い原因（決めるのは人: work-items.ts --forecast-cause）
  */
-export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { now?: number; write?: boolean; night?: boolean } = {}): Promise<ForecastCheckOut> {
+export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { now?: number; write?: boolean; night?: boolean; watchOn?: boolean; watchTurns?: WatchTurnLite[] | null } = {}): Promise<ForecastCheckOut> {
   const now = o.now ?? Date.now();
-  const out: ForecastCheckOut = { lines: [], fix: [], checked: 0, inBand: 0, due: 0, misses: [] };
+  const out: ForecastCheckOut = { lines: [], fix: [], checked: 0, inBand: 0, due: 0, misses: [], thin: 0, swept: 0, watchOn: false };
+  // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 切替 FORECAST_WATCH_TURNS（名簿・既定 all・=off で 12/24 の形）。on の時:
+  //   ① 窓を過ぎた細い pending（core:conductor_aix の物・14日を過ぎて n<MIN_N の物）を pending から外す（verdict NULL＋注の頭 THIN_NOTE・別の物差しで判定し直さない）
+  //   ② core:conductor_aix の見込みは判定に使わない（値は毎朝の core:conductor_aix の行に記録として残る）
+  //   ③ watch:match_7d の見込みは見張りの番で判定する（forecast-watch-turns.watchWindowVerdict・夜だけ）
+  const watchOn = o.watchOn ?? (await forecastWatchTurnsOn().catch(() => false));
+  out.watchOn = watchOn;
+  if (watchOn) {
+    const groups = new Map<string, number[]>();
+    for (const it of items) {
+      const sw = thinSweepOf(it, now);
+      if (!sw.thin) continue;
+      const note = thinNoteOf(sw.reason, now, it.forecast_gap_note);
+      it.forecast_verdict = null; it.forecast_gap_note = note; // 書けなくても今回の数えでは細い物として扱う
+      out.swept++;
+      groups.set(note, [...(groups.get(note) ?? []), it.id]);
+    }
+    if (out.swept) {
+      if (o.write && o.night) {
+        let wrote = 0;
+        for (const [note, ids] of groups) for (let i = 0; i < ids.length; i += 200) {
+          const part = ids.slice(i, i + 200);
+          const { error } = await sb.from("work_items").update({ forecast_verdict: null, forecast_gap_note: note, updated_at: new Date(now).toISOString() }).in("id", part).eq("forecast_verdict", "pending");
+          if (error) out.lines.push(`  細い見込みを外せない: ${error.message}`); else wrote += part.length;
+        }
+        out.lines.push(`- 細い（n<MIN_N）見込みを pending から外した ${wrote}/${out.swept}（窓を過ぎた core:conductor_aix の物・14日を過ぎて n<MIN_N の物・別の物差しで判定し直さない）`);
+      } else out.lines.push(`- 細い（n<MIN_N）見込み ${out.swept} を pending から外す（${o.write ? "昼は書かない＝夜の朝の1枚で書く" : "数えるだけ・--write で書く"}）`);
+    }
+  }
+  let watchTurns: WatchTurnLite[] | null = o.watchTurns ?? null, watchErr: string | null = null;
+  const getWatchTurns = async (): Promise<WatchTurnLite[] | null> => {
+    if (watchTurns || watchErr) return watchTurns;
+    try { watchTurns = await loadWatchTurnsLite(sb, now - WATCH_TURNS_READ_DAYS * 86_400_000); } catch (e) { watchErr = e instanceof Error ? e.message : String(e); }
+    return watchTurns;
+  };
   for (const it of items) {
+    if (isThinForecast(it)) { out.thin++; continue; } // 細い物は別に数える（突き合わせ済みにも保留にも入れない・判定し直さない）
     const checks = it.forecast_checks ?? [];
     out.checked += checks.length ? 1 : 0;
     if (checks.length && checks[checks.length - 1].verdict === "in") out.inBand++;
@@ -262,7 +313,20 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
     const writer = (it.forecast_writer_select ?? def?.writerSelect ?? "style") as WriterSelect;
     if (def && writer !== def.writerSelect) { out.lines.push(`- #${it.id}: 書き手の選び方が違う（見込み ${writer}・数 ${def.writerSelect}）→ 突き合わせない`); continue; }
     let value: number | null = null, n: number | null = null, hint: MapCause | null = null;
-    if (def?.builder === "conductor_aix") {
+    let low = it.forecast_low, high = it.forecast_high, bandNote = "";
+    let preset: ForecastVerdict | null = null;
+    let add: NonNullable<ItemRow["forecast_checks"]> | null = null;
+    if (it.forecast_metric === WATCH_FORECAST_METRIC) {
+      // 2026-12-24 W1（#1591・決め 3）: 見張りの番で突き合わせる（突き合わせの日ごとに、その日の前の7日と本番に入る前の7日を比べる）
+      if (!o.night) { out.lines.push(`- #${it.id}: ${due.join("・")}日の突き合わせは夜に回す（見張りの番の読み）`); continue; }
+      const turns = await getWatchTurns();
+      if (!turns) { out.lines.push(`- #${it.id}: 見張りの番を読めない（${watchErr ?? "?"}）→ 次の朝に突き合わせる`); continue; }
+      const rs = due.map((d) => ({ d, r: watchWindowVerdict(turns, start!, d, { low: it.forecast_low, high: it.forecast_high }) }));
+      const last = rs[rs.length - 1].r;
+      value = last.value; n = last.n; low = last.low; high = last.high; bandNote = last.note; preset = last.verdict;
+      add = rs.map(({ d, r }) => ({ day: d, value: r.value, n: r.n, verdict: r.verdict, at: new Date(now).toISOString(), cause_hint: null }));
+    } else if (def?.builder === "conductor_aix") {
+      if (watchOn) { out.lines.push(`- #${it.id}: core:conductor_aix は判定に使わない（12/24 統括役の決め 3・値は毎朝の core:conductor_aix の行に残る）→ 窓を過ぎたら細い物として外す`); continue; }
       if (!o.night) { out.lines.push(`- #${it.id}: ${due.join("・")}日の突き合わせは夜に回す（重い読み）`); continue; }
       const t = await buildRootTree(def, { sinceMs: start! });
       value = t?.value ?? null; n = t?.n ?? null;
@@ -273,20 +337,20 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
       value = q?.value ?? null; n = q?.n ?? null;
     }
     // 2026-12-07 作業員D: 見込みの幅が無い作業は「前の値から下がらないこと」を幅にする（前の値 −${NO_BAND_TOL}pt を下回れば悪化）
-    let low = it.forecast_low, high = it.forecast_high, bandNote = "";
-    if (low == null || high == null) {
+    //   2026-12-24 W1: 見張りの番の見込み（preset）は watchWindowVerdict が幅と答えを出す（線は max(2pt, 2.5×SE)）
+    if (preset === null && (low == null || high == null)) {
       const before = await beforeValueOf(sb, it, def?.qdScope ?? "all", start!);
       if (before == null) { out.lines.push(`- #${it.id}: 見込みの幅も前の値も無い（${it.forecast_metric}）→ 突き合わせない`); continue; }
       low = Math.round((before - NO_BAND_TOL) * 10) / 10; high = Number.POSITIVE_INFINITY; bandNote = `（幅なし→前の値 ${before} から −${NO_BAND_TOL}pt まで）`;
     }
-    const verdict = forecastVerdictOf(low, high, value, n);
-    const add = due.map((d) => ({ day: d, value, n, verdict, at: new Date(now).toISOString(), cause_hint: hint }));
-    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${low}〜${Number.isFinite(high) ? high : ""}${bandNote} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
+    const verdict: ForecastVerdict = preset ?? forecastVerdictOf(low, high, value, n);
+    add ??= due.map((d) => ({ day: d, value, n, verdict, at: new Date(now).toISOString(), cause_hint: hint }));
+    out.lines.push(`- #${it.id} ${it.title.slice(0, 40)}: ${due.join("・")}日後 ${value ?? "—"}%（n ${n ?? "—"}）・見込み ${low ?? "—"}〜${high != null && Number.isFinite(high) ? high : ""}${bandNote} → ${verdict === "in" ? "幅の中" : verdict === "below" ? "下に外れ" : verdict === "above" ? "上に外れ" : "判断保留（n が小さい・数が無い）"}${hint && verdict !== "in" ? `・原因の候補 ${MAP_CAUSE_JA[hint]}` : ""}`);
     if (verdict === "below" || verdict === "above") {
-      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low, high: Number.isFinite(high) ? high : null, hint });
+      out.misses.push({ id: it.id, title: it.title, owner: it.owner, verdict, value, low, high: high != null && Number.isFinite(high) ? high : null, hint });
       // 2026-12-07 作業員D: on の直しが下に外れた（悪化）＝統括役への戻す候補の1行
       if (verdict === "below" && it.stage === "on") out.fix.push(`戻す候補（統括役へ）: #${it.id} ${it.switch_name ?? it.title.slice(0, 30)}（${due.join("・")}日後 ${value}% が ${low} を下回った・n ${n ?? "—"}）`);
-      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${low}〜${Number.isFinite(high) ? high : ""} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
+      out.fix.push(`見込みの外れ: #${it.id}（${value}% が ${low}〜${high != null && Number.isFinite(high) ? high : ""} の${verdict === "below" ? "下" : "上"}）→ 原因を4つ（材料／読み違い／判断／数え方）に分けて --forecast-cause で記録（${it.owner ?? "統括役"}）`);
     }
     if (o.write) {
       const { error } = await sb.from("work_items").update({ forecast_checks: [...checks, ...add], measured_after: value, measured_n: n, measured_at: new Date(now).toISOString(), forecast_verdict: verdict, updated_at: new Date(now).toISOString() }).eq("id", it.id);
@@ -408,7 +472,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     try {
       const { data: pv } = await sb.from("quality_daily").select("day,detail").eq("metric", `map:${def.metric}:value`).eq("scope", "all").lt("day", day).order("day", { ascending: false }).limit(1);
       const prevRow = (pv ?? [])[0] as { detail?: { count_version?: string | null } | null } | undefined;
-      const vl = countVersionLine(prevRow?.detail?.count_version ?? null, COUNT_VERSION[def.metric] ?? null, !!prevRow);
+      const vl = countVersionLine(prevRow?.detail?.count_version ?? null, countVersionOf(def.metric, { routeFullTurns: routeFullTurnsOn() }), !!prevRow);
       if (vl) lines.push(vl);
     } catch { /* 版の印は読めなくても1枚は出す */ }
     if (built && o.write) await writeTree(sb, day, def, nodes, ranked, foundRows);
@@ -418,25 +482,38 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       lines.push(`- 測れなかった番（判断の記録に今の状況が無い・割合に入れていない）: ${meta.unmeasured}${meta.takeuchi_turns != null ? `/${meta.takeuchi_turns}番` : "番"}`);
       qd.push({ day, metric: `map:${def.metric}:unmeasured`, scope: "all", value: meta.unmeasured, n: meta.takeuchi_turns ?? null });
     }
-    qd.push({ day, metric: `map:${def.metric}:value`, scope: "all", value, n, detail: { writer_select: def.writerSelect, built, count_version: COUNT_VERSION[def.metric] ?? null } },
+    qd.push({ day, metric: `map:${def.metric}:value`, scope: "all", value, n, detail: { writer_select: def.writerSelect, built, count_version: countVersionOf(def.metric, { routeFullTurns: routeFullTurnsOn() }) } },
       { day, metric: `map:${def.metric}:sum_mismatch`, scope: "all", value: bad.length, n: nodes.length },
       { day, metric: `map:${def.metric}:holes`, scope: "all", value: hs.length, n: ranked.length },
       { day, metric: `map:${def.metric}:hold`, scope: "all", value: ranked.filter((r) => r.hold).length, n: ranked.length },
       ...ranked.slice(0, 5).map((r) => ({ day, metric: `map:${def.metric}:rank${r.rank}`, scope: "all", value: r.score, n: r.n, detail: { leaf: r.key, misses: r.misses, gain: r.gain, items: r.items, next: r.nextStep, hold: r.hold, hole: r.hole, writer_select: def.writerSelect } })));
     if (built) qd.push({ day, metric: def.metric, scope: def.qdScope, value, n, detail: { writer_select: def.writerSelect, source: def.source } });
   }
-  const fc = await forecastCheck(sb, items, { now, write: o.write, night });
+  // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差し＝見張りの番（watch:match_7d）。夜の回に7日の一致を quality_daily に1行
+  //   （流れの点検 forecast_judgeable が n を見る・自動の見込みの前の値）。読みは1回だけで突き合わせにも渡す（読むのは時刻と判定だけ）
+  const watchOn = await forecastWatchTurnsOn(o.env ?? process.env).catch(() => false);
+  let watchTurns: WatchTurnLite[] | null = null, watch7: { value: number | null; n: number } | null = null;
+  if (watchOn && night) {
+    try {
+      watchTurns = await loadWatchTurnsLite(sb, now - WATCH_TURNS_READ_DAYS * 86_400_000);
+      watch7 = watchRateOf(watchTurns, now - 7 * 86_400_000, now + 1);
+      qd.push({ day, metric: WATCH_FORECAST_METRIC, scope: "all", value: watch7.value, n: watch7.n, detail: { window_days: 7, source: "line_watch_turns（判定のある番・テスト用の会話を除く）", decided: "12/24 統括役の決め 3（#1591）" } });
+    } catch (e) { lines.push(`- 見張りの番を読めない（${e instanceof Error ? e.message : String(e)}）＝watch:match_7d の行と突き合わせは次の朝`); }
+  }
+  const fc = await forecastCheck(sb, items, { now, write: o.write, night, watchOn, watchTurns });
   const no = await loadUnforecastTop(sb);
   const withF = items.filter((i) => i.forecast_metric && !["dropped"].includes(i.stage));
   const noWhy = no.filter((x) => !String(x.forecast_basis ?? "").startsWith("見込みを付けない理由"));
-  lines.push(`### 見込みと実測の突き合わせ`,
-    `- 見込みのある作業 ${withF.length}・本番に入って7日/14日の頃 ${fc.due}・突き合わせ済み ${fc.checked}（うち見込みの幅の中 ${fc.inBand}）`, ...fc.lines,
+  // 2026-12-24 W1（#1591・決め 3／4）: 見出しに PDCA の「C 確かめ」・細い物は別に数える（突き合わせ済みに入れない）・今の物差し
+  lines.push(`### 見込みと実測の突き合わせ（C 確かめ）`,
+    `- 見込みのある作業 ${withF.length}・本番に入って7日/14日の頃 ${fc.due}・突き合わせ済み ${fc.checked}（うち見込みの幅の中 ${fc.inBand}）・細い（n<MIN_N）で別に数える ${fc.thin}${fc.watchOn ? `・物差し＝見張りの番（watch:match_7d${watch7 ? `・7日 ${watch7.value ?? "—"}%・${watch7.n}番` : ""}）` : "・物差し＝core:conductor_aix（FORECAST_WATCH_TURNS が off）"}`, ...fc.lines,
     `- 見込みの無い大事な作業（P0/P1）${no.length}: 理由が書いてある ${no.length - noWhy.length}・理由も無い ${noWhy.length}${noWhy.length ? `（${noWhy.slice(0, 8).map((x) => `#${x.id}`).join("・")}）` : ""}`);
   fix.push(...fc.fix);
   qd.push({ day, metric: "forecast:items", scope: "all", value: withF.length, n: withF.length },
     { day, metric: "forecast:due", scope: "all", value: fc.due, n: withF.length },
     { day, metric: "forecast:checked", scope: "all", value: fc.checked, n: withF.length },
     { day, metric: "forecast:in_band", scope: "all", value: fc.checked ? Math.round((fc.inBand / fc.checked) * 1000) / 10 : null, n: fc.checked },
+    { day, metric: "forecast:thin", scope: "all", value: fc.thin, n: withF.length, detail: { swept_today: fc.swept, watch_on: fc.watchOn } },
     { day, metric: "forecast:no_forecast_p01", scope: "all", value: no.length, n: no.length, detail: { ids: no.map((x) => x.id).slice(0, 50) } });
   return { lines, fix, qd, holes, weakLeaves };
 }

@@ -7,12 +7,14 @@
 
 export type UnusableReason =
   | "env_missing" | "parent_missing" | "no_reach" | "no_base" | "few_compared" | "flaky_single" | "build_fail"
-  | "stale_tree" | "store_mismatch" | "night_cap" | "overlap" | "no_prev" | "check" | "other_refused";
+  | "stale_tree" | "store_mismatch" | "night_cap" | "overlap" | "no_prev" | "check" | "other_refused"
+  /** 2026-12-24 作業員W2（#1669 追記）: 係の cmd の試験（本物の外れの表 rt-main/rt-on 等）で結果の付かない回 */ | "no_result";
 
 export const UNUSABLE_JA: Record<UnusableReason, string> = {
   env_missing: "スイッチが届いていない（env の入れ忘れ＝off 同士）", parent_missing: "親のスイッチの抜け", no_reach: "スイッチが届いていない（印が0）",
   no_base: "基準の回が無い（比べられない）", few_compared: "両方で解いた問題が少ない", flaky_single: "揺れ（悪化が1回ずつだけ）", build_fail: "ビルド失敗",
   stale_tree: "作業ツリーが古い", store_mismatch: "問題の置き場の食い違い", night_cap: "晩の上限", overlap: "重なり", no_prev: "前（main）が作れない", check: "点検で止めた", other_refused: "その他の断り",
+  no_result: "結果の付かない回（終わりの番号が 0 でない・比べが空か使えない）",
 };
 /** 訳ごとの決まった直しの候補（一番多い訳に付ける） */
 export const UNUSABLE_FIX: Record<UnusableReason, string> = {
@@ -30,17 +32,29 @@ export const UNUSABLE_FIX: Record<UnusableReason, string> = {
   no_prev: "前（main）の基準の作業ツリーに写しを作ってから積む（brain-exam-main を新しくする）",
   check: "点検で止めた訳を依頼者に返し、直してから積み直す",
   other_refused: "断りの訳（why）を型に足す（その他を減らす）",
+  no_result: "積む前の関所（係の材料の関所・brain-exam の網の関所・全部 on は main を見てから＝#1669 e4040df6d）が回っているか係の記録で確かめる。終わりの番号 1 がテストの歯止めだけなら完走の印で比べる",
 };
 /** 依頼の側で直せば翌晩に積み直せる訳（作業ツリー・費用の訳は積み直しの案を出さない） */
 const REQUEUE: ReadonlySet<UnusableReason> = new Set<UnusableReason>(["env_missing", "parent_missing", "no_base", "few_compared", "flaky_single"]);
 
 export type RunLite = {
   label: string; verdict: string; usd: number; at: string;
-  req?: { switch?: string | null; env?: Record<string, string> | null; runner?: string | null; only?: string | null; repeat?: number | null; cwd?: string | null; owner?: string | null; stage?: string | null } | null;
+  req?: { switch?: string | null; env?: Record<string, string> | null; runner?: string | null; only?: string | null; repeat?: number | null; cwd?: string | null; owner?: string | null; stage?: string | null; readOnly?: boolean | null } | null;
+  /** 2026-12-24 W2（#1669 追記）: 係の cmd の試験の事実（終わりの番号・本物の外れの表の組と比べの数） */
+  cmd?: CmdFacts | null;
   replanCmd?: string | null;
   /** 対象のスイッチの印が出た問題の数（読めない時は null＝届きは判断しない） */
   reachMarked?: number | null; reachRows?: number | null;
 };
+/** 係の cmd の試験の事実。realmiss＝本物の外れの表の組（main の組は対になる全部 on の組の比べを見る）。compared＝比べた問題の数・groupsOk＝2つの組の点検（false＝途中で止まった等） */
+export type CmdFacts = { codes: ReadonlyArray<number | null>; realmiss: "main" | "on" | null; compared: number | null; groupsOk: boolean | null };
+/** 本物の外れの表の組の引数を読む（純）。--group=main|on・--label・--main（全部 on の組が比べる main の組） */
+export function realmissGroupOf(cmds: ReadonlyArray<string>): { group: "main" | "on"; label: string | null; main: string | null } | null {
+  const c = cmds.find((x) => /realmiss-table-run\.ts/.test(x) && /--group=(main|on)\b/.test(x));
+  if (!c) return null;
+  const g = c.match(/--group=(main|on)\b/)![1] as "main" | "on";
+  return { group: g, label: c.match(/--label=(\S+)/)?.[1] ?? null, main: c.match(/--main=(\S+)/)?.[1] ?? null };
+}
 export type RefusalLite = { at: string; label: string; kind: string; why: string; usd?: number | null };
 
 const usdOf = (s: unknown): number => { const m = String(s ?? "").match(/[\d.]+/); return m ? Number(m[0]) : 0; };
@@ -50,7 +64,17 @@ const envOn = (env: Record<string, string> | null | undefined, sw: string) => { 
 /** 1回を振り分ける（使えた回は null）。順: 依頼の作り（env）→ 届き → 結果の verdict */
 export function classifyRun(r: RunLite): UnusableReason | null {
   const v = r.verdict ?? "";
-  if (/^tsc |^流し終えた/.test(v)) return null;
+  if (/^tsc /.test(v)) return null;
+  // 2026-12-24 作業員W2（#1669 追記・統括役「結果の付かない回の費用を無駄として数えて」）: 係の cmd の試験。12/23 の rt-main-1223・rt-on-1223 は
+  //   2本とも終わりの番号 1・比べは2つの組の点検で使えない（groupsOk false）・$6.79 だったが、cmd は数えていなかった＝使えなかった額 $0 と出た
+  if ((r.req?.runner ?? "") === "cmd") {
+    const c = r.cmd;
+    if (!c) return /^失敗あり/.test(v) ? "no_result" : null;
+    if (c.codes.some((x) => x !== 0)) return "no_result";
+    if (c.realmiss && (!((c.compared ?? 0) > 0) || c.groupsOk === false)) return "no_result";
+    return null;
+  }
+  if (/^流し終えた/.test(v)) return null; // cmd の成功の verdict（流し終えた（採点は依頼者））は上で比べまで見る
   if (/^ビルド失敗/.test(v)) return "build_fail";
   const sw = r.req?.switch ?? null;
   // env に無くても印が出ていれば届いている（段の表の pct・作業ツリーの既定 on 等）＝env の入れ忘れにしない

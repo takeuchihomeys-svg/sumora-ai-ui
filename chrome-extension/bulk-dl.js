@@ -1586,7 +1586,7 @@
           list_start: "並べ替えor物件取得",
           before_next: "次ページを押す",
           after_next: "一覧照合→物件取得",
-          handoff: "リセットで空にして次のお客さんへ",
+          handoff: (_bulkGraspState && _bulkGraspState.nextIsTier2) ? "リセットで空にして第2希望へ" : "リセットで空にして次のお客さんへ",
         };
         var _listDone = {
           list_start: "一覧の手順×画面照合完了",
@@ -2593,12 +2593,12 @@
         // ★ 2.8.360: 0件のあと「次客へ」だけ先に出さない。いま＝リセットを押す最中まで落とす
         //   旧は「検索結果0件→客完了→リセットへ」＋つぎ＝次客で、リセット押す／空確認が独立把握にならず詰まった（櫻井 0棟0戸）
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = "空を確かめてから次のお客さんへ";
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.lastDone = "検索結果0件・物件なし";
         _applyBulkGrasp(_bulkGraspState);
-        try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+        try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
         try { _liveDlStep("list_flow_announce", "zero→reset_press " + String(why || "zero").slice(0, 32)); } catch (_) {}
         try { _lockResetGrasp("zero"); } catch (_) {}
       }
@@ -3516,6 +3516,34 @@
    *   「把握」行を足し、一括中は客名・件数・次客をいま／つぎに載せる。
    */
   var _bulkGraspState = null;
+  /** ★ 2.8.386: ページが印なしで書き戻しても、同じ客の「つぎ＝第2希望」を消さない */
+  function _sessionSetGrasp(g) {
+    try {
+      if (!g) return;
+      chrome.storage.session.get(["axlx_bulk_grasp"], function (st) {
+        try {
+          var prev = st && st.axlx_bulk_grasp;
+          var same = prev && (
+            (g.currentId && prev.currentId && String(g.currentId) === String(prev.currentId)) ||
+            (g.currentName && prev.currentName && String(g.currentName) === String(prev.currentName))
+          );
+          if (g.nextIsTier2 !== true && g.nextIsTier2 !== false && same && (prev.nextIsTier2 === true || prev.nextIsTier2 === false)) {
+            g.nextIsTier2 = !!prev.nextIsTier2;
+          }
+          if (same && !g.doneTier && prev.doneTier) g.doneTier = prev.doneTier;
+          if (same && g.doneCount == null && prev.doneCount != null) g.doneCount = prev.doneCount;
+          if (same && !g.lastDone && prev.lastDone) g.lastDone = prev.lastDone;
+          if (same && prev.lastDone && /希望が完了/.test(String(prev.lastDone)) && g.lastDone && /物件取得完了/.test(String(g.lastDone))) {
+            g.lastDone = prev.lastDone;
+          }
+          if (same && !g.lastSearch && prev.lastSearch) g.lastSearch = prev.lastSearch;
+          chrome.storage.session.set({ axlx_bulk_grasp: g });
+        } catch (_) {
+          try { chrome.storage.session.set({ axlx_bulk_grasp: g }); } catch (_2) {}
+        }
+      });
+    } catch (_) {}
+  }
   /**
    * ★ 2.8.355: session が空のとき、いま選んでいる客から最小の把握を起こす。
    *   一覧が出ている／自動送付中なのに「一括の客は未把握」のままになる穴を閉じる。
@@ -3550,7 +3578,7 @@
           };
           try { _liveDlStep("grasp_bootstrap_customer", name.slice(0, 24)); } catch (_) {}
           _applyBulkGrasp(_bulkGraspState);
-          try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+          try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
           finish(true);
         } catch (_) { finish(false); }
       });
@@ -3565,7 +3593,7 @@
       if (!g || !(Number(g.total) > 0)) return;
       try { fn(g); } catch (_) { return; }
       _applyBulkGrasp(g);
-      try { chrome.storage.session.set({ axlx_bulk_grasp: g }); } catch (_) {}
+      try { _sessionSetGrasp(g); } catch (_) {}
     };
     if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
       run(_bulkGraspState);
@@ -3874,7 +3902,10 @@
             g.taskNow = String(e.data.now).slice(0, 28);
             g.currentAction = String(e.data.now).slice(0, 28);
           }
-          if (e.data.done) g.lastDone = String(e.data.done).slice(0, 28);
+          if (e.data.done) {
+            var _doneIn = String(e.data.done).slice(0, 28);
+            if (!(g.doneTier && /物件取得完了/.test(_doneIn) && /希望が完了/.test(String(g.lastDone || "")))) g.lastDone = _doneIn;
+          }
           if (e.data.next) {
             var nmT = String(e.data.next).slice(0, 40);
             if (/並べ替え|並び替え|AD→高/.test(nmT) && !_isSearchConfirmGrasp(_searchGraspedMem)) {
@@ -4005,11 +4036,11 @@
       // 客完了の言葉（客完了→リセットへ）ではリセット押す最中を戻さない
       if (k === "done") {
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = "空を確かめてから次のお客さんへ";
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _applyBulkGrasp(_bulkGraspState);
-        try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+        try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
         try { _liveDlStep("list_flow_announce", "done→reset_press " + String(why || "").slice(0, 32)); } catch (_) {}
         try { _lockResetGrasp("done"); } catch (_) {}
         return;
@@ -4022,7 +4053,7 @@
       _bulkGraspState.taskNow = "";
       _bulkGraspState.nextMove = w.next;
       _applyBulkGrasp(_bulkGraspState);
-      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
       try { _liveDlStep("list_flow_announce", String(key) + " " + String(why || "").slice(0, 40)); } catch (_) {}
       // ★ 2.8.368: 検索・取得に入ったら前客の「空を確認した」を残さない（残ると結果ページのまま API へ進む）
       try {
@@ -4087,11 +4118,11 @@
       if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
         // ★ 2.8.360: 「客完了→リセットへ」だと次客把握だけ先に見えて、押す最中が欠ける。いま＝リセットを押す最中に揃える
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = "空を確かめてから次のお客さんへ";
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.taskNow = "";
         _applyBulkGrasp(_bulkGraspState);
-        try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+        try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
         try { _liveDlStep("grasp_customer_done_reset", String(why || "").slice(0, 40)); } catch (_) {}
         try { _lockResetGrasp(why || "customer_done"); } catch (_) {}
       }
@@ -4144,7 +4175,7 @@
       _bulkGraspState.nextMove = n;
       _bulkGraspState.taskNow = "";
       _applyBulkGrasp(_bulkGraspState);
-      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
       try { _liveDlStep("grasp_next_playbook", String(phase) + " " + String(why || "").slice(0, 24)); } catch (_) {}
       return true;
     } catch (_) { return false; }
@@ -4282,7 +4313,7 @@
       _bulkGraspState.currentAction = n;
       _bulkGraspState.taskNow = "";
       _applyBulkGrasp(_bulkGraspState);
-      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
       try { _liveDlStep("now_wait_sync", String(id) + "→" + n.slice(0, 22) + (why ? " " + String(why).slice(0, 16) : "")); } catch (_) {}
       // ★ 2.8.359: リセット本線へ進んだら遅延していた押した行を流す
       try {
@@ -4428,7 +4459,7 @@
       }
       _bulkGraspState.taskNow = "";
       _applyBulkGrasp(_bulkGraspState);
-      try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+      try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
       try { _liveDlStep("now_done_gap_advance", whyS + "→" + (hasNext ? "api_reload" : "bulk_done")); } catch (_) {}
       return hasNext ? "api" : "done";
     } catch (_) { return false; }
@@ -4522,7 +4553,7 @@
           _bulkGraspState.currentAction = _nowFromWaitId(toId);
           _bulkGraspState.taskNow = "";
           _applyBulkGrasp(_bulkGraspState);
-          try { chrome.storage.session.set({ axlx_bulk_grasp: _bulkGraspState }); } catch (_) {}
+          try { _sessionSetGrasp(_bulkGraspState); } catch (_) {}
           try { _liveDlStep("now_press_soft_sync", "押す最中のまま約" + Math.round(ms / 1000) + "秒・把握あり→" + toId + " " + String(why || "").slice(0, 16)); } catch (_) {}
         } catch (_) {}
       }, ms);
@@ -7657,6 +7688,8 @@
       var bg = _bulkGraspState || {};
       var cur = String(bg.currentName || "").slice(0, 16) || "-";
       var nxt = String(bg.nextName || "").slice(0, 16);
+      var nextWord = bg.nextIsTier2 ? "第2希望" : (nxt || "判断中");
+      var moveWord = bg.nextIsTier2 ? "リセットで空にして第2希望へ" : "リセットで空にして次へ";
       var pos = "";
       try {
         if (bg.index != null && bg.total) pos = "（" + bg.index + "/" + bg.total + "）";
@@ -7672,20 +7705,26 @@
       try {
         _liveDlStep(
           "loop_advance",
-          (nxt
-            ? ("客完了→次へ" + pos + " いま=" + cur + " 次=" + nxt)
-            : ("客完了・一括末" + pos + " いま=" + cur)
+          (bg.nextIsTier2
+            ? ("客完了→第2希望" + pos + " いま=" + cur + " 第2希望の次=" + (nxt || "（末）"))
+            : (nxt
+              ? ("客完了→次へ" + pos + " いま=" + cur + " 次=" + nextWord)
+              : ("客完了・一括末" + pos + " いま=" + cur))
           ).slice(0, 100),
         );
       } catch (_) {}
       try {
-        _liveDlStep("loop_who_grasp", "いま客=" + cur + " 次客=" + (nxt || "（末）"));
+        _liveDlStep("loop_who_grasp", bg.nextIsTier2
+          ? ("いま客=" + cur + " つぎ=第2希望 第2希望の次=" + (nxt || "（末）"))
+          : ("いま客=" + cur + " 次=" + nextWord));
       } catch (_) {}
       try {
-        _liveDlStep("next_customer_grasp", "いま=" + cur + " 次客=" + (nxt || "（末）") + " " + String(why || "").slice(0, 20));
+        _liveDlStep("next_customer_grasp", (bg.nextIsTier2
+          ? ("いま=" + cur + " つぎ=第2希望 第2希望の次=" + (nxt || "（末）"))
+          : ("いま=" + cur + " 次=" + nextWord)) + " " + String(why || "").slice(0, 20));
       } catch (_) {}
       try {
-        _liveDlStep("next_move_grasp", "次の動き=リセットで空にして次のお客さんへ " + String(why || "").slice(0, 20));
+        _liveDlStep("next_move_grasp", "次の動き=" + moveWord + " " + String(why || "").slice(0, 20));
       } catch (_) {}
       try {
         _liveDlStep("handoff_grasp", "取得完了→外す " + String(why || "").slice(0, 28));
@@ -7702,7 +7741,7 @@
           done: true,
           currentName: String(bg.currentName || ""),
           nextName: String(bg.nextName || ""),
-          nextMove: "リセットで空にして次のお客さんへ",
+          nextMove: moveWord,
         }, "*");
       } catch (_) {}
       try {
@@ -7711,7 +7750,8 @@
           why: String(why || "batch_done").slice(0, 40),
           currentName: String(bg.currentName || ""),
           nextName: String(bg.nextName || ""),
-          nextMove: "リセットで空にして次のお客さんへ",
+          nextMove: moveWord,
+          nextIsTier2: !!bg.nextIsTier2,
           onlyOnePage: onePage,
           sent: Number(bg.sentCount) || null,
         }, "*");
@@ -7721,9 +7761,23 @@
           from: "axlx-task-grasp",
           now: null,
           done: onePage ? "1ページのみ・物件取得完了" : "物件取得完了",
-          next: "リセットで空にして次のお客さんへ",
+          next: moveWord,
           kind: "handoff",
         }, "*");
+      } catch (_) {}
+      try {
+        var _stAsk = null;
+        try { _stAsk = getAutoSendState(); } catch (_) { _stAsk = null; }
+        var _cidAsk = String((bg && bg.currentId) || (_stAsk && _stAsk.customerId) || "");
+        var _sentAsk = null;
+        try {
+          if (_stAsk && _stAsk.sentCount != null && isFinite(Number(_stAsk.sentCount))) _sentAsk = Number(_stAsk.sentCount);
+        } catch (_) { _sentAsk = null; }
+        chrome.runtime.sendMessage({
+          type: "axlx-handoff-next-grasp",
+          customerId: _cidAsk || null,
+          sentCount: _sentAsk,
+        }, function () { void chrome.runtime.lastError; });
       } catch (_) {}
     } catch (_) {}
   }
@@ -7790,6 +7844,12 @@
           try { _nudge("⏭ 次のお客さんへ: " + p.ja + (left != null ? "（上限まであと" + left + "秒）" : "")); } catch (_) {}
         }
         if (!r.alive) {
+          // ★ 2.8.385: 送付後リセットはループが立つ前に走る。上限前なら見張りは待って、リセットを重ねない
+          var _resetPh = p && /^(pre_fill_reset|post_send_clear)$/.test(String(p.phase || ""));
+          if (_resetPh && !r.stuck) {
+            try { _liveDlStep("handoff_reset_wait", "リセットの最中→見張りは待つ " + String(p.phase)); } catch (_) {}
+            return;
+          }
           // ★ 2.8.369: 0件待ち・検索中に裏が死んでも次客へ飛ばさない。同じ客を続ける（kick 側が start=idx）
           // ★ 2.8.370: wait_batch_done／送付後リセット中も同じ客。リセット未確認のまま次へ進めない
           var qStage = q && q.stage;
@@ -7913,10 +7973,19 @@
         "axlx_tier_progress",
       ]);
     } catch (_) {}
-    try { chrome.storage.local.remove(["axlx_pipeline_job", "axlx_pipeline_send_hold"]); } catch (_) {}
+    try { chrome.storage.local.remove(["axlx_pipeline_job", "axlx_pipeline_send_hold", "axlx_bulk_tier_keep"]); } catch (_) {}
     try { sessionStorage.removeItem("axlx_search_grasped_sync"); } catch (_) {}
     try { sessionStorage.removeItem(AUTO_SEND_KEY); } catch (_) {}
     try { sessionStorage.removeItem("axlx_pending_auto_send_sync"); } catch (_) {}
+    // ★ 2.8.381: 止めてリセットの時だけ、入れていたお客さんと条件の控えを空にする（リアプロのリセットは押さない）
+    if (/stop_reset|user_reset|^button$|bg_wipe/.test(String(why || ""))) {
+      try { sessionStorage.setItem("axlx_stop_reset_halt", String(Date.now())); } catch (_) {}
+      try { sessionStorage.removeItem("axlx_refill_after_nav"); } catch (_) {}
+      try { sessionStorage.removeItem("axlx_last_filled_cid"); } catch (_) {}
+      try {
+        chrome.storage.local.remove(["current_customer_id", "current_customer_name", "current_customer_conditions", "current_conversation_id"]);
+      } catch (_) {}
+    }
     try { _liveDlStep("local_bulk_wipe", String(why || "wipe").slice(0, 40)); } catch (_) {}
   }
   function _stopAndReset(why) {
@@ -7939,7 +8008,8 @@
             setTimeout(sendReset, 350);
             return;
           }
-          // ★ 2.8.376: 裏が「消したあと空か」を確かめた結果を見せてから読み直す
+          // ★ 2.8.376: 裏が「消したあと空か」を確かめた結果を見せる
+          // ★ 2.8.381: リアプロのリセットは押さない。入れていたお客さんと条件を空にしてから読み直す
           var _left = (res && Array.isArray(res.left)) ? res.left : [];
           try {
             _nudge(res && res.clean
@@ -7955,7 +8025,7 @@
       }
     };
     sendReset();
-    // 裏の返事が来なくても必ず読み直す（裏は消す→空の確かめ→合図を下ろすまで最大十数秒）
+    // 裏の返事が来ない時の保険（画面の中の残りは読み直しで消える）
     setTimeout(reload, 15000);
     return true;
   }
@@ -8451,6 +8521,11 @@
           if (!_gIn.currentAction && _bulkGraspState.currentAction) _gIn.currentAction = _bulkGraspState.currentAction;
           if (!_gIn.taskNow && _bulkGraspState.taskNow) _gIn.taskNow = _bulkGraspState.taskNow;
           if (!_gIn.lastDone && _bulkGraspState.lastDone) _gIn.lastDone = _bulkGraspState.lastDone;
+          if (_bulkGraspState.doneTier && !_gIn.doneTier) _gIn.doneTier = _bulkGraspState.doneTier;
+          if (_bulkGraspState.doneCount != null && _gIn.doneCount == null) _gIn.doneCount = _bulkGraspState.doneCount;
+          if (_bulkGraspState.lastDone && /希望が完了/.test(String(_bulkGraspState.lastDone)) && _gIn.lastDone && /物件取得完了/.test(String(_gIn.lastDone))) {
+            _gIn.lastDone = _bulkGraspState.lastDone;
+          }
         }
         _applyBulkGrasp(_gIn);
         return;

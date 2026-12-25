@@ -9,7 +9,9 @@
 //   手順書 memory/test_protocol_brain.md（申込の書類の手前で切る・伏せる・YUMA 以外の会話に書かない・LLM は使わない）
 //
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
-//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:d0c67ad5 …]
+//   2026-12-24 W2（#1622）: 試す決めの欄（decisions）が要る。札「決め:<頭8字>」は決めの本文の一手が正解に当たれば欄にする・当たらない時は
+//     --decision=<見張りの id>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> で手で書く（欄が無い・正解と食い違う番は足さない・止める EXAM_ADD_DECISIONS=off）
+//   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:7b18f795 …]
 //   足す:            … --apply   （spec.json・problems.json・番号の控え・共有の置き場・scripts/brain-exam/realmiss-added.json を書く）
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -18,6 +20,10 @@ import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-co
 import { addressNamesOf } from "../app/lib/text-mask-names";
 import { burstRouteOf, missSpecOf, problemPiiLeft, tableTag, type RealmissRow, type TurnClassLite } from "./lib/realmiss-table";
 import { DECISION_TAG_RE } from "./lib/realmiss-compare";
+import { deriveDecisions, parseDecisionArg, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { decisionGateRefusal, kbSetsForIds } from "./lib/exam-problem-decisions-server";
+import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE } from "./lib/exam-strategy-fields"; // 2026-12-25 W2（#1708 ②）: 作戦の欄の門
+import { examCacheRoot as examCacheRootOf } from "./lib/llm-cassette";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -52,11 +58,11 @@ async function main() {
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as RealmissRow[];
   // 表と同じ本番の一致の物差し（物差しの直し2つを on）
-  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on";
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const { readSpec, readProblems, buildProblem, SPEC_FILE, PROBLEMS_FILE } = await import("./brain-exam-add");
   const spec = readSpec(), probs = readProblems();
-  type AddSpec = { conv: string; at: string; watch: number; type: string; accept: string[]; mustNot: string[]; why: string; tags: string[]; stage: "brain"; source: string; addedBy: string };
+  type AddSpec = { conv: string; at: string; watch: number; type: string; accept: string[]; mustNot: string[]; why: string; tags: string[]; stage: "brain"; source: string; addedBy: string; decisions?: ProblemDecision[] };
   type Item = { r: RealmissRow; spec: AddSpec; ai: string[]; staff: string[] };
   const items: Item[] = [], skips: string[] = [];
   for (const id of ids) {
@@ -75,6 +81,32 @@ async function main() {
     const tags = [...new Set([ADD_TAG, `足した:${kind}`, ...o.spec.tags.filter((t) => t !== tableTag("miss", WINDOW_KEY) && t !== "型:-")])];
     const whyText = `表の外の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}・${kind}）: ${o.spec.why.replace(/^本物の外れ（[^）]*）: /, "")}。見張りの一致の物差し（classifyTurn）は道を返信／AIX でしか分けない＝表に入らなかった番。足した訳: ${why}`;
     items.push({ r, ai: o.meta.aiCodes, staff: o.meta.staffCodes, spec: { conv: r.conversation_id, at: o.spec.at, watch: r.id, type: "本物の外れ", accept: o.spec.accept, mustNot: o.spec.mustNot, why: whyText, tags, stage: "brain", source: ADD_SOURCE, addedBy: ADD_BY } });
+  }
+  // 2026-12-24 W2（#1622）: 試す決めの欄＝--decision=<見張りの id>=… と、札「決め:<頭8字>」の決めの本文の一手（正解に当たった物だけ）。欄が無い・門で断られた番は足さない
+  const decArgs = new Map<number, ProblemDecision[]>();
+  for (const t of allArgs("decision")) {
+    const i = t.indexOf("="), id = Number(t.slice(0, i)), r = parseDecisionArg(t.slice(i + 1));
+    if (i < 0 || !ids.includes(id)) throw new Error(`--decision は <--watch の id>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>（${t}）`);
+    if (typeof r === "string") throw new Error(`--decision の形が違う（${t}）: ${r}`);
+    decArgs.set(id, [...(decArgs.get(id) ?? []), r]);
+  }
+  const tagKb = (t: string) => /^決め[:：]([0-9a-f]{8})/.exec(t)?.[1] ?? null;
+  const tagKbs = [...new Set(items.flatMap((it) => it.spec.tags.map(tagKb).filter((x): x is string => !!x)))];
+  const kbs = tagKbs.length ? await kbSetsForIds(sb, tagKbs) : null;
+  const strategyLoaded = loadStrategyIndex(STRATEGY_TURNS_FILE(examCacheRootOf()));
+  for (const it of [...items]) {
+    const ds: ProblemDecision[] = [...(decArgs.get(it.r.id) ?? [])];
+    for (const t of it.spec.tags) {
+      const k = tagKb(t), d = k ? kbs?.byId8.get(k) : undefined;
+      if (d) for (const e of deriveDecisions(it.spec, d).entries) if (!ds.some((x) => x.kb === e.kb && x.move === e.move && x.polarity === e.polarity)) ds.push(e);
+    }
+    if (ds.length) it.spec.decisions = ds;
+    const refusal = await decisionGateRefusal(sb, it.spec);
+    if (refusal) { skips.push(`#${it.r.id}: ${refusal}`); items.splice(items.indexOf(it), 1); continue; }
+    // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表にこの番の竹内さんの一手が無い番は足さない）。付けられる時は欄を付ける
+    const sr = strategyGateRefusal(it.spec as never, strategyLoaded);
+    if (sr) { skips.push(`#${it.r.id}: ${sr}`); items.splice(items.indexOf(it), 1); continue; }
+    if (strategyLoaded.idx) Object.assign(it.spec, withStrategyFields(it.spec as unknown as Record<string, unknown>, strategyLoaded.idx).p);
   }
   console.log(`■ 見張りの番 ${ids.length}・足す ${items.length}・飛ばす ${skips.length}`);
   for (const s of skips) console.log(`  飛ばす ${s}`);

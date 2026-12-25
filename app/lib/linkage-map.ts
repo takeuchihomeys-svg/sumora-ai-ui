@@ -144,7 +144,9 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "read.route_map", stage: "read", name: "申込までの地図の駅（決定論の位置）", producer: "apply-route-map（APPLY_ROUTE_MAP）", key: "材料: 申込までの地図", readers: ["read.brain"], switches: ["APPLY_ROUTE_MAP"], readerSwitches: [], fill: M("apply_route.node") /* 11/21 L #481: 作業員M の APPLY_ROUTE_RECORD（既定 on）が meta に駅を残す */, owner: "作業員7", layer: "土台", next: "地図の駅を状況の記録の欄に" },
   { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態 */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
   { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
-  { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員4", layer: "細かさ", next: "試験で on" },
+  { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state_checked") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on）
+      2026-12-25 作業員W2（#992・統括役の決め）: 旧の印 topic_state は「古い所があって1行を足した番」だけ＝本番 7日で 3/43（届いていないのではなく古い所が少ない）。
+      確かめが動いた番の印 topic_state_checked（brain-core・1行を足したかに依らない）で道を測る。1行を足した番の数は今まで通り material_marks.topic_state */, denomWhere: { test: (m) => typeof m.closing_strategy === "string" && m.closing_strategy.trim() !== "", why: "話題の確かめは前の全体分析（closing_strategy）がある番だけ動く（brain-core の strategy-freshness）" }, owner: "作業員4", layer: "細かさ", next: "試験で on" },
   { id: "read.fact_ledger3", stage: "read", name: "事実の帳面3つ（一次・まとめ・食い違い）", producer: "customer-fact-ledger（FACT_LEDGER_THREE）", key: "材料: 確かな事実の帳面", readers: ["read.brain"], switches: ["FACT_LEDGER_THREE"], readerSwitches: [], fill: T("customer_fact_ledger", 7) /* 2026-11-21 作業員K2: fill だけ書き足し・#479 の「物件ごとの事実の食い違い」の元 */, owner: "作業員1", layer: "土台", next: "状況の記録の元に" },
   { id: "read.now_fulfillable", stage: "read", name: "今果たせる約束（手元に結果がある約束）", producer: "situation-now（SITUATION_NOW_FULFILLABLE）", key: "材料: 今果たせる約束", readers: ["read.brain"], switches: ["SITUATION_NOW_FULFILLABLE"], readerSwitches: [], fill: M("material_marks.now_fulfillable") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員1", layer: "連携", next: "約束の完了の結び付けとつなぐ" },
   { id: "read.staff_hand", stage: "read", name: "スタッフの手元（確かめた結果・送れる候補）", producer: "staff-hand（BRAIN_STAFF_HAND）", key: "材料: スタッフの手元", readers: ["read.brain"], switches: ["BRAIN_STAFF_HAND"], readerSwitches: [], fill: T("property_pickups", 7, undefined, { status: "pending" }) /* 2026-11-21 作業員K2: fill だけ書き足し・#479 の「なぜ選んだか（送れる候補）」の元 */, owner: "作業員22", layer: "土台", next: "案A の結果とつなぐ" },
@@ -249,8 +251,8 @@ export function mapSwitchNames(rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): s
 
 // ── 状態の決め方 ──────────────────────────────────────────────
 export type SwitchState = { name: string; value: string; from: "prod" | "default" | "unknown"; on: boolean };
-export type RowStatus = "connected" | "broken" | "parent_off" | "sparse" | "unknown";
-export const STATUS_LABEL: Record<RowStatus, string> = { connected: "つながっている", broken: "切れている", parent_off: "親が off", sparse: "空が多い", unknown: "測れない" };
+export type RowStatus = "connected" | "broken" | "parent_off" | "sparse" | "few" | "unknown";
+export const STATUS_LABEL: Record<RowStatus, string> = { connected: "つながっている", broken: "切れている", parent_off: "親が off", sparse: "空が多い", few: "数が少ない", unknown: "測れない" };
 export type RowResult = { id: string; status: RowStatus; why: string; fill: number | null; fillN: number | null; offSwitches: string[]; offReaders: string[] };
 
 /** スイッチの値 → on か（off・0・false・なし・空は off） */
@@ -268,6 +270,12 @@ export function switchStateOf(name: string, prod: Record<string, string> | null,
 }
 
 export const SPARSE_BELOW = 0.3;
+/**
+ * 2026-12-25 作業員W2（台帳 #992・統括役の決め 12/25）: meta の行の分母（その係が動く番）がこれ未満の時、空・空が多いを「切れている」と言わない＝「数が少ない」（測れないの1つ）。
+ *   本番の判断の記録は 3日で 24件ほど＝場面の限られた行（了承の番・AIX の番）は分母が 1〜5 になり、1番の空で「切れている」に揺れていた。
+ *   空でない番があり空の割合が線より上の行は、分母が少なくても「つながっている」のまま（届いた番があれば道はある）
+ */
+export const LINKAGE_MIN_DENOM = 6;
 /** 1行の状態（fills は行の id → {rate, n}・rate は 0〜1） */
 export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fills: Record<string, { rate: number | null; n: number } | undefined>, supplies: Record<string, number | undefined> = {}): RowResult {
   const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want ? want.includes(st.value.trim().toLowerCase()) : st.on; };
@@ -290,6 +298,9 @@ export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fi
   if (row.fill.src === "rag") return { ...base, status: fill === 0 ? "broken" : (fill ?? 0) < SPARSE_BELOW ? "sparse" : "connected", why: `RAG（${RAG_FILL_RPC[row.fill.name]}）の呼び出しのうち行が返った割合 ${Math.round((fill ?? 0) * 100)}%（${fillN} 回・${RAG_FILL_DAYS}日）` };
   if (row.fill.src === "none") return { ...base, status: "unknown", why: row.fill.why };
   if (fill == null || fillN == null) return { ...base, status: "unknown", why: "本番の記録を読めなかった" };
+  // 2026-12-25 作業員W2（#992）: meta の行で分母が少ない（場面で絞った行は 0 番も・絞りの無い行は 1 番以上）時は、空でも切れと言わない
+  if (row.fill.src === "meta" && fillN < LINKAGE_MIN_DENOM && (fillN > 0 || !!row.denomWhere) && fill < SPARSE_BELOW)
+    return { ...base, status: "few", why: `分母が ${fillN} 番（${LINKAGE_MIN_DENOM} 番未満）で数が少ない＝${fillN ? `空でない ${Math.round(fill * 100)}%` : "その場面の番が無い"}でも切れとは言えない${row.denomWhere ? `（分母: ${row.denomWhere.why.slice(0, 40)}）` : ""}` };
   if (fillN === 0) return { ...base, status: "broken", why: "本番の直近の記録に1行も無い" };
   if (fill === 0) return { ...base, status: "broken", why: `作る側は on なのに本番の記録で欄が全部空（0/${fillN}）` };
   if (fill < SPARSE_BELOW) return { ...base, status: "sparse", why: `欄が空でない割合 ${Math.round(fill * 100)}%（${fillN} 行）` };
@@ -336,7 +347,7 @@ export function summaryLine(rep: Pick<WatchReport, "results" | "prevBroken">): s
   const by = (s: RowStatus) => rep.results.filter((r) => r.status === s).length;
   const cut = by("broken");
   const diff = rep.prevBroken == null ? "先週の記録なし" : `先週 ${rep.prevBroken} → ${cut}（${cut - rep.prevBroken >= 0 ? "+" : ""}${cut - rep.prevBroken}）`;
-  return `連携の地図: 切れている ${cut}行・親が off ${by("parent_off")}行・空が多い ${by("sparse")}行・つながっている ${by("connected")}行・測れない ${by("unknown")}行（全 ${rep.results.length}）｜${diff}`;
+  return `連携の地図: 切れている ${cut}行・親が off ${by("parent_off")}行・空が多い ${by("sparse")}行・つながっている ${by("connected")}行・数が少ない ${by("few")}行・測れない ${by("unknown")}行（全 ${rep.results.length}）｜${diff}`;
 }
 
 /** 人が読む md（切れている行を一番上に・段ごとに行を並べる） */

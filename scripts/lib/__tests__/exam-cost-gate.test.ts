@@ -1,6 +1,6 @@
 // 試験の費用の門（scripts/lib/exam-cost-gate.ts）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-cost-gate.test.ts（全 PASS で exit 0）
-import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan, actualRatioOf, nightBudgetGateRatio, nightBudgetGate, nightStartMs, type NightJob } from "../exam-cost-gate";
+import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan, actualRatioOf, nightBudgetGateRatio, nightBudgetGate, nightStartMs, nightActualGate, type NightJob } from "../exam-cost-gate";
 
 let fail = 0, pass = 0;
 function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } }
@@ -124,6 +124,21 @@ ok("省く: 入口の統括が決め始めたら省かない", !skippableActions
   ok("関所: 見込みでは入らない（8＋5 > 10）", !nightBudgetGate(tonight, 5, now, 10).go);
   ok("関所: 比 0.5 なら入る（4＋2.5 ≤ 10）", nightBudgetGateRatio(tonight, 5, now, 10, 0.5).go);
   ok("関所: 終わった依頼は比を掛けない（実際の額）", nightBudgetGateRatio([{ ...tonight[0], state: "done", usd: 9.5 }], 5, now, 10, 0.2).go === false);
+}
+
+// ─── 2026-12-24 作業員W2（#1625）: 晩の上限を晩の実際の呼び出しの合計で見る（12/20 の晩は llm_usage_logs の試験 $14.8・exam_runs の額は $12.53） ───
+{
+  const now = Date.parse("2026-12-20T15:00:00Z"); // JST 12/21 0時＝晩の始めは 12/20 12時（JST）
+  const a = nightActualGate({ actualUsd: 9.2, newUsd: 1.5, cap: 10, nowMs: now });
+  ok("実際: 9.2＋見込み 1.5 > 10 は止める・理由に晩の始めの日と実際の額", !a.go && a.why.startsWith("晩の実際の額（12-20 12時から）") && a.why.includes("$9.20") && a.why.includes("$1.50"), a.why);
+  ok("実際: 7.0＋1.5 ≤ 10 は流す", nightActualGate({ actualUsd: 7, newUsd: 1.5, cap: 10, nowMs: now }).go);
+  ok("実際: ちょうど 10 は流す（越えた時だけ止める・nightBudgetGate と同じ）", nightActualGate({ actualUsd: 8.5, newUsd: 1.5, cap: 10, nowMs: now }).go);
+  ok("実際: 読めない（null）は止めない", nightActualGate({ actualUsd: null, newUsd: 50, cap: 10, nowMs: now }).go);
+  ok("実際: 上限なし（EXAM_NIGHT_CAP_USD=off）は止めない", nightActualGate({ actualUsd: 99, newUsd: 1, cap: null, nowMs: now }).go);
+  ok("実際: 見込みが負・NaN は 0 として数える", nightActualGate({ actualUsd: 9.9, newUsd: Number.NaN, cap: 10, nowMs: now }).go && nightActualGate({ actualUsd: 9.9, newUsd: -3, cap: 10, nowMs: now }).go);
+  // 見込みの関所（nightBudgetGate）は通るのに実際では止まる形: この晩に積んだ依頼の見込みは $3 だが、追いつきの依頼と前を作る子の呼び出しで実際は $9.5
+  const tonight: NightJob[] = [{ label: "q1", createdAt: new Date(now - 3600_000).toISOString(), usd: 3, state: "done", planUsd: 3, actualUsd: 3 }];
+  ok("実際: 見込みの関所は通る（3＋1.5 ≤ 10）が、実際の合計では止まる（9.5＋1.5 > 10）", nightBudgetGate(tonight, 1.5, now, 10).go && !nightActualGate({ actualUsd: 9.5, newUsd: 1.5, cap: 10, nowMs: now }).go);
 }
 
 console.log(`${pass} pass / ${fail} fail`);

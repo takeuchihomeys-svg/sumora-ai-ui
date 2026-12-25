@@ -7,16 +7,22 @@
 //     書き手の段の印（writer-marks-table）… reply_match（竹内さんの番の返信の一致）
 //     それ以外（ブレインの材料・判断）… core:conductor_aix（AIX の番の一致・7日・毎朝の芯）
 //   前の値は本番に入る前の日までの quality_daily の最新（forecast_before）。幅は forecastCheck が「前の値 −2pt」で作る（NO_BAND_TOL）
+//   2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 切替 FORECAST_WATCH_TURNS（既定 all）が on の時は、記録だけ以外の直しを全部
+//     見張りの番の一致（watch:match_7d・7日で約126番）にする。core:conductor_aix（竹内さんの AIX の番だけ・7日で n 2〜7）と
+//     reply_match takeuchi（14日で n 0〜7）は MIN_N 5 に届かず、7日・14日の突き合わせがほとんど判断保留のまま積もっていた（12/24 で pending 177・窓を過ぎた 162）。
+//     線は forecast-watch-turns.watchWindowVerdict（前の7日から max(2pt, 2.5×SE)）。watchTurns を渡さない時は 12/07 の形（試験 system-check も同じ答え）
 //   書くのは --write の時だけ・JST 9〜22時は書かない（統括役: 書き込みは22時以降・毎朝の1枚は 9時前）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
+import { WATCH_FORECAST_METRIC } from "./forecast-watch-turns";
 
 export const AUTO_FORECAST_WINDOW_DAYS = 7;
 export type AutoForecast = { metric: string; scope: string; basis: string } | { skip: string };
 
 /** 直し1つの物差しの選び（純関数） */
-export function autoForecastFor(sw: string, o: { exempt: Readonly<Record<string, string>>; writer: Readonly<Record<string, string>> }): AutoForecast {
+export function autoForecastFor(sw: string, o: { exempt: Readonly<Record<string, string>>; writer: Readonly<Record<string, string>>; watchTurns?: boolean }): AutoForecast {
   if (o.exempt[sw]) return { skip: `見込みを付けない理由: ブレインの材料に入らない（${o.exempt[sw].slice(0, 60)}）` };
+  if (o.watchTurns) return { metric: WATCH_FORECAST_METRIC, scope: "all", basis: "自動（12/24・統括役の決め 3）: 見張りの番の一致（7日・約126番）が、本番に入る前の7日から max(2pt, 2.5×SE) を超えて下がらない・窓7日（core:conductor_aix・reply_match takeuchi は n が細く判定に使わない）" };
   if (o.writer[sw]) return { metric: "reply_match", scope: "takeuchi", basis: "自動（12/07）: 書き手の段の直し＝返信の一致（竹内さんの番）が前の値 −2pt を下回らない・窓7日" };
   return { metric: "core:conductor_aix", scope: "all", basis: "自動（12/07）: ブレインの直し＝AIX の番の一致（7日）が前の値 −2pt を下回らない・窓7日（印→葉の物差しが番ごとに残っていないので全体の物差し）" };
 }
@@ -28,7 +34,7 @@ type Item = { id: number; stage: string; switch_name: string | null; forecast_me
 export type AutoForecastOut = { lines: string[]; planned: number; skipped: number; written: number };
 
 /** 見込みの無い on の直し（段の表で off 以外・または台帳で on）に見込みを付ける。write でない時は数えるだけ */
-export async function applyAutoForecasts(sb: SupabaseClient, o: { write?: boolean; now?: number; exempt: Readonly<Record<string, string>>; writer: Readonly<Record<string, string>> }): Promise<AutoForecastOut> {
+export async function applyAutoForecasts(sb: SupabaseClient, o: { write?: boolean; now?: number; exempt: Readonly<Record<string, string>>; writer: Readonly<Record<string, string>>; watchTurns?: boolean }): Promise<AutoForecastOut> {
   const now = o.now ?? Date.now();
   const out: AutoForecastOut = { lines: [], planned: 0, skipped: 0, written: 0 };
   const [{ data: wi, error }, { data: ro }] = await Promise.all([

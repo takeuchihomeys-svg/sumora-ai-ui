@@ -19,7 +19,8 @@ export function examNullWatchOn(env: Env = process.env): boolean {
 /** 赤にする null の割合（回のうち） */
 export const EXAM_NULL_RED_RATIO = 0.2;
 
-export type NullRow = { id: string; pass: boolean; brainNull: boolean; screenStop: boolean; words: string[]; reason: string | null };
+/** cats＝網の止まりの区分（2026-12-25 W2 #1669 ②・語でなく区分だけ・exam-net-gate の前の回の止まりの控えに使う） */
+export type NullRow = { id: string; pass: boolean; brainNull: boolean; screenStop: boolean; words: string[]; reason: string | null; cats?: string[] };
 
 /** 網の行（[llm-alt] 本文に審査の事情 …）の当たった語（at.word・無ければ区分）。読めなければ "（語なし）" */
 export function screenWordOf(line: string): string {
@@ -60,6 +61,7 @@ export function brainCallFailOf(line: string): { conv: string; reason: string } 
 export function parseNullRows(text: string, routes?: readonly string[]): NullRow[] {
   const laneOf = new Map<string, string>();
   const screen = new Map<string, string[]>(); // レーン → 当たった語
+  const screenCats = new Map<string, string[]>(); // レーン → 当たった区分（語は残さない）
   const laneFail = new Map<string, string>(); // レーン → ブレインの呼び出し失敗の理由
   let laneFresh = false;
   let other: string | null = null;
@@ -67,14 +69,16 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
   for (const l of text.split(/\r?\n/)) {
     // 「レーン（…）」の行は「=== テスト「」の行より前に出る（実物の口）＝区切りでは名の表を消さず、待ちの語と理由だけ消す。名の表は「レーン（」の行ごとに作り直す
     //   レーンの行の無い区切り（1本の口）では前の名の表を消す（exam-preflight.parseRowMarksText と同じ形）
-    if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; screen.clear(); laneFail.clear(); other = null; continue; }
+    if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; screen.clear(); screenCats.clear(); laneFail.clear(); other = null; continue; }
     const bf = brainCallFailOf(l);
     if (bf) { laneFail.set(laneOf.size ? (laneOf.get(bf.conv) ?? "") : "", bf.reason); continue; }
-    if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); laneFail.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
+    if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); screenCats.clear(); laneFail.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l, routes)) {
       const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? "";
       const lane = laneOf.size ? (laneOf.get(c) ?? "") : "";
       screen.set(lane, [...(screen.get(lane) ?? []), screenWordOf(l)]);
+      const cat = l.match(/"category":"([^"]{1,40})"/)?.[1];
+      if (cat) screenCats.set(lane, [...(screenCats.get(lane) ?? []), cat]);
       continue;
     }
     const why = stopReasonOf(l);
@@ -84,8 +88,9 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     const words = screen.get(lane) ?? [];
     const screenStop = r.brainNull && words.length > 0;
-    out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? "理由の行なし") : null });
+    out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? "理由の行なし") : null, cats: screenStop ? [...new Set(screenCats.get(lane) ?? [])] : [] });
     screen.delete(lane);
+    screenCats.delete(lane);
     laneFail.delete(lane);
     if (r.brainNull && !screenStop) other = null;
   }

@@ -6,6 +6,8 @@
 //   12/23 の実物: 台帳の building・testing・blocked 102行のうち96行が3日以上動かず（持ち主の作業員A・L 等はもういない）、
 //   work_log は 762作業のうち約660が閉じていない、quality_daily の行は 12/11 の1,598行から 12/14〜21 は毎日39行に落ちていた（8日誰も気づかなかった）。
 
+import { normalizeActor, ownerParts } from "./owner-request-managed"; // 2026-12-25 作業員W1（#1701 (ii)）: 名の表記ゆれは竹内さんの頼みの見張りと同じ1つ
+
 const H = 3_600_000;
 const D = 24 * H;
 
@@ -51,6 +53,29 @@ export function metricsFlow(days: ReadonlyArray<{ day: string; rows: number }>):
   return { lastDay: lastD.day, last: lastD.rows, baseDay: baseRow?.day ?? null, base, pct: base > 0 ? Math.round((lastD.rows / base) * 100) : 0 };
 }
 
+/** 2026-12-24 作業員W1（#1600・統括役の決め 12/24 17時台「朝の報告の竹内さんの番の物差しが、n<10 の日が3日続いたら赤」）:
+ *  朝の報告の竹内さんの番の物差しの組（quality_daily の scope=takeuchi の metric）。組の中は同じ物を見る1日の値と14日の窓で、どれかが読めればその日は読める。
+ *  12/24 の実物: 文の1日の値 reply_match（竹内さん）は 12/10〜23 の14日のうち7日が0番・ほかも1〜7番（10番以上は 12/10 の13番だけ）。窓は一手（growth:combo）にしか無かった */
+export const OWNER_TURN_MEASURES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  文: ["reply_match", "owner_model:takeuchi_turn:text"],
+  一手: ["aix_first_match", "growth:combo:本当の一致", "owner_model:takeuchi_turn:move"],
+  両方: ["owner_model:takeuchi_turn"],
+};
+/** 読めない数が続いた組: days は日ごと（JST の主の日）の metric → n。物差しのある新しい streak 日（朝の報告の新しい回・暦で飛んでいてもよい）が
+ *  全部 min 未満の組を返す（行が無い組は 0 として数える）。日が streak に足りなければ null */
+export function lowNStreak(
+  days: ReadonlyArray<{ day: string; n: Readonly<Record<string, number | null>> }>,
+  measures: Readonly<Record<string, ReadonlyArray<string>>> = OWNER_TURN_MEASURES,
+  o: { min?: number; streak?: number } = {},
+): { days: string[]; best: Record<string, number[]>; low: Array<{ measure: string; best: number[] }> } | null {
+  const min = o.min ?? 10, streak = o.streak ?? 3;
+  const ds = [...days].sort((a, b) => b.day.localeCompare(a.day)).slice(0, streak);
+  if (ds.length < streak) return null;
+  const best: Record<string, number[]> = {};
+  for (const [m, names] of Object.entries(measures)) best[m] = ds.map((d) => Math.max(0, ...names.map((x) => Number(d.n[x] ?? 0) || 0)));
+  return { days: ds.map((d) => d.day), best, low: Object.entries(best).filter(([, b]) => b.every((x) => x < min)).map(([measure, b]) => ({ measure, best: b })) };
+}
+
 /** 物差しの種類（metric の「:」の前） */
 export const metricFamily = (metric: string) => metric.split(":")[0];
 
@@ -63,7 +88,22 @@ export const metricFamily = (metric: string) => metric.split(":")[0];
  *     （毎日なら48時間・4日ごとなら8日・毎週なら14日。途中で間隔を変えた仕事は新しい間隔で見る＝12/23 の migrate-schema は毎日→4日ごと）。
  *   新しい方から3回続けて失敗（日で見る仕事は2回）なら落ち続けている。30日より前で止まっている物は退いた扱い（赤にしない）。
  */
-export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number): { state: CronState; ageH: number; everyText: string; failStreak: number; lastAt: string | null } {
+/**
+ * 2026-12-25 統括役（流れの点検の誤った赤）: 新しい60回が20時間に収まる仕事は「一日中回る」とみなしていたが、込む時だけ記録する仕事
+ *   （keep-warm: 昼だけ10分ごとに記録・夜は記録せずに返す＝60回が昼の10時間）は夜に毎晩「止まっている」と赤になった（12/25 01時・本番では10分ごとに動いていた）。
+ *   その仕事だけ、前の days 日の同じ時刻（±1時間）に回っていたかを読む所で数える（索引 (cron_name, started_at) の1行の読み × days）。
+ */
+export function needsSameHourProbe(runs: ReadonlyArray<CronRun>): boolean {
+  if (runs.length < 3) return false;
+  const ts = runs.map((r) => Date.parse(r.at));
+  return Math.max(...ts) - Math.min(...ts) < 20 * H;
+}
+/** 前の days 日の、今と同じ時刻の ±1時間の窓（新しい日から） */
+export function sameHourProbeWindows(nowMs: number, days = 3): Array<{ from: string; to: string }> {
+  return Array.from({ length: days }, (_, i) => ({ from: new Date(nowMs - (i + 1) * D - H).toISOString(), to: new Date(nowMs - (i + 1) * D + H).toISOString() }));
+}
+
+export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sameHourDays?: number | null } = {}): { state: CronState; ageH: number; everyText: string; failStreak: number; lastAt: string | null } {
   const rs = [...runs].sort((a, b) => b.at.localeCompare(a.at));
   if (rs.length < 3) return { state: "few", ageH: rs[0] ? Math.round((nowMs - Date.parse(rs[0].at)) / H) : 0, everyText: "", failStreak: 0, lastAt: rs[0]?.at ?? null };
   const lastMs = Date.parse(rs[0].at);
@@ -85,7 +125,9 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number): { stat
     if (failStreak >= 3) return out("failing", everyText);
     const jstHour = (ms: number) => new Date(ms + 9 * H).getUTCHours();
     const nowH = jstHour(nowMs), prevH = (nowH + 23) % 24;
-    const allDay = spanMs < 20 * H;
+    // 60回が20時間に収まっても、前の3日の同じ時刻に回っていた日が2日に満たなければ一日中回るとは言えない（keep-warm・needsSameHourProbe の上）。
+    //   数えていない時（null・undefined）は今まで通り一日中回る扱い＝本当の止まりを見逃さない側
+    const allDay = spanMs < 20 * H && (o.sameHourDays == null || o.sameHourDays >= 2);
     const usualNow = allDay || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
     // 昼の間の長い方（6時間未満の間の95番目）×1.5 も待つ＝込む時だけ記録する仕事（12/23 の keep-warm: 込まない時は記録せずに返す・昼の間が最大2時間）を静かな時間で赤にしない
     const intra = gaps.filter((x) => x < 6 * H).sort((a, b) => a - b);
@@ -173,4 +215,63 @@ export function countByOwner(rows: ReadonlyArray<LedgerRow>, n = 4): string {
   const m = new Map<string, number>();
   for (const r of rows) m.set(r.owner ?? "（なし）", (m.get(r.owner ?? "（なし）") ?? 0) + 1);
   return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([o, c]) => `${o} ${c}`).join("・");
+}
+
+// ── 毎朝の自己改善の節の落ち（2026-12-24 作業員W2・台帳 #1625・統括役 12/24「self-improve の節が catch→console.warn で黙って落ちる」・KB 9e0ef8e5 の手順4）──
+//   毎朝の1枚（scripts/self-improve.ts）は節ごとに try/catch で続ける。落ちた節は「- 名前: 失敗（…）」「- 名前: 読めない（…）」「- 名前: 止まった（…）」
+//   「### 芯: 名前（止まった: …）」の1行を出すか、console.warn だけ（画面にも記録にも出ない）だった。全体は成功（cron_run_logs の ok=true）のまま。
+//   12/12・12/22・12/23 の1枚は「### API の使用額」の節が3回続けて無かった（console.warn の側か、読めずに黙って飛ばす側＝誰も気づかなかった）。
+//   落ちた節の名前をその回の記録（cron_run_logs の result_json.sectionFails・quality_daily の self_improve:section_fail）に残し、2回続けて落ちた節を
+//   流れの点検（improve-flow-bottlenecks の self_improve_sections）で赤にする
+export const SECTION_FAIL_LINE_RE = /^\s*-\s*(?:🔴\s*)?(.{1,60}?):\s*(?:失敗|読めない|止まった)[（(]/;
+export const SECTION_FAIL_HEAD_RE = /^#{2,4}\s*芯:\s*(.{1,40}?)[（(]止まった/;
+/** 1枚の行から落ちた節の名前を拾う（純関数・重ねない・出た順） */
+export function sectionFailsOfLines(lines: ReadonlyArray<string>): string[] {
+  const out: string[] = [];
+  for (const l of lines) {
+    const m = SECTION_FAIL_HEAD_RE.exec(l) ?? SECTION_FAIL_LINE_RE.exec(l);
+    const name = m?.[1]?.trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+/** 自己改善の回 → 新しい n 回の全部で落ちた節（純関数）。fails が null の回（12/24 より前の、残していない回）は数えない。measured が n に足りなければ names は空 */
+export function sectionFailStreak(runs: ReadonlyArray<{ at: string; fails: ReadonlyArray<string> | null }>, n = 2): { names: string[]; measured: number; lastAt: string | null; lastFails: number | null } {
+  const xs = runs.filter((r) => Array.isArray(r.fails)).slice().sort((a, b) => b.at.localeCompare(a.at)).slice(0, n);
+  const last = xs[0] ?? null;
+  if (xs.length < n) return { names: [], measured: xs.length, lastAt: last?.at ?? null, lastFails: last ? (last.fails ?? []).length : null };
+  return { names: (last!.fails ?? []).filter((name) => xs.every((r) => (r.fails ?? []).includes(name))), measured: xs.length, lastAt: last!.at, lastFails: (last!.fails ?? []).length };
+}
+
+/**
+ * 今の作業員と最後の動き（流れの点検の workers_moving の事実・check-improve-flow の workerFacts の中身）。
+ * 2026-12-25 作業員W1（台帳 #1701 (ii)・統括役 12/25 10:07「並びを付けて fetchAllRowsResult で頁読み、名は normalizeActor を使い回す」）:
+ *   今いる＝recent（直近3日の work_log の actor と時刻・読みは頁読み）に出た名。台帳の持ち主と work_log の名は normalizeActor で1つにして比べる
+ *   （前は完全一致＝台帳の「W1」と work_log の「作業員W1」・「統括役（棚卸し）」が別の人に見えた）。持ち主の欄に名が2つ以上の時は1人ずつ（ownerParts）。
+ *   統括役は数えない（前と同じ・前は欄に統括役があると行ごと外した＝今は統括役だけ外し、もう1人の作業員の行には数える）。
+ *   最後の動き＝その名の recent の一番新しい時刻と、その名の building・testing の行の更新の新しい方（前は名ごとに work_log を1回ずつ読んだ＝今いる名なら
+ *   3日の中の一番新しい行と同じ値・読みが名の数だけ減る）。台帳の更新だけでは今の作業員に数えない（12/23: もういない作業員A が「3時間前に動いた」に見えた）
+ */
+export type WorkerMove = { name: string; building: number; lastMoveAt: string | null };
+export function workersOf(recent: ReadonlyArray<{ actor: string | null; created_at: string | null }>, ledger: ReadonlyArray<LedgerRow>): WorkerMove[] {
+  const msOf = (s: string | null | undefined) => { const ms = Date.parse(String(s ?? "")); return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY; };
+  const newest = (xs: ReadonlyArray<string | null | undefined>): string | null => {
+    let best: string | null = null;
+    for (const x of xs) if (x && Number.isFinite(msOf(x)) && (best === null || msOf(x) > msOf(best))) best = x;
+    return best;
+  };
+  const logs = new Map<string, Array<string | null>>();
+  for (const r of recent) {
+    const n = normalizeActor(r.actor);
+    if (n) logs.set(n, [...(logs.get(n) ?? []), r.created_at]);
+  }
+  const own = new Map<string, LedgerRow[]>();
+  for (const r of ledger) {
+    if (r.stage !== "building" && r.stage !== "testing") continue;
+    for (const p of ownerParts(r.owner)) if (!/統括役/.test(p) && logs.has(p)) own.set(p, [...(own.get(p) ?? []), r]);
+  }
+  return [...own.keys()].sort().map((name) => {
+    const rows = own.get(name)!;
+    return { name, building: rows.length, lastMoveAt: newest([newest(logs.get(name) ?? []), newest(rows.map((r) => r.updatedAt))]) };
+  });
 }

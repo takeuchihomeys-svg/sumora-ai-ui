@@ -123,6 +123,12 @@ export function matchRate(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>, wr
   return { rate: pr(hit, xs.length), n: xs.length, hit, pickerRate: pr(pk.filter((x) => x.v.pickerMatch).length, pk.length), pickerN: pk.length };
 }
 
+/** 2026-12-25 作業員W1（#1719・切れ目の物差し）: 分母の番のうち、ボタンが違う番と、ボタンは合ったがピッカーが違う番（matchRate の hit の外の内訳・足すと n − hit） */
+export function matchMisses(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>, writer: Writer | "all"): { buttonMiss: number; pickerMiss: number } {
+  const xs = rows.filter((x) => x.v.inScope && (writer === "all" || x.t.writer === writer));
+  return { buttonMiss: xs.filter((x) => !x.v.match).length, pickerMiss: xs.filter((x) => x.v.match && x.v.pickerMatch === false).length };
+}
+
 /** 層・鍵ごとの数（ずれた番だけ・staff_only は別） */
 export function groupsOf(rows: ReadonlyArray<{ t: AixTurn; v: AixVerdict }>, writer: Writer | "all"): Array<{ layer: AixLayer; key: string; n: number; examples: string }> {
   const m = new Map<string, { layer: AixLayer; key: string; xs: AixTurn[] }>();

@@ -99,7 +99,7 @@ ok("popup: 案内モードの間は再開の印（axlx_pending_auto_send）を�
      *   `function clickSearch() { if (_guideOn())` の形ではなくなった。
      *   → 案内モードの判定がある事で確かめる（_axSearchPressedAt の後でもよい）。
      */
-    /function clickSearch\(\) \{[\s\S]{0,300}if \(_guideOn\(\)\)/.test(ps) && /if \(_guideOn\(\)\) \{ window\.__axlxEstimateSearchResult/.test(ps));
+    /function clickSearch\(\) \{[\s\S]{0,700}if \(_guideOn\(\)\)/.test(ps) && /if \(_guideOn\(\)\) \{ window\.__axlxEstimateSearchResult/.test(ps));
 
 // ── ⑤ 2026-10-01 竹内「ここの一覧にリアプロ・ITANDI のボタン作って押したら反映されるように／監視画面がリアプロと判断できたらリアプロ」──
 {

@@ -3,10 +3,13 @@
 //   当たりの低い場面（5番以上・6割未満・外れの多い順に3つ）を brain_weaknesses と owner_questions（推奨付き）に足す。LLM なし＝費用 0。
 //   11/07: 返信の番だけの文の質（reply-quality-weekly）も終わった週と前の週で比べて返す（0.6未満が上がった時だけ弱い所に1行・確認事項には出さない）。
 //   既定で書く（11/07 から既定 on・CONDUCTOR_REFLECTION=off か ?dry=1 は数えて返すだけ）。営業時間（JST 9〜22時）は動かない。読みは 1000行ずつ・最大 5000行
+//   2026-12-25 作業員W1（#1700・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）: 中身は app/lib/conductor-reflection-server.ts の runConductorReflection に移した
+//     （試験で DB の制約ごと確かめるため・読みと書きと数えは同じ）。書く回で弱い場面があるのに確認事項か弱い所の台帳に書けなければ ok=false・status 500。
+//     元は owner_questions の upsert が制約 owner_questions_kind_chk で落ちても ok:true（status 200）＝11/09〜12/21 の7回とも問い 16行が1行も届かず、cron_run_logs は毎週 ok だった
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { conductorReflectionOn, sceneStats, weakScenes, weekKey, weaknessRow, questionRow, replyQualityDelta, replyQualityWeaknessRow, type WatchRow } from "@/app/lib/conductor-reflection";
-import { loadReplyQualityStats } from "@/app/lib/conductor-reflection-server";
+import { conductorReflectionOn, reflectionCronSummary } from "@/app/lib/conductor-reflection";
+import { runConductorReflection } from "@/app/lib/conductor-reflection-server";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 export const maxDuration = 120;
@@ -21,43 +24,10 @@ async function handleGET(req: NextRequest) {
   if (!url || !key) return NextResponse.json({ ok: false, error: "SUPABASE_SERVICE_ROLE_KEY が無い" }, { status: 500 });
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const write = conductorReflectionOn() && req.nextUrl.searchParams.get("dry") !== "1";
-  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const rows: WatchRow[] = [];
-  for (let i = 0; i < 5000; i += 1000) {
-    const { data, error } = await sb.from("line_watch_turns").select("scene_key, brain_action, brain_reply_mode, staff_aix, staff_first_at")
-      .gte("customer_turn_at", since).not("staff_first_at", "is", null).order("customer_turn_at", { ascending: true }).range(i, i + 999);
-    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-    rows.push(...((data ?? []) as WatchRow[]));
-    if ((data ?? []).length < 1000) break;
-  }
-  const week = weekKey(new Date());
-  const stats = sceneStats(rows), weak = weakScenes(stats);
-  let wrote = 0, asked = 0;
-  if (write && weak.length) {
-    const now = new Date().toISOString();
-    const w = await sb.from("brain_weaknesses").upsert(weak.map((s) => ({ ...weaknessRow(week, s), first_seen: now, last_seen: now, updated_at: now })), { onConflict: "key" });
-    if (!w.error) wrote = weak.length;
-    const q = await sb.from("owner_questions").upsert(weak.map((s) => questionRow(week, s)), { onConflict: "dedupe_key", ignoreDuplicates: true });
-    if (!q.error) asked = weak.length;
-  }
-  // 2026-11-07 作業員5（統括役）: 返信の番だけの文の質（作業員9の reply-quality-weekly）を終わった週と前の週で比べて結果に足す。
-  //   確認事項には出さない。0.6 未満の割合が前の週より上がった時だけ brain_weaknesses に1行（鍵 reflect:<週>:reply_quality）
-  let replyQuality: ReturnType<typeof replyQualityDelta> = null, rqWrote = 0, rqError: string | null = null;
-  try {
-    const rq = await loadReplyQualityStats(sb);
-    if (!rq) rqError = "読めない";
-    else {
-      replyQuality = replyQualityDelta(rq.stats, rq.currentWeek);
-      const row = replyQuality ? replyQualityWeaknessRow(week, replyQuality) : null;
-      if (write && row) {
-        const now = new Date().toISOString();
-        const w = await sb.from("brain_weaknesses").upsert([{ ...row, first_seen: now, last_seen: now, updated_at: now }], { onConflict: "key" });
-        if (!w.error) rqWrote = 1; else rqError = w.error.message;
-      }
-    }
-  } catch (e) { rqError = e instanceof Error ? e.message : String(e); }
-  return NextResponse.json({ ok: true, write, week, turns: rows.length, scenes: stats.slice(0, 12), weak: weak.map((s) => s.scene), wrote, asked, replyQuality, rqWrote, rqError });
+  const r = await runConductorReflection(sb, { write });
+  return NextResponse.json(r.body, { status: r.status });
 }
 
 // 2026-11-21 作業員N: cron_run_logs に記録を残す（記録だけ・動きは変えない・止める CRON_LOG_WRAP=off）
-export const GET = withCronLog("conductor-reflection", handleGET);
+// 2026-12-25 作業員W1（#1700）: result_json に書くべき数と書いた数とエラー（弱い場面・問い・台帳・qError・wError）を残す＝流れの点検 reflection_questions_week が読む
+export const GET = withCronLog("conductor-reflection", handleGET, { summarize: reflectionCronSummary });

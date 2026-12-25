@@ -6,6 +6,8 @@
 // 指摘1つを型（kinds）と分野（areas）に分け、その型の点検（scripts/owner-feedback-check.ts）を全分野で回し、見つけた穴を台帳（found_gap）へ・
 // 決まりを設計知見へ・外れる番を試験の問題の候補へつなぐ。ここは分け方と状態の進め方だけ（決まった語・LLM なし）。
 
+import { isOwnerDecisionMarked } from "./design-knowledge-priority";
+
 export const POINTER_KINDS = ["no_foundation", "not_delivered", "unread", "link_broken", "not_subdivided", "no_measure", "no_rule", "left_off", "no_grasp", "exam", "process", "outage", "other"] as const;
 export type PointerKind = typeof POINTER_KINDS[number];
 export const POINTER_KIND_JA: Record<PointerKind, string> = {
@@ -83,10 +85,10 @@ export function pointerFromWorkItem(w: WorkItemLite) {
 //   設計知見に竹内さんの決定を入れた時（scripts/kb-insert.ts）にも帳面へ1行（source=kb・source_ref=KB の id）。台帳を SQL で直に足した行（イベントの無い owner_request）は
 //   朝の掃き（planPointerSweep）が拾う。どちらも「もう帳面にある指摘は重ねない」。
 
-/** 設計知見の行が竹内さんの決定か（帳面の入口）: 題が【決定】【絶対・最優先】で始まる・題が「竹内さんの決定」で始まる・札「竹内さんの決定」 */
+/** 設計知見の行が竹内さんの決定か（帳面の入口）: 題が【決定】【絶対・最優先】で始まる・題が「竹内さんの決定」で始まる・札「竹内さんの決定」
+ *   12/24 夜 W1（#1635）: 線は段の推定（design-knowledge-priority.isOwnerDecisionMarked）と同じ1つに（取り込みの入口と段がずれない） */
 export function isOwnerDecisionKb(r: { title?: string | null; tags?: ReadonlyArray<string> | null }): boolean {
-  const t = String(r.title ?? "").trim();
-  return /^【(?:決定|絶対・最優先)】/.test(t) || /^竹内さんの決定/.test(t) || (r.tags ?? []).includes("竹内さんの決定");
+  return isOwnerDecisionMarked(r);
 }
 
 /**

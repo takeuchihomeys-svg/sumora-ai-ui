@@ -80,8 +80,13 @@ export const PART_KEYS_1207: Readonly<Record<string, readonly string[]>> = {
   "n.feeling": ["pass_wide"],
   "route.now": ["seven_fields", "viewing_confirmed_ack"],
 };
+/** 2026-12-25 作業員W2（統括役 12/25 (c)）: 判断書の出所ごとの勧めの行（app/lib/conductor-ownership の decision_*）を土台の下へ（土台の行・ほかの表は触らない）。
+ *   AIX の統括の選び→訴求（使う conductor.aix_desk）・地図の次の手→道筋・気持ちの表の次→気持ち・優先の AIX→要件 */
+export const PART_KEYS_1225: Readonly<Record<string, readonly string[]>> = {
+  "n.appeal": ["decision_desk"], "route.path": ["decision_map"], "n.feeling": ["decision_feel"], "n.asks": ["decision_pri"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 
@@ -139,7 +144,7 @@ export function dutyCoverageGaps(o: { foundations: readonly string[]; duty: read
     noDuty: [...new Set(o.foundations)].filter((f) => !dutyIds.has(f)).sort(),
     orphanParts: o.ownRows.map((r) => r.key).filter((k) => !partKeys.has(k)).sort(),
     // 部品の印の脇の印（版ずれ・食い違い・外した数）は部品ではない
-    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped)$/.test(m)).sort(),
+    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped|checked)$/.test(m)).sort(), // 2026-12-25 作業員W2（#992）: _checked＝確かめが動いた番の印（部品の印ではない）
     undefinedParts: [...partKeys].filter((k) => !ownKeys.has(k)).sort(),
   };
 }

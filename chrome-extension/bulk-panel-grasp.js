@@ -23,7 +23,7 @@
     list: { now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了" },
     all_sent: { now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）" },
     next_page: { now: "次ページへ移動中", next: "物件取得（送付済み以外の行）" },
-    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第2希望があれば同じ客でもう1回／無ければ次のお客さん）" }
+    done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第1希望で送れた件数が5未満で第2希望があれば同じ客でもう1回／それ以外は次のお客さん）" }
   };
   /* PANEL_WORDS:END */
   // ★ 2.8.329 英字だけの内部の段名（handoff 等）は日本語にするか出さない（app/lib/bulk-panel-grasp.ts と同じ）
@@ -39,7 +39,8 @@
     list: PANEL_PHASE_WORDS.list.now
   };
   /** ★ 2.8.329 リセットの「つぎ」は誰の条件か（入れる前＝いまの客・送付のあと＝次の客） */
-  function resetAfterName(cur, nxt, resetPos) {
+  function resetAfterName(cur, nxt, resetPos, nextIsTier2) {
+    if (nextIsTier2) return (cur || "このお客さん") + "の第2希望";
     if (resetPos === "pre_fill") return cur || "このお客さん";
     return nxt || "次のお客さん";
   }
@@ -120,9 +121,18 @@
     else now = "一括 " + index + "/" + total + "（客名未把握）";
     // ★ 2.8.335: 落ち着き／空確認の「いま」もリセット中（つぎ＝条件読み直し）として扱う
     var resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act) || /リセット後/.test(act) || /空確認後/.test(act);
-    var afterName = resetAfterName(cur, nxt, g.resetPos);
+    var nextIsTier2 = !!g.nextIsTier2;
+    var afterName = resetAfterName(cur, nxt, g.resetPos, nextIsTier2);
     var next = "";
-    if (resetting && g.resetPos === "pre_fill") {
+    if (nextIsTier2) {
+      next = "次は 第2希望";
+      if (nxt) next += "／第2希望の次は " + nxt;
+      if (resetting) {
+        next += "／次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName);
+      } else if (move) {
+        next += "／次の動き:" + fillAfter(move, afterName);
+      }
+    } else if (resetting && g.resetPos === "pre_fill") {
       next = "次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName) + (nxt ? "／その次の客は " + nxt : "");
     } else {
       if (nxt) next = "次は " + nxt;
@@ -137,6 +147,12 @@
         }
       }
     }
+    // ★ 2.8.388: 完了した希望を、つぎの行動の前に言う
+    var doneTier = String(g.doneTier || "").trim().slice(0, 8);
+    if (doneTier === "第1希望" || doneTier === "第2希望") {
+      var doneBit = doneTier + "が完了" + (g.doneCount != null && isFinite(Number(g.doneCount)) ? "・" + Math.max(0, Math.floor(Number(g.doneCount))) + "件" : "");
+      next = doneBit + (next ? "／" + next : "");
+    }
     // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
     var prevLine = lastSearchLine(g.lastSearch);
     var whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
@@ -149,8 +165,9 @@
       "一括" + total + "人" + (graspOk ? " ✓把握" : " ✗未把握") +
       (cur ? "／いま" + cur.replace(/さん$/, "") : "") +
       (act ? "／行" + act.slice(0, 10) : "") +
-      (nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
+      (nextIsTier2 ? "／次 第2希望" + (nxt ? "／その次" + nxt.replace(/さん$/, "") : "") : nxt ? "／次" + nxt.replace(/さん$/, "") : index >= total && index > 0 ? "／次なし" : "") +
       (move ? "／動" + fillAfter(move, afterName).slice(0, 12) : "") +
+      (doneTier ? "／完了" + doneTier : "") +
       (lsName ? "／直前" + lsName.replace(/さん$/, "") + (lsTier || "") : "");
     return { now: now, next: next, grasp: grasp, graspOk: graspOk };
   }

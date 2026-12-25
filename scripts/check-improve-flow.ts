@@ -14,18 +14,43 @@
 //            todo・優先0・完了の条件＝must）、緑に戻った行の台帳を done で閉じる（scripts/lib/flow-ledger-sync.ts）。3時間ごとの点検はこれを付けて回す
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSync, readSync, closeSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
-import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact } from "./lib/improve-flow-bottlenecks";
+import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
+import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
+import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
 import { stationMapServable } from "../app/lib/station-miss-learn";
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, type LedgerRow, type ThreadLast, type CronRun } from "./lib/stall-detectors";
+import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
+import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
+import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
+import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
+import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
+import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
+import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない）
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
+// 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
+import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
+import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
+import type { GuardKind } from "./lib/exam-guard-kinds";
+import { nightOutNameOf } from "./lib/night-out";
+import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
+import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ（読み2回）
+import { ownerRequestFacts } from "./lib/owner-request-managed"; // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（読み3回）
+import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 作業員W1（#1719）: 質の仕組みの朝の点検の赤を晩ごとに
+import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -113,6 +138,17 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   return { runners, fileLabels, noKeyLines };
 }
 
+/** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate／tscDailyBump が書く）。ファイルが無い日は day なし（0回）・読めなければ null（12/24 統括役） */
+export function localTscDailyFacts(root = join(examCacheRoot(), "exam-queue")): FlowFacts["tscDaily"] {
+  if (!existsSync(root)) return null;
+  const p = join(root, "tsc-daily.json");
+  if (!existsSync(p)) return { day: null, n: null, notifiedDay: null };
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as { day?: unknown; n?: unknown; notifiedDay?: unknown };
+    return { day: typeof j.day === "string" ? j.day : null, n: typeof j.n === "number" ? j.n : null, notifiedDay: typeof j.notifiedDay === "string" ? j.notifiedDay : null };
+  } catch { return null; }
+}
+
 /** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
 export function brainExamResultDirs(cacheRoot = examCacheRoot(), cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string[] {
   const repo = join(cacheRoot, "..", "..");
@@ -121,8 +157,78 @@ export function brainExamResultDirs(cacheRoot = examCacheRoot(), cwd = process.c
   return [...new Set(dirs)];
 }
 
+/** 試験の問題の書き手の札（12/24 夜 W1・#1649）: 係の作業ツリーの scripts/brain-exam/writer-labels.json（札の表だけ読む・problems.json は更新の時刻だけ＝50MB を読まない）。
+ *  先に見つかった置き場の物を使う（係の作業ツリー → 今の作業ツリー）。無ければ null */
+export function writerLabelFacts(dirs = brainExamResultDirs().map((d) => dirname(d))): FlowFacts["writerLabels"] {
+  for (const dir of dirs) {
+    const f = join(dir, "writer-labels.json");
+    if (!existsSync(f)) continue;
+    try {
+      let mt: number | null = null;
+      try { mt = statSync(join(dir, "problems.json")).mtimeMs; } catch { mt = null; }
+      return writerLabelFactsOf(JSON.parse(readFileSync(f, "utf8")) as ExamWriterLabelsFile, mt);
+    } catch { return null; }
+  }
+  return null;
+}
+
 /** 直近48時間の試験の回ごとの、全部の回でブレインが null の問題（2026-12-24 W1・12/23 晩 main の組だけ null 48問に誰も気づかなかった）。
  *  数えるのは <名>.jsonl と <名>.base-snap.jsonl（前の回の写し＝「<名>（前）」）。base-merged などほかの .jsonl は数えない。先に見た置き場の回を使う。読めなければ null */
+/** 2026-12-25 作業員W2（#1682 段1）: 全部の記録の番の表の要約（scripts/full-record-turns.ts が書く exam-cache/full-record/summary.json）。無い・読めなければ null */
+export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): FullRecordFact | null {
+  try {
+    const s = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8")) as { at?: string; turns?: number; notInGuide?: number; aixFirst?: number; afterOther?: number; followup?: number; dedup?: unknown; notInGuideFull?: number };
+    return s.at ? { at: s.at, turns: Number(s.turns ?? 0), notInGuide: Number(s.notInGuide ?? 0), aixFirst: Number(s.aixFirst ?? 0), afterOther: Number(s.afterOther ?? 0), ...(s.followup != null ? { followup: Number(s.followup) } : {}), dedup: !!s.dedup,
+      ...(s.notInGuideFull != null ? { notInGuideFull: Number(s.notInGuideFull) } : {}) } : null;
+  } catch { return null; }
+}
+/** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（scripts/strategy-table-readout.ts が書く exam-cache/strategy-table/summary.json）。無い・読めなければ null */
+export function strategyReadoutFacts(dir = join(examCacheRoot(), "strategy-table")): StrategyReadoutFact | null {
+  try { return strategyReadoutFactOf(JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"))); } catch { return null; }
+}
+/** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（scripts/all-tests-night.ts が書く exam-cache/all-tests-night.json）。無い・読めない時は null */
+export function allTestsFacts(dir = examCacheRoot()): AllTestsFact | null {
+  try { return allTestsFactOf(JSON.parse(readFileSync(join(dir, ALL_TESTS_SUMMARY_FILE), "utf8"))); } catch { return null; }
+}
+/** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: changed-tests の回の記録（<exam-cache>/changed-tests/runs.jsonl・scripts/changed-tests.ts が書く）と origin/main の頭。
+ *  記録が無ければ null（git は読まない）。祖先かは git merge-base --is-ancestor・その後に変わったのはコードと試験のファイルだけ（文書は数えない）。DB を使わない */
+export function changedTestsFacts(dir = examCacheRoot(), cwd = process.cwd()): ChangedTestsFact | null {
+  let text: string;
+  try { text = readFileSync(join(dir, ...CHANGED_TESTS_RUNS_FILE.split("/")), "utf8"); } catch { return null; }
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }).trim();
+  let mainHead: string | null = null;
+  try { mainHead = git(["rev-parse", "origin/main"]) || null; } catch { mainHead = null; }
+  const isAncestor = (a: string, b: string) => { try { execFileSync("git", ["merge-base", "--is-ancestor", a, b], { cwd, stdio: "ignore", timeout: 60_000 }); return true; } catch { return false; } };
+  const changedSince = (a: string, b: string) => { try { return git(["diff", "--name-only", a, b]).split(/\r?\n/).map((x) => x.trim()).filter((x) => /\.(tsx?|jsx?|mjs|cjs|json)$/.test(x)); } catch { return []; } };
+  return changedTestsFactOf(text, mainHead, isAncestor, changedSince);
+}
+/** 2026-12-25 作業員W1（#1700・KB 8b4e8c53）: 週の振り返りの竹内さんへの問いの一番新しい時刻（owner_questions の source_kind・表は300行ほど）と、
+ *  回の記録の新しい5回（cron_run_logs・索引 cron_name, started_at・result_json は数だけの小さい物）。どちらかが読めなければ null */
+export async function reflectionFacts(sb: SupabaseClient): Promise<FlowFacts["reflection"]> {
+  const [qQ, runsQ] = await Promise.all([
+    sb.from("owner_questions").select("created_at").eq("source_kind", REFLECTION_SOURCE_KIND).order("created_at", { ascending: false }).limit(1),
+    sb.from("cron_run_logs").select("started_at, ok, result_json").eq("cron_name", "conductor-reflection").order("started_at", { ascending: false }).limit(5),
+  ]);
+  if (qQ.error || runsQ.error) return null;
+  const last = ((qQ.data ?? []) as Array<{ created_at: string | null }>)[0];
+  return { lastQuestionAt: last?.created_at ?? null, runs: ((runsQ.data ?? []) as unknown[]).map(reflectionRunFactOf).filter((x): x is ReflectionRunFact => !!x) };
+}
+/** 2026-12-25 2時 作業員W2（#1682・統括役の決め1）: 全部の記録の表の要約に、地図の監査の番の数え方の切り替えの状態と旧と新の2つの数の並べを足す（表が無ければ null のまま） */
+export function withRouteTurnsFacts(f: FullRecordFact | null, o: { on?: boolean; lines?: ReadonlyArray<CompareLine> } = {}): FullRecordFact | null {
+  if (!f) return f;
+  let lines: ReadonlyArray<CompareLine> = o.lines ?? [];
+  if (!o.lines) { try { lines = readCompare(); } catch { lines = []; } }
+  const c = compareFactOf(lines);
+  return { ...f, guideFullOn: o.on ?? routeFullTurnsOn(), compare: c ? { label: c.label, nights: c.nights, first: c.first, line: compareLineText(c.last) } : null };
+}
+/** 2026-12-25 作業員W2（#1680・KB 061d883d）: 試験の OpenAI の余りの記録（llm-test-harness が runs.jsonl・関所が gate.jsonl に1回1行・本文なし）。runs.jsonl が無ければ null。新しい 500行だけ */
+export function examSpareFacts(dir = join(examCacheRoot(), "openai-spare")): ExamSpareFact | null {
+  const lines = <T>(f: string): T[] => {
+    try { return readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).slice(-500).flatMap((l) => { try { return [JSON.parse(l) as T]; } catch { return []; } }); } catch { return []; }
+  };
+  if (!existsSync(join(dir, "runs.jsonl"))) return null;
+  return { runs: lines<SpareRunLine>("runs.jsonl"), gates: lines<SpareGateLine>("gate.jsonl") };
+}
 export function localBrainNullFacts(nowMs: number, dirs = brainExamResultDirs()): ExamNullGroup[] | null {
   try {
     const seen = new Map<string, ExamNullGroup>();
@@ -257,25 +363,16 @@ export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise
 
 /** 今の作業員＝3日以内に work_log に書いた名（actor）のうち building・testing の行を持つ物（統括役は除く）。
  *  最後の動き＝その名の work_log の最後の行と台帳の更新の新しい方。台帳の更新だけで今の作業員に数えない
- *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた） */
+ *  （12/23: 棚卸しが作業員A の行に触れて、もういない作業員A が「3時間前に動いた」に見えた）
+ *  2026-12-25 作業員W1（#1701 (ii)・統括役 12/25 10:07）: 3日の名は並び（id）を付けて 1,000行ずつ頁で読む（前の .limit(5000) は1回 1,000行で静かに切れ、
+ *  並びも無いのでどの名が落ちるか決まらなかった・12/25 10時の本番で3日 915行＝もうすぐ切れる所）。名の比べと最後の動きは stall-detectors の workersOf
+ *  （normalizeActor で「W1」と「作業員W1」を1つに・名ごとの work_log の読みは無くした＝3日の読みの一番新しい行と同じ値） */
 export async function workerFacts(sb: SupabaseClient, nowMs: number, ledger: LedgerRow[] | null): Promise<FlowFacts["workers"]> {
   if (!ledger) return null;
-  const { data: recent, error: re } = await sb.from("work_log").select("actor").gte("created_at", new Date(nowMs - 3 * D).toISOString()).not("actor", "is", null).limit(5000);
+  const since = new Date(nowMs - 3 * D).toISOString();
+  const { data: recent, error: re } = await fetchAllRowsResult((from, to) => sb.from("work_log").select("actor, created_at").gte("created_at", since).not("actor", "is", null).order("id").range(from, to), { max: 20_000, label: "work_log（3日の名）" });
   if (re) return null;
-  const active = new Set(((recent ?? []) as Array<{ actor: string | null }>).map((r) => String(r.actor)));
-  const mine = ledger.filter((r) => (r.stage === "building" || r.stage === "testing") && r.owner && !/統括役/.test(r.owner));
-  const names = [...new Set(mine.filter((r) => active.has(r.owner!)).map((r) => r.owner!))].sort();
-  const out: NonNullable<FlowFacts["workers"]> = [];
-  for (const name of names) {
-    const { data, error } = await sb.from("work_log").select("created_at").eq("actor", name).order("created_at", { ascending: false }).limit(1);
-    if (error) return null;
-    const logAt = ((data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null;
-    const own = mine.filter((r) => r.owner === name);
-    const ledgerAt = own.map((r) => r.updatedAt).sort().reverse()[0] ?? null;
-    const lastMoveAt = [logAt, ledgerAt].filter((x): x is string => !!x).sort().reverse()[0] ?? null;
-    out.push({ name, building: own.length, lastMoveAt });
-  }
-  return out;
+  return workersOf((recent ?? []) as Array<{ actor: string | null; created_at: string | null }>, ledger);
 }
 
 /** quality_daily の日ごとの行の数（JST の昨日から15日・頭の数だけ）と、昨日・多い日の物差しの種類 */
@@ -294,6 +391,57 @@ export async function metricFacts(sb: SupabaseClient, nowMs: number): Promise<Fl
   };
   const [lastFamilies, baseFamilies] = r ? await Promise.all([families(r.lastDay), families(r.baseDay)]) : [null, null];
   return { days: rows, lastFamilies, baseFamilies };
+}
+
+/** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回（second-takeuchi-data の result_json.import）・記録の数・採点待ちの予想。表が無ければ null（頭の数だけ・全件は読まない）
+ *  12/24 夜 W1（#1635）: 毎日の回の種類ごとの数え（result_json.coverage・新しい10回）も返す（second_takeuchi_coverage の判定） */
+export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["secondTakeuchi"]> {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const [runsQ, recQ, rec7Q, openQ] = await Promise.all([
+    sb.from("cron_run_logs").select("started_at, import_ok:result_json->import->>ok, import_err:result_json->import->>error, coverage:result_json->coverage").eq("cron_name", "second-takeuchi-data").order("started_at", { ascending: false }).limit(10),
+    sb.from("takeuchi_records").select("id", { count: "exact", head: true }),
+    sb.from("takeuchi_records").select("id", { count: "exact", head: true }).gte("ingested_at", iso(nowMs - 7 * D)),
+    sb.from("takeuchi_predictions").select("id", { count: "exact", head: true }).eq("predicted_by", "oq.ai_verdict").is("verdict", null)
+      .not("resolved_at", "is", null).lt("resolved_at", iso(nowMs - 3 * D)).gte("resolved_at", iso(nowMs - 14 * D)),
+  ]);
+  if (recQ.error || openQ.error) return null;
+  const runs = runsQ.error ? [] : ((runsQ.data ?? []) as Array<{ started_at: string; import_ok: string | null; import_err: string | null; coverage?: unknown }>);
+  const lastOk = runs.find((r) => r.import_ok === "true");
+  const last = runs.find((r) => r.import_ok != null || r.import_err != null);
+  return {
+    lastImportOkAt: lastOk?.started_at ?? null,
+    lastImportError: last && last.import_ok !== "true" ? last.import_err ?? "import.ok が true でない" : null,
+    records: recQ.count ?? 0, records7d: rec7Q.error ? null : rec7Q.count ?? 0, unscored3d: openQ.count ?? 0,
+    coverage: runsQ.error ? null : runs.map((r) => ({ at: r.started_at, coverage: r.coverage ?? null })),
+  };
+}
+
+/** 朝の報告の竹内さんの番の物差しの n（12/24 W1・#1600）: quality_daily の scope=takeuchi・OWNER_TURN_MEASURES の metric だけ・主の日の10日（1日に7行まで＝70行ほど）。
+ *  名前の表は stall-detectors（上の import の行は W2 も足すので、ここは中で読む） */
+export async function ownerTurnNFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["ownerTurnN"]> {
+  const { OWNER_TURN_MEASURES } = await import("./lib/stall-detectors");
+  const metrics = [...new Set(Object.values(OWNER_TURN_MEASURES).flat())];
+  const since = new Date(nowMs + 9 * H - 10 * D).toISOString().slice(0, 10);
+  const { data, error } = await sb.from("quality_daily").select("day, metric, n").eq("scope", "takeuchi").in("metric", metrics).gte("day", since)
+    .order("day", { ascending: false }).order("metric").range(0, 999);
+  if (error) return null;
+  const by = new Map<string, Record<string, number | null>>();
+  for (const r of (data ?? []) as Array<{ day: string; metric: string; n: number | null }>) by.set(r.day, { ...(by.get(r.day) ?? {}), [r.metric]: r.n });
+  return [...by.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([day, n]) => ({ day, n }));
+}
+
+/** 見込みの突き合わせが判定できているか（12/24 W1・#1591・統括役の決め 2・C 確かめ）: 見込みのある台帳の行（約200行・本文は読まない）と、今の物差しの8日の行だけ。
+ *  数え方の純関数は scripts/lib/forecast-watch-turns.ts（forecastHealthOf・thinStreakOf・上の import の行は W2 も足すので、ここは中で読む） */
+export async function forecastHealthFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["forecastHealth"]> {
+  const [fw, { MIN_N }, { fetchAllRowsResult }] = await Promise.all([import("./lib/forecast-watch-turns"), import("../app/lib/metric-map"), import("./lib/fetch-all-rows")]);
+  type Row = { forecast_metric: string | null; forecast_verdict: string | null; forecast_gap_note: string | null; forecast_start_at: string | null; forecast_window_days: number | null; forecast_checks: Array<{ day: number; value: number | null; n: number | null; verdict: string }> | null; done_at: string | null };
+  const { data, error } = await fetchAllRowsResult<Row>((a, b) => sb.from("work_items").select("forecast_metric,forecast_verdict,forecast_gap_note,forecast_start_at,forecast_window_days,forecast_checks,done_at").not("forecast_metric", "is", null).order("id").range(a, b), { label: "flow forecast items", enabled: true });
+  if (error) return null;
+  const metric = (await fw.forecastWatchTurnsOn().catch(() => false)) ? fw.WATCH_FORECAST_METRIC : fw.CONDUCTOR_AIX_METRIC;
+  const since = new Date(nowMs + 9 * H - 8 * D).toISOString().slice(0, 10);
+  const { data: q, error: qe } = await sb.from("quality_daily").select("day, n").eq("metric", metric).eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 49);
+  if (qe) return null;
+  return { metric, minN: MIN_N, ...fw.forecastHealthOf(data ?? [], nowMs), nDays: ((q ?? []) as Array<{ day: string; n: number | string | null }>).map((r) => ({ day: r.day, n: r.n == null ? null : Number(r.n) })) };
 }
 
 /** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
@@ -344,10 +492,18 @@ export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<Flow
     for (let k = 0; k < part.length; k++) {
       if (res[k].error) return null;
       const runs = cronRunsOf((res[k].data ?? []) as Array<{ started_at: string; finished_at: string | null; ok: boolean | null; only: string | null; trigger: string | null }>, nowMs);
-      out.push({ name: part[k], runs });
+      out.push({ name: part[k], runs, sameHourDays: needsSameHourProbe(runs) ? await sameHourDaysOf(sb, part[k], nowMs) : null });
     }
   }
   return out;
+}
+
+/** 2026-12-25 統括役（keep-warm の夜の誤った赤）: 前の3日の同じ時刻（±1時間）に回っていた日の数。索引 (cron_name, started_at) の1行の読み × 3。
+ *  読めなければ null（cronCadence は今まで通り一日中回る扱い＝止まりを見逃さない側） */
+async function sameHourDaysOf(sb: SupabaseClient, name: string, nowMs: number): Promise<number | null> {
+  const rs = await Promise.all(sameHourProbeWindows(nowMs, 3).map((w) => sb.from("cron_run_logs").select("started_at").eq("cron_name", name).is("result_json->>only", null).gte("started_at", w.from).lte("started_at", w.to).limit(1)));
+  if (rs.some((r) => r.error)) return null;
+  return rs.filter((r) => (r.data ?? []).length > 0).length;
 }
 
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）を読む。無い・読めなければ null。ok・tries が無い古い形はそれぞれ null */
@@ -369,6 +525,63 @@ export async function selfImproveFacts(sb: SupabaseClient, markFile?: string): P
   if (lastOkAt) q = q.gt("started_at", lastOkAt);
   const fails = await q;
   return { lastOkAt, failsSinceOk: fails.error ? null : fails.count ?? 0, mark: selfImproveMarkOf(markFile) };
+}
+
+/** 毎朝の自己改善の新しい5回（--only でない成功の回）の落ちた節（result_json.sectionFails・無い回は null＝12/24 W2 #1625 より前の回） */
+export async function selfImproveSectionFacts(sb: SupabaseClient): Promise<FlowFacts["selfImproveSections"]> {
+  const { data, error } = await sb.from("cron_run_logs").select("started_at, result_json").eq("cron_name", "self-improve").eq("ok", true).is("result_json->>only", null).order("started_at", { ascending: false }).limit(5);
+  if (error) return null;
+  return ((data ?? []) as Array<{ started_at: string; result_json: { sectionFails?: unknown } | null }>).map((r) => ({
+    at: r.started_at,
+    fails: Array.isArray(r.result_json?.sectionFails) ? (r.result_json!.sectionFails as unknown[]).map((x) => String(x)) : null,
+  }));
+}
+
+/** 夜の手元の DB の要求の数（quality_daily の db_reads:night の新しい1行・毎朝の1枚が書く・12/24 W2 #1631）。読めない・行が無ければ null（＝？） */
+export async function nightDbReadsFacts(sb: SupabaseClient): Promise<FlowFacts["nightDbReads"]> {
+  const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "db_reads:night").eq("scope", "all").order("day", { ascending: false }).limit(1);
+  if (error) return null;
+  const r = ((data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { night?: string; maxHour?: string | null; line?: number; processes?: number } | null }>)[0];
+  if (!r) return null;
+  return { night: String(r.detail?.night ?? r.day), maxHourN: Number(r.value ?? 0), maxHour: r.detail?.maxHour ?? null, total: Number(r.n ?? 0), line: Number(r.detail?.line ?? 22_000), processes: r.detail?.processes };
+}
+
+/** 2026-12-24 作業員W2（#1587 の足し）: 試験の土台（exam-foundation.json）の守りの種類。読めない・種類の数が無い（前の版の土台）時は null（＝？） */
+export function examGuardFacts(root = examCacheRoot()): FlowFacts["examGuards"] {
+  try {
+    const j = JSON.parse(readFileSync(join(root, "exam-foundation.json"), "utf8")) as { at?: string; typedGuards?: boolean; guardKindCounts?: Record<GuardKind, number> | null; rows?: FoundationRow[] };
+    if (!j.guardKindCounts) return null;
+    const eff2 = (j.rows ?? []).filter((r) => !r.notExam && (r.effN ?? 0) >= 2);
+    return { at: j.at ?? null, typedGuards: typeof j.typedGuards === "boolean" ? j.typedGuards : null, counts: j.guardKindCounts, eff2: eff2.length, complete: guardKindSummary(eff2).complete };
+  } catch { return null; }
+}
+
+/** 古い決め打ちとブレインの毎晩の表（quality_daily rule_vs_brain の新しい1行・晩の費用0の仕事が書く・12/24 W2 #1644）。読めない・行が無ければ null（＝？） */
+export async function ruleVsBrainFacts(sb: SupabaseClient): Promise<FlowFacts["ruleVsBrain"]> {
+  const { data, error } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "rule_vs_brain").eq("scope", "all").order("day", { ascending: false }).limit(1);
+  if (error) return null;
+  const r = ((data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { decisions?: number; problems?: unknown[] } | null }>)[0];
+  if (!r) return null;
+  return { night: String(r.day), cands: Number(r.value ?? 0), clash: Number(r.n ?? 0), decisions: Number(r.detail?.decisions ?? 0), problems: Array.isArray(r.detail?.problems) ? r.detail!.problems!.map(String) : [] };
+}
+
+/** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off の作戦の表への割り当て。scripts/strategy-builtoff-check.ts と同じ条件・同じ2回の読み（どちらも id の索引）。読めなければ null（＝？） */
+export async function strategyBuiltOffFacts(sb: SupabaseClient): Promise<FlowFacts["strategyBuiltOff"]> {
+  const rowsQ = await fetchAllRowsResult<BuiltOffRow>((a, b) => sb.from("work_items").select("id,stage,switch_name,area,title").eq("stage", "built_off").order("id").range(a, b), { label: "flow strategy built_off" });
+  if (rowsQ.error) return null;
+  const rows = rowsQ.data ?? [];
+  const knownIds = [...STRATEGY_BUILT_OFF.map((x) => x.id), ...STRATEGY_BUILT_OFF_EXCLUDED.map((x) => x.id)];
+  const known = knownIds.length ? await sb.from("work_items").select("id,stage").in("id", knownIds) : { data: [], error: null };
+  if (known.error) return null;
+  const hit = rows.filter(builtOffMatches);
+  const assigned = new Set(STRATEGY_BUILT_OFF.map((x) => x.id)), excluded = new Set(STRATEGY_BUILT_OFF_EXCLUDED.map((x) => x.id));
+  return {
+    hit: hit.length,
+    assigned: hit.filter((r) => assigned.has(Number(r.id))).length,
+    excluded: hit.filter((r) => excluded.has(Number(r.id))).length,
+    unassigned: builtOffUnassigned(rows).map((r) => Number(r.id)),
+    stale: ((known.data ?? []) as Array<{ id: number; stage: string | null }>).filter((r) => r.stage !== "built_off").map((r) => Number(r.id)),
+  };
 }
 
 /** vercel.json の cron のうち cron_run_logs に名前が無い物（手元の vercel.json を読む・無ければ null） */
@@ -437,6 +650,115 @@ export async function settingsReachFacts(over: ReadonlyArray<{ switch_name: stri
   return { regionMiss: rm.miss.map((m) => ({ route: m.route, want: m.want, got: m.got, via: m.via })), regionOk: rm.ok, regionUnknown: rm.unknown, noCtx: noCtx ? noCtx.map((x) => ({ name: x.name, stage: x.stage, how: x.how })) : null, noCtxSeen, extPlacement: readExtensionApiPlacement(root) };
 }
 
+// ── 試験の考え方の7つの原則の事実（2026-12-24 作業員W2 #1628・正本 scripts/lib/exam-thinking-canon.ts）────────────────
+//   読む物（軽い読みだけ・本文は読まない）: work_items の forecast_verdict（見込みのある行 約200）と exam_labels（スイッチのある行 約600）・
+//   設計知見の直近30日の現行の決めの id（約400）・手元の spec.json（約700KB）・exam-cache の JSON（試験の土台・試験の質・退役の見張り・決めと正解の点検）・
+//   近さの選びの記録（11MB＝中身は読まず書いた時刻だけ）・晩の出力（night-out の一番新しい晩の台本ごとの先頭の行）
+/** 晩の出力の先頭の行（「# 終わりの番号: 0・7秒・2026-12-23T13:31:45.355Z」）から終わりの番号と時刻 */
+export function nightOutHeadOf(body: string): { code: number | null; at: string | null } {
+  const m = body.match(/^# 終わりの番号: ([^・\r\n]*)・(.*)$/m);
+  if (!m) return { code: null, at: null };
+  const code = /^-?\d+$/.test(m[1].trim()) ? Number(m[1].trim()) : null;
+  const at = m[2].match(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/)?.[0] ?? null;
+  return { code, at };
+}
+const BIG_JSON_BYTES = 2_000_000;
+/** exam-cache の JSON を1つ読む（大きい物は中身を読まず書いた時刻だけ）。at＝JSON の at か書いた時刻 */
+export function readCacheJson(cache: string, name: string): { json: unknown; at: string | null; missing: string | null } {
+  const p = join(cache, name);
+  if (!existsSync(p)) return { json: null, at: null, missing: `${name} が無い` };
+  try {
+    const st = statSync(p);
+    const mtime = new Date(st.mtimeMs).toISOString();
+    if (st.size > BIG_JSON_BYTES) return { json: null, at: mtime, missing: null };
+    const j = JSON.parse(readFileSync(p, "utf8")) as { at?: unknown };
+    return { json: j, at: typeof j?.at === "string" ? j.at : mtime, missing: null };
+  } catch (e) { return { json: null, at: null, missing: `${name} を読めない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）` }; }
+}
+/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭） */
+export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out")): SourceRaw {
+  if (s.kind === "file") { const r = readCacheJson(cache, s.name); return { at: r.at, missing: r.missing }; }
+  if (s.kind !== "night") return {};
+  try {
+    if (!existsSync(nightRoot)) return { night: null };
+    const night = readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
+    if (!night) return { night: null };
+    const f = join(nightRoot, night, `${nightOutNameOf([s.writer], new Set())}.txt`);
+    if (!existsSync(f)) return { night: null };
+    const fd = openSync(f, "r"); const buf = Buffer.alloc(2048); const n = readSync(fd, buf, 0, 2048, 0); closeSync(fd);
+    const h = nightOutHeadOf(buf.subarray(0, n).toString("utf8"));
+    return { night, code: h.code, at: h.at };
+  } catch { return { night: null }; }
+}
+export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), o: { cache?: string; root?: string } = {}): Promise<ExamThinkingFacts> {
+  const cache = o.cache ?? examCacheRoot();
+  const root = o.root ?? process.cwd();
+  const since = new Date(nowMs - 30 * D).toISOString();
+  const [fc, recent, attach] = await Promise.all([
+    // 12/24 19時 W2（#1628 PDCA）: 原則1を 判定できた／細い／待ち に分けるため、突き合わせの記録（forecast_checks）も読む（210行・軽い）
+    fetchAllRowsResult<{ forecast_verdict: string | null; forecast_gap_note: string | null; forecast_checks: Array<{ n?: number | null; value?: number | null; verdict?: string | null; at?: string | null }> | null }>((a, b) => sb.from("work_items").select("id, forecast_verdict, forecast_gap_note, forecast_checks").not("forecast_metric", "is", null).order("id").range(a, b), { label: "exam-thinking forecast" }),
+    fetchAllRowsResult<{ id: string }>((a, b) => sb.from("system_design_thinking").select("id").eq("is_current", true).or("priority.lte.1,tags.cs.{竹内さんの決定}").gte("created_at", since).order("id").range(a, b), { label: "exam-thinking decisions" }),
+    fetchAllRowsResult<{ exam_labels: string[] | null }>((a, b) => sb.from("work_items").select("id, exam_labels").not("switch_name", "is", null).order("id").range(a, b), { label: "exam-thinking ledger" }),
+  ]);
+  let spec: Array<Record<string, unknown>> | null = null;
+  try { const sp = join(root, "scripts", "brain-exam", "spec.json"); if (existsSync(sp)) spec = JSON.parse(readFileSync(sp, "utf8")) as Array<Record<string, unknown>>; } catch { spec = null; }
+  const j = (name: string) => readCacheJson(cache, name).json;
+  // 2026-12-24 作業員W2（#1625）: 原則5の「使えた1回あたり」の正の額＝毎時の控え（quality_daily の budget:month_sums）の日の差の試験の分（直近14日・数十行）
+  const examSpend = await (async () => {
+    try {
+      const q = await sb.from("quality_daily").select("day, detail").eq("scope", "all").eq("metric", "budget:month_sums").gte("day", new Date(nowMs + 9 * 3_600_000 - 16 * D).toISOString().slice(0, 10)).order("day", { ascending: true }).limit(40);
+      return q.error ? null : examSpendOfDays((q.data ?? []) as SnapRow[], { nowMs, days: 14 });
+    } catch { return null; } // 読めなければ照らし（回の記録の額）のまま
+  })();
+  // 12/24 19時 W2（#1628 PDCA・KB d746ec63）: 段が止まったかを見る直近の数（軽い読み5本・どれも数百行まで）。
+  //   回った試験の回の名（7日）＝原則6 の activity／自動の段上げ（quality_daily の auto_stage_on:*）・戻し（ops_anomalies の rollout_down）・人の手の段の変更（照らし）・見張りの形＝A の段の点検
+  const since7 = new Date(nowMs - 7 * D).toISOString();
+  const day7 = new Date(nowMs + 9 * 3_600_000 - 7 * D).toISOString().slice(0, 10);
+  const safe = async (q: PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }> => {
+    try { const r = await q; return { data: Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : null, error: r.error ?? null }; } catch (e) { return { data: null, error: e }; }
+  };
+  const [runs7, ups, downs, manual, watch, refusals] = await Promise.all([
+    // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(5000) は1回 1,000行で切れる＝1,000行ずつ回して読む（下の rollout_overrides も）
+    safe(fetchAllRowsResult((from, to) => sb.from("exam_runs").select("label").gte("ran_at", since7).order("id").range(from, to), { max: 5000, label: "exam_runs（7日）" })),
+    safe(sb.from("quality_daily").select("day, metric").like("metric", "auto_stage_on:%").gte("day", day7).limit(1000)),
+    safe(sb.from("ops_anomalies").select("first_seen_at").eq("kind", "rollout_down").gte("first_seen_at", since7).limit(1000)),
+    safe(fetchAllRowsResult((from, to) => sb.from("rollout_overrides").select("set_by").gte("updated_at", since7).order("switch_name").range(from, to), { max: 5000, label: "rollout_overrides（7日）" })),
+    safe(sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1)),
+    // 12/24 20時 W2（#1640 ③）: 段上げの判定で断った訳（毎晩1行・7日）
+    safe(sb.from("quality_daily").select("day, value, n, detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", day7).order("day", { ascending: false }).limit(14)),
+  ]);
+  const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
+  const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
+    purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
+    problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec, nowMs),
+    gold_current: retiredFact(j("problem-decisions-retired.json") as never, j("decision-exam-align.json") as never, spec?.length ?? null),
+    boundary_deep: foundationFact(j("exam-foundation.json") as never),
+    usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend, nowMs),
+    connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? [], recentLabels),
+    doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
+  };
+  const AUTO_SET_BY = new Set(["auto-stage-on", "rollout-watch"]);
+  const checks: Record<ExamPdcaCheckKey, PrincipleFact | null> = {
+    auto_stage: ups.error || downs.error ? null : autoStageFact({
+      ups: (ups.data ?? []).length, downs: (downs.data ?? []).length,
+      manual: manual.error ? null : (manual.data ?? []).filter((r) => !AUTO_SET_BY.has(String(r.set_by ?? ""))).length,
+      watchMode: watch.error ? null : (String(((watch.data ?? [])[0]?.detail as { mode?: unknown } | undefined)?.mode ?? "") || null),
+      refusals: refusals.error ? null : (refusals.data ?? []),
+    }),
+    misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
+  };
+  const out: ExamThinkingFacts = {};
+  for (const p of EXAM_THINKING_PRINCIPLES) {
+    const f = built[p.key];
+    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  for (const c of EXAM_PDCA_CHECKS) {
+    const f = checks[c.key];
+    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache)) } : f;
+  }
+  return out;
+}
+
 export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): Promise<FlowFacts> {
   const local = localExamFacts(nowMs);
   const [watchQ, overQ, yumaQ, backlogQ, brainQ, dbLabelsQ, causesQ, servedBad] = await Promise.all([
@@ -472,6 +794,20 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     selfImproveFacts(sb).catch(() => null),
   ]);
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
+  const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
+  const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
+  const forecastHealth = await forecastHealthFacts(sb, nowMs).catch(() => null);
+  const examThinking = await examThinkingFacts(sb, nowMs).catch(() => null);
+  const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
+  const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
+  const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
+  const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
+  // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
+  const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
+  const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
+  const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
+  const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
@@ -502,31 +838,59 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     threads,
     workers,
     metrics,
+    secondTakeuchi,
+    writerLabels: writerLabelFacts(),
+    ownerTurnN,
+    forecastHealth,
     cronJobs,
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    examThinking,
+    fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
+    strategyBuiltOff,
+    examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
+    strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+    reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
+    allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
+    changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
+    qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
+    kbDigest, // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+    ownerRequest, // 2026-12-25 作業員W1（#1701 (4)・#1723）: 竹内さんの頼みの持ち主と答え待ちの問い
+    realmissNights: realmissNightFacts(examCacheRoot(), nowMs), // 2026-12-25 作業員W2（#1707）: 毎晩の本物の外れの表が積まれて流れたか
+    switchEffect: switchEffectFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1704）: 全部 on の組からスイッチごとの効きを確かめた本数
     selfImprove,
+    selfImproveSections,
+    nightDbReads,
+    examGuards,
+    ruleVsBrain,
+    tscDaily: localTscDailyFacts(),
   };
 }
 
 /** 赤い行を台帳に入れ、緑に戻った行の台帳を閉じる（--ledger）。書いた行の id を返す */
-export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }> } | null> {
+export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }>; linked: Array<{ id: number; flowId: string }> } | null> {
   const { data, error } = await sb.from("work_items").select("id, title, stage").like("title", `${FLOW_LEDGER_PREFIX}%`).limit(2000);
   if (error) return null;
+  // 2026-12-24 作業員W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時は、その行の段も読む（開いていれば作らずに結ぶ・読めなければ何も書かない）
+  const linkIds = [...new Set(results.filter((r) => r.state === "bad" && r.ledgerItem != null).map((r) => r.ledgerItem!))];
+  const items = linkIds.length ? await sb.from("work_items").select("id, title, stage").in("id", linkIds) : { data: [], error: null };
+  if (items.error) return null;
   const mustOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.must ?? "点検のこの行が緑になる";
-  const plan = planFlowLedger(results, (data ?? []) as Array<{ id: number; title: string; stage: string }>, mustOf);
+  const plan = planFlowLedger(results, [...((data ?? []) as Array<{ id: number; title: string; stage: string }>), ...((items.data ?? []) as Array<{ id: number; title: string; stage: string }>)], mustOf);
   const iso = new Date(nowMs).toISOString();
   const created: Array<{ id: number; flowId: string }> = [], closed: Array<{ id: number; flowId: string }> = [];
   const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
+  // 2026-12-24 作業員W2（#1628）: 行が設計知見の頭8字を持つ時はそれを入れる（試験の考え方の原則の行＝e6d3fb79・fb274b38 ほか）
+  const kbOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.kb ?? ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"];
   for (const c of plan.create) {
     const { data: row, error: e } = await sb.from("work_items").insert({
       title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
       done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
       next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),
-      kb_ids: ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"],
+      kb_ids: kbOf(c.flowId),
     }).select("id").single();
     if (!e && row) created.push({ id: Number((row as { id: number }).id), flowId: c.flowId });
   }
@@ -534,7 +898,7 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, next_step: (c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`).slice(0, 2000) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
-  return { created, closed };
+  return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })) };
 }
 
 export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
@@ -552,7 +916,7 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     if (process.argv.includes("--ledger")) {
       const r = await syncFlowLedger(sb, results);
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
-      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}`);
+      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
 }

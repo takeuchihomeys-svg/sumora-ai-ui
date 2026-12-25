@@ -122,13 +122,14 @@ async function handleGET(req: NextRequest) {
     // 2026-11-20 作業員H: 小さな表（knowledge_usage）に足した使用回数を、used_count=0 の行を消す前に書き戻す（KNOWLEDGE_USAGE_TABLE・on・off に関係なく毎晩）
     //   ⚠ 下の早めの return（☆つき例文が無い時）より前に置く
     {
-      const { foldKnowledgeUsage } = await import("@/app/lib/knowledge-usage");
-      const f = await foldKnowledgeUsage((fn, args) => supabase.rpc(fn, args));
-      console.log(JSON.stringify({ tag: "update-knowledge:fold-usage", folded: f.folded, error: f.error }));
+      const { foldKnowledgeUsage, FOLD_PLAN } = await import("@/app/lib/knowledge-usage");
+      // 2026-12-24 統括役（KB b072a32c）: ここは5秒まで（この仕事は60秒で切れる晩がある）。残りは 02:15 の書き戻しだけの回（/api/cron/fold-knowledge-usage）
+      const f = await foldKnowledgeUsage((fn, args) => supabase.rpc(fn, args), FOLD_PLAN.inNightly);
+      console.log(JSON.stringify({ tag: "update-knowledge:fold-usage", folded: f.folded, rounds: f.rounds, error: f.error }));
       // 2026-11-21 作業員H（統括役）: 畳んだ件数を cron_run_logs にも残す（ログは流れて消える・毎朝の確かめで件数を数える）。書けなくても本筋は止めない
       try {
         const at = new Date().toISOString();
-        await supabase.from("cron_run_logs").insert({ cron_name: "update-knowledge:fold-usage", started_at: at, finished_at: at, ok: !f.error, result_json: { folded: f.folded }, ...(f.error ? { error_message: String(f.error).slice(0, 500) } : {}) });
+        await supabase.from("cron_run_logs").insert({ cron_name: "update-knowledge:fold-usage", started_at: at, finished_at: at, ok: !f.error, result_json: { folded: f.folded, rounds: f.rounds }, ...(f.error ? { error_message: String(f.error).slice(0, 500) } : {}) });
       } catch { /* 記録だけ */ }
     }
     // 未処理の☆つき例文を取得

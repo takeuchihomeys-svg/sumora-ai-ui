@@ -26,6 +26,7 @@
 //   FOCUSED_ESTIMATE_ASK_WIDE（12/09 all）で広がった依頼の読みも、ここを通る（見積書に倒す前に鮮度を見る）。
 // テスト: app/lib/__tests__/estimate-check-first.test.ts（実物の4番の文）
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { estimatePromiseFirstOn } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）
 
 type Env = Record<string, string | undefined>;
 export const estimateCheckFirstOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("ESTIMATE_CHECK_FIRST", env, STAGE_OFF);
@@ -86,6 +87,13 @@ export function focusedEstimateCheckFirst(o: { events: ReadonlyArray<RoomEvent> 
  */
 export function withFocusedEstimateCheckFirst<F extends { hit: boolean; focusName: string | null }>(fe: F, o: { events: ReadonlyArray<RoomEvent> | null | undefined; nowMs: number; convId?: string | null }, env: Env = typeof process !== "undefined" ? process.env : {}): F & { aix: "estimate_sheet" | "property_check_result"; source: string; overrideName: string | null } {
   const cf = fe.hit && focusedEstimateCheckFirst(o, env);
+  // 2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】・ESTIMATE_PROMISE_FIRST 既定 off）:
+  //   on の時は AIX【見積書送る】への上書きだけ止める（hit を落とす＝ブレインの約束の返信のまま）。brain-core はこの上書きを「ブレインが AIX なし／物件確認した」の番にだけ当てるので、
+  //   落とさないとブレインが選んだ見積の約束（AIX なし）が見積書の直接に戻る。ESTIMATE_CHECK_FIRST の【物件確認した】が先（cf）は今のまま（a092eb66・古い資料の確かめ）
+  if (fe.hit && !cf && estimatePromiseFirstOn(env)) {
+    console.log(JSON.stringify({ tag: "brain:estimate-promise-first", conversationId: o.convId ?? null, from: "focused_estimate_request", would: "estimate_sheet", to: "brain" }));
+    return { ...fe, hit: false, aix: "estimate_sheet", source: "signal:focused_estimate_request+promise_first", overrideName: null };
+  }
   return cf
     ? { ...fe, aix: "property_check_result", source: "signal:focused_estimate_request+check_first", overrideName: null }
     : { ...fe, aix: "estimate_sheet", source: "signal:focused_estimate_request", overrideName: fe.focusName };

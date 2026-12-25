@@ -8098,6 +8098,20 @@ document.addEventListener("DOMContentLoaded", () => {
         try { window.postMessage({ from: "axlx-batch-customer-done", customerId: msg.customerId || null }, "*"); } catch (_) {}
       }
       // ★ 2026-11-16: background が完了／失敗／busy再送の直前に送る強制解除（メモリを即空にする）
+      // ★ 2.8.381: 止めてリセット → 今選んでいるお客さんと条件を空にする（リアプロのリセットは押さない）
+      if (msg.type === "axlx-stop-reset-clear-customer") {
+        try { selectedCustomer = null; } catch (_) {}
+        try { selectedCustomerIds.clear(); } catch (_) {}
+        try { _pendingShareCustomer = null; } catch (_) {}
+        try {
+          chrome.storage.local.remove(["current_customer_id", "current_customer_name", "current_customer_conditions", "current_conversation_id"]);
+        } catch (_) {}
+        try {
+          var _nm = document.getElementById("site-customer-name");
+          if (_nm) _nm.textContent = "";
+        } catch (_) {}
+        return false;
+      }
       if (msg.type === "axlx-pipeline-clear") {
         var _clrBefore = _axPipelineJob;
         try { _axPipelineClear(msg.reason || "bg-clear", msg.customerId || null); } catch (_) {}

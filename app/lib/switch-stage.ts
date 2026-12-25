@@ -96,7 +96,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "IMAGE_READ_NOT_FORM", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 画像の読み（【物件の画面】…①②）を条件フォームと読まない（isConditionFormMessage・入口の決定論）
   { name: "FC_REVISION_NOW", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（同）: 最終チェックの書き直しに【現在時刻】と履歴の日付を渡す（「年明けにご連絡いただき」）
   { name: "SENDBACK_WATCH_MARK", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め）: こちらの資料の送り返しの番の札 materials.reply.sendback {n, interest}（記録だけ・印の対象外）
-  { name: "MEET_START_RECORD", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（KB 944f1baa・統括役の決め）: こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start {mark, ymd, start, reason}（記録だけ・60日の監査 読めた31・食い違い0）。meet-start-from-offer.meetStartWatchOf
+  { name: "MEET_START_RECORD", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（KB 944f1baa→34c4e0e6・統括役の決め）: こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start {mark, ymd, start, reason}（記録だけ・60日の監査 読めた31・食い違い0）。meet-start-from-offer.meetStartWatchOf
   { name: "TIME_FACTS", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #276 時間の事実（今・曜日・祝日・営業・経過・期限）をブレインの材料へ（PROMISE_DEADLINE_WORDS と同じ作業ツリー）
   { name: "PICKUP_WHY_PENDING_MATCH", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #791 選んだのに送った印が付かない pending の行を送った AIX の物件名で読み手へ（印 pickup_why_pending）
   { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
@@ -142,6 +142,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONTRACT_TERMS_ALL_SENT", defaultStage: { kind: "off" } }, // #882 ⑤ 送った物件の全体を指す問いで送った物件を全部見る（竹内さんの決定 311b379e ⑦）
   { name: "VIEWING_SYNC", defaultStage: { kind: "off" } }, // #883 会話で決まった内覧の日時を viewings にそろえる（今は挨拶のボタンの重なりを直すだけ・会話から書く道は shadow の数を見てから）
   { name: "BUDGET_FORECAST_ADVICE", defaultStage: { kind: "off" } }, // 竹内さんの決め 11/30「案だけ出す」: 月末の見込みが特典を越えそうな時に朝の1枚へ線を前に動かす案（線は自動で動かさない）
+  { name: "EXAM_NIGHT_CAP_ACTUAL", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（#1625）: 晩の上限 $10 を流す前に晩の始めからの試験の実際の呼び出し（llm_usage_logs の script:）＋見込みで見る（試験の係の側だけ・off は記録だけ gate-night-actual.jsonl）
   { name: "EXAM_GATE_ACTUAL_RATIO", defaultStage: { kind: "off" } }, // 費用の④つなぎ 試験の係の晩の上限の関所に 前の3晩の 実際÷見込み の比を掛ける（試験の係の側だけ・off は記録だけ）
   { name: "BRANCH_SPLIT_LINE", defaultStage: { kind: "off" } }, // #752 分かれ道×こちらの前の通の種類（v4）で7割以上で決まる組の記録の1行（分:持ち込み×探す約束）
   { name: "UPTAKE_TO_AIX_DESK", defaultStage: { kind: "off" } }, // 訴求の持つ→使う: 直前のこちらの送信の受け取られ方を AIX の統括の状況のまとめへ事実の1行で（統括役の決め 11/30）
@@ -190,6 +191,14 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "NEW_ARRIVAL_WAIT_STATE_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（#739 の残り）: 分かれ道 新着待ち の状態（約束から何日・約束の後の条件の言い直し）の1行（印 new_arrival_wait_state・q521）
   { name: "BRAIN_SHADOW_FLIP_GUARD", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W1（統括役の頼み・W3 の調べ）: DeepSeek の影で off も on も2回ずつ回し、off の2回が割れた番は differs=null＋印 flip:off で効き・悪化から外す（on の割れは印 flip:on だけ・足す対象は最大2・$3 の上限はそのまま）
   { name: "BRAIN_SHADOW_MULTI_TARGET", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん「deepseek で大量に」・統括役の決め）: DeepSeek の影で1つの番に印の出た対象を最大3つ回す（off は共有・on を対象ごと・$3 の上限はそのまま・本番の答え・材料は変えない）
+  { name: "SHADOW_MARKS_FROM_OFF", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・影の比べの対象の0回の穴③）: 当てる印に本番の off の判断の印（LLM の後に付く date_wish_s3_fired 等）も足す（brain-shadow.ts の shadowMatchMarks・on_marks に off:<印>）
+  { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
+  { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
+  { name: "SHADOW_MASK_APPLY_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・竹内さんの決め 414dc9d4）: 影の比べの申込の書類の門で会話ごと止めず、本番の DeepSeek の道と同じ伏せ方（maskAltBody＋影の網）で伏せてから回す・伏せきれない番は回さない（Claude にもしない）・印 gate:apply_docs_masked／error ds_mask_stop:
+  { name: "SHADOW_MASK_KEEP_DATES", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み）: 影の比べの出口の伏せ（brain-shadow-pii.shadowDsMaskBody）で、名前のある番も日付の日を残す（名前の伏せ maskPIIForAlt が「12月14日」→「12月中」に丸めていた・名前の無い番は前から残す）。名前・電話・申込の値の伏せと網は変えない
+  { name: "ALT_BIRTHDATE_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 別クラウド（Anthropic・OpenAI 以外）に出る本文の年つきの生年月日を fetch の包み（llm-request-sanitize）で伏せる＝入口の丸め（1996年5月中）・斜線・見出しの無い形のすり抜けと直の口 callDeepSeek を全部塞ぐ。既定 on・止めるのは表の off
+  { name: "CONDUCTOR_INTAKE_DS_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（同）: 入口の統括の5番に1番の DeepSeek の比べ（記録だけ）に、素の文でなく maskPIIForAlt で名前・電話を伏せた写しを渡す（日付は残す）。Sonnet の読みは変えない。既定 on・止めるのは表の off
+  { name: "CONDUCTOR_INTAKE_DS_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の決め 12/24 11:10・75da346a の記録だけの1週間は 11/11 で終わり）: 入口の統括の5番に1番の DeepSeek との比べ（記録だけ・答えに使わない）を on の時だけにする。既定 off＝比べない（Sonnet の読みは1字も変わらない）。on の時の伏せは CONDUCTOR_INTAKE_DS_MASK
   { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
@@ -255,7 +264,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "REPLY_NO_UNASKED_PROMISE_GAPS", defaultStage: { kind: "off" } }, // 2026-12-23 W2（台帳 #1488・1ce03414 の入口の抜け）: 送った・持ち込みの「他の物件は募集してなかったですか」「他の物件はどのような感じですか」を探す依頼に数えない（答えるだけの番の見分け・REPLY_NO_UNASKED_PROMISE／BRAIN_ANSWER_ONLY_NOTE が on の時だけ効く）
   { name: "REPLY_NO_UNASKED_MUST_INCLUDE", defaultStage: { kind: "off" } }, // 2026-12-24 W2（型A の入口・1ce03414・REPLY_NO_UNASKED_PROMISE も on の時だけ）: 答えるだけの番に条件の型のセルが選ばれた時、ピックアップ宣言の必須・方向の文・手本・締めを答えの形に差し替える（30日 3番・悪化0）
   { name: "BRAIN_ANSWER_ONLY_NOTE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め 1ce03414・統括役の案 (b)）: 答えるだけの番をブレインの番ごとの材料に1行（ルール⑨の再ピックアップを問いに当てない・固定の前置きは変えない）
-  { name: "VIEWING_ADD_SENT_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め b1aa3683）: 決まった内覧に送った物件を足したい番は確認の約束にせず「一緒にご案内」と即答（書き手の話題・NG の名簿・ブレインの材料1行）
+  { name: "VIEWING_ADD_SENT_DIRECT", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W4（竹内さんの決め b1aa3683→12/24 c51dda3e の②）: 決まった内覧に送った物件を足したい番は確認の約束にせず「一緒にご案内」と即答（書き手の話題・NG の名簿・ブレインの材料1行）。12/24 作業員W1（竹内さんの決め ba80c252・台帳 #1626）: 即答はその日に空きが分かる部屋（今日送った・今日確かめて募集中）だけ・それ以外は話題を触らず部屋ごとの事実の但し書きとブレインの材料（確かめてから AIX【物件確認した】）・当たった名前はどちらも NG の名簿から外す。本番は 12/24 15時に pct:50→off
   { name: "CUSTOMER_KARTE", defaultStage: { kind: "off" } }, // 2026-12-03 作業員L 2代目 #806 お客様のカルテ本体（今まで env だけ・本番の env に無い＝off のまま段で入れられるように）
   { name: "CUSTOMER_KARTE_TIERS", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員L 2代目 #806 カルテの欄を条件の段（第一・第二・必須/NG・要確認）から作る（CUSTOMER_KARTE も on の時だけ）
   { name: "AIX_PICKUP_COND_WORDS", defaultStage: { kind: "off" } }, // 2026-12-02 作業員A（竹内さん「徹底的に強化」・pickup.cond_words）: 物件ピックアップした の2通目の材料にお客様の元の字（フォームの答え・強さつき）
@@ -312,6 +321,12 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "ACK_OPENER_EITHER", defaultStage: { kind: "off" } }, // 2026-12-04 作業員D（竹内さん「了承だけへの返しの開口はどちらでもよい」）: 型の文の開口「はい😊！！」の決め打ちを「はい😊！！」か「はい！！」に緩める
   { name: "VIEWING_ACK_DATE_CLOSE", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W1（竹内さんの決め b9c483c5・②c）: 決まった内覧がこれからの了承だけの番の締めを「本日／明日／M/Dは何卒…」に（本質の closeOnlyShape と場面の札・viewing-ack-date-close.ts）
   { name: "VIEWING_CLOSE_EXPIRE", defaultStage: { kind: "off" } }, // 2026-12-15 作業員W1（統括役の頼み）: 内覧の日付の締めの下書きに「いつまで正しいか」を持たせ、過ぎた物を generate-pending-drafts で消して作り直す（当日の内覧が始まった後の「本日何卒」・STALE_DAY_DRAFT_CLEAR の届かない所）
+  { name: "GREETING_OVERNIGHT_CONTINUATION", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・4ea97ead を上書き）: 続きの番でも一晩空いて（翌日・8時間以上）返す時は「〇〇さんお世話になっております」（返信・AIX の本体と2通目の同じ線・前の晩に作った下書きは generate-pending-drafts が送る前の時刻で足す）
+  { name: "RETURNING_OPENING_WIDE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB ed425c2f）: 以前お部屋を決めたお客様が久しぶりに LINE してきた最初の返事は「〇〇さんお久しぶりです！！⏎お世話になっております！！」（ご無沙汰・以前借りた 等の印・名乗りは付けない）
+  { name: "REPLY_BREAKS_BY_LENGTH", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a）: 返信の段落の空行を通の長さで整える（140字未満は詰める・140字以上は挨拶の行の後に必ず1行＝12/24 の答え 238d40e8・ほかの段の間は書き手に任せる・空白だけ）
+  { name: "NANISOTSU_BY_END_ROLE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB 8ab7558d）: 2回目以降の何卒を通の終わり方と長さで決める（誘い・確認の約束→付けない／了承だけ・新着で続ける→付ける／探す約束・姿勢→140字以上だけ）。入口の注記・姿勢の🔚・出口（最後の1行の何卒だけ足す・外す）・印 nanisotsu_end_role
+  { name: "ESTIMATE_NEXT_BY_STAGE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB 14b7d9af・337c7690）: 見積の後のお礼・前向きな返事の番を、内覧済み・このお部屋探しの申込の経験・退去予定で申込へ（ES_NEXT_APPLY）／それ以外は内覧へ（ES_POSITIVE）。印 estimate_next_by_stage
+  { name: "VIEWING_INVITE_AFTER_RESOLVED", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め cf7f0c86）: 空室の部屋を送った後の質問だけの番は、答えでその部屋に問題が無いと分かった時だけ最後の1行で内覧へ誘う（書き手の締めの行・印 resolved_viewing_invite）
   { name: "STALE_DAY_DRAFT_CLEAR", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 日をまたいだ古い下書きを出さない（cron generate-pending-drafts は会話ごとに入れ物の中で読む）
   { name: "LEDGER_APPLY_FORM_LABEL", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 行動台帳の申込のフォーマット送付の名前（画面からも読まれる＝globalThis.__switchStagedOn の口）
   { name: "SENT_IMAGE_FACT", defaultStage: { kind: "off" } }, // 2026-12-06 作業員D（統括役の頼み・env だけで読んでいた物を名簿へ・答えは今と同じ）: 手の画像の送付を行動台帳の物件の送付に（送信の口は会話の入れ物の中で読む）
@@ -367,9 +382,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "TIME_MAP_VIEWING_ALIGN", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（統括役「全部前倒し」・C の予定表）: 今の状況とカレンダーの内覧の日が食い違う時、会話で後に言われた方の1つにする（決まらない時は2つとも「食い違い」の注）・TIME_MAP_LINE の1行の中だけ（time-map-align.ts）
   { name: "TIME_MAP_MGMT_CLOSED_LINE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員L2代目（同）: 確認の約束・物件確認の番で、今日が管理会社の休みか営業時間外の時だけ事実の1行（次の営業日・竹内さんの決め KB 9fd703f4／5fe999f8）（time-map-align.ts）
   { name: "TIME_MAP_NEXT_DATE", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W2（#808・統括役）: 時間の地図の予定と申込までの地図の駅をつなぎ「次の一手を何日までに」の1行（約束の期日→内覧の当日→110日の線→内覧／申込の目安・営業日に寄せる・time-map-next.ts・station-gap-lines から・印 time_map_next）
-  { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
+  { name: "APPLY_ROUTE_INTEREST_LEAF", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・a8af7479）: 地図の提案中・気に入ったの次の一手を関心の葉で選ぶ（関心だけ→返信で内覧・費用の気配→見積書）（interest-leaf.ts）
   { name: "ABOUT_MOVE_IN", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-10 作業員L2代目（54f412ce・統括役の頼み）: 何についての値に move_in（入居の時期）を見せる（request-ledger aboutPromptValues・turn-contract BRAIN_AXIS_ASK_FIELD）＝読み込み時の定数・上げるのは all か env
-  { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（ブレインのプロンプトの固定部の決まりの一文 MINDSET_GAP_NEAR_RULE）＝表を見ない・上げるのは env で。 // 2026-12-10 作業員L2代目（KB 944f1baa）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）
+  { name: "MINDSET_GAP_NEAR_ONLY", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 2026-12-23 作業員W1（統括役の決め C・台帳 #1473 の続き）: 読み込み時の定数（ブレインのプロンプトの固定部の決まりの一文 MINDSET_GAP_NEAR_RULE）＝表を見ない・上げるのは env で。 // 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6）: 心の読みの決め手の残り（decide_gap）は今の番の言葉だけ・ヒアリングの一覧の一語や資料の字は候補に入れない（customer-mindset.ts）
   { name: "STAFF_CHECK_NOTE_MATERIAL", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2代目（竹内さんの決定 KB P1「電話の後はスタッフが内容を入れる」・統括役）: 画面で入れた電話の内容（customer_memos の callnote: の行）を、伏せてブレインの注記・返信の下書きの注記・AIX【物件確認した】の補足に載せる（staff-call-note-server.ts）
   { name: "PREF_MAP_ARBITER_PATHS", defaultStage: { kind: "off" } }, // 2026-12-09 作業員C（統括役の頼み）: 関所を通らず条件を書いていた format・p4・path_c の道を、こだわりの地図の関所（PREF_MAP_WRITE_ARBITER）に通す（pref-map-arbiter-paths.ts）
   { name: "CONDITION_FLOOR_MIN_STORE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（竹内さんの許可で列 floor_min・統括役の頼み）: こだわり・NG・その他 が変わった後に「〇階以上」の下限を property_customers.floor_min に書く（floor-min-store.ts・2階以上／1階以外→2・数の無い物とできればの節は書かない・消えても列は消さず floor_min_stale を1行）
@@ -480,6 +495,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_STALE_CHECK_SKIP", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 確認（＋見積）の約束を 物件確認した の結果で返した後の探す約束の番は、古い確認・見積の約束を先にしない（aix-task-link・pickupAfterCheckResult）
   { name: "VIEWING_MEETING_RANGE_PICK", defaultStage: { kind: "off" } }, // 2026-12-12 作業員R1（#688 根本③・統括役の決め）: 幅の候補日の中の時刻・「その時間帯で」を選んだ番は signal:viewing_flow_meeting_too_early で内覧調整に戻さない（viewing-range-pick.ts）
   { name: "VIEWING_DECL_POSSIBLE_REASON", defaultStage: { kind: "off" } }, // 2026-12-13 作業員W2（統括役・根本点検 A2b）: こちらの「12/18日16:00よりお部屋ご案内可能ですので2部屋ご案内させていただきます」の「可能ですので」（言い切りの理由）を打診の語として外さず、内覧の確定の宣言と読む（viewing-premature.findStaffViewingDeclaration・段の読み・台帳・出口の免除が同じ値を見る）
+  { name: "ESTIMATE_PROMISE_FIRST", defaultStage: { kind: "off" }, loadTimeOnly: true }, // ⚠ 読み込み時の定数（turn-contract の BRAIN_TURN_CONTRACT_RULES＝プロンプトの固定部分）＝上げるのは all か env だけ。2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】）: answerableDirectRule の★の見積・初期費用／sentCostEstimateRule の送った物件の見積を約束の返信が先に・すぐ AIX(estimate)・two_choice_narrow(estimate)・主のお部屋の見積書の上書きも揃える（持ち込みの見積は触らない・estimate-promise-first.ts）
   { name: "ESTIMATE_CHECK_FIRST", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さんの決め a092eb66・棚卸し）: 確認＋見積の約束の残り／7日以内にこちらが送り・確かめていない部屋の見積の依頼は【物件確認した】が先（estimate-check-first.ts）
   { name: "BRAIN_DEMOTE_CHECK_PROMISE", defaultStage: { kind: "off" } }, // 2026-12-09 作業員F（竹内さん 7c426287「確認の約束はブレインにまかせてよい」）: ブレインの依頼に確認の約束が無い番は check_question で書き換えない（check-question-brain-first.checkQuestionKeepSrc）
   { name: "BRAIN_CHECK_RESULT_TURN", defaultStage: { kind: "off" } }, // 2026-12-10 作業員F（確認の札の材料の1行・check-tag.ts・記録 facts.checkTag/digest.ck は常に）
@@ -536,7 +552,9 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SUMMARY_REQ_GROUNDED", defaultStage: { kind: "off" } }, // 2026-12-11 要約の要望をお客様の発言の根で分ける（物件への質問・根の無い条件）
   { name: "COND_CHANGE_UPDATE_14", defaultStage: { kind: "off" } }, // 2026-12-20 W1（竹内さん KB 300dd028「条件変わったら14日以内の物件で新条件で検索」）: 条件が最後に物件を出した日より後に変わった人の最初の検索は更新日14（手の値が先・午後の便の1より先）・一覧に condition_changed_at（rp-update-days.condChangeBaseDays・search-update-days-server.planUpdateDaysFor）
   { name: "REPLY_MATCH_AIX_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型E）: 返信の一致の物差しで、AI は AIX・スタッフは AIX の中身（管理会社の答え・案内の時間）を手打ちの番を判断の一致に数える（見張りの aix_by_text_staff_fact と揃える・記録だけ・aix-by-text-turn.ts）
-  { name: "REPLY_MATCH_AIX_BY_TEXT_KINDS", defaultStage: { kind: "off" } }, // 2026-12-24 W1（統括役 12/24 05:48・型E 12問・KB 246945a7）: 返信の一致の物差しで、ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の待ち合わせ／時刻の変更）をスタッフが手打ちした番を一致に（aix-by-text-turn.aixContentByText・30日 41番の型E のうち7番・90日 223番のうち15番・目で読んで誤り0・記録だけ）
+  { name: "REPLY_MATCH_AIX_BY_TEXT_KINDS", defaultStage: { kind: "all" } }, // 2026-12-24 W1 午後（統括役・KB 31314d83 ②「記録だけ・出口の決定論は試験なしで即 all」）: 既定 all（数える台本は段の表を読まない＝コードの既定 reply-match-daily.replyMatchAixByTextKindsOn も all・毎日の数字の detail.measure に版と名前）。元: 2026-12-24 W1（統括役 12/24 05:48・型E 12問・KB 246945a7）: 返信の一致の物差しで、ブレインの AIX と同じ種類の中身（申込の受け・保証会社・費用の内訳・内覧の待ち合わせ／時刻の変更）をスタッフが手打ちした番を一致に（aix-by-text-turn.aixContentByText・30日 41番の型E のうち7番・90日 223番のうち15番・目で読んで誤り0・記録だけ）
+  { name: "REPLY_MATCH_AIX_SAME_TEXT", defaultStage: { kind: "all" } }, // 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: 既定 all（コードの既定 reply-match-daily.replyMatchAixSameTextOn も all・30日 11番・誤り0）。元: 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(a)・KB 246945a7）: 返信の一致の物差しで、AI は AIX・スタッフはまとまりで押さずに AI の下書きと同じ文を手打ちした番（見張りの文の近さ exact／acts_equal_close＝返信の番の中身の一致と同じ線）を一致に（aix-by-text-turn.aixSameTextTurn・30日 11番・目で読んで誤り0・acts_equal_employee_wording は 20380 が本物の外れなので入れない・記録だけ）
+  { name: "REPLY_MATCH_AIX_ESTIMATE_BY_TEXT", defaultStage: { kind: "off" } }, // 2026-12-24 W1（統括役 12/24「一致の物差しの穴2つ」(b)・KB 246945a7）: 返信の一致の物差しで、AI は見積書の AIX・スタッフは返事のまとまりで見積書を手で送った（過去形の送った文）番を一致に（aix-by-text-turn.aixEstimateSentByText・30日 0番＝手打ちの「お送りしました」は全部まとまりの後の AIX の添え書きで、後の AIX は番の道にしない BURST_ROUTE ① と同じ線・記録だけ）
   { name: "REPLY_MATCH_LATER_AIX", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・型F/型M）: 返信の一致の物差しで、AI は返信・スタッフも同じ中身の文を送った後に次の手の AIX を押した番を判断の一致に数える（見張りの文の判定が same／same_meaning の時だけ・記録だけ・reply-match-daily.laterAixAfterSameText）
   { name: "REPLY_MATCH_BURST_ROUTE", defaultStage: { kind: "off" } }, // 2026-12-23 W1（統括役の頼み・竹内さんの決め 9e0ef8e5）: 返信の一致の物差しで、スタッフの道を番の返事のまとまり（burst）で決める・内覧の挨拶だけの番と AI の道が無い番は数えない・スタッフがまとまりで AIX の番は AI の約束が全部その AIX（まとまり・その後）で果たされたら一致（本物の外れの表の作り realmiss-table と同じ3つの決め・記録だけ・scripts/lib/reply-match-burst-route.ts）
   { name: "SENT_IMAGE_SHEET_URLS", defaultStage: { kind: "off" } }, // 2026-12-21 W2（統括役の頼み・①材料が届いていない）: 画像だけで記録された送った資料（sent_image_properties・物件確認した／見積書の AIX の資料）の image_url も読み、送った物件の現況・入居可能日（image_details）をブレインに届ける（sent-props-text.sentImagePropsSelect）
@@ -544,9 +562,20 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "STATION_MAP_SERVE_STATIONS_ONLY", defaultStage: { kind: "off" } }, // 2026-12-23 W2（竹内さん 12/23「拡張が押せへんかった駅…自己学習できる方法に」・KB 1c8fe0f8）: GET /api/station-map が否定の控え（unknown）・町（town:）・誤字（typo:）・駅でない語（not_station）を配らない（station-miss-learn.stationMapRowsToServe・本番 113行・入居時期・急ぎ・柏里…が駅として押されていた）
   { name: "DAILY_IMPROVE_SHARE", defaultStage: { kind: "all" } }, // 2026-12-23 統括役（竹内さん 12/23 の頼み・KB fd22c4de）: 朝の報告の後に売上番長グループへ1日1回の改善の共有（DB の事実だけ・LLM なし・記録と知らせだけ）
   { name: "CRON_LOG_TRIGGER", defaultStage: { kind: "all" } }, // 2026-12-24 W1（stage-coverage の落ち・自分の 315c4cf08）: cron_run_logs.result_json の trigger（schedule／manual）を書く（既定 all＝動きは変えない・=off で止まる・cron-log-wrap.cronTriggerOn・記録だけ）
+  { name: "ROLLOUT_WATCH_SE_LINE", defaultStage: { kind: "all" } }, // 2026-12-24 W1（台帳 #1591・統括役の決め 1「線を変える（W1 の案のまま）」・C 確かめ）: 夜の見張り rollout-watch の下げる線を max(今の線, 2.5×SE) を2晩続けて・印の番は段を変えた時から各10番・all の前後比べは後ろ3日40番からに（記録だけ＝段に書くのは ROLLOUT_WATCH=on の時だけ・12/24 は dry・=off で 12/24 の形に戻る・app/api/cron/rollout-watch）
+  { name: "FORECAST_WATCH_TURNS", defaultStage: { kind: "all" } }, // 2026-12-24 W1（台帳 #1591・統括役の決め 3「見込みの物差しを替える」・C 確かめ）: これからの自動の見込みは見張りの番（watch:match_7d・7日で約126番・線は max(2pt, 2.5×SE)）で判定・core:conductor_aix は判定に使わず記録だけ・窓を過ぎた細い pending は「細い（n<MIN_N）」と注を付けて pending から外す（判定し直さない・数は別に）。記録だけ＝ブレインの答えは変えない・=off で 12/24 の形・scripts/lib/forecast-watch-turns.ts
+  { name: "SECOND_TAKEUCHI_IMPORT", defaultStage: { kind: "all" } }, // 2026-12-24 W1（台帳 #1613／#1624・竹内さんの決め KB 20a19fea・6241d4b1・統括役の決め 12/24 15:42「名簿の3本…記録だけ既定 on」）: 第2の竹内 ①記録（takeuchi_records）を元の表から毎日の cron（JST 03:50）で取り込む（記録だけ・LLM なし・費用 0・返信と AIX は読まない・=off で止まる・second-takeuchi-import-server.secondTakeuchiImportOn）
+  { name: "SECOND_TAKEUCHI_PREDICT", defaultStage: { kind: "all" } }, // 2026-12-24 W1（同上）: 第2の竹内 ③予想（takeuchi_predictions）に竹内さんへの問いのおすすめ・予想を1行ずつ・答えが来たら当たり外れ（owner_verdict か rule・人の採点は書き換えない・記録だけ・LLM なし・=off で止まる・secondTakeuchiPredictOn）。SECOND_TAKEUCHI_BOOK（試験までは off）はまだ作っていない＝名簿に入れない
+  { name: "SECOND_TAKEUCHI_POINTER_KEEP", defaultStage: { kind: "all" } }, // 2026-12-24 夜 W1（台帳 #1635 の found_gap・統括役の答え (b)「進めてください（コード・既定 on・テストつき）」）: 第2の竹内の取り込みで、帳面の写し（source=kb）の合流先の決めが P2/P3 で作られない時は、帳面の行を指示として残す（現行の決めだけ・退役した決めは残さない・合流先ができたら残した行を退役）。記録だけ（takeuchi_records）・=off で今まで通り（行き先なし）
   { name: "VIEWING_CHECK_OTHER_APPLICATION", defaultStage: { kind: "off" } }, // 2026-12-23 W1（台帳 #1432・竹内さんの決め b474e476・見張り 25033・試験 q671）: 他の方の申込が入っている部屋の内覧の依頼（日時なし）は、すぐ AIX【内覧調整】にせず内覧できるかの確認の約束（viewing-other-application.ts・two-stage の viewing_check）
   { name: "BRAIN_AIX_FOLLOWS_PROMISE_ONLY", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（本物の外れの型E・KB be81beea・竹内さんの決め ce45f2ac）: 見積書送る／物件確認した の AIX なのにブレイン自身の依頼が約束だけの番を約束の返信に揃える（aix-follows-contract ④）
   { name: "FC_VERIFY_KEEP_OTHERS", defaultStage: { kind: "off" } }, // 2026-12-24 W1（統括役・本物の外れ q800 #23218・KB 246945a7）: 最終チェックの照合（FABRICATED_*）の後に、照合の対象でない指摘（RULE_VIOLATION 等）を残す（app/lib/fc-verify-keep-others.ts）。off は今と同じ
+  { name: "SECOND_TAKEUCHI_PRESS_ONCE", defaultStage: { kind: "all" } }, // 2026-12-25 作業員W2（台帳 #1682 の決め2・統括役 12/25「取り込みの側の二重（2通目以降の押し）は元でも直す（はい）・今ある欄の中で、1回の押しを1行にする」）: 第2の竹内の取り込みで、押した AIX の2通目以降を同じ押しの行の also_in に（記録だけ・既定 all・=off で通ごとに1行に戻る・古い行は消さない＝読み手の関所 dedupePressedAix が落とす）
+  { name: "CONDUCTOR_DECISION_RECORD", defaultStage: { kind: "all" } }, // 2026-12-25 作業員W2（統括役の決め 12/25 (a)「meta.conductor_decision v1・記録だけ・純関数1つ・brain-core は呼び出し1行」）: 番ごとの統括の判断書（状況・重点と優先・候補 2〜4・予測・選んだ手・渡した物・手元の材料）を meta と digest.cdv に記録だけ（返信と AIX とプロンプトは変えない）。=off で作らない
+  { name: "LINKAGE_META_FROM_LAST", defaultStage: { kind: "all" } }, // 2026-12-25 作業員W2（台帳 #992・統括役の決め 12/25「見張りの読む元を last_brain_meta に」）: 連携の地図の見張りが読む判断の記録を conversations.last_brain_meta（brain_full_analyzed_at）に（旧の suggested_aix_meta は通・送信で消え省略の番でも時刻が進む＝3日で5件）。見張りの数え方だけ・返信と AIX は変えない。=off で旧の読み
+  { name: "ROUTE_PROGRESS_FULL_TURNS", defaultStage: { kind: "off" } }, // 2026-12-25 作業員W2（台帳 #1682・統括役の決め1 12/25 2時「guideTurnsOf を fullTurnsOf に揃える（はい）」・KB b8746c44）: 申込までの地図の監査（audit-route-progress-takeuchi＝route:next_match_60d・route:progress_60d と同じ json を読む駅ごとの数の元）の主の番を全部の記録の番（turn-segments の正本・fullTurnsOf と同じ）にする（記録だけ・ブレインの判断も文も変えない。既定 off の間は旧の番で出し、新の番の数を compare.jsonl に並べる・3日並べて 3日以内に on・on の日に scripts/route-full-turns.ts --rebase-forecast --apply で台帳の見込みを始め直す）
+  { name: "AIX_BROUGHT_TURN_FIRST", defaultStage: { kind: "off" } }, // 2026-12-25 W1（台帳 #1662 の 1・提案タブ d29406b8 承認済み）: 物件確認した の物件名の先入れで ▶（その番の物件）が持ち込みの中にあれば先頭へ（本番の記録 262通で +5・−1＝既定 off）
+  { name: "AIX_BROUGHT_OURS_EMPTY", defaultStage: { kind: "all" } }, // 2026-12-25 W1（同 3）: 持ち込みが無い時は ▶ のこちらの物件（送った・オススメした物件）の名前だけ先入れ（件数に数えない・画面の型（物件あった／なかった）で +2・−0・空で送った通に入る 0＝既定 on・10/28 の決め）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
@@ -686,6 +715,15 @@ export function brainShadowPreflightStop(marks: Record<string, number>): void {
   throw new BrainShadowPreflightStop(s.marks);
 }
 (globalThis as { __brainShadowReadOnly?: () => boolean }).__brainShadowReadOnly = () => !!brainShadowNow()?.readOnly;
+/** 2026-12-24 作業員W1（SHADOW_STAGE_ON_NOW・既定 off・統括役の頼み「30本が0回の穴」の④）: 影の入れ物の中だけ、影が上書きした名（reason が brain-shadow で始まる行）を返す。
+ *  rollout.stageOnNow は表を直に読み入れ物を見ない＝ACK_SOFT_NEXT（brain-core が stageOnNow で読む）は影で on にしても off のまま・印 ack_soft_next が出ず30日0回だった。
+ *  stageOnNow が globalThis.__brainShadowOverrideOf でこれを読む。本番・試験（影の入れ物の外）・スイッチ off・影が触っていない名は null＝今と同じ */
+export function brainShadowOverrideOf(name: string): RolloutOverride | null {
+  if (!brainShadowNow()) return null;
+  const r = als.getStore()?.overrides.find((o) => o.switch_name === name && /^brain-shadow/.test(String(o.reason ?? "")));
+  return r && stagedOn("SHADOW_STAGE_ON_NOW") ? r : null;
+}
+(globalThis as { __brainShadowOverrideOf?: typeof brainShadowOverrideOf }).__brainShadowOverrideOf = brainShadowOverrideOf;
 (globalThis as { __brainShadowPreflightStop?: typeof brainShadowPreflightStop }).__brainShadowPreflightStop = brainShadowPreflightStop;
 /** 影の DeepSeek の流れか（fetch の包み・willRouteAlt が globalThis.__brainShadowDeepseek で読む）。本番・試験・Claude 片側の影は null */
 export function brainShadowDeepseekNow(): BrainShadowDsNote | null {

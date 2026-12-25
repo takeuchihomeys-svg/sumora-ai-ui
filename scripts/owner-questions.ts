@@ -10,7 +10,7 @@
 //   npx tsx --env-file=.env.local scripts/owner-questions.ts --collect-exam [--dry]   … 試験の外れの理由（手元の reasons-latest.json）を brain_unknowns に足す（同じ回は二重に足さない）
 //   <id> は先頭8字でよい。書くのはサーバーの鍵（RLS 有効の表）。LINE には何も送らない。
 import { createClient } from "@supabase/supabase-js";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderOpenQuestions, kbRowForAnswer, optionsOf, VERDICT_JA, type OwnerQuestion } from "../app/lib/owner-questions";
 import { aggregateUnknowns, unknownsFromExamReasons, UNKNOWN_KIND_JA, type UnknownKind } from "../app/lib/brain-unknowns";
@@ -52,6 +52,14 @@ async function insertKb(row: Record<string, unknown>): Promise<string> {
   if (error) throw new Error(`設計知見の INSERT 失敗: ${error.message}`);
   const id = String((data as Array<{ id: string }>)[0].id);
   try { await embedKbRows(sb, { dry: false, ids: [id] }); } catch (e) { console.warn("  埋め込みに失敗（週の整理で埋める）:", e instanceof Error ? e.message : e); }
+  // 2026-12-24 作業員W1（台帳 #1636 ①）: 答えの決め（P1）も決めの木へ（前は親なしで入り、新しい決めほど木の外に落ちていた）。
+  //   KB_TREE_ATTACH（既定 dry＝案を出すだけ・on で付ける）。票が割れた時は付けずに要確認（memory/rules_digest_review.md）
+  try {
+    const { attachNewRows } = await import("./lib/kb-tree-attach-server");
+    const ta = await attachNewRows(sb, [id], "owner-questions");
+    for (const l of ta.lines) console.log(l);
+    if (ta.review.length) appendFileSync("memory/rules_digest_review.md", `\n\n## 決めの木の要確認（owner-questions・${new Date().toISOString().slice(0, 10)}）\n${ta.review.join("\n")}\n`, "utf8");
+  } catch (e) { console.warn("  🌳 決めの木の付けに失敗（INSERT は済み）:", e instanceof Error ? e.message : e); }
   return id;
 }
 
