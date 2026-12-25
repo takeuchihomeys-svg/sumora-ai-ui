@@ -126,7 +126,7 @@
 
 <!-- kb-digest-pending:start -->
 ## まだ週のまとめに入っていない新しい決まり（P0/P1・上のまとめを作った 2026-12-21 04:43 JST より後）
-> 週の整理（毎週月曜 04:40 JST の /api/cron/design-knowledge）が次にまとめを作り直すまでの分。scripts/kb-digest.ts --write が 2026-12-25 10:40 JST に DB から読んだ（is_current かつ P0/P1 だけ）。全文は `npx tsx --env-file=.env.local scripts/kb.ts --id=<id8>`。上の行と食い違えば ★P0 → 新しい P1 → 古い行 の順に従う。
+> 週の整理（毎週月曜 04:40 JST の /api/cron/design-knowledge）が次にまとめを作り直すまでの分。scripts/kb-digest.ts --write が 2026-12-25 12:04 JST に DB から読んだ（is_current かつ P0/P1 だけ）。全文は `npx tsx --env-file=.env.local scripts/kb.ts --id=<id8>`。上の行と食い違えば ★P0 → 新しい P1 → 古い行 の順に従う。
 
 ### 横断の決まり（どの分野にも当たらない P1）
 - 【決定】行き先と次の一手は、竹内さんの会話の流れに番ごとに何回も当てはめて予測し、外れから足りない物と考え方を見つけて土台を強化する — 完全に一致する方法が見つかるまで回す（12/25 竹内さん） ［2026-12-25・52a707ff］
