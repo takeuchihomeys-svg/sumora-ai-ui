@@ -241,7 +241,8 @@ t("流れの点検の行: 読んでいない／まだ回っていない＝？・
   const s = summarizeFit([], { night: "2026-12-25", at: new Date(NOW).toISOString() });
   assert.ok(runLineOf(s).head && typeof runLineOf(s).head === "object", "晩の1行は必ず head を持つ（無いと流れの点検が読めない）");
   const filesSrc = readFileSync(join(__dirname, "..", "fit-loop-files.ts"), "utf8");
-  const imps = filesSrc.split("\n").filter((l) => /^import /.test(l));
+  // 2026-12-25 統括役（合流 tmp-merge-1225m）: 写しは autocrlf で CRLF＝split("\n") だと行末に \r が残り「;$」が当たらず落ちていた（W2 の写しは LF で通っていた）→ \r?\n で切る
+  const imps = filesSrc.split(/\r?\n/).filter((l) => /^import /.test(l));
   assert.ok(imps.every((l) => /from "node:(fs|path)"/.test(l) || /^import type .* from "\.\/fit-loop";$/.test(l)), `流れの点検の読む口は node と型だけを読む（輪の部品を読み込まない）: ${imps.join(" | ")}`);
   const dir = mkdtempSync(join(tmpdir(), "fitloop-"));
   try {
