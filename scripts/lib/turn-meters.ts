@@ -9,12 +9,13 @@
 //   ② 前提: 入口＝その会話の通（時刻順・本文は種類の判定にだけ使う）・AIX の送った行・やること（line_tasks）・地図の駅と分かれ道・相談の台帳の内覧の時刻。
 //      未来を使わない: 通・AIX・やることは送信の時刻より前の物だけ。送信の後に送った AIX は「まだ送っていない」・送信の後に済んだやることは「まだ」に戻す。
 //      内覧は送信より前に済んだ物だけ（呼ぶ側が相談の台帳から渡す）。例外: 通が無い番（null）・駅の分からない番（①は null）・お客様の束で終わらない番（③の気持ちは無し）。
-//   ③ 入れ物: 近い過去の番の表の direction_detail.meters（jsonb・版 turn-meters@1・表の版 turn-backdata@4 で埋め直す）。
+//   ③ 入れ物: 近い過去の番の表の direction_detail.meters（jsonb・版 turn-meters@2・表の版 turn-backdata@4 で埋め直す）。
 //      札と数だけ（お客様の言葉・物件名・気にしている事の引用 worry は入れない）。ブレインには渡さない（渡すのは RELATION_*_LINE と #1765 の近い番の意見の側）。
 //   ④ 言い直し: 「ブレインに渡す関係の数と同じ部品で、その番の時点の5つのメーターを表の行に札と数だけで残す。どれが結末に効くかは後で照らす」。
-import { buildActionLedger, staffKindOf, type LedgerAixRow, type LedgerTask } from "../../app/lib/action-ledger";
-import { analyzeSubstance, classifyCustomerResponse, type StaffTurn } from "../../app/lib/reply-context";
-import { trustMeterOf, actionEffectOf, ACTION_KINDS, reactionGroupOf } from "../../app/lib/relation-meters";
+//   版 turn-meters@2（2026-12-26 統括役の決め②）: ④は L の actionEffectOf を直した数え方（台帳 ⑦ の none でもお客様が返していた手はその通で分け直す・
+//      正本は relation-meters.actionSendsOf）。@1 の ④の返事なしは台帳の決まりの数（間にスタッフの別の通）だった。試しの turnBurstEffectOf はこの正本に置き換えて消した。
+import { buildActionLedger, type LedgerAixRow, type LedgerTask } from "../../app/lib/action-ledger";
+import { trustMeterOf, actionEffectOf, actionSendsOf, ACTION_KINDS, reactionGroupOf } from "../../app/lib/relation-meters";
 import { progressMeterOf, temperatureMeterOf, prospectMeterOf } from "../../app/lib/relation-meters-more";
 import { readCustomerMind } from "../../app/lib/customer-reaction-predict";
 import { detectFlowSignals, type FlowSignalKind } from "../../app/lib/flow-signals";
@@ -23,7 +24,7 @@ import { classifyTarget } from "../../app/lib/brain-attention";
 import { brainHotDrop, ignoredFollowUpStreak, FOLLOWUP_AIX_TYPES } from "../../app/lib/brain-hot-drop";
 import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId, type RouteBranchId } from "../../app/lib/apply-route-map";
 
-export const TURN_METERS_VERSION = "turn-meters@1";
+export const TURN_METERS_VERSION = "turn-meters@2";
 
 export type MeterMsgIn = { sender: string; text: string | null; atMs: number; isAix?: boolean; lineMessageId?: string | null };
 export type TurnMetersInput = {
@@ -129,7 +130,9 @@ export function turnMetersOf(i: TurnMetersInput): TurnMeters | null {
  * ④の「返事なし」の訳（#878 の点検・数だけ・メーターには入れない）。作業員L の actionEffectOf と同じ手の選び方（間にお客様の通が無い同じ種類の手は1回）で、
  * 行動台帳 ⑦（app/lib/action-ledger.ts）が返事なし（none）にした手を分ける:
  *   noCustomerYet＝手の後にお客様の通がまだ無い（送信の時点）／staffBetween＝お客様の通の前にスタッフの別の通（手から3分より後）が入った（台帳の決まりで none）／
- *   other＝どちらでもない（台帳の通の読み方の違い）。12/26 04時台の --brier で ④の点が設計と逆向き寄りだった訳を数えるため
+ *   other＝どちらでもない（台帳の通の読み方の違い）。12/26 04時台の --brier で ④の点が設計と逆向き寄りだった訳を数えるため。
+ *   2026-12-26（@2）: 手の選び方は ④ の正本 relation-meters.actionSendsOf。ここで読むのは台帳 ⑦ のそのままの反応（メーターの ④ はこの none のうち
+ *   お客様の通がある手をその通で分け直す＝staffBetween と other はメーターでは返事なしにならない）
  */
 export const LEDGER_ATTACH_WINDOW_MS = 3 * 60_000; // app/lib/action-ledger.ts の AIX_ATTACH_WINDOW_MS と同じ（export されていない）
 export type SilentWhy = { n: number; moved: number; silent: number; noCustomerYet: number; staffBetween: number; other: number };
@@ -141,53 +144,16 @@ export function turnSilentWhyOf(i: TurnMetersInput): SilentWhy | null {
   const staff = a0.mm.filter((m) => m.sender === "staff" && Number.isFinite(at(m.createdAt))).map((m) => at(m.createdAt));
   const out: SilentWhy = { n: 0, moved: 0, silent: 0, noCustomerYet: 0, staffBetween: 0, other: 0 };
   for (const k of ACTION_KINDS) {
-    const all = a0.ledger.entries.filter((e) => e.kind === k.kind && e.status === "done" && Number.isFinite(at(e.at))).sort((x, y) => at(x.at) - at(y.at));
-    const es = all.filter((e, j) => { const nx = all[j + 1]; return !nx || cust.some((c) => c > at(e.at) && c <= at(nx.at)); });
-    for (const e of es) {
+    for (const s of actionSendsOf({ entries: a0.ledger.entries, msgs: a0.mm, kind: k.kind })) {
       out.n++;
-      const g = reactionGroupOf(e.customerReactionAfter);
+      const g = reactionGroupOf(s.e.customerReactionAfter);
       if (g === "進んだ") out.moved++;
       if (g !== "返事なし") continue;
       out.silent++;
-      const t0 = at(e.at), c = cust.find((x) => x > t0);
+      const t0 = s.atMs, c = cust.find((x) => x > t0);
       if (c === undefined) out.noCustomerYet++;
-      else if (staff.some((s) => s > t0 + LEDGER_ATTACH_WINDOW_MS && s < c)) out.staffBetween++;
+      else if (staff.some((st) => st > t0 + LEDGER_ATTACH_WINDOW_MS && st < c)) out.staffBetween++;
       else out.other++;
-    }
-  }
-  return out;
-}
-
-/**
- * ④を直した数え方の試し（#878 の点検・記録だけ・本番の部品は変えない）: 手の後の最初のお客様の通を、間にスタッフの別の通があってもその手への反応にする。
- * 分け方は台帳 ⑦ と同じ（analyzeSubstance → classifyCustomerResponse・手の種類は staffKindOf）。台帳が反応を付けた手はその反応のまま。
- * お客様の通がまだ無い手だけが返事なし。直すかどうかを決める前に、直した ④ が結末を当てるかを数えるため
- */
-export type BurstEffect = { n: number; moved: number; stopped: number; silent: number; other: number; reclassified: number };
-export function turnBurstEffectOf(i: TurnMetersInput): BurstEffect | null {
-  const a0 = asOfSend(i);
-  if (!a0) return null;
-  const at = (s: string | null | undefined) => (s ? Date.parse(s) : Number.NaN);
-  const cmsgs = a0.mm.filter((m) => m.sender === "customer" && Number.isFinite(at(m.createdAt))).sort((x, y) => at(x.createdAt) - at(y.createdAt));
-  const cust = cmsgs.map((m) => at(m.createdAt));
-  const out: BurstEffect = { n: 0, moved: 0, stopped: 0, silent: 0, other: 0, reclassified: 0 };
-  for (const k of ACTION_KINDS) {
-    const all = a0.ledger.entries.filter((e) => e.kind === k.kind && e.status === "done" && Number.isFinite(at(e.at))).sort((x, y) => at(x.at) - at(y.at));
-    const es = all.filter((e, j) => { const nx = all[j + 1]; return !nx || cust.some((c) => c > at(e.at) && c <= at(nx.at)); });
-    for (const e of es) {
-      out.n++;
-      let r: string | undefined = e.customerReactionAfter;
-      if (!r || r === "none") {
-        const ci = cust.findIndex((c) => c > at(e.at));
-        if (ci >= 0) {
-          const sub = analyzeSubstance(cmsgs[ci].text ?? "", undefined, { staffAskedQuestion: e.kind === "question_asked" });
-          const staffTurn: StaffTurn = { kind: staffKindOf(e) ?? "other", source: "ledger", evidence: e.evidence };
-          r = classifyCustomerResponse(sub, staffTurn).kind;
-          out.reclassified++;
-        }
-      }
-      const g = reactionGroupOf(r);
-      if (g === "進んだ") out.moved++; else if (g === "止まった") out.stopped++; else if (g === "返事なし") out.silent++; else out.other++;
     }
   }
   return out;

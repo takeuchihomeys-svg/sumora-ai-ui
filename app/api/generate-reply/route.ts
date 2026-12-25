@@ -6596,7 +6596,7 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
     const holdSoftNote = !isTemplateOptimize && brainLocalFresh ? holdSoftReplyNote({ customerText: message ?? "", brainDirection: brainMeta?.reply_direction ?? null, scene: appealSceneRoom[0]?.scene ?? null, room: appealSceneRoom[0]?.room ?? null, delayed: appealSceneRoom[0]?.delayed, checkAllUnavailable: !!aixDone?.checkAllUnavailable || lastPropertyMoveAllUnavailable(recentAixRows) }) : "";
     if (holdSoftNote) console.info(JSON.stringify({ tag: "reply:hold-soft-next", conversationId }));
     // 2026-12-01 作業員A（#878 ④ の書き手の側・APPEAL_EFFECT_STUCK_LINE 既定 off）: こちらの一番新しい手と同じ手が直近2回以上続けて進んでいない時だけ、訴求の材料に事実の1行（印 appeal_effect_stuck）
-    const appealEffectNote = (() => { if (isTemplateOptimize || !ledgerActive) return ""; try { return appealEffectStuckLine({ entries: ledger.entries, msgs: recentMessages.map((m) => ({ sender: m.sender, createdAt: m.createdAt ?? null })), postApply: !!state && DRAFT_SKIP_STATUSES.has(state) }); } catch { return ""; } })();
+    const appealEffectNote = (() => { if (isTemplateOptimize || !ledgerActive) return ""; try { return appealEffectStuckLine({ entries: ledger.entries, msgs: recentMessages.map((m) => ({ sender: m.sender, text: m.text ?? null, createdAt: m.createdAt ?? null })), postApply: !!state && DRAFT_SKIP_STATUSES.has(state) }); } catch { return ""; } })();
     const applyReadinessNote = [buildApplyReadinessNote(applyReadiness), appealReplyNote, appealEffectNote, holdSoftNote, propertyBrainReplyNote].filter(Boolean).join("\n");
     if (applyReadiness.level !== "low") {
       console.log(`[generate-reply] 申込が近い合図: ${applyReadiness.level} ${applyReadiness.score}点 (${applyReadiness.reason}) 窓${applyReadiness.windowCount}通`);

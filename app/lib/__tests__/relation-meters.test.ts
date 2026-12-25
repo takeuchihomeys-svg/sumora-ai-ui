@@ -1,8 +1,8 @@
 // 2026-11-30 作業員L（台帳 #878 ②信頼・④打った手と効き の数え方）
 // 実行: npx tsx app/lib/__tests__/relation-meters.test.ts
 import assert from "node:assert/strict";
-import type { LedgerEntry } from "../action-ledger";
-import { trustMeterOf, actionEffectOf, reactionGroupOf, relationMeterLine, PROMISE_DUE_MS } from "../relation-meters";
+import { buildActionLedger, type LedgerEntry, type LedgerMessage } from "../action-ledger";
+import { trustMeterOf, actionEffectOf, actionSendsOf, reactionGroupOf, relationMeterLine, PROMISE_DUE_MS } from "../relation-meters";
 
 const D = (d: number, h = 10) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
 const e = (o: Partial<LedgerEntry> & Pick<LedgerEntry, "kind" | "status" | "at">): LedgerEntry => ({ source: "aix_log", confidence: 3, evidence: "", detail: {}, ...o });
@@ -77,4 +77,37 @@ const f2 = actionEffectOf({ entries: e2, msgs: m2 });
 assert.deepEqual(f2.map((r) => [r.kind, r.n, r.moved, r.silent, r.other]), [["properties_sent", 1, 0, 0, 1]]);
 const l2 = relationMeterLine(t2, f2);
 assert.ok(l2.includes("新着の見張りの約束: 送った0・待っている1") && l2.includes("お客様の催促: 1回") && l2.includes("物件を送った1回（進んだ0・止まった0・返事なし0・その他1）"), l2);
-console.log("relation-meters ok 8");
+
+// 2026-12-26 作業員W2（台帳 #878 ④・統括役の決め②「返事なしの誤りだけ消す・台帳 ⑦ の決まりは変えない」）:
+//   本番の番の形をそのまま使う（RELATION_EFFECT_LINE で本番のブレインに届いた番の1つ・時刻の間と通の並びと手の種類と反応の種類だけ写し、文は作った物＝個人情報なし）:
+//   AIX で物件を送った → 同じ AIX の続きの通が4分後に3通（台帳の窓 3分の外）→ 5分後にお客様の問い（本番は14字の問い・分け直すと question）。
+{
+  const J = (hm: string) => new Date(`2026-12-24T${hm}:00+09:00`).toISOString();
+  const body = "🌟テスト荘A 101号室\n家賃7.0万円\n🌟テスト荘B 202号室\n家賃7.5万円\nお手隙の際にご査収ください😌！！";
+  const lm: LedgerMessage[] = [
+    { sender: "staff", text: body, createdAt: J("15:00"), isAix: true },
+    { sender: "staff", text: "こちらもご確認ください", createdAt: J("15:04"), isAix: true },
+    { sender: "staff", text: "よろしくお願いいたします🙇", createdAt: J("15:04"), isAix: true },
+    { sender: "staff", text: "ご不明点があればお気軽にどうぞ", createdAt: J("15:04"), isAix: true },
+    { sender: "customer", text: "2件目の初期費用はいくらですか？", createdAt: J("15:05") },
+  ];
+  const led = buildActionLedger({ recentAixRows: [{ aix_type: "property_send", created_at: J("15:00"), sent_at: J("15:00"), generated_text: body }], messages: lm, lastCustomerAt: J("15:05"), now: Date.parse(J("15:06")) });
+  const mm = lm.map((m) => ({ sender: m.sender, text: m.text, createdAt: m.createdAt }));
+  const sends = actionSendsOf({ entries: led.entries, msgs: mm, kind: "properties_sent" });
+  assert.equal(sends.length, 1, JSON.stringify(led.entries.map((x) => [x.kind, x.status, x.at, x.customerReactionAfter])));
+  // 前: 台帳 ⑦ は「お客様の通の前にスタッフの別の通（手から3分より後）」で none＝④は返事なしに数えていた
+  assert.equal(sends[0].e.customerReactionAfter, "none");
+  assert.equal(reactionGroupOf(sends[0].e.customerReactionAfter), "返事なし");
+  // 後: 手の後の最初のお客様の通をこの手への反応に（台帳 ⑦ と同じ分け方）＝問い＝進んだ。台帳の反応はそのまま（書き換えない）
+  assert.equal(sends[0].reaction, "question");
+  assert.equal(sends[0].group, "進んだ");
+  const fx3 = actionEffectOf({ entries: led.entries, msgs: mm });
+  assert.deepEqual(fx3.map((r) => [r.kind, r.n, r.moved, r.stopped, r.silent, r.other, r.replyMedianMin]), [["properties_sent", 1, 1, 0, 0, 0, 5]]);
+  assert.equal(led.entries.find((x) => x.kind === "properties_sent")?.customerReactionAfter, "none", "台帳 ⑦ の反応は書き換えない");
+  // お客様の通がまだ無い時（送信の番が 15:04 の時点）は返事なしのまま
+  const early = buildActionLedger({ recentAixRows: [{ aix_type: "property_send", created_at: J("15:00"), sent_at: J("15:00"), generated_text: body }], messages: lm.slice(0, 4), now: Date.parse(J("15:04")) });
+  assert.deepEqual(actionEffectOf({ entries: early.entries, msgs: mm.slice(0, 4) }).map((r) => [r.kind, r.n, r.moved, r.silent]), [["properties_sent", 1, 0, 1]]);
+  // 台帳が反応を付けた手はそのまま（前の組の止まった・進んだは変わらない）
+  assert.deepEqual(actionSendsOf({ entries, msgs, kind: "confirmation_reported" }).map((s) => [s.reaction, s.group]), [["concern", "止まった"]]);
+}
+console.log("relation-meters ok 13");
