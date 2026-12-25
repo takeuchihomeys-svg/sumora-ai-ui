@@ -5,21 +5,30 @@
 //   出す物: 全体・竹内さんの番の 判断の一致と返信の一致／外れの元と粗い型／人が付けた型の字ごと／BURST_ROUTE と LATER_AIX の重なり／古い→3本の移り（行の id）
 //   --w2=<realmiss-table.ts の道> を付けると、本物の外れの表の作り（W2）を同じ番に当て、W1 の物差しと答えが違う番を行の id で並べる
 //   全件読みなので営業時間（JST 9〜22時）は回さない。お客様の文・名前は出さない（行の id・会話の頭8字・場面だけ）。
+// 2026-12-25 W1（統括役 12/25 19:36・竹内さんの決め c932b191「AIX の一致は今のまま全部外れ」との食い違い）: reply_match_28d と同じ28日の窓（--main-day＝主の日・既定は JST の前の日＝self-improve と同じ）で
+//   (A) classifyTurn の4列（全部 off／今の本番／KINDS だけ off／SAME_TEXT だけ off）の判断の一致・返信の一致と、答えが変わる番の id
+//   (B) 朝の 90% の数（見張りの判定 same／same_meaning の割合・スイッチを読まない）の今・揃え1（押さずに手打ちの一致を外れ）・揃え2（＋押した側も外れ）と、外れに変わる番の id
+//   を竹内さん・全体で出す（計算は reply-match-columns.c932Report・保存の reply_match_28d と日ごとの reply_match を並べる＝軽い読み 60行まで）。窓の初めまで読む（--days が短くても）
 // 実行: npx tsx --env-file=.env.local scripts/audit-reply-match-switches.ts [--days=30] [--types=scripts/brain-exam/realmiss-types-1202-1219.json] [--w2=scripts/lib/realmiss-table.ts] [--out=<json>]
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { classifyTurn, type WatchTurn, type TurnClass } from "./lib/reply-match-daily";
+import { classifyTurn, replyMatchMeasuresOn, type WatchTurn, type TurnClass } from "./lib/reply-match-daily";
+import { replyCompletionFrom } from "./lib/owner-model-metrics";
 import { burstRouteOf } from "./lib/reply-match-burst-route";
-import { COLUMNS, MAIN_COLUMNS, classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, type Cat, type ColumnKey, type ColTally } from "./lib/reply-match-columns";
+import { COLUMNS, MAIN_COLUMNS, classifyWith, catOf, catKey, tallyCol, overlapOf, byHumanType, transitions, c932Report, jstDayOf, type Cat, type ColumnKey, type ColTally, type C932Stored } from "./lib/reply-match-columns";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const days = Number(arg("days") ?? 30);
 const jstHour = () => new Date(Date.now() + 9 * 3_600_000).getUTCHours();
 type Row = WatchTurn & { id: number };
+const NOW = Date.now();
+/** 2026-12-25 W1（c932）: 主の日（reply_match_28d の day・既定は JST の前の日＝self-improve の mainLag 1）と窓の初めの日 */
+const mainDay = arg("main-day") ?? jstDayOf(new Date(NOW - 86_400_000).toISOString());
+const c932From = replyCompletionFrom(mainDay);
 
 const fmtRate = (t: ColTally, a: "judge" | "reply") => (a === "judge" ? `${t.judgeRate ?? "—"}%（${t.judgeMatch}/${t.scope}）` : `${t.replyRate ?? "—"}%（${t.replyMatch}/${t.replyTurns}）`);
 function printTable(title: string, ts: Record<ColumnKey, ColTally>) {
@@ -58,7 +67,7 @@ async function loadRows(): Promise<Row[] | null> {
   }
   if (jstHour() >= 9 && jstHour() < 22) { console.log("営業時間（JST 9〜22時）は全件読みをしない（夜に回す）"); return null; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", { auth: { persistSession: false } });
-  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const since = new Date(Math.min(NOW - days * 86_400_000, Date.parse(`${c932From}T00:00:00+09:00`))).toISOString(); // 2026-12-25 W1: c932 の窓の初めまで読む（前の表は下で --days に切る）
   const { data, error } = await fetchAllRowsResult<Row>((f, t) => sb.from("line_watch_turns")
     .select("id, conversation_id, customer_turn_at, customer_last_at, conv_status, verdict, verdict_detail, brain_reply_mode, brain_action, scene_key, draft_last, staff_texts, staff_aix")
     .gte("customer_turn_at", since).not("verdict", "is", null).order("id").range(f, t), { label: "line_watch_turns" });
@@ -66,12 +75,30 @@ async function loadRows(): Promise<Row[] | null> {
   return data ?? [];
 }
 
+/** 2026-12-25 W1（c932）: 保存されている reply_match_28d（主の日・竹内さん）と窓の日ごとの reply_match（竹内さん・全体）。軽い読み（60行まで）・見本の時は読まない */
+async function loadStored(): Promise<C932Stored | null> {
+  if (arg("fixture")) return null;
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", { auth: { persistSession: false } });
+  const [r28, daily] = await Promise.all([
+    sb.from("quality_daily").select("value,n").eq("metric", "reply_match_28d").eq("scope", "takeuchi").eq("day", mainDay).limit(1),
+    sb.from("quality_daily").select("day,scope,n").eq("metric", "reply_match").in("scope", ["takeuchi", "all"]).gte("day", c932From).lte("day", mainDay).range(0, 99),
+  ]);
+  if (r28.error || daily.error) { console.log(`（保存の数が読めない: ${String((r28.error ?? daily.error)?.message ?? "").slice(0, 80)}）`); return null; }
+  const r = (r28.data ?? [])[0] as { value: number | string | null; n: number | string | null } | undefined;
+  return { r28: r ? { value: r.value == null ? null : Number(r.value), n: Number(r.n ?? 0) } : null, daily: ((daily.data ?? []) as Array<{ day: string; scope: string; n: number | string | null }>).map((d) => ({ day: d.day, scope: d.scope, n: Number(d.n ?? 0) })) };
+}
+
 async function main() {
-  const rows = await loadRows();
-  if (!rows) return;
+  const rowsRead = await loadRows();
+  if (!rowsRead) return;
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
+  // 2026-12-25 W1: 前からの表は今まで通り --days の窓（c932 の窓の初めまで足して読んだ分は外す・見本は全部）
+  const rows = arg("fixture") ? rowsRead : rowsRead.filter((r) => Date.parse(r.customer_turn_at) >= NOW - days * 86_400_000);
   const ids = rows.map((r) => r.id);
-  console.log(`読んだ: ${arg("fixture") ? `見本 ${arg("fixture")}` : "line_watch_turns"} ${rows.length}行（${days}日・全部の書き手）・LLM 0`);
+  console.log(`読んだ: ${arg("fixture") ? `見本 ${arg("fixture")}` : "line_watch_turns"} ${rowsRead.length}行（${days}日＋c932 の窓の初め ${c932From}・全部の書き手）・前からの表は ${rows.length}行・LLM 0`);
+  // 2026-12-25 W1（統括役 12/25 19:36）: 竹内さんの決め c932b191 との食い違いの数え（朝の報告の頭に置く 1・2 の数）
+  const c932 = c932Report({ rows: rowsRead, isTest, prodOn: replyMatchMeasuresOn(process.env), mainDay, stored: await loadStored() });
+  for (const l of c932.lines) console.log(l);
 
   const cls = Object.fromEntries(COLUMNS.map((c) => [c.key, classifyWith(rows, c.on, isTest)])) as Record<ColumnKey, TurnClass[]>;
   const cats = Object.fromEntries(COLUMNS.map((c) => [c.key, cls[c.key].map(catOf)])) as Record<ColumnKey, Cat[]>;
@@ -154,7 +181,7 @@ async function main() {
 
   const out = arg("out");
   if (out) {
-    writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), days, rows: rows.length, overlap: ov, types: tyRows, diffs, perRow: rows.map((r, i) => ({ id: r.id, conv: String(r.conversation_id).slice(0, 8), tk: cls.old[i].writerTakeuchi, ...Object.fromEntries(COLUMNS.map((c) => [c.key, catKey(cats[c.key][i])])) })) }, null, 1));
+    writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), days, rows: rows.length, c932: c932.json, overlap: ov, types: tyRows, diffs, perRow: rows.map((r, i) => ({ id: r.id, conv: String(r.conversation_id).slice(0, 8), tk: cls.old[i].writerTakeuchi, ...Object.fromEntries(COLUMNS.map((c) => [c.key, catKey(cats[c.key][i])])) })) }, null, 1));
     console.log(`\n書いた: ${out}`);
   }
 }
