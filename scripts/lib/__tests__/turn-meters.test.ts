@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, tasksAsOf, turnMetersOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
+import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
 import { backdataOf, backdataSrcOf } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../../../app/lib/action-ledger";
@@ -109,6 +109,20 @@ t("照らす札: 作業員D の区切りと同じ線で札にする（数の中�
   assert.equal(f["④手の後に進んだ割合"], "34〜66%"); assert.equal(f["④手の後に返事なしの割合"], "1〜33%"); assert.equal(f["⑤内覧済み"], "まだ");
   const g = meterFactsOf({ ...m, progress: null, acts: [], trust: { ...m.trust, kept: 0, late: 0, open: 0, reply_med_min: null, deep: [] } });
   assert.equal("①申込まで残り" in g, false); assert.equal(g["②約束の遅れ・期日過ぎ"], "約束なし"); assert.equal(g["②返事の速さ（中央）"], "不明"); assert.equal("④手の後に進んだ割合" in g, false);
+});
+t("学ばない並びの点: 設計の向き（近い・守った・速い・温かい・進んだ・内覧済みほど大きい）・数の無い所は null", () => {
+  const m: TurnMeters = {
+    v: TURN_METERS_VERSION, progress: { step: 8, total: 11, remaining: 3, branch: null },
+    trust: { kept: 3, late: 1, overdue: 0, open: 0, watch_kept: 0, watch_open: 0, chases: 0, reply_med_min: 30, reply_n: 4, deep: ["費用", "内覧"] },
+    temp: { t: "高", why: [], apply: "warm", flow: [] }, acts: [{ k: "properties_sent", n: 4, moved: 3, stopped: 0, silent: 1, other: 0, reply_med_min: 20 }], prospect: { tier: "viewed", drop: null },
+  };
+  const s = meterScoresOf(m);
+  assert.equal(s["①申込までの近さ"], -3); assert.equal(s["②約束を守った割合"], 0.75); assert.equal(s["②返事の速さ"], -30); assert.equal(s["②深い質問の数"], 2);
+  assert.equal(s["③温度"], 2); assert.equal(s["③申込の近さ"], 1); assert.equal(s["④手の後に進んだ割合"], 0.75); assert.equal(s["④手の後に返事が来た割合"], 0.75); assert.equal(s["⑤内覧済み"], 1);
+  const e = meterScoresOf({ ...m, progress: null, temp: null, acts: [], prospect: null, trust: { ...m.trust, kept: 0, late: 0, reply_med_min: null } });
+  for (const k of ["①申込までの近さ", "②約束を守った割合", "②返事の速さ", "③温度", "③申込の近さ", "④手の後に進んだ割合", "④手の後に返事が来た割合"]) assert.equal(e[k], null, k);
+  assert.equal(e["⑤内覧済み"], 0);
+  assert.ok(meterScoresOf({ ...m, temp: { ...m.temp!, t: "低" } })["③温度"]! < s["③温度"]!, "低いほど小さい");
 });
 t("前と後の期間で照らす: 両方で向きが同じ札だけ holds・逆は false・少ない札は null", () => {
   const mk = (late: boolean, y: boolean, a: string, c: string) => ({ facts: { A: a, C: c }, y, late });

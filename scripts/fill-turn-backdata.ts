@@ -2,8 +2,9 @@
 //
 // 2026-12-26 作業員W2（竹内さん 12/26 0時「列を足していい。その形で進めて…バックデータをちゃんと整える形で」・統括役 12/26 0時台の頼み 1）:
 //   列の作り方は scripts/lib/turn-backdata.ts（純関数・試験 scripts/lib/__tests__/turn-backdata.test.ts）。ここは読む・結ぶ・書くだけ。
-//   実行: npx tsx --env-file=.env.local scripts/fill-turn-backdata.ts [--pin=<写しの dir>] [--apply] [--limit=1500] [--refill] [--force-day] [--lift [--split=<ISO の時刻・無ければ結末が分かる番の真ん中>]]
+//   実行: npx tsx --env-file=.env.local scripts/fill-turn-backdata.ts [--pin=<写しの dir>] [--apply] [--limit=1500] [--refill] [--force-day] [--lift [--split=<ISO の時刻・無ければ結末が分かる番の真ん中>]] [--brier]
 //     --lift（#878 ③ の下準備）: 5つのメーターの札ごとの結末を前と後の期間で照らして出す（数だけ・書かない）。
+//     --brier（#878 ③ の次）: 会話で前と後に分け、前だけで学んで、駅だけ／駅＋メーターで後の会話の結末の Brier を比べる（数だけ・書かない）。
 //     既定は数えるだけ（書かない）。--apply の時だけ表の列を書く（source_key ごとの update・今の読みの列は触らない）。
 //     同じ版（backdata_src）の行は飛ばす（--refill で埋め直す）。1回の上限 --limit（既定 1500・最大 5000）。
 //     ただし結末がまだ決まっていない行（won・lost 以外・番から90日の内）は、前に埋めてから20時間たったら埋め直す（台帳が後から進む）。
@@ -29,7 +30,8 @@ import {
 } from "./lib/turn-backdata";
 import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type GraspDecision, type GraspMiss } from "../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
-import { liftSplitOf, meterFactsOf, meterLiftOf, turnMetersOf, viewedAsOf, type TurnMeters } from "./lib/turn-meters";
+import { liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnMetersOf, viewedAsOf, type TurnMeters } from "./lib/turn-meters";
+import { convSplitOf, meterBrierOf, scoreAucOf, type BrierSample } from "./lib/meter-brier";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -143,7 +145,7 @@ async function main() {
   console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}・判断の記録 ${nDec}（grasp の欄だけ）`);
 
   // ── 作る ──
-  const built: Array<{ key: string; cols: BackdataCols }> = [];
+  const built: Array<{ key: string; conv: string; cols: BackdataCols }> = [];
   let noSend = 0, sendFar = 0;
   const graspWhy = new Map<GraspMiss, number>();
   for (const { r, i } of todo) {
@@ -167,7 +169,7 @@ async function main() {
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
       grasp: g.cell, meters,
     });
-    built.push({ key: r.source_key, cols });
+    built.push({ key: r.source_key, conv: r.conversation_id, cols });
   }
   const fc = fillCountsOf(built.map((b) => b.cols));
   const pct = (n: number) => `${((100 * n) / Math.max(1, built.length)).toFixed(1)}%`;
@@ -209,6 +211,37 @@ async function main() {
       console.log(`照らす ${label}（境目 ${day}）: 前の期間 ${L.inN}番（${L.inRate ?? "-"}%）・後の期間 ${L.outN}番（${L.outRate ?? "-"}%）／両方で向きが同じ札 ${hold.length}・逆 ${flip.length}（雑音だけなら同じ向きと逆はほぼ同じ数）`);
       for (const c of hold.slice(0, 8)) console.log(`  ${c.fact}=${c.value}: 前 ${c.inRate}%（${sg(c.inDiff)}・${c.inN}番）／後 ${c.outRate}%（${sg(c.outDiff)}・${c.outN}番）`);
       for (const c of flip.slice(0, 3)) console.log(`  （逆）${c.fact}=${c.value}: 前 ${sg(c.inDiff)}（${c.inN}番）・後 ${sg(c.outDiff)}（${c.outN}番）`);
+    }
+  }
+  if (flag("brier")) {
+    // #878 ③ の次: メーターを足すと駅だけより後の会話の結末をよく当てられるか（scripts/lib/meter-brier.ts・会話で前と後に分ける・前だけで学ぶ・数だけ・会話の id は出さない）
+    const sg = (x: number | null) => (x === null ? "-" : `${x >= 0 ? "+" : ""}${x}`);
+    // --since=<ISO>: その時刻より後の番だけ（期間をそろえて比べる時）
+    const sinceArg = arg("since"), since = sinceArg ? Date.parse(sinceArg) : Number.NEGATIVE_INFINITY;
+    if (sinceArg) console.log(`当てる: ${sinceArg} より後の番だけ`);
+    for (const label of ["apply30", "viewing14", "stop7", "reply24"] as const) {
+      const rowsL = built.flatMap((b) => {
+        const m = b.cols.direction_detail?.meters, w = b.cols.outcome?.win, at = msOf(b.cols.outcome?.at ?? null);
+        const y = w ? w[label] : null;
+        return m && typeof y === "boolean" && at !== null && at >= since ? [{ conv: b.conv, at, node: b.cols.route_node ?? "none", m, y }] : [];
+      });
+      const xs: BrierSample[] = rowsL.map((r) => ({ conv: r.conv, at: r.at, node: r.node, facts: meterFactsOf(r.m), y: r.y }));
+      const R = meterBrierOf(xs);
+      const late = convSplitOf(xs);
+      const L = meterLiftOf(xs.map((s) => ({ facts: s.facts, y: s.y, late: late.has(s.conv) })));
+      console.log(`当てる ${label}: 前の会話 ${R.inConv}（${R.inN}番・${R.inRate ?? "-"}%）・後の会話 ${R.outConv}（${R.outN}番・${R.outRate ?? "-"}%）／Brier 定数 ${R.m0 ?? "-"}・駅だけ ${R.m1 ?? "-"}（${sg(R.skill1)}%・λ ${R.lambda1 ?? "-"}）・駅＋メーター ${R.m2 ?? "-"}（${sg(R.skill2)}%・λ ${R.lambda2 ?? "-"}）／メーターで ${sg(R.diff21.d)}（95% ${R.diff21.lo ?? "-"}〜${R.diff21.hi ?? "-"}・負が良い）`);
+      console.log(`  並びの当たり AUC: 駅だけ ${R.auc1 ?? "-"}・駅＋メーター ${R.auc2 ?? "-"}／メーターで ${sg(R.aucDiff21.d)}（95% ${R.aucDiff21.lo ?? "-"}〜${R.aucDiff21.hi ?? "-"}・正が良い）`);
+      console.log(`  1つ抜くと Brier: ${R.drop.map((d) => `${d.g} ${sg(d.worse)}`).join("・")}（正＝抜くと悪くなる）・AUC: ${R.drop.map((d) => `${d.g} ${sg(d.aucWorse)}`).join("・")}（正＝抜くと並びが悪くなる）／会話で分けた照らし 同じ向き ${L.cells.filter((c) => c.holds === true).length}・逆 ${L.cells.filter((c) => c.holds === false).length}`);
+      // 学ばない並び（設計の向き・全部の番・前と後に分けない・stop7 は「温かいほど止まらない」が設計＝1 − AUC で出す）
+      const scores = rowsL.map((r) => ({ conv: r.conv, y: r.y, sc: meterScoresOf(r.m) }));
+      const names = Object.keys(scores[0]?.sc ?? {});
+      const flipS = label === "stop7";
+      const cells = names.map((nm) => {
+        const a = scoreAucOf(scores.map((x) => ({ conv: x.conv, score: x.sc[nm], y: x.y })));
+        const f4 = (v: number | null) => (v === null ? null : Math.round((flipS ? 1 - v : v) * 1000) / 1000);
+        return `${nm} ${f4(a.auc) ?? "-"}（${(flipS ? f4(a.hi) : f4(a.lo)) ?? "-"}〜${(flipS ? f4(a.lo) : f4(a.hi)) ?? "-"}・${a.n}番）`;
+      });
+      console.log(`  学ばない並び（設計の向き・AUC・0.5＝当てずっぽう${flipS ? "・止まりは逆向き＝1 − AUC" : ""}）: ${cells.join("・")}`);
     }
   }
   if (!APPLY) { console.log("書いていない（--apply で書く）"); return; }

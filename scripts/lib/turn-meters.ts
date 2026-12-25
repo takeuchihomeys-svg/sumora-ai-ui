@@ -154,6 +154,26 @@ export function meterFactsOf(m: TurnMeters): Record<string, string> {
   f["⑤内覧済み"] = m.prospect?.tier === "viewed" ? "済み" : "まだ";
   return f;
 }
+/**
+ * 学ばない並び（#878・設計の向き）: 大きいほど「進む（申込・内覧・返事）」と部品の設計が言う向きの点。数の無い番は null。
+ * 重みを学ばないので前と後に分けなくてよい（学ぶと少ない会話で覚えすぎる＝12/26 04時台の --brier で駅＋メーターが駅だけより悪かった）
+ */
+export function meterScoresOf(m: TurnMeters): Record<string, number | null> {
+  const tr = m.trust, done = tr.kept + tr.late + tr.overdue, n = m.acts.reduce((s, a) => s + a.n, 0);
+  const rem = m.progress ? m.progress.remaining : null;
+  const lv = (v: string | null | undefined, xs: readonly string[]) => (v && xs.includes(v) ? xs.indexOf(v) : null);
+  return {
+    "①申込までの近さ": rem === null ? null : -rem,
+    "②約束を守った割合": done ? tr.kept / done : null,
+    "②返事の速さ": tr.reply_med_min === null ? null : -tr.reply_med_min,
+    "②深い質問の数": tr.deep.length,
+    "③温度": lv(m.temp?.t, ["低", "中", "高"]),
+    "③申込の近さ": lv(m.temp?.apply, ["low", "warm", "hot"]),
+    "④手の後に進んだ割合": n ? m.acts.reduce((s, a) => s + a.moved, 0) / n : null,
+    "④手の後に返事が来た割合": n ? 1 - m.acts.reduce((s, a) => s + a.silent, 0) / n : null,
+    "⑤内覧済み": m.prospect?.tier === "viewed" ? 1 : 0,
+  };
+}
 export type LiftCell = { fact: string; value: string; inN: number; inRate: number | null; inDiff: number | null; outN: number; outRate: number | null; outDiff: number | null; holds: boolean | null };
 const pt = (x: number) => Math.round(x * 1000) / 10;
 /** 札ごとの結末の割合（in＝前の期間・out＝後の期間）と全体との差（ポイント）。並びは後の期間の差の大きい順 */
