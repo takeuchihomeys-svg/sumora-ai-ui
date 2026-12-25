@@ -11,6 +11,7 @@
 // 決まり: 台帳とブロックは決めた事の写し（決め直さない）。返信か AIX かは Handoff の決定（action）のまま・ここでは足さない。
 import type { CustomerStage } from "./customer-state";
 import type { ConductorRole } from "./conductor-handoff";
+import { nearOpinionTextOf } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（設計図の near と同じ）
 
 type Env = Record<string, string | undefined>;
 export const conductorDecidedOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_DECIDED ?? "").trim().toLowerCase() === "on";
@@ -89,7 +90,7 @@ export const DELIVER_FIELDS: Readonly<Record<string, DeliverField>> = {
   keep: { key: "keep", label: "継続の約束を添えるか", value: (m) => (obj(m.conductor_focus)?.keepPromise === true ? "継続の約束を1つ添える" : null), why: "添える・添えないは統括が決めた（書き手が足し引きしない）" },
   asks: { key: "asks", label: "依頼ごとの道と答え", value: asksLine, why: "依頼ごとに答える・約束・後で果たすが決まっている（書き手が依頼を落とさない・AIX の統括が別の依頼で選ばない）" },
   latent: { key: "latent", label: "潜在の4欄", value: latentLine, why: "どの部分に・どんな気持ちで・何が欲しいか（竹内さんの7つの欄）" },
-  near: { key: "near", label: "近い番の意見", value: (m) => str(m.near_opinion, 80), why: "似た番で竹内さんがどうしたか（AIX の統括の札選び）" },
+  near: { key: "near", label: "近い番の意見", value: (m) => str(nearOpinionTextOf(m), 80), why: "似た番で竹内さんがどうしたか（AIX の統括の札選び）" },
   our_side: { key: "our_side", label: "こちら側の状態", value: (m) => str(m.our_side_note, 80), why: "こちらが送った物・約束の状態（同じ物を重ねない）" },
 };
 /** 役ごとの必ず届ける欄（line は統括自身・fetch・deep は決めた事を受け取らない） */

@@ -21,6 +21,7 @@ import { toNextDest, type NextDest } from "./next-move-types";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 import { ROLE_LABEL } from "./takeuchi-anatomy-roles";
 import { composeDecidedOn, latentKindLine } from "./compose-decided";
+import { nearOpinionTextOf } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（NEAR_OPINION_LINE_TO_COMPOSE 既定 off＝meta.near_opinion のまま）
 import { ABOUT_VALUES, ABOUT_JA, type RequestAbout } from "./request-ledger";
 import { takeuchiHowFor } from "./compose-how-table";
 import { orderTypeOf } from "./compose-order-table";
@@ -320,7 +321,7 @@ export function readComposeContext(meta: unknown, extra: { nextIntent?: string |
     dirLead: (() => { if (composeDestFromBrainOn()) return null; const d = leadFromDirection(m.reply_direction); return d && d !== "none" ? LEAD_TO_JA[d] : null; })(),
     mindset: (() => { const cm = obj(m.customer_mindset); if (!cm || typeof cm.state !== "string") return null; const ax = obj(cm.anxiety); return join([cm.state, ax ? join([str(ax.target, 20), str(ax.direction, 6)], "・") : null, str(cm.hesitation, 20)], "／"); })(),
     ...(composeDecidedOn() ? {
-      near: str(m.near_opinion, 120),
+      near: str(nearOpinionTextOf(m), 120), // #1793: on＝意見の番だけの読む側の1行（off は今の meta.near_opinion＝符号のまま）
       latentKind: latentKindLine(latent4?.feeling ? latentKindOf(latent4.feeling) : latentKindOf(str(obj(m.three_layer)?.worry, 60) ?? str(obj(obj(m.customer_mindset)?.anxiety)?.target, 20) ?? "")),
       latentFive: (() => { const l = obj(m.latent_five); if (!l) return null; return join([str(obj(l.concern)?.text, 40) ? `気がかり ${str(obj(l.concern)?.text, 40)}` : null, str(obj(l.reason)?.text, 40) ? `なぜ ${str(obj(l.reason)?.text, 40)}` : null, str(obj(l.expect)?.text, 40) ? `この依頼での想定 ${str(obj(l.expect)?.text, 40)}` : null, str(obj(l.feeling)?.kind, 6) ? `気持ち ${str(obj(l.feeling)?.kind, 6)}${str(obj(l.feeling)?.strength, 6) ? `・${str(obj(l.feeling)?.strength, 6)}` : ""}` : null], "／"); })(),
     } : {}),
@@ -799,7 +800,7 @@ export const HANDOFF_FIELDS: readonly HandoffField[] = [
   { key: "reply_direction(誘導先)", label: "方向の文の誘導先", carried: "plan", values: (m) => { const d = leadFromDirection(m.reply_direction); return d && d !== "none" ? [LEAD_TO_JA[d]] : []; } },
   { key: "compose.intent.next", label: "次にしてほしい事（構成の意図）", carried: "plan", values: () => [] },
   // 2026-11-13 作業員22（COMPOSE_DECIDED=on の時だけ注記に出る＝off の時は値を出さない）
-  { key: "near_opinion", label: "近い番の意見", carried: "plan", values: (m) => (composeDecidedOn() ? sv(m.near_opinion, 120) : []) },
+  { key: "near_opinion", label: "近い番の意見", carried: "plan", values: (m) => (composeDecidedOn() ? sv(nearOpinionTextOf(m), 120) : []) }, // #1793: 設計図の near と同じ口
   // 2026-11-12 作業員22（BRAIN_JUDGE_BASIS_NEXT・既定 off）: 判断の根拠のメモの次の行き先・答えられるのに約束にしかけた問い
   { key: "judge_next", label: "ブレインの次の行き先・答えられるのに約束にしかけた問い", carried: "plan", values: (m) => { const j = obj(m.judge_next); if (!j) return []; const d = typeof j.dest === "string" ? JUDGE_DEST_JA[j.dest] : null; return [...(d ? [d] : []), ...(j.held === true ? sv(j.quote, 30) : [])]; } },
   { key: "turn_aims", label: "この番の目的・次の2〜3番の狙い・入れる仕込み", carried: "other", by: "受け渡し（conductor-handoff の handoffNote・TURN_AIMS_AFTER）", values: () => [] },
@@ -825,6 +826,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   near_opinion: "plan",
   // 2026-12-26 作業員W1（#1789）: 近い番の意見の読みが空の番の、先に終えた側（時計か空の理由か・記録だけ＝digest.noe）は文に渡さない
   near_opinion_end: "none",
+  // 2026-12-26 作業員W1（#1793）: 意見の番だけの読む側の1行は、この設計図の near_opinion の行が運ぶ（読む口 near-opinion-line.nearOpinionTextOf・NEAR_OPINION_LINE_TO_COMPOSE=on の時）
+  near_opinion_line: "other",
   // 2026-11-12 作業員22: 作業員16 の今と後・読みの候補・受け取られ方（どれも既定 off・道の前の事実の欄＝判断のブレインが読む）と、
   //   判断の順番の型の記録（CHECK_ORDER_TABLE・配分が読む）は記録の欄＝文の統括には渡さない（作業員10 の文の型の表が型の id を読む時に plan にする）
   now_vs_later: "other", read_candidates: "other", read_handoff: "other", our_send_uptake: "other",

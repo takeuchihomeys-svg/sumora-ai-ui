@@ -195,6 +195,26 @@ export function nearOpinionLine(op: NearOpinion | null, takeuchiText?: string | 
   return `【入口の意見・近い竹内さんの番（11/07）】この番に近い竹内さんの過去の番 ${op.n}件のうち ${op.agree}件（${Math.round(op.share * 100)}%）で、竹内さんの最初の一手は ${moveLabel}。一番近い番: お客様「${gist || "（要約なし）"}」→ 竹内さんは ${moveLabel}${tt}。この割合の時、竹内さんと同じ一手は約8割当たる（過去の番で実測）。この番の材料（送った物・約束・確認の結果）と食い違わなければ同じ一手を採り、食い違う時は材料を採って reason にその理由を書く。`;
 }
 
+/** 読む側の1行の一手の名前（#1793）: ブレインの1行と同じ呼び方（AIX【ボタン（/ピッカー）】・返信は種類）から、ブレイン向けの添え書き（結果のピッカーの注意）を外した物 */
+const readMoveLabelOf = (m: { move: "返信" | "AIX"; aix: string | null; picker?: string | null; replyFocus?: string | null }): string =>
+  m.move === "AIX" ? `AIX【${m.aix ? `${m.aix}${m.picker ? `/${m.picker}` : ""}` : "aix_unknown"}】` : (m.replyFocus && REPLY_KIND_LABEL[m.replyFocus]) || "返信";
+/**
+ * 2026-12-26 作業員W1（台帳 #1793）: 読む側（文の統括の設計図・届いたかの確かめ・nearParts）に渡す1行（意見が無ければ ""）。ブレインの材料の1行（nearOpinionLine）と同じ op から作る。
+ *   入れない物: 一番近い番のお客様の言葉（他の方の会話）・竹内さんの実際の文・ブレインへの指示（meta は会話の行に残り、書き手が他の方の言葉を写さない）。一番近い番は場面の名前だけ。
+ *   形は上位2つ（NEAR_OPINION_TOP2）でも同じ「N件のうち M件（P%）で、竹内さんの最初の一手は X。」（decided-subfields.nearParts が型・一手・なぜを読める）。
+ *   置くのは conductor-near-opinion-server（trace.read）→ brain-core の meta.near_opinion_line（near-opinion-line.nearOpinionLineForMeta）
+ */
+export function nearOpinionReadLine(op: NearOpinion | null): string {
+  if (!op) return "";
+  const pc = (s: number) => Math.round(s * 100);
+  const [a, b] = op.top2?.top ?? [];
+  const label = readMoveLabelOf(a ?? { move: op.move, aix: op.aix, replyFocus: op.replyFocus ?? null });
+  const second = b ? `2つ目は ${readMoveLabelOf(b)} ${b.count}件（${pc(b.share)}%）。` : "";
+  const scene0 = (/場面:\s*(.+)/.exec(op.exemplar?.situation ?? "")?.[1] ?? "").trim().slice(0, 24);
+  const scene = scene0 === "不明" ? "" : scene0; // 状況の文の「場面: 不明」は名前にならない
+  return `近い竹内さんの番 ${op.n}件のうち ${op.agree}件（${pc(op.share)}%）で、竹内さんの最初の一手は ${label}。${second}${scene ? `一番近い番: ［${scene}］` : ""}`;
+}
+
 /** digest の1語（例 "AIX:property_send:6:0.83" / "返信:5:1"）。意見なしは "-"。上位2つ（#1765）は "T2/…"（nearTop2Digest・読むのは下の nearOpinionMovesOfDigest） */
 export const nearOpinionDigest = (op: NearOpinion | null) => (op?.top2 ? nearTop2Digest(op.top2) : op ? `${op.move === "AIX" ? `AIX:${op.aix}` : `返信${op.replyFocus ? `/${op.replyFocus}` : ""}`}:${op.n}:${op.share}` : "-");
 

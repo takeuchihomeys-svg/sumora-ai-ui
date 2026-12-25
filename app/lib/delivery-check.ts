@@ -9,6 +9,7 @@
 // 届かない理由の分け（統括役 11/13）: a＝欄そのものが無い／b＝欄はあるが渡す配線が無い／c＝渡しているが書き手の指示文で使われていない／d＝スイッチが off。
 import { buildTurnContract, renderTurnContractNote } from "./turn-contract";
 import { composeDecidedOn } from "./compose-decided";
+import { nearOpinionTextOf } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（設計図の near と同じ）
 import { buildSentencePlan, readComposeContext, readSevenFields, readTurnUnderstanding, sentencePlanNote, latentKindOf } from "./compose-sentence-plan";
 
 export type Stage = "brain" | "compose" | "writer" | "aix1" | "aix2";
@@ -51,7 +52,7 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
     wiring: { compose: "c", writer: "d", aix1: "b", aix2: "b" }, why: "（書き手へは WRITER_LATENT_KIND=on の時だけ1行・11/21）設計図の従の行は潜在の中身の文（what）だけを出し、種類（kind）は文の中身がある時は書かない" },
   { key: "hooked", label: "刺さった所（送った物件のどの点）", value: (m) => { const u = arr(m.our_send_uptake).map(obj).find((x) => x?.hook === "hooked"); return u ? str(u.point, 20) : null; },
     wiring: { compose: "b", writer: "d", aix1: "b", aix2: "d" }, why: "（書き手へは WRITER_HOOKED_PRESS・2通目へは AIX_SECOND_DECIDED が on の時だけ・11/21）our_send_uptake は判断のブレインの事実の欄（BRAIN_OUR_SEND_UPTAKE 既定 off）で、文の統括へは渡していない（BRAIN_FIELD_ROUTE=other）" },
-  { key: "near", label: "近い番の意見（竹内さんの似た番）", value: (m) => str(m.near_opinion, 60),
+  { key: "near", label: "近い番の意見（竹内さんの似た番）", value: (m) => str(nearOpinionTextOf(m), 60), // #1793: 設計図の near と同じ口（off は符号のまま）
     liveWiring: () => (composeDecidedOn() ? { compose: true, writer: true } : {}),
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "b" }, why: "近い番の意見（型と一手の要約）は COMPOSE_DECIDED=on の時だけ文の統括の注記に出る（HANDOFF_FIELDS の near_opinion・既定 off・11/21 の確かめで b→d に直した）" },
   { key: "aim", label: "目的と中期（この番の目的・次の2〜3番の狙い）", value: (m) => { const t = obj(m.turn_aims); return str(t?.turnAim, 30) ?? str(t?.midAim, 40); },

@@ -572,6 +572,7 @@ export type SuggestedAixMeta = {
   decisions_1103?: string[];
   near_opinion?: string; // 2026-11-11 作業員4: 入口の意見の1語（digest.nop・CONDUCTOR_NEAR_OPINION の見張り）
   near_opinion_end?: string; // 2026-12-26 作業員W1（#1789・記録だけ）: near_opinion が "timeout" の番だけ、先に終えた側（clock／cut・sit・emb・rpc・err／unk）→ digest.noe（near-opinion-end.ts）
+  near_opinion_line?: string; // 2026-12-26 作業員W1（#1793）: 意見をブレインに渡した番だけ、読む側の1行（符号でない・他のお客様の言葉なし）。読む口は near-opinion-line.nearOpinionTextOf（NEAR_OPINION_LINE_TO_COMPOSE 既定 off）
   /** 2026-11-12 作業員4（OUR_SIDE_TO_COMPOSE）: こちら側の状態の文の材料（ブレインの判断には渡さない・文の統括と AIX の文だけ） */
   our_side_note?: string;
   /** 2026-11-03 この番に呼ぶ役の候補（網・記録だけ）→ digest.rl */
@@ -7882,7 +7883,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       flow_signals: flowSignalsRec?.kinds.length ? [...flowSignalsRec.kinds] : undefined,
       // 2026-11-03 決定 No.15・17・19・21 の材料を渡した番（"n21"＝お礼の番で申込への AIX を候補にした・作業員1の AIX の統括が読む）
       decisions_1103: decisions1103.length ? decisions1103 : undefined,
-      near_opinion: nearOpinionNote ?? undefined, near_opinion_end: nearOpinionNote === "timeout" ? (mpNearTrace.end ?? "unk") : undefined, // #1789: nop は変えない・空の番だけ先に終えた側（記録だけ・digest.noe）
+      near_opinion: nearOpinionNote ?? undefined, near_opinion_end: nearOpinionNote === "timeout" ? (mpNearTrace.end ?? "unk") : undefined, near_opinion_line: await (async () => { try { return (await import("@/app/lib/near-opinion-line")).nearOpinionLineForMeta(mpNearTrace, nearOpinionNote); } catch { return undefined; } })(), // #1789: nop は変えない・空の番だけ先に終えた側（記録だけ・digest.noe）／#1793: 意見の番だけ読む側の1行（時間切れの後に遅れて書かれた物は入れない）
       // 2026-11-12 作業員4: OUR_SIDE_TO_COMPOSE=on（既定 off）の時だけ、こちら側の状態を文の材料として残す（判断の材料には足さない）
       our_side_note: await (async () => { try { const os = await import("@/app/lib/conductor-our-side"); if (!os.ourSideToComposeOn() || !typedMessages[0]) return undefined; const n = os.ourSideComposeNote({ msgs: typedMessages, aix: aixLogs.filter((a): a is AixLog & { aix_type: string } => !!a.aix_type), nowMs: Date.parse(typedMessages[0].created_at) }); return n ? maskBrain(n) : undefined; } catch { return undefined; } })(),
       conductor_meta: CONDUCTOR_META_MODE !== "off" ? ((nd) => withSearchPlan(withMaterials(buildConductorMeta({
