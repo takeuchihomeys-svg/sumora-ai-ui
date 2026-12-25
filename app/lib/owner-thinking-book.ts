@@ -101,7 +101,7 @@ export function rowFor(r: Pick<BookRow, "title" | "tags">): "brain" | "writer" {
 export type PickOpts = { scene: string | null; turnEmb: ReadonlyArray<number>; turnText: string; max?: number; minSim?: number; minSimNoScene?: number; maxChars?: number; before?: string | null; marks?: TurnMarks | null; onlyTags?: string[]; forWho?: "brain" | "writer"; minAnchor?: number };
 /** 今の番の文の2文字のうち題に入っている割合（語の手がかり・埋め込みだけだと話題が同じで状況の違う行が当たった） */
 export function anchorCover(turnText: string, title: string): number {
-  const c = (x: string) => squash(x).replace(/[s　、。・！!？?「」『』（）()＝=-—…,.:：〇]+/g, "");
+  const c = (x: string) => squash(x).replace(/[\s　、。・！!？?「」『』（）()＝=\-—…,.:：〇]+/g, "");
   const a = c(turnText), b = c(ruleOf(title));
   const bg = new Set<string>(); for (let i = 0; i < a.length - 1; i++) bg.add(a.slice(i, i + 2));
   if (!bg.size) return 0; let h = 0; for (const g of bg) if (b.includes(g)) h++; return h / bg.size;

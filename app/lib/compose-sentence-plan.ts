@@ -837,6 +837,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   owner_book_cards: "none",
   // 2026-11-13 作業員22: 届いたかの確かめ（DELIVERY_CHECK・記録だけ）
   delivery_check: "none",
+  // 2026-12-25 作業員W2（統括役の決め (a)）: 統括の判断書 v1（CONDUCTOR_DECISION_RECORD・記録だけ）＝文の統括には渡さない（段2 で読む側を決める時に plan にする）
+  conductor_decision: "none",
   // 2026-11-15 作業員L: 判断の根拠のメモの記録だけの形（BRAIN_JUDGE_BASIS=shadow）と、材料どうしの食い違いの見張り（BRAIN_MATERIAL_CLASH=shadow）＝どちらも記録だけ・文に渡さない
   judge_basis_rec: "none", material_clash: "none", cancel_wide_shadow: "none", material_marks: "none", apply_route: "none", turn_aims_after: "none", conductor_lessons: "none", // 2026-11-21 作業員L: 作業員M（#467）の記録の欄が受け口に無く、テストが落ちていた＝記録だけの欄として none conductor_lessons: "none",
   // 2026-11-15 作業員L: 今の状況の記録（BRAIN_SITUATION_TIMELINE）＝まず記録の欄。書き手への渡し方は試験の後に決める

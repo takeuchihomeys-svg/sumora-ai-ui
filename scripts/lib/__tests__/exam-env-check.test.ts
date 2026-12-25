@@ -44,7 +44,13 @@ ok("旗の名は parent-off-ok", PREREQ_PASS_FLAG === "parent-off-ok");
 // 表の行が指すコードの線が今もある（行が古くならないように）
 { const lib = (p: string) => readFileSync(join(__dirname, "..", "..", "..", "app", "lib", p), "utf8");
   const arn = lib("apply-route-next.ts"), wr = arn.slice(arn.indexOf("export function withRefinedNext"));
-  ok("線: withRefinedNext は親が off なら何もしない", wr.split("\n")[1]?.trim() === "if (!applyRouteNextByTurnOn(env)) return loc;");
+  // 2026-12-25 統括役（合流の対の試験で main でも落ちていた）: ea8e6adb5（12/15 #617）で親が off の時に影の印（APPLY_ROUTE_NEXT_SHADOW_MARK・記録だけ）を
+  //   足す塊になった＝道は変えない（印が off なら loc をそのまま・on でも evidence に印を足すだけ）。古い1行の形も通す
+  const wrl = wr.split("\n").slice(1, 6).map((l) => l.trim());
+  ok("線: withRefinedNext は親が off なら道を変えない（影の印が on の時だけ evidence に印を足す）",
+    wrl[0] === "if (!applyRouteNextByTurnOn(env)) return loc;" ||
+      (wrl[0] === "if (!applyRouteNextByTurnOn(env)) {" && wrl[1] === "if (!applyRouteNextShadowMarkOn(env)) return loc;" &&
+        /^return w \? \{ \.\.\.loc, evidence: \[\.\.\.loc\.evidence, `\$\{ROUTE_NEXT_SHADOW_PREFIX\}\$\{w\.rule\}`\] \} : loc;$/.test(wrl[3] ?? "") && wrl[4] === "}"));
   const tr = lib("turn-read.ts").split("\n");
   ok("線: turnReadFocusOn／turnReadTopicsOn は TURN_READ=on の時だけ", ["turnReadFocusOn", "turnReadTopicsOn"].every((fn) => tr.some((l) => l.includes(`export function ${fn}`) && l.includes(`turnReadMode(env) === "on" &&`))));
   ok("線: karteTiersOn を読むのは customer-karte だけ・本番の道は customerKarteOn の中", lib("customer-karte.ts").includes("karteTiersOn(i.env)") && lib("brain-core.ts").includes("ck.customerKarteOn() && ")); }

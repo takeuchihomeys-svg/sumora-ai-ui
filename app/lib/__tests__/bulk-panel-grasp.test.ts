@@ -93,6 +93,34 @@ console.log("■ 直前の検索と希望段");
   console.log("  ✓ 直前の検索OK");
 }
 
+// ★ 2.8.386 竹内さん「第二希望あればつぎは第二希望で第二希望の次が次のお客さん」
+console.log("■ つぎが第2希望");
+{
+  const post = formatBulkPanelGrasp({
+    total: 4, index: 1, currentName: "たなか", nextName: "すずき",
+    currentAction: "リセットを押す最中", resetPos: "post_send",
+    nextIsTier2: true, nextMove: "空を確かめてから第2希望へ",
+  });
+  assert(!!post && /^次は 第2希望／第2希望の次は すずきさん/.test(post.next), "送付のあと つぎ=" + post?.next);
+  assert(!!post && /たなかさんの第2希望の条件/.test(post.next), "第2希望の条件を入れる next=" + post?.next);
+  assert(!!post && !/^次は すずきさん/.test(post.next), "次のお客さんを先に言わない next=" + post?.next);
+  assert(!!post && /次 第2希望/.test(post.grasp) && /その次すずき/.test(post.grasp), "把握 grasp=" + post?.grasp);
+  const pre = formatBulkPanelGrasp({
+    total: 4, index: 1, currentName: "たなか", nextName: "すずき",
+    currentAction: "リセットを押す最中", resetPos: "pre_fill",
+    nextIsTier2: true,
+  });
+  assert(!!pre && /次は 第2希望/.test(pre.next) && /第2希望の次は すずきさん/.test(pre.next), "入れる前もつぎは第2希望 next=" + pre?.next);
+  assert(!!pre && !/その次の客は すずきさん/.test(pre.next), "入れる前でも次のお客さんを先に言わない next=" + pre?.next);
+  const after = formatBulkPanelGrasp({
+    total: 4, index: 1, currentName: "たなか", nextName: "すずき",
+    currentAction: "リセットを押す最中", resetPos: "post_send",
+    nextIsTier2: false, tierLabel: "第2希望",
+  });
+  assert(!!after && /^次は すずきさん/.test(after.next), "第2希望のあとは次のお客さん next=" + after?.next);
+  console.log("  ✓ 第2希望のつぎOK");
+}
+
 // ★ 2.8.329 実測 #1677: 枠に「handoff」がそのまま出た。英字だけの段名は出さない
 console.log("■ 英字の段名を出さない");
 {
@@ -117,6 +145,7 @@ console.log("■ JS の写しが同じ文");
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", nextMove: "条件を1つずつ入れる" },
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", currentAction: "handoff" },
     { total: 5, index: 1, currentName: "はるか", nextName: "いんにー", currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill", tierLabel: "第2希望", lastSearch: { name: "はるか", tier: "第1希望", summary: "広げて・1K", count: 24 } },
+    { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: true, nextMove: "空を確かめてから第2希望へ" },
   ];
   for (const c of cases) {
     const a = JSON.stringify(formatBulkPanelGrasp(c));

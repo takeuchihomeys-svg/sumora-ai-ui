@@ -22,14 +22,49 @@ export function nightCostsOf(rows: readonly CostRow[]): NightCost[] {
   return [...by.values()].map((c) => ({ ...c, main: r2(c.main), own: r2(c.own), other: r2(c.other), total: r2(c.total), ownRoutes: c.ownRoutes.sort((a, b) => b.usd - a.usd) })).sort((a, b) => a.night.localeCompare(b.night));
 }
 
-/** quality_daily の行（day＝晩・scope all・exam_cost:<分け>） */
-export function qualityRowsOf(c: NightCost, source: string) {
+/**
+ * 2026-12-24 作業員W2（#1669 追記・統括役「exam_cost_usd $29.05 と exam_cost:total $7.93 が食い違う」）: 2つの数が数えている物
+ *   exam_cost_usd（self-improve）＝exam_runs の cost_usd を「前の24時間」で足した物。今までは作った時刻（created_at）で窓を切っていた＝取り込み直しの行も入る
+ *     （12/23 は 12/15〜21 に流れた 180行 $21.28 が 10:26 にまとめて作られ、$29.05 と出た・窓の中で本当に流れた 78行は $7.77）
+ *   exam_cost:total（このファイル・audit-exam-cost-daily）＝llm_usage_logs の名札（script:brain-exam*）で晩ごとに数えた本当の払い（正・11/28 の決め）。
+ *   そろえ方: 朝の1枚も流した時刻（ran_at・無ければ created_at）で窓を切る（下の examRunsWindow）。残る差は判定（DeepSeek 直・記録の外）と窓の端だけ
+ */
+export function examRunsWindow<T extends { ran_at?: string | null; created_at?: string | null }>(rows: ReadonlyArray<T>, sinceMs: number, untilMs: number): T[] {
+  return rows.filter((r) => { const t = Date.parse(String(r.ran_at ?? r.created_at ?? "")); return Number.isFinite(t) && t >= sinceMs && t < untilMs; });
+}
+/** 2つの数（exam_runs の前の24時間・名札の晩の計）の食い違いの見張り（純）。差が $1 かつ大きい方の3割を超えたら ⚠ の1行・揃っていれば null */
+export function examCostGapLine(runsUsd: number, nightTotal: number | string | null | undefined): string | null {
+  const t = nightTotal == null || nightTotal === "" ? NaN : Number(nightTotal); // DB の numeric は文字で来ることがある
+  if (!Number.isFinite(t) || !Number.isFinite(runsUsd)) return null;
+  const gap = Math.abs(runsUsd - t);
+  if (gap <= 1 || gap <= 0.3 * Math.max(runsUsd, t)) return null;
+  return `  - ⚠ 試験の費用の2つの数が食い違う: exam_runs（流した時刻で前の24時間）$${runsUsd.toFixed(2)}／名札の計（exam_cost:total）$${t.toFixed(2)}＝取り込み直しの行・名札の無い試験・判定の費用を確かめる（scripts/lib/exam-cost-daily.ts の説明）`;
+}
+/**
+ * 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d「この分は実の支払いが増えないので、1日 $5〜10 の試験の上限（Claude と DeepSeek の実の費用）とは別に数え、報告では分けて出す」）:
+ *   晩ごとの試験の OpenAI の額（exam_cost_by_night と同じ行の選び方＝env local%・学び learn_* を外す・model gpt-%）。usdOf は app/lib/llm-price の altUsageUsd（DB の関数と同じ単価）
+ */
+export function openaiByNightOf<R extends { created_at: string; model: string | null; action?: string | null }>(rows: ReadonlyArray<R>, usdOf: (r: R) => number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    if (!/^gpt-/.test(String(r.model ?? "")) || /^learn_/.test(String(r.action ?? ""))) continue;
+    const ms = Date.parse(r.created_at);
+    if (!Number.isFinite(ms)) continue;
+    const k = new Date(ms + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10);
+    out[k] = (out[k] ?? 0) + Math.max(0, usdOf(r) || 0);
+  }
+  for (const k of Object.keys(out)) out[k] = r2(out[k]);
+  return out;
+}
+/** quality_daily の行（day＝晩・scope all・exam_cost:<分け>）。openaiUsd があれば total の detail に OpenAI の分と実の払い（計−OpenAI）を足す（無ければ今まで通り） */
+export function qualityRowsOf(c: NightCost, source: string, o: { openaiUsd?: number | null } = {}) {
   const base = { day: c.night, scope: "all", source };
+  const oa = o.openaiUsd != null && Number.isFinite(o.openaiUsd) ? r2(Math.min(c.total, Math.max(0, o.openaiUsd))) : null;
   return [
     { ...base, metric: "exam_cost:main", value: c.main, n: c.n.main, detail: {} },
     { ...base, metric: "exam_cost:own", value: c.own, n: c.n.own, detail: { routes: c.ownRoutes.slice(0, 15) } },
     { ...base, metric: "exam_cost:other", value: c.other, n: c.n.other, detail: {} },
-    { ...base, metric: "exam_cost:total", value: c.total, n: c.n.main + c.n.own + c.n.other, detail: { cap: NIGHT_CAP_USD } },
+    { ...base, metric: "exam_cost:total", value: c.total, n: c.n.main + c.n.own + c.n.other, detail: oa == null ? { cap: NIGHT_CAP_USD } : { cap: NIGHT_CAP_USD, openai: oa, real: r2(c.total - oa) } },
   ];
 }
 
@@ -39,7 +74,13 @@ export function examCostMorningLines(rows: ReadonlyArray<{ day: string; metric: 
   const day = rows[0].day;
   const v = (m: string) => Number(rows.find((r) => r.metric === `exam_cost:${m}`)?.value ?? 0);
   const total = v("total");
-  const out = [`- 試験の費用（llm_usage_logs の名札・${day} の晩）: 係の試験 $${v("main").toFixed(2)}・手元の試験 $${v("own").toFixed(2)}・ほか $${v("other").toFixed(2)}・計 $${total.toFixed(2)}／夜の上限 $${NIGHT_CAP_USD} の ${Math.round((total / NIGHT_CAP_USD) * 100)}%${total > NIGHT_CAP_USD ? "（⚠ 上限を超えた）" : ""}`];
+  // 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の分（枠の余りの内）が分かる晩は、夜の上限を実の払い（Claude と DeepSeek）で見る
+  const td = rows.find((r) => r.metric === "exam_cost:total")?.detail as { openai?: unknown; real?: unknown } | undefined;
+  const oa = td && typeof td.openai === "number" && Number.isFinite(td.openai) ? td.openai : null;
+  const realRaw = td?.real;
+  const real = oa == null ? total : typeof realRaw === "number" && Number.isFinite(realRaw) ? realRaw : Math.max(0, total - oa);
+  const split = oa == null ? "" : `（うち OpenAI の余り $${oa.toFixed(2)}・実の払い $${real.toFixed(2)}）`;
+  const out = [`- 試験の費用（llm_usage_logs の名札・${day} の晩）: 係の試験 $${v("main").toFixed(2)}・手元の試験 $${v("own").toFixed(2)}・ほか $${v("other").toFixed(2)}・計 $${total.toFixed(2)}${split}／夜の上限 $${NIGHT_CAP_USD} の ${Math.round((real / NIGHT_CAP_USD) * 100)}%${oa == null ? "" : "（実の払いで）"}${real > NIGHT_CAP_USD ? "（⚠ 上限を超えた）" : ""}`];
   if (v("own") > OWN_WARN_USD) {
     const routes = ((rows.find((r) => r.metric === "exam_cost:own")?.detail as { routes?: Array<{ route: string; n: number; usd: number }> } | undefined)?.routes ?? []).filter((x) => x.usd >= 0.1).slice(0, 8);
     out.push(`  - ⚠ 係の外の試験 $${v("own").toFixed(2)}（$${OWN_WARN_USD} 超え）: ${routes.map((x) => `${x.route} $${x.usd.toFixed(2)}（${x.n}件）`).join("・") || "名札の内訳なし"}`);

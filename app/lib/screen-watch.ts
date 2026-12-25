@@ -64,6 +64,8 @@ export type WatchMaterial = {
   range?: CountRange | null;
   /** C3: 読んだ行数（件数の文が無い時の代わり） */
   read_rows?: number | null;
+  /** 2026-12-25 作業員W2（#474）: 送った数（done の時だけ）。1件でも送った回は0件の疑いにしない（read_rows は 12/09 の拡張から送った回でも 0） */
+  sent_count?: number | null;
   /** C3: 2026-09-30 v2.5.43 更新日順で前回の検索より古い行で止めた回（読んだ行が少ない・0 でも検索できていないのではない） */
   update_stopped?: boolean | null;
   decision?: DecisionLite | null;
@@ -300,8 +302,10 @@ export function detectScreenState(m: WatchMaterial, t: WatchThresholds = DEFAULT
   if (jump) rules.push(`wrong:count_jump_x${t.countJumpX}`);
   // 0件の疑い
   const zeroScreen = cnt === 0 && !!m.range && m.range.low >= 3;
-  const zeroRows = m.checkpoint === "done" && m.read_rows === 0 && !!m.range && m.range.low >= 3 && !m.update_stopped;
-  const zeroCheck = checks.some((c) => c.code === "ZERO_UNCONFIRMED" && c.severity === "bad");
+  // 2026-12-25 作業員W2（#474）: 1件でも送った回は、読んだ行の数え（read_rows・送った回でも 0）や前の札で0件の疑いにしない（12/13〜23 の自動の回で送った 1〜25件の6回が「0件の疑い」で広げてを止めていた）
+  const sentAny = m.checkpoint === "done" && typeof m.sent_count === "number" && m.sent_count > 0;
+  const zeroRows = !sentAny && m.checkpoint === "done" && m.read_rows === 0 && !!m.range && m.range.low >= 3 && !m.update_stopped;
+  const zeroCheck = !sentAny && checks.some((c) => c.code === "ZERO_UNCONFIRMED" && c.severity === "bad");
   if (zeroScreen) rules.push("zero:screen_below_history");
   if (zeroRows) rules.push("zero:rows_below_history");
   if (zeroCheck) rules.push("zero:unconfirmed");

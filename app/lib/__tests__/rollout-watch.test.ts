@@ -1,6 +1,6 @@
 // app/lib/__tests__/rollout-watch.test.ts — 段階のスイッチの夜の見張りの判断
 //   実行: npx tsx app/lib/__tests__/rollout-watch.test.ts
-import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, pctWindowStartMs, tableAllSinceMs, overrideSinceMs, diffSePt, judgeShadow, marksOfMtk, rolloutShadowRows, type ShadowTurn } from "../rollout-watch";
+import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, pctWindowStartMs, tableAllSinceMs, overrideSinceMs, diffSePt, judgeShadow, marksOfMtk, rolloutShadowRows, rolloutSeLineRows, prevOverOf, seLineDecision, seLineKey, SE_LINE_K, SE_LINE_LONG_DAYS, type ShadowTurn, type SeLineEntry } from "../rollout-watch";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 const pct10 = { kind: "pct", pct: 10 } as const, all = { kind: "all" } as const;
@@ -69,5 +69,38 @@ t("印のある物: 全部の番では down（37.5% と 73.8%）でも、印の�
 t("印の無い物は全部の番（影の線）のまま・印の欄は null", (() => { const r = rows[1]; return r.marked === null && r.shadow === r.all.action; })());
 t("印の番が少なければ影は thin（今の判定は変えない＝記録だけ）", (() => { const few = new Map([["d0", new Set(["check_partial_ack_close"])]] as const); const r = rolloutShadowRows([{ name: "CPA", stage: pct50, mode: "pct", onRows, offRows, now: nowD }], () => "check_partial_ack_close", few)[0]; return r.marked!.action === "thin" && r.shadow === "thin" && r.now.action === "down"; })());
 t("all の前後比べは印で絞らない（前の週に印が無い）", rolloutShadowRows([{ name: "CPA", stage: all, mode: "all_change", onRows, offRows, now: nowD }], () => "check_partial_ack_close", marksOfDecision)[0].marked === null);
+// ── 新しい線（2026-12-24 W1・台帳 #1591・統括役の決め 1）──────────────
+t("判断の印: 名の中の「:」は残す（company_fact:viewing_area）・後ろの「:数」だけ外す", (() => { const m = marksOfMtk("company_fact:viewing_area,company_fact:credit_card:3, plain"); return m.has("company_fact:viewing_area") && m.has("company_fact:credit_card") && !m.has("company_fact") && m.has("plain") && m.size === 3; })());
+t("新しい線の倍数は 2.5・印の番を積む窓は28日", SE_LINE_K === 2.5 && SE_LINE_LONG_DAYS === 28);
+t("実物 AREA_MODE_DIST_MORE（11.5pt）: 新しい線は 2.5×SE 8.7＝21.6pt で keep", (() => { const s = judgeShadow(G(64, 36), G(62, 42), "pct", 20, SE_LINE_K); return s.action === "keep" && s.linePt === 21.6; })());
+const rowsOf = (n: number, match: number, tag: string, scene: string | null = "返信:質問", dec: (i: number) => string | null = () => null): ShadowTurn[] => Array.from({ length: n }, (_, i) => T(`${tag}${i}`, i < match ? "same" : "different", scene, dec(i)));
+const pct50e = (name: string, on: ShadowTurn[], off: ShadowTurn[], extra: Partial<SeLineEntry> = {}): SeLineEntry => { const nowDec = decideRollout({ name, stage: pct50, on: G(on.length, on.filter((r) => r.verdict === "same").length), off: G(off.length, off.filter((r) => r.verdict === "same").length), mode: "pct" }); return { name, stage: pct50, mode: "pct", onRows: on, offRows: off, now: nowDec, ...extra }; };
+const bigOn = rowsOf(200, 80, "on"), bigOff = rowsOf(200, 120, "off"); // 40% と 60%＝20pt・SE 5.0pt・線 12.5pt
+const night1 = rolloutSeLineRows([pct50e("BIG", bigOn, bigOff)], () => null, new Map(), new Map());
+t("1晩目: 線を超えても前の晩の記録が無ければ keep（over は true・prevOver は null）", night1[0].over === true && night1[0].shadow === "keep" && night1[0].prevOver === null && night1[0].line === "se" && night1[0].basis === "all" && night1[0].all.linePt === 12.5);
+const prev1 = prevOverOf(JSON.parse(JSON.stringify(night1)));
+t("前の晩の読み: 記録（JSON）から名前と段の鍵で over を読む", prev1.get(seLineKey("BIG", "pct:50")) === true && prev1.size === 1);
+const night2 = rolloutSeLineRows([pct50e("BIG", bigOn, bigOff)], () => null, new Map(), prev1);
+const dec2 = seLineDecision(night2[0], pct50);
+t("2晩続けて超えたら down（pct:50 → pct:10）", night2[0].shadow === "down" && night2[0].prevOver === true && dec2.action === "down" && dec2.to === "pct:10" && dec2.dropPt === 20 && /2晩続けて/.test(dec2.why));
+t("前の晩が超えていなければ keep", rolloutSeLineRows([pct50e("BIG", bigOn, bigOff)], () => null, new Map(), new Map([[seLineKey("BIG", "pct:50"), false]]))[0].shadow === "keep");
+t("前の晩が別の段（pct:10）の超えなら続けてにしない（keep）", rolloutSeLineRows([pct50e("BIG", bigOn, bigOff)], () => null, new Map(), new Map([[seLineKey("BIG", "pct:10"), true]]))[0].shadow === "keep");
+t("前の晩の読み: 前の線の形の行（line なし）・壊れた記録は読まない", prevOverOf([{ name: "BIG", from: "pct:50", over: true }, { name: "X", line: "se", over: true }, null]).size === 0 && prevOverOf({ error: "x" }).size === 0 && prevOverOf(undefined).size === 0);
+t("今の線（5pt）なら down の小さな差（7pt・64番ずつ）は新しい線で keep（over も false）", (() => { const r = rolloutSeLineRows([pct50e("SMALL", rowsOf(64, 36, "a"), rowsOf(62, 39, "b"))], () => null, new Map(), new Map([[seLineKey("SMALL", "pct:50"), true]]))[0]; return r.now.action === "down" && r.over === false && r.shadow === "keep" && r.differs; })());
+// 印の番は段を変えた時から積む（7日の窓で3番しか無くても、積んだ12番で判定）
+const mk = new Map(Array.from({ length: 12 }, (_, i) => [`m${i}`, new Set(["mark_x"])] as const));
+const weekOn = [...rowsOf(3, 3, "w", "返信:お礼", (i) => `m${i}`), ...rowsOf(40, 20, "wn")], weekOff = [...rowsOf(12, 6, "wo", "返信:お礼"), ...rowsOf(40, 30, "wf")];
+const longOn = [...rowsOf(12, 2, "l", "返信:お礼", (i) => `m${i}`), ...rowsOf(80, 40, "ln")], longOff = [...rowsOf(30, 24, "lo", "返信:お礼"), ...rowsOf(80, 60, "lf")];
+t("印の番: 7日だけ（3番）なら thin", rolloutSeLineRows([pct50e("MK", weekOn, weekOff)], () => "mark_x", mk, new Map())[0].shadow === "thin");
+const mkRow = rolloutSeLineRows([pct50e("MK", weekOn, weekOff, { longOnRows: longOn, longOffRows: longOff })], () => "mark_x", mk, new Map())[0];
+t("印の番: 段の時から積んだ12番（2/12）と同じ場面の off 30番（24/30）で判定＝線を超える（1晩目は keep）", mkRow.basis === "marked" && mkRow.marked!.on.n === 12 && mkRow.marked!.off.n === 30 && mkRow.marked!.markedTurns === 12 && mkRow.over === true && mkRow.shadow === "keep");
+t("印の番が thin の時は、全部の番が線を超えても下げない（印の番で決める）", (() => { const r = rolloutSeLineRows([pct50e("MK", bigOn, bigOff)], () => "mark_x", new Map(), new Map([[seLineKey("MK", "pct:50"), true]]))[0]; return r.all.action === "down" && r.shadow === "thin" && r.over === false; })());
+// all の前後比べ: 後ろが3日・40番そろうまで判定しない
+const allE = (afterDays: number, on: ShadowTurn[]): SeLineEntry => ({ name: "AL", stage: all, mode: "all_change", onRows: on, offRows: rowsOf(200, 150, "bf"), now: decideRollout({ name: "AL", stage: all, on: G(on.length, on.filter((r) => r.verdict === "same").length), off: G(200, 150), mode: "all_change" }), afterDays });
+t("all の前後比べ: 後ろが2日なら大きく下がっても thin", rolloutSeLineRows([allE(2, rowsOf(120, 30, "af"))], () => "mark_x", mk, new Map())[0].shadow === "thin");
+t("all の前後比べ: 3日でも後ろが39番なら thin", rolloutSeLineRows([allE(3.2, rowsOf(39, 5, "af"))], () => "mark_x", mk, new Map())[0].shadow === "thin");
+t("all の前後比べ: 3日・40番から判定（印では絞らない・線は max(8pt, 2.5×SE)）", (() => { const r = rolloutSeLineRows([allE(3.5, rowsOf(120, 30, "af"))], () => "mark_x", mk, new Map())[0]; return r.marked === null && r.basis === "all" && r.over === true && r.shadow === "keep" && r.all.linePt! >= 8; })());
+t("all の前後比べの down は pct:50 へ", (() => { const r = rolloutSeLineRows([allE(4, rowsOf(120, 30, "af"))], () => null, new Map(), new Map([[seLineKey("AL", "all"), true]]))[0]; const d = seLineDecision(r, all); return d.action === "down" && d.to === "pct:50"; })());
+t("thin の判断は dropPt を出さない・keep は差を残す", (() => { const th = seLineDecision(rolloutSeLineRows([pct50e("MK", weekOn, weekOff)], () => "mark_x", mk, new Map())[0], pct50); const kp = seLineDecision(night1[0], pct50); return th.action === "thin" && th.dropPt === null && kp.action === "keep" && kp.dropPt === 20; })());
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

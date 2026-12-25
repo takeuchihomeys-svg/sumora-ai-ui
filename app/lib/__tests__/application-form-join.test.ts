@@ -1,4 +1,4 @@
-// 2026-12-10 作業員L2代目（KB 944f1baa）: 画面の申込フォームの帯の結合（applyFormJoinText）の試験（作った文・実物の会話は入れない）
+// 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6）: 画面の申込フォームの帯の結合（applyFormJoinText）の試験（作った文・実物の会話は入れない）
 // 実行: npx tsx app/lib/__tests__/application-form-join.test.ts
 import { applyFormJoinText, isApplicationFormMessage } from "../application-form-detect";
 

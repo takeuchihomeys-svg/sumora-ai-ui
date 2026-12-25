@@ -7,11 +7,15 @@
 //   … --write                                                                      # 毎朝の1枚の一番上の1行（exam-cache/reply-match.json）
 //   … --qd                                                                         # quality_daily に reply_turn:* を書く（夜 JST 22時〜翌9時だけ・scope=all）
 //   … --show=material|scene|aix_as_reply|unclassified                             # その元の外れの番を並べる（目で読む）
+// 2026-12-24 W1 午後（統括役・KB 31314d83 ②）: REPLY_MATCH_AIX_BY_TEXT_KINDS・REPLY_MATCH_AIX_SAME_TEXT を既定 all にした（記録だけ）。数え方が変わった日に数字が跳ねるので、
+//   quality_daily reply_turn:* の detail.measure に版と on の名前・detail.prev に前の数え方の数、毎朝の1行の末尾に版と前の数え方を出す。
+//   並べの列（古い数え方〜6本全部・reply-match-columns の MAIN_COLUMNS）も毎回数えて画面と reply-match.json の columns に出し続ける（同じ竹内さんの番の行だけ・LLM 0）
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, CAUSE_JA, EDIT_JA, type WatchTurn, type Cause } from "./lib/reply-match-daily";
+import { classifyTurn, tallyReplyMatch, replyMatchRows, replyMatchMorningLine, replyMatchMeasureInfo, withReplyMatchMeasures, CAUSE_JA, EDIT_JA, type WatchTurn, type Cause } from "./lib/reply-match-daily";
+import { COLUMNS, MAIN_COLUMNS } from "./lib/reply-match-columns";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { examCacheRoot } from "./lib/llm-cassette";
 
@@ -38,7 +42,10 @@ async function main() {
   const rows = data ?? [];
   const isTest = conv ? () => false : (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const ts = windows.map((w) => tallyReplyMatch(rows, w, now, isTest));
+  const info = replyMatchMeasureInfo();
+  const tsPrev = withReplyMatchMeasures(info.prevOn, () => windows.map((w) => tallyReplyMatch(rows, w, now, isTest)));
   console.log(`読んだ: line_watch_turns ${rows.length}行（${days}日・${conv ? `会話 ${conv}` : "竹内さんの番"}）・LLM 0`);
+  console.log(`数え方: ${info.version} 版・on ${info.on.join("・") || "なし"}・前の数え方 on ${info.prevOn.join("・") || "なし"}`);
   for (const t of ts) {
     console.log(`\n── ${t.days}日: 竹内さんの番 ${t.takeuchi}（外した ${t.takeuchi - t.scope}: ${Object.entries(t.skipped).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）・数える ${t.scope}`);
     console.log(`  返信の一致: ${t.replyRate ?? "—"}%（${t.replyMatch}/${t.replyTurns}・竹内さんの返信の番で AI も返信・中身が一致）`);
@@ -69,14 +76,19 @@ async function main() {
     }
   }
   const t30 = ts.find((t) => t.days === 30) ?? ts[0], t90 = ts.find((t) => t.days === 90) ?? null;
-  const morning = replyMatchMorningLine(t30, t90 && t90 !== t30 ? t90 : null);
+  const p30 = tsPrev.find((t) => t.days === t30.days) ?? null;
+  // 並べの列（古い数え方〜6本全部）: 窓ごとに 返信の一致・判断の一致（数え方が変わっても前の列の数が見える）
+  const columns = MAIN_COLUMNS.map((k) => { const c = COLUMNS.find((x) => x.key === k)!; const tc = withReplyMatchMeasures(c.on, () => windows.map((w) => tallyReplyMatch(rows, w, now, isTest))); return { key: k, label: c.label, on: [...c.on], windows: tc.map((t) => ({ days: t.days, replyRate: t.replyRate, replyMatch: t.replyMatch, replyTurns: t.replyTurns, judgeRate: t.judgeRate, judgeMatch: t.judgeMatch, scope: t.scope })) }; });
+  console.log(`\n── 並べの列（${windows.join("・")}日・返信の一致／判断の一致）`);
+  for (const c of columns) console.log(`  ${c.label}: ${c.windows.map((w) => `${w.days}日 ${w.replyRate ?? "—"}%（${w.replyMatch}/${w.replyTurns}）／${w.judgeRate ?? "—"}%（${w.judgeMatch}/${w.scope}）`).join("・")}`);
+  const morning = replyMatchMorningLine(t30, t90 && t90 !== t30 ? t90 : null, { info, prev30: p30 });
   console.log(`\n${morning}`);
-  if (flag("write") && !conv) { const f = join(examCacheRoot(), "reply-match.json"); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), morning, tallies: ts }, null, 1)); console.log(`書いた: ${f}`); }
+  if (flag("write") && !conv) { const f = join(examCacheRoot(), "reply-match.json"); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), morning, measure: info, tallies: ts, prevTallies: tsPrev, columns }, null, 1)); console.log(`書いた: ${f}`); }
   if (flag("qd")) {
     if (conv) console.log("会話を絞った時は quality_daily に書かない");
     else if (jstHour() >= 9 && jstHour() < 22) console.log("quality_daily は夜だけ書く（今は昼・書かない）");
     else {
-      const rowsQ = replyMatchRows(ts, jstDay(now));
+      const rowsQ = replyMatchRows(ts, jstDay(now), undefined, { info, prev: tsPrev });
       const { error: e2 } = await sb.from("quality_daily").upsert(rowsQ, { onConflict: "day,metric,scope" });
       if (e2) { console.error(`quality_daily に書けない: ${e2.message}`); process.exitCode = 1; } else console.log(`書いた: quality_daily ${rowsQ.length}行（${jstDay(now)}）`);
     }

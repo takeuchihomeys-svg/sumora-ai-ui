@@ -86,6 +86,22 @@ export function nightBudgetGate(jobs: ReadonlyArray<NightJob>, newUsd: number, n
   return { go: true, usedUsd: used, why: `晩の合計 $${after.toFixed(2)} ≤ $${cap.toFixed(2)}` };
 }
 
+/**
+ * 2026-12-24 作業員W2（台帳 #1625・統括役 12/24「1晩 $10 の上限は、1回ごとでなく、その日の実際の呼び出しの合計で見る」）:
+ *   積む時の関所（nightBudgetGate）は、この晩に「積んだ」依頼（作った時刻が晩の始めより後）の見込み・結果の額で数える＝晩より前に積んだ追いつきの依頼・
+ *   前を作る子の呼び出し・係の外の試験は入らない。12/20 の晩は llm_usage_logs の試験の実際の呼び出しが $14.8（exam_runs の額は $12.53）で上限 $10 を越えた。
+ *   流す前に「晩の始め（JST 12時）からの実際の呼び出しの額（route が script: の行）＋この依頼の見込み」で見る（純関数・実際の額を読めない時は止めない）
+ */
+export function nightActualGate(o: { actualUsd: number | null; newUsd: number; cap: number | null; nowMs: number }): { go: boolean; why: string } {
+  if (o.cap == null) return { go: true, why: "晩の上限なし" };
+  if (o.actualUsd == null || !Number.isFinite(o.actualUsd)) return { go: true, why: "晩の実際の額を読めない（止めない）" };
+  const add = Math.max(0, Number(o.newUsd) || 0), after = o.actualUsd + add;
+  const from = new Date(nightStartMs(o.nowMs) + 9 * 3600_000).toISOString().slice(5, 10);
+  // 理由は「晩の実際の額」で始める＝この依頼だけの理由（exam-queue-flow.jobSpecificWhy）: 見込みの小さい後ろの依頼は流れる（最後の Claude の1日の上限と同じ扱い）
+  if (after > o.cap) return { go: false, why: `晩の実際の額（${from} 12時から）: 試験の実際の呼び出し $${o.actualUsd.toFixed(2)}＋この依頼の見込み $${add.toFixed(2)} ＞ 晩の上限 $${o.cap.toFixed(2)}（llm_usage_logs の route が script: の行）` };
+  return { go: true, why: `晩の実際 $${o.actualUsd.toFixed(2)}＋見込み $${add.toFixed(2)} ≤ $${o.cap.toFixed(2)}` };
+}
+
 export type BaseNowGate ={ go: true; reserveNowUsd: number; why: string } | { go: false; why: string };
 /**
  * 前（main）を作る前の確かめ。capUsd＝この回の上限（無ければ確かめない）、spentUsd＝もう使った額、

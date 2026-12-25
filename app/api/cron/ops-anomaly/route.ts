@@ -9,6 +9,7 @@ import { opsAdminClient, runOpsAnomalyWatch } from "@/app/lib/ops-anomaly-server
 import { switchFingerprint } from "@/app/lib/switch-fingerprint";
 import { brainVersionOf } from "@/app/lib/brain-decision-ledger";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
+import { localStallMode, localStallDue } from "@/app/lib/local-stall";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -36,12 +37,23 @@ async function handleGET(req: NextRequest) {
       if (b.budgetSnapshotDue(Date.now())) { const r = await b.writeBudgetSnapshot(db as never); budgetSnap = r.written ? "ok" : r.why; }
     } catch (e) { budgetSnap = `書けない: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`; }
   }
-  if (mode === "off" && req.nextUrl.searchParams.get("dry") !== "1") return NextResponse.json({ ok: true, ver, budgetSnap, skipped: "OPS_ANOMALY_WATCH が on でない" });
+  // 2026-12-24 作業員W1（台帳 #1630・竹内さんの決め 22c3d6c9）: 外からの見張り＝手元の仕事の記録（朝晩の台本・夜の試験）が止まったら竹内さんの LINE に1通だけ。
+  //   毎時1回（?local_stall=1 で今すぐ）・LOCAL_STALL_WATCH（既定 dry＝ログに1行だけ）・OPS_ANOMALY_WATCH とは別に動く・失敗しても異常の見張りは止めない（app/lib/local-stall.ts）
+  let localStall: unknown = null;
+  const lsMode = localStallMode();
+  if (lsMode !== "off" && (localStallDue(Date.now()) || req.nextUrl.searchParams.get("local_stall") === "1")) {
+    try {
+      const ls = await import("@/app/lib/local-stall-server");
+      const r = await ls.runLocalStallWatch(db, { mode: req.nextUrl.searchParams.get("dry") === "1" ? "dry" : lsMode });
+      localStall = { mode: r.mode, stalled: r.verdict.stalled, why: r.verdict.why, action: r.plan?.action ?? null, sent: r.sent, sendWhy: r.sendWhy };
+    } catch (e) { localStall = `見られない: ${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`; }
+  }
+  if (mode === "off" && req.nextUrl.searchParams.get("dry") !== "1") return NextResponse.json({ ok: true, ver, budgetSnap, localStall, skipped: "OPS_ANOMALY_WATCH が on でない" });
   try {
     // 2026-11-05: 残高切れ（402）だけは dry の間も表と竹内さん個人の LINE（YUMA）に出す（?dry=1 の手の確かめでは出さない）
     const r = await runOpsAnomalyWatch(db, { dry, balanceLive: mode === "dry" && req.nextUrl.searchParams.get("dry") !== "1" && opsAnomalyBalanceLive() });
     console.log(JSON.stringify({ tag: "ops-anomaly", mode, dry, ver: ver ?? fp.h, stats: r.stats, anomalies: r.anomalies.map((a) => ({ kind: a.kind, severity: a.severity, why: a.why })), inserted: r.inserted, updated: r.updated, resolved: r.resolved }));
-    return NextResponse.json({ ok: true, dry, ver: ver ?? fp.h, ...r });
+    return NextResponse.json({ ok: true, dry, ver: ver ?? fp.h, localStall, ...r });
   } catch (e) {
     return NextResponse.json({ ok: false, ver, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }

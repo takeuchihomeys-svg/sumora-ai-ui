@@ -347,6 +347,7 @@ import { brainOpenerMetaEnabled, normalizeBrainOpener } from "@/app/lib/opener-r
 import { brainFastSlowEnabled, brainSlowSecondEnabled, decideTurnDifficulty, fastDrops, fastEscapeReason, routeFingerprint, pickMajority, BRAIN_FAST_SLOW_VERSION, type FastSlowRecord } from "@/app/lib/brain-fast-slow"; // 2026-10-22 慣れた事は速く・難しい事はじっくり
 // 2026-10-09 竹内さん「ブレインの7択の気持ちは出さず mindset（お部屋探しに特化した12種＋不安の向き・迷いの中身・決め手の残り）に置き換える」。既定 on・CUSTOMER_MINDSET=off で旧
 import { routeEvidenceMarks } from "@/app/lib/interest-leaf";
+import { recordConductorDecision } from "@/app/lib/conductor-decision"; // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1・記録だけ）
 import { mindsetFreshOutputItem, emotionChoicesText, normalizeMindset, mindsetEmotionLabel, customerMindsetEnabled, type CustomerMindset } from "@/app/lib/customer-mindset";
 import { brainSevenOn, brainSevenOutputItem, normalizeBrainSeven, normalizeBrainLatent } from "@/app/lib/brain-seven-fields";
 import { materialClashMode, detectMaterialClash, materialClashDigest } from "@/app/lib/material-clash"; // 2026-11-15 作業員L（BRAIN_MATERIAL_CLASH・既定 off・記録だけ）
@@ -587,6 +588,8 @@ export type SuggestedAixMeta = {
   conductor_focus?: { focus: string; why?: string | null; no_touch?: string[]; repeat_scope?: "none" | "changed" | "all" };
   /** 2026-11-07 作業員5（弱い所 275）: やる事の一覧と考える力の配分（CONDUCTOR_TODOS=on の時だけ・記録だけ）→ digest.td・tb */
   conductor_todos?: { td: string | null; tb: string };
+  /** 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 番ごとの1枚（状況・重点と優先・候補 2〜4・予測・選んだ手・渡した物・手元の材料）。記録だけ（CONDUCTOR_DECISION_RECORD・既定 all）＝文と AIX には渡さない */
+  conductor_decision?: import("@/app/lib/conductor-decision").ConductorDecision;
   /** 同じ段の記録（数・抜けを足した数・AIX とのそろえ・取り寄せた材料）→ digest.pr */
   priority_step?: import("@/app/lib/brain-priority").PriorityStepRecord;
   /** 2026-10-13 棚卸し B-6: cp＝LLM が出した current_property（実在ゲートの前）。ゲートで落ちた番と LLM が null にした番を分けて数える（記録だけ） */
@@ -4005,7 +4008,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   await (async () => { if (!brainLedger.facts.estimatePromisedUnfulfilled) return; try { const pc = await import("@/app/lib/promise-calendar"); if (pc.promiseEstimateKeepAltOn()) materialMarks.estimate_keep_alt = 1; } catch { /* 印だけ */ } })(); customerStateBlockText += (await import("@/app/lib/decided-turn-close")).decidedTurnCloseLine({ messages: typedMessages, hasImage: unrepliedTurn.hasImage, postApply: isPostApplyStatus(convStatus) }, markSink); // 2026-12-15 作業員W3（竹内さんの決め 216ef0bb・fa3c2889・CHECK_PARTIAL_ACK_CLOSE / SECOND_RANK_WAIT_CLOSE 既定 off＝空）: 一部募集中の報告の後のお礼・2番手で申込中の検討の番の締めを1行
   propertySearchText += await (await import("@/app/lib/brain-pickup-tiers")).brainPickupTiersMaterial(supabase, propertyCustomerId, pc as Record<string, unknown> | null, markSink, conversationId); // 2026-12-02 作業員A（物件出しの条件の段・PROPERTY_CONDITION_TIERS 既定 off・印 condition_tiers）
   (await import("@/app/lib/aix-catalog-map")).catalogMapMarkInto(materialMarks, aixCatalogText); // 2026-12-09 作業員L2代目（#614）: ボタン×情報の種類の表が一覧に届いた番に印（分かれ道は aix-catalog-map の中）
-  (await import("@/app/lib/pref-map-brain")).prefMapMarkInto(materialMarks, condText); customerStateBlockText += (await import("@/app/lib/answer-only-brain-note")).answerOnlyBrainLine({ customerText: unrepliedTurn.text, hasImage: unrepliedTurn.hasImage, ackOnly: isAckOnlyTurn(unrepliedTurn.text ?? ""), postApply: isPostApplyStatus(convStatus), openPickupPromise: brainLedger.facts.pickupPromisedUnfulfilled, openPickupKind: brainLedger.facts.pickupPromisedKind ?? null }, markSink); customerStateBlockText += await (async () => { const va = await import("@/app/lib/viewing-add-sent"); return va.viewingAddSentBrainLine({ customerText: unrepliedTurn.text, sentNames: va.sentOrReportedNames(brainLedger), viewingConfirmed: !!(brainLedger.facts.viewingFlow ? brainLedger.facts.viewingFlow.confirmed : (brainLedger.facts.viewingAppointment || brainLedger.facts.viewingDeclared)), viewingStage: brainLedger.facts.viewingFlow?.stage ?? null, postApply: isPostApplyStatus(convStatus) }, markSink); })(); // 2026-12-15 作業員W4（BRAIN_ANSWER_ONLY_NOTE・VIEWING_ADD_SENT_DIRECT 既定 off＝空・1ce03414・a8a116e1・b1aa3683）: 答えるだけの番の1行（ルール⑨を問いに当てない） // 2026-12-09 作業員C（統括役の頼み）: こだわりの地図の材料を足した番に印（試験の道でも数える・分かれ道は pref-map-brain の中）
+  (await import("@/app/lib/pref-map-brain")).prefMapMarkInto(materialMarks, condText); customerStateBlockText += (await import("@/app/lib/answer-only-brain-note")).answerOnlyBrainLine({ customerText: unrepliedTurn.text, hasImage: unrepliedTurn.hasImage, ackOnly: isAckOnlyTurn(unrepliedTurn.text ?? ""), postApply: isPostApplyStatus(convStatus), openPickupPromise: brainLedger.facts.pickupPromisedUnfulfilled, openPickupKind: brainLedger.facts.pickupPromisedKind ?? null }, markSink); customerStateBlockText += await (async () => { const va = await import("@/app/lib/viewing-add-sent"); return va.viewingAddSentBrainLine({ customerText: unrepliedTurn.text, sentNames: va.sentOrReportedNames(brainLedger), viewingConfirmed: !!(brainLedger.facts.viewingFlow ? brainLedger.facts.viewingFlow.confirmed : (brainLedger.facts.viewingAppointment || brainLedger.facts.viewingDeclared)), viewingStage: brainLedger.facts.viewingFlow?.stage ?? null, postApply: isPostApplyStatus(convStatus), sent: va.sentOrReportedInfo(brainLedger), refAt: typedMessages.find((m) => m.sender === "customer")?.created_at ?? null }, markSink); })(); // 2026-12-15 作業員W4（BRAIN_ANSWER_ONLY_NOTE・VIEWING_ADD_SENT_DIRECT 既定 off＝空・1ce03414・a8a116e1・b1aa3683→c51dda3e・12/24 W1 ba80c252＝部屋ごとの送った日・確かめた日と今日分かるか）: 答えるだけの番の1行（ルール⑨を問いに当てない） // 2026-12-09 作業員C（統括役の頼み）: こだわりの地図の材料を足した番に印（試験の道でも数える・分かれ道は pref-map-brain の中）
   propertySearchText += await (await import("@/app/lib/pref-map-use-server")).prefMustFitMaterial(supabase, propertyCustomerId, conversationId, brainLedger.facts.lastPropertiesSentAt, markSink, isPostApplyStatus(convStatus)); // 2026-12-09 作業員L2（pref_map ⑥・送れる候補のうち地図の必須を満たす数・SEARCH_RESULT_PREF_LINE 既定 off・印 search_result_pref_line）
   if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark; // 2026-12-01 作業員L（#888・BRAIN_RAG_EXAMPLES）: お手本を RAG の行に差し替えた番
   if (pickupFitNowLen > 0) materialMarks.pickup_fit_now = pickupFitNowLen; // 2026-11-27 作業員A（#821）
@@ -4406,6 +4409,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         const asc = [...typedMessages].reverse().map((m) => ({ sender: m.sender, text: m.text ?? "", created_at: m.created_at }));
         const marks = SF.staleStrategyMarks({ cs: opts.strategy.closing_strategy, csAt: opts.strategy.strategy_msg_ts ?? null, messages: asc, knownNames: sentProps.map((p) => p.property_name ?? "").filter(Boolean) });
         const sl = SF.staleStrategyLine(marks);
+        materialMarks.topic_state_checked = 1; // 2026-12-25 作業員W2（#992・統括役の決め）: 確かめが動いた番の印（1行を足したかに依らない・連携の地図 read.topic_state が読む・記録だけ）
         if (sl) { customerStateBlockText += `\n\n${sl}`; materialMarks.topic_state = marks.length; materialBlocks.push({ key: "topic_state", text: sl, from: "cs" }); }
         console.log(JSON.stringify({ tag: "brain:strategy-stale", conversationId, marks: marks.map((m) => `${m.kind}:${m.name ?? "-"}`) }));
       }
@@ -9051,6 +9055,7 @@ async function analyzeAndSaveBrainMetaInner(
     : { ...meta, ...(analysisMode === "incremental" ? { source: "brain_incremental" } : {}) };
   // 2026-10-18: この分析が見た入力の鍵（分析の前に引いた物。次の呼び出しが同じ鍵なら LLM を呼ばない）。読めなかった時は書かない＝次は必ず回る
   const metaToWrite: NonNullable<SuggestedAixMeta> = inputKey ? { ...metaToWriteBase, input_key: inputKey } : metaToWriteBase;
+  recordConductorDecision(metaToWrite as unknown as Record<string, unknown>, { turnText: latestTurnText, atMs: latestMsgAt?.getTime() ?? null, conversationId }); // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 番ごとの1枚を meta.conductor_decision に（記録だけ・プロンプトの後＝返信と AIX は変えない・CONDUCTOR_DECISION_RECORD=off で止まる）
 
   // 2026-09-13 監査 H-4（T3 の解消）: 書き込み条件を「updated_at が分析開始時と同じ」から「すでに保存されている判断より古くない」に変えた。
   //   旧: updated_at は下書き保存・フラグ・hot 昇格など分析と関係ない更新でも変わるため、正しい分析結果まで捨てていた

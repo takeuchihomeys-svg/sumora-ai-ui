@@ -524,7 +524,7 @@ export function areaDotTrimOn(env: Record<string, string | undefined> = typeof p
 }
 /** 節の頭・尻の「・」（括弧で切った残りの切れ端）を落とす（純関数・空になった節は捨てる） */
 export function areaClausesDotTrim(clauses: ReadonlyArray<string>): string[] {
-  return clauses.map((c) => c.replace(/^[・s]+|[・s]+$/g, "")).filter(Boolean);
+  return clauses.map((c) => c.replace(/^[・\s]+|[・\s]+$/g, "")).filter(Boolean);
 }
 export function areaListedWithPhrasesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: (n: string, e: Record<string, string | undefined>, d: { kind: "all" }) => boolean }).__switchStagedOn;

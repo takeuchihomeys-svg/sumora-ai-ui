@@ -63,7 +63,9 @@ function fakeDb(row: Record<string, unknown>) {
   assert.ok(src.includes('${condParts.join(" / ")}${searchModeCondSuffix(pc, typedMessages)}'));
   assert.ok(src.includes("${searchModeSchemaField()}}"));
   assert.ok(src.includes("search_mode_brain: searchModeRawOf(parsed),"));
-  assert.ok(src.includes('created_at" + searchModeExtraColumns())'));
+  // 2026-12-25 W1（統括役の頼み・main で落ちていた）: 12/09〜11 に同じ select へ prefMapExtraColumns()・commuteModeExtraColumns() が続いた＝閉じ括弧の直前でなくてよい。
+  //   見るのは「物件顧客の行の select の文字に searchModeExtraColumns() を足している」こと（続けて足した列の関数は何本でもよい）
+  assert.ok(/\.select\("[^"]*created_at" \+ searchModeExtraColumns\(\)(?: \+ [A-Za-z]+\(\))*\)/.test(src), "物件顧客の行の select に searchModeExtraColumns() を足している");
   // 2026-12-09: 読みの行が on の時は頭20件＋直近20件（off は頭20件のまま）
   {
     const ms = Array.from({ length: 50 }, (_, i) => ({ sender: i % 2 ? "staff" : "customer", text: `m${i}` }));

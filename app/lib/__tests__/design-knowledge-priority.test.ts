@@ -2,6 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/design-knowledge-priority.test.ts（自己完結・env 不要。全 OK で exit 0）
 import {
   inferPriority, effectivePriority, mergePriority, normalizeTags, priorityWatch, parsePriorityBatch, isP0Relevant, PRIORITY_BOOST, P0_TAG, TAG_MAX, planP0Insert, kbEvalDrops,
+  isOwnerDecisionMarked, OWNER_DECISION_TAG, ownerDecisionFloor,
 } from "../design-knowledge-priority";
 import { hybridRank, splitPinned, type RagRow } from "../design-knowledge-rag";
 import { buildDigest, planFromRelation, type KbRow } from "../design-knowledge-curation";
@@ -63,6 +64,21 @@ console.log("── 段の見張り");
   t("P0 が増えすぎたら知らせる", priorityWatch(many).warnings.some((s) => s.includes("P0")));
   const p1 = Array.from({ length: 4 }, () => row({ priority: 1 }));
   t("P1 の割合が多すぎたら知らせる", priorityWatch([...p1, row({ priority: 2 })]).warnings.some((s) => s.includes("P1")));
+}
+console.log("── 竹内さんの決めの印（12/24 夜 W1 #1635・統括役の答え (a)）");
+{
+  // 本文に「竹内さんの決定」の語が無くても、札と題の印で確かに P1（推定が本文しか見ず、印の行が P2/P3 に付いていた 23本の形）
+  t("札「竹内さんの決定」＝確かに P1", (() => { const g = inferPriority(row({ title: "設備条件の文法の区別", insight: "区別する", tags: [OWNER_DECISION_TAG] })); return g.priority === 1 && g.certain; })());
+  t("題【決定】・【絶対・最優先】（札なし）・「竹内さんの決定」＝確かに P1", ["【決定】架空の定期の仕事を外す", "【絶対・最優先】架空", "竹内さんの決定（返信か AIX か）"].every((title) => { const g = inferPriority(row({ title, insight: "x" })); return g.priority === 1 && g.certain; }));
+  t("札「絶対・最優先」は P0 のまま（印より先）", inferPriority(row({ title: "【決定】x", tags: [P0_TAG, OWNER_DECISION_TAG] })).priority === 0);
+  t("印の無い行は今まで通り（既定 P2・確かでない）", (() => { const g = inferPriority(row({ title: "実装の型", insight: "x" })); return g.priority === 2 && !g.certain; })() && !isOwnerDecisionMarked({ title: "決定の一覧", tags: ["決定"] }));
+  const rs = [row({ title: "【決定】架空 P2", priority: 2 }), row({ title: "架空 P3", tags: [OWNER_DECISION_TAG], priority: 3 }), row({ title: "【決定】架空 P1", priority: 1 }), row({ title: "【決定】架空 P0", priority: 0, tags: [P0_TAG] }), row({ title: "印なし P2", priority: 2 })];
+  const w = priorityWatch(rs);
+  const ids = (p: number) => w.fixes.filter((f) => f.priority === p).map((f) => f.id);
+  // kb-insert の下限（P2/P3 で渡された決めの印の行は P1・P0/P1/印なしはそのまま）＝悪い入力の自己点検
+  t("kb-insert の下限: 札「竹内さんの決定」＋本文に決めの語なしの P2 → P1・題【決定】の P3 → P1", ownerDecisionFloor(2, { title: "設備の区別", tags: [OWNER_DECISION_TAG] }).priority === 1 && ownerDecisionFloor(3, { title: "【決定】x" }).raised);
+  t("kb-insert の下限: 札も題も無い P2 は P2 のまま・P0/P1 は触らない", !ownerDecisionFloor(2, { title: "実装の型", tags: ["汎用"] }).raised && ownerDecisionFloor(2, { title: "実装の型" }).priority === 2 && ownerDecisionFloor(0, { title: "【決定】x" }).priority === 0 && ownerDecisionFloor(1, { title: "【決定】x" }).priority === 1);
+  t("週の見張り: 印なのに P2/P3 → P1 に直す・P1/P0/印なしは触らない・1行の知らせ", JSON.stringify(ids(1)) === JSON.stringify([rs[0].id, rs[1].id]) && !w.fixes.some((f) => [rs[2].id, rs[3].id, rs[4].id].includes(f.id)) && w.warnings.some((s) => s.includes("P2/P3 の行 2")), { fixes: w.fixes, warnings: w.warnings });
 }
 
 console.log("── RAG の並び・P0 の別枠");

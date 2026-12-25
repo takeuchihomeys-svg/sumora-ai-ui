@@ -43,7 +43,9 @@ function extractRegions(src) {
   var pickTab = sliceBetween(src, "function _pickRealproResetTab(", "\n}\n", "リセットで押すタブの選び方") + "\n}\n";
   // 2.8.370: kick が使うリセット済み印・把握。loop 切り出しの外にあると偽物になり、次客の前にまたリセットする
   var resetKickHelpers = sliceBetween(src, "function _bulkPhaseLooksPostSearch(st) {", "\nfunction _bulkPressShow(", "リセット把握と kick の印");
-  return { waiters: waiters, loop: loop, scrape: scrape, doneListener: doneListener, auditStep: auditStep, redo: redo, pickTab: pickTab, resetKickHelpers: resetKickHelpers };
+  // 2.8.389: 送付完了の回の選び方。切り出しの外だと偽物になり、一括の回より新しい個別の回を拾う
+  var doneRunPick = sliceBetween(src, "function _findOpenDoneRun(cid, site) {", "\n/** ★ 2.8.389: 第2希望の入れを始めたら", "送付完了の回の選び方");
+  return { waiters: waiters, loop: loop, scrape: scrape, doneListener: doneListener, auditStep: auditStep, redo: redo, pickTab: pickTab, resetKickHelpers: resetKickHelpers, doneRunPick: doneRunPick };
 }
 
 function declaredNames(code) {
@@ -333,12 +335,23 @@ function createSwEnv(world, owner, regions, postAudit, note) {
     _sentSkipKey: function (c, s) { return String(c) + (s ? "|" + s : ""); },
     _siteOfSender: function () { return "realnetpro"; },
     _fetchCustomerListWithRetry: function () {
-      return Promise.resolve({ ok: true, json: function () { return Promise.resolve((scenario.customers || []).map(function (c) { return Object.assign({ customer_name: c.name }, c); })); } });
+      return Promise.resolve({ ok: true, json: function () {
+        return Promise.resolve((scenario.customers || []).map(function (c) {
+          var row = Object.assign({ customer_name: c.name }, c);
+          // 本番の一覧は condition_tiers を返さない。?id= の1人取得だけが段を返す
+          if (scenario.listOmitTiers) delete row.condition_tiers;
+          return row;
+        }));
+      } });
     },
-    // 2.8.331: ループが入力前に API 読み直しする。模擬では客をそのまま返す（本物の関数は切り出し範囲外）
+    // 2.8.331: ループが入力前に API 読み直しする。模擬では ?id= の客を重ねる（本物の関数は切り出し範囲外）
     _refreshCustomerBeforeSearch: function (c) {
-      sandbox._lastCustomerReload = { ok: true, cid: c && c.id != null ? String(c.id) : "", tries: 1, why: "sim" };
-      return Promise.resolve(c);
+      var id = c && c.id != null ? String(c.id) : "";
+      var found = (scenario.customers || []).find(function (x) { return String(x.id) === id; });
+      var fresh = found ? Object.assign({ customer_name: found.name }, found) : null;
+      sandbox._lastCustomerReload = { ok: !!fresh || !scenario.listOmitTiers, cid: id, tries: 1, why: "sim" };
+      if (!fresh) return Promise.resolve(c);
+      return Promise.resolve(Object.assign({}, c, fresh));
     },
     _lastCustomerReload: { ok: true, cid: "", tries: 0 },
     // ★ 2.8.354/364: 場所判定・欠落1人取得は切り出し範囲外 → 模擬では検索可／一覧から返す
@@ -347,24 +360,32 @@ function createSwEnv(world, owner, regions, postAudit, note) {
       var c = (scenario.customers || []).find(function (x) { return String(x.id) === String(id); });
       return Promise.resolve(c ? Object.assign({ customer_name: c.name }, c) : null);
     },
+    _scrapeOutcomeFor: function () { return { countUnknown: false, timedOut: false }; },
 
     _publishBulkGrasp: function (g) {
       world.publishes.push(g);
+      try {
+        if (g && Number(g.total) > 0) world.session.data.axlx_bulk_grasp = Object.assign({}, world.session.data.axlx_bulk_grasp || {}, g);
+      } catch (_) {}
       if (scenario.publishHang) return new Promise(function () {});
       return Promise.resolve();
     },
     _auditBegin: function (ctx) {
-      var run = tracker.begin({ site: ctx.site, customer_id: ctx.customer_id, trigger: ctx.trigger, mode: "brain_aix", is_wide: ctx.is_wide });
-      return Promise.resolve({ runId: run.run_id, trigger: ctx.trigger });
+      var run = tracker.begin({ site: ctx.site, customer_id: ctx.customer_id, trigger: ctx.trigger, mode: "brain_aix", is_wide: ctx.is_wide, pass: ctx.pass || null });
+      return Promise.resolve({ runId: run.run_id, trigger: ctx.trigger, pass: run.pass || null });
     },
     _auditFinish: function (rid, x) { if (rid) tracker.finish(rid, x || {}); },
     _auditOpenRunId: function (cid, site) { var r = tracker.findOpen(cid != null ? String(cid) : null, site || null); return r ? r.run_id : null; },
     _auditOnBatchDone: function () {},
-    _batchAutofill: function (customer) {
+    _batchAutofill: function (customer, _site, _wide, opts) {
       var cid = String(customer.id);
       var idx = world.autofills.length;
-      world.autofills.push({ cid: cid, at: clock.now(), sw: owner });
+      var tierRank = opts && Number(opts.tierRank) === 2 ? 2 : 1;
+      world.autofills.push({ cid: cid, at: clock.now(), sw: owner, tierRank: tierRank });
       note("autofill", cid);
+      try {
+        if (typeof sandbox._stampTierProgress === "function") sandbox._stampTierProgress(cid, tierRank, tierRank === 2 ? 1 : 0);
+      } catch (_) {}
       var p = (scenario.page && scenario.page(cid, idx)) || {};
       world.currentPage = p;
       if (scenario.onAutofill) { try { scenario.onAutofill(world, cid, idx); } catch (e) { world.clock.errors.push(e); } }
@@ -418,12 +439,15 @@ function createSwEnv(world, owner, regions, postAudit, note) {
   vm.runInContext(matchSrc, sandbox, { filename: "fill-done-match.js" });
   // fill-done-match.js は self に載せる
   if (!selfObj.AxlxFillDoneMatch && sandbox.AxlxFillDoneMatch) selfObj.AxlxFillDoneMatch = sandbox.AxlxFillDoneMatch;
+  var tiersSrc = fs.readFileSync(path.join(DIR, "condition-tiers-ext.js"), "utf8");
+  vm.runInContext(tiersSrc, sandbox, { filename: "condition-tiers-ext.js" });
+  if (!selfObj.AxlxConditionTiers && sandbox.AxlxConditionTiers) selfObj.AxlxConditionTiers = sandbox.AxlxConditionTiers;
   vm.runInContext(auditSrc, sandbox, { filename: "search-audit.js" });
   var SA = selfObj.AxlxSearchAudit || sandbox.AxlxSearchAudit;
   tracker = SA.createTracker({ post: postAudit, now: function () { return clock.now(); }, extVersion: "sim" });
   sandbox._auditTracker = tracker;
 
-  var code = [regions.auditStep, regions.pickTab, regions.resetKickHelpers, regions.waiters, regions.loop, regions.scrape, regions.redo, regions.doneListener].join("\n;\n");
+  var code = [regions.auditStep, regions.pickTab, regions.resetKickHelpers, regions.doneRunPick, regions.waiters, regions.loop, regions.scrape, regions.redo, regions.doneListener].join("\n;\n");
   var declared = declaredNames(code);
   var stored = {};
   var auto = new Proxy({}, {

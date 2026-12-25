@@ -25,6 +25,7 @@ import {
   planUpstreamFromSignalLayers,
   renderUpstreamSweepGuide,
 } from "../app/lib/layer-upstream-sweep";
+import { checkImproveLinkCoverage, checkImproveUntilDoneWiring, renderImproveUntilDoneGuide } from "../app/lib/improve-until-done";
 
 const ROOT = process.cwd();
 const argv = process.argv.slice(2);
@@ -153,6 +154,33 @@ async function main() {
   const chkLine = (chk.stdout || chk.stderr || "").split(/\r?\n/).filter((l) => l.trim()).slice(-1)[0] || "";
   console.log("  " + (chk.status === 0 ? "✅ " : "❌ ") + chkLine);
 
+  // ③a 原因のあと改善まで閉じる土台（2026-12-23）
+  console.log("\n■ ③a 原因の報告で止めず、改善まで閉じる");
+  const untilGaps = [
+    ...checkImproveUntilDoneWiring({
+      canon: read("app/lib/improve-until-done.ts"),
+      script: read("scripts/improve-until-done.ts"),
+      premise: read("scripts/change-premise.ts"),
+      rules: read(".cursor/rules/sumora-ai-ui.mdc"),
+      claude: read("CLAUDE.md"),
+      best: read("scripts/ext-improve-best.ts"),
+      deep: read("app/lib/deep-cause-checklist.ts"),
+    }),
+    ...checkImproveLinkCoverage({
+      linkTest: read("tests/chrome-extension/bulk-tier-link-v28389.test.js"),
+      graspTest: read("tests/chrome-extension/bulk-tier-done-grasp-v28388.test.js"),
+      chainTest: read("tests/chrome-extension/bulk-tier2-chain-v28387.test.js"),
+      sim: read("tests/chrome-extension/lib/bulk-sim.js"),
+    }),
+  ];
+  if (untilGaps.length) {
+    console.log("  ❌ 土台が欠けている:");
+    untilGaps.forEach((m, i) => console.log(`     ${i + 1}. ${m}`));
+  } else {
+    console.log("  ✅ 原因のあと直す・試験する関所がある");
+  }
+  console.log(renderImproveUntilDoneGuide().split("\n").slice(0, 4).map((l) => "  " + l).join("\n"));
+
   // ③b 最新改善を試験で閉じる（構造点検だけでは足りない・2026-12-08）
   console.log("\n■ ③b 最新改善の試験ゲート（ext-verify-latest-improve）");
   const verRun = sh("npx", ["tsx", "--env-file=.env.local", "scripts/ext-verify-latest-improve.ts"]);
@@ -169,6 +197,7 @@ async function main() {
   if (nowGaps.length) next.push("いまチャネルを閉じる（①b／panel-now-closure）→ 潰し手・待ち表まで緑");
   if (upMissing.length) next.push("前段ボトルネックを閉じる（①c／layer-upstream-sweep）→ BOTTLENECK_LAYER も揃える");
   if (missing.length) next.push("コードに戻ったボトルネックを直す（①）→ 正本 must が通るまで");
+  if (untilGaps.length) next.push("原因のあと改善まで閉じる土台を戻す: npx tsx --env-file=.env.local scripts/improve-until-done.ts --check");
   if (verRun.status !== 0) next.push("最新改善の試験を緑にする: npx tsx --env-file=.env.local scripts/ext-verify-latest-improve.ts");
   if (chk.status !== 0) next.push("change-premise --check を緑にする");
   const high = signals.filter((s) => s.severity === "高");
@@ -204,6 +233,7 @@ async function main() {
     upMissing.length > 0 ||
     verRun.status !== 0 ||
     chk.status !== 0 ||
+    untilGaps.length > 0 ||
     high.some((s) => s.kind === "regress" || s.kind === "version_without_bn");
   process.exit(hard ? 2 : 0);
 }

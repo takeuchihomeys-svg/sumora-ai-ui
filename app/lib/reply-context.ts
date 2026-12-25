@@ -16,6 +16,8 @@ import { resolveWaitingSituation, WAITING_COMMITMENT_RE } from "./waiting-commit
 import { costQuestionBeforeProperty } from "./cost-question-scope";
 import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 import { brainCondGuardReason } from "./brain-cond-object-rest";
+import { applyOfferLiteral } from "./estimate-next-step"; // 2026-12-24 作業員W1（14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）
+import { nanisotsuEndRoleOn } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
 // ─────────────────────────────────────────────────────────────
@@ -2126,6 +2128,21 @@ export const PAIR_MATRIX: PairRule[] = [
     length: "40〜120字", closer: "none", nanisotsu: false },
 ];
 
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め 14b7d9af・337c7690・ESTIMATE_NEXT_BY_STAGE 既定 off）: 見積を送った後のお礼・前向きな返事で、
+ *   内覧済み・申込の経験あり・退去予定でまだ見られない人は申込へ（内覧まだの人は ES_POSITIVE のまま内覧へ）。
+ *   PAIR_MATRIX の外に置く（staff×customer の探索では選ばれない）。generate-reply が estimateNextStep の答えで差し替える時だけ使う
+ */
+export const ES_NEXT_APPLY_CELL: PairRule = {
+  id: "ES_NEXT_APPLY", staff: "estimate_send", customer: "*", precedence: "after_wait",
+  tpoLabel: "見積送付後のお礼・前向き返答（申込へ・内覧済み／申込の経験あり／退去予定）",
+  direction: "見積へのお礼・前向きな返事を受け止め、「{applyOffer}」の1文で申込へ進める（竹内さんの決め 14b7d9af: 内覧は済んだが申込はまだ・このお部屋探しで申込の経験がある・送った部屋が退去予定でまだ見られない時は申込へ）。新しい内覧の日程は打診しない。煽り禁止。50〜120字",
+  mustInclude: [{ label: "申込へのお誘い", detect: /お申込|お申し込み|抑えさせて|押さえさせて/, fix: "「{applyOffer}」を1文入れる" }],
+  mustNot: ["新しい内覧の日程の打診（「ご都合よろしいお日にち」）", "受け取っていない申込・書類を「受け取りました」と書くこと", "「埋まってしまいます」等の煽り", "書類リスト生成", "未確認の退去日・入居可能日の断言"],
+  example: "はい！！\n{applyOffer}",
+  length: "50〜120字", closer: "none", nanisotsu: false,
+};
+
 export const STAFF_KIND_JA: Record<StaffTurnKind, string> = {
   viewing_invite: "内覧打診", property_send: "物件送付", pickup_declared: "ピックアップ約束（宣言のみ・未履行）", estimate_send: "見積書送付",
   estimate_promised: "見積書の作成・送付の約束（宣言のみ・まだ送っていない）", question_to_customer: "お客様への質問",
@@ -2385,6 +2402,8 @@ export function fillPairTokens(s: string, pair: PairContext): string {
     // 2026-09-20 竹内（まりあさん事例）: 内覧が決まっている時は台帳の日時をそのまま言う形に切り替える。
     //   ここが {viewingOffer} の唯一の展開点なので、これを見る全セル（ES/PS/CR_POSITIVE …）が同時に正しくなる（四者同名）
     .replace(/\{viewingOffer\}/g, viewingOfferLiteral(pair.customerName, pair.namedProperty.matchedSent, pair.namedProperty.count, pair.ledger?.facts.viewingAppointment ?? null))
+    // 2026-12-24 作業員W1（竹内さんの決め 14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）: 見積の後の申込へのお誘い（ES_NEXT_APPLY だけが持つ）
+    .replace(/\{applyOffer\}/g, applyOfferLiteral(pair.customerName))
     .replace(/\{pickupRoundNote\}/g, pickupRound(pair.ledger).note);
 }
 /** {object}/{fix}/{redo}/{ledger}/… の置換＋顧客名スロット（生成・検査・note の三者が同じ関数）。
@@ -3039,8 +3058,49 @@ export function computeStanceLite(text: string, customerText: string): StanceLit
   };
 }
 
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め KB cf7f0c86「空室の部屋を送った後の質問だけの番は、迷いが解けた時に答えの最後の1行で内覧へ誘う」）:
+ *   問い e76ebc56 の答え「迷いが解けた時に付ける」＝入居日・費用・設備などの確かめに答えて、その部屋で問題が無いと分かった時に最後の1行で内覧へ。
+ *   問題が残る答え（間に合わない・条件に合わない）の時は付けない。内覧に前向きな一言がある時に誘う決め 6bb6195c はそのまま。日程そのものは AIX【内覧日調整】（59b45146）。
+ *   竹内さんが付けて下書きが付けなかった通が3通（W1 の数え）。今の締め（resolveCloser）は質問の番を「質問回答で終える」にしていて、内覧の話が出た時だけ誘っていた。
+ *   「迷いが解けたか」は答えの中身で決まる＝書く前の決定論では決められない → 書き手の締めの行を「答えの中身で決める」条件つきの1行に差し替える（出口で本文は書き換えない）。
+ *   当てる番: 直前のこちらの番が物件の送付（property_send＝PS_QUESTION）・お客様は質問・締めの指定なし・内覧がまだ決まっていない／済んでいない。
+ *   2026-12-24 作業員W1（竹内さんの決め KB c24c84f8「確認の結果（空いていました）を送った後の質問だけの番も同じく誘う」・台帳 #1626）:
+ *     直前のこちらの番が確認の結果の報告（check_result）で、最後の結果に「募集中」がある番も当てる（台帳の confirmationReportDetail／
+ *     物件ごとの結果が無い時は check_pattern の available）。募集終了・申込あり・退去予定だけの結果・結果の記録が無い報告は当てない（空いていたと読めない）。
+ *   当てない番: 了承の返事の締めの行がある番 → 分からない所は次の問いの束へ（推測で広げない）。
+ *   出口の点検: 「よろしければ」は final-check の CONDITION_CLAUSE_RE に入る＝GOCHOUGO_NO_CONDITION に当たらない。答えるだけの番の約束の外し（1ce03414・a8a116e1）の名簿に内覧の誘いは無い。
+ *   VIEWING_INVITE_AFTER_RESOLVED（既定 off・段の表で読む）。印: writer mark resolved_viewing_invite（当てた番）
+ */
+export const RESOLVED_VIEWING_INVITE_TEXT = "よろしければ一度ご都合よろしいお日にちにお部屋ご案内させて頂きます！！";
+export function resolvedViewingInviteOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: PassStagedFn }).__switchStagedOn;
+  const name = "VIEWING_INVITE_AFTER_RESOLVED";
+  return g ? g(name, env, { kind: "off" }) : (env[name] ?? "").trim().toLowerCase() === "on";
+}
+/** 最後の確認の結果に「募集中」（空いていました）がある（c24c84f8）。物件ごとの結果が無い報告は check_pattern の available だけ */
+export function lastReportAvailable(f: { confirmationReportDetail?: string | null; confirmationReportPattern?: string | null } | null | undefined): boolean {
+  if (f?.confirmationReportDetail) return f.confirmationReportDetail.includes("募集中");
+  return f?.confirmationReportPattern === "available";
+}
+export function resolvedViewingInviteApplies(pair: PairContext, closer: CloserVerdict): boolean {
+  if (pair.customer.kind !== "question") return false;
+  const f = pair.ledger?.facts;
+  // 物件の送付の後（cf7f0c86）・確認の結果「空いていました」の後（c24c84f8・同じ線）
+  if (!(pair.staff.kind === "property_send" || (pair.staff.kind === "check_result" && lastReportAvailable(f)))) return false;
+  if (closer.closer !== "none") return false;
+  // 内覧が決まった・済んだ・こちらが候補日を出してやり取り中の番は誘い直さない（GOCHOUGO_AFTER_FIXED と同じ側）
+  const st = f?.viewingFlow?.stage;
+  if (f?.viewingDone || f?.viewingFlow?.confirmed || st === "date_agreed" || st === "confirmed" || st === "done" || st === "proposing") return false;
+  return true;
+}
+export function resolvedViewingInviteLine(): string {
+  return `- 🔚 締め（答えの中身で決める・竹内さんの決め cf7f0c86・c24c84f8）: 答えでその部屋に問題が無いと分かった時（入居日に間に合う・費用や設備がご希望に合う 等＝お客様の迷いが解けた時）だけ、最終行に「${RESOLVED_VIEWING_INVITE_TEXT}」の1行で内覧へ誘う。問題が残る答え（間に合わない・ご希望に合わない）や、分からず確認の約束で終える時は付けない。日時・候補日は書かない（AIX【内覧日調整】の番）。「全力でサポート」「何卒よろしく」は足さない`;
+}
+
 /** dynamicBlock【姿勢】ブロック（往復文脈ブロックの直後・tpoGuidanceNote より上位）。決定論の値をリテラルで渡し LLM に選ばせない */
-export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: CloserVerdict, opts: { customerName: string; customerText: string; /** 2026-10-15 了承の返事の番の締めの行（repeat-brain-align.ackFormCloserLine） */ ackCloserLine?: string | null }): string {
+export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: CloserVerdict, opts: { customerName: string; customerText: string; /** 2026-10-15 了承の返事の番の締めの行（repeat-brain-align.ackFormCloserLine） */ ackCloserLine?: string | null;
+  /** 2026-12-24 作業員W1（8ab7558d）: 初回か（2回目以降は何卒を🙏の注記＝通の終わり方に任せる・NANISOTSU_BY_END_ROLE の時だけ見る）。省略＝初回でない */ isFirstContact?: boolean }): string {
   // 2026-09-11 統合設計（経路B）: 名前不明時に「〇〇さん」を生成ノートへ書かない（呼びかけごと省く）
   const name = opts.customerName ? `${opts.customerName}さん` : "";
   // 2026-09-11 竹内方針2: 復唱の指示は条件フォーム・自由記述の条件の時だけ（物件送付・申込フォームで物件属性・個人情報を「一字も変えずに」埋め込ませていた）
@@ -3058,6 +3118,18 @@ export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: 
   if (isEchoableScope(docScope) && (docScope.areaWords.length > 0 || tokens.length >= 2))
     L.push(`- 📌 条件の復唱（任意）: エリアはお客様の表記のまま${docScope.areaWords.length ? `「${docScope.areaWords.slice(0, 3).join("・")}周辺全域から」の形` : "「（エリア）周辺全域から」の形"}。家賃・間取りは入れてよい（必須ではない）${tokens.some((t) => !/(?:駅|線|区|市|町)$/.test(t)) ? `: ${tokens.filter((t) => !/(?:駅|線|区|市|町)$/.test(t)).slice(0, 6).join("・")}` : ""}。物件名・建物名・号室・階・住所・日付は書かない`);
   if (opts.ackCloserLine) L.push(opts.ackCloserLine);
+  else if (resolvedViewingInviteOn() && resolvedViewingInviteApplies(pair, closer)) {
+    noteWriterMark("resolved_viewing_invite"); // 記録だけ（当てた番）
+    L.push(resolvedViewingInviteLine());
+  }
+  else if (!opts.isFirstContact && nanisotsuEndRoleOn()) {
+    // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）: 2回目以降の何卒は通の終わり方で決める（🙏の注記と出口 applyNanisotsuByEndRole）。
+    //   ここで「何卒を足さない」「何卒を最終行に」と決め打つと、了承だけ・新着で続ける・長い探す約束の通と食い違う＝締めの文から何卒を外して🙏に任せる
+    const body = closer.text.split("\n").filter((l) => l.trim() && l.trim() !== NANISOTSU_TEXT).join("\n");
+    L.push(body
+      ? `- 🔚 締め（最終行に置く。行動宣言の代わりにしない）: 「${body.replace(/\n/g, "」＋「")}」（${closer.reason}）。何卒は🙏の決め（通の終わり方）に従う`
+      : `- 🔚 締め: 追加の締め文なし（${closer.reason}）。「全力でサポート」は足さない。何卒は🙏の決め（通の終わり方）に従う`);
+  }
   else L.push(closer.text
     ? `- 🔚 締め（最終行に置く。行動宣言の代わりにしない）: 「${closer.text.replace(/\n/g, "」＋「")}」（${closer.reason}）`
     : `- 🔚 締め: 追加の締め文なし（${closer.reason}）。「全力でサポート」「何卒よろしく」を足さない`);

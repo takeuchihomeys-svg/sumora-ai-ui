@@ -67,5 +67,15 @@ t("直しの入った日の前後の平均", () => {
   assert.deepEqual([c.before, c.after, c.nBefore, c.nAfter], [0, 1, 1, 1]);
 });
 
+console.log("■ 12/23 の晩を当てる（2026-12-24 W2 #1669 追記: 比べが全部壊れた晩に使えなかった額が $0 と出た）");
+t("cmd の2本（rt-main-1223 $2.29・rt-on-1223 $4.499・どちらも使えない）を数えると使えなかった額が線（$1）を越えて赤", () => {
+  const n1223 = summarizeQuality("2026-12-23", [run({ label: "b1", usd: 0.4 }), run({ label: "b2", usd: 0.3 }), run({ label: "b3", usd: 0.2 }), run({ label: "rt-main-1223", usable: false, usd: 2.29 }), run({ label: "rt-on-1223", usable: false, usd: 4.499 })]);
+  assert.equal(n1223.wastedUsd, 6.789);
+  assert.ok(n1223.bad.some((b) => b.key === "wasted_usd"));
+  assert.match(qualityMorningLine(n1223), /使えなかった額 \$6\.789/);
+  const before = summarizeQuality("2026-12-23", [run({ label: "b1", usd: 0.4 }), run({ label: "b2", usd: 0.3 }), run({ label: "b3", usd: 0.2 })]); // 今までの数え（cmd を飛ばす）
+  assert.equal(before.wastedUsd, 0); assert.ok(!before.bad.some((b) => b.key === "wasted_usd"));
+});
+
 console.log(`exam-quality: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

@@ -37,14 +37,15 @@ async function main() {
   // 型の字のファイル: types＝見張りの id → 型の字・read＝目で読んだ決め（drop は外す理由・type は読んで直した型の字）・tags＝目で読んで足す札
   //   2026-12-23 W2: read の accept＋kb＝竹内さんの決め（P1・KB の id 頭8字）で正解を上書き（スタッフの一手が決めと違う番・例 22252 は b13a287b の AIX:property_check_result）
   //   2026-12-24 W2（統括役 12/24）: read の fixed＝直し済みの印（{ fix: 直した部品, why: 何をいつ直したか }・外れから外さず札「直し済み（直す前の番）」で分けて数える・drop と一緒は誤り）
-  type ReadNote = { decision: "keep" | "drop"; why: string; type?: string; by?: string; accept?: string[]; kb?: string; fixed?: { fix: string; why: string } };
+  //   2026-12-24 W2（統括役 12/24・決め 5cb26143）: read の pair＝組の後の手（accept の手の後に一緒に要る返信・言ってはいけない側に入れない・それだけでは外れ）
+  type ReadNote = { decision: "keep" | "drop"; why: string; type?: string; by?: string; accept?: string[]; kb?: string; pair?: string[]; fixed?: { fix: string; why: string } };
   const typesJson = existsSync(typesFile) ? (JSON.parse(readFileSync(typesFile, "utf8")) as { types?: Record<string, string>; read?: Record<string, ReadNote>; tags?: Record<string, string[]> }) : {};
   const read = typesJson.read ?? {}, extraTags = typesJson.tags ?? {};
   const types: Record<string, string> = { ...(typesJson.types ?? {}), ...Object.fromEntries(Object.entries(read).filter(([, v]) => v.type).map(([k, v]) => [k, String(v.type)])) };
   if (!Object.keys(types).length) console.warn(`⚠ 型の字のファイルが無い（${typesFile}）→ ?・S は外せない（型は全部 "-"）`);
   for (const [k, v] of Object.entries(read)) if (!v.why?.trim()) throw new Error(`型の字のファイルの read #${k} に理由（why）が無い（理由の無い決めは残さない）`);
   for (const [k, v] of Object.entries(read)) { const p = fixedNoteProblem(v); if (p) throw new Error(`型の字のファイルの read #${k}: ${p}`); }
-  for (const [k, v] of Object.entries(read)) if ((v.accept !== undefined || v.kb !== undefined) && !ownerAcceptOf(v)) throw new Error(`型の字のファイルの read #${k} の正解の上書きは accept（符号の配列）と kb（KB の id 頭8字・決めが2つ以上は「,」でつなぐ）の両方が要る`);
+  for (const [k, v] of Object.entries(read)) if ((v.accept !== undefined || v.kb !== undefined || v.pair !== undefined) && !ownerAcceptOf(v)) throw new Error(`型の字のファイルの read #${k} の正解の上書きは accept（符号の配列）と kb（KB の id 頭8字・決めが2つ以上は「,」でつなぐ）の両方が要る`);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（見張りの表は公開キーでは読めない）");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key, { auth: { persistSession: false } });
@@ -55,7 +56,7 @@ async function main() {
   if (error) throw new Error(error.message);
   const rows = data ?? [];
   // 本番の一致の物差し（物差しの直し2つを on）
-  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on";
+  process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
   const cls = new Map<number, TurnClassLite>(rows.map((r) => [r.id, classifyTurn(r as unknown as WatchTurn, isTest) as TurnClassLite]));
   const scope = rows.filter((r) => !cls.get(r.id)!.skip);
@@ -174,7 +175,7 @@ async function main() {
     console.log(`  足した: ${s.id} [${s.type}] #${r.id} 正解=${s.accept.join("|")}${s.mustNot.length ? ` 言ってはいけない=${s.mustNot.join("|")}` : ""}`);
   }
   // 表のファイル（本文・名前・会話 id は入れない＝見張りの id・場面・型・符号・札だけ）
-  const table = items.filter((it) => !(it as Item & { dropped?: boolean }).dropped).map((it) => ({ id: (it as Item & { id?: string }).id ?? it.reuse, kind: it.meta.kind, watch: it.meta.watchId, scene: it.meta.scene, type: it.meta.missType, ai: it.meta.aiCodes, staff: it.meta.staffCodes, writer: it.meta.writer, reused: !!it.reuse, tags: it.spec.tags, ...(it.meta.staffOnlyAix ? { staffOnlyAix: true } : {}), ...(it.meta.burstMoved ? { burstMoved: true } : {}), ...(it.meta.ownerKb ? { ownerAccept: it.meta.ownerAccept, ownerKb: it.meta.ownerKb } : {}), ...(it.meta.fixed ? { fixed: it.meta.fixed } : {}) })).filter((x): x is typeof x & { id: string } => !!x.id);
+  const table = items.filter((it) => !(it as Item & { dropped?: boolean }).dropped).map((it) => ({ id: (it as Item & { id?: string }).id ?? it.reuse, kind: it.meta.kind, watch: it.meta.watchId, scene: it.meta.scene, type: it.meta.missType, ai: it.meta.aiCodes, staff: it.meta.staffCodes, writer: it.meta.writer, reused: !!it.reuse, tags: it.spec.tags, ...(it.meta.staffOnlyAix ? { staffOnlyAix: true } : {}), ...(it.meta.burstMoved ? { burstMoved: true } : {}), ...(it.meta.ownerKb ? { ownerAccept: it.meta.ownerAccept, ownerKb: it.meta.ownerKb, ...(it.meta.ownerPair ? { ownerPair: it.meta.ownerPair } : {}) } : {}), ...(it.meta.fixed ? { fixed: it.meta.fixed } : {}) })).filter((x): x is typeof x & { id: string } => !!x.id);
   // この作りが前にこの窓で作った問題のうち、今の決まりで表から外れた物は spec・problems から除く（id は控えに残る＝使い直さない）
   const keepIds = new Set(table.map((x) => x.id));
   const winTags = new Set([tableTag("miss", windowKey), tableTag("guard", windowKey)]);
@@ -185,6 +186,8 @@ async function main() {
     probs.splice(0, probs.length, ...probs.filter((p) => !rm.has(String((p as unknown as { id?: string }).id ?? ""))));
     console.log(`  表から外れた前の問題を除いた: ${removed.join(",")}`);
   }
+  // 2026-12-24 W2（#1622）: 表は自動で作る（正解はスタッフの実際の一手）＝試す決めの欄の門は通さない。欄の無い新しい問題の数だけ出す（付けは scripts/exam-problem-decisions.ts --apply・費用0）
+  if (added.length) console.log(`  試す決めの欄の無い新しい問題 ${added.length}（表は門を通さない・付けは scripts/exam-problem-decisions.ts --apply）`);
   if (updated.length) console.log(`  前に作った問題の正解・札を今の決まりに揃えた: ${updated.join(",")}`);
   writeFileSync(SPEC_FILE, JSON.stringify(spec, null, 1));
   try { writeLedger(examCacheRoot(), withSpec(ensureLedger(examCacheRoot(), process.cwd(), spec), spec)); } catch { /* 控えを書けなくても足す */ }

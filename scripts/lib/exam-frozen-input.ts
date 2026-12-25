@@ -101,9 +101,13 @@ export function keyedKey(url: string, method: string, body: string, excludeIds: 
  *   上の問題 id の鍵は body を伏せない＝p_exclude_pc（借りたレーンの条件の行 id）が鍵に入り、同じ問題でもレーンごとに別の鍵になっていた
  *   （probe は q097 を YUMA4・本番の前は YUMA2 で解く→probe の後の解き直しで書いた控えに当たらない。手元で控えの名前を逆算して確かめた: q097 は YUMA2/YUMA4 の2つ・q150 は 3つ）。
  *   EXAM_KEYED_LANE_FREE=on（既定 off）: 問題の鍵でも伏せる（レーンに依らない鍵）。今までの控え（レーンごとの鍵）は候補の後ろに並べて読む（作り直さない）
+ * 2026-12-25 作業員W2（台帳 #1698 ②・KB c0d680dc・統括役 12/25 03時の頼みの私の要約: 近い番の鍵はレーンに依らない形を既定に・解きも読みも今までのレーンごとの名前を読めること）:
+ *   rt-main-1224 をやり直す時、問題は空いたレーンが取るので、前と別のレーンに乗った問題は前の控えに当たらなかった（統括役が頼みごとにもう片方のレーン YUMA2⇔YUMA3 の頼みを 75本足して救った）。
+ *   → 既定 on（止める EXAM_KEYED_LANE_FREE=off）。読みは候補 [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…] の順＝今までのレーンごとの控えも当たる（捨てない）。
+ *   頼みの名前は先頭（レーンに依らない鍵）＝解き（exam-near-resolve）は頼みの名前のまま控えを書く＝次はどのレーンでも当たる。今までの名前の頼みはその名前で解く＝候補で読める
  */
 export function keyedLaneFreeOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() === "on";
+  return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() !== "off";
 }
 /** 読む鍵の候補（純関数）: [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…]。頼みのファイル名は先頭（問題が無い時は今まで通りの1つ） */
 export function keyedKeyCandidates(url: string, method: string, body: string, excludeIds: readonly string[], hint?: string | null): string[] {

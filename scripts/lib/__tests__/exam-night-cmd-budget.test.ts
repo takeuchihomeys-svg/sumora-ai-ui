@@ -88,7 +88,7 @@ t("実際の比（EXAM_GATE_ACTUAL_RATIO）は cmd の見込みに掛けない",
 
 // ─── 係のつなぎ（exam-conductor.ts の文）: 数えに入れる所と、積む時に関所を通す所 ───
 const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
-t("係の数えは nightJobOf を通す（cmd を落とさない）", () => { assert.ok(src.includes("const nj = nightJobOf({ ...j, createdAt: createdAtIso(j.createdAt as unknown) }, st, res.usd ?? null, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP, cmdOn });")); assert.ok(src.includes('j.runner !== "brain-exam" && j.runner !== "cmd")) continue;')); });
+t("係の数えは nightJobOf を通す（cmd を落とさない）", () => { assert.ok(src.includes("const nj = nightJobOf({ ...j, createdAt: createdAtIso(j.createdAt as unknown) }, st, realRes, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP, cmdOn });")); /* 12/25 W2: main の #1680（済んだ依頼の費用から OpenAI の余りの分を引く realPartUsd）と合わせた形＝cmd も brain-exam も同じ実の払いで数える */ assert.ok(src.includes("const realRes = done ? realPartUsd(res.usd, res.usdOpenai) : null;")); assert.ok(src.includes('j.runner !== "brain-exam" && j.runner !== "cmd")) continue;')); });
 t("cmd を積む時に上限の断りと晩の上限の関所を通す", () => {
   const i = src.indexOf('} else if (arg("runner") === "cmd") {'), k = src.indexOf("const spec = readJson<Array<{ id: string; type: string }>>", i);
   const body = src.slice(i, k);

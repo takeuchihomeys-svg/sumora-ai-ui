@@ -13,20 +13,33 @@
 //   scripts/realmiss-table-run.ts --group=on [--label=rt-on-MMDD] [--main=rt-main-MMDD] [--half=ab] …   （main の結果があれば終わりに比べる）
 //   scripts/realmiss-table-run.ts --compare --main=<label> --on=<label>
 //   scripts/realmiss-table-run.ts --bisect=<on の label> [--levels=9]   悪くなった問題だけで候補を半分ずつ on（他の半分は =off）・1つまで降りる
-//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [組み方の引数] [--follow-main]   今夜の係への積み方（exam-conductor --add の2行・頭に組み方）を出す（既定は積む時の版で2つの組を流す）
+//   scripts/realmiss-table-run.ts --add-lines [--cwd=<作業ツリー>] [組み方の引数] [--follow-main] [--owner=W2]   今夜の係への積み方（exam-conductor --add の2行・頭に組み方）を出す（既定は積む時の版で2つの組を流す）
+//   scripts/realmiss-table-run.ts --auto-gate --json=<file> [--owner=係] [--concurrency=2] [組み方の引数]   係が毎晩自分で積む前の関所（#1707・費用0・LLM なし）。今夜の候補と組み方を書き、
+//     測れない問題（審査の事情の網・材料が欠ける見込み）を brain-exam の積む前の関所と同じ関数（exam-net-gate.decideNetGate）で数えて --json= に1つ。終わりの番号 0＝積む・3＝積まない・1＝読めない
 // 2026-12-23 夕 W2（統括役の頼み「1晩の上限 $10・上限は上げない」）: 組み方は scripts/lib/realmiss-plan.ts（段は問題ごと・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）。
 //   組の中は3回の brain-exam（label-m／-a／-g）を順に流し、回ごとに「この組の上限−使った額」を EXAM_MAX_USD に渡す（brain-exam の --only は spec の順に絞るだけ＝1回では順を守れない）
 import { createClient } from "@supabase/supabase-js";
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { snapshotDay } from "./lib/exam-frozen-input";
+import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, pendingByName, prepLabelOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
+import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
-import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
+import { decideNetGate, materialNetHits, mergeNetStops, netStopRecsOf, readNetStops, NET_STOPS_FILE, type NetProblem } from "./lib/exam-net-gate";
+import { parseNullRows, type NullRow } from "./lib/exam-null-watch";
+import { maskProblemScreening } from "./lib/exam-screening-mask";
+import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/exam-openai-spare";
+import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
+import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
+import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
+import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -278,11 +291,119 @@ function spentOf(label: string): number | null {
   return (Number(c.total?.realUsd) || 0) + (Number(c.judge?.usd) || 0);
 }
 type PartKey = "m" | "a" | "g" | "x";
-type PartRun = { key: PartKey; label: string; ids: string[]; draftIds: string[]; exit: number | null; spentUsd: number | null; estUsd: number; capUsd: number | null; skipped?: string };
-type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null };
+type PartRun = { key: PartKey; label: string; ids: string[]; draftIds: string[]; exit: number | null; spentUsd: number | null; estUsd: number; capUsd: number | null; skipped?: string; /** 2026-12-24 W2（#1669）: 全部の問題に結果の行がある */ completed?: boolean };
+type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回が完走（終わりの番号 1 がテストの歯止めだけ） */ completed?: boolean; /** 2026-12-24 W2（#1669 ②）: 写しの日（main と全部 on で揃える） */ snapDay?: string; /** 2026-12-25 W2（#1698）: 近い番の頼みの下ごしらえ */ prep?: PrepNote; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの名簿 */ spare?: SpareNote };
+/** 2026-12-25 W2（#1698）: 下ごしらえの控え（env ごとの回・解き・解いた後に残った頼み）。朝の1行（realmiss-uncomparable.json）にも出す */
+/** 2026-12-25 W2（#1680 ③）: OpenAI の余りの送り先の名簿（問題ごと・main の組の頭で1回決め、全部 on の組は main の控えの名簿をそのまま使う） */
+type SpareNote = { ids: string[]; skipped: string[]; netN: number; estCalls: number; maxCalls: number; groups: number; line: string; gate: string | null; at: string; from: "main" | "main の控え" | "無し" };
+type PrepNote = { day: string; mode: string; total: number; unran: number; run: boolean; sides: Array<{ side: NearPrepSide; label: string; asked: number; secs: number; code: number | null; timedOut: boolean } & PrepOutcome>; resolve?: string; leftover?: Record<string, number>; stopped?: string };
 const noteFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss.json`);
 const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-compare.json`);
 const PART_NAME: Record<PartKey, string> = { m: "外れ", a: "足した問題", g: "守り", x: "選んだ問題" };
+
+/** 2026-12-25 W2（#1698 ③）: 表の控え（results/*.realmiss.json）を全部（数えに要る所だけ） */
+function readTableNotes(): TableNoteLite[] {
+  try { return readdirSync(RESULTS_DIR).filter((f) => f.endsWith(".realmiss.json")).map((f) => readJson<TableNoteLite>(join(RESULTS_DIR, f))).filter((x): x is TableNoteLite => !!x); } catch { return []; }
+}
+/** 漏れの番人が立っているか（係と同じ置き場・EXAM_NEAR_LEAK_GUARD=off で越える） */
+const leakStopped = () => existsSync(join(examCacheRoot(), "exam-queue", LEAK_STOP_FILE)) && String(process.env.EXAM_NEAR_LEAK_GUARD ?? "").trim().toLowerCase() !== "off";
+/** 2026-12-25 W2（#1698 ①）: 鍵が要る読みの頼みを今解く（係の nearResolveHook と同じ決め・同じ台本・同じ鍵のある env） */
+function resolveNearNow(): string {
+  const snap = join(examCacheRoot(), "db-snapshot");
+  const cfgEnv = readJson<{ nearResolveEnv?: string }>(join(examCacheRoot(), "exam-queue", "config.json"))?.nearResolveEnv ?? null;
+  const d = decideNearResolve({ job: { runner: "brain-exam" }, counts: pendingCounts(snap), configEnv: cfgEnv, env: process.env, envExists: (p) => existsSync(p) });
+  if (!d.run) return `解かない（${d.why}）`;
+  const t0 = Date.now();
+  // shell: true は引数を空白でつなぐ＝パスの空白（竹内 悠馬）を引用符で包む（係と同じ）
+  const r = spawnSync("npx", ["tsx", `"--env-file=${d.envPath}"`, "scripts/exam-near-resolve.ts"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000, env: process.env });
+  const out = String(r.stdout ?? "");
+  const errTail = r.status !== 0 ? (String(r.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] ?? "").slice(0, 160) : "";
+  const last = out.trim().split(/\r?\n/).filter((l) => l.startsWith("鍵が要る読みの控え")).pop() ?? `終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}${errTail ? `・${errTail}` : ""}`;
+  return `頼み ${d.total}・日 ${d.days.join(",")}・${Math.round((Date.now() - t0) / 1000)}秒: ${last.slice(0, 200)}`;
+}
+/** 下ごしらえの1回を流す（長さの上限・係の止めるファイルは「次の問題の前で止める」ファイルに移す＝片付けはいつも通り） */
+async function spawnPrep(argv: string[], env: NodeJS.ProcessEnv, capMs: number): Promise<{ code: number | null; timedOut: boolean; outerStop: boolean }> {
+  const stopFile = join(tmpdir(), `near-prep-stop-${process.pid}-${Date.now()}`);
+  const outer = String(env.EXAM_STOP_FILE ?? "").trim();
+  const t0 = Date.now();
+  let timedOut = false, outerStop = false;
+  const tick = setInterval(() => {
+    try {
+      if (existsSync(stopFile)) return;
+      if (outer && existsSync(outer)) { outerStop = true; writeFileSync(stopFile, "outer"); return; }
+      if (Date.now() - t0 > capMs) { timedOut = true; writeFileSync(stopFile, "cap"); }
+    } catch { /* 次の拍で */ }
+  }, 15_000);
+  try { return { code: await spawnTsx(argv, nearPrepEnv(env, { stopFile }) as NodeJS.ProcessEnv), timedOut, outerStop }; }
+  finally { clearInterval(tick); try { unlinkSync(stopFile); } catch { /* 作っていない */ } }
+}
+/**
+ * 2026-12-25 作業員W2（#1698 ①・KB c0d680dc）: 近い番の頼みの下ごしらえ。env ごとに LLM を呼ばない回（brain-exam・probe・録らない）で、その日に流れていない問題を流して頼みを作り、
+ *   結果のファイルを results/near-prep/ へ移し（results/*.jsonl を全部読む監査に stub の答えを混ぜない）、最後に1回解く。
+ *   main の組は main の env → 全部 on の env（全部 on の候補が足す読みもある・2つの組と同じ groupEnv）。全部 on の組（main の後でも流れていない問題がある時だけ）は自分の env。
+ *   漏れの番人が立ったら組を止める（係と同じ）。返り: 止めた訳（無ければ null）
+ */
+async function runNearPrep(o: { group: "main" | "on"; label: string; cand: CandFile; childEnv: NodeJS.ProcessEnv; snapDay: string; snapRoot: string; unran: string[]; sides: NearPrepSide[]; draftIds: ReadonlySet<string>; prep: PrepNote; save: () => void }): Promise<string | null> {
+  o.prep.run = true;
+  const envOf = (side: NearPrepSide): NodeJS.ProcessEnv => {
+    if (side === o.group) return { ...o.childEnv };
+    const g = groupEnv({ group: side, set: o.cand });
+    const env: NodeJS.ProcessEnv = { ...process.env, ...g.env };
+    pinStageEnv(env as Record<string, string | undefined>, g.on, g.off);
+    env.EXAM_DB_SNAPSHOT_DAY = o.snapDay;
+    return env;
+  };
+  for (const side of o.sides) {
+    const label = prepLabelOf(o.label, side);
+    const t0 = Date.now();
+    const r = await spawnPrep(nearPrepArgv({ label, ids: o.unran, draftIds: o.unran.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env) * 60_000);
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const out = readPrepOutcome(RESULTS_DIR, label);
+    const mv = movePrepResults(RESULTS_DIR, label, { keepCost: (out.realUsd ?? 0) > 0 });
+    console.log(`  ${prepSideLine(side, out, { secs, code: r.code, timedOut: r.timedOut, asked: o.unran.length })}${mv.moved.length ? `・結果のファイル ${mv.moved.length}本を results/near-prep/ へ` : ""}${mv.kept.length ? `・results に残した ${mv.kept.join(",")}` : ""}`);
+    o.prep.sides.push({ side, label, asked: o.unran.length, secs, code: r.code, timedOut: r.timedOut, ...out });
+    o.save();
+    if (r.outerStop) { o.prep.stopped = "止めるファイル"; o.save(); return "係の止めるファイル（EXAM_STOP_FILE）"; }
+  }
+  o.prep.resolve = resolveNearNow();
+  o.prep.leftover = pendingByName(o.snapRoot, o.snapDay);
+  console.log(`  下ごしらえの後の解き: ${o.prep.resolve}・解いた後に残った頼み（この日）: ${countsText(o.prep.leftover)}`);
+  o.save();
+  if (leakStopped()) { o.prep.stopped = "漏れの番人"; o.save(); return `漏れの番人（exam-cache/exam-queue/${LEAK_STOP_FILE} を確かめて消す・係と同じ・EXAM_NEAR_LEAK_GUARD=off で越える）`; }
+  return null;
+}
+
+/**
+ * 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先の名簿。main の組＝関所（exam-openai-spare-read.runExamSpareGate・DB は使用額の集計だけ）→ 網に当たる問題（積む前の関所と同じ
+ *   materialNetHits＝場面の文・条件の欄〈伏せの表の後〉・前の回の網の止まり）を組み方の順に → assignSpareProblems（2組分）。全部 on の組＝main の控えの名簿（無ければ空＝main と同じく回さない）。
+ *   EXAM_OPENAI_SPARE が on でなければ null（子に名簿を渡さない＝今まで通り）
+ */
+async function spareAssignFor(o: { group: "main" | "on"; ids: string[]; repsOf: (id: string) => number; draftIds: ReadonlySet<string>; childEnv: NodeJS.ProcessEnv; mainNote: RunNote | null; label: string; dry: boolean }): Promise<SpareNote | null> {
+  const env = o.childEnv as Record<string, string | undefined>;
+  if (!examSpareOn(env)) return null;
+  const at = new Date().toISOString();
+  const none = (line: string): SpareNote => ({ ids: [], skipped: [], netN: 0, estCalls: 0, maxCalls: 0, groups: 2, line, gate: null, at, from: "無し" });
+  if (o.group === "on") {
+    if (!o.mainNote) return o.dry ? null : none("OpenAI の余り（問題ごとの送り先）: main の組の控えが読めない＝全部 on の組も OpenAI に回さない（網に当たれば止まる）");
+    const m = o.mainNote.spare;
+    if (!m) return none(`OpenAI の余り（問題ごとの送り先）: main の組（${o.mainNote.label}）は名簿なしで流れた＝全部 on の組も OpenAI に回さない（main と同じ）`);
+    const list = m.ids.length ? `（${m.ids.slice(0, 12).join(",")}${m.ids.length > 12 ? ` ほか ${m.ids.length - 12}` : ""}）` : "";
+    return { ...m, at, from: "main の控え", line: `OpenAI の余り（問題ごとに決まった送り先・main の組 ${o.mainNote.label} と同じ名簿）: ${m.ids.length}問${list}・関所は main の組の頭で1回（回数 ${m.maxCalls}・2組分の見込み ${m.estCalls}）` };
+  }
+  let maxCalls = 0, gate: string;
+  if (spareModeOf(env) === "off") { maxCalls = Math.max(0, Math.floor(Number(env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "0")) || 0); gate = `関所なし（EXAM_OPENAI_SPARE_GATE=off・人が書いた回数 ${maxCalls}）`; }
+  else if (o.dry) gate = "（--dry: 関所の使用額を読まない＝回数 0 で数える）";
+  else {
+    const sb = sbClient();
+    if (!sb) gate = "関所を読めない（DB の env が無い）＝回数 0";
+    else { const { runExamSpareGate } = await import("./lib/exam-openai-spare-read"); const g = await runExamSpareGate(sb as never, env, Date.now(), o.label); gate = g.line; maxCalls = g.apply ? g.maxCalls : 0; }
+  }
+  const np = readNetProblems(new Set(o.ids));
+  const hit = new Set(materialNetHits(np.probs, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }).map((h) => h.id));
+  const a = assignSpareProblems({ netIds: o.ids.filter((id) => hit.has(id)), repsOf: o.repsOf, draftIds: o.draftIds, maxCalls, groups: 2 });
+  return { ids: a.ids, skipped: a.skipped, netN: a.netN, estCalls: a.estCalls, maxCalls: a.maxCalls, groups: a.groups, gate, at, from: "main",
+    line: `${a.line}${np.error ? `（⚠ problems.json を読めない: ${np.error.slice(0, 80)}＝網を数えられない）` : ""}\n  関所: ${gate}` };
+}
 
 async function runGroup(o: { group: "main" | "on"; label: string; root?: string; half?: string; parts: Array<{ key: PartKey; ids: string[] }>; draftIds: ReadonlySet<string>; repsOf: Readonly<Record<string, number>>; capUsd: number; mainLabel: string | null; cand: CandFile; candPath: string; planPath: string | null }): Promise<number | null> {
   // 2026-12-24 W1: 前の晩の候補のファイルを読み直す時も、試験の道具が組に入っていたら止める（rt-main-1223 で main だけブレインが null になった形）
@@ -305,11 +426,38 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   if (o.cand.table) console.log(`  段の表: yuma ${o.cand.table.yuma.length}・pct ${o.cand.table.pct.length}（全部 on の候補に ${o.cand.table.inOn.length}・外した ${o.cand.table.excluded.length}${o.cand.table.excluded.length ? `＝${o.cand.table.excluded.map((x) => `${x.sw}（${x.cls}）`).join("・")}` : ""}）`);
   console.log(`  見込み $${estOf(ids).toFixed(2)}（exam-brain.UNIT_USD: ブレイン $${PLAN_UNIT.brain.toFixed(3)}・下書き $${PLAN_UNIT.draft.toFixed(3)}）・この組の上限 $${groupCap.toFixed(2)}（回ごとに残りを EXAM_MAX_USD に渡す）${o.planPath ? `・組み方 ${o.planPath}` : ""}`);
   if (o.half && on.length <= 12) console.log(`  on の名前: ${on.join(",")}`);
-  const note: RunNote = { label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)) };
+  // 2026-12-24 作業員W2（#1669 ②・積む前の関所）: 全部 on の組は main の組が終わって結果がある時だけ流す（main が材料の関所で止まった・落ちた晩に on だけ約 $4.5 を使わない）
+  let mainNote: RunNote | null = null;
+  if (o.group === "on" && o.mainLabel && !flag("dry")) {
+    const w = await mainGroupReady(o.mainLabel);
+    if (!w.ok) { console.log(`  全部 on の組（${o.label}）: 流さない（$0・${w.why}）`); return 3; }
+    mainNote = w.note;
+  }
+  // 写しの日を main と全部 on で揃える（写しの日は JST 4:00 で区切る＝main が 4:00 前・on が 4:00 後だと on は鍵が要る読みの控えが全部無い日を読む）
+  const snapDay = (childEnv.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || mainNote?.snapDay || (mainNote?.at ? snapshotDay(Date.parse(mainNote.at)) : snapshotDay(Date.now()));
+  childEnv.EXAM_DB_SNAPSHOT_DAY = snapDay;
+  console.log(`  写しの日: ${snapDay}（${o.group === "on" ? "main の組と同じ" : "全部 on の組もこの日を読む"}）`);
+  // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+  //   OpenAI の余りの送り先の名簿は main の組の頭で1回決め（余りの関所＋網に当たる問題を組み方の順に・2組分の見込み）、全部 on の組は main の控えの名簿をそのまま使う。
+  //   子（brain-exam）は名簿の問題の回の全部の呼び出しを OpenAI の余りで答える（app/lib/exam-spare-problem.ts）。EXAM_OPENAI_SPARE=on の時だけ（既定 off＝網に当たれば両方で止まる）
+  const spare = await spareAssignFor({ group: o.group, ids, repsOf: repOf, draftIds: o.draftIds, childEnv, mainNote, label: o.label, dry: flag("dry") });
+  if (spare) { childEnv[SPARE_PROBLEMS_ENV] = spareProblemsEnvValue(spare.ids); console.log(`  ${spare.line}`); }
+  // 2026-12-25 作業員W2（#1698 ①③・KB c0d680dc）: 表の問題のうち、この写しの日に一度も流れていない問題を数える（印 near-ran ＋表の控え）。
+  //   多ければ（EXAM_NEAR_PREP_MIN 問以上）main と全部 on の回の前に LLM を呼ばない回で頼みを作って解く（scripts/lib/exam-near-prep.ts）。--dry でも数えて出す
+  const snapRoot = join(examCacheRoot(), "db-snapshot");
+  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: o.group, env: process.env });
+  console.log(`  ${prepD.line}`);
+  const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)), ...(spare ? { spare } : {}) };
+  const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [] };
+  note.prep = prepNote; // 同じ物（runNearPrep が足した分も控えに書かれる）
   mkdirSync(RESULTS_DIR, { recursive: true });
   const save = (extra: Partial<RunNote> = {}) => writeFileSync(noteFile(o.label), JSON.stringify({ ...note, ...extra }, null, 1));
   save();
   if (flag("dry")) { console.log("  （--dry: 流さない）"); return 0; }
+  if (prepD.run) {
+    const stop = await runNearPrep({ group: o.group, label: o.label, cand: o.cand, childEnv, snapDay, snapRoot, unran: prepD.unran, sides: prepD.sides, draftIds: o.draftIds, prep: prepNote, save });
+    if (stop) { save({ endedAt: new Date().toISOString(), exit: 5, completed: false }); console.log(`  この組は流さない（${stop}）`); return 5; }
+  }
   let spent = 0, worst: number | null = 0;
   for (const p of o.parts) {
     if (!p.ids.length) continue;
@@ -328,13 +476,58 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
     const got = spentOf(sub);
     spent += got ?? est;
     run.exit = code; run.spentUsd = got;
+    // 2026-12-24 作業員W2（#1669）: 終わりの番号 1 は「テストの歯止めで止めた呼び出しがあった」でも出る（llm-test-harness）＝結果の行が全部の問題にあれば完走
+    run.completed = partCompleted(sub, p.ids);
     note.parts.push(run); save();
     console.log(`  ${PART_NAME[p.key]} の終わり: ${code}・使った額 ${got == null ? `読めない（見込み $${est.toFixed(2)} で数える）` : `$${got.toFixed(3)}`}・この組の合計 $${spent.toFixed(3)}`);
     if (code !== 0 && worst === 0) worst = code;
+    if (code !== 0 && run.completed) console.log(`  ${PART_NAME[p.key]}: 完走（終わりの番号 ${code}＝テストの歯止めで止めた呼び出しあり・全部の問題に結果の行がある＝比べに使う・止まった回は失敗として数えない）`);
   }
   // 終わった印（比べる側が「main がまだ途中」「途中で止まった」を見分ける・groupMismatchNotes）
-  save({ endedAt: new Date().toISOString(), exit: worst });
-  return worst;
+  const ran = note.parts.filter((x) => !x.skipped);
+  const completed = ran.length > 0 && ran.length === note.parts.length && ran.every((x) => x.completed);
+  save({ endedAt: new Date().toISOString(), exit: worst, completed });
+  // 完走した組は 0 を返す（係の「失敗あり」にしない・各回の番号は控えの parts に残る）
+  return completed ? 0 : worst;
+}
+/**
+ * 2026-12-24 W2（#1669 ②）: main の組が終わって結果があるか。控えが無い＝流れていない（止める）・終わりの印が無い＝途中（流す役が2本の時）→ 終わるまで待つ
+ *   （REALMISS_MAIN_WAIT_MIN 既定 300分）。控えが REALMISS_MAIN_STALE_MIN（既定 180分）書かれていなければ落ちたとみて止める（回の境目ごとに書く）
+ */
+async function mainGroupReady(mainLabel: string): Promise<{ ok: true; note: RunNote } | { ok: false; why: string }> {
+  const maxMin = Math.max(0, Number(process.env.REALMISS_MAIN_WAIT_MIN ?? "300") || 0);
+  const staleMin = Math.max(1, Number(process.env.REALMISS_MAIN_STALE_MIN ?? "180") || 180);
+  const t0 = Date.now();
+  let noted = false;
+  for (;;) {
+    const f = noteFile(mainLabel);
+    const n = readJson<RunNote>(f);
+    if (!n) return { ok: false, why: `main の組 ${mainLabel} の控え（${f}）が無い＝main が流れていない（材料の関所で止まった・積まれていない）` };
+    if (n.endedAt) return readResults(mainLabel).length ? { ok: true, note: n } : { ok: false, why: `main の組 ${mainLabel} の結果の行が0＝比べられない` };
+    let ageMin = 0;
+    try { ageMin = (Date.now() - statSync(f).mtimeMs) / 60_000; } catch { /* 読めない時は待つ */ }
+    if (ageMin >= staleMin) return { ok: false, why: `main の組 ${mainLabel} に終わりの印が無く、控えが ${Math.round(ageMin)}分 書かれていない＝落ちたとみる` };
+    if ((Date.now() - t0) / 60_000 >= maxMin) return { ok: false, why: `main の組 ${mainLabel} が ${maxMin}分待っても終わらない` };
+    if (!noted) { noted = true; console.log(`  main の組 ${mainLabel} がまだ途中＝終わるまで待つ（最大 ${maxMin}分・控えが ${staleMin}分書かれなければ落ちたとみる）`); }
+    await new Promise((r) => setTimeout(r, 60_000));
+  }
+}
+/** 2026-12-24 W2（#1669）: 回の全部の問題に結果の行があるか（brain-exam は失敗の問題も error 付きで1行残す・途中で落ちた回は行が足りない） */
+function partCompleted(label: string, ids: readonly string[]): boolean {
+  const f = join(RESULTS_DIR, `${label}.jsonl`);
+  if (!ids.length || !existsSync(f)) return false;
+  const got = new Set<string>();
+  for (const l of readFileSync(f, "utf8").split(/\r?\n/)) { if (!l.trim()) continue; try { const r = JSON.parse(l) as { id?: string }; if (r.id) got.add(r.id); } catch { /* 途中の行 */ } }
+  return ids.every((id) => got.has(id));
+}
+/** 2026-12-24 W2（#1669）: 組（label と回ごとの label-m/-a/-g/-x）で鍵が要る読みが欠けた問題（brain-exam の <label>.matmiss.json・無ければ空） */
+function readMatMiss(label: string): Set<string> {
+  const out = new Set<string>();
+  for (const lb of [label, ...(["m", "a", "g", "x"] as const).map((k) => `${label}-${k}`)]) {
+    const j = readJson<{ byProblem?: Record<string, number> }>(join(RESULTS_DIR, `${lb}.matmiss.json`));
+    for (const [id, n] of Object.entries(j?.byProblem ?? {})) if (id !== "?" && n > 0) out.add(id);
+  }
+  return out;
 }
 /** 結果（組の label と回ごとの label-m/-a/-g/-x を合わせる） */
 function readResults(label: string): ExamRowLite[] {
@@ -346,7 +539,34 @@ function readResults(label: string): ExamRowLite[] {
   }
   return out;
 }
-function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null) {
+/** 2026-12-25 W2（#1698 ⑤）: 組（label と回ごとの label-m/-a/-g/-x）の鍵が要る読みの欠けの回（名前ごと・<label>.matmiss.json の keyed） */
+function readMatMissKeyed(label: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const lb of [label, ...(["m", "a", "g", "x"] as const).map((k) => `${label}-${k}`)]) {
+    const j = readJson<{ keyed?: Record<string, number> }>(join(RESULTS_DIR, `${lb}.matmiss.json`));
+    for (const [k, n] of Object.entries(j?.keyed ?? {})) if (n > 0) out[k] = (out[k] ?? 0) + n;
+  }
+  return out;
+}
+/**
+ * 2026-12-25 作業員W2（#1669 ②）: 組の口（<label>.out.log・無ければ回ごとの label-m/-a/-g/-x）の行を exam-null-watch.parseNullRows で読む（網の止まり・区分だけ・語と本文は残さない）。
+ *   係は組ごとに1つの口に書く（回ごとの口は無い）＝組の口があればそれだけ読む（重ねて数えない）
+ */
+function readNullGroups(label: string): Array<{ label: string; rows: NullRow[] }> {
+  const read = (lb: string) => { const f = join(RESULTS_DIR, `${lb}.out.log`); if (!existsSync(f)) return null; try { return { label: lb, rows: parseNullRows(readFileSync(f, "utf8")) }; } catch { return null; } };
+  const whole = read(label);
+  if (whole) return [whole];
+  return (["m", "a", "g", "x"] as const).map((k) => read(`${label}-${k}`)).filter((x): x is { label: string; rows: NullRow[] } => !!x);
+}
+const netStopIdsOf = (gs: ReadonlyArray<{ rows: ReadonlyArray<NullRow> }>) => new Set(gs.flatMap((g) => g.rows.filter((r) => r.screenStop).map((r) => r.id)));
+/** 手元の problems.json から問題を読み、伏せの表を当てる（網の数え用・無い問題は数に出す）。係の関所と網の止まりの控えが同じ読み方をする */
+function readNetProblems(ids: ReadonlySet<string>): { probs: NetProblem[]; error: string | null } {
+  try {
+    const all = JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as Array<NetProblem & { id: string }>;
+    return { probs: all.filter((p) => ids.has(p.id)).map((p) => maskProblemScreening(p)), error: null };
+  } catch (e) { return { probs: [], error: e instanceof Error ? e.message : String(e) }; }
+}
+function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null, opts: { morning?: boolean } = {}) {
   const main = readResults(mainLabel), on = readResults(onLabel);
   if (!main.length || !on.length) { console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`); return null; }
   const mn = readJson<RunNote>(noteFile(mainLabel)), on2 = readJson<RunNote>(noteFile(onLabel));
@@ -355,11 +575,50 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   const table = [...tableRows(), ...addedRows()].filter((t) => (!only || only.has(t.id)) && (!ran.size || ran.has(t.id)));
   const mm = groupMismatchNotes(mn, on2);
   for (const l of mm.notes) console.log(l);
-  const rep = compareGroups({ table, specs: specMap(), main, on });
+  // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りで測った問題（main と全部 on で同じ送り先＝その問題の全部の呼び出しを OpenAI）
+  const spareIds = mn?.spare?.ids ?? [];
+  if (mn?.spare) console.log(`  OpenAI の余りで測った問題（main と全部 on で同じ送り先）: ${spareIds.length}${spareIds.length ? `（${spareIds.slice(0, 20).join(",")}${spareIds.length > 20 ? " ほか" : ""}）` : ""}${mn.spare.skipped.length ? `・回数の外 ${mn.spare.skipped.length}（両方で網に当たれば止まる）` : ""}`);
+  const nullMain = readNullGroups(mainLabel), nullOn = readNullGroups(onLabel);
+  const rep = compareGroups({ table, specs: specMap(), main, on, matMiss: { main: readMatMiss(mainLabel), on: readMatMiss(onLabel) }, netStop: { main: netStopIdsOf(nullMain), on: netStopIdsOf(nullOn) } });
   for (const l of reportLines(rep, { main: mainLabel, on: onLabel })) console.log(l);
+  // 2026-12-25 作業員W2（#1669 ②）: 網の止まりの控え（exam-cache/${NET_STOPS_FILE}）を両方の組の口から書く＝次の晩の積む前の関所（brain-exam・係）が DB の文で止まる問題を前の回の止まりで数える。
+  //   今の材料の欄（場面の文・条件の欄・伏せた後）で当たる問題は field 付き＝前の回の止まりでは数えない（伏せの表に足せば外れる）。表の全部を比べた時だけ。
+  //   欄の印は今の版の伏せの表で付ける＝2つの組が今の版で流れた時だけ書く（版が違う口を後から比べ直すと、新しく伏せた問題の止まりを DB の文と取り違える）
+  const curHead = head();
+  const sameHead = !!mn?.head && !!on2?.head && mn.head === curHead && on2.head === curHead;
+  if (opts.morning && !sameHead) console.log(`  網の止まりの控えは書かない（組の版 main ${mn?.head ?? "?"}・全部 on ${on2?.head ?? "?"}・今の版 ${curHead}＝伏せの表が違うかもしれない）`);
+  if (opts.morning && sameHead) {
+    try {
+      const np = readNetProblems(new Set(table.map((t) => t.id)));
+      const fieldIds = new Set(materialNetHits(np.probs).map((h) => h.id));
+      const nowIso = new Date().toISOString();
+      const recs = netStopRecsOf([...nullMain, ...nullOn], fieldIds, nowIso);
+      const file = join(examCacheRoot(), NET_STOPS_FILE);
+      writeFileSync(file, JSON.stringify(mergeNetStops(readNetStops(file), recs, nowIso), null, 1));
+      const stopped = Object.entries(recs).filter(([, r]) => r.net > 0);
+      console.log(`  網の止まりの控え: 止まった ${stopped.length}問（材料の欄で当たる ${stopped.filter(([, r]) => r.field).length}・欄に当たらない＝DB の文 ${stopped.filter(([, r]) => !r.field).length}: ${stopped.filter(([, r]) => !r.field).map(([id]) => id).slice(0, 20).join(",") || "なし"}）→ ${file}${np.error ? `（⚠ problems.json を読めない: ${np.error.slice(0, 80)}＝欄の印は付けない）` : ""}`);
+    } catch (e) { console.log(`  （網の止まりの控えを書けない: ${String(e).slice(0, 120)}）`); }
+  }
   const plan = mn?.plan ? readJson<PlanFile>(mn.plan) : null;
   if (plan?.guards.deferred.length) console.log(`  明晩に回した守り ${plan.guards.deferred.length}（${plan.guards.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}）`);
-  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], ...rep }, null, 1));
+  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
+  // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
+  //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
+  if (opts.morning) {
+    try {
+      const u = uncomparableOf(rep);
+      const keyed = { main: readMatMissKeyed(mainLabel), on: readMatMissKeyed(onLabel) };
+      const morning = uncomparableLine(u, { main: mainLabel, on: onLabel, keyed, prep: mn?.prep ?? null, spare: mn?.spare ? { n: spareIds.length, skipped: mn.spare.skipped.length } : null });
+      console.log(morning);
+      writeFileSync(join(examCacheRoot(), UNCOMPARABLE_FILE), JSON.stringify({ at: new Date().toISOString(), main: mainLabel, on: onLabel, ...u, keyed, prep: mn?.prep ?? null, morning }, null, 1));
+    } catch (e) { console.log(`  （朝の1行を書けない: ${String(e).slice(0, 120)}）`); }
+  }
+  // 2026-12-25 作業員W2（#1704・統括役 12/25 06:52 ①）: スイッチごとの効きの晩の控え（問題ごとの動き × on の側にだけ立った候補の印・exam-cache/switch-effect/<on label>.json）。
+  //   表の全部を比べた時だけ（半分ずつ・--only の一部は書かない）。足し上げと判定は朝の audit-night-results（揺れの元と参考の問題で除く）。書けなくても比べは止めない
+  if (opts.morning) {
+    try { const r = buildNightFromResults(RESULTS_DIR, onLabel); console.log("skip" in r ? `  スイッチごとの効きの晩の控え（#1704）: 作れない（${r.skip}）` : `  スイッチごとの効きの晩の控え（#1704）: ${nightEffectLine(r.ne)} → ${writeNightEffect(examCacheRoot(), r.ne)}`); }
+    catch (e) { console.log(`  （スイッチごとの効きの晩の控えを書けない: ${String(e).slice(0, 120)}）`); }
+  }
   const worse = [...new Set([...rep.guard.worse, ...rep.added.worse, ...rep.all.sureWorse])];
   if (worse.length) console.log(`\n  半分ずつ（1行）: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${onLabel}`);
   return rep;
@@ -401,28 +660,98 @@ async function bisect(onLabel: string, levels: number) {
   console.log(`  続き: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${label}`);
 }
 
+/** 今夜の2組を係に積む exam-conductor --add の引数（--add-lines の表示と係の自動の積み〔--auto-gate〕が同じ物を使う・#1707） */
+function tableAddArgv(o: { cwd: string; owner: string; cap: string; planArgs: string; alsoArg: string; followMain: boolean; env?: string[]; notify?: string }): Array<{ group: "main" | "on"; label: string; argv: string[] }> {
+  const d = mmdd();
+  const base = ["scripts/exam-conductor.ts", "--add", "--runner=cmd", `--owner=${o.owner}`, ...(o.notify ? [`--notify=${o.notify}`] : []), "--night", ...(o.followMain ? ["--follow-main"] : []), `--cwd=${o.cwd}`, `--cap-usd=${o.cap}`, ...(o.env?.length ? [`--env=${o.env.join(",")}`] : [])];
+  return [
+    { group: "main", label: `rt-main-${d}`, argv: [...base, `--label=rt-main-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },
+    { group: "on", label: `rt-on-${d}`, argv: [...base, `--label=rt-on-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },
+  ];
+}
+/** 表示用（--add-lines の今までの形: --cwd と --cmd の値を "" で包む） */
+const showArg = (x: string) => { const m = x.match(/^(--(?:cwd|cmd)=)(.*)$/); return m ? `${m[1]}"${m[2]}"` : x; };
+
+/**
+ * 2026-12-25 作業員W2（台帳 #1707・KB dcf0dfa4 ④・竹内さんの決め 12/23 a42e7458）: 係が毎晩自分で積む前の関所（費用0・LLM なし）。
+ *   ①今夜の候補と組み方を書く（2つの組が同じ物を読む＝人が積む時と同じ）②組の問題の測れない問題を数える＝審査の事情の網（brain-exam の積む前の関所と同じ関数・下の 12/25 の追記・
+ *   伏せの表を当てた後）と材料が欠ける見込み（この写しの日に一度も流れておらず、下ごしらえ #1698 もしない問題）③線は exam-net-gate.decideNetGate と同じ（測れる問題が 0、
+ *   または 10問以上で半分に届かない）。線より下・候補の点検で組が止まる時は積まない（終わりの番号 3）。読めない時は 1。結果は --json= に1つ（係が読む）
+ *   2026-12-25 作業員W2（#1669 ②）: 網の数えは「ブレインが受け取る材料の全部の文」（exam-net-gate.materialNetHits＝場面の文＋条件の欄＋前の回の網の止まり）に替えた。
+ *   brain-exam の積む前の関所も同じ関数（同じ数え）。前の回の止まりの控えは表の比べ（compareAndPrint）が書く
+ */
+async function autoGate(): Promise<number> {
+  const out = arg("json");
+  if (!out) throw new Error("--auto-gate は --json= が要る");
+  const a = planArgs();
+  const d = mmdd();
+  const labels = { main: `rt-main-${d}`, on: `rt-on-${d}` };
+  const write = (j: Record<string, unknown>) => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), key: nightDay(), labels, head: head(), ...j }, null, 1)); };
+  const cand = await loadCandidates();
+  const { plan, path, made } = loadPlan(true);
+  if (made) console.log(`組み方を作った（${path}）`);
+  const ids = [...new Set([...plan.parts.miss, ...plan.parts.added, ...plan.parts.guard])];
+  // 組が流れ始めてすぐ止まる形（runGroup の頭と同じ点検）は積まない
+  try {
+    assertNoExamTools(cand, { examEnvNames: examEnvNamesOf() });
+    if (cand.table?.missingFromDrop?.length) throw new Error(`段の表の yuma・pct の名前が DROP に無い（main で表の段のまま on になる）: ${cand.table.missingFromDrop.join(",")}`);
+    const specs = specMap(); const missing = ids.filter((id) => !specs.has(id));
+    if (missing.length) throw new Error(`spec に無い問題: ${missing.join(",")}`);
+  } catch (e) {
+    const line = `候補の点検で組が止まる（${e instanceof Error ? e.message : String(e)}）＝積まない`;
+    write({ hold: true, line, counts: null, add: null });
+    console.log(line);
+    return REALMISS_GATE_HOLD_CODE;
+  }
+  // 審査の事情の網（伏せの表を当てた後・brain-exam の積む前の関所と同じ関数）。手元の problems.json に無い問題は数えられない（数に出す）
+  const np = readNetProblems(new Set(ids));
+  if (np.error) console.log(`⚠ 手元の problems.json を読めない（${np.error}）＝網は数えない`);
+  const probs = np.probs;
+  const unknown = ids.length - new Set(probs.map((p) => p.id)).size;
+  const hits = materialNetHits(probs, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) });
+  // 材料が欠ける見込み（#1698 と同じ数え・下ごしらえが流れる時は欠けない）
+  const snapDay = (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now());
+  const snapRoot = join(examCacheRoot(), "db-snapshot");
+  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: "main", env: process.env });
+  const materialGap = prepD.run ? [] : prepD.unran;
+  const ng = decideNetGate({ total: ids.length, hits, finalClaude: false, env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", materialGap });
+  const netWhere = { scene: hits.filter((h) => h.where === "scene").length, pc: hits.filter((h) => h.where === "pc").length, history: hits.filter((h) => h.where === "history").length };
+  const counts: RealmissGateCounts = { total: ids.length, net: new Set(hits.map((h) => h.id)).size, material: materialGap.length, measurable: ng.measurable, prepUnran: prepD.unran.length, prepMode: prepD.mode, netWhere };
+  const cap = String(plan.perGroupCapUsd ?? Math.round((a.capUsd / a.groups) * 100) / 100);
+  const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
+  const conc = arg("concurrency", "2").trim();
+  // 知らせ（流し終えた・関所で止めた 等）は統括役へ（owner=係 には exam-queue/config.json の notify が無く、誰にも届かない）
+  const add = tableAddArgv({ cwd: process.cwd(), owner: arg("owner", "係"), notify: arg("notify", "main"), cap, planArgs: plan.args, alsoArg, followMain: false, env: conc ? [`EXAM_CONCURRENCY=${conc}`] : [] });
+  const line = `${ng.line || `測れない問題の関所: ${ids.length}問・測れる ${ng.measurable}`}${unknown ? `・手元の problems.json に無く網を数えられない ${unknown}` : ""}`;
+  for (const l of planLines(plan)) console.log(l);
+  console.log(`  ${prepD.line}`);
+  console.log(`  ${line}`);
+  console.log(ng.hold ? "→ 積まない（測れる問題が線より下）" : `→ 積む: ${add.map((x) => x.label).join("・")}（1組の上限 $${cap}・${plan.args}）`);
+  write({ hold: ng.hold, line, prepLine: prepD.line, counts, unknown, plan: { path, args: plan.args, perGroupCapUsd: cap, ids: ids.length, over: plan.over ?? null }, add: Object.fromEntries(add.map((x) => [x.group, x.argv])) });
+  return ng.hold ? REALMISS_GATE_HOLD_CODE : 0;
+}
+
 async function main() {
   // --list は既定で夜のファイルに書かない（昼に見ても今夜の候補を先に決めない）。--write で書く
   if (flag("list")) { const c = flag("fresh") || flag("write") || !existsSync(candFile()) ? await gatherCandidates(flag("write")) : (readJson<CandFile>(candFile()) as CandFile); printCandidates(c); if (!flag("write")) console.log("\n（--list は今夜の候補のファイルに書かない・--write で書く）"); return; }
   // --plan は今夜の組み方を見せる（--write で今夜の物として書く＝統括役が見てから積む物と夜に流す物を同じにする）
   if (flag("plan")) { const { plan, path, made } = loadPlan(flag("write")); printPlan(plan, path, flag("write") || !made); return; }
-  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds()); return; }
+  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds() }); return; }
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
-    const cwd = arg("cwd", process.cwd()), d = mmdd(), a = planArgs();
+    const a = planArgs();
     const cap = arg("cap-usd", String(Math.round((a.capUsd / a.groups) * 100) / 100));
     const { plan, path } = loadPlan(false);
     // --follow-main は既定で付けない: 付けると係が組ごとに流す前に origin/main へ早送りし、2つの組の間に main が進むと版が違う組を比べる（版の差が直りと悪化に入る）。
     //   積む前に作業ツリーを合わせておけば（git merge --ff-only origin/main）2つの組は同じ版。付けたい時だけ --follow-main（比べは版の違いを ⚠ で出す）
-    const base = `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --runner=cmd --owner=W2 --night${flag("follow-main") ? " --follow-main" : ""} --cwd="${cwd}" --cap-usd=${cap}`;
     const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
     for (const l of planLines(plan)) console.log(`# ${l}`);
     if (alsoArg) console.log(`# 統括役が全部 on の組に足す名前（2つの組に同じ引数）:${alsoArg}`);
     console.log(`# 組み方のファイル: ${path}（先に --plan --write で書いておけば2つの組は同じ組み方を読む・無ければ最初の組が同じ引数で作る）`);
-    console.log(`${base} --label=rt-main-${d} --cmd="scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} ${plan.args}${alsoArg}"`);
-    console.log(`${base} --label=rt-on-${d} --cmd="scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} ${plan.args}${alsoArg}"`);
+    for (const g of tableAddArgv({ cwd: arg("cwd", process.cwd()), owner: arg("owner", "W2"), cap, planArgs: plan.args, alsoArg, followMain: flag("follow-main") })) console.log(`npx tsx --env-file=.env.local ${g.argv.map(showArg).join(" ")}`);
     return;
   }
+  if (flag("auto-gate")) process.exit(await autoGate());
   const group = arg("group") as "main" | "on";
   if (group !== "main" && group !== "on") { console.log("使い方: 頭の説明（--list ／ --plan ／ --group=main|on ／ --compare ／ --bisect= ／ --add-lines）"); process.exit(2); }
   const cand = await loadCandidates();
@@ -441,7 +770,7 @@ async function main() {
     if (plan.over) console.log(`⚠ ${plan.over}`);
     code = await runGroup({ group, label, half: arg("half") || undefined, parts: [{ key: "m", ids: plan.parts.miss }, { key: "a", ids: plan.parts.added }, { key: "g", ids: plan.parts.guard }], draftIds: new Set(plan.draftIds), repsOf: plan.repsOf, capUsd: plan.perGroupCapUsd, mainLabel, cand, candPath: arg("candidates") || candFile(), planPath: path });
   }
-  if (group === "on" && mainLabel && !flag("dry")) compareAndPrint(mainLabel, label, only);
+  if (group === "on" && mainLabel && !flag("dry")) compareAndPrint(mainLabel, label, only, { morning: !only });
   if (code !== 0 && !flag("dry")) process.exit(code ?? 1);
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

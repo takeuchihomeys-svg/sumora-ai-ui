@@ -133,6 +133,18 @@ export const COUNT_VERSION: Record<string, string> = {
   "route:closing_early": "v3 12/10 添えの締めの一文・申込の手順の文・同じ書き手の AIX の後10分以内の手打ちは決めに行くに数えない／v2 12/09 手打ちの決めに行く文に「お申込しお部屋抑え」を入れる",
   "aix_turn:match_60d_device": "v2 11/25 分けて外す型に 2段の約束・スタッフだけが知る結果・確認の約束の流れの決め",
 };
+/**
+ * 2026-12-25 作業員W2（台帳 #1682・統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 申込までの地図の2つの根は、番の数え方の切り替え
+ *   （ROUTE_PROGRESS_FULL_TURNS・scripts/lib/route-full-turns.ts）が on の日から v7 を前に足す（off の日は今の版のまま＝毎朝の「数え方の版が変わった」は on にした日に1回だけ出る）。
+ *   この部品は純のまま（スイッチは呼ぶ側が読んで routeFullTurns に渡す＝画面からも読まれる lib に switch-stage を入れない）
+ */
+export const ROUTE_FULL_TURNS_VERSION = "v7 12/25〜（ROUTE_PROGRESS_FULL_TURNS を on にした日から）番を全部の記録の番に揃えた（最初の通が AIX・従業員の後に竹内さんが続けた・追客の番も数える・turn-segments の正本）";
+export const ROUTE_FULL_TURNS_METRICS: readonly string[] = ["route:next_match_60d", "route:progress_60d"];
+export function countVersionOf(metric: string, o: { routeFullTurns?: boolean } = {}): string | null {
+  const base = COUNT_VERSION[metric] ?? null;
+  if (!o.routeFullTurns || !ROUTE_FULL_TURNS_METRICS.includes(metric)) return base;
+  return base ? `${ROUTE_FULL_TURNS_VERSION}／${base}` : ROUTE_FULL_TURNS_VERSION;
+}
 /** 前の日の版と今の版から、毎朝の1枚の1行（変わっていない・前の版が分からない時は ""） */
 export function countVersionLine(prev: string | null | undefined, cur: string | null | undefined, hasPrevDay: boolean): string {
   if (!hasPrevDay || (prev ?? null) === (cur ?? null)) return "";

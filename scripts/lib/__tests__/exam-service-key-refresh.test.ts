@@ -41,7 +41,9 @@ const fin = src.slice(src.indexOf("function finish("), src.indexOf("function fin
 t("結果を DB に残す前に読み直す", /refreshServiceKey\("結果を DB に残す前"\);[\s\S]{0,200}upsertExamRun\(db\(\) as never, row\)/.test(fin));
 t("書けない時は係の名前と pid を出す", fin.includes("DBには残せません（${w.error}・係 ${runnerNameOf(process.argv)}・pid ${process.pid}）"));
 t("読み直したら作り置きの DB の口を捨てる（公開の鍵の口を使わない）", /process\.env\.SUPABASE_SERVICE_ROLE_KEY = r\.key;\s*_sb = null; _healthSb = null;/.test(src));
-t("読み直しのログに鍵の中身を出さない", !/log\([^)]*r\.key/.test(src));
+// 2026-12-25 統括役（合流の対の試験で main でも落ちていた）: 7e1d44906（12/24 #1599 ②）の「晩 ${nr.key}」（晩の鍵＝日付）を鍵の中身と取り違えていた。
+//   読み直しの結果の変数 r だけを見る（\b で nr.key・r.keyed を外す）
+t("読み直しのログに鍵の中身を出さない", !/log\([^)]*\br\.key\b/.test(src));
 t("係の立ち上げと見回りで鍵を確かめる", (src.match(/serviceKeyPresentOrNotify\(startedAt\);/g) ?? []).length === 2);
 t("弱い所を台帳に入れる前にも読み直す", /refreshServiceKey\("弱い所を台帳に入れる前"\);[\s\S]{0,120}process\.env\.SUPABASE_SERVICE_ROLE_KEY \? await recordExamWeaknesses/.test(src));
 console.log(`exam-service-key-refresh ok ${n}`);

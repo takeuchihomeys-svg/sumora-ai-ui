@@ -1,0 +1,141 @@
+// scripts/st2-move-predict.ts — 第2の竹内の一手の予想を回す（台帳 #1639・竹内さんの決め be7569b1・統括役 12/24 20時）
+//   2026-12-24 夜 作業員W1。組み立ては scripts/lib/st2-move-predict.ts（純関数）にある。
+//   ① 金で測る: 竹内さん本人の問題（書き手の札 writer-labels.json の takeuchi）で一手を当て、場面ごとの当たりを出す。
+//      見せる手本は前の日付・別の会話の物だけ。
+//   ② --rebuild の時だけ: 従業員・分からない問題の一手も予想し、銀の表（scripts/brain-exam/st2-silver.json）に置く（--write の時だけ）。
+//      use＝①で線を超え、0円の物差し2つより当たった場面だけ。試験が銀を読む口は W2 が足す（統括役 12/24）。
+//   読む物はファイルだけ（problems.json・writer-labels.json）で、DB は読まない。
+//   LLM は DeepSeek だけで、夜だけ回す（memory/test_protocol_brain.md・LLM_TEST_MODE=deepseek-all・scripts/lib/llm-test-harness.ts を最初に通す）。
+//   個人情報:
+//     - 問題は buildProblem が伏せて、申込の書類の手前で切った物。
+//     - さらに maskPII を通す。申込の書類の印が1通でもある問題は外す。
+//     - 画面とファイルに出すのは、数・場面・符号・問題の id だけ。
+// 実行（夜だけ）: LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/st2-move-predict.ts [--rebuild] [--write] [--max=<呼ぶ数の上限>] [--model=deepseek-flash] [--conc=4] [--json=<出力>]
+//   費用の見込みと0円の物差しだけ（LLM なし・DB なし・いつでも）: npx tsx scripts/st2-move-predict.ts --dry [--labels-from-materials]
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { problemHash, validLabelOf, writerFromMaterials, type ExamWriter, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
+import {
+  baselineOf, moveSystemPrompt, moveUserPrompt, parseMoveAnswer, pickExamples, sceneOfSub, scoreMove, silverRowOf, st2SceneLine, summarizeEval,
+  ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
+} from "./lib/st2-move-predict";
+import { ST2_LINE_DRAFT } from "./lib/st2-move-baseline";
+import { applicationMaterialReason } from "../app/lib/test-pii-guard";
+import { maskPII } from "../app/lib/pii-mask";
+import { altPriceOf } from "../app/lib/llm-price";
+
+const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+const has = (k: string) => process.argv.includes(`--${k}`);
+const problemsPath = arg("problems") ?? join("scripts", "brain-exam", "problems.json");
+const labelsPath = arg("labels") ?? join(dirname(problemsPath), "writer-labels.json");
+const silverPath = arg("silver-out") ?? join(dirname(problemsPath), "st2-silver.json");
+const model = (arg("model") ?? "deepseek-flash").trim();
+const conc = Math.max(1, Math.min(8, Number(arg("conc") ?? 4) || 4));
+const maxCalls = Math.max(0, Number(arg("max") ?? 0) || 0);
+const dry = has("dry"), rebuild = has("rebuild"), write = has("write");
+/** 続けて読めない・呼べない回がこの数になったら止める（API の止まり・形の崩れ） */
+const STOP_AFTER_FAILS = 5;
+const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date())) % 24;
+
+type Prob = St2Problem & Record<string, unknown>;
+const mask = (s: string) => maskPII(s, [], { keepDates: true });
+/** 申込の書類の印がある問題は外す（場面の通・この番のお客様の発言） */
+function piiReason(p: Prob): string | null {
+  for (const m of p.context ?? []) { const r = applicationMaterialReason(m.t ?? ""); if (r) return r; }
+  return applicationMaterialReason(String(p.customer ?? ""));
+}
+function writerOf(p: Prob, file: ExamWriterLabelsFile | null, fromMaterials: boolean): ExamWriter | null {
+  const l = validLabelOf(file, p);
+  if (l) return l.writer;
+  if (fromMaterials) return writerFromMaterials(p as never).writer ?? null;
+  return null;
+}
+async function pool<T, R>(items: ReadonlyArray<T>, n: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { for (;;) { const i = next++; if (i >= items.length) return; out[i] = await fn(items[i], i); } }));
+  return out;
+}
+
+async function main() {
+  if (!existsSync(problemsPath)) { console.error(`問題の置き場が無い: ${problemsPath}`); process.exit(1); }
+  const problems = JSON.parse(readFileSync(problemsPath, "utf8")) as Prob[];
+  const labels: ExamWriterLabelsFile | null = existsSync(labelsPath) ? JSON.parse(readFileSync(labelsPath, "utf8")) as ExamWriterLabelsFile : null;
+  // 札の表が無い晩は止める（材料の印だけで当てるのは統括役の許しがある時・--labels-from-materials。費用の見込み --dry は材料の印で数えてよい）
+  const fromMaterials = has("labels-from-materials") || (dry && !labels);
+  if (!labels && !fromMaterials) { console.error(`書き手の札の表が無い: ${labelsPath}（係の晩の仕事 scripts/exam-writer-labels.ts --write の後に回す）`); process.exit(1); }
+  const skipped: Record<string, number> = {};
+  const bump = (k: string) => { skipped[k] = (skipped[k] ?? 0) + 1; };
+  const gold: Prob[] = [], targets: Prob[] = [];
+  for (const p of problems) {
+    const w = writerOf(p, labels, fromMaterials);
+    if (!w) { bump("札なし"); continue; }
+    if (piiReason(p)) { bump("申込の書類の印"); continue; }
+    if (!(p.accept ?? []).length) { bump("正解なし"); continue; }
+    (w === "takeuchi" ? gold : targets).push(p);
+  }
+  const sys = moveSystemPrompt();
+  const jobs: Array<{ p: Prob; kind: "eval" | "rebuild"; ex: Prob[] }> = [
+    ...gold.map((p) => ({ p, kind: "eval" as const, ex: pickExamples(p, gold) })),
+    ...(rebuild ? targets.map((p) => ({ p, kind: "rebuild" as const, ex: pickExamples(p, gold) })) : []),
+  ].filter((j) => j.ex.length > 0);
+  const noEx = gold.length + (rebuild ? targets.length : 0) - jobs.length;
+  const run = maxCalls ? jobs.slice(0, maxCalls) : jobs;
+  console.log(`問題 ${problems.length}｜竹内さん ${gold.length}（金）・作り直し待ち ${targets.length}｜外した ${Object.entries(skipped).map(([k, v]) => `${k} ${v}`).join("・") || "0"}｜手本0 ${noEx}｜呼ぶ ${run.length}（${rebuild ? "金＋作り直し" : "金だけ"}）${labels ? "" : "｜札は材料の印だけ"}`);
+
+  // 0円の物差し2つ（同じ手本・同じ問題）
+  const baseRow = (p: Prob, ex: Prob[], llm: St2Answer | null): St2EvalRow => {
+    const b = baselineOf(p, ex);
+    const acc = p.accept ?? [], mn = p.mustNot ?? [];
+    return { id: p.id, scene: sceneOfSub(p.sub), examples: ex.length, llm: llm ? scoreMove(llm.code, acc, mn) : null, majority: b.majority ? scoreMove(b.majority, acc, mn) : null, nearest: b.nearest ? scoreMove(b.nearest, acc, mn) : null, sure: llm?.sure ?? null };
+  };
+
+  if (dry) {
+    const chars = run.map((j) => moveUserPrompt(j.p, j.ex, [], mask).length).sort((a, b) => a - b);
+    const tot = chars.reduce((a, b) => a + b, 0);
+    const TOK_PER_CHAR = 0.8, OUT_TOK = 80;
+    const est = (m: string) => { const pr = altPriceOf(m); if (!pr) return "値段の表に無い"; const usd = (tot * TOK_PER_CHAR * pr.in + run.length * sys.length * TOK_PER_CHAR * pr.read + run.length * OUT_TOK * pr.out) / 1e6; return `$${usd.toFixed(2)}`; };
+    console.log(`問いの字: system ${sys.length}（前置きのキャッシュ）・user p50 ${chars[Math.floor(chars.length / 2)] ?? 0}・p90 ${chars[Math.floor(chars.length * 0.9)] ?? 0}・合計 ${tot}`);
+    console.log(`費用の見込み（夜・1字 ${TOK_PER_CHAR} トークン・出力 ${OUT_TOK}）: flash ${est("deepseek-flash")}｜pro ${est("deepseek-v4-pro")}`);
+    const s = summarizeEval(gold.map((p) => baseRow(p, pickExamples(p, gold), null)));
+    console.log("0円の物差し（金・場面ごと）:");
+    for (const e of [...s.perScene, s.all]) console.log(st2SceneLine(e).replace(/｜第2の竹内 [^｜]*/, "").replace(/（読めない \d+）/, ""));
+    return;
+  }
+
+  if (!(jstHour >= 22 || jstHour < 8) && !has("force-day")) { console.error(`昼（JST ${jstHour}時）は LLM を回さない（22〜8時・--force-day は統括役の許しがある時だけ）`); process.exit(2); }
+  const { setupLlmTest } = await import("./lib/llm-test-harness");
+  const h = await setupLlmTest("st2-move-predict");
+  const t0 = Date.now();
+  try {
+    const { callDeepSeekRead } = await import("../app/lib/vision-alt-provider");
+    let fails = 0, stopped = false, calls = 0;
+    const answers = await pool(run, conc, async (j) => {
+      if (stopped) return null;
+      calls++;
+      const out = await callDeepSeekRead(sys, moveUserPrompt(j.p, j.ex, [], mask), { model, maxTokens: 200, timeoutMs: 45_000, action: "script:st2-move-predict" }, parseMoveAnswer);
+      if (out.value) fails = 0; else if (++fails >= STOP_AFTER_FAILS) { stopped = true; console.error(`続けて ${fails} 回 読めない・呼べない → 止める`); }
+      return out.value;
+    });
+    const evalRows: St2EvalRow[] = [], silver: St2SilverRow[] = [];
+    run.forEach((j, i) => { if (j.kind === "eval") evalRows.push(baseRow(j.p, j.ex, answers[i])); });
+    const s = summarizeEval(evalRows);
+    console.log(`\n第2の竹内の一手（金 ${evalRows.length}問・${model}・${ST2_PROMPT_VERSION}・呼んだ ${calls}・${Math.round((Date.now() - t0) / 1000)}秒${stopped ? "・途中で止めた" : ""}）`);
+    for (const e of [...s.perScene, s.all]) console.log(st2SceneLine(e));
+    const use = new Set(s.perScene.filter((e) => e.use).map((e) => e.scene));
+    console.log(`使う場面: ${[...use].join("・") || "なし"}（線の案 番${ST2_LINE_DRAFT.minN}以上・下の端 道${ST2_LINE_DRAFT.routeLow}%・符号${ST2_LINE_DRAFT.codeLow}%・0円の物差し2つより当たる）`);
+    run.forEach((j, i) => { const a = answers[i]; if (j.kind === "rebuild" && a) silver.push(silverRowOf(j.p, problemHash(j.p), a, use)); });
+    if (rebuild) console.log(`作り直しの予想 ${silver.length}問（使う ${silver.filter((r) => r.use).length}・読めない ${run.filter((j) => j.kind === "rebuild").length - silver.length}）`);
+    const json = arg("json");
+    if (json) writeFileSync(json, JSON.stringify({ at: new Date().toISOString(), model, prompt: ST2_PROMPT_VERSION, line: ST2_LINE_DRAFT, counts: { problems: problems.length, gold: gold.length, targets: targets.length, skipped, calls }, scenes: s.perScene, all: s.all, rows: evalRows, silver }, null, 1));
+    if (write && rebuild) {
+      const file: St2SilverFile = { version: 1, builtAt: new Date().toISOString(), model, prompt: ST2_PROMPT_VERSION, line: ST2_LINE_DRAFT, scenes: s.perScene, rows: silver };
+      writeFileSync(silverPath, JSON.stringify(file, null, 1));
+      console.log(`銀の表を書いた: ${silverPath}（${silver.length}行）`);
+    }
+  } finally {
+    await h.finish();
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

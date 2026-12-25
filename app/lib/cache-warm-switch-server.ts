@@ -12,6 +12,7 @@ import { supabase } from "./supabase-server";
 import { jstDayStartMs } from "./jst-date";
 import { decideBrainWarm } from "./brain-warm";
 import { sumoraLlmMarks } from "./llm-usage-recorder";
+import { overLineWarmSkipNow } from "./llm-budget-route-server";
 import {
   decideCacheWarm, cacheWarmMode, cacheWarmParams, convWarmHash, CONV_WARM_HASH_PREFIX,
   type CacheWarmDecision,
@@ -100,6 +101,9 @@ export async function tryConvWarms(nowMs: number = Date.now()): Promise<{ mode: 
     for (const id of ids.slice(0, 30)) if ((await loadCacheWarmDecision(id, nowMs)).on) on++;
     return { mode, on, results: [] };
   }
+  // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物が OpenAI に回っている間は会話の前置きも温めない（読まれない）
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) return { mode, on: 0, results: [{ conversationId: "(all)", warmed: false, reason: "over_line_openai" }] };
   const { data, error } = await supabase.from("llm_warm_prefixes")
     .select("hash, model, system_blocks, human_blocks, last_used_at, last_warmed_at, warm_count, retired_at")
     .like("hash", `${CONV_WARM_HASH_PREFIX}%`).gte("last_used_at", dayStartIso).order("last_used_at", { ascending: false }).limit(20);

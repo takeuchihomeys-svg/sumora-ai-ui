@@ -50,6 +50,10 @@ const exempt = { UNSEND_LOG: "記録だけ" }, writer = { ACK_OPENER_EITHER: "ac
 { const f = autoForecastFor("UNSEND_LOG", { exempt, writer }); t("自動: 記録だけは付けない（理由つき）", "skip" in f && f.skip.startsWith("見込みを付けない理由"), f); }
 { const f = autoForecastFor("ACK_OPENER_EITHER", { exempt, writer }); t("自動: 書き手の段は返信の一致（竹内さん）", !("skip" in f) && f.metric === "reply_match" && f.scope === "takeuchi", f); }
 { const f = autoForecastFor("BRAIN_FLOW_SIGNALS", { exempt, writer }); t("自動: ほかは AIX の番の一致（7日）", !("skip" in f) && f.metric === "core:conductor_aix", f); }
+// 2026-12-24 W1（#1591・統括役の決め 3）: FORECAST_WATCH_TURNS が on なら、記録だけ以外は全部見張りの番（書き手の段も）・記録だけは今まで通り付けない
+{ const f = autoForecastFor("BRAIN_FLOW_SIGNALS", { exempt, writer, watchTurns: true }); t("自動（見張りの番）: ブレインの直しは watch:match_7d", !("skip" in f) && f.metric === "watch:match_7d" && f.scope === "all", f); }
+{ const f = autoForecastFor("ACK_OPENER_EITHER", { exempt, writer, watchTurns: true }); t("自動（見張りの番）: 書き手の段も watch:match_7d", !("skip" in f) && f.metric === "watch:match_7d", f); }
+{ const f = autoForecastFor("UNSEND_LOG", { exempt, writer, watchTurns: true }); t("自動（見張りの番）: 記録だけは付けない", "skip" in f, f); }
 t("書く時間: JST 23時は可・12時は不可・8時は可", writeHourOk(Date.parse("2026-12-07T14:00:00Z")) && !writeHourOk(Date.parse("2026-12-07T03:00:00Z")) && writeHourOk(Date.parse("2026-12-06T23:00:00Z")));
 
 // 二重の台帳の行（12/24 作業員W1: 題の全文→ledgerKeyOf・頭が12字未満は全文）。題は形だけ（伏せた本番の形）

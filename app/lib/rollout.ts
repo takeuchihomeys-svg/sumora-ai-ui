@@ -90,8 +90,28 @@ export const STALE_MAX_MS = 5 * 60_000;
 export const REFRESH_TIMEOUT_MS = 4_000;
 /** 前に読めた表（無い・5分より古い時は null）。時間切れの時の落とし所に使う */
 export function lastKnownOverrides(nowMs = Date.now()): RolloutOverride[] | null { return cache && nowMs - cache.at <= STALE_MAX_MS ? cache.rows : null; }
+/**
+ * 2026-12-24 作業員W2（台帳 #1631・統括役 12/24「どの道でも、読み直しを1つの実体で1本にまとめる」）:
+ *   12/23 23:11:44〜23:13:01 JST に SIN の実体（supabase-js-node）が同じ全件の読みを4秒の中で125本出し、522 が72・504 が48・200 が5（DB が手元の試験の読みで混んでいた間）。
+ *   STALE_OK でない道は、控えが60秒で切れると来た番ごとに読みに行く＝読みが止まっている間（90〜187秒）に来た番が全部、別々に読んでいた。
+ *   ROLLOUT_READ_ONE（env だけ・既定 on・off で今と同じ）:
+ *     ① 読み直しは1つの実体（このモジュールの写し）で1本だけ。来た番は読み直し中の1本の答えを待つ（待ちの上限は今と同じ呼ぶ側の時間切れ）。
+ *        STALE_OK の道も、裏の1本が4秒で切れた後に次の1本を始めず、止まっている1本に乗る。
+ *     ② 読めなかった時の控えの時刻は落ちた時（読みを始めた時ではない）＝前の行を60秒（冷えた時は空を5秒）使ってから読み直す。
+ *        今は読みを始めた時の時刻で控えるので、90秒止まった読みが落ちた時には控えがもう60秒より古い＝すぐ次の読みを出していた。
+ *   env だけで読む理由: 段の表の読み方そのもの＝表では段を決められない（ROLLOUT_STALE_OK と同じ・switch-mark-coverage の NOT_PART_SWITCH_RE）
+ */
+export const rolloutReadOne = (): boolean => String(process.env.ROLLOUT_READ_ONE ?? "").trim().toLowerCase() !== "off";
+let inflight: Promise<RolloutOverride[]> | null = null;
+/** 読み直しの1本（読み直し中ならその1本に乗る・落ちても投げない＝fetchRolloutOverrides は読めない時も行を返す） */
+function sharedFetch(nowMs: number): Promise<RolloutOverride[]> {
+  if (!inflight) inflight = fetchRolloutOverrides(nowMs).finally(() => { inflight = null; });
+  return inflight;
+}
+/** 試験・点検用: 読み直し中の1本があるか */
+export function rolloutReadInflight(): boolean { return !!inflight; }
 /** 試験用: 控えを消す・置く */
-export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; }
+export function __setRolloutCacheForTest(c: { at: number; rows: RolloutOverride[] } | null): void { cache = c; refreshing = null; inflight = null; coldEmptySince = null; }
 
 /** opts.fresh: 控えを使わず必ず読み直す（見張りの cron rollout-watch 用・統括役の頼み③: 古い段から1段下げを書かない） */
 export async function loadRolloutOverrides(nowMs = Date.now(), opts?: { fresh?: boolean }): Promise<RolloutOverride[]> {
@@ -103,10 +123,10 @@ export async function loadRolloutOverrides(nowMs = Date.now(), opts?: { fresh?: 
     // 読み直しは1本だけ（先読みと番の読みを重ねない）。前の行は読み直しを始める前に控える（読み直しの同期の部分が控えを書き換えるため）。
     //   5分より古い行は返さず読み直しを待つ（呼ぶ側の loadOverridesSafe が冷えた時と同じく最大 1.5秒で切る）
     const prevRows = lastKnownOverrides(nowMs);
-    if (!refreshing) refreshing = withTimeout(fetchRolloutOverrides(nowMs), REFRESH_TIMEOUT_MS).finally(() => { refreshing = null; });
+    if (!refreshing) refreshing = withTimeout(rolloutReadOne() ? sharedFetch(nowMs) : fetchRolloutOverrides(nowMs), REFRESH_TIMEOUT_MS).finally(() => { refreshing = null; });
     return prevRows ?? refreshing;
   }
-  return fetchRolloutOverrides(nowMs);
+  return rolloutReadOne() ? sharedFetch(nowMs) : fetchRolloutOverrides(nowMs);
 }
 /** 読み直しが REFRESH_TIMEOUT_MS を越えたら前の控え（無ければ空）で終える＝止まった1本を残さない（控えは書き換えない） */
 export function withTimeout(p: Promise<RolloutOverride[]>, ms: number): Promise<RolloutOverride[]> {
@@ -125,10 +145,12 @@ async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> 
   const got = await readTableRetryOnFetchFailed(read);
   if (!got.rows) {
     if (!got.thrown) console.warn("[rollout] rollout_overrides を読めない:", got.message); // 今まで通り（返りの error だけ出す・例外は出さない）
-    return readFailed(nowMs);
+    // 2026-12-24 W2（#1631・ROLLOUT_READ_ONE）: 控えの時刻は落ちた時（止まった読みの後にすぐ次を出さない）。off は今と同じ（読みを始めた時）
+    return readFailed(rolloutReadOne() ? nowMs + (Date.now() - t0) : nowMs);
   }
   // 読み直しで読めた時の控えの時刻は読み直した時（冷えた実体の先読みは起動の時刻の nowMs を持ったまま止まっている事がある＝古い時刻だと読めた行がすぐ「5分より古い」になる）
   cache = { at: got.retried ? nowMs + (Date.now() - t0) : nowMs, rows: got.rows };
+  coldEmptySince = null; // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 読めたら空の控えの印を消す
   return cache.rows;
 }
 /**
@@ -225,7 +247,7 @@ export const COLD_RETRY_MS = 5_000;
 const readErr = { error: 0, cold_error: 0 };
 let readErrLoggedAt = 0;
 function readFailed(nowMs: number): RolloutOverride[] {
-  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; }
+  if (!cache?.rows.length) { readErr.cold_error++; cache = { at: nowMs - 60_000 + COLD_RETRY_MS, rows: [] }; if (coldEmptySince === null) coldEmptySince = Date.now(); }
   else { readErr.error++; cache = { at: nowMs, rows: cache!.rows }; }
   if (process.env.VERCEL && Date.now() - readErrLoggedAt >= 60_000) {
     readErrLoggedAt = Date.now();
@@ -235,6 +257,42 @@ function readFailed(nowMs: number): RolloutOverride[] {
 }
 /** 試験・点検用: 表の読みの失敗の回数（error＝前の行で読めた・cold_error＝前の行が無く空） */
 export function rolloutReadErrorCounts(): { error: number; cold_error: number } { return { ...readErr }; }
+/**
+ * 2026-12-25 作業員W2（台帳 #1487 の続き・記録だけ・答えは変えない）: 2回とも落ちた冷えた写し（前に読めた行が無い）は空の表を控える（readFailed）。
+ *   その後の番の読みは、控えの5秒（STALE_OK の時は前に読めた行として5分・lastKnownOverrides が [] を返す）の間、空の表＝env だけで答える。
+ *   [] は真なので loadOverridesSafe は倒れた印を付けず、read-error は落ちた読みの数で「空で答えた番の読み」の数ではない＝今は数えられない
+ *   （12/24 00:09 JST の読み直しの後〜12/25 17時の本番ログ: 2回とも落ちたのは23回・11の口・物件検索の口が多い・目で読んだ2つの写しは
+ *    1回目と2回目の読みが13分半離れた別の番に出た＝止まった実体をまたいだ見込み）。物件検索の口が読む名9つのうち6つは表 all・コードの既定 off。
+ *   番の読みが空の控えで答えた回数を [switch-stage:no-ctx] cold-empty-served に出す（本番だけ・1分に1回まで・数は写しの中の累計）。
+ *     ctx＝番の入口（loadOverridesSafe・倒れた時の前の表も含む）／now＝stageOnNow／noctx＝入れ物の外の読み（noCtxTable）／since_ms＝空の控えになってからの ms
+ *   印は readFailed の冷えた道で置き、表が読めたら消す（鍵が無い時の空・本当に空の表は印を置かない）。直し（空の控えで答えずに読み直す）は数を見てから
+ */
+let coldEmptySince: number | null = null;
+const coldEmptyServed = { ctx: 0, now: 0, noctx: 0 };
+let coldEmptyLoggedAt = 0;
+/** 今の控えが「2回とも落ちた後の空」か（印があり、控えの行が空） */
+export function rolloutColdEmptyNow(): boolean { return coldEmptySince !== null && !cache?.rows.length; }
+/** 番の読みが受け取った表（rows）が空で、今の控えが2回とも落ちた後の空なら数える（それ以外は何もしない・投げない） */
+export function noteColdEmptyServed(where: "ctx" | "now" | "noctx", rows: ReadonlyArray<unknown> | null | undefined): void {
+  try {
+    if (!rows || rows.length > 0 || !rolloutColdEmptyNow()) return;
+    coldEmptyServed[where]++;
+    if (!process.env.VERCEL || Date.now() - coldEmptyLoggedAt < 60_000) return;
+    coldEmptyLoggedAt = Date.now();
+    console.warn(coldEmptyServedLine());
+  } catch { /* 記録だけ */ }
+}
+/** cold-empty-served の1行（試験用に文を返す） */
+export function coldEmptyServedLine(nowMs = Date.now()): string {
+  const since = coldEmptySince === null ? "none" : String(Math.max(0, nowMs - coldEmptySince));
+  return `[switch-stage:no-ctx] cold-empty-served ctx=${coldEmptyServed.ctx} now=${coldEmptyServed.now} noctx=${coldEmptyServed.noctx} since_ms=${since} copy=${ROLLOUT_COPY_ID}`;
+}
+/** 試験・点検用: 空の控えで答えた番の読みの回数 */
+export function rolloutColdEmptyServedCounts(): { ctx: number; now: number; noctx: number } { return { ...coldEmptyServed }; }
 export async function stageOnNow(name: string, conversationId: string | null | undefined, defaultStage: Stage = { kind: "off" }): Promise<boolean> {
-  return stageOn(name, conversationId, process.env, await loadRolloutOverrides(), defaultStage);
+  // 2026-12-24 作業員W1（SHADOW_STAGE_ON_NOW・既定 off）: 影の比べの入れ物の中で影が上書きした名だけ、その行で読む（口は switch-stage の brainShadowOverrideOf・本番と試験は null＝今と同じ）
+  const sh = (globalThis as { __brainShadowOverrideOf?: (n: string) => RolloutOverride | null }).__brainShadowOverrideOf?.(name) ?? null;
+  const rows = sh ? [sh] : await loadRolloutOverrides();
+  if (!sh) noteColdEmptyServed("now", rows); // 2026-12-25 作業員W2（#1487 の続き・記録だけ）: 空の控えで答えた数
+  return stageOn(name, conversationId, process.env, rows, defaultStage);
 }

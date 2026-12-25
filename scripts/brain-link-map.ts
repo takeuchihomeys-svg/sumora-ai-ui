@@ -249,7 +249,8 @@ async function main() {
   const { USED_MARKERS } = await import("../app/lib/material-priority");
   const { OWN_ROWS } = await import("../app/lib/conductor-ownership");
   const usedOfMark = (mark: string): ((t: BrainTurn) => boolean | null) | undefined => {
-    const um = USED_MARKERS[mark] ?? USED_MARKERS[OWN_ROWS.find((r) => r.mark === mark)?.key ?? ""];
+    const row = OWN_ROWS.find((r) => r.mark === mark);
+    const um = USED_MARKERS[mark] ?? USED_MARKERS[row?.key ?? ""] ?? row?.used; // 2026-12-25 作業員W2（(c)）: 受け持ち表の行の目印（conductor_todos 等）も同じ物を読む
     return um ? (t) => um(t.digest ?? {}) : undefined;
   };
   const markOf = (sw: string): string | null => markOfSwitch(sw, (x) => SWITCH_TARGET_MARK[x] ?? SWITCH_REACH[x]?.mark ?? null, codeMarks);

@@ -10,6 +10,7 @@ import { buildComposeBrief, closingOfText } from "../../app/lib/compose-brief";
 import { headWordOf, type HeadWord } from "../../app/lib/compose-head";
 import { composeAsksFactsOn, asksFactsOf } from "../../app/lib/compose-asks-facts";
 import { goldTextForScoring } from "./exam-greeting-decision";
+import { examResultLineOf } from "./exam-result-line";
 
 export type Root = "A" | "B" | "C" | "D";
 export const ELEMENTS = ["主の役目", "頭", "つなぎ", "押さえ", "信頼", "潜在", "締め", "事実", "事実（中身）", "事実（話題だけ）"] as const;
@@ -36,8 +37,10 @@ export function loadBrains(root: string, ids: ReadonlySet<string>, days = 14): M
       const p = join(d, f); if (statSync(p).mtimeMs < since) continue;
       for (const line of readFileSync(p, "utf8").split("\n")) {
         if (!line.includes('"brain"')) continue;
-        const m = line.match(/^\{"id":"(q\d+)"/); if (!m || !ids.has(m[1])) continue;
-        try { const r = JSON.parse(line) as { id: string; at?: string; brain?: Record<string, unknown> }; if (!r.brain?.turn_contract) continue; const prev = out.get(r.id); if (!prev || (r.at ?? "") > prev.at) out.set(r.id, { at: r.at ?? "", brain: r.brain }); } catch { /* 壊れた行 */ }
+        // 2026-12-25 作業員W2: 前は行の頭の id（/^\{"id":"(q\d+)"/）で選んでいた＝11/24（#670）から行の先頭が {"profiles":… になり、答案 0番で黙って終わっていた → JSON の id で選ぶ
+        const r = examResultLineOf(line, ids); const br = r?.brain;
+        if (!r || !br || !br.turn_contract) continue;
+        const prev = out.get(r.id); if (!prev || (r.at ?? "") > prev.at) out.set(r.id, { at: r.at ?? "", brain: br });
       }
     }
   }
@@ -129,7 +132,8 @@ export function evalGoldTurn(g: TakeuchiGold, b: Record<string, unknown>, p: Pro
 /** 中身の重なり: 設計図の答えの2文字の並び（漢字・カタカナ・数字を含む物）のうち、竹内さんの文にある割合 */
 export const FACT_CONTENT_MIN = 0.4;
 export function factContentRatio(fact: string, staff: string): { ratio: number; n: number } {
-  const norm = (x: string) => String(x ?? "").normalize("NFKC").replace(/[s！!。、,，・／/（）()「」【】]+/g, "");
+  // 2026-12-25 作業員W2（W1 #1725 の見張り regex-lost-backslash の lost_s_class）: 前は [s…]（\ の抜け）＝英字の s を消し、改行・空白は残していた（改行をまたぐ2文字が竹内さんの文に見つからない）
+  const norm = (x: string) => String(x ?? "").normalize("NFKC").replace(/[\s！!。、,，・／/（）()「」【】]+/g, "");
   const f = norm(fact), st = norm(staff);
   const grams = new Set<string>();
   for (let i = 0; i + 2 <= f.length; i++) { const g = f.slice(i, i + 2); if (/[一-龯ァ-ヶー0-9]/u.test(g)) grams.add(g); }
@@ -141,7 +145,8 @@ export function factContentRatio(fact: string, staff: string): { ratio: number; 
 const FACT_STOP = new Set(["する", "させて", "頂き", "いただき", "します", "ます", "こと", "ため", "お客様", "可能", "ご案内", "お送り", "伝える", "約束", "確認しご連絡", "ご連絡"]);
 export function factContentWords(text: string): string[] {
   const t = String(text ?? "").normalize("NFKC");
-  const nums = t.match(/d[d,.]*s*(?:円|万円|万|帖|畳|分|階|日|時|ヶ月|か月|ヵ月|%|㎡|件|号室)?/g) ?? [];
-  const words = t.replace(/d[d,.]*/g, " ").match(/[一-龯ァ-ヶー]{2,}/gu) ?? [];
-  return [...new Set([...nums.map((x) => x.replace(/s+/g, "")), ...words].filter((w) => !FACT_STOP.has(w)))].slice(0, 12);
+  // 2026-12-25 作業員W2（W1 #1725 の見張りの lost_s_quant）: 前は \d・\s の \ が抜け（d[d,.]*s*・s+）、数字と単位の値を1つも拾えていなかった（今この関数を呼ぶ所は無い）
+  const nums = t.match(/\d[\d,.]*\s*(?:円|万円|万|帖|畳|分|階|日|時|ヶ月|か月|ヵ月|%|㎡|件|号室)?/g) ?? [];
+  const words = t.replace(/\d[\d,.]*/g, " ").match(/[一-龯ァ-ヶー]{2,}/gu) ?? [];
+  return [...new Set([...nums.map((x) => x.replace(/\s+/g, "")), ...words].filter((w) => !FACT_STOP.has(w)))].slice(0, 12);
 }
