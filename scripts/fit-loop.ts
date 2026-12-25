@@ -11,6 +11,9 @@
 //   --trend      … LLM 0・DB 0: 晩ごとの1行（runs.jsonl）を表の地図の版ごとに分けて並べる（版の違う晩を並べて比べない）
 //   共通: --steps=P0,P1,P2,P4（既定）--max-turns=120 --per-conv=4 --group=fit|hold --model=<gpt-…> --concurrency=3
 //         --dir=<表の置き場>（既定 <exam-cache>/full-record・今夜は固定の写し <exam-cache>/full-record-pin/<版>-<日>＝rag-vector-compare --pin）
+//   --gold-b     … (b) 重点の正解を読む（2026-12-25 W2・統括役 12/25 10:32「(b)=竹内さんの送信の読み解き（先に答えた事・後に回した事・省いた事）」・既定 off）:
+//                  番ごとに1回、伏せたお客様の直前の発言と竹内さんの送信を読み解く係（使い方の表 judge_fit_focus）に渡し、札だけを <晩>/focus-gold.jsonl に置く。
+//                  上限は別の --gold-max-usd（既定 2・3 まで）。--plan と --dry にも出る（--dry は LLM 0）。表に (b) の1行（無ければ測れない）
 //   地図の版（2026-12-25 W2・統括役 12時台）: 表の版（scripts/lib/route-map-version）を見出し・行（mapV）・晩の表・晩の1行に書く。同じ晩の続きで版が変われば止める
 //   実行（夜）: LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run
 //   出す物: <exam-cache>/fit-loop/<晩>/rows.jsonl（番×段の行・札と数だけ）・summary.json・<exam-cache>/fit-loop/runs.jsonl（晩ごとの1行・流れの点検 fit_loop_nightly が読む）
@@ -29,6 +32,7 @@ import {
   type FitRow, type FitSetEntry, type FitStep, type FitSummary, type FitTurnIn, type FitUsage, type FlowItem,
 } from "./lib/fit-loop";
 import { FIT_LOOP_DIR } from "./lib/fit-loop-files";
+import { FOCUS_GOLD_ROUTE, FOCUS_GOLD_VERSION, focusLineOf, focusStatsOf, goldInputOf, goldMapOf, goldSystemPromptOf, goldUserOf, parseFocusGold, type GoldRow } from "./lib/fit-focus-gold";
 // 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて、今夜の比べは今の apply-route-map の固定の写しで回して・版が変わったら表を版ごとに分けて出す」）
 import { currentMapVocab, groupByMapVersion, tableMapVersionOf, type TableMapVersion } from "./lib/route-map-version";
 import { maskPII } from "../app/lib/pii-mask";
@@ -53,6 +57,8 @@ const FR = arg("dir") || join(ROOT, "full-record");
 const FL = join(ROOT, FIT_LOOP_DIR);
 const SET_FILE = join(FL, "set-v1.json");
 const ROUTE = "conductor_fit";
+const GOLD_B = has("gold-b");
+const GOLD_FILE = "focus-gold.jsonl";
 const readJsonl = <T,>(f: string): T[] => readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as T);
 
 // ─── 表（全部の記録の番の表・#1726 の比べの行）────────────────────────────────────
@@ -116,7 +122,11 @@ async function readConv(sb: SupabaseClient, head: string): Promise<ConvData | { 
 }
 
 // ─── 番の材料（伏せた流れ・段の塊・正解）──────────────────────────────────────────
-type Built = { at: string; user: Partial<Record<FitStep, string>>; sizes: Record<string, number>; truthPicker: string | null; flowShown: number; flowOmitted: number };
+type Built = {
+  at: string; user: Partial<Record<FitStep, string>>; sizes: Record<string, number>; truthPicker: string | null; flowShown: number; flowOmitted: number;
+  /** (b) 正解の読みに渡す文（--gold-b の時だけ・飛ばす時は訳）。予測の文とは別＝竹内さんの送信は予測に渡らない */
+  gold: { user: string; cust: number; sends: number } | { skip: string } | null;
+};
 type Prepared = { items: FlowItem[]; hist: HistMsg[]; firstDocIdx: number | null; aixOf: (m: Msg) => AixRow | undefined };
 function prepareConv(cd: ConvData): Prepared {
   const tokens = customerNameTokens([cd.name]);
@@ -177,7 +187,19 @@ function buildTurn(tb: Table, cd: ConvData, pp: Prepared, t: FitTurnIn, rec: Eva
   if (piiValueSignal(longest)) return { skip: "pii" };
   const sizes: Record<string, number> = { flow: flow.chars, now: now.length };
   for (const s of steps) if (blocks[s]) sizes[s] = blocks[s]!.length;
-  return { at: t.at, user, sizes, truthPicker, flowShown: flow.shown, flowOmitted: flow.omitted };
+  // 2026-12-25 W2（#1721 (b)・--gold-b の時だけ）: 竹内さんの送信の読み解きに渡す文（お客様の直前の発言＋この番の竹内さんの送信・伏せた文）。
+  //   申込の書類が送信の中にある番・伏せた後も個人の値が残る番は読まない
+  let gold: Built["gold"] = null;
+  if (GOLD_B) {
+    const end = endIdx >= 0 ? endIdx : cd.msgs.length;
+    if (pp.firstDocIdx !== null && pp.firstDocIdx < end) gold = { skip: "docs" };
+    else {
+      const gi = goldInputOf(pp.items, idx, endIdx);
+      const gu = goldUserOf(gi);
+      gold = piiValueSignal(gu) ? { skip: "pii" } : { user: gu, cust: gi.customer.length, sends: gi.sends.length };
+    }
+  }
+  return { at: t.at, user, sizes, truthPicker, flowShown: flow.shown, flowOmitted: flow.omitted, gold };
 }
 
 // ─── 出す物 ───────────────────────────────────────────────────────────────────
@@ -200,7 +222,9 @@ function printSummary(s: FitSummary, L: string[]) {
     }
   }
   L.push(`  ② 試験のやり方の点検（場面ごと: 段で当たりが変わった番＝部品の効きが見える／どの段も上位3つに入らない番＝足りない物がある）: ${s.informative.map((x) => `${x.scene} ${x.turns}番（変わった ${x.differ}・全部外れ ${x.allMiss}）`).join("｜") || "—"}`);
-  L.push("  (b) 重点・(e) なぜ は答えに出させているが、正解の作り方（竹内さんの実際の送信の解剖・第2の竹内の考えの id）が決まるまで数えない（統括役 12/25）");
+  L.push(`  ${focusLineOf(s.focusB, s.steps)}`);
+  for (const st of s.steps) { const fb = s.focusB?.[st]; if (fb?.pairs.length) L.push(`     ${st} の (b) の外れの組（竹内さんの一番先 → 予測）: ${fb.pairs.map((p) => `${p.gold}→${p.pred} ${p.n}`).join("・")}`); }
+  L.push("  (e) なぜ は答えに出させているが、正解（第2の竹内の考えの id・W1）が入るまで数えない（統括役 12/25）");
 }
 
 async function main() {
@@ -215,7 +239,10 @@ async function main() {
     const night = arg("night") || fitNightKeyOf(Date.now());
     const f = join(FL, night, "rows.jsonl");
     if (!existsSync(f)) { console.error(`行が無い: ${f}`); process.exitCode = 1; return; }
-    const s = summarizeFit(readJsonl<FitRow>(f), { night, at: new Date().toISOString() });
+    const fr = readJsonl<FitRow>(f);
+    const s = summarizeFit(fr, { night, at: new Date().toISOString() });
+    const gf = join(FL, night, GOLD_FILE);
+    if (existsSync(gf)) s.focusB = focusStatsOf(fr, goldMapOf(readJsonl<GoldRow>(gf)));
     writeFileSync(join(FL, night, "summary.json"), JSON.stringify(s, null, 1));
     if (has("append-run")) appendFileSync(join(FL, "runs.jsonl"), JSON.stringify(runLineOf(s)) + "\n");
     printSummary(s, L);
@@ -256,6 +283,13 @@ async function main() {
       const e = estimateRunUsd({ turns: tonight.length, steps: steps.length, sysChars: sysText.length, flowChars, blockChars, outTok, price });
       L.push(`  費用の見込み（${model}・出力 ${outTok}トークン/回の時・流れ ${flowChars}字・指示文 ${sysText.length}字）: ${tonight.length}番×${steps.length}段＝${tonight.length * steps.length}回 $${e.usd}（1番 $${e.perTurn}・1回の入力 約${e.inTokPerCall}トークン）`);
     }
+    if (GOLD_B) {
+      const gsys = goldSystemPromptOf().length, gChars = Number(arg("gold-chars", "1500")) || 1500;
+      for (const outTok of [500, 1000]) {
+        const e = estimateRunUsd({ turns: tonight.length, steps: 1, sysChars: gsys, flowChars: gChars, blockChars: [], outTok, price });
+        L.push(`  (b) 正解の読み（--gold-b・${FOCUS_GOLD_ROUTE}・出力 ${outTok}トークン/回の時・文 ${gChars}字・指示文 ${gsys}字）: ${tonight.length}番×1回 $${e.usd}（上限は別の --gold-max-usd 既定 2・3 まで）`);
+      }
+    }
     L.push("  ※ 流れの字数は --dry で1会話を測ってから --flow-chars= で直す。上限は --max-usd（既定 8・10 まで）で止まる");
     console.log(L.join("\n"));
     return;
@@ -283,6 +317,12 @@ async function main() {
         const prefixOk = steps.every((s, i) => i === 0 || (b.user[s] ?? "").startsWith(b.user[steps[i - 1]] ?? "\u0000"));
         L.push(`    番 ${e.n}（${t.act}・正解のピッカー ${b.truthPicker ?? "—"}）: 流れ ${b.sizes.flow}字（${b.flowShown}行・略 ${b.flowOmitted}）・${steps.slice(1).map((s) => `${s} ${b.sizes[s] ?? 0}字`).join("・")}・段の文 ${steps.map((s) => `${s} ${b.user[s]?.length ?? 0}字`).join("・")}・表示名の残り ${leak}・伏せ字 ${marks}・段の続き ${prefixOk ? "はい" : "いいえ"}`);
         L.push(`      行の頭（本文の字数だけ）: ${(b.user.P0 ?? "").split("\n").filter((x) => x.startsWith("[")).slice(-4).map((x) => { const m = /^(\[[^\]]+\])\s?(.*)$/.exec(x); return m ? `${m[1]}（${[...m[2]].length}字）` : "?"; }).join(" ")}`);
+        if (b.gold) {
+          const g = "skip" in b.gold ? null : b.gold;
+          const gLeak = g ? customerNameTokens([cd.name]).filter((tok) => tok.length >= 2 && g.user.includes(tok)).length : 0;
+          const gMarks = g ? (g.user.match(/〔URL〕|〔物件のURL〕|〔電話〕|〔〒〕|\[電話番号非表示\]|\[メールアドレス非表示\]|\[回答済み・非表示\]/g) ?? []).length : 0;
+          L.push(`      (b) 正解の読みに渡す文: ${g ? `${g.user.length}字・お客様の通 ${g.cust}・竹内さんの通 ${g.sends}・表示名の残り ${gLeak}・伏せ字 ${gMarks}` : `飛ばす（${"skip" in b.gold ? b.gold.skip : "?"}）`}`);
+        }
       }
     }
     console.log(L.join("\n"));
@@ -308,6 +348,12 @@ async function main() {
     const prof = profileFor("openai", ROUTE);
     if (!prof) throw new Error(`使い方の表に無い名札: ${ROUTE}`);
     const req = openaiRequestOf(prof, { routeName: ROUTE, maxTokens: 2000 });
+    // (b) 正解の読み（--gold-b の時だけ）: 使い方の表の judge_ の名札・指示文も上限も予測と別
+    const profG = GOLD_B ? profileFor("openai", FOCUS_GOLD_ROUTE) : null;
+    if (GOLD_B && !profG) throw new Error(`使い方の表に無い名札: ${FOCUS_GOLD_ROUTE}`);
+    const reqG = profG ? openaiRequestOf(profG, { routeName: FOCUS_GOLD_ROUTE, maxTokens: 1500 }) : null;
+    const goldSys = GOLD_B ? goldSystemPromptOf() : "";
+    const goldMaxUsd = Math.min(3, Math.max(0.2, Number(arg("gold-max-usd", "2")) || 2));
     const apiKey = target.apiKey.charCodeAt(0) === 0xfeff ? target.apiKey.slice(1) : target.apiKey;
     const night = fitNightKeyOf(Date.now());
     const outDir = join(FL, night);
@@ -318,26 +364,32 @@ async function main() {
     const otherV = [...new Set(before.map((r) => r.mapV ?? null))].filter((v) => v !== tb.map.v);
     if (otherV.length) throw new Error(`今夜の行は地図の版 ${otherV.map((v) => v ?? "（欄なし）").join("・")} で始めた・今の表は ${tb.map.v}＝続けると混ざる（--dir=<前の固定の写し> で続けるか、次の晩に）`);
     const done = new Set(before.map((r) => `${turnKeyOf(r)}|${r.step}|${r.model}`));
+    const goldFile = join(outDir, GOLD_FILE);
+    const goldDone = new Set(GOLD_B && existsSync(goldFile) ? readJsonl<GoldRow>(goldFile).filter((r) => r.ok).map((r) => turnKeyOf(r)) : []);
+    let goldUsd = 0, goldCalls = 0, goldStop: string | null = null;
     let usd = 0, calls = 0, stopWhy: string | null = null;
     const skips = new Map<string, number>();
     const skip = (k: string, n = 1) => skips.set(k, (skips.get(k) ?? 0) + n);
     const sb = sbOf();
-    const callOnce = async (user: string): Promise<{ text: string; usage: FitUsage; status: number; ms: number; err: string | null }> => {
+    type CallOpt = { sys: string; rq: typeof req; route: string };
+    const PRED: CallOpt = { sys: sysText, rq: req, route: ROUTE };
+    const callOnce = async (user: string, o: CallOpt = PRED): Promise<{ text: string; usage: FitUsage; status: number; ms: number; err: string | null }> => {
+      const rq = o.rq;
       const body: Record<string, unknown> = {
-        model, messages: [{ role: "system", content: sysText }, { role: "user", content: user }],
-        [req.maxField]: req.maxTokens ?? 4096,
-        ...(req.sendTemperature ? { temperature: 0 } : {}),
-        ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
-        ...(req.promptCacheKey ? { prompt_cache_key: req.promptCacheKey } : {}),
-        ...(req.promptCacheRetention ? { prompt_cache_retention: req.promptCacheRetention } : {}),
-        ...(req.verbosity ? { verbosity: req.verbosity } : {}),
-        ...(req.jsonObject ? { response_format: { type: "json_object" } } : {}),
+        model, messages: [{ role: "system", content: o.sys }, { role: "user", content: user }],
+        [rq.maxField]: rq.maxTokens ?? 4096,
+        ...(rq.sendTemperature ? { temperature: 0 } : {}),
+        ...(rq.reasoningEffort ? { reasoning_effort: rq.reasoningEffort } : {}),
+        ...(rq.promptCacheKey ? { prompt_cache_key: rq.promptCacheKey } : {}),
+        ...(rq.promptCacheRetention ? { prompt_cache_retention: rq.promptCacheRetention } : {}),
+        ...(rq.verbosity ? { verbosity: rq.verbosity } : {}),
+        ...(rq.jsonObject ? { response_format: { type: "json_object" } } : {}),
       };
       const t0 = Date.now();
       let status = 0, err: string | null = null, text = "";
       let usage: FitUsage = { in: 0, cached: 0, out: 0, reasoning: 0 };
       try {
-        const res = await fetch(target.endpoint, { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(req.totalMs ?? 150_000) });
+        const res = await fetch(target.endpoint, { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(rq.totalMs ?? 150_000) });
         status = res.status;
         if (!res.ok) err = `http_${res.status}`;
         else {
@@ -349,15 +401,16 @@ async function main() {
         }
       } catch (e) { err = e instanceof Error ? e.name : "error"; }
       const ms = Date.now() - t0;
-      recordAltUsage({ model, action: ROUTE, conversationId: null, usage: { input_tokens: Math.max(0, usage.in - usage.cached), output_tokens: usage.out, cache_read_input_tokens: usage.cached }, status, errorType: err, durationMs: ms, sysHead: sysText.slice(0, 200), sysKeyFull: null, maxTokens: typeof req.maxTokens === "number" ? req.maxTokens : null });
+      recordAltUsage({ model, action: o.route, conversationId: null, usage: { input_tokens: Math.max(0, usage.in - usage.cached), output_tokens: usage.out, cache_read_input_tokens: usage.cached }, status, errorType: err, durationMs: ms, sysHead: o.sys.slice(0, 200), sysKeyFull: null, maxTokens: typeof rq.maxTokens === "number" ? rq.maxTokens : null });
       return { text, usage, status, ms, err };
     };
-    const call = async (user: string) => {
-      let r = await callOnce(user);
-      if (r.err && (r.status === 0 || r.status === 429 || r.status >= 500)) { await new Promise((ok) => setTimeout(ok, 5000)); r = await callOnce(user); }
+    const call = async (user: string, o: CallOpt = PRED) => {
+      let r = await callOnce(user, o);
+      if (r.err && (r.status === 0 || r.status === 429 || r.status >= 500)) { await new Promise((ok) => setTimeout(ok, 5000)); r = await callOnce(user, o); }
       return r;
     };
     const perCallGuess = estimateRunUsd({ turns: 1, steps: 1, sysChars: sysText.length, flowChars: 5000, blockChars: [], outTok: 1500, price }).perTurn;
+    const perGoldGuess = GOLD_B ? estimateRunUsd({ turns: 1, steps: 1, sysChars: goldSys.length, flowChars: 2500, blockChars: [], outTok: 1200, price }).perTurn : 0;
     const byConv = new Map<string, FitSetEntry[]>();
     for (const e of tonight) { if (!byConv.has(e.conv)) byConv.set(e.conv, []); byConv.get(e.conv)!.push(e); }
     const queue = [...byConv.keys()];
@@ -389,6 +442,25 @@ async function main() {
             };
             appendFileSync(rowsFile, JSON.stringify(row) + "\n");
           }
+          // (b) 正解の読み（番ごとに1回・予測の後・予測とは別の呼び出し＝竹内さんの送信は予測に渡らない・札だけを残す）
+          if (GOLD_B && b.gold && reqG && !stopWhy && !goldStop && !goldDone.has(turnKeyOf(e))) {
+            const g = b.gold;
+            if ("skip" in g) skip(`gold_${g.skip}`);
+            else if (!fitNightOk(Date.now())) goldStop = "夜の窓の終わり（JST 8時半）";
+            else if (goldUsd + perGoldGuess > goldMaxUsd) goldStop = `(b) の上限 $${goldMaxUsd} の手前`;
+            else {
+              const r = await call(g.user, { sys: goldSys, rq: reqG, route: FOCUS_GOLD_ROUTE });
+              const cost = altUsageUsd({ model, input_uncached: Math.max(0, r.usage.in - r.usage.cached), cache_read: r.usage.cached, output_tokens: r.usage.out });
+              goldUsd += cost; goldCalls++;
+              const gold = r.err ? null : parseFocusGold(r.text);
+              const grow: GoldRow = {
+                v: FOCUS_GOLD_VERSION, night, conv: e.conv, n: e.n, at: e.at, model, ok: !!gold, err: r.err ?? (gold ? null : "parse"), ms: r.ms, usage: r.usage,
+                usd: Math.round(cost * 1e6) / 1e6, gold, sizes: { cust: g.cust, sends: g.sends, chars: g.user.length },
+              };
+              appendFileSync(goldFile, JSON.stringify(grow) + "\n");
+              if (gold) goldDone.add(turnKeyOf(e));
+            }
+          }
         }
         console.log(`  … ${calls}回 $${usd.toFixed(3)}（残りの会話 ${queue.length}）`);
       }
@@ -396,11 +468,12 @@ async function main() {
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
     const rows = readJsonl<FitRow>(rowsFile).filter((r) => r.model === model);
     const s = summarizeFit(rows, { night, at: new Date().toISOString() });
+    if (existsSync(goldFile)) s.focusB = focusStatsOf(rows, goldMapOf(readJsonl<GoldRow>(goldFile)));
     writeFileSync(join(outDir, "summary.json"), JSON.stringify(s, null, 1));
     appendFileSync(join(FL, "runs.jsonl"), JSON.stringify(runLineOf(s)) + "\n");
-    L.push(`\n今夜: ${calls}回 $${usd.toFixed(3)}${stopWhy ? `・止めた（${stopWhy}）` : ""}・飛ばした番 ${[...skips.entries()].map(([k, v]) => `${k} ${v}`).join("・") || "0"}（pos＝番の通が見つからない・docs＝申込の書類の後・pii＝伏せた後も個人の値・id＝会話が引けない）`);
+    L.push(`\n今夜: ${calls}回 $${usd.toFixed(3)}${stopWhy ? `・止めた（${stopWhy}）` : ""}${GOLD_B ? `・(b) 正解の読み ${goldCalls}回 $${goldUsd.toFixed(3)}${goldStop ? `（止めた: ${goldStop}）` : ""}` : ""}・飛ばした番 ${[...skips.entries()].map(([k, v]) => `${k} ${v}`).join("・") || "0"}（pos＝番の通が見つからない・docs＝申込の書類の後・pii＝伏せた後も個人の値・id＝会話が引けない・gold_＊＝(b) の読みだけ飛ばした）`);
     printSummary(s, L);
-    L.push(`\n行: ${rowsFile}\n表: ${join(outDir, "summary.json")}`);
+    L.push(`\n行: ${rowsFile}${GOLD_B ? `\n(b) 正解: ${goldFile}` : ""}\n表: ${join(outDir, "summary.json")}`);
     console.log(L.join("\n"));
   } finally {
     await h.finish();

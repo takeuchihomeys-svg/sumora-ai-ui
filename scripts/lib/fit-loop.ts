@@ -10,6 +10,7 @@
 //   入れ物（③）: 予測は札と数だけの JSON（文は残さない）。段ごとの差は「番×段」の行で持つ（rows.jsonl）＝段の数が増えても入れ物は同じ。
 //   物差し: (a) 次の一手が上位1〜3に入る（道・ボタン・ボタン＋ピッカー・返信の型・意味）(c) 行き先の Brier（turn-outcomes の印・A0 いつも同じ割合／A1 地図の事例と比べる）
 //     (d) AIX のボタンとピッカー（ボタンの意味ごと）。(b) 重点・(e) なぜ は正解の作り方が決まるまで「測れない」（統括役 12/25 の答え）＝出すが数えない
+//     2026-12-25 W2: (b) の正解＝竹内さんの送信の読み解き（統括役 12/25 10:32）は scripts/lib/fit-focus-gold.ts（--gold-b の時だけ読む・無ければ測れない）
 import { AIX_PICKERS, pickerOptionLabel, type PickerDef } from "../../app/lib/aix-pickers";
 import { FOCUS_KINDS, FOCUS_LABEL, openPromiseAt, sentAt, stageAt, type Focus, type HistMsg } from "../../app/lib/conductor-focus";
 import { aimOfAct } from "./full-record-turns";
@@ -17,6 +18,7 @@ import { missTypeCore, type CmpTurn, type EvalRec, type MapLevel, type MissType 
 import { OUTCOME_LABELS, type OutcomeLabel, type TurnOutcome } from "./turn-outcomes";
 // 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」）: 行・晩の表・晩の1行に表の地図の版（mapV）
 import { oneMapVersionOf } from "./route-map-version";
+import type { FocusStepStats } from "./fit-focus-gold";
 
 export const FIT_LOOP_VERSION = "fit-v1";
 export const FIT_SYSTEM_VERSION = "sys-v1";
@@ -492,6 +494,8 @@ export type FitSummary = {
   calls: number; usd: number; usage: FitUsage;
   /** 表の地図の版（行の mapV を1つに・混ざった晩は mixed:…・欄が無ければ null） */
   mapV: string | null;
+  /** (b) 重点（竹内さんの送信の読み解きと比べた段ごとの数・正解の読みが無い晩は欄なし＝測れない） */
+  focusB?: Partial<Record<FitStep, FocusStepStats>> | null;
 };
 export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string; at: string }): FitSummary {
   const steps = [...new Set(rows.map((r) => r.step))].sort((a, b) => STEP_ORDER[a] - STEP_ORDER[b]);
@@ -524,13 +528,14 @@ export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string;
   };
 }
 /** 晩ごとの1行（runs.jsonl・流れの点検が読む） */
-export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null }>>; mapV?: string | null };
+export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null; focus1?: number | null }>>; mapV?: string | null };
 export function runLineOf(s: FitSummary): FitRunLine {
   const fit = s.groups.fit;
   const head: FitRunLine["head"] = {};
   for (const st of s.steps) {
     const x = fit?.byStep[st];
-    if (x) head[st] = { kind1: x.hit.kind.at[0], kind3: x.hit.kind.at[2], button1: x.hit.button.at[0], bp1: x.hit.button_picker.at[0], path1: x.hit.path.at[0] };
+    const fb = s.focusB?.[st];
+    if (x) head[st] = { kind1: x.hit.kind.at[0], kind3: x.hit.kind.at[2], button1: x.hit.button.at[0], bp1: x.hit.button_picker.at[0], path1: x.hit.path.at[0], ...(fb ? { focus1: fb.lead1 } : {}) };
   }
   const parseFail = Object.values(fit?.byStep ?? {}).reduce((t, x) => t + (x?.parseFail ?? 0), 0);
   return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null };
