@@ -38,7 +38,8 @@ import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 202
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
-import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey } from "./lib/exam-thinking-canon";
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
+import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
 import type { GuardKind } from "./lib/exam-guard-kinds";
@@ -675,16 +676,43 @@ export function readCacheJson(cache: string, name: string): { json: unknown; at:
     return { json: j, at: typeof j?.at === "string" ? j.at : mtime, missing: null };
   } catch (e) { return { json: null, at: null, missing: `${name} を読めない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）` }; }
 }
-/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭） */
-export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out")): SourceRaw {
-  if (s.kind === "file") { const r = readCacheJson(cache, s.name); return { at: r.at, missing: r.missing }; }
+/** 2026-12-25 作業員W2（#1688 の見張り）: 書き手が今の晩の鎖のどこにいて、最後の晩にどこまで流れたか（数の元が無い・古い時だけ読む・読めなければ null）。
+ *  名は係と同じ nightOutNameOf を鎖の順に（同じ台本の2回目は -2）。もう流れているはずの晩＝JST 12〜23時は前の晩（22時台は今の晩の最初の台本 約4〜25分がまだ書いていない）・
+ *  それ以外は今の晩の鍵。今の晩（current）＝最後の晩が今の晩の鍵で、JST 22時〜翌12時 */
+export function writerChainOf(writer: string, nightRoot: string, o: { nowMs?: number; steps?: ReadonlyArray<{ args: readonly string[] }> | null } = {}): ChainRaw | null {
+  try {
+    const nowMs = o.nowMs ?? Date.now();
+    const steps = o.steps ?? nightZeroCostSteps("x.json", { nowMs, env: process.env });
+    const used = new Set<string>();
+    const names = steps.map((st) => nightOutNameOf(st.args, used));
+    const w = nightOutNameOf([writer], new Set());
+    const idx = names.indexOf(w);
+    const lastNight = existsSync(nightRoot) ? (readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null) : null;
+    const has = (n: string | undefined) => !!(lastNight && n && existsSync(join(nightRoot, lastNight, `${n}.txt`)));
+    const key = nightKeyOf(nowMs);
+    const hJst = new Date(nowMs + 9 * 3_600_000).getUTCHours();
+    const due = hJst >= 12 && hJst < 23 ? new Date(Date.parse(`${key}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : key;
+    return {
+      inChain: idx >= 0, ranLast: idx >= 0 && has(w), laterRan: idx >= 0 && names.slice(idx + 1).some((n) => has(n)), finalRan: has(names[names.length - 1]),
+      lastNight, current: lastNight === key && !(hJst >= 12 && hJst < 22), behind: !lastNight || lastNight < due,
+    };
+  } catch { return null; }
+}
+/** 数の元1つの読み（file＝書いた時刻・night＝一番新しい晩の台本の出力の先頭）。無い・古い時は書き手の鎖の読み chain も（#1688 の見張り） */
+export function sourceRawOf(s: SourceSpec, cache: string, nightRoot = join(cache, "night-out"), o: { nowMs?: number; steps?: ReadonlyArray<{ args: readonly string[] }> | null } = {}): SourceRaw {
+  const nowMs = o.nowMs ?? Date.now();
+  if (s.kind === "file") {
+    const r = readCacheJson(cache, s.name);
+    const old = r.missing != null || r.at == null || !Number.isFinite(Date.parse(r.at)) || (nowMs - Date.parse(r.at)) / 3_600_000 > s.staleHours;
+    return { at: r.at, missing: r.missing, ...(old ? { chain: writerChainOf(s.writer, nightRoot, { nowMs, steps: o.steps }) } : {}) };
+  }
   if (s.kind !== "night") return {};
   try {
     if (!existsSync(nightRoot)) return { night: null };
     const night = readdirSync(nightRoot).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
     if (!night) return { night: null };
     const f = join(nightRoot, night, `${nightOutNameOf([s.writer], new Set())}.txt`);
-    if (!existsSync(f)) return { night: null };
+    if (!existsSync(f)) return { night: null, chain: writerChainOf(s.writer, nightRoot, { nowMs, steps: o.steps }) };
     const fd = openSync(f, "r"); const buf = Buffer.alloc(2048); const n = readSync(fd, buf, 0, 2048, 0); closeSync(fd);
     const h = nightOutHeadOf(buf.subarray(0, n).toString("utf8"));
     return { night, code: h.code, at: h.at };
@@ -750,11 +778,11 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const out: ExamThinkingFacts = {};
   for (const p of EXAM_THINKING_PRINCIPLES) {
     const f = built[p.key];
-    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache)) } : f;
+    out[p.key] = f ? { ...f, sources: p.sources.map((s) => sourceRawOf(s, cache, undefined, { nowMs })) } : f;
   }
   for (const c of EXAM_PDCA_CHECKS) {
     const f = checks[c.key];
-    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache)) } : f;
+    out[c.key] = f ? { ...f, sources: c.sources.map((s) => sourceRawOf(s, cache, undefined, { nowMs })) } : f;
   }
   return out;
 }

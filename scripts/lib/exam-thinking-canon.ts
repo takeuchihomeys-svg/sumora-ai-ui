@@ -215,8 +215,27 @@ export const PDCA_STAGES: ReadonlyArray<PdcaStageSpec> = [
 
 // ── 事実（check-improve-flow.ts の examThinkingFacts が集める）────────────────────────────────
 export type PrincipleSub = { ja: string; value: number | null; n?: number | null; unit: "%" | "件" | "$"; note?: string };
-/** 数の元1つの読み（principle.sources と同じ順）。file＝書いた時刻 at・無ければ missing／night＝晩の鍵・終わりの番号・時刻／db・local＝読めなければ missing */
-export type SourceRaw = { at?: string | null; code?: number | null; night?: string | null; missing?: string | null };
+/** 2026-12-25 作業員W2（#1688 の見張り）: 晩の出力が無い・古い数の元の書き手が、今の晩の鎖のどこにいて、最後の晩にどこまで流れたか（check-improve-flow の sourceRawOf が作る）。
+ *  12/25 の赤「exam-rag.ts の晩の出力が無い」は、台本を晩の鎖に足した合流（12/25 00:19）が最後の晩の初め（12/24 22:00）より後だった＝その晩の鎖にまだ無かっただけ。
+ *  その見分けを人が night-out と係の印と git で調べた（約20分）→ 点検の文そのものが 入っていない／後から足した（次の晩が初回）／鎖が途中で止まった／晩の鎖が流れていない を言う。
+ *  inChain＝今の鎖（nightZeroCostSteps）にある・ranLast＝最後の晩にこの書き手の出力がある・laterRan＝鎖でこの後の台本の出力がある・finalRan＝鎖の最後の台本の出力がある・
+ *  current＝最後の晩が今の晩（流れている途中かもしれない）・behind＝最後の晩が、もう流れているはずの晩より前（晩の鎖そのものが止まっている） */
+export type ChainRaw = { inChain: boolean; ranLast: boolean; laterRan: boolean; finalRan: boolean; lastNight: string | null; current: boolean; behind: boolean };
+/** 数の元1つの読み（principle.sources と同じ順）。file＝書いた時刻 at・無ければ missing／night＝晩の鍵・終わりの番号・時刻／db・local＝読めなければ missing／
+ *  chain＝書き手の鎖の読み（無い・古い時だけ・読めなければ null＝今までの文のまま） */
+export type SourceRaw = { at?: string | null; code?: number | null; night?: string | null; missing?: string | null; chain?: ChainRaw | null };
+/** 書き手の鎖の読みを1文に（純）。読めない時は空＝呼ぶ側の今までの文のまま。赤と緑は変えない（訳を細かくするだけ） */
+export function chainNoteOf(writer: string, c: ChainRaw | null | undefined): string {
+  if (!c) return "";
+  const w = (writer.split(/[\\/]/).pop() ?? writer) || writer;
+  const n = c.lastNight ? c.lastNight.slice(5) : "？";
+  if (!c.inChain) return `（書き手 ${w} は今の晩の費用0の仕事に入っていない）`;
+  if (c.behind) return `（最後の晩の出力は ${n}＝それより後の晩の鎖が流れていない → 係と晩の印を先に）`;
+  if (c.ranLast) return `（書き手 ${w} は最後の晩 ${n} に流れた＝流れたのに新しくしていない）`;
+  if (c.laterRan) return `（書き手 ${w} は今の鎖に入っている・最後の晩 ${n} の鎖はこの後の台本まで流れた＝その晩の鎖にまだ無かった（晩の初めより後に足した）かその晩だけ止めた → 次の晩が初回・次の晩も無ければ落ちている）`;
+  if (c.current && !c.finalRan) return `（今の晩 ${n} の鎖が流れている途中＝まだ ${w} まで来ていない）`;
+  return `（最後の晩 ${n} の鎖は ${w} まで届かなかった＝途中で止まった・落ちた → 晩の鎖の止まりを先に）`;
+}
 export type PrincipleFact = {
   /** 主の数（割合は 0〜1）。分母 0 は null */
   value: number | null;
@@ -438,16 +457,18 @@ const ageH = (iso: string | null | undefined, nowMs: number) => (iso && Number.i
 /** 数の元1つが止まっているか（止まっていれば訳・動いていれば null） */
 export function sourceStale(s: SourceSpec, r: SourceRaw | null | undefined, nowMs: number): string | null {
   if (s.kind === "none") return `まだ無い: ${s.plan}`;
-  if (r?.missing) return r.missing;
+  // 12/25 W2（#1688 の見張り）: file の書き手の鎖の読み（無い・古い時だけ付く）。night は出力が無い時だけ（出力がある晩の古さは鎖の読みでなく晩の鎖そのもの）
+  const fileNote = s.kind === "file" ? chainNoteOf(s.writer, r?.chain) : "";
+  if (r?.missing) return `${r.missing}${fileNote}`;
   if (s.kind === "db" || s.kind === "local") return null;
   const name = s.kind === "file" ? s.name : `${s.writer} の晩の出力`;
   if (s.kind === "night") {
-    if (!r || !r.night) return `${name}が無い（晩の費用0の仕事に入っていない・まだ流れていない）`;
+    if (!r || !r.night) return `${name}が無い${r?.chain ? chainNoteOf(s.writer, r.chain) : "（晩の費用0の仕事に入っていない・まだ流れていない）"}`;
     if (r.code !== 0) return `${s.writer} が晩に落ちた（終わりの番号 ${r.code ?? "？"}・${r.night.slice(5)} の晩）`;
   }
   const h = ageH(r?.at, nowMs);
-  if (h == null) return `${name}に書いた時刻が無い`;
-  if (h > s.staleHours) return `${name}は ${Math.round(h)}時間前（線 ${s.staleHours}時間）`;
+  if (h == null) return `${name}に書いた時刻が無い${fileNote}`;
+  if (h > s.staleHours) return `${name}は ${Math.round(h)}時間前（線 ${s.staleHours}時間）${fileNote}`;
   return null;
 }
 const unitText = (p: CheckSpec, v: number | null) => (v == null ? "—" : p.check.unit === "%" ? pct(v) : `${v}件`);
