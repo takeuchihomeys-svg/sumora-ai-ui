@@ -12,6 +12,8 @@
 //                 場面ごとに入る行・外れる行を ① rowInScene（tagOnly）② scene-skills の buildRuleBook ③ brain-priority の場面の決定 で比べ、
 //                 ④ 第2の竹内の記録の場面 ⑤ 土台×場面の表（foundation-scene-grid の sceneGrid を前と後の行に当てる）も出す。
 //                 外れる行 0・札が8個を超える行 0 なら当ててよい（統括役の線）。DB は現行の P0〜P2 を1回読むだけ（本文は字の上限の数えにだけ使い、出さない）
+//   --skip=<id8:場面,…> … 足さない札（統括役 12/25 20時台・#506 ④ の2行）。下見と --plan-out の両方から外す＝当てる計画の形のまま下見する。
+//                 計画の札に当たらない指定は止める（id の打ち間違いで黙って全部を当てない）。札が全部外れた行は計画に入れない
 //   題・本文は画面にもファイルにも出さない（id の先頭8字と数だけ）。DB は設計知見の現行の P0/P1 を1回読むだけ（お客様の番は読まない）
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
@@ -19,7 +21,7 @@ import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { KB_SCENES, type KbScene } from "../app/lib/design-knowledge-rag";
 import { ENTRY_SCENE_MAX, estimateKbScenes, hasSceneTag, isSceneRuleTarget, kbSceneUntaggedLine, SCENE_KEYS, type SceneClass } from "./lib/kb-scene-estimate";
 import { SCENE_EVIDENCE_RE, type SceneTagPlanRow } from "./kb-scene-tag";
-import { fakeKbSb, gridDiff, previewLines, previewScenePlan, rowsAfterPlan, type PreviewRow } from "./lib/kb-scene-preview";
+import { applySceneSkip, fakeKbSb, gridDiff, parseSceneSkip, previewLines, previewScenePlan, rowsAfterPlan, type PreviewRow } from "./lib/kb-scene-preview";
 import { sceneGrid } from "./foundation-scene-grid";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
@@ -56,7 +58,10 @@ async function main() {
   if (p0.length) console.log(`P0（案だけ・計画に入れない）: ${p0.map((x) => `${x.r.id.slice(0, 8)}=${x.e.scenes.map(ja).join("・") || x.e.cls}`).join(" ")}`);
 
   // 当てる計画（表で決まった P1 だけ・場面は題→AIX の名→機能の札の順に上限 ENTRY_SCENE_MAX＝入口の kb-insert と同じ）
-  const strongP1 = est.filter((x) => x.r.priority === 1 && x.e.cls === "strong").map((x) => ({ id: x.r.id, add: x.e.scenes.slice(0, ENTRY_SCENE_MAX).map((s) => KB_SCENES[s].tag) }));
+  const sk = applySceneSkip(est.filter((x) => x.r.priority === 1 && x.e.cls === "strong").map((x) => ({ id: x.r.id, add: x.e.scenes.slice(0, ENTRY_SCENE_MAX).map((s) => KB_SCENES[s].tag) })), parseSceneSkip(arg("skip")));
+  if (sk.unused.length) throw new Error(`--skip が計画の札に当たらない（打ち間違い・もう無い札）: ${sk.unused.join(" ")}`);
+  if (arg("skip")) console.log(`足さない札（--skip）: ${sk.skipped}札・札が全部外れて計画から外した行 ${est.filter((x) => x.r.priority === 1 && x.e.cls === "strong").length - sk.plan.length}`);
+  const strongP1 = sk.plan;
   if (PREVIEW) {
     const pv = previewScenePlan(all as PreviewRow[], strongP1);
     // ⑤ 土台×場面の表: 本物の sceneGrid を前と後の行に当てる（DB を読み直さない）
