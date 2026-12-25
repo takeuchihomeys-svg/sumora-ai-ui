@@ -104,7 +104,7 @@ async function main() {
     const lines = [
       ...applyRows.map((r) => JSON.stringify({ part: "cap", conv: r.conv, at: jst(r.at), writer: r.writer, brainPush: r.brainPush, pushClass: r.pushClass, sg: r.sg, cp: r.cp, node: r.node, branch: r.branch,
         est: r.estimateBefore, view: r.viewingBefore, pushBefore: r.pushBefore, intent: r.intent, blocks: Object.fromEntries(CAPS.map((c) => [c.id, c.blocks(r)])) })),
-      ...floorRows.map((r) => JSON.stringify({ part: "floor", conv: r.conv, at: jst(r.at), writer: r.writer, agree: r.agree, milestone: r.milestone, need: r.need, sg: r.sg, between: r.between, act: r.act,
+      ...floorRows.map((r) => JSON.stringify({ part: "floor", conv: r.conv, at: jst(r.at), writer: r.writer, agree: r.agree, milestone: r.milestone, need: r.need, sg: r.sg, between: r.between, act: r.act, next72: r.next72,
         lifts: Object.fromEntries(FLOORS.map((f) => [f.id, f.lifts(r)])) })),
     ];
     writeFileSync(JSON_OUT, lines.join("\n") + (lines.length ? "\n" : ""), "utf8");
@@ -175,6 +175,12 @@ function reportFloors(rows: readonly FloorRow[]): void {
       if (n + x.上げない === 0) continue;
       console.log(`     ${w.padEnd(6)} 上げる ${n}（${ACT_CLASSES.map((k) => `${k} ${x[k].合う}/${x[k].外れ}/${x[k].判定なし}`).join("・")}）・上げない ${x.上げない}`);
     }
+  }
+  const reply = rows.filter((r) => r.act === "返信だけ");
+  console.log(`\n  ■ 返信だけの番 ${reply.length} の行き先: 後72時間の中の最初の AIX の手（${[...ACT_CLASSES.filter((k) => k !== "返信だけ"), "なし"].join("／")}）× 書き手`);
+  for (const w of WRITERS) {
+    const xs = reply.filter((r) => r.writer === w);
+    if (xs.length) console.log(`     ${w.padEnd(6)} ${[...ACT_CLASSES.filter((k) => k !== "返信だけ"), "なし"].map((k) => `${k} ${xs.filter((r) => r.next72 === k).length}`).join("・")}`);
   }
   for (const k of ACT_CLASSES) {
     const ex = rows.filter((r) => r.act === k).slice(0, EXAMPLES).map((r) => `${r.conv} ${jst(r.at)} ${r.writer} ${r.milestone}→${r.sg}`);

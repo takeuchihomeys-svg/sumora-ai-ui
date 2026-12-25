@@ -197,6 +197,8 @@ export type FloorRow = {
   sg: string;
   between: Between;
   act: ActClass;
+  /** その番の後72時間の中の最初の AIX の手（その番の押した分は入れない・無ければ なし）。返信だけの番の行き先を見る */
+  next72: ActClass | "なし";
 };
 /** 72時間の中に節目の AIX を押したのに決定論の段がそれより手前の番 → 下限の数えの1行（aix-miss-layer の H3 stage_behind と同じ線）。当たらない番は null */
 export function floorRowOf(r: WatchApplyRow, d: DecisionMarks | null, presses: readonly Press[], o: { withinH?: number } = {}): FloorRow | null {
@@ -213,11 +215,13 @@ export function floorRowOf(r: WatchApplyRow, d: DecisionMarks | null, presses: r
   const top = ms.filter((p) => stageIdx(MILESTONE_STAGE[p.key]) === needIdx).sort((a, b) => b.t - a.t)[0];
   const mid = presses.filter((p) => p.t > top.t && p.t < turnMs);
   const between: Between = mid.some((p) => SEND_AIX.has(p.key)) ? "物件を送った" : mid.some((p) => CHECK_AIX.has(p.key)) ? "確認の報告" : mid.length ? "その他の AIX" : "AIX なし";
-  const { nowKeys } = turnPressesOf(r);
+  const { nowKeys, nowMs } = turnPressesOf(r);
+  const first = presses.filter((p) => p.t > turnMs && p.t <= turnMs + withinH * H && !nowMs.some((n) => Math.abs(n - p.t) < 2_000)).sort((a, b) => a.t - b.t)[0];
   return {
     conv: r.conversation_id.slice(0, 8), at: turnMs, writer: writerOf(r.writer),
     agree: r.aix_verdict == null ? null : r.aix_verdict === "same" || r.aix_verdict === "by_text",
     milestone: top.key, need: STAGE_ORDER[needIdx], sg, between, act: actClassOf(nowKeys, needIdx),
+    next72: first ? actClassOf([first.key], needIdx) : "なし",
   };
 }
 

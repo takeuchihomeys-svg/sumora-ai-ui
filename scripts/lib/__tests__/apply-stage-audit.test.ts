@@ -155,6 +155,10 @@ t("番の時刻が読めない番は null", applyRowOf(row({ customer_turn_at: "
     && actClassOf(["property_send"], stageIdx("viewing_scheduled")) === "探し直しの手" && actClassOf(["property_check_result"], stageIdx("viewing_scheduled")) === "間の手"
     && actClassOf(["property_send", "meeting_place"], stageIdx("viewing_scheduled")) === "先の手" && actClassOf(["estimate_sheet"], stageIdx("viewing_scheduled")) === "間の手");
   t("その番の手は押した記録から（f の行）", f([pr("meeting_place", -10)], { vd_staff_aix: ["meeting_place"] })!.act === "先の手" && f([pr("meeting_place", -10)], { vd_staff_aix: ["property_recommendation"] })!.act === "探し直しの手");
+  t("後72時間の最初の AIX の手: 内覧挨拶→先の手・物件オススメ→探し直し・無し→なし・72時間を越えたら なし",
+    f([pr("meeting_place", -10), pr("greeting_viewing", 20), pr("property_send", 30)])!.next72 === "先の手" && f([pr("meeting_place", -10), pr("property_recommendation", 5), pr("greeting_viewing", 20)])!.next72 === "探し直しの手"
+    && a.next72 === "なし" && f([pr("meeting_place", -10), pr("greeting_viewing", 72.5)])!.next72 === "なし");
+  t("後72時間の最初の AIX: その番に押した分は入れない", f([pr("meeting_place", -10), pr("property_send", 0.1), pr("greeting_viewing", 3)], { staff_aix: [{ at: iso(T + 0.1 * H), aix_type: "property_send" }] })!.next72 === "先の手");
 
   // aix-miss-layer の H3 stage_behind と同じ線か（節目・段・時間を総当たり）
   const milestones = Object.keys(MILESTONE_STAGE);
@@ -169,7 +173,7 @@ t("番の時刻が読めない番は null", applyRowOf(row({ customer_turn_at: "
   t("H3 stage_behind と同じ線（節目4×段12×時間4）", same, diffs.slice(0, 3));
   t("総当たりは空でない（当たる組と当たらない組の両方がある）", hits > 0 && hits < cases, { hits, cases });
 
-  const fr = (o: Partial<FloorRow>): FloorRow => ({ conv: "c", at: T, writer: "従業員", agree: false, milestone: "meeting_place", need: "viewing_scheduled", sg: "interested", between: "AIX なし", act: "先の手", ...o });
+  const fr = (o: Partial<FloorRow>): FloorRow => ({ conv: "c", at: T, writer: "従業員", agree: false, milestone: "meeting_place", need: "viewing_scheduled", sg: "interested", between: "AIX なし", act: "先の手", next72: "なし", ...o });
   const rows: FloorRow[] = [fr({}), fr({ agree: true }), fr({ agree: null, act: "返信だけ" }), fr({ between: "物件を送った", act: "探し直しの手" }), fr({ between: "確認の報告", act: "間の手" }), fr({ writer: "竹内さん", agree: true })];
   const tf = tallyFloors(rows);
   const e1 = tf.get("F1")!.get("従業員")!, e2 = tf.get("F2")!.get("従業員")!, e3 = tf.get("F3")!.get("従業員")!;
