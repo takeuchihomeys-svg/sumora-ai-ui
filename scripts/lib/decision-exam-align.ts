@@ -58,7 +58,17 @@ export function polarityAt(text: string, idx: number, len: number): Polarity | n
 }
 /** 手の上書き（決めの頭8字 → 外す・一手を手で持つ） */
 export type DecisionOverride = { skip?: boolean; moves?: DecisionMove[]; note: string };
-export const DECISION_OVERRIDES: Readonly<Record<string, DecisionOverride>> = {};
+export const DECISION_OVERRIDES: Readonly<Record<string, DecisionOverride>> = {
+  // 2026-12-26 統括役（台帳 #1748・q133 の正解の直し）: 本文⑧「2段（確認・見積の約束）に決まった番は締めで上書きしない（q133）」は 2段の約束を守る決め。
+  //   語の当て方は「しない」を 2段:estimate の禁止と読んでいた（q133 の正解に 2段:estimate を足した時に食い違いとして出た）＝読みを手で持つ
+  "59137816": {
+    moves: [
+      { problem: "q133", move: "2段:check", polarity: "allow", quote: "2段（確認・見積の約束）に決まった番は締めで上書きしない（q133）" },
+      { problem: "q133", move: "2段:estimate", polarity: "allow", quote: "2段（確認・見積の約束）に決まった番は締めで上書きしない（q133）" },
+    ],
+    note: "⑧の「上書きしない」は 2段を守る向き（禁止ではない）・12/26 統括役",
+  },
+};
 /** 引き（pr.pulled.kb）や材料の印ではなく、別の道でブレインに届いている決め（届きの穴にしない）。2026-12-01 夜 作業員D の追い（統括役の頼み）:
  *   P1 の決定は既定で引かない（BRAIN_PRIORITY_KB_P1 off・10/23 の試験）＝引きの数は P0 と状況の表（KB_SITUATIONS・BRAIN_PRIORITY_KB_SITUATION）の行にしか出ない。
  *   決めの多くは会社の事実・コードの決まりとして本文に入っていて、そちらの道で届く（どの事実が出たかの印が無いので数えられない＝印を足すのは A の案）。 */

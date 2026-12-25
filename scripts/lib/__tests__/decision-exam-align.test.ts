@@ -19,6 +19,14 @@ const d3 = D("cccccccc", "①q010: 返信が基本／確認の約束にしない
 const m3 = movesOfDecision(d3);
 assert.ok(m3.some((m) => m.problem === "q010" && m.move === "2段:check" && m.polarity === "forbid"));
 assert.ok(m3.some((m) => m.problem === null && m.move === "AIX:phone_call"));
+// 2026-12-26 統括役: 手の上書き（59137816 の⑧「2段（確認・見積の約束）に決まった番は締めで上書きしない（q133）」）＝語の当て方の「禁止」を許すに直す。
+//   上書きの無い同じ文は今の当て方のまま（禁止と読む）＝上書きが効いていることを両方で確かめる
+const d59 = { id: "59137816-0000", title: "ブレインが状況を読む根本", insight: "⑧関所で持ち込み・見積の依頼まで締めに倒れた（q133）→ 2段（確認・見積の約束）に決まった番は締めで上書きしない。", priority: 1, tags: [] } as KbDecision;
+const m59 = movesOfDecision(d59);
+assert.ok(m59.length === 2 && m59.every((m) => m.problem === "q133" && m.polarity === "allow"), JSON.stringify(m59));
+assert.deepEqual(m59.map((m) => m.move).sort(), ["2段:check", "2段:estimate"]);
+assert.ok(movesOfDecision(d59, {}).some((m) => m.problem === "q133" && m.move === "2段:estimate" && m.polarity === "forbid"));
+assert.equal(alignConflicts([d59], [{ id: "q133", type: "複数の依頼", accept: ["2段:check", "2段:estimate"], mustNot: ["返信"] }]).rows.length, 0);
 // 食い違い
 const probs = [{ id: "q159", type: "AIXの種類", accept: ["AIX:cost_breakdown", "AIX:estimate_sheet"], mustNot: ["AIX:viewing_invite"] }, { id: "q010", type: "返信かAIXか", accept: ["返信", "2段:check"], mustNot: [] }];
 const { rows, linked } = alignConflicts([d1, d2, d3], probs);
