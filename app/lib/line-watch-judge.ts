@@ -29,6 +29,7 @@ import { sceneKeyOf } from "./line-watch-turn";
 import { classifyAixContent } from "./aix-content-gate";
 import { shouldBeAixOf, shouldBeButtons, type ShouldBeAix } from "./aix-should-be";
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
+import { watchMoneySameOn, moneyConflictRelaxed } from "./watch-money-same"; // 2026-12-24 W2（V2f・既定 off）
 
 /** 判定の規則の版（規則を変えたら上げる。再判定の対象を見分ける） */
 //   v3-2026-10-07: スタッフが返さなかった番で、AI の下書きがお礼・了承の番の読むべき範囲の外の行為（お部屋を探す宣言 等）を書いた → different（no_staff_out_of_topic）
@@ -654,6 +655,10 @@ function relaxFacts(draft: string, staff: string, facts: FactDiff, ground: strin
     const a = [...factTokensOf(draft).datetime].filter((x) => !RELATIVE_DAY_RE.test(x));
     const b = new Set([...factTokensOf(staff).datetime].filter((x) => !RELATIVE_DAY_RE.test(x)));
     if (a.every((x) => b.has(x))) { out = { ...out, conflict: out.conflict.filter((k) => k !== "datetime") }; notes.push("relative_day_only"); }
+  }
+  // V2f（LINE_WATCH_MONEY_SAME・既定 off・2026-12-24 W2）: 両方が金額を言った食い違いを値・幅・会話で比べ直す（watch-money-same.ts）
+  if (out.conflict.includes("money") && watchMoneySameOn() && moneyConflictRelaxed(draft, staff, ground)) {
+    out = { ...out, conflict: out.conflict.filter((k) => k !== "money") }; notes.push("money_same_value_v2f");
   }
   if (out.draftOnly.includes("property") && !out.staffOnly.length && !out.conflict.some((k) => k !== "name")) {
     const g = String(ground ?? "").normalize("NFKC").replace(/\s/g, "");
