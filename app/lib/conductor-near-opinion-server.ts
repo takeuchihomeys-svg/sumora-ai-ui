@@ -10,8 +10,11 @@ import { maskContactBits, APPLY_DOCS_RE } from "@/app/lib/conductor-turn-vectors
 import { liveSituationV2 } from "@/app/lib/conductor-focus-server";
 import { nearAnatomyOn, nearAnatomyMajority, nearAnatomyLine, turnAnatomyOf } from "@/app/lib/turn-anatomy-fields";
 import { nearOpinion, nearOpinionLine, isPromiseText, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "@/app/lib/conductor-near-opinion";
+import { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
 // 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
 export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
+// 2026-12-26 作業員W1（#1789・記録だけ）: 読みと時計の先に終えた側（trace.end）。brain-core の時計も同じ import の行で受け取って clock を書く（言葉は app/lib/near-opinion-end.ts）
+export { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
 
 export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: number };
 
@@ -24,7 +27,8 @@ export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: 
  */
 // 11/18 統括役の決め: h1115-nopar-on-p1/p2（7問・brain）で悪化0 → 既定 on（止める NEAR_OPINION_PARALLEL=off）
 export const nearOpinionParallelOn = (env: Record<string, string | undefined> = process.env): boolean => (env.NEAR_OPINION_PARALLEL ?? "").trim().toLowerCase() !== "off";
-export type NearOpinionTrace = { stage: string; ms: Record<string, number> };
+/** end（#1789）: 読みが終えた時に先に終えた側を書く（ok＝答えを返した・cut〜err＝空で返した理由）。時計は brain-core が clock を書く。先に書いた方が残る */
+export type NearOpinionTrace = { stage: string; ms: Record<string, number>; end?: string };
 
 /** minShare: 既定 0.8（入口の意見の線）。作業員5の 294（予算と止め時）は 0.65 等を渡して使う */
 export async function nearOpinionForTurn(sb: SupabaseClient, o: {
@@ -35,19 +39,21 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
   if (trace) trace.stage = "situation";
   const parallel = nearOpinionParallelOn();
   try {
-    const situationV2 = await liveSituationV2(sb, { conversationId: o.conversationId, turnAt: o.turnAt, scene: o.scene, customerTurn: o.customerTurn });
-    if (!situationV2) return null;
+    // #1789: null の4か所と例外で、空で返した理由を trace.end に（先に時計が書いていれば残らない）。答えを返す所は ok
+    const sitNote: { why?: "cut" | "sit" } = {};
+    const situationV2 = await liveSituationV2(sb, { conversationId: o.conversationId, turnAt: o.turnAt, scene: o.scene, customerTurn: o.customerTurn }, sitNote);
+    if (!situationV2) { markNearOpinionEnd(trace, sitNote.why ?? "sit"); return null; }
     mark("embedding");
     const emb = await generateEmbedding(situationV2);
-    if (!emb) return null;
+    if (!emb) { markNearOpinionEnd(trace, "emb"); return null; }
     mark("rpc");
     const { data, error } = await sb.rpc("match_conductor_focus", {
       query_embedding: JSON.stringify(emb), p_before: o.turnAt, p_exclude_conv: o.conversationId, p_exclude_pc: o.propertyCustomerId,
       match_count: 40, max_distance: NEAR_OPINION_BAND, p_writer: "takeuchi",
     });
-    if (error || !data) return null;
+    if (error || !data) { markNearOpinionEnd(trace, "rpc"); return null; }
     const hits = data as Array<{ source_key: string; distance: number; turn_at?: string | null; focus?: string | null; actual: { route?: string; aix?: string | null; picker?: string | null } | null }>;
-    if (!hits.length) return { op: null, line: "", inBand: 0 };
+    if (!hits.length) { markNearOpinionEnd(trace, "ok"); return { op: null, line: "", inBand: 0 }; }
     const tNow = Date.parse(o.turnAt);
     const rows0 = nearOpinionRows(hits, tNow);
     mark("meta");
@@ -79,7 +85,7 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     } catch { /* 読めなければ重点のまま */ }
     mark("exemplar");
     const op = nearOpinion(rows, { minShare: o.minShare ?? NEAR_OPINION_MIN_SHARE });
-    if (!op) { mark("done"); return { op: null, line: "", inBand: rows.length }; }
+    if (!op) { mark("done"); markNearOpinionEnd(trace, "ok"); return { op: null, line: "", inBand: rows.length }; }
     // 一番近い同じ一手の番の、竹内さんの実際の最初の文（伏せる: その会話の表示名・連絡先）
     let tText: string | null = null;
     try {
@@ -103,8 +109,11 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     } catch { tText = null; }
     mark("done");
     const line0 = nearOpinionLine(op, tText);
-    return { op, line: anatomyLine && op.move === "返信" && line0 ? `${line0}\n${anatomyLine}` : line0, inBand: rows.length };
+    const res: NearOpinionResult = { op, line: anatomyLine && op.move === "返信" && line0 ? `${line0}\n${anatomyLine}` : line0, inBand: rows.length };
+    markNearOpinionEnd(trace, "ok"); // 返す値を作り終えてから（作る途中の例外は下の err）
+    return res;
   } catch {
+    markNearOpinionEnd(trace, "err");
     return null;
   }
 }

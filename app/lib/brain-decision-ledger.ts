@@ -80,6 +80,8 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   // 2026-11-06 作業員4（弱い所 306）: 2択の印は tw（旧は tc=true で、turn_contract の道の数え digest.tc「n:rXpYaZnW」を上書きしていた）。読む側は tw か旧の tc===true
   // 2026-11-11 作業員4（CONDUCTOR_NEAR_OPINION 既定 on の1週間の見張り）: 入口の意見の1語（"返信/promise_make:30:0.93" / "-"・束の数）。毎朝、意見が出た番の割合とスタッフの一手との当たりを数える
   if (typeof meta.near_opinion === "string" && meta.near_opinion) (out as Record<string, unknown>).nop = meta.near_opinion.slice(0, 60);
+  // 2026-12-26 作業員W1（#1789・記録だけ）: nop が "timeout" の番の先に終えた側（noe＝clock 時計／cut・sit・emb・rpc・err 読みが空で返した理由／unk）。nop は変えない＝今の時間切れの数は同じ
+  if (typeof meta.near_opinion_end === "string" && meta.near_opinion_end) (out as Record<string, unknown>).noe = meta.near_opinion_end.slice(0, 8);
   if (meta.two_choice_mode === true) (out as Record<string, unknown>).tw = true;
   if (meta.pending_pickup === true) out.pp = true;
   // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 判断書の短い形（選んだ手・順位・候補・地図／AIX の統括と合うか・駅・場面・開いている約束・本文なし）。毎朝の1行（conductor-decision-load）が読む・記録だけ

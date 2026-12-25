@@ -62,8 +62,9 @@ export async function liveNearTurns(sb: SupabaseClient, o: { conversationId: str
   return await nearFocusForTurn(sb, { conversationId: o.conversationId, propertyCustomerId: o.propertyCustomerId, turnAt: o.turnAt, scene: o.scene, situationV2 });
 }
 
-/** 2026-11-07 作業員4（入口の意見 conductor-near-opinion-server も同じ状況の文 v2 で引くため、liveNearTurns から切り出した・中身は同じ）。失敗は null */
-export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: string; turnAt: string; scene: string; customerTurn: string }): Promise<string | null> {
+/** 2026-11-07 作業員4（入口の意見 conductor-near-opinion-server も同じ状況の文 v2 で引くため、liveNearTurns から切り出した・中身は同じ）。失敗は null
+ *  2026-12-26 作業員W1（#1789・記録だけ）: note を渡すと null の時に理由を書く（cut＝申込の線の守り／sit＝読みの例外）。返す値と読みは変えない（app/lib/near-opinion-end.ts） */
+export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: string; turnAt: string; scene: string; customerTurn: string }, note?: { why?: "cut" | "sit" }): Promise<string | null> {
   try {
     const since = new Date(Date.parse(o.turnAt) - 30 * 86_400_000).toISOString();
     const [{ data: msgs }, { data: aix }, { data: conv }] = await Promise.all([
@@ -75,7 +76,7 @@ export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: s
     //   申込の線（loadDeepseekCutoff と同じ線）の内側＝申込中・読めない（null）は作らない。線の後だけ（ISO）は線より後の通だけ。今の番が記入済みの申込フォームなら作らない
     const { loadDeepseekCutoff, isFilledApplicationForm } = await import("@/app/lib/post-apply");
     const cutoff = await loadDeepseekCutoff(sb, o.conversationId);
-    if (cutoff === null || isFilledApplicationForm(o.customerTurn)) return null;
+    if (cutoff === null || isFilledApplicationForm(o.customerTurn)) { if (note) note.why = "cut"; return null; }
     const afterCut = (iso: string) => typeof cutoff !== "string" || Date.parse(iso) > Date.parse(cutoff);
     const { maskPII } = await import("@/app/lib/pii-mask");
     const { customerNameTokens, maskCustomerNames } = await import("@/app/lib/compose-name-mask");
@@ -98,6 +99,7 @@ export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: s
     while (hist.length && hist[hist.length - 1].sender === "customer") hist.pop();
     return turnSituationTextV2({ scene: o.scene, hist, customerMasked: mask(o.customerTurn), nowMs: Date.parse(o.turnAt) });
   } catch {
+    if (note) note.why = "sit";
     return null;
   }
 }

@@ -11,6 +11,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { staffFirstMove, aixLogsFromWatch, staffMoveExclusion, ackSceneOf } from "../app/lib/staff-first-move";
 import { nearOpinionMovesOfDigest } from "../app/lib/conductor-near-opinion";
+import { nearOpinionEndCounts, nearOpinionNullTotal } from "../app/lib/near-opinion-end";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
@@ -56,6 +57,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   }
   const c = { n: 0, recorded: 0, fired: 0, timeout: 0, opHit: 0, brainHitFired: 0, noOpN: 0, brainHitNoOp: 0, tkFired: 0, tkOpHit: 0, t2: 0, t2Hit1: 0, t2Hit2: 0, t2Share1: 0, t2Share1N: 0, brainHitT2: 0 };
   const miss: string[] = [];
+  const endRows: Array<{ nop: string; noe: string | null }> = []; // #1789: 時間切れの番の先に終えた側（digest.noe）
   for (const w of ws) {
     const t = Date.parse(w.customer_turn_at);
     const fm = staffFirstMove(t, staffMsgs.get(w.conversation_id) ?? [], aixLogsFromWatch(w.staff_aix));
@@ -63,7 +65,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     c.n++;
     const nop = w.decision_id ? (dg.get(w.decision_id)?.nop as string | undefined) : undefined;
     if (nop) c.recorded++;
-    if (nop === "timeout") c.timeout++;
+    if (nop === "timeout") { c.timeout++; endRows.push({ nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null }); }
     const staff = fm.kind === "aix" ? "AIX" : "返信";
     const brain = w.brain_reply_mode === "aix" ? "AIX" : w.brain_reply_mode ? "返信" : null;
     const op = opinionMoveOf(nop);
@@ -82,6 +84,8 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : "-");
   console.log(`入口の意見の見張り（直近 ${HOURS} 時間・テスト会話を除く・数えた番 ${c.n}）`);
   console.log(`  記録あり ${c.recorded}・意見が出た ${c.fired}（${pct(c.fired, c.n)}）・時間切れ/読めない ${c.timeout}`);
+  // 2026-12-26 作業員W1（#1789）: 時間切れ/読めない の内訳（digest.noe）。noe のある番が無い日は今までと1字も同じ出力
+  { const e = nearOpinionEndCounts(endRows); if (e.timeout > e.noMark) console.log(`  うち 時計で切れた ${e.clock}・読みが空で返った ${nearOpinionNullTotal(e)}（申込の線 ${e.nullBy.cut}・状況の文 ${e.nullBy.sit}・埋め込み ${e.nullBy.emb}・近さの引き ${e.nullBy.rpc}・例外 ${e.nullBy.err}${e.nullBy.unk ? `・印の付け忘れ ${e.nullBy.unk}` : ""}）${e.noMark ? `・印なし ${e.noMark}` : ""}`); }
   console.log(`  出た時、意見がスタッフの最初の一手と同じ: ${c.opHit}/${c.fired}（${pct(c.opHit, c.fired)}）・うち竹内さん ${c.tkOpHit}/${c.tkFired}（${pct(c.tkOpHit, c.tkFired)}）`);
   console.log(`  ブレインがスタッフと同じ: 意見あり ${c.brainHitFired}/${c.fired}（${pct(c.brainHitFired, c.fired)}）・意見なし ${c.brainHitNoOp}/${c.noOpN}（${pct(c.brainHitNoOp, c.noOpN)}）`);
   if (miss.length) console.log(`  意見の外れ（最大10）:\n${miss.join("\n")}`);
