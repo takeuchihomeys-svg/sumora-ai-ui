@@ -347,6 +347,7 @@ import { brainOpenerMetaEnabled, normalizeBrainOpener } from "@/app/lib/opener-r
 import { brainFastSlowEnabled, brainSlowSecondEnabled, decideTurnDifficulty, fastDrops, fastEscapeReason, routeFingerprint, pickMajority, BRAIN_FAST_SLOW_VERSION, type FastSlowRecord } from "@/app/lib/brain-fast-slow"; // 2026-10-22 慣れた事は速く・難しい事はじっくり
 // 2026-10-09 竹内さん「ブレインの7択の気持ちは出さず mindset（お部屋探しに特化した12種＋不安の向き・迷いの中身・決め手の残り）に置き換える」。既定 on・CUSTOMER_MINDSET=off で旧
 import { routeEvidenceMarks } from "@/app/lib/interest-leaf";
+import { recordConductorDecision } from "@/app/lib/conductor-decision"; // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1・記録だけ）
 import { mindsetFreshOutputItem, emotionChoicesText, normalizeMindset, mindsetEmotionLabel, customerMindsetEnabled, type CustomerMindset } from "@/app/lib/customer-mindset";
 import { brainSevenOn, brainSevenOutputItem, normalizeBrainSeven, normalizeBrainLatent } from "@/app/lib/brain-seven-fields";
 import { materialClashMode, detectMaterialClash, materialClashDigest } from "@/app/lib/material-clash"; // 2026-11-15 作業員L（BRAIN_MATERIAL_CLASH・既定 off・記録だけ）
@@ -587,6 +588,8 @@ export type SuggestedAixMeta = {
   conductor_focus?: { focus: string; why?: string | null; no_touch?: string[]; repeat_scope?: "none" | "changed" | "all" };
   /** 2026-11-07 作業員5（弱い所 275）: やる事の一覧と考える力の配分（CONDUCTOR_TODOS=on の時だけ・記録だけ）→ digest.td・tb */
   conductor_todos?: { td: string | null; tb: string };
+  /** 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 番ごとの1枚（状況・重点と優先・候補 2〜4・予測・選んだ手・渡した物・手元の材料）。記録だけ（CONDUCTOR_DECISION_RECORD・既定 all）＝文と AIX には渡さない */
+  conductor_decision?: import("@/app/lib/conductor-decision").ConductorDecision;
   /** 同じ段の記録（数・抜けを足した数・AIX とのそろえ・取り寄せた材料）→ digest.pr */
   priority_step?: import("@/app/lib/brain-priority").PriorityStepRecord;
   /** 2026-10-13 棚卸し B-6: cp＝LLM が出した current_property（実在ゲートの前）。ゲートで落ちた番と LLM が null にした番を分けて数える（記録だけ） */
@@ -9052,6 +9055,7 @@ async function analyzeAndSaveBrainMetaInner(
     : { ...meta, ...(analysisMode === "incremental" ? { source: "brain_incremental" } : {}) };
   // 2026-10-18: この分析が見た入力の鍵（分析の前に引いた物。次の呼び出しが同じ鍵なら LLM を呼ばない）。読めなかった時は書かない＝次は必ず回る
   const metaToWrite: NonNullable<SuggestedAixMeta> = inputKey ? { ...metaToWriteBase, input_key: inputKey } : metaToWriteBase;
+  recordConductorDecision(metaToWrite as unknown as Record<string, unknown>, { turnText: latestTurnText, atMs: latestMsgAt?.getTime() ?? null, conversationId }); // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 番ごとの1枚を meta.conductor_decision に（記録だけ・プロンプトの後＝返信と AIX は変えない・CONDUCTOR_DECISION_RECORD=off で止まる）
 
   // 2026-09-13 監査 H-4（T3 の解消）: 書き込み条件を「updated_at が分析開始時と同じ」から「すでに保存されている判断より古くない」に変えた。
   //   旧: updated_at は下書き保存・フラグ・hot 昇格など分析と関係ない更新でも変わるため、正しい分析結果まで捨てていた
