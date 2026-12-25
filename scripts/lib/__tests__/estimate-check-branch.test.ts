@@ -108,7 +108,7 @@ t("最初の見積書／物件確認した: 72時間ちょうどは数える", f
   const logs = s.split(/\r?\n/).filter((l) => /console\.(log|error)\(/.test(l));
   t("台本: 出す行に本文・物件名・建物の鍵を入れない（.text／.name／property_name／building_key を console に渡さない）", logs.length > 5 && logs.every((l) => !/\.text\b|\.name\b|property_name|building_key|focusName/.test(l)), logs.filter((l) => /\.text\b|\.name\b|property_name|building_key|focusName/.test(l)).map((l) => l.trim().slice(0, 80)));
   t("台本: DB に書かない（insert・upsert・update・delete が無い）", !/\.(insert|upsert|update|delete)\(/.test(s));
-  t("台本: 全部の記録は費用の番の最初の見積書／物件確認したを読み、竹内さんの最初の通の5秒前で切り、頭8字が1つに決まらない会話は数えない", s.includes("isCostTurn(t)") && s.includes("firstEstimateCheckOf(t.act") && s.includes("Date.parse(x.t.at) - 5_000") && /\.length === 1\)/.test(s) && s.includes("id.like.${p}*"));
+  t("台本: 全部の記録は費用の番の最初の見積書／物件確認したを読み、竹内さんの最初の通の5秒前で切り、頭8字が1つに決まらない会話は数えない", s.includes("isCostTurn(t)") && s.includes("firstEstimateCheckOf(t.act") && s.includes("Date.parse(x.t.at) - 5_000") && s.includes("picked.filter((x) => pr.ids.has(x.t.conv))") && s.includes("convIdsByPrefix(sb,"));
 }
 
 console.log(`estimate-check-branch: ${pass} pass / ${fail} fail`);

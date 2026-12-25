@@ -19,6 +19,7 @@ import { createClient } from "@supabase/supabase-js";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { convIdsByPrefix } from "./lib/conv-prefix";
 import { aixMissLayerOf, aixKeyOf } from "../app/lib/aix-miss-layer";
 import { watchMissInput, watchWriterOf, WATCH_WRITERS, type WatchMissRow, type DecisionRow, type PressRow, type WatchWriter } from "./lib/aix-miss-watch";
 import { BRAIN_CHECK_PATTERN_VALUES } from "../app/lib/brain-check-pattern";
@@ -184,19 +185,12 @@ async function fullRecordAsks(dir: string): Promise<Ask[]> {
   const cost = turns.filter((t) => t.scope === "in" && isCostTurn(t) && t.conv !== YUMA_CONV.slice(0, 8));
   const picked = cost.map((t) => ({ t, first: firstEstimateCheckOf(t.act, outs.get(`${t.conv}#${t.n}`)?.near72?.next) })).filter((x): x is { t: FT; first: First } => !!x.first);
   console.log(`竹内さんの全部の記録: 番 ${turns.length}・費用の番（範囲の中）${cost.length}・72時間に見積書か物件確認したがある ${picked.length}（物件確認した が先 ${picked.filter((x) => x.first.aix === "property_check_result").length}・見積書が先 ${picked.filter((x) => x.first.aix === "estimate_sheet").length}）`);
-  const prefixes = [...new Set(picked.map((x) => x.t.conv))];
-  const full = new Map<string, string[]>();
-  for (let i = 0; i < prefixes.length; i += 20) {
-    const chunk = prefixes.slice(i, i + 20);
-    const { data, error } = await fetchAllRowsResult<{ id: string }>((from, to) => sb.from("conversations").select("id").or(chunk.map((p) => `id.like.${p}*`).join(",")).order("id").range(from, to), { max: 2_000, label: "conversations（頭8字から）" });
-    if (error || !data) return fail(`conversations: ${error?.message}`);
-    for (const r of data) { const k = r.id.slice(0, 8); const a = full.get(k) ?? []; a.push(r.id); full.set(k, a); }
-  }
-  const ambiguous = prefixes.filter((p) => (full.get(p) ?? []).length !== 1);
-  console.log(`  会話の頭8字 ${prefixes.length}・1つに決まらない頭 ${ambiguous.length}（数えない）`);
+  const pr = await convIdsByPrefix(sb, picked.map((x) => x.t.conv));
+  if (pr.error) return fail(`conversations: ${pr.error}`);
+  console.log(`  会話の頭8字 ${pr.ids.size + pr.ambiguous.length + pr.missing.length + pr.rejected.length}・1つに決まらない頭 ${pr.ambiguous.length}・無い頭 ${pr.missing.length}・形の違う頭 ${pr.rejected.length}（どれも数えない）`);
   const hb = (h: number) => (h === 0 ? "その番に AIX" : h <= 6 ? "6時間までに AIX" : h <= 24 ? "24時間までに AIX" : "72時間までに AIX");
-  return picked.filter((x) => (full.get(x.t.conv) ?? []).length === 1).map((x) => ({
-    conv: (full.get(x.t.conv) ?? [""])[0], cut: Date.parse(x.t.at) - 5_000, set: x.first.aix === "property_check_result" ? "skip" as const : "same" as const,
+  return picked.filter((x) => pr.ids.has(x.t.conv)).map((x) => ({
+    conv: pr.ids.get(x.t.conv) ?? "", cut: Date.parse(x.t.at) - 5_000, set: x.first.aix === "property_check_result" ? "skip" as const : "same" as const,
     form: `${x.t.act.startsWith("aix:") ? "AIX" : x.t.act}→${hb(x.first.h)}`, writer: "竹内さん" as const, ds: "-", station: x.t.station ?? "（駅なし）",
   }));
 }

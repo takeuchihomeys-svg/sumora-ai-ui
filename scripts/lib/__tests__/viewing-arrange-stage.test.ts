@@ -88,6 +88,11 @@ t("地図の viewing_arrange の候補は内覧日調整と待ち合わせの2�
   const BAD = /\.text\b|\.label\b|\.slots\b|\.requested\b|\.askedDay\b|property_name|focusName/;
   t("台本: 出す行に本文・日付の文・物件名を入れない（段と返事の形の名だけ）", logs.length > 5 && logs.every((l) => !BAD.test(l)), logs.filter((l) => BAD.test(l)).map((l) => l.trim().slice(0, 80)));
   t("台本: DB に書かない（insert・upsert・update・delete が無い）", !/\.(insert|upsert|update|delete)\(/.test(s));
+  // 竹内さんの全部の記録の組（--full-record）の配線
+  t("台本（全部の記録）: --full-record で W2 の表の駅 viewing_arrange・分かれ道なし・範囲の中の番だけを選ぶ", s.includes('arg("full-record")') && s.includes('t.station === "viewing_arrange" && !t.branch && t.scope === "in"'));
+  t("台本（全部の記録）: 会話は頭8字から1つに決まる物だけ（conv-prefix）・YUMA の頭は外す", s.includes('from "./lib/conv-prefix"') && s.includes("convIdsByPrefix(sb, at.map((t) => t.conv))") && s.includes("at.filter((t) => pr.ids.has(t.conv))") && s.includes("t.conv !== YUMA_CONV.slice(0, 8)"));
+  t("台本（全部の記録）: 竹内さんの最初の通の5秒前で切る・ブレインの手は無い（直る・壊すの列を出さない）", s.includes("Date.parse(t.at) - 5_000") && s.includes("brain: NO_BRAIN") && s.includes("report(recs, unreadable, !FULL_DIR,") && /:\s*withBrain\s*\?\s*`/.test(s));
+  t("台本（全部の記録）: 照合の印に W2 の表の agree を持ち、印ごとの和に有るを出す", /aixVerdict: `agree:\$\{t\.agree \?\? "-"\}`/.test(s) && s.includes("tallyArrange(recs, UNION, (r) => r.aixVerdict)"));
 }
 
 console.log(`viewing-arrange-stage: ${pass} pass / ${fail} fail`);

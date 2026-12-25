@@ -74,7 +74,7 @@ const emptyTally = (): ArrangeTally => ({ n: 0, actual: {}, brain: {}, brainHit:
  *   ブレインの当たりは「ブレインの手＝実際の手」。予想3つ（vf・arm・drop）はそれぞれ「候補が実際の手に合う」
  *   drop は (ii) の一律の済んだら外す（今の和から内覧日調整を外す）。返信の番は候補が空の時だけ合う
  */
-export function tallyArrange(rows: ReadonlyArray<ArrangeRow>, union: readonly string[], key: (r: ArrangeRow) => string): Map<string, ArrangeTally> {
+export function tallyArrange<R extends ArrangeRow>(rows: ReadonlyArray<R>, union: readonly string[], key: (r: R) => string): Map<string, ArrangeTally> {
   const out = new Map<string, ArrangeTally>();
   for (const r of rows) {
     const k = key(r);
