@@ -35,7 +35,8 @@ async function rpcUsd(sb: SupabaseClient, sinceIso: string): Promise<number | nu
   }
   return usd;
 }
-const estOf = (e: { unrecordedN: number; lowUsd: number; highUsd: number } | null): ShadowEst | null => (e ? { n: e.unrecordedN, lowUsd: e.lowUsd, highUsd: e.highUsd } : null);
+// 2026-12-26 W2（#1680 ②）: 記録の1回あたりで数えた額（recUsd）も渡す（関所の既定はこちら）
+const estOf = (e: { unrecordedN: number; lowUsd: number; highUsd: number; recUsd?: number | null } | null): ShadowEst | null => (e ? { n: e.unrecordedN, lowUsd: e.lowUsd, highUsd: e.highUsd, recUsd: e.recUsd ?? null } : null);
 
 /** 関所の事実を読む。昼・枠が分からない時は skipped／null を入れて返す（決めの側で止める） */
 /**
@@ -53,7 +54,20 @@ export function spareAllowanceOf(env: Env, budgetEnv: Env, nowMs: number): { all
   return named ? { allowanceUsd: bc.openaiAllowanceUsd, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "budget_env" } : { allowanceUsd: 0, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "none" };
 }
 
+// 2026-12-26 作業員W2（#1680 ③）: 同じ process の中で2回読まない（余りの名簿の関所と送り先の決め planExamProvider が同じ事実を読む）。
+//   2分の控え・鍵は数えに効く env だけ。控えを返す時は時刻だけ今に替える（区切り・今夜の始めは今の時刻から読み直さない＝2分の内は同じ）
+export const SPARE_FACTS_MEMO_MS = 120_000;
+let factsMemo: { at: number; key: string; facts: SpareFacts } | null = null;
+const factsMemoKey = (env: Env) => ["EXAM_OPENAI_SPARE_ALLOWANCE_USD", "EXAM_OPENAI_SPARE_RESET_DAY", "EXAM_OPENAI_SPARE_USED_USD", "EXAM_OPENAI_SPARE_USED_AT", "EXAM_OPENAI_SPARE_DAYTIME", "PROVIDER_SHADOW_MODEL_FOR_ESTIMATE"].map((k) => (env[k] ?? "").trim()).join("|");
 export async function loadExamSpareFacts(sb: SupabaseClient, env: Env, nowMs: number): Promise<SpareFacts> {
+  const key = factsMemoKey(env);
+  if (factsMemo && factsMemo.key === key && nowMs >= factsMemo.at && nowMs - factsMemo.at < SPARE_FACTS_MEMO_MS) return { ...factsMemo.facts, nowMs };
+  const facts = await loadExamSpareFactsOnce(sb, env, nowMs);
+  // 読めた時だけ控える（昼・枠が分からない等の skipped も控える＝2分の内に同じ訳を返す）。読めなかった欄（null）がある時は控えない
+  if (facts.recordedUsd != null || facts.skipped) factsMemo = { at: nowMs, key, facts };
+  return facts;
+}
+async function loadExamSpareFactsOnce(sb: SupabaseClient, env: Env, nowMs: number): Promise<SpareFacts> {
   const pe = readBudgetProdEnv();
   const be = budgetEnvFrom(env, pe?.env ?? null);
   const al = spareAllowanceOf(env, be.env, nowMs);
@@ -104,4 +118,32 @@ export async function runExamSpareGate(sb: SupabaseClient, env: Env, nowMs: numb
     appendFileSync(join(SPARE_DIR(), "gate.jsonl"), JSON.stringify(g) + "\n");
   } catch { /* 記録だけ */ }
   return d;
+}
+
+// ─── 2026-12-26 作業員W2（台帳 #1680 ④・統括役 12/26 02時 (c)）: 最後の確かめのブレインを本番にそろえる（決めは exam-openai-spare.ts の planFinalClaudeBrain） ───
+/** 最後の確かめの入口で、この process の本番の道（llm-alt-provider の「!cfg.testMode」の段）が読む物を同じ形で読む（LLM なし）。
+ *  段は表（rollout_overrides・1分の控え）と env。使用額は自動の段の時だけ: 数えるだけ（o.warm なし）は毎時の控えの1行だけ（軽い・裏の読み直しを始めない）、
+ *  温める時は温まった控え→毎時の控え（budgetSpendNow＝本番の包みが最初の番で始める月の読み直しを先に始める） */
+export async function loadFinalBrainFacts(sb: SupabaseClient, env: Env, nowMs: number, o: { warm?: boolean } = {}): Promise<{ manualStage: string; autoStage: string; claudeSpendUsd: number | null; lineUsd: number; spendFrom: string | null }> {
+  const ro = await import("../../app/lib/rollout");
+  const rows = await ro.loadRolloutOverrides(nowMs);
+  const manualStage = ro.stageText(ro.stageOf("BRAIN_PROVIDER_OPENAI", env, rows));
+  const autoStage = ro.stageText(ro.stageOf("BRAIN_BUDGET_AUTO_OPENAI", env, rows));
+  const { brainBudgetLineUsd } = await import("../../app/lib/brain-provider-switch");
+  const lineUsd = brainBudgetLineUsd(env);
+  if (manualStage !== "off" || autoStage === "off") return { manualStage, autoStage, claudeSpendUsd: null, lineUsd, spendFrom: null };
+  const srv = await import("../../app/lib/llm-budget-route-server");
+  if (o.warm) {
+    const s = await srv.budgetSpendNow(sb, nowMs, env);
+    return { manualStage, autoStage, claudeSpendUsd: s.claudeUsd, lineUsd, spendFrom: s.from === "sums" ? "温まった控え" : s.from === "snapshot" ? "毎時の控え" : "読めない" };
+  }
+  const br = await import("../../app/lib/llm-budget-route");
+  const seed = await srv.budgetSnapshotSeedNow(sb, nowMs, env);
+  const cfg = br.readBudgetConfig(env, nowMs);
+  return { manualStage, autoStage, claudeSpendUsd: seed ? br.claudeMonthSpendUsd(cfg, { useBase: br.spendWindowStart(cfg, nowMs).useBase, sinceUsd: seed.claudeUsd }) : null, lineUsd, spendFrom: seed ? "毎時の控え" : "読めない" };
+}
+/** on で温める時: 月の合計を待つ（本番の包みの budgetSumsNoWait が最初の番から控えを使う）。読めた時 true */
+export async function warmFinalBrainSpend(sb: SupabaseClient, env: Env, nowMs: number): Promise<boolean> {
+  const { monthSums } = await import("../../app/lib/llm-budget-route-server");
+  return !!(await monthSums(sb, nowMs, env));
 }

@@ -111,6 +111,33 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     env.ANTHROPIC_API_KEY = rec.TEST_API_KEY_SENTINEL;
   }
 
+  // 2026-12-26 作業員W2（台帳 #1680 ④・統括役 12/26 02時 (c)「本番のブレインが OpenAI の間は最後の確かめも OpenAI」）: 最後の確かめの入口で1回、
+  //   この回の本番の道のブレインの送り先（手の段・自動の段と使用額）を読み、1行と exam-cache/openai-spare/final-brain.jsonl に残す（既定 shadow＝それだけ）。
+  //   on（FINAL_CLAUDE_BRAIN_FOLLOW=on）の時だけ: 使用額を温める・EXAM_BRAIN_PROVIDER=openai の印（録音の鍵と版の記録）。理解の書面は scripts/lib/exam-openai-spare.ts
+  if (final) {
+    try {
+      const fsp = await import("./exam-openai-spare");
+      const fmode = fsp.finalBrainFollowModeOf(env);
+      if (fmode !== "off") {
+        const rd = await import("./exam-openai-spare-read");
+        const db = sb(), now = Date.now();
+        const f = await rd.loadFinalBrainFacts(db as never, env, now, { warm: fmode === "on" });
+        const p = fsp.planFinalClaudeBrain({ mode: fmode, ...f });
+        if (p.warm && !(await rd.warmFinalBrainSpend(db as never, env, now))) console.warn("  最後の確かめのブレイン: 使用額を温められない（始めの数回は Claude になり得る）");
+        if (p.mark && !(env.EXAM_BRAIN_PROVIDER ?? "").trim()) {
+          env.EXAM_BRAIN_PROVIDER = "openai";
+          if (!(env.EXAM_BRAIN_MODEL ?? "").trim() && (env.BRAIN_OPENAI_MODEL ?? "").trim()) env.EXAM_BRAIN_MODEL = env.BRAIN_OPENAI_MODEL;
+        }
+        console.log(`  ${p.line}`);
+        try {
+          const nfs = await import("node:fs"), np = await import("node:path");
+          nfs.mkdirSync(rd.SPARE_DIR(), { recursive: true });
+          nfs.appendFileSync(np.join(rd.SPARE_DIR(), "final-brain.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), route: `script:${name}`, mode: fmode, ...f, prodOpenai: p.prodOpenai, path: p.path, mark: p.mark, warm: p.warm }) + "\n");
+        } catch { /* 記録だけ */ }
+      }
+    } catch (e) { console.warn(`  最後の確かめのブレインを読めない（そのまま）: ${e instanceof Error ? e.message : e}`); }
+  }
+
   // 2026-12-10 作業員L2（統括役の頼み・#1080 の根）: 試験の台本も本番と同じ段（rollout_overrides）で読む（入れ物の外の読みが表で効くように控えを置く）。
   //   env で明示した名前（NAME=on/off・NAME_STAGE・起動の前でも後でも）は env が勝つ＝表で off の物を env=on にして off/on を比べられる（食い違いは警告だけ）。表が読めない（サーバーの鍵が無い）時は警告して env だけで続ける。
   //   brain-exam は試験の土台（examEnv）ごと変わるので今は入れない（統括役の決め待ち）。LLM_TEST_PROD_STAGES=off で前と同じ（env だけ）

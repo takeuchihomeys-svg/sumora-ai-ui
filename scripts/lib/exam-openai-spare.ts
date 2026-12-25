@@ -7,7 +7,7 @@
 //   測る物: 12/23 の晩は審査の事情の網に当たる呼び出し 88回が試験の歯止めで止まり、その問題は比べに使えなかった（#1669 ③）。
 //     網に当たる呼び出しは DeepSeek には出さない（竹内さんの決め）＝余りの内だけ OpenAI へ（app/lib/llm-alt-provider.ts の examSpareTarget）。
 //   今の使用＝llm_usage_logs の gpt-%・text-embedding%（rpc llm_usage_tokens_by_model・影の止まりと同じ読み・全部の env）
-//     ＋記録の無い影の見積もり（W1 #1677 ② scripts/lib/shadow-cost-estimate.ts・12/10〜24 の影 1,028回は費用の行が無い・既定は幅の高い方）。
+//     ＋記録の無い影の見積もり（W1 #1677 ② scripts/lib/shadow-cost-estimate.ts・12/10〜24 の影 1,028回は費用の行が無い・既定は記録の1回あたり＝12/26 W2 #1680 ②・記録が少なければ幅の高い方）。
 //     竹内さんに聞いた管理画面の額があれば（EXAM_OPENAI_SPARE_USED_USD とその時刻 EXAM_OPENAI_SPARE_USED_AT）、その額＋その時刻からの記録。
 //   見込み＝前の7日の1日あたり（試験の OpenAI を除く・記録の無い影は見積もり）×区切りの終わりまでの日。
 //   歯止め: 今の使用が試験の線に届いたら回さない。線の正本は W1 #1679 の app/lib/budget-over-line.ts の openaiStopAtUsdFor("exam")
@@ -19,7 +19,8 @@
 import { openaiStopAtUsdFor } from "../../app/lib/budget-over-line";
 
 type Env = Record<string, string | undefined>;
-export type ShadowEst = { n: number; lowUsd: number; highUsd: number };
+/** recUsd＝記録のある回の1回あたり（名札ごと）で数えた額（shadow-cost-estimate の recUsd・記録が少なければ null） */
+export type ShadowEst = { n: number; lowUsd: number; highUsd: number; recUsd?: number | null };
 export type SpareFacts = {
   nowMs: number;
   periodStartMs: number;
@@ -61,7 +62,8 @@ export type SpareDecision = {
   perCallUsd: number;
   perCallFrom: "exam_p75" | "default";
   maxCalls: number;
-  est: "low" | "high";
+  /** 記録の無い影の数え方（rec＝記録の1回あたり・既定／high・low＝幅の高い方・低い方） */
+  est: "rec" | "low" | "high";
   line: string;
 };
 export const SPARE_NIGHT_MAX_USD_DEFAULT = 20;
@@ -135,8 +137,15 @@ const md = (ms: number) => { const d = new Date(ms + 9 * 3_600_000); return `${d
 /** 決め（純）。止める訳があれば hold・回数 0 */
 export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const mode = spareModeOf(env);
-  const est: "low" | "high" = lower(env.EXAM_OPENAI_SPARE_SHADOW_EST) === "low" ? "low" : "high";
-  const pick = (s: ShadowEst | null) => (s ? (est === "low" ? s.lowUsd : s.highUsd) : null);
+  // 2026-12-26 作業員W2（#1680 ②・統括役 12/26 02時「12/25 からの記録の1回あたりで・幅の高い方をやめる」）: 既定は記録の1回あたり（rec）。
+  //   区切りと前の7日の両方で記録の1回あたりが出せる時だけ rec（記録の無い回が 0 なら 0）・出せなければ幅の高い方（今まで通り・推測で安く数えない）。
+  //   EXAM_OPENAI_SPARE_SHADOW_EST=high／low で幅に戻せる
+  const wantEst = lower(env.EXAM_OPENAI_SPARE_SHADOW_EST);
+  const recOf = (s: ShadowEst | null): number | null => (!s ? null : s.n === 0 ? 0 : s.recUsd != null && Number.isFinite(s.recUsd) && s.recUsd >= 0 ? s.recUsd : null);
+  const recReady = recOf(f.shadowUnrecorded) != null && recOf(f.shadowUnrecorded7d) != null;
+  const est: "rec" | "low" | "high" = wantEst === "low" ? "low" : wantEst === "high" ? "high" : recReady ? "rec" : "high";
+  const recFellBack = wantEst !== "low" && wantEst !== "high" && !recReady;
+  const pick = (s: ShadowEst | null) => (s ? (est === "rec" ? recOf(s) : est === "low" ? s.lowUsd : s.highUsd) : null);
   const nightMax = numEnv(env, "EXAM_OPENAI_SPARE_NIGHT_MAX_USD", SPARE_NIGHT_MAX_USD_DEFAULT);
   const calls = f.examCalls7d ?? [];
   const pc = calls.length >= SPARE_PER_CALL_MIN_N ? p75(calls.map((c) => c.usd).filter((x) => x > 0)) : null;
@@ -162,7 +171,7 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const nightLeftUsd = Math.max(0, nightCapUsd - f.examTonightUsd);
   const maxCalls = Math.max(0, Math.floor(nightLeftUsd / perCallUsd + 1e-9));
   const n0 = { usedUsd, burnPerDayUsd, forecastUsd, spareUsd, nightCapUsd, nightLeftUsd, maxCalls };
-  const usedTxt = `今の使用 ${$(usedUsd)}（${f.baseUsd > 0 ? `管理画面の額 ${$(f.baseUsd)}＋その後の記録` : "記録"} ${$(f.recordedUsd)}＋記録の無い影 ${f.shadowUnrecorded!.n}回の見積もり ${$(sh)}〈${est === "high" ? "幅の高い方" : "幅の低い方"}〉）`;
+  const usedTxt = `今の使用 ${$(usedUsd)}（${f.baseUsd > 0 ? `管理画面の額 ${$(f.baseUsd)}＋その後の記録` : "記録"} ${$(f.recordedUsd)}＋記録の無い影 ${f.shadowUnrecorded!.n}回の見積もり ${$(sh)}〈${est === "rec" ? "記録の1回あたり" : est === "high" ? `幅の高い方${recFellBack ? "・記録の1回あたりは記録が少なく使えない" : ""}` : "幅の低い方"}〉）`;
   const body = `${usedTxt}・区切りの終わり（${md(f.periodEndMs)}）までの本番と裏の比べの見込み ${$(forecastUsd)}（1日 ${$(burnPerDayUsd)}×${daysLeft.toFixed(1)}日・試験の分は除く）＝余り ${$(spareUsd)}（枠 ${$(f.allowanceUsd)}×${f.stopShare}）`;
   if (stopAtUsd != null && usedUsd >= stopAtUsd) return { ...stop(`今の使用 ${$(usedUsd)} が試験の線 ${$(stopAtUsd)} に届いた（止める順 裏の比べ→試験→本番・本番を最後まで残す）`), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（今の使用が試験の線 ${$(stopAtUsd)} に届いた）` };
   if (!(spareUsd > 0)) return { ...stop("余りの見込みが無い"), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（余りの見込みが無い）` };
@@ -170,6 +179,169 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   if (maxCalls <= 0) return { ...stop("今夜の上限を使い切った"), ...n0, maxCalls: 0, line: `${head}: ${body}→ ${tonight}→ 回さない（今夜の上限を使い切った）` };
   const apply = mode === "on";
   return { ...out, ...n0, hold: false, apply, why: null, line: `${head}: ${body}→ ${tonight}→ 回数 ${maxCalls}${apply ? "" : "（数えるだけ・回数は 0 のまま）"}` };
+}
+
+// ─── 試験のブレインと書き手の送り先を関所で決める（2026-12-26 作業員W2・台帳 #1680 ③・竹内さんの決め KB a92080dd・統括役 12/26 02時） ───────────
+//   竹内さん 12/26 1時台「試験も OpenAI の API 使っていく形が一番いい…余裕があるんやったらね」＝余りがある夜は試験のブレインと書き手を OpenAI で先に
+//   （EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER=openai・off と on を同じ送り先）・余りが無い夜だけ DeepSeek。今は EXAM_BRAIN_PROVIDER=openai の回に上限が掛からない。
+//   理解の書面: ① 形＝分かれ道（回の頭で1回: 名指しの OpenAI の回／前が OpenAI の回／前の無い回／前が DeepSeek・main・分からない回）。
+//   ② 前提＝入口は回の頭（前（main）を作る前）・関所の今夜の残り（夜だけ数える）と1回の $（前の7日の試験の上から25%）。出口＝そのまま／OpenAI に替える／止める。
+//     例外＝最後の確かめ・前（main）を作る子（送り先を外す＝defaultEnvOf）・昼（関所が数えない）。
+//   ③ 入れ物＝env の EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER（回の頭で入れれば、録音の鍵・使い方の表の版・結果の meta.providerProfiles が全部その回の送り先になる）。
+//     前の送り先は前の結果の meta.providerProfiles（11/24 から）で読める。前（main）の取り置きは送り先を鍵に持たない＝main と比べる回は替えない。
+//     替える係は前の組と同じ係だけ（前がブレインだけ OpenAI ならブレインだけ）・使い方の表（provider-profile）の版が今決まる係だけ
+//     （11/24 の決め・exam-conductor の積む前の確かめと同じ＝決まらなければ替えない／前と同じでないと壊れる回は止める）。EXAM_ はスイッチの指紋の外＝同じ label の続き（結果がある）は
+//     その label の meta の送り先のまま（10/21 の「同じ label の続きを違うスイッチで回さない」をここで送り先にも当てる）。
+//   ④ 言い直し: 余りがある夜は、比べが壊れない回だけ試験のブレインと書き手を OpenAI に替える。前の無い回は on の組の分も取っておける時だけ替える。
+//     名指しの OpenAI の回と前が OpenAI の回は、今夜の残りに収まらなければ止める（DeepSeek で流すと比べが壊れる）。
+//   段: EXAM_PROVIDER_AUTO=off／shadow（既定・数えて書くだけ）／on（替える・止める）
+export type ProviderAutoMode = "off" | "shadow" | "on";
+export function providerAutoModeOf(env: Env): ProviderAutoMode {
+  const m = lower(env.EXAM_PROVIDER_AUTO);
+  return m === "on" ? "on" : m === "off" ? "off" : "shadow";
+}
+/** 名指しの OpenAI の係（EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER=openai） */
+export function examOpenaiRolesOf(env: Env): { brain: boolean; writer: boolean } {
+  return { brain: lower(env.EXAM_BRAIN_PROVIDER) === "openai", writer: lower(env.EXAM_WRITER_PROVIDER) === "openai" };
+}
+/** 1回の答えで OpenAI の係に行く呼び出しの見込み（多めに）: ブレインの係は1回の答えの全部（SPARE_CALLS_PER_REP_BRAIN）・書き手の係は下書きの問題で2回 */
+export const PROVIDER_CALLS_PER_REP_WRITER = 2;
+/** 前の組の送り先: none＝前の無い回（off の組）・main＝前（main）と比べる回・openai／deepseek＝前の結果の meta.providerProfiles・unknown＝読めない */
+export type ProviderPartner = "none" | "main" | "openai" | "deepseek" | "unknown";
+export type ProviderRoles = { brain: boolean; writer: boolean };
+/** 結果の meta から OpenAI だった係を読む（純）。providerProfiles が無い（11/24 より前の形）・版の分からない係がある（unknown）・読めない時は null */
+export function providerRolesOfMeta(meta: unknown): ProviderRoles | null {
+  const pp = (meta && typeof meta === "object" ? (meta as { providerProfiles?: { brain?: unknown; writer?: unknown; unknown?: unknown } }).providerProfiles : null) ?? null;
+  if (!pp || typeof pp !== "object") return null;
+  if (Array.isArray(pp.unknown) && pp.unknown.length) return null; // OpenAI だったが係の版が分からない＝どの係か読めない
+  return { brain: !!pp.brain, writer: !!pp.writer };
+}
+/** 前の結果の meta から送り先を読む（純）。読めない時は unknown */
+export function providerPartnerOfMeta(meta: unknown): ProviderPartner {
+  const r = providerRolesOfMeta(meta);
+  if (!r) return "unknown";
+  return r.brain || r.writer ? "openai" : "deepseek";
+}
+const rolesText = (r: ProviderRoles) => (r.brain && r.writer ? "ブレイン＋書き手" : r.brain ? "ブレイン" : r.writer ? "書き手" : "DeepSeek");
+export type ProviderPlanIn = {
+  mode: ProviderAutoMode;
+  manual: { brain: boolean; writer: boolean };
+  /** 関所の決め（今夜の残り・1回の $・止める訳）。skipped＝昼など数えなかった */
+  gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean };
+  /** この回の答えの数（問題×回数）・そのうち下書きの段の数 */
+  reps: number;
+  draftReps: number;
+  partner: ProviderPartner;
+  /** 前の組で OpenAI だった係（partner が openai の時・前の結果の meta から）。無い時は両方とみる */
+  partnerRoles?: ProviderRoles | null;
+  /** 同じ label の続き（結果がある）: その label の meta の送り先・読めない＝unknown・続きでない＝null */
+  resume?: ProviderRoles | "unknown" | null;
+  /** 係ごとに今の使い方の表（app/lib/provider-profile.ts）の版が決まるか（11/24 の決め「GPT は性質に合わせた使い方の表を必ず通す」・exam-conductor の積む前の確かめと同じ）。無い時は決まるとみる */
+  profileOk?: ProviderRoles | null;
+  /** 替えない訳（最後の確かめ・前（main）を作る子） */
+  skip: string | null;
+};
+export type ProviderPlan = { action: "keep" | "to_openai" | "hold"; apply: boolean; estUsd: number; why: string; line: string; /** 替える（数えた）係 */ roles: ProviderRoles };
+/** 決め（純）。apply＝on の段で実際に替える・止める（shadow は書くだけ） */
+export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
+  const reps = Math.max(0, Math.floor(Number(i.reps) || 0)), draftReps = Math.max(0, Math.min(reps, Math.floor(Number(i.draftReps) || 0)));
+  const per = Number.isFinite(i.gate.perCallUsd) && i.gate.perCallUsd > 0 ? i.gate.perCallUsd : SPARE_PER_CALL_USD_DEFAULT;
+  const callsOf = (r: ProviderRoles) => (r.brain ? reps * SPARE_CALLS_PER_REP_BRAIN : 0) + (r.writer ? draftReps * PROVIDER_CALLS_PER_REP_WRITER : 0);
+  const both = { brain: true, writer: true };
+  const manualAny = i.manual.brain || i.manual.writer;
+  const resume = i.resume ?? null;
+  const resumeRoles = resume && resume !== "unknown" ? resume : null;
+  const pRoles = i.partnerRoles && (i.partnerRoles.brain || i.partnerRoles.writer) ? i.partnerRoles : both;
+  // 数える係: 名指し＞同じ label の続きの前の送り先＞前の組の係＞両方
+  const roles: ProviderRoles = manualAny ? { ...i.manual } : resumeRoles && (resumeRoles.brain || resumeRoles.writer) ? { ...resumeRoles } : i.partner === "openai" ? { ...pRoles } : both;
+  const estUsd = Math.round(callsOf(roles) * per * 10000) / 10000;
+  const left = Math.max(0, Number(i.gate.nightLeftUsd) || 0);
+  const head = `試験の送り先（OpenAI の余り・KB a92080dd・${i.mode === "on" ? "替える" : i.mode === "shadow" ? "数えるだけ" : "関所なし"}）`;
+  const done = (action: ProviderPlan["action"], why: string): ProviderPlan => {
+    const apply = i.mode === "on" && action !== "keep";
+    const tail = action === "keep" ? "そのまま" : action === "to_openai" ? (apply ? `OpenAI に替える（${rolesText(roles)}）` : `OpenAI に替えたつもり（${rolesText(roles)}・数えるだけ）`) : (apply ? "回さない" : "止めたつもり（数えるだけ）");
+    return { action, apply, estUsd, why, line: `${head}: ${why}→ ${tail}`, roles };
+  };
+  if (i.mode === "off") return done("keep", "EXAM_PROVIDER_AUTO=off");
+  if (i.skip) return done("keep", i.skip);
+  const est = `見込み $${estUsd.toFixed(2)}（答え ${reps}・うち下書き ${draftReps}・1回 $${per.toFixed(3)}）`;
+  const room = `今夜の残り $${left.toFixed(2)}`;
+  // 替える前に、替える係の使い方の表の版が今決まるか（決まらない係は OpenAI で流さない）。mustSame＝前と同じ送り先でないと比べが壊れる回（止める）
+  const pOk = i.profileOk ?? { brain: true, writer: true };
+  const profileMiss = (roles.brain && !pOk.brain) || (roles.writer && !pOk.writer);
+  const toOpenai = (why: string, mustSame: boolean): ProviderPlan =>
+    !profileMiss ? done("to_openai", why)
+      : mustSame ? done("hold", `${why}・使い方の表の版が決まらない係がある（11/24 の決め・provider-profile）＝OpenAI で流せない・DeepSeek で流すと比べが壊れる`)
+        : done("keep", `${why}・使い方の表の版が決まらない係がある（11/24 の決め・provider-profile）＝DeepSeek のまま`);
+  // 同じ label の続き: 前に回した送り先のまま（EXAM_ は指紋の外＝結果の meta の送り先で見る）
+  if (resume === "unknown") return done("keep", "同じ label の続き・前の送り先が読めない（替えない）");
+  if (resumeRoles) {
+    const same = (a: ProviderRoles, b: ProviderRoles) => a.brain === b.brain && a.writer === b.writer;
+    if (manualAny && !same(resumeRoles, i.manual)) return done("hold", `同じ label の続きを別の送り先で回さない（前 ${rolesText(resumeRoles)}・今 ${rolesText(i.manual)}）`);
+    if (!manualAny) {
+      if (!resumeRoles.brain && !resumeRoles.writer) return done("keep", "同じ label の続き・前は DeepSeek（同じ送り先のまま）");
+      if (i.gate.skipped || i.gate.hold) return done("hold", `同じ label の続き・前は OpenAI（${rolesText(resumeRoles)}）・関所が回さない（${i.gate.why ?? "?"}）＝DeepSeek で続けると混ざる`);
+      return estUsd <= left ? toOpenai(`同じ label の続き・前は OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `同じ label の続き・前は OpenAI・${est} が ${room} を越える（DeepSeek で続けると混ざる）`);
+    }
+  }
+  if (manualAny) {
+    // 名指しの OpenAI の回: 昼は関所が数えない＝止めない（昼の OpenAI の係の依頼は今まで通り）
+    if (i.gate.skipped) return done("keep", `名指しの OpenAI の回・関所が数えていない（${i.gate.why ?? "?"}）＝上限を見ない`);
+    if (!i.gate.hold && estUsd <= left) return done("keep", `名指しの OpenAI の回・${est} は ${room} の内`);
+    return done("hold", `名指しの OpenAI の回・${est} が ${i.gate.hold ? `関所の止め（${i.gate.why ?? "?"}）` : `${room} を越える`}（DeepSeek に替えると前との比べが壊れる）`);
+  }
+  if (i.partner === "main") return done("keep", "前（main）と比べる回（前は送り先を外して作る＝今だけ OpenAI にすると比べが壊れる）");
+  if (i.partner === "deepseek") return done("keep", "前の組が DeepSeek（同じ送り先のまま）");
+  if (i.partner === "unknown") return done("keep", "前の組の送り先が読めない（替えない）");
+  if (i.gate.skipped || i.gate.hold) return done(i.partner === "openai" ? "hold" : "keep", `関所が回さない（${i.gate.why ?? "?"}）${i.partner === "openai" ? "・前の組が OpenAI＝DeepSeek で流すと比べが壊れる" : "＝DeepSeek のまま"}`);
+  if (i.partner === "openai") return estUsd <= left ? toOpenai(`前の組が OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `前の組が OpenAI・${est} が ${room} を越える（DeepSeek で流すと比べが壊れる）`);
+  // 前の無い回（off の組）: 後で on の組も同じ送り先で流せるよう、2組の分が今夜の残りに収まる時だけ替える
+  return estUsd * 2 <= left ? toOpenai(`前の無い回・${est}×2組（on の組の分も取っておく）は ${room} の内`, false) : done("keep", `前の無い回・${est}×2組が ${room} を越える＝DeepSeek のまま`);
+}
+/** 回の頭の記録（exam-cache/openai-spare/provider-auto.jsonl へ1行） */
+export type ProviderPlanLine = { at: string; label: string | null; mode: ProviderAutoMode; action: ProviderPlan["action"]; apply: boolean; estUsd: number; nightLeftUsd: number; partner: ProviderPartner; manual: boolean; roles: ProviderRoles; resume: ProviderRoles | "unknown" | null; why: string };
+
+// ─── 最後の確かめのブレインを本番にそろえる（2026-12-26 作業員W2・台帳 #1680 ④・統括役 12/26 02時 (c)「本番のブレインが OpenAI の間は最後の確かめも OpenAI」） ───
+//   理解の書面: ① 形＝分かれ道（最後の確かめの入口 setupLlmTest で1回）: 手の段 BRAIN_PROVIDER_OPENAI が off でない／自動の段 BRAIN_BUDGET_AUTO_OPENAI が off でなく
+//     Claude の区切りの使用額が線以上・線の手前・読めない／どちらも off → ブレインは OpenAI／Claude／分からない。
+//   ② 前提＝最後の確かめは本番と同じ包み（llm-alt-provider の「!cfg.testMode」の段）を通る＝手の段は表（rollout_overrides）のまま本番と同じに効く
+//     （YUMA は段が off でなければ on）。ずれる所は3つ: (a) 自動の段は使用額の控え（budgetSumsNoWait）が冷えた始めの数回が Claude（本番の冷えた関数と同じ）
+//     (b) 録音（一番外）は Claude の要求の形で鍵を作る＝OpenAI に回る番に前の Claude の答えを返し得る（final-claude は Claude の答えだけ返す）
+//     (c) 結果の meta.providerProfiles・答案の profiles は EXAM_ だけを見る＝本番の道で OpenAI に回った最後の確かめを Claude の回として残す
+//   ③ 入れ物＝入口の1か所。on の時だけ: (a) 使用額を待って温める (b)(c) EXAM_BRAIN_PROVIDER=openai を印として入れる
+//     （final-claude では examBrain は効かない＝送り先は替わらず、録音の鍵（llm-cassette）と版の記録（examProfileVersions）だけがブレインの OpenAI を知る）
+//   ④ 言い直し: 本番のブレインが OpenAI の間は、最後の確かめのブレインも始めの番から OpenAI で答え、そう記録する。
+//   段: FINAL_CLAUDE_BRAIN_FOLLOW=off／shadow（既定・1行と記録だけ）／on（温める・印を入れる）
+export function finalBrainFollowModeOf(env: Env): ProviderAutoMode {
+  const m = lower(env.FINAL_CLAUDE_BRAIN_FOLLOW);
+  return m === "on" ? "on" : m === "off" ? "off" : "shadow";
+}
+export type FinalBrainIn = { mode: ProviderAutoMode; manualStage: string; autoStage: string; claudeSpendUsd: number | null; lineUsd: number; spendFrom?: string | null };
+/** prodOpenai＝この回の本番の道のブレインが OpenAI か（null＝分からない）・mark＝EXAM_BRAIN_PROVIDER=openai の印を入れる・warm＝使用額を待って温める（どちらも on の時だけ） */
+export type FinalBrainPlan = { prodOpenai: boolean | null; path: "manual" | "auto" | "none"; mark: boolean; warm: boolean; line: string };
+/** 決め（純） */
+export function planFinalClaudeBrain(i: FinalBrainIn): FinalBrainPlan {
+  const on = i.mode === "on";
+  const head = `最後の確かめのブレイン（本番にそろえる・#1680 ④・${on ? "そろえる" : i.mode === "shadow" ? "数えるだけ" : "見ない"}）`;
+  if (i.mode === "off") return { prodOpenai: null, path: "none", mark: false, warm: false, line: `${head}: FINAL_CLAUDE_BRAIN_FOLLOW=off` };
+  const st = (s: string) => lower(s) || "off";
+  const manual = st(i.manualStage), auto = st(i.autoStage);
+  if (manual !== "off") {
+    const note = manual.startsWith("pct:") ? `・本番はお客様の ${manual.slice(4)}% だけ OpenAI＝この回は OpenAI の道だけを見る` : manual === "yuma" ? "・本番は YUMA だけ OpenAI" : "";
+    return { prodOpenai: true, path: "manual", mark: on, warm: false,
+      line: `${head}: 手の段 BRAIN_PROVIDER_OPENAI=${manual}（YUMA は off でなければ on）＝ブレインは OpenAI${note}→ ${on ? "録音の鍵と版の記録に OpenAI の印（EXAM_BRAIN_PROVIDER=openai）" : "印を入れたつもり（数えるだけ・録音は前の Claude の答えを返し得る・結果は Claude の回として残る）"}` };
+  }
+  if (auto !== "off") {
+    const from = i.spendFrom ? `・${i.spendFrom}` : "";
+    if (i.claudeSpendUsd == null || !Number.isFinite(i.claudeSpendUsd)) {
+      return { prodOpenai: null, path: "auto", mark: false, warm: on, line: `${head}: 自動の段 BRAIN_BUDGET_AUTO_OPENAI=${auto}・Claude の使用額が読めない（本番の包みも読めない番は Claude）→ ${on ? "使用額を待って温める" : "そのまま"}` };
+    }
+    const sp = `Claude の区切り $${i.claudeSpendUsd.toFixed(2)}／線 $${i.lineUsd}${from}`;
+    if (i.claudeSpendUsd < i.lineUsd) return { prodOpenai: false, path: "auto", mark: false, warm: false, line: `${head}: 自動の段 ${auto}・${sp}（線の手前）＝ブレインは Claude→ そのまま` };
+    return { prodOpenai: true, path: "auto", mark: on, warm: on,
+      line: `${head}: 自動の段 ${auto}・${sp}（線を越えた）＝ブレインは OpenAI→ ${on ? "使用額を温め（始めの番から OpenAI）・録音の鍵と版の記録に OpenAI の印" : "温めて印を入れたつもり（数えるだけ・控えが冷えた始めの数回は Claude になり得る）"}` };
+  }
+  return { prodOpenai: false, path: "none", mark: false, warm: false, line: `${head}: 段 BRAIN_PROVIDER_OPENAI=off・BRAIN_BUDGET_AUTO_OPENAI=off＝ブレインは Claude→ そのまま` };
 }
 
 // ─── 見張り（流れの点検の1行・improve-flow-bottlenecks の exam_openai_spare） ───────────────────────────────

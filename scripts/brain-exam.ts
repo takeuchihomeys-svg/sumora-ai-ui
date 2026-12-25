@@ -1910,6 +1910,53 @@ async function main() {
       }
     }
   }
+  // 2026-12-26 作業員W2（#1680 ③・竹内さんの決め KB a92080dd「余りがある夜は試験のブレインと書き手を OpenAI で先に」・統括役 12/26 02時）:
+  //   回の頭で1回、関所の今夜の残りで送り先を決める（scripts/lib/exam-openai-spare.ts の planExamProvider・理解の書面はそこ）。
+  //   EXAM_PROVIDER_AUTO: off／shadow（既定・数えて exam-cache/openai-spare/provider-auto.jsonl に書くだけ）／on（替える・止める）。
+  //   最後の確かめ・前（main）を作る子は替えない。前（main）を作る前に入れる＝前を作る子には defaultEnvOf が送り先を渡さない（今まで通り）
+  {
+    const sp = await import("./lib/exam-openai-spare");
+    const pm = sp.providerAutoModeOf(process.env);
+    if (pm !== "off") {
+      const skip = readTestRun(process.env) === "final-claude" ? "最後の確かめ（替えない）" : process.env.BRAIN_EXAM_BASELINE_CHILD === "1" ? "前（main）を作る子（替えない）" : null;
+      let partner: import("./lib/exam-openai-spare").ProviderPartner = "none";
+      let partnerRoles: import("./lib/exam-openai-spare").ProviderRoles | null = null;
+      const metaOf = (lb: string): unknown => JSON.parse(readFileSync(`${RESULTS_DIR}/${lb}.meta.json`, "utf8"));
+      if (BASELINE_MAIN) partner = "main";
+      else if (BASELINE) { try { const m = metaOf(BASELINE); partner = sp.providerPartnerOfMeta(m); partnerRoles = sp.providerRolesOfMeta(m); } catch { partner = "unknown"; } }
+      // 同じ label の続き（結果がある）は、その label の meta の送り先のまま（EXAM_ はスイッチの指紋の外＝下の「別のスイッチの指紋」の止めに掛からない）
+      let resume: import("./lib/exam-openai-spare").ProviderRoles | "unknown" | null = null;
+      { const rf = `${RESULTS_DIR}/${LABEL}.jsonl`; if (LABEL && existsSync(rf) && readFileSync(rf, "utf8").trim()) { try { resume = sp.providerRolesOfMeta(metaOf(LABEL)) ?? "unknown"; } catch { resume = "unknown"; } } }
+      const ps: ExamProblem[] = skip ? [] : pick(loadProblems().map(effectiveProblem)); // 替えない回は数えない（pick の並べ方の行を2度出さない）
+      const repsOf = (id: string) => (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[id] ?? 1)) : REPEAT);
+      const reps = ps.reduce((a, p) => a + repsOf(p.id), 0);
+      const draftReps = ps.filter((p) => stageOf(p) === "draft" || DRAFT_IDS.has(p.id)).reduce((a, p) => a + repsOf(p.id), 0);
+      let gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean } = { hold: true, why: "関所を読んでいない", nightLeftUsd: 0, perCallUsd: 0, skipped: true };
+      if (!skip) {
+        try {
+          const { loadExamSpareFacts } = await import("./lib/exam-openai-spare-read");
+          const f = await loadExamSpareFacts(sb as never, process.env, Date.now());
+          const d = sp.decideExamSpare(f, process.env);
+          gate = { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped };
+        } catch (e) { gate = { ...gate, why: `関所を読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`, skipped: false }; }
+      }
+      const manual = sp.examOpenaiRolesOf(process.env);
+      // 替える係の使い方の表の版が今決まるか（11/24 の決め・exam-conductor の積む前の確かめと同じ examProfileVersions）
+      const pv = examProfileVersions({ ...process.env, EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" });
+      const profileOk = { brain: !!pv.brain, writer: !!pv.writer };
+      const plan = sp.planExamProvider({ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip });
+      console.log(plan.line);
+      try {
+        const dir = join(examCacheRoot(), "openai-spare");
+        mkdirSync(dir, { recursive: true });
+        const row: import("./lib/exam-openai-spare").ProviderPlanLine = { at: new Date().toISOString(), label: LABEL || null, mode: pm, action: plan.action, apply: plan.apply, estUsd: plan.estUsd,
+          nightLeftUsd: Math.round(gate.nightLeftUsd * 100) / 100, partner, manual: manual.brain || manual.writer, roles: plan.roles, resume, why: plan.why };
+        appendFileSync(join(dir, "provider-auto.jsonl"), JSON.stringify(row) + "\n");
+      } catch { /* 記録だけ */ }
+      if (plan.apply && plan.action === "to_openai") { if (plan.roles.brain) process.env.EXAM_BRAIN_PROVIDER = "openai"; if (plan.roles.writer) process.env.EXAM_WRITER_PROVIDER = "openai"; }
+      if (plan.apply && plan.action === "hold") { refuseRun(`OpenAI の余り: ${plan.why}`); return; }
+    }
+  }
   if (BASELINE_MAIN && process.env.BRAIN_EXAM_BASELINE_CHILD !== "1") { const go = await prepareMainBaseline(); if (!go) return; if (flag("baseline-only")) { console.log("--baseline-only: 前（main）の取り置きだけ作った"); return; } }
   // 2026-10-09: --conv（テスト専用の会話）の時は鍵を取り、線のファイル・条件の写しの控えを会話ごとに分ける（REPLAY_FLOOR_FILE は supabase を読む前に要る＝ここで入れる）
   if (CONCURRENCY > 1) {
