@@ -54,7 +54,20 @@ export function spareAllowanceOf(env: Env, budgetEnv: Env, nowMs: number): { all
   return named ? { allowanceUsd: bc.openaiAllowanceUsd, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "budget_env" } : { allowanceUsd: 0, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "none" };
 }
 
+// 2026-12-26 作業員W2（#1680 ③）: 同じ process の中で2回読まない（余りの名簿の関所と送り先の決め planExamProvider が同じ事実を読む）。
+//   2分の控え・鍵は数えに効く env だけ。控えを返す時は時刻だけ今に替える（区切り・今夜の始めは今の時刻から読み直さない＝2分の内は同じ）
+export const SPARE_FACTS_MEMO_MS = 120_000;
+let factsMemo: { at: number; key: string; facts: SpareFacts } | null = null;
+const factsMemoKey = (env: Env) => ["EXAM_OPENAI_SPARE_ALLOWANCE_USD", "EXAM_OPENAI_SPARE_RESET_DAY", "EXAM_OPENAI_SPARE_USED_USD", "EXAM_OPENAI_SPARE_USED_AT", "EXAM_OPENAI_SPARE_DAYTIME", "PROVIDER_SHADOW_MODEL_FOR_ESTIMATE"].map((k) => (env[k] ?? "").trim()).join("|");
 export async function loadExamSpareFacts(sb: SupabaseClient, env: Env, nowMs: number): Promise<SpareFacts> {
+  const key = factsMemoKey(env);
+  if (factsMemo && factsMemo.key === key && nowMs >= factsMemo.at && nowMs - factsMemo.at < SPARE_FACTS_MEMO_MS) return { ...factsMemo.facts, nowMs };
+  const facts = await loadExamSpareFactsOnce(sb, env, nowMs);
+  // 読めた時だけ控える（昼・枠が分からない等の skipped も控える＝2分の内に同じ訳を返す）。読めなかった欄（null）がある時は控えない
+  if (facts.recordedUsd != null || facts.skipped) factsMemo = { at: nowMs, key, facts };
+  return facts;
+}
+async function loadExamSpareFactsOnce(sb: SupabaseClient, env: Env, nowMs: number): Promise<SpareFacts> {
   const pe = readBudgetProdEnv();
   const be = budgetEnvFrom(env, pe?.env ?? null);
   const al = spareAllowanceOf(env, be.env, nowMs);

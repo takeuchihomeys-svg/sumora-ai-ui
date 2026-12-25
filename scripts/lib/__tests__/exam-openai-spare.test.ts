@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
+import { planExamProvider, providerAutoModeOf, providerPartnerOfMeta, providerRolesOfMeta, examOpenaiRolesOf,PROVIDER_CALLS_PER_REP_WRITER, decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
 import { assignedSpareProblems, spareAssignMode, spareNowKeyOf, spareNowValue, spareProblemsEnvValue, sparePerRepMax, takeSpareProblemCall, spareProblemStats, resetSpareProblemStatsForTest, SPARE_PER_REP_MAX_DEFAULT } from "../../../app/lib/exam-spare-problem";
 import { OPENAI_STOP_GAP_DEFAULT, openaiStopAtUsdFor } from "../../../app/lib/budget-over-line";
 import { shadowOpenaiStopAtUsd } from "../../../app/lib/provider-shadow";
@@ -253,4 +253,140 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
   const cmp = readFileSync(join(__dirname, "..", "realmiss-compare.ts"), "utf8");
   assert.ok(/OpenAI の余りの名簿が main/.test(cmp), "比べの前の点検に名簿の食い違い");
 });
+// 2026-12-26 作業員W2（#1680 ③・竹内さんの決め KB a92080dd・統括役 12/26 02時）: 試験のブレインと書き手の送り先を関所で決める（planExamProvider）
+{
+  const g = (o: Partial<{ hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean }> = {}) => ({ hold: false, why: null, nightLeftUsd: 10, perCallUsd: 0.05, skipped: false, ...o });
+  const none = { brain: false, writer: false };
+  const P0 = { mode: "on" as const, manual: none, gate: g(), reps: 20, draftReps: 4, partner: "none" as const, skip: null };
+  t("送り先の段: 既定は数えるだけ（shadow）・on・off", () => {
+    assert.equal(providerAutoModeOf({}), "shadow"); assert.equal(providerAutoModeOf({ EXAM_PROVIDER_AUTO: "on" }), "on"); assert.equal(providerAutoModeOf({ EXAM_PROVIDER_AUTO: " OFF " }), "off");
+    assert.deepEqual(examOpenaiRolesOf({ EXAM_BRAIN_PROVIDER: "OpenAI" }), { brain: true, writer: false });
+  });
+  t("前の結果の meta から送り先を読む（providerProfiles が無い・読めない＝unknown）", () => {
+    assert.equal(providerPartnerOfMeta({ providerProfiles: { brain: "brain-gpt@3", writer: null, unknown: [] } }), "openai");
+    assert.equal(providerPartnerOfMeta({ providerProfiles: { brain: null, writer: "writer-gpt@2" } }), "openai");
+    assert.equal(providerPartnerOfMeta({ providerProfiles: { brain: null, writer: null, unknown: [] } }), "deepseek");
+    assert.equal(providerPartnerOfMeta({ envFp: { hash: "x" } }), "unknown"); assert.equal(providerPartnerOfMeta(null), "unknown"); assert.equal(providerPartnerOfMeta("x"), "unknown");
+    // OpenAI だったが係の版が分からない（examProfileVersions の unknown）＝どの係か読めない
+    assert.equal(providerPartnerOfMeta({ providerProfiles: { brain: null, writer: null, unknown: ["brain_fresh"] } }), "unknown");
+    assert.deepEqual(providerRolesOfMeta({ providerProfiles: { brain: "brain-gpt@3", writer: null, unknown: [] } }), { brain: true, writer: false });
+    assert.deepEqual(providerRolesOfMeta({ providerProfiles: { brain: null, writer: null } }), { brain: false, writer: false });
+    assert.equal(providerRolesOfMeta({ providerProfiles: { brain: "x", unknown: ["reply_generate"] } }), null);
+  });
+  t("前の組がブレインだけ OpenAI: 替える係もブレインだけ（見込みもブレインの分だけ）", () => {
+    const br = { brain: true, writer: false };
+    const a = planExamProvider({ ...P0, partner: "openai", partnerRoles: br, gate: g({ nightLeftUsd: 5.01 }) });
+    assert.equal(a.action, "to_openai"); assert.deepEqual(a.roles, br);
+    assert.ok(Math.abs(a.estUsd - 20 * SPARE_CALLS_PER_REP_BRAIN * 0.05) < 1e-9, `${a.estUsd}`);
+    assert.match(a.line, /OpenAI に替える（ブレイン）$/);
+    // 係が読めない（空）の時は両方とみる
+    assert.deepEqual(planExamProvider({ ...P0, partner: "openai", partnerRoles: { brain: false, writer: false }, gate: g({ nightLeftUsd: 100 }) }).roles, { brain: true, writer: true });
+    // 前の無い回は両方
+    assert.deepEqual(planExamProvider({ ...P0, gate: g({ nightLeftUsd: 100 }) }).roles, { brain: true, writer: true });
+  });
+  t("同じ label の続き（結果がある）: 前の送り先のまま（前が DeepSeek なら替えない・前が OpenAI なら収まれば同じ係で・越える／関所が回さないなら止める）", () => {
+    const br = { brain: true, writer: false };
+    const ds = { brain: false, writer: false };
+    const a = planExamProvider({ ...P0, resume: ds, gate: g({ nightLeftUsd: 1000 }) });
+    assert.equal(a.action, "keep"); assert.match(a.why, /前は DeepSeek/);
+    const b = planExamProvider({ ...P0, resume: br, gate: g({ nightLeftUsd: 5 }) });
+    assert.equal(b.action, "to_openai"); assert.deepEqual(b.roles, br);
+    const c = planExamProvider({ ...P0, resume: br, gate: g({ nightLeftUsd: 4.99 }) });
+    assert.equal(c.action, "hold"); assert.match(c.why, /DeepSeek で続けると混ざる/);
+    assert.equal(planExamProvider({ ...P0, resume: br, gate: g({ hold: true, why: "今夜の上限を使い切った", nightLeftUsd: 100 }) }).action, "hold");
+    assert.equal(planExamProvider({ ...P0, resume: br, gate: g({ skipped: true, why: "昼", nightLeftUsd: 100 }) }).action, "hold");
+    assert.equal(planExamProvider({ ...P0, resume: "unknown", gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+    // 続きは前の組より先に見る（前の組が OpenAI でも、この label が DeepSeek で始まっていれば DeepSeek のまま）
+    assert.equal(planExamProvider({ ...P0, resume: ds, partner: "openai", gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+    // 名指しの回: 前と違う送り先なら止める・同じなら今まで通り（今夜の残りで見る）
+    const m1 = planExamProvider({ ...P0, manual: { brain: true, writer: true }, resume: br, gate: g({ nightLeftUsd: 1000 }) });
+    assert.equal(m1.action, "hold"); assert.match(m1.why, /同じ label の続きを別の送り先で回さない（前 ブレイン・今 ブレイン＋書き手）/);
+    assert.equal(planExamProvider({ ...P0, manual: br, resume: br, gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+    assert.equal(planExamProvider({ ...P0, manual: br, resume: ds, gate: g({ nightLeftUsd: 1000 }) }).action, "hold", "DeepSeek で始めた label を名指しの OpenAI で続けない");
+    // 最後の確かめは続きでも替えない
+    assert.equal(planExamProvider({ ...P0, skip: "最後の確かめ（替えない）", resume: br, gate: g({ nightLeftUsd: 0 }) }).action, "keep");
+  });
+  t("使い方の表（provider-profile）の版が決まらない係は OpenAI で流さない: 前の無い回は DeepSeek のまま・前と同じでないと壊れる回は止める", () => {
+    const noWriter = { brain: true, writer: false };
+    const a = planExamProvider({ ...P0, profileOk: noWriter, gate: g({ nightLeftUsd: 1000 }) });
+    assert.equal(a.action, "keep"); assert.match(a.why, /使い方の表の版が決まらない係がある（11\/24 の決め・provider-profile）＝DeepSeek のまま/);
+    const b = planExamProvider({ ...P0, partner: "openai", profileOk: noWriter, gate: g({ nightLeftUsd: 1000 }) });
+    assert.equal(b.action, "hold"); assert.match(b.why, /OpenAI で流せない・DeepSeek で流すと比べが壊れる/);
+    // 替える係がブレインだけなら書き手の版が無くてもよい
+    const c = planExamProvider({ ...P0, partner: "openai", partnerRoles: { brain: true, writer: false }, profileOk: noWriter, gate: g({ nightLeftUsd: 1000 }) });
+    assert.equal(c.action, "to_openai"); assert.deepEqual(c.roles, { brain: true, writer: false });
+    assert.equal(planExamProvider({ ...P0, resume: { brain: false, writer: true }, profileOk: noWriter, gate: g({ nightLeftUsd: 1000 }) }).action, "hold", "続きの書き手の版が無い＝止める");
+    // 名指しの回は今まで通り（積む前の確かめは exam-conductor）
+    assert.equal(planExamProvider({ ...P0, manual: { brain: false, writer: true }, profileOk: noWriter, gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+  });
+  t("見込み＝答え×ブレインの係 5回＋下書き×書き手の係 2回 ×1回の $（自動は両方・名指しは名指しの係だけ）", () => {
+    const a = planExamProvider(P0);
+    assert.ok(Math.abs(a.estUsd - (20 * SPARE_CALLS_PER_REP_BRAIN + 4 * PROVIDER_CALLS_PER_REP_WRITER) * 0.05) < 1e-9, `${a.estUsd}`);
+    const m = planExamProvider({ ...P0, manual: { brain: true, writer: false } });
+    assert.ok(Math.abs(m.estUsd - 20 * SPARE_CALLS_PER_REP_BRAIN * 0.05) < 1e-9);
+    assert.ok(Math.abs(planExamProvider({ ...P0, gate: g({ perCallUsd: 0 }) }).estUsd - (20 * 5 + 4 * 2) * SPARE_PER_CALL_USD_DEFAULT) < 1e-9, "1回の $ が無ければ既定");
+    assert.equal(planExamProvider({ ...P0, reps: 3, draftReps: 9 }).estUsd, Math.round((3 * 5 + 3 * 2) * 0.05 * 10000) / 10000, "下書きの数は答えの数を越えない");
+  });
+  t("前の無い回（off の組）: on の組の分も取っておける時（見込み×2 が今夜の残りの内）だけ OpenAI に替える", () => {
+    const est = (20 * 5 + 4 * 2) * 0.05; // 5.4
+    const a = planExamProvider({ ...P0, gate: g({ nightLeftUsd: est * 2 }) });
+    assert.equal(a.action, "to_openai"); assert.equal(a.apply, true); assert.match(a.line, /OpenAI に替える（ブレイン＋書き手）$/);
+    const b = planExamProvider({ ...P0, gate: g({ nightLeftUsd: est * 2 - 0.01 }) });
+    assert.equal(b.action, "keep"); assert.equal(b.apply, false); assert.match(b.why, /×2組が 今夜の残り \$10\.79 を越える＝DeepSeek のまま/);
+    const s = planExamProvider({ ...P0, mode: "shadow", gate: g({ nightLeftUsd: 100 }) });
+    assert.equal(s.action, "to_openai"); assert.equal(s.apply, false, "数えるだけは替えない"); assert.match(s.line, /替えたつもり（ブレイン＋書き手・数えるだけ）$/);
+    assert.equal(planExamProvider({ ...P0, gate: g({ hold: true, why: "余りの見込みが無い", nightLeftUsd: 100 }) }).action, "keep", "関所が回さない＝DeepSeek のまま");
+    assert.equal(planExamProvider({ ...P0, gate: g({ skipped: true, why: "昼", nightLeftUsd: 100 }) }).action, "keep");
+  });
+  t("前の組が OpenAI: 収まれば同じ送り先に・収まらない・関所が回さない時は止める（DeepSeek で流すと比べが壊れる）", () => {
+    const a = planExamProvider({ ...P0, partner: "openai", gate: g({ nightLeftUsd: 6 }) });
+    assert.equal(a.action, "to_openai"); assert.equal(a.apply, true);
+    const b = planExamProvider({ ...P0, partner: "openai", gate: g({ nightLeftUsd: 5 }) });
+    assert.equal(b.action, "hold"); assert.equal(b.apply, true); assert.match(b.line, /回さない$/);
+    const c = planExamProvider({ ...P0, partner: "openai", gate: g({ hold: true, why: "今夜の上限を使い切った" }) });
+    assert.equal(c.action, "hold"); assert.match(c.why, /今夜の上限を使い切った/);
+    const d = planExamProvider({ ...P0, mode: "shadow", partner: "openai", gate: g({ nightLeftUsd: 5 }) });
+    assert.equal(d.action, "hold"); assert.equal(d.apply, false); assert.match(d.line, /止めたつもり（数えるだけ）$/);
+  });
+  t("前（main）と比べる回・前が DeepSeek・前が読めない回は替えない", () => {
+    for (const partner of ["main", "deepseek", "unknown"] as const) {
+      const a = planExamProvider({ ...P0, partner, gate: g({ nightLeftUsd: 1000 }) });
+      assert.equal(a.action, "keep", partner); assert.equal(a.apply, false);
+    }
+    assert.match(planExamProvider({ ...P0, partner: "main" }).why, /前（main）と比べる回/);
+  });
+  t("名指しの OpenAI の回: 今夜の残りの内なら流す・越える／関所が止めると止める・昼（数えない）は上限を見ない", () => {
+    const man = { brain: true, writer: true };
+    const est = (20 * 5 + 4 * 2) * 0.05;
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: est }) }).action, "keep");
+    const over = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: est - 0.01 }) });
+    assert.equal(over.action, "hold"); assert.equal(over.apply, true); assert.match(over.why, /DeepSeek に替えると前との比べが壊れる/);
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ hold: true, why: "余りの見込みが無い", nightLeftUsd: 100 }) }).action, "hold");
+    const day = planExamProvider({ ...P0, manual: man, gate: g({ skipped: true, why: "昼（JST 9〜22時）は余りを数えない", hold: true }) });
+    assert.equal(day.action, "keep"); assert.match(day.why, /上限を見ない/);
+    assert.equal(planExamProvider({ ...P0, manual: man, partner: "main", gate: g({ nightLeftUsd: 100 }) }).action, "keep", "名指しは前の組を見ない（今まで通り）");
+  });
+  t("最後の確かめ・前（main）を作る子・off の段は何もしない", () => {
+    assert.equal(planExamProvider({ ...P0, skip: "最後の確かめ（替えない）", gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+    assert.equal(planExamProvider({ ...P0, mode: "off", gate: g({ nightLeftUsd: 1000 }) }).action, "keep");
+    assert.equal(planExamProvider({ ...P0, mode: "off", manual: { brain: true, writer: false }, gate: g({ nightLeftUsd: 0 }) }).action, "keep", "off は上限も見ない");
+  });
+  t("brain-exam の回の頭: 前（main）を作る前に1回・on の時だけ替える・止める・最後の確かめと前を作る子は飛ばす", () => {
+    const src = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8").split(/\r?\n/);
+    const at = (re: RegExp) => src.findIndex((l) => re.test(l));
+    const planAt = at(/const plan = sp\.planExamProvider\(\{ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip \}\);/);
+    const pvAt = at(/const pv = examProfileVersions\(\{ \.\.\.process\.env, EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" \}\);/);
+    assert.ok(pvAt > 0 && pvAt < planAt, `使い方の表の版を決める前に読む ${pvAt} ${planAt}`);
+    const prepAt = at(/^  if \(BASELINE_MAIN && process\.env\.BRAIN_EXAM_BASELINE_CHILD !== "1"\) \{ const go = await prepareMainBaseline\(\);/);
+    assert.ok(planAt > 0 && prepAt > planAt, `前を作る前に決める ${planAt} ${prepAt}`);
+    assert.ok(at(/if \(plan\.apply && plan\.action === "to_openai"\) \{ if \(plan\.roles\.brain\) process\.env\.EXAM_BRAIN_PROVIDER = "openai"; if \(plan\.roles\.writer\) process\.env\.EXAM_WRITER_PROVIDER = "openai"; \}/) > planAt, "替えるのは apply の時だけ・前と同じ係だけ");
+    // 同じ label の続きはその label の meta の送り先（結果の jsonl がある時だけ）・入口（setupLlmTest）より前に替える＝包みが回の頭の env で送り先を読む
+    assert.ok(at(/resume = sp\.providerRolesOfMeta\(metaOf\(LABEL\)\) \?\? "unknown"/) > 0 && at(/resume = sp\.providerRolesOfMeta\(metaOf\(LABEL\)\) \?\? "unknown"/) < planAt, "続きの送り先");
+    const setupAt = at(/^  h = await setupLlmTest\(`brain-exam-\$\{LABEL\}`/);
+    assert.ok(setupAt > planAt, `入口より前に替える ${planAt} ${setupAt}`);
+    assert.ok(at(/if \(plan\.apply && plan\.action === "hold"\) \{ refuseRun\(/) > planAt, "止めるのは apply の時だけ");
+    assert.ok(at(/const skip = readTestRun\(process\.env\) === "final-claude" \? "最後の確かめ（替えない）" : process\.env\.BRAIN_EXAM_BASELINE_CHILD === "1" \? "前（main）を作る子（替えない）" : null;/) > 0);
+    assert.ok(at(/appendFileSync\(join\(dir, "provider-auto\.jsonl"\)/) > planAt, "回の頭の記録");
+  });
+}
 console.log(`exam-openai-spare ok ${ok}`);
