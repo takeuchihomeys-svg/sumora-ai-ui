@@ -7,6 +7,15 @@
 //   ③ 入れ物: quality_daily（day・metric・scope・value・n・source・detail）。割合は 0〜100（detail.unit）・数は数。
 //   ④ 言い直し: 「竹内さんの番がどれだけ表に入り、列がどれだけ埋まり、いつ埋めたか、結末と地図が台帳と食い違っていないかを毎朝数える」。
 //   届き（ブレインに届いた割合）・使う・反映は W1 の #1770 の関数を使う（ここでは数えない）。
+//
+// 2026-12-26 03時台 作業員W2（台帳 #1736 の見張り・柱1）: AIX の番のボタン＋ピッカーの鍵（aix_pickers・#1736 の turn-pickers が作り、埋める台本が写す）を数える
+//   backdata:aix_pickers:keyed を足した。それまで見えたのは backdata:fill:aix_pickers（全部の行のうち列がある割合＝返信の番も分母に入り、鎖が止まっても動きが小さい）だけ。
+//   理解の書面 ① 形: 順に行う手（埋まり → 鮮度 → 正しさ → 把握 の次に1つ）。赤は backdata-red.ts の分かれ道に2つ足すだけ。
+//   ② 前提: 分母は AIX の番（act_kind が aix か both）から、picker_choices の最初より前（none_before＝値を持てない）と、ボタンの分からない番（no_row＝aix:unknown）を除いた番。
+//      つながらない＝列が空（写しの turn-pickers に番が無い）か、押した記録が窓に無い（row_missing）か種類が違う（type_mismatch）。空（empty）＝押した記録はあるが主のピッカーの値が無い。
+//      例外: AIX の番が無い（分母 0）＝行は書くが赤にしない。
+//   ③ 入れ物: quality_daily の1行（value＝鍵がある割合・n＝分母・detail に内訳）。流れの点検は backdata:% を全部読むので読む側は直さない。
+//   ④ 言い直し: 「AIX の番のうちボタン＋ピッカーの鍵が付いた割合を毎朝数え、つながらない番が増えたら（鎖が止まった）・鍵の割合が落ちたら（押した記録に値が残らない）赤」。
 import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
 import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
@@ -36,7 +45,28 @@ export type BackdataCheck = {
   mismatch: { outcomeDrift: number; afterApply: number; viewedNoViewing: number; stageAfterApply: number; checked: number };
   /** その時の把握: digest が入り始めた後の番（eligible）のうち grasp がある行・今の辞書の版の行 */
   grasp: { eligible: number; filled: number; current: number };
+  /** AIX の番のボタン＋ピッカーの鍵（#1736）: base＝AIX の番から none_before と no_row を除いた番。unjoined＝列が空・row_missing・type_mismatch。unknown＝鍵はあるが一覧に無い値・ボタン */
+  pickers: { aixTurns: number; base: number; keyed: number; empty: number; unjoined: number; noneBefore: number; noRow: number; unknown: number };
 };
+
+const AIX_ACTS: ReadonlySet<string> = new Set(["aix", "both"]);
+/** AIX の番のピッカーの数え（純関数） */
+export function pickerCheckOf(rows: ReadonlyArray<Pick<CheckRow, "act_kind" | "aix_pickers">>): BackdataCheck["pickers"] {
+  const p = { aixTurns: 0, base: 0, keyed: 0, empty: 0, unjoined: 0, noneBefore: 0, noRow: 0, unknown: 0 };
+  for (const r of rows) {
+    if (!AIX_ACTS.has(String(r.act_kind ?? ""))) continue;
+    p.aixTurns++;
+    const v = r.aix_pickers && typeof r.aix_pickers === "object" ? (r.aix_pickers as { key?: unknown; status?: unknown }) : null;
+    const st = v ? String(v.status ?? "") : "";
+    if (st === "none_before") { p.noneBefore++; continue; }
+    if (st === "no_row") { p.noRow++; continue; }
+    p.base++;
+    if (!v || st === "row_missing" || st === "type_mismatch") { p.unjoined++; continue; }
+    if (typeof v.key === "string" && v.key) { p.keyed++; if (st === "unknown_value" || st === "unknown_button") p.unknown++; continue; }
+    p.empty++;
+  }
+  return p;
+}
 
 /** 点検（純関数）。ownerTurns が null の日は埋まりの分母を書かない */
 export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: ReadonlyArray<OwnerTurn> | null; recordAt?: string | null; deals: ReadonlyMap<string, ReadonlyArray<BdDeal>>; nowMs: number }): BackdataCheck {
@@ -93,7 +123,7 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   const eligibleRows = rows.filter((r) => (msOf(r.turn_at) ?? -Infinity) >= since);
   const graspOf = (r: CheckRow) => (r.grasp && typeof r.grasp === "object" ? (r.grasp as { v?: unknown }) : null);
   const grasp = { eligible: eligibleRows.length, filled: eligibleRows.filter((r) => graspOf(r) !== null).length, current: rows.filter((r) => graspOf(r)?.v === GRASP_DICT_VERSION).length };
-  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp };
+  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows) };
 }
 
 /** quality_daily の行（backdata:*） */
@@ -114,6 +144,8 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   out.push(row("backdata:mismatch:viewed_no_viewing", m.viewedNoViewing, m.checked, { unit: "行", note: "駅が内覧の後なのに、台帳に番より前の内覧が無い" }));
   out.push(row("backdata:mismatch:stage_after_apply", m.stageAfterApply, c.filled, { unit: "行", note: "その時の会話の段は申込以降なのに、駅が申込の前" }));
   out.push(row("backdata:grasp:since_digest", pct(c.grasp.filled, c.grasp.eligible), c.grasp.eligible, { unit: "%", since: DIGEST_SINCE, eligible: c.grasp.eligible, filled: c.grasp.filled, current_version: c.grasp.current, version: GRASP_DICT_VERSION, note: "digest が入り始めた後の番のうち、その時の把握（grasp）がある割合（無い理由は fill-turn-backdata の出力）" }));
+  const p = c.pickers;
+  out.push(row("backdata:aix_pickers:keyed", pct(p.keyed, p.base), p.base, { unit: "%", aix_turns: p.aixTurns, keyed: p.keyed, empty: p.empty, unjoined: p.unjoined, none_before: p.noneBefore, no_row: p.noRow, unknown: p.unknown, note: "AIX の番（9/27 の picker_choices より前・ボタンの分からない番を除く）のうちボタン＋ピッカーの鍵がある割合。unjoined＝turn-pickers につながらない番（鎖が止まると増える）" }));
   return out;
 }
 

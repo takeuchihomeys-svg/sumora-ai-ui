@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/backdata-check.test.ts — バックデータの毎朝の点検（#1764 ②・LLM 0・DB 0）
 import assert from "node:assert/strict";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, type CheckRow } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, pickerCheckOf, type CheckRow } from "../backdata-check";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
@@ -112,6 +112,45 @@ t("流れの点検の1行: 集めていない・読めないは？・赤は理�
   assert.equal(bad.state, "bad");
   assert.ok(bad.why.includes("95%"), bad.why);
   assert.equal(backdataFlowVerdict({ today: "2026-12-26", latest: [], prev: [] }).state, "bad", "行が無い＝点検が回っていない");
+});
+t("AIX の番のピッカー（#1736）: 分母は AIX の番から 9/27 より前とボタンの分からない番を除く・つながらない＝列が空・row_missing・type_mismatch・返信の番は数えない", () => {
+  const k = (status: string, key: string | null = null) => ({ key, status });
+  const rows = [
+    { act_kind: "aix", aix_pickers: k("recorded", "estimate/高め") },
+    { act_kind: "both", aix_pickers: k("no_picker", "viewing_schedule") },
+    { act_kind: "both", aix_pickers: k("unknown_value", "estimate/(一覧に無い値)") },
+    { act_kind: "aix", aix_pickers: k("empty") },
+    { act_kind: "aix", aix_pickers: null },
+    { act_kind: "both", aix_pickers: k("row_missing") },
+    { act_kind: "aix", aix_pickers: k("type_mismatch") },
+    { act_kind: "aix", aix_pickers: k("none_before") },
+    { act_kind: "both", aix_pickers: k("no_row") },
+    { act_kind: "reply", aix_pickers: null },
+    { act_kind: null, aix_pickers: null },
+  ];
+  assert.deepEqual(pickerCheckOf(rows), { aixTurns: 9, base: 7, keyed: 3, empty: 1, unjoined: 3, noneBefore: 1, noRow: 1, unknown: 1 });
+  assert.deepEqual(pickerCheckOf([]), { aixTurns: 0, base: 0, keyed: 0, empty: 0, unjoined: 0, noneBefore: 0, noRow: 0, unknown: 0 });
+  const q = backdataQualityRows(backdataCheckOf({ rows: rows.map((r, i) => row({ source_key: `msg:${i}`, turn_at: iso(T0), ...r })), ownerTurns: null, deals: new Map(), nowMs: T0 + D }), "2026-12-26");
+  const g = q.find((r) => r.metric === "backdata:aix_pickers:keyed");
+  assert.equal(g?.value, 42.9);
+  assert.equal(g?.n, 7);
+  assert.deepEqual(g && { unjoined: g.detail.unjoined, empty: g.detail.empty, aix: g.detail.aix_turns }, { unjoined: 3, empty: 1, aix: 9 });
+  const names = q.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length, "名前が1つずつ");
+  // 写しの表の近い数（12/26 03時の本番: 分母 391・鍵 372・空 13・つながらない 6）は緑・鎖が止まって新しい番 30 がつながらない日は赤
+  const base = [{ day: "2026-12-26", metric: "backdata:filled", value: 100, n: 1226 }];
+  const live = { day: "2026-12-26", metric: "backdata:aix_pickers:keyed", value: 95.1, n: 391, detail: { unjoined: 6 } };
+  assert.deepEqual(backdataRedOf([...base, live], [{ day: "2026-12-25", metric: "backdata:aix_pickers:keyed", value: 95.1 }], "2026-12-26"), { red: false, reasons: [] });
+  const stale = backdataRedOf([...base, { ...live, value: 88.3, n: 421, detail: { unjoined: 36 } }], [], "2026-12-26");
+  assert.equal(stale.red, true);
+  assert.ok(stale.reasons.some((x) => x.includes("つながらない番 36/421")), stale.reasons.join("／"));
+  const drop = backdataRedOf([...base, { ...live, value: 89.9 }], [{ day: "2026-12-24", metric: "backdata:aix_pickers:keyed", value: 95.1 }], "2026-12-26");
+  assert.equal(drop.red, true, "鍵の割合が前の7日の高い時から 5点以上下がった");
+  assert.ok(drop.reasons.some((x) => x.includes("89.9%") && x.includes("95.1%")), drop.reasons.join("／"));
+  assert.equal(backdataRedOf([...base, { ...live, value: 0, n: 0, detail: { unjoined: 0 } }], [{ day: "2026-12-25", metric: "backdata:aix_pickers:keyed", value: 95.1 }], "2026-12-26").red, false, "AIX の番が無い日（分母 0）は赤にしない");
+  const green = backdataFlowVerdict({ today: "2026-12-26", latest: [...base, live], prev: [] });
+  assert.equal(green.state, "ok");
+  assert.ok(green.why.includes("AIX の番のピッカー 95.1%"), green.why);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

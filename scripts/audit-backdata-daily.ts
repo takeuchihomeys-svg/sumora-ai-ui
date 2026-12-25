@@ -49,6 +49,8 @@ async function main() {
   console.log(`列ごと: ${BACKDATA_CHECK_COLS.map((k) => `${k} ${c.fill[k]}`).join("・")}`);
   const m = c.mismatch;
   console.log(`食い違い（台帳あり ${m.checked}行）: 結末 ${m.outcomeDrift}・駅が申込の前なのに申込済み ${m.afterApply}・駅が内覧の後なのに内覧なし ${m.viewedNoViewing}・段は申込以降なのに駅が申込の前 ${m.stageAfterApply}`);
+  const p = c.pickers;
+  console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);
