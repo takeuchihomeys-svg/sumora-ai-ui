@@ -17,7 +17,7 @@ const ROOT = join(__dirname, "..", "..", "..");
 
 // 12/26 01時の本番の brain_decision_logs.digest に出た鍵（85）と、コードにだけある鍵（23）。消したら止まる
 const PROD_KEYS = "ac ad aix al am ar cb cdv ci ck cm co concern cond cp cs cw dc dir dm dp drop ds dv emo emoF emoSrc fa fc fl fs hc hes intent itm la li lp ltc mcl mg mh mif mk mks mm mpr ms msm mtk nl nop odn odp op or pp pr prop q rc rdir rk rl rp rst rv rw sg shift shr sig sn st ta tb tc td timeline tm ts tt tw ver zc".split(" ");
-const CODE_ONLY_KEYS = "nd pa cf tl mp dr dpr fg cpf ppf bpn abd dct obc mx ds0 tr tf jbr cxw ls lsm ld".split(" ");
+const CODE_ONLY_KEYS = "nd pa cf tl mp dr dpr fg cpf ppf bpn abd dct obc mx ds0 tr tf jbr cxw ls lsm ld noe".split(" "); // 2026-12-26 統括役: noe（W1 #1789・本番に出る前）を足した
 
 t("欄の決まり: 鍵と名前は1つずつ・名前は snake_case・意味と出どころと読む所がある・in は札と数の形だけ・part は取り出し方・out は理由", () => {
   const keys = DIGEST_FIELDS.map((f) => f.key), names = DIGEST_FIELDS.map((f) => f.name);
@@ -38,14 +38,14 @@ t("欄の決まり: 鍵と名前は1つずつ・名前は snake_case・意味と
   assert.ok(GRASP_FIELDS.every((f) => f.grasp !== "out"));
 });
 
-t("本番の 85 の鍵とコードにだけある 23 の鍵が全部辞書にある（本番は seen>0・コードだけは seen=0）", () => {
+t("本番の 85 の鍵とコードにだけある 24 の鍵が全部辞書にある（本番は seen>0・コードだけは seen=0）", () => {
   assert.equal(PROD_KEYS.length, 85);
-  assert.equal(CODE_ONLY_KEYS.length, 23);
+  assert.equal(CODE_ONLY_KEYS.length, 24);
   for (const k of PROD_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無い本番の鍵 ${k}`); assert.ok(f!.seen > 0, `${k} の seen`); }
   for (const k of CODE_ONLY_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無いコードの鍵 ${k}`); assert.equal(f!.seen, 0, `${k} の seen`); }
   assert.equal(DIGEST_FIELDS.length, PROD_KEYS.length + CODE_ONLY_KEYS.length, "辞書の欄＝本番＋コードだけ");
   const s = digestDictSummary();
-  assert.deepEqual([s.fields, s.inProd, s.codeOnly], [108, 85, 23]);
+  assert.deepEqual([s.fields, s.inProd, s.codeOnly], [109, 85, 24]);
   assert.equal(s.grasp, s.graspIn + s.graspPart);
 });
 
