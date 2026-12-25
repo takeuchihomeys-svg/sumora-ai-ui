@@ -6226,6 +6226,41 @@ DO $$ BEGIN
     ALTER TABLE work_items ADD CONSTRAINT work_items_conductor_reach_chk CHECK (conductor_reach IS NULL OR conductor_reach IN ('未確認', '届いている', '届いていない'));
   END IF;
 END $$;
+-- 2026-12-26 統括役（竹内さん 12/26 1時「足して良い」・問い b318d2e7・柱8 #1783・KB f539dace・本番に流した: work_items_pillar_progress_1226）:
+--   絶対リスト（【絶対・柱N】の行・KB 8a553342）の「今やる1つ」と「24時間進まない」を、題の文字でなく列で数える。
+--   parent_id … この行がどの柱の子か（柱の行の id）。pillar_order … 柱の中の順（小さいほど前・今やる1つ＝済みでない子のうち一番前）。
+--   progress_at … 本当に進んだ時刻。下のトリガーが、段が前に進んだ時（building・built_off・testing・passed・on・done へ）・commits・exam_labels・exam_result・
+--     done_at・measured_after が変わった時だけ now() を入れる。next_step の注記・持ち主・順の変更・todo への戻しでは動かない（12/25 08:27 の一斉の注記で
+--     更新の時刻が新しくなり、72時間の止まりが 0 に見えた）。呼ぶ側が progress_at を明示して入れた時はそのまま。読む所: ~/.claude/hooks/sync-sumora-memory.js（始めの表示の柱と赤）。
+--   流した後に、既存の行は work_item_events の段の出来事（前へ進んだ物）の最後の時刻で progress_at を埋め、柱の子 42本に parent_id と pillar_order を付けた。
+--   戻す: DROP TRIGGER IF EXISTS trg_work_items_progress_at ON work_items; DROP FUNCTION IF EXISTS public.work_items_set_progress_at();
+--     DROP INDEX IF EXISTS idx_work_items_parent; ALTER TABLE work_items DROP COLUMN IF EXISTS parent_id, DROP COLUMN IF EXISTS pillar_order, DROP COLUMN IF EXISTS progress_at;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES work_items(id) ON DELETE SET NULL;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS pillar_order INT;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS progress_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_work_items_parent ON work_items(parent_id, pillar_order) WHERE parent_id IS NOT NULL;
+COMMENT ON COLUMN work_items.parent_id IS '柱の親: この行がどの【絶対・柱N】の行の子か（柱の行の id）。NULL＝柱の子でない（竹内さん 12/26「足して良い」・b318d2e7）';
+COMMENT ON COLUMN work_items.pillar_order IS '柱の中の順: 小さいほど前。今やる1つ＝済みでない子のうち一番前';
+COMMENT ON COLUMN work_items.progress_at IS '本当に進んだ時刻: 段が前に進んだ時（building・built_off・testing・passed・on・done へ）・commits・exam_labels・exam_result・done_at・measured_after が変わった時だけトリガーが付ける（注記・持ち主・順の変更・todo への戻しでは動かない）';
+CREATE OR REPLACE FUNCTION public.work_items_set_progress_at() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $func$
+BEGIN
+  IF NEW.progress_at IS DISTINCT FROM OLD.progress_at THEN
+    RETURN NEW;
+  END IF;
+  IF (NEW.stage IS DISTINCT FROM OLD.stage AND NEW.stage IN ('building','built_off','testing','passed','on','done'))
+     OR NEW.commits IS DISTINCT FROM OLD.commits
+     OR NEW.exam_labels IS DISTINCT FROM OLD.exam_labels
+     OR NEW.exam_result IS DISTINCT FROM OLD.exam_result
+     OR NEW.done_at IS DISTINCT FROM OLD.done_at
+     OR NEW.measured_after IS DISTINCT FROM OLD.measured_after THEN
+    NEW.progress_at := now();
+  END IF;
+  RETURN NEW;
+END
+$func$;
+-- 本体の引用符は func の形のドル引用（app/lib/sql-split.ts が中のセミコロンで分けないのは、ドル2つと func の形の2つだけ。この注釈にドルの字を書くと数え方が狂う）。トリガーは DROP せず CREATE OR REPLACE（間で止まって消えない）
+CREATE OR REPLACE TRIGGER trg_work_items_progress_at BEFORE UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION public.work_items_set_progress_at();
 -- metric_map_nodes … 数ごとの地図（木）の1日分。根（数の名前）× 書き手の選び方 × 葉の鍵（<根>/<段>=<値>/…）で1行。
 --   葉には伸びしろ・順位・動かす作業（work_items の id）・次の一手・止まっている理由・判断保留（n が小さい）・穴（作業の無い大きな葉）を持つ。数だけ（お客様の文・名前は入れない）。
 --   戻す: DROP TABLE IF EXISTS metric_map_nodes;
