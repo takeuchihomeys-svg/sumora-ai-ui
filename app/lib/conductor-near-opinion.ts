@@ -195,5 +195,33 @@ export function nearOpinionLine(op: NearOpinion | null, takeuchiText?: string | 
   return `【入口の意見・近い竹内さんの番（11/07）】この番に近い竹内さんの過去の番 ${op.n}件のうち ${op.agree}件（${Math.round(op.share * 100)}%）で、竹内さんの最初の一手は ${moveLabel}。一番近い番: お客様「${gist || "（要約なし）"}」→ 竹内さんは ${moveLabel}${tt}。この割合の時、竹内さんと同じ一手は約8割当たる（過去の番で実測）。この番の材料（送った物・約束・確認の結果）と食い違わなければ同じ一手を採り、食い違う時は材料を採って reason にその理由を書く。`;
 }
 
-/** digest の1語（例 "AIX:property_send:6:0.83" / "返信:5:1"）。意見なしは "-"。上位2つ（#1765）は "T2/…"（nearTop2Digest・朝の見張り audit-near-opinion-daily は「T2/」を意見に数えない＝段を上げる前に読み方を足す） */
+/** digest の1語（例 "AIX:property_send:6:0.83" / "返信:5:1"）。意見なしは "-"。上位2つ（#1765）は "T2/…"（nearTop2Digest・読むのは下の nearOpinionMovesOfDigest） */
 export const nearOpinionDigest = (op: NearOpinion | null) => (op?.top2 ? nearTop2Digest(op.top2) : op ? `${op.move === "AIX" ? `AIX:${op.aix}` : `返信${op.replyFocus ? `/${op.replyFocus}` : ""}`}:${op.n}:${op.share}` : "-");
+
+/** digest.nop から読んだ意見の一手（返信か AIX か）と割合（0〜1・読めない時 null） */
+export type NearDigestMove = { move: "AIX" | "返信"; share: number | null };
+/**
+ * 2026-12-26 作業員W1（#1765・段を上げる前の読み手）: digest.nop（brain-core が `${nearOpinionDigest}|${inBand}` を書き、記録は頭60字）から意見の一手を上から読む。
+ *   旧の形 "返信/promise_make:40:0.98|40"・"AIX:property_send:6:0.83" は1つ、上位2つの形 "T2/A:x/y=38;R:promise_make=25|40" は2つまで（60字で切れた2つ目も種類は読む）。
+ *   意見なし "-|12"・"timeout"・空は []。朝の見張り audit-near-opinion-daily がこの関数で読む（書く形と読む形を同じ部品に置く）
+ */
+export function nearOpinionMovesOfDigest(nop: string | null | undefined): NearDigestMove[] {
+  const raw = String(nop ?? "");
+  const s = raw.split("|")[0].trim();
+  if (!s || s === "timeout" || s.startsWith("-")) return [];
+  if (s.startsWith("T2/")) {
+    // 「|件数」まで残っていない＝60字で一手の途中が切れた（最後の一手の割合の数字は切れているかもしれない＝読まない）
+    const cut = raw.length >= 60 && !raw.includes("|");
+    const parts = s.slice(3).split(";");
+    return parts.flatMap((p, i): NearDigestMove[] => {
+      const move = p.startsWith("A:") ? "AIX" : p.startsWith("R:") ? "返信" : null;
+      if (!move) return [];
+      const m = cut && i === parts.length - 1 ? null : /=(\d{1,3})$/.exec(p);
+      return [{ move, share: m ? Number(m[1]) / 100 : null }];
+    }).slice(0, 2);
+  }
+  const move = s.startsWith("AIX") ? "AIX" : s.startsWith("返信") ? "返信" : null;
+  if (!move) return [];
+  const m = /:(\d+(?:\.\d+)?)$/.exec(s);
+  return [{ move, share: m ? Number(m[1]) : null }];
+}

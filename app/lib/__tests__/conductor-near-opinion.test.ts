@@ -1,5 +1,5 @@
 // app/lib/__tests__/conductor-near-opinion.test.ts — 入口の意見（近い竹内さんの番の多数の一手・2026-11-07 作業員4）
-import { isPromiseText, nearOpinion, nearOpinionLine, nearOpinionOn, situationGist, nearOpinionDigest, nearOpinionWaitMs, nearOpinionTop2On, nearOpinionTop2, nearOpinionOfTop2, nearTop2Line, nearTop2Digest, nearMoveKeyOf, NEAR_OPINION_WAIT_OFF_MS, NEAR_OPINION_WAIT_ON_MS, type NearTurnRow } from "../conductor-near-opinion";
+import { isPromiseText, nearOpinion, nearOpinionLine, nearOpinionOn, situationGist, nearOpinionDigest, nearOpinionWaitMs, nearOpinionTop2On, nearOpinionTop2, nearOpinionOfTop2, nearTop2Line, nearTop2Digest, nearMoveKeyOf, nearOpinionMovesOfDigest, NEAR_OPINION_WAIT_OFF_MS, NEAR_OPINION_WAIT_ON_MS, type NearTurnRow } from "../conductor-near-opinion";
 import { runWithSwitchStage } from "../switch-stage";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  NG ${n}`); } };
@@ -67,7 +67,7 @@ t("1行: 上位2つと数と割合・内訳・ボタン×ピッカー・結果�
   && l2.includes("お客様「［property_share］この部屋まだ空いてますか 1」") && l2.includes("竹内さんの実際の文「お世話になっております！！")
   && l2.includes("決めるのはブレイン（割合の多い方に決め打ちしない）") && l2.includes("どちらとも食い違う時は材料を採って reason にその理由を書く"));
 t("1行: 道の割合が 0.8 未満（6/8）の時は「約8割当たる」を言わない（細かい一手の当たりは実測が無い）", !l2.includes("約8割"));
-t("digest: T2/ で始め・60字に収まる・朝の見張りの今の読み（AIX／返信で始まる）に数えない形", nearOpinionDigest(op2) === "T2/A:property_check_result/available=38;R:promise_make=25" && nearOpinionDigest(op2).length <= 60 && nearTop2Digest(null) === "-");
+t("digest: T2/ で始め・60字に収まる（朝の見張りは nearOpinionMovesOfDigest で読む）", nearOpinionDigest(op2) === "T2/A:property_check_result/available=38;R:promise_make=25" && nearOpinionDigest(op2).length <= 60 && nearTop2Digest(null) === "-");
 // 返信の束（9/10 が返信＝道は線の上）: 約束 5・答え 4・見積書 1 → 約8割の実測を添える・②は答え
 const rp = [
   ...[1, 2, 3, 4, 5].map((i) => nr(i, 0.03 + i / 100, "reply", null, null, "promise_make", `条件に合うお部屋ありますか ${i}`)),
@@ -90,5 +90,18 @@ t("束の中が 5件未満は何も渡さない（上位2つでも）", nearOpin
 t("順位に入る番が無ければ何も渡さない", nearOpinionTop2([1, 2, 3, 4, 5].map((i) => nr(i, 0.1, "aix", "aix_unknown", null, null))) === null && nearOpinionOfTop2(null) === null);
 t("1つしか無い時は ② なし", nearTop2Line(nearOpinionTop2([1, 2, 3, 4, 5].map((i) => nr(i, 0.1, "aix", "meeting_place", null, "close")))).includes("①AIX【meeting_place】 5件（100%）（2つ目の一手なし）"));
 t("結果でないピッカー（条件の確かめ mgmt_）には結果の注を付けない", !nearTop2Line(nearOpinionTop2([1, 2, 3, 4, 5].map((i) => nr(i, 0.1, "aix", "property_check_result", "mgmt_equipment", "promise_keep")))).includes("結果のピッカー"));
+// 2026-12-26 #1765: digest.nop の読み手（朝の見張り audit-near-opinion-daily が使う）。brain-core が書く `${digest}|${inBand}` の形・記録は頭60字
+const mvs = (s: string | null | undefined) => nearOpinionMovesOfDigest(s).map((m) => `${m.move}${m.share == null ? "?" : Math.round(m.share * 100)}`).join(",");
+t("読み手: 旧の形は1つ（返信・AIX・割合）＝今までの読みと同じ一手",
+  mvs("返信/promise_make:40:0.98|40") === "返信98" && mvs("返信/relation:40:0.8|40") === "返信80" && mvs("AIX:property_send:6:0.83|6") === "AIX83" && mvs("返信:5:1|5") === "返信100");
+t("読み手: 上位2つは2つまで・①②の順・割合は %",
+  mvs(`${nearOpinionDigest(op2)}|8`) === "AIX38,返信25" && mvs("T2/R:promise_make=50;R:answer=40|10") === "返信50,返信40" && mvs("T2/A:meeting_place=100|5") === "AIX100");
+// 記録の切り方（brain-decision-ledger: meta.near_opinion.slice(0, 60)）と同じに切る。2つ目は名前の途中で切れる形と、割合の数字の途中（25→2）で切れる形
+const cutA = "T2/A:property_check_result/mgmt_contract_terms=38;R:promise_make=25|40".slice(0, 60);
+const cutB = "T2/A:property_check_result/owner_other_x=38;R:promise_make=25|40".slice(0, 60);
+t("読み手: 60字で切れた（「|件数」が無い）最後の一手は種類だけ読み、割合は読まない（25 を 2% と読まない）",
+  cutA.length === 60 && cutB.length === 60 && cutB.endsWith("=2") && mvs(cutA) === "AIX38,返信?" && mvs(cutB) === "AIX38,返信?");
+t("読み手: 意見なし・時間切れ・空・知らない形は何も返さない",
+  mvs("-|12") === "" && mvs("-") === "" && mvs("timeout") === "" && mvs("") === "" && mvs(null) === "" && mvs(undefined) === "" && mvs("T2/X:foo=10|5") === "" && mvs("その他:3:0.9") === "");
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

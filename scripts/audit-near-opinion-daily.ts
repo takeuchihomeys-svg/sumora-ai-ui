@@ -10,6 +10,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { staffFirstMove, aixLogsFromWatch, staffMoveExclusion, ackSceneOf } from "../app/lib/staff-first-move";
+import { nearOpinionMovesOfDigest } from "../app/lib/conductor-near-opinion";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
@@ -17,12 +18,13 @@ if (jstHour >= 9 && jstHour < 22 && !process.argv.includes("--force")) { console
 const HOURS = Math.min(168, Math.max(1, Number(arg("hours", "24"))));
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 
-/** digest.nop（"返信/promise_make:30:0.93|30" / "-|12" / "timeout"）から意見の一手（無ければ null） */
+/** digest.nop（"返信/promise_make:30:0.93|30" / "-|12" / "timeout"）から意見の一手（無ければ null）。
+ *  2026-12-26 作業員W1（#1765）: 読みは conductor-near-opinion.nearOpinionMovesOfDigest に1か所（上位2つ "T2/…" は①を返す・旧の形の答えは同じ） */
 export function opinionMoveOf(nop: string | null | undefined): "AIX" | "返信" | null {
-  const s = String(nop ?? "");
-  if (!s || s === "timeout" || s.startsWith("-")) return null;
-  return s.startsWith("AIX") ? "AIX" : s.startsWith("返信") ? "返信" : null;
+  return nearOpinionMovesOfDigest(nop)[0]?.move ?? null;
 }
+/** 上位2つの形（NEAR_OPINION_TOP2・#1765）か。上位2つは割合 0.8 未満でも出る＝「意見の当たり 70%」の線では見ない（ブレインの当たりの比べと①の割合との差で見る） */
+const isTop2Digest = (nop: string | null | undefined) => String(nop ?? "").startsWith("T2/");
 
 type W = { id: number; conversation_id: string; customer_turn_at: string; decision_id: string | null; brain_reply_mode: string | null; scene_key: string | null; staff_aix: Array<{ at?: string; aix_type?: string; check_pattern?: string | null }> | null };
 
@@ -52,7 +54,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
       if ((data ?? []).length < 1000) break;
     }
   }
-  const c = { n: 0, recorded: 0, fired: 0, timeout: 0, opHit: 0, brainHitFired: 0, noOpN: 0, brainHitNoOp: 0, tkFired: 0, tkOpHit: 0 };
+  const c = { n: 0, recorded: 0, fired: 0, timeout: 0, opHit: 0, brainHitFired: 0, noOpN: 0, brainHitNoOp: 0, tkFired: 0, tkOpHit: 0, t2: 0, t2Hit1: 0, t2Hit2: 0, t2Share1: 0, t2Share1N: 0, brainHitT2: 0 };
   const miss: string[] = [];
   for (const w of ws) {
     const t = Date.parse(w.customer_turn_at);
@@ -65,7 +67,13 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     const staff = fm.kind === "aix" ? "AIX" : "返信";
     const brain = w.brain_reply_mode === "aix" ? "AIX" : w.brain_reply_mode ? "返信" : null;
     const op = opinionMoveOf(nop);
-    if (op) {
+    if (op && isTop2Digest(nop)) {
+      const mv = nearOpinionMovesOfDigest(nop);
+      c.t2++; if (op === staff) c.t2Hit1++; if (mv.some((m) => m.move === staff)) c.t2Hit2++;
+      const s1 = mv[0]?.share ?? null;
+      if (s1 != null) { c.t2Share1 += s1; c.t2Share1N++; }
+      if (brain === staff) c.brainHitT2++;
+    } else if (op) {
       c.fired++; if (op === staff) c.opHit++; else if (miss.length < 10) miss.push(`  番 ${w.id}（${w.scene_key ?? "場面なし"}）: 意見 ${nop} ／ スタッフ ${fm.kind === "aix" ? `AIX:${fm.aix}` : "返信"}`);
       if (brain === staff) c.brainHitFired++;
       if (fm.writer === "takeuchi") { c.tkFired++; if (op === staff) c.tkOpHit++; }
@@ -77,6 +85,13 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   console.log(`  出た時、意見がスタッフの最初の一手と同じ: ${c.opHit}/${c.fired}（${pct(c.opHit, c.fired)}）・うち竹内さん ${c.tkOpHit}/${c.tkFired}（${pct(c.tkOpHit, c.tkFired)}）`);
   console.log(`  ブレインがスタッフと同じ: 意見あり ${c.brainHitFired}/${c.fired}（${pct(c.brainHitFired, c.fired)}）・意見なし ${c.brainHitNoOp}/${c.noOpN}（${pct(c.brainHitNoOp, c.noOpN)}）`);
   if (miss.length) console.log(`  意見の外れ（最大10）:\n${miss.join("\n")}`);
+  // 2026-12-26 作業員W1（#1765）: 上位2つ（T2）の番は別に数える。上位2つの番が無い日は今までと1字も同じ出力
+  if (c.t2) {
+    const share1 = c.t2Share1N ? c.t2Share1 / c.t2Share1N : null;
+    console.log(`  上位2つ（T2・NEAR_OPINION_TOP2）: 出た ${c.t2}（${pct(c.t2, c.n)}）・①がスタッフの最初の一手と同じ ${c.t2Hit1}/${c.t2}（${pct(c.t2Hit1, c.t2)}・①の割合の平均 ${share1 == null ? "-" : `${Math.round(share1 * 100)}%`}）・上位2つのどちらか ${c.t2Hit2}/${c.t2}（${pct(c.t2Hit2, c.t2)}）・ブレインがスタッフと同じ ${c.brainHitT2}/${c.t2}（${pct(c.brainHitT2, c.t2)}）`);
+    const badT2 = c.t2 >= 10 && ((c.noOpN >= 10 && c.brainHitT2 / c.t2 + 0.1 < c.brainHitNoOp / c.noOpN) || (share1 != null && c.t2Hit1 / c.t2 + 0.15 < share1));
+    console.log(badT2 ? "  ⚠ 上位2つの線を下回った（ブレインの当たりが意見なしより10点以上低い・か①の当たりが①の割合より15点以上低い。3日続けば NEAR_OPINION_TOP2=off を統括役に）" : "  上位2つの線の内（ブレインの当たりが意見なしより10点以上低くない・①の当たりが①の割合より15点以上低くない）");
+  }
   const bad = c.fired >= 5 && (c.opHit / c.fired < 0.7 || (c.noOpN >= 10 && c.brainHitFired / c.fired + 0.1 < c.brainHitNoOp / c.noOpN));
   console.log(bad ? "  ⚠ 線を下回った（3日続けば CONDUCTOR_NEAR_OPINION=off を統括役に）" : "  線の内（意見の当たり 70% 以上・意見ありの番のブレインの当たりが意見なしより10点以上低くない）");
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
