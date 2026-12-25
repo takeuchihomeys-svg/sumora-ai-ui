@@ -15,6 +15,7 @@ import { materialClashDigest } from "./material-clash";
 import { situationNowDigest } from "./situation-now";
 import { routeDigestOn, routeDigestOf } from "./apply-route-next";
 import { parseActionLedgerDigest } from "./action-ledger-digest";
+import { conductorDecisionDigest } from "./conductor-decision"; // 2026-12-25 作業員W2（統括の判断書 v1 の短い形 cdv）
 import { checkTagDigestStr } from "./check-tag";
 import { ds0FromMarks } from "./first-contact-ds0"; // 2026-12-24 作業員W2（統括役・#1496）: 初回の守りが上書きする前の出所
 
@@ -81,6 +82,8 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   if (typeof meta.near_opinion === "string" && meta.near_opinion) (out as Record<string, unknown>).nop = meta.near_opinion.slice(0, 60);
   if (meta.two_choice_mode === true) (out as Record<string, unknown>).tw = true;
   if (meta.pending_pickup === true) out.pp = true;
+  // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 判断書の短い形（選んだ手・順位・候補・地図／AIX の統括と合うか・駅・場面・開いている約束・本文なし）。毎朝の1行（conductor-decision-load）が読む・記録だけ
+  { const cdv = conductorDecisionDigest(meta.conductor_decision); if (cdv) (out as Record<string, unknown>).cdv = cdv; }
   // 2026-12-24 作業員W2（統括役・#1496 の件数の直し）: 初回の守り（guard:first_contact）が ds を上書きする前の出所（印 ds0:<出所> から・記録だけ・ds の形は変えない）。
   //   ds だけで決め打ちを数えると初回の番が隠れた（90日 2番）。数え方は scripts/audit-guard-hidden-source.ts（sourceBeforeGuard）
   { const d0 = ds0FromMarks(meta.material_marks); if (d0) (out as Record<string, unknown>).ds0 = d0; }

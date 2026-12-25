@@ -410,6 +410,8 @@ async function main() {
     } catch (e) { lines.push(`- 統括の受け持ち: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
     // 2026-11-24 作業員A（統括役の決め・新しい cron は作らない）: 今どこの読み違い（判断の駅×その後の一手・7日・軽い読み）をここで数えて quality_daily に（--write の時だけ書く）
     try { const { runMisreadMove } = await import("./audit-route-misread-move"); await runMisreadMove({ sb: sb as never, days: 7, write: process.argv.includes("--write"), quiet: true }); } catch (e) { lines.push(`- 今どこの読み違いの数え: 失敗（${String(e).slice(0, 60)}・作業員A）`); }
+    // 2026-12-25 作業員W2（統括役の決め (a)「判断書でもこの数を毎日見て、減るかを物差しに」）: 統括の判断書の記録の数と、物差し（竹内さんの手と地図の位置の不一致・今どこの読み違い）を1行（上の数えの後に読む・CONDUCTOR_DECISION_RECORD=off で出さない）
+    try { const cdl = await import("./lib/conductor-decision-load"); if (cdl.on()) lines.push(await cdl.conductorDecisionMorningLineLoad(sb as never)); } catch (e) { lines.push(`- 統括の判断書: 失敗（${String(e).slice(0, 60)}）`); }
     // 2026-12-23 作業員W2（台帳 #1481・竹内さん「土台整えて改善」「質が悪くなったら一番あかん」）: 拡張の判定のサーバーの秒（ext:judge_srv_ms）と近い番の意見の時間切れ（brain:material_timeout:near_opinion）を主の日で数えて quality_daily に（--write の時だけ書く・昼は読まない・audit-ext-speed-daily）
     try { const { runExtSpeedDaily } = await import("./audit-ext-speed-daily"); const es = await runExtSpeedDaily({ sb: sb as never, day, write: process.argv.includes("--write"), quiet: true }); lines.push(es.line); } catch (e) { lines.push(`- 拡張の重さ・材料の時間切れの数え: 失敗（${String(e).slice(0, 60)}・作業員W2）`); }
     // 2026-11-25 作業員A（台帳 #687・竹内さん「今どこかちゃんと把握して申込に向かって進んでいるのか・地図を細分化して強化」）: 駅ごとの物差しと一番弱い駅（軽い読み・
