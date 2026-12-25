@@ -163,3 +163,38 @@ export function stateOfStage(stage: string | null | undefined): "未登録" | "�
   return "材料に下げる案あり";
 }
 
+// ─── 遡りの印・書き手の分け（純関数）────────────────────────────────────────
+// 2026-12-25 作業員W1（台帳 #1719）: 台本（scripts/audit-brain-direction-loss.ts）の中にあった型と印の足しをここへ移した（台本は読み込むと main が走る＝試験から読めない）
+/** 消えた手の1件（台本の lossOfRow の出力） */
+export type LossItem = { exId: string; conv: string; at: string; hand: Hand; stage: "gen" | "exit" | "unknown"; keys: string[]; winner: string; rule: string | null; exit: string | null };
+export const ex3 = (xs: ReadonlyArray<LossItem>) => [...new Map(xs.map((x) => [x.conv, x])).values()].slice(0, 3).map((x) => `${x.conv}/${x.exId}`).join("・");
+export type Cursor = { oldest: string; newest: string; done: boolean; windows: number; totals: Record<string, number>; examples: Record<string, string> };
+/** 読んだ窓の数を印に足す（totals は足し算・examples は無い鍵だけ埋める） */
+export function addToCursor(c: Cursor, groups: ReadonlyArray<[string, ReadonlyArray<LossItem>]>, win: { oldest?: string; newest?: string; done?: boolean }): Cursor {
+  const totals = { ...c.totals }; const examples = { ...c.examples };
+  for (const [k, xs] of groups) { totals[k] = (totals[k] ?? 0) + xs.length; if (!examples[k] && xs.length) examples[k] = ex3(xs); }
+  return { oldest: win.oldest ?? c.oldest, newest: win.newest ?? c.newest, done: win.done ?? c.done, windows: c.windows + 1, totals, examples };
+}
+/** 遡りの印の次: 読み切れなかった窓（failed）は印を動かさない（前へ＝newest・後ろへ＝oldest と done）。
+ *  12/10 の形は窓の読みが途中で落ちても読めた所までを足して印を進め、後ろの窓が1頁目で落ちると「方向あり 0＝ここで終わり」で done になり、遡りが二度と進まなかった */
+export function nextCursorOf(prev: Cursor, fwd: { groups: ReadonlyArray<[string, ReadonlyArray<LossItem>]>; failed: boolean }, back: { groups: ReadonlyArray<[string, ReadonlyArray<LossItem>]>; failed: boolean; withDir: number; olderIso: string } | null, nowIso: string): Cursor {
+  let c = fwd.failed ? prev : addToCursor(prev, fwd.groups, { newest: nowIso });
+  if (back && !prev.done && !back.failed) c = addToCursor(c, back.groups, { oldest: back.olderIso, done: back.withDir === 0 });
+  return c;
+}
+/** 書き手ごとの数（竹内さん本人の番＝お手本・KB 76c249e0）: 方向のある送った例（seen）・消えた手（hands）・手が消えた送った例（turns）・うち生成で消えた例（genTurns）。書き手の分からない例は unknown に数える */
+export type WriterLoss = { seen: number; hands: number; turns: number; genTurns: number };
+export function writerSplitOf(dirRows: ReadonlyArray<{ exId: string }>, items: ReadonlyArray<LossItem>, writerOf: ReadonlyMap<string, "takeuchi" | "employee">): { takeuchi: WriterLoss; employee: WriterLoss; unknown: number } {
+  const z = (): WriterLoss => ({ seen: 0, hands: 0, turns: 0, genTurns: 0 });
+  const out = { takeuchi: z(), employee: z(), unknown: 0 };
+  for (const r of dirRows) { const w = writerOf.get(r.exId); if (w) out[w].seen++; else out.unknown++; }
+  const byEx = new Map<string, LossItem[]>();
+  for (const x of items) byEx.set(x.exId, [...(byEx.get(x.exId) ?? []), x]);
+  for (const [ex, xs] of byEx) {
+    const w = writerOf.get(ex); if (!w) continue;
+    out[w].hands += xs.length; out[w].turns++;
+    if (xs.some((x) => x.stage === "gen")) out[w].genTurns++;
+  }
+  return out;
+}
+
