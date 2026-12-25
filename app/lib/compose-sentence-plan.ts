@@ -21,7 +21,7 @@ import { toNextDest, type NextDest } from "./next-move-types";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 import { ROLE_LABEL } from "./takeuchi-anatomy-roles";
 import { composeDecidedOn, latentKindLine } from "./compose-decided";
-import { nearOpinionTextOf } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（NEAR_OPINION_LINE_TO_COMPOSE 既定 off＝meta.near_opinion のまま）
+import { nearOpinionTextOf, NEAR_OPINION_PLAN_ROW } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（NEAR_OPINION_LINE_TO_COMPOSE 既定 off＝meta.near_opinion のまま）・行の頭（書き手の印が同じ頭で探す）
 import { ABOUT_VALUES, ABOUT_JA, type RequestAbout } from "./request-ledger";
 import { takeuchiHowFor } from "./compose-how-table";
 import { orderTypeOf } from "./compose-order-table";
@@ -348,7 +348,7 @@ export function composeContextLines(c: ComposeContext): string[] {
   // 2026-11-13 作業員22（COMPOSE_DECIDED）: 潜在の下の種類・5段・近い番の意見（値がある時だけ）
   if (c.latentKind) L.push(`- 潜在の下の種類（ブレインの読み）: ${c.latentKind}`);
   if (c.latentFive) L.push(`- 潜在の5段（作業員16）: ${c.latentFive}`);
-  if (c.near) L.push(`- 近い番の意見（竹内さんの似た番）: ${c.near}`);
+  if (c.near) L.push(`${NEAR_OPINION_PLAN_ROW}${c.near}`); // 12/26 W1（#1793）: 頭は near-opinion-line の1つ（字は今と同じ「- 近い番の意見（竹内さんの似た番）: 」）
   if (c.judgeNext) L.push(`- 次の行き先（ブレイン・道の後）: ${c.judgeNext}`);
   if (c.held) L.push(`- 答えられるのに確かめる約束にしかけた問い（材料で答える）: ${c.held}`);
   if (c.lead) L.push(`- 直前のこちらの誘導（${c.lead.kind}）への答え: ${c.lead.answer}${c.lead.answer === "応じた" ? "＝同じ誘導を繰り返さず一段進める" : ""}`);

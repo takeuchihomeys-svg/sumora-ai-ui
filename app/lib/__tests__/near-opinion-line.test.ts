@@ -7,6 +7,8 @@
 //        口を呼ぶ所の一覧（NEAR_OPINION_READERS）とコードが同じ・LLM に届く読みは1つだけ
 //     ③ 書く側: 読みが時計より先に終えた番だけ meta に置く（時間切れの後に遅れて書かれた1行は入れない）・brain-core は meta の1行と型の1行だけ
 //     ④ 読む側の1行の形: 旧の形も上位2つも nearParts が型・一手・なぜを読む・他のお客様の言葉と竹内さんの実際の文は入らない・悪い入力は何も渡さない
+//     ⑤ 書き手の印 near_opinion_line（12/26 統括役の頼み）: on で1行が書き手に渡す注記に載った番だけ（段の門と値の門を別々に）・表と点検で印ありに入る・
+//        許しの名簿や MARK_EXEMPT に入れて逃がしていない・generate-reply と brain-core は行を足していない
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://supabase.test";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon";
 delete process.env.REPLAY_FLOOR_FILE;
@@ -17,7 +19,13 @@ delete process.env.OPENAI_API_KEY; // 埋め込みは後で作り物の鍵と fe
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { nearOpinionTextOf, nearOpinionLineToComposeOn, nearOpinionLineForMeta, isNearOpinionCode, NEAR_OPINION_READERS, NEAR_OPINION_LINE_SWITCH, NEAR_OPINION_LINE_MAX } from "../near-opinion-line";
+import { nearOpinionTextOf, nearOpinionLineToComposeOn, nearOpinionLineForMeta, isNearOpinionCode, NEAR_OPINION_READERS, NEAR_OPINION_LINE_SWITCH, NEAR_OPINION_LINE_MAX, NEAR_OPINION_PLAN_ROW, nearOpinionLineInWriterNote } from "../near-opinion-line";
+import { writerPartMarksOf, noteWriterPartMarks } from "../writer-part-marks";
+import { withWriterMarks, writerMarksNow } from "../writer-mark-server";
+import { SWITCH_WRITER_MARK } from "../../../scripts/lib/writer-marks-table";
+import { targetMarkOf } from "../../../scripts/lib/exam-snapshot-need";
+import { offSwitchesInDir, markCoverage } from "../../../scripts/lib/switch-mark-coverage";
+import { coveredSwitches, loadAllowlist, MARK_EXEMPT } from "../../../scripts/audit-switch-marks";
 import { nearOpinion, nearOpinionDigest, nearOpinionLine, nearOpinionReadLine, type NearTurnRow, type NearOpinion } from "../conductor-near-opinion";
 import { runWithSwitchStage, STAGED_SWITCHES } from "../switch-stage";
 import { readComposeContext, composeContextLines, handoffCarried } from "../compose-sentence-plan";
@@ -220,6 +228,46 @@ const CODE_ANYWHERE = /timeout|-\|\d|T2\/|AIX:[a-z_]*:\d|返信(?:\/[a-z_]+)?:\d
     await later(250);
     const read = tr.read;
     t("時計が先: note timeout・遅れて書かれた1行は meta に入らない（読みは後から read を書いている）", r === null && atMeta === undefined && typeof read === "string" && !!read && nearOpinionLineForMeta(tr, noteOf(r)) === undefined, { atMeta, read: !!read });
+  }
+
+  // ── ⑤ 書き手の印 near_opinion_line（12/26 統括役の頼み・switch-mark-coverage）: on で1行が書き手に渡す注記に実際に載った番だけ ──
+  t("印: 行の頭は1つ（字は今と同じ・composeContextLines が書く頭＝印が探す頭）", NEAR_OPINION_PLAN_ROW === "- 近い番の意見（竹内さんの似た番）: "
+    && on(() => composeContextLines(readComposeContext(metas[3].m))).includes(`${NEAR_OPINION_PLAN_ROW}${lAix.trim().slice(0, 120)}`));
+  for (const x of metas) {
+    const noteOn = on(() => writerNoteOf(x.m).compose), noteOff = off(() => writerNoteOf(x.m).compose);
+    const mOn = on(() => writerPartMarksOf({ composeSentencePlan: { note: noteOn } })), mOff = off(() => writerPartMarksOf({ composeSentencePlan: { note: noteOff } }));
+    t(`印 on: ${x.name} → ${x.opinion ? "印あり" : "印なし"}`, (mOn.near_opinion_line === 1) === x.opinion, mOn);
+    t(`印 off: ${x.name} → 印なし（注記の値は今の符号）`, mOff.near_opinion_line === undefined, mOff);
+    // 2つの門を別々に確かめる: 段が off なら on の注記でも印なし／段が on でも符号の値（off の注記）は印なし
+    t(`印の門: ${x.name}（段 off×on の注記・段 on×off の注記はどちらも印なし）`, !off(() => nearOpinionLineInWriterNote(noteOn)) && !on(() => nearOpinionLineInWriterNote(noteOff)));
+  }
+  t("印の悪い入力: 注記なし・文字でない・値が空・値が符号・行の途中の頭は印なし", on(() => [null, undefined, "", 123 as unknown as string, NEAR_OPINION_PLAN_ROW, `${NEAR_OPINION_PLAN_ROW}  `, `${NEAR_OPINION_PLAN_ROW}timeout`, `${NEAR_OPINION_PLAN_ROW}-|4`, `x${NEAR_OPINION_PLAN_ROW}作り物の1行`].every((n) => !nearOpinionLineInWriterNote(n)))
+    && on(() => nearOpinionLineInWriterNote(`見出し\n${NEAR_OPINION_PLAN_ROW}作り物の1行\n次の行`)));
+  t("印: 設計図の印（compose_sentence_plan）と並ぶ・ほかの印は変えない", JSON.stringify(on(() => writerPartMarksOf({ composeSentencePlan: { note: on(() => writerNoteOf(metas[3].m).compose) } }))) === JSON.stringify({ compose_sentence_plan: 1, near_opinion_line: 1 })
+    && JSON.stringify(on(() => writerPartMarksOf({ composeSentencePlan: { note: "1文ずつ" } }))) === JSON.stringify({ compose_sentence_plan: 1 }));
+  {
+    const noteOnAix = on(() => writerNoteOf(metas[3].m).compose), noteOffAix = off(() => writerNoteOf(metas[3].m).compose);
+    const got = await on(() => withWriterMarks(async () => { noteWriterPartMarks({ composeSentencePlan: { note: noteOnAix } }); await later(2); return writerMarksNow(); }));
+    const gotOff = await off(() => withWriterMarks(async () => { noteWriterPartMarks({ composeSentencePlan: { note: noteOffAix } }); return writerMarksNow(); }));
+    const gotStop = await on(() => withWriterMarks(async () => { noteWriterPartMarks({ composeSentencePlan: { note: noteOnAix } }, { WRITER_PART_MARKS: "off" }); return writerMarksNow(); }));
+    noteWriterPartMarks({ composeSentencePlan: { note: noteOnAix } }); // 器の外（本番）: 何も起きない・落ちない
+    t("器の中: on は near_opinion_line を数える・off は設計図の印だけ・WRITER_PART_MARKS=off は何も・器の外は null", got?.near_opinion_line === 1 && got.compose_sentence_plan === 1
+      && gotOff?.compose_sentence_plan === 1 && gotOff.near_opinion_line === undefined && gotStop === null && writerMarksNow() === null, { got, gotOff, gotStop });
+  }
+  t("印の表: 書き手の段（draft）・台帳 #1793・試験の辞書が読む（targetMarkOf）", SWITCH_WRITER_MARK[NEAR_OPINION_LINE_SWITCH]?.mark === "near_opinion_line" && SWITCH_WRITER_MARK[NEAR_OPINION_LINE_SWITCH]?.path === "draft"
+    && SWITCH_WRITER_MARK[NEAR_OPINION_LINE_SWITCH]?.ledger === 1793 && targetMarkOf(NEAR_OPINION_LINE_SWITCH) === "near_opinion_line");
+  {
+    const offSw = offSwitchesInDir(join(ROOT, "app", "lib"));
+    const cov = markCoverage(offSw, coveredSwitches(), loadAllowlist());
+    t("印の点検（switch-mark-coverage と同じ数え）: 既定 off のスイッチとして拾われ、印あり（covered）に入る", offSw.includes(NEAR_OPINION_LINE_SWITCH) && cov.covered.includes(NEAR_OPINION_LINE_SWITCH) && !cov.fresh.includes(NEAR_OPINION_LINE_SWITCH), { fresh: cov.fresh });
+    t("逃がさない: 許しの名簿（switch-mark-allowlist.json）にも印の要らない名簿（MARK_EXEMPT）にも入れていない", !loadAllowlist().has(NEAR_OPINION_LINE_SWITCH) && !(NEAR_OPINION_LINE_SWITCH in MARK_EXEMPT));
+  }
+  { // 配線: generate-reply は書き手に渡す注記（composeSentencePlan.note）と同じ物で印を置く（route も brain-core も行を足していない）
+    const gr = readFileSync(join(ROOT, "app", "api", "generate-reply", "route.ts"), "utf8");
+    t("配線: 書き手に渡す注記と印の口が同じ composeSentencePlan（generate-reply は今の2行のまま）", gr.includes("if (composeSentencePlan) noteWriterPartMarks({ composeSentencePlan });") && gr.includes("if (composeSentencePlan?.note) lines.push(composeSentencePlan.note.trim());")
+      && !gr.includes("near_opinion_line") && !/writer-part-marks|near_opinion_line"\)/.test(readFileSync(join(ROOT, "app", "lib", "brain-core.ts"), "utf8")));
+    const wp = readFileSync(join(ROOT, "app", "lib", "writer-part-marks.ts"), "utf8");
+    t("配線: 印の名前は字で1つ（表と配線の試験 writer-mark が探す形）", wp.split('noteWriterMark("near_opinion_line")').length - 1 === 1);
   }
 
   console.log(`near-opinion-line: ${pass} ok / ${fail} ng`);

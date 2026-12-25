@@ -16,6 +16,8 @@
 //   ④ 言い直し: 書き手に符号を渡さず、意見がある番だけ「近い竹内さんの番 N件のうち M件（P%）で、竹内さんの最初の一手は X」を渡す。
 //   切替: NEAR_OPINION_LINE_TO_COMPOSE（段で読む・既定 off＝読む口は今の meta.near_opinion をそのまま返す＝書き手の注記は1字も同じ）。
 //      meta.near_opinion_line は切替に関わらず意見の番に置く（記録だけ・on/off の比べと本番の数え用・LLM には読む口が on の時だけ）。
+//   印（12/26 統括役の頼み・switch-mark-coverage）: 書き手の印 near_opinion_line＝on で1行が書き手に渡す設計図の注記に実際に載った番だけ
+//      （writer-part-marks が composePlanForWriter の注記を見て付ける・表 scripts/lib/writer-marks-table.ts・記録だけ＝本文もプロンプトも変えない）。
 // テスト: app/lib/__tests__/near-opinion-line.test.ts
 
 type Env = Record<string, string | undefined>;
@@ -72,3 +74,16 @@ export const NEAR_OPINION_READERS: ReadonlyArray<{ file: string; where: string; 
   { file: "app/lib/decided-subfields.ts", where: "SUB_FIELDS の near.type・near.move・near.why（nearParts）", llm: false, note: "届いたかの確かめの下の欄（記録だけ）" },
   { file: "app/lib/conductor-decided.ts", where: "DELIVER_FIELDS の near（AIX の統括の受け渡し decidedNote）", llm: false, note: "本番に配線なし（decidedNote は scripts/test-conductor-decided.ts だけ・DECIDED_TO_AIX は定義だけ）" },
 ];
+
+/** 設計図の注記の「近い番の意見」の行の頭（compose-sentence-plan の composeContextLines が書く・書き手の印が同じ頭で探す＝正本はここ1つ） */
+export const NEAR_OPINION_PLAN_ROW = "- 近い番の意見（竹内さんの似た番）: ";
+
+/**
+ * 書き手の印 near_opinion_line を付けるか（#1793・記録だけ・統括役 12/26「スイッチが on で意見の1行が実際に書き手の読みに入った番だけ」）:
+ *   NEAR_OPINION_LINE_TO_COMPOSE が on で、書き手に渡す設計図の注記（composePlanForWriter の note）に近い番の意見の行があり、値が符号でない時だけ true。
+ *   off の番は行があっても値は今の符号（meta.near_opinion）＝印なし。注記が無い・行が無い（意見なし・時間切れ・COMPOSE_DECIDED off）も印なし。
+ */
+export function nearOpinionLineInWriterNote(note: string | null | undefined, env?: Env): boolean {
+  if (typeof note !== "string" || !note.includes(NEAR_OPINION_PLAN_ROW) || !nearOpinionLineToComposeOn(env)) return false;
+  return note.split("\n").some((ln) => { if (!ln.startsWith(NEAR_OPINION_PLAN_ROW)) return false; const v = ln.slice(NEAR_OPINION_PLAN_ROW.length).trim(); return !!v && !isNearOpinionCode(v); });
+}
