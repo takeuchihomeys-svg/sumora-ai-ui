@@ -13,6 +13,7 @@ import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { matchDraft } from "./lib/exam-writer-match";
 import { cleanDraft } from "../app/lib/line-watch-judge";
+import { readShadowRows, readRowsInConvs, type SceneDb } from "./lib/provider-scene-reads";
 import {
   shadowBrainAnswerOf, staffTruthOf, scenePairOf, writerScenePairOf, sceneStatsOf, nextSceneStage, sceneSwitchName, sceneOfSwitchName, sceneStageOfText, sceneNightPlan, sceneMorningLine,
   type ScenePair, type SceneStage, type SceneRoute, type SceneMove, type BrainAnswer,
@@ -26,15 +27,17 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
   const days = Number(arg("days", "14")) || 14;
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-  const { data: sh, error } = await sb.from("provider_shadow_logs").select("conversation_id, action, output, created_at, turn_at")
-    .in("action", ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"]).eq("ok", true).gte("created_at", since).order("created_at", { ascending: true }).limit(5000);
-  if (error) throw new Error(error.message);
-  const shadows = (sh ?? []) as Shadow[];
+  // 2026-12-26 作業員W1（統括役の頼み・台帳 #356）: 1,000行で静かに切れる読みを 1,000行ずつ最後まで（scripts/lib/provider-scene-reads）
+  const db = sb as unknown as SceneDb;
+  const sh = await readShadowRows<Shadow>(db, { since, actions: ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"] });
+  if (sh.error) throw new Error(sh.error);
+  if (sh.truncated) console.warn(`⚠ 影の行が上限 5000 で止まった（古い順の 5000 行だけで数える）`);
+  const shadows = sh.rows;
   const convs = [...new Set(shadows.map((s) => s.conversation_id).filter((x): x is string => !!x))];
   const inConvs = async <T>(table: string, cols: string, timeCol: string): Promise<T[]> => {
-    const out: T[] = [];
-    for (let k = 0; k < convs.length; k += 100) { const { data } = await sb.from(table).select(cols).in("conversation_id", convs.slice(k, k + 100)).gte(timeCol, since).limit(10000); out.push(...((data ?? []) as T[])); }
-    return out;
+    const r = await readRowsInConvs<T>(db, { table, cols, timeCol, convs, since });
+    if (r.errors || r.truncated) console.warn(`⚠ ${table}: 読めなかった組 ${r.errors}・上限で止めた組 ${r.truncated}`);
+    return r.rows;
   };
   type Dlog = { conversation_id: string; created_at: string; scene_key: string | null; suggested_reply_mode: string | null; suggested_action: string | null; matched: boolean | null; actual_aix_type: string | null };
   type Turn = { conversation_id: string; customer_turn_at: string; staff_first_at: string | null; scene_key: string | null; draft_last: string | null; staff_texts: Array<{ text?: string }> | null; brain_action: string | null; brain_reply_mode: string | null };
