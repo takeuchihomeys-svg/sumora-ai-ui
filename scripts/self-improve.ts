@@ -792,6 +792,29 @@ async function main() {
       if (f0 && id0 != null) kindTopNote = `・台帳 #${id0}（${f0.owner}）`;
     } catch (e) { lines.push(`### 芯: 重点の型の台帳（止まった: ${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
   }
+  // 2026-12-25 作業員W2（台帳 #797・竹内さん 11/26「ほかのも連携したらより質上がる部分を連携させていく」）: 連携の地図（ブレイン・#1473）の上位3の線を台帳の行に結び、
+  //   印のある行の線の効き（届いた／切れたまま／閉じたのに切れたまま）を次の朝に数える（scripts/lib/link-map-ledger.ts・LLM 0・読むのは晩の brain-link-map.json と台帳の題と印の行だけ）。
+  //   全部の回だけ・台帳に書くのは --write の時だけ。止める LINK_MAP_LEDGER=off
+  if (doChecks && doCore && (process.env.LINK_MAP_LEDGER ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const lm = await import("./lib/link-map-ledger");
+      const mj = (() => { try { return JSON.parse(readFileSync(join(examCacheRootTm(), "brain-link-map.json"), "utf8")) as import("./lib/link-map-ledger").MapFile; } catch { return null; } })();
+      const use = lm.mapFileUsable(mj, now);
+      if (!use.ok) lines.push(`### 芯: 連携の地図の上位の台帳（#797・${use.why}・台帳に触れない）`);
+      else {
+        const { data: openL, error: oe } = await fetchAllRowsResult<import("./lib/link-map-ledger").LedgerLite>((a, b) => sb.from("work_items").select("id,title,stage,owner,switch_name").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "link-map open" });
+        if (oe) throw new Error(oe.message);
+        const { data: tagged, error: te } = await sb.from("work_items").select("id,title,stage,owner,switch_name,next_step").like("next_step", `%${lm.NOTE_TAG} %`).order("id").limit(500);
+        if (te) throw new Error(te.message);
+        const byId = new Map<number, import("./lib/link-map-ledger").LedgerLite>();
+        for (const r of [...(openL ?? []), ...((tagged ?? []) as import("./lib/link-map-ledger").LedgerLite[])]) byId.set(r.id, { ...byId.get(r.id), ...r });
+        const plan = lm.planLinkMapLedger({ map: mj!, rows: [...byId.values()], ownerOf: (o) => currentOwnerOf(o) });
+        const res = flag("write") ? await lm.writeLinkMapLedger(sb as never, plan, now) : null;
+        lines.push(...lm.linkMapLedgerLines(plan, res, mj!.at ?? null));
+        coreRows.push(...lm.linkMapCoreRows(plan, res));
+      }
+    } catch (e) { lines.push(`### 芯: 連携の地図の上位の台帳（止まった: ${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+  }
 
   // 2 外れ: 伸びしろの3つ（竹内さん 11/21「伸びしろの部分は自己改善で改善されるようになっているのか」）
   const { data: qd2 } = await sb.from("quality_daily").select("day,metric,scope,value").in("day", [prevDay, prevWeek]).like("metric", "growth:%").limit(500);
