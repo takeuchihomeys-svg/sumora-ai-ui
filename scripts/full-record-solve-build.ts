@@ -20,7 +20,7 @@ import { convIndexOf } from "./lib/turn-table-gaps";
 import { tallyReasons } from "./lib/realmiss-table";
 import {
   FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, SOLVE_PROVIDER_NOTE, costPerTurnOf, examCostSamplesOf, readSolveRows, solveCostOf, solveNightEnvOf, solveNightGuardOf, solvePlanFileOf, solveProviderOf,
-  upcomingNightKeyOf, type SolvePlan,
+  upcomingNightKeyOf, type SolvePlan, SOLVE_ID_MAX, readSolveTonightRuns, solveIdOffsetOf, solvePartClashOf,
 } from "./lib/full-record-solve";
 import {
   SOLVE_BUILD_SAMPLE_MAX, parseSolveRun, solveLabelOf, solvePartOf, solveProblemIdOf, solveProblemsFileOf, solveQueueCmdOf, solveRunCostOf, solveRunFileOf, solveRunItemOf, solveSpecOf, solveSpecProblemOf,
@@ -75,7 +75,11 @@ async function main() {
   const copyFrom = copyFromRaw ? solveProviderOf(copyFromRaw) : null;
   if (copyFromRaw && !copyFrom) throw new Error(`--copy-from は deepseek か openai（${copyFromRaw}）`);
   if (copyFrom && (copyFrom === provider || !part)) throw new Error("--copy-from は別の送り先から・--part=<名>（比べの回）と一緒に（本の回の置き場を上書きしない）");
-  if (!copyFrom && part) throw new Error("--part は --copy-from と一緒の時だけ（本の回は --plan の番の表から作る）");
+  // 2026-12-26 作業員W2（統括役 23:00・竹内さんの許し 07d4d82a）: --part だけ（--copy-from なし）＝本の回の続き。--plan --part=<名> の番の表から作る
+  //   （本の回の置き場 run-<晩>.json・problems-<晩>.json は書かない＝積んだ本の回の問題を書き換えない）。同じ名の表が別の種類（写した比べの回）なら上書きしない
+  const tonightRuns = readSolveTonightRuns(examCacheRoot(), night, provider);
+  const clash = solvePartClashOf(tonightRuns, part, !!copyFrom);
+  if (clash) throw new Error(`${clash}（${solveRunFileOf(examCacheRoot(), night, provider, part)}）`);
   const capArg = arg("cap-usd");
   const capOverride = capArg ? Number(capArg) : null;
   if (capOverride != null && !(Number.isFinite(capOverride) && capOverride > 0 && capOverride <= 10)) throw new Error(`--cap-usd は 0 より大きく 10 まで（${capArg}）`);
@@ -106,13 +110,17 @@ async function main() {
     items = src.run.items.filter((x) => pick.has(x.id));
     ref = src.run.ref; picksN = src.run.picks; copiedFrom = { provider: copyFrom, label: src.run.label };
   } else {
-    const pf = solvePlanFileOf(root, night, provider);
-    if (!existsSync(pf)) throw new Error(`今夜の番の表が無い（${pf}）。先に npx tsx scripts/full-record-solve.ts --plan --night=${night}${provider === "openai" ? " --provider=openai" : ""} --write`);
+    const pf = solvePlanFileOf(root, night, provider, part);
+    if (!existsSync(pf)) throw new Error(`今夜の番の表が無い（${pf}）。先に npx tsx scripts/full-record-solve.ts --plan --night=${night}${provider === "openai" ? " --provider=openai" : ""}${part ? ` --part=${part}` : ""} --write`);
     const plan = JSON.parse(readFileSync(pf, "utf8")) as SolvePlan & { provider?: string };
     if (plan.night !== night || !Array.isArray(plan.picks)) throw new Error(`番の表の晩が違う・番が無い（${pf}）`);
     if ((plan.provider === "openai" ? "openai" : "deepseek") !== provider) throw new Error(`番の表の送り先（${plan.provider ?? "deepseek"}）と --provider（${provider}）が違う（${pf}）`);
     const picks = sample != null ? plan.picks.slice(0, sample) : plan.picks;
     ref = plan.ref; picksN = plan.picks.length;
+    // 続きの問題の id は同じ置き場の今夜のほかの表の一番大きい番号の後ろから（本の回 001〜 とぶつけない・本の回は 0＝今まで通り）
+    const idOffset = solveIdOffsetOf(tonightRuns, part);
+    if (idOffset + plan.picks.length > SOLVE_ID_MAX) throw new Error(`問題の id が3桁に収まらない（始まり ${idOffset}＋番 ${plan.picks.length} > ${SOLVE_ID_MAX}）`);
+    if (idOffset) console.log(`  回の分け ${part}（本の回の続き）: 問題の id は fr-…-${String(idOffset + 1).padStart(3, "0")} から（今夜のほかの表の一番大きい番号 ${idOffset} の後ろ）`);
     const convIds = await fetchAllRows<{ id: string }>((a, b) => sb.from("conversations").select("id").order("id").range(a, b), { label: "conversations" });
     const convIdx = convIndexOf(convIds.map((r) => r.id));
     const { buildProblem } = await import("./brain-exam-add"); // 台本の入口（require.main）は走らない＝問題を作る部品だけ
@@ -127,7 +135,7 @@ async function main() {
       const s = solveSpecOf(p, { fullConv: full, custAt: custIso });
       const bad = solveSpecProblemOf(s, p.at);
       if (bad) { skipped.push(bad); continue; }
-      const id = solveProblemIdOf(night, plan.picks.indexOf(p));
+      const id = solveProblemIdOf(night, idOffset + plan.picks.indexOf(p));
       const b = await buildProblem({ ...s, id } as never);
       if (typeof b === "string") { skipped.push(b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24)); continue; }
       const { data: conv } = await sb.from("conversations").select("customer_name").eq("id", full).maybeSingle(); // 伏せの確かめだけ（出さない）

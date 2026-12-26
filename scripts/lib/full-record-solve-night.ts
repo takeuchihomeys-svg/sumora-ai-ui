@@ -21,7 +21,7 @@ import type { ExamSpec } from "../brain-exam-add";
 import { closeKindOf } from "./guide-measure";
 import { matchDraft } from "./exam-writer-match";
 import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "./exam-plan";
-import { FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
+import { FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
 import type { BrainExamOutput } from "./brain-exam-score";
 
 export const SOLVE_PROBLEM_TYPE = "全部の記録の解き直し";
@@ -37,13 +37,8 @@ export const SOLVE_DRAFT_BRAIN_AIX = "ブレインが AIX";
  *   part（比べの回 pair 等）は印の後ろに付ける＝brain-exam の「同じ印の続きは前の送り先を継ぐ」に別の回が掛からない
  */
 export const solveLabelOf = (night: string, provider: SolveProvider = "deepseek", part?: string | null) => `${provider === "openai" ? "frs-oa" : "frs"}-${night}${part ? `-${part}` : ""}`;
-/** 回の分け（比べの回など・英小文字と数字 1〜12字）。空＝その晩の本の回 */
-export const SOLVE_PART_RE = /^[a-z0-9]{1,12}$/;
-export function solvePartOf(raw: string | null | undefined): { part: string | null; why: string | null } {
-  const s = String(raw ?? "").trim();
-  if (!s) return { part: null, why: null };
-  return SOLVE_PART_RE.test(s) ? { part: s, why: null } : { part: null, why: `--part は英小文字と数字 1〜12字（${s}）` };
-}
+/** 回の分け（比べの回 pair・本の回の続きなど・英小文字と数字 1〜12字）。空＝その晩の本の回。正本は ./full-record-solve（--plan の読み込みを増やさないため・2026-12-26 作業員W2 が移した） */
+export { SOLVE_PART_RE, solvePartOf }; // 上の import の名をそのまま出す（re-export だけでは下の parseSolveRun が読めない）
 const partTail = (part?: string | null) => (part ? `-${part}` : "");
 /** 問題の id（fr-YYMMDD-NNN・spec.json の q 番号とぶつからない＝exam-problems-file の注の fr- の頭） */
 export const solveProblemIdOf = (night: string, i: number) => `fr-${night.replace(/-/g, "").slice(2)}-${String(i + 1).padStart(3, "0")}`;

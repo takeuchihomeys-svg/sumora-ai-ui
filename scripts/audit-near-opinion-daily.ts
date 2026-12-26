@@ -113,7 +113,8 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   const bad = c.fired >= 5 && (c.opHit / c.fired < 0.7 || (c.noOpN >= 10 && c.brainHitFired / c.fired + 0.1 < c.brainHitNoOp / c.noOpN));
   // 2026-12-26 作業員W1（#1832 ①）: 届きの物差し（全体と段の組ごと・上と同じ番・同じ数え方）。--write の時 quality_daily へ
   {
-    const { data: ro, error: re } = await sb.from("rollout_overrides").select("switch_name, stage, updated_at").in("switch_name", [...NEAR_REACH_SWITCHES]);
+    // 2026-12-26 作業員W2（#1640 ③）: 振り分けの名 bucket_key も読む（列を名指ししない＝列の無い表でも落ちない）＝段の組を本番の stageOn と同じ鍵で分ける
+    const { data: ro, error: re } = await sb.from("rollout_overrides").select("*").in("switch_name", [...NEAR_REACH_SWITCHES]);
     if (re) console.log(`  段の組: 表を読めない（${re.message}）＝全体だけ`);
     const all = reachOf(reachTurns);
     const groups = re ? [] : nearReachByStage(reachTurns, (ro ?? []) as RolloutOverride[]);

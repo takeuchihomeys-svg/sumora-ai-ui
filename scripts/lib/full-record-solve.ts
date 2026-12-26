@@ -56,7 +56,69 @@ export const rowProviderOf = (r: { provider?: string | null } | null | undefined
 export const SOLVE_DIR = (root: string, provider: SolveProvider = "deepseek") => join(root, provider === "openai" ? "full-record-solve-openai" : "full-record-solve");
 export const SOLVES_FILE = (root: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), "solves.jsonl");
 export const SOLVE_SUMMARY_FILE = (root: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), "summary.json");
-export const solvePlanFileOf = (root: string, night: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), `plan-${night}.json`);
+/** 今夜の番の表（--plan --write の置き場）。part あり＝本の回の続き（plan-<晩>-<part>.json・2026-12-26 作業員W2）。part なし＝その晩の本の回（今まで通り） */
+export const solvePlanFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `plan-${night}${part ? `-${part}` : ""}.json`);
+
+// ─── 回の分け（本の回の続き・2026-12-26 作業員W2・統括役 12/26 23:00 の頼み・竹内さんの許し KB 07d4d82a）────────────────
+//   理解の書面: ①形＝同じ手（--plan → 作る → 積む → 行にする）の繰り返し（part ごと）。分かれ道ではない。
+//   ②前提＝本の回（run-<晩>.json）が先・続き（run-<晩>-<part>.json）は後。続きは本の回とほかの回の番を選ばない（同じ番を2回払わない）。
+//     同じ part の選び直しは同じ番を選ぶ（自分の表は数えない）。比べの回（pair・写した表）は今まで通り数える。読めない表は数えない。
+//   ③入れ物＝番の表の置き場は晩に1つ（plan-<晩>.json）で続きを表せない→ part 付きの名を先に足した。問題の id（fr-<晩>-NNN）は
+//     part ごとに 001 から振ると本の回とぶつかる→ 続きは同じ置き場の今夜のほかの表の一番大きい番号の後ろから振る（3桁 999 まで）。
+//   ④統括役の言葉「110番の計画のうち、今夜の34番とペアの10番を除いた残り（76番前後）。1本か2本の依頼にします」＝本の回の続きを part で積む。
+/** 回の分けの名（英小文字と数字 1〜12字）。空＝その晩の本の回。full-record-solve-night はこれを出し直す（--plan の読み込みを増やさないためここに置く） */
+export const SOLVE_PART_RE = /^[a-z0-9]{1,12}$/;
+export function solvePartOf(raw: string | null | undefined): { part: string | null; why: string | null } {
+  const s = String(raw ?? "").trim();
+  if (!s) return { part: null, why: null };
+  return SOLVE_PART_RE.test(s) ? { part: s, why: null } : { part: null, why: `--part は英小文字と数字 1〜12字（${s}）` };
+}
+/** 置き場の今夜の番の表（本の回と回の分け）。copied＝比べの回（別の送り先から写した表） */
+export type SolveTonightRun = { part: string | null; keys: string[]; ids: string[]; copied: boolean };
+/** 置き場の今夜の番の表を全部読む（run-<晩>.json・run-<晩>-<part>.json・ほかの晩とほかの名は読まない・読めない表は数えない） */
+export function readSolveTonightRuns(root: string, night: string, provider: SolveProvider = "deepseek"): SolveTonightRun[] {
+  const dir = SOLVE_DIR(root, provider);
+  if (!existsSync(dir)) return [];
+  const out: SolveTonightRun[] = [];
+  for (const f of readdirSync(dir).sort()) {
+    const m = /^run-(\d{4}-\d{2}-\d{2})(?:-([a-z0-9]{1,12}))?\.json$/.exec(f);
+    if (!m || m[1] !== night) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), "utf8")) as { items?: Array<{ key?: unknown; id?: unknown }>; copiedFrom?: unknown };
+      const items = Array.isArray(r.items) ? r.items : [];
+      out.push({ part: m[2] ?? null, keys: items.map((x) => x?.key).filter((k): k is string => typeof k === "string"), ids: items.map((x) => x?.id).filter((k): k is string => typeof k === "string"), copied: r.copiedFrom != null });
+    } catch { /* 読めない表は数えない */ }
+  }
+  return out;
+}
+/** 今夜の番として選ばない番の鍵: 本の回（part なし）は回の分けの表だけ（本の回の選び直しは同じ番を選ぶ＝今まで通り）・続き（part あり）は本の回の表とほかの part の表（自分は数えない） */
+export function solveTonightKeysOf(runs: ReadonlyArray<Pick<SolveTonightRun, "part" | "keys">>, part: string | null): string[] {
+  const keys = new Set<string>();
+  for (const r of runs) {
+    if (part == null ? r.part == null : r.part === part) continue;
+    for (const k of r.keys) keys.add(k);
+  }
+  return [...keys];
+}
+/** 続きの問題の id の始まり（同じ置き場の今夜のほかの表の id の一番大きい番号・自分の part は数えない・本の回は 0＝001 から今まで通り） */
+export function solveIdOffsetOf(runs: ReadonlyArray<Pick<SolveTonightRun, "part" | "ids">>, part: string | null): number {
+  if (part == null) return 0;
+  let max = 0;
+  for (const r of runs) {
+    if (r.part === part) continue;
+    for (const id of r.ids) { const m = /^fr-\d{6}-(\d{3})$/.exec(id); if (m) max = Math.max(max, Number(m[1])); }
+  }
+  return max;
+}
+/** 問題の id の3桁に収まるか（fr-<晩>-NNN・999 まで） */
+export const SOLVE_ID_MAX = 999;
+/** 同じ名の表が別の種類（写した比べの回／本の回の続き）で今夜もう在るなら断る理由（上書きしない）。在らない・同じ種類（作り直し）は null */
+export function solvePartClashOf(runs: ReadonlyArray<Pick<SolveTonightRun, "part" | "copied">>, part: string | null, copying: boolean): string | null {
+  if (!part) return null;
+  const same = runs.find((r) => r.part === part);
+  if (!same || same.copied === copying) return null;
+  return `--part=${part} の番の表はもう${same.copied ? "比べの回（写した表）" : "本の回の続き"}として在る＝別の名にする`;
+}
 export const FULL_RECORD_TURNS_FILE = (root: string) => join(root, "full-record", "turns.jsonl");
 export const FULL_RECORD_SUMMARY_FILE = (root: string) => join(root, "full-record", "summary.json");
 
