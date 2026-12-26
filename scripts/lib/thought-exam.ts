@@ -6,7 +6,10 @@
 //   ① 形: 順に行う手が3つ（渡す計画を作る → 試験の回の結果で採点する → 回×問の一手を予想の表に1行ずつ）。手の中の分かれ道は2つ:
 //      採点＝その考えを結んだ問題か（当たり／外れ）・結んでいない問題か（当てすぎ／害なし／off が無い）、予想の行＝on の回か off の回か（渡した考えを付けるか）。
 //      合流: 採点の数は takeuchi_thoughts の3つの列（hit_n・miss_n・outside_n）と last_scored_at、予想の行は takeuchi_predictions（どちらも回の名で結ぶ）
-//   ② 前提: 前＝考え⇔問題の結び（takeuchi_thought_problems の in_exam＝正本）・考えの表（退役していない物）・渡さない回（同じ問題の main の結果）。
+//   ② 前提: 前＝考え⇔問題の結び（takeuchi_thought_problems の in_exam＝正本）・考えの表（退役していない物）・渡さない回（off の回＝同じ問題の写し・同じ送り先・同じ回数を別に1本）。
+//      2026-12-27 01時台 W2（統括役に誤りを知らせた）: 係の前（main）は off にならない。係は brain-exam に必ず --baseline=main を付け（exam-conductor）、前の子の env は
+//      defaultEnvOf（exam-env-fp）で作るが、BRAIN_EXAM_ の名は指紋の外（FP_EXCLUDE_RE）＝前にも同じ考えが渡る・EXAM_BRAIN_PROVIDER は消える＝前は既定の送り先で解く。
+//      だから積む口は runner=cmd の on（回ごと）と off（全部の回の問題の和で1本）で、どちらも --baseline を付けない（offProblemsOf）
 //      後＝確か（5回以上・7割・当てすぎ0）の短い一覧（本番と試験に毎回渡す道は #1882 ③ の別の行）・朝の点検 st2_thoughts_scored／st2_misses_back。
 //      例外＝結んだ問題が足りない考え（5回に届かない印）・結んでいない問題の無い考え（当てすぎを見られない印）・失敗の回（数えない）・知らない考え（外す）・
 //      番の無い問題と竹内さん本人でない問題（予想の行を作らない）・人の当たり外れ（上書きしない）・同じ回の2度書き（台本が止める・--replace の時だけ）
@@ -15,6 +18,10 @@
 //      表の列は控えの合計で書く。予想の行は St2Prediction の target_kind を send まで広げる（DB の CHECK は send を既に持つ＝DDL なし）
 //   ④ 言い直し: 「試験の時だけ、問題に考えを1本ずつ渡して解かせ、渡さない回と比べて、考えごとに当たり・外れ・当てすぎを数える。5回以上で7割当たり・当てすぎ0の
 //      考えを確かな物として短い一覧に出す。回×問ごとのブレインの一手を竹内さんの一手と比べて予想の表に書く（書くのは --write の時だけ・人の採点は残す）」
+//   当てすぎ（統括役 12/27 01時台の③「当てすぎを見る問題は、その考えを当てた時に正解を崩したかだけを数えます。崩した＝害あり、変わらない・同じ数＝害なしです。
+//      当たりの数には混ぜず、害の数として別に出してください」）: harmCheckOf＝off と on の合った数を割合で比べる（回を組にしない）。
+//      採点（scorePairOf）は W1 の scoreThoughts の当たり・外れ（回ごと）をそのまま使い、結んでいない問題の 当てすぎ・害なし・off なし だけを問題ごとに数え直す
+//      （回を組にすると数が同じでも害が出る: off ○×○・on ×○○）。予想の行（examPredictionRows）は崩した時だけ はみ出し（rule:exam_harm）・崩していない時は当たり外れを付けない
 //
 // 台本: scripts/thought-exam.ts（--plan／--score／--predict）
 // 試験: scripts/lib/__tests__/thought-exam.test.ts
@@ -30,6 +37,8 @@ export const THOUGHT_EXAM_DEFAULT_REPS = 3;
 export const THOUGHT_EXAM_DEFAULT_HARM = 2;
 export const THOUGHT_EXAM_PREDICTED_BY_PREFIX = "exam:";
 export const THOUGHT_EXAM_VERDICT_BY = "rule:exam_path";
+/** on と off の回の env（どちらも同じ: OpenAI で解く・余りの網は使わない＝今夜の frs-oa の回と同じ形）。on だけ BRAIN_EXAM_INJECT_FILE を足す */
+export const THOUGHT_EXAM_RUN_ENV: ReadonlyArray<string> = ["EXAM_BRAIN_PROVIDER=openai", "EXAM_OPENAI_SPARE=off"];
 
 export type ThoughtRow = { id: string; kind: string; name: string; statement: string; when_yes?: string | null; when_no?: string | null; version?: number | null; status?: string | null };
 export type ThoughtPair = { problem: string; thought: string; side: "linked" | "harm" };
@@ -102,6 +111,11 @@ export function planThoughtRuns(o: {
   return { runs, perThought, skipped, links, reps, minShows };
 }
 
+/** off の回の問題＝全部の回の問題の和（考えを渡さない回は考えに依らない＝回ごとに作らず1本で足りる・問題の順） */
+export function offProblemsOf(plan: Pick<ThoughtPlan, "runs">): string[] {
+  return [...new Set(plan.runs.flatMap((r) => r.pairs.map((p) => p.problem)))].sort(byQ);
+}
+
 const KIND_JA: Record<string, string> = { axis: "軸", principle: "原則", order: "順番", emphasis: "重み", style: "書き方" };
 /** 渡す文（伏せた・長さを切った）。名簿の名前・個人の値・連絡先は maskOwnerText が伏せる */
 export function thoughtInjectText(t: ThoughtRow, names: ReadonlyArray<string>): string {
@@ -169,10 +183,47 @@ export function linksMapOf(links: Readonly<Record<string, ReadonlyArray<string>>
   return new Map(Object.entries(links).map(([p, ids]) => [p, new Set(ids)]));
 }
 
-/** on と off の回の結果と、計画の時の結びで考えごとに数える（W1 の scoreThoughts に渡すだけ） */
+/**
+ * 当てすぎを見る問題の害（統括役 12/27 ③）: 考えを渡した時に正解を崩したかだけ。off と on の合った数を割合で比べる（回を組にしない）。
+ *   崩した（on の割合が off より低い）＝true・変わらない／同じ数／上がった＝false・off か on が無い＝null（決めない）
+ */
+export type HarmCheck = { onOk: number; onN: number; offOk: number; offN: number; broke: boolean | null };
+export function harmCheckOf(onOk: number, onN: number, offOk: number, offN: number): HarmCheck {
+  if (!(onN > 0) || !(offN > 0)) return { onOk, onN, offOk, offN, broke: null };
+  return { onOk, onN, offOk, offN, broke: onOk * offN < offOk * onN };
+}
+
+/**
+ * on と off の回の結果と、計画の時の結びで考えごとに数える。当たり・外れ（結んだ問題）は W1 の scoreThoughts のまま（回ごと）。
+ *   結んでいない問題（当てすぎを見る）の 当てすぎ・害なし・off なし は問題ごとに harmCheckOf で数え直す（統括役 12/27 ③・当たりには混ぜない）
+ */
 export function scorePairOf(on: ReadonlyArray<ExamLine | null | undefined>, off: ReadonlyArray<ExamLine | null | undefined>, m: Pick<RunManifest, "give" | "links">): { scores: ThoughtScore[]; skippedOn: number; skippedOff: number } {
   const a = examRunRowsOf(on, m.give), b = examRunRowsOf(off, null);
-  return { scores: scoreThoughts(a.rows, b.rows, linksMapOf(m.links)), skippedOn: a.skipped, skippedOff: b.skipped };
+  const links = linksMapOf(m.links);
+  const scores = scoreThoughts(a.rows, b.rows, links);
+  const byId = new Map(scores.map((x) => [x.id, x]));
+  for (const x of scores) { x.harm = 0; x.neutral = 0; x.noOff = 0; }
+  const uniq = (rows: ReadonlyArray<ExamRunRow>, problem: string) => {
+    const seen = new Map<number, boolean>();
+    for (const r of rows) if (r.problemId === problem && !seen.has(r.rep ?? 1)) seen.set(r.rep ?? 1, !!r.pass);
+    return { n: seen.size, ok: [...seen.values()].filter(Boolean).length };
+  };
+  const done = new Set<string>();
+  for (const r of a.rows) {
+    for (const t of r.thoughts ?? []) {
+      const k = `${t}|${r.problemId}`;
+      if (done.has(k) || links.get(r.problemId)?.has(t)) continue;
+      done.add(k);
+      const x = byId.get(t);
+      if (!x) continue;
+      const o = uniq(a.rows.filter((y) => (y.thoughts ?? []).includes(t)), r.problemId), f = uniq(b.rows, r.problemId);
+      const h = harmCheckOf(o.ok, o.n, f.ok, f.n);
+      if (h.broke === null) x.noOff++;
+      else if (h.broke) x.harm++;
+      else x.neutral++;
+    }
+  }
+  return { scores, skippedOn: a.skipped, skippedOff: b.skipped };
 }
 
 export type ScoreLedgerEntry = { off: string; plan: string | null; run: number | null; at: string; scores: ThoughtScore[] };
@@ -211,19 +262,32 @@ export function thoughtColumnsToWrite(totals: ReadonlyArray<ThoughtScore>, known
 
 export type ExamProblemLite = { id: string; at?: string | null; conv?: string | null; watch?: number | string | null; accept?: ReadonlyArray<string> | null; writer?: string | null };
 export type PredictSkip = { noProblem: number; noTurn: number; notTakeuchi: number; errorOnly: number; unknownThought: number; dupTurn: number };
+/** 当てすぎを見る問題（on の回で結んでいない考えを渡した問題）の数＝当たりに混ぜずに別に出す（統括役 12/27 ③） */
+export type PredictHarm = { broke: number; fine: number; noOff: number };
+export const THOUGHT_EXAM_HARM_VERDICT_BY = "rule:exam_harm";
 const MISS_LAYER_OF_KIND: Record<string, St2MissLayer> = { axis: "axis", principle: "principle", order: "order", emphasis: "emphasis", style: "style" };
 const isoOrNull = (s: unknown): string | null => (typeof s === "string" && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null);
 
 /**
  * 1つの回の結果を、問題ごとに1行の予想に（target_kind send・made_before false・cost 0）。
  *   当たり＝道が合った回が多い（同じ数は外れ＝甘くしない）。外れの層は分かる時だけ: 材料の欠け（matGap）→ material／on で渡した考えが結んだ問題で本質も外れた → その考えの種類
+ *   on の回の当てすぎを見る問題（manifest.side が harm）は off の回（offLines）と道の合った数で比べ、崩した時だけ はみ出し（rule:exam_harm・その考えの種類と id）・
+ *   崩していない／off が無い時は当たり外れを付けない（verdict 空＝当たりの数に混ぜない）
  */
 export function examPredictionRows(o: {
   label: string; side: "on" | "off"; lines: ReadonlyArray<ExamLine | null | undefined>; problems: ReadonlyMap<string, ExamProblemLite>;
-  manifest?: Pick<RunManifest, "give" | "links" | "versions"> | null; thoughts: ReadonlyMap<string, Pick<ThoughtRow, "id" | "kind" | "version">>;
-  names: ReadonlyArray<string>; problemsVersion: string; nowIso: string;
-}): { rows: St2Prediction[]; skipped: PredictSkip } {
+  manifest?: Pick<RunManifest, "give" | "links" | "versions"> & Partial<Pick<RunManifest, "side">> | null; thoughts: ReadonlyMap<string, Pick<ThoughtRow, "id" | "kind" | "version">>;
+  names: ReadonlyArray<string>; problemsVersion: string; nowIso: string; offLines?: ReadonlyArray<ExamLine | null | undefined> | null;
+}): { rows: St2Prediction[]; skipped: PredictSkip; harm: PredictHarm } {
   const skipped: PredictSkip = { noProblem: 0, noTurn: 0, notTakeuchi: 0, errorOnly: 0, unknownThought: 0, dupTurn: 0 };
+  const harm: PredictHarm = { broke: 0, fine: 0, noOff: 0 };
+  const offBy = new Map<string, { n: number; ok: number }>();
+  for (const l of o.offLines ?? []) {
+    if (!okLine(l)) continue;
+    const id = String(l.id), x = offBy.get(id) ?? { n: 0, ok: 0 };
+    x.n++; if (l.path?.ok) x.ok++;
+    offBy.set(id, x);
+  }
   /** 同じ見張りの番から作った問題が2つあっても、一意の鍵（target_kind・target_ref・predicted_by）がぶつからないよう2つ目からは q:<問題 id> */
   const usedRefs = new Set<string>();
   const by = new Map<string, ExamLine[]>();
@@ -246,7 +310,6 @@ export function examPredictionRows(o: {
     if (!basis || !String(p.conv ?? "").trim()) { skipped.noTurn++; continue; }
     const ls = by.get(id)!;
     const hits = ls.filter((l) => !!l.path?.ok).length, misses = ls.length - hits;
-    const verdict: St2Verdict = hits > misses ? "当たり" : "外れ";
     const codes = new Map<string, number>();
     for (const l of ls) { const c = String(l.path?.code ?? "").trim() || "（一手なし）"; codes.set(c, (codes.get(c) ?? 0) + 1); }
     const predictedCode = [...codes.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
@@ -255,7 +318,16 @@ export function examPredictionRows(o: {
     const given = o.side === "on" ? o.manifest?.give?.[id] ?? null : null;
     let thoughtIds: string[] = [];
     if (given) { if (o.thoughts.has(given)) thoughtIds = [given]; else skipped.unknownThought++; }
+    // 当てすぎを見る問題（on・渡した考えと結んでいない）: 崩した時だけ はみ出し・ほかは当たり外れを付けない（当たりに混ぜない）
+    const harmSide = o.side === "on" && !!given && o.manifest?.side?.[id] === "harm";
+    const hc = harmSide ? harmCheckOf(hits, ls.length, offBy.get(id)?.ok ?? 0, offBy.get(id)?.n ?? 0) : null;
+    if (hc) { if (hc.broke === null) harm.noOff++; else if (hc.broke) harm.broke++; else harm.fine++; }
+    const verdict: St2Verdict | null = hc ? (hc.broke ? "はみ出し" : null) : hits > misses ? "当たり" : "外れ";
     let missLayer: St2MissLayer | null = null, missThought: string | null = null;
+    if (verdict === "はみ出し" && thoughtIds.length) {
+      const kind = o.thoughts.get(thoughtIds[0])?.kind ?? "";
+      if (MISS_LAYER_OF_KIND[kind]) { missLayer = MISS_LAYER_OF_KIND[kind]; missThought = thoughtIds[0]; }
+    }
     if (verdict === "外れ") {
       const essenceMiss = ls.filter((l) => l.essence && !l.essence.ok).length * 2 > ls.length;
       if (ls.some((l) => Number(l.matGap) > 0)) missLayer = "material";
@@ -275,13 +347,17 @@ export function examPredictionRows(o: {
       target_kind: "send", target_ref: ref,
       basis_at: basis, predicted_at: at, made_before: false,
       predicted: m(predictedCode), predicted_option: null, confidence: null,
-      elements: { problem: id, reps: ls.length, path_ok: hits, pass: ls.filter((l) => !!l.score?.pass).length, essence_ok: ls.filter((l) => !!l.essence?.ok).length, codes: Object.fromEntries(codes), side: o.side, thought_versions: versions },
+      elements: {
+        problem: id, reps: ls.length, path_ok: hits, pass: ls.filter((l) => !!l.score?.pass).length, essence_ok: ls.filter((l) => !!l.essence?.ok).length, codes: Object.fromEntries(codes), side: o.side, thought_versions: versions,
+        harm_check: hc ? { off_ok: hc.offOk, off_n: hc.offN, on_ok: hc.onOk, on_n: hc.onN, broke: hc.broke } : null,
+      },
       thought_ids: thoughtIds, predicted_by: `${THOUGHT_EXAM_PREDICTED_BY_PREFIX}${o.label}`, model: ls.map((l) => String(l.model ?? "").trim()).find(Boolean) ?? null, cost_usd: 0,
-      actual: gold ? m(gold) : null, resolved_at: at, verdict, miss_layer: missLayer, miss_thought_id: missThought,
-      verdict_by: THOUGHT_EXAM_VERDICT_BY, verdict_at: at, new_axis: null, note: `${o.side}・問題集 ${o.problemsVersion}`,
+      actual: gold ? m(gold) : null, resolved_at: verdict ? at : null, verdict, miss_layer: missLayer, miss_thought_id: missThought,
+      verdict_by: verdict ? (hc ? THOUGHT_EXAM_HARM_VERDICT_BY : THOUGHT_EXAM_VERDICT_BY) : null, verdict_at: verdict ? at : null, new_axis: null,
+      note: `${o.side}${hc ? `・当てすぎを見る（${hc.broke === null ? "off なし" : hc.broke ? "害あり" : "害なし"}）` : ""}・問題集 ${o.problemsVersion}`,
     });
   }
-  return { rows, skipped };
+  return { rows, skipped, harm };
 }
 
 export type ExistingPrediction = { target_ref: string; predicted_by: string; verdict: string | null; verdict_by: string | null; verdict_at: string | null; miss_layer: string | null; miss_thought_id: string | null; new_axis: string | null; note: string | null };

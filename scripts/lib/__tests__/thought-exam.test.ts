@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  examPredictionRows, examRunRowsOf, injectFileOf, keepHumanVerdicts, manifestOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtInjectText,
-  totalScoresOf, withPairScores, THOUGHT_EXAM_PREDICTED_BY_PREFIX, type ExamLine, type ExamProblemLite, type ThoughtPlan, type ThoughtRow,
+  examPredictionRows, examRunRowsOf, harmCheckOf, injectFileOf, keepHumanVerdicts, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtInjectText,
+  totalScoresOf, withPairScores, THOUGHT_EXAM_HARM_VERDICT_BY, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_RUN_ENV, type ExamLine, type ExamProblemLite, type ThoughtPlan, type ThoughtRow,
 } from "../thought-exam";
 
 let pass = 0, fail = 0;
@@ -43,6 +43,16 @@ console.log("① 渡す計画（1つの回に1つの問題は考え1本・結ん
   t("結んでいない問題が無い考えは印（当てすぎを見られない）", p4.skipped.noHarmPool === 1 && p4.perThought["ax:estimate_first"].harm === 0);
   const p5 = planThoughtRuns({ problems: PROBLEMS, links: new Map(), thoughts: TH });
   t("悪い入力: 結びが空なら回は0", p5.runs.length === 0 && Object.keys(p5.perThought).length === 0);
+  // off の回（渡さない）は考えに依らない＝全部の回の問題の和で1本（係の前（main）は off にならない・2026-12-27 統括役へ訂正）
+  const offIds = offProblemsOf(p);
+  const all = new Set(p.runs.flatMap((r) => r.pairs.map((x) => x.problem)));
+  t("off の問題＝全部の回の問題の和（重ねない・問題の順）", offIds.length === all.size && offIds.every((q) => all.has(q)) && offIds.join(",") === [...offIds].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join(","), offIds);
+  const two = offProblemsOf({ runs: [
+    { n: 1, pairs: [{ problem: "q010", thought: "ax:estimate_first", side: "harm" }, { problem: "q002", thought: "ax:estimate_first", side: "linked" }] },
+    { n: 2, pairs: [{ problem: "q002", thought: "pr:viewing_invite", side: "linked" }] },
+  ] });
+  t("2つの回に入る問題も off では1つ・問題の番号の順（q2 が q10 より先）", two.join(",") === "q002,q010", two);
+  t("悪い入力: 回が無ければ off も空", offProblemsOf(p5).length === 0);
 }
 
 console.log("① 渡す文と控え（試験の時だけ・問題 id ごと・名前は伏せる）");
@@ -74,6 +84,18 @@ console.log("② 採点（scoreThoughts に渡す行・控えの置き換え・�
   const off = [L("q001", 1, false), L("q001", 2, true), L("q001", 3, true), L("q004", 1, true)];
   const s = scorePairOf(on, off, man).scores.find((x) => x.id === "ax:estimate_first")!;
   t("結んだ問題: 当たり2・外れ1・直った1／結んでいない問題: off 合格で on 不合格＝当てすぎ1", s.hit === 2 && s.miss === 1 && s.gain === 1 && s.harm === 1 && s.shown === 4, s);
+  // 当てすぎ（統括役 12/27 ③「崩した＝害あり、変わらない・同じ数＝害なし」・当たりに混ぜない）: 回を組にせず数で比べる
+  const hs = (onP: boolean[], offP: boolean[]) => scorePairOf(onP.map((x, i) => L("q004", i + 1, x)), offP.map((x, i) => L("q004", i + 1, x)), { give: { q004: "ax:estimate_first" }, links: { q001: ["ax:estimate_first"] } }).scores[0];
+  const same = hs([false, true, true], [true, false, true]);
+  t("同じ数なら害なし（回を組にすると 1回目で当てすぎに見える組）", same.harm === 0 && same.neutral === 1 && same.hit === 0 && same.miss === 0, same);
+  const broke = hs([false, false, true], [true, true, true]);
+  t("on の合格が off より少ない＝崩した＝当てすぎ（問題ごとに1つ・回の数ではない）・当たりに混ぜない", broke.harm === 1 && broke.neutral === 0 && broke.hit === 0 && broke.miss === 0, broke);
+  const up = hs([true, true, true], [false, false, true]);
+  t("on の方が多い＝害なし（当たりには数えない）", up.harm === 0 && up.neutral === 1 && up.hit === 0 && up.gain === 0, up);
+  const noOff = scorePairOf([L("q004", 1, false)], [L("q001", 1, true)], { give: { q004: "ax:estimate_first" }, links: {} }).scores[0];
+  t("off にその問題が無い＝決めない（当てすぎにも害なしにもしない）", noOff.noOff === 1 && noOff.harm === 0 && noOff.neutral === 0, noOff);
+  t("harmCheckOf: 割合で比べる（回の数が違っても）・同じ割合は崩していない・無い時は決めない",
+    harmCheckOf(1, 2, 2, 3).broke === true && harmCheckOf(2, 3, 1, 2).broke === false && harmCheckOf(1, 2, 2, 4).broke === false && harmCheckOf(0, 0, 1, 1).broke === null && harmCheckOf(1, 1, 0, 0).broke === null);
   const e = (hit: number, miss: number, harm: number) => ({ off: "main", plan: "thx", run: 1, at: "2026-12-27T00:00:00Z", scores: [{ id: "ax:estimate_first", shown: hit + miss + harm, hit, miss, harm, neutral: 0, gain: 0, noOff: 0 }] });
   let led = withPairScores(null, "thx-r1", e(3, 1, 0));
   led = withPairScores(led, "thx-r1", e(3, 1, 0));
@@ -97,6 +119,9 @@ console.log("④ 予想の行（回×問・target_kind send・made_before false�
     ["q004", { id: "q004", at: "2026-11-04T03:00:00Z", conv: "c4", accept: ["返信"], writer: "employee" }],
     ["q005", { id: "q005", at: "2026-11-05T03:00:00Z", conv: "c5", watch: 19254, accept: ["返信"] }],
     ["q006", { id: "q006", at: "2026-11-06T03:00:00Z", conv: "c6", accept: ["返信"] }],
+    ["q010", { id: "q010", at: "2026-11-10T03:00:00Z", conv: "c10", accept: ["返信"] }],
+    ["q011", { id: "q011", at: "2026-11-11T03:00:00Z", conv: "c11", accept: ["返信"] }],
+    ["q012", { id: "q012", at: "2026-11-12T03:00:00Z", conv: "c12", accept: ["返信"] }],
   ]);
   const thoughts = new Map(TH.map((x) => [x.id, x]));
   const lines: ExamLine[] = [
@@ -107,8 +132,11 @@ console.log("④ 予想の行（回×問・target_kind send・made_before false�
     L("q006", 1, false), L("q006", 2, false),
     { id: "q007", rep: 1, error: "失敗" }, L("q009", 1, true),
   ];
-  const man = { give: { q001: "ax:estimate_first", q002: "ax:gone_one", q006: "pr:viewing_invite" }, links: { q001: ["ax:estimate_first"], q006: ["pr:viewing_invite"] }, versions: { "ax:estimate_first": 2 } };
-  const r = examPredictionRows({ label: "thx-r1", side: "on", lines, problems: P, manifest: man, thoughts, names: ["山田"], problemsVersion: "abc123", nowIso: "2026-12-27T02:00:00.000Z" });
+  const man = {
+    give: { q001: "ax:estimate_first", q002: "ax:gone_one", q006: "pr:viewing_invite" }, side: { q001: "linked", q002: "linked", q006: "linked" } as Record<string, "linked" | "harm">,
+    links: { q001: ["ax:estimate_first"], q006: ["pr:viewing_invite"] }, versions: { "ax:estimate_first": 2 },
+  };
+  const r = examPredictionRows({ label: "thx-r1", side: "on", lines, problems: P, manifest: man, thoughts, names: ["山田"], problemsVersion: "abc123", nowIso: "2026-12-27T02:00:00.000Z", offLines: [] });
   const by = (q: string) => r.rows.find((x) => (x.elements as { problem?: string } | null)?.problem === q);
   t("見張りの番があれば turn:<id>・無ければ q:<問題 id>", by("q001")?.target_ref === "turn:19254" && by("q002")?.target_ref === "q:q002", r.rows.map((x) => x.target_ref));
   t("同じ見張りの番の2つ目は q:<問題 id>（一意の鍵がぶつからない）", by("q005")?.target_ref === "q:q005" && r.skipped.dupTurn === 1);
@@ -123,6 +151,25 @@ console.log("④ 予想の行（回×問・target_kind send・made_before false�
   t("全部の行に同じ列（束の upsert は列の和で書く）", keys.size === 1);
   const off = examPredictionRows({ label: "main-x", side: "off", lines, problems: P, manifest: man, thoughts, names: [], problemsVersion: "abc123", nowIso: "2026-12-27T02:00:00.000Z" });
   t("off の回は考えを付けない・外れた考えも付けない", off.rows.every((y) => y.thought_ids.length === 0 && y.miss_thought_id === null && y.note?.startsWith("off")));
+  // 当てすぎを見る問題（統括役 12/27 ③）: off と道の合った数で比べ、崩した時だけ はみ出し・崩していない／off なしは当たり外れを付けない（当たりに混ぜない）
+  const manH = {
+    give: { q001: "ax:estimate_first", q010: "ax:estimate_first", q011: "pr:viewing_invite", q012: "pr:viewing_invite" },
+    side: { q001: "linked", q010: "harm", q011: "harm", q012: "harm" } as Record<string, "linked" | "harm">,
+    links: { q001: ["ax:estimate_first"] }, versions: { "ax:estimate_first": 2, "pr:viewing_invite": 1 },
+  };
+  const onH: ExamLine[] = [L("q001", 1, true), L("q010", 1, false), L("q010", 2, false), L("q010", 3, true), L("q011", 1, true), L("q011", 2, false), L("q012", 1, false)];
+  const offH: ExamLine[] = [L("q001", 1, false), L("q010", 1, true), L("q010", 2, true), L("q010", 3, true), L("q011", 1, false), L("q011", 2, true), { id: "q012", rep: 1, error: "失敗" }];
+  const h = examPredictionRows({ label: "thx-r2", side: "on", lines: onH, problems: P, manifest: manH, thoughts, names: [], problemsVersion: "abc123", nowIso: "2026-12-27T02:00:00.000Z", offLines: offH });
+  const hb = (q: string) => h.rows.find((x) => (x.elements as { problem?: string } | null)?.problem === q)!;
+  t("崩した（off 3/3→on 1/3）＝はみ出し・rule:exam_harm・その考えの種類と id", hb("q010").verdict === "はみ出し" && hb("q010").verdict_by === THOUGHT_EXAM_HARM_VERDICT_BY && hb("q010").miss_layer === "axis" && hb("q010").miss_thought_id === "ax:estimate_first" && (hb("q010").note ?? "").includes("害あり"), hb("q010"));
+  t("同じ数（off 1/2・on 1/2）＝害なし＝当たり外れを付けない（verdict・verdict_by・resolved_at が空）", hb("q011").verdict === null && hb("q011").verdict_by === null && hb("q011").resolved_at === null && hb("q011").verdict_at === null && (hb("q011").note ?? "").includes("害なし"), hb("q011"));
+  t("off がその問題で失敗だけ＝決めない（当たり外れを付けない・off なし）", hb("q012").verdict === null && (hb("q012").note ?? "").includes("off なし"), hb("q012"));
+  t("結んだ問題は今まで通り 当たり／外れ（off と比べない）", hb("q001").verdict === "当たり" && hb("q001").verdict_by === "rule:exam_path" && (hb("q001").elements as { harm_check?: unknown }).harm_check === null);
+  t("当てすぎの数は別に出す（崩した 1・害なし 1・off なし 1）", h.harm.broke === 1 && h.harm.fine === 1 && h.harm.noOff === 1, h.harm);
+  t("当てすぎの行は害の数を elements に持つ", JSON.stringify((hb("q010").elements as { harm_check?: unknown }).harm_check) === JSON.stringify({ off_ok: 3, off_n: 3, on_ok: 1, on_n: 3, broke: true }));
+  t("当てすぎの行も同じ列（束の upsert）", new Set(h.rows.map((y) => JSON.stringify(Object.keys(y).sort()))).size === 1);
+  const hOff = examPredictionRows({ label: "thx-off", side: "off", lines: offH, problems: P, manifest: manH, thoughts, names: [], problemsVersion: "abc123", nowIso: "2026-12-27T02:00:00.000Z" });
+  t("off の回は当てすぎを見ない（全部 当たり／外れ・害の数 0）", hOff.rows.every((y) => y.verdict === "当たり" || y.verdict === "外れ") && hOff.harm.broke + hOff.harm.fine + hOff.harm.noOff === 0);
   const kept = keepHumanVerdicts(r.rows, [
     { target_ref: "turn:19254", predicted_by: "exam:thx-r1", verdict: "外れ", verdict_by: "統括役", verdict_at: "2026-12-27T03:00:00Z", miss_layer: "axis", miss_thought_id: "ax:estimate_first", new_axis: null, note: "人が見た" },
     { target_ref: "q:q002", predicted_by: "exam:thx-r1", verdict: "当たり", verdict_by: "rule:exam_path", verdict_at: null, miss_layer: null, miss_thought_id: null, new_axis: "新しい軸", note: null },
@@ -143,6 +190,13 @@ console.log("台本の形（書くのは --write だけ・2度書きを止める
   t("読みは頁で（.limit を使わない）", !/\.limit\(/.test(s) && (s.match(/\.range\(a, b\)/g) ?? []).length >= 3);
   t("お客様の番の考えだけ・退役した考えは読まない", s.includes('.neq("status", "retired").not("scenes", "cs", ST2_NOT_WORK_CS)'));
   t("LLM を呼ばない（試験の回は係が流す）", !/llm-test-harness|callLLM|fetch\(/.test(s));
+  // 2026-12-27 01時台（統括役へ訂正）: 係の前（main）は off にならない＝積む口は runner=cmd の off と on・どちらも --baseline なし・同じ写しの問題
+  const add = s.slice(s.indexOf("const addLine"), s.indexOf("\n", s.indexOf("--cmd=\"scripts/brain-exam.ts")));
+  t("積む口は runner=cmd・brain-exam に --baseline を付けない・係の前の比べ（--switch）に頼らない", add.includes("--runner=cmd") && add.includes('--cmd="scripts/brain-exam.ts --label=${label} --problems=') && !add.includes("--baseline") && !s.includes("--switch=BRAIN_EXAM_INJECT_FILE"), add.slice(0, 300));
+  t("off は全部の回の問題の和で1本・on は回ごと（考えの文は on だけ）", s.includes("addLine(offLabel, offIds, [])") && s.includes("[`BRAIN_EXAM_INJECT_FILE=${injF") && THOUGHT_EXAM_RUN_ENV.includes("EXAM_BRAIN_PROVIDER=openai") && !THOUGHT_EXAM_RUN_ENV.some((x) => x.startsWith("BRAIN_EXAM_INJECT_FILE")));
+  t("on と off と予想の行は同じ問題の写しを読む（--problems=<計画の置き場の problems.json>）", s.includes('const snapF = join(dir, "problems.json")') && (s.match(/--problems=\$\{q\(snapF\)\}/g) ?? []).length >= 2);
+  t("門の外の問題は計画に入れない（brain-exam が回す前に外す物と同じ）", s.includes("readGateExcluded(process.cwd())") && s.includes("!gate.has(id)"));
+  t("悪い入力: on の予想の行は off の回の名が無ければ止める・on と off が同じ回も止める", s.includes("--side=on は --off=<渡さない回の名> が要る") && s.includes('if (side === "on" && offLabel === label) fail('));
   const rec = src("app/lib/second-takeuchi-records.ts");
   t("St2Prediction の target_kind を send まで広げた（owner_question は今まで通り）", /target_kind: "owner_question" \| "send";/.test(rec) && rec.includes('target_kind: "owner_question", target_ref: `oq:${q.id}`'));
   const ddl = src("app/api/migrate-schema/route.ts");
