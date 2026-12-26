@@ -575,7 +575,9 @@ function installWrapped(g: { fetch: FetchLike & Record<PropertyKey, unknown> }, 
 //   llm-alt-provider は Anthropic 宛てを横取りして DeepSeek の URL を叩くので、
 //   切り替わった呼び出しは1行も残らなかった（費用も質も後から追えない＝静かに壊れる）。
 //   記録の仕組みを2か所に分けないため、書き込みの口はここに置き、alt-provider から呼ぶ。
-type AltRecorder = { insert: (row: LlmUsageRow) => Promise<void>; keepAlive: (p: Promise<unknown>) => void; route: () => string | null; env: string | null };
+// 2026-12-27 作業員W2（台帳 #600・統括役 12/27「DB に書けた時は手元に足さない／書けなかった時は手元に足す」）: insertChecked＝同じ書き方で書けたか（true）を返す口。
+//   今までの insert はそれを呼ぶだけ（書く行・警告・例外の伝わり方は今まで通り）
+type AltRecorder = { insert: (row: LlmUsageRow) => Promise<void>; insertChecked: (row: LlmUsageRow) => Promise<boolean>; keepAlive: (p: Promise<unknown>) => void; route: () => string | null; env: string | null };
 let altRecorder: AltRecorder | null = null;
 
 function lazyAltRecorder(): AltRecorder | null {
@@ -583,12 +585,15 @@ function lazyAltRecorder(): AltRecorder | null {
   const key = serverSupabaseKey();
   if (process.env.LLM_USAGE_RECORD === "off" || !url || !key) return null;
   let warned = false;
+  const insertChecked = async (row: LlmUsageRow): Promise<boolean> => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const { error } = await createClient(url, key, { auth: { persistSession: false } }).from("llm_usage_logs").insert(row);
+    if (error && !warned) { warned = true; console.warn("[llm-usage-recorder] insert failed (lazy):", error.message); }
+    return !error;
+  };
   return {
-    insert: async (row: LlmUsageRow) => {
-      const { createClient } = await import("@supabase/supabase-js");
-      const { error } = await createClient(url, key, { auth: { persistSession: false } }).from("llm_usage_logs").insert(row);
-      if (error && !warned) { warned = true; console.warn("[llm-usage-recorder] insert failed (lazy):", error.message); }
-    },
+    insert: async (row: LlmUsageRow) => { await insertChecked(row); },
+    insertChecked,
     keepAlive: (p: Promise<unknown>) => { trackPending(p); import("@vercel/functions").then((m) => m.waitUntil(p)).catch(() => { /* Vercel 以外 */ }); },
     route: () => scriptRouteLabel(),
     // 2026-09-26 テスト用の切り替え（llm-test-mode）が効いている時だけ "local:deepseek-all"。本番は VERCEL_ENV のまま
@@ -609,6 +614,9 @@ export type AltUsageInput = {
   sysKeyFull: string | null;
   maxTokens: number | null;
   stream?: boolean;
+  /** 1回の呼び出しの印（llm_usage_logs.request_id・無ければ null＝今まで通り）。2026-12-27 #600: 試験の判定は "ds:<DeepSeek の答えの id>" を入れ、手元の記録の reqId と1対1で突き合わせる。
+   *  ※ request_id はもう Claude だけではない（DeepSeek の行にも "ds:…" が入る）。読む時は先に model で絞る（統括役 12/27 5時台） */
+  requestId?: string | null;
 };
 
 // ── 2026-11-23 作業員N2（統括役の決め・台帳 #601）: vision-alt-provider.callDeepSeek の中の記録（既定 on・止める DEEPSEEK_AUTO_USAGE=off）──
@@ -663,31 +671,38 @@ export function recordAltUsage(input: AltUsageInput): void {
   cancelPendingAutoUsage(input.usage);
   writeAltUsage(input);
 }
+/**
+ * 2026-12-27 作業員W2（台帳 #600・統括役 12/27 の①②）: recordAltUsage と同じ1行を書き、書けたかを返す（台本で「DB に書けた時だけ手元に足さない」ため）。
+ *   false＝記録の口が無い（LLM_USAGE_RECORD=off・DB の鍵なし）／DB が断った／例外／timeoutMs の内に返らない。
+ *   待ちが切れた後に DB に入った回は、呼ぶ側が手元にも足すので、読む所が requestId（request_id）で1対1に外す
+ */
+export async function recordAltUsageChecked(input: AltUsageInput, timeoutMs = 5000): Promise<boolean> {
+  cancelPendingAutoUsage(input.usage);
+  const r = altRecorder ?? (altRecorder = lazyAltRecorder());
+  if (!r) return false;
+  let p: Promise<boolean>;
+  try { p = r.insertChecked(altUsageRow(r, input)).catch(() => false); } catch { return false; }
+  try { r.keepAlive(p); } catch { /* 待ちの登録の失敗で止めない */ }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(1, timeoutMs)); });
+  try { return await Promise.race([p, timedOut]); } finally { if (timer) clearTimeout(timer); }
+}
 
-function writeAltUsage(input: {
-  model: string;
-  action: string | null;
-  conversationId: string | null;
-  /** Anthropic の形に変換済みの usage */
-  usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number };
-  status: number;
-  errorType: string | null;
-  durationMs: number;
-  /** 元の Anthropic リクエストの system 先頭（どの経路かを後から読むため） */
-  sysHead: string | null;
-  sysKeyFull: string | null;
-  maxTokens: number | null;
-  /** 1文字ずつの形（DeepSeek の streaming）か。2026-09-23 から記録（旧は常に false） */
-  stream?: boolean;
-}): void {
+function writeAltUsage(input: AltUsageInput): void {
   // 2026-09-24: 開発サーバの HMR で llm-alt-provider が包み直した時（willRouteAlt）は、この module が instrumentation の物と別になり
   //   altRecorder が null のまま＝DeepSeek に回った呼び出しが1行も残らなかった（テストで model を確かめられない）→ その場で書き込みの口を作る
   const r = altRecorder ?? (altRecorder = lazyAltRecorder());
   if (!r) return;
+  const row = altUsageRow(r, input);
+  try { r.keepAlive(r.insert(row).catch(() => {})); } catch { /* 記録の失敗で本来の応答を止めない */ }
+}
+/** 別クラウドの1回 → llm_usage_logs の1行（writeAltUsage と recordAltUsageChecked で同じ行を作る）。
+ *  input.usage は Anthropic の形に変換済み・sysHead は元の system の先頭（どの経路かを後から読むため）・stream は 2026-09-23 から記録（旧は常に false） */
+function altUsageRow(r: AltRecorder, input: AltUsageInput): LlmUsageRow {
   // 2026-09-25: 呼んだ場面ごとの action の読み替え（llm-action-scope.ts の runWithActionRename。器は globalThis に置き、ここでは node の部品を import しない）
   const scope = (globalThis as { __sumoraLlmActionScope?: { getStore(): { rename?: Record<string, string> } | undefined } }).__sumoraLlmActionScope?.getStore();
   const action = input.action && scope?.rename?.[input.action] ? scope.rename[input.action] : input.action;
-  const row: LlmUsageRow = {
+  return {
     route: r.route(), model: input.model, status: input.status, error_type: input.errorType,
     stream: input.stream ?? false, stop_reason: null,
     input_uncached: num(input.usage.input_tokens), cache_read: num(input.usage.cache_read_input_tokens),
@@ -696,10 +711,9 @@ function writeAltUsage(input: {
     max_tokens: input.maxTokens, thinking_mode: null, cache_breakpoints: 0,
     sys_key: input.sysHead ? shortHash(input.sysHead.slice(0, 400)) : null,
     sys_head: input.sysHead ? input.sysHead.slice(0, 200) : null,
-    duration_ms: Math.max(0, Math.round(input.durationMs)), request_id: null, env: r.env,
+    duration_ms: Math.max(0, Math.round(input.durationMs)), request_id: input.requestId ?? null, env: r.env,
     action, conversation_id: input.conversationId, sys_key_full: input.sysKeyFull,
   };
-  try { r.keepAlive(r.insert(row).catch(() => {})); } catch { /* 記録の失敗で本来の応答を止めない */ }
 }
 
 /** 記録の書き込み口を作る（記録を止めている時は null） */
@@ -727,11 +741,15 @@ async function buildRecorderDeps(): Promise<AltRecorder | null> {
       return error ? null : (count ?? 0);
     };
   }
+  // 2026-12-27 作業員W2（#600）: 書けたかを返す口（insertChecked）。今までの insert はそれを呼ぶだけ
+  const insertChecked = async (row: LlmUsageRow): Promise<boolean> => {
+    const { error } = await db.from("llm_usage_logs").insert(row);
+    if (error && !warned) { warned = true; console.warn("[llm-usage-recorder] insert failed:", error.message); }
+    return !error;
+  };
   return {
-    insert: async (row: LlmUsageRow) => {
-      const { error } = await db.from("llm_usage_logs").insert(row);
-      if (error && !warned) { warned = true; console.warn("[llm-usage-recorder] insert failed:", error.message); }
-    },
+    insert: async (row: LlmUsageRow) => { await insertChecked(row); },
+    insertChecked,
     keepAlive: (p: Promise<unknown>) => { trackPending(p); try { waitUntil(p); } catch { /* Vercel 以外 */ } },
     // 2026-10-01: スクリプト（共通の入口）の行は route に "script:<名前>"（開発サーバ・本番は今までどおり Next の route／null）
     route: () => workStore?.getStore()?.route ?? scriptRouteLabel(),

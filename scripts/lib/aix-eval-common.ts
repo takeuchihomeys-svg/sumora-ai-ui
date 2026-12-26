@@ -3,6 +3,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { piiValueSignal } from "../../app/lib/test-pii-guard";
 import { maskExamText } from "./brain-exam-mask";
+import { aixEvalActionOf, deepseekUsageInput, scriptNameOf } from "./script-usage-record";
 export const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 export async function situationText(conversationId: string, asOf: string, convStatus: string | null, turnText: string): Promise<string> {
   try {
@@ -45,6 +46,32 @@ export async function situationText(conversationId: string, asOf: string, convSt
 }
 
 export const cost = { usd: 0, calls: 0, fail: 0, hit: 0, miss: 0 };
+
+// ── 2026-12-27 作業員W2（台帳 #600・柱1 の費用の記録の穴・統括役 12/27 3時台）──────────────────────────
+//   旧はこの関数の DeepSeek（直の fetch）が cost に足すだけで llm_usage_logs に1行も残らなかった。
+//   12/26 夜の now-button-label 493回 $0.2303 は、包みの終わり（setupLlmTest の finish）・test-llm-usage・晩の関所
+//   （exam-conductor の nightActualUsdCached＝route が script: の行）のどれにも 0行で、試験の費用の上限の数え漏れになっていた。
+//   → 本当に呼んで答えが返った回だけ、今ある記録の口（llm-usage-recorder.recordAltUsage・新しい列なし）で1行残す。
+//     伏せで止めた・失敗・録った答えの再生（x-llm-cassette: replay）は書かない（試験の判定 brain-exam の exam_judge と同じ形）。
+//   名札（action）は aix_eval:<台本の名前>。route は入口（setupLlmTest）の script:<名前>。入口を通らない台本
+//     （audit-intent-nets・nightly-learning）は、ここで script:<台本の名前> を置く（置いてあれば変えない）。
+//   止めるのは今ある LLM_USAGE_RECORD=off（記録の口が全部止まる）だけ。この関数のためのスイッチは足さない。
+//   形と名札の決まりは scripts/lib/script-usage-record.ts（純関数・試験 scripts/lib/__tests__/script-usage-record.test.ts）
+// 入口（setupLlmTest）の route と同じ置き場（llm-usage-recorder の SCRIPT_ROUTE_SLOT・globalThis の Symbol.for）
+const SCRIPT_ROUTE_SLOT = Symbol.for("sumora.llmScriptRoute");
+async function recordAixEvalUsage(input: ReturnType<typeof deepseekUsageInput>): Promise<void> {
+  if (!input) return;
+  try {
+    const rec = await import("../../app/lib/llm-usage-recorder");
+    if (!(globalThis as unknown as Record<symbol, string | undefined>)[SCRIPT_ROUTE_SLOT]) rec.setScriptRouteLabel(`script:${scriptNameOf(process.argv[1])}`);
+    rec.recordAltUsage(input);
+  } catch { /* 記録の失敗で本来の呼び出しを止めない */ }
+}
+/** 入口を通らない台本の終わりに: 記録の書き込みを待つ（最大 timeoutMs） */
+export async function flushAixEvalUsage(timeoutMs = 8000): Promise<void> {
+  try { await (await import("../../app/lib/llm-usage-recorder")).flushLlmUsage(timeoutMs); } catch { /* 待てなくても止めない */ }
+}
+
 export async function deepseekJson(sys: string, user: string, maxTokens = 600): Promise<Record<string, unknown> | null> {
   const key = process.env.DEEPSEEK_API_KEY ?? process.env.LLM_ALT_DEEPSEEK_KEY;
   if (!key) throw new Error("DEEPSEEK_API_KEY が無い");
@@ -54,6 +81,7 @@ export async function deepseekJson(sys: string, user: string, maxTokens = 600): 
   const model = process.env.DEEPSEEK_MODEL ?? DEEPSEEK_DEFAULT_MODEL;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const t0 = Date.now();
       const res = await fetch(DEEPSEEK_ENDPOINT, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
         body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], temperature: 0, max_tokens: maxTokens, response_format: { type: "json_object" }, thinking: { type: "disabled" } }),
@@ -64,6 +92,7 @@ export async function deepseekJson(sys: string, user: string, maxTokens = 600): 
       const pr = altPriceOf(model);
       if (pr && j.usage) cost.usd += (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1);
       cost.calls++; cost.hit += j.usage?.prompt_cache_hit_tokens ?? 0; cost.miss += j.usage?.prompt_cache_miss_tokens ?? 0;
+      await recordAixEvalUsage(deepseekUsageInput({ model, action: aixEvalActionOf(process.argv[1]), status: res.status, replay: res.headers.get("x-llm-cassette") === "replay", usage: j.usage, durationMs: Date.now() - t0, sys, maxTokens }));
       return JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>;
     } catch (e) { if (attempt === 1) { cost.fail++; console.warn(`  失敗: ${e instanceof Error ? e.message : e}`); } }
   }
