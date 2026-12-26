@@ -109,7 +109,11 @@ const aixIndex: StrategyAixIndex = {
     const spec = JSON.parse(readFileSync(specPath, "utf8")) as { type?: string }[];
     for (const ty of STRATEGY_GUARD_EXAM_TYPES) t(`守りの型「${ty}」が spec にある`, spec.some((p) => p.type === ty));
   }
-  t("作ったまま off は 12/25 の30件と 12/26 の #1764（バックデータの表）を全部、割り当てか外すにした", STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 31);
+  // 2026-12-26 作業員W2: 12/25 の30件＋12/26 の #1764（バックデータの表）＋#745（逆算の計画の土台）−built_off でなくなった外す2件（#1400 on・#1587 done）＝30
+  t("作ったまま off は 12/25 の30件・12/26 の #1764 と #745 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587 は外すの表から消した）",
+    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 30 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587));
+  { const b745 = STRATEGY_BUILT_OFF.find((b) => b.id === 745), b873 = STRATEGY_BUILT_OFF.find((b) => b.id === 873);
+    t("#745 は書き手への1行のスイッチ（材料の APPLY_ROUTE_BACKPLAN は #873 の行だけ＝同じスイッチを2行に書かない）", b745?.sw === "BACKPLAN_TO_WRITER" && b873?.sw === "APPLY_ROUTE_BACKPLAN" && STRATEGY_BUILT_OFF.filter((b) => b.sw === "APPLY_ROUTE_BACKPLAN").length === 1); }
   t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^EXAM_|^REPLY_MATCH/.test(e.sw)));
   const rows: BuiltOffRow[] = [
     { id: 617, stage: "built_off", switch_name: "APPLY_ROUTE_NEXT_BY_TURN", area: "ブレイン", title: "地図の次の一手" },

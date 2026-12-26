@@ -593,6 +593,12 @@ export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: read
   { id: 330, sw: "PICKUP_FOCUS_ONE", leaves: ["pc_send"], role: "言い方: 一番のこだわり1つのピックアップ（竹内さんの形）" },
   { id: 439, sw: "INFO_FILL_MAP", leaves: ["rh_hearing", "cr_promise"], role: "今の駅で足りない情報＝聞く・確かめる葉の入口" },
   { id: 617, sw: "APPLY_ROUTE_NEXT_BY_TURN", leaves: ["ec_answer", "va_wait_day", "aw_answer"], role: "番の型・内覧の日で一手を選び直す＝葉の入る合図と駅で選ぶ（畳む）" },
+  // 2026-12-26 作業員W2（#745 を built_off にした・統括役 12/26 09:3x「sw は #745 のスイッチ・葉と役目はあなたの判断で」）: 台帳の switch_name は空。
+  //   材料のスイッチ APPLY_ROUTE_BACKPLAN は #873 の行（下の join_apply）が持つ＝同じスイッチを2行に書かない。#745 だけが持つスイッチは書き手への1行 BACKPLAN_TO_WRITER
+  //   （11/26 の #745 の直し・次の石 BACKPLAN_NEXT_STONE も #745・どちらも台帳の行が無い）。葉は #745 で増えた3つの働きの先:
+  //   入居の期限からの申込の幅と間に合い方の札（余裕＝早すぎる）→ 入居時期が先の葉 kr_time「申込の時期を逆算して伝える」／ゴール側の一言の言い方 → 見積 ec_invite・申込で押さえる join_apply。
+  //   記録だけの番ごとの計画と実際に変わった駅（turn-backdata@5）は葉の next の2手先・3手先の当たりを数える側（葉に入る印ではない）
+  { id: 745, sw: "BACKPLAN_TO_WRITER", leaves: ["kr_time", "ec_invite", "join_apply"], role: "逆算の計画の土台（#873 APPLY_ROUTE_BACKPLAN の元・書き手への1行 BACKPLAN_TO_WRITER と次の石 BACKPLAN_NEXT_STONE は既定 off）: 入居の期限から申込の幅（入居の30〜14日前）と間に合い方の札（余裕＝入居時期が先の葉で申込の時期を逆算して伝える）・ゴール側の一言の言い方（見積・申込で押さえる）／記録だけ: 番の時点の計画と実際に変わった駅を近い過去の番の表に＝葉の next の2手先・3手先の当たりを全部の記録で数える" },
   { id: 827, sw: "AIX_BRAIN_READ_CARD", leaves: "all", role: "AIX の文へブレインの読み（目的・仕込み・誘い・駅）＝葉の label・push・次の手を渡す（読み手 aix2）" },
   { id: 871, sw: "APPLY_ROUTE_ACK_SETUP_NOT_TODAY", leaves: ["va_wait_day"], role: "段取りの後のお礼で内覧が2日以上先＝内覧の日までは答えて待つ" },
   { id: 872, sw: "APPLY_ROUTE_GREETING_SENT_SKIP", leaves: ["va_greet"], role: "今日もう当日のご挨拶を送った＝ご挨拶の葉に入らない" },
@@ -619,9 +625,9 @@ export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why
   { id: 1235, sw: "PREF_MAP_AIX_ABOUT", why: "好みの地図" },
   { id: 1237, sw: "PREF_MAP_BRAIN", why: "好みの地図" },
   { id: 1238, sw: "PREF_MAP_AIX_PICKUP", why: "好みの地図" },
-  { id: 1400, sw: "AREA_MODE_DIST_MORE", why: "物件検索" },
   { id: 1436, sw: "REPLY_MATCH_BURST_ROUTE", why: "返信の一致の物差し（道＝返信か AIX か）＝地図ではない" },
-  { id: 1587, sw: "EXAM_FOUNDATION_WIDE", why: "試験" },
+  // 2026-12-26 作業員W2（strategy-builtoff-check の知らせ 09:3x）: #1400 AREA_MODE_DIST_MORE（物件検索・12/26 05:31 に all＝on）と #1587 EXAM_FOUNDATION_WIDE（試験・done）は
+  //   built_off でなくなった＝条件（builtOffMatches は stage=built_off だけ）に当たらない＝外す訳も要らない＝消した。段を戻して built_off に戻ったら赤で出る（その時ここに1行戻す）
 ];
 /** 条件に当たるのに割り当ても外す訳も無い行（赤） */
 export function builtOffUnassigned(rows: readonly BuiltOffRow[]): BuiltOffRow[] {
