@@ -97,7 +97,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
+import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -1038,15 +1038,18 @@ async function addJob(): Promise<void> {
     // 2026-11-21 作業員H（1晩の上限は全員で $10・竹内さんの決め）: その晩に積んだ依頼の上限の合計で超えるなら積まない（EXAM_NIGHT_CAP_USD・既定 10・=off で止める）
     (job as ExamJob & { planUsd?: number }).planUsd = Number(plan.cost.usd.toFixed(4));
     if (job.runner === "brain-exam") {
-      const rr = plan.cost.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE; // 2026-12-26 統括役（#1707・a42e7458）: 本物の外れの表の取り分を先に引く
-      const nb0 = nightBudgetGate(nightJobsForBudget(), plan.cost.usd, gateNowMsOf(job), capAfterReserve(rr)); // 2026-11-21: この依頼も見込みで数える（cap ではない）・12/26 #1829: この依頼が流れる晩で
+      // 2026-12-26 統括役（W1 の指摘・12/10 の決め・07d4d82a）: 係がすべて OpenAI の依頼は晩の上限に $0 で数える（cmd の OpenAI の目と同じ・OpenAI は余りの関所が見る）
+      const oaOnly = brainExamAllOpenai({ env: (job.env ?? null) as Record<string, string> | null, stage: job.stage === "draft" || plan.stage === "draft" ? "draft" : "brain" });
+      const nightUsd = oaOnly ? 0 : plan.cost.usd;
+      const rr = nightUsd > 0 ? await realmissReserveFor(job) : NO_RESERVE; // 2026-12-26 統括役（#1707・a42e7458）: 本物の外れの表の取り分を先に引く
+      const nb0 = nightBudgetGate(nightJobsForBudget(), nightUsd, gateNowMsOf(job), capAfterReserve(rr)); // 2026-11-21: この依頼も見込みで数える（cap ではない）・12/26 #1829: この依頼が流れる晩で
       // 2026-11-30 作業員A（EXAM_GATE_ACTUAL_RATIO・既定 off・段階で読む・統括役の決め）: 前の3晩の 実際÷見込み の比を掛けた関所を並べて記録。
       //   off の間は記録だけ（exam-cache/gate-actual-ratio.jsonl・「実際の比なら入った組」を数晩数えてから on を決める）。on の時だけ比を掛けた方で決める
       let nb = nb0;
       try {
         const nj = nightJobsForBudget(); const ar = actualRatioOf(nj, Date.now());
         if (ar.ratio != null) {
-          const nb2 = nightBudgetGateRatio(nj, plan.cost.usd, gateNowMsOf(job), capAfterReserve(rr), ar.ratio);
+          const nb2 = nightBudgetGateRatio(nj, nightUsd, gateNowMsOf(job), capAfterReserve(rr), ar.ratio);
           const ratioOn = stagedOn("EXAM_GATE_ACTUAL_RATIO", process.env, STAGE_OFF);
           log(`  晩の上限（実際の比 ${ar.ratio}・前の3晩 ${ar.n}本 実際 $${ar.actualUsd}／見込み $${ar.planUsd}・${ratioOn ? "on" : "記録だけ"}）: ${nb2.go ? "入る" : "入らない"}${!nb0.go && nb2.go ? "（gate:actual_ratio 実際の比なら入った）" : ""}`);
           appendFileSync(join(examCacheRoot(), "gate-actual-ratio.jsonl"), JSON.stringify({ at: new Date().toISOString(), label, ratio: ar.ratio, n: ar.n, goNow: nb0.go, goRatio: nb2.go, on: ratioOn, planUsd: Number(plan.cost.usd.toFixed(4)) }) + "\n");
@@ -1054,7 +1057,7 @@ async function addJob(): Promise<void> {
         }
       } catch (e) { log(`  晩の上限（実際の比）: 数えられない（${e instanceof Error ? e.message.slice(0, 60) : e}）`); }
       if (!nb.go && !flag("force")) throw new Error(`積まない（晩の上限）: ${nb.why}${rr.note}。統括役に知らせる・急ぎなら --force`);
-      log(`  晩の上限: ${nb.why}${rr.note}${!nb.go ? "（--force で越えて積む）" : ""}`);
+      log(`  晩の上限: ${nb.why}${rr.note}${oaOnly ? "（係がすべて OpenAI＝この依頼は $0 で数える・OpenAI は別に数える）" : ""}${!nb.go ? "（--force で越えて積む）" : ""}`);
     }
     const sug = kindSuggest({ kind, switchName: base.switch, label }); if (sug) log(`  （${sug}）`);
     try { appendFileSync(join(examCacheRoot(), "exam-plans.jsonl"), JSON.stringify({ at: new Date().toISOString(), label, route: plan.route, ids: plan.ids, usd: Number(plan.cost.usd.toFixed(4)), stage: plan.stage, claude: plan.claude.ids, gate: plan.gate }) + "\n"); } catch { /* 記録できなくても積む */ }

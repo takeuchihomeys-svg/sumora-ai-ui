@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cmdLineEstimateUsd, cmdJobPlanUsd, cmdCapMissing, nightJobOf, nightCapCmdOn, nightBudgetGate, nightBudgetGateRatio, budgetUsdOf, CMD_LINE_DEFAULT_USD, NIGHT_BASE_PLAN_RATIO, type NightJob, type QueueJobLite } from "../exam-cost-gate";
+import { brainExamAllOpenai, cmdLineEstimateUsd, cmdJobPlanUsd, cmdCapMissing, nightJobOf, nightCapCmdOn, nightBudgetGate, nightBudgetGateRatio, budgetUsdOf, CMD_LINE_DEFAULT_USD, NIGHT_BASE_PLAN_RATIO, type NightJob, type QueueJobLite } from "../exam-cost-gate";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -95,7 +95,34 @@ t("cmd を積む時に上限の断りと晩の上限の関所を通す", () => {
   assert.ok(i > 0 && k > i);
   assert.ok(body.includes("const miss = cmdCapMissing(job);") && body.includes('if (miss && !flag("force")) throw'));
   // 2026-12-26 統括役（#1829）: 関所の時刻はこの依頼が流れる晩（gateNowMsOf＝exam-cost-gate.nightAtMs）
-  assert.ok(body.includes("nightBudgetGate(nightJobsForBudget(), p.usd, gateNowMsOf(job), nightCapUsd())") && body.includes('if (!nb.go && !flag("force")) throw'));
+  // 2026-12-26 統括役（#1707）: 上限は本物の外れの表の取り分を先に引いた物（capAfterReserve）
+  assert.ok(body.includes("nightBudgetGate(nightJobsForBudget(), p.usd, gateNowMsOf(job), capAfterReserve(rr))") && body.includes('if (!nb.go && !flag("force")) throw'));
+});
+
+// 2026-12-26 統括役（W1 の指摘 12/26 23時台）: epf1227-oa（brain-exam・OpenAI・$1.74）が「$9.95＋$1.74 ＞ $10」で断られた＝cmd の OpenAI の目は $0 なのに brain-exam は数えていた
+t("brain-exam で係がすべて OpenAI の依頼は晩の上限に数えない（書き手が DeepSeek の draft は数える）", () => {
+  assert.equal(brainExamAllOpenai({ env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "brain" }), true);
+  assert.equal(brainExamAllOpenai({ env: { EXAM_BRAIN_PROVIDER: " OpenAI " } }), true, "段が無い＝brain");
+  assert.equal(brainExamAllOpenai({ env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "draft" }), false, "書き手は DeepSeek");
+  assert.equal(brainExamAllOpenai({ env: { EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" }, stage: "draft" }), true);
+  assert.equal(brainExamAllOpenai({ env: { EXAM_WRITER_PROVIDER: "openai" }, stage: "draft" }), false, "ブレインは DeepSeek");
+  assert.equal(brainExamAllOpenai({ env: null, stage: "brain" }), false);
+  const base = { label: "epf1227-oa", createdAt: "2026-12-26T14:30:00Z", runner: "brain-exam", only: "q016,q042", repeat: 1, planUsd: 1.74, capUsd: 2.5 };
+  const oa = nightJobOf({ ...base, env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "brain" }, "queued", null, on)!;
+  assert.equal(oa.usd, 0); assert.equal(oa.planUsd, null, "実際の比に入れない");
+  assert.equal(nightJobOf({ ...base, env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "brain" }, "done", "$1.20", on)!.usd, 0, "済んでも数えない");
+  assert.ok(near(nightJobOf({ ...base, env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "draft" }, "queued", null, on)!.usd, 1.74), "書き手が DeepSeek は見込みで数える");
+  assert.ok(near(nightJobOf({ ...base, stage: "brain" }, "queued", null, on)!.usd, 1.74), "DeepSeek は今まで通り");
+  // 12/26 の晩: 積んだ依頼 $9.95 に OpenAI の係だけの $1.74 を足しても入る（数えるのは $0）
+  const used: NightJob[] = [{ label: "rt", createdAt: "2026-12-26T13:59:14Z", usd: 9.95, state: "queued", planUsd: null, actualUsd: null }];
+  assert.equal(nightBudgetGate(used, 0, Date.parse("2026-12-26T14:30:00Z"), 10).go, true);
+  assert.equal(nightBudgetGate(used, 1.74, Date.parse("2026-12-26T14:30:00Z"), 10).go, false, "今までの数えでは断られた");
+  // 係の積む前の関所が同じ判定を通す
+  const i = src.indexOf("// 2026-12-26 統括役（W1 の指摘・12/10 の決め・07d4d82a）"), k = src.indexOf("const sug = kindSuggest(", i);
+  const body = src.slice(i, k);
+  assert.ok(i > 0 && k > i, "brain-exam の関所の場所");
+  assert.ok(body.includes("const nightUsd = oaOnly ? 0 : plan.cost.usd;") && body.includes("nightBudgetGate(nightJobsForBudget(), nightUsd, gateNowMsOf(job), capAfterReserve(rr))") && body.includes("nightBudgetGateRatio(nj, nightUsd,"), "見込みでなく nightUsd で数える");
+  assert.ok(!body.includes("nightBudgetGate(nightJobsForBudget(), plan.cost.usd"), "見込みをそのまま足す形が残っていない");
 });
 
 console.log(`exam-night-cmd-budget ok ${ok}`);

@@ -253,7 +253,7 @@ t("係の積む前の関所が取り分を通る（cmd と brain-exam の2か所
   const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8").replace(/\r\n/g, "\n");
   const add = src.slice(src.indexOf("async function addJob()"), src.indexOf("function bisectJob("));
   assert.equal((add.match(/await realmissReserveFor\(job\)/g) ?? []).length, 2, "2か所");
-  assert.ok(add.includes("p.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE") && add.includes("plan.cost.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE"), "$0 の依頼は引かない（OpenAI の目・--read-only）");
+  assert.ok(add.includes("p.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE") && add.includes("nightUsd > 0 ? await realmissReserveFor(job) : NO_RESERVE"), "$0 の依頼は引かない（OpenAI の目・--read-only）");
   assert.equal((add.match(/capAfterReserve\(rr\)/g) ?? []).length, 3, "cmd・brain-exam・実際の比");
   assert.equal((add.match(/nightCapUsd\(\)/g) ?? []).length, 0, "積む前の関所に取り分を通らない上限が残っていない");
   assert.ok(src.includes("RA.realmissReserveUsd({"), "純関数を通す");

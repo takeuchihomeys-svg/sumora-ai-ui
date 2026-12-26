@@ -376,11 +376,21 @@ export function cmdCapMissing(j: CmdJobLite): string | null {
   return "cmd の依頼に --cap-usd が無い（1本ずつ EXAM_MAX_USD として渡り、晩の上限にも数える額）。LLM を呼ばない台本なら --read-only を付ける";
 }
 export type QueueJobLite = CmdJobLite & { label: string; createdAt: string; runner?: string | null; only?: string | null; repeat?: number | null; planUsd?: number | null;
-  /** 2026-12-26 統括役（#1829）: 流す晩を決める（--night・--not-before） */ nightOnly?: boolean | null; notBefore?: string | null };
+  /** 2026-12-26 統括役（#1829）: 流す晩を決める（--night・--not-before） */ nightOnly?: boolean | null; notBefore?: string | null;
+  /** 2026-12-26 統括役（W1 の指摘）: 段（brain・draft）＝係がすべて OpenAI かを見る（brainExamAllOpenai） */ stage?: string | null };
 /** 2026-12-26 統括役（#1829）: 流す晩の時刻を ISO で（作った時刻が読めない時は付けない＝今まで通り createdAt で数える） */
 function nightAtIsoOf(j: QueueJobLite): { nightAt?: string } {
   const t = nightAtMs(j);
   return Number.isFinite(t) ? { nightAt: new Date(t).toISOString() } : {};
+}
+/**
+ * 2026-12-26 統括役（W1 の指摘「OpenAI の brain-exam の依頼が $10 に数えられる」・統括役の決め 12/10「OpenAI の額は試験の $5〜10 とは別に数える」・竹内さんの決め 07d4d82a「OpenAI は毎晩 $20 まで」）:
+ *   brain-exam の依頼で使う係がすべて OpenAI の物（ブレインが openai で、段が brain か書き手も openai）は晩の上限に数えない（cmd の OpenAI の目と同じ）。
+ *   書き手が DeepSeek の draft の依頼は今まで通り全部を見込みで数える（書き手の分だけに分けない＝多めに数える側）。OpenAI の額は余りの関所（exam-openai-spare）と1回ごとの歯止めが見る
+ */
+export function brainExamAllOpenai(j: { env?: Record<string, string> | null; stage?: string | null }): boolean {
+  const is = (k: string) => String(j.env?.[k] ?? "").trim().toLowerCase() === "openai";
+  return is("EXAM_BRAIN_PROVIDER") && (String(j.stage ?? "brain").trim().toLowerCase() !== "draft" || is("EXAM_WRITER_PROVIDER"));
 }
 /** 列のファイル1つを晩の上限の数えの1行に（純関数）。brain-exam は今まで通り（budgetUsdOf）・cmd は cmdOn の時だけ・tsc 等は null */
 export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", resultUsd: string | number | null | undefined, o: { unitUsd: number; draftUnitUsd: number; cmdOn: boolean; defaultLineUsd?: number }): NightJob | null {
@@ -388,6 +398,8 @@ export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued"
   const act = state === "done" ? (typeof resultUsd === "number" ? resultUsd : Number(String(resultUsd ?? "").replace(/[^0-9.]/g, ""))) : NaN;
   const hasAct = state === "done" && String(resultUsd ?? "").trim() !== "" && Number.isFinite(act);
   if (runner === "brain-exam") {
+    // 係がすべて OpenAI＝済んでも数えない（別に数える）・実際の比（actualRatioOf）にも入れない
+    if (brainExamAllOpenai(j)) return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd: 0, state, planUsd: null, actualUsd: null };
     const n = String(j.only ?? "").split(",").filter(Boolean).length || 8;
     const usd = budgetUsdOf({ state, resultUsd: resultUsd ?? null, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: o.unitUsd });
     return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd, state, planUsd: j.planUsd ?? null, actualUsd: hasAct ? act : null };
