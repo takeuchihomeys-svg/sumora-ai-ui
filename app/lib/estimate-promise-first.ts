@@ -9,6 +9,7 @@
 //   ④ two-choice の narrowPromiseOrNow（見積の約束の側の2択を AIX 見積書で決め切る two_choice_narrow(estimate)）
 //   ⑤ estimate-check-first の withFocusedEstimateCheckFirst（主のお部屋の見積の依頼 signal:focused_estimate_request。ブレインが約束にした番＝AIX なしを
 //      AIX【見積書送る】に上書きする。on の時は見積書への上書きだけ止める・ESTIMATE_CHECK_FIRST の【物件確認した】が先は今のまま）
+//   ⑥ brain-core の AIX_CAPABILITY_MAP の estimate_sheet【主のお部屋への見積もりの依頼】の行（2026-12-26 追加・下の applyEstimatePromiseFirstMap）
 //   持ち込みの物件の見積（brought_estimate・#1399 BROUGHT_ESTIMATE_KEEP_PROMISE・#1522）は触らない（持ち物が別）。
 // ■ 30日の本番（4本全部の数え）: AI が AIX【見積書送る】・スタッフは返信の約束の外れ 17番（うち llm 11番がこの文の根）。
 //   スタッフが見積書の AIX を押した17回は17回とも同じまとまりに約束の文があった（約束なしで押した回 0）。
@@ -30,4 +31,19 @@ export function replaceOnce(text: string, from: string, to: string): string {
     return text;
   }
   return text.slice(0, i) + to + text.slice(i + from.length);
+}
+
+// ⑥ brain-core の AIX_CAPABILITY_MAP（ブレインの固定部分・読み込み時の定数）の estimate_sheet【主のお部屋への見積もりの依頼】の行（9/27 9de893ed の文）
+//   2026-12-26 作業員W1（台帳 #1491 ③・KB a55046e1）: 「→ estimate_sheet。物件確認した（募集状況の確認）を先に挟まない」は、送った物件の見積の依頼に
+//   AIX【見積書送る】をすぐ押す、と読める＝on の時に ①② の「約束の返信が先」と同じ固定部分の中で食い違う。
+//   a55046e1「9de893ed の区別は残り、変わるのは見積書を送る前に約束の返信を挟む順番だけ」→ on の時だけ「→」の先を約束が先に差し替え、
+//   物件確認したを挟まない・持ち込みのお部屋は従来どおり・同じ連投の空き／内覧は判断に任せる、は残す。
+//   本番 60日（brain_decision_logs・決め打ち signal:focused_estimate_request の 15番）: その番のスタッフは AIX なし 12・物件確認した 3・見積書送る 0。
+//   LLM の最初の AIX（digest の la）が見積書送るだった 2番は、この行の向き（on で上書きを止めても見積書送るのまま）。
+//   brain-core は包みの呼び出し1つ（if・try の塊を足さない）: AIX_CAPABILITY_MAP = applyEstimatePromiseFirstMap(applyPromptRules1113(applyPromptRules1112(`…`.trim())))
+export const EPF_MAP_FROM = "→ estimate_sheet。物件確認した（募集状況の確認）を先に挟まない（";
+export const EPF_MAP_TO = "→ まず返信で約束（「御見積書を作成しお送りします」）・その後で estimate_sheet（2段:estimate・2026-12-24 竹内さん）。物件確認した（募集状況の確認）を先に挟まない（";
+/** 地図（AIX_CAPABILITY_MAP）の見積の行。off は text をそのまま返す（1字も変えない）・on の時だけ1か所を差し替える（元が1か所に無ければ off の文のまま） */
+export function applyEstimatePromiseFirstMap(text: string, env: Env = typeof process !== "undefined" ? process.env : {}): string {
+  return estimatePromiseFirstOn(env) ? replaceOnce(text, EPF_MAP_FROM, EPF_MAP_TO) : text;
 }
