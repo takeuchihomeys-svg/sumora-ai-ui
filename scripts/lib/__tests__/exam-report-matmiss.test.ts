@@ -55,6 +55,21 @@ t("続きの回: 前の分を足す（新しく始めた回は足さない）・
   assert.deepEqual([...runMatMissOf(m, []).ids].sort(), ["q1", "q2"]);
 });
 
+t("続きの回: 問題ごとの読みの名（12/27 頼み5）も足す・空なら欄を持たない（今までの形）・形の違う物は捨てる", () => {
+  const cur = { skip: 2, keyed: { takeuchi_compose_examples: 2 }, byProblem: { q2: 2 }, byProblemName: { q2: { takeuchi_compose_examples: 2 } } };
+  assert.deepEqual(mergeMatMiss(null, cur), { skip: 2, keyed: { takeuchi_compose_examples: 2 }, byProblem: { q2: 2 }, byProblemName: { q2: { takeuchi_compose_examples: 2 } } });
+  const m = mergeMatMiss({ skip: 3, keyed: { match_conductor_focus: 3 }, byProblem: { q1: 1, q2: 2 }, byProblemName: { q1: { match_conductor_focus: 1 }, q2: { match_conductor_focus: 2 } } }, cur);
+  assert.deepEqual(m.byProblemName, { q1: { match_conductor_focus: 1 }, q2: { match_conductor_focus: 2, takeuchi_compose_examples: 2 } });
+  assert.equal(m.merged, 2);
+  // 名の無い前の回（12/27 より前）に足しても今の回の名は残る・名の無い今の回は欄を持たない
+  assert.deepEqual(mergeMatMiss({ skip: 1, byProblem: { q1: 1 } }, cur).byProblemName, { q2: { takeuchi_compose_examples: 2 } });
+  assert.equal("byProblemName" in mergeMatMiss({ skip: 1, byProblem: { q1: 1 } }, { skip: 1, byProblem: { q1: 1 } }), false);
+  // 悪い形: 配列・数でない・0 以下・空の名は捨てる（問題ごと空なら持たない）
+  const bad = mergeMatMiss(null, { skip: 1, byProblem: { q1: 1 }, byProblemName: { q1: { a: -1, b: "x" }, q2: [3], "": { c: 1 }, q3: { d: "2" } } });
+  assert.deepEqual(bad.byProblemName, { q3: { d: 2 } });
+  for (const x of [[], "x", 7, null]) assert.equal("byProblemName" in mergeMatMiss(null, { skip: 1, byProblemName: x }), false, String(x));
+});
+
 t("比べの守り: 片方でも欠けた問題を外す（今だけ・前だけ・両方）・比べていない問題は数えない", () => {
   const g = reportMatMissGuard({ now: run(true, ["q1", "q3", "q9"]), base: run(true, ["q2", "q3"]), nowLabel: "lb-on", baseLabel: "lb-off", compared: ["q1", "q2", "q3", "q4", "q4"] });
   assert.deepEqual([...g.excluded].sort(), ["q1", "q2", "q3"]);
@@ -131,7 +146,9 @@ t("つなぎ（brain-exam.ts の形）: 比べの3つ（両方・悪くなった
   assert.ok(end > 0 && kb > 0 && w > kb && w < end, `kb ${kb} w ${w} end ${end}`);
   assert.ok(src.indexOf("writeMatMissNow();", src.indexOf("await h.finish();")) > 0);
   assert.equal(src.split(".matmiss.json`, JSON.stringify(").length - 1, 1);
-  assert.ok(src.includes("...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem })"));
+  assert.ok(src.includes("...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem, byProblemName: dbSnap.skipKeyedByProblemName })"));
+  // 12/27 頼み5: 写しの日も書く（係が晩と写しの日で脚を束ねる・夜の基準の日を使う回は EXAM_DB_SNAPSHOT_DAY に入っている）
+  assert.ok(src.includes('day: (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now()), ...mergeMatMiss('));
   // 続きの回の前の分は、結果のファイルを作る（無ければ空で作る）より前に読む＝新しく始めた回は空のファイルで足さない
   const prevRead = src.indexOf("matMissPrev = JSON.parse(readFileSync(");
   const mk = src.indexOf('if (!existsSync(OUT)) writeFileSync(OUT, "");');

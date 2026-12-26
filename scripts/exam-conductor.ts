@@ -40,6 +40,7 @@ import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業�
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
 import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, ranFromNotes, readNearRan, readPrepOutcome, readTableNotesIn, snapDayOf } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
+import { cmdLabelsOf, collectJobMatMissLegs, matMissLegsLogLine, matMissLegsOn, writeMatMissLegs } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 依頼の終わりに脚ごとの鍵が要る読みの欠けを quality_daily へ
 import { realPartUsd } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）: 晩の上限は OpenAI の余りの分を引いて数える
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
@@ -1371,6 +1372,8 @@ function aixFieldVerdictOfRun(j: ExamJob, logPart: string): string | null {
     return aixFieldVerdict(compareAixFields(qs, pair.off.rows, pair.on.rows).diffs).line;
   } catch (e) { return `読めない（${e instanceof Error ? e.message : String(e)}）`; }
 }
+/** 2026-12-27 作業員W2（#1698 頼み5）: 依頼を始めた時（runJob が作業ツリーを合わせた直後に置き、finish が脚ごとの欠けを集める時に前の回の残りのファイルを外す） */
+const runStartMs = new Map<string, number>();
 function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, line: string, status: string): void {
   writeFileSync(join(RES, `${j.label}.json`), JSON.stringify(result, null, 1));
   appendFileSync(join(RES, "results.md"), line + "\n");
@@ -1409,6 +1412,27 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
     })().catch((e) => log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
   } catch (e) {
     log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
+  }
+  // 2026-12-27 作業員W2（#1698 頼み5・統括役 12/27 6時台「依頼ごとの鍵が要る読みの欠け（matmiss の skip と問題の数）を、係が exam_runs か quality_daily に残してください」）:
+  //   脚ごとの <label>.matmiss.json（写しの日・問題ごとの欠けと読みの名）と <label>.jsonl（流れた問題）を、依頼の終わりに quality_daily exam_matmiss:leg へ1脚1行
+  //   （流れの点検の exam_matmiss_one_leg が DB だけ読んで「前の晩に片方の脚だけ欠けた問題」を数える・scripts/lib/exam-matmiss-legs.ts）。exam_runs が書けなくても書く・止める EXAM_MATMISS_LEGS=off
+  const t0 = runStartMs.get(j.label);
+  runStartMs.delete(j.label);
+  if (t0 != null && j.cwd && matMissLegsOn(process.env)) {
+    try {
+      const env = { ...process.env, ...jobBaseEnv(j), ...(j.env ?? {}) } as Record<string, string | undefined>;
+      const legs = collectJobMatMissLegs({ resultsDir: resultsDirOf(j.cwd), jobLabel: j.label, cmdLabels: cmdLabelsOf((j.cmds ?? []).map((c) => splitCmdArgs(c))), t0, snapDayFallback: snapDayOf(env, t0) });
+      if (legs.rows.length || legs.stale.length) log(`  ${matMissLegsLogLine(legs.rows, legs.stale)}`);
+      if (legs.rows.length) {
+        void (async () => {
+          refreshServiceKey("脚ごとの欠けを DB に残す前");
+          const w = await writeMatMissLegs(db() as never, legs.rows);
+          log(w.ok ? `  DBにも残しました（quality_daily exam_matmiss:leg・${w.n}脚）` : `  脚ごとの欠けを DB に残せません（${w.error}）※ファイルには残っています`);
+        })().catch((e) => log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
+      }
+    } catch (e) {
+      log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
+    }
   }
   // 終わったら依頼した人に知らせる: 統括（--run）は SendMessage を持たない → 知らせの行を notify.jsonl と conductor.log に出し、--run を見張る作業員が SendMessage で届ける
   const to = j.notify ?? cfg().notify?.[j.owner] ?? "";
@@ -1855,6 +1879,7 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
     if (sy.line) log(`  ${sy.line}`);
     if (!sy.ok) { requeueJob({ ...j, notBefore: new Date(Date.now() + 30 * 60_000).toISOString() }); const msg = `${j.label} を流す前に止めた: ${sy.line}`; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg }) + "\n"); log(`  📣 知らせる: to=main ${msg}`); return; }
   }
+  runStartMs.set(j.label, Date.now()); // 2026-12-27 作業員W2（#1698 頼み5）: 依頼を始めた時（下ごしらえの前・finish の脚ごとの欠けの集めが前の回の残りを外す）
   const outFile = join(RES, `${j.label}.out.log`);
   const at = () => new Date().toISOString();
   // 本番の見張り（5分ごと・2026-11-14 作業員F が2分から延ばした・EXAM_PROD_WATCH_MS）: 悪ければ止めて片付け・順番待ちに戻す

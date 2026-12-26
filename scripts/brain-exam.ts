@@ -353,9 +353,10 @@ let h: LlmTestHarness | null = null;
 let dbSnap: SnapshotStats | null = null;
 /** 2026-12-27 W2（#1698）: 続きの回（同じ label の結果がもうある）の始めに読んだ前の matmiss.json（新しく始めた回は null）。書く時に今の回の分へ足す */
 let matMissPrev: unknown = null;
-/** 2026-12-24 W2（#1669）→ 12/27（#1698）: 材料が欠けた問題のファイル <label>.matmiss.json（終わりの比べの前と finally で書く・続きの回は前の分を足す・書けなくても試験は続ける） */
+/** 2026-12-24 W2（#1669）→ 12/27（#1698）: 材料が欠けた問題のファイル <label>.matmiss.json（終わりの比べの前と finally で書く・続きの回は前の分を足す・書けなくても試験は続ける）。
+ *  12/27 頼み5: 写しの日（day）と問題ごとの欠けた読みの名（byProblemName）も書く＝係が依頼の終わりに quality_daily exam_matmiss:leg へ（scripts/lib/exam-matmiss-legs.ts） */
 function writeMatMissNow(): void {
-  if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), ...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem }) })); } catch { /* 書けなくても試験は続ける */ } }
+  if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), day: (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now()), ...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem, byProblemName: dbSnap.skipKeyedByProblemName }) })); } catch { /* 書けなくても試験は続ける */ } }
 }
 const YUMA_CONV_ID_FOR_SNAPSHOT = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7"; // app/lib/test-conversations の YUMA_CONVERSATION_ID と同じ（YUMA の会話の問い合わせは控えない）
 const hNow = (): LlmTestHarness => { if (!h) throw new Error("試験の LLM の包み（setupLlmTest）がまだ無い"); return h; };
