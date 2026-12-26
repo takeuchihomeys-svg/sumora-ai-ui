@@ -81,7 +81,7 @@ const OUT_OF_OSAKA_RE_ALL = new RegExp(`${KANSAI_OUTSIDE_OSAKA_SRC}|${FAR_AREA_S
 const FAR_AREA_RE = new RegExp(FAR_AREA_SRC);
 export const companyFactAreaAllPrefsOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => stagedOnGlobal("COMPANY_FACT_AREA_ALL_PREFS", env, { kind: "all" }); // 2026-12-16 W1: 段で読む（既定 all＝今まで通り on・=off で止まる・stage-coverage）
 const outOfOsakaRe = () => (companyFactAreaAllPrefsOn() ? OUT_OF_OSAKA_RE_ALL : OUT_OF_OSAKA_RE_OLD);
-const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/;
+export const VIEWING_OK_OUTSIDE_RE = /尼崎|三ノ宮|三宮/; // 2026-12-26 W2（#1445・KB a56c86d6）: 駅の学びの「大阪の外は外す」もこの正本で尼崎・三ノ宮を外さない（station-learn-apply.outsideOsakaOf）
 /**
  * 2026-12-24 W1（統括役 12/24・KB 246945a7）: 移動の文・住む所の文の網を地名の表から作る（内覧の対象エリア COMPANY_FACT_VIEWING_AREA と他県の形 OUT_OF_AREA_INTRO の両方）。
  *   地名＋「を出・出まして・から〜かかる／向かう／新幹線で」＝出発の所（大阪の内覧に来る人）。地名＋「在住・に住んで・出身・から大阪へ引越」＝住む所。

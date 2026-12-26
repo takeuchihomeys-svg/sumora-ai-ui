@@ -3,7 +3,7 @@
 // 材料は本番の search_audit_causes の実物（2026-12-23 に読んだ 162種）と station_map の行の印（source）
 import {
   parseCauseKey, isNotPlaceWord, isLineWord, linesDisjoint, lineIn, oneCharSwap, rootOf, stationMapServable, stationMapRowsToServe, closeByLaterPress,
-  aliasCandidatesOf, summarizeRoots, versionCmp, OUT_OF_AREA_RE, MISS_ROOT_DECISIONS, MISS_ROOT_LABEL, type MissFeatures, type ClassifiedCause,
+  aliasCandidatesOf, summarizeRoots, versionCmp, OUT_OF_AREA_RE, MISS_ROOT_DECISIONS, MISS_ROOT_LABEL, kanjiTypoSwap, type MissFeatures, type ClassifiedCause,
 } from "../station-miss-learn";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +65,10 @@ ok("名古屋の区は今の表に行があっても対象外（昭和区→御�
 ok("表に無い区（東灘区）は迷う場所の言葉", (() => { const v = R({ kind: "area_unresolved", name: "東灘区", isStation: false }); return v.root === "place_word" && !v.sure; })());
 ok("区の略（生野）は場所の言葉", R({ kind: "area_unresolved", name: "生野", isStation: false, wardShort: true }).root === "place_word");
 ok("路線図に無い駅らしい名前（円町）は迷う対象外", (() => { const v = R({ name: "円町", isStation: false, ourLines: [], graphLines: [] }); return v.root === "off_area" && !v.sure; })());
+// 2026-12-26 W2（#1445・竹内さんの決め 12/26 KB a56c86d6・問い 461b7e11）: 大阪の外と読めた語（特徴 outsideOsaka）は確かな対象外（毎朝 ignored）
+ok("大阪の外と読めた語（東灘区・円町・京都市内）は確かな対象外", ["東灘区", "円町", "京都市内"].every((name) => { const v = R({ kind: "area_unresolved", name, isStation: false, outsideOsaka: "読み" }); return v.root === "off_area" && v.sure && v.why.includes("a56c86d6"); }));
+ok("大阪の外の読みがあっても路線の名前は場所の言葉（JR京都線）", R({ kind: "area_unresolved", name: "JR京都線", isStation: false, outsideOsaka: "誤った読み" }).root === "place_word");
+ok("大阪の外の読みがあっても場所でない言葉が先（京都まで電車で）", R({ kind: "area_unresolved", name: "京都まで電車で", isStation: false, outsideOsaka: "誤った読み" }).root === "not_place");
 ok("言葉が今の表で直せる（蒲生4丁目）は直っている", R({ kind: "area_unresolved", name: "蒲生4丁目", resolvesNow: true }).root === "reads_now");
 ok("駅の言葉で自分の表に路線が無い（東寝屋川）", R({ kind: "area_unresolved", name: "東寝屋川", resolvesNow: false, ourLines: [], graphLines: ["片町線"] }).root === "line_master");
 ok("言葉の別名（恵比須町）は読みの側の読み替え", R({ kind: "area_unresolved", name: "恵比須町", isStation: false, readingAlias: true }).root === "alias_needed");
@@ -153,6 +157,22 @@ ok("駅の行は配る（hardcoded・manual・line_stations:1208・drift_fix:120
   ok("決め: KB は頭8字の16進・帳面の id は正の数・決めの文がある", all.length > 0 && all.every((d) => /^[0-9a-f]{8}$/.test(d.kb) && Number.isInteger(d.pointer) && d.pointer > 0 && d.rule.length > 4));
   ok("決め: 場所なしの根に P0 8f9ced5b（地域か駅を入れてから検索）・場所でない言葉に 86b931a5（非地名だけは飛ばす）",
     MISS_ROOT_DECISIONS.no_place.some((d) => d.kb === "8f9ced5b") && MISS_ROOT_DECISIONS.not_place.some((d) => d.kb === "86b931a5"));
+}
+// 2026-12-26 W2（#1445・KB b7a0c71e）: 漢字1字違いだけを誤字にする（12/26 の dry で 中埠頭→中ふ頭・八戸の里→八戸ノ里 が誤字に入った）
+{
+  ok("誤字: 漢字1字違い（鴨野→鴫野・香花園→香櫨園）", kanjiTypoSwap("鴨野", "鴫野") && kanjiTypoSwap("香花園", "香櫨園"));
+  ok("誤字でない: 漢字とかな（中埠頭→中ふ頭）・の/ノ（八戸の里→八戸ノ里）", !kanjiTypoSwap("中埠頭", "中ふ頭") && !kanjiTypoSwap("八戸の里", "八戸ノ里"));
+  ok("誤字でない: 旧字・異体字（四條畷→四条畷・﨑→崎）", !kanjiTypoSwap("四條畷", "四条畷") && !kanjiTypoSwap("尼﨑", "尼崎"));
+  ok("誤字でない: 同じ字・長さが違う", !kanjiTypoSwap("鴫野", "鴫野") && !kanjiTypoSwap("鴫野", "鴫野駅"));
+}
+// 拡張の組み込みの表の路線が路線図と重ならない駅（小路・公園東口＝12/23 の頼み書き 14章⑥）は line_master（DB を直しても area_plan の無い回に効かない）
+{
+  const v = rootOf(F({ name: "小路", canonical: "小路", ourLines: ["大阪市高速軌道千日前線"], graphLines: ["大阪市高速軌道千日前線"], codeLines: ["大阪市高速軌道今里筋線"] }));
+  ok("拡張の表が古い駅は line_master（確か）", v.root === "line_master" && v.sure === true && /組み込みの表/.test(v.why), v);
+  const same = rootOf(F({ name: "梅田", canonical: "梅田", ourLines: ["L"], graphLines: ["L"], codeLines: ["L"] }));
+  ok("拡張の表が路線図と重なる駅は line_master にしない", same.root !== "line_master" || !/組み込みの表/.test(same.why), same);
+  const alias = rootOf(F({ name: "天六", canonical: "天神橋筋六丁目", ourLines: ["L"], graphLines: ["L"], codeLines: ["X"] }));
+  ok("読みの寄せ（字が違う駅）は拡張の表の根にしない", !/組み込みの表/.test(alias.why), alias);
 }
 
 console.log(`station-miss-learn: PASS ${pass} / FAIL ${fail}`);

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, type CheckRow } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, type CheckRow } from "../backdata-check";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
@@ -236,6 +236,40 @@ t("5つのメーター（#878・関係の4本の行に効く数）: ③温度の
   assert.ok(vd > 0 && w > vd, "判定は --write の分かれ道より前（dry でも出る）");
   assert.match(src.slice(vd - 400, vd), /\.like\("metric", "backdata:%"\)\.gte\("day", since7\)\.lt\("day", day\)/);
   assert.ok(src.includes("＝赤の有無は分からない"), "前の7日を読めない時は赤なしと書かない");
+});
+
+// ── #1826 今のボタンで読んだ印の数（作り物の数だけ）──
+t("今のボタンの行: 印の数・ウ・イ・迷う・押した番での当たり（決まった 0 の日は当たりの行を書かない）・本文の欄が無い", () => {
+  const nowMs = Date.parse("2026-12-27T00:00:00.000Z");
+  const sum = { version: "now-button@1", turns: 10, byLabel: { ア: 4, イ: 2, ウ: 1, エ: 2, 迷う: 1 }, uKeys: { zenryoku_support: 1 }, iKeys: { estimate_sheet: 2 }, uByPicker: 0, iBeforeRecord: 1, byMonth: {} };
+  const check = { n: 40, decided: 35, same: 34, sameStrict: 33, torn: 4, tornHasTruth: 3, missed: 1, byButton: {}, confusions: {} };
+  const f = { at: "2026-12-26T14:00:00.000Z", version: "now-button@1", summary: sum, inScope: { ...sum, turns: 8, byLabel: { ア: 3, イ: 2, ウ: 1, エ: 1, 迷う: 1 } }, check, llm: { applied: false } };
+  const rows = nowButtonQualityRows(f, "2026-12-27", nowMs);
+  const get = (m: string) => rows.find((r) => r.metric === m);
+  assert.deepEqual(rows.map((r) => r.metric), ["backdata:now_button:labeled", "backdata:now_button:u", "backdata:now_button:i", "backdata:now_button:torn", "backdata:now_button:press_hit"]);
+  assert.equal(get("backdata:now_button:u")?.value, 1);
+  assert.equal(get("backdata:now_button:u")?.detail.in_scope, 1);
+  assert.equal(get("backdata:now_button:i")?.detail.before_record, 1);
+  assert.equal(get("backdata:now_button:press_hit")?.value, 94.3);
+  assert.equal(get("backdata:now_button:press_hit")?.n, 35);
+  assert.equal(get("backdata:now_button:press_hit")?.detail.gate, true);
+  assert.ok(rows.every((r) => r.day === "2026-12-27" && r.scope === "all" && r.metric.startsWith("backdata:now_button:")));
+  assert.ok(!/"(?:quote|text|context|body)"/.test(JSON.stringify(rows)), "本文の欄が無い");
+  assert.equal(nowButtonQualityRows({ ...f, check: { ...check, decided: 0, same: 0, sameStrict: 0 } }, "2026-12-27", nowMs).some((r) => r.metric === "backdata:now_button:press_hit"), false);
+});
+t("今のボタンの行: ファイルが無い・崩れた・古い（3日より前）日は書かない＝古い数を今日の数と読ませない", () => {
+  const nowMs = Date.parse("2026-12-27T00:00:00.000Z");
+  const sum = { version: "now-button@1", turns: 1, byLabel: { ア: 1, イ: 0, ウ: 0, エ: 0, 迷う: 0 }, uKeys: {}, iKeys: {}, uByPicker: 0, iBeforeRecord: 0, byMonth: {} };
+  const check = { n: 1, decided: 1, same: 1, sameStrict: 1, torn: 0, tornHasTruth: 0, missed: 0, byButton: {}, confusions: {} };
+  assert.equal(nowButtonQualityRows(null, "2026-12-27", nowMs).length, 0);
+  assert.equal(nowButtonQualityRows({ at: "2026-12-26T14:00:00.000Z", summary: sum }, "2026-12-27", nowMs).length, 0, "当たりの数が無い");
+  assert.equal(nowButtonQualityRows({ at: "not-a-time", summary: sum, check }, "2026-12-27", nowMs).length, 0, "時刻が読めない");
+  assert.equal(nowButtonQualityRows({ at: "2026-12-23T00:00:00.000Z", summary: sum, check }, "2026-12-27", nowMs).length, 0, `${NOW_BUTTON_STALE_DAYS}日より古い`);
+  assert.ok(nowButtonQualityRows({ at: "2026-12-24T12:00:00.000Z", summary: sum, check }, "2026-12-27", nowMs).length > 0, "3日以内は書く");
+});
+t("今のボタンの行は流れの点検の赤に入らない（backdata-red は now_button を読まない）", () => {
+  const red = readFileSync(join(__dirname, "..", "backdata-red.ts"), "utf8");
+  assert.ok(!/now_button/.test(red));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -351,7 +351,42 @@ t("原因の行の数え: 3つの形だけ・7日の open・14日の閉じ（状
     { cause_key: "station_missing:realpro:-:難波", status: "fixed", last_seen: d(24 * 30), fixed_at: d(24 * 15) },
     { cause_key: "fill_timeout:realpro", status: "open", last_seen: d(1), fixed_at: null },
   ], NOW);
-  assert.deepEqual(got, { openRecent: 2, closed14d: 1 });
+  assert.deepEqual(got, { openRecent: 2, closed14d: 1, recurred: 0 });
+});
+// 2026-12-26 W2（#1445・KB b7a0c71e）: 閉じた後にまた出た行（bumpCauses は開き直さない）・毎朝の「確かな物だけ当てる」の要約
+t("#1445: 閉じた後にまた出た行を数える（閉じた時刻より後の last_seen・1分のずれは見ない・ignored は数えない）", () => {
+  const d = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  const got = stationLearnFromCauses([
+    { cause_key: "station_missing:realpro:-:柏里", status: "fixed", last_seen: d(1), fixed_at: d(5) },
+    { cause_key: "area_unresolved:itandi:柏里", status: "fixed", last_seen: d(5), fixed_at: d(5) },
+    { cause_key: "area_unresolved:itandi:野里", status: "ignored", last_seen: d(1), fixed_at: d(5) },
+    { cause_key: "station_missing:realpro:-:花川", status: "fixed", last_seen: null, fixed_at: d(5) },
+  ], NOW);
+  assert.equal(got.recurred, 1);
+  assert.equal(got.closed14d, 4, "閉じた（ignored も閉じの数には入る）");
+  const r = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2, recurred: 1 } }, "station_learn_closing");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("また出た") && r.why.includes("再発 1"));
+});
+const applyFact = (o: Partial<NonNullable<NonNullable<FlowFacts["stationLearn"]>["apply"]>> = {}) => ({
+  lastApplyAt: new Date(NOW - 20 * 3_600_000).toISOString(), lastOver: false, runs14d: 3, fixed14d: 6, line14d: 0, typo14d: 0, town14d: 6, closedByApply14d: 6, ignored14d: 0, reverted14d: 0, reverted7d: 0, codeStale: 2, ...o,
+});
+t("#1445: 毎朝の当て＝緑は 閉じた・直した・戻した を出す／止まり・上限超え・7日の戻し＝赤／要約が無い＝まだ回っていない（赤にしない）", () => {
+  const ok = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, recurred: 0, apply: applyFact() } }, "station_learn_closing");
+  assert.equal(ok.state, "ok");
+  assert.ok(ok.why.includes("14日で閉じた 6行（当てで 6）") && ok.why.includes("直した 6（路線 0・誤字 0・町→所在地 6）") && ok.why.includes("外した（大阪の外）0") && ok.why.includes("戻した 0"), ok.why);
+  // 12/26 竹内さんの決め a56c86d6: 大阪の外を外した数は直した数と分けて出す（外しは赤にしない・閉じの数にも入れない＝画面の「無視」と同じく閉じた時刻は空）
+  const ign = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, recurred: 0, apply: applyFact({ ignored14d: 15 }) } }, "station_learn_closing");
+  assert.equal(ign.state, "ok"); assert.ok(ign.why.includes("外した（大阪の外）15") && ign.why.includes("直した 6（"), ign.why);
+  const stale = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ lastApplyAt: new Date(NOW - 60 * 3_600_000).toISOString() }) } }, "station_learn_closing");
+  assert.equal(stale.state, "bad"); assert.ok(stale.why.includes("60時間") && stale.why.includes("50時間"), stale.why);
+  const never = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ lastApplyAt: null }) } }, "station_learn_closing");
+  assert.equal(never.state, "bad"); assert.ok(never.why.includes("1度も"));
+  const over = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ lastOver: true }) } }, "station_learn_closing");
+  assert.equal(over.state, "bad"); assert.ok(over.why.includes("上限"));
+  const rev = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ reverted7d: 2, reverted14d: 2 }) } }, "station_learn_closing");
+  assert.equal(rev.state, "bad"); assert.ok(rev.why.includes("7日で戻した 2") && rev.why.includes("戻した 2"));
+  const none = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2, apply: null } }, "station_learn_closing");
+  assert.equal(none.state, "ok"); assert.ok(none.why.includes("まだ回っていない"));
 });
 // 12/23 14時の実物 ⑫〜⑯（竹内さん「作業が止まったこと分かってない・投げ出したやつも後で分かるように」KB ec8cb2ad・c6a9eb08）
 t("実物⑫: 持ち主のいない building が3日超え＝赤（持ち主ごとの数と優先0〜2 の行を出す）", () => {

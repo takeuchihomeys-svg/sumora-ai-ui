@@ -5,6 +5,7 @@
 //   今夜の番を選ぶ: npx tsx scripts/full-record-solve.ts --plan [--cap=120] [--night=YYYY-MM-DD] [--ref=<版>] [--cost-dir=<brain-exam の results>] [--write]
 //     （上限は --cap → env FULL_RECORD_SOLVE_CAP → 既定 120。--write で <exam-cache>/full-record-solve/plan-<晩>.json に書く・無ければ見るだけ）
 //   数える（朝の1行の元）: npx tsx scripts/full-record-solve.ts --summarize [--write]（--write で <exam-cache>/full-record-solve/summary.json）
+//   正解の一手（#1826・統括役 12/26 11時台）: <exam-cache>/full-record/now-button.jsonl があれば今のボタンで読んだ一手（ア・イ・ウ）・--orig-act で元の一手のまま
 //   解く（夜・今のブレインに）: まだ作っていない（統括役の決め 12/26 ②: 案が通った晩から・DeepSeek だけ・係の順番待ち exam-conductor --add・exam_runs に1行）
 import { mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -12,7 +13,8 @@ import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import {
   FULL_RECORD_TURNS_FILE, SOLVE_CAP_ENV, SOLVE_DIR, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, SOLVE_ITEMS, SOLVE_ITEM_NOTE,
-  costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readSolveRows, routeAgreeMorningLine,
+  costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readNowButtonActs, readSolveRows, routeAgreeMorningLine, withNowButtonActs,
+  NOW_BUTTON_TURNS_FILE, type SolveTurnIn,
   solveCapOf, solveCostOf, solveEligible, solveKeyOf, solveMorningLine, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
 } from "./lib/full-record-solve";
 
@@ -28,8 +30,19 @@ function headRef(): string {
   try { return execFileSync("git", ["rev-parse", "--short=9", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return "unknown"; }
 }
 
+/** #1826: 正解の一手を今のボタンの一手に（now-button.jsonl があれば・--orig-act で元の一手のまま）。1行の見出しを返す */
+function nowButtonTurns(turns: SolveTurnIn[]): { turns: SolveTurnIn[]; line: string } {
+  if (flag("orig-act")) return { turns, line: "  正解の一手: 元の一手（--orig-act・今のボタンで読んだ印を使わない）" };
+  const nb = readNowButtonActs(root);
+  if (!nb.at) return { turns, line: `  正解の一手: 元の一手（今のボタンの印が無い: ${NOW_BUTTON_TURNS_FILE(root)}・夜の scripts/now-button-label.ts の後から今のボタンで）` };
+  const w = withNowButtonActs(turns, nb.by);
+  return { turns: w.turns, line: `  正解の一手: 今のボタンで読む（#1826・印 ${num(nb.by.size)}番 ${jst(nb.at)}・読めない ${nb.bad}）→ 一手が変わる番 ${num(w.changed)}（${Object.entries(w.byLabel).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）・元の一手は actOrig（--orig-act で元のまま）` };
+}
+
 function plan(): void {
-  const { turns, bad, at } = readFullRecordTurns(root);
+  const { turns: turnsRaw, bad, at } = readFullRecordTurns(root);
+  const nbT = nowButtonTurns(turnsRaw);
+  const turns = nbT.turns;
   if (!turns.length) { console.error(`全部の記録の表が無い・空（${FULL_RECORD_TURNS_FILE(root)}）。晩の費用0の仕事 full-record-turns を先に`); process.exitCode = 2; return; }
   const night = arg("night") || upcomingNightKeyOf(Date.now());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(night)) { console.error(`--night は YYYY-MM-DD（${night}）`); process.exitCode = 2; return; }
@@ -48,6 +61,7 @@ function plan(): void {
   console.log(`  表: ${num(turns.length)}番（turns.jsonl ${jst(at)}・読めない行 ${bad}）→ 作り直せる番 ${num(s.cands)}（${s.convs}会話・取っておいた組 ${num(s.holdCands)}番＝会話の5つに1つ）`);
   console.log(`  解いた行: ${num(rows.length)}（読めない ${badRows}）・今夜すでに ${p.doneTonight}番 → まだ ${num(s.never)}・ほかの版だけ ${num(s.otherRef)}・今の版 ${num(s.sameRef)}`);
   console.log(`  今夜の番: ${p.picks.length}（上限 ${p.cap}・${capR.src === "default" ? `既定（${SOLVE_CAP_ENV} で変える）` : capR.src === "env" ? SOLVE_CAP_ENV : "--cap"}${capR.note ? `・${capR.note}` : ""}）＝まだ ${w("new")}・ほかの版 ${w("other_ref")}・今の版 ${w("again")}｜当てる組 ${p.picks.length - hold}・取っておいた組 ${hold}（効き目の見張りだけ）`);
+  console.log(nbT.line);
   console.log(`  一回り: まだの番を全部解くまで ${s.nightsToFirstCover ?? "—"}晩・表の全部で ${s.cycleNights ?? "—"}晩`);
   const scenes = Object.entries(s.byScene).sort((a, b) => b[1].cands - a[1].cands);
   console.log(`  場面（表→今夜）: ${scenes.map(([k, v]) => `${k} ${pct(v.cands, s.cands)}→${pct(v.picks, p.picks.length)}`).join(" ／ ")}`);
@@ -66,11 +80,13 @@ function plan(): void {
 function summarize(): void {
   const now = Date.now();
   const { rows, bad } = readSolveRows(root);
-  const { turns } = readFullRecordTurns(root);
+  const nbT = nowButtonTurns(readFullRecordTurns(root).turns);
+  const turns = nbT.turns;
   const candKeys = turns.length ? new Set(turns.filter(solveEligible).map(solveKeyOf)) : null;
   const s = solveSummaryOf(rows, { nowIso: new Date(now).toISOString(), candKeys, bad });
   console.log(`全部の記録の物差し ③ 数え（#1682・LLM 0・DB 0）: 行 ${num(rows.length)}（読めない ${bad}）・晩 ${s.nights.count}（${s.nights.first ?? "—"}〜${s.nights.last ?? "—"}）`);
   console.log(routeAgreeMorningLine(readFullRecordSummary(root), now));
+  console.log(nbT.line);
   console.log(solveMorningLine(s, now) ?? `- 全部の記録の一致（今のブレイン・#1682）: まだ解いていない（作り直せる ${candKeys ? num(candKeys.size) : "—"}番・② の夜の回から）`);
   if (s.solved) {
     for (const r of ["aix", "reply"] as const) console.log(`  竹内さんが ${r === "aix" ? "AIX" : "返信"} の番: ${SOLVE_ITEMS.map((it) => `${SOLVE_ITEM_NOTE[it]} ${s.byGoldRoute[r][it].n ? `${s.byGoldRoute[r][it].pct}%（${s.byGoldRoute[r][it].n}）` : "—"}`).join("・")}`);
@@ -85,4 +101,4 @@ function summarize(): void {
 if (flag("plan")) plan();
 else if (flag("summarize")) summarize();
 else if (flag("run")) { console.error("解く回（今のブレインに解かせる夜の回）はまだ作っていない（統括役の決め 12/26 ②: 案が通った晩から・DeepSeek だけ・係の順番待ち・exam_runs に1行）"); process.exitCode = 2; }
-else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--write] ／ --summarize [--write]（どちらも LLM 0・DB 0）"); process.exitCode = 2; }
+else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--write] ／ --summarize [--write]（どちらも LLM 0・DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }

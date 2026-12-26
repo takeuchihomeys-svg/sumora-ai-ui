@@ -30,6 +30,7 @@ import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, typ
 import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary";
+import { pressCheckPasses, type NowButtonSummary, type PressCheck } from "../../app/lib/now-button";
 
 export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
 /** 点検する列（埋めた列。grasp は 12/26 02時台に BACKDATA_COLS に入った＝重ねて足さない。重ねると backdata:fill:grasp が1回の upsert に2行＝quality_daily の書き込みが落ちる） */
@@ -223,6 +224,30 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   }
   const p = c.pickers;
   out.push(row("backdata:aix_pickers:keyed", pct(p.keyed, p.base), p.base, { unit: "%", aix_turns: p.aixTurns, keyed: p.keyed, empty: p.empty, unjoined: p.unjoined, none_before: p.noneBefore, no_row: p.noRow, unknown: p.unknown, note: "AIX の番（9/27 の picker_choices より前・ボタンの分からない番を除く）のうちボタン＋ピッカーの鍵がある割合。unjoined＝turn-pickers につながらない番（鎖が止まると増える）" }));
+  return out;
+}
+
+// ─── #1826 今のボタンで読んだ印（scripts/now-button-label.ts の now-button-summary.json・数だけ・本文なし）─────────────────
+//   2026-12-26 作業員W2（台帳 #1826 の済みの線「毎朝 backdata:now_button:* の1行」・統括役 12/26 11時台「明朝の報告に「ウ」の番の数を1行」）:
+//   形: 順に行う手（夜に印 → 朝にここで数を行にする）。前提: 夜の印のファイルが無い日・古い日（NOW_BUTTON_STALE_DAYS より前）は行を書かない（古い数を今日の数と読ませない）。
+//   入れ物: quality_daily の行（印ごとの数・押した番での当たり）。流れの点検（backdata-red）はこの行を読まない＝赤の分かれ道は増やさない
+export type NowButtonSummaryFile = { at?: string | null; version?: string | null; summary?: NowButtonSummary | null; inScope?: NowButtonSummary | null; check?: PressCheck | null; llm?: { applied?: boolean; calls?: number; usd?: number } | null };
+export const NOW_BUTTON_STALE_DAYS = 3;
+export function nowButtonQualityRows(f: NowButtonSummaryFile | null | undefined, day: string, nowMs: number): QualityRow[] {
+  const s = f?.summary, c = f?.check;
+  const atMs = Date.parse(String(f?.at ?? ""));
+  if (!s || !c || !Number.isFinite(atMs) || nowMs - atMs > NOW_BUTTON_STALE_DAYS * D) return [];
+  const si = f?.inScope ?? null;
+  const top = (m: Record<string, number>, k: number) => Object.fromEntries(Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, k));
+  const base = { version: f?.version ?? s.version, at: f?.at ?? null };
+  const row = (metric: string, value: number, n: number, detail: Record<string, unknown>): QualityRow => ({ day, metric, scope: "all", value, n, source: BACKDATA_CHECK_SOURCE, detail: { ...base, ...detail } });
+  const out: QualityRow[] = [
+    row("backdata:now_button:labeled", s.turns, s.turns, { unit: "番", by_label: s.byLabel, in_scope: si?.byLabel ?? null, note: "竹内さんの番（全部の記録）を今のボタンで読んだ印の数（ア 押した・イ ボタンがあったのに手打ち・ウ ボタンが無かった頃の手打ち・エ 返信・迷う）" }),
+    row("backdata:now_button:u", s.byLabel.ウ, s.turns, { unit: "番", in_scope: si?.byLabel.ウ ?? null, keys: top(s.uKeys, 8), by_picker: s.uByPicker, note: "ボタン（ピッカー）がまだ無かった頃の手打ち＝今ならこのボタン×ピッカー" }),
+    row("backdata:now_button:i", s.byLabel.イ, s.turns, { unit: "番", in_scope: si?.byLabel.イ ?? null, keys: top(s.iKeys, 8), before_record: s.iBeforeRecord, note: "ボタンがあったのに手打ち（一致の数え方 c932b191 は変えない＝外れのまま）" }),
+    row("backdata:now_button:torn", s.byLabel.迷う, s.turns, { unit: "番", in_scope: si?.byLabel.迷う ?? null, llm_applied: f?.llm?.applied ?? false, note: "決まりの読みで割れた番（夜の DeepSeek の答えが門を通った時だけ印に入る）" }),
+  ];
+  if (c.decided > 0) out.push(row("backdata:now_button:press_hit", pct(c.sameStrict, c.decided), c.decided, { unit: "%", n: c.n, decided: c.decided, same_strict: c.sameStrict, torn: c.torn, torn_has_truth: c.tornHasTruth, missed: c.missed, gate: pressCheckPasses(c), note: "竹内さんが押した番の AIX の文を手打ちとして読み、押したボタンとちょうど同じだった割合（門 90%・決まった 30 以上）" }));
   return out;
 }
 

@@ -628,6 +628,9 @@ export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why
   { id: 1436, sw: "REPLY_MATCH_BURST_ROUTE", why: "返信の一致の物差し（道＝返信か AIX か）＝地図ではない" },
   // 2026-12-26 作業員W2（strategy-builtoff-check の知らせ 09:3x）: #1400 AREA_MODE_DIST_MORE（物件検索・12/26 05:31 に all＝on）と #1587 EXAM_FOUNDATION_WIDE（試験・done）は
   //   built_off でなくなった＝条件（builtOffMatches は stage=built_off だけ）に当たらない＝外す訳も要らない＝消した。段を戻して built_off に戻ったら赤で出る（その時ここに1行戻す）
+  // 2026-12-26 統括役（改善の流れの点検の赤「作ったまま off の割り当て無し #1445」）: 題の「駅」で条件に当たるが、拡張が押せなかった駅・言葉の学び＝物件検索。
+  //   on になって built_off でなくなったら、上の #1400 と同じく消してよい
+  { id: 1445, sw: "STATION_MAP_SERVE_STATIONS_ONLY", why: "物件検索（拡張が押せなかった駅・言葉の学び）＝申込までの地図ではない" },
 ];
 /** 条件に当たるのに割り当ても外す訳も無い行（赤） */
 export function builtOffUnassigned(rows: readonly BuiltOffRow[]): BuiltOffRow[] {

@@ -39,6 +39,7 @@ import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_T
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 import { backdataFlowVerdict, type BackdataFlowFact } from "./backdata-red"; // 2026-12-26 W2（#1764 ②・KB 4c9a9e9a・8a553342）: 近い過去の番の表のバックデータの毎朝の点検
+import { STATION_LEARN_STALE_HOURS, type StationLearnApplyFact } from "../../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445・KB b7a0c71e）: 確かな物だけ当てる毎朝の要約
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -77,7 +78,9 @@ export type FlowFacts = {
   envKeys: Array<{ where: string; exists: boolean; hasKey: boolean }> | null;
   /** 拡張が押せなかった駅・言葉の学び（KB 1c8fe0f8）: servedBad＝本番の配る口（GET /api/station-map）が今配っている駅でない行の数（読めなければ null）・
    *  openRecent＝7日以内に出て open のままの原因の行（station_missing・route_missing・area_unresolved）の種類・closed14d＝14日以内に閉じた行。原因の表を読めなければ null */
-  stationLearn?: { servedBad: number | null; openRecent: number; closed14d: number } | null;
+  //   2026-12-26 W2（#1445・KB b7a0c71e）: recurred＝閉じた後にまた出た行（search-audit-server の bumpCauses は閉じた行を開き直さない＝数えないと隠れる）・
+  //   apply＝毎朝の「確かな物だけ当てる」の要約（station-miss-learn --apply-sure・無ければ null＝まだ回っていない）
+  stationLearn?: { servedBad: number | null; openRecent: number; closed14d: number; recurred?: number; apply?: StationLearnApplyFact | null } | null;
   /** 台帳の building・testing・blocked の行（投げ出しの候補を数える元）。読めなければ null */
   ledgerOpen?: LedgerRow[] | null;
   /** 14日以内に dropped にした行のうち理由の無い物（blocker が空・next_step にやらない理由も置き換え先も無い）。読めなければ null */
@@ -286,12 +289,14 @@ export function nightOutTally(files: ReadonlyArray<{ name: string; body: string 
 }
 
 /** 押せなかった駅・言葉の原因の行（search_audit_causes の station_missing・route_missing・area_unresolved）から、7日以内に出て open の種類と14日以内に閉じた行を数える */
-export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs: number): { openRecent: number; closed14d: number } {
+export function stationLearnFromCauses(rows: ReadonlyArray<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs: number): { openRecent: number; closed14d: number; recurred: number } {
   const mine = rows.filter((r) => /^(station_missing|route_missing|area_unresolved):/.test(String(r.cause_key ?? "")));
   const within = (iso: string | null, ms: number) => !!iso && Number.isFinite(Date.parse(iso)) && nowMs - Date.parse(iso) <= ms;
   return {
     openRecent: mine.filter((r) => (r.status ?? "open") === "open" && within(r.last_seen, 7 * 24 * H)).length,
     closed14d: mine.filter((r) => (r.status ?? "open") !== "open" && within(r.fixed_at, 14 * 24 * H)).length,
+    // 閉じた後にまた出た（閉じた時刻より後に last_seen が動いた・時計のずれ 1分は見ない）
+    recurred: mine.filter((r) => (r.status ?? "open") === "fixed" && !!r.fixed_at && !!r.last_seen && Date.parse(r.last_seen) - Date.parse(r.fixed_at) > 60_000).length,
   };
 }
 
@@ -937,18 +942,29 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "station_learn_closing",
     label: "拡張が押せなかった駅・直せなかった言葉が学ばれて閉じている（KB 1c8fe0f8）",
-    must: "配る口（GET /api/station-map）が駅でない行（否定の控え unknown・町 town:・誤字 typo:・not_station）を配らず、7日以内に出た押せなかった駅・言葉があるなら14日以内に1行以上閉じている",
+    must: "配る口（GET /api/station-map）が駅でない行（否定の控え unknown・町 town:・誤字 typo:・not_station）を配らず、7日以内に出た押せなかった駅・言葉があるなら14日以内に1行以上閉じている。" +
+      "閉じた行がまた出ていない（再発 0）。毎朝の「確かな物だけ当てる」（#1445・KB b7a0c71e・大阪の外は外す KB a56c86d6）が50時間以内に回り、上限超えが無く、7日で戻した数が 0",
     owner: "統括役",
-    next: "配っている時は STATION_MAP_SERVE_STATIONS_ONLY を all に（サーバーの口だけ・拡張は変えない）。閉じていない時は scripts/station-miss-learn.ts で根の分け・後で押せた行・学ぶ物の案を見て、--apply-close で閉じる（初めは竹内さんの OK）",
+    next: "配っている時は STATION_MAP_SERVE_STATIONS_ONLY を all に（サーバーの口だけ・拡張は変えない）。閉じていない時は scripts/station-miss-learn.ts で根の分け・確かな物の案（⑥）を見て --apply-sure（毎朝の鎖が回す）。" +
+      "再発は原因の行を open に戻して根を見直す。戻した時は --revert=<当ての id> の控え（exam-cache/station-learn/）で何を戻したか読み、分けの誤りを直してから当て直す",
     judge: (f) => {
       const s = f.stationLearn;
       if (!s) return { state: "unknown", why: "原因の表（search_audit_causes）を読めなかった" };
       const bad: string[] = [];
       if (s.servedBad !== null && s.servedBad > 0) bad.push(`配る口が駅でない行を ${s.servedBad}行配っている（拡張が「入居時期」「急ぎ」や町の名前を駅として押しに行く）`);
       if (s.openRecent > 0 && s.closed14d === 0) bad.push(`7日以内に押せなかった駅・言葉が ${s.openRecent}種あるのに14日で1行も閉じていない（学びの輪が回っていない）`);
-      if (bad.length) return { state: "bad", why: bad.join("・") };
-      if (s.servedBad === null) return { state: "unknown", why: `配る口を読めなかった（7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行）` };
-      return { state: "ok", why: `配る口の駅でない行 0・7日の開いた行 ${s.openRecent}種・14日で閉じた ${s.closed14d}行` };
+      if ((s.recurred ?? 0) > 0) bad.push(`閉じた後にまた出た原因の行が ${s.recurred}（閉じた行は開き直らない＝隠れる・open に戻して根を見直す）`);
+      const a = s.apply;
+      if (a) {
+        const ageH = a.lastApplyAt ? (f.nowMs - Date.parse(a.lastApplyAt)) / H : Infinity;
+        if (!(ageH <= STATION_LEARN_STALE_HOURS)) bad.push(`毎朝の「確かな物だけ当てる」が ${Number.isFinite(ageH) ? `${Math.round(ageH)}時間` : "1度も"}回っていない（線 ${STATION_LEARN_STALE_HOURS}時間）`);
+        if (a.lastOver) bad.push("最後の当てが上限を超えて1つも当てていない（分けの誤りの恐れ・案を読む）");
+        if (a.reverted7d > 0) bad.push(`7日で戻した ${a.reverted7d}（当てた物が誤っていた＝分けを直してから当て直す）`);
+      }
+      const counts = `14日で閉じた ${s.closed14d}行${a ? `（当てで ${a.closedByApply14d}）・直した ${a.fixed14d}（路線 ${a.line14d}・誤字 ${a.typo14d}・町→所在地 ${a.town14d}）・外した（大阪の外）${a.ignored14d ?? 0}・戻した ${a.reverted14d}` : ""}・再発 ${s.recurred ?? 0}`;
+      if (bad.length) return { state: "bad", why: `${bad.join("・")}（${counts}）` };
+      if (s.servedBad === null) return { state: "unknown", why: `配る口を読めなかった（7日の開いた行 ${s.openRecent}種・${counts}）` };
+      return { state: "ok", why: `配る口の駅でない行 0・7日の開いた行 ${s.openRecent}種・${counts}${a ? "" : "・毎朝の当てはまだ回っていない"}` };
     },
   },
   // ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張り（scripts/lib/stall-detectors.ts）──

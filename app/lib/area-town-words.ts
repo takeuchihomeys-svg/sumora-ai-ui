@@ -46,6 +46,23 @@ export const AREA_TOWN_STATIONS: Readonly<Record<string, { stations: string[]; w
   みなみ: { stations: ["なんば", "難波", "心斎橋"], why: "ミナミと同じ" },
 };
 
+/**
+ * 竹内さんの決め（2026-12-26 昼・統括役の問い d596a38e・KB bd51a29b・台帳 #1445）: 町の語 → 所在地（区）で探す。
+ *   「柏里・野里・花川」（大阪市西淀川区の町）は、駅（姫島・塚本・御幣島の案）ではなく所在地「西淀川区」で探す。
+ *   12/08 の「町の名前は近くの駅で探す」（AREA_TOWN_STATIONS）とは別の答え。理由は聞いていないので決まりには広げない（この表の語だけ）。
+ *   同じ区の町が並ぶ時にいつも区で探すのかは、統括役が別の問いで聞く（押せなかった記録で同じ型は 12/26 に 1人だけ）。
+ *   拡張に効くのは配る表（region_map: 語→区・拡張の LEARNED_WARD_MAP・仕分けで「地域」になる）。
+ *     入れるのは scripts/station-miss-learn.ts --apply-sure の「町→所在地」（app/lib/station-learn-apply.ts・前の値の控えと戻す道つき）。
+ *   ここに入れた語は、決め待ちの表（AREA_TOWN_WORDS＝要確認の1行）と近くの駅の表（AREA_TOWN_STATIONS）には入れない（両方に入れると読みが割れる）
+ */
+export const AREA_TOWN_WARDS: Readonly<Record<string, { ward: string; kb: string; basis: string }>> = {
+  柏里: { ward: "大阪市西淀川区", kb: "bd51a29b", basis: "竹内さん 12/26・KB bd51a29b・問い d596a38e" },
+  野里: { ward: "大阪市西淀川区", kb: "bd51a29b", basis: "竹内さん 12/26・KB bd51a29b・問い d596a38e" },
+  花川: { ward: "大阪市西淀川区", kb: "bd51a29b", basis: "竹内さん 12/26・KB bd51a29b・問い d596a38e" },
+};
+/** 読みの行に添える決めの1行（決め打ちではなく材料・決めるのはブレイン） */
+export const TOWN_WARD_NOTE = "町→所在地で探す語（柏里・野里・花川→西淀川区・竹内さんの決め 12/26）";
+
 const SUFFIX = /(周辺|付近|辺り|あたり|近辺|近く|界隈|エリア|方面)+$/;
 const PREFIX = /^(大阪府)?(大阪市)?(の)?(西区|中央区|北区|平野区)?(の)?/;
 
@@ -58,6 +75,30 @@ export function townWordStations(word: string | null | undefined): string[] | nu
   return k && AREA_TOWN_STATIONS[k] ? [...AREA_TOWN_STATIONS[k].stations] : null;
 }
 
+/** 町の語 → 所在地（区）。竹内さんが所在地と決めた語だけ（AREA_TOWN_WARDS・表に無い語は null・「〇〇周辺」も同じ語として読む） */
+export function townWordWard(word: string | null | undefined): string | null {
+  const k = townWordKey(String(word ?? ""));
+  return k && AREA_TOWN_WARDS[k] ? AREA_TOWN_WARDS[k].ward : null;
+}
+
+const SEP = "・、,，/／\\s()（）";
+/**
+ * desired_area の中の「所在地と決まった町の語」を区の名前に置き換えた文（区切りの字・括弧はそのまま残す＝読みの形を変えない）。
+ *   区切りで囲まれた語だけ（「柏里町」「西淀川区柏里」の中は置き換えない・部分一致はしない）。1つも無い時は null
+ */
+export function replaceTownWordsWithWards(desiredArea: string | null | undefined): { text: string; words: string[] } | null {
+  const raw = String(desiredArea ?? "");
+  const keys = Object.keys(AREA_TOWN_WARDS);
+  if (!keys.length || !keys.some((w) => raw.includes(w))) return null;
+  const re = new RegExp(`(^|[${SEP}])(${keys.join("|")})((?:周辺|付近|辺り|あたり|近辺|近く|界隈|エリア|方面)*)(?=$|[${SEP}])`, "g");
+  const words: string[] = [];
+  const text = raw.replace(re, (_m, pre: string, w: string, suf: string) => {
+    if (!words.includes(w)) words.push(w);
+    return `${pre}${AREA_TOWN_WARDS[w].ward}${suf}`;
+  });
+  return words.length ? { text, words } : null;
+}
+
 /**
  * 2026-12-08 夜 作業員D（統括役の頼み・STORE の見張りで 95d81930「瓦屋町周辺」が印も付かずに残った）: 町の表に無い「〇〇町（周辺）」の語。
  *   区切りごとに見て、語の形（townWordKey）が「町」で終わり、駅の表に無く（isStation が false）、町の表（AREA_TOWN_WORDS・AREA_TOWN_STATIONS）にも無い物だけ。
@@ -68,7 +109,7 @@ export function unknownTownWords(desiredArea: string | null | undefined, isStati
   for (const part of String(desiredArea ?? "").split(/[・、,，\/／\s()（）]+/)) {
     const w = townWordKey(part);
     if (!/^[^\s区市府県]{1,6}町$/.test(w)) continue;
-    if (AREA_TOWN_WORDS[w] || AREA_TOWN_STATIONS[w] || isStation(w) || out.includes(w)) continue;
+    if (AREA_TOWN_WORDS[w] || AREA_TOWN_STATIONS[w] || AREA_TOWN_WARDS[w] || isStation(w) || out.includes(w)) continue;
     out.push(w);
   }
   return out;
