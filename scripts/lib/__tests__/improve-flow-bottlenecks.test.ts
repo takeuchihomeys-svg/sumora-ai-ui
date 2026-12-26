@@ -68,6 +68,8 @@ const green: FlowFacts = {
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
   stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2 },
   ledgerOpen: [{ id: 1, stage: "building", priority: 0, owner: "W2", updatedAt: "2026-12-22T10:00:00Z", title: "動いている作業" }],
+  pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
+  closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },

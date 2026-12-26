@@ -32,6 +32,7 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
+import { outsidePillars, closedWithoutMeasure, type PillarLedgerRow } from "./lib/pillar-intake"; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
@@ -409,6 +410,14 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
   const rows = (data ?? []) as Array<{ id: number; title: string; owner: string | null; origin: string | null; blocker: string | null; next_step: string | null }>;
   const pick = (xs: typeof rows) => xs.map((r) => ({ id: Number(r.id), title: r.title ?? "", owner: r.owner })).sort((a, b) => b.id - a.id);
   return { noReason: pick(droppedWithoutReason(rows)), ownerUnconfirmed: pick(ownerDroppedUnconfirmed(rows)) };
+}
+
+/** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]> } | null> {
+  const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
+  if (error || !data) return null;
+  const o = outsidePillars(data, nowMs);
+  return { outside: { open: o.open, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7) };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -989,6 +998,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const qualityChain = await qualityChainFacts(sb, nowMs).catch(() => null);
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const decisionLedger = await decisionLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1767 ②）: 直近3日の竹内さんの決めと台帳の kb_ids
+  const pillarLedger = await pillarLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837・#1838）
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1020,6 +1030,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ledgerOpen,
     droppedNoReason: dropped?.noReason ?? null,
     ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
+    pillarOutside: pillarLedger?.outside ?? null,
+    closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
     threads,
     workers,
     metrics,
@@ -1078,8 +1090,12 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
   const ownerOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.owner ?? "統括役";
   // 2026-12-24 作業員W2（#1628）: 行が設計知見の頭8字を持つ時はそれを入れる（試験の考え方の原則の行＝e6d3fb79・fb274b38 ほか）
   const kbOf = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)?.kb ?? ["9e0ef8e5", "ec8cb2ad", "c6a9eb08"];
+  // 2026-12-26 統括役（#1837・KB e237c114）: 赤から作る行は柱8（やり切る仕組み）の子にする＝柱の外に作らない（読めない時は今まで通り親なし）
+  const p8 = plan.create.length ? await sb.from("work_items").select("id").like("title", "【絶対・柱8】%").order("id").range(0, 0) : { data: [], error: null };
+  const pillar8 = !p8.error && p8.data?.length ? Number((p8.data[0] as { id: number }).id) : null;
   for (const c of plan.create) {
     const { data: row, error: e } = await sb.from("work_items").insert({
+      parent_id: pillar8,
       title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
       done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
       next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),

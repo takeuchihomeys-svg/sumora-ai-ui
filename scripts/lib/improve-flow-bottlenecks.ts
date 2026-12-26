@@ -87,6 +87,10 @@ export type FlowFacts = {
   droppedNoReason?: Array<{ id: number; title: string; owner: string | null }> | null;
   /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
   ownerDroppedUnconfirmed?: Array<{ id: number; title: string; owner: string | null }> | null;
+  /** 2026-12-26 統括役（#1837・KB e237c114）: 柱の外の開いた行（親の木が柱に届かない・on／done／dropped 以外・柱の行は除く）の数・竹内さんの頼みの数・一番古い日数。読めなければ null */
+  pillarOutside?: { open: number; req: number; oldestDays: number | null } | null;
+  /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
+  closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null }> | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -1006,6 +1010,41 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const recent = s.filter((t) => f.nowMs - Date.parse(t.at) <= 30 * 24 * H).length;
       const old = s[0];
       return { state: "bad", why: `途中（progress・started）のまま3日を超えて閉じていない作業 ${s.length}（3〜30日 ${recent}・30日超 ${s.length - recent}・一番古いのは ${new Date(Date.parse(old.at) + 9 * H).toISOString().slice(5, 10)}「${old.task.slice(0, 24)}」）` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…めっちゃ弱い気する・毎回放置」・KB e237c114・#1837）:
+    //   実物: 開いた行の 726本が柱の外（found_gap 400・作ったまま off 161・竹内さんの頼み 154）。作業員は柱の「次」からしか取らない（8a553342）ので誰も取らない
+    id: "work_outside_pillars",
+    label: "見つけた弱い所と竹内さんの頼みが柱の列に入っている（柱の外の開いた行が 0）",
+    must: "台帳の開いた行は全部、柱（【絶対・柱N】）の木の中にある。見つける道具も手で作る行も parent_id を付けて作り、同じ型は今ある行に件数を足す（柱の外の行を新しく作らない）",
+    owner: "統括役（#1837）",
+    next: "scripts/pillar-intake.ts --out= で柱へ振り分ける計画を作り、迷う行は統括役が見て入れる（竹内さんの頼みは閉じずに柱へ）→ --apply=",
+    kb: ["e237c114", "8805bd74", "8a553342"],
+    ledgerItem: 1837,
+    judge: (f) => {
+      const p = f.pillarOutside;
+      if (!p) return { state: "unknown", why: "台帳を読めなかった" };
+      if (p.open === 0) return { state: "ok", why: "開いた行はどれも柱の列の中" };
+      return { state: "bad", why: `柱の外の開いた行 ${p.open}本（竹内さんの頼み ${p.req}本${p.oldestDays != null ? `・一番古い物 ${p.oldestDays}日前` : ""}）＝作業員の列に入らず放置になる` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「やらなあかんことをちゃんとやりきることと連携もちゃんとできるまでやるってところがかなり弱く感じる」・KB f06c2a00・#1838）:
+    //   実物: 14日で on／done にした 146本のうち本番の数があるのは 30本（21%）・竹内さんの頼みは 30本中 1本。統括役も sha が main にあるだけで 6本を on にした
+    id: "closed_without_measure",
+    label: "台帳の行を本番の数（持つ→届く→使う→反映）が出てから閉じている（7日の数の無い閉じが 0）",
+    must: "on／done にする前に measured_after・measured_n・measured_at と next_step の1行に本番の数を書く（道具・記録だけの行は本番で動いて読み手が読んだ数）。今の1つが線を越えるまで次へ移らない",
+    owner: "統括役（#1838）",
+    next: "数の無い閉じは持ち主に戻す: 本番の数を付けるか、段を built_off／testing に戻す（竹内さんの頼みは数を付けてから竹内さんに見せる）",
+    kb: ["f06c2a00", "8a553342", "c6a9eb08"],
+    ledgerItem: 1838,
+    judge: (f) => {
+      const xs = f.closedNoMeasure;
+      if (!xs) return { state: "unknown", why: "台帳を読めなかった" };
+      if (!xs.length) return { state: "ok", why: "7日の on／done はどれも本番の数が付いている" };
+      const req = xs.filter((r) => r.origin === "owner_request").length;
+      return { state: "bad", why: `本番の数の無い閉じ（7日）${xs.length}本（竹内さんの頼み ${req}本・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す` };
     },
   },
   {
