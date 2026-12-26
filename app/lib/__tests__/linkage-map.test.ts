@@ -1,7 +1,11 @@
 // npx tsx app/lib/__tests__/linkage-map.test.ts
 // 2026-11-15 作業員L: 連携の地図（行の形・状態の決め方・要約・md）とスイッチの既定の読み方
 import assert from "node:assert/strict";
-import { LINKAGE_MAP, STAGES, rowStatus, switchStateOf, metaFills, summaryLine, formatLinkageMd, mapSwitchNames, nonEmptyAt, type LinkageRow } from "../linkage-map";
+import { LINKAGE_MAP, STAGES, rowStatus, switchStateOf, metaFills, summaryLine, formatLinkageMd, mapSwitchNames, nonEmptyAt, INTAKE_SHARED_CLOCK, sharedClockProblems, sharedClockTag, type LinkageRow } from "../linkage-map";
+import { FOCUS_TO_BRAIN_DEFAULT_SCENES, focusOnForScene, focusWideOnForScene, ackKeepFocusOn } from "../conductor-focus";
+import { materialPriorityMode } from "../material-priority";
+import { STAGED_SWITCHES } from "../switch-stage";
+import { REPLY_SCENE_JA } from "../reply-scene";
 import { LINKAGE_SWITCH_DEFAULTS } from "../linkage-switch-defaults";
 import { compactResult } from "../linkage-watch-server";
 import { defaultOfSnippet, scanSwitchDefaults } from "../../../scripts/lib/switch-default-scan";
@@ -110,4 +114,52 @@ t("要約の1行（先週からの増減）と md（切れている行が一番�
   assert.deepEqual(f["rag.near_focus"], { rate: 0.5, n: 2 }); n++;
   console.log("denom ack・focus ok");
 }
+// 2026-12-26 作業員W1（#1830 ②・統括役「4505・5018 が共有の時計 intakeDoneGet（4430）を最初に呼ぶ形のまま on にされたら止まる、構造の試験」）:
+//   共有の時計は最初に呼んだ所で始まる＝ブレインの前に呼ぶ所（重点をブレインに1行・材料の並びの on）のスイッチが off の間だけ安全。
+//   既定を on にする・ブレインの前に新しく待つ・時計の形を変える時はここで止まる（地図の INTAKE_SHARED_CLOCK を先に直す）
+t("共有の時計 intakeDoneGet: 地図とソースが合い、ブレインの前に呼ぶ所のスイッチの既定は全部 off・地図の md に「最初に呼んだ所で時計が始まる」", () => {
+  const src = readFileSync(join(__dirname, "../../..", INTAKE_SHARED_CLOCK.file), "utf8");
+  const scenes = Object.keys(REPLY_SCENE_JA);
+  const defaultOff = (name: string): boolean | null => {
+    if (name === "CONDUCTOR_FOCUS_TO_BRAIN") return FOCUS_TO_BRAIN_DEFAULT_SCENES.length === 0 && scenes.every((s) => !focusOnForScene(s, {}));
+    const st = STAGED_SWITCHES.find((x) => x.name === name);
+    if (st) return st.defaultStage.kind === "off";
+    const d = LINKAGE_SWITCH_DEFAULTS[name];
+    return d ? d === "off" : null;
+  };
+  assert.deepEqual(sharedClockProblems(INTAKE_SHARED_CLOCK, src, defaultOff), []);
+  // 読む関数そのものも既定で動かない（名簿の既定と読み手が食い違わない）
+  assert.notEqual(materialPriorityMode({}), "on");
+  for (const s of scenes) assert.equal(focusWideOnForScene(s, {}), false, s);
+  assert.equal(ackKeepFocusOn({}), false);
+  const row = LINKAGE_MAP.find((r) => r.id === "conductor.intake");
+  assert.equal(row?.clock, INTAKE_SHARED_CLOCK);
+  assert.equal(LINKAGE_MAP.filter((r) => r.clock).length, 1, "共有の時計を持つ行は入口の統括だけ");
+  const md = formatLinkageMd({ at: "t", results: [], prevBroken: null, switches: {} });
+  assert.match(md, /入口の統括（表→背景→重点・近い番）〔共有の時計 intakeDoneGet 4秒: 最初に呼んだ所で時計が始まる・ブレインの前に呼ぶ所 2/);
+  // 悪い入力（本物のソースに手を入れて止まること）
+  const has = (ps: string[], re: RegExp) => assert.ok(ps.some((p) => re.test(p)), `${re} が出ない: ${ps.join(" / ") || "（空）"}`);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, src, (x) => (x === "MATERIAL_PRIORITY" ? false : defaultOff(x))), /MATERIAL_PRIORITY の既定が off でない/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, src, (x) => (x === "CONDUCTOR_FOCUS_TO_BRAIN" ? false : defaultOff(x))), /CONDUCTOR_FOCUS_TO_BRAIN の既定が off でない/);
+  const b = src.indexOf(INTAKE_SHARED_CLOCK.brainCallMarker);
+  assert.ok(b > 0);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, `${src.slice(0, b)}const early2 = await intakeDoneGet();\n${src.slice(b)}`, defaultOff), /地図に無い intakeDoneGet の呼び出し/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, src.replace("intakeDoneMemo ??= Promise.race", "Promise.race"), defaultOff), /memo の Promise\.race でない/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, src.replace("r(null), 4_000))", "r(null), 6_000))"), defaultOff), /4000ms でない/);
+  // 悪い入力（並びだけの小さなソース）: 早い所をブレインの後へ・記録をブレインの前へ・印が消えた・既定が読めない・コメントは数えない
+  const DEF = "  const intakeDoneGet = () => (intakeP ? (intakeDoneMemo ??= Promise.race([intakeP, new Promise<null>((r) => setTimeout(() => r(null), 4_000))])) : null);";
+  const E1 = "        let fr = (await intakeDoneGet())?.answer?.focus_read ?? null;", E2 = "      const run = mpMode === \"on\" ? await intakeDoneGet() : null;";
+  const B = "    let response = await callBrain();", L1 = "  rv = ac.reviewReplyTriggers((await intakeDoneGet())?.answer ?? null);";
+  const L2 = "      conductor_intake: intakeDoneGet() ? ((await intakeDoneGet()) ?? undefined) : undefined,", L3 = "      conductor_focus: intakeDoneGet() ? await f() : undefined,";
+  const on = () => true, syn = (xs: string[]) => xs.join("\r\n");
+  assert.deepEqual(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, E2, B, L1, L2, L3]), on), []);
+  assert.deepEqual(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, "  // ここで intakeDoneGet() は呼ばない", E1, E2, B, L1, L2, L3]), on), []);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, B, E2, L1, L2, L3]), on), /材料の並び.*ブレインの呼び出しより後/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, E2, L2, B, L1, L3]), on), /conductor_intake.*ブレインの呼び出しより前にある＝時計を早く始める/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, E2, B, L1, L2]), on), /conductor_focus.*印がソースに無い/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([E1, E2, B, L1, L2, L3]), on), /intakeDoneGet の定義が/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, E2, L1, L2, L3]), on), /ブレインの呼び出しの印/);
+  has(sharedClockProblems(INTAKE_SHARED_CLOCK, syn([DEF, E1, E2, B, L1, L2, L3]), () => null), /既定が読めない/);
+  assert.match(sharedClockTag(undefined), /^$/);
+});
 console.log(`${n} tests ok`);
