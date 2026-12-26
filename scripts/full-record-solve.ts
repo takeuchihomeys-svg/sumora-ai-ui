@@ -76,7 +76,7 @@ function summarize(): void {
     for (const r of ["aix", "reply"] as const) console.log(`  竹内さんが ${r === "aix" ? "AIX" : "返信"} の番: ${SOLVE_ITEMS.map((it) => `${SOLVE_ITEM_NOTE[it]} ${s.byGoldRoute[r][it].n ? `${s.byGoldRoute[r][it].pct}%（${s.byGoldRoute[r][it].n}）` : "—"}`).join("・")}`);
     const sc = Object.entries(s.byScene).sort((a, b) => b[1].n - a[1].n).slice(0, 9);
     console.log(`  場面ごとの 返信か AIX か: ${sc.map(([k, v]) => `${k} ${v.route.pct ?? "—"}%（${v.n}）`).join(" ／ ")}`);
-    console.log(`  版: ${s.refs.map((r) => `${r.ref} ${r.keys}番`).join("・")}｜2択 ${s.twoChoice}番｜表に無い鍵 ${s.orphan}｜費用 $${s.usd.total}（1番 ${s.usd.perTurn == null ? "—" : `$${s.usd.perTurn}`}）`);
+    console.log(`  版: ${s.refs.map((r) => `${r.ref} ${r.keys}番`).join("・")}｜解いた道: ${s.models.map((m) => `${m.model} ${m.keys}番`).join("・")}（DeepSeek で解いた数は本番の Claude の一致ではない）｜2択 ${s.twoChoice}番｜表に無い鍵 ${s.orphan}｜費用 $${s.usd.total}（1番 ${s.usd.perTurn == null ? "—" : `$${s.usd.perTurn}`}）`);
     console.log(`  学びに渡す名簿（当てる組だけ）: 外れの番 ${s.missKeys.length}・前の版より悪くなった番 ${s.worseKeys.length}`);
   }
   if (flag("write")) { mkdirSync(SOLVE_DIR(root), { recursive: true }); writeFileSync(SOLVE_SUMMARY_FILE(root), JSON.stringify(s, null, 1)); console.log(`  書いた: ${SOLVE_SUMMARY_FILE(root)}`); }

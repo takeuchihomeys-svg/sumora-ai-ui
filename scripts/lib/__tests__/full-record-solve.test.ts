@@ -298,7 +298,7 @@ t("朝の1行④: 地図の一致（今の表の形・幅・期間・古さ・�
   assert.equal(rebuildableOf(fr), 1630);
 });
 
-t("朝の1行③: 今のブレインの一致は解いた番がある時だけ・取っておいた組は別の数", () => {
+t("朝の1行③: 今のブレインの一致は解いた番がある時だけ・取っておいた組は別の数・解いた道（model）を必ず書く", () => {
   assert.equal(solveMorningLine(null, Date.now()), null);
   assert.equal(solveMorningLine(solveSummaryOf([], { nowIso: "2026-12-28T00:00:00.000Z" }), Date.now()), null);
   const s = solveSummaryOf(R, { nowIso: "2026-12-28T00:00:00.000Z", candKeys: CAND });
@@ -306,6 +306,11 @@ t("朝の1行③: 今のブレインの一致は解いた番がある時だけ�
   assert.match(l, /^- 全部の記録の一致（今のブレイン・full_record:brain_route/);
   assert.ok(l.includes("返信か AIX か 33.3%（3番") && l.includes("取っておいた組（効き目の見張り）返信か AIX か 0%（1番") && l.includes("解いた番 3/4") && l.includes("解けなかった 1"), l);
   assert.ok(solveMorningLine(s, Date.parse("2026-12-31T01:00:00Z"))!.includes("古い"));
+  assert.deepEqual(s.models, [{ model: "不明", keys: 3 }]);
+  assert.ok(l.includes("道 不明"), "解いた道の無い行は「不明」と書く（本番の Claude の一致と読み違えない）");
+  const sd = solveSummaryOf(R.map((r) => ({ ...r, model: "deepseek-all" })), { nowIso: "2026-12-28T00:00:00.000Z", candKeys: CAND });
+  assert.deepEqual(sd.models, [{ model: "deepseek-all", keys: 3 }]);
+  assert.ok(solveMorningLine(sd, Date.parse("2026-12-28T01:00:00Z"))!.includes("道 deepseek-all"));
 });
 
 t("手元のファイル: 地図の一致は毎朝・今のブレインの一致は数えの表がある時だけ", () => {

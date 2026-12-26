@@ -293,6 +293,8 @@ export type SolveSummary = {
   nights: { first: string | null; last: string | null; count: number };
   cands: number | null; solved: number; failed: number; orphan: number; rows: number; bad: number;
   refs: Array<{ ref: string; keys: number }>;
+  /** 解いた道（行の model・番の数の多い順）。夜の回は DeepSeek で解く＝本番の Claude の一致ではない（朝の1行に必ず出す・読み違えない） */
+  models: Array<{ model: string; keys: number }>;
   items: Record<SolveItem, Yard>;
   byGroup: Record<SolveGroup, Record<SolveItem, Yard>>;
   byGoldRoute: Record<SolveRoute, Record<SolveItem, Yard>>;
@@ -324,6 +326,9 @@ export function solveSummaryOf(rows: ReadonlyArray<SolveRow>, o: { nowIso: strin
   const newestAt = new Map<string, string>();
   for (const r of L) if (!newestAt.has(r.ref) || r.at > newestAt.get(r.ref)!) newestAt.set(r.ref, r.at);
   const refs = [...refsM.entries()].map(([ref, keys]) => ({ ref, keys })).sort((a, b) => (newestAt.get(b.ref) ?? "").localeCompare(newestAt.get(a.ref) ?? ""));
+  const modelsM = new Map<string, number>();
+  for (const r of L) { const m = String(r.model ?? "").trim() || "不明"; modelsM.set(m, (modelsM.get(m) ?? 0) + 1); }
+  const models = [...modelsM.entries()].map(([model, keys]) => ({ model, keys })).sort((a, b) => b.keys - a.keys || a.model.localeCompare(b.model));
   const byScene: Record<string, { n: number; route: Yard }> = {};
   const sceneAg = new Map<string, SolveAgree[]>();
   for (const r of L) { const s = r.scene ?? "(なし)"; if (!sceneAg.has(s)) sceneAg.set(s, []); sceneAg.get(s)!.push(ag.get(r.key)!); }
@@ -353,7 +358,7 @@ export function solveSummaryOf(rows: ReadonlyArray<SolveRow>, o: { nowIso: strin
     v: FULL_RECORD_SOLVE_VERSION, by: "scripts/full-record-solve.ts（作業員W2・#1682 ②〜④）", at: o.nowIso, metric: SOLVE_METRIC,
     nights: { first: nights[0] ?? null, last: nights[nights.length - 1] ?? null, count: nights.length },
     cands: o.candKeys ? o.candKeys.size : null, solved: latest.size, failed, orphan, rows: rows.length, bad: o.bad ?? 0,
-    refs, items: yardsOf(L.map((r) => ag.get(r.key)!)),
+    refs, models, items: yardsOf(L.map((r) => ag.get(r.key)!)),
     byGroup: { fit: yardsOf(L.filter((r) => grp(r) === "fit").map((r) => ag.get(r.key)!)), hold: yardsOf(L.filter((r) => grp(r) === "hold").map((r) => ag.get(r.key)!)) },
     byGoldRoute: { aix: yardsOf(L.filter((r) => r.gold.route === "aix").map((r) => ag.get(r.key)!)), reply: yardsOf(L.filter((r) => r.gold.route === "reply").map((r) => ag.get(r.key)!)) },
     byScene, twoChoice: L.filter((r) => r.brain?.twoChoice).length, paired, missKeys, worseKeys,
@@ -390,7 +395,7 @@ export function solveMorningLine(s: SolveSummary | null | undefined, nowMs: numb
   const it = s.items, ho = s.byGroup.hold;
   const pr = s.paired.fit.both || s.paired.hold.both ? `｜前の版と同じ番 当てる組 ${s.paired.fit.both}（良く ${s.paired.fit.better}・悪く ${s.paired.fit.worse}）・取っておいた組 ${s.paired.hold.both}（良く ${s.paired.hold.better}・悪く ${s.paired.hold.worse}）` : "";
   return `- 全部の記録の一致（今のブレイン・${s.metric}・#1682・記録だけ）: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
-    + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}${s.failed ? `・解けなかった ${s.failed}` : ""}）${pr}`;
+    + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}・道 ${(s.models ?? []).map((m) => m.model).join("/") || "不明"}${s.failed ? `・解けなかった ${s.failed}` : ""}）${pr}`;
 }
 
 // ─── 手元のファイルの読み（LLM 0・DB 0）──────────────────────────────────────────────
