@@ -1252,7 +1252,12 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const ranked = intake.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
     ? rankPillars(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rankLine(r))).catch((e) => console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
     : undefined));
-  ranked.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
+  // 2026-12-26 統括役（#1888・12/26 20:55 の本番の誤った赤）: 並べ直し・手の並びの入れ替えで柱の「今」が昼に替わると、作業の前に読む決まりが朝まで付かず
+  //   流れの点検 pillar_head_rules（部品④）が赤になった（#1491 を柱6 の先頭に動かした直後）。--ledger の3時間ごとにも、並べの後に付ける（7日以内に付けた行は引かない・埋め込みは足りない行だけ）
+  const ruled = ranked.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? import("./lib/pillar-rules-run").then(({ markPillarHeads, rulesLine }) => markPillarHeads(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rulesLine(r)))).catch((e) => console.log(`- 作業の前に読む決まり: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : undefined));
+  ruled.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {

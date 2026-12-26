@@ -71,6 +71,13 @@ t("12/26 20:40 の本番の型なし 3本に型が付く（数の無い閉じ＝
   assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
 });
 
+// 12/26 20:55 の本番: #1491 を柱6 の先頭に動かした直後、作業の前に読む決まりの無い今の行で部品④が赤・型なし（表に足した）
+t("12/26 20:55 の本番の型なし 1本（柱の今の行に決まりが無い）＝つないでいない", () => {
+  const r = { id: "pillar_head_rules", why: "作業の前に読む決まりの無い今の行 1本（#1491（柱 #1781））＝決まりを読まずに作り始める", state: "bad" };
+  assert.equal(stallTypeOf(r), "not_shipped");
+  assert.equal(stallTally([r]).find((x) => x.type === "untyped"), undefined);
+});
+
 t("判定が付けた型が先・赤でない行は数えない・型の無い赤は型なし", () => {
   assert.equal(stallTypeOf({ id: "recurring_jobs_running", state: "bad", why: "直しが効かなかった 1（x）", stall: "owner_stalled" }), "owner_stalled");
   assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "何かがおかしい" }), "untyped");
