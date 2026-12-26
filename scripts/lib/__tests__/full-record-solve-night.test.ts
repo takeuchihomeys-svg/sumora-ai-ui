@@ -10,6 +10,8 @@ import {
 } from "../full-record-solve-night";
 import { FULL_RECORD_SOLVE_VERSION, agreeOfRow, parseSolveLines, solveAgreeOf, solveBrainOf, solveGoldOf, solveGroupOf, solveKeyOf, solveSummaryOf, type SolvePick, type SolveTurnIn } from "../full-record-solve";
 import { problemsFileOf } from "../exam-problems-file";
+import { resultProviderOk, solvePartOf, solveProblemsFileOf, solveRunFileOf, solveRunNameOf } from "../full-record-solve-night";
+import { SOLVE_DIR, rowProviderOf } from "../full-record-solve";
 import { splitCmdArgs, BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "../exam-plan";
 
 let pass = 0, fail = 0;
@@ -179,11 +181,16 @@ t("数え（朝の1行の元）: 文の欄は返信の番で測れた行だけ�
 
 t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表の2つ・spec と problems.json は書かない", () => {
   const src = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n"); // 取り出しで CRLF になる手元（core.autocrlf）でも同じ
-  assert.ok(!/setupLlmTest|llm-test-harness|deepseek-client|anthropic|openai|embedding|generate-reply/i.test(src), "LLM・埋め込みの入口が無い");
+  assert.ok(!/setupLlmTest|llm-test-harness|deepseek-client|anthropic|embedding|generate-reply|llm-alt-provider|from "openai"|new OpenAI\(/i.test(src), "LLM・埋め込みの入口が無い（送り先の名の openai と余りの関所の読みは LLM を呼ばない）");
   assert.ok(src.indexOf("SOLVE_BUILD_SAMPLE_MAX") > 0 && src.indexOf("SOLVE_BUILD_SAMPLE_MAX)") < src.indexOf("createClient(url"), "昼の守りは DB の前");
   assert.equal(SOLVE_BUILD_SAMPLE_MAX, 5);
   assert.equal((src.match(/writeFileSync\(/g) ?? []).length, 2);
-  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night\),/.test(src));
+  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night, provider, part\),/.test(src));
+  // 送り先（B）: 守りか OpenAI の余りの関所が断ったら積む1行を出さない＝1行より前で止める・OpenAI の余りの関所は DB の読みだけ（中で読む）
+  assert.ok(src.indexOf("if (!guard.ok || !spareOk)") > 0 && src.indexOf("if (!guard.ok || !spareOk)") < src.indexOf("solveQueueCmdOf(run, {"), "断られた時は1行の前で止める");
+  assert.match(src, /await import\("\.\/lib\/exam-openai-spare-read"\)/);
+  assert.ok(!/^import\s+(?!type)[^;]*from "\.\/lib\/exam-openai-spare/m.test(src), "余りの関所は OpenAI の回だけ中で読む（DeepSeek の回の読み込みを増やさない）");
+  assert.match(src, /planExamProvider\(\{\s*mode: "on", manual: \{ brain: true, writer: true \}/, "brain-exam の回の頭と同じ名指しの OpenAI の回の決め");
   assert.ok(!/spec\.json|brain-exam\/problems\.json/.test(src.replace(/^\s*\/\/.*$/gm, "")), "spec.json・problems.json の道を持たない（注の外）");
   assert.ok(!/^import\s+(?!type)[^;]*from "\.\/brain-exam-add"/m.test(src), "brain-exam-add は中で読む（台本の入口を走らせない）");
   assert.match(src, /await import\("\.\/brain-exam-add"\)/);
@@ -200,6 +207,68 @@ t("台本の配線（構造）: 行にする所は DB の口を持たず、部�
   const lib = readFileSync(join(__dirname, "..", "full-record-solve-night.ts"), "utf8").replace(/\r\n/g, "\n"); // 下の ;$ の線（m）は CRLF だと外れる
   assert.ok(!/from "@supabase|createClient\(|setupLlmTest\(|\bfetch\(|llm-test-harness/.test(lib), "部品の側も DB・LLM の口が無い");
   assert.match(lib, /^import type \{ ExamSpec \} from "\.\.\/brain-exam-add";$/m, "brain-exam-add は型だけ");
+});
+
+
+// ─── 送り先（統括役 12/26 21:5x の B）──────────────────────────────────────────────────
+t("送り先の印と置き場: DeepSeek は今まで通り（frs-<晩>・full-record-solve）・OpenAI は frs-oa-<晩>・別の置き場・比べの回は印と名の後ろに part", () => {
+  assert.equal(solveLabelOf(NIGHT), "frs-2026-12-26"); assert.equal(solveLabelOf(NIGHT, "deepseek"), "frs-2026-12-26");
+  assert.equal(solveLabelOf(NIGHT, "openai"), "frs-oa-2026-12-26"); assert.equal(solveLabelOf(NIGHT, "openai", "pair"), "frs-oa-2026-12-26-pair");
+  assert.notEqual(solveLabelOf(NIGHT, "openai"), solveLabelOf(NIGHT), "同じ印の続きで前の送り先が継がれない");
+  const root = "C:/x/exam-cache";
+  assert.equal(solveRunFileOf(root, NIGHT), join(SOLVE_DIR(root), "run-2026-12-26.json"));
+  assert.equal(solveRunFileOf(root, NIGHT, "openai", "pair"), join(SOLVE_DIR(root, "openai"), "run-2026-12-26-pair.json"));
+  assert.equal(solveProblemsFileOf(root, NIGHT, "openai"), join(SOLVE_DIR(root, "openai"), "problems-2026-12-26.json"));
+  assert.deepEqual(solvePartOf(""), { part: null, why: null }); assert.deepEqual(solvePartOf("pair"), { part: "pair", why: null });
+  for (const bad of ["Pair", "pa ir", "../x", "a".repeat(13), "pair-1"]) assert.ok(solvePartOf(bad).why, bad);
+  assert.deepEqual(solveRunNameOf("run-2026-12-26.json"), { night: NIGHT, part: null });
+  assert.deepEqual(solveRunNameOf("run-2026-12-26-pair.json"), { night: NIGHT, part: "pair" });
+  for (const bad of ["plan-2026-12-26.json", "run-2026-12-26.json.bak", "run-2026-12-26-.json", "run-12-26.json"]) assert.equal(solveRunNameOf(bad), null, bad);
+});
+
+const OA_RUN: SolveRun = { ...RUN, label: solveLabelOf(NIGHT, "openai"), provider: "openai" };
+t("番の表の読み（送り先）: 印が送り先と回の分けから決まる物と同じ・知らない送り先と回の分けは止める", () => {
+  assert.ok(parseSolveRun(RUN).run, "今までの番の表（送り先なし）は DeepSeek として読める");
+  assert.ok(parseSolveRun(OA_RUN).run);
+  assert.ok(parseSolveRun({ ...OA_RUN, label: solveLabelOf(NIGHT, "openai", "pair"), part: "pair" }).run);
+  assert.match(parseSolveRun({ ...RUN, provider: "openai" }).why ?? "", /印が送り先と合わない/, "DeepSeek の印のまま OpenAI にしない");
+  assert.match(parseSolveRun({ ...OA_RUN, provider: undefined }).why ?? "", /印が送り先と合わない/);
+  assert.match(parseSolveRun({ ...RUN, provider: "claude" as never }).why ?? "", /送り先が読めない/);
+  assert.match(parseSolveRun({ ...OA_RUN, part: "Pair!" }).why ?? "", /回の分けが読めない/);
+  assert.equal(rowProviderOf(OA_RUN), "openai"); assert.equal(rowProviderOf(RUN), "deepseek");
+});
+
+t("係の順番待ちの1行（送り先）: DeepSeek は EXAM_PROVIDER_AUTO=off で OpenAI の札なし・OpenAI はブレインも書き手も OpenAI で余りの関所 on・どちらも Claude の札なし", () => {
+  const d = solveQueueCmdOf(RUN, { cwd: "C:/wt/x", capUsd: 0.5 });
+  assert.ok(d.includes("EXAM_PROVIDER_AUTO=off") && !/EXAM_BRAIN_PROVIDER|EXAM_WRITER_PROVIDER/.test(d), d);
+  const o = solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4 });
+  for (const x of ["--label=frs-oa-2026-12-26", "--cap-usd=4", "LLM_TEST_MODE=deepseek-all", "EXAM_OPENAI_SPARE=off", "EXAM_BRAIN_PROVIDER=openai", "EXAM_WRITER_PROVIDER=openai", "EXAM_PROVIDER_AUTO=on"]) assert.ok(o.includes(x), x);
+  assert.ok(!/FINAL_CLAUDE|ALLOW_CLAUDE|EXAM_OPENAI_SPARE=on/.test(o));
+  const inner = /--cmd="(.*)"$/.exec(o)?.[1]?.replace(/\\"/g, '"') ?? "";
+  assert.ok(inner.includes("--label=frs-oa-2026-12-26"), "brain-exam の結果の名も OpenAI の印（DeepSeek の結果の続きにしない）");
+});
+
+t("行にする（送り先）: 行に送り先の札・OpenAI の回は道の札をブレインの版に・答案の送り先が番の表と違う結果は書かない・ほかの送り先の同じ晩の行は止めにしない", () => {
+  const prof = { brain: "brain_fresh@v3", writer: "reply_generate@v2" };
+  const oaRes: SolveResultIn[] = RESULTS.map((r) => ({ ...r, profiles: prof }));
+  const o = solveRowsOf(OA_RUN, oaRes, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  const d0 = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(o.rows.length, d0.rows.length); assert.ok(o.rows.every((r) => r.provider === "openai" && r.model === "openai:brain_fresh@v3"), JSON.stringify(o.rows.map((r) => r.model)));
+  assert.ok(d0.rows.every((r) => r.provider === "deepseek" && r.model === "deepseek-all"));
+  assert.deepEqual(o.text, d0.text, "文の判定は送り先で変わらない（同じ答案なら同じ）");
+  // 悪い入力: OpenAI の回なのに答案に版が無い（DeepSeek で解いた）／DeepSeek の回なのに答案に OpenAI の版
+  const mix = solveRowsOf(OA_RUN, RESULTS.map((r, i) => ({ ...r, profiles: i % 2 ? prof : { brain: null, writer: null } })), { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.ok((mix.skip[SOLVE_COLLECT_SKIP.otherProvider] ?? 0) >= 1, JSON.stringify(mix.skip));
+  assert.ok(mix.rows.length < o.rows.length);
+  const dsBad = solveRowsOf(RUN, RESULTS.map((r) => ({ ...r, profiles: prof })), { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(dsBad.rows.length, 0, "DeepSeek の回に OpenAI の答案は1行も書かない");
+  assert.equal(resultProviderOk("openai", {}), true, "版の欄の無い古い答案は番の表を信じる"); assert.equal(resultProviderOk("openai", { profiles: { brain: "b", writer: null } }), false, "書き手だけ DeepSeek も混ぜない");
+  assert.equal(resultProviderOk("deepseek", { profiles: { brain: null, writer: "w" } }), false);
+  // 同じ晩・同じ番でも、ほかの送り先の行は「もうある」にしない（置き場が別・比べの回が書けなくならない）
+  const again = solveRowsOf(OA_RUN, oaRes, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z", existing: d0.rows });
+  assert.equal(again.rows.length, o.rows.length);
+  const same = solveRowsOf(OA_RUN, oaRes, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z", existing: o.rows });
+  assert.equal(same.rows.length, 0, "同じ送り先の同じ晩の行がある＝書かない（今まで通り）");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);

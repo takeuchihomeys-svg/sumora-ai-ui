@@ -31,7 +31,7 @@ import { brainClockFacts } from "../../check-improve-flow"; // 12/26 W2（#1834 
 import { brainClockMetrics, brainClockHoles, clockTimeoutVerdict, CLOCK_RED_PCT, CLOCK_METER_STALE_DAYS } from "../../../app/lib/brain-clocks"; // 12/26 W2（#1834 ③）: 時計の正本
 import { ownerWindowFacts } from "../../check-improve-flow"; // 12/26 W2（#1835 ③）: 竹内さんとの一致の窓の見込みの元と全部の記録の物差しの要約の読み
 import { ownerWindowAheadVerdict, WINDOW_AHEAD_DAYS, type OwnerWindowFact } from "../owner-window-ahead"; // 12/26 W2（#1835 ③）: 判定の細かい試験は owner-window-ahead.test.ts
-import { SOLVE_SUMMARY_FILE } from "../full-record-solve"; // 12/26 W2（#1835 ③）: 要約の置き場は書く側と同じ名前
+import { SOLVE_MEASURE_PROVIDER, SOLVE_SUMMARY_FILE } from "../full-record-solve"; // 12/26 W2（#1835 ③）: 要約の置き場は書く側と同じ名前（21:5x の B: 物差しの送り先の置き場）
 import { STRATEGY_KEYS, type FieldCounts } from "../problem-field-reach"; // 12/26 W2（#1887）: 問題集の欄の届き（細かい試験は problem-field-reach.test.ts）
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
@@ -1750,17 +1750,25 @@ async function ownerWindowReaderTest(): Promise<void> {
     assert.deepEqual(c.eq, [["scope", "takeuchi"]]); assert.deepEqual(c.in, [["metric", ["reply_match", "reply_match_28d"]]]); assert.deepEqual(c.gte, [["day", "2026-11-25"]], "窓の28日＋3日");
     assert.equal(c.limit, null, "1回で切れる .limit は使わない"); assert.deepEqual(c.range, [[0, 999]]);
     assert.deepEqual(c.order, [["day", { ascending: false }], ["id", undefined]], "新しい順・並びは id で固める");
-    // 要約を書く側と同じ置き場に置くと読む（数だけ）
+    // 要約を書く側と同じ置き場（物差しの送り先＝OpenAI の置き場）に置くと読む（数だけ）
     assert.equal(SOLVE_SUMMARY_FILE(dir), join(dir, "full-record-solve", "summary.json"));
+    assert.equal(SOLVE_SUMMARY_FILE(dir, SOLVE_MEASURE_PROVIDER), join(dir, "full-record-solve-openai", "summary.json"));
+    const sum = { at: "2026-12-26T00:00:00Z", solved: 120, rows: 130, nights: { last: "2026-12-25" }, items: { text: { n: 79, pct: 62 }, route: { n: 118 } }, missKeys: ["a"], worseKeys: [] };
+    // 悪い入力: DeepSeek の置き場の要約（比べ）だけがある＝物差しは読まない（混ぜない）
     mkdirSync(join(dir, "full-record-solve"), { recursive: true });
-    writeFileSync(SOLVE_SUMMARY_FILE(dir), JSON.stringify({ at: "2026-12-26T00:00:00Z", solved: 120, rows: 130, nights: { last: "2026-12-25" }, items: { text: { n: 79, pct: 62 }, route: { n: 118 } }, missKeys: ["a"], worseKeys: [] }));
+    writeFileSync(SOLVE_SUMMARY_FILE(dir), JSON.stringify({ ...sum, provider: "deepseek" }));
+    assert.equal((await ownerWindowFacts(fake({ rows }).sb, at, dir))?.solve, null, "DeepSeek の要約を物差しとして読まない");
+    mkdirSync(join(dir, "full-record-solve-openai"), { recursive: true });
+    writeFileSync(SOLVE_SUMMARY_FILE(dir, SOLVE_MEASURE_PROVIDER), JSON.stringify({ ...sum, provider: "deepseek" }));
+    assert.equal((await ownerWindowFacts(fake({ rows }).sb, at, dir))?.solve, null, "物差しの置き場でも札が DeepSeek の要約は読まない");
+    writeFileSync(SOLVE_SUMMARY_FILE(dir, SOLVE_MEASURE_PROVIDER), JSON.stringify({ ...sum, provider: SOLVE_MEASURE_PROVIDER }));
     const got = await ownerWindowFacts(fake({ rows }).sb, at, dir);
     assert.deepEqual(got?.solve, { at: "2026-12-26T00:00:00Z", solved: 120, rows: 130, lastNight: "2026-12-25", textN: 79, textPct: 62, routeN: 118, missKeys: 1, worseKeys: 0 });
     assert.equal(ownerWindowAheadVerdict(got, at).state, "ok", "窓はもう切れた形でも、文 79番・新しい＝替わりがそろった＝緑");
     // 読めない時は daily null（？）・要約は読む
     const e = await ownerWindowFacts(fake({ err: true }).sb, at, dir);
     assert.equal(e?.daily, null); assert.equal(e?.solve?.solved, 120); assert.equal(ownerWindowAheadVerdict(e, at).state, "unknown");
-    writeFileSync(SOLVE_SUMMARY_FILE(dir), "{");
+    writeFileSync(SOLVE_SUMMARY_FILE(dir, SOLVE_MEASURE_PROVIDER), "{");
     assert.equal((await ownerWindowFacts(fake({ rows }).sb, at, dir))?.solve, null, "読めない要約は無いと同じ（まだ回っていない扱い）");
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok++;

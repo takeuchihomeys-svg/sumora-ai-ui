@@ -808,12 +808,13 @@ export async function brainClockFacts(sb: SupabaseClient, nowMs: number): Promis
 }
 
 /** 2026-12-26 作業員W2（#1835 ③・KB 2c377b1d）: 竹内さんとの一致の窓の見込みの元（quality_daily の reply_match と reply_match_28d・scope takeuchi・JST の今日から窓＋3日・1回の読み・数十行）と
- *  全部の記録の物差しの要約（<exam-cache>/full-record-solve/summary.json の数だけ・本文は持たない・読みの道は書く側 full-record-solve.ts と同じ）。読めなければ daily null（＝？）・要約が無ければ solve null */
+ *  全部の記録の物差しの要約（<exam-cache>/full-record-solve（OpenAI は -openai）/summary.json の数だけ・本文は持たない・読みの道は書く側 full-record-solve.ts と同じ）。読めなければ daily null（＝？）・要約が無ければ solve null
+ *  2026-12-26 作業員W2（統括役 21:5x の B）: 読むのは物差しの送り先 SOLVE_MEASURE_PROVIDER の要約だけ（1つ・ほかの送り先の要約は混ぜない） */
 export async function ownerWindowFacts(sb: SupabaseClient, nowMs: number, root = examCacheRoot()): Promise<FlowFacts["ownerWindow"]> {
-  const [{ WINDOW_SPAN_DAYS, solveFlowOf }, { readSolveSummary }] = await Promise.all([import("./lib/owner-window-ahead"), import("./lib/full-record-solve")]);
+  const [{ WINDOW_SPAN_DAYS, solveFlowOf }, { readSolveSummary, SOLVE_MEASURE_PROVIDER }] = await Promise.all([import("./lib/owner-window-ahead"), import("./lib/full-record-solve")]);
   const today = new Date(nowMs + 9 * H).toISOString().slice(0, 10);
   const from = new Date(Date.parse(`${today}T00:00:00Z`) - (WINDOW_SPAN_DAYS + 3) * D).toISOString().slice(0, 10);
-  const solve = solveFlowOf(readSolveSummary(root));
+  const solve = solveFlowOf(readSolveSummary(root, SOLVE_MEASURE_PROVIDER));
   const { data, error } = await sb.from("quality_daily").select("day, metric, value, n").eq("scope", "takeuchi").in("metric", ["reply_match", "reply_match_28d"]).gte("day", from)
     .order("day", { ascending: false }).order("id").range(0, 999);
   if (error) return { today, daily: null, w28: null, solve };

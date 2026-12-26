@@ -11,7 +11,7 @@
 //   言い直し（④）: 4週間に縛らず竹内さんの全部の記録で、今のブレインに昔の番を毎晩ずらして解かせ、返信か AIX か・種類・めがけた所・文を比べる。4週間の本番の一致（reply_match_28d）は見張りとして並べるだけ
 //   取っておいた組（統括役の決め ⑤）: 会話の5つに1つ（fit-loop の groupOfConv と同じ線・組は行の札を信じず会話から毎回決め直す）。直しを入れた後の効き目を見るためだけに使う＝
 //     選び（solvePlanOf）は結果を読まない／学びに渡す物（learnableRowsOf・外れの番 missKeys・悪くなった番 worseKeys）に入れない／朝の1行では別の数（効き目の見張り）
-//   夜の回の決め（統括役の決め ②・まだ流さない＝案が通った晩から）: 1晩の番の上限（既定 120・FULL_RECORD_SOLVE_CAP）・DeepSeek だけ（solveNightGuardOf・Claude と OpenAI の道は断る）・
+//   夜の回の決め（統括役の決め ②・12/26 21:5x の B で送り先を分けた＝下の「送り先」の注）: 1晩の番の上限（既定 120・FULL_RECORD_SOLVE_CAP）・既定は DeepSeek だけ（solveNightGuardOf・Claude はどちらでも断る・OpenAI は --provider=openai の時だけ）・
 //     係の順番待ち（exam-conductor --add・札つき）で流し exam_runs に1行。--plan は晩の番の数と費用の見込み（1番あたりの過去の実額）を出す
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -31,10 +31,32 @@ export const SOLVE_STALE_H = 48;
 export const SOLVE_KEYS_MAX = 40;
 const H = 3_600_000;
 
-export const SOLVE_DIR = (root: string) => join(root, "full-record-solve");
-export const SOLVES_FILE = (root: string) => join(SOLVE_DIR(root), "solves.jsonl");
-export const SOLVE_SUMMARY_FILE = (root: string) => join(SOLVE_DIR(root), "summary.json");
-export const solvePlanFileOf = (root: string, night: string) => join(SOLVE_DIR(root), `plan-${night}.json`);
+// ─── 送り先（統括役 12/26 21:5x の B・竹内さんの決め a92080dd「試験も OpenAI を先に・余りが無い夜だけ DeepSeek」・KB 4b0a6d3c）──────────────
+//   理解の書面（CLAUDE.md 8）:
+//   ① 形: 分かれ道1つ（解く送り先＝DeepSeek か OpenAI か）を、選ぶ・作る・解く・行にする・数える の全部の手の入口で同じ1つの値として持つ（途中で替えない）。
+//      合流は朝の1行だけ＝送り先ごとの1行を並べ、同じ番の比べ（返信か AIX か・種類）を別の1行に（1つの数に混ぜない）
+//   ② 前提: 既定は DeepSeek（今の main の読み手・係の依頼の形はそのまま）。OpenAI は --provider=openai を付けた時だけ＝置き場を分ける（full-record-solve-openai）・
+//      印を分ける（frs-oa-）・env を分ける（EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER=openai・EXAM_PROVIDER_AUTO=on＝回の頭の余りの関所 exam-openai-spare を効かせる）。
+//      例外: 同じ印の続きは前の送り先を継ぐ（brain-exam）＝送り先ごとに印を分ける・比べの回は --part=pair で別の印／行に送り先の札が無い（今までの行）＝DeepSeek
+//   ③ 入れ物: 行・要約・費用の見込みは送り先の札で分ける（置き場が別・数える所でも札で2重に外す）。朝の流れの点検（owner_window_ahead・exam_from_all_records）は
+//      物差しの送り先 SOLVE_MEASURE_PROVIDER の要約だけを読む（1つ）。替える時は同じ問題で両方を並べてから（統括役が決める）
+//   ④ 言い直し: 物差しは今夜から OpenAI で解く。DeepSeek は今までの置き場のまま比べに残し、朝は両方を並べる。混ぜた数は作らない
+export type SolveProvider = "deepseek" | "openai";
+export const SOLVE_PROVIDERS: readonly SolveProvider[] = ["deepseek", "openai"];
+/** 物差しの送り先（1つだけ・統括役 12/26 21:5x「物差しの送り先を OpenAI に替えます」）。替える時は同じ問題で両方を並べてから＝統括役が決める */
+export const SOLVE_MEASURE_PROVIDER: SolveProvider = "openai";
+export const SOLVE_PROVIDER_NOTE: Readonly<Record<SolveProvider, string>> = { deepseek: "DeepSeek", openai: "OpenAI" };
+/** --provider= の読み（空＝DeepSeek・知らない値は null＝止める） */
+export function solveProviderOf(raw: string | null | undefined): SolveProvider | null {
+  const s = String(raw ?? "").trim().toLowerCase();
+  return s === "" || s === "deepseek" ? "deepseek" : s === "openai" ? "openai" : null;
+}
+/** 行・番の表の送り先（札が無い＝今までの行＝DeepSeek） */
+export const rowProviderOf = (r: { provider?: string | null } | null | undefined): SolveProvider => (r?.provider === "openai" ? "openai" : "deepseek");
+export const SOLVE_DIR = (root: string, provider: SolveProvider = "deepseek") => join(root, provider === "openai" ? "full-record-solve-openai" : "full-record-solve");
+export const SOLVES_FILE = (root: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), "solves.jsonl");
+export const SOLVE_SUMMARY_FILE = (root: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), "summary.json");
+export const solvePlanFileOf = (root: string, night: string, provider: SolveProvider = "deepseek") => join(SOLVE_DIR(root, provider), `plan-${night}.json`);
 export const FULL_RECORD_TURNS_FILE = (root: string) => join(root, "full-record", "turns.jsonl");
 export const FULL_RECORD_SUMMARY_FILE = (root: string) => join(root, "full-record", "summary.json");
 
@@ -121,6 +143,8 @@ export type SolveRow = {
   v: string; key: string; conv: string; night: string; at: string; ref: string;
   scene?: string | null; gold: SolveGold; brain: SolveBrain | null;
   replyKind?: string | null; text?: string | null; err?: string | null; usd?: number | null; model?: string | null;
+  /** 解いた送り先（無い＝今までの行＝DeepSeek・rowProviderOf） */
+  provider?: SolveProvider | null;
 };
 const NIGHT_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** solves.jsonl を読む（形の崩れた行は数えるだけで使わない） */
@@ -133,7 +157,8 @@ export function parseSolveLines(text: string): { rows: SolveRow[]; bad: number }
       const g = r?.gold;
       const okGold = !!g && (g.route === "aix" || g.route === "reply") && Array.isArray(g.aims) && Array.isArray(g.accept);
       const okBrain = r?.brain === null || (!!r?.brain && Array.isArray(r.brain.codes) && r.brain.codes.every((c) => typeof c === "string"));
-      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain) { bad++; continue; }
+      const okProvider = r?.provider == null || r.provider === "deepseek" || r.provider === "openai"; // 知らない送り先の行は使わない（混ぜない）
+      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain || !okProvider) { bad++; continue; }
       rows.push(r);
     } catch { bad++; }
   }
@@ -237,17 +262,27 @@ export function upcomingNightKeyOf(nowMs: number): string {
   return h >= 9 && h < 22 ? j.toISOString().slice(0, 10) : new Date(nowMs + 9 * H - 12 * H).toISOString().slice(0, 10);
 }
 
-// ─── 夜の回の守り（統括役の決め ②: DeepSeek だけ・Claude と OpenAI の道は断る）─────────────────────
-export const SOLVE_NIGHT_ENV: Readonly<Record<string, string>> = { LLM_TEST_MODE: "deepseek-all", EXAM_OPENAI_SPARE: "off" };
-export function solveNightGuardOf(env: Record<string, string | undefined>): { ok: boolean; why: string[] } {
+// ─── 夜の回の守り（統括役の決め ②・12/26 21:5x の B: 既定は DeepSeek だけ・OpenAI は --provider=openai の時だけ・Claude はどちらでも断る）─────
+//   DeepSeek の回: EXAM_PROVIDER_AUTO=off を付ける（係の env に on があっても回の頭で OpenAI に替わらない＝物差しの送り先が黙って混ざらない）
+//   OpenAI の回: ブレインも書き手も OpenAI（片方だけにしない）・EXAM_PROVIDER_AUTO=on（名指しの OpenAI の回は今夜の余りを越えると回の頭で止まる＝exam-openai-spare の関所）
+export const SOLVE_NIGHT_ENV: Readonly<Record<string, string>> = { LLM_TEST_MODE: "deepseek-all", EXAM_OPENAI_SPARE: "off", EXAM_PROVIDER_AUTO: "off" };
+export const SOLVE_NIGHT_ENV_OPENAI: Readonly<Record<string, string>> = { LLM_TEST_MODE: "deepseek-all", EXAM_OPENAI_SPARE: "off", EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai", EXAM_PROVIDER_AUTO: "on" };
+export const solveNightEnvOf = (provider: SolveProvider): Readonly<Record<string, string>> => (provider === "openai" ? SOLVE_NIGHT_ENV_OPENAI : SOLVE_NIGHT_ENV);
+export function solveNightGuardOf(env: Record<string, string | undefined>, provider: SolveProvider = "deepseek"): { ok: boolean; why: string[] } {
   const v = (k: string) => String(env[k] ?? "").trim();
   const why: string[] = [];
   if (v("LLM_TEST_MODE") !== "deepseek-all") why.push(`LLM_TEST_MODE が deepseek-all でない（${v("LLM_TEST_MODE") || "空"}）`);
   if (v("LLM_TEST_FINAL_CLAUDE") && !/^(?:0|false|off|no)$/i.test(v("LLM_TEST_FINAL_CLAUDE"))) why.push("LLM_TEST_FINAL_CLAUDE が付いている（Claude は使わない）");
   if (v("LLM_TEST_ALLOW_CLAUDE")) why.push("LLM_TEST_ALLOW_CLAUDE が付いている（Claude は使わない）");
-  if (v("EXAM_OPENAI_SPARE").toLowerCase() === "on") why.push("EXAM_OPENAI_SPARE=on（OpenAI の余りの道・この回は DeepSeek だけ）");
-  if (v("EXAM_OPENAI_SPARE_PROBLEMS") && v("EXAM_OPENAI_SPARE_PROBLEMS") !== "-") why.push("EXAM_OPENAI_SPARE_PROBLEMS に問題がある（OpenAI に回す名簿）");
-  for (const k of ["EXAM_BRAIN_PROVIDER", "EXAM_WRITER_PROVIDER"]) if (v(k)) why.push(`${k}=${v(k)}（DeepSeek だけ）`);
+  if (v("EXAM_OPENAI_SPARE").toLowerCase() === "on") why.push("EXAM_OPENAI_SPARE=on（OpenAI の余りの道で問題ごとに送り先が混ざる・この回は送り先1つ）");
+  if (v("EXAM_OPENAI_SPARE_PROBLEMS") && v("EXAM_OPENAI_SPARE_PROBLEMS") !== "-") why.push("EXAM_OPENAI_SPARE_PROBLEMS に問題がある（問題ごとに OpenAI に回す名簿＝送り先が混ざる）");
+  if (provider === "deepseek") {
+    for (const k of ["EXAM_BRAIN_PROVIDER", "EXAM_WRITER_PROVIDER"]) if (v(k)) why.push(`${k}=${v(k)}（DeepSeek だけ）`);
+    if (v("EXAM_PROVIDER_AUTO").toLowerCase() === "on") why.push("EXAM_PROVIDER_AUTO=on（回の頭で OpenAI に替わり得る・DeepSeek の回は off）");
+  } else {
+    for (const k of ["EXAM_BRAIN_PROVIDER", "EXAM_WRITER_PROVIDER"]) if (v(k).toLowerCase() !== "openai") why.push(`${k} が openai でない（${v(k) || "空"}・OpenAI の回はブレインも書き手も OpenAI＝片方だけにしない）`);
+    if (v("EXAM_PROVIDER_AUTO").toLowerCase() !== "on") why.push(`EXAM_PROVIDER_AUTO が on でない（${v("EXAM_PROVIDER_AUTO") || "空"}・名指しの OpenAI の回は今夜の余りの関所 exam-openai-spare を回の頭で効かせる）`);
+  }
   return { ok: why.length === 0, why };
 }
 
@@ -256,10 +291,14 @@ export type ExamCostSample = { label: string; at: string; usd: number; rows: num
 export type CostPerTurn = { perTurn: number | null; p90: number | null; runs: number; rows: number; src: "solves" | "exam" | "none"; labels: string[] };
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 const quant = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
-/** 過去の試験の回（DeepSeek・ブレインの段・OpenAI の目なし・録った答えの再生なし・5行以上）の1行あたりの実額の中央と p90（新しい順に take 回） */
-export function costPerTurnOf(samples: ReadonlyArray<ExamCostSample>, o: { minRows?: number; take?: number } = {}): CostPerTurn {
-  const minRows = o.minRows ?? 5, take = o.take ?? 12;
-  const ok = samples.filter((s) => s.model === "deepseek-all" && s.stage === "brain" && !s.brainProfile && s.replayed === 0 && s.rows >= minRows && Number.isFinite(s.usd) && s.usd > 0)
+/**
+ * 過去の試験の回（ブレインの段・録った答えの再生なし・5行以上）の1行あたりの実額の中央と p90（新しい順に take 回）。送り先ごとに分ける（混ぜない）:
+ *   DeepSeek＝model deepseek-all で OpenAI の目なし／OpenAI＝ブレインの OpenAI の版（meta.providerProfiles.brain）がある回（brain-exam の model の札は OpenAI の回も deepseek-all のまま＝目で分ける）
+ */
+export function costPerTurnOf(samples: ReadonlyArray<ExamCostSample>, o: { minRows?: number; take?: number; provider?: SolveProvider } = {}): CostPerTurn {
+  const minRows = o.minRows ?? 5, take = o.take ?? 12, provider = o.provider ?? "deepseek";
+  const ofProvider = (s: ExamCostSample) => (provider === "openai" ? !!s.brainProfile && s.model !== "claude" && !/claude/i.test(String(s.model ?? "")) : s.model === "deepseek-all" && !s.brainProfile);
+  const ok = samples.filter((s) => ofProvider(s) && s.stage === "brain" && s.replayed === 0 && s.rows >= minRows && Number.isFinite(s.usd) && s.usd > 0)
     .sort((a, b) => b.at.localeCompare(a.at)).slice(0, take);
   if (!ok.length) return { perTurn: null, p90: null, runs: 0, rows: 0, src: "none", labels: [] };
   const per = ok.map((s) => s.usd / s.rows).sort((a, b) => a - b);
@@ -291,6 +330,8 @@ const yardsOf = (as: ReadonlyArray<SolveAgree>): Record<SolveItem, Yard> => Obje
 export type SolvePairCount = { both: number; better: number; worse: number };
 export type SolveSummary = {
   v: string; by: string; at: string; metric: string;
+  /** 数えた送り先（1つ・無い＝今までの要約＝DeepSeek）と、札の違う送り先で外した行の数（混ぜない・0 でない時は置き場の取り違え） */
+  provider?: SolveProvider; otherProvider?: number;
   nights: { first: string | null; last: string | null; count: number };
   cands: number | null; solved: number; failed: number; orphan: number; rows: number; bad: number;
   refs: Array<{ ref: string; keys: number }>;
@@ -311,8 +352,12 @@ export type SolveSummary = {
  * 解いた行を数える（純関数）。番ごとに一番新しい解けた行を使う（版が混ざる＝refs に版ごとの番の数）。candKeys（今の表の作り直せる番）があれば、表に無い鍵の行は orphan で数えない。
  *   取っておいた組の番は items（全部）と byGroup.hold に入るが、missKeys・worseKeys（学びに渡す名簿）には入れない
  */
-export function solveSummaryOf(rows: ReadonlyArray<SolveRow>, o: { nowIso: string; candKeys?: ReadonlySet<string> | null; bad?: number; maxKeys?: number }): SolveSummary {
+export function solveSummaryOf(rowsIn: ReadonlyArray<SolveRow>, o: { nowIso: string; candKeys?: ReadonlySet<string> | null; bad?: number; maxKeys?: number; provider?: SolveProvider }): SolveSummary {
   const maxKeys = o.maxKeys ?? SOLVE_KEYS_MAX;
+  const provider = o.provider ?? "deepseek";
+  // 送り先の札で2重に分ける（置き場が別でも、取り違えた行を1つの数に混ぜない・外した数は otherProvider）
+  const rows = rowsIn.filter((r) => rowProviderOf(r) === provider);
+  const otherProvider = rowsIn.length - rows.length;
   const inTable = (k: string) => !o.candKeys || o.candKeys.has(k);
   const use = rows.filter((r) => inTable(r.key));
   const orphan = new Set(rows.filter((r) => !inTable(r.key)).map((r) => r.key)).size;
@@ -356,7 +401,7 @@ export function solveSummaryOf(rows: ReadonlyArray<SolveRow>, o: { nowIso: strin
   const usdRows = use.map((r) => Number(r.usd)).filter((x) => Number.isFinite(x) && x > 0);
   const total = Math.round(usdRows.reduce((a, b) => a + b, 0) * 10_000) / 10_000;
   return {
-    v: FULL_RECORD_SOLVE_VERSION, by: "scripts/full-record-solve.ts（作業員W2・#1682 ②〜④）", at: o.nowIso, metric: SOLVE_METRIC,
+    v: FULL_RECORD_SOLVE_VERSION, by: "scripts/full-record-solve.ts（作業員W2・#1682 ②〜④）", at: o.nowIso, metric: SOLVE_METRIC, provider, otherProvider,
     nights: { first: nights[0] ?? null, last: nights[nights.length - 1] ?? null, count: nights.length },
     cands: o.candKeys ? o.candKeys.size : null, solved: latest.size, failed, orphan, rows: rows.length, bad: o.bad ?? 0,
     refs, models, items: yardsOf(L.map((r) => ag.get(r.key)!)),
@@ -395,16 +440,51 @@ export function solveMorningLine(s: SolveSummary | null | undefined, nowMs: numb
   const stale = !Number.isFinite(at) || nowMs - at > SOLVE_STALE_H * H ? "・古い（48時間より前）" : "";
   const it = s.items, ho = s.byGroup.hold;
   const pr = s.paired.fit.both || s.paired.hold.both ? `｜前の版と同じ番 当てる組 ${s.paired.fit.both}（良く ${s.paired.fit.better}・悪く ${s.paired.fit.worse}）・取っておいた組 ${s.paired.hold.both}（良く ${s.paired.hold.better}・悪く ${s.paired.hold.worse}）` : "";
-  return `- 全部の記録の一致（今のブレイン・${s.metric}・#1682・記録だけ）: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
+  const pv = rowProviderOf(s); // 要約の送り先（無い＝今までの要約＝DeepSeek）。物差しの送り先かどうかを必ず書く（2つの数を読み違えない）
+  return `- 全部の記録の一致（今のブレイン・${s.metric}・送り先 ${SOLVE_PROVIDER_NOTE[pv]}${pv === SOLVE_MEASURE_PROVIDER ? "＝物差し" : "＝比べ"}・#1682・記録だけ）: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
     + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}・道 ${(s.models ?? []).map((m) => m.model).join("/") || "不明"}${s.failed ? `・解けなかった ${s.failed}` : ""}）${pr}`;
+}
+
+/**
+ * 同じ番の2つの送り先の比べ（統括役 12/26 21:5x の B ④「同じ10番を OpenAI で解き直し、朝の1行に両方を並べる（返信か AIX かの一致・種類の一致）」）。
+ *   番ごとに送り先ごとの一番新しい解けた行で、両方が解けた番だけ。竹内さんの一手との一致（送り先ごと）と、2つの答えが同じか（返信か AIX か の道の集まりが同じ・AIX の種類の札が同じ）。
+ *   行は送り先の札で分けて受ける（混ぜない）。両方の番が無ければ n 0
+ */
+export type SolvePairSide = { route: Yard; kind: Yard };
+export type SolvePair = { n: number; deepseek: SolvePairSide; openai: SolvePairSide; sameRoute: Yard; sameKind: Yard; keys: string[] };
+export function solvePairOf(deepseekRows: ReadonlyArray<SolveRow>, openaiRows: ReadonlyArray<SolveRow>): SolvePair {
+  const a = latestSolvedOf(deepseekRows.filter((r) => rowProviderOf(r) === "deepseek"));
+  const b = latestSolvedOf(openaiRows.filter((r) => rowProviderOf(r) === "openai"));
+  const keys = [...a.keys()].filter((k) => b.has(k)).sort();
+  const side = (m: Map<string, SolveRow>): SolvePairSide => {
+    const ag = keys.map((k) => agreeOfRow(m.get(k)!));
+    return { route: flagYardOf(ag.map((x) => x.route)), kind: flagYardOf(ag.map((x) => x.kind)) };
+  };
+  const routeSet = (r: SolveRow) => [...brainRoutesOf(r.brain!.codes)].sort().join("+");
+  const aixKinds = (r: SolveRow) => r.brain!.codes.filter((c) => c.startsWith("AIX:")).sort().join("+");
+  const sameRoute = flagYardOf(keys.map((k) => routeSet(a.get(k)!) === routeSet(b.get(k)!)));
+  // 種類の同じ: 竹内さんが AIX の番で、どちらかが AIX の種類を出した番だけ（返信の型は下書きの型が要る＝ここでは見ない）
+  const sameKind = flagYardOf(keys.map((k) => { const x = a.get(k)!, y = b.get(k)!; if (x.gold.route !== "aix") return null; const kx = aixKinds(x), ky = aixKinds(y); return kx || ky ? kx === ky : null; }));
+  return { n: keys.length, deepseek: side(a), openai: side(b), sameRoute, sameKind, keys };
+}
+/** 朝の比べの1行（両方が解いた番が無ければ null＝出さない） */
+export function solvePairLineOf(p: SolvePair | null | undefined): string | null {
+  if (!p || !p.n) return null;
+  const y = (x: Yard) => (x.n ? `${x.pct}%（${x.k}/${x.n}）` : "—");
+  return `- 全部の記録の送り先の比べ（同じ番 ${p.n}・#1835・記録だけ・1つの数に混ぜない）: 竹内さんとの ${SOLVE_ITEM_NOTE.route} DeepSeek ${y(p.deepseek.route)}・OpenAI ${y(p.openai.route)}／${SOLVE_ITEM_NOTE.kind} DeepSeek ${y(p.deepseek.kind)}・OpenAI ${y(p.openai.kind)}`
+    + `｜2つの答えが同じ: ${SOLVE_ITEM_NOTE.route} ${y(p.sameRoute)}・AIX の種類 ${y(p.sameKind)}｜物差しは ${SOLVE_PROVIDER_NOTE[SOLVE_MEASURE_PROVIDER]}`;
 }
 
 // ─── 手元のファイルの読み（LLM 0・DB 0）──────────────────────────────────────────────
 const readJson = <T>(f: string): T | null => { try { return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as T) : null; } catch { return null; } };
 export const readFullRecordSummary = (root: string) => readJson<FullRecordSummaryLite>(FULL_RECORD_SUMMARY_FILE(root));
-export const readSolveSummary = (root: string) => readJson<SolveSummary>(SOLVE_SUMMARY_FILE(root));
-export function readSolveRows(root: string): { rows: SolveRow[]; bad: number } {
-  const f = SOLVES_FILE(root);
+/** 送り先ごとの要約（既定 DeepSeek＝今までの置き場・朝の流れの点検は SOLVE_MEASURE_PROVIDER を渡す）。札の違う要約は読まない（置き場の取り違えで混ぜない） */
+export const readSolveSummary = (root: string, provider: SolveProvider = "deepseek"): SolveSummary | null => {
+  const s = readJson<SolveSummary>(SOLVE_SUMMARY_FILE(root, provider));
+  return s && rowProviderOf(s) === provider ? s : null;
+};
+export function readSolveRows(root: string, provider: SolveProvider = "deepseek"): { rows: SolveRow[]; bad: number } {
+  const f = SOLVES_FILE(root, provider);
   return existsSync(f) ? parseSolveLines(readFileSync(f, "utf8")) : { rows: [], bad: 0 };
 }
 /** 全部の記録の表の番（選びに要る欄だけ・本文の欄は表に無い） */
@@ -490,11 +570,18 @@ export function nowButtonMorningLineOf(root: string, nowMs: number): string | nu
   const ageH = Number.isFinite(atMs) ? Math.max(0, Math.round((nowMs - atMs) / H)) : null;
   return `- ${s.morning}｜${ageH == null ? "時刻が読めない" : ageH > 72 ? `古い（${Math.round(ageH / 24)}日前・夜の now-button-label が回っていない）` : `${ageH}時間前`}（#1826・LLM 0・記録だけ）`;
 }
-/** 朝の1枚に入れる行（④ 地図の一致は毎朝・③ 今のブレインの一致は解いた番がある時だけ・#1826 今のボタンで読んだ印は夜の印がある時だけ） */
+/**
+ * 朝の1枚に入れる行（④ 地図の一致は毎朝・③ 今のブレインの一致は解いた番がある時だけ＝送り先ごとに1行（物差しの送り先が先）・同じ番の送り先の比べは両方が解いた番がある時だけ・
+ * #1826 今のボタンで読んだ印は夜の印がある時だけ）
+ */
 export function fullRecordMorningLines(root: string, nowMs: number): string[] {
   const out = [routeAgreeMorningLine(readFullRecordSummary(root), nowMs)];
-  const s = solveMorningLine(readSolveSummary(root), nowMs);
-  if (s) out.push(s);
+  for (const pv of [SOLVE_MEASURE_PROVIDER, ...SOLVE_PROVIDERS.filter((x) => x !== SOLVE_MEASURE_PROVIDER)]) {
+    const s = solveMorningLine(readSolveSummary(root, pv), nowMs);
+    if (s) out.push(s);
+  }
+  const pair = solvePairLineOf(solvePairOf(readSolveRows(root, "deepseek").rows, readSolveRows(root, "openai").rows));
+  if (pair) out.push(pair);
   const nb = nowButtonMorningLineOf(root, nowMs);
   if (nb) out.push(nb);
   return out;

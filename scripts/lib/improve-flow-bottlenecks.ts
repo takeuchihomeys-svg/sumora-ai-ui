@@ -1796,7 +1796,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "竹内さんとの一致の物差しが窓の細りで止まる前に、全部の記録の物差しが毎晩流れている",
     must: `竹内さんとの一致の窓（reply_match_28d・${WINDOW_SPAN_DAYS}日・${WINDOW_MIN_N}番から判定）が新しい番0のままの見込みで${WINDOW_AHEAD_DAYS}日以内に${WINDOW_MIN_N}番を切る（もう切れた）なら、全部の記録の物差し（exam-cache/full-record-solve/summary.json）の文の番が${WINDOW_MIN_N}以上・要約が${SOLVE_FRESH_H}時間以内・最後の晩が${SOLVE_NIGHT_GAP_DAYS}日以内。一度回した夜の回は窓が遠くても止めない（解いた番0・文の番0＝数えるだけで行が無い、も赤）。時間切れは brain_clock_timeout の行`,
     owner: "作業員W2",
-    next: "夜の回を回す（統括役の OK の晩から・DeepSeek だけ）: full-record-solve.ts --plan --write → full-record-solve-build.ts --write → 出た係の1行を積む → 朝に full-record-solve.ts --collect --write → --summarize --write。止まった時は係の exam_runs の行・results の <label>.jsonl・--collect の数（結果なし・別の晩）を見る。窓は竹内さんの番が増えれば延びる（見込みは新しい番0のまま）",
+    next: "夜の回を回す（物差しの送り先 OpenAI・12/26 21:5x の B＝どの手にも --provider=openai）: full-record-solve.ts --plan --write → full-record-solve-build.ts --write → 出た係の1行を積む（余りの関所が断ったら積まずに報告）→ 朝に full-record-solve.ts --collect --write → --summarize --write。止まった時は係の exam_runs の行・results の <label>.jsonl・--collect の数（結果なし・別の晩）を見る。窓は竹内さんの番が増えれば延びる（見込みは新しい番0のまま）",
     kb: ["2c377b1d", "9e0ef8e5"],
     ledgerItem: 1835,
     judge: (f) => ownerWindowAheadVerdict(f.ownerWindow, f.nowMs),
