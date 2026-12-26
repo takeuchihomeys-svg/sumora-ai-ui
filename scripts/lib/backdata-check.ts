@@ -16,8 +16,18 @@
 //      例外: AIX の番が無い（分母 0）＝行は書くが赤にしない。
 //   ③ 入れ物: quality_daily の1行（value＝鍵がある割合・n＝分母・detail に内訳）。流れの点検は backdata:% を全部読むので読む側は直さない。
 //   ④ 言い直し: 「AIX の番のうちボタン＋ピッカーの鍵が付いた割合を毎朝数え、つながらない番が増えたら（鎖が止まった）・鍵の割合が落ちたら（押した記録に値が残らない）赤」。
+//
+// 2026-12-26 昼 作業員W2（台帳 #745「…＋2手先の当たりの物差し」・統括役 12/26 08:3x「#878 の direction_detail（申込までの残り・2手先3手先の駅）につなぐ」）:
+//   表の版 @5 の direction_detail.plan（その番の時点の逆算の計画）と later（実際に変わった駅）を数える backdata:plan:filled・backdata:plan:hit2 を足した。
+//   理解の書面 ① 形: 順に行う手（埋まり → … → ピッカー の次に1つ）。赤は backdata-red.ts の分かれ道に1つ（今の版の行で計画が埋まらない）。
+//   ② 前提: 埋まりの分母は今の版（@5）で埋めた行のうち、駅が申込の手前の本線で分かれ道でない行（材料も brain-core でこの番だけ作る）。古い版の行は分母に入れない
+//      （埋め直す前の朝に赤にしない）。2手先の当たりは版を問わず plan と later のある行の全部（毎晩の route:backplan_thick_hit2 と同じ thickHitsOf・
+//      照らしの json の60日でなく表の全部・申込準備と申込は同じ「申込へ」）。例外: 分母 0 の日は当たりの行を書かない（0% と読ませない）。
+//   ③ 入れ物: quality_daily の2行（value・n・detail に1手先・3駅のどれか・道ごと）。流れの点検は backdata:% を全部読むので読む側は直さない。
+//   ④ 言い直し: 「材料と同じ逆算の計画が竹内さんの番の表に入っているか、その2手先が竹内さんの会話で当たったかを毎朝数える」。
 import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
 import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
+import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary";
 
@@ -47,7 +57,23 @@ export type BackdataCheck = {
   grasp: { eligible: number; filled: number; current: number };
   /** AIX の番のボタン＋ピッカーの鍵（#1736）: base＝AIX の番から none_before と no_row を除いた番。unjoined＝列が空・row_missing・type_mismatch。unknown＝鍵はあるが一覧に無い値・ボタン */
   pickers: { aixTurns: number; base: number; keyed: number; empty: number; unjoined: number; noneBefore: number; noRow: number; unknown: number };
+  /** 逆算の計画（#745）: eligible＝今の版の行で駅が申込の手前の本線・分かれ道でない行・filled＝そのうち計画がある行・outlook＝間に合い方の札の数・hits＝2手先の当たり（全部の行） */
+  plan: { eligible: number; filled: number; outlook: Record<string, number>; hits: PlanHits };
 };
+/** 逆算の計画の数え（純関数） */
+export function planCheckOf(rows: ReadonlyArray<Pick<CheckRow, "backdata_src" | "route_node" | "route_branch" | "direction" | "direction_detail">>): BackdataCheck["plan"] {
+  const planOf = (r: Pick<CheckRow, "direction_detail">) => {
+    const dd = r.direction_detail && typeof r.direction_detail === "object" ? (r.direction_detail as { plan?: unknown }) : null;
+    return dd?.plan && typeof dd.plan === "object" ? (dd.plan as { outlook?: unknown }) : null;
+  };
+  const cur = rows.filter((r) => String(r.backdata_src ?? "").startsWith(`${BACKDATA_VERSION}|`));
+  // 申込以降の番（向き 申込以降）は作らない番＝分母に入れない（12/26 昼の表では申込以降の 247行は駅が空＝もともと入らない・駅が残る写しの時の守り）
+  const eligible = cur.filter((r) => !!r.route_node && PRE_APPLY_NODES.has(String(r.route_node)) && !r.route_branch && String(r.direction ?? "") !== "申込以降");
+  const outlook: Record<string, number> = {};
+  let filled = 0;
+  for (const r of eligible) { const p = planOf(r); if (!p) continue; filled++; const k = String(p.outlook ?? "(空)"); outlook[k] = (outlook[k] ?? 0) + 1; }
+  return { eligible: eligible.length, filled, outlook, hits: planHitsOf(rows) };
+}
 
 const AIX_ACTS: ReadonlySet<string> = new Set(["aix", "both"]);
 /** AIX の番のピッカーの数え（純関数） */
@@ -123,7 +149,7 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   const eligibleRows = rows.filter((r) => (msOf(r.turn_at) ?? -Infinity) >= since);
   const graspOf = (r: CheckRow) => (r.grasp && typeof r.grasp === "object" ? (r.grasp as { v?: unknown }) : null);
   const grasp = { eligible: eligibleRows.length, filled: eligibleRows.filter((r) => graspOf(r) !== null).length, current: rows.filter((r) => graspOf(r)?.v === GRASP_DICT_VERSION).length };
-  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows) };
+  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows), plan: planCheckOf(rows) };
 }
 
 /** quality_daily の行（backdata:*） */
@@ -144,6 +170,14 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   out.push(row("backdata:mismatch:viewed_no_viewing", m.viewedNoViewing, m.checked, { unit: "行", note: "駅が内覧の後なのに、台帳に番より前の内覧が無い" }));
   out.push(row("backdata:mismatch:stage_after_apply", m.stageAfterApply, c.filled, { unit: "行", note: "その時の会話の段は申込以降なのに、駅が申込の前" }));
   out.push(row("backdata:grasp:since_digest", pct(c.grasp.filled, c.grasp.eligible), c.grasp.eligible, { unit: "%", since: DIGEST_SINCE, eligible: c.grasp.eligible, filled: c.grasp.filled, current_version: c.grasp.current, version: GRASP_DICT_VERSION, note: "digest が入り始めた後の番のうち、その時の把握（grasp）がある割合（無い理由は fill-turn-backdata の出力）" }));
+  // #745: 逆算の計画の埋まり（今の版の行だけ）と2手先の当たり（全部の行・分母 0 の日は書かない）
+  const pl = c.plan;
+  out.push(row("backdata:plan:filled", pct(pl.filled, pl.eligible), pl.eligible, { unit: "%", filled: pl.filled, version: TURN_BACKPLAN_VERSION, outlook: pl.outlook, note: "今の版で埋めた行のうち駅が申込の手前の本線・分かれ道でない行で、その番の時点の逆算の計画がある割合" }));
+  const h = pl.hits;
+  if (h.all.n2 > 0) {
+    const byPath = Object.fromEntries(Object.entries(h.byPath).map(([k, x]) => [k, { hit2: pct(x.h2, x.n2), n2: x.n2 }]));
+    out.push(row("backdata:plan:hit2", pct(h.all.h2, h.all.n2), h.all.n2, { unit: "%", hit2: h.all.h2, hit1: pct(h.all.h1, h.all.n1), n1: h.all.n1, in3: pct(h.all.in3, h.all.n2), by_path: byPath, rows: h.rows, note: "表の全部の行で、その番の計画の2手先（太い道）が2つ目に変わった駅と合った割合（申込準備と申込は同じ・正本 backplan-hit.thickHitsOf・毎晩の route:backplan_thick_hit2 は照らしの json の60日）" }));
+  }
   const p = c.pickers;
   out.push(row("backdata:aix_pickers:keyed", pct(p.keyed, p.base), p.base, { unit: "%", aix_turns: p.aixTurns, keyed: p.keyed, empty: p.empty, unjoined: p.unjoined, none_before: p.noneBefore, no_row: p.noRow, unknown: p.unknown, note: "AIX の番（9/27 の picker_choices より前・ボタンの分からない番を除く）のうちボタン＋ピッカーの鍵がある割合。unjoined＝turn-pickers につながらない番（鎖が止まると増える）" }));
   return out;

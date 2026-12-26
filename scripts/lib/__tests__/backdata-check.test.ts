@@ -1,6 +1,7 @@
 // scripts/lib/__tests__/backdata-check.test.ts — バックデータの毎朝の点検（#1764 ②・LLM 0・DB 0）
 import assert from "node:assert/strict";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, pickerCheckOf, type CheckRow } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, pickerCheckOf, planCheckOf, type CheckRow } from "../backdata-check";
+import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
@@ -151,6 +152,58 @@ t("AIX の番のピッカー（#1736）: 分母は AIX の番から 9/27 より�
   const green = backdataFlowVerdict({ today: "2026-12-26", latest: [...base, live], prev: [] });
   assert.equal(green.state, "ok");
   assert.ok(green.why.includes("AIX の番のピッカー 95.1%"), green.why);
+});
+
+t("逆算の計画（#745）: 分母は今の版で駅が申込の手前の本線・分かれ道でない・申込以降でない行／計画のある行と札を数える・当たりは版を問わず全部の行", () => {
+  const plan = (outlook: string) => ({ node: "proposing", plan: { v: TURN_BACKPLAN_VERSION, path: "内覧あり", ahead: ["estimate", "viewing_arrange", "viewing_scheduled"], outlook }, later: [{ n: "estimate", d: 1, br: 0 }, { n: "viewing_arrange", d: 2, br: 0 }] });
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), direction_detail: plan("余裕") }),
+    row({ source_key: "msg:2", turn_at: iso(T0), direction_detail: plan("期限なし") }),
+    row({ source_key: "msg:3", turn_at: iso(T0), direction_detail: { node: "proposing", plan: null, later: [] } }), // 今の版で計画なし＝埋まっていない
+    row({ source_key: "msg:4", turn_at: iso(T0), route_branch: "postpone_cancel", direction_detail: { node: "proposing", plan: null } }), // 分かれ道＝分母の外
+    row({ source_key: "msg:5", turn_at: iso(T0), route_node: "apply_prep", direction_detail: { node: "apply_prep", plan: null } }), // 申込準備＝分母の外
+    row({ source_key: "msg:6", turn_at: iso(T0), route_node: null, direction: "申込以降", direction_detail: { node: null } }), // 駅なし＝分母の外
+    row({ source_key: "msg:7", turn_at: iso(T0), direction: "申込以降", direction_detail: { node: "proposing", plan: null } }), // 駅が残る申込以降＝分母の外
+    row({ source_key: "msg:8", turn_at: iso(T0), backdata_src: "turn-backdata@4|pin:mtest|sub:v1", direction_detail: plan("急ぐ") }), // 古い版＝分母の外・当たりには入る
+    row({ source_key: "msg:9", turn_at: iso(T0), backdata_src: `${BACKDATA_VERSION}0|pin:mtest`, direction_detail: plan("急ぐ") }), // 版の頭だけ似た別の版＝分母の外
+  ];
+  const c = backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 + D });
+  assert.equal(c.plan.eligible, 3);
+  assert.equal(c.plan.filled, 2);
+  assert.deepEqual(c.plan.outlook, { 余裕: 1, 期限なし: 1 });
+  assert.equal(c.plan.hits.rows, 4, "当たりは計画と later のある行の全部（版を問わない）");
+  assert.deepEqual(c.plan.hits.all, { n1: 4, h1: 4, n2: 4, h2: 4, in3: 4 });
+  assert.deepEqual(planCheckOf([]), { eligible: 0, filled: 0, outlook: {}, hits: { rows: 0, all: { n1: 0, h1: 0, n2: 0, h2: 0, in3: 0 }, byPath: {}, byNode: {} } });
+  const q = backdataQualityRows(c, "2026-12-26");
+  const f = q.find((r) => r.metric === "backdata:plan:filled");
+  assert.deepEqual(f && { v: f.value, n: f.n, ver: f.detail.version, filled: f.detail.filled }, { v: 66.7, n: 3, ver: TURN_BACKPLAN_VERSION, filled: 2 });
+  const h2 = q.find((r) => r.metric === "backdata:plan:hit2");
+  assert.deepEqual(h2 && { v: h2.value, n: h2.n, hit1: h2.detail.hit1, in3: h2.detail.in3 }, { v: 100, n: 4, hit1: 100, in3: 100 });
+  const names = q.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length, "名前が1つずつ");
+  // 2手先の分母が 0 の日は当たりの行を書かない（0% と読ませない）
+  const q0 = backdataQualityRows(backdataCheckOf({ rows: [row({ source_key: "msg:1", turn_at: iso(T0) })], ownerTurns: null, deals: new Map(), nowMs: T0 + D }), "2026-12-26");
+  assert.equal(q0.some((r) => r.metric === "backdata:plan:hit2"), false);
+  assert.equal(q0.find((r) => r.metric === "backdata:plan:filled")?.value, 0);
+});
+t("逆算の計画の赤: 今の版の行が 20 以上で計画が 90% より下＝組み直しが止まった・20 より少ない日（埋め直す前）と 90% 以上は赤にしない", () => {
+  const base = [{ day: "2026-12-26", metric: "backdata:filled", value: 100, n: 1226 }];
+  const pl = { day: "2026-12-26", metric: "backdata:plan:filled", value: 100, n: 709 };
+  assert.deepEqual(backdataRedOf([...base, pl], [], "2026-12-26"), { red: false, reasons: [] });
+  const stop = backdataRedOf([...base, { ...pl, value: 66.7 }], [], "2026-12-26");
+  assert.equal(stop.red, true);
+  assert.ok(stop.reasons.some((x) => x.includes("逆算の計画") && x.includes("66.7%") && x.includes("709行")), stop.reasons.join("／"));
+  assert.equal(backdataRedOf([...base, { ...pl, value: 0, n: 0 }], [], "2026-12-26").red, false, "今の版の行が無い朝（埋め直す前）は赤にしない");
+  assert.equal(backdataRedOf([...base, { ...pl, value: 50, n: 19 }], [], "2026-12-26").red, false, "20 行より少ない日は赤にしない");
+  assert.equal(backdataRedOf([...base, { ...pl, value: 90, n: 709 }], [], "2026-12-26").red, false, "90% ちょうどは赤にしない");
+  // 流れの点検の1行: 今の版の行がある日だけ緑の1行に逆算の計画の割合を出す・止まった日は赤の理由に出る
+  const green = backdataFlowVerdict({ today: "2026-12-26", latest: [...base, pl], prev: [] });
+  assert.equal(green.state, "ok");
+  assert.ok(green.why.includes("逆算の計画 100%"), green.why);
+  assert.ok(!backdataFlowVerdict({ today: "2026-12-26", latest: [...base, { ...pl, value: 0, n: 0 }], prev: [] }).why.includes("逆算の計画"), "埋め直す前の朝は出さない");
+  const bad = backdataFlowVerdict({ today: "2026-12-26", latest: [...base, { ...pl, value: 40 }], prev: [] });
+  assert.equal(bad.state, "bad");
+  assert.ok(bad.why.includes("逆算の計画がある割合が 40%"), bad.why);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

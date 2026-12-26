@@ -27,13 +27,16 @@ import { matchSubstateOf } from "../../app/lib/turn-aims-after";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { GRASP_DICT_VERSION, type GraspCell } from "../../app/lib/grasp-dictionary";
 import { TURN_METERS_VERSION, type TurnMeters } from "./turn-meters";
+import { TURN_BACKPLAN_VERSION, type LaterStation, type TurnBackplan } from "./turn-backplan";
 
 // @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
 // @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
 // @4（12/26 04時台・#878）: direction_detail.meters（その番の時点のお客様ごとの関係の5つのメーター・scripts/lib/turn-meters.ts・札と数だけ）を足した
-export const BACKDATA_VERSION = "turn-backdata@4";
-/** 埋めた台本と版（同じ版の行は埋め直さない・メーターと辞書の版も入れる＝どちらかが上がったら埋め直す） */
-export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|meters:${TURN_METERS_VERSION}|grasp:${GRASP_DICT_VERSION}`;
+// @5（12/26 昼・#745）: direction_detail.plan（その番の時点の申込から逆算した計画・scripts/lib/turn-backplan.ts）・later（実際に変わった駅）を足し、
+//   null だった days_to_move_in（その時点の入居の時期まで何日）と outlook（間に合い方の札）を埋めた
+export const BACKDATA_VERSION = "turn-backdata@5";
+/** 埋めた台本と版（同じ版の行は埋め直さない・メーター・計画・辞書の版も入れる＝どれかが上がったら埋め直す。grasp は最後のまま＝読む側が endsWith で見る） */
+export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -77,6 +80,10 @@ export type DirectionDetail = {
   main_idx: number | null; remaining_to_apply: number | null; recent_steps: number[]; days_to_move_in: number | null; outlook: string | null;
   /** その番の時点の5つのメーター（#878・turn-meters の版つき・申込以降と通の無い番は null・渡さない呼び方では欄なし） */
   meters?: TurnMeters | null;
+  /** その番の時点の申込から逆算した計画（#745・turn-backplan の版つき・材料と同じ部品・作らない番は null・渡さない呼び方では欄なし）。2手先＝ahead[1]・3手先＝ahead[2] */
+  plan?: TurnBackplan | null;
+  /** その番より後に実際に変わった駅（3つまで・申込に入ったら applying で終わり・後の事実＝計画の当たりを数える側・渡さない呼び方では欄なし） */
+  later?: LaterStation[];
 };
 export type BackdataCols = {
   map_version: string | null; route_node: string | null; route_branch: string | null; route_substate: string | null;
@@ -282,7 +289,22 @@ export type BackdataInput = {
   grasp?: GraspCell | null;
   /** その番の時点の5つのメーター（scripts/lib/turn-meters.turnMetersOf・省いた時は direction_detail に欄を足さない） */
   meters?: TurnMeters | null;
+  /** その番の時点の逆算の計画（scripts/lib/turn-backplan.turnBackplanOf・省いた時は欄を足さない・outlook はここから） */
+  plan?: TurnBackplan | null;
+  /** その番より後に実際に変わった駅（scripts/lib/turn-backplan.laterStationsOf・省いた時は欄を足さない） */
+  later?: LaterStation[];
+  /** その番の時点の入居の時期まで何日（scripts/lib/turn-backplan.moveInAsOfTurn・計画の無い番も埋める・省いた時は null のまま） */
+  moveInDays?: number | null;
 };
+/** 向きの欄（directionOf の detail に、渡された物だけ足す＝省いた呼び方では今までと同じ形） */
+function directionDetailOf(base: DirectionDetail, x: Pick<BackdataInput, "meters" | "plan" | "later" | "moveInDays">): DirectionDetail {
+  const out: DirectionDetail = { ...base };
+  if (x.moveInDays !== undefined) out.days_to_move_in = x.moveInDays;
+  if (x.plan !== undefined) { out.outlook = x.plan?.outlook ?? null; out.plan = x.plan; }
+  if (x.later !== undefined) out.later = x.later;
+  if (x.meters !== undefined) out.meters = x.meters;
+  return out;
+}
 export function backdataOf(x: BackdataInput): BackdataCols {
   const send = x.msgs[x.sendIdx];
   const sendMs = send ? send.atMs : NaN;
@@ -313,7 +335,7 @@ export function backdataOf(x: BackdataInput): BackdataCols {
     outcome_stage: oc?.stage ?? null,
     outcome: oc?.json ?? null,
     direction: dir?.direction ?? null,
-    direction_detail: dir ? (x.meters === undefined ? dir.detail : { ...dir.detail, meters: x.meters }) : null,
+    direction_detail: dir ? directionDetailOf(dir.detail, x) : null,
     grasp: x.grasp ?? null,
     backdata_at: iso(x.nowMs),
     backdata_src: x.src,

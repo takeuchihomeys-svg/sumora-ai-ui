@@ -15,6 +15,9 @@
 //         2026-12-26 #878（@4）: 5つのメーター（scripts/lib/turn-meters）のために、行動台帳を組み直す列も読む＝messages の is_aix_generated・line_message_id、
 //         line_tasks の result、aix_usage_logs の check_pattern・line_message_id・generated_text・property_names・estimate_sent・template_name・prop_statuses。
 //         どれも台帳の判定にだけ使い、表には札と数だけを書く（文・物件名は書かない・出さない）
+//         2026-12-26 #745（@5）: 申込から逆算した計画（scripts/lib/turn-backplan）のために、登録の条件の入居の時期をその時点の値で読む＝
+//         conversations の property_customer_id・property_customers の move_in_time と created_at・property_condition_history の move_in_time の行。
+//         入居の時期は「入居まで何日」と読みの出所にしてから捨てる（文は書かない・出さない）
 //   写し: full-record-pin（turns・turn-outcomes・turn-pickers・pin.json）。--pin が無ければ一番新しい写し
 //   出す物: 数だけ（会話の id も出さない）
 import { createClient } from "@supabase/supabase-js";
@@ -25,9 +28,10 @@ import { MAP_PIN_DIR } from "./lib/route-map-version";
 import { matchRowsToTurns, turnKeyMs } from "./lib/rag-vector-compare";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import {
-  BACKDATA_COLS, backdataOf, backdataSrcOf, fillCountsOf,
+  BACKDATA_COLS, backdataOf, backdataSrcOf, episodeOf, fillCountsOf,
   type BackdataCols, type BdDeal, type BdEvent, type BdMsg, type BdPick, type BdTurn, type BdWin,
 } from "./lib/turn-backdata";
+import { laterStationsOf, moveInAsOfTurn, planHitsOf, registeredMoveInAsOf, turnBackplanOf, type CondHistoryRow, type TurnBackplan } from "./lib/turn-backplan";
 import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type GraspDecision, type GraspMiss } from "../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
 import { liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
@@ -104,6 +108,9 @@ async function main() {
   const pushEv = (c: string, e: BdEvent) => { if (!evsBy.has(c)) evsBy.set(c, []); evsBy.get(c)!.push(e); };
   // #878 の5つのメーター（行動台帳をその番の時点で組み直す材料・会話ごと）
   const axBy = new Map<string, LedgerAixRow[]>(), tkBy = new Map<string, LedgerTask[]>();
+  // #745（@5）: 登録の条件の入居の時期（会話ごと・今の値と作った時刻と move_in_time の変更の行＝その時点の値で切る）
+  const pcBy = new Map<string, { current: string | null; createdAt: string | null; history: CondHistoryRow[] }>();
+  let nPc = 0;
   const graspSelect = graspSelectOf();
   // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（ParserError）＝string に広げ、行の型は overrideTypes で付ける（実行では this を返すだけ）
   type DecRow = Record<string, unknown> & { id: string | number; conversation_id: string; created_at: string; analyzed_msg_ts: string | null };
@@ -133,6 +140,20 @@ async function main() {
       const { conversation_id: c, ...row } = r;
       if (!axBy.has(c)) axBy.set(c, []); axBy.get(c)!.push(row);
     }
+    // 2026-12-26 #745（@5）: 登録の条件の入居の時期（その時点の値で切る・値は「入居まで何日」と出所にしてから捨てる・出さない）
+    const cv = await fetchAllRows<{ id: string; property_customer_id: string | null }>((a, b) => sb.from("conversations").select("id, property_customer_id").in("id", cs).order("id").range(a, b), { label: "conversations" });
+    const pcIds = [...new Set(cv.map((c) => c.property_customer_id).filter((x): x is string => !!x))];
+    if (pcIds.length) {
+      const pcs = await fetchAllRows<{ id: string; move_in_time: string | null; created_at: string | null }>((a, b) => sb.from("property_customers").select("id, move_in_time, created_at").in("id", pcIds).order("id").range(a, b), { label: "property_customers" });
+      const hs = await fetchAllRows<CondHistoryRow & { property_customer_id: string }>((a, b) => sb.from("property_condition_history").select("property_customer_id, changed_field, old_value, new_value, created_at").in("property_customer_id", pcIds).eq("changed_field", "move_in_time").order("created_at").range(a, b), { label: "property_condition_history" });
+      const pcById = new Map(pcs.map((p) => [p.id, p]));
+      for (const c of cv) {
+        const p = c.property_customer_id ? pcById.get(c.property_customer_id) : undefined;
+        if (!p) continue;
+        pcBy.set(c.id, { current: p.move_in_time ?? null, createdAt: p.created_at ?? null, history: hs.filter((h) => h.property_customer_id === p.id) });
+        nPc++;
+      }
+    }
     // その時の把握（#1769）: 判断の記録は grasp に入れる欄だけ取る（digest が null の行は取らない）。文の欄（q・prop・timeline・concern）は数・有る無し・話題の札にしてから捨てる
     const bd = await fetchAllRows<DecRow>((a, b) => sb.from("brain_decision_logs").select(decSelect).in("conversation_id", cs).not("digest", "is", null).order("created_at").order("id").range(a, b).overrideTypes<DecRow[], { merge: false }>(), { label: "brain_decision_logs" });
     for (const d of bd) {
@@ -142,7 +163,7 @@ async function main() {
       nDec++;
     }
   }
-  console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}・判断の記録 ${nDec}（grasp の欄だけ）`);
+  console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}・判断の記録 ${nDec}（grasp の欄だけ）・登録の条件のある会話 ${nPc}（入居の時期の読みにだけ使う）`);
 
   // ── 作る ──
   const built: Array<{ key: string; conv: string; cols: BackdataCols }> = [];
@@ -171,10 +192,20 @@ async function main() {
       node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: null,
     }) : null;
     if (why4) why4By.set(r.source_key, why4);
+    // その番の時点の申込から逆算した計画（#745・材料と同じ部品・送信より前の事実だけ）と、その番より後に実際に変わった駅（後の事実＝当たりを数える側）
+    const postApply = turn?.scope === "post_apply";
+    const pcInfo = pcBy.get(r.conversation_id) ?? null;
+    const moveIn = sendIdx >= 0 && !postApply ? moveInAsOfTurn({ sendMs, msgs, registered: pcInfo ? registeredMoveInAsOf(pcInfo, sendMs) : null }) : null;
+    const plan: TurnBackplan | null = moveIn ? turnBackplanOf({
+      sendMs, msgs, aix: axBy.get(r.conversation_id) ?? [], tasks: tkBy.get(r.conversation_id) ?? [],
+      node: turn?.station ?? null, branch: turn?.branch ?? null, postApply, viewedAt: viewedAsOf(dealsBy.get(r.conversation_id), sendMs), moveIn,
+    }) : null;
+    const ep = turn ? episodeOf(dealsBy.get(r.conversation_id) ?? [], Date.parse(turn.at)) : null;
+    const later = turn ? (postApply ? [] : laterStationsOf(turn, turnsByConv.get(turn.conv) ?? [], { appliedAtMs: msOf(ep?.applied_at ?? null) })) : undefined;
     const cols = backdataOf({
       nowMs, src, mapVersion, msgs, sendIdx, turn, sameConvTurns: turn ? turnsByConv.get(turn.conv) ?? [] : [], pickOf,
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
-      grasp: g.cell, meters,
+      grasp: g.cell, meters, plan: turn ? plan : undefined, later, moveInDays: moveIn ? moveIn.days : undefined,
     });
     built.push({ key: r.source_key, conv: r.conversation_id, cols });
   }
@@ -199,6 +230,15 @@ async function main() {
     const mt = built.map((b) => b.cols.direction_detail?.meters).filter((m): m is TurnMeters => !!m);
     const n = (f: (m: TurnMeters) => boolean) => mt.filter(f).length;
     console.log(`5つのメーター（#878・その番の時点）: 作れた ${mt.length}行（申込以降・送信の通が無い・番に結べない行は無し）／①進み ${n((m) => !!m.progress)}・②信頼 約束あり ${n((m) => m.trust.kept + m.trust.late + m.trust.overdue + m.trust.open > 0)}・返事の速さあり ${n((m) => m.trust.reply_n > 0)}・催促あり ${n((m) => m.trust.chases > 0)}・深い質問あり ${n((m) => m.trust.deep.length > 0)}・③温度 ${n((m) => !!m.temp)}（${tally(mt.map((m) => m.temp?.t ?? null))}）・④打った手 ${n((m) => m.acts.length > 0)}・⑤見込み ${n((m) => !!m.prospect)}（${tally(mt.map((m) => m.prospect ? m.prospect.tier ?? "外す" : null))}）`);
+  }
+  {
+    // #745: その番の時点の逆算の計画（数だけ）と、2手先の当たり（全部の行で・正本 backplan-hit.thickHitsOf・申込準備と申込は同じ「申込へ」）
+    const ps = built.map((b) => b.cols.direction_detail?.plan).filter((p): p is TurnBackplan => !!p);
+    const pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
+    console.log(`逆算の計画（#745・その番の時点）: 作れた ${ps.length}行／道: ${tally(ps.map((p) => p.path))}／間に合い方: ${tally(ps.map((p) => p.outlook))}／入居の読み: ${tally(ps.map((p) => p.mi_src))}／入居まで何日が埋まった行（計画の無い行も） ${built.filter((b) => b.cols.direction_detail?.days_to_move_in != null).length}`);
+    const hits = planHitsOf(built.map((b) => b.cols)); // 今回埋める行で（版が上がった晩は表の全部・毎朝の backdata:plan:hit2 は表の全部）
+    console.log(`2手先の当たり（今回埋める行・太い道・申込準備と申込は同じ）: 1手先 ${pc(hits.all.h1, hits.all.n1)}・2手先 ${pc(hits.all.h2, hits.all.n2)}・2つ目の変わり目が この先3駅のどれか ${pc(hits.all.in3, hits.all.n2)}／道ごとの2手先: ${Object.entries(hits.byPath).map(([k, h]) => `${k} ${pc(h.h2, h.n2)}`).join("・")}`);
+    console.log(`  駅ごとの2手先: ${Object.entries(hits.byNode).filter(([, h]) => h.n2 > 0).sort((a, b) => b[1].n2 - a[1].n2).map(([k, h]) => `${k} ${pc(h.h2, h.n2)}`).join("・")}`);
   }
   if (flag("lift")) {
     // #878 ③ の下準備（重みは決めない）: 札ごとの結末（apply30・viewing14・stop7・reply24）を前と後の期間で照らす。数だけ（会話の id も出さない）
