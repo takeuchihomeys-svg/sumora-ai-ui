@@ -43,7 +43,7 @@ import { turnNeedsSupport, type TurnContract } from "../app/lib/turn-contract";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
-import { aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
+import { aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
 import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
 import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeIds, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
 
@@ -177,7 +177,7 @@ async function main(): Promise<void> {
   // 何卒の比べ（今の締めの決め／NANISOTSU_BY_END_ROLE の出口を今の下書きに当てた結果 × 竹内さんの文）
   const nani = aggregateNani(picked.map((r) => naniCompareOf({
     draft: r.ai_draft, sent: r.sent_reply, closerNanisotsu: r.c?.nanisotsu, closerReason: r.c?.reason, closerKind: r.c?.kind,
-    isFirstContact: firstContactOf(r.conversation_id as string, r.created_at), cell: r.cell,
+    isFirstContact: firstContactOf(r.conversation_id as string, r.created_at), cell: r.cell, at: r.created_at,
   })));
   const naniBad = selfCheckNani(nani);
   if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
@@ -303,6 +303,10 @@ async function main(): Promise<void> {
   console.log("今の決めが竹内さんと食い違う型（初回か.締めの決めの理由.セル・外れの多い順 5つ: 外れ/番・決めが付けると言った・竹内さんが付けた・今の下書き・on）:");
   for (const m of naniDecisionMisses(nani, 5)) console.log(`  ${String(m.miss).padStart(4)}/${String(m.n).padEnd(4)} 付ける ${String(m.nowTrue).padStart(3)}  付けた ${String(m.tk).padStart(3)}  下書き ${String(m.draftFit).padStart(3)}  on ${String(m.onFit).padStart(3)}  ${m.key}`);
   if (Object.keys(nani.problems).length) console.log(`何卒の比べの入力の点検: ${JSON.stringify(nani.problems)}`);
+  // 2026-12-26 作業員W1（#1833・NANISOTSU_FIRST_ENTRANCE）: 初回の入口を on にした時の決め・下書きの見込み・竹内さんの手の直し（月ごと）
+  console.log(naniFirstEntranceLine(nani));
+  console.log("  月ごと（番・今の決め→on・今の下書き→見込み・変える番・手で足した・手で外した・付けずに送った）:");
+  for (const [k, m] of Object.entries(nani.feMonths).sort((x, y) => (x[0] < y[0] ? -1 : 1))) console.log(`  ${k.padEnd(7)} ${String(m.n).padStart(4)}  決め ${m.baseNowFit}→${m.nowFit}  下書き ${m.baseDraftFit}→${m.draftFit}  変える ${m.changed}  足した ${m.agree}  外した ${m.against}/${m.draftYes}  付けず ${m.notAdded}（そのまま ${m.notAddedSame}）`);
   console.log(`\n${conflictSummaryLine(conf)}`);
   console.log(`  （どれかの句: 指示どうし ${conf.anyInst}・指示と出口 ${conf.anyExit}／🔚 が支える一言に替わった番 ${supportCloser}・型を見せたか分からない番 ${exampleMaybeHidden}${Object.keys(conf.unknown).length ? `・言い分にしなかった ${JSON.stringify(conf.unknown)}` : ""}）`);
   const sideLine = (k: { tkA: number; tkB: number; tkNone: number; draftA: number; draftB: number; draftNone: number }) => `竹内さん 左 ${k.tkA}・右 ${k.tkB}${k.tkNone ? `・どちらでも無い ${k.tkNone}` : ""}／下書き 左 ${k.draftA}・右 ${k.draftB}${k.draftNone ? `・どちらでも無い ${k.draftNone}` : ""}`;

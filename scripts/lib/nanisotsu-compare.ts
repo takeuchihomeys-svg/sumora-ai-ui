@@ -12,8 +12,15 @@
 //      初回か（その番より前にこちらの送信が1通も無い）は呼ぶ側が送信の記録から決めて渡す（分からない番は点検の問題にして数えない）。
 //   ③ 入れ物: 番の報告は ASCII の鍵と真偽だけ（本文を持たない）・束ねは数だけ・quality_daily の phrase_nanisotsu:*（列は足さない）。
 //   ④ 言い直し: 「何卒を付けるかを、今の締めの決めと、通の終わり方の決めを on にした時とで竹内さんの文と比べて数え、on で竹内さんと逆へ動く番が無いかを見る」。
+//
+// 2026-12-26 作業員W1（#1833・統括役の頼み 23時台「b579ad45 の本文『初回は付ける』に合わせ…既定 off のスイッチ」「数え直しは --write と同じ 0円の道」）:
+//   3つ目の決め fe＝NANISOTSU_FIRST_ENTRANCE を on にした時の締めの決め（本番と同じ関数 firstEntranceNanisotsu を控えの決めに当てる）。
+//   当てるのは 初回 かつ 控えの理由の鍵が milestone_commit（resolveCloser の同じ分かれ道）の番だけ。下書きの見込み＝決めを付けるに変えた番は何卒あり（🔚の行に何卒が載る）・他は今の下書き。
+//   悪くなるの見方は竹内さんの手の直し（統括役の決め）: 合う＝下書きに無い何卒を竹内さんが足した番・逆＝下書きの何卒を竹内さんが外した番（0 であること）。
+//   付けずに送った番（そのまま／ほかを直した）は悪化に数えない（分けて数えるだけ）。月ごと（YYYY-MM）にも束ねる（直近の効きを読む）。
 // テスト: scripts/lib/__tests__/nanisotsu-compare.test.ts
 import { applyNanisotsuByEndRole, nanisotsuByEndRole } from "../../app/lib/nanisotsu-end-role";
+import { firstEntranceNanisotsu } from "../../app/lib/nanisotsu-first-entrance";
 import { bodyOf, closerReasonKey } from "./phrase-source";
 
 /** 何卒の有無（phrase-source の句 nanisotsu と同じ物差し） */
@@ -21,7 +28,7 @@ export const NANI_RE = /何卒/;
 export const NANI_ROLES = ["first", "task", "viewing_invite", "apply_invite", "check_promise", "keep", "uke", "search_promise", "support", "other"] as const;
 export type NaniRole = typeof NANI_ROLES[number];
 
-export type NaniTurnIn = { draft: unknown; sent: unknown; closerNanisotsu?: unknown; closerReason?: unknown; closerKind?: unknown; isFirstContact?: unknown; /** 往復文脈のセル（turnPair.ruleId・ASCII） */ cell?: unknown };
+export type NaniTurnIn = { draft: unknown; sent: unknown; closerNanisotsu?: unknown; closerReason?: unknown; closerKind?: unknown; isFirstContact?: unknown; /** 往復文脈のセル（turnPair.ruleId・ASCII） */ cell?: unknown; /** 番の時刻（ISO・月の束ねだけに使う） */ at?: unknown };
 export type NaniTurn = {
   ok: boolean;
   problems: string[];
@@ -46,6 +53,16 @@ export type NaniTurn = {
   reasonKey: string;
   /** 往復文脈のセル（無い・ASCII でない番は "-"） */
   cell: string;
+  /** 竹内さんが下書きを手で直した（空白を除いて送った文と下書きが違う） */
+  edited: boolean;
+  /** NANISOTSU_FIRST_ENTRANCE を on にした時の締めの決め（今の決めの無い番は null） */
+  feNow: boolean | null;
+  /** 初回の入口が今の決めを付けないから付けるに変えた番 */
+  feChanged: boolean;
+  /** 下書きの見込み（feChanged の番は何卒あり・他は今の下書き） */
+  feDraft: boolean;
+  /** 番の月（YYYY-MM・分からない番は "-"） */
+  month: string;
 };
 
 const hasNani = (t: string) => NANI_RE.test(bodyOf(t));
@@ -68,7 +85,12 @@ export function naniCompareOf(t: NaniTurnIn): NaniTurn {
   const tk = hasNani(sentS);
   const tkLine = sentS.trim() ? nanisotsuByEndRole(sentS).hasTrailingLine : false;
   const draft = hasNani(draftS);
-  const base = { problems, decided: now !== null, tk, tkLine, now, draft, reasonKey, cell };
+  const norm = (x: string) => x.replace(/\s+/g, "");
+  const edited = norm(sentS) !== norm(draftS);
+  const fe = now !== null && reasonKey === "milestone_commit" ? firstEntranceNanisotsu(now, { isFirstContact: first, on: true }) : { nanisotsu: now, changed: false };
+  const atS = typeof t.at === "string" ? t.at : "";
+  const month = /^\d{4}-\d{2}/.test(atS) ? atS.slice(0, 7) : "-";
+  const base = { problems, decided: now !== null, tk, tkLine, now, draft, reasonKey, cell, edited, feNow: fe.nanisotsu, feChanged: fe.changed, feDraft: fe.changed ? true : draft, month };
   if (!draftS.trim() || !sentS.trim() || first === null) {
     if (!draftS.trim() && typeof t.draft === "string") problems.push("draft_empty");
     if (!sentS.trim() && typeof t.sent === "string") problems.push("sent_empty");
@@ -82,6 +104,18 @@ export function naniCompareOf(t: NaniTurnIn): NaniTurn {
 }
 
 type Fit = { n: number; tk: number; nowTrue: number; nowFit: number; draftFit: number; onFit: number; better: number; worse: number };
+/** 初回の入口（fe）の数: 決めと下書きの見込みの当たり・変えた番を竹内さんの手の直しで分ける */
+export type FeCount = {
+  nowFit: number; draftFit: number; changed: number;
+  /** 下書きに無い何卒を竹内さんが足した（新しい決めと合う） */ agree: number;
+  /** 下書きの何卒を竹内さんが外した（新しい決めと逆・0 であること） */ against: number;
+  /** 変えた番のうち下書きに何卒があった番（外した＝against の分母） */ draftYes: number;
+  /** 下書きにあり竹内さんも残した */ bothYes: number;
+  /** 下書きに無く竹内さんも付けずに送った（悪化に数えない）・そのうち手を入れずにそのまま／ほかを直した */ notAdded: number; notAddedSame: number; notAddedEdited: number;
+};
+const fe0 = (): FeCount => ({ nowFit: 0, draftFit: 0, changed: 0, agree: 0, against: 0, draftYes: 0, bothYes: 0, notAdded: 0, notAddedSame: 0, notAddedEdited: 0 });
+/** 月ごと: base* は今の決め・今の下書きの当たり（fe の nowFit・draftFit と並べる） */
+export type FeMonth = { n: number; baseNowFit: number; baseDraftFit: number } & FeCount;
 const fit0 = (): Fit => ({ n: 0, tk: 0, nowTrue: 0, nowFit: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 });
 
 export type NaniAggregate = {
@@ -109,6 +143,10 @@ export type NaniAggregate = {
   reasons: Record<string, Fit>;
   /** 決めのある番を「初回か.締めの決めの理由.セル」ごと（今の決めがどこで竹内さんと食い違うかを読む・例 first.milestone_commit.ANY_CONDITION_CHANGE） */
   decisionCells: Record<string, Fit>;
+  /** 決めのある番で NANISOTSU_FIRST_ENTRANCE を on にした時（初回の入口） */
+  fe: FeCount;
+  /** 決めのある番を月ごと（今の決め・今の下書きと fe を並べる） */
+  feMonths: Record<string, FeMonth>;
   problems: Record<string, number>;
 };
 
@@ -116,7 +154,7 @@ export type NaniAggregate = {
 export function aggregateNani(turns: ReadonlyArray<NaniTurn>): NaniAggregate {
   const a: NaniAggregate = {
     turns: 0, bad: 0, decided: 0, nowFit: 0, draftFit: 0, onFit: 0, better: 0, worse: 0, worseRemove: 0, worseAdd: 0, worseMid: 0, changeSame: 0,
-    undecided: 0, undecidedTk: 0, first: 0, task: 0, all: { n: 0, tk: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 }, roles: {}, reasons: {}, decisionCells: {}, problems: {},
+    undecided: 0, undecidedTk: 0, first: 0, task: 0, all: { n: 0, tk: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 }, roles: {}, reasons: {}, decisionCells: {}, fe: fe0(), feMonths: {}, problems: {},
   };
   for (const t of turns) {
     for (const p of t.problems) a.problems[p] = (a.problems[p] ?? 0) + 1;
@@ -145,6 +183,19 @@ export function aggregateNani(turns: ReadonlyArray<NaniTurn>): NaniAggregate {
     if (t.role === "first") a.first++;
     if (t.role === "task") a.task++;
     if (t.role !== "first" && t.role !== "task" && t.want === null) { a.undecided++; if (t.tk) a.undecidedTk++; }
+    const mo = a.feMonths[t.month] ?? (a.feMonths[t.month] = { n: 0, baseNowFit: 0, baseDraftFit: 0, ...fe0() });
+    mo.n++;
+    if (nowFit) mo.baseNowFit++;
+    if (draftFit) mo.baseDraftFit++;
+    for (const c of [a.fe, mo]) {
+      if (t.feNow === t.tk) c.nowFit++;
+      if (t.feDraft === t.tk) c.draftFit++;
+      if (!t.feChanged) continue;
+      c.changed++;
+      if (t.draft) { c.draftYes++; if (t.tk) c.bothYes++; else c.against++; }
+      else if (t.tk) c.agree++;
+      else { c.notAdded++; if (t.edited) c.notAddedEdited++; else c.notAddedSame++; }
+    }
     const dcKey = `${t.role === "first" ? "first" : "later"}.${t.reasonKey}.${t.cell}`;
     for (const [o, k] of [[a.roles, t.role], [a.reasons, t.reasonKey], [a.decisionCells, dcKey]] as const) {
       const f = o[k] ?? (o[k] = fit0());
@@ -186,6 +237,19 @@ export function selfCheckNani(a: NaniAggregate): string[] {
   if (a.better + a.worse > a.decided || a.all.better + a.all.worse > a.all.n) bad.push("moved");
   for (const k of [...Object.keys(a.roles), ...Object.keys(a.reasons), ...Object.keys(a.decisionCells), ...Object.keys(a.problems)]) if (!KEY_OK(k)) bad.push(`key_not_ascii_or_long:${k.slice(0, 20)}`);
   for (const k of Object.keys(a.roles)) if (!(NANI_ROLES as readonly string[]).includes(k)) bad.push(`unknown_role:${k}`);
+  // 初回の入口（fe）: 変えた番の分け方が漏れなく重ならない・当たりの差が変えた番の内訳と合う・月の和が全体と合う
+  const fe = a.fe;
+  if (fe.agree + fe.against + fe.notAdded + fe.bothYes !== fe.changed) bad.push("fe_split");
+  if (fe.notAddedSame + fe.notAddedEdited !== fe.notAdded) bad.push("fe_not_added_split");
+  if (fe.draftYes !== fe.against + fe.bothYes) bad.push("fe_draft_yes");
+  if (fe.nowFit - a.nowFit !== (fe.agree + fe.bothYes) - (fe.against + fe.notAdded)) bad.push("fe_now_delta");
+  if (fe.draftFit - a.draftFit !== fe.agree - fe.notAdded) bad.push("fe_draft_delta");
+  if (fe.changed > a.first) bad.push("fe_changed_not_first");
+  const ms = Object.values(a.feMonths);
+  const msum = (f: keyof FeMonth) => ms.reduce((s, x) => s + x[f], 0);
+  if (msum("n") !== a.decided || msum("baseNowFit") !== a.nowFit || msum("baseDraftFit") !== a.draftFit) bad.push("fe_months_base");
+  for (const f of ["nowFit", "draftFit", "changed", "agree", "against", "draftYes", "bothYes", "notAdded", "notAddedSame", "notAddedEdited"] as const) if (msum(f) !== fe[f]) bad.push(`fe_months_${f}`);
+  for (const k of Object.keys(a.feMonths)) if (!/^(?:\d{4}-\d{2}|-)$/.test(k)) bad.push(`fe_month_key:${k.slice(0, 10)}`);
   return bad;
 }
 
@@ -209,7 +273,24 @@ export function naniMetricRows(a: NaniAggregate): NaniMetricRow[] {
   for (const [k, f] of Object.entries(a.roles)) rows.push({ metric: `phrase_nanisotsu:role.${k}`, value: rate(f.onFit, f.n), n: f.n, detail: { ...f } });
   for (const [k, f] of Object.entries(a.reasons)) rows.push({ metric: `phrase_nanisotsu:reason.${k}`, value: rate(f.nowFit, f.n), n: f.n, detail: { ...f } });
   for (const [k, f] of Object.entries(a.decisionCells)) rows.push({ metric: `phrase_nanisotsu:cell.${k}`, value: rate(f.nowFit, f.n), n: f.n, detail: { ...f } });
+  // 初回の入口（NANISOTSU_FIRST_ENTRANCE を on にした時・#1833）: 決め・下書きの見込み・手の直し（value＝逆＝下書きの何卒を竹内さんが外した番）・月ごと
+  const fe = a.fe;
+  rows.push(
+    { metric: "phrase_nanisotsu:first_entrance_now_fit", value: rate(fe.nowFit, N), n: N, detail: { fit: fe.nowFit, base: a.nowFit, changed: fe.changed } },
+    { metric: "phrase_nanisotsu:first_entrance_draft_fit", value: rate(fe.draftFit, N), n: N, detail: { fit: fe.draftFit, base: a.draftFit } },
+    { metric: "phrase_nanisotsu:first_entrance_hand", value: fe.against, n: fe.changed, detail: { ...fe } },
+  );
+  for (const [k, m] of Object.entries(a.feMonths)) rows.push({ metric: `phrase_nanisotsu:first_entrance_month.${k}`, value: rate(m.draftFit, m.n), n: m.n, detail: { ...m } });
   return rows;
+}
+
+/** 報告の1行（初回の入口を on にした時: 決め・下書きの見込み・手の直し・直近の月） */
+export function naniFirstEntranceLine(a: NaniAggregate, recentMonths = 2): string {
+  const fe = a.fe, N = a.decided;
+  const keys = Object.keys(a.feMonths).filter((k) => k !== "-").sort().slice(-recentMonths);
+  const r = keys.reduce((s, k) => { const m = a.feMonths[k]; return { n: s.n + m.n, base: s.base + m.baseDraftFit, fe: s.fe + m.draftFit }; }, { n: 0, base: 0, fe: 0 });
+  const sign = (x: number) => (x > 0 ? `+${x}` : String(x));
+  return `何卒の初回の入口（NANISOTSU_FIRST_ENTRANCE を on）: 変える番 ${fe.changed}・決め ${a.nowFit}→${fe.nowFit}/${N}・下書きの見込み ${a.draftFit}→${fe.draftFit}/${N}（${keys.join("〜") || "-"} ${sign(r.fe - r.base)}・${r.n}番）・手の直し 合う ${fe.agree}・逆 ${fe.against}・下書きに何卒があった番で外した ${fe.against}/${fe.draftYes}・付けずに送った ${fe.notAdded}（そのまま ${fe.notAddedSame}・ほかを直した ${fe.notAddedEdited}＝悪化に数えない）`;
 }
 
 /** 今の決めが竹内さんと食い違う型の上位（外れの数の多い順・鍵と数だけ） */

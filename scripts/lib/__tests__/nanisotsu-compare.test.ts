@@ -3,7 +3,7 @@
 //   悪くなる番の内訳（外す・足す・文の中の何卒）・決めの無い番を分母に入れない事・悪い入力を止める・束ねの数の揃いの自己点検・鍵が ASCII
 import assert from "node:assert/strict";
 import { nanisotsuByEndRole } from "../../../app/lib/nanisotsu-end-role";
-import { NANI_ROLES, aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani, type NaniTurn, type NaniTurnIn } from "../nanisotsu-compare";
+import { NANI_ROLES, aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniSummaryLine, selfCheckNani, type NaniTurn, type NaniTurnIn } from "../nanisotsu-compare";
 
 let ok = 0;
 function t(name: string, fn: () => void): void { fn(); ok++; console.log(`ok ${ok} - ${name}`); }
@@ -214,6 +214,76 @@ t("報告の1行に 今の決め・今の下書き・on・悪くなる数（外�
   const line = naniSummaryLine(a);
   assert.ok(line.includes(`今の決め ${a.nowFit}/${a.decided}`) && line.includes(`on ${a.onFit}/${a.decided}`) && line.includes(`on で悪くなる ${a.worse}`), line);
   assert.ok(line.includes(`付けたのに外す ${a.worseRemove}`) && line.includes(`付けていないのに足す ${a.worseAdd}`), line);
+});
+
+// 2026-12-26 作業員W1（#1833・NANISOTSU_FIRST_ENTRANCE）: 初回の入口の数え（本番と同じ関数を控えの決めに当てる・竹内さんの手の直しで見る）
+const FE_COMMIT = { closerNanisotsu: false, closerReason: CLOSER_FALSE.closerReason, closerKind: "commit_until_found" };
+const FE_BODY = `${HEAD}${SEARCH_SHORT}`;
+const feTurns = [
+  turn(FE_BODY, `${FE_BODY}\n${NANI}`, { ...FE_COMMIT, isFirstContact: true, at: "2026-09-10T01:00:00Z" }), // 下書きに無い何卒を手で足した（合う）
+  turn(FE_BODY, FE_BODY, { ...FE_COMMIT, isFirstContact: true, at: "2026-09-11T01:00:00Z" }), // 付けずにそのまま送った
+  turn(FE_BODY, `${FE_BODY}\n${FACT}`, { ...FE_COMMIT, isFirstContact: true, at: "2026-11-11T01:00:00Z" }), // 付けずにほかを直した
+  turn(`${FE_BODY}\n${NANI}`, `${FE_BODY}\n${NANI}`, { ...FE_COMMIT, isFirstContact: true, at: "2026-12-01T01:00:00Z" }), // 下書きにあり残した
+  turn(`${FE_BODY}\n${NANI}`, FE_BODY, { ...FE_COMMIT, isFirstContact: true, at: "2026-12-02T01:00:00Z" }), // 下書きの何卒を手で外した（逆）
+  turn(FE_BODY, `${FE_BODY}\n${NANI}`, { ...FE_COMMIT, isFirstContact: false, at: "2026-12-03T01:00:00Z" }), // 2回目以降: 変えない
+  turn(FE_BODY, `${FE_BODY}\n${NANI}`, { ...CLOSER_TRUE, isFirstContact: true, at: "2026-12-04T01:00:00Z" }), // 別の分かれ道（理由の鍵が違う）: 変えない
+  turn(FE_BODY, `${FE_BODY}\n${NANI}`, { ...FE_COMMIT, closerNanisotsu: true, isFirstContact: true, at: "2026-12-05T01:00:00Z" }), // 今の決めがもう付ける: 変えない
+  turn(FE_BODY, `${FE_BODY}\n${NANI}`, { ...FE_COMMIT, closerNanisotsu: undefined, isFirstContact: true, at: "2026-12-06T01:00:00Z" }), // 決めの無い番: 数えない
+];
+
+t("初回の入口: 変えるのは 初回×節目の伴走宣言×今の決めが付けない の番だけ・下書きの見込みは何卒あり", () => {
+  assert.deepEqual(feTurns.map((x) => x.feChanged), [true, true, true, true, true, false, false, false, false]);
+  assert.deepEqual(feTurns.slice(0, 5).map((x) => [x.feNow, x.feDraft]), [[true, true], [true, true], [true, true], [true, true], [true, true]]);
+  assert.equal(feTurns[5].feNow, false); // 2回目以降は今の決めのまま
+  assert.equal(feTurns[6].feNow, true); // 別の分かれ道は今の決め（付ける）のまま
+  assert.equal(feTurns[8].feNow, null); // 決めの無い番
+  assert.deepEqual(feTurns.map((x) => x.month), ["2026-09", "2026-09", "2026-11", "2026-12", "2026-12", "2026-12", "2026-12", "2026-12", "2026-12"]);
+  assert.deepEqual(feTurns.slice(0, 5).map((x) => x.edited), [true, false, true, false, true]);
+});
+
+t("初回の入口: 手の直しで分ける（合う・逆・下書きにあり残した・付けずに送った＝そのまま／ほかを直した）と月の和", () => {
+  const a = aggregateNani(feTurns);
+  assert.deepEqual(selfCheckNani(a), []);
+  assert.deepEqual({ ...a.fe }, { nowFit: a.fe.nowFit, draftFit: a.fe.draftFit, changed: 5, agree: 1, against: 1, draftYes: 2, bothYes: 1, notAdded: 2, notAddedSame: 1, notAddedEdited: 1 });
+  // 決め: 今は付けないで当たるのが 付けずに送った2＋外した1、on は 足した1＋残した1 が当たる（変えない番の当たりは同じ）
+  assert.equal(a.fe.nowFit - a.nowFit, (1 + 1) - (1 + 2));
+  // 下書きの見込み: 足した1 が当たりに・付けずに送った2 が外れに（下書きにあった番は同じ）
+  assert.equal(a.fe.draftFit - a.draftFit, 1 - 2);
+  assert.deepEqual(Object.keys(a.feMonths).sort(), ["2026-09", "2026-11", "2026-12"]);
+  assert.equal(a.feMonths["2026-12"].against, 1);
+  assert.equal(a.feMonths["2026-09"].changed, 2);
+  const line = naniFirstEntranceLine(a);
+  assert.ok(line.includes("変える番 5") && line.includes("合う 1・逆 1") && line.includes("外した 1/2") && line.includes("付けずに送った 2（そのまま 1・ほかを直した 1"), line);
+  assert.ok(line.includes("2026-11〜2026-12"), line);
+  const rows = naniMetricRows(a);
+  const hand = rows.find((r) => r.metric === "phrase_nanisotsu:first_entrance_hand");
+  assert.ok(hand && hand.value === 1 && hand.n === 5, JSON.stringify(hand));
+  assert.ok(rows.some((r) => r.metric === "phrase_nanisotsu:first_entrance_month.2026-11") && rows.every((r) => r.metric.length <= 100));
+  assert.ok(asciiOnly(rows.filter((r) => r.metric.includes("first_entrance"))));
+});
+
+t("初回の入口: 悪い入力（月の鍵・束ねの改ざん）を自己点検で止める", () => {
+  const a = aggregateNani(feTurns);
+  a.fe.agree += 1;
+  assert.ok(selfCheckNani(a).includes("fe_split"));
+  const b = aggregateNani(feTurns);
+  b.feMonths["2026-12"].changed += 1;
+  assert.ok(selfCheckNani(b).includes("fe_months_changed"));
+  const c = aggregateNani(feTurns);
+  c.fe.draftFit += 1;
+  assert.ok(selfCheckNani(c).includes("fe_draft_delta"));
+  const bad = naniCompareOf({ draft: FE_BODY, sent: FE_BODY, ...FE_COMMIT, isFirstContact: true, at: "そのうち" });
+  assert.equal(bad.month, "-");
+  const d = aggregateNani([bad]);
+  assert.deepEqual(selfCheckNani(d), []);
+  const e = aggregateNani([bad]);
+  e.feMonths["x\u3042"] = e.feMonths["-"];
+  delete e.feMonths["-"];
+  assert.ok(selfCheckNani(e).some((x) => x.startsWith("fe_month_key:")));
+  // 初回が分からない番は変えない（数えもしない）
+  const u = naniCompareOf({ draft: FE_BODY, sent: FE_BODY, ...FE_COMMIT, isFirstContact: undefined });
+  assert.equal(u.ok, false);
+  assert.equal(u.feChanged, false);
 });
 
 console.log(`\n${ok} ok`);
