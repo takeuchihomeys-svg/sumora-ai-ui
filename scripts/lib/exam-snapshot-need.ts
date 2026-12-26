@@ -130,6 +130,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
   PROPERTY_CONDITION_TIERS: "condition_tiers", // 2026-12-02 作業員A（ブレインに条件の段の1行を渡した番・brain-pickup-tiers）
   RENT_SECOND_TIER: "condition_tiers", // 2026-12-08 夜 作業員D（第二希望の家賃・条件の段の第二の段の家賃が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
+  SECOND_PREF_CUSTOMER_ONLY: "condition_tiers", // 2026-12-27 統括役（言った第二希望だけ・推測の第二の段を作らない＝条件の段の第二が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
   CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
   BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
   FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）

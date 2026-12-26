@@ -208,5 +208,7 @@ export function keepExtrasOf(ct: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (o.search_mode && typeof o.search_mode === "object") out.search_mode = o.search_mode;
   if (o.pref_map && typeof o.pref_map === "object") out.pref_map = o.pref_map;
+  // 2026-12-27 統括役（SECOND_PREF_CHILD）: 第二希望の行の印（項目ごとの状態と根拠・second-pref-child.ts）も段の作り直しで消さない
+  if (o.second_pref && typeof o.second_pref === "object") out.second_pref = o.second_pref;
   return out;
 }

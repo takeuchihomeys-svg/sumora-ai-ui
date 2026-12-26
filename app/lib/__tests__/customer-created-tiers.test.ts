@@ -41,6 +41,9 @@ const ROOT = join(__dirname, "../../..");
   //   名簿（合流しない理由）: line-webhook-text.ts は触らない決まり（統括役 12/15）＝別の口で合流させる案を出す
   const NOT_JOINED: Record<string, string> = {
     "app/lib/line-webhook-text.ts": "触らない決まり（統括役 12/15）・フォームの本線の新規登録は別の口で合流（案を統括役に）",
+    // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off）: 第二希望の行は書いた後の1か所（saveConditionTiersAfterWrite → routeSecondPrefAfterWrite → routeSecondPrefChild）の中から作り、
+    //   段（condition_tiers・印 second_pref）も同じ INSERT で書く＝合流し直すと同じ1か所に戻るだけ（第二希望の行の後の書き込みは routeSecondPrefAfterWrite が受ける）
+    "app/lib/second-pref-child-server.ts": "書いた後の1か所の中から作る・段も同じ INSERT で書く（統括役 12/27・SECOND_PREF_CHILD）",
   };
   const files: string[] = [];
   const walk = (d: string) => {
