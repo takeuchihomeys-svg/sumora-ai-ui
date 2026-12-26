@@ -20,8 +20,9 @@
 //        --accept=返信,AIX:zenryoku_support --must-not=2段:pickup,AIX:物件 --ask="もう少し探して|reply|新着を随時確認し出次第お送りする" \
 //        [--ask=…] [--ng="…"] [--tags=謝罪] --why="竹内さんがそうした理由（会話から言える事だけ）" \
 //        --decision="<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>"（何本でも・2026-12-24 #1622: 試す決めの欄が無い・正解と食い違う問題は足さない・止める EXAM_ADD_DECISIONS=off）
-//   ④ 2026-12-26 #1835: 問題に結んだ考えの id（thoughts 欄）は ① の作り直しで写る。欄だけ写し直す（会話は読まない・毎晩の費用0の仕事）:
-//      npx tsx --env-file=.env.local scripts/exam-problem-thoughts.ts [--dry]
+//   ④ 2026-12-26 #1835・#1887: 問題に結んだ考えの id（thoughts 欄）と spec の問題の中身でない欄（試す決め decisions・作戦の欄）は ① の作り直しで写る。
+//      欄だけ写し直す（会話は読まない・毎晩の費用0の仕事・欄ごとの数を problems.json の隣の problem-fields.json に）:
+//      npx tsx --env-file=.env.local scripts/exam-problem-fields.ts [--dry]
 //   accept / must-not の符号は scripts/lib/brain-exam-score.ts の先頭（返信・2段:<種類>・なし・AIX:<action>[/<ピッカー>]・AIX:物件）。
 import { ledgerTableAllowed } from "./lib/exam-ledger-floor";
 import { baseShrinkRefusal } from "./lib/exam-base-problems";
@@ -55,6 +56,7 @@ import { decisionGateRefusal } from "./lib/exam-problem-decisions-server";
 import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE, type ExamOutcome, type ExamStrategy } from "./lib/exam-strategy-fields";
 // 2026-12-26 W2（台帳 #1835・統括役 12/26 18時台・KB 70417c22 の (3)）: 問題に結んだ第2の竹内の考えの id（表 takeuchi_thought_problems の写し）を thoughts 欄に・共有の置き場には置かない
 import { carryThoughts, readThoughtLinks, thoughtsFillLine, withProblemThoughts, withoutThoughts } from "./lib/exam-problem-thoughts";
+import { mirrorSpecFields, problemFieldsOn } from "./lib/problem-field-reach"; // 2026-12-26 W2（#1887）: spec の問題の中身でない欄を作り直しでも写す
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
 function nextNumber(spec: ExamSpec[]): number { try { return nextIdNumber(spec, ensureLedger(examCacheRoot(), process.cwd(), spec)); } catch { return nextIdNumber(spec, null); } }
@@ -350,7 +352,14 @@ async function rebuild(only: string[] = []) {
     console.log(`${r.id} [${r.type}] ${r.sub} 客「${oneLine(r.customer).slice(0, 60)}」 正解=${r.accept.join("|")}`);
   }
   // 2026-12-26 W2（台帳 #1835・統括役 12/26 18時台「作り直す時に、問題に結んだ考えの id を thoughts に入れてください」）: 表 takeuchi_thought_problems（status=in_exam）を1回軽く読んで欄に写す。
-  //   表が読めない・EXAM_PROBLEM_THOUGHTS=off の時は前の problems.json の欄を持ち越す（作り直しで欄が消えない）。欄だけ直す時は scripts/exam-problem-thoughts.ts。数は変えない（下の断りは今まで通り書く直前）
+  //   表が読めない・EXAM_PROBLEM_THOUGHTS=off の時は前の problems.json の欄を持ち越す（作り直しで欄が消えない）。欄だけ直す時は scripts/exam-problem-fields.ts。数は変えない（下の断りは今まで通り書く直前）
+  // 2026-12-26 W2（台帳 #1887）: 共有の置き場の問題と --only の外の前の問題は正解の欄（SPEC_KEYS）の hash で選ぶ＝後から spec に足した試す決め・作戦の欄が届かない。
+  //   問題の中身の印が外す欄だけを spec から写す（前の取り置き・書き手の札は作り直さない・builtAt の無い古い形は写さない）。止める EXAM_PROBLEM_FIELDS=off
+  if (problemFieldsOn()) {
+    const m = mirrorSpecFields(out, spec);
+    out.splice(0, out.length, ...m.problems);
+    if (m.changed) console.log(`spec の欄（#1887）: ${m.changed}問に写した（${Object.entries(m.set).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join("・") || "消しただけ"}${Object.values(m.cleared).some(Boolean) ? `・消した ${Object.entries(m.cleared).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join("・")}` : ""}）`);
+  }
   {
     const th = await readThoughtLinks(sb);
     if (th.links) { const f = withProblemThoughts(out, th.links.links); out.splice(0, out.length, ...f.problems); console.log(thoughtsFillLine(th.links, f, out.length, true)); }

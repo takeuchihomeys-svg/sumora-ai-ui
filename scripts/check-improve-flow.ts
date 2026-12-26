@@ -44,6 +44,7 @@ import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
 import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
 import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
+import { PROBLEM_FIELDS_FILE, type ProblemFieldsFile } from "./lib/problem-field-reach"; // 2026-12-26 作業員W2（#1887）: 問題集の欄の届き
 import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026-12-24 作業員W2（#1633）: 拡張が呼ぶ口の場所（sin1／iad1 に残す／決まっていない）
 import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
@@ -190,6 +191,20 @@ export function writerLabelFacts(dirs = brainExamResultDirs().map((d) => dirname
       try { mt = statSync(join(dir, "problems.json")).mtimeMs; } catch { mt = null; }
       return writerLabelFactsOf(JSON.parse(readFileSync(f, "utf8")) as ExamWriterLabelsFile, mt);
     } catch { return null; }
+  }
+  return null;
+}
+
+/** 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（係の作業ツリーの scripts/brain-exam/problem-fields.json だけ読む・problems.json は更新の時刻だけ＝50MB を読まない）。
+ *  先に見つかった置き場の物を使う（係の作業ツリー → 今の作業ツリー・writerLabelFacts と同じ）。無ければ null・読めなければ error 付き */
+export function problemFieldFacts(dirs = brainExamResultDirs().map((d) => dirname(d))): FlowFacts["problemFields"] {
+  for (const dir of dirs) {
+    const f = join(dir, PROBLEM_FIELDS_FILE);
+    if (!existsSync(f)) continue;
+    let mt: number | null = null;
+    try { mt = statSync(join(dir, "problems.json")).mtimeMs; } catch { mt = null; }
+    try { return { dir, file: JSON.parse(readFileSync(f, "utf8")) as ProblemFieldsFile, error: null, problemsMtimeMs: mt }; }
+    catch (e) { return { dir, file: null, error: (e instanceof Error ? e.message : String(e)).slice(0, 120), problemsMtimeMs: mt }; }
   }
   return null;
 }
@@ -1082,6 +1097,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     backdata, // 2026-12-26 作業員W2（#1764 ②）: 近い過去の番の表のバックデータの毎朝の点検
     brainClocks, // 2026-12-26 作業員W2（#1834）: ブレインの道の時計の時間切れ（brain_clock_timeout）
     ownerWindow, // 2026-12-26 作業員W2（#1835 ③）: 窓が細る前に全部の記録の物差し（owner_window_ahead）
+    problemFields: problemFieldFacts(), // 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（problem_fields_reach・ファイル1つ）
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行

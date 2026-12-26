@@ -119,6 +119,9 @@ export function problemHash(p: unknown): string {
     delete rest.strategy; delete rest.station; delete rest.aimStation; delete rest.nextMoves; delete rest.outcome;
     // 2026-12-26 W2（台帳 #1835）: 考えの欄（thoughts）も外す（brain-exam-baseline.problemHash と同じ・毎晩の写しで札を読み直さない）
     delete rest.thoughts;
+    // 2026-12-26 W2（台帳 #1887）: 試す決めの欄（decisions）も外す（brain-exam-baseline.problemHash は 12/24 #1622 から外している＝ここだけ欄込みで「試験の鎖と同じ線」が割れていた）。
+    //   毎晩の写し（scripts/exam-problem-fields.ts）が spec の決めを問題集に写しても札を作り直さない。12/26 の exam-night で札があり欄も持つのは 1問（q777）だけ＝その札だけ次の晩に1回付け直す（前の取り置きの印は写しで 0問変わる・読むだけで数えた）
+    delete rest.decisions;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);
