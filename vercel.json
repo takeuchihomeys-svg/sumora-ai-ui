@@ -52,7 +52,20 @@
     "app/api/customer-search-think/route.ts": { "regions": ["sin1"] },
     "app/api/property-pickups/complete/route.ts": { "regions": ["sin1"] },
     "app/api/property-pickups/prerender/route.ts": { "regions": ["sin1"] },
-    "app/api/seed-maps/route.ts": { "regions": ["sin1"] }
+    "app/api/seed-maps/route.ts": { "regions": ["sin1"] },
+    "app/api/line-webhook/route.ts": { "regions": ["sin1"] },
+    "app/api/generate-draft-bg-async/route.ts": { "regions": ["sin1"] },
+    "app/api/generate-reply/route.ts": { "regions": ["sin1"] },
+    "app/api/generate-draft-bg/route.ts": { "regions": ["sin1"] },
+    "app/api/aix-template-generate/route.ts": { "regions": ["sin1"] },
+    "app/api/analyze-applying/route.ts": { "regions": ["sin1"] },
+    "app/api/brain/list/route.ts": { "regions": ["sin1"] },
+    "app/api/cron/brain-sweep/route.ts": { "regions": ["sin1"] },
+    "app/api/cron/calc-template-scene-stats/route.ts": { "regions": ["sin1"] },
+    "app/api/cron/generate-pending-drafts/route.ts": { "regions": ["sin1"] },
+    "app/api/send-line-message/route.ts": { "regions": ["sin1"] },
+    "app/api/aix/action/route.ts": { "regions": ["sin1"] },
+    "app/api/cron/keep-warm/route.ts": { "regions": ["sin1"] }
   },
   "crons": [
     {
