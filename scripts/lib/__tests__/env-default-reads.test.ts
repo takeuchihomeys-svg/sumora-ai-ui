@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/env-default-reads.test.ts — 同じ env を逆の既定で読む所の数え（#598・作り物の文だけ）
 //   実行: npx tsx scripts/lib/__tests__/env-default-reads.test.ts
-import { envReadsOf, mismatchesOf, polarityOfCompare, polarityOfFallback, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny } from "../env-default-reads";
+import { envReadsOf, mismatchesOf, polarityOfCompare, polarityOfFallback, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, envDefaultRow, ENV_DEFAULT_MISMATCH_METRIC, nightOk, jstDay } from "../env-default-reads";
 let ok = 0, ng = 0;
 const t = (name: string, c: boolean) => { if (c) { ok++; console.log(`  ok  ${name}`); } else { ng++; console.log(`  NG  ${name}`); } };
 
@@ -113,6 +113,21 @@ t("同じ行で段の表の口（既定 off）と控え（!== off＝既定 on）
   t("値の import をたどって口に届く物は控えが今は通らない（a→b→switch-stage）", reachesAny("a.ts", hook, specsOf, res) === true);
   t("型だけの import では口に届かない（c は控えが通り得る）", reachesAny("c.ts", hook, specsOf, res) === false);
   t("副作用の import でも口に届く（d）", reachesAny("d.ts", hook, specsOf, res) === true);
+}
+// quality_daily の1行（#598・統括役 12/27 7時台）: 値＝別々のファイルで逆・detail.live＝うち本番で食い違う・名前と数だけ
+{
+  const base = { files: 3, reads: 10, names: 7, sameFile: 1, prodEnv: true, stages: true, mismatches: [{ name: "SAMPLE_A", reads: 4, live: true }, { name: "SAMPLE_B", reads: 2, live: false }], sameLine: [{ name: "SAMPLE_C", fallbackLive: false }], splits: [{ name: "SAMPLE_D", live: null }] };
+  const r = envDefaultRow("2026-12-27", base);
+  t("1行: 名前・scope all・値＝別々のファイルで逆の数・n＝読みの数・live＝本番で食い違う数", r.metric === ENV_DEFAULT_MISMATCH_METRIC && ENV_DEFAULT_MISMATCH_METRIC === "env_default:mismatch" && r.scope === "all" && r.value === 2 && r.n === 10 && r.detail.live === 1 && r.detail.sameLineLive === 0 && r.day === "2026-12-27");
+  t("本番の値が読めない晩は live を 0 と書かない（null＝読めなかった）", envDefaultRow("2026-12-27", { ...base, prodEnv: false }).detail.live === null && envDefaultRow("2026-12-27", { ...base, prodEnv: false }).detail.prodEnv === "読めない");
+  t("detail に入るのは名前と数だけ（値の欄が無い）", !JSON.stringify(r.detail).includes("value") && JSON.stringify(r.detail).includes("SAMPLE_A"));
+}
+// --write の窓（統括役 12/27: 本番に試し書きせず時刻を渡す試験で見る）: JST 22〜8時だけ・8時ちょうどからは書かない
+{
+  const at = (s: string) => Date.parse(`${s}+09:00`);
+  t("窓: 21:59 は書かない・22:00 は書く", !nightOk(at("2026-12-27T21:59:00")) && nightOk(at("2026-12-27T22:00:00")));
+  t("窓: 07:59 は書く（12/27 07:46 の試しの書きが通った所）・08:00 と昼の 12:00 は書かない", nightOk(at("2026-12-28T07:59:00")) && nightOk(at("2026-12-27T07:46:00")) && !nightOk(at("2026-12-28T08:00:00")) && !nightOk(at("2026-12-27T12:00:00")));
+  t("日付: JST の日付（0時を過ぎたら次の日・晩の鍵は quality-chain-health が晩と次の日の2つで読む）", jstDay(at("2026-12-27T23:30:00")) === "2026-12-27" && jstDay(at("2026-12-28T00:30:00")) === "2026-12-28");
 }
 // 悪い入力を止める: 名前が小文字・数字だけの物は拾わない
 t("小文字の名前（e.message 等）は拾わない", envReadsOf(`if (e.message === "off") x();`, "e.ts").length === 0);

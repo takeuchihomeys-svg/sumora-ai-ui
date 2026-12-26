@@ -252,6 +252,41 @@ export function reachesAny(start: string, targets: ReadonlySet<string>, specsOf:
   return false;
 }
 
+/**
+ * --write してよい時刻か（JST 22〜8時・audit-loop-joints と同じ窓）。8時ちょうどからは書かない。
+ * 2026-12-27 統括役: 昼に書かないかは本番に試し書きせず、この純関数に時刻を渡す試験で見る（07:46 は窓の中＝試しの書きが本番に1行入った）
+ */
+export const nightOk = (ms: number): boolean => { const h = new Date(ms + 9 * 3_600_000).getUTCHours(); return h >= 22 || h < 8; };
+/** JST の日付（quality_daily の day） */
+export const jstDay = (ms: number): string => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+
+/** quality_daily の名前（毎晩1日1行の上書き・#598・統括役 12/27 7時台「名前の案 env_default:mismatch」） */
+export const ENV_DEFAULT_MISMATCH_METRIC = "env_default:mismatch";
+export type EnvDefaultCounts = {
+  files: number; reads: number; names: number; sameFile: number; prodEnv: boolean; stages: boolean;
+  mismatches: ReadonlyArray<{ name: string; reads: number; live: boolean | null }>;
+  sameLine: ReadonlyArray<{ name: string; fallbackLive: boolean }>;
+  splits: ReadonlyArray<{ name: string; live: boolean | null }>;
+};
+/**
+ * quality_daily の1行（値＝別々のファイルで逆の名前の数・n＝env の読みの数・detail.live＝うち本番の値で食い違う）。
+ * 名前と数だけ（env の値・本文は入れない）。本番の値が読めない時の live は null（0 と書かない＝読めなかったと分かる）
+ */
+export function envDefaultRow(day: string, c: EnvDefaultCounts): { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> } {
+  const live = c.prodEnv ? c.mismatches.filter((m) => m.live === true).length : null;
+  const splitsLive = c.stages ? c.splits.filter((x) => x.live === true).length : null;
+  return {
+    day, metric: ENV_DEFAULT_MISMATCH_METRIC, scope: "all", value: c.mismatches.length, n: c.reads, source: "scripts/audit-env-default-reads.ts",
+    detail: {
+      mismatch: c.mismatches.length, live, sameLine: c.sameLine.length, sameLineLive: c.sameLine.filter((x) => x.fallbackLive).length,
+      splits: c.splits.length, splitsLive, sameFile: c.sameFile, files: c.files, reads: c.reads, names: c.names,
+      prodEnv: c.prodEnv ? "読めた" : "読めない", stages: c.stages ? "読めた" : "読めない",
+      top: c.mismatches.slice(0, 10).map((m) => ({ name: m.name, reads: m.reads, live: m.live })),
+      sameLineNames: c.sameLine.slice(0, 10).map((x) => ({ name: x.name, fallbackLive: x.fallbackLive })),
+    },
+  };
+}
+
 /** 本番の値で食い違うか（無い・on/off 以外の値なら、既定 on の読みと既定 off の読みが逆に動く） */
 export function liveClash(v: string | undefined): boolean {
   const x = (v ?? "").trim().toLowerCase();
