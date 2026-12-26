@@ -115,6 +115,8 @@ const green: FlowFacts = {
     { id: 12, stage: "waiting_owner", owner: "統括役", next_step: "問い 1a2b3c4d の答え待ち" },
     { id: 13, stage: "waiting_owner", owner: "作業員W1", next_step: null },
   ], ["作業員W1", "作業員W2"], [{ id: "1a2b3c4d-0000-0000-0000-000000000000", source_ref: null }, { id: "5e6f7a8b-0000-0000-0000-000000000000", source_ref: "#13 の決め" }]),
+  // 12/26 統括役（#1767 ②）: 直近3日の決め 3本（行あり 2・決まりだけ 1）＝行の無い決めは無い。数え方の試験は decision-ledger-row.test.ts
+  decisionLedger: { windowDays: 3, graceHours: 12, decisions: 3, ruleOnly: 1, linked: 2, fresh: [], noTask: [] },
   // 12/25 W2（#1721）: 当てはめの輪の晩ごとの1行（5時間前・120番×2段・返信の型の1つ目 P0 30% → P4 41%・読めない答え 2）
   fitLoop: { last: { at: new Date(NOW - 5 * 3_600_000).toISOString(), night: "2026-12-22", v: "fit-v1", sys: "sys-v1", model: "gpt-6.2-sol", steps: ["P0", "P4"], turns: 120, calls: 240, usd: 3.1, parseFail: 2, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 }, P4: { kind1: 41, kind3: 70, button1: 60, bp1: 30, path1: 70 } } }, runs: 1 },
   // 12/25 W2（#473）: 芯の物差しの行（今日 63・昨日 60・同じ名前）
@@ -1346,6 +1348,23 @@ t("バックデータの行: 集めていない／読めない＝？・行が無
   assert.equal(ids.indexOf(K), ids.indexOf("exam_night_cost_cap") + 1, "晩の試験の実費の行の後・研究の型の行（配列の最後）の前");
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
   assert.equal(row.owner, "作業員W2"); assert.equal(row.ledgerItem, 1764, "赤は台帳 #1764 に結ぶ"); assert.deepEqual(row.kb, ["4c9a9e9a", "8a553342"]);
+});
+// 2026-12-26 統括役（#1767 ②・柱8・KB 5b0ed51c）: 竹内さんの決めに台帳の行が無い物を赤に（数え方の試験は decision-ledger-row.test.ts）
+t("#1767 ②: 行の無い決めが12時間を超えて1本でもあれば赤（id と題）・12時間以内はまだ緑・読めない＝？・バックデータの行の後・台帳 #1767 に結ぶ・check-improve-flow が集める", () => {
+  const K = "decision_ledger_row";
+  assert.equal(st(green, K).state, "ok", st(green, K).why);
+  assert.match(st(green, K).why, /^行の無い決めは無い／直近3日の決め 3本（行あり 2・札「決まりだけ」1・作って12時間以内でまだ行の無い 0）/);
+  const red = st({ ...green, decisionLedger: { windowDays: 3, graceHours: 12, decisions: 4, ruleOnly: 1, linked: 2, fresh: [], noTask: [{ id8: "5b0ed51c", title: "【決定】決めたその日に台帳の行と最上位へ", at: new Date(NOW - 20 * 3_600_000).toISOString(), priority: 1 }] } }, K);
+  assert.equal(red.state, "bad"); assert.match(red.why, /^台帳の行が無い竹内さんの決め 1本（作って12時間を超えた・5b0ed51c 【決定】決めたその日に台帳の行と最上位へ）/);
+  const freshOnly = st({ ...green, decisionLedger: { windowDays: 3, graceHours: 12, decisions: 1, ruleOnly: 0, linked: 0, fresh: [{ id8: "abcd1234", title: "【決定】今朝の決め", at: new Date(NOW - 2 * 3_600_000).toISOString(), priority: 1 }], noTask: [] } }, K);
+  assert.equal(freshOnly.state, "ok", "作って12時間以内の決めはまだ赤にしない（その日のうちに行にする間）");
+  assert.equal(st({ ...green, decisionLedger: null }, K).state, "unknown"); assert.equal(st({ ...green, decisionLedger: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("backdata_turns") + 1, "バックデータの行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "統括役"); assert.equal(row.ledgerItem, 1767, "赤は台帳 #1767（決め → やること → 着手 の連携）に結ぶ"); assert.deepEqual(row.kb, ["5b0ed51c", "9e0ef8e5"]);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const decisionLedger = await decisionLedgerFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+decisionLedger, \/\//.test(src), "collectFlowFacts の返す物に decisionLedger が無い");
 });
 // 2026-12-26 作業員W2（#1764 ②）: バックデータの行の読み（quality_daily backdata:*・scope all・JST の今日から9日・新しい順・上限つき）
 async function backdataReaderTest(): Promise<void> {

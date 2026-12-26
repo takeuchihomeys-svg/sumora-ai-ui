@@ -34,6 +34,7 @@ import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; 
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
+import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row"; // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_TODO_HOURS_P2, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（③ todo の止まりの線は W2 #1754）
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
@@ -169,6 +170,9 @@ export type FlowFacts = {
   /** 2026-12-25 作業員W1（#1701 の束の (4)・台帳 #1723・統括役 12/25 09:26）: 閉じていない竹内さんの頼み（work_items の origin=owner_request）の持ち主が今いる人か・
    *  答え待ちの行を開いた問いが指しているか（scripts/lib/owner-request-managed.ownerRequestFacts・読み3回）。読めなければ null・読んでいなければ undefined */
   ownerRequest?: OwnerRequestFact | null;
+  /** 2026-12-26 統括役（台帳 #1767 ②・柱8・KB 5b0ed51c）: 直近3日の竹内さんの決め（【決定】【絶対・最優先】・P0/P1）に台帳の行（kb_ids）が付いているか
+   *  （scripts/lib/decision-ledger-row.decisionLedgerFacts・読み2回・始めの表示の ② と同じ数え方）。読めなければ null・読んでいなければ undefined */
+  decisionLedger?: DecisionLedgerFact | null;
   /** 2026-12-25 作業員W2（台帳 #1721・P0「当てはめの輪」・KB 52a707ff ⑤）: 当てはめの輪の晩ごとの1行の一番新しい物と回の数（scripts/lib/fit-loop-files.fitLoopFacts・ファイルだけ）。
    *  置き場が無ければ null・読んでいなければ undefined */
   fitLoop?: FitLoopFact | null;
@@ -1463,6 +1467,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "行が無い・古い: scripts/audit-backdata-daily.ts --write を朝の鎖に（統括役）。埋まりが落ちた・結末の食い違い: scripts/fill-turn-backdata.ts --apply を夜に（同じ版は飛ばす・結末は20時間ごとに埋め直す）。表の後の番: 近い過去の番の表の作り（cron conductor-turn-vectors）と書き手の印（messages.staff_writer）を見る。ピッカーにつながらない: 夜に scripts/turn-pickers.ts --fetch → --run の後で fill-turn-backdata --apply（写しの turn-pickers.jsonl を新しくする）。鍵の割合が落ちた: 押した記録 aix_usage_logs.picker_choices に主のピッカーの値が残っているかを見る",
     kb: ["4c9a9e9a", "8a553342"],
     judge: (f) => backdataFlowVerdict(f.backdata),
+  },
+  {
+    // 2026-12-26 統括役（台帳 #1767 ②・柱8・竹内さん 12/26 0時「手つけてないこと多い・忘れてる」・KB 5b0ed51c）: 決めたのに台帳の行が無い物を赤に。
+    //   12/25 夜の DB で 30日の決め 433本のうち行の無い物が 306本。始めの表示（hook の ②）は読む人がいないと効かないので、毎朝と3時間ごとの点検でも同じ数え方で数える。
+    //   赤の線（decisionLedgerVerdict）: 作って DECISION_GRACE_HOURS 時間を超え、台帳の行（kb_ids）にも札「決まりだけ」にも無い決めが1本でもある
+    //   置き場所: バックデータの行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "decision_ledger_row",
+    label: "竹内さんの決め（設計知見の【決定】【絶対・最優先】・P0/P1）に、その日のうちに台帳の行が付いている（作る物の無い決まりは札「決まりだけ」）",
+    must: `直近${DECISION_WINDOW_DAYS}日の竹内さんの決めのうち、作って${DECISION_GRACE_HOURS}時間を超えて台帳の行（work_items の kb_ids・dropped 以外）にも札「決まりだけ」にも無い物が 0`,
+    owner: "統括役",
+    next: "行の無い決めごとに、作る物があれば台帳に行を作る（origin=meeting か owner_request・kb_ids に決めの id・近い柱の子・柱の次にも入れる）。作る物が無い決まりは設計知見の札に「決まりだけ」を足す。同じ型が続く時は、決めを記録する口（kb-insert）で台帳の行も一緒に作る形に直す",
+    kb: ["5b0ed51c", "9e0ef8e5"],
+    ledgerItem: 1767,
+    judge: (f) => decisionLedgerVerdict(f.decisionLedger),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
