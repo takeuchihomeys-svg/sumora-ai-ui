@@ -1725,7 +1725,7 @@ async function realmissAutoHook(): Promise<void> {
     const capUsd = Number.isFinite(capEnv) && capEnv > 0 ? capEnv : 7;
     const gateArgs = ["scripts/realmiss-table-run.ts", "--auto-gate", `--json=${gateFile}`, "--owner=係", `--plan-cap-usd=${capUsd}`, "--groups=2", "--repeat-miss=1", "--repeat-added=1", "--repeat-guard=1"];
     const q = (x: string) => (/\s/.test(x) ? `"${x}"` : x);
-    const tail = (x: string) => x.trim().split(/\r?\n/).filter(Boolean).slice(-2).join("／").slice(0, 240);
+    // 2026-12-26 統括役: 理由の1行は RA.addRefusalLineOf（前の「終わりの2行」だと at … と Node.js v… になり、12/26 の晩に晩の上限で断られたのが印に出なかった）
     log(`本物の外れの表（#1707）: ${due.key} の晩の関所を流す（${tryNo}回目・2組の上限 $${capUsd}）`);
     const sy = syncExamWorktree(process.cwd(), process.env, false);
     if (sy.line) log(`  ${sy.line}`);
@@ -1737,7 +1737,7 @@ async function realmissAutoHook(): Promise<void> {
     const sec = Math.round((Date.now() - t0) / 1000);
     if (r.status === RA.REALMISS_GATE_HOLD_CODE && g) { put({ status: "held", why: `${g.line ?? "線より下"}${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo }); log(`本物の外れの表（#1707）: 積まない（${sec}秒・${String(g.line ?? "").slice(0, 300)}）`); return; }
     if (r.status !== 0 || !g?.add?.main || !g.add.on) {
-      const why = `関所が読めない（終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}・${tail(String(r.stderr || r.stdout || ""))}）`;
+      const why = `関所が読めない（終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}・${RA.addRefusalLineOf(String(r.stderr || r.stdout || ""))}）`;
       put({ status: "failed", why, tries: tryNo }); log(`  ⚠ 本物の外れの表（#1707）: ${why}${tryNo < RA.REALMISS_AUTO_MAX_TRIES ? `・${RA.REALMISS_AUTO_RETRY_MIN}分後にもう一度` : "・この晩は試さない"}`); return;
     }
     if (RA.realmissAutoMode(process.env) === "shadow") { put({ status: "shadow", why: `積むはずだった（${g.line ?? ""}）${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo }); log(`本物の外れの表（#1707・shadow）: 積むはずだった（${sec}秒・${String(g.line ?? "").slice(0, 200)}）`); return; }
@@ -1746,7 +1746,7 @@ async function realmissAutoHook(): Promise<void> {
     for (const [label, argv] of [[lab.main, g.add.main], [lab.on, g.add.on]] as const) {
       const ra = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...argv.map(q)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
       added.push({ label, code: ra.status });
-      if (ra.status !== 0) { err = tail(String(ra.stderr || ra.stdout || "")); break; }
+      if (ra.status !== 0) { err = RA.addRefusalLineOf(String(ra.stderr || ra.stdout || "")); break; }
     }
     if (added[0]?.code === 0) {
       const part = added.length === 2 && added[1].code === 0 ? "" : `・全部 on を積めなかった（${err}）`;

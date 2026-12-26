@@ -47,6 +47,16 @@ t("行がある: 2日以内で持つ部品が1つ以上なら緑（数を理由�
   assert.equal(fourCountsFactOf(null), null);
 });
 
+// 12/26 の晩の本番の最初の1行（quality_daily own:_reach:summary・scripts/audit-conductor-ownership.ts --write・22時台に出た）をそのまま
+const REAL_1226 = { day: "2026-12-26", value: "9", n: 37, detail: { old: { parts: 151, usedGap: 138, reflectGap: 142 }, held: 37, parts: 152, liftUp: 9, gapUsed: 28, coverage: { via: 19, mech: 37, parts: 152, untyped: 42, liftOnly: 127, usedMarker: 27, reflectTarget: 25 }, liftDown: 17, liftJudged: 26, usedCounted: 9, reflectCounted: 9, reflectLiftOnly: 28 } };
+t("本番の最初の行（12/26 の晩）: 形を読み違えない（value は文字・detail に old と coverage がある）・12/27 の朝は緑で数を理由に", () => {
+  const f = fourCountsFactOf(REAL_1226);
+  assert.deepEqual(f, { day: "2026-12-26", parts: 152, held: 37, usedCounted: 9, gapUsed: 28, reflectCounted: 9, reflectLiftOnly: 28, liftJudged: 26, liftUp: 9, liftDown: 17 });
+  const v = fourCountsVerdict({ row: f }, at("12-27 08:00"));
+  assert.equal(v.state, "ok");
+  assert.equal(v.why, "4つの数（12/26）: 持つ部品 37/152・使うを番で数えた 9（使うの目印なし 28）・反映を番で数えた 9（差だけ 28）・一致に近づいた 9・遠のいた 17（判定 26）");
+});
+
 t("流れの点検の行と部品⑦: four_counts_tool の行があり、⑦はこの行と数の無い閉じの2つで決まる・台帳 #1770", () => {
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "four_counts_tool");
   assert.ok(row, "four_counts_tool の行が無い");

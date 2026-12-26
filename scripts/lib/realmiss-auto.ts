@@ -26,6 +26,15 @@ export const REALMISS_AUTO_MAX_TRIES = 3;
 export const REALMISS_AUTO_RETRY_MIN = 20;
 /** 関所の終わりの番号: 0＝積む・3＝積まない（測れない問題が線より下）・それ以外＝読めない（積めなかった） */
 export const REALMISS_GATE_HOLD_CODE = 3;
+/** 2026-12-26 統括役（12/26 の晩 rt-main-1226）: --add が断った時の理由の1行。Node の捕まえない例外は終わりの2行が「at …」と「Node.js v…」になり、
+ *  印に理由（晩の上限で積まない 等）が出なかった＝「Error: 」の行を先に取る（元の行の写しにも同じ言葉が出るのでそちらは取らない）。
+ *  無ければ at と Node.js の行を除いた終わりの2行。240字まで */
+export function addRefusalLineOf(text: string): string {
+  const ls = String(text ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const err = ls.find((l) => /^[A-Za-z]*Error:\s/.test(l));
+  const why = err ? err.replace(/^Error:\s*/, "") : ls.filter((l) => !/^at\s/.test(l) && !/^Node\.js v\d/.test(l)).slice(-2).join("／");
+  return why.slice(0, 240);
+}
 
 export type RealmissAutoMode = "on" | "shadow" | "off";
 export function realmissAutoMode(env: Env): RealmissAutoMode {

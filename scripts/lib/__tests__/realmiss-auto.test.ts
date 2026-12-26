@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  claimRealmissAuto, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
+  addRefusalLineOf, claimRealmissAuto, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
   realmissAutoWindow, realmissFlowVerdict, realmissMorningLine, realmissNightFacts, realmissTally, writeRealmissMark, REALMISS_AUTO_MAX_TRIES, REALMISS_SINCE_NIGHT,
   type GroupRun, type NightRun, type RealmissAutoMark, type RealmissNightsFact,
 } from "../realmiss-auto";
@@ -198,6 +198,28 @@ t("係の中の順（文言でなく並び）: 1つの係だけ・晩の費用0�
   const order = ["RA.realmissAutoDue(", "RA.humanStackedLabels(", "RA.realmissSkipFile(", "serviceKeyPresentOrNotify(", "RA.claimRealmissAuto(", "syncExamWorktree(process.cwd()", "...gateArgs.map(q)", "RA.REALMISS_GATE_HOLD_CODE", "g.add.main"].map(at);
   assert.deepEqual([...order].sort((a, b) => a - b), order, "順が入れ替わっていない");
   assert.ok(/^\s*\} catch \(e\) \{ log\(`本物の外れの表（#1707）を飛ばした/m.test(body), "失敗しても試験の列は止めない（外側の catch）");
+});
+
+// 12/26 の晩（rt-main-1226）: このPCの tsx で捕まえない例外を投げた時の stderr の形（元の行の写し・^・Error: の行・at の行・Node.js の行）＋実の断りの文（exam-refusals.jsonl の rt-main-1226）
+t("--add が断った理由: Error: の行を取る（元の行の写しと終わりの at／Node.js の行は取らない）", () => {
+  const msg = "積まない（晩の上限）: この晩（12-26 12時から）に積んだ依頼の上限の合計 $8.05＋この依頼 $3.50 ＞ 晩の上限 $10.00（全員で）（cmd・上限で数えた行あり）。統括役に知らせる・急ぎなら --force";
+  const stderr = [
+    "C:\\Users\\x\\scripts\\exam-conductor.ts:665",
+    "      if (!nb.go && !flag(\"force\")) throw new Error(`積まない（晩の上限）: ${nb.why}（cmd・${how}）。統括役に知らせる・急ぎなら --force`);",
+    "                                          ^",
+    "",
+    `Error: ${msg}`,
+    "    at addJob (C:\\Users\\x\\scripts\\exam-conductor.ts:665:43)",
+    "    at Module._compile (node:internal/modules/cjs/loader:1829:14)",
+    "    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:325:3)",
+    "",
+    "Node.js v25.8.1",
+  ].join("\r\n");
+  assert.equal(addRefusalLineOf(stderr), msg);
+  assert.equal(stderr.trim().split(/\r?\n/).filter(Boolean).slice(-2).join("／"), "    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:325:3)／Node.js v25.8.1", "前の取り方（終わりの2行）では理由が消えていた");
+  assert.equal(addRefusalLineOf("問題が多い\n見込み $2.0\n    at x (y:1:1)\n\nNode.js v25.8.1\n"), "問題が多い／見込み $2.0", "Error の行が無い時は at と Node.js を除いた終わりの2行");
+  assert.equal(addRefusalLineOf(""), "");
+  assert.ok(addRefusalLineOf(`Error: ${"あ".repeat(300)}`).length === 240, "240字まで");
 });
 
 console.log(`realmiss-auto ok ${ok}`);

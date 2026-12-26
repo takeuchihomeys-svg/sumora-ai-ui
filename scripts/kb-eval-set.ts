@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-26 統括役（竹内さんの決め b427ad83 プロンプトキャッシュを本番の口ごとに数え、低い口から直す・22時台「プロンプトキャッシュやRAGもちゃんとする」・台帳 #1643）:
+  { q: "プロンプトキャッシュをきちんと効かせるには、どの口から直すか", gold: ["b427ad83"] },
+  { q: "OpenAI の返信の口でキャッシュの読めた割合が低い時にどうするか", gold: ["b427ad83"] },
+  { q: "キャッシュが効いているかを本番の口ごとの読めた割合で数えて直す決め", gold: ["b427ad83"], ho: true },
   // 2026-12-26 統括役（竹内さんの決め 34b6bc13 段の表に振り分けの名の列を足す・束を同じ1割の会話でまとめて on・333879a3「たしてよい」・台帳 #1640）:
   { q: "まとめて試した直しを本番に上げる時、束の中のスイッチが同じ会話で全部 on になるようにするには", gold: ["34b6bc13"] },
   { q: "rollout_overrides に列を足してよいか・足す時に一緒に直す所", gold: ["34b6bc13"] },
