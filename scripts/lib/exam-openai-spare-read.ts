@@ -114,7 +114,10 @@ export async function runExamSpareGate(sb: SupabaseClient, env: Env, nowMs: numb
   }
   try {
     mkdirSync(SPARE_DIR(), { recursive: true });
-    const g: SpareGateLine = { at: new Date(nowMs).toISOString(), label, mode: spareModeOf(env), hold: d.hold, why: d.why, spareUsd: d.spareUsd == null ? null : Math.round(d.spareUsd * 100) / 100, nightCapUsd: Math.round(d.nightCapUsd * 100) / 100, maxCalls: d.apply ? d.maxCalls : 0 };
+    const g: SpareGateLine = { at: new Date(nowMs).toISOString(), label, mode: spareModeOf(env), hold: d.hold, why: d.why, spareUsd: d.spareUsd == null ? null : Math.round(d.spareUsd * 100) / 100, nightCapUsd: Math.round(d.nightCapUsd * 100) / 100, maxCalls: d.apply ? d.maxCalls : 0,
+      // 2026-12-26 作業員W2（KB 07d4d82a）: 今夜の上限の内訳（余りの分・竹内さんの足し・今夜すでに使った足し）＝費用の行で分けて出す元。
+      //   数えた回だけ（昼・読めない・枠が分からない回は内訳が 0 のまま＝費用の行の分けに使わない）
+      ...(d.spareUsd != null ? { baseCapUsd: Math.round(d.baseCapUsd * 100) / 100, extraCapUsd: Math.round(d.extraCapUsd * 100) / 100, extraUsedUsd: Math.round(d.extraUsedUsd * 100) / 100 } : {}) };
     appendFileSync(join(SPARE_DIR(), "gate.jsonl"), JSON.stringify(g) + "\n");
   } catch { /* 記録だけ */ }
   return d;

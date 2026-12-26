@@ -1,6 +1,6 @@
 // npx tsx scripts/lib/__tests__/exam-cost-daily.test.ts
 import assert from "node:assert/strict";
-import { nightCostsOf, qualityRowsOf, examCostMorningLines, examRunsWindow, examCostGapLine, openaiByNightOf } from "../exam-cost-daily";
+import { nightCostsOf, qualityRowsOf, examCostMorningLines, examRunsWindow, examCostGapLine, openaiByNightOf, extraByNightOf, OPENAI_EXTRA_KB } from "../exam-cost-daily";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 const rows = [
   { night: "2026-11-24", cat: "main", route: null, n: 670, usd: 2.58 },
@@ -66,4 +66,39 @@ assert.match(examCostGapLine(29.05, "7.93") ?? "", /\$7\.93/); // DB の numeric
   assert.deepEqual(qualityRowsOf(c[1], "t", { openaiUsd: 99 }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10, openai: 0.18, real: 0 });
   assert.deepEqual(qualityRowsOf(c[1], "t", { openaiUsd: null }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10 });
 }
-console.log("exam-cost-daily ok 26");
+// 2026-12-26 W2（竹内さんの決め KB 07d4d82a・統括役 12/26 23時台「足しを使った額は、報告と費用の行で「竹内さんの足し 07d4d82a」と分けて」）
+{
+  const rowsG = [
+    { at: "2026-12-27T13:30:00Z", baseCapUsd: 12.5, extraCapUsd: 20 }, // 12/27 22:30 JST＝12/27 の晩の一番早い行
+    { at: "2026-12-27T16:00:00Z", baseCapUsd: 12.4, extraCapUsd: 20 }, // 同じ晩の後の行（使わない）
+    { at: "2026-12-26T14:00:00Z" }, // 前の形の行（内訳なし）＝12/26 の晩は分からない
+    { at: "2026-12-28T05:00:00Z", baseCapUsd: 10, extraCapUsd: 5 }, // 12/28 14時 JST＝12/28 の晩
+    { at: "壊れた", baseCapUsd: 1, extraCapUsd: 1 },
+    null,
+    { at: "2026-12-29T14:00:00Z", baseCapUsd: "10", extraCapUsd: 20 }, // 数でない＝使わない
+  ];
+  const ex = extraByNightOf(rowsG, { "2026-12-27": 25, "2026-12-28": 40, "2026-12-26": 9 });
+  assert.deepEqual(ex["2026-12-27"], { baseCapUsd: 12.5, extraCapUsd: 20, extraUsd: 12.5, overUsd: 0 });
+  assert.deepEqual(ex["2026-12-28"], { baseCapUsd: 10, extraCapUsd: 5, extraUsd: 5, overUsd: 25 }, "足しは今夜の分まで・越えた分は上限の外");
+  assert.equal(ex["2026-12-26"], undefined, "内訳の無い晩は分からない（0 と言わない）");
+  assert.equal(ex["2026-12-29"], undefined);
+  const one = [{ at: "2026-12-27T13:30:00Z", baseCapUsd: 12.5, extraCapUsd: 20 }];
+  assert.deepEqual(extraByNightOf(one, { "2026-12-27": 3 })["2026-12-27"], { baseCapUsd: 12.5, extraCapUsd: 20, extraUsd: 0, overUsd: 0 }, "余りの分の内＝足しは使っていない");
+  assert.equal(extraByNightOf(one, {})["2026-12-27"].extraUsd, 0);
+  // 費用の行と朝の1枚
+  const big = nightCostsOf([{ night: "2026-12-27", cat: "main", route: null, n: 10, usd: 30 }])[0];
+  const q3 = qualityRowsOf(big, "t", { openaiUsd: 25, openaiExtra: ex["2026-12-27"] });
+  assert.deepEqual(q3.find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10, openai: 25, real: 5, openai_extra: 12.5, openai_over: 0, openai_caps: { base: 12.5, extra: 20 }, extra_kb: "07d4d82a" });
+  const l3 = examCostMorningLines(q3.map((r) => ({ day: r.day, metric: r.metric, value: r.value, detail: r.detail })));
+  assert.equal(l3[0], "- 試験の費用（llm_usage_logs の名札・2026-12-27 の晩）: 係の試験 $30.00・手元の試験 $0.00・ほか $0.00・計 $30.00（うち OpenAI の余り $25.00（うち竹内さんの足し 07d4d82a $12.50）・実の払い $5.00）／夜の上限 $10 の 50%（実の払いで）");
+  const big2 = nightCostsOf([{ night: "2026-12-28", cat: "main", route: null, n: 10, usd: 45 }])[0];
+  assert.match(examCostMorningLines(qualityRowsOf(big2, "t", { openaiUsd: 40, openaiExtra: ex["2026-12-28"] }) as never)[0], /（うち OpenAI の余り \$40\.00（うち竹内さんの足し 07d4d82a \$5\.00・今夜の上限の外 \$25\.00）・実の払い \$5\.00）/);
+  // 足しは OpenAI の分（計で切った分）を越えない・内訳の無い晩・OpenAI の分が分からない晩は今まで通り
+  const small = nightCostsOf([{ night: "2026-12-27", cat: "main", route: null, n: 1, usd: 4 }])[0];
+  assert.equal((qualityRowsOf(small, "t", { openaiUsd: 25, openaiExtra: ex["2026-12-27"] }).find((r) => r.metric === "exam_cost:total")!.detail as { openai_extra?: number }).openai_extra, 4);
+  assert.deepEqual(qualityRowsOf(big, "t", { openaiUsd: 25, openaiExtra: null }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10, openai: 25, real: 5 });
+  assert.deepEqual(qualityRowsOf(big, "t", { openaiUsd: null, openaiExtra: ex["2026-12-27"] }).find((r) => r.metric === "exam_cost:total")!.detail, { cap: 10 });
+  assert.doesNotMatch(examCostMorningLines(qualityRowsOf(big, "t", { openaiUsd: 25 }) as never)[0], /足し/, "内訳の無い晩の朝の1枚は今まで通り");
+  assert.equal(OPENAI_EXTRA_KB, "07d4d82a");
+}
+console.log("exam-cost-daily ok 40");

@@ -56,15 +56,50 @@ export function openaiByNightOf<R extends { created_at: string; model: string | 
   for (const k of Object.keys(out)) out[k] = r2(out[k]);
   return out;
 }
-/** quality_daily の行（day＝晩・scope all・exam_cost:<分け>）。openaiUsd があれば total の detail に OpenAI の分と実の払い（計−OpenAI）を足す（無ければ今まで通り） */
-export function qualityRowsOf(c: NightCost, source: string, o: { openaiUsd?: number | null } = {}) {
+/** 晩（JST の12時で切る・exam_cost_by_night と openaiByNightOf と同じ） */
+const nightKeyOfMs = (ms: number) => new Date(ms + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10);
+export const OPENAI_EXTRA_KB = "07d4d82a";
+/** その晩の試験の OpenAI の分け: 余りの分（晩の初めの余り÷残りの晩）・竹内さんの足しの今夜の分・使った足し・今夜の上限の外 */
+export type OpenaiExtraNight = { baseCapUsd: number; extraCapUsd: number; extraUsd: number; overUsd: number };
+/**
+ * 2026-12-26 作業員W2（竹内さんの決め KB 07d4d82a「２０ドルまいばんつかってよい」・統括役 12/26 23時台「足しを使った額は、報告と費用の行で
+ *   「竹内さんの足し 07d4d82a」と分けて出してください」）: 晩ごとの試験の OpenAI のうち足しの分（純）。
+ *   関所の記録（exam-cache/openai-spare の provider-auto.jsonl・gate.jsonl）のその晩の一番早い行の内訳（余りの分 baseCapUsd・足し extraCapUsd）で、
+ *   その晩の試験の OpenAI（openaiByNightOf）を分ける＝使った足し＝OpenAI−余りの分（0〜足しの今夜の分）・上限の外＝OpenAI−余りの分−足し（昼の名指しの回・関所を通さない回）。
+ *   内訳の無い晩（前の形の行だけ・行が無い・数えなかった回の行）は入れない＝分からない（0 と言わない）
+ */
+export function extraByNightOf(rows: ReadonlyArray<{ at?: unknown; baseCapUsd?: unknown; extraCapUsd?: unknown } | null | undefined>, openaiByNight: Readonly<Record<string, number>>): Record<string, OpenaiExtraNight> {
+  const first = new Map<string, { ms: number; base: number; extra: number }>();
+  for (const r of rows) {
+    if (!r || typeof r.baseCapUsd !== "number" || typeof r.extraCapUsd !== "number" || !Number.isFinite(r.baseCapUsd) || !Number.isFinite(r.extraCapUsd)) continue;
+    const ms = Date.parse(String(r.at ?? ""));
+    if (!Number.isFinite(ms)) continue;
+    const k = nightKeyOfMs(ms);
+    const cur = first.get(k);
+    if (!cur || ms < cur.ms) first.set(k, { ms, base: Math.max(0, r.baseCapUsd), extra: Math.max(0, r.extraCapUsd) });
+  }
+  const out: Record<string, OpenaiExtraNight> = {};
+  for (const [k, v] of first) {
+    const oa = Math.max(0, Number(openaiByNight[k] ?? 0) || 0);
+    out[k] = { baseCapUsd: r2(v.base), extraCapUsd: r2(v.extra), extraUsd: r2(Math.max(0, Math.min(v.extra, oa - v.base))), overUsd: r2(Math.max(0, oa - v.base - v.extra)) };
+  }
+  return out;
+}
+/**
+ * quality_daily の行（day＝晩・scope all・exam_cost:<分け>）。openaiUsd があれば total の detail に OpenAI の分と実の払い（計−OpenAI）を足す（無ければ今まで通り）。
+ *   2026-12-26 W2（KB 07d4d82a）: openaiExtra（extraByNightOf のその晩）があれば、使った足し（openai_extra・OpenAI の分を越えない）・上限の外（openai_over）・
+ *   今夜の上限の内訳（openai_caps）・決めの id（extra_kb）も足す（無い晩は今まで通り）
+ */
+export function qualityRowsOf(c: NightCost, source: string, o: { openaiUsd?: number | null; openaiExtra?: OpenaiExtraNight | null } = {}) {
   const base = { day: c.night, scope: "all", source };
   const oa = o.openaiUsd != null && Number.isFinite(o.openaiUsd) ? r2(Math.min(c.total, Math.max(0, o.openaiUsd))) : null;
+  const ex = oa != null && o.openaiExtra ? o.openaiExtra : null;
+  const exDetail = ex ? { openai_extra: r2(Math.min(oa!, Math.max(0, ex.extraUsd))), openai_over: r2(Math.min(oa!, Math.max(0, ex.overUsd))), openai_caps: { base: ex.baseCapUsd, extra: ex.extraCapUsd }, extra_kb: OPENAI_EXTRA_KB } : {};
   return [
     { ...base, metric: "exam_cost:main", value: c.main, n: c.n.main, detail: {} },
     { ...base, metric: "exam_cost:own", value: c.own, n: c.n.own, detail: { routes: c.ownRoutes.slice(0, 15) } },
     { ...base, metric: "exam_cost:other", value: c.other, n: c.n.other, detail: {} },
-    { ...base, metric: "exam_cost:total", value: c.total, n: c.n.main + c.n.own + c.n.other, detail: oa == null ? { cap: NIGHT_CAP_USD } : { cap: NIGHT_CAP_USD, openai: oa, real: r2(c.total - oa) } },
+    { ...base, metric: "exam_cost:total", value: c.total, n: c.n.main + c.n.own + c.n.other, detail: oa == null ? { cap: NIGHT_CAP_USD } : { cap: NIGHT_CAP_USD, openai: oa, real: r2(c.total - oa), ...exDetail } },
   ];
 }
 
@@ -75,11 +110,15 @@ export function examCostMorningLines(rows: ReadonlyArray<{ day: string; metric: 
   const v = (m: string) => Number(rows.find((r) => r.metric === `exam_cost:${m}`)?.value ?? 0);
   const total = v("total");
   // 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の分（枠の余りの内）が分かる晩は、夜の上限を実の払い（Claude と DeepSeek）で見る
-  const td = rows.find((r) => r.metric === "exam_cost:total")?.detail as { openai?: unknown; real?: unknown } | undefined;
+  const td = rows.find((r) => r.metric === "exam_cost:total")?.detail as { openai?: unknown; real?: unknown; openai_extra?: unknown; openai_over?: unknown } | undefined;
   const oa = td && typeof td.openai === "number" && Number.isFinite(td.openai) ? td.openai : null;
   const realRaw = td?.real;
   const real = oa == null ? total : typeof realRaw === "number" && Number.isFinite(realRaw) ? realRaw : Math.max(0, total - oa);
-  const split = oa == null ? "" : `（うち OpenAI の余り $${oa.toFixed(2)}・実の払い $${real.toFixed(2)}）`;
+  // 2026-12-26 W2（KB 07d4d82a・統括役「足しを使った額は報告と費用の行で「竹内さんの足し 07d4d82a」と分けて」）: 内訳のある晩だけ足しと上限の外を書く
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const exUsd = num(td?.openai_extra), overUsd = num(td?.openai_over);
+  const exTxt = oa == null || exUsd == null ? "" : `（うち竹内さんの足し ${OPENAI_EXTRA_KB} $${exUsd.toFixed(2)}${overUsd != null && overUsd > 0 ? `・今夜の上限の外 $${overUsd.toFixed(2)}` : ""}）`;
+  const split = oa == null ? "" : `（うち OpenAI の余り $${oa.toFixed(2)}${exTxt}・実の払い $${real.toFixed(2)}）`;
   const out = [`- 試験の費用（llm_usage_logs の名札・${day} の晩）: 係の試験 $${v("main").toFixed(2)}・手元の試験 $${v("own").toFixed(2)}・ほか $${v("other").toFixed(2)}・計 $${total.toFixed(2)}${split}／夜の上限 $${NIGHT_CAP_USD} の ${Math.round((real / NIGHT_CAP_USD) * 100)}%${oa == null ? "" : "（実の払いで）"}${real > NIGHT_CAP_USD ? "（⚠ 上限を超えた）" : ""}`];
   if (v("own") > OWN_WARN_USD) {
     const routes = ((rows.find((r) => r.metric === "exam_cost:own")?.detail as { routes?: Array<{ route: string; n: number; usd: number }> } | undefined)?.routes ?? []).filter((x) => x.usd >= 0.1).slice(0, 8);
