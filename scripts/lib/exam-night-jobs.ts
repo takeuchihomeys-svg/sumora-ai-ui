@@ -131,6 +131,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   quality_daily map_axis:holes に1日1行の上書き・表は <exam-cache>/map-axis/latest.md（作業ツリーを汚さない）・LLM 0・DB は軽い読み（.range の頁）。
     //   台本の中の門で JST 22〜8時の外は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤（流れの点検が読む）
     { name: "地図を軸の点検の1枚の表（quality_daily map_axis:holes・#1762）", args: ["scripts/audit-map-axis.ts", "--write", "--out=auto"], timeoutMin: 5 },
+    // 2026-12-27 統括役（台帳 #1880・柱8・竹内さん「抜けないようにちゃんと実行と反映していく／これループで強化」）: 改善の輪の8つのつなぎ目
+    //   （見つける→台帳の持ち主→深く調べる→直す→試験→本番反映→本番で測る→強化の判定）を台帳の行ごとに本当の数の元（コミット・work_log・試験のスイッチの数・段の表）で数え、
+    //   一番漏れている手を quality_daily loop:joints に1日1行の上書き（LLM 0・読みは .range の頁・台本の中の門で JST 22〜8時の外は書かない）。止まったら NIGHT_JOBS が赤
+    { name: "改善の輪のつなぎ目の表（quality_daily loop:joints・#1880）", args: ["scripts/audit-loop-joints.ts", "--write"], timeoutMin: 5 },
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },

@@ -297,21 +297,8 @@ export function unreadSkippedTalking(rows: ReadonlyArray<{ id: string; status: s
     .map(([id, lastAt]) => ({ id8: id.slice(0, 8), status: byId.get(id)!.status, lastAt }));
 }
 
-/** 名簿（app/lib/switch-stage.ts の STAGED_SWITCHES の1行ずつ）から「記録だけ・既定 off・段の表に行なし」の名前とコメントの日付を拾う。
- *  「off は記録だけ」（off の時だけ記録する物＝記録だけの物ではない）と「記録だけでなく」は外す。表に行がある物（off の行も）は、わざと決めた物として外す */
-export function recordOnlyOffFromSource(src: string, tableNames: ReadonlySet<string>): Array<{ name: string; since: string | null }> {
-  const out: Array<{ name: string; since: string | null }> = [];
-  // Windows の作業ツリーは CRLF（行の末の \r を残すと (.*)$ が当たらず全部0本に見える・12/23 本番の1回目で実際に0本だった）
-  for (const line of src.split(/\r?\n/)) {
-    const m = line.match(/\{\s*name:\s*"([A-Z0-9_]+)",\s*defaultStage:\s*\{\s*kind:\s*"off"\s*\}\s*\},?\s*\/\/(.*)$/);
-    if (!m) continue;
-    const [, name, comment] = m;
-    if (!comment.includes("記録だけ") || /off\s*(?:は|の時は|＝|=)\s*記録だけ|記録だけ(?:でなく|ではなく|では無く)/.test(comment)) continue;
-    if (tableNames.has(name)) continue;
-    out.push({ name, since: comment.match(/20\d{2}-\d{2}-\d{2}/)?.[0] ?? null });
-  }
-  return out;
-}
+// 2026-12-27 統括役（#1880）: 名簿の読みは小さな部品へ移した（輪のつなぎ目の表が流れの点検の全部を読み込まずに使う・晩の費用0の点検が LLM の印に届かない）。今までの import はここから読める
+export { recordOnlyOffFromSource } from "./record-only-switches";
 
 /** 晩の費用0の仕事の出力（台本ごとの .txt・先頭に「# 終わりの番号: N・…」）を数える。
  *  鍵で落ちた＝鍵が無い（supabaseKey is required・鍵の未設定の知らせ）か、公開の鍵に落ちて permission denied。

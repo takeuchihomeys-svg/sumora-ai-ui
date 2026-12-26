@@ -50,7 +50,8 @@ const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-tur
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
-const BOSS_SIDE_STEPS = ["scripts/reach-gap-ledger.ts"];
+//   同じ日 統括役（#1880）: 改善の輪のつなぎ目の表（地図の表のすぐ後・位置と LLM 0 は下の自分の試験で見る）
+const BOSS_SIDE_STEPS = ["scripts/reach-gap-ledger.ts", "scripts/audit-loop-joints.ts"];
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
 const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
@@ -204,7 +205,18 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const has = (p: string) => existsSync(join(ROOT, p));
   const r = llmReachOf(R, read, has);
   t("#1879: 連携の切れを台帳へは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(R) && r.files > 1 && r.hits.length === 0, r.hits);
-  t("#1879: 外の名簿は1本ちょうど（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 1 && BOSS_SIDE_STEPS.every((n) => xs.some((x) => x.args[0] === n)));
+  t("#1879・#1880: 外の名簿は2本ちょうど・どれも晩の仕事に1本ずつある（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 2 && BOSS_SIDE_STEPS.every((n) => xs.filter((x) => x.args[0] === n).length === 1));
+}
+{ // 2026-12-27 統括役（台帳 #1880・柱8）: 改善の輪のつなぎ目の表＝毎晩1本・地図の表（同じ晩の台帳の数）のすぐ後・--write だけ・上限 5分以下・LLM 0
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const L = "scripts/audit-loop-joints.ts"; const at = xs.findIndex((x) => x.args[0] === L);
+  t("#1880: 輪のつなぎ目の表は毎晩1本・地図の表のすぐ後・--write だけ（--days の既定 30）・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === L).length === 1 && xs[at - 1].args[0] === "scripts/audit-map-axis.ts" && xs[at].args.slice(1).join(" ") === "--write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5, at);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const r = llmReachOf(L, read, has);
+  t("#1880: 輪のつなぎ目の表は import をたどって LLM の呼び出しの印 0（晩の費用0）", has(L) && r.files > 1 && r.hits.length === 0, r.hits);
+  const src = (read(L) ?? "").replace(/\r\n/g, "\n");
+  t("#1880: 台本の中の門（--write は JST 22〜8時の外は書かない）と1日1行の上書き（day・metric・scope）", /nightOk/.test(src) && /process\.exit\(1\)/.test(src) && /onConflict: "day,metric,scope"/.test(src));
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

@@ -7,7 +7,7 @@ import {
   ledgerKeyCovered, planLedgerAdds, ledgerMaxArg, NIGHT_JOBS, LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, CHAIN_RED_NIGHTS,
   type QRow, type LedRow, type ChainNight,
 } from "../quality-chain-health";
-import { qualityChainNightSteps } from "../exam-night-jobs";
+import { qualityChainNightSteps, nightZeroCostSteps } from "../exam-night-jobs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -38,7 +38,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 }
 // ③ ① の名簿は7本（F 1・D 5＝12/10 の D の晩の台本の全部・W1 1＝12/25 の行き過ぎの見張り #1729 A）
 {
-  ok("①: 名簿は8本（F 1・D 5・W1 2）・書く最初の晩のある物は 12/27 の地図の表だけ", NIGHT_JOBS.length === 8 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27");
+  // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表を足して9本（統括役 1）・書く最初の晩のある物は 12/27 の地図の表と輪のつなぎ目の表の2本
+  ok("①: 名簿は9本（F 1・D 5・W1 2・統括役 1）・書く最初の晩のある物は 12/27 の地図の表と輪のつなぎ目の表", NIGHT_JOBS.length === 9 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -53,14 +54,17 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 {
   const at = (s: string) => Date.parse(`${s}+09:00`);
   const now27 = at("2026-12-28T08:30:00"); // 昨夜＝2026-12-27
-  const with27 = [...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes")];
-  ok("①b: 12/27 の晩は8本とも書けば赤なし（昨夜の書き 8/8）", chainHealth(with27, [], [], now27).line.includes("昨夜の書き 8/8") && !chainHealth(with27, [], [], now27).items.some((x) => x.kind === "job"), chainHealth(with27, [], [], now27).line);
-  const miss = chainHealth(jobs("2026-12-27"), [], [], now27);
+  const with27 = [...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "loop:joints")];
+  ok("①b: 12/27 の晩は9本とも書けば赤なし（昨夜の書き 9/9）", chainHealth(with27, [], [], now27).line.includes("昨夜の書き 9/9") && !chainHealth(with27, [], [], now27).items.some((x) => x.kind === "job"), chainHealth(with27, [], [], now27).line);
+  const miss = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "loop:joints")], [], [], now27);
   ok("①b: 地図の表だけ書いていない＝その1本の赤（W1）", miss.reds.length === 1 && miss.reds[0].includes("地図を軸の点検の1枚の表（W1）"), miss.reds);
+  // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表だけ書いていない＝その1本の赤（統括役）
+  const missLj = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes")], [], [], now27);
+  ok("①b: 輪のつなぎ目の表だけ書いていない＝その1本の赤（統括役）", missLj.reds.length === 1 && missLj.reds[0].includes("改善の輪のつなぎ目の表（統括役）"), missLj.reds);
   const before = chainHealth(jobs("2026-12-26"), [], [], at("2026-12-27T08:30:00"));
   ok("①b: 書く最初の晩より前（12/26）は地図の表を数えない（昨夜の書き 7/7）", before.line.includes("昨夜の書き 7/7") && !before.items.some((x) => x.kind === "job"), before.line);
   const ns = chainNights([...jobs("2026-12-26"), ...with27], [], [], now27, 3);
-  ok("①b: 晩ごと: 足した晩より前の晩を地図の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検"))), ns.map((x) => [x.night, x.items.length]));
+  ok("①b: 晩ごと: 足した晩より前の晩を地図の表・輪のつなぎ目の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検") || i.text.includes("輪のつなぎ目"))), ns.map((x) => [x.night, x.items.length]));
 }
 // ④ 上位の型と台帳（W 行の受け持ち）・効き目
 {
@@ -198,6 +202,15 @@ void (async () => {
     const t27: Tab = { quality_daily: [{ day: "2026-12-27", metric: "map_axis:holes", scope: "all", value: 16, n: 29, detail: null }], work_items: [], work_item_events: [] };
     const r27 = await readChainInputs(fakeSb(t27), Date.parse("2026-12-28T08:30:00+09:00"), 0);
     ok("鎖: 地図の表の行は読みに入る（名簿に足して読みを忘れると「書いていない」に見える）", r27.errors.length === 0 && r27.rows.some((x) => x.metric === "map_axis:holes" && x.day === "2026-12-27"), r27);
+  }
+  // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表 → 晩の予定 → 読み の鎖（名簿の metric を書く・晩に1本・読みに入る）
+  {
+    const lib = readFileSync(join(ROOT, "scripts/lib/loop-joints.ts"), "utf8");
+    ok("鎖: 輪のつなぎ目の台本は名簿の metric（loop:joints）を書く", /LOOP_JOINTS_METRIC = "loop:joints"/.test(lib) && NIGHT_JOBS.some((j) => j.re.test("loop:joints")));
+    ok("鎖: 輪のつなぎ目の台本は晩の費用0の仕事に1本", nightZeroCostSteps("x.json", { env: {} }).filter((s) => s.args[0] === "scripts/audit-loop-joints.ts").length === 1);
+    const tl: Tab = { quality_daily: [{ day: "2026-12-27", metric: "loop:joints", scope: "all", value: 24, n: 934, detail: null }], work_items: [], work_item_events: [] };
+    const rl = await readChainInputs(fakeSb(tl), Date.parse("2026-12-28T08:30:00+09:00"), 0);
+    ok("鎖: 輪のつなぎ目の行は読みに入る", rl.errors.length === 0 && rl.rows.some((x) => x.metric === "loop:joints" && x.day === "2026-12-27"), rl);
   }
   console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail ? 1 : 0);

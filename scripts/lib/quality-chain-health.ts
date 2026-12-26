@@ -37,6 +37,8 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-27 作業員W1（#1762・統括役 12/27 4時台の OK の条件④「止まったら気づけるよう、見張りの名簿にも入れる」）: 地図を軸の点検の1枚の表
   //   （scripts/audit-map-axis.ts --write・晩の鎖 exam-night-jobs の nightZeroCostSteps）。12/27 の晩から書く＝それより前の晩は数えない（足した朝に7晩の赤が続いて見えない）
   { name: "地図を軸の点検の1枚の表", owner: "W1", re: /^map_axis:holes$/, from: "2026-12-27" },
+  // 2026-12-27 統括役（#1880・柱8）: 改善の輪のつなぎ目の表（scripts/audit-loop-joints.ts --write・晩の鎖の地図の表のすぐ後）。12/27 の晩から書く＝それより前の晩は数えない
+  { name: "改善の輪のつなぎ目の表", owner: "統括役", re: /^loop:joints$/, from: "2026-12-27" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -222,6 +224,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("opener", (q) => q.like("metric", "opener:%"), recent),
     lite("aix_flip", (q) => q.like("metric", "aix\\_flip:%"), recent),
     lite("map_axis", (q) => q.eq("metric", "map_axis:holes"), recent),
+    // 2026-12-27 統括役（#1880）: 名簿に足した輪のつなぎ目の表も読む（読みを忘れると毎朝「書いていない」の赤に見える）
+    lite("loop_joints", (q) => q.eq("metric", "loop:joints"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
