@@ -79,6 +79,7 @@ import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamS
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
+import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -402,6 +403,8 @@ const COUNT_WRITES = PC_SKIP_SAME || args.includes("--count-writes") || args.inc
 const writeCount = { msgIns: 0, msgDel: 0, ledgerIns: 0, ledgerDel: 0, pcUpd: 0, pcSkip: 0, reused: 0 };
 // 10/20 COST④: 判定の入力のキャッシュの当たり（DeepSeek の prompt_cache_hit_tokens／miss・出力）も数える（cost.json の judge.tokens）
 const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop: 0, tokens: { hit: 0, miss: 0, out: 0 }, tier: undefined as undefined | { machine: number; flash: number; pro: number; unresolved: number; flashCalls: number; proCalls: number; problems: number } };
+// 2026-12-27 作業員W2（#600）: 判定の費用の書き先（DB に書けた時は手元に足さない・書けなかった時は手元に足す・続けて3回書けなければ残りは待たずに手元）
+const judgeSpendTo = makeDbElseLocal({ maxFails: 3 });
 // 2026-11-11 作業員8（統括役の③）: 悪化に見えた回の判定の確かめ（呼んだ回・直した回）と、前（--baseline）の問題ごとの合格（過半数・今の正解で採り直し）
 const confirmWorse = { problems: 0, calls: 0, flipped: 0 };
 let basePassMemo: Map<string, boolean> | null = null;
@@ -852,7 +855,7 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
         body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], ...JUDGE_REQ }),
         signal: AbortSignal.timeout(90_000),
       });
-      const j = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
+      const j = await res.json() as { id?: string; choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
       if (!res.ok) throw new Error(`DeepSeek ${res.status}: ${JSON.stringify(j).slice(0, 200)}`);
       const pr = altPriceOf(model);
       // 2026-10-15: 録った答えの再生（x-llm-cassette: replay）は払っていない＝数えない
@@ -860,19 +863,28 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       const usd1 = pr && j.usage ? (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1) : 0;
       judgeCost.usd += usd1;
       judgeCost.calls++;
-      // 2026-11-29 作業員L（統括役の頼み・試験の費用の数え方の直し）: 判定（DeepSeek 直）は llm_usage_logs に1行も残らず、試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）。
-      //   名札 exam_judge で1行残す（本当に呼んだ時だけ・再生と判定の控えは数えない）。止める EXAM_JUDGE_USAGE_LOG=off
-      if ((process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off") {
-        try {
-          const { recordAltUsage } = await import("../app/lib/llm-usage-recorder");
-          recordAltUsage({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage: { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 }, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null });
-        } catch { /* 記録できなくても判定は続ける */ }
-      }
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
-      // 10/20: 判定（DeepSeek 直）は llm_usage_logs に残らない＝手元の記録（local-llm-spend.jsonl）に足す＝試験のブレインの1日の上限に数える（旧は数えていなかった）
-      // 2026-12-27 作業員W2（#600）: 11/29 から上の exam_judge で DB に書くので、DB に書ける時は手元に足さない（両方に書くと 1日の上限と晩の関所が2回数えた・30日 7,896回 $15.22）。
-      //   DB に書けない時（EXAM_JUDGE_USAGE_LOG=off・LLM_USAGE_RECORD=off・DB の鍵なし）だけ今まで通り手元に足す（scripts/lib/script-usage-record.ts）
-      try { const [{ judgeDbLogged }, { appendLocalSpend }] = await Promise.all([import("./lib/script-usage-record"), import("./lib/brain-self-review-io")]); if (!judgeDbLogged(process.env)) appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }
+      // 判定の費用の記録（本当に呼んだ時だけ・再生と判定の控えは数えない）:
+      //   2026-11-29 作業員L（統括役の頼み）: 判定は llm_usage_logs に1行も残らず試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）→ 名札 exam_judge で1行。止める EXAM_JUDGE_USAGE_LOG=off
+      //   10/20: DB に残らない間は手元の記録（local-llm-spend.jsonl）に足して試験のブレインの1日の上限に数えた
+      //   2026-12-27 作業員W2（#600・統括役 12/27 の①〜③）: 11/29 から DB と手元の両方に書き、1日の上限と晩の関所が判定を2回数えていた（30日 7,894〜7,896回 $15.22）。
+      //     今は DB に書けたかを待ち（recordAltUsageChecked・最大5秒）、書けた時は手元に足さない・書けなかった時だけ手元に足す（scripts/lib/script-usage-record.makeDbElseLocal・
+      //     続けて3回書けなければ残りは待たずに手元）。1回の印（DeepSeek の答えの id）を DB の request_id と手元の reqId に入れ、待ちが切れた後に DB に入った回は読む所が印で1対1に外す
+      {
+        const usage = { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 };
+        const reqId = judgeCallId(j.id, () => randomUUID());
+        let writeDb: () => Promise<boolean> = async () => false;
+        try {
+          const { recordAltUsageChecked } = await import("../app/lib/llm-usage-recorder");
+          writeDb = () => recordAltUsageChecked({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null, requestId: reqId }, 5000);
+        } catch { /* 記録の口が読めない＝手元に足す */ }
+        let appendLocal: () => void = () => {};
+        try {
+          const { appendLocalSpend } = await import("./lib/brain-self-review-io");
+          appendLocal = () => appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: usage.cache_read_input_tokens, cacheMiss: usage.input_tokens, out: usage.output_tokens, label: LABEL, reqId });
+        } catch { /* 手元の口が読めない */ }
+        try { await judgeSpendTo({ dbOn: (process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off", writeDb, appendLocal }); } catch { /* 記録の失敗で判定は止めない */ }
+      }
       return remember(JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>);
     } catch (e) { if (attempt === 1) { judgeCost.fail++; console.warn(`  判定の失敗: ${e instanceof Error ? e.message : e}`); } }
   }

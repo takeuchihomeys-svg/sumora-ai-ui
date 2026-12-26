@@ -204,11 +204,7 @@ export async function callConductorLlm(role: "conductor" | "diff-reader" | "tria
   const usd = deepseekUsd(model, r.usage, isDeepseekPeakAt(new Date()));
   tally.calls++; tally.usd += usd;
   const b = tally.byRole[role] ?? { calls: 0, usd: 0 }; b.calls++; b.usd += usd; tally.byRole[role] = b;
-  // 2026-12-27 作業員W2（#600）: callDeepSeek は 11/23（#601）から中で llm_usage_logs に書く（名札 deepseek:auto）＝その時は手元に足さない
-  //   （両方に書くと 1日の上限 readDailySpend が2回数える・14日 18回）。中で書けない時（DEEPSEEK_AUTO_USAGE=off・記録の口が DB に書けない）だけ手元に足す
-  let autoRecorded = false;
-  try { const [{ deepseekAutoUsageOn }, { dbUsageRecordOn }] = await Promise.all([import("../../app/lib/llm-usage-recorder"), import("./script-usage-record")]); autoRecorded = deepseekAutoUsageOn(process.env) && dbUsageRecordOn(process.env); } catch { autoRecorded = false; }
-  if (LOCAL_SPEND && !autoRecorded) try { appendLocalSpend({ at: new Date().toISOString(), tool: `exam-conductor-${role}`, usd, calls: 1 }); } catch { /* 記録の失敗で止めない */ }
+  if (LOCAL_SPEND) try { appendLocalSpend({ at: new Date().toISOString(), tool: `exam-conductor-${role}`, usd, calls: 1 }); } catch { /* 記録の失敗で止めない */ }
   return r.text;
 }
 

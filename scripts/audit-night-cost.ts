@@ -1,6 +1,6 @@
 // scripts/audit-night-cost.ts — 1晩の試験の費用と、削り方ごとの効き（読むだけ・LLM なし・DB は日付と route で絞った読みだけ）
 // 2026-11-24 作業員L（統括役の頼み・竹内さん「試験にお金がもったいない」）: 朝の報告を1本で出す。
-//   費用: DeepSeek（試験＝llm_usage_logs の route=script:brain-exam-*・判定＝同じ表の名札 exam_judge*＋手元の local-llm-spend.jsonl の brain-exam-*（DB と重なる判定は外す・#600））・OpenAI（gpt-*）・Claude（claude-*）
+//   費用: DeepSeek（試験＝llm_usage_logs の route=script:brain-exam-*・判定＝同じ表の名札 exam_judge*＋手元の local-llm-spend.jsonl の brain-exam-*（DB の行と1対1の対がある判定は外す・#600））・OpenAI（gpt-*）・Claude（claude-*）
 //     ＝今夜と前の7晩の1晩平均を並べる。DeepSeek・OpenAI は app/lib/llm-price の表の単価（DeepSeek の倍の時間は2倍）、Claude は claudeUsageUsd
 //   削り方の効き（今日入れた物）: 判定の段（tier）で pro を呼ばなかった答案・守りの問題の数・a（最初の1回が前と同じで回さなかった回）・
 //     c（使い回した基準）・入力が同じで呼ばなかった回（pins）・積む前の関所／問題の絞りで外した問題・積まなかった組
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { altUsageUsd, claudeUsageUsd } from "../app/lib/llm-price";
 import { splitTestClaudeUsage } from "../app/lib/llm-test-mode";
 import { fetchAllRows } from "./lib/fetch-all-rows";
-import { JUDGE_ACTION_RE, judgeRoutesInDb, localJudgeInDb } from "./lib/script-usage-record";
+import { JUDGE_ACTION_RE, judgePairer, type JudgeDbRow } from "./lib/script-usage-record";
 import { execFileSync } from "node:child_process";
 import { classifyJob, effMetrics, worseNight, proposalFor, REASON_JA, type EffJob, type EffMetrics } from "./lib/exam-efficiency";
 
@@ -69,9 +69,10 @@ function resultDirs(): string[] {
   // 1) DB: 試験の呼び出し（route=script:brain-exam-*・日付で絞る・1000行ずつ）
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   let dbRows = 0;
-  // 2026-12-27 作業員W2（台帳 #600）: 判定（名札 exam_judge*）の DB の行は「判定」の列（dsJudge）へ。晩ごとに判定を書いた route を覚え、
-  //   2) の手元の記録のうち同じ名前の判定の行は数えない（11/29 から両方に書かれ、ds＋dsJudge が判定を2回数えていた・30日 7,896回 $15.22・一番多い晩 12/09 $3.07）
-  const judgeRoutes = nights.map(() => [] as Array<{ route: string | null; action: string | null }>);
+  // 2026-12-27 作業員W2（台帳 #600・統括役 12/27 の③）: 判定（名札 exam_judge*）の DB の行は「判定」の列（dsJudge）へ。晩ごとに判定の DB の行を覚え、
+  //   2) の手元の判定の行は、その晩の DB の行に1対1の対がある時だけ数えない（11/29 から両方に書かれ、ds＋dsJudge が判定を2回数えていた・
+  //   30日 7,896回 $15.22・一番多い晩 12/09 1,374回 $3.07）。対の見つけ方は script-usage-record.judgePairer（印 request_id か、印の無い古い行は鍵の数まで・時刻の近さは使わない）
+  const judgeRows = nights.map(() => [] as JudgeDbRow[]);
   let judgeDupSkipped = 0, judgeDupUsd = 0;
   for (const [i, [a, b]] of wins.entries()) {
     let lastId = 0;
@@ -79,7 +80,7 @@ function resultDirs(): string[] {
       const { data, error } = await sb.from("llm_usage_logs").select("id, model, created_at, status, route, action, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id") // #1790: request_id が batch:<id> の Claude は半額（llm-price）
         .gte("created_at", new Date(a).toISOString()).lt("created_at", new Date(b).toISOString()).like("route", win === "gate" ? "script:%" : "script:brain-exam%").gt("id", lastId).order("id", { ascending: true }).limit(1000);
       if (error) throw new Error(error.message);
-      const rs = (data ?? []) as Array<{ id: number; model: string | null; status: number | null; created_at: string; route: string | null; action: string | null }>;
+      const rs = (data ?? []) as Array<{ id: number; model: string | null; status: number | null; created_at: string; route: string | null; action: string | null; input_uncached: number | null; cache_read: number | null; output_tokens: number | null; request_id: string | null }>;
       for (const r of rs) {
         lastId = Math.max(lastId, Number(r.id)); dbRows++;
         if (!(r.status != null && r.status >= 1 && r.status < 400)) continue;
@@ -87,13 +88,13 @@ function resultDirs(): string[] {
         cost[i].calls++;
         if (/^claude/.test(m)) cost[i].cl += claudeUsageUsd(r as never);
         else if (/^gpt-/.test(m)) cost[i].oa += altUsageUsd(r as never);
-        else if (JUDGE_ACTION_RE.test(String(r.action ?? ""))) { cost[i].dsJudge += altUsageUsd(r as never); judgeRoutes[i].push(r); }
+        else if (JUDGE_ACTION_RE.test(String(r.action ?? ""))) { cost[i].dsJudge += altUsageUsd(r as never); judgeRows[i].push(r); }
         else cost[i].ds += altUsageUsd(r as never);
       }
       if (rs.length < 1000) break;
     }
   }
-  const judgeRouteSets = judgeRoutes.map((rs) => judgeRoutesInDb(rs));
+  const judgePairs = judgeRows.map((rs) => judgePairer(rs));
   // 1b) 2026-12-26 作業員W1（台帳 #1800）: テストの Claude を 漏れ・許した（LLM_TEST_ALLOW_CLAUDE・env の :allow）・最後の確かめ に分ける。
   //   数え方は test-llm-usage の ② と1つ（app/lib/llm-test-mode の splitTestClaudeUsage）・テストの env（local:*）の Claude の行だけ読む（全部の route＝開発サーバ /api/* も）
   //   関所（--gate・積む前に毎回流す）では読まない（費用の数えだけ）
@@ -116,10 +117,10 @@ function resultDirs(): string[] {
     for (const l of readFileSync(join(CACHE, "local-llm-spend.jsonl"), "utf8").split("\n")) {
       if (!l) continue;
       try {
-        const x = JSON.parse(l) as { at?: string; tool?: string; usd?: number; model?: string; label?: string };
+        const x = JSON.parse(l) as { at?: string; tool?: string; usd?: number; model?: string; label?: string; cacheHit?: number; cacheMiss?: number; out?: number; reqId?: string };
         if (!String(x.tool ?? "").startsWith("brain-exam")) continue;
         const i = nightOf(Date.parse(x.at ?? "")); if (i < 0) continue;
-        if (localJudgeInDb({ tool: String(x.tool), label: x.label }, judgeRouteSets[i])) { if (i === days) { judgeDupSkipped++; judgeDupUsd += x.usd ?? 0; } continue; } // DB に同じ判定がある（#600）
+        if (judgePairs[i].skip({ tool: String(x.tool), label: x.label, model: x.model, cacheHit: x.cacheHit, cacheMiss: x.cacheMiss, out: x.out, reqId: x.reqId })) { if (i === days) { judgeDupSkipped++; judgeDupUsd += x.usd ?? 0; } continue; } // その晩の DB の判定の行に1対1の対がある（#600）
         if (/^gpt-/.test(String(x.model ?? ""))) cost[i].oa += x.usd ?? 0; else cost[i].dsJudge += x.usd ?? 0;
       } catch { /* */ }
     }

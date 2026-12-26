@@ -15,8 +15,8 @@ function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else {
 /** DeepSeek の宛先（直の URL・llm-alt-provider の DEEPSEEK_ENDPOINT・物件の画像の読みの PROPERTY_IMAGE_ENDPOINT） */
 const DEST_RE = /api\.deepseek\.com|\bDEEPSEEK_ENDPOINT\b|\bPROPERTY_IMAGE_ENDPOINT\b/;
 const FETCH_RE = /\bfetch\s*\(/;
-/** 費用を残す口（DB の記録の口・中で記録する callDeepSeek の口・手元の記録・共通の deepseekJson の記録） */
-const RECORD_RE = /recordAltUsage(Auto)?\s*\(|appendLocalSpend\s*\(|recordAixEvalUsage\s*\(/;
+/** 費用を残す口（DB の記録の口・書けたかを返す口・中で記録する callDeepSeek の口・手元の記録・共通の deepseekJson の記録） */
+const RECORD_RE = /recordAltUsage(Auto|Checked)?\s*\(|appendLocalSpend\s*\(|recordAixEvalUsage\s*\(/;
 
 type DirectKind = "none" | "recorded" | "unrecorded";
 /** 1つのファイルの中身を分ける（純関数）: DeepSeek を直に呼ばない／呼んで記録する／呼んで記録しない */
@@ -77,8 +77,12 @@ for (const f of MUST_RECORD) ok(`直した所は記録する: ${f}`, kinds.get(f
   ok("nightly-learning: まとめの1行（llm_usage_logs への直の insert）を書かない＝1回ごとの行と二重にしない", !/from\("llm_usage_logs"\)\.insert/.test(s) && /flushAixEvalUsage\(\)/.test(s));
 }
 {
+  // 2026-12-27（統括役 12/27 の①②）: 判定の費用は DB に書けたかを待ち、書けた時は手元に足さない・書けなかった時だけ手元に足す（1回の印を両方に）
   const s = readFileSync(join(ROOT, "scripts/brain-exam.ts"), "utf8");
-  ok("brain-exam: 判定の手元の記録は DB に書けない時だけ（judgeDbLogged）", /if \(!judgeDbLogged\(process\.env\)\) appendLocalSpend\(\{[^\n]*tool: "brain-exam-judge"/.test(s));
+  ok("brain-exam: 判定の DB の1行は書けたかを返す口（recordAltUsageChecked）で・1回の印（requestId）つき", /writeDb = \(\) => recordAltUsageChecked\(\{[^\n]*exam_judge[^\n]*requestId: reqId \}/.test(s));
+  ok("brain-exam: 判定の手元の1行は書けなかった時の口（appendLocal）の中だけ・同じ印（reqId）つき", /appendLocal = \(\) => appendLocalSpend\(\{[^\n]*tool: "brain-exam-judge"[^\n]*reqId \}\)/.test(s));
+  ok("brain-exam: 書き先は makeDbElseLocal が決める（DB に書けた時だけ手元に足さない）", /const judgeSpendTo = makeDbElseLocal\(/.test(s) && /await judgeSpendTo\(\{ dbOn: [^\n]*writeDb, appendLocal \}\)/.test(s));
+  ok("brain-exam: 判定を書きっぱなしの口（recordAltUsage・書けたかを返さない）で書いていない＝両方に書く形に戻っていない", !/recordAltUsage\s*\(\{[^\n]*exam_judge/.test(s) && (s.match(/appendLocalSpend\(\{[^\n]*tool: "brain-exam-judge"/g) ?? []).length === 1);
 }
 
 console.log(`deepseek-direct-record: ${pass} 通過 / ${fail} 失敗（直に呼ぶ所 ${[...kinds.values()].filter((k) => k !== "none").length}・記録なしの名簿 ${UNRECORDED.length}）`);

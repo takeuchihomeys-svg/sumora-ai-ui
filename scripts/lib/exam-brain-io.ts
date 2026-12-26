@@ -227,24 +227,26 @@ export async function readDailySpend(sb: SupabaseClient, now = new Date()): Prom
   const { altUsageUsd, claudeUsageUsd } = await import("../../app/lib/llm-price");
   const since = jstDayStart(now).toISOString();
   let usd = 0, rows = 0;
-  const judgeRows: Array<{ route: string | null; action: string | null }> = [];
+  const judgeRows: Array<Record<string, unknown>> = [];
   for (let from = 0; from < 200_000; from += 1000) {
-    const { data, error } = await sb.from("llm_usage_logs").select("model,env,route,action,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,output_tokens,created_at").gte("created_at", since).neq("env", "production").order("created_at", { ascending: true }).range(from, from + 999);
+    const { data, error } = await sb.from("llm_usage_logs").select("model,env,route,action,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,output_tokens,request_id,created_at").gte("created_at", since).neq("env", "production").order("created_at", { ascending: true }).range(from, from + 999);
     if (error) throw new Error(`llm_usage_logs が読めない: ${error.message}`);
     for (const r of (data ?? []) as Array<Record<string, unknown>>) {
       const m = String(r.model ?? "");
-      if (/claude/.test(m)) { usd += claudeUsageUsd(r as never); rows++; } else if (/deepseek/.test(m)) { usd += altUsageUsd(r as never); rows++; }
-      if (r.action != null && /^exam_judge/.test(String(r.action))) judgeRows.push({ route: (r.route as string | null) ?? null, action: String(r.action) });
+      // request_id は判定の対を見るためだけに読む（Claude の単価は今まで通り＝バッチの半額は当てない・#1790 の「select に無い読みは普通の単価」のまま）
+      if (/claude/.test(m)) { usd += claudeUsageUsd({ ...r, request_id: null } as never); rows++; } else if (/deepseek/.test(m)) { usd += altUsageUsd(r as never); rows++; }
+      if (r.action != null && /^exam_judge/.test(String(r.action))) judgeRows.push(r);
     }
     if (!data || data.length < 1000) break;
   }
   // 2026-10-18: DB に書かない LLM の費用（ブレインの自己点検 等・local-llm-spend.jsonl）も同じ1日の上限に数える
-  //   2026-12-27 作業員W2（#600）: 判定のうち DB に同じ名前の行がある物は数えない（11/29 から両方に書かれ、この上限が判定を2回数えていた）
+  //   2026-12-27 作業員W2（#600・統括役 12/27 の③）: 判定の手元の行は、今日の DB の判定の行に1対1の対がある時だけ数えない
+  //   （11/29 から両方に書かれ、この上限が判定を2回数えていた・30日 7,894回 $15.22）。対の見つけ方は script-usage-record.judgePairer（時刻の近さは使わない）
   try {
     const io = await import("./brain-self-review-io");
-    const { judgeRoutesInDb, localJudgeInDb } = await import("./script-usage-record");
-    const dbJudge = judgeRoutesInDb(judgeRows);
-    usd += io.readLocalSpendToday(now, io.LOCAL_SPEND_FILE, { skip: (s) => localJudgeInDb(s, dbJudge) }).usd;
+    const { judgePairer } = await import("./script-usage-record");
+    const pair = judgePairer(judgeRows as never);
+    usd += io.readLocalSpendToday(now, io.LOCAL_SPEND_FILE, { skip: pair.skip }).usd;
   } catch { /* 読めない時は DB の分だけ */ }
   return { usd, rows, since };
 }
