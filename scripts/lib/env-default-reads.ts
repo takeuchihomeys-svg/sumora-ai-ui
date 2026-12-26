@@ -252,6 +252,14 @@ export function reachesAny(start: string, targets: ReadonlySet<string>, specsOf:
   return false;
 }
 
+/**
+ * --write してよい時刻か（JST 22〜8時・audit-loop-joints と同じ窓）。8時ちょうどからは書かない。
+ * 2026-12-27 統括役: 昼に書かないかは本番に試し書きせず、この純関数に時刻を渡す試験で見る（07:46 は窓の中＝試しの書きが本番に1行入った）
+ */
+export const nightOk = (ms: number): boolean => { const h = new Date(ms + 9 * 3_600_000).getUTCHours(); return h >= 22 || h < 8; };
+/** JST の日付（quality_daily の day） */
+export const jstDay = (ms: number): string => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+
 /** quality_daily の名前（毎晩1日1行の上書き・#598・統括役 12/27 7時台「名前の案 env_default:mismatch」） */
 export const ENV_DEFAULT_MISMATCH_METRIC = "env_default:mismatch";
 export type EnvDefaultCounts = {

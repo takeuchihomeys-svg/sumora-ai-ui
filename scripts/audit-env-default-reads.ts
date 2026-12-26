@@ -12,14 +12,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, envDefaultRow, ENV_DEFAULT_MISMATCH_METRIC, type EnvRead, type Polarity } from "./lib/env-default-reads";
+import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, envDefaultRow, ENV_DEFAULT_MISMATCH_METRIC, nightOk, jstDay, type EnvRead, type Polarity } from "./lib/env-default-reads";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const ROOT = arg("root", "app/lib");
 const WRITE = process.argv.includes("--write");
-const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
-const nightOk = (ms: number) => { const h = new Date(ms + 9 * 3_600_000).getUTCHours(); return h >= 22 || h < 8; };
 const dbOf = () => {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
