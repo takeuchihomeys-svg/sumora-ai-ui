@@ -435,6 +435,15 @@ export async function weakLinkFacts(sb: SupabaseClient, nowMs: number): Promise<
   return { active: bundles.reduce((s, b) => s + b.active.length, 0), areas: bundles.length, gaps: weakBundleGaps(bundles, (open ?? []) as Array<{ title: string; updated_at: string | null }>, nowMs) };
 }
 
+/** 2026-12-26 統括役（#1881 ②④・KB 931ffc7f）: 夜の決めの数えが書いた「台帳の行の無い決め」の数（quality_daily core:decision_floating の一番新しい日の1行） */
+export async function decisionFloatingFacts(sb: SupabaseClient): Promise<NonNullable<FlowFacts["decisionFloating"]> | null> {
+  const { data, error } = await sb.from("quality_daily").select("day,value,n").eq("metric", "core:decision_floating").order("day", { ascending: false }).range(0, 0);
+  if (error) return null;
+  const r = (data ?? [])[0] as { day: string; value: number | string | null; n: number | null } | undefined;
+  if (!r || r.value == null) return null;
+  return { value: Number(r.value), n: r.n ?? null, day: String(r.day).slice(0, 10) };
+}
+
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
 export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise<ThreadLast[] | null> {
   const rows: Array<{ task: string; status: string; created_at: string; actor: string | null }> = [];
@@ -1016,6 +1025,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const pillarLedger = await pillarLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837・#1838）
   const weakLink = await weakLinkFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③）
   const pillarRank = await rankFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ④・#1881 ①）: 台帳と設計知見の P0/P1（id・段・題）の読み
+  const decisionFloating = await decisionFloatingFacts(sb).catch(() => null); // 2026-12-26 統括役（#1881 ②④）: quality_daily の1行
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1052,6 +1062,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedWaiting: pillarLedger?.closedWaiting ?? null,
     weakLink,
     pillarRank,
+    decisionFloating,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,

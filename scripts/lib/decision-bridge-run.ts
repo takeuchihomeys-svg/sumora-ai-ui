@@ -1,0 +1,68 @@
+// scripts/lib/decision-bridge-run.ts — 夜の「決めが本番に入ったか」の数えの、台帳の行の無い決めを柱3 の束にする（台帳 #1881 ②・KB 931ffc7f）
+//   決まりは scripts/lib/decision-bridge.ts（純関数・試験あり）。ここは書くだけ（数えは呼ぶ側の checkDecisionsReflected の結果をもらう＝読み直さない）。
+//   呼ぶ所: scripts/self-improve.ts の夜の回（JST 22〜9時・--write の時だけ・決めの数えの直後）。LLM なし・埋め込みなし。
+//   書く物: 分けごとに1行の束（同じ頭の開いた行があれば題と next_step を今の数に・無ければ柱3 の子に作る）。
+//   宙に浮いた決めが 0 になった分けの束は、本番の数（measured_after=0・measured_n=その分けの決めの数）を付けて閉じる（済みの線 f06c2a00 の「本番の数」）。
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundleTitle, decisionBundles, floatingTotal, type BridgeInput, type BridgeKind } from "./decision-bridge";
+
+type Item = { d: { kbId?: string | null; title: string; createdAt?: string | null }; v: { ledger: number[]; offHint?: boolean }; days?: number | null };
+export type BridgeSource = { notBuilt: ReadonlyArray<Item>; offByAge: ReadonlyArray<Item>; partial: ReadonlyArray<Item> };
+export type DecisionBridgeRun = { floating: number; byKind: Record<BridgeKind, number>; created: number[]; updated: number[]; closed: number[]; error?: string; dry?: boolean };
+
+const KB_931 = "931ffc7f-6f1f-43a3-9b60-b41848b4a28d";
+const jst = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+
+export function bridgeInputsOf(dr: BridgeSource, nowMs: number): Record<BridgeKind, BridgeInput[]> {
+  const days = (x: Item) => x.days ?? (x.d.createdAt ? Math.max(0, Math.floor((nowMs - Date.parse(x.d.createdAt)) / 86_400_000)) : null);
+  const m = (x: Item): BridgeInput => ({ kbId: x.d.kbId ?? null, title: x.d.title, days: days(x), ledger: x.v.ledger ?? [], offHint: x.v.offHint });
+  return { not_built: dr.notBuilt.map(m), built_off: dr.offByAge.map(m), partial: dr.partial.map(m) };
+}
+
+export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, opts: { dry?: boolean } = {}): Promise<DecisionBridgeRun> {
+  const bundles = decisionBundles(bridgeInputsOf(dr, Date.now()));
+  const byKind = Object.fromEntries(BRIDGE_KINDS.map((k) => [k, bundles.find((b) => b.kind === k)?.floating.length ?? 0])) as Record<BridgeKind, number>;
+  const run: DecisionBridgeRun = { floating: floatingTotal(bundles), byKind, created: [], updated: [], closed: [], ...(opts.dry ? { dry: true } : {}) };
+  const { data: open, error: oe } = await sb.from("work_items").select("id,title,parent_id").like("title", `${DECISION_BRIDGE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 49);
+  if (oe) return { ...run, error: `台帳を読めなかった（${oe.message}）` };
+  if (opts.dry) return run;
+  const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null }>;
+  const stamp = jst();
+  const nowIso = new Date().toISOString();
+  for (const b of bundles) {
+    const hit = openRows.find((r) => r.title.startsWith(decisionBundleHead(b.kind)));
+    if (!b.floating.length) {
+      if (!hit) continue;
+      // 0 になった＝本番の数で閉じる（夜の数えの数をそのまま付ける）
+      const { error: ce } = await sb.from("work_items").update({
+        stage: "done", done_at: nowIso, measured_at: nowIso, measured_after: 0, measured_n: b.all, title: decisionBundleTitle(b), updated_at: nowIso,
+        next_step: `${decisionBundleNext(b, stamp)}\n[${stamp} 夜の数え・#1881 ②] 台帳の行の無い決めが 0本になったので閉じた（本番の数: 夜の数えの ${b.all}本のうち行の無い物 0）`,
+      } as never).eq("id", hit.id).not("stage", "in", "(on,done,dropped)");
+      if (!ce) run.closed.push(hit.id);
+      continue;
+    }
+    const patch = { title: decisionBundleTitle(b), next_step: decisionBundleNext(b, stamp), updated_at: nowIso };
+    if (hit) {
+      const { error: ue } = await sb.from("work_items").update({ ...patch, ...(hit.parent_id == null ? { parent_id: DECISION_BRIDGE_PILLAR } : {}) } as never).eq("id", hit.id);
+      if (!ue) run.updated.push(hit.id);
+      continue;
+    }
+    const { data: last } = await sb.from("work_items").select("pillar_order").eq("parent_id", DECISION_BRIDGE_PILLAR).not("pillar_order", "is", null).order("pillar_order", { ascending: false }).range(0, 0);
+    const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);
+    const { data: owner } = await sb.from("work_items").select("owner").eq("id", DECISION_BRIDGE_PILLAR).range(0, 0);
+    // kb_ids は 931ffc7f だけ（宙に浮いた決めの id を入れると次の晩に「行がある」に数えて自分で数を消す）
+    const { data: ins, error: ie } = await sb.from("work_items").insert({
+      ...patch, origin: "found_gap", stage: "todo", area: "土台", owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
+      parent_id: DECISION_BRIDGE_PILLAR, pillar_order: order, kb_ids: [KB_931],
+    } as never).select("id").single();
+    if (ie || !ins) { run.error = `束の行を作れなかった（${b.kind}: ${ie?.message ?? "?"}）`; continue; }
+    run.created.push((ins as { id: number }).id);
+  }
+  return run;
+}
+
+export function decisionBridgeLine(r: DecisionBridgeRun): string {
+  if (r.error && !r.created.length && !r.updated.length && !r.closed.length) return `- 決めの台帳への橋（#1881 ②）: 動かなかった（${r.error}）`;
+  const by = BRIDGE_KINDS.map((k) => `${k === "not_built" ? "作っていない" : k === "built_off" ? "作ったまま off" : "一部だけ"} ${r.byKind[k]}`).join("・");
+  return `- 決めの台帳への橋（#1881 ②）: 台帳の行の無い決め ${r.floating}本（${by}）を柱3 の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}・0 で閉じた ${r.closed.length}）${r.dry ? "（試し・書いていない）" : ""}${r.error ? `｜${r.error}` : ""}`;
+}

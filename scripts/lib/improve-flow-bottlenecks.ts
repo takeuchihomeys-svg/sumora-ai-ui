@@ -97,6 +97,8 @@ export type FlowFacts = {
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
   pillarRank?: { candidates: Array<{ id: number; pillar: number; score: number; title: string; decision: boolean }>; unsorted: number; decisionBehind: number } | null;
+  /** 夜の決めの数えの、台帳の行の無い決めの数（quality_daily core:decision_floating の一番新しい日・#1881 ②④）。読めなければ null */
+  decisionFloating?: { value: number; n: number | null; day: string } | null;
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
@@ -1077,6 +1079,27 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…重要なのは重要にする土台」・KB 931ffc7f・#1881 ②④）:
+    //   実物: 竹内さんの決め 980本のうち 758本に台帳の行も札「決まりだけ」も無かった（決め→行の点検 decision_ledger_row は直近3日だけ）。夜の決めの数え
+    //   （check-decisions-reflected・1,850本）は記録だけで台帳を書かず、作ったまま off 248本・作っていない 17本は誰の列にも入らなかった。
+    //   夜の回が台帳の行の無い決めを柱3 の束にし（scripts/lib/decision-bridge-run.ts）、数を core:decision_floating に書く。ここはその数を全期間で見る（窓なし）
+    id: "decision_floating",
+    label: "竹内さんの決めのうち、本番に入っていない（作っていない・作ったまま off・一部だけ）のに台帳の行が1本も無い決め（宙に浮いた決め）が 0",
+    must: "夜の決めの数え（全期間）で、作っていない・作ったまま off・一部だけの決めにはどれも台帳の行がある（作る物の無い決まりは札「決まりだけ」・上書き済みは退役）。数は2日以内に書かれている",
+    owner: "統括役（#1881）・柱3 の持ち主",
+    next: "柱3 の束「決めが本番に入っていない: …」の next_step の古い順に1本ずつ: 作る物がある→柱の子に行を作り kb_ids に決めの id／作る物の無い決まり→設計知見の札「決まりだけ」／上書き済み→ scripts/kb-retire.ts",
+    kb: ["931ffc7f", "5b0ed51c", "9e0ef8e5"],
+    ledgerItem: 1881,
+    judge: (f) => {
+      const d = f.decisionFloating;
+      if (!d) return { state: "unknown", why: "夜の決めの数えの数（core:decision_floating）がまだ無い・読めない" };
+      const age = (f.nowMs - Date.parse(`${d.day}T00:00:00+09:00`)) / 86_400_000;
+      if (age > 2) return { state: "bad", why: `夜の決めの数えが ${d.day} から止まっている（宙に浮いた決め ${d.value}本のまま）` };
+      if (d.value <= 0) return { state: "ok", why: `本番に入っていない決めにはどれも台帳の行がある（決め ${d.n ?? "?"}本・${d.day}）` };
+      return { state: "bad", why: `台帳の行の無い決め ${d.value}本（決め ${d.n ?? "?"}本のうち・${d.day}）＝段が高くても誰の列にも無い` };
+    },
+  },
+  {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」・17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…
     //   重要なのは重要にする土台整えているのか」・KB 4b0a6d3c ④・931ffc7f・#1837 ④・#1881 ①）:
     //   実物: 竹内さんの決めにつながる開いた行 295本のうち 249本が柱の後ろ・一致に一番効く読みの外れ（#1744）が柱5 の列の5番目だった
@@ -1663,7 +1686,7 @@ export type MechanismPart = { no: string; label: string; rows: ReadonlyArray<str
 export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
-  { no: "③", label: "弱い所の表（brain_weaknesses）を台帳に結ぶ", rows: ["weakness_table_linked"], ledger: [1837], owner: "統括役" },
+  { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating"], ledger: [1837, 1881], owner: "統括役" },
   { no: "④", label: "第2の竹内で柱の次を並べる（当たりも数える）", rows: ["pillar_next_ranked", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
   { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）", rows: ["exam_from_all_records"], ledger: [1835], owner: "作業員W2" },
   { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },

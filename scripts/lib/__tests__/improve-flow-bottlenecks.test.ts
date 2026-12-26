@@ -72,6 +72,7 @@ const green: FlowFacts = {
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
+  decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
   metrics: { days: Array.from({ length: 15 }, (_, i) => ({ day: `2026-12-${String(22 - i).padStart(2, "0")}`, rows: 1500 - i })), lastFamilies: ["core", "watch"], baseFamilies: ["core", "watch"] },

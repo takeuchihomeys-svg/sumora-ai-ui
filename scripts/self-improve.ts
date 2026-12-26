@@ -641,6 +641,14 @@ async function main() {
           // 12/11 作業員D（統括役の頼み a・b）: 止めたまま3日超（★＝決めの向きが off かも を除く）・一部だけ（pct）
           { metric: "core:decision_off_days_gt3", value: dr.offDaysGt3, n: dr.byStatus.built_off }, { metric: "core:decision_partial", value: dr.byStatus.partial, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
+        // 2026-12-26 統括役（#1881 ②・KB 931ffc7f・竹内さん 12/26 17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…重要なのは重要にする土台」）:
+        //   記録だけをやめ、台帳の行の無い決め（作っていない・作ったまま off・一部だけ）を柱3 の束に（--write の時だけ書く）。数は core:decision_floating（流れの点検 decision_floating が毎朝見る）
+        try {
+          const db = await import("./lib/decision-bridge-run");
+          const br = await db.syncDecisionBundles(sb as never, dr, { dry: !process.argv.includes("--write") });
+          lines.push(db.decisionBridgeLine(br));
+          coreRows.push({ metric: "core:decision_floating", value: br.floating, n: dr.n });
+        } catch (e) { lines.push(`- 決めの台帳への橋（#1881 ②）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
         // 2026-12-24 作業員W1（台帳 #1636 ③・統括役の頼み・C 確かめ）: 決めの木の親6本ごとに 本番に入った／作ったまま off／作っていない（上の分けを根で数える）。
         //   読むのは木の線（id・親・段・現行の4列・約4回）だけ。quality_daily core:decision_tree:<A〜F|outside>＝入っていない数（作ったまま off＋作っていない＋作りかけ）・n＝決めの数
         try {
