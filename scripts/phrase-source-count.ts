@@ -6,7 +6,21 @@
 //   句の出所の決め方は scripts/lib/phrase-source.ts（純関数・試験 scripts/lib/__tests__/phrase-source.test.ts）。
 //   ここは読むだけ: ai_reply_examples（返信の欄の番・AIX を除く・直さずに送った番も分母に入れる）と messages.staff_writer（±15分の一番近い送り手）。
 //   手がかり（hints）はセルの手本の文（reply-context PAIR_MATRIX の example・今のコードの版＝その番の時の文と違うことがある）だけ。
-//   書き手に見せた手本 id・ナレッジ id は控えに無い＝数えられない（控えに載せるのが先・台帳の子へ）。
+//   書き手に見せた手本 id・ナレッジ id は控えに無い（控えに載せるのが先・台帳の子 #1836）。ナレッジは knowledge_apply_log の束で近似して数える（下の 12/26 の段）。
+// 2026-12-26 作業員W1（統括役の頼み「何卒を ①今の決め（b579ad45 の線）②NANISOTSU_BY_END_ROLE を on にした時の決め の2通りで出し、竹内さんの実際の文と比べる」）:
+//   同じ番で何卒の比べも数える（scripts/lib/nanisotsu-compare.ts・試験 scripts/lib/__tests__/nanisotsu-compare.test.ts・quality_daily の phrase_nanisotsu:*）。
+//   初回か（出口が触らない番）は送信の記録から決める: その番の1分より前にこちらの送信が無く、読む期間より前にも無い番。
+// 2026-12-26 作業員W1（統括役の頼み「同じ型（同じ番の指示どうしが逆を言う）を、何卒以外の句（開口語・締め・絵文字）でも全部の番で数える」）:
+//   同じ番で、書き手に渡した指示どうし（⏰ 挨拶・🔚 締め・🙏 何卒の注記・🤝 了承の注記・🔁 セルの型）と、指示と出口が、同じ句で逆を言う番を数える
+//   （scripts/lib/instruction-conflict.ts・試験 scripts/lib/__tests__/instruction-conflict.test.ts・quality_daily の phrase_conflict:*）。
+//   注記とセルの型は今のコードの文をその番の場面に当てる（コードの既定: TAKEUCHI_FORM_R13 on・NANISOTSU_BY_END_ROLE off）。
+//   🔚 が支える一言の行に替わる番（turnNeedsSupport）は 🔚 の言い分にしない。PAIR_BRAIN_FIRST_WIDE（12/26 10:15 から pct:50）の後の番は
+//   型を見せたか分からない＝型の言い分にせず数だけ出す。CLOSER_COMMIT_RULE_FIRST_ONLY は env だけで読めない＝外れたかもしれない全力は言い分にしない。
+// 2026-12-26 作業員W1（#1833 ①「どのナレッジ id」・竹内さん「昔の入ってるルールとか…変に入ってしまってる」）:
+//   書き手の出所を、その番の生成に入ったナレッジで分ける（scripts/lib/knowledge-phrase.ts・試験 scripts/lib/__tests__/knowledge-phrase.test.ts・
+//   quality_daily の phrase_knowledge:*）。ナレッジ id は控えに無いが、generate-reply が生成ごとに knowledge_apply_log へ同じ時刻で入れる束
+//   （7/07 から全部ある）を、1つ前の返信の控えの行より後・その番の控えの時刻まで（最大24時間＝本番のナレッジの評価と同じ窓）の一番新しい束として時刻で結ぶ（近似・束の無い番と遅れは数で出す）。
+//   ナレッジの本文は読むだけ（出力は id の頭8字・分類・数だけ）。手本 id は控えにも記録にも無い＝数えられない（台帳 #1836）。
 //
 // 使い方:
 //   npx tsx --env-file=.env.local scripts/phrase-source-count.ts [--from=2026-07-11] [--days=N] [--all-staff] [--sample=N] [--write]
@@ -20,10 +34,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
-import { PAIR_MATRIX } from "../app/lib/reply-context";
+import { PAIR_MATRIX, normalizeCustomerText } from "../app/lib/reply-context";
+import { isAckOnlyAgree, nanisotsuNote } from "../app/lib/takeuchi-reply-form-r13";
+import { resolveReplyScene } from "../app/lib/reply-scene";
+import { turnNeedsSupport, type TurnContract } from "../app/lib/turn-contract";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
+import { aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
+import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
+import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
+
+/** PAIR_BRAIN_FIRST_WIDE を pct:50 にした時刻（rollout_overrides 12/26 10:15 JST）。この後の番は型を見せたか会話ごとに分かれる */
+const PAIR_BRAIN_FIRST_WIDE_FROM_MS = Date.parse("2026-12-26T01:15:00.000Z");
 
 const args = process.argv.slice(2);
 const arg = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -40,6 +63,8 @@ const REPLY_SOURCES = ["line_reply", "rag_excluded", "pii_excluded"];
 type Row = {
   id: string; conversation_id: string | null; created_at: string; ai_draft: string | null; sent_reply: string | null; aix_action: string | null;
   g: PhraseTurnIn["greeting"]; c: PhraseTurnIn["closer"]; pp: Record<string, unknown> | null; cell: string | null;
+  /** 食い違いの型の数えに使う（読むだけ・本文は書かない）: お客様の文・送った件数・お客様の返しの種類・ブレインの番の取り決め */
+  cm: string | null; psc: unknown; tpc: string | null; tc: unknown;
 };
 
 const jstHour = (ms: number) => new Date(ms + 9 * 3_600_000).getUTCHours();
@@ -84,19 +109,19 @@ async function main(): Promise<void> {
   const rows: Row[] = [];
   for (let off = 0; ; off += 200) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, conversation_id, created_at, ai_draft, sent_reply, aix_action, g:reply_context_snapshot->greeting, c:reply_context_snapshot->closer, pp:reply_context_snapshot->postprocess, cell:reply_context_snapshot->turnPair->>ruleId")
+      .select("id, conversation_id, created_at, ai_draft, sent_reply, aix_action, g:reply_context_snapshot->greeting, c:reply_context_snapshot->closer, pp:reply_context_snapshot->postprocess, cell:reply_context_snapshot->turnPair->>ruleId, cm:customer_message, psc:reply_context_snapshot->ledger->facts->propertiesSentCount, tpc:reply_context_snapshot->turnPair->>customer, tc:reply_context_snapshot->turnContract")
       .gte("created_at", from).lt("created_at", to).in("entry_source", REPLY_SOURCES).not("ai_draft", "is", null).not("sent_reply", "is", null)
-      .order("created_at", { ascending: true }).range(off, off + 199);
+      .order("created_at", { ascending: true }).order("id", { ascending: true }).range(off, off + 199); // 同じ時刻の行が頁の境で重なる／抜けないよう id でも並べる
     if (error) { console.error("読めない:", error.message); process.exit(1); }
     rows.push(...((data ?? []) as Row[]));
     if (!data || data.length < 200) break;
   }
   const turns = rows.filter((r) => r.conversation_id && !isTestConversation(r.conversation_id) && !(r.aix_action ?? "").trim() && String(r.ai_draft).trim() && String(r.sent_reply).trim());
 
-  // 送り手（±15分の一番近いスタッフの送信の staff_writer）
+  // 送り手（±15分の一番近いスタッフの送信の staff_writer）と、初回か（何卒の比べ・出口が触らない番）を決めるこちらの送信の時刻
   const writerOf = new Map<string, Array<{ at: number; w: string }>>();
-  if (!ALL_STAFF) {
-    const convs = [...new Set(turns.map((r) => r.conversation_id as string))];
+  const convs = [...new Set(turns.map((r) => r.conversation_id as string))];
+  {
     const toPad = new Date(now + 3_600_000).toISOString();
     for (let i = 0; i < convs.length; i += 40) {
       const chunk = convs.slice(i, i + 40);
@@ -108,6 +133,23 @@ async function main(): Promise<void> {
       }
     }
   }
+  // 読む期間より前にこちらの送信がある会話（会話ごとに1行だけ読む・8本ずつ）＝その会話の番は初回でない
+  const staffBefore = new Set<string>();
+  for (let i = 0; i < convs.length; i += 8) {
+    const chunk = convs.slice(i, i + 8);
+    const res = await Promise.all(chunk.map((cid) => sb.from("messages").select("conversation_id").eq("conversation_id", cid).neq("sender", "customer").lt("created_at", from).limit(1)));
+    for (let j = 0; j < res.length; j++) {
+      const x = res[j];
+      if (x.error) { console.error("前の送信が読めない:", x.error.message); process.exit(1); }
+      if ((x.data ?? []).length) staffBefore.add(chunk[j]);
+    }
+  }
+  /** 初回＝その番の1分より前にこちらの送信が無い（番の送信は控えの約3〜7秒前・分けて送る吹き出しも1分に入る）・読む期間より前にも無い */
+  const firstContactOf = (conv: string, at: string): boolean => {
+    if (staffBefore.has(conv)) return false;
+    const t0 = Date.parse(at) - 60_000;
+    return !(writerOf.get(conv) ?? []).some((x) => x.at < t0);
+  };
   const nearest = (conv: string, at: string) => {
     const t0 = Date.parse(at); let best: { d: number; w: string } | null = null;
     for (const x of writerOf.get(conv) ?? []) { const d = Math.abs(x.at - t0); if (d <= 15 * 60_000 && (!best || d < best.d)) best = { d, w: x.w }; }
@@ -130,6 +172,86 @@ async function main(): Promise<void> {
   if (aggBad.length) { console.error("束ねの数が揃わない（書かない）:", aggBad.join(", ")); process.exit(1); }
   const leak = [...problems.keys()].filter((p) => p.startsWith("not_ascii_or_long:"));
   if (leak.length) { console.error("報告に ASCII 以外の文字（本文の欠片の恐れ・書かない）:", leak.slice(0, 5).join(", ")); process.exit(1); }
+  // 何卒の比べ（今の締めの決め／NANISOTSU_BY_END_ROLE の出口を今の下書きに当てた結果 × 竹内さんの文）
+  const nani = aggregateNani(picked.map((r) => naniCompareOf({
+    draft: r.ai_draft, sent: r.sent_reply, closerNanisotsu: r.c?.nanisotsu, closerReason: r.c?.reason, closerKind: r.c?.kind,
+    isFirstContact: firstContactOf(r.conversation_id as string, r.created_at), cell: r.cell,
+  })));
+  const naniBad = selfCheckNani(nani);
+  if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
+  // 食い違いの型（同じ番の指示どうし・指示と出口が同じ句で逆を言う）。注記・型は今のコードの文をその番の場面に当てる（呼ぶ所は generate-reply と同じ関数）
+  let exampleMaybeHidden = 0, supportCloser = 0;
+  const conf = aggregateConflicts(picked.map((r) => {
+    const first = firstContactOf(r.conversation_id as string, r.created_at);
+    const customerText = String(r.cm ?? "");
+    const ackOnly = isAckOnlyAgree(customerText);
+    const support = turnNeedsSupport(r.tc && typeof r.tc === "object" ? (r.tc as TurnContract) : null);
+    if (support) supportCloser++;
+    const closer = support ? null : r.c; // 🔚 は支える一言の行に替わる（締めの決めの言い分は書き手に届いていない）
+    const note = nanisotsuNote({ scene: resolveReplyScene({ customerText }).scene, isFirstContact: first, ackOnly }, {}); // コードの既定（R13 on・END_ROLE off）
+    const rule = r.cell ? (PAIR_MATRIX.find((x) => x.id === r.cell) ?? null) : null;
+    const hidden = !!rule && Date.parse(r.created_at) >= PAIR_BRAIN_FIRST_WIDE_FROM_MS;
+    if (hidden) exampleMaybeHidden++;
+    const example = hidden ? null : shownCellExample(rule, { propertiesSentCount: r.psc, customerNorm: normalizeCustomerText(customerText) });
+    return instructionConflictOf({
+      draft: r.ai_draft, sent: r.sent_reply, isFirstContact: first,
+      noteLean: nanisotsuNoteLean(note, closer?.kind ?? null), ackNote: ackOnly,
+      greeting: r.g ?? null, closer: closer ?? null, example,
+      exampleCommitMaybeStripped: r.tpc === "condition_change" && !first,
+      exitEdits: r.pp && typeof r.pp === "object" ? (r.pp as { exitEdits?: unknown }).exitEdits : undefined,
+    });
+  }));
+  const confBad = selfCheckConflicts(conf);
+  if (confBad.length) { console.error("食い違いの型の数が揃わない（書かない）:", confBad.slice(0, 8).join(", ")); process.exit(1); }
+
+  // ナレッジ（その番の生成に入った束・knowledge_apply_log source=generate_reply）: 1つ前の返信の控えの行より後・その番の控えの時刻まで（最大24時間）の一番新しい束。
+  // 番ごとに1回・新しい順に BATCH_READ_LIMIT 行まで（束は 13〜29行・読めた行が全部1つの束なら切れたかもしれない＝数える）。本文は読むだけ（出さない・書かない）
+  const BATCH_READ_LIMIT = 200;
+  const rowTimes = new Map<string, number[]>();
+  for (const r of turns) { const a = rowTimes.get(r.conversation_id as string) ?? []; a.push(Date.parse(r.created_at)); rowTimes.set(r.conversation_id as string, a); }
+  const prevRowAt = (conv: string, at: number): number | null => {
+    let best: number | null = null;
+    for (const x of rowTimes.get(conv) ?? []) if (x < at - 1000 && (best === null || x > best)) best = x;
+    return best;
+  };
+  const readBatch = async (r: Row): Promise<PickedBatch | null> => {
+    const at = Date.parse(r.created_at);
+    const w = batchWindowOf(prevRowAt(r.conversation_id as string, at), at);
+    if (!w) return null;
+    const { data, error } = await sb.from("knowledge_apply_log").select("knowledge_id, applied_at")
+      .eq("conversation_id", r.conversation_id as string).eq("source", "generate_reply")
+      .gt("applied_at", new Date(w.lo).toISOString()).lte("applied_at", new Date(w.hi).toISOString())
+      .order("applied_at", { ascending: false }).limit(BATCH_READ_LIMIT);
+    if (error) throw new Error(`ナレッジの束が読めない: ${error.message}`);
+    return latestBatchOf((data ?? []) as Array<{ knowledge_id: string; applied_at: string }>, { lo: w.lo, hi: w.hi, limit: BATCH_READ_LIMIT });
+  };
+  const batches: Array<PickedBatch | null> = [];
+  for (let i = 0; i < picked.length; i += 8) {
+    const part = await Promise.all(picked.slice(i, i + 8).map((r, j) => (reports[i + j].ok ? readBatch(r) : Promise.resolve(null))));
+    batches.push(...part);
+  }
+  const kIds = [...new Set(batches.flatMap((b) => b?.ids ?? []))];
+  const kBody = new Map<string, { category: string | null; content: string | null }>();
+  for (let i = 0; i < kIds.length; i += 100) {
+    const chunk = kIds.slice(i, i + 100);
+    const { data, error } = await sb.from("ai_reply_knowledge").select("id, category, content").in("id", chunk);
+    if (error) { console.error("ナレッジの本文が読めない:", error.message); process.exit(1); }
+    for (const k of (data ?? []) as Array<{ id: string; category: string | null; content: string | null }>) kBody.set(String(k.id).toLowerCase(), { category: k.category, content: k.content });
+  }
+  const kTurns: KnowledgeTurnIn[] = picked.map((_, j) => {
+    const b = batches[j];
+    return { report: reports[j], applied: b && b.ids.length ? b.ids.map((id) => ({ id, category: kBody.get(id)?.category ?? null, content: kBody.get(id)?.content ?? null })) : null };
+  });
+  const kAgg = aggregateKnowledge(kTurns);
+  const kBad = selfCheckKnowledge(kAgg);
+  if (kBad.length) { console.error("ナレッジの数が揃わない（書かない）:", kBad.slice(0, 8).join(", ")); process.exit(1); }
+  const lags = picked.flatMap((r, j) => { const b = batches[j]; return b && b.ids.length && b.at !== null ? [(Date.parse(r.created_at) - b.at) / 60_000] : []; }).sort((x, y) => x - y);
+  const q = (p: number) => (lags.length ? +lags[Math.min(lags.length - 1, Math.floor(p * lags.length))].toFixed(1) : 0);
+  const kExtra = {
+    lagMedianMin: q(0.5), lagP90Min: q(0.9), lagOver6h: lags.filter((x) => x > 360).length,
+    maybeCut: batches.filter((b) => b?.maybeCut).length, badLogRows: batches.reduce((t, b) => t + (b?.bad ?? 0), 0),
+    multiStamp: batches.filter((b) => (b?.stamps ?? 0) > 1).length, idsWithoutBody: kIds.filter((id) => !kBody.has(id)).length,
+  };
 
   // 画面に出す（鍵と数だけ）
   const top = (o: Record<string, number>, n: number) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -144,17 +266,49 @@ async function main(): Promise<void> {
   console.log("\n開口語（決め|AI|竹内さん・上位 15）:"); for (const [k, v] of top(agg.opener, 15)) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log("\n中身の文（上位 15）:"); for (const [k, v] of top(agg.sentences, 15)) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log("\n手がかり（上位 10）:"); for (const [k, v] of top(agg.hints, 10)) console.log(`  ${String(v).padStart(4)}  ${k}`);
+  console.log(`\n${naniSummaryLine(nani)}（決めのある番 ${nani.decided}・初回 ${nani.first}・お手数 ${nani.task}・決めの無い番も入れた全部 ${nani.all.n}: 今の下書き ${nani.all.draftFit}・on ${nani.all.onFit}・悪くなる ${nani.all.worse}）`);
+  console.log("何卒の比べ（終わり方の道ごと: 番・竹内さんが付けた・今の決めが当たり・今の下書き・on・良くなる・悪くなる）:");
+  for (const [k, f] of Object.entries(nani.roles).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${k.padEnd(16)} ${String(f.n).padStart(4)}  付けた ${String(f.tk).padStart(4)}  今 ${String(f.nowFit).padStart(4)}  下書き ${String(f.draftFit).padStart(4)}  on ${String(f.onFit).padStart(4)}  +${f.better} -${f.worse}`);
+  console.log("何卒の比べ（締めの決めの理由ごと・番 5 以上: 番・決めが付けると言った・今の決めが当たり・on）:");
+  for (const [k, f] of Object.entries(nani.reasons).filter(([, x]) => x.n >= 5).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${String(f.n).padStart(4)}  付ける ${String(f.nowTrue).padStart(4)}  今 ${String(f.nowFit).padStart(4)}  on ${String(f.onFit).padStart(4)}  ${k}`);
+  console.log("今の決めが竹内さんと食い違う型（初回か.締めの決めの理由.セル・外れの多い順 5つ: 外れ/番・決めが付けると言った・竹内さんが付けた・今の下書き・on）:");
+  for (const m of naniDecisionMisses(nani, 5)) console.log(`  ${String(m.miss).padStart(4)}/${String(m.n).padEnd(4)} 付ける ${String(m.nowTrue).padStart(3)}  付けた ${String(m.tk).padStart(3)}  下書き ${String(m.draftFit).padStart(3)}  on ${String(m.onFit).padStart(3)}  ${m.key}`);
+  if (Object.keys(nani.problems).length) console.log(`何卒の比べの入力の点検: ${JSON.stringify(nani.problems)}`);
+  console.log(`\n${conflictSummaryLine(conf)}`);
+  console.log(`  （どれかの句: 指示どうし ${conf.anyInst}・指示と出口 ${conf.anyExit}／🔚 が支える一言に替わった番 ${supportCloser}・型を見せたか分からない番 ${exampleMaybeHidden}${Object.keys(conf.unknown).length ? `・言い分にしなかった ${JSON.stringify(conf.unknown)}` : ""}）`);
+  const sideLine = (k: { tkA: number; tkB: number; tkNone: number; draftA: number; draftB: number; draftNone: number }) => `竹内さん 左 ${k.tkA}・右 ${k.tkB}${k.tkNone ? `・どちらでも無い ${k.tkNone}` : ""}／下書き 左 ${k.draftA}・右 ${k.draftB}${k.draftNone ? `・どちらでも無い ${k.draftNone}` : ""}`;
+  console.log("食い違いの型（指示どうし・多い順 8つ・鍵は 句.左の出所_値~右の出所_値）:");
+  for (const k of topConflictKeys(conf, "inst")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
+  console.log("食い違いの型（指示と出口・多い順 8つ）:");
+  for (const k of topConflictKeys(conf, "exit")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
+  if (Object.keys(conf.problems).length) console.log(`食い違いの型の入力の点検: ${JSON.stringify(conf.problems)}`);
+  console.log(`\n${knowledgeSummaryLine(kAgg)}（遅れ 中央 ${kExtra.lagMedianMin}分・9割 ${kExtra.lagP90Min}分・6時間より前 ${kExtra.lagOver6h}／束が切れたかも ${kExtra.maybeCut}・時刻が2つの束 ${kExtra.multiStamp}・本文の無い id ${kExtra.idsWithoutBody}${Object.keys(kAgg.problems).length ? `・入力の点検 ${JSON.stringify(kAgg.problems)}` : ""}）`);
+  console.log("句ごと（その句を書いたナレッジが入った番／入っていない番・入った番の AI だけの多い順・id は頭8字）:");
+  for (const p of [...K_PHRASE_IDS].sort((x, y) => kAgg.phrases[y].mention.aiOnly - kAgg.phrases[x].mention.aiOnly)) {
+    const s = kAgg.phrases[p];
+    if (!s.mention.n && !s.noMention.aiOnly && !s.noMention.tkOnly) continue;
+    console.log(`  ${knowledgePhraseLine(kAgg, p)}`);
+  }
   if (problems.size) console.log(`\n入力と報告の点検: ${JSON.stringify(Object.fromEntries(problems))}`);
   for (const s of samples) console.log(`\n[例] ${s.id8} ${s.at} ${JSON.stringify({ trace: s.report.trace, lineage: s.report.lineage, edit: s.report.edit, opener: s.report.opener, diffs: s.report.diffs })}`);
 
   const scope = ALL_STAFF ? "all" : "takeuchi";
   mkdirSync(OUT_DIR, { recursive: true });
   const outF = join(OUT_DIR, `${day}-${scope}${DAYS > 0 ? `-d${DAYS}` : ""}.json`);
-  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg }, null, 1));
+  const knowledge = {
+    turns: kAgg.turns, withBatch: kAgg.withBatch, noBatch: kAgg.noBatch, appliedRows: kAgg.appliedRows, missingContent: kAgg.missingContent,
+    distinctItems: kAgg.distinctItems, mentionItems: kAgg.mentionItems, skipped: kAgg.skipped, problems: kAgg.problems, ...kExtra,
+    phrases: Object.fromEntries(K_PHRASE_IDS.map((p) => {
+      const s = kAgg.phrases[p];
+      return [p, { mention: s.mention, noMention: s.noMention, posTurns: s.posTurns, negTurns: s.negTurns, writerAiOnlyPos: s.writerAiOnlyPos, aiOnlyNeg: s.aiOnlyNeg, tkOnlyNeg: s.tkOnlyNeg, items: Object.keys(s.items).length, top: topKnowledgeItems(s, 10) }];
+    })),
+  };
+  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg, nanisotsu: nani, conflicts: { ...conf, supportCloser, exampleMaybeHidden }, knowledge }, null, 1));
   console.log(`\n書いた: ${outF}`);
 
   if (!WRITE) { console.log("（quality_daily には書かない: --write で・22〜8時だけ）"); return; }
-  const metricRows = phraseMetricRows(agg).map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
+  const confRows = conflictMetricRows(conf).map((m) => (m.metric === "phrase_conflict:turns" ? { ...m, detail: { ...m.detail, supportCloser, exampleMaybeHidden } } : m));
+  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows, ...knowledgeMetricRows(kAgg, kExtra)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
   for (let i = 0; i < metricRows.length; i += 200) {
     const { error } = await sb.from("quality_daily").upsert(metricRows.slice(i, i + 200), { onConflict: "day,metric,scope" });
     if (error) { console.error("書けない:", error.message); process.exit(1); }
