@@ -48,6 +48,7 @@ import { STATION_LEARN_STALE_HOURS, type StationLearnApplyFact } from "../../app
 import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLOCK_METER_STALE_DAYS, type BrainClockFacts } from "../../app/lib/brain-clocks"; // 2026-12-26 W2（#1834・KB 194847ce）: ブレインの道の時計の時間切れ
 import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
+import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -1813,6 +1814,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["70417c22", "9e0ef8e5"],
     ledgerItem: 1887,
     judge: (f) => problemFieldsVerdict(f.problemFields, f.nowMs),
+  },
+  {
+    // 2026-12-26 作業員W2（統括役 12/26 21時台「⑤の流れの点検の行 exam_from_all_records を作る…#1835 の全部の記録の物差しの行が新しいか、番の数が足りているかを見る形」・
+    //   「④⑦の行と同じく、最初の数が出る前は次の回待ち（？）」・KB 4b0a6d3c ⑤・2c377b1d）: 部品⑤の物差しの行（決まりと試験は scripts/lib/exam-all-records-flow.ts）。
+    //   読みは owner_window_ahead と同じ1回（ownerWindow.solve）。窓の見張り（窓が遠ければ数が足りなくても緑）と違い、ここは物差しが今そろっているか（窓に関わらない）。
+    //   ⑤の「問題も全部の記録から」（試験の問題の従業員の番が 0 か作り直し済み）はこの行では見ない（#450・be7569b1）。置き場所: 問題集の欄の行の後・研究の型の行（配列の最後）の前
+    id: "exam_from_all_records",
+    label: `試験の物差しが竹内さんの全部の記録から毎朝出ている（全部の記録の物差しの要約が新しく・文の一致と一手の一致の番がそれぞれ${EXAM_ALL_RECORDS_MIN_N}番以上）`,
+    must: `夜の回（full-record-solve・係の順番待ち）が毎晩回り、--collect --write → --summarize --write の要約（exam-cache/full-record-solve*/summary.json）が${SOLVE_FRESH_H}時間以内・最後の晩が${SOLVE_NIGHT_GAP_DAYS}日以内・文の番と一手の番が${EXAM_ALL_RECORDS_MIN_N}番以上。最初の数が出る前（12/27 の正午まで）は次の回待ち`,
+    owner: "作業員W2",
+    next: "要約が無い・古い・行が増えない: 係の exam_runs の full-record-solve の回の rc と、朝の --collect --write・--summarize --write の rc を見る（落ちていれば作業員W2 へ）。番が足りない: 1晩の上限（FULL_RECORD_SOLVE_CAP・既定 120）で次の晩に足す（その晩の試験の合計の内）",
+    kb: ["2c377b1d", "4b0a6d3c"],
+    ledgerItem: 1835,
+    judge: (f) => examFromAllRecordsVerdict(f.ownerWindow === undefined ? undefined : f.ownerWindow === null ? null : { today: f.ownerWindow.today, solve: f.ownerWindow.solve }, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
