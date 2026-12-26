@@ -12,13 +12,15 @@
 //   npx tsx --env-file=.env.local scripts/pillar-intake.ts --apply=<plan.json>   # 計画どおりに柱の子へ（その時も柱の外で開いている行だけ）
 //   --override=1744:1780,1743:1778  … 統括役が決めた柱（近さで決まらない大きな行）
 //   --auto [--dry]                  … 自動の入口（3時間ごとの check-improve-flow --ledger・朝の self-improve --write と同じ・scripts/lib/pillar-intake-run.ts）
+//   --closed-review [--write]       … 済みの線（12/26 16時）の前に根拠なしで閉じた行（7日）を持ち主ごとに出す・--write で見直しの行を #1838 の子に1行（同じ題の開いた行があれば作らない）
 //   --include-unsure                … 迷う行も一番の柱へ（next_step に「迷い: 二番の柱」を書く＝持ち主が合わなければ動かす。柱の外に残すと誰も取らない・12/26 竹内さん「まず仕組みを完全に」）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { embedTexts } from "../app/lib/design-knowledge-rag-server";
 import { cosine } from "../app/lib/design-knowledge-rag";
 import { fetchAllRows } from "./lib/fetch-all-rows";
-import { bundleKeys, countOf, pickPillarBalanced, rankRows, type Neighbor } from "./lib/pillar-intake";
+import { bundleKeys, closedBeforeLine, countOf, pickPillarBalanced, rankRows, DONE_LINE_SINCE, type Neighbor, type PillarLedgerRow } from "./lib/pillar-intake";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 type Row = { id: number; title: string; area: string | null; origin: string | null; stage: string; owner: string | null; switch_name: string | null; parent_id: number | null; pillar_order: number | null; created_at: string; next_step: string | null };
 type Plan = {
@@ -169,6 +171,33 @@ async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
   const sb = createClient(url, key, { auth: { persistSession: false } });
+  // 2026-12-26 統括役（#1838 ⑦・KB f06c2a00）: 線の前の閉じは赤に積まず、見直しの行で1本ずつ見る（7日の窓で消えるのを待って放置しない）
+  if (process.argv.includes("--closed-review")) {
+    const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "closed-review" });
+    if (error || !data) throw new Error(`台帳を読めなかった: ${error?.message}`);
+    const ids = closedBeforeLine(data, Date.now(), 7);
+    const byId = new Map(data.map((r) => [r.id, r]));
+    const groups = new Map<string, number[]>();
+    for (const id of ids) { const r = byId.get(id)!; const k = `${r.owner ?? "?"}・${r.stage}${r.origin === "owner_request" ? "・竹内さんの頼み" : ""}`; groups.set(k, [...(groups.get(k) ?? []), id]); }
+    const lines = [...groups].sort((a, b) => b[1].length - a[1].length).map(([k, xs]) => `${k} ${xs.length}本: ${xs.map((x) => `#${x}`).join("・")}`);
+    const req = ids.filter((id) => byId.get(id)!.origin === "owner_request").length;
+    console.log(`済みの線の前（${new Date(DONE_LINE_SINCE + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ")} JST より前・7日）に根拠なしで閉じた行 ${ids.length}本（竹内さんの頼み ${req}本）`);
+    for (const l of lines) console.log(`- ${l}`);
+    if (process.argv.includes("--write") && ids.length) {
+      const head = "済みの線の前の根拠なしの閉じの見直し";
+      const { data: open } = await sb.from("work_items").select("id").like("title", `${head}%`).not("stage", "in", "(on,done,dropped)").range(0, 0);
+      if (open?.length) { console.log(`開いた見直しの行 #${(open[0] as { id: number }).id} があるので作らない`); return; }
+      const { data: ins, error: ie } = await sb.from("work_items").insert({
+        title: `${head}（${ids.length}本・うち竹内さんの頼み ${req}本・#1838 の子）: 1本ずつ ①本番の数を付ける ②今夜・明日の数なら「数待ち: 何を（MM/DD に見る）」③続きが柱の行にあるなら「続き #N」を書いて dropped（理由つき）④竹内さんの頼みは数を付けてから竹内さんに見せる`,
+        origin: "found_gap", stage: "todo", owner: "統括役", area: "土台", parent_id: 1838,
+        next_step: `今: 持ち主ごとの中身（${jst()} の数え・scripts/pillar-intake.ts --closed-review）\n${lines.join("\n")}`.slice(0, 4000),
+        kb_ids: ["f06c2a00-ffbc-451f-8edf-1437b77b8f92"],
+      }).select("id").single();
+      if (ie || !ins) throw new Error(`見直しの行: ${ie?.message}`);
+      console.log(`見直しの行を作った: #${(ins as { id: number }).id}（#1838 の子）`);
+    }
+    return;
+  }
   // 2026-12-26 統括役（#1837 ①）: --auto は3時間ごとの自動の入口と同じ関数（--dry で書かない）
   if (process.argv.includes("--auto")) { const { intakeFloating } = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await intakeFloating(sb, { dry: process.argv.includes("--dry") }))); return; }
   const applyPath = arg("apply");

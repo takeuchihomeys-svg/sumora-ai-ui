@@ -131,15 +131,83 @@ export function hasProductionMeasure(r: Pick<PillarLedgerRow, "measured_at" | "m
   return /点検で緑に戻った/.test(s) || /(本番の数|本番で)[^\n]{0,60}\d/.test(s) || /(持つ|届く|使う|反映)[^\n]{0,30}\d/.test(s);
 }
 
-/** days 日以内に on／done にした行のうち、本番の数の無い物（柱の行は除く・閉じた時刻は done_at → progress_at → updated_at） */
-export function closedWithoutMeasure(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, days = 7): Array<{ id: number; title: string; owner: string | null; origin: string | null }> {
-  const since = nowMs - days * 86_400_000;
+/** 済みの線の始まり（竹内さん 12/26 16時台「やらなあかんことをちゃんとやりきることと連携もちゃんとできるまでやる」・KB f06c2a00）。
+ *  これより前の数の無い閉じは「前から」で数だけ出し、見直しの行（#1838 の子）で1本ずつ見る（線を後から当てて赤を積まない・7日で消えるのを待って放置もしない） */
+export const DONE_LINE_SINCE = Date.parse("2026-12-26T07:00:00Z");
+/** 数待ちの期限の上限（閉じてから）。28日の窓など長い数は「数待ち」でなく段を passed のまま置く */
+export const MEASURE_WAIT_MAX_DAYS = 7;
+
+const OWNER_OK_RE = /竹内さんの答え「[^」\n]{0,40}(済み|閉じ|よい|いい|はい)[^」\n]{0,40}」/;
+const WAIT_RE = /数待ち[:：]\s*([^\n（]{2,80})（(?:(\d{4})[-/])?(\d{1,2})\/(\d{1,2}) に見る）/g;
+
+/** 数待ちの印（next_step の最後の「数待ち: 何を（MM/DD に見る）」）。年が無い時は閉じた日に一番近い年 */
+export function measureWait(nextStep: string | null | undefined, baseMs: number): { what: string; dueMs: number } | null {
+  let last: RegExpMatchArray | null = null;
+  for (const m of (nextStep ?? "").matchAll(WAIT_RE)) last = m;
+  if (!last) return null;
+  const base = new Date(baseMs + 9 * 3_600_000);
+  const mo = Number(last[3]), d = Number(last[4]);
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+  const at = (y: number) => Date.UTC(y, mo - 1, d, 23, 59, 59) - 9 * 3_600_000; // その日の終わり（JST）
+  let y = last[2] ? Number(last[2]) : base.getUTCFullYear();
+  if (!last[2]) { const c = [y - 1, y, y + 1].sort((a, b) => Math.abs(at(a) - baseMs) - Math.abs(at(b) - baseMs)); y = c[0]; }
+  return { what: last[1].trim(), dueMs: at(y) };
+}
+
+export type CloseBasis = "measure" | "owner_ok" | "wait" | "wait_overdue" | "wait_far" | null;
+
+/** 閉じの根拠: 本番の数 → 竹内さんが閉じてよいと答えた → 数待ち（期限の中・閉じてから 7日まで）→ 無し */
+export function closeBasis(r: Pick<PillarLedgerRow, "measured_at" | "measured_after" | "next_step">, closedMs: number, nowMs: number): CloseBasis {
+  if (hasProductionMeasure(r)) return "measure";
+  if (OWNER_OK_RE.test(r.next_step ?? "")) return "owner_ok";
+  const w = measureWait(r.next_step, closedMs);
+  if (!w) return null;
+  if (w.dueMs - closedMs > MEASURE_WAIT_MAX_DAYS * 86_400_000) return "wait_far";
+  return w.dueMs >= nowMs ? "wait" : "wait_overdue";
+}
+
+const closedAtOf = (r: PillarLedgerRow) => Date.parse(r.done_at ?? r.progress_at ?? r.updated_at ?? "");
+
+export type ClosedNoMeasure = { id: number; title: string; owner: string | null; origin: string | null; why?: "数なし" | "数待ちの期限切れ" | "数待ちの期限が遠い" };
+
+/** days 日以内（かつ済みの線の後）に on／done にした行のうち、閉じの根拠の無い物（柱の行は除く・閉じた時刻は done_at → progress_at → updated_at）。
+ *  数待ち（期限の中）は赤にしない（closedWaiting で数える）・済みの線の前の閉じは closedBeforeLine で数える */
+export function closedWithoutMeasure(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, days = 7, sinceMs: number = DONE_LINE_SINCE): ClosedNoMeasure[] {
+  const since = Math.max(nowMs - days * 86_400_000, sinceMs);
+  const why = (b: CloseBasis): ClosedNoMeasure["why"] => (b === "wait_overdue" ? "数待ちの期限切れ" : b === "wait_far" ? "数待ちの期限が遠い" : "数なし");
   return rows
     .filter((r) => (r.stage === "on" || r.stage === "done") && !isPillarTitle(r.title))
-    .filter((r) => { const t = Date.parse(r.done_at ?? r.progress_at ?? r.updated_at ?? ""); return Number.isFinite(t) && t >= since; })
-    .filter((r) => !hasProductionMeasure(r))
-    .map((r) => ({ id: r.id, title: r.title ?? "", owner: r.owner, origin: r.origin }))
+    .flatMap((r) => {
+      const t = closedAtOf(r);
+      if (!Number.isFinite(t) || t < since) return [];
+      const b = closeBasis(r, t, nowMs);
+      return b === "measure" || b === "owner_ok" || b === "wait" ? [] : [{ id: r.id, title: r.title ?? "", owner: r.owner, origin: r.origin, why: why(b) }];
+    })
     .sort((a, b) => b.id - a.id);
+}
+
+/** 数待ち（期限の中）の閉じ: 期限が来たら持ち主が数を書く（来なければ closedWithoutMeasure が赤にする） */
+export function closedWaiting(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, days = 7, sinceMs: number = DONE_LINE_SINCE): Array<{ id: number; owner: string | null; what: string; dueMs: number }> {
+  const since = Math.max(nowMs - days * 86_400_000, sinceMs);
+  return rows
+    .filter((r) => (r.stage === "on" || r.stage === "done") && !isPillarTitle(r.title))
+    .flatMap((r) => {
+      const t = closedAtOf(r);
+      if (!Number.isFinite(t) || t < since || closeBasis(r, t, nowMs) !== "wait") return [];
+      const w = measureWait(r.next_step, t)!;
+      return [{ id: r.id, owner: r.owner, what: w.what, dueMs: w.dueMs }];
+    })
+    .sort((a, b) => a.dueMs - b.dueMs || a.id - b.id);
+}
+
+/** 済みの線の前（days 日以内）に根拠なしで閉じた行の id（見直しの行で1本ずつ見る・#1838） */
+export function closedBeforeLine(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, days = 7, sinceMs: number = DONE_LINE_SINCE): number[] {
+  const from = nowMs - days * 86_400_000;
+  return rows
+    .filter((r) => (r.stage === "on" || r.stage === "done") && !isPillarTitle(r.title))
+    .filter((r) => { const t = closedAtOf(r); return Number.isFinite(t) && t >= from && t < sinceMs && closeBasis(r, t, nowMs) !== "measure" && closeBasis(r, t, nowMs) !== "owner_ok"; })
+    .map((r) => r.id)
+    .sort((a, b) => a - b);
 }
 
 // ── 自動の入口（#1837 ①・KB e237c114・4b0a6d3c）──

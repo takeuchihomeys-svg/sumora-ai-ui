@@ -32,7 +32,7 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
-import { outsidePillars, closedWithoutMeasure, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
+import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { intakeFloating } from "./lib/pillar-intake-run"; // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
@@ -416,11 +416,11 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]> } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7) };
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -1035,6 +1035,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
     pillarOutside: pillarLedger?.outside ?? null,
     closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
+    closedWaiting: pillarLedger?.closedWaiting ?? null,
+    closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,
     metrics,

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { IMPROVE_FLOW_BOTTLENECKS } from "../improve-flow-bottlenecks";
 import type { FlowFacts } from "../improve-flow-bottlenecks";
-import { headOf, countOf, bundleKeys, rankRows, pickPillar, pickPillarBalanced, pillarMembership, outsidePillars, closedWithoutMeasure, hasProductionMeasure, bundleKeyOfTitle, openBundles, rowBundleKey, nextOrders, placeFloating, rootsToPlace, intakeLine, type IntakeRow, type PillarLedgerRow, type PillarPick } from "../pillar-intake";
+import { headOf, countOf, bundleKeys, rankRows, pickPillar, pickPillarBalanced, pillarMembership, outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, closeBasis, measureWait, DONE_LINE_SINCE, hasProductionMeasure, bundleKeyOfTitle, openBundles, rowBundleKey, nextOrders, placeFloating, rootsToPlace, intakeLine, type IntakeRow, type PillarLedgerRow, type PillarPick } from "../pillar-intake";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -91,7 +91,7 @@ t("数の無い閉じ: 7日以内の on／done だけ・数のある物と古い
     L(14, null, "on", { done_at: "2026-12-26T00:00:00Z", title: "【絶対・柱8】やり切る" }),
     L(15, null, "todo", { done_at: "2026-12-26T00:00:00Z" }),
   ];
-  assert.deepEqual(closedWithoutMeasure(rows, NOW, 7).map((r) => r.id), [11]);
+  assert.deepEqual(closedWithoutMeasure(rows, NOW, 7, 0).map((r) => r.id), [11], "線を当てない（sinceMs=0）時は 7日の窓だけ");
 });
 t("流れの点検の2行: 柱の外と数の無い閉じは赤・0 なら緑・読めなければ分からない・赤は台帳の #1837／#1838 に結ぶ", () => {
   const row = (id: string) => IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === id)!;
@@ -184,6 +184,43 @@ t("入口の1行: 0 の時は埋め込みなし・動かない時は赤になる
   assert.match(intakeLine(z), /柱の外の開いた行 0/);
   assert.match(intakeLine({ ...z, floating: 3, error: "台帳を読めなかった" }), /動かなかった.*6時間を過ぎると点検が赤/);
   assert.match(intakeLine({ ...z, floating: 5, placed: 4, toBundle: 1, toPillar: 3, unsure: 1, left: 1, tokens: 900 }), /柱の外 5本 → 柱の列へ 4本（束へ 1・柱へ 3・うち迷い 1）・置けなかった 1本/);
+});
+
+// ── 閉じの根拠（#1838 ⑦・KB f06c2a00）──
+t("数待ちの印: 最後の印・年の無い日は閉じた日に近い年・形の違う物は印でない", () => {
+  const base = Date.parse("2026-12-26T08:00:00Z");
+  const w = measureWait("作った\n数待ち: 今夜の晩の数（12/27 に見る）\n数待ち: 明日の朝の行（12/28 に見る）", base)!;
+  assert.equal(w.what, "明日の朝の行"); assert.equal(new Date(w.dueMs + 9 * 3_600_000).toISOString().slice(0, 10), "2026-12-28");
+  assert.equal(new Date(measureWait("数待ち: 年明けの数（1/02 に見る）", base)!.dueMs + 9 * 3_600_000).toISOString().slice(0, 10), "2027-01-02", "年をまたぐ");
+  assert.equal(measureWait("今夜 22時の初回を確かめる", base), null, "自然文の予定は印でない");
+});
+t("閉じの根拠: 本番の数 → 竹内さんの OK → 数待ち（期限の中・閉じてから7日まで）→ 無し", () => {
+  const closed = Date.parse("2026-12-26T08:00:00Z");
+  assert.equal(closeBasis({ next_step: "本番で 3/3 届いた" }, closed, closed), "measure");
+  assert.equal(closeBasis({ next_step: "[12/25 09:58 統括役] 竹内さんの答え「済みにしてよい（おすすめ）」（問い db2a1233）で済みにした" }, closed, closed), "owner_ok");
+  assert.equal(closeBasis({ next_step: "数待ち: 今夜の晩の数（12/27 に見る）" }, closed, Date.parse("2026-12-27T10:00:00Z")), "wait", "期限の日の中は待つ");
+  assert.equal(closeBasis({ next_step: "数待ち: 今夜の晩の数（12/27 に見る）" }, closed, Date.parse("2026-12-28T10:00:00Z")), "wait_overdue");
+  assert.equal(closeBasis({ next_step: "数待ち: 4週間の窓（1/20 に見る）" }, closed, closed), "wait_far", "7日を超える待ちは段を passed のまま置く");
+  assert.equal(closeBasis({ next_step: "sha が main に入った" }, closed, closed), null);
+});
+t("済みの線: 線の後の根拠なしは赤・数待ち（期限の中）は待ち・線の前は見直しの数・竹内さんの OK は数えない", () => {
+  const now = DONE_LINE_SINCE + 20 * 3_600_000;
+  const after = new Date(DONE_LINE_SINCE + 3_600_000).toISOString(), before = new Date(DONE_LINE_SINCE - 24 * 3_600_000).toISOString();
+  const rows: PillarLedgerRow[] = [
+    L(61, null, "on", { done_at: after, next_step: "sha が main" }),
+    L(62, null, "on", { done_at: after, next_step: "数待ち: 今夜の晩の数（12/27 に見る）" }),
+    L(63, null, "done", { done_at: before, next_step: "sha が main" }),
+    L(64, null, "done", { done_at: before, next_step: "竹内さんの答え「済みにしてよい」" }),
+    L(65, null, "on", { done_at: after, next_step: "数待ち: 4週間（1/20 に見る）" }),
+  ];
+  assert.deepEqual(closedWithoutMeasure(rows, now).map((r) => [r.id, r.why]), [[65, "数待ちの期限が遠い"], [61, "数なし"]]);
+  assert.deepEqual(closedWaiting(rows, now).map((r) => r.id), [62]);
+  assert.deepEqual(closedBeforeLine(rows, now), [63], "竹内さんの OK の 64 は見直しに入れない");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "closed_without_measure")!;
+  const f = (x: Partial<FlowFacts>) => ({ nowMs: now, ...x }) as FlowFacts;
+  const g = row.judge(f({ closedNoMeasure: [], closedWaiting: 2, closedBeforeLine: 40 }));
+  assert.equal(g.state, "ok"); assert.match(g.why, /数待ち（期限の中）2本.*見直しの行で見る/);
+  assert.match(row.judge(f({ closedNoMeasure: [{ id: 61, title: "x", owner: null, origin: null, why: "数待ちの期限切れ" }] })).why, /数待ちの期限切れ 1本/);
 });
 
 console.log(`pillar-intake（点検の数え・自動の入口）: ok ${ok}`);

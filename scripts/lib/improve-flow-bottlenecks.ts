@@ -91,7 +91,10 @@ export type FlowFacts = {
   /** open は作って 6時間を過ぎた柱の外の開いた行・fresh は自動の入口（3時間ごと）を待つ行（#1837 ①） */
   pillarOutside?: { open: number; fresh?: number; req: number; oldestDays: number | null } | null;
   /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
-  closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null }> | null;
+  closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null; why?: string }> | null;
+  /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
+  closedWaiting?: number | null;
+  closedBeforeLine?: number | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -1036,7 +1039,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   実物: 14日で on／done にした 146本のうち本番の数があるのは 30本（21%）・竹内さんの頼みは 30本中 1本。統括役も sha が main にあるだけで 6本を on にした
     id: "closed_without_measure",
     label: "台帳の行を本番の数（持つ→届く→使う→反映）が出てから閉じている（7日の数の無い閉じが 0）",
-    must: "on／done にする前に measured_after・measured_n・measured_at と next_step の1行に本番の数を書く（道具・記録だけの行は本番で動いて読み手が読んだ数）。今の1つが線を越えるまで次へ移らない",
+    must: "on／done にする前に measured_after・measured_n・measured_at と next_step の1行に本番の数を書く（道具・記録だけの行は本番で動いて読み手が読んだ数）。今夜や明日の数を待つ時は next_step に「数待ち: 何を（MM/DD に見る）」（閉じてから 7日まで）を書き、その日に数を書く。竹内さんが閉じてよいと答えた行は「竹内さんの答え「…」」を残す",
     owner: "統括役（#1838）",
     next: "数の無い閉じは持ち主に戻す: 本番の数を付けるか、段を built_off／testing に戻す（竹内さんの頼みは数を付けてから竹内さんに見せる）",
     kb: ["f06c2a00", "8a553342", "c6a9eb08"],
@@ -1044,9 +1047,11 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => {
       const xs = f.closedNoMeasure;
       if (!xs) return { state: "unknown", why: "台帳を読めなかった" };
-      if (!xs.length) return { state: "ok", why: "7日の on／done はどれも本番の数が付いている" };
+      const extra = [f.closedWaiting ? `数待ち（期限の中）${f.closedWaiting}本` : "", f.closedBeforeLine ? `済みの線の前の根拠なしの閉じ ${f.closedBeforeLine}本は見直しの行で見る` : ""].filter(Boolean).join("・");
+      if (!xs.length) return { state: "ok", why: `済みの線の後の on／done はどれも根拠（本番の数・竹内さんの OK・数待ち）がある${extra ? `（${extra}）` : ""}` };
       const req = xs.filter((r) => r.origin === "owner_request").length;
-      return { state: "bad", why: `本番の数の無い閉じ（7日）${xs.length}本（竹内さんの頼み ${req}本・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す` };
+      const late = xs.filter((r) => r.why === "数待ちの期限切れ").length;
+      return { state: "bad", why: `根拠の無い閉じ（済みの線の後・7日）${xs.length}本（竹内さんの頼み ${req}本${late ? `・数待ちの期限切れ ${late}本` : ""}・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す${extra ? `（${extra}）` : ""}` };
     },
   },
   {
