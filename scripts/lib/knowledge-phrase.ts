@@ -120,11 +120,13 @@ export function latestBatchOf(rows: ReadonlyArray<ApplyLogRow> | null | undefine
 }
 
 // ─── 束ね ─────────────────────────────────────────────
-export type KnowledgeItemIn = { id: unknown; category?: unknown; content?: unknown };
+/** 束の中のナレッジ1本（本文は読むだけ）。status＝今の hypothesis_status（rejected は今は引かれない）・createdAt＝作った時刻 */
+export type KnowledgeItemIn = { id: unknown; category?: unknown; content?: unknown; status?: unknown; createdAt?: unknown };
 /** 番ごとの入力: 句の報告（phrase-source）と、その番の束のナレッジ（束が見つからない番は null か []） */
 export type KnowledgeTurnIn = { report: TurnPhraseReport | null | undefined; applied: ReadonlyArray<KnowledgeItemIn> | null | undefined };
 export type KnowledgeBucket = { n: number; ai: number; tk: number; both: number; aiOnly: number; tkOnly: number; writerAiOnly: number; noTraceAiOnly: number };
-export type KnowledgeItemStat = { cat: string; stance: Stance; applied: number; aiOnly: number; tkOnly: number; both: number; writerAiOnly: number };
+/** status＝今の状態（rejected／hypothesis／confirmed／to_be_verified／none／other）・month＝作った月（YYYY-MM・読めなければ none） */
+export type KnowledgeItemStat = { cat: string; stance: Stance; status: string; month: string; applied: number; aiOnly: number; tkOnly: number; both: number; writerAiOnly: number };
 export type KnowledgePhraseStat = {
   /** その句を書いたナレッジが入った番／入っていない番（束のある番だけ） */
   mention: KnowledgeBucket; noMention: KnowledgeBucket;
@@ -134,6 +136,8 @@ export type KnowledgePhraseStat = {
   writerAiOnlyPos: number;
   /** 付けない向きのナレッジが入った番で、AI だけが書いた（決まりが効いていない）／竹内さんだけが書いた */
   aiOnlyNeg: number; tkOnlyNeg: number;
+  /** 付ける向きのナレッジのうち今も引かれる（rejected でない）物が入った番・その番で書き手が書き竹内さんは書かなかった（今も直しが要る側） */
+  posActiveTurns: number; writerAiOnlyPosActive: number;
   /** ナレッジ id（全部の字）→ 数（出力は頭8字だけ） */
   items: Record<string, KnowledgeItemStat>;
 };
@@ -146,13 +150,16 @@ export type KnowledgeAggregate = {
   phrases: Record<KPhraseId, KnowledgePhraseStat>;
   problems: Record<string, number>;
 };
+const STATUS_RE = /^[a-z_]{1,24}$/;
+const statusOf = (v: unknown) => (typeof v === "string" && v ? (STATUS_RE.test(v) ? v : "other") : "none");
+const monthOf = (v: unknown) => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 7) : "none"; };
 const bucket0 = (): KnowledgeBucket => ({ n: 0, ai: 0, tk: 0, both: 0, aiOnly: 0, tkOnly: 0, writerAiOnly: 0, noTraceAiOnly: 0 });
 
 export function aggregateKnowledge(turns: ReadonlyArray<KnowledgeTurnIn>): KnowledgeAggregate {
   const phrases = {} as Record<KPhraseId, KnowledgePhraseStat>;
-  for (const id of K_PHRASE_IDS) phrases[id] = { mention: bucket0(), noMention: bucket0(), posTurns: 0, negTurns: 0, writerAiOnlyPos: 0, aiOnlyNeg: 0, tkOnlyNeg: 0, items: {} };
+  for (const id of K_PHRASE_IDS) phrases[id] = { mention: bucket0(), noMention: bucket0(), posTurns: 0, negTurns: 0, writerAiOnlyPos: 0, aiOnlyNeg: 0, tkOnlyNeg: 0, posActiveTurns: 0, writerAiOnlyPosActive: 0, items: {} };
   const a: KnowledgeAggregate = { turns: 0, skipped: {}, withBatch: 0, noBatch: 0, appliedRows: 0, missingContent: 0, distinctItems: 0, mentionItems: 0, phrases, problems: {} };
-  const cache = new Map<string, { cat: string; m: Partial<Record<KPhraseId, Stance>>; missing: boolean }>();
+  const cache = new Map<string, { cat: string; status: string; month: string; m: Partial<Record<KPhraseId, Stance>>; missing: boolean }>();
   const seen = new Set<string>();
   const mentionSeen = new Set<string>();
   for (const t of turns) {
@@ -162,7 +169,7 @@ export function aggregateKnowledge(turns: ReadonlyArray<KnowledgeTurnIn>): Knowl
     a.turns++;
     if (t.applied != null && !Array.isArray(t.applied)) bump(a.problems, "applied_not_array");
     const applied = Array.isArray(t.applied) ? t.applied : [];
-    const items: Array<{ id: string; cat: string; m: Partial<Record<KPhraseId, Stance>> }> = [];
+    const items: Array<{ id: string; cat: string; status: string; month: string; m: Partial<Record<KPhraseId, Stance>> }> = [];
     const turnIds = new Set<string>();
     for (const k of applied) {
       const id = k && typeof k.id === "string" ? k.id.toLowerCase() : "";
@@ -175,13 +182,15 @@ export function aggregateKnowledge(turns: ReadonlyArray<KnowledgeTurnIn>): Knowl
         const catRaw = typeof k.category === "string" ? k.category : "";
         const cat = CAT_RE.test(catRaw) ? catRaw : catRaw ? "other" : "none";
         if (cat === "other") bump(a.problems, "category_not_ascii");
-        c = { cat, m: missing ? {} : mentionsOf(k.content), missing };
+        const status = statusOf(k.status);
+        if (status === "other") bump(a.problems, "status_not_ascii");
+        c = { cat, status, month: monthOf(k.createdAt), m: missing ? {} : mentionsOf(k.content), missing };
         cache.set(id, c);
       }
       a.appliedRows++;
       if (c.missing) a.missingContent++;
       seen.add(id);
-      items.push({ id, cat: c.cat, m: c.m });
+      items.push({ id, cat: c.cat, status: c.status, month: c.month, m: c.m });
     }
     if (!items.length) { a.noBatch++; continue; }
     a.withBatch++;
@@ -207,10 +216,11 @@ export function aggregateKnowledge(turns: ReadonlyArray<KnowledgeTurnIn>): Knowl
       if (!ment.length) continue;
       const anyPos = ment.some((x) => x.m[p] !== "neg"), anyNeg = ment.some((x) => x.m[p] !== "pos");
       if (anyPos) { st.posTurns++; if (writerAo) st.writerAiOnlyPos++; }
+      if (ment.some((x) => x.m[p] !== "neg" && x.status !== "rejected")) { st.posActiveTurns++; if (writerAo) st.writerAiOnlyPosActive++; }
       if (anyNeg) { st.negTurns++; if (aiOnly) st.aiOnlyNeg++; if (tkOnly) st.tkOnlyNeg++; }
       for (const x of ment) {
         mentionSeen.add(x.id);
-        const s = st.items[x.id] ?? (st.items[x.id] = { cat: x.cat, stance: x.m[p] as Stance, applied: 0, aiOnly: 0, tkOnly: 0, both: 0, writerAiOnly: 0 });
+        const s = st.items[x.id] ?? (st.items[x.id] = { cat: x.cat, stance: x.m[p] as Stance, status: x.status, month: x.month, applied: 0, aiOnly: 0, tkOnly: 0, both: 0, writerAiOnly: 0 });
         s.applied++;
         if (aiOnly) s.aiOnly++;
         if (tkOnly) s.tkOnly++;
@@ -243,6 +253,7 @@ export function selfCheckKnowledge(a: KnowledgeAggregate): string[] {
     if (s.posTurns + s.negTurns < s.mention.n) bad.push(`stance_under:${p}`);
     if (s.writerAiOnlyPos > s.mention.writerAiOnly) bad.push(`pos_over:${p}`);
     if (s.aiOnlyNeg > s.mention.aiOnly || s.tkOnlyNeg > s.mention.tkOnly) bad.push(`neg_over:${p}`);
+    if (s.posActiveTurns > s.posTurns || s.writerAiOnlyPosActive > s.writerAiOnlyPos) bad.push(`active_over:${p}`);
     let applied = 0;
     for (const it of Object.values(s.items)) {
       if (it.aiOnly + it.tkOnly + it.both > it.applied) bad.push(`item_sum:${p}`);
@@ -256,18 +267,29 @@ export function selfCheckKnowledge(a: KnowledgeAggregate): string[] {
   return [...new Set(bad)];
 }
 
-export type KnowledgeTopItem = { k: string; cat: string; st: Stance; a: number; ao: number; wao: number; to: number; b: number };
-/** 句ごとの上位のナレッジ（AI だけの番の多い順 → 竹内さんがその句を使った番の少ない順 → 入った番の多い順・id は頭8字） */
-export function topKnowledgeItems(s: KnowledgePhraseStat, top = 5): KnowledgeTopItem[] {
-  return Object.entries(s.items)
-    .sort((x, y) => y[1].aiOnly - x[1].aiOnly || (x[1].both + x[1].tkOnly) - (y[1].both + y[1].tkOnly) || y[1].applied - x[1].applied || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
-    .slice(0, Math.max(0, top))
-    .map(([id, v]) => ({ k: id.slice(0, 8), cat: v.cat, st: v.stance, a: v.applied, ao: v.aiOnly, wao: v.writerAiOnly, to: v.tkOnly, b: v.both }));
+/** 上位の1本: k＝id の頭8字・hs＝今の状態・m＝作った月・w＝出所の例を送った人（takeuchi／staff／unknown／none＝例が無い・呼ぶ側が渡した時だけ） */
+export type KnowledgeTopItem = { k: string; cat: string; st: Stance; hs: string; m: string; w?: string; a: number; ao: number; wao: number; to: number; b: number };
+const WRITER_KEYS = new Set(["takeuchi", "staff", "unknown", "none"]);
+/** 句ごとのナレッジの並び（AI だけの番の多い順 → 竹内さんがその句を使った番の少ない順 → 入った番の多い順 → id） */
+const rankItems = (s: KnowledgePhraseStat): Array<[string, KnowledgeItemStat]> => Object.entries(s.items)
+  .sort((x, y) => y[1].aiOnly - x[1].aiOnly || (x[1].both + x[1].tkOnly) - (y[1].both + y[1].tkOnly) || y[1].applied - x[1].applied || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+/** 句ごとの上位のナレッジ（並びは rankItems・id は頭8字）。writerOf を渡すと出所の例を送った人（w）も付ける */
+export function topKnowledgeItems(s: KnowledgePhraseStat, top = 5, writerOf?: (id: string) => string | undefined): KnowledgeTopItem[] {
+  return rankItems(s).slice(0, Math.max(0, top)).map(([id, v]) => {
+    const w = writerOf?.(id);
+    return { k: id.slice(0, 8), cat: v.cat, st: v.stance, hs: v.status, m: v.month, ...(w !== undefined ? { w: WRITER_KEYS.has(w) ? w : "unknown" } : {}), a: v.applied, ao: v.aiOnly, wao: v.writerAiOnly, to: v.tkOnly, b: v.both };
+  });
+}
+/** 句ごとの上位 perPhrase 本の id（全部の字・重ならない・出所の例を読む呼ぶ側に渡す） */
+export function topKnowledgeIds(a: KnowledgeAggregate, perPhrase = 10): string[] {
+  const out = new Set<string>();
+  for (const p of K_PHRASE_IDS) for (const [id] of rankItems(a.phrases[p]).slice(0, Math.max(0, perPhrase))) out.add(id);
+  return [...out].sort();
 }
 
 /** quality_daily の行（metric と数・detail は鍵と数だけ）。extra は数だけを渡す */
 export type KnowledgeMetricRow = { metric: string; value: number; n: number; detail: Record<string, unknown> };
-export function knowledgeMetricRows(a: KnowledgeAggregate, extra: Record<string, number> = {}): KnowledgeMetricRow[] {
+export function knowledgeMetricRows(a: KnowledgeAggregate, extra: Record<string, number> = {}, writerOf?: (id: string) => string | undefined): KnowledgeMetricRow[] {
   const rows: KnowledgeMetricRow[] = [];
   rows.push({
     metric: "phrase_knowledge:turns", value: a.withBatch, n: a.turns,
@@ -277,7 +299,7 @@ export function knowledgeMetricRows(a: KnowledgeAggregate, extra: Record<string,
     const s = a.phrases[p];
     rows.push({
       metric: `phrase_knowledge:${p}`, value: s.mention.aiOnly, n: s.mention.n,
-      detail: { mention: s.mention, noMention: s.noMention, posTurns: s.posTurns, negTurns: s.negTurns, writerAiOnlyPos: s.writerAiOnlyPos, aiOnlyNeg: s.aiOnlyNeg, tkOnlyNeg: s.tkOnlyNeg, items: Object.keys(s.items).length, top: topKnowledgeItems(s, 5) },
+      detail: { mention: s.mention, noMention: s.noMention, posTurns: s.posTurns, negTurns: s.negTurns, writerAiOnlyPos: s.writerAiOnlyPos, posActiveTurns: s.posActiveTurns, writerAiOnlyPosActive: s.writerAiOnlyPosActive, aiOnlyNeg: s.aiOnlyNeg, tkOnlyNeg: s.tkOnlyNeg, items: Object.keys(s.items).length, top: topKnowledgeItems(s, 5, writerOf) },
     });
   }
   return rows;
@@ -288,9 +310,9 @@ export function knowledgeSummaryLine(a: KnowledgeAggregate): string {
   return `ナレッジ（その番の生成に入った束）: 束のある番 ${a.withBatch}/${a.turns}・束の中のナレッジ ${a.appliedRows}（本文の無い id ${a.missingContent}）・違うナレッジ ${a.distinctItems} 本のうち句を書いている ${a.mentionItems} 本`;
 }
 /** 画面の1行（句ごと） */
-export function knowledgePhraseLine(a: KnowledgeAggregate, p: KPhraseId, top = 5): string {
+export function knowledgePhraseLine(a: KnowledgeAggregate, p: KPhraseId, top = 5, writerOf?: (id: string) => string | undefined): string {
   const s = a.phrases[p];
   const bl = (b: KnowledgeBucket) => `${b.n}番: AI だけ ${b.aiOnly}〔書き手 ${b.writerAiOnly}・控え無し ${b.noTraceAiOnly}〕・竹内さんだけ ${b.tkOnly}・両方 ${b.both}`;
-  const tops = topKnowledgeItems(s, top).map((x) => `${x.k}(${x.cat},${x.st}) AIだけ${x.ao}/入った${x.a}・竹内さん${x.b + x.to}`).join("・");
-  return `${p}: 書いたナレッジが入った ${bl(s.mention)}／入っていない ${bl(s.noMention)}｜付ける向き ${s.posTurns}番（書き手が書き竹内さんは書かない ${s.writerAiOnlyPos}）・付けない向き ${s.negTurns}番（それでも AI だけ ${s.aiOnlyNeg}・竹内さんだけ ${s.tkOnlyNeg}）${tops ? `｜上位 ${tops}` : ""}`;
+  const tops = topKnowledgeItems(s, top, writerOf).map((x) => `${x.k}(${x.cat},${x.st},${x.hs},${x.m}${x.w ? `,${x.w}` : ""}) AIだけ${x.ao}/入った${x.a}・竹内さん${x.b + x.to}`).join("・");
+  return `${p}: 書いたナレッジが入った ${bl(s.mention)}／入っていない ${bl(s.noMention)}｜付ける向き ${s.posTurns}番（書き手が書き竹内さんは書かない ${s.writerAiOnlyPos}・うち今も引かれるナレッジ ${s.writerAiOnlyPosActive}）・付けない向き ${s.negTurns}番（それでも AI だけ ${s.aiOnlyNeg}・竹内さんだけ ${s.tkOnlyNeg}）${tops ? `｜上位 ${tops}` : ""}`;
 }
