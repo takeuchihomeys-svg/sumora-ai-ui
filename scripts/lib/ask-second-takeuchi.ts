@@ -50,6 +50,27 @@ export function ilikeOrOf(col: string | string[], kws: ReadonlyArray<string>, ma
   return safe.flatMap((k) => cols.map((c) => `${c}.ilike.*${k}*`)).join(",");
 }
 
+/** 並べる考え（scenes に work＝仕事の進め方・text＝thoughtEmbedText・vec＝埋め込み） */
+export type AskThought = { id: string; scenes?: ReadonlyArray<string> | null; text: string; vec: number[] | null };
+export type AskThoughtRank<T> = { row: T; sim: number | null; overlap: number; hit: string[] };
+/**
+ * 第2の竹内の考えを、仕事の進め方（場面 work）とお客様の番に分けて近い順に k 本ずつ（台帳 #1827）。
+ *   問いの埋め込みがあり、全部の考えに埋め込みがある時だけ近さで並べる（by: embedding）。1本でも欠けたら全部を語の重なりで並べる（by: overlap）
+ *   ＝近さと語の重なりを混ぜない（尺度が違う・2026-12-26 に埋め込みが全部空のまま近さで並べ、並びが表の順のままだった穴）。同点は id の順
+ */
+export function rankThoughts<T extends AskThought>(rows: ReadonlyArray<T>, qv: number[] | null, kws: ReadonlyArray<string>, k: { work: number; other: number }, cos: (a: number[], b: number[]) => number): { work: AskThoughtRank<T>[]; other: AskThoughtRank<T>[]; by: "embedding" | "overlap" } {
+  const by: "embedding" | "overlap" = qv && rows.length && rows.every((r) => Array.isArray(r.vec) && r.vec.length === qv.length) ? "embedding" : "overlap";
+  const scored = rows.map((row) => {
+    const ov = overlapScore(row.text, kws);
+    return { row, sim: by === "embedding" ? cos(qv as number[], row.vec as number[]) : null, overlap: ov.score, hit: ov.hit };
+  });
+  const key = (x: AskThoughtRank<T>) => (by === "embedding" ? x.sim ?? -1 : x.overlap);
+  const sorted = [...scored].sort((a, b) => key(b) - key(a) || a.row.id.localeCompare(b.row.id));
+  const isWork = (r: T) => (r.scenes ?? []).includes("work");
+  const pick = (want: boolean, n: number) => sorted.filter((x) => isWork(x.row) === want && (by === "embedding" || x.overlap > 0)).slice(0, Math.max(0, n));
+  return { work: pick(true, k.work), other: pick(false, k.other), by };
+}
+
 /** 1行に収める（改行を空白に・頭 n 字） */
 export function oneLine(s: string | null | undefined, n = 90): string {
   const t = (s ?? "").replace(/\s+/g, " ").trim();

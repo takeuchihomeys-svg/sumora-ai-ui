@@ -1,4 +1,4 @@
-// scripts/second-takeuchi-import.ts — 第2の竹内の表を元の表から埋める（手元の台本・LLM なし・費用 0）
+// scripts/second-takeuchi-import.ts — 第2の竹内の表を元の表から埋める（手元の台本・LLM なし・費用 0。--thoughts の --write だけ空の考えの埋め込みで約 $0.0001）
 //
 // ★ 竹内さんの答えの数え方（統括役の決め 12/24・固定）: owner_questions の status='answered' かつ answer が空でない かつ answered_at がある行だけを「竹内さんの答え」に数える。
 //   obsolete の行と、答えの無い answered の行は入れない（12/24 夕方で 133行）。正本は app/lib/second-takeuchi-records.ts の isOwnerAnswered。
@@ -25,7 +25,8 @@ import {
 } from "../app/lib/second-takeuchi-import-server";
 import { st2CoverageLines } from "../app/lib/second-takeuchi-coverage";
 import type { MemoryFileIn } from "../app/lib/second-takeuchi-records";
-import { seedThoughts, thoughtRows } from "./lib/second-takeuchi-thoughts";
+import { seedThoughts, workThoughts, thoughtRows, thoughtEmbedText, isWorkThought } from "./lib/second-takeuchi-thoughts";
+import { embedTexts } from "../app/lib/design-knowledge-rag-server";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -63,8 +64,32 @@ function readMemory(sinceMs: number): { files: MemoryFileIn[]; dirFound: boolean
   return { files, dirFound: true };
 }
 
+// 2026-12-26 統括役（台帳 #1827・KB f0245bdf）: 考えの表の29本は埋め込み（embedding）が全部空だった＝ask-second-takeuchi の②が近さで並べられず、並びが表の順のままだった。
+//   --write の時、埋め込みの空いている考えを埋める（名前・言い分・当たる時・当たらない時＝thoughtEmbedText・text-embedding-3-small・41本で約 $0.0001・伏せ字を通す）。
+//   一度入った考えの文は書き換えない（ignoreDuplicates）ので、埋めるのは空の行だけ。
+async function fillThoughtEmbeddings(): Promise<{ missing: number; filled: number; error: string | null }> {
+  const { data, error } = await sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no").is("embedding", null).is("retired_by", null).order("id").range(0, 499);
+  if (error) return { missing: 0, filled: 0, error: error.message };
+  const rows = (data ?? []) as Array<{ id: string; name: string; statement: string; when_yes: string | null; when_no: string | null }>;
+  if (!rows.length || !write) return { missing: rows.length, filled: 0, error: null };
+  let filled = 0;
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    const { vectors } = await embedTexts(chunk.map((r) => thoughtEmbedText(r)));
+    for (let k = 0; k < chunk.length; k++) {
+      const v = vectors[k];
+      if (!v) continue;
+      const up = await sb.from("takeuchi_thoughts").update({ embedding: v }).eq("id", chunk[k].id).is("embedding", null);
+      if (up.error) return { missing: rows.length, filled, error: up.error.message };
+      filled++;
+    }
+  }
+  return { missing: rows.length, filled, error: null };
+}
+
 async function seedThoughtsToTable(): Promise<Record<string, unknown>> {
-  const seeds = seedThoughts();
+  // お客様の番の29本＋仕事の進め方（場面 work・#1827）。workThoughts は seedThoughts に混ぜない（試験・作戦の表の写しはお客様の番だけを読む）
+  const seeds = [...seedThoughts(), ...workThoughts()];
   const kb8 = [...new Set(seeds.flatMap((s) => s.kb8))], q8 = [...new Set(seeds.flatMap((s) => s.q8))];
   const [kbFull, qFull] = await Promise.all([fullIdsOf(sb, "system_design_thinking", kb8), fullIdsOf(sb, "owner_questions", q8)]);
   const recId = await recordIdsByOrigin(sb, [...[...kbFull.values()].map((u) => `kb:${u}`), ...[...qFull.values()].map((u) => `oq:${u}`)]);
@@ -75,9 +100,10 @@ async function seedThoughtsToTable(): Promise<Record<string, unknown>> {
     if (error) throw new Error(`takeuchi_thoughts: ${error.message}`);
     written = (data ?? []).length;
   }
+  const emb = await fillThoughtEmbeddings();
   return {
-    seeds: seeds.length, kb8: kb8.length, kbResolved: kbFull.size, q8: q8.length, qResolved: qFull.size, evidenceRecords: recId.size,
-    rows: rows.length, written, already: write ? rows.length - written : null, noEvidence, badId,
+    seeds: seeds.length, work: seeds.filter((s) => isWorkThought(s)).length, kb8: kb8.length, kbResolved: kbFull.size, q8: q8.length, qResolved: qFull.size, evidenceRecords: recId.size,
+    rows: rows.length, written, already: write ? rows.length - written : null, noEvidence, badId, embeddings: emb,
   };
 }
 
@@ -110,7 +136,9 @@ async function main() {
   if (has("thoughts") || has("thoughts-only")) {
     const th = await seedThoughtsToTable();
     out.thoughts = th;
-    console.log(`②考え: 種 ${th.seeds}・根拠のある ${th.rows}${write ? `・新しく ${th.written}・既に ${th.already}` : "（dry）"}・根拠の記録が無い ${(th.noEvidence as string[]).length}（${(th.noEvidence as string[]).join("・") || "なし"}）${(th.badId as string[]).length ? `・id の形が違う ${(th.badId as string[]).join("・")}` : ""}`);
+    console.log(`②考え: 種 ${th.seeds}（うち仕事の進め方 ${th.work}）・根拠のある ${th.rows}${write ? `・新しく ${th.written}・既に ${th.already}` : "（dry）"}・根拠の記録が無い ${(th.noEvidence as string[]).length}（${(th.noEvidence as string[]).join("・") || "なし"}）${(th.badId as string[]).length ? `・id の形が違う ${(th.badId as string[]).join("・")}` : ""}`);
+    const emb = th.embeddings as { missing: number; filled: number; error: string | null };
+    console.log(`   埋め込み: 空 ${emb.missing}${write ? `・埋めた ${emb.filled}` : "（dry＝埋めない）"}${emb.error ? `・誤り ${emb.error}` : ""}`);
   }
   if (has("predictions") || has("predictions-only")) {
     const p = await importQuestionPredictions(sb, { sinceIso, write });

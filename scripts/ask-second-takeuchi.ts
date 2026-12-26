@@ -4,12 +4,12 @@
 //   指示の言葉のまま作ると、同じ決めが既にあっても重ねて作る（12/26 11時の頼みは、同じ向きの決め4本と台帳の未着手3行に重なっていた）。
 //   引く順を1つにする（読む順もこの順）:
 //     ① 設計知見（kb.ts と同じ RAG・★P0 の別枠つき）＝同じ決めが既にあるか・食い違う決めは無いか
-//     ② 第2の竹内の考え（takeuchi_thoughts・埋め込みの近さ順）＝竹内さんならどの軸・原則・順で考えるか（採点 0 は「仮説」と出す）
+//     ② 第2の竹内の考え（takeuchi_thoughts・仕事の進め方（場面 work）とお客様の番に分けて埋め込みの近さ順）＝竹内さんならどの重み・軸・原則・順で考えるか（採点 0 は「仮説」と出す）
 //     ③ 竹内さんの過去の言葉（takeuchi_records の 決め・指示・答え・打ち合わせ・訂正・記憶＝お客様の本文の無い種類だけ・語の重なり順）
 //     ④ 統括役の予想が外れた問い（owner_questions の owner_verdict が 外れ:*・語の重なり順）＝この分野で私の読みがずれやすい所
 //     ⑤ 台帳の重なり（work_items の開いている行・語の重なり順）＝新しい行を重ねず今ある行に足す
 //     ⑥ 竹内さんに伝える「最善の方法」の見出し
-//   費用: 問いの埋め込み1回（text-embedding-3-small・約 $0.00001・伏せ字を通す）。LLM は呼ばない。DB は小さな表を4回読むだけ（昼に回してよい）。
+//   費用: 埋め込み1回（問い＋表に埋め込みの無い考え・text-embedding-3-small・約 $0.00001〜0.0001・伏せ字を通す）。LLM は呼ばない。DB は小さな表を4回読むだけ（昼に回してよい）。
 //   出す文は頭 90字だけ・伏せ字を通す（お客様の名前・電話を出さない）。
 // 使い方: npx tsx --env-file=.env.local scripts/ask-second-takeuchi.ts --q="竹内さんの言葉（そのまま）" [--k=6] [--json=<path>]
 import { createClient } from "@supabase/supabase-js";
@@ -17,7 +17,8 @@ import { writeFileSync } from "node:fs";
 import { embedTexts, searchKbPinned } from "../app/lib/design-knowledge-rag-server";
 import { cosine } from "../app/lib/design-knowledge-rag";
 import { maskForEmbedding } from "../app/lib/pii-mask";
-import { askKeywordsOf, rankByOverlap, ilikeOrOf, oneLine, BEST_WAY_HEADINGS } from "./lib/ask-second-takeuchi";
+import { askKeywordsOf, rankByOverlap, rankThoughts, ilikeOrOf, oneLine, BEST_WAY_HEADINGS } from "./lib/ask-second-takeuchi";
+import { thoughtEmbedText, isWorkThought } from "./lib/second-takeuchi-thoughts";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const Q = arg("q").trim();
@@ -48,19 +49,29 @@ async function main() {
   for (const h of kb.hits) console.log(`  ・${h.row.id.slice(0, 8)} P${h.row.priority ?? "?"} ${day(h.row.created_at)} ${oneLine(h.row.title, 90)}`);
   out.kb = { pinned: kb.pinned.map((h) => h.row.id.slice(0, 8)), hits: kb.hits.map((h) => ({ id: h.row.id.slice(0, 8), p: h.row.priority ?? null, title: oneLine(h.row.title, 120) })) };
 
-  // ② 第2の竹内の考え（埋め込みの近さ・無い行は語の重なり）
-  const th = await sb.from("takeuchi_thoughts").select("id, kind, name, statement, status, hit_n, miss_n, embedding").is("retired_by", null).limit(500);
+  // ② 第2の竹内の考え（仕事の進め方とお客様の番に分けて近い順）
+  // 2026-12-26 統括役（#1827）: 表の29本は埋め込みが全部空で、近さで並べたつもりが表の順のままだった。空の考えはこの場で埋め込みを作って並べる
+  //   （表に書くのは second-takeuchi-import.ts --thoughts-only --write）。作れない時は全部を語の重なりで並べる（rankThoughts・近さと混ぜない）
+  const th = await sb.from("takeuchi_thoughts").select("id, kind, name, statement, when_yes, when_no, scenes, status, hit_n, miss_n, embedding").is("retired_by", null).order("id").range(0, 499);
   if (th.error) throw new Error(`takeuchi_thoughts: ${th.error.message}`);
-  const thoughts = (th.data ?? []) as Array<{ id: string; kind: string; name: string; statement: string; status: string; hit_n: number | null; miss_n: number | null; embedding: string | number[] | null }>;
-  const qv = (await embedTexts([Q]).catch(() => ({ vectors: [null] as Array<number[] | null> }))).vectors[0];
+  type ThoughtIn = { id: string; kind: string; name: string; statement: string; when_yes: string | null; when_no: string | null; scenes: string[] | null; status: string; hit_n: number | null; miss_n: number | null; embedding: string | number[] | null };
   const vecOf = (e: string | number[] | null): number[] | null => { if (!e) return null; if (Array.isArray(e)) return e; try { const v = JSON.parse(e); return Array.isArray(v) ? v : null; } catch { return null; } };
-  const scoredTh = thoughts.map((t) => { const v = vecOf(t.embedding); return { t, sim: qv && v ? cosine(qv, v) : null }; })
-    .sort((a, b) => (b.sim ?? -1) - (a.sim ?? -1)).slice(0, Math.min(K, 6));
-  console.log(`\n② 第2の竹内の考え（${thoughts.length}本のうち近い ${scoredTh.length}・${thoughts.filter((t) => t.status === "confirmed").length}本が確か・残りは仮説）`);
-  for (const { t, sim } of scoredTh) console.log(`  ・${t.id} ${THOUGHT_JA[t.kind] ?? t.kind}${t.status === "confirmed" ? "" : "（仮説）"} 当たり ${t.hit_n ?? 0}／外れ ${t.miss_n ?? 0}${sim != null ? `・近さ ${sim.toFixed(2)}` : ""}: ${oneLine(t.name, 40)} — ${oneLine(t.statement, 70)}`);
-  const leadsToWork = thoughts.filter((t) => t.kind === "emphasis").length;
-  if (!leadsToWork) console.log("  ⚠ 竹内さんが仕事を頼む時の考え方（重み em:）はまだ0本（台帳 #1827 ③）＝今は設計知見の P0 と③④で補う");
-  out.thoughts = scoredTh.map(({ t, sim }) => ({ id: t.id, kind: t.kind, status: t.status, sim: sim == null ? null : Number(sim.toFixed(3)), name: t.name }));
+  const thoughts = ((th.data ?? []) as ThoughtIn[]).map((t) => ({ ...t, text: thoughtEmbedText(t), vec: vecOf(t.embedding) }));
+  const missing = thoughts.filter((t) => !t.vec);
+  const emb = await embedTexts([Q, ...missing.map((t) => t.text)]).catch(() => ({ vectors: [] as Array<number[] | null>, tokens: 0 }));
+  const qv = emb.vectors[0] ?? null;
+  missing.forEach((t, i) => { t.vec = emb.vectors[i + 1] ?? null; });
+  const ranked = rankThoughts(thoughts, qv, kws, { work: Math.min(K, 4), other: Math.min(K, 3) }, cosine);
+  const nWork = thoughts.filter((t) => isWorkThought(t)).length;
+  console.log(`\n② 第2の竹内の考え（${thoughts.length}本＝仕事の進め方 ${nWork}・お客様の番 ${thoughts.length - nWork}・確か ${thoughts.filter((t) => t.status === "confirmed").length}・残りは仮説｜並べ方: ${ranked.by === "embedding" ? "埋め込みの近さ" : "語の重なり（埋め込みが作れなかった）"}${missing.length ? `｜埋め込みの無い ${missing.length}本はこの場で作った＝表に書くのは second-takeuchi-import.ts --thoughts-only --write` : ""}）`);
+  const line = (x: { row: (typeof thoughts)[number]; sim: number | null; overlap: number }) =>
+    `  ・${x.row.id} ${THOUGHT_JA[x.row.kind] ?? x.row.kind}${x.row.status === "confirmed" ? "" : "（仮説）"} 当たり ${x.row.hit_n ?? 0}／外れ ${x.row.miss_n ?? 0}${x.sim != null ? `・近さ ${x.sim.toFixed(2)}` : `・重なり ${x.overlap}`}: ${oneLine(x.row.name, 40)} — ${oneLine(x.row.statement, 70)}`;
+  console.log("  ［仕事の進め方＝竹内さんが仕事を頼む時に重く見る事］");
+  for (const x of ranked.work) console.log(line(x));
+  if (!nWork) console.log("  ⚠ 仕事の進め方の考えが表に無い（second-takeuchi-import.ts --thoughts-only --write で入れる・台帳 #1827）＝今は設計知見の P0 と③④で補う");
+  console.log("  ［お客様の番の考え］");
+  for (const x of ranked.other) console.log(line(x));
+  out.thoughts = { by: ranked.by, missingEmbeddings: missing.length, work: ranked.work.map((x) => ({ id: x.row.id, sim: x.sim == null ? null : Number(x.sim.toFixed(3)) })), other: ranked.other.map((x) => ({ id: x.row.id, sim: x.sim == null ? null : Number(x.sim.toFixed(3)) })) };
 
   if (kws.length) {
     // ③ 竹内さんの過去の言葉

@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "../app/lib/read-all-rows";
 import { planExamThoughtRows, type ExamDecisionSpec, type SeedThought } from "./lib/thought-problem-seeds";
-import { seedThoughts } from "./lib/second-takeuchi-thoughts";
+// 2026-12-26 統括役（#1827）: 仕事の進め方の考え（場面 work）は読まない＝試験の問題の考えはお客様の番の考えだけ
+import { seedThoughts, ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -42,7 +43,7 @@ async function main() {
   const raw = JSON.parse(readFileSync(specPath, "utf8")) as unknown;
   const list = (Array.isArray(raw) ? raw : Object.values((raw ?? {}) as Record<string, unknown>)) as Array<Record<string, unknown>>;
   const specs: ExamDecisionSpec[] = list.map((s) => ({ id: String(s?.id ?? ""), writer: typeof s?.writer === "string" ? s.writer : null, decisions: Array.isArray(s?.decisions) ? (s.decisions as ExamDecisionSpec["decisions"]) : null }));
-  const thoughtsRaw = await readAll<{ id: string; kind: string; kb_ids: string[] | null }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, kb_ids").neq("status", "retired").order("id").range(a, b));
+  const thoughtsRaw = await readAll<{ id: string; kind: string; kb_ids: string[] | null }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, kb_ids").neq("status", "retired").not("scenes", "cs", ST2_NOT_WORK_CS).order("id").range(a, b));
   const recs = await readAll<{ id: number; origin_ref: string; source_id: string }>("takeuchi_records（決めの記録）", (a, b) => sb.from("takeuchi_records").select("id, origin_ref, source_id")
     .like("origin_ref", "kb:%").is("retired_at", null).order("id").range(a, b));
   const kbFull = new Map<string, string>(), ambiguous = new Set<string>();

@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "../app/lib/read-all-rows";
 import { decisionIdsInExam, planSeeds, type SeedDecision, type SeedSend, type SeedThought } from "./lib/thought-problem-seeds";
+// 2026-12-26 統括役（#1827）: 仕事の進め方の考え（場面 work）は読まない＝働き方の決めからお客様の試験の種を作らない
+import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -47,7 +49,7 @@ async function main() {
     .in("kind", ["decision", "instruction", "correction"]).like("origin_ref", "kb:%").is("retired_at", null).gte("said_at", since).order("said_at", { ascending: false }).order("id").range(a, b));
   const sendsRaw = await readAll<Rec>("takeuchi_records(sends)", (a, b) => sb.from("takeuchi_records").select("id, origin_ref, kind, quote, context, scene, said_at, source_id")
     .in("kind", ["sent_line", "pressed_aix"]).gte("said_at", sendSince).order("said_at", { ascending: false }).order("id").range(a, b));
-  const thoughtsRaw = await readAll<{ id: string; kind: string; kb_ids: string[] | null }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, kb_ids").neq("status", "retired").order("id").range(a, b));
+  const thoughtsRaw = await readAll<{ id: string; kind: string; kb_ids: string[] | null }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, kb_ids").neq("status", "retired").not("scenes", "cs", ST2_NOT_WORK_CS).order("id").range(a, b));
   const decisions: SeedDecision[] = decisionsRaw.map((r) => ({ recordId: r.id, kbId: r.source_id, quote: r.quote, context: r.context, scene: r.scene, saidAt: r.said_at }));
   const sends: SeedSend[] = sendsRaw.map((r) => ({ recordId: r.id, quote: r.quote, scene: r.scene, saidAt: r.said_at }));
   const thoughts: SeedThought[] = thoughtsRaw.map((r) => ({ id: r.id, kind: r.kind, kb_ids: r.kb_ids ?? [] }));

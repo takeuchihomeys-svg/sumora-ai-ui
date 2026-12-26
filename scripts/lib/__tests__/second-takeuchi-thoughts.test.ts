@@ -1,6 +1,8 @@
 // 実行: npx tsx scripts/lib/__tests__/second-takeuchi-thoughts.test.ts
 // 2026-12-24 作業員W1（台帳 #1613／#1624）: ②考えの最初の種（軸9・原則10・足した10＝12/25 #1667 で順番3本）と、根拠の記録の id への引き直し（合成の id だけ）
-import { seedThoughts, thoughtRows, ST2_THOUGHT_READERS } from "../second-takeuchi-thoughts";
+import { seedThoughts, workThoughts, thoughtRows, thoughtEmbedText, isWorkThought, ST2_THOUGHT_READERS, ST2_WORK_READERS, ST2_WORK_SCENE, ST2_NOT_WORK_CS } from "../second-takeuchi-thoughts";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { AXES, PRINCIPLES } from "../takeuchi-model";
 import { ST2_THOUGHT_ID_RE } from "../../../app/lib/second-takeuchi-records";
 
@@ -39,6 +41,49 @@ console.log("表の行");
   t("根拠の記録が1つも無い考えは入れない（表の CHECK と同じ）", noEvidence.includes("st:greeting_overnight") && !rows.some((r) => r.id === "st:greeting_overnight") && rows.every((r) => r.evidence_record_ids.length >= 1));
   t("読む所は4つ・作った人の印", rows.every((r) => r.readers.join() === ST2_THOUGHT_READERS.join() && r.created_by === "second-takeuchi-import --thoughts"));
   t("id の形の違う種・重なりは入れない", thoughtRows([{ ...seeds[0], id: "ax:Bad-Id" }, seeds[0], seeds[0]], { kbFull, qFull, recId }).badId.join() === "ax:Bad-Id," + seeds[0].id && badId.length === 0);
+}
+
+// 2026-12-26 統括役（台帳 #1827・KB f0245bdf）: 竹内さんが仕事を頼む時の考え方（場面 work・重み em:）。お客様の番の29本とは別の束・同じ表
+console.log("仕事の進め方");
+{
+  const w = workThoughts();
+  const P0 = new Set(["75e7121d", "d16cfe1b", "8805bd74", "2e164f41", "d923859f", "80b32481", "415c8259", "57dc5b01", "8b0ff31f", "c645508d"]);
+  t("12本・全部 重み（emphasis）・id は em:・表の CHECK の形・重ならない", w.length === 12 && w.every((x) => x.kind === "emphasis" && x.id.startsWith("em:") && ST2_THOUGHT_ID_RE.test(x.id)) && new Set(w.map((x) => x.id)).size === 12, w.map((x) => x.id).join());
+  t("場面は work だけ・読む所は統括役・問いの予想・報告（試験と毎朝の自己改善は読まない）", w.every((x) => x.scenes.join() === ST2_WORK_SCENE && (x.readers ?? []).join() === "conductor,question,report") && !ST2_WORK_READERS.includes("exam") && !ST2_WORK_READERS.includes("self_improve"));
+  t("お客様の番の29本（seedThoughts）に混ざらない・id も重ならない", seeds.every((x) => !isWorkThought(x)) && w.every((x) => isWorkThought(x)) && !w.some((x) => seeds.some((y) => y.id === x.id)) && seeds.length === 29);
+  t("どれも根拠の決め（8字の16進）と当たる時を持つ", w.every((x) => x.kb8.length >= 1 && x.kb8.every((k) => /^[0-9a-f]{8}$/.test(k)) && !!x.when_yes), w.filter((x) => !x.kb8.length || !x.when_yes).map((x) => x.id).join());
+  t("rank は根拠の決めの段（P0 を1つでも持てば 0・無ければ 1）", w.every((x) => x.rank === (x.kb8.some((k) => P0.has(k)) ? 0 : 1)), w.filter((x) => x.rank !== (x.kb8.some((k) => P0.has(k)) ? 0 : 1)).map((x) => x.id).join());
+  t("竹内さんの言った4つ（根本から・土台から細かく・全部の記録で・つなぐ）が入っている", ["em:root_first", "em:foundation_subdivide", "em:all_history", "em:connect_first"].every((id) => w.some((x) => x.id === id)));
+  t("今日の決め（指示は最善の方法を先に f0245bdf）と根本の P0（75e7121d）が根拠にある", w.find((x) => x.id === "em:best_way_first")!.kb8.includes("f0245bdf") && w.find((x) => x.id === "em:root_first")!.kb8.includes("75e7121d"));
+  const kbFull = new Map([["75e7121d", "75e7121d-0000-4000-8000-000000000011"]]);
+  const recId = new Map([["kb:75e7121d-0000-4000-8000-000000000011", 10000]]);
+  const { rows: wr, noEvidence: wn } = thoughtRows(w, { kbFull, qFull: new Map(), recId });
+  const root = wr.find((r) => r.id === "em:root_first");
+  t("表の行: 読む所は仕事の進め方の3つ・場面 work・根拠の記録の id", !!root && root.readers.join() === "conductor,question,report" && root.scenes.join() === "work" && root.evidence_record_ids.join() === "10000" && wn.length === 11);
+  const sr = thoughtRows(seeds, { kbFull: new Map([["8ab7558d", "8ab7558d-0000-4000-8000-000000000001"]]), qFull: new Map(), recId: new Map([["kb:8ab7558d-0000-4000-8000-000000000001", 11]]) }).rows;
+  t("表の行: お客様の番の考えの読む所は今まで通り4つ", sr.length >= 1 && sr.every((r) => r.readers.join() === ST2_THOUGHT_READERS.join()));
+  const tx = thoughtEmbedText({ name: "名", statement: "言い分", when_yes: "当", when_no: null });
+  t("埋め込みの文: 名前・言い分・当たる時（無い欄は入れない）", tx === "名\n言い分\n当たる時: 当");
+  t("絞りの値は場面 work を含む配列の形（PostgREST の cs）", ST2_NOT_WORK_CS === "{work}");
+}
+
+// 自己点検（構造）: 考えの表を読む台本は、お客様の番だけを読むなら work の絞りを付ける。全部を読んでよいのは統括役の入口・取り込み・問いの予想だけ
+console.log("表を読む台本の見張り");
+{
+  const root = join(__dirname, "..", "..", "..");
+  const ALL_OK = new Set(["scripts/ask-second-takeuchi.ts", "scripts/second-takeuchi-import.ts", "app/lib/second-takeuchi-import-server.ts"]);
+  const MUST_FILTER = ["scripts/thought-problem-seeds.ts", "scripts/thought-problems-exam.ts", "scripts/strategy-kb-link.ts"];
+  const files: string[] = [];
+  for (const d of ["scripts", "scripts/lib", "app/lib"]) {
+    const dir = join(root, d);
+    if (!existsSync(dir)) continue;
+    for (const n of readdirSync(dir)) if (n.endsWith(".ts")) files.push(`${d}/${n}`);
+  }
+  const readers = files.filter((p) => /from\("takeuchi_thoughts"\)\s*\.select\(/.test(readFileSync(join(root, p), "utf8")));
+  const bad = readers.filter((p) => !ALL_OK.has(p) && !readFileSync(join(root, p), "utf8").includes(`.not("scenes", "cs", ST2_NOT_WORK_CS)`));
+  t("表を読む台本は全部、work の絞りを付けるか、全部を読んでよい所", readers.length >= 6 && bad.length === 0, `読む ${readers.length}・絞りの無い ${bad.join(",")}`);
+  t("お客様の番を読む3つ（試験の種・試験の考え・作戦の表）は絞りを付けている", MUST_FILTER.every((p) => readers.includes(p) && readFileSync(join(root, p), "utf8").includes(`.not("scenes", "cs", ST2_NOT_WORK_CS)`)), MUST_FILTER.filter((p) => !readers.includes(p)).join());
+  t("悪い入力: 絞りの無い新しい読み口は見張りに引っかかる", (() => { const src = `sb.from("takeuchi_thoughts").select("id")`; return /from\("takeuchi_thoughts"\)\s*\.select\(/.test(src) && !src.includes(`.not("scenes", "cs", ST2_NOT_WORK_CS)`); })());
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);

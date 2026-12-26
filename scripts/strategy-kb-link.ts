@@ -11,6 +11,8 @@ import { fetchAllRows } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { kbTopicsOf, kbLinkReportOf, kbLinkMorningLine, type KbRow } from "./lib/strategy-kb-link";
 import { STRATEGY_LEAVES, STRATEGY_THOUGHT_LINKS, thoughtUnlinked } from "../app/lib/strategy-table";
+// 2026-12-26 統括役（#1827）: 作戦の表はお客様の番の表＝仕事の進め方の考え（場面 work）は「結ばない考え」に数えない
+import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -36,7 +38,7 @@ async function main() {
     for (const r of (data ?? []) as Array<{ id: string; insight: string | null }>) insight.set(r.id, r.insight ?? "");
   }
   reads++;
-  const { data: th, error: thErr } = await sb.from("takeuchi_thoughts").select("id").limit(500);
+  const { data: th, error: thErr } = await sb.from("takeuchi_thoughts").select("id").not("scenes", "cs", ST2_NOT_WORK_CS).limit(500);
   if (thErr) throw new Error(`takeuchi_thoughts: ${thErr.message}`);
   const sec = Math.round((Date.now() - t0) / 100) / 10;
 

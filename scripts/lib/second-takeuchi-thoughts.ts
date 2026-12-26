@@ -14,10 +14,35 @@ export type ThoughtSeed = {
   axis_values: Record<string, unknown> | null; rank: number | null; scenes: string[];
   /** 根拠の決め（設計知見の id の先頭8字）と竹内さんへの問い（owner_questions の id の先頭8字） */
   kb8: string[]; q8: string[];
+  /** 読む所（無ければ ST2_THOUGHT_READERS＝お客様の番の4つ）。仕事の進め方の考えは ST2_WORK_READERS */
+  readers?: readonly string[];
 };
 /** 読む所（問いの予想・毎朝の自己改善・試験・報告） */
 export const ST2_THOUGHT_READERS: readonly string[] = ["question", "self_improve", "exam", "report"];
 export const ST2_THOUGHT_CREATED_BY = "second-takeuchi-import --thoughts";
+
+// 2026-12-26 統括役（台帳 #1827・柱7・竹内さん 12/26 11時「設計知見と第二の竹内協力してさ、指示とかあったらそこ最善の方法を考えて俺に言ってもらったら一番いい」・KB f0245bdf）:
+//   上の29本は全部「お客様の番の考え」（返信か AIX か・書き方・順番）。竹内さんが仕事を頼む時の考え方（根本から・土台から細かく・全部の記録で・つなぐ）の入れ物が無かった。
+//   同じ表（takeuchi_thoughts）に場面 work・読む所 ST2_WORK_READERS で入れる（DDL なし・種類は emphasis＝重み・id は em:）。
+//   ★ お客様の番を読む所（試験の種 thought-problem-seeds・試験の考え thought-problems-exam・作戦の表 strategy-kb-link）は work を読まない
+//     （読むと、働き方の決めからお客様の試験の問題の種ができ、作戦の表に「結ばない考え」の穴が出る）。表から読む時は .not("scenes", "cs", ST2_NOT_WORK_CS) を付ける
+//     （試験 second-takeuchi-thoughts.test が、表を読む台本の全部に「絞りがあるか・全部を読んでよい所か」を見張る）。
+//   seedThoughts() は今まで通りお客様の番の29本だけ（試験・作戦の表の写しが読む）。仕事の進め方は workThoughts()。取り込み（second-takeuchi-import --thoughts）が両方を入れる。
+//   rank＝根拠の決めの段（P0 を1つでも持てば 0・P1 だけなら 1）＝ぶつかったら小さい方が先。言い回しは私の要約・正本は kb8 の決め（竹内さんの言葉は決めの context）
+/** 仕事の進め方の考えの場面（お客様の場面の名前と重ならない） */
+export const ST2_WORK_SCENE = "work";
+/** 仕事の進め方の考えを読む所（統括役が竹内さんの指示を受けた時・竹内さんへの問いの予想・報告）。試験と毎朝の自己改善（お客様の番）は読まない */
+export const ST2_WORK_READERS: readonly string[] = ["conductor", "question", "report"];
+/** お客様の番の考えだけを表から読む時の絞りの値（supabase-js: .not("scenes", "cs", ST2_NOT_WORK_CS)＝場面に work を持つ行を外す） */
+export const ST2_NOT_WORK_CS = `{${ST2_WORK_SCENE}}`;
+/** 仕事の進め方の考えか（場面に work を持つ） */
+export function isWorkThought(t: { scenes?: ReadonlyArray<string> | null }): boolean {
+  return (t.scenes ?? []).includes(ST2_WORK_SCENE);
+}
+/** 考えの埋め込みに使う文（名前・言い分・当たる時・当たらない時）。取り込みと ask-second-takeuchi が同じ文で測る */
+export function thoughtEmbedText(t: { name: string; statement: string; when_yes?: string | null; when_no?: string | null }): string {
+  return [t.name, t.statement, t.when_yes ? `当たる時: ${t.when_yes}` : "", t.when_no ? `当たらない時: ${t.when_no}` : ""].filter(Boolean).join("\n");
+}
 
 /** 足した10本（竹内さんの決め・言い回しは私の要約・正本は kb8 の決め） */
 const EXTRA_THOUGHTS: ThoughtSeed[] = [
@@ -84,6 +109,64 @@ export function seedThoughts(): ThoughtSeed[] {
   return [...axes, ...prs, ...EXTRA_THOUGHTS.map((t) => ({ ...t, kb8: uniq(t.kb8), q8: uniq(t.q8) }))];
 }
 
+/** 竹内さんが仕事を頼む時の考え方（12本・場面 work・重み em:）。根拠は竹内さんの決め（P0・P1）。言い回しは私の要約 */
+const work = (id: string, name: string, statement: string, when_yes: string, when_no: string | null, rank: number, kb8: string[]): ThoughtSeed =>
+  ({ id, kind: "emphasis", name, statement, when_yes, when_no, axis_values: null, rank, scenes: [ST2_WORK_SCENE], kb8, q8: [], readers: ST2_WORK_READERS });
+const WORK_THOUGHTS: ThoughtSeed[] = [
+  work("em:root_first", "根本から直す（上辺を1つずつ直さない）",
+    "質が上がらない時は上辺を1つずつ直さず、届いていない・連携していない・土台が整っていない根本を見つけて強化する。本質から直し、連鎖の影響を確かめて全部を連動させる",
+    "1件・1通の外れや悪い数を見た時／直す案が「指示を1つ足す」「その場の言い換え」になっている時", "根本を直した後に残った1行の言い違いだけの時（それも同じ型を全件で数えてから）",
+    0, ["75e7121d", "2d4821d3", "18fdbece"]),
+  work("em:foundation_subdivide", "土台→細分化→状況ごとの重要",
+    "質が上がらない基本の要因は、考え方の土台が足りないか、細かく細分化されていないかの2つ。足りない所は実際に何が必要かまで細かく分け、状況ごとに何が重要かを決める。同じ型（土台→細分化→物差し→弱い所を自動で見つける→統括につなぐ）を他の分野にも当てる",
+    "新しい分野・地図・物差しを作る時／外れの原因が場面の読み違いの時", "土台も細分化もあって、届いていないだけの時（→ 足すより先につなぐ）",
+    0, ["d16cfe1b", "0f38f47f", "b0eb9d27"]),
+  work("em:connect_first", "足すより先につなぐ（連携）",
+    "新しく足す前に、作った部品が本番に届いているか（持つ→届く→使う→反映）と、設計知見・統括・ブレインとの連携に抜けが無いかを細かく確かめてつなぐ",
+    "作ったのに効かない・off のまま・材料が届いていない時／新しい部品を足す前", "つなぐ先がそもそも無い時（→ 土台から）",
+    0, ["3041baaa", "c645508d", "8b0ff31f"]),
+  work("em:db_first", "本番の DB を読んでから決める",
+    "原因を決める前・直す前に本番 DB の実データ（件数・間隔・列の有無）を読む。画面の文や記憶で決めない。連続で保存できていた等の事実は、設計の正しさの証拠として先に確かめる",
+    "原因の判断・見込み・報告の数を出す時", null,
+    0, ["d923859f"]),
+  work("em:record_same_day", "決めはその日に DB と台帳へ",
+    "打ち合わせの決めはその場で設計知見に1本ずつ残し（会話の記憶で読み取らない）、決めたその日に最上位のやることに入れて、担当と始める日まで決める",
+    "竹内さんが何かを決めた・頼んだ時", "決めでなく事実を1つ答えただけの時（答えは問いの記録へ）",
+    0, ["80b32481", "5b0ed51c"]),
+  work("em:finish_through", "やり切る（途中で放棄しない）",
+    "根本・土台・バックデータ・連携の仕事は絶対リスト（柱）に入れ、1人1つずつ本番の数まで終える。新しい頼みは柱の子に入れ、途中で別の事に移らない。改善の流れの詰まりは新しい事より先に直す",
+    "新しい頼みが来た時・作業員の割り振りを変える時・流れの詰まりが出た時", null,
+    1, ["8a553342", "9e0ef8e5"]),
+  work("em:fix_on_the_spot", "見つけた弱い所はその場で強化の順に入れる",
+    "作業の途中で強化できる所・弱い部分が見つかったら、待たずにその場で強化の順に入れ、統括がそこを細部まで改善する。学習の後は、どう強化するか・何が足りないかの仕組みを作って反映する",
+    "作業の途中で別の弱い所・抜けを見つけた時", "今の柱の仕事を放り出して乗り換える事ではない（柱の子に入れる＝やり切る）",
+    0, ["8805bd74", "415c8259", "57dc5b01"]),
+  work("em:volume_first", "質の上がる件数の多い型から",
+    "質を上げるのが最優先。作業は竹内さんとの一致の外れの件数の多い型から選び、1件だけの狭い直しは後回しにする",
+    "作業の順を決める時・作業員に仕事を渡す時", "竹内さんが名指しした1件・お客様に害が出る1件",
+    1, ["0b82e4b1"]),
+  work("em:all_history", "竹内さんの全部の記録で作る",
+    "質の物差し・地図・見込み・第2の竹内は、直近4週間に縛らず竹内さんの全部の記録（LINE の文・押した AIX・直した下書き・答え・決め・打ち合わせ）で作る。窓は本番の見張りだけに使う",
+    "物差し・地図・正解・見込みを作る時", "本番の今の動き（見張り）を見る時",
+    1, ["b8746c44", "9a492be5"]),
+  work("em:near_takeuchi", "竹内さんならどうするか",
+    "直す時・悪化や外れを掘る時は、限りなく竹内さんに近づけるために「竹内さんならこの番でどうするか」で考える。従業員の番と書き手が分からない番の正解は、第2の竹内の「竹内さんならこの一手」に作り直す",
+    "試験の正解・外れの見方・直す向きを決める時", "竹内さんの一手が記録に無い場面（推測で埋めず竹内さんに聞く）",
+    0, ["2e164f41", "be7569b1"]),
+  work("em:prod_cycle", "本番に反映して循環させる",
+    "直しは試験と影の比べの結果で毎朝スイッチを上げて本番に反映し、改善の循環を速く回す（off のまま残さない・影の比べは安いモデルで大量に）。悪化が出たら戻す",
+    "直しを on にする時・効き目を測る時・off のままの物を見つけた時", "試験か本番で悪化が出た物（戻す）",
+    1, ["8b3214af", "151ad410"]),
+  work("em:best_way_first", "言われた形のまま作らず最善の方法を先に伝える",
+    "竹内さんの指示が来たら、言われた形のまま作る前に、設計知見と第2の竹内を一緒に引いて最善の方法を考え、先に伝える。直す案は過去の決定・似た外れと協力して出す。確認事項は作業員・統括役で決めず竹内さんに確かめる",
+    "竹内さんの指示・頼みが来た時", "事実を1つ答えるだけの問い",
+    1, ["f0245bdf", "82a2a3e9", "e5927f92"]),
+];
+/** 仕事の進め方の考え（場面 work・読む所 ST2_WORK_READERS）。seedThoughts() には入れない（お客様の番の写しが読むため） */
+export function workThoughts(): ThoughtSeed[] {
+  return WORK_THOUGHTS.map((t) => ({ ...t, kb8: uniq(t.kb8), q8: uniq(t.q8), readers: [...(t.readers ?? ST2_WORK_READERS)] }));
+}
+
 export type ThoughtRow = {
   id: string; kind: ThoughtKind; name: string; statement: string; when_yes: string | null; when_no: string | null;
   axis_values: Record<string, unknown> | null; rank: number | null; scenes: string[]; readers: string[];
@@ -105,7 +188,7 @@ export function thoughtRows(seeds: ReadonlyArray<ThoughtSeed>, o: { kbFull: Read
     if (!ev.length) { noEvidence.push(s.id); continue; }
     rows.push({
       id: s.id, kind: s.kind, name: s.name, statement: s.statement, when_yes: s.when_yes, when_no: s.when_no, axis_values: s.axis_values, rank: s.rank,
-      scenes: [...s.scenes], readers: [...ST2_THOUGHT_READERS], status: "hypothesis", evidence_record_ids: ev, kb_ids: [...new Set(kbIds)], created_by: o.createdBy ?? ST2_THOUGHT_CREATED_BY,
+      scenes: [...s.scenes], readers: [...(s.readers ?? ST2_THOUGHT_READERS)], status: "hypothesis", evidence_record_ids: ev, kb_ids: [...new Set(kbIds)], created_by: o.createdBy ?? ST2_THOUGHT_CREATED_BY,
     });
   }
   return { rows, noEvidence, badId };
