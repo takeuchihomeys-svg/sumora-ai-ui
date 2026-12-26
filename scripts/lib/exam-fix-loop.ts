@@ -363,6 +363,7 @@ export type Spread = { p50: number | null; p90: number | null };
 // 2026-12-26 作業員W1（#1830・統括役「ブレインの材料には間に合わない・記録には届く 212/215 の言い直しもその通りで」）:
 //   ready（材料を組み終えた時に入口の答えがあったか＝ブレインの材料に間に合ったか）と recorded（digest.ci＝入口の答えが判断の記録に入ったか）は別の数。
 //   core:intake_reach:in_time は ci を数えていて「間に合った」と読める（#749 を 11/28 に 100% で閉じた）＝2つを並べて出し、取り違えないようにする
+//   12/26 #1830 ③ から朝の in_time は ready で数え、ci の数は core:intake_reach:recorded（intakeReachCounts）
 export type ItmStat = { n: number; start: Spread; mat: Spread; gap: Spread; ready: { ok: number; of: number }; recorded: { ok: number; of: number } | null };
 /** itms と同じ並びで ci（その番の digest.ci があるか）を渡すと recorded も数える。並びの長さが違う・渡さない時は recorded=null（数えない） */
 export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>, ci: ReadonlyArray<boolean> | null = null): ItmStat {
@@ -380,6 +381,28 @@ export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>, ci: R
   });
   const sp = (xs: number[]): Spread => ({ p50: pctl(xs, 0.5), p90: pctl(xs, 0.9) });
   return { n: of, start: sp(st), mat: sp(me), gap: sp(gp), ready: { ok, of }, recorded: withCi ? { ok: rec, of } : null };
+}
+/**
+ * 2026-12-26 作業員W1（#1830 ③・統括役「core:intake_reach:in_time を itm の ready で数え直す。#749 に『誤って閉じた』と書きました」）:
+ *   朝の数（scripts/self-improve.ts）の元。渡すのは入口を呼ぶ番だけ（申込以降と、最後の通がこちらの番を除いた判断）。
+ *   inTime＝材料を組み終えた時（ブレインの呼び出しの直前）に入口の答えがあった番（digest.itm の3つ目が 1）／recorded＝判断の記録に入口の答えが入った番（digest.ci）／
+ *   noItm＝itm の無い番（入口を流していない・形が違う）。分母はどれも渡した番の全部＝itm の無い番は間に合っていない側（前の in_time は recorded と同じ数え方だった）
+ */
+export type IntakeReachCounts = { n: number; inTime: number; recorded: number; noItm: number };
+export function intakeReachCounts(rows: ReadonlyArray<{ itm?: unknown; ci?: unknown }>): IntakeReachCounts {
+  let inTime = 0, recorded = 0, noItm = 0;
+  for (const r of rows) {
+    const p = typeof r.itm === "string" ? r.itm.split("|") : null;
+    if (!p || p.length !== 3 || !Number.isFinite(Number(p[1])) || p[1] === "") noItm++;
+    else if (p[2] === "1") inTime++;
+    if (typeof r.ci === "string" && r.ci !== "") recorded++;
+  }
+  return { n: rows.length, inTime, recorded, noItm };
+}
+/** 朝の1行の句（in_time と recorded を並べる・取り違えない言い方） */
+export function intakeReachCountsPhrase(c: IntakeReachCounts): string {
+  const p = (a: number) => (c.n ? `${Math.round((a / c.n) * 100)}%` : "—");
+  return `入口の読みがブレインの材料に間に合った ${p(c.inTime)}（${c.inTime}/${c.n}）・記録には届く ${p(c.recorded)}（${c.recorded}/${c.n}）${c.noItm ? `・時刻の記録なし ${c.noItm}` : ""}`;
 }
 /** ready と recorded の1句（朝の1行・注意の1行で同じ言い方） */
 export function intakeReachPhrase(st: ItmStat): string {

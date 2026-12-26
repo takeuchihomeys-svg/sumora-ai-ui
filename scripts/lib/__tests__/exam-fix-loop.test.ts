@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   LOOP_KINDS, LOOP_TYPES, PILLAR_ROW, KNOWN_CHILD_PARENT, loopTypeOfMiss, missBundlesOf, decisionBundleOf, goldConflictBundleOf, partBundlesOf,
   placeBundle, loopNoteOf, appendLoopNote, fixDoneVerdict, mayCloseFix, partSwitchesOf, loopMetrics, loopMorningLine, loopFlowCheck, loopQualityRows,
-  loopNotesOf, loopTypeOfRow, doneChecksOf, pctl, itmStatsOf, intakeCaveatOf, intakeReachPhrase, primaryRouteOf,
+  loopNotesOf, loopTypeOfRow, doneChecksOf, pctl, itmStatsOf, intakeCaveatOf, intakeReachPhrase, intakeReachCounts, intakeReachCountsPhrase, primaryRouteOf,
   LOOP_KIND_THOUGHTS, LOOP_TYPE_THOUGHTS, MAP_AXIS_THOUGHT, loopThoughtsOf, loopThoughtProblems, mapBundlesOf,
   type LoopType, type LoopTypeKey, type MissItem, type PartRowLite, type LedgerRowLite, type LoopPlacement, type DoneCheck, type LoopBundle,
 } from "../exam-fix-loop";
@@ -285,5 +285,21 @@ ok("地図の点検の束（穴は1束に合流・葉は別の束・合流の葉
   // 悪い入力: 元が無い・0 だけ・種類の読めない鍵
   assert.deepEqual(mapBundlesOf({}), [], "元が無ければ束を作らない");
   assert.deepEqual(mapBundlesOf({ holes: { "no_act（x）": 0, "（頭の無い鍵）": 5 }, unused: ["join_apply"], joins: ["join_apply"] }), [], "0 と種類の読めない鍵と合流の葉だけなら束なし");
+});
+// 2026-12-26 作業員W1（#1830 ③）: 朝の core:intake_reach:in_time は itm の ready（ブレインの材料に間に合った）・recorded は ci（記録に入った）。分母は渡した番の全部
+ok("朝の入口の届き: in_time は itm の ready・recorded は ci・時刻の記録が無い番は間に合っていない側", () => {
+  const c = intakeReachCounts([
+    { itm: "1.2|3.4|1", ci: "x" }, { itm: "1.0|3.0|0", ci: "x" }, { itm: "-|2.0|0", ci: "x" },
+    { ci: "x" }, { itm: "bad", ci: "" }, { itm: "1.0||1" }, { itm: 5 as unknown, ci: 7 as unknown },
+  ]);
+  assert.deepEqual(c, { n: 7, inTime: 1, recorded: 4, noItm: 4 }, "ready は1番だけ・記録は ci の文字のある4番・時刻の記録が読めない4番（無い・形違い・秒が空・文字でない）");
+  assert.ok(c.inTime <= c.n && c.recorded <= c.n);
+  assert.deepEqual(intakeReachCounts([]), { n: 0, inTime: 0, recorded: 0, noItm: 0 });
+  assert.equal(intakeReachCountsPhrase(c), "入口の読みがブレインの材料に間に合った 14%（1/7）・記録には届く 57%（4/7）・時刻の記録なし 4");
+  assert.equal(intakeReachCountsPhrase(intakeReachCounts([])), "入口の読みがブレインの材料に間に合った —（0/0）・記録には届く —（0/0）", "番が無い日は割合を出さない");
+  // 悪い入力: 記録に入っただけの番（ci だけ・itm の ready が 0）を「間に合った」に数えない（11/28 #749 を閉じた数え方に戻らない）
+  const onlyRec = intakeReachCounts(Array.from({ length: 10 }, () => ({ itm: "1|9|0", ci: "x" })));
+  assert.equal(onlyRec.inTime, 0); assert.equal(onlyRec.recorded, 10);
+  assert.match(intakeReachCountsPhrase(onlyRec), /間に合った 0%（0\/10）・記録には届く 100%（10\/10）/);
 });
 console.log(`exam-fix-loop ok ${n}`);
