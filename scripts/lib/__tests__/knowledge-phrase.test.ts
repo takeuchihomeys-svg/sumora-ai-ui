@@ -60,6 +60,21 @@ t("言い分の向き: 付ける pos／付けない neg／両方 mix（後ろの
   assert.equal(mentionsOf("「かしこまりました」ではなく「はい」で受ける").op_hai, "pos");
   assert.equal(mentionsOf("「かしこまりました」と返す。承知しましたは使わない").op_kashikomari, "mix");
   assert.equal(mentionsOf("ご査収くださいと添える。").gosashu, "pos");
+  // 12/26 の目の点検で付けない側に数えていた形（受け止めの「止め」・問題ないの「ない」）は付ける側
+  assert.equal(mentionsOf("即座に「かしこまりました」で受け止め、次の提案へ進む").op_kashikomari, "pos");
+  assert.equal(mentionsOf("心情を受け止める言葉(「かしこまりました」など)を優先し、『問題ない』と伝える").op_kashikomari, "pos");
+  assert.equal(mentionsOf("「かしこまりました」は避けること").op_kashikomari, "neg");
+  assert.equal(mentionsOf("お気軽にの一文は書きません").okigaru, "neg");
+  // 鉤括弧の後の「ではなく」（中の「!!」で文を切らない）・「で始めず」・前の NG 構成（後ろに OK があれば付ける側）
+  assert.equal(mentionsOf("「お待ち合わせで何卒よろしくお願い致します!!」ではなく、承諾を仰ぐ形にする").nanisotsu, "neg");
+  assert.equal(mentionsOf("締めは「当日は何卒よろしくお願いします」ではなく「明日は何卒よろしくお願いします!」と書く").nanisotsu, "mix");
+  assert.equal(mentionsOf("事務的な確認文(「かしこまりました」「ご案内させて頂きます」)で始めず、宛名で呼びかける").op_kashikomari, "neg");
+  assert.equal(mentionsOf("NG構成:[承認]かしこまりました→[確認]時刻を復唱").op_kashikomari, "neg");
+  assert.equal(mentionsOf("NG構成:[承認]のみ→OK構成:[承認(かしこまりました)]+[次アクション]").op_kashikomari, "pos");
+  assert.equal(mentionsOf("NG構成:[承認]のみ。〇〇さんには「かしこまりました」で受ける").op_kashikomari, "pos");
+  // 読点の後の別の事の打ち消しは効かない／句を指し直す「その文を削除」は効く
+  assert.equal(mentionsOf("「かしこまりました!!」で受け止めた後、他社への言及は避け、条件を復唱する").op_kashikomari, "pos");
+  assert.equal(mentionsOf("AIは「いつでもお気軽にご相談ください」と書いたが、スタッフはその文を削除した").okigaru, "neg");
   // 打ち消しは同じ文の中だけ（次の文の「ない」は効かない）
   assert.equal(mentionsOf("何卒よろしくで締める。空きが無い時は伝えない").nanisotsu, "pos");
   // 本文が無い・文字列でない
