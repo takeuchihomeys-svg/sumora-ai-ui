@@ -21,6 +21,10 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
+import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
+import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow"; // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
+import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
+import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
@@ -74,6 +78,11 @@ export type FlowFacts = {
   /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
    *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
   ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
+  /** 7日に答えた確認事項 × source_ref の台帳の行（2026-12-26 統括役 #1888）。読めなければ null */
+  ownerAnswers?: AnswerItemFact[] | null;
+  /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
+  fourCounts?: { row: FourCountsFact | null } | null;
+  rankHits?: RankHitsFacts | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
   /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
@@ -136,6 +145,8 @@ export type FlowFacts = {
   cronUnlogged?: string[] | null;
   /** 記録の無い cron を route の文で分けた物（包んでいない／GET が無い＝405／包んだがまだ回っていない・2026-12-23 作業員W1 #1458）。無ければ分けずに出す */
   cronUnloggedSplit?: { notWrapped: string[]; noGet: string[]; wrappedNotRun: string[]; unread: string[] } | null;
+  /** 台帳の next_step の「直し済み: <名前> <sha> MM/DD HH:MM（MM/DD HH:MM の回で見る）」（閉じていない行・2026-12-26 統括役 #1888）。読めなければ null＝印なしと同じ扱い */
+  cronFixNotes?: CronFixNote[] | null;
   /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
@@ -230,7 +241,8 @@ export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; trie
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
 /** kb＝台帳に入れる時の設計知見の頭8字（無ければ流れの点検の決め 9e0ef8e5 ほか・check-improve-flow の syncFlowLedger） */
 /** 判定。stopped（任意）＝点検が動いていない（数の元が無い・止まった・直近の出力が0）＝段の行（members）が使う・この行の赤緑は変えない（12/24 W2 #1628 PDCA） */
-export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean };
+/** stall（任意・2026-12-26 統括役 #1888）: 判定が自分で決めた止まりの型（無ければ stall-types の id の表と理由の文で決める） */
+export type FlowJudgement = { state: FlowState; why: string; stopped?: boolean; stall?: StallType };
 /** members と judgeMembers（任意・12/24 W2 #1628 PDCA）: 他の行の判定から決める行（試験の PDCA の段の行）。judgeFlow の2回目に、1回目の結果を id で引いて決める（無い id は undefined）。
  *  deferTo（任意）: 同じ数を見る別の行の id。その行が正本（rows）にあれば、この行は結果に出さない（同じ数を2回赤にしない・台帳もその行の1本）。無ければこの行が自分で判定する（合流の順に強い） */
 export type FlowRow = {
@@ -240,7 +252,7 @@ export type FlowRow = {
   /** ledgerItem（任意・12/24 W2 #1648）: 赤の時に結ぶ台帳の行（その数を作る作業）。開いていれば流れの点検の台帳の行を新しく作らない（同じ作業を2行にしない・flow-ledger-sync の linked） */
   ledgerItem?: number;
 };
-export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean; ledgerItem?: number };
+export type FlowResult = { id: string; label: string; state: FlowState; why: string; owner: string; next: string; stopped?: boolean; ledgerItem?: number; stall?: StallType };
 
 const H = 3_600_000;
 const jstDayOf = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
@@ -910,6 +922,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 20時前「抜けないないようにちゃんと実行と反映していくように／これループで強化」・20時台「最優先で整える／かんりょうするまでちゃんとおこなう」・
+    //   KB 79dca53b（輪の P0）・4b0a6d3c ③・台帳 #1888）: 答えは確認事項の表に入るが、行を動かす人に届く道が無かった（12/26 20:20 の本番で5本・うち2本は答えが出たのに答え待ちのまま）
+    id: "owner_answer_moves",
+    label: "竹内さんが答えた問いの台帳の行が、答えから24時間以内に動いている（答えたのに止まっている行が無い）",
+    must: "7日に答えた確認事項（owner_questions の answered・source_ref に台帳の #id）の行が、答えから24時間以内に動いた（段が on・done・dropped・passed になった／答えの後に progress_at か next_step の [MM/DD HH:MM] の書き込みがある）。柱の入れ物は見ない",
+    owner: "統括役",
+    kb: ["79dca53b", "4b0a6d3c"],
+    next: "止まっている行の持ち主に答え（answer・owner_verdict）を渡し（作業員は SendMessage）、台帳の next_step に「[MM/DD HH:MM 統括役] 竹内さんの答え（問いの id）→ 次の一手」を1行。答えが出たのに答え待ち（waiting_owner）の行は todo か building に戻す。答えで閉じる行は竹内さんの答えを書いて閉じる（KB e5927f92）",
+    judge: (f) => answerMoveVerdict(f.ownerAnswers, f.nowMs),
+  },
+  {
     // 12/23 昼 竹内さん「俺から指摘あったことが結果となったら、結構その理由わかると思うから、そこから頻発してるミスの根本的な原因を探して、
     //   でそれをまたもし自信ないんだったら俺に聞いてもらったら…それを繰り返したら絶対にめっちゃ質高くなる」で本番DBを読むと、指摘の帳面（owner_pointers）
     //   396行のうち301行が受けたまま（同じ型を全分野で探す点検が一度も回っていない）、12/12 から新しい行が無かった。帳面に入る口が
@@ -1074,6 +1097,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 20時台「最優先で整える／かんりょうするまでちゃんとおこなう」・KB 4b0a6d3c ⑦・f06c2a00・bbf36ee2・#1838・#1770）:
+    //   部品⑦の「4つの数を出す道具」。作業員W1 の #1770 が晩の仕事「統括の受け持ち表」で own:_reach:summary を書く（12/26 21時は1行も無い＝最初の回は 12/26 の晩）。
+    //   決まりと実物の試験は scripts/lib/four-counts-flow.ts。目印の無い部品を 0 にするのは #1770 の済みの線（ここは道具が毎晩動いて数が出ているか）
+    id: "four_counts_tool",
+    label: "連携の4つの数（持つ→届く→使う→反映）が毎晩出ている（quality_daily の own:_reach:summary が2日以内・持つ部品が1つ以上）",
+    must: "晩の仕事「統括の受け持ち表」（scripts/audit-conductor-ownership.ts --days=7 --write）が毎晩 own:_reach:summary と部品ごとの own:<部品>:delivered・lift を書く。台帳の閉じ（済みの線 #1838）はこの数を measured に写す",
+    owner: "作業員W1（#1770）・統括役（#1838）",
+    next: "行が古い・無い時は晩の鎖の記録で「統括の受け持ち表」の rc を見る→落ちていれば作業員W1 へ。数が出たら台帳の閉じに写す",
+    kb: ["f06c2a00", "bbf36ee2", "4b0a6d3c"],
+    ledgerItem: 1770,
+    judge: (f) => fourCountsVerdict(f.fourCounts, f.nowMs),
+  },
+  {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…毎回放置していってる」・KB e237c114・4b0a6d3c ③・#1837）:
     //   実物: 弱い所の表の開いた物 308件・出た回数 8,110・最後の fixed は 11/14。表から台帳（作業員の列）への道が無かった
     id: "weakness_table_linked",
@@ -1149,6 +1185,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!r.candidates.length) return { state: "ok", why: `手の帯の後ろに点 ${PROMOTE_MIN_SCORE} 以上の重い行なし${uns}` };
       return { state: "bad", why: `手の帯の軽い行の後ろに重い行 ${r.candidates.length}本（うち竹内さんの決めにつながる ${r.decisionBehind}本・${r.candidates.slice(0, 4).map((c) => `#${c.id} 点 ${c.score}`).join("・")}）＝重い物が後ろに残る${uns}` };
     },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」→ KB e237c114「第2の竹内が竹内さんの順で並べ…」・
+    //   20時台「最優先で整える／かんりょうするまでちゃんとおこなう」→ 4b0a6d3c ④「当たりを数える」・台帳 #1837 ③）:
+    //   当たり＝竹内さんがもう一度言った事（新しい頼みの行が、前からの開いた行と題の近さ 0.72 以上）が、言う前の並べの写しで柱の前5本にいた。
+    //   外れ＝前5本にいなかった（埋もれていた）。決まりと実物（#1649→#450 など）の試験は scripts/lib/pillar-rank-hits.ts。
+    //   ここは写しが3時間ごとに残り数えが回っているかを見る（当たりの割合の線は竹内さんが決めるまで置かない・外れの行は理由の文に名前を出す）
+    id: "pillar_rank_hits",
+    label: "柱の並べの当たりを数えている（3時間ごとに並べの写し pillar_rank:front を残し、竹内さんの新しい頼みが言う前に柱の前5本にあったか埋もれていたかを pillar_rank:hits に数える・写しが26時間以内）",
+    must: "3時間ごとの流れの点検（--ledger）が並べの後に写しを残し、まだ数えていない竹内さんの頼みを数える（scripts/lib/pillar-rank-hits-run.ts）。外れ（埋もれていた行）は手の帯へ上げるか「並べ: 後でよい（理由）」を書く",
+    owner: "統括役（#1837 ③）",
+    next: "写しが無い・古い時は3時間ごとの回の記録の「並べの当たり（④）」の行を見る→落ちていれば直す。外れの行は手の帯へ上げるか、並べの重み（pillar-rank.ts）を直す",
+    kb: ["e237c114", "4b0a6d3c", "931ffc7f"],
+    ledgerItem: 1837,
+    judge: (f) => rankHitsVerdict(f.rankHits, f.nowMs),
   },
   {
     // 12/23 の実物: 作業員の動きは SendMessage の報告でしか見えず、止まっても（自分の裏の仕事を待ったまま等）統括役が聞くまで分からなかった
@@ -1292,18 +1343,53 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => {
       if (!f.cronJobs) return { state: "unknown", why: "繰り返す仕事の記録を読めなかった" };
       const unlogged = f.cronUnlogged ?? [];
-      const res = f.cronJobs.map((j) => ({ name: j.name, ...cronCadence(j.runs, f.nowMs, { sameHourDays: j.sameHourDays }) }));
+      const res = f.cronJobs.map((j) => ({ name: j.name, runs: j.runs, ...cronCadence(j.runs, f.nowMs, { sameHourDays: j.sameHourDays }) }));
       const md = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ") : "—");
-      const stale = res.filter((x) => x.state === "stale"), failing = res.filter((x) => x.state === "failing");
+      // 2026-12-26 統括役（#1888・KB ec2da13e「直し済みの古い赤」）: 台帳の「直し済み」の印がある止まり・落ち続けは、直しの後の回で分ける。
+      //   後の回がまだ＝次の回待ち（赤にしない・？）／後の回も落ちた＝直しが効かなかった（赤）／見る回の時刻＋6時間を過ぎても回が無い＝直した後の回が来ない（赤）。
+      //   12/26 の実物: learn-design-thinking（b33aef013 で直し済み・12/27 05:30 の回待ち）と reading-audit-weekly（775979450・12/28 09:40 の回待ち）が赤のまま残っていた
+      const notes = f.cronFixNotes ?? [];
+      const fixOf = (name: string) => { const n = latestFixNote(notes, name); return n ? { n, s: cronFixState(res.find((x) => x.name === name)?.runs ?? [], n, f.nowMs) } : null; };
+      const stale: typeof res = [], failing: typeof res = [];
+      const waiting: string[] = [], failedAfter: string[] = [], overdue: string[] = [];
+      for (const x of res) {
+        if (x.state !== "stale" && x.state !== "failing") continue;
+        const fx = fixOf(x.name);
+        if (fx?.s === "waiting") waiting.push(`${x.name}（${fx.n.sha.slice(0, 9)}・${fixMd(fx.n.dueAt)} の回で見る${fx.n.itemId ? `・#${fx.n.itemId}` : ""}）`);
+        else if (fx?.s === "failed_after_fix") failedAfter.push(`${x.name}（${fx.n.sha.slice(0, 9)} の後の回も落ちた）`);
+        else if (fx?.s === "overdue") overdue.push(`${x.name}（${fixMd(fx.n.dueAt)} の回が来ない）`);
+        else if (x.state === "stale") stale.push(x); else failing.push(x);
+      }
+      // 記録の無い cron: 包んだがまだ回っていない物に直し済みの印があれば同じに分ける（包んでいない・GET が無い・読めない物は今まで通り赤）
+      const split = f.cronUnloggedSplit;
+      const unloggedBad: string[] = [];
+      for (const u of unlogged) {
+        const fx = split?.wrappedNotRun.includes(u) ? fixOf(u) : null;
+        if (fx?.s === "waiting") waiting.push(`${u}（${fx.n.sha.slice(0, 9)}・${fixMd(fx.n.dueAt)} の回で見る${fx.n.itemId ? `・#${fx.n.itemId}` : ""}）`);
+        else if (fx?.s === "overdue") overdue.push(`${u}（${fixMd(fx.n.dueAt)} の回が来ない）`);
+        else unloggedBad.push(u);
+      }
+      const inBad = (xs: string[]) => xs.filter((x) => unloggedBad.includes(x));
+      const splitBad = split ? { notWrapped: inBad(split.notWrapped), noGet: inBad(split.noGet), wrappedNotRun: inBad(split.wrappedNotRun), unread: inBad(split.unread) } : split;
       const live = res.filter((x) => x.state === "ok" || x.state === "stale" || x.state === "failing").length;
       const retired = res.filter((x) => x.state === "retired").length;
-      if (stale.length || failing.length || unlogged.length) {
-        return { state: "bad", why: [
+      const tail = `／見ている ${live}本${retired ? `・30日より前に止まった ${retired}本は退いた扱い` : ""}`;
+      const waitText = waiting.length ? `直し済み・次の回待ち ${waiting.length}（${head(waiting, 4)}）` : "";
+      if (stale.length || failing.length || unloggedBad.length || failedAfter.length || overdue.length) {
+        const why = [
           stale.length ? `止まっている ${stale.length}（${head(stale.map((x) => `${x.name} 最後 ${md(x.lastAt)}・いつもは${x.everyText}`), 5)}）` : "",
           failing.length ? `落ち続けている ${failing.length}（${head(failing.map((x) => `${x.name} ${x.failStreak}回続けて`), 5)}）` : "",
-          unlogged.length ? `記録の無い vercel.json の cron ${unlogged.length}（${unloggedText(unlogged, f.cronUnloggedSplit)}）` : "",
-        ].filter(Boolean).join("・") + `／見ている ${live}本${retired ? `・30日より前に止まった ${retired}本は退いた扱い` : ""}` };
+          failedAfter.length ? `直しが効かなかった ${failedAfter.length}（${head(failedAfter, 4)}）` : "",
+          overdue.length ? `直した後の回が来ない ${overdue.length}（${head(overdue, 4)}）` : "",
+          unloggedBad.length ? `記録の無い vercel.json の cron ${unloggedBad.length}（${unloggedText(unloggedBad, splitBad)}）` : "",
+          waitText,
+        ].filter(Boolean).join("・") + tail;
+        // 止まりの型: 直していない・効かなかった・来ない＝持ち主が止まっている／包む所が無い＝作っていない／包んだがまだ回っていないだけ＝次の回待ち
+        const stall: StallType = stale.length || failing.length || failedAfter.length || overdue.length ? "owner_stalled"
+          : splitBad && !splitBad.notWrapped.length && !splitBad.noGet.length && !splitBad.unread.length ? "wait_next_run" : "not_built";
+        return { state: "bad", why, stall };
       }
+      if (waiting.length) return { state: "unknown", why: `${waitText}＝次の回の結果で緑か赤${tail}`, stall: "wait_next_run" };
       return { state: "ok", why: `繰り返す仕事 ${live}本はいつもの間隔で動いている${retired ? `（30日より前に止まった ${retired}本は退いた扱い）` : ""}` };
     },
   },
@@ -1736,7 +1822,7 @@ export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_F
   const resultOf = (r: FlowRow, run: () => FlowJudgement): FlowResult => {
     let j: FlowJudgement;
     try { j = run(); } catch (e) { j = { state: "unknown", why: `判定できない（${e instanceof Error ? e.message : String(e)}）` }; }
-    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}), ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) };
+    return { id: r.id, label: r.label, state: j.state, why: j.why, owner: r.owner, next: r.next, ...(j.stopped != null ? { stopped: j.stopped } : {}), ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}), ...(j.stall ? { stall: j.stall } : {}) };
   };
   // 任せた行（deferTo の行が正本にある）は出さない。1回目: ふつうの行。2回目: 他の行から決める行（judgeMembers・1回目の結果を id で引く・段の行どうしは見ない）
   const present = new Set(rows.map((r) => r.id));
@@ -1758,7 +1844,7 @@ export type MechanismPart = { no: string; label: string; rows: ReadonlyArray<str
 export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
-  { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating"], ledger: [1837, 1881], owner: "統括役" },
+  { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating", "owner_answer_moves"], ledger: [1837, 1881, 1888], owner: "統括役" },
   { no: "④", label: "柱の次を重い順に並べ、作業の前に読む決まりを付ける（当たりも数える）", rows: ["pillar_next_ranked", "pillar_head_rules", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
   // 2026-12-26 統括役（竹内さんの決め KB 70417c22・#1882）: ⑤に試験と第2の竹内の輪のつなぎ目（試験の考え方の正本 exam-thinking-canon の C 採点・A 戻す）を足した
   { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）と第2の竹内との輪（考えの採点・結果を戻す）", rows: ["exam_from_all_records", "exam_pdca_st2_thoughts_scored", "exam_pdca_st2_misses_back"], ledger: [1835, 1882], owner: "作業員W2・作業員W1・統括役" },
@@ -1797,6 +1883,7 @@ export function flowMorningLines(results: ReadonlyArray<FlowResult>): string[] {
   return [
     `### 芯: 改善の流れの詰まり（赤 ${bad.length}/${results.length}・KB 9e0ef8e5・赤は質の直しより先に埋める）`,
     ...mechanismLines(results),
+    ...stallTypeLines(results), // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型（一番多い型から直す）
     ...results.map((r) => `- ${r.state === "bad" ? "赤" : r.state === "ok" ? "緑" : "？"}｜${r.label}｜${r.why}${r.state === "bad" ? `｜→ ${r.next}` : ""}`),
   ];
 }

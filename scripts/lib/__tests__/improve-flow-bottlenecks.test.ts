@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
+import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
 import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
 import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
@@ -75,6 +76,9 @@ const green: FlowFacts = {
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
   talkingWhileSkipped: [],
   ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
+  ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
+  fourCounts: { row: { day: "2026-12-23", parts: 152, held: 61, usedCounted: 27, gapUsed: 34, reflectCounted: 22, reflectLiftOnly: 39, liftJudged: 18, liftUp: 7, liftDown: 4 } }, // 2026-12-26 統括役（#1838・#1770）: 4つの数の行（その日の行があれば緑）
+  rankHits: { snapAt: new Date(NOW - 2 * 3_600_000).toISOString(), items: [] }, // 2026-12-26 統括役（#1837 ③）: 並べの写しが2時間前（数えた頼み 0 でも写しが動いていれば緑）
   ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 4, kbDecisions7d: 4 },
   nightJobs: { night: "2026-12-22", total: 116, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"] },
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
@@ -547,6 +551,40 @@ t("実物⑯: 繰り返す仕事の落ち続け（401 が32回）・止まり（
   assert.equal(r.state, "bad");
   assert.ok(r.why.includes("learn-design-thinking 32回続けて") && r.why.includes("situation-grasp") && r.why.includes("記録の無い vercel.json の cron 1"));
   assert.equal(st({ ...green, cronUnlogged: ["/api/x"] }, "recurring_jobs_running").state, "bad");
+});
+t("実物（12/26 #1888）: 直し済みの印がある落ち続けは次の回待ち（？）・後の回も落ちたら「直しが効かなかった」・見る回が来なければ赤・包んだだけの cron も同じ", () => {
+  const NOWX = Date.UTC(2026, 11, 26, 11, 5); // 12/26 20:05 JST
+  const sweep = (at: number) => ({ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(at - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) });
+  const daily = (n: number, lastIso: string, ok: boolean) => Array.from({ length: n }, (_, i) => ({ at: new Date(Date.parse(lastIso) - i * 86_400_000).toISOString(), ok }));
+  const ldt = { name: "learn-design-thinking", runs: daily(5, "2026-12-25T20:30:33Z", false) };
+  const notes = parseCronFixNotes("直し済み: learn-design-thinking b33aef013 12/26 08:55（12/27 05:30 の回で見る）", NOWX, 1458);
+  const wait = st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX), ldt], cronUnlogged: [], cronFixNotes: notes }, "recurring_jobs_running");
+  assert.equal(wait.state, "unknown", wait.why);
+  assert.ok(wait.why.includes("直し済み・次の回待ち 1（learn-design-thinking（b33aef013・12/27 05:30 の回で見る・#1458））"), wait.why);
+  // 印が無ければ今まで通り赤
+  const red = st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX), ldt], cronUnlogged: [] }, "recurring_jobs_running");
+  assert.equal(red.state, "bad"); assert.ok(red.why.includes("落ち続けている 1（learn-design-thinking 5回続けて）"), red.why);
+  assert.equal(red.stall, "owner_stalled");
+  // 後の回も落ちた＝直しが効かなかった（赤）
+  const after = Date.UTC(2026, 11, 26, 21, 0);
+  const ldt2 = { name: "learn-design-thinking", runs: [{ at: "2026-12-26T20:30:20Z", ok: false }, ...ldt.runs] };
+  const bad = st({ ...green, nowMs: after, cronJobs: [sweep(after), ldt2], cronUnlogged: [], cronFixNotes: notes }, "recurring_jobs_running");
+  assert.equal(bad.state, "bad"); assert.ok(bad.why.includes("直しが効かなかった 1（learn-design-thinking（b33aef013 の後の回も落ちた））"), bad.why);
+  // 後の回が成功＝落ち続けでなくなる（緑）
+  const ldt3 = { name: "learn-design-thinking", runs: [{ at: "2026-12-26T20:30:20Z", ok: true }, ...ldt.runs] };
+  assert.equal(st({ ...green, nowMs: after, cronJobs: [sweep(after), ldt3], cronUnlogged: [], cronFixNotes: notes }, "recurring_jobs_running").state, "ok");
+  // 見る回の時刻＋6時間を過ぎても回が無い＝直した後の回が来ない（赤）
+  const late = Date.UTC(2026, 11, 27, 3, 0); // 12/27 12:00 JST
+  const over = st({ ...green, nowMs: late, cronJobs: [sweep(late), ldt], cronUnlogged: [], cronFixNotes: notes }, "recurring_jobs_running");
+  assert.equal(over.state, "bad"); assert.ok(over.why.includes("直した後の回が来ない 1（learn-design-thinking（12/27 05:30 の回が来ない））"), over.why);
+  // 包んだがまだ回っていない記録の無い cron: 印があれば待ち・無ければ赤（型は次の回待ち）・包んでいない物は赤（型は作っていない）
+  const split = { notWrapped: [] as string[], noGet: [] as string[], wrappedNotRun: ["/api/admin/bulk-judge-knowledge"], unread: [] as string[] };
+  const unl = parseCronFixNotes("直し済み: /api/admin/bulk-judge-knowledge 1a2b3c4d5 12/23 14:00（12/27 05:30 の回で見る）", NOWX, 1458);
+  assert.equal(st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX)], cronUnlogged: ["/api/admin/bulk-judge-knowledge"], cronUnloggedSplit: split, cronFixNotes: unl }, "recurring_jobs_running").state, "unknown");
+  const r2 = st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX)], cronUnlogged: ["/api/admin/bulk-judge-knowledge"], cronUnloggedSplit: split }, "recurring_jobs_running");
+  assert.equal(r2.state, "bad"); assert.equal(r2.stall, "wait_next_run");
+  const r3 = st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX)], cronUnlogged: ["/api/x"], cronUnloggedSplit: { notWrapped: ["/api/x"], noGet: [], wrappedNotRun: [], unread: [] } }, "recurring_jobs_running");
+  assert.equal(r3.state, "bad"); assert.equal(r3.stall, "not_built");
 });
 t("実物⑰: 理由の無い dropped（#1433 外れの型17番の直し）だけでも赤・理由のある物しか無ければ緑", () => {
   const r = st({ ...green, droppedNoReason: [{ id: 1433, title: "AIX と返信の分け: 本物の外れ17番", owner: "作業員W1" }] }, "abandoned_work_items");

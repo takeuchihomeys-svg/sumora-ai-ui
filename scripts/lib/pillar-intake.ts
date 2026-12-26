@@ -124,11 +124,26 @@ export function outsidePillars(rows: ReadonlyArray<PillarLedgerRow>, nowMs: numb
   return { open: xs.length, fresh: all.length - xs.length, req: xs.filter((r) => r.origin === "owner_request").length, oldestDays: oldest == null ? null : Math.floor((nowMs - oldest) / 86_400_000), ids: xs.map((r) => r.id).sort((a, b) => a - b) };
 }
 
-/** 本番の数があるか: 数の欄（measured_at・measured_after）・流れの点検が緑に戻って閉じた・next_step に「本番の数／本番で／持つ・届く・使う・反映」と数字が並ぶ */
+/** 本番の数があるか: 数の欄（measured_at・measured_after）・流れの点検が緑に戻って閉じた・next_step に「本番の数／本番で」の後の数（本・件・回・番・行・%・a/b・=n）か「持つ・届く・使う・反映」のすぐ後の数
+ *  2026-12-26 統括役（竹内さん 12/26 19時台「またボトルネックも深く見つけ出すように」・KB ec2da13e・#1888）: 前は「本番の数」の後 60字に数字が1つあれば数ありにしていて、
+ *    「本番の数はまだ: 3日の…」（#1790）・「本番の数（…T2 の行…）を2日で見て」（#1765）・「「届く」も…W1 の案」（#1789）まで数ありになり、数の無い閉じが緑に見えた（間違った緑）。
+ *    否定（まだ・無い・なし・未）は数でない・数字は数の形（単位つき・a/b・=n・「: 0」）だけ・日付（12/27 に見る）や期間（2日で）や名前（T2・W1）は数でない */
+const PROD_NEG_RE = /^\s*(?:は|が|も)?\s*(?:まだ|無|なし|ない|未|出ていない|分から|わから)/;
+const PROD_COUNT_RE = /\d[\d,.]*\s*(?:本|件|回|番|行|人|個|通|%|％)|\d+\s*\/\s*\d+(?!\d)(?!\s*(?:に見る|に|の朝|の晩|朝|晩|から|まで))|[=＝]\s*\d|^[\s:：]+\d+(?![\d/日時月週])/;
+const FOUR_COUNT_RE = /(持つ|届く|使う|反映)[①-⑨]?\s*[:：]?\s*\d/;
 export function hasProductionMeasure(r: Pick<PillarLedgerRow, "measured_at" | "measured_after" | "next_step">): boolean {
   if (r.measured_at || (r.measured_after != null && r.measured_after !== "")) return true;
   const s = r.next_step ?? "";
-  return /点検で緑に戻った/.test(s) || /(本番の数|本番で)[^\n]{0,60}\d/.test(s) || /(持つ|届く|使う|反映)[^\n]{0,30}\d/.test(s);
+  if (/点検で緑に戻った/.test(s)) return true;
+  for (const line of s.split("\n")) {
+    for (const m of line.matchAll(/本番の数|本番で/g)) {
+      const rest = line.slice((m.index ?? 0) + m[0].length);
+      if (PROD_NEG_RE.test(rest)) continue;
+      if (PROD_COUNT_RE.test(rest.slice(0, 60))) return true;
+    }
+    if (FOUR_COUNT_RE.test(line)) return true;
+  }
+  return false;
 }
 
 /** 済みの線の始まり（竹内さん 12/26 16時台「やらなあかんことをちゃんとやりきることと連携もちゃんとできるまでやる」・KB f06c2a00）。
@@ -168,20 +183,21 @@ export function closeBasis(r: Pick<PillarLedgerRow, "measured_at" | "measured_af
 
 const closedAtOf = (r: PillarLedgerRow) => Date.parse(r.done_at ?? r.progress_at ?? r.updated_at ?? "");
 
-export type ClosedNoMeasure = { id: number; title: string; owner: string | null; origin: string | null; why?: "数なし" | "数待ちの期限切れ" | "数待ちの期限が遠い" };
+export type ClosedNoMeasure = { id: number; title: string; owner: string | null; origin: string | null; why?: "数なし" | "数待ちの期限切れ" | "数待ちの期限が遠い" | "数待ちの書き方が違う" };
 
 /** days 日以内（かつ済みの線の後）に on／done にした行のうち、閉じの根拠の無い物（柱の行は除く・閉じた時刻は done_at → progress_at → updated_at）。
  *  数待ち（期限の中）は赤にしない（closedWaiting で数える）・済みの線の前の閉じは closedBeforeLine で数える */
 export function closedWithoutMeasure(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, days = 7, sinceMs: number = DONE_LINE_SINCE): ClosedNoMeasure[] {
   const since = Math.max(nowMs - days * 86_400_000, sinceMs);
-  const why = (b: CloseBasis): ClosedNoMeasure["why"] => (b === "wait_overdue" ? "数待ちの期限切れ" : b === "wait_far" ? "数待ちの期限が遠い" : "数なし");
+  // 2026-12-26 統括役（#1888・KB ec2da13e）: 「数待ち」と書いてあるのに決まりの形（数待ち: 何を（MM/DD に見る））でない物は「数なし」でなく「書き方が違う」と出す（12/26 の #1837・#1881 は日付が前にあって赤だった＝直し方が見えなかった）
+  const why = (b: CloseBasis, next: string | null | undefined): ClosedNoMeasure["why"] => (b === "wait_overdue" ? "数待ちの期限切れ" : b === "wait_far" ? "数待ちの期限が遠い" : /数待ち[:：]/.test(next ?? "") ? "数待ちの書き方が違う" : "数なし");
   return rows
     .filter((r) => (r.stage === "on" || r.stage === "done") && !isPillarTitle(r.title))
     .flatMap((r) => {
       const t = closedAtOf(r);
       if (!Number.isFinite(t) || t < since) return [];
       const b = closeBasis(r, t, nowMs);
-      return b === "measure" || b === "owner_ok" || b === "wait" ? [] : [{ id: r.id, title: r.title ?? "", owner: r.owner, origin: r.origin, why: why(b) }];
+      return b === "measure" || b === "owner_ok" || b === "wait" ? [] : [{ id: r.id, title: r.title ?? "", owner: r.owner, origin: r.origin, why: why(b, r.next_step) }];
     })
     .sort((a, b) => b.id - a.id);
 }
