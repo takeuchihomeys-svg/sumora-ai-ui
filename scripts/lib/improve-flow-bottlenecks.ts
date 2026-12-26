@@ -40,6 +40,7 @@ import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 import { backdataFlowVerdict, type BackdataFlowFact } from "./backdata-red"; // 2026-12-26 W2（#1764 ②・KB 4c9a9e9a・8a553342）: 近い過去の番の表のバックデータの毎朝の点検
 import { STATION_LEARN_STALE_HOURS, type StationLearnApplyFact } from "../../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445・KB b7a0c71e）: 確かな物だけ当てる毎朝の要約
+import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLOCK_METER_STALE_DAYS, type BrainClockFacts } from "../../app/lib/brain-clocks"; // 2026-12-26 W2（#1834・KB 194847ce）: ブレインの道の時計の時間切れ
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -149,6 +150,8 @@ export type FlowFacts = {
   fullRecord?: FullRecordFact | null;
   /** 2026-12-26 作業員W2（#1764 ②）: quality_daily の backdata:*（一番新しい日の行と前の7日の行）。読めなければ null・集めていなければ undefined */
   backdata?: BackdataFlowFact | null;
+  /** 2026-12-26 作業員W2（#1834・KB 194847ce）: ブレインの道の時計の物差し（quality_daily・正本 app/lib/brain-clocks.ts の物差しの名・JST の今日から9日）。読めなければ null・集めていなければ undefined */
+  brainClocks?: BrainClockFacts | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -1543,6 +1546,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["75e7121d", "9e0ef8e5"],
     ledgerItem: 1786,
     judge: (f) => examLoopVerdict(f.examLoop, f.nowMs),
+  },
+  {
+    // 2026-12-26 作業員W2（台帳 #1834・KB 194847ce【決定】・竹内さん 12/26 14時台「時間切れのままそのまま OK にしてるんか」）:
+    //   ブレインの道の時計（正本 app/lib/brain-clocks.ts）のうち物差しのある時計の時間切れが線を超えたら赤＝台帳に priority 0 の1行（ledgerItem を持たない＝自動で新しい行）。
+    //   物差しがあったのに赤と台帳につながっていなかった（近い番の意見 12/25 88.9% を放っておいた）形を止める。物差しが止まった・無いも赤（見張りの0を信じない）
+    //   置き場所: 試験の輪の行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "brain_clock_timeout",
+    label: "ブレインの道の時計（材料・入口の待ち）の時間切れが線以下で、物差しが毎朝流れている",
+    must: `正本 app/lib/brain-clocks.ts の物差しのある時計（${brainClockMetrics().length}本: ${brainClockMetrics().join("・")}）の一番新しい日が${CLOCK_METER_STALE_DAYS}日以内・どれも時間切れ ${CLOCK_RED_PCT}% 以下（番が ${CLOCK_MIN_N} 未満の日は見ない・in_time は 100−値）`,
+    owner: "作業員W2",
+    next: "赤の時計の行（brain-clocks.ts の loses・fix）を見る。待ちを延ばす前に遅い元を数える（DB の距離 iad1 358ms・sin1 50ms＝KB 6535a5b5・順番の読み・同じ読みの重なり）。延ばすならスイッチの段で夜に off/on を比べて上げる（例 NEAR_OPINION_WAIT）。物差しが止まった: 毎朝の self-improve（scripts/audit-ext-speed-daily.ts・入口は self-improve の intake_reach）が走ったかを見る。物差しの無い時計（meter: null）は、印（digest か line_watch_turns）を足して scripts/lib/ext-speed-daily.ts に1行足し、正本の meter に名を書く",
+    kb: ["194847ce", "9e0ef8e5"],
+    judge: (f) => clockTimeoutVerdict(f.brainClocks),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

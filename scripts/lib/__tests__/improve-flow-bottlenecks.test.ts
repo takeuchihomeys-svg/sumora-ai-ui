@@ -26,6 +26,8 @@ import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709
 import { examLoopFactOf, EXAM_LOOP_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/26 W1（#1786 ⑤）: 試験の輪
 import { examLoopFacts } from "../../check-improve-flow"; // 12/26 W1（#1786 ⑤）
 import { loopFlowCheck, loopMorningLine, loopMetrics } from "../exam-fix-loop"; // 12/26 W1（#1786 ⑤）: 書く側の形
+import { brainClockFacts } from "../../check-improve-flow"; // 12/26 W2（#1834 ③）: ブレインの道の時計の物差しの読み
+import { brainClockMetrics, brainClockHoles, clockTimeoutVerdict, CLOCK_RED_PCT, CLOCK_METER_STALE_DAYS } from "../../../app/lib/brain-clocks"; // 12/26 W2（#1834 ③）: 時計の正本
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
@@ -129,6 +131,12 @@ const green: FlowFacts = {
   examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 0.63, own: 0, other: 0, total: 0.63, openaiEyeUsd: 0.5 }, { night: "2026-12-22", main: 0, own: 0, other: 0.05, total: 0.05, openaiEyeUsd: 0 }] },
   // 12/26 W1（#1786 ⑤）: 試験の輪の計画（4時間前・点検が緑・台帳を読めた回）
   examLoop: { at: new Date(NOW - 4 * 3_600_000).toISOString(), ok: true, line: "試験の輪: 見つけた型は全部柱へ・済みの行は全部反映まで出た", morning: "試験の輪（#1786）: 見つけた型 14（質 5・土台 0・整理 2・連携 7）", ledgerRead: true },
+  // 12/26 W2（#1834 ③）: ブレインの道の時計の物差し 3本がどれも線（10%）以下（近い番の意見 5%・期日の約束 3%・入口の間に合い 95%＝時間切れ 5%）
+  brainClocks: { today: "2026-12-23", rows: [
+    { day: "2026-12-23", metric: "brain:material_timeout:near_opinion", value: 5, n: 27 },
+    { day: "2026-12-23", metric: "brain:material_timeout:overdue", value: 3, n: 27 },
+    { day: "2026-12-23", metric: "core:intake_reach:in_time", value: 95, n: 24 },
+  ] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1497,10 +1505,102 @@ t("#1786 ⑤: 試験の輪の計画が新しく点検が緑なら緑・無い／
     assert.equal(examLoopFacts(dir), null, "読めない形は null");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+// 2026-12-26 作業員W2（#1834 ③・竹内さん「時間切れのままそのまま OK にしてるんか」・KB 194847ce）: ブレインの道の時計の時間切れが線（10%）を超えたら赤＝台帳に自動で priority 0 の1行
+//   判定の細かい試験は app/lib/__tests__/brain-clocks.test.ts。ここは流れの点検の行としての形（緑・赤・？・並び・台帳・集め口）
+t("#1834 ③: 時計の物差しがどれも線以下なら緑・12/25 の本番の数（近い番の意見 88.9%・期日の約束 11.1%）は赤・in_time 0 は赤・物差しが止まると赤・集めていない／読めない＝？・試験の輪の行の後・台帳は自動の新しい行", () => {
+  const K = "brain_clock_timeout";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.match(g.why, new RegExp(`^物差しのある時計 3 がどれも ${CLOCK_RED_PCT}% 以下（近い番の意見（竹内さんの似た番の RAG） 5%・期日を過ぎた約束の読み（入口の統括） 3%・材料を組み終えた時に入口の答えがあったか（待たない 0秒） 5%）・物差しの無い時計 ${brainClockHoles().length}（`));
+  // 12/25 の本番の数（quality_daily 12/25: near_opinion 88.9%・overdue 11.1%・n27）＝今まで物差しがあったのに赤にも台帳にもならなかった形
+  const prod = st({ ...green, brainClocks: { today: "2026-12-23", rows: [
+    { day: "2026-12-22", metric: "brain:material_timeout:near_opinion", value: 88.9, n: 27 },
+    { day: "2026-12-22", metric: "brain:material_timeout:overdue", value: 11.1, n: 27 },
+    { day: "2026-12-23", metric: "core:intake_reach:in_time", value: 100, n: 24 },
+  ] } }, K);
+  assert.equal(prod.state, "bad");
+  assert.match(prod.why, /^時間切れ 10% 超え 2: 近い番の意見（竹内さんの似た番の RAG） 88\.9%（27番・2026-12-22）／期日を過ぎた約束の読み（入口の統括） 11\.1%（27番・2026-12-22）・物差しの無い時計 /);
+  // 12/26 の数え直し（111cb4e3c・in_time を itm の ready で）: 間に合い 0% ＝時間切れ 100%
+  const itm = st({ ...green, brainClocks: { ...green.brainClocks!, rows: green.brainClocks!.rows.map((r) => (r.metric === "core:intake_reach:in_time" ? { ...r, value: 0, n: 211 } : r)) } }, K);
+  assert.equal(itm.state, "bad"); assert.match(itm.why, /^時間切れ 10% 超え 1: 材料を組み終えた時に入口の答えがあったか（待たない 0秒） 100%（211番・2026-12-23）/);
+  // 線ちょうどは緑・越えたら赤
+  const at10 = (v: number) => st({ ...green, brainClocks: { ...green.brainClocks!, rows: green.brainClocks!.rows.map((r) => (r.metric === "brain:material_timeout:overdue" ? { ...r, value: v } : r)) } }, K).state;
+  assert.equal(at10(CLOCK_RED_PCT), "ok"); assert.equal(at10(CLOCK_RED_PCT + 0.1), "bad");
+  // 物差しが止まった（一番新しい日が線より古い）＝赤（見張りの 0 を信じない KB 9e0ef8e5）
+  const oldDay = new Date(Date.parse("2026-12-23T00:00:00Z") - (CLOCK_METER_STALE_DAYS + 1) * 86_400_000).toISOString().slice(0, 10);
+  const stale = st({ ...green, brainClocks: { ...green.brainClocks!, rows: green.brainClocks!.rows.map((r) => ({ ...r, day: oldDay })) } }, K);
+  assert.equal(stale.state, "bad"); assert.match(stale.why, /^物差しが止まった・無い 3: /);
+  assert.equal(st({ ...green, brainClocks: { today: "2026-12-23", rows: [] } }, K).state, "bad", "行が1本も無い＝物差しが流れていない＝赤");
+  assert.equal(st({ ...green, brainClocks: undefined }, K).state, "unknown");
+  assert.equal(st({ ...green, brainClocks: null }, K).state, "unknown");
+  assert.equal(clockTimeoutVerdict(green.brainClocks).state, "ok", "流れの点検の判定は正本の関数そのまま");
+  // 並び・持ち主・台帳・決まりの文
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_loop_closed") + 1, "試験の輪の行の後・研究の型の行（配列の最後）の前");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.equal(row.ledgerItem, undefined, "赤は自動で台帳に新しい priority 0 の1行（今ある行に結ばない）"); assert.deepEqual(row.kb, ["194847ce", "9e0ef8e5"]);
+  for (const m of brainClockMetrics()) assert.ok(row.must.includes(m), `決まりの文に物差しの名 ${m}`);
+  assert.equal(flowLedgerTitle(prod), "改善の流れの詰まり: ブレインの道の時計（材料・入口の待ち）の時間切れが線以下で、物差しが毎朝流れている", "台帳の題は毎朝同じ（数で変わらない）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/const brainClocks = await brainClockFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+brainClocks, \/\//.test(src), "collectFlowFacts の返す物に brainClocks が無い");
+});
+// 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
+async function brainClockReaderTest(): Promise<void> {
+  type Row = { day: string; metric: string; value: unknown; n: unknown };
+  const fake = (o: { rows?: Row[]; err?: boolean }) => {
+    const calls: Array<{ table: string; cols: string; in: Array<[string, unknown]>; eq: Array<[string, unknown]>; gte: Array<[string, unknown]>; order: Array<[string, unknown]>; limit: number | null; range: Array<[number, number]> }> = [];
+    const sb = {
+      from(table: string) {
+        const c = { table, cols: "", in: [] as Array<[string, unknown]>, eq: [] as Array<[string, unknown]>, gte: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, limit: null as number | null, range: [] as Array<[number, number]> };
+        calls.push(c);
+        const res = (a: number, b: number) => (o.err ? { data: null, error: { message: "x" } } : { data: (o.rows ?? []).slice(a, b + 1), error: null });
+        const q = {
+          select: (cols: string) => { c.cols = cols; return q; },
+          in: (k: string, v: unknown) => { c.in.push([k, v]); return q; },
+          eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+          gte: (k: string, v: unknown) => { c.gte.push([k, v]); return q; },
+          order: (k: string, v: unknown) => { c.order.push([k, v]); return q; },
+          limit: async (n: number) => { c.limit = n; return res(0, n - 1); },
+          range: async (a: number, b: number) => { c.range.push([a, b]); return res(a, b); },
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const at = Date.parse("2026-12-25T22:00:00Z"); // JST 12/26 07:00
+  const rows: Row[] = [
+    { day: "2026-12-25", metric: "brain:material_timeout:near_opinion", value: "88.9", n: "27" }, // numeric の列が文字で来ても数にする
+    { day: "2026-12-25", metric: "brain:material_timeout:overdue", value: 11.1, n: 27 },
+    { day: "2026-12-26", metric: "core:intake_reach:in_time", value: null, n: null },
+  ];
+  const f = fake({ rows });
+  const got = await brainClockFacts(f.sb, at);
+  assert.equal(got?.today, "2026-12-26");
+  assert.deepEqual(got?.rows, [
+    { day: "2026-12-25", metric: "brain:material_timeout:near_opinion", value: 88.9, n: 27 },
+    { day: "2026-12-25", metric: "brain:material_timeout:overdue", value: 11.1, n: 27 },
+    { day: "2026-12-26", metric: "core:intake_reach:in_time", value: null, n: null },
+  ], "数の形にそろえる・値の無い行は null のまま（止まった＝赤の元）");
+  assert.equal(f.calls.length, 1);
+  const c = f.calls[0];
+  assert.equal(c.table, "quality_daily"); assert.equal(c.cols, "day, metric, value, n", "JSON の欄（->）は選ばない");
+  assert.deepEqual(c.in, [["metric", brainClockMetrics()]], "正本の物差しの名だけ"); assert.deepEqual(c.eq, [["scope", "all"]]); assert.deepEqual(c.gte, [["day", "2026-12-17"]]);
+  assert.equal(c.limit, null, "1回で切れる .limit は使わない"); assert.deepEqual(c.range, [[0, 999]], "1000行ずつの頁");
+  assert.deepEqual(c.order, [["day", { ascending: false }], ["id", undefined]], "新しい順・頁の並びは id で固める");
+  const v = clockTimeoutVerdict(got);
+  assert.equal(v.state, "bad", "12/25 の本番の数は赤"); assert.match(v.why, /時間切れ 10% 超え 2: /); assert.match(v.why, /物差しが止まった・無い 1: 材料を組み終えた時に入口の答えがあったか（待たない 0秒）（core:intake_reach:in_time・最後 2026-12-26）/, "値の無い行＝止まった");
+  assert.equal(await brainClockFacts(fake({ err: true }).sb, at), null, "読めなければ null（？）");
+  assert.deepEqual(await brainClockFacts(fake({ rows: [] }).sb, at), { today: "2026-12-26", rows: [] }, "行が無ければ空（赤＝物差しが流れていない）");
+  ok++;
+}
 void (async () => {
   await reflectionReaderTest();
   await workerReaderTest();
   await coreRowReaderTest();
   await backdataReaderTest();
+  await brainClockReaderTest();
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });
