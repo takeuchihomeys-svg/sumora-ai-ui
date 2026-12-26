@@ -42,6 +42,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-27 作業員W1（#598・統括役 12/27 7時台「quality-chain-health の名簿と読みにも足す。足さないと毎朝赤になります」）: 同じ env を逆の既定で読む所の数え
   //   （scripts/audit-env-default-reads.ts --overrides --write・晩の鎖の輪のつなぎ目の表のすぐ後）。12/27 の晩から書く＝それより前の晩は数えない
   { name: "同じ env を逆の既定で読む所の数え", owner: "W1", re: /^env_default:mismatch$/, from: "2026-12-27" },
+  // 2026-12-27 作業員W1（#1771・柱6）: AIX をデータベースで管理する表（scripts/aix-registry-build.ts --write・朝の鎖 exam-night-jobs の nightResultsMorningSteps）。
+  //   朝（4〜9時）に書く＝day は朝の日付（晩の鍵の翌日＝okDays に入る）。12/27 の晩から数える（12/27 05:48 に1回書いた行がある・それより前の晩は数えない）
+  { name: "AIX をデータベースで管理する表", owner: "W1", re: /^aix_registry:red$/, from: "2026-12-27" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -231,6 +234,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("loop_joints", (q) => q.eq("metric", "loop:joints"), recent),
     // 2026-12-27 作業員W1（#598）: 名簿に足した逆の既定の数えも読む（読みを忘れると毎朝「書いていない」の赤に見える）
     lite("env_default", (q) => q.eq("metric", "env_default:mismatch"), recent),
+    // 2026-12-27 作業員W1（#1771）: 名簿に足した AIX の表も読む（読みを忘れると毎朝「書いていない」の赤に見える）
+    lite("aix_registry", (q) => q.eq("metric", "aix_registry:red"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
