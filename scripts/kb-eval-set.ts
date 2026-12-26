@@ -909,4 +909,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "拡張の AIX を選択と自動に分けた時それぞれ何を探すか", gold: ["0d3f4fd4", "2f6fa4bb"], from: "decision-1227" },
   { q: "第一希望で送れた件数が5件未満の時に第二希望へ進むのはどのモードか", gold: ["2f6fa4bb"], from: "decision-1227" },
   { q: "AIX（選択）で第一希望と第二希望を両方選んだ時、第一の件数で第二を飛ばすか", gold: ["2f6fa4bb"], ho: true, from: "decision-1227" },
+  // 2026-12-27 04時台 竹内さん「本番にいれてよい」「前倒しで入れて」（質問 938b90e0・台帳 #1899）
+  { q: "第二希望の直しは本番に入れてよいか・入れる時のスイッチはどうするか", gold: ["a0a73d92"], from: "decision-1227" },
+  { q: "第二希望はお客様が言った時だけのスイッチはいつ入れるか", gold: ["a0a73d92", "a4fa6861"], from: "decision-1227" },
+  { q: "Cursor への頼みの本番デプロイはしないは第二希望のサーバー側の直しにも当てるか", gold: ["a0a73d92"], ho: true, from: "decision-1227" },
 ];
