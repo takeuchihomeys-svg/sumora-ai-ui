@@ -21,8 +21,9 @@ import { nearOpinionMovesOfDigest } from "./conductor-near-opinion";
 export type PartKind = "move" | "fact" | "rule";
 export const PART_KIND_JA: Readonly<Record<PartKind, string>> = { move: "(a) 一手を勧める", fact: "(b) 事実を渡す", rule: "(c) 決まりを渡す" };
 export type Stage = boolean | null;
-export type PartVia = "intake" | "desk" | "record";
-export const PART_VIA_JA: Readonly<Record<PartVia, string>> = { intake: "入口の統括へ渡す", desk: "AIX の統括へ渡す", record: "記録だけ（ブレインへ渡さない）" };
+/** 2026-12-26 作業員W1（#1828）: writer＝書き手へ渡す（逆算の計画の meta.route_backplan・ブレインのプロンプトには入らない） */
+export type PartVia = "intake" | "desk" | "record" | "writer";
+export const PART_VIA_JA: Readonly<Record<PartVia, string>> = { intake: "入口の統括へ渡す", desk: "AIX の統括へ渡す", record: "記録だけ（ブレインへ渡さない）", writer: "書き手へ渡す（ブレインへは入らない）" };
 
 /** 部品の型と勧め（表に書いた物が先・無い所は1行の目印から決める） */
 export type PartSpec = {
@@ -109,6 +110,19 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   // 仕組みの印（線・約束・駅の読み方を変える／出口で物件の AIX を守る）
   application_line_docs_only: { mech: MECH_MAT }, estimate_keep_alt: { mech: MECH_MAT }, substate_also_at: { mech: MECH_MAT }, overdue_pickup_strict: { mech: MECH_MAT },
   overdue_check_strict: { mech: MECH_MAT }, our_parts_wide: { mech: MECH_MAT }, tiers_keep_pickup_aix: { mech: MECH_EXIT },
+  // 2026-12-26 作業員W1（台帳 #1828・統括役 12/26「型が表に無い部品は柱3 の子 #1828 へ束ねて」）: 試験では持つのに本番の持つが 0 で型が表に無かった 21部品
+  //   （exam-part-reach/latest.json の coverage.untyped のうち試験の持つ 1 以上）。型は brain-core の材料の作り（materialBlocks・applyRouteText・meta）と各部品の lib の注を読んで決めた
+  // (a) 1行の中に次の一手の候補が入る（柔らかい次の一手・逆算の次の石・番で選び直した次の一手・持ち込みの確認の分かれ道）。見積の駅は次の一手を返信に替える＝勧めは返信
+  ack_soft_next: { kind: "move" }, backplan_next_stone: { kind: "move" }, route_next_by_turn: { kind: "move" }, brought_check_pending: { kind: "move" },
+  route_estimate_next: { kind: "move", rec: () => "" },
+  // (b) 事実の1行・1塊（駅の今の状態・選んだ理由・カルテ・見積の後の反応・果たせる約束・足りない情報・入居の時期の2つ・採点に無い希望・今の条件に合うか・隣の駅の状態・駅の中の状態・エリア）
+  station_state: { kind: "fact" }, pickup_why: { kind: "fact" }, customer_karte: { kind: "fact" }, estimate_reaction: { kind: "fact" }, fulfil_turn: { kind: "fact" }, info_fill: { kind: "fact" },
+  move_in_past_line: { kind: "fact" }, move_in_later_state: { kind: "fact" }, unscored_wish_line: { kind: "fact" }, pickup_fit_now: { kind: "fact" }, substate_multi_station: { kind: "fact" },
+  substate_fact: { kind: "fact" }, area_plan_line: { kind: "fact" },
+  // 外へ渡す（逆算の計画は書き手へ meta.route_backplan・AIX の番の状態の狙いは記録 meta.turn_aims_after＝どちらもブレインのプロンプトには入らない）
+  backplan_to_writer: { via: "writer" }, aims_after_aix: { via: "record" },
+  // 仕組みの印（細かい状態を前提つき＝見積を送った・物件を送ったで読み分ける・1行を渡さない）
+  substate_context: { mech: MECH_MAT },
 };
 
 /** 部品の表に無い分（近い番の意見・#1765 の材料。名前にスイッチ名を入れない＝brain-reach の名前の読みは OWN_ROWS だけ） */
