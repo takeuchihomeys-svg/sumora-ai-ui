@@ -5519,6 +5519,12 @@ CREATE TABLE IF NOT EXISTS rollout_overrides (
 );
 ALTER TABLE rollout_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON rollout_overrides FROM anon, authenticated;
+-- 2026-12-26 作業員W2（台帳 #1640 ③・竹内さんの答え 333879a3「たしてよい」・統括役が本番に流した: rollout_overrides_bucket_key）:
+--   bucket_key … 振り分けの名（束で上げたスイッチを同じ会話の組で on にする鍵・束の名 BUNDLE_<本数>_<指紋>・app/lib/rollout-bundle.ts の bucketKeyOf）。
+--   null＝今と同じ振り分け（"名前:会話"）。形の違う値は読む側（rollout.ts の bucketNameOf）が名前に戻す。既定値なし・今ある行は書き換えない（流した時 280行・入った行 0）。
+--   段の文字（stage の off|yuma|pct:N|all）の形は変えない。書く口（audit-night-results --apply）は off のまま（試験と push の後）。
+--   戻す: ALTER TABLE rollout_overrides DROP COLUMN IF EXISTS bucket_key（注釈の行は文の終わりの記号で終えない＝sql-split が注釈だけの文を作らない）
+ALTER TABLE rollout_overrides ADD COLUMN IF NOT EXISTS bucket_key TEXT;
 
 -- 2026-11-03 ⑦ スタッフの理由のワンタップ（app/lib/staff-reason.ts・NEXT_PUBLIC_STAFF_REASON_TAP=on の時だけ画面に出る）: staff_only|material|scene|wording
 ALTER TABLE brain_decision_logs ADD COLUMN IF NOT EXISTS staff_reason TEXT;

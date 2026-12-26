@@ -48,7 +48,8 @@ async function main() {
     for (const d of (data ?? []) as unknown as Array<{ id: string; mtk: string | null }>) marksOf.set(d.id, marksOfMtk(d.mtk));
   }
   const turns: EffTurn[] = judged.map((t) => ({ conversationId: t.conversation_id, at: t.customer_turn_at, verdict: t.verdict, sceneKey: t.scene_key ?? null, writer: t.writer ?? null, decisionId: t.decision_id ?? null, marks: (t.decision_id && marksOf.get(t.decision_id)) || new Set<string>() }));
-  const { data: ov, error: oe } = await sb.from("rollout_overrides").select("switch_name, stage, updated_at");
+  // 2026-12-26 作業員W2（#1640 ③）: 振り分けの名 bucket_key も読む（列を名指ししない＝列の無い表でも落ちない）＝on/off の組を本番の stageOn と同じ鍵で分ける
+  const { data: ov, error: oe } = await sb.from("rollout_overrides").select("*");
   if (oe) throw new Error(`rollout_overrides: ${oe.message}`);
   const overrides = (ov ?? []) as RolloutOverride[];
   const { data: wr } = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", "watch:rollout").order("day");

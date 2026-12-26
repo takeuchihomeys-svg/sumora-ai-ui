@@ -9,6 +9,7 @@
 //   ④ 直しの印（スイッチの目当ての印・brain_decision_logs.digest.mtk）が付いた番の数・全部の番に対する割合・印の番の一致率と同じ場面の印の無い番の一致率
 //      ＝段上げしたスイッチが本番の測る番に当たっているか（当たっている番が少なければ全体の一致率は動きようが無い）
 import { bucketOf, parseStage, type RolloutOverride } from "../../app/lib/rollout";
+import { bucketKeyOf } from "../../app/lib/rollout-bundle";
 import { decideRollout, judgeShadow, diffSePt, isMatchVerdict, rolloutShadowRows, ROLLOUT_MIN_N, WATCH_DAYS, ROLLOUT_DROP_PT, ROLLOUT_DROP_PT_ALL, SHADOW_SE_K, type GroupRate, type ShadowEntry, type ShadowRow, type ShadowTurn } from "../../app/lib/rollout-watch";
 
 export const DAY_MS = 86_400_000;
@@ -106,7 +107,9 @@ export function replayNight(turns: ReadonlyArray<EffTurn>, overrides: ReadonlyAr
     if (!stage) continue;
     if (stage.kind === "pct") {
       const week = seen.filter((t) => atMs(t) >= Math.max(since, nightMs - WATCH_DAYS * DAY_MS));
-      const on = week.filter((t) => bucketOf(t.conversationId, o.switch_name) < stage.pct), off = week.filter((t) => bucketOf(t.conversationId, o.switch_name) >= stage.pct);
+      // 2026-12-26 作業員W2（#1640 ③）: 行の振り分けの名（bucket_key）で分ける＝本番の stageOn（bucketNameOf）と同じ組。null・形の違う値は名前のまま
+      const key = bucketKeyOf(o.switch_name, o.bucket_key);
+      const on = week.filter((t) => bucketOf(t.conversationId, key) < stage.pct), off = week.filter((t) => bucketOf(t.conversationId, key) >= stage.pct);
       entries.push({ name: o.switch_name, stage, mode: "pct", onRows: on.map(shadowTurnOf), offRows: off.map(shadowTurnOf), now: decideRollout({ name: o.switch_name, stage, on: tally(on), off: tally(off), mode: "pct" }) });
     } else if (stage.kind === "all" && nightMs - since <= WATCH_DAYS * DAY_MS) {
       const after = seen.filter((t) => atMs(t) >= since), before = seen.filter((t) => atMs(t) < since && atMs(t) >= since - WATCH_DAYS * DAY_MS);

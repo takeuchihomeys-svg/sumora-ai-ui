@@ -9,9 +9,11 @@
 // 止める: ROLLOUT_OVERRIDES=off（表を読まない＝env だけ）
 import { isTestConversation } from "./test-conversations";
 import { fnv1a } from "./switch-fingerprint";
+import { bucketKeyOf } from "./rollout-bundle";
 
 export type Stage = { kind: "off" } | { kind: "yuma" } | { kind: "pct"; pct: number } | { kind: "all" };
-export type RolloutOverride = { switch_name: string; stage: string; reason?: string | null; updated_at?: string };
+/** bucket_key（2026-12-26 #1640 ③・列は統括役が本番に流した）: 振り分けの名。null・無い・形の違う値は名前のまま（今と同じ振り分け） */
+export type RolloutOverride = { switch_name: string; stage: string; reason?: string | null; updated_at?: string; bucket_key?: string | null };
 
 export function parseStage(v: string | null | undefined): Stage | null {
   const s = String(v ?? "").trim().toLowerCase();
@@ -56,13 +58,23 @@ export function stageOf(name: string, env: Record<string, string | undefined>, o
   const v = String(env[name] ?? "").trim().toLowerCase();
   return v === "on" ? { kind: "all" } : v === "off" ? { kind: "off" } : defaultStage;
 }
+/**
+ * 振り分けの鍵（2026-12-26 作業員W2・台帳 #1640 ③・竹内さんの決め 7baf1335＝答え a1b6d7a5「まとめて上げる」・列の答え 333879a3「たしてよい」）:
+ *   段が表の行から来た時だけ、その行の振り分けの名（bucket_key）を使う（束で上げた名は同じ会話の組で on になり、段が違っても 1割 ⊂ 5割 の入れ子）。
+ *   段が env（<NAME>_STAGE・=on/off）・コードの既定から来た時、表の行が外された時（EXAM_STAGE_TABLE_DROP）、行の段が読めない時、
+ *   bucket_key が null・形の違う値の時は名前のまま（今と同じ "名前:会話"）。stageOf と同じ行の選び方。
+ */
+export function bucketNameOf(name: string, env: Record<string, string | undefined>, overrides: ReadonlyArray<RolloutOverride> = []): string {
+  const o = examStageTableDropped(name, env) ? undefined : overrides.find((x) => x.switch_name === name);
+  return o && parseStage(o.stage) ? bucketKeyOf(name, o.bucket_key) : name;
+}
 export function stageOn(name: string, conversationId: string | null | undefined, env: Record<string, string | undefined>, overrides: ReadonlyArray<RolloutOverride> = [], defaultStage: Stage = { kind: "off" }): boolean {
   const s = stageOf(name, env, overrides, defaultStage);
   if (s.kind === "off") return false;
   if (s.kind === "all") return true;
   const cid = String(conversationId ?? "");
   if (isTestConversation(cid)) return true;
-  return s.kind === "pct" && !!cid && bucketOf(cid, name) < s.pct;
+  return s.kind === "pct" && !!cid && bucketOf(cid, bucketNameOf(name, env, overrides)) < s.pct;
 }
 /** 1段下（悪化で戻す時）: all → pct:50 → pct:10 → yuma → off */
 export function stepDown(s: Stage): Stage {
@@ -139,7 +151,8 @@ async function fetchRolloutOverrides(nowMs: number): Promise<RolloutOverride[]> 
   if (!tableReadForTest && (!url || !key)) { if (!cache) console.warn("[rollout] SUPABASE_SERVICE_ROLE_KEY が無い → rollout_overrides を読まず env だけで段を決める"); cache = { at: nowMs, rows: [] }; return []; }
   const read: TableRead = tableReadForTest ?? (async () => {
     const { createClient } = await import("@supabase/supabase-js");
-    return await createClient(url as string, key as string, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
+    // 2026-12-26 作業員W2（#1640 ③）: 振り分けの名 bucket_key を読むため列を名指ししない（"*"）＝列の無い表でも読みが落ちない（名指しすると列の無い所で読みが全部落ち、env だけになる）
+    return await createClient(url as string, key as string, { auth: { persistSession: false } }).from("rollout_overrides").select("*");
   });
   const t0 = Date.now();
   const got = await readTableRetryOnFetchFailed(read);

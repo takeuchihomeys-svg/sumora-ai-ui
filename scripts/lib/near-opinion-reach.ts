@@ -17,6 +17,7 @@
 import { nearOpinionMovesOfDigest } from "../../app/lib/conductor-near-opinion";
 import { nearOpinionEndOfDigest } from "../../app/lib/near-opinion-end";
 import { bucketOf, parseStage, stageText, type RolloutOverride, type Stage } from "../../app/lib/rollout";
+import { bucketKeyOf } from "../../app/lib/rollout-bundle";
 import { isTestConversation } from "../../app/lib/test-conversations";
 
 /** 近い番の意見の届きに関わる、段で読むスイッチ（待つ秒・上位2つ・材料の先読み） */
@@ -90,7 +91,7 @@ export function nearReachByStage(turns: ReadonlyArray<NearReachTurn>, overrides:
       if (!String(t.nop ?? "").trim()) continue;
       const at = Date.parse(t.at);
       if (!Number.isFinite(sinceMs) || !Number.isFinite(at) || at < sinceMs) { g.before++; continue; }
-      addReach(inStageGroup(name, st, t.conversationId) ? g.on : g.off, t);
+      addReach(inStageGroup(name, st, t.conversationId, row.bucket_key) ? g.on : g.off, t);
     }
     out.push(g);
   }
@@ -98,11 +99,12 @@ export function nearReachByStage(turns: ReadonlyArray<NearReachTurn>, overrides:
 }
 /** その会話が段の組（on）に入るか。rollout.stageOn と同じ読み（all＝全部・yuma＝試験の会話だけ・pct:N＝指紋の剰余が N 未満）を、
  *  env（EXAM_STAGE_TABLE_DROP・<名前>_STAGE）に左右されない形で（晩の鎖の env で表の行を外さない）。試験で stageOn と食い違わないことを見る */
-export function inStageGroup(name: string, st: Stage, conversationId: string): boolean {
+export function inStageGroup(name: string, st: Stage, conversationId: string, bucketKey?: string | null): boolean {
   if (st.kind === "off") return false;
   if (st.kind === "all") return true;
   if (isTestConversation(conversationId)) return true;
-  return st.kind === "pct" && !!conversationId && bucketOf(conversationId, name) < st.pct;
+  // 2026-12-26 作業員W2（#1640 ③）: 表の行の振り分けの名（bucket_key）で分ける＝本番の stageOn（bucketNameOf）と同じ組。null・形の違う値は名前のまま
+  return st.kind === "pct" && !!conversationId && bucketOf(conversationId, bucketKeyOf(name, bucketKey)) < st.pct;
 }
 
 const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "-");

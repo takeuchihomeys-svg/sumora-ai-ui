@@ -111,7 +111,8 @@ let refreshTimer: ReturnType<typeof setInterval> | null = null;
 async function readTable(env: Record<string, string | undefined>): Promise<RolloutOverride[]> {
   const url = env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!url || !key) throw new Error("SUPABASE_SERVICE_ROLE_KEY が無い（段の表は公開の鍵で読めない）");
-  const { data, error } = await createClient(url, key, { auth: { persistSession: false } }).from("rollout_overrides").select("switch_name, stage, reason, updated_at");
+  // 2026-12-26 作業員W2（#1640 ③）: 振り分けの名 bucket_key も本番と同じに読む（列を名指ししない＝列の無い表でも落ちない・rollout.ts の読みと同じ）
+  const { data, error } = await createClient(url, key, { auth: { persistSession: false } }).from("rollout_overrides").select("*");
   if (error) throw new Error(error.message);
   return (data ?? []) as RolloutOverride[];
 }
