@@ -3,7 +3,7 @@
 // 材料は本番の search_audit_causes の実物（2026-12-23 に読んだ 162種）と station_map の行の印（source）
 import {
   parseCauseKey, isNotPlaceWord, isLineWord, linesDisjoint, lineIn, oneCharSwap, rootOf, stationMapServable, stationMapRowsToServe, closeByLaterPress,
-  aliasCandidatesOf, summarizeRoots, versionCmp, OUT_OF_AREA_RE, MISS_ROOT_DECISIONS, MISS_ROOT_LABEL, type MissFeatures, type ClassifiedCause,
+  aliasCandidatesOf, summarizeRoots, versionCmp, OUT_OF_AREA_RE, MISS_ROOT_DECISIONS, MISS_ROOT_LABEL, kanjiTypoSwap, type MissFeatures, type ClassifiedCause,
 } from "../station-miss-learn";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -153,6 +153,22 @@ ok("駅の行は配る（hardcoded・manual・line_stations:1208・drift_fix:120
   ok("決め: KB は頭8字の16進・帳面の id は正の数・決めの文がある", all.length > 0 && all.every((d) => /^[0-9a-f]{8}$/.test(d.kb) && Number.isInteger(d.pointer) && d.pointer > 0 && d.rule.length > 4));
   ok("決め: 場所なしの根に P0 8f9ced5b（地域か駅を入れてから検索）・場所でない言葉に 86b931a5（非地名だけは飛ばす）",
     MISS_ROOT_DECISIONS.no_place.some((d) => d.kb === "8f9ced5b") && MISS_ROOT_DECISIONS.not_place.some((d) => d.kb === "86b931a5"));
+}
+// 2026-12-26 W2（#1445・KB b7a0c71e）: 漢字1字違いだけを誤字にする（12/26 の dry で 中埠頭→中ふ頭・八戸の里→八戸ノ里 が誤字に入った）
+{
+  ok("誤字: 漢字1字違い（鴨野→鴫野・香花園→香櫨園）", kanjiTypoSwap("鴨野", "鴫野") && kanjiTypoSwap("香花園", "香櫨園"));
+  ok("誤字でない: 漢字とかな（中埠頭→中ふ頭）・の/ノ（八戸の里→八戸ノ里）", !kanjiTypoSwap("中埠頭", "中ふ頭") && !kanjiTypoSwap("八戸の里", "八戸ノ里"));
+  ok("誤字でない: 旧字・異体字（四條畷→四条畷・﨑→崎）", !kanjiTypoSwap("四條畷", "四条畷") && !kanjiTypoSwap("尼﨑", "尼崎"));
+  ok("誤字でない: 同じ字・長さが違う", !kanjiTypoSwap("鴫野", "鴫野") && !kanjiTypoSwap("鴫野", "鴫野駅"));
+}
+// 拡張の組み込みの表の路線が路線図と重ならない駅（小路・公園東口＝12/23 の頼み書き 14章⑥）は line_master（DB を直しても area_plan の無い回に効かない）
+{
+  const v = rootOf(F({ name: "小路", canonical: "小路", ourLines: ["大阪市高速軌道千日前線"], graphLines: ["大阪市高速軌道千日前線"], codeLines: ["大阪市高速軌道今里筋線"] }));
+  ok("拡張の表が古い駅は line_master（確か）", v.root === "line_master" && v.sure === true && /組み込みの表/.test(v.why), v);
+  const same = rootOf(F({ name: "梅田", canonical: "梅田", ourLines: ["L"], graphLines: ["L"], codeLines: ["L"] }));
+  ok("拡張の表が路線図と重なる駅は line_master にしない", same.root !== "line_master" || !/組み込みの表/.test(same.why), same);
+  const alias = rootOf(F({ name: "天六", canonical: "天神橋筋六丁目", ourLines: ["L"], graphLines: ["L"], codeLines: ["X"] }));
+  ok("読みの寄せ（字が違う駅）は拡張の表の根にしない", !/組み込みの表/.test(alias.why), alias);
 }
 
 console.log(`station-miss-learn: PASS ${pass} / FAIL ${fail}`);
