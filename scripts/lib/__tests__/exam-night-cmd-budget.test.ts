@@ -94,7 +94,8 @@ t("cmd を積む時に上限の断りと晩の上限の関所を通す", () => {
   const body = src.slice(i, k);
   assert.ok(i > 0 && k > i);
   assert.ok(body.includes("const miss = cmdCapMissing(job);") && body.includes('if (miss && !flag("force")) throw'));
-  assert.ok(body.includes("nightBudgetGate(nightJobsForBudget(), p.usd, Date.now(), nightCapUsd())") && body.includes('if (!nb.go && !flag("force")) throw'));
+  // 2026-12-26 統括役（#1829）: 関所の時刻はこの依頼が流れる晩（gateNowMsOf＝exam-cost-gate.nightAtMs）
+  assert.ok(body.includes("nightBudgetGate(nightJobsForBudget(), p.usd, gateNowMsOf(job), nightCapUsd())") && body.includes('if (!nb.go && !flag("force")) throw'));
 });
 
 console.log(`exam-night-cmd-budget ok ${ok}`);
