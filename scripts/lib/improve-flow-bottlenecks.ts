@@ -1215,7 +1215,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: `夜の手元の DB の読みが1時間 ${DB_READS_HOUR_LINE.toLocaleString("en-US")}本を超えない（全体 25,000本・12/23 は手元 51,966本で本番の 5xx 122本）`,
     must: "quality_daily の db_reads:night（毎朝の1枚が db-throttle の数えの行を晩で合わせて書く）の新しい行の一番多い1時間が線の内で、2日より古くない",
     owner: "統括役",
-    next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
+    next: "朝の1枚の「夜の DB の読み」の行で多い台本と表を見る。brain-exam なら回の頭の区切り待ちが効いているか（区切りで待った秒が0のまま線を越えた＝係が古い版か EXAM_DB_RPS=0）。区切りは直近5分と直近1時間（12/26 #1821・係の区切りは次の台本の前の晩の読みも足す）を見る＝係の段の出力の「区切り待ち」の行で、どちらの窓で何秒待ったか・最長10分で打ち切りが続いていないかを見る（EXAM_DB_HOUR_PACE=off で1時間を止めていないか）。晩の費用0の仕事なら多い台本の読み方（30秒以内の同じ読み dup）を直す。数えが無い時は係を新しい版で起動し直す（EXAM_DB_THROTTLE=off になっていないか）",
     kb: [],
     judge: (f) => nightDbReadsVerdict(f.nightDbReads, lastNightKeyOf(f.nowMs)),
   },

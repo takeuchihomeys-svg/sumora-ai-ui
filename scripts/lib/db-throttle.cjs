@@ -19,9 +19,13 @@
 //     ① ブレインの材料は 4〜8秒の競争で読む（brain-core の Promise.race・intake 4秒／物件の話 6〜8秒）＝1本ごとに待たせると試験だけ材料が欠ける（本番と違う答え）。
 //     ② 毎朝の1枚（self-improve）は 12/24 06:30〜06:50 に 17,118本を20分で読んだ・係の上限時間は25分＝6／秒なら 47分で切られる。
 //     ③ 晩の費用0の仕事117本は 6／秒でも上限時間の8割を越える物は無い（見込み 50分→75分）が、区切りで待てば中の時間は変わらない。
+//   - 2026-12-26 統括役（台帳 #1821・12/25 の晩 22時台 25,592本＞線 22,000本・0時台 22,594・1時台 22,696）: 区切りで直近1時間も見る。
+//     5分の窓だけでは、1本で大きく読む仕事（全部の記録の表 8,662本を5分）が5分ずつ間をあけて続くと1時間の数は抑えられない（線は1時間で数える）。
+//     直近1時間の手元の全部＋次の仕事の見込み（前の晩までの同じ台本の一番多い数・係の区切りだけ）が hourCapOf（既定 6／秒で 19,800本＝
+//     min(rps×3600, 線 22,000)−区切りの間に読める rps×300）以上なら待つ（5分の窓と同じ 15秒ごと・最長10分）。止める: EXAM_DB_HOUR_PACE=off
 //   - 止める: EXAM_DB_THROTTLE=off（包まない・数えない・待たない）／EXAM_DB_RPS=0（区切りで待たない・数えるだけ）。
 //   - 数え（読み書きの数だけ）: 終わる時に <dir>/<晩の日>.jsonl に1行。5分ごとに <dir>/live/<pid>.json に途中の数（落ちた処理の分も残る）。
-//     今読んでいる処理の印 <dir>/active/<pid>.json（15秒ごと・直近10分の分ごとの数）＝区切りの待ちが手元の全部を足す元。
+//     今読んでいる処理の印 <dir>/active/<pid>.json（15秒ごと・直近60分の分ごとの数・12/26 までは10分）＝区切りの待ちが手元の全部を足す元。
 //     中身: 台本の名前・1時間ごと／1分ごとの数・書きの数・待った秒・表ごとの数。本文・問い合わせの中身・id は残さない。
 //   - 同じ読みの繰り返し: 同じ GET（URL＋読み方の頭）が 30秒以内に来て、その間にこの処理の書きが無い物を dup として数える。
 //     既定は数えるだけ。EXAM_DB_READ_MEMO=on の時だけ控えから返す（試験で悪化0を見てから決める）。
@@ -42,8 +46,12 @@ const ACTIVE_BEAT_MS = 15000;
 const ACTIVE_FRESH_MS = 45000;
 /** これより古い印は落ちた処理の残り＝消す */
 const ACTIVE_GONE_MS = 6 * 3600000;
-/** 印と行に残す分ごとの数（分） */
-const KEEP_MIN = 10;
+/** 印と行に残す分ごとの数（分）。2026-12-26 統括役（#1821）: 10→60＝区切りの待ちが直近1時間も足せるように（1行 約1.3KB・晩 200行ほど） */
+const KEEP_MIN = 60;
+/** 1時間の窓（区切りの待ち・#1821） */
+const PACE_HOUR_WINDOW_MS = 60 * 60000;
+/** 手元の1時間の線（scripts/lib/db-reads-night.ts の DB_READS_HOUR_LINE と同じ・試験で同じかを見る） */
+const PACE_HOUR_LINE = 22000;
 const LIVE_EVERY_MS = 5 * 60000;
 const MEMO_TTL_MS = 30000;
 const MEMO_MAX = 4000;
@@ -82,6 +90,17 @@ function rpsOf(env) {
   const b = Number(String(env.EXAM_DB_BURST ?? "").trim() || "NaN");
   const burst = reqRps > 0 ? (Number.isFinite(b) && b >= 1 ? Math.floor(b) : Math.max(5, Math.ceil(reqRps * 2))) : 0;
   return { rps, reqRps, burst };
+}
+
+/**
+ * 区切りで見る直近1時間の上限（純・#1821）: min(rps×3600, 線 22,000) − 区切りの間に読める rps×300（既定 6／秒で 19,800本）。
+ * 0＝1時間は見ない（EXAM_DB_HOUR_PACE=off・rps 0）
+ * @param {Record<string, string | undefined>} env @param {number} rps @returns {number}
+ */
+function hourCapOf(env, rps) {
+  if (String(env.EXAM_DB_HOUR_PACE ?? "").trim().toLowerCase() === "off") return 0;
+  if (!(rps > 0)) return 0;
+  return Math.max(0, Math.min(Math.round(rps * 3600), PACE_HOUR_LINE) - Math.round(rps * 300));
 }
 
 /**
@@ -212,25 +231,64 @@ function machineRecent(dir, nowMs, windowMs, self) {
 
 /**
  * 区切りで待つ（係の晩の仕事の間・brain-exam の回の頭）: 手元の全部の直近5分の要求が rps×300本 以上なら、下がるまで待つ。
- * 15秒ごとに見直す・1回の待ちは最長10分（越えたら通して capped）。仕事の中・回の中は待たせない。
- * @param {{ dir?: string | null; rps: number; windowMs?: number; maxWaitMs?: number; stepMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; self?: { pid: number; byMin: Record<string, number> } | null }} o
- * @returns {Promise<{ waitedMs: number; before: number; cap: number; capped: boolean }>}
+ * 2026-12-26 統括役（#1821）: hourCap（hourCapOf）を渡すと直近1時間も見る＝直近1時間＋hourReserve（次の仕事の見込み・上限の半分まで）が hourCap 以上なら待つ。
+ * 15秒ごとに見直す・1回の待ちは最長10分（越えたら通して capped）。仕事の中・回の中は待たせない。by＝待った訳（"min5"／"hour"・待たなければ null）
+ * @param {{ dir?: string | null; rps: number; windowMs?: number; maxWaitMs?: number; stepMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; self?: { pid: number; byMin: Record<string, number> } | null; hourCap?: number; hourReserve?: number }} o
+ * @returns {Promise<{ waitedMs: number; before: number; cap: number; capped: boolean; hourBefore: number; hourCap: number; reserve: number; by: "min5" | "hour" | null }>}
  */
 async function paceMachine(o) {
   const now = o.now ?? (() => Date.now());
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const windowMs = o.windowMs ?? PACE_WINDOW_MS, maxWaitMs = o.maxWaitMs ?? PACE_MAX_WAIT_MS, stepMs = o.stepMs ?? PACE_STEP_MS;
-  if (!(o.rps > 0)) return { waitedMs: 0, before: 0, cap: 0, capped: false };
+  if (!(o.rps > 0)) return { waitedMs: 0, before: 0, cap: 0, capped: false, hourBefore: 0, hourCap: 0, reserve: 0, by: null };
   const cap = Math.round(o.rps * windowMs / 1000);
-  const first = machineRecent(o.dir, now(), windowMs, o.self);
-  let waited = 0, cur = first;
-  while (cur >= cap) {
-    if (waited >= maxWaitMs) return { waitedMs: waited, before: first, cap, capped: true };
+  const hourCap = Math.max(0, Math.floor(Number(o.hourCap) || 0));
+  const reserve = hourCap > 0 ? Math.min(Math.max(0, Math.floor(Number(o.hourReserve) || 0)), Math.floor(hourCap / 2)) : 0;
+  const hourOf = () => (hourCap > 0 ? machineRecent(o.dir, now(), PACE_HOUR_WINDOW_MS, o.self) : 0);
+  const first = machineRecent(o.dir, now(), windowMs, o.self), firstHour = hourOf();
+  const byOf = (c, h) => (c >= cap ? "min5" : hourCap > 0 && h + reserve >= hourCap ? "hour" : null);
+  const by = byOf(first, firstHour);
+  const res = (waitedMs, capped) => ({ waitedMs, before: first, cap, capped, hourBefore: firstHour, hourCap, reserve, by: waitedMs > 0 || capped ? by : null });
+  let waited = 0, cur = first, curHour = firstHour;
+  while (byOf(cur, curHour)) {
+    if (waited >= maxWaitMs) return res(waited, true);
     const s = Math.min(stepMs, maxWaitMs - waited);
     await sleep(s); waited += s;
-    cur = machineRecent(o.dir, now(), windowMs, o.self);
+    cur = machineRecent(o.dir, now(), windowMs, o.self); curHour = hourOf();
   }
-  return { waitedMs: waited, before: first, cap, capped: false };
+  return res(waited, false);
+}
+
+/**
+ * 区切り待ちの訳の文（純・#1821）: 5分の窓か直近1時間か、どちらで待ったか
+ * @param {{ waitedMs: number; before: number; cap: number; capped: boolean; hourBefore?: number; hourCap?: number; reserve?: number; by?: string | null }} w @returns {string}
+ */
+function paceWhyOf(w) {
+  const why = w.by === "hour"
+    ? `手元の全部の直近1時間 ${w.hourBefore ?? 0}本＋次の見込み ${w.reserve ?? 0}本 ≧ ${w.hourCap ?? 0}本`
+    : `手元の全部の直近5分 ${w.before}本 ≧ ${w.cap}本`;
+  return `${why}${w.capped ? "・最長10分で打ち切り" : ""}`;
+}
+
+/**
+ * 次の仕事の見込みの読みの数（ファイルの読み・#1821）: 今の晩と前の nights−1 晩の数えの行のうち、同じ台本（basename）の終わりの行の一番多い total。
+ * 無ければ 0（初めての台本・置き場が無い）。係の区切りで hourReserve に渡す
+ * @param {string | null | undefined} dir @param {string} script @param {number} nowMs @param {number} [nights] @returns {number}
+ */
+function expectedReadsOf(dir, script, nowMs, nights) {
+  if (!dir || !script) return 0;
+  const name = path.basename(String(script));
+  let best = 0;
+  for (let i = 0; i < (nights ?? 3); i++) {
+    let txt = "";
+    try { txt = fs.readFileSync(path.join(dir, `${nightKeyOf(nowMs - i * 24 * 3600000)}.jsonl`), "utf8"); } catch { continue; }
+    for (const s of txt.split(/\r?\n/)) {
+      if (!s.includes(name)) continue;
+      let j; try { j = JSON.parse(s); } catch { continue; }
+      if (j && j.script === name && !j.partial) best = Math.max(best, Number(j.total) || 0);
+    }
+  }
+  return best;
 }
 
 /**
@@ -331,9 +389,10 @@ function installDbThrottle(o) {
   // 区切りの待ち: 同じ処理のレーンは1本ずつ通す（待った後は 3秒あけて次を通す＝一度に走り出さない）
   /** @type {Promise<unknown>} */
   let paceChain = Promise.resolve();
+  const hourCap = hourCapOf(env, cfg.rps); // #1821: 回の頭も直近1時間を見る（見込みは足さない＝回は小さい）
   const pace = () => {
     const run = paceChain.then(async () => {
-      const r = await paceMachine({ dir, rps: cfg.rps, now, sleep, self: { pid, byMin: st.byMin } });
+      const r = await paceMachine({ dir, rps: cfg.rps, now, sleep, self: { pid, byMin: st.byMin }, hourCap });
       if (cfg.rps > 0) st.paces++;
       if (r.waitedMs) { st.paceWaited++; st.paceWaitedMs += r.waitedMs; if (r.capped) st.paceCapped++; await sleep(PACE_SPREAD_MS); }
       return r;
@@ -380,9 +439,15 @@ function preloadEnvOf(env, file, dir, exists) {
 exports.DEFAULT_RPS = DEFAULT_RPS;
 exports.MEMO_TTL_MS = MEMO_TTL_MS;
 exports.PACE_WINDOW_MS = PACE_WINDOW_MS;
+exports.PACE_HOUR_WINDOW_MS = PACE_HOUR_WINDOW_MS;
+exports.PACE_HOUR_LINE = PACE_HOUR_LINE;
+exports.KEEP_MIN = KEEP_MIN;
 exports.NO_FLUSH_TABLES = NO_FLUSH_TABLES;
 exports.tableOfUrl = tableOfUrl;
 exports.rpsOf = rpsOf;
+exports.hourCapOf = hourCapOf;
+exports.expectedReadsOf = expectedReadsOf;
+exports.paceWhyOf = paceWhyOf;
 exports.createGcra = createGcra;
 exports.shareOf = shareOf;
 exports.jstHourKey = jstHourKey;

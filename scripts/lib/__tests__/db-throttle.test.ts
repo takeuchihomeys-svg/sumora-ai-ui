@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tableOfUrl, rpsOf, createGcra, shareOf, jstHourKey, jstMinKey, nightKeyOf, sumRecent, requestShapeOf, machineRecent, paceMachine, installDbThrottle, preloadEnvOf, DEFAULT_RPS, PACE_WINDOW_MS } from "../db-throttle.cjs";
+import { tableOfUrl, rpsOf, createGcra, shareOf, jstHourKey, jstMinKey, nightKeyOf, sumRecent, requestShapeOf, machineRecent, paceMachine, installDbThrottle, preloadEnvOf, DEFAULT_RPS, PACE_WINDOW_MS, PACE_HOUR_WINDOW_MS, PACE_HOUR_LINE, KEEP_MIN, hourCapOf, expectedReadsOf, paceWhyOf } from "../db-throttle.cjs";
+import { readFileSync } from "node:fs";
 import { lastNightKeyOf, nightWindowHours, nightDbReadsOf, nightDbReadsLine, nightDbReadsRow, nightDbReadsVerdict, readDbReadLines, DB_READS_HOUR_LINE } from "../db-reads-night";
 import type { DbReadLine } from "../db-throttle.cjs";
 
@@ -20,6 +21,13 @@ t("表: auth は auth", tableOfUrl(`https://${H}/auth/v1/token`, H) === "auth");
 t("表: ほかの宛先（LLM）は数えない", tableOfUrl("https://api.deepseek.com/chat/completions", H) === null);
 t("表: 壊れた URL は数えない", tableOfUrl("not a url", H) === null);
 t("上限: 既定は区切りで 6／秒・1本ごとには待たせない", JSON.stringify(rpsOf({})) === JSON.stringify({ rps: DEFAULT_RPS, reqRps: 0, burst: 0 }) && DEFAULT_RPS === 6 && PACE_WINDOW_MS === 300_000);
+// 2026-12-26 統括役（#1821）: 区切りで直近1時間も見る
+t("1時間: 窓は60分・分ごとの数も60分残す・線は db-reads-night の DB_READS_HOUR_LINE と同じ", PACE_HOUR_WINDOW_MS === 3_600_000 && KEEP_MIN === 60 && PACE_HOUR_LINE === DB_READS_HOUR_LINE);
+t("1時間の上限: 既定 6／秒は min(21,600, 22,000)−1,800＝19,800（線の内に区切りの間の分を残す）", hourCapOf({}, 6) === 19_800);
+t("1時間の上限: 速い rps でも線 22,000 で頭打ち（10／秒→22,000−3,000）・1／秒は 3,300", hourCapOf({}, 10) === 19_000 && hourCapOf({}, 1) === 3_300);
+t("1時間の上限: EXAM_DB_HOUR_PACE=off と rps 0 は見ない（0）", hourCapOf({ EXAM_DB_HOUR_PACE: "off" }, 6) === 0 && hourCapOf({ EXAM_DB_HOUR_PACE: " OFF " }, 6) === 0 && hourCapOf({}, 0) === 0);
+t("訳の文: 5分の窓", paceWhyOf({ waitedMs: 15_000, before: 1900, cap: 1800, capped: false, by: "min5" }) === "手元の全部の直近5分 1900本 ≧ 1800本");
+t("訳の文: 直近1時間・打ち切り", paceWhyOf({ waitedMs: 600_000, before: 10, cap: 1800, capped: true, hourBefore: 18000, hourCap: 19800, reserve: 2237, by: "hour" }) === "手元の全部の直近1時間 18000本＋次の見込み 2237本 ≧ 19800本・最長10分で打ち切り");
 t("上限: EXAM_DB_REQ_RPS=2 は1本ごとに 2／秒（まとめて最低 5本）", JSON.stringify(rpsOf({ EXAM_DB_REQ_RPS: "2" })) === JSON.stringify({ rps: 6, reqRps: 2, burst: 5 }));
 t("上限: EXAM_DB_RPS=0／off は区切りで待たせない（数えるだけ）", rpsOf({ EXAM_DB_RPS: "0" })?.rps === 0 && rpsOf({ EXAM_DB_RPS: "off" })?.rps === 0 && rpsOf({ EXAM_DB_RPS: "x" })?.rps === 0);
 t("上限: EXAM_DB_THROTTLE=off は包まない", rpsOf({ EXAM_DB_THROTTLE: "off" }) === null);
@@ -152,6 +160,20 @@ const U = `https://${H}/rest/v1/conversations?id=eq.x`;
       clock.t = now; slept.length = 0;
       const r2 = await paceMachine({ dir, rps: 0.1, now: () => clock.t, sleep: sl, maxWaitMs: 30_000 });
       t("区切り: 最長で打ち切る（capped）", r2.capped && r2.waitedMs === 30_000 && slept.length === 2, JSON.stringify(r2));
+      // 2026-12-26 統括役（#1821）: 直近1時間（22:05〜）＝今の印 1,099＋窓の内に終わった行 540＋7,000＝8,639（5分の窓は 140 のまま）
+      t("1時間: 手元の全部の直近60分を足す（終わった行も60分の内なら入れる）", machineRecent(dir, now, 3_600_000, null) === 8639, String(machineRecent(dir, now, 3_600_000, null)));
+      clock.t = now; slept.length = 0;
+      const h0 = await paceMachine({ dir, rps: 1, now: () => clock.t, sleep: sl, hourCap: 9000 });
+      t("1時間: 直近1時間＋見込みが上限の内なら待たない（by は null）", h0.waitedMs === 0 && h0.hourBefore === 8639 && h0.hourCap === 9000 && h0.by === null && slept.length === 0, JSON.stringify(h0));
+      const h1 = await paceMachine({ dir, rps: 1, now: () => clock.t, sleep: sl, hourCap: 9000, hourReserve: 500, maxWaitMs: 3_600_000 });
+      // 8,639＋500 ≧ 9,000 → 22:40 の 500本が60分の窓から外れる 23:41 まで待つ（36分＝15秒×144）
+      t("1時間: 直近1時間＋次の見込みが上限以上なら、窓から外れるまで待つ（5分の窓は線の内でも）", h1.waitedMs === 36 * 60_000 && !h1.capped && h1.by === "hour" && h1.reserve === 500 && h1.before === 140, JSON.stringify(h1));
+      clock.t = now; slept.length = 0;
+      const h2 = await paceMachine({ dir, rps: 1, now: () => clock.t, sleep: sl, hourCap: 9000, hourReserve: 99_999, maxWaitMs: 30_000 });
+      t("1時間: 見込みは上限の半分まで（大きな台本が窓の空くまで待ち続けない）・最長で打ち切る", h2.reserve === 4500 && h2.capped && h2.waitedMs === 30_000 && h2.by === "hour", JSON.stringify(h2));
+      clock.t = now; slept.length = 0;
+      const h3 = await paceMachine({ dir, rps: 1, now: () => clock.t, sleep: sl, hourReserve: 99_999 });
+      t("1時間: hourCap を渡さなければ今まで通り（5分の窓だけ・見込みも足さない）", h3.waitedMs === 0 && h3.hourCap === 0 && h3.reserve === 0 && h3.hourBefore === 0, JSON.stringify(h3));
       t("区切り: rps 0 は見ない", (await paceMachine({ dir, rps: 0 })).cap === 0);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
@@ -173,6 +195,62 @@ const U = `https://${H}/rest/v1/conversations?id=eq.x`;
       // 包みの終わりの1行（exit）が置き場を作り直す＝その後に消す（exit の手は足した順に動く）
       process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } });
     }
+  }
+
+  // ─── 2026-12-26 統括役（#1821）: 回の頭も直近1時間を見る・分ごとの数は60分残す・次の仕事の見込み・係の配線 ───
+  {
+    const dir = mkdtempSync(join(tmpdir(), "c1821-pace-"));
+    try {
+      const { writeFileSync, mkdirSync } = await import("node:fs");
+      mkdirSync(join(dir, "active"), { recursive: true });
+      // ほかの処理（brain-exam の別のレーン）: 22:01〜22:30 に毎分 120本＝3,600本・直近5分は 0本（withStub の時計は JST 23:00）
+      const byMin: Record<string, number> = {};
+      for (let m = 1; m <= 30; m++) byMin[`2026-12-24T22:${String(m).padStart(2, "0")}`] = 120;
+      writeFileSync(join(dir, "active", "4242.json"), JSON.stringify({ pid: 4242, at: new Date(Date.parse("2026-12-24T14:00:00Z") - 10_000).toISOString(), byMin }));
+      await withStub({ EXAM_DB_RPS: "1", EXAM_DB_THROTTLE_DIR: dir }, async ({ slept, api }) => {
+        const r = await api!.pace();
+        // 1／秒の1時間の上限 3,300・直近1時間 3,600 → 22:01〜22:03 が外れる 23:04 まで（4分）待つ・その後 3秒あける
+        t("回の頭: 直近5分が線の内でも、直近1時間が上限以上なら待つ（見込みは足さない）", r.by === "hour" && r.waitedMs === 240_000 && !r.capped && r.hourCap === 3300 && r.reserve === 0 && slept.at(-1) === 3000, JSON.stringify(r));
+      });
+      await withStub({ EXAM_DB_RPS: "1", EXAM_DB_THROTTLE_DIR: dir, EXAM_DB_HOUR_PACE: "off" }, async ({ slept, api }) => {
+        const r = await api!.pace();
+        t("回の頭: EXAM_DB_HOUR_PACE=off なら今まで通り（直近1時間は見ない）", r.waitedMs === 0 && r.hourCap === 0 && slept.length === 0, JSON.stringify(r));
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } });
+    }
+  }
+  await withStub({}, async ({ clock, api }) => {
+    await fetch(U); clock.t += 30 * 60_000; await fetch(`${U}2`);
+    const bm = api!.line().byMin ?? {};
+    t("分ごとの数: 30分前の分も行に残る（60分・12/26 までは10分で消えた）", bm["2026-12-24T23:00"] === 1 && bm["2026-12-24T23:30"] === 1, JSON.stringify(bm));
+    clock.t += 61 * 60_000; await fetch(`${U}3`);
+    const bm2 = api!.line().byMin ?? {};
+    t("分ごとの数: 60分より古い分は捨てる", !("2026-12-24T23:00" in bm2) && !("2026-12-24T23:30" in bm2) && bm2["2026-12-25T00:31"] === 1, JSON.stringify(bm2));
+  });
+  {
+    const dir = mkdtempSync(join(tmpdir(), "c1821-exp-"));
+    try {
+      const { writeFileSync } = await import("node:fs");
+      const now = Date.parse("2026-12-26T13:30:00Z"); // JST 12/26 22:30＝晩 2026-12-26
+      const L = (o: Record<string, unknown>) => JSON.stringify({ v: 1, pid: 1, ...o });
+      writeFileSync(join(dir, "2026-12-26.jsonl"), [L({ script: "fit-loop.ts", total: 628 }), "{書きかけ"].join("\n") + "\n");
+      writeFileSync(join(dir, "2026-12-25.jsonl"), [L({ script: "full-record-turns.ts", total: 8662 }), L({ script: "full-record-turns.ts", total: 99_999, partial: true }), L({ script: "audit-route-progress-takeuchi.ts", total: 6014 })].join("\n") + "\n");
+      writeFileSync(join(dir, "2026-12-24.jsonl"), L({ script: "full-record-turns.ts", total: 7000 }) + "\n");
+      writeFileSync(join(dir, "2026-12-22.jsonl"), L({ script: "full-record-turns.ts", total: 50_000 }) + "\n");
+      t("見込み: 今の晩と前の2晩の同じ台本の一番多い数（途中の行・書きかけは入れない・道筋は名前で）", expectedReadsOf(dir, "scripts/full-record-turns.ts", now) === 8662, String(expectedReadsOf(dir, "scripts/full-record-turns.ts", now)));
+      t("見込み: 晩の数を広げれば古い晩も見る", expectedReadsOf(dir, "scripts/full-record-turns.ts", now, 5) === 50_000);
+      t("見込み: 今の晩の行も入る・名前の一部だけ同じ物は別", expectedReadsOf(dir, "scripts/fit-loop.ts", now) === 628 && expectedReadsOf(dir, "scripts/loop.ts", now) === 0);
+      t("見込み: 知らない台本・置き場なしは 0", expectedReadsOf(dir, "scripts/new-one.ts", now) === 0 && expectedReadsOf(null, "scripts/full-record-turns.ts", now) === 0 && expectedReadsOf(join(dir, "none"), "x.ts", now) === 0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  {
+    const cond = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+    t("係の配線: 晩の仕事の区切りに次の台本を渡す・1時間の上限と見込みを足す・訳の文を出す",
+      cond.includes("await paceNightDb(st.args[0])") && cond.includes("dbHourCapOf(env, c.rps)") && cond.includes("expectedReadsOf(dir, script, Date.now())") && cond.includes("paceMachine({ dir, rps: c.rps, hourCap, hourReserve })") && cond.includes("paceWhyOf(w)"));
+    const lib = readFileSync(join(__dirname, "..", "db-throttle.cjs"), "utf8");
+    t("回の頭の配線: brain-exam の pace も直近1時間を見る", /const hourCap = hourCapOf\(env, cfg\.rps\)/.test(lib) && lib.includes("self: { pid, byMin: st.byMin }, hourCap })"));
   }
 
   // ─── 晩の数え ───

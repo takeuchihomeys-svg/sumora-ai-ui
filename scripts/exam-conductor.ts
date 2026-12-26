@@ -34,7 +34,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
-import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf } from "./lib/db-throttle.cjs";
+import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf, hourCapOf as dbHourCapOf, expectedReadsOf, paceWhyOf, type PaceResult } from "./lib/db-throttle.cjs";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
@@ -1157,11 +1157,17 @@ function runTsx(cwd: string, argv: string[], env: Record<string, string>, outFil
  *   仕事の中は待たせない＝各仕事の上限時間（2〜40分）で切られない・中の時間は変わらない（1本ごとに 6／秒で待たせると、晩の117本は 50分→75分の見込み・毎朝の1枚は 20分→47分で25分の上限に当たる）。
  *   上限は係の env か config.json の examEnv の EXAM_DB_RPS（既定 6・0 で待たない）。数えの置き場は係が子に渡す EXAM_DB_THROTTLE_DIR
  */
-async function paceNightDb(): Promise<{ waitedMs: number; before: number; cap: number; capped: boolean }> {
+async function paceNightDb(script?: string): Promise<PaceResult> {
   const env = { ...process.env, ...configExamEnv() };
   const c = dbRpsOf(env), dir = String(process.env.EXAM_DB_THROTTLE_DIR ?? "").trim();
   if (!c || !(c.rps > 0) || !dir) return { waitedMs: 0, before: 0, cap: 0, capped: false };
-  try { return await paceMachine({ dir, rps: c.rps }); } catch { return { waitedMs: 0, before: 0, cap: 0, capped: false }; }
+  // 2026-12-26 統括役（台帳 #1821）: 直近1時間も見る（5分の窓だけでは大きく読む仕事が続くと1時間の線を越えた・12/25 の晩 22時台 25,592本）。
+  //   次の仕事の見込み＝前の晩までの同じ台本の一番多い読み（全部の記録の表 8,662本など）を足して上限以上なら待つ。止める: EXAM_DB_HOUR_PACE=off
+  try {
+    const hourCap = dbHourCapOf(env, c.rps);
+    const hourReserve = hourCap > 0 && script ? expectedReadsOf(dir, script, Date.now()) : 0;
+    return await paceMachine({ dir, rps: c.rps, hourCap, hourReserve });
+  } catch { return { waitedMs: 0, before: 0, cap: 0, capped: false }; }
 }
 function runNpx(cwd: string, argv: string[], env: Record<string, string>, outFile: string): { child: ReturnType<typeof spawn>; done: Promise<number | null> } {
   const fd = openSync(outFile, "a");
@@ -2475,7 +2481,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const outDir = nightOutDirOf(examCacheRoot(), nz.key), outUsed = new Set<string>();
           { const gone = pruneNightOut(examCacheRoot(), nz.key); if (gone.length) log(`  晩の段の出力: 7日より古い ${gone.length}晩を消した`); }
           for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
-            { const w = await paceNightDb(); if (w.waitedMs) log(`  DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（手元の全部の直近5分 ${w.before}本 ≧ ${w.cap}本${w.capped ? "・最長10分で打ち切り" : ""}）→ ${st.name}`); }
+            { const w = await paceNightDb(st.args[0]); if (w.waitedMs) log(`  DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（${paceWhyOf(w)}）→ ${st.name}`); }
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
             const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
