@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TURN_METERS_VERSION, aixAsOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
+import { AIX_FOLLOWUP_BUCKETS, TURN_METERS_VERSION, aixAsOf, aixFollowupBucketOf, aixFollowupLines, aixFollowupSummaryOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, tasksAsOf, turnAixFollowupOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type MeterMsgIn, type TurnMeters, type TurnMetersInput } from "../turn-meters";
 import { backdataOf, backdataSrcOf } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../../../app/lib/action-ledger";
@@ -170,6 +170,84 @@ t("前と後の境目: 指定が無ければ真ん中の時刻（前と後がほ
   assert.equal(liftSplitOf(ats, 15), 15, "指定");
   assert.equal(liftSplitOf(ats, Number.NaN), 30, "指定が読めない時は真ん中");
   assert.ok(Number.isNaN(liftSplitOf([], null)), "数が無い");
+});
+
+// ─── #1801 AIX の続きの通（台帳の窓 ±3分の外）───
+const M = 60_000;
+const TA = T0 + D;
+const fuA: TurnMetersInput = {
+  sendMs: TA + 3 * H, node: "proposing", branch: null, postApply: false, viewedAt: null, tasks: [],
+  aix: [{ aix_type: "property_send", created_at: iso(TA - M), sent_at: iso(TA) }],
+  msgs: [
+    { sender: "customer", text: "お部屋を探しています", atMs: T0 },
+    { sender: "staff", text: "物件をお送りします", atMs: TA, isAix: true }, // 窓の内（覆われる）
+    { sender: "staff", text: "🌟テスト荘ゼブラ 101号室\n家賃7万円・駅徒歩5分", atMs: TA + 4 * M, isAix: true }, // 窓の外の続き（本文の読みで 物件を送った の行＝二重）
+    { sender: "staff", text: "ご確認の程よろしくお願い致します", atMs: TA + 9 * M, isAix: true }, // 窓の外の続き（行にならない）
+    { sender: "customer", text: "内覧できますか？", atMs: TA + 2 * H },
+  ],
+};
+t("#1801: 窓の外の続きの通・(a) 本文の読みで二重の行・(b) 続きのせいで none・(c) 最後のスタッフの通が続き（台帳の最後の行いを取れない）", () => {
+  const fu = turnAixFollowupOf(fuA)!;
+  assert.deepEqual(fu.followups.map((f) => f.bucket), ["3〜5分", "5〜10分"]);
+  assert.deepEqual(fu.asRows.map((r) => [r.kind, r.double, r.bucket]), [["properties_sent", true, "3〜5分"]]);
+  assert.deepEqual(fu.noneByFollowup.map((r) => r.bucket), ["3〜5分"], "最初の続きが送ってから4分");
+  assert.deepEqual(fu.noneMixed, []);
+  assert.deepEqual(fu.lastIsFollowup, { bucket: "5〜10分", picked: "取れない" });
+  // 鍵は時刻と種類の札だけ（本文・物件名は持たない）
+  assert.ok(!JSON.stringify(fu).includes("ゼブラ") && !JSON.stringify(fu).includes("よろしく"));
+  // 未来を使わない: 送信の後の通・AIX を足しても同じ
+  const later = turnAixFollowupOf({ ...fuA, msgs: [...fuA.msgs, { sender: "staff", text: "🌟テスト荘ゼブラ 102号室", atMs: TA + 3 * H + 5 * M, isAix: true }], aix: [...fuA.aix, { aix_type: "viewing_invite", created_at: iso(TA + 4 * H), sent_at: iso(TA + 4 * H) }] });
+  assert.deepEqual(later, fu);
+});
+const TB = T0 + 3 * D;
+const fuB: TurnMetersInput = {
+  sendMs: TB + 2 * H, node: "proposing", branch: null, postApply: false, viewedAt: null, tasks: [],
+  aix: [{ aix_type: "viewing_invite", created_at: iso(TB - M), sent_at: iso(TB) }],
+  msgs: [
+    { sender: "customer", text: "見に行けますか", atMs: TB - H },
+    { sender: "staff", text: "内覧のご案内です", atMs: TB, isAix: true },
+    { sender: "staff", text: "ご都合いかがでしょうか", atMs: TB + 5 * M }, // 手打ち（続きでない）
+    { sender: "staff", text: "よろしくお願い致します", atMs: TB + 6 * M, isAix: true }, // 窓の外の続き
+    { sender: "customer", text: "土曜で", atMs: TB + H },
+  ],
+};
+t("#1801: 間の通の一部だけが続き＝(b) に入れず一部だけに・続きでない番は何も数えない・申込以降と通の無い番は null・前に AIX が無い続き", () => {
+  const fu = turnAixFollowupOf(fuB)!;
+  assert.equal(fu.noneByFollowup.length, 0); assert.equal(fu.noneMixed.length, 1);
+  assert.deepEqual(fu.followups.map((f) => f.bucket), ["5〜10分"]);
+  assert.equal(fu.lastIsFollowup?.bucket, "5〜10分");
+  const plain = turnAixFollowupOf({ ...fuA, msgs: fuA.msgs.filter((m) => m.atMs !== TA + 4 * M && m.atMs !== TA + 9 * M) })!;
+  assert.deepEqual(plain, { followups: [], asRows: [], noneByFollowup: [], noneMixed: [], lastIsFollowup: null });
+  assert.equal(turnAixFollowupOf({ ...fuA, postApply: true }), null);
+  assert.equal(turnAixFollowupOf({ ...fuA, sendMs: T0 - H }), null);
+  const noAix = turnAixFollowupOf({ ...fuA, aix: [] })!;
+  assert.ok(noAix.followups.length === 3 && noAix.followups.every((f) => f.bucket === "前の AIX 無し"), "AIX の行が無ければ is_aix の通は全部 前の AIX 無し");
+  // line_message_id が AIX の行と同じ通は窓の外でも覆われる（続きでない）
+  const byId = turnAixFollowupOf({ ...fuA, aix: [{ ...fuA.aix[0], line_message_id: "L1" }], msgs: fuA.msgs.map((m) => (m.atMs === TA + 4 * M ? { ...m, lineMessageId: "L1" } : m)) })!;
+  assert.deepEqual(byId.followups.map((f) => f.bucket), ["5〜10分"]);
+  assert.equal(aixFollowupBucketOf(5 * M), "3〜5分"); assert.equal(aixFollowupBucketOf(5 * M + 1), "5〜10分"); assert.equal(aixFollowupBucketOf(10 * M + 1), "10分〜"); assert.equal(aixFollowupBucketOf(null), "前の AIX 無し");
+});
+t("#1801 の数え: 同じ会話の後の番に入る同じ通は重ねない・(c) は番ごと・出力に会話の id も本文も出さない", () => {
+  const a1 = turnAixFollowupOf(fuA), a2 = turnAixFollowupOf({ ...fuA, sendMs: TA + 5 * H }), b = turnAixFollowupOf(fuB);
+  const s = aixFollowupSummaryOf([{ conv: "aaaa1111-x", fu: a1 }, { conv: "aaaa1111-x", fu: a2 }, { conv: "bbbb2222-x", fu: b }, { conv: "cccc3333-x", fu: null }]);
+  assert.equal(s.turns, 3); assert.equal(s.convs, 2);
+  assert.equal(s.followups.n, 3); assert.equal(s.followups.convs, 2);
+  assert.deepEqual(s.followups.byBucket, { "3〜5分": 1, "5〜10分": 2, "10分〜": 0, "前の AIX 無し": 0 });
+  assert.equal(s.asRows.n, 1); assert.equal(s.asRows.double, 1); assert.deepEqual(s.asRows.byKind, { properties_sent: 1 });
+  assert.equal(s.noneByFollowup.n, 1); assert.equal(s.noneByFollowup.mixed, 1);
+  assert.equal(s.lastIsFollowup.n, 3); assert.equal(s.touchedTurns, 2);
+  const ls = aixFollowupLines(s);
+  assert.equal(ls.length, 4);
+  assert.ok(ls.every((l) => !/aaaa|bbbb|ゼブラ|よろしく/.test(l)), ls.join("\n"));
+  assert.ok(ls[0].includes("窓の外の続きの通 3（会話 2）") && ls[1].includes("二重 1") && ls[2].includes("一部だけ続き 1") && ls[3].includes("3/3"), ls.join("\n"));
+  assert.deepEqual(AIX_FOLLOWUP_BUCKETS, ["3〜5分", "5〜10分", "10分〜", "前の AIX 無し"]);
+});
+t("#1801 の配線（構造）: fill-turn-backdata は --aix-followup の時だけ数え、書く分かれ道（--apply）より前に出す", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8");
+  assert.match(src, /const AIX_FOLLOWUP = flag\("aix-followup"\);/);
+  assert.match(src, /if \(AIX_FOLLOWUP && sendIdx >= 0\) fuOf\.push\(/);
+  const pr = src.indexOf("if (AIX_FOLLOWUP) for (const l of aixFollowupLines(aixFollowupSummaryOf(fuOf))) console.log(l);"), ap = src.indexOf('if (!APPLY) { console.log("書いていない');
+  assert.ok(pr > 0 && ap > pr, "出すのは書く前（dry でも出る）");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

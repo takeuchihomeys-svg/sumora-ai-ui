@@ -14,7 +14,7 @@
 //   ④ 言い直し: 「ブレインに渡す関係の数と同じ部品で、その番の時点の5つのメーターを表の行に札と数だけで残す。どれが結末に効くかは後で照らす」。
 //   版 turn-meters@2（2026-12-26 統括役の決め②）: ④は L の actionEffectOf を直した数え方（台帳 ⑦ の none でもお客様が返していた手はその通で分け直す・
 //      正本は relation-meters.actionSendsOf）。@1 の ④の返事なしは台帳の決まりの数（間にスタッフの別の通）だった。試しの turnBurstEffectOf はこの正本に置き換えて消した。
-import { buildActionLedger, type LedgerAixRow, type LedgerTask } from "../../app/lib/action-ledger";
+import { AIX_KIND, buildActionLedger, type LedgerAixRow, type LedgerTask } from "../../app/lib/action-ledger";
 import { trustMeterOf, actionEffectOf, actionSendsOf, ACTION_KINDS, reactionGroupOf } from "../../app/lib/relation-meters";
 import { progressMeterOf, temperatureMeterOf, prospectMeterOf } from "../../app/lib/relation-meters-more";
 import { readCustomerMind } from "../../app/lib/customer-reaction-predict";
@@ -90,7 +90,7 @@ function asOfSend(i: TurnMetersInput) {
     recentAixRows: aix, lineTasks: tasksAsOf(i.tasks, i.sendMs), now: i.sendMs,
   });
   const mm = msgs.map((m) => ({ sender: m.sender, text: m.text, createdAt: iso(m.atMs) }));
-  return { aix, ledger, mm };
+  return { aix, ledger, mm, cut: msgs };
 }
 
 /** その番の時点の5つのメーター（純関数）。申込以降・送信より前の通が無い番は null */
@@ -159,6 +159,130 @@ export function turnSilentWhyOf(i: TurnMetersInput): SilentWhy | null {
     }
   }
   return out;
+}
+
+// ─── #1801 AIX の続きの通（送ってから 3分より後）が行動台帳の窓 ±3分の外になる所を数える（数だけ・メーターには入れない・台帳の決まりは変えない）───
+// 2026-12-26 10時台 作業員W2（台帳 #1801・柱5・統括役の順「今夜 #878 の --apply と audit-backdata-daily の後に #1801」・LLM 0・本文と名前は出さない）:
+//   理解の書面 ① 形: 順に行う手（その番の送信の時刻で切る → 台帳を組み直す（turnMetersOf と同じ asOfSend）→ 窓の外の続きの通を見つける →
+//      (a)(b)(c) の3つの読みに当てて数える）。分かれ道は無い（3つとも数えるだけ）。
+//   ② 前提: 続きの通＝スタッフの通で is_aix（messages.is_aix_generated）なのに、台帳の ② の覆い（AIX の行の line_message_id の一致か、AIX の行の時刻 ±3分）に
+//      当たらない通。台帳（app/lib/action-ledger.ts）は LedgerMessage.isAix を読まない＝手打ちの通と同じ扱いになる。送ってからの分は、その通より前で一番近い
+//      AIX の行の時刻（sent_at か created_at＝台帳の ② と同じ）から。前に AIX の行が無い続きの通は「前の AIX 無し」。
+//      (a) 続きの通が ② の本文の読み（staff_text）で台帳の行になった（種類ごと・前の AIX の行と同じ種類と段＝⑤の重なりの除き ±3分の外＝二重の数）
+//      (b) ⑦: AIX の行（aix_log）の反応が none で、後にお客様の通があり、その間の窓の外のスタッフの通が全部 続きの通（続きのせいで none）。一部だけ続きは別に数える
+//      (c) ⑧: 送信より前の最後のスタッフの通（文のある・画像だけでない＝台帳の lastStaffMsg と同じ）が窓の外の続きの通（pickLastStaffEntry は ±3分で選ぶ＝AIX の行を取れない）
+//   ③ 入れ物: 数だけの型 AixFollowup（鍵はその会話の中の時刻の札＝呼ぶ側が会話の id を付けて重ねない数にする・本文は持たない）。
+//   ④ 言い直し: 「AIX の続きの通のせいで、台帳が二重に数える・反応を none にする・最後の行いを取り違える所が、送ってから何分の続きで何件あるか」を全部の番で数える。
+const LEDGER_MEDIA_ONLY_RE = /^\s*(?:\[(?:画像|動画|スタンプ|ファイル)\]\s*)+$/; // app/lib/action-ledger.ts の MEDIA_ONLY_RE と同じ（export されていない）
+export const AIX_FOLLOWUP_BUCKETS = ["3〜5分", "5〜10分", "10分〜", "前の AIX 無し"] as const;
+export type AixFollowupBucket = (typeof AIX_FOLLOWUP_BUCKETS)[number];
+export const aixFollowupBucketOf = (offMs: number | null): AixFollowupBucket =>
+  offMs === null || !Number.isFinite(offMs) ? "前の AIX 無し" : offMs <= 5 * 60_000 ? "3〜5分" : offMs <= 10 * 60_000 ? "5〜10分" : "10分〜";
+export type AixFollowup = {
+  /** 窓の外の続きの通（鍵＝その通の時刻） */
+  followups: Array<{ key: string; bucket: AixFollowupBucket }>;
+  /** (a) 本文の読みで台帳の行になった続きの通（鍵＝通の時刻と種類・double＝前の AIX の行と同じ種類と段） */
+  asRows: Array<{ key: string; bucket: AixFollowupBucket; kind: string; double: boolean }>;
+  /** (b) 反応が none になった AIX の行で、間の窓の外のスタッフの通が全部 続きの通（鍵＝AIX の行の時刻と種類） */
+  noneByFollowup: Array<{ key: string; bucket: AixFollowupBucket }>;
+  /** (b) の隣: 間の窓の外のスタッフの通の一部だけが続きの通（鍵＝AIX の行の時刻と種類） */
+  noneMixed: string[];
+  /** (c) 最後のスタッフの通が窓の外の続きの通（picked＝その時の台帳の最後の行い: 取れない／出所:種類） */
+  lastIsFollowup: { bucket: AixFollowupBucket; picked: string } | null;
+};
+export function turnAixFollowupOf(i: TurnMetersInput): AixFollowup | null {
+  const a0 = asOfSend(i);
+  if (!a0) return null;
+  const W = LEDGER_ATTACH_WINDOW_MS;
+  const aixRows = a0.aix.filter((r) => !!r.aix_type);
+  const aixT = aixRows.map((r) => ({ t: msOf(r.sent_at ?? r.created_at ?? null), r })).filter((x): x is { t: number; r: LedgerAixRow } => x.t !== null).sort((x, y) => x.t - y.t);
+  const aixIds = new Set(aixRows.map((r) => r.line_message_id).filter((x): x is string => !!x));
+  const prevAixOf = (t: number) => { let best: { t: number; r: LedgerAixRow } | null = null; for (const a of aixT) { if (a.t <= t) best = a; else break; } return best; };
+  const isFollow = (m: MeterMsgIn) => m.sender === "staff" && !!m.isAix && !(m.lineMessageId && aixIds.has(m.lineMessageId)) && !aixT.some((a) => Math.abs(a.t - m.atMs) <= W);
+  const offOf = (m: MeterMsgIn) => { const p = prevAixOf(m.atMs); return p ? m.atMs - p.t : null; };
+  const out: AixFollowup = { followups: [], asRows: [], noneByFollowup: [], noneMixed: [], lastIsFollowup: null };
+  const entries = a0.ledger.entries;
+  for (const m of a0.cut) {
+    if (!isFollow(m)) continue;
+    const key = iso(m.atMs), bucket = aixFollowupBucketOf(offOf(m));
+    out.followups.push({ key, bucket });
+    // (a) 本文の読み（staff_text）の行は通の時刻を at に持つ（台帳の ② は m.createdAt を入れる・ここの createdAt は iso(atMs)）
+    const p = prevAixOf(m.atMs), pk = p ? AIX_KIND[String(p.r.aix_type)] : undefined;
+    for (const e of entries) {
+      if (e.source !== "staff_text" || e.at !== key) continue;
+      out.asRows.push({ key: `${key}|${e.kind}`, bucket, kind: e.kind, double: !!pk && pk.kind === e.kind && pk.status === e.status });
+    }
+  }
+  // (b) ⑦: AIX の行の反応が none・後にお客様の通がある・間の窓の外のスタッフの通（台帳の staffBetween と同じ線）が全部 続きの通
+  for (const e of entries) {
+    if (e.source !== "aix_log" || e.customerReactionAfter !== "none") continue;
+    const t = Date.parse(String(e.at ?? ""));
+    if (!Number.isFinite(t)) continue;
+    const ci = a0.cut.findIndex((m) => m.sender === "customer" && m.atMs > t);
+    if (ci < 0) continue; // お客様の通がまだ無い（続きのせいではない）
+    const between = a0.cut.slice(0, ci).filter((m) => m.sender === "staff" && m.atMs > t + W);
+    if (!between.length) continue;
+    const key = `${iso(t)}|${e.kind}`;
+    if (between.every(isFollow)) out.noneByFollowup.push({ key, bucket: aixFollowupBucketOf(between[0].atMs - t) });
+    else if (between.some(isFollow)) out.noneMixed.push(key);
+  }
+  // (c) ⑧: 最後のスタッフの通（文のある・画像だけでない）が窓の外の続きの通
+  const last = [...a0.cut].reverse().find((m) => m.sender === "staff" && (m.text ?? "").trim() && !LEDGER_MEDIA_ONLY_RE.test(m.text ?? ""));
+  if (last && isFollow(last)) {
+    const pe = a0.ledger.facts.lastStaffEntry;
+    out.lastIsFollowup = { bucket: aixFollowupBucketOf(offOf(last)), picked: pe ? `${pe.source}:${pe.kind}` : "取れない" };
+  }
+  return out;
+}
+/** #1801 の全部の番の数え（純関数）。(a)(b) と続きの通は会話の id を付けて重ねない（同じ会話の後の番にも同じ通が入る）・(c) は番ごと */
+export type AixFollowupSummary = {
+  turns: number; convs: number;
+  followups: { n: number; convs: number; byBucket: Record<AixFollowupBucket, number> };
+  asRows: { n: number; double: number; byKind: Record<string, number>; byBucket: Record<AixFollowupBucket, number> };
+  noneByFollowup: { n: number; byBucket: Record<AixFollowupBucket, number>; mixed: number };
+  lastIsFollowup: { n: number; byBucket: Record<AixFollowupBucket, number>; picked: Record<string, number> };
+  /** (a) か (b) が1つでもある番 */
+  touchedTurns: number;
+};
+export function aixFollowupSummaryOf(items: ReadonlyArray<{ conv: string; fu: AixFollowup | null }>): AixFollowupSummary {
+  const zero = (): Record<AixFollowupBucket, number> => Object.fromEntries(AIX_FOLLOWUP_BUCKETS.map((b) => [b, 0])) as Record<AixFollowupBucket, number>;
+  const fol = new Map<string, AixFollowupBucket>(), rows = new Map<string, { bucket: AixFollowupBucket; kind: string; double: boolean }>(), nb = new Map<string, AixFollowupBucket>(), mixed = new Set<string>();
+  const folConvs = new Set<string>(), convs = new Set<string>();
+  const last = { n: 0, byBucket: zero(), picked: {} as Record<string, number> };
+  let turns = 0, touched = 0;
+  for (const { conv, fu } of items) {
+    if (!fu) continue;
+    turns++; convs.add(conv);
+    for (const f of fu.followups) { fol.set(`${conv}|${f.key}`, f.bucket); folConvs.add(conv); }
+    for (const r of fu.asRows) rows.set(`${conv}|${r.key}`, { bucket: r.bucket, kind: r.kind, double: r.double });
+    for (const r of fu.noneByFollowup) nb.set(`${conv}|${r.key}`, r.bucket);
+    for (const k of fu.noneMixed) mixed.add(`${conv}|${k}`);
+    if (fu.asRows.length || fu.noneByFollowup.length) touched++;
+    if (fu.lastIsFollowup) { last.n++; last.byBucket[fu.lastIsFollowup.bucket]++; last.picked[fu.lastIsFollowup.picked] = (last.picked[fu.lastIsFollowup.picked] ?? 0) + 1; }
+  }
+  const fb = zero(); for (const b of fol.values()) fb[b]++;
+  const rb = zero(), byKind: Record<string, number> = {}; let double = 0;
+  for (const r of rows.values()) { rb[r.bucket]++; byKind[r.kind] = (byKind[r.kind] ?? 0) + 1; if (r.double) double++; }
+  const nbb = zero(); for (const b of nb.values()) nbb[b]++;
+  for (const k of nb.keys()) mixed.delete(k); // 後の番で全部 続きになった AIX の行は「一部だけ」に数えない
+  return {
+    turns, convs: convs.size,
+    followups: { n: fol.size, convs: folConvs.size, byBucket: fb },
+    asRows: { n: rows.size, double, byKind, byBucket: rb },
+    noneByFollowup: { n: nb.size, byBucket: nbb, mixed: mixed.size },
+    lastIsFollowup: last, touchedTurns: touched,
+  };
+}
+/** #1801 の出力の行（数だけ・会話の id も本文も出さない） */
+export function aixFollowupLines(s: AixFollowupSummary): string[] {
+  const bk = (r: Record<AixFollowupBucket, number>) => AIX_FOLLOWUP_BUCKETS.map((b) => `${b} ${r[b]}`).join("・");
+  const tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
+  return [
+    `#1801 AIX の続きの通（台帳の窓 ±3分の外・その番の時点で組み直した台帳・数だけ）: 番 ${s.turns}（会話 ${s.convs}）・窓の外の続きの通 ${s.followups.n}（会話 ${s.followups.convs}）＝送ってから ${bk(s.followups.byBucket)}`,
+    `  (a) 本文の読みで台帳の行になった続きの通 ${s.asRows.n}（前の AIX の行と同じ種類＝二重 ${s.asRows.double}）: 種類 ${tl(s.asRows.byKind)}／送ってから ${bk(s.asRows.byBucket)}`,
+    `  (b) 反応が none になった AIX の行（後にお客様の通・間の窓の外のスタッフの通が全部 続き）${s.noneByFollowup.n}＝最初の続きが送ってから ${bk(s.noneByFollowup.byBucket)}／一部だけ続き ${s.noneByFollowup.mixed}`,
+    `  (c) 最後のスタッフの通が窓の外の続きの通の番 ${s.lastIsFollowup.n}/${s.turns}＝送ってから ${bk(s.lastIsFollowup.byBucket)}／その時の台帳の最後の行い: ${tl(s.lastIsFollowup.picked)}｜(a) か (b) がある番 ${s.touchedTurns}`,
+  ];
 }
 
 /** 送信より前に済んだ一番新しい内覧の時刻（相談の台帳の viewing_held_at・無ければ null） */
