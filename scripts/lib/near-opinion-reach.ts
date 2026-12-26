@@ -6,7 +6,7 @@
 //   ② 前提: 分母は近い番の意見を読んだ番（digest.nop のある番）。空の番の訳は digest.noe（app/lib/near-opinion-end.ts）。
 //      段の組は表 rollout_overrides の今の行（stageOn と同じ読み・本番の env に名前が無い前提＝brain_switch_versions で確かめる）。
 //      例外: 行を変えた時刻（updated_at）より前の番は、その時の段が分からない＝組に入れず before に数える。段が off・行が無い名は組を作らない。
-//   ③ 入れ物: 朝の見張り scripts/audit-near-opinion-daily.ts が1行ずつ出し、--write の時 quality_daily brain:near_opinion_reach（scope all／<名前>=on／<名前>=off）に書く。
+//   ③ 入れ物: 朝の見張り scripts/audit-near-opinion-daily.ts が1行ずつ出し、--write の時 quality_daily brain:near_opinion_reach（全体）と brain:near_opinion_reach:<名前>:on|off（組）に書く（scope はどれも all＝DB の CHECK・12/26 22:28 の落ちの直し）。
 //   ④ 言い直し: 「待つ秒を延ばした組と外の組で、時計で切れた割合と意見が届いた割合を同じ数え方で毎朝並べる」。
 // 2026-12-26 作業員W1（#1831・統括役への夜の試験の案 ③）: 組ごとに「材料を組み終えた秒（digest.itm の2つ目）の中央」も並べる。
 //   PARALLEL が off のまま WAIT を上げると、時計で切れる番で材料の組み立てが最大3秒延びる（受け取りの所で呼んで待つ・brain-core 4396）＝届きが増えても秒の悪化が見えないと段を誤る。
@@ -18,6 +18,7 @@ import { nearOpinionMovesOfDigest } from "../../app/lib/conductor-near-opinion";
 import { nearOpinionEndOfDigest } from "../../app/lib/near-opinion-end";
 import { bucketOf, parseStage, stageText, type RolloutOverride, type Stage } from "../../app/lib/rollout";
 import { isTestConversation } from "../../app/lib/test-conversations";
+import type { QualityDailyScope } from "./quality-daily-scope";
 
 /** 近い番の意見の届きに関わる、段で読むスイッチ（待つ秒・上位2つ・材料の先読み） */
 export const NEAR_REACH_SWITCHES = ["NEAR_OPINION_WAIT", "NEAR_OPINION_TOP2", "BRAIN_MATERIAL_PARALLEL"] as const;
@@ -132,16 +133,20 @@ export function nearReachRowsByDay(turns: ReadonlyArray<NearReachTurn>, override
     return nearReachRows(reachOf(ts), nearReachByStage(ts, overrides)).map((r) => ({ day: d, ...r }));
   });
 }
-/** quality_daily の行（value＝意見が届いた割合・n＝読んだ番・読んだ番が0の組は書かない） */
-export function nearReachRows(all: NearReach, groups: ReadonlyArray<NearReachGroup>): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
-  const row = (scope: string, r: NearReach, extra: Record<string, unknown> = {}) => {
+/** 段の組の行の metric（2026-12-26 W1: 前は scope に「<名前>=on」を入れ、quality_daily_scope_chk（takeuchi・all・draft・employee だけ）に弾かれて
+ *  晩の鎖で毎回落ち、全体の行も書かれなかった（12/26 22:28 終わりの番号 1）。組は metric の名に入れ、scope はいつも all） */
+export function nearReachGroupMetric(name: string, side: "on" | "off"): string { return `${NEAR_REACH_METRIC}:${name}:${side}`; }
+/** quality_daily の行（metric＝全体は brain:near_opinion_reach・組は brain:near_opinion_reach:<名前>:on|off・scope はどれも all・
+ *  value＝意見が届いた割合・n＝読んだ番・読んだ番が0の組は書かない） */
+export function nearReachRows(all: NearReach, groups: ReadonlyArray<NearReachGroup>): Array<{ metric: string; scope: QualityDailyScope; value: number; n: number; detail: Record<string, unknown> }> {
+  const row = (metric: string, r: NearReach, extra: Record<string, unknown> = {}) => {
     const { mat, ...counts } = r; // 秒の並びは書かない（中央と数だけ）
-    return { metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...counts, no_op: r.finished - r.delivered, mat_n: mat.length, mat_p50: medianOf(mat), ...extra } };
+    return { metric, scope: "all" as const, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...counts, no_op: r.finished - r.delivered, mat_n: mat.length, mat_p50: medianOf(mat), ...extra } };
   };
-  const out = all.read ? [row("all", all)] : [];
+  const out = all.read ? [row(NEAR_REACH_METRIC, all)] : [];
   for (const g of groups) {
-    if (g.on.read) out.push(row(`${g.name}=on`, g.on, { stage: g.stage, since: g.since }));
-    if (g.off.read) out.push(row(`${g.name}=off`, g.off, { stage: g.stage, since: g.since }));
+    if (g.on.read) out.push(row(nearReachGroupMetric(g.name, "on"), g.on, { stage: g.stage, since: g.since }));
+    if (g.off.read) out.push(row(nearReachGroupMetric(g.name, "off"), g.off, { stage: g.stage, since: g.since }));
   }
   return out;
 }
