@@ -46,10 +46,12 @@ export const JUDGE_LOCAL_TOOL = "brain-exam-judge";
 /** DB の判定の名札（brain-exam の記録の action） */
 export const JUDGE_ACTION_RE = /^exam_judge(_draft)?$/;
 
-/** 判定の1回の印（DB の request_id と手元の reqId に同じ値を入れる）: DeepSeek の答えの id。無い時は make() で作る（judge-local:…）。120字まで */
+/** DeepSeek の行の request_id の頭（統括役 12/27 5時台: Claude の "batch:"・"batchfb:"・request-id と取り違えない・見た人が送り先を分かる） */
+export const DEEPSEEK_REQUEST_ID_PREFIX = "ds:";
+/** 判定の1回の印（DB の request_id と手元の reqId に同じ値を入れる）: "ds:<DeepSeek の答えの id>"。id が無い時は "ds:local-<make()>"。120字まで */
 export function judgeCallId(respId: unknown, make: () => string): string {
   const s = typeof respId === "string" ? respId.trim() : "";
-  return (s || `judge-local:${make()}`).slice(0, 120);
+  return `${DEEPSEEK_REQUEST_ID_PREFIX}${s || `local-${make()}`}`.slice(0, 120);
 }
 
 /**

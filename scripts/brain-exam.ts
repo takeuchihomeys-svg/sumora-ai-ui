@@ -869,7 +869,7 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       //   10/20: DB に残らない間は手元の記録（local-llm-spend.jsonl）に足して試験のブレインの1日の上限に数えた
       //   2026-12-27 作業員W2（#600・統括役 12/27 の①〜③）: 11/29 から DB と手元の両方に書き、1日の上限と晩の関所が判定を2回数えていた（30日 7,894〜7,896回 $15.22）。
       //     今は DB に書けたかを待ち（recordAltUsageChecked・最大5秒）、書けた時は手元に足さない・書けなかった時だけ手元に足す（scripts/lib/script-usage-record.makeDbElseLocal・
-      //     続けて3回書けなければ残りは待たずに手元）。1回の印（DeepSeek の答えの id）を DB の request_id と手元の reqId に入れ、待ちが切れた後に DB に入った回は読む所が印で1対1に外す
+      //     続けて3回書けなければ残りは待たずに手元）。1回の印「ds:<DeepSeek の答えの id>」を DB の request_id と手元の reqId に入れ、待ちが切れた後に DB に入った回は読む所が印で1対1に外す
       {
         const usage = { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 };
         const reqId = judgeCallId(j.id, () => randomUUID());

@@ -33,7 +33,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fake-key-for-test";
   process.env.LLM_USAGE_RECORD = "off";
   const rec = await import("../llm-usage-recorder");
-  const input = { model: "deepseek-v4-flash", action: "exam_judge", conversationId: null, usage: { input_tokens: 900, cache_read_input_tokens: 128, output_tokens: 40 }, status: 200, errorType: null, durationMs: 0, sysHead: "下書きを採点しない判定の頭", sysKeyFull: null, maxTokens: null, requestId: "ds-id-1" };
+  const input = { model: "deepseek-v4-flash", action: "exam_judge", conversationId: null, usage: { input_tokens: 900, cache_read_input_tokens: 128, output_tokens: 40 }, status: 200, errorType: null, durationMs: 0, sysHead: "下書きを採点しない判定の頭", sysKeyFull: null, maxTokens: null, requestId: "ds:id-1" };
 
   // ② 口が無い（LLM_USAGE_RECORD=off）＝ false（呼ぶ側は手元に足す）・DB には何も送らない
   ok("② 口が無い（LLM_USAGE_RECORD=off）は false・DB に送らない", (await rec.recordAltUsageChecked(input, 1000)) === false && got.length === 0, `got=${got.length}`);
@@ -43,16 +43,16 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   mode = "ok";
   ok("① DB が受けた（201）は true", (await rec.recordAltUsageChecked(input, 3000)) === true);
   const row = got[got.length - 1] ?? {};
-  ok("① 書いた行は今までの口と同じ形（名札・モデル・入力・キャッシュ・出力）・1回の印は request_id に", row.action === "exam_judge" && row.model === "deepseek-v4-flash" && row.input_uncached === 900 && row.cache_read === 128 && row.output_tokens === 40 && row.request_id === "ds-id-1", JSON.stringify(row));
+  ok("① 書いた行は今までの口と同じ形（名札・モデル・入力・キャッシュ・出力）・1回の印は request_id に", row.action === "exam_judge" && row.model === "deepseek-v4-flash" && row.input_uncached === 900 && row.cache_read === 128 && row.output_tokens === 40 && row.request_id === "ds:id-1", JSON.stringify(row));
 
   // ② DB が断った（400）＝ false
   mode = "fail";
-  ok("② DB が断った（400）は false", (await rec.recordAltUsageChecked({ ...input, requestId: "ds-id-2" }, 3000)) === false);
+  ok("② DB が断った（400）は false", (await rec.recordAltUsageChecked({ ...input, requestId: "ds:id-2" }, 3000)) === false);
 
   // ② 返らない＝待ちが timeoutMs で切れて false（判定を長く止めない）
   mode = "hang";
   const t1 = Date.now();
-  const hangOk = (await rec.recordAltUsageChecked({ ...input, requestId: "ds-id-3" }, 300)) === false;
+  const hangOk = (await rec.recordAltUsageChecked({ ...input, requestId: "ds:id-3" }, 300)) === false;
   const waited = Date.now() - t1;
   ok("② 返らない時は待ちが切れて false・待ちは timeoutMs の近く", hangOk && waited >= 250 && waited < 2500, `${waited}ms`);
   for (const h of hung) { try { h.socket?.destroy(); } catch { /* 片付けの失敗は数えない */ } }
@@ -68,7 +68,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   // 悪い入力: 待ちの秒が 0 や負でも止まらずに答える（1ms で切れる）
   mode = "hang";
   const t2 = Date.now();
-  ok("悪い入力: timeoutMs が 0 でも止まらずに false", (await rec.recordAltUsageChecked({ ...input, requestId: "ds-id-4" }, 0)) === false && Date.now() - t2 < 2500, `${Date.now() - t2}ms`);
+  ok("悪い入力: timeoutMs が 0 でも止まらずに false", (await rec.recordAltUsageChecked({ ...input, requestId: "ds:id-4" }, 0)) === false && Date.now() - t2 < 2500, `${Date.now() - t2}ms`);
   for (const h of hung) { try { h.socket?.destroy(); } catch { /* */ } }
 
   server.closeAllConnections();

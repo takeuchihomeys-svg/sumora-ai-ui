@@ -51,8 +51,9 @@ function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else {
       seq.push(await to({ dbOn: true, writeDb: async () => { calls++; return res; }, appendLocal: () => { locals++; } }));
     }
     ok("② 続けて3回書けない後は DB を呼ばずに手元（書けた回で数え直す）", seq.join(",") === "local,local,db,local,local,local,local,local" && calls === 6 && locals === 7, `${seq.join(",")} calls=${calls} locals=${locals}`);
-    ok("判定の1回の印: DeepSeek の答えの id（前後の空白を外す・120字まで）", judgeCallId("  abc-123 ", () => "x") === "abc-123" && judgeCallId("i".repeat(200), () => "x").length === 120);
-    ok("判定の1回の印: id が無い・文字でない時は作る（judge-local:…）", judgeCallId(undefined, () => "u1") === "judge-local:u1" && judgeCallId(42, () => "u2") === "judge-local:u2" && judgeCallId("  ", () => "u3") === "judge-local:u3");
+    ok("判定の1回の印: ds:<DeepSeek の答えの id>（前後の空白を外す・120字まで）", judgeCallId("  abc-123 ", () => "x") === "ds:abc-123" && judgeCallId("i".repeat(200), () => "x").length === 120 && judgeCallId("i".repeat(200), () => "x").startsWith("ds:"));
+    ok("判定の1回の印: id が無い・文字でない時は作る（ds:local-…）", judgeCallId(undefined, () => "u1") === "ds:local-u1" && judgeCallId(42, () => "u2") === "ds:local-u2" && judgeCallId("  ", () => "u3") === "ds:local-u3");
+    ok("悪い入力: 印は Claude のバッチの頭（batch:・batchfb:）で始まらない（答えの id が batch: で始まっても ds: が先）", judgeCallId("batch:abc", () => "x") === "ds:batch:abc" && !judgeCallId("batchfb:x", () => "x").startsWith("batch"));
   }
 
   // ─── ③ 読む所: 手元の行を外すのは DB に対になる行が実際にある時だけ（1対1・時刻の近さは使わない） ───

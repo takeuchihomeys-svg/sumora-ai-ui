@@ -11,6 +11,7 @@
 //   batch_fallback（バッチに出して直に戻った）… "batchfb:<request-id>"。費用は普通の単価・秒はバッチの待ちを含む（直とも混ぜない）
 //   unmarked（印なし）… request_id が空（この直しの前のバッチの行・通信の失敗の行）。直とは数えない
 // 入れ物: llm_usage_logs.request_id（text・索引なし）＝列は足さない（DDL なし）。
+// ※ 2026-12-27（#600・統括役 12/27 5時台）: request_id はもう Claude だけではない（試験の判定の DeepSeek の行に "ds:<答えの id>"）。読む時は先に model で絞る（ここの関数は Claude の行に使う）
 
 /** llm-claude-batch がバッチの答えに付ける頭（値＝バッチの id） */
 export const CLAUDE_BATCH_HEADER = "x-claude-batch";

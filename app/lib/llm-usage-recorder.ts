@@ -614,7 +614,8 @@ export type AltUsageInput = {
   sysKeyFull: string | null;
   maxTokens: number | null;
   stream?: boolean;
-  /** 1回の呼び出しの印（llm_usage_logs.request_id・無ければ null＝今まで通り）。2026-12-27 #600: 試験の判定は DeepSeek の答えの id を入れ、手元の記録の reqId と1対1で突き合わせる */
+  /** 1回の呼び出しの印（llm_usage_logs.request_id・無ければ null＝今まで通り）。2026-12-27 #600: 試験の判定は "ds:<DeepSeek の答えの id>" を入れ、手元の記録の reqId と1対1で突き合わせる。
+   *  ※ request_id はもう Claude だけではない（DeepSeek の行にも "ds:…" が入る）。読む時は先に model で絞る（統括役 12/27 5時台） */
   requestId?: string | null;
 };
 
