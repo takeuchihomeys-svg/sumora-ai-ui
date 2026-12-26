@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import {
   BATCH_LOOKBACK_MS, K_PHRASE_IDS, MENTION_RE, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine,
-  latestBatchOf, mentionsOf, selfCheckKnowledge, topKnowledgeItems, type KnowledgeTurnIn,
+  latestBatchOf, mentionsOf, selfCheckKnowledge, topKnowledgeIds, topKnowledgeItems, type KnowledgeTurnIn,
 } from "../knowledge-phrase";
 import { PHRASES, PHRASE_IDS, phraseSourceOf, type TurnPhraseReport } from "../phrase-source";
 
@@ -133,11 +133,11 @@ t("束ね: 付けるナレッジが入った番で書き手が何卒を書き竹
   assert.deepEqual([s.mention.n, s.mention.aiOnly, s.mention.writerAiOnly, s.mention.both, s.mention.tkOnly], [2, 1, 1, 1, 0]);
   assert.deepEqual([s.noMention.n, s.noMention.aiOnly, s.noMention.ai, s.noMention.tk], [1, 0, 0, 0]);
   assert.deepEqual([s.posTurns, s.negTurns, s.writerAiOnlyPos], [2, 0, 1]);
-  assert.deepEqual(s.items[K1], { cat: "pattern", stance: "pos", applied: 2, aiOnly: 1, tkOnly: 0, both: 1, writerAiOnly: 1 });
+  assert.deepEqual(s.items[K1], { cat: "pattern", stance: "pos", status: "none", month: "none", applied: 2, aiOnly: 1, tkOnly: 0, both: 1, writerAiOnly: 1 });
   assert.equal(s.items[K2], undefined);
   assert.deepEqual([a.appliedRows, a.distinctItems, a.mentionItems, a.missingContent], [4, 2, 1, 0]);
   assert.deepEqual(selfCheckKnowledge(a), []);
-  assert.deepEqual(topKnowledgeItems(s, 5), [{ k: "11111111", cat: "pattern", st: "pos", a: 2, ao: 1, wao: 1, to: 0, b: 1 }]);
+  assert.deepEqual(topKnowledgeItems(s, 5), [{ k: "11111111", cat: "pattern", st: "pos", hs: "none", m: "none", a: 2, ao: 1, wao: 1, to: 0, b: 1 }]);
 });
 
 t("束ね: 付けないナレッジが入ったのに AI が書いた（決まりが効いていない）／竹内さんだけが書いた", () => {
@@ -188,8 +188,38 @@ t("自己点検: 数を崩すと止まる（番の和・句の和・id の和）
   assert.ok(selfCheckKnowledge(a3).includes("turns_sum"));
   const a4 = good(); a4.phrases.nanisotsu.mention.writerAiOnly += 3;
   assert.ok(selfCheckKnowledge(a4).includes("mech_over:mention:nanisotsu"));
-  const a5 = good(); a5.phrases.okigaru.items[K2] = { cat: "pattern", stance: "pos", applied: 1, aiOnly: 0, tkOnly: 0, both: 0, writerAiOnly: 0 };
+  const a5 = good(); a5.phrases.okigaru.items[K2] = { cat: "pattern", stance: "pos", status: "hypothesis", month: "2026-12", applied: 1, aiOnly: 0, tkOnly: 0, both: 0, writerAiOnly: 0 };
   assert.ok(selfCheckKnowledge(a5).some((x) => x.startsWith("items_without_mention:okigaru") || x.startsWith("item_applied_over:okigaru")));
+});
+
+t("今の状態と作った月: 付けるナレッジが今も引かれる番（rejected を除く）・上位の id・出所の例を送った人（呼ぶ側が渡す）", () => {
+  const r = rep(`${NAME}\n\n${BODY}\n${NANI}`, `${NAME}\n\n${BODY}`);
+  const rejected = { id: K1, category: "pattern", content: POS_NANI, status: "rejected", createdAt: "2026-08-10T01:00:00Z" };
+  const active = { id: K2, category: "phrase", content: POS_NANI, status: "hypothesis", createdAt: "2026-11-02T01:00:00+00:00" };
+  const a = aggregateKnowledge([
+    { report: r, applied: [rejected, active] },
+    { report: r, applied: [rejected] },
+    { report: r, applied: [{ id: K3, category: "style", content: POS_NANI, status: "却下", createdAt: "いつか" }] },
+  ]);
+  const s = a.phrases.nanisotsu;
+  assert.deepEqual([s.posTurns, s.posActiveTurns, s.writerAiOnlyPos, s.writerAiOnlyPosActive], [3, 2, 3, 2]);
+  assert.deepEqual([s.items[K1].status, s.items[K1].month, s.items[K2].status, s.items[K2].month], ["rejected", "2026-08", "hypothesis", "2026-11"]);
+  assert.deepEqual([s.items[K3].status, s.items[K3].month], ["other", "none"]);
+  assert.equal(a.problems.status_not_ascii, 1);
+  assert.deepEqual(selfCheckKnowledge(a), []);
+  assert.deepEqual(topKnowledgeIds(a, 10), [K1, K2, K3]);
+  assert.deepEqual(topKnowledgeIds(a, 1), [K1]);
+  const w = (id: string) => (id === K1 ? "staff" : id === K2 ? "竹内" : undefined);
+  const top = topKnowledgeItems(s, 5, w);
+  assert.deepEqual(top.map((x) => [x.k, x.hs, x.m, x.w ?? "-"]), [["11111111", "rejected", "2026-08", "staff"], ["22222222", "hypothesis", "2026-11", "unknown"], ["33333333", "other", "none", "-"]]);
+  assert.ok(knowledgePhraseLine(a, "nanisotsu", 5, w).includes("11111111(pattern,pos,rejected,2026-08,staff)"));
+  const rows = knowledgeMetricRows(a, {}, w);
+  assert.ok(asciiOnly(rows), JSON.stringify(rows).slice(0, 200));
+  const nrow = rows.find((x) => x.metric === "phrase_knowledge:nanisotsu");
+  assert.deepEqual([nrow?.detail.posActiveTurns, nrow?.detail.writerAiOnlyPosActive], [2, 2]);
+  // 数を崩すと止まる
+  s.writerAiOnlyPosActive = s.writerAiOnlyPos + 1;
+  assert.ok(selfCheckKnowledge(a).includes("active_over:nanisotsu"));
 });
 
 t("出力: 行は 1＋句の数・名前が重ならない・ASCII だけ・本文の欠片を持ち出さない・上位は5つまで・id は頭8字", () => {

@@ -21,6 +21,8 @@
 //   quality_daily の phrase_knowledge:*）。ナレッジ id は控えに無いが、generate-reply が生成ごとに knowledge_apply_log へ同じ時刻で入れる束
 //   （7/07 から全部ある）を、1つ前の返信の控えの行より後・その番の控えの時刻まで（最大24時間＝本番のナレッジの評価と同じ窓）の一番新しい束として時刻で結ぶ（近似・束の無い番と遅れは数で出す）。
 //   ナレッジの本文は読むだけ（出力は id の頭8字・分類・数だけ）。手本 id は控えにも記録にも無い＝数えられない（台帳 #1836）。
+//   上位のナレッジ（句ごとに10本）には、今の状態（rejected＝今は引かれない＝直し済み）・作った月・出所の例を送った人（takeuchi／staff／unknown／none。
+//   ±15分の一番近いこちらの送信の staff_writer・名前は出さない）を付ける（竹内さんの送信から学んだ物か従業員の直しから学んだ物か＝10/08 の決め staff-writer-knowledge-sql と同じ見方）。
 //
 // 使い方:
 //   npx tsx --env-file=.env.local scripts/phrase-source-count.ts [--from=2026-07-11] [--days=N] [--all-staff] [--sample=N] [--write]
@@ -43,7 +45,7 @@ import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
 import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
-import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
+import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeIds, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
 
 /** PAIR_BRAIN_FIRST_WIDE を pct:50 にした時刻（rollout_overrides 12/26 10:15 JST）。この後の番は型を見せたか会話ごとに分かれる */
 const PAIR_BRAIN_FIRST_WIDE_FROM_MS = Date.parse("2026-12-26T01:15:00.000Z");
@@ -231,26 +233,53 @@ async function main(): Promise<void> {
     batches.push(...part);
   }
   const kIds = [...new Set(batches.flatMap((b) => b?.ids ?? []))];
-  const kBody = new Map<string, { category: string | null; content: string | null }>();
+  const kBody = new Map<string, { category: string | null; content: string | null; status: string | null; createdAt: string | null; exampleId: string | null }>();
   for (let i = 0; i < kIds.length; i += 100) {
     const chunk = kIds.slice(i, i + 100);
-    const { data, error } = await sb.from("ai_reply_knowledge").select("id, category, content").in("id", chunk);
+    const { data, error } = await sb.from("ai_reply_knowledge").select("id, category, content, hypothesis_status, created_at, source_example_id").in("id", chunk);
     if (error) { console.error("ナレッジの本文が読めない:", error.message); process.exit(1); }
-    for (const k of (data ?? []) as Array<{ id: string; category: string | null; content: string | null }>) kBody.set(String(k.id).toLowerCase(), { category: k.category, content: k.content });
+    for (const k of (data ?? []) as Array<{ id: string; category: string | null; content: string | null; hypothesis_status: string | null; created_at: string | null; source_example_id: string | null }>) {
+      kBody.set(String(k.id).toLowerCase(), { category: k.category, content: k.content, status: k.hypothesis_status, createdAt: k.created_at, exampleId: k.source_example_id });
+    }
   }
   const kTurns: KnowledgeTurnIn[] = picked.map((_, j) => {
     const b = batches[j];
-    return { report: reports[j], applied: b && b.ids.length ? b.ids.map((id) => ({ id, category: kBody.get(id)?.category ?? null, content: kBody.get(id)?.content ?? null })) : null };
+    return { report: reports[j], applied: b && b.ids.length ? b.ids.map((id) => { const k = kBody.get(id); return { id, category: k?.category ?? null, content: k?.content ?? null, status: k?.status ?? null, createdAt: k?.createdAt ?? null }; }) : null };
   });
   const kAgg = aggregateKnowledge(kTurns);
   const kBad = selfCheckKnowledge(kAgg);
   if (kBad.length) { console.error("ナレッジの数が揃わない（書かない）:", kBad.slice(0, 8).join(", ")); process.exit(1); }
+  // 上位のナレッジ（句ごとに10本）の出所の例を送った人（±15分の一番近いこちらの送信の staff_writer・出すのは takeuchi／staff／unknown／none だけ・名前は出さない）
+  const topIds = topKnowledgeIds(kAgg, 10);
+  const exIds = [...new Set(topIds.map((id) => kBody.get(id)?.exampleId).filter((x): x is string => typeof x === "string" && !!x))];
+  const exRow = new Map<string, { conv: string; at: number }>();
+  for (let i = 0; i < exIds.length; i += 100) {
+    const { data, error } = await sb.from("ai_reply_examples").select("id, conversation_id, created_at").in("id", exIds.slice(i, i + 100));
+    if (error) { console.error("出所の例が読めない:", error.message); process.exit(1); }
+    for (const e of (data ?? []) as Array<{ id: string; conversation_id: string | null; created_at: string }>) if (e.conversation_id) exRow.set(e.id, { conv: e.conversation_id, at: Date.parse(e.created_at) });
+  }
+  const exWriter = new Map<string, string>();
+  const exList = [...exRow.entries()];
+  for (let i = 0; i < exList.length; i += 8) {
+    await Promise.all(exList.slice(i, i + 8).map(async ([exId, e]) => {
+      const { data, error } = await sb.from("messages").select("created_at, staff_writer").eq("conversation_id", e.conv).neq("sender", "customer")
+        .gte("created_at", new Date(e.at - 15 * 60_000).toISOString()).lte("created_at", new Date(e.at + 15 * 60_000).toISOString()).order("created_at").limit(200);
+      if (error) throw new Error(`出所の例の送り手が読めない: ${error.message}`);
+      let best: { d: number; w: string } | null = null;
+      for (const m of (data ?? []) as Array<{ created_at: string; staff_writer: string | null }>) { const d = Math.abs(Date.parse(m.created_at) - e.at); if (!best || d < best.d) best = { d, w: String(m.staff_writer ?? "") }; }
+      exWriter.set(exId, !best || !best.w ? "unknown" : best.w === "takeuchi" ? "takeuchi" : "staff");
+    }));
+  }
+  const kWriterOf = (id: string): string => { const ex = kBody.get(id)?.exampleId; return !ex ? "none" : exWriter.get(ex) ?? "unknown"; };
   const lags = picked.flatMap((r, j) => { const b = batches[j]; return b && b.ids.length && b.at !== null ? [(Date.parse(r.created_at) - b.at) / 60_000] : []; }).sort((x, y) => x - y);
   const q = (p: number) => (lags.length ? +lags[Math.min(lags.length - 1, Math.floor(p * lags.length))].toFixed(1) : 0);
   const kExtra = {
     lagMedianMin: q(0.5), lagP90Min: q(0.9), lagOver6h: lags.filter((x) => x > 360).length,
     maybeCut: batches.filter((b) => b?.maybeCut).length, badLogRows: batches.reduce((t, b) => t + (b?.bad ?? 0), 0),
     multiStamp: batches.filter((b) => (b?.stamps ?? 0) > 1).length, idsWithoutBody: kIds.filter((id) => !kBody.has(id)).length,
+    topIds: topIds.length, topRejected: topIds.filter((id) => kBody.get(id)?.status === "rejected").length,
+    topByTakeuchi: topIds.filter((id) => kWriterOf(id) === "takeuchi").length, topByStaff: topIds.filter((id) => kWriterOf(id) === "staff").length,
+    topWriterUnknown: topIds.filter((id) => kWriterOf(id) === "unknown").length, topNoExample: topIds.filter((id) => kWriterOf(id) === "none").length,
   };
 
   // 画面に出す（鍵と数だけ）
@@ -282,12 +311,12 @@ async function main(): Promise<void> {
   console.log("食い違いの型（指示と出口・多い順 8つ）:");
   for (const k of topConflictKeys(conf, "exit")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
   if (Object.keys(conf.problems).length) console.log(`食い違いの型の入力の点検: ${JSON.stringify(conf.problems)}`);
-  console.log(`\n${knowledgeSummaryLine(kAgg)}（遅れ 中央 ${kExtra.lagMedianMin}分・9割 ${kExtra.lagP90Min}分・6時間より前 ${kExtra.lagOver6h}／束が切れたかも ${kExtra.maybeCut}・時刻が2つの束 ${kExtra.multiStamp}・本文の無い id ${kExtra.idsWithoutBody}${Object.keys(kAgg.problems).length ? `・入力の点検 ${JSON.stringify(kAgg.problems)}` : ""}）`);
+  console.log(`\n${knowledgeSummaryLine(kAgg)}（遅れ 中央 ${kExtra.lagMedianMin}分・9割 ${kExtra.lagP90Min}分・6時間より前 ${kExtra.lagOver6h}／束が切れたかも ${kExtra.maybeCut}・時刻が2つの束 ${kExtra.multiStamp}・本文の無い id ${kExtra.idsWithoutBody}／上位 ${kExtra.topIds} 本: 今は rejected ${kExtra.topRejected}・出所の例を送った人 竹内さん ${kExtra.topByTakeuchi}・従業員 ${kExtra.topByStaff}・不明 ${kExtra.topWriterUnknown}・例なし ${kExtra.topNoExample}${Object.keys(kAgg.problems).length ? `・入力の点検 ${JSON.stringify(kAgg.problems)}` : ""}）`);
   console.log("句ごと（その句を書いたナレッジが入った番／入っていない番・入った番の AI だけの多い順・id は頭8字）:");
   for (const p of [...K_PHRASE_IDS].sort((x, y) => kAgg.phrases[y].mention.aiOnly - kAgg.phrases[x].mention.aiOnly)) {
     const s = kAgg.phrases[p];
     if (!s.mention.n && !s.noMention.aiOnly && !s.noMention.tkOnly) continue;
-    console.log(`  ${knowledgePhraseLine(kAgg, p)}`);
+    console.log(`  ${knowledgePhraseLine(kAgg, p, 5, kWriterOf)}`);
   }
   if (problems.size) console.log(`\n入力と報告の点検: ${JSON.stringify(Object.fromEntries(problems))}`);
   for (const s of samples) console.log(`\n[例] ${s.id8} ${s.at} ${JSON.stringify({ trace: s.report.trace, lineage: s.report.lineage, edit: s.report.edit, opener: s.report.opener, diffs: s.report.diffs })}`);
@@ -300,7 +329,7 @@ async function main(): Promise<void> {
     distinctItems: kAgg.distinctItems, mentionItems: kAgg.mentionItems, skipped: kAgg.skipped, problems: kAgg.problems, ...kExtra,
     phrases: Object.fromEntries(K_PHRASE_IDS.map((p) => {
       const s = kAgg.phrases[p];
-      return [p, { mention: s.mention, noMention: s.noMention, posTurns: s.posTurns, negTurns: s.negTurns, writerAiOnlyPos: s.writerAiOnlyPos, aiOnlyNeg: s.aiOnlyNeg, tkOnlyNeg: s.tkOnlyNeg, items: Object.keys(s.items).length, top: topKnowledgeItems(s, 10) }];
+      return [p, { mention: s.mention, noMention: s.noMention, posTurns: s.posTurns, negTurns: s.negTurns, writerAiOnlyPos: s.writerAiOnlyPos, posActiveTurns: s.posActiveTurns, writerAiOnlyPosActive: s.writerAiOnlyPosActive, aiOnlyNeg: s.aiOnlyNeg, tkOnlyNeg: s.tkOnlyNeg, items: Object.keys(s.items).length, top: topKnowledgeItems(s, 10, kWriterOf) }];
     })),
   };
   writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg, nanisotsu: nani, conflicts: { ...conf, supportCloser, exampleMaybeHidden }, knowledge }, null, 1));
@@ -308,7 +337,7 @@ async function main(): Promise<void> {
 
   if (!WRITE) { console.log("（quality_daily には書かない: --write で・22〜8時だけ）"); return; }
   const confRows = conflictMetricRows(conf).map((m) => (m.metric === "phrase_conflict:turns" ? { ...m, detail: { ...m.detail, supportCloser, exampleMaybeHidden } } : m));
-  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows, ...knowledgeMetricRows(kAgg, kExtra)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
+  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows, ...knowledgeMetricRows(kAgg, kExtra, kWriterOf)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
   for (let i = 0; i < metricRows.length; i += 200) {
     const { error } = await sb.from("quality_daily").upsert(metricRows.slice(i, i + 200), { onConflict: "day,metric,scope" });
     if (error) { console.error("書けない:", error.message); process.exit(1); }
