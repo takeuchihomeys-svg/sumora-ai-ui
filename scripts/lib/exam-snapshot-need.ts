@@ -11,6 +11,8 @@ export const SNAPSHOT_NEED: Record<string, SnapshotNeed[]> = {
   SIP_JUDGE: [{ table: "sent_image_properties", min: 1 }],
   AIX_STATE_CARD: [{ table: "aix_usage_logs", min: 1 }],
   BRAIN_CHECK_PROMISE_FLOW: [{ table: "aix_usage_logs", min: 0 }],
+  // 2026-12-27 作業員W1（#1759 柱4）: 条件の地図の1行は前回の検索の記録（search_audits）が要る。試験の写し（brain-exam-add の LEDGER_TABLES）に search_audits は無い＝今は試験できない（写しに入れて、試験の回の読み止め condition-map-brain.conditionMapExamRun を外すのが先）
+  CONDITION_MAP_LINE: [{ table: "search_audits", min: 1 }],
 };
 /** 写しに要る行が有るか（純関数・min 0 の行は表が写っていれば良い） */
 export function snapshotHas(needs: readonly SnapshotNeed[], ledger: Record<string, unknown> | null | undefined): boolean {
@@ -171,6 +173,11 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
   RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",
   BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "follows_promise_only", // 2026-12-24 作業員W2（aix-follows-contract ④・見積書／物件確認した の AIX を依頼の約束に揃えた番だけ）
+  // 2026-12-27 作業員W1（#1759 柱4・統括役 12/27 2時台の 5)・既定 off・on の番だけ付く）: 呼ばれていなかった地図3つと条件の地図の1行の印
+  CONDITION_MAP_LINE: "condition_map", // 条件の地図の1行を物件出しの条件の段の後ろに足した番（食い違いの欄の数・condition-map-brain）
+  STRATEGY_TABLE_LINE: "route_strategy", // 作戦の表の候補を地図の文に足した番（候補の数・route-map-extras → interest-leaf.routeEvidenceMarks）
+  ROUTE_ARMS_LINE: "route_arm", // 駅の中の腕の1行を足した番（1）
+  SCENE_TREE_LINE: "scene_tree", // 大きな地図の木の1行を足した番（読んだ節の深さ）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */

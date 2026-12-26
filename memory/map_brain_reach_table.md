@@ -217,6 +217,49 @@
    - 印: condition_map（切れている葉の数）。
    - CONDITION_MAP_LINE の台帳の行は無い。
 
+### 呼ばれない3つをつないだ（12/27 3〜4時・既定 off・印付き・brain-core は今の呼び出しのまま・LLM 0・試験は積んでいない）
+
+統括役 12/27 2時台の 5) のとおり。どれも off は今と1字も同じ（試験で確かめた）。
+
+| つないだ物（スイッチ・既定 off） | つないだ場所 | 材料 | 印 |
+|---|---|---|---|
+| 条件の地図の1行（CONDITION_MAP_LINE） | brain-pickup-tiers.ts の brainPickupTiersMaterial の後ろ（brain-core 4011 の呼び出しはそのまま）・app/lib/condition-map-brain.ts | その客の直近14日の search_audits（12行まで）→ サイトごとの最新1行 → auditObs → 食い違いの欄。検索の後に条件を変えた欄は外す。金額は出さず欄の名と「狭い」だけ | condition_map（食い違いの欄の数） |
+| 作戦の表の候補（STRATEGY_TABLE_LINE） | apply-route-map.ts の applyRouteBrainTextIfEnabled の包み（app/lib/route-map-extras.ts の withRouteMapExtras）。※ の行の前に足す（足す行は 420字まで） | 今の位置の葉（leavesAt）を、その駅の竹内さんの一手の数で並べて 進める2・待つ2。最初の手を使い終えた葉と数 0 の葉は飛ばす | route_strategy（候補の数） |
+| 駅の中の腕（ROUTE_ARMS_LINE） | 同じ包み | routeArmOf（今の番の腕）と routeTimedArmsOf（時刻で送る手）。腕の名が地図の次の一手と同じ時は出さない | route_arm |
+| 大きな地図の木（SCENE_TREE_LINE） | 同じ包み | 写し app/lib/route-record-snapshot.ts（竹内さんの全部の記録 5/30〜12/20・1632番・25の駅と分かれ道・会話の id と文は入れない）。readWithBackoff で駅→分かれ道（n 10 未満は1段上）・一手は n 5 以上 | scene_tree（読んだ節の深さ） |
+
+案から変えた所（私の要約）:
+
+- 条件の地図は searchModeCondSuffix の後ろでなく、brain-pickup-tiers の後ろにした。
+  - searchModeCondSuffix は DB を読めない同期の関数。brain-pickup-tiers は客の id・今の条件・印の入れ物・会話の id を受ける async の包みで、物件出しの条件の段のすぐ後ろに出る。
+- 大きな地図の木は、夜に quality_daily に置くのでなく、コードの写しにした。
+  - 番ごとに DB を読まない（費用 0・待ち 0）。静的なデータはコードに置く決まり（feedback_static_vs_dynamic_db）。
+  - 作り直しは `scripts/build-route-record-snapshot.ts --write`（指紋 dfef14df265d）。
+- 条件の地図は試験の回では出さない。
+  - 試験の写し（LEDGER_TABLES）に search_audits が無い。そのまま読むと、YUMA の本物の検索の記録を問題の条件と比べてしまう。
+  - SNAPSHOT_NEED に search_audits を入れた＝試験の辞書は「試験できない・先に写し」と出す。試験するには、写しに search_audits を入れて読み止めを外すのが先。
+
+根本（物差しの偏り）を先に直した:
+
+- condition-map-measure の auditObs が、拡張のわざとの広げを食い違いに数えていた。
+  - 家賃 +5000／+10000（wide-rent.js）・築年 +5（resolution-core.js ⑧）・間取りの書き方（「1LDK以上」等）を、字の一致で比べていた。
+  - 30日の証拠: 家賃の食い違い 12/12 が広げ、築年 5/5 が広げ、間取り 11/13 が書き方の違い。
+- 直し: 判定を search-condition-drift.conditionDrift に任せた（狭い向きだけが悪い）。リアプロは選べる値に切り上げてから比べる。
+- 直した後（本番の読みだけ）: 客×サイトの最新の検索 14日 30組のうち「切れている」16組 → 3組（エリア・駅 1・間取り 2）。30日 8組（エリア・駅 6・間取り 2）・60日 12組。家賃と築年の切れ 0。
+- 夜の物差し condition:match:*:search:realpro（12/23 まで5日・平均 50〜70%）は偏っていた。物差しの版 `2026-12-27-w1` を detail.v に付けた。
+
+on にした時の字数（合成の番・3つとも on）:
+
+- 物件検索中 249 → 617字・見積を送った後 210 → 570字・内覧予定 217 → 638字（足す行は 420字で切る）。
+
+名簿: STAGED_SWITCHES 4・SWITCH_TARGET_MARK 4・SNAPSHOT_NEED 1（CONDITION_MAP_LINE）・受け持ち表 OWN_ROWS 4・土台 PART_KEYS_1227（道筋 route.path）。
+
+on の前に要る物:
+
+- 作戦の表・腕・木: OpenAI の off/on（runner=cmd・--report=on --baseline=off）に守り c5fd146d の q065・q425・q406・q057・q353 を入れる。
+  - c5fd146d: 判断の材料に「進める」類を足すと道が引っ張られる。候補の行は進めると待つを両方出し、木の行は「数だけ・決めるのはあなた」と書いたが、効くかは試験で見る。
+- 条件の地図: 写しに search_audits を入れるのが先。本番で当たるのは、14日で食い違いのある 3組の客だけ。
+
 ### (b) を積む案（OpenAI・今夜は積まない）
 
 今夜の関所（12/27 01:54〜02:32 に読んだ）:

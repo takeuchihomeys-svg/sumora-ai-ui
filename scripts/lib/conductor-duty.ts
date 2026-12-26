@@ -85,8 +85,12 @@ export const PART_KEYS_1207: Readonly<Record<string, readonly string[]>> = {
 export const PART_KEYS_1225: Readonly<Record<string, readonly string[]>> = {
   "n.appeal": ["decision_desk"], "route.path": ["decision_map"], "n.feeling": ["decision_feel"], "n.asks": ["decision_pri"],
 };
+/** 2026-12-27 作業員W1（台帳 #1759 柱4・統括役 12/27 2時台の 5)）: 包みにつないだ地図の部品（app/lib/conductor-ownership の condition_map・route_strategy・route_arm・scene_tree）を道筋の土台の下へ（ほかの表は触らない） */
+export const PART_KEYS_1227: Readonly<Record<string, readonly string[]>> = {
+  "route.path": ["condition_map", "route_strategy", "route_arm", "scene_tree"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 

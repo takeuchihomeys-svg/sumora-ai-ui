@@ -7,6 +7,8 @@
 //     （片方だけ on だと「第二で探す」とブレインが読んでも検索は1段のまま、になる）。off の間は loadConditionTiers が null を返し、ここは "" を返す。
 //   ■ 印 material_marks.condition_tiers＝渡した1行の字数（渡した番だけ）。
 //   ■ brain-core には呼び出しの1行だけ（制御の流れの上限・if/try はここに置く）。読みは会話1つ＋お客様の発言 最新40通（loadConditionTiers の軽い読み）。
+//   ■ 2026-12-27 作業員W1（#1759 柱4・CONDITION_MAP_LINE 既定 off）: 段の1行の後に、条件の地図の切れている葉の1行（condition-map-brain）を足す。
+//     段のスイッチ（PROPERTY_CONDITION_TIERS）とは別（段の読みが off・失敗でも足す）。off の時は今までと同じ文字列を返す。印は condition_map。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type ConditionTiers } from "./condition-tiers";
 import { tiersReadyForPickup } from "./tiers-ready-initial-cost";
@@ -82,9 +84,10 @@ export async function brainPickupTiersMaterial(
   row: Record<string, unknown> | null | undefined,
   marks?: TiersMarks,
   conversationId?: string,
-  deps?: { load?: (sb: SupabaseClient, row: never) => Promise<ConditionTiers | null>; lineOf?: (t: ConditionTiers | null) => string },
+  deps?: { load?: (sb: SupabaseClient, row: never) => Promise<ConditionTiers | null>; lineOf?: (t: ConditionTiers | null) => string; conditionMap?: Parameters<typeof import("./condition-map-brain").brainConditionMapMaterial>[5] },
 ): Promise<string> {
   if (!customerId || !row) return "";
+  const tiersPart = async (): Promise<string> => {
   try {
     const load = deps?.load ?? (await import("./condition-tiers-server")).loadConditionTiers;
     const lineOf = deps?.lineOf ?? (await import("./condition-tiers")).conditionTiersLine;
@@ -100,4 +103,9 @@ export async function brainPickupTiersMaterial(
     console.warn("[brain-pickup-tiers] 段を読めなかった（無しで続ける）:", e instanceof Error ? e.message : String(e));
     return "";
   }
+  };
+  const conditionMapPart = async (): Promise<string> => {
+    try { return await (await import("./condition-map-brain")).brainConditionMapMaterial(sb, customerId, row, marks, conversationId, deps?.conditionMap); } catch { return ""; }
+  };
+  return (await tiersPart()) + (await conditionMapPart());
 }
