@@ -44,7 +44,8 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   全部の試験の晩の回し（#1709 ②・晩の一番後）
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
 //   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts"];
+//   2026-12-26: 設計知見と考えを作戦の表の葉に結ぶ（#1763・作戦の表の読み出しの後・試験の輪の前）・近い番の意見の届き（#1832・段の組ごと）＝下の自分の試験で見る
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
@@ -173,6 +174,17 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const cond = (read("scripts/exam-conductor.ts") ?? "").replace(/\r\n/g, "\n");
   const a = cond.indexOf("const nrArgs = nightResultsMorningArgs("), b = cond.indexOf("for (const st of nightResultsMorningSteps())"), c = cond.indexOf('if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）"');
   t("#1786: exam-conductor の朝の回が、前の晩の結果の読みの後・毎朝の1枚の前に朝の鎖を流す（出力は night-out の -morning）", a > 0 && b > a && c > b && cond.slice(b, c).includes("-morning`"), [a, b, c]);
+}
+{ // 2026-12-26 作業員W1（統括役の OK「strategy-kb-link を晩の鎖に入れる → OK。DB は軽い読みだけ・LLM 0 の時に限ります」・#1832「同じ物差しで毎朝出す」）
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f); const n = (f: string) => xs.filter((x) => x.args[0] === f).length;
+  const K = "scripts/strategy-kb-link.ts", N = "scripts/audit-near-opinion-daily.ts";
+  t("#1763: 設計知見と考えを葉に結ぶのは毎晩1本・作戦の表の読み出しの後・試験の輪（kb-links.json を読む）の前", n(K) === 1 && i(K) > i("scripts/strategy-table-readout.ts") && i(K) < i("scripts/exam-fix-loop.ts"));
+  t("#1832: 近い番の意見の届きは毎晩1本・--write（前の日と今日を日ごとに）・--hours も --day も付けない", n(N) === 1 && xs[i(N)].args.includes("--write") && !xs[i(N)].args.some((a) => a.startsWith("--hours") || a.startsWith("--day")));
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
+  for (const f of [K, N]) { const r = llmReachOf(f, read, has, safe); t(`${f}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(f) && r.files > 1 && r.hits.length === 0, r.hits); }
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);
