@@ -943,7 +943,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     id: "station_learn_closing",
     label: "拡張が押せなかった駅・直せなかった言葉が学ばれて閉じている（KB 1c8fe0f8）",
     must: "配る口（GET /api/station-map）が駅でない行（否定の控え unknown・町 town:・誤字 typo:・not_station）を配らず、7日以内に出た押せなかった駅・言葉があるなら14日以内に1行以上閉じている。" +
-      "閉じた行がまた出ていない（再発 0）。毎朝の「確かな物だけ当てる」（#1445・KB b7a0c71e）が50時間以内に回り、上限超えが無く、7日で戻した数が 0",
+      "閉じた行がまた出ていない（再発 0）。毎朝の「確かな物だけ当てる」（#1445・KB b7a0c71e・大阪の外は外す KB a56c86d6）が50時間以内に回り、上限超えが無く、7日で戻した数が 0",
     owner: "統括役",
     next: "配っている時は STATION_MAP_SERVE_STATIONS_ONLY を all に（サーバーの口だけ・拡張は変えない）。閉じていない時は scripts/station-miss-learn.ts で根の分け・確かな物の案（⑥）を見て --apply-sure（毎朝の鎖が回す）。" +
       "再発は原因の行を open に戻して根を見直す。戻した時は --revert=<当ての id> の控え（exam-cache/station-learn/）で何を戻したか読み、分けの誤りを直してから当て直す",
@@ -961,7 +961,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         if (a.lastOver) bad.push("最後の当てが上限を超えて1つも当てていない（分けの誤りの恐れ・案を読む）");
         if (a.reverted7d > 0) bad.push(`7日で戻した ${a.reverted7d}（当てた物が誤っていた＝分けを直してから当て直す）`);
       }
-      const counts = `14日で閉じた ${s.closed14d}行${a ? `（当てで ${a.closedByApply14d}）・直した ${a.fixed14d}（路線 ${a.line14d}・誤字 ${a.typo14d}・町→所在地 ${a.town14d}）・戻した ${a.reverted14d}` : ""}・再発 ${s.recurred ?? 0}`;
+      const counts = `14日で閉じた ${s.closed14d}行${a ? `（当てで ${a.closedByApply14d}）・直した ${a.fixed14d}（路線 ${a.line14d}・誤字 ${a.typo14d}・町→所在地 ${a.town14d}）・外した（大阪の外）${a.ignored14d ?? 0}・戻した ${a.reverted14d}` : ""}・再発 ${s.recurred ?? 0}`;
       if (bad.length) return { state: "bad", why: `${bad.join("・")}（${counts}）` };
       if (s.servedBad === null) return { state: "unknown", why: `配る口を読めなかった（7日の開いた行 ${s.openRecent}種・${counts}）` };
       return { state: "ok", why: `配る口の駅でない行 0・7日の開いた行 ${s.openRecent}種・${counts}${a ? "" : "・毎朝の当てはまだ回っていない"}` };

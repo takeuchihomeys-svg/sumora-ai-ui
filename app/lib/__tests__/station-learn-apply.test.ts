@@ -1,11 +1,12 @@
 // app/lib/__tests__/station-learn-apply.test.ts — 駅・言葉の学びの「確かな3つ」＋竹内さんが決めた町→所在地の案・控え・戻し・朝の数（純関数）
 // 実行: npx tsx app/lib/__tests__/station-learn-apply.test.ts（全部通れば exit 0）
-// 2026-12-26 作業員W2（台帳 #1445・KB b7a0c71e・bd51a29b）。名前は駅・町の名前だけ（お客様の名前・本文は使わない）
+// 2026-12-26 作業員W2（台帳 #1445・KB b7a0c71e・bd51a29b・a56c86d6）。名前は駅・町の名前だけ（お客様の名前・本文は使わない）
 import assert from "node:assert/strict";
 import {
   applyIdOf, lineMarkOf, applyTagOf, ownerMarkOf, isAutoEditableSource, codeTableTypoOf, planSureApply, countByKind, journalOf, parseApplyJournal,
   revertDecisionOf, foldSummary, parseSummary, stationLearnApplyFactOf, sureApplyLine, changeKeyOf, SURE_KINDS, STATION_LEARN_VERSION,
-  type SmRowFull, type CauseRowLite, type RegionRowLite, type TownWardInput, type SureChange, type StationLearnEvent,
+  outsideOsakaOf, outsideNoteOf, zeroKinds, PENDING_OWNER_TOKENS, OUTSIDE_OSAKA_DECISION, OUTSIDE_OSAKA_STATIONS,
+  type SmRowFull, type CauseRowLite, type RegionRowLite, type TownWardInput, type SureChange, type StationLearnEvent, type OutsideInput,
 } from "../station-learn-apply";
 import { AREA_TOWN_WARDS } from "../area-town-words";
 
@@ -27,7 +28,8 @@ t("id・印の形", () => {
   assert.equal(applyTagOf(ID), "当て sml-20261226-1330");
   assert.equal(ownerMarkOf("bd51a29b"), "owner:bd51a29b");
   assert.equal(ownerMarkOf(" "), "owner:?");
-  assert.deepEqual([...SURE_KINDS], ["line", "typo", "close", "ward", "town"]);
+  assert.deepEqual([...SURE_KINDS], ["line", "typo", "close", "ward", "town", "ignore"]);
+  assert.deepEqual(zeroKinds(), { line: 0, typo: 0, close: 0, ward: 0, town: 0, ignore: 0 });
 });
 
 t("自動で書いてよい印（許しの一覧）", () => {
@@ -137,7 +139,7 @@ t("決めの表の形（3語・西淀川区・KB と問いの id）", () => {
 t("④ 配る表の区を足す・⑤ 町の印・③' 決めで閉じる（12/26 の本番と同じ形）", () => {
   const p = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [] });
   const n = countByKind(p.changes);
-  assert.deepEqual(n, { line: 0, typo: 0, close: 6, ward: 3, town: 3 });
+  assert.deepEqual(n, { line: 0, typo: 0, close: 6, ward: 3, town: 3, ignore: 0 });
   assert.equal(p.held.length, 0);
   assert.equal(p.over, false, "12 は上限 20 の内");
   const w = p.changes.find((c) => c.kind === "ward" && c.token === "柏里") as Extract<SureChange, { kind: "ward" }>;
@@ -190,7 +192,7 @@ t("悪い入力: 決めの表の形の誤り・only の絞り", () => {
   assert.equal(bad.changes.length, 0, "区の名前・KB の id が無い物は1つも当てない");
   assert.equal(bad.held.length, 3);
   const onlyWard = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], only: new Set(["ward"] as const) });
-  assert.deepEqual(countByKind(onlyWard.changes), { line: 0, typo: 0, close: 0, ward: 3, town: 0 });
+  assert.deepEqual(countByKind(onlyWard.changes), { line: 0, typo: 0, close: 0, ward: 3, town: 0, ignore: 0 });
   const onlyClose = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], only: new Set(["close"] as const) });
   assert.equal(onlyClose.changes.length, 0, "配る表に区が無いまま閉じない");
   const blocked = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], blocked: new Set(["ward|柏里", "town|野里", "close|area_unresolved:itandi:花川"]) });
@@ -240,7 +242,7 @@ t("戻してよいか", () => {
 });
 
 t("要約と朝の点検の数", () => {
-  const ev = (at: string, kind: "apply" | "revert", o: Partial<StationLearnEvent> = {}): StationLearnEvent => ({ at, kind, applyId: ID, line: 0, typo: 0, close: 0, ward: 0, town: 0, planned: 0, held: 0, codeStale: 0, over: false, ...o });
+  const ev = (at: string, kind: "apply" | "revert", o: Partial<StationLearnEvent> = {}): StationLearnEvent => ({ at, kind, applyId: ID, line: 0, typo: 0, close: 0, ward: 0, town: 0, ignore: 0, planned: 0, held: 0, codeStale: 0, over: false, ...o });
   let s = foldSummary(null, ev("2026-09-01T00:00:00Z", "apply", { line: 9 }), Date.parse("2026-09-01T00:00:00Z")); // 60日より古い回＝次に足す時に落ちる
   s = foldSummary(s, ev("2026-12-26T04:30:00Z", "apply", { ward: 3, town: 3, close: 6, planned: 12, codeStale: 2 }), NOW);
   s = foldSummary(s, ev("2026-12-26T04:40:00Z", "revert", { ward: 1 }), NOW, ["ward|柏里"]);
@@ -268,11 +270,138 @@ t("要約と朝の点検の数", () => {
 
 t("朝の鎖の1行", () => {
   const p = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [] });
-  assert.match(sureApplyLine({ mode: "dry", plan: p }), /^駅の学び（確かな3つ・#1445）: 案（dry）／案 路線 0・誤字 0・閉じる 6・町→所在地 3\+3・止めた 0・済み 0/);
-  assert.match(sureApplyLine({ mode: "apply", plan: p, applied: { line: 0, typo: 0, close: 6, ward: 3, town: 3 }, journalName: "apply-x.json" }), /当てた 路線 0・誤字 0・閉じる 6・町→所在地 6.*控え apply-x\.json$/);
+  assert.match(sureApplyLine({ mode: "dry", plan: p }), /^駅の学び（確かな3つ・#1445）: 案（dry）／案 路線 0・誤字 0・閉じる 6・町→所在地 3\+3・大阪の外 0・止めた 0・済み 0/);
+  assert.match(sureApplyLine({ mode: "apply", plan: p, applied: { line: 0, typo: 0, close: 6, ward: 3, town: 3, ignore: 0 }, journalName: "apply-x.json" }), /当てた 路線 0・誤字 0・閉じる 6・町→所在地 6・大阪の外 0.*控え apply-x\.json$/);
   assert.match(sureApplyLine({ mode: "stopped", plan: p }), /止めてある（STATION_LEARN_APPLY=off/);
   const over = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], max: 1 });
-  assert.match(sureApplyLine({ mode: "apply", plan: over, applied: { line: 0, typo: 0, close: 0, ward: 0, town: 0 } }), /当てない（案 12 が上限 1 を超えた/);
+  assert.match(sureApplyLine({ mode: "apply", plan: over, applied: zeroKinds() }), /当てない（案 12 が上限 1 を超えた/);
+});
+
+// ⑥ 大阪の外（竹内さんの決め 12/26・KB a56c86d6・問い 461b7e11「はい、学ばない（おすすめ）」）
+t("大阪の外の読み: 外す物（12/26 の本番の原因の行の語）", () => {
+  assert.equal(OUTSIDE_OSAKA_DECISION.kb, "a56c86d6");
+  assert.equal(OUTSIDE_OSAKA_DECISION.question, "461b7e11");
+  assert.deepEqual([...OUTSIDE_OSAKA_STATIONS].sort(), ["丹波口", "二条", "円町"].sort(), "問いの駅だけ（推測で足さない）");
+  for (const w of ["円町", "二条", "丹波口", "京都市内", "京都市内も可", "新神戸", "東灘区", "灘区", "神戸市灘区", "名古屋市天白区", "名東区", "守山区", "長久手市", "昭和区", "京都", "奈良", "西宮北口", "東京都", "左京区", "伏見区"]) {
+    assert.ok(outsideOsakaOf(w), `外す: ${w}`);
+  }
+  assert.match(outsideOsakaOf("新神戸")!, /神戸/);
+  assert.match(outsideOsakaOf("丹波口")!, /問い 461b7e11/);
+  assert.match(outsideOsakaOf("東灘区")!, /神戸・京都の区/);
+  assert.match(outsideOsakaOf("名東区")!, /名古屋/);
+});
+
+t("大阪の外の読み: 外さない物（尼崎・三ノ宮・大阪の路線・向き・大阪の言葉）", () => {
+  for (const w of ["三ノ宮", "三宮", "神戸三宮", "尼崎", "JR尼崎", "阪神尼崎", "尼崎市",            // 内覧できる（fact_viewing_area）
+    "JR神戸線", "阪急京都線", "JR京都線", "京阪本線", "神戸線沿い", "奈良線",                          // 大阪の路線の名前
+    "神戸方面", "京都寄り", "京都辺り",                                                                // 向きの言葉（読みの側で直す）
+    "伊丹空港", "西宮原", "大阪府淀川区", "北区", "中央区", "西区", "南区", "京橋", "神崎川", "茨木", "泉大津", "河内長野", "柏里", "",
+    "二条城の近く"]) {                                                                                  // 問いの駅は字のまま一致だけ
+    assert.equal(outsideOsakaOf(w), null, `外さない: ${w || "（空）"}`);
+  }
+  assert.equal(outsideOsakaOf(null), null);
+  assert.equal(outsideOsakaOf(undefined), null);
+});
+
+const outsideCauses: CauseRowLite[] = [
+  { cause_key: "area_unresolved:itandi:丹波口", status: "open" },
+  { cause_key: "station_missing:realpro:-:丹波口", status: "open" },
+  { cause_key: "area_unresolved:realpro:京都市内", status: "open" },
+  { cause_key: "area_unresolved:realpro:東灘区", status: "open" },
+  { cause_key: "area_unresolved:realpro:名東区", status: "ignored", note: "人が外した" }, // 済み
+  { cause_key: "area_unresolved:realpro:昭和区", status: "open" },                       // 問い 72a522ea の答え待ち
+];
+const outsideIn = (keys: string[]): OutsideInput[] => keys.map((k) => ({ cause_key: k, token: k.split(":").pop()!, reason: outsideOsakaOf(k.split(":").pop()!) ?? "" }));
+
+t("⑥ 外す: open だけ ignored に・済み・答え待ち・戻した物", () => {
+  const p = planSureApply({ ...base, causes: outsideCauses, outside: outsideIn(outsideCauses.map((c) => c.cause_key)) });
+  const ig = p.changes.filter((c) => c.kind === "ignore") as Array<Extract<SureChange, { kind: "ignore" }>>;
+  assert.deepEqual(ig.map((c) => c.cause_key), ["area_unresolved:itandi:丹波口", "station_missing:realpro:-:丹波口", "area_unresolved:realpro:京都市内", "area_unresolved:realpro:東灘区"]);
+  for (const c of ig) {
+    assert.equal(c.after.status, "ignored");
+    assert.equal(c.after.fixed_in_version, null, "画面の「無視」と同じ形（版は空）");
+    assert.equal(c.after.fixed_at, null, "画面の「無視」と同じ形（閉じた時刻は空）");
+    assert.ok(c.after.note!.includes(applyTagOf(ID)) && c.after.note!.includes("a56c86d6"), "戻す時の当ての印と決めの id");
+    assert.deepEqual(c.before, { status: "open", fixed_in_version: null, fixed_at: null, note: null }, "前の値を控える");
+  }
+  assert.equal(p.already.ignore, 1, "人が外した行は済み");
+  assert.equal(PENDING_OWNER_TOKENS["昭和区"], "72a522ea");
+  assert.ok(p.held.some((h) => h.kind === "ignore" && h.key === "area_unresolved:realpro:昭和区" && /72a522ea/.test(h.why)), "答え待ちの語は当てない");
+  assert.equal(changeKeyOf(ig[0]), "ignore|area_unresolved:itandi:丹波口");
+  const blocked = planSureApply({ ...base, causes: outsideCauses, outside: outsideIn(["area_unresolved:itandi:丹波口"]), blocked: new Set(["ignore|area_unresolved:itandi:丹波口"]) });
+  assert.equal(blocked.changes.length, 0, "前に戻した外しは2度と当てない");
+  const onlyLine = planSureApply({ ...base, causes: outsideCauses, outside: outsideIn(["area_unresolved:itandi:丹波口"]), only: new Set(["line"] as const) });
+  assert.equal(onlyLine.changes.length, 0, "only で絞れる");
+});
+
+t("⑥ 悪い入力: 尼崎・路線の名前・鍵と語の食い違い・同じ回に閉じる行は外さない", () => {
+  const causes: CauseRowLite[] = [
+    { cause_key: "area_unresolved:itandi:JR尼崎", status: "open" },
+    { cause_key: "station_missing:itandi:JR神戸線:三ノ宮", status: "open" },
+    { cause_key: "area_unresolved:itandi:二条", status: "open" },
+    { cause_key: "route_missing:itandi:京都市営地下鉄烏丸線", status: "open" },
+    { cause_key: "area_unresolved:itandi:円町", status: "open" },
+  ];
+  const outside: OutsideInput[] = [
+    { cause_key: "area_unresolved:itandi:JR尼崎", token: "JR尼崎", reason: "誤った読み" },
+    { cause_key: "station_missing:itandi:JR神戸線:三ノ宮", token: "三ノ宮", reason: "誤った読み" },
+    { cause_key: "area_unresolved:itandi:二条", token: "円町", reason: "鍵と違う語" },
+    { cause_key: "route_missing:itandi:京都市営地下鉄烏丸線", token: "京都市営地下鉄烏丸線", reason: "路線" },
+    { cause_key: "area_unresolved:itandi:円町", token: "円町", reason: "京都の駅" },
+    { cause_key: "area_unresolved:itandi:円町", token: "円町", reason: "京都の駅" }, // 同じ行は1回
+  ];
+  const p = planSureApply({ ...base, causes, outside });
+  assert.deepEqual(p.changes.map((c) => c.kind === "ignore" ? c.cause_key : ""), ["area_unresolved:itandi:円町"], "確かに大阪の外の行だけ");
+  const why = Object.fromEntries(p.held.map((h) => [h.key, h.why]));
+  assert.match(why["area_unresolved:itandi:JR尼崎"], /読めない/, "内覧できる尼崎は呼ぶ側が誤っても外さない");
+  assert.match(why["station_missing:itandi:JR神戸線:三ノ宮"], /読めない/);
+  assert.match(why["area_unresolved:itandi:二条"], /鍵と語が合わない/);
+  assert.match(why["route_missing:itandi:京都市営地下鉄烏丸線"], /鍵と語が合わない/, "路線の行（route_missing）は外さない");
+  // 同じ回で ③ 後で押せた閉じがある行は外さない（閉じが先）
+  const both = planSureApply({ ...base, causes: [{ cause_key: "area_unresolved:itandi:円町", status: "open" }],
+    closes: [{ cause_key: "area_unresolved:itandi:円町", fixed_in_version: "2.6.10", run_id: "run-9", at: "2026-12-25T01:00:00Z" }], outside: outsideIn(["area_unresolved:itandi:円町"]) });
+  assert.deepEqual(both.changes.map((c) => c.kind), ["close"]);
+});
+
+t("答え待ちの語はどの種類も当てない（③' の閉じも一緒に止まる）", () => {
+  const p = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], pending: { 柏里: "q0000001" } });
+  assert.ok(!p.changes.some((c) => (c.kind === "close" ? c.cause_key.endsWith(":柏里") : c.kind !== "ignore" && c.token === "柏里")), "柏里は1つも当てない");
+  assert.equal(p.held.filter((h) => /q0000001/.test(h.why)).length, 4, "区・町の印・閉じ2つ");
+  assert.equal(countByKind(p.changes).ward, 2, "ほかの語は今まで通り");
+  const none = planSureApply({ ...base, rows: townRows, causes: townCauses, towns, regions: [], pending: {} });
+  assert.equal(none.changes.length, 12);
+  // 表の自分の名前だけを見る（継いだ名前には当たらない）
+  const inherited = Object.create({ 円町: "継いだ名前" }) as Record<string, string>;
+  const proto = planSureApply({ ...base, causes: [{ cause_key: "area_unresolved:itandi:円町", status: "open" }], outside: outsideIn(["area_unresolved:itandi:円町"]), pending: inherited });
+  assert.equal(proto.changes.length, 1, "継いだ名前は答え待ちにしない");
+});
+
+t("⑥ 控え・戻し・要約・朝の1行", () => {
+  const p = planSureApply({ ...base, causes: outsideCauses, outside: outsideIn(outsideCauses.map((c) => c.cause_key)) });
+  const j = journalOf(p, ISO);
+  const back = parseApplyJournal(JSON.stringify(j));
+  assert.ok(back && back.changes.length === 4, "外しの控えも読める");
+  assert.equal(parseApplyJournal(JSON.stringify({ ...j, changes: [{ kind: "ignore", before: {}, after: {} }] })), null, "外しは原因の行の鍵が要る");
+  const ig = p.changes[0];
+  const tag = `… ${applyTagOf(ID)}）`;
+  assert.deepEqual(revertDecisionOf(ig, { cause_key: "x", status: "ignored", note: tag }, ID, "ok"), { restore: true, why: "外しを戻す" });
+  assert.equal(revertDecisionOf(ig, { cause_key: "x", status: "open", note: tag }, ID, "ok").restore, false, "開き直した行は触らない");
+  assert.equal(revertDecisionOf(ig, { cause_key: "x", status: "fixed", note: tag }, ID, "ok").restore, false, "後で直した行は触らない");
+  assert.equal(revertDecisionOf(ig, { cause_key: "x", status: "ignored", note: "人が外した" }, ID, "ok").restore, false, "人の外しは触らない");
+  assert.match(outsideNoteOf({ token: "円町", reason: "京都の駅" }, ID), /a56c86d6.*大阪の外（京都の駅）.*当て sml-20261226-1330/);
+  const ev = (o: Partial<StationLearnEvent>): StationLearnEvent => ({ at: "2026-12-26T05:00:00Z", kind: "apply", applyId: ID, line: 0, typo: 0, close: 0, ward: 0, town: 0, ignore: 0, planned: 0, held: 0, codeStale: 0, over: false, ...o });
+  let s = foldSummary(null, ev({ close: 6, ward: 3, town: 3, ignore: 15, planned: 27 }), NOW);
+  s = foldSummary(s, ev({ at: "2026-12-26T06:00:00Z", kind: "revert", ignore: 2 }), NOW, ["ignore|area_unresolved:itandi:丹波口"]);
+  const back2 = parseSummary(JSON.parse(JSON.stringify(s)))!;
+  assert.equal(back2.blocked.length, 1, "ignore| の名簿も読める");
+  const f = stationLearnApplyFactOf(s, NOW + 3 * 3_600_000)!;
+  assert.equal(f.ignored14d, 15);
+  assert.equal(f.fixed14d, 6, "外しは直した数に入れない");
+  assert.equal(f.reverted7d, 2, "外しの戻しも戻した数に入る");
+  const old = { version: STATION_LEARN_VERSION, updatedAt: "", events: [{ at: "2026-12-26T00:00:00Z", kind: "apply", applyId: ID, line: 1 }], blocked: [] };
+  assert.equal(stationLearnApplyFactOf(old, NOW)!.ignored14d, 0, "前の形の要約は 0");
+  assert.match(sureApplyLine({ mode: "dry", plan: p }), /大阪の外 4・止めた 1・済み 1/);
+  assert.match(sureApplyLine({ mode: "apply", plan: p, applied: { ...zeroKinds(), ignore: 4 } }), /当てた .*・大阪の外 4／/);
 });
 
 console.log(`station-learn-apply: PASS ${pass} / FAIL ${fail}`);

@@ -12,9 +12,12 @@
 //       毎朝の鎖（exam-night-jobs の STATION_LEARN_MORNING_STEP）が回す・点検 station_learn_closing が 閉じた／直した／戻した を数える
 //     2026-12-26 昼（統括役の足し・竹内さんの答え 問い d596a38e・KB bd51a29b）: 竹内さんが所在地と決めた町の語（area-town-words AREA_TOWN_WARDS・柏里・野里・花川→西淀川区）も
 //       ④ 配る表 region_map に語→区の1行（印 owner:<KB>・priority 100）⑤ station_map のその語の行に町の印（town:<区>）を同じ道で当てる（控え・戻す道は同じ）
+//     2026-12-26 昼（統括役の足し・竹内さんの答え 問い 461b7e11「はい、学ばない（おすすめ）」・KB a56c86d6）: 大阪の外の駅・区（京都・神戸・名古屋 等・三ノ宮と尼崎は除く）の
+//       押せなかった原因の行（open）を ⑥ status ignored にする（外れに数えない・学ばない・読みは station-learn-apply.outsideOsakaOf・控えと戻す道は同じ）。
+//       竹内さんへの問いの答え待ちの語（PENDING_OWNER_TOKENS・昭和区＝72a522ea）はどの種類も当てない
 //     --apply-close は --apply-sure --only=close と同じ（前の書き方・控えあり）
-//   読み替えの表（site_station_aliases）は竹内さんの OK 待ちの新しい表なので、ここでは案（JSON）を出すだけ。迷う物（町→駅・大阪の外・消すしかない行）は今まで通り聞く
-// 実行: npx tsx --env-file=.env.local scripts/station-miss-learn.ts [--json=<書き出す先>] [--show=12] [--apply-sure [--max=20] [--only=line,typo,close,ward,town]] [--revert=<sml-…> [--yes]]
+//   読み替えの表（site_station_aliases）は竹内さんの OK 待ちの新しい表なので、ここでは案（JSON）を出すだけ。迷う物（町→駅・名前だけでは大阪の外と分からない駅・消すしかない行）は今まで通り聞く
+// 実行: npx tsx --env-file=.env.local scripts/station-miss-learn.ts [--json=<書き出す先>] [--show=12] [--apply-sure [--max=20] [--only=line,typo,close,ward,town,ignore]] [--revert=<sml-…> [--yes]]
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
@@ -25,10 +28,10 @@ import {
   type MissFeatures, type ClassifiedCause, type LaterPress, type CauseLite, type MissRoot,
 } from "../app/lib/station-miss-learn";
 import {
-  planSureApply, journalOf, parseApplyJournal, revertDecisionOf, foldSummary, parseSummary, changeKeyOf, countByKind, applyIdOf, codeTableTypoOf, sureApplyLine,
+  planSureApply, journalOf, parseApplyJournal, revertDecisionOf, foldSummary, parseSummary, changeKeyOf, countByKind, applyIdOf, codeTableTypoOf, sureApplyLine, outsideOsakaOf, zeroKinds,
   STATION_LEARN_DIR, STATION_LEARN_SUMMARY_FILE, STATION_LEARN_MAX_DEFAULT, SURE_KINDS,
   type SureChange, type SureKind, type ChangeResult, type ApplyJournal, type StationLearnSummary, type LineFixInput, type TypoInput, type CauseRowLite,
-  type TownWardInput, type RegionRowLite,
+  type TownWardInput, type RegionRowLite, type OutsideInput,
 } from "../app/lib/station-learn-apply";
 import { AREA_TOWN_WORDS, AREA_TOWN_STATIONS, AREA_TOWN_WARDS } from "../app/lib/area-town-words";
 import { ALIASES as GEO_ALIASES } from "../app/lib/osaka-geo";
@@ -160,7 +163,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       townWord: !!(AREA_TOWN_WORDS[name] || AREA_TOWN_STATIONS[name] || AREA_TOWN_WARDS[name] || R.NEIGHBORHOOD_WARD_MAP[name] || String(row?.source ?? "").startsWith("town:")),
       readsNow: notation || siteAlias, notation, resolvesNow,
       lineNameGone: p.kind === "route_missing" ? !itandiLineNames.has(name) : undefined,
-      typo, outOfArea: OUT_OF_AREA_RE.test(name), otherListShown, readingAlias, wardShort, altNames, batchMiss, codeLines,
+      typo, outOfArea: OUT_OF_AREA_RE.test(name), outsideOsaka: outsideOsakaOf(name) ?? undefined, otherListShown, readingAlias, wardShort, altNames, batchMiss, codeLines,
     };
   };
 
@@ -278,18 +281,22 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   if (rg.error) console.error(`  region_map を読めなかった（町→所在地は今回は案に出さない）: ${rg.error.message.slice(0, 120)}`);
   const regionRows = (rg.error ? [] : (rg.data ?? [])) as RegionRowLite[];
   const townInputs: TownWardInput[] = rg.error ? [] : townKeys.map((token) => ({ token, ward: AREA_TOWN_WARDS[token].ward, kb: AREA_TOWN_WARDS[token].kb, basis: AREA_TOWN_WARDS[token].basis }));
+  // ⑥ 大阪の外（竹内さんの決め 12/26・KB a56c86d6・問い 461b7e11）: 根 off_area で大阪の外と読めた open の行（三ノ宮・尼崎・路線の名前は読みで外れる・案の側でも読み直す）
+  const outsideInputs: OutsideInput[] = open.filter((c) => c.verdict.root === "off_area" && !!c.f.outsideOsaka && (c.parsed.kind === "station_missing" || c.parsed.kind === "area_unresolved"))
+    .map((c) => ({ cause_key: c.cause_key, token: c.parsed.name, reason: c.f.outsideOsaka ?? "" }));
   const maxN = Number(arg("max", String(STATION_LEARN_MAX_DEFAULT)));
   let applyId = applyIdOf(nowMs);
   for (let i = 2; existsSync(join(LDIR, `apply-${applyId}.json`)); i++) applyId = `${applyIdOf(nowMs)}-${i}`;
-  const plan = planSureApply({ applyId, nowIso, lines: lineInputs, typos: typoInputs, closes, rows: sm, causes: causes as CauseRowLite[], towns: townInputs, regions: regionRows, blocked, max: Number.isFinite(maxN) ? maxN : STATION_LEARN_MAX_DEFAULT, only });
+  const plan = planSureApply({ applyId, nowIso, lines: lineInputs, typos: typoInputs, closes, rows: sm, causes: causes as CauseRowLite[], towns: townInputs, regions: regionRows, outside: outsideInputs, blocked, max: Number.isFinite(maxN) ? maxN : STATION_LEARN_MAX_DEFAULT, only });
   const pn = countByKind(plan.changes);
-  console.log(`\n⑥ 確かな3つだけ当てる案（KB b7a0c71e・${applyId}）: 路線 ${pn.line}・誤字 ${pn.typo}・閉じる ${pn.close}・町→所在地 配る表${pn.ward}・町の印${pn.town}／止めた ${plan.held.length}・済み 路線${plan.already.line}・誤字${plan.already.typo}・閉じ${plan.already.close}・配る表${plan.already.ward}・町の印${plan.already.town}／拡張の組み込みの表の直し（カーソルへ）${plan.codeStale.length}${plan.over ? `／上限 ${plan.max} を超えた＝1つも当てない` : ""}${blocked.size ? `／前に戻した物 ${blocked.size}（当てない）` : ""}`);
+  console.log(`\n⑥ 確かな3つだけ当てる案（KB b7a0c71e・${applyId}）: 路線 ${pn.line}・誤字 ${pn.typo}・閉じる ${pn.close}・町→所在地 配る表${pn.ward}・町の印${pn.town}・大阪の外 ${pn.ignore}／止めた ${plan.held.length}・済み 路線${plan.already.line}・誤字${plan.already.typo}・閉じ${plan.already.close}・配る表${plan.already.ward}・町の印${plan.already.town}・外し${plan.already.ignore}／拡張の組み込みの表の直し（カーソルへ）${plan.codeStale.length}${plan.over ? `／上限 ${plan.max} を超えた＝1つも当てない` : ""}${blocked.size ? `／前に戻した物 ${blocked.size}（当てない）` : ""}`);
   for (const c of plan.changes.slice(0, SHOW)) {
     const detail = c.kind === "line" ? `［${(c.before.realpro_lines ?? []).join("・") || "空"} → ${(c.after.realpro_lines ?? []).join("・")}・ITANDI ${(c.after.itandi_lines ?? []).join("・")}・REINS ${c.after.reins_line}・source ${c.before.source ?? "空"} → ${c.after.source}］`
       : c.kind === "typo" || c.kind === "town" ? `［source ${c.before.source ?? "空"} → ${c.after.source}］`
-      : c.kind === "ward" ? `［region_map ${c.before ? `${c.before.ward ?? "空"}（${c.before.source ?? "空"}）` : "行なし（足す）"} → ${c.after.ward}（${c.after.source}・priority ${c.after.priority}）］` : `［版 ${c.after.fixed_in_version ?? "空（閉じた後に出たら再発）"}］`;
-    const label = { line: "① 路線", typo: "② 誤字", close: "③ 閉じる", ward: "④ 配る表の区", town: "⑤ 町の印" }[c.kind];
-    console.log(`  ${label} ${c.kind === "close" ? c.cause_key : safeName(c.token)}: ${c.why}${detail}`);
+      : c.kind === "ward" ? `［region_map ${c.before ? `${c.before.ward ?? "空"}（${c.before.source ?? "空"}）` : "行なし（足す）"} → ${c.after.ward}（${c.after.source}・priority ${c.after.priority}）］`
+      : c.kind === "ignore" ? `［状態 ${c.before.status ?? "open"} → ignored（外れに数えない・学ばない）］` : `［版 ${c.after.fixed_in_version ?? "空（閉じた後に出たら再発）"}］`;
+    const label = { line: "① 路線", typo: "② 誤字", close: "③ 閉じる", ward: "④ 配る表の区", town: "⑤ 町の印", ignore: "⑥ 大阪の外" }[c.kind];
+    console.log(`  ${label} ${c.kind === "close" || c.kind === "ignore" ? c.cause_key : safeName(c.token)}: ${c.why}${detail}`);
   }
   for (const h of plan.held.slice(0, SHOW)) console.log(`  止めた（${h.kind}）${safeName(h.key)}: ${h.why}`);
   for (const s of plan.codeStale.slice(0, SHOW)) console.log(`  拡張の組み込みの表 ${s.token}: ${s.code.join("・")} → 路線図 ${s.graph.join("・")}（DB だけでは area_plan の無い回に効かない・頼み書きでカーソルへ）`);
@@ -323,10 +330,10 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
     if (!j) { console.error(`控えが無いか形が違う（戻さない）: ${p}`); process.exit(1); }
     const yes = has("yes");
     const restored: string[] = [], skipped: Array<{ key: string; why: string }> = [];
-    const n: Record<SureKind, number> = { line: 0, typo: 0, close: 0, ward: 0, town: 0 };
+    const n: Record<SureKind, number> = zeroKinds();
     for (const c of j.changes) {
       const key = changeKeyOf(c);
-      const cur = c.kind === "close"
+      const cur = c.kind === "close" || c.kind === "ignore"
         ? (await sb.from("search_audit_causes").select(CAUSE_COLS).eq("cause_key", c.cause_key).maybeSingle()).data as CauseRowLite | null
         : c.kind === "ward"
         ? (await sb.from("region_map").select(REGION_COLS).eq("token", c.token).maybeSingle()).data as RegionRowLite | null
@@ -334,9 +341,9 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       const d = revertDecisionOf(c, cur, j.applyId, j.results[key]);
       if (!d.restore) { skipped.push({ key, why: d.why }); continue; }
       if (!yes) { restored.push(key); n[c.kind]++; continue; }
-      // 足した区の行は消す（その語・当ての印・当ての区の3つが合う1行だけ）。ほかは前の値に戻す（今の値が当ての後のままの行だけ）
-      const { data, error } = c.kind === "close"
-        ? await sb.from("search_audit_causes").update(c.before).eq("cause_key", c.cause_key).eq("status", "fixed").select("cause_key")
+      // 足した区の行は消す（その語・当ての印・当ての区の3つが合う1行だけ）。ほかは前の値に戻す（今の値が当ての後のままの行だけ・閉じは fixed・外しは ignored のままの行だけ）
+      const { data, error } = c.kind === "close" || c.kind === "ignore"
+        ? await sb.from("search_audit_causes").update(c.before).eq("cause_key", c.cause_key).eq("status", c.kind === "close" ? "fixed" : "ignored").select("cause_key")
         : c.kind === "ward"
         ? (d.remove || !c.before
           ? await sb.from("region_map").delete().eq("token", c.token).eq("source", String(c.after.source)).eq("ward", String(c.after.ward)).select("token")
@@ -346,13 +353,13 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       else if (!(data ?? []).length) skipped.push({ key, why: "書く時に値が変わっていた" });
       else { restored.push(key); n[c.kind]++; }
     }
-    console.log(`\n戻す（${j.applyId}・${yes ? "書いた" : "案だけ・--yes で書く"}）: 路線 ${n.line}・誤字 ${n.typo}・閉じ ${n.close}・配る表の区 ${n.ward}・町の印 ${n.town}／戻さない ${skipped.length}`);
+    console.log(`\n戻す（${j.applyId}・${yes ? "書いた" : "案だけ・--yes で書く"}）: 路線 ${n.line}・誤字 ${n.typo}・閉じ ${n.close}・配る表の区 ${n.ward}・町の印 ${n.town}・大阪の外 ${n.ignore}／戻さない ${skipped.length}`);
     for (const s of skipped.slice(0, SHOW)) console.log(`  戻さない ${s.key}: ${s.why}`);
     if (yes) {
       const stamp = nowIso.replace(/[:.]/g, "-");
       mkdirSync(LDIR, { recursive: true });
       writeFileSync(join(LDIR, `revert-${j.applyId}-${stamp}.json`), JSON.stringify({ applyId: j.applyId, at: nowIso, restored, skipped }, null, 1));
-      writeSummary(foldSummary(readSummary(), { at: nowIso, kind: "revert", applyId: j.applyId, line: n.line, typo: n.typo, close: n.close, ward: n.ward, town: n.town, planned: j.changes.length, held: skipped.length, codeStale: 0, over: false }, nowMs, restored));
+      writeSummary(foldSummary(readSummary(), { at: nowIso, kind: "revert", applyId: j.applyId, line: n.line, typo: n.typo, close: n.close, ward: n.ward, town: n.town, ignore: n.ignore, planned: j.changes.length, held: skipped.length, codeStale: 0, over: false }, nowMs, restored));
       console.log(`駅の学び（#1445）: 戻した ${restored.length}（${j.applyId}）・戻した物は次から自動で当てない`);
     }
     return;
@@ -362,7 +369,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   const wantApply = has("apply-sure") || has("apply-close");
   if (!wantApply) { console.log(`\n${sureApplyLine({ mode: "dry", plan })}`); return; }
   if ((process.env.STATION_LEARN_APPLY ?? "").trim().toLowerCase() === "off") { console.log(`\n${sureApplyLine({ mode: "stopped", plan })}`); return; }
-  const applied: Record<SureKind, number> = { line: 0, typo: 0, close: 0, ward: 0, town: 0 };
+  const applied: Record<SureKind, number> = zeroKinds();
   let journalName: string | null = null;
   if (plan.changes.length) {
     mkdirSync(LDIR, { recursive: true });
@@ -397,6 +404,10 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
           const { data, error } = await (c.before.source == null ? base.is("source", null) : base.eq("source", c.before.source)).select("token");
           r = error ? `error:${error.message.slice(0, 160)}` : (data ?? []).length ? "ok" : "skip:書く時に値が変わっていた";
         }
+      } else if (c.kind === "ignore") {
+        // ⑥ 大阪の外（竹内さんの決め a56c86d6）: open のままの行だけ ignored に（画面の「無視」と同じ形＝版も閉じた時刻も空・note に当ての印）
+        const { data, error } = await sb.from("search_audit_causes").update(c.after).eq("cause_key", c.cause_key).eq("status", "open").select("cause_key");
+        r = error ? `error:${error.message.slice(0, 160)}` : (data ?? []).length ? "ok" : "skip:状態が open でなくなった";
       } else {
         const { data: cur, error: e1 } = await sb.from("station_map").select(SM_COLS).eq("token", c.token).maybeSingle();
         if (e1) r = `error:${e1.message.slice(0, 160)}`;
@@ -414,6 +425,6 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       else console.error(`  当てない ${changeKeyOf(c)}: ${r}`);
     }
   }
-  writeSummary(foldSummary(readSummary(), { at: nowIso, kind: "apply", applyId, line: applied.line, typo: applied.typo, close: applied.close, ward: applied.ward, town: applied.town, planned: plan.changes.length, held: plan.held.length, codeStale: plan.codeStale.length, over: plan.over }, nowMs));
+  writeSummary(foldSummary(readSummary(), { at: nowIso, kind: "apply", applyId, line: applied.line, typo: applied.typo, close: applied.close, ward: applied.ward, town: applied.town, ignore: applied.ignore, planned: plan.changes.length, held: plan.held.length, codeStale: plan.codeStale.length, over: plan.over }, nowMs));
   console.log(`\n${sureApplyLine({ mode: "apply", plan, applied, journalName })}`);
 })().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });

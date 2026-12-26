@@ -65,6 +65,10 @@ ok("名古屋の区は今の表に行があっても対象外（昭和区→御�
 ok("表に無い区（東灘区）は迷う場所の言葉", (() => { const v = R({ kind: "area_unresolved", name: "東灘区", isStation: false }); return v.root === "place_word" && !v.sure; })());
 ok("区の略（生野）は場所の言葉", R({ kind: "area_unresolved", name: "生野", isStation: false, wardShort: true }).root === "place_word");
 ok("路線図に無い駅らしい名前（円町）は迷う対象外", (() => { const v = R({ name: "円町", isStation: false, ourLines: [], graphLines: [] }); return v.root === "off_area" && !v.sure; })());
+// 2026-12-26 W2（#1445・竹内さんの決め 12/26 KB a56c86d6・問い 461b7e11）: 大阪の外と読めた語（特徴 outsideOsaka）は確かな対象外（毎朝 ignored）
+ok("大阪の外と読めた語（東灘区・円町・京都市内）は確かな対象外", ["東灘区", "円町", "京都市内"].every((name) => { const v = R({ kind: "area_unresolved", name, isStation: false, outsideOsaka: "読み" }); return v.root === "off_area" && v.sure && v.why.includes("a56c86d6"); }));
+ok("大阪の外の読みがあっても路線の名前は場所の言葉（JR京都線）", R({ kind: "area_unresolved", name: "JR京都線", isStation: false, outsideOsaka: "誤った読み" }).root === "place_word");
+ok("大阪の外の読みがあっても場所でない言葉が先（京都まで電車で）", R({ kind: "area_unresolved", name: "京都まで電車で", isStation: false, outsideOsaka: "誤った読み" }).root === "not_place");
 ok("言葉が今の表で直せる（蒲生4丁目）は直っている", R({ kind: "area_unresolved", name: "蒲生4丁目", resolvesNow: true }).root === "reads_now");
 ok("駅の言葉で自分の表に路線が無い（東寝屋川）", R({ kind: "area_unresolved", name: "東寝屋川", resolvesNow: false, ourLines: [], graphLines: ["片町線"] }).root === "line_master");
 ok("言葉の別名（恵比須町）は読みの側の読み替え", R({ kind: "area_unresolved", name: "恵比須町", isStation: false, readingAlias: true }).root === "alias_needed");

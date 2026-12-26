@@ -368,12 +368,15 @@ t("#1445: 閉じた後にまた出た行を数える（閉じた時刻より後�
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("また出た") && r.why.includes("再発 1"));
 });
 const applyFact = (o: Partial<NonNullable<NonNullable<FlowFacts["stationLearn"]>["apply"]>> = {}) => ({
-  lastApplyAt: new Date(NOW - 20 * 3_600_000).toISOString(), lastOver: false, runs14d: 3, fixed14d: 6, line14d: 0, typo14d: 0, town14d: 6, closedByApply14d: 6, reverted14d: 0, reverted7d: 0, codeStale: 2, ...o,
+  lastApplyAt: new Date(NOW - 20 * 3_600_000).toISOString(), lastOver: false, runs14d: 3, fixed14d: 6, line14d: 0, typo14d: 0, town14d: 6, closedByApply14d: 6, ignored14d: 0, reverted14d: 0, reverted7d: 0, codeStale: 2, ...o,
 });
 t("#1445: 毎朝の当て＝緑は 閉じた・直した・戻した を出す／止まり・上限超え・7日の戻し＝赤／要約が無い＝まだ回っていない（赤にしない）", () => {
   const ok = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, recurred: 0, apply: applyFact() } }, "station_learn_closing");
   assert.equal(ok.state, "ok");
-  assert.ok(ok.why.includes("14日で閉じた 6行（当てで 6）") && ok.why.includes("直した 6（路線 0・誤字 0・町→所在地 6）") && ok.why.includes("戻した 0"), ok.why);
+  assert.ok(ok.why.includes("14日で閉じた 6行（当てで 6）") && ok.why.includes("直した 6（路線 0・誤字 0・町→所在地 6）") && ok.why.includes("外した（大阪の外）0") && ok.why.includes("戻した 0"), ok.why);
+  // 12/26 竹内さんの決め a56c86d6: 大阪の外を外した数は直した数と分けて出す（外しは赤にしない・閉じの数にも入れない＝画面の「無視」と同じく閉じた時刻は空）
+  const ign = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, recurred: 0, apply: applyFact({ ignored14d: 15 }) } }, "station_learn_closing");
+  assert.equal(ign.state, "ok"); assert.ok(ign.why.includes("外した（大阪の外）15") && ign.why.includes("直した 6（"), ign.why);
   const stale = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ lastApplyAt: new Date(NOW - 60 * 3_600_000).toISOString() }) } }, "station_learn_closing");
   assert.equal(stale.state, "bad"); assert.ok(stale.why.includes("60時間") && stale.why.includes("50時間"), stale.why);
   const never = st({ ...green, stationLearn: { servedBad: 0, openRecent: 4, closed14d: 6, apply: applyFact({ lastApplyAt: null }) } }, "station_learn_closing");
