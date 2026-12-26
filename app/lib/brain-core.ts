@@ -95,6 +95,7 @@ import { concernSubtopicOn, concernDetail } from "@/app/lib/concern-subtopic";
 import { materialFetchOn } from "@/app/lib/material-fetch";
 import { brainDeepCheckEnabled } from "@/app/lib/brain-deep-check";
 import { applyPromptRules1112, applyPromptRules1113, promptRules1113Enabled, applyReplyModeP0, applyRule6OpenPromise, rule6OpenPromiseOn } from "@/app/lib/brain-prompt-rules-1112";
+import { applyEstimatePromiseFirstMap } from "@/app/lib/estimate-promise-first"; // 2026-12-26 作業員W1（#1491 ③・KB a55046e1）: 地図の見積の行を on の時だけ約束が先に（ESTIMATE_PROMISE_FIRST 既定 off・読み込み時）
 import { rules678FactsEnabled, RULE6_FACTS, RULE7_FACTS, RULE8_FACTS, STAGE_PROPOSING_FACTS, STANCE_WAIT2_FACTS, actionRulesJudgeOnlyEnabled, isAixWritingRule } from "@/app/lib/brain-rules-facts";
 import { routeTypeOf, routeTypeBrainText, pickRouteExamples, routeTypeMaterialEnabled, routeTypeExamplesEnabled, type RouteType } from "@/app/lib/brain-route-type";
 import { ROUTE_TYPE_STATS, ROUTE_EXAMPLES } from "@/app/lib/brain-route-type-data";
@@ -829,7 +830,7 @@ const STATUS_TO_PHASE: Record<string, string> = {
 };
 
 // Concise AIX capability summary injected into Haiku prompts for action/template reasoning
-const AIX_CAPABILITY_MAP = applyPromptRules1113(applyPromptRules1112(`
+const AIX_CAPABILITY_MAP = applyEstimatePromiseFirstMap(applyPromptRules1113(applyPromptRules1112(`
 【AIXボタン能力マップ】
 - viewing_invite: 内覧日程の候補をLINEで提案するメッセージを生成（顧客メッセージに内覧・内見・見学・見に行く等の希望表現があれば選ぶ）
 - property_send: 物件ピックアップのカバーメッセージを生成（物件URL送信時）→ 複数件ピックアップ後は必ず1〜2分以内（実測38秒／58秒）に「物件ピックアップ紹介（後続）」を、駅指定・条件外れ告知ありなら「駅周辺物件ピックアップ（後続）」（実測1分33秒）をAI最適化して自発送信する
@@ -868,7 +869,7 @@ const AIX_CAPABILITY_MAP = applyPromptRules1113(applyPromptRules1112(`
 - viewing_invite（内覧日調整を送った後）: 顧客が「それ以外だと何日」「土日は可能ですか」「他の日程は」等、別の日程を尋ねたら viewing_invite（候補日時は AIX で送る。本文で日程を手打ちしない）。具体的な日時を指定して依頼したら meeting_place（2026-09-12 竹内）
 - viewing_invite / meeting_place / greeting_viewing: 【内覧履歴・予定】を必ず見る。日程未確定→viewing_invite / 日と開始時刻が決まった（待ち合わせ場所は未送信）→meeting_place / 待ち合わせ場所を送信済み（＝内覧確定・未来）→もう一度は選ばない（日時・場所の変更を頼まれた時だけ）/ 当日・完了後→greeting_viewing。【内覧の流れ】の段がある時はその段階を正とする ※viewing_invite は顧客メッセージに内覧希望が示された場合に選ぶ。「内覧行きたいらしいですが」「内覧可能ですか」「見に行きたい」等の間接・伝聞・打診表現も内覧希望として viewing_invite を選ぶこと。スタッフが物件を送った後に顧客が内覧・内見・見学・見に行く等のキーワードで反応した場合も viewing_invite。ただしスタッフが送った物件情報内の「〇月〇日以降内覧可能」「内覧可」等の文言をトリガーにしない（顧客メッセージ内のキーワードのみ対象）。物件送付直後で顧客がまだ反応していない場合は aix:null（何も提案しない）が正解
 - 成約の典型順（黄金フロー）: condition_hearing → property_send → property_recommendation → estimate_sheet → viewing_invite → meeting_place → application_push（property_check_result は顧客が物件URLを送ってきた時の割り込みアクションであり順序フローに含めない）
-`.trim()));
+`.trim()))); // 2026-12-26 作業員W1（#1491 ③）: ESTIMATE_PROMISE_FIRST（既定 off）の時だけ estimate_sheet【主のお部屋への見積もりの依頼】の行を約束が先に（off は1字も変えない・estimate-promise-first.test）
 
 // AIX遷移マップはaix_transition_statsテーブルから動的取得（brain関数内で構築）。
 // 旧ハードコード AIX_NEXT_ACTION_MAP は2026-08-27にDB化。

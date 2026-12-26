@@ -3,6 +3,8 @@
 //   ① off はプロンプトの固定部分（BRAIN_TURN_CONTRACT_RULES）が1字も変わらない（直す前の文の指紋＝sha256 の頭16字で止める）
 //   ② on の時だけ answerableDirectRule の★の見積・初期費用／2通の★の見積の金額／sentCostEstimateRule の送った物件の見積が約束の返信に変わる
 //   ③ 決め打ち（すぐ AIX(estimate)・two_choice_narrow(estimate)・主のお部屋の見積書の上書き）も on の時だけ約束のまま。持ち込みの見積は変えない
+//   ⑥ brain-core の地図（AIX_CAPABILITY_MAP）の estimate_sheet【主のお部屋への見積もりの依頼】の行も on の時だけ約束が先（2026-12-26・#1491 ③）。
+//      brain-core は3行（import・包みの始め・終わり）だけ・off の行は指紋 OFF_MAP_LINE_HASH で止める・残す3つ（物件確認したを挟まない・持ち込み・同じ連投）は残る
 //   指紋を変える時: off の文を直した人がこの試験の OFF_HASH を直す（キャッシュの固定部分が変わる＝その日の費用に効く）
 //   実行: npx tsx app/lib/__tests__/estimate-promise-first.test.ts
 import assert from "node:assert/strict";
@@ -16,6 +18,8 @@ const t = async (name: string, fn: () => void | Promise<void>) => { await fn(); 
 const h = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 // 直す前（c6224ba5b）の off の文の指紋（env 空＝既定の段）
 const OFF_HASH = { answerable: "d4a7ed226392ab20", twoMessage: "56493cd5cea6b9ad", sentCost: "c9af74de6f4ad154" };
+// ⑥ brain-core の AIX_CAPABILITY_MAP の estimate_sheet【主のお部屋への見積もりの依頼】の行（off・LF にそろえた1行）の指紋（2026-12-26 作業員W1・#1491 ③）
+const OFF_MAP_LINE_HASH = "64c77b2b9468518a";
 const ON = { ESTIMATE_PROMISE_FIRST: "on" };
 
 (async () => {
@@ -94,6 +98,51 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     const cf = withFocusedEstimateCheckFirst(fe, stale, { ...ON, ESTIMATE_CHECK_FIRST: "on" });
     assert.equal(cf.hit, true); assert.equal(cf.aix, "property_check_result", "a092eb66 の古い資料の確かめは変えない");
     assert.equal(withFocusedEstimateCheckFirst({ ...fe, hit: false }, fresh, ON).hit, false);
+  });
+  await t("⑥ 地図の見積の行: 差し替え元は brain-core の AIX_CAPABILITY_MAP に1か所だけ・off は1字も変えない・on は約束が先で残す3つは残る", async () => {
+    const { applyEstimatePromiseFirstMap, EPF_MAP_FROM, EPF_MAP_TO } = await import("../estimate-promise-first");
+    const src = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
+    const a = src.indexOf("const AIX_CAPABILITY_MAP = "), b = src.indexOf("`.trim()", a);
+    assert.ok(a >= 0 && b > a, "brain-core に AIX_CAPABILITY_MAP の固定部分が見つからない");
+    const map = src.slice(a, b);
+    const count = (s: string, x: string) => s.split(x).length - 1;
+    assert.equal(count(map, EPF_MAP_FROM), 1, "差し替え元が地図の中に1か所だけでない（off の文が変わったら EPF_MAP_FROM を直す）");
+    assert.equal(count(src, EPF_MAP_FROM), 1, "差し替え元が brain-core の他の所にもある");
+    for (const env of [{}, { ESTIMATE_PROMISE_FIRST: "off" }]) assert.equal(h(applyEstimatePromiseFirstMap(map, env)), h(map), "off で地図の文が変わった");
+    const on = applyEstimatePromiseFirstMap(map, ON);
+    assert.notEqual(on, map);
+    assert.ok(!on.includes(EPF_MAP_FROM) && count(on, EPF_MAP_TO) === 1);
+    assert.equal(on.length - map.length, EPF_MAP_TO.length - EPF_MAP_FROM.length, "差し替え以外の所が変わった");
+    const offLines = map.split("\n"), onLines = on.split("\n");
+    assert.equal(onLines.length, offLines.length);
+    const changed = offLines.map((l, i) => (l === onLines[i] ? -1 : i)).filter((i) => i >= 0);
+    assert.equal(changed.length, 1, "変わる行は estimate_sheet【主のお部屋への見積もりの依頼】の1行だけ");
+    // off の行の指紋（2026-12-26 の brain-core 860行・9/27 9de893ed の文）: この行を直した人は EPF_MAP_FROM／EPF_MAP_TO とこの指紋を一緒に直す（on の文が黙って古くならない）
+    assert.equal(h(offLines[changed[0]]), OFF_MAP_LINE_HASH, "brain-core の見積の行（off）が変わった＝EPF_MAP_FROM・EPF_MAP_TO を見直す");
+    const line = onLines[changed[0]];
+    assert.ok(line.startsWith("- estimate_sheet（【主のお部屋への見積もりの依頼】）"), line.slice(0, 40));
+    // a55046e1「区別は残り、変わるのは約束の返信を挟む順番だけ」: 順番の所だけ変わり、残す3つは残る
+    assert.ok(line.includes("まず返信で約束（「御見積書を作成しお送りします」）・その後で estimate_sheet（2段:estimate"));
+    assert.ok(line.includes("物件確認した（募集状況の確認）を先に挟まない（実送信52件中"), "物件確認したを挟まない が消えた");
+    assert.ok(line.includes("お客様が持ち込んだお部屋（URL・画像）は従来どおり"), "持ち込みの区別が消えた");
+    assert.ok(line.includes("同じ連投で空き状況・内覧も聞かれた時はその判断に任せる"), "同じ連投の空き・内覧の任せが消えた");
+    assert.ok(EPF_MAP_TO.endsWith("物件確認した（募集状況の確認）を先に挟まない（") && EPF_MAP_FROM.endsWith("物件確認した（募集状況の確認）を先に挟まない（"), "差し替えの両端がそろっていない");
+  });
+  await t("⑥ brain-core は3行だけ（import・AIX_CAPABILITY_MAP の包みの始め・終わり）・スイッチを brain-core で読まない（if・try の塊を足さない）", () => {
+    const src = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
+    assert.ok(/^import \{ applyEstimatePromiseFirstMap \} from "@\/app\/lib\/estimate-promise-first";/m.test(src), "import の1行が無い");
+    assert.ok(/^const AIX_CAPABILITY_MAP = applyEstimatePromiseFirstMap\(applyPromptRules1113\(applyPromptRules1112\(`$/m.test(src), "AIX_CAPABILITY_MAP の包みの始めが無い（一番外に包む）");
+    const a = src.indexOf("const AIX_CAPABILITY_MAP = "), b = src.indexOf("`.trim()", a);
+    assert.equal(src.slice(b, b + 12), "`.trim())));", "AIX_CAPABILITY_MAP の包みの終わり（括弧3つ）が無い");
+    assert.equal(src.split("applyEstimatePromiseFirstMap").length - 1, 2, "brain-core で applyEstimatePromiseFirstMap を import と包みの1か所より多く使っている");
+    assert.ok(!src.includes("estimatePromiseFirstOn"), "brain-core でスイッチを読んでいる（分かれ道は estimate-promise-first に置く）");
+  });
+  await t("⑥ 悪い入力: 地図の差し替え元が無い・2か所ある時は on でも off の文のまま", async () => {
+    const { applyEstimatePromiseFirstMap, EPF_MAP_FROM } = await import("../estimate-promise-first");
+    assert.equal(applyEstimatePromiseFirstMap("- estimate_sheet: 別の文", ON), "- estimate_sheet: 別の文");
+    const twice = `${EPF_MAP_FROM}あ\n${EPF_MAP_FROM}い`;
+    assert.equal(applyEstimatePromiseFirstMap(twice, ON), twice);
+    assert.equal(applyEstimatePromiseFirstMap("", ON), "");
   });
   await t("段の表: 名簿に既定 off・読み込み時の定数（表の行は効かず env だけ）", () => {
     const r = STAGED_SWITCHES.find((s) => s.name === "ESTIMATE_PROMISE_FIRST");
