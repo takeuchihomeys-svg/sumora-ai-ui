@@ -8,6 +8,9 @@
 //      例外: 行を変えた時刻（updated_at）より前の番は、その時の段が分からない＝組に入れず before に数える。段が off・行が無い名は組を作らない。
 //   ③ 入れ物: 朝の見張り scripts/audit-near-opinion-daily.ts が1行ずつ出し、--write の時 quality_daily brain:near_opinion_reach（scope all／<名前>=on／<名前>=off）に書く。
 //   ④ 言い直し: 「待つ秒を延ばした組と外の組で、時計で切れた割合と意見が届いた割合を同じ数え方で毎朝並べる」。
+// 2026-12-26 作業員W1（#1831・統括役への夜の試験の案 ③）: 組ごとに「材料を組み終えた秒（digest.itm の2つ目）の中央」も並べる。
+//   PARALLEL が off のまま WAIT を上げると、時計で切れる番で材料の組み立てが最大3秒延びる（受け取りの所で呼んで待つ・brain-core 4396）＝届きが増えても秒の悪化が見えないと段を誤る。
+//   分母は同じ読んだ番（itm の無い番・形の違う番は秒に数えない＝mat_n で見る）。秒は 0〜600 の物だけ（それ以外は悪い入力）
 // テスト: scripts/lib/__tests__/near-opinion-reach.test.ts
 import { nearOpinionMovesOfDigest } from "../../app/lib/conductor-near-opinion";
 import { nearOpinionEndOfDigest } from "../../app/lib/near-opinion-end";
@@ -19,17 +22,37 @@ export const NEAR_REACH_SWITCHES = ["NEAR_OPINION_WAIT", "NEAR_OPINION_TOP2", "B
 export const NEAR_REACH_METRIC = "brain:near_opinion_reach";
 
 export type Move = "AIX" | "返信";
-export type NearReachTurn = { conversationId: string; at: string; nop: string | null | undefined; noe: string | null | undefined; staff: Move; brain: Move | null };
+export type NearReachTurn = { conversationId: string; at: string; nop: string | null | undefined; noe: string | null | undefined; staff: Move; brain: Move | null; itm?: string | null };
 /** read＝読んだ番（分母）・clock＝時計で切れた・empty＝空で返した（cut〜err）・noMark＝時間切れで終わり方の記録なし・finished＝読み終えた・
- *  delivered＝意見が届いた（上位2つ T2 を含む）・t2＝そのうち上位2つ・hit＝届いた番で意見の一手（1つ目）がスタッフの最初の一手と同じ・brainHit＝届いた番でブレインがスタッフと同じ */
-export type NearReach = { read: number; clock: number; empty: number; noMark: number; finished: number; delivered: number; t2: number; hit: number; brainHit: number };
-export const emptyReach = (): NearReach => ({ read: 0, clock: 0, empty: 0, noMark: 0, finished: 0, delivered: 0, t2: 0, hit: 0, brainHit: 0 });
+ *  delivered＝意見が届いた（上位2つ T2 を含む）・t2＝そのうち上位2つ・hit＝届いた番で意見の一手（1つ目）がスタッフの最初の一手と同じ・brainHit＝届いた番でブレインがスタッフと同じ・
+ *  mat＝読んだ番のうち itm のある番の「材料を組み終えた秒」（中央を出す元・quality_daily には mat_n と mat_p50 だけ書く） */
+export type NearReach = { read: number; clock: number; empty: number; noMark: number; finished: number; delivered: number; t2: number; hit: number; brainHit: number; mat: number[] };
+export const emptyReach = (): NearReach => ({ read: 0, clock: 0, empty: 0, noMark: 0, finished: 0, delivered: 0, t2: 0, hit: 0, brainHit: 0, mat: [] });
+
+/** digest.itm（入口を始めた秒|材料を組み終えた秒|入口の答えが間に合ったか・app/lib/brain-layers.ts）の2つ目。形が違う・0〜600 の外は null */
+export function matEndSecOfItm(itm: unknown): number | null {
+  if (typeof itm !== "string") return null;
+  const p = itm.split("|");
+  if (p.length !== 3 || p[1].trim() === "") return null;
+  const m = Number(p[1]);
+  return Number.isFinite(m) && m >= 0 && m <= 600 ? m : null;
+}
+/** 中央（偶数の時は真ん中2つの平均・0.1秒に丸める）。空は null */
+export function medianOf(xs: ReadonlyArray<number>): number | null {
+  const a = xs.filter((x) => Number.isFinite(x)).slice().sort((x, y) => x - y);
+  if (!a.length) return null;
+  const h = Math.floor(a.length / 2);
+  const m = a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2;
+  return Math.round(m * 10) / 10;
+}
 
 /** 1番を足す（読んでいない番＝nop が空は数えない） */
-export function addReach(r: NearReach, t: Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain">): void {
+export function addReach(r: NearReach, t: Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain" | "itm">): void {
   const nop = String(t.nop ?? "").trim();
   if (!nop) return;
   r.read++;
+  const sec = matEndSecOfItm(t.itm);
+  if (sec !== null) r.mat.push(sec); // 時計で切れた番も数える（待ちの代わりが出るのはその番）
   if (nop === "timeout") {
     const e = nearOpinionEndOfDigest(t.noe);
     if (e === "clock") r.clock++;
@@ -45,7 +68,7 @@ export function addReach(r: NearReach, t: Pick<NearReachTurn, "nop" | "noe" | "s
   if (mv[0].move === t.staff) r.hit++;
   if (t.brain === t.staff) r.brainHit++;
 }
-export function reachOf(turns: ReadonlyArray<Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain">>): NearReach {
+export function reachOf(turns: ReadonlyArray<Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain" | "itm">>): NearReach {
   const r = emptyReach();
   for (const t of turns) addReach(r, t);
   return r;
@@ -83,7 +106,7 @@ export function inStageGroup(name: string, st: Stage, conversationId: string): b
 const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "-");
 /** 1つの組の短い文（同じ物差し・順も同じ） */
 export function reachText(r: NearReach): string {
-  return `${r.read}番 時計で切れた ${r.clock}（${pct(r.clock, r.read)}）・空で返した ${r.empty}${r.noMark ? `・終わり方の記録なし ${r.noMark}` : ""}・読み終えた ${r.finished}・意見が届いた ${r.delivered}（${pct(r.delivered, r.read)}${r.t2 ? `・うち上位2つ ${r.t2}` : ""}）・届いた番で一手がスタッフと同じ ${r.hit}/${r.delivered}・ブレインがスタッフと同じ ${r.brainHit}/${r.delivered}`;
+  return `${r.read}番 時計で切れた ${r.clock}（${pct(r.clock, r.read)}）・空で返した ${r.empty}${r.noMark ? `・終わり方の記録なし ${r.noMark}` : ""}・読み終えた ${r.finished}・意見が届いた ${r.delivered}（${pct(r.delivered, r.read)}${r.t2 ? `・うち上位2つ ${r.t2}` : ""}）・届いた番で一手がスタッフと同じ ${r.hit}/${r.delivered}・ブレインがスタッフと同じ ${r.brainHit}/${r.delivered}${r.mat.length ? `・材料を組み終えた秒の中央 ${medianOf(r.mat)}（${r.mat.length}番）` : ""}`;
 }
 const jst = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ") : "?");
 /** 朝の行（全体1行＋段の組ごとに1行） */
@@ -109,7 +132,10 @@ export function nearReachRowsByDay(turns: ReadonlyArray<NearReachTurn>, override
 }
 /** quality_daily の行（value＝意見が届いた割合・n＝読んだ番・読んだ番が0の組は書かない） */
 export function nearReachRows(all: NearReach, groups: ReadonlyArray<NearReachGroup>): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
-  const row = (scope: string, r: NearReach, extra: Record<string, unknown> = {}) => ({ metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...r, ...extra } });
+  const row = (scope: string, r: NearReach, extra: Record<string, unknown> = {}) => {
+    const { mat, ...counts } = r; // 秒の並びは書かない（中央と数だけ）
+    return { metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...counts, mat_n: mat.length, mat_p50: medianOf(mat), ...extra } };
+  };
   const out = all.read ? [row("all", all)] : [];
   for (const g of groups) {
     if (g.on.read) out.push(row(`${g.name}=on`, g.on, { stage: g.stage, since: g.since }));

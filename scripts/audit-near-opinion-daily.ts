@@ -79,7 +79,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     if (nop === "timeout") { c.timeout++; endRows.push({ nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null }); }
     const staff = fm.kind === "aix" ? "AIX" : "返信";
     const brain = w.brain_reply_mode === "aix" ? "AIX" : w.brain_reply_mode ? "返信" : null;
-    reachTurns.push({ conversationId: w.conversation_id, at: w.customer_turn_at, nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null, staff, brain }); // #1832: 届きの物差し（同じ番）
+    reachTurns.push({ conversationId: w.conversation_id, at: w.customer_turn_at, nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null, staff, brain, itm: (w.decision_id ? (dg.get(w.decision_id)?.itm as string | undefined) : undefined) ?? null }); // #1832: 届きの物差し（同じ番）・#1831: 材料を組み終えた秒（digest.itm）
     const op = opinionMoveOf(nop);
     if (op && isTop2Digest(nop)) {
       const mv = nearOpinionMovesOfDigest(nop);

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, addReach, emptyReach, inStageGroup, nearReachByStage, nearReachLines, nearReachRows, nearReachRowsByDay, reachOf, reachText, reachWriteWindow, type NearReach, type NearReachTurn } from "../near-opinion-reach";
+import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, addReach, emptyReach, inStageGroup, matEndSecOfItm, medianOf, nearReachByStage, nearReachLines, nearReachRows, nearReachRowsByDay, reachOf, reachText, reachWriteWindow, type NearReach, type NearReachTurn } from "../near-opinion-reach";
 import { bucketOf, parseStage, stageOn, type RolloutOverride } from "../../../app/lib/rollout";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
@@ -121,5 +121,26 @@ const T = (nop: string | null, noe: string | null = null, staff: "AIX" | "返信
   ok(!!d25 && !!d26 && d25.n === 1 && d26.n === 2, `番は JST の日で分ける（12/25 ${d25?.n}・12/26 ${d26?.n}・時刻の読めない番は書かない）`);
   ok(d26!.value === 0.5 && d25!.value === 0, "日ごとの value＝その日の届いた割合");
   ok(nearReachRowsByDay(ts, [], ["2026-12-01"]).length === 0, "番の無い日は書かない");
+}
+// ⑥ 材料を組み終えた秒（digest.itm の2つ目・#1831）: 読んだ番だけ・時計で切れた番も数える・形の違う itm は数えない・書くのは中央と数だけ
+{
+  ok(matEndSecOfItm("12.3|15.6|0") === 15.6 && matEndSecOfItm("-|15.6|1") === 15.6 && matEndSecOfItm("0.0|0.0|0") === 0, "itm の2つ目（入口を始めていない - も読む）");
+  for (const bad of ["12.3|15.6", "a|b|c", "1||0", "1|-3|0", "1|601|0", "1|15.6|0|9", "", null, undefined, 15.6, {}]) ok(matEndSecOfItm(bad) === null, `悪い入力の itm は数えない（${JSON.stringify(bad)}）`);
+  ok(medianOf([]) === null && medianOf([3]) === 3 && medianOf([1, 9, 2]) === 2 && medianOf([1, 2, 3, 10]) === 2.5 && medianOf([1.2, 1.4]) === 1.3, "中央（偶数は真ん中2つの平均・0.1秒）");
+  const tw = (nop: string | null, itm: string | null, noe: string | null = null) => ({ nop, noe, staff: "返信" as const, brain: "返信" as const, itm });
+  const r = reachOf([tw("timeout", "10.0|20.0|0", "clock"), tw("-|8", "9.0|14.0|1"), tw("返信/promise_make:40:0.9|40", "bad"), tw("-|8", null), tw(null, "1.0|99.0|0"), tw("", "1.0|98.0|0")]);
+  ok(r.read === 4 && r.mat.length === 2 && r.mat.includes(20) && r.mat.includes(14), `読んだ番のうち itm のある番だけ（時計で切れた番も）・読んでいない番は秒も数えない（${r.mat.join(",")}）`);
+  const txt = reachText(r);
+  ok(txt.endsWith("・材料を組み終えた秒の中央 17（2番）") && txt.indexOf("材料を組み終えた秒の中央") > txt.indexOf("ブレインがスタッフと同じ"), "秒は物差しの最後（前の言葉の順は変えない）");
+  ok(!reachText(reachOf([tw("-|8", null)])).includes("材料を組み終えた秒"), "秒の無い組は秒を出さない");
+  const rows = nearReachRows(r, []);
+  const d = rows[0].detail as Record<string, unknown>;
+  ok(d.mat_n === 2 && d.mat_p50 === 17 && !("mat" in d) && d.read === 4, "quality_daily には中央と数だけ（秒の並びは書かない）");
+  const d0 = nearReachRows(reachOf([tw("-|8", null)]), [])[0].detail as Record<string, unknown>;
+  ok(d0.mat_n === 0 && d0.mat_p50 === null, "秒の無い組は mat_n 0・mat_p50 null（0秒と取り違えない）");
+  const g = nearReachByStage([{ conversationId: "00000000-0000-4000-8000-000000000001", at: "2026-12-26T03:00:00Z", nop: "timeout", noe: "clock", staff: "返信", brain: null, itm: "1.0|19.0|0" }], [{ switch_name: "NEAR_OPINION_WAIT", stage: "all", updated_at: "2026-12-26T00:05:00Z" }]);
+  ok(g.length === 1 && g[0].on.mat.join(",") === "19", "段の組の中でも同じ秒を数える");
+  const src = readFileSync(join(ROOT, "scripts/audit-near-opinion-daily.ts"), "utf8");
+  ok(src.includes("itm: (w.decision_id ? (dg.get(w.decision_id)?.itm as string | undefined) : undefined) ?? null"), "朝の見張りは同じ番の digest.itm を渡す");
 }
 console.log(`near-opinion-reach: ${n} ok`);
