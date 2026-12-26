@@ -13,7 +13,7 @@
 //   今の area_mode（line-webhook-text の推定）は 9人とも外れていた（例: 「寝屋川市・門真市・四條畷市」を駅・「鶴橋駅・玉造駅…」を所在地）。
 //   → 混ざり（区と駅）・距離の言い方（「〇〇から車で30分」）・目印（「ミナミ」「商店街近く」）は決めずに要確認（スタッフも割れている）。
 import { conditionLeafKey } from "./condition-map";
-import { AREA_TOWN_WORDS } from "./area-town-words";
+import { AREA_TOWN_WORDS, townWordWard } from "./area-town-words";
 
 // 竹内さんの決定（12/08 午後・統括役から）: 町の語（堀江・ミナミ 等）と「〇〇周辺」は所在地ではなく近くの駅で探す（地域だと絞りすぎ）。
 //   町→駅の表は作業員D が作る（その口から読む）。
@@ -35,6 +35,8 @@ export const SEARCH_MODE_CUES = {
   city: { ja: "〇〇市（所在地で探す・竹内さん 12/08）", place: "location" },
   city_wide: { ja: "〇〇市内（所在地＝その市の全区・竹内さん 12/08）", place: "location" },
   town: { ja: "町の語（堀江・新町・ミナミ など）＝近くの駅で探す", place: "station" },
+  // 2026-12-26 作業員W2（竹内さんの決め 12/26・KB bd51a29b・問い d596a38e）: 柏里・野里・花川は所在地（西淀川区）で探す（area-town-words AREA_TOWN_WARDS の語だけ・決まりには広げない）
+  town_ward: { ja: "所在地と決まった町の語（柏里・野里・花川＝西淀川区）", place: "location" },
   around: { ja: "〇〇周辺・付近・あたり＝近くの駅で探す", place: "station" },
   wide_area: { ja: "府内・どこでも・全域（範囲が決まらない）", place: null },
   distance_from: { ja: "〇〇から車で／徒歩で〇分", place: null },
@@ -88,6 +90,7 @@ function classifyToken(t: string, knownTowns: ReadonlySet<string>, knownStations
   if (/線$/.test(t)) return "line_word";
   if (/区$/.test(t)) return "ward";
   if (/市$/.test(t)) return "city";
+  if (townWordWard(t)) return "town_ward"; // 竹内さんが所在地と決めた町の語（12/26）は近くの駅の町の語より先
   if (knownTowns.has(t)) return "town";
   if (knownStations.has(t)) return "station_word";
   return null;

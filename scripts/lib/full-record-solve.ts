@@ -421,6 +421,45 @@ export function readFullRecordTurns(root: string): { turns: SolveTurnIn[]; bad: 
   }
   return { turns, bad, at: new Date(statSync(f).mtimeMs).toISOString() };
 }
+// ─── 今のボタンで読んだ正解（台帳 #1826・KB 4b2ab4bd・統括役 12/26 11時台「#1682 の正解…には今のボタンで入れてください」）─────────
+//   入口は scripts/now-button-label.ts の now-button.jsonl（番ごと・本文なし）。印が ア・イ・ウ でボタンの分かる番だけ一手を aix:<ボタン> にする
+//   （イ＝ボタンがあったのに手打ち・ウ＝ボタンが無かった頃の手打ち＝今ならこのボタン）。エ・迷う・印の無い番は元の一手のまま。
+//   一致の数え方（c932b191: ボタンがあったのに手打ちの番は外れ）は変えない＝ここは解かせる番の正解だけ。元の一手は actOrig に残す
+export const NOW_BUTTON_TURNS_FILE = (root: string) => join(root, "full-record", "now-button.jsonl");
+export type NowButtonAct = { nowAct: string; label: string };
+const NOW_LABEL_SET = new Set(["ア", "イ", "ウ", "エ", "迷う"]);
+/** now-button.jsonl の行 → 番の鍵（solveKeyOf）ごとの今のボタンの一手。一手の形（aix:/reply:）でない・印の無い行は使わない（崩れた行は数える） */
+export function parseNowButtonLines(text: string): { by: Map<string, NowButtonAct>; bad: number } {
+  const by = new Map<string, NowButtonAct>(); let bad = 0;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const o = JSON.parse(line) as Record<string, unknown>;
+      if (typeof o.conv !== "string" || typeof o.at !== "string") { bad++; continue; }
+      if (o.label == null) continue; // 記録の外・手打ちの記録が無い番（印なし）
+      if (!NOW_LABEL_SET.has(String(o.label)) || !/^(?:aix|reply):\S/.test(String(o.nowAct ?? ""))) { bad++; continue; }
+      by.set(solveKeyOf({ conv: o.conv, at: o.at }), { nowAct: String(o.nowAct), label: String(o.label) });
+    } catch { bad++; }
+  }
+  return { by, bad };
+}
+export function readNowButtonActs(root: string): { by: Map<string, NowButtonAct>; bad: number; at: string | null } {
+  const f = NOW_BUTTON_TURNS_FILE(root);
+  if (!existsSync(f)) return { by: new Map(), bad: 0, at: null };
+  return { ...parseNowButtonLines(readFileSync(f, "utf8")), at: new Date(statSync(f).mtimeMs).toISOString() };
+}
+/** 番の一手を今のボタンの一手に置き換える（ア・イ・ウ で一手が変わる番だけ）。changed＝変わった番・byLabel＝変わった番の印ごとの数 */
+export function withNowButtonActs<T extends SolveTurnIn>(turns: ReadonlyArray<T>, by: ReadonlyMap<string, NowButtonAct>): { turns: Array<T & { actOrig?: string | null }>; changed: number; byLabel: Record<string, number> } {
+  let changed = 0; const byLabel: Record<string, number> = {};
+  const out = turns.map((t) => {
+    const nb = by.get(solveKeyOf(t));
+    if (!nb || !(nb.label === "ア" || nb.label === "イ" || nb.label === "ウ") || !nb.nowAct.startsWith("aix:") || nb.nowAct === t.act) return t;
+    changed++; byLabel[nb.label] = (byLabel[nb.label] ?? 0) + 1;
+    return { ...t, act: nb.nowAct, actOrig: t.act ?? null };
+  });
+  return { turns: out, changed, byLabel };
+}
+
 /** 試験の結果の置き場（scripts/brain-exam/results）から新しい順に take 回の費用の見本（cost.json・meta.json・結果の行の数だけ読む＝答案の中身は読まない） */
 export function examCostSamplesOf(dir: string, o: { take?: number } = {}): ExamCostSample[] {
   if (!existsSync(dir)) return [];
@@ -438,10 +477,24 @@ export function examCostSamplesOf(dir: string, o: { take?: number } = {}): ExamC
   }
   return out;
 }
-/** 朝の1枚に入れる行（④ 地図の一致は毎朝・③ 今のブレインの一致は解いた番がある時だけ） */
+export const NOW_BUTTON_SUMMARY_FILE = (root: string) => join(root, "full-record", "now-button-summary.json");
+/**
+ * #1826 の朝の1行（夜の scripts/now-button-label.ts の要約の morning＝数だけ）。要約が無い日は出さない・72時間より古い時は古いと書く
+ *   （台帳 #1826 の済みの線「毎朝 backdata:now_button:* の1行」・統括役 12/26 11時台「明朝の報告に「ウ」の番の数を1行」）
+ */
+export function nowButtonMorningLineOf(root: string, nowMs: number): string | null {
+  const s = readJson<{ at?: string; morning?: string }>(NOW_BUTTON_SUMMARY_FILE(root));
+  if (!s?.morning) return null;
+  const atMs = Date.parse(String(s.at ?? ""));
+  const ageH = Number.isFinite(atMs) ? Math.max(0, Math.round((nowMs - atMs) / H)) : null;
+  return `- ${s.morning}｜${ageH == null ? "時刻が読めない" : ageH > 72 ? `古い（${Math.round(ageH / 24)}日前・夜の now-button-label が回っていない）` : `${ageH}時間前`}（#1826・LLM 0・記録だけ）`;
+}
+/** 朝の1枚に入れる行（④ 地図の一致は毎朝・③ 今のブレインの一致は解いた番がある時だけ・#1826 今のボタンで読んだ印は夜の印がある時だけ） */
 export function fullRecordMorningLines(root: string, nowMs: number): string[] {
   const out = [routeAgreeMorningLine(readFullRecordSummary(root), nowMs)];
   const s = solveMorningLine(readSolveSummary(root), nowMs);
   if (s) out.push(s);
+  const nb = nowButtonMorningLineOf(root, nowMs);
+  if (nb) out.push(nb);
   return out;
 }

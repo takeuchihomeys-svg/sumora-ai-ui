@@ -15,6 +15,7 @@
 // スイッチ SEARCH_MODE_AREA_READING（既定 off・search-mode-brain.ts で読む）。
 import { parseAreaWant } from "./area-want";
 import { throughRunNote } from "./station-direct";
+import { replaceTownWordsWithWards, TOWN_WARD_NOTE } from "./area-town-words";
 
 export type AreaReadingKind = "all_station" | "all_location" | "mixed" | "town" | "unread" | "none";
 /** throughRun: 直通の線の扱い（作業員D 12/09・竹内さんの決め「御堂筋線沿線でも北大阪急行は外す・江坂より北の手がかりがあれば入れる」・LINE_ALONG_NO_THROUGH_RUN） */
@@ -81,7 +82,9 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
     const pw = parseAreaWant(pm[2], null);
     parenWords.push(...pw.stations.map((x) => x.station), ...pw.places.map((x) => x.name));
   }
-  const w = parseAreaWant(raw.replace(OSAKA_HEAD_RE, "大阪市").replace(WARD_PAREN_RE, "$1"), null);
+  // 2026-12-26 作業員W2（竹内さんの決め 12/26・KB bd51a29b）: 所在地と決まった町の語（柏里・野里・花川）は区として読む（区切りで囲まれた語だけ置き換える）
+  const townWard = replaceTownWordsWithWards(raw);
+  const w = parseAreaWant((townWard ? townWard.text : raw).replace(OSAKA_HEAD_RE, "大阪市").replace(WARD_PAREN_RE, "$1"), null);
   const stations = [...new Set([...w.stations.map((s) => s.station), ...w.lines.map((l) => l.word)])];
   const places = [...new Set([...w.wards, ...w.regions.filter((r) => r.kind === "osaka_city").map((r) => r.name)])];
   const towns = [...new Set(w.places.map((p) => p.name))];
@@ -100,7 +103,7 @@ export function readAreaWording(desiredArea: string | null | undefined, customer
   if (!restate && kind === "all_location" && stationAsk) restate = stationAsk;
   if (!restate && kind === "all_station" && locationAsk) restate = locationAsk;
   const throughRun = throughRunNote(raw, customerTexts);
-  return { kind, stations, places: [...new Set([...places, ...towns, ...parenWords])], unread, restate, ...(throughRun ? { throughRun } : {}) };
+  return { kind, stations, places: [...new Set([...places, ...towns, ...parenWords])], unread, restate, ...(townWard ? { decided: TOWN_WARD_NOTE } : {}), ...(throughRun ? { throughRun } : {}) };
 }
 
 const KIND_JA: Record<AreaReadingKind, string> = {

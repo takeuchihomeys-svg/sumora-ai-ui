@@ -27,6 +27,7 @@ import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalk
 import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
 import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
 import { stationMapServable } from "../app/lib/station-miss-learn";
+import { stationLearnApplyFactOf, STATION_LEARN_DIR, STATION_LEARN_SUMMARY_FILE, type StationLearnApplyFact } from "../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445）: 確かな物だけ当てる毎朝の要約
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, mergeFamilyDays, familyStalls, writerWhereOf, FAMILY_RETIRE_DAYS, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
@@ -99,6 +100,12 @@ export function nightJobFacts(root = join(examCacheRoot(), "night-out")): FlowFa
 
 /** 係と台本が読む .env.local に DB の鍵の行があるか（行の頭に「SUPABASE_SERVICE_ROLE_KEY=」と値があるかだけ見る・値は読み出さない・出さない）。
  *  置き場: exam-cache（<倉庫>/.claude/exam-cache）から倉庫の根を出す */
+/** 2026-12-26 W2（#1445・KB b7a0c71e）: 毎朝の「確かな物だけ当てる」の要約（station-miss-learn --apply-sure が書く・無ければ null＝まだ1回も回っていない） */
+export function stationLearnApplyFacts(nowMs: number, dir = join(examCacheRoot(), STATION_LEARN_DIR)): StationLearnApplyFact | null {
+  const p = join(dir, STATION_LEARN_SUMMARY_FILE);
+  if (!existsSync(p)) return null;
+  try { return stationLearnApplyFactOf(JSON.parse(readFileSync(p, "utf8")), nowMs); } catch { return null; }
+}
 export function envKeyFacts(cacheRoot = examCacheRoot()): FlowFacts["envKeys"] {
   const repo = join(cacheRoot, "..", "..");
   const spots = [
@@ -940,7 +947,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     // 実際に回った時刻（ran_at）で並べる（created_at は取り込みの時刻＝12/23 の入れ直しで全部新しくなる）
     sb.from("exam_runs").select("label,ran_at,created_at").not("label", "ilike", "%tsc%").not("ran_at", "is", null).order("ran_at", { ascending: false }).limit(1),
     local.fileLabels.length ? sb.from("exam_runs").select("label").in("label", local.fileLabels.slice(0, 300)) : Promise.resolve({ data: [] as Array<{ label: string }>, error: null }),
-    sb.from("search_audit_causes").select("cause_key,status,last_seen,fixed_at").limit(5000),
+    // 2026-12-26 W2（#1445）: 頁で全部読む（.limit は 1000行で静かに切れる・統括役 12/26 の決め）
+    fetchAllRowsResult<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>((a, b) => sb.from("search_audit_causes").select("cause_key,status,last_seen,fixed_at").order("cause_key").range(a, b), { label: "flow search_audit_causes" }),
     servedNonStationRows(),
   ]);
   const w = ((watchQ.data ?? []) as Array<{ day: string; value: number | null; n: number | null; detail: { mode?: string } | null }>)[0];
@@ -1008,7 +1016,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerPointers,
     nightJobs: nightJobFacts(),
     envKeys: envKeyFacts(),
-    stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses((causesQ.data ?? []) as Array<{ cause_key: string; status: string | null; last_seen: string | null; fixed_at: string | null }>, nowMs) },
+    stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses(causesQ.data ?? [], nowMs), apply: stationLearnApplyFacts(nowMs) },
     ledgerOpen,
     droppedNoReason: dropped?.noReason ?? null,
     ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,

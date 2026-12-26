@@ -19,12 +19,12 @@
 //   route_open   (b2) 駅も路線も合っているのに、その路線の駅並びが開いていない／別の路線の並び／3分の予算で押し切れなかった（拡張の押し方）
 //   not_place    (c)  そもそも場所でない言葉（「特に決めてません」「入居時期」「急ぎ」・文の切れ端・物件名）。サーバーの条件の読みで止める
 //   place_word   (c2) 場所の言葉だが場所の表に無い（町・あだ名・略称・路線名・市区）。町の表（area-town-words）か読みの側で直す
-//   off_area     (d)  サイトに無い駅・対象外の地域（名古屋・京都の駅など）
+//   off_area     (d)  サイトに無い駅・対象外の地域（名古屋・京都の駅など）。大阪の外（特徴 outsideOsaka）は竹内さんの決め 12/26（KB a56c86d6）で ignored＝外れに数えない・学ばない
 //   our_typo     (e)  自分の表の誤字（鴨野→鴫野・香花園→香櫨園）。自分の表を直す
 //   no_place     (f)  場所が1つも入っていない（area_unresolved:all）。押せた駅があるのに出た回は点検の読み違い
 //
-// 使う所: scripts/station-miss-learn.ts（読むだけ・学ぶ物の案を出す）・app/api/station-map（配る口の守り stationMapServable）・
-//   scripts/lib/improve-flow-bottlenecks.ts（点検の1行 station_learn_closing）
+// 使う所: scripts/station-miss-learn.ts（既定は読むだけ・学ぶ物の案を出す／--apply-sure で確かな3つだけ当てる＝app/lib/station-learn-apply.ts）・
+//   app/api/station-map（配る口の守り stationMapServable）・scripts/lib/improve-flow-bottlenecks.ts（点検の1行 station_learn_closing）
 
 export type MissKind = "station_missing" | "route_missing" | "area_unresolved";
 export type MissRoot =
@@ -47,11 +47,11 @@ export const MISS_ROOT_LABEL: Readonly<Record<MissRoot, string>> = {
 export const MISS_ROOT_FIX: Readonly<Record<MissRoot, string>> = {
   reads_now: "原因の行を閉じる（後で押せた回の版を fixed_in_version に）。押せた記録が無ければ note に「今の読み替えで読める・押せた記録待ち」",
   alias_needed: "サイトごとの読み替えの表（site_station_aliases・竹内さんの OK 待ちの新しい表）→ GET /api/station-map の aliases で拡張へ",
-  line_master: "station_map の路線を直す（路線図 osaka-transit とサイトの画面の札が合う物だけ・迷う物は竹内さんへ）",
+  line_master: "station_map の路線を直す（路線図 osaka-transit とサイトの画面の札が合う物だけ・確かな物は毎朝 --apply-sure が当てる KB b7a0c71e・迷う物は竹内さんへ）。拡張の組み込みの表が違う駅は頼み書き（カーソルへ）",
   route_open: "拡張の押し方（路線を開く順・予算）→ カーソルへの頼み書き。学ぶ物は無い（数えて見張る）",
   not_place: "サーバーの条件の読みで止める（unknown_tokens に not_place）・配る口で否定の控えを駅として配らない",
   place_word: "町の表（area-town-words の AREA_TOWN_STATIONS）か読みの側（路線名・略称）。どの駅にするかは竹内さんの決め（12/08 の町の決めの続き）",
-  off_area: "status=ignored（対象外の地域）",
+  off_area: "status=ignored（対象外の地域）。大阪の外は竹内さんの決め 12/26（KB a56c86d6・問い 461b7e11）で外れに数えない・学ばない＝毎朝 --apply-sure が外す（三ノ宮・尼崎は内覧できるので外さない）",
   our_typo: "station_map の誤字の行を配らない（印 typo:〇〇）・正しい駅の行を確かめる",
   no_place: "押せた駅がある回は点検の読み違い（intended の写しの時点）。押せていない回は場所の言葉の根へ",
 };
@@ -107,10 +107,12 @@ export function parseCauseKey(key: string): ParsedCause {
 //   梅田まで電車でで行ける距離・本町から3以内・なんば自転車で・ら近い方・ら1・すい所・すい）。文の切れ端は「ら」「から」の後ろが切れた物が多い
 const NOT_PLACE_RE = /(特に|決めて|決まって|未定|入居|時期|急ぎ|いつでも|どこでも|このまま|問わない|こだわらない|地図|Google|グーグル|マップ|商店街|近い方|距離|自転車|徒歩で|車で|タクシー|乗り?換え|行ける|出やすい|(に|へ)出$|以内|まで|電車|ぐらい|くらい|希望|おすすめ|オススメ|提案)/;
 // 場所の言葉＋向き・あたり（難波より・本町辺り・御堂筋線沿い）。場所の言葉なので読みの側で直す（place_word）
-const PLACE_PHRASE_RE = /(寄り|より|辺り|あたり|周辺|付近|近辺|方面|エリア|沿い|沿線)$/;
+export const PLACE_PHRASE_RE = /(寄り|より|辺り|あたり|周辺|付近|近辺|方面|エリア|沿い|沿線)$/;
 /**
  * 対象の地域の外（本番で落ちた実物: 名古屋市天白区・守山区・名東区・長久手市・昭和区＝名古屋のお客様）。
  *   大阪の区と同じ名前（北区・西区・中区・港区・南区・東区）は入れない。神戸・京都は検索する事があるので入れない（迷う物として聞く）
+ *   2026-12-26 W2（#1445・竹内さんの決め 12/26 KB a56c86d6・問い 461b7e11「はい、学ばない」）: 京都・神戸を含む大阪の外は station-learn-apply.outsideOsakaOf
+ *     （会社の事実の府県の表 company-facts＋神戸・京都だけの区＋問いの駅）で読み、特徴 outsideOsaka で渡す。この表は今まで通り名古屋の区（outsideOsakaOf も使う）
  */
 export const OUT_OF_AREA_RE = /(名古屋|愛知|長久手|東京|横浜|千種区|中村区|昭和区|瑞穂区|熱田区|中川区|守山区|名東区|天白区)/;
 // 市区の名前（表に無い＝対象外の地域か表の抜け・どちらかは竹内さんの決め）
@@ -173,6 +175,27 @@ export function oneCharSwap(a: string, b: string): boolean {
   return d === 1;
 }
 
+/** 旧字・異体字の組（同じ字の別の形＝誤字にしない・四條畷⇔四条畷 など） */
+export const ITAIJI_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["條", "条"], ["﨑", "崎"], ["嵜", "崎"], ["髙", "高"], ["櫻", "桜"], ["龍", "竜"], ["澤", "沢"], ["濱", "浜"], ["邊", "辺"], ["邉", "辺"], ["齋", "斎"], ["齊", "斉"],
+  ["舘", "館"], ["冨", "富"], ["嶋", "島"], ["嶌", "島"], ["檜", "桧"], ["關", "関"], ["國", "国"], ["寶", "宝"], ["德", "徳"], ["惠", "恵"], ["廣", "広"], ["曾", "曽"],
+  ["塚", "塚"], ["埜", "野"], ["峯", "峰"], ["渕", "淵"], ["籠", "篭"], ["槇", "槙"], ["藪", "薮"], ["蘆", "芦"], ["淺", "浅"], ["瀧", "滝"], ["眞", "真"], ["靜", "静"],
+  ["圓", "円"], ["萬", "万"], ["鐵", "鉄"], ["驛", "駅"], ["彌", "弥"], ["與", "与"], ["應", "応"], ["澁", "渋"], ["縣", "県"], ["莊", "荘"], ["藏", "蔵"], ["豐", "豊"],
+];
+const HAN_RE = /^\p{Script=Han}$/u;
+/**
+ * 2026-12-26 W2（#1445）: 誤字の形＝1字違いで、違う字が両方とも漢字・旧字や異体字の組でない（鴨野⇔鴫野・香花園⇔香櫨園・祟禅寺⇔崇禅寺）。
+ *   12/26 の dry で別名の表の 中埠頭→中ふ頭（漢字⇔かな）・八戸の里→八戸ノ里（の⇔ノ）が oneCharSwap だけでは誤字に見えた＝言い方の違いは誤字にしない
+ */
+export function kanjiTypoSwap(a: string, b: string): boolean {
+  if (!oneCharSwap(a, b)) return false;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  const x = a[i], y = b[i];
+  if (!HAN_RE.test(x) || !HAN_RE.test(y)) return false;
+  return !ITAIJI_PAIRS.some(([p, q]) => (p === x && q === y) || (p === y && q === x));
+}
+
 // ── 根を決める ──────────────────────────────────────────────────────────
 /** 1つの原因の行について、台本（scripts/station-miss-learn.ts）が集めた事実 */
 export type MissFeatures = {
@@ -203,6 +226,11 @@ export type MissFeatures = {
   typo: boolean;
   /** 対象の地域の外（名古屋・京都など・市区の表に無い市区） */
   outOfArea: boolean;
+  /**
+   * 2026-12-26 W2（#1445・竹内さんの決め 12/26 KB a56c86d6・問い 461b7e11）: 大阪の外と読んだ理由（station-learn-apply.outsideOsakaOf・読めなければ無し）。
+   *   ある時は根 off_area・確か（毎朝 --apply-sure が ignored にする）。三ノ宮・尼崎・路線の名前・向きの言葉は読む側で外す
+   */
+  outsideOsaka?: string;
   /** 読みの側の別名の表（osaka-geo ALIASES・リアプロの STATION_NAME_ALIASES）にある言い方（恵比須町・天六・阪神尼崎） */
   readingAlias?: boolean;
   /** 区の名前の略（生野→大阪市生野区）。拡張の市区の表に「大阪市〇〇区」がある */
@@ -213,6 +241,11 @@ export type MissFeatures = {
   batchMiss?: number;
   /** 画面の駅並びの見本（sample）が、この駅の路線と別の路線の駅だった（ラベル780個が関ケ原・柏原） */
   otherListShown?: boolean;
+  /**
+   * 2026-12-26 W2（#1445）: 拡張の組み込みの表（resolution-core STATION_LINE_MAP）の路線。拡張の路線の引き方は「area_plan → 組み込みの表 → 学んだ表」
+   *   （_stationLines・site は渡されない）なので、ここが路線図と重ならない駅は DB（ourLines）が合っていても area_plan の無い回に違う路線を開く
+   */
+  codeLines?: string[];
 };
 
 export type MissVerdict = { root: MissRoot; why: string; sure: boolean };
@@ -233,6 +266,8 @@ export function rootOf(f: MissFeatures): MissVerdict {
   }
   if (f.typo) return { root: "our_typo", why: `自分の表の誤字（正しくは ${f.canonical || "?"}）`, sure: true };
   if (isLineWord(name)) return { root: "place_word", why: "路線の名前（読みの側で路線に直す）", sure: true };
+  // 2026-12-26 W2（#1445・竹内さんの決め KB a56c86d6）: 大阪の外の駅・区は外れに数えない・学ばない（路線の名前は上で place_word のまま）
+  if (f.outsideOsaka) return { root: "off_area", why: `大阪の外（${f.outsideOsaka}・竹内さんの決め 12/26 KB a56c86d6）`, sure: true };
   if (f.townWord) return { root: "place_word", why: "町の名前（駅ではない・近くの駅か所在地に）", sure: true };
   if (f.wardShort) return { root: f.kind === "area_unresolved" && f.resolvesNow ? "reads_now" : "place_word", why: "区の名前の略", sure: true };
   if (!f.isStation && PLACE_PHRASE_RE.test(name)) return { root: "place_word", why: "場所の言葉＋向き・あたり（読みの側で直す）", sure: true };
@@ -253,6 +288,12 @@ export function rootOf(f: MissFeatures): MissVerdict {
     if (f.resolvesNow) return { root: "reads_now", why: "今の決まった表で駅に直せる", sure: true };
     if (!f.ourLines.length) return { root: "line_master", why: "駅だが自分の表に路線が無い（場所に直せない）", sure: true };
     return { root: "alias_needed", why: "駅だが言い方（数字・会社名の前置き）を読めなかった（読みの側の読み替え）", sure: !!f.readingAlias };
+  }
+  // 2026-12-26 W2（#1445・12/26 に本番の表とコードで確かめた）: 拡張は組み込みの表を学んだ表より先に見る。組み込みの表が路線図と重ならない駅は、
+  //   DB を直しても（12/23 の line_stations:1223）area_plan の無い回は違う路線の駅並びを開く＝「開き方」でなく自分の表の路線の根（直す所は拡張の表＝カーソルへ）。
+  //   路線図の正式名がこの字のままの駅だけ（能勢電平野は normStation で平野に寄る＝路線図の読みが確かでない）
+  if (f.codeLines && f.codeLines.length && f.canonical === name && linesDisjoint(f.codeLines, f.graphLines)) {
+    return { root: "line_master", why: `拡張の組み込みの表の路線（${f.codeLines.join("・")}）が路線図（${f.graphLines.join("・")}）と重ならない（拡張は組み込みの表を学んだ表より先に見る）`, sure: true };
   }
   if (f.line) {
     // ITANDI は押そうとした路線が分かる。今の自分の表の路線に無く、今の表が路線図と合っている＝古い版の選び方（今は直っている）

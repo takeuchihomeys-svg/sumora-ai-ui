@@ -78,5 +78,19 @@ t("区と駅が同じ名前の語（竹内さんの決め 12/09: 何も付かな
   // 手がかりが無いのに駅と答えたら食い違い（記録だけ）
   assert.equal(areaReadingMismatch(readAreaWording("大正"), { place: "station", needs_check: false }), "読み location・ブレイン station");
 });
+t("所在地と決まった町の語（竹内さん 12/26・KB bd51a29b）", () => {
+  const r = readAreaWording("柏里・野里・花川");
+  assert.equal(r.kind, "all_location", "今までは3つとも読めない語だった");
+  assert.deepEqual(r.places, ["大阪市西淀川区"]);
+  assert.deepEqual(r.unread, []);
+  assert.ok(r.decided && /柏里・野里・花川→西淀川区/.test(r.decided));
+  assert.equal(areaReadingLine(r), `希望エリアの読み: 全部区・市（大阪市西淀川区）・${r.decided}`);
+  assert.equal(k("柏里周辺"), "all_location", "周辺が付いても同じ");
+  assert.equal(k("柏里・塚本"), "mixed", "駅と並ぶ時は混ざり（決めるのはブレイン）");
+  // 語の中は置き換えない（部分一致しない）・表に無い語は今まで通り
+  const inner = readAreaWording("野里町");
+  assert.equal(inner.decided, undefined);
+  assert.equal(readAreaWording("浪速区").decided, undefined, "決めの1行は所在地の町の語がある時だけ");
+});
 
 console.log(`search-mode-area-reading: ${n} OK`);
