@@ -12,6 +12,10 @@ import {
   NOW_BUTTON_SUMMARY_FILE, nowButtonMorningLineOf,
   type ExamCostSample, type SolveRow, type SolveTurnIn,
 } from "../full-record-solve";
+import {
+  SOLVE_DIR, SOLVES_FILE, SOLVE_MEASURE_PROVIDER, SOLVE_NIGHT_ENV_OPENAI, SOLVE_PROVIDERS, readSolveRows, readSolveSummary, rowProviderOf, solveNightEnvOf,
+  solvePairLineOf, solvePairOf, solveProviderOf,
+} from "../full-record-solve";
 import { wilson } from "../prod-yardstick";
 import type { BrainExamOutput } from "../brain-exam-score";
 
@@ -402,6 +406,137 @@ t("台本の配線（構造）: --plan・--summarize・--collect（#1835 ①・�
   assert.ok(!/from "@supabase|createClient\(|setupLlmTest\(|\bfetch\(|llm-test-harness/.test(lib), "部品の側も LLM・DB の入口が無い");
   assert.match(src, /if \(flag\("plan"\)\) plan\(\);/);
   assert.match(src, /else if \(flag\("run"\)\) \{ console\.error\("解く回/);
+});
+
+
+// ─── 送り先（統括役 12/26 21:5x の B・竹内さんの決め a92080dd）─────────────────────────────
+t("送り先の読みと置き場: 既定は DeepSeek（今までの置き場のまま）・OpenAI は別の置き場・知らない値は止める・物差しの送り先は1つ", () => {
+  assert.equal(solveProviderOf(""), "deepseek"); assert.equal(solveProviderOf(undefined), "deepseek"); assert.equal(solveProviderOf(" OpenAI "), "openai");
+  assert.equal(solveProviderOf("claude"), null, "Claude は送り先にしない"); assert.equal(solveProviderOf("gpt"), null);
+  assert.equal(SOLVE_MEASURE_PROVIDER, "openai", "物差しの送り先は OpenAI（統括役 21:5x）");
+  assert.deepEqual([...SOLVE_PROVIDERS], ["deepseek", "openai"]);
+  const root = join(tmpdir(), "frs-x");
+  assert.equal(SOLVE_DIR(root), join(root, "full-record-solve"), "既定の置き場は今まで通り（今の main の読み手が OpenAI の行を読まない）");
+  assert.equal(SOLVE_DIR(root, "deepseek"), SOLVE_DIR(root));
+  assert.equal(SOLVE_DIR(root, "openai"), join(root, "full-record-solve-openai"));
+  assert.notEqual(SOLVES_FILE(root, "openai"), SOLVES_FILE(root)); assert.notEqual(SOLVE_SUMMARY_FILE(root, "openai"), SOLVE_SUMMARY_FILE(root));
+  assert.equal(rowProviderOf({}), "deepseek", "札の無い行＝今までの行＝DeepSeek"); assert.equal(rowProviderOf({ provider: "openai" }), "openai"); assert.equal(rowProviderOf(null), "deepseek");
+});
+
+t("夜の回の守り（送り先ごと）: DeepSeek の回は OpenAI の札と EXAM_PROVIDER_AUTO=on を断る・OpenAI の回はブレインも書き手も OpenAI で余りの関所 on の時だけ・Claude はどちらも断る", () => {
+  assert.equal(SOLVE_NIGHT_ENV.EXAM_PROVIDER_AUTO, "off", "DeepSeek の回は回の頭で替わらない");
+  assert.ok(!("EXAM_BRAIN_PROVIDER" in SOLVE_NIGHT_ENV) && !("EXAM_WRITER_PROVIDER" in SOLVE_NIGHT_ENV));
+  assert.deepEqual(solveNightGuardOf({ ...SOLVE_NIGHT_ENV }, "deepseek"), { ok: true, why: [] });
+  assert.equal(solveNightGuardOf({ ...SOLVE_NIGHT_ENV, EXAM_PROVIDER_AUTO: "on" }).ok, false, "係の env の on が残ると OpenAI に替わり得る＝断る");
+  assert.equal(solveNightGuardOf({ ...SOLVE_NIGHT_ENV, EXAM_PROVIDER_AUTO: "shadow" }).ok, true, "数えるだけは替えない＝通る");
+  assert.equal(solveNightGuardOf({ ...SOLVE_NIGHT_ENV_OPENAI }, "deepseek").ok, false, "OpenAI の env を DeepSeek の回に使わない");
+  assert.deepEqual(solveNightEnvOf("openai"), SOLVE_NIGHT_ENV_OPENAI); assert.deepEqual(solveNightEnvOf("deepseek"), SOLVE_NIGHT_ENV);
+  for (const k of ["LLM_TEST_MODE", "EXAM_OPENAI_SPARE"]) assert.equal(SOLVE_NIGHT_ENV_OPENAI[k], SOLVE_NIGHT_ENV[k], k);
+  assert.equal(SOLVE_NIGHT_ENV_OPENAI.EXAM_BRAIN_PROVIDER, "openai"); assert.equal(SOLVE_NIGHT_ENV_OPENAI.EXAM_WRITER_PROVIDER, "openai"); assert.equal(SOLVE_NIGHT_ENV_OPENAI.EXAM_PROVIDER_AUTO, "on");
+  assert.deepEqual(solveNightGuardOf({ ...SOLVE_NIGHT_ENV_OPENAI }, "openai"), { ok: true, why: [] });
+  assert.equal(solveNightGuardOf({ ...SOLVE_NIGHT_ENV }, "openai").ok, false, "DeepSeek の env を OpenAI の回に使わない");
+  // 悪い入力: 片方だけ OpenAI・余りの関所なし・Claude の札・問題ごとの OpenAI の名簿
+  for (const bad of [{ EXAM_WRITER_PROVIDER: "" }, { EXAM_BRAIN_PROVIDER: "deepseek" }, { EXAM_PROVIDER_AUTO: "shadow" }, { EXAM_PROVIDER_AUTO: "off" }, { LLM_TEST_FINAL_CLAUDE: "1" }, { LLM_TEST_ALLOW_CLAUDE: "brain_full" }, { EXAM_OPENAI_SPARE: "on" }, { EXAM_OPENAI_SPARE_PROBLEMS: "q001" }, { LLM_TEST_MODE: "off" }]) {
+    const g = solveNightGuardOf({ ...SOLVE_NIGHT_ENV_OPENAI, ...bad }, "openai");
+    assert.equal(g.ok, false, JSON.stringify(bad)); assert.ok(g.why.length >= 1);
+  }
+  assert.equal(solveNightGuardOf({ LLM_TEST_FINAL_CLAUDE: "1", ...SOLVE_NIGHT_ENV_OPENAI }, "openai").ok, false, "OpenAI の env を被せても Claude の札は残る＝断る");
+});
+
+t("費用の見込み（送り先ごと）: OpenAI はブレインの OpenAI の版がある回だけ・DeepSeek の回と混ぜない", () => {
+  const s = (label: string, at: string, usd: number, rows: number, o: Partial<ExamCostSample> = {}): ExamCostSample => ({ label, at, usd, rows, model: "deepseek-all", stage: "brain", brainProfile: null, replayed: 0, ...o });
+  const xs = [
+    s("a", "2026-12-25T10:00:00Z", 0.6, 20), s("oa", "2026-12-25T13:00:00Z", 2.0, 10, { brainProfile: "brain_fresh@v3" }), s("oa2", "2026-12-25T14:00:00Z", 1.2, 10, { brainProfile: "brain_fresh@v3" }),
+    s("oa-small", "2026-12-25T15:00:00Z", 0.5, 2, { brainProfile: "brain_fresh@v3" }), s("oa-draft", "2026-12-25T16:00:00Z", 3, 10, { brainProfile: "brain_fresh@v3", stage: "draft" }),
+    s("oa-claude", "2026-12-25T17:00:00Z", 9, 10, { brainProfile: "brain_fresh@v3", model: "claude（本番のブレイン）" }),
+  ];
+  const o = costPerTurnOf(xs, { provider: "openai" });
+  assert.deepEqual(o.labels, ["oa2", "oa"]); assert.equal(o.runs, 2); assert.equal(o.perTurn, 0.2); assert.equal(o.p90, 0.2);
+  const d = costPerTurnOf(xs, { provider: "deepseek" });
+  assert.deepEqual(d.labels, ["a"], "DeepSeek の見込みに OpenAI の回を入れない");
+  assert.deepEqual(costPerTurnOf(xs), d, "既定は DeepSeek（今まで通り）");
+});
+
+const oaRow = (r: SolveRow, extra: Record<string, unknown> = {}): SolveRow => ({ ...r, provider: "openai", model: "openai:brain_fresh@v3", ...extra } as SolveRow);
+t("数え（送り先ごと）: 札の違う行は1つの数に混ぜない（外した数を出す）・送り先を要約に書く・朝の1行に物差しか比べかを書く", () => {
+  const mixed = [...R, ...R.map((r) => oaRow(r))];
+  const d = solveSummaryOf(mixed, { nowIso: "2026-12-28T00:00:00.000Z", candKeys: CAND });
+  const d0 = solveSummaryOf(R, { nowIso: "2026-12-28T00:00:00.000Z", candKeys: CAND });
+  assert.equal(d.provider, "deepseek"); assert.equal(d.otherProvider, R.length);
+  assert.deepEqual({ ...d, otherProvider: 0 }, { ...d0, otherProvider: 0 }, "DeepSeek の数は OpenAI の行があっても同じ");
+  const o = solveSummaryOf(mixed, { nowIso: "2026-12-28T00:00:00.000Z", candKeys: CAND, provider: "openai" });
+  assert.equal(o.provider, "openai"); assert.equal(o.otherProvider, R.length); assert.equal(o.solved, d0.solved);
+  assert.deepEqual(o.models, [{ model: "openai:brain_fresh@v3", keys: d0.solved }]);
+  const lo = solveMorningLine(o, Date.parse("2026-12-28T01:00:00Z"))!, ld = solveMorningLine(d, Date.parse("2026-12-28T01:00:00Z"))!;
+  assert.match(lo, /^- 全部の記録の一致（今のブレイン・full_record:brain_route・送り先 OpenAI＝物差し・/);
+  assert.match(ld, /^- 全部の記録の一致（今のブレイン・full_record:brain_route・送り先 DeepSeek＝比べ・/);
+  assert.match(solveMorningLine(solveSummaryOf(R, { nowIso: "2026-12-28T00:00:00.000Z" }) as never, Date.now()) ?? "", /送り先 DeepSeek/);
+  const noProv = { ...d0 } as Record<string, unknown>; delete noProv.provider;
+  assert.match(solveMorningLine(noProv as never, Date.now()) ?? "", /送り先 DeepSeek＝比べ/, "送り先の無い今までの要約は DeepSeek と読む");
+  assert.equal(solveSummaryOf(R.map((r) => oaRow(r)), { nowIso: "2026-12-28T00:00:00.000Z", provider: "deepseek" }).solved, 0, "悪い入力: OpenAI の行だけを DeepSeek で数えると0（混ぜない）");
+});
+
+t("行の読み: 知らない送り先の札の行は使わない（混ぜない）", () => {
+  const ok = JSON.stringify(R[0]), oa = JSON.stringify(oaRow(R[0])), bad = JSON.stringify({ ...R[0], provider: "claude" });
+  const r = parseSolveLines([ok, oa, bad].join("\n"));
+  assert.equal(r.rows.length, 2); assert.equal(r.bad, 1);
+  assert.deepEqual(r.rows.map(rowProviderOf), ["deepseek", "openai"]);
+});
+
+t("同じ番の送り先の比べ: 両方が解いた番だけ・竹内さんとの一致（送り先ごと）と2つの答えが同じか・札の違う行は外す・1つの数に混ぜない", () => {
+  const ds = [
+    row(tF, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet") }), row(tF2, { night: "2026-12-26", ref: "r1", brain: REPLY, replyKind: "answer" }),
+    row(tH, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet") }), row(tF3, { night: "2026-12-26", ref: "r1", brain: null }),
+  ];
+  const oa = [
+    oaRow(row(tF, { night: "2026-12-26", ref: "r1", brain: AIX("viewing_invite") })), oaRow(row(tF2, { night: "2026-12-26", ref: "r1", brain: REPLY, replyKind: "answer" })),
+    oaRow(row(tF3, { night: "2026-12-26", ref: "r1", brain: PROMISE })), // DeepSeek が解けなかった番＝比べに入れない
+    row(tH, { night: "2026-12-26", ref: "r1", brain: REPLY }), // 札が DeepSeek の行が OpenAI の置き場に来た＝外す
+  ];
+  const p = solvePairOf(ds, oa);
+  assert.equal(p.n, 2); assert.deepEqual(p.keys, [solveKeyOf(tF), solveKeyOf(tF2)].sort());
+  assert.deepEqual([p.deepseek.route.k, p.deepseek.route.n], [2, 2]); assert.deepEqual([p.openai.route.k, p.openai.route.n], [2, 2]);
+  assert.deepEqual([p.deepseek.kind.k, p.deepseek.kind.n], [2, 2], "見積の番は種類も当たり・返信の番は型が同じで当たり");
+  assert.deepEqual([p.openai.kind.k, p.openai.kind.n], [1, 2], "OpenAI は見積の番で内覧の種類＝外れ");
+  assert.deepEqual([p.sameRoute.k, p.sameRoute.n], [2, 2]); assert.deepEqual([p.sameKind.k, p.sameKind.n], [0, 1], "AIX の種類は竹内さんが AIX の番だけで比べる");
+  const l = solvePairLineOf(p)!;
+  assert.match(l, /^- 全部の記録の送り先の比べ（同じ番 2・/); assert.ok(l.includes("DeepSeek 100%（2/2）") && l.includes("OpenAI 50%（1/2）") && l.includes("物差しは OpenAI"), l);
+  assert.equal(solvePairLineOf(solvePairOf(ds, [])), null, "片方だけなら出さない");
+  assert.equal(solvePairOf(oa, ds).n, 0, "悪い入力: 置き場を取り違えて渡すと札で外れて0（混ぜた比べを作らない）");
+});
+
+t("手元のファイル（送り先ごと）: 要約は送り先の置き場から・札の違う要約は読まない・朝は物差しの送り先が先で比べの1行も", () => {
+  const root = mkdtempSync(join(tmpdir(), "frs-prov-"));
+  try {
+    mkdirSync(join(root, "full-record"), { recursive: true });
+    writeFileSync(FULL_RECORD_SUMMARY_FILE(root), JSON.stringify({ at: new Date().toISOString(), yardstick: { main: { k: 5, n: 10, pct: 50, lo: 23.7, hi: 76.3, halfPt: 26.3 } } }));
+    mkdirSync(SOLVE_DIR(root), { recursive: true }); mkdirSync(SOLVE_DIR(root, "openai"), { recursive: true });
+    const nowIso = new Date().toISOString();
+    writeFileSync(SOLVE_SUMMARY_FILE(root), JSON.stringify(solveSummaryOf(R, { nowIso, candKeys: CAND })));
+    assert.equal(readSolveSummary(root, "openai"), null, "OpenAI の要約が無い時は null（DeepSeek の要約を代わりに読まない）");
+    assert.equal(fullRecordMorningLines(root, Date.now()).length, 2);
+    // 悪い入力: DeepSeek の要約が OpenAI の置き場に置かれた＝読まない
+    writeFileSync(SOLVE_SUMMARY_FILE(root, "openai"), JSON.stringify(solveSummaryOf(R, { nowIso, candKeys: CAND })));
+    assert.equal(readSolveSummary(root, "openai"), null, "札の違う要約は読まない");
+    const OA = R.map((r) => oaRow(r));
+    writeFileSync(SOLVE_SUMMARY_FILE(root, "openai"), JSON.stringify(solveSummaryOf(OA, { nowIso, candKeys: CAND, provider: "openai" })));
+    assert.equal(readSolveSummary(root, "openai")?.provider, "openai");
+    writeFileSync(SOLVES_FILE(root), R.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    writeFileSync(SOLVES_FILE(root, "openai"), OA.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    assert.equal(readSolveRows(root, "openai").rows.length, OA.length); assert.equal(readSolveRows(root).rows.length, R.length);
+    const ls = fullRecordMorningLines(root, Date.now());
+    assert.equal(ls.length, 4, ls.join("\n"));
+    assert.match(ls[1], /送り先 OpenAI＝物差し/); assert.match(ls[2], /送り先 DeepSeek＝比べ/); assert.match(ls[3], /^- 全部の記録の送り先の比べ（同じ番 4・/, "解けた番 4（解けなかった1番は入れない・表から消えた鍵も行の番として比べる）");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+t("流れの点検の配線（構造）: 竹内さんとの一致の窓の見込みは物差しの送り先の要約だけを読む（1つ・ほかの送り先を混ぜない）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /solveFlowOf\(readSolveSummary\(root, SOLVE_MEASURE_PROVIDER\)\)/);
+  assert.ok(!/readSolveSummary\(root\)/.test(src), "送り先を書かない読みが残っていない");
+  const cli = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(!/readSolveRows\(root\)|readSolveSummary\(root\)|SOLVES_FILE\(root\)|SOLVE_SUMMARY_FILE\(root\)|SOLVE_DIR\(root\)/.test(cli), "入口の台本は全部の置き場を送り先つきで読む・書く");
+  assert.match(cli, /providerOrNull === null\)[^\n]*process\.exitCode = 2/, "知らない送り先は止める");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);
