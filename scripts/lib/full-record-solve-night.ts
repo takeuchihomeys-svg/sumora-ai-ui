@@ -159,10 +159,53 @@ export function resultProviderOk(provider: SolveProvider, r: Pick<SolveResultIn,
   return provider === "openai" ? !!p.brain && !!p.writer : !p.brain && !p.writer;
 }
 /**
- * 結果 → 行（純関数）。番の表の問題ごとに最初の回（rep の小さい物）だけを読む。答案が null か誤りの問題は「解けなかった」行（brain null・err）。
- *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）
+ * 2026-12-27 作業員W2（#1698・#1835・統括役 12/27 08:1x「--collect の前に、欠けた問題を数から外すか印を付けてください」）: brain-exam の <label>.matmiss.json の読み（純関数）。
+ *   12/26 の晩の OpenAI の回は古い版の係（下ごしらえなし）で流れ、本の回 34/34・r1 38/38・r2 37/37 の全部の問題で近い竹内さんの番・番の形の読みが欠けた（比べの回 pair は DeepSeek で先に流れた番＝欠け 0）。
+ *   has＝記録がある（写しを使った回・欠け 0 でも書く）・of(id)＝その問題の欠けた回（記録に無い問題は 0・「?」は問題が分からない欠けで数えない）。形の違う物・無い＝has false（記録なし＝印を付けない）
  */
-export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
+export function solveMatMissOf(file: unknown): { has: boolean; of: (id: string) => number; skip: number; problems: number } {
+  const none = { has: false, of: () => 0, skip: 0, problems: 0 };
+  if (!file || typeof file !== "object" || Array.isArray(file)) return none;
+  const f = file as { skip?: unknown; byProblem?: unknown };
+  const by: Record<string, number> = {};
+  if (f.byProblem && typeof f.byProblem === "object" && !Array.isArray(f.byProblem)) {
+    for (const [k, v] of Object.entries(f.byProblem as Record<string, unknown>)) { const n = Number(v); if (k && k !== "?" && Number.isFinite(n) && n > 0) by[k] = n; }
+  }
+  const skip = Number(f.skip);
+  return { has: true, of: (id: string) => by[id] ?? 0, skip: Number.isFinite(skip) && skip > 0 ? skip : 0, problems: Object.keys(by).length };
+}
+/**
+ * もう書いた行に材料の欠けの印を付け直す（純関数・solves.jsonl の文）。番の表と同じ晩・同じ送り先で、番の表の番の行だけ matMiss を of(問題 id) に揃える。
+ *   ほかの行と読めない行は文のまま残す（並びも同じ）・2回流しても変わらない（changed 0）
+ */
+export function remarkSolveLines(text: string, run: Pick<SolveRun, "night" | "items" | "provider">, of: (id: string) => number): { text: string; changed: number; seen: number } {
+  const provider = rowProviderOf(run);
+  const idOfKey = new Map(run.items.map((x) => [x.key, x.id] as const));
+  let changed = 0, seen = 0;
+  const lines = String(text ?? "").split(/\r?\n/);
+  const out = lines.map((line) => {
+    if (!line.trim()) return line;
+    let r: unknown;
+    try { r = JSON.parse(line); } catch { return line; }
+    if (!r || typeof r !== "object" || Array.isArray(r)) return line;
+    const row = r as { night?: unknown; key?: unknown; provider?: string | null; matMiss?: unknown };
+    if (row.night !== run.night || rowProviderOf(row) !== provider || typeof row.key !== "string") return line;
+    const id = idOfKey.get(row.key);
+    if (!id) return line;
+    seen++;
+    const want = of(id);
+    if (row.matMiss === want) return line;
+    changed++;
+    return JSON.stringify({ ...row, matMiss: want });
+  });
+  return { text: out.join("\n"), changed, seen };
+}
+/**
+ * 結果 → 行（純関数）。番の表の問題ごとに最初の回（rep の小さい物）だけを読む。答案が null か誤りの問題は「解けなかった」行（brain null・err）。
+ *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）。
+ *   matMissOf（12/27 #1698）: 材料の欠けの記録がある回だけ渡す＝行に matMiss（欠けた回・0＝欠けなし）。渡さない＝記録なし＝行に欄を持たない（今までの形）
+ */
+export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
   const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
   const provider = rowProviderOf(run);
@@ -189,6 +232,7 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
       replyKind: brain && draftText ? closeKindOf(draftText) : null, text: tx, err: r.error ? String(r.error).slice(0, 120) : brain ? null : "答案が無い",
       // 道の札: brain-exam の model は OpenAI の回も deepseek-all のまま＝OpenAI の回はブレインの版を札に（朝の「道」を読み違えない）
       usd: o.usdOf(it.id), model: provider === "openai" ? `openai:${String(r.profiles?.brain ?? "?")}` : r.model ?? null, provider,
+      ...(o.matMissOf ? { matMiss: o.matMissOf(it.id) } : {}),
     });
     have.add(it.key);
   }

@@ -11,6 +11,7 @@ import {
 import { FULL_RECORD_SOLVE_VERSION, agreeOfRow, parseSolveLines, solveAgreeOf, solveBrainOf, solveGoldOf, solveGroupOf, solveKeyOf, solveSummaryOf, type SolvePick, type SolveTurnIn } from "../full-record-solve";
 import { problemsFileOf } from "../exam-problems-file";
 import { resultProviderOk, solvePartOf, solveProblemsFileOf, solveRunFileOf, solveRunNameOf } from "../full-record-solve-night";
+import { remarkSolveLines, solveMatMissOf } from "../full-record-solve-night"; // 2026-12-27 作業員W2（#1698）: 材料の欠けの印
 import { SOLVE_DIR, rowProviderOf } from "../full-record-solve";
 import { splitCmdArgs, BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "../exam-plan";
 
@@ -269,6 +270,88 @@ t("行にする（送り先）: 行に送り先の札・OpenAI の回は道の�
   assert.equal(again.rows.length, o.rows.length);
   const same = solveRowsOf(OA_RUN, oaRes, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z", existing: o.rows });
   assert.equal(same.rows.length, 0, "同じ送り先の同じ晩の行がある＝書かない（今まで通り）");
+});
+
+// ─── 材料の欠けの印（2026-12-27 作業員W2・#1698・統括役 08:1x の承認）──────────────────────────────
+t("材料の欠けの記録: matmiss.json の byProblem だけ（? と 0 以下・数でない物は捨てる）・欠け 0 の記録も記録・形の違う物は記録なし", () => {
+  const m = solveMatMissOf({ at: "2026-12-26T23:06:56.342Z", skip: 7, keyed: { match_conductor_focus: 5 }, byProblem: { [items[0].id]: 3, [items[1].id]: "5", "?": 2, [items[2].id]: 0, [items[3].id]: -1, [items[4].id]: "x" } });
+  assert.equal(m.has, true); assert.equal(m.skip, 7); assert.equal(m.problems, 2);
+  assert.deepEqual(items.map((x) => m.of(x.id)), [3, 5, 0, 0, 0, 0, 0]);
+  assert.equal(m.of("?"), 0, "問題の分からない欠けは問題に付けない");
+  const zero = solveMatMissOf({ at: "x", skip: 0, keyed: {}, byProblem: {} });
+  assert.equal(zero.has, true, "欠け 0 の回（pair の形）も記録がある＝印 0 を付ける"); assert.equal(zero.of(items[0].id), 0);
+  for (const bad of [null, undefined, [], "x", 3]) { const z = solveMatMissOf(bad); assert.equal(z.has, false, String(bad)); assert.equal(z.of(items[0].id), 0); }
+  assert.equal(solveMatMissOf({ byProblem: [1, 2] }).problems, 0); assert.equal(solveMatMissOf({ skip: "x" }).skip, 0);
+});
+t("行にする（材料の欠け）: 記録のある回は行に matMiss（欠けなし 0）・記録の無い回は欄を持たない（今までの形）・数えは欠けた答えを一致に入れない", () => {
+  const m = solveMatMissOf({ skip: 6, byProblem: { [items[1].id]: 3, [items[6].id]: 3 } });
+  const out = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", matMissOf: m.of });
+  const by = new Map(out.rows.map((r) => [r.key, r]));
+  assert.equal(by.get(items[1].key)!.matMiss, 3); assert.equal(by.get(items[6].key)!.matMiss, 3); assert.equal(by.get(items[0].key)!.matMiss, 0);
+  assert.equal(by.get(items[5].key)!.matMiss, 0, "解けなかった行にも記録の数");
+  const plain = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  assert.ok(plain.rows.every((r) => !("matMiss" in r)), "記録の無い回は欄を持たない");
+  const noRec = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", matMissOf: null });
+  assert.deepEqual(noRec.rows, plain.rows, "null は渡さないのと同じ");
+  // 読み戻しても印は残る・数えは欠けた2番（返信の当たり same と約束の same_meaning）を数えない
+  const back = parseSolveLines(out.rows.map((r) => JSON.stringify(r)).join("\n"));
+  assert.equal(back.bad, 0); assert.equal(back.rows.find((r) => r.key === items[1].key)!.matMiss, 3);
+  const s = solveSummaryOf(out.rows, { nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(s.solved, 3, "解けた5番のうち欠けた2番を数えない"); assert.equal(s.failed, 1, "解けなかった番は今まで通り（欠けた答えは解けなかったに入れない）");
+  assert.deepEqual(s.matMiss, { keys: 2, rows: 2 });
+  assert.equal(s.items.text.n, 1, "文は欠けていない no_draft の1番だけ");
+});
+t("書いた行の印の付け直し: 同じ晩・同じ送り先・番の表の番の行だけ・ほかの行と読めない行と空行は文のまま・2回目は 0", () => {
+  const m = solveMatMissOf({ skip: 3, byProblem: { [items[1].id]: 3 } });
+  const oa = solveRowsOf(OA_RUN, RESULTS.map((r) => ({ ...r, profiles: { brain: "b@1", writer: "w@1" } })), { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  const ds = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-27T00:00:00.000Z" });
+  const otherNight = solveRowsOf({ ...OA_RUN, night: "2026-12-25" }, RESULTS.map((r) => ({ ...r, profiles: { brain: "b@1", writer: "w@1" } })), { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T00:00:00.000Z" });
+  const lines = [...otherNight.rows.slice(0, 2).map((r) => JSON.stringify(r)), "{ 読めない行", ...oa.rows.map((r) => JSON.stringify(r)), ...ds.rows.slice(0, 2).map((r) => JSON.stringify(r)), ""];
+  const text = lines.join("\n");
+  const a = remarkSolveLines(text, OA_RUN, m.of);
+  assert.equal(a.seen, oa.rows.length, "OpenAI の同じ晩の番の行だけ見る（ほかの晩・DeepSeek の行は見ない）");
+  assert.equal(a.changed, oa.rows.length, "記録のある回は全部の行に印（欠けなし 0 も）");
+  const outLines = a.text.split("\n");
+  assert.equal(outLines.length, lines.length, "行の数と並びは同じ");
+  for (const i of [0, 1, 2, lines.length - 3, lines.length - 2, lines.length - 1]) assert.equal(outLines[i], lines[i], `${i} 行目は文のまま`);
+  const back = parseSolveLines(a.text);
+  assert.equal(back.bad, 1, "読めない行は読めないまま残す");
+  const oaBack = back.rows.filter((r) => r.provider === "openai" && r.night === NIGHT);
+  assert.equal(oaBack.find((r) => r.key === items[1].key)!.matMiss, 3); assert.ok(oaBack.filter((r) => r.key !== items[1].key).every((r) => r.matMiss === 0));
+  assert.ok(back.rows.filter((r) => r.night !== NIGHT || r.provider !== "openai").every((r) => !("matMiss" in r)), "ほかの行に欄を足さない");
+  // 2回目は変わらない・本文の要らない所（鍵・正解・答案）は変えない
+  const b = remarkSolveLines(a.text, OA_RUN, m.of);
+  assert.equal(b.changed, 0); assert.equal(b.text, a.text);
+  const before = parseSolveLines(text).rows.find((r) => r.key === items[1].key && r.provider === "openai" && r.night === NIGHT)!;
+  const after = oaBack.find((r) => r.key === items[1].key)!;
+  assert.deepEqual({ ...after, matMiss: undefined }, { ...before, matMiss: undefined });
+  // CRLF の文でも同じ行を見る（書く時は LF）
+  assert.equal(remarkSolveLines(text.replace(/\n/g, "\r\n"), OA_RUN, m.of).changed, oa.rows.length);
+  assert.deepEqual(remarkSolveLines("", OA_RUN, m.of), { text: "", changed: 0, seen: 0 });
+});
+t("台本の配線（構造・材料の欠け）: --collect が <label>.matmiss.json を読み、新しい行に印・書いた行の付け直しは --write の時だけ控えの後で新しい行を足す前・要約と朝の1行に欠けた数", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
+  const col = src.slice(src.indexOf("async function collect()"), src.indexOf("/** 番の表の送り先"));
+  assert.ok(col.length > 100, "collect が見つからない");
+  const why = (c: string): string | null => {
+    const read = c.indexOf("`${run.label}.matmiss.json`"), mm = c.indexOf("const mm = solveMatMissOf(mmRaw);"), rows = c.indexOf("matMissOf: mm.has ? mm.of : null"), rm = c.indexOf("remarkSolveLines(readFileSync(sf, \"utf8\"), run, mm.of)");
+    const bak = c.indexOf("copyFileSync(sf, bak);"), wr = c.indexOf("writeFileSync(`${sf}.tmp`, rm.text);"), mv = c.indexOf("renameSync(`${sf}.tmp`, sf);"), app = c.indexOf("appendFileSync(SOLVES_FILE(root, PROVIDER)");
+    if (read < 0 || mm < 0) return "matmiss.json を読んでいない";
+    if (rows < 0) return "新しい行に印を付けていない";
+    if (rm < 0) return "書いた行の印を付け直していない";
+    if (!(read < mm && mm < rows && rows < rm && rm < bak && bak < wr && wr < mv && mv < app)) return `並び（読み ${read}・記録 ${mm}・行 ${rows}・付け直し ${rm}・控え ${bak}・書き ${wr}・置き換え ${mv}・足す ${app}）`;
+    const w = c.slice(rm, bak);
+    if (!/else if \(!flag\("write"\)\)/.test(w)) return "--write でない時も書き換える";
+    return null;
+  };
+  assert.equal(why(col), null, String(why(col)));
+  // 自分を確かめる: 悪い配線を止める
+  assert.match(String(why(col.replace("copyFileSync(sf, bak);", ""))), /並び/);
+  assert.match(String(why(col.replace("matMissOf: mm.has ? mm.of : null", "matMissOf: null"))), /新しい行に印/);
+  assert.match(String(why(col.replace('else if (!flag("write"))', "else if (false)"))), /--write でない時/);
+  assert.match(String(why(col.replace("const mm = solveMatMissOf(mmRaw);", "const mm = solveMatMissOf(null);"))), /matmiss\.json を読んでいない/);
+  assert.match(src, /import \{ appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync \} from "node:fs";/);
+  assert.match(src, /材料が欠けた答えの行 \$\{num\(s\.matMiss\.rows\)\}/, "--summarize の頭の1行に欠けた行の数");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);

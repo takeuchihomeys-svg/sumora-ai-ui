@@ -16,6 +16,7 @@ import {
   SOLVE_DIR, SOLVES_FILE, SOLVE_MEASURE_PROVIDER, SOLVE_NIGHT_ENV_OPENAI, SOLVE_PROVIDERS, readSolveRows, readSolveSummary, rowProviderOf, solveNightEnvOf,
   solvePairLineOf, solvePairOf, solveProviderOf,
 } from "../full-record-solve";
+import { solveRowMatMissed } from "../full-record-solve"; // 2026-12-27 作業員W2（#1698）: 材料が欠けた答えの行
 import { wilson } from "../prod-yardstick";
 import type { BrainExamOutput } from "../brain-exam-score";
 
@@ -537,6 +538,68 @@ t("流れの点検の配線（構造）: 竹内さんとの一致の窓の見込
   const cli = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(!/readSolveRows\(root\)|readSolveSummary\(root\)|SOLVES_FILE\(root\)|SOLVE_SUMMARY_FILE\(root\)|SOLVE_DIR\(root\)/.test(cli), "入口の台本は全部の置き場を送り先つきで読む・書く");
   assert.match(cli, /providerOrNull === null\)[^\n]*process\.exitCode = 2/, "知らない送り先は止める");
+});
+
+// 2026-12-27 作業員W2（#1698・#1835・統括役 08:1x の承認「欠けた行に印を付け、一致・解けなかった・比べ・送り先のどれにも数えない。--plan では解いていない扱いにする」）
+t("材料が欠けた答えの行（matMiss）: 一致・解けなかった・前の版との比べに数えない・同じ番の前の欠けていない行があればそれ・費用は数える・朝の1行に欠けた数", () => {
+  const a = turn(FIT[0], 1, "aix:estimate_sheet"), b = turn(FIT[1], 2, "reply:answer"), c = turn(FIT[2], 3, "aix:estimate_sheet");
+  const rows = [
+    row(a, { night: "2026-12-25", ref: "r0", brain: AIX("estimate_sheet"), usd: 0.1 }), // 前の版の欠けていない当たり
+    row(a, { night: "2026-12-26", ref: "r1", brain: REPLY, usd: 0.1, extra: { matMiss: 3 } }), // 今の版は欠けた外れ＝数えない
+    row(b, { night: "2026-12-26", ref: "r1", brain: REPLY, usd: 0.1, extra: { matMiss: 5 } }), // 欠けた答えだけの番
+    row(c, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet"), usd: 0.1, extra: { matMiss: 0 } }), // 記録があって欠けなし
+  ];
+  assert.equal(solveRowMatMissed(rows[1]), true); assert.equal(solveRowMatMissed(rows[3]), false); assert.equal(solveRowMatMissed(rows[0]), false, "欄の無い今までの行は欠けていない扱い");
+  for (const x of [{ matMiss: "x" }, { matMiss: -2 }, { matMiss: null }, null, undefined]) assert.equal(solveRowMatMissed(x), false, JSON.stringify(x));
+  const latest = latestSolvedOf(rows);
+  assert.equal(latest.get(solveKeyOf(a))?.ref, "r0", "欠けた今の答えでなく前の欠けていない答え");
+  assert.equal(latest.has(solveKeyOf(b)), false); assert.equal(latest.get(solveKeyOf(c))?.ref, "r1");
+  const s = solveSummaryOf(rows, { nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(s.solved, 2); assert.equal(s.failed, 0, "欠けた答えは解けなかったに入れない"); assert.deepEqual(s.matMiss, { keys: 1, rows: 2 });
+  assert.equal(s.items.route.n, 2); assert.equal(s.items.route.k, 2);
+  assert.equal(s.paired.fit.both, 0, "前の版との比べは欠けた答えと比べない");
+  assert.equal(s.usd.total, 0.4, "費用は欠けた行も数える（払った額）");
+  const NOWMS = Date.parse("2026-12-27T00:00:00Z");
+  assert.match(solveMorningLine(s, NOWMS)!, /解いた番 2\/—（最後 2026-12-26 の晩・版 2・道 不明・材料が欠けて数えない 1（#1698・次の晩に選び直す））$/);
+  // 全部が欠けた答え＝数えられる番 0（0% と書かない・欠けた数は出す）
+  const all = solveSummaryOf([rows[2]], { nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(all.solved, 0); assert.equal(all.failed, 0); assert.deepEqual(all.matMiss, { keys: 1, rows: 1 });
+  assert.match(solveMorningLine(all, NOWMS)!, /: 数えられる番 0（最後 2026-12-26 の晩・材料が欠けて数えない 1（#1698・次の晩に選び直す））$/);
+  // 12/27 より前の要約（欄が無い）と、解いた番も欠けた番も無い要約は今まで通り
+  assert.doesNotMatch(solveMorningLine({ ...s, matMiss: undefined }, NOWMS)!, /材料が欠けて/);
+  assert.equal(solveMorningLine(solveSummaryOf([], { nowIso: "2026-12-27T00:00:00.000Z" }), NOWMS), null);
+  // 欠けた答えで解けなかった行（brain null）は解けなかった（欠けの数に入れない）
+  const failedMiss = solveSummaryOf([row(b, { night: "2026-12-26", ref: "r1", brain: null, extra: { matMiss: 2 } })], { nowIso: "2026-12-27T00:00:00.000Z" });
+  assert.equal(failedMiss.failed, 1); assert.deepEqual(failedMiss.matMiss, { keys: 0, rows: 0 });
+});
+t("材料が欠けた答えの行（--plan）: 解いていない番として次の晩に選び直す・前の版の欠けていない行はほかの版で解いた番のまま・今夜の行は選ばない（2回払わない）", () => {
+  const a = turn(FIT[0], 1, "aix:estimate_sheet"), b = turn(FIT[1], 2, "reply:answer"), c = turn(FIT[2], 3, "aix:estimate_sheet");
+  const rows = [
+    row(a, { night: "2026-12-25", ref: "r0", brain: AIX("estimate_sheet") }),
+    row(a, { night: "2026-12-26", ref: "r1", brain: REPLY, extra: { matMiss: 3 } }),
+    row(b, { night: "2026-12-26", ref: "r1", brain: REPLY, extra: { matMiss: 5 } }),
+    row(c, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet"), extra: { matMiss: 0 } }),
+  ];
+  const next = solvePlanOf([a, b, c], rows, { cap: 10, ref: "r1", night: "2026-12-27" });
+  const whyOf = new Map(next.picks.map((p) => [p.key, p.why] as const));
+  assert.equal(whyOf.get(solveKeyOf(b)), "new", "欠けた答えだけの番＝まだ解いていない番");
+  assert.equal(whyOf.get(solveKeyOf(a)), "other_ref", "前の版の欠けていない答えがある番＝ほかの版で解いた番（今の版の欠けた答えは数えない）");
+  assert.equal(whyOf.get(solveKeyOf(c)), "again");
+  assert.equal(next.picks.length, 3);
+  // 上限 1 なら欠けた答えだけの番が先
+  assert.deepEqual(solvePlanOf([a, b, c], rows, { cap: 1, ref: "r1", night: "2026-12-27" }).picks.map((p) => p.key), [solveKeyOf(b)]);
+  // 欠けた答えの晩（今夜）には選ばない
+  const tonight = solvePlanOf([a, b, c], rows, { cap: 10, ref: "r1", night: "2026-12-26" });
+  assert.equal(tonight.picks.length, 0); assert.equal(tonight.doneTonight, 3);
+});
+t("材料が欠けた答えの行（送り先の比べ）: どちらかが欠けた答えだけの番は比べない", () => {
+  const a = turn(FIT[0], 1, "aix:estimate_sheet"), b = turn(FIT[1], 2, "reply:answer");
+  const ds = [row(a, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet"), extra: { provider: "deepseek" } }), row(b, { night: "2026-12-26", ref: "r1", brain: REPLY, extra: { provider: "deepseek" } })];
+  const oa = [row(a, { night: "2026-12-26", ref: "r1", brain: AIX("estimate_sheet"), extra: { provider: "openai", matMiss: 0 } }), row(b, { night: "2026-12-26", ref: "r1", brain: REPLY, extra: { provider: "openai", matMiss: 3 } })];
+  const p = solvePairOf(ds, oa);
+  assert.equal(p.n, 1); assert.deepEqual(p.keys, [solveKeyOf(a)]);
+  const dsMiss = solvePairOf(ds.map((r) => ({ ...r, matMiss: 2 })), oa);
+  assert.equal(dsMiss.n, 0, "DeepSeek の側が欠けても比べない");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);

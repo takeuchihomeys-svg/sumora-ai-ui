@@ -10,7 +10,7 @@
 //     比べの回（同じ番を別の送り先で）は full-record-solve-build.ts --provider=openai --copy-from=deepseek --part=pair → --collect --provider=openai --part=pair
 //   解く（夜・今のブレインに）: 3つの手（#1835 ①・12/26 夕）＝ scripts/full-record-solve-build.ts --write（問題を作る）→ 係の順番待ち（exam-conductor --add --night --runner=cmd・
 //     brain-exam --problems・DeepSeek だけ・統括役の OK の晩から＝統括役の決め 12/26 ②）→ 行にする: npx tsx scripts/full-record-solve.ts --collect [--night=] [--results-dir=] [--write]
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -103,7 +103,8 @@ function summarize(): void {
   const turns = nbT.turns;
   const candKeys = turns.length ? new Set(turns.filter(solveEligible).map(solveKeyOf)) : null;
   const s = solveSummaryOf(rows, { nowIso: new Date(now).toISOString(), candKeys, bad, provider: PROVIDER });
-  console.log(`全部の記録の物差し ③ 数え（#1682・LLM 0・DB 0）: ${providerHead()}・行 ${num(s.rows)}（読めない ${bad}${s.otherProvider ? `・札の違う送り先で外した ${s.otherProvider}＝置き場の取り違え` : ""}）・晩 ${s.nights.count}（${s.nights.first ?? "—"}〜${s.nights.last ?? "—"}）`);
+  console.log(`全部の記録の物差し ③ 数え（#1682・LLM 0・DB 0）: ${providerHead()}・行 ${num(s.rows)}（読めない ${bad}${s.otherProvider ? `・札の違う送り先で外した ${s.otherProvider}＝置き場の取り違え` : ""}）・晩 ${s.nights.count}（${s.nights.first ?? "—"}〜${s.nights.last ?? "—"}）`
+    + (s.matMiss?.rows ? `・材料が欠けた答えの行 ${num(s.matMiss.rows)}（ほかに欠けていない行の無い ${num(s.matMiss.keys)}番は数えない・#1698）` : ""));
   console.log(routeAgreeMorningLine(readFullRecordSummary(root), now));
   console.log(nbT.line);
   console.log(solveMorningLine(s, now) ?? `- 全部の記録の一致（今のブレイン・#1682）: まだ解いていない（作り直せる ${candKeys ? num(candKeys.size) : "—"}番・② の夜の回から）`);
@@ -125,9 +126,11 @@ function summarize(): void {
  *   番の表 run-<晩>.json・問題の置き場（竹内さんの文＝伏せた物）・brain-exam の結果 <label>.jsonl と費用 <label>.cost.json → solves.jsonl の行（札と数だけ・本文は行に入れない）。
  *   晩は --night（無ければ一番新しい番の表）。同じ番・同じ晩の行がある時は書かない（2回流しても増えない）・結果の無い問題は書かない（次の晩に選び直す）
  *   文の判定は見張りと同じ読み（matchDraft）＝見張りと同じ段の表（rollout_overrides）を1回読む事がある（ほかの DB は読まない）
+ *   2026-12-27 作業員W2（#1698・統括役 12/27 08:1x の承認「欠けた行に印を付け、一致・解けなかった・比べ・送り先のどれにも数えない。--plan では解いていない扱い。書き済みの34行は、控えを取ってから印だけ付け直す」）:
+ *   brain-exam の <label>.matmiss.json（鍵が要る読みの欠け）で行に matMiss（欠けた回）。--write の時は、もう書いた同じ回の行の印も揃える（控え solves.jsonl.bak-<時刻>・ほかの行は文のまま）
  */
 async function collect(): Promise<void> {
-  const { parseSolveRun, solveRowsOf, solveRunFileOf, solveRunNameOf, solvePartOf } = await import("./lib/full-record-solve-night");
+  const { parseSolveRun, remarkSolveLines, solveMatMissOf, solveRowsOf, solveRunFileOf, solveRunNameOf, solvePartOf } = await import("./lib/full-record-solve-night");
   const pt = solvePartOf(arg("part"));
   if (pt.why) { console.error(pt.why); process.exitCode = 2; return; }
   const dir = SOLVE_DIR(root, PROVIDER);
@@ -148,13 +151,34 @@ async function collect(): Promise<void> {
   for (const line of readFileSync(resFile, "utf8").split(/\r?\n/)) { if (!line.trim()) continue; try { const r = JSON.parse(line) as SolveResultIn; if (typeof r?.id === "string") results.push(r); else badRes++; } catch { badRes++; } }
   let byTag: Record<string, { realUsd?: number }> = {};
   try { byTag = (JSON.parse(readFileSync(join(resDir, `${run.label}.cost.json`), "utf8")) as { byTag?: Record<string, { realUsd?: number }> }).byTag ?? {}; } catch { /* 費用の無い回は usd を空に */ }
+  // 材料の欠けの記録（#1698）: 無い・読めない＝記録なし（印を付けない＝今までの形）
+  let mmRaw: unknown = null;
+  try { const mf = join(resDir, `${run.label}.matmiss.json`); if (existsSync(mf)) mmRaw = JSON.parse(readFileSync(mf, "utf8")); } catch { mmRaw = null; }
+  const mm = solveMatMissOf(mmRaw);
   const { rows: existing } = readSolveRows(root, PROVIDER);
-  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString() });
+  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null });
   const models = [...new Set(out.rows.map((r) => r.model ?? "不明"))].join("・") || "—";
   const usd = Math.round(out.rows.reduce((a, r) => a + (Number(r.usd) || 0), 0) * 10_000) / 10_000;
   console.log(`全部の記録の物差し 夜の回 ③ 行にする（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・印 ${run.label}・版 ${run.ref}・${providerHead()}${run.part ? `・回の分け ${run.part}` : ""}`);
   console.log(`  番の表 ${run.items.length}・結果の行 ${results.length}（読めない ${badRes}）→ 書く行 ${out.rows.length}（解けなかった ${out.rows.filter((r) => !r.brain).length}）｜書かない ${Object.entries(out.skip).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  文（竹内さんが返信した番 ${run.items.filter((x) => x.draft).length}）: ${Object.entries(out.text).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "—"}｜解いた道 ${models}（試験の送り先で解いた数は本番の Claude の一致ではない）｜費用 $${usd}`);
+  console.log(mm.has
+    ? `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 ${mm.problems}/${run.items.length}（${mm.skip}回）＝行に印（matMiss）・一致・解けなかった・比べに数えない（--plan は次の晩に選び直す）`
+    : `  材料の欠けの記録なし（${run.label}.matmiss.json が無い・読めない）＝印を付けない`);
+  // もう書いた同じ回の行の印を揃える（#1698・統括役 08:1x「書き済みの34行は、控えを取ってから印だけ付け直す」）。新しい行は上で印が付いている
+  const sf = SOLVES_FILE(root, PROVIDER);
+  if (mm.has && existsSync(sf)) {
+    const rm = remarkSolveLines(readFileSync(sf, "utf8"), run, mm.of);
+    if (!rm.changed) { if (rm.seen) console.log(`  書いた行の印はもう揃っている（${rm.seen}行）`); }
+    else if (!flag("write")) console.log(`  書いた行の印の付け直し: ${rm.changed}/${rm.seen}行（見るだけ・書く時は --write）`);
+    else {
+      const bak = `${sf}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      copyFileSync(sf, bak);
+      writeFileSync(`${sf}.tmp`, rm.text);
+      renameSync(`${sf}.tmp`, sf);
+      console.log(`  書いた行の印を付け直した: ${rm.changed}/${rm.seen}行（控え ${bak}）`);
+    }
+  }
   if (flag("write") && out.rows.length) {
     mkdirSync(SOLVE_DIR(root, PROVIDER), { recursive: true });
     appendFileSync(SOLVES_FILE(root, PROVIDER), out.rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
