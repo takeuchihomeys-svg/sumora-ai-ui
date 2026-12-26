@@ -225,6 +225,33 @@ export function sameLineStagedClashesOf(reads: readonly EnvRead[]): Array<{ name
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * 実行の時に読まれる import の行き先（import type・{ type A } だけの物は除く・副作用の import "x" と export … from "x" は含む）。
+ * 同じ行の口と控えが逆の物で、控えの枝が今も通り得るか（口を置く switch-stage が同じファイルから読まれるか）を見る
+ */
+export function valueImportSpecsOf(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/^\s*(import|export)\s+(type\s+)?([^"';]*?)\s*from\s*["']([^"']+)["']/gm)) {
+    if (m[2]) continue;
+    const body = m[3].trim();
+    const brace = body.match(/^\{([^}]*)\}$/);
+    if (brace) { const parts = brace[1].split(",").map((x) => x.trim()).filter(Boolean); if (parts.length && parts.every((x) => /^type\s/.test(x))) continue; }
+    out.push(m[4]);
+  }
+  for (const m of src.matchAll(/^\s*import\s*["']([^"']+)["']/gm)) out.push(m[1]);
+  return out;
+}
+/** start から実行の時の import をたどって targets のどれかに届くか（読む口と解決は外から渡す＝純関数） */
+export function reachesAny(start: string, targets: ReadonlySet<string>, specsOf: (file: string) => string[] | null, resolve: (from: string, spec: string) => string | null): boolean {
+  const seen = new Set<string>([start]); const q = [start];
+  while (q.length) {
+    const f = q.shift()!;
+    if (targets.has(f)) return true;
+    for (const sp of specsOf(f) ?? []) { const r = resolve(f, sp); if (r && !seen.has(r)) { seen.add(r); q.push(r); } }
+  }
+  return false;
+}
+
 /** 本番の値で食い違うか（無い・on/off 以外の値なら、既定 on の読みと既定 off の読みが逆に動く） */
 export function liveClash(v: string | undefined): boolean {
   const x = (v ?? "").trim().toLowerCase();

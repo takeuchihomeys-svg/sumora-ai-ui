@@ -9,7 +9,7 @@
 // 値は出さない（本番の値は 無い／on／off／ほか の型だけ）。
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, type EnvRead, type Polarity } from "./lib/env-default-reads";
+import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, type EnvRead, type Polarity } from "./lib/env-default-reads";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
@@ -62,9 +62,19 @@ function walk(dir: string, out: string[] = []): string[] {
   const splits = stagedRawSplitsOf(reads).map((x) => { const stage = stages?.get(x.name) ?? null; return { ...x, stage, live: stages ? stageRawClash(stage, x.rawPolarity, prod ? prod[x.name] : undefined) : null }; });
   console.log(`[audit-env-default-reads] 段の表（stagedOn）と env だけで別々に読む名前 ${splits.length}${stages ? `・うち段の表と食い違う ${splits.filter((x) => x.live).length}` : "（--overrides で段の表と比べる）"}`);
   for (const x of splits) console.log(`- ${x.name}  stagedOn: ${x.stagedFiles.join(", ")}｜env だけ: ${x.rawFiles.join(", ")}（既定 ${x.rawPolarity.map((p) => (p === "on_default" ? "on" : "off")).join("/")}）${stages ? `｜段の表 ${x.stage ?? "なし"}` : ""}${x.live ? "｜食い違う" : ""}`);
-  const sameLine = sameLineStagedClashesOf(reads);
-  console.log(`[audit-env-default-reads] 同じ行で段の表の口と控えが逆の既定 ${sameLine.length}（口が無い所＝台本・画面だけ逆に動く）`);
-  for (const x of sameLine) console.log(`- ${x.name}  ${x.file}:${x.line}`);
+  // 控えの枝は口（switch-stage.ts／画面は client-stages.ts が globalThis に置く）が読まれていない時だけ通る。同じファイルから口に届くなら今は通らない（潜在）
+  const norm = (p: string) => p.replace(/\\/g, "/");
+  const resolveSpec = (from: string, spec: string): string | null => {
+    const base = spec.startsWith("@/") ? spec.slice(2) : spec.startsWith(".") ? join(from, "..", spec) : null;
+    if (!base) return null;
+    for (const c of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")]) { const n = norm(relative(process.cwd(), c)); try { if (statSync(n).isFile()) return n; } catch { /* 無い */ } }
+    return null;
+  };
+  const specsOf = (f: string): string[] | null => { try { return valueImportSpecsOf(srcs.get(f) ?? readFileSync(f, "utf8")); } catch { return null; } };
+  const hookFiles = new Set(["app/lib/switch-stage.ts", "app/lib/client-stages.ts"]);
+  const sameLine = sameLineStagedClashesOf(reads).map((x) => ({ ...x, fallbackLive: !reachesAny(x.file, hookFiles, specsOf, resolveSpec) }));
+  console.log(`[audit-env-default-reads] 同じ行で段の表の口と控えが逆の既定 ${sameLine.length}・うち控えの枝が今も通り得る ${sameLine.filter((x) => x.fallbackLive).length}（控えは口＝switch-stage が読まれていない時だけ通る）`);
+  for (const x of sameLine) console.log(`- ${x.name}  ${x.file}:${x.line}｜${x.fallbackLive ? "控えが通り得る" : "同じファイルから口に届く＝今は通らない（import の形が変わると逆に動く）"}`);
   const jp = arg("json");
   if (jp) { writeFileSync(jp, JSON.stringify({ at: new Date().toISOString(), root: ROOT, files: files.length, reads: reads.length, mismatches: rows, sameFile, splits, sameLine }, null, 1)); console.log(`[audit-env-default-reads] JSON: ${jp}`); }
 })().catch((e) => { console.error("[audit-env-default-reads] 止まった:", e instanceof Error ? e.message : String(e)); process.exit(1); });

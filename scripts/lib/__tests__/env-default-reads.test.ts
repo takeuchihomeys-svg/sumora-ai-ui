@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/env-default-reads.test.ts — 同じ env を逆の既定で読む所の数え（#598・作り物の文だけ）
 //   実行: npx tsx scripts/lib/__tests__/env-default-reads.test.ts
-import { envReadsOf, mismatchesOf, polarityOfCompare, polarityOfFallback, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf } from "../env-default-reads";
+import { envReadsOf, mismatchesOf, polarityOfCompare, polarityOfFallback, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny } from "../env-default-reads";
 let ok = 0, ng = 0;
 const t = (name: string, c: boolean) => { if (c) { ok++; console.log(`  ok  ${name}`); } else { ng++; console.log(`  NG  ${name}`); } };
 
@@ -97,6 +97,23 @@ const hk = `export function tiersOn(env: Env = process.env): boolean {
 const rh = envReadsOf(hk, "hook.ts");
 t("g(\"X\", env, { kind }) は段の表の読み・同じファイルの env の控えは段の表と env だけの分かれに数えない", rh.some((r) => r.name === "SAMPLE_G" && r.form === "staged" && r.polarity === "off_default") && stagedRawSplitsOf([...rh, ...envReadsOf(`const s = stagedOn("SAMPLE_G", env);`, "srv.ts")]).length === 0);
 t("同じ行で段の表の口（既定 off）と控え（!== off＝既定 on）が逆の物（12/27 の実物の形 TARGET_SUMOWARI）", (() => { const src = `import { flagOn } from "./fl";\nfunction x(): boolean { return g ? g("SAMPLE_L", process.env, { kind: "off" }) : flagOn(process.env.SAMPLE_L); }`; const rs = envReadsOf(src, "l.ts", new Map([["flagOn", "on_default" as const]])); const c = sameLineStagedClashesOf(rs); return c.length === 1 && c[0].name === "SAMPLE_L"; })());
+// 控えの枝が今も通り得るか: 実行の時の import をたどって口（switch-stage）に届くか（作り物のファイルの表）
+{
+  const fsrc: Record<string, string> = {
+    "a.ts": `import { run } from "./b";\nimport type { T } from "./t";\nimport { type U } from "./u";\nexport { x } from "./x";`,
+    "b.ts": `import { stagedOn } from "./switch-stage";`,
+    "c.ts": `import type { T } from "./switch-stage";\nimport { type U } from "./switch-stage";`,
+    "d.ts": `import "./switch-stage";`,
+    "switch-stage.ts": "", "t.ts": "", "u.ts": "", "x.ts": "",
+  };
+  const specsOf = (f: string) => (f in fsrc ? valueImportSpecsOf(fsrc[f]) : null);
+  const res = (_from: string, sp: string) => { const n = sp.replace(/^\.\//, "") + ".ts"; return n in fsrc ? n : null; };
+  const hook = new Set(["switch-stage.ts"]);
+  t("import type・{ type A } だけの物は実行の時に読まれない（拾わない）・export … from と副作用の import は拾う", JSON.stringify(valueImportSpecsOf(fsrc["a.ts"])) === JSON.stringify(["./b", "./x"]) && JSON.stringify(valueImportSpecsOf(fsrc["d.ts"])) === JSON.stringify(["./switch-stage"]));
+  t("値の import をたどって口に届く物は控えが今は通らない（a→b→switch-stage）", reachesAny("a.ts", hook, specsOf, res) === true);
+  t("型だけの import では口に届かない（c は控えが通り得る）", reachesAny("c.ts", hook, specsOf, res) === false);
+  t("副作用の import でも口に届く（d）", reachesAny("d.ts", hook, specsOf, res) === true);
+}
 // 悪い入力を止める: 名前が小文字・数字だけの物は拾わない
 t("小文字の名前（e.message 等）は拾わない", envReadsOf(`if (e.message === "off") x();`, "e.ts").length === 0);
 
