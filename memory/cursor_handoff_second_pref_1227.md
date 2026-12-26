@@ -44,8 +44,8 @@
 
 | スイッチ | on にすると |
 |---|---|
-| `SECOND_PREF_CUSTOMER_ONLY` | 第二の段はお客様が言った時だけ（`second_rule: "customer_only"`）。推測の第二の段（+1万・前後1駅・こだわりの地図）を作らない |
-| `SECOND_PREF_CHILD` | お客様が第二希望を言ったら、第二希望の行を作る（下の 2.2）。一覧・`?id=`・search-params に第一／第二の印を付ける |
+| `SECOND_PREF_CUSTOMER_ONLY` | 第二の段はお客様が言った時だけ（`second_rule: "customer_only"`）。推測の第二の段（+1万・前後1駅・駅と沿線を書いただけの沿線の駅・こだわりの地図）を作らない |
+| `SECOND_PREF_CHILD` | お客様が「第二希望」とはっきり書いたら、第二希望の行を作る（下の 2.2）。一覧・`?id=`・search-params に第一／第二の印を付ける |
 
 ### 2.2 第二希望の行の作り方（サーバーの1か所）
 

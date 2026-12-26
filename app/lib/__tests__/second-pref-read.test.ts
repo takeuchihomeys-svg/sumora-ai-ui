@@ -12,7 +12,7 @@ const texts = (s: string) => rankTextsOf(readRankLabels(s));
   t("後ろの形: 第1＝2DK・第2＝1LDK", JSON.stringify(rankTextsOf(r)) === JSON.stringify({ first: "2DK", second: "1LDK", third: null }), rankTextsOf(r));
   t("後ろの形: 前の文は残りの字に（第一の読みに使う）", !!r && r.rest.includes("クローゼットは広めが希望") && !r.rest.includes("1LDK"), r?.rest);
   t("後ろの形: 頭のつなぎ「どこも無ければ」を値に入れない", r?.segs[1]?.text === "1LDK", r?.segs);
-  t("後ろの形: shape は after", r?.segs.every((x) => x.shape === "after"), r?.segs);
+  t("後ろの形: shape は after", !!r && r.segs.every((x) => x.shape === "after"), r?.segs);
 }
 t("後ろの形（読点）: 1DKが第1希望、1Kが第2希望です", JSON.stringify(texts("1DKが第1希望、1Kが第2希望です")) === JSON.stringify({ first: "1DK", second: "1K", third: null }), texts("1DKが第1希望、1Kが第2希望です"));
 t("後ろの形（は）: 江坂は第一希望で、桃山台は第二希望です", texts("江坂は第一希望で、桃山台は第二希望です").second === "桃山台", texts("江坂は第一希望で、桃山台は第二希望です"));
