@@ -117,3 +117,20 @@ export function pickOf(j: Record<string, unknown> | null | undefined, keys: Read
   if (p === PICK_REPLY) return PICK_REPLY;
   return keys.includes(p) ? p : null;
 }
+
+/**
+ * 夜の答えのファイル（now-button-llm.json・番の鍵と答えの鍵だけ・本文なし）。--llm の回が書き、--apply の回が読んで同じ答えで書く
+ *   （答えを見てから表に書ける・DeepSeek を2度呼ばない）。2026-12-26 W2
+ */
+export type LlmPicksFile = { at: string; version: string; checkN: number; checkAgree: number; applied: boolean; picks: Record<string, string> };
+/** 夜の答えのファイルを読む。版が違う・maxAgeH 時間より古い・形が崩れた時は null（使わない） */
+export function parseLlmPicksFile(text: string | null | undefined, version: string, nowMs: number, maxAgeH = 24): LlmPicksFile | null {
+  try {
+    const o = JSON.parse(String(text ?? "")) as Partial<LlmPicksFile>;
+    const atMs = Date.parse(String(o?.at ?? ""));
+    if (!Number.isFinite(atMs) || nowMs - atMs > maxAgeH * 3_600_000 || nowMs < atMs - 60_000) return null;
+    if (o.version !== version || typeof o.applied !== "boolean" || typeof o.checkN !== "number" || typeof o.checkAgree !== "number") return null;
+    if (!o.picks || typeof o.picks !== "object" || Array.isArray(o.picks) || !Object.values(o.picks).every((v) => typeof v === "string")) return null;
+    return { at: String(o.at), version: o.version, checkN: o.checkN, checkAgree: o.checkAgree, applied: o.applied, picks: o.picks as Record<string, string> };
+  } catch { return null; }
+}

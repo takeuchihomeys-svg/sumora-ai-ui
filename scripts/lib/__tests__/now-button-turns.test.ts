@@ -1,7 +1,9 @@
 // 2026-12-26 作業員W2（台帳 #1826）: 今のボタンの印の夜の台本の部品（scripts/lib/now-button-turns.ts）。会話・文は作った物だけ
 // 実行: npx tsx scripts/lib/__tests__/now-button-turns.test.ts
 import assert from "node:assert/strict";
-import { recordByMessageId, nowButtonTurnsOf, turnKeyOf, pickPromptOf, pickOf, isMediaOnlyQuote, pressedTextsOf, stableJsonOf, PICK_SYSTEM, type NbMsg, type NbAix, type NbRec } from "../now-button-turns";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { recordByMessageId, nowButtonTurnsOf, turnKeyOf, pickPromptOf, pickOf, isMediaOnlyQuote, pressedTextsOf, stableJsonOf, parseLlmPicksFile, PICK_SYSTEM, type NbMsg, type NbAix, type NbRec } from "../now-button-turns";
 import { fullTurnsOf, type FMsg, type FAix } from "../full-record-turns";
 import { readTurn, PICK_REPLY } from "../../../app/lib/now-button";
 
@@ -72,5 +74,21 @@ t("答え: 候補に無い・形が違う・空は null", pickOf({ pick: "estima
 t("鍵の順に依らない JSON: 鍵の順だけ違う物は同じ・入れ子と配列の中も", stableJsonOf({ v: "now-button@1", label: "イ", turn: { key: "a", at: "x" }, alts: [1, { y: 1, x: 2 }] }) === stableJsonOf({ alts: [1, { x: 2, y: 1 }], turn: { at: "x", key: "a" }, label: "イ", v: "now-button@1" }));
 t("鍵の順に依らない JSON: 値が違えば違う・配列の順は区別する・undefined の鍵は落とす・null と undefined は同じ",
   stableJsonOf({ label: "イ" }) !== stableJsonOf({ label: "ウ" }) && stableJsonOf([1, 2]) !== stableJsonOf([2, 1]) && stableJsonOf({ a: 1, b: undefined }) === stableJsonOf({ a: 1 }) && stableJsonOf(null) === stableJsonOf(undefined));
+
+// 夜の答えのファイル（--llm の回が書き、--apply の回が読む）
+const NOWMS = Date.parse("2026-12-26T14:30:00.000Z");
+const PF = (o: Record<string, unknown>) => JSON.stringify({ at: "2026-12-26T13:30:00.000Z", version: "now-button@1", checkN: 40, checkAgree: 37, applied: true, picks: { "c0ffee01@1": "zenryoku_support", "c0ffee01@2": "reply" }, ...o });
+t("答えのファイル: 同じ版・24時間以内・形が合えば読む", (() => { const f = parseLlmPicksFile(PF({}), "now-button@1", NOWMS); return !!f && f.applied && f.checkN === 40 && f.picks["c0ffee01@2"] === "reply"; })());
+t("答えのファイル: 版が違う・古い・未来・形が崩れた・答えが文字でない時は使わない",
+  parseLlmPicksFile(PF({ version: "now-button@0" }), "now-button@1", NOWMS) === null
+  && parseLlmPicksFile(PF({ at: "2026-12-25T13:00:00.000Z" }), "now-button@1", NOWMS) === null
+  && parseLlmPicksFile(PF({ at: "2026-12-26T16:00:00.000Z" }), "now-button@1", NOWMS) === null
+  && parseLlmPicksFile("{崩れた", "now-button@1", NOWMS) === null && parseLlmPicksFile(null, "now-button@1", NOWMS) === null
+  && parseLlmPicksFile(PF({ picks: { a: 3 } }), "now-button@1", NOWMS) === null && parseLlmPicksFile(PF({ picks: ["x"] }), "now-button@1", NOWMS) === null
+  && parseLlmPicksFile(PF({ applied: "yes" }), "now-button@1", NOWMS) === null);
+t("答えのファイルの読みは台本の側でも --llm の無い回だけ（--llm の回は書く・--no-llm-file で使わない）", (() => {
+  const src = readFileSync(join(__dirname, "..", "..", "now-button-label.ts"), "utf8");
+  return /if \(LLM && !sample\) \{\s*mkdirSync\(outDir/.test(src) && /else if \(!sample && !flag\("no-llm-file"\) && existsSync\(llmFile\)\)/.test(src) && /parseLlmPicksFile\(readFileSync\(llmFile, "utf8"\), NOW_BUTTON_VERSION, Date\.now\(\)\)/.test(src);
+})());
 
 console.log(`\n${n} passed, 0 failed`);

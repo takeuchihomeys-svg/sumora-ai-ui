@@ -10,7 +10,9 @@
 //   夜（JST 22時〜翌9時）: npx tsx --env-file=.env.local scripts/now-button-label.ts            … 印と数え（DB は読むだけ・LLM 0）
 //                          LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/now-button-label.ts --llm [--llm-max=200] [--llm-check=60] [--cap-usd=0.5]
 //                                                                                                … 迷う番だけ伏せた文で DeepSeek（memory/test_protocol_brain.md・入口 setupLlmTest）
+//                                                                                                  答えは <out>/now-button-llm.json（番の鍵と答えの鍵だけ）に書く
 //                          … --apply                                                              … takeuchi_records.axis_values.now_button に足す（押した番での当たりが門を通った時だけ・他の鍵は消さない）
+//                                                                                                  --llm の無い回は 24時間以内の now-button-llm.json の答えを使う（答えを見てから書ける・--no-llm-file で使わない）
 //   昼（JST 9〜22時）: --convs=<頭8字,…>（5つまで）の見本だけ（ファイルにも表にも書かない・--llm と --apply は断る）
 import { createClient } from "@supabase/supabase-js";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,7 +24,7 @@ import {
   readTurn, readTypedText, pressCheckOf, pressCheckLine, pressCheckPasses, nowButtonSummaryOf, nowButtonMorningLine, nowButtonActOf, resolveTornByPick,
   NOW_BUTTON_VERSION, PICK_REPLY, type TurnRead, type PressCheckRow,
 } from "../app/lib/now-button";
-import { recordByMessageId, nowButtonTurnsOf, turnKeyOf, pickPromptOf, pickOf, pressedTextsOf, stableJsonOf, PICK_SYSTEM, type NbMsg, type NbAix, type NbRec, type NbTurn, type PickCandidate } from "./lib/now-button-turns";
+import { recordByMessageId, nowButtonTurnsOf, turnKeyOf, pickPromptOf, pickOf, pressedTextsOf, stableJsonOf, parseLlmPicksFile, PICK_SYSTEM, type NbMsg, type NbAix, type NbRec, type NbTurn, type PickCandidate, type LlmPicksFile } from "./lib/now-button-turns";
 import type { LlmTestHarness } from "./lib/llm-test-harness";
 
 const argv = process.argv.slice(2);
@@ -183,6 +185,24 @@ async function main() {
       if (h) await h.finish();
     }
   }
+  // 夜の答えのファイル（番の鍵と答えの鍵だけ）: --llm の回が書き、--llm の無い回（--apply）が読む＝答えを見てから表に書ける・DeepSeek を2度呼ばない
+  const llmFile = join(outDir, "now-button-llm.json");
+  let llmFromFile = false;
+  if (LLM && !sample) {
+    mkdirSync(outDir, { recursive: true });
+    const body: LlmPicksFile = { at: new Date().toISOString(), version: NOW_BUTTON_VERSION, checkN: llm.checkN, checkAgree: llm.checkAgree, applied: llmApplied, picks: Object.fromEntries(llmPick) };
+    writeFileSync(llmFile, JSON.stringify(body, null, 1));
+    console.log(`夜の答えを書いた: ${llmFile}（${llmPick.size}番）`);
+  } else if (!sample && !flag("no-llm-file") && existsSync(llmFile)) {
+    const f = parseLlmPicksFile(readFileSync(llmFile, "utf8"), NOW_BUTTON_VERSION, Date.now());
+    if (f) {
+      for (const [k, v] of Object.entries(f.picks)) llmPick.set(k, v);
+      llmApplied = f.applied; llmFromFile = true;
+      llm.checkN = f.checkN; llm.checkAgree = f.checkAgree;
+      for (const v of llmPick.values()) { if (v === PICK_REPLY) llm.reply++; else llm.picked++; }
+      console.log(`夜の答えのファイルを使う（${f.at}・${llmPick.size}番・押した番の迷うでの当たり ${pc(f.checkAgree, f.checkN)}・印に入れる ${f.applied ? "はい" : "いいえ"}）: ${llmFile}（使わない時は --no-llm-file）`);
+    } else console.log(`夜の答えのファイルは使わない（版が違う・24時間より古い・形が崩れた）: ${llmFile}`);
+  }
 
   // ⑥ 番の印（夜の答えを入れた後）と出力
   const finalOf = (k: string, read: TurnRead, at: string): TurnRead => (llmApplied && llmPick.has(k) ? { ...read, ...resolveTornByPick(read, llmPick.get(k), at) } : read);
@@ -251,7 +271,7 @@ async function main() {
   const w = (name: string, body: string) => { const p = join(outDir, name); writeFileSync(p, body); copyFileSync(p, join(outDir, name.replace(/(\.[a-z]+)$/, `-${day}$1`))); return p; };
   w("now-button.jsonl", outTurns.map((x) => JSON.stringify(x)).join("\n") + "\n");
   w("now-button-msgs.jsonl", msgRows.map((x) => JSON.stringify({ id: x.id, ref: x.ref, kind: x.kind, ...x.nb })).join("\n") + "\n");
-  const sumPath = w("now-button-summary.json", JSON.stringify({ at: new Date().toISOString(), version: NOW_BUTTON_VERSION, turnsFile: turnsPath, status, summary, inScope, check, checkIn, pressedNoText, llm: { ...llm, applied: llmApplied }, morning }, null, 2));
+  const sumPath = w("now-button-summary.json", JSON.stringify({ at: new Date().toISOString(), version: NOW_BUTTON_VERSION, turnsFile: turnsPath, status, summary, inScope, check, checkIn, pressedNoText, llm: { ...llm, applied: llmApplied, fromFile: llmFromFile }, morning }, null, 2));
   console.log(`書いた: ${join(outDir, "now-button.jsonl")}・now-button-msgs.jsonl・${sumPath}（と -${day} の写し）`);
 
   // ⑦ 表に足す（--apply・夜だけ・当たりの門を通った時だけ・他の鍵は消さない・同じ物は書かない）
