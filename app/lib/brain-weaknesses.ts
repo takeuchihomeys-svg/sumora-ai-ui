@@ -8,6 +8,8 @@
 //                 ② 毎晩の link-brain-watch（brain_unknowns に足したのと同じまとめを、型ごとに弱い所へ寄せる・決まった計算・LLM なし）
 //   切替: BRAIN_WEAKNESS_LEDGER（既定 on・off で書かない）
 
+import { materialMissingKey, MATERIAL_KEY_SIDE, MATERIAL_KEY_JA, type MaterialKey, type MaterialSide } from "./material-missing-key";
+
 export type WeaknessStatus = "open" | "in_progress" | "fixed" | "wont_fix";
 /**
  * ★ 2026-11-15 竹内さん「バグあったらちゃんとそこもちゃんと記憶して改善するように
@@ -119,6 +121,48 @@ export function weaknessHitsFromAixRows(label: string, rows: ReadonlyArray<{ id:
 }
 
 // ─── 毎晩の分からない事（brain_unknowns のまとめ）→ 弱い所 ───────────────────
+/**
+ * 2026-12-27 作業員W2（台帳 #1874・統括役 12/27 5時台「分け方（2つの族に割る）を先に、届け方の直し（DOC_WORDS に「入居」等）を後に。
+ *   分け方を直さないと、届け方を直しても数が動かず、効いたか分かりません」）:
+ *   ブレインの自己申告 material_missing を全部 1つの鍵 unknown:material-missing に数えていたので、AIX で送る番（スタッフしか知らない事）と
+ *   材料の切れ目（システムに取り先がある材料）が1行に混ざっていた（14日の本番の申告 932回の読み: スタッフ側 約45%・システム側 約21%・残り 約33%。
+ *   取り先に同じ物件の物があったのに無いと言ったのは 20回だけ）。鍵の名前の持ち主（material-missing-key の MATERIAL_KEY_SIDE＝持ち主の正本は1か所）で分ける:
+ *     staff  → unknown:aix-turn:staff-material（1行・AIX／約束の番の判断＝G2 細分化）
+ *     system → unknown:material-missing:wiring:<材料の鍵>（材料ごとの行＝届け方の直しが行ごとに数で見える・G1 土台）
+ *     mx:（DB から読めなかった材料）→ unknown:material-missing:wiring:unread（G1）
+ *     それ以外（お客様に聞く事・会社の知識・その他・空・知らない頭）→ 今までの unknown:material-missing（残り・題と状態は今の行のまま）
+ *   記録だけ（判断・材料には使わない）・新しいスイッチなし（止める時は BRAIN_WEAKNESS_LEDGER=off＝台帳を書かない）。
+ *   ⚠ この日から unknown:material-missing の出た回数は増え方が小さくなる＝直ったのではなく分けた（族ごとの行の和が前の1行の分）。
+ *   限り: 名前だけで分ける（その番に取り先が実際にあったかは見ない）＝送れる物件の候補はまだ探していない番が多い（12/27 の読み 135回のうち候補の行が無い 113）。
+ *     候補の行は wiring:sendable_candidates に分けて置き、他の材料の切れ目の数に混ぜない
+ */
+export type MaterialMissingFamily = { family: "aix_turn" | "wiring" | "rest"; material: MaterialKey | "unread" | null };
+/** 持ち主 → 族（純関数）。staff＝AIX の番・system＝材料の切れ目・それ以外と読めない値＝残り */
+export function materialFamilyOfSide(side: MaterialSide | null | undefined): MaterialMissingFamily["family"] {
+  return side === "staff" ? "aix_turn" : side === "system" ? "wiring" : "rest";
+}
+/** brain_unknowns の material_missing の鍵（mm:<名前>・mx:<読めなかった材料>）→ 族と材料の鍵 */
+export function materialMissingFamily(unknownKey: string | null | undefined): MaterialMissingFamily {
+  const k = String(unknownKey ?? "");
+  if (k.startsWith("mx:")) return { family: "wiring", material: "unread" };
+  if (!k.startsWith("mm:") || !k.slice(3).trim()) return { family: "rest", material: null };
+  const mk = materialMissingKey(k.slice(3));
+  return { family: materialFamilyOfSide(MATERIAL_KEY_SIDE[mk]), material: mk };
+}
+const MATERIAL_AIX_TURN_TITLE = "スタッフしか知らない事が要った番（ブレインの自己申告: 募集・管理会社の答え・内覧の枠・見積の額・審査・撮影＝AIX／約束の番の判断）";
+const MATERIAL_REST_TITLE = "判断に要った材料が無い（ブレインの自己申告の残り: お客様に聞く事・会社の知識・その他）"; // DB の今の行は前の題のまま（mergeWeaknessRow は題を変えない）
+const WIRING_TITLE_NOTE: Partial<Record<MaterialKey, string>> = { sendable_candidates: "まだ探していない番が多い" };
+/** 族 → 弱い所の鍵・題（題は決まった札だけ＝申告の名前の文は入れない） */
+export function weaknessForMaterialFamily(f: MaterialMissingFamily): { key: string; title: string; area: WeaknessArea } {
+  if (f.family === "aix_turn") return { key: "unknown:aix-turn:staff-material", title: MATERIAL_AIX_TURN_TITLE, area: "brain" };
+  if (f.family === "wiring" && f.material === "unread") return { key: "unknown:material-missing:wiring:unread", title: "判断に要った材料を DB から読めなかった（ブレインの材料の読み）", area: "brain" };
+  if (f.family === "wiring" && f.material) {
+    const note = WIRING_TITLE_NOTE[f.material];
+    return { key: `unknown:material-missing:wiring:${f.material}`, title: `判断に要った材料が届いていない（${MATERIAL_KEY_JA[f.material]}・システムに取り先がある材料${note ? `・${note}` : ""}）`, area: "brain" };
+  }
+  return { key: "unknown:material-missing", title: MATERIAL_REST_TITLE, area: "brain" };
+}
+
 /** brain_unknowns の型×鍵 → 弱い所（決まった計算）。exam_miss_type は試験の道で入れるので寄せない */
 export function weaknessKeyForUnknown(kind: string, key: string): { key: string; title: string; area: WeaknessArea } | null {
   const safe = String(key).toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 40) || "x";
@@ -132,7 +176,7 @@ export function weaknessKeyForUnknown(kind: string, key: string): { key: string;
     }
     // 2026-11-05 作業員1（KB 3892c30c）: 抜けていた入口の型を弱い所へ寄せる
     case "prod_miss": { const en: Record<string, string> = { 返信: "reply", 確認: "check", 見積: "estimate", 物件: "property", 内覧: "viewing", 申込: "apply", サポート: "support" }; const k2 = String(key).replace(/^.*:/, "").split("→").map((x) => en[x] ?? (x.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 20) || "x")).join("-to-"); return { key: `prod-miss:${k2}`, title: `本番の竹内さんの番の外れ（${key}）`, area: "brain" }; }
-    case "material_missing": return { key: "unknown:material-missing", title: "判断に要った材料が無い（ブレインの自己申告・読めなかった材料）", area: "brain" };
+    case "material_missing": return weaknessForMaterialFamily(materialMissingFamily(key)); // 2026-12-27 #1874: AIX の番・材料の切れ目・残りに分ける（上の注）
     case "knowledge_gap": return { key: "unknown:knowledge-gap", title: "会社の決まり・手順・仕組みの知識が足りない（ブレインの自己申告）", area: "brain" };
     case "exam_regression": { const raw = String(key).split(":")[0]; let sw = raw.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 40); if (!/[a-z0-9]/.test(sw)) { let h = 0; for (const ch of raw) h = (h * 31 + ch.codePointAt(0)!) >>> 0; sw = `j${h.toString(36)}`; } /* 日本語だけの名前は短い印に */ return { key: `exam-regression:${sw}`, title: `試験で悪化した直し（${String(key).split(":")[0]}）`, area: "exam" }; }
     default: return null;
@@ -236,6 +280,7 @@ const GROUP_NEXT: Record<string, { tier: WeaknessTier; owner: string; parent: nu
 const KEY_GROUP: Array<{ re: RegExp; group: string }> = [
   { re: /^exam-stage:(?:writer|compose)/, group: "G6" }, { re: /^exam-stage:final/, group: "G7" }, { re: /^exam-stage:/, group: "G2" },
   { re: /^unknown:low-confidence:/, group: "G9" },
+  { re: /^unknown:aix-turn:/, group: "G2" }, // 2026-12-27 #1874: スタッフしか知らない事が要った番＝返信か AIX か（約束か）の決め方
   { re: /^unknown:(?:material|company|staff-only|knowledge)|^memory:unknown|^data:|^rest20:|^miss\d+:material/, group: "G1" },
   { re: /^watch-break:/, group: "G10" },
   { re: /^aix-text:|^aix:/, group: "G8" },
