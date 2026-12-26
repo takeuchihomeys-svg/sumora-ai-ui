@@ -15,6 +15,8 @@ export const EXEMPT: Record<string, string> = {
   "app/lib/second-takeuchi-import-server.ts": "書く側（取り込み・二重の印 also_in を足す）",
   "app/lib/second-takeuchi-coverage.ts": "元の数＝入った数の確かめ（通の数で数えるのが正しい）",
   "app/api/migrate-schema/route.ts": "表の形（種類の名前の CHECK）",
+  // 2026-12-27 統括役: 番は messages と aix_usage_logs の送った行（番に1つ）で切る（now-button-turns.nowButtonTurnsOf）・pressed_aix は通の文と行ごとの印に読むだけで押しの数に数えない
+  "scripts/now-button-label.ts": "行ごとの印を書く側（押しは aix_usage_logs の送った行で番に1つ・pressed_aix は通の文と行の印だけ）",
 };
 /** 関所が無いと分かっていて、持ち主に知らせた読み手（直ったら外す） */
 export const KNOWN_GAPS: Record<string, string> = {
