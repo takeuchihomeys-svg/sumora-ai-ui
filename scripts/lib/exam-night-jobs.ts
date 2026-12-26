@@ -30,6 +30,16 @@ export function nightResultsMorningDue(last: { key?: string | null; complete?: b
 export function nightResultsMorningArgs(jsonPath: string): string[] {
   return ["scripts/audit-night-results.ts", "--hours=24", "--apply", `--json=${jsonPath}`];
 }
+/** 2026-12-26 作業員W1（台帳 #1786・#1770・統括役 12/26「exam-conductor の朝の鎖（nightResultsMorningArgs の並び）に同じ1行を足すのも OK（LLM 0・約3秒）」）:
+ *  実際の外れの晩の組の新しい対で連携の4つを数える1行。晩の初め（22:05）と朝の回（前の晩の結果の読みの後）で同じ物を使う＝引数がずれない（試験が止める）。
+ *  晩の初めの回は前の晩の対を、朝の回はその晩の対を読む（朝の報告が1晩早くなる）。読むのは結果とカセットだけ（LLM 0・DB 0） */
+export const EXAM_PART_REACH_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "試験の連携の4つ（exam-part-reach/latest.json・#1786）", args: ["scripts/audit-exam-part-reach.ts", "--realmiss=latest", "--write=auto"], timeoutMin: 5 };
+/** 2026-12-26 作業員W1（台帳 #1786・統括役 12/26 の OK ①）: 試験の輪（計画の json だけ・--write と --ledger=on は統括役が2晩の計画を読んで OK を出すまで付けない＝試験が止める） */
+export const EXAM_FIX_LOOP_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "試験の輪（exam-fix-loop/<日>.json・#1786・計画だけ）", args: ["scripts/exam-fix-loop.ts", "--days=7", "--db", "--prod-delay"], timeoutMin: 5 };
+/** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
+export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  return [EXAM_PART_REACH_STEP];
+}
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
 export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
@@ -161,7 +171,7 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-26 作業員W1（台帳 #1786・#1770・統括役 12/26「試験の鎖から audit-exam-part-reach を呼ぶ件: 置き場は exam-night-jobs・手元のファイルだけ・LLM 0・DB 0 なら OK は要らない」）:
     //   実際の外れの晩の組の新しい対（rt-on-<晩>-<組>／rt-main-<晩>-<組>）で連携の4つ（持つ→届く→使う→反映）を部品ごとに数える（読むのは結果とカセットだけ・約3秒）。
     //   書く物は数だけの <exam-cache>/exam-part-reach/rt-<晩>.json と latest.json（試験の輪 scripts/exam-fix-loop.ts の済みの関所が読む）。対が無い晩は何もせず 0
-    { name: "試験の連携の4つ（exam-part-reach/latest.json・#1786）", args: ["scripts/audit-exam-part-reach.ts", "--realmiss=latest", "--write=auto"], timeoutMin: 5 },
+    EXAM_PART_REACH_STEP,
     // 2026-12-02 作業員A（L2 の地図の型の表・統括役の頼み）: 返信の組み立ての地図と AIX の連携の地図（ファイルだけ読む・LLM なし・DB に書かない）。--write で exam-cache の直下に { gaps }（gap-intake が readLayerGapFiles で読む）
     { name: "返信の組み立ての地図（reply-assembly.json・答案だけ）", args: ["scripts/audit-reply-assembly.ts", "--src=exam", "--days=14", "--write"], timeoutMin: 5 },
     { name: "AIX の連携の地図（aix-linkage.json・答案だけ）", args: ["scripts/audit-aix-linkage.ts", "--days=30", "--write", `--intake-draft=${jsonPath}.aix-link-intake.md`], timeoutMin: 5 },
@@ -243,6 +253,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     ...examRagNightSteps({ nowMs: o.nowMs, env }),
     { name: "試験の正解の見直し待ち（退役した決めを持つ問題・problem-decisions-retired.json・台帳）", args: ["scripts/exam-problem-decisions.ts", "--retired-watch", "--write-ledger"], timeoutMin: 10 },
     { name: "竹内さんの決めと試験の正解・届き（decision-exam-align.json）", args: ["scripts/audit-decision-exam-align.ts", "--days=7", "--write"], timeoutMin: 10 },
+    // 2026-12-26 作業員W1（台帳 #1786・統括役 12/26 の OK「① 輪の台本を同じ鎖の decision-exam-align の後に置く（--db --prod-delay の軽い読み）」）:
+    //   試験の外れの型を 4つ（質・土台・整理・連携）と柱に分け、束ねる先と済みの関所を計画の json に（読むのは上の decision-exam-align.json と連携の4つ・台帳の開いた行・本番の段ごとの遅れ）
+    EXAM_FIX_LOOP_STEP,
     { name: "効いた直しの型を広げる案（fix-pattern-spread.json・KB 0f38f47f）", args: ["scripts/audit-fix-pattern-spread.ts", "--days=30", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員D（統括役の頼み）: ストレージの見張り（毎晩は C の空きだけ・日曜の晩と空きが 15GB を切った晩は全部・何も消さない）
     { name: "ストレージの見張り（storage-watch.json）", args: ["scripts/audit-storage-watch.ts", "--write", /* 2026-12-20 統括役（竹内さん「毎週自動でよい」）: 毎週の全部数えの晩だけ、main に入りきった写しを片付ける（台帳を読めない晩は消さない） */ "--apply-when-full"], timeoutMin: 40 },

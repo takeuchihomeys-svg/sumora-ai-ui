@@ -45,10 +45,11 @@ export const LOOP_TYPES: Readonly<Record<LoopTypeKey, LoopType>> = {
   "f.material_absent": { kind: "foundation", pillar: 1, row: null, head: "試験の輪: 答えに要る材料がどこにも無い", ja: "答えに要る材料がどこにも無い（持つが 0 と確かめた）" },
   "f.rule_absent": { kind: "foundation", pillar: 7, row: null, head: "試験の輪: 正解を決める竹内さんの決めが無い", ja: "正解を決める竹内さんの決めが無い（聞く候補）", ask: true },
   "t.gold_conflict": { kind: "tidy", pillar: 9, row: 1787, head: "試験の輪: 試験の正解が決めと食い違う・古い", ja: "試験の正解が竹内さんの決めと食い違う・退役した決めのまま" },
-  "t.part_untyped": { kind: "tidy", pillar: 3, row: null, head: "試験の輪: 連携の部品の型が表に無い", ja: "連携の部品の型が表（PART_SPEC）に無い" },
+  // 2026-12-26 統括役（柱3 の子 #1828「部品の型が表に無い部品を PART_SPEC に入れる」を作った・W1 へ「型が表に無い物はここへ束ねて」）: 新しい子でなく #1828 に束ねる
+  "t.part_untyped": { kind: "tidy", pillar: 3, row: 1828, head: "試験の輪: 連携の部品の型が表に無い", ja: "連携の部品の型が表（PART_SPEC）に無い" },
 };
 /** 束ねる先の子の行 → その親（柱）の行（12/26 の台帳。表の行の柱が台帳と食い違っていないかを試験で止める） */
-export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785 };
+export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785, 1828: 1778 };
 
 type RouteClass = "reply" | "aix" | "promise";
 /** 外れた1回の答案の事実（exam-miss-layer の層＋道）。held＝答えに要る材料を持っているか（true／false＝無いと確かめた／null＝まだ） */

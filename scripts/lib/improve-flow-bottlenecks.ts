@@ -187,6 +187,8 @@ export type FlowFacts = {
    *  openaiUsd＝その晩の手元の OpenAI の全部（llm_usage_logs env local%・gpt-%・audit-exam-cost-daily と同じ数え・夜の目も含む）。試験の OpenAI の余りは実の支払いが増えない＝
    *  晩の上限 $10（Claude と DeepSeek）とは別に数える（竹内さん 12/26 a92080dd・exam-openai-spare の注）。読めなければ null・無い時は今まで通り（12/26 統括役） */
   examNightCost?: ExamNightCostFacts | null;
+  /** 2026-12-26 作業員W1（台帳 #1786 ⑤）: 試験の輪の計画（exam-cache/exam-fix-loop/latest.json の時刻・点検・朝の1行・台帳を読めたか）。無い・読めない形は null・読んでいなければ undefined */
+  examLoop?: ExamLoopFact | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
@@ -658,6 +660,38 @@ export function unloggedText(unlogged: string[], split: FlowFacts["cronUnloggedS
   if (!split) return head(unlogged, 4);
   const part = (label: string, xs: string[]) => (xs.length ? `${label} ${xs.length}（${head(xs, 4)}）` : "");
   return [part("包んでいない", split.notWrapped), part("GET が無い＝cron は 405・動かすか外すかを竹内さんに", split.noGet), part("包んだがまだ回っていない（次の回で消える）", split.wrappedNotRun), part("route を読めない", split.unread)].filter(Boolean).join("・");
+}
+
+/**
+ * 2026-12-26 作業員W1（台帳 #1786 ⑤・統括役 12/26 の OK「② check-improve-flow に exam_loop_closed の1行。improve-flow-bottlenecks の正本と試験も一緒に」）:
+ *   試験の輪（scripts/exam-fix-loop.ts・晩の費用0の仕事で decision-exam-align の後）の計画（exam-cache/exam-fix-loop/latest.json）が新しく、
+ *   見つけた型が全部柱へ入り（4つに入らない・柱の食い違い 0）、済みの行が全部反映まで出たか（反映が出ないのに済み 0）。数えは計画の flow（scripts/lib/exam-fix-loop.loopFlowCheck）をそのまま読む。
+ *   赤＝計画が無い・読めない形・EXAM_LOOP_STALE_HOURS 時間より古い・計画の点検が赤。？＝台帳を読めなかった回（済みの関所を確かめられない）。why の後ろに朝の1行
+ */
+export type ExamLoopFact = { at: string; ok: boolean; line: string; morning: string; ledgerRead: boolean | null };
+export const EXAM_LOOP_STALE_HOURS = 30;
+/** 計画の json から事実を作る（at が無い・点検の鍵が exam_loop_closed でない・ok が真偽でない形は null）。純関数 */
+export function examLoopFactOf(s: unknown): ExamLoopFact | null {
+  if (!s || typeof s !== "object") return null;
+  const o = s as { at?: unknown; flow?: { key?: unknown; ok?: unknown; line?: unknown } | null; morning?: unknown; ledgerRead?: unknown };
+  if (typeof o.at !== "string" || !o.at || !o.flow || typeof o.flow !== "object" || o.flow.key !== "exam_loop_closed" || typeof o.flow.ok !== "boolean") return null;
+  return {
+    at: o.at, ok: o.flow.ok,
+    line: typeof o.flow.line === "string" ? o.flow.line : "",
+    morning: typeof o.morning === "string" ? o.morning.replace(/^-\s*/, "") : "",
+    ledgerRead: typeof o.ledgerRead === "boolean" ? o.ledgerRead : null,
+  };
+}
+export function examLoopVerdict(f: ExamLoopFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "試験の輪の計画が無い・読めない形（exam-cache/exam-fix-loop/latest.json）＝晩の費用0の仕事で流れていない" };
+  const ms = Date.parse(f.at), h = (nowMs - ms) / 3_600_000;
+  const jst = Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ") : "時刻が読めない";
+  const tail = f.morning || "朝の1行なし";
+  if (!(h <= EXAM_LOOP_STALE_HOURS)) return { state: "bad", why: `計画が古い（${jst}${Number.isFinite(h) ? `・${Math.floor(h)}時間前` : ""}）｜${tail}` };
+  if (!f.ok) return { state: "bad", why: `${f.line || "計画の点検が赤"}｜${tail}` };
+  if (f.ledgerRead === false) return { state: "unknown", why: `台帳を読めなかった回（${jst}・済みの関所を確かめられない）｜${tail}` };
+  return { state: "ok", why: `${f.line}｜${tail}` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -1482,6 +1516,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["5b0ed51c", "9e0ef8e5"],
     ledgerItem: 1767,
     judge: (f) => decisionLedgerVerdict(f.decisionLedger),
+  },
+  {
+    // 2026-12-26 作業員W1（台帳 #1786 ⑤・統括役 12/26 の OK ②）: 試験の輪が閉じているか（上の examLoopVerdict の注）。赤は #1786 の行に結ぶ（新しい行を作らない）
+    id: "exam_loop_closed",
+    label: "試験の外れの型が全部柱へ入り、済みにした直しの行が全部反映まで出ている（試験の輪 #1786）",
+    must: `exam-cache/exam-fix-loop/latest.json が ${EXAM_LOOP_STALE_HOURS}時間以内・4つに入らない 0・柱の食い違い 0・反映が出ないのに済み 0（台帳を読めた回）`,
+    owner: "作業員W1",
+    next: "4つに入らない: scripts/lib/exam-fix-loop.ts の loopTypeOfMiss に型を足す（試験 scripts/lib/__tests__/exam-fix-loop.test.ts）。柱の食い違い: LOOP_TYPES の row と台帳の親（KNOWN_CHILD_PARENT）を今の台帳に。反映が出ないのに済み: その行のスイッチの部品を連携の4つ（exam-cache/exam-part-reach/latest.json）で見て、反映が出るまで済みを戻す。古い・無い: 晩の費用0の仕事（scripts/lib/exam-night-jobs.ts の 試験の輪）が流れたか night-out/<晩>/exam-fix-loop.txt を見る。手で流すなら JST 22〜9時に npx tsx --env-file=.env.local scripts/exam-fix-loop.ts --days=7 --db --prod-delay",
+    kb: ["75e7121d", "9e0ef8e5"],
+    ledgerItem: 1786,
+    judge: (f) => examLoopVerdict(f.examLoop, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

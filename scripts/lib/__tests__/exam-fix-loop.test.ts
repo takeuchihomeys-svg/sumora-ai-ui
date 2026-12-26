@@ -103,6 +103,9 @@ ok("束ねる先", () => {
   assert.equal(d.problem, "pillar_mismatch", "表の柱（2）と台帳の親（1783）が食い違う");
   const e: LoopPlacement = placeBundle({ type: "f.rule_absent" }, rows);
   assert.equal(e.action, "ask", "決めが無い＝聞く候補（台帳に足さない）");
+  // 12/26 統括役: 型が表に無い部品は柱3 の子 #1828 に束ねる（新しい子を作らない）
+  const t: LoopPlacement = placeBundle({ type: "t.part_untyped" }, [...rows, { id: 1828, title: "部品の型が表に無い部品を PART_SPEC に入れる", stage: "todo", parent_id: 1778 }]);
+  assert.deepEqual([t.action, t.rowId, t.parentId], ["bundle", 1828, 1778], "型が表に無い部品は #1828 へ");
   const bad: Record<string, LoopType> = { "q.reply_aix": { kind: "quality", pillar: 42, row: null, head: "試験の輪: 柱の無い型の見本", ja: "柱の無い型" } };
   assert.equal(placeBundle({ type: "q.reply_aix" }, rows, bad).problem, "no_pillar", "柱が無い");
   assert.equal(placeBundle({ type: "q.reply_text" }, rows, bad).problem, "unknown_type", "型が表に無い");
