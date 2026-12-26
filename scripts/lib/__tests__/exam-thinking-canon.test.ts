@@ -9,7 +9,7 @@ import { join } from "node:path";
 import {
   EXAM_THINKING_PRINCIPLES, examThinkingFlowRows, examThinkingFlowId, principleVerdict, sourceStale, canonProblems, chainNoteOf, type ChainRaw,
   forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, problemIdText,
-  EXAM_PDCA_CHECKS, PDCA_STAGES, FORECAST_THIN_N, autoStageFact, missesToProblemsFact, pdcaStageVerdict, examPdcaCheckFlowId, examPdcaStageFlowId, flowShortName,
+  EXAM_PDCA_CHECKS, PDCA_STAGES, FORECAST_THIN_N, autoStageFact, missesToProblemsFact, st2ThoughtsScoredFact, st2MissesBackFact, pdcaStageVerdict, examPdcaCheckFlowId, examPdcaStageFlowId, flowShortName,
   type ExamPrinciple, type PrincipleFact, type SourceRaw, type CheckSpec, type ExamThinkingFacts,
 } from "../exam-thinking-canon";
 import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, flowMorningLines, type FlowFacts, type FlowRow } from "../improve-flow-bottlenecks";
@@ -296,6 +296,15 @@ const run = async () => {
       "quality_daily|auto_stage_on:%": [{ day: "2026-12-23", metric: "auto_stage_on:SW_A" }],
       "quality_daily|watch:rollout": [{ day: "2026-12-24", detail: { mode: "dry", down: 3 } }],
       ops_anomalies: [],
+      // 2026-12-26 統括役（#1882）: 試験と第2の竹内の輪（考え・考えと問題・試験の印の予想）
+      takeuchi_thoughts: [
+        { id: "ax:a", scenes: ["s"], hit_n: 4, miss_n: 1, outside_n: 0, last_scored_at: fresh },
+        { id: "ax:b", scenes: null, hit_n: 0, miss_n: 0, outside_n: 0, last_scored_at: null },
+        { id: "em:w", scenes: ["work"], hit_n: 9, miss_n: 0, outside_n: 0, last_scored_at: fresh },
+        { id: "ax:r", scenes: ["s"], retired_by: "ax:a", last_scored_at: fresh },
+      ],
+      takeuchi_thought_problems: [{ thought_id: "ax:a", status: "in_exam", retired_at: null }, { thought_id: "ax:b", status: "seed", retired_at: null }, { thought_id: "ax:b", status: "in_exam", retired_at: fresh }],
+      takeuchi_predictions: [{ predicted_by: "exam:night-1226", predicted_at: fresh, verdict: "外れ", miss_layer: "axis", miss_thought_id: "ax:a" }, { predicted_by: "second-takeuchi", predicted_at: fresh, verdict: "当たり" }],
       rollout_overrides: [{ set_by: "統括役" }, { set_by: "auto-stage-on" }, { set_by: "統括役（W2）" }],
       "quality_daily|budget:month_sums": [
         { day: "2026-12-22", detail: { key: "k", claudeUsd: 149.58, openaiUsd: 47.36, deepseekUsd: 73.93, prod: { claudeUsd: 145.85, openaiUsd: 23.81, deepseekUsd: 29.97 }, at: Date.parse("2026-12-22T14:00:00Z") } },
@@ -335,6 +344,10 @@ const run = async () => {
     assert.equal(f.auto_stage!.value, 1); assert.equal(f.auto_stage!.sub![2].value, 2); assert.ok(f.auto_stage!.sub![1].note!.includes("dry"));
     assert.equal(f.auto_stage!.sources![0].code, 0);
     assert.equal(f.misses_to_problems!.value, 1);
+    // 2026-12-26 統括役（#1882）: 試験と第2の竹内の輪（仕事の進め方の考え・退役した考え・退役した結び・試験の印の無い予想は数えない）
+    assert.equal(f.st2_thoughts_scored!.value, 1); assert.equal(f.st2_thoughts_scored!.n, 2);
+    assert.deepEqual(f.st2_thoughts_scored!.sub!.map((x) => x.value), [1, 1, 1]);
+    assert.equal(f.st2_misses_back!.value, 1); assert.deepEqual(f.st2_misses_back!.sub!.map((x) => x.value), [1, 1, 1]);
     for (const c of EXAM_PDCA_CHECKS) assert.ok(c.key in f, `事実の鍵が無い: ${c.key}`);
     assert.equal(principleVerdict(EXAM_PDCA_CHECKS.find((c) => c.key === "auto_stage")!, f.auto_stage, NOW).state, "ok");
     // 数の元の読み（正本の sources の順）: 近さの選びの記録が無い（原則4 の2つ目）＝その原則は赤・ほかの file と night は時刻が入る
@@ -354,20 +367,42 @@ const run = async () => {
 // ⑧ PDCA の4段（12/24 19時 W2 #1628・竹内さんの決め KB d746ec63・統括役の割り当て）: 順・段の行・止まった段だけ赤・同じ数を2回赤にしない・W1 の行に任せる口
 const ID = (k: string) => { const p = P.find((x) => x.key === k); return p ? examThinkingFlowId(p) : examPdcaCheckFlowId(EXAM_PDCA_CHECKS.find((c) => c.key === k)!); };
 t("正本の自己点検は PDCA の段と A の段の点検も見て空", () => assert.deepEqual(canonProblems(P, nightScripts), []));
+// 2026-12-26 統括役（竹内さんの決め KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C 採点・A 戻す）
+t("試験と第2の竹内の輪: 採点 0・戻す 0 は線（7日に1回）の下で赤・止まった・7日より前は数えない・当てすぎがあれば確かにしない・赤は #1882 に結ぶ", () => {
+  const sc = EXAM_PDCA_CHECKS.find((c) => c.key === "st2_thoughts_scored")!, mb = EXAM_PDCA_CHECKS.find((c) => c.key === "st2_misses_back")!;
+  const z = st2ThoughtsScoredFact([{ id: "ax:a", hit_n: 0, miss_n: 0, outside_n: 0, last_scored_at: null }], new Set(["ax:a"]), NOW);
+  const v = principleVerdict(sc, { ...z, sources: rawFresh(sc) }, NOW);
+  assert.equal(v.state, "bad"); assert.equal(v.stopped, true); assert.ok(v.why.includes("問題に結んだ考え 1/1"), v.why);
+  const old8 = new Date(NOW - 8 * 24 * 3_600_000).toISOString();
+  const o8 = st2ThoughtsScoredFact([{ id: "ax:a", hit_n: 3, miss_n: 0, last_scored_at: old8 }], new Set(), NOW);
+  assert.equal(o8.value, 0); assert.equal(o8.sub![1].value, 1); // 8日前の採点は7日に数えない（採点が1回でも入った物には数える）
+  assert.equal(st2ThoughtsScoredFact([{ id: "ax:a", hit_n: 5, miss_n: 0, outside_n: 1, last_scored_at: fresh }], new Set(), NOW).sub![2].value, 0); // 当てすぎが1回でもあれば確かにしない
+  assert.equal(st2ThoughtsScoredFact([{ id: "ax:a", hit_n: 5, miss_n: 1, outside_n: 0, last_scored_at: fresh }], new Set(), NOW).sub![2].value, 1);
+  const ok1 = principleVerdict(sc, { ...st2ThoughtsScoredFact([{ id: "ax:a", hit_n: 1, miss_n: 0, last_scored_at: fresh }], new Set(), NOW), sources: rawFresh(sc) }, NOW);
+  assert.equal(ok1.state, "ok", ok1.why);
+  const mz = st2MissesBackFact([{ predicted_by: "second-takeuchi", predicted_at: fresh }, { predicted_by: "exam:x", predicted_at: old8 }], NOW);
+  assert.equal(mz.value, 0); assert.equal(principleVerdict(mb, { ...mz, sources: rawFresh(mb) }, NOW).state, "bad");
+  const m1 = st2MissesBackFact([{ predicted_by: "exam:x", predicted_at: fresh, verdict: "当たり" }], NOW);
+  assert.equal(principleVerdict(mb, { ...m1, sources: rawFresh(mb) }, NOW).state, "ok");
+  const rows = examThinkingFlowRows();
+  assert.equal(rows.find((r) => r.id === examPdcaCheckFlowId(sc))!.ledgerItem, 1882);
+  assert.equal(rows.find((r) => r.id === examPdcaCheckFlowId(mb))!.ledgerItem, 1882);
+  assert.equal(rows.find((r) => r.id === examPdcaCheckFlowId(EXAM_PDCA_CHECKS[0]))!.ledgerItem, undefined); // 前からの点検は今まで通り
+});
 t("統括役の割り当て: P＝原則2（と私の判断の 3・4）／D＝原則5＋夜の DB の読み／C＝原則1・6／A＝自動の段上げと戻し・原則7・外れから作った問題", () => {
   assert.deepEqual(PDCA_STAGES.map((s) => s.stage), ["P", "D", "C", "A"]);
   const items = Object.fromEntries(PDCA_STAGES.map((s) => [s.stage, [...s.items, ...s.external]]));
   assert.deepEqual(items, {
     P: ["problems_from_decisions", "gold_current", "boundary_deep"], D: ["usable_only", "night_db_reads"],
-    C: ["purpose_production", "connect_all"], A: ["auto_stage", "doubt_spread", "misses_to_problems"],
+    C: ["purpose_production", "connect_all", "st2_thoughts_scored"], A: ["auto_stage", "doubt_spread", "misses_to_problems", "st2_misses_back"],
   });
 });
 t("行は PDCA の順（段の行→その段の点検の行）で、流れの点検の正本にも同じ順で入る（朝の1枚はこの順）", () => {
   const want = [
     examPdcaStageFlowId("P"), ID("problems_from_decisions"), ID("gold_current"), ID("boundary_deep"),
     examPdcaStageFlowId("D"), ID("usable_only"),
-    examPdcaStageFlowId("C"), ID("purpose_production"), ID("connect_all"),
-    examPdcaStageFlowId("A"), ID("auto_stage"), ID("doubt_spread"), ID("misses_to_problems"),
+    examPdcaStageFlowId("C"), ID("purpose_production"), ID("connect_all"), ID("st2_thoughts_scored"),
+    examPdcaStageFlowId("A"), ID("auto_stage"), ID("doubt_spread"), ID("misses_to_problems"), ID("st2_misses_back"),
   ];
   assert.deepEqual(examThinkingFlowRows().map((r) => r.id), want);
   const idx = want.map((id) => IMPROVE_FLOW_BOTTLENECKS.findIndex((r) => r.id === id));
@@ -439,7 +474,7 @@ t("W1 の行に任せる（統括役「行の名前と数の元は W1 の物に�
   const rows = examThinkingFlowRows();
   assert.equal(rows.find((r) => r.id === examThinkingFlowId(P[0]))!.deferTo, "forecast_judgeable");
   const c = rows.find((r) => r.id === examPdcaStageFlowId("C"))!;
-  assert.deepEqual(c.members, ["forecast_judgeable", ID("connect_all")]);
+  assert.deepEqual(c.members, ["forecast_judgeable", ID("connect_all"), ID("st2_thoughts_scored")]);
   const w1: FlowRow = { id: "forecast_judgeable", label: "C 確かめ: 見込みの突き合わせが判定できている（窓を過ぎた pending が半分以下）", must: "", owner: "統括役", next: "", judge: () => ({ state: "bad", why: "pending 162/174" }) };
   const et = freshAll();
   et.connect_all = { ...et.connect_all!, activity: { n: 0, days: 7, ja: "x" } };

@@ -237,11 +237,13 @@ t("8つの部品の状態: 行が無い＝未・一部だけ＝半・赤があ�
   const ok = (id: string): FlowResult => ({ id, label: id, state: "ok", why: "", owner: "統括役", next: "" });
   const all = IMPROVE_FLOW_BOTTLENECKS.map((r) => ok(r.id));
   const ps = new Map(mechanismParts(all).map((p) => [p.no, p.state]));
-  assert.deepEqual([...ps.values()], ["緑", "緑", "緑", "半", "未", "未", "半", "緑"]);
+  // 2026-12-26 統括役（#1882）: ⑤に試験と第2の竹内の輪の2行を足した＝全部の記録の行はまだ＝半
+  assert.deepEqual([...ps.values()], ["緑", "緑", "緑", "半", "半", "未", "半", "緑"]);
   const withBad = all.map((r) => (r.id === "closed_without_measure" ? { ...r, state: "bad" as const, why: "根拠の無い閉じ 3本" } : r));
   assert.equal(mechanismParts(withBad).find((p) => p.no === "⑦")?.state, "赤");
   const lines = mechanismLines(all);
-  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 4\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③緑 ④半 ⑤未 ⑥未 ⑦半 ⑧緑$/);
+  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 4\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③緑 ④半 ⑤半 ⑥未 ⑦半 ⑧緑$/);
+  assert.ok(lines.some((l) => l.includes("⑤") && l.includes("exam_from_all_records がまだ")), lines.join("\n"));
   assert.ok(lines.some((l) => l.includes("④") && l.includes("pillar_rank_hits がまだ（#1837・#1881・統括役）")));
   assert.ok(lines.some((l) => l.includes("⑦") && l.includes("four_counts_tool がまだ（#1838・#1770")));
 });

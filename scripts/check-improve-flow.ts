@@ -54,7 +54,7 @@ import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026
 import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
-import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, st2ThoughtsScoredFact, st2MissesBackFact, type St2ThoughtRow, type St2ExamPredRow, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
 import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
@@ -940,6 +940,13 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
     safe(sb.from("quality_daily").select("day, value, n, detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", day7).order("day", { ascending: false }).limit(14)),
   ]);
   const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
+  // 2026-12-26 統括役（KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C 採点・A 戻す）。考え 45本・考えと問題 77行・試験の印の予想（7日）＝どれも数百行まで
+  const [st2Thoughts, st2Links, st2Preds] = await Promise.all([
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thoughts").select("id, scenes, hit_n, miss_n, outside_n, last_scored_at, retired_by").order("id").range(from, to), { max: 5000, label: "takeuchi_thoughts（試験と第2の竹内）" })),
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thought_problems").select("thought_id, problem_id, status, retired_at").order("thought_id").order("problem_id").range(from, to), { max: 20000, label: "takeuchi_thought_problems（試験と第2の竹内）" })),
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_predictions").select("id, predicted_by, predicted_at, verdict, miss_layer, miss_thought_id").like("predicted_by", "exam:%").gte("predicted_at", since7).order("id").range(from, to), { max: 20000, label: "takeuchi_predictions（試験の印・7日）" })),
+  ]);
+  const st2Linked = st2Links.error ? null : new Set((st2Links.data ?? []).filter((r) => r.status === "in_exam" && !r.retired_at).map((r) => String(r.thought_id ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
     purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
     problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec, nowMs),
@@ -958,6 +965,8 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
       refusals: refusals.error ? null : (refusals.data ?? []),
     }),
     misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
+    st2_thoughts_scored: st2Thoughts.error || !st2Linked ? null : st2ThoughtsScoredFact((st2Thoughts.data ?? []) as unknown as St2ThoughtRow[], st2Linked, nowMs),
+    st2_misses_back: st2Preds.error ? null : st2MissesBackFact((st2Preds.data ?? []) as unknown as St2ExamPredRow[], nowMs),
   };
   const out: ExamThinkingFacts = {};
   for (const p of EXAM_THINKING_PRINCIPLES) {

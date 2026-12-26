@@ -1708,7 +1708,8 @@ export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating"], ledger: [1837, 1881], owner: "統括役" },
   { no: "④", label: "柱の次を重い順に並べ、作業の前に読む決まりを付ける（当たりも数える）", rows: ["pillar_next_ranked", "pillar_head_rules", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
-  { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）", rows: ["exam_from_all_records"], ledger: [1835], owner: "作業員W2" },
+  // 2026-12-26 統括役（竹内さんの決め KB 70417c22・#1882）: ⑤に試験と第2の竹内の輪のつなぎ目（試験の考え方の正本 exam-thinking-canon の C 採点・A 戻す）を足した
+  { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）と第2の竹内との輪（考えの採点・結果を戻す）", rows: ["exam_from_all_records", "exam_pdca_st2_thoughts_scored", "exam_pdca_st2_misses_back"], ledger: [1835, 1882], owner: "作業員W2・作業員W1・統括役" },
   { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
   { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },
   { no: "⑧", label: "見張りが動いている（見張り・繰り返す仕事・朝の自己改善）", rows: ["watch_running", "recurring_jobs_running", "self_improve_success_26h"], ledger: [1783], owner: "統括役" },
