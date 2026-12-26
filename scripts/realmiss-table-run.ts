@@ -365,7 +365,7 @@ async function runNearPrep(o: { group: "main" | "on"; label: string; cand: CandF
   for (const side of o.sides) {
     const label = prepLabelOf(o.label, side);
     const t0 = Date.now();
-    const r = await spawnPrep(nearPrepArgv({ label, ids: o.unran, draftIds: o.unran.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env) * 60_000);
+    const r = await spawnPrep(nearPrepArgv({ label, ids: o.unran, draftIds: o.unran.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env, o.unran.length) * 60_000); // 2026-12-27 W2（#1698 頼み3）: 長さの上限を問題の数に合わせる（12/25・12/26 は 93問を 45分で切られ main の env で 53・57問だけ）
     const secs = Math.round((Date.now() - t0) / 1000);
     const out = readPrepOutcome(RESULTS_DIR, label);
     const mv = movePrepResults(RESULTS_DIR, label, { keepCost: (out.realUsd ?? 0) > 0 });

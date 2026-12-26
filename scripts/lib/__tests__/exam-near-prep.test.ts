@@ -1,11 +1,12 @@
 // npx tsx scripts/lib/__tests__/exam-near-prep.test.ts — 本物の外れの表の近い番の頼みの下ごしらえ（#1698・2026-12-25 作業員W2・一時の置き場だけ・DB なし・LLM なし・網なし）
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   countsText, decideNearPrep, markNearRan, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, NEAR_PREP_SAFETY_USD, NEAR_RAN_DIR, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, nearPrepMin, nearPrepMode,
   nearPrepSides, pendingByName, prepLabelOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, snapDayOf,
+  decideJobNearPrep, JOB_PREP_CARRY_ARGS, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobNearPrepMode, jobPrepLabelOf, jobPrepLine, minutesToJst9, NIGHT_PREP_MIN_LEFT, readTableNotesIn,
 } from "../exam-near-prep";
 import { installDbSnapshot } from "../exam-frozen-input";
 
@@ -56,6 +57,146 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     assert.deepEqual(a, ["scripts/brain-exam.ts", "--label=rt-main-1225-prep-on", "--only=q1,q2", "--stage=brain", "--draft-ids=q2", "--no-judge", "--repeat=1", "--conv=auto", "--input-diff=off"]);
     assert.ok(!nearPrepArgv({ label: "x", ids: ["q1"], draftIds: [] }).some((x) => x.startsWith("--draft-ids")));
     assert.ok(!/-(m|a|g|x)$/.test(prepLabelOf("rt-main-1225", "main")), "表の比べ（label-m/-a/-g/-x）に混ざらない名前");
+  });
+
+  // ───── 2026-12-27 作業員W2（#1698 頼み2）: 係の brain-exam の依頼の下ごしらえ ─────
+  await t("依頼のスイッチ: 既定 on・off／shadow／night・EXAM_NEAR_PREP=off は両方止める・表の shadow には合わせる（依頼の決めが先）", () => {
+    assert.equal(jobNearPrepMode({}), "on");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP_JOBS: " OFF " }), "off");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP_JOBS: "shadow" }), "shadow");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP_JOBS: "night" }), "night");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP_JOBS: "x" }), "on", "知らない値は既定");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP: "off", EXAM_NEAR_PREP_JOBS: "on" }), "off", "表と依頼を1つで止める");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP: "shadow" }), "shadow");
+    assert.equal(jobNearPrepMode({ EXAM_NEAR_PREP: "shadow", EXAM_NEAR_PREP_JOBS: "on" }), "on");
+  });
+  await t("夜の残り: JST 9時までの分（昼は 0・年をまたぐ）", () => {
+    assert.equal(minutesToJst9(Date.parse("2026-12-27T22:00:00+09:00")), 660);
+    assert.equal(minutesToJst9(Date.parse("2026-12-27T23:00:00+09:00")), 600);
+    assert.equal(minutesToJst9(Date.parse("2026-12-28T00:00:00+09:00")), 540);
+    assert.equal(minutesToJst9(Date.parse("2026-12-28T08:50:30+09:00")), 9);
+    assert.equal(minutesToJst9(Date.parse("2026-12-28T09:00:00+09:00")), 0);
+    assert.equal(minutesToJst9(Date.parse("2026-12-28T12:00:00+09:00")), 0);
+    assert.equal(minutesToJst9(Date.parse("2026-12-28T21:59:00+09:00")), 0);
+    assert.equal(minutesToJst9(Date.parse("2026-12-31T23:30:00+09:00")), 570);
+  });
+  await t("依頼の呼び出し: brain-exam の --only の呼び出しだけ・数えない物は訳を残す・同じ置き場と持っていく引数は1つの組・悪い入力で落ちない", () => {
+    const S = (s: string) => s.split(" ");
+    assert.equal(jobExamCallsOf({ runner: "tsc" }).skip, "tsc の依頼");
+    assert.equal(jobExamCallsOf({ runner: "tsc-remote" }).skip, "tsc の依頼");
+    assert.equal(jobExamCallsOf({ runner: "cmd", readOnly: true, cmds: [S("scripts/brain-exam.ts --only=q1")] }).skip, "読むだけの依頼");
+    const sk = jobExamCallsOf({ runner: "cmd", cmds: [S("scripts/realmiss-table-run.ts --group=main"), S("scripts/brain-exam.ts --report=x --baseline=y"), S("scripts/brain-exam.ts --judge-compare=a"),
+      S("scripts/brain-exam.ts --baseline-only --only=q1"), S("scripts/brain-exam.ts --label=x --select=rag"), S("scripts/second-pref-run.ts --only=q1")] });
+    assert.equal(sk.groups.length, 0);
+    assert.equal(sk.skip, "brain-exam の呼び出しが無い（表の台本（自分で下ごしらえする）・並べるだけ（--report）・判定の比べ・前だけ作る（--baseline-only）・問題が決まっていない（--only なし）・brain-exam 以外（second-pref-run.ts））");
+    const g = jobExamCallsOf({ runner: "cmd", cmds: [S("scripts/brain-exam.ts --label=a --only=q1,q2 --stage=brain"), S("scripts\\brain-exam.ts --label=b --only=q2,q3 --stage=draft"),
+      S("scripts/brain-exam.ts --label=c --only=q9 --problems=C:/p/alt.json --kb-rules=off --conv=YUMA3"), S("scripts/brain-exam.ts --report=a --baseline=b")] });
+    assert.equal(g.skip, null); assert.deepEqual(g.skipped, ["並べるだけ（--report）"]);
+    assert.equal(g.groups.length, 2);
+    assert.deepEqual(g.groups[0], { problems: null, ids: ["q1", "q2", "q3"], draftIds: ["q2", "q3"], stage: "brain", extra: [] }, "brain と draft がそろわない時は brain・draft の呼び出しの問題は下書きまで");
+    assert.deepEqual(g.groups[1], { problems: "C:/p/alt.json", ids: ["q9"], draftIds: [], stage: "auto", extra: ["--conv=YUMA3", "--kb-rules=off"] }, "持っていく引数は決まった順");
+    const g2 = jobExamCallsOf({ runner: "cmd", cmds: [S("scripts/brain-exam.ts --only=q1 --conv=YUMA2"), S("scripts/brain-exam.ts --only=q1 --conv=YUMA3"), S("scripts/brain-exam.ts --only=q2 --conv=YUMA2 --stage=brain")] });
+    assert.deepEqual(g2.groups.map((x) => [x.ids, x.stage, x.extra]), [[["q1", "q2"], "auto", ["--conv=YUMA2"]], [["q1"], "auto", ["--conv=YUMA3"]]], "テスト用の会話が違えば別の組・auto が混じれば auto");
+    assert.deepEqual(jobExamCallsOf({ only: "q1,q2,../x", stage: "draft", draftIds: "q2,q5", replyHintFile: "C:/h.json" }).groups,
+      [{ problems: null, ids: ["q1", "q2"], draftIds: ["q2"], stage: "draft", extra: ["--reply-hint-file=C:/h.json"] }], "既定の runner・おかしな id は落とす");
+    assert.match(String(jobExamCallsOf({ only: "q1", selectRag: true }).skip), /RAG の選び/);
+    assert.match(String(jobExamCallsOf({ only: "" }).skip), /only なし/);
+    const bad = jobExamCallsOf({ runner: "cmd", cmds: [[], [undefined as unknown as string], S("scripts/brain-exam.ts --only=,,")] });
+    assert.equal(bad.groups.length, 0); assert.match(String(bad.skip), /brain-exam 以外（\?）/);
+    assert.equal(jobExamCallsOf({ runner: "cmd" }).skip, "brain-exam の呼び出しが無い");
+    assert.deepEqual([...JOB_PREP_CARRY_ARGS], ["conv", "kb-rules", "link-kb", "exhausted-rule", "reply-hint-file"]);
+  });
+  await t("依頼の決め: 流れていない問題だけ・長さは問題の数に合わせる・写しを使わない／0問／shadow／night の昼／最小より少ないは流さない・夜だけの依頼は9時の後へ押さない", () => {
+    const ids = Array.from({ length: 43 }, (_, i) => `q${i + 1}`);
+    const night = Date.parse("2026-12-27T23:00:00+09:00"), noon = Date.parse("2026-12-27T13:00:00+09:00");
+    const d = decideJobNearPrep({ ids, ran: new Set(), day: "2026-12-27", env: {}, nowMs: night });
+    assert.equal(d.run, true); assert.equal(d.unran.length, 43); assert.equal(d.total, 43); assert.equal(d.capMin, 48);
+    assert.equal(d.line, "近い番の頼みの下ごしらえ（#1698・依頼の env）: 写しの日 2026-12-27 に一度も流れていない問題 43/43 → 先に LLM を呼ばない回で頼みを作る（依頼の env・$0・長さの上限 48分）");
+    assert.deepEqual(decideJobNearPrep({ ids, ran: new Set(ids.slice(3)), day: "d", env: {}, nowMs: night }).unran, ["q1", "q2", "q3"]);
+    const all = decideJobNearPrep({ ids, ran: new Set(ids), day: "d", env: {}, nowMs: night });
+    assert.equal(all.run, false); assert.match(all.line, /0\/43 → 要らない/);
+    const snapOff = decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_DB_SNAPSHOT: "off" }, nowMs: night });
+    assert.equal(snapOff.run, false); assert.match(snapOff.line, /EXAM_DB_SNAPSHOT=off の依頼/);
+    const sh = decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_NEAR_PREP_JOBS: "shadow" }, nowMs: night });
+    assert.equal(sh.run, false); assert.equal(sh.unran.length, 43, "影でも数える"); assert.match(sh.line, /数えるだけ/);
+    assert.equal(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_NEAR_PREP_JOBS: "off" }, nowMs: night }).run, false);
+    assert.match(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_NEAR_PREP_JOBS: "night" }, nowMs: noon }).line, /昼は流さない（EXAM_NEAR_PREP_JOBS=night・JST 13時）/);
+    assert.equal(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_NEAR_PREP_JOBS: "night" }, nowMs: night }).run, true);
+    assert.equal(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: {}, nowMs: noon }).run, true, "既定 on は昼の OpenAI の組でも作る（LLM を呼ばない）");
+    assert.equal(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: { EXAM_NEAR_PREP_MIN: "44" }, nowMs: night }).run, false);
+    // 夜だけの依頼
+    const late = decideJobNearPrep({ ids, ran: new Set(), day: "d", env: {}, nowMs: Date.parse("2026-12-28T08:50:00+09:00"), nightOnly: true });
+    assert.equal(late.run, true); assert.equal(late.capMin, 10); assert.match(late.line, /長さの上限 10分＝夜だけの依頼なので JST 9時まで（本来 48分）/);
+    const tooLate = decideJobNearPrep({ ids, ran: new Set(), day: "d", env: {}, nowMs: Date.parse("2026-12-28T08:57:00+09:00"), nightOnly: true });
+    assert.equal(tooLate.run, false); assert.match(tooLate.line, new RegExp(`JST 9時まで 3分`)); assert.ok(3 < NIGHT_PREP_MIN_LEFT);
+    assert.equal(decideJobNearPrep({ ids, ran: new Set(), day: "d", env: {}, nowMs: noon, nightOnly: true }).run, false, "昼に入った夜だけの依頼はしない");
+    const early = decideJobNearPrep({ ids, ran: new Set(), day: "d", env: {}, nowMs: night, nightOnly: true });
+    assert.equal(early.capMin, 48); assert.ok(!/夜だけの依頼なので/.test(early.line));
+    // 悪い入力
+    assert.equal(decideJobNearPrep({ ids: ["", "q1", "q1", 5 as unknown as string], ran: new Set(), day: "d", env: {}, nowMs: night }).total, 1);
+    assert.equal(decideJobNearPrep({ ids: [], ran: new Set(), day: "d", env: {}, nowMs: night }).run, false);
+  });
+  await t("依頼の引数と env: 段・下書き・置き場・持っていく引数は依頼と同じ・会話の指定が無ければ auto・最後の Claude を外す・元の env は変えない・長さの上限と1行", () => {
+    assert.deepEqual(jobNearPrepArgv({ label: jobPrepLabelOf("fair-1227-a-openai"), ids: ["q1", "q2"], stage: "brain", draftIds: ["q2", "q9"], problems: "C:/p/alt.json", extra: ["--conv=YUMA3", "--kb-rules=off", "--baseline=main"] }),
+      ["scripts/brain-exam.ts", "--label=fair-1227-a-openai-prep", "--only=q1,q2", "--stage=brain", "--draft-ids=q2", "--problems=C:/p/alt.json", "--kb-rules=off", "--no-judge", "--repeat=1", "--conv=YUMA3", "--input-diff=off"],
+      "持っていかない引数（--baseline）は付けない");
+    assert.deepEqual(jobNearPrepArgv({ label: "x-prep", ids: ["q1"], stage: "", draftIds: [], problems: null }), ["scripts/brain-exam.ts", "--label=x-prep", "--only=q1", "--stage=auto", "--no-judge", "--repeat=1", "--conv=auto", "--input-diff=off"]);
+    assert.equal(jobPrepLabelOf("lb"), "lb-prep"); assert.equal(jobPrepLabelOf("lb", 1), "lb-prep2");
+    assert.ok(!/-(m|a|g|x)$/.test(jobPrepLabelOf("spco-off-1227")) && jobPrepLabelOf("spco-off-1227") !== "spco-off-1227");
+    const base = { LLM_TEST_FINAL_CLAUDE: "1", FOO: "1" };
+    const e = jobNearPrepEnv(base, { stopFile: "/tmp/s" });
+    assert.equal(e.LLM_TEST_FINAL_CLAUDE, "0", "最後の Claude の確かめの脚でも下ごしらえは Claude に行かない（係が deepseek-all を付ける）");
+    assert.equal(e.LLM_CASSETTE, "probe"); assert.equal(e.LLM_CASSETTE_PROBE_RECORD, "off"); assert.equal(e.EXAM_MAX_USD, NEAR_PREP_SAFETY_USD.toFixed(2)); assert.equal(e.EXAM_STOP_FILE, "/tmp/s"); assert.equal(e.FOO, "1");
+    assert.equal(base.LLM_TEST_FINAL_CLAUDE, "1", "元の env はそのまま");
+    assert.equal(nearPrepMaxMin({}, 93), 98, "表の 93問は 98分（12/25・12/26 は 45分で切られた）"); assert.equal(nearPrepMaxMin({}, 10), 45); assert.equal(nearPrepMaxMin({}, 500), 120);
+    assert.equal(nearPrepMaxMin({ EXAM_NEAR_PREP_MAX_MIN: "30" }, 93), 30, "明示の env が先"); assert.equal(nearPrepMaxMin({}, Number.NaN), 45); assert.equal(nearPrepMaxMin({}, 0), 45);
+    const line = jobPrepLine({ rows: 43, errors: 43, problems: 43, keyed: { match_conductor_focus: 80, conductor_turn_vectors: 78 }, keyedProblems: 41, realUsd: 0 }, { secs: 1200, code: 1, timedOut: true, asked: 43, label: "fair-1227-a-openai-prep" });
+    assert.equal(line, "下ごしらえ（依頼の env・fair-1227-a-openai-prep）: 43問を頼んで 43問が流れた・結果の行 43（失敗 43＝LLM を呼ばない回は答えが無いので失敗で正しい）・1200秒（長さの上限で途中で止めた）・終わりの番号 1・控えが無かった鍵が要る読み 158回 41問（＝頼みにした・match_conductor_focus 80・conductor_turn_vectors 78）・費用 $0.000");
+    assert.match(jobPrepLine({ rows: 0, errors: 0, problems: 0, keyed: {}, keyedProblems: 0, realUsd: null }, { secs: 1, code: null, timedOut: false, asked: 2, label: "x" }), /鍵が要る読み 0回 0問（＝頼みにした・0）・費用 読めない$/);
+  });
+  await t("係の配線（構造）: 作業ツリーを合わせた後・本番の見張りの中・cmd と brain-exam の道の前に下ごしらえ→止められたら戻す→作った時だけ解いて材料の関所", () => {
+    const src = readFileSync("scripts/exam-conductor.ts", "utf8").replace(/\r\n/g, "\n"); // 作業ツリーは CRLF のことがある（関数の終わり「\n}\n」で切る）
+    const CALL = "await nearPrepInRun(j, { setChild: (c) => { cur = c; }, stopped: () => !!stopped })";
+    /** runJob の中の順（合わせる→見張り→try→下ごしらえ→止められたら戻す→作った時だけ解いて関所→cmd の道）が守られているか。理由を返す（守られていれば null） */
+    const wiringWhy = (s: string): string | null => {
+      const run = s.indexOf("async function runJob(");
+      if (run < 0) return "runJob が無い";
+      const body = s.slice(run, s.indexOf("\n}\n", run));
+      const sync = body.indexOf("syncExamWorktree(");
+      const watch = body.indexOf("const watch = setInterval(");
+      const tryAt = watch < 0 ? -1 : body.indexOf("  try {", watch);
+      const call = body.indexOf(CALL);
+      const back = call < 0 ? -1 : body.indexOf("if (stopped) { requeueJob(j);", call);
+      const gate = call < 0 ? -1 : body.indexOf("if (prepped) {", call);
+      const cmd = tryAt < 0 ? -1 : body.indexOf('if (j.runner === "cmd") {', tryAt);
+      if (!(sync > 0 && watch > sync && tryAt > watch && call > tryAt && back > call && gate > back && cmd > gate)) return `順: 合わせる ${sync}・見張り ${watch}・try ${tryAt}・下ごしらえ ${call}・戻す ${back}・関所 ${gate}・cmd ${cmd}`;
+      const gateBody = body.slice(gate, cmd);
+      if (!/listPending\(join\(examCacheRoot\(\), "db-snapshot"\)\)/.test(gateBody) || !/materialSkipAtRun\(j, pre, nearResolveHook\(j, "before"\)\)\) return;/.test(gateBody)) return "作った頼みを解いてから材料の関所、が無い";
+      if (body.split("nearPrepInRun(").length - 1 !== 1) return "呼ぶ所が1つでない";
+      return null;
+    };
+    assert.equal(wiringWhy(src), null);
+    // 自己点検: 悪い配線を止める（合わせる前に流す・見張りの外・関所なし・2か所で呼ぶ）
+    const syncAt = src.indexOf("    const sy = syncExamWorktree(");
+    assert.ok(syncAt > 0);
+    const noCall = src.replace(`    const prepped = ${CALL};\n`, "    const prepped = false;\n");
+    assert.notEqual(noCall, src);
+    assert.ok(wiringWhy(noCall.slice(0, syncAt) + `    const prepped = ${CALL};\n` + noCall.slice(syncAt)), "作業ツリーを合わせる前に流すのは止める");
+    const outside = noCall.replace("  const watch = setInterval(", `  const prepped0 = ${CALL};\n  const watch = setInterval(`);
+    assert.ok(wiringWhy(outside), "本番の見張りの外で流すのは止める");
+    assert.ok(wiringWhy(src.replace('if (materialSkipAtRun(j, pre, nearResolveHook(j, "before"))) return;\n    }', "}")), "作った頼みを解かずに流すのは止める");
+    assert.ok(wiringWhy(src.replace('    if (j.runner === "cmd") {', `    await nearPrepInRun(j);\n    if (j.runner === "cmd") {`)), "2か所で呼ぶのは止める");
+    const fn = src.slice(src.indexOf("async function nearPrepInRun("), src.indexOf("\n}\n", src.indexOf("async function nearPrepInRun(")));
+    assert.ok(fn.length > 500 && fn.length < 8000, `下ごしらえの関数だけを切り出せた（${fn.length}字）`);
+    assert.ok(fn.includes("jobNearPrepEnv(env, { stopFile })") && !fn.replace(/jobNearPrepEnv/g, "").includes("nearPrepEnv(") && !fn.includes("{ ...env }"), "依頼の env は LLM を呼ばない形（jobNearPrepEnv）だけで流す");
+    assert.ok(fn.includes("const env: Record<string, string> = { ...jobBaseEnv(j), ...(j.env ?? {}) };"), "依頼の env（係の下敷き＋依頼）");
+    assert.ok(fn.includes("o.setChild?.(r.child)") && fn.includes("o.setChild?.(null)") && fn.includes("if (o.stopped?.()) break;"), "本番の見張りが止められる");
+    assert.ok(fn.includes("await cleanupRun(j.cwd, label, prepOut, startSize)"), "テストの会話の片付け");
+    assert.ok(fn.includes("movePrepResults(resDir, label, { keepCost: false })") && fn.includes("movePrepResults(resDir, label, { keepCost: (out.realUsd ?? 0) > 0 })"), "前の書きかけと今の結果を near-prep へ");
+    assert.ok(fn.includes("const recDir = join(RES, NEAR_PREP_RESULTS_SUBDIR);") && !/join\(RES, `\$\{j\.label\}/.test(fn) && !fn.includes(".out.log"), "記録と子の口は results の直下に置かない（<label>.json を結果として読む所・.out.log を読む所に混ぜない）");
+    assert.ok(fn.includes("nightOnly: !!j.nightOnly"), "夜だけの依頼は9時の後へ押さない");
+    const table = readFileSync("scripts/realmiss-table-run.ts", "utf8");
+    assert.ok(table.includes("nearPrepMaxMin(process.env, o.unran.length) * 60_000"), "表の下ごしらえも長さを問題の数に合わせる");
   });
 
   const root = mkdtempSync(join(tmpdir(), "near-prep-"));
@@ -138,6 +279,55 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
         if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
         if (prevFree === undefined) delete process.env.EXAM_KEYED_LANE_FREE; else process.env.EXAM_KEYED_LANE_FREE = prevFree;
       }
+    });
+
+    // ⑤ 2026-12-27 作業員W2（#1698 頼み2）: 組の試験の2つの脚（off→on・12/26 の shd1226-off・12/27 の spco-off-1227 の形）
+    await t("組の試験の2つの脚: 依頼の下ごしらえ（失敗の行＝印なし）→解く→off も on も欠け 0・下ごしらえなしは最初の脚だけ欠ける", async () => {
+      const dir = join(root, "db-snapshot-jobs"), day = "2026-12-27", day0 = "2026-12-26";
+      const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
+      const bodyOf = () => JSON.stringify({ query_embedding: "[0.2]", p_before: "2026-12-27T10:00:00Z", p_exclude_conv: "orig", p_exclude_pc: "pcA", match_count: 30, max_distance: 0.3, p_writer: "takeuchi" });
+      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY;
+      globalThis.fetch = (async () => new Response("[]", { status: 401 })) as typeof fetch;
+      try {
+        process.env.EXAM_DB_SNAPSHOT_DAY = day;
+        let pid = "q1";
+        const st = installDbSnapshot({ dir, excludeIds: () => ["convA", "pcA"], keyHint: () => pid });
+        const keyed = () => Object.values(st.skipKeyed ?? {}).reduce((a, b) => a + b, 0);
+        const leg = async (ids: string[], d: string, label: string | null) => { const k0 = keyed(); for (const id of ids) { pid = id; const kb = keyed(); await fetch(u, { method: "POST", body: bodyOf() }); if (label) markNearRan(dir, d, id, { label, keyedMiss: keyed() - kb }); } return keyed() - k0; };
+        const resolveAll = (d: string) => { const p = join(dir, d, "pending"); let k = 0; for (const f of existsSync(p) ? readdirSync(p) : []) { writeFileSync(join(dir, d, f), JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: "[]", at: "x", table: "match_conductor_focus" })); unlinkSync(join(p, f)); k++; } return k; };
+        const calls = jobExamCallsOf({ runner: "cmd", cmds: [["scripts/brain-exam.ts", "--label=shd-off", "--only=q1,q2,q3", "--stage=brain"]] });
+        assert.equal(calls.groups.length, 1);
+        const ids = calls.groups[0].ids;
+        const d1 = decideJobNearPrep({ ids, ran: readNearRan(dir, day), day, env: {}, nowMs: Date.parse("2026-12-27T23:00:00+09:00") });
+        assert.equal(d1.run, true); assert.deepEqual(d1.unran, ids);
+        assert.equal(await leg(d1.unran, day, null), 3, "下ごしらえ（off の依頼の env）で頼みができる（失敗の行なので印は置かない）");
+        assert.deepEqual([...readNearRan(dir, day)], [], "下ごしらえは流れた印にならない");
+        assert.equal(resolveAll(day), 3, "係が下ごしらえの後に解く");
+        assert.equal(await leg(ids, day, "shd-off"), 0, "最初の脚（off）も欠け 0");
+        const d2 = decideJobNearPrep({ ids, ran: readNearRan(dir, day), day, env: {}, nowMs: Date.parse("2026-12-27T23:30:00+09:00") });
+        assert.equal(d2.run, false, "後の脚は印がある＝下ごしらえ要らない"); assert.match(d2.line, /0\/3 → 要らない/);
+        assert.equal(await leg(ids, day, "shd-on"), 0, "後の脚（on）も欠け 0");
+        // 直す前の形（下ごしらえなし・別の日）: 最初の脚だけ欠け、係の after の解きの後に流れた脚は 0＝片方の脚だけ欠けて比べが空になる
+        process.env.EXAM_DB_SNAPSHOT_DAY = day0;
+        const firstMiss = await leg(ids, day0, null);
+        resolveAll(day0);
+        const secondMiss = await leg(ids, day0, null);
+        assert.equal(firstMiss, 3, "直す前: 最初の脚だけ全部欠ける");
+        assert.equal(secondMiss, 0, "直す前: 後の脚は 0");
+      } finally {
+        globalThis.fetch = orig;
+        if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
+      }
+    });
+    await t("表の控えを読む: *.realmiss.json だけ・読めない物は落とす・置き場が無ければ空", () => {
+      const rd = join(root, "notes"); mkdirSync(rd, { recursive: true });
+      writeFileSync(join(rd, "rt-main-1227.realmiss.json"), JSON.stringify({ snapDay: "2026-12-27", parts: [{ ids: ["q1"], completed: true }] }));
+      writeFileSync(join(rd, "rt-on-1227.realmiss.json"), "{壊れた");
+      writeFileSync(join(rd, "rt-main-1227.jsonl"), "{}");
+      const notes = readTableNotesIn(rd);
+      assert.equal(notes.length, 1);
+      assert.deepEqual([...ranFromNotes(notes, "2026-12-27")], ["q1"]);
+      assert.deepEqual(readTableNotesIn(join(root, "無い")), []);
     });
   } finally { rmSync(root, { recursive: true, force: true }); }
   console.log(`exam-near-prep ok ${n}`);

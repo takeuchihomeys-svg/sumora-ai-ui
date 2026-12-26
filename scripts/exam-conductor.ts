@@ -39,6 +39,7 @@ import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNight
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
+import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, ranFromNotes, readNearRan, readPrepOutcome, readTableNotesIn, snapDayOf } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
 import { realPartUsd } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）: 晩の上限は OpenAI の余りの分を引いて数える
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
@@ -1637,6 +1638,68 @@ function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): NearH
   return { ran: true, why: null, status: r.status };
 }
 /**
+ * 2026-12-27 作業員W2（#1698 頼み2・統括役 12/27 6時台「下ごしらえを全部の brain-exam の依頼に広げる」）: 依頼の brain-exam の問題のうち、その写しの日に一度も流れていない問題だけ、
+ *   依頼の env（jobBaseEnv＋依頼の env）で LLM を呼ばない回（probe・録らない・判定なし・$0.05 の歯止め）を流して鍵が要る読みの頼みを作る（解くのは呼んだ所）。
+ *   結果のファイルは results/near-prep/ へ移す（stub の答えを監査に混ぜない）。記録は係の口と exam-queue/results/near-prep/<label>.json・子の口は同じ所の <label>.log
+ *   （results の直下に置かない＝<label>.json を結果として読む所（exam-runs-sync・夜の費用の監査など）と .out.log を読む所に混ぜない）。
+ *   表の台本の依頼は自分で下ごしらえする＝数えない（scripts/lib/exam-near-prep.ts jobExamCallsOf）。読めない・失敗しても依頼は流す。
+ *   o.setChild: 本番の見張り（runJob の watch）が止められるように子を渡す。o.stopped: 見張りが止めたら次の組を流さない。返り: 流したか
+ */
+async function nearPrepInRun(j: ExamJob & { file: string }, o: { setChild?: (c: ReturnType<typeof spawn> | null) => void; stopped?: () => boolean } = {}): Promise<boolean> {
+  try {
+    const calls = jobExamCallsOf({ runner: j.runner, readOnly: j.readOnly, only: j.only, stage: j.stage, draftIds: j.draftIds, selectRag: j.selectRag, replyHintFile: j.replyHintFile, cmds: j.runner === "cmd" ? (j.cmds ?? []).map((c) => splitCmdArgs(c)) : undefined });
+    if (calls.skip) return false;
+    const env: Record<string, string> = { ...jobBaseEnv(j), ...(j.env ?? {}) };
+    const all: Record<string, string | undefined> = { ...process.env, ...env };
+    const day = snapDayOf(all);
+    const resDir = resultsDirOf(j.cwd);
+    const recDir = join(RES, NEAR_PREP_RESULTS_SUBDIR);
+    mkdirSync(recDir, { recursive: true });
+    const ran = new Set([...readNearRan(join(examCacheRoot(), "db-snapshot"), day), ...ranFromNotes(readTableNotesIn(resDir), day)]);
+    const groups: Array<Record<string, unknown>> = [];
+    let any = false;
+    for (const [k, g] of calls.groups.entries()) {
+      if (o.stopped?.()) break;
+      const d = decideJobNearPrep({ ids: g.ids, ran, day, env: all, nightOnly: !!j.nightOnly });
+      log(`  ${d.line}${calls.groups.length > 1 ? `（組 ${k + 1}/${calls.groups.length}${g.problems ? `・問題の置き場 ${g.problems}` : ""}）` : ""}`);
+      const rec: Record<string, unknown> = { group: k + 1, problems: g.problems, extra: g.extra, mode: d.mode, total: d.total, unran: d.unran.length, run: d.run, capMin: d.capMin };
+      groups.push(rec);
+      if (!d.run) continue;
+      const label = jobPrepLabelOf(j.label, k);
+      movePrepResults(resDir, label, { keepCost: false }); // 前の回の書きかけ（係が落ちた等）を続きにしない
+      const stopFile = join(recDir, `${label}.stop`);
+      try { unlinkSync(stopFile); } catch { /* 無い */ }
+      const prepOut = join(recDir, `${j.label}.log`);
+      appendFileSync(prepOut, `\n=== ${new Date().toISOString()} 下ごしらえ ${label}（${d.unran.length}問・上限 ${d.capMin}分）===\n`);
+      const startSize = statSync(prepOut).size;
+      const t0 = Date.now();
+      let timedOut = false;
+      const lane = businessHoursLane();
+      const r = runTsx(j.cwd, jobNearPrepArgv({ label, ids: d.unran, stage: g.stage, draftIds: g.draftIds, problems: g.problems, extra: g.extra }),
+        { ...(jobNearPrepEnv(env, { stopFile }) as Record<string, string>), ...(lane ? { EXAM_CONCURRENCY: String(lane) } : {}) }, prepOut);
+      o.setChild?.(r.child);
+      const capMs = d.capMin * 60_000;
+      // 長さの上限では止める印を置く（問題の区切りで止まる・片付けはいつも通り）。15分たっても終わらない時だけ止める
+      const tick = setInterval(() => {
+        const el = Date.now() - t0;
+        if (!timedOut && el > capMs) { timedOut = true; try { writeFileSync(stopFile, "cap"); } catch { /* 次の拍で */ } }
+        if (el > capMs + 15 * 60_000) killTree(r.child.pid);
+      }, 15_000);
+      let code: number | null = null;
+      try { code = await r.done; } finally { clearInterval(tick); o.setChild?.(null); try { unlinkSync(stopFile); } catch { /* 無い */ } } // 終わった子の番号を見張りに残さない（番号が使い回された別の処理を止めない）
+      const secs = Math.round((Date.now() - t0) / 1000);
+      await cleanupRun(j.cwd, label, prepOut, startSize); // 煙の1問・入力の比べの子と同じ片付け（止めた・落ちた時のテストの会話の残りを消す）
+      const out = readPrepOutcome(resDir, label);
+      const mv = movePrepResults(resDir, label, { keepCost: (out.realUsd ?? 0) > 0 });
+      log(`  ${jobPrepLine(out, { secs, code, timedOut, asked: d.unran.length, label })}${mv.moved.length ? `・結果のファイル ${mv.moved.length}本を results/near-prep/ へ` : ""}${mv.kept.length ? `・results に残した ${mv.kept.join(",")}` : ""}`);
+      Object.assign(rec, { label, secs, code, timedOut, rows: out.rows, errors: out.errors, ran: out.problems, keyed: out.keyed, keyedProblems: out.keyedProblems, realUsd: out.realUsd });
+      any = true;
+    }
+    try { writeFileSync(join(recDir, `${j.label}.json`), JSON.stringify({ at: new Date().toISOString(), label: j.label, day, groups, skipped: calls.skipped }, null, 1)); } catch { /* 書けなくても流す */ }
+    return any;
+  } catch (e) { log(`  下ごしらえ（#1698）の失敗（依頼はそのまま流す）: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); return false; }
+}
+/**
  * 2026-12-24 作業員W2（台帳 #1669 ②・統括役「材料が読めるか…お金を使う前に数えて、足りなければ $0 で止める形に」）: 流す直前の材料の関所。
  *   流す前の解き（before）の後も解けない頼みが多い時は もう一度だけ解き、まだ多ければ流さずに済みへ移して知らせる（$0）。
  *   12/23 の晩は解きの台本が ENOENT で落ち、頼み 589 の大半が残ったまま rt-main/rt-on が流れた（$6.79・比べが空）。
@@ -1799,6 +1862,14 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
   let cur: ReturnType<typeof spawn> | null = null;
   const watch = setInterval(async () => { const h = await prodHealthy(); if (!h.ok && !stopped) { stopped = h.why; log(`  ⏹ 本番の調子が悪い → 止める（${h.why}）`); killTree(cur?.pid); } }, prodWatchMs());
   try {
+    // 2026-12-27 作業員W2（#1698 頼み2）: brain-exam の依頼は、その写しの日に一度も流れていない問題の頼みを依頼の env で先に作り（LLM なし・$0）、ここで解いて材料の関所をもう一度見る
+    //   （係の before の解きと関所は作業ツリーを合わせる前＝下ごしらえで作った頼みはここで解く）。下ごしらえの子も本番の見張りが止める。止める EXAM_NEAR_PREP_JOBS=off（scripts/lib/exam-near-prep.ts）
+    const prepped = await nearPrepInRun(j, { setChild: (c) => { cur = c; }, stopped: () => !!stopped });
+    if (stopped) { requeueJob(j); log(`  順番待ちに戻した（${j.label}・下ごしらえの間に本番の調子が悪くなった）`); return; }
+    if (prepped) {
+      const pre = listPending(join(examCacheRoot(), "db-snapshot"));
+      if (materialSkipAtRun(j, pre, nearResolveHook(j, "before"))) return;
+    }
     if (j.runner === "cmd") {
       log(`流す: ${j.label}（${j.owner}・${j.switch}・${j.cmds!.length}本・${j.cwd}）`);
       const codes: Array<number | null> = [];
