@@ -30,8 +30,10 @@ import { firstRaw, genNoteOf, lastRawOf, otherRuler, rawVersionsOf, rulerCompare
 import { ledgerOfDs, ledgerOfExit } from "./lib/brain-override-ledger";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { setupLlmTest } from "./lib/llm-test-harness";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { reconnectRowOf, type ReconnectRow } from "../app/lib/root-cause-reconnect";
 import { resolveReplyScene } from "../app/lib/reply-scene";
+import { AIX_GREETING_EXCLUDED_METRIC, aixGreetingAsReplyOf, aixGreetingLine, tallyAixGreeting, type GreetingAsReply, type GreetingSend } from "./lib/aix-greeting-as-reply";
 
 const arg = (k: string, d: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=")[1] || d;
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -49,7 +51,11 @@ const EARLIEST = "2026-05-01T00:00:00Z";
 const SOURCE = "root-cause-diff";
 // 2026-12-24 W2（#1665）: 物差しの版。この日から 気遣い・名乗り・探す約束・内覧の誘い・申込の後の番・待ち合わせ・古い判断 を読み違い（read:missing_*）に数えない
 //   （同じ30日で read:missing_answer 17→2・missing_proposal 9→2・missing_next 12→14・3つの合計 38→18）＝数が落ちたのは物差しの直しで、質が上がったのではない
-const RULER = "2026-12-24-w2-1665";
+// 2026-12-27 W2（#1665・統括役 12/27 0時台「読み違いと分けて数えるのは良い」）: AIX【内覧挨拶】の送信が返信の記録（line_reply ほか）に入った番を層に分けない
+//   （画面の内覧挨拶のピッカーの保存に entry_source が無い＝記録の付け方の穴。12/26 の 30日で 167番のうち 12番・read:missing_next 15番のうち 5番）。
+//   見分けは scripts/lib/aix-greeting-as-reply.ts（AIX の送信の記録と同じ文か・決まった文の形）。外した数は root_turns_excluded:aix_greeting に別に書く＝数が落ちたのは物差しの直し
+//   同じ版で、会話の束ごとの判断の記録とスタッフの文の読みを頁で読む（前は 1,000行で切れ、竹内さんの番の見分けが欠けていた）＝竹内さんの数が増えたのも物差しの直し
+const RULER = "2026-12-27-w2-1665b";
 
 const L: LedgerLookup = {
   ofExit: (e) => { const r = ledgerOfExit(e); return r ? { id: r.id, layer: r.layer } : null; },
@@ -149,13 +155,20 @@ async function main() {
   // ブレインの勝った決まり（その番の前の最後の判断）・送り手（竹内さんか）
   const convs = [...new Set(turns.map((r) => r.conversation_id))];
   const dsOf = new Map<string, Array<{ at: string; ds: string | null; aix?: string | null; picker?: string | null }>>(), writerOf = new Map<string, Array<{ at: string; w: string }>>();
+  const greetOf = new Map<string, GreetingSend[]>();
   const fromPad = new Date(Date.parse(from) - 2 * 86_400_000).toISOString(), toPad = new Date(Date.parse(to) + 3_600_000).toISOString();
   for (let i = 0; i < convs.length; i += 40) {
     const chunk = convs.slice(i, i + 40);
-    const { data: logs } = await sb.from("brain_decision_logs").select("conversation_id, created_at, decision_source, suggested_reply_mode, suggested_action, suggested_check_pattern").in("conversation_id", chunk).gte("created_at", fromPad).lt("created_at", toPad).limit(20000);
+    // 2026-12-27 W2（#1665）: 束ごとの読みは頁で読む（前は .limit(20000) でも1回 1,000行で切れていた: 12/26 の 30日で 束1 のスタッフの文 1,582行のうち 582行が落ち、竹内さんの番の見分けが欠けた）
+    const logs = await fetchAllRows<{ conversation_id: string; created_at: string; decision_source: string | null; suggested_reply_mode: string | null; suggested_action: string | null; suggested_check_pattern: string | null }>((a, b) => sb.from("brain_decision_logs").select("conversation_id, created_at, decision_source, suggested_reply_mode, suggested_action, suggested_check_pattern").in("conversation_id", chunk).gte("created_at", fromPad).lt("created_at", toPad).order("id").range(a, b), { label: "root-cause-diff brain_decision_logs" });
     for (const l of (logs ?? []) as Array<{ conversation_id: string; created_at: string; decision_source: string | null; suggested_reply_mode: string | null; suggested_action: string | null; suggested_check_pattern: string | null }>) { const a = dsOf.get(l.conversation_id) ?? []; a.push({ at: l.created_at, ds: l.decision_source, aix: l.suggested_reply_mode === "aix" ? l.suggested_action : null, picker: l.suggested_check_pattern }); dsOf.set(l.conversation_id, a); }
-    const { data: msgs } = await sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", chunk).neq("sender", "customer").gte("created_at", from).lt("created_at", toPad).limit(20000);
+    const msgs = await fetchAllRows<{ conversation_id: string; created_at: string; staff_writer: string | null }>((a, b) => sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", chunk).neq("sender", "customer").gte("created_at", from).lt("created_at", toPad).order("id").range(a, b), { label: "root-cause-diff messages" });
     for (const m of (msgs ?? []) as Array<{ conversation_id: string; created_at: string; staff_writer: string | null }>) { const a = writerOf.get(m.conversation_id) ?? []; a.push({ at: m.created_at, w: String(m.staff_writer ?? "") }); writerOf.set(m.conversation_id, a); }
+    // 2026-12-27 W2（#1665）: AIX【内覧挨拶】の送信（送った物だけ・文は送った文）。返信の記録に入った AIX の送信を層に分けない為（頁で読む＝1,000行で切れない）
+    //   読めない時は止める（外さずに続けると AIX の送信を読み違いに数える）
+    const gl = await fetchAllRows<{ conversation_id: string; sent_at: string; generated_text: string | null; app_sub_mode: string | null }>((a, b) => sb.from("aix_usage_logs").select("conversation_id, sent_at, generated_text, app_sub_mode").in("conversation_id", chunk).eq("aix_type", "greeting_viewing").not("sent_at", "is", null)
+      .gte("sent_at", fromPad).lt("sent_at", toPad).order("id").range(a, b), { label: "root-cause-diff aix_usage_logs" });
+    for (const g of gl) { const a = greetOf.get(String(g.conversation_id)) ?? []; a.push({ at: g.sent_at, text: g.generated_text, sub: g.app_sub_mode }); greetOf.set(String(g.conversation_id), a); }
   }
   const lastBefore = <T extends { at: string }>(a: T[] | undefined, at: string) => (a ?? []).filter((x) => x.at <= at).sort((x, y) => (x.at < y.at ? 1 : -1))[0] ?? null;
   const nearest = (a: Array<{ at: string; w: string }> | undefined, at: string) => {
@@ -163,6 +176,16 @@ async function main() {
     for (const x of a ?? []) { const d = Math.abs(Date.parse(x.at) - t0); if (d <= 15 * 60_000 && (!best || d < best.d)) best = { d, w: x.w }; }
     return best?.w ?? "";
   };
+  // 2026-12-27 W2（#1665）: 返信の記録に入った AIX【内覧挨拶】の送信を層に分ける前に外す（読み違いではなく記録の付け方の穴・数は別の名前で書く）
+  const greetHits: Array<{ hit: GreetingAsReply; takeuchi: boolean; ex: string }> = [];
+  const replyTurns = turns.filter((r) => {
+    const hit = aixGreetingAsReplyOf(r, greetOf.get(r.conversation_id));
+    if (!hit) return true;
+    greetHits.push({ hit, takeuchi: nearest(writerOf.get(r.conversation_id), r.created_at) === "takeuchi", ex: `${r.conversation_id.slice(0, 8)}/${r.id.slice(0, 8)}` });
+    return false;
+  });
+  const greet = tallyAixGreeting(greetHits);
+  console.log(aixGreetingLine(greet, turns.length));
 
   // DeepSeek だけを呼ぶ（Claude は呼ばない）。使用量の記録の入口（llm-test-harness）を通し、夜の鎖からも同じ形で動くよう種類を自分で付ける
   if (LLM_BUDGET > 0 && !process.env.LLM_TEST_MODE && !process.env.LLM_TEST_FINAL_CLAUDE) process.env.LLM_TEST_MODE = "deepseek-all";
@@ -173,7 +196,7 @@ async function main() {
   const eyes: Array<{ id8: string; conv8: string; customer: string; bdir: string; erdHead: string; raw: string; draft: string; sent: string; verdicts: TurnOut["verdicts"] }> = [];
   // 2026-12-24 W2（#1665）: 同じ会話の前の番と同じブレインの方向＝古い判断の使い回し（758091e4 は朝の内覧の前の方向を夕方の内覧の後に使っていた）
   const prevBdir = new Map<string, string>();
-  for (const r of turns) {
+  for (const r of replyTurns) {
     const repeated = !!r.bdir && prevBdir.get(r.conversation_id) === r.bdir;
     if (r.bdir) prevBdir.set(r.conversation_id, r.bdir);
     const t: RootTurn = {
@@ -248,7 +271,7 @@ async function main() {
   }
 
   // --to の読み直しは窓の終わりの日を名前に（同じ晩に 30日ずつ何本も読むので、晩の名前だと上書きになる）
-  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`), JSON.stringify({ day, from, to, n, nT, spent, ruler, turns: out, eyes }, null, 1));
+  writeFileSync(join(CACHE, `${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`), JSON.stringify({ day, from, to, n, nT, spent, ruler, aixGreeting: greet, turns: out, eyes }, null, 1));
   if (!BACKFILL) writeFileSync(recentF, JSON.stringify({ day, keys: Object.fromEntries(ranked.map(([k, c]) => [k, c.all])) }));
 
   if (has("reconnect")) {
@@ -263,9 +286,13 @@ async function main() {
     const pastKeys = existsSync(pastF) ? (JSON.parse(readFileSync(pastF, "utf8")) as { keys: Record<string, { n: number }> }).keys : {};
     for (const l of ROOT_LAYERS) {
       const c = byLayer.get(l) ?? { all: 0, tk: 0, pregen: 0 };
-      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3), ruler: ruler === "next" ? RULER_NEXT_NAME : RULER } });
+      up.push({ day, metric: `root_layer:${l}`, scope: "all", value: c.all, n, source: SOURCE, detail: { layer: l, pregen_by_D: c.pregen, days: DAYS, llm_usd: +spent.usd.toFixed(3), ruler: ruler === "next" ? RULER_NEXT_NAME : RULER, excluded_aix_greeting: greet.n } });
       up.push({ day, metric: `root_layer:${l}`, scope: "takeuchi", value: c.tk, n: nT, source: SOURCE, detail: { layer: l } });
     }
+    // 2026-12-27 W2（#1665）: 外した AIX【内覧挨拶】の送信の数（分母＝外す前の番の数）。例は頭8字だけ・文なし（物差しの名は同じ日の root_layer:<層> の detail.ruler）
+    const greetDetail = { by: greet.by, sub: greet.bySub, examples: greet.ex, days: DAYS };
+    up.push({ day, metric: AIX_GREETING_EXCLUDED_METRIC, scope: "all", value: greet.n, n: turns.length, source: SOURCE, detail: greetDetail });
+    up.push({ day, metric: AIX_GREETING_EXCLUDED_METRIC, scope: "takeuchi", value: greet.tk, n: nT + greet.tk, source: SOURCE, detail: greetDetail });
     for (const [k, c] of ranked) {
       const [layer] = k.split(":");
       const base = { layer, key: k.slice(layer.length + 1), examples: c.ex, ledger: c.ledger, fix: null, part: Object.entries(c.parts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, recent7: c.recent7, total: c.all + (pastKeys[k]?.n ?? 0), ruler: ruler === "next" ? RULER_NEXT_NAME : RULER };

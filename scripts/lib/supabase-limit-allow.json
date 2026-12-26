@@ -635,8 +635,6 @@
   "scripts/relearn.ts|human_motion_learn|1000ちょうど": 1,
   "scripts/repair-applying-status.ts|conversations|頁なし": 1,
   "scripts/replay-yesterday-build.ts|line_watch_turns": 1,
-  "scripts/root-cause-diff.ts|brain_decision_logs": 1,
-  "scripts/root-cause-diff.ts|messages": 1,
   "scripts/search-audit-report.ts|search_audits": 1,
   "scripts/search-morning-counts.ts|property_pickups": 1,
   "scripts/self-improve.ts|aix_usage_logs": 2,
