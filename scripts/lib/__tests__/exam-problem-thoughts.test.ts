@@ -57,7 +57,7 @@ const P = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "x",
   const input = [P("q1"), P("q2"), same, stale, null as unknown as ReturnType<typeof P>];
   const before = JSON.stringify(input);
   const f = withProblemThoughts(input, links);
-  t("結びのある問題に並びの決まった欄", JSON.stringify(f.problems[0].thoughts) === JSON.stringify(["ax:timing", "pr:no_push"]), f.problems[0]);
+  t("結びのある問題に並びの決まった欄", JSON.stringify((f.problems[0] as { thoughts?: unknown }).thoughts) === JSON.stringify(["ax:timing", "pr:no_push"]), f.problems[0]);
   t("結びの無い問題は欄を持たない", !(PROBLEM_THOUGHTS_FIELD in f.problems[1]));
   t("同じ欄の問題は同じ物（書き直さない）", f.problems[2] === same);
   t("結びの無くなった問題は欄を消す（古い結びを残さない）", !(PROBLEM_THOUGHTS_FIELD in f.problems[3]) && f.cleared === 1);
@@ -74,7 +74,7 @@ console.log("表が読めない時は前の欄を持ち越す");
   const prev = new Map<string, Record<string, unknown>>([["q1", P("q1", { thoughts: ["pr:aa"] })], ["q2", P("q2", { thoughts: ["bad", ""] })]]);
   const kept = P("q3", { thoughts: ["or:keep"] });
   const c = carryThoughts([P("q1"), P("q2"), kept, P("q4")], prev);
-  t("前に欄があった問題だけ持ち越す・形の違う欄は持ち越さない・今ある欄はそのまま", JSON.stringify(c.problems[0].thoughts) === JSON.stringify(["pr:aa"]) && !(PROBLEM_THOUGHTS_FIELD in c.problems[1]) && c.problems[2] === kept && !(PROBLEM_THOUGHTS_FIELD in c.problems[3]) && c.carried === 1, c);
+  t("前に欄があった問題だけ持ち越す・形の違う欄は持ち越さない・今ある欄はそのまま", JSON.stringify((c.problems[0] as { thoughts?: unknown }).thoughts) === JSON.stringify(["pr:aa"]) && !(PROBLEM_THOUGHTS_FIELD in c.problems[1]) && c.problems[2] === kept && !(PROBLEM_THOUGHTS_FIELD in c.problems[3]) && c.carried === 1, c);
   t("悪い入力: 空の前", carryThoughts([P("q1")], new Map()).carried === 0);
 }
 
