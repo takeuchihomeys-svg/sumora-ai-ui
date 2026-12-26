@@ -31,6 +31,8 @@ import { stationLearnApplyFactOf, STATION_LEARN_DIR, STATION_LEARN_SUMMARY_FILE,
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, mergeFamilyDays, familyStalls, writerWhereOf, FAMILY_RETIRE_DAYS, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
+import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
+import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { intakeFloating } from "./lib/pillar-intake-run";
@@ -669,6 +671,31 @@ export function cronRunsOf(rows: ReadonlyArray<{ started_at: string; finished_at
   }));
 }
 
+/** 2026-12-26 統括役（#1888・KB ec2da13e「直し済みの古い赤」）: 閉じていない台帳の行の next_step にある
+ *  「直し済み: <cron の名前か route> <sha> MM/DD HH:MM（MM/DD HH:MM の回で見る）」を読む（work_items の ilike の1回・200行まで）。
+ *  コミットの文を grep で探すと外れる（12/26 に別の直しを拾い・本当の直し 775979450 を拾わなかった）ので、直した人が台帳に1行書く形にした */
+export async function cronFixNoteFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["cronFixNotes"]> {
+  const { data, error } = await sb.from("work_items").select("id, next_step").ilike("next_step", "%直し済み%").not("stage", "in", "(done,dropped)").order("id").range(0, 199);
+  if (error) return null;
+  return ((data ?? []) as Array<{ id: number; next_step: string | null }>).flatMap((r) => parseCronFixNotes(r.next_step ?? "", nowMs, r.id));
+}
+
+/** 2026-12-26 統括役（#1888・KB 79dca53b）: 7日に答えた確認事項（500まで）と source_ref の台帳の行（段・持ち主・進みの時刻・next_step の最後の書き込みの印・柱の入れ物か）。小さい表の読み2回 */
+export async function ownerAnswerFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["ownerAnswers"]> {
+  const { data, error } = await sb.from("owner_questions").select("id, answered_at, source_ref").eq("status", "answered").gte("answered_at", new Date(nowMs - 7 * D).toISOString()).order("answered_at", { ascending: false }).range(0, 499);
+  if (error) return null;
+  const pairs = ((data ?? []) as Array<{ id: string; answered_at: string | null; source_ref: string | null }>).filter((q) => q.answered_at)
+    .flatMap((q) => ledgerIdsOfRef(q.source_ref).map((item) => ({ q8: String(q.id).slice(0, 8), answeredAt: q.answered_at as string, item })));
+  if (!pairs.length) return [];
+  const w = await sb.from("work_items").select("id, stage, owner, progress_at, next_step, parent_id, title").in("id", [...new Set(pairs.map((p) => p.item))]);
+  if (w.error) return null;
+  const by = new Map(((w.data ?? []) as Array<{ id: number; stage: string; owner: string | null; progress_at: string | null; next_step: string | null; parent_id: number | null; title: string | null }>).map((r) => [r.id, r] as const));
+  return pairs.flatMap((p) => {
+    const r = by.get(p.item);
+    return r ? [{ q8: p.q8, answeredAt: p.answeredAt, item: { id: r.id, stage: r.stage, owner: r.owner, progressAt: r.progress_at, lastStampAt: latestStampOf(r.next_step, nowMs), pillar: r.parent_id == null && /^【絶対・柱/.test(r.title ?? "") } }] : [];
+  });
+}
+
 /** 名前ごとの新しい60回（索引 (cron_name, started_at desc) で読む・10本ずつ・--only の回は読む所で外す＝cronRunsOf でも外す） */
 export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["cronJobs"]> {
   const names = await cronNames(sb, nowMs);
@@ -1090,6 +1117,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
+  const cronFixNotes = await cronFixNoteFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 直し済みの cron の次の回待ち
+  const ownerAnswers = await ownerAnswerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 答えたのに動かない台帳の行
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -1133,6 +1162,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronJobs,
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
+    cronFixNotes,
+    ownerAnswers,
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
