@@ -1,0 +1,447 @@
+// scripts/lib/full-record-solve.ts — 全部の記録の物差し 段2〜4（台帳 #1682 ②③④・KB b8746c44）の純関数と手元のファイルの読み（LLM 0・DB 0・本文は持たない＝札と数だけ）
+//
+// 2026-12-26 作業員W2（統括役の決め 12/26 10時台 ①〜⑤・竹内さん 12/24「なんでここ4週間っていう縛りが毎回出てくるんかな。ここがボトルネックやん」）:
+//   形（理解の書面 ①）: 毎晩の繰り返し＝ 選ぶ（--plan）→［夜: 問題に作る → 今のブレイン（DeepSeek だけ）に解かせる → 札と数だけの行］→ 数える（--summarize）→ 朝の1行。
+//     選ぶ所は分かれ道: まだ解いていない番 → ほかの版で解いた番（古い晩から）→ 今の版で解いた番（一回りした後だけ）。当たり外れは選びに使わない（下の取っておいた組）
+//   前提（②）: 入口は全部の記録の表（<exam-cache>/full-record/turns.jsonl・晩の費用0の仕事 full-record-turns）。正解＝竹内さんの実際の一手（act＝押した AIX の種類／手打ちの返信の型）。
+//     対象は 申込より前・作り直せる番（12/25 22:08 の表で 1,630番・340会話）。例外: 最初の晩（行が無い）／表の作り直し（鍵の変わった番は新しい番・表に無い鍵の行は orphan で数えない）／
+//     晩の途中で選び直す（今夜の行がある番は選ばない・今夜の上限から引く）／ブレインの版が変わる（ほかの版の番として古い晩から解き直す）／解けなかった（brain が null＝一致の n に入れず別に数える）
+//   入れ物（③）: 解いた行は「番×晩」の1行（solves.jsonl）＝版が増えても形は同じ。行には正解の写し（route/kind/aims）とブレインの道の札（brain-exam-score.brainPathCode の codes）だけ。
+//     返信の型（replyKind＝下書きの closeKind）と文の判定（text: same/same_meaning/different/no_draft）は夜の回が下書きから札にして入れる（無い行は測れない＝null・0% と書かない）
+//   言い直し（④）: 4週間に縛らず竹内さんの全部の記録で、今のブレインに昔の番を毎晩ずらして解かせ、返信か AIX か・種類・めがけた所・文を比べる。4週間の本番の一致（reply_match_28d）は見張りとして並べるだけ
+//   取っておいた組（統括役の決め ⑤）: 会話の5つに1つ（fit-loop の groupOfConv と同じ線・組は行の札を信じず会話から毎回決め直す）。直しを入れた後の効き目を見るためだけに使う＝
+//     選び（solvePlanOf）は結果を読まない／学びに渡す物（learnableRowsOf・外れの番 missKeys・悪くなった番 worseKeys）に入れない／朝の1行では別の数（効き目の見張り）
+//   夜の回の決め（統括役の決め ②・まだ流さない＝案が通った晩から）: 1晩の番の上限（既定 120・FULL_RECORD_SOLVE_CAP）・DeepSeek だけ（solveNightGuardOf・Claude と OpenAI の道は断る）・
+//     係の順番待ち（exam-conductor --add・札つき）で流し exam_runs に1行。--plan は晩の番の数と費用の見込み（1番あたりの過去の実額）を出す
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { wilson } from "./prod-yardstick";
+import { aimOfAct, type Yard } from "./full-record-turns";
+import { brainPathCode, codeMatches, type BrainExamOutput } from "./brain-exam-score";
+import { groupOfConv } from "./fit-loop";
+
+export const FULL_RECORD_SOLVE_VERSION = "frs-v1";
+export const SOLVE_METRIC = "full_record:brain_route";
+export const SOLVE_CAP_ENV = "FULL_RECORD_SOLVE_CAP";
+export const SOLVE_CAP_DEFAULT = 120;
+/** 上限の上限（env の書き間違いで1晩に全部を流さない） */
+export const SOLVE_CAP_MAX = 400;
+export const SOLVE_STALE_H = 48;
+/** 外れの番・悪くなった番の名簿の長さ（学びに渡す側・当てる組だけ） */
+export const SOLVE_KEYS_MAX = 40;
+const H = 3_600_000;
+
+export const SOLVE_DIR = (root: string) => join(root, "full-record-solve");
+export const SOLVES_FILE = (root: string) => join(SOLVE_DIR(root), "solves.jsonl");
+export const SOLVE_SUMMARY_FILE = (root: string) => join(SOLVE_DIR(root), "summary.json");
+export const solvePlanFileOf = (root: string, night: string) => join(SOLVE_DIR(root), `plan-${night}.json`);
+export const FULL_RECORD_TURNS_FILE = (root: string) => join(root, "full-record", "turns.jsonl");
+export const FULL_RECORD_SUMMARY_FILE = (root: string) => join(root, "full-record", "summary.json");
+
+// ─── 番・正解・組 ───────────────────────────────────────────────────────────────
+export type SolveTurnIn = { conv: string; at: string; n?: number | null; scope?: string | null; status?: string | null; scene?: string | null; act?: string | null; handInvite?: string | null };
+export const solveKeyOf = (t: { conv: string; at: string }) => `${t.conv}|${t.at}`;
+/** 解かせる番: 申込より前（scope in）・作り直せる（材料そろう／一部が無い）・竹内さんの一手が分かる（aix:<種類> か reply:<型>） */
+export function solveEligible(t: SolveTurnIn): boolean {
+  return !!t.conv && !!t.at && t.scope === "in" && /^作り直せる/.test(String(t.status ?? "")) && /^(?:aix|reply):\S/.test(String(t.act ?? ""));
+}
+export type SolveGroup = "fit" | "hold";
+/** 組は会話から毎回決め直す（行に書いた札は信じない＝取っておいた組が名前の書き違いで学びに混ざらない） */
+export const solveGroupOf = (conv: string): SolveGroup => groupOfConv(conv);
+
+export type SolveRoute = "aix" | "reply";
+/** 正解: route（返信か AIX か）・kind（AIX の種類／返信の型・AIX の種類が分からない番は null）・aims（めがけた所 aimOfAct）・accept（brain-exam の正解の符号） */
+export type SolveGold = { route: SolveRoute; kind: string | null; aims: string[]; accept: string[] };
+export function solveGoldOf(t: Pick<SolveTurnIn, "act" | "handInvite">): SolveGold | null {
+  const act = String(t.act ?? "").trim();
+  const m = /^(aix|reply):(\S+)$/.exec(act);
+  if (!m) return null;
+  if (m[1] === "aix") {
+    if (m[2] === "unknown") return { route: "aix", kind: null, aims: [], accept: ["AIX"] };
+    return { route: "aix", kind: m[2], aims: aimOfAct(act, t.handInvite ?? null), accept: [`AIX:${m[2]}`] };
+  }
+  return { route: "reply", kind: m[2], aims: aimOfAct(act, t.handInvite ?? null), accept: m[2] === "promise" ? ["2段"] : ["返信"] };
+}
+
+// ─── ブレインの側（brain-exam の答案から道の札だけ）───────────────────────────────────
+export type SolveBrain = { codes: string[]; label: string; twoChoice: boolean };
+/** ブレインの答案（brain-exam の結果の行の brain）を道の札に（null＝解けなかった） */
+export function solveBrainOf(b: BrainExamOutput | null | undefined): SolveBrain | null {
+  if (!b) return null;
+  const pc = brainPathCode(b);
+  return { codes: [...pc.codes], label: pc.label, twoChoice: !!b.two_choice_mode };
+}
+export function brainRoutesOf(codes: ReadonlyArray<string>): Set<SolveRoute | "none"> {
+  const s = new Set<SolveRoute | "none">();
+  for (const c of codes) { if (c.startsWith("AIX")) s.add("aix"); else if (c === "返信" || c.startsWith("2段")) s.add("reply"); else if (c === "なし") s.add("none"); }
+  return s;
+}
+/** ブレインのめがけた所（AIX の種類と約束は札から・手打ちの返信は下書きの型 replyKind が無いと分からない＝unknownReply） */
+export function brainAimsOf(brain: SolveBrain, replyKind?: string | null): { known: string[]; unknownReply: boolean } {
+  const out = new Set<string>(); let unknownReply = false;
+  for (const c of brain.codes) {
+    if (c === "AIX:物件") out.add("物件を送る");
+    else if (c.startsWith("AIX:") && c !== "AIX:左右") for (const x of aimOfAct(`aix:${c.slice(4).split("/")[0]}`)) out.add(x);
+    else if (c.startsWith("2段")) for (const x of aimOfAct("reply:promise")) out.add(x);
+    else if (c === "返信") { if (replyKind) for (const x of aimOfAct(`reply:${replyKind}`)) out.add(x); else unknownReply = true; }
+  }
+  return { known: [...out], unknownReply };
+}
+
+export type SolveItem = "route" | "kind" | "aim" | "text";
+export const SOLVE_ITEMS: readonly SolveItem[] = ["route", "kind", "aim", "text"];
+export const SOLVE_ITEM_NOTE: Readonly<Record<SolveItem, string>> = { route: "返信か AIX か", kind: "種類", aim: "めがけた所", text: "文" };
+export type SolveAgree = Record<SolveItem, boolean | null>;
+/**
+ * 1番の一致（null＝測れない＝n に入れない）。route: ブレインの道に竹内さんの道があるか（2択はどちらかに入れば当たり＝brain-exam と同じ）／
+ * kind: AIX は種類（物件の族は同じ扱い＝codeMatches）・約束は 2段・ほかの返信は下書きの型がある時だけ／aim: めがけた所が重なるか（手打ちの返信で型が無ければ測れない）／
+ * text: 竹内さんが返信した番で、夜の回が文を判定した行だけ（same・same_meaning＝当たり・different・no_draft＝外れ）
+ */
+export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { replyKind?: string | null; text?: string | null } = {}): SolveAgree {
+  if (!brain) return { route: null, kind: null, aim: null, text: null };
+  const routes = brainRoutesOf(brain.codes);
+  const route = routes.has(gold.route);
+  let kind: boolean | null = null;
+  if (gold.route === "aix") kind = gold.kind ? codeMatches(`AIX:${gold.kind}`, brain.codes) : null;
+  else if (gold.kind === "promise") kind = brain.codes.some((c) => c.startsWith("2段"));
+  else if (o.replyKind) kind = routes.has("reply") && o.replyKind === gold.kind;
+  let aim: boolean | null = null;
+  if (gold.aims.length) {
+    const ba = brainAimsOf(brain, o.replyKind);
+    aim = ba.known.some((x) => gold.aims.includes(x)) ? true : ba.unknownReply ? null : false;
+  }
+  const tx = String(o.text ?? "").trim();
+  const text = gold.route !== "reply" || !tx ? null : tx === "same" || tx === "same_meaning" ? true : tx === "different" || tx === "no_draft" ? false : null;
+  return { route, kind, aim, text };
+}
+
+// ─── 解いた行（番×晩）───────────────────────────────────────────────────────────
+export type SolveRow = {
+  v: string; key: string; conv: string; night: string; at: string; ref: string;
+  scene?: string | null; gold: SolveGold; brain: SolveBrain | null;
+  replyKind?: string | null; text?: string | null; err?: string | null; usd?: number | null; model?: string | null;
+};
+const NIGHT_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** solves.jsonl を読む（形の崩れた行は数えるだけで使わない） */
+export function parseSolveLines(text: string): { rows: SolveRow[]; bad: number } {
+  const rows: SolveRow[] = []; let bad = 0;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line) as SolveRow;
+      const g = r?.gold;
+      const okGold = !!g && (g.route === "aix" || g.route === "reply") && Array.isArray(g.aims) && Array.isArray(g.accept);
+      const okBrain = r?.brain === null || (!!r?.brain && Array.isArray(r.brain.codes) && r.brain.codes.every((c) => typeof c === "string"));
+      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain) { bad++; continue; }
+      rows.push(r);
+    } catch { bad++; }
+  }
+  return { rows, bad };
+}
+const byAt = (a: SolveRow, b: SolveRow) => a.at.localeCompare(b.at) || a.night.localeCompare(b.night);
+/** 番ごとの一番新しい解けた行（brain が null の行は「解けなかった」で、一致に使わない） */
+export function latestSolvedOf(rows: ReadonlyArray<SolveRow>): Map<string, SolveRow> {
+  const m = new Map<string, SolveRow>();
+  for (const r of [...rows].sort(byAt)) if (r.brain) m.set(r.key, r);
+  return m;
+}
+export const agreeOfRow = (r: SolveRow): SolveAgree => solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text });
+/** 学びに渡してよい行（取っておいた組は外す・組は会話から決め直す）。外れの番・悪くなった番・試験の問題に足す候補はここを通す */
+export function learnableRowsOf<T extends { conv: string }>(rows: ReadonlyArray<T>): T[] {
+  return rows.filter((r) => solveGroupOf(r.conv) === "fit");
+}
+
+// ─── 選び（今夜の番）── 結果（当たり外れ）を読まない＝取っておいた組の結果が選びに混ざらない ─────────────
+export type SolvePick = { key: string; conv: string; at: string; n: number | null; scene: string | null; group: SolveGroup; why: "new" | "other_ref" | "again"; gold: SolveGold };
+export type SolvePlan = {
+  v: string; night: string; ref: string; cap: number; doneTonight: number; picks: SolvePick[];
+  stats: { cands: number; convs: number; never: number; otherRef: number; sameRef: number; holdCands: number; nightsToFirstCover: number | null; cycleNights: number | null; byScene: Record<string, { cands: number; picks: number }> };
+};
+/** FNV-1a（32bit・決まった並び） */
+export function solveHash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h >>> 0;
+}
+type SolvedLite = Pick<SolveRow, "key" | "night" | "ref"> & { brain?: SolveBrain | null };
+/**
+ * 今夜の番（純関数）。順: まだ解いていない番（決まった並び）→ ほかの版でだけ解いた番（最後に解いた晩の古い順）→ 今の版で解いた番（同じ）。
+ *   同じ段・同じ晩の束の中は場面の割合を表と揃えて混ぜる（場面ごとの決まった並びの (順位+0.5)/数・一回りする前の途中の数が場面の混ざりで揺れない）。
+ *   今夜すでに行がある番（解けなかった行も）は選ばない＝選び直しても同じ番を2回流さない・今夜の上限から引く。
+ *   読むのは「解いたか・どの版か・どの晩か」だけ（当たり外れ・組は読まない）。選んだ番は会話・時刻の順に並べ直す（同じ会話を続けて回す＝キャッシュ）
+ */
+export function solvePlanOf(turns: ReadonlyArray<SolveTurnIn>, solved: ReadonlyArray<SolvedLite>, o: { cap: number; ref: string; night: string; salt?: string }): SolvePlan {
+  const salt = o.salt ?? FULL_RECORD_SOLVE_VERSION;
+  const seen = new Set<string>();
+  const cands: SolveTurnIn[] = [];
+  for (const t of turns) { if (!solveEligible(t)) continue; const k = solveKeyOf(t); if (seen.has(k) || !solveGoldOf(t)) continue; seen.add(k); cands.push(t); }
+  const tonight = new Set(solved.filter((r) => r.night === o.night).map((r) => r.key));
+  const sameLast = new Map<string, string>(), otherLast = new Map<string, string>();
+  for (const r of solved) {
+    if (!r.brain) continue;
+    const m = r.ref === o.ref ? sameLast : otherLast;
+    const p = m.get(r.key);
+    if (!p || r.night > p) m.set(r.key, r.night);
+  }
+  const tier = (k: string) => (sameLast.has(k) ? 2 : otherLast.has(k) ? 1 : 0);
+  const lastOf = (k: string) => (sameLast.get(k) ?? otherLast.get(k) ?? "");
+  const cap = Math.max(0, Math.floor(o.cap));
+  const left = Math.max(0, cap - tonight.size);
+  const pool = cands.filter((t) => !tonight.has(solveKeyOf(t))).map((t) => ({ t, k: solveKeyOf(t) }));
+  // 場面の割合を晩ごとに表と揃える（同じ段・同じ晩の束の中で、場面ごとに決まった並びの (順位+0.5)/数 で混ぜる＝どの晩の頭も表の割合に近い・途中の数が場面の混ざりで揺れない）
+  const hashOf = (k: string) => solveHash(`${salt}|${k}`);
+  const buckets = new Map<string, Map<string, string[]>>();
+  for (const { t, k } of pool) {
+    const b = `${tier(k)}|${lastOf(k)}`, sc = t.scene ?? "(なし)";
+    if (!buckets.has(b)) buckets.set(b, new Map());
+    const m = buckets.get(b)!;
+    if (!m.has(sc)) m.set(sc, []);
+    m.get(sc)!.push(k);
+  }
+  const pos = new Map<string, number>();
+  for (const m of buckets.values()) for (const ks of m.values()) ks.sort((a, b) => hashOf(a) - hashOf(b) || (a < b ? -1 : 1)).forEach((k, i) => pos.set(k, (i + 0.5) / ks.length));
+  pool.sort((a, b) => tier(a.k) - tier(b.k) || lastOf(a.k).localeCompare(lastOf(b.k)) || pos.get(a.k)! - pos.get(b.k)! || hashOf(a.k) - hashOf(b.k) || (a.k < b.k ? -1 : 1));
+  const why = (k: string): SolvePick["why"] => (tier(k) === 0 ? "new" : tier(k) === 1 ? "other_ref" : "again");
+  const picks: SolvePick[] = pool.slice(0, left).map(({ t, k }) => ({ key: k, conv: t.conv, at: t.at, n: typeof t.n === "number" ? t.n : null, scene: t.scene ?? null, group: solveGroupOf(t.conv), why: why(k), gold: solveGoldOf(t)! }))
+    .sort((a, b) => a.conv.localeCompare(b.conv) || a.at.localeCompare(b.at));
+  const byScene: Record<string, { cands: number; picks: number }> = {};
+  for (const t of cands) (byScene[t.scene ?? "(なし)"] ??= { cands: 0, picks: 0 }).cands++;
+  for (const p of picks) (byScene[p.scene ?? "(なし)"] ??= { cands: 0, picks: 0 }).picks++;
+  const never = cands.filter((t) => tier(solveKeyOf(t)) === 0).length;
+  return {
+    v: FULL_RECORD_SOLVE_VERSION, night: o.night, ref: o.ref, cap, doneTonight: tonight.size, picks,
+    stats: {
+      cands: cands.length, convs: new Set(cands.map((t) => t.conv)).size, never, otherRef: cands.filter((t) => tier(solveKeyOf(t)) === 1).length, sameRef: cands.filter((t) => tier(solveKeyOf(t)) === 2).length,
+      holdCands: cands.filter((t) => solveGroupOf(t.conv) === "hold").length,
+      nightsToFirstCover: cap > 0 ? Math.ceil(never / cap) : null, cycleNights: cap > 0 ? Math.ceil(cands.length / cap) : null, byScene,
+    },
+  };
+}
+
+/** 1晩の番の上限（--cap が先・無ければ env FULL_RECORD_SOLVE_CAP・無ければ既定 120）。読めない値は既定にして理由を返す（黙って使わない） */
+export function solveCapOf(env: Record<string, string | undefined> = process.env, argCap?: string | null): { cap: number; src: "arg" | "env" | "default"; note: string | null } {
+  for (const [src, raw] of [["arg", argCap], ["env", env[SOLVE_CAP_ENV]]] as const) {
+    const s = String(raw ?? "").trim();
+    if (!s) continue;
+    const n = Number(s);
+    if (!Number.isInteger(n) || n < 0) return { cap: SOLVE_CAP_DEFAULT, src: "default", note: `${src === "arg" ? "--cap" : SOLVE_CAP_ENV} の値「${s}」が読めない→既定 ${SOLVE_CAP_DEFAULT}` };
+    if (n > SOLVE_CAP_MAX) return { cap: SOLVE_CAP_MAX, src, note: `${n} は上限の上限 ${SOLVE_CAP_MAX} に下げた` };
+    return { cap: n, src, note: null };
+  }
+  return { cap: SOLVE_CAP_DEFAULT, src: "default", note: null };
+}
+/** 選ぶ晩の鍵（JST の日付を12時で切った晩・exam-night-jobs.nightKeyOf と同じ）。昼（JST 9〜22時）に選ぶ時は今夜の鍵（今日の日付） */
+export function upcomingNightKeyOf(nowMs: number): string {
+  const j = new Date(nowMs + 9 * H), h = j.getUTCHours();
+  return h >= 9 && h < 22 ? j.toISOString().slice(0, 10) : new Date(nowMs + 9 * H - 12 * H).toISOString().slice(0, 10);
+}
+
+// ─── 夜の回の守り（統括役の決め ②: DeepSeek だけ・Claude と OpenAI の道は断る）─────────────────────
+export const SOLVE_NIGHT_ENV: Readonly<Record<string, string>> = { LLM_TEST_MODE: "deepseek-all", EXAM_OPENAI_SPARE: "off" };
+export function solveNightGuardOf(env: Record<string, string | undefined>): { ok: boolean; why: string[] } {
+  const v = (k: string) => String(env[k] ?? "").trim();
+  const why: string[] = [];
+  if (v("LLM_TEST_MODE") !== "deepseek-all") why.push(`LLM_TEST_MODE が deepseek-all でない（${v("LLM_TEST_MODE") || "空"}）`);
+  if (v("LLM_TEST_FINAL_CLAUDE") && !/^(?:0|false|off|no)$/i.test(v("LLM_TEST_FINAL_CLAUDE"))) why.push("LLM_TEST_FINAL_CLAUDE が付いている（Claude は使わない）");
+  if (v("LLM_TEST_ALLOW_CLAUDE")) why.push("LLM_TEST_ALLOW_CLAUDE が付いている（Claude は使わない）");
+  if (v("EXAM_OPENAI_SPARE").toLowerCase() === "on") why.push("EXAM_OPENAI_SPARE=on（OpenAI の余りの道・この回は DeepSeek だけ）");
+  if (v("EXAM_OPENAI_SPARE_PROBLEMS") && v("EXAM_OPENAI_SPARE_PROBLEMS") !== "-") why.push("EXAM_OPENAI_SPARE_PROBLEMS に問題がある（OpenAI に回す名簿）");
+  for (const k of ["EXAM_BRAIN_PROVIDER", "EXAM_WRITER_PROVIDER"]) if (v(k)) why.push(`${k}=${v(k)}（DeepSeek だけ）`);
+  return { ok: why.length === 0, why };
+}
+
+// ─── 費用の見込み（1番あたりの過去の実額）────────────────────────────────────────────
+export type ExamCostSample = { label: string; at: string; usd: number; rows: number; model: string | null; stage: string | null; brainProfile: string | null; replayed: number };
+export type CostPerTurn = { perTurn: number | null; p90: number | null; runs: number; rows: number; src: "solves" | "exam" | "none"; labels: string[] };
+const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
+const quant = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
+/** 過去の試験の回（DeepSeek・ブレインの段・OpenAI の目なし・録った答えの再生なし・5行以上）の1行あたりの実額の中央と p90（新しい順に take 回） */
+export function costPerTurnOf(samples: ReadonlyArray<ExamCostSample>, o: { minRows?: number; take?: number } = {}): CostPerTurn {
+  const minRows = o.minRows ?? 5, take = o.take ?? 12;
+  const ok = samples.filter((s) => s.model === "deepseek-all" && s.stage === "brain" && !s.brainProfile && s.replayed === 0 && s.rows >= minRows && Number.isFinite(s.usd) && s.usd > 0)
+    .sort((a, b) => b.at.localeCompare(a.at)).slice(0, take);
+  if (!ok.length) return { perTurn: null, p90: null, runs: 0, rows: 0, src: "none", labels: [] };
+  const per = ok.map((s) => s.usd / s.rows).sort((a, b) => a - b);
+  return { perTurn: r4(quant(per, 0.5)), p90: r4(quant(per, 0.9)), runs: ok.length, rows: ok.reduce((a, s) => a + s.rows, 0), src: "exam", labels: ok.map((s) => s.label) };
+}
+/** 全部の記録の行の実額（20行以上ある時はこちらが先＝この回そのものの1番あたり） */
+export function solveCostOf(rows: ReadonlyArray<Pick<SolveRow, "usd" | "brain">>, minRows = 20): CostPerTurn | null {
+  const per = rows.map((r) => Number(r.usd)).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  if (per.length < minRows) return null;
+  return { perTurn: r4(quant(per, 0.5)), p90: r4(quant(per, 0.9)), runs: 0, rows: per.length, src: "solves", labels: [] };
+}
+/** 晩の見込み: 番の数×1番の実額（中央・高め p90）と、係の上限（--cap-usd）の目安＝高めの 1.25倍を 0.1 刻みで上へ（最低 $0.5） */
+export function planCostOf(picks: number, c: CostPerTurn): { usd: number | null; hi: number | null; capUsd: number | null } {
+  if (c.perTurn == null || !picks) return { usd: c.perTurn == null ? null : 0, hi: c.perTurn == null ? null : 0, capUsd: null };
+  const usd = Math.round(picks * c.perTurn * 100) / 100, hi = Math.round(picks * (c.p90 ?? c.perTurn) * 100) / 100;
+  return { usd, hi, capUsd: Math.max(0.5, Math.ceil(hi * 1.25 * 10) / 10) };
+}
+
+// ─── 数える（朝の1行の元）─────────────────────────────────────────────────────────
+export function flagYardOf(xs: ReadonlyArray<boolean | null | undefined>): Yard {
+  const ys = xs.filter((x): x is boolean => typeof x === "boolean");
+  const n = ys.length, k = ys.filter(Boolean).length;
+  if (!n) return { k: 0, n: 0, pct: null, lo: null, hi: null, halfPt: null };
+  const w = wilson(k, n);
+  const p1 = (x: number) => Math.round(x * 1000) / 10;
+  return { k, n, pct: p1(w.p), lo: p1(w.lo), hi: p1(w.hi), halfPt: Math.round(((w.hi - w.lo) / 2) * 1000) / 10 };
+}
+const yardsOf = (as: ReadonlyArray<SolveAgree>): Record<SolveItem, Yard> => Object.fromEntries(SOLVE_ITEMS.map((it) => [it, flagYardOf(as.map((a) => a[it]))])) as Record<SolveItem, Yard>;
+export type SolvePairCount = { both: number; better: number; worse: number };
+export type SolveSummary = {
+  v: string; by: string; at: string; metric: string;
+  nights: { first: string | null; last: string | null; count: number };
+  cands: number | null; solved: number; failed: number; orphan: number; rows: number; bad: number;
+  refs: Array<{ ref: string; keys: number }>;
+  /** 解いた道（行の model・番の数の多い順）。夜の回は DeepSeek で解く＝本番の Claude の一致ではない（朝の1行に必ず出す・読み違えない） */
+  models: Array<{ model: string; keys: number }>;
+  items: Record<SolveItem, Yard>;
+  byGroup: Record<SolveGroup, Record<SolveItem, Yard>>;
+  byGoldRoute: Record<SolveRoute, Record<SolveItem, Yard>>;
+  byScene: Record<string, { n: number; route: Yard }>;
+  twoChoice: number;
+  /** 同じ番の前の版（違う版で一番新しい行）と今の行の 返信か AIX か の比べ。組ごと（取っておいた組は効き目の見張り） */
+  paired: Record<SolveGroup, SolvePairCount>;
+  /** 学びに渡す名簿（当てる組だけ・取っておいた組は入れない）: 外れの番（返信か AIX か）・前の版より悪くなった番 */
+  missKeys: string[]; worseKeys: string[];
+  usd: { rows: number; total: number; perTurn: number | null };
+};
+/**
+ * 解いた行を数える（純関数）。番ごとに一番新しい解けた行を使う（版が混ざる＝refs に版ごとの番の数）。candKeys（今の表の作り直せる番）があれば、表に無い鍵の行は orphan で数えない。
+ *   取っておいた組の番は items（全部）と byGroup.hold に入るが、missKeys・worseKeys（学びに渡す名簿）には入れない
+ */
+export function solveSummaryOf(rows: ReadonlyArray<SolveRow>, o: { nowIso: string; candKeys?: ReadonlySet<string> | null; bad?: number; maxKeys?: number }): SolveSummary {
+  const maxKeys = o.maxKeys ?? SOLVE_KEYS_MAX;
+  const inTable = (k: string) => !o.candKeys || o.candKeys.has(k);
+  const use = rows.filter((r) => inTable(r.key));
+  const orphan = new Set(rows.filter((r) => !inTable(r.key)).map((r) => r.key)).size;
+  const latest = latestSolvedOf(use);
+  const attempted = new Set(use.map((r) => r.key));
+  const failed = [...attempted].filter((k) => !latest.has(k)).length;
+  const L = [...latest.values()];
+  const ag = new Map(L.map((r) => [r.key, agreeOfRow(r)] as const));
+  const grp = (r: SolveRow) => solveGroupOf(r.conv);
+  const refsM = new Map<string, number>();
+  for (const r of L) refsM.set(r.ref, (refsM.get(r.ref) ?? 0) + 1);
+  const newestAt = new Map<string, string>();
+  for (const r of L) if (!newestAt.has(r.ref) || r.at > newestAt.get(r.ref)!) newestAt.set(r.ref, r.at);
+  const refs = [...refsM.entries()].map(([ref, keys]) => ({ ref, keys })).sort((a, b) => (newestAt.get(b.ref) ?? "").localeCompare(newestAt.get(a.ref) ?? ""));
+  const modelsM = new Map<string, number>();
+  for (const r of L) { const m = String(r.model ?? "").trim() || "不明"; modelsM.set(m, (modelsM.get(m) ?? 0) + 1); }
+  const models = [...modelsM.entries()].map(([model, keys]) => ({ model, keys })).sort((a, b) => b.keys - a.keys || a.model.localeCompare(b.model));
+  const byScene: Record<string, { n: number; route: Yard }> = {};
+  const sceneAg = new Map<string, SolveAgree[]>();
+  for (const r of L) { const s = r.scene ?? "(なし)"; if (!sceneAg.has(s)) sceneAg.set(s, []); sceneAg.get(s)!.push(ag.get(r.key)!); }
+  for (const [s, xs] of sceneAg) byScene[s] = { n: xs.length, route: flagYardOf(xs.map((a) => a.route)) };
+  // 前の版との比べ（同じ番・違う版で一番新しい解けた行）
+  const paired: Record<SolveGroup, SolvePairCount> = { fit: { both: 0, better: 0, worse: 0 }, hold: { both: 0, better: 0, worse: 0 } };
+  const worse: Array<{ key: string; at: string }> = [];
+  const byKey = new Map<string, SolveRow[]>();
+  for (const r of use) if (r.brain) { if (!byKey.has(r.key)) byKey.set(r.key, []); byKey.get(r.key)!.push(r); }
+  for (const [k, xs] of byKey) {
+    const cur = latest.get(k)!;
+    const prev = xs.filter((r) => r.ref !== cur.ref && byAt(r, cur) < 0).sort(byAt).pop();
+    if (!prev) continue;
+    const a = agreeOfRow(prev).route, b = ag.get(k)!.route;
+    if (a == null || b == null) continue;
+    const g = paired[grp(cur)];
+    g.both++;
+    if (a && !b) { g.worse++; worse.push({ key: k, at: cur.at }); } else if (!a && b) g.better++;
+  }
+  const learn = new Set(learnableRowsOf(L).map((r) => r.key));
+  const missKeys = L.filter((r) => learn.has(r.key) && ag.get(r.key)!.route === false).sort(byAt).reverse().slice(0, maxKeys).map((r) => r.key);
+  const worseKeys = worse.filter((w) => learn.has(w.key)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, maxKeys).map((w) => w.key);
+  const nights = [...new Set(use.map((r) => r.night))].sort();
+  const usdRows = use.map((r) => Number(r.usd)).filter((x) => Number.isFinite(x) && x > 0);
+  const total = Math.round(usdRows.reduce((a, b) => a + b, 0) * 10_000) / 10_000;
+  return {
+    v: FULL_RECORD_SOLVE_VERSION, by: "scripts/full-record-solve.ts（作業員W2・#1682 ②〜④）", at: o.nowIso, metric: SOLVE_METRIC,
+    nights: { first: nights[0] ?? null, last: nights[nights.length - 1] ?? null, count: nights.length },
+    cands: o.candKeys ? o.candKeys.size : null, solved: latest.size, failed, orphan, rows: rows.length, bad: o.bad ?? 0,
+    refs, models, items: yardsOf(L.map((r) => ag.get(r.key)!)),
+    byGroup: { fit: yardsOf(L.filter((r) => grp(r) === "fit").map((r) => ag.get(r.key)!)), hold: yardsOf(L.filter((r) => grp(r) === "hold").map((r) => ag.get(r.key)!)) },
+    byGoldRoute: { aix: yardsOf(L.filter((r) => r.gold.route === "aix").map((r) => ag.get(r.key)!)), reply: yardsOf(L.filter((r) => r.gold.route === "reply").map((r) => ag.get(r.key)!)) },
+    byScene, twoChoice: L.filter((r) => r.brain?.twoChoice).length, paired, missKeys, worseKeys,
+    usd: { rows: usdRows.length, total, perTurn: usdRows.length ? r4(total / usdRows.length) : null },
+  };
+}
+
+// ─── 朝の1行 ──────────────────────────────────────────────────────────────────
+const yardText = (y: Yard | null | undefined) => (y && y.n ? `${y.pct}%（${y.n.toLocaleString("en-US")}番・95% ${y.lo}〜${y.hi}）` : "—");
+const jstStamp = (iso: string | null | undefined) => { const t = Date.parse(String(iso ?? "")); return Number.isFinite(t) ? new Date(t + 9 * H).toISOString().slice(5, 16).replace("T", " ") : "—"; };
+/** 全部の記録の表の要約（full-record-turns.ts の summary.json）のうち朝に読む所 */
+export type FullRecordSummaryLite = { at?: string | null; turns?: number | null; inScope?: number | null; yardstick?: { main?: Yard | null } | null; forecastFields?: { forecast_basis?: string | null } | null; status?: Record<string, number> | null };
+/** 作り直せる番の数（全部の記録の表の status の「作り直せる…」の合計） */
+export const rebuildableOf = (s: FullRecordSummaryLite | null | undefined): number | null => {
+  const st = s?.status; if (!st) return null;
+  return Object.entries(st).filter(([k]) => /^作り直せる/.test(k)).reduce((a, [, v]) => a + (Number(v) || 0), 0);
+};
+/** ④ 地図の一致（full_record:route_agree）の1行（統括役の決め ④: 読むだけ・記録だけ）。表が無い・古い（48時間）・数が無いもそのまま書く */
+export function routeAgreeMorningLine(s: FullRecordSummaryLite | null | undefined, nowMs: number): string {
+  const head = "- 全部の記録の地図の一致（full_record:route_agree・#1682・LLM 0・記録だけ）";
+  if (!s) return `${head}: 表が無い（exam-cache/full-record/summary.json・晩の費用0の仕事 full-record-turns）`;
+  const y = s.yardstick?.main;
+  const at = Date.parse(String(s.at ?? ""));
+  const stale = !Number.isFinite(at) || nowMs - at > SOLVE_STALE_H * H ? "・古い（48時間より前）" : "";
+  if (!y || !y.n) return `${head}: 数が無い（表 ${jstStamp(s.at)}${stale}）`;
+  const span = /（(\d{4}-\d{2}-\d{2})〜(\d{4}-\d{2}-\d{2})/.exec(String(s.forecastFields?.forecast_basis ?? ""));
+  return `${head}: ${yardText(y)}＝地図の次の一手と竹内さんの一手${span ? `（${span[1].slice(5)}〜${span[2].slice(5)}）` : ""}｜表 ${jstStamp(s.at)}${stale}｜今のブレインの一致は ② の夜の回から（直近4週間の本番の一致＝上の行は見張り）`;
+}
+/** ③ 今のブレインの一致の1行（解いた番が無ければ null＝出さない） */
+export function solveMorningLine(s: SolveSummary | null | undefined, nowMs: number): string | null {
+  if (!s || !s.solved) return null;
+  const at = Date.parse(s.at);
+  const stale = !Number.isFinite(at) || nowMs - at > SOLVE_STALE_H * H ? "・古い（48時間より前）" : "";
+  const it = s.items, ho = s.byGroup.hold;
+  const pr = s.paired.fit.both || s.paired.hold.both ? `｜前の版と同じ番 当てる組 ${s.paired.fit.both}（良く ${s.paired.fit.better}・悪く ${s.paired.fit.worse}）・取っておいた組 ${s.paired.hold.both}（良く ${s.paired.hold.better}・悪く ${s.paired.hold.worse}）` : "";
+  return `- 全部の記録の一致（今のブレイン・${s.metric}・#1682・記録だけ）: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
+    + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}・道 ${(s.models ?? []).map((m) => m.model).join("/") || "不明"}${s.failed ? `・解けなかった ${s.failed}` : ""}）${pr}`;
+}
+
+// ─── 手元のファイルの読み（LLM 0・DB 0）──────────────────────────────────────────────
+const readJson = <T>(f: string): T | null => { try { return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as T) : null; } catch { return null; } };
+export const readFullRecordSummary = (root: string) => readJson<FullRecordSummaryLite>(FULL_RECORD_SUMMARY_FILE(root));
+export const readSolveSummary = (root: string) => readJson<SolveSummary>(SOLVE_SUMMARY_FILE(root));
+export function readSolveRows(root: string): { rows: SolveRow[]; bad: number } {
+  const f = SOLVES_FILE(root);
+  return existsSync(f) ? parseSolveLines(readFileSync(f, "utf8")) : { rows: [], bad: 0 };
+}
+/** 全部の記録の表の番（選びに要る欄だけ・本文の欄は表に無い） */
+export function readFullRecordTurns(root: string): { turns: SolveTurnIn[]; bad: number; at: string | null } {
+  const f = FULL_RECORD_TURNS_FILE(root);
+  if (!existsSync(f)) return { turns: [], bad: 0, at: null };
+  const turns: SolveTurnIn[] = []; let bad = 0;
+  for (const line of readFileSync(f, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const o = JSON.parse(line) as Record<string, unknown>;
+      if (typeof o.conv !== "string" || typeof o.at !== "string") { bad++; continue; }
+      turns.push({ conv: o.conv, at: o.at, n: typeof o.n === "number" ? o.n : null, scope: (o.scope as string) ?? null, status: (o.status as string) ?? null, scene: (o.scene as string) ?? null, act: (o.act as string) ?? null, handInvite: (o.handInvite as string) ?? null });
+    } catch { bad++; }
+  }
+  return { turns, bad, at: new Date(statSync(f).mtimeMs).toISOString() };
+}
+/** 試験の結果の置き場（scripts/brain-exam/results）から新しい順に take 回の費用の見本（cost.json・meta.json・結果の行の数だけ読む＝答案の中身は読まない） */
+export function examCostSamplesOf(dir: string, o: { take?: number } = {}): ExamCostSample[] {
+  if (!existsSync(dir)) return [];
+  const take = o.take ?? 60;
+  const files = readdirSync(dir).filter((f) => f.endsWith(".cost.json")).map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, take);
+  const out: ExamCostSample[] = [];
+  for (const { f, t } of files) {
+    const label = f.slice(0, -".cost.json".length);
+    const c = readJson<{ total?: { realUsd?: number; replayed?: number } }>(join(dir, f));
+    const m = readJson<{ model?: string; stage?: string; providerProfiles?: { brain?: string | null } }>(join(dir, `${label}.meta.json`));
+    if (!c?.total || !m) continue;
+    let rows = 0;
+    try { rows = readFileSync(join(dir, `${label}.jsonl`), "utf8").split(/\r?\n/).filter((x) => x.trim()).length; } catch { rows = 0; }
+    out.push({ label, at: new Date(t).toISOString(), usd: Number(c.total.realUsd ?? 0), rows, model: m.model ?? null, stage: m.stage ?? null, brainProfile: m.providerProfiles?.brain ?? null, replayed: Number(c.total.replayed ?? 0) });
+  }
+  return out;
+}
+/** 朝の1枚に入れる行（④ 地図の一致は毎朝・③ 今のブレインの一致は解いた番がある時だけ） */
+export function fullRecordMorningLines(root: string, nowMs: number): string[] {
+  const out = [routeAgreeMorningLine(readFullRecordSummary(root), nowMs)];
+  const s = solveMorningLine(readSolveSummary(root), nowMs);
+  if (s) out.push(s);
+  return out;
+}

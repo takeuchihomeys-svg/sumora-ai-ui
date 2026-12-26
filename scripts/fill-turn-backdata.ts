@@ -34,12 +34,15 @@ import {
 import { laterStationsOf, moveInAsOfTurn, planHitsOf, registeredMoveInAsOf, turnBackplanOf, type CondHistoryRow, type TurnBackplan } from "./lib/turn-backplan";
 import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type GraspDecision, type GraspMiss } from "../app/lib/grasp-dictionary";
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
-import { liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
+import { aixFollowupLines, aixFollowupSummaryOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnAixFollowupOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type AixFollowup, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
 import { convSplitOf, meterBrierOf, scoreAucOf, type BrierSample } from "./lib/meter-brier";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-day"), BRIER = flag("brier");
+// 2026-12-26 作業員W2（台帳 #1801）: --aix-followup の時だけ、AIX の続きの通が台帳の窓 ±3分の外になる所を数えて出す（数だけ・表には書かない・付けなければ動きは今まで通り）。
+//   表の全部の番で数える時は --refill と一緒に（--apply を付けなければ書かない）: fill-turn-backdata.ts --refill --aix-followup
+const AIX_FOLLOWUP = flag("aix-followup");
 const LIMIT = Math.min(5000, Math.max(1, Number(arg("limit", "1500")) || 1500));
 const CHUNK = 15;
 
@@ -170,6 +173,7 @@ async function main() {
   let noSend = 0, sendFar = 0;
   const graspWhy = new Map<GraspMiss, number>();
   const why4By = new Map<string, SilentWhy>(); // ④の返事なしの訳（--brier の時だけ・鍵は source_key・数だけ）
+  const fuOf: Array<{ conv: string; fu: AixFollowup | null }> = []; // #1801（--aix-followup の時だけ・数だけ）
   for (const { r, i } of todo) {
     const msgs = msgsBy.get(r.conversation_id) ?? [];
     const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
@@ -192,6 +196,11 @@ async function main() {
       node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: null,
     }) : null;
     if (why4) why4By.set(r.source_key, why4);
+    // #1801（--aix-followup の時だけ・数だけ・内覧は使わない）
+    if (AIX_FOLLOWUP && sendIdx >= 0) fuOf.push({ conv: r.conversation_id, fu: turnAixFollowupOf({
+      sendMs, msgs, aix: axBy.get(r.conversation_id) ?? [], tasks: tkBy.get(r.conversation_id) ?? [],
+      node: turn?.station ?? null, branch: turn?.branch ?? null, postApply: turn?.scope === "post_apply", viewedAt: null,
+    }) });
     // その番の時点の申込から逆算した計画（#745・材料と同じ部品・送信より前の事実だけ）と、その番より後に実際に変わった駅（後の事実＝当たりを数える側）
     const postApply = turn?.scope === "post_apply";
     const pcInfo = pcBy.get(r.conversation_id) ?? null;
@@ -231,6 +240,8 @@ async function main() {
     const n = (f: (m: TurnMeters) => boolean) => mt.filter(f).length;
     console.log(`5つのメーター（#878・その番の時点）: 作れた ${mt.length}行（申込以降・送信の通が無い・番に結べない行は無し）／①進み ${n((m) => !!m.progress)}・②信頼 約束あり ${n((m) => m.trust.kept + m.trust.late + m.trust.overdue + m.trust.open > 0)}・返事の速さあり ${n((m) => m.trust.reply_n > 0)}・催促あり ${n((m) => m.trust.chases > 0)}・深い質問あり ${n((m) => m.trust.deep.length > 0)}・③温度 ${n((m) => !!m.temp)}（${tally(mt.map((m) => m.temp?.t ?? null))}）・④打った手 ${n((m) => m.acts.length > 0)}・⑤見込み ${n((m) => !!m.prospect)}（${tally(mt.map((m) => m.prospect ? m.prospect.tier ?? "外す" : null))}）`);
   }
+  // #1801（--aix-followup の時だけ・数だけ・会話の id も本文も出さない）
+  if (AIX_FOLLOWUP) for (const l of aixFollowupLines(aixFollowupSummaryOf(fuOf))) console.log(l);
   {
     // #745: その番の時点の逆算の計画（数だけ）と、2手先の当たり（全部の行で・正本 backplan-hit.thickHitsOf・申込準備と申込は同じ「申込へ」）
     const ps = built.map((b) => b.cols.direction_detail?.plan).filter((p): p is TurnBackplan => !!p);

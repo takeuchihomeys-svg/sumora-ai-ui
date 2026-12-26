@@ -11,8 +11,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRows } from "./lib/fetch-all-rows";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
 import type { BdDeal } from "./lib/turn-backdata";
+import { backdataFlowVerdict } from "./lib/backdata-red";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -55,6 +56,15 @@ async function main() {
   console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
   const pl = c.plan, ph = pl.hits.all, pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
   console.log(`逆算の計画（#745）: 今の版で駅が申込の手前の行 ${pl.eligible} のうち計画あり ${pl.filled}（間に合い方 ${Object.entries(pl.outlook).map(([k, n]) => `${k} ${n}`).join("・") || "-"}）／2手先の当たり（全部の行 ${pl.hits.rows}）: 1手先 ${pc(ph.h1, ph.n1)}・2手先 ${pc(ph.h2, ph.n2)}・3駅のどれか ${pc(ph.in3, ph.n2)}`);
+  // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
+  const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
+  console.log(`5つのメーター（#878・表の行のうちメーターあり ${mc.withMeters}・版 ${tl(mc.versions)}）: ③温度 ${tl(mc.temp)}・無し ${pc(mc.tempNone, mc.withMeters)}（申込の近さ ${tl(mc.apply)}）／⑤見込みの空き ${pc(mc.prospectEmpty, mc.withMeters)}（${tl(mc.prospect)}）／④手の反応 進んだ ${mc.react.moved}・止まった ${mc.react.stopped}・返事なし ${mc.react.silent}・その他 ${mc.react.other}＝その他 ${pc(mc.react.other, mc.react.total)}`);
+  // 2026-12-26 作業員W2（統括役 12/26 10:3x「終わったら…②の赤の有無…を work_log に」）: 赤の有無を dry でも出す＝流れの点検と同じ判定（backdata-red.backdataFlowVerdict）に、
+  //   書く前の今の数（q）と quality_daily の前の7日の backdata:*（軽い読み・7日×30行ほど）を渡す。読めない時はそう書く（赤なしと書かない）
+  const since7 = new Date(nowMs + 9 * 3_600_000 - 7 * 86_400_000).toISOString().slice(0, 10);
+  const pv = await sb.from("quality_daily").select("day, metric, value").like("metric", "backdata:%").gte("day", since7).lt("day", day).limit(1000);
+  const vd = pv.error ? null : backdataFlowVerdict({ today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> });
+  console.log(vd ? `流れの点検の判定（今の数・前の7日 ${(pv.data ?? []).length}行）: ${vd.state === "bad" ? `赤（${vd.why}）` : vd.state === "ok" ? "赤なし" : `？（${vd.why}）`}` : `流れの点検の判定: 前の7日を読めない（${pv.error?.message ?? "?"}）＝赤の有無は分からない`);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

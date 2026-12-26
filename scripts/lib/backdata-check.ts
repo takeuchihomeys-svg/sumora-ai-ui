@@ -94,6 +94,49 @@ export function pickerCheckOf(rows: ReadonlyArray<Pick<CheckRow, "act_kind" | "a
   return p;
 }
 
+// 2026-12-26 10時台 作業員W2（#878・柱5・統括役 12/26 10:2x「dry の結果は、4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）も一緒に work_log に」）:
+//   RELATION_DEEP/MORE/PROMISE/REPLY_SPEED の4本を pct:50 に上げる前の確かめに、表の5つのメーター（direction_detail.meters・scripts/lib/turn-meters.ts）を数える。
+//   数えるだけ（quality_daily には書かない・赤は無い・BackdataCheck の形も変えない＝audit-backdata-daily が別に呼んで1行で出す・dry でも出る）。
+//   理解の書面 ① 形: 順に行う手（メーターのある行を選ぶ → ③温度の札 → ⑤見込みの空き → ④手の反応の足し合わせ）。分かれ道なし。
+//   ② 前提: 分母はメーターのある行（申込以降・送信より前の通が無い番は meters が null＝入れない）。版（meters.v）も数えて出す（古い版が混ざる朝を見分ける）。
+//      ③温度の「無し」＝temp が無いか、今の束の温度（t）が無い行（申込の近さ・流れの合図だけの行も 無し＝行に「今の束」が出ない）。⑤見込みの空き＝prospect が null の行（内覧済みでも追客3回無視でもない）。
+//   ③ 入れ物: 数だけの型 MeterCheck（札の中身・お客様の言葉は持たない）。④ 言い直し: 「関係の4本の行の材料になる温度・見込み・手の反応が、表の行でどれだけ空か・その他か」を毎朝の点検で見る。
+export type MeterCheck = {
+  withMeters: number; versions: Record<string, number>;
+  temp: Record<string, number>; tempNone: number; apply: Record<string, number>;
+  prospect: Record<string, number>; prospectEmpty: number;
+  react: { moved: number; stopped: number; silent: number; other: number; total: number };
+};
+/** 表の5つのメーターの数え（純関数・数だけ） */
+export function meterCheckOf(rows: ReadonlyArray<Pick<CheckRow, "direction_detail">>): MeterCheck {
+  const out: MeterCheck = { withMeters: 0, versions: {}, temp: {}, tempNone: 0, apply: {}, prospect: {}, prospectEmpty: 0, react: { moved: 0, stopped: 0, silent: 0, other: 0, total: 0 } };
+  const inc = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+  const str = (x: unknown) => (typeof x === "string" && x ? x : null);
+  for (const r of rows) {
+    const dd = r.direction_detail && typeof r.direction_detail === "object" ? (r.direction_detail as { meters?: unknown }) : null;
+    const m = dd?.meters && typeof dd.meters === "object" ? (dd.meters as { v?: unknown; temp?: unknown; prospect?: unknown; acts?: unknown }) : null;
+    if (!m) continue;
+    out.withMeters++;
+    inc(out.versions, str(m.v) ?? "(版なし)");
+    const tp = m.temp && typeof m.temp === "object" ? (m.temp as { t?: unknown; apply?: unknown }) : null;
+    const t = str(tp?.t);
+    if (t) inc(out.temp, t); else out.tempNone++;
+    const ap = str(tp?.apply);
+    if (ap) inc(out.apply, ap);
+    const p = m.prospect && typeof m.prospect === "object" ? (m.prospect as { tier?: unknown; drop?: unknown }) : null;
+    if (!p) out.prospectEmpty++;
+    else inc(out.prospect, str(p.tier) ?? (str(p.drop) ? "外す" : "(札なし)"));
+    for (const a of Array.isArray(m.acts) ? m.acts : []) {
+      if (!a || typeof a !== "object") continue;
+      const x = a as { moved?: unknown; stopped?: unknown; silent?: unknown; other?: unknown };
+      out.react.moved += num(x.moved); out.react.stopped += num(x.stopped); out.react.silent += num(x.silent); out.react.other += num(x.other);
+    }
+  }
+  out.react.total = out.react.moved + out.react.stopped + out.react.silent + out.react.other;
+  return out;
+}
+
 /** 点検（純関数）。ownerTurns が null の日は埋まりの分母を書かない */
 export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: ReadonlyArray<OwnerTurn> | null; recordAt?: string | null; deals: ReadonlyMap<string, ReadonlyArray<BdDeal>>; nowMs: number }): BackdataCheck {
   const rows = o.rows;
