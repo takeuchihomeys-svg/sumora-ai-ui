@@ -14,13 +14,15 @@ import { nearOpinionMovesOfDigest } from "../app/lib/conductor-near-opinion";
 import { nearOpinionEndCounts, nearOpinionNullTotal } from "../app/lib/near-opinion-end";
 import type { RolloutOverride } from "../app/lib/rollout";
 import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, nearReachByStage, nearReachLines, nearReachRowsByDay, reachOf, reachWriteWindow, type NearReachTurn } from "./lib/near-opinion-reach";
+import { qualityDailyRowProblems } from "./lib/quality-daily-scope";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
 if (jstHour >= 9 && jstHour < 22 && !process.argv.includes("--force")) { console.log(`営業時間（JST ${jstHour}時）は回さない（22時以降に）`); process.exit(0); }
 const HOURS = Math.min(168, Math.max(1, Number(arg("hours", "24"))));
 // 2026-12-26 作業員W1（台帳 #1832 ①・統括役「NEAR_OPINION_WAIT の本番の届きも、同じ物差しで毎朝出す」）: 届きの物差しを全体と段の組ごとに出し、--write の時
-//   quality_daily brain:near_opinion_reach（scope all／<名前>=on／<名前>=off）に日ごとに書く。窓は near-opinion-reach.reachWriteWindow（--day＝その1日だけ・
+//   quality_daily brain:near_opinion_reach（全体）と brain:near_opinion_reach:<名前>:on|off（組）に日ごとに書く（scope はどれも all。
+//   12/26 22:28 までは scope に「<名前>=on」を入れて DB の CHECK に弾かれ、全体の行も書けず落ちていた＝書く前に quality-daily-scope で照らして止める）。窓は near-opinion-reach.reachWriteWindow（--day＝その1日だけ・
 //   無ければ前の日の 0時から今まで＝前の日と今日の2日を書く）。--write も --day も無い時は今まで通り直近 --hours の窓（出力は下に行を足すだけ）
 const WRITE = process.argv.includes("--write");
 const DAY = arg("day", "");
@@ -118,6 +120,8 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     for (const l of nearReachLines(all, groups)) console.log(l);
     if (WRITE && WIN && !re) {
       const rows = nearReachRowsByDay(reachTurns, (ro ?? []) as RolloutOverride[], WIN.days).map((r) => ({ day: r.day, metric: r.metric, scope: r.scope, value: r.value, n: r.n, detail: r.detail, source: "audit-near-opinion-daily" }));
+      const qp = qualityDailyRowProblems(rows);
+      if (qp.badScope.length || qp.dupKeys.length) throw new Error(`quality_daily に書く前に止めた: CHECK の外の scope ${qp.badScope.length}（${qp.badScope.slice(0, 3).join("・")}）・同じ鍵の重なり ${qp.dupKeys.length}（${qp.dupKeys.slice(0, 3).join("・")}）`);
       if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) throw new Error(`quality_daily: ${error.message}`); }
       console.log(`  quality_daily ${NEAR_REACH_METRIC} に ${rows.length}行（${WIN.days.join("・")}）`);
     } else if (WRITE) console.log("  quality_daily に書かない（段の表を読めない）");

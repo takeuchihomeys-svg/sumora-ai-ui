@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, addReach, emptyReach, inStageGroup, matEndSecOfItm, medianOf, nearReachByStage, nearReachLines, nearReachRows, nearReachRowsByDay, reachOf, reachText, reachWriteWindow, type NearReach, type NearReachTurn } from "../near-opinion-reach";
+import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, addReach, emptyReach, inStageGroup, matEndSecOfItm, medianOf, nearReachByStage, nearReachGroupMetric, nearReachLines, nearReachRows, nearReachRowsByDay, reachOf, reachText, reachWriteWindow, type NearReach, type NearReachTurn } from "../near-opinion-reach";
+import { isQualityDailyScope, qualityDailyRowProblems } from "../quality-daily-scope";
 import { bucketOf, parseStage, stageOn, type RolloutOverride } from "../../../app/lib/rollout";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
@@ -91,7 +92,10 @@ const T = (nop: string | null, noe: string | null = null, staff: "AIX" | "返信
     ok(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])), "組と外と全体で物差しの言葉と順が同じ");
   }
   const qrows = nearReachRows(all, gs);
-  ok(qrows.every((r) => r.metric === NEAR_REACH_METRIC) && qrows[0].scope === "all" && qrows.some((r) => r.scope === "NEAR_OPINION_WAIT=on") && qrows.some((r) => r.scope === "NEAR_OPINION_WAIT=off"), "scope は all・<名前>=on・<名前>=off");
+  // 2026-12-26 W1: 前のこの試験は scope「<名前>=on」を正としていた＝DB の CHECK（takeuchi・all・draft・employee）を見ず、晩の鎖で毎回落ちた。今は CHECK の名簿で照らす
+  ok(qrows[0].metric === NEAR_REACH_METRIC && qrows.some((r) => r.metric === nearReachGroupMetric("NEAR_OPINION_WAIT", "on")) && qrows.some((r) => r.metric === "brain:near_opinion_reach:NEAR_OPINION_WAIT:off"), "全体は brain:near_opinion_reach・組は brain:near_opinion_reach:<名前>:on|off");
+  ok(qrows.every((r) => r.scope === "all" && isQualityDailyScope(r.scope)), "scope はどれも all（DB の CHECK の内）");
+  { const p = qualityDailyRowProblems(nearReachRowsByDay([], [], ["2026-12-26"]).concat(qrows.map((r) => ({ ...r, day: "2026-12-26" })))); ok(p.badScope.length === 0 && p.dupKeys.length === 0, "書く行に CHECK の外も同じ鍵の重なりも無い"); }
   ok(qrows.every((r) => r.n > 0 && Math.abs(r.value - Number((r.detail as NearReach).delivered) / r.n) < 1e-9), "value＝意見が届いた割合・n＝読んだ番");
   ok(nearReachRows(emptyReach(), []).length === 0, "読んだ番が0なら書かない");
   ok(NEAR_REACH_SWITCHES.includes("NEAR_OPINION_WAIT") && NEAR_REACH_SWITCHES.includes("BRAIN_MATERIAL_PARALLEL"), "待つ秒と材料の先読みの名は名簿にある");
@@ -104,6 +108,7 @@ const T = (nop: string | null, noe: string | null = null, staff: "AIX" | "返信
   ok(push > src.indexOf("if (!fm || staffMoveExclusion(") && push > 0, "届きの物差しの番は、上の数えと同じ除き方の後で足す");
   ok(src.includes("nearReachByStage(reachTurns") && src.includes("nearReachRowsByDay(reachTurns") && /from\("quality_daily"\)\.upsert\(rows, \{ onConflict: "day,metric,scope" \}\)/.test(src), "段の組ごとに数えて日ごとに quality_daily に書く");
   ok(src.indexOf("if (WRITE && WIN && !re)") > 0 && src.indexOf("if (WRITE && WIN && !re)") < src.indexOf('from("quality_daily").upsert'), "書くのは --write の時だけ・段の表が読めない時は書かない");
+  { const g = src.indexOf("qualityDailyRowProblems(rows)"), u = src.indexOf('from("quality_daily").upsert'); ok(g > 0 && g < u && src.slice(g, u).includes("throw new Error"), "書く前に CHECK の外の scope と同じ鍵の重なりを照らし、あれば書かずに止める"); }
   ok(src.includes("reachWriteWindow(Date.now(), DAY || null)") && src.includes("const since = WIN ? WIN.since"), "窓は reachWriteWindow（読む窓と書く日が同じ部品から）");
   const steps = nightZeroCostSteps("x.json").filter((s) => s.args[0] === "scripts/audit-near-opinion-daily.ts");
   ok(steps.length === 1 && steps[0].args.includes("--write") && !steps[0].args.some((a) => a.startsWith("--hours") || a.startsWith("--day")), "晩の鎖（費用0）に --write の1本（窓は前の日の 0時から今まで）");
