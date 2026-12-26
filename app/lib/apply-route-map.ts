@@ -27,6 +27,7 @@ import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistor
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
+import { withRouteMapExtras } from "./route-map-extras";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -79,7 +80,8 @@ export type RouteArm = {
   /** いつ（説明） */
   when: string;
   cond?: RouteArmCond;
-  /** 作戦の表（app/lib/strategy-table.ts）の葉 id。地図は作戦の表を import しない（葉の有無・駅・進める／待つ・AIX が合うかは試験 route-arms.test） */
+  /** 作戦の表（app/lib/strategy-table.ts）の葉 id。地図は作戦の表を import しない（葉の有無・駅・進める／待つ・AIX が合うかは試験 route-arms.test。
+   *  2026-12-27 W1: 作戦の表と腕をブレインの材料にするのは段3 の包み route-map-extras だけ＝このファイルは腕の関数を渡すだけで作戦の表を読まない） */
   leaf: string;
   step: RouteStep;
   /** 腕の先で合流する駅（待つ腕は同じ駅）。どれも本線で申込準備に着く（validateRouteArms） */
@@ -392,6 +394,9 @@ export type ApplyRouteLocation = {
   aim: SceneAim[];
   /** 位置の根拠（ログ・監査用・短く） */
   evidence: string[];
+  /** 2026-12-27 作業員W1（#1759 柱4）: 包み route-map-extras が足した行（作戦の表の候補・駅の中の腕・大きな地図の木。どれも既定 off のスイッチの時だけ）。
+   *  材料の文は ※の行の前に出す。後の段が位置を作り直しても（{ ...loc }）残る */
+  extra?: readonly string[];
 };
 
 const STAGE_TO_NODE: Record<CustomerStage, RouteNodeId | null> = {
@@ -474,6 +479,8 @@ export function applyRouteMapEnabled(env: Record<string, string | undefined> = t
 }
 
 export const APPLY_ROUTE_TEXT_MAX = 600;
+/** 包み route-map-extras が足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ） */
+export const APPLY_ROUTE_EXTRA_MAX = 420;
 
 const nodeName = (id: RouteNodeId | null) => (id ? ROUTE_NODES[id].name : "—");
 
@@ -494,9 +501,14 @@ export function buildApplyRouteBrainText(loc: ApplyRouteLocation): string {
   else if (loc.next) parts.push(`申込へ向けた次の一手の候補: ${loc.next.label}${loc.next.aix.length ? `（合う AIX: ${loc.next.aix.join("・")}）` : ""}`);
   // 2026-11-25 作業員A（#728 の成約データ・APPLY_ROUTE_NO_VIEWING_PATH=on の時だけ・既定 off＝1文字も変わらない）: 本線の外の太い道（内覧なしで申込）と、どの時にどちらかの材料
   if (applyRouteNoViewingPathOn() && loc.node && !loc.branch) { const alt = ROUTE_NODES[loc.node]?.altNext; if (alt) parts.push(`別の道（成約データ: 申込の約65%は内覧の記録なしで申込＝推定の申込を外して 77/119）: ${alt.when}が今の通にある時は${alt.label}。それ以外は本線（内覧に入った件の申込到達は約2倍＝内覧予定 61.5%・見積 35.9%）`); }
+  // 2026-12-27 作業員W1（#1759）: 包みが足した行（loc.extra・既定 off のスイッチの時だけある）を ※の行の前に。上限は足した行の分だけ広げる（足した行は APPLY_ROUTE_EXTRA_MAX まで）＝無い時は今までと1バイトも同じ
+  let extraText = (loc.extra ?? []).filter(Boolean).join("\n");
+  if (extraText.length > APPLY_ROUTE_EXTRA_MAX) extraText = extraText.slice(0, APPLY_ROUTE_EXTRA_MAX - 1) + "…";
+  if (extraText) parts.push(extraText);
   parts.push("※位置は網。どう返すか・AIX にするかはあなたが会話を読んで決める。");
   let text = parts.join("\n");
-  if (text.length > APPLY_ROUTE_TEXT_MAX) text = text.slice(0, APPLY_ROUTE_TEXT_MAX - 1) + "…";
+  const max = APPLY_ROUTE_TEXT_MAX + (extraText ? extraText.length + 1 : 0);
+  if (text.length > max) text = text.slice(0, max - 1) + "…";
   return text;
 }
 
@@ -533,6 +545,7 @@ export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<
   const locR = withRefinedNext(locV, { routeType: s.routeType ?? null, upcomingViewingYmd: s.upcomingViewingYmd ?? null, greetingSentToday: s.greetingSentToday ?? null, nowMs: s.nowMs }, env);
   // 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
   const locI = withInterestLeaf(locR, { turnText: s.customerTurnText ?? null, routeType: s.routeType ?? null, farMoveIn: s.farMoveIn ?? null, holdReason: s.holdReason ?? null }, env);
-  const loc = withApplyCheckFirst(locI, s, env);
+  // 2026-12-27 作業員W1（#1759 柱4・STRATEGY_TABLE_LINE／ROUTE_ARMS_LINE／SCENE_TREE_LINE 既定 off）: 作戦の表の候補・駅の中の腕・大きな地図の木の1行（off は同じ物を返す・腕の関数はここから渡す）
+  const loc = withRouteMapExtras(withApplyCheckFirst(locI, s, env), s, env, { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf });
   return { text: buildApplyRouteBrainText(loc), loc };
 }

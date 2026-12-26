@@ -233,6 +233,12 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "decision_map", name: "判断書の勧め: 地図の次の手（apply_route の next_aix・無い駅は返信）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "m") != null, used: (d) => decisionSourceUsed(d, "m"), want: (d) => decisionSourceWant(d, "m") },
   { key: "decision_feel", name: "判断書の勧め: 気持ちの表の次（feeling_conductor の next）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "f") != null, used: (d) => decisionSourceUsed(d, "f"), want: (d) => decisionSourceWant(d, "f") },
   { key: "decision_pri", name: "判断書の勧め: 優先の AIX（priorities）", owner: "作業員W2", mark: null, has: (d) => decisionSuggestOf(d, "p") != null, used: (d) => decisionSourceUsed(d, "p"), want: (d) => decisionSourceWant(d, "p") },
+  // 2026-12-27 作業員W1（台帳 #1759 柱4・統括役 12/27 2時台の 5)「呼ばれない3つを包みにつなぐ・既定 off・印付き」）: 包みにつないだ地図の部品（on の番だけ材料の印が付く）。
+  //   土台は scripts/lib/conductor-duty.ts の PART_KEYS_1227（道筋 route.path）。目当ての AIX は決めない（反映は数えない・決めるのはブレイン）
+  { key: "condition_map", name: "条件の地図の1行（前回の検索で拡張が使った値と条件の要約の食い違い・CONDITION_MAP_LINE）", owner: "作業員W1", mark: "condition_map" },
+  { key: "route_strategy", name: "作戦の表の候補（今の位置の葉を竹内さんのこの駅の一手の多い順に・STRATEGY_TABLE_LINE）", owner: "作業員W1", mark: "route_strategy" },
+  { key: "route_arm", name: "駅の中の分かれ道（腕）と時刻で送る手（ROUTE_ARMS_LINE）", owner: "作業員W1", mark: "route_arm" },
+  { key: "scene_tree", name: "大きな地図の木（竹内さんの全部の記録の駅ごとの割合と一手・SCENE_TREE_LINE）", owner: "作業員W1", mark: "scene_tree" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

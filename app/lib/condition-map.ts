@@ -88,7 +88,8 @@ export function stageMatch(prev: ReadonlyArray<string> | string | null | undefin
 }
 
 /** 毎朝の物差し（純関数）: 観測（欄・段・サイト・一致か）→ 葉ごとの n と外れ */
-export type ConditionObs = { field: ConditionFieldName; stage: ConditionStageName; site?: ConditionSite | null; match: boolean | null };
+/** narrow: 外れの向き（狭い＝欲しい物件が漏れる）。外れの時だけ・数えには使わない（2026-12-27 作業員W1・ブレインの1行が向きを言う） */
+export type ConditionObs = { field: ConditionFieldName; stage: ConditionStageName; site?: ConditionSite | null; match: boolean | null; narrow?: boolean };
 export function conditionLeafCounts(obs: readonly ConditionObs[]): Array<{ key: string; n: number; misses: number; rate: number | null }> {
   const m = new Map<string, { n: number; misses: number }>();
   for (const o of obs) {

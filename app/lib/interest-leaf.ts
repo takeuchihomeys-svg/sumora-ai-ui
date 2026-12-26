@@ -133,4 +133,11 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   if (il) flowMarks.il = il.slice(2, 40);
   // 2026-12-11 作業員C（統括役・switch-mark-coverage）: 葉で選び直した番に材料の印 interest_leaf（APPLY_ROUTE_INTEREST_LEAF=on の時だけ「葉:」の根拠が付く・記録だけ・答えは変えない）
   if (il) materialMarks.interest_leaf = 1;
+  // 2026-12-27 作業員W1（#1759 柱4・STRATEGY_TABLE_LINE／ROUTE_ARMS_LINE／SCENE_TREE_LINE 既定 off）: 包み route-map-extras が地図の文に行を足した番の印（on の時だけ根拠が付く）
+  //   route_strategy＝作戦の表の候補の数・route_arm＝駅の中の腕の1行・scene_tree＝大きな地図の木の読んだ節の深さ
+  const sg = ev.find((e) => e.startsWith("作戦の候補:"));
+  if (sg) materialMarks.route_strategy = sg.slice("作戦の候補:".length).split(",").filter(Boolean).length;
+  if (ev.some((e) => e.startsWith("腕:"))) materialMarks.route_arm = 1;
+  const tr = ev.find((e) => e.startsWith("地図の木:"));
+  if (tr) materialMarks.scene_tree = Number(tr.slice("地図の木:".length)) || 1;
 }

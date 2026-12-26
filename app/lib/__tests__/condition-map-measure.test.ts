@@ -33,6 +33,33 @@ assert.equal(auditObs(ward, { place: "station", needs_check: false, at: "2026-12
 assert.equal(auditObs(ward, { place: "location", needs_check: false, at: "2026-12-09T00:00:00Z" }).some((o) => o.field === "search_mode"), false);
 assert.equal(auditObs(ward, { place: "location", needs_check: true }).find((o) => o.field === "search_mode")?.match, null);
 
+// 2026-12-27 作業員W1: 拡張がわざと変えた値（広げての上乗せ・リアプロの選択肢への切り上げ・間取りの文の形・メモの上書き）は外れにしない（値は作り物）
+{
+  const W = (snap: Record<string, unknown>, it: Record<string, unknown>) => auditObs(A(snap, it, "ward"));
+  const m = (o: ReturnType<typeof auditObs>, f: string) => o.find((x) => x.field === f);
+  // 広げての回: 家賃 10万以下 +5,000円・それ以上 +10,000円・築 +5年（chrome-extension/wide-rent.js・resolution-core.js ⑧ と同じ算術）
+  assert.equal(m(W({ rent_max: 85000 }, { rent_max: 90000, is_wide: true }), "rent")?.match, true, "広げての +5,000円");
+  assert.equal(m(W({ rent_max: 120000 }, { rent_max: 130000, is_wide: true }), "rent")?.match, true, "広げての +10,000円");
+  assert.equal(m(W({ rent_max: 115000 }, { rent_max: 125000, is_wide: true }), "rent")?.match, true, "広げての +10,000円（12.5万は選択肢に無く 13万に切り上げて入る）");
+  assert.equal(m(W({ building_age: 15 }, { building_age: 20, is_wide: true }), "building_age")?.match, true, "広げての築 +5年");
+  // リアプロの選択肢への切り上げ（読み戻しが無い記録）
+  assert.equal(m(W({ rent_max: 115000 }, { rent_max: 115000, is_wide: false }), "rent")?.match, true, "11.5万は 12万の選択肢で入る＝同じ");
+  // 本当に狭い（欲しい物件が漏れる）
+  const low = m(W({ rent_max: 90000 }, { rent_max: 80000, is_wide: false }), "rent");
+  assert.deepEqual([low?.match, low?.narrow], [false, true], "家賃の上限が登録より低い＝狭い");
+  // 間取り: 要約の文の形から間取りの札だけ取り出して比べる
+  assert.equal(m(W({ floor_plan: "1LDK以上" }, { floor_plan: "1LDK" }), "floor_plan")?.match, true, "「以上」の書き方");
+  assert.equal(m(W({ floor_plan: "2LDK-3LDK" }, { floor_plan: "2LDK、3LDK" }), "floor_plan")?.match, true, "範囲の書き方");
+  assert.equal(m(W({ floor_plan: "1K(7畳)以上" }, { floor_plan: "1K" }), "floor_plan")?.match, true, "括弧の書き足し");
+  const lk = m(W({ floor_plan: "1LDK" }, { floor_plan: "1K" }), "floor_plan");
+  assert.deepEqual([lk?.match, lk?.narrow], [false, true], "1LDK の客を 1K で探した＝欠け（狭い）");
+  assert.equal(m(W({ floor_plan: "バストイレ別" }, { floor_plan: "2LDK" }), "floor_plan")?.match, null, "要約に間取りの札が無い＝比べない");
+  // メモの上書き（_search_override）で変えた項目は比べない
+  assert.equal(m(W({ rent_max: 90000, _search_override: { rent_max: 70000 } }, { rent_max: 70000 }), "rent")?.match, null, "上書きの回の家賃は比べない");
+  // 外れの時だけ向きを付ける（一致・比べない時は付けない）
+  assert.ok(W({ rent_max: 85000 }, { rent_max: 90000, is_wide: true }).every((o) => o.narrow === undefined));
+}
+
 // 弱い葉・metric
 assert.deepEqual(weakConditionLeaves([{ n: 12, rate: 80 }, { n: 5, rate: 10 }, { n: 20, rate: 95 }]), [{ n: 12, rate: 80 }]);
 assert.equal(conditionMetricOf("condition:match/field=area_station/stage=search/site=realpro"), "condition:match:area_station:search:realpro");

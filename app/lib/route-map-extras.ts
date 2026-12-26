@@ -1,0 +1,149 @@
+// app/lib/route-map-extras.ts — 申込までの地図の文に、作戦の表の候補・駅の中の腕・大きな地図の木の1行を足す包み（既定 off 3つ・作業員W1・2026-12-27）
+//
+// #1759 柱4（地図のブレイン）・統括役 12/27 2時台の頼み「呼ばれない3つ（大きな地図の木・作戦の表と腕・条件の地図の1行）を包みにつなぐ作業を、
+//   既定 off・印付き・brain-core は今の呼び出しのままで」（memory/map_brain_reach_table.md の 5）:
+//   呼ぶのは apply-route-map.applyRouteBrainTextIfEnabled の最後（brain-core 4819 の呼び出しはそのまま）。足した行は位置の loc.extra に載り、
+//   buildApplyRouteBrainText が ※の行の前に出す（後の段 route-brought-check・route-estimate-next・route-move-in-later-split が文を作り直しても残る）。
+//   印は位置の根拠（evidence）に「作戦の候補:」「腕:」「地図の木:」を付け、interest-leaf.routeEvidenceMarks が material_marks に写す
+//   （brain-core 4935 の今の呼び出し・route_strategy＝候補の数・route_arm＝1・scene_tree＝読んだ節の深さ）。
+//   地図の正本（apply-route-map.ts）は作戦の表を直に import しない（腕の関数は呼ぶ側から受け取る・作戦の表を読むのはこの包みだけ）。
+//
+// 3つのスイッチ（どれも stagedOnGlobal・既定 off＝地図の文は1バイトも変わらない）:
+//   STRATEGY_TABLE_LINE … 作戦の表（strategy-table.ts）の今の位置の葉（leavesAt は 9〜17）を、竹内さんのこの駅の一手の数（全部の記録）の多い順に
+//     進める葉・待つ葉を2つずつまで（この番の一手が同じ葉は1つ）＝2〜4。KB 99ffcdbf（P1・12/24）「作戦の表は候補を絞る物（とらわれない）・判断の前の材料」。
+//     待つ葉を必ず並べる（f94d233b・11/12 の凍結の訳＝進める一手だけ並べると q065・q425・q406 で道が引っ張られた）。
+//   ROUTE_ARMS_LINE … 駅の中の分かれ道の腕（#1696 段3・routeArmOf の番への返しの腕と、番への返しにしない時刻の腕）。腕の一手が地図の次の一手と同じ番は出さない。
+//   SCENE_TREE_LINE … 大きな地図の木（scene-map-tree.readWithBackoff・n 10 未満は出さない）の1段目＝今の位置の竹内さんの番の数・14日の内に内覧・
+//     30日の内に申込の割合・申込まで行った番の一手の多い順。木は全部の記録（route-record-snapshot・竹内さん 12/24「4週間の縛り」）。
+//     scene-map-tree の頭「置き方（C）が決まるまで記録だけ」＝ on にする前に守りの問題（c5fd146d の q065・q425・q406・q057・q353）で悪化0を確かめる。
+// どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
+import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
+import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
+import { readWithBackoff, type TreeNode } from "./scene-map-tree";
+import { customerSignalsOf } from "./turn-situation";
+import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
+import { stagedOnGlobal } from "./staged-global";
+
+type Env = Record<string, string | undefined>;
+const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
+export const strategyTableLineOn = (env: Env = procEnv()) => stagedOnGlobal("STRATEGY_TABLE_LINE", env);
+export const routeArmsLineOn = (env: Env = procEnv()) => stagedOnGlobal("ROUTE_ARMS_LINE", env);
+export const sceneTreeLineOn = (env: Env = procEnv()) => stagedOnGlobal("SCENE_TREE_LINE", env);
+
+/** 候補の数の上限（99ffcdbf の 2〜4）・片側（進める／待つ）の上限 */
+export const STRATEGY_CAND_MAX = 4;
+export const STRATEGY_CAND_PER_PUSH = 2;
+/** 木の節を読む n の線（scene-map-tree.readWithBackoff の既定と同じ） */
+export const SCENE_TREE_MIN_N = 10;
+/** 木の1行に出す一手（申込の分かる番がこれ以上の一手だけ） */
+export const SCENE_TREE_ACT_MIN_N = 5;
+
+/** 全部の記録の鍵（分かれ道があれば「分:<分かれ道>」・無ければ駅＝夜の木の1段目と同じ鍵） */
+export const recordKeyOf = (loc: { node: RouteNodeId | string | null; branch: string | null }): string | null => (loc.branch ? `分:${loc.branch}` : loc.node ?? null);
+
+/** 一手の読み方（reply:<締め>＝作戦の表の言葉・aix:<種類>＝AIX の名前のまま） */
+export function actJa(act: string): string {
+  if (act.startsWith("reply:")) { const c = act.slice(6) as ReplyClose; return REPLY_CLOSE_JA[c] ?? `返信（${c}）`; }
+  return act.startsWith("aix:") ? `AIX ${act.slice(4)}` : act;
+}
+
+/**
+ * 作戦の表の候補（純関数）: 位置の葉を竹内さんのこの駅の一手の数の多い順に、進める・待つを2つずつまで（この番の一手が全部使われた葉は飛ばす）。
+ *   一手の数が 0 の葉は後回し（片側が空になる時だけ、その側の一番上を1つ入れる＝進める葉と待つ葉の両方を並べる）
+ */
+export function strategyCandidates(
+  t: { station: string | null; branch: string | null; signals: readonly string[] },
+  rec: Readonly<Record<string, RouteRecordRow>> = ROUTE_RECORD,
+  leaves: readonly StrategyLeaf[] = STRATEGY_LEAVES,
+): StrategyLeaf[] {
+  const at = leavesAt({ station: t.station, branch: t.branch, signals: t.signals }, leaves);
+  if (!at.length) return [];
+  const row = rec[recordKeyOf({ node: t.station, branch: t.branch }) ?? ""];
+  const cnt = new Map<string, number>((row?.acts ?? []).map(([a, n]) => [a, n]));
+  const scored = at.map((l, i) => ({ l, i, s: leafFirstActs(l).reduce((x, a) => x + (cnt.get(a) ?? 0), 0) }))
+    .sort((a, b) => b.s - a.s || Number(!!a.l.generic) - Number(!!b.l.generic) || a.i - b.i);
+  const used = new Set<string>();
+  const out: StrategyLeaf[] = [];
+  const per: Record<string, number> = { 進める: 0, 待つ: 0 };
+  const take = (l: StrategyLeaf) => { leafFirstActs(l).forEach((a) => used.add(a)); per[l.push]++; out.push(l); };
+  for (const x of scored) {
+    if (out.length >= STRATEGY_CAND_MAX) break;
+    if (x.s <= 0 || per[x.l.push] >= STRATEGY_CAND_PER_PUSH || leafFirstActs(x.l).every((a) => used.has(a))) continue;
+    take(x.l);
+  }
+  for (const push of ["進める", "待つ"] as const) {
+    if (per[push] > 0) continue;
+    const x = scored.find((y) => y.l.push === push && !out.includes(y.l) && !leafFirstActs(y.l).every((a) => used.has(a)));
+    if (!x) continue;
+    if (out.length >= STRATEGY_CAND_MAX) { const i = out.map((l) => l.push).lastIndexOf(push === "進める" ? "待つ" : "進める"); if (i >= 0) out.splice(i, 1); }
+    take(x.l);
+  }
+  return out;
+}
+
+/** 作戦の候補の1行（候補が無ければ ""） */
+export function strategyCandidatesLine(cands: readonly StrategyLeaf[]): string {
+  if (!cands.length) return "";
+  const side = (p: "進める" | "待つ") => cands.filter((l) => l.push === p).map((l) => `「${l.label}」`).join("・");
+  const go = side("進める"), wait = side("待つ");
+  return `作戦の表の候補（今の位置の葉を竹内さんのこの駅の一手の多い順に絞った・決め打ちではない）: ${[go ? `進める＝${go}` : "", wait ? `待つ＝${wait}` : ""].filter(Boolean).join("／")}（進める＝締めで次の駅へ誘う／待つ＝誘わない）`;
+}
+
+export type ArmDeps = {
+  armOf: (loc: { node: RouteNodeId | null; branch?: string | null }, s?: { routeType?: ApplyRouteSignals["routeType"] }) => RouteArm | null;
+  timedArmsOf: (node: RouteNodeId | null) => RouteArm[];
+};
+/** 駅の中の腕の1行（腕の無い駅・分かれ道の番・腕の一手が地図の次の一手と同じ番は ""） */
+export function routeArmsLine(loc: Pick<ApplyRouteLocation, "node" | "branch" | "next">, routeType: ApplyRouteSignals["routeType"], deps: ArmDeps): { line: string; armId: string | null } {
+  const arm = deps.armOf({ node: loc.node, branch: loc.branch }, { routeType });
+  if (!arm || arm.step.label === loc.next?.label) return { line: "", armId: null };
+  const timed = deps.timedArmsOf(loc.node).filter((a) => a.step.label !== loc.next?.label);
+  const aix = arm.step.aix.length ? `・合う AIX: ${arm.step.aix.join("・")}` : "";
+  const tl = timed.length ? `／時刻で送る手（番への返しにはしない）: ${timed.map((a) => a.step.label).join("・")}` : "";
+  return { line: `駅の中の分かれ道（腕）: この番は「${arm.step.label}」（${arm.push}${aix}）${tl}`, armId: arm.id };
+}
+
+const pct = (a: number, n: number) => (n ? `${Math.round((a / n) * 100)}%（${a}/${n}）` : "—");
+const md = (ymd: string) => ymd.slice(5).replace("-", "/").replace(/^0/, "").replace(/\/0/, "/");
+/** 大きな地図の木の1行（n が線に届かない・記録の無い位置は ""）。節は全部の記録の1段目（駅か分かれ道） */
+export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, RouteRecordRow>> = ROUTE_RECORD, meta: { from: string; to: string } = ROUTE_RECORD_META): { line: string; depth: number } {
+  const row = key ? rec[key] : undefined;
+  if (!key || !row) return { line: "", depth: 0 };
+  const node: TreeNode = { key, depth: 1, n: row.n, advanced: row.viewing, reached: row.apply, children: {}, goalAct: Object.fromEntries(row.acts.filter(([, , , aN]) => aN >= SCENE_TREE_ACT_MIN_N).map(([a, , ap]) => [a, ap])) };
+  const nd = readWithBackoff(new Map([[key, node]]), [key], SCENE_TREE_MIN_N);
+  if (!nd) return { line: "", depth: 0 };
+  const top = row.acts.filter(([a]) => (nd.goalAct[a] ?? 0) > 0).sort((a, b) => b[2] - a[2] || b[1] - a[1]).slice(0, 3);
+  const acts = top.length ? `。申込まで行った番の一手の多い順: ${top.map(([a, , ap, aN]) => `${actJa(a)} ${ap}/${aN}`).join("・")}` : "";
+  return {
+    line: `大きな地図の木（竹内さんの全部の記録 ${md(meta.from)}〜${md(meta.to)}・この位置の番 ${row.n}）: 14日の内に内覧 ${pct(row.viewing, row.viewingN)}・30日の内に申込 ${pct(row.apply, row.applyN)}${acts}（数だけ・この番の一手はあなたが会話を読んで決める）`,
+    depth: nd.depth,
+  };
+}
+
+/**
+ * 地図の位置に3つの行を足す（スイッチが全部 off・位置が無い時は同じ物を返す）。行は loc.extra、印の根拠は loc.evidence に足す。
+ * deps は腕の関数（apply-route-map から受け取る＝この包みは地図を型だけ読む）。
+ */
+export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
+  const e = env ?? procEnv();
+  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e);
+  if ((!st && !arms && !tree) || (!loc.node && !loc.branch)) return loc;
+  const lines: string[] = [];
+  const ev: string[] = [];
+  if (st) {
+    const signals = customerSignalsOf(s.customerTurnText ?? "", { atMs: s.nowMs ?? Date.now(), silentH: null });
+    const cands = strategyCandidates({ station: loc.node, branch: loc.branch, signals });
+    const ln = strategyCandidatesLine(cands);
+    if (ln) { lines.push(ln); ev.push(`作戦の候補:${cands.map((l) => l.id).join(",")}`); }
+  }
+  if (arms) {
+    const a = routeArmsLine(loc, s.routeType ?? null, deps);
+    if (a.line && a.armId) { lines.push(a.line); ev.push(`腕:${a.armId}`); }
+  }
+  if (tree) {
+    const tr = sceneTreeLine(recordKeyOf(loc));
+    if (tr.line) { lines.push(tr.line); ev.push(`地図の木:${tr.depth}`); }
+  }
+  if (!lines.length) return loc;
+  return { ...loc, extra: [...(loc.extra ?? []), ...lines], evidence: [...loc.evidence, ...ev] };
+}
