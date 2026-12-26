@@ -57,13 +57,13 @@ for (const f of existsSync(R) ? readdirSync(R).filter((x) => x.endsWith(".jsonl"
 const miss = missBundlesOf(items);
 type AlignFile = { at?: string; gaps?: AlignGapLite[]; field?: { conflicts?: number | unknown[] | null; retired?: number | unknown[] | null } | null };
 const align = readJson<AlignFile>(join(root, "decision-exam-align.json"));
-type PartFile = { at?: string; night?: string | null; rows?: PartRowLite[] };
+type PartFile = { at?: string; night?: string | null; rows?: PartRowLite[]; coverage?: { untyped?: string[] } | null };
 const partFile = readJson<PartFile>(join(root, "exam-part-reach", "latest.json"));
 const partRows = partFile?.rows ?? [];
 const bundles: LoopBundle[] = [
   ...miss.bundles,
   ...[decisionBundleOf(align?.gaps ?? []), goldConflictBundleOf(align?.field)].filter((b): b is LoopBundle => !!b),
-  ...partBundlesOf(partRows),
+  ...partBundlesOf(partRows, partFile?.coverage?.untyped ?? null),
 ];
 const unplaced = [...miss.unplaced];
 const todayN: Partial<Record<LoopTypeKey, number>> = {};

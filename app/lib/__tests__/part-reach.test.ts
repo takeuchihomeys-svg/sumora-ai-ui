@@ -236,5 +236,40 @@ t("表の目印の数: 今の目印（USED_MARKERS・used）より少なくな�
   assert.equal(base.liftOnly, base.parts - base.reflectTarget);
 });
 
+t("12/26 足した型（本番の持つの多い順の22部品）: 決めた型のとおり・(a) は勧めの関数を持たず1行の AIX の語から・外へ渡すは型なし・表の外へ渡すだけの部品の訳は「表に無く」と言わない", () => {
+  const want: Record<string, string> = {
+    chain_insight: "move", station_ours_split: "move", branch_split: "move",
+    condition_tiers: "fact", move_in_line: "fact", unanswered: "fact", check_now_possible: "fact", topic_state: "fact", viewed_state: "fact",
+    check_order_guide: "rule", ack_confirm: "rule",
+    relation_effect: "via:intake", relation_reply_speed: "via:intake", relation_promise: "via:intake", relation_deep: "via:intake",
+    application_line_docs_only: "mech", estimate_keep_alt: "mech", substate_also_at: "mech", overdue_pickup_strict: "mech", overdue_check_strict: "mech", our_parts_wide: "mech", tiers_keep_pickup_aix: "mech",
+  };
+  for (const [k, w] of Object.entries(want)) {
+    const s = PART_SPEC[k];
+    assert.ok(s, `表に無い ${k}`);
+    rowOf(k);
+    const got = s.mech ? "mech" : s.via ? `via:${s.via}` : s.kind ?? "-";
+    assert.equal(got, w, k);
+    if (s.kind === "move") assert.equal(s.rec, undefined, `${k}: 勧めは1行の AIX の語から`);
+  }
+  assert.equal(Object.keys(want).length, 22);
+  // (a) 1行の AIX の語から勧めが決まる（試験はプロンプトの差の1行）・本番の1行の文が無い番は勧めの印が無い
+  const a = reachOf("chain_insight", { d: { mtk: "chain_insight", aix: "property_send" }, lines: { chain_insight: ["【連鎖の見立て】竹内さん本人は AIX【物件ピックアップした】（60%）"] } }, VOCAB);
+  assert.deepEqual([a.kind, a.rec, a.used], ["move", "property_send", true]);
+  const a0 = reachOf("chain_insight", { d: { mtk: "chain_insight", aix: "property_send" } }, VOCAB);
+  assert.deepEqual([a0.kind, a0.used], ["move", null]);
+  assert.ok(a0.why.includes("使う: 勧めの一手の印が無い"));
+  // (b) 事実: 1行が無い番は目印が作れない（型の欠けではない）
+  const b = reachOf("move_in_line", { d: { mtk: "move_in_line" } });
+  assert.equal(b.kind, "fact"); assert.ok(!b.why.some((w) => w.startsWith("型:")));
+  // 外へ渡す（型なし）: 届くは数えない・訳は「表は外へ渡すだけ」
+  const v = reachOf("relation_effect", { d: { mtk: "relation_effect" } });
+  assert.equal(v.delivered, null); assert.ok(v.why.includes("届く: 入口の統括へ渡す"));
+  assert.ok(v.why.some((w) => w.startsWith("型: (a)(b)(c) が決まらない（表は外へ渡すだけ")), "表にある部品は「表に無く」と言わない");
+  // 表に無い部品は今まで通り
+  const untypedKey = PART_ROWS.find((r) => !PART_SPEC[r.key] && r.mark)!.key;
+  assert.ok(reachOf(untypedKey, { d: { mtk: rowOf(untypedKey).mark! } }).why.some((w) => w.startsWith("型: (a)(b)(c) が決まらない（表に無く")));
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

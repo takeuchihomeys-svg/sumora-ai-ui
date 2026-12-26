@@ -128,10 +128,14 @@ export type PartRowLite = {
   via?: string | null;
 };
 /** 部品の数え → 束（型が表に無い＝整理／目印が無く数えられない・持つのに届かない・使われない＝連携）。持つのある部品だけ */
-export function partBundlesOf(rows: readonly PartRowLite[]): LoopBundle[] {
+//   型が表に無い＝PART_SPEC に無い部品。一覧（audit-exam-part-reach の coverage.untyped）がある時はそれで決める。無い時は欠けの「型: (a)(b)(c) が決まらない」で。
+//   欠けの「型: 仕組みの印（…）」は表で型が決まっている（使うを数えない・lift だけ）＝数えない（12/26 の晩 1225 で 40件のうち 14件がこれだった）
+export const UNTYPED_GAP_HEAD = "型: (a)(b)(c)";
+export function partBundlesOf(rows: readonly PartRowLite[], untypedKeys?: readonly string[] | null): LoopBundle[] {
   const make = (type: LoopTypeKey, keys: string[], extra: string): LoopBundle | null => (keys.length ? { type, source: "part_reach", n: keys.length, ids: keys.slice(0, ID_MAX), cells: [], why: `${LOOP_TYPES[type].ja}（${extra}）` } : null);
   const held = rows.filter((r) => r.hold > 0);
-  const untyped = held.filter((r) => r.gaps.some((g) => g.startsWith("型"))).map((r) => r.key);
+  const notInTable = untypedKeys ? new Set(untypedKeys) : null;
+  const untyped = held.filter((r) => (notInTable ? notInTable.has(r.key) : r.gaps.some((g) => g.startsWith(UNTYPED_GAP_HEAD)))).map((r) => r.key);
   const uncounted = held.filter((r) => !untyped.includes(r.key) && r.gaps.some((g) => /^(使う|反映|届く)/.test(g))).map((r) => r.key);
   const unreached = held.filter((r) => (r.delivered.of > 0 && r.delivered.ok === 0) || (r.used.of > 0 && r.used.ok === 0)).map((r) => r.key);
   return [

@@ -96,6 +96,19 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   fast_slow: { mech: MECH_MAT }, seven_fields: { mech: MECH_MAT }, opener_schema: { mech: MECH_MAT }, message_plan: { mech: MECH_MAT }, send_combo: { mech: MECH_MAT },
   answerable_direct_fired: { mech: MECH_EXIT }, demote_answerable_direct: { mech: MECH_EXIT }, date_wish_s3_fired: { mech: MECH_EXIT }, demote_date_wish_s3: { mech: MECH_EXIT },
   screening_no_rewrite_turn: { mech: MECH_EXIT }, screening_signal_brain_first: { mech: MECH_EXIT }, search_choice_two_mode: { mech: MECH_EXIT }, first_contact_two_stage: { mech: MECH_EXIT },
+  // 2026-12-26 作業員W1（台帳 #1786 の後の柱3 の子・統括役 12/26「(ii) を先に。PART_SPEC に1行ずつ足す（本番で持つの多い部品から・持ち主がいない分は統括役の持ち物として W1 が書いてよい）」）:
+  //   本番の持つ（quality_daily own:*:hold・12/25・296番）が 1 以上で型が表に無かった 21部品＋同じ関係の数の1つ。型は材料の作り（brain-core の materialBlocks と各部品の lib の文）を読んで決めた
+  // (a) 1行の中に竹内さん本人の一手が入る（連鎖の見立て・駅の中の分け・分かれ道の中の分け）＝勧めは1行の AIX の語から（本番は1行の文が記録に無い）
+  chain_insight: { kind: "move" }, station_ours_split: { kind: "move" }, branch_split: { kind: "move" },
+  // (b) 事実の1行（条件の段・入居の時期・答えていない問い・今確かめられるか・話題の古さ・内覧後の状態）
+  condition_tiers: { kind: "fact" }, move_in_line: { kind: "fact" }, unanswered: { kind: "fact" }, check_now_possible: { kind: "fact" }, topic_state: { kind: "fact" }, viewed_state: { kind: "fact" },
+  // (c) 決まりの1行（確かめの順の案内・了承の形 ack_form の選び方）
+  check_order_guide: { kind: "rule" }, ack_confirm: { kind: "rule" },
+  // 外へ渡す（関係の数は入口の統括の材料＝relation-wire の conductor.focus／our_side・ブレインへは直に入らない）
+  relation_effect: { via: "intake" }, relation_reply_speed: { via: "intake" }, relation_promise: { via: "intake" }, relation_deep: { via: "intake" },
+  // 仕組みの印（線・約束・駅の読み方を変える／出口で物件の AIX を守る）
+  application_line_docs_only: { mech: MECH_MAT }, estimate_keep_alt: { mech: MECH_MAT }, substate_also_at: { mech: MECH_MAT }, overdue_pickup_strict: { mech: MECH_MAT },
+  overdue_check_strict: { mech: MECH_MAT }, our_parts_wide: { mech: MECH_MAT }, tiers_keep_pickup_aix: { mech: MECH_EXIT },
 };
 
 /** 部品の表に無い分（近い番の意見・#1765 の材料。名前にスイッチ名を入れない＝brain-reach の名前の読みは OWN_ROWS だけ） */
@@ -226,7 +239,8 @@ export function partReachOf(turn: ReachTurn, o: PartReachOpts = {}): PartReach[]
       if (kind === "fact") { reflected = anchorHit(anchors, turn.out ?? null); if (reflected == null) why.push(hasAnchor ? "反映: 出した文が記録に無い" : "反映: 1行の目印が作れない"); }
       else why.push("反映: 決まりは番でなく lift で見る");
     } else {
-      why.push("型: (a)(b)(c) が決まらない（表に無く・1行の目印も作れない）");
+      // 表にあって型の無い部品＝外へ渡す部品（via だけ）。「表に無く」と書くと型の表を足す仕事に見える（12/26 W1）
+      why.push(sp ? "型: (a)(b)(c) が決まらない（表は外へ渡すだけ・1行の目印も作れない）" : "型: (a)(b)(c) が決まらない（表に無く・1行の目印も作れない）");
     }
     return { key: r.key, kind, has: true, delivered, used, reflected, rec, anchors, why };
   });
