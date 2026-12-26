@@ -53,6 +53,9 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   brain_clock_timeout: "below_line", // 時間切れ 10% 超え（近い番の意見 88.9%）
   // 12/26 20:55: 柱の今の行に作業の前に読む決まりが付いていない＝決まりが行につながっていない（--ledger の3時間ごとにも付けるようにした）
   pillar_head_rules: "not_shipped",
+  // 12/27 W2（#1698 頼み5・統括役「赤の型は stall-types.ts の表にも1行」）: 片方の脚だけ鍵が要る読みが欠けた＝作った下ごしらえ（#1698 頼み2）が先に流れた脚に届いていない
+  //   （係の版が古い・起動し直していない・上限で切れた・EXAM_NEAR_PREP_JOBS=off）。理由の文の「途中」「線 0」で別の型に当てない
+  exam_matmiss_one_leg: "not_shipped",
 };
 
 /** 理由の文で決める物（上から順に当てる） */

@@ -36,6 +36,7 @@ import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
+import { matMissOneLegVerdict, MATMISS_LEG_METRIC, type MatMissLegsFact } from "./exam-matmiss-legs"; // 2026-12-27 W2（#1698 頼み5）
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
@@ -191,6 +192,8 @@ export type FlowFacts = {
   ownerWindow?: OwnerWindowFact | null;
   /** 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（係の作業ツリーの scripts/brain-exam/problem-fields.json・毎晩 scripts/exam-problem-fields.ts が書く）。無ければ null・集めていなければ undefined */
   problemFields?: ProblemFieldsFact | null;
+  /** 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg・判定する晩とその前の3晩・係が依頼の終わりに書く・scripts/lib/exam-matmiss-legs.matMissLegFacts）。読めなければ null・読んでいなければ undefined */
+  matMissLegs?: MatMissLegsFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -1831,6 +1834,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["2c377b1d", "4b0a6d3c"],
     ledgerItem: 1835,
     judge: (f) => examFromAllRecordsVerdict(f.ownerWindow === undefined ? undefined : f.ownerWindow === null ? null : { today: f.ownerWindow.today, solve: f.ownerWindow.solve }, f.nowMs),
+  },
+  {
+    // 2026-12-27 作業員W2（台帳 #1698 頼み5・統括役 12/27 6時台「流れの点検には、前の晩の組の試験で、片方の脚だけ欠けた問題が 0 を1行で足してください。
+    //   results のフォルダを流れの点検から一覧で読むのは遅いです。DB に置いて読む形にしてください。赤の型は stall-types.ts の表にも1行」）:
+    //   組の試験で最初に流れた脚だけ鍵が要る読み（近い竹内さんの番・番の形・書き方の例）が欠け、後の脚だけ材料が揃う＝比べが不公平（12/24〜12/27 の欠けのある10本は全部最初の脚）。
+    //   係が依頼の終わりに脚ごとの欠けを quality_daily exam_matmiss:leg に書き（exam-conductor の finish）、ここは DB の1回の読みで判定する晩（JST 4時からその晩）を数える。
+    //   どの脚でも欠けた・1本だけ流れて欠けた・欠けた読みが書き方の例だけ（下ごしらえで作れない物）は数だけ出す。置き場所: 全部の記録の物差しの行の後・研究の型の行（配列の最後）の前
+    id: "exam_matmiss_one_leg",
+    label: "前の晩の組の試験で、片方の脚だけ鍵が要る読みが欠けた問題が 0（先に流れた脚だけ材料が無い比べが無い）",
+    must: `判定する晩（JST 4時からその晩・それまでは前の晩）の quality_daily ${MATMISS_LEG_METRIC} の脚のうち、同じ写しの日に同じ問題を流した脚で、欠けた脚と欠けずに流れた脚の両方がある問題が 0（欠けた読みが書き方の例だけの問題は作れない物として数えない）`,
+    owner: "作業員W2",
+    next: "赤: 例に出た脚の依頼（係の conductor.log の「近い番の頼みの下ごしらえ（#1698・依頼の env）」の行）で下ごしらえが流れたか・上限で切れたか・EXAM_NEAR_PREP_JOBS=off かを見る（流れていない＝係の版が古い・起動し直していない）。下ごしらえが流れたのに欠けた問題は、欠けた読みの名（detail.missNames）で LLM の答え次第の読みかを分ける。？: 係の版（#1698 頼み5）と EXAM_MATMISS_LEGS を確かめる・写しを使う試験が無かった晩は ？ のまま",
+    kb: ["a42e7458", "9e0ef8e5"],
+    ledgerItem: 1698,
+    judge: (f) => matMissOneLegVerdict(f.matMissLegs, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

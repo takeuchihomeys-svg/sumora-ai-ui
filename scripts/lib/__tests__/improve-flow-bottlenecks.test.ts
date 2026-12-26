@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
+import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
 import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
 import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
@@ -165,6 +166,11 @@ const green: FlowFacts = {
   // 12/26 W2（#1887）: 問題集の欄が毎晩の写しで全部届いた形（11時間前・両方にある 623問）
   problemFields: { dir: "exam-night", error: null, problemsMtimeMs: Date.parse("2026-12-22T15:00:00Z"), file: { version: 1, builtAt: "2026-12-22T15:00:00.000Z", problemsFile: "x", mirrorOn: true, wrote: true,
     before: pfCounts(111), after: pfCounts(0), thoughts: { off: false, read: true, why: null, rows: 77, notInProblems: [] }, other: [] } },
+  // 12/27 W2（#1698 頼み5）: 前の晩（12/22・判定する晩）の組の試験の2つの脚がどちらも欠け 0（片方の脚だけ欠けた問題 0）
+  matMissLegs: { nights: ["2026-12-22"], legs: [
+    { night: "2026-12-22", label: "rt-main-1222-m", job: "rt-main-1222", snapDay: "2026-12-22", ranIds: ["q1", "q2"], miss: {}, missNames: {} },
+    { night: "2026-12-22", label: "rt-on-1222-m", job: "rt-on-1222", snapDay: "2026-12-22", ranIds: ["q1", "q2"], miss: {}, missNames: {} },
+  ] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1657,6 +1663,35 @@ t("#1887: 写した後に全部届けば緑・足りない欄・止まり＝赤�
   assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
   const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
   assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["70417c22", "9e0ef8e5"]);
+});
+// 2026-12-27 作業員W2（#1698 頼み5）: 前の晩の組の試験で片方の脚だけ鍵が要る読みが欠けた問題（判定と読みの細かい試験は exam-matmiss-legs.test.ts）
+t("#1698 頼み5: 片方の脚だけ欠けた問題 0＝緑・最初の脚だけ欠けた＝赤（台帳 #1698・止まりの型は出せていない）・読めない／読んでいない＝？・全部の記録の物差しの行の後", () => {
+  const K = "exam_matmiss_one_leg";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.match(g.why, /^12\/22 の晩（途中・JST 12時まで増える）: 片方の脚だけ欠けた問題 0・脚 2本（依頼 2）・欠けた脚 0/, "NOW は JST 12/23 11:00＝晩の鍵の切れ目（12時）の前");
+  const leg = (label: string, miss: Record<string, number>) => ({ night: "2026-12-22", label, job: label.replace(/-m$/, ""), snapDay: "2026-12-22", ranIds: ["q1", "q2"], miss, missNames: {} });
+  const b = st({ ...green, matMissLegs: { nights: ["2026-12-22"], legs: [leg("rt-main-1222-m", { q1: 2 }), leg("rt-on-1222-m", {})] } }, K);
+  assert.equal(b.state, "bad");
+  assert.match(b.why, /片方の脚だけ欠けた問題 1（線 0・q1（欠け rt-main-1222-m／あり rt-on-1222-m・写し 12\/22））＝先に流れた脚だけ材料が無い/);
+  assert.equal(b.ledgerItem, 1698, "赤は台帳 #1698 に結ぶ");
+  assert.equal(stallTypeOf({ id: b.id, state: b.state, why: b.why }), "not_shipped", "作った下ごしらえが先に流れた脚に届いていない");
+  // 前の晩の行が無い＝？（係の版が古い・写しを使う試験が無かった）・読めない＝？・読んでいない＝？
+  const none = st({ ...green, matMissLegs: { nights: ["2026-12-20"], legs: [{ ...leg("x-m", { q1: 1 }), night: "2026-12-20" }] } }, K);
+  assert.equal(none.state, "unknown"); assert.match(none.why, /行のある一番新しい晩 12\/20/);
+  assert.equal(st({ ...green, matMissLegs: null }, K).state, "unknown");
+  assert.equal(st({ ...green, matMissLegs: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_from_all_records") + 1, "全部の記録の物差しの行の後");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
+  assert.equal(ids.filter((id) => id === K).length, 1);
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["a42e7458", "9e0ef8e5"]); assert.equal(row.ledgerItem, 1698);
+  assert.ok(row.must.includes("exam_matmiss:leg") && row.must.includes("書き方の例"), "決まりの文に読む所と作れない物");
+  // 流れの点検は results の一覧を読まない（DB の1回の読み）
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/const matMissLegs = await matMissLegFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+matMissLegs, \/\//.test(src), "collectFlowFacts の返す物に matMissLegs が無い");
 });
 // 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
 async function brainClockReaderTest(): Promise<void> {

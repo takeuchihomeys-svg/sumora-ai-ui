@@ -20,7 +20,8 @@ type Env = Record<string, string | undefined>;
 export type RunMatMiss = { has: boolean; ids: Set<string>; rowGapIds: Set<string> };
 export type MatMissSide = "now" | "base" | "both";
 export type ReportMatMissGuard = { excluded: Set<string>; sideOf: Map<string, MatMissSide>; counts: Record<MatMissSide, number>; lines: string[] };
-export type MatMissCounts = { skip: number; keyed: Record<string, number>; byProblem: Record<string, number>; merged?: number };
+/** byProblemName（2026-12-27 #1698 頼み5）: 問題ごとの欠けた読みの名（id→名→回）。空の時は持たない（今までの形のまま） */
+export type MatMissCounts = { skip: number; keyed: Record<string, number>; byProblem: Record<string, number>; byProblemName?: Record<string, Record<string, number>>; merged?: number };
 
 export const REPORT_MAT_MISS_HEAD = "材料が欠けて比べなかった問題";
 export const REPORT_MAT_MISS_NO_RECORD = "欠けの記録なし";
@@ -54,12 +55,17 @@ export function runMatMissOf(file: unknown, rows: ReadonlyArray<unknown> | null 
 }
 
 /** 続きの回の前の分を今の回の分に足す（純関数）。prev は続きの回の始めに読んだ前の matmiss.json（新しく始めた回・読めない＝null）。数でない・0 以下は捨てる */
-export function mergeMatMiss(prev: unknown, cur: { skip?: unknown; keyed?: unknown; byProblem?: unknown }): MatMissCounts {
+export function mergeMatMiss(prev: unknown, cur: { skip?: unknown; keyed?: unknown; byProblem?: unknown; byProblemName?: unknown }): MatMissCounts {
   const add = (a: Record<string, number>, b: Record<string, number>) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = (o[k] ?? 0) + v; return o; };
   const num = (x: unknown) => { const v = Number(x); return Number.isFinite(v) && v > 0 ? v : 0; };
+  // 問題ごとの読みの名（2026-12-27 #1698 頼み5）: 形の違う物は捨てる・空になった問題は持たない・全部空なら欄ごと持たない
+  const nested = (x: unknown): Record<string, Record<string, number>> => { const o: Record<string, Record<string, number>> = {}; if (isObj(x)) for (const [k, m] of Object.entries(x)) { const c = posCounts(m); if (k && Object.keys(c).length) o[k] = c; } return o; };
+  const addNested = (a: Record<string, Record<string, number>>, b: Record<string, Record<string, number>>) => { const o: Record<string, Record<string, number>> = { ...a }; for (const [k, m] of Object.entries(b)) o[k] = add(o[k] ?? {}, m); return o; };
+  const withNames = (c: MatMissCounts, n: Record<string, Record<string, number>>): MatMissCounts => (Object.keys(n).length ? { ...c, byProblemName: n } : c);
   const now: MatMissCounts = { skip: num(cur.skip), keyed: posCounts(cur.keyed), byProblem: posCounts(cur.byProblem) };
-  if (!isObj(prev)) return now;
-  return { skip: now.skip + num(prev.skip), keyed: add(posCounts(prev.keyed), now.keyed), byProblem: add(posCounts(prev.byProblem), now.byProblem), merged: (num(prev.merged) || 1) + 1 };
+  const nowNames = nested(cur.byProblemName);
+  if (!isObj(prev)) return withNames(now, nowNames);
+  return withNames({ skip: now.skip + num(prev.skip), keyed: add(posCounts(prev.keyed), now.keyed), byProblem: add(posCounts(prev.byProblem), now.byProblem), merged: (num(prev.merged) || 1) + 1 }, addNested(nested(prev.byProblemName), nowNames));
 }
 
 const idsText = (xs: readonly string[], max = 30): string => (xs.length > max ? `${xs.slice(0, max).join(",")}…ほか ${xs.length - max}` : xs.join(","));

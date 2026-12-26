@@ -35,6 +35,7 @@ import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役�
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 2026-12-27 統括役: 試験の輪で数えるのはお客様の番の考えだけ（働き方の work の考えを数えない・second-takeuchi-thoughts.test の構造の点検）
 import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#1879）: 連携の切れの輪（読むだけ・quality_daily own:* と台帳の切れの行）
+import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg の読み1回・頁）
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
@@ -1101,6 +1102,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const selfImproveSections = await selfImproveSectionFacts(sb).catch(() => null);
   const nightDbReads = await nightDbReadsFacts(sb).catch(() => null);
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
+  const matMissLegs = await matMissLegFacts(sb, nowMs).catch(() => null); // 2026-12-27 作業員W2（#1698 頼み5）: results の一覧は読まない（係が書いた DB の行だけ）
   const backdata = await backdataFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1764 ②）
   const brainClocks = await brainClockFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1834）: ブレインの道の時計の物差し（読み1回・頁）
   const ownerWindow = await ownerWindowFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1835 ③）: 竹内さんとの一致の窓の見込み（読み1回）と全部の記録の物差しの要約
@@ -1208,6 +1210,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     nightDbReads,
     examGuards,
     ruleVsBrain,
+    matMissLegs, // 2026-12-27 作業員W2（#1698 頼み5）: 前の晩の組の試験で片方の脚だけ欠けた問題（exam_matmiss_one_leg）
     tscDaily: localTscDailyFacts(),
   };
 }
