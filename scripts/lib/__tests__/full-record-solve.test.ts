@@ -395,7 +395,7 @@ t("今のボタンの表のファイル: 無ければ空（at null）・あれ�
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-t("台本の配線（構造）: --plan と --summarize だけ・解く回はまだ（断る）・LLM と DB の入口を読まない", () => {
+t("台本の配線（構造）: --plan・--summarize・--collect（#1835 ①・行にする）・--run は3つの手を出して断る・LLM と DB の入口を読まない", () => {
   const src = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8");
   assert.ok(!/from "@supabase|createClient\(|setupLlmTest\(|\bfetch\(|llm-test-harness|anthropic|deepseek-client/.test(src), "LLM・DB の入口（import と呼び出し）が無い");
   const lib = readFileSync(join(__dirname, "..", "full-record-solve.ts"), "utf8");
