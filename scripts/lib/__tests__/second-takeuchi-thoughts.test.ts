@@ -1,5 +1,5 @@
 // 実行: npx tsx scripts/lib/__tests__/second-takeuchi-thoughts.test.ts
-// 2026-12-24 作業員W1（台帳 #1613／#1624）: ②考えの最初の種（軸9・原則10・足した10＝12/25 #1667 で順番3本）と、根拠の記録の id への引き直し（合成の id だけ）
+// 2026-12-24 作業員W1（台帳 #1613／#1624）: ②考えの最初の種（軸9・原則10・足した11＝12/25 #1667 で順番3本・12/26 #1763 で順番1本）と、根拠の記録の id への引き直し（合成の id だけ）
 import { seedThoughts, workThoughts, thoughtRows, thoughtEmbedText, isWorkThought, ST2_THOUGHT_READERS, ST2_WORK_READERS, ST2_WORK_SCENE, ST2_NOT_WORK_CS } from "../second-takeuchi-thoughts";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,13 @@ function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console
 
 const seeds = seedThoughts();
 console.log("種");
-t("軸9・原則10・足した10（書き方4・順番6）", seeds.length === AXES.length + PRINCIPLES.length + 10 && seeds.filter((s) => s.kind === "style").length === 4 && seeds.filter((s) => s.kind === "order").length === 6, String(seeds.length));
+t("軸9・原則10・足した11（書き方4・順番7）", seeds.length === AXES.length + PRINCIPLES.length + 11 && seeds.filter((s) => s.kind === "style").length === 4 && seeds.filter((s) => s.kind === "order").length === 7, String(seeds.length));
+// 2026-12-26 作業員W1（#1763・KB a033d71a・be51dbe5）: 今の状況→今回返す事→次の予想は「順に行う手」の形（分かれ道でない＝when_no は無い）・場面を限らない
+{
+  const sn = seeds.find((s) => s.id === "or:situation_then_next");
+  t("順に読む考え（今の状況→今回返す事→次の予想）: 順番の種類・場面を限らない・根拠は RAG と地図の決め", !!sn && sn.kind === "order" && sn.scenes.length === 0 && sn.kb8.join() === "a033d71a,be51dbe5" && sn.when_no === null && !!sn.when_yes);
+  t("言い分に3つの段がこの順で出る（今の状況 → 今回 → 次の予想）", !!sn && sn.statement.indexOf("今の状況") >= 0 && sn.statement.indexOf("今の状況") < sn.statement.indexOf("今回") && sn.statement.indexOf("今回") < sn.statement.indexOf("次の予想"), sn?.statement);
+}
 // 2026-12-25 作業員W1（#1667 ③・当てはめの輪 (e) の正解の考え）: 足した順番の考え3つは分かれ道の形（両側）・根拠は試験の問題の決め
 {
   const pr = seeds.find((s) => s.id === "or:promise_then_aix"), ck = seeds.find((s) => s.id === "or:check_before_estimate"), pl = seeds.find((s) => s.id === "or:place_after_date_fixed");
@@ -48,9 +54,17 @@ console.log("仕事の進め方");
 {
   const w = workThoughts();
   const P0 = new Set(["75e7121d", "d16cfe1b", "8805bd74", "2e164f41", "d923859f", "80b32481", "415c8259", "57dc5b01", "8b0ff31f", "c645508d"]);
-  t("12本・全部 重み（emphasis）・id は em:・表の CHECK の形・重ならない", w.length === 12 && w.every((x) => x.kind === "emphasis" && x.id.startsWith("em:") && ST2_THOUGHT_ID_RE.test(x.id)) && new Set(w.map((x) => x.id)).size === 12, w.map((x) => x.id).join());
+  t("15本（12/26 #1827 の12＋#1763 の3）・全部 重み（emphasis）・id は em:・表の CHECK の形・重ならない", w.length === 15 && w.every((x) => x.kind === "emphasis" && x.id.startsWith("em:") && ST2_THOUGHT_ID_RE.test(x.id)) && new Set(w.map((x) => x.id)).size === 15, w.map((x) => x.id).join());
   t("場面は work だけ・読む所は統括役・問いの予想・報告（試験と毎朝の自己改善は読まない）", w.every((x) => x.scenes.join() === ST2_WORK_SCENE && (x.readers ?? []).join() === "conductor,question,report") && !ST2_WORK_READERS.includes("exam") && !ST2_WORK_READERS.includes("self_improve"));
-  t("お客様の番の29本（seedThoughts）に混ざらない・id も重ならない", seeds.every((x) => !isWorkThought(x)) && w.every((x) => isWorkThought(x)) && !w.some((x) => seeds.some((y) => y.id === x.id)) && seeds.length === 29);
+  t("お客様の番の30本（seedThoughts）に混ざらない・id も重ならない", seeds.every((x) => !isWorkThought(x)) && w.every((x) => isWorkThought(x)) && !w.some((x) => seeds.some((y) => y.id === x.id)) && seeds.length === 30);
+  // 2026-12-26 作業員W1（#1763・KB 632f50ea・be51dbe5・bbf36ee2・454664c1）: 根本・地図・連携の考え方の3本（根拠は全部 P1＝rank 1）
+  {
+    const ma = w.find((x) => x.id === "em:map_axis_check"), el = w.find((x) => x.id === "em:exam_linkage"), sf = w.find((x) => x.id === "em:self_find");
+    t("#1763 の3本: 地図を軸の点検・試験は連携を数える・自分で見つける（根拠の決め）", !!ma && !!el && !!sf && ma.kb8.join() === "632f50ea,be51dbe5" && el.kb8.join() === "bbf36ee2" && sf.kb8.includes("454664c1"));
+    t("#1763 の3本は P1 の決めだけ＝rank 1（P0 の根本 75e7121d は持たない）", [ma, el, sf].every((x) => !!x && x.rank === 1 && !x.kb8.includes("75e7121d")));
+    t("地図を軸の点検は4つ（土台・連携・統括・把握）を言う・試験は4つの段（持つ・届く・使う・反映）を言う", !!ma && ["土台", "連携", "統括", "把握"].every((k) => ma.statement.includes(k)) && !!el && ["持った", "届いた", "使った", "反映した"].every((k) => el.statement.includes(k)));
+    t("自分で見つけた物を台帳に入れるのは統括役（当たらない時に書く）", !!sf?.when_no && sf.when_no.includes("統括役"));
+  }
   t("どれも根拠の決め（8字の16進）と当たる時を持つ", w.every((x) => x.kb8.length >= 1 && x.kb8.every((k) => /^[0-9a-f]{8}$/.test(k)) && !!x.when_yes), w.filter((x) => !x.kb8.length || !x.when_yes).map((x) => x.id).join());
   t("rank は根拠の決めの段（P0 を1つでも持てば 0・無ければ 1）", w.every((x) => x.rank === (x.kb8.some((k) => P0.has(k)) ? 0 : 1)), w.filter((x) => x.rank !== (x.kb8.some((k) => P0.has(k)) ? 0 : 1)).map((x) => x.id).join());
   t("竹内さんの言った4つ（根本から・土台から細かく・全部の記録で・つなぐ）が入っている", ["em:root_first", "em:foundation_subdivide", "em:all_history", "em:connect_first"].every((id) => w.some((x) => x.id === id)));
@@ -59,7 +73,7 @@ console.log("仕事の進め方");
   const recId = new Map([["kb:75e7121d-0000-4000-8000-000000000011", 10000]]);
   const { rows: wr, noEvidence: wn } = thoughtRows(w, { kbFull, qFull: new Map(), recId });
   const root = wr.find((r) => r.id === "em:root_first");
-  t("表の行: 読む所は仕事の進め方の3つ・場面 work・根拠の記録の id", !!root && root.readers.join() === "conductor,question,report" && root.scenes.join() === "work" && root.evidence_record_ids.join() === "10000" && wn.length === 11);
+  t("表の行: 読む所は仕事の進め方の3つ・場面 work・根拠の記録の id", !!root && root.readers.join() === "conductor,question,report" && root.scenes.join() === "work" && root.evidence_record_ids.join() === "10000" && wn.length === w.length - 1);
   const sr = thoughtRows(seeds, { kbFull: new Map([["8ab7558d", "8ab7558d-0000-4000-8000-000000000001"]]), qFull: new Map(), recId: new Map([["kb:8ab7558d-0000-4000-8000-000000000001", 11]]) }).rows;
   t("表の行: お客様の番の考えの読む所は今まで通り4つ", sr.length >= 1 && sr.every((r) => r.readers.join() === ST2_THOUGHT_READERS.join()));
   const tx = thoughtEmbedText({ name: "名", statement: "言い分", when_yes: "当", when_no: null });

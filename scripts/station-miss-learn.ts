@@ -38,7 +38,7 @@ import {
 } from "../app/lib/station-learn-apply";
 import { AREA_TOWN_WORDS, AREA_TOWN_STATIONS, AREA_TOWN_WARDS } from "../app/lib/area-town-words";
 import { ALIASES as GEO_ALIASES } from "../app/lib/osaka-geo";
-import { fetchAllRows } from "./lib/fetch-all-rows";
+import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const require_ = createRequire(import.meta.url);
@@ -88,7 +88,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       .or("cause_key.like.station_missing:%,cause_key.like.route_missing:%,cause_key.like.area_unresolved:%").order("cause_key").range(a, b), { label: "search_audit_causes" }),
     fetchAllRows<SmRow>((a, b) => sb.from("station_map").select("token, realpro_lines, itandi_lines, reins_line, source, confidence").order("token").range(a, b), { label: "station_map" }),
     fetchAllRows<AuditRow>((a, b) => sb.from("search_audits").select("run_id, created_at, site, status, ext_version, ok:filled->stations_ok, fs:filled->form->stations, gs:filled->guide_stations, sm:filled->stations_missing, checks")
-      .gte("created_at", since30).order("created_at").order("run_id").range(a, b), { label: "search_audits" }),
+      .gte("created_at", since30).order("created_at").order("run_id").range(a, b) as unknown as PromiseLike<PageResult<AuditRow>>, { label: "search_audits" }), // 2026-12-26 統括役: JSON の欄（filled->…）の型が Json になり AuditRow と合わない tsc の誤り（TS2322）→ 他の台本と同じ付け替え・動きは同じ
   ]);
   const smBy = new Map(sm.map((r) => [r.token, r] as const));
 

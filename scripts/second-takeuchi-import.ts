@@ -21,9 +21,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import {
-  importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, st2UnknownWriter, ST2_SOURCES, type St2Source,
+  importSecondTakeuchi, importQuestionPredictions, recordIdsByOrigin, fullIdsOf, st2UnknownWriter, st2ThoughtTableState, ST2_SOURCES, type St2Source,
 } from "../app/lib/second-takeuchi-import-server";
-import { st2CoverageLines } from "../app/lib/second-takeuchi-coverage";
+import { st2CoverageLines, st2ThoughtCoverageOf, st2ThoughtText, type St2ThoughtCoverage } from "../app/lib/second-takeuchi-coverage";
 import type { MemoryFileIn } from "../app/lib/second-takeuchi-records";
 import { seedThoughts, workThoughts, thoughtRows, thoughtEmbedText, isWorkThought } from "./lib/second-takeuchi-thoughts";
 import { embedTexts } from "../app/lib/design-knowledge-rag-server";
@@ -101,9 +101,12 @@ async function seedThoughtsToTable(): Promise<Record<string, unknown>> {
     written = (data ?? []).length;
   }
   const emb = await fillThoughtEmbeddings();
+  // 2026-12-26 作業員W1（#1763 (d)）: 種の数＝表に入った数（お客様の番・仕事の進め方）。毎日の回（/api/cron/second-takeuchi-data の coverage.thoughts）と同じ数え
+  const table = await st2ThoughtTableState(sb);
+  const coverage = st2ThoughtCoverageOf({ customer: seedThoughts().map((s) => s.id), work: workThoughts().map((s) => s.id), noEvidence, badId, table });
   return {
     seeds: seeds.length, work: seeds.filter((s) => isWorkThought(s)).length, kb8: kb8.length, kbResolved: kbFull.size, q8: q8.length, qResolved: qFull.size, evidenceRecords: recId.size,
-    rows: rows.length, written, already: write ? rows.length - written : null, noEvidence, badId, embeddings: emb,
+    rows: rows.length, written, already: write ? rows.length - written : null, noEvidence, badId, embeddings: emb, coverage,
   };
 }
 
@@ -139,6 +142,9 @@ async function main() {
     console.log(`②考え: 種 ${th.seeds}（うち仕事の進め方 ${th.work}）・根拠のある ${th.rows}${write ? `・新しく ${th.written}・既に ${th.already}` : "（dry）"}・根拠の記録が無い ${(th.noEvidence as string[]).length}（${(th.noEvidence as string[]).join("・") || "なし"}）${(th.badId as string[]).length ? `・id の形が違う ${(th.badId as string[]).join("・")}` : ""}`);
     const emb = th.embeddings as { missing: number; filled: number; error: string | null };
     console.log(`   埋め込み: 空 ${emb.missing}${write ? `・埋めた ${emb.filled}` : "（dry＝埋めない）"}${emb.error ? `・誤り ${emb.error}` : ""}`);
+    const tc = th.coverage as St2ThoughtCoverage;
+    const tm = [...tc.customer.missing8, ...tc.work.missing8];
+    console.log(`   ${st2ThoughtText(tc)}${tm.length ? `・表に無い種 ${tm.join(" ")}${write ? "" : "（dry＝入れていない）"}` : ""}`);
   }
   if (has("predictions") || has("predictions-only")) {
     const p = await importQuestionPredictions(sb, { sinceIso, write });

@@ -1302,18 +1302,24 @@ async function main() {
         // 2026-11-26 作業員L（#749）: 分母は入口を呼ぶ番だけ（申込以降は呼ばない決まり・最後の通がこちらの番はお客様の番でない）。会話と時刻で1件ずつの軽い読み
         const POST = new Set(["applying", "application", "screening", "approved", "contract", "closed_won"]);
         let elig = 0, eligCi = 0;
+        const eligRows: Array<{ itm?: unknown; ci?: unknown }> = []; // 2026-12-26 作業員W1（#1830 ③）: 入口を呼ぶ番の itm・ci（数え直しの元）
         for (const r of rowsD) {
           if (POST.has(String(r.conversation_status ?? ""))) continue;
           const { data: lm } = await sb.from("messages").select("sender").eq("conversation_id", r.conversation_id).lte("created_at", r.created_at).order("created_at", { ascending: false }).limit(1);
           if (((lm ?? [])[0] as { sender?: string } | undefined)?.sender !== "customer") continue;
           elig++; if (typeof r.digest?.ci === "string") eligCi++;
+          eligRows.push({ itm: r.digest?.itm, ci: r.digest?.ci });
         }
-        intakeReachRows.push({ metric: "core:intake_reach:in_time", value: elig ? Math.round((eligCi / elig) * 1000) / 10 : null, n: elig });
+        // 2026-12-26 作業員W1（#1830 ③・統括役「core:intake_reach:in_time を itm の ready で数え直す。#749 を誤って閉じた」）: in_time は材料を組み終えた時（ブレインの呼び出しの直前）に
+        //   入口の答えがあった番（digest.itm の ready）。前の数（digest.ci＝判断の記録に入った番）は core:intake_reach:recorded に名前を分けた（同じ分母）
+        const efl = await import("./lib/exam-fix-loop"); const irc = efl.intakeReachCounts(eligRows);
+        intakeReachRows.push({ metric: "core:intake_reach:in_time", value: elig ? Math.round((irc.inTime / elig) * 1000) / 10 : null, n: elig });
+        intakeReachRows.push({ metric: "core:intake_reach:recorded", value: elig ? Math.round((eligCi / elig) * 1000) / 10 : null, n: elig });
         // 2026-11-26 作業員L（#795 ②）: 決め手の残りが読めた割合は「決めに行く場面の状態」だけで数える（記録・既定 on・mindset:decide_gap_readable）
         { const { readChainCounts } = await import("./audit-customer-read-chain"); const rc = readChainCounts(ds); intakeReachRows.push({ metric: "mindset:decide_gap_readable", value: rc.decideN ? Math.round((rc.decideBlocker / rc.decideN) * 1000) / 10 : null, n: rc.decideN }); lines.push(`- 決め手の残りが読めた（決めに行く場面の状態だけ・前の24時間）: ${rc.decideN ? Math.round((rc.decideBlocker / rc.decideN) * 100) : "—"}%（${rc.decideBlocker}/${rc.decideN}）`); }
         const ci = ds.filter((d) => typeof d.ci === "string").length;
         const m = materialPriorityMeasures(ds);
-        lines.push(`- 統括の入口→ブレイン（前の24時間・判断 ${ds.length}番・入口を呼ぶ番 ${elig}）: 入口の読みが間に合った ${elig ? Math.round((eligCi / elig) * 100) : "—"}%（${eligCi}/${elig}・全部の判断では ${ci}）${m.picked ? `｜まず見る: 選んだ番 ${m.picked}（入口の答えあり ${m.ready}）・①先頭に来た ${m.headShare ?? "—"}%・②使った ${m.usedOf ? `${Math.round((m.used / m.usedOf) * 100)}%（${m.used}/${m.usedOf}）` : "—"}` : "｜まず見る: off"}`, "");
+        lines.push(`- 統括の入口→ブレイン（前の24時間・判断 ${ds.length}番・入口を呼ぶ番 ${elig}）: ${efl.intakeReachCountsPhrase(irc)}（全部の判断で記録に届いた ${ci}）${m.picked ? `｜まず見る: 選んだ番 ${m.picked}（入口の答えあり ${m.ready}）・①先頭に来た ${m.headShare ?? "—"}%・②使った ${m.usedOf ? `${Math.round((m.used / m.usedOf) * 100)}%（${m.used}/${m.usedOf}）` : "—"}` : "｜まず見る: off"}`, "");
         // 2026-11-26 作業員L（竹内さん「統括の連携と優先度・かなり重要」）: MATERIAL_PRIORITY の shadow の当たり（入口が選んだ3つ × 竹内さん本人の一手 × USED_MARKERS・記録は晩の費用0の仕事 mp:shadow_hit）
         try { const { measurePriorityHits } = await import("./audit-material-priority-hit"); const ph = await measurePriorityHits(sb, new Date(now - 86_400_000).toISOString(), new Date(now).toISOString()); lines.push(`- MATERIAL_PRIORITY の shadow の当たり（mpr のある判断 ${ph.withMpr}・竹内さん本人の番 ${ph.turns}）: 当たり ${ph.hit}・外れ ${ph.miss}・決められない ${ph.undecided}${ph.rate != null ? `（${ph.rate}%）` : ""}${Object.keys(ph.byKey).length ? `・目印ごと ${Object.entries(ph.byKey).map(([k, v]) => `${k} ${v.hit}/${v.of}`).join("・")}` : ""}`); } catch (e) { sectionFail("shadow の当たりの数え", e); }
       }

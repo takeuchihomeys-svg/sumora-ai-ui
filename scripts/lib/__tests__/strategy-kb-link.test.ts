@@ -17,7 +17,7 @@ const t = (name: string, cond: boolean, info?: unknown) => {
 // ── 1. 第2の竹内の考え ──
 {
   const seeds = seedThoughts().map((s) => s.id);
-  t("考えの種は 29（軸9・原則10・足した10＝書き方4・順番6）", seeds.length === 29, seeds.length);
+  t("考えの種は 30（軸9・原則10・足した11＝書き方4・順番7）", seeds.length === 30, seeds.length);
   t("考えは全部、葉に結んだか外す訳がある", thoughtUnlinked(seeds).length === 0, thoughtUnlinked(seeds));
   t("結んだ考えは全部、種に在る（古い id が残らない）", STRATEGY_THOUGHT_LINKS.every((x) => seeds.includes(x.id)), STRATEGY_THOUGHT_LINKS.filter((x) => !seeds.includes(x.id)).map((x) => x.id));
   t("考えの id の形は第2の竹内と同じ", STRATEGY_THOUGHT_ID_RE.source === ST2_THOUGHT_ID_RE.source);
@@ -25,6 +25,15 @@ const t = (name: string, cond: boolean, info?: unknown) => {
   t("進める／待つの原則は進める／待つの欄に結ぶ", STRATEGY_THOUGHT_LINKS.filter((x) => x.id === "pr:move_next_step" || x.id === "pr:no_push").every((x) => x.field === "push"));
   const orders = STRATEGY_THOUGHT_LINKS.filter((x) => x.id.startsWith("or:"));
   t("順番の考えは全部、手の欄で葉に結ぶ（all にしない）", orders.length === seeds.filter((s) => s.startsWith("or:")).length && orders.every((x) => x.field === "moves" && x.leaves !== "all" && x.leaves.length >= 2), orders.filter((x) => x.field !== "moves" || x.leaves === "all").map((x) => x.id));
+  // 2026-12-26 作業員W1（#1763・KB a033d71a）: 今の状況→今回返す事→次の予想 は、次（葉の next）が2つ以上に分かれる葉にだけ結ぶ＝次の予想が要る所
+  {
+    const sn = STRATEGY_THOUGHT_LINKS.find((x) => x.id === "or:situation_then_next");
+    const ls: readonly string[] = sn && sn.leaves !== "all" ? sn.leaves : [];
+    const notFork = ls.filter((id) => (strategyLeaf(id)?.next.length ?? 0) < 2);
+    t("次の予想の考えは next が2つ以上の葉に結ぶ（1つしか無い葉・無い葉は結ばない）", !!sn && ls.length >= 2 && notFork.length === 0 && ls.every((id) => !!strategyLeaf(id)), notFork);
+    const forks = STRATEGY_LEAVES.filter((l) => l.next.length >= 2).map((l) => l.id);
+    t("次が分かれる葉は全部結んである（葉が増えたら穴）", forks.every((id) => ls.includes(id)), forks.filter((id) => !ls.includes(id)));
+  }
 }
 
 // ── 2. 話題と語 ──

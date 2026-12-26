@@ -484,6 +484,14 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
   return rep;
 }
 
+/**
+ * ②考えの表の id と退役した行の id（2026-12-26 作業員W1・#1763 (d)＝種の数＝表に入った数の見張り）。お客様の番も仕事の進め方も全部読む（work の絞りを付けない＝数えるため）。
+ *   読むのは id・status・retired_by だけ（考えの文は読まない）
+ */
+export async function st2ThoughtTableState(sb: SupabaseClient): Promise<{ ids: string[]; retired: string[] }> {
+  const rows = await readAll<{ id: string; status: string | null; retired_by: string | null }>("takeuchi_thoughts(state)", (a, b) => sb.from("takeuchi_thoughts").select("id, status, retired_by").order("id").range(a, b));
+  return { ids: rows.map((r) => r.id), retired: rows.filter((r) => r.status === "retired" || r.retired_by != null).map((r) => r.id) };
+}
 /** 記録の origin_ref → 表の id（②考えの根拠の記録を引く・台本の --thoughts が使う） */
 export async function recordIdsByOrigin(sb: SupabaseClient, refs: ReadonlyArray<string>): Promise<Map<string, number>> {
   const out = new Map<string, number>();
