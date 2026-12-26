@@ -92,6 +92,8 @@ export type FlowFacts = {
   pillarOutside?: { open: number; fresh?: number; req: number; oldestDays: number | null } | null;
   /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
   closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null; why?: string }> | null;
+  /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
+  weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
@@ -1052,6 +1054,23 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const req = xs.filter((r) => r.origin === "owner_request").length;
       const late = xs.filter((r) => r.why === "数待ちの期限切れ").length;
       return { state: "bad", why: `根拠の無い閉じ（済みの線の後・7日）${xs.length}本（竹内さんの頼み ${req}本${late ? `・数待ちの期限切れ ${late}本` : ""}・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す${extra ? `（${extra}）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…毎回放置していってる」・KB e237c114・4b0a6d3c ③・#1837）:
+    //   実物: 弱い所の表の開いた物 308件・出た回数 8,110・最後の fixed は 11/14。表から台帳（作業員の列）への道が無かった
+    id: "weakness_table_linked",
+    label: "弱い所の表（brain_weaknesses）の直近に出た物が、分野ごとの束として柱の列に入っている（毎朝の数で更新）",
+    must: "直近14日に出た弱い所のある分野は、どれも開いた束の行（題が「弱い所の表: 」で始まる）が柱の子にあり、36時間以内に今の数へ更新されている。fixed にするのは本番の数で減った時だけ（持ち主）",
+    owner: "統括役（#1837 ③）",
+    next: "朝の self-improve --write が束を作り直す（scripts/lib/weakness-bridge-run.ts）。動いていなければ手で scripts/weakness-bridge.ts を回し、朝の記録（self-improve の節の落ち）を見る",
+    kb: ["e237c114", "4b0a6d3c", "8805bd74"],
+    ledgerItem: 1837,
+    judge: (f) => {
+      const w = f.weakLink;
+      if (!w) return { state: "unknown", why: "弱い所の表か台帳を読めなかった" };
+      if (!w.gaps.length) return { state: "ok", why: `直近14日に出た ${w.active}件（分野 ${w.areas}）はどれも柱の列の束に入っている` };
+      return { state: "bad", why: `束の無い・古い分野 ${w.gaps.length}（${w.gaps.map((g) => `${g.area} ${g.why}`).join("・")}）＝弱い所が作業員の列に入らない` };
     },
   },
   {

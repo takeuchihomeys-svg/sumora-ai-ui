@@ -1607,6 +1607,8 @@ async function main() {
     if (mapQd.length) { const { error } = await sb.from("quality_daily").upsert(mapQd.map((r) => ({ ...r, source: "scripts/self-improve.ts（芯 ⑤ 地図・#610）" })), { onConflict: "day,metric,scope" }); if (error) console.log(`quality_daily（地図）: ${error.message}`); }
     if (ledger.length) { const added = await addFoundGaps(sb, ledger, "self-improve").catch(() => []); if (added.length) console.log(`台帳に足した（穴の型③〜⑤）${added.length}行: #${added.join("・#")}`); }
     // 2026-12-26 統括役（#1837 ①・KB e237c114）: 足した行も夜の道具が作った行も柱の外に生まれる → 朝のうちに柱の列へ（3時間ごとの流れの点検と同じ関数）
+    // 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表の直近に出た物を分野ごとの束にして柱の列へ（表は読むだけ・fixed にしない）
+    try { const wb = await import("./lib/weakness-bridge-run"); console.log(wb.weakBridgeLine(await wb.syncWeaknessBundles(sb))); } catch (e) { console.log(`- 弱い所の表の結び: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     try { const pi = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await pi.intakeFloating(sb))); } catch (e) { console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length, tsc: erWin.tsc, backfill: erWin.backfill }, sectionFails, file: out } });
     console.log(`書いた: ${only ? `--only=${only}` : out}・quality_daily ${rows.length}行・cron_run_logs`);

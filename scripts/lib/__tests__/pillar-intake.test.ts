@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { IMPROVE_FLOW_BOTTLENECKS, MECHANISM_PARTS, mechanismParts, mechanismLines, type FlowResult } from "../improve-flow-bottlenecks";
 import type { FlowFacts } from "../improve-flow-bottlenecks";
+import { weaknessBundles, weakBundleTitle, weakBundleHead, weakBundleNext, weakBundleGaps, WEAK_AREA_FALLBACK, type WeakRow } from "../weakness-bridge";
 import { headOf, countOf, bundleKeys, rankRows, pickPillar, pickPillarBalanced, pillarMembership, outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, closeBasis, measureWait, DONE_LINE_SINCE, hasProductionMeasure, bundleKeyOfTitle, openBundles, rowBundleKey, nextOrders, placeFloating, rootsToPlace, intakeLine, type IntakeRow, type PillarLedgerRow, type PillarPick } from "../pillar-intake";
 
 let ok = 0;
@@ -225,7 +226,7 @@ t("済みの線: 線の後の根拠なしは赤・数待ち（期限の中）は
 
 // ── 質を上げる仕組みの8つの部品（KB 4b0a6d3c）──
 /** まだ作っていない部品の行（作った人はこの名簿から外す＝外さないと下の試験が落ちる） */
-const MECHANISM_NOT_BUILT = new Set(["weakness_table_linked", "pillar_next_ranked", "exam_from_all_records", "auto_stage_moves", "four_counts_tool"]);
+const MECHANISM_NOT_BUILT = new Set(["pillar_next_ranked", "exam_from_all_records", "auto_stage_moves", "four_counts_tool"]);
 t("8つの部品: 結ぶ行はどれも流れの点検にあるか、まだ作っていない名簿にある（打ち間違いで「未」のまま残さない）", () => {
   const ids = new Set(IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id));
   assert.equal(MECHANISM_PARTS.length, 8);
@@ -236,13 +237,41 @@ t("8つの部品の状態: 行が無い＝未・一部だけ＝半・赤があ�
   const ok = (id: string): FlowResult => ({ id, label: id, state: "ok", why: "", owner: "統括役", next: "" });
   const all = IMPROVE_FLOW_BOTTLENECKS.map((r) => ok(r.id));
   const ps = new Map(mechanismParts(all).map((p) => [p.no, p.state]));
-  assert.deepEqual([...ps.values()], ["緑", "緑", "未", "未", "未", "未", "半", "緑"]);
+  assert.deepEqual([...ps.values()], ["緑", "緑", "緑", "未", "未", "未", "半", "緑"]);
   const withBad = all.map((r) => (r.id === "closed_without_measure" ? { ...r, state: "bad" as const, why: "根拠の無い閉じ 3本" } : r));
   assert.equal(mechanismParts(withBad).find((p) => p.no === "⑦")?.state, "赤");
   const lines = mechanismLines(all);
-  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 3\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③未 ④未 ⑤未 ⑥未 ⑦半 ⑧緑$/);
-  assert.ok(lines.some((l) => l.includes("③") && l.includes("作っていない（#1837・統括役）")));
+  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 4\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③緑 ④未 ⑤未 ⑥未 ⑦半 ⑧緑$/);
+  assert.ok(lines.some((l) => l.includes("④") && l.includes("作っていない（#1837・統括役）")));
   assert.ok(lines.some((l) => l.includes("⑦") && l.includes("four_counts_tool がまだ（#1838・#1770")));
+});
+
+// ── 弱い所の表の結び（#1837 ③）──
+t("弱い所の束: 開いた物だけ・直近14日に出た物を出た回数の順・古い物は数だけ・直近の無い分野は束にしない・分野の無い物は柱8", () => {
+  const now = Date.parse("2026-12-26T08:00:00Z");
+  const W = (key: string, area: string | null, status: string, occ: number, last: string): WeakRow => ({ key, title: `題 ${key}`, area, status, occurrences: occ, last_seen: last });
+  const rows = [
+    W("b1", "brain", "open", 5, "2026-12-25T00:00:00Z"), W("b2", "brain", "in_progress", 50, "2026-12-20T00:00:00Z"), W("b3", "brain", "open", 999, "2026-11-01T00:00:00Z"),
+    W("b4", "brain", "fixed", 70, "2026-12-25T00:00:00Z"), W("m1", "memory", "open", 600, "2026-11-05T00:00:00Z"), W("x1", "new_area", "open", 3, "2026-12-24T00:00:00Z"),
+  ];
+  const bs = weaknessBundles(rows, now);
+  assert.deepEqual(bs.map((b) => [b.area, b.pillar, b.active.map((r) => r.key), b.activeOcc, b.stale]), [["brain", 1780, ["b2", "b1"], 55, 1], ["new_area", WEAK_AREA_FALLBACK.pillar, ["x1"], 3, 0]]);
+  const t0 = weakBundleTitle(bs[0]);
+  assert.ok(t0.startsWith(weakBundleHead(bs[0])), "頭は毎日同じ（重ねない）"); assert.match(t0, /直近14日に出た 2件・出た回数 55/);
+  assert.equal(countOf(t0), 2, "列の並びは件数で数える");
+  const nx = weakBundleNext(bs[0], "12/26 17:40");
+  assert.match(nx, /・b2（50回・最後 12-20）/); assert.match(nx, /古い物（14日出ていない・開いたまま）1件/);
+});
+t("弱い所の束の点検: 束が無い分野・36時間より古い束は赤の材料・新しい束は緑", () => {
+  const now = Date.parse("2026-12-26T08:00:00Z");
+  const b = (area: string, label: string) => ({ area, label, active: [{ key: "k", title: null, area, status: "open", occurrences: 1, last_seen: null }] });
+  const ledger = [{ title: "弱い所の表: ブレインの読みと判断（brain・…）", updated_at: "2026-12-26T01:00:00Z" }, { title: "弱い所の表: 試験（exam・…）", updated_at: "2026-12-23T00:00:00Z" }];
+  assert.deepEqual(weakBundleGaps([b("brain", "ブレインの読みと判断"), b("exam", "試験"), b("aix", "AIX")], ledger, now), [{ area: "exam", why: "束が古い" }, { area: "aix", why: "束が無い" }]);
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "weakness_table_linked")!;
+  const f = (x: Partial<FlowFacts>) => ({ nowMs: now, ...x }) as FlowFacts;
+  assert.equal(row.judge(f({ weakLink: { active: 53, areas: 6, gaps: [] } })).state, "ok");
+  assert.equal(row.judge(f({ weakLink: { active: 53, areas: 6, gaps: [{ area: "aix", why: "束が無い" }] } })).state, "bad");
+  assert.equal(row.judge(f({ weakLink: null })).state, "unknown"); assert.equal(row.ledgerItem, 1837);
 });
 
 console.log(`pillar-intake（点検の数え・自動の入口）: ok ${ok}`);

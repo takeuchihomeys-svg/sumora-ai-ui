@@ -33,7 +33,8 @@ import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
-import { intakeFloating } from "./lib/pillar-intake-run"; // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
+import { intakeFloating } from "./lib/pillar-intake-run";
+import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
@@ -421,6 +422,16 @@ export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Prom
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
   return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length };
+}
+
+/** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
+export async function weakLinkFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["weakLink"]> | null> {
+  const { data, error } = await fetchAllRowsResult<WeakRow>((a, b) => sb.from("brain_weaknesses").select("key,title,area,status,occurrences,last_seen").order("key").range(a, b), { label: "weak-link" });
+  if (error || !data) return null;
+  const bundles = weaknessBundles(data, nowMs);
+  const { data: open, error: oe } = await sb.from("work_items").select("title,updated_at").like("title", `${WEAK_TITLE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 199);
+  if (oe) return null;
+  return { active: bundles.reduce((s, b) => s + b.active.length, 0), areas: bundles.length, gaps: weakBundleGaps(bundles, (open ?? []) as Array<{ title: string; updated_at: string | null }>, nowMs) };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -1002,6 +1013,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const decisionLedger = await decisionLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1767 ②）: 直近3日の竹内さんの決めと台帳の kb_ids
   const pillarLedger = await pillarLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837・#1838）
+  const weakLink = await weakLinkFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③）
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1036,6 +1048,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     pillarOutside: pillarLedger?.outside ?? null,
     closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
     closedWaiting: pillarLedger?.closedWaiting ?? null,
+    weakLink,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,
