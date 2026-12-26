@@ -36,9 +36,14 @@ export function nightResultsMorningArgs(jsonPath: string): string[] {
 export const EXAM_PART_REACH_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "試験の連携の4つ（exam-part-reach/latest.json・#1786）", args: ["scripts/audit-exam-part-reach.ts", "--realmiss=latest", "--write=auto"], timeoutMin: 5 };
 /** 2026-12-26 作業員W1（台帳 #1786・統括役 12/26 の OK ①）: 試験の輪（計画の json だけ・--write と --ledger=on は統括役が2晩の計画を読んで OK を出すまで付けない＝試験が止める） */
 export const EXAM_FIX_LOOP_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "試験の輪（exam-fix-loop/<日>.json・#1786・計画だけ）", args: ["scripts/exam-fix-loop.ts", "--days=7", "--db", "--prod-delay"], timeoutMin: 5 };
+/** 2026-12-26 作業員W2（台帳 #1445・竹内さん 12/26「はい、聞かずに入れる（おすすめ）」KB b7a0c71e・統括役 12/26「毎朝の鎖に1行入れる」）:
+ *  拡張が押せなかった駅・言葉の学びのうち確かな物だけ当てる1行（① 路線図と合う路線の直し・② コードの表の誤字の印・③ 後で押せた行を閉じる・竹内さんが決めた町→所在地）。
+ *  LLM 0・DB は軽い読み（原因の行 約260・station_map 約820・30日の回 約200）と確かな物の書き込みだけ（1回 20 を超える案は1つも当てない・当てる前に控え・戻す道 --revert）。
+ *  止める: STATION_LEARN_APPLY=off（案だけ）。点検は流れの点検 station_learn_closing（要約 exam-cache/station-learn/summary.json の新しさ・戻した数） */
+export const STATION_LEARN_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "駅の学び（確かな物だけ当てる・#1445・KB b7a0c71e）", args: ["scripts/station-miss-learn.ts", "--apply-sure"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */

@@ -4,6 +4,14 @@
 
 ---
 
+## 2026-12-26 **サーバー: 押せなかった駅・言葉の学びの「確かな物だけ当てる」道と、柏里・野里・花川を所在地 西淀川区に**（作業員W2・台帳 #1445・拡張は触っていない）
+- 竹内さん 12/26（問い 7d1452f0）「はい、聞かずに入れる（おすすめ）」KB b7a0c71e／（問い d596a38e）柏里・野里・花川（西淀川区の町）は駅でなく所在地「西淀川区」で探す KB bd51a29b（12/08 の「町は近くの駅」とは別の答え・決まりには広げない）
+- 道: `scripts/station-miss-learn.ts --apply-sure`（案と控えは `app/lib/station-learn-apply.ts`）。① 路線図と合う路線の直し ② コードの表の誤字の印 ③ 後で押せた行を閉じる ④ 配る表 region_map に町→所在地（印 owner:<KB>・priority 100）⑤ station_map の町の印 town:<区> ③' その語の原因の行を決めで閉じる。当てる前に控え（exam-cache/station-learn/apply-<id>.json）・戻す道は `--revert=<id> --yes`・1回 20 超えは当てない・STATION_LEARN_APPLY=off で案だけ。毎朝の鎖（exam-night-jobs の STATION_LEARN_MORNING_STEP）と流れの点検 station_learn_closing（閉じた・直した・戻した・再発）
+- 拡張に効く所: 拡張の仕分けは学んだ地域の表（/api/region-map → LEARNED_WARD_MAP・priority 100 は LEARNED_OVERRIDE_MAP で何より先に「地域」）→ region_map に1行で 柏里→大阪市西淀川区 の所在地検索になる（拡張のコードの NEIGHBORHOOD_WARD_MAP は変えない・学んだ表は最大30分の覚えの後に効く）
+- サーバーの読み: 町→所在地の表 `app/lib/area-town-words.ts` AREA_TOWN_WARDS（決め待ちの AREA_TOWN_WORDS・近くの駅の AREA_TOWN_STATIONS には入れない）。検索の形の材料は手掛かり town_ward（所在地）・希望エリアの読みは「全部区・市（大阪市西淀川区）」＋決めの1行
+- 拡張の組み込みの表が古い2駅（小路＝今里筋線・公園東口＝大阪モノレール本線）は DB では 12/23 に直してある。area_plan の無い回に効かないのはコードの表＝カーソルへの頼み（AUTO_MODE_HANDOFF.md 14章⑥・12/23）のまま
+- 同じ区の町が並ぶ型（12/26 に数えた・search_audits 9/26〜 1,561回）: 押せなかった町が同じ区に2つ以上は 1人だけ（西淀川区）。希望に同じ区の町が並ぶ人は4人（西区2・西淀川区1・中央区1＝西区と中央区は 12/08・12/09 の決めで近くの駅）
+
 ## 2026-12-25 **サーバー: 物件を送った回を「0件」にしない（点検の札・見張りの0件の疑い・毎日の外れの数え）**（作業員W2・台帳 #474・拡張は触っていない）
 - **事実（本番 search_audits を読んだ）**: 12/09 の拡張 2.8.341（「pages・read_rows・sent_count・property_count を必ず数に」）から、リアプロの read_rows は送った回でも 0（2.8.354〜2.8.388 の自動の回 33回で read_rows が 1以上の回は 0）。読んだ行の数え `state.readCount` は bulk-dl.js の `_doSend` でしか増えず、今の送り方では増えていない。
 - **起きていた事**: サーバーの点検（`search-audit-check.ts` の結果の所）は `read_rows === 0` を0件とみなす → 12/13〜12/23 の自動の回で、送った 1〜25件の9回が全部「0件（検索できていたか確かめられない）」（bad）。見張り（`screen-watch.ts`）はそのうち6回を「⚠ 0件の疑い」にして**自動の広げてを止め**（block_widen）、★物件出し★に⚠の1行を出していた。毎日の外れの数え（pro_search_miss）は0件 19回のうち本当の0件（件数表示も0）が5回だけで、統括Pro の根拠（PRO_SEARCH_MISS_CAUSE=all）に毎日「検索の結果が0件・ゆるめる手が打たれていない」が入っていた。
