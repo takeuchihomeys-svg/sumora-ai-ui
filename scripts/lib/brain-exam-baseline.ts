@@ -50,6 +50,8 @@ export function problemHash(p: unknown): string {
     delete rest.decisions;
     // 2026-12-25 W2（台帳 #1708）: 作戦の欄（strategy・station・aimStation・nextMoves・outcome＝全部の記録の表から付ける）も問題の中身でない（exam-strategy-fields.STRATEGY_FIELD_KEYS と同じ名）
     delete rest.strategy; delete rest.station; delete rest.aimStation; delete rest.nextMoves; delete rest.outcome;
+    // 2026-12-26 W2（台帳 #1835・KB 70417c22）: 考えの欄（thoughts＝表 takeuchi_thought_problems の写し・exam-problem-thoughts.PROBLEM_THOUGHTS_FIELD と同じ名）も問題の中身でない（欄の無い問題の hash は変わらない）
+    delete rest.thoughts;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);
