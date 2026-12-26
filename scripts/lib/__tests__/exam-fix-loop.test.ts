@@ -5,8 +5,10 @@ import {
   LOOP_KINDS, LOOP_TYPES, PILLAR_ROW, KNOWN_CHILD_PARENT, loopTypeOfMiss, missBundlesOf, decisionBundleOf, goldConflictBundleOf, partBundlesOf,
   placeBundle, loopNoteOf, appendLoopNote, fixDoneVerdict, mayCloseFix, partSwitchesOf, loopMetrics, loopMorningLine, loopFlowCheck, loopQualityRows,
   loopNotesOf, loopTypeOfRow, doneChecksOf, pctl, itmStatsOf, intakeCaveatOf, intakeReachPhrase, primaryRouteOf,
+  LOOP_KIND_THOUGHTS, LOOP_TYPE_THOUGHTS, MAP_AXIS_THOUGHT, loopThoughtsOf, loopThoughtProblems, mapBundlesOf,
   type LoopType, type LoopTypeKey, type MissItem, type PartRowLite, type LedgerRowLite, type LoopPlacement, type DoneCheck, type LoopBundle,
 } from "../exam-fix-loop";
+import { workThoughts } from "../second-takeuchi-thoughts";
 
 let n = 0;
 const ok = (name: string, fn: () => void): void => { fn(); n++; void name; };
@@ -113,7 +115,7 @@ ok("束ねる先", () => {
 ok("一言と足し方（前の文は消さない・同じ日の同じ型は1回）", () => {
   const bd: LoopBundle = { type: "q.reply_aix", source: "exam_miss", n: 3, ids: ["q1", "q2"], cells: [{ foundation: "n.asks", scene: "T1_x", n: 3 }], why: LOOP_TYPES["q.reply_aix"].ja };
   const note = loopNoteOf(bd, "12/26");
-  assert.match(note, /^\[12\/26 試験の輪 #1786 q\.reply_aix\] 質・返信か AIX かの取り違え.*: 3回（q1,q2）・土台×場面の上位 n\.asks×T1_x 3$/);
+  assert.match(note, /^\[12\/26 試験の輪 #1786 q\.reply_aix\] 質・返信か AIX かの取り違え.*: 3回（q1,q2）・土台×場面の上位 n\.asks×T1_x 3・考え em:root_first$/);
   const old = "前の文\n[12/25 試験の輪 #1786 q.reply_aix] 質・前の日";
   const merged = appendLoopNote(old, note);
   assert.equal(merged, `${old}\n${note}`, "後ろに足す（切らない）");
@@ -231,5 +233,57 @@ ok("2択の道はブレインが先に挙げた道で分ける（4つに入ら�
   assert.equal(loopTypeOfMiss({ layer: "brain", got: "2択（AIX:estimate_sheet｜2段:check）", accept: ["AIX:property_check_result"] }), "q.aix_kind", "AIX の番で別のボタンを先に");
   assert.equal(loopTypeOfMiss({ layer: "linkage", got: "2択（AIX:estimate_sheet｜2段:check）", accept: ["返信"] }), "l.material_said_missing", "返信で答えられる番に材料の不足");
   assert.equal(loopTypeOfMiss({ layer: "brain", got: "2択（）", accept: ["返信"] }), null, "中の読めない2択は4つに入らない（捨てずに数える）");
+});
+// ── 2026-12-26 作業員W1（#1763 (c)）: 束の型 → 第2の竹内の仕事の進め方の考え（構造）と悪い入力
+ok("束の考え（4つの考え＋型の考え・知らない id が無い・柱4 は地図の点検）", () => {
+  const known = workThoughts().map((t) => t.id);
+  assert.deepEqual(loopThoughtProblems(known), [], "本物の表は自己点検が空");
+  for (const k of Object.keys(LOOP_TYPES) as LoopTypeKey[]) {
+    const th = loopThoughtsOf(k);
+    assert.ok(th.length >= 1, `${k}: 考えが1つ以上`);
+    for (const base of LOOP_KIND_THOUGHTS[LOOP_TYPES[k].kind]) assert.ok(th.includes(base), `${k}: 4つの考え ${base} を持つ`);
+    assert.equal(new Set(th).size, th.length, `${k}: 重ねない`);
+  }
+  assert.deepEqual(loopThoughtsOf("q.reply_aix"), ["em:root_first"], "質＝根本から");
+  assert.deepEqual(loopThoughtsOf("l.decision_reach"), ["em:connect_first", "em:exam_linkage"], "連携＝つなぐ・試験は連携を数える");
+  assert.deepEqual(loopThoughtsOf("f.material_absent"), ["em:foundation_subdivide"], "土台＝土台→細分化");
+  assert.deepEqual(loopThoughtsOf("f.map_hole"), ["em:foundation_subdivide", MAP_AXIS_THOUGHT], "地図の穴＝土台＋地図を軸の点検");
+  assert.deepEqual(loopThoughtsOf("t.gold_conflict"), ["em:near_takeuchi"], "正解の食い違い＝竹内さんならどうするか");
+  assert.deepEqual(loopThoughtsOf("x.unknown"), [], "型が表に無ければ空");
+  for (const [k, t] of Object.entries(LOOP_TYPES)) if (t.pillar === 4) assert.ok(loopThoughtsOf(k).includes(MAP_AXIS_THOUGHT), `${k}: 柱4 は地図の点検`);
+  // 悪い入力: 考えの無い整理の型・知らない考え・柱4 なのに地図の点検が無い・表に無い型に付けた考え
+  const types: Record<string, LoopType> = {
+    "t.x": { kind: "tidy", pillar: 9, row: null, head: "試験の輪: 考えの無い型の見本", ja: "x" },
+    "q.y": { kind: "quality", pillar: 4, row: null, head: "試験の輪: 柱4 の型の見本", ja: "y" },
+  };
+  const probs = loopThoughtProblems(known, types, LOOP_KIND_THOUGHTS, { "q.y": ["em:no_such"], "z.none": ["em:root_first"] });
+  assert.ok(probs.some((p) => p === "t.x: 考えが無い"), "考えの無い型を止める");
+  assert.ok(probs.some((p) => p === "q.y: 知らない考え em:no_such"), "知らない考えを止める");
+  assert.ok(probs.some((p) => p.startsWith("q.y: 柱4（地図の土台）なのに")), "柱4 の地図の点検の抜けを止める");
+  assert.ok(probs.some((p) => p === "z.none: 型の表に無い型に考えを付けた"), "表に無い型への考えを止める");
+  assert.ok(Object.keys(LOOP_TYPE_THOUGHTS).every((k) => k in LOOP_TYPES), "型ごとの考えは表の型だけ");
+});
+ok("地図の点検の束（穴は1束に合流・葉は別の束・合流の葉は数えない）", () => {
+  const holes = { "no_act（一手が読めない）": 17, "move_not_in_table（その駅・分かれ道で竹内さんの一手が表に無い）": 10, "no_station（駅が分からない（地図の穴））": 2, "signal_mismatch（一手の葉はあるが入る合図が合わない）": 1, "bad": 0 };
+  const top = [
+    { kind: "no_act", station: "proposing", branch: "silent", act: "aix:unknown", n: 7 },
+    { kind: "move_not_in_table", station: "interested", branch: "condition_change", act: "aix:zenryoku_support", n: 1 },
+    { kind: "no_station", station: null, branch: null, act: "reply:x", n: 2 },
+  ];
+  const bs = mapBundlesOf({ holes, top, unused: ["va_lapsed", "join_apply"], ruleless: ["cr_phone", "va_wait_day", "cr_phone"], joins: ["join_apply"] });
+  assert.deepEqual(bs.map((b) => [b.type, b.source, b.n]), [["f.map_hole", "map_check", 30], ["f.map_leaf_bare", "map_check", 3]], "穴は番の数で1束・葉は葉の数で1束");
+  const h = bs[0];
+  assert.match(h.why, /（no_act 17・move_not_in_table 10・no_station 2・signal_mismatch 1）$/, "穴の種類ごとの数（多い順）");
+  assert.deepEqual(h.cells.map((c) => [c.foundation, c.scene, c.n]), [["no_act", "proposing|silent", 7], ["no_station", "-|-|reply:x", 2], ["move_not_in_table", "interested|condition_change|aix:zenryoku_support", 1]], "上位の穴: 種類×駅|分かれ道（読めない一手 aix:unknown は書かない）");
+  assert.deepEqual(bs[1].ids, ["cr_phone", "va_wait_day", "va_lapsed"], "決まりの無い葉と使われない葉（重ねない・合流の葉 join_apply は数えない）");
+  assert.match(bs[1].why, /決まりの無い葉 2・使われない葉 1/);
+  const place = placeBundle(h, Object.entries(KNOWN_CHILD_PARENT).map(([id, p]) => ({ id: Number(id), title: "", stage: "todo", parent_id: p })));
+  assert.deepEqual([place.action, place.rowId, place.parentId, place.problem], ["bundle", 1762, PILLAR_ROW[4], undefined], "柱4 の子 #1762（地図を軸の点検）に束ねる");
+  const note = loopNoteOf(h, "12/26");
+  assert.match(note, /: 30件・穴×駅\|分かれ道の上位 no_act×proposing\|silent 7／.*・考え em:foundation_subdivide,em:map_axis_check$/, "一言は穴の上位と考え");
+  assert.deepEqual(loopNotesOf(note), [{ day: "12/26", type: "f.map_hole", n: 30 }], "考えを付けても数の読み戻しは同じ");
+  // 悪い入力: 元が無い・0 だけ・種類の読めない鍵
+  assert.deepEqual(mapBundlesOf({}), [], "元が無ければ束を作らない");
+  assert.deepEqual(mapBundlesOf({ holes: { "no_act（x）": 0, "（頭の無い鍵）": 5 }, unused: ["join_apply"], joins: ["join_apply"] }), [], "0 と種類の読めない鍵と合流の葉だけなら束なし");
 });
 console.log(`exam-fix-loop ok ${n}`);

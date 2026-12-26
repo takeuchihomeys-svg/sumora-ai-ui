@@ -27,7 +27,7 @@ export const PILLAR_ROW: Readonly<Record<number, number>> = { 1: 1776, 2: 1777, 
 export type LoopTypeKey =
   | "q.reply_aix" | "q.aix_kind" | "q.promise_mix" | "q.conductor" | "q.reply_text" | "q.aix_text"
   | "l.material_said_missing" | "l.decision_reach" | "l.part_unreached" | "l.part_uncounted"
-  | "f.material_absent" | "f.rule_absent"
+  | "f.material_absent" | "f.rule_absent" | "f.map_hole" | "f.map_leaf_bare"
   | "t.gold_conflict" | "t.part_untyped";
 /** 型 → 4つ・柱・束ねる先（row＝今ある子の行・閉じていれば head の同じ開いた行・無ければ新しい子）。ask＝台帳でなく竹内さんに聞く候補 */
 export type LoopType = { kind: LoopKind; pillar: number; row: number | null; head: string; ja: string; ask?: boolean };
@@ -44,12 +44,67 @@ export const LOOP_TYPES: Readonly<Record<LoopTypeKey, LoopType>> = {
   "l.part_uncounted": { kind: "linkage", pillar: 3, row: 662, head: "試験の輪: 部品の使う・反映を数えられない", ja: "部品の使う・反映を数えられない（目印が無い）" },
   "f.material_absent": { kind: "foundation", pillar: 1, row: null, head: "試験の輪: 答えに要る材料がどこにも無い", ja: "答えに要る材料がどこにも無い（持つが 0 と確かめた）" },
   "f.rule_absent": { kind: "foundation", pillar: 7, row: null, head: "試験の輪: 正解を決める竹内さんの決めが無い", ja: "正解を決める竹内さんの決めが無い（聞く候補）", ask: true },
+  // 2026-12-26 作業員W1（台帳 #1763 (c)・考え em:map_axis_check・KB 632f50ea「地図を軸に、足りない土台・連携の弱い所・統括・把握を洗い出して整える」）:
+  //   地図の点検の束（試験の答案でなく作戦の表の読み出し＝竹内さんの全部の記録の番）。束ねる先は柱4 の子 #1762（地図を軸の点検・統括役）。作り方は mapBundlesOf
+  "f.map_hole": { kind: "foundation", pillar: 4, row: 1762, head: "試験の輪: 地図に竹内さんの番が当てはまらない", ja: "地図（作戦の表）に竹内さんの番が当てはまらない（駅が分からない・一手が表に無い・合図が合わない・一手が読めない）" },
+  "f.map_leaf_bare": { kind: "foundation", pillar: 4, row: 1762, head: "試験の輪: 作戦の表の葉に決まりが無い・使われない", ja: "作戦の表の葉に竹内さんの決まり（P0〜P1）が無い・全部の記録で一度も使われない" },
   "t.gold_conflict": { kind: "tidy", pillar: 9, row: 1787, head: "試験の輪: 試験の正解が決めと食い違う・古い", ja: "試験の正解が竹内さんの決めと食い違う・退役した決めのまま" },
   // 2026-12-26 統括役（柱3 の子 #1828「部品の型が表に無い部品を PART_SPEC に入れる」を作った・W1 へ「型が表に無い物はここへ束ねて」）: 新しい子でなく #1828 に束ねる
   "t.part_untyped": { kind: "tidy", pillar: 3, row: 1828, head: "試験の輪: 連携の部品の型が表に無い", ja: "連携の部品の型が表（PART_SPEC）に無い" },
 };
 /** 束ねる先の子の行 → その親（柱）の行（12/26 の台帳。表の行の柱が台帳と食い違っていないかを試験で止める） */
-export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785, 1828: 1778 };
+export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785, 1828: 1778, 1762: 1779 };
+
+/**
+ * 2026-12-26 作業員W1（台帳 #1763 (c)・統括役「(c) は新しい台本にせず、試験の輪の束に考えの id を付けてください（em:connect_first「足すより先につなぐ」のとおり）」）:
+ *   束の型 → 第2の竹内の仕事の進め方の考え（scripts/lib/second-takeuchi-thoughts.ts の workThoughts・場面 work の em:）。見つけた型を「どの考えで直すか」を束と一言に付ける。
+ *   4つごとの考え（LOOP_KIND_THOUGHTS）に、型ごとに足す考え（LOOP_TYPE_THOUGHTS）を重ねる。
+ *   自己点検 loopThoughtProblems（試験と台本が使う）: どの型にも1つ以上・知らない考えの id が無い・柱4（地図の土台）の型は地図の点検（em:map_axis_check）を持つ
+ */
+export const LOOP_KIND_THOUGHTS: Readonly<Record<LoopKind, readonly string[]>> = {
+  quality: ["em:root_first"],
+  linkage: ["em:connect_first", "em:exam_linkage"],
+  foundation: ["em:foundation_subdivide"],
+  tidy: [],
+};
+export const MAP_AXIS_THOUGHT = "em:map_axis_check";
+export const LOOP_TYPE_THOUGHTS: Readonly<Partial<Record<LoopTypeKey, readonly string[]>>> = {
+  "q.conductor": [MAP_AXIS_THOUGHT], // 統括（その駅で候補を絞れているか）は地図を軸の点検の4つの1つ
+  "q.reply_text": [MAP_AXIS_THOUGHT], // 柱4（返信の地図 #1760）
+  "f.map_hole": [MAP_AXIS_THOUGHT],
+  "f.map_leaf_bare": [MAP_AXIS_THOUGHT],
+  "t.gold_conflict": ["em:near_takeuchi"], // 正解は「竹内さんならこの一手」に作り直す
+  "t.part_untyped": ["em:exam_linkage"], // 型が無い部品は 持つ→届く→使う→反映 を数えられない
+};
+/** 型 → 考えの id（4つの考え＋型の考え・重ねない）。型が表に無ければ空 */
+export function loopThoughtsOf(
+  type: string,
+  types: Readonly<Record<string, LoopType>> = LOOP_TYPES,
+  kindThoughts: Readonly<Record<string, readonly string[]>> = LOOP_KIND_THOUGHTS,
+  typeThoughts: Readonly<Record<string, readonly string[] | undefined>> = LOOP_TYPE_THOUGHTS,
+): string[] {
+  const t = types[type];
+  if (!t) return [];
+  return [...new Set([...(kindThoughts[t.kind] ?? []), ...(typeThoughts[type] ?? [])])];
+}
+/** 自己点検: 考えの無い型・知らない考え（knownIds＝workThoughts の id）・柱4 の型に地図の点検が無い・型の表に無い型に付けた考え。空なら合格 */
+export function loopThoughtProblems(
+  knownIds: readonly string[],
+  types: Readonly<Record<string, LoopType>> = LOOP_TYPES,
+  kindThoughts: Readonly<Record<string, readonly string[]>> = LOOP_KIND_THOUGHTS,
+  typeThoughts: Readonly<Record<string, readonly string[] | undefined>> = LOOP_TYPE_THOUGHTS,
+): string[] {
+  const known = new Set(knownIds);
+  const out: string[] = [];
+  for (const [k, t] of Object.entries(types)) {
+    const th = loopThoughtsOf(k, types, kindThoughts, typeThoughts);
+    if (!th.length) out.push(`${k}: 考えが無い`);
+    for (const id of th) if (!known.has(id)) out.push(`${k}: 知らない考え ${id}`);
+    if (t.pillar === 4 && !th.includes(MAP_AXIS_THOUGHT)) out.push(`${k}: 柱4（地図の土台）なのに ${MAP_AXIS_THOUGHT} が無い`);
+  }
+  for (const k of Object.keys(typeThoughts)) if (!(k in types)) out.push(`${k}: 型の表に無い型に考えを付けた`);
+  return out;
+}
 
 type RouteClass = "reply" | "aix" | "promise";
 /** 外れた1回の答案の事実（exam-miss-layer の層＋道）。held＝答えに要る材料を持っているか（true／false＝無いと確かめた／null＝まだ） */
@@ -74,7 +129,7 @@ export function loopTypeOfMiss(f: MissFacts): LoopTypeKey | null {
   return "q.reply_aix";
 }
 
-export type LoopSource = "exam_miss" | "decision_reach" | "part_reach" | "gold_conflict";
+export type LoopSource = "exam_miss" | "decision_reach" | "part_reach" | "gold_conflict" | "map_check";
 export type LoopCell = { foundation: string | null; scene: string | null; n: number };
 /** 1つの型の束（その朝の数・問題か部品の id は最大 8・土台×場面の内訳） */
 export type LoopBundle = { type: LoopTypeKey; source: LoopSource; n: number; ids: string[]; cells: LoopCell[]; why: string };
@@ -146,6 +201,39 @@ export function partBundlesOf(rows: readonly PartRowLite[], untypedKeys?: readon
   ].filter((b): b is LoopBundle => !!b);
 }
 
+/**
+ * 2026-12-26 作業員W1（台帳 #1763 (c)・考え em:map_axis_check）: 地図の点検の束（純関数）。
+ *   元は晩の鎖の作戦の表の読み出し（scripts/strategy-table-readout.ts の holes.json・summary.json の leaves.unused）と scripts/strategy-kb-link.ts の kb-links.json（ruleless）。
+ *   ①形: 穴の種類（駅が分からない・一手が表に無い・合図が合わない・一手が読めない）は分かれ道で、どれも f.map_hole の1束に合流する（数＝番）。
+ *         葉の穴（決まりが無い・使われない）は数の単位が葉なので別の束 f.map_leaf_bare。
+ *   ②前提: 合流の葉（join・申込へ）は申込の後の番で全部の記録の対象の外＝使われないに数えない。読めない・無い元は渡さない（束を作らない＝入口が無い晩）。
+ *   持つのは種類・駅・分かれ道・一手の名・葉の id と数だけ（会話の id・本文は無い）
+ */
+export type MapHoleTop = { kind: string; station: string | null; branch: string | null; act?: string | null; n: number };
+export function mapBundlesOf(o: { holes?: Readonly<Record<string, number>> | null; top?: readonly MapHoleTop[] | null; unused?: readonly string[] | null; ruleless?: readonly string[] | null; joins?: readonly string[] | null }): LoopBundle[] {
+  const out: LoopBundle[] = [];
+  const byKind = new Map<string, number>();
+  // holes.json の鍵は「no_act（一手が読めない）」の形＝頭の英字が種類
+  for (const [k, v] of Object.entries(o.holes ?? {})) {
+    const kind = /^[a-z_]+/.exec(k)?.[0] ?? "";
+    const c = Math.max(0, Math.floor(Number(v) || 0));
+    if (kind && c) byKind.set(kind, (byKind.get(kind) ?? 0) + c);
+  }
+  const total = [...byKind.values()].reduce((a, b) => a + b, 0);
+  if (total) {
+    const cells: LoopCell[] = (o.top ?? []).filter((h) => h.n > 0).slice().sort((a, b) => b.n - a.n).slice(0, 5)
+      .map((h) => ({ foundation: h.kind, scene: [h.station ?? "-", h.branch ?? "-", ...(h.act && h.act !== "aix:unknown" ? [h.act] : [])].join("|"), n: h.n }));
+    const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join("・");
+    out.push({ type: "f.map_hole", source: "map_check", n: total, ids: [], cells, why: `${LOOP_TYPES["f.map_hole"].ja}（${kinds}）` });
+  }
+  const joins = new Set(o.joins ?? []);
+  const ruleless = [...new Set(o.ruleless ?? [])];
+  const unused = [...new Set(o.unused ?? [])].filter((x) => !joins.has(x));
+  const leaves = [...new Set([...ruleless, ...unused])];
+  if (leaves.length) out.push({ type: "f.map_leaf_bare", source: "map_check", n: leaves.length, ids: leaves.slice(0, ID_MAX), cells: [], why: `${LOOP_TYPES["f.map_leaf_bare"].ja}（決まりの無い葉 ${ruleless.length}・使われない葉 ${unused.length}）` });
+  return out;
+}
+
 /** 台帳の行（ここで使う欄だけ） */
 export type LedgerRowLite = { id: number; title: string; stage: string; parent_id?: number | null; switch_name?: string | null; next_step?: string | null };
 export type LoopAction = "bundle" | "new_child" | "ask";
@@ -177,10 +265,11 @@ export function placeBundle(b: Pick<LoopBundle, "type">, rows: readonly LedgerRo
   return { ...base, action: "new_child", rowId: null, title: `${t.head}（#1786 試験の輪が足した・${LOOP_KIND_JA[t.kind]}・柱${t.pillar}）`, why: t.row != null ? `表の行 #${t.row} が閉じている・同じ頭の行も無い＝柱の子を1行` : "同じ型の行が無い＝柱の子を1行" };
 }
 
-/** 束ねる時の一言（本文・お客様の言葉は持たない＝数と id だけ） */
+/** 束ねる時の一言（本文・お客様の言葉は持たない＝数と id だけ）。12/26 #1763: 最後に直す時の考えの id（loopThoughtsOf）を付ける（数の読み戻し loopNotesOf は最初の「: N回|件」だけを読む） */
 export function loopNoteOf(b: LoopBundle, day: string): string {
-  const cells = b.cells.length ? `・土台×場面の上位 ${b.cells.slice(0, 3).map((c) => `${c.foundation ?? "-"}×${c.scene ?? "-"} ${c.n}`).join("／")}` : "";
-  return `[${day} 試験の輪 #1786 ${b.type}] ${LOOP_KIND_JA[LOOP_TYPES[b.type].kind]}・${b.why}: ${b.n}${b.source === "exam_miss" ? "回" : "件"}${b.ids.length ? `（${b.ids.join(",")}）` : ""}${cells}`;
+  const cells = b.cells.length ? `・${b.source === "map_check" ? "穴×駅|分かれ道" : "土台×場面"}の上位 ${b.cells.slice(0, 3).map((c) => `${c.foundation ?? "-"}×${c.scene ?? "-"} ${c.n}`).join("／")}` : "";
+  const th = loopThoughtsOf(b.type);
+  return `[${day} 試験の輪 #1786 ${b.type}] ${LOOP_KIND_JA[LOOP_TYPES[b.type].kind]}・${b.why}: ${b.n}${b.source === "exam_miss" ? "回" : "件"}${b.ids.length ? `（${b.ids.join(",")}）` : ""}${cells}${th.length ? `・考え ${th.join(",")}` : ""}`;
 }
 /** 次の一手に足す（前の文は消さない・同じ日の同じ型の一言（頭の [日 試験の輪 #1786 型] が同じ）が既にあれば null＝朝に2回流しても1行） */
 export function appendLoopNote(old: string | null | undefined, note: string): string | null {
