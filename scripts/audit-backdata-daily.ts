@@ -10,7 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { fetchAllRows } from "./lib/fetch-all-rows";
+import { fetchAllRows, fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
 import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
@@ -62,7 +62,8 @@ async function main() {
   // 2026-12-26 作業員W2（統括役 12/26 10:3x「終わったら…②の赤の有無…を work_log に」）: 赤の有無を dry でも出す＝流れの点検と同じ判定（backdata-red.backdataFlowVerdict）に、
   //   書く前の今の数（q）と quality_daily の前の7日の backdata:*（軽い読み・7日×30行ほど）を渡す。読めない時はそう書く（赤なしと書かない）
   const since7 = new Date(nowMs + 9 * 3_600_000 - 7 * 86_400_000).toISOString().slice(0, 10);
-  const pv = await sb.from("quality_daily").select("day, metric, value").like("metric", "backdata:%").gte("day", since7).lt("day", day).limit(1000);
+  // 2026-12-26 統括役（合流の門 supabase-limit-guard「1000ちょうど」）: .limit(1000) は黙って切れるので頁で読む（7日×30行ほど・読み方だけ変えた）
+  const pv = await fetchAllRowsResult<{ day: string; metric: string; value: number }>((a, b) => sb.from("quality_daily").select("day, metric, value").like("metric", "backdata:%").gte("day", since7).lt("day", day).order("day").order("metric").range(a, b), { label: "quality_daily backdata:*" });
   const vd = pv.error ? null : backdataFlowVerdict({ today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> });
   console.log(vd ? `流れの点検の判定（今の数・前の7日 ${(pv.data ?? []).length}行）: ${vd.state === "bad" ? `赤（${vd.why}）` : vd.state === "ok" ? "赤なし" : `？（${vd.why}）`}` : `流れの点検の判定: 前の7日を読めない（${pv.error?.message ?? "?"}）＝赤の有無は分からない`);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
