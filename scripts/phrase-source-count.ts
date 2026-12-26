@@ -6,7 +6,10 @@
 //   句の出所の決め方は scripts/lib/phrase-source.ts（純関数・試験 scripts/lib/__tests__/phrase-source.test.ts）。
 //   ここは読むだけ: ai_reply_examples（返信の欄の番・AIX を除く・直さずに送った番も分母に入れる）と messages.staff_writer（±15分の一番近い送り手）。
 //   手がかり（hints）はセルの手本の文（reply-context PAIR_MATRIX の example・今のコードの版＝その番の時の文と違うことがある）だけ。
-//   書き手に見せた手本 id・ナレッジ id は控えに無い＝数えられない（控えに載せるのが先・台帳の子へ）。
+//   書き手に見せた手本 id・ナレッジ id は控えに無い＝数えられない（控えに載せるのが先・台帳の子 #1836）。
+// 2026-12-26 作業員W1（統括役の頼み「何卒を ①今の決め（b579ad45 の線）②NANISOTSU_BY_END_ROLE を on にした時の決め の2通りで出し、竹内さんの実際の文と比べる」）:
+//   同じ番で何卒の比べも数える（scripts/lib/nanisotsu-compare.ts・試験 scripts/lib/__tests__/nanisotsu-compare.test.ts・quality_daily の phrase_nanisotsu:*）。
+//   初回か（出口が触らない番）は送信の記録から決める: その番の1分より前にこちらの送信が無く、読む期間より前にも無い番。
 //
 // 使い方:
 //   npx tsx --env-file=.env.local scripts/phrase-source-count.ts [--from=2026-07-11] [--days=N] [--all-staff] [--sample=N] [--write]
@@ -24,6 +27,7 @@ import { PAIR_MATRIX } from "../app/lib/reply-context";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
+import { aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
 
 const args = process.argv.slice(2);
 const arg = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -93,10 +97,10 @@ async function main(): Promise<void> {
   }
   const turns = rows.filter((r) => r.conversation_id && !isTestConversation(r.conversation_id) && !(r.aix_action ?? "").trim() && String(r.ai_draft).trim() && String(r.sent_reply).trim());
 
-  // 送り手（±15分の一番近いスタッフの送信の staff_writer）
+  // 送り手（±15分の一番近いスタッフの送信の staff_writer）と、初回か（何卒の比べ・出口が触らない番）を決めるこちらの送信の時刻
   const writerOf = new Map<string, Array<{ at: number; w: string }>>();
-  if (!ALL_STAFF) {
-    const convs = [...new Set(turns.map((r) => r.conversation_id as string))];
+  const convs = [...new Set(turns.map((r) => r.conversation_id as string))];
+  {
     const toPad = new Date(now + 3_600_000).toISOString();
     for (let i = 0; i < convs.length; i += 40) {
       const chunk = convs.slice(i, i + 40);
@@ -108,6 +112,23 @@ async function main(): Promise<void> {
       }
     }
   }
+  // 読む期間より前にこちらの送信がある会話（会話ごとに1行だけ読む・8本ずつ）＝その会話の番は初回でない
+  const staffBefore = new Set<string>();
+  for (let i = 0; i < convs.length; i += 8) {
+    const chunk = convs.slice(i, i + 8);
+    const res = await Promise.all(chunk.map((cid) => sb.from("messages").select("conversation_id").eq("conversation_id", cid).neq("sender", "customer").lt("created_at", from).limit(1)));
+    for (let j = 0; j < res.length; j++) {
+      const x = res[j];
+      if (x.error) { console.error("前の送信が読めない:", x.error.message); process.exit(1); }
+      if ((x.data ?? []).length) staffBefore.add(chunk[j]);
+    }
+  }
+  /** 初回＝その番の1分より前にこちらの送信が無い（番の送信は控えの約3〜7秒前・分けて送る吹き出しも1分に入る）・読む期間より前にも無い */
+  const firstContactOf = (conv: string, at: string): boolean => {
+    if (staffBefore.has(conv)) return false;
+    const t0 = Date.parse(at) - 60_000;
+    return !(writerOf.get(conv) ?? []).some((x) => x.at < t0);
+  };
   const nearest = (conv: string, at: string) => {
     const t0 = Date.parse(at); let best: { d: number; w: string } | null = null;
     for (const x of writerOf.get(conv) ?? []) { const d = Math.abs(x.at - t0); if (d <= 15 * 60_000 && (!best || d < best.d)) best = { d, w: x.w }; }
@@ -130,6 +151,13 @@ async function main(): Promise<void> {
   if (aggBad.length) { console.error("束ねの数が揃わない（書かない）:", aggBad.join(", ")); process.exit(1); }
   const leak = [...problems.keys()].filter((p) => p.startsWith("not_ascii_or_long:"));
   if (leak.length) { console.error("報告に ASCII 以外の文字（本文の欠片の恐れ・書かない）:", leak.slice(0, 5).join(", ")); process.exit(1); }
+  // 何卒の比べ（今の締めの決め／NANISOTSU_BY_END_ROLE の出口を今の下書きに当てた結果 × 竹内さんの文）
+  const nani = aggregateNani(picked.map((r) => naniCompareOf({
+    draft: r.ai_draft, sent: r.sent_reply, closerNanisotsu: r.c?.nanisotsu, closerReason: r.c?.reason, closerKind: r.c?.kind,
+    isFirstContact: firstContactOf(r.conversation_id as string, r.created_at), cell: r.cell,
+  })));
+  const naniBad = selfCheckNani(nani);
+  if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
 
   // 画面に出す（鍵と数だけ）
   const top = (o: Record<string, number>, n: number) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -144,17 +172,25 @@ async function main(): Promise<void> {
   console.log("\n開口語（決め|AI|竹内さん・上位 15）:"); for (const [k, v] of top(agg.opener, 15)) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log("\n中身の文（上位 15）:"); for (const [k, v] of top(agg.sentences, 15)) console.log(`  ${String(v).padStart(4)}  ${k}`);
   console.log("\n手がかり（上位 10）:"); for (const [k, v] of top(agg.hints, 10)) console.log(`  ${String(v).padStart(4)}  ${k}`);
+  console.log(`\n${naniSummaryLine(nani)}（決めのある番 ${nani.decided}・初回 ${nani.first}・お手数 ${nani.task}・決めの無い番も入れた全部 ${nani.all.n}: 今の下書き ${nani.all.draftFit}・on ${nani.all.onFit}・悪くなる ${nani.all.worse}）`);
+  console.log("何卒の比べ（終わり方の道ごと: 番・竹内さんが付けた・今の決めが当たり・今の下書き・on・良くなる・悪くなる）:");
+  for (const [k, f] of Object.entries(nani.roles).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${k.padEnd(16)} ${String(f.n).padStart(4)}  付けた ${String(f.tk).padStart(4)}  今 ${String(f.nowFit).padStart(4)}  下書き ${String(f.draftFit).padStart(4)}  on ${String(f.onFit).padStart(4)}  +${f.better} -${f.worse}`);
+  console.log("何卒の比べ（締めの決めの理由ごと・番 5 以上: 番・決めが付けると言った・今の決めが当たり・on）:");
+  for (const [k, f] of Object.entries(nani.reasons).filter(([, x]) => x.n >= 5).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${String(f.n).padStart(4)}  付ける ${String(f.nowTrue).padStart(4)}  今 ${String(f.nowFit).padStart(4)}  on ${String(f.onFit).padStart(4)}  ${k}`);
+  console.log("今の決めが竹内さんと食い違う型（初回か.締めの決めの理由.セル・外れの多い順 5つ: 外れ/番・決めが付けると言った・竹内さんが付けた・今の下書き・on）:");
+  for (const m of naniDecisionMisses(nani, 5)) console.log(`  ${String(m.miss).padStart(4)}/${String(m.n).padEnd(4)} 付ける ${String(m.nowTrue).padStart(3)}  付けた ${String(m.tk).padStart(3)}  下書き ${String(m.draftFit).padStart(3)}  on ${String(m.onFit).padStart(3)}  ${m.key}`);
+  if (Object.keys(nani.problems).length) console.log(`何卒の比べの入力の点検: ${JSON.stringify(nani.problems)}`);
   if (problems.size) console.log(`\n入力と報告の点検: ${JSON.stringify(Object.fromEntries(problems))}`);
   for (const s of samples) console.log(`\n[例] ${s.id8} ${s.at} ${JSON.stringify({ trace: s.report.trace, lineage: s.report.lineage, edit: s.report.edit, opener: s.report.opener, diffs: s.report.diffs })}`);
 
   const scope = ALL_STAFF ? "all" : "takeuchi";
   mkdirSync(OUT_DIR, { recursive: true });
   const outF = join(OUT_DIR, `${day}-${scope}${DAYS > 0 ? `-d${DAYS}` : ""}.json`);
-  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg }, null, 1));
+  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg, nanisotsu: nani }, null, 1));
   console.log(`\n書いた: ${outF}`);
 
   if (!WRITE) { console.log("（quality_daily には書かない: --write で・22〜8時だけ）"); return; }
-  const metricRows = phraseMetricRows(agg).map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
+  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
   for (let i = 0; i < metricRows.length; i += 200) {
     const { error } = await sb.from("quality_daily").upsert(metricRows.slice(i, i + 200), { onConflict: "day,metric,scope" });
     if (error) { console.error("書けない:", error.message); process.exit(1); }
