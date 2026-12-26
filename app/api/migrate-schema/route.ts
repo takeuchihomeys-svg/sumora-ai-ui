@@ -6584,6 +6584,84 @@ CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_problem ON takeuchi_tho
 CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_kb ON takeuchi_thought_problems(kb_id);
 ALTER TABLE takeuchi_thought_problems ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON takeuchi_thought_problems FROM anon, authenticated;
+-- 2026-12-27 作業員W1（台帳 #1771・柱6・竹内さん d9c1b1f7「つくってよい（基本竹内で）」・KB f79e159e）: AIX をデータベースで管理する表。
+--   aix_registry＝画面のボタン×ピッカーに1行（名前・形・生まれた日／意味・使う時・境目・決めの id／竹内さんと全スタッフの押した数／ブレインの知り方・おすすめ・当たり／
+--   送った後の記録・次・結末／赤の理由）。aix_press_whys＝竹内さんの押した番に1行（その時の地図の駅・分かれ道・下の段・ブレインの読み AIX-META・押した後）。
+--   aix_press_whys は source_key で conductor_turn_vectors とつなぐ（状況の文は写さない）。書くのは scripts/aix-registry-build.ts だけ（毎回上書き・今回書かなかった古い行は is_current=false＝消さない）。
+--   正本はコード（aix-catalog・aix-map・now-button）と元の表（aix_usage_logs・conductor_turn_vectors・brain_decision_logs）。サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）
+CREATE TABLE IF NOT EXISTS aix_registry (
+  key TEXT PRIMARY KEY,
+  aix_type TEXT NOT NULL,
+  button TEXT NOT NULL,
+  picker_field TEXT,
+  picker_value TEXT,
+  picker_label TEXT,
+  row_kind TEXT NOT NULL CHECK (row_kind IN ('catalog','button_only','extra')),
+  born_on DATE,
+  born_by TEXT,
+  first_press_on DATE,
+  meaning TEXT,
+  when_use TEXT,
+  boundary TEXT,
+  brain_selectable BOOLEAN,
+  scenes TEXT[] NOT NULL DEFAULT '{}',
+  has_learned BOOLEAN NOT NULL DEFAULT FALSE,
+  needs_owner_gold BOOLEAN,
+  decision_ids TEXT[] NOT NULL DEFAULT '{}',
+  owner_n INTEGER NOT NULL DEFAULT 0,
+  owner_n30 INTEGER NOT NULL DEFAULT 0,
+  staff_n INTEGER NOT NULL DEFAULT 0,
+  staff_n30 INTEGER NOT NULL DEFAULT 0,
+  brain_knows TEXT,
+  brain_recommend TEXT,
+  brain_n INTEGER NOT NULL DEFAULT 0,
+  brain_type_hit INTEGER NOT NULL DEFAULT 0,
+  brain_picker_n INTEGER NOT NULL DEFAULT 0,
+  brain_picker_hit INTEGER NOT NULL DEFAULT 0,
+  miss_brain_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  miss_source_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result_ledger TEXT,
+  result_records TEXT[] NOT NULL DEFAULT '{}',
+  result_material TEXT,
+  result_in_material BOOLEAN,
+  sub_not_in_material TEXT[] NOT NULL DEFAULT '{}',
+  next_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  outcome_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  red TEXT[] NOT NULL DEFAULT '{}',
+  v TEXT NOT NULL,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_aix_registry_type ON aix_registry(aix_type) WHERE is_current;
+ALTER TABLE aix_registry ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON aix_registry FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS aix_press_whys (
+  source_key TEXT PRIMARY KEY,
+  key TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  turn_at TIMESTAMPTZ NOT NULL,
+  station TEXT,
+  branch TEXT,
+  substate TEXT,
+  existed BOOLEAN,
+  decision_id UUID,
+  decided_at TIMESTAMPTZ,
+  decision_source TEXT,
+  aix_meta JSONB,
+  brain_key TEXT,
+  brain_type_hit BOOLEAN,
+  brain_picker_hit BOOLEAN,
+  next_kind TEXT,
+  next_at TIMESTAMPTZ,
+  outcome_stage TEXT,
+  v TEXT NOT NULL,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_aix_press_whys_key ON aix_press_whys(key, turn_at DESC);
+CREATE INDEX IF NOT EXISTS idx_aix_press_whys_conv ON aix_press_whys(conversation_id, turn_at DESC);
+ALTER TABLE aix_press_whys ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON aix_press_whys FROM anon, authenticated;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

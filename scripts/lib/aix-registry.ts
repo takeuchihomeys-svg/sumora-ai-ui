@@ -1,0 +1,373 @@
+// scripts/lib/aix-registry.ts — AIX をデータベースで管理する表の行を作る（台帳 #1771・KB f79e159e・純関数・DB/LLM なし）
+//
+// 竹内さんの OK（確認事項 d9c1b1f7・12/26 20:03）「つくってよい（基本竹内で）／抜けないないようにちゃんと実行と反映していくように／これループで強化」
+//   → 案ア: 画面のボタン×ピッカーに1行（aix_registry）＋竹内さんが押した番ごとの「なぜここで押したか」（aix_press_whys）を番の表とつなぐ。
+//
+// 形（直す前の理解・CLAUDE.md 8）:
+//   ①形＝順に行う手（毎朝1回: 押した記録を読む → 番ごとの「なぜ」を作る → ボタンごとの行を作る → 2つの表に上書き）。分かれ道は無い
+//   ②前提＝前: コードの一覧（aix-catalog の意味・使う時・境目／aix-map のブレインの知り方・おすすめ・送った後の記録／now-button の生まれた日）と
+//      DB（aix_usage_logs＝全スタッフの押した記録・conductor_turn_vectors＝竹内さんの番・brain_decision_logs＝その時のブレインの読み）。
+//      後: 表を読む所（ブレイン・AIX ブレイン・第2の竹内）＝次の段で配線（済みの線: 持つ→届く→使う→反映）。
+//      例外: ブレインの判断が無い番（9/01 より前・お客様の発言から竹内さんの送信までの間に判断が無い）は読みを空にして数えない・画面に無い鍵（押した記録だけにある）は extra の行
+//   ③入れ物＝鍵（catalogKeyOfPress の "ボタン" か "ボタン/ピッカーの値"）で2つの表をつなぐ。番の表は source_key（msg:<id>）で conductor_turn_vectors とつなぐ
+//      （状況の文は写さない＝番の表から引く・写すのは駅・分かれ道・下の段の鍵とブレインの読みの短い欄だけ）
+//   ④竹内さんの言葉の言い直し: 「AIX の一致が低いのは、それぞれの AIX のバックデータが取れていないから・なぜここで押すのかを理解できていない」
+//      → ボタンごとに、意味と境目・押した数・ブレインの当たり・押した後に起きた事を1行にまとめ、竹内さんの押した番ごとに、その時の地図の位置と
+//        ブレインの読み（AIX-META）と押した後を並べる。基準は竹内さんの番（全スタッフの数は参考の列）
+import { AIX_CATALOG, MAIN_PICKER_FIELD, catalogKeyOfPress, topicKey, type CatalogEntry } from "../../app/lib/aix-catalog";
+import { AIX_LEARNED } from "../../app/lib/aix-catalog-learned";
+import { AIX_RECORDS, aixMapGaps, aixMapRows, type AixMapRow } from "../../app/lib/aix-map";
+import { AIX_PICKERS } from "../../app/lib/aix-pickers";
+import { AIX_BUTTON_LABELS } from "../../app/lib/aix-taxonomy";
+import { existedAt, jstDayOf } from "../../app/lib/now-button";
+
+export const AIX_REGISTRY_V = "aix-registry@1";
+export const AIX_REGISTRY_METRIC = "aix_registry:red";
+/** ブレインの当たりを赤にする線（竹内さんの番でブレインの判断がある番が5以上・型の一致が半分未満） */
+export const AIX_REGISTRY_LINES = { brainMinN: 5, brainHitMin: 0.5, recentDays: 30 } as const;
+/** ブレインの読み（AIX-META）のうち表に写す欄（brain-layers.toFreshDigest の短い欄だけ・q（お客様の問いの文）は写さない） */
+export const AIX_META_KEYS = ["intent", "emo", "emoF", "sig", "dir", "hes", "concern", "cond", "aix", "la", "ds", "ar", "timeline", "shift"] as const;
+
+export type RowKind = "catalog" | "button_only" | "extra";
+export const RED_CODES = ["never_pressed", "owner_zero", "no_meaning", "no_boundary", "no_decision_id", "brain_unknown", "brain_regex", "result_not_in_material", "sub_result_not_in_material", "brain_low", "not_on_screen"] as const;
+export type RedCode = (typeof RED_CODES)[number];
+export const RED_JA: Readonly<Record<RedCode, string>> = {
+  never_pressed: "誰も押していない",
+  owner_zero: "竹内さんが押していない（基準の番が無い）",
+  no_meaning: "意味（送る情報・使う時）が無い",
+  no_boundary: "隣との境目が無い",
+  no_decision_id: "竹内さんの決めの id が無い",
+  brain_unknown: "ブレインがこのピッカーを知らない",
+  brain_regex: "おすすめが画面の決め打ち",
+  result_not_in_material: "送った結果がブレインの材料に届かない",
+  sub_result_not_in_material: "子のピッカーの結果がブレインの材料に届かない",
+  brain_low: "ブレインの当たりが半分未満",
+  not_on_screen: "画面の一覧に無い鍵（押した記録だけ）",
+};
+
+/** 全スタッフの押した記録（aix_usage_logs の1行） */
+export type StaffPress = { aix_type: string | null; check_pattern: string | null; send_mode: string | null; app_sub_mode: string | null; picker_choices: unknown; created_at: string; conversation_id: string | null };
+/** 竹内さんの AIX の番（conductor_turn_vectors の1行・aix_pickers.key が鍵） */
+export type OwnerTurn = {
+  /** turn_at＝その番のお客様の発言（続けて送った最初の通）の時刻・sent_at＝竹内さんの送信（source_key の通）の時刻 */
+  source_key: string; conversation_id: string; turn_at: string; sent_at: string | null; key: string | null;
+  route_node: string | null; route_branch: string | null; route_substate: string | null;
+  next_customer_kind: string | null; next_at: string | null; outcome_stage: string | null;
+};
+/** ブレインの判断（brain_decision_logs の1行・digest は読む時だけ）。decision_source＝判断の出所の符号（llm／rule:…／no_aix:rule:…／signal:…／promise:…） */
+export type BrainDecision = { id: string; conversation_id: string; created_at: string; suggested_action: string | null; suggested_check_pattern: string | null; decision_source?: string | null };
+
+export type PressWhy = {
+  source_key: string; key: string; conversation_id: string; turn_at: string;
+  station: string | null; branch: string | null; substate: string | null;
+  existed: boolean | null;
+  decision_id: string | null; decided_at: string | null; decision_source: string | null; aix_meta: Record<string, unknown> | null;
+  /** ブレインの鍵（返信・判断なしは null）。type＝ボタンが同じか（判断が無い番は null）。
+   *  picker＝ピッカーまで同じか（ブレインの記録がピッカーを持つのは物件確認した だけ・topicKey で結果の値を寄せる。他のボタンの番は比べられないので null） */
+  brain_key: string | null; brain_type_hit: boolean | null; brain_picker_hit: boolean | null;
+  next_kind: string | null; next_at: string | null; outcome_stage: string | null;
+  v: string;
+};
+
+export type RegistryRow = {
+  key: string; aix_type: string; button: string;
+  picker_field: string | null; picker_value: string | null; picker_label: string | null;
+  row_kind: RowKind;
+  born_on: string | null; born_by: string; first_press_on: string | null;
+  meaning: string | null; when_use: string | null; boundary: string | null; brain_selectable: boolean | null; scenes: string[];
+  /** 竹内基準で学んだ意味があるか・竹内さんのお手本が足りないか（aix-catalog-learned） */
+  has_learned: boolean; needs_owner_gold: boolean | null;
+  /** 竹内さんの決めの id（一覧の文の中の8字＋学んだ意味の kb） */
+  decision_ids: string[];
+  owner_n: number; owner_n30: number; staff_n: number; staff_n30: number;
+  brain_knows: string | null; brain_recommend: string | null;
+  /** 竹内さんの押した番のうちブレインの判断がある番・ボタンが同じ番・ピッカーまで比べられる番・ピッカーまで同じ番 */
+  brain_n: number; brain_type_hit: number; brain_picker_n: number; brain_picker_hit: number;
+  /** ボタンが違った番で、ブレインが言っていた事（鍵か「返信」）と判断の出所（decision_source）の上位5 */
+  miss_brain_top: Record<string, number>; miss_source_top: Record<string, number>;
+  result_ledger: string | null; result_records: string[]; result_material: string | null; result_in_material: boolean | null;
+  /** 子のピッカー（主のピッカーでない欄）で結果が材料に届かない物（ボタン全体の行だけに付ける） */
+  sub_not_in_material: string[];
+  next_top: Record<string, number>; outcome_top: Record<string, number>;
+  red: RedCode[];
+  v: string;
+};
+
+const s = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+const typeOfKey = (key: string): string => key.split("/")[0];
+/** 決めの id（設計知見の id の先頭8字）。字を1つ以上含む物だけ（20261226 のような日付を拾わない） */
+const ID8 = /\b(?=[0-9a-f]*[a-f])[0-9a-f]{8}\b/g;
+
+/** 文の中の決めの id（8桁の16進・字を1つ以上含む）。無ければ空 */
+export function decisionIdsIn(...texts: ReadonlyArray<string | null | undefined>): string[] {
+  const out = new Set<string>();
+  for (const t of texts) for (const m of String(t ?? "").matchAll(ID8)) out.add(m[0]);
+  return [...out].sort();
+}
+
+/** ブレインの判断の鍵（返信・判断なしは null）。押した記録と同じ関数で鍵にする */
+export function brainKeyOf(d: Pick<BrainDecision, "suggested_action" | "suggested_check_pattern"> | null | undefined): string | null {
+  const a = s(d?.suggested_action);
+  if (!a || a === "reply" || a === "none" || a === "no_action") return null;
+  return catalogKeyOfPress({ aix_type: a, check_pattern: s(d?.suggested_check_pattern) }).key;
+}
+
+/** ブレインの読み（digest）から表に写す欄だけ取り出す（空なら null） */
+export function aixMetaOf(digest: unknown): Record<string, unknown> | null {
+  if (!digest || typeof digest !== "object" || Array.isArray(digest)) return null;
+  const d = digest as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of AIX_META_KEYS) { const v = d[k]; if (v !== undefined && v !== null && v !== "") out[k] = v; }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * 押した番のブレインの判断＝お客様の発言（turn_at）から竹内さんの送信（sent_at）までの間で一番新しい判断（同じ会話）。無ければ null。
+ *   竹内さんが押す時に見えていたブレインの読み。押す前で一番新しい判断（turn_at より前）を取ると前の番の判断になる（12/27 本番 644番で確かめた:
+ *   前の番の取り方はボタンが同じ 67/323＝20.7%・この取り方は 191/387＝49.4%。見張りの番 line_watch_turns.decision_id とも 343/357 で同じ）
+ */
+export function decisionForTurn(turnAt: string, sentAt: string | null, decisions: ReadonlyArray<BrainDecision>): BrainDecision | null {
+  const a = Date.parse(turnAt), b = sentAt ? Date.parse(sentAt) : NaN;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return null;
+  let best: BrainDecision | null = null, bestMs = -Infinity;
+  for (const d of decisions) {
+    const ms = Date.parse(d.created_at);
+    if (!Number.isFinite(ms) || ms < a || ms > b) continue;
+    if (ms > bestMs) { best = d; bestMs = ms; }
+  }
+  return best;
+}
+
+/** 竹内さんの押した番ごとの「なぜ」（その時の地図の位置・ブレインの読み・押した後）。鍵の無い番は作らない */
+export function buildPressWhys(turns: ReadonlyArray<OwnerTurn>, decisionsByConv: ReadonlyMap<string, ReadonlyArray<BrainDecision>>, digestById: ReadonlyMap<string, unknown>): PressWhy[] {
+  const out: PressWhy[] = [];
+  for (const t of turns) {
+    const key = s(t.key);
+    if (!key) continue;
+    const d = decisionForTurn(t.turn_at, t.sent_at, decisionsByConv.get(t.conversation_id) ?? []);
+    const bk = d ? brainKeyOf(d) : null;
+    const sameType = !!bk && typeOfKey(bk) === typeOfKey(key);
+    // ピッカーまで比べるのは物件確認した の番だけ（ブレインの記録がピッカーを持つのはここだけ）。他のボタンは null
+    const pickerHit = !d || typeOfKey(key) !== "property_check_result" ? null : !bk || !sameType ? false : topicKey(bk) === topicKey(key);
+    const ex = existedAt(key, t.turn_at);
+    out.push({
+      source_key: t.source_key, key, conversation_id: t.conversation_id, turn_at: t.turn_at,
+      station: s(t.route_node), branch: s(t.route_branch), substate: s(t.route_substate),
+      existed: ex.existed,
+      decision_id: d?.id ?? null, decided_at: d?.created_at ?? null, decision_source: d ? s(d.decision_source)?.slice(0, 120) ?? null : null,
+      aix_meta: d ? aixMetaOf(digestById.get(d.id)) : null,
+      brain_key: bk, brain_type_hit: d ? sameType : null, brain_picker_hit: pickerHit,
+      next_kind: s(t.next_customer_kind), next_at: s(t.next_at), outcome_stage: s(t.outcome_stage),
+      v: AIX_REGISTRY_V,
+    });
+  }
+  return out;
+}
+
+type MapInfo = { knows: AixMapRow["brainKnows"] | null; recommend: string | null; notInMaterial: boolean; subNotIn: string[] };
+const KNOW_RANK: Readonly<Record<AixMapRow["brainKnows"], number>> = { catalog: 2, button: 1, no: 0 };
+/**
+ * ボタン×主のピッカーの地図の行（aix-map が正本）。ピッカーの無いボタンは pickerKey が null の行・それも無ければボタンの子の行の一番よい知り方。
+ *   子のピッカー（主のピッカーでない欄）の「結果が材料に届かない」は subNotIn に（ボタン全体の行だけが使う）
+ */
+function mapInfoOf(aixType: string, field: string | null, rows: ReadonlyArray<AixMapRow>, notIn: ReadonlySet<string>): MapInfo {
+  const mine = rows.filter((x) => x.aixType === aixType);
+  if (!mine.length) return { knows: null, recommend: null, notInMaterial: false, subNotIn: [] };
+  const idOf = (x: AixMapRow) => `${x.aixType}.${x.pickerKey ?? "-"}`;
+  const subNotIn = mine.filter((x) => x.pickerKey !== null && x.pickerKey !== field).map(idOf).filter((id) => notIn.has(id)).sort();
+  const main = mine.find((x) => (field ? x.pickerKey === field : x.pickerKey === null)) ?? null;
+  if (!main) {
+    let knows: AixMapRow["brainKnows"] = "no";
+    for (const x of mine) if (KNOW_RANK[x.brainKnows] > KNOW_RANK[knows]) knows = x.brainKnows;
+    return { knows, recommend: null, notInMaterial: false, subNotIn };
+  }
+  return { knows: main.brainKnows, recommend: `${main.recommend.source}:${main.recommend.where}`.slice(0, 120), notInMaterial: notIn.has(idOf(main)), subNotIn };
+}
+
+const top = (m: Map<string, number>, n = 5): Record<string, number> => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n));
+const bump = (m: Map<string, number>, k: string | null) => { const key = k ?? "-"; m.set(key, (m.get(key) ?? 0) + 1); };
+
+export type RegistryInput = {
+  staff: ReadonlyArray<StaffPress>;
+  owner: ReadonlyArray<OwnerTurn>;
+  whys: ReadonlyArray<PressWhy>;
+  nowMs: number;
+  /** 試験の会話か（全スタッフの数から外す） */
+  isTest?: (conversationId: string | null) => boolean;
+  catalog?: ReadonlyArray<CatalogEntry>;
+  mapRows?: ReadonlyArray<AixMapRow>;
+};
+
+/** ボタン×ピッカーの行（一覧の鍵＋ピッカーのあるボタンのボタンだけの行＋押した記録だけにある鍵） */
+export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
+  const catalog = input.catalog ?? AIX_CATALOG;
+  const mapRows = input.mapRows ?? aixMapRows();
+  const notIn: ReadonlySet<string> = new Set(aixMapGaps(mapRows).notInMaterial);
+  const d30 = input.nowMs - AIX_REGISTRY_LINES.recentDays * 86_400_000;
+  const isTest = input.isTest ?? (() => false);
+
+  type Count = { n: number; n30: number; first: string | null };
+  const staff = new Map<string, Count>();
+  for (const u of input.staff) {
+    if (isTest(u.conversation_id)) continue;
+    const k = catalogKeyOfPress({ aix_type: u.aix_type, check_pattern: u.check_pattern, send_mode: u.send_mode, app_sub_mode: u.app_sub_mode, picker_choices: u.picker_choices }).key;
+    if (!k) continue;
+    const c = staff.get(k) ?? { n: 0, n30: 0, first: null };
+    c.n++; if (Date.parse(u.created_at) >= d30) c.n30++;
+    const day = jstDayOf(u.created_at); if (day && (!c.first || day < c.first)) c.first = day;
+    staff.set(k, c);
+  }
+  const owner = new Map<string, Count>();
+  for (const t of input.owner) {
+    const k = s(t.key); if (!k) continue;
+    const c = owner.get(k) ?? { n: 0, n30: 0, first: null };
+    c.n++; if (Date.parse(t.turn_at) >= d30) c.n30++;
+    const day = jstDayOf(t.turn_at); if (day && (!c.first || day < c.first)) c.first = day;
+    owner.set(k, c);
+  }
+  type Brain = { n: number; typeHit: number; pickerN: number; pickerHit: number; missBrain: Map<string, number>; missSource: Map<string, number>; next: Map<string, number>; outcome: Map<string, number> };
+  const brain = new Map<string, Brain>();
+  for (const w of input.whys) {
+    const b = brain.get(w.key) ?? { n: 0, typeHit: 0, pickerN: 0, pickerHit: 0, missBrain: new Map<string, number>(), missSource: new Map<string, number>(), next: new Map<string, number>(), outcome: new Map<string, number>() };
+    if (w.decision_id) {
+      b.n++;
+      if (w.brain_type_hit) b.typeHit++;
+      else { bump(b.missBrain, w.brain_key ?? "返信"); bump(b.missSource, w.decision_source); }
+      if (w.brain_picker_hit !== null) { b.pickerN++; if (w.brain_picker_hit) b.pickerHit++; }
+    }
+    bump(b.next, w.next_kind); bump(b.outcome, w.outcome_stage);
+    brain.set(w.key, b);
+  }
+
+  const rows: RegistryRow[] = [];
+  const seen = new Set<string>();
+  const push = (key: string, aixType: string, button: string, picker: CatalogEntry["picker"], kind: RowKind, e: CatalogEntry | null) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    const field = picker?.field ?? (kind === "button_only" ? MAIN_PICKER_FIELD[aixType] ?? null : null);
+    const mi = mapInfoOf(aixType, field, mapRows, notIn);
+    const wholeButton = kind === "button_only" || (kind === "catalog" && !picker);
+    const learned = AIX_LEARNED[key] ?? null;
+    const ex = existedAt(key, new Date(input.nowMs).toISOString());
+    const sc = staff.get(key), oc = owner.get(key), bc = brain.get(key);
+    const rec = AIX_RECORDS[aixType] ?? null;
+    const meaning = s(e?.staffOnly), whenUse = s(e?.when), boundary = s(e?.lines);
+    const firsts = [sc?.first ?? null, oc?.first ?? null].filter((x): x is string => typeof x === "string").sort();
+    const row: RegistryRow = {
+      key, aix_type: aixType, button,
+      picker_field: picker?.field ?? null, picker_value: picker?.value ?? null, picker_label: picker?.label ?? null,
+      row_kind: kind,
+      born_on: ex.from, born_by: ex.by, first_press_on: firsts[0] ?? null,
+      meaning, when_use: whenUse, boundary, brain_selectable: e ? e.brainSelectable : null, scenes: e ? [...e.scenes] : [],
+      has_learned: !!learned, needs_owner_gold: learned ? learned.needsOwnerGold : null,
+      decision_ids: [...new Set([...decisionIdsIn(e?.staffOnly, e?.when, e?.lines), ...(learned?.kb ?? []).filter((x) => /^[0-9a-f]{8}$/.test(x))])].sort(),
+      owner_n: oc?.n ?? 0, owner_n30: oc?.n30 ?? 0, staff_n: sc?.n ?? 0, staff_n30: sc?.n30 ?? 0,
+      brain_knows: mi.knows, brain_recommend: mi.recommend,
+      brain_n: bc?.n ?? 0, brain_type_hit: bc?.typeHit ?? 0, brain_picker_n: bc?.pickerN ?? 0, brain_picker_hit: bc?.pickerHit ?? 0,
+      miss_brain_top: bc ? top(bc.missBrain) : {}, miss_source_top: bc ? top(bc.missSource) : {},
+      result_ledger: rec?.ledger ?? null, result_records: rec ? [...rec.records] : [], result_material: rec?.material ?? null, result_in_material: rec ? !mi.notInMaterial : null,
+      sub_not_in_material: wholeButton ? mi.subNotIn : [],
+      next_top: bc ? top(bc.next) : {}, outcome_top: bc ? top(bc.outcome) : {},
+      red: [],
+      v: AIX_REGISTRY_V,
+    };
+    row.red = redOf(row);
+    rows.push(row);
+  };
+  for (const e of catalog) push(e.key, e.aixType, e.button, e.picker, "catalog", e);
+  // ピッカーのあるボタンは、ピッカーの記録が無い押した番（catalogKeyOfPress の button_only）を受けるボタンだけの行も持つ
+  for (const t of [...new Set(catalog.filter((e) => e.picker).map((e) => e.aixType))]) {
+    push(t, t, AIX_PICKERS[t]?.button ?? AIX_BUTTON_LABELS[t] ?? t, null, "button_only", null);
+  }
+  // 押した記録だけにある鍵（画面の一覧に無い）
+  for (const k of [...new Set([...staff.keys(), ...owner.keys()])].sort()) {
+    const t = typeOfKey(k);
+    push(k, t, AIX_PICKERS[t]?.button ?? AIX_BUTTON_LABELS[t] ?? t, null, "extra", null);
+  }
+  return rows;
+}
+
+/**
+ * 行の赤の理由（並びは RED_CODES の順）。ブレインの知り方・おすすめ・材料はピッカー（欄）の性質なので、ボタン全体の行
+ * （ボタンだけの行・ピッカーの無いボタンの一覧の行）だけに付ける（値の行に付けると1つの欄の穴が値の数だけ赤になる）
+ */
+export function redOf(r: RegistryRow): RedCode[] {
+  const whole = r.row_kind === "button_only" || (r.row_kind === "catalog" && r.picker_value === null);
+  const red = new Set<RedCode>();
+  if (r.owner_n === 0 && r.staff_n === 0) red.add("never_pressed");
+  else if (r.owner_n === 0) red.add("owner_zero");
+  if (r.row_kind === "catalog") {
+    if (!r.meaning && !r.when_use) red.add("no_meaning");
+    if (!r.boundary) red.add("no_boundary");
+    if (!r.decision_ids.length) red.add("no_decision_id");
+  }
+  if (whole) {
+    if (r.brain_knows === "no") red.add("brain_unknown");
+    if (r.brain_recommend && /^(regex|brain_card_only):/.test(r.brain_recommend)) red.add("brain_regex");
+    if (r.result_in_material === false) red.add("result_not_in_material");
+    if (r.sub_not_in_material.length) red.add("sub_result_not_in_material");
+  }
+  if (r.brain_n >= AIX_REGISTRY_LINES.brainMinN && r.brain_type_hit / r.brain_n < AIX_REGISTRY_LINES.brainHitMin) red.add("brain_low");
+  if (r.row_kind === "extra") red.add("not_on_screen");
+  return RED_CODES.filter((c) => red.has(c));
+}
+
+/** 赤の理由ごとの行の数（quality_daily の detail と朝の1行） */
+export function redCounts(rows: ReadonlyArray<RegistryRow>): Record<RedCode, number> {
+  const out = Object.fromEntries(RED_CODES.map((c) => [c, 0])) as Record<RedCode, number>;
+  for (const r of rows) for (const c of r.red) out[c]++;
+  return out;
+}
+
+/** 毎朝の1行（quality_daily・1日1行の上書き・value＝赤の行の数） */
+export function registryQualityRow(rows: ReadonlyArray<RegistryRow>, whys: ReadonlyArray<PressWhy>, day: string) {
+  const redRows = rows.filter((r) => r.red.length).length;
+  const withDecision = whys.filter((w) => w.decision_id).length;
+  return {
+    day, metric: AIX_REGISTRY_METRIC, scope: "takeuchi", value: redRows, n: rows.length, source: "scripts/aix-registry-build.ts",
+    detail: {
+      v: AIX_REGISTRY_V, rows: rows.length, byKind: { catalog: rows.filter((r) => r.row_kind === "catalog").length, button_only: rows.filter((r) => r.row_kind === "button_only").length, extra: rows.filter((r) => r.row_kind === "extra").length },
+      red: redCounts(rows), whys: whys.length, whysWithDecision: withDecision, whysTypeHit: whys.filter((w) => w.brain_type_hit).length,
+      whysPickerN: whys.filter((w) => w.brain_picker_hit !== null).length, whysPickerHit: whys.filter((w) => w.brain_picker_hit).length,
+    },
+  };
+}
+
+// ─── 書く所（読みは呼ぶ側・ここは書くだけ） ──────────────────────────
+/** 表ごとの一意の鍵（upsert の onConflict） */
+export const AIX_REGISTRY_UPSERT = { aix_registry: "key", aix_press_whys: "source_key", quality_daily: "day,metric,scope" } as const;
+/** 回してよい時（営業時間 9〜22時は DB の全件読みをしない決まりの外＝22時〜翌9時の前） */
+export function aixRegistryWindowOk(nowMs: number): boolean {
+  const h = new Date(nowMs + 9 * 3_600_000).getUTCHours();
+  return h >= 22 || h < 9;
+}
+type WriteRes = PromiseLike<{ error: { message: string } | null }>;
+export type RegistryWriteClient = {
+  from: (t: string) => {
+    upsert: (rows: unknown[], o: { onConflict: string }) => WriteRes;
+    update: (v: Record<string, unknown>) => { lt: (col: string, val: string) => WriteRes };
+  };
+};
+/**
+ * 2つの表に上書き（今回の行は is_current=true・今回書かなかった古い行は is_current=false にする＝消さない・柱9 の退役は消さない）＋
+ * quality_daily に1日1行（day・metric・scope で上書き）。書けない時は投げる（黙って0にしない）
+ */
+export async function writeAixRegistry(
+  sb: RegistryWriteClient, rows: ReadonlyArray<RegistryRow>, whys: ReadonlyArray<PressWhy>, q: ReturnType<typeof registryQualityRow>, builtAt: string, chunk = 200,
+): Promise<{ registry: number; whys: number }> {
+  const put = async (table: "aix_registry" | "aix_press_whys", xs: ReadonlyArray<object>) => {
+    for (let i = 0; i < xs.length; i += chunk) {
+      const { error } = await sb.from(table).upsert(xs.slice(i, i + chunk).map((x) => ({ ...x, is_current: true, built_at: builtAt })), { onConflict: AIX_REGISTRY_UPSERT[table] });
+      if (error) throw new Error(`${table}: ${error.message}`);
+    }
+  };
+  await put("aix_registry", rows);
+  await put("aix_press_whys", whys);
+  for (const table of ["aix_registry", "aix_press_whys"] as const) {
+    const { error } = await sb.from(table).update({ is_current: false }).lt("built_at", builtAt);
+    if (error) throw new Error(`${table} の古い行: ${error.message}`);
+  }
+  const { error } = await sb.from("quality_daily").upsert([q], { onConflict: AIX_REGISTRY_UPSERT.quality_daily });
+  if (error) throw new Error(`quality_daily ${q.metric}: ${error.message}`);
+  return { registry: rows.length, whys: whys.length };
+}
