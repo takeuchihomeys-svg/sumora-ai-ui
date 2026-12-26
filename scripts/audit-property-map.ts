@@ -143,13 +143,18 @@ if (process.argv.includes("--prod")) {
     for (const m of missShapes) console.log(`  違った: ${m}`);
     // 物件オススメは新しい物件を送る AIX＝今の番の物件と違って当然（取り違えに数えない・表には出す）
     const miss = Object.entries(by).filter(([k]) => k !== "property_recommendation").reduce((s, [, r]) => s + r.miss, 0);
-    if (process.argv.includes("--write") && miss) {
+    // 2026-12-27 統括役（#1888・流れの点検 metric_families_flowing の赤「estimate 最後 12-23」）: 取り違えが0の日も prodMixups を書く。
+    //   今までは取り違え（miss）がある日だけ書いた＝見積の物差し estimate:property_match（audit-domain-close-metrics が prodMixups.estimate_sheet から書く）は
+    //   別の AIX に取り違えがあった日だけ残り、合っている日が抜けた（DB の実物: 12/10・11・12・23 の4行だけ・全部 100%）。穴（gaps）は今まで通り取り違えのある日だけ
+    if (process.argv.includes("--write")) {
       const f = join(examCacheRoot(), "property-map.json");
       const j = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as { gaps?: Gap[] } : { gaps: [] };
-      const g = { source: "property_map" as const, foundation: null, scene: null, station: null, cause: "misread" as Gap["cause"], what: "物件の取り違え（本番）", count: miss, convs: missConvs, examIds: [], firstSeen: day, lastSeen: day };
-      j.gaps = [...(j.gaps ?? []).filter((x) => x.what !== g.what), { ...g, key: gapKeyOf(g) }];
+      if (miss) {
+        const g = { source: "property_map" as const, foundation: null, scene: null, station: null, cause: "misread" as Gap["cause"], what: "物件の取り違え（本番）", count: miss, convs: missConvs, examIds: [], firstSeen: day, lastSeen: day };
+        j.gaps = [...(j.gaps ?? []).filter((x) => x.what !== g.what), { ...g, key: gapKeyOf(g) }];
+      }
       writeFileSync(f, JSON.stringify({ ...j, prodMixups: by }, null, 1));
-      console.log(`書いた: ${f}`);
+      console.log(`書いた: ${f}${miss ? "" : "（取り違え 0・prodMixups だけ）"}`);
     }
     }
     // ④ 2026-12-02 作業員C（統括役の頼み・D の物差し pickup:chosen_rate＝竹内さんの決め「内覧が決まった段から」を本番で毎晩数える口）:

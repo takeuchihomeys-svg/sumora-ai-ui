@@ -110,6 +110,9 @@ export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: 
   // app/lib/search-miss-daily-server.ts（cron search-audit-daily・前の日の検索の回が0なら書かない）。12/18・19・21・22 は検索0回
   pro_search_miss: { maxGapDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily）" },
   pro_search_miss_weakest: { maxGapDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily）" },
+  // 2026-12-27 統括役（#1888）: scripts/audit-domain-close-metrics.ts（晩の一覧）の estimate:property_match は、audit-property-map --prod の窓（14日）に
+  //   竹内さんが物件を押した見積書の AIX が無いと書かない（12/26 の晩は押した物件の AIX が 2つ・見積 0）。合っている日が抜けていた方は audit-property-map で直した
+  estimate: { maxGapDays: 14, why: "竹内さんが物件を押した見積書の AIX が14日の窓に0なら書かない（audit-property-map --prod → audit-domain-close-metrics）" },
 };
 
 const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / D);

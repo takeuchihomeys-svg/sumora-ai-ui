@@ -8,6 +8,8 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import type { FlowResult } from "../improve-flow-bottlenecks";
 import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
 import { needsSameHourProbe, sameHourProbeWindows, sameHourDaysIn } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { readFileSync } from "node:fs"; // 12/27 統括役（#1888）: 見積の族の書き手の形を見る
+import { join } from "node:path";
 import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
 
 let ok = 0;
@@ -441,6 +443,17 @@ t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・�
   t("書く物が無い日は書かない族: 待つ日数を超えたら赤", () => {
     assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-27")[0].state, "ok");
     assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-28")[0].state, "stalled");
+  });
+  // 2026-12-27 統括役（#1888・朝の1枚の「estimate 最後 12-23」）: 見積の族は竹内さんが物件を押した見積書の AIX が14日の窓に無いと書かない＝14日まで待つ。
+  //   DB の実物: 12/10・11・12・23 の4行（全部 100%）＝別の AIX に取り違えがあった日だけ書かれていた → audit-property-map が取り違え0の日も prodMixups を書く形に直した
+  t("見積の族: 書く物が無い日は14日まで待つ・取り違え0の日も prodMixups を書く", () => {
+    const est = ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-23"];
+    assert.equal(familyStalls({ estimate: est }, "2026-12-27")[0].state, "ok");
+    assert.equal(familyStalls({ estimate: est }, "2027-01-06")[0].state, "ok");
+    assert.equal(familyStalls({ estimate: est }, "2027-01-07")[0].state, "stalled");
+    const src = readFileSync(join(__dirname, "..", "..", "audit-property-map.ts"), "utf8");
+    assert.ok(!src.includes('includes("--write") && miss)'), "取り違えのある日だけ書く形が残っている");
+    assert.ok(src.includes("writeFileSync(f, JSON.stringify({ ...j, prodMixups: by }, null, 1));"));
   });
   t("一度きりの族: 書き手が晩の一覧に入れば赤でない（12/24 に一覧へ足した後の形）", () => {
     const w = writerWhereOf("scripts/audit-brain-direction-loss.ts", { ...RUNNERS, nightPaths: [...RUNNERS.nightPaths, "scripts/audit-brain-direction-loss.ts"] });
