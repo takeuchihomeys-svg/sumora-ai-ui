@@ -34,6 +34,9 @@ export function backdataRedOf(latest: ReadonlyArray<BackdataMetricRow>, prev: Re
     const prevPk = prev.filter((r) => r.metric === "backdata:aix_pickers:keyed").map((r) => r.value);
     if (prevPk.length && Math.max(...prevPk) - pk.value >= 5) reasons.push(`AIX の番のうちボタン＋ピッカーの鍵がある割合が ${pk.value}%（前の7日の高い時 ${Math.max(...prevPk)}% から 5点以上下がった＝押した記録に主のピッカーの値が残らない）`);
   }
+  // 2026-12-26 昼 作業員W2（#745）: 今の版で埋めた行（分母は 20 以上の時だけ）で、駅が申込の手前の本線なのに逆算の計画が 90% 未満＝組み直しが止まった（古い版の行は分母に入らない＝埋め直す前は赤にならない）
+  const pl = get("backdata:plan:filled");
+  if (pl && pl.n >= 20 && pl.value < 90) reasons.push(`今の版の行で逆算の計画がある割合が ${pl.value}%（${pl.n}行・90% より下＝その番の時点の計画の組み直しが止まった）`);
   return { red: reasons.length > 0, reasons };
 }
 /** 流れの点検の1行の判定（集めていない＝undefined は「？」・読めない＝null も「？」） */
@@ -44,5 +47,6 @@ export function backdataFlowVerdict(f: BackdataFlowFact | null | undefined): { s
   if (r.red) return { state: "bad", why: r.reasons.join("／") };
   const g = (k: string) => f.latest.find((x) => x.metric === k);
   const rows = g("backdata:rows"), filled = g("backdata:filled"), cov = g("backdata:coverage"), pk = g("backdata:aix_pickers:keyed");
-  return { state: "ok", why: `${f.latest[0]?.day ?? "-"}: 表の行 ${rows?.value ?? "-"}・埋まり ${filled?.value ?? "-"}%・竹内さんの番のうち表にある ${cov?.value ?? "-"}%${pk ? `・AIX の番のピッカー ${pk.value}%` : ""}` };
+  const pl = g("backdata:plan:filled"); // #745: 今の版の行がある日だけ（埋め直す前の朝は出さない）
+  return { state: "ok", why: `${f.latest[0]?.day ?? "-"}: 表の行 ${rows?.value ?? "-"}・埋まり ${filled?.value ?? "-"}%・竹内さんの番のうち表にある ${cov?.value ?? "-"}%${pk ? `・AIX の番のピッカー ${pk.value}%` : ""}${pl && pl.n > 0 ? `・逆算の計画 ${pl.value}%` : ""}` };
 }

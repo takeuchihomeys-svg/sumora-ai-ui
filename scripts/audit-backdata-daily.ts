@@ -53,6 +53,8 @@ async function main() {
   console.log(`食い違い（台帳あり ${m.checked}行）: 結末 ${m.outcomeDrift}・駅が申込の前なのに申込済み ${m.afterApply}・駅が内覧の後なのに内覧なし ${m.viewedNoViewing}・段は申込以降なのに駅が申込の前 ${m.stageAfterApply}`);
   const p = c.pickers;
   console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
+  const pl = c.plan, ph = pl.hits.all, pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
+  console.log(`逆算の計画（#745）: 今の版で駅が申込の手前の行 ${pl.eligible} のうち計画あり ${pl.filled}（間に合い方 ${Object.entries(pl.outlook).map(([k, n]) => `${k} ${n}`).join("・") || "-"}）／2手先の当たり（全部の行 ${pl.hits.rows}）: 1手先 ${pc(ph.h1, ph.n1)}・2手先 ${pc(ph.h2, ph.n2)}・3駅のどれか ${pc(ph.in3, ph.n2)}`);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

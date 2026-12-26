@@ -9,6 +9,7 @@
 import { MAIN_ROUTE, ROUTE_NODES, type RouteNodeId } from "./apply-route-map";
 import { APPLY_LEAD_DAYS } from "./time-map";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { STAY_MEDIAN_WON } from "./route-station-state";
 
 export function applyRouteBackplanOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOn("APPLY_ROUTE_BACKPLAN", env, STAGE_OFF); // 2026-11-29 作業員A（#870）: 段階で読む（今の答えと同じ）
@@ -29,6 +30,9 @@ export type Backplan = { path: "内覧あり" | "内覧なし"; why: string; nee
   /** 2026-11-26 #745 の直し③: 日付の目安（幅・言い切らない）と、分からないので聞く事 */ dates: string[]; asks: string[] };
 
 const VIEW_NODES: ReadonlySet<RouteNodeId> = new Set(["viewing_arrange", "viewing_scheduled", "viewed"]);
+/** お客様の内覧の希望の語（brain-core の逆算の配線 viewingWish と同じ語・2026-12-26 作業員W2: 表の組み直し（scripts/lib/turn-backplan.ts）も同じ語で読むため出した。
+ *  brain-core の行は変えていない＝食い違ったら route-backplan.test.ts の「同じ語」が落ちる） */
+export const BACKPLAN_VIEWING_WISH_RE = /内覧|内見|見学|見に行/;
 /** 2手先・3手先の駅に向けて、今の番で仕込む一言の例（竹内さんの実送信の言い回しの型・押し付けない一文） */
 const PLANT: Partial<Record<RouteNodeId, string>> = {
   pickup: "ご条件に合ったお部屋をピックアップしてお送りすると添える",
@@ -63,6 +67,61 @@ export function aheadOf(node: RouteNodeId, path: "内覧あり" | "内覧なし"
   const i = MAIN_ROUTE.indexOf(node);
   return (i >= 0 ? MAIN_ROUTE.slice(i + 1) : []).filter((n) => path === "内覧あり" || !VIEW_NODES.has(n)).slice(0, 3);
 }
+/** ゴール側の駅（この先の中で一番先の 見積か申込準備・無ければ申込準備の手前の駅は申込準備）。backplanOf の goalPlant と同じ選び方（2026-12-26 に関数へ出しただけ・動きは同じ） */
+export function goalNodeOf(node: RouteNodeId, ahead: readonly RouteNodeId[]): RouteNodeId | null {
+  return [...ahead].reverse().find((n) => GOAL_PLANT[n]) ?? (MAIN_ROUTE.indexOf(node) < MAIN_ROUTE.indexOf("apply_prep") ? "apply_prep" : null);
+}
+
+/**
+ * 2026-12-26 作業員W2（台帳 #745・柱5・統括役 12/26 08:3x「L の deal-flow の型・駅の日数・q406/q065/q425 の前例・#878 の direction_detail
+ *   （申込までの残り・2手先3手先の駅）につなぐ形で」）: 逆算の間に合い方（純関数・LLM なし）。材料の1行（backplanLine）と書き手への1行は変えない＝ブレインに渡る文は1文字も変わらない。
+ *   今の駅から この先（太い道＝aheadOf の1手目）を申込準備まで辿り、通る駅ごとに駅の日数（作業員L の #728・route-station-state の STAY_MEDIAN_WON＝
+ *   成約した件でその駅の段から次の段までの中央の日数）を足す＝「ふつうの進み方で申込に届くまでの日数の目安」。日数の表に無い駅（ヒアリング・ピックアップ・
+ *   気に入った・内覧の調整）は足さずに数だけ返す（unknownLegs＝下限）。今の駅にいた日数は分からないので今の駅も1駅分を足す（急ぐ側に寄る）。
+ *   入居の時期から逆算した申込の幅（APPLY_LEAD_DAYS＝入居の30〜14日前・竹内さんの決定 KB 9b8dbfca・審査期間 14日 KB 5bd1480b）と比べて札にする:
+ *     期限なし＝入居の日が分からない／審査の内＝入居まで14日より短い（今日申し込んでも審査の期間の内）／急ぐ＝ふつうの進み方だと申込の幅の終わりより後／
+ *     ちょうど＝幅の中／余裕＝幅の始まりより前（早すぎる＝時期を伝える番もある・竹内さんの決定 #737 の110日）。どれも目安（言い切らない）。
+ */
+export type BackplanOutlook = "期限なし" | "審査の内" | "急ぐ" | "ちょうど" | "余裕";
+export const BACKPLAN_OUTLOOKS: readonly BackplanOutlook[] = ["期限なし", "審査の内", "急ぐ", "ちょうど", "余裕"];
+export type BackplanPace = {
+  /** 申込準備まで通る駅（今の駅を含む・申込準備は含まない） */ legs: RouteNodeId[];
+  /** 駅の日数の合計（日数の表に無い駅は足さない＝下限・0.1日） */ pathDays: number;
+  /** 日数の表に無い駅の数 */ unknownLegs: number;
+  daysToMoveIn: number | null;
+  /** 申込の幅（今日から何日後〜何日後・入居の30〜14日前・負は過ぎている） */ applyIn: { from: number; to: number } | null;
+  outlook: BackplanOutlook;
+};
+/** 今の駅から申込準備までの太い道（aheadOf の1手目を辿る・同じ駅に戻ったら止める・申込準備で終わり） */
+export function pathToApplyOf(node: RouteNodeId, path: "内覧あり" | "内覧なし"): RouteNodeId[] {
+  const out: RouteNodeId[] = [];
+  let cur = node;
+  for (let k = 0; k < MAIN_ROUTE.length; k++) {
+    const nx = aheadOf(cur, path)[0];
+    if (!nx || nx === node || out.includes(nx)) break;
+    out.push(nx);
+    if (nx === "apply_prep" || nx === "applying") break;
+    cur = nx;
+  }
+  return out;
+}
+export function backplanPaceOf(i: { node: RouteNodeId; path: "内覧あり" | "内覧なし"; daysToMoveIn: number | null }): BackplanPace {
+  const route = pathToApplyOf(i.node, i.path);
+  const reaches = route.length > 0 && (route[route.length - 1] === "apply_prep" || route[route.length - 1] === "applying");
+  const legs: RouteNodeId[] = [i.node, ...(reaches ? route.slice(0, -1) : route)].filter((n) => n !== "apply_prep" && n !== "applying");
+  let sum = 0, unknownLegs = 0;
+  for (const n of legs) { const s = STAY_MEDIAN_WON[n]; if (s) sum += s.median; else unknownLegs++; }
+  const pathDays = Math.round(sum * 10) / 10;
+  // 悪い入力: 負（入居の日が過ぎた読み）・NaN は「分からない」と同じ＝期限なし（審査の内と取り違えない）
+  const d = i.daysToMoveIn !== null && Number.isFinite(i.daysToMoveIn) && i.daysToMoveIn >= 0 ? i.daysToMoveIn : null;
+  const applyIn = d === null ? null : { from: d - APPLY_LEAD_DAYS.from, to: d - APPLY_LEAD_DAYS.to };
+  const outlook: BackplanOutlook = d === null || !applyIn ? "期限なし"
+    : d < APPLY_LEAD_DAYS.to ? "審査の内"
+    : pathDays > applyIn.to ? "急ぐ"
+    : pathDays >= applyIn.from ? "ちょうど"
+    : "余裕";
+  return { legs, pathDays, unknownLegs, daysToMoveIn: d, applyIn, outlook };
+}
 /**
  * 2026-11-26 #745 の直し②: ゴール側の仕込みの一言（竹内さん本人の60日の文から抜いた型・audit で多い順）。竹内さんは2手より先（見積・申込）を早くから仕込む
  *   （仕込みの言葉がある番 38 のうち、地図の この先 に竹内さんの狙いが入っていたのは 17）。
@@ -95,7 +154,7 @@ export function backplanOf(f: BackplanFacts): Backplan | null {
   //   審査期間 14日（KB 5bd1480b「今日の日付＋審査期間（14日）」）＝遅くとも入居の2週間前 → 幅は 入居の30〜14日前（目安・言い切らない）
   const applyBy = f.moveInYmd && f.moveInYmd > f.todayYmd ? `${ymdAdd(f.moveInYmd, -APPLY_LEAD_DAYS.from)}〜${ymdAdd(f.moveInYmd, -APPLY_LEAD_DAYS.to)}` : null;
   // ゴール側: この先の中で一番先の 見積か申込準備（無ければ申込準備）
-  const goalNode = [...ahead].reverse().find((n) => GOAL_PLANT[n]) ?? (MAIN_ROUTE.indexOf(f.node) < MAIN_ROUTE.indexOf("apply_prep") ? "apply_prep" : null);
+  const goalNode = goalNodeOf(f.node, ahead);
   const goalPlant = goalNode ? GOAL_PLANT[goalNode] ?? null : null;
   // 日付の目安（決まった計算・幅・言い切らない）と聞く事（分からない欄）
   const dates: string[] = [], asks: string[] = [];

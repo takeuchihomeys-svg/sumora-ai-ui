@@ -1462,9 +1462,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     ledgerItem: 1764,
     label: "近い過去の番の表のバックデータ（地図の位置・手元の印・一手・次に起きた事・結末・向き）が埋まり、毎朝数えている",
     // 2026-12-26 03時台 W2（#1736 の見張り 2c1527cc4）: must と next に AIX の番のボタン＋ピッカー（backdata:aix_pickers:keyed）の2つを足した
-    must: "quality_daily の backdata:* が2日以内・表の行の埋まり 95% 以上・竹内さんの番のうち表にある割合が前の7日の高い時から5点より下がらない・表の最後より後で表に無い竹内さんの番 0・結末が台帳と食い違う行 5% 以下・AIX の番のうちボタン＋ピッカーにつながらない番 5% 以下・鍵がある割合が前の7日の高い時から5点より下がらない",
+    // 2026-12-26 昼 W2（#745）: must と next に逆算の計画（backdata:plan:filled・赤の線は scripts/lib/backdata-red.ts）を足した
+    must: "quality_daily の backdata:* が2日以内・表の行の埋まり 95% 以上・竹内さんの番のうち表にある割合が前の7日の高い時から5点より下がらない・表の最後より後で表に無い竹内さんの番 0・結末が台帳と食い違う行 5% 以下・AIX の番のうちボタン＋ピッカーにつながらない番 5% 以下・鍵がある割合が前の7日の高い時から5点より下がらない・今の版の行（20行以上）で駅が申込の手前の本線の行のうち逆算の計画がある割合 90% 以上（#745）",
     owner: "作業員W2",
-    next: "行が無い・古い: scripts/audit-backdata-daily.ts --write を朝の鎖に（統括役）。埋まりが落ちた・結末の食い違い: scripts/fill-turn-backdata.ts --apply を夜に（同じ版は飛ばす・結末は20時間ごとに埋め直す）。表の後の番: 近い過去の番の表の作り（cron conductor-turn-vectors）と書き手の印（messages.staff_writer）を見る。ピッカーにつながらない: 夜に scripts/turn-pickers.ts --fetch → --run の後で fill-turn-backdata --apply（写しの turn-pickers.jsonl を新しくする）。鍵の割合が落ちた: 押した記録 aix_usage_logs.picker_choices に主のピッカーの値が残っているかを見る",
+    next: "行が無い・古い: scripts/audit-backdata-daily.ts --write を朝の鎖に（統括役）。埋まりが落ちた・結末の食い違い: scripts/fill-turn-backdata.ts --apply を夜に（同じ版は飛ばす・結末は20時間ごとに埋め直す）。表の後の番: 近い過去の番の表の作り（cron conductor-turn-vectors）と書き手の印（messages.staff_writer）を見る。ピッカーにつながらない: 夜に scripts/turn-pickers.ts --fetch → --run の後で fill-turn-backdata --apply（写しの turn-pickers.jsonl を新しくする）。鍵の割合が落ちた: 押した記録 aix_usage_logs.picker_choices に主のピッカーの値が残っているかを見る。逆算の計画が埋まらない（#745）: fill-turn-backdata の出力の「逆算の計画（#745・その番の時点）」の行と「登録の条件のある会話」の数を見る（scripts/lib/turn-backplan.ts の turnBackplanOf が null を返す訳）",
     kb: ["4c9a9e9a", "8a553342"],
     judge: (f) => backdataFlowVerdict(f.backdata),
   },

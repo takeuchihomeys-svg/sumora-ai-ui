@@ -77,7 +77,9 @@ export function tasksAsOf(rows: ReadonlyArray<LedgerTask>, sendMs: number): Ledg
   return out;
 }
 
-/** 送信の時刻で切った通・AIX と、その時点で組み直した行動台帳（turnMetersOf と turnSilentWhyOf で同じ切り方） */
+/** 送信の時刻で切った通・AIX と、その時点で組み直した行動台帳（turnMetersOf と turnSilentWhyOf で同じ切り方）。
+ *  2026-12-26 作業員W2（#745）: 逆算の計画（scripts/lib/turn-backplan.ts）も同じ切り方で読む＝ledgerAsOfSend として出す（動きは同じ） */
+export function ledgerAsOfSend(i: TurnMetersInput) { return asOfSend(i); }
 function asOfSend(i: TurnMetersInput) {
   if (i.postApply || !Number.isFinite(i.sendMs)) return null;
   const msgs = [...i.msgs].filter((m) => Number.isFinite(m.atMs) && m.atMs < i.sendMs).sort((a, b) => a.atMs - b.atMs);
