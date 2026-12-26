@@ -1942,13 +1942,14 @@ async function main() {
       const repsOf = (id: string) => (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[id] ?? 1)) : REPEAT);
       const reps = ps.reduce((a, p) => a + repsOf(p.id), 0);
       const draftReps = ps.filter((p) => stageOf(p) === "draft" || DRAFT_IDS.has(p.id)).reduce((a, p) => a + repsOf(p.id), 0);
-      let gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean } = { hold: true, why: "関所を読んでいない", nightLeftUsd: 0, perCallUsd: 0, skipped: true };
+      let gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean; extraLeftUsd?: number; baseCapUsd?: number; extraCapUsd?: number } = { hold: true, why: "関所を読んでいない", nightLeftUsd: 0, perCallUsd: 0, skipped: true };
       if (!skip) {
         try {
           const { loadExamSpareFacts } = await import("./lib/exam-openai-spare-read");
           const f = await loadExamSpareFacts(sb as never, process.env, Date.now());
           const d = sp.decideExamSpare(f, process.env);
-          gate = { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped };
+          // 竹内さんの足し KB 07d4d82a の残りと今夜の上限の内訳（行と費用の行で分けて出す）。内訳は数えた回だけ（昼・読めない回の 0 を費用の行の分けに使わない）
+          gate = { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped, extraLeftUsd: d.extraLeftUsd, ...(d.spareUsd != null ? { baseCapUsd: d.baseCapUsd, extraCapUsd: d.extraCapUsd } : {}) };
         } catch (e) { gate = { ...gate, why: `関所を読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`, skipped: false }; }
       }
       const manual = sp.examOpenaiRolesOf(process.env);
@@ -1961,7 +1962,8 @@ async function main() {
         const dir = join(examCacheRoot(), "openai-spare");
         mkdirSync(dir, { recursive: true });
         const row: import("./lib/exam-openai-spare").ProviderPlanLine = { at: new Date().toISOString(), label: LABEL || null, mode: pm, action: plan.action, apply: plan.apply, estUsd: plan.estUsd,
-          nightLeftUsd: Math.round(gate.nightLeftUsd * 100) / 100, partner, manual: manual.brain || manual.writer, roles: plan.roles, resume, why: plan.why };
+          nightLeftUsd: Math.round(gate.nightLeftUsd * 100) / 100, partner, manual: manual.brain || manual.writer, roles: plan.roles, resume, why: plan.why, extraLeftUsd: Math.round((gate.extraLeftUsd ?? 0) * 100) / 100,
+          ...(gate.baseCapUsd != null ? { baseCapUsd: Math.round(gate.baseCapUsd * 100) / 100, extraCapUsd: Math.round((gate.extraCapUsd ?? 0) * 100) / 100 } : {}) };
         appendFileSync(join(dir, "provider-auto.jsonl"), JSON.stringify(row) + "\n");
       } catch { /* 記録だけ */ }
       if (plan.apply && plan.action === "to_openai") { if (plan.roles.brain) process.env.EXAM_BRAIN_PROVIDER = "openai"; if (plan.roles.writer) process.env.EXAM_WRITER_PROVIDER = "openai"; }

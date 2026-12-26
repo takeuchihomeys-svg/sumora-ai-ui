@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { planExamProvider, providerAutoModeOf, providerPartnerOfMeta, providerRolesOfMeta, examOpenaiRolesOf, finalBrainFollowModeOf, planFinalClaudeBrain, PROVIDER_CALLS_PER_REP_WRITER, decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine } from "../exam-openai-spare";
+import { planExamProvider, providerAutoModeOf, providerPartnerOfMeta, providerRolesOfMeta, examOpenaiRolesOf, finalBrainFollowModeOf, planFinalClaudeBrain, PROVIDER_CALLS_PER_REP_WRITER, decideExamSpare, nightStartMsOf, spareProblemsOf, examSpareStopAtUsd, examSpareVerdict, spareModeOf, spareOn, realPartUsd, SPARE_PER_CALL_USD_DEFAULT, SPARE_CALLS_PER_PROBLEM, assignSpareProblems, SPARE_CALLS_PER_REP_BRAIN, SPARE_CALLS_PER_REP_DRAFT, type SpareFacts, type SpareRunLine,
+  extraNightUsdOf, extraNightCapOf, extraUsedOf, SPARE_EXTRA_NIGHT_USD_DEFAULT, SPARE_EXTRA_ENV, SPARE_EXTRA_KB } from "../exam-openai-spare";
 import { assignedSpareProblems, spareAssignMode, spareNowKeyOf, spareNowValue, spareProblemsEnvValue, sparePerRepMax, takeSpareProblemCall, spareProblemStats, resetSpareProblemStatsForTest, SPARE_PER_REP_MAX_DEFAULT } from "../../../app/lib/exam-spare-problem";
 import { OPENAI_STOP_GAP_DEFAULT, openaiStopAtUsdFor } from "../../../app/lib/budget-over-line";
 import { shadowOpenaiStopAtUsd } from "../../../app/lib/provider-shadow";
@@ -40,10 +41,16 @@ t("幅の低い方: 余りを残りの晩で割った今夜の上限を、1回�
   const spare = 500 * 0.95 - used - burn * days;
   assert.ok(Math.abs(d.spareUsd! - spare) < 1e-6);
   assert.equal(d.nightsLeft, Math.ceil(days));
-  assert.ok(Math.abs(d.nightCapUsd - spare / Math.ceil(days)) < 1e-6);
+  // 2026-12-26 W2（KB 07d4d82a）: 今夜の上限＝余り÷残りの晩（baseCapUsd）＋竹内さんの足し（既定 $20・試験の線の内）
+  assert.ok(Math.abs(d.baseCapUsd - spare / Math.ceil(days)) < 1e-6);
+  assert.equal(d.extraCapUsd, 20); assert.ok(Math.abs(d.nightCapUsd - (d.baseCapUsd + 20)) < 1e-9);
   assert.equal(d.perCallFrom, "exam_p75"); assert.equal(d.perCallUsd, 0.057);
   assert.equal(d.maxCalls, Math.floor(d.nightCapUsd / 0.057));
   assert.match(d.line, /回数 \d+$/);
+  // 足しを止めれば（0）余り÷残りの晩だけ（12/26 より前と同じ数）
+  const z = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_EXTRA_NIGHT_USD: "0" });
+  assert.ok(Math.abs(z.nightCapUsd - spare / Math.ceil(days)) < 1e-6); assert.equal(z.extraCapUsd, 0);
+  assert.equal(z.maxCalls, Math.floor(z.nightCapUsd / 0.057));
 });
 t("数えるだけ（EXAM_OPENAI_SPARE_GATE=shadow）: 数は出すが回数は使わない", () => {
   const d = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_GATE: "shadow" });
@@ -57,15 +64,21 @@ t("今の使用が試験の線（W1 #1679 の試験の線 $450）に届いたら
 });
 t("今夜の試験の OpenAI が今夜の上限に届いたら回さない", () => {
   const d0 = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
-  const d = decideExamSpare({ ...base, examTonightUsd: d0.nightCapUsd + 0.01 }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
+  // 2026-12-26 W2: 本当の形（今の使用の記録には今夜の試験の分も入る＝rpc は全部の env）で今夜の分を増やす。前は記録を据え置いた形で試していた
+  const T = d0.nightCapUsd + 0.01;
+  const d = decideExamSpare({ ...base, recordedUsd: base.recordedUsd! + T, examTonightUsd: T }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
   assert.equal(d.hold, true); assert.equal(d.why, "今夜の上限を使い切った"); assert.equal(d.maxCalls, 0);
 });
 t("1晩の上限（EXAM_OPENAI_SPARE_NIGHT_MAX_USD）・1回の $ の既定と指定", () => {
-  const d = decideExamSpare({ ...base, examCalls7d: calls.slice(0, 5) }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5" });
-  assert.equal(d.nightCapUsd, 5); assert.equal(d.perCallFrom, "default"); assert.equal(d.perCallUsd, SPARE_PER_CALL_USD_DEFAULT);
+  const Z = { EXAM_OPENAI_EXTRA_NIGHT_USD: "0" }; // 足しを止めて余りの分だけを見る（足しは下の試験）
+  const d = decideExamSpare({ ...base, examCalls7d: calls.slice(0, 5) }, { ...Z, EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5" });
+  assert.equal(d.nightCapUsd, 5); assert.equal(d.baseCapUsd, 5); assert.equal(d.perCallFrom, "default"); assert.equal(d.perCallUsd, SPARE_PER_CALL_USD_DEFAULT);
   assert.equal(d.maxCalls, Math.floor(5 / SPARE_PER_CALL_USD_DEFAULT));
-  const d2 = decideExamSpare({ ...base, examCalls7d: [] }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
+  const d2 = decideExamSpare({ ...base, examCalls7d: [] }, { ...Z, EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
   assert.equal(d2.perCallUsd, 0.05); assert.equal(d2.maxCalls, 100);
+  // 1晩の上限は余りの分だけに掛かる（足しは別に足す）: 既定の足し $20 で 5＋20
+  const d3 = decideExamSpare({ ...base, examCalls7d: [] }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
+  assert.equal(d3.baseCapUsd, 5); assert.equal(d3.extraCapUsd, 20); assert.equal(d3.nightCapUsd, 25); assert.equal(d3.maxCalls, 500);
 });
 // 2026-12-26 作業員W2（#1680 ②・統括役 12/26 02時「12/25 からの記録の1回あたりで・幅の高い方をやめる」）
 t("既定（12/26 から）: 影の記録の1回あたりがあれば、それで数える（幅の高い方をやめる）", () => {
@@ -443,6 +456,120 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     const cs = rd("../llm-cassette.ts");
     assert.ok(at(cs, /if \(\(env\.EXAM_BRAIN_PROVIDER \?\? ""\)\.trim\(\)\.toLowerCase\(\) === "openai"\) \{/) > 0, "録音の鍵は EXAM_BRAIN_PROVIDER の印でブレインのモデルを足す");
     assert.ok(at(cs, /if \(String\(env\.LLM_TEST_FINAL_CLAUDE \?\? ""\)\.trim\(\)\) return \/claude\/i\.test\(model\);/) > 0, "最後の確かめの再生は Claude の答えだけ＝OpenAI に回る番は印が無いと前の Claude を返し得る（(b) の前提）");
+  });
+}
+// 2026-12-26 作業員W2（竹内さんの決め KB 07d4d82a「２０ドルまいばんつかってよい」・統括役 12/26 23時台「1晩の上限は「余り÷残りの晩」＋足し」
+//   「足しは月の枠の歯止め（$450）を越えない内側」「境目（足しちょうど・足しを越える・env が読めない）も入れて」）: 晩ごとの足し
+{
+  const LOW = { EXAM_OPENAI_SPARE_SHADOW_EST: "low" };
+  /** 今夜 T を使った後の事実（本当の形: 今の使用の記録にも今夜の分が入る） */
+  const spend = (T: number): SpareFacts => ({ ...base, recordedUsd: base.recordedUsd! + T, examTonightUsd: T });
+  const near = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) < eps;
+  t("足しの env: 無い・空＝$20・0＝止める・読めない（数でない・負・無限・単位付き）＝0 で訳", () => {
+    assert.equal(SPARE_EXTRA_NIGHT_USD_DEFAULT, 20); assert.equal(SPARE_EXTRA_ENV, "EXAM_OPENAI_EXTRA_NIGHT_USD"); assert.equal(SPARE_EXTRA_KB, "07d4d82a");
+    assert.deepEqual(extraNightUsdOf({}), { usd: 20, why: null });
+    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "  " }), { usd: 20, why: null });
+    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "0" }), { usd: 0, why: null });
+    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: " 7.5 " }), { usd: 7.5, why: null });
+    for (const v of ["abc", "-1", "Infinity", "NaN", "20ドル"]) {
+      const r = extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: v });
+      assert.equal(r.usd, 0, v); assert.match(r.why ?? "", /^EXAM_OPENAI_EXTRA_NIGHT_USD が読めない（/, v);
+    }
+  });
+  t("足しの今夜の分（純）: 線までの残りの内なら全部・足しちょうど・越える分は線で切る・線が分からない／足しが 0 以下＝0", () => {
+    assert.equal(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: 30 }), 20, "余りの分＋足しがちょうど線まで");
+    assert.equal(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: 100 }), 20);
+    assert.ok(near(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: 29.99 }), 19.99), "足しが線を越える分は切る（月の線が先）");
+    assert.equal(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: 5 }), 0, "線までの残りが余りの分より小さい＝0（負にしない）");
+    assert.equal(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: null }), 0);
+    assert.equal(extraNightCapOf({ extraUsd: 20, baseCapUsd: 10, lineRoomUsd: Number.NaN }), 0);
+    assert.equal(extraNightCapOf({ extraUsd: 0, baseCapUsd: 10, lineRoomUsd: 100 }), 0);
+    assert.equal(extraNightCapOf({ extraUsd: -5, baseCapUsd: 10, lineRoomUsd: 100 }), 0);
+    // 使った足し＝今夜の分のうち余りの分を越えた分（足しの今夜の分まで）
+    assert.equal(extraUsedOf({ examTonightUsd: 8, baseCapUsd: 10, extraCapUsd: 20 }), 0);
+    assert.equal(extraUsedOf({ examTonightUsd: 10, baseCapUsd: 10, extraCapUsd: 20 }), 0);
+    assert.ok(near(extraUsedOf({ examTonightUsd: 17.5, baseCapUsd: 10, extraCapUsd: 20 }), 7.5));
+    assert.equal(extraUsedOf({ examTonightUsd: 30, baseCapUsd: 10, extraCapUsd: 20 }), 20);
+    assert.equal(extraUsedOf({ examTonightUsd: 45, baseCapUsd: 10, extraCapUsd: 20 }), 20, "越えても足しの今夜の分まで");
+  });
+  t("晩の途中でも余りの分は変わらない（今夜の分を戻して数える）・今夜の分は今夜の残りで1回だけ引く", () => {
+    const d0 = decideExamSpare(spend(0), LOW);
+    assert.equal(d0.hold, false); assert.equal(d0.extraCapUsd, 20); assert.equal(d0.extraUsedUsd, 0); assert.equal(d0.extraLeftUsd, 20);
+    const mid = decideExamSpare(spend(d0.baseCapUsd + 5), LOW);
+    assert.ok(near(mid.baseCapUsd, d0.baseCapUsd), `余りの分 ${mid.baseCapUsd} ${d0.baseCapUsd}`);
+    assert.ok(near(mid.nightCapUsd, d0.nightCapUsd));
+    assert.ok(near(mid.extraUsedUsd, 5) && near(mid.extraLeftUsd, 15) && near(mid.nightLeftUsd, 15), `${mid.extraUsedUsd} ${mid.extraLeftUsd} ${mid.nightLeftUsd}`);
+    assert.match(mid.line, /今夜の試験の OpenAI \$\d+\.\d\d（うち足し \$5\.00）/);
+    assert.match(mid.line, /今夜の上限 \$\d+\.\d\d（晩の初めの余り \$\d+\.\d\d÷残り \d+晩 \$\d+\.\d\d〈1晩 \$20\.00 まで〉＋竹内さんの足し 07d4d82a \$20\.00）/);
+    // 悪い形の自己点検: 前の数え（今の余り÷残りの晩）なら晩の途中で余りの分が縮んでいた
+    const oldBase = Math.max(0, mid.spareUsd!) / mid.nightsLeft;
+    assert.ok(oldBase < mid.baseCapUsd - 0.1, `前の数えは今夜の分を2度引く ${oldBase} ${mid.baseCapUsd}`);
+  });
+  t("境目 足しちょうど: 今夜の分が 余りの分＋足し にちょうど届いたら回さない・1回分手前なら1回", () => {
+    const d0 = decideExamSpare(spend(0), LOW);
+    const cap = d0.nightCapUsd;
+    const one = decideExamSpare(spend(cap - d0.perCallUsd), LOW);
+    assert.equal(one.hold, false); assert.equal(one.maxCalls, 1);
+    const exact = decideExamSpare(spend(cap), LOW);
+    assert.equal(exact.hold, true); assert.equal(exact.why, "今夜の上限を使い切った"); assert.equal(exact.maxCalls, 0);
+    assert.ok(near(exact.extraUsedUsd, 20, 1e-6) && exact.extraLeftUsd < 1e-6);
+  });
+  t("境目 足しを越える: 上限を越えて使っても使った足しは足しの今夜の分まで・回さない", () => {
+    const d0 = decideExamSpare(spend(0), LOW);
+    const over = decideExamSpare(spend(d0.nightCapUsd + 3), LOW);
+    assert.equal(over.hold, true); assert.equal(over.maxCalls, 0); assert.equal(over.nightLeftUsd, 0);
+    assert.ok(near(over.extraUsedUsd, 20) && over.extraLeftUsd === 0);
+  });
+  t("境目 月の線が先: 足しは 試験の線（openaiStopAtUsdFor(\"exam\")＝$450）−今の使用−本番と裏の比べの見込み−余りの分 で切る", () => {
+    const d = decideExamSpare(base, LOW);
+    const N = d.nightsLeft, target = (7 + 25) * N / (N - 1); // 線までの残り（余り−$25）−余りの分（余り÷N）＝$7 になる余り
+    const n7 = decideExamSpare({ ...base, recordedUsd: 475 - 84.68 - d.forecastUsd! - target }, LOW);
+    assert.ok(near(n7.spareUsd!, target, 1e-6), `余り ${n7.spareUsd}`);
+    assert.ok(near(n7.extraCapUsd, 7, 1e-6), `足し ${n7.extraCapUsd}`);
+    assert.ok(near(n7.usedUsd! + n7.nightCapUsd + n7.forecastUsd!, 450, 1e-6), "今夜の上限まで使っても 今の使用＋見込み は試験の線ちょうど（本番の分を残す）");
+    assert.match(n7.line, /竹内さんの足し 07d4d82a \$7\.00〈EXAM_OPENAI_EXTRA_NIGHT_USD \$20\.00・試験の線 \$450\.00 の内で切った〉/);
+    // 線までの残りが余りの分より小さい夜は足し 0（余りの分は今まで通り）
+    const n0 = decideExamSpare({ ...base, recordedUsd: 475 - 84.68 - d.forecastUsd! - 20 }, LOW);
+    assert.equal(n0.hold, false); assert.equal(n0.extraCapUsd, 0); assert.ok(near(n0.nightCapUsd, n0.baseCapUsd));
+    // 線に届いた・余りが無い夜は足しがあっても回さない（止める訳が先）
+    assert.equal(decideExamSpare({ ...base, recordedUsd: 370 }, LOW).hold, true);
+    assert.equal(decideExamSpare(base, {}).why, "余りの見込みが無い");
+  });
+  t("境目 env が読めない・0: 足しは 0（今夜の上限は余りの分だけ）・行に訳", () => {
+    const bad = decideExamSpare(base, { ...LOW, EXAM_OPENAI_EXTRA_NIGHT_USD: "abc" });
+    assert.equal(bad.hold, false); assert.equal(bad.extraCapUsd, 0); assert.equal(bad.extraEnvUsd, 0); assert.ok(near(bad.nightCapUsd, bad.baseCapUsd)); assert.match(bad.extraWhy ?? "", /読めない/);
+    assert.match(bad.line, /竹内さんの足し 07d4d82a \$0\.00〈EXAM_OPENAI_EXTRA_NIGHT_USD が読めない（abc）＝足しは 0〉/);
+    const zero = decideExamSpare(base, { ...LOW, EXAM_OPENAI_EXTRA_NIGHT_USD: "0" });
+    assert.equal(zero.extraCapUsd, 0); assert.equal(zero.extraWhy, null); assert.match(zero.line, /〈EXAM_OPENAI_EXTRA_NIGHT_USD=0＝足しを止めた〉/);
+    const def = decideExamSpare(base, LOW);
+    assert.doesNotMatch(def.line, /〈EXAM_OPENAI_EXTRA_NIGHT_USD/, "既定で線の内なら訳は書かない");
+  });
+  t("送り先の行: 今夜の残りのうち足しの分を分けて書く・見込みが余りの分を越えて足しに入る時は「足しを使う」・欄の無い関所は今まで通り", () => {
+    const g2 = { hold: false, why: null, nightLeftUsd: 30, perCallUsd: 0.05, skipped: false, extraLeftUsd: 20 };
+    const P = { mode: "on" as const, manual: { brain: true, writer: true }, gate: g2, reps: 20, draftReps: 4, partner: "none" as const, skip: null };
+    const a = planExamProvider(P); // 見込み (20×5＋4×2)×$0.05＝$5.40 は余りの分 $10 の内
+    assert.equal(a.action, "keep"); assert.match(a.line, /今夜の残り \$30\.00（うち竹内さんの足し 07d4d82a \$20\.00）/); assert.doesNotMatch(a.line, /足しを使う/);
+    const b = planExamProvider({ ...P, reps: 40 }); // (40×5＋4×2)×$0.05＝$10.40 は余りの分を越えて今夜の残りの内
+    assert.equal(b.action, "keep"); assert.match(b.line, /（うち竹内さんの足し 07d4d82a \$20\.00・足しを使う）/);
+    const c = planExamProvider({ ...P, gate: { ...g2, extraLeftUsd: undefined } });
+    assert.match(c.line, /今夜の残り \$30\.00 の内/); assert.doesNotMatch(c.line, /足し/);
+    // 足しの欄が今夜の残りより大きくても、残りを越えて書かない
+    assert.match(planExamProvider({ ...P, gate: { ...g2, nightLeftUsd: 3, extraLeftUsd: 20 } }).line, /今夜の残り \$3\.00（うち竹内さんの足し 07d4d82a \$3\.00）/);
+  });
+  t("つなぎ目: 回の頭（brain-exam）と関所（gate.jsonl）は内訳を数えた回だけ書く・費用の行（audit-exam-cost-daily）が読んで分ける・作る前の確かめが足しの残りを渡す", () => {
+    const rd = (p: string) => readFileSync(join(__dirname, ...p.split("/")), "utf8").replace(/\r\n/g, "\n");
+    const be = rd("../../brain-exam.ts");
+    assert.match(be, /extraLeftUsd: d\.extraLeftUsd, \.\.\.\(d\.spareUsd != null \? \{ baseCapUsd: d\.baseCapUsd, extraCapUsd: d\.extraCapUsd \} : \{\}\) \};/);
+    assert.match(be, /\.\.\.\(gate\.baseCapUsd != null \? \{ baseCapUsd: Math\.round\(gate\.baseCapUsd \* 100\) \/ 100, extraCapUsd: Math\.round\(\(gate\.extraCapUsd \?\? 0\) \* 100\) \/ 100 \} : \{\}\) \};/);
+    const rdr = rd("../exam-openai-spare-read.ts");
+    assert.match(rdr, /\.\.\.\(d\.spareUsd != null \? \{ baseCapUsd: Math\.round\(d\.baseCapUsd \* 100\) \/ 100, extraCapUsd: Math\.round\(d\.extraCapUsd \* 100\) \/ 100, extraUsedUsd: Math\.round\(d\.extraUsedUsd \* 100\) \/ 100 \} : \{\}\) \};/);
+    const au = rd("../../audit-exam-cost-daily.ts");
+    assert.match(au, /for \(const name of \["provider-auto\.jsonl", "gate\.jsonl"\]\)/);
+    assert.match(au, /const exBy = oaBy \? extraByNightOf\(spareGateRows\(\), oaBy\) : null;/);
+    assert.match(au, /openaiExtra: exBy\?\.\[c\.night\] \?\? null/);
+    const fb = rd("../../full-record-solve-build.ts");
+    assert.match(fb, /skipped: !!f\.skipped, extraLeftUsd: d\.extraLeftUsd \},/);
+    assert.match(fb, /今夜の残り \$\$\{d\.nightLeftUsd\.toFixed\(2\)\}\$\{d\.extraLeftUsd > 0 \? `（うち竹内さんの足し 07d4d82a \$\$\{d\.extraLeftUsd\.toFixed\(2\)\}）` : ""\}・1回 \$\$\{d\.perCallUsd/, "行の $ が欠けていない");
   });
 }
 console.log(`exam-openai-spare ok ${ok}`);

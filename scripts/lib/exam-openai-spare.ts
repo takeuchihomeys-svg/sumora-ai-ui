@@ -57,8 +57,18 @@ export type SpareDecision = {
   spareUsd: number | null;
   stopAtUsd: number | null;
   nightsLeft: number;
+  /** 今夜の上限＝baseCapUsd＋extraCapUsd（2026-12-26 から・足しが 0 なら余り÷残りの晩だけ） */
   nightCapUsd: number;
   nightLeftUsd: number;
+  /** 晩の初めの余り（今の余り＋今夜すでに使った試験の分）÷残りの晩（1晩 EXAM_OPENAI_SPARE_NIGHT_MAX_USD まで）。12/26 より前は今の余りで割っていた（今夜の分を2度引く） */
+  baseCapUsd: number;
+  /** 竹内さんの足し（KB 07d4d82a・EXAM_OPENAI_EXTRA_NIGHT_USD）の env の額と、試験の線で切った今夜の分・今夜すでに使った分・残り */
+  extraEnvUsd: number;
+  extraCapUsd: number;
+  extraUsedUsd: number;
+  extraLeftUsd: number;
+  /** 足しの env が読めなかった訳（あれば足しは 0） */
+  extraWhy: string | null;
   perCallUsd: number;
   perCallFrom: "exam_p75" | "default";
   maxCalls: number;
@@ -72,6 +82,39 @@ export const SPARE_PER_CALL_MIN_N = 20;
 /** 網に当たる問題1回の答えで余りの道を通る呼び出しの見込み（12/23: 88回÷網に当たる問題 15×2組 ≒ 3・少し多めに） */
 export const SPARE_CALLS_PER_PROBLEM = 4;
 const DAY = 86_400_000;
+
+// ─── 晩ごとの足し（2026-12-26 作業員W2・竹内さんの決め KB 07d4d82a「２０ドルまいばんつかってよい」・統括役 12/26 23時台の頼み）─────────────
+//   理解の書面: ①形＝順に行う手の1つ（今夜の上限を数える手に「足し」を1つ足す）。分かれ道ではない（足しが 0 なら今まで通りの数）。
+//   ②前提＝前: 余り（枠×止める割合−今の使用−区切りの終わりまでの本番と裏の比べの見込み）と余り÷残りの晩が先に決まる。後: 今夜の残り→回数→止める／通す。
+//     今の使用には今夜すでに使った試験の分が入る（rpc は全部の env）＝余りの分も足しの切りも晩の初めの形（今夜の分を戻す）で数え、今夜の分は今夜の残りで1回だけ引く
+//     （足しちょうどまで使える・足しを使った額が晩の途中で増えて見えない）。
+//     例外＝env が無い（既定 $20）・0（足しを止める）・読めない値（足しは 0＝安全側・訳を出す）・試験の線が分からない（足しは 0）・余りが無い／線に届いた（今まで通り止める）。
+//   ③入れ物＝今夜の上限（nightCapUsd）は1つの数のまま、内訳（余りの分 baseCapUsd・足し extraCapUsd・使った足し extraUsedUsd）を決めと関所の行に持たせる
+//     （報告と費用の行で「竹内さんの足し 07d4d82a」と分けて出せる）。
+//   ④統括役の言葉「1晩の上限は「余り÷残りの晩」＋足し」「足しは月の枠の歯止め（$450）を越えない内側（月の線が先に効く）」＝
+//     足しは、試験の線（openaiStopAtUsdFor("exam")・正本はそのまま）−今の使用−本番と裏の比べの見込み−余りの分、で切る（本番の分を残す）。
+export const SPARE_EXTRA_NIGHT_USD_DEFAULT = 20;
+export const SPARE_EXTRA_ENV = "EXAM_OPENAI_EXTRA_NIGHT_USD";
+export const SPARE_EXTRA_KB = "07d4d82a";
+/** 足しの env を読む（無い・空＝既定 $20・0＝止める・数でない／負＝読めない＝0 で訳を返す） */
+export function extraNightUsdOf(env: Env): { usd: number; why: string | null } {
+  const raw = (env[SPARE_EXTRA_ENV] ?? "").trim();
+  if (!raw) return { usd: SPARE_EXTRA_NIGHT_USD_DEFAULT, why: null };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return { usd: 0, why: `${SPARE_EXTRA_ENV} が読めない（${raw.slice(0, 20)}）＝足しは 0` };
+  return { usd: n, why: null };
+}
+/**
+ * 足しの今夜の分（純）。試験の線までの残り（lineRoomUsd＝線−今の使用−本番と裏の比べの見込み＋今夜すでに使った試験の分）から余りの分を引いた額で切る＝月の線が先に効く。
+ *   線が分からない（null）・足しが 0 以下は 0
+ */
+export function extraNightCapOf(i: { extraUsd: number; baseCapUsd: number; lineRoomUsd: number | null }): number {
+  if (!(i.extraUsd > 0) || i.lineRoomUsd == null || !Number.isFinite(i.lineRoomUsd)) return 0;
+  return Math.max(0, Math.min(i.extraUsd, i.lineRoomUsd - Math.max(0, i.baseCapUsd)));
+}
+/** 今夜の試験の OpenAI のうち足しの分（余りの分を越えた分・足しの今夜の分まで） */
+export const extraUsedOf = (i: { examTonightUsd: number; baseCapUsd: number; extraCapUsd: number }): number =>
+  Math.max(0, Math.min(i.extraCapUsd, i.examTonightUsd - i.baseCapUsd));
 
 const lower = (v: string | undefined) => (v ?? "").trim().toLowerCase();
 const numEnv = (env: Env, k: string, d: number, ok: (n: number) => boolean = (n) => n > 0) => { const s = (env[k] ?? "").trim(); const n = Number(s); return s && Number.isFinite(n) && ok(n) ? n : d; };
@@ -154,7 +197,9 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const daysLeft = Math.max(0, (f.periodEndMs - f.nowMs) / DAY);
   const nightsLeft = Math.max(1, Math.ceil(daysLeft));
   const stopAtUsd = examSpareStopAtUsd(f.allowanceUsd, f.stopShare, env);
-  const out: SpareDecision = { mode, apply: false, hold: true, why: null, usedUsd: null, burnPerDayUsd: null, forecastUsd: null, spareUsd: null, stopAtUsd, nightsLeft, nightCapUsd: 0, nightLeftUsd: 0, perCallUsd, perCallFrom, maxCalls: 0, est, line: "" };
+  const ex = extraNightUsdOf(env);
+  const out: SpareDecision = { mode, apply: false, hold: true, why: null, usedUsd: null, burnPerDayUsd: null, forecastUsd: null, spareUsd: null, stopAtUsd, nightsLeft, nightCapUsd: 0, nightLeftUsd: 0,
+    baseCapUsd: 0, extraEnvUsd: ex.usd, extraCapUsd: 0, extraUsedUsd: 0, extraLeftUsd: 0, extraWhy: ex.why, perCallUsd, perCallFrom, maxCalls: 0, est, line: "" };
   const head = `OpenAI の余り（試験・KB 061d883d・${mode === "on" ? "数えた回数まで" : mode === "shadow" ? "数えるだけ" : "関所なし"}）`;
   const stop = (why: string): SpareDecision => ({ ...out, hold: true, apply: false, maxCalls: 0, why, line: `${head}: 回さない（${why}）` });
   if (f.skipped) return stop(f.skipped);
@@ -167,15 +212,27 @@ export function decideExamSpare(f: SpareFacts, env: Env = {}): SpareDecision {
   const burnPerDayUsd = Math.max(0, f.recorded7dUsd - exam7 + sh7) / 7;
   const forecastUsd = burnPerDayUsd * daysLeft;
   const spareUsd = f.allowanceUsd * f.stopShare - usedUsd - forecastUsd;
-  const nightCapUsd = Math.min(nightMax, Math.max(0, spareUsd) / nightsLeft);
+  // 2026-12-26 作業員W2（足しを入れる時に見つけた前からの数えの重なり）: 今の使用（rpc は全部の env）には今夜すでに使った試験の OpenAI が入っている。
+  //   今までは余り（今夜の分を引いた後）÷残りの晩を上限にして、さらに今夜の残り＝上限−今夜の分でもう一度引いていた＝今夜の分を（1＋1/残りの晩）倍に数え、
+  //   上限の手前で止まり、足しを使った額も多く出る（今夜の分が増えるほど余りの分が縮む）。今夜の上限は晩の初めの余り（余り＋今夜の分）÷残りの晩で数え、
+  //   今夜の分は今夜の残りで1回だけ引く。止める訳（余りの見込みが無い・試験の線に届いた）は今の余り・今の使用のまま
+  const spareNightStartUsd = spareUsd + Math.max(0, f.examTonightUsd);
+  const baseCapUsd = Math.min(nightMax, Math.max(0, spareNightStartUsd) / nightsLeft);
+  // 竹内さんの足し（KB 07d4d82a）: 試験の線までの晩の初めの残り（今夜の分を戻す・本番と裏の比べの見込みは引く＝本番の分を残す）から余りの分を引いた額で切る
+  const lineRoomUsd = stopAtUsd == null ? null : stopAtUsd - (usedUsd - Math.max(0, f.examTonightUsd)) - forecastUsd;
+  const extraCapUsd = extraNightCapOf({ extraUsd: ex.usd, baseCapUsd, lineRoomUsd });
+  const nightCapUsd = baseCapUsd + extraCapUsd;
   const nightLeftUsd = Math.max(0, nightCapUsd - f.examTonightUsd);
+  const extraUsedUsd = extraUsedOf({ examTonightUsd: f.examTonightUsd, baseCapUsd, extraCapUsd });
+  const extraLeftUsd = Math.max(0, extraCapUsd - extraUsedUsd);
   const maxCalls = Math.max(0, Math.floor(nightLeftUsd / perCallUsd + 1e-9));
-  const n0 = { usedUsd, burnPerDayUsd, forecastUsd, spareUsd, nightCapUsd, nightLeftUsd, maxCalls };
+  const n0 = { usedUsd, burnPerDayUsd, forecastUsd, spareUsd, nightCapUsd, nightLeftUsd, baseCapUsd, extraCapUsd, extraUsedUsd, extraLeftUsd, maxCalls };
   const usedTxt = `今の使用 ${$(usedUsd)}（${f.baseUsd > 0 ? `管理画面の額 ${$(f.baseUsd)}＋その後の記録` : "記録"} ${$(f.recordedUsd)}＋記録の無い影 ${f.shadowUnrecorded!.n}回の見積もり ${$(sh)}〈${est === "rec" ? "記録の1回あたり" : est === "high" ? `幅の高い方${recFellBack ? "・記録の1回あたりは記録が少なく使えない" : ""}` : "幅の低い方"}〉）`;
   const body = `${usedTxt}・区切りの終わり（${md(f.periodEndMs)}）までの本番と裏の比べの見込み ${$(forecastUsd)}（1日 ${$(burnPerDayUsd)}×${daysLeft.toFixed(1)}日・試験の分は除く）＝余り ${$(spareUsd)}（枠 ${$(f.allowanceUsd)}×${f.stopShare}）`;
   if (stopAtUsd != null && usedUsd >= stopAtUsd) return { ...stop(`今の使用 ${$(usedUsd)} が試験の線 ${$(stopAtUsd)} に届いた（止める順 裏の比べ→試験→本番・本番を最後まで残す）`), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（今の使用が試験の線 ${$(stopAtUsd)} に届いた）` };
   if (!(spareUsd > 0)) return { ...stop("余りの見込みが無い"), ...n0, maxCalls: 0, line: `${head}: ${body}→ 回さない（余りの見込みが無い）` };
-  const tonight = `今夜の上限 ${$(nightCapUsd)}（残り ${nightsLeft}晩・1晩 ${$(nightMax)} まで）・今夜の試験の OpenAI ${$(f.examTonightUsd)}・1回 ${$(perCallUsd)}（${perCallFrom === "exam_p75" ? `前の7日の試験 ${calls.length}回の上から25%` : "既定"}）`;
+  const extraTxt = ex.why ? `〈${ex.why}〉` : !(ex.usd > 0) ? `〈${SPARE_EXTRA_ENV}=0＝足しを止めた〉` : extraCapUsd < ex.usd ? `〈${SPARE_EXTRA_ENV} ${$(ex.usd)}・試験の線 ${stopAtUsd == null ? "不明" : $(stopAtUsd)} の内で切った〉` : "";
+  const tonight = `今夜の上限 ${$(nightCapUsd)}（晩の初めの余り ${$(spareNightStartUsd)}÷残り ${nightsLeft}晩 ${$(baseCapUsd)}〈1晩 ${$(nightMax)} まで〉＋竹内さんの足し ${SPARE_EXTRA_KB} ${$(extraCapUsd)}${extraTxt}）・今夜の試験の OpenAI ${$(f.examTonightUsd)}（うち足し ${$(extraUsedUsd)}）・1回 ${$(perCallUsd)}（${perCallFrom === "exam_p75" ? `前の7日の試験 ${calls.length}回の上から25%` : "既定"}）`;
   if (maxCalls <= 0) return { ...stop("今夜の上限を使い切った"), ...n0, maxCalls: 0, line: `${head}: ${body}→ ${tonight}→ 回さない（今夜の上限を使い切った）` };
   const apply = mode === "on";
   return { ...out, ...n0, hold: false, apply, why: null, line: `${head}: ${body}→ ${tonight}→ 回数 ${maxCalls}${apply ? "" : "（数えるだけ・回数は 0 のまま）"}` };
@@ -227,7 +284,8 @@ export type ProviderPlanIn = {
   mode: ProviderAutoMode;
   manual: { brain: boolean; writer: boolean };
   /** 関所の決め（今夜の残り・1回の $・止める訳）。skipped＝昼など数えなかった */
-  gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean };
+  /** extraLeftUsd＝今夜の残りのうち竹内さんの足し（KB 07d4d82a）の分（無い＝0・行で分けて出すだけ・決めは nightLeftUsd で数える） */
+  gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean; extraLeftUsd?: number };
   /** この回の答えの数（問題×回数）・そのうち下書きの段の数 */
   reps: number;
   draftReps: number;
@@ -265,7 +323,9 @@ export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
   if (i.mode === "off") return done("keep", "EXAM_PROVIDER_AUTO=off");
   if (i.skip) return done("keep", i.skip);
   const est = `見込み $${estUsd.toFixed(2)}（答え ${reps}・うち下書き ${draftReps}・1回 $${per.toFixed(3)}）`;
-  const room = `今夜の残り $${left.toFixed(2)}`;
+  // 竹内さんの足し（KB 07d4d82a）: 今夜の残りのうち足しの分を行で分けて出す（見込みが余りの分を越えて足しに入る時は「足しを使う」と書く）
+  const extraLeft = Math.max(0, Math.min(left, Number(i.gate.extraLeftUsd) || 0));
+  const room = `今夜の残り $${left.toFixed(2)}${extraLeft > 0 ? `（うち竹内さんの足し ${SPARE_EXTRA_KB} $${extraLeft.toFixed(2)}${estUsd > left - extraLeft + 1e-9 && estUsd <= left ? "・足しを使う" : ""}）` : ""}`;
   // 替える前に、替える係の使い方の表の版が今決まるか（決まらない係は OpenAI で流さない）。mustSame＝前と同じ送り先でないと比べが壊れる回（止める）
   const pOk = i.profileOk ?? { brain: true, writer: true };
   const profileMiss = (roles.brain && !pOk.brain) || (roles.writer && !pOk.writer);
@@ -299,7 +359,8 @@ export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
   return estUsd * 2 <= left ? toOpenai(`前の無い回・${est}×2組（on の組の分も取っておく）は ${room} の内`, false) : done("keep", `前の無い回・${est}×2組が ${room} を越える＝DeepSeek のまま`);
 }
 /** 回の頭の記録（exam-cache/openai-spare/provider-auto.jsonl へ1行） */
-export type ProviderPlanLine = { at: string; label: string | null; mode: ProviderAutoMode; action: ProviderPlan["action"]; apply: boolean; estUsd: number; nightLeftUsd: number; partner: ProviderPartner; manual: boolean; roles: ProviderRoles; resume: ProviderRoles | "unknown" | null; why: string };
+export type ProviderPlanLine = { at: string; label: string | null; mode: ProviderAutoMode; action: ProviderPlan["action"]; apply: boolean; estUsd: number; nightLeftUsd: number; partner: ProviderPartner; manual: boolean; roles: ProviderRoles; resume: ProviderRoles | "unknown" | null; why: string;
+  /** 2026-12-26 作業員W2: 今夜の残りのうち竹内さんの足し（KB 07d4d82a）の分・今夜の上限の内訳（余りの分・足し）。無い行は前の形（足しなし） */ extraLeftUsd?: number; baseCapUsd?: number; extraCapUsd?: number };
 
 // ─── 最後の確かめのブレインを本番にそろえる（2026-12-26 作業員W2・台帳 #1680 ④・統括役 12/26 02時 (c)「本番のブレインが OpenAI の間は最後の確かめも OpenAI」） ───
 //   理解の書面: ① 形＝分かれ道（最後の確かめの入口 setupLlmTest で1回）: 手の段 BRAIN_PROVIDER_OPENAI が off でない／自動の段 BRAIN_BUDGET_AUTO_OPENAI が off でなく
@@ -352,7 +413,9 @@ export type SpareRunLine = { at: string; route: string; blockedScreening: number
   /** 名簿の問題の回なのに網で止めた呼び出し（1回の答えの上限・道の抜け） */ blockedAssigned?: number | null;
   /** 1回の答えの上限で断った呼び出し */ spareCapped?: number | null };
 /** 関所の1回の記録（exam-cache/openai-spare/gate.jsonl へ1行） */
-export type SpareGateLine = { at: string; label: string | null; mode: SpareMode; hold: boolean; why: string | null; spareUsd: number | null; nightCapUsd: number; maxCalls: number };
+export type SpareGateLine = { at: string; label: string | null; mode: SpareMode; hold: boolean; why: string | null; spareUsd: number | null; nightCapUsd: number; maxCalls: number;
+  /** 2026-12-26 作業員W2（KB 07d4d82a）: 今夜の上限の内訳（余りの分・竹内さんの足し・今夜すでに使った足し）。無い行は前の形＝足しなし */
+  baseCapUsd?: number; extraCapUsd?: number; extraUsedUsd?: number };
 export type ExamSpareFact = { runs: SpareRunLine[]; gates: SpareGateLine[] };
 export const SPARE_WATCH_HOURS = 48;
 /** 判定（純）: 48時間の試験で審査の事情の網に当たって止まった呼び出しが、余りの道で測れたか。赤＝道が off・上限の内なのに止まった（道の抜け） */

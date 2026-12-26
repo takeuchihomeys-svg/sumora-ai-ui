@@ -53,11 +53,11 @@ async function openaiSpareCheck(sb: SupabaseClient, reps: number, draftReps: num
   const d = sp.decideExamSpare(f, env);
   const pv = examProfileVersions(env);
   const plan = sp.planExamProvider({
-    mode: "on", manual: { brain: true, writer: true }, gate: { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped },
+    mode: "on", manual: { brain: true, writer: true }, gate: { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped, extraLeftUsd: d.extraLeftUsd },
     reps, draftReps, partner: "none", partnerRoles: null, resume: null, profileOk: { brain: !!pv.brain, writer: !!pv.writer }, skip: null,
   });
   const why = f.skipped ? `関所が数えていない（${f.skipped}）` : !pv.brain || !pv.writer ? "使い方の表の版が決まらない係がある（provider-profile）" : plan.action !== "keep" ? plan.why : null;
-  return { ok: !why, line: `${plan.line}｜今夜の残り $${d.nightLeftUsd.toFixed(2)}・1回 $${d.perCallUsd.toFixed(3)}（${d.perCallFrom}）${why ? `→ 積まない（${why}）` : "→ 通る"}` };
+  return { ok: !why, line: `${plan.line}｜今夜の残り $${d.nightLeftUsd.toFixed(2)}${d.extraLeftUsd > 0 ? `（うち竹内さんの足し 07d4d82a $${d.extraLeftUsd.toFixed(2)}）` : ""}・1回 $${d.perCallUsd.toFixed(3)}（${d.perCallFrom}）${why ? `→ 積まない（${why}）` : "→ 通る"}` };
 }
 
 async function main() {
