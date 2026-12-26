@@ -231,6 +231,11 @@ t("5つのメーター（#878・関係の4本の行に効く数）: ③温度の
   const at = src.indexOf("const mc = meterCheckOf(rows)"), w = src.indexOf("if (!WRITE)");
   assert.ok(at > 0 && w > at, "数えは --write の分かれ道より前（dry でも出る）");
   assert.ok(!/backdata:meter/.test(src) && !/backdata:meter/.test(readFileSync(join(__dirname, "..", "backdata-check.ts"), "utf8")), "quality_daily の行には入れない（数えるだけ）");
+  // 赤の有無も dry で出す（流れの点検と同じ判定に、書く前の今の数 q と前の7日を渡す・読めない時は 分からない と書く）
+  const vd = src.indexOf("backdataFlowVerdict({ today: day, latest: q, prev:");
+  assert.ok(vd > 0 && w > vd, "判定は --write の分かれ道より前（dry でも出る）");
+  assert.match(src.slice(vd - 400, vd), /\.like\("metric", "backdata:%"\)\.gte\("day", since7\)\.lt\("day", day\)/);
+  assert.ok(src.includes("＝赤の有無は分からない"), "前の7日を読めない時は赤なしと書かない");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
