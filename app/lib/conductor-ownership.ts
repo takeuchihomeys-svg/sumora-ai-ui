@@ -17,7 +17,8 @@ export type OwnRow = {
   /** 2026-12-25 作業員W2（統括役 12/25 (c)）: ② 使うの目印（USED_MARKERS に行が無い部品の分・同じ形＝digest の最終の AIX と比べる・決められない番は null） */
   used?: (d: Record<string, unknown>) => boolean | null;
 };
-const BPN_AIX: Record<string, string> = { estimate: "estimate_sheet", viewing_arrange: "viewing_invite", viewing_scheduled: "meeting_place", apply_prep: "application_push", proposing: "property_send" };
+/** 逆算の計画の1手先の駅（digest.bpn）→ その駅の AIX（2026-12-26 W1 #1770: part-reach の勧めと同じ表を読むため export） */
+export const BPN_AIX: Readonly<Record<string, string>> = { estimate: "estimate_sheet", viewing_arrange: "viewing_invite", viewing_scheduled: "meeting_place", apply_prep: "application_push", proposing: "property_send" };
 /**
  * 2026-12-25 作業員W2（統括役 12/25 (c)「判断書の欄を、受け持ち表の『使う・反映』の印にする（conductor_todos のような印の無い部品の印も、ここから作る）」）:
  *   判断書（app/lib/conductor-decision.ts・meta.conductor_decision・CONDUCTOR_DECISION_RECORD）の短い形 digest.cdv.sg＝出所ごとの勧め
@@ -45,8 +46,8 @@ export function decisionSourceWant(d: Record<string, unknown>, k: DecisionSource
   if (v == null) return undefined;
   return v === "" ? null : v.split("+")[0] || null;
 }
-/** やる事の一覧（digest.td＝"答0/2,A0/1" の形）の AIX のやる事の数（一覧が無い番は null） */
-function todoAixCount(d: Record<string, unknown>): number | null {
+/** やる事の一覧（digest.td＝"答0/2,A0/1" の形）の AIX のやる事の数（一覧が無い番は null・2026-12-26 W1 #1770: part-reach が同じ読みを使うため export） */
+export function todoAixCount(d: Record<string, unknown>): number | null {
   const td = typeof d.td === "string" && d.td ? d.td : null;
   if (!td) return null;
   const m = /(?:^|,)A\d+\/(\d+)/.exec(td);
