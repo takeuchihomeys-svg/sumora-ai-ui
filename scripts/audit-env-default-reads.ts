@@ -6,14 +6,25 @@
 //   npx tsx scripts/audit-env-default-reads.ts                       # 逆の既定の名前を読みの多い順に（本番の値の型は exam-queue/prod-env.json から）
 //   npx tsx --env-file=.env.local scripts/audit-env-default-reads.ts --overrides   # 段の表（rollout_overrides）も読む（小さな表・昼も可）
 //   --json=<path>  全部を JSON に／--root=<dir> 読む所（既定 app/lib）
-// 値は出さない（本番の値は 無い／on／off／ほか の型だけ）。
+//   --write  quality_daily に env_default:mismatch の1行（値＝別々のファイルで逆の名前の数・n＝env の読みの数・detail.live＝うち本番で食い違う）。
+//            1日1行の上書き（day・metric・scope で upsert）・夜（JST 22〜8時）だけ書く（昼は書かずに終わりの番号 1）。晩の鎖（exam-night-jobs）が --overrides --write で回す
+// 値は出さない（本番の値は 無い／on／off／ほか の型だけ・quality_daily にも名前と数だけ）。
+import { createClient } from "@supabase/supabase-js";
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, type EnvRead, type Polarity } from "./lib/env-default-reads";
+import { envReadsOf, mismatchesOf, liveClash, valueHelpersOf, importsOf, stagedRawSplitsOf, stageRawClash, sameLineStagedClashesOf, valueImportSpecsOf, reachesAny, envDefaultRow, ENV_DEFAULT_MISMATCH_METRIC, type EnvRead, type Polarity } from "./lib/env-default-reads";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const ROOT = arg("root", "app/lib");
+const WRITE = process.argv.includes("--write");
+const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+const nightOk = (ms: number) => { const h = new Date(ms + 9 * 3_600_000).getUTCHours(); return h >= 22 || h < 8; };
+const dbOf = () => {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
+  return createClient(url, key);
+};
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) {
@@ -25,6 +36,8 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 (async () => {
+  const nowMs = Date.now();
+  if (WRITE && !nightOk(nowMs)) { console.error("書かない: --write は夜（JST 22〜8時）だけ。数えるだけなら --write を外す"); process.exit(1); }
   const files = walk(ROOT);
   const reads: EnvRead[] = [];
   const srcs = new Map(files.map((f) => [f, readFileSync(f, "utf8")]));
@@ -41,8 +54,7 @@ function walk(dir: string, out: string[] = []): string[] {
   const prod: Record<string, string> | null = existsSync(pe) ? (() => { const j = JSON.parse(readFileSync(pe, "utf8")); return (j.env ?? j) as Record<string, string>; })() : null;
   let stages: Map<string, string> | null = null;
   if (process.argv.includes("--overrides")) {
-    const { supabase } = await import("../app/lib/supabase-server");
-    const { data, error } = await supabase.from("rollout_overrides").select("switch_name,stage");
+    const { data, error } = await dbOf().from("rollout_overrides").select("switch_name,stage");
     if (error) console.warn("[audit-env-default-reads] 段の表を読めなかった:", error.message);
     stages = new Map((data ?? []).map((r: { switch_name: string; stage: string }) => [r.switch_name, r.stage]));
   }
@@ -75,6 +87,15 @@ function walk(dir: string, out: string[] = []): string[] {
   const sameLine = sameLineStagedClashesOf(reads).map((x) => ({ ...x, fallbackLive: !reachesAny(x.file, hookFiles, specsOf, resolveSpec) }));
   console.log(`[audit-env-default-reads] 同じ行で段の表の口と控えが逆の既定 ${sameLine.length}・うち控えの枝が今も通り得る ${sameLine.filter((x) => x.fallbackLive).length}（控えは口＝switch-stage が読まれていない時だけ通る）`);
   for (const x of sameLine) console.log(`- ${x.name}  ${x.file}:${x.line}｜${x.fallbackLive ? "控えが通り得る" : "同じファイルから口に届く＝今は通らない（import の形が変わると逆に動く）"}`);
+  if (WRITE) {
+    const row = envDefaultRow(jstDay(nowMs), {
+      files: files.length, reads: reads.length, names: new Set(reads.map((r) => r.name)).size, sameFile, prodEnv: !!prod, stages: !!stages,
+      mismatches: rows.map((r) => ({ name: r.name, reads: r.reads, live: r.live })), sameLine, splits: splits.map((x) => ({ name: x.name, live: x.live })),
+    });
+    const { error } = await dbOf().from("quality_daily").upsert([row], { onConflict: "day,metric,scope" });
+    if (error) throw new Error(`quality_daily ${ENV_DEFAULT_MISMATCH_METRIC}: ${error.message}`);
+    console.log(`[audit-env-default-reads] 書いた: quality_daily ${ENV_DEFAULT_MISMATCH_METRIC}（${row.day}・別々のファイルで逆 ${row.value}・うち本番で食い違う ${row.detail.live ?? "読めない"}）`);
+  }
   const jp = arg("json");
   if (jp) { writeFileSync(jp, JSON.stringify({ at: new Date().toISOString(), root: ROOT, files: files.length, reads: reads.length, mismatches: rows, sameFile, splits, sameLine }, null, 1)); console.log(`[audit-env-default-reads] JSON: ${jp}`); }
 })().catch((e) => { console.error("[audit-env-default-reads] 止まった:", e instanceof Error ? e.message : String(e)); process.exit(1); });

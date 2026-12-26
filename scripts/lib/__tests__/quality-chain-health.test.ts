@@ -39,7 +39,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 // ③ ① の名簿は7本（F 1・D 5＝12/10 の D の晩の台本の全部・W1 1＝12/25 の行き過ぎの見張り #1729 A）
 {
   // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表を足して9本（統括役 1）・書く最初の晩のある物は 12/27 の地図の表と輪のつなぎ目の表の2本
-  ok("①: 名簿は9本（F 1・D 5・W1 2・統括役 1）・書く最初の晩のある物は 12/27 の地図の表と輪のつなぎ目の表", NIGHT_JOBS.length === 9 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27");
+  // 2026-12-27 作業員W1（#598）: 同じ env を逆の既定で読む所の数えを足して10本（W1 3）・書く最初の晩のある物は 12/27 の3本
+  ok("①: 名簿は10本（F 1・D 5・W1 3・統括役 1）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え", NIGHT_JOBS.length === 10 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 3 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -54,17 +55,23 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 {
   const at = (s: string) => Date.parse(`${s}+09:00`);
   const now27 = at("2026-12-28T08:30:00"); // 昨夜＝2026-12-27
-  const with27 = [...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "loop:joints")];
-  ok("①b: 12/27 の晩は9本とも書けば赤なし（昨夜の書き 9/9）", chainHealth(with27, [], [], now27).line.includes("昨夜の書き 9/9") && !chainHealth(with27, [], [], now27).items.some((x) => x.kind === "job"), chainHealth(with27, [], [], now27).line);
-  const miss = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "loop:joints")], [], [], now27);
+  const with27 = [...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "loop:joints"), q("2026-12-27", "env_default:mismatch")];
+  ok("①b: 12/27 の晩は10本とも書けば赤なし（昨夜の書き 10/10）", chainHealth(with27, [], [], now27).line.includes("昨夜の書き 10/10") && !chainHealth(with27, [], [], now27).items.some((x) => x.kind === "job"), chainHealth(with27, [], [], now27).line);
+  const miss = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "loop:joints"), q("2026-12-27", "env_default:mismatch")], [], [], now27);
   ok("①b: 地図の表だけ書いていない＝その1本の赤（W1）", miss.reds.length === 1 && miss.reds[0].includes("地図を軸の点検の1枚の表（W1）"), miss.reds);
   // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表だけ書いていない＝その1本の赤（統括役）
-  const missLj = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes")], [], [], now27);
+  const missLj = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "env_default:mismatch")], [], [], now27);
   ok("①b: 輪のつなぎ目の表だけ書いていない＝その1本の赤（統括役）", missLj.reds.length === 1 && missLj.reds[0].includes("改善の輪のつなぎ目の表（統括役）"), missLj.reds);
+  // 2026-12-27 作業員W1（#598）: 逆の既定の数えだけ書いていない＝その1本の赤（W1）
+  const missEd = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "loop:joints")], [], [], now27);
+  ok("①b: 逆の既定の数えだけ書いていない＝その1本の赤（W1）", missEd.reds.length === 1 && missEd.reds[0].includes("同じ env を逆の既定で読む所の数え（W1）"), missEd.reds);
+  // 晩の鍵の翌日の日付（0時を過ぎて書いた晩）も昨夜の書き
+  const late = chainHealth([...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes"), q("2026-12-27", "loop:joints"), q("2026-12-28", "env_default:mismatch")], [], [], now27);
+  ok("①b: 逆の既定の数えを 0時を過ぎて書いた（12/28 の日付）晩も昨夜の書き 10/10", late.line.includes("昨夜の書き 10/10") && !late.items.some((x) => x.kind === "job"), late.line);
   const before = chainHealth(jobs("2026-12-26"), [], [], at("2026-12-27T08:30:00"));
   ok("①b: 書く最初の晩より前（12/26）は地図の表を数えない（昨夜の書き 7/7）", before.line.includes("昨夜の書き 7/7") && !before.items.some((x) => x.kind === "job"), before.line);
   const ns = chainNights([...jobs("2026-12-26"), ...with27], [], [], now27, 3);
-  ok("①b: 晩ごと: 足した晩より前の晩を地図の表・輪のつなぎ目の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検") || i.text.includes("輪のつなぎ目"))), ns.map((x) => [x.night, x.items.length]));
+  ok("①b: 晩ごと: 足した晩より前の晩を地図の表・輪のつなぎ目の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検") || i.text.includes("輪のつなぎ目") || i.text.includes("逆の既定"))), ns.map((x) => [x.night, x.items.length]));
 }
 // ④ 上位の型と台帳（W 行の受け持ち）・効き目
 {
@@ -211,6 +218,15 @@ void (async () => {
     const tl: Tab = { quality_daily: [{ day: "2026-12-27", metric: "loop:joints", scope: "all", value: 24, n: 934, detail: null }], work_items: [], work_item_events: [] };
     const rl = await readChainInputs(fakeSb(tl), Date.parse("2026-12-28T08:30:00+09:00"), 0);
     ok("鎖: 輪のつなぎ目の行は読みに入る", rl.errors.length === 0 && rl.rows.some((x) => x.metric === "loop:joints" && x.day === "2026-12-27"), rl);
+  }
+  // 2026-12-27 作業員W1（#598）: 逆の既定の数え → 晩の予定 → 読み の鎖（名簿の metric を書く・晩に1本・読みに入る）
+  {
+    const lib = readFileSync(join(ROOT, "scripts/lib/env-default-reads.ts"), "utf8");
+    ok("鎖: 逆の既定の数えの台本は名簿の metric（env_default:mismatch）を書く", /ENV_DEFAULT_MISMATCH_METRIC = "env_default:mismatch"/.test(lib) && NIGHT_JOBS.some((j) => j.re.test("env_default:mismatch")));
+    ok("鎖: 逆の既定の数えの台本は晩の費用0の仕事に1本", nightZeroCostSteps("x.json", { env: {} }).filter((s) => s.args[0] === "scripts/audit-env-default-reads.ts").length === 1);
+    const te: Tab = { quality_daily: [{ day: "2026-12-27", metric: "env_default:mismatch", scope: "all", value: 1, n: 1599, detail: null }], work_items: [], work_item_events: [] };
+    const re = await readChainInputs(fakeSb(te), Date.parse("2026-12-28T08:30:00+09:00"), 0);
+    ok("鎖: 逆の既定の数えの行は読みに入る", re.errors.length === 0 && re.rows.some((x) => x.metric === "env_default:mismatch" && x.day === "2026-12-27"), re);
   }
   console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail ? 1 : 0);
