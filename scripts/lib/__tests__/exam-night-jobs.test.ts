@@ -46,7 +46,7 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
 //   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
 //   2026-12-26: 設計知見と考えを作戦の表の葉に結ぶ（#1763・作戦の表の読み出しの後・試験の輪の前）・近い番の意見の届き（#1832・段の組ごと）＝下の自分の試験で見る
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts"];
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
@@ -185,14 +185,16 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
 }
 { // 2026-12-26 作業員W1（統括役の OK「strategy-kb-link を晩の鎖に入れる → OK。DB は軽い読みだけ・LLM 0 の時に限ります」・#1832「同じ物差しで毎朝出す」）
   const xs = nightZeroCostSteps("x.json", { env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f); const n = (f: string) => xs.filter((x) => x.args[0] === f).length;
-  const K = "scripts/strategy-kb-link.ts", N = "scripts/audit-near-opinion-daily.ts";
+  const K = "scripts/strategy-kb-link.ts", N = "scripts/audit-near-opinion-daily.ts", M = "scripts/audit-map-axis.ts";
   t("#1763: 設計知見と考えを葉に結ぶのは毎晩1本・作戦の表の読み出しの後・試験の輪（kb-links.json を読む）の前", n(K) === 1 && i(K) > i("scripts/strategy-table-readout.ts") && i(K) < i("scripts/exam-fix-loop.ts"));
   t("#1832: 近い番の意見の届きは毎晩1本・--write（前の日と今日を日ごとに）・--hours も --day も付けない", n(N) === 1 && xs[i(N)].args.includes("--write") && !xs[i(N)].args.some((a) => a.startsWith("--hours") || a.startsWith("--day")));
+  // 2026-12-27 作業員W1（#1762・統括役の OK と条件）: 地図を軸の点検の表は毎晩1本・--write と --out=auto（作業ツリーを汚さない）・全部の記録の表と駅ごとの物差しの後
+  t("#1762: 地図を軸の点検の表は毎晩1本・--write・--out=auto・全部の記録の表と駅ごとの物差しの後", n(M) === 1 && xs[i(M)].args.includes("--write") && xs[i(M)].args.includes("--out=auto") && i(M) > i("scripts/full-record-turns.ts") && i(M) > i("scripts/audit-route-station-daily.ts") && xs[i(M)].timeoutMin > 0 && xs[i(M)].timeoutMin <= 10);
   const ROOT = join(__dirname, "..", "..", "..");
   const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
   const has = (p: string) => existsSync(join(ROOT, p));
   const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
-  for (const f of [K, N]) { const r = llmReachOf(f, read, has, safe); t(`${f}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(f) && r.files > 1 && r.hits.length === 0, r.hits); }
+  for (const f of [K, N, M]) { const r = llmReachOf(f, read, has, safe); t(`${f}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(f) && r.files > 1 && r.hits.length === 0, r.hits); }
 }
 { // 2026-12-27 統括役（台帳 #1879）: 連携の切れを台帳へ＝毎晩1本・統括の受け持ち表（4つの数を書く）のすぐ後・--apply・LLM 0
   const xs = nightZeroCostSteps("x.json", { env: {} }); const R = "scripts/reach-gap-ledger.ts"; const at = xs.findIndex((x) => x.args[0] === R);

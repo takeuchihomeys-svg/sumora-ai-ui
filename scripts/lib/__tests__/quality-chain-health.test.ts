@@ -38,7 +38,7 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 }
 // ③ ① の名簿は7本（F 1・D 5＝12/10 の D の晩の台本の全部・W1 1＝12/25 の行き過ぎの見張り #1729 A）
 {
-  ok("①: 名簿は7本（F 1・D 5・W1 1）", NIGHT_JOBS.length === 7 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 1);
+  ok("①: 名簿は8本（F 1・D 5・W1 2）・書く最初の晩のある物は 12/27 の地図の表だけ", NIGHT_JOBS.length === 8 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -48,6 +48,19 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   ok("①: 行き過ぎの見張りだけ書いていない＝その1本の赤（W1）", hf.reds.length === 1 && hf.reds[0].includes("AIX の順番の行き過ぎ（W1）"), hf.reds);
   const h5 = chainHealth(jobs("2026-12-10").filter((r) => !r.metric.startsWith("opener:")), [], [], now);
   ok("①: 1本だけ書いていない＝その1本の赤（下書きの頭・D）", h5.reds.length === 1 && h5.reds[0].includes("下書きの頭のかしこまり（D）"), h5.reds);
+}
+// ③b 2026-12-27 作業員W1（#1762・統括役の条件④）: 地図を軸の点検の表は 12/27 の晩から見る（足す前の晩を「書いていない」と数えない）
+{
+  const at = (s: string) => Date.parse(`${s}+09:00`);
+  const now27 = at("2026-12-28T08:30:00"); // 昨夜＝2026-12-27
+  const with27 = [...jobs("2026-12-27"), q("2026-12-27", "map_axis:holes")];
+  ok("①b: 12/27 の晩は8本とも書けば赤なし（昨夜の書き 8/8）", chainHealth(with27, [], [], now27).line.includes("昨夜の書き 8/8") && !chainHealth(with27, [], [], now27).items.some((x) => x.kind === "job"), chainHealth(with27, [], [], now27).line);
+  const miss = chainHealth(jobs("2026-12-27"), [], [], now27);
+  ok("①b: 地図の表だけ書いていない＝その1本の赤（W1）", miss.reds.length === 1 && miss.reds[0].includes("地図を軸の点検の1枚の表（W1）"), miss.reds);
+  const before = chainHealth(jobs("2026-12-26"), [], [], at("2026-12-27T08:30:00"));
+  ok("①b: 書く最初の晩より前（12/26）は地図の表を数えない（昨夜の書き 7/7）", before.line.includes("昨夜の書き 7/7") && !before.items.some((x) => x.kind === "job"), before.line);
+  const ns = chainNights([...jobs("2026-12-26"), ...with27], [], [], now27, 3);
+  ok("①b: 晩ごと: 足した晩より前の晩を地図の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検"))), ns.map((x) => [x.night, x.items.length]));
 }
 // ④ 上位の型と台帳（W 行の受け持ち）・効き目
 {
@@ -178,6 +191,14 @@ void (async () => {
   ok("鎖: D の5本は ① の名簿の metric を書く", writers.every(([f, re]) => re.test(readFileSync(join(ROOT, f), "utf8"))));
   ok("鎖: D の5本は晩の費用0の仕事に1本ずつ", writers.every(([f]) => qualityChainNightSteps({}).filter((s) => s.args[0] === f).length === 1));
   ok("自己点検: 名簿の D の5本と書く台本の5本は同じ数", NIGHT_JOBS.filter((j) => j.owner === "D").length === writers.length);
+  // 2026-12-27 作業員W1（#1762）: 地図を軸の点検の表 → 晩の予定 → 読み の鎖（名簿の metric を書く・晩に1本・読みに入る）
+  {
+    const lib = readFileSync(join(ROOT, "scripts/lib/map-axis-table.ts"), "utf8");
+    ok("鎖: 地図の表の台本は名簿の metric（map_axis:holes）を書く", /MAP_AXIS_METRIC = "map_axis:holes"/.test(lib) && NIGHT_JOBS.some((j) => j.re.test("map_axis:holes")));
+    const t27: Tab = { quality_daily: [{ day: "2026-12-27", metric: "map_axis:holes", scope: "all", value: 16, n: 29, detail: null }], work_items: [], work_item_events: [] };
+    const r27 = await readChainInputs(fakeSb(t27), Date.parse("2026-12-28T08:30:00+09:00"), 0);
+    ok("鎖: 地図の表の行は読みに入る（名簿に足して読みを忘れると「書いていない」に見える）", r27.errors.length === 0 && r27.rows.some((x) => x.metric === "map_axis:holes" && x.day === "2026-12-27"), r27);
+  }
   console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail ? 1 : 0);
 })();

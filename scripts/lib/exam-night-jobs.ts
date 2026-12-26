@@ -126,6 +126,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   （時計で切れた・空で返した・読み終えた・意見が届いた・一手の一致）を全体と段の組（NEAR_OPINION_WAIT・NEAR_OPINION_TOP2・BRAIN_MATERIAL_PARALLEL の on／外）で
     //   前の日の 0時から今までを数え、前の日（1日分）と今日（22時台まで）を日ごとに quality_daily brain:near_opinion_reach に書く（読むだけ・LLM 0・今日の行は次の晩に1日分で書き直す）
     { name: "近い番の意見の届き（段の組ごと・quality_daily brain:near_opinion_reach・#1832）", args: ["scripts/audit-near-opinion-daily.ts", "--write"], timeoutMin: 5 },
+    // 2026-12-27 作業員W1（台帳 #1762・柱4・統括役 12/27 4時台の OK「夜の鎖に audit-map-axis --write を足すのは OK」・条件5つ）: 地図を軸の点検の1枚の表
+    //   （駅・分かれ道ごとの 土台・連携・統括・把握・穴の型・連携の訳）。全部の記録の表と駅ごとの物差しの後＝同じ晩の表と route:station を読む。
+    //   quality_daily map_axis:holes に1日1行の上書き・表は <exam-cache>/map-axis/latest.md（作業ツリーを汚さない）・LLM 0・DB は軽い読み（.range の頁）。
+    //   台本の中の門で JST 22〜8時の外は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤（流れの点検が読む）
+    { name: "地図を軸の点検の1枚の表（quality_daily map_axis:holes・#1762）", args: ["scripts/audit-map-axis.ts", "--write", "--out=auto"], timeoutMin: 5 },
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },

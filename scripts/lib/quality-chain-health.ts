@@ -23,8 +23,8 @@ export const nightKeyOf = (ms: number) => new Date(ms + 9 * 3_600_000 - 12 * 3_6
 const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const H_MS = 3_600_000, D_MS = 86_400_000;
 
-/** 点検する夜の台本（metric の頭） */
-export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp }> = [
+/** 点検する夜の台本（metric の頭）。from＝書くはずの最初の晩（晩の鍵・無ければ前の晩も全部見る）＝足した日より前の晩を「書いていない」と数えない */
+export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp; from?: string }> = [
   { name: "root-cause-diff", owner: "F", re: /^root_layer:/ },
   { name: "brain-dir-loss", owner: "D", re: /^brain_dir_loss:/ },
   { name: "AIX のボタン比べ", owner: "D", re: /^aix_match:all$/ },
@@ -34,6 +34,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   { name: "下書きの頭のかしこまり", owner: "D", re: /^opener:/ },
   // 2026-12-25 作業員W1（#1729 A）: 行き過ぎの見張り（scripts/aix-miss-layers.ts --write・朝は aix-root-block が読む・記録だけ）
   { name: "AIX の順番の行き過ぎ", owner: "W1", re: /^aix_flip:/ },
+  // 2026-12-27 作業員W1（#1762・統括役 12/27 4時台の OK の条件④「止まったら気づけるよう、見張りの名簿にも入れる」）: 地図を軸の点検の1枚の表
+  //   （scripts/audit-map-axis.ts --write・晩の鎖 exam-night-jobs の nightZeroCostSteps）。12/27 の晩から書く＝それより前の晩は数えない（足した朝に7晩の赤が続いて見えない）
+  { name: "地図を軸の点検の1枚の表", owner: "W1", re: /^map_axis:holes$/, from: "2026-12-27" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -83,7 +86,7 @@ export function chainHealth(rows: ReadonlyArray<QRow>, led: ReadonlyArray<LedRow
   const red = (kind: ChainRedKind, text: string) => items.push({ kind, text });
   const parts: string[] = [];
   // ① 書いたか
-  const wrote = NIGHT_JOBS.map((j) => ({ j, n: rows.filter((r) => okDays.has(r.day) && j.re.test(r.metric)).length }));
+  const wrote = NIGHT_JOBS.filter((j) => !j.from || night >= j.from).map((j) => ({ j, n: rows.filter((r) => okDays.has(r.day) && j.re.test(r.metric)).length }));
   for (const w of wrote) if (!w.n) red("job", `🔴 ${w.j.name}（${w.j.owner}）が昨夜（${night}）quality_daily に書いていない`);
   parts.push(`昨夜の書き ${wrote.filter((w) => w.n).length}/${wrote.length}`);
   // ② 遡り
@@ -218,6 +221,7 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("aix_text_weak", (q) => q.like("metric", "aix\\_text\\_weak:%"), recent),
     lite("opener", (q) => q.like("metric", "opener:%"), recent),
     lite("aix_flip", (q) => q.like("metric", "aix\\_flip:%"), recent),
+    lite("map_axis", (q) => q.eq("metric", "map_axis:holes"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
