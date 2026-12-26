@@ -271,20 +271,30 @@ export const pctl = (xs: readonly number[], q: number): number | null => {
   return Math.round((a[lo] + (a[hi] - a[lo]) * (i - lo)) * 100) / 100;
 };
 export type Spread = { p50: number | null; p90: number | null };
-export type ItmStat = { n: number; start: Spread; mat: Spread; gap: Spread; ready: { ok: number; of: number } };
-export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>): ItmStat {
+// 2026-12-26 作業員W1（#1830・統括役「ブレインの材料には間に合わない・記録には届く 212/215 の言い直しもその通りで」）:
+//   ready（材料を組み終えた時に入口の答えがあったか＝ブレインの材料に間に合ったか）と recorded（digest.ci＝入口の答えが判断の記録に入ったか）は別の数。
+//   core:intake_reach:in_time は ci を数えていて「間に合った」と読める（#749 を 11/28 に 100% で閉じた）＝2つを並べて出し、取り違えないようにする
+export type ItmStat = { n: number; start: Spread; mat: Spread; gap: Spread; ready: { ok: number; of: number }; recorded: { ok: number; of: number } | null };
+/** itms と同じ並びで ci（その番の digest.ci があるか）を渡すと recorded も数える。並びの長さが違う・渡さない時は recorded=null（数えない） */
+export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>, ci: ReadonlyArray<boolean> | null = null): ItmStat {
   const st: number[] = [], me: number[] = [], gp: number[] = [];
-  let ok = 0, of = 0;
-  for (const raw of itms) {
+  let ok = 0, of = 0, rec = 0;
+  const withCi = !!ci && ci.length === itms.length;
+  itms.forEach((raw, i) => {
     const [a, b, c] = String(raw ?? "").split("|");
     const m = b != null && b !== "" ? Number(b) : NaN;
-    if (!Number.isFinite(m)) continue;
+    if (!Number.isFinite(m)) return;
     const s0 = a != null && a !== "" && a !== "-" ? Number(a) : NaN;
     me.push(m); of++; if (c === "1") ok++;
+    if (withCi && ci![i] === true) rec++;
     if (Number.isFinite(s0)) { st.push(s0); gp.push(m - s0); }
-  }
+  });
   const sp = (xs: number[]): Spread => ({ p50: pctl(xs, 0.5), p90: pctl(xs, 0.9) });
-  return { n: of, start: sp(st), mat: sp(me), gap: sp(gp), ready: { ok, of } };
+  return { n: of, start: sp(st), mat: sp(me), gap: sp(gp), ready: { ok, of }, recorded: withCi ? { ok: rec, of } : null };
+}
+/** ready と recorded の1句（朝の1行・注意の1行で同じ言い方） */
+export function intakeReachPhrase(st: ItmStat): string {
+  return `ブレインの材料に間に合った ${st.ready.ok}/${st.ready.of}${st.recorded ? `（記録には届く ${st.recorded.ok}/${st.recorded.of}）` : ""}`;
 }
 /** 試験で持った入口の部品のうち、本番では入口の答えが間に合わない番が多い物（間に合った割合が半分より下）。新しい行は作らない＝朝の1行と計画だけ */
 export function intakeCaveatOf(parts: readonly PartRowLite[], st: ItmStat): { keys: string[]; rate: number; line: string } | null {
@@ -293,7 +303,7 @@ export function intakeCaveatOf(parts: readonly PartRowLite[], st: ItmStat): { ke
   const keys = parts.filter((p) => p.via === "intake" && p.hold > 0).map((p) => p.key);
   if (!keys.length || rate >= 0.5) return null;
   const f = (x: number | null) => (x == null ? "-" : x.toFixed(1));
-  return { keys, rate, line: `本番の段ごとの遅れ（${st.n}番）: 入口の始まり 中央値 ${f(st.start.p50)}秒・p90 ${f(st.start.p90)}秒／材料の組み終わり ${f(st.mat.p50)}秒・${f(st.mat.p90)}秒＝入口の答えが間に合った ${st.ready.ok}/${st.ready.of}。入口へ渡す部品 ${keys.length}（${keys.slice(0, 5).join(",")}）は試験で持っても本番では届かない番が多い` };
+  return { keys, rate, line: `本番の段ごとの遅れ（${st.n}番）: 入口の始まり 中央値 ${f(st.start.p50)}秒・p90 ${f(st.start.p90)}秒／材料の組み終わり ${f(st.mat.p50)}秒・${f(st.mat.p90)}秒＝入口の答えは${intakeReachPhrase(st)}。入口へ渡す部品 ${keys.length}（${keys.slice(0, 5).join(",")}）は試験で持っても、本番ではブレインの材料に間に合わない番が多い（書き手・最後の点検・記録には届く）` };
 }
 
 /** ④ 毎朝の数（quality_daily exam_loop:*） */

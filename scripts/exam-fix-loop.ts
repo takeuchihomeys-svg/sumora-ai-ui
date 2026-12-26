@@ -16,7 +16,7 @@ import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { missLayerOf, type MissRow } from "./lib/exam-miss-layer";
 import {
   LOOP_KINDS, LOOP_TYPES, KNOWN_CHILD_PARENT, missBundlesOf, decisionBundleOf, goldConflictBundleOf, partBundlesOf, placeBundle, loopNoteOf, appendLoopNote,
-  doneChecksOf, loopTypeOfRow, loopMetrics, loopMorningLine, loopFlowCheck, loopQualityRows, itmStatsOf, intakeCaveatOf,
+  doneChecksOf, loopTypeOfRow, loopMetrics, loopMorningLine, loopFlowCheck, loopQualityRows, itmStatsOf, intakeCaveatOf, intakeReachPhrase,
   type LoopBundle, type LoopKind, type LoopTypeKey, type MissItem, type PartRowLite, type LedgerRowLite, type LoopPlacement, type RowDoneCheck, type AlignGapLite, type ItmStat,
 } from "./lib/exam-fix-loop";
 
@@ -87,9 +87,10 @@ async function main() {
   // 03:51 の選択: 本番の段ごとの遅れ
   let delay: { stat: ItmStat; caveat: ReturnType<typeof intakeCaveatOf> } | null = null;
   if (sb && prodDelay) {
-    const d = await fetchAllRowsResult<{ itm: string | null }>((a, b) => sb.from("brain_decision_logs").select("itm:digest->>itm").gte("created_at", new Date(since).toISOString()).not("digest->>itm", "is", null).order("created_at").range(a, b) as unknown as PromiseLike<PageResult<{ itm: string | null }>>, { label: "exam-fix-loop itm" });
+    // 2026-12-26 作業員W1（#1830）: ci（入口の答えが記録に入ったか）も同じ行で読む＝「材料に間に合った」と「記録には届く」を並べる
+    const d = await fetchAllRowsResult<{ itm: string | null; ci: string | null }>((a, b) => sb.from("brain_decision_logs").select("itm:digest->>itm, ci:digest->>ci").gte("created_at", new Date(since).toISOString()).not("digest->>itm", "is", null).order("created_at").range(a, b) as unknown as PromiseLike<PageResult<{ itm: string | null; ci: string | null }>>, { label: "exam-fix-loop itm" });
     if (d.error) console.log(`本番の段ごとの遅れを読めない（${d.error.message}）`);
-    else { const stat = itmStatsOf((d.data ?? []).map((x) => x.itm)); delay = { stat, caveat: intakeCaveatOf(partRows, stat) }; }
+    else { const rows = d.data ?? []; const stat = itmStatsOf(rows.map((x) => x.itm), rows.map((x) => typeof x.ci === "string" && x.ci !== "")); delay = { stat, caveat: intakeCaveatOf(partRows, stat) }; }
   }
   // ④ 朝の数
   const m = loopMetrics(placed.map((p) => p.place), unplaced, done);
@@ -106,7 +107,7 @@ async function main() {
   }
   if (unplaced.length) console.log(`- 4つに入らない: ${unplaced.map((u) => `${u.n}回（${u.ids.join(",")}）`).join("・")}`);
   for (const d of done) console.log(`- 済みの関所 #${d.rowId}（${d.stage}・${d.type}）: ${d.why}`);
-  if (delay) console.log(`- ${delay.caveat?.line ?? `本番の段ごとの遅れ（${delay.stat.n}番）: 入口の答えが間に合った ${delay.stat.ready.ok}/${delay.stat.ready.of}（入口へ渡す部品の注意なし）`}`);
+  if (delay) console.log(`- ${delay.caveat?.line ?? `本番の段ごとの遅れ（${delay.stat.n}番）: 入口の答えは${intakeReachPhrase(delay.stat)}（入口へ渡す部品の注意なし）`}`);
   console.log(`- 流れの点検の案（${flow.key}）: ${flow.ok ? "緑" : "赤"}・${flow.line}`);
   const plan = {
     at: new Date(nowMs).toISOString(), day, days, ledgerRead, ledgerMode,

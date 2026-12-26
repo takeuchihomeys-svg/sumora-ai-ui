@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   LOOP_KINDS, LOOP_TYPES, PILLAR_ROW, KNOWN_CHILD_PARENT, loopTypeOfMiss, missBundlesOf, decisionBundleOf, goldConflictBundleOf, partBundlesOf,
   placeBundle, loopNoteOf, appendLoopNote, fixDoneVerdict, mayCloseFix, partSwitchesOf, loopMetrics, loopMorningLine, loopFlowCheck, loopQualityRows,
-  loopNotesOf, loopTypeOfRow, doneChecksOf, pctl, itmStatsOf, intakeCaveatOf, primaryRouteOf,
+  loopNotesOf, loopTypeOfRow, doneChecksOf, pctl, itmStatsOf, intakeCaveatOf, intakeReachPhrase, primaryRouteOf,
   type LoopType, type LoopTypeKey, type MissItem, type PartRowLite, type LedgerRowLite, type LoopPlacement, type DoneCheck, type LoopBundle,
 } from "../exam-fix-loop";
 
@@ -207,7 +207,17 @@ ok("試験の正解の食い違いは数でも一覧でも・本番の段ごと�
   const ip = (key: string, via: string | null, hold = 2): PartRowLite => ({ key, name: key, hold, delivered: { ok: hold, of: hold }, used: { ok: 0, of: 0 }, reflected: { ok: 0, of: 0 }, pair: null, lift: { verdict: "—" }, gaps: [], via });
   const c = intakeCaveatOf([ip("a", "intake"), ip("b", "desk"), ip("c", "intake", 0)], itmStatsOf(["10|12|0", "11|13|0", "12|14|0"]));
   assert.deepEqual(c?.keys, ["a"], "入口へ渡す部品で持つのある物だけ");
-  assert.match(c?.line ?? "", /入口の答えが間に合った 0\/3/);
+  assert.match(c?.line ?? "", /ブレインの材料に間に合った 0\/3/);
+  assert.doesNotMatch(c?.line ?? "", /記録には届く \d+\/\d+/, "ci を渡さない時は記録の数を出さない（0 と読ませない）");
+  // 2026-12-26 作業員W1（#1830）: ready（材料に間に合った）と recorded（digest.ci＝記録に入った）は別の数。同じ並びで数え、読めない番は両方から外す
+  const st2 = itmStatsOf(["10|12|0", "bad", "11|13|0", "12|14|1"], [true, true, true, false]);
+  assert.deepEqual(st2.ready, { ok: 1, of: 3 }, "材料の組み終わりの秒が読めない番（bad）は外す");
+  assert.deepEqual(st2.recorded, { ok: 2, of: 3 }, "bad の番の ci は数えない＝分母は ready と同じ番");
+  assert.equal(itmStatsOf(["10|12|0", "11|13|0"], [true]).recorded, null, "悪い入力: 並びの長さが違えば数えない（ずれた番の ci を足さない）");
+  assert.equal(itmStatsOf(["10|12|0"]).recorded, null, "ci を渡さなければ数えない");
+  const c2 = intakeCaveatOf([ip("a", "intake")], itmStatsOf(["10|12|0", "11|13|0", "12|14|0"], [true, true, false]));
+  assert.match(c2?.line ?? "", /ブレインの材料に間に合った 0\/3（記録には届く 2\/3）/, "材料と記録を並べて出す（記録の数を『間に合った』と読まない）");
+  assert.match(intakeReachPhrase(itmStatsOf(["10|12|1"], [true])), /^ブレインの材料に間に合った 1\/1（記録には届く 1\/1）$/);
   assert.equal(intakeCaveatOf([ip("a", "intake")], itmStatsOf(["10|12|1", "11|13|1", "12|14|0"])), null, "半分以上間に合えば出さない");
   assert.equal(intakeCaveatOf([ip("b", "desk")], itmStatsOf(["10|12|0"])), null, "入口の部品が無ければ出さない");
   assert.equal(intakeCaveatOf([ip("a", "intake")], itmStatsOf([])), null, "本番の番が無ければ出さない");
