@@ -1,6 +1,7 @@
 // app/lib/__tests__/override-demote.test.ts — 2026-10-13 決定論の上書きを材料＋食い違いのログに下げる
 //   実行: npx tsx app/lib/__tests__/override-demote.test.ts
-import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, subFamilyOf, markDemotedFamilies, customerWillSendOverrides, roomPhotoMaterialLine, type DemotedOverride } from "../override-demote";
+import { overrideDemoted, applyOverride, compactDemoted, DEMOTE_ENV, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, subFamilyOf, markDemotedFamilies, customerWillSendOverrides, roomPhotoMaterialLine, staffPromiseMaterialLine, staffPromiseCNoteFollowOn, type DemotedOverride } from "../override-demote";
+import { ackAfterPromiseMaterial } from "../ack-exhausted-reply";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 
@@ -119,6 +120,30 @@ t("on で下げる＝ブレインの答えのまま・食い違いを記録", ((
   t("室内写真の材料: off は空", roomPhotoMaterialLine({}) === "");
   const ml = roomPhotoMaterialLine({ BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "on" });
   t("室内写真の材料: on はピッカーと撮影の約束の両方（q017）・決めるのはブレイン", /室内写真を確認した/.test(ml) && /撮影してお送りする約束/.test(ml) && /あなたが会話から決める/.test(ml));
+}
+// ── 2026-12-27 作業員W1（台帳 #598・柱6）: 約束の材料の行に、退役した決定 C の1文と 10/21 A2 の1文が同じ行に並ばない
+{
+  const C = "竹内さんの決定 C で返信"; const A2 = "竹内さんの決定 10/21 A2";
+  const pickup = { pickupPromisedUnfulfilled: true };
+  // brain-core 3863 行と同じつなぎ方（約束の行＋ackAfterPromiseMaterial）
+  const joined = (env: Record<string, string | undefined>) => staffPromiseMaterialLine(pickup, env) + ackAfterPromiseMaterial(env);
+  const clash = (t: string) => t.includes(C) && t.includes(A2);
+  t("#598 スイッチは既定 off・段の表で on", !staffPromiseCNoteFollowOn({}) && staffPromiseCNoteFollowOn({ STAFF_PROMISE_C_NOTE_FOLLOW: "on" }));
+  t("#598 off は今まで通り（ピックアップの約束が開くと決定 C の1文が入る）", staffPromiseMaterialLine(pickup, {}).includes(C));
+  t("#598 自己点検: off で env が無い本番の形は、同じ行に決定 C と A2 が並ぶ（直す前の食い違いを試験で持つ）", clash(joined({})));
+  const on = { STAFF_PROMISE_C_NOTE_FOLLOW: "on" };
+  t("#598 on・REPLY 無し: 決定 C の1文は入らない・約束を果たす AIX の番は残る", !staffPromiseMaterialLine(pickup, on).includes(C) && /約束を果たす AIX の番/.test(staffPromiseMaterialLine(pickup, on)));
+  t("#598 on・決定 C に戻した時（REPLY=on）は1文が入る（ackAfterPromiseMaterial も C の形）", staffPromiseMaterialLine(pickup, { ...on, ACK_AFTER_PROMISE_REPLY: "on" }).includes(C) && ackAfterPromiseMaterial({ ACK_AFTER_PROMISE_REPLY: "on" }).includes("決定 10/14 C"));
+  t("#598 on・BRAIN=off は1文なし", !staffPromiseMaterialLine(pickup, { ...on, ACK_AFTER_PROMISE_BRAIN: "off" }).includes(C));
+  // 構造: on の時、REPLY×BRAIN のどの組でも同じ行に C と A2 が並ばない
+  let ok = true;
+  for (const r of [undefined, "on", "off", "ON ", "shadow"]) for (const b of [undefined, "off", "on"]) {
+    const env: Record<string, string | undefined> = { ...on, ACK_AFTER_PROMISE_REPLY: r, ACK_AFTER_PROMISE_BRAIN: b };
+    if (clash(joined(env))) ok = false;
+  }
+  t("#598 on: REPLY×BRAIN の15組どれも同じ行に決定 C と A2 が並ばない", ok);
+  t("#598 ピックアップでない約束（見積だけ）は on/off とも決定 C の1文なし", !staffPromiseMaterialLine({ estimatePromisedUnfulfilled: true }, {}).includes(C) && !staffPromiseMaterialLine({ estimatePromisedUnfulfilled: true }, on).includes(C));
+  t("#598 約束なしは空のまま", staffPromiseMaterialLine({}, on) === "" && staffPromiseMaterialLine({}, {}) === "");
 }
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

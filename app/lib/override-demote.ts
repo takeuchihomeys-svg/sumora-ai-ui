@@ -9,6 +9,7 @@
 // 1つずつ下げる（竹内さん「1つずつ下げてすぐ本番に入れ、悪くなった問題は後も直し続ける」）。家族ごとに戻す環境変数がある。
 
 import { stagedOn, STAGE_ALL, STAGE_OFF } from "./switch-stage";
+import { ackAfterPromiseReplyEnabled } from "./ack-exhausted-reply";
 type Env = Record<string, string | undefined>;
 
 export type OverrideFamily = "answerable_direct" | "signal_date_wish_s3" | "signal" | "signal_decided" | "image_only" | "two_stage_promise" | "closed_ack_wait" | "viewing_day_ack" | "turn_route_guards" | "search_exhausted" | "staff_promise" | "procedure_move_in" | "signal_guarantor" | "customer_will_send_viewing" | "signal_room_photo" | "brought_estimate" | "work_support";
@@ -216,21 +217,31 @@ export function pickupReadyMaterialLine(ready: boolean, promised: boolean | null
 
 // ─── 2026-10-14: まだ果たしていないこちらの約束（promise:*）─────────────────────────────
 /** LLM の前に渡す材料の行（約束が残っている事・果たす AIX・食い違いの数）。約束が無ければ空 */
-export function staffPromiseMaterialLine(f: { estimatePromisedUnfulfilled?: boolean; pickupPromisedUnfulfilled?: boolean; confirmationPromisedUnfulfilled?: boolean }): string {
+export function staffPromiseMaterialLine(f: { estimatePromisedUnfulfilled?: boolean; pickupPromisedUnfulfilled?: boolean; confirmationPromisedUnfulfilled?: boolean }, env: Env = process.env): string {
   const ks: string[] = [];
   if (f.confirmationPromisedUnfulfilled) ks.push("確認（果たすのは AIX【物件確認した】・内覧できるかの確認は【内覧調整】）");
   if (f.estimatePromisedUnfulfilled) ks.push("御見積書（果たすのは AIX【見積書送る】）");
   if (f.pickupPromisedUnfulfilled) ks.push("ピックアップ（果たすのは AIX【物件ピックアップした】／【物件オススメ】）");
   if (!ks.length) return "";
   // 2026-10-14 決定 C をブレイン基準に: ピックアップの約束の直後のお礼・了承だけは返信（材料どうしを食い違わせない・ACK_AFTER_PROMISE_BRAIN=off で旧の文）
-  const cNote = ackCMaterialOn(f.pickupPromisedUnfulfilled) ? "（ただしピックアップの約束の直後のお礼・了承だけの番は、竹内さんの決定 C で返信＝物件の AIX はその後）" : "";
+  const cNote = ackCMaterialOn(f.pickupPromisedUnfulfilled, env) ? "（ただしピックアップの約束の直後のお礼・了承だけの番は、竹内さんの決定 C で返信＝物件の AIX はその後）" : "";
   return `【まだ果たしていないこちらの約束（材料）】${ks.join("・")}。お客様の今の発言がお礼・了承だけ・約束の催促なら、約束を果たす AIX の番${cNote}。お客様が新しい問い・ご事情を書いた番は、その問いに答える返信が先のこともある（30日・確認の約束が残る番の食い違い: ブレインの答えが正 12・約束の AIX が正 4）`;
 }
 /** 決定 C（ピックアップの約束の直後のお礼・了承だけ＝返信）を材料の文にも書くか（ack-exhausted-reply の2つの環境変数と同じ・ここで読む） */
 function ackCMaterialOn(pickup: boolean | undefined, env: Env = process.env): boolean {
   if (!pickup) return false;
   const off = (k: string) => (env[k] ?? "").trim().toLowerCase() === "off";
+  // 2026-12-27 作業員W1（台帳 #598・柱6・統括役 12/27 7時台の OK）: 10/21 ead44c6c3（竹内さん A2・KB 2d0f33cf）で決定 C の既定は off
+  //   （ack-exhausted-reply の ackAfterPromiseReplyEnabled＝=== "on"）に変わったが、ここは 10/14 3baab52bf の !off のままだった。
+  //   本番の env に ACK_AFTER_PROMISE_REPLY は無い＝退役した決定 C（KB 2b1e0044・11/23 に 2d0f33cf へ退役）の1文が既定で入り、brain-core が同じ行の後ろに
+  //   続ける ackAfterPromiseMaterial（10/21 A2・A3: 返信せず約束を果たす AIX）と食い違っていた（ピックアップの約束が開いた判断 30日 少なくとも 316）。
+  //   STAFF_PROMISE_C_NOTE_FOLLOW（段の表・既定 off）が on の時は ack-exhausted-reply と同じ読み＝決定 C に戻した時（REPLY=on）だけ1文を入れる
+  if (staffPromiseCNoteFollowOn(env)) return ackAfterPromiseReplyEnabled(env) && !off("ACK_AFTER_PROMISE_BRAIN");
   return !off("ACK_AFTER_PROMISE_REPLY") && !off("ACK_AFTER_PROMISE_BRAIN");
+}
+/** 決定 C の1文を ack-exhausted-reply の読み（=== on）に合わせるか（段の表で読む・既定 off・#598） */
+export function staffPromiseCNoteFollowOn(env: Env = process.env): boolean {
+  return stagedOn("STAFF_PROMISE_C_NOTE_FOLLOW", env, STAGE_OFF);
 }
 /**
  * 約束の催促か（「まだですか」「どうなりましたか」「いつ頃になりますか」「物件まだ？」）。10/14 確かめる人: 催促はお礼・了承だけではないが、
