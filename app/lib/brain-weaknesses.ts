@@ -156,7 +156,7 @@ const WIRING_TITLE_NOTE: Partial<Record<MaterialKey, string>> = { sendable_candi
 export function weaknessForMaterialFamily(f: MaterialMissingFamily): { key: string; title: string; area: WeaknessArea } {
   if (f.family === "aix_turn") return { key: "unknown:aix-turn:staff-material", title: MATERIAL_AIX_TURN_TITLE, area: "brain" };
   if (f.family === "wiring" && f.material === "unread") return { key: "unknown:material-missing:wiring:unread", title: "判断に要った材料を DB から読めなかった（ブレインの材料の読み）", area: "brain" };
-  if (f.family === "wiring" && f.material) {
+  if (f.family === "wiring" && f.material && f.material !== "unread") { // 2026-12-27 統括役（tsc TS7053）: 上の unread の if は複合の条件で型が細らない＝ここで unread を外して MaterialKey に細らせる（動きは同じ）
     const note = WIRING_TITLE_NOTE[f.material];
     return { key: `unknown:material-missing:wiring:${f.material}`, title: `判断に要った材料が届いていない（${MATERIAL_KEY_JA[f.material]}・システムに取り先がある材料${note ? `・${note}` : ""}）`, area: "brain" };
   }
