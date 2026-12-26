@@ -73,7 +73,7 @@ const src = readFileSync(join(__dirname, "..", "..", "root-cause-diff.ts"), "utf
 t("台本: 最初の版の読みは lib から（台本の中に firstRaw の関数を持たない）", /import \{ firstRaw, genNoteOf, lastRawOf, otherRuler, rawVersionsOf, rulerCompareLines, type GenNote \} from "\.\/lib\/root-cause-ruler"/.test(src) && !/function firstRaw\(/.test(src));
 t("台本: 全部の版を番に渡す（下書きの元の版を選ぶ）", /rawGenAll: rawVersionsOf\(r\.raw\)/.test(src));
 t("台本: 跡の無い差の番に数のメモ（両方の物差しの鍵で決める・あれば写しへ）", /const gv = genNoteOf\(t, res\.verdicts, alt\.verdicts\);/.test(src) && /\.\.\.\(gv \? \{ gv \} : \{\}\) \};/.test(src));
-t("台本: 写しに主の物差しを書く（reply-miss-chain が cmp と読み分ける）", /JSON\.stringify\(\{ day, from, to, n, nT, spent, ruler, turns: out, eyes \}, null, 1\)/.test(src));
+t("台本: 写しに主の物差しを書く（reply-miss-chain が cmp と読み分ける）", /JSON\.stringify\(\{ day, from, to, n, nT, spent, ruler, (?:aixGreeting: greet, )?turns: out, eyes \}, null, 1\)/.test(src)); // 12/27 W2 #1665: 外した AIX【内覧挨拶】の数の欄を許す（有無は aix-greeting-as-reply.test.ts が見る）
 t("台本: 書く物差しは既定 now", /arg\("ruler", "now"\)/.test(src) && /RULER_ARG !== "now" && RULER_ARG !== "next"/.test(src));
 t("台本: 両方の物差しを同じ番に当てる", /readTurn\(t, L, items \?\? undefined, \{ ruler \}\)/.test(src) && /readTurn\(t, L, items \?\? undefined, \{ ruler: other \}\)/.test(src));
 t("台本: cmp は違う番だけ・ラベルだけ（why を写さない）", /\.\.\.\(differs \? \{ cmp: \{ ruler: other, verdicts: alt\.verdicts\.map\(\(\{ part, kind, layer, key \}\) => \(\{ part, kind, layer, key \}\)\) \} \} : \{\}\)/.test(src));
