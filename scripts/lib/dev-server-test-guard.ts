@@ -10,7 +10,7 @@
 //     ・終わる時（process.exit／自然な終わり）に、開始以降の開発サーバの行（env=local:<run>・route=/api/...）を model・回数・費用で出す。
 //       ⚠ 同じ時間に他の担当が同じ印のサーバを使っていると、その行も入る（route と時刻で読む）。deepseek-all で Claude があれば終了コード 1
 import { createClient } from "@supabase/supabase-js";
-import { readTestRun } from "../../app/lib/llm-test-mode";
+import { readTestRun, splitTestClaudeUsage, usageEnvAllowLabel } from "../../app/lib/llm-test-mode";
 import { claudeUsageUsd, altUsageUsd } from "../../app/lib/llm-price";
 
 export type TestServerInfo = { base: string; run: "deepseek-all" | "final-claude"; envLabel: string; t0: string };
@@ -58,10 +58,11 @@ async function report(): Promise<void> {
     await new Promise((r) => setTimeout(r, 1500)); // 開発サーバの記録の書き込み待ち
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
     const t0 = servers.map((s) => s.t0).sort()[0];
-    const envs = [...new Set(servers.map((s) => s.envLabel))];
+    // 2026-12-26 作業員W1（#1800）: 許しで通した Claude の行は env が …:deepseek-all:allow（漏れと分ける）＝その印の行も読む
+    const envs = [...new Set(servers.flatMap((s) => { const a = usageEnvAllowLabel(s.envLabel); return a && a !== s.envLabel ? [s.envLabel, a] : [s.envLabel]; }))];
     const { data } = await sb.from("llm_usage_logs").select("action, model, status, error_type, env, created_at, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens")
       .gte("created_at", t0).in("env", envs).or("route.is.null,route.not.like.script:*").limit(5000); // 開発サーバの DeepSeek の行は route が空のことがある（HMR 後の別の束の記録口）
-    const rows = (data ?? []) as Array<Record<string, unknown> & { action: string | null; model: string | null; status: number; error_type: string | null; created_at: string }>;
+    const rows = (data ?? []) as Array<Record<string, unknown> & { action: string | null; model: string | null; status: number; error_type: string | null; env: string | null; created_at: string }>;
     const by = new Map<string, { n: number; usd: number }>();
     let claudeN = 0, claudeUsd = 0, altN = 0, altUsd = 0, blocked = 0;
     for (const r of rows) {
@@ -75,8 +76,11 @@ async function report(): Promise<void> {
     console.log(`\n=== 開発サーバの LLM（env=${envs.join(",")}・route=/api/* と空（script: 以外）・${t0} 以降・他の担当の行を含みうる）: ${rows.length}行 ===`);
     for (const [k, v] of [...by].sort((a, b) => b[1].usd - a[1].usd).slice(0, 15)) console.log(`  ${String(v.n).padStart(3)}回 $${v.usd.toFixed(4)}  ${k}`);
     console.log(`  Claude ${claudeN}回 $${claudeUsd.toFixed(4)}／DeepSeek・Jev 等 ${altN}回 $${altUsd.toFixed(4)}／止めた ${blocked}回`);
-    if (servers.some((s) => s.run === "deepseek-all") && claudeN > 0) {
-      console.error(`⛔ deepseek-all のサーバで Claude が ${claudeN}回（LLM_TEST_ALLOW_CLAUDE で通した物か確かめる・scripts/test-llm-usage.ts --since=${t0}）`);
+    // 2026-12-26 作業員W1（#1800）: 漏れと許したを1つの関数で分ける（test-llm-usage の ② と同じ）。許した物は費用だけ出し、漏れだけ失敗にする
+    const sp = splitTestClaudeUsage(rows);
+    if (sp.allowed.length) console.log(`  Claude のうち許した（LLM_TEST_ALLOW_CLAUDE・env=…:allow） ${sp.allowed.length}回 $${sp.allowed.reduce((a, r) => a + claudeUsageUsd(r), 0).toFixed(4)}（費用は報告に書く）`);
+    if (servers.some((s) => s.run === "deepseek-all") && sp.leak.length > 0) {
+      console.error(`⛔ deepseek-all のサーバで許しの印の無い Claude が ${sp.leak.length}回（漏れ・印を付ける前の版のサーバなら許した物も入る・scripts/test-llm-usage.ts --since=${t0}）`);
       process.exitCode = 1;
     }
   } catch (e) {
