@@ -236,13 +236,18 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sa
     const everyText = m >= H ? `${Math.round(m / H)}時間ごと` : `${Math.max(1, Math.round(m / 60_000))}分ごと`;
     if (ageMs > 30 * D) return out("retired", everyText);
     if (failStreak >= 3) return out("failing", everyText);
-    const jstHour = (ms: number) => new Date(ms + 9 * H).getUTCHours();
-    const nowH = jstHour(nowMs), prevH = (nowH + 23) % 24;
+    // 2026-12-26 10時台 統括役（流れの点検の誤った赤・同じ型の3つ目）: 前は「前の日の同じ時（何時）か1時間前の時」に回っていたかで見ていた＝
+    //   時の中の今より後の分も入った。staff-todo-list（毎日 10:30〜20:30 JST に1時間ごと・vercel.json "30 1-11 * * *"）は 12/26 10:15 に
+    //   前の日の 10:31 の回が「同じ時」に当たり、今日の最初の回（10:30）の前なのに「止まっている」と赤になった。
+    //   今は時刻（分まで）で、今から2時間前までの回だけを見る（今より後の時刻は入れない＝sameHourProbeWindows と同じ向き・手前の幅は前の「同じ時か1時間前」と同じ最大2時間）
+    const jstMinOfDay = (ms: number) => { const d = new Date(ms + 9 * H); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+    const nowMin = jstMinOfDay(nowMs);
+    const minutesBeforeNow = (ms: number) => (nowMin - jstMinOfDay(ms) + 1440) % 1440;
     // 前の3日の同じ時刻（手前1時間）に回っていた日が2日以上なら「今の時刻にいつも回っている」（keep-warm・needsSameHourProbe の上）。
     //   数えていない時（null・undefined）は今まで通り、60回が20時間に収まれば一日中回る扱い＝本当の止まりを見逃さない側。
     //   12/26: 数えた時は60回の幅に関わらずその数で答える（幅が20時間を超える昼の止まりを26時間まで見逃していた）
     const usualByProbe = o.sameHourDays != null ? o.sameHourDays >= 2 : spanMs < 20 * H;
-    const usualNow = usualByProbe || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && (jstHour(t) === nowH || jstHour(t) === prevH); });
+    const usualNow = usualByProbe || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && minutesBeforeNow(t) <= 120; });
     // 昼の間の長い方（6時間未満の間の95番目）×1.5 も待つ＝込む時だけ記録する仕事（12/23 の keep-warm: 込まない時は記録せずに返す・昼の間が最大2時間）を静かな時間で赤にしない
     const intra = gaps.filter((x) => x < 6 * H).sort((a, b) => a - b);
     const p95 = intra.length ? intra[Math.min(intra.length - 1, Math.floor(intra.length * 0.95))] : 0;

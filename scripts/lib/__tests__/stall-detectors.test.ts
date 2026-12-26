@@ -140,6 +140,32 @@ t("実物: keep-warm（毎日 9:00〜21:30 JST に10分ごと）は、昼の始�
   assert.equal(dNoon, 3);
   assert.equal(cronCadence(r60, noon, { sameHourDays: dNoon }).state, "stale");
 });
+t("実物: staff-todo-list（毎日 10:30〜20:30 JST に1時間ごと）は、今日の最初の回の前（12/26 10:15 JST）に前の日の 10:31 の回を「今の時刻」に数えない＝赤にしない", () => {
+  // 12/21〜12/25 の 10:31〜20:31 JST（UTC 01:31〜11:31）に1時間ごと・今は 12/26 10:15 JST（UTC 01:15）＝最後（12/25 20:31）から約14時間（12/26 10時台の流れの点検の誤った赤）
+  const day = (d: string): CronRun[] => Array.from({ length: 11 }, (_, i) => ({ at: iso(Date.parse(`${d}T01:31:00Z`) + i * H), ok: true }));
+  const all = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"].flatMap(day);
+  const recent60 = [...all].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+  const now = Date.parse("2026-12-26T01:15:00Z");
+  assert.equal(needsSameHourProbe(recent60), true);
+  const days = sameHourDaysIn(all.map((r) => r.at), sameHourProbeWindows(now, 3));
+  assert.equal(days, 0); // 前の日の 09:15〜10:15 JST に回は無い
+  assert.equal(cronCadence(recent60, now, { sameHourDays: days }).state, "ok"); // 前は 10:31 の回が「同じ時（10時）」に当たって stale だった
+  assert.equal(cronCadence(recent60, now).state, "ok"); // 数えていない時も、今より後の分の回は「今の時刻」に入れない
+  // 守る側: 今日の 10:30 の回が来ないまま 10:45 になれば止まり（前の日の 09:45〜10:45 に 10:31 の回がある）
+  const late = Date.parse("2026-12-26T01:45:00Z");
+  const dLate = sameHourDaysIn(all.map((r) => r.at), sameHourProbeWindows(late, 3));
+  assert.equal(dLate, 3);
+  assert.equal(cronCadence(recent60, late, { sameHourDays: dLate }).state, "stale");
+  assert.equal(cronCadence(recent60, late).state, "stale");
+});
+t("守る側: 2時間ごとに一日中回る仕事は、手前の窓（1時間）に回が無くても、2時間前までに回る時刻なら止まりを見つける", () => {
+  // 偶数の時（JST 0・2・…・22 時）に回る・最後は 12/26 08:00 JST・今は 15:30 JST（10:00 から 14:00 の3回が抜けた）
+  const runs: CronRun[] = Array.from({ length: 60 }, (_, i) => ({ at: iso(Date.parse("2026-12-25T23:00:00Z") - i * 2 * H), ok: true }));
+  const now = Date.parse("2026-12-26T06:30:00Z");
+  const days = sameHourDaysIn(runs.map((r) => r.at), sameHourProbeWindows(now, 3));
+  assert.equal(days, 0); // 14:30〜15:30 の窓に偶数の時の回は無い
+  assert.equal(cronCadence(runs, now, { sameHourDays: days }).state, "stale"); // 14:00 の回（今の1.5時間前の時刻）が前の日にある＝今の時間帯にいつも回る
+});
 t("実物: situation-grasp（毎日）が 12/12 22:17 で止まり11日＝止まり", () => {
   const runs = Array.from({ length: 12 }, (_, i) => ({ at: iso(Date.parse("2026-12-12T13:17:00Z") - i * D), ok: true }));
   const r = cronCadence(runs, NOW);
