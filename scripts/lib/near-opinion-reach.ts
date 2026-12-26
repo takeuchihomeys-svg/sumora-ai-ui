@@ -1,0 +1,119 @@
+// scripts/lib/near-opinion-reach.ts — 近い番の意見がブレインに届いたかを、段の組ごとに同じ物差しで数える（純関数・DB/LLM なし）
+//
+// 2026-12-26 作業員W1（台帳 #1832 ①・#1831・統括役「NEAR_OPINION_WAIT（pct:10・今朝 09:05 から）の本番の届きも、同じ物差しで毎朝出す」）:
+//   ① 形: 分かれ道（読みの終わり方: 時計で切れた／空で返した／終わり方の記録なし／読み終えた → 読み終えた番は 意見が届いた／意見なし）。
+//      組は段で読むスイッチごとに「今の表の段で on の会話」と「外の会話」の2つ（同じ番を両方の物差しで数える＝並べて比べられる）。
+//   ② 前提: 分母は近い番の意見を読んだ番（digest.nop のある番）。空の番の訳は digest.noe（app/lib/near-opinion-end.ts）。
+//      段の組は表 rollout_overrides の今の行（stageOn と同じ読み・本番の env に名前が無い前提＝brain_switch_versions で確かめる）。
+//      例外: 行を変えた時刻（updated_at）より前の番は、その時の段が分からない＝組に入れず before に数える。段が off・行が無い名は組を作らない。
+//   ③ 入れ物: 朝の見張り scripts/audit-near-opinion-daily.ts が1行ずつ出し、--write の時 quality_daily brain:near_opinion_reach（scope all／<名前>=on／<名前>=off）に書く。
+//   ④ 言い直し: 「待つ秒を延ばした組と外の組で、時計で切れた割合と意見が届いた割合を同じ数え方で毎朝並べる」。
+// テスト: scripts/lib/__tests__/near-opinion-reach.test.ts
+import { nearOpinionMovesOfDigest } from "../../app/lib/conductor-near-opinion";
+import { nearOpinionEndOfDigest } from "../../app/lib/near-opinion-end";
+import { bucketOf, parseStage, stageText, type RolloutOverride, type Stage } from "../../app/lib/rollout";
+import { isTestConversation } from "../../app/lib/test-conversations";
+
+/** 近い番の意見の届きに関わる、段で読むスイッチ（待つ秒・上位2つ・材料の先読み） */
+export const NEAR_REACH_SWITCHES = ["NEAR_OPINION_WAIT", "NEAR_OPINION_TOP2", "BRAIN_MATERIAL_PARALLEL"] as const;
+export const NEAR_REACH_METRIC = "brain:near_opinion_reach";
+
+export type Move = "AIX" | "返信";
+export type NearReachTurn = { conversationId: string; at: string; nop: string | null | undefined; noe: string | null | undefined; staff: Move; brain: Move | null };
+/** read＝読んだ番（分母）・clock＝時計で切れた・empty＝空で返した（cut〜err）・noMark＝時間切れで終わり方の記録なし・finished＝読み終えた・
+ *  delivered＝意見が届いた（上位2つ T2 を含む）・t2＝そのうち上位2つ・hit＝届いた番で意見の一手（1つ目）がスタッフの最初の一手と同じ・brainHit＝届いた番でブレインがスタッフと同じ */
+export type NearReach = { read: number; clock: number; empty: number; noMark: number; finished: number; delivered: number; t2: number; hit: number; brainHit: number };
+export const emptyReach = (): NearReach => ({ read: 0, clock: 0, empty: 0, noMark: 0, finished: 0, delivered: 0, t2: 0, hit: 0, brainHit: 0 });
+
+/** 1番を足す（読んでいない番＝nop が空は数えない） */
+export function addReach(r: NearReach, t: Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain">): void {
+  const nop = String(t.nop ?? "").trim();
+  if (!nop) return;
+  r.read++;
+  if (nop === "timeout") {
+    const e = nearOpinionEndOfDigest(t.noe);
+    if (e === "clock") r.clock++;
+    else if (e === null || e === "unk") r.noMark++;
+    else r.empty++;
+    return;
+  }
+  r.finished++;
+  const mv = nearOpinionMovesOfDigest(nop);
+  if (!mv.length) return;
+  r.delivered++;
+  if (nop.startsWith("T2/")) r.t2++;
+  if (mv[0].move === t.staff) r.hit++;
+  if (t.brain === t.staff) r.brainHit++;
+}
+export function reachOf(turns: ReadonlyArray<Pick<NearReachTurn, "nop" | "noe" | "staff" | "brain">>): NearReach {
+  const r = emptyReach();
+  for (const t of turns) addReach(r, t);
+  return r;
+}
+
+export type NearReachGroup = { name: string; stage: string; since: string | null; on: NearReach; off: NearReach; before: number };
+/** 段の組ごと（表の行が off でない名だけ）。行を変えた時刻より前の番は before（読んだ番の数）に入れて組に入れない */
+export function nearReachByStage(turns: ReadonlyArray<NearReachTurn>, overrides: ReadonlyArray<RolloutOverride>, names: ReadonlyArray<string> = NEAR_REACH_SWITCHES): NearReachGroup[] {
+  const out: NearReachGroup[] = [];
+  for (const name of names) {
+    const row = overrides.find((o) => o.switch_name === name);
+    const st = row ? parseStage(row.stage) : null;
+    if (!row || !st || st.kind === "off") continue;
+    const sinceMs = Date.parse(String(row.updated_at ?? ""));
+    const g: NearReachGroup = { name, stage: stageText(st), since: Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : null, on: emptyReach(), off: emptyReach(), before: 0 };
+    for (const t of turns) {
+      if (!String(t.nop ?? "").trim()) continue;
+      const at = Date.parse(t.at);
+      if (!Number.isFinite(sinceMs) || !Number.isFinite(at) || at < sinceMs) { g.before++; continue; }
+      addReach(inStageGroup(name, st, t.conversationId) ? g.on : g.off, t);
+    }
+    out.push(g);
+  }
+  return out;
+}
+/** その会話が段の組（on）に入るか。rollout.stageOn と同じ読み（all＝全部・yuma＝試験の会話だけ・pct:N＝指紋の剰余が N 未満）を、
+ *  env（EXAM_STAGE_TABLE_DROP・<名前>_STAGE）に左右されない形で（晩の鎖の env で表の行を外さない）。試験で stageOn と食い違わないことを見る */
+export function inStageGroup(name: string, st: Stage, conversationId: string): boolean {
+  if (st.kind === "off") return false;
+  if (st.kind === "all") return true;
+  if (isTestConversation(conversationId)) return true;
+  return st.kind === "pct" && !!conversationId && bucketOf(conversationId, name) < st.pct;
+}
+
+const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "-");
+/** 1つの組の短い文（同じ物差し・順も同じ） */
+export function reachText(r: NearReach): string {
+  return `${r.read}番 時計で切れた ${r.clock}（${pct(r.clock, r.read)}）・空で返した ${r.empty}${r.noMark ? `・終わり方の記録なし ${r.noMark}` : ""}・読み終えた ${r.finished}・意見が届いた ${r.delivered}（${pct(r.delivered, r.read)}${r.t2 ? `・うち上位2つ ${r.t2}` : ""}）・届いた番で一手がスタッフと同じ ${r.hit}/${r.delivered}・ブレインがスタッフと同じ ${r.brainHit}/${r.delivered}`;
+}
+const jst = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ") : "?");
+/** 朝の行（全体1行＋段の組ごとに1行） */
+export function nearReachLines(all: NearReach, groups: ReadonlyArray<NearReachGroup>): string[] {
+  const lines = [`  届きの物差し（全体）: ${reachText(all)}`];
+  for (const g of groups) lines.push(`  段の組 ${g.name} ${g.stage}（${jst(g.since)} から・それより前の番 ${g.before} は数えない）: 組 ${reachText(g.on)} ｜ 外 ${reachText(g.off)}`);
+  return lines;
+}
+export const jstDayOfMs = (ms: number): string => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+/** --write の窓。--day があればその JST の1日（その日だけ書く）。無ければ前の日の 0時から今まで（前の日＝1日分・今日＝ここまでを書く。
+ *  晩の鎖は 22時台に回る＝朝に読む時は今日の行が 22時まで入っている。今日の行は次の晩に「前の日」として1日分で書き直す＝抜けも重なりも無い） */
+export function reachWriteWindow(nowMs: number, day?: string | null): { since: string; until: string; days: string[] } {
+  if (day) { const s = Date.parse(`${day}T00:00:00+09:00`); return { since: new Date(s).toISOString(), until: new Date(s + 86_400_000).toISOString(), days: [day] }; }
+  const yest = jstDayOfMs(nowMs - 86_400_000);
+  return { since: new Date(Date.parse(`${yest}T00:00:00+09:00`)).toISOString(), until: new Date(nowMs + 60_000).toISOString(), days: [yest, jstDayOfMs(nowMs)] };
+}
+/** 日ごとの quality_daily の行（番はお客様の通の時刻の JST の日で分ける・時刻の読めない番は書かない） */
+export function nearReachRowsByDay(turns: ReadonlyArray<NearReachTurn>, overrides: ReadonlyArray<RolloutOverride>, days: ReadonlyArray<string>): Array<ReturnType<typeof nearReachRows>[number] & { day: string }> {
+  return days.flatMap((d) => {
+    const ts = turns.filter((t) => { const at = Date.parse(t.at); return Number.isFinite(at) && jstDayOfMs(at) === d; });
+    return nearReachRows(reachOf(ts), nearReachByStage(ts, overrides)).map((r) => ({ day: d, ...r }));
+  });
+}
+/** quality_daily の行（value＝意見が届いた割合・n＝読んだ番・読んだ番が0の組は書かない） */
+export function nearReachRows(all: NearReach, groups: ReadonlyArray<NearReachGroup>): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
+  const row = (scope: string, r: NearReach, extra: Record<string, unknown> = {}) => ({ metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...r, ...extra } });
+  const out = all.read ? [row("all", all)] : [];
+  for (const g of groups) {
+    if (g.on.read) out.push(row(`${g.name}=on`, g.on, { stage: g.stage, since: g.since }));
+    if (g.off.read) out.push(row(`${g.name}=off`, g.off, { stage: g.stage, since: g.since }));
+  }
+  return out;
+}

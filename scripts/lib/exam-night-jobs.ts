@@ -81,6 +81,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "全部の記録の表（exam-cache/full-record/turns.jsonl・#1682）", args: ["scripts/full-record-turns.ts"], timeoutMin: 25 },
     { name: "作戦の表の読み出し（exam-cache/strategy-table/summary.json・朝の1行・#1681）", args: ["scripts/strategy-table-readout.ts"], timeoutMin: 3 },
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
+    // 2026-12-26 作業員W1（統括役の OK 12/26「strategy-kb-link を晩の鎖に入れる → OK。DB は軽い読みだけ・LLM 0 の時に限ります」・#1763 の候補）:
+    //   設計知見（現行 P0〜P2 の題・札・段＋当たった行の本文）と第2の竹内の考えの id を作戦の表の葉に結ぶ（LLM 0・費用0）。kb-links.json は7日で古くなり、
+    //   試験の輪（exam-fix-loop の束の考えの id・map_hole）が古い結びを読んでいた。作戦の表の読み出しと地図の監査（60日の照らし）の後・試験の輪の前＝同じ晩の葉で結んだ物を輪が読む
+    { name: "設計知見と考えを作戦の表の葉に結ぶ（exam-cache/strategy-table/kb-links.json・#1681 ④・#1763）", args: ["scripts/strategy-kb-link.ts"], timeoutMin: 5 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
     // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）
     { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },
@@ -105,6 +109,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "統括の判断の外れ（check-conductor・gap-intake の口）", args: ["scripts/check-conductor.ts", "--days=7", `--out=${jsonPath}.check-conductor.json`], timeoutMin: 10 },
     { name: "統括の受け持ち表の段（audit-conductor-duty）", args: ["scripts/audit-conductor-duty.ts"], timeoutMin: 5 },
     { name: "統括の入口がブレインに届く（audit-conductor-intake-reach）", args: ["scripts/audit-conductor-intake-reach.ts", "--days=14", "--write"], timeoutMin: 10 },
+    // 2026-12-26 作業員W1（台帳 #1832 ①・統括役「NEAR_OPINION_WAIT（pct:10・今朝 09:05 から）の本番の届きも、同じ物差しで毎朝出す」）: 近い番の意見の届き
+    //   （時計で切れた・空で返した・読み終えた・意見が届いた・一手の一致）を全体と段の組（NEAR_OPINION_WAIT・NEAR_OPINION_TOP2・BRAIN_MATERIAL_PARALLEL の on／外）で
+    //   前の日の 0時から今までを数え、前の日（1日分）と今日（22時台まで）を日ごとに quality_daily brain:near_opinion_reach に書く（読むだけ・LLM 0・今日の行は次の晩に1日分で書き直す）
+    { name: "近い番の意見の届き（段の組ごと・quality_daily brain:near_opinion_reach・#1832）", args: ["scripts/audit-near-opinion-daily.ts", "--write"], timeoutMin: 5 },
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },

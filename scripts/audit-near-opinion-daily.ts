@@ -12,11 +12,20 @@ import { isTestConversation } from "../app/lib/test-conversations";
 import { staffFirstMove, aixLogsFromWatch, staffMoveExclusion, ackSceneOf } from "../app/lib/staff-first-move";
 import { nearOpinionMovesOfDigest } from "../app/lib/conductor-near-opinion";
 import { nearOpinionEndCounts, nearOpinionNullTotal } from "../app/lib/near-opinion-end";
+import type { RolloutOverride } from "../app/lib/rollout";
+import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, nearReachByStage, nearReachLines, nearReachRowsByDay, reachOf, reachWriteWindow, type NearReachTurn } from "./lib/near-opinion-reach";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
 if (jstHour >= 9 && jstHour < 22 && !process.argv.includes("--force")) { console.log(`営業時間（JST ${jstHour}時）は回さない（22時以降に）`); process.exit(0); }
 const HOURS = Math.min(168, Math.max(1, Number(arg("hours", "24"))));
+// 2026-12-26 作業員W1（台帳 #1832 ①・統括役「NEAR_OPINION_WAIT の本番の届きも、同じ物差しで毎朝出す」）: 届きの物差しを全体と段の組ごとに出し、--write の時
+//   quality_daily brain:near_opinion_reach（scope all／<名前>=on／<名前>=off）に日ごとに書く。窓は near-opinion-reach.reachWriteWindow（--day＝その1日だけ・
+//   無ければ前の日の 0時から今まで＝前の日と今日の2日を書く）。--write も --day も無い時は今まで通り直近 --hours の窓（出力は下に行を足すだけ）
+const WRITE = process.argv.includes("--write");
+const DAY = arg("day", "");
+if (DAY && !/^\d{4}-\d{2}-\d{2}$/.test(DAY)) { console.error(`--day は YYYY-MM-DD（${DAY}）`); process.exit(1); }
+const WIN = DAY || WRITE ? reachWriteWindow(Date.now(), DAY || null) : null;
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 
 /** digest.nop（"返信/promise_make:30:0.93|30" / "-|12" / "timeout"）から意見の一手（無ければ null）。
@@ -30,10 +39,11 @@ const isTop2Digest = (nop: string | null | undefined) => String(nop ?? "").start
 type W = { id: number; conversation_id: string; customer_turn_at: string; decision_id: string | null; brain_reply_mode: string | null; scene_key: string | null; staff_aix: Array<{ at?: string; aix_type?: string; check_pattern?: string | null }> | null };
 
 (async () => {
-  const since = new Date(Date.now() - HOURS * 3_600_000).toISOString();
+  const since = WIN ? WIN.since : new Date(Date.now() - HOURS * 3_600_000).toISOString();
+  const until = WIN ? WIN.until : new Date(Date.now() + 60_000).toISOString();
   const turns: W[] = [];
   for (let p = 0; ; p += 1000) {
-    const { data, error } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, decision_id, brain_reply_mode, scene_key, staff_aix").gte("customer_turn_at", since).order("customer_turn_at").range(p, p + 999);
+    const { data, error } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, decision_id, brain_reply_mode, scene_key, staff_aix").gte("customer_turn_at", since).lt("customer_turn_at", until).order("customer_turn_at").range(p, p + 999);
     if (error) throw new Error(error.message);
     turns.push(...((data ?? []) as W[]));
     if ((data ?? []).length < 1000) break;
@@ -58,6 +68,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   const c = { n: 0, recorded: 0, fired: 0, timeout: 0, opHit: 0, brainHitFired: 0, noOpN: 0, brainHitNoOp: 0, tkFired: 0, tkOpHit: 0, t2: 0, t2Hit1: 0, t2Hit2: 0, t2Share1: 0, t2Share1N: 0, brainHitT2: 0 };
   const miss: string[] = [];
   const endRows: Array<{ nop: string; noe: string | null }> = []; // #1789: 時間切れの番の先に終えた側（digest.noe）
+  const reachTurns: NearReachTurn[] = []; // #1832: 届きの物差しに渡す番（上の数えと同じ番・同じ除き方）
   for (const w of ws) {
     const t = Date.parse(w.customer_turn_at);
     const fm = staffFirstMove(t, staffMsgs.get(w.conversation_id) ?? [], aixLogsFromWatch(w.staff_aix));
@@ -68,6 +79,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     if (nop === "timeout") { c.timeout++; endRows.push({ nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null }); }
     const staff = fm.kind === "aix" ? "AIX" : "返信";
     const brain = w.brain_reply_mode === "aix" ? "AIX" : w.brain_reply_mode ? "返信" : null;
+    reachTurns.push({ conversationId: w.conversation_id, at: w.customer_turn_at, nop, noe: (w.decision_id ? (dg.get(w.decision_id)?.noe as string | undefined) : undefined) ?? null, staff, brain }); // #1832: 届きの物差し（同じ番）
     const op = opinionMoveOf(nop);
     if (op && isTop2Digest(nop)) {
       const mv = nearOpinionMovesOfDigest(nop);
@@ -82,7 +94,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     } else if (brain) { c.noOpN++; if (brain === staff) c.brainHitNoOp++; }
   }
   const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : "-");
-  console.log(`入口の意見の見張り（直近 ${HOURS} 時間・テスト会話を除く・数えた番 ${c.n}）`);
+  console.log(`入口の意見の見張り（${DAY ? `${DAY}（JST の1日）` : WIN ? `${WIN.days[0]} 0時から今まで（書く日 ${WIN.days.join("・")}）` : `直近 ${HOURS} 時間`}・テスト会話を除く・数えた番 ${c.n}）`);
   console.log(`  記録あり ${c.recorded}・意見が出た ${c.fired}（${pct(c.fired, c.n)}）・時間切れ/読めない ${c.timeout}`);
   // 2026-12-26 作業員W1（#1789）: 時間切れ/読めない の内訳（digest.noe）。noe のある番が無い日は今までと1字も同じ出力
   { const e = nearOpinionEndCounts(endRows); if (e.timeout > e.noMark) console.log(`  うち 時計で切れた ${e.clock}・読みが空で返った ${nearOpinionNullTotal(e)}（申込の線 ${e.nullBy.cut}・状況の文 ${e.nullBy.sit}・埋め込み ${e.nullBy.emb}・近さの引き ${e.nullBy.rpc}・例外 ${e.nullBy.err}${e.nullBy.unk ? `・印の付け忘れ ${e.nullBy.unk}` : ""}）${e.noMark ? `・印なし ${e.noMark}` : ""}`); }
@@ -97,5 +109,18 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
     console.log(badT2 ? "  ⚠ 上位2つの線を下回った（ブレインの当たりが意見なしより10点以上低い・か①の当たりが①の割合より15点以上低い。3日続けば NEAR_OPINION_TOP2=off を統括役に）" : "  上位2つの線の内（ブレインの当たりが意見なしより10点以上低くない・①の当たりが①の割合より15点以上低くない）");
   }
   const bad = c.fired >= 5 && (c.opHit / c.fired < 0.7 || (c.noOpN >= 10 && c.brainHitFired / c.fired + 0.1 < c.brainHitNoOp / c.noOpN));
+  // 2026-12-26 作業員W1（#1832 ①）: 届きの物差し（全体と段の組ごと・上と同じ番・同じ数え方）。--write の時 quality_daily へ
+  {
+    const { data: ro, error: re } = await sb.from("rollout_overrides").select("switch_name, stage, updated_at").in("switch_name", [...NEAR_REACH_SWITCHES]);
+    if (re) console.log(`  段の組: 表を読めない（${re.message}）＝全体だけ`);
+    const all = reachOf(reachTurns);
+    const groups = re ? [] : nearReachByStage(reachTurns, (ro ?? []) as RolloutOverride[]);
+    for (const l of nearReachLines(all, groups)) console.log(l);
+    if (WRITE && WIN && !re) {
+      const rows = nearReachRowsByDay(reachTurns, (ro ?? []) as RolloutOverride[], WIN.days).map((r) => ({ day: r.day, metric: r.metric, scope: r.scope, value: r.value, n: r.n, detail: r.detail, source: "audit-near-opinion-daily" }));
+      if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) throw new Error(`quality_daily: ${error.message}`); }
+      console.log(`  quality_daily ${NEAR_REACH_METRIC} に ${rows.length}行（${WIN.days.join("・")}）`);
+    } else if (WRITE) console.log("  quality_daily に書かない（段の表を読めない）");
+  }
   console.log(bad ? "  ⚠ 線を下回った（3日続けば CONDUCTOR_NEAR_OPINION=off を統括役に）" : "  線の内（意見の当たり 70% 以上・意見ありの番のブレインの当たりが意見なしより10点以上低くない）");
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
