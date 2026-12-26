@@ -13,6 +13,9 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  { q: "見つけた弱い所が台帳の外や弱い所の表に溜まって誰も直さない時、どうするか", gold: ["e237c114"] },
+  { q: "作業員が柱の列からしか仕事を取らない時、見つける道具が作った行はどこに入れるか", gold: ["e237c114", "8a553342"] },
+  { q: "質が横ばいで上がらない時、進化のボトルネックをどこから探すか", gold: ["e237c114", "75e7121d"], ho: true },
   // 2026-12-26 統括役（竹内さんの決め 88a6d4b4 返信・ブレイン・LINE の口もシンガポールへ・問い 0fc5b997・台帳 #1834・12/26 15時台）:
   { q: "返信やブレインの口はどの地域で動かすか", gold: ["88a6d4b4"] },
   { q: "サーバーの置き場所を移す時、バグや遅れを起こさないために何を先に確かめるか", gold: ["88a6d4b4"] },
