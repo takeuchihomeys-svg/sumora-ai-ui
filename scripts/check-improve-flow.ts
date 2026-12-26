@@ -34,6 +34,7 @@ import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { intakeFloating } from "./lib/pillar-intake-run";
+import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
@@ -1014,6 +1015,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const decisionLedger = await decisionLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1767 ②）: 直近3日の竹内さんの決めと台帳の kb_ids
   const pillarLedger = await pillarLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837・#1838）
   const weakLink = await weakLinkFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③）
+  const pillarRank = await rankFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ④・#1881 ①）: 台帳と設計知見の P0/P1（id・段・題）の読み
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1049,6 +1051,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
     closedWaiting: pillarLedger?.closedWaiting ?? null,
     weakLink,
+    pillarRank,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,
@@ -1142,7 +1145,11 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const intake = process.argv.includes("--ledger") || process.argv.includes("--intake")
     ? intakeFloating(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(intakeLine(r))).catch((e) => console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
     : Promise.resolve();
-  intake.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
+  // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）: 入口の後に柱の列の自動の帯を点（第2の竹内の仕事の重み＋決めの重さ）の順に並べ直す（書くのは pillar_order だけ・--dry で書かない）
+  const ranked = intake.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? rankPillars(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rankLine(r))).catch((e) => console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : undefined));
+  ranked.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {

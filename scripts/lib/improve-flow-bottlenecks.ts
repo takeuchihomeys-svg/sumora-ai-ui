@@ -34,7 +34,8 @@ import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; 
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
-import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row"; // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
+import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row";
+import { PROMOTE_MIN_SCORE } from "./pillar-rank"; // 2026-12-26 統括役（#1837 ④・#1881 ①）: 柱の列の並べの線 // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_TODO_HOURS_P2, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（③ todo の止まりの線は W2 #1754）
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
@@ -94,6 +95,8 @@ export type FlowFacts = {
   closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null; why?: string }> | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
+  /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
+  pillarRank?: { candidates: Array<{ id: number; pillar: number; score: number; title: string; decision: boolean }>; unsorted: number; decisionBehind: number } | null;
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
@@ -1074,6 +1077,27 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」・17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…
+    //   重要なのは重要にする土台整えているのか」・KB 4b0a6d3c ④・931ffc7f・#1837 ④・#1881 ①）:
+    //   実物: 竹内さんの決めにつながる開いた行 295本のうち 249本が柱の後ろ・一致に一番効く読みの外れ（#1744）が柱5 の列の5番目だった
+    //   点は scripts/lib/pillar-rank.ts（第2の竹内の仕事の重み＋決めの重さ）。点の順でない行の数は見せるだけ（新しい行が入った直後や古さの点の繰り上がりで
+    //   動くので赤にしない・回っているかは watch_running／recurring_jobs_running が見る）
+    id: "pillar_next_ranked",
+    label: "柱の列が第2の竹内の仕事の重み＋決めの重さで並び、重い行が手で決めた軽い行の後ろに残っていない",
+    must: `柱の自動の帯（並び 100 から）が点の順に並び（3時間ごとの流れの点検 --ledger と朝の self-improve --write が並べ直す）、点 ${PROMOTE_MIN_SCORE} 以上で手の帯（0〜99）の一番軽い行より重い行が 0（統括役が手の帯へ上げるか、next_step に「並べ: 後でよい（理由）」を書く）`,
+    owner: "統括役（#1837 ④・#1881 ①）",
+    next: "scripts/pillar-intake.ts --rank --dry で候補を見る → 重い物は柱の手の帯へ上げる（pillar_order 0〜99）・今やらない物は next_step に「並べ: 後でよい（理由）」。並びが崩れていれば --rank で並べ、3時間ごとの記録を見る",
+    kb: ["4b0a6d3c", "931ffc7f", "e237c114"],
+    ledgerItem: 1837,
+    judge: (f) => {
+      const r = f.pillarRank;
+      if (!r) return { state: "unknown", why: "台帳か設計知見を読めなかった" };
+      const uns = r.unsorted ? `・点の順を待つ行 ${r.unsorted}本` : "";
+      if (!r.candidates.length) return { state: "ok", why: `手の帯の後ろに点 ${PROMOTE_MIN_SCORE} 以上の重い行なし${uns}` };
+      return { state: "bad", why: `手の帯の軽い行の後ろに重い行 ${r.candidates.length}本（うち竹内さんの決めにつながる ${r.decisionBehind}本・${r.candidates.slice(0, 4).map((c) => `#${c.id} 点 ${c.score}`).join("・")}）＝重い物が後ろに残る${uns}` };
+    },
+  },
+  {
     // 12/23 の実物: 作業員の動きは SendMessage の報告でしか見えず、止まっても（自分の裏の仕事を待ったまま等）統括役が聞くまで分からなかった
     id: "workers_moving",
     label: "building を持つ今の作業員が動いている（6時間に1回は work_log か台帳に動きがある）",
@@ -1640,7 +1664,7 @@ export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "③", label: "弱い所の表（brain_weaknesses）を台帳に結ぶ", rows: ["weakness_table_linked"], ledger: [1837], owner: "統括役" },
-  { no: "④", label: "第2の竹内で柱の次を並べる（当たりも数える）", rows: ["pillar_next_ranked"], ledger: [1837], owner: "統括役" },
+  { no: "④", label: "第2の竹内で柱の次を並べる（当たりも数える）", rows: ["pillar_next_ranked", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
   { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）", rows: ["exam_from_all_records"], ledger: [1835], owner: "作業員W2" },
   { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
   { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },

@@ -1610,6 +1610,8 @@ async function main() {
     // 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表の直近に出た物を分野ごとの束にして柱の列へ（表は読むだけ・fixed にしない）
     try { const wb = await import("./lib/weakness-bridge-run"); console.log(wb.weakBridgeLine(await wb.syncWeaknessBundles(sb))); } catch (e) { console.log(`- 弱い所の表の結び: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     try { const pi = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await pi.intakeFloating(sb))); } catch (e) { console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
+    // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）: 入口の後に柱の列の自動の帯を点（第2の竹内の仕事の重み＋決めの重さ）の順に並べ直す（書くのは pillar_order だけ）
+    try { const pr = await import("./lib/pillar-rank-run"); console.log(pr.rankLine(await pr.rankPillars(sb))); } catch (e) { console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length, tsc: erWin.tsc, backfill: erWin.backfill }, sectionFails, file: out } });
     console.log(`書いた: ${only ? `--only=${only}` : out}・quality_daily ${rows.length}行・cron_run_logs`);
   }
