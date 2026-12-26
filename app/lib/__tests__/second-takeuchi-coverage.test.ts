@@ -2,6 +2,7 @@
 // 2026-12-24 作業員W1（台帳 #1635）: 第2の竹内の種類ごとの「元の数＝入った数」・元ごとの読んだ数・毎日の回の数・流れの点検の判定（2回続けば赤）。値はすべて合成
 import {
   st2CoverageOf, st2IdentityOf, st2CoverageRunOf, st2CoverageVerdict, st2CoverageLines, st2MarkPrefixOf, st2Ref8, st2UnknownWriterText, st2GapText,
+  st2ThoughtCoverageOf, st2ThoughtText, ST2_THOUGHT_MISS_KEYS,
   ST2_KINDS_NO_BUILDER, ST2_KIND_SOURCE_LABEL, type St2CoverageRun,
 } from "../second-takeuchi-coverage";
 import { ST2_KINDS } from "../second-takeuchi-records";
@@ -76,6 +77,30 @@ console.log("竹内さんの決めの段の外と印の行き先なし（12/24 �
   const z: St2CoverageRun = { ...a3, kbNotP01: 0 };
   t("段の外が数え切れた2回続けば赤・1回なら緑で数を出す・前の版の回（数なし）は続けない", (() => { const v2 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: a3 }]); const v1 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: z }]); const v0 = st2CoverageVerdict([{ at: at(23), coverage: a3 }, { at: at(22), coverage: ok }]); return v2.state === "bad" && v2.why.includes("段の外（P2/P3）") && v1.state === "ok" && v1.why.includes("竹内さんの決めの段の外 3") && v0.state === "ok"; })());
   t("前の版の回は行き先なしを今まで通り1回だけ出す（重ねない）", (() => { const v = st2CoverageVerdict([{ at: at(23), coverage: z }]); return (v.why.match(/印の行き先なし/g) ?? []).length === 1; })());
+}
+
+// 2026-12-26 作業員W1（#1763 (d)）: ②考えの種＝表（お客様の番と仕事の進め方を分けて）。抜けは同じ「2回続けば赤」の線
+console.log("考えの種＝表（#1763）");
+{
+  const tc = st2ThoughtCoverageOf({
+    customer: ["ax:stage", "or:new_one", "or:new_one"], work: ["em:root_first", "em:new_a", "em:new_b"],
+    noEvidence: ["em:new_b"], badId: [],
+    table: { ids: ["ax:stage", "em:root_first", "pr:old_extra", "st:gone"], retired: ["st:gone"] },
+  });
+  t("お客様の番と仕事の進め方を分けて数える（重なった種は1つ）", tc.customer.seeds === 2 && tc.customer.inTable === 1 && tc.customer.missing8.join() === "or:new_one" && tc.work.seeds === 3 && tc.work.inTable === 1 && tc.work.missing === 2, JSON.stringify(tc));
+  t("表に無い種のうち根拠の記録が無い物を分ける・表にあって種に無い（退役は除く）", tc.work.noEvidence === 1 && tc.customer.noEvidence === 0 && tc.extra === 1, JSON.stringify(tc));
+  t("1行: 種＝表の数と注記（数だけ）", st2ThoughtText(tc) === "考えの種＝表 お客様の番 1/2・仕事の進め方 1/3（根拠の記録が無い 1・表にあって種に無い 1）" && st2ThoughtText(null) === "", st2ThoughtText(tc));
+  const all = st2ThoughtCoverageOf({ customer: ["ax:stage"], work: ["em:root_first"], table: { ids: ["ax:stage", "em:root_first"] } });
+  t("全部入った＝抜け0・注記なし", all.customer.missing === 0 && all.work.missing === 0 && st2ThoughtText(all) === "考えの種＝表 お客様の番 1/1・仕事の進め方 1/1");
+  const runT = st2CoverageRunOf({ from: "2026-12-18T20:20:00Z", to: "2026-12-25T20:20:00Z", coverage: cov, identity: { kb: id.kb, op: id.op }, timeBudgetHit: false, errors: [], unknownWriter: null, ms: 1, thoughts: tc });
+  t("回: 抜けの鍵「考え」「考え:work」・記録の元の数には足さない", runT.missing[ST2_THOUGHT_MISS_KEYS.customer] === 1 && runT.missing[ST2_THOUGHT_MISS_KEYS.work] === 2 && runT.missing8["考え:work"].join() === "em:new_a,em:new_b" && runT.built === run.built && runT.inTable === run.inTable && runT.thoughts === tc, JSON.stringify(runT.missing));
+  const okT: St2CoverageRun = { ...runT, missing: {}, missing8: {}, inTable: 4, thoughts: all };
+  const missT: St2CoverageRun = { ...okT, missing: { "考え:work": 2 }, missing8: { "考え:work": ["em:new_a", "em:new_b"] }, thoughts: tc };
+  t("考えの抜けが2回続けば赤（例の id つき）", (() => { const v = st2CoverageVerdict([{ at: at(27), coverage: missT }, { at: at(26), coverage: missT }]); return v.state === "bad" && v.why.includes("考え:work 2") && v.why.includes("em:new_a"); })());
+  t("考えの抜け1回目は待つ・緑の1行に種＝表の数", (() => { const v1 = st2CoverageVerdict([{ at: at(27), coverage: missT }, { at: at(26), coverage: okT }]); const v0 = st2CoverageVerdict([{ at: at(27), coverage: okT }]); return v1.state === "ok" && v1.why.startsWith("抜け 1回目") && v0.state === "ok" && v0.why.includes("考えの種＝表 お客様の番 1/1・仕事の進め方 1/1"); })());
+  t("前の版の回（考えの数なし）と続けて赤にしない", st2CoverageVerdict([{ at: at(27), coverage: missT }, { at: at(26), coverage: ok }]).state === "ok");
+  const errT = st2CoverageRunOf({ from: "a", to: "b", coverage: cov, identity: { kb: id.kb, op: id.op }, timeBudgetHit: false, errors: [], unknownWriter: null, ms: 1, thoughtsError: "takeuchi_thoughts(state): 500" });
+  t("悪い入力: 考えの表を読めない回は記録の数え切れたかに入れない・誤りを出す", errT.complete === true && errT.thoughts === undefined && errT.thoughtsError === "takeuchi_thoughts(state): 500" && !Object.keys(errT.missing).some((k) => k.startsWith("考え")) && st2CoverageVerdict([{ at: at(27), coverage: { ...errT, missing: {}, missing8: {} } }]).why.includes("考えの表を読めない"));
 }
 
 console.log("手元の台本の報告");
