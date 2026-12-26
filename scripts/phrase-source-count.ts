@@ -23,6 +23,7 @@ import { isTestConversation } from "../app/lib/test-conversations";
 import { PAIR_MATRIX } from "../app/lib/reply-context";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
+import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 
 const args = process.argv.slice(2);
 const arg = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -99,7 +100,8 @@ async function main(): Promise<void> {
     const toPad = new Date(now + 3_600_000).toISOString();
     for (let i = 0; i < convs.length; i += 40) {
       const chunk = convs.slice(i, i + 40);
-      const { data, error } = await sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", chunk).neq("sender", "customer").gte("created_at", from).lt("created_at", toPad).limit(20000);
+      // 2026-12-26 統括役（読みの上限の見張り）: .limit(20000) は1回 1,000行で黙って切れ、竹内さんの番を数え落とす→頁で全部読む
+      const { data, error } = await fetchAllRowsResult<{ conversation_id: string; created_at: string; staff_writer: string | null }>((a, b) => sb.from("messages").select("conversation_id, created_at, staff_writer").in("conversation_id", chunk).neq("sender", "customer").gte("created_at", from).lt("created_at", toPad).order("created_at").order("id").range(a, b) as unknown as PromiseLike<PageResult<{ conversation_id: string; created_at: string; staff_writer: string | null }>>, { label: "messages" });
       if (error) { console.error("送り手が読めない:", error.message); process.exit(1); }
       for (const m of (data ?? []) as Array<{ conversation_id: string; created_at: string; staff_writer: string | null }>) {
         const a = writerOf.get(m.conversation_id) ?? []; a.push({ at: Date.parse(m.created_at), w: String(m.staff_writer ?? "") }); writerOf.set(m.conversation_id, a);
