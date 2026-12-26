@@ -94,6 +94,7 @@ import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSA
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
 import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
 import { markNearRan, snapDayOf } from "./lib/exam-near-prep";
+import { mergeMatMiss, reportMatMissGuard, reportMatMissOn, runMatMissOf } from "./lib/exam-report-matmiss";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
 import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
@@ -350,6 +351,12 @@ const OUT = `${RESULTS_DIR}/${LABEL}.jsonl`;
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", (process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ?? "");
 let h: LlmTestHarness | null = null;
 let dbSnap: SnapshotStats | null = null;
+/** 2026-12-27 W2（#1698）: 続きの回（同じ label の結果がもうある）の始めに読んだ前の matmiss.json（新しく始めた回は null）。書く時に今の回の分へ足す */
+let matMissPrev: unknown = null;
+/** 2026-12-24 W2（#1669）→ 12/27（#1698）: 材料が欠けた問題のファイル <label>.matmiss.json（終わりの比べの前と finally で書く・続きの回は前の分を足す・書けなくても試験は続ける） */
+function writeMatMissNow(): void {
+  if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), ...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem }) })); } catch { /* 書けなくても試験は続ける */ } }
+}
 const YUMA_CONV_ID_FOR_SNAPSHOT = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7"; // app/lib/test-conversations の YUMA_CONVERSATION_ID と同じ（YUMA の会話の問い合わせは控えない）
 const hNow = (): LlmTestHarness => { if (!h) throw new Error("試験の LLM の包み（setupLlmTest）がまだ無い"); return h; };
 // 2026-10-28 A（--reuse-fixture）: 前の回の写し（同じ問題の次の回で使い回す）
@@ -1205,12 +1212,18 @@ function summarize(label: string, baseline: string | null): string {
     const fpNote = envFpMismatchNote(fpOf(label), fpOf(baseline), `前（${baseline}）`);
     if (fpNote) L.push(`
 ${fpNote}`);
-    const worse = pp.filter((p) => bp.get(p.id)?.pass && !p.pass), better = pp.filter((p) => bp.has(p.id) && !bp.get(p.id)!.pass && p.pass);
-    const both = pp.filter((p) => bp.has(p.id));
+    // 2026-12-27 作業員W2（#1698・統括役 12/27 6時台の頼み 1）: どちらかの脚で鍵が要る読み（近い竹内さんの番など）が欠けた問題は比べない（realmiss-compare.matMissWhyOf と同じ決まり）。
+    //   最初に流れた脚だけ材料が欠ける＝後に流れた脚が良く見えていた。matmiss.json の無い古い回は ⚠ だけ出して外さない（scripts/lib/exam-report-matmiss.ts・止める EXAM_REPORT_MATMISS=off）
+    const mmFileOf = (lb: string): unknown => { try { return JSON.parse(readFileSync(`${RESULTS_DIR}/${lb}.matmiss.json`, "utf8")); } catch { return null; } };
+    const mm = reportMatMissOn() ? reportMatMissGuard({ now: runMatMissOf(mmFileOf(label), rows), base: runMatMissOf(mmFileOf(baseline), bRows), nowLabel: label, baseLabel: baseline, compared: pp.filter((p) => bp.has(p.id)).map((p) => p.id) }) : null;
+    const cmp = (p: { id: string }) => bp.has(p.id) && !mm?.excluded.has(p.id);
+    const worse = pp.filter((p) => cmp(p) && bp.get(p.id)!.pass && !p.pass), better = pp.filter((p) => cmp(p) && !bp.get(p.id)!.pass && p.pass);
+    const both = pp.filter(cmp);
     const bPath = both.reduce((s, p) => s + bp.get(p.id)!.pathN, 0), bRun = both.reduce((s, p) => s + bp.get(p.id)!.n, 0);
     const bA = both.reduce((s, p) => s + bp.get(p.id)!.asksHit, 0), bAN = both.reduce((s, p) => s + bp.get(p.id)!.asksN, 0);
     L.push(`\n## 前との物差し: 道 ${both.filter((p) => bp.get(p.id)!.pathMaj).length} → ${both.filter((p) => p.pathMaj).length}（厳しい採点 ${both.filter((p) => bp.get(p.id)!.strictMaj).length} → ${both.filter((p) => p.strictMaj).length}）／答え方 ${both.filter((p) => bp.get(p.id)!.routeMaj).length} → ${both.filter((p) => p.routeMaj).length}（${both.length} 問）`);
-    L.push(`\n## 前（${baseline}・${bModel}）との比べ${crossModel ? "（モデルが違う＝参考・関所にしない）" : ""}（両方で解いた ${both.length} 問）: 合格 前 ${both.filter((p) => bp.get(p.id)!.pass).length} → 今 ${both.filter((p) => p.pass).length}｜道 前 ${pct(bPath, bRun)} → 今 ${pct(both.reduce((s, p) => s + p.pathN, 0), both.reduce((s, p) => s + p.n, 0))}｜依頼 前 ${pct(bA, bAN)} → 今 ${pct(both.reduce((s, p) => s + p.asksHit, 0), both.reduce((s, p) => s + p.asksN, 0))}`);
+    L.push(`\n## 前（${baseline}・${bModel}）との比べ${crossModel ? "（モデルが違う＝参考・関所にしない）" : ""}（両方で解いた ${both.length} 問${mm?.excluded.size ? `・材料の欠けで外した ${mm.excluded.size} 問` : ""}）: 合格 前 ${both.filter((p) => bp.get(p.id)!.pass).length} → 今 ${both.filter((p) => p.pass).length}｜道 前 ${pct(bPath, bRun)} → 今 ${pct(both.reduce((s, p) => s + p.pathN, 0), both.reduce((s, p) => s + p.n, 0))}｜依頼 前 ${pct(bA, bAN)} → 今 ${pct(both.reduce((s, p) => s + p.asksHit, 0), both.reduce((s, p) => s + p.asksN, 0))}`);
+    if (mm) L.push(...mm.lines);
     const typesAll = [...new Set(both.map((p) => p.type))];
     { const wav = (xs: Array<{ wAvg: number }>) => xs.length ? ((100 * xs.reduce((s, p) => s + p.wAvg, 0)) / xs.length).toFixed(1) : "-"; const bb = both.map((p) => bp.get(p.id)!); L.push(`  重みの点（主な依頼×2・旧の合格と並べる）: 前 ${wav(bb)}% → 今 ${wav(both)}%｜主な依頼が入った 前 ${bb.reduce((s, p) => s + p.primOk, 0)}/${bb.reduce((s, p) => s + p.primN, 0)} → 今 ${both.reduce((s, p) => s + p.primOk, 0)}/${both.reduce((s, p) => s + p.primN, 0)}${(() => { const lostP = both.filter((p) => bp.get(p.id)!.primN && p.primN && bp.get(p.id)!.primOk * 2 > bp.get(p.id)!.primN && p.primOk * 2 <= p.primN); return lostP.length ? `｜⚠ 主な依頼を落とした ${lostP.map((p) => p.id).join(",")}` : ""; })()}`); }
     L.push(`  型ごとの合格（前→今）: ${typesAll.map((t) => { const x = both.filter((p) => p.type === t); return `${t} ${x.filter((p) => bp.get(p.id)!.pass).length}→${x.filter((p) => p.pass).length}/${x.length}`; }).join("・")}`);
@@ -2031,6 +2044,8 @@ async function main() {
     const ex = [YUMA_CONV_ID_FOR_SNAPSHOT, ...NO_LINE_TEST_CONVERSATIONS.flatMap((c) => [c.id, c.propertyCustomerId])];
     dbSnap = installDbSnapshot({ dir: join(examCacheRoot(), "db-snapshot"), excludeIds: () => [...ex, S().yumaPc].filter(Boolean), keyHint: () => S().currentProblemId || null, problemTurn: () => S().currentProblemTurn ?? null });
     console.log(`  本番 DB の育つ材料: その日の写しを使う（${join(examCacheRoot(), "db-snapshot")}・EXAM_DB_SNAPSHOT=off で止める）`);
+    // 2026-12-27 W2（#1698）: 続きの回は前の欠けを足して書く（今までは最後の回の分で上書き＝前の回の欠けが消え、--report が欠けた問題を比べていた）
+    try { if (LABEL && existsSync(OUT) && readFileSync(OUT, "utf8").trim()) matMissPrev = JSON.parse(readFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, "utf8")); } catch { matMissPrev = null; }
   }
   const { setCassetteTag, setCassettePins, pinsFromRows, hasPinsFor, cassetteCallsOf, inputDiffOf, flushCassette } = await import("./lib/llm-cassette");
   // 2026-10-21 ①入力の差: 前（main）の行の呼び出しの控えを入れる（前の子＝main 自身・録音を止めた回・off の時は入れない）
@@ -2638,6 +2653,7 @@ async function main() {
     console.log(`揺れる問題だけ繰り返した: 省いた回 ${skippedReps.n}（安定 ${skippedReps.byVerdict.stable}・分からない ${skippedReps.byVerdict.unknown}${skippedReps.settled ? `・過半数が決まった ${skippedReps.settled}` : ""}${skippedReps.noRegression ? `・前が✕で悪化になりえない ${skippedReps.noRegression}` : ""}${skippedReps.sameAsBase ? `・最初の2回が前と同じ ${skippedReps.sameAsBase}` : ""}）＝ブレイン${LAYER === "prod" ? "2" : "1"}回＋判定${NO_JUDGE ? 0 : JUDGE_REPEAT}回／回 の分を呼んでいない`);
   }
   await loadKbLinksForReport();
+  writeMatMissNow(); // 2026-12-27 W2（#1698）: 終わりの比べ（--baseline）がこの回の欠けを読めるように先に書く（finally でも同じ物を書き直す）
   const s = summarize(LABEL, BASELINE || null);
   console.log(`\n${s}`);
   writeFileSync(`${RESULTS_DIR}/${LABEL}.summary.txt`, s);
@@ -2690,7 +2706,7 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
     if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
     // 2026-12-24 作業員W2（#1669）: 材料が欠けた問題をファイルに残す（今までは画面の1行だけ）。realmiss-table-run の比べが main と全部 on のどちらかで欠けた問題を「材料が欠けた」に分けて、良くなった・悪くなったに数えない（main を先に回すと main だけ欠ける＝12/23 の比べ）
-    if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), skip: dbSnap.skip, keyed: dbSnap.skipKeyed ?? {}, byProblem: dbSnap.skipKeyedByProblem ?? {} })); } catch { /* 書けなくても試験は続ける */ } }
+    writeMatMissNow();
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
     if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
     if (cst && LABEL) {
