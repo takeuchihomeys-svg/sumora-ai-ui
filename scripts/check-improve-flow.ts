@@ -146,6 +146,8 @@ function tailText(path: string, bytes = 2_000_000): string {
   } catch { return ""; }
 }
 
+/** 書いたばかりの結果のファイルは数えない分（係はファイル→ exam_runs の順に書く・12/27 の spco-on-1227 の偽の赤・#1888） */
+export const EXAM_RESULT_IN_FLIGHT_MIN = 5;
 /** 手元の試験の列の事実（係の鍵・48時間の結果の名前・24時間の「DBには残せません」の行） */
 export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam-queue")): { runners: FlowRunner[]; fileLabels: string[]; noKeyLines: number } {
   const started: number[] = [];
@@ -166,7 +168,8 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
   const fileLabels = existsSync(resDir)
     // 結果のファイルは入れ直し（exam-runs-sync）と同じ isQueueResultFile（.reps・.underlay・.leak-note は結果でない＝exam_runs に入らない）。
     //   12/24 4:00 の点検で .reps を「DB に無い結果」に数える偽の赤が出た（srdc-on-1223b.reps・voa-on-1223b.reps）＝選び方が2つあって食い違っていた
-    ? readdirSync(resDir).filter((f) => isQueueResultFile(f)).filter((f) => { try { return nowMs - statSync(join(resDir, f)).mtimeMs <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
+    //   2026-12-27 統括役（#1888）: 係はファイル→ exam_runs の順に書く（ふだん数秒）。書いて EXAM_RESULT_IN_FLIGHT_MIN 分の内のファイルは書きかけとして数えない
+    ? readdirSync(resDir).filter((f) => isQueueResultFile(f)).filter((f) => { try { const age = nowMs - statSync(join(resDir, f)).mtimeMs; return age >= EXAM_RESULT_IN_FLIGHT_MIN * 60_000 && age <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
     : [];
   // 「DBには残せません」は、今の係の中で一番古い起動より後の行だけ数える（起動し直す前の古い係の行で、直した後も24時間赤が続かないように）
   const since = new Date(Math.max(nowMs - 24 * H, ...(started.length === RUNNER_LOCKS.length ? [Math.min(...started)] : []))).toISOString();

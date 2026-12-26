@@ -78,6 +78,21 @@ t("12/26 20:55 の本番の型なし 1本（柱の今の行に決まりが無い
   assert.equal(stallTally([r]).find((x) => x.type === "untyped"), undefined);
 });
 
+// 12/27 06:57 の本番（朝の1枚 memory/self_improve_daily/2026-12-26.md の 275・310・339 行）で「型なし」に出た3本（統括役 #1888）
+t("12/27 06:57 の本番の型なし 3本に型が付く（DB につながっていない・書き手が止まった・晩の表の持ち主）", () => {
+  const NEW = [
+    { id: "exam_results_in_db", why: "DB に無い結果 1本（spco-on-1227）" },
+    { id: "metric_families_flowing", why: "止まった 1（estimate 最後 12-23・いつもは毎日・audit-domain-close-metrics〔晩の一覧〕）／見ている 113族・参考: 1〜2日だけ 3（image_mismatch 12-10・image_reach 12-10・ext 12-23）" },
+    { id: "realmiss_nightly", why: "12/26 の晩: 壊れた（main の組 rt-main-1226 が終わりの番号 1（失敗あり（終わりの番号 1）））・直近4晩: 流れた 2・積まれなかった 0・壊れた 2" },
+  ];
+  assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, state: "bad" })), ["not_shipped", "owner_stalled", "owner_stalled"]);
+  // 表が無ければ3本とも型なし（理由の文では決まらない＝id の表で決める）
+  assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, id: "zzz", state: "bad" })), ["untyped", "untyped", "untyped"]);
+  // 12/26 20:05 の26本に足しても型なし 0
+  const all = [...REDS_1226, ...NEW].map((r) => ({ ...r, state: "bad" }));
+  assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
+});
+
 t("判定が付けた型が先・赤でない行は数えない・型の無い赤は型なし", () => {
   assert.equal(stallTypeOf({ id: "recurring_jobs_running", state: "bad", why: "直しが効かなかった 1（x）", stall: "owner_stalled" }), "owner_stalled");
   assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "何かがおかしい" }), "untyped");

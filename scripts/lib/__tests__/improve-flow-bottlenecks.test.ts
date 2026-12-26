@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, EXAM_RESULT_IN_FLIGHT_MIN, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
@@ -749,10 +749,13 @@ t("試験の結果の名: .reps・.underlay・.leak-note と48時間より前は
   const dir = mkdtempSync(join(tmpdir(), "exam-queue-"));
   try {
     mkdirSync(join(dir, "results"));
-    for (const n of ["rt-a.json", "srdc-on-1223b.reps.json", "night-base.underlay.json", "x.leak-note.json", "old-run.json", "notes.txt"]) writeFileSync(join(dir, "results", n), "{}");
+    for (const n of ["rt-a.json", "srdc-on-1223b.reps.json", "night-base.underlay.json", "x.leak-note.json", "old-run.json", "notes.txt", "fresh-run.json"]) writeFileSync(join(dir, "results", n), "{}");
     const old = (Date.now() - 72 * 3_600_000) / 1000; utimesSync(join(dir, "results", "old-run.json"), old, old);
+    // 2026-12-27 統括役（#1888）: 書いて5分の内（係が exam_runs に書く前）は数えない＝fresh-run は今書いたまま・rt-a は10分前に書いた物
+    const tenMin = (Date.now() - 10 * 60_000) / 1000; utimesSync(join(dir, "results", "rt-a.json"), tenMin, tenMin);
     const facts = localExamFacts(Date.now(), dir);
     assert.deepEqual(facts.fileLabels, ["rt-a"]);
+    assert.equal(EXAM_RESULT_IN_FLIGHT_MIN, 5);
     assert.equal(st({ ...green, exam: { fileLabels: facts.fileLabels, dbLabels: ["rt-a"], noKeyLines: 0 } }, "exam_results_in_db").state, "ok");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

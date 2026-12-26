@@ -114,6 +114,7 @@ import type { RealmissAutoMark, RealmissGateCounts } from "./lib/realmiss-auto";
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
 import { dictSelect, examDictionaryMode } from "./lib/exam-dictionary";
+import { createPendingWrites, settleLogLine } from "./lib/pending-writes"; // 2026-12-27 統括役（#1888）: 依頼の終わりの書き込みを同期の長い仕事の前に待つ
 export { cheapNow, maxExamsNow } from "./lib/exam-conductor-core";
 
 const args = process.argv.slice(2);
@@ -1262,6 +1263,9 @@ async function shadowSkipAtRun(j: ExamJob & { file: string }): Promise<boolean> 
     return true;
   } catch { return false; }
 }
+// 2026-12-27 統括役（#1888・流れの点検 exam_results_in_db の偽の赤）: 依頼の終わりの DB の書き込み（exam_runs・脚ごとの欠け）を覚え、見回りの頭で待つ
+//   （待たずに流すと、直後の同期の長い仕事＝朝の1枚 22分の間ずっと書き込みが止まる・scripts/lib/pending-writes.ts の注）
+const PENDING_DB = createPendingWrites();
 // 2026-12-08 作業員C（統括役・係が16時間止まっていた）: 係の鍵の鼓動と、他の係の止まりの見張り（scripts/lib/runner-lock.ts）
 let RUN_LOCK_PATH: string | null = null;
 /** 鍵の鼓動を書く。blockMs＝これから同期で止まる長さ（その間は止まり扱いにしない） */
@@ -1387,7 +1391,7 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
    *   ⚠ 失敗しても統括は止めない（今まで通りファイルで動く）。
    */
   try {
-    void (async () => {
+    void PENDING_DB.track((async () => {
       const { toExamRunFromConductor, upsertExamRun } = await import("../app/lib/exam-runs");
       const plan = loadPlan(j.label);
       const row = toExamRunFromConductor(
@@ -1409,7 +1413,7 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
           if (a.line) log(`  台帳に結果の印: ${(await la.attachRunToDb(db() as never, a)).line}`);
         }
       }
-    })().catch((e) => log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
+    })().catch((e) => log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`)));
   } catch (e) {
     log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
   }
@@ -1424,11 +1428,11 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
       const legs = collectJobMatMissLegs({ resultsDir: resultsDirOf(j.cwd), jobLabel: j.label, cmdLabels: cmdLabelsOf((j.cmds ?? []).map((c) => splitCmdArgs(c))), t0, snapDayFallback: snapDayOf(env, t0) });
       if (legs.rows.length || legs.stale.length) log(`  ${matMissLegsLogLine(legs.rows, legs.stale)}`);
       if (legs.rows.length) {
-        void (async () => {
+        void PENDING_DB.track((async () => {
           refreshServiceKey("脚ごとの欠けを DB に残す前");
           const w = await writeMatMissLegs(db() as never, legs.rows);
           log(w.ok ? `  DBにも残しました（quality_daily exam_matmiss:leg・${w.n}脚）` : `  脚ごとの欠けを DB に残せません（${w.error}）※ファイルには残っています`);
-        })().catch((e) => log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
+        })().catch((e) => log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`)));
       }
     } catch (e) {
       log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
@@ -2420,6 +2424,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
     for (;;) {
+      // 2026-12-27 統括役（#1888・流れの点検 exam_results_in_db の偽の赤）: 前の依頼の終わりの DB の書き込みを、この見回りの同期の長い仕事
+      //   （晩の費用0の仕事・朝の回・朝の1枚）より前に待つ（最大60秒・scripts/lib/pending-writes.ts の注）
+      { const s = await PENDING_DB.settle(); const l = settleLogLine(s); if (l) log(l); }
       serviceKeyPresentOrNotify(startedAt); // 2026-12-23 W2: 見回りごと（鍵がある時はファイルを読まない）
       // 2026-12-05 作業員D（積む前の関所・④ 固まりの見張り・EXAM_STALE_CLAIM_SWEEP=off で止める）: 取った印（.claimed）のまま上限時間の2倍（最低80分）を越えた
       //   試験の依頼は、この係が今流している物ではない（流すのは1本ずつ・ここは1本の合間）＝固まり。済みに移して枠と晩の上限の数えを空ける
