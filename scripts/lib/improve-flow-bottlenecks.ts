@@ -22,7 +22,8 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
-import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow"; // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
+import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
+import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
 import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
@@ -83,6 +84,8 @@ export type FlowFacts = {
   ownerAnswers?: AnswerItemFact[] | null;
   /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
   fourCounts?: { row: FourCountsFact | null } | null;
+  /** 2026-12-27 統括役（#1879）: 連携の切れの輪の計画（scripts/lib/reach-gap-run.ts の reachGapFacts・読めない時は null） */
+  reachGaps?: { plan: ReachGapPlan } | null;
   rankHits?: RankHitsFacts | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
@@ -1111,6 +1114,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => fourCountsVerdict(f.fourCounts, f.nowMs),
   },
   {
+    // 2026-12-27 統括役（竹内さん 12/26 17時台「材料が届いていないと分かったら…本番の数で確かめられるまで直し切る輪」・12/27 0時台「仕組み作っていって」・KB 1bb0fcab・f06c2a00・#1879）:
+    //   4つの数（four_counts_tool）で見つけた連携の切れを、晩の仕事「連携の切れを台帳へ」（scripts/reach-gap-ledger.ts --apply）が段ごとの台帳の行にし、2晩 0 で数つきで閉じる。
+    //   ここは写し漏れ（作る・名簿の書き直し・閉じるが残っている）を赤にする。決まりと実物の試験は scripts/lib/reach-gap-rows.ts
+    id: "reach_gaps_linked",
+    label: "連携の切れ（持つのに届かない・使うが数えられない・届くのに使われない・一致から遠のいた）が台帳の行に入り、0 になった段の行は数つきで閉じている",
+    must: "毎晩の4つの数で同じ段が2晩続いた部品は、段ごとの台帳の行「連携の切れ: <段>」（柱3 の子）か結ぶ先（数えられない→#1770）に載る。段の部品が2晩 0 なら本番の数つきで閉じる（作業員の「直した」では閉じない）。遠のいたは揺れの幅の外（両側 8番以上・z ≤ −1.96）だけ",
+    owner: "統括役（#1879）",
+    next: "赤の時は晩の鎖の記録で「連携の切れを台帳へ」の rc を見る→手で scripts/reach-gap-ledger.ts を回して計画を読み、--apply で写す",
+    kb: ["1bb0fcab", "f06c2a00", "4b0a6d3c"],
+    ledgerItem: 1879,
+    judge: (f) => reachGapVerdict(f.reachGaps),
+  },
+  {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…毎回放置していってる」・KB e237c114・4b0a6d3c ③・#1837）:
     //   実物: 弱い所の表の開いた物 308件・出た回数 8,110・最後の fixed は 11/14。表から台帳（作業員の列）への道が無かった
     id: "weakness_table_linked",
@@ -1864,7 +1880,8 @@ export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   // 2026-12-26 統括役（竹内さんの決め KB 70417c22・#1882）: ⑤に試験と第2の竹内の輪のつなぎ目（試験の考え方の正本 exam-thinking-canon の C 採点・A 戻す）を足した
   { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）と第2の竹内との輪（考えの採点・結果を戻す）", rows: ["exam_from_all_records", "exam_pdca_st2_thoughts_scored", "exam_pdca_st2_misses_back"], ledger: [1835, 1882], owner: "作業員W2・作業員W1・統括役" },
   { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
-  { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },
+  // 2026-12-27 統括役（#1879）: ⑦に連携の切れの輪（4つの数→台帳→数で閉じる）の行を足した
+  { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）と切れの輪", rows: ["closed_without_measure", "four_counts_tool", "reach_gaps_linked"], ledger: [1838, 1770, 1879], owner: "統括役・作業員W1" },
   { no: "⑧", label: "見張りが動いている（見張り・繰り返す仕事・朝の自己改善）", rows: ["watch_running", "recurring_jobs_running", "self_improve_success_26h"], ledger: [1783], owner: "統括役" },
 ];
 export type MechanismState = "緑" | "赤" | "？" | "未" | "半";

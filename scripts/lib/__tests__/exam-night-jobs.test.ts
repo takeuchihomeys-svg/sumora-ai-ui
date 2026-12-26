@@ -49,13 +49,15 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
+// 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
+const BOSS_SIDE_STEPS = ["scripts/reach-gap-ledger.ts"];
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
 const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
 // 2026-12-15 作業員W1（#747）: shadow の当たりのスタッフ全体（--writer=all・他の仕事の json を読まない・上の竹内さん本人の行のすぐ後）は並びの確かめの外
 const W1_SIDE = (s: { args: string[] }) => s.args.includes("--writer=all");
 t("shadow の当たりのスタッフ全体は竹内さん本人の行のすぐ後", (() => { const xs = nightZeroCostSteps("x.json"); const i = xs.findIndex(W1_SIDE); return i > 0 && xs[i - 1].args[0].includes("audit-material-priority-hit") && !xs[i - 1].args.includes("--writer=all"); })());
-const st = nightZeroCostSteps("x.json").filter((s) => !W1_SIDE(s)).filter((s) => !L_STEPS.some((n) => s.args[0].includes(n)) && !A_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !C_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !D_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !F_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !W2_SIDE_STEPS.some((n) => s.args[0] === n) && !W1_SIDE_STEPS.some((n) => s.args[0] === n) && !QC_SIDE_STEPS.some((n) => s.args[0] === n));
+const st = nightZeroCostSteps("x.json").filter((s) => !W1_SIDE(s)).filter((s) => !L_STEPS.some((n) => s.args[0].includes(n)) && !A_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !C_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !D_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !F_SIDE_STEPS.some((n) => s.args[0].includes(n)) && !W2_SIDE_STEPS.some((n) => s.args[0] === n) && !W1_SIDE_STEPS.some((n) => s.args[0] === n) && !QC_SIDE_STEPS.some((n) => s.args[0] === n) && !BOSS_SIDE_STEPS.some((n) => s.args[0] === n));
 t("D の外の3つは毎晩ある", D_SIDE_STEPS.every((n) => nightZeroCostSteps("x.json").some((s) => s.args[0].includes(n))));
 t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり → 次の石 → 連携の升 → 連鎖 → 受け持ち表 → AIX の外れ → 覚えた表 → 割れの型の表 → on の後 → shadow の当たり → 辞書 → 週の組 → 影の自動返信 → 地図の木 → 試験を寄せる場面 → 条件の取り合い → 木の数え直し → 訴求の場面 → 地図の外の off の行", st.length === 27 && st[26].args[0].includes("audit-night-results") && st[26].args.includes("--apply") && st[25].args[0].includes("audit-exam-scene-coverage") && st[25].args.includes("--from=x.json") && st[23].args[0].includes("audit-closing-takeuchi") && st[24].args[0].includes("audit-closing-by-scene") && st[24].args.includes("--closing=x-closing.json") && st[24].args.includes("--from=x.json") && st[22].args[0].includes("audit-feeling-by-scene") && st[22].args.includes("--write") && st[21].args[0].includes("audit-off-reasons") && st[21].args.includes("--offparts") && st[21].args.includes("--gen=x-offparts.json") && !st[21].args.includes("--write") && st[20].args[0].includes("audit-appeal-by-scene") && st[20].args.includes("--from=x.json") && st[20].args.includes("--write") && st[18].args[0].includes("audit-condition-write-arbiter") && st[18].args.includes("--write") && st[15].args[0].includes("audit-shadow-auto") && st[16].args.includes("--tree-out=x-tree.json") && st[17].args[0].includes("audit-exam-focus-scenes") && st[19].args.includes("--tree=x-tree.json") && st[0].args[0].includes("route-progress") && st[1].args.includes("--from=x.json") && st[2].args[0].includes("backplan-hit") && st[2].args.includes("--from=x.json") && st[3].args[0].includes("backplan-miss") && st[4].args[0].includes("next-stone") && st[4].args.includes("--from=x.json") && st[5].args[0].includes("linkage-gap-recount") && st[6].args[0].includes("chain-patterns") && st[7].args[0].includes("conductor-ownership") && st[8].args[0].includes("aix-miss") && st[9].args[0].includes("learned-reach") && st[10].args[0].includes("build-claude-split") && st[11].args[0].includes("audit-on-after") && st[12].args[0].includes("audit-material-priority-hit") && st[13].args[0].includes("build-exam-dictionary") && st[14].args[0].includes("plan-week-combo"));
 { // 2026-12-25 作業員W1（統括役 12/25 03:43・#1682／#1681）: 全部の記録の表 → 作戦の表の読み出し → 地図の監査 の順で晩の一番初め・書き手の札は毎晩1本
@@ -191,6 +193,16 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const has = (p: string) => existsSync(join(ROOT, p));
   const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
   for (const f of [K, N]) { const r = llmReachOf(f, read, has, safe); t(`${f}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(f) && r.files > 1 && r.hits.length === 0, r.hits); }
+}
+{ // 2026-12-27 統括役（台帳 #1879）: 連携の切れを台帳へ＝毎晩1本・統括の受け持ち表（4つの数を書く）のすぐ後・--apply・LLM 0
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const R = "scripts/reach-gap-ledger.ts"; const at = xs.findIndex((x) => x.args[0] === R);
+  t("#1879: 連携の切れを台帳へは毎晩1本・統括の受け持ち表のすぐ後（同じ晩の4つの数を読む）・--apply・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === R).length === 1 && xs[at - 1].args[0] === "scripts/audit-conductor-ownership.ts" && xs[at].args.includes("--apply") && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5, at);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const r = llmReachOf(R, read, has);
+  t("#1879: 連携の切れを台帳へは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(R) && r.files > 1 && r.hits.length === 0, r.hits);
+  t("#1879: 外の名簿は1本ちょうど（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 1 && BOSS_SIDE_STEPS.every((n) => xs.some((x) => x.args[0] === n)));
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

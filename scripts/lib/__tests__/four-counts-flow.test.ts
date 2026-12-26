@@ -62,7 +62,7 @@ t("流れの点検の行と部品⑦: four_counts_tool の行があり、⑦は�
   assert.ok(row, "four_counts_tool の行が無い");
   assert.ok(row!.label.includes(FOUR_COUNTS_METRIC));
   const p7 = MECHANISM_PARTS.find((p) => p.no === "⑦")!;
-  assert.deepEqual(p7.rows, ["closed_without_measure", "four_counts_tool"]);
+  assert.deepEqual(p7.rows, ["closed_without_measure", "four_counts_tool", "reach_gaps_linked"]); // 2026-12-27 統括役（#1879）: 切れの輪の行を足した
   const base = { nowMs: at("12-26 21:15") } as Parameters<NonNullable<typeof row>["judge"]>[0];
   assert.equal(row!.judge({ ...base, fourCounts: { row: null } }).state, "unknown");
   assert.equal(row!.judge({ ...base, fourCounts: null }).state, "unknown");

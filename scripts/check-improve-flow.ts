@@ -33,6 +33,7 @@ import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
+import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#1879）: 連携の切れの輪（読むだけ・quality_daily own:* と台帳の切れの行）
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
@@ -1125,6 +1126,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   // 2026-12-26 統括役（#1838・#1770・部品⑦）: 4つの数（own:_reach:summary）の一番新しい1行
   const fourCountsQ = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", FOUR_COUNTS_METRIC).eq("scope", "all").order("day", { ascending: false }).range(0, 0);
   const fourCounts = fourCountsQ.error ? null : { row: fourCountsFactOf(((fourCountsQ.data ?? []) as Array<{ day: string; value: unknown; n: unknown; detail: unknown }>)[0] ?? null) };
+  const reachGaps = await reachGapFacts(sb, nowMs).catch(() => null);
   const rankHits = await rankHitsFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③・部品④）: 並べの写しの新しさと7日の当たり（quality_daily の2つの metric）
   return {
     nowMs,
@@ -1172,6 +1174,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronFixNotes,
     ownerAnswers,
     fourCounts,
+    reachGaps,
     rankHits,
     gateTests: gateTestsFacts(),
     settingsReach,

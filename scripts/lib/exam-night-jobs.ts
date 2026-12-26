@@ -114,6 +114,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "連鎖の型（quality_daily）", args: ["scripts/audit-chain-patterns.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 10 },
     // 2026-11-26 作業員A（#662）: 統括の受け持ち表（持つ／使う／反映する・7日・DB は書くだけ）
     { name: "統括の受け持ち表（quality_daily）", args: ["scripts/audit-conductor-ownership.ts", "--days=7", "--write"], timeoutMin: 5 },
+    // 2026-12-27 統括役（台帳 #1879・竹内さん 12/26 17時台「届いたと本番の数で確かめられるまで直し切る輪」・12/27「仕組み作っていって」）: 上の4つの数で同じ段
+    //   （持つのに届かない／使うが数えられない／届くのに使われない／一致から遠のいた（揺れの幅の外））が2晩続いた部品を段ごとに1行の台帳へ・2晩 0 で数つきで閉じる
+    //   （DB は quality_daily own:* と work_items の軽い読み＋台帳の行だけ書く・LLM 0）。流れの点検 reach_gaps_linked が写し漏れを赤にする
+    { name: "連携の切れを台帳へ（reach-gap-ledger・#1879）", args: ["scripts/reach-gap-ledger.ts", "--apply"], timeoutMin: 5 },
     // 2026-11-30 作業員L（輪の表の「手」の段を自動に・統括役の頼み・どれも LLM 0・読むだけ）: 統括の3つを先に、ブレイン・書き手・関係の地図の見つけ口も
     { name: "統括の判断の外れ（check-conductor・gap-intake の口）", args: ["scripts/check-conductor.ts", "--days=7", `--out=${jsonPath}.check-conductor.json`], timeoutMin: 10 },
     { name: "統括の受け持ち表の段（audit-conductor-duty）", args: ["scripts/audit-conductor-duty.ts"], timeoutMin: 5 },
