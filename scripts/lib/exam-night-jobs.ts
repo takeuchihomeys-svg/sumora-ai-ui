@@ -97,6 +97,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "試験の問題の今どこの読み違い（exam-route-misread.json）", args: ["scripts/audit-exam-route-misread.ts", "--days=14", `--json=${jsonPath}.exam-route-misread.json`], timeoutMin: 5 },
     // 2026-12-24 夜 作業員W1（#1649・竹内さんの決め be7569b1・統括役 12/24 夜「札を付ける台本は毎晩、係の予定で回す」）: 問題ごとの書き手の札と作り直しの印（scripts/brain-exam/writer-labels.json だけ・
     //   材料で決まらない問題だけ messages を1問1回読む・2回目からは変わった問題と7日たった分からないだけ）。流れの点検 exam_writer_labels が見る
+    // 2026-12-26 作業員W2（台帳 #1835・統括役 12/26 18時台「夜の作り直しでこの欄を写す所が一度も動いていません」・KB 70417c22 の (3)）: 問題に結んだ第2の竹内の考えの id を
+    //   problems.json の thoughts 欄に写す（表 takeuchi_thought_problems の status=in_exam を1回軽く読む・LLM 0・会話は読まない・表が読めない晩は問題集に触らない）。W1 の採点（#1832 ②）が読む欄
+    { name: "問題集の考えの欄（problems.json の thoughts・#1835）", args: ["scripts/exam-problem-thoughts.ts"], timeoutMin: 5 },
     { name: "試験の問題の書き手の札（writer-labels.json）", args: ["scripts/exam-writer-labels.ts", "--write"], timeoutMin: 10 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
     { name: "地図の先読みの当たり（quality_daily）", args: ["scripts/audit-route-backplan-hit.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
