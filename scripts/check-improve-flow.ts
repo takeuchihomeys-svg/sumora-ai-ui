@@ -33,6 +33,7 @@ import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
+import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 2026-12-27 統括役: 試験の輪で数えるのはお客様の番の考えだけ（働き方の work の考えを数えない・second-takeuchi-thoughts.test の構造の点検）
 import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#1879）: 連携の切れの輪（読むだけ・quality_daily own:* と台帳の切れの行）
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
@@ -1017,7 +1018,7 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
   // 2026-12-26 統括役（KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C 採点・A 戻す）。考え 45本・考えと問題 77行・試験の印の予想（7日）＝どれも数百行まで
   const [st2Thoughts, st2Links, st2Preds] = await Promise.all([
-    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thoughts").select("id, scenes, hit_n, miss_n, outside_n, last_scored_at, retired_by").order("id").range(from, to), { max: 5000, label: "takeuchi_thoughts（試験と第2の竹内）" })),
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thoughts").select("id, scenes, hit_n, miss_n, outside_n, last_scored_at, retired_by").not("scenes", "cs", ST2_NOT_WORK_CS).order("id").range(from, to), { max: 5000, label: "takeuchi_thoughts（試験と第2の竹内）" })),
     safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thought_problems").select("thought_id, problem_id, status, retired_at").order("thought_id").order("problem_id").range(from, to), { max: 20000, label: "takeuchi_thought_problems（試験と第2の竹内）" })),
     safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_predictions").select("id, predicted_by, predicted_at, verdict, miss_layer, miss_thought_id").like("predicted_by", "exam:%").gte("predicted_at", since7).order("id").range(from, to), { max: 20000, label: "takeuchi_predictions（試験の印・7日）" })),
   ]);
