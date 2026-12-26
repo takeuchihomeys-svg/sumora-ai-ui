@@ -6,11 +6,14 @@
 //     ④ takeuchi_predictions（target_kind send・predicted_by exam:<回の名>・人の当たり外れは上書きしない・同じ回の2度書きは --replace の時だけ）
 //   LLM は呼ばない（試験の回は係が流す。この台本は計画と採点と書き戻しだけ）。読みは全部頁で読む
 // 実行（exam-night で・問題集 problems.json・正解 spec.json・結果 results/<label>.jsonl はそこにある）:
-//   ① npx tsx --env-file=.env.local scripts/thought-exam.ts --plan [--reps=3] [--harm=2] [--min=5] [--only=q001,q002] [--usd-per-rep=0.08] [--save]
-//        --save で <exam-cache>/thought-exam/<計画の名>/run-<n>.inject.json と run-<n>.manifest.json を置く（DB には書かない）・積む口を出す（積むのは統括役の確認の後）
+//   ① npx tsx --env-file=.env.local scripts/thought-exam.ts --plan [--reps=3] [--harm=2] [--min=5] [--only=q001,q002] [--usd-per-rep=0.08] [--problems=<問題集>] [--save]
+//        --save で <exam-cache>/thought-exam/<計画の名>/ に run-<n>.inject.json・run-<n>.manifest.json・problems.json（全部の回の問題の写し）を置く（DB には書かない）・
+//        積む口を出す（積むのは統括役の確認の後）: off（渡さない・全部の回の問題の和で1本）と on（回ごと）を runner=cmd で。どちらも --baseline を付けない
+//        （係の前（main）は off にならない: 前の子にも BRAIN_EXAM_INJECT_FILE が渡り、EXAM_BRAIN_PROVIDER が消える＝2026-12-27 01時台に統括役へ訂正）。
+//        晩を分ける時（統括役 12/27: 12/27 の晩 off・12/28 の晩 on）は同じ版の作業ツリー（--cwd）に固定する
 //   ②③ npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=<考えを渡した回の名> --off=<渡さない回の名> --manifest=<run-n.manifest.json> [--write]
-//        控え <exam-cache>/thought-exam/scores.json は on の回の名ごとに置き換え（2度数えない）・表の列は控えの合計
-//   ④ npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=<回の名> --side=on|off [--manifest=<on の時>] [--write] [--replace]
+//        控え <exam-cache>/thought-exam/scores.json は on の回の名ごとに置き換え（2度数えない）・表の列は控えの合計・当てすぎは問題ごとに off と on の合格の数で比べる
+//   ④ npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=<回の名> --side=on|off [--manifest= と --off=<渡さない回の名>（on の時）] [--problems=<写し>] [--write] [--replace]
 // 試験: scripts/lib/__tests__/thought-exam.test.ts
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,10 +24,11 @@ import { ownerTextNames } from "../app/lib/second-takeuchi-records";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readThoughtLinks } from "./lib/exam-problem-thoughts";
+import { readGateExcluded } from "./lib/exam-application-gate";
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
 import {
-  examPredictionRows, injectFileOf, keepHumanVerdicts, manifestOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, totalScoresOf, withPairScores,
-  EXAM_PROBLEM_RE, THOUGHT_EXAM_PREDICTED_BY_PREFIX, type ExamLine, type ExamProblemLite, type ExistingPrediction, type RunManifest, type ScoreLedger, type ThoughtRow,
+  examPredictionRows, injectFileOf, keepHumanVerdicts, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, totalScoresOf, withPairScores,
+  EXAM_PROBLEM_RE, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_RUN_ENV, type ExamLine, type ExamProblemLite, type ExistingPrediction, type RunManifest, type ScoreLedger, type ThoughtRow,
 } from "./lib/thought-exam";
 
 const argv = process.argv.slice(2);
@@ -83,31 +87,53 @@ async function plan() {
   const probF = arg("problems", join(EXAM_DIR, "problems.json"));
   if (!existsSync(probF)) fail(`問題集が無い: ${probF}`);
   const only = new Set(arg("only").split(",").filter(Boolean));
-  const ids = (JSON.parse(readFileSync(probF, "utf8")) as Array<{ id?: unknown }>).map((p) => String(p?.id ?? "")).filter((id) => EXAM_PROBLEM_RE.test(id) && (!only.size || only.has(id)));
+  // brain-exam は門の外の問題を回す前に外す（readGateExcluded）＝計画も同じ物を外す（回らない問題を計画に入れない）
+  const gate = readGateExcluded(process.cwd());
+  const allProblems = JSON.parse(readFileSync(probF, "utf8")) as Array<{ id?: unknown }>;
+  const ids = allProblems.map((p) => String(p?.id ?? "")).filter((id) => EXAM_PROBLEM_RE.test(id) && !gate.has(id) && (!only.size || only.has(id)));
   const lk = await readThoughtLinks(sb);
   if (!lk.links) fail(`考え⇔問題の結びを読めない: ${lk.why}`);
   const thoughts = await readThoughts();
   const p = planThoughtRuns({ problems: ids, links: lk.links!.links, thoughts, reps, minShows, harmPerThought: harm });
   const planId = `thx${jstStamp()}`;
   const nPairs = p.runs.reduce((s, r) => s + r.pairs.length, 0);
-  console.log(`計画 ${planId}: 考え ${Object.keys(p.perThought).length}本・回 ${p.runs.length}・問題×考え ${nPairs}・問題×回 ${nPairs * p.reps}（on の回だけ・off は同じ問題の main の結果）・見込み $${(nPairs * p.reps * usd).toFixed(2)}（1問1回 $${usd}）`);
+  const offIds = offProblemsOf(p);
+  const onUsd = nPairs * p.reps * usd, offUsd = offIds.length * p.reps * usd;
+  console.log(`計画 ${planId}: 考え ${Object.keys(p.perThought).length}本・回 ${p.runs.length}・問題×考え ${nPairs}・見込み $${(onUsd + offUsd).toFixed(2)}（1問1回 $${usd}）`);
+  console.log(`  on（考えを渡す・回ごとに1本）: 問題×回 ${nPairs * p.reps}・$${onUsd.toFixed(2)}／off（渡さない・全部の回の問題の和で1本）: ${offIds.length}問×${p.reps}回＝${offIds.length * p.reps}・$${offUsd.toFixed(2)}`);
+  console.log(`  （係の前（main）は off にならない: 前の子にも BRAIN_EXAM_INJECT_FILE が渡り、EXAM_BRAIN_PROVIDER が消える＝どちらも runner=cmd で --baseline を付けない）`);
   for (const r of p.runs) console.log(`  回${r.n}: 問題 ${r.pairs.length}（結び ${r.pairs.filter((x) => x.side === "linked").length}・当てすぎを見る ${r.pairs.filter((x) => x.side === "harm").length}）`);
   for (const [id, t] of Object.entries(p.perThought)) console.log(`  ${id}: 結んだ問題 ${t.linked}/${t.linkedAvail}・当てすぎを見る ${t.harm}${t.short ? `・5回に届かない（${t.linked}問×${p.reps}回）` : ""}`);
-  console.log(`  外した: 知らない考えの結び ${p.skipped.unknownThought}・試験の外の結び ${p.skipped.notInExam}・当てすぎを見る問題が無い考え ${p.skipped.noHarmPool}`);
-  if (!has("save")) { console.log("\n（置かない: --save で渡す文と控えを exam-cache に置く・DB には書かない）"); return; }
+  console.log(`  外した: 知らない考えの結び ${p.skipped.unknownThought}・試験の外の結び ${p.skipped.notInExam}・当てすぎを見る問題が無い考え ${p.skipped.noHarmPool}・門の外の問題 ${gate.size ? allProblems.filter((x) => gate.has(String(x?.id ?? ""))).length : 0}`);
+  if (!has("save")) { console.log("\n（置かない: --save で渡す文と控えと問題の写しを exam-cache に置く・DB には書かない）"); return; }
   const names = await readNames();
   const byId = new Map(thoughts.map((t) => [t.id, t]));
   const dir = join(LEDGER_DIR, planId);
   mkdirSync(dir, { recursive: true });
   const madeAt = new Date().toISOString();
-  console.log(`\n置いた: ${dir}`);
+  // on と off と予想の行が同じ問題を読むよう、和の問題だけ写す（元の問題集が晩の間に替わっても揃う）
+  const keep = new Set(offIds);
+  const snapF = join(dir, "problems.json");
+  writeFileSync(snapF, JSON.stringify(allProblems.filter((x) => keep.has(String(x?.id ?? ""))), null, 1));
+  const q = (s: string) => `"${s.replace(/\\/g, "/")}"`;
+  const qq = (s: string) => `\\"${s.replace(/\\/g, "/")}\\"`;
+  const capOf = (n: number) => Math.max(0.5, Math.ceil(n * p.reps * usd * 1.25 * 10) / 10).toFixed(1);
+  const cwd = process.cwd();
+  const addLine = (label: string, ids: ReadonlyArray<string>, envs: ReadonlyArray<string>) =>
+    `    npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${label} --owner=作業員W2 --runner=cmd --night --cap-usd=${capOf(ids.length)} --cwd=${q(cwd)} --env=${q([...envs, ...THOUGHT_EXAM_RUN_ENV].join(","))} --cmd="scripts/brain-exam.ts --label=${label} --problems=${qq(snapF)} --only=${ids.join(",")} --stage=brain --repeat=${p.reps} --no-judge --conv=auto"`;
+  console.log(`\n置いた: ${dir}（問題の写し ${offIds.length}問）`);
+  console.log(`  積み方（費用あり・積む前に統括役の確認・同じ作業ツリーで同じ晩に on と off）:`);
+  const offLabel = `${planId}-off`;
+  console.log(`  off（渡さない）:\n${addLine(offLabel, offIds, [])}`);
   for (const r of p.runs) {
     const injF = join(dir, `run-${r.n}.inject.json`), manF = join(dir, `run-${r.n}.manifest.json`);
     writeFileSync(injF, JSON.stringify(injectFileOf(r, byId, names), null, 1));
     writeFileSync(manF, JSON.stringify(manifestOf(planId, r, p, byId, madeAt), null, 1));
-    console.log(`  回${r.n} の積み方（費用あり・積む前に統括役の確認）:\n    npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${planId}-r${r.n} --owner=作業員W2 --switch=BRAIN_EXAM_INJECT_FILE --env=BRAIN_EXAM_INJECT_FILE=${injF.replace(/\\/g, "/")},EXAM_BRAIN_PROVIDER=openai --cwd=${process.cwd().replace(/\\/g, "/")} --only=${r.pairs.map((x) => x.problem).join(",")} --stage=brain --repeat=${p.reps}`);
-    console.log(`    採点: npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=${planId}-r${r.n} --off=<同じ問題の main の回> --manifest=${manF.replace(/\\/g, "/")}`);
+    console.log(`  回${r.n}（渡す）:\n${addLine(`${planId}-r${r.n}`, r.pairs.map((x) => x.problem), [`BRAIN_EXAM_INJECT_FILE=${injF.replace(/\\/g, "/")}`])}`);
+    console.log(`    採点: npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=${planId}-r${r.n} --off=${offLabel} --manifest=${q(manF)}`);
+    console.log(`    予想の行: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${planId}-r${r.n} --side=on --off=${offLabel} --manifest=${q(manF)} --problems=${q(snapF)}`);
   }
+  console.log(`  予想の行（off）: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${offLabel} --side=off --problems=${q(snapF)}`);
 }
 
 async function score() {
@@ -123,7 +149,7 @@ async function score() {
   const next = withPairScores(led, on, { off, plan: man.plan ?? null, run: man.run ?? null, at: new Date().toISOString(), scores: r.scores });
   const totals = totalScoresOf(next);
   console.log(`採点 on ${on}・off ${off}（読めない行 on ${a.bad}・off ${b.bad}・数えない行 on ${r.skippedOn}・off ${r.skippedOff}）${replaced ? "・控えの同じ回を置き換える" : ""}`);
-  for (const x of r.scores) console.log(`  ${x.id}: 渡した ${x.shown}・当たり ${x.hit}（直った ${x.gain}）・外れ ${x.miss}・当てすぎ ${x.harm}・害なし ${x.neutral}・off なし ${x.noOff}`);
+  for (const x of r.scores) console.log(`  ${x.id}: 渡した ${x.shown}回・当たり ${x.hit}（直った ${x.gain}）・外れ ${x.miss}｜当てすぎを見る問題（問題ごと・当たりに混ぜない）: 崩した ${x.harm}・害なし ${x.neutral}・off なし ${x.noOff}`);
   const sure = sureListOf(totals);
   console.log(`合計（控えの回 ${Object.keys(next.pairs).length}）: ${totals.map((x) => `${x.id} ${x.hit}/${x.hit + x.miss}・当てすぎ ${x.harm}`).join("／") || "なし"}`);
   console.log(`確かな物（5回以上・7割・当てすぎ0）: ${sure.map((x) => x.id).join("・") || "なし"}`);
@@ -148,6 +174,11 @@ async function predict() {
   if (sideArg !== "on" && sideArg !== "off") fail("--side は on か off");
   const side: "on" | "off" = sideArg === "on" ? "on" : "off";
   const man = side === "on" ? readManifest(arg("manifest")) : null;
+  // on の回の当てすぎを見る問題は off の回と比べて崩したかを決める（統括役 12/27 ③）＝on には off の回の名が要る
+  const offLabel = arg("off");
+  if (side === "on" && !offLabel) fail("--side=on は --off=<渡さない回の名> が要る（当てすぎを見る問題は off と比べて崩したかだけを数える）");
+  if (side === "on" && offLabel === label) fail("on と off が同じ回");
+  const offLines = side === "on" ? readJsonl(join(RESULTS, `${offLabel}.jsonl`)) : null;
   const lines = readJsonl(join(RESULTS, `${label}.jsonl`));
   const specF = arg("spec", join(EXAM_DIR, "spec.json"));
   if (!existsSync(specF)) fail(`正解の表が無い: ${specF}`);
@@ -167,14 +198,15 @@ async function predict() {
   const version = existsSync(probF) ? createHash("sha256").update(readFileSync(probF)).digest("hex").slice(0, 12) : "不明";
   const thoughts = await readThoughts();
   const names = await readNames();
-  const built = examPredictionRows({ label, side, lines: lines.rows, problems, manifest: man, thoughts: new Map(thoughts.map((t) => [t.id, t])), names, problemsVersion: version, nowIso: new Date().toISOString() });
+  const built = examPredictionRows({ label, side, lines: lines.rows, problems, manifest: man, thoughts: new Map(thoughts.map((t) => [t.id, t])), names, problemsVersion: version, nowIso: new Date().toISOString(), offLines: offLines?.rows ?? null });
   const by = `${THOUGHT_EXAM_PREDICTED_BY_PREFIX}${label}`;
   const existing = await readAll<ExistingPrediction>("takeuchi_predictions", (a, b) => sb.from("takeuchi_predictions").select("target_ref, predicted_by, verdict, verdict_by, verdict_at, miss_layer, miss_thought_id, new_axis, note").eq("target_kind", "send").eq("predicted_by", by).order("id").range(a, b));
   const out = keepHumanVerdicts(built.rows, existing);
   const vc = new Map<string, number>(), lc = new Map<string, number>();
   for (const x of out.rows) { vc.set(String(x.verdict), (vc.get(String(x.verdict)) ?? 0) + 1); if (x.miss_layer) lc.set(x.miss_layer, (lc.get(x.miss_layer) ?? 0) + 1); }
   const s = built.skipped;
-  console.log(`予想の行 ${by}（${side}）: ${out.rows.length}行・${[...vc].map(([k, n]) => `${k} ${n}`).join("・")}・外れの層 ${[...lc].map(([k, n]) => `${k} ${n}`).join("・") || "なし"}・人の当たり外れを残す ${out.kept}`);
+  console.log(`予想の行 ${by}（${side}）: ${out.rows.length}行・${[...vc].map(([k, n]) => `${k === "null" ? "当たり外れなし" : k} ${n}`).join("・")}・外れの層 ${[...lc].map(([k, n]) => `${k} ${n}`).join("・") || "なし"}・人の当たり外れを残す ${out.kept}`);
+  if (side === "on") console.log(`  当てすぎを見る問題（当たりに混ぜない・off ${offLabel} と道の合った数で比べる）: 崩した＝はみ出し ${built.harm.broke}・害なし ${built.harm.fine}・off なし ${built.harm.noOff}（off の読めない行 ${offLines?.bad ?? 0}）`);
   console.log(`  作らない: 正解の表に無い ${s.noProblem}・番の無い ${s.noTurn}・竹内さん本人でない ${s.notTakeuchi}・失敗の回だけ ${s.errorOnly}・知らない考え ${s.unknownThought}・同じ番の2つ目（q:<問題 id> に） ${s.dupTurn}・読めない行 ${lines.bad}`);
   if (!WRITE) { console.log("\n（書かない: --write で takeuchi_predictions へ）"); return; }
   if (existing.length && !has("replace")) fail(`止めた: 同じ回（${by}）の行が既に ${existing.length}行ある＝2度書き。書き直す時だけ --replace（人の当たり外れは残す）`);
