@@ -1,7 +1,7 @@
 // 2026-12-23 W2（統括役の頼み: 1晩の上限 $10 に収める・問題ごとの段・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）
 // 実行: npx tsx scripts/lib/__tests__/realmiss-plan.test.ts
 import assert from "node:assert/strict";
-import { interleaveByScene, largestRemainder, lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type PlanProblem } from "../realmiss-plan";
+import { choosePlanFile, interleaveByScene, largestRemainder, lastIncludedOf, PLAN_UNIT, planLines, planNight, prevAddedDeferredOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanProblem } from "../realmiss-plan";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
@@ -51,5 +51,53 @@ const kp = problems.map((p) => (p.id === "g6" ? { ...p, keep: true } : p));
 const keep = planNight({ problems: kp, capUsd: 0.6, groups: 2, reps });
 t("減らさない守り: 減らしても残る・足した問題の部の後ろ・守りの数と減らした数に入れない", keep.parts.added.join() === "a1,g6" && !keep.parts.guard.includes("g6") && !keep.guards.deferred.some((d) => d.id === "g6") && keep.guards.total === 9 && keep.guards.keepIds.join() === "g6");
 t("減らさない守り: 見込みは上限の内・足した問題の部の回に入る", keep.est.usdPerGroup <= 0.3 + 1e-9 && keep.est.byPart.added.problems === 2 && keep.repsOf.g6 === 1 && planLines(keep).join("\n").includes("減らさない守り"));
+
+// ─── 2026-12-27 W2（#1707）: 足した組（a）を次の晩へ回す口（--defer-added・既定 off） ───
+// 形＝組み方の手の中の分かれ道（今夜流す／次の晩へ）。合流＝次の晩は口を付けなければ名簿の全部が流れる。どの問題も 今夜の3つの部・次の晩へ回した足した問題・明晩に回した守り のどれか1つにだけ入る（落ちない・重ならない）
+const placed = (p: NightPlan) => [...p.parts.miss, ...p.parts.added, ...p.parts.guard, ...(p.addedDeferred ?? []).map((d) => d.id), ...p.guards.deferred.map((d) => d.id)];
+const conserved = (p: NightPlan, ps: ReadonlyArray<PlanProblem>) => { const xs = placed(p); return xs.length === ps.length && new Set(xs).size === ps.length && ps.every((q) => xs.includes(q.id)); };
+t("既定（口なし）: 今まで通り・回した欄は空・どの問題も1か所にだけ", cut.addedDeferred?.length === 0 && cut.addedDeferredAgain === null && conserved(cut, problems) && conserved(keep, kp) && conserved(all, problems));
+t("既定: deferAdded=false と付けない時は同じ組み方", JSON.stringify(planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, deferAdded: false })) === JSON.stringify(keep));
+const df = planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, deferAdded: true });
+t("口あり: a の部は空・足した問題と減らさない守りは次の晩へ（場面と keep の印つき）", df.parts.added.length === 0 && JSON.stringify(df.addedDeferred) === JSON.stringify([{ id: "a1", scene: "足す:x" }, { id: "g6", scene: "A", keep: true }]) && df.guards.keepIds.length === 0);
+t("口あり: 順は 外れ→（a は空）→守り のまま・外れは同じ・どの問題も1か所にだけ", df.parts.miss.join() === keep.parts.miss.join() && conserved(df, kp) && !df.parts.guard.includes("g6") && !df.guards.deferred.some((d) => d.id === "g6"));
+t("口あり: 外した分の見込みは守りに回る（上限の内・守りは減らさない時より多い）・回した問題は回数と下書きの名簿に入らない", df.guards.kept > keep.guards.kept && df.est.usdPerGroup <= 0.3 + 1e-9 && df.est.byPart.added.problems === 0 && !("a1" in df.repsOf) && !("g6" in df.repsOf) && !df.draftIds.includes("a1"));
+t("口あり: 読む行に 次の晩へ回した数（足した・減らさない守り）", (() => { const l = planLines(df).join("\n"); return l.includes("次の晩へ回した足した問題（--defer-added）: 2問（足した 1・減らさない守り 1）") && !l.includes("減らさない守り（足す問題の名簿に有る表の守り"); })());
+const dfOver = planNight({ problems, capUsd: 0.1, groups: 2, reps, deferAdded: true });
+t("口あり・外れだけで超える: 外れは落とさない・注に 回した数", dfOver.parts.miss.length === 2 && dfOver.guards.kept === 0 && !!dfOver.over && dfOver.over.includes("外れは減らさない") && dfOver.over.includes("足した問題 1問は次の晩へ回した") && conserved(dfOver, problems));
+t("口あり・足した問題が無い晩: 既定と同じ（回す物なし）", (() => { const ps = problems.filter((p) => p.part !== "added"); const a = planNight({ problems: ps, capUsd: 0.6, groups: 2, reps, deferAdded: true }); const b = planNight({ problems: ps, capUsd: 0.6, groups: 2, reps }); return JSON.stringify(a) === JSON.stringify(b) && a.addedDeferred?.length === 0; })());
+// 続けて回した問題（注だけ・止めない）と、次の晩に口を付けない時の合流
+const prev = prevAddedDeferredOf([{ night: "2026-12-25" }, { night: "2026-12-26", addedDeferred: [{ id: "a1" }] }]);
+t("前の組み方の晩: 一番新しい晩とその晩に回した問題", prev?.night === "2026-12-26" && prev.ids.join() === "a1");
+const again = planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, deferAdded: true, prevAddedDeferred: prev });
+t("続けて回す: 前の晩にも回した問題だけ ⚠（g6 は前の晩に流れた）・組み方は同じ", again.addedDeferredAgain?.night === "2026-12-26" && again.addedDeferredAgain.ids.join() === "a1" && JSON.stringify(again.parts) === JSON.stringify(df.parts) && planLines(again).join("\n").includes("⚠ そのうち 1問は前の組み方の晩（2026-12-26）にも回した"));
+const back = planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, prevAddedDeferred: prev });
+t("合流: 次の晩に口を付けなければ回した問題は流れる（既定と同じ組み方・注なし）", back.parts.added.join() === "a1,g6" && back.addedDeferredAgain === null && JSON.stringify(back.parts) === JSON.stringify(keep.parts));
+// 悪い入力: 前の晩が無い・晩の無い物・回した欄が null・古い順に並んでいない
+t("前の組み方の晩（悪い入力）: 無い→null・晩の無い物は数えない・回した欄 null は空・並びに依らず新しい晩", prevAddedDeferredOf([]) === null && prevAddedDeferredOf([{ night: "", addedDeferred: [{ id: "x" }] }]) === null && prevAddedDeferredOf([{ night: "2026-12-26", addedDeferred: null }])?.ids.length === 0 && prevAddedDeferredOf([{ night: "2026-12-26" }, { night: "2026-12-25", addedDeferred: [{ id: "x" }] }])?.ids.length === 0);
+t("口あり・前の晩が null: 注なし", planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, deferAdded: true, prevAddedDeferred: null }).addedDeferredAgain === null);
+
+// ─── 2026-12-27 W2（#1707 ②・統括役 12/27 6時台の3つ）: 組み方のファイルの引数が積んだ引数と違う時（12/26 の晩の形: 係の関所の 7 を人の 3.7 の組が使った） ───
+const A7 = "--plan-cap-usd=7 --groups=2 --repeat-miss=1 --repeat-added=1 --repeat-guard=1";
+const A37 = "--plan-cap-usd=3.7 --groups=2 --repeat-miss=1 --repeat-added=1 --repeat-guard=1";
+type FakePlan = { args?: string | null; at?: string | null; mark: string };
+const file7: FakePlan = { args: A7, at: "2026-12-26T13:03:59.306Z", mark: "係の関所の物" };
+let built = 0;
+const mk = (): FakePlan => { built++; return { args: A37, at: "2026-12-26T13:59:30.000Z", mark: "作り直した物" }; };
+// ① 同じ引数なら今まで通り（ファイルを使う・作らない・注なし）: main でも on でも
+t("① 同じ引数: main も on もファイルを使う・作らない・注なし", [true, false].every((rebuild) => { const b = built; const r = resolvePlanFile({ ...file7, args: A37 }, A37, mk, { rebuild }); return !r.made && r.plan.mark === "係の関所の物" && r.note === null && built === b && !("replaced" in r.plan); }));
+// ② 食い違う時、main は作り直して ⚠ の1行と控え（replaced に前の引数・時刻・同じ1行）
+const rm = resolvePlanFile(file7, A37, mk, { rebuild: true });
+t("② 食い違う・main: 今の引数で作り直す・⚠ の1行に両方の引数・控えに前の引数と時刻", rm.made && rm.plan.mark === "作り直した物" && rm.plan.args === A37 && !!rm.note && rm.note.startsWith("⚠") && rm.note.includes(A7) && rm.note.includes(A37) && rm.note.includes("作り直した") && rm.plan.replaced?.args === A7 && rm.plan.replaced.at === "2026-12-26T13:03:59.306Z" && rm.plan.replaced.note === rm.note);
+// ③ on は main のファイルに従い ⚠（作らない・控えの印は付けない）
+const ro = (() => { const b = built; const r = resolvePlanFile(file7, A37, mk, {}); return { r, builtNone: built === b }; })();
+t("③ 食い違う・on: ファイルに従う・作らない・⚠ の1行", !ro.r.made && ro.builtNone && ro.r.plan === file7 && !!ro.r.note && ro.r.note.startsWith("⚠") && ro.r.note.includes("ファイルの組み方を使う") && !("replaced" in ro.r.plan));
+// 構造: main が作り直して書いた物を、同じ引数で積んだ on が読む＝①の道（注なし・main と同じ組み方）
+t("つながり: main が作り直した組み方を on が読む＝同じ引数・注なし・同じ物", (() => { const r = resolvePlanFile(rm.plan, A37, mk, {}); return !r.made && r.note === null && r.plan === rm.plan; })());
+// 悪い入力: ファイルが無い・引数の欄が無い／null／空・時刻が無い・前後の空白・版の違い（--defer-added は付けた時だけ文字列に入る）
+t("悪い入力: ファイルが無い→main も on も作る・注なし", [null, undefined].every((h) => [true, false].every((rebuild) => { const c = choosePlanFile(h, A37, { rebuild }); return c.use === "build" && c.note === null; })));
+t("悪い入力: 引数の欄が無い／null／空＝食い違い（引数なし）・main は作り直し・on は従う", [{}, { args: null }, { args: "" }].every((h) => { const m = choosePlanFile(h, A37, { rebuild: true }), o = choosePlanFile(h, A37); return m.use === "build" && !!m.note?.includes("ファイル 引数なし") && o.use === "file" && !!o.note?.startsWith("⚠"); }));
+t("悪い入力: 時刻の無いファイルは注に時刻を出さない・前後の空白は同じ引数", (() => { const c = choosePlanFile({ args: A7 }, A37, { rebuild: true }); const s = choosePlanFile({ args: ` ${A37} ` }, A37, { rebuild: true }); return !!c.note?.includes(`（ファイル ${A7}／今 `) && s.use === "file" && s.note === null; })());
+t("版: 前の版のファイル（--defer-added の無い文字列）と口なしの今は同じ・口ありの今は食い違い（main は作り直す）", choosePlanFile({ args: A37 }, A37, { rebuild: true }).use === "file" && choosePlanFile({ args: A37 }, `${A37} --defer-added`, { rebuild: true }).use === "build" && choosePlanFile({ args: A37 }, `${A37} --defer-added`).use === "file");
 
 console.log(`realmiss-plan ok ${n}`);
