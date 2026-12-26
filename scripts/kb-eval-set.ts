@@ -13,6 +13,12 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  { q: "台帳の行を on や done にしてよいのはいつか", gold: ["f06c2a00"] },
+  { q: "作業員がコードを書いて main に入っただけで済みにしてよいか", gold: ["f06c2a00", "8a553342"] },
+  { q: "やりきると連携できるまでやるを仕組みで守るにはどうするか", gold: ["f06c2a00", "e237c114"], ho: true },
+  { q: "質を上げる仕組みが完全かどうかは何で決めるか", gold: ["4b0a6d3c"] },
+  { q: "仕組みを先に整える時、作業員の今の作業は途中で止めるか", gold: ["4b0a6d3c", "8a553342"] },
+  { q: "質の外れの直しより先にやる事は何か", gold: ["4b0a6d3c", "e237c114"], ho: true },
   { q: "見つけた弱い所が台帳の外や弱い所の表に溜まって誰も直さない時、どうするか", gold: ["e237c114"] },
   { q: "作業員が柱の列からしか仕事を取らない時、見つける道具が作った行はどこに入れるか", gold: ["e237c114", "8a553342"] },
   { q: "質が横ばいで上がらない時、進化のボトルネックをどこから探すか", gold: ["e237c114", "75e7121d"], ho: true },
