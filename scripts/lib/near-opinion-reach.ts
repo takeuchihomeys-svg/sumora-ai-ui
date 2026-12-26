@@ -11,6 +11,8 @@
 // 2026-12-26 作業員W1（#1831・統括役への夜の試験の案 ③）: 組ごとに「材料を組み終えた秒（digest.itm の2つ目）の中央」も並べる。
 //   PARALLEL が off のまま WAIT を上げると、時計で切れる番で材料の組み立てが最大3秒延びる（受け取りの所で呼んで待つ・brain-core 4396）＝届きが増えても秒の悪化が見えないと段を誤る。
 //   分母は同じ読んだ番（itm の無い番・形の違う番は秒に数えない＝mat_n で見る）。秒は 0〜600 の物だけ（それ以外は悪い入力）
+// 2026-12-26 統括役「NEAR_OPINION_TOP2 も同じ届きの物差し（組と外）に。読み終えても意見が出ない（0.8 以上 2/44）のが、もう半分の壁」: TOP2 は名簿に入っている（組と外）。
+//   壁が読めるよう、読み終えた番のうち意見なし（no_op）と、読み終えた番で意見が届いた割合を物差しの文と detail に出す（時計の壁＝時計で切れた割合・意見の壁＝読み終えた番の届き）
 // テスト: scripts/lib/__tests__/near-opinion-reach.test.ts
 import { nearOpinionMovesOfDigest } from "../../app/lib/conductor-near-opinion";
 import { nearOpinionEndOfDigest } from "../../app/lib/near-opinion-end";
@@ -106,7 +108,7 @@ export function inStageGroup(name: string, st: Stage, conversationId: string): b
 const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "-");
 /** 1つの組の短い文（同じ物差し・順も同じ） */
 export function reachText(r: NearReach): string {
-  return `${r.read}番 時計で切れた ${r.clock}（${pct(r.clock, r.read)}）・空で返した ${r.empty}${r.noMark ? `・終わり方の記録なし ${r.noMark}` : ""}・読み終えた ${r.finished}・意見が届いた ${r.delivered}（${pct(r.delivered, r.read)}${r.t2 ? `・うち上位2つ ${r.t2}` : ""}）・届いた番で一手がスタッフと同じ ${r.hit}/${r.delivered}・ブレインがスタッフと同じ ${r.brainHit}/${r.delivered}${r.mat.length ? `・材料を組み終えた秒の中央 ${medianOf(r.mat)}（${r.mat.length}番）` : ""}`;
+  return `${r.read}番 時計で切れた ${r.clock}（${pct(r.clock, r.read)}）・空で返した ${r.empty}${r.noMark ? `・終わり方の記録なし ${r.noMark}` : ""}・読み終えた ${r.finished}（うち意見なし ${r.finished - r.delivered}）・意見が届いた ${r.delivered}（${pct(r.delivered, r.read)}・読み終えた番の ${pct(r.delivered, r.finished)}${r.t2 ? `・うち上位2つ ${r.t2}` : ""}）・届いた番で一手がスタッフと同じ ${r.hit}/${r.delivered}・ブレインがスタッフと同じ ${r.brainHit}/${r.delivered}${r.mat.length ? `・材料を組み終えた秒の中央 ${medianOf(r.mat)}（${r.mat.length}番）` : ""}`;
 }
 const jst = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ") : "?");
 /** 朝の行（全体1行＋段の組ごとに1行） */
@@ -134,7 +136,7 @@ export function nearReachRowsByDay(turns: ReadonlyArray<NearReachTurn>, override
 export function nearReachRows(all: NearReach, groups: ReadonlyArray<NearReachGroup>): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
   const row = (scope: string, r: NearReach, extra: Record<string, unknown> = {}) => {
     const { mat, ...counts } = r; // 秒の並びは書かない（中央と数だけ）
-    return { metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...counts, mat_n: mat.length, mat_p50: medianOf(mat), ...extra } };
+    return { metric: NEAR_REACH_METRIC, scope, value: r.read ? r.delivered / r.read : 0, n: r.read, detail: { ...counts, no_op: r.finished - r.delivered, mat_n: mat.length, mat_p50: medianOf(mat), ...extra } };
   };
   const out = all.read ? [row("all", all)] : [];
   for (const g of groups) {

@@ -30,6 +30,10 @@ const T = (nop: string | null, noe: string | null = null, staff: "AIX" | "返信
   ok(r.read === 9, `読んだ番は nop のある番だけ（${r.read}）`);
   ok(r.clock === 1 && r.empty === 2 && r.noMark === 2, `時計1・空2・記録なし2（${r.clock}/${r.empty}/${r.noMark}）`);
   ok(r.finished === 4 && r.delivered === 3 && r.t2 === 1, `読み終えた4・届いた3・うち上位2つ1（${r.finished}/${r.delivered}/${r.t2}）`);
+  { const tx = reachText(r); ok(tx.includes("読み終えた 4（うち意見なし 1）") && tx.includes("読み終えた番の 75%"), `意見の壁: 読み終えた番のうち意見なしと、読み終えた番の届きの割合（${tx.slice(0, 120)}）`); }
+  { const d = nearReachRows(r, [])[0].detail as Record<string, unknown>; ok(d.no_op === 1 && d.finished === 4 && d.delivered === 3, "detail に no_op（読み終えたが意見なし）"); }
+  ok(NEAR_REACH_SWITCHES.includes("NEAR_OPINION_TOP2"), "上位2つ（意見の壁を下げるスイッチ）も組と外の名簿にある");
+  ok(reachText(emptyReach()).includes("読み終えた番の -"), "悪い入力: 読み終えた番が0の時は割合を - にする（0 で割らない）");
   ok(r.hit === 2 && r.brainHit === 2, `届いた番の一手の一致2・ブレインの一致2（${r.hit}/${r.brainHit}）`);
   ok(sum(r) === r.read, "時計＋空＋記録なし＋読み終えた＝読んだ番（分かれ道は全部どれか1つ）");
   ok(reachOf([T("timeout", "clock"), T("-|3")]).read === 2, "reachOf は addReach を順に当てる");
