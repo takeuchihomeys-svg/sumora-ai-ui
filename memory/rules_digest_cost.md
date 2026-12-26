@@ -125,7 +125,7 @@
 
 <!-- kb-digest-pending:start -->
 ## まだ週のまとめに入っていない新しい決まり（P0/P1・上のまとめを作った 2026-12-21 04:43 JST より後）
-> 週の整理（毎週月曜 04:40 JST の /api/cron/design-knowledge）が次にまとめを作り直すまでの分。scripts/kb-digest.ts --write が 2026-12-26 14:43 JST に DB から読んだ（is_current かつ P0/P1 だけ）。全文は `npx tsx --env-file=.env.local scripts/kb.ts --id=<id8>`。上の行と食い違えば ★P0 → 新しい P1 → 古い行 の順に従う。
+> 週の整理（毎週月曜 04:40 JST の /api/cron/design-knowledge）が次にまとめを作り直すまでの分。scripts/kb-digest.ts --write が 2026-12-26 15:15 JST に DB から読んだ（is_current かつ P0/P1 だけ）。全文は `npx tsx --env-file=.env.local scripts/kb.ts --id=<id8>`。上の行と食い違えば ★P0 → 新しい P1 → 古い行 の順に従う。
 
 ### ★ 絶対・最優先（P0・全部の分野で先に守る）
 - 【絶対・最優先】根本的に考えて強化する: 質が上がらない時は上辺を1つずつ直さず、届いていない・連携していない・土台が整っていない根本を見つけて強化する（AIX のボタンとピッカー・返信の質・全部に当てる） ［2026-12-25・75e7121d］
