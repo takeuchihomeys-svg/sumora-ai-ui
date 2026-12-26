@@ -9,6 +9,7 @@
 //   毎日の回（/api/cron/second-takeuchi-data・JST 5:20・月曜は作り直しに時間を回すので数えない）が閉じた窓（8日前〜1日前）で数え、result_json.coverage に数だけ残す。
 //   流れの点検（scripts/lib/improve-flow-bottlenecks.ts の second_takeuchi_coverage）は、数え切れた新しい2回が続けて同じ所で抜けていれば赤（1回だけは待つ）。
 //   書き手の分からない送信（messages.staff_writer が無い・sure でない）は、第2の竹内に入らない竹内さんの送信かもしれない＝別に数えて出す（赤にはしない）
+//   2026-12-26 W1（#1763 (d)）: ②考えの種（お客様の番・仕事の進め方）＝表 takeuchi_thoughts も同じ回で数える（st2ThoughtCoverageOf・抜けの鍵「考え」「考え:work」）
 // テスト: npx tsx app/lib/__tests__/second-takeuchi-coverage.test.ts（合成の値だけ）
 import { ST2_KINDS, type St2Kind, type St2Merge, type St2Record } from "./second-takeuchi-records";
 
@@ -109,6 +110,42 @@ export function st2IdentityOf(read: Readonly<Record<string, number>>, tally: Rea
 /** 書き手の分からない送信（30日・テストの会話を除く・スタッフの送信のうち竹内さん sure・従業員 sure でない物） */
 export type St2UnknownWriter = { days: number; staffSends: number; takeuchiSure: number; employeeSure: number; unknown: number; unknownAix: number | null };
 
+// ─── ②考えの種＝表（#1763）────────────────────────────────────────────────────────────────
+/**
+ * 2026-12-26 作業員W1（台帳 #1763 (d)・統括役「#1635 の見張りで、種の数＝表に入った数を work の分も数える」）:
+ *   種＝コードの考え（scripts/lib/second-takeuchi-thoughts.ts の seedThoughts＝お客様の番・workThoughts＝仕事の進め方 em:）。表＝takeuchi_thoughts。
+ *   種が表に無い＝取り込み（scripts/second-takeuchi-import.ts --thoughts-only --write）を流していないか、根拠の記録が無い（表の CHECK で入らない）。
+ *   毎日の回の数え（st2CoverageRunOf）の抜けの鍵「考え」「考え:work」に入れる＝数え切れた2回続けば赤（記録の種類と同じ線）。
+ *   表にあって種に無い・退役した種・id の形が違う種は数えるだけ（赤にしない）。持つのは考えの id と数だけ（考えの文は持たない）
+ */
+export const ST2_THOUGHT_MISS_KEYS = { customer: "考え", work: "考え:work" } as const;
+export type St2ThoughtPart = { seeds: number; inTable: number; missing: number; missing8: string[]; noEvidence: number; retired: number };
+export type St2ThoughtCoverage = { customer: St2ThoughtPart; work: St2ThoughtPart; extra: number; badId: number };
+export function st2ThoughtCoverageOf(o: {
+  /** お客様の番の種の id（seedThoughts）・仕事の進め方の種の id（workThoughts） */
+  customer: ReadonlyArray<string>; work: ReadonlyArray<string>;
+  /** 根拠の記録が無い種（thoughtRows の noEvidence）・id の形が違う／重なった種（thoughtRows の badId） */
+  noEvidence?: ReadonlyArray<string> | null; badId?: ReadonlyArray<string> | null;
+  /** 表の id（退役した行も入れる）と退役した行の id */
+  table: { ids: ReadonlyArray<string>; retired?: ReadonlyArray<string> | null };
+}): St2ThoughtCoverage {
+  const inTable = new Set(o.table.ids), retired = new Set(o.table.retired ?? []), noEv = new Set(o.noEvidence ?? []);
+  const part = (ids: ReadonlyArray<string>): St2ThoughtPart => {
+    const u = [...new Set(ids)];
+    const miss = u.filter((id) => !inTable.has(id));
+    return { seeds: u.length, inTable: u.length - miss.length, missing: miss.length, missing8: miss.slice(0, MISSING_SHOW), noEvidence: miss.filter((id) => noEv.has(id)).length, retired: u.filter((id) => retired.has(id)).length };
+  };
+  const all = new Set([...o.customer, ...o.work]);
+  return { customer: part(o.customer), work: part(o.work), extra: [...inTable].filter((id) => !all.has(id) && !retired.has(id)).length, badId: (o.badId ?? []).length };
+}
+/** 考えの種＝表の1行（数だけ） */
+export function st2ThoughtText(t: St2ThoughtCoverage | null | undefined): string {
+  if (!t) return "";
+  const ne = t.customer.noEvidence + t.work.noEvidence, rt = t.customer.retired + t.work.retired;
+  const notes = [ne ? `根拠の記録が無い ${ne}` : "", rt ? `退役した種 ${rt}` : "", t.extra ? `表にあって種に無い ${t.extra}` : "", t.badId ? `id の形が違う ${t.badId}` : ""].filter(Boolean).join("・");
+  return `考えの種＝表 お客様の番 ${t.customer.inTable}/${t.customer.seeds}・仕事の進め方 ${t.work.inTable}/${t.work.seeds}${notes ? `（${notes}）` : ""}`;
+}
+
 /** 毎日の回が result_json.coverage に残す数（文は入れない） */
 export type St2CoverageRun = {
   from: string; to: string; complete: boolean; why: string[];
@@ -124,12 +161,18 @@ export type St2CoverageRun = {
   identityGaps: Record<string, number>;
   unknownWriter: St2UnknownWriter | null;
   ms: number;
+  /** 2026-12-26 W1（#1763 (d)）: ②考えの種＝表（抜けは missing の「考え」「考え:work」にも入る）。読めなかった回は thoughtsError（記録の数え切れたかには入れない）。前の版の回には無い */
+  thoughts?: St2ThoughtCoverage | null;
+  thoughtsError?: string;
 };
 export function st2CoverageRunOf(o: {
   from: string; to: string; coverage: St2Coverage | null | undefined; identity: Readonly<Record<string, St2Identity>> | null | undefined;
   timeBudgetHit: boolean; errors: ReadonlyArray<string>; unknownWriter: St2UnknownWriter | null; ms: number;
   /** 取り込みの入れなかった数（rep.skipped・"kb:not_p01" 等） */
   skipped?: Readonly<Record<string, number>> | null;
+  /** ②考えの種＝表（st2ThoughtCoverageOf）・読めなかった時の誤り（#1763 (d)） */
+  thoughts?: St2ThoughtCoverage | null;
+  thoughtsError?: string | null;
 }): St2CoverageRun {
   const why: string[] = [];
   if (o.timeBudgetHit) why.push("時間切れ");
@@ -154,7 +197,17 @@ export function st2CoverageRunOf(o: {
       if (c.missing) { missing[`印:${p}`] = c.missing; missing8[`印:${p}`] = c.missing8; }
     }
   }
-  return { from: o.from, to: o.to, complete: why.length === 0, why, built, inTable, missing, missing8, noTarget, noTargetWhy, kbNotP01: o.skipped?.["kb:not_p01"] ?? 0, identityGaps, unknownWriter: o.unknownWriter, ms: o.ms };
+  // #1763 (d): 考えの種が表に無い＝抜け（記録の built／inTable には足さない＝元の数＝入った数 の分母は記録のまま）
+  if (o.thoughts) {
+    for (const side of ["customer", "work"] as const) {
+      const c = o.thoughts[side];
+      if (c.missing) { missing[ST2_THOUGHT_MISS_KEYS[side]] = c.missing; missing8[ST2_THOUGHT_MISS_KEYS[side]] = c.missing8; }
+    }
+  }
+  return {
+    from: o.from, to: o.to, complete: why.length === 0, why, built, inTable, missing, missing8, noTarget, noTargetWhy, kbNotP01: o.skipped?.["kb:not_p01"] ?? 0, identityGaps, unknownWriter: o.unknownWriter, ms: o.ms,
+    ...(o.thoughts ? { thoughts: o.thoughts } : {}), ...(o.thoughtsError ? { thoughtsError: o.thoughtsError.slice(0, 120) } : {}),
+  };
 }
 
 const isRun = (x: unknown): x is St2CoverageRun => !!x && typeof x === "object" && typeof (x as St2CoverageRun).complete === "boolean" && typeof (x as St2CoverageRun).missing === "object";
@@ -189,7 +242,9 @@ export function st2CoverageVerdict(runs: ReadonlyArray<{ at: string; coverage: u
   if (!cov.length) return { state: "unknown", why: "数えた回がまだ無い（毎日の回 JST 5:20 の中で数える・月曜は数えない）" };
   const [a, b] = cov;
   const uw = st2UnknownWriterText(a.c.unknownWriter);
-  const tail = [st2GapText(a.c), uw].filter(Boolean).map((x) => `・${x}`).join("");
+  // #1763 (d): 考えの種＝表（前の版の回は空）
+  const th = a.c.thoughts ? st2ThoughtText(a.c.thoughts) : a.c.thoughtsError ? `考えの表を読めない（${a.c.thoughtsError}）` : "";
+  const tail = [st2GapText(a.c), uw, th].filter(Boolean).map((x) => `・${x}`).join("");
   if (!a.c.complete && b && !b.c.complete) return { state: "bad", why: `2回続けて数え切れなかった（${md(a.at)}: ${a.c.why.join("・")}／${md(b.at)}: ${b.c.why.join("・")}）${tail}` };
   const keysA = a.c.complete ? Object.keys(a.c.missing) : [];
   const keysB = b?.c.complete ? Object.keys(b.c.missing) : [];

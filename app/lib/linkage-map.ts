@@ -78,7 +78,87 @@ export type LinkageRow = {
   supplyMin?: { table: string; where?: Record<string, string | boolean>; min: number; why: string };
   /** 2026-11-30 作業員L（統括役の頼み）: その係が動く番だけを分母にする（meta の道 path の値が eq の番だけ）。無ければ全部の番で割る（今まで通り）。src=meta の行だけ効く */
   denomWhere?: { path?: string; eq?: string; /** 2026-11-30: 道と値で書けない条件（作る側のコードの条件と同じ式） */ test?: (meta: Record<string, unknown>) => boolean; why: string };
+  /** 2026-12-26 作業員W1（#1830 ②）: 作った物を読む側が番の中で共有する待ち（時計）。下の SharedClock・sharedClockProblems */
+  clock?: SharedClock;
 };
+
+// ── 番の中で共有する待ち（時計）──────────────────────────────────────────
+// 2026-12-26 作業員W1（#1830 ②・統括役「4505・5018 が共有の時計 intakeDoneGet（4430）を最初に呼ぶ形のまま on にされたら止まる、構造の試験を足す。
+//   連携の地図にも『最初に呼んだ所で時計が始まる』を入れる」）。
+//   入口の統括の答えの待ちは memo の Promise.race（答え｜上限の時計）＝最初に呼んだ所で時計が始まり、後で呼ぶ所は同じ答え（間に合わなければ null）を受け取る。
+//   ブレインの呼び出しの前に呼ぶ所（early）が動くと時計が早く始まり、ブレインの後に読む所（late＝記録 ci・fc・相談のきっかけ・書き手の「統括の重点」・最後の点検）から
+//   遅い入口の答えが消える（12/26 の調べ: 材料を組み終えた時＝ブレインの呼び出しの直前に入口の答えが出ていた番は digest.itm で 2/1008＝ブレインの前に始まった
+//   4秒の中で答えが出るとは限らない）。early のスイッチは全部 off の間だけ安全
+//   ＝on にする前に early を自分の待ちにする（共有の待ちを最初に呼ばない形に直してから、ここの early を外す）。
+export type SharedClock = {
+  /** 待ちの関数の名前（ソースの呼び出しの印 `${fn}(`） */
+  fn: string;
+  /** 置き場のファイル（試験が読む） */
+  file: string;
+  /** 待つ上限（ミリ秒） */
+  ms: number;
+  /** 時計が始まる所。first_call＝最初に呼んだ所（memo の Promise.race） */
+  startsAt: "first_call";
+  /** ブレインの呼び出しの前に呼ぶ所（marker を含む行）。switches が全部 off の間は呼ばれない */
+  early: ReadonlyArray<{ where: string; marker: string; switches: readonly string[] }>;
+  /** ブレインの呼び出しの後に読む所（marker を含む行） */
+  late: ReadonlyArray<{ where: string; marker: string }>;
+  /** ブレインの呼び出しの印（early はこれより前・late は後） */
+  brainCallMarker: string;
+};
+export const INTAKE_SHARED_CLOCK: SharedClock = {
+  fn: "intakeDoneGet", file: "app/lib/brain-core.ts", ms: 4_000, startsAt: "first_call",
+  early: [
+    { where: "入口の重点をブレインの材料に1行（場面の既定・広げた場面・了承の番の読み直し）", marker: "let fr = (await intakeDoneGet())", switches: ["CONDUCTOR_FOCUS_TO_BRAIN", "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", "CONDUCTOR_ACK_KEEP_FOCUS"] },
+    { where: "材料の並び（MATERIAL_PRIORITY の on の段）", marker: "mpMode === \"on\" ? await intakeDoneGet()", switches: ["MATERIAL_PRIORITY"] },
+  ],
+  late: [
+    { where: "相談のきっかけ（AIX_DESK_REVIEW_REPLY）", marker: "reviewReplyTriggers((await intakeDoneGet())" },
+    { where: "記録 meta.conductor_intake（digest.ci）", marker: "conductor_intake: intakeDoneGet() ?" },
+    { where: "記録 meta.conductor_focus（digest.fc・書き手の「統括の重点」・組み立ての訴求）", marker: "conductor_focus: intakeDoneGet() ?" },
+  ],
+  brainCallMarker: "let response = await callBrain();",
+};
+/** 地図の md の札（共有の時計のある行だけ） */
+export const sharedClockTag = (c: SharedClock | undefined): string => (c ? `〔共有の時計 ${c.fn} ${c.ms / 1000}秒: 最初に呼んだ所で時計が始まる・ブレインの前に呼ぶ所 ${c.early.length}（スイッチが全部 off の間だけ安全）〕` : "");
+/**
+ * 共有の時計の構造の点検（純関数・ソースの文字だけ見る）。空の配列＝地図とソースが合っていて、ブレインの前に呼ぶ所のスイッチの既定が全部 off。
+ * defaultOff: スイッチの名前 → コードの既定が off か（true）・on か shadow（false）・読めない（null）
+ */
+export function sharedClockProblems(c: SharedClock, src: string, defaultOff: (name: string) => boolean | null): string[] {
+  const out: string[] = [];
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const code = (l: string) => !l.trim().startsWith("//");
+  const def = lines.findIndex((l) => code(l) && l.includes(`const ${c.fn} = `));
+  const msText = new RegExp(`setTimeout\\([^)]*\\)\\s*=>\\s*r\\(null\\),\\s*(${c.ms}|${String(c.ms).replace(/(\d)(?=(\d{3})+$)/g, "$1_")})\\)`);
+  if (def < 0) out.push(`${c.fn} の定義が ${c.file} に無い（地図を直す）`);
+  else if (!(lines[def].includes("??=") && lines[def].includes("Promise.race"))) out.push(`${c.fn} の待ちが memo の Promise.race でない＝「最初に呼んだ所で時計が始まる」が変わった（地図の startsAt と early を直す）`);
+  else if (!msText.test(lines[def])) out.push(`${c.fn} の上限の時計が ${c.ms}ms でない（地図の ms を直す）`);
+  const brain = lines.findIndex((l) => code(l) && l.includes(c.brainCallMarker));
+  if (brain < 0) out.push(`ブレインの呼び出しの印「${c.brainCallMarker}」が ${c.file} に無い（地図を直す）`);
+  const at = (marker: string) => lines.reduce<number[]>((a, l, i) => (code(l) && l.includes(marker) ? [...a, i] : a), []);
+  for (const e of c.early) {
+    const xs = at(e.marker);
+    if (!xs.length) { out.push(`ブレインの前に呼ぶ所「${e.where}」の印がソースに無い（地図を直す）`); continue; }
+    if (brain >= 0 && xs.some((i) => i > brain)) out.push(`「${e.where}」がブレインの呼び出しより後にある（地図の early と late を直す）`);
+    for (const s of e.switches) {
+      const off = defaultOff(s);
+      if (off === null) out.push(`「${e.where}」のスイッチ ${s} の既定が読めない`);
+      else if (!off) out.push(`「${e.where}」のスイッチ ${s} の既定が off でない＝共有の時計 ${c.fn} をブレインの前に最初に呼ぶ形のまま動く（記録・書き手・最後の点検から遅い入口の答えが消える）。on にする前に自分の待ちにして、地図の early から外す`);
+    }
+  }
+  for (const l of c.late) {
+    const xs = at(l.marker);
+    if (!xs.length) out.push(`ブレインの後に読む所「${l.where}」の印がソースに無い（地図を直す）`);
+    else if (brain >= 0 && xs.some((i) => i < brain)) out.push(`「${l.where}」がブレインの呼び出しより前にある＝時計を早く始める（地図の early に移すか、呼ぶ所を後にする）`);
+  }
+  const known = [...c.early.map((e) => e.marker), ...c.late.map((l) => l.marker)];
+  lines.forEach((l, i) => {
+    if (i === def || !code(l) || !l.includes(`${c.fn}(`)) return;
+    if (!known.some((m) => l.includes(m))) out.push(`地図に無い ${c.fn} の呼び出し（${c.file} ${i + 1}行目）＝ブレインの前か後かを地図の early／late に書く`);
+  });
+  return out;
+}
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
 const T = (table: string, days: number, col?: string, where?: Record<string, string>): FillSpec => ({ src: "table", table, days, col, where });
@@ -156,7 +236,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "staff.overdue", stage: "staff", name: "期日を過ぎた約束の知らせ（AIX_OVERDUE_REMIND）", producer: "aix-overdue-remind", key: "通知", readers: ["スタッフ"], switches: ["AIX_OVERDUE_REMIND"], readerSwitches: [], fill: T("cron_run_logs", 7, "result_json->overdue_sent", { cron_name: "staff-todo-list" }) /* 2026-11-21 作業員M（#482）: staff-todo-list の便のうち知らせ直しを送った便の割合（AIX_OVERDUE_REMIND=on の時だけ入る） */, owner: "作業員1", layer: "連携", next: "約束の id と結んだ期日で知らせる" },
   { id: "staff.promise_drop", stage: "staff", name: "約束の取りこぼしの見張り（ピックアップ・確認を約束して期限を過ぎても物件・確認の結果が届いていない会話・1日1回）", producer: "promise-drop-watch（PROMISE_DROP_WATCH・既定は記録だけ）", key: "cron_run_logs.promise-drop-watch（朝 5:25 の数え）・staff-todo-list の promise_drop_sent（送った便）", readers: ["スタッフ"], switches: ["PROMISE_DROP_WATCH"], onWhen: { PROMISE_DROP_WATCH: ["on", "shadow", ""] }, readerSwitches: [], fill: T("cron_run_logs", 2, "result_json", { cron_name: "promise-drop-watch" }) /* 2026-11-21 作業員L（#435）: 朝の数えの記録（記録だけの間も入る）。送ったかは staff-todo-list の result_json の promise_drop_sent */, owner: "作業員L", layer: "連携", next: "竹内さんの OK の後に PROMISE_DROP_WATCH=on（グループに出す）" },
   // ③ 統括
-  { id: "conductor.intake", stage: "conductor", name: "入口の統括（表→背景→重点・近い番）", producer: "conductor-intake（CONDUCTOR_INTAKE）", key: "meta.conductor_intake", readers: ["conductor.focus"], switches: ["CONDUCTOR_INTAKE"], readerSwitches: [], fill: M("conductor_intake"), owner: "作業員4", layer: "連携", next: "shadow を本番で" },
+  { id: "conductor.intake", stage: "conductor", name: "入口の統括（表→背景→重点・近い番）", producer: "conductor-intake（CONDUCTOR_INTAKE）", key: "meta.conductor_intake", readers: ["conductor.focus"], switches: ["CONDUCTOR_INTAKE"], readerSwitches: [], fill: M("conductor_intake"), owner: "作業員4", layer: "連携", next: "shadow を本番で", clock: INTAKE_SHARED_CLOCK },
   { id: "conductor.lessons", stage: "conductor", name: "統括の学び（試験と本番の外れの型となぜ）を入口の統括に", producer: "conductor-lessons-server.loadConductorLessons（CONDUCTOR_LESSONS・既定 shadow＝記録だけ）", key: "meta.conductor_lessons（読んだ学びの id・digest の ls）", readers: ["conductor.intake"], switches: ["CONDUCTOR_LESSONS"], readerSwitches: [], fill: M("conductor_lessons.ids"), supplyMin: { table: "conductor_lessons", where: { is_current: true }, min: 10, why: "本番は今の学びが10行未満の間は読まない" }, owner: "作業員L・作業員H", layer: "連携", next: "本番は今の行が10未満の間は読まない・似ている度合い 0.62 未満は読まない（CONDUCTOR_LESSONS_MIN_SIM）。試験は1行から" },
   { id: "conductor.focus", stage: "conductor", name: "重点（この番で一番大切にする事）", producer: "conductor-focus（CONDUCTOR_FOCUS）", key: "meta.conductor_focus", readers: ["conductor.compose_plan", "writer.reply"], switches: ["CONDUCTOR_FOCUS"], readerSwitches: ["COMPOSE_SENTENCE_PLAN"], fill: M("conductor_focus"), owner: "作業員5", layer: "連携", next: "重点が書き手で使われたかの印（decided-use）", decided: "focus" },
   { id: "conductor.near", stage: "conductor", name: "近い竹内さんの番の意見", producer: "conductor-near（CONDUCTOR_NEAR_OPINION）", key: "meta.near_opinion", readers: ["read.brain", "conductor.compose_plan"], switches: ["CONDUCTOR_NEAR_OPINION"], readerSwitches: ["COMPOSE_DECIDED"], fill: M("near_opinion"), owner: "作業員4", layer: "連携", next: "COMPOSE_DECIDED の試験" },
@@ -367,7 +447,7 @@ export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow
     for (const r of rs) {
       const x = res.get(r.id);
       const readers = r.readers.map((id) => byId.get(id)?.name.slice(0, 18) ?? id).join("・") || "（無し）";
-      out.push(`| ${r.name}${r.decided ? `〔統括: ${DECIDED_LABEL[r.decided]}〕` : ""}${r.audit ? `〔台本 ${r.audit}〕` : ""} | ${r.producer}（${r.key}）→ ${readers} | ${on(r)} | ${pct(x)} | ${x ? STATUS_LABEL[x.status] : "-"} | ${r.owner} |`);
+      out.push(`| ${r.name}${r.decided ? `〔統括: ${DECIDED_LABEL[r.decided]}〕` : ""}${r.audit ? `〔台本 ${r.audit}〕` : ""}${sharedClockTag(r.clock)} | ${r.producer}（${r.key}）→ ${readers} | ${on(r)} | ${pct(x)} | ${x ? STATUS_LABEL[x.status] : "-"} | ${r.owner} |`);
     }
   }
   return out.join("\n");

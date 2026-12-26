@@ -27,7 +27,7 @@ export const PILLAR_ROW: Readonly<Record<number, number>> = { 1: 1776, 2: 1777, 
 export type LoopTypeKey =
   | "q.reply_aix" | "q.aix_kind" | "q.promise_mix" | "q.conductor" | "q.reply_text" | "q.aix_text"
   | "l.material_said_missing" | "l.decision_reach" | "l.part_unreached" | "l.part_uncounted"
-  | "f.material_absent" | "f.rule_absent"
+  | "f.material_absent" | "f.rule_absent" | "f.map_hole" | "f.map_leaf_bare"
   | "t.gold_conflict" | "t.part_untyped";
 /** 型 → 4つ・柱・束ねる先（row＝今ある子の行・閉じていれば head の同じ開いた行・無ければ新しい子）。ask＝台帳でなく竹内さんに聞く候補 */
 export type LoopType = { kind: LoopKind; pillar: number; row: number | null; head: string; ja: string; ask?: boolean };
@@ -44,12 +44,67 @@ export const LOOP_TYPES: Readonly<Record<LoopTypeKey, LoopType>> = {
   "l.part_uncounted": { kind: "linkage", pillar: 3, row: 662, head: "試験の輪: 部品の使う・反映を数えられない", ja: "部品の使う・反映を数えられない（目印が無い）" },
   "f.material_absent": { kind: "foundation", pillar: 1, row: null, head: "試験の輪: 答えに要る材料がどこにも無い", ja: "答えに要る材料がどこにも無い（持つが 0 と確かめた）" },
   "f.rule_absent": { kind: "foundation", pillar: 7, row: null, head: "試験の輪: 正解を決める竹内さんの決めが無い", ja: "正解を決める竹内さんの決めが無い（聞く候補）", ask: true },
+  // 2026-12-26 作業員W1（台帳 #1763 (c)・考え em:map_axis_check・KB 632f50ea「地図を軸に、足りない土台・連携の弱い所・統括・把握を洗い出して整える」）:
+  //   地図の点検の束（試験の答案でなく作戦の表の読み出し＝竹内さんの全部の記録の番）。束ねる先は柱4 の子 #1762（地図を軸の点検・統括役）。作り方は mapBundlesOf
+  "f.map_hole": { kind: "foundation", pillar: 4, row: 1762, head: "試験の輪: 地図に竹内さんの番が当てはまらない", ja: "地図（作戦の表）に竹内さんの番が当てはまらない（駅が分からない・一手が表に無い・合図が合わない・一手が読めない）" },
+  "f.map_leaf_bare": { kind: "foundation", pillar: 4, row: 1762, head: "試験の輪: 作戦の表の葉に決まりが無い・使われない", ja: "作戦の表の葉に竹内さんの決まり（P0〜P1）が無い・全部の記録で一度も使われない" },
   "t.gold_conflict": { kind: "tidy", pillar: 9, row: 1787, head: "試験の輪: 試験の正解が決めと食い違う・古い", ja: "試験の正解が竹内さんの決めと食い違う・退役した決めのまま" },
   // 2026-12-26 統括役（柱3 の子 #1828「部品の型が表に無い部品を PART_SPEC に入れる」を作った・W1 へ「型が表に無い物はここへ束ねて」）: 新しい子でなく #1828 に束ねる
   "t.part_untyped": { kind: "tidy", pillar: 3, row: 1828, head: "試験の輪: 連携の部品の型が表に無い", ja: "連携の部品の型が表（PART_SPEC）に無い" },
 };
 /** 束ねる先の子の行 → その親（柱）の行（12/26 の台帳。表の行の柱が台帳と食い違っていないかを試験で止める） */
-export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785, 1828: 1778 };
+export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781, 1727: 1781, 478: 1781, 1720: 1777, 1760: 1779, 662: 1778, 1775: 1778, 1787: 1785, 1828: 1778, 1762: 1779 };
+
+/**
+ * 2026-12-26 作業員W1（台帳 #1763 (c)・統括役「(c) は新しい台本にせず、試験の輪の束に考えの id を付けてください（em:connect_first「足すより先につなぐ」のとおり）」）:
+ *   束の型 → 第2の竹内の仕事の進め方の考え（scripts/lib/second-takeuchi-thoughts.ts の workThoughts・場面 work の em:）。見つけた型を「どの考えで直すか」を束と一言に付ける。
+ *   4つごとの考え（LOOP_KIND_THOUGHTS）に、型ごとに足す考え（LOOP_TYPE_THOUGHTS）を重ねる。
+ *   自己点検 loopThoughtProblems（試験と台本が使う）: どの型にも1つ以上・知らない考えの id が無い・柱4（地図の土台）の型は地図の点検（em:map_axis_check）を持つ
+ */
+export const LOOP_KIND_THOUGHTS: Readonly<Record<LoopKind, readonly string[]>> = {
+  quality: ["em:root_first"],
+  linkage: ["em:connect_first", "em:exam_linkage"],
+  foundation: ["em:foundation_subdivide"],
+  tidy: [],
+};
+export const MAP_AXIS_THOUGHT = "em:map_axis_check";
+export const LOOP_TYPE_THOUGHTS: Readonly<Partial<Record<LoopTypeKey, readonly string[]>>> = {
+  "q.conductor": [MAP_AXIS_THOUGHT], // 統括（その駅で候補を絞れているか）は地図を軸の点検の4つの1つ
+  "q.reply_text": [MAP_AXIS_THOUGHT], // 柱4（返信の地図 #1760）
+  "f.map_hole": [MAP_AXIS_THOUGHT],
+  "f.map_leaf_bare": [MAP_AXIS_THOUGHT],
+  "t.gold_conflict": ["em:near_takeuchi"], // 正解は「竹内さんならこの一手」に作り直す
+  "t.part_untyped": ["em:exam_linkage"], // 型が無い部品は 持つ→届く→使う→反映 を数えられない
+};
+/** 型 → 考えの id（4つの考え＋型の考え・重ねない）。型が表に無ければ空 */
+export function loopThoughtsOf(
+  type: string,
+  types: Readonly<Record<string, LoopType>> = LOOP_TYPES,
+  kindThoughts: Readonly<Record<string, readonly string[]>> = LOOP_KIND_THOUGHTS,
+  typeThoughts: Readonly<Record<string, readonly string[] | undefined>> = LOOP_TYPE_THOUGHTS,
+): string[] {
+  const t = types[type];
+  if (!t) return [];
+  return [...new Set([...(kindThoughts[t.kind] ?? []), ...(typeThoughts[type] ?? [])])];
+}
+/** 自己点検: 考えの無い型・知らない考え（knownIds＝workThoughts の id）・柱4 の型に地図の点検が無い・型の表に無い型に付けた考え。空なら合格 */
+export function loopThoughtProblems(
+  knownIds: readonly string[],
+  types: Readonly<Record<string, LoopType>> = LOOP_TYPES,
+  kindThoughts: Readonly<Record<string, readonly string[]>> = LOOP_KIND_THOUGHTS,
+  typeThoughts: Readonly<Record<string, readonly string[] | undefined>> = LOOP_TYPE_THOUGHTS,
+): string[] {
+  const known = new Set(knownIds);
+  const out: string[] = [];
+  for (const [k, t] of Object.entries(types)) {
+    const th = loopThoughtsOf(k, types, kindThoughts, typeThoughts);
+    if (!th.length) out.push(`${k}: 考えが無い`);
+    for (const id of th) if (!known.has(id)) out.push(`${k}: 知らない考え ${id}`);
+    if (t.pillar === 4 && !th.includes(MAP_AXIS_THOUGHT)) out.push(`${k}: 柱4（地図の土台）なのに ${MAP_AXIS_THOUGHT} が無い`);
+  }
+  for (const k of Object.keys(typeThoughts)) if (!(k in types)) out.push(`${k}: 型の表に無い型に考えを付けた`);
+  return out;
+}
 
 type RouteClass = "reply" | "aix" | "promise";
 /** 外れた1回の答案の事実（exam-miss-layer の層＋道）。held＝答えに要る材料を持っているか（true／false＝無いと確かめた／null＝まだ） */
@@ -74,7 +129,7 @@ export function loopTypeOfMiss(f: MissFacts): LoopTypeKey | null {
   return "q.reply_aix";
 }
 
-export type LoopSource = "exam_miss" | "decision_reach" | "part_reach" | "gold_conflict";
+export type LoopSource = "exam_miss" | "decision_reach" | "part_reach" | "gold_conflict" | "map_check";
 export type LoopCell = { foundation: string | null; scene: string | null; n: number };
 /** 1つの型の束（その朝の数・問題か部品の id は最大 8・土台×場面の内訳） */
 export type LoopBundle = { type: LoopTypeKey; source: LoopSource; n: number; ids: string[]; cells: LoopCell[]; why: string };
@@ -146,6 +201,39 @@ export function partBundlesOf(rows: readonly PartRowLite[], untypedKeys?: readon
   ].filter((b): b is LoopBundle => !!b);
 }
 
+/**
+ * 2026-12-26 作業員W1（台帳 #1763 (c)・考え em:map_axis_check）: 地図の点検の束（純関数）。
+ *   元は晩の鎖の作戦の表の読み出し（scripts/strategy-table-readout.ts の holes.json・summary.json の leaves.unused）と scripts/strategy-kb-link.ts の kb-links.json（ruleless）。
+ *   ①形: 穴の種類（駅が分からない・一手が表に無い・合図が合わない・一手が読めない）は分かれ道で、どれも f.map_hole の1束に合流する（数＝番）。
+ *         葉の穴（決まりが無い・使われない）は数の単位が葉なので別の束 f.map_leaf_bare。
+ *   ②前提: 合流の葉（join・申込へ）は申込の後の番で全部の記録の対象の外＝使われないに数えない。読めない・無い元は渡さない（束を作らない＝入口が無い晩）。
+ *   持つのは種類・駅・分かれ道・一手の名・葉の id と数だけ（会話の id・本文は無い）
+ */
+export type MapHoleTop = { kind: string; station: string | null; branch: string | null; act?: string | null; n: number };
+export function mapBundlesOf(o: { holes?: Readonly<Record<string, number>> | null; top?: readonly MapHoleTop[] | null; unused?: readonly string[] | null; ruleless?: readonly string[] | null; joins?: readonly string[] | null }): LoopBundle[] {
+  const out: LoopBundle[] = [];
+  const byKind = new Map<string, number>();
+  // holes.json の鍵は「no_act（一手が読めない）」の形＝頭の英字が種類
+  for (const [k, v] of Object.entries(o.holes ?? {})) {
+    const kind = /^[a-z_]+/.exec(k)?.[0] ?? "";
+    const c = Math.max(0, Math.floor(Number(v) || 0));
+    if (kind && c) byKind.set(kind, (byKind.get(kind) ?? 0) + c);
+  }
+  const total = [...byKind.values()].reduce((a, b) => a + b, 0);
+  if (total) {
+    const cells: LoopCell[] = (o.top ?? []).filter((h) => h.n > 0).slice().sort((a, b) => b.n - a.n).slice(0, 5)
+      .map((h) => ({ foundation: h.kind, scene: [h.station ?? "-", h.branch ?? "-", ...(h.act && h.act !== "aix:unknown" ? [h.act] : [])].join("|"), n: h.n }));
+    const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join("・");
+    out.push({ type: "f.map_hole", source: "map_check", n: total, ids: [], cells, why: `${LOOP_TYPES["f.map_hole"].ja}（${kinds}）` });
+  }
+  const joins = new Set(o.joins ?? []);
+  const ruleless = [...new Set(o.ruleless ?? [])];
+  const unused = [...new Set(o.unused ?? [])].filter((x) => !joins.has(x));
+  const leaves = [...new Set([...ruleless, ...unused])];
+  if (leaves.length) out.push({ type: "f.map_leaf_bare", source: "map_check", n: leaves.length, ids: leaves.slice(0, ID_MAX), cells: [], why: `${LOOP_TYPES["f.map_leaf_bare"].ja}（決まりの無い葉 ${ruleless.length}・使われない葉 ${unused.length}）` });
+  return out;
+}
+
 /** 台帳の行（ここで使う欄だけ） */
 export type LedgerRowLite = { id: number; title: string; stage: string; parent_id?: number | null; switch_name?: string | null; next_step?: string | null };
 export type LoopAction = "bundle" | "new_child" | "ask";
@@ -177,10 +265,11 @@ export function placeBundle(b: Pick<LoopBundle, "type">, rows: readonly LedgerRo
   return { ...base, action: "new_child", rowId: null, title: `${t.head}（#1786 試験の輪が足した・${LOOP_KIND_JA[t.kind]}・柱${t.pillar}）`, why: t.row != null ? `表の行 #${t.row} が閉じている・同じ頭の行も無い＝柱の子を1行` : "同じ型の行が無い＝柱の子を1行" };
 }
 
-/** 束ねる時の一言（本文・お客様の言葉は持たない＝数と id だけ） */
+/** 束ねる時の一言（本文・お客様の言葉は持たない＝数と id だけ）。12/26 #1763: 最後に直す時の考えの id（loopThoughtsOf）を付ける（数の読み戻し loopNotesOf は最初の「: N回|件」だけを読む） */
 export function loopNoteOf(b: LoopBundle, day: string): string {
-  const cells = b.cells.length ? `・土台×場面の上位 ${b.cells.slice(0, 3).map((c) => `${c.foundation ?? "-"}×${c.scene ?? "-"} ${c.n}`).join("／")}` : "";
-  return `[${day} 試験の輪 #1786 ${b.type}] ${LOOP_KIND_JA[LOOP_TYPES[b.type].kind]}・${b.why}: ${b.n}${b.source === "exam_miss" ? "回" : "件"}${b.ids.length ? `（${b.ids.join(",")}）` : ""}${cells}`;
+  const cells = b.cells.length ? `・${b.source === "map_check" ? "穴×駅|分かれ道" : "土台×場面"}の上位 ${b.cells.slice(0, 3).map((c) => `${c.foundation ?? "-"}×${c.scene ?? "-"} ${c.n}`).join("／")}` : "";
+  const th = loopThoughtsOf(b.type);
+  return `[${day} 試験の輪 #1786 ${b.type}] ${LOOP_KIND_JA[LOOP_TYPES[b.type].kind]}・${b.why}: ${b.n}${b.source === "exam_miss" ? "回" : "件"}${b.ids.length ? `（${b.ids.join(",")}）` : ""}${cells}${th.length ? `・考え ${th.join(",")}` : ""}`;
 }
 /** 次の一手に足す（前の文は消さない・同じ日の同じ型の一言（頭の [日 試験の輪 #1786 型] が同じ）が既にあれば null＝朝に2回流しても1行） */
 export function appendLoopNote(old: string | null | undefined, note: string): string | null {
@@ -271,20 +360,53 @@ export const pctl = (xs: readonly number[], q: number): number | null => {
   return Math.round((a[lo] + (a[hi] - a[lo]) * (i - lo)) * 100) / 100;
 };
 export type Spread = { p50: number | null; p90: number | null };
-export type ItmStat = { n: number; start: Spread; mat: Spread; gap: Spread; ready: { ok: number; of: number } };
-export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>): ItmStat {
+// 2026-12-26 作業員W1（#1830・統括役「ブレインの材料には間に合わない・記録には届く 212/215 の言い直しもその通りで」）:
+//   ready（材料を組み終えた時に入口の答えがあったか＝ブレインの材料に間に合ったか）と recorded（digest.ci＝入口の答えが判断の記録に入ったか）は別の数。
+//   core:intake_reach:in_time は ci を数えていて「間に合った」と読める（#749 を 11/28 に 100% で閉じた）＝2つを並べて出し、取り違えないようにする
+//   12/26 #1830 ③ から朝の in_time は ready で数え、ci の数は core:intake_reach:recorded（intakeReachCounts）
+export type ItmStat = { n: number; start: Spread; mat: Spread; gap: Spread; ready: { ok: number; of: number }; recorded: { ok: number; of: number } | null };
+/** itms と同じ並びで ci（その番の digest.ci があるか）を渡すと recorded も数える。並びの長さが違う・渡さない時は recorded=null（数えない） */
+export function itmStatsOf(itms: ReadonlyArray<string | null | undefined>, ci: ReadonlyArray<boolean> | null = null): ItmStat {
   const st: number[] = [], me: number[] = [], gp: number[] = [];
-  let ok = 0, of = 0;
-  for (const raw of itms) {
+  let ok = 0, of = 0, rec = 0;
+  const withCi = !!ci && ci.length === itms.length;
+  itms.forEach((raw, i) => {
     const [a, b, c] = String(raw ?? "").split("|");
     const m = b != null && b !== "" ? Number(b) : NaN;
-    if (!Number.isFinite(m)) continue;
+    if (!Number.isFinite(m)) return;
     const s0 = a != null && a !== "" && a !== "-" ? Number(a) : NaN;
     me.push(m); of++; if (c === "1") ok++;
+    if (withCi && ci![i] === true) rec++;
     if (Number.isFinite(s0)) { st.push(s0); gp.push(m - s0); }
-  }
+  });
   const sp = (xs: number[]): Spread => ({ p50: pctl(xs, 0.5), p90: pctl(xs, 0.9) });
-  return { n: of, start: sp(st), mat: sp(me), gap: sp(gp), ready: { ok, of } };
+  return { n: of, start: sp(st), mat: sp(me), gap: sp(gp), ready: { ok, of }, recorded: withCi ? { ok: rec, of } : null };
+}
+/**
+ * 2026-12-26 作業員W1（#1830 ③・統括役「core:intake_reach:in_time を itm の ready で数え直す。#749 に『誤って閉じた』と書きました」）:
+ *   朝の数（scripts/self-improve.ts）の元。渡すのは入口を呼ぶ番だけ（申込以降と、最後の通がこちらの番を除いた判断）。
+ *   inTime＝材料を組み終えた時（ブレインの呼び出しの直前）に入口の答えがあった番（digest.itm の3つ目が 1）／recorded＝判断の記録に入口の答えが入った番（digest.ci）／
+ *   noItm＝itm の無い番（入口を流していない・形が違う）。分母はどれも渡した番の全部＝itm の無い番は間に合っていない側（前の in_time は recorded と同じ数え方だった）
+ */
+export type IntakeReachCounts = { n: number; inTime: number; recorded: number; noItm: number };
+export function intakeReachCounts(rows: ReadonlyArray<{ itm?: unknown; ci?: unknown }>): IntakeReachCounts {
+  let inTime = 0, recorded = 0, noItm = 0;
+  for (const r of rows) {
+    const p = typeof r.itm === "string" ? r.itm.split("|") : null;
+    if (!p || p.length !== 3 || !Number.isFinite(Number(p[1])) || p[1] === "") noItm++;
+    else if (p[2] === "1") inTime++;
+    if (typeof r.ci === "string" && r.ci !== "") recorded++;
+  }
+  return { n: rows.length, inTime, recorded, noItm };
+}
+/** 朝の1行の句（in_time と recorded を並べる・取り違えない言い方） */
+export function intakeReachCountsPhrase(c: IntakeReachCounts): string {
+  const p = (a: number) => (c.n ? `${Math.round((a / c.n) * 100)}%` : "—");
+  return `入口の読みがブレインの材料に間に合った ${p(c.inTime)}（${c.inTime}/${c.n}）・記録には届く ${p(c.recorded)}（${c.recorded}/${c.n}）${c.noItm ? `・時刻の記録なし ${c.noItm}` : ""}`;
+}
+/** ready と recorded の1句（朝の1行・注意の1行で同じ言い方） */
+export function intakeReachPhrase(st: ItmStat): string {
+  return `ブレインの材料に間に合った ${st.ready.ok}/${st.ready.of}${st.recorded ? `（記録には届く ${st.recorded.ok}/${st.recorded.of}）` : ""}`;
 }
 /** 試験で持った入口の部品のうち、本番では入口の答えが間に合わない番が多い物（間に合った割合が半分より下）。新しい行は作らない＝朝の1行と計画だけ */
 export function intakeCaveatOf(parts: readonly PartRowLite[], st: ItmStat): { keys: string[]; rate: number; line: string } | null {
@@ -293,7 +415,7 @@ export function intakeCaveatOf(parts: readonly PartRowLite[], st: ItmStat): { ke
   const keys = parts.filter((p) => p.via === "intake" && p.hold > 0).map((p) => p.key);
   if (!keys.length || rate >= 0.5) return null;
   const f = (x: number | null) => (x == null ? "-" : x.toFixed(1));
-  return { keys, rate, line: `本番の段ごとの遅れ（${st.n}番）: 入口の始まり 中央値 ${f(st.start.p50)}秒・p90 ${f(st.start.p90)}秒／材料の組み終わり ${f(st.mat.p50)}秒・${f(st.mat.p90)}秒＝入口の答えが間に合った ${st.ready.ok}/${st.ready.of}。入口へ渡す部品 ${keys.length}（${keys.slice(0, 5).join(",")}）は試験で持っても本番では届かない番が多い` };
+  return { keys, rate, line: `本番の段ごとの遅れ（${st.n}番）: 入口の始まり 中央値 ${f(st.start.p50)}秒・p90 ${f(st.start.p90)}秒／材料の組み終わり ${f(st.mat.p50)}秒・${f(st.mat.p90)}秒＝入口の答えは${intakeReachPhrase(st)}。入口へ渡す部品 ${keys.length}（${keys.slice(0, 5).join(",")}）は試験で持っても、本番ではブレインの材料に間に合わない番が多い（書き手・最後の点検・記録には届く）` };
 }
 
 /** ④ 毎朝の数（quality_daily exam_loop:*） */

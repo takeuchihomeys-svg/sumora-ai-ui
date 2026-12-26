@@ -13,11 +13,15 @@
 //   元: 竹内さん本人の AIX の2通目（手本）と場面ごとの型の要約を作り直して表に置く（second_takeuchi_examples・second_takeuchi_forms）。
 //   2026-10-29 作業員5（竹内さん KB 585ec774「今までの竹内が送っているのを参考に」）。会話由来の文は倉庫に置かず DB に（RLS・サーバーの鍵だけ）。
 //   ?dry=1 … 数だけ返す（書かない）。&days=365（作り直しの集める期間）・&importDays=3（取り込みの窓・1〜14）・&only=import|weekly（片方だけ）・&weekly=1（月曜でなくても作り直す）
+//   2026-12-26 作業員W1（#1763 (d)・統括役「#1635 の見張りで、種の数＝表に入った数を work の分も数える」）:
+//     同じ数えの中で②考えの種（コードの seedThoughts＝お客様の番・workThoughts＝仕事の進め方）＝表 takeuchi_thoughts も数える（id と数だけ・考えの文は読まない）。
+//     抜けは coverage.missing の「考え」「考え:work」＝同じ流れの点検が2回続けば赤。読めなかった回は coverage.thoughtsError（記録の数え切れたかには入れない）
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { runSecondTakeuchiData } from "@/app/lib/second-takeuchi-data-server";
-import { importSecondTakeuchi, importQuestionPredictions, secondTakeuchiImportOn, secondTakeuchiPredictOn, st2UnknownWriter, type St2ImportReport, type St2PredictReport } from "@/app/lib/second-takeuchi-import-server";
-import { st2CoverageRunOf } from "@/app/lib/second-takeuchi-coverage";
+import { importSecondTakeuchi, importQuestionPredictions, secondTakeuchiImportOn, secondTakeuchiPredictOn, st2UnknownWriter, fullIdsOf, recordIdsByOrigin, st2ThoughtTableState, type St2ImportReport, type St2PredictReport } from "@/app/lib/second-takeuchi-import-server";
+import { st2CoverageRunOf, st2ThoughtCoverageOf, type St2ThoughtCoverage } from "@/app/lib/second-takeuchi-coverage";
+import { seedThoughts, workThoughts, thoughtRows } from "../../../../scripts/lib/second-takeuchi-thoughts";
 import { decideBatchRunFromEnv } from "@/app/lib/batch-daytime-guard";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
 
@@ -39,6 +43,18 @@ function importSummary(r: St2ImportReport) {
 }
 function predictSummary(r: St2PredictReport) {
   return { ok: r.ok, dry: r.dry, questions: r.questions, built: r.built, written: r.written, keptHumanVerdict: r.keptHumanVerdict, verdicts: r.verdicts, knownThoughts: r.knownThoughts, errors: r.errors.slice(0, 3) };
+}
+
+/** #1763 (d): ②考えの種＝表（根拠の記録の引き直しは取り込みの台本 scripts/second-takeuchi-import.ts --thoughts と同じ thoughtRows）。書かない */
+async function thoughtCoverageNow(sb: SupabaseClient): Promise<St2ThoughtCoverage> {
+  const customer = seedThoughts(), work = workThoughts();
+  const seeds = [...customer, ...work];
+  const kb8 = [...new Set(seeds.flatMap((s) => s.kb8))], q8 = [...new Set(seeds.flatMap((s) => s.q8))];
+  const [kbFull, qFull] = await Promise.all([fullIdsOf(sb, "system_design_thinking", kb8), fullIdsOf(sb, "owner_questions", q8)]);
+  const recId = await recordIdsByOrigin(sb, [...[...kbFull.values()].map((u) => `kb:${u}`), ...[...qFull.values()].map((u) => `oq:${u}`)]);
+  const { noEvidence, badId } = thoughtRows(seeds, { kbFull, qFull, recId });
+  const table = await st2ThoughtTableState(sb);
+  return st2ThoughtCoverageOf({ customer: customer.map((s) => s.id), work: work.map((s) => s.id), noEvidence, badId, table });
 }
 
 async function handleGET(req: NextRequest) {
@@ -76,7 +92,9 @@ async function handleGET(req: NextRequest) {
             const from = new Date(t0 - 8 * DAY).toISOString(), to = new Date(t0 - DAY).toISOString();
             const c = await importSecondTakeuchi(sb, { sinceIso: from, untilIso: to, write: false, coverage: true, budgetMs: 60_000 });
             const uw = await st2UnknownWriter(sb, t0).catch(() => null);
-            out.coverage = st2CoverageRunOf({ from, to, coverage: c.coverage, identity: c.identity, timeBudgetHit: c.timeBudgetHit, errors: c.errors, unknownWriter: uw, ms: c.ms, skipped: c.skipped });
+            let thoughts: St2ThoughtCoverage | null = null, thoughtsError: string | null = null;
+            try { thoughts = await thoughtCoverageNow(sb); } catch (e) { thoughtsError = errText(e); }
+            out.coverage = st2CoverageRunOf({ from, to, coverage: c.coverage, identity: c.identity, timeBudgetHit: c.timeBudgetHit, errors: c.errors, unknownWriter: uw, ms: c.ms, skipped: c.skipped, thoughts, thoughtsError });
           } catch (e) {
             out.coverage = { ok: false, error: errText(e) };
           }

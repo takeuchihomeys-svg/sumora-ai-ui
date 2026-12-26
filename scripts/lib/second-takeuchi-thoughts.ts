@@ -1,7 +1,7 @@
 // scripts/lib/second-takeuchi-thoughts.ts — 第2の竹内 ②考え（takeuchi_thoughts）の最初の種（純関数・DB なし・LLM なし）
 //
 // 2026-12-24 作業員W1（竹内さんの決め KB 20a19fea「第2の竹内」・6241d4b1「表は4つ」・台帳 #1613／#1624）:
-//   軸9本と原則10本は scripts/lib/takeuchi-model.ts（#1600 の表）の写し。足した10本（書き方4・順番6）は竹内さんの決め（P1）から（12/24 に7本・12/25 #1667 に順番3本）。
+//   軸9本と原則10本は scripts/lib/takeuchi-model.ts（#1600 の表）の写し。足した11本（書き方4・順番7）は竹内さんの決め（P1）から（12/24 に7本・12/25 #1667 に順番3本・12/26 #1763 に順番1本）。
 //   根拠＝①記録（takeuchi_records）の id。竹内さんの決めの記録（kb:<uuid>）と答えの記録（oq:<uuid>）だけ（表の CHECK＝根拠の記録が1つも無い考えは入れない）。
 //   全部 hypothesis（仮説）。confirmed にするのは統括役の採点・竹内さんの答えの後（ここでは付けない）。一度入った考えは書き換えない（台本は ignoreDuplicates）
 //   id の形は ST2_THOUGHT_ID_RE（ax|pr|or|em|st ＋英小文字）＝試験の問題の thoughts 欄と同じ形（W2 に渡した形）
@@ -28,6 +28,7 @@ export const ST2_THOUGHT_CREATED_BY = "second-takeuchi-import --thoughts";
 //     （読むと、働き方の決めからお客様の試験の問題の種ができ、作戦の表に「結ばない考え」の穴が出る）。表から読む時は .not("scenes", "cs", ST2_NOT_WORK_CS) を付ける
 //     （試験 second-takeuchi-thoughts.test が、表を読む台本の全部に「絞りがあるか・全部を読んでよい所か」を見張る）。
 //   seedThoughts() は今まで通りお客様の番の29本だけ（試験・作戦の表の写しが読む）。仕事の進め方は workThoughts()。取り込み（second-takeuchi-import --thoughts）が両方を入れる。
+//   （12/26 #1763 作業員W1: お客様の番は30本・仕事の進め方は15本になった）
 //   rank＝根拠の決めの段（P0 を1つでも持てば 0・P1 だけなら 1）＝ぶつかったら小さい方が先。言い回しは私の要約・正本は kb8 の決め（竹内さんの言葉は決めの context）
 /** 仕事の進め方の考えの場面（お客様の場面の名前と重ならない） */
 export const ST2_WORK_SCENE = "work";
@@ -44,7 +45,7 @@ export function thoughtEmbedText(t: { name: string; statement: string; when_yes?
   return [t.name, t.statement, t.when_yes ? `当たる時: ${t.when_yes}` : "", t.when_no ? `当たらない時: ${t.when_no}` : ""].filter(Boolean).join("\n");
 }
 
-/** 足した10本（竹内さんの決め・言い回しは私の要約・正本は kb8 の決め） */
+/** 足した11本（竹内さんの決め・言い回しは私の要約・正本は kb8 の決め）。12/26 #1763 で順番の考えを1本（or:situation_then_next）足した */
 const EXTRA_THOUGHTS: ThoughtSeed[] = [
   { id: "st:nanitozo_by_end_role", kind: "style", name: "2回目以降の「何卒」は通の終わり方で決める",
     statement: "2回目以降の「何卒よろしくお願い致します」は場面でなく、その通が何で終わるか（誘い・確認の約束・了承・新着で続ける・締め・サポートの姿勢）で付けるかを決める",
@@ -90,13 +91,20 @@ const EXTRA_THOUGHTS: ThoughtSeed[] = [
     statement: "内覧の日にちが決まった番は AIX【待ち合わせ】で場所と時間を先に送り、同じ番の別の用（ほかの物件の見積の依頼 等）は後の返信で伝える（どちらか1つに寄せない）",
     when_yes: "お客様が内覧の日にちを決めた番", when_no: null,
     axis_values: null, rank: null, scenes: ["viewing"], kb8: ["5cb26143"], q8: [] },
+  // 2026-12-26 作業員W1（台帳 #1763・柱7・竹内さん 12/25 夜「今の状況とかがこれやから、だから、今回はこういったところを返信する必要あるから、まあ、次の予想では…これやろうなっていうのを予想できる部分っていうのを、ちゃんとつける必要がある」・KB a033d71a・be51dbe5）:
+  //   お客様の番を読む順の考え。形は分かれ道でなく「順に行う手」（今の状況 → 今回返す事 → 次の予想）＝when_no は無い。
+  //   作戦の表では葉の next（次の予想）が2つ以上に分かれる葉に結ぶ（app/lib/strategy-table.ts の STRATEGY_THOUGHT_LINKS）。予想が当たったかは #1761・#1721 (c) で数える
+  { id: "or:situation_then_next", kind: "order", name: "今の状況→今回返す事→次の予想の順に読む",
+    statement: "お客様の番は、地図の位置（駅・分かれ道・場面）で今の状況を決め、だから今回はここを返す必要がある（今回の一手）、次はこれが来やすい・次に要る知識はこれ（次の予想）の3つをこの順に付けて読む。RAG は地図の位置で仕切り、何の知識があるかを聞くために引く",
+    when_yes: "お客様の番を読んで今回の一手を決める時・RAG で事例や決まりを引く時", when_no: null,
+    axis_values: null, rank: null, scenes: [], kb8: ["a033d71a", "be51dbe5"], q8: [] },
 ];
 /** 軸の根拠に足す決め（ax:stage ＝「申込したことある人」の定義・12/24） */
 const AXIS_EXTRA_KB: Readonly<Record<string, readonly string[]>> = { stage: ["337c7690"] };
 
 const uniq = (xs: ReadonlyArray<string>) => [...new Set(xs.map((x) => x.trim().toLowerCase().slice(0, 8)).filter((x) => /^[0-9a-f]{8}$/.test(x)))];
 
-/** 最初の種（軸9・原則10・足した10） */
+/** 最初の種（軸9・原則10・足した11＝書き方4・順番7。12/26 #1763 で順番に or:situation_then_next を足して30本） */
 export function seedThoughts(): ThoughtSeed[] {
   const axes: ThoughtSeed[] = AXES.map((a) => ({
     id: `ax:${a.id}`, kind: "axis", name: a.name, statement: a.question, when_yes: null, when_no: null,
@@ -109,7 +117,7 @@ export function seedThoughts(): ThoughtSeed[] {
   return [...axes, ...prs, ...EXTRA_THOUGHTS.map((t) => ({ ...t, kb8: uniq(t.kb8), q8: uniq(t.q8) }))];
 }
 
-/** 竹内さんが仕事を頼む時の考え方（12本・場面 work・重み em:）。根拠は竹内さんの決め（P0・P1）。言い回しは私の要約 */
+/** 竹内さんが仕事を頼む時の考え方（15本＝12/26 #1827 に12本・#1763 に3本・場面 work・重み em:）。根拠は竹内さんの決め（P0・P1）。言い回しは私の要約 */
 const work = (id: string, name: string, statement: string, when_yes: string, when_no: string | null, rank: number, kb8: string[]): ThoughtSeed =>
   ({ id, kind: "emphasis", name, statement, when_yes, when_no, axis_values: null, rank, scenes: [ST2_WORK_SCENE], kb8, q8: [], readers: ST2_WORK_READERS });
 const WORK_THOUGHTS: ThoughtSeed[] = [
@@ -161,6 +169,21 @@ const WORK_THOUGHTS: ThoughtSeed[] = [
     "竹内さんの指示が来たら、言われた形のまま作る前に、設計知見と第2の竹内を一緒に引いて最善の方法を考え、先に伝える。直す案は過去の決定・似た外れと協力して出す。確認事項は作業員・統括役で決めず竹内さんに確かめる",
     "竹内さんの指示・頼みが来た時", "事実を1つ答えるだけの問い",
     1, ["f0245bdf", "82a2a3e9", "e5927f92"]),
+  // 2026-12-26 作業員W1（台帳 #1763・柱7・竹内さん 12/25 夜「第二の竹内にもこういう考えを与えてさ、他にもなんか整ってない部分とか根本的にできない部分を見つけていくっていうのが一番いいと思う」・
+  //   12/26 0時「この考え方はほんまに第二の竹内と大切にしてさ」）: 根本・地図・連携の考え方の3本。根拠の決めは全部 P1＝rank 1（根本の P0 75e7121d は em:root_first が持つ）。
+  //   見つけた物を台帳に入れるのは統括役（柱の子）＝作業員と第2の竹内は候補まで（KB 8a553342 1人1つ）
+  work("em:map_axis_check", "地図を軸に土台・連携・統括・把握を点検する",
+    "地図さえちゃんと作れば質は大きく上がるが、今の地図は曖昧で整っていない可能性が高い。地図（駅・分かれ道）を軸に、足りない土台・連携の弱い所・統括（ブレインの統括がその駅で候補を絞れているか）・把握（駅の読みの当たり）の4つを点検し、見つけた物は1本ずつ台帳に入れて（統括役が柱の子に）根本から直す。地図は地図のブレインとして細部・いろんなパターンまで強化し、ばらばらの地図を1つにつないでブレインに届ける",
+    "地図・作戦の表・駅の読みを作る／直す時／外れを地図の場所で分ける時／作戦の表に竹内さんの番が当てはまらない・決まりの無い葉が出た時", null,
+    1, ["632f50ea", "be51dbe5"]),
+  work("em:exam_linkage", "試験は連携（持つ→届く→使う→反映）を数える",
+    "試験の報告は正解の数だけにしない。直した物・足したバックデータごとに、持った（材料に入った）・届いた（ブレインの入力に載った）・使った（判断の根拠に出た）・反映した（一手と文が変わった）の4つを数える。届いていない直しは off/on で比べても差が出ないので、比べる前に届かせる。弱い所はどの段で切れたかを先に決め、その段の根本を直す。本番も同じ4つを毎朝数える",
+    "試験の結果を読む時／効き目を判断する時／off/on の比べを積む前／直しを on にする前", null,
+    1, ["bbf36ee2"]),
+  work("em:self_find", "整っていない所・根本的にできない所を自分で見つける",
+    "第2の竹内は、竹内さんの考え方（根本から・地図を軸に土台／連携／統括／把握・RAG に次の予想・試験は連携を数える）で、言われる前に整っていない所・根本的にできない所を見つけていく。竹内さんの判断を予想する時は「届いていない・つながっていない・反映されていないからでは」を先に考える。見つけた物は統括役が台帳（柱の子）に入れて直す",
+    "試験・見張り・地図・作戦の表の結果を読む時／竹内さんの判断を予想する時／作業の区切り", "見つけた物を作業員や第2の竹内が自分で台帳の新しい行にする事ではない（統括役が柱の子に入れる）",
+    1, ["454664c1", "bbf36ee2"]),
 ];
 /** 仕事の進め方の考え（場面 work・読む所 ST2_WORK_READERS）。seedThoughts() には入れない（お客様の番の写しが読むため） */
 export function workThoughts(): ThoughtSeed[] {
