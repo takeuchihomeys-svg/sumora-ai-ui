@@ -9,6 +9,8 @@ import { supabase } from "@/app/lib/supabase";
 import { effectiveRpUpdateDays, autoRpUpdateDays } from "@/app/lib/rp-update-days";
 import { flagOn } from "@/app/lib/brain-attention";
 import { customerAttention, type AttentionLite } from "@/app/lib/customer-attention";
+// 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off・竹内さん 12/27 KB 05e032a2）: 第一希望・第二希望を独立の項目に（名前と並び）。画面から読むのは純関数の second-pref-view だけ
+import { groupSecondPrefRows, baseNameOf } from "@/app/lib/second-pref-view";
 
 // 2026-10-08 竹内さん「その形でおねがい」: お客様一覧の「要対応」をブレインに寄せる（会話の画面と同じ NEXT_PUBLIC_BRAIN_ATTENTION で戻す）。
 //   要対応＝ブレインの判断（/api/brain-attention・brain-attention brainNeedsStaff）＋手で付けた印（会話の画面の「要対応にする」・この端末の conv_manual_flags）
@@ -81,6 +83,15 @@ type Customer = {
   commute_station?: string | null;
   commute_minutes?: number | null;
   structure_types?: string | null;
+  // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off）: 第一希望・第二希望の印（API が付ける・off の間は来ない＝今まで通り）
+  profile_label?: string | null;
+  parent_customer_id?: string | null;
+  pref_label?: "第一希望" | "第二希望" | null;
+  display_name?: string | null;
+  second_pref_child_id?: string | null;
+  second_pref_parent_id?: string | null;
+  second_pref_hold?: string | null;
+  second_pref_parent_status?: string | null;
 };
 
 // 物件比較（🏠 物件比較）の結果型
@@ -747,7 +758,8 @@ function CustomersPageInner() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customers, brainAttention, manualFlagConvIds]);
 
-  const sorted = useMemo(() =>
+  // 2026-12-27 統括役: 第二希望の行は第一希望の行のすぐ後ろ（groupSecondPrefRows・第二希望の行が無い時は並びを変えない）
+  const sorted = useMemo(() => groupSecondPrefRows(
     base
       .filter((c) => !isDoneToday(c))
       .sort((a, b) => {
@@ -767,7 +779,7 @@ function CustomersPageInner() {
         const ta = a.last_property_sent_at ? new Date(a.last_property_sent_at).getTime() : 0;
         const tb = b.last_property_sent_at ? new Date(b.last_property_sent_at).getTime() : 0;
         return tb - ta;
-      }),
+      })),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [base, filterMode, summaryJsons, brainAttention]);
 
@@ -2208,7 +2220,7 @@ function CustomersPageInner() {
                           </div>
                         )}
                       </div>
-                      <span className="flex-1 truncate text-[13px] font-semibold text-[#111b21]">{c.customer_name}</span>
+                      <span className="flex-1 truncate text-[13px] font-semibold text-[#111b21]">{c.display_name ?? c.customer_name}</span>
                       <div className="flex shrink-0 items-center gap-1.5">
                         {sent && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">物件送った</span>}
                         {viewed && <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">物件確認済</span>}
@@ -2331,8 +2343,12 @@ function CustomersPageInner() {
                             className="text-[10px] font-bold text-[#111b21] w-full text-center leading-tight"
                             style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                           >
-                            {c.customer_name.length > 6 ? c.customer_name.slice(0, 6) + "…" : c.customer_name}
+                            {(() => { const nm = c.pref_label ? baseNameOf(c.customer_name) : c.customer_name; return nm.length > 6 ? nm.slice(0, 6) + "…" : nm; })()}
                           </span>
+                          {/* 2026-12-27 統括役: 第一希望・第二希望の印（名前が切れても分かるよう別の行） */}
+                          {c.pref_label && (
+                            <span className="text-[9px] font-bold text-[#0f8f44] w-full text-center leading-tight">{c.pref_label}</span>
+                          )}
                         </button>
                       );
                     })}
@@ -2447,7 +2463,10 @@ function CustomersPageInner() {
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                      <span className="text-[14px] font-bold text-[#111b21] truncate">{c.customer_name}</span>
+                      <span className="text-[14px] font-bold text-[#111b21] truncate">{c.display_name ?? c.customer_name}</span>
+                      {c.second_pref_hold && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 shrink-0" title={c.second_pref_hold}>第二希望 要確認</span>
+                      )}
                       {tempAdj[c.id] && (
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 shrink-0">調整中</span>
                       )}

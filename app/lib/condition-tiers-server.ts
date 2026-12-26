@@ -113,12 +113,24 @@ export async function withCondTiersTimeout<T>(p: Promise<T>, fallback: T, what: 
   try { return await Promise.race([p, to]); } finally { if (timer) clearTimeout(timer); }
 }
 
-export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
+export async function loadConditionTiers(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null; profile_label?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   if (!conditionTiersOn(env)) return null;
   return withCondTiersTimeout(loadConditionTiersInner(sb, row, env).catch(() => null), null, "loadConditionTiers", COND_TIERS_TIMEOUT_MS, env);
 }
-async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
+async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; parent_customer_id?: string | null; profile_label?: string | null } & NonNullable<TierInput["columns"]>, env?: Env): Promise<ConditionTiers | null> {
   try {
+    // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off・竹内さん 12/27「第二希望はちゃんと拡張ツール独立したことにする」KB 05e032a2）:
+    //   第二希望の行（profile_label 第二希望）は自分の欄だけで段を作る。親の会話のフォーム・発言は読まない
+    //   （読むと親のフォームの「第一希望」の条件が第二希望の行の段に入る）。第二希望の行の中に第二の段は作らない（secondPrefChildTiersOf）。
+    //   列を選んで呼ぶ所（profile_label を読まない）は、子の行の時だけ印を1回読む。off は今まで通り
+    if (row.parent_customer_id) {
+      const sp = await import("./second-pref-child");
+      if (sp.secondPrefChildOn(env)) {
+        let label = row.profile_label;
+        if (label === undefined) { const { data: pl } = await sb.from("property_customers").select("profile_label").eq("id", row.id).maybeSingle(); label = (pl as { profile_label?: string | null } | null)?.profile_label ?? null; }
+        if (label === sp.SECOND_PREF_LABEL) return sp.secondPrefChildTiersOf(buildConditionTiers({ columns: row, env }), row.parent_customer_id);
+      }
+    }
     const { form, texts, imageTexts, formAt, newerTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
     const done = (t: ConditionTiers | null) => withTurnAgeSize(t, newerTexts ?? [], env);
     // 2026-12-05 作業員D（竹内さん「最新の希望の条件に塗り替え・昔の条件は退役」）: フォームより後に変わった項目は列から（スイッチ on の時だけ・読み1回）

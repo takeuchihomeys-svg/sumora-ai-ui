@@ -47,11 +47,12 @@ export async function GET(req: NextRequest) {
   // ── Step 1b（旧 4b・12/05 resolve-area より前に移した＝段の area.plan を resolve-area に渡すため）: 2026-12-02 作業員D 物件出しの条件の段（第一・第二＋エリアの駅の一覧・PROPERTY_CONDITION_TIERS 既定 off）──
   //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
   let conditionTiers = null;
+  let secondPrefOut = null;
   // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
   let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
   try {
     const { data: row } = await supabase.from("property_customers")
-      .select("id, parent_customer_id, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min, condition_tiers")
+      .select("id, parent_customer_id, profile_label, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min, condition_tiers")
       .eq("id", customerId).maybeSingle();
     if (row) {
       // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
@@ -62,6 +63,13 @@ export async function GET(req: NextRequest) {
       conditionTiers = (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(conditionTiers, (row as { condition_tiers?: unknown }).condition_tiers ?? null);
       // 2026-12-09 作業員E ⑨（PREF_MAP_AREA_UNREAD・既定 off）: エリアの読めない語の「要確認」の行に地図の強さ（地図なし・off は今のまま）
       conditionTiers = (await import("@/app/lib/pref-map-area-unread")).withAreaUnreadPrefMap(conditionTiers, (row as { condition_tiers?: unknown }).condition_tiers ?? null);
+      // 2026-12-27 統括役（SECOND_PREF_CHILD・SECOND_PREF_CUSTOMER_ONLY 既定 off・KB 05e032a2）: 第二希望の行がある人の第一希望は第二の段を外す・第二希望の行は第二の段なし（self）・
+      //   第二希望の行は項目ごとの状態と根拠（second_pref・hold があれば拡張は探さず要確認）。off は今まで通り
+      {
+        const spSrv = await import("@/app/lib/second-pref-child-server");
+        conditionTiers = await spSrv.secondPrefTiersForApi(supabase, row, conditionTiers);
+        if (row.parent_customer_id && (await import("@/app/lib/second-pref-child")).secondPrefChildOn()) secondPrefOut = spSrv.secondPrefForApi((row as { condition_tiers?: unknown }).condition_tiers ?? null);
+      }
       if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
     }
   } catch { conditionTiers = null; }
@@ -121,6 +129,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     // 2026-12-02 作業員D: 条件の段（スイッチ off の間は null）
     condition_tiers: conditionTiers,
+    // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off）: 第二希望の行だけ（hold・evidence・items＝項目ごとの state／quote／src）。off・第二希望の行でない時は欄を出さない
+    ...(secondPrefOut ? { second_pref: secondPrefOut } : {}),
     // エリアモード
     area_mode: areaModeOut,
 

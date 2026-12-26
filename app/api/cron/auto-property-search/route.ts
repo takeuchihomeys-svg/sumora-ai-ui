@@ -41,7 +41,7 @@ export const maxDuration = 60;
 //     より前は /api/automation/pending が渡さない。3時間の期限も not_before から数える
 //   ・?dry_run=1 で積まずに、誰を・何時から（not_before）を返す
 
-type Row = AutoSearchCustomer & { customer_name?: string | null; desired_area?: string | null; area?: string | null; rp_update_days?: number | null; itandi_update_days?: number | null };
+type Row = AutoSearchCustomer & { customer_name?: string | null; desired_area?: string | null; area?: string | null; rp_update_days?: number | null; itandi_update_days?: number | null; parent_customer_id?: string | null; profile_label?: string | null };
 
 async function handleGET(req: NextRequest) {
   const mode = (req.nextUrl.searchParams.get("mode") === "pm" ? "pm" : "am") as AutoSearchMode;
@@ -59,11 +59,17 @@ async function handleGET(req: NextRequest) {
   const { data, error } = await supabase
     .from("property_customers")
     // 2026-09-19 竹内「物件出ししたお客さんっていうのは送信じゃなくて確認したお客さんも含む」→ property_viewed_at も取る
-    .select("id, customer_name, status, last_property_sent_at, property_viewed_at, created_at, desired_area, area, rp_update_days, itandi_update_days")
+    .select("id, customer_name, status, last_property_sent_at, property_viewed_at, created_at, desired_area, area, rp_update_days, itandi_update_days, parent_customer_id, profile_label")
     .limit(1000);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const rows = (data ?? []) as Row[];
+  // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off・竹内さん 12/27「第一希望で５件未満の場合のはAIX(自動）のうごき」KB 2f6fa4bb）:
+  //   第二希望の行は自動便で単独に選ばない。第一希望の回が5件未満の時だけ、拡張が第一希望のすぐ後に第二希望の行を回す
+  //   （一覧・?id= の second_pref_child_id を見る）。物置の行は今まで通り。off は今まで通り
+  const rowsAll = (data ?? []) as Row[];
+  const rows = (await import("@/app/lib/second-pref-child")).secondPrefChildOn()
+    ? (await import("@/app/lib/second-pref-view")).withoutSecondPrefRows(rowsAll)
+    : rowsAll;
   // 検索条件（エリア）が無い人は拡張が空振りするので積まない
   const withCondition = rows.filter((r) => !!(r.desired_area || r.area));
   const lim = Number.isFinite(limit) ? limit : MAX_TARGETS_PER_RUN;

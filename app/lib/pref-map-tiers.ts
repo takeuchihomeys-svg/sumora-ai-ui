@@ -40,6 +40,8 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
   if (t2) {
     for (const c of [...t2.changed]) {
       if (!firmOf(map, c)) continue;
+      // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・KB a4fa6861）: お客様が「第二希望」と書いた項目は、地図の必須・NG の読みで第一に戻さない（お客様の言葉の方が細かい）
+      if (t.second_rule === "customer_only" && (t2.said ?? []).some((x) => x.item === c)) continue;
       const q = prefItemOf(map, c)?.quote;
       if (c === "floor_plan") t2.floor_plans = [...t1.floor_plans];
       else if (c === "floor_area") { t2.room_jo_min = t1.room_jo_min; t2.floor_area_min = t1.floor_area_min; }
@@ -53,7 +55,8 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
   }
   // 一番先にゆるめてよい項目が家賃なら、第二の家賃＝第一＋1万
   const firstRelax = relaxOrderOf(map)[0];
-  if (firstRelax === "rent" && t1.rent_max != null && t1.rent_max <= RENT_SECOND_MAX_FIRST_YEN && !(t2?.changed.includes("rent"))) {
+  // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・竹内さん 12/27 01時台「家賃も　そういったのは広げて検索したら大丈夫」）: 段の印 customer_only の時は作らない（推測の第二）
+  if (t.second_rule !== "customer_only" && firstRelax === "rent" && t1.rent_max != null && t1.rent_max <= RENT_SECOND_MAX_FIRST_YEN && !(t2?.changed.includes("rent"))) {
     if (!t2) t2 = { ...t1, rank: 2, changed: [], line: "" };
     t2.rent_max = t1.rent_max + RENT_SECOND_STEP_YEN;
     t2.changed.push("rent");
