@@ -31,6 +31,7 @@ import { brainClockMetrics, brainClockHoles, clockTimeoutVerdict, CLOCK_RED_PCT,
 import { ownerWindowFacts } from "../../check-improve-flow"; // 12/26 W2（#1835 ③）: 竹内さんとの一致の窓の見込みの元と全部の記録の物差しの要約の読み
 import { ownerWindowAheadVerdict, WINDOW_AHEAD_DAYS, type OwnerWindowFact } from "../owner-window-ahead"; // 12/26 W2（#1835 ③）: 判定の細かい試験は owner-window-ahead.test.ts
 import { SOLVE_SUMMARY_FILE } from "../full-record-solve"; // 12/26 W2（#1835 ③）: 要約の置き場は書く側と同じ名前
+import { STRATEGY_KEYS, type FieldCounts } from "../problem-field-reach"; // 12/26 W2（#1887）: 問題集の欄の届き（細かい試験は problem-field-reach.test.ts）
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
@@ -54,6 +55,12 @@ const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
 const NOW = Date.parse("2026-12-23T02:00:00Z"); // JST 12/23 11:00
 // 12/25 W2（#473）: 芯の物差しの日ごとの行（start の日から1日ずつ古く）
 const coreDays = (start: string, rows: number[]) => rows.map((n, i) => ({ day: new Date(Date.parse(`${start}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10), rows: n }));
+// 12/26 W2（#1887）: 問題集の欄の数（写す欄 6つと考え・gap は試す決めの足りない数）
+const pfCounts = (gap: number): FieldCounts => ({ problems: 623, spec: 669, both: 623, specOnlyIds: 46, noBuiltAt: 0, fields: [
+  { field: "decisions", want: 118, has: 118 - gap, same: 118 - gap, missing: gap, differ: 0, extra: 0 },
+  ...STRATEGY_KEYS.map((k) => ({ field: k, want: 420, has: 420, same: 420, missing: 0, differ: 0, extra: 0 })),
+  { field: "thoughts", want: 68, has: 68, same: 68, missing: 0, differ: 0, extra: 0 },
+] });
 const green: FlowFacts = {
   nowMs: NOW,
   watch: { day: "2026-12-23", mode: "dry", names: 32, judged: 9 },
@@ -149,6 +156,9 @@ const green: FlowFacts = {
   // 12/26 W2（#1835 ③）: 竹内さんとの一致の窓（主の日 12/22 に 45番）と、替わりの全部の記録の物差しがそろった形（文 150番・5時間前・最後の晩 12/22）
   ownerWindow: { today: "2026-12-23", daily: [{ day: "2026-12-22", n: 0 }, { day: "2026-12-20", n: 5 }, { day: "2026-12-19", n: 7 }, { day: "2026-12-10", n: 13 }, { day: "2026-12-01", n: 20 }], w28: { day: "2026-12-22", value: 70, n: 45 },
     solve: { at: new Date(NOW - 5 * 3_600_000).toISOString(), solved: 240, rows: 260, lastNight: "2026-12-22", textN: 150, textPct: 61.3, routeN: 230, missKeys: 40, worseKeys: 3 } },
+  // 12/26 W2（#1887）: 問題集の欄が毎晩の写しで全部届いた形（11時間前・両方にある 623問）
+  problemFields: { dir: "exam-night", error: null, problemsMtimeMs: Date.parse("2026-12-22T15:00:00Z"), file: { version: 1, builtAt: "2026-12-22T15:00:00.000Z", problemsFile: "x", mirrorOn: true, wrote: true,
+    before: pfCounts(111), after: pfCounts(0), thoughts: { off: false, read: true, why: null, rows: 77, notInProblems: [] }, other: [] } },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1588,6 +1598,25 @@ t("#1835 ③: 替わりの物差しがそろえば緑・12/26 の本番（窓は
   assert.equal(flowLedgerTitle(r), "改善の流れの詰まり: 竹内さんとの一致の物差しが窓の細りで止まる前に、全部の記録の物差しが毎晩流れている", "台帳の題は毎朝同じ（数で変わらない）");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(/const ownerWindow = await ownerWindowFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+ownerWindow, \/\//.test(src), "collectFlowFacts の返す物に ownerWindow が無い");
+});
+// 2026-12-26 作業員W2（#1887・柱1）: 問題集の欄（試す決め・作戦の欄・考え）が毎晩の写しで届いているか。判定の細かい試験は problem-field-reach.test.ts
+t("#1887: 写した後に全部届けば緑・足りない欄・止まり＝赤・まだ数えていない＝？・窓の見込みの行の後・赤は台帳 #1887", () => {
+  const K = "problem_fields_reach";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.match(g.why, /試す決め 118\/118・作戦 420\/420/);
+  const gap = st({ ...green, problemFields: { ...green.problemFields!, file: { ...green.problemFields!.file!, after: pfCounts(111) } } }, K);
+  assert.equal(gap.state, "bad"); assert.match(gap.why, /写した後も届いていない欄: 試す決め 7\/118/);
+  assert.equal(gap.ledgerItem, 1887, "赤は台帳 #1887 に結ぶ");
+  assert.equal(st({ ...green, problemFields: { ...green.problemFields!, file: { ...green.problemFields!.file!, builtAt: "2026-12-20T20:00:00.000Z" } } }, K).state, "bad", "50時間より前＝止まり");
+  assert.equal(st({ ...green, problemFields: null }, K).state, "unknown");
+  assert.equal(st({ ...green, problemFields: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("owner_window_ahead") + 1, "窓の見込みの行の後・研究の型の行（配列の最後）の前");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["70417c22", "9e0ef8e5"]);
 });
 // 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
 async function brainClockReaderTest(): Promise<void> {

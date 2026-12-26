@@ -18,11 +18,15 @@ export const OWNER_FROM: ReadonlySet<string> = new Set(["takeuchi_send", "owner_
 export const REF_FROM: ReadonlySet<string> = new Set(["employee_send", "unknown"]);
 export const ANSWER_FROM_JA: Readonly<Record<string, string>> = { takeuchi_send: "竹内さんの送信", owner_decision: "竹内さんの決め", employee_send: "従業員の送信", unknown: "分からない" };
 
-/** W1 の problemHash と同じ式（試験の鎖の中身の印: builtAt のある行は builtAt・staffDelayMin を外す・sha256 の頭12字） */
+/** W1 の problemHash と同じ式（試験の鎖の中身の印: builtAt のある行は builtAt・staffDelayMin と問題の中身でない欄を外す・sha256 の頭12字） */
 export function writerLabelHash(p: unknown): string {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
   if (p && typeof p === "object" && !Array.isArray(p) && "builtAt" in (p as Record<string, unknown>)) {
     const rest = { ...(p as Record<string, unknown>) }; delete rest.builtAt; delete rest.staffDelayMin;
+    // 2026-12-26 W2（台帳 #1887）: W1 の problemHash が 12/25 #1708 から外す作戦の欄・12/26 #1835 の考えの欄・#1887 の試す決めの欄をここでも外す。
+    //   ここは builtAt と staffDelayMin だけで、試験の見本（欄の無い問題）では同じ値＝割れに気づかなかった。札を付け直した晩から作戦の欄のある問題（今 6問・毎晩の写しの後は 420問）・
+    //   考えの欄を写した問題（68問）が「印違い＝数えない」に落ちるところだった（12/26 exam-night の問題集と札の表で読むだけで数えた）。欄の名は scripts/lib/problem-field-reach.ts の MIRROR_FIELDS と THOUGHTS_FIELD（そろいは試験）
+    delete rest.decisions; delete rest.strategy; delete rest.station; delete rest.aimStation; delete rest.nextMoves; delete rest.outcome; delete rest.thoughts;
     return sha(JSON.stringify(rest)).slice(0, 12);
   }
   return sha(JSON.stringify(p)).slice(0, 12);

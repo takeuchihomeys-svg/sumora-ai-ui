@@ -1,9 +1,9 @@
-// 2026-12-26 作業員W2（台帳 #1835・KB 70417c22 の (3)）: 問題集の thoughts 欄の写し（scripts/lib/exam-problem-thoughts.ts・scripts/exam-problem-thoughts.ts・brain-exam-add の作り直し）の試験
+// 2026-12-26 作業員W2（台帳 #1835・KB 70417c22 の (3)）: 問題集の thoughts 欄の写し（scripts/lib/exam-problem-thoughts.ts・毎晩の台本 scripts/exam-problem-fields.ts（#1887 でまとめた）・brain-exam-add の作り直し）の試験
 // 実行: npx tsx scripts/lib/__tests__/exam-problem-thoughts.test.ts（LLM も DB も使わない・表の読みは偽の口）
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  PROBLEM_THOUGHTS_FIELD, THOUGHT_ID_RE, THOUGHT_LINK_STATUS, THOUGHT_LINK_TABLE, PROBLEM_THOUGHTS_SUMMARY,
+  PROBLEM_THOUGHTS_FIELD, THOUGHT_ID_RE, THOUGHT_LINK_STATUS, THOUGHT_LINK_TABLE,
   carryThoughts, normThoughts, problemThoughtLinks, problemThoughtsOn, readThoughtLinks, thoughtLinksOf, thoughtsFillLine, withProblemThoughts, withoutThoughts,
 } from "../exam-problem-thoughts";
 import { problemHash as baselineHash } from "../brain-exam-baseline";
@@ -146,16 +146,18 @@ const fakeSb = (res: { data: unknown[] | null; error: { message: string } | null
   console.log("晩の費用0の仕事と作り直しのつなぎ（形）");
   {
     const xs = nightZeroCostSteps("x.json", { env: {} });
-    const i = xs.findIndex((s) => s.args[0] === "scripts/exam-problem-thoughts.ts"), w = xs.findIndex((s) => s.args[0] === "scripts/exam-writer-labels.ts");
-    t("毎晩1本・旗なし（書くのは変わった時だけ）・5分以下・書き手の札より前", i >= 0 && xs.filter((s) => s.args[0] === "scripts/exam-problem-thoughts.ts").length === 1 && xs[i].args.length === 1 && xs[i].timeoutMin > 0 && xs[i].timeoutMin <= 5 && w > i, { i, w });
+    // 2026-12-26 W2（#1887）: 考えの欄だけの台本は spec の欄の写しと1本にまとめた（scripts/exam-problem-fields.ts・台本の形の試験は problem-field-reach.test.ts）
+    const i = xs.findIndex((s) => s.args[0] === "scripts/exam-problem-fields.ts"), w = xs.findIndex((s) => s.args[0] === "scripts/exam-writer-labels.ts");
+    t("毎晩1本・旗なし（書くのは変わった時だけ）・5分以下・書き手の札より前・考えだけの古い台本は無い", i >= 0 && xs.filter((s) => s.args[0] === "scripts/exam-problem-fields.ts").length === 1 && xs[i].args.length === 1 && xs[i].timeoutMin > 0 && xs[i].timeoutMin <= 5 && w > i
+      && !xs.some((s) => s.args[0] === "scripts/exam-problem-thoughts.ts") && !existsSync(join(ROOT, "scripts/exam-problem-thoughts.ts")), { i, w });
     const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
     const has = (p: string) => existsSync(join(ROOT, p));
-    const r = llmReachOf("scripts/exam-problem-thoughts.ts", read, has, LLM_REACH_SAFE);
+    const r = llmReachOf("scripts/exam-problem-fields.ts", read, has, LLM_REACH_SAFE);
     t("LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", r.files >= 3 && r.hits.length === 0, r);
     t("自己点検: 同じたどり方で LLM の口を持つ台本には印が出る", llmReachOf("scripts/root-cause-diff.ts", read, has).hits.length > 0);
-    const cli = src("scripts/exam-problem-thoughts.ts"), lib = src("scripts/lib/exam-problem-thoughts.ts");
+    const cli = src("scripts/exam-problem-fields.ts"), lib = src("scripts/lib/exam-problem-thoughts.ts");
     t("DB に書かない（台本と部品に insert・upsert・update・delete・rpc が無い）", ![cli, lib].some((s) => /\.(insert|upsert|update|delete|rpc)\s*\(/.test(s)));
-    t("台本: 表が読めない時は問題集を書かずに 1 で終わる・変わった時だけ書く・数の置き場の名は部品の物", /if \(!th\.links\) \{[^\n]*process\.exitCode = 1; return; \}/.test(cli) && /const wrote = !dry && \(f\.changed > 0 \|\| f\.cleared > 0\);\n  if \(wrote\) atomicWriteJson\(problemsPath, f\.problems, true\);/.test(cli) && cli.includes("PROBLEM_THOUGHTS_SUMMARY") && PROBLEM_THOUGHTS_SUMMARY.endsWith(".json"));
+    t("台本: 表が読めた時だけ考えの欄を写す・読めない時は 1 で終わる（考えの欄は前のまま）", /if \(linkMap\) \{\n\s+const t = withProblemThoughts\(final, linkMap\);/.test(cli) && /if \(!thOff && !th\.links\) \{[^\n]*process\.exitCode = 1; \}/.test(cli));
     const add = src("scripts/brain-exam-add.ts");
     const reb = add.slice(add.indexOf("async function rebuild("), add.indexOf("async function exactCustomerAt("));
     t("作り直し: 表を読んでから problems.json を書く・読めない時は前の欄を持ち越す", reb.indexOf("readThoughtLinks(sb)") > 0 && reb.indexOf("readThoughtLinks(sb)") < reb.indexOf("writeFileSync(PROBLEMS_FILE") && reb.includes("withProblemThoughts(out, th.links.links)") && reb.includes("carryThoughts(out, prev"));

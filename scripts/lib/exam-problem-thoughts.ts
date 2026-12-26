@@ -9,7 +9,7 @@
 //   ③ 入れ物: problems.json の1問の thoughts: string[]（重ならない・並びは決まる）。spec.json（人が書く正解・倉庫に入る）には入れない。
 //      共有の置き場（brain-exam-problems）の写しにも入れない（古い版の作業ツリーが置き場から読むと、その版の中身の印が変わり前の取り置きが外れる）。
 //   ④ 言い直し: 「表で問題に結んだ考えの id を、作り直しの時と毎晩の写しで問題集の thoughts に入れる。表が読めない晩は前のままにする」。
-// 書く口: scripts/brain-exam-add.ts --rebuild（作り直しの時）・scripts/exam-problem-thoughts.ts（欄だけ・毎晩の費用0の仕事）
+// 書く口: scripts/brain-exam-add.ts --rebuild（作り直しの時）・scripts/exam-problem-fields.ts（欄だけ・毎晩の費用0の仕事・2026-12-26 #1887 で spec の欄の写しと1本にまとめた）
 // 読む口: W1 の scripts/lib/thought-score.ts scoreThoughts の links（problemThoughtLinks がその形 Map<問題 id, Set<考えの id>> を返す）
 // 止める: EXAM_PROBLEM_THOUGHTS=off（書き直さない・作り直しは前の写しを持ち越す）
 // テスト: scripts/lib/__tests__/exam-problem-thoughts.test.ts
@@ -25,8 +25,6 @@ export const THOUGHT_ID_RE = /^(ax|pr|or|em|st):[a-z][a-z0-9_]{1,39}$/;
 export const EXAM_PROBLEM_ID_RE = /^q\d+$/;
 /** 表の読みの上限（今 77本・桁が2つ上がっても切れない） */
 export const THOUGHT_LINK_READ_MAX = 50_000;
-/** 毎晩の写しの数（<exam-cache>/ の下・数と問題の番号だけ） */
-export const PROBLEM_THOUGHTS_SUMMARY = "exam-problem-thoughts.json";
 
 export function problemThoughtsOn(env: Record<string, string | undefined> = process.env): boolean {
   return String(env.EXAM_PROBLEM_THOUGHTS ?? "").trim().toLowerCase() !== "off";

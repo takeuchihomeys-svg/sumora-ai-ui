@@ -42,6 +42,7 @@ import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-
 import { backdataFlowVerdict, type BackdataFlowFact } from "./backdata-red"; // 2026-12-26 W2（#1764 ②・KB 4c9a9e9a・8a553342）: 近い過去の番の表のバックデータの毎朝の点検
 import { STATION_LEARN_STALE_HOURS, type StationLearnApplyFact } from "../../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445・KB b7a0c71e）: 確かな物だけ当てる毎朝の要約
 import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLOCK_METER_STALE_DAYS, type BrainClockFacts } from "../../app/lib/brain-clocks"; // 2026-12-26 W2（#1834・KB 194847ce）: ブレインの道の時計の時間切れ
+import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
 
 export type FlowState = "ok" | "bad" | "unknown";
@@ -173,6 +174,8 @@ export type FlowFacts = {
   /** 2026-12-26 作業員W2（#1835 ③・KB 2c377b1d）: 竹内さんとの一致の窓（quality_daily reply_match・scope takeuchi の日ごとの n と reply_match_28d の新しい1行）と
    *  全部の記録の物差しの要約（exam-cache/full-record-solve/summary.json の数だけ・scripts/lib/owner-window-ahead.ts）。日ごとの行が読めなければ daily null・集めていなければ undefined */
   ownerWindow?: OwnerWindowFact | null;
+  /** 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（係の作業ツリーの scripts/brain-exam/problem-fields.json・毎晩 scripts/exam-problem-fields.ts が書く）。無ければ null・集めていなければ undefined */
+  problemFields?: ProblemFieldsFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -1710,6 +1713,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["2c377b1d", "9e0ef8e5"],
     ledgerItem: 1835,
     judge: (f) => ownerWindowAheadVerdict(f.ownerWindow, f.nowMs),
+  },
+  {
+    // 2026-12-26 作業員W2（台帳 #1887・柱1・統括役 12/26 19時20分「問題集の欄 thoughts/decisions/strategy の数を spec.json と比べて流れの点検に出す」・KB 70417c22）:
+    //   問題集（problems.json）は共有の置き場と前の問題を正解の欄（SPEC_KEYS）の hash で選ぶ＝後から spec.json に足した欄は届かない（12/26 exam-night: 作戦の欄 spec 420・問題集 6／試す決め 118・7・考えの欄 0/68）。
+    //   毎晩の写し（scripts/exam-problem-fields.ts）の後の数を欄ごとに見る。写さない欄（中身の印に入る）と正解の欄の古い問題は知らせるだけ。
+    //   置き場所: 窓の見込みの行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "problem_fields_reach",
+    label: "spec.json の試す決め・作戦の欄と表の考えの欄が、毎晩の写しで問題集（problems.json）に届いている",
+    must: `係の作業ツリーの ${PROBLEM_FIELDS_FILE} が${PROBLEM_FIELDS_STALE_H}時間以内・写した後に欄ごとの数が spec.json（考えは表 takeuchi_thought_problems の in_exam）と同じ（足りない・違う・余る 0）・考えの表が読めている`,
+    owner: "作業員W2",
+    next: "止まり: 係の晩の費用0の仕事の出力（night-out/<晩>/ の問題集の欄の行）を見る。届いていない: 係の作業ツリーで npx tsx --env-file=.env.local scripts/exam-problem-fields.ts --dry で前と後の数を見てから --dry を外して流す（EXAM_PROBLEM_FIELDS=off なら写さない）。写さない欄を写すかは中身の印（前の取り置き）を作り直す事になるので統括役が決める",
+    kb: ["70417c22", "9e0ef8e5"],
+    ledgerItem: 1887,
+    judge: (f) => problemFieldsVerdict(f.problemFields, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

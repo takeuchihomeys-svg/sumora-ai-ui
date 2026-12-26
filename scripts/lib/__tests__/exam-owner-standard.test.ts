@@ -68,8 +68,14 @@ const L = (p: Record<string, unknown>, answerFrom: string | undefined, extra: Re
   if (existsSync(w1)) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const m = require(w1) as { problemHash?: (p: unknown) => string; OWNER_STANDARD_FROM?: ReadonlySet<string> };
-    const samples = [P("q1"), P("q2", { decisions: [{ kb: "ba80c252", move: "2段:check", polarity: "allow" }] }), { id: "q3", accept: ["返信"] }];
+    // 2026-12-26 W2（#1887）: 見本に問題の中身でない欄（作戦の欄・考えの欄）を持つ問題も入れる（欄の無い見本だけでは 12/25〜26 の式の割れに気づかなかった）
+    const samples = [P("q1"), P("q2", { decisions: [{ kb: "ba80c252", move: "2段:check", polarity: "allow" }] }), { id: "q3", accept: ["返信"] },
+      P("q4", { strategy: { goal: "内覧" }, station: "内覧の打診", aimStation: "申込", nextMoves: ["返信"], outcome: "won", thoughts: ["pr:aa", "st:bb"], decisions: [{ kb: "4d192a1b", move: "返信", polarity: "allow" }] })];
     for (const s of samples) assert.equal(writerLabelHash(s), m.problemHash?.(s), `W1 の problemHash と同じ値（${(s as { id: string }).id}）`);
+    // 問題の中身でない欄（毎晩 spec と表から写す欄）を足しても印は変わらない（W1 の札・夜の判定の数えを作り直さない）
+    const bare = P("q5"), full = P("q5", { decisions: [{ kb: "4d192a1b", move: "返信", polarity: "allow" }], strategy: { goal: "x" }, station: "s", aimStation: "a", nextMoves: ["返信"], outcome: "won", thoughts: ["pr:aa"] });
+    assert.equal(writerLabelHash(full), writerLabelHash(bare), "写す欄を足しても writerLabelHash は同じ");
+    assert.equal(m.problemHash?.(full), m.problemHash?.(bare), "写す欄を足しても W1 の problemHash は同じ");
     if (m.OWNER_STANDARD_FROM) assert.deepEqual([...m.OWNER_STANDARD_FROM].sort(), ["owner_decision", "takeuchi_send"], "数える正解の元が W1 と同じ");
     console.log("  W1 の札の印の式とそろう: 確かめた");
   } else console.log("  W1 の exam-writer-labels.ts がまだ無い（合流の後に確かめる）");
