@@ -166,6 +166,35 @@ t("守る側: 2時間ごとに一日中回る仕事は、手前の窓（1時間�
   assert.equal(days, 0); // 14:30〜15:30 の窓に偶数の時の回は無い
   assert.equal(cronCadence(runs, now, { sameHourDays: days }).state, "stale"); // 14:00 の回（今の1.5時間前の時刻）が前の日にある＝今の時間帯にいつも回る
 });
+t("実物: viewing-morning-greeting（毎日 06:00〜20:30 JST に30分ごと）は、その日の窓が閉じた後（12/26 22:02 JST）に前の日の 20:30 の回を「今の時間帯」に数えない＝赤にしない", () => {
+  // vercel.json "0,30 0-11,21-23 * * *"（UTC）＝ JST 06:00〜20:30 に30分ごと。本番の cron_run_logs も毎日 20:30 で終わり 06:00 から（12/24〜12/26）
+  //   12/26 22:02 の流れの点検で「止まっている 1（最後 12-26 20:30・いつもは30分ごと）」の誤った赤（前の日の 20:30 が今から92分前の時刻に当たった）
+  const day = (d: string): CronRun[] => Array.from({ length: 30 }, (_, i) => ({ at: iso(Date.parse(`${d}T21:00:00Z`) - D + i * 30 * 60_000), ok: true })); // JST d の 06:00〜20:30
+  const all = ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"].flatMap(day);
+  const recent60 = [...all].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+  assert.equal(recent60[0].at, "2026-12-26T11:30:00.000Z"); // 12/26 20:30 JST
+  const now = Date.parse("2026-12-26T13:02:00Z"); // 12/26 22:02 JST
+  assert.equal(needsSameHourProbe(recent60), true);
+  const days = sameHourDaysIn(all.map((r) => r.at), sameHourProbeWindows(now, 3));
+  assert.equal(days, 0); // 前の日の 21:02〜22:02 JST に回は無い
+  assert.equal(cronCadence(recent60, now, { sameHourDays: days }).state, "ok"); // 前は 20:30 の回で stale だった
+  assert.equal(cronCadence(recent60, now).state, "ok");
+  assert.equal(cronCadence(recent60, Date.parse("2026-12-26T12:00:00Z"), { sameHourDays: 3 }).state, "ok"); // 21:00 JST は最後から30分
+  // 守る側: 窓の途中で止まれば今まで通り止まり（12/26 14:00 JST が最後・今は 16:00 JST）
+  const upTo14 = all.filter((r) => r.at <= "2026-12-26T05:00:00.000Z");
+  const r60 = [...upTo14].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+  const noon = Date.parse("2026-12-26T07:00:00Z");
+  const dNoon = sameHourDaysIn(upTo14.map((r) => r.at), sameHourProbeWindows(noon, 3));
+  assert.equal(dNoon, 3);
+  assert.equal(cronCadence(r60, noon, { sameHourDays: dNoon }).state, "stale");
+  assert.equal(cronCadence(r60, noon).state, "stale"); // 数えていない時も、前の日の 14:30〜16:00 に回がある＝止まり
+  // 守る側: 翌朝の最初の回（06:00）が来ないまま 07:40 になれば止まり（前の日の 06:00〜07:30 に回がある）
+  const morning = Date.parse("2026-12-26T22:40:00Z"); // 12/27 07:40 JST
+  const dMorning = sameHourDaysIn(all.map((r) => r.at), sameHourProbeWindows(morning, 3));
+  assert.equal(dMorning, 3);
+  assert.equal(cronCadence(recent60, morning, { sameHourDays: dMorning }).state, "stale");
+  assert.equal(cronCadence(recent60, morning).state, "stale");
+});
 t("実物: situation-grasp（毎日）が 12/12 22:17 で止まり11日＝止まり", () => {
   const runs = Array.from({ length: 12 }, (_, i) => ({ at: iso(Date.parse("2026-12-12T13:17:00Z") - i * D), ok: true }));
   const r = cronCadence(runs, NOW);

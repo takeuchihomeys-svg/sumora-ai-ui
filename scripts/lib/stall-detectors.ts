@@ -247,7 +247,14 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sa
     //   数えていない時（null・undefined）は今まで通り、60回が20時間に収まれば一日中回る扱い＝本当の止まりを見逃さない側。
     //   12/26: 数えた時は60回の幅に関わらずその数で答える（幅が20時間を超える昼の止まりを26時間まで見逃していた）
     const usualByProbe = o.sameHourDays != null ? o.sameHourDays >= 2 : spanMs < 20 * H;
-    const usualNow = usualByProbe || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && minutesBeforeNow(t) <= 120; });
+    // 2026-12-26 22時台 統括役（流れの点検の誤った赤・同じ型の4つ目）: viewing-morning-greeting（毎日 06:00〜20:30 JST に30分ごと・vercel.json "0,30 0-11,21-23 * * *"）が
+    //   22:02 に「止まっている」と赤になった。前の日の 20:30 の回が「今から2時間前までの時刻」に当たったため（その時刻は今日の最後の回と同じ＝今日もそこまでは回っている）。
+    //   前の日に「今日の最後の回の時刻より後〜今の時刻」の間に回があった時だけ「今の時間帯にいつも回っている」とする＝その日の窓が閉じた仕事を夜に赤にしない
+    //   （一日中回る仕事・窓の途中で止まった仕事は、前の日のその間に回があるので今まで通り止まりになる）
+    const lastMin = jstMinOfDay(lastMs);
+    const sinceLastMin = (nowMin - lastMin + 1440) % 1440;
+    const afterLastClock = (ms: number) => { const d = (jstMinOfDay(ms) - lastMin + 1440) % 1440; return d > 0 && d <= sinceLastMin; };
+    const usualNow = usualByProbe || rs.some((r) => { const t = Date.parse(r.at); return nowMs - t > 20 * H && minutesBeforeNow(t) <= 120 && afterLastClock(t); });
     // 昼の間の長い方（6時間未満の間の95番目）×1.5 も待つ＝込む時だけ記録する仕事（12/23 の keep-warm: 込まない時は記録せずに返す・昼の間が最大2時間）を静かな時間で赤にしない
     const intra = gaps.filter((x) => x < 6 * H).sort((a, b) => a - b);
     const p95 = intra.length ? intra[Math.min(intra.length - 1, Math.floor(intra.length * 0.95))] : 0;
