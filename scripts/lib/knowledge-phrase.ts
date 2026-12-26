@@ -42,10 +42,23 @@ export const MENTION_RE: Readonly<Record<KPhraseId, RegExp>> = {
   gozaimasu: /(?<!ありがとう|有難う|おはよう|おめでとう|申し訳)ござい(?:ます|ません|ました)/u,
   emoji: /(?![🌟⭐])\p{Extended_Pictographic}/u,
 };
-/** 句の後ろ（同じ文・40字まで）の打ち消し（付けない・使わない・ではなく・禁止 等・近似） */
-const NEG_AFTER_RE = /^[」』"']?(?:ではなく|じゃなく|でなく|より)|^[^。!?\n]{0,40}?(?:ない|なく|ません|ず[、。,]|禁止|避け|NG|不要|控え|やめ|止め|削除|外す|外し|省く|省略|不自然|過剰|多用|しすぎ|し過ぎ|使い過ぎ|乱用|×)/u;
-/** 句の前（12字まで）の打ち消しの印 */
-const NEG_BEFORE_RE = /(?:×|NG|禁止|悪い例|避ける|使わない)[^。\n]{0,6}$/u;
+/** 句の後ろ（同じ文＝「。」か改行まで・40字まで）の打ち消し（近似）: 句の直後か、句を囲む鉤括弧の直後の「ではなく・より」と、動詞の打ち消し
+ *  （付けない・使わない・始めず・書きません 等）・禁止・避け 等。文の切れ目に「!」「?」を使わない（「何卒よろしくお願い致します!!」ではなく… の「!」で切れていた）。
+ *  12/26 の目の点検（76本）: 「受け止め」の「止め」と「問題ない」の「ない」で付ける側を付けない側に数えていた→動詞を決めた打ち消しだけにした／
+ *  鉤括弧の後の「ではなく」と「で始めず」を見落としていた→足した／読点の後の別の事の「避け」を数えていた→動詞の打ち消しは読点まで（ただし「その文を削除」のように
+ *  句を指し直す語の後は読点を越えて見る） */
+const NEG_AFTER_RE = /^[」』"']?(?:は|を|で|の)?(?:ではなく|じゃなく|でなく|よりも?)|^[^。\n「『]{0,40}?[」』][)）]?(?:は|を|で|の)?(?:ではなく|じゃなく|でなく|よりも?)|^[^。\n、,]{0,40}?(?:(?:付け|つけ|使わ|書か|入れ|言わ|用い|含め|添え|足さ|加え|続け|繰り返さ|載せ|置か|始め|出さ|送ら|返さ|入ら|し)(?:ない|ず)|(?:付け|つけ|使い|書き|入れ|言い|用い|含め|添え|足し|加え|続け|載せ|置き|始め|出し|送り|返し|入り|し)ません|禁止|避け|NG|不要|控え|やめ|削除|外す|外し|省く|省略|不自然|過剰|多用|しすぎ|し過ぎ|使い過ぎ|乱用|×|いけない|ダメ|だめ)|^[^。\n]{0,60}?(?:その|この|同じ)(?:文|一文|表現|句|言葉|フレーズ|定型句|締め)[^。\n、,]{0,12}?(?:削除|外し|外す|消し|消す|避け|使わ|付けな|書かな|不要|NG)/u;
+/** 句の前（同じ文・60字まで）で一番後ろの印が NG の側（NG・×・悪い例・禁止・避けるべき・使わない）なら付けない側（OK・良い例 が後ろなら付ける側） */
+const NG_MARK_RE = /NG|×|悪い例|禁止|避けるべき|使わない/gu;
+const OK_MARK_RE = /OK|良い例/gu;
+function negBefore(t: string, start: number): boolean {
+  let seg = t.slice(Math.max(0, start - 60), start);
+  const cut = Math.max(seg.lastIndexOf("。"), seg.lastIndexOf("\n"));
+  if (cut >= 0) seg = seg.slice(cut + 1);
+  const last = (re: RegExp) => { let i = -1; for (const m of seg.matchAll(re)) i = m.index ?? i; return i; };
+  const ng = last(NG_MARK_RE);
+  return ng >= 0 && ng > last(OK_MARK_RE);
+}
 
 /** ナレッジの本文が書いている句と、その向き（同じ句が何度出ても1つ・付ける文と付けない文が両方あれば mix） */
 export function mentionsOf(content: unknown): Partial<Record<KPhraseId, Stance>> {
@@ -59,10 +72,9 @@ export function mentionsOf(content: unknown): Partial<Record<KPhraseId, Stance>>
     for (const m of t.matchAll(re)) {
       const start = m.index ?? 0, end = start + m[0].length;
       const tail = t.slice(end, end + 41);
-      const cut = tail.search(/[。!?\n]/u);
+      const cut = tail.search(/[。\n]/u);
       const after = cut >= 0 ? tail.slice(0, cut + 1) : tail;
-      const before = t.slice(Math.max(0, start - 12), start);
-      if (NEG_AFTER_RE.test(after) || NEG_BEFORE_RE.test(before)) neg++; else pos++;
+      if (NEG_AFTER_RE.test(after) || negBefore(t, start)) neg++; else pos++;
       if (pos + neg >= 20) break;
     }
     if (pos + neg) out[id] = neg === 0 ? "pos" : pos === 0 ? "neg" : "mix";
