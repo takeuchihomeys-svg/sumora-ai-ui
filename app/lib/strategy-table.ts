@@ -674,6 +674,8 @@ export const STRATEGY_THOUGHT_LINKS: readonly StrategyThoughtLink[] = [
   { id: "or:promise_then_aix", field: "moves", leaves: ["cr_promise", "cr_result", "ec_promise", "ec_sheet"], how: "手元にまだ無い結果（募集状況・御見積書・管理会社の答え）は約束の返信（cr_promise・ec_promise）が先→確かめた後に AIX（cr_result・ec_sheet）。開いた約束へのお礼・了承だけの番は約束を重ねず AIX で果たす" },
   { id: "or:check_before_estimate", field: "moves", leaves: ["cr_promise", "cr_result", "ec_promise", "ec_sheet"], how: "見積の前に最新の募集状況の確認を挟む（cr_promise→cr_result→ec_sheet）のは、送って7日以上・古い資料・持ち込み・自分で見つけた部屋・確認＋見積の約束の後の催促。見積だけの約束の後の催促（7日以内）・こちらが送った資料の送り返しは挟まない（ec_promise→ec_sheet）" },
   { id: "or:place_after_date_fixed", field: "moves", leaves: ["va_slots", "va_meet", "ec_promise"], how: "内覧の日にちが決まった番は AIX【待ち合わせ】（va_meet）を先に送る（内覧日調整 va_slots の次）・同じ番の別の用（見積の依頼 等）は後の返信で（ec_promise）。どちらか1つに寄せない" },
+  // 2026-12-26 作業員W1（台帳 #1763・KB a033d71a・be51dbe5）: 次（葉の next）が2つ以上に分かれる葉だけ＝次の予想が要る所（試験 strategy-kb-link.test が next の数で見張る・葉が増えたら穴）
+  { id: "or:situation_then_next", field: "moves", leaves: ["pc_recommend", "cr_result", "cr_screening", "ec_sheet", "ec_answer", "ec_cost", "va_other", "va_lapsed", "kr_wait", "kr_silent", "kr_new", "kr_rank_wait", "aw_answer"], how: "今の状況（駅・分かれ道＝葉に入る合図）→ 今回返す事（葉の手）→ 次の予想（葉の next）の順に読む。次が2つ以上に分かれる葉では、どの next に進みそうかを予想して次に要る知識を先に引く（予想の当たりは #1761・#1721 (c) で数える）" },
 ];
 /** 結ばない考え（訳つき） */
 export const STRATEGY_THOUGHT_EXCLUDED: readonly { prefix: string; why: string }[] = [
