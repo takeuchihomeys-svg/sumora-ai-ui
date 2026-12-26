@@ -168,3 +168,98 @@
   - 地図の型の表（map-type-table）の「③物差し」は台本に名前があるかで見ているので「ある」になるが、DB の数は無い。
 - **AIX のボタンの表・子のピッカー・時間の地図の予定表・こだわりの地図は、own:*（持つ→届く→使う→反映）の表に行が無い。**
   - 届いた時の4つの数が毎朝出ない。
+
+## 5. off の地図7つを試験の証拠で分けた（12/27 2時台・LLM 0・試験は積んでいない）
+
+読んだ物:
+
+- exam_runs と exam-queue/results の単独の試験
+- 全部 on の組（rt-on-1223／1224r／1225）の switch-effect
+- quality_daily の switch_effect（12/26）
+- 台帳と work_log
+
+| 地図（スイッチ） | 分け | 証拠 | 足りない物 |
+|---|---|---|---|
+| 時間の地図の予定表（TIME_MAP_LINE） | (a) 段上げの候補 | 単独 c-time-map-trio-1209n-p3（12/10）: 確かな悪化0・合格 3→4（狙い3問を全部比べた）。p2 は 2→4、p1 は 1→1 で、どちらも比べた問題が少ない（既定 on の判断に使わない）。全部 on の2晩: 良 6・悪 1（触れた 23問） | 基準が 12/09 の main（090207e）。Claude の最後の確かめなし。off のままなのは、12/16 の #808「夜の試験の組を統括役が決める」が決まっていないから |
+| AIX の地図の子のピッカー（BRAIN_AIX_PICKER_MAP） | (b) | 単独の試験 0本。全部 on: 比べた問題の 100% に印があり、単独に分けられない（良 9・悪 6・触れた 55） | 単独の off/on |
+| 情報の土台（INFO_FILL_MAP） | (b) | 単独 0本。全部 on: 良 6・悪 5（41） | 単独の off/on。台帳 #439 は #1724（W2）の材料の1つとして段を決める（12/25 統括役） |
+| 逆算と次の石（APPLY_ROUTE_BACKPLAN＋BACKPLAN_NEXT_STONE） | (b) 古い main だけ | 単独 a-backplan-1126/1127 の4本（a907fcb）: 確かな悪化0・効き 0（1→0・4→4・1→2・3→3）。全部 on: 良 7・悪 6（41）。12/27 00:47 の shd1226-bp は終わりの番号 1 で、審査の事情の網の歯止めで止まった（判定なし） | 今の main での試験。次の石は、逆算が on の時だけブレインに出る（brain-core 4899〜4901）。BACKPLAN_TO_WRITER は書き手に効く（generate-reply 5877）＝下書きの段でないと見えない |
+| 見積の駅の次の一手（ROUTE_ESTIMATE_NEXT_REPLY） | (b) | 単独 0本。全部 on: 良 2・悪 1（6） | 単独の off/on（本番は7日で見積の駅 20番） |
+| 成約データの申込準備の手前の1行（DEAL_FLOW_PRE_APPLY_LINE） | (b) 組では測れない | 単独 0本。全部 on の組で触れた 0。訳: deal-flow-line.ts:35 の preNoteOn は、APPLY_ROUTE_NO_VIEWING_PATH が on の時は出さない（11/26 の決め）。全部 on の組では NO_VIEWING_PATH も on | NO_VIEWING_PATH を off のままにした単独の組。本番で NO_VIEWING_PATH が on なら、on にしても出ない（本番の env は見ていない）＝閉じる案もある。台帳の行が無い |
+| カルテ（CUSTOMER_KARTE） | (c) 悪化 | l2-karte-on-1203-p1（12/03・f6d358a）: 確かな悪化 1（q549 合格 2/2→0/1）。道も悪化（AIX の property_send の番が返信に）。早めの打ち切りで on は1回だけ。p2 は 5→5 で悪化0。12/13 は値打ちの関所（余地0）で積めなかった。全部 on: 97% に印があり分けられない | 訳（私の要約）: カルテを材料に入れると、物件を送る AIX の番を返信に倒した（1問1回・古い main）。確かめ直すなら q549 を off/on で |
+
+### 呼ばれない3つ: つなぐ場所と材料の印の案（brain-core に if・try を足さない）
+
+1. **大きな地図の木（scene-map-tree.ts）**
+   - つなぐ場所: apply-route-map.ts の applyRouteBrainTextIfEnabled（包み）。brain-core 4819 の呼び出しはそのまま。
+     - 既定 off の新しいスイッチの時だけ、readWithBackoff（駅→細かい状態・n 10 未満は1段上）の節を読む。
+     - その節の「ゴールへ一番多くつながった一手」と、n・進んだ割合を1行にする。
+   - 材料: 木は夜の数え直しで作る（buildSceneTree）。
+     - ブレインが読めるように、節ごとの n・進んだ・一番多い一手を夜に DB へ置く。
+     - 新しい列は作らない（quality_daily の tree:* の行に置く）。
+   - 印: scene_tree（読んだ節の深さ）。
+   - 前提: ファイルの頭に「置き方（C）が決まるまで記録だけ」とある。
+     - c5fd146d: 判断の材料に「進める」類を足すと、道が引っ張られる（q065・q425・q406・q057）。
+     - 試験の守りにこの4問を入れる。
+2. **作戦の表（strategy-table.ts）**
+   - 99ffcdbf（P1）: 作戦の表は候補を2〜4に絞る物＝判断の前の材料。
+   - つなぐ場所: 同じ applyRouteBrainTextIfEnabled の中。
+     - 既定 off のスイッチの時だけ、leavesAt／matchStrategyLeaf → leafFirstActs で「この型の候補の手」を1行。
+     - 地図の腕（内覧予定・内覧後・段3待ち）も同じ所に置く。route-arms.test が見ているのは buildApplyRouteBrainText が腕を読まない事なので、包みに置いても壊れない。
+   - 印: route_strategy（葉 id）。腕は route_arm。
+   - 守り: q065・q425・q406・q057・q353。
+3. **条件の地図の1行（condition-map.ts:105 conditionMapLine）**
+   - 正本の注は「既定 off の CONDITION_MAP_LINE の時だけ呼ぶ側が足す」。
+   - つなぐ場所: search-mode-brain.ts の searchModeCondSuffix の後ろ。brain-core 167 で import 済みで、本番では 248/252 番に search_mode の印がある。
+   - 材料: その客の直近の search_audits 1行（site・area_mode・customer_snapshot・intended・created_at）。
+     - これを condition-map-measure の auditObs に通し、match が false の葉を conditionMapLine に渡す。
+     - DB の読みは包みの async の関数の中で1回だけ。brain-core は1行の呼び出しだけ。
+   - 印: condition_map（切れている葉の数）。
+   - CONDITION_MAP_LINE の台帳の行は無い。
+
+### (b) を積む案（OpenAI・今夜は積まない）
+
+今夜の関所（12/27 01:54〜02:32 に読んだ）:
+
+- 晩の上限（Claude・DeepSeek）: $9.95／$10.00。rt-main-1226 と rt-on-1226 が $1.85 ずつ。
+- OpenAI の余り: 余り $177.03・今夜の上限 $12.64・01:54 の残り $7.04。
+  - W2 の r1（上限 $5.9）と r2（$5.7）は、07d4d82a の許しで EXAM_PROVIDER_AUTO=off にしてある。
+- 列: rt-main-1226 が流れている。待ちは rt-on-1226・frs-oa r1・r2・night-oa・night-base・mpar・nlc1226-p1〜p3。
+- ＝今夜は空きが無い。
+
+比べの形:
+
+- 係は brain-exam に必ず --baseline=main を付ける（exam-conductor.ts 1930）。前（main）は送り先を外して作る（exam-env-fp.ts の defaultEnvOf）。
+- そのため、名指しの OpenAI の回を main と比べると、OpenAI の on と DeepSeek の前を比べることになる。exam-openai-spare.ts の planExamProvider にも「前（main）と比べる回…今だけ OpenAI にすると比べが壊れる」とある。
+- → runner=cmd で off と on を両方 OpenAI で流し、--report=<on> --baseline=<off> で比べる（W2 1a2b49994 と同じ形）。
+
+1回の額:
+
+- OpenAI のブレインの段で、1問1回の実額は $0.12〜0.21（night-oa 12/20 9問 $1.045・12/21 3問 $0.516・12/23 2問 $0.428）。
+- 関所の見込みは、1回 5呼び出し×$0.045＝$0.225。
+
+組1（本番 252/252 番に当たる3つ・同じ問題で off を1本）:
+
+- 問題 8: q671・q597・q666・q580・q587・q553・q554・q565。
+  - 3つとも全部 on で印があり、動いた問題。古くない・門の内。
+  - 逆算だけは守り q065・q425 を足して 10問。
+- w1map-off: 10問×2回・見込み $4.5・上限 $5
+- w1map-pick（BRAIN_AIX_PICKER_MAP=on）: 8問×2回・$3.6・上限 $4
+- w1map-info（INFO_FILL_MAP=on）: 8問×2回・$3.6・上限 $4
+- w1map-bp（APPLY_ROUTE_BACKPLAN=on・BACKPLAN_NEXT_STONE=on）: 10問×2回・$4.5・上限 $5
+- 計: 見込み $16.2（実 $8.6〜15.4）
+
+組2（当たる番の少ない2つ）:
+
+- 見積の駅: q597・q580・q167・q793・q630・q799・q801・q720（全部 on で印のある全部）
+- 申込準備の手前: 内覧後 q023・q063・q064・q111、気になる q077・q121・q130・q783
+- w1map-off2: 14問×2回（組1 と重なる2問を除く）・$6.3・上限 $7
+- w1map-est（ROUTE_ESTIMATE_NEXT_REPLY=on）: 8問×2回・$3.6・上限 $4
+- w1map-dfpa（DEAL_FLOW_PRE_APPLY_LINE=on）: 8問×2回・$3.6・上限 $4。NO_VIEWING_PATH は .env.local に無いので off のまま。
+- 計: $13.5
+
+いつ流すか:
+
+- 12/27 の晩は、epf1227-oa（38問×3回＝関所の見込み $25.7）と nfe（28問×1回・下書き＝$8.8）だけで、残り（約 $11.6＋足し $20）を越える見込み。
+- 案: 組1 は 12/28 の晩、組2 は 12/29 の晩。または 612ac823 の昼（1本ずつ）。昼は関所が数えないので、余りから引かれる。
+- 決めは統括役。
