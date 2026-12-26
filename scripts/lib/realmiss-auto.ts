@@ -91,6 +91,31 @@ export function humanStackedLabels(names: readonly string[], mmdd: string): stri
   const re = new RegExp(`(?:^|-)(rt-(?:main|on)-${mmdd}[a-z]?)(?:\\.json|\\.out\\.log)`);
   return [...new Set(names.map((n) => n.match(re)?.[1]).filter((x): x is string => !!x))].sort();
 }
+/**
+ * 2026-12-26 統括役（#1707・竹内さんの決め a42e7458「試験の物差しは本物の外れの表1つ・毎晩」）: 晩の上限の取り分（純関数）。
+ *   12/26 の晩は、昼に積んだ他の依頼が先に $8.05 を数え、22時の表の2組（$3.5 ずつ）が晩の上限 $10 で断られた（統括役が順を入れ替えて積み直した）。
+ *   その晩の表が積まれる前は、費用のある他の依頼の積む前の関所で、晩の上限から表の取り分（EXAM_REALMISS_AUTO_CAP_USD・無ければ $7）を先に引く。
+ *   0 になる時: 表の依頼そのもの（rt-main／rt-on-<MMDD>・後ろに1字まで）・EXAM_REALMISS_AUTO=off・EXAM_REALMISS_RESERVE=off・
+ *     その晩の印が済み（stacked・human・held・shadow）か積めなかった回が上限・その晩の窓の終わり（既定 翌2時）を過ぎた。
+ *   2組のうち1組だけ積まれていれば半分（積まれた組の費用は依頼の側で数える）
+ */
+export function realmissReserveUsd(x: { label: string; nightKey: string; nowMs: number; env: Env; names: readonly string[]; mark: RealmissAutoMark | null | undefined }): { usd: number; why: string } {
+  if (realmissAutoMode(x.env) === "off") return { usd: 0, why: "EXAM_REALMISS_AUTO=off" };
+  if ((x.env.EXAM_REALMISS_RESERVE ?? "").trim().toLowerCase() === "off") return { usd: 0, why: "EXAM_REALMISS_RESERVE=off" };
+  const lab = nightLabelsOf(x.nightKey);
+  if (new RegExp(`^rt-(?:main|on)-${lab.mmdd}[a-z]?$`).test(x.label)) return { usd: 0, why: "表の依頼そのもの" };
+  const m = x.mark && x.mark.key === x.nightKey ? x.mark : null;
+  if (m && (FINAL.has(m.status) || (m.tries ?? 1) >= REALMISS_AUTO_MAX_TRIES)) return { usd: 0, why: `その晩の表は ${m.status}（${m.tries ?? 1}回目）` };
+  const w = realmissAutoWindow(x.env);
+  // 晩の鍵の日の JST 0時から数える（12時より前の時は翌日・inRealmissWindow と同じく終わりの時ちょうどは外）
+  const endMs = Date.parse(`${x.nightKey}T00:00:00Z`) - 9 * H + (w.end >= 12 ? w.end : w.end + 24) * H;
+  if (!(x.nowMs < endMs)) return { usd: 0, why: "その晩の表の窓を過ぎた" };
+  const capEnv = Number(x.env.EXAM_REALMISS_AUTO_CAP_USD ?? "");
+  const cap = Number.isFinite(capEnv) && capEnv > 0 ? capEnv : 7;
+  const got = new Set(humanStackedLabels(x.names, lab.mmdd).map((l) => (l.startsWith("rt-main-") ? "main" : "on")));
+  if (got.size >= 2) return { usd: 0, why: "その晩の表の2組は積まれた" };
+  return got.size === 1 ? { usd: cap / 2, why: `その晩の表の ${got.has("main") ? "on" : "main"} の組がまだ` } : { usd: cap, why: "その晩の表がまだ積まれていない" };
+}
 
 /** その晩の札（無い時だけ作る・wx）。回ごとに別の札＝同じ係の2回目は取れる・2つの係の同じ回はどちらか一方。札が無い以外の失敗は true（止めない） */
 export function claimRealmissAuto(lockDir: string, key: string, tryNo: number, who: string): boolean {

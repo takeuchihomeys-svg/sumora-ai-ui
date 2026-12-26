@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addRefusalLineOf, claimRealmissAuto, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
+  addRefusalLineOf, claimRealmissAuto, realmissReserveUsd, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
   realmissAutoWindow, realmissFlowVerdict, realmissMorningLine, realmissNightFacts, realmissTally, writeRealmissMark, REALMISS_AUTO_MAX_TRIES, REALMISS_SINCE_NIGHT,
   type GroupRun, type NightRun, type RealmissAutoMark, type RealmissNightsFact,
 } from "../realmiss-auto";
@@ -220,6 +220,43 @@ t("--add が断った理由: Error: の行を取る（元の行の写しと終�
   assert.equal(addRefusalLineOf("問題が多い\n見込み $2.0\n    at x (y:1:1)\n\nNode.js v25.8.1\n"), "問題が多い／見込み $2.0", "Error の行が無い時は at と Node.js を除いた終わりの2行");
   assert.equal(addRefusalLineOf(""), "");
   assert.ok(addRefusalLineOf(`Error: ${"あ".repeat(300)}`).length === 240, "240字まで");
+});
+
+// 12/26 の晩（#1707）: 昼に積んだ他の依頼が先に $8.05 を数え、22時の表の2組が晩の上限 $10 で断られた。取り分を先に引けば、昼の依頼は $3 を越えた所で断られる
+t("晩の上限の取り分: 表が積まれる前は $7 を先に引く・表の依頼そのもの・1組だけ・印・窓・スイッチ", () => {
+  const key = "2026-12-26", day = jst("2026-12-26T11:22:00");
+  const base = { nightKey: key, env: {}, names: [] as string[], mark: null, nowMs: day };
+  const mk = (status: RealmissAutoMark["status"], tries = 1) => ({ key, labels: { main: "rt-main-1226", on: "rt-on-1226" }, at: "2026-12-26T13:04:17.315Z", status, why: "", tries }) as RealmissAutoMark;
+  assert.equal(realmissReserveUsd({ ...base, label: "fair-1226-b-claude" }).usd, 7, "昼に積む他の依頼");
+  assert.equal(realmissReserveUsd({ ...base, label: "rt-main-1226" }).usd, 0, "表の依頼そのもの");
+  assert.equal(realmissReserveUsd({ ...base, label: "rt-on-1226r" }).usd, 0, "後ろに1字まで");
+  assert.equal(realmissReserveUsd({ ...base, label: "rt-main-1226-sit" }).usd, 7, "別の組は引く");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", names: ["2026-12-26T13-59-14-454Z-rt-main-1226.json"] }).usd, 3.5, "1組だけ積まれた");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", names: ["2026-12-26T13-59-14-454Z-rt-main-1226.json.claimed", "rt-on-1226.out.log"] }).usd, 0, "2組とも");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", names: ["2026-12-25T13-03-22-099Z-rt-main-1225.json"] }).usd, 7, "前の晩の表は数えない");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", mark: mk("held") }).usd, 0);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", mark: mk("human") }).usd, 0);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", mark: mk("failed", 1) }).usd, 7, "積めなかった回が残る間は取っておく");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", mark: mk("failed", REALMISS_AUTO_MAX_TRIES) }).usd, 0);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", mark: { ...mk("held"), key: "2026-12-25" } }).usd, 7, "別の晩の印は読まない");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", nowMs: jst("2026-12-27T01:59:00") }).usd, 7);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", nowMs: jst("2026-12-27T02:00:00") }).usd, 0, "窓（翌2時）の後は返す");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_AUTO_LAST_HOUR: "23" }, nowMs: jst("2026-12-26T23:00:00") }).usd, 0, "日をまたがない窓");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_RESERVE: "off" } }).usd, 0);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_AUTO: "off" } }).usd, 0);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_AUTO: "shadow" } }).usd, 7, "shadow の晩も表の関所は流れる");
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_AUTO_CAP_USD: "5" } }).usd, 5);
+  assert.equal(realmissReserveUsd({ ...base, label: "x", env: { EXAM_REALMISS_AUTO_CAP_USD: "x" } }).usd, 7, "読めない値は既定");
+});
+
+t("係の積む前の関所が取り分を通る（cmd と brain-exam の2か所・$0 の依頼は引かない・実際の比の関所も同じ上限）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8").replace(/\r\n/g, "\n");
+  const add = src.slice(src.indexOf("async function addJob()"), src.indexOf("function bisectJob("));
+  assert.equal((add.match(/await realmissReserveFor\(job\)/g) ?? []).length, 2, "2か所");
+  assert.ok(add.includes("p.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE") && add.includes("plan.cost.usd > 0 ? await realmissReserveFor(job) : NO_RESERVE"), "$0 の依頼は引かない（OpenAI の目・--read-only）");
+  assert.equal((add.match(/capAfterReserve\(rr\)/g) ?? []).length, 3, "cmd・brain-exam・実際の比");
+  assert.equal((add.match(/nightCapUsd\(\)/g) ?? []).length, 0, "積む前の関所に取り分を通らない上限が残っていない");
+  assert.ok(src.includes("RA.realmissReserveUsd({"), "純関数を通す");
 });
 
 console.log(`realmiss-auto ok ${ok}`);
