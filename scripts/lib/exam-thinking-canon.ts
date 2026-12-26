@@ -26,12 +26,20 @@
 //     （窓を過ぎた pending が半分超で赤・#1591・w1-offbacklog-1224 の 008926b85）と同じ数を2回赤にしないよう、原則1 の sameAs に W1 の行の id を書いた（19時半）:
 //     W1 の行が正本にあれば原則1 の行は結果に出さず（deferTo）、段 C はその行で見て、原則1 の3つの数は段 C の行に添える。W1 の行がまだ無い枝（合流の前）では原則1 の行が自分で判定する。
 //     細いの見分けも W1 の印にそろえた（forecast_verdict が NULL で forecast_gap_note の頭が「細い（n<MIN_N）」＝W1 の isThinForecast と同じ）。
+//
+// 2026-12-26 統括役（竹内さんの決め KB 70417c22「試験のとき第二の竹内との連携もしっかりできるようになると更に自己改善のしつあがっていく やればやるほど質が上がるようになる この考えかなり重要に」・台帳 #1882）:
+//   試験と第2の竹内の輪のつなぎ目を、新しい見張りを作らずこの正本の点検に足した（C と A に1つずつ・7つの原則の数は変えない）:
+//     C st2_thoughts_scored＝直近7日に試験で採点した第2の竹内の考え（takeuchi_thoughts.last_scored_at・お客様の番の考え）
+//     A st2_misses_back＝直近7日に試験の結果から第2の竹内に戻した数（takeuchi_predictions の predicted_by が exam: の行・target_kind send・made_before false）
+//   12/26 18時の数え: 考え 45本は全部仮説・当たり外れ 0・問題に結んだ考え 13本（77行・全部 backfill）・問題集の thoughts 欄 0・第2の竹内の予想は竹内さんへの問いの 144本だけ。
+//   書き手はまだ無い（採点＝#1832 ②・#1624 の作業員W1／戻す＝#1882 ④）＝作るまで赤で見える。赤の時は新しい台帳の行を作らず #1882 に結ぶ（ledgerItem）。
 import type { FlowFacts, FlowResult, FlowRow, FlowState } from "./improve-flow-bottlenecks";
 import { QUALITY_LIMITS } from "./exam-quality";
+import { thoughtSure } from "./thought-score";
 
 export type ExamPrincipleKey = "purpose_production" | "problems_from_decisions" | "gold_current" | "boundary_deep" | "usable_only" | "connect_all" | "doubt_spread";
 /** A の段の点検（原則でない物・EXAM_PDCA_CHECKS） */
-export type ExamPdcaCheckKey = "auto_stage" | "misses_to_problems";
+export type ExamPdcaCheckKey = "auto_stage" | "misses_to_problems" | "st2_thoughts_scored" | "st2_misses_back";
 export type ExamCanonKey = ExamPrincipleKey | ExamPdcaCheckKey;
 export type PdcaStage = "P" | "D" | "C" | "A";
 
@@ -82,7 +90,7 @@ export type ExamPrinciple = {
 };
 
 /** A の段の点検（原則でない物）。形は原則と同じ（番号の代わりに鍵だけ） */
-export type ExamPdcaCheck = Omit<ExamPrinciple, "no" | "key" | "sameAs"> & { key: ExamPdcaCheckKey };
+export type ExamPdcaCheck = Omit<ExamPrinciple, "no" | "key" | "sameAs"> & { key: ExamPdcaCheckKey; /** 赤の時に結ぶ台帳の行（開いていれば流れの点検の行を新しく作らない・12/26 統括役） */ ledgerItem?: number };
 /** 判定に使う所だけ（原則と A の段の点検の両方） */
 export type CheckSpec = Pick<ExamPrinciple, "sources" | "check" | "scopeMin">;
 
@@ -201,6 +209,29 @@ export const EXAM_PDCA_CHECKS: ReadonlyArray<ExamPdcaCheck> = [
     owner: "統括役",
     next: "0 が続く時は、本物の外れの表（realmiss-table-run.ts --list --write）を回したか、#1624 の DDL の後に予想の外れから問題の種が出ているかを見る",
   },
+  // 2026-12-26 統括役（KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C＝採点・A＝戻す）。線は「7日に1回は動く」＝輪が回っているかの1段目
+  {
+    key: "st2_thoughts_scored",
+    title: "第2の竹内の考えを試験で採点する（考えを渡す回と渡さない回の比べ）",
+    body: "試験の時だけ、問題に結んだ第2の竹内の考えを1本ずつブレインに渡し、渡さない回と比べて当たり・外れ・当てすぎを考えの表に書く。確か（5回以上・7割・当てすぎ0）になった考えだけを本番と試験のブレインへ渡す（回すほど第2の竹内が正確になり、試験も正確になる）",
+    check: { ja: "直近7日に試験で採点した第2の竹内の考えの数（takeuchi_thoughts の last_scored_at・お客様の番の考え）", unit: "件", dir: "up", line: 1, goal: null, now: { text: "0（12/26 18時: 考え 45本は全部仮説・当たり外れ 0・問題に結んだ考え 13本＝77行・問題集の thoughts 欄 0/623・採点の部品 thought-score.ts はつないでいない）", value: 0, kb: ["70417c22", "4d192a1b"] } },
+    sources: [{ kind: "db", table: "takeuchi_thoughts（last_scored_at・hit_n・miss_n・outside_n）・takeuchi_thought_problems（in_exam）" }],
+    parts: ["#1832 ②＝#1624 考えを試験の時だけ1本ずつ渡す口と採点の書き込み（作業員W1）", "#1882 ③ 確かな考えだけを本番と試験のブレインへ（統括役）"],
+    owner: "作業員W1",
+    next: "0 が続く時は、#1832 ② の考えを渡す回と渡さない回の組が晩に積まれたか・thought-score の書き込みが晩の鎖に入ったか・問題に結んだ考え（takeuchi_thought_problems）が試験の問題に写ったかを見る",
+    ledgerItem: 1882,
+  },
+  {
+    key: "st2_misses_back",
+    title: "試験の結果を第2の竹内に戻す（竹内さんの番の外れを第2の竹内の予想の外れとして）",
+    body: "竹内さん本人の番から作った問題の試験の結果を、第2の竹内の予想（実際の送信の予想・後から作った印 made_before＝false）として、外れの層と外れた考えを付けて戻す。外れは次の考えと次の問題の種になる（輪を閉じる）",
+    check: { ja: "直近7日に試験の結果から第2の竹内に戻した数（takeuchi_predictions の predicted_by が exam: の行）", unit: "件", dir: "up", line: 1, goal: null, now: { text: "0（12/26 18時: 第2の竹内の予想は竹内さんへの問いの 144本だけ・実際の送信の予想 0・外れの層が付いた 4・外れた考えが付いた 1）", value: 0, kb: ["70417c22"] } },
+    sources: [{ kind: "db", table: "takeuchi_predictions（predicted_by が exam: の行）" }],
+    parts: ["#1882 ④ 試験の結果を第2の竹内の予想として書く（target_kind は send・made_before は false＝前に作った予想の当たりに数えない・統括役）", "#1667 ① 答え合わせの輪（作業員W1）"],
+    owner: "統括役",
+    next: "0 が続く時は、晩の試験の結果（竹内さん本人の番）を takeuchi_predictions に書く所が作られて晩の鎖に入ったかを見る（#1882 ④）",
+    ledgerItem: 1882,
+  },
 ];
 
 /** PDCA の4段（段と並びの正本）。items は朝の報告に出す順（原則の鍵か A の段の点検の鍵）・external は正本の外の流れの点検の行（id・段の行の後ろに名だけ並べる）。
@@ -209,8 +240,8 @@ export type PdcaStageSpec = { stage: PdcaStage; short: string; ja: string; items
 export const PDCA_STAGES: ReadonlyArray<PdcaStageSpec> = [
   { stage: "P", short: "計画", ja: "計画＝決めと第2の竹内から問題を作り、正解を今の決めに保ち、境目を選ぶ", items: ["problems_from_decisions", "gold_current", "boundary_deep"], external: [] },
   { stage: "D", short: "実行", ja: "実行＝判断に使える回だけ回し、夜の DB の読みを抑える", items: ["usable_only"], external: ["night_db_reads"] },
-  { stage: "C", short: "確かめ", ja: "確かめ＝本番の数で見込みを答え合わせし、試験の結果を台帳につなぐ", items: ["purpose_production", "connect_all"], external: [] },
-  { stage: "A", short: "当てる", ja: "当てる＝自動の段上げと戻し、型を広げ、外れを問題にする", items: ["auto_stage", "doubt_spread", "misses_to_problems"], external: [] },
+  { stage: "C", short: "確かめ", ja: "確かめ＝本番の数で見込みを答え合わせし、試験の結果を台帳につなぐ", items: ["purpose_production", "connect_all", "st2_thoughts_scored"], external: [] },
+  { stage: "A", short: "当てる", ja: "当てる＝自動の段上げと戻し、型を広げ、外れを問題にする", items: ["auto_stage", "doubt_spread", "misses_to_problems", "st2_misses_back"], external: [] },
 ];
 
 // ── 事実（check-improve-flow.ts の examThinkingFacts が集める）────────────────────────────────
@@ -452,6 +483,56 @@ export function missesToProblemsFact(problems: ReadonlyArray<Record<string, unkn
   };
 }
 
+/** C の段: 試験で採点した第2の竹内の考え（12/26 統括役・KB 70417c22・#1882）。お客様の番の考え（場面 work を除く・退役していない）のうち、
+ *  直近 days 日に試験の採点（last_scored_at）が入った数＝主の数＝activity。添える数: 問題に結んだ考え・採点が1回でも入った考え・確か（thought-score の thoughtSure） */
+export type St2ThoughtRow = { id: string; scenes?: ReadonlyArray<string> | null; hit_n?: number | null; miss_n?: number | null; outside_n?: number | null; last_scored_at?: string | null; retired_by?: string | null };
+export function st2ThoughtsScoredFact(thoughts: ReadonlyArray<St2ThoughtRow>, linkedIds: ReadonlySet<string>, nowMs: number, days = 7): PrincipleFact {
+  const live = thoughts.filter((t) => !!t && !!t.id && !t.retired_by && !(t.scenes ?? []).includes("work"));
+  let scored = 0, ever = 0, sure = 0, linked = 0;
+  for (const t of live) {
+    if (linkedIds.has(t.id)) linked++;
+    const hit = t.hit_n ?? 0, miss = t.miss_n ?? 0, harm = t.outside_n ?? 0;
+    if (hit + miss + harm > 0 || t.last_scored_at) ever++;
+    const at = t.last_scored_at ? Date.parse(t.last_scored_at) : NaN;
+    if (Number.isFinite(at) && nowMs - at <= days * 24 * H && at <= nowMs + H) scored++;
+    if (thoughtSure({ hit, miss, harm })) sure++;
+  }
+  return {
+    value: scored, n: live.length,
+    sub: [
+      { ja: "問題に結んだ考え", value: linked, n: live.length, unit: "件" },
+      { ja: "採点が1回でも入った考え", value: ever, n: live.length, unit: "件" },
+      { ja: "確かな考え（5回以上・7割・当てすぎ0）", value: sure, n: live.length, unit: "件", note: sure ? undefined : "確かな物だけを本番と試験のブレインへ（#1882 ③）" },
+    ],
+    activity: { n: scored, days, ja: "試験で採点した考え" },
+  };
+}
+
+/** A の段: 試験の結果を第2の竹内に戻した数（12/26 統括役・KB 70417c22 ④・#1882）。takeuchi_predictions の試験の印（predicted_by が exam: で始まる）のうち
+ *  直近 days 日の行＝主の数＝activity。添える数: そのうち外れ・外れの層が付いた・外れた考えが付いた（次の考えと次の問題の種になる物） */
+export type St2ExamPredRow = { predicted_by?: string | null; predicted_at?: string | null; verdict?: string | null; miss_layer?: string | null; miss_thought_id?: string | null };
+export function st2MissesBackFact(rows: ReadonlyArray<St2ExamPredRow>, nowMs: number, days = 7): PrincipleFact {
+  let back = 0, miss = 0, layer = 0, thought = 0;
+  for (const r of rows) {
+    if (!r || !String(r.predicted_by ?? "").startsWith("exam:")) continue;
+    const at = r.predicted_at ? Date.parse(r.predicted_at) : NaN;
+    if (!Number.isFinite(at) || nowMs - at > days * 24 * H || at > nowMs + H) continue;
+    back++;
+    if (r.verdict === "外れ") miss++;
+    if (r.miss_layer) layer++;
+    if (r.miss_thought_id) thought++;
+  }
+  return {
+    value: back, n: null,
+    sub: [
+      { ja: "そのうち外れ", value: miss, n: back, unit: "件" },
+      { ja: "外れの層（軸・原則・順番・重点・書き方・材料）が付いた", value: layer, n: back, unit: "件" },
+      { ja: "外れた考えが付いた", value: thought, n: back, unit: "件" },
+    ],
+    activity: { n: back, days, ja: "試験の結果を第2の竹内に戻した" },
+  };
+}
+
 // ── 判定（純）───────────────────────────────────────────────────────────────
 const ageH = (iso: string | null | undefined, nowMs: number) => (iso && Number.isFinite(Date.parse(iso)) ? (nowMs - Date.parse(iso)) / H : null);
 /** 数の元1つが止まっているか（止まっていれば訳・動いていれば null） */
@@ -559,6 +640,7 @@ export function examThinkingFlowRows(
     next: `${c.next}（中身の作業: ${c.parts.join("・")}）`,
     kb: ["d746ec63", "e6d3fb79", "fb274b38", ...c.check.now.kb.filter((k) => !["d746ec63", "e6d3fb79", "fb274b38"].includes(k))],
     judge: (f: FlowFacts) => principleVerdict(c, f.examThinking?.[c.key], f.nowMs),
+    ...(c.ledgerItem != null ? { ledgerItem: c.ledgerItem } : {}),
   });
   const out: FlowRow[] = [];
   for (const s of stages) {

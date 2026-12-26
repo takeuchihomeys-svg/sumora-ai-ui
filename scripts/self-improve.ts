@@ -25,7 +25,7 @@ import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
 import { checkImproveFlow } from "./check-improve-flow"; // 2026-12-23 統括役（KB 9e0ef8e5）: 改善を回す流れの詰まり
-import { flowMorningLines, flowLedgerTitle } from "./lib/improve-flow-bottlenecks";
+import { flowMorningLines, flowLedgerTitle, mechanismParts } from "./lib/improve-flow-bottlenecks";
 import { checkDecisionsReflected, decisionsMorningLines, offFixTop } from "./check-decisions-reflected";
 import { scanStageReach, overrideEnvOnly, overrideEnvOnlyLines } from "./lib/stage-coverage";
 import { maskNames } from "./lib/decisions-reflected";
@@ -588,6 +588,8 @@ async function main() {
     if (fl) {
       const bad = fl.results.filter((r) => r.state === "bad");
       coreRows.push({ metric: "core:flow_block", value: bad.length, n: fl.results.length });
+      // 2026-12-26 統括役（KB 4b0a6d3c）: 質を上げる仕組みの8つの部品の緑の数（完全＝8）。始めの表示と毎日の推移で見る
+      { const ps = mechanismParts(fl.results); coreRows.push({ metric: "core:mechanism_parts", value: ps.filter((p) => p.state === "緑").length, n: ps.length }); }
       lines.push(...flowMorningLines(fl.results));
       for (const r of bad) {
         coreFix.push(`改善の流れの詰まり: ${r.label}（${r.why.slice(0, 50)}）→ ${currentOwnerOf(r.owner)}`);
@@ -639,6 +641,14 @@ async function main() {
           // 12/11 作業員D（統括役の頼み a・b）: 止めたまま3日超（★＝決めの向きが off かも を除く）・一部だけ（pct）
           { metric: "core:decision_off_days_gt3", value: dr.offDaysGt3, n: dr.byStatus.built_off }, { metric: "core:decision_partial", value: dr.byStatus.partial, n: dr.n });
         lines.push(...decisionsMorningLines(dr, 10));
+        // 2026-12-26 統括役（#1881 ②・KB 931ffc7f・竹内さん 12/26 17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…重要なのは重要にする土台」）:
+        //   記録だけをやめ、台帳の行の無い決め（作っていない・作ったまま off・一部だけ）を柱3 の束に（--write の時だけ書く）。数は core:decision_floating（流れの点検 decision_floating が毎朝見る）
+        try {
+          const db = await import("./lib/decision-bridge-run");
+          const br = await db.syncDecisionBundles(sb as never, dr, { dry: !process.argv.includes("--write") });
+          lines.push(db.decisionBridgeLine(br));
+          coreRows.push({ metric: "core:decision_floating", value: br.floating, n: dr.n });
+        } catch (e) { lines.push(`- 決めの台帳への橋（#1881 ②）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
         // 2026-12-24 作業員W1（台帳 #1636 ③・統括役の頼み・C 確かめ）: 決めの木の親6本ごとに 本番に入った／作ったまま off／作っていない（上の分けを根で数える）。
         //   読むのは木の線（id・親・段・現行の4列・約4回）だけ。quality_daily core:decision_tree:<A〜F|outside>＝入っていない数（作ったまま off＋作っていない＋作りかけ）・n＝決めの数
         try {
@@ -1604,6 +1614,14 @@ async function main() {
     if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) throw new Error(`quality_daily: ${error.message}`); }
     if (mapQd.length) { const { error } = await sb.from("quality_daily").upsert(mapQd.map((r) => ({ ...r, source: "scripts/self-improve.ts（芯 ⑤ 地図・#610）" })), { onConflict: "day,metric,scope" }); if (error) console.log(`quality_daily（地図）: ${error.message}`); }
     if (ledger.length) { const added = await addFoundGaps(sb, ledger, "self-improve").catch(() => []); if (added.length) console.log(`台帳に足した（穴の型③〜⑤）${added.length}行: #${added.join("・#")}`); }
+    // 2026-12-26 統括役（#1837 ①・KB e237c114）: 足した行も夜の道具が作った行も柱の外に生まれる → 朝のうちに柱の列へ（3時間ごとの流れの点検と同じ関数）
+    // 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表の直近に出た物を分野ごとの束にして柱の列へ（表は読むだけ・fixed にしない）
+    try { const wb = await import("./lib/weakness-bridge-run"); console.log(wb.weakBridgeLine(await wb.syncWeaknessBundles(sb))); } catch (e) { console.log(`- 弱い所の表の結び: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
+    try { const pi = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await pi.intakeFloating(sb))); } catch (e) { console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
+    // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）: 入口の後に柱の列の自動の帯を点（第2の竹内の仕事の重み＋決めの重さ）の順に並べ直す（書くのは pillar_order だけ）
+    try { const pr = await import("./lib/pillar-rank-run"); console.log(pr.rankLine(await pr.rankPillars(sb))); } catch (e) { console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
+    // 2026-12-26 統括役（#1881 ③・KB 931ffc7f・07f2cbfa）: 並べた後の柱の今と次2本に、作業の前に読む決まり（設計知見の RAG・P0/P1 の上位）を1行（7日のうちに付けた行は引かない）
+    try { const pl = await import("./lib/pillar-rules-run"); console.log(pl.rulesLine(await pl.markPillarHeads(sb))); } catch (e) { console.log(`- 作業の前に読む決まり: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length, tsc: erWin.tsc, backfill: erWin.backfill }, sectionFails, file: out } });
     console.log(`書いた: ${only ? `--only=${only}` : out}・quality_daily ${rows.length}行・cron_run_logs`);
   }

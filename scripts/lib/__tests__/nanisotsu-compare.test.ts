@@ -1,0 +1,219 @@
+// scripts/lib/__tests__/nanisotsu-compare.test.ts — 何卒の決めの2通りの比べ（#1833・統括役の頼み）の構造の試験（作り物の文だけ・お客様の文は使わない）
+//   見る物: 分かれ道（初回／お手数／付けない終わり方／付ける終わり方／長さで分かれる探す約束／決めに無い）ごとの on の結果と動いた向き・
+//   悪くなる番の内訳（外す・足す・文の中の何卒）・決めの無い番を分母に入れない事・悪い入力を止める・束ねの数の揃いの自己点検・鍵が ASCII
+import assert from "node:assert/strict";
+import { nanisotsuByEndRole } from "../../../app/lib/nanisotsu-end-role";
+import { NANI_ROLES, aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani, type NaniTurn, type NaniTurnIn } from "../nanisotsu-compare";
+
+let ok = 0;
+function t(name: string, fn: () => void): void { fn(); ok++; console.log(`ok ${ok} - ${name}`); }
+
+// 作り物の文
+const NAME = "テストさん";
+const NANI = "何卒よろしくお願い致します！！";
+const HEAD = `${NAME}\n\nかしこまりました😊！！\n\n`;
+const CHECK = "管理会社に確認させて頂きます！！";
+const KEEP = "新着のお部屋が出ましたらすぐにお送りさせて頂きます！！";
+const SEARCH_SHORT = "梅田周辺でお部屋お探しさせて頂きます！！";
+const FACT = "家賃は8万円です！！";
+const TASK = "お手数ですがご記入の程お願い致します！！";
+const LONG_ECHO = "エリアは梅田・中津・福島・野田・西梅田の周辺全域、家賃は管理費込みで9万円以内、間取りは1LDK以上、築年数は15年以内、駅からの徒歩は10分以内、2階以上でバストイレ別と独立洗面台ありのご条件で承りました！！";
+const SEARCH_LONG = "上記のご条件で梅田周辺全域からしっかりお部屋お探しさせて頂きます！！";
+const CLOSER_FALSE = { closerNanisotsu: false, closerReason: "具体宣言を伴う節目→見つかるまで伴走宣言（hearing86/proposing84/first_reply13）", closerKind: "commit_until_found" };
+const CLOSER_TRUE = { closerNanisotsu: true, closerReason: "直前で全力サポート済み→約束宣言＋何卒のみ（PRIOR_CLOSING_RE）", closerKind: "none" };
+const turn = (draft: string, sent: string, o: Partial<NaniTurnIn> = {}): NaniTurn => naniCompareOf({ draft, sent, isFirstContact: false, ...CLOSER_FALSE, ...o });
+const asciiOnly = (x: unknown) => /^[\x20-\x7e]*$/.test(JSON.stringify(x));
+
+t("確認の約束で終える通: on は最後の何卒の行を外す・竹内さんが付けていなければ良くなる", () => {
+  const r = turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}`, CLOSER_TRUE);
+  assert.equal(r.ok, true);
+  assert.equal(r.role, "check_promise");
+  assert.equal(r.want, false);
+  assert.equal(r.change, "remove");
+  assert.deepEqual([r.tk, r.now, r.draft, r.on], [false, true, true, false]);
+  assert.ok(asciiOnly(r), JSON.stringify(r));
+});
+
+t("確認の約束で終える通: 竹内さんが最後の行に付けていれば on は悪くなる（外す）", () => {
+  const a = aggregateNani([turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}\n${NANI}`)]);
+  assert.deepEqual([a.decided, a.worse, a.worseRemove, a.worseAdd, a.worseMid, a.better], [1, 1, 1, 0, 0, 0]);
+  assert.deepEqual([a.nowFit, a.draftFit, a.onFit], [0, 1, 0]);
+});
+
+t("竹内さんの何卒が文の中（最後の行が何卒だけでない）なら外した悪化を mid にも数える", () => {
+  const sent = `${HEAD}管理会社に確認させて頂きますので何卒よろしくお願い致します！！`;
+  const r = turn(`${HEAD}${CHECK}\n${NANI}`, sent);
+  assert.deepEqual([r.tk, r.tkLine], [true, false]);
+  const a = aggregateNani([r]);
+  assert.deepEqual([a.worse, a.worseRemove, a.worseMid], [1, 1, 1]);
+});
+
+t("新着で続ける通: 何卒が無ければ on は足す（竹内さんが付けていれば良くなる・付けていなければ悪くなる）", () => {
+  const better = turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}\n${NANI}`);
+  assert.deepEqual([better.role, better.want, better.change, better.on], ["keep", true, "add", true]);
+  const worse = turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}`);
+  const a = aggregateNani([better, worse]);
+  assert.deepEqual([a.better, a.worse, a.worseAdd, a.worseRemove], [1, 1, 1, 0]);
+  assert.equal(a.roles.keep?.n, 2);
+});
+
+t("了承だけの返事: 付ける（足す）", () => {
+  const r = turn(`${NAME}\n\nかしこまりました😊！！`, `${NAME}\n\nかしこまりました😊！！\n${NANI}`);
+  assert.deepEqual([r.role, r.want, r.change, r.on, r.tk], ["uke", true, "add", true, true]);
+});
+
+t("探す約束は長さで分かれる: 140字以上は足す・短い通は外す", () => {
+  const longDraft = `${HEAD}${LONG_ECHO}\n${SEARCH_LONG}`;
+  assert.ok(nanisotsuByEndRole(longDraft).chars >= 140, `chars=${nanisotsuByEndRole(longDraft).chars}`);
+  const long = turn(longDraft, `${longDraft}\n${NANI}`);
+  assert.deepEqual([long.role, long.want, long.change, long.on], ["search_promise", true, "add", true]);
+  const short = turn(`${HEAD}${SEARCH_SHORT}\n${NANI}`, `${HEAD}${SEARCH_SHORT}`);
+  assert.deepEqual([short.role, short.want, short.change, short.on], ["search_promise", false, "remove", false]);
+});
+
+t("初回は出口が触らない（on＝今の下書き・道は first）", () => {
+  const r = turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}`, { isFirstContact: true });
+  assert.deepEqual([r.role, r.change, r.on, r.draft], ["first", null, true, true]);
+  const a = aggregateNani([r]);
+  assert.deepEqual([a.first, a.better, a.worse, a.undecided], [1, 0, 0, 0]);
+});
+
+t("お手数・依頼の何卒は出口が触らない（道は task）", () => {
+  const r = turn(`${HEAD}${TASK}\n${NANI}`, `${HEAD}${TASK}`);
+  assert.deepEqual([r.role, r.change, r.on], ["task", null, true]);
+  assert.equal(aggregateNani([r]).task, 1);
+});
+
+t("決めに無い終わり方（事実）: 出口は触らない＝決めに無い番に数え、竹内さんが付けた番も別に数える", () => {
+  const r = turn(`${HEAD}${FACT}`, `${HEAD}${FACT}\n${NANI}`);
+  assert.deepEqual([r.role, r.want, r.change, r.on], ["other", null, null, false]);
+  const a = aggregateNani([r, turn(`${HEAD}${FACT}`, `${HEAD}${FACT}`)]);
+  assert.deepEqual([a.undecided, a.undecidedTk, a.better, a.worse], [2, 1, 0, 0]);
+});
+
+t("最後の行を外しても文の中の何卒が残る番は動いていない（changeSame・良くも悪くもしない）", () => {
+  const draft = `${HEAD}ご条件承りましたので何卒よろしくお願い致します！！\n${CHECK}\n${NANI}`;
+  const r = turn(draft, `${HEAD}${CHECK}`);
+  assert.deepEqual([r.change, r.draft, r.on], ["remove", true, true]);
+  const a = aggregateNani([r]);
+  assert.deepEqual([a.changeSame, a.better, a.worse], [1, 0, 0]);
+});
+
+t("初回×セルの決めで今の決めが「付けない」・竹内さんが付けた番を first.<理由>.<セル> に外れとして数える（on でも初回は変わらない）", () => {
+  const r = turn(`${HEAD}${SEARCH_SHORT}\n${NANI}`, `${HEAD}${SEARCH_SHORT}\n${NANI}`, { isFirstContact: true, cell: "ANY_CONDITION_CHANGE" });
+  assert.deepEqual([r.role, r.now, r.tk, r.draft, r.on, r.cell, r.reasonKey], ["first", false, true, true, true, "ANY_CONDITION_CHANGE", "milestone_commit"]);
+  const later = turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}`, { cell: "PS_THINKING" });
+  const a = aggregateNani([r, later]);
+  const k = "first.milestone_commit.ANY_CONDITION_CHANGE";
+  assert.deepEqual(a.decisionCells[k], { n: 1, tk: 1, nowTrue: 0, nowFit: 0, draftFit: 1, onFit: 1, better: 0, worse: 0 });
+  assert.ok(a.decisionCells["later.milestone_commit.PS_THINKING"]);
+  const miss = naniDecisionMisses(a);
+  assert.equal(miss[0]?.key, k);
+  assert.deepEqual(selfCheckNani(a), []);
+  // セルが ASCII でない（本文の欠片の恐れ）なら鍵に入れず点検の問題にする
+  const badCell = turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}`, { cell: "セルの名前" });
+  assert.equal(badCell.cell, "-");
+  assert.ok(badCell.problems.includes("cell_not_ascii"));
+});
+
+t("控えに締めの決めが無い番は決めの比べの分母に入れない（all にだけ入る）", () => {
+  const r = turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}\n${NANI}`, { closerNanisotsu: undefined, closerReason: undefined, closerKind: undefined });
+  assert.equal(r.decided, false);
+  const a = aggregateNani([r]);
+  assert.deepEqual([a.turns, a.decided, a.all.n, a.all.better], [1, 0, 1, 1]);
+  assert.deepEqual(selfCheckNani(a), []);
+});
+
+t("悪い入力は ok にせず点検の問題にする（文でない・空・初回が分からない・決めが真偽でない）", () => {
+  const notStr = naniCompareOf({ draft: 123, sent: `${HEAD}${CHECK}`, isFirstContact: false });
+  assert.equal(notStr.ok, false);
+  assert.ok(notStr.problems.includes("draft_not_string"));
+  const empty = naniCompareOf({ draft: "  ", sent: `${HEAD}${CHECK}`, isFirstContact: false });
+  assert.ok(!empty.ok && empty.problems.includes("draft_empty"));
+  const unknownFirst = naniCompareOf({ draft: `${HEAD}${CHECK}`, sent: `${HEAD}${CHECK}` });
+  assert.ok(!unknownFirst.ok && unknownFirst.problems.includes("first_unknown"));
+  const strBool = naniCompareOf({ draft: `${HEAD}${CHECK}`, sent: `${HEAD}${CHECK}`, isFirstContact: false, closerNanisotsu: "true" });
+  assert.ok(strBool.ok && !strBool.decided && strBool.problems.includes("closer_nanisotsu_not_boolean"));
+  const a = aggregateNani([notStr, empty, unknownFirst, strBool]);
+  assert.deepEqual([a.bad, a.turns, a.decided], [3, 1, 0]);
+  assert.equal(a.problems.first_unknown, 1);
+  assert.deepEqual(selfCheckNani(a), []);
+});
+
+// 全部の道を1つずつ含む束
+const ALL: NaniTurn[] = [
+  turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}`, CLOSER_TRUE),
+  turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}\n${NANI}`),
+  turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}\n${NANI}`),
+  turn(`${HEAD}${KEEP}`, `${HEAD}${KEEP}`),
+  turn(`${NAME}\n\nかしこまりました😊！！`, `${NAME}\n\nかしこまりました😊！！\n${NANI}`),
+  turn(`${HEAD}${SEARCH_SHORT}\n${NANI}`, `${HEAD}${SEARCH_SHORT}`),
+  turn(`${HEAD}ご条件承りました！！\nお部屋ご案内させて頂きます！！\n${NANI}`, `${HEAD}お部屋ご案内させて頂きます！！`),
+  turn(`${HEAD}${CHECK}\n${NANI}`, `${HEAD}${CHECK}`, { isFirstContact: true }),
+  turn(`${HEAD}${TASK}\n${NANI}`, `${HEAD}${TASK}`),
+  turn(`${HEAD}${FACT}`, `${HEAD}${FACT}\n${NANI}`),
+];
+
+t("束ねの数が揃う（道の和＝決めのある番・理由の和＝決めのある番・悪化の内訳の和＝悪化）", () => {
+  const a = aggregateNani(ALL);
+  assert.deepEqual(selfCheckNani(a), [], JSON.stringify(a));
+  assert.equal(a.decided, ALL.length);
+  assert.equal(Object.values(a.roles).reduce((s, x) => s + x.n, 0), a.decided);
+  assert.equal(a.worseRemove + a.worseAdd, a.worse);
+  assert.ok(a.roles.viewing_invite && a.roles.viewing_invite.n === 1);
+  for (const k of Object.keys(a.roles)) assert.ok((NANI_ROLES as readonly string[]).includes(k), k);
+  assert.ok(asciiOnly(a), "束ねに ASCII 以外");
+});
+
+t("壊れた束ねを自己点検が止める（道の和・悪化の内訳・知らない道・ASCII でない鍵）", () => {
+  const a = aggregateNani(ALL);
+  const b1 = JSON.parse(JSON.stringify(a)) as typeof a;
+  const keep = b1.roles.keep;
+  assert.ok(keep);
+  keep.n += 1;
+  assert.ok(selfCheckNani(b1).includes("roles_sum"));
+  const b2 = JSON.parse(JSON.stringify(a)) as typeof a;
+  b2.worseAdd += 1;
+  assert.ok(selfCheckNani(b2).includes("worse_split"));
+  const b3 = JSON.parse(JSON.stringify(a)) as typeof a;
+  b3.roles.mystery = { n: 0, tk: 0, nowTrue: 0, nowFit: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 };
+  assert.ok(selfCheckNani(b3).includes("unknown_role:mystery"));
+  const b4 = JSON.parse(JSON.stringify(a)) as typeof a;
+  b4.problems["何卒"] = 1;
+  assert.ok(selfCheckNani(b4).some((x) => x.startsWith("key_not_ascii_or_long:")));
+  // 初回の型の数が初回の番と揃わない
+  const b5 = JSON.parse(JSON.stringify(a)) as typeof a;
+  b5.first += 1;
+  assert.ok(selfCheckNani(b5).includes("first_cells"));
+  // 型ごとの数の和が決めのある番と揃わない
+  const b6 = JSON.parse(JSON.stringify(a)) as typeof a;
+  const anyCell = Object.values(b6.decisionCells)[0];
+  assert.ok(anyCell);
+  anyCell.nowFit += 1;
+  assert.ok(selfCheckNani(b6).includes("roles_cells_nowFit"));
+});
+
+t("quality_daily の行: 名は phrase_nanisotsu: で始まる ASCII・重ならない・率は 0〜1", () => {
+  const rows = naniMetricRows(aggregateNani(ALL));
+  const names = rows.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length);
+  for (const r of rows) {
+    assert.ok(/^phrase_nanisotsu:[\x21-\x7e]{1,100}$/.test(r.metric), r.metric);
+    assert.ok(Number.isFinite(r.value) && Number.isFinite(r.n), r.metric);
+  }
+  for (const r of rows.filter((x) => x.metric.endsWith("_fit") || x.metric.includes(":role.") || x.metric.includes(":reason."))) assert.ok(r.value >= 0 && r.value <= 1, r.metric);
+  assert.ok(names.includes("phrase_nanisotsu:on_worse") && names.includes("phrase_nanisotsu:now_fit") && names.includes("phrase_nanisotsu:on_fit"));
+  assert.ok(asciiOnly(rows));
+  // 番が0の束でも割り算で壊れない
+  const zero = naniMetricRows(aggregateNani([]));
+  assert.ok(zero.every((r) => Number.isFinite(r.value)));
+});
+
+t("報告の1行に 今の決め・今の下書き・on・悪くなる数（外す・足す）が入る", () => {
+  const a = aggregateNani(ALL);
+  const line = naniSummaryLine(a);
+  assert.ok(line.includes(`今の決め ${a.nowFit}/${a.decided}`) && line.includes(`on ${a.onFit}/${a.decided}`) && line.includes(`on で悪くなる ${a.worse}`), line);
+  assert.ok(line.includes(`付けたのに外す ${a.worseRemove}`) && line.includes(`付けていないのに足す ${a.worseAdd}`), line);
+});
+
+console.log(`\n${ok} ok`);

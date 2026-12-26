@@ -32,7 +32,13 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
-import { outsidePillars, closedWithoutMeasure, type PillarLedgerRow } from "./lib/pillar-intake"; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
+import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
+import { intakeFloating } from "./lib/pillar-intake-run";
+import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
+import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
+/** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
+export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
@@ -49,7 +55,7 @@ import { readExtensionApiPlacement } from "./lib/extension-api-regions"; // 2026
 import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上限（EXAM_NIGHT_CAP_USD・既定 10）は係の関所と同じ読み
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
-import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
+import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, st2ThoughtsScoredFact, st2MissesBackFact, type St2ThoughtRow, type St2ExamPredRow, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
 import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
@@ -429,11 +435,30 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]> } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
-  const o = outsidePillars(data, nowMs);
-  return { outside: { open: o.open, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7) };
+  const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length };
+}
+
+/** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
+export async function weakLinkFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["weakLink"]> | null> {
+  const { data, error } = await fetchAllRowsResult<WeakRow>((a, b) => sb.from("brain_weaknesses").select("key,title,area,status,occurrences,last_seen").order("key").range(a, b), { label: "weak-link" });
+  if (error || !data) return null;
+  const bundles = weaknessBundles(data, nowMs);
+  const { data: open, error: oe } = await sb.from("work_items").select("title,updated_at").like("title", `${WEAK_TITLE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 199);
+  if (oe) return null;
+  return { active: bundles.reduce((s, b) => s + b.active.length, 0), areas: bundles.length, gaps: weakBundleGaps(bundles, (open ?? []) as Array<{ title: string; updated_at: string | null }>, nowMs) };
+}
+
+/** 2026-12-26 統括役（#1881 ②④・KB 931ffc7f）: 夜の決めの数えが書いた「台帳の行の無い決め」の数（quality_daily core:decision_floating の一番新しい日の1行） */
+export async function decisionFloatingFacts(sb: SupabaseClient): Promise<NonNullable<FlowFacts["decisionFloating"]> | null> {
+  const { data, error } = await sb.from("quality_daily").select("day,value,n").eq("metric", "core:decision_floating").order("day", { ascending: false }).range(0, 0);
+  if (error) return null;
+  const r = (data ?? [])[0] as { day: string; value: number | string | null; n: number | null } | undefined;
+  if (!r || r.value == null) return null;
+  return { value: Number(r.value), n: r.n ?? null, day: String(r.day).slice(0, 10) };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -959,6 +984,13 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
     safe(sb.from("quality_daily").select("day, value, n, detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", day7).order("day", { ascending: false }).limit(14)),
   ]);
   const recentLabels = runs7.error ? null : new Set((runs7.data ?? []).map((r) => String(r.label ?? "")).filter(Boolean));
+  // 2026-12-26 統括役（KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C 採点・A 戻す）。考え 45本・考えと問題 77行・試験の印の予想（7日）＝どれも数百行まで
+  const [st2Thoughts, st2Links, st2Preds] = await Promise.all([
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thoughts").select("id, scenes, hit_n, miss_n, outside_n, last_scored_at, retired_by").order("id").range(from, to), { max: 5000, label: "takeuchi_thoughts（試験と第2の竹内）" })),
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thought_problems").select("thought_id, problem_id, status, retired_at").order("thought_id").order("problem_id").range(from, to), { max: 20000, label: "takeuchi_thought_problems（試験と第2の竹内）" })),
+    safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_predictions").select("id, predicted_by, predicted_at, verdict, miss_layer, miss_thought_id").like("predicted_by", "exam:%").gte("predicted_at", since7).order("id").range(from, to), { max: 20000, label: "takeuchi_predictions（試験の印・7日）" })),
+  ]);
+  const st2Linked = st2Links.error ? null : new Set((st2Links.data ?? []).filter((r) => r.status === "in_exam" && !r.retired_at).map((r) => String(r.thought_id ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
     purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
     problems_from_decisions: recent.error || !spec ? null : decisionProblemFact((recent.data ?? []).map((r) => r.id), spec, nowMs),
@@ -977,6 +1009,8 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
       refusals: refusals.error ? null : (refusals.data ?? []),
     }),
     misses_to_problems: spec ? missesToProblemsFact(spec, nowMs) : null,
+    st2_thoughts_scored: st2Thoughts.error || !st2Linked ? null : st2ThoughtsScoredFact((st2Thoughts.data ?? []) as unknown as St2ThoughtRow[], st2Linked, nowMs),
+    st2_misses_back: st2Preds.error ? null : st2MissesBackFact((st2Preds.data ?? []) as unknown as St2ExamPredRow[], nowMs),
   };
   const out: ExamThinkingFacts = {};
   for (const p of EXAM_THINKING_PRINCIPLES) {
@@ -1045,6 +1079,10 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const kbDigest = await kbDigestFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1701 ③）: まとめの作った日と、まだ週のまとめに入っていない P0/P1
   const decisionLedger = await decisionLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1767 ②）: 直近3日の竹内さんの決めと台帳の kb_ids
   const pillarLedger = await pillarLedgerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837・#1838）
+  const weakLink = await weakLinkFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③）
+  const pillarRank = await rankFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ④・#1881 ①）: 台帳と設計知見の P0/P1（id・段・題）の読み
+  const decisionFloating = await decisionFloatingFacts(sb).catch(() => null); // 2026-12-26 統括役（#1881 ②④）: quality_daily の1行
+  const headRules = await headRulesFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1881 ③）: 台帳を読むだけ（RAG はしない）
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1078,6 +1116,12 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
     pillarOutside: pillarLedger?.outside ?? null,
     closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
+    closedWaiting: pillarLedger?.closedWaiting ?? null,
+    weakLink,
+    pillarRank,
+    decisionFloating,
+    headRules,
+    closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,
     metrics,
@@ -1168,7 +1212,16 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.error("NEXT_PUBLIC_SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  checkImproveFlow(sb).then(async ({ facts, results }) => {
+  // 2026-12-26 統括役（#1837 ①・竹内さん 12/26「必ず完了までできるように」）: 点検の前に、見つける道具が柱の外に作った行を柱の列へ入れる
+  //   （--ledger か --intake の時だけ・書くのは柱の外の開いた行の親と並びと next_step の1行・--dry で書かない）
+  const intake = process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? intakeFloating(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(intakeLine(r))).catch((e) => console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : Promise.resolve();
+  // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）: 入口の後に柱の列の自動の帯を点（第2の竹内の仕事の重み＋決めの重さ）の順に並べ直す（書くのは pillar_order だけ・--dry で書かない）
+  const ranked = intake.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? rankPillars(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rankLine(r))).catch((e) => console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : undefined));
+  ranked.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {

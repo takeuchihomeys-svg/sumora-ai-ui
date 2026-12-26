@@ -34,7 +34,8 @@ import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; 
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
-import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row"; // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
+import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row";
+import { PROMOTE_MIN_SCORE } from "./pillar-rank"; // 2026-12-26 統括役（#1837 ④・#1881 ①）: 柱の列の並べの線 // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
 import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_TODO_HOURS_P2, type OwnerRequestFact } from "./owner-request-managed"; // 2026-12-25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理（③ todo の止まりの線は W2 #1754）
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
@@ -91,9 +92,21 @@ export type FlowFacts = {
   /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
   ownerDroppedUnconfirmed?: Array<{ id: number; title: string; owner: string | null }> | null;
   /** 2026-12-26 統括役（#1837・KB e237c114）: 柱の外の開いた行（親の木が柱に届かない・on／done／dropped 以外・柱の行は除く）の数・竹内さんの頼みの数・一番古い日数。読めなければ null */
-  pillarOutside?: { open: number; req: number; oldestDays: number | null } | null;
+  /** open は作って 6時間を過ぎた柱の外の開いた行・fresh は自動の入口（3時間ごと）を待つ行（#1837 ①） */
+  pillarOutside?: { open: number; fresh?: number; req: number; oldestDays: number | null } | null;
   /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
-  closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null }> | null;
+  closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null; why?: string }> | null;
+  /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
+  weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
+  /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
+  pillarRank?: { candidates: Array<{ id: number; pillar: number; score: number; title: string; decision: boolean }>; unsorted: number; decisionBehind: number } | null;
+  /** 柱の「今」の行のうち、作業の前に読む決まり（RAG・#1881 ③）の印が無い・7日より古い物。読めなければ null */
+  headRules?: { heads: number; missing: Array<{ pillar: number; id: number }> } | null;
+  /** 夜の決めの数えの、台帳の行の無い決めの数（quality_daily core:decision_floating の一番新しい日・#1881 ②④）。読めなければ null */
+  decisionFloating?: { value: number; n: number | null; day: string } | null;
+  /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
+  closedWaiting?: number | null;
+  closedBeforeLine?: number | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -1029,14 +1042,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "見つけた弱い所と竹内さんの頼みが柱の列に入っている（柱の外の開いた行が 0）",
     must: "台帳の開いた行は全部、柱（【絶対・柱N】）の木の中にある。見つける道具も手で作る行も parent_id を付けて作り、同じ型は今ある行に件数を足す（柱の外の行を新しく作らない）",
     owner: "統括役（#1837）",
-    next: "scripts/pillar-intake.ts --out= で柱へ振り分ける計画を作り、迷う行は統括役が見て入れる（竹内さんの頼みは閉じずに柱へ）→ --apply=",
+    next: "自動の入口（scripts/lib/pillar-intake-run.ts・3時間ごとの check-improve-flow --ledger と朝の self-improve --write）が動いているか improve-flow-task.log で見る → 手で入れる時は scripts/pillar-intake.ts --auto（大きな束は --out= の計画→ --apply=）",
     kb: ["e237c114", "8805bd74", "8a553342"],
     ledgerItem: 1837,
     judge: (f) => {
       const p = f.pillarOutside;
       if (!p) return { state: "unknown", why: "台帳を読めなかった" };
-      if (p.open === 0) return { state: "ok", why: "開いた行はどれも柱の列の中" };
-      return { state: "bad", why: `柱の外の開いた行 ${p.open}本（竹内さんの頼み ${p.req}本${p.oldestDays != null ? `・一番古い物 ${p.oldestDays}日前` : ""}）＝作業員の列に入らず放置になる` };
+      const fresh = p.fresh ? `（作って 6時間以内の ${p.fresh}本は自動の入口を待つ）` : "";
+      if (p.open === 0) return { state: "ok", why: `開いた行はどれも柱の列の中${fresh}` };
+      return { state: "bad", why: `柱の外の開いた行 ${p.open}本（竹内さんの頼み ${p.req}本${p.oldestDays != null ? `・一番古い物 ${p.oldestDays}日前` : ""}）＝作業員の列に入らず放置になる・6時間を過ぎても外＝自動の入口（check-improve-flow --ledger）が止まっている${fresh}` };
     },
   },
   {
@@ -1044,7 +1058,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   実物: 14日で on／done にした 146本のうち本番の数があるのは 30本（21%）・竹内さんの頼みは 30本中 1本。統括役も sha が main にあるだけで 6本を on にした
     id: "closed_without_measure",
     label: "台帳の行を本番の数（持つ→届く→使う→反映）が出てから閉じている（7日の数の無い閉じが 0）",
-    must: "on／done にする前に measured_after・measured_n・measured_at と next_step の1行に本番の数を書く（道具・記録だけの行は本番で動いて読み手が読んだ数）。今の1つが線を越えるまで次へ移らない",
+    must: "on／done にする前に measured_after・measured_n・measured_at と next_step の1行に本番の数を書く（道具・記録だけの行は本番で動いて読み手が読んだ数）。今夜や明日の数を待つ時は next_step に「数待ち: 何を（MM/DD に見る）」（閉じてから 7日まで）を書き、その日に数を書く。竹内さんが閉じてよいと答えた行は「竹内さんの答え「…」」を残す",
     owner: "統括役（#1838）",
     next: "数の無い閉じは持ち主に戻す: 本番の数を付けるか、段を built_off／testing に戻す（竹内さんの頼みは数を付けてから竹内さんに見せる）",
     kb: ["f06c2a00", "8a553342", "c6a9eb08"],
@@ -1052,9 +1066,88 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     judge: (f) => {
       const xs = f.closedNoMeasure;
       if (!xs) return { state: "unknown", why: "台帳を読めなかった" };
-      if (!xs.length) return { state: "ok", why: "7日の on／done はどれも本番の数が付いている" };
+      const extra = [f.closedWaiting ? `数待ち（期限の中）${f.closedWaiting}本` : "", f.closedBeforeLine ? `済みの線の前の根拠なしの閉じ ${f.closedBeforeLine}本は見直しの行で見る` : ""].filter(Boolean).join("・");
+      if (!xs.length) return { state: "ok", why: `済みの線の後の on／done はどれも根拠（本番の数・竹内さんの OK・数待ち）がある${extra ? `（${extra}）` : ""}` };
       const req = xs.filter((r) => r.origin === "owner_request").length;
-      return { state: "bad", why: `本番の数の無い閉じ（7日）${xs.length}本（竹内さんの頼み ${req}本・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す` };
+      const late = xs.filter((r) => r.why === "数待ちの期限切れ").length;
+      return { state: "bad", why: `根拠の無い閉じ（済みの線の後・7日）${xs.length}本（竹内さんの頼み ${req}本${late ? `・数待ちの期限切れ ${late}本` : ""}・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す${extra ? `（${extra}）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…毎回放置していってる」・KB e237c114・4b0a6d3c ③・#1837）:
+    //   実物: 弱い所の表の開いた物 308件・出た回数 8,110・最後の fixed は 11/14。表から台帳（作業員の列）への道が無かった
+    id: "weakness_table_linked",
+    label: "弱い所の表（brain_weaknesses）の直近に出た物が、分野ごとの束として柱の列に入っている（毎朝の数で更新）",
+    must: "直近14日に出た弱い所のある分野は、どれも開いた束の行（題が「弱い所の表: 」で始まる）が柱の子にあり、36時間以内に今の数へ更新されている。fixed にするのは本番の数で減った時だけ（持ち主）",
+    owner: "統括役（#1837 ③）",
+    next: "朝の self-improve --write が束を作り直す（scripts/lib/weakness-bridge-run.ts）。動いていなければ手で scripts/weakness-bridge.ts を回し、朝の記録（self-improve の節の落ち）を見る",
+    kb: ["e237c114", "4b0a6d3c", "8805bd74"],
+    ledgerItem: 1837,
+    judge: (f) => {
+      const w = f.weakLink;
+      if (!w) return { state: "unknown", why: "弱い所の表か台帳を読めなかった" };
+      if (!w.gaps.length) return { state: "ok", why: `直近14日に出た ${w.active}件（分野 ${w.areas}）はどれも柱の列の束に入っている` };
+      return { state: "bad", why: `束の無い・古い分野 ${w.gaps.length}（${w.gaps.map((g) => `${g.area} ${g.why}`).join("・")}）＝弱い所が作業員の列に入らない` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 17時台「ちゃんと設計知見もRAGのようなものでひつようなのりかいしたり　重要なのは重要にする土台整えているのか」・KB 931ffc7f・07f2cbfa・#1881 ③）:
+    //   実物: 開いた台帳の行 855本のうち 506本が設計知見とつながっていなかった（07f2cbfa「判断の場面ごとに引き直す」を守らせる仕組みが無かった）。
+    //   朝の self-improve --write が柱ごとに今と次2本の行へ印（scripts/lib/pillar-rules-run.ts）。昼に行が閉じて新しく「今」になった行に印が無ければ赤（手で --rules）
+    id: "pillar_head_rules",
+    label: "柱の「今」の行に、作業の前に読む決まり（設計知見の RAG・P0/P1 の上位）が7日のうちに付いている",
+    must: "どの柱の「今」の行の next_step にも印「作業の前に読む決まり（RAG・#1881 ③）」が7日以内にあり、作る人と確かめる人がその決まりを読んでから始める（07f2cbfa）",
+    owner: "統括役（#1881 ③）",
+    next: "scripts/pillar-intake.ts --rules で印の無い今・次の行に付ける（埋め込み 1行1回）。毎朝は self-improve --write が付ける",
+    kb: ["931ffc7f", "07f2cbfa", "c645508d"],
+    ledgerItem: 1881,
+    judge: (f) => {
+      const h = f.headRules;
+      if (!h) return { state: "unknown", why: "台帳を読めなかった" };
+      if (!h.missing.length) return { state: "ok", why: `柱の今の行 ${h.heads}本のどれにも作業の前に読む決まりが付いている` };
+      return { state: "bad", why: `作業の前に読む決まりの無い今の行 ${h.missing.length}本（${h.missing.slice(0, 5).map((m) => `#${m.id}（柱 #${m.pillar}）`).join("・")}）＝決まりを読まずに作り始める` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…重要なのは重要にする土台」・KB 931ffc7f・#1881 ②④）:
+    //   実物: 竹内さんの決め 980本のうち 758本に台帳の行も札「決まりだけ」も無かった（決め→行の点検 decision_ledger_row は直近3日だけ）。夜の決めの数え
+    //   （check-decisions-reflected・1,850本）は記録だけで台帳を書かず、作ったまま off 248本・作っていない 17本は誰の列にも入らなかった。
+    //   夜の回が台帳の行の無い決めを柱3 の束にし（scripts/lib/decision-bridge-run.ts）、数を core:decision_floating に書く。ここはその数を全期間で見る（窓なし）
+    id: "decision_floating",
+    label: "竹内さんの決めのうち、本番に入っていない（作っていない・作ったまま off・一部だけ）のに台帳の行が1本も無い決め（宙に浮いた決め）が 0",
+    must: "夜の決めの数え（全期間）で、作っていない・作ったまま off・一部だけの決めにはどれも台帳の行がある（作る物の無い決まりは札「決まりだけ」・上書き済みは退役）。数は2日以内に書かれている",
+    owner: "統括役（#1881）・柱3 の持ち主",
+    next: "柱3 の束「決めが本番に入っていない: …」の next_step の古い順に1本ずつ: 作る物がある→柱の子に行を作り kb_ids に決めの id／作る物の無い決まり→設計知見の札「決まりだけ」／上書き済み→ scripts/kb-retire.ts",
+    kb: ["931ffc7f", "5b0ed51c", "9e0ef8e5"],
+    ledgerItem: 1881,
+    judge: (f) => {
+      const d = f.decisionFloating;
+      if (!d) return { state: "unknown", why: "夜の決めの数えの数（core:decision_floating）がまだ無い・読めない" };
+      const age = (f.nowMs - Date.parse(`${d.day}T00:00:00+09:00`)) / 86_400_000;
+      if (age > 2) return { state: "bad", why: `夜の決めの数えが ${d.day} から止まっている（宙に浮いた決め ${d.value}本のまま）` };
+      if (d.value <= 0) return { state: "ok", why: `本番に入っていない決めにはどれも台帳の行がある（決め ${d.n ?? "?"}本・${d.day}）` };
+      return { state: "bad", why: `台帳の行の無い決め ${d.value}本（決め ${d.n ?? "?"}本のうち・${d.day}）＝段が高くても誰の列にも無い` };
+    },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」・17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…
+    //   重要なのは重要にする土台整えているのか」・KB 4b0a6d3c ④・931ffc7f・#1837 ④・#1881 ①）:
+    //   実物: 竹内さんの決めにつながる開いた行 295本のうち 249本が柱の後ろ・一致に一番効く読みの外れ（#1744）が柱5 の列の5番目だった
+    //   点は scripts/lib/pillar-rank.ts（第2の竹内の仕事の重み＋決めの重さ）。点の順でない行の数は見せるだけ（新しい行が入った直後や古さの点の繰り上がりで
+    //   動くので赤にしない・回っているかは watch_running／recurring_jobs_running が見る）
+    id: "pillar_next_ranked",
+    label: "柱の列が第2の竹内の仕事の重み＋決めの重さで並び、重い行が手で決めた軽い行の後ろに残っていない",
+    must: `柱の自動の帯（並び 100 から）が点の順に並び（3時間ごとの流れの点検 --ledger と朝の self-improve --write が並べ直す）、点 ${PROMOTE_MIN_SCORE} 以上で手の帯（0〜99）の一番軽い行より重い行が 0（統括役が手の帯へ上げるか、next_step に「並べ: 後でよい（理由）」を書く）`,
+    owner: "統括役（#1837 ④・#1881 ①）",
+    next: "scripts/pillar-intake.ts --rank --dry で候補を見る → 重い物は柱の手の帯へ上げる（pillar_order 0〜99）・今やらない物は next_step に「並べ: 後でよい（理由）」。並びが崩れていれば --rank で並べ、3時間ごとの記録を見る",
+    kb: ["4b0a6d3c", "931ffc7f", "e237c114"],
+    ledgerItem: 1837,
+    judge: (f) => {
+      const r = f.pillarRank;
+      if (!r) return { state: "unknown", why: "台帳か設計知見を読めなかった" };
+      const uns = r.unsorted ? `・点の順を待つ行 ${r.unsorted}本` : "";
+      if (!r.candidates.length) return { state: "ok", why: `手の帯の後ろに点 ${PROMOTE_MIN_SCORE} 以上の重い行なし${uns}` };
+      return { state: "bad", why: `手の帯の軽い行の後ろに重い行 ${r.candidates.length}本（うち竹内さんの決めにつながる ${r.decisionBehind}本・${r.candidates.slice(0, 4).map((c) => `#${c.id} 点 ${c.score}`).join("・")}）＝重い物が後ろに残る${uns}` };
     },
   },
   {
@@ -1657,10 +1750,53 @@ export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_F
 export const flowLedgerTitle = (r: FlowResult) => `改善の流れの詰まり: ${r.label}`;
 
 /** 朝の1枚の行 */
+// ── 質を上げる仕組みの8つの部品（KB 4b0a6d3c）──
+// 2026-12-26 統括役（竹内さん 12/26 16時台「まず仕組みを完全に整える必要がある」・「これでおねがい！！ちゃんと仕組整えて必ず完了までできるように」）:
+//   「完全」＝朝の点検で8つが全部緑。部品ごとに流れの点検の行（id）を結ぶ。結ぶ行がまだ無い部品は「未」（作っていない物を緑にしない）・一部だけある物は「半」。
+//   部品を作る人は、ここに書いた id の行を IMPROVE_FLOW_BOTTLENECKS に足し、試験の MECHANISM_NOT_BUILT から外す（試験が両方を見張る）
+export type MechanismPart = { no: string; label: string; rows: ReadonlyArray<string>; ledger: ReadonlyArray<number>; owner: string };
+export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
+  { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
+  { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
+  { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating"], ledger: [1837, 1881], owner: "統括役" },
+  { no: "④", label: "柱の次を重い順に並べ、作業の前に読む決まりを付ける（当たりも数える）", rows: ["pillar_next_ranked", "pillar_head_rules", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
+  // 2026-12-26 統括役（竹内さんの決め KB 70417c22・#1882）: ⑤に試験と第2の竹内の輪のつなぎ目（試験の考え方の正本 exam-thinking-canon の C 採点・A 戻す）を足した
+  { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）と第2の竹内との輪（考えの採点・結果を戻す）", rows: ["exam_from_all_records", "exam_pdca_st2_thoughts_scored", "exam_pdca_st2_misses_back"], ledger: [1835, 1882], owner: "作業員W2・作業員W1・統括役" },
+  { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
+  { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },
+  { no: "⑧", label: "見張りが動いている（見張り・繰り返す仕事・朝の自己改善）", rows: ["watch_running", "recurring_jobs_running", "self_improve_success_26h"], ledger: [1783], owner: "統括役" },
+];
+export type MechanismState = "緑" | "赤" | "？" | "未" | "半";
+
+/** 部品ごとの状態: 結ぶ行が1つも無い＝未・どれか赤＝赤・どれか？＝？・全部緑だが無い行がある＝半・全部緑＝緑 */
+export function mechanismParts(results: ReadonlyArray<FlowResult>): Array<MechanismPart & { state: MechanismState; why: string }> {
+  const by = new Map(results.map((r) => [r.id, r]));
+  return MECHANISM_PARTS.map((p) => {
+    const have = p.rows.map((id) => by.get(id)).filter((r): r is FlowResult => !!r);
+    const missing = p.rows.filter((id) => !by.has(id));
+    const state: MechanismState = !have.length ? "未" : have.some((r) => r.state === "bad") ? "赤" : have.some((r) => r.state === "unknown") ? "？" : missing.length ? "半" : "緑";
+    const who = `${p.ledger.map((x) => `#${x}`).join("・")}・${p.owner}`;
+    const why = state === "未" ? `作っていない（${who}）`
+      : state === "半" ? `${missing.join("・")} がまだ（${who}）`
+      : have.filter((r) => r.state !== "ok").map((r) => r.why.slice(0, 70)).join("／");
+    return { ...p, state, why };
+  });
+}
+
+/** 朝の1枚の頭に出す8つの部品（緑の数と、緑でない部品の理由） */
+export function mechanismLines(results: ReadonlyArray<FlowResult>): string[] {
+  const ps = mechanismParts(results);
+  return [
+    `- 仕組みの8つの部品: 緑 ${ps.filter((p) => p.state === "緑").length}/${ps.length}（KB 4b0a6d3c・完全＝8つとも緑）｜${ps.map((p) => `${p.no}${p.state}`).join(" ")}`,
+    ...ps.filter((p) => p.state !== "緑").map((p) => `  - ${p.no} ${p.label}: ${p.state}｜${p.why}`),
+  ];
+}
+
 export function flowMorningLines(results: ReadonlyArray<FlowResult>): string[] {
   const bad = results.filter((r) => r.state === "bad");
   return [
     `### 芯: 改善の流れの詰まり（赤 ${bad.length}/${results.length}・KB 9e0ef8e5・赤は質の直しより先に埋める）`,
+    ...mechanismLines(results),
     ...results.map((r) => `- ${r.state === "bad" ? "赤" : r.state === "ok" ? "緑" : "？"}｜${r.label}｜${r.why}${r.state === "bad" ? `｜→ ${r.next}` : ""}`),
   ];
 }
