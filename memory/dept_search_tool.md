@@ -13,7 +13,7 @@
 - 画面 /customers: 第二希望の行を第一のすぐ後ろ・display_name・「第二希望 要確認」の印
 - 試験: second-pref-child 80/0・second-pref-child-server 47/0・second-pref-view 22/0・second-pref-read 33/0・condition-tiers-second-pref 31/0・area-second-tier-customer-only 16/0・pref-map-tiers-customer-only 6/0。数え: `scripts/audit-second-pref.ts`（読むだけ・夜だけ・--ids と --trace で段ごとの中身）
 - **拡張側（Cursor）への頼み**: `memory/cursor_handoff_second_pref_1227.md`（第5版）。重複の印から第二希望の行を外す・独立のチェック・AIX（選択）は選んだ項目だけ（5件で飛ばさない）・AIX（自動）は第一が5件未満の時だけ第一のすぐ後に第二希望の行・地図 loop-flow-map を先に
-- **見つけた食い違い（12/27 03:50・拡張を読むだけ・main 7b7d6d116・2.8.390）**: 今の拡張は選択の回でも、第一が5件未満だと同じ人の第2の段（b_tier2）へ進む。チェックの一括は `_decBulk`（background.js 8180 付近）、お客さんを選んだ時の自動の検索（`aix_customer`）は個別の第2の段（9120〜9160 付近）。竹内さんの決め 2f6fa4bb（5件の決まりは AIX（自動）だけ）と食い違うので、指示書 3.3 の 7 で止めるよう頼んだ。AIX（自動）の `_runBatchSearch`→`_runSiteLane` の `_ranksQueue`（11776）はそのまま
+- **見つけた食い違い（12/27 未明・拡張を読むだけ・main 7b7d6d116・2.8.390）**: 今の拡張は選択の回でも、第一が5件未満だと同じ人の第2の段（b_tier2）へ進む。チェックの一括は `_decBulk`（background.js 8180 付近）、お客さんを選んだ時の自動の検索（`aix_customer`）は個別の第2の段（9120〜9160 付近）。竹内さんの決め 2f6fa4bb（5件の決まりは AIX（自動）だけ）と食い違うので、指示書 3.3 の 7 で止めるよう頼んだ。AIX（自動）の `_runBatchSearch`→`_runSiteLane` の `_ranksQueue`（11776）はそのまま
 - on の順: CUSTOMER_ONLY（拡張の変更不要・返信への効き目の試験の後）→ 拡張の対応を出す → CHILD → 既にいる人の行（本番の書き込み・竹内さんの OK）。同時の書き込みで子が2つできる恐れ＝一意の索引は DDL で竹内さんの OK 待ち
 
 ## 2026-12-26 **サーバー: 押せなかった駅・言葉の学びの「確かな物だけ当てる」道と、柏里・野里・花川を所在地 西淀川区に**（作業員W2・台帳 #1445・拡張は触っていない）
