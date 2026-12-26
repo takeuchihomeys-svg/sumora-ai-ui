@@ -83,6 +83,16 @@ t("本番の数: 数の欄・点検で緑・本番の数と数字があれば数
   assert.equal(hasProductionMeasure({ next_step: "持つ 12・届く 9・使う 7・反映 5" }), true);
   assert.equal(hasProductionMeasure({ next_step: "sha が main に入った" }), false);
   assert.equal(hasProductionMeasure({ next_step: "次: 本番で届くか見る" }), false, "数字の無い予定は数でない");
+  // 2026-12-26 統括役（#1888・KB ec2da13e）: 12/26 の実物の間違った緑（#1790・#1765・#1789）を止める
+  assert.equal(hasProductionMeasure({ next_step: "[12/26 16:41 統括役・済みの線 f06c2a00 で数え直し] 本番の数はまだ: 3日の llm_usage_logs に request_id が batch: の行は 0" }), false, "「本番の数はまだ」は数でない（#1790）");
+  assert.equal(hasProductionMeasure({ next_step: "統括役が段を上げたら本番の数（audit-near-opinion-daily の T2 の行・時計の数）を2日で見て済み" }), false, "名前の数字（T2）と期間（2日で）は数でない（#1765）");
+  assert.equal(hasProductionMeasure({ next_step: "#1770 の「届く」も、これが無いと時計と空が混ざる。W1 の案（NearOpinionTrace に why）" }), false, "「届く」の近くの名前（W1）は数でない（#1789）");
+  assert.equal(hasProductionMeasure({ next_step: "本番の数: 12/27 に見る" }), false, "日付だけは数でない");
+  assert.equal(hasProductionMeasure({ next_step: "本番の数は無い（呼び出しが 0 なのか印が無いのか分からない）" }), false);
+  assert.equal(hasProductionMeasure({ next_step: "[x] 本番の数: 12/26 に quality_daily へ tidy:* が 18本（台帳 7）" }), true, "日付の後の単位つきの数は数");
+  assert.equal(hasProductionMeasure({ next_step: "本番の数: 3日で env=local:deepseek-all の呼び出し 6,963回のうち、Claude に行って通った物 0" }), true);
+  assert.equal(hasProductionMeasure({ next_step: "本番の数: 0（バッチの呼び出しが無かった）" }), true, "「: 0」は数");
+  assert.equal(hasProductionMeasure({ next_step: "時間切れ 0・黙る 46・届く 15（材料に載った 14）・使う 0・反映① 5" }), true, "持つ→届く→使う→反映のすぐ後の数");
 });
 t("数の無い閉じ: 7日以内の on／done だけ・数のある物と古い物と柱の行は除く", () => {
   const rows: PillarLedgerRow[] = [
@@ -213,8 +223,10 @@ t("済みの線: 線の後の根拠なしは赤・数待ち（期限の中）は
     L(63, null, "done", { done_at: before, next_step: "sha が main" }),
     L(64, null, "done", { done_at: before, next_step: "竹内さんの答え「済みにしてよい」" }),
     L(65, null, "on", { done_at: after, next_step: "数待ち: 4週間（1/20 に見る）" }),
+    // 2026-12-26 統括役（#1888）: 12/26 の #1837 の実物の形（日付が前・（MM/DD に見る）が無い）は「書き方が違う」と出す
+    L(66, null, "on", { done_at: after, next_step: "数待ち: 12/27 朝の流れの点検（pillar_next_ranked・weakness_table_linked）" }),
   ];
-  assert.deepEqual(closedWithoutMeasure(rows, now).map((r) => [r.id, r.why]), [[65, "数待ちの期限が遠い"], [61, "数なし"]]);
+  assert.deepEqual(closedWithoutMeasure(rows, now).map((r) => [r.id, r.why]), [[66, "数待ちの書き方が違う"], [65, "数待ちの期限が遠い"], [61, "数なし"]]);
   assert.deepEqual(closedWaiting(rows, now).map((r) => r.id), [62]);
   assert.deepEqual(closedBeforeLine(rows, now), [63], "竹内さんの OK の 64 は見直しに入れない");
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "closed_without_measure")!;
