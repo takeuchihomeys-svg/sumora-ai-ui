@@ -102,7 +102,11 @@ import { examFitCount, examFitLine, type FitSpec } from "./lib/exam-fit";
 /** 2026-11-05 F2 の確かめ（既定 on・止める EXAM_COPY_CHECK=off） */
 const examCopyCheckOn = () => (process.env.EXAM_COPY_CHECK ?? "").trim().toLowerCase() !== "off";
 
-const PROBLEMS_FILE = "scripts/brain-exam/problems.json";
+// 2026-12-26 作業員W2（台帳 #1682 ②・統括役の決め 12/26 ③）: 別の問題の置き場を渡す口 --problems=<path> の1つだけ（既定は今のまま problems.json・scripts/lib/exam-problems-file.ts）。
+//   付けた時は その置き場の問題だけを読む（共有の置き場・spec.json は見ない・場面の印の門 dropScenePii は通す）。--baseline・--select とは一緒に使わない（main の頭で断る）
+import { DEFAULT_PROBLEMS_FILE, problemsFileOf } from "./lib/exam-problems-file";
+const PROBLEMS_PICK = problemsFileOf(process.argv.slice(2));
+const PROBLEMS_FILE = DEFAULT_PROBLEMS_FILE;
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
 import { problemSceneMaterial, scenePiiGateOn } from "./lib/exam-scene-pii";
 const SPEC_FILE = "scripts/brain-exam/spec.json";
@@ -130,6 +134,11 @@ function dropScenePii(ps: ExamProblem[]): ExamProblem[] {
 }
 function loadProblems(): ExamProblem[] {
   if (problemsCache) return problemsCache;
+  // 2026-12-26 作業員W2（#1682 ②）: 別の置き場（--problems）は その問題だけ・場面に印の残る問題は回さない（下の門と同じ）・無い置き場は止める（黙って0問にしない）
+  if (PROBLEMS_PICK.path) {
+    if (!existsSync(PROBLEMS_PICK.path)) throw new Error(`問題の置き場が無い（--problems=${PROBLEMS_PICK.path}）`);
+    return (problemsCache = dropScenePii(JSON.parse(readFileSync(PROBLEMS_PICK.path, "utf8")) as ExamProblem[]));
+  }
   const local = existsSync(PROBLEMS_FILE) ? JSON.parse(readFileSync(PROBLEMS_FILE, "utf8")) as ExamProblem[] : [];
   // 2026-12-24 W2（q729）: 共有の置き場を使わない道（EXAM_SHARED_PROBLEMS=off・spec が無い）でも、場面に印の残る問題は回さない（下の門と同じ）
   if (!sharedProblemsEnabled() || !existsSync(SPEC_FILE)) return (problemsCache = dropScenePii(local));
@@ -1840,6 +1849,8 @@ async function judgeCompare(): Promise<void> {
 const MAIN_WT_CLAIM = `_main-worktree${process.env.EXAM_MAIN_WORKTREE?.trim() ? `-${basename(resolve(process.env.EXAM_MAIN_WORKTREE.trim()))}` : ""}`;
 
 async function main() {
+  // 2026-12-26 作業員W2（#1682 ②）: --problems の断り（--baseline・--select と一緒・空・.json でない）は LLM の入口より前で止める
+  if (PROBLEMS_PICK.refuse) throw new Error(`回さない: ${PROBLEMS_PICK.refuse}`);
   // 2026-11-11 作業員8: 判定の比べも共通の入口を通す（旧は入口なしで LLM_TEST_MODE の歯止めに全部止められ、0回・失敗 N と出ていた）
   if (JUDGE_COMPARE.length) { const hj = await setupLlmTest(`brain-exam-jc-${LABEL || "judge-compare"}`.slice(0, 60)); try { await judgeCompare(); } finally { await hj.finish(); } return; }
   if (!LABEL) throw new Error("--label=<名前> が要る（結果のファイル名・続きからの印）");
@@ -2078,7 +2089,7 @@ async function main() {
   }
   console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}${prefMapSeedMode() ? `・${seedFpText()}` : ""}`); // 2026-12-09 作業員C: 地図の種の有無も隣に
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), ...(PROBLEMS_PICK.path ? { problemsFile: PROBLEMS_PICK.path } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
     switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);

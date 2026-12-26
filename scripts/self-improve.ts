@@ -260,9 +260,17 @@ async function main() {
         detail: { se: c.se, state: c.state, days: c.days, hit: c.hit, from: c.from, gap_pt: c.gapPt, target_pct: om.COMPLETION_TARGET_PCT, min_n: om.COMPLETION_MIN_N, pdca: "C" } }];
     } catch (e) { completionLine = `- 返信の完成の目安（直近4週間・C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`; }
   }
+  // 2026-12-26 作業員W2（#1682 ③④・統括役の決め 12/26 ④「full_record:route_agree を朝の1枚に1行で（読むだけ・記録だけ）」・竹内さん 12/24「4週間の縛りがボトルネック」）:
+  //   全部の記録の地図の一致（毎朝）と、今のブレインの一致（② の夜の回が始まって解いた番がある時だけ）を4週間の本番の一致の隣に。手元の表だけ（LLM 0・DB 0）
+  let fullRecordLines: string[] = [];
+  if (doMetrics) {
+    try { fullRecordLines = (await import("./lib/full-record-solve")).fullRecordMorningLines(examCacheRootTm(), Date.now()); }
+    catch (e) { fullRecordLines = [`- 全部の記録の一致（#1682）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`]; }
+  }
   if (doMetrics) lines.push("## 2. 外れ", `### 本番の物差し（主: ${day}・${mainLag === 2 ? "判定がそろった日" : `前の日・判定 ${mainCover ? `${mainCover.judged}/${mainCover.n}番（残り ${mainCover.n - mainCover.judged} は窓が開いている）` : "—"}`}）${evalNote}`,
     `- 返信の一致（竹内さんの番）: ${mTk.match ?? "—"}%（${mTk.n}番）｜${diff(mTk.match, "reply_match", "takeuchi")}`,
     ...(completionLine ? [completionLine] : []),
+    ...fullRecordLines,
     `- 返信の一致（全体）: ${mAll.match ?? "—"}%（${mAll.n}番）｜${diff(mAll.match, "reply_match", "all")}`,
     `- AIX の最初の一手の一致（竹内さんの番・audit-aix-first-move と同じ数え方）: ${mMain.firstTk.rate ?? "—"}%（${mMain.firstTk.n}番・ブレインは返信 ${mMain.firstTk.reply}・別の AIX ${mMain.firstTk.other}）｜${diff(mMain.firstTk.rate, "aix_first_match", "takeuchi")}`,
     `- AIX の最初の一手の一致（全体）: ${mMain.firstAll.rate ?? "—"}%（${mMain.firstAll.n}番）｜${diff(mMain.firstAll.rate, "aix_first_match", "all")}`,
