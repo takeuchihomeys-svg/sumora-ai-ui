@@ -51,7 +51,7 @@ t("(a) 使う: USED_MARKERS のある部品は今の目印と同じ値（今の�
     const r = PART_ROWS.find((x) => x.key === key);
     if (!r || !r.mark) continue;
     for (const d0 of ds) {
-      const d = { ...d0, mtk: r.mark };
+      const d: Record<string, unknown> = { ...d0, mtk: r.mark };
       assert.equal(partReachOf({ d }, { rows: [r] })[0].used, f(d), `${key} ${JSON.stringify(d0)}`);
     }
   }
