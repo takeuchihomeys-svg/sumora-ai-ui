@@ -88,7 +88,8 @@ export type FlowFacts = {
   /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
   ownerDroppedUnconfirmed?: Array<{ id: number; title: string; owner: string | null }> | null;
   /** 2026-12-26 統括役（#1837・KB e237c114）: 柱の外の開いた行（親の木が柱に届かない・on／done／dropped 以外・柱の行は除く）の数・竹内さんの頼みの数・一番古い日数。読めなければ null */
-  pillarOutside?: { open: number; req: number; oldestDays: number | null } | null;
+  /** open は作って 6時間を過ぎた柱の外の開いた行・fresh は自動の入口（3時間ごと）を待つ行（#1837 ①） */
+  pillarOutside?: { open: number; fresh?: number; req: number; oldestDays: number | null } | null;
   /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
   closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null }> | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
@@ -1019,14 +1020,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "見つけた弱い所と竹内さんの頼みが柱の列に入っている（柱の外の開いた行が 0）",
     must: "台帳の開いた行は全部、柱（【絶対・柱N】）の木の中にある。見つける道具も手で作る行も parent_id を付けて作り、同じ型は今ある行に件数を足す（柱の外の行を新しく作らない）",
     owner: "統括役（#1837）",
-    next: "scripts/pillar-intake.ts --out= で柱へ振り分ける計画を作り、迷う行は統括役が見て入れる（竹内さんの頼みは閉じずに柱へ）→ --apply=",
+    next: "自動の入口（scripts/lib/pillar-intake-run.ts・3時間ごとの check-improve-flow --ledger と朝の self-improve --write）が動いているか improve-flow-task.log で見る → 手で入れる時は scripts/pillar-intake.ts --auto（大きな束は --out= の計画→ --apply=）",
     kb: ["e237c114", "8805bd74", "8a553342"],
     ledgerItem: 1837,
     judge: (f) => {
       const p = f.pillarOutside;
       if (!p) return { state: "unknown", why: "台帳を読めなかった" };
-      if (p.open === 0) return { state: "ok", why: "開いた行はどれも柱の列の中" };
-      return { state: "bad", why: `柱の外の開いた行 ${p.open}本（竹内さんの頼み ${p.req}本${p.oldestDays != null ? `・一番古い物 ${p.oldestDays}日前` : ""}）＝作業員の列に入らず放置になる` };
+      const fresh = p.fresh ? `（作って 6時間以内の ${p.fresh}本は自動の入口を待つ）` : "";
+      if (p.open === 0) return { state: "ok", why: `開いた行はどれも柱の列の中${fresh}` };
+      return { state: "bad", why: `柱の外の開いた行 ${p.open}本（竹内さんの頼み ${p.req}本${p.oldestDays != null ? `・一番古い物 ${p.oldestDays}日前` : ""}）＝作業員の列に入らず放置になる・6時間を過ぎても外＝自動の入口（check-improve-flow --ledger）が止まっている${fresh}` };
     },
   },
   {

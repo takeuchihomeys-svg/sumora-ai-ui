@@ -113,12 +113,15 @@ export function pillarMembership(rows: ReadonlyArray<Pick<PillarLedgerRow, "id" 
   return out;
 }
 
-/** 柱の外の開いた行（on・done・dropped 以外で、柱の木に入っていない・柱の行は除く）。竹内さんの頼みの数と一番古い日数も */
-export function outsidePillars(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number): { open: number; req: number; oldestDays: number | null; ids: number[] } {
+/** 柱の外の開いた行（on・done・dropped 以外で、柱の木に入っていない・柱の行は除く）。竹内さんの頼みの数と一番古い日数も。
+ *  graceHours: 作って graceHours 時間以内の行は fresh に数え open に入れない（自動の入口が3時間ごとに柱へ入れる・#1837 ①。6時間を過ぎても外なら入口が止まっている） */
+export function outsidePillars(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number, graceHours = 0): { open: number; fresh: number; req: number; oldestDays: number | null; ids: number[] } {
   const inside = pillarMembership(rows);
-  const xs = rows.filter((r) => !CLOSED_STAGES.has(r.stage) && !isPillarTitle(r.title) && !inside.has(r.id));
+  const all = rows.filter((r) => !CLOSED_STAGES.has(r.stage) && !isPillarTitle(r.title) && !inside.has(r.id));
+  const isFresh = (r: PillarLedgerRow) => { const t = Date.parse(r.created_at); return graceHours > 0 && Number.isFinite(t) && nowMs - t < graceHours * 3_600_000; };
+  const xs = all.filter((r) => !isFresh(r));
   const oldest = xs.reduce<number | null>((m, r) => { const t = Date.parse(r.created_at); return Number.isFinite(t) && (m == null || t < m) ? t : m; }, null);
-  return { open: xs.length, req: xs.filter((r) => r.origin === "owner_request").length, oldestDays: oldest == null ? null : Math.floor((nowMs - oldest) / 86_400_000), ids: xs.map((r) => r.id).sort((a, b) => a - b) };
+  return { open: xs.length, fresh: all.length - xs.length, req: xs.filter((r) => r.origin === "owner_request").length, oldestDays: oldest == null ? null : Math.floor((nowMs - oldest) / 86_400_000), ids: xs.map((r) => r.id).sort((a, b) => a - b) };
 }
 
 /** 本番の数があるか: 数の欄（measured_at・measured_after）・流れの点検が緑に戻って閉じた・next_step に「本番の数／本番で／持つ・届く・使う・反映」と数字が並ぶ */
@@ -137,4 +140,108 @@ export function closedWithoutMeasure(rows: ReadonlyArray<PillarLedgerRow>, nowMs
     .filter((r) => !hasProductionMeasure(r))
     .map((r) => ({ id: r.id, title: r.title ?? "", owner: r.owner, origin: r.origin }))
     .sort((a, b) => b.id - a.id);
+}
+
+// ── 自動の入口（#1837 ①・KB e237c114・4b0a6d3c）──
+// 2026-12-26 統括役（竹内さん 12/26 16時台「これでおねがい！！ちゃんと仕組整えて必ず完了までできるように」）:
+//   見つける道具が作る行は柱の外に生まれる（共通の書き手 addFoundGaps も、台帳に直に書く点検の台本 11本も parent_id を付けない）。
+//   台本を1本ずつ直すと次に足した道具で漏れるので、1か所でまとめて入れる: 3時間ごとの流れの点検（check-improve-flow --ledger）と
+//   朝の自己改善（self-improve --write）の後に、柱の外の開いた行を柱の列へ（書くのは scripts/lib/pillar-intake-run.ts）。
+//   ここは置き場を決めるだけ: ①同じ型の開いた束があれば束の子 ②無ければ近さで選んだ柱の子（迷っても一番の柱・二番を書く＝外に残すと誰も取らない）
+//   ③埋め込みが無く束でも決まらない行は置かない（推測で入れない）＝柱の外のまま、6時間を過ぎると点検（work_outside_pillars）が赤
+
+const BUNDLE_HEAD_RE = /^束: 「(.+?)」\d+ 本（/;
+const BUNDLE_OFF_RE = /^束: 作ったまま off \d+ 本（/;
+
+/** 束の行の鍵（scripts/pillar-intake.ts が作る題の形で見分ける）: 「束: 「頭」N 本（…」→ 頭・「束: 作ったまま off N 本（…」→ "built_off"・束でない行は null */
+export function bundleKeyOfTitle(title: string | null | undefined): string | null {
+  const t = title ?? "";
+  if (BUNDLE_OFF_RE.test(t)) return "built_off";
+  const m = t.match(BUNDLE_HEAD_RE);
+  return m ? m[1] : null;
+}
+
+export type BundleRef = { id: number; pillar: number; key: string };
+
+/** 開いた束（柱の木の中にあり on・done・dropped でない）。柱は題の「柱 #N の分」でなく木の中の場所で決める（束を動かしたら場所が正） */
+export function openBundles(rows: ReadonlyArray<Pick<PillarLedgerRow, "id" | "title" | "stage">>, inside: ReadonlyMap<number, number>): BundleRef[] {
+  return rows.flatMap((r) => {
+    if (CLOSED_STAGES.has(r.stage)) return [];
+    const key = bundleKeyOfTitle(r.title);
+    const pillar = inside.get(r.id);
+    return key && pillar != null ? [{ id: r.id, pillar, key }] : [];
+  });
+}
+
+/** 行の束の鍵（自動の入口）: 作ったまま off は "built_off"・竹内さんの頼みは束ねない（null・1本ずつ見える所に）・それ以外は題の頭 */
+export function rowBundleKey(r: Pick<IntakeRow, "title" | "origin" | "stage">): string | null {
+  if (r.origin === "owner_request") return null;
+  if (r.stage === "built_off" && r.origin === "built_off") return "built_off";
+  return headOf(r.title);
+}
+
+/** 柱ごとの次の並び（直下の子の pillar_order の最大 + 1・100 から＝柱の今と手で決めた次の後ろ。並べ直しは #1837 ④） */
+export function nextOrders(rows: ReadonlyArray<{ parent_id: number | null; pillar_order?: number | null }>, pillarIds: Iterable<number>): Map<number, number> {
+  const ids = new Set(pillarIds);
+  const out = new Map<number, number>();
+  for (const id of ids) out.set(id, 100);
+  for (const r of rows) if (r.parent_id != null && ids.has(r.parent_id) && r.pillar_order != null) out.set(r.parent_id, Math.max(out.get(r.parent_id) ?? 100, r.pillar_order + 1));
+  return out;
+}
+
+export type AutoPlace = { id: number; parent: number; pillar: number; order: number | null; via: "bundle" | "pillar"; unsure: boolean; second: number | null };
+
+/** 自動の入口の置き場（純関数）。picks は行ごとの近さの選び（pickPillarBalanced・埋め込みが無い行は入っていない）
+ *  ①同じ鍵の開いた束: 近さの柱（迷う時は一番の柱）にその束があればそれ・無くても同じ鍵の束が1つだけならそれ（同じ型は同じ直し）
+ *  ②柱の子: 近さの柱（迷う時は一番の柱・unsure=true で二番を書く）。並びはその柱の子の最後（nextOrder を進める）
+ *  ③どちらも決まらない行は置かない */
+export function placeFloating(
+  floating: ReadonlyArray<Pick<IntakeRow, "id" | "title" | "origin" | "stage">>,
+  picks: ReadonlyMap<number, PillarPick>,
+  bundles: ReadonlyArray<BundleRef>,
+  nextOrder: Map<number, number>,
+): AutoPlace[] {
+  const out: AutoPlace[] = [];
+  for (const r of floating) {
+    const p = picks.get(r.id);
+    const pillar = p ? (p.pillar ?? p.top ?? null) : null;
+    const key = rowBundleKey(r);
+    const same = key ? bundles.filter((b) => b.key === key) : [];
+    const b = same.find((x) => x.pillar === pillar) ?? (same.length === 1 ? same[0] : undefined);
+    if (b) { out.push({ id: r.id, parent: b.id, pillar: b.pillar, order: null, via: "bundle", unsure: false, second: null }); continue; }
+    if (pillar == null) continue;
+    const order = Math.max(100, nextOrder.get(pillar) ?? 100);
+    nextOrder.set(pillar, order + 1);
+    out.push({ id: r.id, parent: pillar, pillar, order, via: "pillar", unsure: p?.pillar == null, second: p?.second ?? null });
+  }
+  return out;
+}
+
+/** 柱の外の行のうち、自動の入口が動かす物: 親が無い行と、親をたどっても開いた行に着かない行（親が閉じた・消えた）。
+ *  親の木に開いた行がある行は、その親が柱に入れば一緒に入る（ここで親を付け替えると親子が切れる） */
+export function rootsToPlace<T extends { id: number; parent_id: number | null; stage: string }>(floating: ReadonlyArray<T>, all: ReadonlyArray<{ id: number; parent_id: number | null; stage: string }>): T[] {
+  const byId = new Map(all.map((r) => [r.id, r]));
+  return floating.filter((r) => {
+    let cur = r.parent_id != null ? byId.get(r.parent_id) : undefined;
+    const seen = new Set<number>([r.id]);
+    while (cur && !seen.has(cur.id)) {
+      if (!CLOSED_STAGES.has(cur.stage)) return false;
+      seen.add(cur.id);
+      cur = cur.parent_id != null ? byId.get(cur.parent_id) : undefined;
+    }
+    return true;
+  });
+}
+
+export type IntakeRun = { floating: number; placed: number; toBundle: number; toPillar: number; unsure: number; left: number; tokens: number; ids: number[]; error?: string; dry?: boolean };
+
+/** 自動の入口の1行（流れの点検・朝の自己改善の記録に出す） */
+export function intakeLine(r: IntakeRun): string {
+  if (r.error && !r.placed) return `- 柱の自動の入口: 動かなかった（${r.error}）＝柱の外 ${r.floating}本は 6時間を過ぎると点検が赤`;
+  if (!r.floating) return "- 柱の自動の入口: 柱の外の開いた行 0（埋め込みなし）";
+  return `- 柱の自動の入口: 柱の外 ${r.floating}本 → 柱の列へ ${r.placed}本（束へ ${r.toBundle}・柱へ ${r.toPillar}・うち迷い ${r.unsure}）`
+    + (r.left ? `・置けなかった ${r.left}本（6時間を過ぎると点検が赤）` : "")
+    + (r.error ? `・${r.error}` : "")
+    + (r.dry ? "（試し・書いていない）" : "")
+    + (r.tokens ? `｜埋め込み ${r.tokens} 語` : "");
 }

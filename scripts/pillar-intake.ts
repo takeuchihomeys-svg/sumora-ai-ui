@@ -11,6 +11,7 @@
 //   npx tsx --env-file=.env.local scripts/pillar-intake.ts --out=<plan.json>     # 計画だけ
 //   npx tsx --env-file=.env.local scripts/pillar-intake.ts --apply=<plan.json>   # 計画どおりに柱の子へ（その時も柱の外で開いている行だけ）
 //   --override=1744:1780,1743:1778  … 統括役が決めた柱（近さで決まらない大きな行）
+//   --auto [--dry]                  … 自動の入口（3時間ごとの check-improve-flow --ledger・朝の self-improve --write と同じ・scripts/lib/pillar-intake-run.ts）
 //   --include-unsure                … 迷う行も一番の柱へ（next_step に「迷い: 二番の柱」を書く＝持ち主が合わなければ動かす。柱の外に残すと誰も取らない・12/26 竹内さん「まず仕組みを完全に」）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -168,6 +169,8 @@ async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
   const sb = createClient(url, key, { auth: { persistSession: false } });
+  // 2026-12-26 統括役（#1837 ①）: --auto は3時間ごとの自動の入口と同じ関数（--dry で書かない）
+  if (process.argv.includes("--auto")) { const { intakeFloating } = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await intakeFloating(sb, { dry: process.argv.includes("--dry") }))); return; }
   const applyPath = arg("apply");
   if (applyPath) { await apply(sb, JSON.parse(readFileSync(applyPath, "utf8")) as Plan); return; }
   const plan = await makePlan(sb);

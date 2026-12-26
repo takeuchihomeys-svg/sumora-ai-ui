@@ -32,7 +32,10 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
-import { outsidePillars, closedWithoutMeasure, type PillarLedgerRow } from "./lib/pillar-intake"; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
+import { outsidePillars, closedWithoutMeasure, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
+import { intakeFloating } from "./lib/pillar-intake-run"; // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
+/** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
+export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
@@ -416,8 +419,8 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]> } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
-  const o = outsidePillars(data, nowMs);
-  return { outside: { open: o.open, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7) };
+  const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7) };
 }
 
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
@@ -1119,7 +1122,12 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.error("NEXT_PUBLIC_SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  checkImproveFlow(sb).then(async ({ facts, results }) => {
+  // 2026-12-26 統括役（#1837 ①・竹内さん 12/26「必ず完了までできるように」）: 点検の前に、見つける道具が柱の外に作った行を柱の列へ入れる
+  //   （--ledger か --intake の時だけ・書くのは柱の外の開いた行の親と並びと next_step の1行・--dry で書かない）
+  const intake = process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? intakeFloating(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(intakeLine(r))).catch((e) => console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : Promise.resolve();
+  intake.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {
