@@ -145,7 +145,7 @@ t("要約の読み: 無い・形が崩れた・数が文字で来る", () => {
 });
 
 t("形: 純関数（DB・LLM・ファイルの読み書きを持たない・判定の型は流れの点検から型だけ）", () => {
-  const src = readFileSync(join(__dirname, "..", "owner-window-ahead.ts"), "utf8");
+  const src = readFileSync(join(__dirname, "..", "owner-window-ahead.ts"), "utf8").replace(/\r\n/g, "\n"); // 取り出しで CRLF になる手元（core.autocrlf）でも同じ
   const code = src.split("\n").filter((l) => !l.trimStart().startsWith("//")).join("\n");
   assert.ok(!/createClient|supabase|node:fs|readFileSync|writeFileSync|fetch\(|llm|deepseek|anthropic|openai/i.test(code), "DB・LLM・ファイルを持たない");
   const imports = code.split("\n").filter((l) => /^import /.test(l));

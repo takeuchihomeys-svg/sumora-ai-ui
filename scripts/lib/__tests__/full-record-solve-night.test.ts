@@ -178,7 +178,7 @@ t("数え（朝の1行の元）: 文の欄は返信の番で測れた行だけ�
 });
 
 t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表の2つ・spec と problems.json は書かない", () => {
-  const src = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8");
+  const src = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n"); // 取り出しで CRLF になる手元（core.autocrlf）でも同じ
   assert.ok(!/setupLlmTest|llm-test-harness|deepseek-client|anthropic|openai|embedding|generate-reply/i.test(src), "LLM・埋め込みの入口が無い");
   assert.ok(src.indexOf("SOLVE_BUILD_SAMPLE_MAX") > 0 && src.indexOf("SOLVE_BUILD_SAMPLE_MAX)") < src.indexOf("createClient(url"), "昼の守りは DB の前");
   assert.equal(SOLVE_BUILD_SAMPLE_MAX, 5);
@@ -192,12 +192,12 @@ t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試�
   assert.ok(!/console\.log\([^)]*(?:raw|customer_name|staffText)/.test(src), "名前・文を出さない");
 });
 t("台本の配線（構造）: 行にする所は DB の口を持たず、部品は --collect の中で読む（--plan・--summarize の読み込みを増やさない）", () => {
-  const src = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8");
+  const src = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(!/from "@supabase|createClient\(|setupLlmTest\(|\bfetch\(|llm-test-harness/.test(src));
   assert.match(src, /else if \(flag\("collect"\)\) collect\(\)/);
   assert.match(src, /await import\("\.\/lib\/full-record-solve-night"\)/);
   assert.ok(!/^import \{[^}]*\} from "\.\/lib\/full-record-solve-night"/m.test(src), "値の import は無い（型だけ）");
-  const lib = readFileSync(join(__dirname, "..", "full-record-solve-night.ts"), "utf8");
+  const lib = readFileSync(join(__dirname, "..", "full-record-solve-night.ts"), "utf8").replace(/\r\n/g, "\n"); // 下の ;$ の線（m）は CRLF だと外れる
   assert.ok(!/from "@supabase|createClient\(|setupLlmTest\(|\bfetch\(|llm-test-harness/.test(lib), "部品の側も DB・LLM の口が無い");
   assert.match(lib, /^import type \{ ExamSpec \} from "\.\.\/brain-exam-add";$/m, "brain-exam-add は型だけ");
 });
