@@ -238,7 +238,9 @@ t("済みの線: 線の後の根拠なしは赤・数待ち（期限の中）は
 
 // ── 質を上げる仕組みの8つの部品（KB 4b0a6d3c）──
 /** まだ作っていない部品の行（作った人はこの名簿から外す＝外さないと下の試験が落ちる） */
-const MECHANISM_NOT_BUILT = new Set(["pillar_rank_hits", "exam_from_all_records", "auto_stage_moves", "four_counts_tool"]);
+// 2026-12-26 統括役（#1838）: four_counts_tool を作った（scripts/lib/four-counts-flow.ts）＝名簿から外した
+// 2026-12-26 統括役（#1837 ③）: pillar_rank_hits を作った（scripts/lib/pillar-rank-hits.ts）＝名簿から外した
+const MECHANISM_NOT_BUILT = new Set(["exam_from_all_records", "auto_stage_moves"]);
 t("8つの部品: 結ぶ行はどれも流れの点検にあるか、まだ作っていない名簿にある（打ち間違いで「未」のまま残さない）", () => {
   const ids = new Set(IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id));
   assert.equal(MECHANISM_PARTS.length, 8);
@@ -250,14 +252,16 @@ t("8つの部品の状態: 行が無い＝未・一部だけ＝半・赤があ�
   const all = IMPROVE_FLOW_BOTTLENECKS.map((r) => ok(r.id));
   const ps = new Map(mechanismParts(all).map((p) => [p.no, p.state]));
   // 2026-12-26 統括役（#1882）: ⑤に試験と第2の竹内の輪の2行を足した＝全部の記録の行はまだ＝半
-  assert.deepEqual([...ps.values()], ["緑", "緑", "緑", "半", "半", "未", "半", "緑"]);
+  // 2026-12-26 統括役（#1838）: ⑦の4つの数の行を作った＝全部緑なら⑦は緑
+  // 2026-12-26 統括役（#1837 ③）: ④の当たりの行を作った＝全部緑なら④は緑
+  assert.deepEqual([...ps.values()], ["緑", "緑", "緑", "緑", "半", "未", "緑", "緑"]);
   const withBad = all.map((r) => (r.id === "closed_without_measure" ? { ...r, state: "bad" as const, why: "根拠の無い閉じ 3本" } : r));
   assert.equal(mechanismParts(withBad).find((p) => p.no === "⑦")?.state, "赤");
   const lines = mechanismLines(all);
-  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 4\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③緑 ④半 ⑤半 ⑥未 ⑦半 ⑧緑$/);
+  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 6\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③緑 ④緑 ⑤半 ⑥未 ⑦緑 ⑧緑$/);
   assert.ok(lines.some((l) => l.includes("⑤") && l.includes("exam_from_all_records がまだ")), lines.join("\n"));
-  assert.ok(lines.some((l) => l.includes("④") && l.includes("pillar_rank_hits がまだ（#1837・#1881・統括役）")));
-  assert.ok(lines.some((l) => l.includes("⑦") && l.includes("four_counts_tool がまだ（#1838・#1770")));
+  assert.ok(!lines.some((l) => l.includes("pillar_rank_hits がまだ")), lines.join("\n"));
+  assert.ok(!lines.some((l) => l.includes("four_counts_tool がまだ")), lines.join("\n"));
 });
 
 // ── 弱い所の表の結び（#1837 ③）──

@@ -22,6 +22,8 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
+import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow"; // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
+import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
 import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
@@ -78,6 +80,9 @@ export type FlowFacts = {
   ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
   /** 7日に答えた確認事項 × source_ref の台帳の行（2026-12-26 統括役 #1888）。読めなければ null */
   ownerAnswers?: AnswerItemFact[] | null;
+  /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
+  fourCounts?: { row: FourCountsFact | null } | null;
+  rankHits?: RankHitsFacts | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
   /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
@@ -1092,6 +1097,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 20時台「最優先で整える／かんりょうするまでちゃんとおこなう」・KB 4b0a6d3c ⑦・f06c2a00・bbf36ee2・#1838・#1770）:
+    //   部品⑦の「4つの数を出す道具」。作業員W1 の #1770 が晩の仕事「統括の受け持ち表」で own:_reach:summary を書く（12/26 21時は1行も無い＝最初の回は 12/26 の晩）。
+    //   決まりと実物の試験は scripts/lib/four-counts-flow.ts。目印の無い部品を 0 にするのは #1770 の済みの線（ここは道具が毎晩動いて数が出ているか）
+    id: "four_counts_tool",
+    label: "連携の4つの数（持つ→届く→使う→反映）が毎晩出ている（quality_daily の own:_reach:summary が2日以内・持つ部品が1つ以上）",
+    must: "晩の仕事「統括の受け持ち表」（scripts/audit-conductor-ownership.ts --days=7 --write）が毎晩 own:_reach:summary と部品ごとの own:<部品>:delivered・lift を書く。台帳の閉じ（済みの線 #1838）はこの数を measured に写す",
+    owner: "作業員W1（#1770）・統括役（#1838）",
+    next: "行が古い・無い時は晩の鎖の記録で「統括の受け持ち表」の rc を見る→落ちていれば作業員W1 へ。数が出たら台帳の閉じに写す",
+    kb: ["f06c2a00", "bbf36ee2", "4b0a6d3c"],
+    ledgerItem: 1770,
+    judge: (f) => fourCountsVerdict(f.fourCounts, f.nowMs),
+  },
+  {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「弱い部分とかって見つかったらちゃんと強化されるような仕組み…毎回放置していってる」・KB e237c114・4b0a6d3c ③・#1837）:
     //   実物: 弱い所の表の開いた物 308件・出た回数 8,110・最後の fixed は 11/14。表から台帳（作業員の列）への道が無かった
     id: "weakness_table_linked",
@@ -1167,6 +1185,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!r.candidates.length) return { state: "ok", why: `手の帯の後ろに点 ${PROMOTE_MIN_SCORE} 以上の重い行なし${uns}` };
       return { state: "bad", why: `手の帯の軽い行の後ろに重い行 ${r.candidates.length}本（うち竹内さんの決めにつながる ${r.decisionBehind}本・${r.candidates.slice(0, 4).map((c) => `#${c.id} 点 ${c.score}`).join("・")}）＝重い物が後ろに残る${uns}` };
     },
+  },
+  {
+    // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」→ KB e237c114「第2の竹内が竹内さんの順で並べ…」・
+    //   20時台「最優先で整える／かんりょうするまでちゃんとおこなう」→ 4b0a6d3c ④「当たりを数える」・台帳 #1837 ③）:
+    //   当たり＝竹内さんがもう一度言った事（新しい頼みの行が、前からの開いた行と題の近さ 0.72 以上）が、言う前の並べの写しで柱の前5本にいた。
+    //   外れ＝前5本にいなかった（埋もれていた）。決まりと実物（#1649→#450 など）の試験は scripts/lib/pillar-rank-hits.ts。
+    //   ここは写しが3時間ごとに残り数えが回っているかを見る（当たりの割合の線は竹内さんが決めるまで置かない・外れの行は理由の文に名前を出す）
+    id: "pillar_rank_hits",
+    label: "柱の並べの当たりを数えている（3時間ごとに並べの写し pillar_rank:front を残し、竹内さんの新しい頼みが言う前に柱の前5本にあったか埋もれていたかを pillar_rank:hits に数える・写しが26時間以内）",
+    must: "3時間ごとの流れの点検（--ledger）が並べの後に写しを残し、まだ数えていない竹内さんの頼みを数える（scripts/lib/pillar-rank-hits-run.ts）。外れ（埋もれていた行）は手の帯へ上げるか「並べ: 後でよい（理由）」を書く",
+    owner: "統括役（#1837 ③）",
+    next: "写しが無い・古い時は3時間ごとの回の記録の「並べの当たり（④）」の行を見る→落ちていれば直す。外れの行は手の帯へ上げるか、並べの重み（pillar-rank.ts）を直す",
+    kb: ["e237c114", "4b0a6d3c", "931ffc7f"],
+    ledgerItem: 1837,
+    judge: (f) => rankHitsVerdict(f.rankHits, f.nowMs),
   },
   {
     // 12/23 の実物: 作業員の動きは SendMessage の報告でしか見えず、止まっても（自分の裏の仕事を待ったまま等）統括役が聞くまで分からなかった

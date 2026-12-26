@@ -77,6 +77,8 @@ const green: FlowFacts = {
   talkingWhileSkipped: [],
   ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
+  fourCounts: { row: { day: "2026-12-23", parts: 152, held: 61, usedCounted: 27, gapUsed: 34, reflectCounted: 22, reflectLiftOnly: 39, liftJudged: 18, liftUp: 7, liftDown: 4 } }, // 2026-12-26 統括役（#1838・#1770）: 4つの数の行（その日の行があれば緑）
+  rankHits: { snapAt: new Date(NOW - 2 * 3_600_000).toISOString(), items: [] }, // 2026-12-26 統括役（#1837 ③）: 並べの写しが2時間前（数えた頼み 0 でも写しが動いていれば緑）
   ownerPointers: { receivedOld: 0, oldestReceivedAt: null, created7d: 4, kbDecisions7d: 4 },
   nightJobs: { night: "2026-12-22", total: 116, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"] },
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],

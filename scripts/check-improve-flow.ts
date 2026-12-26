@@ -32,12 +32,14 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
+import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { intakeFloating } from "./lib/pillar-intake-run";
 import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
+import { rankHitsFacts, rankHitsLine, runRankHits } from "./lib/pillar-rank-hits-run"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 並べの写しと当たり
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
@@ -1119,6 +1121,10 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
   const cronFixNotes = await cronFixNoteFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 直し済みの cron の次の回待ち
   const ownerAnswers = await ownerAnswerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 答えたのに動かない台帳の行
+  // 2026-12-26 統括役（#1838・#1770・部品⑦）: 4つの数（own:_reach:summary）の一番新しい1行
+  const fourCountsQ = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", FOUR_COUNTS_METRIC).eq("scope", "all").order("day", { ascending: false }).range(0, 0);
+  const fourCounts = fourCountsQ.error ? null : { row: fourCountsFactOf(((fourCountsQ.data ?? []) as Array<{ day: string; value: unknown; n: unknown; detail: unknown }>)[0] ?? null) };
+  const rankHits = await rankHitsFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③・部品④）: 並べの写しの新しさと7日の当たり（quality_daily の2つの metric）
   return {
     nowMs,
     watch: { day: w?.day ?? null, mode: w?.detail?.mode ?? null, names: w?.n ?? null, judged: w?.value ?? null },
@@ -1164,6 +1170,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
     cronFixNotes,
     ownerAnswers,
+    fourCounts,
+    rankHits,
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
@@ -1257,7 +1265,12 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
   const ruled = ranked.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
     ? import("./lib/pillar-rules-run").then(({ markPillarHeads, rulesLine }) => markPillarHeads(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rulesLine(r)))).catch((e) => console.log(`- 作業の前に読む決まり: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
     : undefined));
-  ruled.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
+  // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④「当たりを数える」）: 並べと決まりの後に、まだ数えていない竹内さんの頼みを前の回の写しで数え、今の並びを写す
+  //   （--ledger か --intake の時だけ・書くのは quality_daily の pillar_rank:front と pillar_rank:hits だけ・--dry で書かない・決まりは scripts/lib/pillar-rank-hits.ts）
+  const hits = ruled.then(() => (process.argv.includes("--ledger") || process.argv.includes("--intake")
+    ? runRankHits(sb, { dry: process.argv.includes("--dry") }).then((r) => console.log(rankHitsLine(r))).catch((e) => console.log(`- 並べの当たり（④）: 落ちた（${e instanceof Error ? e.message : String(e)}）`))
+    : undefined));
+  hits.then(() => checkImproveFlow(sb)).then(async ({ facts, results }) => {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {
