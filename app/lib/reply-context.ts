@@ -18,6 +18,7 @@ import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-0
 import { brainCondGuardReason } from "./brain-cond-object-rest";
 import { applyOfferLiteral } from "./estimate-next-step"; // 2026-12-24 作業員W1（14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）
 import { nanisotsuEndRoleOn } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）
+import { firstEntranceNanisotsu, nanisotsuFirstEntranceOn, FIRST_ENTRANCE_REASON_TAG } from "./nanisotsu-first-entrance"; // 2026-12-26 作業員W1（#1833・b579ad45・NANISOTSU_FIRST_ENTRANCE 既定 off）
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
 // ─────────────────────────────────────────────────────────────
@@ -2829,7 +2830,12 @@ export function resolveCloser(
     if (priorCommit) return mk("none", pair.rule?.nanisotsu ?? true, "直前で全力サポート済み→約束宣言＋何卒のみ（PRIOR_CLOSING_RE）");
     // 何卒＝「お願いの入口」（初回・ヒアリング回答＝フォーム受領・顧客への依頼）のみ。進行中の条件変更（瑞希例）は付けない
     const nanisotsu = pair.rule?.nanisotsu ?? (!!opts.isFirstContact || s === "condition_ask" || !!opts.asksCustomerTask);
-    return mk("commit_until_found", nanisotsu, "具体宣言を伴う節目→見つかるまで伴走宣言（hearing86/proposing84/first_reply13）");
+    // 2026-12-26 作業員W1（台帳 #1833・KB b579ad45「初回は付ける」・NANISOTSU_FIRST_ENTRANCE 既定 off）: 初回の番はセルの指定（ANY_CONDITION_CHANGE の false）より先に
+    //   入口の何卒を効かせる（全部の記録の初回×条件の言い直し 79番で竹内さんが付けた 60・手で外した 0）。2回目以降は今のまま
+    const fe = firstEntranceNanisotsu(nanisotsu, { isFirstContact: opts.isFirstContact, on: nanisotsuFirstEntranceOn() });
+    const v = mk("commit_until_found", fe.nanisotsu, `具体宣言を伴う節目→見つかるまで伴走宣言（hearing86/proposing84/first_reply13）${fe.changed ? FIRST_ENTRANCE_REASON_TAG : ""}`);
+    if (fe.changed && v.nanisotsu) noteWriterMark("nanisotsu_first_entrance"); // 記録だけ（決めを付けないから付けるに変えた番）
+    return v;
   }
   if (milestone && !sig.hasConcreteDeclaration) return mk("none", false, "節目だが具体宣言が無い→締めより先に具体宣言が必要（GENERIC_ONLY 予防）");
   if (opts.asksCustomerTask) return mk("none", true, "顧客への依頼（書類等）→お手数おかけしますが何卒（慶次例）");
