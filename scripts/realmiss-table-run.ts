@@ -8,7 +8,8 @@
 // 実行（どれも npx tsx --env-file=.env.local の後ろ）:
 //   scripts/realmiss-table-run.ts --list [--fresh] [--with-shadow] [--with-provider] [--with-tool] [--also-on=A,B]   候補の一覧（外す物は理由つき）
 //     --also-on=A,B: 統括役が決めた名前を全部 on の組に足す（スイッチの一生と段の表に無い上書きの口など・main は =off）。--group・--add-lines にも同じ引数
-//   scripts/realmiss-table-run.ts --plan [--write] [--fresh] [--plan-cap-usd=10] [--groups=2] [--repeat-miss=1] [--repeat-added=1] [--repeat-guard=1]   1晩の組み方（段・順・減らした守り・見込み）
+//   scripts/realmiss-table-run.ts --plan [--write] [--fresh] [--plan-cap-usd=10] [--groups=2] [--repeat-miss=1] [--repeat-added=1] [--repeat-guard=1] [--defer-added]   1晩の組み方（段・順・減らした守り・見込み）
+//     --defer-added（2026-12-27 #1707・既定 off）: 足した問題の部（足した問題＋減らさない守り＝組の a の回）を今夜は流さず次の晩へ回す（組み方のファイルの addedDeferred・args にも残り、積む2行にも同じ引数が付く）
 //   scripts/realmiss-table-run.ts --group=main [--label=rt-main-MMDD] [組み方の引数] [--kind=miss|guard|added --only=q1,q2|@file --repeat=1] [--dry]
 //   scripts/realmiss-table-run.ts --group=on [--label=rt-on-MMDD] [--main=rt-main-MMDD] [--half=ab] …   （main の結果があれば終わりに比べる）
 //   scripts/realmiss-table-run.ts --compare --main=<label> --on=<label>
@@ -36,7 +37,7 @@ import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
-import { lastIncludedOf, PLAN_UNIT, planLines, planNight, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
+import { lastIncludedOf, PLAN_UNIT, planLines, planNight, prevAddedDeferredOf, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
@@ -237,7 +238,9 @@ function onlyIds(): Set<string> | null {
 type PlanFile = NightPlan & { night: string; at: string; head: string; args: string };
 const planDir = () => join(examCacheRoot(), "realmiss-candidates");
 const planFile = (day = nightDay()) => join(planDir(), `${day.replace(/-/g, "")}-plan.json`);
-const planArgs = () => ({ capUsd: Number(arg("plan-cap-usd", "10")) || 10, groups: Math.max(1, Number(arg("groups", "2")) || 2), reps: { miss: Math.max(1, Number(arg("repeat-miss", "1")) || 1), added: Math.max(1, Number(arg("repeat-added", "1")) || 1), guard: Math.max(1, Number(arg("repeat-guard", "1")) || 1) } });
+const planArgs = () => ({ capUsd: Number(arg("plan-cap-usd", "10")) || 10, groups: Math.max(1, Number(arg("groups", "2")) || 2), reps: { miss: Math.max(1, Number(arg("repeat-miss", "1")) || 1), added: Math.max(1, Number(arg("repeat-added", "1")) || 1), guard: Math.max(1, Number(arg("repeat-guard", "1")) || 1) }, deferAdded: flag("defer-added") });
+/** 組み方の引数の文字列（組み方のファイルの args＝積む2行の cmd に付く組み方の引数・--defer-added は付けた時だけ＝付けない晩は前の版と同じ文字列） */
+const planArgsText = (a = planArgs()) => `--plan-cap-usd=${a.capUsd} --groups=${a.groups} --repeat-miss=${a.reps.miss} --repeat-added=${a.reps.added} --repeat-guard=${a.reps.guard}${a.deferAdded ? " --defer-added" : ""}`;
 function planProblems(): PlanProblem[] {
   const specs = specMap();
   const rows: PlanProblem[] = [];
@@ -248,15 +251,16 @@ function planProblems(): PlanProblem[] {
   for (const r of addedRows()) { const s = specs.get(r.id)!; const m = meta[r.id]; const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, m?.ai || m?.staff ? { ai: m.ai, staff: m.staff } : null); rows.push({ id: r.id, part: "added", scene: r.scene, draft: w.draft, why: w.why }); }
   return rows;
 }
-function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[] } }> {
+function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[] }; addedDeferred?: Array<{ id: string }> }> {
   if (!existsSync(planDir())) return [];
   const me = `${day.replace(/-/g, "")}-plan.json`;
   return readdirSync(planDir()).filter((f) => /^\d{8}-plan\.json$/.test(f) && f < me).map((f) => readJson<PlanFile>(join(planDir(), f))).filter((p): p is PlanFile => !!p?.night);
 }
 function buildPlan(): PlanFile {
   const a = planArgs();
-  const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(earlierPlans()) });
-  return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: `--plan-cap-usd=${a.capUsd} --groups=${a.groups} --repeat-miss=${a.reps.miss} --repeat-added=${a.reps.added} --repeat-guard=${a.reps.guard}` };
+  const before = earlierPlans();
+  const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before) });
+  return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: planArgsText(a) };
 }
 /** 今夜の組み方（ファイルが有ればそれ＝見てから積んだ物・無ければ同じ引数で作る） */
 function loadPlan(write: boolean): { plan: PlanFile; path: string; made: boolean } {
@@ -272,6 +276,7 @@ function printPlan(p: PlanFile, path: string, written: boolean) {
   const per = (k: PlanPart) => p.est.byPart[k].draftRuns / Math.max(1, p.reps[k]);
   console.log(`  下書きの問題 ${p.draftIds.length}（外れ ${per("miss")}・足した ${per("added")}・守り ${per("guard")}）`);
   if (p.guards.deferred.length) console.log(`  明晩に回す守り: ${p.guards.deferred.map((x) => x.id).join(",")}`);
+  if (p.addedDeferred?.length) console.log(`  次の晩に回す足した問題（--defer-added）: ${p.addedDeferred.map((x) => x.id).join(",")}`);
   console.log(`  組み方のファイル: ${path}${written ? "（今夜の物）" : "（書いていない＝--write で今夜の物にする）"}・${p.args}`);
 }
 
@@ -601,7 +606,9 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   }
   const plan = mn?.plan ? readJson<PlanFile>(mn.plan) : null;
   if (plan?.guards.deferred.length) console.log(`  明晩に回した守り ${plan.guards.deferred.length}（${plan.guards.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}）`);
-  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
+  // 2026-12-27 W2（#1707）: --defer-added で次の晩に回した足した問題（今夜は流していない＝比べに入らない。続けて回した物は ⚠）
+  if (plan?.addedDeferred?.length) console.log(`  次の晩に回した足した問題（--defer-added）${plan.addedDeferred.length}${plan.addedDeferredAgain?.ids.length ? `（⚠ 前の組み方の晩 ${plan.addedDeferredAgain.night} にも回した ${plan.addedDeferredAgain.ids.length}）` : ""}`);
+  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
   // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
   if (opts.morning) {

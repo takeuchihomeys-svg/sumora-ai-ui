@@ -10,6 +10,12 @@
 //   ② 1晩の中身は表だけ（1本ずつの試験は別に積まない）。流す順は 外れ（全部）→ 足した問題（表に無い1本ずつの試験の問題）→ 守り（場面を交互に）。
 //   ③ 見込み（exam-brain.UNIT_USD・夜は×1）が上限を超える分は、守りを場面ごとに同じ割合で減らす（最大剰余で場面に割る）。減らした守りは記録に残し、
 //      次の夜に先に回す（前の夜の組み方のファイルで、入った夜が古い守り・まだ入っていない守りから選ぶ）。外れと足した問題は減らさない（超える時は注を出す）。
+// 2026-12-27 W2（台帳 #1707・統括役 12/27 6時前「足した組（a）を来晩へ回す口」）:
+//   ④ deferAdded（--defer-added・既定 off＝今まで通り）で、足した問題の部（足した問題＋減らさない守り＝組の中の a の回）を今夜の組から外し、
+//      addedDeferred（id と場面）に残して次の晩へ回す。次の晩は --defer-added を付けなければ名簿の全部が今まで通り流れる（足した問題は減らさない）。
+//      前の組み方の晩にも回した問題は addedDeferredAgain に出す（続けて回すと流れない＝注だけ・止めない）。外した分の見込みは守りに回る（上限に合わせて作り直す）。
+//   根拠（12/27 W2 の確かめ・控え rt-main/on-1226.realmiss.json）: 12/26 の晩は on の外れの回が組の上限で途中まで（$1.893・測れた 47/51）、足した問題の回は
+//      main だけ 13/23（$0.336）流れて on は 0＝比べに使えない額だった。外れの回が上限に届く晩は a を外すと、その額を払わずに済む。
 import { UNIT_USD } from "./exam-brain";
 import { judgePath, type PathCode } from "./brain-exam-score";
 
@@ -56,7 +62,13 @@ export type NightPlanIn = {
   unit?: PlanUnit;
   /** 守りの id → 前に入った最後の夜（YYYY-MM-DD）。無い守りはまだ入っていない＝先に選ぶ */
   lastIncluded?: ReadonlyMap<string, string>;
+  /** 2026-12-27 W2（#1707）: 足した問題の部（足した問題＋減らさない守り）を今夜は流さず次の晩へ回す（既定 false＝今まで通り） */
+  deferAdded?: boolean;
+  /** 前の組み方の晩（一番新しい前の晩）とその晩に回した足した問題（prevAddedDeferredOf）。続けて回した問題を注に出すだけ */
+  prevAddedDeferred?: { night: string; ids: ReadonlyArray<string> } | null;
 };
+/** 次の晩へ回した足した問題（keep＝減らさない守り） */
+export type AddedDeferred = { id: string; scene: string; keep?: true };
 export type PartEst = { problems: number; brainRuns: number; draftRuns: number; usd: number };
 export type SceneCut = { scene: string; total: number; kept: number; deferred: number };
 export type NightPlan = {
@@ -67,6 +79,10 @@ export type NightPlan = {
   guards: { total: number; kept: number; keepRatio: number; deferred: Array<{ id: string; scene: string }>; byScene: SceneCut[]; neverBefore: number; keepIds: string[] };
   /** 外れと足した問題だけで1組の上限を超える時の注（守りは0・外れは減らさない＝統括役が回数を決める） */ over: string | null;
   why: Record<string, string>;
+  /** 2026-12-27 W2（#1707）: 今夜流さず次の晩へ回した足した問題（deferAdded の時だけ中身がある・前の版のファイルには無い） */
+  addedDeferred?: AddedDeferred[];
+  /** そのうち前の組み方の晩にも回した問題（続けて流れていない） */
+  addedDeferredAgain?: { night: string; ids: string[] } | null;
 };
 
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -99,7 +115,12 @@ export function planNight(o: NightPlanIn): NightPlan {
   const groups = Math.max(1, o.groups);
   const perGroupCap = o.capUsd / groups;
   const by = (part: PlanPart) => o.problems.filter((p) => p.part === part);
-  const miss = by("miss"), added = by("added"), keepGuard = by("guard").filter((g) => g.keep), guard = by("guard").filter((g) => !g.keep);
+  const miss = by("miss"), addedAll = by("added"), keepAll = by("guard").filter((g) => g.keep), guard = by("guard").filter((g) => !g.keep);
+  // 2026-12-27 W2（#1707）: deferAdded の晩は足した問題の部（足した問題＋減らさない守り）を全部次の晩へ（既定は今まで通り全部流す・減らさない）
+  const added = o.deferAdded ? [] : addedAll, keepGuard = o.deferAdded ? [] : keepAll;
+  const addedDeferred: AddedDeferred[] = o.deferAdded ? [...addedAll, ...keepAll].map((p) => ({ id: p.id, scene: p.scene, ...(p.keep ? { keep: true as const } : {}) })) : [];
+  const prevDeferred = new Set(o.prevAddedDeferred?.ids ?? []);
+  const again = addedDeferred.filter((d) => prevDeferred.has(d.id)).map((d) => d.id);
   const fixed = costOf(miss, o.reps.miss, u) + costOf(added, o.reps.added, u) + costOf(keepGuard, o.reps.guard, u);
   // 守りを場面ごとに・まだ入っていない／入った夜が古い順に（同じなら表の順）
   const scenes = new Map<string, PlanProblem[]>();
@@ -130,9 +151,18 @@ export function planNight(o: NightPlanIn): NightPlan {
     draftIds: inRun.filter((p) => p.draft).map((p) => p.id), repsOf,
     est: { byPart, brainRuns: byPart.miss.brainRuns + byPart.added.brainRuns + byPart.guard.brainRuns, draftRuns: byPart.miss.draftRuns + byPart.added.draftRuns + byPart.guard.draftRuns, usdPerGroup, usdTotal: r6(usdPerGroup * groups) },
     guards: { total: guard.length, kept, keepRatio: guard.length ? r6(kept / guard.length) : 1, deferred, byScene, neverBefore: guard.filter((g) => keptIds.has(g.id) && !last.has(g.id)).length, keepIds: keepGuard.map((g) => g.id) },
-    over: fixed > perGroupCap + 1e-9 ? `外れと足した問題（減らさない守りを含む）だけで1組 $${fixed.toFixed(2)} ＞ 1組の上限 $${perGroupCap.toFixed(2)}（守りは0・外れは減らさない＝回数を決め直す）` : null,
+    over: fixed > perGroupCap + 1e-9 ? `外れと足した問題（減らさない守りを含む）だけで1組 $${fixed.toFixed(2)} ＞ 1組の上限 $${perGroupCap.toFixed(2)}（守りは0・外れは減らさない＝回数を決め直す）${addedDeferred.length ? `・足した問題 ${addedDeferred.length}問は次の晩へ回した` : ""}` : null,
     why: Object.fromEntries(o.problems.map((p) => [p.id, p.why])),
+    addedDeferred,
+    addedDeferredAgain: again.length && o.prevAddedDeferred ? { night: o.prevAddedDeferred.night, ids: again } : null,
   };
+}
+
+/** 前の組み方の晩（一番新しい前の晩）とその晩に回した足した問題（純関数・回した欄の無い前の版のファイルは回した物なし・晩の無い物は数えない） */
+export function prevAddedDeferredOf(plans: ReadonlyArray<{ night: string; addedDeferred?: ReadonlyArray<{ id: string }> | null }>): { night: string; ids: string[] } | null {
+  const xs = plans.filter((p) => typeof p.night === "string" && p.night.length > 0).sort((a, b) => a.night.localeCompare(b.night));
+  const last = xs[xs.length - 1];
+  return last ? { night: last.night, ids: (last.addedDeferred ?? []).map((d) => d.id) } : null;
 }
 
 /** 前の夜の組み方から「守りが入った最後の夜」を作る（純関数・新しい夜が勝つ） */
@@ -151,6 +181,8 @@ export function planLines(p: NightPlan): string[] {
     pl("miss", "外れ"), pl("added", "足した問題"), pl("guard", "守り"),
     `  1組: ブレイン ${e.brainRuns}回・下書き ${e.draftRuns}回＝$${e.usdPerGroup.toFixed(2)}／${p.groups}組の合計 $${e.usdTotal.toFixed(2)}`,
     ...(p.guards.keepIds.length ? [`  減らさない守り（足す問題の名簿に有る表の守り・足した問題の部で流す）: ${p.guards.keepIds.join(",")}`] : []),
+    ...(p.addedDeferred?.length ? [`  次の晩へ回した足した問題（--defer-added）: ${p.addedDeferred.length}問（足した ${p.addedDeferred.filter((d) => !d.keep).length}・減らさない守り ${p.addedDeferred.filter((d) => d.keep).length}）＝今夜は流さない`] : []),
+    ...(p.addedDeferredAgain?.ids.length ? [`  ⚠ そのうち ${p.addedDeferredAgain.ids.length}問は前の組み方の晩（${p.addedDeferredAgain.night}）にも回した＝続けて流れていない（次の晩は --defer-added を外すか上限を決め直す）`] : []),
     `  守り: ${p.guards.total}問のうち ${p.guards.kept}問（${Math.round(p.guards.keepRatio * 100)}%）・減らした ${p.guards.deferred.length}問は明晩に先に回す・前の夜に入っていない守り ${p.guards.neverBefore}問を入れた`,
   ];
   const cut = p.guards.byScene.filter((s) => s.deferred > 0);
