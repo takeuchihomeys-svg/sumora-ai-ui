@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-26 統括役（竹内さんの決め 34b6bc13 段の表に振り分けの名の列を足す・束を同じ1割の会話でまとめて on・333879a3「たしてよい」・台帳 #1640）:
+  { q: "まとめて試した直しを本番に上げる時、束の中のスイッチが同じ会話で全部 on になるようにするには", gold: ["34b6bc13"] },
+  { q: "rollout_overrides に列を足してよいか・足す時に一緒に直す所", gold: ["34b6bc13"] },
+  { q: "束で試した直しを別々に pct:10 にすると同じ会話で全部 on にならないのをどう直す", gold: ["34b6bc13"], ho: true },
   // 2026-12-26 統括役（竹内さんの決め 20時前: 79dca53b・6e48a0d8 を P0 に「ループや質上げる部分は最重要なのでp0」・f79e159e の④ AIX の表の OK「つくってよい（基本竹内で）」）:
   { q: "AIX のボタンとピッカーの表で、押した数と当たりは誰の押した番を基準にするか", gold: ["f79e159e"] },
   { q: "改善のループと質を上げる部分は他の決まりよりどれだけ優先するか", gold: ["79dca53b", "6e48a0d8"] },
