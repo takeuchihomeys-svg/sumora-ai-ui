@@ -159,6 +159,17 @@ export function sharedClockProblems(c: SharedClock, src: string, defaultOff: (na
   });
   return out;
 }
+/**
+ * 2026-12-26 作業員W1（#1830 ㋐・統括役の決め「段上げの道具の断りに4つを足す」）: 段上げの道具（段上げの候補・試験からの自動 on＝
+ *   scripts/lib/stage-up-candidates-load.ts の stageUpHold）が上げない名。名前は時計の表の early[].switches からだけ作る（手で写さない＝early に足せば断りも増える）。
+ *   断るのは上げる道具だけ（戻す rollout-watch は stageUpHold を通らない）。env を変えるのは統括役だけ＝守りはここで足りる（統括役 12/26）
+ */
+export function sharedClockStageRefusal(name: string, clocks: ReadonlyArray<SharedClock> = [INTAKE_SHARED_CLOCK]): string | null {
+  for (const c of clocks) for (const e of c.early) {
+    if (e.switches.includes(name)) return `${name} は共有の時計 ${c.fn}（${c.ms / 1000}秒・最初に呼んだ所で時計が始まる）をブレインの前で呼ぶ所のスイッチ（${e.where}）＝上げると時計がブレインの前で始まり、ブレインの後の記録・書き手の重点も同じ答え（時計に負けた番は空）になる・段上げの道具では上げない（#1830・呼ぶ所を自分の待ちに直して地図の early から外してから）`;
+  }
+  return null;
+}
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
 const T = (table: string, days: number, col?: string, where?: Record<string, string>): FillSpec => ({ src: "table", table, days, col, where });
