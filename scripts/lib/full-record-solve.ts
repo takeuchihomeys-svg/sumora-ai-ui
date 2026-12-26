@@ -95,7 +95,7 @@ export type SolveAgree = Record<SolveItem, boolean | null>;
 /**
  * 1番の一致（null＝測れない＝n に入れない）。route: ブレインの道に竹内さんの道があるか（2択はどちらかに入れば当たり＝brain-exam と同じ）／
  * kind: AIX は種類（物件の族は同じ扱い＝codeMatches）・約束は 2段・ほかの返信は下書きの型がある時だけ／aim: めがけた所が重なるか（手打ちの返信で型が無ければ測れない）／
- * text: 竹内さんが返信した番で、夜の回が文を判定した行だけ（same・same_meaning＝当たり・different・no_draft＝外れ）
+ * text: 竹内さんが返信した番で、夜の回が文を判定した行だけ（same・same_meaning＝当たり・partial・different・no_draft＝外れ・判定は scripts/lib/full-record-solve-night.ts の solveTextOf）
  */
 export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { replyKind?: string | null; text?: string | null } = {}): SolveAgree {
   if (!brain) return { route: null, kind: null, aim: null, text: null };
@@ -111,7 +111,8 @@ export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { rep
     aim = ba.known.some((x) => gold.aims.includes(x)) ? true : ba.unknownReply ? null : false;
   }
   const tx = String(o.text ?? "").trim();
-  const text = gold.route !== "reply" || !tx ? null : tx === "same" || tx === "same_meaning" ? true : tx === "different" || tx === "no_draft" ? false : null;
+  // 2026-12-26 作業員W2（#1835 ①）: partial（一部だけ同じ）も外れ＝本番の見張りの一致（reply_match は same・same_meaning の割合・partial は外れ）と同じ数え方。前は partial を測れない（null）にして文の一致を高く見せる穴だった
+  const text = gold.route !== "reply" || !tx ? null : tx === "same" || tx === "same_meaning" ? true : tx === "partial" || tx === "different" || tx === "no_draft" ? false : null;
   return { route, kind, aim, text };
 }
 

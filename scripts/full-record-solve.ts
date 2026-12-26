@@ -6,13 +6,15 @@
 //     （上限は --cap → env FULL_RECORD_SOLVE_CAP → 既定 120。--write で <exam-cache>/full-record-solve/plan-<晩>.json に書く・無ければ見るだけ）
 //   数える（朝の1行の元）: npx tsx scripts/full-record-solve.ts --summarize [--write]（--write で <exam-cache>/full-record-solve/summary.json）
 //   正解の一手（#1826・統括役 12/26 11時台）: <exam-cache>/full-record/now-button.jsonl があれば今のボタンで読んだ一手（ア・イ・ウ）・--orig-act で元の一手のまま
-//   解く（夜・今のブレインに）: まだ作っていない（統括役の決め 12/26 ②: 案が通った晩から・DeepSeek だけ・係の順番待ち exam-conductor --add・exam_runs に1行）
-import { mkdirSync, writeFileSync } from "node:fs";
+//   解く（夜・今のブレインに）: 3つの手（#1835 ①・12/26 夕）＝ scripts/full-record-solve-build.ts --write（問題を作る）→ 係の順番待ち（exam-conductor --add --night --runner=cmd・
+//     brain-exam --problems・DeepSeek だけ・統括役の OK の晩から＝統括役の決め 12/26 ②）→ 行にする: npx tsx scripts/full-record-solve.ts --collect [--night=] [--results-dir=] [--write]
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
+import type { SolveResultIn } from "./lib/full-record-solve-night"; // 行にする部品は --collect の中で読む（--plan・--summarize の読み込みを増やさない）
 import {
-  FULL_RECORD_TURNS_FILE, SOLVE_CAP_ENV, SOLVE_DIR, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, SOLVE_ITEMS, SOLVE_ITEM_NOTE,
+  FULL_RECORD_TURNS_FILE, SOLVES_FILE, SOLVE_CAP_ENV, SOLVE_DIR, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, SOLVE_ITEMS, SOLVE_ITEM_NOTE,
   costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readNowButtonActs, readSolveRows, routeAgreeMorningLine, withNowButtonActs,
   NOW_BUTTON_TURNS_FILE, type SolveTurnIn,
   solveCapOf, solveCostOf, solveEligible, solveKeyOf, solveMorningLine, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
@@ -98,7 +100,47 @@ function summarize(): void {
   if (flag("write")) { mkdirSync(SOLVE_DIR(root), { recursive: true }); writeFileSync(SOLVE_SUMMARY_FILE(root), JSON.stringify(s, null, 1)); console.log(`  書いた: ${SOLVE_SUMMARY_FILE(root)}`); }
 }
 
+/**
+ * 2026-12-26 作業員W2（#1835 ①「文の一致・一手の一致を竹内さんの全部の番で毎朝」・#1682 ②）: 夜の回の3つ目の手「行にする」（LLM 0）。
+ *   番の表 run-<晩>.json・問題の置き場（竹内さんの文＝伏せた物）・brain-exam の結果 <label>.jsonl と費用 <label>.cost.json → solves.jsonl の行（札と数だけ・本文は行に入れない）。
+ *   晩は --night（無ければ一番新しい番の表）。同じ番・同じ晩の行がある時は書かない（2回流しても増えない）・結果の無い問題は書かない（次の晩に選び直す）
+ *   文の判定は見張りと同じ読み（matchDraft）＝見張りと同じ段の表（rollout_overrides）を1回読む事がある（ほかの DB は読まない）
+ */
+async function collect(): Promise<void> {
+  const { parseSolveRun, solveRowsOf, solveRunFileOf } = await import("./lib/full-record-solve-night");
+  const dir = SOLVE_DIR(root);
+  const night = arg("night") || (existsSync(dir) ? readdirSync(dir).map((f) => /^run-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)?.[1]).filter((x): x is string => !!x).sort().pop() : undefined) || "";
+  if (!night) { console.error(`番の表（run-<晩>.json）が無い（${dir}）。先に scripts/full-record-solve-build.ts --write`); process.exitCode = 2; return; }
+  const rf = solveRunFileOf(root, night);
+  if (!existsSync(rf)) { console.error(`番の表が無い（${rf}）`); process.exitCode = 2; return; }
+  const pr = parseSolveRun(JSON.parse(readFileSync(rf, "utf8")));
+  if (!pr.run) { console.error(`番の表: ${pr.why}（${rf}）`); process.exitCode = 2; return; }
+  const run = pr.run;
+  if (!existsSync(run.problemsFile)) { console.error(`問題の置き場が無い（${run.problemsFile}）`); process.exitCode = 2; return; }
+  const staff = new Map((JSON.parse(readFileSync(run.problemsFile, "utf8")) as Array<{ id: string; staffText?: string | null }>).map((p) => [p.id, p.staffText ?? null] as const));
+  const resDir = arg("results-dir") || join(process.cwd(), "scripts", "brain-exam", "results");
+  const resFile = join(resDir, `${run.label}.jsonl`);
+  if (!existsSync(resFile)) { console.error(`結果が無い（${resFile}）＝まだ解いていない（係の順番待ち・統括役の OK の晩から）`); process.exitCode = 2; return; }
+  const results: SolveResultIn[] = []; let badRes = 0;
+  for (const line of readFileSync(resFile, "utf8").split(/\r?\n/)) { if (!line.trim()) continue; try { const r = JSON.parse(line) as SolveResultIn; if (typeof r?.id === "string") results.push(r); else badRes++; } catch { badRes++; } }
+  let byTag: Record<string, { realUsd?: number }> = {};
+  try { byTag = (JSON.parse(readFileSync(join(resDir, `${run.label}.cost.json`), "utf8")) as { byTag?: Record<string, { realUsd?: number }> }).byTag ?? {}; } catch { /* 費用の無い回は usd を空に */ }
+  const { rows: existing } = readSolveRows(root);
+  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString() });
+  const models = [...new Set(out.rows.map((r) => r.model ?? "不明"))].join("・") || "—";
+  const usd = Math.round(out.rows.reduce((a, r) => a + (Number(r.usd) || 0), 0) * 10_000) / 10_000;
+  console.log(`全部の記録の物差し 夜の回 ③ 行にする（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・印 ${run.label}・版 ${run.ref}`);
+  console.log(`  番の表 ${run.items.length}・結果の行 ${results.length}（読めない ${badRes}）→ 書く行 ${out.rows.length}（解けなかった ${out.rows.filter((r) => !r.brain).length}）｜書かない ${Object.entries(out.skip).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+  console.log(`  文（竹内さんが返信した番 ${run.items.filter((x) => x.draft).length}）: ${Object.entries(out.text).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "—"}｜解いた道 ${models}（DeepSeek で解いた数は本番の Claude の一致ではない）｜費用 $${usd}`);
+  if (flag("write") && out.rows.length) {
+    mkdirSync(SOLVE_DIR(root), { recursive: true });
+    appendFileSync(SOLVES_FILE(root), out.rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    console.log(`  書いた: ${SOLVES_FILE(root)} に ${out.rows.length}行 → 続き: --summarize --write（朝の1行の元）`);
+  } else console.log(flag("write") ? "  書く行が0" : "  （見るだけ・書く時は --write）");
+}
+
 if (flag("plan")) plan();
 else if (flag("summarize")) summarize();
-else if (flag("run")) { console.error("解く回（今のブレインに解かせる夜の回）はまだ作っていない（統括役の決め 12/26 ②: 案が通った晩から・DeepSeek だけ・係の順番待ち・exam_runs に1行）"); process.exitCode = 2; }
-else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--write] ／ --summarize [--write]（どちらも LLM 0・DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }
+else if (flag("collect")) collect().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
+else if (flag("run")) { console.error("解く回は3つの手に分けた（#1835 ①）: ① scripts/full-record-solve-build.ts --write（問題を作る・DB・LLM 0）→ ② 係の順番待ちで brain-exam --problems（夜だけ・DeepSeek だけ・統括役の OK の晩から）→ ③ --collect --write（行にする・LLM 0）"); process.exitCode = 2; }
+else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--write] ／ --summarize [--write] ／ --collect [--night=] [--results-dir=] [--write]（どれも LLM 0・--plan と --summarize は DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }
