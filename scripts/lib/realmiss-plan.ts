@@ -165,6 +165,34 @@ export function prevAddedDeferredOf(plans: ReadonlyArray<{ night: string; addedD
   return last ? { night: last.night, ids: (last.addedDeferred ?? []).map((d) => d.id) } : null;
 }
 
+/**
+ * 2026-12-27 W2（#1707・統括役 12/27 6時台「② 引数が食い違う時の作り直し: 入れる」）: 今夜の組み方のファイルを使うか作り直すか（純関数）。
+ *   12/26 の晩、22:03 に係の関所（--auto-gate・--plan-cap-usd=7＝1組 $3.5）が書いた組み方を、22:59 に人が積んだ組（--plan-cap-usd=3.7・1本 $1.85）が
+ *   引数を見ずに使い、1組 $3.5 の組み方を $1.85 で流した（on の外れの回が途中・main の a $0.336 は比べられないまま使った）。
+ *   同じ引数＝ファイル（今まで通り）。食い違う時: rebuild（main の組＝積んだ引数で今夜の額を使う組）は今の引数で作り直す＋⚠。
+ *   ほか（全部 on の組＝main のファイルに従って同じ問題を比べる・--plan・--add-lines・係の関所＝人が見て書いた組み方に従う）はファイルに従う＋⚠。
+ *   ファイルが無い（--fresh を含む）は作る（注なし）。args の無い・空のファイルは「引数なし」として食い違いに数える。
+ */
+export type PlanFileChoice = { use: "file" | "build"; note: string | null };
+export function choosePlanFile(have: { args?: string | null; at?: string | null } | null | undefined, want: string, o: { rebuild?: boolean } = {}): PlanFileChoice {
+  if (!have) return { use: "build", note: null };
+  const got = String(have.args ?? "").trim();
+  if (got === want.trim()) return { use: "file", note: null };
+  const was = `（ファイル ${got || "引数なし"}${have.at ? `・${have.at}` : ""}／今 ${want.trim() || "引数なし"}）`;
+  return o.rebuild
+    ? { use: "build", note: `⚠ 組み方のファイルの引数が今の引数と違う${was}＝今の引数で作り直した` }
+    : { use: "file", note: `⚠ 組み方のファイルの引数が今の引数と違う${was}＝ファイルの組み方を使う（作り直すのは main の組だけ・手で作り直すのは --fresh）` };
+}
+/** 作り直した組み方に残す、前のファイルの引数と時刻（控え） */
+export type PlanReplaced = { args: string; at: string | null; note: string };
+/** choosePlanFile の結果で組み方を決める（純関数・build は作る時だけ呼ぶ・作り直した時は replaced を付ける）。ファイルに書くかは呼ぶ側 */
+export function resolvePlanFile<P extends { args?: string | null; at?: string | null }>(have: P | null | undefined, want: string, build: () => P, o: { rebuild?: boolean } = {}): { plan: P & { replaced?: PlanReplaced }; made: boolean; note: string | null } {
+  const c = choosePlanFile(have, want, o);
+  if (c.use === "file" && have) return { plan: have, made: false, note: c.note };
+  const built = build();
+  return { plan: have && c.note ? { ...built, replaced: { args: String(have.args ?? ""), at: have.at ?? null, note: c.note } } : built, made: true, note: c.note };
+}
+
 /** 前の夜の組み方から「守りが入った最後の夜」を作る（純関数・新しい夜が勝つ） */
 export function lastIncludedOf(plans: ReadonlyArray<{ night: string; parts?: { guard?: ReadonlyArray<string> } }>): Map<string, string> {
   const m = new Map<string, string>();

@@ -37,7 +37,7 @@ import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
-import { lastIncludedOf, PLAN_UNIT, planLines, planNight, prevAddedDeferredOf, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem } from "./lib/realmiss-plan";
+import { lastIncludedOf, PLAN_UNIT, planLines, planNight, prevAddedDeferredOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
@@ -235,7 +235,7 @@ function onlyIds(): Set<string> | null {
 }
 
 // ─── 1晩の組み方（realmiss-plan・統括役 12/23「上限 $10 の中に・守りは場面ごとに同じ割合で減らす・減らした守りは明晩に」） ───
-type PlanFile = NightPlan & { night: string; at: string; head: string; args: string };
+type PlanFile = NightPlan & { night: string; at: string; head: string; args: string; /** 2026-12-27 W2（#1707）: main の組が引数の違うファイルを作り直した時の前の引数と時刻 */ replaced?: PlanReplaced };
 const planDir = () => join(examCacheRoot(), "realmiss-candidates");
 const planFile = (day = nightDay()) => join(planDir(), `${day.replace(/-/g, "")}-plan.json`);
 const planArgs = () => ({ capUsd: Number(arg("plan-cap-usd", "10")) || 10, groups: Math.max(1, Number(arg("groups", "2")) || 2), reps: { miss: Math.max(1, Number(arg("repeat-miss", "1")) || 1), added: Math.max(1, Number(arg("repeat-added", "1")) || 1), guard: Math.max(1, Number(arg("repeat-guard", "1")) || 1) }, deferAdded: flag("defer-added") });
@@ -262,14 +262,18 @@ function buildPlan(): PlanFile {
   const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before) });
   return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: planArgsText(a) };
 }
-/** 今夜の組み方（ファイルが有ればそれ＝見てから積んだ物・無ければ同じ引数で作る） */
-function loadPlan(write: boolean): { plan: PlanFile; path: string; made: boolean } {
+/**
+ * 今夜の組み方（ファイルが有り引数が同じならそれ＝見てから積んだ物・無ければ同じ引数で作る）
+ * 2026-12-27 W2（#1707・統括役 12/27 6時台 ②）: ファイルの引数が今の引数と違う時は黙って使わない（realmiss-plan.choosePlanFile）。
+ *   rebuild（main の組）は今の引数で作り直し、書く時は上書きして replaced に前の引数と時刻を残す。ほか（全部 on の組・--plan・--add-lines・--auto-gate）は
+ *   ファイルに従う。どちらも ⚠ の1行を note で返す（main・全部 on の組は控え <label>.realmiss.json の planNote にも残す）
+ */
+function loadPlan(write: boolean, o: { rebuild?: boolean } = {}): { plan: PlanFile; path: string; made: boolean; note: string | null } {
   const f = planFile();
   const have = !flag("fresh") ? readJson<PlanFile>(f) : null;
-  if (have) return { plan: have, path: f, made: false };
-  const plan = buildPlan();
-  if (write) { mkdirSync(planDir(), { recursive: true }); writeFileSync(f, JSON.stringify(plan, null, 1)); }
-  return { plan, path: f, made: true };
+  const r = resolvePlanFile<PlanFile>(have, planArgsText(), buildPlan, o);
+  if (r.made && write) { mkdirSync(planDir(), { recursive: true }); writeFileSync(f, JSON.stringify(r.plan, null, 1)); }
+  return { plan: r.plan, path: f, made: r.made, note: r.note };
 }
 function printPlan(p: PlanFile, path: string, written: boolean) {
   for (const l of planLines(p)) console.log(l);
@@ -297,7 +301,7 @@ function spentOf(label: string): number | null {
 }
 type PartKey = "m" | "a" | "g" | "x";
 type PartRun = { key: PartKey; label: string; ids: string[]; draftIds: string[]; exit: number | null; spentUsd: number | null; estUsd: number; capUsd: number | null; skipped?: string; /** 2026-12-24 W2（#1669）: 全部の問題に結果の行がある */ completed?: boolean };
-type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回が完走（終わりの番号 1 がテストの歯止めだけ） */ completed?: boolean; /** 2026-12-24 W2（#1669 ②）: 写しの日（main と全部 on で揃える） */ snapDay?: string; /** 2026-12-25 W2（#1698）: 近い番の頼みの下ごしらえ */ prep?: PrepNote; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの名簿 */ spare?: SpareNote };
+type RunNote = { label: string; root: string; group: "main" | "on"; half: string | null; main: string | null; ids: string[]; on: string[]; offN: number; dropFp: string; stageOverridden: string[]; candidates: string; plan: string | null; parts: PartRun[]; head: string; at: string; repeat: number; endedAt?: string; exit?: number | null; /** 2026-12-24 W2（#1669）: 全部の回が完走（終わりの番号 1 がテストの歯止めだけ） */ completed?: boolean; /** 2026-12-24 W2（#1669 ②）: 写しの日（main と全部 on で揃える） */ snapDay?: string; /** 2026-12-25 W2（#1698）: 近い番の頼みの下ごしらえ */ prep?: PrepNote; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの名簿 */ spare?: SpareNote; /** 2026-12-27 W2（#1707）: 組み方のファイルの引数が積んだ引数と違った時の ⚠ の1行（main は作り直し・全部 on はファイルに従う） */ planNote?: string };
 /** 2026-12-25 W2（#1698）: 下ごしらえの控え（env ごとの回・解き・解いた後に残った頼み）。朝の1行（realmiss-uncomparable.json）にも出す */
 /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの送り先の名簿（問題ごと・main の組の頭で1回決め、全部 on の組は main の控えの名簿をそのまま使う） */
 type SpareNote = { ids: string[]; skipped: string[]; netN: number; estCalls: number; maxCalls: number; groups: number; line: string; gate: string | null; at: string; from: "main" | "main の控え" | "無し" };
@@ -410,7 +414,7 @@ async function spareAssignFor(o: { group: "main" | "on"; ids: string[]; repsOf: 
     line: `${a.line}${np.error ? `（⚠ problems.json を読めない: ${np.error.slice(0, 80)}＝網を数えられない）` : ""}\n  関所: ${gate}` };
 }
 
-async function runGroup(o: { group: "main" | "on"; label: string; root?: string; half?: string; parts: Array<{ key: PartKey; ids: string[] }>; draftIds: ReadonlySet<string>; repsOf: Readonly<Record<string, number>>; capUsd: number; mainLabel: string | null; cand: CandFile; candPath: string; planPath: string | null }): Promise<number | null> {
+async function runGroup(o: { group: "main" | "on"; label: string; root?: string; half?: string; parts: Array<{ key: PartKey; ids: string[] }>; draftIds: ReadonlySet<string>; repsOf: Readonly<Record<string, number>>; capUsd: number; mainLabel: string | null; cand: CandFile; candPath: string; planPath: string | null; planNote?: string | null }): Promise<number | null> {
   // 2026-12-24 W1: 前の晩の候補のファイルを読み直す時も、試験の道具が組に入っていたら止める（rt-main-1223 で main だけブレインが null になった形）
   assertNoExamTools(o.cand, { examEnvNames: examEnvNamesOf() });
   if (o.cand.table?.missingFromDrop?.length) throw new Error(`段の表の yuma・pct の名前が DROP に無い（main で表の段のまま on になる）: ${o.cand.table.missingFromDrop.join(",")}`);
@@ -452,7 +456,7 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   const snapRoot = join(examCacheRoot(), "db-snapshot");
   const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: o.group, env: process.env });
   console.log(`  ${prepD.line}`);
-  const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)), ...(spare ? { spare } : {}) };
+  const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)), ...(o.planNote ? { planNote: o.planNote } : {}), ...(spare ? { spare } : {}) };
   const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [] };
   note.prep = prepNote; // 同じ物（runNearPrep が足した分も控えに書かれる）
   mkdirSync(RESULTS_DIR, { recursive: true });
@@ -575,6 +579,8 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   const main = readResults(mainLabel), on = readResults(onLabel);
   if (!main.length || !on.length) { console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`); return null; }
   const mn = readJson<RunNote>(noteFile(mainLabel)), on2 = readJson<RunNote>(noteFile(onLabel));
+  // 2026-12-27 W2（#1707）: 組み方のファイルの引数が積んだ引数と違った組（main は作り直した・全部 on はファイルに従った）を比べの頭に出す
+  for (const [g, n] of [["main", mn], ["全部 on", on2]] as const) if (n?.planNote) console.log(`  ${g} の組: ${n.planNote}`);
   // 比べるのは今夜流した問題だけ（組み方で明晩に回した守りは「流れなかった」に数えない）
   const ran = new Set(mn?.ids ?? []);
   const table = [...tableRows(), ...addedRows()].filter((t) => (!only || only.has(t.id)) && (!ran.size || ran.has(t.id)));
@@ -608,7 +614,7 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   if (plan?.guards.deferred.length) console.log(`  明晩に回した守り ${plan.guards.deferred.length}（${plan.guards.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}）`);
   // 2026-12-27 W2（#1707）: --defer-added で次の晩に回した足した問題（今夜は流していない＝比べに入らない。続けて回した物は ⚠）
   if (plan?.addedDeferred?.length) console.log(`  次の晩に回した足した問題（--defer-added）${plan.addedDeferred.length}${plan.addedDeferredAgain?.ids.length ? `（⚠ 前の組み方の晩 ${plan.addedDeferredAgain.night} にも回した ${plan.addedDeferredAgain.ids.length}）` : ""}`);
-  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
+  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], planNotes: { main: mn?.planNote ?? null, on: on2?.planNote ?? null }, spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
   // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
   if (opts.morning) {
@@ -695,8 +701,9 @@ async function autoGate(): Promise<number> {
   const labels = { main: `rt-main-${d}`, on: `rt-on-${d}` };
   const write = (j: Record<string, unknown>) => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), key: nightDay(), labels, head: head(), ...j }, null, 1)); };
   const cand = await loadCandidates();
-  const { plan, path, made } = loadPlan(true);
+  const { plan, path, made, note: planNote } = loadPlan(true);
   if (made) console.log(`組み方を作った（${path}）`);
+  if (planNote) console.log(planNote); // 係の関所はファイルに従う（人が見て書いた組み方を積む・#1707）
   const ids = [...new Set([...plan.parts.miss, ...plan.parts.added, ...plan.parts.guard])];
   // 組が流れ始めてすぐ止まる形（runGroup の頭と同じ点検）は積まない
   try {
@@ -734,7 +741,7 @@ async function autoGate(): Promise<number> {
   console.log(`  ${prepD.line}`);
   console.log(`  ${line}`);
   console.log(ng.hold ? "→ 積まない（測れる問題が線より下）" : `→ 積む: ${add.map((x) => x.label).join("・")}（1組の上限 $${cap}・${plan.args}）`);
-  write({ hold: ng.hold, line, prepLine: prepD.line, counts, unknown, plan: { path, args: plan.args, perGroupCapUsd: cap, ids: ids.length, over: plan.over ?? null }, add: Object.fromEntries(add.map((x) => [x.group, x.argv])) });
+  write({ hold: ng.hold, line, prepLine: prepD.line, counts, unknown, plan: { path, args: plan.args, perGroupCapUsd: cap, ids: ids.length, over: plan.over ?? null, note: planNote }, add: Object.fromEntries(add.map((x) => [x.group, x.argv])) });
   return ng.hold ? REALMISS_GATE_HOLD_CODE : 0;
 }
 
@@ -742,13 +749,14 @@ async function main() {
   // --list は既定で夜のファイルに書かない（昼に見ても今夜の候補を先に決めない）。--write で書く
   if (flag("list")) { const c = flag("fresh") || flag("write") || !existsSync(candFile()) ? await gatherCandidates(flag("write")) : (readJson<CandFile>(candFile()) as CandFile); printCandidates(c); if (!flag("write")) console.log("\n（--list は今夜の候補のファイルに書かない・--write で書く）"); return; }
   // --plan は今夜の組み方を見せる（--write で今夜の物として書く＝統括役が見てから積む物と夜に流す物を同じにする）
-  if (flag("plan")) { const { plan, path, made } = loadPlan(flag("write")); printPlan(plan, path, flag("write") || !made); return; }
+  if (flag("plan")) { const { plan, path, made, note } = loadPlan(flag("write")); if (note) console.log(note); printPlan(plan, path, flag("write") || !made); return; }
   if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds() }); return; }
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
     const a = planArgs();
     const cap = arg("cap-usd", String(Math.round((a.capUsd / a.groups) * 100) / 100));
-    const { plan, path } = loadPlan(false);
+    const { plan, path, note } = loadPlan(false);
+    if (note) console.log(`# ${note}`);
     // --follow-main は既定で付けない: 付けると係が組ごとに流す前に origin/main へ早送りし、2つの組の間に main が進むと版が違う組を比べる（版の差が直りと悪化に入る）。
     //   積む前に作業ツリーを合わせておけば（git merge --ff-only origin/main）2つの組は同じ版。付けたい時だけ --follow-main（比べは版の違いを ⚠ で出す）
     const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
@@ -772,10 +780,12 @@ async function main() {
     const reps = Math.max(1, Number(arg("repeat", "1")) || 1);
     code = await runGroup({ group, label, half: arg("half") || undefined, parts: [{ key: "x", ids: probs.map((p) => p.id) }], draftIds: new Set(probs.filter((p) => p.draft).map((p) => p.id)), repsOf: Object.fromEntries(probs.map((p) => [p.id, reps])), capUsd: Number(arg("cap-usd", "5")) || 5, mainLabel, cand, candPath: arg("candidates") || candFile(), planPath: null });
   } else {
-    const { plan, path, made } = loadPlan(!flag("dry"));
+    // 2026-12-27 W2（#1707 ②）: main の組は積んだ引数と違うファイルを作り直す（12/26 の晩の形）・全部 on の組は main のファイルに従う（同じ問題を比べる）
+    const { plan, path, made, note: planNote } = loadPlan(!flag("dry"), { rebuild: group === "main" });
     if (made) console.log(`組み方を作った（${path}${flag("dry") ? "・--dry で書かない" : ""}）`);
+    if (planNote) console.log(planNote);
     if (plan.over) console.log(`⚠ ${plan.over}`);
-    code = await runGroup({ group, label, half: arg("half") || undefined, parts: [{ key: "m", ids: plan.parts.miss }, { key: "a", ids: plan.parts.added }, { key: "g", ids: plan.parts.guard }], draftIds: new Set(plan.draftIds), repsOf: plan.repsOf, capUsd: plan.perGroupCapUsd, mainLabel, cand, candPath: arg("candidates") || candFile(), planPath: path });
+    code = await runGroup({ group, label, half: arg("half") || undefined, parts: [{ key: "m", ids: plan.parts.miss }, { key: "a", ids: plan.parts.added }, { key: "g", ids: plan.parts.guard }], draftIds: new Set(plan.draftIds), repsOf: plan.repsOf, capUsd: plan.perGroupCapUsd, mainLabel, cand, candPath: arg("candidates") || candFile(), planPath: path, planNote });
   }
   if (group === "on" && mainLabel && !flag("dry")) compareAndPrint(mainLabel, label, only, { morning: !only });
   if (code !== 0 && !flag("dry")) process.exit(code ?? 1);
