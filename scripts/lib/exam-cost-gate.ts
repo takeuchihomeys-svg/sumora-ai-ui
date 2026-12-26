@@ -42,7 +42,27 @@ export function nightStartMs(nowMs: number): number {
   const noon = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12) - 9 * 3600_000;
   return nowMs >= noon ? noon : noon - 86_400_000;
 }
+/**
+ * 2026-12-26 統括役（台帳 #1829・W1 12/26 の発見）: 依頼の晩は「作った時刻」でなく「流す晩」で決める（純関数）。
+ *   旧: 晩は 12時で切るので、昼の12時より前に積んだ今夜の依頼（--night・--not-before＝22時から）は前の晩に数えられ、
+ *   今夜の上限の合計（nightBudgetGate）に入らなかった（12/26 10:42 に積んだ fair-1226 の3本 $7.91 が今夜の合計に見えない）。
+ *   新: --not-before はその時刻から（作った時刻より前なら作った時刻）・--night（夜だけ）は JST 9〜22時に当たる時刻をその日の 22時へ寄せる（0〜9時は今の晩のまま）。
+ *   止める EXAM_NIGHT_AT=off（作った時刻で数える今まで通り）
+ */
+export function nightAtMs(j: { createdAt: string; notBefore?: string | null; nightOnly?: boolean | null }, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number {
+  const c = Date.parse(j.createdAt);
+  if (!Number.isFinite(c) || (env.EXAM_NIGHT_AT ?? "").trim().toLowerCase() === "off") return c;
+  const nb = j.notBefore ? Date.parse(j.notBefore) : NaN;
+  let t = Number.isFinite(nb) ? Math.max(c, nb) : c;
+  if (j.nightOnly) {
+    const d = new Date(t + 9 * 3600_000), h = d.getUTCHours();
+    if (h >= 9 && h < 22) t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 22) - 9 * 3600_000;
+  }
+  return t;
+}
 export type NightJob = { label: string; createdAt: string; usd: number;
+  /** 2026-12-26 統括役（#1829）: 流す晩の時刻（nightAtMs・ISO）。無ければ createdAt で数える（今まで通り） */
+  nightAt?: string;
   /** 2026-11-30 作業員A（EXAM_GATE_ACTUAL_RATIO）: 依頼の状態・見込み・終わった依頼の実際の額（比を作る元・無ければ今まで通り） */
   state?: "done" | "running" | "queued"; planUsd?: number | null; actualUsd?: number | null;
   /** 2026-12-24 W2: runner=cmd の依頼（見込みは cmdJobPlanUsd・実際の比は掛けない＝比は brain-exam の見込みの当たり方） */
@@ -76,8 +96,9 @@ export function nightBudgetGate(jobs: ReadonlyArray<NightJob>, newUsd: number, n
   const seen = new Set<string>();
   let used = 0;
   for (const j of jobs) {
-    const t = Date.parse(j.createdAt);
-    if (!Number.isFinite(t) || t < start || seen.has(j.label)) continue;
+    // 2026-12-26 統括役（#1829）: 流す晩（nightAt）で数える・次の晩以降に流す依頼は今夜に入れない
+    const t = Date.parse(j.nightAt ?? j.createdAt);
+    if (!Number.isFinite(t) || t < start || t >= start + 86_400_000 || seen.has(j.label)) continue;
     seen.add(j.label);
     used += Math.max(0, Number(j.usd) || 0);
   }
@@ -354,7 +375,13 @@ export function cmdCapMissing(j: CmdJobLite): string | null {
   if (typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0) return null;
   return "cmd の依頼に --cap-usd が無い（1本ずつ EXAM_MAX_USD として渡り、晩の上限にも数える額）。LLM を呼ばない台本なら --read-only を付ける";
 }
-export type QueueJobLite = CmdJobLite & { label: string; createdAt: string; runner?: string | null; only?: string | null; repeat?: number | null; planUsd?: number | null };
+export type QueueJobLite = CmdJobLite & { label: string; createdAt: string; runner?: string | null; only?: string | null; repeat?: number | null; planUsd?: number | null;
+  /** 2026-12-26 統括役（#1829）: 流す晩を決める（--night・--not-before） */ nightOnly?: boolean | null; notBefore?: string | null };
+/** 2026-12-26 統括役（#1829）: 流す晩の時刻を ISO で（作った時刻が読めない時は付けない＝今まで通り createdAt で数える） */
+function nightAtIsoOf(j: QueueJobLite): { nightAt?: string } {
+  const t = nightAtMs(j);
+  return Number.isFinite(t) ? { nightAt: new Date(t).toISOString() } : {};
+}
 /** 列のファイル1つを晩の上限の数えの1行に（純関数）。brain-exam は今まで通り（budgetUsdOf）・cmd は cmdOn の時だけ・tsc 等は null */
 export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", resultUsd: string | number | null | undefined, o: { unitUsd: number; draftUnitUsd: number; cmdOn: boolean; defaultLineUsd?: number }): NightJob | null {
   const runner = j.runner || "brain-exam";
@@ -363,10 +390,10 @@ export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued"
   if (runner === "brain-exam") {
     const n = String(j.only ?? "").split(",").filter(Boolean).length || 8;
     const usd = budgetUsdOf({ state, resultUsd: resultUsd ?? null, planUsd: j.planUsd ?? null, capUsd: j.capUsd ?? null, problems: n, repeat: j.repeat, unitUsd: o.unitUsd });
-    return { label: j.label, createdAt: j.createdAt, usd, state, planUsd: j.planUsd ?? null, actualUsd: hasAct ? act : null };
+    return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd, state, planUsd: j.planUsd ?? null, actualUsd: hasAct ? act : null };
   }
   if (runner !== "cmd" || !o.cmdOn) return null;
   const p = cmdJobPlanUsd(j, o);
   const usd = p.how === "openai" || p.how === "read_only" ? 0 : hasAct ? Math.max(0, act) : p.usd; // OpenAI の目は済んでも数えない（別に数える）
-  return { label: j.label, createdAt: j.createdAt, usd, state, planUsd: null, actualUsd: null, kind: "cmd" };
+  return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd, state, planUsd: null, actualUsd: null, kind: "cmd" };
 }

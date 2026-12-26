@@ -1,6 +1,6 @@
 // 試験の費用の門（scripts/lib/exam-cost-gate.ts）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-cost-gate.test.ts（全 PASS で exit 0）
-import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan, actualRatioOf, nightBudgetGateRatio, nightBudgetGate, nightStartMs, nightActualGate, type NightJob } from "../exam-cost-gate";
+import { estimateExamCost, costGate, repsFor, passK, attributeBaseCost, decideStage, skippableActions, claudeCheckPlan, actualRatioOf, nightBudgetGateRatio, nightBudgetGate, nightStartMs, nightActualGate, nightAtMs, nightJobOf, type NightJob } from "../exam-cost-gate";
 
 let fail = 0, pass = 0;
 function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } }
@@ -139,6 +139,38 @@ ok("省く: 入口の統括が決め始めたら省かない", !skippableActions
   // 見込みの関所（nightBudgetGate）は通るのに実際では止まる形: この晩に積んだ依頼の見込みは $3 だが、追いつきの依頼と前を作る子の呼び出しで実際は $9.5
   const tonight: NightJob[] = [{ label: "q1", createdAt: new Date(now - 3600_000).toISOString(), usd: 3, state: "done", planUsd: 3, actualUsd: 3 }];
   ok("実際: 見込みの関所は通る（3＋1.5 ≤ 10）が、実際の合計では止まる（9.5＋1.5 > 10）", nightBudgetGate(tonight, 1.5, now, 10).go && !nightActualGate({ actualUsd: 9.5, newUsd: 1.5, cap: 10, nowMs: now }).go);
+}
+
+// ─── 2026-12-26 統括役（台帳 #1829・W1 の発見）: 依頼の晩は作った時刻でなく流す晩（昼より前に積んだ今夜の --night の依頼が前の晩に数えられていた） ───
+{
+  const jst = (s: string) => Date.parse(`${s}+09:00`);
+  const iso = (ms: number) => new Date(ms).toISOString();
+  // 12/26 10:42 JST に --night で積んだ fair-1226 の3本（作った時刻は前の晩＝12/25 12時からの晩）
+  const morning = jst("2026-12-26T10:42:00");
+  ok("流す晩: --night を昼前に積むと、その日の 22時へ寄せる", nightAtMs({ createdAt: iso(morning), nightOnly: true }, {}) === jst("2026-12-26T22:00:00"));
+  ok("流す晩: --not-before があればその時刻（作った時刻より後なら）", nightAtMs({ createdAt: iso(morning), notBefore: iso(jst("2026-12-26T22:00:00")) }, {}) === jst("2026-12-26T22:00:00"));
+  ok("流す晩: --not-before が作った時刻より前なら作った時刻", nightAtMs({ createdAt: iso(morning), notBefore: iso(jst("2026-12-26T08:00:00")) }, {}) === morning);
+  ok("流す晩: 夜中（0〜9時）に積んだ --night は今の晩のまま", nightAtMs({ createdAt: iso(jst("2026-12-26T03:00:00")), nightOnly: true }, {}) === jst("2026-12-26T03:00:00"));
+  ok("流す晩: 22時より後に積んだ --night はそのまま", nightAtMs({ createdAt: iso(jst("2026-12-26T23:10:00")), nightOnly: true }, {}) === jst("2026-12-26T23:10:00"));
+  ok("流す晩: 印の無い依頼は作った時刻（今まで通り）", nightAtMs({ createdAt: iso(morning) }, {}) === morning);
+  ok("流す晩: EXAM_NIGHT_AT=off は作った時刻（今まで通り）", nightAtMs({ createdAt: iso(morning), nightOnly: true }, { EXAM_NIGHT_AT: "off" }) === morning);
+  ok("流す晩: 作った時刻が読めない時は NaN（数えの側は今まで通り）", Number.isNaN(nightAtMs({ createdAt: "?" , nightOnly: true }, {})));
+  // 関所: 昼前に積んだ今夜の3本（$7.91）が、今夜（12/26 12時から）の合計に入る。前の晩には入らない
+  const fair = [
+    { label: "fair-1226-b-claude", createdAt: iso(morning), nightOnly: true, notBefore: iso(jst("2026-12-26T22:00:00")), runner: "cmd", cmds: ["x"], capUsd: 3 },
+    { label: "fair-1226-a-openai", createdAt: iso(morning), nightOnly: true, notBefore: iso(jst("2026-12-26T22:00:00")), runner: "cmd", cmds: ["x"], capUsd: 2.41 },
+    { label: "fair-1226-c-deepseek", createdAt: iso(morning), nightOnly: true, notBefore: iso(jst("2026-12-26T22:00:00")), runner: "cmd", cmds: ["x"], capUsd: 2.5 },
+  ];
+  const nj = fair.map((j) => nightJobOf(j, "queued", null, { unitUsd: 0.03, draftUnitUsd: 0.05, cmdOn: true })).filter((x): x is NightJob => !!x);
+  ok("nightJobOf: 流す晩の時刻（nightAt）を持つ", nj.length === 3 && nj.every((x) => x.nightAt === iso(jst("2026-12-26T22:00:00"))));
+  const tonightNow = jst("2026-12-26T13:00:00");
+  const g = nightBudgetGate(nj, 3, tonightNow, 10);
+  ok("関所: 昼前に積んだ今夜の依頼が今夜の合計に入る（7.91＋3 > 10 は止める）", !g.go && Math.abs(g.usedUsd - 7.91) < 1e-9);
+  const prev = nightBudgetGate(nj, 1, morning, 10);
+  ok("関所: 前の晩（12/25 12時から）の合計には入らない", prev.go && prev.usedUsd === 0);
+  const oldWay = nj.map((x) => ({ ...x, nightAt: undefined }));
+  ok("関所: nightAt が無い行は作った時刻で数える（今まで通り＝今夜には見えない）", nightBudgetGate(oldWay, 3, tonightNow, 10).go);
+  ok("関所: 次の晩以降に流す依頼は今夜に入れない", nightBudgetGate([{ label: "next", createdAt: iso(tonightNow), nightAt: iso(jst("2026-12-27T22:00:00")), usd: 9 }], 3, tonightNow, 10).go);
 }
 
 console.log(`${pass} pass / ${fail} fail`);

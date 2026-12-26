@@ -97,7 +97,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
+import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -439,6 +439,11 @@ function readJobs(): Array<ExamJob & { file: string }> {
   return out.sort((a, b) => compareJobs(a, b));
 }
 const longWaitNoted = new Set<string>();
+/** 2026-12-26 統括役（台帳 #1829）: 積む依頼の晩の上限は、その依頼が流れる晩で見る（exam-cost-gate.nightAtMs・読めない時は今まで通り今の時刻） */
+function gateNowMsOf(job: { createdAt: string; nightOnly?: boolean; notBefore?: string }): number {
+  const t = nightAtMs(job);
+  return Number.isFinite(t) ? t : Date.now();
+}
 /** 晩の上限を数える依頼: 列の待ち（.json・.claimed）と済み（done）。tsc は数えない。cmd は 2026-12-24 W2 から数える（exam-cost-gate.nightJobOf・止める EXAM_NIGHT_CAP_CMD=off）。
  *  2026-11-21 作業員H: 済んだ依頼は結果の実際の費用（results/<label>.json の usd）・流れている／待っている依頼は見込み（planUsd → cap → 問題×回×$0.03）。
  *  旧は cap の合計で数え、実際 約 $2 の晩が $19.80 と数えられた（exam-cost-gate.budgetUsdOf） */
@@ -653,7 +658,8 @@ async function addJob(): Promise<void> {
       const miss = cmdCapMissing(job);
       if (miss && !flag("force")) throw new Error(`積まない（上限なし）: ${miss}（それでも積む時は --force＝1本 $${CMD_LINE_DEFAULT_USD} で数える・止める EXAM_NIGHT_CAP_CMD=off）`);
       const p = cmdJobPlanUsd(job, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP });
-      const nb = nightBudgetGate(nightJobsForBudget(), p.usd, Date.now(), nightCapUsd());
+      // 2026-12-26 統括役（#1829）: この依頼が流れる晩で数える（昼より前に積む --night・--not-before の依頼を前の晩に数えない）
+      const nb = nightBudgetGate(nightJobsForBudget(), p.usd, gateNowMsOf(job), nightCapUsd());
       const how = { read_only: "--read-only＝$0", openai: "OpenAI の目＝別に数える", plan: "見込み", cap: "上限で数えた行あり", default: `上限の無い行は1本 $${CMD_LINE_DEFAULT_USD}` }[p.how];
       if (!nb.go && !flag("force")) throw new Error(`積まない（晩の上限）: ${nb.why}（cmd・${how}）。統括役に知らせる・急ぎなら --force`);
       log(`  晩の上限（cmd・この依頼 $${p.usd.toFixed(2)}・${how}）: ${nb.why}${!nb.go ? "（--force で越えて積む）" : ""}`);
@@ -1017,14 +1023,14 @@ async function addJob(): Promise<void> {
     // 2026-11-21 作業員H（1晩の上限は全員で $10・竹内さんの決め）: その晩に積んだ依頼の上限の合計で超えるなら積まない（EXAM_NIGHT_CAP_USD・既定 10・=off で止める）
     (job as ExamJob & { planUsd?: number }).planUsd = Number(plan.cost.usd.toFixed(4));
     if (job.runner === "brain-exam") {
-      const nb0 = nightBudgetGate(nightJobsForBudget(), plan.cost.usd, Date.now(), nightCapUsd()); // 2026-11-21: この依頼も見込みで数える（cap ではない）
+      const nb0 = nightBudgetGate(nightJobsForBudget(), plan.cost.usd, gateNowMsOf(job), nightCapUsd()); // 2026-11-21: この依頼も見込みで数える（cap ではない）・12/26 #1829: この依頼が流れる晩で
       // 2026-11-30 作業員A（EXAM_GATE_ACTUAL_RATIO・既定 off・段階で読む・統括役の決め）: 前の3晩の 実際÷見込み の比を掛けた関所を並べて記録。
       //   off の間は記録だけ（exam-cache/gate-actual-ratio.jsonl・「実際の比なら入った組」を数晩数えてから on を決める）。on の時だけ比を掛けた方で決める
       let nb = nb0;
       try {
         const nj = nightJobsForBudget(); const ar = actualRatioOf(nj, Date.now());
         if (ar.ratio != null) {
-          const nb2 = nightBudgetGateRatio(nj, plan.cost.usd, Date.now(), nightCapUsd(), ar.ratio);
+          const nb2 = nightBudgetGateRatio(nj, plan.cost.usd, gateNowMsOf(job), nightCapUsd(), ar.ratio);
           const ratioOn = stagedOn("EXAM_GATE_ACTUAL_RATIO", process.env, STAGE_OFF);
           log(`  晩の上限（実際の比 ${ar.ratio}・前の3晩 ${ar.n}本 実際 $${ar.actualUsd}／見込み $${ar.planUsd}・${ratioOn ? "on" : "記録だけ"}）: ${nb2.go ? "入る" : "入らない"}${!nb0.go && nb2.go ? "（gate:actual_ratio 実際の比なら入った）" : ""}`);
           appendFileSync(join(examCacheRoot(), "gate-actual-ratio.jsonl"), JSON.stringify({ at: new Date().toISOString(), label, ratio: ar.ratio, n: ar.n, goNow: nb0.go, goRatio: nb2.go, on: ratioOn, planUsd: Number(plan.cost.usd.toFixed(4)) }) + "\n");
