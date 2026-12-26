@@ -49,7 +49,7 @@ const readAll = <T,>(mk: Page<T>, max = 20_000): Promise<T[]> => fetchAllRows<T>
   const since = new Date(nowMs - days * 86_400_000).toISOString();
   type D = { conversation_id: string | null; ar: string | null; mtk: string | null };
   const ds = await readAll<D>((f, t) => sb.from("brain_decision_logs").select("conversation_id, ar:digest->>ar, mtk:digest->>mtk").gte("created_at", since).order("created_at").range(f, t) as unknown as PromiseLike<{ data: D[] | null; error: { message: string } | null }>);
-  const linkTurns: LinkTurn[] = ds.filter((d) => d.conversation_id !== YUMA_CONVERSATION_ID).map((d) => ({ key: keyOfAr(d.ar), marks: marksOfMtk(d.mtk), conv: d.conversation_id })).filter((x): x is LinkTurn => !!x.key);
+  const linkTurns: LinkTurn[] = ds.filter((d) => d.conversation_id !== YUMA_CONVERSATION_ID).flatMap((d) => { const key = keyOfAr(d.ar); return key ? [{ key, marks: marksOfMtk(d.mtk), conv: d.conversation_id }] : []; });
 
   // 統括: 見張りの番 × 判断書（判断書の記録が始まった日から昨日まで＝窓の閉じた日だけ）
   const s0 = new Date(`${HAND_FROM_DAY}T00:00:00+09:00`).toISOString();
