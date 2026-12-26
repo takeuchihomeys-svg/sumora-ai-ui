@@ -227,17 +227,25 @@ export async function readDailySpend(sb: SupabaseClient, now = new Date()): Prom
   const { altUsageUsd, claudeUsageUsd } = await import("../../app/lib/llm-price");
   const since = jstDayStart(now).toISOString();
   let usd = 0, rows = 0;
+  const judgeRows: Array<{ route: string | null; action: string | null }> = [];
   for (let from = 0; from < 200_000; from += 1000) {
-    const { data, error } = await sb.from("llm_usage_logs").select("model,env,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,output_tokens,created_at").gte("created_at", since).neq("env", "production").order("created_at", { ascending: true }).range(from, from + 999);
+    const { data, error } = await sb.from("llm_usage_logs").select("model,env,route,action,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,output_tokens,created_at").gte("created_at", since).neq("env", "production").order("created_at", { ascending: true }).range(from, from + 999);
     if (error) throw new Error(`llm_usage_logs が読めない: ${error.message}`);
     for (const r of (data ?? []) as Array<Record<string, unknown>>) {
       const m = String(r.model ?? "");
       if (/claude/.test(m)) { usd += claudeUsageUsd(r as never); rows++; } else if (/deepseek/.test(m)) { usd += altUsageUsd(r as never); rows++; }
+      if (r.action != null && /^exam_judge/.test(String(r.action))) judgeRows.push({ route: (r.route as string | null) ?? null, action: String(r.action) });
     }
     if (!data || data.length < 1000) break;
   }
   // 2026-10-18: DB に書かない LLM の費用（ブレインの自己点検 等・local-llm-spend.jsonl）も同じ1日の上限に数える
-  try { const { readLocalSpendToday } = await import("./brain-self-review-io"); usd += readLocalSpendToday(now).usd; } catch { /* 読めない時は DB の分だけ */ }
+  //   2026-12-27 作業員W2（#600）: 判定のうち DB に同じ名前の行がある物は数えない（11/29 から両方に書かれ、この上限が判定を2回数えていた）
+  try {
+    const io = await import("./brain-self-review-io");
+    const { judgeRoutesInDb, localJudgeInDb } = await import("./script-usage-record");
+    const dbJudge = judgeRoutesInDb(judgeRows);
+    usd += io.readLocalSpendToday(now, io.LOCAL_SPEND_FILE, { skip: (s) => localJudgeInDb(s, dbJudge) }).usd;
+  } catch { /* 読めない時は DB の分だけ */ }
   return { usd, rows, since };
 }
 

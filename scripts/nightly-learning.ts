@@ -9,12 +9,13 @@
 //   .claude/exam-cache/nightly-learning/<日付>.md / .json … 原因の数・直し方の案（場面ごと）・分からない所
 //   .claude/exam-cache/nightly-learning/owner-questions.md … 竹内さんに聞く事（同じ問いは足さない）＝指揮役が「竹内さんへの確認事項」の Docs に写す
 //   会話の文は伏せて（名前・号室・URL・電話）この倉庫の外（exam-cache は git に入らない）にだけ置く
-// 費用: 外れは1日 5〜15番 × DeepSeek 1回（約 $0.001）＝1日 $0.01〜0.02 前後。llm_usage_logs に route=script:nightly-learning で1行残す
+// 費用: 外れは1日 5〜15番 × DeepSeek 1回（約 $0.001）＝1日 $0.01〜0.02 前後。llm_usage_logs に route=script:nightly-learning で1回ごとに1行
+//   （2026-12-27 作業員W2・#600: 共通の deepseekJson が1回ごとに記録するようになった＝旧の「1回の実行で1行」のまとめの行は書かない。両方書くと二重に数える）
 // 実行: npx tsx --env-file=.env.local scripts/nightly-learning.ts [--date=2026-11-02] [--max=20] [--dry]（--dry は LLM を呼ばず決まった分けだけ）
 //   毎晩は試験の統括の列で流す（安い時間）: exam-conductor.ts --add --runner=cmd --label=nightly-<日付> --cmd="scripts/nightly-learning.ts"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sb, deepseekJson, cost, maskForLlm } from "./lib/aix-eval-common";
+import { sb, deepseekJson, cost, maskForLlm, flushAixEvalUsage } from "./lib/aix-eval-common";
 import { classifyMiss, MISS_CAUSE_JA, type MissRow } from "../app/lib/line-watch-miss-cause";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -105,11 +106,9 @@ async function main() {
   const qf = join(OUT, "owner-questions.md");
   const mq = mergeQuestions(existsSync(qf) ? readFileSync(qf, "utf8") : "", DAY, qs);
   if (mq.added) writeFileSync(qf, mq.md);
-  // 費用の記録（1回の実行で1行・script: の行は本番の見張りに数えない）
-  if (!DRY && cost.calls) {
-    const { error: e } = await sb.from("llm_usage_logs").insert({ route: "script:nightly-learning", model: process.env.DEEPSEEK_MODEL ?? "deepseek", status: 200, input_uncached: cost.miss, cache_read: cost.hit, output_tokens: 0, env: "script", action: `nightly-learning ${DAY} calls=${cost.calls} usd=${cost.usd.toFixed(4)}` });
-    if (e) console.warn(`  費用の記録に失敗: ${e.message}`);
-  }
+  // 費用の記録: 共通の deepseekJson が1回ごとに llm_usage_logs へ書く（route=script:nightly-learning・名札 aix_eval:nightly-learning）。
+  //   2026-12-27 作業員W2（#600）: 旧のまとめの1行（出力 0・model "deepseek"）は消した（1回ごとの行と両方あると二重に数える）。終わる前に書き込みを待つ
+  if (!DRY && cost.calls) await flushAixEvalUsage();
   console.log(L.slice(0, 14).join("\n"));
   console.log(`\n保存: ${join(OUT, `${DAY}.md`)}・竹内さんに聞く事 +${mq.added}（${qf}）`);
 }

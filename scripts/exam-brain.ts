@@ -1235,6 +1235,7 @@ async function llmGate(name: string): Promise<{ finish: () => Promise<unknown> }
   const { setupLlmTest } = await import("./lib/llm-test-harness");
   const h = await setupLlmTest(name);
   // 2026-10-20 確かめ: 入口を通しても DeepSeek への直の呼び出し（callDeepSeek）は llm_usage_logs に残らない（0行）＝手元の記録（local-llm-spend）は止めない
+  //   2026-12-27 作業員W2（#600）: 11/23（#601）から callDeepSeek は中で記録する。手元に足すのは中で書けない時だけ（scripts/lib/exam-conductor-io.callConductorLlm が決める）
   setLocalSpendRecording(true);
   return { finish: () => h.finish() };
 }

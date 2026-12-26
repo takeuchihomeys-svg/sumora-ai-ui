@@ -23,16 +23,22 @@ export function appendLocalSpend(s: LocalSpend, file = LOCAL_SPEND_FILE): void {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify(s) + "\n");
 }
-/** 今日（JST）の DB の外の LLM の費用（tool ごとの和も） */
-export function readLocalSpendToday(now = new Date(), file = LOCAL_SPEND_FILE): { usd: number; byTool: Record<string, number> } {
-  if (!existsSync(file)) return { usd: 0, byTool: {} };
+/** 今日（JST）の DB の外の LLM の費用（tool ごとの和も）。o.skip が true の行は数えない（DB にも同じ呼び出しがある行・skipped に回数と額） */
+export function readLocalSpendToday(now = new Date(), file = LOCAL_SPEND_FILE, o: { skip?: (s: LocalSpend) => boolean } = {}): { usd: number; byTool: Record<string, number>; skipped: { n: number; usd: number } } {
+  const skipped = { n: 0, usd: 0 };
+  if (!existsSync(file)) return { usd: 0, byTool: {}, skipped };
   const since = jstDayStart(now).getTime();
   let usd = 0; const byTool: Record<string, number> = {};
   for (const l of readFileSync(file, "utf8").split("\n")) {
     if (!l.trim()) continue;
-    try { const s = JSON.parse(l) as LocalSpend; if (Date.parse(s.at) >= since && Number.isFinite(s.usd)) { usd += s.usd; byTool[s.tool] = (byTool[s.tool] ?? 0) + s.usd; } } catch { /* 壊れた行は飛ばす */ }
+    try {
+      const s = JSON.parse(l) as LocalSpend;
+      if (!(Date.parse(s.at) >= since && Number.isFinite(s.usd))) continue;
+      if (o.skip?.(s)) { skipped.n++; skipped.usd += s.usd; continue; }
+      usd += s.usd; byTool[s.tool] = (byTool[s.tool] ?? 0) + s.usd;
+    } catch { /* 壊れた行は飛ばす */ }
   }
-  return { usd, byTool };
+  return { usd, byTool, skipped };
 }
 
 // ─── 録音の索引（問題・回・名札・時刻） ─────────────────────────────────

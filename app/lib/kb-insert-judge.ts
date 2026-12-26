@@ -44,13 +44,21 @@ export async function judgeKbRelation(newRow: KbRowLite, old: KbRowLite, sim: nu
   const key = env.LLM_ALT_DEEPSEEK_KEY || env.DEEPSEEK_API_KEY || "";
   if (!key) return null;
   try {
+    const model = env.KB_JUDGE_MODEL ?? "deepseek-flash";
+    const t0 = Date.now();
     const r = await fetch(DEEPSEEK_ENDPOINT, {
       method: "POST", signal: AbortSignal.timeout(30_000),
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "x-sumora-action": KB_JUDGE_ACTION },
-      body: JSON.stringify({ model: env.KB_JUDGE_MODEL ?? "deepseek-flash", max_tokens: 300, temperature: 0, messages: [{ role: "system", content: KB_JUDGE_SYSTEM }, { role: "user", content: kbJudgePrompt(newRow, old, sim) }] }),
+      body: JSON.stringify({ model, max_tokens: 300, temperature: 0, messages: [{ role: "system", content: KB_JUDGE_SYSTEM }, { role: "user", content: kbJudgePrompt(newRow, old, sim) }] }),
     });
     if (!r.ok) return null;
-    const d = await r.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const d = await r.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
+    // 2026-12-27 作業員W2（台帳 #600・柱1 の費用の記録の穴）: 名札 kb_insert_judge は頭の印だけで、llm_usage_logs に1行も残らなかった
+    //   （記録の包みは Anthropic 宛てだけを見る）。今ある記録の口（recordAltUsage・新しい列なし）で、答えが返った回だけ1行残す
+    try {
+      const { recordAltUsage } = await import("./llm-usage-recorder");
+      recordAltUsage({ model, action: KB_JUDGE_ACTION, conversationId: null, usage: { input_tokens: d.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: d.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: d.usage?.completion_tokens ?? 0 }, status: r.status, errorType: null, durationMs: Date.now() - t0, sysHead: KB_JUDGE_SYSTEM.slice(0, 80), sysKeyFull: null, maxTokens: 300 });
+    } catch { /* 記録の失敗で判断を止めない */ }
     return parseKbJudge(d.choices?.[0]?.message?.content ?? "");
   } catch { return null; }
 }

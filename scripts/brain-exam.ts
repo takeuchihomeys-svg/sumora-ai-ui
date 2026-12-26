@@ -870,7 +870,9 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       }
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
       // 10/20: 判定（DeepSeek 直）は llm_usage_logs に残らない＝手元の記録（local-llm-spend.jsonl）に足す＝試験のブレインの1日の上限に数える（旧は数えていなかった）
-      try { const { appendLocalSpend } = await import("./lib/brain-self-review-io"); appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }
+      // 2026-12-27 作業員W2（#600）: 11/29 から上の exam_judge で DB に書くので、DB に書ける時は手元に足さない（両方に書くと 1日の上限と晩の関所が2回数えた・30日 7,896回 $15.22）。
+      //   DB に書けない時（EXAM_JUDGE_USAGE_LOG=off・LLM_USAGE_RECORD=off・DB の鍵なし）だけ今まで通り手元に足す（scripts/lib/script-usage-record.ts）
+      try { const [{ judgeDbLogged }, { appendLocalSpend }] = await Promise.all([import("./lib/script-usage-record"), import("./lib/brain-self-review-io")]); if (!judgeDbLogged(process.env)) appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }
       return remember(JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>);
     } catch (e) { if (attempt === 1) { judgeCost.fail++; console.warn(`  判定の失敗: ${e instanceof Error ? e.message : e}`); } }
   }
