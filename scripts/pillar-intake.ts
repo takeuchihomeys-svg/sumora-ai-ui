@@ -14,6 +14,7 @@
 //   --auto [--dry]                  … 自動の入口（3時間ごとの check-improve-flow --ledger・朝の self-improve --write と同じ・scripts/lib/pillar-intake-run.ts）
 //   --closed-review [--write]       … 済みの線（12/26 16時）の前に根拠なしで閉じた行（7日）を持ち主ごとに出す・--write で見直しの行を #1838 の子に1行（同じ題の開いた行があれば作らない）
 //   --rank [--dry]                  … 柱の列の自動の帯（100 から）を第2の竹内の仕事の重みで並べ直す（朝の self-improve --write と同じ・scripts/lib/pillar-rank-run.ts）
+//   --rules [--dry]                 … 柱の今と次2本に作業の前に読む決まり（設計知見の RAG・P0/P1 の上位）を付ける（朝の self-improve --write と同じ・scripts/lib/pillar-rules-run.ts・#1881 ③）
 //   --include-unsure                … 迷う行も一番の柱へ（next_step に「迷い: 二番の柱」を書く＝持ち主が合わなければ動かす。柱の外に残すと誰も取らない・12/26 竹内さん「まず仕組みを完全に」）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -200,6 +201,8 @@ async function main() {
     return;
   }
   // 2026-12-26 統括役（#1837 ④）: --rank は朝の並べ直しと同じ関数（--dry で書かない・前に出す候補を全部出す）
+  // 2026-12-26 統括役（#1881 ③）: --rules は朝の「作業の前に読む決まり」と同じ関数（柱の今と次2本・7日のうちに付けた行は引かない・--dry で書かない）
+  if (process.argv.includes("--rules")) { const { markPillarHeads, rulesLine } = await import("./lib/pillar-rules-run"); console.log(rulesLine(await markPillarHeads(sb, { dry: process.argv.includes("--dry") }))); return; }
   if (process.argv.includes("--rank")) { const { rankPillars, rankLine } = await import("./lib/pillar-rank-run"); const r = await rankPillars(sb, { dry: process.argv.includes("--dry") }); console.log(rankLine(r)); for (const c of r.candidates) console.log(`    #${c.id} 柱 #${c.pillar} 点 ${c.score}${c.decision ? "・決め" : ""}${"over" in c && c.over ? `・手の帯の #${c.over} より重い` : ""}: ${c.title}`); return; }
   // 2026-12-26 統括役（#1837 ①）: --auto は3時間ごとの自動の入口と同じ関数（--dry で書かない）
   if (process.argv.includes("--auto")) { const { intakeFloating } = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await intakeFloating(sb, { dry: process.argv.includes("--dry") }))); return; }

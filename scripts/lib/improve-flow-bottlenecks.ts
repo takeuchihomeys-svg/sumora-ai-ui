@@ -97,6 +97,8 @@ export type FlowFacts = {
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
   pillarRank?: { candidates: Array<{ id: number; pillar: number; score: number; title: string; decision: boolean }>; unsorted: number; decisionBehind: number } | null;
+  /** 柱の「今」の行のうち、作業の前に読む決まり（RAG・#1881 ③）の印が無い・7日より古い物。読めなければ null */
+  headRules?: { heads: number; missing: Array<{ pillar: number; id: number }> } | null;
   /** 夜の決めの数えの、台帳の行の無い決めの数（quality_daily core:decision_floating の一番新しい日・#1881 ②④）。読めなければ null */
   decisionFloating?: { value: number; n: number | null; day: string } | null;
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
@@ -1079,6 +1081,24 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   {
+    // 2026-12-26 統括役（竹内さん 12/26 17時台「ちゃんと設計知見もRAGのようなものでひつようなのりかいしたり　重要なのは重要にする土台整えているのか」・KB 931ffc7f・07f2cbfa・#1881 ③）:
+    //   実物: 開いた台帳の行 855本のうち 506本が設計知見とつながっていなかった（07f2cbfa「判断の場面ごとに引き直す」を守らせる仕組みが無かった）。
+    //   朝の self-improve --write が柱ごとに今と次2本の行へ印（scripts/lib/pillar-rules-run.ts）。昼に行が閉じて新しく「今」になった行に印が無ければ赤（手で --rules）
+    id: "pillar_head_rules",
+    label: "柱の「今」の行に、作業の前に読む決まり（設計知見の RAG・P0/P1 の上位）が7日のうちに付いている",
+    must: "どの柱の「今」の行の next_step にも印「作業の前に読む決まり（RAG・#1881 ③）」が7日以内にあり、作る人と確かめる人がその決まりを読んでから始める（07f2cbfa）",
+    owner: "統括役（#1881 ③）",
+    next: "scripts/pillar-intake.ts --rules で印の無い今・次の行に付ける（埋め込み 1行1回）。毎朝は self-improve --write が付ける",
+    kb: ["931ffc7f", "07f2cbfa", "c645508d"],
+    ledgerItem: 1881,
+    judge: (f) => {
+      const h = f.headRules;
+      if (!h) return { state: "unknown", why: "台帳を読めなかった" };
+      if (!h.missing.length) return { state: "ok", why: `柱の今の行 ${h.heads}本のどれにも作業の前に読む決まりが付いている` };
+      return { state: "bad", why: `作業の前に読む決まりの無い今の行 ${h.missing.length}本（${h.missing.slice(0, 5).map((m) => `#${m.id}（柱 #${m.pillar}）`).join("・")}）＝決まりを読まずに作り始める` };
+    },
+  },
+  {
     // 2026-12-26 統括役（竹内さん 12/26 17時台「設計知見にわたしても優先順位ひくいとやらないという場合ある…重要なのは重要にする土台」・KB 931ffc7f・#1881 ②④）:
     //   実物: 竹内さんの決め 980本のうち 758本に台帳の行も札「決まりだけ」も無かった（決め→行の点検 decision_ledger_row は直近3日だけ）。夜の決めの数え
     //   （check-decisions-reflected・1,850本）は記録だけで台帳を書かず、作ったまま off 248本・作っていない 17本は誰の列にも入らなかった。
@@ -1687,7 +1707,7 @@ export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
   { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
   { no: "③", label: "見つけた物（弱い所の表・夜の決めの数え）を台帳に結ぶ", rows: ["weakness_table_linked", "decision_floating"], ledger: [1837, 1881], owner: "統括役" },
-  { no: "④", label: "第2の竹内で柱の次を並べる（当たりも数える）", rows: ["pillar_next_ranked", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
+  { no: "④", label: "柱の次を重い順に並べ、作業の前に読む決まりを付ける（当たりも数える）", rows: ["pillar_next_ranked", "pillar_head_rules", "pillar_rank_hits"], ledger: [1837, 1881], owner: "統括役" },
   { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）", rows: ["exam_from_all_records"], ledger: [1835], owner: "作業員W2" },
   { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
   { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },

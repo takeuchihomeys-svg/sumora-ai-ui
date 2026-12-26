@@ -1620,6 +1620,8 @@ async function main() {
     try { const pi = await import("./lib/pillar-intake-run"); const { intakeLine } = await import("./lib/pillar-intake"); console.log(intakeLine(await pi.intakeFloating(sb))); } catch (e) { console.log(`- 柱の自動の入口: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）: 入口の後に柱の列の自動の帯を点（第2の竹内の仕事の重み＋決めの重さ）の順に並べ直す（書くのは pillar_order だけ）
     try { const pr = await import("./lib/pillar-rank-run"); console.log(pr.rankLine(await pr.rankPillars(sb))); } catch (e) { console.log(`- 柱の列の並べ: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
+    // 2026-12-26 統括役（#1881 ③・KB 931ffc7f・07f2cbfa）: 並べた後の柱の今と次2本に、作業の前に読む決まり（設計知見の RAG・P0/P1 の上位）を1行（7日のうちに付けた行は引かない）
+    try { const pl = await import("./lib/pillar-rules-run"); console.log(pl.rulesLine(await pl.markPillarHeads(sb))); } catch (e) { console.log(`- 作業の前に読む決まり: 落ちた（${e instanceof Error ? e.message : String(e)}）`); }
     await sb.from("cron_run_logs").insert({ cron_name: "self-improve", started_at: new Date(now).toISOString(), finished_at: new Date().toISOString(), ok: true, result_json: { day, only: only || null, focus, match: mMain, gaps: gaps.length, exam: { runs: runs.length, cost, worse: worse.length, tsc: erWin.tsc, backfill: erWin.backfill }, sectionFails, file: out } });
     console.log(`書いた: ${only ? `--only=${only}` : out}・quality_daily ${rows.length}行・cron_run_logs`);
   }

@@ -35,6 +35,7 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { intakeFloating } from "./lib/pillar-intake-run";
 import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
@@ -1026,6 +1027,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const weakLink = await weakLinkFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ③）
   const pillarRank = await rankFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1837 ④・#1881 ①）: 台帳と設計知見の P0/P1（id・段・題）の読み
   const decisionFloating = await decisionFloatingFacts(sb).catch(() => null); // 2026-12-26 統括役（#1881 ②④）: quality_daily の1行
+  const headRules = await headRulesFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1881 ③）: 台帳を読むだけ（RAG はしない）
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
@@ -1063,6 +1065,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     weakLink,
     pillarRank,
     decisionFloating,
+    headRules,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     threads,
     workers,
