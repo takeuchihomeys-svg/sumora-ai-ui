@@ -23,6 +23,9 @@ import { KB_DIGEST_STALE_DAYS } from "../kb-digest-plan"; // 12/25 W1（#1701 �
 import { ownerRequestFactOf } from "../owner-request-managed"; // 12/25 W1（#1701 (4)・#1723）: 竹内さんの頼みの管理
 import { allTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 ②）
 import { ALL_TESTS_SUMMARY_FILE } from "../all-tests-night"; // 12/25 W1（#1709 ②）: 書く側と同じ名前
+import { examLoopFactOf, EXAM_LOOP_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/26 W1（#1786 ⑤）: 試験の輪
+import { examLoopFacts } from "../../check-improve-flow"; // 12/26 W1（#1786 ⑤）
+import { loopFlowCheck, loopMorningLine, loopMetrics } from "../exam-fix-loop"; // 12/26 W1（#1786 ⑤）: 書く側の形
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
@@ -124,6 +127,8 @@ const green: FlowFacts = {
   // 12/25 W2（KB 4a34cb19）: 報告した sha 3 のうち main に2・待ち1（2時間前＝線の内）。行の試験は merge-wait.test.ts
   mergeWait: { mainHead: "6ca1fb62f", reports: 3, inMain: 2, sameSubject: 0, absorbed: 0, wip: 0, missing: 0, declined: [], waiting: [{ sha: "e463e61b0", actor: "作業員W2", at: new Date(NOW - 2 * 3_600_000).toISOString() }] },
   examNightCost: { cap: 10, nights: [{ night: "2026-12-21", main: 0.63, own: 0, other: 0, total: 0.63, openaiEyeUsd: 0.5 }, { night: "2026-12-22", main: 0, own: 0, other: 0.05, total: 0.05, openaiEyeUsd: 0 }] },
+  // 12/26 W1（#1786 ⑤）: 試験の輪の計画（4時間前・点検が緑・台帳を読めた回）
+  examLoop: { at: new Date(NOW - 4 * 3_600_000).toISOString(), ok: true, line: "試験の輪: 見つけた型は全部柱へ・済みの行は全部反映まで出た", morning: "試験の輪（#1786）: 見つけた型 14（質 5・土台 0・整理 2・連携 7）", ledgerRead: true },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1414,6 +1419,49 @@ async function backdataReaderTest(): Promise<void> {
   assert.ok(/const backdata = await backdataFacts\(sb, nowMs\)/.test(src) && /\n\s+backdata, \/\//.test(src), "collectFlowFacts の返す物に backdata が無い");
   ok++;
 }
+// 2026-12-26 作業員W1（#1786 ⑤・統括役 12/26 の OK ②）: 試験の輪が閉じているか（計画の flow をそのまま読む・書く側の形と同じか・古い・赤・台帳を読めない回）
+t("#1786 ⑤: 試験の輪の計画が新しく点検が緑なら緑・無い／古い／点検が赤は赤・台帳を読めない回は ？・書く側の形をそのまま読める・決めの行の後・台帳 #1786", () => {
+  const K = "exam_loop_closed";
+  assert.equal(st(green, K).state, "ok", st(green, K).why);
+  assert.match(st(green, K).why, /^試験の輪: 見つけた型は全部柱へ・済みの行は全部反映まで出た｜試験の輪（#1786）/);
+  assert.equal(st({ ...green, examLoop: undefined }, K).state, "unknown");
+  assert.equal(st({ ...green, examLoop: null }, K).state, "bad", "計画が無い＝晩の鎖で流れていない");
+  const old = st({ ...green, examLoop: { ...green.examLoop!, at: new Date(NOW - (EXAM_LOOP_STALE_HOURS + 1) * 3_600_000).toISOString() } }, K);
+  assert.equal(old.state, "bad"); assert.match(old.why, /^計画が古い（/);
+  const red = st({ ...green, examLoop: { ...green.examLoop!, ok: false, line: "試験の輪: 柱へ入らない 2・反映が出ないのに済み 1" } }, K);
+  assert.equal(red.state, "bad"); assert.match(red.why, /^試験の輪: 柱へ入らない 2・反映が出ないのに済み 1｜/);
+  assert.equal(st({ ...green, examLoop: { ...green.examLoop!, ledgerRead: false } }, K).state, "unknown", "台帳を読めない回は済みの関所を確かめられない");
+  assert.equal(st({ ...green, examLoop: { ...green.examLoop!, ok: false, ledgerRead: false } }, K).state, "bad", "台帳を読めなくても柱へ入らない型は赤");
+  // 書く側の形をそのまま読める（数え方の正本は scripts/lib/exam-fix-loop.ts・形がずれたら止める）
+  const m0 = loopMetrics([], [], []);
+  const plan = { at: new Date(NOW - 3_600_000).toISOString(), ledgerRead: true, flow: loopFlowCheck(m0), morning: loopMorningLine(m0, {}) };
+  const f = examLoopFactOf(plan);
+  assert.ok(f && f.ok && f.morning.startsWith("試験の輪（#1786）"), "計画の flow と朝の1行（頭の - を外す）");
+  const m1 = loopMetrics([], [{ source: "exam_miss", why: "x", n: 1, ids: ["q1"] }], []);
+  assert.equal(examLoopFactOf({ ...plan, flow: loopFlowCheck(m1) })?.ok, false, "4つに入らない外れがあれば計画の点検が赤");
+  // 悪い入力
+  assert.equal(examLoopFactOf({ ...plan, at: "" }), null, "時刻が無い");
+  assert.equal(examLoopFactOf({ ...plan, flow: { ...plan.flow, key: "other" } }), null, "点検の鍵が違う");
+  assert.equal(examLoopFactOf({ ...plan, flow: { key: "exam_loop_closed", ok: "yes" } }), null, "ok が真偽でない");
+  assert.equal(examLoopFactOf("x"), null);
+  assert.equal(examLoopFactOf({ ...plan, ledgerRead: undefined })?.ledgerRead, null);
+  // 並び・持ち主・台帳・集め口
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("decision_ledger_row") + 1, "決めの行の後・研究の型の行（配列の最後）の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === K)!;
+  assert.equal(row.owner, "作業員W1"); assert.equal(row.ledgerItem, 1786, "赤は台帳 #1786 に結ぶ（新しい行を作らない）"); assert.deepEqual(row.kb, ["75e7121d", "9e0ef8e5"]);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/\n\s+examLoop: examLoopFacts\(\), \/\//.test(src), "collectFlowFacts の返す物に examLoop が無い");
+  // 置き場の読み（一時の置き場・本物の exam-cache は読まない）
+  const dir = mkdtempSync(join(tmpdir(), "efl-"));
+  try {
+    assert.equal(examLoopFacts(dir), null, "計画が無ければ null");
+    writeFileSync(join(dir, "latest.json"), JSON.stringify(plan));
+    assert.equal(examLoopFacts(dir)?.ok, true);
+    writeFileSync(join(dir, "latest.json"), "{");
+    assert.equal(examLoopFacts(dir), null, "読めない形は null");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 void (async () => {
   await reflectionReaderTest();
   await workerReaderTest();

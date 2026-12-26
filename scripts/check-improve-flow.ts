@@ -34,6 +34,7 @@ import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
+import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
@@ -197,6 +198,10 @@ export function fullRecordFacts(dir = join(examCacheRoot(), "full-record")): Ful
 /** 2026-12-25 作業員W1（#1681・統括役 12/25 03:43）: 作戦の表の読み出しの要約（scripts/strategy-table-readout.ts が書く exam-cache/strategy-table/summary.json）。無い・読めなければ null */
 export function strategyReadoutFacts(dir = join(examCacheRoot(), "strategy-table")): StrategyReadoutFact | null {
   try { return strategyReadoutFactOf(JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"))); } catch { return null; }
+}
+/** 2026-12-26 作業員W1（#1786 ⑤・統括役 12/26 の OK ②）: 試験の輪の計画（scripts/exam-fix-loop.ts が書く exam-cache/exam-fix-loop/latest.json）。無い・読めない形は null */
+export function examLoopFacts(dir = join(examCacheRoot(), "exam-fix-loop")): ExamLoopFact | null {
+  try { return examLoopFactOf(JSON.parse(readFileSync(join(dir, "latest.json"), "utf8"))); } catch { return null; }
 }
 /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（scripts/all-tests-night.ts が書く exam-cache/all-tests-night.json）。無い・読めない時は null */
 export function allTestsFacts(dir = examCacheRoot()): AllTestsFact | null {
@@ -1029,6 +1034,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
     reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
+    examLoop: examLoopFacts(), // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪（見つけたのに柱へ入らない・反映が出ないのに済み）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
     qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
     kbDigest, // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ

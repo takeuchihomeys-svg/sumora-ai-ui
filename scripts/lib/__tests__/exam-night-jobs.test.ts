@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
@@ -43,7 +43,8 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   全部の記録の表 → 作戦の表の読み出し（#1682／#1681・地図の監査の前）
 //   全部の試験の晩の回し（#1709 ②・晩の一番後）
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts"];
+//   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
@@ -70,7 +71,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   { const off = nightZeroCostSteps("x.json", { env: { ALL_TESTS_NIGHT: "off" } });
     t("#1709: ALL_TESTS_NIGHT=off で全部の試験の1本だけ止まる", !off.some((x) => x.args[0] === "scripts/all-tests-night.ts") && off.length === xs.length - 1); }
   // 自己点検: 並びの確かめの外の名前が、本当に晩の仕事にある（名前を間違えて外すと、何でも通る）
-  t("自己点検: W1 の外の4本は全部、晩の仕事にある", W1_SIDE_STEPS.every((f) => n(f) === 1));
+  t("自己点検: W1 の外の台本は全部、晩の仕事に1本ずつある", W1_SIDE_STEPS.every((f) => n(f) === 1));
 }
 { // 2026-12-24 作業員W2（#1623）
   const sat = Date.parse("2026-12-26T22:05:00+09:00"), sun = Date.parse("2026-12-27T22:05:00+09:00");
@@ -152,6 +153,26 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const DB_REACH_OK: Readonly<Record<string, string>> = { "app/lib/rollout.ts": "switch-stage の段の読み（数えでは呼ばない）" };
   t("#1786: DB 0（たどれるファイルの DB の口は理由つきの1つだけ・入口と数えの部品には無い）", reached.length === r.files && dbHits.every((p) => p in DB_REACH_OK) && ![E, "scripts/lib/exam-part-reach.ts", "app/lib/part-reach.ts", "scripts/lib/part-reach-inputs.ts"].some((p) => dbHits.includes(p)), dbHits);
   t("#1786 自己点検: DB の印は DB を読む台本には出る（目隠しになっていない）", codeLinesOf(read("scripts/audit-rule-vs-brain.ts") ?? "").some((l) => DB_SIGN.test(l)) || codeLinesOf(read("scripts/lib/supabase-admin.ts") ?? "").some((l) => DB_SIGN.test(l)));
+}
+{ // 2026-12-26 作業員W1（台帳 #1786・統括役 12/26 の OK ①「輪の台本を同じ鎖の decision-exam-align の後に（--db --prod-delay の軽い読み）」・③「--write と --ledger=on はまだ off」・「朝の鎖に同じ1行を足すのも OK」）
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f);
+  const L = "scripts/exam-fix-loop.ts", at = i(L), st = xs[at];
+  t("#1786: 試験の輪は毎晩1本・決めと試験の正解・届き（decision-exam-align）のすぐ後・連携の4つより後", at > 0 && xs.filter((x) => x.args[0] === L).length === 1 && xs[at - 1].args[0] === "scripts/audit-decision-exam-align.ts" && i("scripts/audit-exam-part-reach.ts") >= 0 && i("scripts/audit-exam-part-reach.ts") < at, at);
+  t("#1786: 試験の輪は --db --prod-delay の軽い読みだけ・--write と --ledger=on は統括役が2晩の計画を読んで OK を出すまで付けない", !!st && st.args.includes("--db") && st.args.includes("--prod-delay") && !st.args.includes("--write") && !st.args.some((a) => /^--ledger=/.test(a)) && st.timeoutMin > 0 && st.timeoutMin <= 5, st?.args);
+  t("#1786: 鎖の1行は正本（EXAM_FIX_LOOP_STEP）と同じ", JSON.stringify(st) === JSON.stringify(EXAM_FIX_LOOP_STEP));
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
+  const r = llmReachOf(L, read, has, safe);
+  t("#1786: 試験の輪も LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", has(L) && r.files > 3 && r.hits.length === 0, r.hits);
+  // 朝の鎖（exam-conductor の朝の回・前の晩の結果の読みの後）: 連携の4つの1行だけ・晩の初めと同じ物（引数がずれない）
+  const ms = nightResultsMorningSteps();
+  t("#1786: 朝の回は連携の4つの1行だけ・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 1 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
+  t("#1786: 朝の回に DB の読み書き・LLM の台本を入れない（数だけの --write=auto の1本）", ms.every((s) => !s.args.includes("--db") && !s.args.includes("--write") && llmReachOf(s.args[0], read, has, safe).hits.length === 0));
+  const cond = (read("scripts/exam-conductor.ts") ?? "").replace(/\r\n/g, "\n");
+  const a = cond.indexOf("const nrArgs = nightResultsMorningArgs("), b = cond.indexOf("for (const st of nightResultsMorningSteps())"), c = cond.indexOf('if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）"');
+  t("#1786: exam-conductor の朝の回が、前の晩の結果の読みの後・毎朝の1枚の前に朝の鎖を流す（出力は night-out の -morning）", a > 0 && b > a && c > b && cond.slice(b, c).includes("-morning`"), [a, b, c]);
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

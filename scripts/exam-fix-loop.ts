@@ -57,13 +57,13 @@ for (const f of existsSync(R) ? readdirSync(R).filter((x) => x.endsWith(".jsonl"
 const miss = missBundlesOf(items);
 type AlignFile = { at?: string; gaps?: AlignGapLite[]; field?: { conflicts?: number | unknown[] | null; retired?: number | unknown[] | null } | null };
 const align = readJson<AlignFile>(join(root, "decision-exam-align.json"));
-type PartFile = { at?: string; night?: string | null; rows?: PartRowLite[] };
+type PartFile = { at?: string; night?: string | null; rows?: PartRowLite[]; coverage?: { untyped?: string[] } | null };
 const partFile = readJson<PartFile>(join(root, "exam-part-reach", "latest.json"));
 const partRows = partFile?.rows ?? [];
 const bundles: LoopBundle[] = [
   ...miss.bundles,
   ...[decisionBundleOf(align?.gaps ?? []), goldConflictBundleOf(align?.field)].filter((b): b is LoopBundle => !!b),
-  ...partBundlesOf(partRows),
+  ...partBundlesOf(partRows, partFile?.coverage?.untyped ?? null),
 ];
 const unplaced = [...miss.unplaced];
 const todayN: Partial<Record<LoopTypeKey, number>> = {};
@@ -119,6 +119,8 @@ async function main() {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${day}.json`), JSON.stringify(plan, null, 1));
   writeFileSync(join(dir, "latest.json"), JSON.stringify(plan, null, 1));
+  // 晩の鎖は最後の1行を係のログに残す＝朝の1行と点検をここに（--write・--ledger=on の行はこの後に出る）
+  console.log(`書いた: exam-fix-loop/${day}.json（台帳 ${ledgerRead ? "読んだ" : "読まない回"}・流れの点検 ${flow.ok ? "緑" : "赤"}）｜${morning.replace(/^-\s*/, "")}`);
   if (!sb) return;
   if (doWrite) {
     const { error } = await sb.from("quality_daily").upsert(loopQualityRows(m, byKind, day, "scripts/exam-fix-loop.ts（作業員W1・#1786）"), { onConflict: "day,metric,scope" });

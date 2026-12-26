@@ -73,8 +73,14 @@ ok("決めの届き・正解の食い違い・部品の束", () => {
   assert.equal(goldConflictBundleOf({ conflicts: 0, retired: 0 }), null);
   assert.equal(goldConflictBundleOf({ conflicts: 2, retired: 1 })?.n, 3);
   const pr = (key: string, o: Partial<PartRowLite>): PartRowLite => ({ key, name: key.toUpperCase(), hold: 3, delivered: { ok: 1, of: 1 }, used: { ok: 1, of: 1 }, reflected: { ok: 0, of: 0 }, pair: null, lift: { verdict: "—" }, gaps: [], ...o });
-  const ps = partBundlesOf([pr("a", { gaps: ["型が表に無い（試験はプロンプトの1行から）"] }), pr("b", { gaps: ["使うの目印が無い"] }), pr("c", { delivered: { ok: 0, of: 4 } }), pr("d", { hold: 0, gaps: ["型が表に無い"] }), pr("e", {})]);
-  assert.deepEqual(ps.map((b) => [b.type, b.ids.join(",")]), [["t.part_untyped", "a"], ["l.part_uncounted", "b"], ["l.part_unreached", "c"]], "持つの無い部品（d）と欠けの無い部品（e）は入れない");
+  // 欠けの文は app/lib/part-reach.ts の partReachOf の文そのもの（型の決まらない部品と仕組みの印）
+  const UNT = "型: (a)(b)(c) が決まらない（表に無く・1行の目印も作れない）", MECH = "型: 仕組みの印（材料の並べ方・読み方を変える（1行を渡さない））＝使うは数えない・反映は lift";
+  const rowsP = [pr("a", { gaps: [UNT] }), pr("b", { gaps: ["使う: 1行の目印が作れない（1行の文が記録に無い）"] }), pr("c", { delivered: { ok: 0, of: 4 } }), pr("d", { hold: 0, gaps: [UNT] }), pr("e", {}), pr("m", { gaps: [MECH] })];
+  const ps = partBundlesOf(rowsP);
+  assert.deepEqual(ps.map((b) => [b.type, b.ids.join(",")]), [["t.part_untyped", "a"], ["l.part_uncounted", "b"], ["l.part_unreached", "c"]], "持つの無い部品（d）・欠けの無い部品（e）・仕組みの印（m＝表で型が決まっている）は入れない");
+  const ps2 = partBundlesOf(rowsP, ["e", "d"]);
+  assert.deepEqual(ps2.map((b) => [b.type, b.ids.join(",")]), [["t.part_untyped", "e"], ["l.part_uncounted", "b"], ["l.part_unreached", "c"]], "表に無い一覧がある時はそれで決める（試験で型が読めた e も表に無ければ数える・持つの無い d は入れない・a は表にある＝数えない）");
+  assert.equal(partBundlesOf(rowsP, []).some((b) => b.type === "t.part_untyped"), false, "一覧が空＝全部表にある");
 });
 
 // ── ② 束ねる先（分かれ道: 表の行｜同じ頭の行｜新しい子｜聞く候補）と悪い入力（柱の食い違い・柱が無い・型が表に無い）
@@ -97,6 +103,9 @@ ok("束ねる先", () => {
   assert.equal(d.problem, "pillar_mismatch", "表の柱（2）と台帳の親（1783）が食い違う");
   const e: LoopPlacement = placeBundle({ type: "f.rule_absent" }, rows);
   assert.equal(e.action, "ask", "決めが無い＝聞く候補（台帳に足さない）");
+  // 12/26 統括役: 型が表に無い部品は柱3 の子 #1828 に束ねる（新しい子を作らない）
+  const t: LoopPlacement = placeBundle({ type: "t.part_untyped" }, [...rows, { id: 1828, title: "部品の型が表に無い部品を PART_SPEC に入れる", stage: "todo", parent_id: 1778 }]);
+  assert.deepEqual([t.action, t.rowId, t.parentId], ["bundle", 1828, 1778], "型が表に無い部品は #1828 へ");
   const bad: Record<string, LoopType> = { "q.reply_aix": { kind: "quality", pillar: 42, row: null, head: "試験の輪: 柱の無い型の見本", ja: "柱の無い型" } };
   assert.equal(placeBundle({ type: "q.reply_aix" }, rows, bad).problem, "no_pillar", "柱が無い");
   assert.equal(placeBundle({ type: "q.reply_text" }, rows, bad).problem, "unknown_type", "型が表に無い");

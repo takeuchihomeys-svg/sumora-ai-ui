@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import {
   PART_SPEC, PART_ROWS, PART_EXTRA_ROWS, anchorsOf, kindOfAnchors, anchorHit, moveMatches, sentMatches, nearOpinionRecOf, finalMoveOf,
-  partReachOf, partReachTable, partGapList, partReachSummary, partMarkerCoverage, partReachLine, partReachLines, liftOf, LIFT_MIN,
+  partReachOf, partReachTable, partGapList, partReachSummary, partMarkerCoverage, partReachLine, partReachLines, liftOf, LIFT_MIN, PART_VIA_JA,
   type ReachTurn, type AixVocab,
 } from "../part-reach";
 import { OWN_ROWS, decisionSourceUsed } from "../conductor-ownership";
@@ -234,6 +234,69 @@ t("表の目印の数: 今の目印（USED_MARKERS・used）より少なくな�
   assert.equal(more.usedMarker, base.usedMarker + 2);
   assert.equal(more.reflectTarget, base.reflectTarget + 1); // 決まり（c）は番で反映を数えない
   assert.equal(base.liftOnly, base.parts - base.reflectTarget);
+});
+
+t("12/26 足した型（本番の持つの多い順の22部品）: 決めた型のとおり・(a) は勧めの関数を持たず1行の AIX の語から・外へ渡すは型なし・表の外へ渡すだけの部品の訳は「表に無く」と言わない", () => {
+  const want: Record<string, string> = {
+    chain_insight: "move", station_ours_split: "move", branch_split: "move",
+    condition_tiers: "fact", move_in_line: "fact", unanswered: "fact", check_now_possible: "fact", topic_state: "fact", viewed_state: "fact",
+    check_order_guide: "rule", ack_confirm: "rule",
+    relation_effect: "via:intake", relation_reply_speed: "via:intake", relation_promise: "via:intake", relation_deep: "via:intake",
+    application_line_docs_only: "mech", estimate_keep_alt: "mech", substate_also_at: "mech", overdue_pickup_strict: "mech", overdue_check_strict: "mech", our_parts_wide: "mech", tiers_keep_pickup_aix: "mech",
+  };
+  for (const [k, w] of Object.entries(want)) {
+    const s = PART_SPEC[k];
+    assert.ok(s, `表に無い ${k}`);
+    rowOf(k);
+    const got = s.mech ? "mech" : s.via ? `via:${s.via}` : s.kind ?? "-";
+    assert.equal(got, w, k);
+    if (s.kind === "move") assert.equal(s.rec, undefined, `${k}: 勧めは1行の AIX の語から`);
+  }
+  assert.equal(Object.keys(want).length, 22);
+  // (a) 1行の AIX の語から勧めが決まる（試験はプロンプトの差の1行）・本番の1行の文が無い番は勧めの印が無い
+  const a = reachOf("chain_insight", { d: { mtk: "chain_insight", aix: "property_send" }, lines: { chain_insight: ["【連鎖の見立て】竹内さん本人は AIX【物件ピックアップした】（60%）"] } }, VOCAB);
+  assert.deepEqual([a.kind, a.rec, a.used], ["move", "property_send", true]);
+  const a0 = reachOf("chain_insight", { d: { mtk: "chain_insight", aix: "property_send" } }, VOCAB);
+  assert.deepEqual([a0.kind, a0.used], ["move", null]);
+  assert.ok(a0.why.includes("使う: 勧めの一手の印が無い"));
+  // (b) 事実: 1行が無い番は目印が作れない（型の欠けではない）
+  const b = reachOf("move_in_line", { d: { mtk: "move_in_line" } });
+  assert.equal(b.kind, "fact"); assert.ok(!b.why.some((w) => w.startsWith("型:")));
+  // 外へ渡す（型なし）: 届くは数えない・訳は「表は外へ渡すだけ」
+  const v = reachOf("relation_effect", { d: { mtk: "relation_effect" } });
+  assert.equal(v.delivered, null); assert.ok(v.why.includes("届く: 入口の統括へ渡す"));
+  assert.ok(v.why.some((w) => w.startsWith("型: (a)(b)(c) が決まらない（表は外へ渡すだけ")), "表にある部品は「表に無く」と言わない");
+  // 表に無い部品は今まで通り
+  const untypedKey = PART_ROWS.find((r) => !PART_SPEC[r.key] && r.mark)!.key;
+  assert.ok(reachOf(untypedKey, { d: { mtk: rowOf(untypedKey).mark! } }).why.some((w) => w.startsWith("型: (a)(b)(c) が決まらない（表に無く")));
+});
+
+// 2026-12-26 作業員W1（台帳 #1828）: 試験では持つのに型が表に無かった 21部品
+t("12/26 #1828 の型（試験の持つのある21部品）: 決めた型のとおり・見積の駅の次の一手は返信の勧め・書き手へ渡すは届くを数えない", () => {
+  const want: Record<string, string> = {
+    ack_soft_next: "move", backplan_next_stone: "move", route_next_by_turn: "move", brought_check_pending: "move", route_estimate_next: "move",
+    station_state: "fact", pickup_why: "fact", customer_karte: "fact", estimate_reaction: "fact", fulfil_turn: "fact", info_fill: "fact",
+    move_in_past_line: "fact", move_in_later_state: "fact", unscored_wish_line: "fact", pickup_fit_now: "fact", substate_multi_station: "fact", substate_fact: "fact", area_plan_line: "fact",
+    backplan_to_writer: "via:writer", aims_after_aix: "via:record",
+    substate_context: "mech",
+  };
+  assert.equal(Object.keys(want).length, 21);
+  for (const [k, w] of Object.entries(want)) {
+    const s = PART_SPEC[k];
+    assert.ok(s, `表に無い ${k}`);
+    rowOf(k);
+    const got = s.mech ? "mech" : s.via ? `via:${s.via}` : s.kind ?? "-";
+    assert.equal(got, w, k);
+    if (s.kind === "move" && k !== "route_estimate_next") assert.equal(s.rec, undefined, `${k}: 勧めは1行の AIX の語から`);
+  }
+  // 見積の駅の次の一手（route-estimate-next の ESTIMATE_NEXT_REPLY.aix は空＝返信）: 勧めは返信
+  const e = reachOf("route_estimate_next", { d: { mtk: rowOf("route_estimate_next").mark ?? "route_estimate_next", aix: "" } });
+  assert.deepEqual([e.kind, e.rec], ["move", ""]);
+  // 書き手へ渡す: 届くは数えない・訳は書き手
+  const w = reachOf("backplan_to_writer", { d: { mtk: rowOf("backplan_to_writer").mark ?? "backplan_to_writer" } });
+  assert.equal(w.delivered, null); assert.ok(w.why.includes("届く: 書き手へ渡す（ブレインへは入らない）"));
+  // 外へ渡すの語の表は型の全部に名がある（足した writer の訳の抜けを止める）
+  for (const v of ["intake", "desk", "record", "writer"] as const) assert.ok(PART_VIA_JA[v], v);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

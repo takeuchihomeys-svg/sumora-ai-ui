@@ -107,7 +107,7 @@ import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 import { worthGate, loadOffPass } from "./lib/exam-worth";
 import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
 import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
-import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs } from "./lib/exam-night-jobs";
+import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs, nightResultsMorningSteps } from "./lib/exam-night-jobs";
 import type { RealmissAutoMark, RealmissGateCounts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
@@ -2531,6 +2531,16 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             saveNightOut(nightOutDirOf(examCacheRoot(), nr.key), "audit-night-results-morning", nightOutBodyOf({ name: "前の晩の結果の読み（朝の回・#1599）", args: nrArgs, status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
             const ups = String(r.stdout ?? "").split(/\r?\n/).filter((l) => /で on にした$/.test(l.trim())).length;
             log(`前の晩の結果の読み（朝の回・晩 ${nr.key}・列が${qEmptyNr ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・段上げ ${ups}・${Math.round((Date.now() - t0) / 1000)}秒`);
+            // 2026-12-26 作業員W1（台帳 #1786・統括役 12/26「exam-conductor の朝の鎖（nightResultsMorningArgs の並び）に同じ1行を足すのも OK（LLM 0・約3秒・合流の時に私が見ます）」）:
+            //   連携の4つ（晩の初めと同じ1行 EXAM_PART_REACH_STEP）を朝の回にも流す＝その晩の実際の外れの対を同じ朝に数える（晩の初めだけだと朝の報告が1晩遅れる）。
+            //   出力は night-out/<晩>/<台本>-morning.txt（晩の初めの出力を上書きしない）。落ちても次へ進む
+            for (const st of nightResultsMorningSteps()) {
+              const t1 = Date.now();
+              const r2 = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
+              saveNightOut(nightOutDirOf(examCacheRoot(), nr.key), `${nightOutNameOf(st.args, new Set())}-morning`, nightOutBodyOf({ name: `${st.name}（朝の回）`, args: st.args, status: r2.status, sec: Math.round((Date.now() - t1) / 1000), stdout: String(r2.stdout ?? ""), stderr: String(r2.stderr ?? ""), at: new Date().toISOString() }));
+              const last2 = String(r2.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+              log(`${st.name}（朝の回・晩 ${nr.key}）: ${r2.status === 0 ? "済み" : `落ちた（終わりの番号 ${r2.status}${r2.error ? "・" + r2.error.message : ""}）`}・${Math.round((Date.now() - t1) / 1000)}秒${last2 ? `・${last2.slice(0, 160)}` : ""}`);
+            }
           } }
         if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）", si.day)) {
           mkdirSync(MARKS, { recursive: true });
