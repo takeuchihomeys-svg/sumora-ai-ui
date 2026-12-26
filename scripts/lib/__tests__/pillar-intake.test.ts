@@ -1,6 +1,6 @@
 // scripts/lib/__tests__/pillar-intake.test.ts — 柱の外の行を柱の列へ入れる決まりの試験（台帳 #1837・KB e237c114）
 import assert from "node:assert/strict";
-import { IMPROVE_FLOW_BOTTLENECKS } from "../improve-flow-bottlenecks";
+import { IMPROVE_FLOW_BOTTLENECKS, MECHANISM_PARTS, mechanismParts, mechanismLines, type FlowResult } from "../improve-flow-bottlenecks";
 import type { FlowFacts } from "../improve-flow-bottlenecks";
 import { headOf, countOf, bundleKeys, rankRows, pickPillar, pickPillarBalanced, pillarMembership, outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, closeBasis, measureWait, DONE_LINE_SINCE, hasProductionMeasure, bundleKeyOfTitle, openBundles, rowBundleKey, nextOrders, placeFloating, rootsToPlace, intakeLine, type IntakeRow, type PillarLedgerRow, type PillarPick } from "../pillar-intake";
 
@@ -221,6 +221,28 @@ t("済みの線: 線の後の根拠なしは赤・数待ち（期限の中）は
   const g = row.judge(f({ closedNoMeasure: [], closedWaiting: 2, closedBeforeLine: 40 }));
   assert.equal(g.state, "ok"); assert.match(g.why, /数待ち（期限の中）2本.*見直しの行で見る/);
   assert.match(row.judge(f({ closedNoMeasure: [{ id: 61, title: "x", owner: null, origin: null, why: "数待ちの期限切れ" }] })).why, /数待ちの期限切れ 1本/);
+});
+
+// ── 質を上げる仕組みの8つの部品（KB 4b0a6d3c）──
+/** まだ作っていない部品の行（作った人はこの名簿から外す＝外さないと下の試験が落ちる） */
+const MECHANISM_NOT_BUILT = new Set(["weakness_table_linked", "pillar_next_ranked", "exam_from_all_records", "auto_stage_moves", "four_counts_tool"]);
+t("8つの部品: 結ぶ行はどれも流れの点検にあるか、まだ作っていない名簿にある（打ち間違いで「未」のまま残さない）", () => {
+  const ids = new Set(IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id));
+  assert.equal(MECHANISM_PARTS.length, 8);
+  for (const p of MECHANISM_PARTS) for (const id of p.rows) assert.ok(ids.has(id) || MECHANISM_NOT_BUILT.has(id), `${p.no} の ${id} が流れの点検にも名簿にも無い`);
+  for (const id of MECHANISM_NOT_BUILT) assert.ok(!ids.has(id), `${id} はもう流れの点検にある＝MECHANISM_NOT_BUILT から外す`);
+});
+t("8つの部品の状態: 行が無い＝未・一部だけ＝半・赤があれば赤・全部緑＝緑", () => {
+  const ok = (id: string): FlowResult => ({ id, label: id, state: "ok", why: "", owner: "統括役", next: "" });
+  const all = IMPROVE_FLOW_BOTTLENECKS.map((r) => ok(r.id));
+  const ps = new Map(mechanismParts(all).map((p) => [p.no, p.state]));
+  assert.deepEqual([...ps.values()], ["緑", "緑", "未", "未", "未", "未", "半", "緑"]);
+  const withBad = all.map((r) => (r.id === "closed_without_measure" ? { ...r, state: "bad" as const, why: "根拠の無い閉じ 3本" } : r));
+  assert.equal(mechanismParts(withBad).find((p) => p.no === "⑦")?.state, "赤");
+  const lines = mechanismLines(all);
+  assert.match(lines[0], /^- 仕組みの8つの部品: 緑 3\/8（KB 4b0a6d3c・完全＝8つとも緑）｜①緑 ②緑 ③未 ④未 ⑤未 ⑥未 ⑦半 ⑧緑$/);
+  assert.ok(lines.some((l) => l.includes("③") && l.includes("作っていない（#1837・統括役）")));
+  assert.ok(lines.some((l) => l.includes("⑦") && l.includes("four_counts_tool がまだ（#1838・#1770")));
 });
 
 console.log(`pillar-intake（点検の数え・自動の入口）: ok ${ok}`);

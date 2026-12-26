@@ -25,7 +25,7 @@ import { checkConductor, CAUSE_JA, type Cause } from "./check-conductor";
 import { checkFoundation } from "./check-foundation";
 import { checkStale } from "./check-stale";
 import { checkImproveFlow } from "./check-improve-flow"; // 2026-12-23 統括役（KB 9e0ef8e5）: 改善を回す流れの詰まり
-import { flowMorningLines, flowLedgerTitle } from "./lib/improve-flow-bottlenecks";
+import { flowMorningLines, flowLedgerTitle, mechanismParts } from "./lib/improve-flow-bottlenecks";
 import { checkDecisionsReflected, decisionsMorningLines, offFixTop } from "./check-decisions-reflected";
 import { scanStageReach, overrideEnvOnly, overrideEnvOnlyLines } from "./lib/stage-coverage";
 import { maskNames } from "./lib/decisions-reflected";
@@ -588,6 +588,8 @@ async function main() {
     if (fl) {
       const bad = fl.results.filter((r) => r.state === "bad");
       coreRows.push({ metric: "core:flow_block", value: bad.length, n: fl.results.length });
+      // 2026-12-26 統括役（KB 4b0a6d3c）: 質を上げる仕組みの8つの部品の緑の数（完全＝8）。始めの表示と毎日の推移で見る
+      { const ps = mechanismParts(fl.results); coreRows.push({ metric: "core:mechanism_parts", value: ps.filter((p) => p.state === "緑").length, n: ps.length }); }
       lines.push(...flowMorningLines(fl.results));
       for (const r of bad) {
         coreFix.push(`改善の流れの詰まり: ${r.label}（${r.why.slice(0, 50)}）→ ${currentOwnerOf(r.owner)}`);

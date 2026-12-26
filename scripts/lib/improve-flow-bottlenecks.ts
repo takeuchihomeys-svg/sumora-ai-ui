@@ -1612,10 +1612,52 @@ export function judgeFlow(f: FlowFacts, rows: ReadonlyArray<FlowRow> = IMPROVE_F
 export const flowLedgerTitle = (r: FlowResult) => `改善の流れの詰まり: ${r.label}`;
 
 /** 朝の1枚の行 */
+// ── 質を上げる仕組みの8つの部品（KB 4b0a6d3c）──
+// 2026-12-26 統括役（竹内さん 12/26 16時台「まず仕組みを完全に整える必要がある」・「これでおねがい！！ちゃんと仕組整えて必ず完了までできるように」）:
+//   「完全」＝朝の点検で8つが全部緑。部品ごとに流れの点検の行（id）を結ぶ。結ぶ行がまだ無い部品は「未」（作っていない物を緑にしない）・一部だけある物は「半」。
+//   部品を作る人は、ここに書いた id の行を IMPROVE_FLOW_BOTTLENECKS に足し、試験の MECHANISM_NOT_BUILT から外す（試験が両方を見張る）
+export type MechanismPart = { no: string; label: string; rows: ReadonlyArray<string>; ledger: ReadonlyArray<number>; owner: string };
+export const MECHANISM_PARTS: ReadonlyArray<MechanismPart> = [
+  { no: "①", label: "入口（見つけた行を3時間ごとに柱の列へ）", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
+  { no: "②", label: "柱の外 0", rows: ["work_outside_pillars"], ledger: [1837], owner: "統括役" },
+  { no: "③", label: "弱い所の表（brain_weaknesses）を台帳に結ぶ", rows: ["weakness_table_linked"], ledger: [1837], owner: "統括役" },
+  { no: "④", label: "第2の竹内で柱の次を並べる（当たりも数える）", rows: ["pillar_next_ranked"], ledger: [1837], owner: "統括役" },
+  { no: "⑤", label: "試験の質（問題と物差しは竹内さんの全部の記録から）", rows: ["exam_from_all_records"], ledger: [1835], owner: "作業員W2" },
+  { no: "⑥", label: "試験の結果で自動の on と戻し", rows: ["auto_stage_moves"], ledger: [1640], owner: "作業員W2" },
+  { no: "⑦", label: "済みの線と4つの数（持つ→届く→使う→反映）", rows: ["closed_without_measure", "four_counts_tool"], ledger: [1838, 1770], owner: "統括役・作業員W1" },
+  { no: "⑧", label: "見張りが動いている（見張り・繰り返す仕事・朝の自己改善）", rows: ["watch_running", "recurring_jobs_running", "self_improve_success_26h"], ledger: [1783], owner: "統括役" },
+];
+export type MechanismState = "緑" | "赤" | "？" | "未" | "半";
+
+/** 部品ごとの状態: 結ぶ行が1つも無い＝未・どれか赤＝赤・どれか？＝？・全部緑だが無い行がある＝半・全部緑＝緑 */
+export function mechanismParts(results: ReadonlyArray<FlowResult>): Array<MechanismPart & { state: MechanismState; why: string }> {
+  const by = new Map(results.map((r) => [r.id, r]));
+  return MECHANISM_PARTS.map((p) => {
+    const have = p.rows.map((id) => by.get(id)).filter((r): r is FlowResult => !!r);
+    const missing = p.rows.filter((id) => !by.has(id));
+    const state: MechanismState = !have.length ? "未" : have.some((r) => r.state === "bad") ? "赤" : have.some((r) => r.state === "unknown") ? "？" : missing.length ? "半" : "緑";
+    const who = `${p.ledger.map((x) => `#${x}`).join("・")}・${p.owner}`;
+    const why = state === "未" ? `作っていない（${who}）`
+      : state === "半" ? `${missing.join("・")} がまだ（${who}）`
+      : have.filter((r) => r.state !== "ok").map((r) => r.why.slice(0, 70)).join("／");
+    return { ...p, state, why };
+  });
+}
+
+/** 朝の1枚の頭に出す8つの部品（緑の数と、緑でない部品の理由） */
+export function mechanismLines(results: ReadonlyArray<FlowResult>): string[] {
+  const ps = mechanismParts(results);
+  return [
+    `- 仕組みの8つの部品: 緑 ${ps.filter((p) => p.state === "緑").length}/${ps.length}（KB 4b0a6d3c・完全＝8つとも緑）｜${ps.map((p) => `${p.no}${p.state}`).join(" ")}`,
+    ...ps.filter((p) => p.state !== "緑").map((p) => `  - ${p.no} ${p.label}: ${p.state}｜${p.why}`),
+  ];
+}
+
 export function flowMorningLines(results: ReadonlyArray<FlowResult>): string[] {
   const bad = results.filter((r) => r.state === "bad");
   return [
     `### 芯: 改善の流れの詰まり（赤 ${bad.length}/${results.length}・KB 9e0ef8e5・赤は質の直しより先に埋める）`,
+    ...mechanismLines(results),
     ...results.map((r) => `- ${r.state === "bad" ? "赤" : r.state === "ok" ? "緑" : "？"}｜${r.label}｜${r.why}${r.state === "bad" ? `｜→ ${r.next}` : ""}`),
   ];
 }
