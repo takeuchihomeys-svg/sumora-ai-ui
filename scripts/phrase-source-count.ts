@@ -10,6 +10,12 @@
 // 2026-12-26 作業員W1（統括役の頼み「何卒を ①今の決め（b579ad45 の線）②NANISOTSU_BY_END_ROLE を on にした時の決め の2通りで出し、竹内さんの実際の文と比べる」）:
 //   同じ番で何卒の比べも数える（scripts/lib/nanisotsu-compare.ts・試験 scripts/lib/__tests__/nanisotsu-compare.test.ts・quality_daily の phrase_nanisotsu:*）。
 //   初回か（出口が触らない番）は送信の記録から決める: その番の1分より前にこちらの送信が無く、読む期間より前にも無い番。
+// 2026-12-26 作業員W1（統括役の頼み「同じ型（同じ番の指示どうしが逆を言う）を、何卒以外の句（開口語・締め・絵文字）でも全部の番で数える」）:
+//   同じ番で、書き手に渡した指示どうし（⏰ 挨拶・🔚 締め・🙏 何卒の注記・🤝 了承の注記・🔁 セルの型）と、指示と出口が、同じ句で逆を言う番を数える
+//   （scripts/lib/instruction-conflict.ts・試験 scripts/lib/__tests__/instruction-conflict.test.ts・quality_daily の phrase_conflict:*）。
+//   注記とセルの型は今のコードの文をその番の場面に当てる（コードの既定: TAKEUCHI_FORM_R13 on・NANISOTSU_BY_END_ROLE off）。
+//   🔚 が支える一言の行に替わる番（turnNeedsSupport）は 🔚 の言い分にしない。PAIR_BRAIN_FIRST_WIDE（12/26 10:15 から pct:50）の後の番は
+//   型を見せたか分からない＝型の言い分にせず数だけ出す。CLOSER_COMMIT_RULE_FIRST_ONLY は env だけで読めない＝外れたかもしれない全力は言い分にしない。
 //
 // 使い方:
 //   npx tsx --env-file=.env.local scripts/phrase-source-count.ts [--from=2026-07-11] [--days=N] [--all-staff] [--sample=N] [--write]
@@ -23,11 +29,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { isTestConversation } from "../app/lib/test-conversations";
-import { PAIR_MATRIX } from "../app/lib/reply-context";
+import { PAIR_MATRIX, normalizeCustomerText } from "../app/lib/reply-context";
+import { isAckOnlyAgree, nanisotsuNote } from "../app/lib/takeuchi-reply-form-r13";
+import { resolveReplyScene } from "../app/lib/reply-scene";
+import { turnNeedsSupport, type TurnContract } from "../app/lib/turn-contract";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { aggregateNani, naniCompareOf, naniDecisionMisses, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
+import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
+
+/** PAIR_BRAIN_FIRST_WIDE を pct:50 にした時刻（rollout_overrides 12/26 10:15 JST）。この後の番は型を見せたか会話ごとに分かれる */
+const PAIR_BRAIN_FIRST_WIDE_FROM_MS = Date.parse("2026-12-26T01:15:00.000Z");
 
 const args = process.argv.slice(2);
 const arg = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -44,6 +57,8 @@ const REPLY_SOURCES = ["line_reply", "rag_excluded", "pii_excluded"];
 type Row = {
   id: string; conversation_id: string | null; created_at: string; ai_draft: string | null; sent_reply: string | null; aix_action: string | null;
   g: PhraseTurnIn["greeting"]; c: PhraseTurnIn["closer"]; pp: Record<string, unknown> | null; cell: string | null;
+  /** 食い違いの型の数えに使う（読むだけ・本文は書かない）: お客様の文・送った件数・お客様の返しの種類・ブレインの番の取り決め */
+  cm: string | null; psc: unknown; tpc: string | null; tc: unknown;
 };
 
 const jstHour = (ms: number) => new Date(ms + 9 * 3_600_000).getUTCHours();
@@ -88,7 +103,7 @@ async function main(): Promise<void> {
   const rows: Row[] = [];
   for (let off = 0; ; off += 200) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, conversation_id, created_at, ai_draft, sent_reply, aix_action, g:reply_context_snapshot->greeting, c:reply_context_snapshot->closer, pp:reply_context_snapshot->postprocess, cell:reply_context_snapshot->turnPair->>ruleId")
+      .select("id, conversation_id, created_at, ai_draft, sent_reply, aix_action, g:reply_context_snapshot->greeting, c:reply_context_snapshot->closer, pp:reply_context_snapshot->postprocess, cell:reply_context_snapshot->turnPair->>ruleId, cm:customer_message, psc:reply_context_snapshot->ledger->facts->propertiesSentCount, tpc:reply_context_snapshot->turnPair->>customer, tc:reply_context_snapshot->turnContract")
       .gte("created_at", from).lt("created_at", to).in("entry_source", REPLY_SOURCES).not("ai_draft", "is", null).not("sent_reply", "is", null)
       .order("created_at", { ascending: true }).range(off, off + 199);
     if (error) { console.error("読めない:", error.message); process.exit(1); }
@@ -158,6 +173,30 @@ async function main(): Promise<void> {
   })));
   const naniBad = selfCheckNani(nani);
   if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
+  // 食い違いの型（同じ番の指示どうし・指示と出口が同じ句で逆を言う）。注記・型は今のコードの文をその番の場面に当てる（呼ぶ所は generate-reply と同じ関数）
+  let exampleMaybeHidden = 0, supportCloser = 0;
+  const conf = aggregateConflicts(picked.map((r) => {
+    const first = firstContactOf(r.conversation_id as string, r.created_at);
+    const customerText = String(r.cm ?? "");
+    const ackOnly = isAckOnlyAgree(customerText);
+    const support = turnNeedsSupport(r.tc && typeof r.tc === "object" ? (r.tc as TurnContract) : null);
+    if (support) supportCloser++;
+    const closer = support ? null : r.c; // 🔚 は支える一言の行に替わる（締めの決めの言い分は書き手に届いていない）
+    const note = nanisotsuNote({ scene: resolveReplyScene({ customerText }).scene, isFirstContact: first, ackOnly }, {}); // コードの既定（R13 on・END_ROLE off）
+    const rule = r.cell ? (PAIR_MATRIX.find((x) => x.id === r.cell) ?? null) : null;
+    const hidden = !!rule && Date.parse(r.created_at) >= PAIR_BRAIN_FIRST_WIDE_FROM_MS;
+    if (hidden) exampleMaybeHidden++;
+    const example = hidden ? null : shownCellExample(rule, { propertiesSentCount: r.psc, customerNorm: normalizeCustomerText(customerText) });
+    return instructionConflictOf({
+      draft: r.ai_draft, sent: r.sent_reply, isFirstContact: first,
+      noteLean: nanisotsuNoteLean(note, closer?.kind ?? null), ackNote: ackOnly,
+      greeting: r.g ?? null, closer: closer ?? null, example,
+      exampleCommitMaybeStripped: r.tpc === "condition_change" && !first,
+      exitEdits: r.pp && typeof r.pp === "object" ? (r.pp as { exitEdits?: unknown }).exitEdits : undefined,
+    });
+  }));
+  const confBad = selfCheckConflicts(conf);
+  if (confBad.length) { console.error("食い違いの型の数が揃わない（書かない）:", confBad.slice(0, 8).join(", ")); process.exit(1); }
 
   // 画面に出す（鍵と数だけ）
   const top = (o: Record<string, number>, n: number) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -180,17 +219,26 @@ async function main(): Promise<void> {
   console.log("今の決めが竹内さんと食い違う型（初回か.締めの決めの理由.セル・外れの多い順 5つ: 外れ/番・決めが付けると言った・竹内さんが付けた・今の下書き・on）:");
   for (const m of naniDecisionMisses(nani, 5)) console.log(`  ${String(m.miss).padStart(4)}/${String(m.n).padEnd(4)} 付ける ${String(m.nowTrue).padStart(3)}  付けた ${String(m.tk).padStart(3)}  下書き ${String(m.draftFit).padStart(3)}  on ${String(m.onFit).padStart(3)}  ${m.key}`);
   if (Object.keys(nani.problems).length) console.log(`何卒の比べの入力の点検: ${JSON.stringify(nani.problems)}`);
+  console.log(`\n${conflictSummaryLine(conf)}`);
+  console.log(`  （どれかの句: 指示どうし ${conf.anyInst}・指示と出口 ${conf.anyExit}／🔚 が支える一言に替わった番 ${supportCloser}・型を見せたか分からない番 ${exampleMaybeHidden}${Object.keys(conf.unknown).length ? `・言い分にしなかった ${JSON.stringify(conf.unknown)}` : ""}）`);
+  const sideLine = (k: { tkA: number; tkB: number; tkNone: number; draftA: number; draftB: number; draftNone: number }) => `竹内さん 左 ${k.tkA}・右 ${k.tkB}${k.tkNone ? `・どちらでも無い ${k.tkNone}` : ""}／下書き 左 ${k.draftA}・右 ${k.draftB}${k.draftNone ? `・どちらでも無い ${k.draftNone}` : ""}`;
+  console.log("食い違いの型（指示どうし・多い順 8つ・鍵は 句.左の出所_値~右の出所_値）:");
+  for (const k of topConflictKeys(conf, "inst")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
+  console.log("食い違いの型（指示と出口・多い順 8つ）:");
+  for (const k of topConflictKeys(conf, "exit")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
+  if (Object.keys(conf.problems).length) console.log(`食い違いの型の入力の点検: ${JSON.stringify(conf.problems)}`);
   if (problems.size) console.log(`\n入力と報告の点検: ${JSON.stringify(Object.fromEntries(problems))}`);
   for (const s of samples) console.log(`\n[例] ${s.id8} ${s.at} ${JSON.stringify({ trace: s.report.trace, lineage: s.report.lineage, edit: s.report.edit, opener: s.report.opener, diffs: s.report.diffs })}`);
 
   const scope = ALL_STAFF ? "all" : "takeuchi";
   mkdirSync(OUT_DIR, { recursive: true });
   const outF = join(OUT_DIR, `${day}-${scope}${DAYS > 0 ? `-d${DAYS}` : ""}.json`);
-  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg, nanisotsu: nani }, null, 1));
+  writeFileSync(outF, JSON.stringify({ day, scope, from, to, turns: agg.turns, problems: Object.fromEntries(problems), aggregate: agg, nanisotsu: nani, conflicts: { ...conf, supportCloser, exampleMaybeHidden } }, null, 1));
   console.log(`\n書いた: ${outF}`);
 
   if (!WRITE) { console.log("（quality_daily には書かない: --write で・22〜8時だけ）"); return; }
-  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
+  const confRows = conflictMetricRows(conf).map((m) => (m.metric === "phrase_conflict:turns" ? { ...m, detail: { ...m.detail, supportCloser, exampleMaybeHidden } } : m));
+  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
   for (let i = 0; i < metricRows.length; i += 200) {
     const { error } = await sb.from("quality_daily").upsert(metricRows.slice(i, i + 200), { onConflict: "day,metric,scope" });
     if (error) { console.error("書けない:", error.message); process.exit(1); }
