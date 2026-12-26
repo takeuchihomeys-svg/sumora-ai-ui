@@ -11,6 +11,8 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { altUsageUsd, claudeUsageUsd } from "../app/lib/llm-price";
+import { splitTestClaudeUsage } from "../app/lib/llm-test-mode";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { execFileSync } from "node:child_process";
 import { classifyJob, effMetrics, worseNight, proposalFor, REASON_JA, type EffJob, type EffMetrics } from "./lib/exam-efficiency";
 
@@ -83,6 +85,23 @@ function resultDirs(): string[] {
         else cost[i].ds += altUsageUsd(r as never);
       }
       if (rs.length < 1000) break;
+    }
+  }
+  // 1b) 2026-12-26 作業員W1（台帳 #1800）: テストの Claude を 漏れ・許した（LLM_TEST_ALLOW_CLAUDE・env の :allow）・最後の確かめ に分ける。
+  //   数え方は test-llm-usage の ② と1つ（app/lib/llm-test-mode の splitTestClaudeUsage）・テストの env（local:*）の Claude の行だけ読む（全部の route＝開発サーバ /api/* も）
+  //   関所（--gate・積む前に毎回流す）では読まない（費用の数えだけ）
+  const claudeKinds = nights.map(() => ({ leak: 0, allowed: 0, allowedUsd: 0, final: 0 }));
+  if (!arg("gate")) {
+    // 1,000行切れの関所（supabase-limit-guard）: .limit(1000) の頁送りでなく fetchAllRows（.order("id").range）で読む
+    type ClaudeRow = { id: number; model: string | null; created_at: string; status: number | null; error_type: string | null; env: string | null };
+    const rs = await fetchAllRows<ClaudeRow>((from, to) => sb.from("llm_usage_logs").select("id, model, created_at, status, error_type, env, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id")
+      .gte("created_at", new Date(wins[0][0]).toISOString()).lt("created_at", new Date(wins[wins.length - 1][1]).toISOString()).like("env", "local:%").ilike("model", "claude%").order("id", { ascending: true }).range(from, to), { max: 50_000, label: "audit-night-cost テストの Claude" });
+    const byNight = new Map<number, ClaudeRow[]>();
+    for (const r of rs) { const i = nightOf(Date.parse(r.created_at)); if (i < 0) continue; const l = byNight.get(i); if (l) l.push(r); else byNight.set(i, [r]); }
+    for (const [i, list] of byNight) {
+      const sp = splitTestClaudeUsage(list);
+      claudeKinds[i].leak += sp.leak.length; claudeKinds[i].allowed += sp.allowed.length; claudeKinds[i].final += sp.final.length;
+      claudeKinds[i].allowedUsd += sp.allowed.reduce((a, r) => a + claudeUsageUsd(r as never), 0);
     }
   }
   // 2) 手元: 判定（brain-exam-* の道具・DB に残らない）
@@ -204,6 +223,9 @@ function resultDirs(): string[] {
   console.log(`| 前の${days}晩の平均 | ${$(avg((c) => c.ds))} | ${$(avg((c) => c.dsJudge))} | ${$(avg((c) => c.oa))} | ${$(avg((c) => c.cl))} | ${$(avg(total))} |`);
   const ran = prev.filter((c) => total(c) > 0.01), ravg = (f: (c: Cost) => number) => (ran.length ? ran.reduce((a, c) => a + f(c), 0) / ran.length : 0);
   console.log(`| 試験のあった晩（${ran.length}晩）の平均 | ${$(ravg((c) => c.ds))} | ${$(ravg((c) => c.dsJudge))} | ${$(ravg((c) => c.oa))} | ${$(ravg((c) => c.cl))} | ${$(ravg(total))} |`);
+  // 2026-12-26 作業員W1（#1800）: テストの Claude の分け（test-llm-usage の ② と同じ関数）。漏れは 0 のはず・許した物は費用を出す
+  const ck = claudeKinds[days], ckPrev = claudeKinds.slice(0, days).reduce((a, x) => ({ leak: a.leak + x.leak, allowed: a.allowed + x.allowed }), { leak: 0, allowed: 0 });
+  console.log(`\nテストの Claude（env=local:*・全部の route）: 漏れ ${ck.leak}回${ck.leak ? " ⛔" : ""}・許した ${ck.allowed}回 $${ck.allowedUsd.toFixed(2)}・最後の確かめ ${ck.final}回（前の${days}晩の合計: 漏れ ${ckPrev.leak}・許した ${ckPrev.allowed}・12/26 より前の行は印が無い＝許した物も漏れに出る）`);
 
   console.log(`\n## 削り方ごとの効き（今夜／前の${days}晩の1晩平均）`);
   const row = (name: string, k: keyof Lever, unit: string, extra = "") => console.log(`- ${name}: ${ln[k]}${unit}／${lavg(k).toFixed(1)}${unit}${extra}`);
@@ -241,6 +263,8 @@ function resultDirs(): string[] {
     const kv: Array<[string, number | null]> = [
       ["usd", e.totalUsd], ["fixes_on", e.fixesOn], ["sure_worse", e.sure], ["better", e.better], ["usd_per_fix", e.usdPerFix], ["nodiff_share", e.noDiffShare], ["stopped_usd", e.stoppedUsd],
       ["usd_deepseek", now.ds + now.dsJudge], ["usd_openai", now.oa], ["usd_claude", now.cl], ["worse_night", wn.worse ? 1 : 0],
+      // 2026-12-26 作業員W1（#1800）: テストの Claude の漏れ（0 のはず）と許した回・額（test-llm-usage の ② と同じ関数 splitTestClaudeUsage）
+      ["claude_leak", claudeKinds[days].leak], ["claude_allowed", claudeKinds[days].allowed], ["claude_allowed_usd", Math.round(claudeKinds[days].allowedUsd * 10000) / 10000],
     ];
     const rows = kv.filter(([, v]) => v != null).map(([k, v]) => ({ day, metric: `test:efficiency:${k}`, scope: "all", value: Number(v), n: e.jobs, source: "audit-night-cost", detail: k === "worse_night" ? { why: wn.why, reason: wn.reason, night } : { night } }));
     const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });

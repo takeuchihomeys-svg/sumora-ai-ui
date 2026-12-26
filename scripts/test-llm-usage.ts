@@ -4,6 +4,8 @@
 //   テストの報告に必ず付ける数（model・回数・費用・漏れ・止めた呼び出し・試験の会話以外）を1回で出す。
 //   ① env=local*（手元）の行を env × route × action × model で数え、費用（llm-price の単価・DeepSeek は時間帯で倍）を出す
 //   ② 漏れ: env=local:deepseek-all で Claude（status<400）に行った行（0 でなければ漏れ）
+//     2026-12-26 作業員W1（#1800）: 許しで通した行（env=…:deepseek-all:allow）は漏れと分けて「許した」に出す（app/lib/llm-test-mode の splitTestClaudeUsage・status 0＝出口を越えた通信の失敗も数える。
+//     11/01〜12/26 の deepseek-all の status 0 の Claude の行は0本＝旧の 0<status<400 と数は同じ）
 //   ③ 止めた: error_type=test_blocked の行（テストの歯止めが止めた呼び出し・費用0）
 //   ④ 試験の会話（YUMA・YUMA2〜＝isTestOnlyConversation）以外の会話の行（テストでは 0 のはず）
 //     2026-12-25 作業員W2（統括役の頼み）: 前は YUMA だけを試験の会話と見て、試験のレーン（YUMA2〜）の行を全部 ⛔ と数えた（12/24 の晩 485回）＝scripts/lib/test-usage-foreign.ts
@@ -12,6 +14,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { claudeUsageUsd, altUsageUsd } from "../app/lib/llm-price";
 import { isBatchRequestId, llmSecondsByRoute, llmSecondsLine } from "../app/lib/llm-batch-mark";
+import { splitTestClaudeUsage } from "../app/lib/llm-test-mode";
 import { convHead, foreignTestRows } from "./lib/test-usage-foreign";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -48,9 +51,13 @@ async function main() {
   const batch = claude.filter((r) => isBatchRequestId(r.request_id));
   if (batch.length) console.log(`  うちバッチ（半額で数えた） ${batch.length}回 $${batch.reduce((s, r) => s + usd(r), 0).toFixed(4)}`);
   { const sec = llmSecondsLine(llmSecondsByRoute(claude)); if (sec) console.log(`  ${sec}`); }
-  const leaks = claude.filter((r) => r.env?.endsWith(":deepseek-all"));
-  console.log(`② 漏れ（deepseek-all で Claude）: ${leaks.length}回 ${leaks.length ? "⛔" : "✓"}`);
+  // 2026-12-26 作業員W1（#1800）: 漏れと許した（LLM_TEST_ALLOW_CLAUDE・env の :allow）を1つの関数で分ける（包みの終わり・開発サーバの見張り・朝の点検 audit-night-cost と同じ）
+  const sp = splitTestClaudeUsage(rows);
+  const leaks = sp.leak;
+  console.log(`② 漏れ（deepseek-all で許しの印の無い Claude）: ${leaks.length}回 ${leaks.length ? "⛔" : "✓"}${leaks.length ? "（12/26 より前の行は印が無い＝許した物もここに出る）" : ""}`);
   for (const r of leaks.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.route ?? "-"} ${r.action ?? "(名札なし)"} ${r.model}`);
+  console.log(`   許した（LLM_TEST_ALLOW_CLAUDE の名札・env=…:deepseek-all:allow）: ${sp.allowed.length}回 $${sp.allowed.reduce((s, r) => s + usd(r), 0).toFixed(4)}${sp.allowed.length ? "（費用は報告に書く）" : ""}`);
+  for (const r of sp.allowed.slice(0, 10)) console.log(`    ${r.created_at.slice(0, 19)} ${r.route ?? "-"} ${r.action ?? "(名札なし)"} ${r.model}`);
   const blocked = rows.filter((r) => r.error_type === "test_blocked");
   console.log(`③ テストの歯止めで止めた: ${blocked.length}回`);
   for (const r of blocked.slice(0, 20)) console.log(`    ${r.created_at.slice(0, 19)} ${r.route ?? "-"} ${r.action ?? "(名札なし)"}`);

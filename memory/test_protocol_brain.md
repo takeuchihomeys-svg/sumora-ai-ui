@@ -59,6 +59,8 @@ LLM_TEST_MODE=deepseek-all LINE_STAFF_GROUP_ID=invalid … npx next dev --webpac
 - **Claude に行こうとした呼び出しは例外で止まる**（日本語で名札・理由・直し方がログに出る・llm_usage_logs に `error_type=test_blocked` の行・費用0）。止まる理由:
   画像つき（DeepSeek は文字だけ。例 `extract_estimate`）／申込以降の会話／他の会話／時刻の線の印が blocked／個人の値／DeepSeek の包みが無い。
   - 画像の読み取りなどどうしても Claude で回す名札だけ `LLM_TEST_ALLOW_CLAUDE=extract_estimate` のように名前ごとに通す（`*` は不可・費用は報告に書く）。
+    2026-12-26 から（#1800）: 許しで通した行は env が `local:deepseek-all:allow`＝漏れと分かれる（終わりの報告・`scripts/test-llm-usage.ts` の ②・朝の `test:efficiency:claude_leak`／`claude_allowed` が同じ関数で数える）。
+    許しがあっても印の無い Claude は漏れ（失敗で終わる）。**brain-exam の前（main）を作る子にも同じ許しが渡る**＝子の Claude も親の報告の「子の呼び出し」「この依頼の LLM（今＋子）」に出る（12/20 の q653 は親 $0.002・子の Claude $0.27）。
   - 入口の読みだけ、審査の事情に当たる番は本番と同じく OpenAI（竹内さんの決め 11/25・11/27）。DeepSeek には出さない（`LLM_TEST_ALLOW_INTAKE_OPENAI=on`・名札 `conductor_intake` だけ・試験の係が夜だけ on・ログの印 `llm-test:intake-screening`）。
   - **OpenAI の余り（2026-12-25・竹内さんの決め 12/24 KB 061d883d → 12/26 a92080dd に改めた・台帳 #1680）**: 12/26 から余りがある夜は試験のブレインと書き手を OpenAI で先に（0. の4）。止める順は 裏の比べ→試験→本番（本番は最後まで残す）。
     今の使用の数えの穴: 12/10〜24 の裏の比べ 1,028回は費用の記録が無い（#1677・12/25 から記録あり）＝関所は高い方の見積もりで数える。竹内さんの管理画面の額が分かれば係の env に `EXAM_OPENAI_SPARE_USED_USD`／`EXAM_OPENAI_SPARE_USED_AT`。
@@ -85,9 +87,10 @@ LLM_TEST_FINAL_CLAUDE=1 npx next dev --webpack -p 3463     # 開発サーバも�
 - **本番と同じ組み合わせ**（返信の本文は DeepSeek＝.env.local の `LLM_ALT_ACTIONS=reply_generate`、ブレイン・判定・最終チェックは Claude）。
   Sonnet は本番と同じ 5.5 に自動でそろう（`.env.local` に CLAUDE_SONNET_* が無い時だけ `claude-sonnet-5-5`・`*` を入れる）。
 - **回数: 場面ごとに1〜2回まで**。方向が deepseek-all で決まってから。全場面を何周も回さない（9/23 午後のテスト1回が本番8日分＝$22）。
+  前（main）と今の両方で Claude が走ると**1場面で2回**と数える（2026-12-26 #1800・包みの終わりの「場面ごとの Claude の回し」・3回以上は ⚠）。
 - 費用の目安（10/01 実測）: ブレイン1回 $0.04（キャッシュが温まっている時）／手元のコードが本番と違う・その日最初の1回は前置きの書き込みで $0.20。
 - 両方の印を同時に付けると止まる。`LLM_TEST_FINAL_CLAUDE=1` の間も YUMA 以外は断る・個人の値は送らない。
-- 記録の env 列は `local:final-claude`（試行錯誤は `local:deepseek-all`・印なしは `local`）。
+- 記録の env 列は `local:final-claude`（試行錯誤は `local:deepseek-all`・その中で許しで通した Claude は `local:deepseek-all:allow`・印なしは `local`）。
 
 ## 5. 共通の入口（スクリプトは必ずこれ）
 

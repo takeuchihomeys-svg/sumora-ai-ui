@@ -18,7 +18,7 @@
 
 import { serverSupabaseKey } from "@/app/lib/supabase-server-key";
 import { usageRequestIdOf } from "./llm-batch-mark";
-import { usageEnvLabel, readTestRun, testConversationRefusal, strictClaudeBlockReason, noteTestBlocked, finalClaudeDailyCapReason, jstDayStartIso, outsideHarnessRefusal, isScriptProcess, underLlmTestHarness } from "./llm-test-mode";
+import { usageEnvLabel, readTestRun, testConversationRefusal, strictClaudeBlockReason, noteTestBlocked, finalClaudeDailyCapReason, jstDayStartIso, outsideHarnessRefusal, isScriptProcess, underLlmTestHarness, testClaudeAllowedBy, usageEnvAllowLabel } from "./llm-test-mode";
 import { sendWithClaudeModelMap, effectiveActionName, type ClaudeModelEnv } from "./claude-model-map";
 import { testPiiRefusal } from "./test-pii-guard";
 
@@ -344,13 +344,15 @@ export function wrapFetchWithLlmUsageRecorder(original: FetchLike, deps: Recorde
       throw noteTestBlocked(blocked);
     }
     if (readTestRun(process.env) === "final-claude") noteFinalClaudeSent(); // 2026-10-15 (a) 今日の回数に足す
+    // 2026-12-26 作業員W1（#1800）: deepseek-all で網を越えた Claude は許し（LLM_TEST_ALLOW_CLAUDE の名札）で通った物だけ＝その行の env に ":allow"（漏れと分ける・本番は付かない）
+    const rowEnv = testClaudeAllowedBy(process.env, exitActionName(init, marks.action)) ? usageEnvAllowLabel(deps.env ?? null) : (deps.env ?? null);
     const sendInit = restoreTestApiKey(init);
     // 2026-09-29 竹内「Sonnet を Sonnet 5.5 に置き換え」: 名札で選んだ呼び出しだけ Sonnet 5 → 5.5 に写す（claude-model-map・既定は何もしない）。
     //   写しは記録の内側＝下の sendAndRecord が「実際に送った本文」（model・thinking_mode）を記録する。断り／400 の時の Sonnet 5 への送り直しも1行ずつ残る
-    return sendWithClaudeModelMap((inp, initX) => sendAndRecord(inp, initX, marks), input, sendInit, marks.action, deps.modelEnv?.() ?? (process.env as ClaudeModelEnv));
+    return sendWithClaudeModelMap((inp, initX) => sendAndRecord(inp, initX, marks, rowEnv), input, sendInit, marks.action, deps.modelEnv?.() ?? (process.env as ClaudeModelEnv));
   };
 
-  async function sendAndRecord(input: RequestInfo | URL, init: RequestInit | undefined, marks: { action: string | null; conversationId: string | null }): Promise<Response> {
+  async function sendAndRecord(input: RequestInfo | URL, init: RequestInit | undefined, marks: { action: string | null; conversationId: string | null }, rowEnv: string | null): Promise<Response> {
     const started = now();
     let route: string | null = null;
     try { route = deps.route(); } catch { route = null; }
@@ -362,7 +364,7 @@ export function wrapFetchWithLlmUsageRecorder(original: FetchLike, deps: Recorde
     } catch (e) {
       // 通信の失敗・中断（タイムアウトで abort 等）も1行にする（SDK の再試行の数が分かる）
       const name = e instanceof Error ? e.name : "fetch_error";
-      deps.keepAlive(deps.insert(withMarks(buildRow(route, req, emptyUsage(), 0, name === "AbortError" ? "aborted" : "fetch_error", now() - started, null, deps.env ?? null))).catch(() => {}));
+      deps.keepAlive(deps.insert(withMarks(buildRow(route, req, emptyUsage(), 0, name === "AbortError" ? "aborted" : "fetch_error", now() - started, null, rowEnv))).catch(() => {}));
       throw e;
     }
     try {
@@ -374,9 +376,9 @@ export function wrapFetchWithLlmUsageRecorder(original: FetchLike, deps: Recorde
         clone.text()
           .then((text) => {
             const usage = isSse ? parseUsageFromSse(text) : parseUsageFromJson(text);
-            return deps.insert(withMarks(buildRow(route, req, usage, status, usage.error_type ?? (status >= 400 ? `http_${status}` : null), now() - started, requestId, deps.env ?? null)));
+            return deps.insert(withMarks(buildRow(route, req, usage, status, usage.error_type ?? (status >= 400 ? `http_${status}` : null), now() - started, requestId, rowEnv)));
           })
-          .catch(() => deps.insert(withMarks(buildRow(route, req, emptyUsage(), status, "stream_aborted", now() - started, requestId, deps.env ?? null))).catch(() => {})),
+          .catch(() => deps.insert(withMarks(buildRow(route, req, emptyUsage(), status, "stream_aborted", now() - started, requestId, rowEnv))).catch(() => {})),
       );
     } catch { /* clone できない応答は記録しない */ }
     return res;
