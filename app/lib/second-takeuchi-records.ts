@@ -483,7 +483,8 @@ export function applyMerges(records: ReadonlyArray<St2Record>, merges: ReadonlyA
 export type St2Verdict = "当たり" | "外れ" | "はみ出し";
 export type St2MissLayer = "axis" | "principle" | "order" | "emphasis" | "style" | "material";
 export type St2Prediction = {
-  target_kind: "owner_question"; target_ref: string; basis_at: string; predicted_at: string; made_before: boolean;
+  /** 2026-12-27 W2（#1624 ④）: send＝試験の回×問の一手（scripts/lib/thought-exam.ts examPredictionRows）。DB の CHECK は owner_question・send・decision を既に持つ */
+  target_kind: "owner_question" | "send"; target_ref: string; basis_at: string; predicted_at: string; made_before: boolean;
   predicted: string; predicted_option: string | null; confidence: "高" | "中" | "低" | null; elements: Record<string, unknown> | null;
   thought_ids: string[]; predicted_by: string; model: string | null; cost_usd: number;
   actual: string | null; resolved_at: string | null; verdict: St2Verdict | null; miss_layer: St2MissLayer | null; miss_thought_id: string | null;
