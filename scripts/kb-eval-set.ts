@@ -13,6 +13,10 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-26 統括役（竹内さんの決め b7a0c71e 物件検索の駅・言葉の学びの確かな3つは聞かずに入れる・迷う物は聞く・owner_questions 7d1452f0・12/26 12時台）:
+  { q: "拡張が押せなかった駅の学びで、路線図の駅の並びと合う路線の直しは竹内さんに聞いてから入れるか", gold: ["b7a0c71e"] },
+  { q: "station-miss-learn で竹内さんに聞かずに当ててよい物と、今まで通り聞く物の分け方は", gold: ["b7a0c71e"] },
+  { q: "町の名前をどの駅で探すかの学びや大阪の外の駅は、自動で入れてよいか", gold: ["b7a0c71e"], ho: true },
   // 2026-12-26 統括役（竹内さんの決め a92080dd 試験も OpenAI を先に使う・余りが無い夜だけ DeepSeek・前の 061d883d を退役・12/26 1時台）:
   { q: "夜の試験のブレインと書き手を DeepSeek と OpenAI のどちらに送るか、先に使う方はどちらか", gold: ["a92080dd"] },
   { q: "本番のブレインが Claude の線を越えて OpenAI に回っている間、試験の最後の確かめは何で行うか", gold: ["a92080dd"] },
