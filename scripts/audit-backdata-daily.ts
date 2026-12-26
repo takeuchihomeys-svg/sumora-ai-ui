@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRows } from "./lib/fetch-all-rows";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
 import type { BdDeal } from "./lib/turn-backdata";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -55,6 +55,9 @@ async function main() {
   console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
   const pl = c.plan, ph = pl.hits.all, pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
   console.log(`逆算の計画（#745）: 今の版で駅が申込の手前の行 ${pl.eligible} のうち計画あり ${pl.filled}（間に合い方 ${Object.entries(pl.outlook).map(([k, n]) => `${k} ${n}`).join("・") || "-"}）／2手先の当たり（全部の行 ${pl.hits.rows}）: 1手先 ${pc(ph.h1, ph.n1)}・2手先 ${pc(ph.h2, ph.n2)}・3駅のどれか ${pc(ph.in3, ph.n2)}`);
+  // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
+  const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
+  console.log(`5つのメーター（#878・表の行のうちメーターあり ${mc.withMeters}・版 ${tl(mc.versions)}）: ③温度 ${tl(mc.temp)}・無し ${pc(mc.tempNone, mc.withMeters)}（申込の近さ ${tl(mc.apply)}）／⑤見込みの空き ${pc(mc.prospectEmpty, mc.withMeters)}（${tl(mc.prospect)}）／④手の反応 進んだ ${mc.react.moved}・止まった ${mc.react.stopped}・返事なし ${mc.react.silent}・その他 ${mc.react.other}＝その他 ${pc(mc.react.other, mc.react.total)}`);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

@@ -1,6 +1,8 @@
 // scripts/lib/__tests__/backdata-check.test.ts — バックデータの毎朝の点検（#1764 ②・LLM 0・DB 0）
 import assert from "node:assert/strict";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, pickerCheckOf, planCheckOf, type CheckRow } from "../backdata-check";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, type CheckRow } from "../backdata-check";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
@@ -204,6 +206,31 @@ t("逆算の計画の赤: 今の版の行が 20 以上で計画が 90% より下
   const bad = backdataFlowVerdict({ today: "2026-12-26", latest: [...base, { ...pl, value: 40 }], prev: [] });
   assert.equal(bad.state, "bad");
   assert.ok(bad.why.includes("逆算の計画がある割合が 40%"), bad.why);
+});
+
+t("5つのメーター（#878・関係の4本の行に効く数）: ③温度の札と無し・⑤見込みの空き・④手の反応の足し合わせ・メーターの無い行と崩れた値は数えない", () => {
+  const mk = (k: string, meters: unknown) => row({ source_key: k, turn_at: iso(T0), direction_detail: meters === undefined ? { plan: null } : { meters } });
+  const rows = [
+    mk("msg:1", { v: "turn-meters@2", temp: { t: "高", why: [], apply: "hot", flow: [] }, prospect: { tier: "viewed", drop: null }, acts: [{ k: "property_send", n: 2, moved: 1, stopped: 0, silent: 1, other: 0, reply_med_min: 5 }] }),
+    mk("msg:2", { v: "turn-meters@2", temp: { t: null, why: [], apply: "low", flow: ["x"] }, prospect: null, acts: [{ k: "viewing_invite", n: 3, moved: 0, stopped: 1, silent: 0, other: 2, reply_med_min: null }] }),
+    mk("msg:3", { v: "turn-meters@1", temp: null, prospect: { tier: null, drop: "追客3回無視" }, acts: [{ k: "x", n: 1, moved: "2", stopped: -1, silent: null, other: 1 }, null, "bad"] }),
+    mk("msg:4", undefined), // メーターの無い行（申込以降など）
+    row({ source_key: "msg:5", turn_at: iso(T0), direction_detail: null }),
+  ];
+  const mc = meterCheckOf(rows);
+  assert.equal(mc.withMeters, 3);
+  assert.deepEqual(mc.versions, { "turn-meters@2": 2, "turn-meters@1": 1 });
+  assert.deepEqual(mc.temp, { 高: 1 }); assert.equal(mc.tempNone, 2, "温度の札の無い行と temp の無い行は 無し");
+  assert.deepEqual(mc.apply, { hot: 1, low: 1 });
+  assert.equal(mc.prospectEmpty, 1); assert.deepEqual(mc.prospect, { viewed: 1, 外す: 1 });
+  assert.deepEqual(mc.react, { moved: 1, stopped: 1, silent: 1, other: 3, total: 6 }, "数でない・負の値は 0（崩れた手は数えない）");
+  const empty = meterCheckOf([]);
+  assert.equal(empty.withMeters, 0); assert.equal(empty.react.total, 0);
+  // audit-backdata-daily の配線（構造）: 書く前に1行で出す（dry でも出る）・quality_daily の行には入れない
+  const src = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
+  const at = src.indexOf("const mc = meterCheckOf(rows)"), w = src.indexOf("if (!WRITE)");
+  assert.ok(at > 0 && w > at, "数えは --write の分かれ道より前（dry でも出る）");
+  assert.ok(!/backdata:meter/.test(src) && !/backdata:meter/.test(readFileSync(join(__dirname, "..", "backdata-check.ts"), "utf8")), "quality_daily の行には入れない（数えるだけ）");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
