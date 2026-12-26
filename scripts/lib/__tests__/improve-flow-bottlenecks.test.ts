@@ -28,6 +28,9 @@ import { examLoopFacts } from "../../check-improve-flow"; // 12/26 W1（#1786 �
 import { loopFlowCheck, loopMorningLine, loopMetrics } from "../exam-fix-loop"; // 12/26 W1（#1786 ⑤）: 書く側の形
 import { brainClockFacts } from "../../check-improve-flow"; // 12/26 W2（#1834 ③）: ブレインの道の時計の物差しの読み
 import { brainClockMetrics, brainClockHoles, clockTimeoutVerdict, CLOCK_RED_PCT, CLOCK_METER_STALE_DAYS } from "../../../app/lib/brain-clocks"; // 12/26 W2（#1834 ③）: 時計の正本
+import { ownerWindowFacts } from "../../check-improve-flow"; // 12/26 W2（#1835 ③）: 竹内さんとの一致の窓の見込みの元と全部の記録の物差しの要約の読み
+import { ownerWindowAheadVerdict, WINDOW_AHEAD_DAYS, type OwnerWindowFact } from "../owner-window-ahead"; // 12/26 W2（#1835 ③）: 判定の細かい試験は owner-window-ahead.test.ts
+import { SOLVE_SUMMARY_FILE } from "../full-record-solve"; // 12/26 W2（#1835 ③）: 要約の置き場は書く側と同じ名前
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
@@ -139,6 +142,9 @@ const green: FlowFacts = {
     { day: "2026-12-23", metric: "brain:material_timeout:overdue", value: 3, n: 27 },
     { day: "2026-12-23", metric: "core:intake_reach:in_time", value: 95, n: 24 },
   ] },
+  // 12/26 W2（#1835 ③）: 竹内さんとの一致の窓（主の日 12/22 に 45番）と、替わりの全部の記録の物差しがそろった形（文 150番・5時間前・最後の晩 12/22）
+  ownerWindow: { today: "2026-12-23", daily: [{ day: "2026-12-22", n: 0 }, { day: "2026-12-20", n: 5 }, { day: "2026-12-19", n: 7 }, { day: "2026-12-10", n: 13 }, { day: "2026-12-01", n: 20 }], w28: { day: "2026-12-22", value: 70, n: 45 },
+    solve: { at: new Date(NOW - 5 * 3_600_000).toISOString(), solved: 240, rows: 260, lastNight: "2026-12-22", textN: 150, textPct: 61.3, routeN: 230, missKeys: 40, worseKeys: 3 } },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -1548,6 +1554,37 @@ t("#1834 ③: 時計の物差しがどれも線以下なら緑・12/25 の本番
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(/const brainClocks = await brainClockFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+brainClocks, \/\//.test(src), "collectFlowFacts の返す物に brainClocks が無い");
 });
+// 2026-12-26 作業員W2（#1835 ③・KB 2c377b1d）: 竹内さんとの一致の窓が細る前に、替わりの全部の記録の物差しが流れているか。判定の細かい試験は owner-window-ahead.test.ts。ここは流れの点検の行としての形
+t("#1835 ③: 替わりの物差しがそろえば緑・12/26 の本番（窓は主の日 2027-01-07 に切れる・夜の回はまだ0回）は赤・集めていない／読めない＝？・時計の行の後・赤は台帳 #1835 に結ぶ", () => {
+  const K = "owner_window_ahead";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.match(g.why, /替わりの全部の記録の物差し: 文 61\.3%（150番）・解いた番 240・最後の晩 2026-12-22/);
+  // 12/26 の本番（quality_daily reply_match・takeuchi の日ごとの n・12/21 から竹内さんの番0）と、夜の回がまだ一度も回っていない形
+  const prodDaily = ([["2026-12-20", 5], ["2026-12-19", 7], ["2026-12-17", 4], ["2026-12-16", 1], ["2026-12-12", 2], ["2026-12-11", 1], ["2026-12-10", 13], ["2026-12-09", 1], ["2026-12-08", 2],
+    ["2026-12-07", 4], ["2026-12-06", 2], ["2026-12-05", 1], ["2026-12-04", 1], ["2026-12-02", 1], ["2026-12-01", 2], ["2026-11-29", 4]] as Array<[string, number]>).map(([day, n]) => ({ day, n }));
+  const prodNow = Date.parse("2026-12-26T08:50:00Z");
+  const prod: OwnerWindowFact = { today: "2026-12-26", daily: prodDaily, w28: { day: "2026-12-25", value: 72.5, n: 51 }, solve: null };
+  const r = st({ ...green, nowMs: prodNow, ownerWindow: prod }, K);
+  assert.equal(r.state, "bad");
+  assert.match(r.why, /主の日 2026-12-25 51番.*主の日 2027-01-07 に 20番＝30番を切る（あと12日）｜替わりの全部の記録の物差し: 夜の回（#1835 ①）がまだ一度も回っていない/);
+  assert.equal(r.ledgerItem, 1835, "赤は台帳 #1835 に結ぶ（開いている間は新しい行を作らない）");
+  assert.equal(ownerWindowAheadVerdict(prod, prodNow).state, "bad", "流れの点検の判定は正本の関数そのまま");
+  assert.equal(st({ ...green, ownerWindow: undefined }, K).state, "unknown");
+  assert.equal(st({ ...green, ownerWindow: null }, K).state, "unknown");
+  assert.equal(st({ ...green, ownerWindow: { ...green.ownerWindow!, daily: null } }, K).state, "unknown");
+  // 並び・持ち主・台帳・決まりの文
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("brain_clock_timeout") + 1, "時計の行の後・研究の型の行（配列の最後）の前");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.equal(row.ledgerItem, 1835); assert.deepEqual(row.kb, ["2c377b1d", "9e0ef8e5"]);
+  assert.ok(row.must.includes(`${WINDOW_AHEAD_DAYS}日以内`) && row.must.includes("brain_clock_timeout"), "決まりの文に見込みの線と時間切れの行の名");
+  assert.equal(flowLedgerTitle(r), "改善の流れの詰まり: 竹内さんとの一致の物差しが窓の細りで止まる前に、全部の記録の物差しが毎晩流れている", "台帳の題は毎朝同じ（数で変わらない）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/const ownerWindow = await ownerWindowFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+ownerWindow, \/\//.test(src), "collectFlowFacts の返す物に ownerWindow が無い");
+});
 // 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
 async function brainClockReaderTest(): Promise<void> {
   type Row = { day: string; metric: string; value: unknown; n: unknown };
@@ -1598,11 +1635,71 @@ async function brainClockReaderTest(): Promise<void> {
   assert.deepEqual(await brainClockFacts(fake({ rows: [] }).sb, at), { today: "2026-12-26", rows: [] }, "行が無ければ空（赤＝物差しが流れていない）");
   ok++;
 }
+// 2026-12-26 作業員W2（#1835 ③）: 窓の見込みの元の読み（quality_daily・reply_match と reply_match_28d・scope takeuchi・JST の今日から31日・新しい順・頁）と要約のファイル（書く側と同じ置き場）
+async function ownerWindowReaderTest(): Promise<void> {
+  type Row = { day: string; metric: string; value: unknown; n: unknown };
+  const fake = (o: { rows?: Row[]; err?: boolean }) => {
+    const calls: Array<{ table: string; cols: string; in: Array<[string, unknown]>; eq: Array<[string, unknown]>; gte: Array<[string, unknown]>; order: Array<[string, unknown]>; limit: number | null; range: Array<[number, number]> }> = [];
+    const sb = {
+      from(table: string) {
+        const c = { table, cols: "", in: [] as Array<[string, unknown]>, eq: [] as Array<[string, unknown]>, gte: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, limit: null as number | null, range: [] as Array<[number, number]> };
+        calls.push(c);
+        const res = (a: number, b: number) => (o.err ? { data: null, error: { message: "x" } } : { data: (o.rows ?? []).slice(a, b + 1), error: null });
+        const q = {
+          select: (cols: string) => { c.cols = cols; return q; },
+          in: (k: string, v: unknown) => { c.in.push([k, v]); return q; },
+          eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+          gte: (k: string, v: unknown) => { c.gte.push([k, v]); return q; },
+          order: (k: string, v: unknown) => { c.order.push([k, v]); return q; },
+          limit: async (n: number) => { c.limit = n; return res(0, n - 1); },
+          range: async (a: number, b: number) => { c.range.push([a, b]); return res(a, b); },
+        };
+        return q;
+      },
+    };
+    return { sb: sb as unknown as SupabaseClient, calls };
+  };
+  const at = Date.parse("2026-12-26T08:50:00Z"); // JST 12/26 17:50
+  const rows: Row[] = [
+    { day: "2026-12-25", metric: "reply_match", value: null, n: 0 },
+    { day: "2026-12-25", metric: "reply_match_28d", value: "72.5", n: "51" }, // numeric の列が文字で来ても数にする
+    { day: "2026-12-24", metric: "reply_match_28d", value: 71.1, n: 52 },
+    { day: "2026-12-20", metric: "reply_match", value: 80, n: "5" },
+    { day: "2026-12-10", metric: "reply_match", value: 53.8, n: 13 },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "owner-window-"));
+  try {
+    const f = fake({ rows });
+    const none = await ownerWindowFacts(f.sb, at, dir);
+    assert.deepEqual(none, { today: "2026-12-26", daily: [{ day: "2026-12-25", n: 0 }, { day: "2026-12-20", n: 5 }, { day: "2026-12-10", n: 13 }], w28: { day: "2026-12-25", value: 72.5, n: 51 }, solve: null },
+      "日ごとの n は reply_match の行だけ・28日は一番新しい1行・要約が無ければ solve null");
+    assert.equal(f.calls.length, 1, "DB の読みは1回");
+    const c = f.calls[0];
+    assert.equal(c.table, "quality_daily"); assert.equal(c.cols, "day, metric, value, n", "JSON の欄（->）は選ばない");
+    assert.deepEqual(c.eq, [["scope", "takeuchi"]]); assert.deepEqual(c.in, [["metric", ["reply_match", "reply_match_28d"]]]); assert.deepEqual(c.gte, [["day", "2026-11-25"]], "窓の28日＋3日");
+    assert.equal(c.limit, null, "1回で切れる .limit は使わない"); assert.deepEqual(c.range, [[0, 999]]);
+    assert.deepEqual(c.order, [["day", { ascending: false }], ["id", undefined]], "新しい順・並びは id で固める");
+    // 要約を書く側と同じ置き場に置くと読む（数だけ）
+    assert.equal(SOLVE_SUMMARY_FILE(dir), join(dir, "full-record-solve", "summary.json"));
+    mkdirSync(join(dir, "full-record-solve"), { recursive: true });
+    writeFileSync(SOLVE_SUMMARY_FILE(dir), JSON.stringify({ at: "2026-12-26T00:00:00Z", solved: 120, rows: 130, nights: { last: "2026-12-25" }, items: { text: { n: 79, pct: 62 }, route: { n: 118 } }, missKeys: ["a"], worseKeys: [] }));
+    const got = await ownerWindowFacts(fake({ rows }).sb, at, dir);
+    assert.deepEqual(got?.solve, { at: "2026-12-26T00:00:00Z", solved: 120, rows: 130, lastNight: "2026-12-25", textN: 79, textPct: 62, routeN: 118, missKeys: 1, worseKeys: 0 });
+    assert.equal(ownerWindowAheadVerdict(got, at).state, "ok", "窓はもう切れた形でも、文 79番・新しい＝替わりがそろった＝緑");
+    // 読めない時は daily null（？）・要約は読む
+    const e = await ownerWindowFacts(fake({ err: true }).sb, at, dir);
+    assert.equal(e?.daily, null); assert.equal(e?.solve?.solved, 120); assert.equal(ownerWindowAheadVerdict(e, at).state, "unknown");
+    writeFileSync(SOLVE_SUMMARY_FILE(dir), "{");
+    assert.equal((await ownerWindowFacts(fake({ rows }).sb, at, dir))?.solve, null, "読めない要約は無いと同じ（まだ回っていない扱い）");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  ok++;
+}
 void (async () => {
   await reflectionReaderTest();
   await workerReaderTest();
   await coreRowReaderTest();
   await backdataReaderTest();
   await brainClockReaderTest();
+  await ownerWindowReaderTest();
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });

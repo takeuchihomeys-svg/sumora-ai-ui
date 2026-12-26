@@ -738,6 +738,22 @@ export async function brainClockFacts(sb: SupabaseClient, nowMs: number): Promis
   return { today, rows };
 }
 
+/** 2026-12-26 作業員W2（#1835 ③・KB 2c377b1d）: 竹内さんとの一致の窓の見込みの元（quality_daily の reply_match と reply_match_28d・scope takeuchi・JST の今日から窓＋3日・1回の読み・数十行）と
+ *  全部の記録の物差しの要約（<exam-cache>/full-record-solve/summary.json の数だけ・本文は持たない・読みの道は書く側 full-record-solve.ts と同じ）。読めなければ daily null（＝？）・要約が無ければ solve null */
+export async function ownerWindowFacts(sb: SupabaseClient, nowMs: number, root = examCacheRoot()): Promise<FlowFacts["ownerWindow"]> {
+  const [{ WINDOW_SPAN_DAYS, solveFlowOf }, { readSolveSummary }] = await Promise.all([import("./lib/owner-window-ahead"), import("./lib/full-record-solve")]);
+  const today = new Date(nowMs + 9 * H).toISOString().slice(0, 10);
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - (WINDOW_SPAN_DAYS + 3) * D).toISOString().slice(0, 10);
+  const solve = solveFlowOf(readSolveSummary(root));
+  const { data, error } = await sb.from("quality_daily").select("day, metric, value, n").eq("scope", "takeuchi").in("metric", ["reply_match", "reply_match_28d"]).gte("day", from)
+    .order("day", { ascending: false }).order("id").range(0, 999);
+  if (error) return { today, daily: null, w28: null, solve };
+  const num = (x: unknown) => (x == null || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
+  const rows = (data ?? []) as Array<{ day: string; metric: string; value: unknown; n: unknown }>;
+  const w = rows.find((r) => r.metric === "reply_match_28d");
+  return { today, daily: rows.filter((r) => r.metric === "reply_match").map((r) => ({ day: String(r.day), n: num(r.n) })), w28: w ? { day: String(w.day), value: num(w.value), n: num(w.n) } : null, solve };
+}
+
 /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの作ったまま off の作戦の表への割り当て。scripts/strategy-builtoff-check.ts と同じ条件・同じ2回の読み（どちらも id の索引）。読めなければ null（＝？） */
 export async function strategyBuiltOffFacts(sb: SupabaseClient): Promise<FlowFacts["strategyBuiltOff"]> {
   const rowsQ = await fetchAllRowsResult<BuiltOffRow>((a, b) => sb.from("work_items").select("id,stage,switch_name,area,title").eq("stage", "built_off").order("id").range(a, b), { label: "flow strategy built_off" });
@@ -1006,6 +1022,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const ruleVsBrain = await ruleVsBrainFacts(sb).catch(() => null);
   const backdata = await backdataFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1764 ②）
   const brainClocks = await brainClockFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1834）: ブレインの道の時計の物差し（読み1回・頁）
+  const ownerWindow = await ownerWindowFacts(sb, nowMs).catch(() => null); // 2026-12-26 作業員W2（#1835 ③）: 竹内さんとの一致の窓の見込み（読み1回）と全部の記録の物差しの要約
   const strategyBuiltOff = await strategyBuiltOffFacts(sb).catch(() => null); // 2026-12-25 統括役（#1681 段1）
   const reflection = await reflectionFacts(sb).catch(() => null); // 2026-12-25 作業員W1（#1700）
   // 2026-12-25 作業員W1（#1719）: 朝の quality-chain-health を晩ごとに当て直す（7晩を1回の読み・quality_daily の該当の metric と台帳の2つの頭だけ・読めない所があれば null＝？）
@@ -1064,6 +1081,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
     backdata, // 2026-12-26 作業員W2（#1764 ②）: 近い過去の番の表のバックデータの毎朝の点検
     brainClocks, // 2026-12-26 作業員W2（#1834）: ブレインの道の時計の時間切れ（brain_clock_timeout）
+    ownerWindow, // 2026-12-26 作業員W2（#1835 ③）: 窓が細る前に全部の記録の物差し（owner_window_ahead）
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
