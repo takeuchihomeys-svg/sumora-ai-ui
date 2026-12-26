@@ -44,6 +44,7 @@ import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggr
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
+import { aggregateHandEdits, handEditRank, handMetricRows, selfCheckHandEdits } from "./lib/phrase-hand-edit";
 import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
 import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeIds, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
 
@@ -57,6 +58,8 @@ const FROM = arg("from") ?? "2026-07-11";
 const DAYS = Number(arg("days") ?? 0);
 const ALL_STAFF = has("all-staff");
 const SAMPLE = Number(arg("sample") ?? 0);
+/** 手の直しの「直近」の始まりの月（YYYY-MM・既定は先月） */
+const HAND_RECENT_FROM = arg("hand-recent-from");
 const WRITE = has("write");
 const SOURCE = "phrase-source-count";
 const OUT_DIR = arg("out-dir") ?? join(process.cwd(), "..", "..", "exam-cache", "phrase-source");
@@ -183,7 +186,7 @@ async function main(): Promise<void> {
   if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
   // 食い違いの型（同じ番の指示どうし・指示と出口が同じ句で逆を言う）。注記・型は今のコードの文をその番の場面に当てる（呼ぶ所は generate-reply と同じ関数）
   let exampleMaybeHidden = 0, supportCloser = 0;
-  const conf = aggregateConflicts(picked.map((r) => {
+  const confTurns = picked.map((r) => {
     const first = firstContactOf(r.conversation_id as string, r.created_at);
     const customerText = String(r.cm ?? "");
     const ackOnly = isAckOnlyAgree(customerText);
@@ -202,9 +205,15 @@ async function main(): Promise<void> {
       exampleCommitMaybeStripped: r.tpc === "condition_change" && !first,
       exitEdits: r.pp && typeof r.pp === "object" ? (r.pp as { exitEdits?: unknown }).exitEdits : undefined,
     });
-  }));
+  });
+  const conf = aggregateConflicts(confTurns);
   const confBad = selfCheckConflicts(conf);
   if (confBad.length) { console.error("食い違いの型の数が揃わない（書かない）:", confBad.slice(0, 8).join(", ")); process.exit(1); }
+  // 2026-12-26 作業員W1（#1833・統括役の頼み「句の型を竹内さんが下書きを手で直した番の数で並べ直す・全部と11〜12月」）: 句ごと・食い違いの鍵ごとの手の直し
+  const handFrom = HAND_RECENT_FROM ?? (() => { const d = new Date(now + 9 * 3_600_000); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
+  const hand = aggregateHandEdits(picked.map((r, j) => ({ report: reports[j], hits: confTurns[j].ok ? confTurns[j].hits : null, at: r.created_at })), { recentFrom: handFrom });
+  const handBad = selfCheckHandEdits(hand);
+  if (handBad.length) { console.error("手の直しの数が揃わない（書かない）:", handBad.slice(0, 8).join(", ")); process.exit(1); }
 
   // ナレッジ（その番の生成に入った束・knowledge_apply_log source=generate_reply）: 1つ前の返信の控えの行より後・その番の控えの時刻まで（最大24時間）の一番新しい束。
   // 番ごとに1回・新しい順に BATCH_READ_LIMIT 行まで（束は 13〜29行・読めた行が全部1つの束なら切れたかもしれない＝数える）。本文は読むだけ（出さない・書かない）
@@ -315,6 +324,13 @@ async function main(): Promise<void> {
   console.log("食い違いの型（指示と出口・多い順 8つ）:");
   for (const k of topConflictKeys(conf, "exit")) console.log(`  ${String(k.n).padStart(4)}  ${k.key}  ${sideLine(k)}`);
   if (Object.keys(conf.problems).length) console.log(`食い違いの型の入力の点検: ${JSON.stringify(conf.problems)}`);
+  const handRow = (r: ReturnType<typeof handEditRank>[number]) => `${String(r.hand).padStart(4)}  直近 ${String(r.recentHand).padStart(3)}  書き直し ${String(r.rewrite).padStart(3)}  ${r.added !== undefined ? `足した ${r.added}・外した ${r.removed}（直近 ${r.recentAdded}・${r.recentRemoved}）` : `向き ${JSON.stringify(r.moves)}`}  ${r.key}`;
+  console.log(`\n竹内さんが下書きを手で直した番（light・heavy）${hand.edited}/${hand.turns}（書き直し ${hand.rewritten}）・直近 ${handFrom}〜 ${hand.recentEdited}/${hand.recentTurns}（書き直し ${hand.recentRewritten}）`);
+  console.log("句の型を手の直しの数で（全部の多い順・食い違いの鍵も混ぜる 16）:");
+  for (const r of handEditRank(hand, "all", { withConflicts: true, top: 16 })) console.log(`  ${handRow(r)}`);
+  console.log(`句の型を手の直しの数で（直近 ${handFrom}〜 の多い順 16）:`);
+  for (const r of handEditRank(hand, "recent", { withConflicts: true, top: 16 })) console.log(`  ${handRow(r)}`);
+  if (Object.keys(hand.problems).length) console.log(`手の直しの入力の点検: ${JSON.stringify(hand.problems)}`);
   console.log(`\n${knowledgeSummaryLine(kAgg)}（遅れ 中央 ${kExtra.lagMedianMin}分・9割 ${kExtra.lagP90Min}分・6時間より前 ${kExtra.lagOver6h}／束が切れたかも ${kExtra.maybeCut}・時刻が2つの束 ${kExtra.multiStamp}・本文の無い id ${kExtra.idsWithoutBody}／上位 ${kExtra.topIds} 本: 今は rejected ${kExtra.topRejected}・出所の例を送った人 竹内さん ${kExtra.topByTakeuchi}・従業員 ${kExtra.topByStaff}・不明 ${kExtra.topWriterUnknown}・例なし ${kExtra.topNoExample}${Object.keys(kAgg.problems).length ? `・入力の点検 ${JSON.stringify(kAgg.problems)}` : ""}）`);
   console.log("句ごと（その句を書いたナレッジが入った番／入っていない番・入った番の AI だけの多い順・id は頭8字）:");
   for (const p of [...K_PHRASE_IDS].sort((x, y) => kAgg.phrases[y].mention.aiOnly - kAgg.phrases[x].mention.aiOnly)) {
@@ -341,7 +357,7 @@ async function main(): Promise<void> {
 
   if (!WRITE) { console.log("（quality_daily には書かない: --write で・22〜8時だけ）"); return; }
   const confRows = conflictMetricRows(conf).map((m) => (m.metric === "phrase_conflict:turns" ? { ...m, detail: { ...m.detail, supportCloser, exampleMaybeHidden } } : m));
-  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows, ...knowledgeMetricRows(kAgg, kExtra, kWriterOf)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
+  const metricRows = [...phraseMetricRows(agg), ...naniMetricRows(nani), ...confRows, ...handMetricRows(hand), ...knowledgeMetricRows(kAgg, kExtra, kWriterOf)].map((m) => ({ day, metric: m.metric, scope, value: m.value, n: m.n, source: SOURCE, detail: { ...m.detail, from: from.slice(0, 10), days: DAYS || null } }));
   for (let i = 0; i < metricRows.length; i += 200) {
     const { error } = await sb.from("quality_daily").upsert(metricRows.slice(i, i + 200), { onConflict: "day,metric,scope" });
     if (error) { console.error("書けない:", error.message); process.exit(1); }
