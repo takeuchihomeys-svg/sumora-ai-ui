@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
 import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
-import { llmReachOf } from "../llm-reach";
+import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -42,7 +42,8 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 // 2026-12-25 作業員W1: 並びの確かめの外（決まった位置は下の自分の試験で見る）。書き手の札（#1649・12/24 夜に足した時にここへ入れ忘れ、下の「順」の試験が 12/24 夜から落ちていた）と、
 //   全部の記録の表 → 作戦の表の読み出し（#1682／#1681・地図の監査の前）
 //   全部の試験の晩の回し（#1709 ②・晩の一番後）
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts"];
+//   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
@@ -126,6 +127,31 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1719: 6本とも import をたどって LLM の呼び出しの印 0（晩の費用0）", reach.every((x) => x.r.files > 0 && x.r.hits.length === 0), reach.filter((x) => x.r.hits.length).map((x) => `${x.f}: ${x.r.hits.slice(0, 3).join(",")}`));
   t("自己点検: 同じたどり方で、LLM の口を持つ台本（root-cause-diff）には印が出る（たどりが目隠しになっていない）", llmReachOf("scripts/root-cause-diff.ts", read, has).hits.length > 0);
   t("自己点検: 外の名簿は6本ちょうど・関数の並びと同じ（名前を間違えて外すと何でも通る）", QC_SIDE_STEPS.length === 6 && JSON.stringify(QC_SIDE_STEPS) === JSON.stringify(qualityChainNightSteps({}).map((s) => s.args[0])));
+}
+{ // 2026-12-26 作業員W1（台帳 #1786・統括役 12/26「試験の鎖から audit-exam-part-reach を呼ぶ件: 置き場は exam-night-jobs・手元のファイルだけ・LLM 0・DB 0」）
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f);
+  const E = "scripts/audit-exam-part-reach.ts", at = i(E), st = xs[at];
+  t("#1786: 試験の連携の4つは毎晩1本・試験の外れの層のすぐ後", at > 0 && xs.filter((x) => x.args[0] === E).length === 1 && xs[at - 1].args[0] === "scripts/audit-exam-miss-layer.ts", at);
+  t("#1786: 実際の外れの新しい対（--realmiss=latest）・数だけを auto に書く・ラベルの決め打ちなし・上限 5分以下", !!st && st.args.includes("--realmiss=latest") && st.args.includes("--write=auto") && !st.args.some((a) => /^--(on|off)=/.test(a)) && st.timeoutMin > 0 && st.timeoutMin <= 5, st?.args);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const reached: string[] = [];
+  const readRec = (p: string) => { const x = read(p); if (x != null) reached.push(p); return x; };
+  // カセットは読むだけ（readEntry＝録音のファイルを開くだけ・DEFAULT_CASSETTE_DIR と examCacheRoot＝置き場の道筋）。録る・呼ぶ口はたどらない
+  const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
+  const r = llmReachOf(E, readRec, has, safe);
+  t("#1786: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", has(E) && r.files > 3 && r.hits.length === 0, r.hits);
+  const cas = read("scripts/lib/llm-cassette.ts") ?? "";
+  const body = cas.slice(cas.indexOf("export function readEntry"), cas.indexOf("function writeEntry"));
+  t("#1786 自己点検: 読むだけにした readEntry はファイルを開くだけ（fetch も LLM の印も無い・名前を変えたら止まる）", body.length > 40 && /readFileSync/.test(body) && !/fetch\s*\(/.test(body) && !LLM_CALL_SIGN.test(body));
+  const DB_SIGN = /createClient\s*\(|\/rest\/v1\b|SUPABASE_SERVICE_ROLE_KEY|from\s+["']@supabase\/supabase-js["']/;
+  const dbHits = reached.filter((p) => codeLinesOf(read(p) ?? "").some((l) => DB_SIGN.test(l)));
+  // 届くだけで呼ばない DB の口（理由つき）。部品の表（app/lib/part-reach.ts）が switch-stage を import する＝段の読み（rollout_overrides）が届くが、数えは純関数で呼ばない
+  //   （12/26 作業員W1: 鍵を偽にして fetch を止める門で流し、fetch 0 回・[rollout] の印 0 を確かめた）。新しい DB の口が届いたらここで止まる
+  const DB_REACH_OK: Readonly<Record<string, string>> = { "app/lib/rollout.ts": "switch-stage の段の読み（数えでは呼ばない）" };
+  t("#1786: DB 0（たどれるファイルの DB の口は理由つきの1つだけ・入口と数えの部品には無い）", reached.length === r.files && dbHits.every((p) => p in DB_REACH_OK) && ![E, "scripts/lib/exam-part-reach.ts", "app/lib/part-reach.ts", "scripts/lib/part-reach-inputs.ts"].some((p) => dbHits.includes(p)), dbHits);
+  t("#1786 自己点検: DB の印は DB を読む台本には出る（目隠しになっていない）", codeLinesOf(read("scripts/audit-rule-vs-brain.ts") ?? "").some((l) => DB_SIGN.test(l)) || codeLinesOf(read("scripts/lib/supabase-admin.ts") ?? "").some((l) => DB_SIGN.test(l)));
 }
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

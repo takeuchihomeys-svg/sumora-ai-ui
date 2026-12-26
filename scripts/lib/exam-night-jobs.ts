@@ -158,6 +158,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "会社の事実の先回りの数え（company-fact-proactive.json）", args: ["scripts/count-company-fact-proactive.ts", "--days=60", "--limit=300", `--json=${jsonPath}.company-fact-proactive.json`], timeoutMin: 15 },
     // 2026-12-01 作業員L（統括役の頼み・竹内さん「土台として強化されていく仕組み」）: 試験の外れを層（連携・統括・ブレイン・書き手）で数える（ファイルだけ読む・exam-miss-layer.json＝gap-intake が層つきの穴として読む）
     { name: "試験の外れの層（exam-miss-layer.json）", args: ["scripts/audit-exam-miss-layer.ts", "--days=7", "--write"], timeoutMin: 5 },
+    // 2026-12-26 作業員W1（台帳 #1786・#1770・統括役 12/26「試験の鎖から audit-exam-part-reach を呼ぶ件: 置き場は exam-night-jobs・手元のファイルだけ・LLM 0・DB 0 なら OK は要らない」）:
+    //   実際の外れの晩の組の新しい対（rt-on-<晩>-<組>／rt-main-<晩>-<組>）で連携の4つ（持つ→届く→使う→反映）を部品ごとに数える（読むのは結果とカセットだけ・約3秒）。
+    //   書く物は数だけの <exam-cache>/exam-part-reach/rt-<晩>.json と latest.json（試験の輪 scripts/exam-fix-loop.ts の済みの関所が読む）。対が無い晩は何もせず 0
+    { name: "試験の連携の4つ（exam-part-reach/latest.json・#1786）", args: ["scripts/audit-exam-part-reach.ts", "--realmiss=latest", "--write=auto"], timeoutMin: 5 },
     // 2026-12-02 作業員A（L2 の地図の型の表・統括役の頼み）: 返信の組み立ての地図と AIX の連携の地図（ファイルだけ読む・LLM なし・DB に書かない）。--write で exam-cache の直下に { gaps }（gap-intake が readLayerGapFiles で読む）
     { name: "返信の組み立ての地図（reply-assembly.json・答案だけ）", args: ["scripts/audit-reply-assembly.ts", "--src=exam", "--days=14", "--write"], timeoutMin: 5 },
     { name: "AIX の連携の地図（aix-linkage.json・答案だけ）", args: ["scripts/audit-aix-linkage.ts", "--days=30", "--write", `--intake-draft=${jsonPath}.aix-link-intake.md`], timeoutMin: 5 },

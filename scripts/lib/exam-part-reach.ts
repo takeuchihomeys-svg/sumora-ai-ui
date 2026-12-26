@@ -150,3 +150,26 @@ export function examPairsOf(onRows: readonly ExamRow[], offRows: readonly ExamRo
   }
   return { turns, pairs, stats };
 }
+
+/** 2026-12-26 作業員W1（#1786・統括役「直した後を同じ問題と連携の4つの数で確かめる」）: 本物の外れの表の晩の組（rt-main-MMDD-{m,a,g}・rt-on-MMDD-{m,a,g}）から、
+ *  両方の組がそろった一番新しい晩を選ぶ（want＝MMDD の名指し・1224r のような作り直しの印も1つの晩）。並べは on の組の一番新しい時刻（年をまたいでも新しい方）。
+ *  対にするのは on と main の両方にある部分（m・a・g）だけ。純関数 */
+export type ResultFile = { name: string; mtimeMs: number };
+export function realmissLabelsOf(files: readonly ResultFile[], want?: string | null): { night: string; on: string[]; off: string[] } | null {
+  const re = /^rt-(main|on)-(\d{4}[a-z]?)-([a-z])\.jsonl$/;
+  const by = new Map<string, { on: Map<string, number>; off: Map<string, number> }>();
+  for (const f of files) {
+    const m = f.name.match(re);
+    if (!m) continue;
+    const g = by.get(m[2]) ?? { on: new Map<string, number>(), off: new Map<string, number>() };
+    (m[1] === "on" ? g.on : g.off).set(m[3], f.mtimeMs);
+    by.set(m[2], g);
+  }
+  const cands = [...by.entries()]
+    .map(([night, g]) => ({ night, parts: [...g.on.keys()].filter((p) => g.off.has(p)).sort(), t: Math.max(0, ...g.on.values()) }))
+    .filter((c) => c.parts.length && (!want || c.night === want))
+    .sort((a, b) => b.t - a.t);
+  const c = cands[0];
+  if (!c) return null;
+  return { night: c.night, on: c.parts.map((p) => `rt-on-${c.night}-${p}`), off: c.parts.map((p) => `rt-main-${c.night}-${p}`) };
+}
