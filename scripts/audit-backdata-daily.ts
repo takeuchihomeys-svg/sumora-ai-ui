@@ -4,14 +4,15 @@
 //   数え方は scripts/lib/backdata-check.ts（純関数・試験 scripts/lib/__tests__/backdata-check.test.ts）。ここは読む・書くだけ。
 //   実行: npx tsx --env-file=.env.local scripts/audit-backdata-daily.ts [--write] [--record=<full-record の dir>]
 //     既定は数えるだけ。--write の時だけ quality_daily に backdata:* を書く（day・metric・scope で上書き）。
-//   読む: conductor_turn_vectors（鍵・時刻・段と、埋めた列の有る無しを見る列）・deal_outcomes（表の会話だけ）・竹内さんの全部の記録の表（手元 full-record の turns）
+//   読む: conductor_turn_vectors（鍵・時刻・段と、埋めた列の有る無しを見る列）・deal_outcomes（表の会話だけ）・竹内さんの全部の記録の表（手元 full-record の turns）・
+//     今のボタンで読んだ印の数（手元 full-record の now-button-summary.json・#1826・無い日・古い日は行を書かない）
 //   軽い読み（行 1,226・台帳 300 ほど）＝朝の鎖で回してよい。落ちた時の赤は流れの点検（improve-flow-bottlenecks の backdata の詰まり）が読む。
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRows, fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, type CheckRow, type OwnerTurn } from "./lib/backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, type CheckRow, type NowButtonSummaryFile, type OwnerTurn } from "./lib/backdata-check";
 import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
 
@@ -46,6 +47,12 @@ async function main() {
   }
   const c = backdataCheckOf({ rows, ownerTurns: owner, recordAt, deals, nowMs });
   const q = backdataQualityRows(c, day);
+  // #1826（2026-12-26 作業員W2）: 夜の now-button-label の印の数（now-button-summary.json・数だけ）。無い・古い日は行を書かない
+  const nbFile = join(recDir, "now-button-summary.json");
+  let nbf: (NowButtonSummaryFile & { morning?: string }) | null = null;
+  try { nbf = existsSync(nbFile) ? (JSON.parse(readFileSync(nbFile, "utf8")) as NowButtonSummaryFile & { morning?: string }) : null; } catch { nbf = null; }
+  const nbRows = nowButtonQualityRows(nbf, day, nowMs);
+  q.push(...nbRows);
   const cov = c.coverage;
   console.log(`表の行 ${c.rows}・埋めた ${c.filled}（古い版 ${c.oldVersion}）・最後に埋めてから ${c.freshDays ?? "-"}日・表の最後の番から ${c.tableLagDays ?? "-"}日`);
   console.log(cov ? `竹内さんの番 ${cov.owner}（記録 ${cov.recordAt ?? "-"}）のうち表にある ${cov.inTable}（${((100 * cov.inTable) / Math.max(1, cov.owner)).toFixed(1)}%）・無い番: 表の最初より前 ${cov.before}・最後より後 ${cov.after}・間 ${cov.inside}` : "竹内さんの全部の記録の表が無い＝埋まりの分母は書かない");
@@ -56,6 +63,7 @@ async function main() {
   console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
   const pl = c.plan, ph = pl.hits.all, pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
   console.log(`逆算の計画（#745）: 今の版で駅が申込の手前の行 ${pl.eligible} のうち計画あり ${pl.filled}（間に合い方 ${Object.entries(pl.outlook).map(([k, n]) => `${k} ${n}`).join("・") || "-"}）／2手先の当たり（全部の行 ${pl.hits.rows}）: 1手先 ${pc(ph.h1, ph.n1)}・2手先 ${pc(ph.h2, ph.n2)}・3駅のどれか ${pc(ph.in3, ph.n2)}`);
+  console.log(nbRows.length ? `今のボタン（#1826・${nbf?.at ?? "-"}）: ${nbf?.morning ?? "-"}` : `今のボタン（#1826）: 印の数が無い・${NOW_BUTTON_STALE_DAYS}日より古い（${nbFile}・夜の scripts/now-button-label.ts の後から）＝行は書かない`);
   // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
   const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
   console.log(`5つのメーター（#878・表の行のうちメーターあり ${mc.withMeters}・版 ${tl(mc.versions)}）: ③温度 ${tl(mc.temp)}・無し ${pc(mc.tempNone, mc.withMeters)}（申込の近さ ${tl(mc.apply)}）／⑤見込みの空き ${pc(mc.prospectEmpty, mc.withMeters)}（${tl(mc.prospect)}）／④手の反応 進んだ ${mc.react.moved}・止まった ${mc.react.stopped}・返事なし ${mc.react.silent}・その他 ${mc.react.other}＝その他 ${pc(mc.react.other, mc.react.total)}`);

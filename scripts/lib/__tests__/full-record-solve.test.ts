@@ -8,7 +8,8 @@ import {
   FULL_RECORD_SOLVE_VERSION, SOLVE_CAP_DEFAULT, SOLVE_CAP_ENV, SOLVE_CAP_MAX, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, FULL_RECORD_SUMMARY_FILE,
   agreeOfRow, brainRoutesOf, costPerTurnOf, flagYardOf, fullRecordMorningLines, latestSolvedOf, learnableRowsOf, parseSolveLines, planCostOf,
   routeAgreeMorningLine, solveAgreeOf, solveBrainOf, solveCapOf, solveCostOf, solveEligible, solveGoldOf, solveGroupOf, solveKeyOf, solveMorningLine,
-  solveNightGuardOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf, rebuildableOf,
+  solveNightGuardOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf, rebuildableOf, parseNowButtonLines, withNowButtonActs, readNowButtonActs, NOW_BUTTON_TURNS_FILE,
+  NOW_BUTTON_SUMMARY_FILE, nowButtonMorningLineOf,
   type ExamCostSample, type SolveRow, type SolveTurnIn,
 } from "../full-record-solve";
 import { wilson } from "../prod-yardstick";
@@ -323,6 +324,14 @@ t("手元のファイル: 地図の一致は毎朝・今のブレインの一致
     writeFileSync(SOLVE_SUMMARY_FILE(root), JSON.stringify(solveSummaryOf(R, { nowIso: new Date().toISOString(), candKeys: CAND })));
     const ls = fullRecordMorningLines(root, Date.now());
     assert.equal(ls.length, 2); assert.match(ls[1], /今のブレイン/);
+    // #1826: 夜の now-button-label の要約がある時だけ1行（古い時は古いと書く）
+    const nowMs = Date.parse("2026-12-27T00:00:00.000Z");
+    writeFileSync(NOW_BUTTON_SUMMARY_FILE(root), JSON.stringify({ at: "2026-12-26T14:00:00.000Z", morning: "今のボタンで読むと（now-button@1・竹内さんの番 10）: ア 押した 4・イ 2・ウ 1（zenryoku_support 1）・エ 2・迷う 1" }));
+    const nb = fullRecordMorningLines(root, nowMs);
+    assert.equal(nb.length, 3); assert.match(nb[2], /^- 今のボタンで読むと/); assert.match(nb[2], /10時間前/);
+    assert.match(nowButtonMorningLineOf(root, Date.parse("2026-12-31T00:00:00.000Z")) ?? "", /古い（4日前/);
+    writeFileSync(NOW_BUTTON_SUMMARY_FILE(root), JSON.stringify({ at: "2026-12-26T14:00:00.000Z" }));
+    assert.equal(nowButtonMorningLineOf(root, nowMs), null, "morning の無い要約は出さない");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -334,6 +343,56 @@ t("朝の1枚の配線（構造）: self-improve が4週間の本番の一致の
   const def = src.indexOf("let fullRecordLines: string[] = [];");
   assert.ok(def > 0 && def < push, "数えは出す前");
   assert.match(src.slice(def, push), /if \(doMetrics\)[\s\S]*catch \(e\) \{ fullRecordLines = \[/);
+});
+
+// ── #1826 今のボタンで読んだ正解（作り物の行だけ）──
+t("今のボタンの行: 印のある番だけ鍵に・印なしは飛ばす・崩れた行と一手の形でない行は数える", () => {
+  const T = (o: Record<string, unknown>) => JSON.stringify(o);
+  const text = [
+    T({ conv: "c0000001", at: iso(1), label: "イ", nowAct: "aix:estimate_sheet" }),
+    T({ conv: "c0000002", at: iso(2), label: null, status: "記録の外" }),
+    T({ conv: "c0000003", at: iso(3), label: "エ", nowAct: "reply:answer" }),
+    T({ conv: "c0000004", at: iso(4), label: "ウ", nowAct: "zenryoku_support" }),
+    T({ conv: "c0000005", at: iso(5), label: "まちがい", nowAct: "aix:x" }),
+    "{崩れた",
+    "",
+  ].join("\n");
+  const r = parseNowButtonLines(text);
+  assert.equal(r.by.size, 2);
+  assert.equal(r.bad, 3);
+  assert.deepEqual(r.by.get(solveKeyOf({ conv: "c0000001", at: iso(1) })), { nowAct: "aix:estimate_sheet", label: "イ" });
+});
+t("今のボタンの一手: ア・イ・ウ で aix:<ボタン> に変わる番だけ置き換え・元の一手を actOrig に・エ と迷うは変えない", () => {
+  const ts = [turn("c0000001", 1, "reply:answer"), turn("c0000002", 2, "reply:promise"), turn("c0000003", 3, "aix:estimate_sheet"), turn("c0000004", 4, "reply:answer"), turn("c0000005", 5, "aix:unknown"), turn("c0000006", 6, "reply:answer")];
+  const by = new Map([
+    [solveKeyOf(ts[0]), { nowAct: "aix:estimate_sheet", label: "イ" }],
+    [solveKeyOf(ts[1]), { nowAct: "aix:zenryoku_support", label: "ウ" }],
+    [solveKeyOf(ts[2]), { nowAct: "aix:estimate_sheet", label: "ア" }],
+    [solveKeyOf(ts[3]), { nowAct: "reply:answer", label: "迷う" }],
+    [solveKeyOf(ts[4]), { nowAct: "aix:meeting_place", label: "ア" }],
+  ]);
+  const w = withNowButtonActs(ts, by);
+  assert.equal(w.changed, 3);
+  assert.deepEqual(w.byLabel, { イ: 1, ウ: 1, ア: 1 });
+  assert.equal(w.turns[0].act, "aix:estimate_sheet"); assert.equal(w.turns[0].actOrig, "reply:answer");
+  assert.equal(w.turns[1].act, "aix:zenryoku_support");
+  assert.equal(w.turns[2], ts[2], "同じ一手の番はそのまま（同じ物）");
+  assert.equal(w.turns[3].act, "reply:answer"); assert.equal(w.turns[3].actOrig, undefined);
+  assert.equal(w.turns[4].act, "aix:meeting_place", "種類の記録が無い押下は文から読んだボタンに");
+  assert.equal(w.turns[5], ts[5], "印の無い番はそのまま");
+  assert.equal(solveGoldOf(w.turns[0])?.route, "aix");
+  assert.equal(solveGoldOf(w.turns[1])?.kind, "zenryoku_support");
+  assert.ok(w.turns.every((x) => solveEligible(x)), "置き換えた番も解かせる番の形のまま");
+});
+t("今のボタンの表のファイル: 無ければ空（at null）・あれば読む", () => {
+  const root = mkdtempSync(join(tmpdir(), "frs-nb-"));
+  try {
+    assert.equal(readNowButtonActs(root).at, null);
+    mkdirSync(join(root, "full-record"), { recursive: true });
+    writeFileSync(NOW_BUTTON_TURNS_FILE(root), JSON.stringify({ conv: "c0000001", at: iso(1), label: "ウ", nowAct: "aix:guarantor_info" }) + "\n");
+    const r = readNowButtonActs(root);
+    assert.ok(r.at); assert.equal(r.by.size, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 t("台本の配線（構造）: --plan と --summarize だけ・解く回はまだ（断る）・LLM と DB の入口を読まない", () => {
