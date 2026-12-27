@@ -2,7 +2,8 @@
 // 実行: npx tsx app/lib/__tests__/route-property-stages.test.ts（全 PASS で exit 0）
 // 見る物: ①内覧の当日（時刻の前は3・後は4・時刻が無い時はその日いっぱい3）②T の後にしか記録の無い物件は出ない ③ちょうど30日前は線の内
 //   ④名前の無い記録は別に数える・送った物件に合わない名前は別の鍵 ⑤段の混ざり ⑥駅と段の食い違い ⑦悪い入力（時刻が読めない・段の無い AIX・取消）
-import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, type StageRecord } from "../route-property-stages";
+//   ⑧毎朝の物差しの行（route:station_misread:property の頭の下・名前の無い AIX は月ごと・時刻の無い表の行は使わない）
+import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, PROPERTY_STAGE_METRIC, propertyStageMetricRowsOf, stageRecordsByConvOf, type StageRecord } from "../route-property-stages";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -66,6 +67,8 @@ const keysOf = (r: ReturnType<typeof propertyStagesAt>) => r.alive.map((a) => `$
   const r = propertyStagesAt(T("12-10 12:00"), recs);
   ok("④ 名前の無い AIX は段を付けず数える（30日の外は数えない）", r.noNameAix === 2, r);
   ok("④ 名前の無い内覧の記録も別に数える", r.noNameViewing === 1, r);
+  ok("④ 名前の無い記録の一番上の段（AIX は内覧調整の3・内覧は済んだ4・30日の外の待ち合わせは入れない）", r.noNameAixTop === 3 && r.noNameViewingTop === 4, r);
+  ok("④ 名前の無い記録が無ければ null", propertyStagesAt(T("12-10 12:00"), [sent("メゾン本町", "12-01 10:00")]).noNameAixTop === null && propertyStagesAt(T("12-10 12:00"), []).noNameViewingTop === null);
   ok("④ 送った物件に合わない名前は別の鍵（matched=false）", r.unmatched === 1 && r.alive.some((a) => a.key === "送っていない館" && !a.matched && a.stage === 2), r.alive);
 }
 
@@ -95,6 +98,49 @@ ok("⑥ 段が分からない（生きている物件なし）", stationStageGap
   ok("⑦ 段を付ける AIX は3つ（読む側もこの一覧で絞る）", Object.keys(STAGE_AIX).sort().join(",") === "estimate_sheet,meeting_place,viewing_invite");
   const live = propertyStagesAt(T("12-10 12:00"), [sent("サンハイツ", "12-01 10:00"), view("サンハイツ", "2026-12-12", "10:00", "scheduled", null)]);
   ok("⑦ 作られた時刻の無い内覧の行（本番の材料）は T の前の物として使う", live.top === 3, keysOf(live));
+}
+
+ok("⑥ 生きている物件が無い時: 提案より前の駅は ok・提案から先は送付の記録なし", stationStageGapOf("hearing", null, null) === "ok" && stationStageGapOf("pickup", null, null) === "ok" && stationStageGapOf("proposing", null, null) === "no_stage");
+
+// ⑧ 毎朝の物差しの行（route:station_misread:property の頭の下・記録だけ）
+{
+  const turn = (conv: string, at: string, node: string | null, branch: string | null = null) => ({ conversation_id: conv, turn_at: /^\d{2}-\d{2} /.test(at) ? J(at) : at, route_node: node, route_branch: branch });
+  const recs = stageRecordsByConvOf({
+    sent: [{ conversation_id: "c1", property_name: "メゾン本町 302", sent_at: J("12-01 10:00") }, { conversation_id: "c2", property_name: "サンハイツ", sent_at: J("12-01 10:00") }, { conversation_id: "c2", property_name: "グラン北堀江", sent_at: J("12-02 10:00") },
+      { conversation_id: "c4", property_name: "時刻の無い館", sent_at: null }, { conversation_id: "c7", property_name: "コーポ西長堀", sent_at: J("12-01 10:00") }, { conversation_id: "c8", property_name: "レジデンス南堀江", sent_at: J("12-01 10:00") }],
+    aix: [{ conversation_id: "c1", aix_type: "estimate_sheet", created_at: J("12-05 10:00"), property_names: ["メゾン本町"] }, { conversation_id: "c2", aix_type: "estimate_sheet", created_at: J("12-05 10:00"), property_names: ["サンハイツ"] },
+      { conversation_id: "c3", aix_type: "viewing_invite", created_at: J("12-05 10:00"), property_names: [] },
+      { conversation_id: "c7", aix_type: "estimate_sheet", created_at: J("12-02 10:00"), property_names: ["コーポ西長堀"] }, { conversation_id: "c7", aix_type: "estimate_sheet", created_at: J("12-03 10:00"), property_names: [] }],
+    vis: [{ conversation_id: "c2", property_name: "グラン北堀江", scheduled_date: "2026-12-12", scheduled_time: "14:00", status: "scheduled", created_at: J("12-06 10:00") },
+      { conversation_id: "c7", property_name: "コーポ西長堀", scheduled_date: "2026-12-04", scheduled_time: "10:00", status: "done", created_at: J("12-02 10:00") },
+      { conversation_id: "c8", property_name: null, scheduled_date: "2026-12-03", scheduled_time: "10:00", status: "done", created_at: J("12-02 10:00") }],
+    applied: [{ conversation_id: "c1", property_name: "メゾン本町", applied_at: null }],
+  });
+  ok("⑧ 時刻の無い行は使わない（送付・申込）", !recs.has("c4") && (recs.get("c1") ?? []).length === 2, [...recs.entries()].map(([k, v]) => `${k}:${v.length}`));
+  const rows = propertyStageMetricRowsOf([
+    turn("c1", "12-06 10:00", "estimate"), // 段2・見積の駅＝ok
+    turn("c1", "12-07 10:00", "pickup"), // 段2・物件1つで手前＝single
+    turn("c2", "12-07 10:00", "estimate"), // 段3（内覧の予定）と段2が混ざる・見積の駅は段3より手前＝behind・mixed
+    turn("c2", "12-08 10:00", "viewing_scheduled", "condition_change"), // 分かれ道＝数えない
+    turn("c3", "12-07 10:00", "viewing_arrange"), // 名前の無い AIX＝noname（食い違いに混ぜない）
+    turn("c5", "12-07 10:00", "proposing"), // 記録が無いのに提案の駅＝no_stage
+    turn("c5", "12-01 10:00", "hearing"), // 記録が無い・ヒアリング＝照らす物が無い（分母に入れない）
+    turn("c6", "12-07 10:00", null), // 駅の無い番＝数えない
+    turn("c1", "読めない", "estimate"),
+    turn("c7", "12-07 10:00", "viewed"), // 内覧後（段4）・名前の無い見積（段2）は段4より上でない＝ふつうに照らす＝ok
+    turn("c8", "12-07 10:00", "viewing_arrange"), // 送った（段1）だけ・名前の無い内覧（済んだ＝段4）が上＝一番上が分からない＝noname_viewing
+  ], recs, T("12-28 06:00"));
+  const v = (k: string) => rows.find((r) => r.metric === (k ? `${PROPERTY_STAGE_METRIC}:${k}` : PROPERTY_STAGE_METRIC));
+  ok("⑧ 頭の名前は route:station_misread の下", PROPERTY_STAGE_METRIC === "route:station_misread:property" && rows.every((r) => r.metric.startsWith("route:station_misread:property")));
+  ok("⑧ 照らせた番 4（ok 2・手前 2）＝食い違い 50%（物件の無いヒアリングの番は分母に入れない・名前の無い見積が下の段なら照らす）", v("")?.value === 50 && v("")?.n === 4 && v("behind")?.value === 2 && v("ahead")?.value === 0, rows);
+  ok("⑧ 物件1つの食い違い 1・段が混ざる 1", v("single")?.value === 1 && v("mixed")?.value === 1, rows);
+  ok("⑧ 送付の記録なし 1（n は駅のある番 8）", v("no_stage")?.value === 1 && v("no_stage")?.n === 8, rows);
+  ok("⑧ 名前の無い内覧が上の段＝noname_viewing 1（n は駅のある番）", v("noname_viewing")?.value === 1 && v("noname_viewing")?.n === 8, rows);
+  const nn = v("noname_aix");
+  const bm = (nn?.detail?.byMonth ?? {}) as Record<string, { n: number; noname: number; noname_viewing: number; no_stage: number; judged: number; gap: number }>;
+  ok("⑧ 名前の無い AIX は今月の数・月ごとの detail", nn?.value === 1 && nn?.n === 8 && nn?.detail?.month === "2026-12" && bm["2026-12"]?.noname === 1 && bm["2026-12"]?.noname_viewing === 1 && bm["2026-12"]?.judged === 4 && bm["2026-12"]?.gap === 2 && bm["2026-12"]?.no_stage === 1, nn);
+  const next = propertyStageMetricRowsOf([turn("c3", "12-07 10:00", "viewing_arrange")], recs, T("01-05 10:00") + 365 * 864e5);
+  ok("⑧ 今月に番が無ければ 0（前の月は detail に残る）", next.find((r) => r.metric.endsWith(":noname_aix"))?.value === 0 && next.find((r) => r.metric.endsWith(":noname_aix"))?.n === 0 && next[0].value === null);
 }
 
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);

@@ -41,8 +41,9 @@ import { currentOwnerOf } from "./lib/live-owner";
 import { superviseProLine, type QdRow } from "./lib/supervise-pro-line";
 import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type OffPatternJson, type PromiseKeptRow, type RouteProgressRow, type TsunagiCensusJson } from "./lib/flex-daily";
 import { stationStatsOf, stationMetricRowsOf, weakStationsOf, type RouteStationRow } from "../app/lib/route-station-trust";
-import { misreadMetricRowsOf, MISREAD_ALL_METRIC, type MisreadRow } from "../app/lib/route-station-misread";
-import { loadMisreadAllRows } from "./lib/route-misread-all";
+import { misreadMetricRowsOf, misreadRowsOfTurns, MISREAD_ALL_METRIC, type MisreadRow } from "../app/lib/route-station-misread";
+import { loadRouteAllMaterial } from "./lib/route-misread-all";
+import { propertyStageMetricRowsOf, stageRecordsByConvOf, PROPERTY_STAGE_METRIC } from "../app/lib/route-property-stages";
 import { stationWindowFromRow, stationWindowStepNote } from "../app/lib/route-station-daily";
 import { countChangeMorningLine } from "./lib/count-change-marks";
 import { linkHolesMorningLine } from "./lib/switch-links";
@@ -960,7 +961,7 @@ async function main() {
     if (pd != null && ed2.dup > pd) growthFix.push(`同じ会話・同じ時刻の見積の予定の重複が前の日より増えた（${pd}→${ed2.dup}）→ 作業員K2・台帳 #580`);
   }
   // 土台「臨機応変」の本番の数（台帳 #512・#158・2026-11-22 作業員N2）: audit-off-pattern（30日・竹内さん本人の番）を夜の回だけ流す（DB を読むので 22〜9時）
-  const flexRows: Array<{ metric: string; value: number | null; n: number | null }> = [];
+  const flexRows: Array<{ metric: string; value: number | null; n: number | null; detail?: Record<string, unknown> }> = []; // detail は #1971 の月ごとの数（無い行は今まで通り）
   const foundRows: Array<{ metric: string; value: number | null; n: number | null }> = []; // 土台の表の本番の数（scope=all・作った日）
   if (doMetrics && isNightJst(now) && existsSyncPU("scripts/audit-off-pattern.ts")) {
     const fo = join(tmpdir(), `off-pattern-${process.pid}.json`);
@@ -1106,11 +1107,20 @@ async function main() {
   // 2026-12-28 作業員W1（#657・統括役 12/28 05時台「物差しは割らない（帳面 T5）・全部の記録は route:station_misread:all・窓と同じ関数・毎朝」）:
   //   上の窓（audit-route-progress-takeuchi の json・21日・n 30 ほど）と同じ stationMisreadsOf に、竹内さんの全部の番（conductor_turn_vectors・7月〜）を通す。
   //   行の作りは misreadRowsOfTurns（純関数）・読むだけ・LLM 0・夜だけ（番 1,600・AIX 1,000・内覧 200 ほどの読み）
+  // 2026-12-28 作業員W1（#1971・統括役 12/28 05時台「物件ごとの段・記録だけの物差し・route:station_misread の頭の下」）: 同じ読み（番は1回）で、
+  //   駅と一番進んだ生きている物件の段の食い違い（route:station_misread:property・:behind・:ahead・:single・:mixed・:no_stage・:noname_aix は月ごと）。ブレインの判断も駅も変えない
   if (doMetrics && isNightJst(now)) {
     try {
-      const ma = misreadMetricRowsOf(await loadMisreadAllRows(sb), MISREAD_ALL_METRIC);
+      const mat = await loadRouteAllMaterial(sb);
+      const ma = misreadMetricRowsOf(misreadRowsOfTurns(mat.turns, mat.aix, mat.vis), MISREAD_ALL_METRIC);
       flexRows.push(...ma);
       lines.push(`  - 「今どこ」の読み違い・全部の記録（窓と同じ線・#657）: ${ma[0].value ?? "—"}%（${ma[0].n}番）・${ma.slice(1).filter((x) => (x.value ?? 0) > 0).map((x) => `${x.metric.replace(`${MISREAD_ALL_METRIC}:`, "")} ${x.value}`).join("・") || "型ごとに 0"}（作業員W1）`);
+      try {
+        const pr = propertyStageMetricRowsOf(mat.turns, stageRecordsByConvOf(mat), now);
+        flexRows.push(...pr);
+        const pv = (k: string) => pr.find((r) => r.metric === `${PROPERTY_STAGE_METRIC}:${k}`);
+        lines.push(`  - 駅と物件ごとの段の食い違い（記録だけ・#1971）: ${pr[0].value ?? "—"}%（段のある ${pr[0].n}番）・手前 ${pv("behind")?.value ?? 0}・先 ${pv("ahead")?.value ?? 0}（物件1つ ${pv("single")?.value ?? 0}・段が混ざる ${pv("mixed")?.value ?? 0}）｜送った記録なし ${pv("no_stage")?.value ?? 0}｜名前の無い AIX 今月 ${pv("noname_aix")?.value ?? 0}／${pv("noname_aix")?.n ?? 0}番（作業員W1）`);
+      } catch (e) { lines.push(`  - 駅と物件ごとの段の食い違い: 失敗（${String(e).slice(0, 60)}・作業員W1）`); }
     } catch (e) { lines.push(`  - 「今どこ」の読み違い・全部の記録: 失敗（${String(e).slice(0, 60)}・作業員W1）`); }
   }
   // 土台「つなぎ」の本番の数（作業員H の tsunagi-census・土台の表 n.link・2026-11-23 統括役の頼み）: 竹内さん本人の送信（takeuchi_compose_examples・30日で絞る・--brain は使わない＝軽い読み）
@@ -1619,7 +1629,7 @@ async function main() {
       ...coreRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       ...puRows.map((r) => ({ day: jstDay(now - 86_400_000), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       ...fillRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n, ...(r.detail ? { detail: r.detail } : {}) })),
-      ...flexRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "takeuchi", value: r.value, n: r.n })),
+      ...flexRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "takeuchi", value: r.value, n: r.n, ...(r.detail ? { detail: r.detail } : {}) })),
       ...foundRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       ...wmRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: r.scope, value: r.value, n: r.n, ...(r.detail ? { detail: r.detail } : {}) })),
       ...avRows.map((r) => ({ day: jstDay(now - 86_400_000), metric: r.metric, scope: "all", value: r.value, n: r.n })),
