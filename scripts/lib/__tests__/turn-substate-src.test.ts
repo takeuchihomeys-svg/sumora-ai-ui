@@ -55,9 +55,9 @@ t("出どころの読み: llm:<回> だけ llm・「llm:」だけ・大文字・
   assert.equal(isLlmSrc("net_v2"), false);
   assert.equal(isLlmSrc("net_v1"), false);
 });
-t("一覧の id: SUBSTATES の16個（#1941 2d で初期費用の確認を足した）だけ・空・null・知らない値・none／new は一覧に無い", () => {
-  assert.equal(SUBSTATES.length, 16);
-  assert.ok(knownSubstate("cost_initial_question"));
+t("一覧の id: SUBSTATES の23個（#1941 2d で初期費用の確認・#1966 ⓪-1 で物件ピックアップ 5・内覧予定 2 を足した）だけ・空・null・知らない値・none／new は一覧に無い", () => {
+  assert.equal(SUBSTATES.length, 23);
+  assert.ok(knownSubstate("cost_initial_question") && knownSubstate("pickup_waiting") && knownSubstate("viewing_set_detail"));
   for (const s of SUBSTATES) assert.ok(knownSubstate(s.id), s.id);
   for (const x of ["", null, undefined, "foo", "none", "new", "初期費用の確認", "Viewing_dates"]) assert.equal(knownSubstate(x as string | null | undefined), false, String(x));
 });

@@ -1,7 +1,9 @@
 // app/lib/__tests__/apply-route-substate.test.ts — 地図の2段目（細かい状態）・この番の目的と仕込み（turn_aims）・受け渡し
 //   実行: npx tsx app/lib/__tests__/apply-route-substate.test.ts
 import { readFileSync } from "node:fs";
-import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE, SUBSTATE_TABLE_ONLY } from "../apply-route-substate";
+import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE, SUBSTATE_TABLE_ONLY, SUBSTATE_BY_SCENE, sceneSubstateOf } from "../apply-route-substate";
+import { REPLY_SCENE_JA } from "../reply-scene";
+import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../strategy-table";
 import { PLANT_NOT_PROMISE_RE, turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_FIELD, turnAimsDigest } from "../brain-turn-aims";
 import { buildHandoff, handoffNote } from "../conductor-handoff";
 import { ROUTE_NODES, ROUTE_BRANCHES } from "../apply-route-map";
@@ -55,10 +57,63 @@ t("② 決まりの文に確認・約束は書かない", BRAIN_TURN_AIMS_RULES.
   for (const e of envs) for (const n of [null, ...locs]) for (const b of [null, ...locs]) for (const s of substatesFor({ node: n, branch: b } as never, e)) seen.add(s.id);
   t("2d: 候補（substatesFor）に出る状態は前からの15だけ（どの駅・分かれ道・スイッチでも）", [...seen].sort().join(",") === FROZEN15);
   const ci = SUBSTATES.find((s) => s.id === "cost_initial_question");
-  t("2d: 初期費用の確認は正本にあり、表の札だけの印は1つ", !!ci && ci.at === "proposing" && SUBSTATE_TABLE_ONLY.has("cost_initial_question") && SUBSTATE_TABLE_ONLY.size === 1);
+  t("2d: 初期費用の確認は正本にあり、表の札だけ（ほかの表の札だけは ⓪-1 の場面の表＝下で数える）", !!ci && ci.at === "proposing" && SUBSTATE_TABLE_ONLY.has("cost_initial_question"));
   t("2d: 表の札だけの印は正本の名だけ", [...SUBSTATE_TABLE_ONLY].every((id) => SUBSTATES.some((s) => s.id === id)));
   t("2d: 材料の文に出ない（提案中の駅・材料 on でも）", !substateBrainTextIfEnabled({ node: "proposing", branch: null }, { APPLY_ROUTE_SUBSTATE: "on" }).includes("初期費用の確認"));
   t("2d: 網（turn-aims-after の MATCH）に入れていない", !readFileSync("app/lib/turn-aims-after.ts", "utf8").includes("cost_initial_question"));
+}
+// 2026-12-28 作業員W2（#1966 ⓪-1）: 物件ピックアップ・内覧予定の場面から作った状態（表の札だけ・11/12 の凍結を守る）
+{
+  const bySc = Object.entries(SUBSTATE_BY_SCENE).flatMap(([st, m]) => Object.entries(m ?? {}).map(([sc, id]) => ({ st, sc, id: String(id) })));
+  const ids = bySc.map((x) => x.id);
+  const subOf = (id: string) => SUBSTATES.find((s) => s.id === id);
+  t("⓪-1: 場面の表は物件ピックアップ 5・内覧予定 2 の7つ（駅は2つだけ）", bySc.length === 7 && Object.keys(SUBSTATE_BY_SCENE).sort().join(",") === "pickup,viewing_scheduled" && bySc.filter((x) => x.st === "pickup").length === 5);
+  t("⓪-1: 場面の表の状態は重ならない（1つの状態は1つの駅・場面）", new Set(ids).size === ids.length);
+  t("⓪-1: 場面の表の状態は正本にあり、置き場はその駅", bySc.every((x) => subOf(x.id)?.at === x.st));
+  t("⓪-1: 場面の名は reply-scene の場面（その他は作らない）", bySc.every((x) => Object.prototype.hasOwnProperty.call(REPLY_SCENE_JA, x.sc) && x.sc !== "other"));
+  t("⓪-1: 表の札だけ＝初期費用の確認＋場面の表 ちょうど", [...SUBSTATE_TABLE_ONLY].sort().join(",") === ["cost_initial_question", ...ids].sort().join(","));
+  t("⓪-1: 物件ピックアップと内覧予定に置く状態は場面の表の物だけ", SUBSTATES.filter((s) => s.at === "pickup" || s.at === "viewing_scheduled").map((s) => s.id).sort().join(",") === [...ids].sort().join(","));
+  t("⓪-1: 深さは数の一番多い深さ", ids.every((id) => { const s = subOf(id)!; return s.depthCount[s.depth - 1] === Math.max(...s.depthCount); }));
+  t("⓪-1: 10番以上の場面だけ（細い枝を作らない）", ids.every((id) => (subOf(id)?.n ?? 0) >= 10));
+  t("⓪-1: 仕込みは記録に無い＝空", ids.every((id) => subOf(id)!.plants.length === 0));
+  // 引き方
+  t("⓪-1: 引き方（駅と場面→状態）", sceneSubstateOf("pickup", "ack") === "pickup_waiting" && sceneSubstateOf("pickup", "property_share") === "pickup_brought" && sceneSubstateOf("pickup", "cost") === "pickup_cost_worry" && sceneSubstateOf("viewing_scheduled", "ack") === "viewing_set_ack" && sceneSubstateOf("viewing_scheduled", "viewing") === "viewing_set_detail");
+  t("⓪-1: 表の全部の組で引ける", bySc.every((x) => sceneSubstateOf(x.st, x.sc) === x.id));
+  t("⓪-1: 作っていない駅・場面は null（申込・検討・その他・内覧予定の質問・提案中）", sceneSubstateOf("pickup", "apply") === null && sceneSubstateOf("pickup", "considering") === null && sceneSubstateOf("pickup", "other") === null && sceneSubstateOf("viewing_scheduled", "question") === null && sceneSubstateOf("proposing", "ack") === null && sceneSubstateOf("brought_property", "property_share") === null);
+  const bad: Array<[string | null | undefined, string | null | undefined]> = [["", "ack"], ["pickup", ""], [null, "ack"], ["pickup", null], [undefined, undefined], ["constructor", "ack"], ["constructor", "name"], ["__proto__", "ack"], ["__proto__", "constructor"], ["pickup", "constructor"], ["pickup", "__proto__"], ["pickup", "toString"], ["hasOwnProperty", "ack"], ["Pickup", "ack"], ["pickup", "ACK"], [" pickup", "ack"]];
+  t("⓪-1: 悪い入力は null（空・null・未定義・名前の欄の外の鍵・大文字・空白）", bad.every(([a, b]) => sceneSubstateOf(a, b) === null));
+  // 凍結（ブレインの材料・網に出ない）
+  const labels = ids.map((id) => subOf(id)!.label);
+  const envs2 = [{ APPLY_ROUTE_SUBSTATE: "on" }, { APPLY_ROUTE_SUBSTATE: "on", SUBSTATE_MULTI_STATION: "on" }, { APPLY_ROUTE_SUBSTATE: "on", SUBSTATE_MULTI_STATION: "on", ACK_SOFT_NEXT: "on" }];
+  let leak = 0, texts = 0;
+  for (const e of envs2) for (const node of ["pickup", "viewing_scheduled", "hearing", "proposing", "viewing_arrange", "inquiry"]) for (const branch of [null, "brought_property", "considering"]) {
+    const s = substateBrainTextIfEnabled({ node, branch } as never, e);
+    if (s) texts++;
+    if (labels.some((l) => s.includes(l)) || ids.some((id) => s.includes(id))) leak++;
+  }
+  t("⓪-1: 材料の文に出ない（材料 on・足した駅 on でも）", leak === 0 && texts > 0);
+  const taa = readFileSync("app/lib/turn-aims-after.ts", "utf8");
+  t("⓪-1: 網（turn-aims-after の MATCH）に入れていない", ids.every((id) => !taa.includes(id)));
+  // 作戦の表への畳み（その駅か分かれ道 持ち込み に入る葉だけ）
+  const VIA_BRANCH: Record<string, string> = { pickup_brought: "brought_property" }; // 持ち込みの番は分かれ道 持ち込み でも入る（記録の31番のうち 16）
+  const leafOk = (id: string) => {
+    const s = subOf(id)!;
+    const ls = STRATEGY_SUBSTATE_LEAF[id] ?? [];
+    return ls.length > 0 && ls.every((lid) => {
+      const l = STRATEGY_LEAVES.find((x) => x.id === lid);
+      if (!l) return false;
+      if ((l.stations as readonly string[]).includes(s.at)) return true;
+      const vb = Object.prototype.hasOwnProperty.call(VIA_BRANCH, id) ? VIA_BRANCH[id] : null;
+      return !!vb && !!l.branches && (l.branches as readonly string[]).includes(vb);
+    });
+  };
+  t("⓪-1: 作戦の表の畳み先は、その駅（持ち込みは分かれ道 持ち込み）に入る葉だけ", ids.every(leafOk));
+  t("⓪-1: 畳みの点検は悪い葉で止まる（駅に入らない葉・無い葉）", (() => {
+    const keep = STRATEGY_SUBSTATE_LEAF.pickup_waiting;
+    const tbl = STRATEGY_SUBSTATE_LEAF as Record<string, readonly string[]>;
+    try { tbl.pickup_waiting = ["va_meet"]; const a = leafOk("pickup_waiting"); tbl.pickup_waiting = ["no_such_leaf"]; const b = leafOk("pickup_waiting"); tbl.pickup_waiting = []; const c = leafOk("pickup_waiting"); return !a && !b && !c; }
+    finally { tbl.pickup_waiting = keep; }
+  })());
 }
 console.log(`apply-route-substate: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

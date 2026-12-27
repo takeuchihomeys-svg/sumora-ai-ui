@@ -573,6 +573,10 @@ export const STRATEGY_SUBSTATE_LEAF: Readonly<Record<string, readonly string[]>>
   cost_over_budget: ["ec_answer"], cost_too_cheap: ["ec_cost"], cost_installment: ["ec_answer"], cost_initial_question: ["ec_sheet", "ec_promise"], // #1941 2d: 竹内さんの一手 見積書の AIX 12・作る約束 12（表の札だけの状態）
   viewing_dates: ["va_slots"], viewing_cannot: ["hf_invite"], viewing_no_view_doubt: ["hf_invite"],
   apply_screening_worry: ["cr_screening"], apply_timing: ["join_apply"], apply_intent: ["join_apply"],
+  // #1966 ⓪-1（12/28 作業員W2）: 物件ピックアップ・内覧予定の場面から作った状態（表の札だけ）。畳み先は竹内さんの狙いの多い順で、その駅（持ち込みは分かれ道 持ち込み）に入る葉
+  pickup_waiting: ["pc_send", "va_invite"], pickup_condition_add: ["rh_change", "pc_send"], pickup_question: ["pc_send", "aw_answer"],
+  pickup_brought: ["cr_promise", "cr_result"], pickup_cost_worry: ["pc_promise", "aw_answer"],
+  viewing_set_ack: ["va_wait_day", "va_meet"], viewing_set_detail: ["va_wait_day", "va_schedule"],
 };
 
 // ═════════════════════════════════════════════════════════════════════════════

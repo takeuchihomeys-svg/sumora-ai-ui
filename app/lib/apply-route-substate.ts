@@ -11,6 +11,7 @@
 //   状態は「候補の網」。どの状態か・何番先まで見るかはブレインが会話を読んで選ぶ（材料の文にもそう書く）。道（返信か AIX か）はこの表で決めない。
 //   既定 off（APPLY_ROUTE_SUBSTATE=on）。off の時は空文字＝プロンプトは1バイトも変わらない。
 import type { RouteNodeId, RouteBranchId, ApplyRouteLocation } from "./apply-route-map";
+import type { ReplyScene } from "./reply-scene";
 import { stageOn } from "./rollout";
 
 type Env = Record<string, string | undefined>;
@@ -35,7 +36,7 @@ export type Substate = {
   /** 駅か分かれ道 */
   at: RouteNodeId | RouteBranchId;
   label: string;
-  /** 竹内さんの番の数（198通の中） */
+  /** 竹内さんの番の数（11/12 の状態は198通の中・初期費用の確認は表の行・#1966 ⓪-1 の状態は全部の記録の番＝各行の注） */
   n: number;
   few?: boolean;
   /** 竹内さんがこの番で目指した事（今の1手） */
@@ -91,10 +92,57 @@ export const SUBSTATES: Substate[] = [
   //   置き場は一番多い駅（提案中 16・問い合わせ 3・内覧調整 3・見積 2・ピックアップ 2・ほか 3）。表の札だけの状態（SUBSTATE_TABLE_ONLY）＝ブレインの材料の候補（substatesFor）と網（turn-aims-after の MATCH）には出さない。
   { id: "cost_initial_question", at: "proposing", label: "初期費用の確認（金額・見積・内訳を聞く）", n: 29, turnAim: "初期費用の問いに御見積書で答える（見積書を送る／最大限割引の御見積書を作る約束）", midAim: "御見積書を送り、内覧・申込の話へ（1〜2番先）", longAim: "障壁を下げて申込へ",
     plants: ["cost"], depth: 2, depthCount: [1, 27, 1], depthWhy: "金額の問い＝御見積書で答えて次へ（答えだけで閉じたのはフリーレントの細かい問い 1・関係をつなぐ挨拶 1）", lead: "見積書 24（AIX 12・作る約束 12）・物件を送る 2・答える 2・関係をつなぐ 1" },
+  // 2026-12-28 作業員W2（台帳 #1966 ⓪-1・統括役 12/28 2時台「⓪-1 細かい状態が決まっていない駅…→ 竹内さんの全部の記録から数えて作る（物件ピックアップ・内覧予定を先に）」・
+  //   12/28 4時台「理解の書面（4点）を先に・11/12 の凍結（SUBSTATES をブレインに渡さない）は守る」）:
+  //   形＝分かれ道（駅の中でお客様の通の場面で分かれる・順に行う手ではない・どの状態も駅の流れ＝次の駅か申込に合流する＝駅の次の一手は apply-route-map のまま）。
+  //   数え: 竹内さんの全部の記録（exam-cache/full-record/turns.jsonl・2,293番・5/17〜12/27・申込以降の番は数えない）の駅ごと・場面ごとの番。
+  //   場面＝お客様の束の文だけから読む場面（turn-situation.turnSceneOf＝reply-scene の場面・押した AIX からは作らない）。
+  //   10番以上の場面だけ状態にした（strategy-table の STRATEGY_MEASURE.minRankN と同じ線＝細い枝を増やさない）。場面なし（お客様の通が無い・場面の決まりに当たらない）は作らない。
+  //     物件ピックアップ 338番: 了承 146・条件 50・質問 31・持ち込み 31・費用 15 を作った（場面なし 52・申込 9・検討 3・内覧 1 は作らない）
+  //     内覧予定 91番: 了承 38・内覧の連絡 14 を作った（申込 9・持ち込み 8・質問 8・場面なし 6・費用 5・条件 2・検討 1 は作らない）
+  //   深さの数は竹内さんの狙い（記録の aim）の読み替え: 内覧・見積・申込で押さえる のどれかがある＝2／狙いが答えるだけ（だけ）＝1／ほか（物件を送る・確かめる/探す約束・
+  //   確かめた結果・条件を聞く・関係をつなぐ・電話・狙いの記録が無い番）＝3。depth は数の一番多い深さ。lead は狙いの多い順（1番に狙いが2つ以上の番がある＝和は n より大きい）。
+  //   仕込み（plants）は記録に無い＝空。申込に届いた回の割合（記録の end）: 物件ピックアップ 了承 42%・条件 22%・質問 35%・持ち込み 32%・費用 13%／内覧予定 了承 63%・内覧の連絡 64%。
+  //   全部 表の札だけの状態（SUBSTATE_TABLE_ONLY）＝ブレインの材料の候補（substatesFor）と網（turn-aims-after の MATCH）には出さない（11/12 の凍結を守る）。
+  //   番への割り振り（表の route_substate に書く）はこの段ではしない。入口は場面からの対応 SUBSTATE_BY_SCENE だけ（書くのは 控え→dry→統括役の OK の後）。
+  { id: "pickup_waiting", at: "pickup", label: "探す約束の後の了承・お礼（物件を待っている）", n: 146, turnAim: "約束どおり物件をお送りする（物件ピックアップした・物件オススメ）", midAim: "送った物件の反応を取り、内覧へ（1〜2番先）", longAim: "選んでもらい、内覧・申込へ",
+    plants: [], depth: 3, depthCount: [12, 45, 89], depthWhy: "了承の番は約束を果たして物件を送る番（79）が多く、内覧へ誘う番（39）は1〜2番先", lead: "物件を送る 79・内覧 39・（確かめる・探す）約束 20・答えるだけ 12・確かめた結果 6" },
+  { id: "pickup_condition_add", at: "pickup", label: "探している間に条件を足す・言い直す", n: 50, turnAim: "新しい条件を受け止め、探す約束（新しい条件でピックアップしてお送りします）", midAim: "新しい条件で物件を送る（1〜2番先）", longAim: "条件をそろえて選んでもらう",
+    plants: [], depth: 3, depthCount: [2, 9, 39], depthWhy: "条件の足し・言い直しは約束（25）と物件を送る（15）で道を作り直す番が多い", lead: "（確かめる・探す）約束 25・物件を送る 15・内覧 7・答えるだけ 2・見積 2" },
+  { id: "pickup_question", at: "pickup", label: "探している間の質問（物件・手続き・会社）", n: 31, turnAim: "答える（資料・会社の事実）か、確かめる約束", midAim: "答えた上で物件を送る・内覧へ", longAim: "信用を頂き、選んでもらう",
+    plants: [], depth: 3, depthCount: [7, 7, 17], depthWhy: "答えだけで閉じる番（7）と、物件を送る（8）・約束（7）・内覧（6）に分かれる", lead: "物件を送る 8・（確かめる・探す）約束 7・答えるだけ 7・内覧 6・確かめた結果 3" },
+  { id: "pickup_brought", at: "pickup", label: "探している間にお客様が物件を送ってきた", n: 31, turnAim: "空き・募集状況を確かめる約束", midAim: "確かめた結果→見積・内覧（2〜3番先）", longAim: "持ち込みの物件で決めてもらう",
+    plants: [], depth: 3, depthCount: [2, 5, 24], depthWhy: "まず確かめる（約束 10・結果 6）か条件を聞く（5）＝見積・内覧の前に確かめの線（31番のうち分かれ道 持ち込み 16＝その番は brought_vacancy も置ける）", lead: "（確かめる・探す）約束 10・確かめた結果 6・条件を聞く 5・見積 4" },
+  { id: "pickup_cost_worry", at: "pickup", label: "探している間の費用の質問・不安", n: 15, turnAim: "費用を受け止め、探す・確かめる約束か答える", midAim: "抑えた物件・御見積書へ（2〜3番先）", longAim: "障壁を下げて選んでもらう",
+    plants: [], depth: 3, depthCount: [2, 3, 10], depthWhy: "費用の不安は約束（6）で道を作る番が多く、答えるだけ（2）・見積（2）は少ない", lead: "（確かめる・探す）約束 6・答えるだけ 2・見積 2・関係をつなぐ 2" },
+  { id: "viewing_set_ack", at: "viewing_scheduled", label: "内覧の日時が決まった後の了承・お礼（内覧を待っている）", n: 38, turnAim: "受けて答える（押さない）・待ち合わせの場所や当日のご挨拶", midAim: "内覧→その場で申込（1〜2番先）", longAim: "内覧で決めて頂き申込へ",
+    plants: [], depth: 1, depthCount: [19, 10, 9], depthWhy: "日時が決まった後は答えて待つ番（19）が多く、内覧・申込に触れる番（10）は1〜2番先", lead: "答えるだけ 19・内覧 7・物件を送る 3・関係をつなぐ 3・申込で押さえる 3" },
+  { id: "viewing_set_detail", at: "viewing_scheduled", label: "内覧の時間・場所・日時の変更の連絡", n: 14, turnAim: "時間・場所に答える・日時を合わせ直す", midAim: "内覧→申込（1〜2番先）", longAim: "内覧で決めて頂き申込へ",
+    plants: [], depth: 1, depthCount: [6, 5, 3], depthWhy: "連絡に答える番（6）と、内覧へ誘い直す番（5）", lead: "答えるだけ 6・内覧 4・確かめた結果 1・物件を送る 1" },
 ];
 /** 表の札だけの状態（近い過去の番の表＝バックデータの札にだけ使う・#1941 2d）。ブレインの材料の候補（substatesFor）には出さない＝本番の材料・受け渡しは1字も変わらない。
  *  候補に出すなら、ここから外す前に網（turn-aims-after の MATCH）と材料の試験を先に（統括役の決め） */
-export const SUBSTATE_TABLE_ONLY: ReadonlySet<string> = new Set(["cost_initial_question"]);
+export const SUBSTATE_TABLE_ONLY: ReadonlySet<string> = new Set([
+  "cost_initial_question",
+  // #1966 ⓪-1（12/28）: 物件ピックアップ・内覧予定の場面から作った状態（11/12 の凍結を守る＝ブレインの材料・網には出さない）
+  "pickup_waiting", "pickup_condition_add", "pickup_question", "pickup_brought", "pickup_cost_worry", "viewing_set_ack", "viewing_set_detail",
+]);
+/**
+ * 細かい状態の無かった駅の、場面から作った状態（#1966 ⓪-1・表の札だけ）: 駅 → 場面（turn-situation.turnSceneOf の場面＝全部の記録の scene）→ 状態の id。
+ * 番への割り振りの入口（表のどの行に書くか・今の札とどちらを取るかは統括役の決めの後）。作っていない駅・場面は無い＝sceneSubstateOf が null。
+ * 駅×場面の2つの軸の形（⓪-2 で入れ子の形と比べる）もこの表から読む。
+ */
+export const SUBSTATE_BY_SCENE: Readonly<Partial<Record<RouteNodeId, Readonly<Partial<Record<ReplyScene, string>>>>>> = {
+  pickup: { ack: "pickup_waiting", conditions: "pickup_condition_add", question: "pickup_question", property_share: "pickup_brought", cost: "pickup_cost_worry" },
+  viewing_scheduled: { ack: "viewing_set_ack", viewing: "viewing_set_detail" },
+};
+/** 駅と場面から作った状態の id（作っていない駅・場面・場面なし・空は null。表の名前でない鍵（constructor・__proto__ 等）も null） */
+export function sceneSubstateOf(station: string | null | undefined, scene: string | null | undefined): string | null {
+  if (!station || !scene || !Object.prototype.hasOwnProperty.call(SUBSTATE_BY_SCENE, station)) return null;
+  const m = SUBSTATE_BY_SCENE[station as RouteNodeId];
+  if (!m || !Object.prototype.hasOwnProperty.call(m, scene)) return null;
+  return m[scene as ReplyScene] ?? null;
+}
 
 /** その位置（駅・分かれ道）の状態の候補（表の札だけの状態は出さない） */
 export function substatesFor(loc: Pick<ApplyRouteLocation, "node" | "branch"> | null | undefined, env?: Env): Substate[] {
