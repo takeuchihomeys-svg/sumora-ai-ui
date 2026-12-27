@@ -20,6 +20,9 @@
 //         入居の時期は「入居まで何日」と読みの出所にしてから捨てる（文は書かない・出さない）
 //   写し: full-record-pin（turns・turn-outcomes・turn-pickers・pin.json）。--pin が無ければ一番新しい写し
 //   出す物: 数だけ（会話の id も出さない）
+//   2026-12-28 作業員W2（#1961 A2 ⑤・統括役 12/28 2時台「送信から2分より離れた番には結ばず、写しに番が無い扱いにする形でよいです」）:
+//     結んだ写しの番が表の行の送信から2分より離れていれば結ばない（turn-backdata.turnNearSendOf）。写しにその行の番が無い時、matchRowsToTurns は
+//     行の時刻の後の最初の番（7日の内）に結ぶため（12/28 の A2 で新しく入った 11行が 10〜91時間後の番に結ばれた・前からの 1,449行は 0行）。数は「番の時刻と送信が2分より離れた」に出す
 //   2026-12-27 作業員W2（#1941 (b)・統括役 12/27 23時台「fill は書き手1つのまま、その出どころを読んで、llm の札の行は残し、ほかの行は網 v2 にします」）:
 //     札の出どころの列 route_substate_src（scripts/lib/turn-substate-src.ts・DDL は竹内さんの OK の後）。スイッチ BACKDATA_SUBSTATE_KEEP（既定 off＝今まで通り網 v1・列は読まない・書かない）。
 //     on: 表の出どころが llm:<回> で札が一覧にある行は札を残し、ほかの行は網 v2（出どころ net_v2）。表の版の網の印は sub:v2keep（on にした最初の1回は全部の行を埋め直す）。
@@ -34,7 +37,7 @@ import { MAP_PIN_DIR } from "./lib/route-map-version";
 import { matchRowsToTurns, turnKeyMs } from "./lib/rag-vector-compare";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import {
-  BACKDATA_COLS, backdataOf, backdataSrcOf, episodeOf, fillCountsOf,
+  BACKDATA_COLS, backdataOf, backdataSrcOf, episodeOf, fillCountsOf, turnNearSendOf,
   type BackdataCols, type BdDeal, type BdEvent, type BdMsg, type BdPick, type BdTurn, type BdWin,
 } from "./lib/turn-backdata";
 import { laterStationsOf, moveInAsOfTurn, planHitsOf, registeredMoveInAsOf, turnBackplanOf, type CondHistoryRow, type TurnBackplan } from "./lib/turn-backplan";
@@ -259,8 +262,9 @@ async function main() {
     const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
     const sendIdx = msgs.findIndex((m) => m.id === sendId);
     if (sendIdx < 0) noSend++;
-    const turn = turnOfRow.get(i) ?? null;
-    if (turn && sendIdx >= 0 && Math.abs(msgs[sendIdx].atMs - Date.parse(turn.at)) > 2 * 60_000) sendFar++;
+    // #1961（12/28）: 送信から2分より離れた番には結ばない＝写しに番が無い扱い（写しにこの行の番が無く、行の時刻の後の別の番に結んだ恐れ・違う駅を書くより駅なしで残す）
+    const turn = turnNearSendOf(turnOfRow.get(i) ?? null, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);
+    if (turnOfRow.has(i) && !turn) sendFar++;
     // その時の把握: 束（表の turn_at〜送信）のお客様の通を読み、送信より前に作られた判断（無い番は null・理由を数える）
     const g = graspOfTurn(decBy.get(r.conversation_id) ?? [], Date.parse(r.turn_at), sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);
     graspWhy.set(g.why, (graspWhy.get(g.why) ?? 0) + 1);
@@ -302,7 +306,7 @@ async function main() {
   }
   const fc = fillCountsOf(built.map((b) => b.cols));
   const pct = (n: number) => `${((100 * n) / Math.max(1, built.length)).toFixed(1)}%`;
-  console.log(`作った ${built.length}行（送信の通が見つからない ${noSend}・番の時刻と送信が2分より離れた ${sendFar}）`);
+  console.log(`作った ${built.length}行（送信の通が見つからない ${noSend}・番の時刻と送信が2分より離れた ${sendFar}（結ばない＝写しに番が無い扱い・#1961））`);
   if (SUB_MODE === "on") console.log(`細かい状態の札（#1941 (b)・出どころ）: ${[...subWhy].map(([w, n]) => `${SUBSTATE_WHY_JA[w]} ${n}`).join("・") || "なし"}`);
   console.log(`列ごとの埋まり: ${BACKDATA_COLS.map((c) => `${c} ${fc[c]}（${pct(fc[c])}）`).join("・")}`);
   console.log(`結末: ${tally(built.map((b) => b.cols.outcome_stage))}`);

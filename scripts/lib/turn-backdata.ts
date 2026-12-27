@@ -111,6 +111,20 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
 const msOf = (v: string | null | undefined): number | null => { if (!v) return null; const m = Date.parse(v); return Number.isFinite(m) ? m : null; };
 
+// ─── 表の行と写しの番の結び（#1961 A2 ⑤・2026-12-28 作業員W2・統括役 12/28 2時台「違う駅を書くより、駅なしのまま残す方が安全です」）───
+/**
+ * 結んだ写しの番の時刻（turn.at＝竹内さんの送信の時刻）と、表の行の送信（source_key の通）の時刻の差の上限。
+ * matchRowsToTurns は「行の時刻（お客様の通）以後の最初の番（7日の内）」に結ぶので、写しにその行の番が無い時は後の別の番に結んでしまう
+ * （12/28: A2 で新しく入った 11行が 10〜91時間後の番に結ばれ、違う駅・結末が書かれるところだった・前から埋まっていた 1,449行は 0行）。
+ */
+export const TURN_SEND_MAX_MS = 2 * 60_000;
+/** 結んだ番が送信から TURN_SEND_MAX_MS より離れていれば結ばない（null＝写しに番が無い扱い）。差が比べられない（送信が見つからない・番の時刻が読めない＝NaN）時は今まで通り結ぶ */
+export function turnNearSendOf<T extends { at: string }>(turn: T | null, sendMs: number, maxMs: number = TURN_SEND_MAX_MS): T | null {
+  if (!turn) return null;
+  const gap = Math.abs(sendMs - Date.parse(turn.at));
+  return gap > maxMs ? null : turn;
+}
+
 // ─── お客様の束（表の作りと同じ: 送信の直前に続くお客様の通・12通まで） ─────────────────
 /** 送信（index）の直前のお客様の束の文（時刻順）。直前がお客様でなければ空 */
 export function burstBefore(msgs: ReadonlyArray<BdMsg>, sendIdx: number, max = 12): string[] {
