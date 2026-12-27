@@ -56,6 +56,8 @@ export type TwoStageInput = {
   ackRightAfterPromise?: boolean;
   /** 2026-11-05: 開いているピックアップの約束がある（brain-core の promiseAix.kind==="pickup"） */
   openPickupPromise?: boolean;
+  /** 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST・q497）: 見積の約束がもう開いている（台帳 estimatePromisedUnfulfilled＝約束済み・未送付）。果たす番なので見積の AIX 直接の止め（answerableDirectAix）を掛けない */
+  estimatePromiseOpen?: boolean;
   /** 今回のお客様の発言がお礼・了承だけか（10巡目 10/08）。false の時だけ物件の AIX を約束の返信にする（undefined＝今まで通り） */
   ackOnly?: boolean;
   /** こちらが今日（JST）すでにした約束の種類（promiseKindsToday）。同じ日の同じ件の2通目からは約束を挟まず AIX（10巡目 10/08） */
@@ -208,7 +210,7 @@ export function broughtPromiseEnabled(env?: Record<string, string | undefined>):
   return ((env ?? (typeof process !== "undefined" ? process.env : {})).TWO_STAGE_BROUGHT_PROMISE ?? "").trim().toLowerCase() !== "off"; // 11/05 既定 on（No.42 (c)・止める TWO_STAGE_BROUGHT_PROMISE=off）
 }
 /** 2段の判定（core）が確認・見積の約束を出した番を、AIX 直接にする時の AIX のキー（しない時 null） */
-export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageInput, "decisionSource" | "firstContact" | "asksCost"> & { customerText?: string | null; hourJst?: number }, env?: Record<string, string | undefined>): string | null {
+export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageInput, "decisionSource" | "firstContact" | "asksCost" | "estimatePromiseOpen"> & { customerText?: string | null; hourJst?: number }, env?: Record<string, string | undefined>): string | null {
   if (!v || !answerableDirectEnabled(env)) return null;
   if (i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? "")) return null;
   // 2026-11-06 作業員9（弱い所 345・350・統括役の決め・KB P1 9fd703f4）: 夜（18時以降）に管理会社にしか答えられない事（礼金・駐車場 等）を聞かれた番は、
@@ -225,7 +227,9 @@ export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageI
   }
   // 2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】・ESTIMATE_PROMISE_FIRST 既定 off）:
   //   見積の2段の約束（こちらが送った物件）は AIX【見積書送る】の直接にしない（約束の返信のまま）。持ち込み（brought_estimate）は上の線の持ち物なので触らない
-  if (v.kind === "estimate" && !/\(brought_/.test(v.source) && estimatePromiseFirstOn(env)) return null;
+  // 2026-12-27 作業員W1（#1491・統括役 12/27 15時台の OK・q497）: 止めるのは見積の約束がまだ開いていない番だけ。もう約束した番（台帳の見積の約束が開いている）は
+  //   果たす番＝AIX【見積書送る】の直接のまま（on で q497 が 3/3 AIX:estimate_sheet→3/3 2段:estimate＝約束し直しになっていた）。off は1字も変わらない
+  if (v.kind === "estimate" && !/\(brought_/.test(v.source) && estimatePromiseFirstOn(env) && !i.estimatePromiseOpen) return null;
   return v.kind === "estimate" ? "estimate_sheet" : "property_check_result";
 }
 /** brain-core が使う形: 2段の約束の返信（verdict）か、AIX 直接（direct＝AIX のキー・coreSource＝元の2段の出所）か */

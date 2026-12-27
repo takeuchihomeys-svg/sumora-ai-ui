@@ -6673,6 +6673,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         askPartsAllNow: askPartsSplitOn() ? partsAllNow((normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as Array<{ parts?: AskPart[] }>) : null,
         // 2026-11-05 作業員1（8959・q212）: 開いているピックアップの約束（台帳の最後の行は物件の送付と読む事がある＝ackRightAfterPromise が false になる）
         openPickupPromise: promiseAix?.kind === "pickup",
+        // 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST・q497）: 見積の約束がもう開いている＝果たす番は見積の AIX 直接の止めを掛けない（値を渡すだけ・分かれ道は two-stage）
+        estimatePromiseOpen: brainLedger.facts.estimatePromisedUnfulfilled,
         finalAix: finalAix ?? tcPromiseAix, decisionSource: decisionSource ?? (tcPromiseAix ? "llm" : null), pickupReady, postApply: isPostApplyStatus(convStatus), roomPhoto,
         // 2026-10-21 見直し: 真の初回（下の初回のガードと同じ定義）は A1 の AIX 直接にしない（2段の約束のまま・ガードはこの後で決まる）
         firstContact: !isIncremental && !typedMessages.some((m) => m.sender === "staff" && m.text && m.text !== "[画像]" && m.text !== "[動画]"),
@@ -7629,7 +7631,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-11-05 遅れの転機（TURN_ELAPSED_TWO_CHOICE）: 確認・見積の2択の先の側を経過時間と確かめの準備で決める（2択を作る所の直前・決め直しはしない）
     if (promiseOrNow && turnElapsedOn() && (promiseOrNow.kind === "check" || promiseOrNow.kind === "estimate")) twoChoicePreferred = elapsedPreferredSide(turnElapsedNow);
     if (promiseOrNow && twoChoiceNarrowOn()) {
-      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")), { decisionSource }); // 2026-12-12 作業員R2（#598・BROUGHT_ESTIMATE_KEEP_PROMISE 既定 off）: 持ち込みの見積の約束は見積書で決め切らない
+      const nv = narrowPromiseOrNow(promiseOrNow, customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")), { decisionSource, estimatePromiseOpen: brainLedger.facts.estimatePromisedUnfulfilled }); // 2026-12-12 作業員R2（#598・BROUGHT_ESTIMATE_KEEP_PROMISE 既定 off）: 持ち込みの見積の約束は見積書で決め切らない
       console.log(JSON.stringify({ tag: "brain:two-choice-narrow", conversationId, promiseOrNow: promiseOrNow.reason, keep: nv.keep, ...(nv.keep ? { preferred: nv.preferred } : { decide: nv.decide }) }));
       if (nv.keep) twoChoicePreferred = twoChoicePreferred ?? nv.preferred;
       else {

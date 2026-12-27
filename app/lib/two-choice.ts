@@ -275,11 +275,12 @@ export function broughtEstimateKeepPromiseOn(env: Record<string, string | undefi
 export function isBroughtEstimatePromiseSource(decisionSource: string | null | undefined): boolean {
   return /(?:^|\+)rule:two_stage_promise\(brought_estimate\)(?:\+|$)/.test(String(decisionSource ?? ""));
 }
-export function narrowPromiseOrNow(p: NonNullable<PromiseOrNow>, ackOnly = false, o: { checkPromise?: boolean; decisionSource?: string | null; broughtEstimateKeep?: boolean; estimatePromiseFirst?: boolean } = {}): NarrowPromiseOrNow {
+export function narrowPromiseOrNow(p: NonNullable<PromiseOrNow>, ackOnly = false, o: { checkPromise?: boolean; decisionSource?: string | null; broughtEstimateKeep?: boolean; estimatePromiseFirst?: boolean; estimatePromiseOpen?: boolean } = {}): NarrowPromiseOrNow {
   if (p.kind === "check" && p.side === "promise" && (o.checkPromise ?? twoChoiceNarrowCheckPromiseOn())) return { keep: false, decide: "keep_final" };
   if (p.kind === "estimate" && p.side === "promise" && isBroughtEstimatePromiseSource(o.decisionSource) && (o.broughtEstimateKeep ?? broughtEstimateKeepPromiseOn())) return { keep: false, decide: "keep_final" };
   // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）: 見積の約束の側（ブレインが約束を選んだ番）を AIX 見積書で決め切らず約束のまま。持ち込みの見積は上の線の持ち物なので触らない
-  if (p.kind === "estimate" && p.side === "promise" && !isBroughtEstimatePromiseSource(o.decisionSource) && (o.estimatePromiseFirst ?? estimatePromiseFirstOn())) return { keep: false, decide: "keep_final" };
+  //   2026-12-27 作業員W1（#1491・q497）: 見積の約束がもう開いている番（estimatePromiseOpen）は果たす番＝下の今まで通り（aix_estimate）。止めるのは約束がまだの番だけ
+  if (p.kind === "estimate" && p.side === "promise" && !isBroughtEstimatePromiseSource(o.decisionSource) && !o.estimatePromiseOpen && (o.estimatePromiseFirst ?? estimatePromiseFirstOn())) return { keep: false, decide: "keep_final" };
   if (p.kind === "check") return { keep: true, preferred: "reply" };
   if (p.kind === "estimate") return p.side === "promise" ? { keep: false, decide: "aix_estimate" } : { keep: false, decide: "keep_final" };
   // pickup のその場の側: お礼・了承の番は AIX のまま（KB 2d0f33cf）。お礼でない番（条件の言い直し・探し直し）は決定では約束の返信だが、
