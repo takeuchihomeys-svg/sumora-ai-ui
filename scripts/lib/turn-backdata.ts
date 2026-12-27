@@ -125,6 +125,17 @@ export function turnNearSendOf<T extends { at: string }>(turn: T | null, sendMs:
   return gap > maxMs ? null : turn;
 }
 
+// ─── 遅い返事の行を送信の時刻で結ぶ（#1966・2026-12-28 作業員W2・統括役 12/28 2〜3時台「記録の番に当たらない 18 行の直し（送信の時刻±2分で結ぶ）」
+//     「結ぶ物差しは、今夜の守り（送信から2分より離れた番には結ばない）と同じ ±2分にそろえてください」「7日の窓を広げる形にはしないでください。遅い返信を別の番に結ぶ恐れがあるからです」）───
+//   12/28 03時の数え: 表の 1,578行のうち 18行（16会話）は、お客様の通から 7.8〜28.3日後の返事（遅い返事）で、1回目の7日の窓の外＝番に結べず駅なしだった。
+//   全部の記録にも 12/25 の写しにも、18行とも送信と同じ時刻（差 0秒）の番がある。7日の窓を広げると、写しに番が無い行を後の別の番に結ぶ（A2 の 11行と同じ型）。
+//   結び方（2回目）は rag-vector-compare.matchRowsToTurnsBySend・sendLinksOf（matchRowsToTurns の隣・線は TURN_SEND_MAX_MS を渡す・取り合いは近い方から）。ここは送信の時刻の読み方だけ。
+/** 表の行の送信の時刻＝outcome.at（埋める時に、番に結べた行は番の時刻＝送信から2分の内・結べない行は送信の時刻を書く＝backdataOf）。無い・読めない＝NaN */
+export function rowSendMsOf(outcome: unknown): number {
+  const at = outcome && typeof outcome === "object" ? (outcome as { at?: unknown }).at : undefined;
+  return typeof at === "string" && at ? Date.parse(at) : Number.NaN;
+}
+
 // ─── お客様の束（表の作りと同じ: 送信の直前に続くお客様の通・12通まで） ─────────────────
 /** 送信（index）の直前のお客様の束の文（時刻順）。直前がお客様でなければ空 */
 export function burstBefore(msgs: ReadonlyArray<BdMsg>, sendIdx: number, max = 12): string[] {

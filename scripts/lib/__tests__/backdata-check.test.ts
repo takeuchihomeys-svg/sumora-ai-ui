@@ -36,6 +36,20 @@ t("埋まり: 竹内さんの番のうち表にある番（行の時刻の後の
   const none = backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 });
   assert.equal(none.coverage, null, "記録の表が無い日は分母を書かない");
 });
+// 2026-12-28 作業員W2（#1966・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」）
+t("埋まり・流れ（#1966）: 7日の内に番が無い遅い返事の行は送信の時刻（outcome.at）±2分の番に結ぶ・送信の時刻が無い行・3分離れた番には結ばない", () => {
+  const owner = [{ conv: "abcd1234", at: iso(T0 + 9 * D) }]; // お客様の通から9日後の返事の番
+  const late = [row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 9 * D) } })];
+  const cov = (rows: CheckRow[]) => backdataCheckOf({ rows, ownerTurns: owner, deals: new Map(), nowMs: T0 + 11 * D }).coverage?.inTable;
+  assert.equal(cov(late), 1, "送信の時刻の番は表にある");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0) })]), 0, "送信の時刻が無ければ7日の外の番には結ばない（窓は広げない）");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 9 * D - 3 * 60_000) } })]), 0, "送信から3分離れた番には結ばない");
+  const fOwner: OwnerTurn[] = [{ conv: "abcd1234", at: iso(T0 + 9 * D), scope: "in", joined: "first", writerSrc: "device", end: "止まった" }];
+  const f = flowCheckOf(late, fOwner);
+  assert.ok(f); assert.deepEqual([f.inScope, f.inTable], [1, 1], "流れの数えも同じ結び方");
+  const f0 = flowCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], fOwner);
+  assert.ok(f0); assert.deepEqual([f0.inScope, f0.inTable], [1, 0]);
+});
 t("列ごとの埋まりと古い版（版の頭が違う行）", () => {
   const rows = [row({ source_key: "msg:1", turn_at: iso(T0), route_node: null, staff_at_hand: [] }), row({ source_key: "msg:2", turn_at: iso(T0), backdata_src: "old@0", aims: ["内覧"] }), row({ source_key: "msg:3", turn_at: iso(T0), backdata_at: null, backdata_src: null })];
   const c = backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 });

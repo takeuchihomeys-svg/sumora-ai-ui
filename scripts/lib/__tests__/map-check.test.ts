@@ -225,20 +225,27 @@ t("送信から離れた結び: 行の番が記録に無く7日の内の後の�
   const edge0 = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 2 * M) } })], [turn({ conv: c, at: iso(T0) })])!;
   assert.equal(edge0.far!.far, 0, "2分ちょうどは結ぶ（fill の守り turnNearSendOf と同じ境目）");
 });
-t("記録の番に当たらない行: 遅い返事（7日より後・送信の時刻 ±2分に番）・会話が記録に無い・後の行に番を取られた", () => {
+t("記録の番に当たらない行（#1966 の2回目の後）: 遅い返事は送信の時刻 ±2分の番に結ぶ・7日の窓は広げない・会話が記録に無い・後の行に番を取られた・送信の番を他の行に取られた", () => {
   const c = cv(1).slice(0, 8);
   const rows = [
-    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 8 * D) } }), // お客様の通から8日後の返事＝7日の窓の外・送信の時刻に番がある
+    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 8 * D) } }), // お客様の通から8日後の返事＝7日の窓の外・送信の時刻（30秒後）に番がある＝2回目で結ぶ
     row({ source_key: "msg:2", turn_at: iso(T0 + 10 * D), conversation_id: cv(9), outcome: { at: iso(T0 + 10 * D) } }), // 会話が記録に無い
-    row({ source_key: "msg:3", turn_at: iso(T0 + 20 * D), outcome: { at: iso(T0 + 20 * D + M) } }), // 後の行に番を取られる
+    row({ source_key: "msg:3", turn_at: iso(T0 + 20 * D), outcome: { at: iso(T0 + 20 * D + M) } }), // 後の行に番を取られる（送信 ±2分にほかの番も無い）
     row({ source_key: "msg:4", turn_at: iso(T0 + 20 * D + 30 * M), outcome: { at: iso(T0 + 20 * D + 40 * M) } }),
-    row({ source_key: "msg:5", turn_at: iso(T0 + 30 * D), outcome: { at: iso(T0 + 39 * D) } }), // 7日の外・送信の時刻にも番が無い
+    row({ source_key: "msg:5", turn_at: iso(T0 + 30 * D), outcome: { at: iso(T0 + 39 * D) } }), // 7日の外・送信の時刻にも番が無い（15日後の番には結ばない＝窓を広げない）
+    row({ source_key: "msg:6", turn_at: iso(T0 + 50 * D), outcome: { at: iso(T0 + 60 * D + M) } }), // 7日の外・送信 ±2分の番は msg:7 が1回目で取っている
+    row({ source_key: "msg:7", turn_at: iso(T0 + 60 * D - H), outcome: { at: iso(T0 + 60 * D) } }),
   ];
-  const turns = [turn({ conv: c, at: iso(T0 + 8 * D + 30_000) }), turn({ conv: c, at: iso(T0 + 20 * D + 40 * M) }), turn({ conv: c, at: iso(T0 + 45 * D) })];
+  const turns = [turn({ conv: c, at: iso(T0 + 8 * D + 30_000) }), turn({ conv: c, at: iso(T0 + 20 * D + 40 * M) }), turn({ conv: c, at: iso(T0 + 45 * D) }), turn({ conv: c, at: iso(T0 + 60 * D) })];
   const m = mapCheckOf(rows, turns)!;
-  assert.deepEqual(m.unmatched, { rows: 5, unmatched: 4, noConv: 1, outside: 2, lateReply: 1, collision: 1 });
+  assert.deepEqual(m.unmatched, { rows: 7, unmatched: 4, noConv: 1, outside: 2, lateReply: 1, collision: 1, bySend: 1, bySendOutside: 1, bySendCollision: 0 });
+  assert.deepEqual([m.far!.linked, m.far!.far], [3, 0], "送信の時刻で結んだ行は離れた結びにならない");
   const q = mapMetricRows(m);
-  assert.deepEqual(q.find((r) => r.metric === MAP_METRIC.unmatched) && [q.find((r) => r.metric === MAP_METRIC.unmatched)!.value, q.find((r) => r.metric === MAP_METRIC.unmatched)!.detail.late_reply], [4, 1]);
+  const u = q.find((r) => r.metric === MAP_METRIC.unmatched)!;
+  assert.deepEqual([u.value, u.detail.late_reply, u.detail.by_send, u.detail.by_send_outside], [4, 1, 1, 1]);
+  // 送信の時刻（outcome.at）が無い遅い返事は2回目に入れない
+  const noSend = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], [turn({ conv: c, at: iso(T0 + 8 * D) })])!;
+  assert.deepEqual([noSend.unmatched!.unmatched, noSend.unmatched!.bySend, noSend.unmatched!.outside], [1, 0, 1]);
 });
 t("ゴールの手前: 表の内覧後・申込準備の対象の番と、記録の同じ駅の番（申込の前）のうち表に無い番を形ごとに・表の最初より前", () => {
   const c = cv(1).slice(0, 8);
