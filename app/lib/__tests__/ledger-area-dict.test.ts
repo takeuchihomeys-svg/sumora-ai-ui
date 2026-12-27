@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/ledger-area-dict.test.ts
 import assert from "node:assert/strict";
 import {
-  LEDGER_AREAS, LEDGER_KIND_WORDS, ledgerAreaDictProblems, ledgerAreaForWrite, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf, ledgerAreaTally, resolveLedgerArea,
+  LEDGER_AREAS, LEDGER_KIND_WORDS, ledgerAreaDictProblems, ledgerAreaForWrite, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf, ledgerAreaRemapPlan, ledgerAreaTally, resolveLedgerArea,
 } from "../ledger-area-dict";
 
 let pass = 0, fail = 0;
@@ -122,6 +122,39 @@ t("書く時の分野（#1886 ②）: 言い換えは正式に・種類の名前
   assert.equal(ledgerAreaForWrite(undefined, "地図の弱い節: hearing"), "地図");
   assert.equal(ledgerAreaForWrite("新しい分野", "AIX の何か"), "新しい分野", "辞書に無い名前は残す（点検が拾う）");
   assert.equal(ledgerAreaForWrite("", ""), null);
+});
+
+t("寄せ直しの案（#1886 ④）: 言い換え→正式・種類の名前と空は題から推せた時だけ・推せない物と辞書に無い名前は動かさない・元の名前を from に残す", () => {
+  const plan = ledgerAreaRemapPlan([
+    { id: 1, area: "brain", title: "何か" },
+    { id: 2, area: "brain", title: "別の何か" },
+    { id: 3, area: "ブレイン", title: "何か" },
+    { id: 4, area: "土台", title: "改善の流れの詰まり: 試験の結果" },
+    { id: 5, area: "土台", title: "何の語も無い題" },
+    { id: 6, area: null, title: "地図の弱い節: hearing" },
+    { id: 7, area: "", title: "何の語も無い題" },
+    { id: 8, area: "謎", title: "AIX の何か" },
+    { id: 9, area: " ＡＩＸ ", title: "何か" },
+    { id: 10, area: "土台", title: "【絶対・柱6】AIX の土台: AIX をデータベースで管理" },
+  ]);
+  assert.deepEqual(plan.changes.map((c) => [c.id, c.from, c.to, c.how]), [
+    [1, "brain", "ブレイン", "alias"], [2, "brain", "ブレイン", "alias"], [4, "土台", "改善の流れ", "kind"], [6, null, "地図", "empty"], [9, " ＡＩＸ ", "AIX", "name"],
+  ]);
+  assert.equal(plan.same, 1);
+  assert.deepEqual(plan.stay, { kind: 2, empty: 1, unknown: 1 }, "推せない種類の名前（柱の行を含む）・推せない空・辞書に無い名前は動かさない");
+  assert.deepEqual(plan.pairs[0], { from: "brain", to: "ブレイン", n: 2 });
+  assert.equal(plan.pairs.reduce((s, p) => s + p.n, 0), plan.changes.length, "組の数の和＝変える行の数");
+});
+
+t("寄せ直しの案の自己点検（悪い入力）: 空の入力は0・同じ名前は書かない・変える行は全部 to が辞書の正式の名前", () => {
+  const empty = ledgerAreaRemapPlan([]);
+  assert.deepEqual([empty.changes.length, empty.same, empty.pairs.length], [0, 0, 0]);
+  const names = new Set(LEDGER_AREAS.map((e) => e.name));
+  const rows = NAMES_1227.map((a, i) => ({ id: i + 1, area: a, title: "AIX の何か" }));
+  const plan = ledgerAreaRemapPlan(rows);
+  assert.ok(plan.changes.every((c) => names.has(c.to)), "to は全部 正式の名前");
+  assert.ok(plan.changes.every((c) => c.from !== c.to), "同じ名前は書かない");
+  assert.equal(plan.changes.length + plan.same + plan.stay.kind + plan.stay.empty + plan.stay.unknown, rows.length, "全部の行がどれか1つに入る");
 });
 
 t("数え: 多い順・言い換えは正式の名前つき", () => {

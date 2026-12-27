@@ -158,6 +158,42 @@ export function ledgerAreaForWrite(raw: string | null | undefined, title: string
   return r.area;
 }
 
+/** 今ある行の寄せ直しの1件（#1886 ④）。from＝元の名前（記録のファイルに残す・消さない） */
+export type LedgerAreaRemap = { id: number; from: string | null; to: string; how: LedgerAreaHow };
+export type LedgerAreaRemapPlan = {
+  changes: LedgerAreaRemap[];
+  /** もう正式の名前（そのまま） */
+  same: number;
+  /** 動かさない: 推せない種類の名前・推せない空・辞書に無い名前（書いても得る物が無い・毎朝の点検が数え続ける） */
+  stay: { kind: number; empty: number; unknown: number };
+  /** 元→先の組（多い順） */
+  pairs: Array<{ from: string | null; to: string; n: number }>;
+};
+
+/** 今ある行の寄せ直しの案（#1886 ④・書く前に数えて見せる・LLM 0）: 言い換えと形の違う正式の名前→正式の名前／
+ *  空・種類の名前→題から推せた時だけ／推せない物と辞書に無い名前は動かさない */
+export function ledgerAreaRemapPlan(rows: ReadonlyArray<{ id: number; area?: string | null; title?: string | null }>): LedgerAreaRemapPlan {
+  const changes: LedgerAreaRemap[] = [];
+  let same = 0;
+  const stay = { kind: 0, empty: 0, unknown: 0 };
+  for (const row of rows) {
+    const from = row.area ?? null;
+    const x = resolveLedgerArea(from, row.title);
+    if (x.how === "unknown") { stay.unknown++; continue; }
+    if (!x.area) { if (x.how === "kind") stay.kind++; else stay.empty++; continue; }
+    if (x.area === from) { same++; continue; }
+    changes.push({ id: row.id, from, to: x.area, how: x.how });
+  }
+  const byPair = new Map<string, { from: string | null; to: string; n: number }>();
+  for (const c of changes) {
+    const k = `${c.from === null ? "\u0000" : c.from}\u0001${c.to}`;
+    const e = byPair.get(k);
+    if (e) e.n++; else byPair.set(k, { from: c.from, to: c.to, n: 1 });
+  }
+  const pairs = [...byPair.values()].sort((a, b) => b.n - a.n || String(a.from).localeCompare(String(b.from)) || a.to.localeCompare(b.to));
+  return { changes, same, stay, pairs };
+}
+
 export type LedgerAreaTally = {
   rows: number;
   name: number;
