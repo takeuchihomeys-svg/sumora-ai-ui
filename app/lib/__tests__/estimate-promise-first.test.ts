@@ -1,4 +1,5 @@
-// app/lib/__tests__/estimate-promise-first.test.ts — 見積・初期費用は返信の約束が先（ESTIMATE_PROMISE_FIRST・既定 off・2026-12-24 作業員W1・台帳 #1491）
+// app/lib/__tests__/estimate-promise-first.test.ts — 見積・初期費用は返信の約束が先（ESTIMATE_PROMISE_FIRST・既定 all（12/27 から・前は off）・2026-12-24 作業員W1・台帳 #1491）
+//   2026-12-27 作業員W1: 既定 all に（試験 epf1227n 悪化0・良化3）。off の道は env の =off で見る（戻し方＝本番 env の =off＋出し直し・=off の文は前と1字も同じ）
 //   竹内さんの決め ce45f2ac「「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】」
 //   ① off はプロンプトの固定部分（BRAIN_TURN_CONTRACT_RULES）が1字も変わらない（直す前の文の指紋＝sha256 の頭16字で止める）
 //   ② on の時だけ answerableDirectRule の★の見積・初期費用／2通の★の見積の金額／sentCostEstimateRule の送った物件の見積が約束の返信に変わる
@@ -21,6 +22,7 @@ const OFF_HASH = { answerable: "d4a7ed226392ab20", twoMessage: "56493cd5cea6b9ad
 // ⑥ brain-core の AIX_CAPABILITY_MAP の estimate_sheet【主のお部屋への見積もりの依頼】の行（off・LF にそろえた1行）の指紋（2026-12-26 作業員W1・#1491 ③）
 const OFF_MAP_LINE_HASH = "64c77b2b9468518a";
 const ON = { ESTIMATE_PROMISE_FIRST: "on" };
+const OFFE = { ESTIMATE_PROMISE_FIRST: "off" }; // 2026-12-27: 既定 all なので off の道は =off で見る
 
 (async () => {
   const tc = await import("../turn-contract");
@@ -30,19 +32,23 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
   const { estimatePromiseFirstOn, replaceOnce } = await import("../estimate-promise-first");
   const { STAGED_SWITCHES, loadTimeOnlyRefusal, runWithSwitchStage, stagedOn } = await import("../switch-stage");
 
-  await t("① off: 3つの文は直す前と1字も変わらない・BRAIN_TURN_CONTRACT_RULES にその文のまま入る", () => {
-    for (const env of [{}, { ESTIMATE_PROMISE_FIRST: "off" }]) {
+  await t("① =off: 3つの文は直す前と1字も変わらない（戻し方の env の =off で今までの文）", () => {
+    for (const env of [OFFE]) {
       assert.equal(h(tc.answerableDirectRule(env)), OFF_HASH.answerable);
       assert.equal(h(tc.twoMessageAskRule(env)), OFF_HASH.twoMessage);
       assert.equal(h(tc.sentCostEstimateRule(env)), OFF_HASH.sentCost);
     }
-    for (const s of [tc.answerableDirectRule({}), tc.twoMessageAskRule({}), tc.sentCostEstimateRule({})]) assert.ok(tc.BRAIN_TURN_CONTRACT_RULES.includes(s), "固定部分に off の文がそのまま無い");
-    assert.equal(estimatePromiseFirstOn({}), false);
+    assert.equal(estimatePromiseFirstOn(OFFE), false);
+    // 既定（env なし＝all）: 固定部分（読み込み時の定数）には on の文が入る・既定の文は =on と1字も同じ
+    assert.equal(estimatePromiseFirstOn({}), true);
+    for (const s of [tc.answerableDirectRule({}), tc.twoMessageAskRule({}), tc.sentCostEstimateRule({})]) assert.ok(tc.BRAIN_TURN_CONTRACT_RULES.includes(s), "固定部分に既定の文がそのまま無い");
+    assert.ok(tc.answerableDirectRule({}) === tc.answerableDirectRule(ON) && tc.twoMessageAskRule({}) === tc.twoMessageAskRule(ON) && tc.sentCostEstimateRule({}) === tc.sentCostEstimateRule(ON), "既定の文が =on と違う");
+    assert.ok(tc.answerableDirectRule(OFFE) !== tc.answerableDirectRule(ON), "=off と =on が同じ（差し替えが効いていない）");
     const src = readFileSync(join(__dirname, "..", "turn-contract.ts"), "utf8");
     assert.ok(/\$\{answerableDirectRule\(\)\}\$\{twoMessageAskRule\(\)\}/.test(src) && /\$\{sentCostEstimateRule\(\)\}/.test(src), "固定部分が3つの文を読み込み時に入れていない");
   });
   await t("② on: ★から見積・初期費用と estimate_sheet を外す（空き・設備・条件は残す）・持ち込みの★の前半は変えない", () => {
-    const off = tc.answerableDirectRule({}), on = tc.answerableDirectRule(ON);
+    const off = tc.answerableDirectRule(OFFE), on = tc.answerableDirectRule(ON);
     assert.notEqual(on, off);
     assert.ok(off.includes("見積・初期費用・設備") && off.includes("費用・見積＝estimate_sheet"));
     assert.ok(!on.includes("見積・初期費用・設備") && !on.includes("費用・見積＝estimate_sheet"), on);
@@ -53,13 +59,13 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     assert.ok(on.includes("見積の約束の後＝estimate_sheet"), "約束の後のお礼で約束を果たす AIX は残す（ce45f2ac の「あとで AIX」）");
   });
   await t("② on: 費用の★は送った物件でも約束の返信が先 → 後で AIX【見積書送る】（ce45f2ac の言葉）・持ち込み／指定なしは今のまま", () => {
-    const off = tc.sentCostEstimateRule({}), on = tc.sentCostEstimateRule(ON);
+    const off = tc.sentCostEstimateRule(OFFE), on = tc.sentCostEstimateRule(ON);
     assert.ok(off.includes("約束を挟まず route=\"aix\"・aix=estimate_sheet") && off.includes("初期費用176,180円"));
     assert.ok(!on.includes("約束を挟まず") && !on.includes("初期費用176,180円"), on);
     assert.ok(on.includes("まず返信（御見積書を作成しお送りします）→ 後で AIX【見積書送る】") && on.includes("ce45f2ac") && on.includes("route=\"promise\"・aix は空・about=property_cost"));
     assert.ok(on.includes("「最大限割引させて頂いた初期費用の御見積書を作成しお送りさせて頂きます！！」"));
     assert.ok(on.includes("お客様が今の連投で送ってきた物件なら上の★（見積の約束）のまま") && on.includes("物件の指定が無い費用の問いは返信"));
-    const offT = tc.twoMessageAskRule({}), onT = tc.twoMessageAskRule(ON);
+    const offT = tc.twoMessageAskRule(OFFE), onT = tc.twoMessageAskRule(ON);
     assert.ok(offT.includes("（その物件の空き・見積の金額）") && !onT.includes("見積の金額") && onT.includes("（その物件の空き）は route=\"aix\" のまま（見積・初期費用は費用の★＝約束の返信が先）"));
   });
   await t("差し替え元が無い時は off の文のまま（読み込みで落とさない）", () => {
@@ -72,7 +78,8 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     const est = { kind: "estimate", direction: "", keyTopic: "", source: "rule:two_stage_promise(estimate)" } as Parameters<typeof answerableDirectAix>[0];
     const chk = { kind: "check", direction: "", keyTopic: "", source: "rule:two_stage_promise(check)" } as Parameters<typeof answerableDirectAix>[0];
     const brought = { kind: "estimate", direction: "", keyTopic: "", source: "rule:two_stage_promise(brought_estimate)" } as Parameters<typeof answerableDirectAix>[0];
-    assert.equal(answerableDirectAix(est, i, {}), "estimate_sheet");
+    assert.equal(answerableDirectAix(est, i, OFFE), "estimate_sheet");
+    assert.equal(answerableDirectAix(est, i, {}), null, "既定（all）は止める");
     assert.equal(answerableDirectAix(est, i, ON), null);
     assert.equal(answerableDirectAix(chk, i, ON), "property_check_result");
     assert.equal(answerableDirectAix(brought, i, { TWO_STAGE_BROUGHT_PROMISE: "off" }), "estimate_sheet");
@@ -80,12 +87,15 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
   });
   await t("③ two_choice_narrow(estimate): on の時は約束の側を見積書で決め切らない・その場の側／持ち込みは今のまま", () => {
     const p = { two: true, reason: "promise_or_now:estimate:promise", kind: "estimate", aix: "estimate_sheet", checkPattern: null, label: "見積の約束", side: "promise", replyHint: null } as const;
-    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm" }), { keep: false, decide: "aix_estimate" });
+    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: false }), { keep: false, decide: "aix_estimate" });
     assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: true }), { keep: false, decide: "keep_final" });
     assert.deepEqual(narrowPromiseOrNow({ ...p, side: "now" }, false, { decisionSource: "llm", estimatePromiseFirst: true }), { keep: false, decide: "keep_final" });
     assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "rule:two_stage_promise(brought_estimate)", broughtEstimateKeep: false, estimatePromiseFirst: true }), { keep: false, decide: "aix_estimate" }, "持ち込みは BROUGHT_ESTIMATE_KEEP_PROMISE の持ち物");
     process.env.ESTIMATE_PROMISE_FIRST = "on";
     try { assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm" }), { keep: false, decide: "keep_final" }, "env で読む"); } finally { delete process.env.ESTIMATE_PROMISE_FIRST; }
+    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm" }), { keep: false, decide: "keep_final" }, "既定（all）");
+    process.env.ESTIMATE_PROMISE_FIRST = "off";
+    try { assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm" }), { keep: false, decide: "aix_estimate" }, "env の =off で今まで通り"); } finally { delete process.env.ESTIMATE_PROMISE_FIRST; }
   });
   // 2026-12-27 作業員W1（#1491・統括役 12/27 15時台の OK）: 試験 epf1227-oa-offb→on の q497（見積の約束がもう開いている番・答え AIX:estimate_sheet・2段は言ってはいけない）が
   //   3/3 AIX:estimate_sheet→3/3 2段:estimate（rule:two_stage_promise(estimate)＋two_choice_narrow）＝③④の止めが果たす番まで止めていた。止めるのは約束がまだの番だけ
@@ -95,7 +105,7 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: true }, ON), "estimate_sheet", "約束済み・未送付の番は見積書の直接");
     assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: false }, ON), null, "約束がまだの番は止める（今まで通り）");
     assert.equal(answerableDirectAix(est, i, ON), null, "印が無い番も今まで通り止める");
-    assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: true }, {}), "estimate_sheet", "off は今まで通り");
+    assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: true }, OFFE), "estimate_sheet", "off は今まで通り");
     const p = { two: true, reason: "promise_or_now:estimate:promise", kind: "estimate", aix: "estimate_sheet", checkPattern: null, label: "見積の約束", side: "promise", replyHint: null } as const;
     assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: true, estimatePromiseOpen: true }), { keep: false, decide: "aix_estimate" });
     assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: true, estimatePromiseOpen: false }), { keep: false, decide: "keep_final" });
@@ -110,7 +120,7 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     const fe = { hit: true, reason: "focused_estimate_request", focusName: "テスト南住吉", alsoVacancy: false };
     const fresh = { events: [{ kind: "sent", at: "2026-12-23T03:00:00Z" }], nowMs: Date.parse("2026-12-24T03:00:00Z") };
     const stale = { events: [{ kind: "sent", at: "2026-12-01T03:00:00Z" }], nowMs: Date.parse("2026-12-24T03:00:00Z") };
-    const off = withFocusedEstimateCheckFirst(fe, fresh, {});
+    const off = withFocusedEstimateCheckFirst(fe, fresh, OFFE);
     assert.equal(off.hit, true); assert.equal(off.aix, "estimate_sheet");
     const on = withFocusedEstimateCheckFirst(fe, fresh, ON);
     assert.equal(on.hit, false, "ブレインの約束を見積書の直接に戻さない"); assert.equal(on.overrideName, null);
@@ -127,7 +137,8 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     const count = (s: string, x: string) => s.split(x).length - 1;
     assert.equal(count(map, EPF_MAP_FROM), 1, "差し替え元が地図の中に1か所だけでない（off の文が変わったら EPF_MAP_FROM を直す）");
     assert.equal(count(src, EPF_MAP_FROM), 1, "差し替え元が brain-core の他の所にもある");
-    for (const env of [{}, { ESTIMATE_PROMISE_FIRST: "off" }]) assert.equal(h(applyEstimatePromiseFirstMap(map, env)), h(map), "off で地図の文が変わった");
+    assert.equal(h(applyEstimatePromiseFirstMap(map, OFFE)), h(map), "off で地図の文が変わった");
+    assert.equal(applyEstimatePromiseFirstMap(map, {}), applyEstimatePromiseFirstMap(map, ON), "既定（all）の地図が =on と違う");
     const on = applyEstimatePromiseFirstMap(map, ON);
     assert.notEqual(on, map);
     assert.ok(!on.includes(EPF_MAP_FROM) && count(on, EPF_MAP_TO) === 1);
@@ -163,9 +174,9 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     assert.equal(applyEstimatePromiseFirstMap(twice, ON), twice);
     assert.equal(applyEstimatePromiseFirstMap("", ON), "");
   });
-  await t("段の表: 名簿に既定 off・読み込み時の定数（表の行は効かず env だけ）", () => {
+  await t("段の表: 名簿に既定 all（12/27 から）・読み込み時の定数（表の行は効かず env だけ）", () => {
     const r = STAGED_SWITCHES.find((s) => s.name === "ESTIMATE_PROMISE_FIRST");
-    assert.ok(r && r.defaultStage.kind === "off" && r.loadTimeOnly === true, "名簿に loadTimeOnly で無い");
+    assert.ok(r && r.defaultStage.kind === "all" && r.loadTimeOnly === true, "名簿に既定 all・loadTimeOnly で無い");
     assert.ok(loadTimeOnlyRefusal("ESTIMATE_PROMISE_FIRST"));
     const ctx = { conversationId: "conv-test-0000", overrides: [{ switch_name: "ESTIMATE_PROMISE_FIRST", stage: "all", reason: "test" }], loadedAt: Date.now(), fellBack: false } as unknown as Parameters<typeof runWithSwitchStage>[0];
     assert.equal(runWithSwitchStage(ctx, () => stagedOn("ESTIMATE_PROMISE_FIRST")), false, "表の行で上がらない");
