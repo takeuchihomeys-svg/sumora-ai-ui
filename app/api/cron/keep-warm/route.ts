@@ -110,9 +110,17 @@ export async function GET(req: NextRequest) {
   }
 
   // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物の書き手が OpenAI に回っている間は Claude の前置きを読み直さない（読まれない）
-  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
-  if (ol.skip) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "over_line_openai" });
+  // 2026-12-27 統括役（#1888 止まりの型・見張りの誤った赤）: 線を越えた見送りは記録を始めてから返す（ok・理由つき）。
+  //   前は記録の前に返していたので、12/27 12:50 に Claude の今月の使用が線を越えた後、10分ごとに動いているのに cron_run_logs が
+  //   空になり、流れの点検が「止まっている（keep-warm 最後 12:50）」と赤にした。disabled・not_busy は前から決まった見送り
+  //   （stale-runs の既定オフ・stall-detectors の同じ時刻の見方が扱う）なので記録の前のまま。途中でお金の線が変わって黙る道だけを記録する。
+  //   試験 app/lib/__tests__/cron-over-line-logged.test.ts（線で見送る道は記録の後）
   const runLogId = await startCronLog("keep-warm");
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) {
+    await finishCronLog(runLogId, true, { warmed: 0, skipped: 0, reason: "over_line_openai", why: ol.why });
+    return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "over_line_openai" });
+  }
   const hoursJst = process.env.KEEP_WARM_HOURS_JST || KEEP_WARM_DEFAULTS.hoursJst;
 
   try {
