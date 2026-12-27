@@ -1,12 +1,12 @@
 // app/lib/conductor-turn-vectors-server.ts — 近い過去の番の表（conductor_turn_vectors）を夜に埋める（⑤(a)・作業員1・11/04・既定 off）
 //   竹内さん本人の送信（messages.staff_writer='takeuchi'）から、お客様の発言への一手だけを番にする（replay-build と同じ作り・申込の書類の手前まで）。
-//   伏せ: compose-name-mask（その会話のお客様の表示名）＋maskPII。埋め込みは knowledge-utils.generateEmbedding（1536次元）。
+//   伏せ: compose-name-mask（その会話のお客様の表示名・呼び名・こちらの文の頭の「〇〇さん」・英字の名前の残り＝otherCustomerNameTokens／maskOtherCustomerNames・12/27）＋maskPII。埋め込みは knowledge-utils.generateEmbedding（1536次元）。
 //   CONDUCTOR_TURN_VECTORS=on かつ apply の時だけ表に書く（表は竹内さんの了承の後に作る）。それ以外は作れる行の数だけ数えて返す（埋め込みも呼ばない＝費用 0）。
 //   1晩の上限 limit（既定 200）・同じ source_key は作り直さない・夜だけ（呼ぶ側の cron）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTestConversation } from "@/app/lib/test-conversations";
 import { maskPII } from "@/app/lib/pii-mask";
-import { customerNameTokens, maskCustomerNames } from "@/app/lib/compose-name-mask";
+import { maskOtherCustomerNames, otherCustomerNameTokens } from "@/app/lib/compose-name-mask";
 import { textFingerprint } from "@/app/lib/brain-judge-examples";
 import { resolveReplyScene } from "@/app/lib/reply-scene";
 import { APPLY_DOCS_RE, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, maskContactBits, turnSendsForShape, stripLoneSurrogates, type TurnVectorRow } from "@/app/lib/conductor-turn-vectors";
@@ -72,12 +72,12 @@ export async function fillConductorTurnVectors(sb: SupabaseClient, o: { days?: n
     const tMin = new Date(Math.min(...chunk.map((s) => Date.parse(s.created_at))) - (v2 ? 30 : 3) * 86_400_000).toISOString();
     const tMax = new Date(Math.max(...chunk.map((s) => Date.parse(s.created_at))) + 6 * 3_600_000).toISOString(); // 11/05: 番の型（続く AIX・テンプレート）まで見るので 6時間先まで（前は 5分）
     const [convRows, msgRows, aixRows, watchRows] = await Promise.all([
-      sb.from("conversations").select("id, customer_name, property_customer_id, status").in("id", convs),
+      sb.from("conversations").select("id, customer_name, call_name, property_customer_id, status").in("id", convs),
       pageIn<Msg>(sb, "messages", COLS, convs, "created_at", tMin, tMax),
       pageIn<{ conversation_id: string; created_at: string; aix_type: string; check_pattern: string | null; line_message_id: string | null }>(sb, "aix_usage_logs", "conversation_id, created_at, aix_type, check_pattern, line_message_id", convs, "created_at", new Date(Date.parse(tMin) - 30 * 60_000).toISOString(), tMax),
       pageIn<{ conversation_id: string; customer_turn_at: string; brain_reply_mode: string | null; brain_action: string | null; conv_status: string | null }>(sb, "line_watch_turns", "conversation_id, customer_turn_at, brain_reply_mode, brain_action, conv_status", convs, "customer_turn_at", tMin, tMax),
     ]);
-    const convOf = new Map(((convRows.data ?? []) as Array<{ id: string; customer_name: string | null; property_customer_id: string | null; status: string | null }>).map((c) => [c.id, c]));
+    const convOf = new Map(((convRows.data ?? []) as Array<{ id: string; customer_name: string | null; call_name: string | null; property_customer_id: string | null; status: string | null }>).map((c) => [c.id, c]));
     const msgsOf = groupBy(msgRows, (m) => m.conversation_id);
     for (const l of msgsOf.values()) l.sort((x, y) => x.created_at.localeCompare(y.created_at));
     const aixByLine = new Map(aixRows.filter((a) => a.line_message_id).map((a) => [a.line_message_id as string, a]));
@@ -109,8 +109,9 @@ export async function fillConductorTurnVectors(sb: SupabaseClient, o: { days?: n
       if (seen.has(key)) continue; seen.add(key);
       if (APPLY_DOCS_RE.test([...pv.map((m) => m.text ?? ""), s.text ?? ""].join("\n"))) { res.skippedApplyDocs++; continue; }
       const c = convOf.get(s.conversation_id);
-      const tokens = customerNameTokens([c?.customer_name ?? null]);
-      const mask = (t: string) => maskPII(maskCustomerNames(t, tokens));
+      // 2026-12-27 統括役（W2 #1941 の見つけ）: 表示名だけでは呼び名・こちらの文の頭の「〇〇さん」・英字の名前が残った（状況の文 v2 に英字の名前＋さんが7行）
+      const tokens = otherCustomerNameTokens({ customerName: c?.customer_name ?? null, callName: c?.call_name ?? null, staffTexts: all.filter((m) => m.sender !== "customer").map((m) => m.text) });
+      const mask = (t: string) => maskPII(maskOtherCustomerNames(t, tokens));
       const custText = [...turn].reverse().map((m) => m.text ?? "").join("\n");
       const al = aixOfMsg(s);
       const last = pv.find((m) => m.sender !== "customer" && (m.text ?? "").trim());

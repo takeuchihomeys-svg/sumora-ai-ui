@@ -70,7 +70,7 @@ export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: s
     const [{ data: msgs }, { data: aix }, { data: conv }] = await Promise.all([
       sb.from("messages").select("sender, text, created_at, is_aix_generated, line_message_id").eq("conversation_id", o.conversationId).gte("created_at", since).lt("created_at", o.turnAt).order("created_at", { ascending: false }).limit(300),
       sb.from("aix_usage_logs").select("created_at, aix_type, line_message_id").eq("conversation_id", o.conversationId).gte("created_at", since).order("created_at", { ascending: true }).limit(500),
-      sb.from("conversations").select("customer_name").eq("id", o.conversationId).maybeSingle(),
+      sb.from("conversations").select("customer_name, call_name").eq("id", o.conversationId).maybeSingle(),
     ]);
     // 2026-11-28 作業員L（統括役の決め・申込の書類の伏せの穴）: この文は OpenAI の埋め込みに送り、embedding_cache に文のまま残る。
     //   申込の線（loadDeepseekCutoff と同じ線）の内側＝申込中・読めない（null）は作らない。線の後だけ（ISO）は線より後の通だけ。今の番が記入済みの申込フォームなら作らない
@@ -79,11 +79,13 @@ export async function liveSituationV2(sb: SupabaseClient, o: { conversationId: s
     if (cutoff === null || isFilledApplicationForm(o.customerTurn)) { if (note) note.why = "cut"; return null; }
     const afterCut = (iso: string) => typeof cutoff !== "string" || Date.parse(iso) > Date.parse(cutoff);
     const { maskPII } = await import("@/app/lib/pii-mask");
-    const { customerNameTokens, maskCustomerNames } = await import("@/app/lib/compose-name-mask");
+    const { otherCustomerNameTokens, maskOtherCustomerNames } = await import("@/app/lib/compose-name-mask");
     const { maskContactBits } = await import("@/app/lib/conductor-turn-vectors");
     const { turnSituationTextV2 } = await import("@/app/lib/conductor-focus");
-    const tokens = customerNameTokens([(conv as { customer_name?: string | null } | null)?.customer_name ?? null]);
-    const mask = (t: string) => maskContactBits(maskPII(maskCustomerNames(t, tokens)));
+    // 2026-12-27 統括役: 近い番の表と同じ伏せ（呼び名・こちらの文の頭の「〇〇さん」・英字の名前の残り）＝埋め込みに送る文と表の文を揃える
+    const cv = conv as { customer_name?: string | null; call_name?: string | null } | null;
+    const tokens = otherCustomerNameTokens({ customerName: cv?.customer_name ?? null, callName: cv?.call_name ?? null, staffTexts: ((msgs ?? []) as Array<{ sender: string; text: string | null }>).filter((m) => m.sender !== "customer").map((m) => m.text) });
+    const mask = (t: string) => maskContactBits(maskPII(maskOtherCustomerNames(t, tokens)));
     const logs = (aix ?? []) as Array<{ created_at: string; aix_type: string; line_message_id: string | null }>;
     const byLine = new Map(logs.filter((a) => a.line_message_id).map((a) => [a.line_message_id as string, a.aix_type]));
     const aixOf = (m: { created_at: string; line_message_id: string | null }) => {

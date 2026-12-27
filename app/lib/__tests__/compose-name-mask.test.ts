@@ -33,3 +33,20 @@ import { staffHeadNames } from "../compose-name-mask";
   const ok = leftLatinName("全域からMATUMOTOさんのご希望") === true && leftLatinName("YUMAさんお世話になっております") === false && leftLatinName("大阪さんの件") === false;
   console.log(ok ? "left-latin-name: pass" : "left-latin-name: FAIL"); if (!ok) process.exit(1);
 }
+{
+  // 2026-12-27 統括役（W2 #1941 の見つけ）: 他のお客様の文の伏せを1か所に（表示名＋呼び名＋こちらの文の頭の「〇〇さん」→英字の名前＋さん／様の残りも伏せ直す）
+  const { otherCustomerNameTokens, leftLatinNameTokens, maskOtherCustomerNames } = require("../compose-name-mask");
+  const tk = otherCustomerNameTokens({ customerName: "はなこ", callName: null, staffTexts: ["TAROUさんお世話になっております！！", "かしこまりました"] });
+  const a = maskOtherCustomerNames("TAROUさんお世話になっております！！TAROU様のご希望で", tk);
+  const b = maskOtherCustomerNames("SUUMOさんで見たお部屋です。KENさんにもお伝えします", otherCustomerNameTokens({ customerName: "はなこ" }));
+  const c = maskOtherCustomerNames("Ai様 よろしくお願いします。ＫＥＮ さんとYUMAさん", []);
+  const d = maskOtherCustomerNames("お世話になっております。はなこさんのご希望です", otherCustomerNameTokens({ customerName: null, callName: "はなこ" }));
+  const left = leftLatinNameTokens("IEYASさん・LINEさん・SUUMOさん・YUMAさん・Mikiさん");
+  const ok = tk.includes("TAROU") && a === "YUMAさんお世話になっております！！YUMA様のご希望で"
+    && b === "SUUMOさんで見たお部屋です。YUMAさんにもお伝えします"
+    && c === "YUMA様 よろしくお願いします。YUMA さんとYUMAさん"
+    && d === "お世話になっております。YUMAさんのご希望です"
+    && left.join() === "Miki"
+    && maskOtherCustomerNames("名前の無い文です", []) === "名前の無い文です";
+  console.log(ok ? "other-customer-names: pass" : "other-customer-names: FAIL " + JSON.stringify({ tk, a, b, c, d, left })); if (!ok) process.exit(1);
+}

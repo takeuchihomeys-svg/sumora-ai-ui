@@ -50,3 +50,29 @@ export function staffHeadNames(staffTexts: ReadonlyArray<string | null | undefin
   }
   return [...out];
 }
+
+/** 2026-12-27 統括役（W2 #1941 の見つけ）: 他のお客様の文を材料・表・埋め込みに入れる所の名前の伏せを1か所に。
+ *  11/04 の直し（呼び名・こちらの文の頭の「〇〇さん」・英字の名前の残り）は手本の表（takeuchi-compose-examples）と第2の竹内には入っていたが、
+ *  近い番の表（conductor-turn-vectors・状況の文 v2 に英字の名前＋さんが7行）・近い番の意見（竹内さんの実際の文・頭の名前が表示名に無い送信 149通／71会話）・
+ *  今の番の状況の文（conductor-focus・埋め込みに送る）は表示名だけだった。この3つはここを通す */
+export function otherCustomerNameTokens(o: { customerName?: string | null; callName?: string | null; staffTexts?: ReadonlyArray<string | null | undefined> }): string[] {
+  return customerNameTokens([o.customerName ?? null, o.callName ?? null, ...staffHeadNames(o.staffTexts ?? [])]);
+}
+/** 英字の「〇〇さん／様」で名前でない語（会社・サイトの名前）。12/27 の本番で英字＋さん／様が4会話以上に出たのは IEYAS だけ */
+const NOT_LATIN_NAMES = new Set(["YUMA", "IEYAS", "IEYASU", "SUUMO", "HOMES", "ATHOME", "CHINTAI", "LIFULL", "LINE"]);
+/** 伏せた後に残った英字の「〇〇さん／様」の名前（YUMA と会社・サイトの名前は外す・全角の英字も） */
+export function leftLatinNameTokens(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of String(text ?? "").matchAll(/(?<![A-Za-zＡ-Ｚａ-ｚ])([A-Za-zＡ-Ｚａ-ｚ]{2,})[ 　]?(?:さん|様)/g)) {
+    if (!NOT_LATIN_NAMES.has(m[1].normalize("NFKC").toUpperCase())) out.add(m[1]);
+  }
+  return [...out];
+}
+/** 名前を伏せ、まだ英字の名前＋さん／様が残れば、その名前も足して伏せ直す（さん・様の付いた所と、文の途中の同じ名前＝3文字以上・大文字小文字は区別しない） */
+export function maskOtherCustomerNames(text: string, tokens: ReadonlyArray<string>): string {
+  let r = maskCustomerNames(text, tokens);
+  const left = leftLatinNameTokens(r);
+  if (!left.length) return r;
+  for (const n of left) r = r.replace(new RegExp(`(?<![A-Za-zＡ-Ｚａ-ｚ])${escRe(n)}([ 　]?)(さん|様)`, "gi"), "YUMA$1$2");
+  return maskCustomerNames(r, customerNameTokens(left));
+}
