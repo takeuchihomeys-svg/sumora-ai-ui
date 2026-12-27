@@ -377,12 +377,45 @@ export function buildCalibItems(problems: readonly CalibProblem[], o: { seed: st
  * 判定の1行（brain-exam --judge-calib が足す）。skip がある行は判定に渡さなかった組（2026-12-27 統括役 13:50「当たる組を外して、外した数を報告に出す（黙って外さない）」）:
  *   申込の門（gate-excluded の問題）・審査の事情の網（場面・答案の文・正解の文のどれかが当たった＝parts に部分と種類だけ）・判定の口の網（判定の出口の網が止めた）
  */
-export type CalibJudgeLine = { cid: string; id: string; fp: string; plan?: { asks: boolean[]; ng: boolean[] } | null; draft?: { asks: boolean[]; ng: boolean[] } | null; skip?: string | null; parts?: Array<{ part: string; kind: string }> | null };
+export type CalibJudgeLine = { cid: string; id: string; fp: string; plan?: { asks: boolean[]; ng: boolean[]; tier?: CalibTier | null } | null; draft?: { asks: boolean[]; ng: boolean[] } | null; skip?: string | null; parts?: Array<{ part: string; kind: string }> | null };
+
+/**
+ * 2026-12-27 作業員W2（#1931・統括役 12/27 14時台「今晩の判定の後、q1・q0 を『flash の2回一致で決まった番』と『pro に回った番』に分けて出してください。
+ *   W1 の #1935 では、採点だけ割れた問題5つのうち4つが、flash の2回一致の外れでした」）:
+ *   判定の段（brain-exam の judgeTiered・EXAM_JUDGE_TIER=on）が項目ごとにどこで決めたかの印。記録だけ（答えは変えない）。
+ *   machine＝機械で決めた・flash2＝flash 2回が揃った・pro＝割れて pro・unresolved＝割れたが pro が無い（flash の1回目のまま）・
+ *   pro_only＝flash が答えず pro 1回だけ・flash1＝flash が1回だけ答え pro も無い
+ */
+export type TierTag = "machine" | "flash2" | "pro" | "unresolved" | "pro_only" | "flash1";
+export type CalibTier = { asks: string[]; ng: string[] };
+/** tierFinal（scripts/lib/exam-conductor.ts）と同じ順の決め（機械 → flash で揃った → 割れて pro → 決まらない）。数は tierFinal の by と同じになる（試験で照らす） */
+export function tierTagsOf(
+  machine: { asks: ReadonlyArray<boolean | null | undefined> },
+  flash: { merged: { asks: ReadonlyArray<unknown>; ng: ReadonlyArray<unknown> }; splitAsks: ReadonlyArray<number>; splitNg: ReadonlyArray<number> },
+  pro: unknown,
+): { asks: TierTag[]; ng: TierTag[] } {
+  const asks = flash.merged.asks.map((_, i): TierTag => (machine.asks[i] !== null && machine.asks[i] !== undefined ? "machine" : !flash.splitAsks.includes(i) ? "flash2" : pro ? "pro" : "unresolved"));
+  const ng = flash.merged.ng.map((_, i): TierTag => (!flash.splitNg.includes(i) ? "flash2" : pro ? "pro" : "unresolved"));
+  return { asks, ng };
+}
+/** 段の印 → 報告の組（pro に回った番は pro_only も入れる・決まらない番は flash1 も入れる・印の無い行は「段の印なし」） */
+export const TIER_CLASSES = ["機械", "flash 2回一致", "pro", "決まらない", "段の印なし"] as const;
+export type TierClass = (typeof TIER_CLASSES)[number];
+export function tierClassOf(tag: string | null | undefined): TierClass {
+  if (tag === "machine") return "機械";
+  if (tag === "flash2") return "flash 2回一致";
+  if (tag === "pro" || tag === "pro_only") return "pro";
+  if (tag === "unresolved" || tag === "flash1") return "決まらない";
+  return "段の印なし";
+}
 export type Confusion = { tp: number; fn: number; tn: number; fp: number };
 export type CalibScore = { byKind: Record<UnitKind, Confusion>; missing: number; fpMismatch: number; noVerdict: number; units: number; skipped: Record<string, number> };
 const emptyConf = (): Confusion => ({ tp: 0, fn: 0, tn: 0, fp: 0 });
-/** 係の答え（which＝plan か draft）と鍵の正解を項目ごとに照らす。tp＝良い物を良い・fn＝良い物を悪い・tn＝悪い物を悪い・fp＝悪い物を良い */
-export function scoreCalib(key: readonly Pick<CalibItem, "cid" | "fp" | "units">[], judged: readonly CalibJudgeLine[], which: "plan" | "draft"): CalibScore {
+/**
+ * 係の答え（which＝plan か draft）と鍵の正解を項目ごとに照らす。tp＝良い物を良い・fn＝良い物を悪い・tn＝悪い物を悪い・fp＝悪い物を良い
+ *   o.tier: その段の組（tierClassOf）で決まった項目だけ数える（下書きの判定・段の印の無い行は「段の印なし」）
+ */
+export function scoreCalib(key: readonly Pick<CalibItem, "cid" | "fp" | "units">[], judged: readonly CalibJudgeLine[], which: "plan" | "draft", o: { tier?: TierClass } = {}): CalibScore {
   const byCid = new Map(judged.map((j) => [j.cid, j]));
   const out: CalibScore = { byKind: { ask: emptyConf(), ng: emptyConf() }, missing: 0, fpMismatch: 0, noVerdict: 0, units: 0, skipped: {} };
   for (const it of key) {
@@ -393,7 +426,9 @@ export function scoreCalib(key: readonly Pick<CalibItem, "cid" | "fp" | "units">
     if (j.fp !== it.fp) { out.fpMismatch++; continue; }
     const v = which === "plan" ? j.plan : j.draft;
     if (!v || !Array.isArray(v.asks) || !Array.isArray(v.ng)) { out.noVerdict++; continue; }
+    const tier: CalibTier | null = which === "plan" ? j.plan?.tier ?? null : null;
     for (const u of it.units) {
+      if (o.tier !== undefined && tierClassOf((u.kind === "ask" ? tier?.asks : tier?.ng)?.[u.i]) !== o.tier) continue;
       const raw = u.kind === "ask" ? v.asks[u.i] : v.ng[u.i];
       if (typeof raw !== "boolean") { out.noVerdict++; continue; }
       const good = u.kind === "ask" ? raw : !raw;

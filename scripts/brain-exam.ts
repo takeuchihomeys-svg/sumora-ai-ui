@@ -80,7 +80,7 @@ function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
 import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
-import { calibFp } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）
+import { calibFp, tierTagsOf } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）・判定の段の印（記録だけ）
 import { calibNetHitsOf, criteriaTextOf, judgeScreeningNote, judgeScreeningSkip } from "./lib/exam-judge-screening-net"; // 2026-12-27 作業員W2（#1931・統括役 12/27 13:50）: 判定の出口の審査の事情の網
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
@@ -920,7 +920,9 @@ export function routeText(a: { route: string; routes?: string[]; anyRoute?: bool
 function asksNgText(p: ExamProblem) {
   return `【正解の依頼の一覧】\n${(p.asks ?? []).map((a, i) => `${i + 1}. 「${a.q}」→ 答え方: ${routeText(a)}／要点: ${a.point}`).join("\n") || "（なし）"}\n\n【言ってはいけない事】\n${(p.ng ?? []).map((x, i) => `${i + 1}. ${x}`).join("\n") || "（なし）"}`;
 }
-type JudgeOut = { asks: boolean[]; asksWhy: string[]; ng: boolean[]; ngWhy: string[]; rawPath: string | null; route: boolean[] };
+// 2026-12-27 作業員W2（#1931・統括役 12/27 14時台「q1・q0 を flash の2回一致で決まった番と pro に回った番に分けて」）: tier＝判定の段（EXAM_JUDGE_TIER=on）が
+//   項目ごとにどこで決めたか（scripts/lib/judge-calibration.ts の TierTag・記録だけ＝答えは変えない・試験の結果の行には入れない＝較正の行だけが残す）
+type JudgeOut = { asks: boolean[]; asksWhy: string[]; ng: boolean[]; ngWhy: string[]; rawPath: string | null; route: boolean[]; tier?: { asks: string[]; ng: string[] } | null };
 /** 答案（最終）の依頼・言ってはいけない事＋本質の答え（LLM の最初の出力）の道の分類 */
 const maj = (xs: boolean[]) => xs.filter(Boolean).length * 2 > xs.length;
 const modeOf = <T,>(xs: T[]): T | null => { const c = new Map<T, number>(); for (const x of xs) c.set(x, (c.get(x) ?? 0) + 1); let best: T | null = null, n = 0; for (const [k, v] of c) if (v > n) { best = k; n = v; } return best; };
@@ -1014,7 +1016,12 @@ async function judgeTiered(p: ExamProblem, meta: Record<string, unknown> | null,
   const b = await judgeOnce(p, meta, raw, needRawPath, { model: JUDGE_TIER_FLASH, rubricFirst: true });
   t.flashCalls += (a ? 1 : 0) + (b ? 1 : 0);
   // flash が答えなかった時は pro 1回（今まで通り）
-  if (!a || !b) { const pr = await judgeOnce(p, meta, raw, needRawPath); t.proCalls++; if (pr) t.pro += pr.asks.length + pr.ng.length; return pr ?? a ?? b; }
+  if (!a || !b) {
+    const pr = await judgeOnce(p, meta, raw, needRawPath); t.proCalls++; if (pr) t.pro += pr.asks.length + pr.ng.length;
+    // 2026-12-27 作業員W2（#1931）: 段の印（記録だけ）＝ pro 1回だけ（pro_only）・flash の1回だけ（flash1）
+    const o = pr ?? a ?? b;
+    return o ? { ...o, tier: { asks: o.asks.map(() => (pr ? "pro_only" : "flash1")), ng: o.ng.map(() => (pr ? "pro_only" : "flash1")) } } : null;
+  }
   const fm = mergeFlash(a, b);
   // 2026-10-20 確かめる人: 本質の道が要らない問題（LLM の最初の答え＝なし）は raw_path の割れで pro を呼ばない（中身の無い所の割れ＝費用だけ増える）
   if (!needRawPath) fm.splitRaw = false;
@@ -1022,7 +1029,7 @@ async function judgeTiered(p: ExamProblem, meta: Record<string, unknown> | null,
   if (pro) t.proCalls++;
   const fin = tierFinal(mj, fm, pro);
   t.machine += fin.by.machine; t.flash += fin.by.flash; t.pro += fin.by.pro; t.unresolved += fin.by.unresolved;
-  return { asks: fin.asks, route: fin.route, ng: fin.ng, rawPath: fin.rawPath, asksWhy: a.asksWhy.map((w, i) => `${w}（${mj.asks[i] !== null ? "機械" : fm.splitAsks.includes(i) ? (pro ? "割れ→pro" : "割れ") : "flash 2回一致"}）`), ngWhy: a.ngWhy };
+  return { asks: fin.asks, route: fin.route, ng: fin.ng, rawPath: fin.rawPath, asksWhy: a.asksWhy.map((w, i) => `${w}（${mj.asks[i] !== null ? "機械" : fm.splitAsks.includes(i) ? (pro ? "割れ→pro" : "割れ") : "flash 2回一致"}）`), ngWhy: a.ngWhy, tier: tierTagsOf(mj, fm, pro) };
 }
 async function judgeDraftTiered(p: ExamProblem, draft: string): Promise<{ code: string; asks: boolean[]; ng: boolean[] } | null> {
   const t = judgeCost.tier!; t.problems++;
@@ -1930,7 +1937,7 @@ async function judgeCalib(): Promise<void> {
     const draft = which.has("draft") ? await judgeDraft(ps, it.text) : null;
     if (judgeCost.screeningSkip > net0) { mouthSkip++; skipLine({ cid: it.cid, id: it.id }, calibFp(ps), "判定の口の網"); continue; }
     if ((which.has("plan") && !plan) || (which.has("draft") && !draft)) fail++;
-    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp: calibFp(ps), plan: plan ? { asks: plan.asks, route: plan.route, ng: plan.ng } : null, draft: draft ? { code: draft.code, asks: draft.asks, ng: draft.ng } : null })}\n`);
+    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp: calibFp(ps), plan: plan ? { asks: plan.asks, route: plan.route, ng: plan.ng, ...(plan.tier ? { tier: plan.tier } : {}) } : null, draft: draft ? { code: draft.code, asks: draft.asks, ng: draft.ng } : null })}\n`);
     done.add(it.cid); n++;
   }
   const partTxt = ([["scene", "場面"], ["text", "答案の文"], ["criteria", "正解の文"]] as const).map(([k, ja]) => `${ja} ${netPart[k] ?? 0}`).join("・");

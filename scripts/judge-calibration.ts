@@ -23,7 +23,7 @@ import { examContextText } from "./lib/exam-after-ours";
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
 import { CALIB_NET_PART_JA, calibNetHitsOf, criteriaTextOf, judgeScreeningNetOn, type CalibNetPart } from "./lib/exam-judge-screening-net";
 import {
-  askCountable, buildCalibItems, buildReview, cohenKappa, correctedDiff, diffWord, humanBorderline, humanMark, mcnemarExact, qCountsOf, reviewPlanView, roganGladen, scoreCalib, seededRandom, shuffled, calibCid,
+  askCountable, buildCalibItems, buildReview, cohenKappa, correctedDiff, diffWord, humanBorderline, humanMark, mcnemarExact, qCountsOf, reviewPlanView, roganGladen, scoreCalib, seededRandom, shuffled, calibCid, TIER_CLASSES,
   type CalibItem, type CalibJudgeLine, type CalibProblem, type Counts, type ReviewEntry, type ReviewKey, type ReviewWant, type UnitKind,
 } from "./lib/judge-calibration";
 
@@ -263,12 +263,23 @@ const countsOf = (m: Map<string, boolean>, kind: UnitKind): Counts => { let k = 
 
 function score(): void {
   const which = WHICH === "draft" ? "draft" : "plan";
-  const { s, byKind } = qOf(which);
+  const { key, s, byKind } = qOf(which);
   const skipTxt = Object.entries(s.skipped).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, v]) => `${k} ${v}`).join("・");
   console.log(`判定の係（${which === "plan" ? "答案の判定" : "下書きの判定"}）の当てる力（組 ${SET}・照らした項目 ${s.units}・判定の無い組 ${s.missing}・判定に渡さなかった組 ${skipTxt || "0"}・問題の印が違う ${s.fpMismatch}・判定が無い項目 ${s.noVerdict}）`);
   for (const k of ["ask", "ng"] as const) {
     const c = s.byKind[k], q = byKind[k];
     console.log(`  ${k === "ask" ? "依頼" : "言ってはいけない事"}: q1（良い物を良い）${pct(q.q1.k, q.q1.n)}・q0（悪い物を悪い）${pct(q.q0.k, q.q0.n)}（tp ${c.tp}・fn ${c.fn}・tn ${c.tn}・fp ${c.fp}）`);
+  }
+  // 2026-12-27 統括役 14時台「今晩の判定の後、q1・q0 を『flash の2回一致で決まった番』と『pro に回った番』に分けて出してください」:
+  //   段の印（brain-exam の judgeTiered が較正の行に残す・記録だけ）の組ごとに同じ照らし。印の無い行（下書きの判定・この直しより前の行）は「段の印なし」
+  if (which === "plan") {
+    const judged = judgedLines();
+    for (const tc of TIER_CLASSES) {
+      const st = scoreCalib(key, judged, which, { tier: tc });
+      if (!st.units) continue;
+      const parts = (["ask", "ng"] as const).map((k) => { const q = qCountsOf(st.byKind[k]); return `${k === "ask" ? "依頼" : "言ってはいけない事"} q1 ${pct(q.q1.k, q.q1.n)}・q0 ${pct(q.q0.k, q.q0.n)}`; }).join("／");
+      console.log(`  段 ${tc}（${st.units}項目）: ${parts}`);
+    }
   }
   const apply = arg("apply").split(",").map((x) => x.trim()).filter(Boolean);
   if (!apply.length) return;

@@ -10,9 +10,10 @@ import {
   ASK_REMOVE, MIN_J, REVIEW_PICK_ORDER, REVIEW_PLAN_KEYS, SEG_SEP,
   askCountable, askNegative, buildCalibItems, buildReview, calibCid, calibFp, cohenKappa, contentBigrams, correctedDiff, dice, diffWord, humanBorderline, humanMark,
   leftCheckParts, mcnemarExact, ngNegative, ngPhraseOf, pointParts, qCountsOf, removeSentences, replyPartOf, reviewPlanView, roganGladen, saysPhrase,
-  scoreCalib, seededRandom, sentencesOf, shuffled,
+  scoreCalib, seededRandom, sentencesOf, shuffled, TIER_CLASSES, tierClassOf, tierTagsOf,
   type CalibItem, type CalibJudgeLine, type CalibProblem, type ReviewEntry, type ReviewWant,
 } from "../judge-calibration";
+import { mergeFlash, tierFinal, type JudgeVec } from "../exam-conductor";
 import { resolveTsxCli } from "../run-test-file";
 
 let n = 0;
@@ -287,6 +288,53 @@ t("人のメモの境目（＝境目と書いた番）", () => {
   for (const s of ["＝境目", "境目", "依頼の読み方しだい＝境目"]) assert.equal(humanBorderline(s), true, s);
   for (const s of ["", null, undefined, "境界", "目"]) assert.equal(humanBorderline(s), false, String(s));
 });
+// 2026-12-27 統括役 14時台「q1・q0 を flash の2回一致で決まった番と pro に回った番に分けて」「tierFinal の by と数が同じになることを、試験で照らしてください」
+t("段の印（tierTagsOf）: tierFinal と同じ順の決め・段ごとの数が tierFinal の by と同じ（機械・割れ・pro の有無・言ってはいけない事の割れを全部の組み合わせで）", () => {
+  const bits = (k: number, n: number) => Array.from({ length: n }, (_, i) => ((k >> i) & 1) === 1);
+  let cases = 0;
+  for (let ma = 0; ma < 3 ** 3; ma++) for (let sa = 0; sa < 8; sa++) for (let sn = 0; sn < 4; sn++) for (const withPro of [true, false]) {
+    const mAsks = [0, 1, 2].map((i) => [null, true, false][Math.floor(ma / 3 ** i) % 3]);
+    const mj = { asks: mAsks, route: mAsks };
+    const a: JudgeVec = { asks: [true, false, true], route: [true, false, true], ng: [false, true], rawPath: "返信" };
+    const flip = bits(sa, 3), flipNg = bits(sn, 2);
+    const b: JudgeVec = { asks: a.asks.map((v, i) => (flip[i] ? !v : v)), route: a.route.map((v, i) => (flip[i] ? !v : v)), ng: a.ng.map((v, i) => (flipNg[i] ? !v : v)), rawPath: "返信" };
+    const fm = mergeFlash(a, b);
+    const pro: JudgeVec | null = withPro ? { asks: [false, true, false], route: [false, true, false], ng: [true, false], rawPath: "返信" } : null;
+    const fin = tierFinal(mj, fm, pro), tags = tierTagsOf(mj, fm, pro);
+    const all = [...tags.asks, ...tags.ng];
+    const cnt = (x: string) => all.filter((y) => y === x).length;
+    assert.deepEqual({ machine: cnt("machine"), flash: cnt("flash2"), pro: cnt("pro"), unresolved: cnt("unresolved") }, fin.by, JSON.stringify({ mAsks, flip, flipNg, withPro }));
+    assert.equal(tags.asks.length, 3); assert.equal(tags.ng.length, 2);
+    // 印の通りに答えを取れば tierFinal の答えになる（印が決め方と食い違わない）
+    tags.asks.forEach((g, i) => assert.equal(fin.asks[i], g === "machine" ? mAsks[i] : g === "pro" ? pro!.asks[i] : a.asks[i]));
+    tags.ng.forEach((g, i) => assert.equal(fin.ng[i], g === "pro" ? pro!.ng[i] : a.ng[i]));
+    cases++;
+  }
+  assert.equal(cases, 27 * 8 * 4 * 2);
+});
+t("段ごとの照らし: 段の組（機械・flash 2回一致・pro＝pro_only も・決まらない＝flash1 も・段の印なし）で数え、組を足すと全体と同じ", () => {
+  assert.deepEqual([...TIER_CLASSES], ["機械", "flash 2回一致", "pro", "決まらない", "段の印なし"]);
+  assert.equal(tierClassOf("pro_only"), "pro"); assert.equal(tierClassOf("flash1"), "決まらない"); assert.equal(tierClassOf(undefined), "段の印なし"); assert.equal(tierClassOf("x"), "段の印なし");
+  const key: CalibItem[] = [
+    { cid: "a", id: "x", fp: "f", text: "", group: "pos", units: [{ kind: "ask", i: 0, truth: true }, { kind: "ask", i: 1, truth: true }, { kind: "ng", i: 0, truth: false }] } as unknown as CalibItem,
+    { cid: "b", id: "y", fp: "f", text: "", group: "negA", units: [{ kind: "ask", i: 0, truth: false }] } as unknown as CalibItem,
+    { cid: "c", id: "z", fp: "f", text: "", group: "pos", units: [{ kind: "ask", i: 0, truth: true }] } as unknown as CalibItem,
+  ];
+  const judged: CalibJudgeLine[] = [
+    { cid: "a", id: "x", fp: "f", plan: { asks: [true, false], ng: [true], tier: { asks: ["flash2", "pro"], ng: ["pro_only"] } } },
+    { cid: "b", id: "y", fp: "f", plan: { asks: [true], ng: [], tier: { asks: ["flash2"], ng: [] } } },
+    { cid: "c", id: "z", fp: "f", plan: { asks: [true], ng: [] } },
+  ];
+  const all = scoreCalib(key, judged, "plan");
+  const by = Object.fromEntries(TIER_CLASSES.map((tc) => [tc, scoreCalib(key, judged, "plan", { tier: tc })]));
+  assert.deepEqual(by["flash 2回一致"].byKind.ask, { tp: 1, fn: 0, tn: 0, fp: 1 }, "a の依頼1（良いを良い）・b（悪いを良い）");
+  assert.deepEqual(by.pro.byKind.ask, { tp: 0, fn: 1, tn: 0, fp: 0 }, "a の依頼2（良いを悪い）");
+  assert.deepEqual(by.pro.byKind.ng, { tp: 0, fn: 0, tn: 1, fp: 0 }, "a の言ってはいけない事（pro_only は pro の組）");
+  assert.deepEqual(by["段の印なし"].byKind.ask, { tp: 1, fn: 0, tn: 0, fp: 0 }, "印の無い c");
+  assert.equal(by["機械"].units + by["決まらない"].units, 0);
+  assert.equal(TIER_CLASSES.reduce((n, tc) => n + by[tc].units, 0), all.units, "組を足すと全体の項目の数");
+  assert.equal(scoreCalib(key, judged, "draft", { tier: "pro" }).units, 0, "下書きの判定には段の印が無い");
+});
 
 // ─── 4. 人の○✕の組 ───────────────────────────────────────────────────────
 const E = (i: number, group: ReviewEntry["group"], kind: "ask" | "ng", fam = `f${i}`): ReviewEntry => ({
@@ -348,8 +396,15 @@ t("答案の見せる欄: 指示の欄だけ（場面の読み・物件名の欄
 // ─── 5. 試験の判定の口（brain-exam.ts の元を読む・読み込むと試験が走るので import しない） ─────
 t("brain-exam.ts --judge-calib: 試験の判定の関数そのもの（judge・judgeDraft）・共通の入口・費用の上限・印は同じ関数", () => {
   const src = readFileSync(join(ROOT, "scripts", "brain-exam.ts"), "utf8").replace(/\r\n/g, "\n");
-  assert.match(src, /import \{ calibFp \} from "\.\/lib\/judge-calibration"/);
+  assert.match(src, /import \{ calibFp, tierTagsOf \} from "\.\/lib\/judge-calibration"/);
+  // 段の印（記録だけ）: 段の判定の最後の答えと flash が答えなかった時に付け、較正の行に残す（統括役 12/27 14時台）
+  const tiered = src.slice(src.indexOf("async function judgeTiered("), src.indexOf("async function judgeDraftTiered("));
+  assert.ok(tiered.length > 200, "judgeTiered がある");
+  assert.match(tiered, /ngWhy: a\.ngWhy, tier: tierTagsOf\(mj, fm, pro\) \};/);
+  assert.match(tiered, /tier: \{ asks: o\.asks\.map\(\(\) => \(pr \? "pro_only" : "flash1"\)\), ng: o\.ng\.map\(\(\) => \(pr \? "pro_only" : "flash1"\)\) \}/);
+  assert.ok(!/row\.\w+ = [^\n]*jg\.tier/.test(src), "段の印は試験の結果の行には入れない（較正の行だけ）");
   const body = src.slice(src.indexOf("async function judgeCalib()"), src.indexOf("const MAIN_WT_CLAIM"));
+  assert.match(body, /plan: plan \? \{ asks: plan\.asks, route: plan\.route, ng: plan\.ng, \.\.\.\(plan\.tier \? \{ tier: plan\.tier \} : \{\}\) \} : null/, "較正の行に段の印を残す");
   assert.ok(body.length > 500, "judgeCalib が MAIN_WT_CLAIM の前にある");
   assert.match(body, /await judge\(ps, \{ reply_mode: "reply", reply_direction: it\.text \}, null, false\)/);
   assert.match(body, /await judgeDraft\(ps, it\.text\)/);
@@ -433,13 +488,20 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
       const p = probs.find((x) => x.id === it.id)!;
       const asks = p.asks.map((_, i) => { const u = it.units.find((x) => x.kind === "ask" && x.i === i); return u ? u.truth : true; });
       const ng = p.ng.map((_, i) => { const u = it.units.find((x) => x.kind === "ng" && x.i === i); return u ? !u.truth : false; });
-      return JSON.stringify({ cid: it.cid, id: it.id, fp: it.fp, plan: { asks, ng } });
+      // 段の印（作り物）: 依頼は flash 2回一致・言ってはいけない事は pro（brain-exam の judgeTiered が付ける形）
+      return JSON.stringify({ cid: it.cid, id: it.id, fp: it.fp, plan: { asks, ng, tier: { asks: asks.map(() => "flash2"), ng: ng.map(() => "pro") } } });
     });
     writeFileSync(join(dir, "judged-plan.jsonl"), judged.join("\n") + "\n");
     const sc = run(["--score", "--apply=lab-a,lab-b"]);
     assert.equal(sc.status, 0, sc.stderr);
     const sc0 = sc.stdout.split("\n")[0];
     assert.ok(sc0.includes("判定に渡さなかった組 ") && sc0.includes(`審査の事情の網 ${n5}`) && sc0.includes(`申込の門 ${n6}`), sc0);
+    // 段ごとの q1・q0（統括役 12/27 14時台）: 段の組ごとの項目を足すと照らした項目の数
+    const tf = sc.stdout.match(/段 flash 2回一致（(\d+)項目）: 依頼 q1 \d+\/\d+（100\.0%）・q0 \d+\/\d+（100\.0%）／言ってはいけない事 q1 0\/0・q0 0\/0/);
+    const tp = sc.stdout.match(/段 pro（(\d+)項目）: 依頼 q1 0\/0・q0 0\/0／言ってはいけない事 q1 \d+\/\d+（100\.0%）/);
+    assert.ok(tf && tp, sc.stdout);
+    assert.equal(Number(tf![1]) + Number(tp![1]), Number(sc0.match(/照らした項目 (\d+)/)![1]), "段の組の項目を足すと照らした項目");
+    assert.ok(!sc.stdout.includes("段 段の印なし") && !sc.stdout.includes("段 機械"), "無い組は出さない");
     assert.match(sc.stdout, /依頼: q1（良い物を良い）\d+\/\d+（100\.0%）・q0（悪い物を悪い）\d+\/\d+（100\.0%）/);
     assert.match(sc.stdout, /lab-a 依頼に答えた率: 生 2\/3/);
     assert.match(sc.stdout, /lab-b − lab-a（依頼・同じ問題と回の対 3・on だけ良い 1・off だけ良い 1/);
