@@ -23,6 +23,7 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
+import { nightChainFactOf, type NightChainFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-28 統括役: 晩の鎖が途中で止まった晩を赤に
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, examNightKeyOf, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
 import type { ExamSpareFact, SpareRunLine, SpareGateLine } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）
 import { routeFullTurnsOn, readCompare, compareFactOf, compareLineText, type CompareLine } from "./lib/route-full-turns"; // 2026-12-25 作業員W2（#1682・決め1）
@@ -114,7 +115,10 @@ export function nightJobFacts(root = join(examCacheRoot(), "night-out")): FlowFa
     if (!night) return { night: null, ...nightOutTally([]) };
     const dir = join(root, night);
     const files = readdirSync(dir).filter((f) => f.endsWith(".txt")).map((f) => ({ name: f.slice(0, -".txt".length), body: readFileSync(join(dir, f), "utf8") }));
-    return { night, ...nightOutTally(files) };
+    // 2026-12-28 統括役（12/27 の晩 141本中 68本で止まった）: 鎖の名簿と並べる（名簿が作れなければ chain は null＝今までの判定のまま）
+    let chain: NightChainFact | null = null;
+    try { const used = new Set<string>(); chain = nightChainFactOf(nightZeroCostSteps("x.json", { nowMs: Date.parse(`${night}T13:30:00Z`), env: process.env }).map((s) => nightOutNameOf(s.args, used)), files); } catch { chain = null; }
+    return { night, chain, ...nightOutTally(files) };
   } catch { return null; }
 }
 

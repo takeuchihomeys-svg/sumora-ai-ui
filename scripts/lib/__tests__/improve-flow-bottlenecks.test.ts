@@ -9,6 +9,7 @@ import { cronCadence } from "../stall-detectors";
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
+import { nightChainFactOf, NIGHT_CHAIN_STALL_MIN } from "../improve-flow-bottlenecks"; // 12/28 統括役: 晩の鎖が途中で止まった晩
 import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
 import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
 import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
@@ -369,6 +370,34 @@ t("鍵でない落ちが4本までは緑（12/12 までのいつもの晩は1本
   assert.equal(st({ ...green, nightJobs: { ...four, failed: 5, otherFailed: ["a", "b", "c", "d", "e"] } }, "night_zero_cost_jobs").state, "bad");
   assert.equal(st({ ...green, nightJobs: { ...four, failed: 1, keyFailed: 1, otherFailed: [] } }, "night_zero_cost_jobs").state, "bad");
   assert.equal(st({ ...green, nightJobs: null }, "night_zero_cost_jobs").state, "unknown");
+});
+// 12/28 朝の実物 ⑫: 12/27 の晩の鎖が 23:18（14:18Z）の「約束の種類の数え」の後で止まった（23:28 に係を起動し直した）。出力 68本・名簿 141本・落ち 1本＝今までは緑
+t("実物⑫: 鎖の名簿と並べ、最後の出力から 90分を過ぎて足りなければ赤（何本中何本・最後の時刻・流れていない台本を出す）", () => {
+  const chain = { expected: 141, have: 68, missing: ["audit-promise-kept", "list-done-at-backfill", "audit-promise-reminders", "dump-decision-odp", "audit-promise-lifecycle"], lastAtMs: Date.parse("2026-12-27T14:18:06Z") };
+  const f = { ...green, nowMs: Date.parse("2026-12-27T22:39:00Z"), nightJobs: { night: "2026-12-27", total: 72, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-viewing-sync"], chain } };
+  const r = st(f, "night_zero_cost_jobs");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("鎖が途中で止まった") && r.why.includes("名簿 141本中 68本") && r.why.includes("最後の出力 23:18") && r.why.includes("audit-promise-kept"), r.why);
+  // 流している途中（最後の出力から 20分）は緑のまま・途中の数を出す
+  const mid = st({ ...f, nowMs: Date.parse("2026-12-27T14:38:06Z") }, "night_zero_cost_jobs");
+  assert.equal(mid.state, "ok");
+  assert.ok(mid.why.includes("流している途中") && mid.why.includes("20分前"), mid.why);
+  // ちょうど 90分で赤（線の上）
+  assert.equal(st({ ...f, nowMs: Date.parse("2026-12-27T14:18:06Z") + NIGHT_CHAIN_STALL_MIN * 60_000 }, "night_zero_cost_jobs").state, "bad");
+  // 全部流れた晩・名簿の無い事実（今までの形）は今まで通り
+  assert.equal(st({ ...f, nightJobs: { ...f.nightJobs, chain: { ...chain, have: 141, missing: [] } } }, "night_zero_cost_jobs").state, "ok");
+  assert.equal(st({ ...f, nightJobs: { ...f.nightJobs, chain: null } }, "night_zero_cost_jobs").state, "ok");
+  // 出力に時刻の行が1つも無いのに足りない＝赤（黙って止まった）
+  assert.equal(st({ ...f, nightJobs: { ...f.nightJobs, chain: { ...chain, lastAtMs: null } } }, "night_zero_cost_jobs").state, "bad");
+  // 落ちが5本の晩は今まで通り落ちの赤が先
+  assert.ok(st({ ...f, nightJobs: { ...f.nightJobs, failed: 5, otherFailed: ["a", "b", "c", "d", "e"] } }, "night_zero_cost_jobs").why.includes("5本落ちた"));
+});
+t("実物⑫の数え: 名簿の順で無い物を並べ、名簿に無いファイル（朝の回の -morning・頭の無い物）は数えない・時刻は名簿の台本の一番新しい物", () => {
+  const files = [out("audit-a", "0", "済み"), out("audit-c", "1", "x"), { name: "audit-night-results-morning", body: "# x\n# 終わりの番号: 0・3秒・2026-12-27T19:01:00.000Z\n" }, { name: "README", body: "メモ" }];
+  files[1] = { name: "audit-c", body: files[1].body.replace("2026-12-22T13:00:25.014Z", "2026-12-22T13:05:00.000Z") };
+  const c = nightChainFactOf(["audit-a", "audit-b", "audit-c", "audit-d"], files);
+  assert.deepEqual(c, { expected: 4, have: 2, missing: ["audit-b", "audit-d"], lastAtMs: Date.parse("2026-12-22T13:05:00.000Z") });
+  assert.deepEqual(nightChainFactOf([], files), { expected: 0, have: 0, missing: [], lastAtMs: null });
 });
 // 12/23 昼の実物 ⑪: 12/16 17:13 に .env.local が Vercel CLI で作り直され、鍵の行が消えた（12/23 08:54 まで7日）
 t("実物⑪: exam-night の .env.local に鍵の行が無い＝赤（どこに無いかを出す）・.env.local が無いのも赤", () => {
