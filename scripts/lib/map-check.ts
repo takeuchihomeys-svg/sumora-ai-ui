@@ -192,6 +192,9 @@ function topOf(d: Dist | undefined, minus?: Dist | null, minusOne?: string): { t
   }
   return { top: best, n };
 }
+/** 細かい段の形の比べ（map-shape-compare・#1966 ⓪-2）が同じ当て方で数えるための口（中身は上の2つ・数え方を2つに分けない） */
+export { addTo as mapDistAdd, topOf as mapDistTop };
+export type MapDist = Dist;
 type Sample = { conv: string; node: string; fine: string | null; y: string };
 /** 次の駅の当たり（純関数）。細かい段（駅:状態）→駅→全体の順に、その会話を除いて MAP_THIN_N 番以上ある段で一番多い次の駅を当てる */
 export function nextHitOf(samples: ReadonlyArray<Sample>, step: 1 | 2): NextHit {
