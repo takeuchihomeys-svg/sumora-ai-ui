@@ -620,8 +620,9 @@ export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: read
   //   #1759（地図のブレイン）は 44aef8a01 でスイッチを4つ作った（どれも既定 off・読むのはブレイン）: 作戦の表の候補 STRATEGY_TABLE_LINE・腕 ROUTE_ARMS_LINE・大きな地図の木 SCENE_TREE_LINE
   //   （3つとも applyRouteBrainTextIfEnabled の包み＝今の位置の葉に1行ずつ）と条件の地図の1行 CONDITION_MAP_LINE（brain-pickup-tiers の後ろ）。1つの id は1行（2回は赤）＝sw は作戦の表の1行・残り3つは役に書く
   { id: 1759, sw: "STRATEGY_TABLE_LINE", leaves: "all", role: "地図のブレイン（読み手 brain）: 作戦の表の候補（今の位置の葉を竹内さんのこの駅の一手の数で 進める2・待つ2）を地図の文の包みに1行。同じ #1759 の off の3つ＝腕 ROUTE_ARMS_LINE（地図の次の一手と別の送る手）・大きな地図の木 SCENE_TREE_LINE（節の深さ）・条件の地図の1行 CONDITION_MAP_LINE（前の検索で拡張が使った値と条件の食い違い＝聞く・確かめる葉の材料）" },
-  // 2026-12-26 作業員W2（柱1）: #1764 はスイッチの無い記録だけの表（sw は空）。題の「地図の位置（駅・分かれ道）」で条件に当たる＝どの葉にも同じ位置の過去の事例として割り当てる
-  { id: 1764, sw: "", leaves: "all", role: "バックデータ（記録だけ）: 近い過去の番の表 conductor_turn_vectors に地図の位置ごとの竹内さんの一手・次に起きた事・結末・その時の把握＝どの葉でも同じ位置の過去の事例（判断に届けるのは柱2 #1765）" },
+  // 2026-12-27 作業員W2（統括役 12/27 の見回り「#1764 が todo に戻ったので built_off でなくなった割り当てと出ている」）: 12/26 に足した #1764
+  //   （近い過去の番の表 conductor_turn_vectors に地図の位置の列・記録だけ・sw 無し）の行は、台帳の段が todo に戻った＝条件（builtOffMatches は stage=built_off だけ）に
+  //   当たらない＝外した（下の #1400 と同じ扱い）。また built_off になったら赤で出る＝その時に { id: 1764, sw: "", leaves: "all", role: "バックデータ（記録だけ）…" } を戻す
 ];
 export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why: string }[] = [
   { id: 1231, sw: "PREF_MAP_RANK", why: "好みの地図（条件の好み）＝申込までの地図ではない" },
@@ -635,6 +636,10 @@ export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why
   // 2026-12-26 統括役（改善の流れの点検の赤「作ったまま off の割り当て無し #1445」）: 題の「駅」で条件に当たるが、拡張が押せなかった駅・言葉の学び＝物件検索。
   //   on になって built_off でなくなったら、上の #1400 と同じく消してよい
   { id: 1445, sw: "STATION_MAP_SERVE_STATIONS_ONLY", why: "物件検索（拡張が押せなかった駅・言葉の学び）＝申込までの地図ではない" },
+  // 2026-12-27 作業員W2（統括役 12/27 の見回りの赤「#1665 が STRATEGY_BUILT_OFF に無い」）: 題の「次の一手の抜け」で条件に当たるが、作った物は
+  //   返信の読み違いの物差し（app/lib/root-cause-diff.ts の7層の数え方の直し・記録だけ・スイッチ無し＝sw は空）。「次の一手の抜け」は読み違いの型の名前で、地図の葉の手ではない。
+  //   直しがブレインの次の一手（地図の葉の手）に触れるスイッチを作った時は、そのスイッチで上の STRATEGY_BUILT_OFF に移す
+  { id: 1665, sw: "", why: "返信の読み違いの物差し（根本の差分 root-cause-diff の層の数え方・記録だけ・スイッチ無し）＝地図ではない" },
 ];
 /** 条件に当たるのに割り当ても外す訳も無い行（赤） */
 export function builtOffUnassigned(rows: readonly BuiltOffRow[]): BuiltOffRow[] {
