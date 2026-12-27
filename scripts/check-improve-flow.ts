@@ -1065,7 +1065,9 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
   // 2026-12-28 統括役（#1601・KB c172733e・aa81cdeb）: 原則7＝型の帳面の（型・分野）の組のうち、物差しが7日に書かれた数。
   //   読むのは帳面の物差しの名前だけ（16本・8日・数百行）。読めなければ null＝？（見せかけの0にしない）
   const day8 = new Date(nowMs + 9 * 3_600_000 - 8 * D).toISOString().slice(0, 10);
-  const patternRows = await safe(sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", patternBookMetrics()).gte("day", day8).order("day", { ascending: true }).limit(1000));
+  //   12/28 #1970 の関所（supabase-limit-guard）: limit(1000) は黙って切れる形＝1,000行ずつ回して読む（並びは日・名前・範囲＝重ならない鍵）
+  const patternRows = await safe(fetchAllRowsResult<PatternMetricRow>((from, to) => sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", patternBookMetrics()).gte("day", day8)
+    .order("day", { ascending: true }).order("metric").order("scope").range(from, to), { max: 20_000, label: "quality_daily（型の帳面・8日）" }));
   const st2Linked = st2Links.error ? null : new Set((st2Links.data ?? []).filter((r) => r.status === "in_exam" && !r.retired_at).map((r) => String(r.thought_id ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
     purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
