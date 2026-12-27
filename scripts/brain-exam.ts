@@ -94,7 +94,7 @@ import { planFromMeta, planMessages, afterAixReplyBrief, afterAixDraftHint, type
 import { verifyCopy, type CopyVerdict } from "./lib/exam-copy-check";
 import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
-import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, keyedMissOf, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
 import { markNearRan, snapDayOf } from "./lib/exam-near-prep";
 import { mergeMatMiss, reportMatMissGuard, reportMatMissOn, runMatMissOf } from "./lib/exam-report-matmiss";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
@@ -2337,7 +2337,8 @@ async function main() {
       }
     }
     const realBefore = nonJudgeReal(); startedReps = true;
-    const keyedBefore = Object.values(dbSnap?.skipKeyed ?? {}).reduce((x, y) => x + y, 0); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
+    // 2026-12-27 統括役（W1 の見つけ）: 全体の数でなくこの問題の数の前後の差（並べて流すと別の問題の欠けが混ざっていた・keyedMissOf）
+    const keyedBefore = keyedMissOf(dbSnap, p.id); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
     const row: ResultRow = { ...({ profiles: examProfileVersions(process.env) } as object), id: p.id, rep, type: p.type, tags: p.tags ?? [], label: LABEL, model, layer: LAYER, at: new Date().toISOString(), brain: null, path: { code: "", acceptHit: null, mustNotHit: null, ok: false }, asks: null, ng: null, score: { path: false, asks: null, ng: null, pass: false } };
     const acc = acceptOf(p), mn = p.mustNot ?? [];
     // 2026-11-05 作業員1（統括役の (c)・入力が同じ回の写しと片付けを軽くする前に、回ごとの段の時間を測る）: row.timing＝回の始めからの ms
@@ -2648,7 +2649,7 @@ async function main() {
     }
     mark("cleanup"); (row as ResultRow & { timing?: Record<string, number> }).timing = { ...tm, reused: fx && S().held === fx ? 1 : 0 };
     // 2026-12-25 作業員W2（#1698 ③・KB c0d680dc）: この写しの日にこの問題が流れた印（近い番の頼みはこの回で作られた＝表の下ごしらえの数え・scripts/lib/exam-near-prep.ts）。失敗の行は置かない
-    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: Object.values(dbSnap.skipKeyed ?? {}).reduce((x, y) => x + y, 0) - keyedBefore });
+    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: keyedMissOf(dbSnap, p.id) - keyedBefore });
     // 10/09: 条件の行が混ざった回は数えずに回し直す（最大2回・それでも混ざったら印を付けて残す）
     if (row.pcMismatch?.length && !row.error) {
       const k = `${p.id}#${rep}`, n = pcRetries.get(k) ?? 0;
@@ -2670,7 +2671,7 @@ async function main() {
       if (planStopOnDiffOn() && planRepDiffers(row)) planDiffered.add(p.id);
       continue;
     }
-    if (dbSnap) (row as ResultRow & { matGap?: number }).matGap = Object.values(dbSnap.skipKeyed ?? {}).reduce((x, y) => x + y, 0) - keyedBefore; // 2026-12-02 作業員L 2代目（統括役の決め②）
+    if (dbSnap) (row as ResultRow & { matGap?: number }).matGap = keyedMissOf(dbSnap, p.id) - keyedBefore; // 2026-12-02 作業員L 2代目（統括役の決め②）
     appendFileSync(OUT, JSON.stringify(row) + "\n");
     if (!row.error) {
       doneSigs.set(p.id, [...(doneSigs.get(p.id) ?? []), sigOfRow(row)]);

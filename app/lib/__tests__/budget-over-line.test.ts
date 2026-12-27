@@ -148,7 +148,8 @@ const src = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "u
 for (const [file, needle] of [
   ["app/lib/prefix-warm-server.ts", "if (ol.skip) return [{ name: \"*\", warmed: false, reason: \"over_line_openai\" }];"],
   ["app/api/cron/brain-sweep/route.ts", "if (ol.skip) return { warmed: false, reason: \"over_line_openai\" };"],
-  ["app/api/cron/keep-warm/route.ts", "if (ol.skip) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: \"over_line_openai\" });"],
+  // 2026-12-27 統括役（#1888）: keep-warm は記録を始めてから見送る形に変えた（記録の後に返す・並びは cron-over-line-logged.test.ts が見る）
+  ["app/api/cron/keep-warm/route.ts", "return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: \"over_line_openai\" });"],
   ["app/lib/cache-warm-switch-server.ts", "reason: \"over_line_openai\" }] };"],
 ] as const) {
   const s = src(file);

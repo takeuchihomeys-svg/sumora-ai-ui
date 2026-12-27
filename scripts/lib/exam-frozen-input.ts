@@ -193,6 +193,15 @@ export function snapshotKey(url: string, method: string, body: string): string {
 type Snap = { status: number; contentType: string | null; contentRange: string | null; body: string; at: string; table: string };
 /** 2026-12-02 作業員L 2代目（C の調べ「控えなかった（失敗）42回」）: skip の中身を分ける＝keyed（鍵が要る読みで控えがまだ無い・公開キーの答えのまま＝材料が欠ける）と http（表の読みが 2xx でない・状態と表ごと） */
 export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number>; /** 2026-12-27 W2（#1698 頼み5）: 問題ごとの欠けた読みの名（id→名→回・下ごしらえで作れない書き方の例を分ける） */ skipKeyedByProblemName?: Record<string, Record<string, number>> };
+/** 2026-12-27 統括役（W1 の見つけ・q474 の録音を分けた時）: その問題の鍵が要る読みの欠けの数（純関数）。
+ *  brain-exam は EXAM_CONCURRENCY（既定4）で問題を並べて流すので、全体の数（skipKeyed の合計）の前後の差には、同じ時に流れた別の問題の欠けが混ざる
+ *  （12/27 の off 6本で、行に印がある39問のうち18問は本当は欠けていなかった＝悪化を「材料の差」へ逃がしていた）。
+ *  数えはレーンごとの今の問題（keyHint＝S().currentProblemId）で付いた skipKeyedByProblem を読む。同じ問題の別の回が同時に流れた時はその回の欠けも入る（同じ問題どうしなので見分けは変わらない）。
+ *  試験 scripts/lib/__tests__/exam-matgap-per-problem.test.ts */
+export function keyedMissOf(s: Pick<SnapshotStats, "skipKeyedByProblem"> | null | undefined, problemId: string): number {
+  const v = Number(s?.skipKeyedByProblem?.[problemId] ?? 0);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
 /** 分けた数の1行（純関数）: 鍵が要る読み n（名前ごと）・読みの失敗 n（状態:表ごと） */
 export function snapshotSkipLine(s: SnapshotStats): string {
   const fmt = (m: Record<string, number> | undefined) => Object.entries(m ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${k} ${n}`).join("・");
