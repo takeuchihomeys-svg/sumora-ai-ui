@@ -9,6 +9,10 @@
 export type BackdataMetricRow = { day: string; metric: string; value: number; n: number; detail?: Record<string, unknown> | null };
 export type BackdataFlowFact = { today: string; latest: BackdataMetricRow[]; prev: Array<Pick<BackdataMetricRow, "day" | "metric" | "value">> };
 const D = 86_400_000;
+/** 2026-12-28 作業員W2（#1960・#1957 ⑥ A1・統括役 12/28 1時台の OK「線を1日に」）: 一番新しい日がこれより前なら「点検が止まった」の赤（日）。
+ *  前は 2＝12/27・12/28 の朝が古い 12/26 の数で緑のまま（どの鎖にも書き手が無かったのを2日隠した）。朝の鎖（BACKDATA_DAILY_MORNING_STEP）が毎朝書く＝
+ *  朝の後は 0日・朝の前（0〜4時の点検）は 1日。1回落ちた朝は NIGHT_JOBS（quality-chain-health）がその朝に赤・ここは次の日（2日前）に赤 */
+export const BACKDATA_STALE_DAYS = 1;
 
 /** 流れの点検の赤（落ちた時）。latest は一番新しい日の backdata:* の行・prev は前の7日の行・todayYmd は JST の今日 */
 export type BackdataRed = { red: boolean; reasons: string[] };
@@ -18,7 +22,7 @@ export function backdataRedOf(latest: ReadonlyArray<BackdataMetricRow>, prev: Re
   const day = latest.length ? latest.map((r) => r.day).sort().slice(-1)[0] : null;
   if (!day) return { red: true, reasons: ["backdata:* が1行も無い（毎朝の点検が回っていない）"] };
   const lagDays = Math.round((Date.parse(`${todayYmd}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / D);
-  if (lagDays > 2) reasons.push(`backdata:* の最後の日が ${day}（${lagDays}日前・点検が止まった）`);
+  if (lagDays > BACKDATA_STALE_DAYS) reasons.push(`backdata:* の最後の日が ${day}（${lagDays}日前・点検が止まった）`);
   const filled = get("backdata:filled");
   if (filled && filled.n > 0 && filled.value < 95) reasons.push(`表の行の埋まりが ${filled.value}%（95% より下＝埋める台本が回っていない）`);
   const cov = get("backdata:coverage");

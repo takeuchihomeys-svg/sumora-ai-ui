@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, SURE_WRITER_SOURCES, flowPathsOf, MAP_PLACES, FINE_PLACES, PATH_ROUND_MARK, type CheckRow, type FlowPaths, type OwnerTurn } from "../backdata-check";
 import { DEVICE_WRITER_SOURCES } from "../guide-measure";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
-import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
+import { backdataFlowVerdict, backdataRedOf, BACKDATA_STALE_DAYS } from "../backdata-red";
 import { BACKDATA_VERSION, type BdDeal } from "../turn-backdata";
 import { ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../../app/lib/apply-route-substate";
@@ -116,6 +116,12 @@ t("赤: 行が無い・点検が止まった・埋まり 95% より下・埋ま�
   const ok = [{ day: "2026-12-26", metric: "backdata:filled", value: 100, n: 1226 }, { day: "2026-12-26", metric: "backdata:coverage", value: 56, n: 2179 }, { day: "2026-12-26", metric: "backdata:missing_turns", value: 959, n: 2179, detail: { after: 0 } }, { day: "2026-12-26", metric: "backdata:mismatch:outcome_drift", value: 3, n: 1226 }];
   assert.deepEqual(backdataRedOf(ok, [{ day: "2026-12-25", metric: "backdata:coverage", value: 57 }], "2026-12-26"), { red: false, reasons: [] });
   assert.equal(backdataRedOf(ok, [], "2026-12-29").red, true, "3日前の行＝止まった");
+  // 2026-12-28 作業員W2（#1960・統括役 12/28「線を1日に」）: 境＝1日前は緑・2日前は赤（前は 2日前まで緑＝12/27・12/28 の朝が 12/26 の数で緑だった）
+  assert.equal(BACKDATA_STALE_DAYS, 1);
+  assert.deepEqual(backdataRedOf(ok, [], "2026-12-27"), { red: false, reasons: [] }, "1日前（朝の鎖の前の 0〜4時の点検）は止まりにしない");
+  const lag2 = backdataRedOf(ok, [], "2026-12-28");
+  assert.equal(lag2.red, true, "2日前＝止まった（12/28 の朝の形）");
+  assert.deepEqual(lag2.reasons, ["backdata:* の最後の日が 2026-12-26（2日前・点検が止まった）"]);
   assert.equal(backdataRedOf([{ ...ok[0], value: 90 }, ...ok.slice(1)], [], "2026-12-26").red, true);
   assert.equal(backdataRedOf(ok, [{ day: "2026-12-20", metric: "backdata:coverage", value: 62 }], "2026-12-26").red, true);
   assert.equal(backdataRedOf([...ok.slice(0, 2), { ...ok[2], detail: { after: 12 } }, ok[3]], [], "2026-12-26").red, true);
@@ -132,6 +138,11 @@ t("流れの点検の1行: 集めていない・読めないは？・赤は理�
   assert.equal(bad.state, "bad");
   assert.ok(bad.why.includes("95%"), bad.why);
   assert.equal(backdataFlowVerdict({ today: "2026-12-26", latest: [], prev: [] }).state, "bad", "行が無い＝点検が回っていない");
+  // 2026-12-28 作業員W2（#1960）: 流れの点検の1行も同じ境（1日前は緑・2日前は赤）
+  assert.equal(backdataFlowVerdict({ today: "2026-12-27", latest, prev: [] }).state, "ok");
+  const st = backdataFlowVerdict({ today: "2026-12-28", latest, prev: [] });
+  assert.equal(st.state, "bad");
+  assert.ok(st.why.includes("点検が止まった"), st.why);
 });
 t("AIX の番のピッカー（#1736）: 分母は AIX の番から 9/27 より前とボタンの分からない番を除く・つながらない＝列が空・row_missing・type_mismatch・返信の番は数えない", () => {
   const k = (status: string, key: string | null = null) => ({ key, status });

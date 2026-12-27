@@ -41,7 +41,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-27 統括役（#1880）: 輪のつなぎ目の表を足して9本（統括役 1）・書く最初の晩のある物は 12/27 の地図の表と輪のつなぎ目の表の2本
   // 2026-12-27 作業員W1（#598）: 同じ env を逆の既定で読む所の数えを足して10本（W1 3）・書く最初の晩のある物は 12/27 の3本
   // 2026-12-27 作業員W1（#1771）: AIX をデータベースで管理する表（朝の鎖）を足して11本（W1 4）・書く最初の晩のある物は 12/27 の4本
-  ok("①: 名簿は11本（F 1・D 5・W1 4・統括役 1）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表", NIGHT_JOBS.length === 11 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 4 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27");
+  // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検（朝の鎖）を足して12本（W2 1）・書く最初の晩のある物は 12/27 の4本と 12/28 の1本
+  ok("①: 名簿は12本（F 1・D 5・W1 4・統括役 1・W2 1）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検", NIGHT_JOBS.length === 12 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 4 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -75,6 +76,15 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   ok("①b: AIX の表だけ書いていない＝その1本の赤（W1）", missAr.reds.length === 1 && missAr.reds[0].includes("AIX をデータベースで管理する表（W1）"), missAr.reds);
   const before = chainHealth(jobs("2026-12-26"), [], [], at("2026-12-27T08:30:00"));
   ok("①b: 書く最初の晩より前（12/26）は地図の表を数えない（昨夜の書き 7/7）", before.line.includes("昨夜の書き 7/7") && !before.items.some((x) => x.kind === "job"), before.line);
+  // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検は 12/28 の晩から見る＝12/27 の晩（上の 11/11）は数えない。12/28 の晩は朝（12/29）の行で書き
+  const now28 = at("2026-12-29T08:30:00"); // 昨夜＝2026-12-28
+  const base28 = [...jobs("2026-12-28"), q("2026-12-28", "map_axis:holes"), q("2026-12-28", "loop:joints"), q("2026-12-28", "env_default:mismatch"), q("2026-12-29", "aix_registry:red", 73, "takeuchi")];
+  const with28 = chainHealth([...base28, q("2026-12-29", "backdata:rows", 1449)], [], [], now28);
+  ok("①c: 12/28 の晩は12本とも書けば赤なし（昨夜の書き 12/12・バックデータは朝の 12/29 の行）", with28.line.includes("昨夜の書き 12/12") && !with28.items.some((x) => x.kind === "job"), with28.line);
+  const missBd = chainHealth(base28, [], [], now28);
+  ok("①c: バックデータの点検だけ書いていない＝その1本の赤（W2）", missBd.reds.length === 1 && missBd.reds[0].includes("バックデータの毎朝の点検（W2）"), missBd.reds);
+  const oldBd = chainHealth([...base28, q("2026-12-27", "backdata:rows", 1449)], [], [], now28);
+  ok("①c: 2晩前の朝の行（12/27）は 12/28 の晩の書きにしない（止まった朝を古い行で緑にしない）", oldBd.reds.length === 1 && oldBd.reds[0].includes("バックデータの毎朝の点検（W2）"), oldBd.reds);
   const ns = chainNights([...jobs("2026-12-26"), ...with27], [], [], now27, 3);
   ok("①b: 晩ごと: 足した晩より前の晩を地図の表・輪のつなぎ目の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検") || i.text.includes("輪のつなぎ目") || i.text.includes("逆の既定") || i.text.includes("AIX をデータベース"))), ns.map((x) => [x.night, x.items.length]));
 }
@@ -241,6 +251,15 @@ void (async () => {
     const ta: Tab = { quality_daily: [{ day: "2026-12-28", metric: "aix_registry:red", scope: "takeuchi", value: 73, n: 86, detail: null }], work_items: [], work_item_events: [] };
     const ra = await readChainInputs(fakeSb(ta), Date.parse("2026-12-28T08:30:00+09:00"), 0);
     ok("鎖: AIX の表の行は読みに入る（朝の日付・scope takeuchi）", ra.errors.length === 0 && ra.rows.some((x) => x.metric === "aix_registry:red" && x.day === "2026-12-28"), ra);
+  }
+  // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検 → 朝の回 → 読み の鎖（名簿の metric を書く・朝の回に1本で晩の初めには無い・読みに入る）
+  {
+    const lib = readFileSync(join(ROOT, "scripts/lib/backdata-check.ts"), "utf8");
+    ok("鎖: バックデータの点検は名簿の metric（backdata:rows）を毎回書く・名簿は backdata:rows の1つだけに当たる", /row\("backdata:rows", c\.rows, c\.rows/.test(lib) && NIGHT_JOBS.some((j) => j.re.test("backdata:rows")) && !NIGHT_JOBS.some((j) => j.re.test("backdata:filled") || j.re.test("backdata:rows:x")));
+    ok("鎖: バックデータの点検の台本は朝の回に1本・晩の初めの仕事には無い", nightResultsMorningSteps().filter((s) => s.args[0] === "scripts/audit-backdata-daily.ts").length === 1 && !nightZeroCostSteps("x.json", { env: {} }).some((s) => s.args[0] === "scripts/audit-backdata-daily.ts"));
+    const tb: Tab = { quality_daily: [{ day: "2026-12-29", metric: "backdata:rows", scope: "all", value: 1449, n: 1449, detail: null }, { day: "2026-12-29", metric: "backdata:filled", scope: "all", value: 100, n: 1449, detail: null }], work_items: [], work_item_events: [] };
+    const rb = await readChainInputs(fakeSb(tb), Date.parse("2026-12-29T08:30:00+09:00"), 0);
+    ok("鎖: バックデータの点検の行は読みに入る（朝の日付・scope all・backdata:rows だけ＝ほかの backdata:* は読まない）", rb.errors.length === 0 && rb.rows.some((x) => x.metric === "backdata:rows" && x.day === "2026-12-29") && !rb.rows.some((x) => x.metric === "backdata:filled"), rb);
   }
   console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail ? 1 : 0);
