@@ -87,6 +87,25 @@ const ON = { ESTIMATE_PROMISE_FIRST: "on" };
     process.env.ESTIMATE_PROMISE_FIRST = "on";
     try { assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm" }), { keep: false, decide: "keep_final" }, "env で読む"); } finally { delete process.env.ESTIMATE_PROMISE_FIRST; }
   });
+  // 2026-12-27 作業員W1（#1491・統括役 12/27 15時台の OK）: 試験 epf1227-oa-offb→on の q497（見積の約束がもう開いている番・答え AIX:estimate_sheet・2段は言ってはいけない）が
+  //   3/3 AIX:estimate_sheet→3/3 2段:estimate（rule:two_stage_promise(estimate)＋two_choice_narrow）＝③④の止めが果たす番まで止めていた。止めるのは約束がまだの番だけ
+  await t("③④ 見積の約束がもう開いている番（q497 の形）: on でも果たす番は AIX 直接・narrow は aix_estimate のまま／約束がまだの番は今まで通り止める", () => {
+    const i = { decisionSource: "llm", firstContact: false, asksCost: true, customerText: "見積よろしくお願いします", hourJst: 12 };
+    const est = { kind: "estimate", direction: "", keyTopic: "", source: "rule:two_stage_promise(estimate)" } as Parameters<typeof answerableDirectAix>[0];
+    assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: true }, ON), "estimate_sheet", "約束済み・未送付の番は見積書の直接");
+    assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: false }, ON), null, "約束がまだの番は止める（今まで通り）");
+    assert.equal(answerableDirectAix(est, i, ON), null, "印が無い番も今まで通り止める");
+    assert.equal(answerableDirectAix(est, { ...i, estimatePromiseOpen: true }, {}), "estimate_sheet", "off は今まで通り");
+    const p = { two: true, reason: "promise_or_now:estimate:promise", kind: "estimate", aix: "estimate_sheet", checkPattern: null, label: "見積の約束", side: "promise", replyHint: null } as const;
+    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: true, estimatePromiseOpen: true }), { keep: false, decide: "aix_estimate" });
+    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseFirst: true, estimatePromiseOpen: false }), { keep: false, decide: "keep_final" });
+    assert.deepEqual(narrowPromiseOrNow(p, false, { decisionSource: "llm", estimatePromiseOpen: true }), { keep: false, decide: "aix_estimate" }, "off は今まで通り");
+    // 配線: brain-core は今ある2つのオブジェクト（twoStageArgs・narrowPromiseOrNow の引数）に値を入れるだけ（文・分かれ道を足さない＝brain-core-flow-budget）
+    const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
+    assert.equal(core.split("estimatePromiseOpen: brainLedger.facts.estimatePromisedUnfulfilled").length - 1, 2, "brain-core の2か所");
+    assert.ok(core.includes("{ decisionSource, estimatePromiseOpen: brainLedger.facts.estimatePromisedUnfulfilled });"), "narrowPromiseOrNow の引数");
+    assert.ok(/openPickupPromise: promiseAix\?\.kind === "pickup",\n[^\n]*\n\s+estimatePromiseOpen: brainLedger\.facts\.estimatePromisedUnfulfilled,\n/.test(core), "twoStageArgs の中");
+  });
   await t("③ 主のお部屋の見積の依頼: on の時は見積書への上書きを止める・ESTIMATE_CHECK_FIRST の物件確認した が先は今のまま", () => {
     const fe = { hit: true, reason: "focused_estimate_request", focusName: "テスト南住吉", alsoVacancy: false };
     const fresh = { events: [{ kind: "sent", at: "2026-12-23T03:00:00Z" }], nowMs: Date.parse("2026-12-24T03:00:00Z") };
