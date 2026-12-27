@@ -103,12 +103,39 @@ function questionParts(t: string): string[] {
   return t.split(/\n|(?<=[。？?])/).map((x) => x.trim()).filter((x) => x && QUESTION_RE.test(x));
 }
 
+/**
+ * 2026-12-24 W1（統括役の頼み・REPLY_NO_UNASKED_PROMISE を pct:50 に上げる前に、30日の当ての本当の悪化 #23971 ed7695c5 12/15 の形を直す・
+ *   竹内さんの決め 1ce03414「お客様が探してほしいと言った時だけ付ける」の入口の読みの抜け）:
+ *   お客様が問いの中で新しい条件を「〇〇の物件／お部屋」の形で言った番（「〇〇県は都市ガスの物件は少ないのでしょうか？」）は、実送信が
+ *   答え＋「都市ガスのお部屋をご希望でしたら、そのご条件でもピックアップしてお送りさせて頂きます」＝その条件で探す約束を頼まれた側。
+ *   今までの網は「ありますか・探して」の語が無いので答えるだけの番と読み、その探す約束を書き手に渡さなかった（下書きにも実送信にもあった約束を外す側＝悪化）。
+ *   → 問いの文に「設備・条件の語＋（の・付き・可…）＋物件／お部屋」がある時はピックアップを頼まれた側に数える（入口の読み・当てる番が減る側だけ・出口で本文は触らない）。
+ *   入れない物（答えるだけの番のまま）:
+ *     ・指した物件の設備を聞く問い（「この部屋は都市ガスですか」「こちら都市ガスの物件ですか」「〇〇号室は…」＝設備の有無の答え・equipment-question が持つ）
+ *     ・家賃・初期費用・相場・広さ・駅・エリアの語（条件の語でも相場・理由の問いは答えるだけ＝#19972「淀川区は家賃相場高いですか？」・
+ *       #22498「なんでそんなに初期費用安いんですかね」・#18487「結構古くないですか？」の線＝30日で直る6番は全部このまま）
+ *   スイッチは新しく作らない（この読みは REPLY_NO_UNASKED_PROMISE・BRAIN_ANSWER_ONLY_NOTE が on の時だけ呼ばれる answerOnlyTurn の中＝off は今と1文字も変わらない）。
+ */
+const NEW_COND_WORD =
+  "(?:都市ガス|プロパン|LPガス|オール電化|オートロック|宅配(?:ボックス|BOX|ロッカー)|独立洗面|バス・?トイレ(?:別|セパレート)|追い?焚き?|浴室乾燥|" +
+  "室内洗濯機|エレベータ|駐車場|駐輪場|バイク置|ペット|楽器|角部屋|最上階|[0-9]+階以上|南向き|(?:インター)?ネット(?:無料|込み)|Wi-?Fi|家具家電|防音|" +
+  "ウォークイン|WIC|床暖|食洗機|カウンターキッチン|システムキッチン|[2-3]口コンロ|IH|ロフト|メゾネット|分譲|デザイナーズ|リノベ|新築|築浅|" +
+  "二人入居|2人入居|ルームシェア|SOHO|保証人不要|フリーレント)";
+const NEW_COND_PROPERTY_RE = new RegExp(
+  `${NEW_COND_WORD}[ー]?(?:が|も)?(?:の|な|付き|付|つき|あり|有り|可|可能|対応|OK|込み)?(?:の)?(?:物件|お部屋|部屋|賃貸|マンション|アパート|ところ|とこ)`, "i");
+/** 指した物件の問い（この・こちら・号室・送って頂いた…）＝設備の有無を聞く答えるだけの問い */
+const POINTED_RE = /この|その(?!他|ほか)|あの|こちら|そちら|あちら|ここ|そこ|号室|今回の|先ほど|先程|さっき|前回|上記|[0-9]+件目|どちら|どっち|両方|送って(?:頂|いただ)いた|紹介(?:して)?(?:頂|いただ)いた|お送り(?:頂|いただ)いた/;
+/** 問いの中で新しい条件を物件の形で言った（その条件で探す約束を頼まれた側・#23971 の形） */
+export function newConditionPropertyAsk(customerText: string | null | undefined): boolean {
+  return questionParts(nfkc(customerText)).some((q) => NEW_COND_PROPERTY_RE.test(q) && !POINTED_RE.test(q));
+}
+
 /** お客様の発言が頼んだ約束の種類（gaps: REPLY_NO_UNASKED_PROMISE_GAPS の読み・既定は段で読む） */
 export function customerAskedKinds(customerText: string | null | undefined, gaps: boolean = noUnaskedGapsOn()): Set<PromiseKind> {
   const t = nfkc(customerText);
   const out = new Set<PromiseKind>();
   const tAsk = withoutOtherStatusQ(t, gaps);
-  if (ASK_PICKUP_RE.test(tAsk) || AREA_ASK_RE.test(tAsk)) out.add("pickup");
+  if (ASK_PICKUP_RE.test(tAsk) || AREA_ASK_RE.test(tAsk) || newConditionPropertyAsk(t)) out.add("pickup");
   if (ASK_ESTIMATE_RE.test(t) || ASK_DISCOUNT_RE.test(t)) out.add("estimate");
   return out;
 }
@@ -201,7 +228,9 @@ export function noUnaskedPromiseNote(v: AnswerOnlyVerdict): string | null {
   if (!v.asked.has("pickup")) notAsked.push("お部屋をピックアップ・新着でお送りする");
   if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする");
   if (!notAsked.length) return null;
-  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
+  // 2026-12-24 W1（#23971 の形）: ピックアップを頼まれた番（問いの中の新しい条件・探す依頼）では「新着の一言も付けない」を言わない（頼まれた探す約束まで書き手が消す元になる）
+  const newArrival = v.asked.has("pickup") ? "" : "「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。";
+  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。${newArrival}問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
 }
 
 /** generate-reply の入口で1回呼ぶ形（on の時だけ・off は元のまま） */
