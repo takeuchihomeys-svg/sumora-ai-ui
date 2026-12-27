@@ -135,7 +135,7 @@ t("正本に無い名前: 駅・分かれ道・細かい状態・後の駅・向
   const m = mapCheckOf(rows, null)!;
   assert.equal(m.unknown.rows, 4);
   assert.deepEqual([m.unknown.node, m.unknown.branch, m.unknown.substate, m.unknown.later, m.unknown.direction], [{ ghost_node: 1 }, { ghost_branch: 1 }, { ghost_sub: 1 }, { ghost_later: 1 }, { "申込以後": 1 }]);
-  assert.deepEqual(mapMetricRows(m, "2026-12-28").find((r) => r.metric === MAP_METRIC.unknownNames)?.detail.direction, { "申込以後": 1 }, "朝の行にも向きの名");
+  assert.deepEqual(mapMetricRows(m).find((r) => r.metric === MAP_METRIC.unknownNames)?.detail.direction, { "申込以後": 1 }, "朝の行にも向きの名");
   assert.equal(m.noSub.n, 5, "正本に無い駅の行（msg:1）は地図の数に入れない・向きは地図の軸でないので msg:5・msg:6 は数える（向きの字の違いは名前の点検の赤で止める）");
 });
 t("細い枝: 駅か駅:細かい状態ごとに数え、5番未満は細い・20番以上は太い・細い枝にいる番の割合", () => {
