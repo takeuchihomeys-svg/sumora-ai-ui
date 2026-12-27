@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, MAP_PRIVACY_KIND, MAP_RULE_OUT_KINDS, goalFrontSideOf, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
 import { DIRECTIONS, DIRECTION_AFTER_APPLY } from "../turn-backdata";
 import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_GROUP, MAP_RED_LEDGER, MAP_RED_LINE } from "../map-red";
 import { backdataCheckOf, backdataQualityRows, flowKindOf, type CheckRow } from "../backdata-check";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
 import { SUBSTATES } from "../../../app/lib/apply-route-substate";
+import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN, flowLinePlaceOf } from "../../../app/lib/turn-flow-line";
 import type { BackdataMetricRow } from "../backdata-red";
 
 let pass = 0, fail = 0;
@@ -275,9 +276,70 @@ t("ゴールの手前: 表の内覧後・申込準備の対象の番と、記録
   ];
   const m = mapCheckOf(rows, turns, { kindOf: flowKindOf })!;
   assert.deepEqual([m.goalFront.rows, m.goalFront.convs, m.goalFront.byNode], [2, 2, { viewed: 1, apply_prep: 1 }]);
-  assert.deepEqual(m.goalFront.record, { total: 4, inTable: 1, missing: 3, byKind: { writer_unsure: 1, followup: 1, buildable: 1 }, beforeTable: 1 });
+  assert.deepEqual(m.goalFront.record, { total: 4, inScope: 4, between: 0, byNode: { viewed: 3, apply_prep: 1 }, inTable: 1, missing: 3, byKind: { writer_unsure: 1, followup: 1, buildable: 1 }, privacy: 0, ruleOut: 2, buildMiss: 0, beforeTable: 1 });
+  assert.equal(m.flow, null, "流れの線の印の無い記録は flow を出さない（今まで通り）");
   const nokind = mapCheckOf(rows, turns)!;
   assert.deepEqual(nokind.goalFront.record?.byKind, { unknown: 3 }, "形の読みを渡さない時は unknown");
+  assert.deepEqual([nokind.goalFront.record?.ruleOut, nokind.goalFront.record?.buildMiss], [0, 2], "形が分からない番は作り漏れの側（表の最初より前は除く）");
+});
+t("ゴールの手前（#1966 ⓪-4）: 流れの線で申込の前と分かった番（between）はゴールの手前の駅だけ記録に足す・申込の後（after）とほかの駅の番は足さない・表に無い between は伏せの線の形（赤にしない）", () => {
+  const c = cv(1).slice(0, 8), c2 = cv(2).slice(0, 8);
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), route_node: "viewing_scheduled" }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + 2 * D), route_node: null, direction: "申込以降" }), // 流れの線の番の行（伏せの線のまま・駅なし）
+  ];
+  const turns = [
+    turn({ conv: c, at: iso(T0 + M), station: "viewing_scheduled" }), // msg:1 の番
+    turn({ conv: c, at: iso(T0 + 2 * D + M), station: "viewed", scope: "post_apply", flowMark: FLOW_LINE_BETWEEN }), // msg:2 の番＝表にある between
+    turn({ conv: c, at: iso(T0 + 3 * D), station: "apply_prep", scope: "post_apply", flowMark: FLOW_LINE_BETWEEN }), // 表に無い between（申込の書類の門）
+    turn({ conv: c, at: iso(T0 + 3 * D + H), station: "apply_prep", scope: "post_apply", flowMark: FLOW_LINE_BETWEEN, writerSrc: "style" }), // 書き手が確かでなくても伏せの線の形
+    turn({ conv: c, at: iso(T0 + 4 * D), station: "estimate", scope: "post_apply", flowMark: FLOW_LINE_BETWEEN }), // ほかの駅＝足さない
+    turn({ conv: c, at: iso(T0 + 4 * D + H), station: null, scope: "post_apply", flowMark: FLOW_LINE_BETWEEN }), // 画像だけ等で駅なし＝足さない
+    turn({ conv: c, at: iso(T0 + 5 * D), station: "applying", scope: "post_apply", flowMark: FLOW_LINE_AFTER }), // 申込の後＝埋めない
+    turn({ conv: c2, at: iso(T0 + 5 * D), station: "won", scope: "post_apply", flowMark: FLOW_LINE_AFTER }), // 成約の後＝埋めない
+    turn({ conv: c2, at: iso(T0 + 6 * D), station: "viewed", scope: "post_apply", flowMark: "Between" }), // 字の違う印＝足さない
+    turn({ conv: c2, at: iso(T0 + 6 * D + H), station: "viewed", scope: "post_apply" }), // 印なし（流れの線 off）＝足さない
+    turn({ conv: c2, at: iso(T0 + 7 * D), station: "apply_prep", scope: "in", writerSrc: "style" }), // 伏せの線の中・表に無い・決まりで外す（書き手が確かでない）
+    turn({ conv: c2, at: iso(T0 + 7 * D + H), station: "viewed", scope: "in" }), // 伏せの線の中・表に無い・作り漏れ
+  ];
+  const m = mapCheckOf(rows, turns, { kindOf: flowKindOf })!;
+  assert.deepEqual(m.goalFront.record, { total: 5, inScope: 2, between: 3, byNode: { viewed: 2, apply_prep: 3 }, inTable: 1, missing: 4, byKind: { [MAP_PRIVACY_KIND]: 2, writer_unsure: 1, buildable: 1 }, privacy: 2, ruleOut: 1, buildMiss: 1, beforeTable: 0 });
+  assert.deepEqual(m.flow, { between: 5, atGoalFront: 3, elsewhere: { estimate: 1, "(駅なし)": 1 }, after: 2 });
+  assert.deepEqual([m.goalFront.rows, m.afterApply], [0, 1], "表の行の数え（伏せの線の向き）は変えない");
+  const gf = mapMetricRows(m).find((r) => r.metric === MAP_METRIC.goalFront)!;
+  assert.deepEqual([gf.value, gf.n], [0, 5]);
+  assert.deepEqual(gf.detail.record, { total: 5, in_scope: 2, between: 3, by_node: { viewed: 2, apply_prep: 3 }, in_table: 1, missing: 4, by_kind: { [MAP_PRIVACY_KIND]: 2, writer_unsure: 1, buildable: 1 }, privacy: 2, rule_out: 1, build_miss: 1, before_table: 0 });
+  assert.deepEqual(gf.detail.flow, { between: 5, at_goal_front: 3, elsewhere: { estimate: 1, "(駅なし)": 1 }, after: 2 });
+  // 赤: 作れるのに表に無い番だけ（伏せの線 2・決まりで外す 1 は数だけ）
+  const red = mapRedOf([{ ...gf, day: "2026-12-28" }], []); // 朝の行は日を足して読む（BackdataMetricRow）
+  assert.equal(red.reasons.length, 1);
+  assert.match(red.reasons[0], /竹内さんの番 5 のうち作れるのに表に無い番 1（決まりで外す 1・伏せの線 2・流れの線の番 3）/);
+  // 作り漏れが無ければ、伏せの線の番が何番あっても赤にしない
+  const noMiss = mapCheckOf(rows, turns.slice(0, -1), { kindOf: flowKindOf })!;
+  assert.equal(noMiss.goalFront.record?.buildMiss, 0);
+  assert.equal(mapRedOf(mapMetricRows(noMiss).filter((r) => r.metric === MAP_METRIC.goalFront).map((r) => ({ ...r, day: "2026-12-28" })), []).red, false, "伏せの線・決まりで外す番だけなら緑");
+});
+t("ゴールの手前（#1966 ⓪-4）: 番の分けは書き手の印の名を使う・申込の後の番は印 after の駅（申込中・成約）＝ゴールの手前に入らない・決まりで外す形は flowKindOf の名", () => {
+  assert.equal(FLOW_LINE_BETWEEN, flowLinePlaceOf("post_apply", "pre_apply").mark);
+  assert.equal(FLOW_LINE_AFTER, flowLinePlaceOf("post_apply", "applied").mark);
+  assert.equal(FLOW_LINE_AFTER, flowLinePlaceOf("post_apply", "won").mark);
+  for (const st of [flowLinePlaceOf("post_apply", "applied").station, flowLinePlaceOf("post_apply", "won").station]) {
+    assert.ok(st && !MAP_GOAL_FRONT.includes(st), "申込の後の駅はゴールの手前でない");
+    assert.equal(goalFrontSideOf({ scope: "post_apply", station: st, flowMark: FLOW_LINE_AFTER }), null);
+  }
+  assert.equal(goalFrontSideOf({ scope: "post_apply", station: "apply_prep", flowMark: FLOW_LINE_AFTER }), null, "印 after はゴールの手前の駅でも数えない");
+  assert.equal(goalFrontSideOf({ scope: "in", station: "apply_prep", flowMark: null }), "in");
+  assert.equal(goalFrontSideOf({ scope: "post_apply", station: "viewed", flowMark: FLOW_LINE_BETWEEN }), "between");
+  assert.equal(goalFrontSideOf({ scope: "post_apply", station: "viewed", flowMark: null }), null, "流れの線 off の記録は今まで通り");
+  assert.equal(goalFrontSideOf({ scope: "timed_greeting", station: "viewed", flowMark: undefined }), null);
+  assert.equal(goalFrontSideOf({ scope: "in", station: "viewing_scheduled", flowMark: null }), null);
+  const kinds = ["writer_unsure", "followup", "after_other"].map((k) => flowKindOf({ joined: k === "writer_unsure" ? "first" : k, writerSrc: k === "writer_unsure" ? "style" : "device" }));
+  assert.deepEqual(kinds, [...MAP_RULE_OUT_KINDS], "決まりで外す形の名は flowKindOf と同じ");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device" }), "buildable", "作れる形は決まりで外す形に入らない");
+  assert.ok(!MAP_RULE_OUT_KINDS.includes(MAP_PRIVACY_KIND));
+  // 朝の点検は記録の番の印を map-check に渡す（落とすと流れの線の番が静かに数えられない）
+  const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
+  assert.ok(/station: o\.station, flowMark: o\.flowMark \?\? null \}/.test(audit), "朝の点検が流れの線の印を渡す");
 });
 t("記録の無い日: 記録の要る行（送信から離れた結び・当たらない行）を書かず、ゴールの手前の分母は 0・記録の駅の数は null", () => {
   const m = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), route_node: "viewed" })], null)!;
@@ -421,7 +483,7 @@ t("配線: backdataCheckOf が map を数え、backdataQualityRows が backdata:
   assert.ok(q.filter((r) => r.metric.startsWith("backdata:map:")).every((r) => r.source === "audit-backdata-daily" && r.scope === "all" && r.day === "2026-12-28"));
   assert.equal(backdataQualityRows(backdataCheckOf({ rows: [], ownerTurns: null, deals: new Map(), nowMs: T0 }), "2026-12-28").some((r) => r.metric.startsWith("backdata:map:")), false);
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
-  assert.ok(/station: o\.station \}/.test(audit), "朝の点検が記録の番の駅を渡す");
+  assert.ok(/station: o\.station[,}\s]/.test(audit), "朝の点検が記録の番の駅を渡す");
   assert.ok(/const mf = pv\.error \? null : \{ today: day, latest: q,/.test(audit) && /mapFlowVerdict\(mf, grp\)/.test(audit) && /\["build", "地図の作り（#1966）"\], \["foresight", "地図の先読み（#1964）"\]/.test(audit), "朝の点検が書く前の数で組ごとの判定を出す");
 });
 

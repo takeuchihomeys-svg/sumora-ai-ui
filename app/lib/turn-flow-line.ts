@@ -27,6 +27,10 @@ export function flowLineOn(env: Env = typeof process !== "undefined" ? process.e
 export type FlowLine = "pre_apply" | "applied" | "won";
 /** 伏せの線で外した番の印: between＝伏せでは外す・記録ではまだ申込の前（地図に当てる・文は使わない）／after＝記録の申込の後 */
 export type FlowMark = "between" | "after";
+/** 印の名（書くのはここ・読む側＝scripts/lib/map-check のゴールの手前はこの名を使う＝名前の辞書 #1966 ⓪-3・⓪-4・字を2か所に書かない）。
+ *   名は FLOW_LINE_ で始める＝自己点検の FLOW_LINE_SYMBOL_RE が LLM の材料の門で読むのを止める */
+export const FLOW_LINE_BETWEEN: FlowMark = "between";
+export const FLOW_LINE_AFTER: FlowMark = "after";
 export type FlowLineDeal = { applied_at?: string | null; screening_at?: string | null; won_at?: string | null };
 export type FlowLineEvent = { kind?: string | null; at?: string | null };
 export type FlowLineRecords = { appliedMs: number | null; wonMs: number | null };
@@ -76,9 +80,9 @@ export type FlowLinePlace = { mark: FlowMark | null; station: "applying" | "won"
  */
 export function flowLinePlaceOf(scope: string | null | undefined, line: FlowLine | null): FlowLinePlace {
   if (scope !== "post_apply" || line === null) return { mark: null, station: null, locate: false };
-  if (line === "won") return { mark: "after", station: "won", locate: false };
-  if (line === "applied") return { mark: "after", station: "applying", locate: false };
-  return { mark: "between", station: null, locate: true };
+  if (line === "won") return { mark: FLOW_LINE_AFTER, station: "won", locate: false };
+  if (line === "applied") return { mark: FLOW_LINE_AFTER, station: "applying", locate: false };
+  return { mark: FLOW_LINE_BETWEEN, station: null, locate: true };
 }
 
 // ─── 自己点検: 流れの線が LLM の材料の門に入っていないか（悪い入力は試験で止める）────────────────

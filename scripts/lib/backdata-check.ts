@@ -80,7 +80,11 @@ export type BackdataCheckCol = (typeof BACKDATA_CHECK_COLS)[number];
 
 export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
 /** 竹内さんの全部の記録の番（full-record の turns・会話は頭8字）。scope・joined・writerSrc・end は流れの物差し（#1941）だけが読む（欄の無い古い形の日は流れを書かない） */
-export type OwnerTurn = { conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null; station?: string | null };
+export type OwnerTurn = {
+  conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null; station?: string | null;
+  /** 流れの線の印（#1941 ⑦・FULL_RECORD_FLOW_LINE=on で作った記録だけ・between＝伏せの線で外したが記録ではまだ申込の前／after＝記録の申込の後）。読むのは地図のゴールの手前の数え（map-check・#1966 ⓪-4）だけ */
+  flowMark?: string | null;
+};
 export type QualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
 
 const D = 86_400_000;

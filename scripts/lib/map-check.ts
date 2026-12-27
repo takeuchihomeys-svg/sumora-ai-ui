@@ -26,6 +26,7 @@ import { DIRECTION_AFTER_APPLY, DIRECTIONS, rowSendMsOf, TURN_SEND_MAX_MS } from
 import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
+import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN } from "../../app/lib/turn-flow-line";
 
 export const MAP_CHECK_VERSION = "map-check@1";
 /** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
@@ -34,6 +35,21 @@ export const MAP_GOAL = "applying";
 export const MAP_AFTER_APPLY_DIRECTION: string = DIRECTION_AFTER_APPLY;
 /** ゴールの手前の駅（⓪-4 で埋めるのはここだけ・統括役 12/28 2時台） */
 export const MAP_GOAL_FRONT: readonly string[] = ["viewed", "apply_prep"];
+/**
+ * ゴールの手前の記録の番（#1966 ⓪-4・統括役 12/28「申込中・成約は対象外の結末（番は埋めない）。⓪-4 で埋めるのは内覧後と申込の準備だけ」）:
+ *   in＝伏せの線の中（scope in）の番・between＝流れの線（#1941 ⑦）で記録ではまだ申込の前と分かった番（伏せの線の外）。
+ *   申込の後（印 after＝申込中・成約）と、流れの線の番でゴールの手前の外の駅の番は数えない。
+ *   between の番は申込の書類の門（conductor-turn-vectors の APPLY_DOCS_RE）で表に入れない＝表は伏せの線のまま、地図の流れは記録で埋める
+ */
+export function goalFrontSideOf(t: Pick<MapTurn, "scope" | "station" | "flowMark">): "in" | "between" | null {
+  if (!t.station || !MAP_GOAL_FRONT.includes(t.station)) return null;
+  if (t.scope === "in") return "in";
+  return t.flowMark === FLOW_LINE_BETWEEN ? "between" : null;
+}
+/** 表に無いゴールの手前の番の形: 伏せの線の番（流れの線の番・表に入れない決まり） */
+export const MAP_PRIVACY_KIND = "privacy_line";
+/** 表に無い番のうち決まりで外す形（作り漏れでない＝赤にしない・backdata-check.flowKindOf の名と同じ） */
+export const MAP_RULE_OUT_KINDS: readonly string[] = ["writer_unsure", "followup", "after_other"];
 /** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す） */
 export const MAP_THIN_N = 5;
 /** 太い枝の線（この番以上） */
@@ -131,7 +147,7 @@ export function mapShapeIssuesOf(s: ShapeInput): string[] {
 
 // ─── 表の行の物差し ─────────────────
 export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no">;
-export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc">;
+export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark">;
 export type NextHit = {
   step: 1 | 2; n: number; convs: number;
   /** その会話を除いて数えた当たり（fine＝細かい段から戻す・naive＝駅だけ＝素朴な基準・overall＝全体だけ） */
@@ -154,7 +170,14 @@ export type MapCheck = {
   /** 正本に無い名（駅・分かれ道・細かい状態・後の駅・向き＝turn-backdata の DIRECTIONS・#1966 ⓪-3） */
   unknown: { rows: number; node: Record<string, number>; branch: Record<string, number>; substate: Record<string, number>; later: Record<string, number>; direction: Record<string, number> };
   thin: { branches: number; thin: number; thick: number; rows: number; thinRows: number; thickRows: number };
-  goalFront: { rows: number; convs: number; byNode: Record<string, number>; record: { total: number; inTable: number; missing: number; byKind: Record<string, number>; beforeTable: number } | null };
+  /**
+   * ゴールの手前（内覧後・申込準備）。rows＝表の対象の行。record＝記録の番（inScope＝伏せの線の中・between＝流れの線の番・#1966 ⓪-4）のうち表にある・無い。
+   *   無い番の分け: privacy＝伏せの線の番（表に入れない決まり）・ruleOut＝決まりで外す形（書き手が確かでない・追客・従業員の後）・
+   *   buildMiss＝作れるのに表に無い番（表の最初より後だけ＝赤）。beforeTable＝表の最初より前の無い番（どの形でも）
+   */
+  goalFront: { rows: number; convs: number; byNode: Record<string, number>; record: { total: number; inScope: number; between: number; byNode: Record<string, number>; inTable: number; missing: number; byKind: Record<string, number>; privacy: number; ruleOut: number; buildMiss: number; beforeTable: number } | null };
+  /** 流れの線の番の数（記録に印がある日だけ・無い日は null）: between＝申込の前（atGoalFront＝ゴールの手前の駅・elsewhere＝ほかの駅ごと）・after＝申込の後（申込中・成約＝埋めない） */
+  flow: { between: number; atGoalFront: number; elsewhere: Record<string, number>; after: number } | null;
   next: NextHit[];
   reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
   far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
@@ -242,7 +265,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
     next: [],
     reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
-    far: null, unmatched: null,
+    far: null, unmatched: null, flow: null,
   };
   // 状態の置き場の無い駅（コードの正本から・表の行の数は下で足す）
   const home = new Set(SUBSTATES.map((s) => s.at as string));
@@ -380,20 +403,34 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     m.unmatched = um;
     // 駅の無い対象の番のうち、結んだ記録の番に駅がある（写しを今の記録から作り直せば駅が入る）
     m.noNode.recordHasStation = noNodeIdx.filter((ri) => !!strOf(turnOfRow.get(ri)?.station)).length;
-    // ゴールの手前の竹内さんの番（記録・申込の前）のうち表にある番
+    // ゴールの手前の竹内さんの番（記録・申込の前＝伏せの線の中と流れの線の番 #1966 ⓪-4）のうち表にある番
     const firstMs = Math.min(...lite.map((x) => x.atMs).filter(Number.isFinite));
-    const rec = { total: 0, inTable: 0, missing: 0, byKind: {} as Record<string, number>, beforeTable: 0 };
+    const rec = { total: 0, inScope: 0, between: 0, byNode: {} as Record<string, number>, inTable: 0, missing: 0, byKind: {} as Record<string, number>, privacy: 0, ruleOut: 0, buildMiss: 0, beforeTable: 0 };
+    let flow: MapCheck["flow"] = null;
     for (const t of turns) {
-      if (t.scope !== "in" || !t.station || !MAP_GOAL_FRONT.includes(t.station)) continue;
+      if (t.flowMark === FLOW_LINE_BETWEEN || t.flowMark === FLOW_LINE_AFTER) {
+        const f = flow ?? (flow = { between: 0, atGoalFront: 0, elsewhere: {}, after: 0 });
+        if (t.flowMark === FLOW_LINE_AFTER) f.after++;
+        else { f.between++; if (t.station && MAP_GOAL_FRONT.includes(t.station)) f.atGoalFront++; else bump(f.elsewhere, t.station || "(駅なし)"); }
+      }
+      const side = goalFrontSideOf(t);
+      if (!side) continue;
       const ms = Date.parse(t.at);
       if (!Number.isFinite(ms)) continue;
       rec.total++;
+      if (side === "between") rec.between++; else rec.inScope++;
+      bump(rec.byNode, String(t.station));
       if (byTurn.has(turnKeyMs(t.conv, ms))) { rec.inTable++; continue; }
       rec.missing++;
-      bump(rec.byKind, o.kindOf ? o.kindOf(t) : "unknown");
+      const kind = side === "between" ? MAP_PRIVACY_KIND : o.kindOf ? o.kindOf(t) : "unknown";
+      bump(rec.byKind, kind);
       if (ms < firstMs) rec.beforeTable++;
+      if (kind === MAP_PRIVACY_KIND) rec.privacy++;
+      else if (MAP_RULE_OUT_KINDS.includes(kind)) rec.ruleOut++;
+      else if (ms >= firstMs) rec.buildMiss++;
     }
     m.goalFront.record = rec;
+    m.flow = flow;
   }
   return m;
 }
@@ -411,7 +448,7 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   row(MAP_METRIC.nodesNoSub, m.nodesNoSub.todo.length, m.nodesNoSub.stations, { unit: "駅", todo: m.nodesNoSub.todo, todo_rows: m.nodesNoSub.rowsAt, ok: m.nodesNoSub.ok, borrowed: m.nodesNoSub.borrowed, branches_no_home: m.nodesNoSub.branchesNoHome, note: "細かい状態の置き場（at）が無く「無しでよい訳」（申込中・成約）も無い駅（1以上で赤）。borrowed＝足した駅だけで状態が出る駅・分かれ道の番は駅の状態を使う" });
   row(MAP_METRIC.unknownNames, m.unknown.rows, m.rows, { unit: "行", node: topCounts(m.unknown.node, 5), branch: topCounts(m.unknown.branch, 5), substate: topCounts(m.unknown.substate, 5), later: topCounts(m.unknown.later, 5), direction: topCounts(m.unknown.direction, 5), note: "駅・分かれ道・細かい状態・後の駅・向きの名が正本（apply-route-map・apply-route-substate・turn-backdata の DIRECTIONS）に無い行（1以上で赤）" });
   row(MAP_METRIC.thin, pct(m.thin.thin, m.thin.branches), m.thin.branches, { unit: "%", thin: m.thin.thin, thick: m.thin.thick, rows: m.thin.rows, thin_rows: m.thin.thinRows, thin_rows_pct: pct(m.thin.thinRows, m.thin.rows), thick_rows: m.thin.thickRows, thin_n: MAP_THIN_N, thick_n: MAP_THICK_N, line: L.thinRowsPct, note: "枝（駅か駅:細かい状態）のうち細い枝の割合。赤は細い枝にいる番の割合（分け過ぎ）" });
-  row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, before_table: m.goalFront.record.beforeTable }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番のうち表にある・無い（無い番の形ごと・1以上で赤）" });
+  row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_scope: m.goalFront.record.inScope, between: m.goalFront.record.between, by_node: m.goalFront.record.byNode, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, privacy: m.goalFront.record.privacy, rule_out: m.goalFront.record.ruleOut, build_miss: m.goalFront.record.buildMiss, before_table: m.goalFront.record.beforeTable }, flow: m.flow && { between: m.flow.between, at_goal_front: m.flow.atGoalFront, elsewhere: m.flow.elsewhere, after: m.flow.after }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番（伏せの線の中＋流れの線で申込の前と分かった番・#1966 ⓪-4）のうち表にある・無い（無い番の形ごと・作れるのに表に無い番 build_miss が1以上で赤・伏せの線の番と決まりで外す番は数だけ）。flow＝流れの線の番（申込の後＝申込中・成約は埋めない）" });
   for (const h of m.next) {
     if (!h.n) continue;
     row(h.step === 1 ? MAP_METRIC.next1 : MAP_METRIC.next2, pct(h.fine, h.n), h.n, {
