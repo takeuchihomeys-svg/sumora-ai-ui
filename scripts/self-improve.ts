@@ -41,7 +41,8 @@ import { currentOwnerOf } from "./lib/live-owner";
 import { superviseProLine, type QdRow } from "./lib/supervise-pro-line";
 import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type OffPatternJson, type PromiseKeptRow, type RouteProgressRow, type TsunagiCensusJson } from "./lib/flex-daily";
 import { stationStatsOf, stationMetricRowsOf, weakStationsOf, type RouteStationRow } from "../app/lib/route-station-trust";
-import { misreadMetricRowsOf, type MisreadRow } from "../app/lib/route-station-misread";
+import { misreadMetricRowsOf, MISREAD_ALL_METRIC, type MisreadRow } from "../app/lib/route-station-misread";
+import { loadMisreadAllRows } from "./lib/route-misread-all";
 import { stationWindowFromRow, stationWindowStepNote } from "../app/lib/route-station-daily";
 import { countChangeMorningLine } from "./lib/count-change-marks";
 import { linkHolesMorningLine } from "./lib/switch-links";
@@ -1101,6 +1102,16 @@ async function main() {
       lines.push(`- 申込までの地図の駅と判断の記録の段の一致（sg の時代・21日）: ${all?.value ?? "—"}%（${all?.n ?? 0}番）・半分より低い駅 ${low.slice(0, 6).join("・") || "なし"}（作業員R・M・#620）`);
       if (stationLine) lines.push(stationLine); // N2 の照らし③: 親の行の後に
     } catch { lines.push("- 申込までの地図の駅ごとの一致: audit-route-progress-takeuchi が失敗（作業員R）"); } finally { try { rmSync(rpo); } catch { /* 無し */ } }
+  }
+  // 2026-12-28 作業員W1（#657・統括役 12/28 05時台「物差しは割らない（帳面 T5）・全部の記録は route:station_misread:all・窓と同じ関数・毎朝」）:
+  //   上の窓（audit-route-progress-takeuchi の json・21日・n 30 ほど）と同じ stationMisreadsOf に、竹内さんの全部の番（conductor_turn_vectors・7月〜）を通す。
+  //   行の作りは misreadRowsOfTurns（純関数）・読むだけ・LLM 0・夜だけ（番 1,600・AIX 1,000・内覧 200 ほどの読み）
+  if (doMetrics && isNightJst(now)) {
+    try {
+      const ma = misreadMetricRowsOf(await loadMisreadAllRows(sb), MISREAD_ALL_METRIC);
+      flexRows.push(...ma);
+      lines.push(`  - 「今どこ」の読み違い・全部の記録（窓と同じ線・#657）: ${ma[0].value ?? "—"}%（${ma[0].n}番）・${ma.slice(1).filter((x) => (x.value ?? 0) > 0).map((x) => `${x.metric.replace(`${MISREAD_ALL_METRIC}:`, "")} ${x.value}`).join("・") || "型ごとに 0"}（作業員W1）`);
+    } catch (e) { lines.push(`  - 「今どこ」の読み違い・全部の記録: 失敗（${String(e).slice(0, 60)}・作業員W1）`); }
   }
   // 土台「つなぎ」の本番の数（作業員H の tsunagi-census・土台の表 n.link・2026-11-23 統括役の頼み）: 竹内さん本人の送信（takeuchi_compose_examples・30日で絞る・--brain は使わない＝軽い読み）
   if (doMetrics && existsSyncPU("scripts/tsunagi-census.ts")) {

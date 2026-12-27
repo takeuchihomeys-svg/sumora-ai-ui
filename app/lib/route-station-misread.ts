@@ -70,11 +70,46 @@ export function stationMisreadsOf(rows: ReadonlyArray<MisreadRow>): Array<{ conv
   return out;
 }
 
-/** 毎朝の1枚の行（route:station_misread:<型> は件数・route:station_misread は全部の番に対する割合） */
-export function misreadMetricRowsOf(rows: ReadonlyArray<MisreadRow>): Array<{ metric: string; value: number | null; n: number }> {
+/** 物差しの名前（定義は stationMisreadsOf の1つ・窓と全部の記録で名前の頭だけ変える＝物差しを割らない・統括役 12/28） */
+export const MISREAD_METRIC = "route:station_misread";
+/** 全部の記録（竹内さんの番・conductor_turn_vectors）で同じ関数を通した数（2026-12-28 作業員W1・#657・竹内さん 12/24 の「全部の記録で」） */
+export const MISREAD_ALL_METRIC = `${MISREAD_METRIC}:all`;
+
+/** 毎朝の1枚の行（<頭>:<型> は件数・<頭> は全部の番に対する割合）。頭の既定は窓の route:station_misread（今までと同じ行） */
+export function misreadMetricRowsOf(rows: ReadonlyArray<MisreadRow>, metric: string = MISREAD_METRIC): Array<{ metric: string; value: number | null; n: number }> {
   const ms = stationMisreadsOf(rows);
   const n = rows.length;
-  const out = [{ metric: "route:station_misread", value: n ? Math.round((ms.length / n) * 1000) / 10 : null, n }];
-  for (const k of Object.keys(MISREAD_JA) as MisreadKind[]) out.push({ metric: `route:station_misread:${k}`, value: ms.filter((m) => m.kind === k).length, n });
+  const out = [{ metric, value: n ? Math.round((ms.length / n) * 1000) / 10 : null, n }];
+  for (const k of Object.keys(MISREAD_JA) as MisreadKind[]) out.push({ metric: `${metric}:${k}`, value: ms.filter((m) => m.kind === k).length, n });
   return out;
+}
+
+// ─── 全部の記録の行の作り（2026-12-28 作業員W1・#657・純関数）: conductor_turn_vectors の番を、窓（audit-route-progress-takeuchi の json）と同じ MisreadRow にする ───
+//   駅・分かれ道は番の行のまま（本番と同じ locateApplyRoute で番の時刻に当てた物）。act は act_kind が aix／both の時 "aix:<種類>"。
+//   sentBefore は番の前30日に送った 見積・待ち合わせ・内覧調整 の一番新しい時刻（窓の json と同じ意味）。detail は番の前に作られた一番新しい内覧の予定日（M/D）。
+//   rt（発言の型）は行に無いので、分かれ道が条件変更の番を condition_feedback と読む（条件変更の分かれ道は物件を送った後の condition_feedback／other_property でだけ開く＝apply-route-map の resolveRouteBranch）
+export type TurnVectorRow = { conversation_id: string; turn_at: string; route_node: string | null; route_branch: string | null; act_kind: string | null; aix_type: string | null };
+export type SentAixRow = { conversation_id: string; aix_type: string | null; created_at: string };
+export type ViewingRow = { conversation_id: string | null; scheduled_date: string | null; status: string | null; created_at: string };
+/** 送付の床に使う AIX の種類（読む側の台本もこの一覧で絞る＝決まりを2つ作らない） */
+export const MISREAD_SENT_AIX: readonly string[] = Object.keys(SENT_FLOOR);
+const SENT_KINDS: ReadonlySet<string> = new Set(MISREAD_SENT_AIX);
+const CANCELED_RE = /cancel|取消|キャンセル/i;
+export function misreadRowsOfTurns(turns: ReadonlyArray<TurnVectorRow>, aix: ReadonlyArray<SentAixRow>, viewings: ReadonlyArray<ViewingRow>): MisreadRow[] {
+  const aixBy = new Map<string, SentAixRow[]>();
+  for (const a of aix) if (a.aix_type && SENT_KINDS.has(a.aix_type)) aixBy.set(a.conversation_id, [...(aixBy.get(a.conversation_id) ?? []), a]);
+  const visBy = new Map<string, ViewingRow[]>();
+  for (const v of viewings) if (v.conversation_id && v.scheduled_date && !CANCELED_RE.test(String(v.status ?? ""))) visBy.set(v.conversation_id, [...(visBy.get(v.conversation_id) ?? []), v]);
+  return turns.map((t) => {
+    const T = Date.parse(t.turn_at);
+    const sentBefore: Record<string, string> = {};
+    for (const a of aixBy.get(t.conversation_id) ?? []) {
+      const k = String(a.aix_type), at = Date.parse(a.created_at);
+      if (Number.isFinite(at) && at < T && T - at <= WINDOW_MS && (!sentBefore[k] || sentBefore[k] < a.created_at)) sentBefore[k] = a.created_at;
+    }
+    const v = (visBy.get(t.conversation_id) ?? []).filter((x) => Date.parse(x.created_at) < T).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    const m = v?.scheduled_date?.match(/^\d{4}-(\d{2})-(\d{2})/);
+    const act = (t.act_kind === "aix" || t.act_kind === "both") && t.aix_type ? `aix:${t.aix_type}` : String(t.act_kind ?? "");
+    return { conv: t.conversation_id, at: t.turn_at, node: t.route_node, branch: t.route_branch, act, rt: t.route_branch === "condition_change" ? "condition_feedback" : null, detail: m ? `${Number(m[1])}/${Number(m[2])}` : null, sentBefore };
+  });
 }
