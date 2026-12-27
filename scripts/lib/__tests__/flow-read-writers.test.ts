@@ -18,6 +18,7 @@ import { MATMISS_LEG_METRICS } from "../exam-matmiss-legs";
 import { OWNER_TURN_MEASURES } from "../stall-detectors";
 import { WATCH_FORECAST_METRIC, CONDUCTOR_AIX_METRIC } from "../forecast-watch-turns";
 import { brainClockMetrics } from "../../../app/lib/brain-clocks";
+import { patternBookMetrics } from "../pattern-book";
 
 let passed = 0, failed = 0;
 const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { failed++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d).slice(0, 600) : "")); } };
@@ -83,6 +84,7 @@ const chains: ChainSources = {
   selfImprove: read("scripts/self-improve.ts") ?? "",
   cronRoutes,
   nightJobRes: NIGHT_JOBS.map((j) => j.re),
+  dailyTask: read("scripts/ops/daily-self-improve.ps1") ?? "",
 };
 const cond = dropCommentLines(chains.conductor);
 t("鎖の前提: 係（exam-conductor）が晩の仕事・朝の回・朝の鎖・毎朝の1枚を流す", ["nightZeroCostSteps(", "nightResultsMorningArgs(", "nightResultsMorningSteps()", '"scripts/self-improve.ts"'].every((x) => cond.includes(x)), ["nightZeroCostSteps(", "nightResultsMorningArgs(", "nightResultsMorningSteps()", '"scripts/self-improve.ts"'].filter((x) => !cond.includes(x)));
@@ -168,6 +170,18 @@ const w = (head: string, writer: string, chain: FlowReadWriter["chain"], sample?
   const routes = [{ route: "app/api/cron/a/route.ts", src: 'import { f } from "@/app/lib/a-server";' }];
   t("cron: crons の route・その route が import する lib はいる・どの cron も import しない lib はいない", writerInChain(w("a", "app/api/cron/a/route.ts", "cron"), fake({ cronRoutes: routes })) && writerInChain(w("a", "app/lib/a-server.ts", "cron"), fake({ cronRoutes: routes })) && !writerInChain(w("a", "app/lib/b-server.ts", "cron"), fake({ cronRoutes: routes })) && !writerInChain(w("a", "app/api/cron/b/route.ts", "cron"), fake({ cronRoutes: routes })));
   t("夜の台本の名簿: 見本の metric が頭で始まり NIGHT_JOBS の re に当たる時だけ", writerInChain(w("map_axis", "scripts/x.ts", "night_jobs", "map_axis:holes"), fake({ nightJobRes: [/^map_axis:holes$/] })) && !writerInChain(w("loop", "scripts/x.ts", "night_jobs", "map_axis:holes"), fake({ nightJobRes: [/^map_axis:holes$/] })) && !writerInChain(w("map_axis", "scripts/x.ts", "night_jobs"), fake({ nightJobRes: [/^map_axis:holes$/] })));
+}
+
+// 2026-12-28 統括役（#1601 型の帳面と #1960 A1 を重ねた時の穴）: 流れの点検が patternBookMetrics() で読む頭・毎朝 7:30 の Windows の予定（ps1）の鎖
+t("名前の表: patternBookMetrics ＝ 型の帳面の物差し patternBookMetrics() の頭", JSON.stringify(headsOf(patternBookMetrics())) === JSON.stringify([...(cif?.patternBookMetrics ?? [])].sort()), headsOf(patternBookMetrics()));
+t("鎖の前提: 毎朝の予定の ps1 が毎朝の1枚と整理の点検（audit-db-tidy）を流す", ["scripts/self-improve.ts", "scripts/audit-db-tidy.ts"].every((s) => writerInChain(w("x", s, "daily_task"), chains)));
+{
+  const ps = "# & $npx tsx scripts/old.ts\n& $npx tsx --env-file=.env.local scripts/audit-db-tidy.ts --write 2>&1 | Out-File x\n";
+  t("毎朝の予定（ps1）: 台本の行の語にある物だけいる・# の注の行・似た名・中身の無い時はいない",
+    writerInChain(w("tidy", "scripts/audit-db-tidy.ts", "daily_task"), fake({ dailyTask: ps })) && !writerInChain(w("o", "scripts/old.ts", "daily_task"), fake({ dailyTask: ps }))
+    && !writerInChain(w("t", "scripts/audit-db.ts", "daily_task"), fake({ dailyTask: ps })) && !writerInChain(w("tidy", "scripts/audit-db-tidy.ts", "daily_task"), fake()));
+  const g = flowReadWriterGaps({ reads, chains: { ...chains, dailyTask: (chains.dailyTask ?? "").split(/\r?\n/).filter((l) => !l.includes("audit-db-tidy")).join("\n") } });
+  t("悪い入力: 毎朝の予定から整理の点検（audit-db-tidy）が消えた → tidy の not_in_chain の1つ", g.length === 1 && g[0].head === "tidy" && g[0].kind === "not_in_chain", g);
 }
 
 console.log(`flow-read-writers: ${passed} PASS / ${failed} FAIL`);

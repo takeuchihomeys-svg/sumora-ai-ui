@@ -22,7 +22,7 @@
 //       流れの点検の各行（行の古さ）が見る＝ここは「鎖にいるか」の形だけ。
 //     ④ 統括役の言葉の言い直し: 「流れの点検が読むのに、誰も毎日書かない物差し」を合流の前（試験）で止める。今は backdata の1つだけだった型でも、次に読む所を
 //       足した時に同じ抜けを作らせない。
-export type FlowWriterChain = "night" | "morning" | "conductor" | "self_improve" | "cron" | "night_jobs";
+export type FlowWriterChain = "night" | "morning" | "conductor" | "self_improve" | "cron" | "night_jobs" | "daily_task";
 /** 書き手の1行: head＝quality_daily の metric の頭（「:」の前）・writer＝書く台本か route か lib の path・chain＝それが流れる鎖・sample＝night_jobs の時の見本の metric */
 export type FlowReadWriter = { head: string; writer: string; chain: FlowWriterChain; sample?: string; note?: string };
 /** 流れの点検の読みの入口（ここと、ここが import する lib のうち quality_daily を読む物） */
@@ -42,11 +42,13 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "brain", writer: "scripts/audit-ext-speed-daily.ts", chain: "self_improve", note: "brain:material_timeout:*（self-improve が import して流す）" },
   { head: "brain_dir_loss", writer: "scripts/audit-brain-direction-loss.ts", chain: "night", note: "qualityChainNightSteps" },
   { head: "budget", writer: "app/api/cron/ops-anomaly/route.ts", chain: "cron", note: "budget:month_sums（app/lib/llm-budget-route-server.ts の writeBudgetSnapshot）" },
+  { head: "condition_link", writer: "scripts/audit-condition-link.ts", chain: "night", note: "condition_link:holes（scripts/lib/condition-link-map.ts・型の帳面 #1601 が読む・12/28 統括役）" },
   { head: "core", writer: "scripts/self-improve.ts", chain: "self_improve", note: "芯の物差し・core:off_backlog・core:decision_floating・core:conductor_aix・core:intake_reach:in_time" },
   { head: "db_reads", writer: "scripts/self-improve.ts", chain: "self_improve", note: "db_reads:night" },
   { head: "env_default", writer: "scripts/audit-env-default-reads.ts", chain: "night" },
   { head: "exam_matmiss", writer: "scripts/exam-conductor.ts", chain: "conductor", note: "係が依頼の終わりに書く（exam_matmiss:leg:*）" },
   { head: "fc_health", writer: "scripts/audit-final-check-health.ts", chain: "night", note: "qualityChainNightSteps" },
+  { head: "forecast", writer: "scripts/self-improve.ts", chain: "self_improve", note: "forecast:no_forecast_p01（scripts/lib/metric-map-server.ts の mapDaily・型の帳面 #1601 が読む）" },
   { head: "growth", writer: "scripts/self-improve.ts", chain: "self_improve" },
   { head: "loop", writer: "scripts/audit-loop-joints.ts", chain: "night" },
   { head: "map_axis", writer: "scripts/audit-map-axis.ts", chain: "night" },
@@ -57,8 +59,10 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "reply_match_28d", writer: "scripts/self-improve.ts", chain: "self_improve" },
   { head: "root_layer", writer: "scripts/root-cause-diff.ts", chain: "night" },
   { head: "rule_vs_brain", writer: "scripts/audit-rule-vs-brain.ts", chain: "night" },
+  { head: "tidy", writer: "scripts/audit-db-tidy.ts", chain: "daily_task", note: "tidy:*（柱9 #1784・毎朝 7:30 の Windows の予定が daily-self-improve.ps1 で流す・型の帳面 #1601 が読む）" },
   { head: "watch", writer: "app/api/cron/rollout-watch/route.ts", chain: "cron", note: "watch:rollout" },
   { head: "watch", writer: "scripts/self-improve.ts", chain: "self_improve", note: "watch:match_7d（芯 ⑤ 地図）" },
+  { head: "writer_link", writer: "scripts/self-improve.ts", chain: "self_improve", note: "writer_link:timeline:words:to_brain（scripts/audit-timeline-delivery.ts を self-improve が流す・型の帳面 #1601 が読む）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */
@@ -74,6 +78,8 @@ export const FLOW_READ_IDENTS: Readonly<Record<string, Readonly<Record<string, R
     // forecastHealthFacts の WATCH_FORECAST_METRIC・CONDUCTOR_AIX_METRIC（scripts/lib/forecast-watch-turns）
     metric: ["core", "watch"],
     FOUR_COUNTS_METRIC: ["own"],
+    // 2026-12-28 統括役（#1601）: 型の帳面の読み（patternRows）の patternBookMetrics()（scripts/lib/pattern-book の分野の物差し）
+    patternBookMetrics: ["backdata", "brain", "condition_link", "core", "forecast", "growth", "own", "reply_match_28d", "tidy", "writer_link"],
   },
   "scripts/lib/exam-matmiss-legs.ts": { metric: ["exam_matmiss"], MATMISS_LEG_METRICS: ["exam_matmiss"] },
   "scripts/lib/pillar-rank-hits-run.ts": { RANK_FRONT_METRIC: ["pillar_rank"], RANK_HITS_METRIC: ["pillar_rank"] },
@@ -201,6 +207,7 @@ export type ChainSources = {
   selfImprove: string; // scripts/self-improve.ts の中身
   cronRoutes: ReadonlyArray<{ route: string; src: string }>; // vercel.json の crons の route（app/api/cron/<名>/route.ts）とその中身
   nightJobRes: ReadonlyArray<RegExp>; // quality-chain-health の NIGHT_JOBS の re
+  dailyTask?: string; // 2026-12-28 統括役（#1601）: 毎朝 7:30 の Windows の予定（\sumora\self-improve）が流す scripts/ops/daily-self-improve.ps1 の中身
 };
 
 /** 書き手がその鎖にいるか（純関数）。晩と朝は関数の戻りの台本の名で正確に（注の行・定義しただけの定数・文字の組み立ては戻りに出た物だけ数える）。
@@ -223,6 +230,8 @@ export function writerInChain(w: FlowReadWriter, c: ChainSources): boolean {
       return mod.startsWith("app/lib/") && c.cronRoutes.some((r) => dropCommentLines(r.src).includes(`"@/${mod}"`));
     }
     case "night_jobs": return !!w.sample && (w.sample === w.head || w.sample.startsWith(`${w.head}:`)) && c.nightJobRes.some((re) => re.test(w.sample as string));
+    // 2026-12-28 統括役（#1601・tidy:* の書き手）: 毎朝の予定の ps1 は台本の行の語で見る（# の注の行は除く・語が同じ時だけ＝似た名の台本はいない）
+    case "daily_task": return (c.dailyTask ?? "").replace(/\r\n/g, "\n").split("\n").filter((l) => !/^\s*#/.test(l)).some((l) => l.split(/\s+/).includes(w.writer));
     default: return false;
   }
 }
