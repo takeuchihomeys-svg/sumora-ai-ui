@@ -21,7 +21,8 @@ import type { ExamSpec } from "../brain-exam-add";
 import { closeKindOf } from "./guide-measure";
 import { matchDraft } from "./exam-writer-match";
 import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "./exam-plan";
-import { FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
+import { blockedTagOf } from "./exam-blocked-record";
+import { FULL_RECORD_SOLVE_VERSION, SOLVE_COMPOSE_READ, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
 import type { BrainExamOutput } from "./brain-exam-score";
 
 export const SOLVE_PROBLEM_TYPE = "全部の記録の解き直し";
@@ -98,11 +99,16 @@ export function parseSolveRun(raw: unknown): { run: SolveRun | null; why: string
   return { run: r, why: null };
 }
 
-/** 解く回の brain-exam の引数（係の --cmd に入れる・置き場の道に空白があるので引用符で包む＝係の splitCmdArgs が1つの引数にする） */
+/**
+ * 解く回の brain-exam の引数（係の --cmd に入れる・置き場の道に空白があるので引用符で包む＝係の splitCmdArgs が1つの引数にする）。
+ *   2026-12-27 作業員W2（#1698・統括役 12/27 08:5x の決め ①）: --only に番の表の全部の id。係の下ごしらえ（scripts/lib/exam-near-prep.ts jobExamCallsOf）は
+ *   brain-exam の --only の問題だけを拾う＝--problems だけの行は「問題が決まっていない」で外れ、12/26 の晩の frs の5本は全部の問題で鍵が要る読みが欠けた。
+ *   brain-exam は --problems の問題を --only で絞るだけ（同じ問題・同じ数）
+ */
 export function solveExamArgsOf(run: Pick<SolveRun, "label" | "problemsFile" | "items">): string[] {
   const draftIds = run.items.filter((x) => x.draft).map((x) => x.id);
   return [
-    "scripts/brain-exam.ts", `--label=${run.label}`, `--problems="${run.problemsFile}"`, "--stage=brain",
+    "scripts/brain-exam.ts", `--label=${run.label}`, `--problems="${run.problemsFile}"`, `--only=${run.items.map((x) => x.id).join(",")}`, "--stage=brain",
     ...(draftIds.length ? [`--draft-ids=${draftIds.join(",")}`] : []), "--no-judge", "--repeat=1", "--conv=auto",
   ];
 }
@@ -116,10 +122,14 @@ export function solveRunCostOf(items: ReadonlyArray<Pick<SolveRunItem, "draft">>
   const hi = Math.round((n * (brain.p90 ?? brain.perTurn) + d * SOLVE_DRAFT_ADDON_USD * 2) * 100) / 100;
   return { usd, hi, capUsd: Math.max(0.5, Math.ceil(hi * 1.25 * 10) / 10) };
 }
-/** 係の順番待ちに積む1行（統括役の OK の晩に流す・夜だけ・送り先の env（既定 DeepSeek だけ・OpenAI は番の表の送り先が openai の時だけ）・上限つき）。積むのは人（この台本は積まない） */
-export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider">, o: { cwd: string; capUsd: number; owner?: string }): string {
+/**
+ * 係の順番待ちに積む1行（統括役の OK の晩に流す・夜だけ・送り先の env（既定 DeepSeek だけ・OpenAI は番の表の送り先が openai の時だけ）・上限つき）。積むのは人（この台本は積まない）。
+ *   2026-12-27（#1698・統括役 08:5x の決め ②）: env に写しの日 EXAM_DB_SNAPSHOT_DAY=<晩>。写しの日は JST 4時で変わる＝12/26 の晩は本の回・pair が 12-26、
+ *   r1・r2（05:35〜）が 12-27 で流れた。晩の全部の回と下ごしらえを同じ写しの日にする（下ごしらえで作った頼みの日と流す回の日をずらさない）
+ */
+export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string }): string {
   const inner = solveExamArgsOf(run).join(" ").replace(/"/g, '\\"');
-  const env = Object.entries(solveNightEnvOf(rowProviderOf(run))).map(([k, v]) => `${k}=${v}`).join(",");
+  const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night }).map(([k, v]) => `${k}=${v}`).join(",");
   return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --env=${env} --cmd="${inner}"`;
 }
 
@@ -159,10 +169,152 @@ export function resultProviderOk(provider: SolveProvider, r: Pick<SolveResultIn,
   return provider === "openai" ? !!p.brain && !!p.writer : !p.brain && !p.writer;
 }
 /**
- * 結果 → 行（純関数）。番の表の問題ごとに最初の回（rep の小さい物）だけを読む。答案が null か誤りの問題は「解けなかった」行（brain null・err）。
- *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）
+ * 2026-12-27 作業員W2（#1698・#1835・統括役 12/27 08:1x「--collect の前に、欠けた問題を数から外すか印を付けてください」）: brain-exam の <label>.matmiss.json の読み（純関数）。
+ *   12/26 の晩の OpenAI の回は古い版の係（下ごしらえなし）で流れ、本の回 34/34・r1 38/38・r2 37/37 の全部の問題で近い竹内さんの番・番の形の読みが欠けた（比べの回 pair は DeepSeek で先に流れた番＝欠け 0）。
+ *   has＝記録がある（写しを使った回・欠け 0 でも書く）・of(id)＝その問題の欠けた回（記録に無い問題は 0・「?」は問題が分からない欠けで数えない）。形の違う物・無い＝has false（記録なし＝印を付けない）
  */
-export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
+export function solveMatMissOf(file: unknown): { has: boolean; of: (id: string) => number; names: (id: string) => string[] | null; named: boolean; skip: number; problems: number; composeOnly: number } {
+  const none = { has: false, of: () => 0, names: () => null, named: false, skip: 0, problems: 0, composeOnly: 0 };
+  if (!file || typeof file !== "object" || Array.isArray(file)) return none;
+  const f = file as { skip?: unknown; byProblem?: unknown; byProblemName?: unknown };
+  const by: Record<string, number> = {};
+  if (f.byProblem && typeof f.byProblem === "object" && !Array.isArray(f.byProblem)) {
+    for (const [k, v] of Object.entries(f.byProblem as Record<string, unknown>)) { const n = Number(v); if (k && k !== "?" && Number.isFinite(n) && n > 0) by[k] = n; }
+  }
+  // 2026-12-27（#1698・統括役 08:5x）: 問題ごとの欠けた読みの名（byProblemName・#1698 頼み5 の brain-exam から）。名の記録が無い回は names＝null（書き方の例だけの番を数えられない）
+  const byName: Record<string, string[]> = {};
+  const named = !!f.byProblemName && typeof f.byProblemName === "object" && !Array.isArray(f.byProblemName);
+  if (named) {
+    for (const [k, v] of Object.entries(f.byProblemName as Record<string, unknown>)) {
+      if (!by[k] || !v || typeof v !== "object" || Array.isArray(v)) continue;
+      const ns = Object.entries(v as Record<string, unknown>).filter(([n, c]) => n && Number(c) > 0).map(([n]) => n).sort();
+      if (ns.length) byName[k] = ns;
+    }
+  }
+  const skip = Number(f.skip);
+  return {
+    has: true, of: (id: string) => by[id] ?? 0, names: (id: string) => (named && by[id] ? byName[id] ?? [] : null), named,
+    skip: Number.isFinite(skip) && skip > 0 ? skip : 0, problems: Object.keys(by).length,
+    composeOnly: Object.values(byName).filter((ns) => ns.length > 0 && ns.every((n) => n === SOLVE_COMPOSE_READ)).length,
+  };
+}
+/**
+ * 2026-12-27 作業員W2（#1835・統括役 12/27 08:5x の決め「歯止めで止めた番の印・止まった段に頼る物差しだけ数えから外す」）: 試験の歯止めで止めた呼び出しの問題ごとの名札。
+ *   読む物は2つ（どちらも純関数・本文は持たない＝id と名札と数だけ）:
+ *   ・solveBlockedOf: brain-exam の <label>.blocked.json（今の版の brain-exam が問題ごとに書く・止まり 0 でも書く）
+ *   ・solveBlockedOfLog: 係の口 exam-queue/results/<label>.out.log（.blocked.json の無い回＝12/26 の晩・古い brain-exam の作業ツリー）。
+ *     レーンごとに、⛔ の行の直前の会話の頭8字（レーンの頭の行「レーン（…）: YUMA2（d040f80a…）」で決める）を見て、そのレーンの次の結果の行（[YUMA2] ○ <id>#1）の問題に付ける
+ *     （exam-preflight の網の null と同じ結び方）。最後の「=== … brain-exam.ts」の回だけ・終わりの「テストの歯止めで止めた呼び出し」の一覧（同じ行の繰り返し）は数えない
+ *   has＝記録がある（終わりまで流れた回の口・止めた 0 回も記録）。unassigned＝問題に当てられなかった ⛔ の数（0 でない時は印が足りない＝朝の1行に出す）
+ */
+export type SolveBlocked = { has: boolean; byProblem: Record<string, Record<string, number>>; total: number; unassigned: number; src: "json" | "log" | "none" };
+const BLOCKED_NONE: SolveBlocked = { has: false, byProblem: {}, total: 0, unassigned: 0, src: "none" };
+const tagCounts = (v: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, c] of Object.entries(v as Record<string, unknown>)) { const n = Number(c); if (k && Number.isFinite(n) && n > 0) out[k] = n; }
+  return out;
+};
+export function solveBlockedOf(file: unknown): SolveBlocked {
+  if (!file || typeof file !== "object" || Array.isArray(file)) return BLOCKED_NONE;
+  const f = file as { byProblem?: unknown; total?: unknown; unassigned?: unknown };
+  const byProblem: Record<string, Record<string, number>> = {};
+  if (f.byProblem && typeof f.byProblem === "object" && !Array.isArray(f.byProblem)) {
+    for (const [id, v] of Object.entries(f.byProblem as Record<string, unknown>)) { const c = tagCounts(v); if (id && Object.keys(c).length) byProblem[id] = c; }
+  }
+  const n = (x: unknown) => { const v = Number(x); return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0; };
+  return { has: true, byProblem, total: n(f.total), unassigned: n(f.unassigned), src: "json" };
+}
+export function solveBlockedOfLog(text: string): SolveBlocked {
+  const all = String(text ?? "").split(/\r?\n/);
+  let start = 0;
+  for (let i = 0; i < all.length; i++) if (all[i].startsWith("=== ") && /brain-exam\.ts/.test(all[i])) start = i;
+  const lines = all.slice(start);
+  const doneAt = lines.findIndex((l) => /／止めた \d+回/.test(l)); // 試験の終わりの数の行（止めた 0 回でも出る）＝終わりまで流れた回
+  if (doneAt < 0) return BLOCKED_NONE;
+  const listAt = lines.findIndex((l) => l.includes("テストの歯止めで止めた呼び出し"));
+  const end = listAt >= 0 && listAt < doneAt ? listAt : doneAt;
+  const laneOf = new Map<string, string>();
+  const lh = lines.find((l) => l.startsWith("レーン（"));
+  if (lh) for (const m of lh.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]);
+  const pending = new Map<string, string[]>();
+  const byProblem: Record<string, Record<string, number>> = {};
+  let lastConv = "", total = 0;
+  for (let i = 0; i < end; i++) {
+    const l = lines[i];
+    const c = /"conversationId":"([0-9a-f]{8})/.exec(l) ?? /conv=([0-9a-f]{8})/.exec(l);
+    if (c) lastConv = c[1];
+    // 行の頭の ⛔ だけ（noteTestBlocked の1行目）。例外の口の「  cause: LlmTestBlockedError: [llm-test-mode] ⛔ …」は同じ1回の繰り返し＝数えない（12/26 の pair の 573行目）
+    if (l.startsWith("[llm-test-mode] ⛔")) {
+      total++;
+      const tag = blockedTagOf(l); // brain-exam の <label>.blocked.json と同じ読み（scripts/lib/exam-blocked-record.ts）
+      const lane = laneOf.size ? laneOf.get(lastConv) ?? "?" : "*";
+      pending.set(lane, [...(pending.get(lane) ?? []), tag]);
+      continue;
+    }
+    // 結果の行（brain-exam の「[<レーン>] ○|✕ <問題>#<回> …」・1本の時はレーンの頭なし）。区切り待ちの行（「[YUMA3] DB の読みの区切り待ち…→ <問題>#1」）は印が無い＝当てない
+    const r = /^(?:\[([^\]\s]+)\]\s+)?[○✕]\s+([A-Za-z0-9_-]+)#\d+/.exec(l);
+    if (!r) continue;
+    const lane = laneOf.size ? r[1] ?? "?" : "*";
+    const ps = pending.get(lane);
+    if (!ps?.length) continue;
+    const m = (byProblem[r[2]] ??= {});
+    for (const t of ps) m[t] = (m[t] ?? 0) + 1;
+    pending.set(lane, []);
+  }
+  let unassigned = [...pending.values()].reduce((a, ps) => a + ps.length, 0);
+  // 試験の終わりの数（llm_usage_logs と控えの多い方）より ⛔ の行が少ない＝問題に当てられない止まりがある（行に出ない分は unassigned に足して total を揃える）
+  const harness = Number(/／止めた (\d+)回/.exec(lines[doneAt])?.[1]);
+  if (Number.isFinite(harness) && harness > total) { unassigned += harness - total; total = harness; }
+  return { has: true, byProblem, total, unassigned, src: "log" };
+}
+/** 問題の止めた名札（並べて重ねない）。記録の無い回は null（行に欄を持たない） */
+export const solveBlockedTagsOf = (b: SolveBlocked, id: string): string[] | null => (b.has ? Object.keys(b.byProblem[id] ?? {}).sort() : null);
+/** 書いた行に揃える印（どれも問題 id から・渡さない欄は触らない）。matMissNames と blocked の null は「欄を持たない」 */
+export type SolveRemark = { matMiss?: (id: string) => number; matMissNames?: (id: string) => string[] | null; blocked?: (id: string) => string[] | null };
+/**
+ * もう書いた行に印を付け直す（純関数・solves.jsonl の文）。番の表と同じ晩・同じ送り先で、番の表の番の行だけ、渡した欄（材料の欠け matMiss・欠けた読みの名 matMissNames・止めた名札 blocked）を問題 id から揃える。
+ *   ほかの行と読めない行は文のまま残す（並びも同じ）・2回流しても変わらない（changed 0）。null の欄は消す（記録に名が無い＝欄を持たない）
+ */
+export function remarkSolveLines(text: string, run: Pick<SolveRun, "night" | "items" | "provider">, fields: SolveRemark): { text: string; changed: number; seen: number } {
+  const provider = rowProviderOf(run);
+  const idOfKey = new Map(run.items.map((x) => [x.key, x.id] as const));
+  let changed = 0, seen = 0;
+  const lines = String(text ?? "").split(/\r?\n/);
+  const out = lines.map((line) => {
+    if (!line.trim()) return line;
+    let r: unknown;
+    try { r = JSON.parse(line); } catch { return line; }
+    if (!r || typeof r !== "object" || Array.isArray(r)) return line;
+    const row = r as Record<string, unknown> & { night?: unknown; key?: unknown; provider?: string | null };
+    if (row.night !== run.night || rowProviderOf(row) !== provider || typeof row.key !== "string") return line;
+    const id = idOfKey.get(row.key);
+    if (!id) return line;
+    seen++;
+    const next: Record<string, unknown> = { ...row };
+    if (fields.matMiss) next.matMiss = fields.matMiss(id);
+    for (const k of ["matMissNames", "blocked"] as const) {
+      const f = fields[k];
+      if (!f) continue;
+      const v = f(id);
+      if (v == null) delete next[k]; else next[k] = v;
+    }
+    const same = (k: string) => JSON.stringify(row[k]) === JSON.stringify(next[k]);
+    if (same("matMiss") && same("matMissNames") && same("blocked")) return line;
+    changed++;
+    return JSON.stringify(next);
+  });
+  return { text: out.join("\n"), changed, seen };
+}
+/** 名の並びの欄（null＝記録なし＝欄を持たない・[]＝記録あり・名なし） */
+const optList = <K extends "matMissNames" | "blocked">(k: K, v: string[] | null): Partial<Record<K, string[]>> => (v == null ? {} : ({ [k]: v } as Partial<Record<K, string[]>>));
+/**
+ * 結果 → 行（純関数）。番の表の問題ごとに最初の回（rep の小さい物）だけを読む。答案が null か誤りの問題は「解けなかった」行（brain null・err）。
+ *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）。
+ *   matMissOf（12/27 #1698）: 材料の欠けの記録がある回だけ渡す＝行に matMiss（欠けた回・0＝欠けなし）。渡さない＝記録なし＝行に欄を持たない（今までの形）
+ *   matMissNamesOf・blockedOf（12/27 #1698・#1835）: 欠けた読みの名・止めた名札。null を返す問題は欄を持たない（記録なし）
+ */
+export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
   const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
   const provider = rowProviderOf(run);
@@ -189,6 +341,8 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
       replyKind: brain && draftText ? closeKindOf(draftText) : null, text: tx, err: r.error ? String(r.error).slice(0, 120) : brain ? null : "答案が無い",
       // 道の札: brain-exam の model は OpenAI の回も deepseek-all のまま＝OpenAI の回はブレインの版を札に（朝の「道」を読み違えない）
       usd: o.usdOf(it.id), model: provider === "openai" ? `openai:${String(r.profiles?.brain ?? "?")}` : r.model ?? null, provider,
+      ...(o.matMissOf ? { matMiss: o.matMissOf(it.id) } : {}),
+      ...optList("matMissNames", o.matMissNamesOf?.(it.id) ?? null), ...optList("blocked", o.blockedOf?.(it.id) ?? null),
     });
     have.add(it.key);
   }

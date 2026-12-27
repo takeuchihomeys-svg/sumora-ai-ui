@@ -60,8 +60,9 @@ t("選ばない番: 本の回は回の分けの表だけ（本の回の選び直
   assert.equal(solveTonightKeysOf(runs, "r2").length, 6, "重ねて数えない");
 });
 
-t("続きの問題の id: 本の回は 0（001 から今まで通り）・続きは今夜のほかの表の一番大きい番号の後ろ（自分と形の違う id は数えない）", () => {
-  assert.equal(solveIdOffsetOf(runs, null), 0);
+t("問題の id: 本の回も続きも今夜のほかの表の一番大きい番号の後ろ（自分の表と形の違う id は数えない・2026-12-27 #1698 ③ で本の回も）", () => {
+  assert.equal(solveIdOffsetOf(runs, null), 5, "本の回は自分の表を数えず、写した比べの回（001〜002）と続き r1（004〜005）の後ろ");
+  assert.equal(solveIdOffsetOf(runs.filter((r) => r.part === null), null), 0, "ほかの表が無ければ 001 から（今まで通り）");
   assert.equal(solveIdOffsetOf(runs, "r1"), 3);
   assert.equal(solveIdOffsetOf(runs, "r2"), 5);
   assert.equal(solveIdOffsetOf([{ part: null, ids: ["q123", "fr-261226-01", "fr-261226-007"] }], "r1"), 7);
@@ -71,6 +72,26 @@ t("続きの問題の id: 本の回は 0（001 から今まで通り）・続き
   assert.deepEqual(r2Ids, ids(6, 8));
   const all = [...runs.flatMap((r) => (r.copied ? [] : r.ids)), ...r2Ids];
   assert.equal(new Set(all).size, all.length, "本の回と続きの id は重ならない");
+});
+
+t("問題の id（もう片方の送り先・統括役 12/27 08:5x の決め ③）: 12/26 の晩の取り違え（DeepSeek・pair の 001〜010 と OpenAI の本の回の 001〜010 が別の番で同じ id）を作らない", () => {
+  const ds: SolveTonightRun[] = [{ part: null, keys: ["d1"], ids: ids(1, 10), copied: false }];
+  const oaPair: SolveTonightRun = { part: "pair", keys: ["d1"], ids: ids(1, 10), copied: true };
+  // 今夜の流れ: DeepSeek 10 → OpenAI の pair（写す・id はそのまま）→ OpenAI の本の回は 011 から
+  assert.equal(solveIdOffsetOf([], null, []), 0, "DeepSeek の本の回（今夜の最初の表）は 001 から");
+  const oaMain = solveIdOffsetOf([oaPair], null, ds);
+  assert.equal(oaMain, 10);
+  const mainIds = Array.from({ length: 70 }, (_, i) => night.solveProblemIdOf(N, oaMain + i));
+  assert.equal(mainIds[0], "fr-261226-011"); assert.equal(mainIds[69], "fr-261226-080");
+  assert.equal(new Set([...ids(1, 10), ...mainIds]).size, 80, "比べの10番と本の回の70番の id は重ならない");
+  assert.equal(solveIdOffsetOf([oaPair], null, []), 10, "もう片方の表が読めなくても同じ置き場の写した表で同じ始まり");
+  // 写した表はもう片方の側で数えない＝DeepSeek の表を作り直しても pair の写した id とずれない
+  assert.equal(solveIdOffsetOf([], null, [oaPair]), 0, "DeepSeek の作り直しは OpenAI の pair（こちらの写し）を数えない");
+  assert.equal(solveIdOffsetOf([], null, [oaPair, { part: null, keys: [], ids: mainIds, copied: false }]), 80, "写していない OpenAI の表の後ろからは振る");
+  // 自己点検: 前の決まり（本の回は 0）なら OpenAI の本の回は 001 から＝pair と同じ id になる（この試験が止める）
+  const oldRule = (rs: ReadonlyArray<SolveTonightRun>, part: string | null) => (part == null ? 0 : solveIdOffsetOf(rs, part));
+  const bad = Array.from({ length: 70 }, (_, i) => night.solveProblemIdOf(N, oldRule([oaPair], null) + i));
+  assert.ok(bad.some((id) => ids(1, 10).includes(id)), "前の決まりでは pair の id とぶつかる");
 });
 
 t("別の種類の表は上書きしない: 写した比べの回の名で続きを作らない・続きの名で写さない・同じ種類の作り直しと新しい名は通る", () => {
@@ -132,7 +153,8 @@ t("台本の形: 作るは --part だけで本の回の続き（part の番の�
   const src = lf(readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8"));
   assert.ok(!src.includes("--part は --copy-from と一緒の時だけ"), "続きを断らない");
   assert.ok(src.includes("solvePlanFileOf(root, night, provider, part)"));
-  assert.ok(src.includes("solveIdOffsetOf(tonightRuns, part)") && src.includes("solveProblemIdOf(night, idOffset + plan.picks.indexOf(p))"));
+  assert.ok(src.includes("solveIdOffsetOf(tonightRuns, part, otherRuns)") && src.includes("solveProblemIdOf(night, idOffset + plan.picks.indexOf(p))"));
+  assert.ok(src.includes('const otherRuns = readSolveTonightRuns(root, night, provider === "openai" ? "deepseek" : "openai");'), "もう片方の送り先の今夜の表を読む（#1698 ③）");
   assert.ok(src.includes("solvePartClashOf(tonightRuns, part, !!copyFrom)"));
   assert.ok(src.includes("idOffset + plan.picks.length > SOLVE_ID_MAX"), "3桁を越える前に止める");
   assert.ok(src.includes("writeFileSync(solveRunFileOf(root, night, provider, part)"), "番の表は part の名で書く（本の回の置き場を書き換えない）");

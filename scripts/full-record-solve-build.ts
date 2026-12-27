@@ -117,10 +117,11 @@ async function main() {
     if ((plan.provider === "openai" ? "openai" : "deepseek") !== provider) throw new Error(`番の表の送り先（${plan.provider ?? "deepseek"}）と --provider（${provider}）が違う（${pf}）`);
     const picks = sample != null ? plan.picks.slice(0, sample) : plan.picks;
     ref = plan.ref; picksN = plan.picks.length;
-    // 続きの問題の id は同じ置き場の今夜のほかの表の一番大きい番号の後ろから（本の回 001〜 とぶつけない・本の回は 0＝今まで通り）
-    const idOffset = solveIdOffsetOf(tonightRuns, part);
+    // 問題の id は今夜のほかの表（同じ置き場のほかの part・もう片方の送り先の表）の一番大きい番号の後ろから（2026-12-27 #1698 ③: 本の回も同じ晩の別の番と同じ id にしない）
+    const otherRuns = readSolveTonightRuns(root, night, provider === "openai" ? "deepseek" : "openai");
+    const idOffset = solveIdOffsetOf(tonightRuns, part, otherRuns);
     if (idOffset + plan.picks.length > SOLVE_ID_MAX) throw new Error(`問題の id が3桁に収まらない（始まり ${idOffset}＋番 ${plan.picks.length} > ${SOLVE_ID_MAX}）`);
-    if (idOffset) console.log(`  回の分け ${part}（本の回の続き）: 問題の id は fr-…-${String(idOffset + 1).padStart(3, "0")} から（今夜のほかの表の一番大きい番号 ${idOffset} の後ろ）`);
+    if (idOffset) console.log(`  ${part ? `回の分け ${part}（本の回の続き）` : "本の回"}: 問題の id は fr-…-${String(idOffset + 1).padStart(3, "0")} から（今夜のほかの表${otherRuns.length ? `・もう片方の送り先の表 ${otherRuns.length}` : ""}の一番大きい番号 ${idOffset} の後ろ）`);
     const convIds = await fetchAllRows<{ id: string }>((a, b) => sb.from("conversations").select("id").order("id").range(a, b), { label: "conversations" });
     const convIdx = convIndexOf(convIds.map((r) => r.id));
     const { buildProblem } = await import("./brain-exam-add"); // 台本の入口（require.main）は走らない＝問題を作る部品だけ

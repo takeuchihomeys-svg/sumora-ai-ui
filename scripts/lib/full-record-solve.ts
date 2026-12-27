@@ -100,14 +100,19 @@ export function solveTonightKeysOf(runs: ReadonlyArray<Pick<SolveTonightRun, "pa
   }
   return [...keys];
 }
-/** 続きの問題の id の始まり（同じ置き場の今夜のほかの表の id の一番大きい番号・自分の part は数えない・本の回は 0＝001 から今まで通り） */
-export function solveIdOffsetOf(runs: ReadonlyArray<Pick<SolveTonightRun, "part" | "ids">>, part: string | null): number {
-  if (part == null) return 0;
+/**
+ * 問題の id の始まり（今夜のほかの表の id の一番大きい番号・自分の表（同じ置き場の同じ part）は数えない）。
+ *   2026-12-27 作業員W2（#1698・統括役 12/27 08:5x の決め ③「本の回の id は今夜のもう片方の送り先の表の続きから振る（pair は写した id のまま）」）:
+ *   前は本の回が 0（001 から）で、12/26 の晩は DeepSeek・pair の fr-261226-001〜010 と OpenAI の本の回の 001〜010 が別の番なのに同じ id になった。
+ *   写しの日の印（db-snapshot/<日>/near-ran/<問題>.json）と近い番の読みの鍵は問題の id で決まる＝下ごしらえが「もう流れた」と読んで飛ばす・別の番の控えを読むことがある。
+ *   → 本の回も続きも、同じ置き場のほかの表と、もう片方の送り先の今夜の表（other）の続きから振る。ほかの表が無ければ 0（001 から）
+ *   もう片方の送り先の写した表（copied＝こちらの表を写した比べの回 pair）は数えない＝こちらの表を作り直しても写した id とずれない（pair は写した id のまま）
+ */
+export function solveIdOffsetOf(runs: ReadonlyArray<Pick<SolveTonightRun, "part" | "ids">>, part: string | null, other: ReadonlyArray<Pick<SolveTonightRun, "ids" | "copied">> = []): number {
   let max = 0;
-  for (const r of runs) {
-    if (r.part === part) continue;
-    for (const id of r.ids) { const m = /^fr-\d{6}-(\d{3})$/.exec(id); if (m) max = Math.max(max, Number(m[1])); }
-  }
+  const take = (ids: ReadonlyArray<string>) => { for (const id of ids) { const m = /^fr-\d{6}-(\d{3})$/.exec(id); if (m) max = Math.max(max, Number(m[1])); } };
+  for (const r of runs) { if ((r.part ?? null) === part) continue; take(r.ids); }
+  for (const r of other) if (!r.copied) take(r.ids);
   return max;
 }
 /** 問題の id の3桁に収まるか（fr-<晩>-NNN・999 まで） */
@@ -207,7 +212,35 @@ export type SolveRow = {
   replyKind?: string | null; text?: string | null; err?: string | null; usd?: number | null; model?: string | null;
   /** 解いた送り先（無い＝今までの行＝DeepSeek・rowProviderOf） */
   provider?: SolveProvider | null;
+  /** 2026-12-27 作業員W2（#1698・#1835・統括役 12/27 08:1x「--collect の前に、欠けた問題を数から外すか印を付けてください」）: 鍵が要る読み（近い竹内さんの番・番の形・書き方の例）が
+   *  欠けた回（brain-exam の <label>.matmiss.json の byProblem）。0＝記録があって欠けなし・無い／null＝記録なし（12/27 より前の行・写しを使わない回）。
+   *  1 以上の行は本番より材料が少ない答え＝一致・解けなかった・前の版との比べ・送り先の比べに数えず、--plan は解いていない番として次の晩に選び直す（solveRowMatMissed） */
+  matMiss?: number | null;
+  /** 2026-12-27（#1698・統括役 08:5x「書き方の例の 2〜6 は印で外す分として別に数える」）: 欠けた鍵が要る読みの名（matmiss.json の byProblemName・並べて重ねない）。無い／null＝名の記録なし */
+  matMissNames?: string[] | null;
+  /** 2026-12-27 作業員W2（#1835・統括役 12/27 08:5x の決め「止まった段に頼る物差しだけ数えから外す」）: 試験の歯止めで止めた呼び出しの名札（その問題で止まった物・並べて重ねない）。
+   *  []＝記録があって止まりなし・無い／null＝記録なし（今までの行）。数えない物差しは solveBlockedItemsOf（ブレインの答えが出ている番は 返信か AIX か に数える） */
+  blocked?: string[] | null;
 };
+/** 材料が欠けた答えの行か（matMiss が 1 以上）。数でない・0 以下・無い＝欠けていない（記録なしも含む） */
+export const solveRowMatMissed = (r: { matMiss?: unknown } | null | undefined): boolean => { const v = Number(r?.matMiss); return Number.isFinite(v) && v > 0; };
+/** 書き方の例（下書きの道でしか作れない読み・LLM を呼ばない下ごしらえでは作り切れない）。欠けがこれだけの番は朝の数で別に数える（印では外す） */
+export const SOLVE_COMPOSE_READ = "takeuchi_compose_examples";
+/**
+ * 止めた名札から、数えない物差し（純関数・統括役 12/27 08:5x の決め）: brain_*・conductor_*＝全部（ブレインの段そのもの）／aix_*（AIX の相談・指示）＝種類・めがけた所／
+ *   final_check_*（最後の点検）・reply_*（返信の下書き）＝文／知らない名札＝返信か AIX か 以外（ブレインの答えが出ている番の道は数える）
+ */
+export function solveBlockedItemsOf(tags: ReadonlyArray<unknown> | null | undefined): Set<SolveItem> {
+  const out = new Set<SolveItem>();
+  for (const t0 of tags ?? []) {
+    const t = String(t0 ?? "").trim();
+    if (/^(brain|conductor)(_|$)/.test(t)) for (const it of SOLVE_ITEMS) out.add(it);
+    else if (/^aix(_|$)/.test(t)) { out.add("kind"); out.add("aim"); }
+    else if (/^(final_check|reply)(_|$)/.test(t)) out.add("text");
+    else { out.add("kind"); out.add("aim"); out.add("text"); }
+  }
+  return out;
+}
 const NIGHT_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** solves.jsonl を読む（形の崩れた行は数えるだけで使わない） */
 export function parseSolveLines(text: string): { rows: SolveRow[]; bad: number } {
@@ -220,20 +253,28 @@ export function parseSolveLines(text: string): { rows: SolveRow[]; bad: number }
       const okGold = !!g && (g.route === "aix" || g.route === "reply") && Array.isArray(g.aims) && Array.isArray(g.accept);
       const okBrain = r?.brain === null || (!!r?.brain && Array.isArray(r.brain.codes) && r.brain.codes.every((c) => typeof c === "string"));
       const okProvider = r?.provider == null || r.provider === "deepseek" || r.provider === "openai"; // 知らない送り先の行は使わない（混ぜない）
-      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain || !okProvider) { bad++; continue; }
+      // 2026-12-27（#1835・#1698）: 名札と欠けた読みの名は 無い・null・文字の並び だけ（ほかの形は数えの外し方を誤る＝使わない）
+      const strList = (v: unknown) => v == null || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain || !okProvider || !strList(r.blocked) || !strList(r.matMissNames)) { bad++; continue; }
       rows.push(r);
     } catch { bad++; }
   }
   return { rows, bad };
 }
 const byAt = (a: SolveRow, b: SolveRow) => a.at.localeCompare(b.at) || a.night.localeCompare(b.night);
-/** 番ごとの一番新しい解けた行（brain が null の行は「解けなかった」で、一致に使わない） */
+/** 番ごとの一番新しい解けた行（brain が null の行は「解けなかった」で、一致に使わない・材料が欠けた答えの行（solveRowMatMissed）も使わない＝同じ番の前の欠けていない行があればそれ） */
 export function latestSolvedOf(rows: ReadonlyArray<SolveRow>): Map<string, SolveRow> {
   const m = new Map<string, SolveRow>();
-  for (const r of [...rows].sort(byAt)) if (r.brain) m.set(r.key, r);
+  for (const r of [...rows].sort(byAt)) if (r.brain && !solveRowMatMissed(r)) m.set(r.key, r);
   return m;
 }
-export const agreeOfRow = (r: SolveRow): SolveAgree => solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text });
+/** 行の一致（止めた名札があれば、止まった段に頼る物差しを null＝測れない にする・solveBlockedItemsOf） */
+export const agreeOfRow = (r: SolveRow): SolveAgree => {
+  const a = solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text });
+  if (!r.blocked?.length) return a;
+  const ex = solveBlockedItemsOf(r.blocked);
+  return { route: ex.has("route") ? null : a.route, kind: ex.has("kind") ? null : a.kind, aim: ex.has("aim") ? null : a.aim, text: ex.has("text") ? null : a.text };
+};
 /** 学びに渡してよい行（取っておいた組は外す・組は会話から決め直す）。外れの番・悪くなった番・試験の問題に足す候補はここを通す */
 export function learnableRowsOf<T extends { conv: string }>(rows: ReadonlyArray<T>): T[] {
   return rows.filter((r) => solveGroupOf(r.conv) === "fit");
@@ -251,7 +292,7 @@ export function solveHash(s: string): number {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h >>> 0;
 }
-type SolvedLite = Pick<SolveRow, "key" | "night" | "ref"> & { brain?: SolveBrain | null };
+type SolvedLite = Pick<SolveRow, "key" | "night" | "ref"> & { brain?: SolveBrain | null; matMiss?: number | null };
 /**
  * 今夜の番（純関数）。順: まだ解いていない番（決まった並び）→ ほかの版でだけ解いた番（最後に解いた晩の古い順）→ 今の版で解いた番（同じ）。
  *   同じ段・同じ晩の束の中は場面の割合を表と揃えて混ぜる（場面ごとの決まった並びの (順位+0.5)/数・一回りする前の途中の数が場面の混ざりで揺れない）。
@@ -266,7 +307,8 @@ export function solvePlanOf(turns: ReadonlyArray<SolveTurnIn>, solved: ReadonlyA
   const tonight = new Set(solved.filter((r) => r.night === o.night).map((r) => r.key));
   const sameLast = new Map<string, string>(), otherLast = new Map<string, string>();
   for (const r of solved) {
-    if (!r.brain) continue;
+    // 材料が欠けた答え（#1698）は解いていない番と同じ＝次の晩に選び直す（今夜の行は上の tonight で選ばない＝同じ晩に2回払わない）
+    if (!r.brain || solveRowMatMissed(r)) continue;
     const m = r.ref === o.ref ? sameLast : otherLast;
     const p = m.get(r.key);
     if (!p || r.night > p) m.set(r.key, r.night);
@@ -396,6 +438,10 @@ export type SolveSummary = {
   provider?: SolveProvider; otherProvider?: number;
   nights: { first: string | null; last: string | null; count: number };
   cands: number | null; solved: number; failed: number; orphan: number; rows: number; bad: number;
+  /** 2026-12-27（#1698）: 材料が欠けた答えだけの番（keys・解けなかったにも一致にも入れない）と、材料が欠けた答えの行（rows）。無い＝12/27 より前の要約 */
+  matMiss?: { keys: number; rows: number; composeOnly?: number };
+  /** 2026-12-27（#1835・統括役 08:5x）: 止めた呼び出しのあった番（数えた行のうち）と、それで数えなかった物差しの数（止まらなければ測れた物だけ）。無い＝12/27 より前の要約 */
+  blocked?: { rows: number; items: Record<SolveItem, number> };
   refs: Array<{ ref: string; keys: number }>;
   /** 解いた道（行の model・番の数の多い順）。夜の回は DeepSeek で解く＝本番の Claude の一致ではない（朝の1行に必ず出す・読み違えない） */
   models: Array<{ model: string; keys: number }>;
@@ -425,9 +471,25 @@ export function solveSummaryOf(rowsIn: ReadonlyArray<SolveRow>, o: { nowIso: str
   const orphan = new Set(rows.filter((r) => !inTable(r.key)).map((r) => r.key)).size;
   const latest = latestSolvedOf(use);
   const attempted = new Set(use.map((r) => r.key));
-  const failed = [...attempted].filter((k) => !latest.has(k)).length;
+  // 材料が欠けた答えだけの番（#1698・同じ番の欠けていない行があればそちらを使う）: 解けなかったに入れない・一致に数えない（--plan が次の晩に選び直す）
+  const mmRows = use.filter((r) => r.brain && solveRowMatMissed(r));
+  const mmKeys = new Set(mmRows.map((r) => r.key).filter((k) => !latest.has(k)));
+  const failed = [...attempted].filter((k) => !latest.has(k) && !mmKeys.has(k)).length;
+  // 欠けた読みが書き方の例だけの番（番ごとに一番新しい欠けた行の名で・名の記録が無い行は数えない）＝下ごしらえで作り切れない分（統括役 08:5x「印で外す分として別に数える」）
+  const mmNewest = new Map<string, SolveRow>();
+  for (const r of [...mmRows].sort(byAt)) if (mmKeys.has(r.key)) mmNewest.set(r.key, r);
+  const composeOnly = [...mmNewest.values()].filter((r) => Array.isArray(r.matMissNames) && r.matMissNames.length > 0 && r.matMissNames.every((n) => n === SOLVE_COMPOSE_READ)).length;
   const L = [...latest.values()];
   const ag = new Map(L.map((r) => [r.key, agreeOfRow(r)] as const));
+  // 止めた呼び出しで数えなかった物差し（止まらなければ測れた物だけ数える）
+  const blockedItems: Record<SolveItem, number> = { route: 0, kind: 0, aim: 0, text: 0 };
+  let blockedRows = 0;
+  for (const r of L) {
+    if (!r.blocked?.length) continue;
+    blockedRows++;
+    const raw = solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text }), ex = solveBlockedItemsOf(r.blocked);
+    for (const it of SOLVE_ITEMS) if (ex.has(it) && raw[it] !== null) blockedItems[it]++;
+  }
   const grp = (r: SolveRow) => solveGroupOf(r.conv);
   const refsM = new Map<string, number>();
   for (const r of L) refsM.set(r.ref, (refsM.get(r.ref) ?? 0) + 1);
@@ -445,7 +507,7 @@ export function solveSummaryOf(rowsIn: ReadonlyArray<SolveRow>, o: { nowIso: str
   const paired: Record<SolveGroup, SolvePairCount> = { fit: { both: 0, better: 0, worse: 0 }, hold: { both: 0, better: 0, worse: 0 } };
   const worse: Array<{ key: string; at: string }> = [];
   const byKey = new Map<string, SolveRow[]>();
-  for (const r of use) if (r.brain) { if (!byKey.has(r.key)) byKey.set(r.key, []); byKey.get(r.key)!.push(r); }
+  for (const r of use) if (r.brain && !solveRowMatMissed(r)) { if (!byKey.has(r.key)) byKey.set(r.key, []); byKey.get(r.key)!.push(r); } // 材料が欠けた前の答えとは比べない（#1698）
   for (const [k, xs] of byKey) {
     const cur = latest.get(k)!;
     const prev = xs.filter((r) => r.ref !== cur.ref && byAt(r, cur) < 0).sort(byAt).pop();
@@ -465,7 +527,8 @@ export function solveSummaryOf(rowsIn: ReadonlyArray<SolveRow>, o: { nowIso: str
   return {
     v: FULL_RECORD_SOLVE_VERSION, by: "scripts/full-record-solve.ts（作業員W2・#1682 ②〜④）", at: o.nowIso, metric: SOLVE_METRIC, provider, otherProvider,
     nights: { first: nights[0] ?? null, last: nights[nights.length - 1] ?? null, count: nights.length },
-    cands: o.candKeys ? o.candKeys.size : null, solved: latest.size, failed, orphan, rows: rows.length, bad: o.bad ?? 0,
+    cands: o.candKeys ? o.candKeys.size : null, solved: latest.size, failed, orphan, rows: rows.length, bad: o.bad ?? 0, matMiss: { keys: mmKeys.size, rows: mmRows.length, composeOnly },
+    blocked: { rows: blockedRows, items: blockedItems },
     refs, models, items: yardsOf(L.map((r) => ag.get(r.key)!)),
     byGroup: { fit: yardsOf(L.filter((r) => grp(r) === "fit").map((r) => ag.get(r.key)!)), hold: yardsOf(L.filter((r) => grp(r) === "hold").map((r) => ag.get(r.key)!)) },
     byGoldRoute: { aix: yardsOf(L.filter((r) => r.gold.route === "aix").map((r) => ag.get(r.key)!)), reply: yardsOf(L.filter((r) => r.gold.route === "reply").map((r) => ag.get(r.key)!)) },
@@ -495,16 +558,25 @@ export function routeAgreeMorningLine(s: FullRecordSummaryLite | null | undefine
   const span = /（(\d{4}-\d{2}-\d{2})〜(\d{4}-\d{2}-\d{2})/.exec(String(s.forecastFields?.forecast_basis ?? ""));
   return `${head}: ${yardText(y)}＝地図の次の一手と竹内さんの一手${span ? `（${span[1].slice(5)}〜${span[2].slice(5)}）` : ""}｜表 ${jstStamp(s.at)}${stale}｜今のブレインの一致は ② の夜の回から（直近4週間の本番の一致＝上の行は見張り）`;
 }
-/** ③ 今のブレインの一致の1行（解いた番が無ければ null＝出さない） */
+/** ③ 今のブレインの一致の1行（解いた番も材料の欠けた答えの番も無ければ null＝出さない・欠けた答えだけなら「数えられる番 0」） */
 export function solveMorningLine(s: SolveSummary | null | undefined, nowMs: number): string | null {
-  if (!s || !s.solved) return null;
+  const mm = s?.matMiss?.keys ?? 0, mmCompose = s?.matMiss?.composeOnly ?? 0;
+  const mmNote = mm ? `・材料が欠けて数えない ${mm.toLocaleString("en-US")}（${mmCompose ? `うち書き方の例だけ ${mmCompose.toLocaleString("en-US")}・` : ""}#1698・次の晩に選び直す）` : "";
+  // 止めた呼び出しで数えなかった物差し（#1835・統括役 08:5x「印の名と数を朝の1行に出す」）。止めた番が無い・12/27 より前の要約は出さない
+  const bl = s?.blocked;
+  const blParts = bl ? SOLVE_ITEMS.filter((it) => bl.items?.[it]).map((it) => `${SOLVE_ITEM_NOTE[it]} ${bl.items[it]}`) : [];
+  const blNote = bl?.rows ? `・止めた呼び出しのあった番 ${bl.rows}（数えない ${blParts.join("・") || "なし"}・#1835）` : "";
+  if (!s || (!s.solved && !mm)) return null;
   const at = Date.parse(s.at);
   const stale = !Number.isFinite(at) || nowMs - at > SOLVE_STALE_H * H ? "・古い（48時間より前）" : "";
+  const pv = rowProviderOf(s); // 要約の送り先（無い＝今までの要約＝DeepSeek）。物差しの送り先かどうかを必ず書く（2つの数を読み違えない）
+  const head = `- 全部の記録の一致（今のブレイン・${s.metric}・送り先 ${SOLVE_PROVIDER_NOTE[pv]}${pv === SOLVE_MEASURE_PROVIDER ? "＝物差し" : "＝比べ"}・#1682・記録だけ）`;
+  // 解いた番が全部材料の欠けた答え＝数えられる番が無い（0% と書かない・欠けた数は出す）
+  if (!s.solved) return `${head}: 数えられる番 0（最後 ${s.nights.last ?? "—"} の晩${stale}${mmNote}${s.failed ? `・解けなかった ${s.failed}` : ""}）`;
   const it = s.items, ho = s.byGroup.hold;
   const pr = s.paired.fit.both || s.paired.hold.both ? `｜前の版と同じ番 当てる組 ${s.paired.fit.both}（良く ${s.paired.fit.better}・悪く ${s.paired.fit.worse}）・取っておいた組 ${s.paired.hold.both}（良く ${s.paired.hold.better}・悪く ${s.paired.hold.worse}）` : "";
-  const pv = rowProviderOf(s); // 要約の送り先（無い＝今までの要約＝DeepSeek）。物差しの送り先かどうかを必ず書く（2つの数を読み違えない）
-  return `- 全部の記録の一致（今のブレイン・${s.metric}・送り先 ${SOLVE_PROVIDER_NOTE[pv]}${pv === SOLVE_MEASURE_PROVIDER ? "＝物差し" : "＝比べ"}・#1682・記録だけ）: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
-    + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}・道 ${(s.models ?? []).map((m) => m.model).join("/") || "不明"}${s.failed ? `・解けなかった ${s.failed}` : ""}）${pr}`;
+  return `${head}: ${SOLVE_ITEM_NOTE.route} ${yardText(it.route)}・${SOLVE_ITEM_NOTE.kind} ${yardText(it.kind)}・${SOLVE_ITEM_NOTE.aim} ${yardText(it.aim)}・${SOLVE_ITEM_NOTE.text} ${yardText(it.text)}`
+    + `｜取っておいた組（効き目の見張り）${SOLVE_ITEM_NOTE.route} ${yardText(ho.route)}｜解いた番 ${s.solved.toLocaleString("en-US")}/${s.cands == null ? "—" : s.cands.toLocaleString("en-US")}（最後 ${s.nights.last ?? "—"} の晩${stale}・版 ${s.refs.length}・道 ${(s.models ?? []).map((m) => m.model).join("/") || "不明"}${s.failed ? `・解けなかった ${s.failed}` : ""}${mmNote}${blNote}）${pr}`;
 }
 
 /**
@@ -524,9 +596,11 @@ export function solvePairOf(deepseekRows: ReadonlyArray<SolveRow>, openaiRows: R
   };
   const routeSet = (r: SolveRow) => [...brainRoutesOf(r.brain!.codes)].sort().join("+");
   const aixKinds = (r: SolveRow) => r.brain!.codes.filter((c) => c.startsWith("AIX:")).sort().join("+");
-  const sameRoute = flagYardOf(keys.map((k) => routeSet(a.get(k)!) === routeSet(b.get(k)!)));
+  // 2026-12-27（#1835）: どちらかの答えで止めた名札がその物差しの段にかかる番は比べない（止まった答えと止まらない答えを比べない）
+  const exOf = (r: SolveRow) => solveBlockedItemsOf(r.blocked);
+  const sameRoute = flagYardOf(keys.map((k) => { const x = a.get(k)!, y = b.get(k)!; return exOf(x).has("route") || exOf(y).has("route") ? null : routeSet(x) === routeSet(y); }));
   // 種類の同じ: 竹内さんが AIX の番で、どちらかが AIX の種類を出した番だけ（返信の型は下書きの型が要る＝ここでは見ない）
-  const sameKind = flagYardOf(keys.map((k) => { const x = a.get(k)!, y = b.get(k)!; if (x.gold.route !== "aix") return null; const kx = aixKinds(x), ky = aixKinds(y); return kx || ky ? kx === ky : null; }));
+  const sameKind = flagYardOf(keys.map((k) => { const x = a.get(k)!, y = b.get(k)!; if (x.gold.route !== "aix" || exOf(x).has("kind") || exOf(y).has("kind")) return null; const kx = aixKinds(x), ky = aixKinds(y); return kx || ky ? kx === ky : null; }));
   return { n: keys.length, deepseek: side(a), openai: side(b), sameRoute, sameKind, keys };
 }
 /** 朝の比べの1行（両方が解いた番が無ければ null＝出さない） */

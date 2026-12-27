@@ -2036,6 +2036,8 @@ async function main() {
   // 2026-10-21 録音の鍵に入れるスイッチの指紋は始めに出した物（途中で試験が足す環境変数を混ぜない）。前（main）の子は "-"＝既定
   if (!process.env.LLM_CASSETTE_ENV_FP?.trim()) process.env.LLM_CASSETTE_ENV_FP = ENV_FP.hash || "-";
   h = await setupLlmTest(`brain-exam-${LABEL}`.slice(0, 60));
+  // 2026-12-27 作業員W2（#1835・統括役 08:5x）: 止めた呼び出しをレーンの今の問題ごとに数える＝<label>.blocked.json（止めた 0 回でも書く・続きの回は前の分に足す・全部の記録の物差しが止まった段に頼る物差しだけ数えから外す）
+  if (LABEL) (await import("./lib/exam-blocked-record")).installBlockedRecord({ file: `${RESULTS_DIR}/${LABEL}.blocked.json`, label: LABEL, problemOf: () => S().currentProblemId, continuing: existsSync(OUT) && !!readFileSync(OUT, "utf8").trim() });
   (await import("./lib/exam-step-times")).installStepTimes(); // 2026-12-03 作業員A（EXAM_STEP_TIMES=on の時だけ）: 段の印に経過秒・60秒ごとに会話ごとの最後の印と待っている物（a-acksearch-1202-p2 の止まる await を探す）
   await installRawBrainCapture(); // ← brain-core を読む前に（SDK は読んだ時の fetch を握る）
   if (LANES.length) await installLaneFetch();
@@ -2655,6 +2657,7 @@ async function main() {
   }
   await loadKbLinksForReport();
   writeMatMissNow(); // 2026-12-27 W2（#1698）: 終わりの比べ（--baseline）がこの回の欠けを読めるように先に書く（finally でも同じ物を書き直す）
+  (await import("./lib/exam-blocked-record")).writeBlockedRecord(); // 2026-12-27 W2（#1835）: 止めた名札も同じ所で（finally でも書き直す）
   const s = summarize(LABEL, BASELINE || null);
   console.log(`\n${s}`);
   writeFileSync(`${RESULTS_DIR}/${LABEL}.summary.txt`, s);
@@ -2708,6 +2711,7 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
     // 2026-12-24 作業員W2（#1669）: 材料が欠けた問題をファイルに残す（今までは画面の1行だけ）。realmiss-table-run の比べが main と全部 on のどちらかで欠けた問題を「材料が欠けた」に分けて、良くなった・悪くなったに数えない（main を先に回すと main だけ欠ける＝12/23 の比べ）
     writeMatMissNow();
+    (await import("./lib/exam-blocked-record")).writeBlockedRecord(); // 2026-12-27 W2（#1835）: 止めた名札（h.finish の「止めた N回」と同じ控えから・問題ごと）
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
     if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
     if (cst && LABEL) {
