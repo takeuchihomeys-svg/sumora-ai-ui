@@ -53,7 +53,7 @@ const OPS_WORDS_RE = /試験の(?:係|仕組み|無駄|費用|質)|試験は|む
 /** 試験の正解を決めた答え（spec.json の直し＝コードの on/off ではない） */
 const EXAM_ANSWER_RE = /^(?:正解:|試験・見張り:)|試験 q\d{3}/;
 /** 環境の名前ではない大文字の語（API の名前・表の名前の一部） */
-const NOT_SWITCH = new Set(["LLM_TEST_MODE", "LLM_TEST_FINAL_CLAUDE", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "EXAM_WORTH_GATE", "EXAM_NIGHT_CAP_USD"]);
+const NOT_SWITCH = new Set(["LLM_TEST_MODE", "LLM_TEST_FINAL_CLAUDE", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "EXAM_WORTH_GATE", "EXAM_NIGHT_CAP_USD", "EXAM_OPENAI_NIGHT_CAP_USD"]);
 
 export function switchesIn(text: string): string[] {
   return [...new Set((String(text ?? "").match(SWITCH_TOKEN_RE) ?? []).filter((x) => !NOT_SWITCH.has(x) && x.length >= 6))];

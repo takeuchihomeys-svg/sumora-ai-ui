@@ -9,6 +9,7 @@
 //   この門は、①回す前に「前も含めた」見込みを出す ②上限を超える依頼は分ける／夜に回す／止める ③報告に前を作る側の費用を足す、を1か所で決める。
 //   KB: a62a4164（使い回し）・4c91ffd9（試験のブレインが何を何回）・e9d2303e（pass^k・回帰）・d57f27eb（3組・全問は最後に1回）
 import { isDeepseekPeakAt } from "../../app/lib/llm-price";
+import { EXAM_DEEPSEEK_DAILY_CAP_USD, examOpenaiNightCapUsd } from "./exam-budget-canon";
 
 // ─── 2026-11-19 作業員H（統括役の頼み・試験の無駄は最優先）: 前だけ流れて今が流れない形を、始める前に止める ───
 //   11/19 夜の M1118n-* の4本（$6.29）: --select=rag の選びが入口（setupLlmTest）の前で止まり、全部の問題（290問）に切り替わった
@@ -28,13 +29,16 @@ export function examRefusalOf(text: string): string | null {
 /**
  * 2026-11-21 作業員H（統括役の頼み・竹内さんの決め「1晩の上限は全員で $10」）: 積む時に、その晩に積んだ依頼の上限（cap・無ければ見込み）の合計を見て、
  *   新しい依頼で超えるなら積まない。晩は「直近の JST 12時から」（夜の 22〜9時の試験は同じ晩に入る）。止める EXAM_NIGHT_CAP_USD=off（既定 10）
+ *   2026-12-28 統括役（#1953）: 既定は正本（exam-budget-canon の EXAM_DEEPSEEK_DAILY_CAP_USD・竹内さんの決め d2c52b34「deepsheekも１日１０ドルまで」）。
+ *     OpenAI の依頼はここに入れず、OpenAI の晩の上限（examOpenaiNightCapUsd・openaiNightJobOf）で別に数える
  */
 export function nightCapUsd(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number | null {
   const v = (env.EXAM_NIGHT_CAP_USD ?? "").trim().toLowerCase();
   if (v === "off" || v === "0") return null;
-  const n = Number(v || "10");
-  return Number.isFinite(n) && n > 0 ? n : 10;
+  const n = Number(v || String(EXAM_DEEPSEEK_DAILY_CAP_USD));
+  return Number.isFinite(n) && n > 0 ? n : EXAM_DEEPSEEK_DAILY_CAP_USD;
 }
+export { examOpenaiNightCapUsd };
 /** 晩の始まり（直近の JST 12:00・ms） */
 export function nightStartMs(nowMs: number): number {
   const jst = nowMs + 9 * 3600_000;
@@ -408,4 +412,56 @@ export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued"
   const p = cmdJobPlanUsd(j, o);
   const usd = p.how === "openai" || p.how === "read_only" ? 0 : hasAct ? Math.max(0, act) : p.usd; // OpenAI の目は済んでも数えない（別に数える）
   return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd, state, planUsd: null, actualUsd: null, kind: "cmd" };
+}
+
+// ─── 2026-12-28 統括役（台帳 #1953・竹内さんの決め d2c52b34「試験のopenai１日１０ドルまで」・正本 exam-budget-canon）: OpenAI を OpenAI の晩の上限で数える ───
+//   今まで: OpenAI の依頼（brain-exam の名指し・cmd の EXAM_BRAIN_PROVIDER=openai）は晩の上限（DeepSeek と Claude・$10）に $0 で数え、
+//     OpenAI は余りの関所（exam-openai-spare・名指しの回は EXAM_PROVIDER_AUTO=on の時だけ止める）と月の試験の線（$450）だけが見ていた
+//     ＝1晩の OpenAI に上限が無く、12/27 は試験の OpenAI が $68。見込みも DeepSeek の単価だった（cat1943-on 見込み $1.50・実際 $4.83）。
+//   理解の書面: ①形＝順に行う手の1つ（積む時の関所に「OpenAI の晩の合計」を1つ足す）。分かれ道ではない（OpenAI を使わない依頼は今まで通り）。
+//     ②前提＝前: 依頼が OpenAI を使うか（isOpenaiNightJob）が決まる。後: 積む／積まない。
+//       数える額＝済み: 結果の OpenAI の額（usdOpenai・無ければ usd＝判定の DeepSeek も入る多めの側）・まだ: 依頼の上限（--cap-usd＝流す時に EXAM_MAX_USD として渡り、
+//       録音の層が OpenAI の単価で数えた額が届いたら次の問題の前で止まる＝数える額と止める額が1つ・見込みの単価に頼らない）。上限の無い古い依頼は1行 $2（多めの側）。
+//       OpenAI を使わない依頼も、済んだ物の OpenAI の分（余りの道＝審査の事情の網の呼び出し）は数える。例外＝上限なし（EXAM_OPENAI_NIGHT_CAP_USD=off）・--force。
+//     ③入れ物＝晩の上限の関所（nightBudgetGate）をそのまま使い、数える一覧だけ OpenAI の物にする（晩の切り方・流す晩 nightAt は同じ）。
+//     ④言い直し: 試験に使う OpenAI は1晩 $10 まで。依頼の上限の合計で積む前に止める。
+/** 依頼が OpenAI を使う物か（brain-exam のブレインか書き手が openai・cmd の EXAM_BRAIN_PROVIDER=openai で --read-only でない） */
+export function isOpenaiNightJob(j: QueueJobLite): boolean {
+  const is = (k: string) => String(j.env?.[k] ?? "").trim().toLowerCase() === "openai";
+  const runner = j.runner || "brain-exam";
+  if (runner === "brain-exam") return is("EXAM_BRAIN_PROVIDER") || is("EXAM_WRITER_PROVIDER");
+  if (runner === "cmd") return !j.readOnly && is("EXAM_BRAIN_PROVIDER");
+  return false;
+}
+const usdNum = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9.]/g, ""));
+  return String(v ?? "").trim() !== "" && Number.isFinite(n) ? Math.max(0, n) : null;
+};
+/** 列のファイル1つを OpenAI の晩の上限の数えの1行に（純関数）。数えない物は null */
+export function openaiNightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", res: { usd?: string | number | null; usdOpenai?: string | number | null } | null): NightJob | null {
+  const head = { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j) };
+  if (!isOpenaiNightJob(j)) {
+    const oa = state === "done" ? usdNum(res?.usdOpenai) : null; // 余りの道の分（済んだ物だけ・まだの物は余りの関所が回数で見る）
+    return oa != null && oa > 0 ? { ...head, usd: oa, state, planUsd: null, actualUsd: oa } : null;
+  }
+  const cap = typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0 ? j.capUsd : null;
+  const act = state === "done" ? (usdNum(res?.usdOpenai) ?? usdNum(res?.usd)) : null;
+  const usd = act ?? cap ?? CMD_LINE_DEFAULT_USD * Math.max(1, (j.cmds ?? []).filter(Boolean).length);
+  return { ...head, usd, state, planUsd: null, actualUsd: act };
+}
+/** 積む時の断り: OpenAI を使う依頼に上限が無い時の理由（無ければ null） */
+export function openaiCapMissing(j: QueueJobLite): string | null {
+  if (!isOpenaiNightJob(j)) return null;
+  if (typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0) return null;
+  return "OpenAI を使う依頼に --cap-usd が無い（流す時に EXAM_MAX_USD として渡り、試験の OpenAI の晩の上限〈d2c52b34〉に数える額）";
+}
+/** まだ流れていない（列の .json の）OpenAI の依頼の上限の合計（その晩の分・余りの関所が取っておく額）。流れている依頼は今夜の実際の額に入るので数えない */
+export function openaiQueuedTonightUsd(jobs: ReadonlyArray<NightJob>, nowMs: number): number {
+  const start = nightStartMs(nowMs); const seen = new Set<string>(); let usd = 0;
+  for (const j of jobs) {
+    const t = Date.parse(j.nightAt ?? j.createdAt);
+    if (j.state !== "queued" || !Number.isFinite(t) || t < start || t >= start + 86_400_000 || seen.has(j.label)) continue;
+    seen.add(j.label); usd += Math.max(0, Number(j.usd) || 0);
+  }
+  return usd;
 }

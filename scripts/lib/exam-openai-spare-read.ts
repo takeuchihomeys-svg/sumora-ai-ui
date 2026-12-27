@@ -6,7 +6,7 @@
 //   ③ 前の7日と今夜の試験の OpenAI（llm_usage_logs の env local%・gpt-%・学び learn_* は外す・1日 数百行）
 //   ④ 記録の無い影の見積もり（W1 の loadShadowCostEstimate を区切りと前の7日で2回）
 //   昼（JST 9〜22時）は読まない（④ が数十回の読みになる・営業時間の重い読みはしない）＝回さない
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
@@ -15,6 +15,8 @@ import { budgetEnvFrom, readBudgetProdEnv } from "./budget-prod-env";
 import { examCacheRoot } from "./llm-cassette";
 import { decideExamSpare, nightStartMsOf, spareModeOf, type ShadowEst, type SpareDecision, type SpareFacts, type SpareGateLine } from "./exam-openai-spare";
 import { creditPeriodStartMs, readBudgetConfig } from "../../app/lib/llm-budget-route";
+import { OPENAI_MONTH_ALLOWANCE_USD, OPENAI_MONTH_RESET_DAY } from "./exam-budget-canon";
+import { openaiNightJobOf, openaiQueuedTonightUsd, type NightJob } from "./exam-cost-gate";
 import { altPriceOf, altUsageUsd } from "../../app/lib/llm-price";
 
 type Env = Record<string, string | undefined>;
@@ -43,15 +45,45 @@ const estOf = (e: { unrecordedN: number; lowUsd: number; highUsd: number; recUsd
  * OpenAI の枠と区切りの日。本番の枠の名（OPENAI_ALLOWANCE_FROM／_USD）は本番の env の控え（brain_switch_versions の写し）にも手元の .env.local にも無い
  *   （12/25 の控え 67個に無い・audit-brain-openai-forecast.ts の注と同じ）＝コードの既定（$100・暦の月初）で数えると区切りも額も違う。
  *   試験の係の env に EXAM_OPENAI_SPARE_ALLOWANCE_USD（竹内さんの決めの枠・今は 500）と EXAM_OPENAI_SPARE_RESET_DAY（今は 10）を書く。
- *   どちらも無く、控えにも枠の名が無ければ枠は 0＝回さない（推測の枠で数えない）
+ *   2026-12-28 統括役（#1953）: どちらも無く、控えにも枠の名が無い時は正本（exam-budget-canon・竹内さんの決めの枠 $500・10日区切り）で数える。
+ *     旧は枠 0＝回さない（「推測の枠で数えない」）だったが、枠は推測ではなく竹内さんの決め（7d725218・985dda05）。
+ *     env の写しが main の係にしか無く、作業員の shell と remote の係では関所が「OpenAI の枠が分からない」で止まっていた（#1835 の赤の元）。
+ *     枠で数えたくない時は EXAM_OPENAI_SPARE_ALLOWANCE_USD=off（今まで通り回さない）
  */
-export function spareAllowanceOf(env: Env, budgetEnv: Env, nowMs: number): { allowanceUsd: number; resetDay: number; stopShare: number; from: "exam_env" | "budget_env" | "none" } {
+export function spareAllowanceOf(env: Env, budgetEnv: Env, nowMs: number): { allowanceUsd: number; resetDay: number; stopShare: number; from: "exam_env" | "budget_env" | "canon" | "none" } {
   const bc = readBudgetConfig(budgetEnv, nowMs);
-  const a = Number((env.EXAM_OPENAI_SPARE_ALLOWANCE_USD ?? "").trim());
+  const raw = (env.EXAM_OPENAI_SPARE_ALLOWANCE_USD ?? "").trim();
+  const a = Number(raw);
   const rd = Math.round(Number((env.EXAM_OPENAI_SPARE_RESET_DAY ?? "").trim()));
-  if (Number.isFinite(a) && a > 0) return { allowanceUsd: a, resetDay: rd >= 1 && rd <= 28 ? rd : bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "exam_env" };
   const named = ["OPENAI_ALLOWANCE_FROM", "OPENAI_ALLOWANCE_USD", "OPENAI_MONTH_CREDIT_USD"].some((k) => (budgetEnv[k] ?? "").trim());
-  return named ? { allowanceUsd: bc.openaiAllowanceUsd, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "budget_env" } : { allowanceUsd: 0, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "none" };
+  // 区切りの日: 試験の env → 本番の枠の名がある時はその読み → 正本（10日）。コードの既定（暦の月初）では数えない
+  const resetDay = rd >= 1 && rd <= 28 ? rd : named ? bc.openaiResetDay : OPENAI_MONTH_RESET_DAY;
+  if (raw.toLowerCase() === "off") return { allowanceUsd: 0, resetDay, stopShare: bc.openaiStopShare, from: "none" };
+  if (Number.isFinite(a) && a > 0) return { allowanceUsd: a, resetDay, stopShare: bc.openaiStopShare, from: "exam_env" };
+  if (named) return { allowanceUsd: bc.openaiAllowanceUsd, resetDay: bc.openaiResetDay, stopShare: bc.openaiStopShare, from: "budget_env" };
+  return { allowanceUsd: OPENAI_MONTH_ALLOWANCE_USD, resetDay, stopShare: bc.openaiStopShare, from: "canon" };
+}
+
+/**
+ * 2026-12-28 統括役（#1953・d2c52b34）: 係の列（exam-queue の .json＝まだ流れていない依頼）の OpenAI の依頼の上限の合計（今夜の分）。
+ *   余りの関所が今夜の残りから先に取っておく＝係の依頼（積む時に上限の合計で $10 まで）と余りの道を合わせて1日の上限に収める。
+ *   流れている依頼（.claimed）は今夜の実際の額に入る＝数えない（回の頭で自分の上限を引かない）。読めない時は null（取っておかない＝今まで通り）
+ */
+export function openaiQueuedUsdNow(nowMs: number, dir: string = join(examCacheRoot(), "exam-queue")): number | null {
+  try {
+    const jobs: NightJob[] = [];
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith(".json") || f === "config.json" || f === "scene-map.json" || f === "prod-env.json") continue;
+      let j: Record<string, unknown> | null = null;
+      try { j = JSON.parse(readFileSync(join(dir, f), "utf8")) as Record<string, unknown>; } catch { continue; }
+      if (!j || typeof j.label !== "string") continue;
+      const c = j.createdAt;
+      const createdAt = typeof c === "string" ? c : new Date(Number(c) || nowMs).toISOString();
+      const nj = openaiNightJobOf({ ...(j as Record<string, never>), label: j.label, createdAt }, "queued", null);
+      if (nj) jobs.push(nj);
+    }
+    return openaiQueuedTonightUsd(jobs, nowMs);
+  } catch { return null; }
 }
 
 // 2026-12-26 作業員W2（#1680 ③）: 同じ process の中で2回読まない（余りの名簿の関所と送り先の決め planExamProvider が同じ事実を読む）。
@@ -81,7 +113,7 @@ async function loadExamSpareFactsOnce(sb: SupabaseClient, env: Env, nowMs: numbe
     nowMs, periodStartMs, periodEndMs, allowanceUsd: al.allowanceUsd, stopShare: al.stopShare,
     baseUsd: baseOk ? baseRaw : 0, baseAtMs: baseOk ? baseAtRaw : periodStartMs,
     recordedUsd: null, shadowUnrecorded: null, recorded7dUsd: null, shadowUnrecorded7d: null, examCalls7d: null, examTonightUsd: null,
-    skipped: al.from === "none" ? "OpenAI の枠が分からない（本番の枠の名は控えに無い＝試験の係の env に EXAM_OPENAI_SPARE_ALLOWANCE_USD と EXAM_OPENAI_SPARE_RESET_DAY を書く）" : null,
+    skipped: al.from === "none" ? "OpenAI の枠で数えない（EXAM_OPENAI_SPARE_ALLOWANCE_USD=off）" : null,
   };
   if (facts.skipped) return facts;
   if (isJstDaytime(nowMs) && (env.EXAM_OPENAI_SPARE_DAYTIME ?? "").trim() !== "1") return { ...facts, skipped: "昼（JST 9〜22時）は余りを数えない（影の見積もりの読みが重い）" };
@@ -100,7 +132,7 @@ async function loadExamSpareFactsOnce(sb: SupabaseClient, env: Env, nowMs: numbe
   ]);
   const exam = rows.error || !rows.data ? null : rows.data.filter((r) => !/^learn_/.test(String(r.action ?? ""))).map((r) => ({ atMs: Date.parse(r.created_at), usd: altUsageUsd(r) }));
   return {
-    ...facts, recordedUsd, recorded7dUsd, shadowUnrecorded: estOf(sh), shadowUnrecorded7d: estOf(sh7),
+    ...facts, recordedUsd, recorded7dUsd, shadowUnrecorded: estOf(sh), shadowUnrecorded7d: estOf(sh7), openaiQueuedUsd: openaiQueuedUsdNow(nowMs),
     examCalls7d: exam ? exam.filter((x) => x.atMs >= nowMs - 7 * DAY) : null,
     examTonightUsd: exam ? exam.filter((x) => x.atMs >= nightMs).reduce((a, x) => a + x.usd, 0) : null,
   };

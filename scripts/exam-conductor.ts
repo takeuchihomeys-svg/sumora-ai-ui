@@ -99,7 +99,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, examEnvFingerprintVsBase, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
+import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob, isOpenaiNightJob, openaiNightJobOf, openaiCapMissing, examOpenaiNightCapUsd, type QueueJobLite } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -485,6 +485,47 @@ function nightJobsForBudget(): NightJob[] {
   return out;
 }
 /**
+ * 2026-12-28 統括役（台帳 #1953・竹内さんの決め d2c52b34「試験のopenai１日１０ドルまで」・正本 exam-budget-canon）:
+ *   OpenAI の晩の上限を数える依頼（列の待ち・流れている・済み）。OpenAI を使う依頼は上限（済みは結果の OpenAI の額）・
+ *   使わない依頼も済んだ物の OpenAI の分（余りの道）を数える（exam-cost-gate.openaiNightJobOf）
+ */
+function openaiJobsForBudget(): NightJob[] {
+  const out: NightJob[] = [];
+  const read = (dir: string, done: boolean) => {
+    let fs: string[] = []; try { fs = readdirSync(dir); } catch { return; }
+    for (const f of fs) {
+      if (!/\.json(\.claimed)?$/.test(f) || f === "config.json" || f === "scene-map.json" || f === "prod-env.json") continue;
+      let j: ExamJob | null = null; try { j = JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { continue; }
+      if (!j || (j.runner && j.runner !== "brain-exam" && j.runner !== "cmd")) continue;
+      const res = done ? readJson<{ usd?: string | number; usdOpenai?: string | number | null }>(join(RES, `${j.label}.json`), {}) : null;
+      const st = done ? "done" as const : f.endsWith(".claimed") ? "running" as const : "queued" as const;
+      const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res);
+      if (nj) out.push(nj);
+    }
+  };
+  read(ROOT, false); read(DONE, true);
+  return out;
+}
+/** OpenAI を使う依頼を積む時の関所の決め（純に近い・列を読むだけ）。go＝積める・why＝1行。OpenAI を使わない依頼は null */
+function openaiAddGateOf(job: ExamJob, newCapUsd?: number): { go: boolean; why: string; leftUsd: number | null } | null {
+  const lite = { ...(job as unknown as QueueJobLite), createdAt: createdAtIso(job.createdAt as unknown) };
+  if (!isOpenaiNightJob(lite)) return null;
+  const cap = examOpenaiNightCapUsd();
+  const mine = newCapUsd ?? job.capUsd ?? CMD_LINE_DEFAULT_USD;
+  if (cap == null) return { go: true, why: "試験の OpenAI の晩の上限なし（EXAM_OPENAI_NIGHT_CAP_USD=off）", leftUsd: null };
+  const g = nightBudgetGate(openaiJobsForBudget(), mine, gateNowMsOf(job), cap);
+  return { go: g.go, why: `試験の OpenAI の晩（d2c52b34）: ${g.why}`, leftUsd: Math.max(0, cap - g.usedUsd - mine) };
+}
+/** 積む時: OpenAI を使う依頼に上限が無ければ積まない・今夜の OpenAI の依頼の上限の合計＋この依頼の上限が晩の上限を越えたら積まない（--force で越える） */
+function openaiAddGate(job: ExamJob): void {
+  const miss = openaiCapMissing({ ...(job as unknown as QueueJobLite), createdAt: createdAtIso(job.createdAt as unknown) });
+  if (miss && !flag("force")) throw new Error(`積まない（OpenAI の上限なし）: ${miss}（それでも積む時は --force＝1行 ${CMD_LINE_DEFAULT_USD} で数える）`);
+  const g = openaiAddGateOf(job);
+  if (!g) return;
+  if (!g.go && !flag("force")) throw new Error(`積まない（${g.why}）。上限を小さくするか次の晩へ。統括役に知らせる・急ぎなら --force`);
+  log(`  ${g.why}${g.leftUsd != null ? `・積んだ後の残り ${g.leftUsd.toFixed(2)}` : ""}${!g.go ? "（--force で越えて積む）" : ""}`);
+}
+/**
  * 回数の計画（実際に流す時と、積む時の見込みの1行で同じ物を使う）。2026-11-06 統括役（P0 8805bd74・作業員9 の EXAM_FLAKY_REPS=1 の依頼が見込み3回分 $0.18 のまま出た）:
  *   EXAM_FLAKY_REPS・EXAM_STABLE_REPS は依頼の --env を先に、無ければ係の env を読む。普通の問題は依頼の --repeat、揺れる問題は揺れの回数、安定は安定の回数
  */
@@ -680,8 +721,9 @@ async function addJob(): Promise<void> {
       const nb = nightBudgetGate(nightJobsForBudget(), p.usd, gateNowMsOf(job), capAfterReserve(rr));
       const how = { read_only: "--read-only＝$0", openai: "OpenAI の目＝別に数える", plan: "見込み", cap: "上限で数えた行あり", default: `上限の無い行は1本 $${CMD_LINE_DEFAULT_USD}` }[p.how];
       if (!nb.go && !flag("force")) throw new Error(`積まない（晩の上限）: ${nb.why}${rr.note}（cmd・${how}）。統括役に知らせる・急ぎなら --force`);
-      log(`  晩の上限（cmd・この依頼 $${p.usd.toFixed(2)}・${how}）: ${nb.why}${rr.note}${!nb.go ? "（--force で越えて積む）" : ""}`);
+      log(`  晩の上限（cmd・この依頼 ${p.usd.toFixed(2)}・${how}）: ${nb.why}${rr.note}${!nb.go ? "（--force で越えて積む）" : ""}`);
     }
+    openaiAddGate(job); // 2026-12-28 統括役（#1953・d2c52b34）: cmd の OpenAI の目も OpenAI の晩の上限で数える
   } else {
     const spec = readJson<Array<{ id: string; type: string }>>(join(cwd, "scripts/brain-exam/spec.json"), []);
     const golds = readJson<{ golds?: Array<{ id: string }> }>(join(cwd, "scripts/parts-eval/gold-20.json"), {}).golds?.map((g) => g.id) ?? [];
@@ -1060,7 +1102,8 @@ async function addJob(): Promise<void> {
         }
       } catch (e) { log(`  晩の上限（実際の比）: 数えられない（${e instanceof Error ? e.message.slice(0, 60) : e}）`); }
       if (!nb.go && !flag("force")) throw new Error(`積まない（晩の上限）: ${nb.why}${rr.note}。統括役に知らせる・急ぎなら --force`);
-      log(`  晩の上限: ${nb.why}${rr.note}${oaOnly ? "（係がすべて OpenAI＝この依頼は $0 で数える・OpenAI は別に数える）" : ""}${!nb.go ? "（--force で越えて積む）" : ""}`);
+      log(`  晩の上限: ${nb.why}${rr.note}${oaOnly ? "（係がすべて OpenAI＝この依頼は $0 で数える・OpenAI は下の OpenAI の晩で数える）" : ""}${!nb.go ? "（--force で越えて積む）" : ""}`);
+      openaiAddGate(job); // 2026-12-28 統括役（#1953・d2c52b34）
     }
     const sug = kindSuggest({ kind, switchName: base.switch, label }); if (sug) log(`  （${sug}）`);
     try { appendFileSync(join(examCacheRoot(), "exam-plans.jsonl"), JSON.stringify({ at: new Date().toISOString(), label, route: plan.route, ids: plan.ids, usd: Number(plan.cost.usd.toFixed(4)), stage: plan.stage, claude: plan.claude.ids, gate: plan.gate }) + "\n"); } catch { /* 記録できなくても積む */ }
@@ -2564,7 +2607,10 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           try {
             const { nightOpenaiEyeJob } = await import("./lib/exam-night-openai-eye");
             const oa = nightOpenaiEyeJob(nb.job, nb.day, nightOnly, process.env);
-            if (oa.job) { writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${String(oa.job.label)}.json`), JSON.stringify(oa.job, null, 1)); log(`夜の2つ目の目（OpenAI）を積んだ: ${String(oa.job.label)}（${oa.why}）`); }
+            // 2026-12-28 統括役（#1953・d2c52b34）: 試験の OpenAI の晩の上限に収まる時だけ積む（自動で積む物＝越えて積まない）
+            const fit = oa.job ? openaiAddGateOf(oa.job as unknown as ExamJob) : null;
+            if (oa.job && fit && !fit.go) log(`夜の2つ目の目（OpenAI）は積まない: ${fit.why}`);
+            else if (oa.job) { writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${String(oa.job.label)}.json`), JSON.stringify(oa.job, null, 1)); log(`夜の2つ目の目（OpenAI）を積んだ: ${String(oa.job.label)}（${oa.why}・上限 ${Number(oa.job.capUsd ?? 0).toFixed(2)}${fit ? `・${fit.why}` : ""}）`); }
             else log(`夜の2つ目の目（OpenAI）は積まない: ${oa.why}`);
           } catch (e) { log(`夜の2つ目の目（OpenAI）を飛ばした: ${e instanceof Error ? e.message : e}`); }
         }

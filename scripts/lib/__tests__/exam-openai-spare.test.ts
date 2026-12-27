@@ -23,6 +23,9 @@ const base: SpareFacts = {
   examCalls7d: calls, examTonightUsd: 0, skipped: null,
 };
 const exam7 = calls.reduce((a, c) => a + c.usd, 0);
+// 2026-12-28 統括役（#1953・竹内さんの決め d2c52b34 が 07d4d82a を置き換え）: 既定は 1晩の余りの分 $10・足し $0・今夜の上限は試験の OpenAI の1日の上限 $10 まで。
+//   12/26〜27 の形（1晩 $20＋足し $20・1日の上限なし）の数えを試す試験は、この env で前の形にして式を確かめる
+const OLD = { EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "20", EXAM_OPENAI_EXTRA_NIGHT_USD: "20", EXAM_OPENAI_NIGHT_CAP_USD: "off" };
 
 t("記録の1回あたりが無い形の事実（前の形）は幅の高い方: 余りの見込みが無ければ回さない", () => {
   const d = decideExamSpare(base, {});
@@ -35,7 +38,7 @@ t("記録の1回あたりが無い形の事実（前の形）は幅の高い方:
   assert.match(d.line, /回さない（余りの見込みが無い）/);
 });
 t("幅の低い方: 余りを残りの晩で割った今夜の上限を、1回の $ で割った回数まで", () => {
-  const d = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
+  const d = decideExamSpare(base, { ...OLD, EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
   assert.equal(d.hold, false); assert.equal(d.apply, true);
   const used = 53.67 + 84.68, burn = (30 - exam7 + 39.4) / 7, days = (base.periodEndMs - NOW) / 86_400_000;
   const spare = 500 * 0.95 - used - burn * days;
@@ -48,7 +51,7 @@ t("幅の低い方: 余りを残りの晩で割った今夜の上限を、1回�
   assert.equal(d.maxCalls, Math.floor(d.nightCapUsd / 0.057));
   assert.match(d.line, /回数 \d+$/);
   // 足しを止めれば（0）余り÷残りの晩だけ（12/26 より前と同じ数）
-  const z = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_EXTRA_NIGHT_USD: "0" });
+  const z = decideExamSpare(base, { ...OLD, EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_EXTRA_NIGHT_USD: "0" });
   assert.ok(Math.abs(z.nightCapUsd - spare / Math.ceil(days)) < 1e-6); assert.equal(z.extraCapUsd, 0);
   assert.equal(z.maxCalls, Math.floor(z.nightCapUsd / 0.057));
 });
@@ -76,8 +79,8 @@ t("1晩の上限（EXAM_OPENAI_SPARE_NIGHT_MAX_USD）・1回の $ の既定と�
   assert.equal(d.maxCalls, Math.floor(5 / SPARE_PER_CALL_USD_DEFAULT));
   const d2 = decideExamSpare({ ...base, examCalls7d: [] }, { ...Z, EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
   assert.equal(d2.perCallUsd, 0.05); assert.equal(d2.maxCalls, 100);
-  // 1晩の上限は余りの分だけに掛かる（足しは別に足す）: 既定の足し $20 で 5＋20
-  const d3 = decideExamSpare({ ...base, examCalls7d: [] }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
+  // 1晩の上限は余りの分だけに掛かる（足しは別に足す）: 前の形の足し $20 で 5＋20（12/28 からの既定は足し $0・下の d2c52b34 の試験）
+  const d3 = decideExamSpare({ ...base, examCalls7d: [] }, { ...OLD, EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "5", EXAM_OPENAI_SPARE_PER_CALL_USD: "0.05" });
   assert.equal(d3.baseCapUsd, 5); assert.equal(d3.extraCapUsd, 20); assert.equal(d3.nightCapUsd, 25); assert.equal(d3.maxCalls, 500);
 });
 // 2026-12-26 作業員W2（#1680 ②・統括役 12/26 02時「12/25 からの記録の1回あたりで・幅の高い方をやめる」）
@@ -461,14 +464,16 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
 // 2026-12-26 作業員W2（竹内さんの決め KB 07d4d82a「２０ドルまいばんつかってよい」・統括役 12/26 23時台「1晩の上限は「余り÷残りの晩」＋足し」
 //   「足しは月の枠の歯止め（$450）を越えない内側」「境目（足しちょうど・足しを越える・env が読めない）も入れて」）: 晩ごとの足し
 {
-  const LOW = { EXAM_OPENAI_SPARE_SHADOW_EST: "low" };
+  // 2026-12-28 統括役（#1953）: 足しの仕組みは env で入れた時の形として試す（既定は d2c52b34 で足し $0・下の試験）
+  const LOW = { ...OLD, EXAM_OPENAI_SPARE_SHADOW_EST: "low" };
   /** 今夜 T を使った後の事実（本当の形: 今の使用の記録にも今夜の分が入る） */
   const spend = (T: number): SpareFacts => ({ ...base, recordedUsd: base.recordedUsd! + T, examTonightUsd: T });
   const near = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) < eps;
-  t("足しの env: 無い・空＝$20・0＝止める・読めない（数でない・負・無限・単位付き）＝0 で訳", () => {
-    assert.equal(SPARE_EXTRA_NIGHT_USD_DEFAULT, 20); assert.equal(SPARE_EXTRA_ENV, "EXAM_OPENAI_EXTRA_NIGHT_USD"); assert.equal(SPARE_EXTRA_KB, "07d4d82a");
-    assert.deepEqual(extraNightUsdOf({}), { usd: 20, why: null });
-    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "  " }), { usd: 20, why: null });
+  t("足しの env: 無い・空＝$0（12/28 から・d2c52b34）・0＝止める・読めない（数でない・負・無限・単位付き）＝0 で訳", () => {
+    assert.equal(SPARE_EXTRA_NIGHT_USD_DEFAULT, 0); assert.equal(SPARE_EXTRA_ENV, "EXAM_OPENAI_EXTRA_NIGHT_USD"); assert.equal(SPARE_EXTRA_KB, "07d4d82a");
+    assert.deepEqual(extraNightUsdOf({}), { usd: 0, why: null });
+    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "  " }), { usd: 0, why: null });
+    assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "20" }), { usd: 20, why: null });
     assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "0" }), { usd: 0, why: null });
     assert.deepEqual(extraNightUsdOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: " 7.5 " }), { usd: 7.5, why: null });
     for (const v of ["abc", "-1", "Infinity", "NaN", "20ドル"]) {
@@ -500,7 +505,7 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     assert.ok(near(mid.nightCapUsd, d0.nightCapUsd));
     assert.ok(near(mid.extraUsedUsd, 5) && near(mid.extraLeftUsd, 15) && near(mid.nightLeftUsd, 15), `${mid.extraUsedUsd} ${mid.extraLeftUsd} ${mid.nightLeftUsd}`);
     assert.match(mid.line, /今夜の試験の OpenAI \$\d+\.\d\d（うち足し \$5\.00）/);
-    assert.match(mid.line, /今夜の上限 \$\d+\.\d\d（晩の初めの余り \$\d+\.\d\d÷残り \d+晩 \$\d+\.\d\d〈1晩 \$20\.00 まで〉＋竹内さんの足し 07d4d82a \$20\.00）/);
+    assert.match(mid.line, /今夜の上限 \$\d+\.\d\d〈試験の OpenAI の1日の上限なし（EXAM_OPENAI_NIGHT_CAP_USD=off）〉（晩の初めの余り \$\d+\.\d\d÷残り \d+晩 \$\d+\.\d\d〈1晩 \$20\.00 まで〉＋竹内さんの足し 07d4d82a \$20\.00）/);
     // 悪い形の自己点検: 前の数え（今の余り÷残りの晩）なら晩の途中で余りの分が縮んでいた
     const oldBase = Math.max(0, mid.spareUsd!) / mid.nightsLeft;
     assert.ok(oldBase < mid.baseCapUsd - 0.1, `前の数えは今夜の分を2度引く ${oldBase} ${mid.baseCapUsd}`);
@@ -572,4 +577,28 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     assert.match(fb, /今夜の残り \$\$\{d\.nightLeftUsd\.toFixed\(2\)\}\$\{d\.extraLeftUsd > 0 \? `（うち竹内さんの足し 07d4d82a \$\$\{d\.extraLeftUsd\.toFixed\(2\)\}）` : ""\}・1回 \$\$\{d\.perCallUsd/, "行の $ が欠けていない");
   });
 }
+// 2026-12-28 統括役（#1953・竹内さんの決め d2c52b34「試験のopenai１日１０ドルまで」・正本 exam-budget-canon）
+t("d2c52b34 の既定: 1晩の余りの分 $10・足し $0・今夜の上限は試験の OpenAI の1日の上限 $10 まで（足しの欄は出さない）", () => {
+  const d = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
+  assert.equal(d.hold, false); assert.ok(d.spareUsd! / d.nightsLeft > 10, "余り÷残りの晩は $10 を越える形で試す");
+  assert.equal(d.baseCapUsd, 10); assert.equal(d.extraCapUsd, 0); assert.equal(d.nightCapUsd, 10); assert.equal(d.extraEnvUsd, 0);
+  assert.equal(d.maxCalls, Math.floor(10 / 0.057));
+  assert.match(d.line, /今夜の上限 \$10\.00〈試験の OpenAI は1日 \$10\.00 まで・d2c52b34〉（晩の初めの余り \$\d+\.\d\d÷残り \d+晩 \$10\.00〈1晩 \$10\.00 まで〉）/);
+  assert.doesNotMatch(d.line, /竹内さんの足し|うち足し/, "足しの env が無い夜は足しの欄を出さない（07d4d82a は退役）");
+});
+t("d2c52b34 の切り: env で足しや1晩の余りの分を大きく書いても、今夜の上限は1日の上限を越えない・上限は env で変える／off で外す", () => {
+  const big = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_EXTRA_NIGHT_USD: "20", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "20" });
+  assert.equal(big.baseCapUsd, 10); assert.equal(big.extraCapUsd, 0); assert.equal(big.nightCapUsd, 10);
+  assert.match(big.line, /竹内さんの足し 07d4d82a \$0\.00〈EXAM_OPENAI_EXTRA_NIGHT_USD \$20\.00・試験の OpenAI の1日の上限 \$10\.00 の内で切った〉/);
+  const six = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_NIGHT_CAP_USD: "6" });
+  assert.equal(six.nightCapUsd, 6); assert.match(six.line, /〈試験の OpenAI は1日 \$6\.00 まで・d2c52b34〉/);
+  const small = decideExamSpare(base, { EXAM_OPENAI_SPARE_SHADOW_EST: "low", EXAM_OPENAI_SPARE_NIGHT_MAX_USD: "4" });
+  assert.equal(small.nightCapUsd, 4, "1晩の余りの分が小さければそちら");
+  const off = decideExamSpare(base, { ...OLD, EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
+  assert.ok(off.nightCapUsd > 30, `off で前の形（${off.nightCapUsd}）`);
+  // 今夜すでに $10 使った夜は回さない
+  const T = 10;
+  const used = decideExamSpare({ ...base, recordedUsd: base.recordedUsd! + T, examTonightUsd: T }, { EXAM_OPENAI_SPARE_SHADOW_EST: "low" });
+  assert.equal(used.hold, true); assert.equal(used.why, "今夜の上限を使い切った");
+});
 console.log(`exam-openai-spare ok ${ok}`);
