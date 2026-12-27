@@ -2,7 +2,8 @@
 // 実行: npx tsx app/lib/__tests__/ledger-area-dict.test.ts
 import assert from "node:assert/strict";
 import {
-  LEDGER_AREAS, LEDGER_KIND_WORDS, ledgerAreaDictProblems, ledgerAreaForWrite, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf, ledgerAreaRemapPlan, ledgerAreaTally, resolveLedgerArea,
+  LEDGER_AREAS, LEDGER_BROAD_AREAS, LEDGER_KIND_WORDS, LEDGER_SWITCH_PREFIX_AREAS, ledgerAreaDictProblems, ledgerAreaForWrite, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf,
+  ledgerAreaRemapPlan, ledgerAreaTally, ledgerSwitchHeadOf, ledgerSwitchPrefixProblems, resolveLedgerArea,
 } from "../ledger-area-dict";
 
 let pass = 0, fail = 0;
@@ -95,9 +96,10 @@ t("題から推す: 題の頭の名前（長い物から・次の字が区切り
   assert.equal(ledgerAreaFromTitleHead("土台の点検"), null, "種類の名前は頭でも分野にしない");
 });
 
-t("題から推す: 中身の語（道具→人と画面→場面→部品→改善の流れの順）", () => {
+t("題から推す: 中身の語（題で先に出た語・括弧の中は後回し・広い語は最後）", () => {
   assert.equal(ledgerAreaFromTitle("拡張が呼ぶ物件検索の口の残り（resolve-area）"), "拡張", "題の頭の名前（拡張が…）が先");
-  assert.equal(ledgerAreaFromTitle("画面の拡張で物件検索の手順を読む"), "物件検索", "頭に名前が無い時は道具の語の順（物件検索→拡張）");
+  // 12/28 統括役（#1886 ④）: 前は決まりの上から順（物件検索→拡張）。題で先に出た語を採る形に改めた（スイッチの行・括弧の中の並べた語の外れを止めるため）
+  assert.equal(ledgerAreaFromTitle("画面の拡張で物件検索の手順を読む"), "拡張", "頭に名前が無い時は題で先に出た語（拡張が先に出る）");
   assert.equal(ledgerAreaFromTitle("近い番の票のうち、正解のボタンがまだ無かった頃の AIX"), "AIX");
   assert.equal(ledgerAreaFromTitle("質の弱い所の原因を深く調べる手順（第2の竹内に聞く）"), "第2の竹内");
   assert.equal(ledgerAreaFromTitle("重い所の直し: AIX【申込へ】で申込・審査中に"), "AIX");
@@ -105,6 +107,51 @@ t("題から推す: 中身の語（道具→人と画面→場面→部品→改
   assert.equal(ledgerAreaFromTitle("作業員が sha で報告した直しが main に入る（統括役が書く）"), "改善の流れ");
   assert.equal(ledgerAreaFromTitle("quality_daily に書く所の照らし"), "物差し");
   assert.equal(ledgerAreaFromTitle("何の語も無い題"), null);
+});
+
+// 12/28 統括役（#1886 ④）: 1,131行の寄せ直しの目の読みで見つけた外れ（台帳の本物の題を短くした物）
+t("題から推す: 12/27 の目の読みの外れを止める（スイッチの行・初期費用・統括Pro・括弧の中・申込までの地図）", () => {
+  // スイッチの名前の頭（意味が1つに決まる頭だけ・長い頭から）
+  assert.equal(ledgerAreaFromTitle("BRAIN_FRESH_VOLATILE_LAST: 2026-12-02 作業員A（試験の費用の見直し）: 今回の層の材料"), "ブレイン", "説明の費用・試験でなく頭");
+  assert.equal(ledgerAreaFromTitle("IMAGE_LEDGER_ROOM_JO: 2026-12-03 作業員A（案A の土台）: 台帳の書き起こしに間取り図"), "画像", "説明の台帳でなく頭");
+  assert.equal(ledgerAreaFromTitle("COMPANY_FACT_PAYMENT_LUMP（既定 off）: 竹内さん「初期費用はカード払いなら分割できる」"), "返信", "会社の事実＝返信（長い頭 COMPANY_FACT_）");
+  assert.equal(ledgerAreaFromTitle("COMPOSE_PHRASE_CATALOG（既定 off）: feat(作業員10・土台 writer:no-phrase-catalog)"), "返信");
+  assert.equal(ledgerAreaFromTitle("W2: PREVAIX_BOUNDARY_V2 を退役の候補に（作ったまま off の整理）"), "AIX", "前に持ち主が付く形");
+  assert.equal(ledgerAreaFromTitle("APPLY_ROUTE_BACKPLAN（申込から逆算した計画を地図の材料に）"), "地図", "APPLY_ROUTE_ は地図（申込でない）");
+  assert.equal(ledgerSwitchHeadOf("BRAIN_FRESH_VOLATILE_LAST: 説明"), "BRAIN_FRESH_VOLATILE_LAST");
+  assert.equal(ledgerSwitchHeadOf("AIX ツールとの連携"), null, "_ の無い英字はスイッチでない");
+  // 頭で決まらないスイッチの行: 中身の語だけを見る（説明の「作業員」「統括役の頼み」のような広い語では推さない）
+  assert.equal(ledgerAreaFromTitle("CONDITION_RENT_NO_MAN: 2026-12-09 作業員D（統括役）: 共通の条件の読みで「万」の無い"), null, "推せない時は空のまま");
+  assert.equal(ledgerAreaFromTitle("AUTO_CUSTOMER_FROM_SENT: 2026-12-09 作業員D（統括役の頼み）: 書式の無い会話で物件を送った時"), null);
+  assert.equal(ledgerAreaFromTitle("OVERDUE_NUDGE_RULE_LINE: 作業員A（#64）: 確認の約束の後の催促の番に 結果あり→AIX"), "約束", "中身の語は題で先に出た方（約束→AIX）");
+  // 初期費用はお客様の費用（API の費用に入れない）
+  assert.equal(ledgerAreaFromTitle("フォームの家賃・初期費用・広さの欄の単位の無い数"), null);
+  assert.equal(ledgerAreaFromTitle("API の費用の見直し（1日の上限）"), "費用");
+  // 統括Pro はリアプロの拡張の型（統括のブレインでない）
+  assert.equal(ledgerAreaFromTitle("土台「統括Pro の土台 F の ✓数／全数（realpro）」の本番の数字が無い"), "物件検索");
+  assert.equal(ledgerAreaFromTitle("土台「統括の入口がブレインに届く」の決まりが無い"), "統括");
+  // 括弧の中の並べた語は後回し
+  assert.equal(ledgerAreaFromTitle("土台「統括の決めが書き手に届く」の場面ごとの決まりが無い（短いお礼・検討中・内覧・申込）"), "統括");
+  assert.equal(ledgerAreaFromTitle("次の石の欠け: ブレインの返信の向き（締めの型＝約束・内覧の誘い・申込の案内）が判断の記録に無い"), "ブレイン");
+  // 先に出た語（決まりの上下でなく）
+  assert.equal(ledgerAreaFromTitle("【11/27 竹内さん・ブレインの管理を任せる土台】朝の1枚に「ブレインの健康」: 試験と本番の費用"), "ブレイン");
+  assert.equal(ledgerAreaFromTitle("【11/27 竹内さん・地図の次の土台】管理会社の地図: 物件確認と AIX の記録"), "地図");
+  // 同じ場所で当たった時は上の行（「申込までの地図」は地図）
+  assert.equal(ledgerAreaFromTitle("土台「道筋（申込までの地図）」の物差しが場面で分かれていない（全体だけ）"), "地図");
+  // 広い語は中身の語が無い時だけ
+  assert.equal(ledgerAreaFromTitle("決めを台帳の行に書く時の統括の確かめ"), "統括", "先に出た台帳（広い語の DB）より中身の語");
+  assert.equal(ledgerAreaFromTitle("似た題の台帳の行を束ねる"), "DB", "中身の語が無い時は広い語");
+  assert.equal(ledgerAreaFromTitle("台帳の行に統括の決めを書く"), "DB", "題の頭が辞書の名前（台帳＝DB）の時は頭が先（⓪）");
+});
+
+t("スイッチの頭の表の自己点検: 今の表は 0 本・悪い表は止める（形・辞書に無い先・2回）", () => {
+  assert.deepEqual(ledgerSwitchPrefixProblems(LEDGER_SWITCH_PREFIX_AREAS, LEDGER_AREAS), []);
+  const got = ledgerSwitchPrefixProblems([["BRAIN", "ブレイン"], ["AIX_", "謎の分野"], ["FC_", "返信"], ["FC_", "返信"], ["brain_", "ブレイン"]], LEDGER_AREAS);
+  assert.ok(got.some((x) => x.includes("「BRAIN」の形")), got.join("／"));
+  assert.ok(got.some((x) => x.includes("「謎の分野」が辞書")), got.join("／"));
+  assert.ok(got.some((x) => x.includes("「FC_」が2回")), got.join("／"));
+  assert.ok(got.some((x) => x.includes("「brain_」の形")), got.join("／"));
+  assert.ok([...LEDGER_BROAD_AREAS].every((a) => LEDGER_AREAS.some((e) => e.name === a)), "広い語の分野も辞書の正式の名前");
 });
 
 t("柱の行と空の題は推さない", () => {

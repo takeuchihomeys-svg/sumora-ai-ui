@@ -51,30 +51,40 @@ export const LEDGER_AREAS: readonly LedgerAreaEntry[] = [
 /** 分野でない種類の名前（分野の欄に入っていたら空と同じ＝題から推す）。12/27: 土台 325・その他 21・信頼 8・foundation 2 */
 export const LEDGER_KIND_WORDS: readonly string[] = ["土台", "foundation", "その他", "信頼"];
 
-/** 題から推す語（上から順に見て最初に当たった分野）。
- *  見る順: ⓪ 題の頭が辞書の名前（正式・言い換え・長い物から）で、次の字が区切り（空白・記号・の を が は に で と も）＝その分野
- *  ① 点検の台本が付ける決まった頭 ② 道具の分野（物件検索・拡張・物件出し）③ 人と画面（第2の竹内・AIX）④ 場面（見積・内覧・地図・申込）⑤ 部品の語 ⑥ 改善の流れの語。
+/** 題から推す（ledgerAreaFromTitle）の見る順:
+ *  ⓪ 題の頭が辞書の名前（正式・言い換え・長い物から）で、次の字が区切り（空白・記号・の を が は に で と も）＝その分野
+ *  ① 点検の台本が付ける決まった頭（LEDGER_AREA_TITLE_HEADS）
+ *  ② スイッチの名前で始まる題（BRAIN_FRESH_… 等）は名前の頭（LEDGER_SWITCH_PREFIX_AREAS・意味が1つに決まる頭だけ）。
+ *     頭で決まらない時は ③ の語だけを見る（説明の「作業員」「台帳」のような広い語では推さない）
+ *  ③ 中身の語（LEDGER_AREA_TITLE_RULES）は題で先に出た語を採る（括弧の中は後回し・同じ場所なら上の行）
+ *  ④ 広い語（LEDGER_BROAD_AREAS＝改善の流れ・DB・物差し）は ③ が無い時だけ。
+ *  2026-12-28 統括役（#1886 ④・12/27 22:59 の目の読みで1〜2割の外れ）: 上から順に最初に当たった分野にしていた時は、
+ *    スイッチの行の説明の「作業員」「台帳」・括弧の中に並べた語・「初期費用」（お客様の費用）・「統括Pro」（リアプロの拡張）が先に当たっていた。
+ *    外れの分野は空より悪い（引いた時に別の分野に紛れる）ので、決まらない時は空のまま（毎朝の点検が数える）。
  *  「統括役」は統括（統括のブレイン）でない＝統括の語は「役」が続く時は見ない */
-export const LEDGER_AREA_TITLE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+export const LEDGER_AREA_TITLE_HEADS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^改善の流れの詰まり/, "改善の流れ"],
   [/^決めが本番に入っていない/, "改善の流れ"],
   [/^拾い直し/, "改善の流れ"],
   [/^作業場所の途中/, "改善の流れ"],
   [/^束\s*[:：]/, "DB"],
   [/^地図の弱い節/, "地図"],
-  [/物件検索|検索の順|広げて検索|リアプロ|itandi|レインズ|REINS/i, "物件検索"],
+];
+/** 中身の語（並びは同じ場所で当たった時の順）。「初期費用」はお客様の費用＝API の費用に入れない */
+export const LEDGER_AREA_TITLE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/物件検索|検索の順|広げて検索|リアプロ|realpro|統括Pro|itandi|レインズ|REINS/i, "物件検索"],
   [/拡張|Chrome|chrome-extension/i, "拡張"],
   [/物件出し/, "物件出し"],
   [/第2の竹内|第二の竹内|second-takeuchi|takeuchi_(?:thoughts|predictions|records)/i, "第2の竹内"],
   [/AIX|ピッカー/, "AIX"],
   [/見積/, "見積書"],
   [/内覧/, "内覧"],
-  [/地図|分かれ道|細かい状態|conductor_turn_vectors|scene-tree/i, "地図"],
+  [/申込までの地図|地図|分かれ道|細かい状態|conductor_turn_vectors|scene-tree/i, "地図"], // 「申込までの地図」は申込と同じ場所で当たる＝上の行の地図を採る
   [/申込/, "申込"],
   [/2通目/, "2通目"],
   [/RAG|近い事例|埋め込み|embedding/i, "RAG"],
   [/画像|写真|Vision|OCR/i, "画像"],
-  [/費用|OpenAI の枠|API の額/, "費用"],
+  [/(?<!初期)費用|OpenAI の枠|API の額/, "費用"],
   [/約束/, "約束"],
   [/試験|brain-exam|exam_runs/i, "試験"],
   [/把握|時系列|situation_now/i, "把握"],
@@ -86,6 +96,38 @@ export const LEDGER_AREA_TITLE_RULES: ReadonlyArray<readonly [RegExp, string]> =
   [/台帳|設計知見|work_items|work_log|整理/i, "DB"],
   [/流れの点検|改善の流れ|合流|作業員|係の|止まり|詰まり|連携|スイッチ/, "改善の流れ"],
 ];
+/** 広い語の分野（中身の語が当たらない時だけ・スイッチの行では使わない） */
+export const LEDGER_BROAD_AREAS: ReadonlySet<string> = new Set(["改善の流れ", "DB", "物差し"]);
+/** スイッチの名前の頭→分野（意味が1つに決まる頭だけ・長い頭から見る）。CONDITION_・SECOND_・PICKUP_ のように分野が割れる頭は書かない（③ の語で見る） */
+export const LEDGER_SWITCH_PREFIX_AREAS: ReadonlyArray<readonly [string, string]> = [
+  ["SECOND_APPEAL_", "返信"], ["SECOND_PREF_", "物件検索"], ["COMPANY_FACT_", "返信"], ["APPLY_ROUTE_", "地図"],
+  ["BRAIN_", "ブレイン"], ["AIX_", "AIX"], ["PREVAIX_", "AIX"], ["COMPOSE_", "返信"], ["FC_", "返信"], ["REPLY_", "返信"], ["ACK_", "返信"], ["WRITER_", "返信"],
+  ["IMAGE_", "画像"], ["EXAM_", "試験"], ["CONDUCTOR_", "統括"], ["ROUTE_", "地図"], ["PROMISE_", "約束"], ["VIEWING_", "内覧"], ["ESTIMATE_", "見積書"],
+  ["SEARCH_", "物件検索"], ["RAG_", "RAG"],
+];
+/** スイッチの名前で始まる題（前に「W2:」のような持ち主が付く事がある）。NFKC の後の形（：→:・（→(） */
+const SWITCH_HEAD = /^(?:W\d+\s*:\s*)?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?=$|[\s:(、・])/;
+const SWITCH_PREFIXES_LONG_FIRST = [...LEDGER_SWITCH_PREFIX_AREAS].sort((a, b) => b[0].length - a[0].length);
+/** 括弧の中を除いた題（入れ子は内から・NFKC の後の形） */
+function titleOutsideParens(t: string): string {
+  let s = t, prev = "";
+  while (s !== prev) { prev = s; s = s.replace(/\([^()]*\)/g, " "); }
+  return s;
+}
+/** 題で一番先に当たった語の分野（同じ場所なら上の行）。broad で広い語だけ・広い語でない語だけを見る */
+function earliestTitleArea(t: string, broad: boolean): string | null {
+  let best: { i: number; area: string } | null = null;
+  for (const [re, area] of LEDGER_AREA_TITLE_RULES) {
+    if (LEDGER_BROAD_AREAS.has(area) !== broad) continue;
+    const m = re.exec(t);
+    if (m && (best === null || m.index < best.i)) best = { i: m.index, area };
+  }
+  return best?.area ?? null;
+}
+/** 括弧の外で先に → 無ければ題の全部で（③ または ④） */
+function titleWordArea(t: string, broad: boolean): string | null {
+  return earliestTitleArea(titleOutsideParens(t), broad) ?? earliestTitleArea(t, broad);
+}
 
 /** 柱の行（推さない） */
 const PILLAR_HEAD = /^【絶対・柱\d+】/;
@@ -128,14 +170,38 @@ export function ledgerAreaOf(raw: string | null | undefined): { area: string | n
   return { area: null, how: "unknown", raw: r };
 }
 
-/** 題から推す（上から最初に当たった分野）。柱の行・空の題は null */
+/** スイッチの頭の表の自己点検（悪い入力を止める）: 頭は英大字と _ で終わる・先は辞書の正式の名前・同じ頭が2回無い */
+export function ledgerSwitchPrefixProblems(prefixes: ReadonlyArray<readonly [string, string]>, areas: readonly LedgerAreaEntry[]): string[] {
+  const names = new Set(areas.map((e) => e.name));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const [p, area] of prefixes) {
+    if (!/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_$/.test(p)) out.push(`頭「${p}」の形が違う（英大字で始まり _ で終わる）`);
+    if (!names.has(area)) out.push(`頭「${p}」の先「${area}」が辞書の正式の名前に無い`);
+    if (seen.has(p)) out.push(`頭「${p}」が2回`);
+    seen.add(p);
+  }
+  return out;
+}
+
+/** スイッチの名前で始まる題なら、その名前（無ければ null） */
+export function ledgerSwitchHeadOf(title: string | null | undefined): string | null {
+  return SWITCH_HEAD.exec(String(title ?? "").normalize("NFKC").trim())?.[1] ?? null;
+}
+
+/** 題から推す（見る順は LEDGER_AREA_TITLE_HEADS の上の注 ⓪〜④）。柱の行・空の題は null・決まらない時も null */
 export function ledgerAreaFromTitle(title: string | null | undefined): string | null {
   const t = String(title ?? "").normalize("NFKC").trim();
   if (!t || PILLAR_HEAD.test(t)) return null;
   const head = ledgerAreaFromTitleHead(t);
   if (head) return head;
-  for (const [re, area] of LEDGER_AREA_TITLE_RULES) if (re.test(t)) return area;
-  return null;
+  for (const [re, area] of LEDGER_AREA_TITLE_HEADS) if (re.test(t)) return area;
+  const sw = ledgerSwitchHeadOf(t);
+  if (sw) {
+    const hit = SWITCH_PREFIXES_LONG_FIRST.find(([p]) => sw.startsWith(p));
+    return hit ? hit[1] : titleWordArea(t, false);
+  }
+  return titleWordArea(t, false) ?? titleWordArea(t, true);
 }
 
 /** 書く時・寄せる時の決め: 名前が辞書にあればその正式の名前・空と種類の名前は題から推す・辞書に無い名前は推さない（辞書に足すのが先） */
