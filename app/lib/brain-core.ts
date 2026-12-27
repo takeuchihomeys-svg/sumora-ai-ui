@@ -81,6 +81,7 @@ import { viewingCheckFirst, VIEWING_CHECK_PROMISE_RE, viewingRoomVacating, threa
 import { propertyThreadEnabled } from "@/app/lib/property-thread";
 import { isAckOnlyTurn, isAckOnlyForTwoStage } from "@/app/lib/ack-topic-scope";
 import { brainSceneMaterialsEnabled, sceneActionRules, keepBrainMaterial } from "@/app/lib/brain-scene";
+import { decidedRuleRows, decidedPrinciples, decidedStaticSystem } from "@/app/lib/aix-catalog-decided"; // 2026-12-28 作業員W1（#1943・統括役 12/28「試験は (イ) で」）: AIX_CATALOG_DECIDED が on の時だけ約束へ寄せる古い行を今の決めに読み替える（呼ぶだけ・off は同じ物を返す）
 // 10巡目（10/08 竹内「AIXのボタンの種類・ピッカーの種類を分かっていたら簡単に完全にすることできる」）: AIX の全ボタン×主のピッカーの一覧と判断の順番を場面で絞って渡す（BRAIN_AIX_CATALOG=off で外す）
 import { isSceneUncertain } from "@/app/lib/aix-catalog"; import { catalogBlockWithPickerMap } from "@/app/lib/aix-picker-map-brain"; // 2026-12-11 作業員G: 一覧＋子のピッカーの1行（BRAIN_AIX_PICKER_MAP・既定 off は catalogBlockForBrain と同じ）
 import { resolveReplyScene, type ReplyScene } from "@/app/lib/reply-scene";
@@ -1483,7 +1484,7 @@ export async function loadBrainSystemInputs(): Promise<BrainSystemInputs> {
     // created_at 降順タイブレークで同 importance 内の選抜を決定的にする
     supabase
       .from("ai_reply_knowledge")
-      .select("title, content, importance")
+      .select("id, title, content, importance") // 2026-12-28 作業員W1（#1943）: id は decidedPrinciples の目印だけ（渡す文は content・importance＝今と同じ）
       .eq("category", "principle")
       .gte("importance", 9)
       .or("hypothesis_status.is.null,hypothesis_status.neq.rejected")
@@ -1557,16 +1558,16 @@ export async function loadBrainSystemInputs(): Promise<BrainSystemInputs> {
   }
 
   return {
-    promptRules: (rulesOv
+    promptRules: decidedRuleRows((rulesOv
       ? applyRulesOverlay((promptRulesResult.data ?? []) as Array<{ rule_key?: string; rule_text: string; priority: number }>, rulesOv, 20)
-      : (promptRulesResult.data ?? [])).map(({ rule_text, priority }) => ({ rule_text, priority })) as BrainSystemInputs["promptRules"],
+      : (promptRulesResult.data ?? [])) as Array<{ rule_key?: string; rule_text: string; priority: number }>).map(({ rule_text, priority }) => ({ rule_text, priority })) as BrainSystemInputs["promptRules"], // 2026-12-28 作業員W1（#1943）: 鍵が要るので .map の前に読み替える
     // 2026-10-14 区切り4 #9: 学習 cron の評価文（「原則：…」・「〜している」で終わる）は外す（材料にならず枠を食う・PRINCIPLE_EVAL_FILTER=off）
-    knowledgePrinciples: ((knowledgePrinciplesResult.data ?? []) as Array<{ title?: string | null; content: string; importance: number }>)
-      .filter((k) => !principleEvalFilterEnabled() || !isEvaluativePrinciple(k)).slice(0, 10)
+    knowledgePrinciples: decidedPrinciples(((knowledgePrinciplesResult.data ?? []) as Array<{ id?: string | null; title?: string | null; content: string; importance: number }>)
+      .filter((k) => !principleEvalFilterEnabled() || !isEvaluativePrinciple(k)).slice(0, 10))
       .map((k) => ({ content: k.content, importance: k.importance })) as BrainSystemInputs["knowledgePrinciples"],
-    boundaryPromptRules: (rulesOv
+    boundaryPromptRules: decidedRuleRows((rulesOv
       ? applyRulesOverlay((boundaryPromptRulesResult.data ?? []) as BrainSystemInputs["boundaryPromptRules"], rulesOv, 40)
-      : (boundaryPromptRulesResult.data ?? [])) as BrainSystemInputs["boundaryPromptRules"],
+      : (boundaryPromptRulesResult.data ?? [])) as BrainSystemInputs["boundaryPromptRules"]),
     boundaryTriggerRules: (boundaryTriggerRulesResult.data ?? []) as BrainSystemInputs["boundaryTriggerRules"],
     actionWinRates,
   };
@@ -1703,12 +1704,12 @@ export function buildBrainSystemBlocks(inputs: BrainSystemInputs): BrainSystemBl
   const cc = { type: "ephemeral" as const, ttl: "1h" as const };
   const blocks: BrainSystemBlock[] = [
     // ブロック[0]: 完全静的（冒頭指示・AIX_CAPABILITY_MAP・REPLY_STYLE_RULES・PHASE_TEMPLATE_HINTS・JSONスキーマ等）→ 1h キャッシュ
-    { type: "text", text: withRelativeDatesRule(STATIC_BRAIN_SYSTEM), cache_control: cc },
+    { type: "text", text: decidedStaticSystem(withRelativeDatesRule(STATIC_BRAIN_SYSTEM)), cache_control: cc }, // 2026-12-28 作業員W1（#1943）: on の時だけ静的な文の約束へ寄せる所を今の決めに（off は同じ文字列＝キャッシュの頭も同じ）
     // ブロック[1]: DB由来動的部分 → 1h キャッシュ。学習cronで更新されてもブロック[0]のプレフィックスキャッシュは無傷。
     // 空のtextブロックはAPIエラーになるため、空の場合はブロックごと省略。
     ...(dynamicText ? [{ type: "text" as const, text: dynamicText, cache_control: cc }] : []),
   ];
-  return { staticText: withRelativeDatesRule(STATIC_BRAIN_SYSTEM), dynamicText, blocks, promptRulesText, knowledgeText, boundaryText, actionWinRateText };
+  return { staticText: decidedStaticSystem(withRelativeDatesRule(STATIC_BRAIN_SYSTEM)), dynamicText, blocks, promptRulesText, knowledgeText, boundaryText, actionWinRateText };
 }
 
 /** 純関数。client.messages.create に渡す「キャッシュの鍵に入る部分」。tools・temperature は付けない・thinking は disabled 固定 */

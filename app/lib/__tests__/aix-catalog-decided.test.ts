@@ -21,9 +21,10 @@ const SCENES = [null, "ack", "considering", "question", "conditions", "property_
 const ON = { AIX_CATALOG_DECIDED: "on" };
 const blocks = (extra: Record<string, string>, map: boolean) => SCENES.flatMap((s) => [false, true].map((unc) =>
   ({ s, unc, text: catalogBlockForBrain(s as never, { env: { ...extra, ...(map ? { BRAIN_AIX_CATALOG_MAP: "on" } : {}) }, sceneUncertain: unc }) })));
-/** 竹内さんの決めで退役した行（12/27 までに）。表から引いてはいけない */
+/** 竹内さんの決めで退役した行（12/28 までに）。表から引いてはいけない（12/28: 答えの4つで退役した 5e4800fe・7efb178b・8d571448・938a9094 と 5aa28356 を足した） */
 const RETIRED_KB = ["95a09d19", "79d3d6ca", "187445ce", "3b455d67", "9c749549", "7e13c776", "76212115", "2845c395", "a0c5ecf0", "789c161c", "0796cefa",
-  "f6304045", "4b744a33", "87456221", "028554fd", "aa5280ce", "1f100556", "d61ca4e9", "e4f08880", "89c7f282"];
+  "f6304045", "4b744a33", "87456221", "028554fd", "aa5280ce", "1f100556", "d61ca4e9", "e4f08880", "89c7f282",
+  "5e4800fe", "7efb178b", "8d571448", "938a9094", "5aa28356"];
 const ID8 = /\b[0-9a-f]{8}\b/g;
 const textsOf = (r: DecidedRow) => [r.when, r.lines, r.result, r.low].filter((x): x is string => !!x);
 
@@ -50,7 +51,10 @@ ok("off: env {} と =off は同じ文", catalogBlockForBrain("question", { env: 
 const catalogKeys = new Set(AIX_CATALOG.map((e) => e.key));
 const allKb = new Set<string>();
 for (const [k, r] of Object.entries(CATALOG_DECIDED)) {
-  ok(`鍵が一覧にある: ${k}`, k === RESULT_ROW_KEY || catalogKeys.has(k));
+  // 12/28: ピッカーのあるボタンの鍵（cost_explain）は「押されない注」（low）だけが届く（when・lines はピッカーの無いボタンの時だけ使う）
+  const buttonOnly = !catalogKeys.has(k) && AIX_CATALOG.some((e) => e.aixType === k);
+  ok(`鍵が一覧にある: ${k}`, k === RESULT_ROW_KEY || catalogKeys.has(k) || buttonOnly);
+  if (buttonOnly) ok(`ピッカーのあるボタンの鍵は low だけ: ${k}`, !!r.low && !r.when && !r.lines && !r.result && !r.hide);
   ok(`中身がある: ${k}`, !!(r.hide || textsOf(r).length));
   ok(`KB の id がある: ${k}`, r.kb.length > 0);
   for (const id of r.kb) { allKb.add(id); ok(`KB の id は8字の16進: ${k} ${id}`, /^[0-9a-f]{8}$/.test(id)); ok(`退役した id を引かない: ${k} ${id}`, !RETIRED_KB.includes(id)); }
@@ -65,7 +69,13 @@ ok("分かれ道の文の中の id は SOURCE_BRANCH_KB と揃う", [...new Set(
 ok("使わないピッカーは2つ（入居日確認した・募集状況）", Object.entries(CATALOG_DECIDED).filter(([, r]) => r.hide).map(([k]) => k).sort().join(",") === "property_check_result/mgmt_availability,property_check_result/move_in_date");
 ok("誰に確認したか から外すのは画面の HIDDEN_KOSHO_WHO と同じ", [...DECIDED_WHO_HIDE].sort().join(",") === [...HIDDEN_KOSHO_WHO].sort().join(","));
 ok("要確認の3行（周辺の様子・家賃の交渉・内覧前）は触らない", !CATALOG_DECIDED["property_check_result/mgmt_surroundings"] && !CATALOG_DECIDED["property_check_result/mgmt_rent_negotiation"] && !CATALOG_DECIDED["greeting_viewing/before"]);
-ok("答え待ちの所（ペット・初期費用について）は書かない", !CATALOG_DECIDED["property_check_result/mgmt_pet"] && !CATALOG_DECIDED.cost_breakdown);
+// 12/28: 答え待ちだった4つは答えの KB で表に入った（推測で埋めていない＝答えの KB の id が付いている）
+ok("答えの出た所は答えの KB で表にある（ペット 0a644df5・保証会社 35d1f954・審査の不安 340593e9・初期費用 ac8af1c6）",
+  !!CATALOG_DECIDED["property_check_result/mgmt_pet"]?.kb.includes("0a644df5") && !!CATALOG_DECIDED["property_check_result/mgmt_parking"]?.kb.includes("0a644df5")
+  && !!CATALOG_DECIDED["property_check_result/mgmt_guarantor"]?.kb.includes("35d1f954") && !!CATALOG_DECIDED.guarantor_info?.kb.includes("340593e9")
+  && !!CATALOG_DECIDED.cost_breakdown?.kb.includes("ac8af1c6") && !!CATALOG_DECIDED.cost_explain?.kb.includes("ac8af1c6") && !!CATALOG_DECIDED["estimate_sheet/single"]?.kb.includes("ac8af1c6"));
+ok("資料に無い条件は「確認させて頂きます」を挟まない（ペット・駐車場の行に 0a644df5 の線）",
+  ["property_check_result/mgmt_pet", "property_check_result/mgmt_parking"].every((k) => /間に「管理会社に確認します」の返信を入れない/.test(textsOf(CATALOG_DECIDED[k]).join(""))));
 
 // ── ③ 分かれ道の形 ──
 {
@@ -94,7 +104,12 @@ ok("on: 使わないピッカーが消える", onAll.every((b) => !b.text.includ
   const order = q.split("\n").slice(0, 7);
   ok("on: 判断の順番の②に資料の事実の例外（その場に）", (order.find((l) => l.startsWith("② ")) ?? "").includes("ただし、送った物件の資料に書いてある事実を聞かれた番は返信にせず AIX【物件について】"));
   ok("on: ⑤に 物件について", (order.find((l) => l.startsWith("⑤ ")) ?? "").includes("AIX【物件について】"));
-  ok("on: ①③④の行は今まで通り", ["① ", "③ ", "④ "].every((p) => order.find((l) => l.startsWith(p)) === AIX_DECISION_ORDER.split("\n").find((l) => l.startsWith(p))));
+  ok("on: ①④の行は今まで通り", ["① ", "④ "].every((p) => order.find((l) => l.startsWith(p)) === AIX_DECISION_ORDER.split("\n").find((l) => l.startsWith(p))));
+  {
+    const o3 = AIX_DECISION_ORDER.split("\n").find((l) => l.startsWith("③ ")) ?? "", n3 = order.find((l) => l.startsWith("③ ")) ?? "";
+    ok("on: ③は元の文のまま、資料に無い条件の例外を後ろに足す（12/28 0a644df5・cd550b96・35d1f954・1a149e22）",
+      !!o3 && n3.startsWith(o3) && n3.length > o3.length && ["0a644df5", "cd550b96", "35d1f954", "1a149e22"].every((id) => n3.slice(o3.length).includes(id)), n3.slice(o3.length, o3.length + 80));
+  }
   ok("on: 要確認の 周辺の様子 は今まで通り", q.includes("（mgmt_surroundings）: 日当たり・音・周辺の様子を現地で見た／管理会社に聞いた結果｜資料の説明文だけで答えられる時は返信"));
   ok("on: 結果のピッカーの行は表の文", q.includes(`）: ${CATALOG_DECIDED[RESULT_ROW_KEY].result}`));
 }
@@ -102,8 +117,15 @@ ok("on: 使わないピッカーが消える", onAll.every((b) => !b.text.includ
   const seen = [...onAll, ...onOcc].map((b) => b.text).join("\n");
   for (const t of dt) ok(`on: 表の文はどこかの場面の一覧に届く: ${t.slice(0, 30)}`, seen.includes(t));
 }
-ok("decisionOrderDecided: ②⑤ の無い文は変えない", decisionOrderDecided("① あ\n③ い") === "① あ\n③ い");
-ok("decisionOrderDecided: 変わるのは②⑤の2行だけ", decisionOrderDecided(AIX_DECISION_ORDER).split("\n").filter((l, i) => l !== AIX_DECISION_ORDER.split("\n")[i]).length === 2);
+ok("decisionOrderDecided: ②③⑤ の頭の無い文は変えない", decisionOrderDecided("① あ\n③ い") === "① あ\n③ い");
+ok("decisionOrderDecided: 変わるのは②③⑤の3行だけ", decisionOrderDecided(AIX_DECISION_ORDER).split("\n").filter((l, i) => l !== AIX_DECISION_ORDER.split("\n")[i]).length === 3);
+{
+  // 判断の順番に足した文の id は DECISION_ORDER_KB と揃う（変わった行の id から元の文にある id を引く）
+  const base = AIX_DECISION_ORDER.split("\n"), dec = decisionOrderDecided(AIX_DECISION_ORDER).split("\n");
+  const baseIds = new Set(base.join("\n").match(ID8) ?? []);
+  const fresh = [...new Set(dec.filter((l, i) => l !== base[i]).join("\n").match(ID8) ?? [])].filter((id) => !baseIds.has(id)).sort().join(",");
+  ok("判断の順番に足した文の id は DECISION_ORDER_KB と揃う", fresh === [...new Set(DECISION_ORDER_KB)].filter((id) => !baseIds.has(id)).sort().join(","), `${fresh} / ${[...DECISION_ORDER_KB].join(",")}`);
+}
 
 // ── ⑤ 自己点検が悪い入力で止まる ──
 ok("悪い入力: 古い型の行を拾う", oldMaterialReplyLines("    ・駐車場について（mgmt_parking）: 有無｜資料に駐車場の空き・料金がある時は返信（8巡目）").length === 1);
