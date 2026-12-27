@@ -5,7 +5,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { screeningSensitiveSignal } from "../screening-sensitive";
-import { SCREENING_STATIC_TEXTS_EXTRA, stripScreeningStaticExtra } from "../screening-static-texts-extra";
+import { SCREENING_STATIC_TEXTS_EXTRA, stripScreeningStaticExtra, screeningStaticExtraOn } from "../screening-static-texts-extra";
+import { buildContractTermsNote } from "../contract-terms-question";
+import { GUARANTOR_TYPE_SCREENING_NOTE, GUARANTOR_TYPE_SENTENCE, GUARANTOR_CHECK_SENTENCE } from "../guarantor-companies";
+import { AIX_PICKERS } from "../aix-pickers";
+import { deskInputLabel } from "../aix-desk-cards-build";
 import { stripScreeningStaticTexts } from "../screening-static-texts";
 import { buildPhaseProhibitionNote } from "../line-reply-prompts";
 import { GUIDE_WHY } from "../check-order-guide";
@@ -18,7 +22,8 @@ const src = (f: string) => readFileSync(join(__dirname, "..", f), "utf8");
 // 2026-12-15 作業員W4: 手で書いた7本＋本質の帯の出所の札（answer-source の7種類＋スタッフだけの3つ＝10本）
 // 2026-12-24 W1: rt-main-1223 のログで残った決まりの文・資料の字 4本を末尾に（前の18本の並びは変えない）
 // 2026-12-25 W1（統括役の決め・DB の文の例外）: そのうちナレッジ f73752d8 の1本を外した（お客様の文の写しを持つ行）＝21本
-ok(SCREENING_STATIC_TEXTS_EXTRA.length === 21, `21本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
+// 2026-12-28 作業員W1（台帳 #1972・案A）: 元の定義から取る2本（信用系の種類の説明・札の入力欄の国籍の欄）を末尾に＝23本（前の21本の並びは変えない）
+ok(SCREENING_STATIC_TEXTS_EXTRA.length === 23, `23本（${SCREENING_STATIC_TEXTS_EXTRA.length}）`);
 ok(SCREENING_STATIC_TEXTS_EXTRA.slice(7, 17).every((x) => x.startsWith("［出所: ") && x.endsWith("・")), "8本目から出所の札");
 const [t2Missing, t8Why, allowNote, k1Line, deskCard, screeningPickerLabels, screeningTitle] = SCREENING_STATIC_TEXTS_EXTRA;
 
@@ -116,5 +121,58 @@ ok(screeningSensitiveSignal(stripScreeningStaticExtra("- 答えの書き方（�
   ];
   for (const l of custLines) ok(screeningSensitiveSignal(stripScreeningStaticTexts(stripScreeningStaticExtra(l, true))) !== null, `お客様の文は残る: ${l.slice(0, 24)}`);
   ok(condTags.length >= 30 && echoNote.length >= 8 && knowC4.length >= 8, "どれも8字以上（お客様の文と重ならない長さ）");
+}
+// ─── 2026-12-28 作業員W1（台帳 #1972・統括役 12/28 の決め 案A: 写しでなく元の定義から取る・どちらの定義も変えない・網の RULES は緩めない・本番の文は1字も変えない）───
+//   ① 元とずれたら落ちる: 22本目＝guarantor-companies の信用系の種類の説明（末の！を外した物）・23本目＝aix-pickers の国籍の欄を札の入力欄の形（deskInputLabel）でつないだ物
+//   ② 試験（deepseek-all）で表が on なら、札の竹内さんの番・送った文・契約条件の型・札の入力欄の同じ字は網に当たらない。表を off にする・その1本だけ抜くと当たる。本番（段 off）は今まで通り当たる
+//   ③ 元に無い文・言い回しの違う同じ種類の文・お客様の滞納や外国籍は当たったまま（作り文だけ・お客様の文は写さない）
+{
+  const [shinyouNote, nationalityInput] = SCREENING_STATIC_TEXTS_EXTRA.slice(21);
+  // ① 元の定義と同じ字（元が変われば足し分も変わる・札の行の形が変われば落ちる）
+  ok(shinyouNote === GUARANTOR_TYPE_SCREENING_NOTE.shinyou.replace(/[！!]+$/u, "") && GUARANTOR_TYPE_SCREENING_NOTE.shinyou.startsWith(shinyouNote) && shinyouNote.length >= 30, "① 22本目は guarantor-companies の信用系の種類の説明（末の！を外した物）");
+  ok(screeningSensitiveSignal(shinyouNote)?.category === "借金・滞納・信用", "① 22本目は網に当たる字（外す訳がある）");
+  const natPickers = Object.values(AIX_PICKERS).flatMap((x) => x.pickers).filter((x) => x.key === "screening_nationality");
+  ok(natPickers.length === 1 && nationalityInput === deskInputLabel(natPickers[0]), "① 23本目は国籍の欄を札の入力欄の形（aix-desk-cards-build の deskInputLabel）でつないだ物");
+  ok(screeningSensitiveSignal(nationalityInput)?.category === "国籍・在留", "① 23本目は網に当たる字（外す訳がある）");
+  ok(src("aix-desk-cards-build.ts").includes(".map((p) => deskInputLabel(p))"), "① 札の入力欄の行は deskInputLabel で作る（形は1か所）");
+  const extraSrc = src("screening-static-texts-extra.ts");
+  ok(!extraSrc.includes(shinyouNote) && !extraSrc.includes(nationalityInput) && !extraSrc.includes("信用系「"), "① 足し分のファイルに元の字の写しが無い（import で取る・前の写しの1本も無い）");
+  // ② 試験の口（llm-alt-provider の網と同じ式: 全部の通をつないで stripScreeningStaticTexts してから screeningSensitiveSignal）
+  ok(src("llm-alt-provider.ts").includes('screeningSensitiveSignal(stripScreeningStaticTexts((body.messages ?? []).map((m) => flattenContent(m.content) ?? "").join("\\n")))'), "② llm-alt-provider の網の式が同じ");
+  const gate = (msgs: string[], env: Record<string, string>) => {
+    const keys = ["LLM_TEST_MODE", "SCREENING_STATIC_TEXTS_EXTRA"] as const;
+    const saved = keys.map((k) => process.env[k]);
+    for (const k of keys) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
+    try { return screeningSensitiveSignal(stripScreeningStaticTexts(msgs.join("\n"))); }
+    finally { keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }); }
+  };
+  const exam = { LLM_TEST_MODE: "deepseek-all" };
+  const contractNote = buildContractTermsNote({ name: "テスト館", roomNo: "101" }, [{ topic: "guarantor_company", route: "material", facts: ["全保連（信用系）"], why: "資料に記載" }]);
+  ok(contractNote.includes(shinyouNote), "② 契約条件の材料（保証会社・資料に記載あり）に同じ1文がある");
+  // 札の行の形（竹内さんの番は 160字で切れる＝末の！が落ちる形も）・送った文・入力欄の行（作り文）
+  const calls: Array<[string, string[]]> = [
+    ["札の竹内さんの番", ["【候補の担当の札】", `竹内さんの番: 客「保証会社はどこですか？」→「・テスト館${GUARANTOR_TYPE_SENTENCE.shinyou("テスト保証")}」`]],
+    ["札の竹内さんの番（末で切れた形）", ["【候補の担当の札】", `竹内さんの番: 客「保証会社は？」→「テスト館の保証会社はテスト保証と${shinyouNote}」`]],
+    ["会話の送った文", ["[スタッフ 12/01 10:00] ご確認ありがとうございます！", `[スタッフ 12/01 10:01] テスト館${GUARANTOR_TYPE_SENTENCE.shinyou("テスト保証")}`]],
+    ["契約条件の型", ["材料:", contractNote]],
+    ["札の入力欄の行", [`入力欄・確認事項: 保証人（保証人あり／保証人なし（保証会社のみ））／${nationalityInput}／審査の見込み（審査に出せる（前向き））`]],
+  ];
+  ok(screeningStaticExtraOn(exam), "② deepseek-all の試験では表が on");
+  for (const [k, c] of calls) {
+    ok(gate(c, exam) === null, `② 表 on（deepseek-all）なら止まらない: ${k}`);
+    ok(gate(c, { ...exam, SCREENING_STATIC_TEXTS_EXTRA: "off" }) !== null, `② 表を off にすると止まる: ${k}`);
+    ok(gate(c, {}) !== null, `② 本番（LLM_TEST_MODE なし・段 off）は今まで通り当たる: ${k}`);
+  }
+  for (const drop of [shinyouNote, nationalityInput]) {
+    const c = calls.find(([k]) => (drop === shinyouNote ? k === "札の竹内さんの番" : k === "札の入力欄の行"))![1];
+    let t = c.join("\n"); for (const x of SCREENING_STATIC_TEXTS_EXTRA.filter((y) => y !== drop)) t = t.split(x).join(" ");
+    ok(screeningSensitiveSignal(stripScreeningStaticExtra(t, false)) !== null, `② 表からその1本だけ抜くと止まる（壊す: 足し分が消えると戻る）: ${drop.slice(0, 8)}`);
+  }
+  // ③ 当たったままの物（作り文）
+  ok(gate([`テスト館${GUARANTOR_CHECK_SENTENCE.shinyou("テスト保証")}`], exam)?.category === "借金・滞納・信用", "③ 言い回しの違う同じ種類の文（物件確認した の型）は外れない＝一字どおり");
+  ok(gate(["テスト系の保証会社となり、信用情報を見る審査ではありません"], exam)?.category === "借金・滞納・信用", "③ 元に無い種類の説明（作り文）は当たったまま");
+  ok(gate([...calls[0][1], "お客様: 前に家賃の滞納があって審査が不安です"], exam)?.category === "借金・滞納・信用", "③ 同じ呼び出しのお客様の滞納は当たる");
+  ok(gate([...calls[4][1], "お客様: 私は外国籍なのですが借りられますか"], exam)?.category === "国籍・在留", "③ 同じ呼び出しのお客様の外国籍は当たる");
+  ok(gate([`お客様: 「${shinyouNote}」とのことですが、私は前に滞納があります`], exam)?.category === "借金・滞納・信用", "③ お客様が同じ1文を引いても、お客様の滞納は当たる");
 }
 console.log(`screening-static-texts-extra ok ${n}`);
