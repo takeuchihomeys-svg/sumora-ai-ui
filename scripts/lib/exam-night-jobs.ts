@@ -41,9 +41,14 @@ export const EXAM_FIX_LOOP_STEP: { name: string; args: string[]; timeoutMin: num
  *  LLM 0・DB は軽い読み（原因の行 約260・station_map 約820・30日の回 約200）と確かな物の書き込みだけ（1回 20 を超える案は1つも当てない・当てる前に控え・戻す道 --revert）。
  *  止める: STATION_LEARN_APPLY=off（案だけ）。点検は流れの点検 station_learn_closing（要約 exam-cache/station-learn/summary.json の新しさ・戻した数） */
 export const STATION_LEARN_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "駅の学び（確かな物だけ当てる・#1445・KB b7a0c71e）", args: ["scripts/station-miss-learn.ts", "--apply-sure"], timeoutMin: 3 };
+/** 2026-12-27 作業員W1（台帳 #1771・柱6・竹内さん d9c1b1f7・統括役 12/27 6時台「鎖の段は枝に用意しておいて OK です（合流は答えの後）」）:
+ *  AIX をデータベースで管理する表（aix_registry＝ボタン×ピッカーに1行・aix_press_whys＝竹内さんの押した番に1行）を作り直し、quality_daily aix_registry:red に1日1行（上書き）。
+ *  朝に回す＝竹内さんの番の表（conductor_turn_vectors・Vercel の cron 01:50）の後。LLM 0・DB は軽い読み（.range の頁・本番 12/27 で約7秒）と2つの表の上書き
+ *  （古い行は is_current=false・消さない）。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。止まったら quality-chain-health の NIGHT_JOBS が赤 */
+export const AIX_REGISTRY_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX をデータベースで管理する表（aix_registry・quality_daily aix_registry:red・#1771）", args: ["scripts/aix-registry-build.ts", "--write"], timeoutMin: 5 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */

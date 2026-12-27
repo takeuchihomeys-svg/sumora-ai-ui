@@ -8,6 +8,9 @@
 import { catalogBlockForBrain } from "./aix-catalog";
 import { aixPickerMapLine, aixPickerMapOn } from "./aix-map";
 import { AIX_PICKER_MAP_HEAD } from "./aix-picker-map-mark";
+// 2026-12-27 作業員W1（#1771・BRAIN_AIX_REGISTRY_FACTS・既定 off）: AIX をデータベースで管理する表の事実（竹内さんの番・ブレインの当たり・違った時の判断）をボタンの行の下に
+import { aixRegistryFactsOn, appendRegistryFacts, registryFactsCache } from "./aix-registry-facts";
+import { kickRegistryFacts } from "./aix-registry-facts-server";
 
 type Env = Record<string, string | undefined>;
 /** 足す行の合計の上限（字）。プロンプトを膨らませすぎない */
@@ -34,5 +37,9 @@ export function appendPickerMap(block: string, env?: Env): string {
 }
 /** brain-core の一覧の呼び出しの差し替え先（引数は catalogBlockForBrain と同じ） */
 export function catalogBlockWithPickerMap(scene: Parameters<typeof catalogBlockForBrain>[0], o: Parameters<typeof catalogBlockForBrain>[1] = {}): string {
-  return appendPickerMap(catalogBlockForBrain(scene, o), o?.env);
+  const block = appendPickerMap(catalogBlockForBrain(scene, o), o?.env);
+  // 表の事実（BRAIN_AIX_REGISTRY_FACTS・既定 off＝ここで返る・DB の読み 0）。on の時は読みを待たずに kick し、置き場にある事実だけ足す（無い・読めない時は一覧のまま）
+  if (!aixRegistryFactsOn(o?.env)) return block;
+  kickRegistryFacts(o?.env);
+  return appendRegistryFacts(block, registryFactsCache()?.rows ?? null);
 }

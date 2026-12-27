@@ -11,6 +11,7 @@
 // スイッチ: BRAIN_AIX_CATALOG_MAP（既定 off＝catalogBlockForBrain は1文字も変わらない・on の時だけ各ボタンの頭の行をこの表から作り、種類との対応の1段を足す）。
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 import { pickerMapMarkInto } from "./aix-picker-map-mark"; // 2026-12-11 作業員G: BRAIN_AIX_PICKER_MAP の印（import なしの部品＝輪にならない）
+import { registryFactsMarkInto } from "./aix-registry-facts"; // 2026-12-27 作業員W1（#1771）: BRAIN_AIX_REGISTRY_FACTS の印（staged-global だけを読む部品＝輪にならない）
 
 type Env = Record<string, string | undefined>;
 export function aixCatalogMapEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -255,6 +256,7 @@ export function catalogMapIntro(): string {
  */
 export function catalogMapMarkInto(marks: Record<string, number>, catalogText: string): void {
   const t = catalogText ?? "";
+  registryFactsMarkInto(marks, t); // 2026-12-27 作業員W1（#1771）: 表の事実の行（BRAIN_AIX_REGISTRY_FACTS）が一覧に届いた番の印 aix_registry_facts＝足した行の数
   pickerMapMarkInto(marks, t); // 2026-12-11 作業員G: 子のピッカーの1行（BRAIN_AIX_PICKER_MAP・aix-picker-map-brain）が届いた番の印 aix_picker_map（表の印とは別）
   if (!t.includes(catalogMapIntro().split("\n")[0])) return;
   const n = t.split("［情報の種類 ").length - 1;

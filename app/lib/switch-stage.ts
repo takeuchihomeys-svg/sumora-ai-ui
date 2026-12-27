@@ -204,6 +204,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CONDUCTOR_INTAKE_DS_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（同）: 入口の統括の5番に1番の DeepSeek の比べ（記録だけ）に、素の文でなく maskPIIForAlt で名前・電話を伏せた写しを渡す（日付は残す）。Sonnet の読みは変えない。既定 on・止めるのは表の off
   { name: "CONDUCTOR_INTAKE_DS_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の決め 12/24 11:10・75da346a の記録だけの1週間は 11/11 で終わり）: 入口の統括の5番に1番の DeepSeek との比べ（記録だけ・答えに使わない）を on の時だけにする。既定 off＝比べない（Sonnet の読みは1字も変わらない）。on の時の伏せは CONDUCTOR_INTAKE_DS_MASK
   { name: "SHADOW_DS_SKIP_LABEL", defaultStage: { kind: "off" } }, // 2026-12-16 作業員W3: DeepSeek の影の門（申込の書類・個人の値）で回さなかった行の名前を SHADOW_DS_SKIP に分ける（SHADOW_PREFLIGHT_NO_MARK の error 91 の正体）
+  { name: "BRAIN_AIX_REGISTRY_FACTS", defaultStage: { kind: "off" } }, // 2026-12-27 作業員W1（#1771・竹内さん d9c1b1f7・統括役 12/27 の OK「読む所の配線を進めて OK・既定 off」）: AIX をデータベースで管理する表の事実（竹内さんの番・ブレインの当たり・違った時の判断）をブレインの AIX の一覧のボタンの行の下に1行（app/lib/aix-registry-facts.ts・印 aix_registry_facts）
   { name: "BRAIN_AIX_PICKER_MAP", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（竹内さん 12/10 P1「AIXのボタンとそれぞれのピッカーの内容の把握…」）: AIX の地図の子のピッカーの1行をブレインに渡す案（aix-map.aixPickerMapLine・呼ぶ所はまだ無い）
   { name: "BRAIN_SHADOW_MULTI_PREFLIGHT", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の承認・影の比べの対象を足す）: 下見で回してよい候補を全部 on にして印の出た対象から1つ選ぶ（off は今までどおり対象を1つ選んでから下見）
   { name: "BRAIN_SHADOW_COMPARE", defaultStage: { kind: "off" } }, // 2026-12-06 作業員A（竹内さんの決め「本番の会話で影の比べ」）: 本番の判断の後ろで shadow_targets の直し1つを on にした判断を裏で作り記録だけ（書き込まない・1日 $3）
