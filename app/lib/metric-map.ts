@@ -138,7 +138,7 @@ export const COUNT_VERSION: Record<string, string> = {
  *   （ROUTE_PROGRESS_FULL_TURNS・scripts/lib/route-full-turns.ts）が on の日から v7 を前に足す（off の日は今の版のまま＝毎朝の「数え方の版が変わった」は on にした日に1回だけ出る）。
  *   この部品は純のまま（スイッチは呼ぶ側が読んで routeFullTurns に渡す＝画面からも読まれる lib に switch-stage を入れない）
  */
-export const ROUTE_FULL_TURNS_VERSION = "v7 12/25〜（ROUTE_PROGRESS_FULL_TURNS を on にした日から）番を全部の記録の番に揃えた（最初の通が AIX・従業員の後に竹内さんが続けた・追客の番も数える・turn-segments の正本）";
+export const ROUTE_FULL_TURNS_VERSION = "v7 12/28〜（ROUTE_PROGRESS_FULL_TURNS を on にした日から）番を全部の記録の番に揃えた（最初の通が AIX・従業員の後に竹内さんが続けた・追客の番も数える・turn-segments の正本）";
 export const ROUTE_FULL_TURNS_METRICS: readonly string[] = ["route:next_match_60d", "route:progress_60d"];
 export function countVersionOf(metric: string, o: { routeFullTurns?: boolean } = {}): string | null {
   const base = COUNT_VERSION[metric] ?? null;

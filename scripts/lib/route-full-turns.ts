@@ -4,19 +4,19 @@
 //   統括役「竹内さんの全部の番を数える物差しにします（12/24『4週間の縛りがボトルネック』・作戦の表が最優先）。
 //   形: 記録だけのスイッチ（名前は任せます・既定 off）で、旧と新の2つの数を3日並べて出し、3日以内に on にします」
 //   「地図の一致の数が変わるので、台帳の見込みの欄（forecast）は新しい数で始め直し、変わった日を1行残してください」
-//   スイッチ ROUTE_PROGRESS_FULL_TURNS（app/lib/switch-stage.ts の名簿・記録だけ・既定 off）:
+//   スイッチ ROUTE_PROGRESS_FULL_TURNS（app/lib/switch-stage.ts の名簿・記録だけ・12/28 から既定 all＝台帳 #1711・4晩並べた後）:
 //     off＝監査の主の json・数は旧の番（今と同じ）。新の番も同じ晩に作り、2つの数を compare.jsonl に1行ずつ並べる（横の json に新の番の行）
 //     on ＝主が新の番（route:next_match_60d・route:progress_60d と、同じ json を読む駅ごとの数が全部変わる＝数え方の版 v7）。旧の数も並べ続ける
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { stagedOn, STAGE_OFF } from "../../app/lib/switch-stage";
+import { stagedOn, STAGE_ALL } from "../../app/lib/switch-stage";
 import { buildTree, routeTurnsOf, routeProgressTurnsOf, rootOf, ROUTE_GOOD, type RouteTurnRow } from "../../app/lib/metric-map";
 import { examCacheRoot } from "./llm-cassette";
 
 export const ROUTE_FULL_TURNS_SWITCH = "ROUTE_PROGRESS_FULL_TURNS";
-/** 切り替えが今 on か（段の名簿・env の ROUTE_PROGRESS_FULL_TURNS=on／_STAGE=all・既定 off） */
+/** 切り替えが今 on か（段の名簿・既定 all＝12/28 から・止める時は env の ROUTE_PROGRESS_FULL_TURNS=off／_STAGE=off。名簿の既定と同じ値にする） */
 export function routeFullTurnsOn(env: Record<string, string | undefined> = process.env): boolean {
-  return stagedOn("ROUTE_PROGRESS_FULL_TURNS", env, STAGE_OFF);
+  return stagedOn("ROUTE_PROGRESS_FULL_TURNS", env, STAGE_ALL);
 }
 /** 台本の引数の上書き（--full-turns／--old-turns・比べの試し用）。無ければ null＝切り替えに従う */
 export function turnsModeArg(argv: readonly string[]): "full" | "old" | null {

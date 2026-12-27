@@ -37,7 +37,7 @@ import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf, hourCapOf as dbHourCapOf, expectedReadsOf, paceWhyOf, type PaceResult } from "./lib/db-throttle.cjs";
 import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNightOut } from "./lib/night-out"; // 2026-12-02 作業員L 2代目: 晩の段の出力を残す
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
-import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
+import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, SELF_IMPROVE_TIMEOUT_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
 import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, nearPrepEnvStrict, nearRanCountsOf, nearRanVerText, ranFromNotes, readNearRanAt, readPrepOutcome, readTableNotesIn, snapDayOf, withNotesRan } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
 import { cmdLabelsOf, collectJobMatMissLegs, matMissLaneOf, matMissLegsLogLine, matMissLegsOn, writeMatMissLegs } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 依頼の終わりに脚ごとの鍵が要る読みの欠けを quality_daily へ
@@ -2731,7 +2731,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           //   夜の SumoraExamNight の checkout の後に main へ入った台本は、次の夜まで毎朝の1枚に届かなかった）。合わせられなくても毎朝の1枚は今のまま流す（止めない）
           { const sy = syncExamWorktree(process.cwd()); if (sy.line) log(`  毎朝の1枚の前: ${sy.line}`); }
           const t0 = Date.now();
-          const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 25 * 60_000 });
+          // 2026-12-28 統括役（台帳 #1985・竹内さん「時間切れならじかんぎれにならないようにする」）: 長さが 1,202→1,335秒（12/24〜12/27）と伸び、12/28 の1回目が
+          //   25分で切られた（出力は途中まで）→ 上限 40分。段ごとの秒を出して遅い段を削るのは #1985 の続き（上限を延ばすだけで終わらせない）
+          const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", "scripts/self-improve.ts", "--write"], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: SELF_IMPROVE_TIMEOUT_MIN * 60_000 });
           writeFileSync(siFile, JSON.stringify(selfImproveDoneMark(siTry, r.status, Date.now())));
           // 2026-12-24 夜 作業員W1（#1642）: 落ちた訳を残す。12/15〜12/23 は「終わりの番号 1・4秒」だけで、訳（鍵が無い・supabaseKey is required）がどこにも無かった
           //   （起動の時の落ちは self-improve の catch より前＝cron_run_logs にも出ない）。出力は前の晩の置き場 night-out/<晩>/self-improve.txt（流れの点検の
