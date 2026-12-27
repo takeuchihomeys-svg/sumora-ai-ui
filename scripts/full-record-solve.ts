@@ -128,9 +128,12 @@ function summarize(): void {
  *   文の判定は見張りと同じ読み（matchDraft）＝見張りと同じ段の表（rollout_overrides）を1回読む事がある（ほかの DB は読まない）
  *   2026-12-27 作業員W2（#1698・統括役 12/27 08:1x の承認「欠けた行に印を付け、一致・解けなかった・比べ・送り先のどれにも数えない。--plan では解いていない扱い。書き済みの34行は、控えを取ってから印だけ付け直す」）:
  *   brain-exam の <label>.matmiss.json（鍵が要る読みの欠け）で行に matMiss（欠けた回）。--write の時は、もう書いた同じ回の行の印も揃える（控え solves.jsonl.bak-<時刻>・ほかの行は文のまま）
+ *   2026-12-27 作業員W2（#1835・統括役 12/27 08:5x の決め「歯止めで止めた番の印: 止まった段に頼る物差しだけ数えから外す」）: 止めた呼び出しの名札で行に blocked（問題ごとの名札）。
+ *   読む物は brain-exam の <label>.blocked.json（今の版）→ 無ければ係の口 exam-queue/results/<label>.out.log（古い版で流れた回・レーンで結ぶ）。どちらも無い＝印を付けない。
+ *   欠けた読みの名（matmiss.json の byProblemName）があれば行に matMissNames（書き方の例だけの欠けを朝に別に数える）
  */
 async function collect(): Promise<void> {
-  const { parseSolveRun, remarkSolveLines, solveMatMissOf, solveRowsOf, solveRunFileOf, solveRunNameOf, solvePartOf } = await import("./lib/full-record-solve-night");
+  const { parseSolveRun, remarkSolveLines, solveBlockedOf, solveBlockedOfLog, solveBlockedTagsOf, solveMatMissOf, solveRowsOf, solveRunFileOf, solveRunNameOf, solvePartOf } = await import("./lib/full-record-solve-night");
   const pt = solvePartOf(arg("part"));
   if (pt.why) { console.error(pt.why); process.exitCode = 2; return; }
   const dir = SOLVE_DIR(root, PROVIDER);
@@ -155,20 +158,31 @@ async function collect(): Promise<void> {
   let mmRaw: unknown = null;
   try { const mf = join(resDir, `${run.label}.matmiss.json`); if (existsSync(mf)) mmRaw = JSON.parse(readFileSync(mf, "utf8")); } catch { mmRaw = null; }
   const mm = solveMatMissOf(mmRaw);
+  // 止めた呼び出しの名札（#1835）: <label>.blocked.json → 無ければ係の口のログ（古い版の brain-exam で流れた回）→ どちらも無い＝記録なし
+  let blk = solveBlockedOf(null);
+  try { const bf = join(resDir, `${run.label}.blocked.json`); if (existsSync(bf)) blk = solveBlockedOf(JSON.parse(readFileSync(bf, "utf8"))); } catch { blk = solveBlockedOf(null); }
+  if (!blk.has) { try { const lf = arg("blocked-log") || join(root, "exam-queue", "results", `${run.label}.out.log`); if (existsSync(lf)) blk = solveBlockedOfLog(readFileSync(lf, "utf8")); } catch { blk = solveBlockedOf(null); } }
+  const blockedOf = blk.has ? (id: string) => solveBlockedTagsOf(blk, id) : null;
   const { rows: existing } = readSolveRows(root, PROVIDER);
-  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null });
+  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null, matMissNamesOf: mm.named ? mm.names : null, blockedOf });
   const models = [...new Set(out.rows.map((r) => r.model ?? "不明"))].join("・") || "—";
   const usd = Math.round(out.rows.reduce((a, r) => a + (Number(r.usd) || 0), 0) * 10_000) / 10_000;
   console.log(`全部の記録の物差し 夜の回 ③ 行にする（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・印 ${run.label}・版 ${run.ref}・${providerHead()}${run.part ? `・回の分け ${run.part}` : ""}`);
   console.log(`  番の表 ${run.items.length}・結果の行 ${results.length}（読めない ${badRes}）→ 書く行 ${out.rows.length}（解けなかった ${out.rows.filter((r) => !r.brain).length}）｜書かない ${Object.entries(out.skip).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  文（竹内さんが返信した番 ${run.items.filter((x) => x.draft).length}）: ${Object.entries(out.text).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "—"}｜解いた道 ${models}（試験の送り先で解いた数は本番の Claude の一致ではない）｜費用 $${usd}`);
-  console.log(mm.has
-    ? `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 ${mm.problems}/${run.items.length}（${mm.skip}回）＝行に印（matMiss）・一致・解けなかった・比べに数えない（--plan は次の晩に選び直す）`
-    : `  材料の欠けの記録なし（${run.label}.matmiss.json が無い・読めない）＝印を付けない`);
-  // もう書いた同じ回の行の印を揃える（#1698・統括役 08:1x「書き済みの34行は、控えを取ってから印だけ付け直す」）。新しい行は上で印が付いている
+  console.log(!mm.has
+    ? `  材料の欠けの記録なし（${run.label}.matmiss.json が無い・読めない）＝印を付けない`
+    : mm.problems
+      ? `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 ${mm.problems}/${run.items.length}（${mm.skip}回${mm.composeOnly ? `・うち書き方の例だけ ${mm.composeOnly}問` : ""}）＝行に印（matMiss）・一致・解けなかった・比べに数えない（--plan は次の晩に選び直す）`
+      : `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 0/${run.items.length}＝全部の問題で材料が揃った（印 matMiss 0）`);
+  const blProblems = Object.keys(blk.byProblem).length;
+  console.log(!blk.has
+    ? `  止めた呼び出しの記録なし（${run.label}.blocked.json も係の口のログも無い・終わりまで流れていない）＝印を付けない`
+    : `  止めた呼び出し（#1835・${blk.src === "json" ? `${run.label}.blocked.json` : `係の口のログ ${run.label}.out.log（レーンで結んだ）`}）: ${blk.total}回・問題 ${blProblems}/${run.items.length}${blk.unassigned ? `・⚠ 問題に当てられなかった ${blk.unassigned}回` : ""}＝行に名札（blocked）・止まった段に頼る物差しだけ数えない`);
+  // もう書いた同じ回の行の印を揃える（#1698・統括役 08:1x「書き済みの34行は、控えを取ってから印だけ付け直す」・#1835 の名札も同じ）。新しい行は上で印が付いている
   const sf = SOLVES_FILE(root, PROVIDER);
-  if (mm.has && existsSync(sf)) {
-    const rm = remarkSolveLines(readFileSync(sf, "utf8"), run, mm.of);
+  if ((mm.has || blk.has) && existsSync(sf)) {
+    const rm = remarkSolveLines(readFileSync(sf, "utf8"), run, { ...(mm.has ? { matMiss: mm.of } : {}), ...(mm.named ? { matMissNames: mm.names } : {}), ...(blockedOf ? { blocked: blockedOf } : {}) });
     if (!rm.changed) { if (rm.seen) console.log(`  書いた行の印はもう揃っている（${rm.seen}行）`); }
     else if (!flag("write")) console.log(`  書いた行の印の付け直し: ${rm.changed}/${rm.seen}行（見るだけ・書く時は --write）`);
     else {
@@ -193,4 +207,4 @@ else if (flag("plan")) plan();
 else if (flag("summarize")) summarize();
 else if (flag("collect")) collect().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
 else if (flag("run")) { console.error("解く回は3つの手に分けた（#1835 ①）: ① scripts/full-record-solve-build.ts --write（問題を作る・DB・LLM 0）→ ② 係の順番待ちで brain-exam --problems（夜だけ・DeepSeek だけ・統括役の OK の晩から）→ ③ --collect --write（行にする・LLM 0）"); process.exitCode = 2; }
-else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--part=<続きの名>] [--write] ／ --summarize [--write] ／ --collect [--night=] [--part=] [--results-dir=] [--write]（どれも [--provider=deepseek|openai]・既定 DeepSeek・LLM 0・--plan と --summarize は DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }
+else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--part=<続きの名>] [--write] ／ --summarize [--write] ／ --collect [--night=] [--part=] [--results-dir=] [--blocked-log=<係の口のログ>] [--write]（どれも [--provider=deepseek|openai]・既定 DeepSeek・LLM 0・--plan と --summarize は DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }
