@@ -94,6 +94,32 @@ async function main() {
     ok("① on は system[0] が変わる（鍵も変わる）", bOn.blocks[0].text !== bOff.blocks[0].text && core.brainSysKeyFull(bOn) !== keyOff);
     ok("① on でも buildBrainSystemBlocks は system[1]（DB の行）を変えない（行の読み替えは loadBrainSystemInputs の中）", bOn.dynamicText === bOff.dynamicText);
     ok("① on から off に戻すと鍵もリクエストの頭も元と同じ（状態が残らない）", core.brainSysKeyFull(bOff2) === keyOff && JSON.stringify(core.brainRequestBase(bOff2)) === baseOff);
+    // 統括役 12/28 04時台の条件: off で同じ文字列の確かめ（md5）を3通り（未設定・=off・=off＋DOC_FACT_AIX=on）で残す。比べる頭は配線の前の組み立て（withRelativeDatesRule(STATIC_BRAIN_SYSTEM)）
+    const headMd5 = md5(withRelativeDatesRule(S)), keyMd5 = md5(keyOff), baseMd5 = md5(baseOff);
+    for (const e of OFF_ENVS) {
+      Object.assign(process.env, e);
+      const b = core.buildBrainSystemBlocks(inputs);
+      delete process.env.AIX_CATALOG_DECIDED; delete process.env.DOC_FACT_AIX;
+      ok(`① off ${JSON.stringify(e)}: md5 が配線の前と同じ（system[0]・staticText・キャッシュの鍵・リクエストの頭）`,
+        md5(b.blocks[0].text) === headMd5 && md5(b.staticText) === headMd5 && md5(core.brainSysKeyFull(b)) === keyMd5 && md5(JSON.stringify(core.brainRequestBase(b))) === baseMd5);
+    }
+  }
+  {
+    // 統括役 12/28 04時台の条件: 静的な文・DB の行・決まりの書き換えは env（スイッチの段）と文だけで決まる＝時刻や会話の中身で変えない（キャッシュの頭が番ごとに揺れない）。18時の分かれは確認した系の1行（動く側）だけ
+    const realNow = Date.now;
+    const at = (iso: string, f: () => unknown) => { Date.now = () => Date.parse(iso); try { return JSON.stringify(f()); } finally { Date.now = realNow; } };
+    for (const e of [ON_BOTH, ON_ONLY]) {
+      const f = () => [d.decidedStaticSystem(S, e), d.decidedRuleRows(rows, e), d.decidedPrinciples(prs, e)];
+      ok(`① on ${JSON.stringify(e)}: 静的な文・行・決まりの書き換えは時刻で変わらない（JST 10時と20時で同じ）`, at("2026-12-28T01:00:00Z", f) === at("2026-12-28T11:00:00Z", f));
+    }
+    const dsrc = readFileSync(join(__dirname, "..", "aix-catalog-decided.ts"), "utf8");
+    const body = (name: string) => { const i = dsrc.search(new RegExp(`(^|\\n)(export )?function ${name}[<(]`)); if (i < 0) return ""; const m = /\r?\n\}\r?\n/.exec(dsrc.slice(i)); return m ? dsrc.slice(i, i + m.index) : ""; };
+    const PURE = ["decidedStaticSystem", "decidedRuleRows", "decidedPrinciples", "applyTextFixes", "decidedDocFactOn", "needsMet"];
+    const CLOCK = /\bDate\b|mgmtOpenAt|nowMs/;
+    ok("① 静的な文・行・決まりを書き換える関数は時刻を読まない（Date・mgmtOpenAt・nowMs を使わない）", PURE.every((n) => body(n).length > 0 && !CLOCK.test(body(n))), PURE.filter((n) => !body(n) || CLOCK.test(body(n))).join(","));
+    ok("① 18時の分かれ（mgmtOpenAt）は確認した系の1行（decidedConfirmTopicLine）だけで使う", [...dsrc.matchAll(/mgmtOpenAt\(/g)].length === 2 && body("decidedConfirmTopicLine").includes("mgmtOpenAt("));
+    // 悪い入力（自己点検が効く）: 時刻を読む関数を渡すと拾う
+    ok("① 自己点検: 時刻を読む関数（decidedConfirmTopicLine）は拾う", CLOCK.test(body("decidedConfirmTopicLine")) && CLOCK.test(body("mgmtOpenAt")));
   }
   {
     // brain-core の呼び出しは5つ（loadBrainSystemInputs の返り値の3か所＋buildBrainSystemBlocks の静的な文の2か所）・どれも大きな関数（analyzeConversationCore）の外
