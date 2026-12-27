@@ -27,6 +27,7 @@ import { aixOccupantPickerEnabled, OCCUPANT_CHECK_PATTERN } from "./aix-occupant
 import { holdFloorPickerForBrain, HOLD_CHECK_PATTERN, FLOOR_CHECK_PATTERN } from "./aix-hold-floor-picker";
 import { learnedLine, meaningfulWriteContains, type LearnedMeaning } from "./aix-meaning-learn";
 import { aixCatalogMapEnabled, catalogMapIntro, mapRowFor, mapHeadLine } from "./aix-catalog-map"; // 2026-11-12 作業員21: BRAIN_AIX_CATALOG_MAP=on の時だけ各ボタンの頭の行を表から作る（既定 off）
+import { catalogDecidedOn, CATALOG_DECIDED, RESULT_ROW_KEY, SOURCE_BRANCH_LINE, decisionOrderDecided, DECIDED_WHO_HIDE } from "./aix-catalog-decided"; // 2026-12-27 作業員W1（#1943・AIX_CATALOG_DECIDED 既定 off）: on の時だけ一覧の古い線を竹内さんの今の決めの文で差し替える
 
 export type CatalogEntry = {
   /** 一覧の鍵: "ボタン" か "ボタン/ピッカーの値"（例 property_check_result/unavailable） */
@@ -621,6 +622,8 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
   //   mgmt_screening をブレインが選べるのは AIX_NEW_PICKERS_1020=on か AIX_SCREENING_BUTTON=brain の時だけ（既定は今まで通り見せない）
   const scrOn = screeningButtonEnabled(envNow);
   const scrBrain = screeningBrainEnabled(envNow);
+  // 2026-12-27 作業員W1（台帳 #1943・統括役 12/27 18:57）: on の時だけ竹内さんの今の決め（12/16 ebf25577「資料の事実は全部 AIX」ほか）の文で差し替える表。off＝null＝一覧は1字も変わらない
+  const D = catalogDecidedOn(envNow) ? CATALOG_DECIDED : null;
   const rows = AIX_CATALOG
     .filter((e) => e.brainSelectable && (allButtons || inScene(e)) && !(newOff && e.picker && (NEW_CHECK_PATTERNS_1020 as readonly string[]).includes(e.picker.value) && !(scrBrain && e.picker.value === "mgmt_screening"))
       // 2026-10-22 新しいピッカーを既定 on にしても、審査について（ご相談）は明示の on か brain の時だけ
@@ -628,14 +631,17 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
       // 2026-10-23 入居者の条件について は AIX_OCCUPANT_PICKER=on の時だけ
       && !(e.picker?.value === OCCUPANT_CHECK_PATTERN && !aixOccupantPickerEnabled(envNow))
       // 2026-10-28 お部屋止めについて・床の色について は AIX_HOLD_FLOOR_PICKER=on の時だけ（画面のピッカーは押した時だけ動く）
-      && !((e.picker?.value === HOLD_CHECK_PATTERN || e.picker?.value === FLOOR_CHECK_PATTERN) && !holdFloorPickerForBrain(envNow)))
+      && !((e.picker?.value === HOLD_CHECK_PATTERN || e.picker?.value === FLOOR_CHECK_PATTERN) && !holdFloorPickerForBrain(envNow))
+      // 2026-12-27 作業員W1（#1943）: 竹内さんの決めで使わないピッカー（入居日確認した 2331d3a4・確認した→募集状況 e2b9458c）は on の時だけ外す
+      && !(D && D[e.key]?.hide))
     .map((e) => (scrOn && isScreeningButtonAction(e.aixType, e.picker?.value ?? null) ? { ...e, button: e.aixType === "guarantor_info" ? `${SCREENING_BUTTON}→保証会社について` : SCREENING_BUTTON } : e));
   const byBtn = new Map<string, CatalogEntry[]>();
   for (const e of rows) { const k = `${e.aixType}|${e.button}`; if (!byBtn.has(k)) byBtn.set(k, []); byBtn.get(k)!.push(e); }
-  const lines: string[] = [AIX_DECISION_ORDER, `【AIX のボタン×ピッカー（${scene && !fullForUncertain ? `場面「${scene}」に関係する物` : fullForUncertain ? "場面の読みが弱いので全部" : "全部"}）＝aix の値はボタンのキー・check_pattern はピッカーの値】`];
+  const lines: string[] = [D ? decisionOrderDecided(AIX_DECISION_ORDER) : AIX_DECISION_ORDER, `【AIX のボタン×ピッカー（${scene && !fullForUncertain ? `場面「${scene}」に関係する物` : fullForUncertain ? "場面の読みが弱いので全部" : "全部"}）＝aix の値はボタンのキー・check_pattern はピッカーの値】`];
   const mapOn = aixCatalogMapEnabled(envNow);
   if (mapOn) lines.push(catalogMapIntro());
   if (learnedOn) lines.push("（各行の「竹内さんの文の中身」「次」は竹内さんの送信から学んだ意味。従業員の押下は基準にしない。お手本が少ない物は定義で判断）");
+  if (D) lines.push(SOURCE_BRANCH_LINE); // 2026-12-27 作業員W1（#1943）: 確かめた結果・物件の事実の分かれ道（出所→約束を挟むか→合流）
   const outside: string[] = [];
   for (const [k, es0] of byBtn) {
     const [t, btn] = k.split("|");
@@ -649,10 +655,13 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
     const btnInfo = btn === PROPERTY_INFO_BUTTON ? "募集一覧で見た建物の募集中の号室・間取り・家賃（AI なしで一覧）" : bk?.staffOnly;
     const mr = mapOn && btn !== PROPERTY_INFO_BUTTON ? mapRowFor(t, btn) : null;
     const mh = mr ? mapHeadLine(mr) : null;
-    if (mh) lines.push(`- ${t}【${btn}】 送る情報: ${mh.info}｜${mh.line}${!es[0].picker ? `｜使う時: ${es[0].when}` : ""}`);
+    const dB = D?.[t]; // 2026-12-27 作業員W1（#1943）: ピッカーの無いボタン（待ち合わせ・保証会社について・電話をかける）の線・使う時・押されない注
+    if (mh) lines.push(`- ${t}【${btn}】 送る情報: ${mh.info}｜${mh.line}${!es[0].picker ? `｜使う時: ${dB?.when ?? es[0].when}` : ""}`);
     else
-    lines.push(`- ${t}【${btn}】 送る情報: ${btnInfo || "（定型の文・フォーム。スタッフだけが知る情報なし）"}${bk?.lines && !es[0].picker ? `｜線: ${bk.lines}` : ""}${!es[0].picker ? `｜使う時: ${es[0].when}` : ""}`);
-    const low = lowPressNote(t);
+    lines.push(`- ${t}【${btn}】 送る情報: ${btnInfo || "（定型の文・フォーム。スタッフだけが知る情報なし）"}${(dB?.lines ?? bk?.lines) && !es[0].picker ? `｜線: ${dB?.lines ?? bk?.lines}` : ""}${!es[0].picker ? `｜使う時: ${dB?.when ?? es[0].when}` : ""}`);
+    const low0 = lowPressNote(t);
+    const dLow = dB?.low;
+    const low = low0 && dLow ? dLow : low0;
     if (low) lines.push(`    ・${low}`);
     // 2026-12-12 作業員R1（#688・AIX_CATALOG_BOUNDARY_NOTES 既定 off）: 隣の AIX との境目の1行（物件確認した は結果のピッカーの行の下）
     const bnote = t === "property_check_result" ? "" : boundaryNoteFor(t, envNow);
@@ -660,20 +669,22 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
     if (!es[0].picker) { const ll = learnedOn ? learnedLine(AIX_LEARNED[t]) : ""; if (ll) lines.push(`    ・${ll}`); continue; }
     if (t === "property_check_result" && btn.startsWith("物件確認した")) {
       const res = es.filter((e) => RESULT_PICKERS.has(e.picker!.value)).map((e) => e.picker!.label);
-      if (res.length) lines.push(`    ・結果のピッカー（${res.join("／")}）: 確認の約束の後、スタッフが確認してから選ぶ（ブレインは check_pattern を空にする）。${bk?.lines ?? ""}`);
+      if (res.length) lines.push(`    ・結果のピッカー（${res.join("／")}）: ${D?.[RESULT_ROW_KEY]?.result ?? `確認の約束の後、スタッフが確認してから選ぶ（ブレインは check_pattern を空にする）。${bk?.lines ?? ""}`}`);
       const rnote = res.length ? boundaryNoteFor(t, envNow) : "";
       if (rnote) lines.push(`    ・境目: ${rnote}`);
     }
     if (t === "property_check_result" && btn.startsWith("確認した")) {
       // 誰に確認したか（画面の check_who の実物から作る・ブレインが代表／オーナーを知らなかった穴）
-      const who = AIX_PICKERS.property_check_result.pickers.find((p) => p.key === "check_who")?.options ?? [];
+      //   2026-12-27 作業員W1（#1943）: on の時は 近隣の月極駐車場 を外す（画面の HIDDEN_KOSHO_WHO と同じ・物件について へ移った e2b9458c・8ede0717）
+      const who = (AIX_PICKERS.property_check_result.pickers.find((p) => p.key === "check_who")?.options ?? []).filter((o) => !(D && DECIDED_WHO_HIDE.has(o.value)));
       if (who.length) lines.push(`    ・誰に確認したか: ${who.map((o) => `${o.label}（${o.when}）`).join("／")}`);
     }
     for (const e of es) {
       if (t === "property_check_result" && RESULT_PICKERS.has(e.picker!.value)) continue;
-      const own = PICKER_KNOW[e.key]?.lines;
+      const dP = D?.[e.key]; // 2026-12-27 作業員W1（#1943）: on の時だけピッカーの線・使う時を竹内さんの今の決めの文に
+      const own = dP?.lines ?? PICKER_KNOW[e.key]?.lines;
       // 2026-10-20: 切替 off の時は 駐車場について の説明を今まで通りに（バイク置き場の言葉をブレインに出さない）
-      const when = newOff && e.picker!.value === "mgmt_parking" ? e.when.replace("駐車場・バイク置き場の有無・料金・空き（中で駐車場／バイク置き場を選ぶ）", "駐車場の有無・料金・空き") : e.when;
+      const when = dP?.when ?? (newOff && e.picker!.value === "mgmt_parking" ? e.when.replace("駐車場・バイク置き場の有無・料金・空き（中で駐車場／バイク置き場を選ぶ）", "駐車場の有無・料金・空き") : e.when);
       const ll = learnedOn ? learnedLine(AIX_LEARNED[e.key]) : "";
       lines.push(`    ・${e.picker!.label}（${e.picker!.value}）: ${when}${own ? `｜${own}` : ""}${ll ? `｜${ll}` : ""}`);
     }
