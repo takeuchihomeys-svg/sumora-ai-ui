@@ -83,7 +83,7 @@ type PinTurn = BdTurn & { n: number };
 async function importSubstates(sb: SupabaseClient, o: { llmFile: string; netFile: string; run: string; apply: boolean }): Promise<void> {
   if (!o.netFile || !existsSync(o.netFile) || !existsSync(o.llmFile)) throw new Error("--substate-import=<2b の結果 jsonl> と --substate-net=<2a の網の控え json> が要る（どちらも手元のファイル）");
   const plan = substateImportPlanOf({ run: o.run, llm: readJsonl<ImportLlmRow>(o.llmFile), net: JSON.parse(readFileSync(o.netFile, "utf8")) as ImportNetRow[] });
-  console.log(`取り込みの計画（回 ${o.run}）: 書く行 ${plan.rows.length}（llm ${plan.llm}・網 v2 ${plan.net}）／一覧に無い LLM の札 ${plan.llmNotCatalog}・同じ行に違う答え ${plan.llmConflict}・網の控えに無い LLM の行 ${plan.llmOutside}・一覧に無い網の札 ${plan.netUnknown}`);
+  console.log(`取り込みの計画（回 ${o.run}）: 書く行 ${plan.rows.length}（llm ${plan.llm}（うち new の型の名から ${plan.llmFromNew}）・網 v2 ${plan.net}）／一覧に無い LLM の札 ${plan.llmNotCatalog}・同じ行に違う答え ${plan.llmConflict}・網の控えに無い LLM の行 ${plan.llmOutside}・一覧に無い網の札 ${plan.netUnknown}`);
   type CurRow = { source_key: string; route_substate: string | null; route_substate_src: string | null };
   const cur = new Map<string, CurRow>();
   const curSelect: string = `source_key, route_substate, ${SUBSTATE_SRC_COLUMN}`;

@@ -1,7 +1,7 @@
 // app/lib/__tests__/apply-route-substate.test.ts — 地図の2段目（細かい状態）・この番の目的と仕込み（turn_aims）・受け渡し
 //   実行: npx tsx app/lib/__tests__/apply-route-substate.test.ts
 import { readFileSync } from "node:fs";
-import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE } from "../apply-route-substate";
+import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE, SUBSTATE_TABLE_ONLY } from "../apply-route-substate";
 import { PLANT_NOT_PROMISE_RE, turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_FIELD, turnAimsDigest } from "../brain-turn-aims";
 import { buildHandoff, handoffNote } from "../conductor-handoff";
 import { ROUTE_NODES, ROUTE_BRANCHES } from "../apply-route-map";
@@ -46,5 +46,19 @@ t("① q065 の文（最速で入居）は網に当たる・q057 の文は当た
 t("② 仕込みに確認・約束を入れない（q065 の実物）", normalizeTurnAims({ turn_aim: "a", plant: "最速入居日は管理会社に確認してすぐ連絡する" })?.plant === "" && PLANT_NOT_PROMISE_RE.test("入居時期は確認させて頂きご連絡"));
 t("② 事実・線の仕込みは残す", normalizeTurnAims({ turn_aim: "a", plant: "1部屋のみの募集" })?.plant === "1部屋のみの募集" && normalizeTurnAims({ turn_aim: "a", plant: "即入居可のお部屋を優先" })?.plant === "即入居可のお部屋を優先");
 t("② 決まりの文に確認・約束は書かない", BRAIN_TURN_AIMS_RULES.includes("確認・約束（管理会社に確認・確認してご連絡 等）は書かない"));
+// 2026-12-27 作業員W2（#1941 2d）: 表の札だけの状態（初期費用の確認）は正本にあるが、ブレインの材料の候補・網には出ない（本番の材料は1字も変わらない）
+{
+  const FROZEN15 = "apply_intent,apply_screening_worry,apply_timing,brought_vacancy,cost_installment,cost_over_budget,cost_too_cheap,hearing_many_conditions,proposing_considering,proposing_detail_question,proposing_liked_one,proposing_mismatch,viewing_cannot,viewing_dates,viewing_no_view_doubt";
+  const locs = [...new Set([...SUBSTATES.map((s) => s.at as string), ...Object.keys(ROUTE_NODES), ...Object.keys(ROUTE_BRANCHES)])];
+  const envs = [{}, { SUBSTATE_MULTI_STATION: "on" }, { SUBSTATE_MULTI_STATION: "on", ACK_SOFT_NEXT: "on" }];
+  const seen = new Set<string>();
+  for (const e of envs) for (const n of [null, ...locs]) for (const b of [null, ...locs]) for (const s of substatesFor({ node: n, branch: b } as never, e)) seen.add(s.id);
+  t("2d: 候補（substatesFor）に出る状態は前からの15だけ（どの駅・分かれ道・スイッチでも）", [...seen].sort().join(",") === FROZEN15);
+  const ci = SUBSTATES.find((s) => s.id === "cost_initial_question");
+  t("2d: 初期費用の確認は正本にあり、表の札だけの印は1つ", !!ci && ci.at === "proposing" && SUBSTATE_TABLE_ONLY.has("cost_initial_question") && SUBSTATE_TABLE_ONLY.size === 1);
+  t("2d: 表の札だけの印は正本の名だけ", [...SUBSTATE_TABLE_ONLY].every((id) => SUBSTATES.some((s) => s.id === id)));
+  t("2d: 材料の文に出ない（提案中の駅・材料 on でも）", !substateBrainTextIfEnabled({ node: "proposing", branch: null }, { APPLY_ROUTE_SUBSTATE: "on" }).includes("初期費用の確認"));
+  t("2d: 網（turn-aims-after の MATCH）に入れていない", !readFileSync("app/lib/turn-aims-after.ts", "utf8").includes("cost_initial_question"));
+}
 console.log(`apply-route-substate: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

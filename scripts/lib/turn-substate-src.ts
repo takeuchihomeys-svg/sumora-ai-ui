@@ -29,6 +29,17 @@ export function substateKeepModeOf(env: Readonly<Record<string, string | undefin
 export function knownSubstate(id: string | null | undefined): boolean {
   return typeof id === "string" && id.length > 0 && SUBSTATES.some((s) => s.id === id);
 }
+/** 2b の LLM が「一覧に無い新しい型」と答えた型の名 → 正本の状態（#1941 2d・名の決まりはここ1か所。型の名は LLM が付けた物＝お客様の文ではない） */
+export const SUBSTATE_FROM_LLM_NEW: ReadonlyArray<{ id: string; re: RegExp; not: RegExp }> = [
+  // 初期費用の確認: 名に「初期費用」の後に確認・見積・内訳・日割（12/27 の 29番を目で読んで 29/29 が初期費用の金額・見積・内訳の問い）。抑える・ゼロ・値下げ・安くは費用の相談＝入れない
+  { id: "cost_initial_question", re: /初期費用[^\n]{0,12}(?:確認|見積|内訳|日割)/, not: /抑|ゼロ|値下|安く/ },
+];
+export function substateOfLlmNewName(name: string | null | undefined): string | null {
+  const s = String(name ?? "").normalize("NFKC").trim();
+  if (!s) return null;
+  const hit = SUBSTATE_FROM_LLM_NEW.find((x) => x.re.test(s) && !x.not.test(s));
+  return hit && knownSubstate(hit.id) ? hit.id : null;
+}
 /** 出どころが llm:<回> か（回の名前が空の「llm:」は llm と見ない） */
 export function isLlmSrc(src: string | null | undefined): boolean {
   return typeof src === "string" && src.startsWith(SUBSTATE_SRC_LLM_PREFIX) && src.length > SUBSTATE_SRC_LLM_PREFIX.length;
@@ -82,10 +93,10 @@ export function substateSrcTagOf(mode: SubstateMode): string {
 }
 
 // ─── 1回だけの取り込み（2b の LLM の札＋2a の網 v2 の札 → 表の2列）─────────────────
-export type ImportLlmRow = { sk: string; id?: string | null; err?: string | null };
+export type ImportLlmRow = { sk: string; id?: string | null; err?: string | null; /** id が new の時の型の名（#1941 2d: SUBSTATE_FROM_LLM_NEW に当たれば正本の状態として取り込む） */ new?: string | null };
 export type ImportNetRow = { sk: string; stored?: string | null; v2: string | null };
 export type ImportPlanRow = { sk: string; before: string | null; label: string | null; src: SubstateSrc };
-export type ImportPlan = { rows: ImportPlanRow[]; llm: number; net: number; llmNotCatalog: number; llmConflict: number; llmOutside: number; netUnknown: number };
+export type ImportPlan = { rows: ImportPlanRow[]; llm: number; net: number; llmNotCatalog: number; llmConflict: number; llmOutside: number; netUnknown: number; /** llm のうち new の型の名から正本の状態にした行（#1941 2d） */ llmFromNew: number };
 const RUN_RE = /^[A-Za-z0-9._-]{3,40}$/;
 /**
  * 取り込みの計画（純関数）。書く行は 2a の網の控え（net）にある行だけ。
@@ -99,9 +110,13 @@ export function substateImportPlanOf(o: { run: string; llm: ReadonlyArray<Import
   const ids = new Map<string, string | null>();
   let llmConflict = 0;
   const seenConflict = new Set<string>();
+  const fromNew = new Set<string>();
   for (const r of o.llm) {
     if (!r || typeof r.sk !== "string" || !r.sk || r.err) continue;
-    const id = typeof r.id === "string" && r.id ? r.id : null;
+    const raw = typeof r.id === "string" && r.id ? r.id : null;
+    const mapped = raw === "new" ? substateOfLlmNewName(r.new) : null; // #1941 2d: new の型の名が正本の状態に当たれば、その状態
+    const id = mapped ?? raw;
+    if (mapped) fromNew.add(r.sk);
     if (!ids.has(r.sk)) { ids.set(r.sk, id); continue; }
     if (ids.get(r.sk) !== id && !seenConflict.has(r.sk)) { seenConflict.add(r.sk); llmConflict++; }
   }
@@ -109,19 +124,19 @@ export function substateImportPlanOf(o: { run: string; llm: ReadonlyArray<Import
   let llmOutside = 0;
   for (const sk of ids.keys()) if (!netKeys.has(sk)) llmOutside++;
   const rows: ImportPlanRow[] = [];
-  let llm = 0, net = 0, llmNotCatalog = 0, netUnknown = 0;
+  let llm = 0, net = 0, llmNotCatalog = 0, netUnknown = 0, llmFromNew = 0;
   const seen = new Set<string>();
   for (const r of o.net) {
     if (!r || typeof r.sk !== "string" || !r.sk || seen.has(r.sk)) continue;
     seen.add(r.sk);
     const before = typeof r.stored === "string" && r.stored ? r.stored : null;
     const id = seenConflict.has(r.sk) ? null : ids.get(r.sk) ?? null;
-    if (id && knownSubstate(id)) { rows.push({ sk: r.sk, before, label: id, src: `llm:${o.run}` as SubstateSrc }); llm++; continue; }
+    if (id && knownSubstate(id)) { rows.push({ sk: r.sk, before, label: id, src: `llm:${o.run}` as SubstateSrc }); llm++; if (fromNew.has(r.sk)) llmFromNew++; continue; }
     if (id && id !== "none" && id !== "new") llmNotCatalog++;
     const v2 = typeof r.v2 === "string" && r.v2 ? r.v2 : null;
     if (v2 && !knownSubstate(v2)) netUnknown++;
     rows.push({ sk: r.sk, before, label: v2 && knownSubstate(v2) ? v2 : null, src: "net_v2" });
     net++;
   }
-  return { rows, llm, net, llmNotCatalog, llmConflict, llmOutside, netUnknown };
+  return { rows, llm, net, llmNotCatalog, llmConflict, llmOutside, netUnknown, llmFromNew };
 }

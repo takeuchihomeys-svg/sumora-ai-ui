@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   SUBSTATE_SRC_COLUMN, SUBSTATE_SRC_LLM_PREFIX, SUBSTATE_WHY_JA, isLlmSrc, knownSubstate, substateColumnGuardOf, substateDecisionOf, substateGuardOf,
-  substateImportPlanOf, substateKeepModeOf, substateNetV2Of, substateSrcTagOf,
+  substateImportPlanOf, substateKeepModeOf, substateNetV2Of, substateOfLlmNewName, substateSrcTagOf, SUBSTATE_FROM_LLM_NEW,
 } from "../turn-substate-src";
 import { BACKDATA_COLS, BACKDATA_VERSION, backdataOf, backdataSrcOf, burstBefore, substateIdOf, type BdMsg } from "../turn-backdata";
 import { SUBSTATES } from "../../../app/lib/apply-route-substate";
@@ -55,8 +55,9 @@ t("出どころの読み: llm:<回> だけ llm・「llm:」だけ・大文字・
   assert.equal(isLlmSrc("net_v2"), false);
   assert.equal(isLlmSrc("net_v1"), false);
 });
-t("一覧の id: SUBSTATES の15個だけ・空・null・知らない値・none／new は一覧に無い", () => {
-  assert.equal(SUBSTATES.length, 15);
+t("一覧の id: SUBSTATES の16個（#1941 2d で初期費用の確認を足した）だけ・空・null・知らない値・none／new は一覧に無い", () => {
+  assert.equal(SUBSTATES.length, 16);
+  assert.ok(knownSubstate("cost_initial_question"));
   for (const s of SUBSTATES) assert.ok(knownSubstate(s.id), s.id);
   for (const x of ["", null, undefined, "foo", "none", "new", "初期費用の確認", "Viewing_dates"]) assert.equal(knownSubstate(x as string | null | undefined), false, String(x));
 });
@@ -200,6 +201,30 @@ t("取り込み（悪い入力）: sk の無い行・空の sk は飛ばす", ()
   });
   assert.equal(p.rows.length, 1);
   assert.equal(p.rows[0].src, "llm:r1x");
+});
+
+t("new の型の名（#1941 2d）: 初期費用＋確認・見積・内訳・日割は初期費用の確認・抑える・ゼロ・値下げ・安く・ほかの名・空は null", () => {
+  for (const n of ["初期費用確認", "初期費用見積依頼", "初期費用の確認", "初期費用の日割り確認", "初期費用の内訳確認", "初期費用の見積依頼", " 初期費用の確認 "]) assert.equal(substateOfLlmNewName(n), "cost_initial_question", n);
+  for (const n of ["初期費用抑制希望", "初期費用を抑えたい", "初期費用ゼロ希望", "初期費用の値下げ確認", "初期費用を安く見積", "初期費用ゼロの確認", "見積希望", "費用確認", "確認の初期費用", "", null, undefined]) assert.equal(substateOfLlmNewName(n as string | null | undefined), null, String(n));
+  for (const x of SUBSTATE_FROM_LLM_NEW) assert.ok(knownSubstate(x.id), `決まりの行き先が正本にある: ${x.id}`);
+});
+t("取り込み（#1941 2d）: new の型の名が正本の状態に当たる行は llm:<回>・当たらない名は網 v2・食い違いは今まで通り llm と見ない", () => {
+  const p = substateImportPlanOf({
+    run: "r2d",
+    llm: [{ sk: "k1", id: "new", new: "初期費用確認" }, { sk: "k2", id: "new", new: "初期費用を抑えたい" }, { sk: "k3", id: "new", new: "初期費用の確認" }, { sk: "k3", id: "viewing_dates" }, { sk: "k4", id: "new" }, { sk: "k5", id: "new", new: "初期費用の内訳確認" }, { sk: "k6", id: "viewing_dates" }, { sk: "k5", id: "new", new: "初期費用見積依頼" }],
+    net: [N("k1", "brought_vacancy", "brought_vacancy"), N("k2", "cost_over_budget"), N("k3", null), N("k4", "apply_intent"), N("k5", null), N("k6", null)],
+  });
+  const by = new Map(p.rows.map((r) => [r.sk, r]));
+  assert.deepEqual(by.get("k1"), { sk: "k1", before: "brought_vacancy", label: "cost_initial_question", src: "llm:r2d" });
+  assert.deepEqual(by.get("k2"), { sk: "k2", before: null, label: "cost_over_budget", src: "net_v2" }, "費用の相談の名は入れない");
+  assert.deepEqual(by.get("k3"), { sk: "k3", before: null, label: null, src: "net_v2" }, "同じ行に違う答え（初期費用の確認と内覧の日時）");
+  assert.deepEqual(by.get("k4"), { sk: "k4", before: null, label: "apply_intent", src: "net_v2" }, "名の無い new");
+  assert.deepEqual(by.get("k5"), { sk: "k5", before: null, label: "cost_initial_question", src: "llm:r2d" }, "同じ状態に当たる2つの名は食い違いでない");
+  assert.deepEqual(by.get("k6"), { sk: "k6", before: null, label: "viewing_dates", src: "llm:r2d" }, "一覧の札の llm は今まで通り（new の名からではない）");
+  assert.equal(p.llm, 3);
+  assert.equal(p.llmFromNew, 2, "new の型の名から入れた行だけ数える");
+  assert.equal(p.llmConflict, 1);
+  assert.equal(p.llmNotCatalog, 0, "当たらない new は一覧に無い札に数えない（今まで通り）");
 });
 
 // ─── 書き手（fill-turn-backdata）の構造 ───

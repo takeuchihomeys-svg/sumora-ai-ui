@@ -85,13 +85,22 @@ export const SUBSTATES: Substate[] = [
     plants: ["timing", "screening", "cost"], depth: 2, depthCount: [2, 4, 4], depthWhy: "入居時期が近い＝申込（2）、先＝連絡の日を約束（3）", lead: "関係をつなぐ4・申込3" },
   { id: "apply_intent", at: "apply_prep", label: "申込の意思・抑えたい", n: 5, turnAim: "受けて申込のフォーマット", midAim: "書類→申込（1番先）", longAim: "申込",
     plants: [], depth: 2, depthCount: [1, 3, 1], depthWhy: "決める合図＝すぐ先だけを見る", lead: "申込3" },
+  // 2026-12-27 作業員W2（台帳 #1941 2d・統括役 12/27 23時台「初期費用の確認を 2d に: 地図の細かい状態の正本に1つ足す（試験つき）→固定300番で LLM＋網 v2 と比べる」）:
+  //   2b（gpt-6-luna・表の竹内さんの番 1145）で一覧に無い新しい型の頭が「初期費用の確認」。名に初期費用＋確認・見積・内訳・日割の 29番を目で読み、29/29 が初期費用の金額・見積・内訳の問い。
+  //   n と深さは表の竹内さんの番 29（12/27 作業員W2 が目で読んだ・上の 198通の数ではない）。竹内さんの一手: 見積書の AIX 12・御見積書を作る約束の返信 12・物件を送る 2・日割／フリーレントに答える 2・挨拶 1。
+  //   置き場は一番多い駅（提案中 16・問い合わせ 3・内覧調整 3・見積 2・ピックアップ 2・ほか 3）。表の札だけの状態（SUBSTATE_TABLE_ONLY）＝ブレインの材料の候補（substatesFor）と網（turn-aims-after の MATCH）には出さない。
+  { id: "cost_initial_question", at: "proposing", label: "初期費用の確認（金額・見積・内訳を聞く）", n: 29, turnAim: "初期費用の問いに御見積書で答える（見積書を送る／最大限割引の御見積書を作る約束）", midAim: "御見積書を送り、内覧・申込の話へ（1〜2番先）", longAim: "障壁を下げて申込へ",
+    plants: ["cost"], depth: 2, depthCount: [1, 27, 1], depthWhy: "金額の問い＝御見積書で答えて次へ（答えだけで閉じたのはフリーレントの細かい問い 1・関係をつなぐ挨拶 1）", lead: "見積書 24（AIX 12・作る約束 12）・物件を送る 2・答える 2・関係をつなぐ 1" },
 ];
+/** 表の札だけの状態（近い過去の番の表＝バックデータの札にだけ使う・#1941 2d）。ブレインの材料の候補（substatesFor）には出さない＝本番の材料・受け渡しは1字も変わらない。
+ *  候補に出すなら、ここから外す前に網（turn-aims-after の MATCH）と材料の試験を先に（統括役の決め） */
+export const SUBSTATE_TABLE_ONLY: ReadonlySet<string> = new Set(["cost_initial_question"]);
 
-/** その位置（駅・分かれ道）の状態の候補 */
+/** その位置（駅・分かれ道）の状態の候補（表の札だけの状態は出さない） */
 export function substatesFor(loc: Pick<ApplyRouteLocation, "node" | "branch"> | null | undefined, env?: Env): Substate[] {
   if (!loc) return [];
-  if (!substateMultiStationOn(env)) return SUBSTATES.filter((s) => s.at === loc.branch || s.at === loc.node);
-  return SUBSTATES.filter((s) => substateStationsOf(s.id, env).some((st) => st === loc.branch || st === loc.node))
+  if (!substateMultiStationOn(env)) return SUBSTATES.filter((s) => !SUBSTATE_TABLE_ONLY.has(s.id) && (s.at === loc.branch || s.at === loc.node));
+  return SUBSTATES.filter((s) => !SUBSTATE_TABLE_ONLY.has(s.id) && substateStationsOf(s.id, env).some((st) => st === loc.branch || st === loc.node))
     .map((s) => (s.at !== loc.branch && s.at !== loc.node && (SUBSTATE_ALSO_TURN_ONLY.has(s.id) || (s.id === "proposing_liked_one" && ackSoftNextOnAny(env))) ? { ...s, midAim: ALSO_MID_AIM } : s));
   // 2026-11-27 作業員A（作業員L の ACK_SOFT_NEXT と同じ番の向きを1つに）: ACK_SOFT_NEXT（物件への反応の番の柔らかい次の一手・内覧か申込か）が on の時は、
   //   足した駅の「1件に好意」の次の2〜3番（内覧・見積へ）を駅の次の一手に従うに替える＝向きの言葉は ACK_SOFT_NEXT の1行だけ（両方が on の時だけ・どちらかが off なら今と同じ）

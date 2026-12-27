@@ -570,7 +570,7 @@ export const STRATEGY_CONTAINERS: readonly StrategyContainer[] = [
 export const STRATEGY_SUBSTATE_LEAF: Readonly<Record<string, readonly string[]>> = {
   hearing_many_conditions: ["pc_promise"], brought_vacancy: ["cr_promise"], proposing_considering: ["kr_wait", "va_invite"],
   proposing_detail_question: ["aw_answer"], proposing_mismatch: ["rh_change"], proposing_liked_one: ["va_invite", "ec_invite"],
-  cost_over_budget: ["ec_answer"], cost_too_cheap: ["ec_cost"], cost_installment: ["ec_answer"],
+  cost_over_budget: ["ec_answer"], cost_too_cheap: ["ec_cost"], cost_installment: ["ec_answer"], cost_initial_question: ["ec_sheet", "ec_promise"], // #1941 2d: 竹内さんの一手 見積書の AIX 12・作る約束 12（表の札だけの状態）
   viewing_dates: ["va_slots"], viewing_cannot: ["hf_invite"], viewing_no_view_doubt: ["hf_invite"],
   apply_screening_worry: ["cr_screening"], apply_timing: ["join_apply"], apply_intent: ["join_apply"],
 };
