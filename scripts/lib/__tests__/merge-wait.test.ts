@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  shasOfRef, reportsOf, shaState, declinesOf, planMergeWait, readMergeGit, mergeWaitFacts, mergeWaitVerdict,
+  shasOfRef, reportsOf, textReportRows, shaState, declinesOf, planMergeWait, readMergeGit, mergeWaitFacts, mergeWaitVerdict,
+  MERGE_TEXT_SHA_RE, MERGE_TEXT_SHA_SQL,
   MERGE_WAIT_HOURS, MERGE_WAIT_WINDOW_DAYS, MERGE_WAIT_MAIN_LOG, type MergeWaitGit, type GitRun,
 } from "../merge-wait";
 import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, type FlowFacts } from "../improve-flow-bottlenecks";
@@ -39,6 +40,10 @@ const outCommits: Record<string, { parents: string[]; subject: string }> = {
   [full("21768002a")]: { parents: [full("aaaa00006")], subject: "feat(#1641 本番までの道の地図)" },
   [full("0aa0aa0aa")]: { parents: [full("aaaa00007")], subject: "wip: 途中の控え" },
   [full("1bb1bb1bb")]: { parents: [full("aaaa00008")], subject: "fix(作り直して入った版の題)" },
+  // 12/27: 作り直しの前の版と新しい版（どちらも main に無い）・本文だけで報告した sha
+  [full("ea587c295")]: { parents: [full("aaaa00010")], subject: "fix(拡張の心拍 poll の60秒の時間切れ)" },
+  [full("e399ccffe")]: { parents: [full("aaaa00011")], subject: "fix(拡張の心拍 poll の60秒の時間切れ・今の main の上)" },
+  [full("edece3067")]: { parents: [full("aaaa00012")], subject: "fix(頼まれていない約束 REPLY_NO_UNASKED_PROMISE)" },
 };
 const missing = new Set(["abc1234"]);
 function fakeGit(o: { noMain?: boolean; badHead?: boolean; headNotInLog?: boolean; shortCat?: boolean; queueErr?: boolean } = {}): { run: GitRun; calls: Array<{ args: string[]; input?: string }> } {
@@ -168,6 +173,63 @@ t("入れない決め: 統括役の行の sha のすぐ後（同じ句・次の 
   assert.equal(early.get("7c2bd73"), jst("2026-12-24T09:00"), "一番早い決めの時刻");
 });
 
+// 12/27 統括役: 作り直しの前の版だけ外す（12/25 21:08・21:27・21:44 と 12/27 12:58 の統括役の行の実物）
+const remakeLines = [
+  { actor: "統括役", created_at: jst("2026-12-25T21:08"), text: "11936c4cc は作り直し（26dc685fd・明日の昼の組） / 明日の昼の組: 2977c3111・ac9499eb0・0507ff5c3・26dc685fd・44765204f（W2 の作り直し）・82198f612" },
+  { actor: "統括役", created_at: jst("2026-12-25T21:27"), text: "26dc685fd は作り直し（cbfc82535）／ea587c295 は作り直し（e399ccffe）／44765204f は作り直し（69586c07f）。新しい3本はどれも 21:05 の main（ad906597f）の上で、明日の昼の組に入れる。" },
+  { actor: "統括役", created_at: jst("2026-12-25T21:44"), text: "合流待ちの sha 30時間超え 6→5（ea587c295 は e399ccffe に作り直し）。残る5本（53f0492d2・f36d84abb・50011c63b・82198f612・2befda2fe）は明日の昼の組（2befda2fe は W2 が作り直し中）。" },
+];
+const remakeKeys = ["11936c4cc", "26dc685fd", "cbfc82535", "ea587c295", "e399ccffe", "44765204f", "69586c07f", "2befda2fe", "82198f612", "53f0492d2", "2977c3111", "4ccbd1fdb", "ed7a3c3f0", "fc3a865d1", "7070faa47"];
+t("作り直し: 前の版だけ外す・新しい版は待ちに残す・新しい版の名が無い（作り直し中）は外さない（12/25 の ea587c295→e399ccffe が両方外れて main から抜けた形）", () => {
+  const succ = new Map<string, { sha: string; at: string; of: string }>();
+  const d = declinesOf(remakeLines, remakeKeys, succ);
+  assert.deepEqual(Object.fromEntries(d), {
+    "11936c4": jst("2026-12-25T21:08"), "26dc685": jst("2026-12-25T21:27"), "ea587c2": jst("2026-12-25T21:27"), "4476520": jst("2026-12-25T21:27"),
+  }, "実物: 前の版4本だけ（21:44 の「ea587c295 は e399ccffe に作り直し」は前の版の決めを足すだけ・一番早い時刻のまま）");
+  assert.ok(!d.has("e399ccf"), "「A は B に作り直し」の B（新しい版）は外さない＝12/25 21:44 に e399ccffe を入れないと読んで仕事ごと消えた形");
+  assert.ok(!d.has("cbfc825") && !d.has("69586c0"), "「A は作り直し（B）」の B は外さない");
+  assert.ok(!d.has("2befda2"), "「A は W2 が作り直し中」（新しい版の名が無い）は外さない＝新しい版の sha を書くまで待ち");
+  assert.ok(!d.has("82198f6") && !d.has("2977c31"), "「44765204f（W2 の作り直し）・82198f612」の並びの次の sha は外さない");
+  assert.deepEqual(Object.fromEntries([...succ].map(([k, v]) => [k, `${v.of}→${v.sha}@${v.at.slice(11, 16)}`])), {
+    "26dc685": `11936c4→26dc685fd@${jst("2026-12-25T21:08").slice(11, 16)}`,
+    cbfc825: `26dc685→cbfc82535@${jst("2026-12-25T21:27").slice(11, 16)}`,
+    e399ccf: `ea587c2→e399ccffe@${jst("2026-12-25T21:27").slice(11, 16)}`,
+    "69586c0": `4476520→69586c07f@${jst("2026-12-25T21:27").slice(11, 16)}`,
+  }, "新しい版の印（一番早い決めの時刻・前の版の頭7字）");
+  const later = declinesOf([...remakeLines, { actor: "統括役", created_at: jst("2026-12-27T12:58"), text: "2befda2fe は作り直しの 824910ec5（54d3c8a58 で main）・82198f612 は fa0e9289f で main に入った＝この作業の線はここで閉じる" }], remakeKeys);
+  assert.equal(later.get("2befda2"), jst("2026-12-27T12:58"), "新しい版の名を書いた時に前の版を外す");
+  assert.ok(!later.has("82198f6"), "「入った」は外す決めではない（main に入ったかは git で見る）");
+  const more = declinesOf([
+    { actor: "統括役", created_at: jst("2026-12-25T20:53"), text: "4ccbd1fdb は ed7a3c3f0（19時台の作り直し）に置き換え" },
+    { actor: "統括役", created_at: jst("2026-12-25T22:00"), text: "fc3a865d1 と 7070faa47 は作り直し中" },
+    { actor: "統括役", created_at: jst("2026-12-25T22:10"), text: "2befda2fe は今の main の上で作り直して 82198f612 と一緒に入れる" },
+  ], remakeKeys);
+  assert.deepEqual([...more.keys()], ["4ccbd1f"], "「A は B（…作り直し）」は A だけ・「A と B は作り直し中」は並び＝どちらも外さない・新しい版の名は作り直しの16字の内だけ（遠い sha は一緒に入れる物）");
+  const merged = declinesOf([remakeLines[2]], ["ea587c295"]);
+  assert.equal(merged.get("ea587c2"), jst("2026-12-25T21:44"), "新しい版が main に入って待ちの中に無くても（keys に無い）前の版を外す");
+  assert.ok(!declinesOf([{ actor: "作業員W2", created_at: jst("2026-12-25T21:27"), text: "ea587c295 は作り直し（e399ccffe）" }], remakeKeys).size, "作業員の行は決めにしない（作り直しも同じ）");
+});
+
+t("本文だけの sha: 作業員が commit_ref を空にして本文に「<sha>（枝 w1-…」「<sha>（w2-…」と書いた自分のコミットを報告に数える・土台の sha は数えない", () => {
+  const rows = textReportRows([
+    { actor: "作業員W1", created_at: jst("2026-12-24T01:45"), summary: "edece3067（枝 w1-nup-newcond-1224・今夜の頭 c4a81fb49 の上）: 問いの中で新しい条件を物件の形で言った番" },
+    { actor: "作業員W2", created_at: jst("2026-12-27T12:30"), summary: "65c559bad（w2-1624-legs-1227）: --off-results・脚の照らし" },
+    { actor: "作業員W2", created_at: jst("2026-12-27T10:33"), summary: "38f0efe85（w2-matmiss-scope-1227・f746964ae の上・push していない）" },
+    { actor: "作業員W2", created_at: jst("2026-12-27T11:55"), summary: "8c2469bf5（枝 w2-appeal-guard-1227・未 push）" },
+    { actor: "作業員W2", created_at: jst("2026-12-27T09:13"), summary: "9e94b7bec（1809e6a26 の上）: 解く回に --only" },
+    { actor: "統括役", created_at: jst("2026-12-27T12:44"), summary: "ad7f46e2c（枝 boss-next-step-1227・3本とも tsc 0）" },
+    { actor: "作業員W1", created_at: jst("2026-12-27T13:00"), summary: null },
+  ]);
+  assert.deepEqual(rows.map((r) => r.commit_ref), ["edece3067", "65c559bad", "38f0efe85", "8c2469bf5", null, null, null], "枝の名の前の sha だけ（今夜の頭・〜の上 の土台は数えない）");
+  assert.deepEqual(reportsOf(rows).map((r) => `${r.actor} ${r.sha}`), ["作業員W1 edece3067", "作業員W2 38f0efe85", "作業員W2 8c2469bf5", "作業員W2 65c559bad"], "統括役の行は報告にしない・古い順");
+  // DB で絞る正規表現は JS の形より狭くしない（DB が落とした行は JS に届かない）
+  const sql = new RegExp(MERGE_TEXT_SHA_SQL.replace("[[:space:]]", "\\s"), "i");
+  for (const s of ["edece3067（枝 w1-nup-newcond-1224", "65c559bad（w2-1624-legs-1227）", "8c2469bf5（枝 w2-appeal-guard-1227", "ABCDEF1234（枝 W2-x"]) {
+    assert.equal(sql.test(s), [...s.matchAll(MERGE_TEXT_SHA_RE)].length > 0, s);
+  }
+  assert.ok(!sql.test("9e94b7bec（1809e6a26 の上）"));
+});
+
 const plan = () => {
   const reports = reportsOf(reportRows);
   const g = readMergeGit(fakeGit().run, reports.map((r) => r.sha))!;
@@ -218,24 +280,27 @@ t("流れの点検の正本に1行（持ち主 統括役・設計知見 4a34cb19
 });
 
 // 読み（偽の DB）: work_log の14日の commit_ref・待ちがある時だけ統括役の行（一番古い待ちの6時間前から）・読めなければ null
-type Call = { table: string; select: string; gte: Array<[string, unknown]>; not: unknown[]; or: string | null; order: string | null; range: [number, number] | null };
-function fakeSb(o: { reports: unknown[]; lines: unknown[]; err?: "reports" | "lines" }) {
+type Call = { table: string; select: string; gte: Array<[string, unknown]>; not: unknown[]; is: unknown[]; filter: unknown[]; or: string | null; order: string | null; range: [number, number] | null };
+function fakeSb(o: { reports: unknown[]; lines: unknown[]; text?: unknown[]; err?: "reports" | "lines" | "text" }) {
   const calls: Call[] = [];
   const sb = {
     from(table: string) {
-      const c: Call = { table, select: "", gte: [], not: [], or: null, order: null, range: null };
+      const c: Call = { table, select: "", gte: [], not: [], is: [], filter: [], or: null, order: null, range: null };
       calls.push(c);
       const q = {
         select: (cols: string) => { c.select = cols; return q; },
         gte: (k: string, v: unknown) => { c.gte.push([k, v]); return q; },
         not: (...a: unknown[]) => { c.not = a; return q; },
+        is: (...a: unknown[]) => { c.is = a; return q; },
+        filter: (...a: unknown[]) => { c.filter = a; return q; },
         or: (s: string) => { c.or = s; return q; },
         order: (k: string) => { c.order = k; return q; },
         range: (a: number, b: number) => { c.range = [a, b]; return q; },
         then: (res: (v: unknown) => unknown) => {
-          const isLines = c.select.includes("summary");
-          if ((isLines && o.err === "lines") || (!isLines && o.err === "reports")) return res({ data: null, error: { message: "x" } });
-          const rows = isLines ? o.lines : o.reports;
+          // 読みの3つ: 報告（commit_ref）・本文だけの sha（summary だけ）・統括役の行（task・summary・next_step）
+          const kind = c.select === "actor, created_at, commit_ref" ? "reports" : c.select === "actor, created_at, summary" ? "text" : "lines";
+          if (o.err === kind) return res({ data: null, error: { message: "x" } });
+          const rows = kind === "reports" ? o.reports : kind === "text" ? o.text ?? [] : o.lines;
           return res({ data: c.range && c.range[0] > 0 ? [] : rows, error: null });
         },
       };
@@ -249,18 +314,41 @@ async function readerTest(): Promise<void> {
   const f = fakeSb({ reports: reportRows, lines });
   const got = await mergeWaitFacts(f.sb, NOW, { git: fakeGit().run });
   assert.deepEqual(got, plan(), "読みの結果は純の計算と同じ（task・summary・next_step を1つの文にして読む）");
-  assert.equal(f.calls.length, 2);
-  const [rq, lq] = f.calls;
+  assert.equal(f.calls.length, 3);
+  const [rq, tq, lq] = f.calls;
   assert.ok(rq.table === "work_log" && rq.select === "actor, created_at, commit_ref" && rq.order === "id" && JSON.stringify(rq.not) === JSON.stringify(["commit_ref", "is", null]), "報告は3つの欄・commit_ref のある行・並び付きの頁読み");
   assert.deepEqual(rq.gte, [["created_at", new Date(NOW - MERGE_WAIT_WINDOW_DAYS * 24 * H).toISOString()]], "14日");
   assert.deepEqual(rq.range, [0, 999]);
+  assert.ok(tq.table === "work_log" && tq.select === "actor, created_at, summary" && tq.order === "id", "本文だけの sha は3つの欄・並び付きの頁読み");
+  assert.deepEqual(tq.is, ["commit_ref", null], "本文だけの sha は commit_ref が空の行だけ");
+  assert.deepEqual(tq.filter, ["summary", "imatch", MERGE_TEXT_SHA_SQL], "本文に枝の頭の書き方がある行だけ DB で絞る（全部の本文を読まない）");
+  assert.deepEqual(tq.gte, rq.gte, "本文だけの sha も14日");
   assert.ok(lq.select === "actor, created_at, task, summary, next_step" && lq.or === "actor.eq.session,actor.like.統括役*" && lq.order === "id", "統括役の行だけ");
   assert.deepEqual(lq.gte, [["created_at", new Date(Date.parse(jst("2026-12-24T04:18")) - 6 * H).toISOString()]], "一番古い待ちの報告の6時間前から");
   const noWait = fakeSb({ reports: reportRows.filter((r) => ["cd9a1481d", "9b9f7c989", "abc1234"].includes(r.commit_ref)), lines });
   const nf = await mergeWaitFacts(noWait.sb, NOW, { git: fakeGit().run });
-  assert.equal(noWait.calls.length, 1, "待ちが無ければ統括役の行を読まない");
+  assert.equal(noWait.calls.length, 2, "待ちが無ければ統括役の行を読まない");
   assert.equal(nf!.waiting.length, 0); assert.equal(nf!.inMain, 1);
   assert.equal(await mergeWaitFacts(fakeSb({ reports: reportRows, lines, err: "reports" }).sb, NOW, { git: fakeGit().run }), null, "報告が読めなければ null");
+  assert.equal(await mergeWaitFacts(fakeSb({ reports: reportRows, lines, err: "text" }).sb, NOW, { git: fakeGit().run }), null, "本文だけの sha が読めなければ null（報告を落として緑にしない）");
+  // 12/27: 本文だけで報告した sha（edece3067）は待ち・作り直しの前の版（ea587c295）は外し、報告に無い新しい版（e399ccffe）は統括役の行の時刻から待ちに足す
+  const r2 = fakeSb({
+    reports: [{ actor: "作業員W2", created_at: jst("2026-12-24T12:50"), commit_ref: "ea587c295" }],
+    text: [{ actor: "作業員W1", created_at: jst("2026-12-24T01:45"), summary: "edece3067（枝 w1-nup-newcond-1224・今夜の頭 c4a81fb49 の上）: 問いの中で新しい条件" }],
+    lines: [{ actor: "統括役", created_at: jst("2026-12-25T10:00"), task: "見回り", summary: "ea587c295 は作り直し（e399ccffe）", next_step: null }],
+  });
+  const g2 = fakeGit();
+  const f2 = await mergeWaitFacts(r2.sb, NOW, { git: g2.run });
+  assert.deepEqual({ reports: f2!.reports, declined: f2!.declined, waiting: f2!.waiting.map((w) => `${w.actor} ${w.sha} ${w.at}`) }, {
+    reports: 3, declined: [{ sha: "ea587c295", at: jst("2026-12-25T10:00") }],
+    waiting: [`作業員W1 edece3067 ${jst("2026-12-24T01:45")}`, `作業員W2 e399ccffe ${jst("2026-12-25T10:00")}`],
+  }, "本文だけの sha と報告に無い新しい版も待ちに数える＝作り直しで仕事を消さない");
+  assert.equal(g2.calls.filter((c) => c.args[0] === "cat-file").length, 2, "新しい版を足した時だけ git をもう1回読む");
+  const r3 = fakeSb({ reports: [{ actor: "作業員W2", created_at: jst("2026-12-24T12:50"), commit_ref: "ea587c295" }, { actor: "作業員W2", created_at: jst("2026-12-25T09:30"), commit_ref: "e399ccffe" }], lines: [{ actor: "統括役", created_at: jst("2026-12-25T10:00"), task: null, summary: "ea587c295 は作り直し（e399ccffe）", next_step: null }] });
+  const g3 = fakeGit();
+  const f3 = await mergeWaitFacts(r3.sb, NOW, { git: g3.run });
+  assert.deepEqual(f3!.waiting.map((w) => `${w.sha} ${w.at}`), [`e399ccffe ${jst("2026-12-25T09:30")}`], "新しい版が報告にあれば足さない（報告の時刻のまま）");
+  assert.equal(g3.calls.filter((c) => c.args[0] === "cat-file").length, 1);
   assert.equal(await mergeWaitFacts(fakeSb({ reports: reportRows, lines, err: "lines" }).sb, NOW, { git: fakeGit().run }), null, "統括役の行が読めなければ null（入れない決めを落として赤にしない）");
   assert.equal(await mergeWaitFacts(fakeSb({ reports: reportRows, lines }).sb, NOW, { git: fakeGit({ noMain: true }).run }), null, "git が読めなければ null");
   // collectFlowFacts がこの読みを呼んで返す物に入れている（CRLF でも読める）

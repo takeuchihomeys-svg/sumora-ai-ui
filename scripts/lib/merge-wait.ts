@@ -15,6 +15,14 @@
 //   読み: work_log の14日の commit_ref の行（3つの欄だけ）と、待ちの sha がある時だけ統括役の行（一番古い待ちの報告の6時間前から）。
 //   git は6回まで（rev-parse・main の log 5,000本・合流の枝の頭・push 前の合流の枝の rev-list・cat-file --batch-check・main に無い sha の log）＝sha ごとには呼ばない。
 //   待ちのうち統括役の合流の枝（tmp-merge-*）にある物は「合流の枝で push 待ち」と分けて出す（12/25 12:06 の tmp-merge-1225m に 390d3f819 ほか＝列に無い物と直す手が違う）
+//
+// 2026-12-27 統括役（見回りの詰まりの点検・KB 9e0ef8e5・作業の完了はマスト c6a9eb08）: 緑のまま作業員の直しが2本 main から抜けていた（12/24〜25 の報告・3日）。
+//   ① 作り直しの新しい版を「入れない」と読んでいた: 統括役 12/25 21:44「ea587c295 は e399ccffe に作り直し」の e399ccffe の後ろに「作り直」があり入れない決めに数えた
+//      （前の版 ea587c295 は 21:27「作り直し（e399ccffe）」で外れ、新しい版 e399ccffe も外れ＝仕事ごと消えた）。
+//      作り直しは仕事を消さない: 「A は作り直し（B）」「A は作り直しの B」＝A を外す／「A は B に作り直し」「A は B（作り直し）」＝A を外し B は待ちに残す／
+//      新しい版の名が同じ句に無い（「A は W2 が作り直し中」）＝A も外さない（新しい版の sha を書くまで待ち）。新しい版が報告に無ければ待ちに足す（統括役の行の時刻から）。
+//   ② commit_ref を空にして本文だけに sha を書いた報告を見ていなかった: W1 12/24 01:45「edece3067（枝 w1-nup-newcond-1224・…」＝14日に作業員の本文だけの sha 47本・main に無い 4本。
+//      作業員の行の本文の「<sha>（枝 w1-…」「<sha>（w2-…」（自分の枝の頭の書き方）も報告に数える（読みは本文にその形がある行だけ・DB の正規表現で絞る）。
 import { execFileSync } from "node:child_process";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
@@ -32,6 +40,14 @@ export const MERGE_WAIT_COORDINATORS: ReadonlySet<string> = new Set(["統括役"
 export const MERGE_DECLINE_AFTER_RE = /(入れない(?![とでか])|合流しない(?![とでか])|見送(?:り(?!か)|る(?!か)|った)|保留|取り下げ|やめ(?:る(?!か)|た|て)|代わり|作り直)/;
 /** sha の前に書く形（「見送り: 7c2bd73ad」「保留 3b7536423」） */
 export const MERGE_DECLINE_BEFORE_RE = /(入れない|見送り|保留|取り下げ)[\s:：]{0,2}$/;
+/** 作り直しの新しい版の側（「B に作り直し」「B へ作り直した」「B として作り直し」）＝ B は外さない */
+export const MERGE_REMAKE_INTO_RE = /^\s*(?:に|へ|として)\s*作り直/;
+/** 前の版と新しい版のつなぎ（「A は B」「A を B」「A→B」「A が B」）。「A と B」「A・B」は並び＝つながない */
+export const MERGE_REMAKE_LINK_RE = /^\s*(?:は|を|が|→|->)\s*$/;
+/** 作業員が本文だけに書いた自分のコミット（「edece3067（枝 w1-nup-newcond-1224・…」「65c559bad（w2-1624-legs-1227）」） */
+export const MERGE_TEXT_SHA_RE = /\b([0-9a-f]{7,40})（(?:枝\s*)?w\d+-[0-9a-z]/gi;
+/** 上と同じ形を DB で絞る正規表現（PostgREST の imatch＝Postgres の ~*・JS の方より狭くしない） */
+export const MERGE_TEXT_SHA_SQL = "[0-9a-f]{7,40}（(枝[[:space:]]*)?w[0-9]+-";
 const SHA_RE = /\b[0-9a-f]{7,40}\b/gi;
 const CLAUSE_RE = /[。\n；;・]/;
 const WIP_RE = /^\s*wip(?:[\s(（:：]|$)/i;
@@ -85,6 +101,11 @@ export function reportsOf(rows: ReadonlyArray<{ actor: string | null; created_at
   return [...by.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** 本文だけに sha を書いた行（commit_ref が空）を reportsOf に渡す形にする（本文の MERGE_TEXT_SHA_RE の sha だけ・無ければ commit_ref も空） */
+export function textReportRows(rows: ReadonlyArray<{ actor: string | null; created_at: string | null; summary: string | null }>): Array<{ actor: string | null; created_at: string | null; commit_ref: string | null }> {
+  return rows.map((r) => ({ actor: r.actor, created_at: r.created_at, commit_ref: [...String(r.summary ?? "").matchAll(MERGE_TEXT_SHA_RE)].map((m) => m[1]).join(" ") || null }));
+}
+
 /** 1つの sha が main に入ったか（入った・同じ題・合流の枝で入った・wip・手元に無い・待ち） */
 export function shaState(sha: string, g: MergeWaitGit): MergeShaState {
   const full = g.resolved.get(sha) ?? null;
@@ -99,26 +120,45 @@ export function shaState(sha: string, g: MergeWaitGit): MergeShaState {
 }
 
 /** 統括役の行で入れないと書いた sha（頭7字 → 一番早い決めの時刻）。sha の後ろは同じ句の16字まで（次の sha の手前で切る）・前は6字まで。
- *  「A と B は入れない」は B だけを読む（A は待ちのまま＝赤に倒す・統括役は1本ずつ書く）。並べた sha に同じ決めを広げると「A と B を同じ回に入れない」（どちらも入れる）を取り違える */
-export function declinesOf(lines: ReadonlyArray<{ actor: string | null; created_at: string | null; text: string | null }>, shas: ReadonlyArray<string>): Map<string, string> {
+ *  「A と B は入れない」は B だけを読む（A は待ちのまま＝赤に倒す・統括役は1本ずつ書く）。並べた sha に同じ決めを広げると「A と B を同じ回に入れない」（どちらも入れる）を取り違える。
+ *  作り直し（12/27）は前の版だけ外す: 「A は作り直し（B）」「A は作り直しの B」→ A／「A は B に作り直し」「A は B（作り直し）」→ A（B は待ちに残す）／
+ *  新しい版の名が同じ句に無い「A は作り直し中」→ 何も外さない。successors を渡すと「新しい版の頭7字 → sha・決めの時刻・前の版の頭7字」を入れる（前の版が待ちでなくても入れる） */
+export function declinesOf(
+  lines: ReadonlyArray<{ actor: string | null; created_at: string | null; text: string | null }>,
+  shas: ReadonlyArray<string>,
+  successors?: Map<string, { sha: string; at: string; of: string }>,
+): Map<string, string> {
   const out = new Map<string, string>();
   const keys = new Set(shas.map((s) => s.slice(0, 7).toLowerCase()));
+  const key = (s: string) => s.slice(0, 7).toLowerCase();
+  const earliest = (m: Map<string, string>, k: string, at: string) => { const p = m.get(k); if (!p || Date.parse(at) < Date.parse(p)) m.set(k, at); };
+  const mark = (k: string, at: string) => { if (keys.has(k)) earliest(out, k, at); };
+  const link = (newSha: string, oldKey: string, at: string) => {
+    if (!successors || key(newSha) === oldKey) return;
+    const p = successors.get(key(newSha));
+    if (!p || Date.parse(at) < Date.parse(p.at)) successors.set(key(newSha), { sha: newSha.toLowerCase(), at, of: oldKey });
+  };
   for (const l of lines) {
     if (!MERGE_WAIT_COORDINATORS.has(normalizeActor(l.actor))) continue;
     const at = String(l.created_at ?? "");
     const text = String(l.text ?? "");
     const toks = [...text.matchAll(SHA_RE)];
     toks.forEach((m, i) => {
-      const k = m[0].slice(0, 7).toLowerCase();
-      if (!keys.has(k)) return;
+      const k = key(m[0]);
       const start = m.index ?? 0, end = start + m[0].length;
       const nextStart = i + 1 < toks.length ? toks[i + 1].index ?? text.length : text.length;
       const tail = text.slice(end, Math.min(nextStart, end + 16)).split(CLAUSE_RE)[0];
       const prevEnd = i > 0 ? (toks[i - 1].index ?? 0) + toks[i - 1][0].length : 0;
       const before = text.slice(Math.max(prevEnd, start - 6), start).split(CLAUSE_RE).pop() ?? "";
-      if (!MERGE_DECLINE_AFTER_RE.test(tail) && !MERGE_DECLINE_BEFORE_RE.test(before)) return;
-      const prev = out.get(k);
-      if (!prev || Date.parse(at) < Date.parse(prev)) out.set(k, at);
+      const hit = MERGE_DECLINE_AFTER_RE.exec(tail);
+      if (MERGE_DECLINE_BEFORE_RE.test(before) || (hit && !hit[1].startsWith("作り直"))) { mark(k, at); return; }
+      if (!hit) return;
+      // 作り直し: 新しい版の名が後ろの同じ句（16字まで）にあれば、この sha が前の版
+      const next = i + 1 < toks.length && nextStart - end <= 16 && !CLAUSE_RE.test(text.slice(end, nextStart)) ? toks[i + 1][0] : null;
+      if (next && !MERGE_REMAKE_INTO_RE.test(tail)) { mark(k, at); link(next, k, at); return; }
+      // 「A は B に作り直し」「A は B（作り直し）」: この sha が新しい版＝外さない。すぐ前に つなぎ で並ぶ sha が前の版
+      const prev = i > 0 && MERGE_REMAKE_LINK_RE.test(text.slice(prevEnd, start)) ? toks[i - 1][0] : null;
+      if (prev && key(prev) !== k) { mark(key(prev), at); link(m[0], key(prev), at); }
     });
   }
   return out;
@@ -188,7 +228,7 @@ export function readMergeGit(run: GitRun, shas: ReadonlyArray<string>): MergeWai
   return { mainHead: head, mainShas, mainSubjects, resolved, commits, queued };
 }
 
-/** 事実を集める（work_log の14日の commit_ref・手元の git・待ちがある時だけ統括役の行）。どれかが読めなければ null＝？ */
+/** 事実を集める（work_log の14日の commit_ref と本文だけの sha・手元の git・待ちがある時だけ統括役の行）。どれかが読めなければ null＝？ */
 export async function mergeWaitFacts(sb: SupabaseClient, nowMs: number, o: { git?: GitRun; cwd?: string } = {}): Promise<MergeWaitFact | null> {
   const run: GitRun = o.git ?? ((args, input) => execFileSync("git", args, {
     cwd: o.cwd ?? process.cwd(), encoding: "utf8", input, stdio: [input == null ? "ignore" : "pipe", "pipe", "ignore"], timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
@@ -196,7 +236,12 @@ export async function mergeWaitFacts(sb: SupabaseClient, nowMs: number, o: { git
   const since = new Date(nowMs - MERGE_WAIT_WINDOW_DAYS * D).toISOString();
   const { data, error } = await fetchAllRowsResult((from, to) => sb.from("work_log").select("actor, created_at, commit_ref").gte("created_at", since).not("commit_ref", "is", null).order("id").range(from, to), { max: 20_000, label: "work_log（14日の sha）" });
   if (error) return null;
-  const reports = reportsOf((data ?? []) as Array<{ actor: string | null; created_at: string | null; commit_ref: string | null }>);
+  const { data: textRows, error: te } = await fetchAllRowsResult((from, to) => sb.from("work_log").select("actor, created_at, summary").gte("created_at", since).is("commit_ref", null).filter("summary", "imatch", MERGE_TEXT_SHA_SQL).order("id").range(from, to), { max: 5_000, label: "work_log（14日・本文だけの sha）" });
+  if (te) return null;
+  const reports = reportsOf([
+    ...((data ?? []) as Array<{ actor: string | null; created_at: string | null; commit_ref: string | null }>),
+    ...textReportRows((textRows ?? []) as Array<{ actor: string | null; created_at: string | null; summary: string | null }>),
+  ]);
   const g = readMergeGit(run, reports.map((r) => r.sha));
   if (!g) return null;
   const outs = reports.filter((r) => shaState(r.sha, g) === "out");
@@ -206,7 +251,17 @@ export async function mergeWaitFacts(sb: SupabaseClient, nowMs: number, o: { git
   if (le) return null;
   const texts = ((lines ?? []) as Array<{ actor: string | null; created_at: string | null; task: string | null; summary: string | null; next_step: string | null }>)
     .map((l) => ({ actor: l.actor, created_at: l.created_at, text: [l.task, l.summary, l.next_step].filter(Boolean).join("\n") }));
-  return planMergeWait(reports, g, declinesOf(texts, outs.map((r) => r.sha)));
+  const successors = new Map<string, { sha: string; at: string; of: string }>();
+  const declines = declinesOf(texts, outs.map((r) => r.sha), successors);
+  // 外した前の版の新しい版が報告に無い（作業員が sha を書かずに作り直した）→ 統括役の行の時刻から待ちに足す＝作り直しで仕事を消さない
+  const known = new Set(reports.map((r) => r.sha.slice(0, 7)));
+  const extra = [...successors.values()].filter((s) => declines.has(s.of) && !known.has(s.sha.slice(0, 7)))
+    .map((s) => ({ sha: s.sha, actor: reports.find((r) => r.sha.startsWith(s.of))?.actor ?? "作業員", at: s.at }));
+  if (!extra.length) return planMergeWait(reports, g, declines);
+  const all = [...reports, ...extra].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const g2 = readMergeGit(run, all.map((r) => r.sha));
+  if (!g2) return null;
+  return planMergeWait(all, g2, declinesOf(texts, all.filter((r) => shaState(r.sha, g2) === "out").map((r) => r.sha)));
 }
 
 const jstMdHm = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ");
