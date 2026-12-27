@@ -13,6 +13,8 @@ import { AIX_CATALOG, AIX_DECISION_ORDER, catalogBlockForBrain } from "../aix-ca
 import { catalogMapMarkInto } from "../aix-catalog-map";
 import { HIDDEN_KOSHO_WHO } from "../aix-picker-move-1219";
 import { CHECK_RESULT_LINE_NOTE_BY_SOURCE } from "../check-source";
+import { STATIC_FIXES, RULE_FIXES, PRINCIPLE_AFTER, DECIDED_TOPIC_MATERIAL_WHY, decidedConfirmTopicLine, decidedConfirmTopicHeadAdd } from "../aix-catalog-decided";
+import { screeningSensitiveSignal } from "../screening-sensitive";
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } };
@@ -170,6 +172,41 @@ ok("LINE の1行: 資料→物件について・出所で選ぶ", /出所で選�
 {
   const cs = readFileSync(join(__dirname, "..", "check-source.ts"), "utf8");
   ok("check-source の頭の注釈も 12/16 の決め", !/送った資料に書いてある事を聞かれたら → 返信\r?\n/.test(cs));
+}
+
+// ── ⑧ 審査の事情の網（2026-12-28 作業員W1・#1943）: スイッチが足す文は、網（screening-sensitive の RULES）に当たる語を持たない ──
+//   12/28 の DeepSeek の小さな束（cat1943b-on）で、表の文の「名義貸し」（電話をかける の行）が網に当たり、on 側のブレインの呼び出しが全部止まった（22回・比べられた問題 0）。
+//   網は緩めない（お客様の事情を守る）。こちらの決まりの文の語を言い換えた（名義の貸し借り・支払いの遅れ・出どころ）。
+//   取り除く表（SCREENING_STATIC_TEXTS_EXTRA）に足す道は取らない: 本番では既定 off＝足しても本番は on の時だけ呼び先が変わる。言い換えなら本番と試験で同じ。
+{
+  const hitsOf = (s: string) => { const out: string[] = []; let t = String(s ?? ""); for (let i = 0; i < 20; i++) { const h = screeningSensitiveSignal(t); if (!h) break; out.push(`${h.category}:${h.word}`); t = t.split(h.word).join(" "); } return out; };
+  const texts: Array<[string, string]> = [
+    ...decidedTexts().map((t, i) => [`表の文${i}`, t] as [string, string]),
+    ["分かれ道", SOURCE_BRANCH_LINE],
+    ...STATIC_FIXES.flatMap((f, i) => [f.replace, f.add].filter((x): x is string => !!x).map((t) => [`静的な文の書き換え${i}`, t] as [string, string])),
+    ...RULE_FIXES.flatMap((f, i) => [f.replace, f.add].filter((x): x is string => !!x).map((t) => [`DB の行の書き換え${i}`, t] as [string, string])),
+    ...PRINCIPLE_AFTER.map((p) => [`原則の後の行 ${p.id8}`, p.content] as [string, string]),
+    ["資料の答えの理由", DECIDED_TOPIC_MATERIAL_WHY],
+  ];
+  const ONB = { AIX_CATALOG_DECIDED: "on", DOC_FACT_AIX: "on" };
+  const at = (h: number) => Date.UTC(2026, 11, 28, h - 9, 0, 0);
+  for (const topic of ["pet", "parking"]) for (const route of ["material", "confirm"] as const) for (const h of [10, 20]) {
+    const line = decidedConfirmTopicLine({ topic, route, lines: ["相談"], why: "資料に記載なし" }, topic === "pet" ? "ペット" : "駐車場", at(h), ONB);
+    if (line) texts.push([`ペット・駐車場の行 ${topic}/${route}/${h}時`, line]);
+  }
+  const head = decidedConfirmTopicHeadAdd([{ topic: "pet", route: "confirm", lines: [], why: "" }], ONB);
+  if (head) texts.push(["ペット・駐車場の見出しの一言", head]);
+  const bad = texts.map(([k, t]) => [k, hitsOf(t).join("・")]).filter(([, h]) => h);
+  ok(`スイッチが足す文（${texts.length}本）は審査の事情の網に当たらない`, texts.length >= 60 && bad.length === 0, bad.map(([k, h]) => `${k}: ${h}`).join(" / "));
+  // on の一覧の塊（全部の場面・地図あり／なし）が、off より網の当たりを増やさない
+  const more = SCENES.flatMap((s) => [false, true].flatMap((unc) => [false, true].flatMap((map) => {
+    const e = map ? { BRAIN_AIX_CATALOG_MAP: "on" } : {};
+    const off = catalogBlockForBrain(s as never, { env: e, sceneUncertain: unc }), on = catalogBlockForBrain(s as never, { env: { ...e, ...ONB }, sceneUncertain: unc });
+    const a = new Set(hitsOf(off)); return hitsOf(on).filter((x) => !a.has(x)).map((x) => `${s}/${unc}/${map}: ${x}`);
+  })));
+  ok("on の一覧の塊は off より網の当たりを増やさない（全部の場面）", more.length === 0, more.slice(0, 5).join(" / "));
+  // 自己点検: 網の点検そのものが空振りしない（言い換える前の語は当たる）
+  ok("自己点検: 言い換える前の語（名義貸し・滞納・出所）は当たる", hitsOf("名義貸しなど審査面で怪しい話の番").length > 0 && hitsOf("自分の事情（職業・滞納など）").length > 0 && hitsOf("① 出所で分かれる").length > 0);
 }
 
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
