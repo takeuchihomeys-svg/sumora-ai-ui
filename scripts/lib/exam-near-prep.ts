@@ -13,7 +13,15 @@
 //     1つの env の長さの上限 EXAM_NEAR_PREP_MAX_MIN（既定 45分・過ぎたら次の問題の前で止める＝片付けはいつも通り）。
 //   ・道（いつ流して何を残すか）は scripts/realmiss-table-run.ts runGroup。ここは決め（純関数）と印・結果のファイルの読み書きだけ。
 //   ・書き方の例（takeuchi_compose_examples）は下書きの道で決まる（LLM の答え次第）＝LLM を呼ばない回では作り切れないことがある。残った数は出す（隠さない）。
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+// 2026-12-27 作業員W2（#1698 の2つ目の事例・統括役 12/27 19時台「「今日もう流れた」の判定に HEAD（rev）と脚の env（on/off のスイッチ）も入れる」）:
+//   ・なぜ: 「流れたか」を問題×写しの日だけで数えていた＝同じ日でも版が変わると、鍵が要る読みの鍵（問題・引数・呼ぶかどうか。埋め込みと p_before は鍵から外す＝exam-frozen-input keyedKey）が変わりうる。
+//     12/27 は時計の直し 2bd770123 の後、前の版で流れた問題を「流れた」と数えて下ごしらえを飛ばし、最初の脚だけ欠けた（nlc1227-p1-off の q742・p2-off の q764＝どちらも前に流れたのは
+//     e05e51799 の nfe1227-off/on。env の指紋は4本とも同じ c3bc65700c で、違うのは版だけ。どの引数が変わったかは確かめていない＝版で数えれば型ごと止まる）。
+//   ・直し: 印に流した時の版（git の短い HEAD）と env の指紋（exam-env-fp の examEnvFingerprintVsBase の hash）を残し（版×env ごとの回を runs に）、
+//     数える時は今の版で流れた回だけ数える（readNearRanAt・表の控えも同じ版だけ ranFromNotes(notes, day, head)）。版の無い古い印は流れていない側（下ごしらえをもう一度するだけ・害は時間だけ）。
+//     env は数えて1行に出すだけ（同じ版で env が違う問題）＝12/24〜12/27 の組の試験 25本で後の脚の欠けは 0（jobNearPrepMode の上の注）。EXAM_NEAR_PREP_ENV=on で env も合わせる。
+//     今の版が読めない時（git が無い）は今まで通り（印があれば流れた）。
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dbSnapshotOn, snapshotDay } from "./exam-frozen-input";
 
@@ -58,17 +66,61 @@ export function snapDayOf(env: Env = process.env, nowMs = Date.now()): string {
 }
 export const prepLabelOf = (label: string, side: NearPrepSide): string => `${label}-prep-${side}`;
 
-/** その写しの日にこの問題が流れた印（brain-exam が結果の行を書いた時・失敗の行は置かない）。書けなくても試験は止めない */
-export function markNearRan(snapRoot: string, day: string, pid: string, m: { label: string; keyedMiss: number; at?: string }): boolean {
+/** 印の1回分（2026-12-27 作業員W2・#1698 の2つ目: 流した時の版 head と env の指紋 envFp を足した。古い形の印は head・envFp が無い＝null） */
+export type NearRanRun = { label: string; at: string; keyedMiss: number; head: string | null; envFp: string | null };
+/** 印のファイル（上は最後の回・runs は版×env ごとの回を古い順に NEAR_RAN_RUNS_MAX まで） */
+export type NearRanMarker = NearRanRun & { runs: NearRanRun[] };
+export const NEAR_RAN_RUNS_MAX = 20;
+const HEAD_RE = /^[0-9a-f]{7,40}$/;
+/** 版の形（git の 16進 7〜40字・小文字にする）。形でなければ null（"?"・空・短い物） */
+export const headOf = (v: unknown): string | null => { const s = typeof v === "string" ? v.trim().toLowerCase() : ""; return HEAD_RE.test(s) ? s : null; };
+/** 同じ版か（純関数）。長さが違っても短い方が長い方の頭なら同じ（brain-exam は --short・表の台本と係は --short=9・完全な sha も）。形でない版は同じとしない */
+export function sameHead(a: unknown, b: unknown): boolean {
+  const x = headOf(a), y = headOf(b);
+  if (!x || !y) return false;
+  return x.length <= y.length ? y.startsWith(x) : x.startsWith(y);
+}
+const runOf = (v: unknown): NearRanRun | null => {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.label !== "string") return null;
+  const k = typeof o.keyedMiss === "number" && Number.isFinite(o.keyedMiss) ? Math.max(0, o.keyedMiss) : 0;
+  return { label: o.label, at: typeof o.at === "string" ? o.at : "", keyedMiss: k, head: headOf(o.head), envFp: typeof o.envFp === "string" ? o.envFp : null };
+};
+/** 印の中の回（純関数）。runs が無い古い形は上の1回だけ（版が無い＝head null）・読めない物は空 */
+export function nearRanRunsOf(m: unknown): NearRanRun[] {
+  if (!m || typeof m !== "object") return [];
+  const rs = (m as { runs?: unknown }).runs;
+  const list = Array.isArray(rs) ? rs.map(runOf).filter((x): x is NearRanRun => !!x) : [];
+  if (list.length) return list;
+  const top = runOf(m);
+  return top ? [top] : [];
+}
+/** 印に1回を足す（純関数）。同じ版・同じ env の前の回は置き換え（版が無い回は置き換えない）、古い順に max 回まで残す。上は足した回 */
+export function mergeNearRan(prev: unknown, run: { label: string; at: string; keyedMiss: number; head?: string | null; envFp?: string | null }, max = NEAR_RAN_RUNS_MAX): NearRanMarker {
+  const r: NearRanRun = { label: run.label, at: run.at, keyedMiss: Math.max(0, Number(run.keyedMiss) || 0), head: headOf(run.head), envFp: typeof run.envFp === "string" ? run.envFp : null };
+  const keep = nearRanRunsOf(prev).filter((p) => !(r.head && sameHead(p.head, r.head) && p.envFp === r.envFp));
+  return { ...r, runs: [...keep, r].slice(-Math.max(1, Math.floor(max))) };
+}
+/**
+ * その写しの日にこの問題が流れた印（brain-exam が結果の行を書いた時・失敗の行は置かない）。書けなくても試験は止めない。
+ *   2026-12-27（#1698 の2つ目）: 流した時の版 head と env の指紋 envFp も残す（前の回は runs に残す）。別の名前に書いてから移す（読みかけの印を壊さない・移せない時はそのまま書く）
+ */
+export function markNearRan(snapRoot: string, day: string, pid: string, m: { label: string; keyedMiss: number; at?: string; head?: string | null; envFp?: string | null }): boolean {
   if (!DAY_RE.test(day) || !PID_RE.test(pid)) return false;
   try {
     const d = join(snapRoot, day, NEAR_RAN_DIR);
     mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, `${pid}.json`), JSON.stringify({ label: m.label, at: m.at ?? new Date().toISOString(), keyedMiss: Math.max(0, m.keyedMiss || 0) }));
+    const f = join(d, `${pid}.json`);
+    let prev: unknown = null;
+    try { prev = JSON.parse(readFileSync(f, "utf8")); } catch { /* 無い・読めない＝前の回なし */ }
+    const text = JSON.stringify(mergeNearRan(prev, { label: m.label, at: m.at ?? new Date().toISOString(), keyedMiss: m.keyedMiss, head: m.head ?? null, envFp: m.envFp ?? null }));
+    const tmp = `${f}.${process.pid}.tmp`;
+    try { writeFileSync(tmp, text); renameSync(tmp, f); } catch { try { unlinkSync(tmp); } catch { /* 無い */ } writeFileSync(f, text); }
     return true;
   } catch { return false; }
 }
-/** その写しの日に流れた問題（印のファイルの名前だけ読む） */
+/** その写しの日に流れた問題（印のファイルの名前だけ読む・版を見ない＝今は試験だけが使う。下ごしらえの数えは readNearRanAt） */
 export function readNearRan(snapRoot: string, day: string, list: (d: string) => string[] = (d) => readdirSync(d)): Set<string> {
   const out = new Set<string>();
   if (!DAY_RE.test(day)) return out;
@@ -76,16 +128,85 @@ export function readNearRan(snapRoot: string, day: string, list: (d: string) => 
   return out;
 }
 
+/** 今の版で数える時に渡す物: head＝今の版（形でなければ今まで通り）・envFp＝今の env の指紋（null＝見ない）・envStrict＝env も合わせる（EXAM_NEAR_PREP_ENV=on） */
+export type NearRanWant = { head: string | null; envFp?: string | null; envStrict?: boolean };
+/** 版で数えた結果: ran＝今の版で流れた問題・otherHead＝前の版でだけ流れた・legacy＝版の無い古い印だけ・envDiff＝同じ版で env が違う回だけ（envStrict でなければ ran にも入る＝数えるだけ） */
+export type NearRanAt = { ran: Set<string>; otherHead: string[]; legacy: string[]; envDiff: string[]; head: string | null; envStrict: boolean };
+export type NearRanClass = "ran" | "envDiff" | "otherHead" | "legacy" | "none";
+/** EXAM_NEAR_PREP_ENV=on の時だけ env も合わせる（既定は数えるだけ） */
+export const nearPrepEnvStrict = (env: Env = process.env): boolean => String(env.EXAM_NEAR_PREP_ENV ?? "").trim().toLowerCase() === "on";
+/**
+ * 1つの印の分け（純関数）。exists＝印のファイルがある（中身が読めなくても）。
+ *   今の版が読めない（want.head が形でない）時は今まで通り: 印があれば "ran"。今の版がある時: 同じ版の回があれば "ran"（env を見る時に同じ env の回が無ければ "envDiff"）・
+ *   版の書かれた回が全部ほかの版なら "otherHead"・版の書かれた回が無い（古い形・読めない）なら "legacy"
+ */
+export function nearRanClassOf(marker: unknown, exists: boolean, want: NearRanWant): NearRanClass {
+  if (!exists) return "none";
+  const head = headOf(want.head);
+  if (!head) return "ran";
+  const runs = nearRanRunsOf(marker);
+  const same = runs.filter((r) => sameHead(r.head, head));
+  if (same.length) {
+    const fp = typeof want.envFp === "string" ? want.envFp : null;
+    return fp === null || same.some((r) => r.envFp === fp) ? "ran" : "envDiff";
+  }
+  return runs.some((r) => r.head) ? "otherHead" : "legacy";
+}
+const readOrNull = (f: string): string | null => { try { return readFileSync(f, "utf8"); } catch { return null; } };
+/** その写しの日に、今の版で流れた問題（問題ごとに印の中身を読む・ids の外は読まない）。read はテスト用 */
+export function readNearRanAt(snapRoot: string, day: string, ids: readonly string[], want: NearRanWant, read: (f: string) => string | null = readOrNull): NearRanAt {
+  const envStrict = !!want.envStrict;
+  const out: NearRanAt = { ran: new Set(), otherHead: [], legacy: [], envDiff: [], head: headOf(want.head), envStrict };
+  if (!DAY_RE.test(day)) return out;
+  for (const id of new Set(ids)) {
+    if (typeof id !== "string" || !PID_RE.test(id)) continue;
+    const text = read(join(snapRoot, day, NEAR_RAN_DIR, `${id}.json`));
+    let m: unknown = null;
+    if (text != null) { try { m = JSON.parse(text); } catch { m = null; } }
+    const c = nearRanClassOf(m, text != null, want);
+    if (c === "ran") out.ran.add(id);
+    else if (c === "envDiff") { out.envDiff.push(id); if (!envStrict) out.ran.add(id); }
+    else if (c === "otherHead") out.otherHead.push(id);
+    else if (c === "legacy") out.legacy.push(id);
+  }
+  return out;
+}
+/** 印と表の控え（ranFromNotes）を合わせる（純関数）。控えで流れた問題は「前の版」「古い印」（と env を合わせる時の「env が違う」）から外す */
+export function withNotesRan(at: NearRanAt, fromNotes: ReadonlySet<string>): NearRanAt {
+  const ran = new Set([...at.ran, ...fromNotes]);
+  const left = (xs: readonly string[]) => xs.filter((x) => !ran.has(x));
+  return { ...at, ran, otherHead: left(at.otherHead), legacy: left(at.legacy), envDiff: at.envStrict ? left(at.envDiff) : [...at.envDiff] };
+}
+/** 版で数えた数（純関数）。ids を渡すとその問題だけ */
+export function nearRanCountsOf(at: NearRanAt, ids?: readonly string[]): { otherHead: number; legacy: number; envDiff: number } {
+  const inIds = ids ? new Set(ids) : null;
+  const n = (xs: readonly string[]) => (inIds ? xs.filter((x) => inIds.has(x)) : xs).length;
+  return { otherHead: n(at.otherHead), legacy: n(at.legacy), envDiff: n(at.envDiff) };
+}
+/** 版で数えた中身（純関数・決めの1行の括弧に入れる）。ids を渡すとその問題だけ数える */
+export function nearRanVerText(at: NearRanAt, ids?: readonly string[]): string {
+  if (!at.head) return "版を読めない＝印があれば流れたと数える（今まで通り）";
+  const c = nearRanCountsOf(at, ids);
+  const parts = [`版 ${at.head.slice(0, 9)} で流れた回だけ数えた`];
+  if (c.otherHead) parts.push(`前の版でだけ流れた ${c.otherHead}問`);
+  if (c.legacy) parts.push(`版の無い古い印 ${c.legacy}問`);
+  if (c.envDiff) parts.push(at.envStrict ? `同じ版で env が違う ${c.envDiff}問（流れていない側）` : `同じ版で env が違う ${c.envDiff}問（数えるだけ・EXAM_NEAR_PREP_ENV=on で流れていない側）`);
+  return parts.join("・");
+}
+
 /** 表の控え（<label>.realmiss.json）のうち数えに使う所 */
-export type TableNoteLite = { snapDay?: string; parts?: Array<{ ids?: string[]; skipped?: string; completed?: boolean; exit?: number | null }> };
+export type TableNoteLite = { snapDay?: string; head?: string; parts?: Array<{ ids?: string[]; skipped?: string; completed?: boolean; exit?: number | null }> };
 /**
  * 表の控えから、その写しの日に流れ切った回の問題（純関数）。印（near-ran）を置く前の晩の回も数える。
  *   途中で止まった回（completed=false）はどの問題まで流れたか分からない＝数えない（下ごしらえをもう一度するだけ・害は時間だけ）
+ *   2026-12-27（#1698 の2つ目）: head（今の版）を渡すと同じ版の控えだけ数える（版の無い控えも数えない）。渡さない・形でない時は今まで通り
  */
-export function ranFromNotes(notes: ReadonlyArray<TableNoteLite | null | undefined>, day: string): Set<string> {
+export function ranFromNotes(notes: ReadonlyArray<TableNoteLite | null | undefined>, day: string, head?: string | null): Set<string> {
   const out = new Set<string>();
+  const h = headOf(head);
   for (const n of notes) {
     if (!n || n.snapDay !== day) continue;
+    if (h && !sameHead(n.head, h)) continue;
     for (const p of n.parts ?? []) {
       if (!p || p.skipped || !Array.isArray(p.ids)) continue;
       const done = p.completed === true || (p.completed === undefined && p.exit === 0);
@@ -100,13 +221,13 @@ export type NearPrepDecision = { run: boolean; mode: NearPrepMode; day: string; 
  * 下ごしらえをするか（純関数）。表の問題のうち、その写しの日に一度も流れていない問題を数え、EXAM_NEAR_PREP_MIN 問以上なら流す。
  *   main の組: main の env と全部 on の env の両方で作る（nearPrepSides）。全部 on の組: main の組が流れていれば 0 問＝流さない。0 でなければ自分の env で作る
  */
-export function decideNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; group: "main" | "on"; env?: Env }): NearPrepDecision {
+export function decideNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; group: "main" | "on"; env?: Env; ver?: string }): NearPrepDecision {
   const env = o.env ?? {};
   const mode = nearPrepMode(env), min = nearPrepMin(env);
   const ids = [...new Set(o.ids)];
   const unran = ids.filter((id) => !o.ran.has(id));
   const sides: NearPrepSide[] = o.group === "main" ? nearPrepSides(env) : ["on"];
-  const head = `近い番の頼みの下ごしらえ（#1698）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}`;
+  const head = `近い番の頼みの下ごしらえ（#1698）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}${o.ver ? `（${o.ver}）` : ""}`;
   const base = { mode, day: o.day, total: ids.length, unran, sides };
   if (mode === "off") return { ...base, run: false, line: `${head} → 下ごしらえしない（EXAM_NEAR_PREP=off）` };
   if (!unran.length) return { ...base, run: false, line: `${head} → 要らない（全部の問題がこの日に流れて頼みが出来ている）` };
@@ -316,7 +437,7 @@ export type JobNearPrepDecision = { run: boolean; mode: JobNearPrepMode; day: st
  * 依頼の下ごしらえをするか（純関数）。その写しの日に一度も流れていない問題を数え、EXAM_NEAR_PREP_MIN 問以上なら依頼の env で流す。
  *   nightOnly（--night の依頼）: 夜の間は長さの上限を JST 9時までの分に縮める（NIGHT_PREP_MIN_LEFT 分より少なければしない）・昼に入っていればしない
  */
-export function decideJobNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; env?: Env; nowMs?: number; nightOnly?: boolean }): JobNearPrepDecision {
+export function decideJobNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; env?: Env; nowMs?: number; nightOnly?: boolean; ver?: string }): JobNearPrepDecision {
   const env = o.env ?? {};
   const nowMs = o.nowMs ?? Date.now();
   const mode = jobNearPrepMode(env), min = nearPrepMin(env);
@@ -325,7 +446,7 @@ export function decideJobNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<
   const full = nearPrepMaxMin(env, unran.length);
   const left = o.nightOnly ? minutesToJst9(nowMs) : Infinity;
   const capMin = Math.min(full, left);
-  const head = `近い番の頼みの下ごしらえ（#1698・依頼の env）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}`;
+  const head = `近い番の頼みの下ごしらえ（#1698・依頼の env）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}${o.ver ? `（${o.ver}）` : ""}`;
   const base = { mode, day: o.day, total: ids.length, unran, capMin };
   if (mode === "off") return { ...base, run: false, line: `${head} → 下ごしらえしない（EXAM_NEAR_PREP_JOBS=off か EXAM_NEAR_PREP=off）` };
   if (!dbSnapshotOn(env)) return { ...base, run: false, line: `${head} → 要らない（EXAM_DB_SNAPSHOT=off の依頼＝写しを使わず鍵が要る読みの頼みが出来ない）` };

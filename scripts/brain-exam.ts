@@ -2649,7 +2649,8 @@ async function main() {
     }
     mark("cleanup"); (row as ResultRow & { timing?: Record<string, number> }).timing = { ...tm, reused: fx && S().held === fx ? 1 : 0 };
     // 2026-12-25 作業員W2（#1698 ③・KB c0d680dc）: この写しの日にこの問題が流れた印（近い番の頼みはこの回で作られた＝表の下ごしらえの数え・scripts/lib/exam-near-prep.ts）。失敗の行は置かない
-    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: keyedMissOf(dbSnap, p.id) - keyedBefore });
+    //   2026-12-27 作業員W2（#1698 の2つ目）: 流した時の版（meta.json の head と同じ）と env の指紋も残す＝下ごしらえは今の版で流れた回だけ数える（前の版の印で飛ばさない）
+    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: keyedMissOf(dbSnap, p.id) - keyedBefore, head: head || null, envFp: ENV_FP.hash });
     // 10/09: 条件の行が混ざった回は数えずに回し直す（最大2回・それでも混ざったら印を付けて残す）
     if (row.pcMismatch?.length && !row.error) {
       const k = `${p.id}#${rep}`, n = pcRetries.get(k) ?? 0;
