@@ -79,7 +79,7 @@ export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
 export const BACKDATA_CHECK_COLS = BACKDATA_COLS;
 export type BackdataCheckCol = (typeof BACKDATA_CHECK_COLS)[number];
 
-export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
+export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; scene?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
 /** 竹内さんの全部の記録の番（full-record の turns・会話は頭8字）。scope・joined・writerSrc・end は流れの物差し（#1941）だけが読む（欄の無い古い形の日は流れを書かない） */
 export type OwnerTurn = {
   conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null; station?: string | null;

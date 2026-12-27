@@ -27,6 +27,8 @@ import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
 import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN } from "../../app/lib/turn-flow-line";
+import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
+import { shapeDailyOf, shapeSceneKeyOf, SHAPE_READ_LEVEL, SHAPE_SCENE, type ShapeDaily, type ShapeSample } from "./map-shape-compare";
 
 export const MAP_CHECK_VERSION = "map-check@1";
 /** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
@@ -52,8 +54,8 @@ export const MAP_PRIVACY_KIND = "privacy_line";
 export const MAP_RULE_OUT_KINDS: readonly string[] = ["writer_unsure", "followup", "after_other", "docs_gate"];
 /** 表に無い番のうち送信の書き手の札の穴（本物の穴・統括役 12/28「別の種類として朝の行に数だけ出し、赤にはしない」・作り漏れにも決まりで外すにも入れない・flowKindOf の名と同じ） */
 export const MAP_LABEL_KINDS: readonly string[] = ["writer_label_missing", "writer_label_other"];
-/** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す） */
-export const MAP_THIN_N = 5;
+/** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す）。正本は map-dist（#1966 ④ で移した・名と値は同じ） */
+export { MAP_THIN_N };
 /** 太い枝の線（この番以上） */
 export const MAP_THICK_N = 20;
 /** 終わった結末・申込に届いた結末（申込に届いた割合の分母と分子） */
@@ -148,7 +150,7 @@ export function mapShapeIssuesOf(s: ShapeInput): string[] {
 }
 
 // ─── 表の行の物差し ─────────────────
-export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no">;
+export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no" | "scene">;
 export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel">;
 export type NextHit = {
   step: 1 | 2; n: number; convs: number;
@@ -181,6 +183,11 @@ export type MapCheck = {
   /** 流れの線の番の数（記録に印がある日だけ・無い日は null）: between＝申込の前（atGoalFront＝ゴールの手前の駅・elsewhere＝ほかの駅ごと）・after＝申込の後（申込中・成約＝埋めない） */
   flow: { between: number; atGoalFront: number; elsewhere: Record<string, number>; after: number } | null;
   next: NextHit[];
+  /**
+   * 1つの段（⓪-2 の決め＝駅×場面）の朝の数（#1966 ④・[1手先, 2手先]・番の無い手先は null）: 駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線。
+   *   ⓪-2 の比べ（map-shape-compare.shapeCompareOf）と同じ数え方・同じ番（next と同じ）。赤にしない（統括役 12/28「並べて見張る」・先読みの赤は #1964 の物差しの作り手）
+   */
+  nextShape: [ShapeDaily | null, ShapeDaily | null];
   reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
   far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
   /** 記録の番に当たらない行（2回目の後）。bySend＝2回目（送信の時刻 ±2分）で結んだ行・lateReply＝7日の内に番が無く、送信 ±2分の番を他の行に取られた行 */
@@ -206,24 +213,12 @@ const laterOf = (dd: unknown): Array<string | null> => {
 };
 const topCounts = (o: Record<string, number>, k = BY_TOP): Record<string, number> => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, k).map(([n, c]) => [n.slice(0, 40), c]));
 
-type Dist = Map<string, number>;
-const addTo = (m: Map<string, Dist>, k: string, y: string) => { const d = m.get(k) ?? new Map<string, number>(); d.set(y, (d.get(y) ?? 0) + 1); m.set(k, d); };
-/** 一番多い答え（同じ数は名の順で先＝毎朝同じ）。minus（その会話の分）と minusOne（その番）を引いてから選ぶ。n＝引いた後の番の数 */
-function topOf(d: Dist | undefined, minus?: Dist | null, minusOne?: string): { top: string | null; n: number } {
-  if (!d) return { top: null, n: 0 };
-  let best: string | null = null, bv = 0, n = 0;
-  for (const k of [...d.keys()].sort()) {
-    const v = (d.get(k) ?? 0) - (minus?.get(k) ?? 0) - (k === minusOne ? 1 : 0);
-    if (v <= 0) continue;
-    n += v;
-    if (v > bv) { bv = v; best = k; }
-  }
-  return { top: best, n };
-}
-/** 細かい段の形の比べ（map-shape-compare・#1966 ⓪-2）が同じ当て方で数えるための口（中身は上の2つ・数え方を2つに分けない） */
-export { addTo as mapDistAdd, topOf as mapDistTop };
-export type MapDist = Dist;
-type Sample = { conv: string; node: string; fine: string | null; y: string };
+// 数え（addTo）と一番多い答え（topOf）は map-dist（#1966 ④・2026-12-28 作業員W2）: 朝の数が形の比べ（map-shape-compare）を読むようになったので、
+//   両方が使う部品を map-dist に移した（map-check ⇄ map-shape-compare の輪を作らない・中身は同じ＝数え方を2つに分けない）
+type Dist = MapDist;
+const addTo = mapDistAdd, topOf = mapDistTop;
+/** 次の駅の1番。fine＝駅:細かい状態（表の札）・scene＝駅:場面（⓪-2 の1つの段の鍵 shapeSceneKeyOf・朝の1つの段の数え #1966 ④ だけが読む） */
+type Sample = { conv: string; node: string; fine: string | null; scene?: string | null; y: string };
 /** 次の駅の当たり（純関数）。細かい段（駅:状態）→駅→全体の順に、その会話を除いて MAP_THIN_N 番以上ある段で一番多い次の駅を当てる */
 export function nextHitOf(samples: ReadonlyArray<Sample>, step: 1 | 2): NextHit {
   const tot = { all: new Map<string, Dist>(), node: new Map<string, Dist>(), fine: new Map<string, Dist>() };
@@ -265,7 +260,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {}, direction: {} },
     thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
-    next: [],
+    next: [], nextShape: [null, null],
     reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
     far: null, unmatched: null, flow: null,
   };
@@ -321,10 +316,11 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
       if (NODE_SET.has(h)) { if (h === node) m.mismatch.atNode.same++; else m.mismatch.atNode.other++; }
     }
     const fine = sub0 ? `${node}:${sub0}` : null;
+    const scene = shapeSceneKeyOf(node, strOf(r.scene));
     const bk = fine ?? node;
     branchCount.set(bk, (branchCount.get(bk) ?? 0) + 1);
     if (MAP_GOAL_FRONT.includes(node)) { m.goalFront.rows++; bump(m.goalFront.byNode, node); gfConvs.add(conv); }
-    for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, y }); }
+    for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, scene, y }); }
     // 申込に届いた割合（行ごと・回ごと）
     const stage = strOf(r.outcome_stage);
     const ek = `${conv}|${typeof r.episode_no === "number" ? r.episode_no : "-"}`;
@@ -358,6 +354,11 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     if (n >= MAP_THICK_N) { m.thin.thick++; m.thin.thickRows += n; }
   }
   m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];
+  // #1966 ④（2026-12-28 作業員W2・統括役 12/28 5時台「下がる駅（物件ピックアップ −1.4・内覧調整 −3.4）は外さない。代わりに毎朝の数に駅ごとの差
+  //   （1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる（#1964 の材料）」）: ⓪-2 の決めの1つの段（駅×場面・場面は表の scene 列・other は場面なし）を、
+  //   ⓪-2 と同じ数え方（shapeCompareOf を 駅だけ と 駅×場面 の2つで・seed 5つ）で毎朝数える。2手先は読むのが駅だけでも、同じ段を並べて見張る
+  const shapeOf = (s: Sample): ShapeSample => ({ conv: s.conv, node: s.node, y: s.y, keys: { [SHAPE_SCENE]: s.scene ?? null } });
+  m.nextShape = [shapeDailyOf(samples[0].map(shapeOf), SHAPE_SCENE), shapeDailyOf(samples[1].map(shapeOf), SHAPE_SCENE)];
 
   // 記録の番との結び（毎朝の点検の埋まりと同じ matchRowsToTurnsBySend: 1回目＝表の行の時刻から7日の内の最初の番・2回目＝結べない行を送信の時刻 ±2分の番に）
   if (turns) {
@@ -438,6 +439,11 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
   return m;
 }
 
+/** 1つの段の朝の数（#1966 ④）を行の detail の形に（数と駅の id だけ・本文なし）。read＝その手先で読む段（⓪-2 の決め） */
+function shapeDetailOf(d: ShapeDaily | null, step: 1 | 2): Record<string, unknown> | null {
+  if (!d) return null;
+  return { level: d.level, read: SHAPE_READ_LEVEL[step], seeds: d.seeds, folds: d.folds, picked: d.picked, n: d.n, convs: d.convs, station: d.station, one: d.one, strict: d.strict, gain: d.gain, inflation: d.inflation, use_line: d.useLine, by_node: d.byNode, down: d.down };
+}
 export type MapMetricOut = { metric: string; value: number; n: number; detail: Record<string, unknown> };
 /** quality_daily の行の中身（backdata-check.backdataQualityRows が日・出どころを付けて書く）。記録の要る行は記録のある日だけ */
 export function mapMetricRows(m: MapCheck): MapMetricOut[] {
@@ -458,8 +464,8 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
       unit: "%", convs: h.convs, naive: pct(h.naive, h.n), naive_in_sample: pct(h.naiveIn, h.n), overall: pct(h.overall, h.n),
       margin: r1(pct(h.fine, h.n) - pct(h.naive, h.n)), beats_naive: h.fine > h.naive,
       loo: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
-      used: h.used, backoff_n: MAP_THIN_N,
-      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たり（細かい段→駅→全体に、${MAP_THIN_N}番以上ある段まで戻す）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。細かい段が素朴な基準を上回らなければ赤（分母 ${L.nextMinN} 以上）`,
+      used: h.used, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[h.step - 1] ?? null, h.step),
+      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たり（細かい段→駅→全体に、${MAP_THIN_N}番以上ある段まで戻す）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。細かい段が素朴な基準を上回らなければ赤（分母 ${L.nextMinN} 以上）。shape＝⓪-2 の1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ番で数えた駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線（#1966 ④・赤にしない・この手先で読む段は ${SHAPE_READ_LEVEL[h.step]}）`,
     });
   }
   const rbn = Object.fromEntries(Object.entries(m.reach.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, reached: x.reached, pct: pct(x.reached, x.rows), eps: x.eps, eps_reached: x.epsReached, eps_pct: pct(x.epsReached, x.eps) }]));

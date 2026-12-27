@@ -19,6 +19,7 @@ import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf
 import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
 import { mapFlowVerdict } from "./lib/map-red";
+import { shapeDailyLineOf } from "./lib/map-shape-compare";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -30,7 +31,8 @@ async function main() {
   const nowMs = Date.now();
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
 
-  const cols = ["source_key", "conversation_id", "turn_at", "stage", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
+  // #1966 ④（2026-12-28 作業員W2）: 地図の1つの段（駅×場面）の朝の数が場面を読む＝scene も読む（今ある列・BACKDATA_COLS には入れない＝埋まりの行 backdata:fill:* を増やさない）
+  const cols = ["source_key", "conversation_id", "turn_at", "stage", "scene", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
   // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（GenericStringError）＝行の型は overrideTypes で付ける（実行では this を返すだけ）
   const selectCols: string = [...new Set(cols)].join(", ");
   const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<CheckRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
@@ -96,6 +98,8 @@ async function main() {
     const mv = mf ? mapFlowVerdict(mf, grp) : null;
     console.log(mv ? `${ja}の判定: ${mv.state === "bad" ? `赤（${mv.why}）` : mv.state === "ok" ? `赤なし（${mv.why}）` : `？（${mv.why}）`}` : `${ja}の判定: 前の7日を読めない＝赤の有無は分からない`);
   }
+  // #1966 ④: 1つの段（⓪-2 の決め・駅×場面）の駅ごとの差・strict・使う線（並べて見張る・赤にしない・行は backdata:map:next1・next2 の detail.shape）
+  for (const step of [1, 2] as const) { const d = c.map?.nextShape[step - 1]; if (d) console.log(shapeDailyLineOf(d, step)); }
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);
