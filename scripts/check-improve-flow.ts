@@ -1278,7 +1278,8 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
   for (const c of plan.create) {
     const { data: row, error: e } = await sb.from("work_items").insert({
       parent_id: pillar8,
-      title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: ownerOf(c.flowId),
+      title: c.title, area: "改善の流れ", origin: "found_gap", requested_at: iso, // #1886 ②: 分野は辞書の正式の名前（「土台」は種類の名前で分野でない）
+      stage: "todo", priority: 0, owner: ownerOf(c.flowId),
       done_definition: `改善の流れの点検（scripts/check-improve-flow.ts）のこの行が緑になる: ${c.must}`.slice(0, 2000),
       next_step: `${c.next}（見つけた時: ${c.why}）`.slice(0, 2000),
       kb_ids: kbOf(c.flowId),

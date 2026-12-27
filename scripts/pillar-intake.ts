@@ -191,7 +191,7 @@ async function main() {
       if (open?.length) { console.log(`開いた見直しの行 #${(open[0] as { id: number }).id} があるので作らない`); return; }
       const { data: ins, error: ie } = await sb.from("work_items").insert({
         title: `${head}（${ids.length}本・うち竹内さんの頼み ${req}本・#1838 の子）: 1本ずつ ①本番の数を付ける ②今夜・明日の数なら「数待ち: 何を（MM/DD に見る）」③続きが柱の行にあるなら「続き #N」を書いて dropped（理由つき）④竹内さんの頼みは数を付けてから竹内さんに見せる`,
-        origin: "found_gap", stage: "todo", owner: "統括役", area: "土台", parent_id: 1838,
+        origin: "found_gap", stage: "todo", owner: "統括役", area: "改善の流れ", parent_id: 1838, // #1886 ②
         next_step: `今: 持ち主ごとの中身（${jst()} の数え・scripts/pillar-intake.ts --closed-review）\n${lines.join("\n")}`.slice(0, 4000),
         kb_ids: ["f06c2a00-ffbc-451f-8edf-1437b77b8f92"],
       }).select("id").single();

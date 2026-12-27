@@ -7,6 +7,7 @@
 //   --json    … 表と数を JSON で
 // 読む物: 設計知見の現行 P0〜P2（1回）・quality_daily の7日の metric・手元のファイル。9〜22時でも軽い読み。
 // 実行: npx tsx --env-file=.env.local scripts/foundation-fill.ts [--md] [--write] [--json]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { checkFoundation } from "./check-foundation";
@@ -71,7 +72,7 @@ export async function addFillGaps(sb: any, fill: FillRow[]): Promise<number> {
     const head = headOf(f, x.col);
     if (have.some((t) => t.startsWith(head))) continue;
     const title = x.col === "scene_rules" ? `${head}（${f.emptyScenes.map(sceneJa).join("・")}）` : x.col === "scene_measure" ? `${head}${x.detail === "無い" ? "無い" : "場面で分かれていない（全体だけ）"}` : head;
-    const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner: x.owner, priority: 10, next_step: `土台の埋まりの表（foundation-fill）で見つけた・${x.next ?? ""}` }).select("id").single();
+    const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner: x.owner, priority: 10, next_step: `土台の埋まりの表（foundation-fill）で見つけた・${x.next ?? ""}` }).select("id").single();
     if (ins) { added++; have.push(title); await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "foundation-fill", kind: "assign", note: `持ち主 ${x.owner}・土台の統括の子` }); }
   }
   return added;

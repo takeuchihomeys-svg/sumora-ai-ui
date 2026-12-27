@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/ledger-area-dict.test.ts
 import assert from "node:assert/strict";
 import {
-  LEDGER_AREAS, LEDGER_KIND_WORDS, ledgerAreaDictProblems, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf, ledgerAreaTally, resolveLedgerArea,
+  LEDGER_AREAS, LEDGER_KIND_WORDS, ledgerAreaDictProblems, ledgerAreaForWrite, ledgerAreaFromTitle, ledgerAreaFromTitleHead, ledgerAreaOf, ledgerAreaTally, resolveLedgerArea,
 } from "../ledger-area-dict";
 
 let pass = 0, fail = 0;
@@ -111,6 +111,17 @@ t("柱の行と空の題は推さない", () => {
   assert.equal(ledgerAreaFromTitle("【絶対・柱6】AIX の土台: AIX をデータベースで管理"), null);
   assert.equal(ledgerAreaFromTitle(""), null);
   assert.equal(ledgerAreaFromTitle(null), null);
+});
+
+t("書く時の分野（#1886 ②）: 言い換えは正式に・種類の名前は題から・推せない時は空・辞書に無い名前は消さずに残す", () => {
+  assert.equal(ledgerAreaForWrite("brain", "何か"), "ブレイン");
+  assert.equal(ledgerAreaForWrite("土台", "改善の流れの詰まり: 試験の結果が DB に残っている"), "改善の流れ");
+  assert.equal(ledgerAreaForWrite("土台", "連携の地図: 届いていない near_opinion"), "改善の流れ");
+  assert.equal(ledgerAreaForWrite("土台", "決めが本番に入っていない: 作っていない（決め 17本）"), "改善の流れ");
+  assert.equal(ledgerAreaForWrite("土台", "何の語も無い題"), null);
+  assert.equal(ledgerAreaForWrite(undefined, "地図の弱い節: hearing"), "地図");
+  assert.equal(ledgerAreaForWrite("新しい分野", "AIX の何か"), "新しい分野", "辞書に無い名前は残す（点検が拾う）");
+  assert.equal(ledgerAreaForWrite("", ""), null);
 });
 
 t("数え: 多い順・言い換えは正式の名前つき", () => {

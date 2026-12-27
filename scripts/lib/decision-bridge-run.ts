@@ -3,6 +3,7 @@
 //   呼ぶ所: scripts/self-improve.ts の夜の回（JST 22〜9時・--write の時だけ・決めの数えの直後）。LLM なし・埋め込みなし。
 //   書く物: 分けごとに1行の束（同じ頭の開いた行があれば題と next_step を今の数に・無ければ柱3 の子に作る）。
 //   宙に浮いた決めが 0 になった分けの束は、本番の数（measured_after=0・measured_n=その分けの決めの数）を付けて閉じる（済みの線 f06c2a00 の「本番の数」）。
+import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundleTitle, decisionBundles, floatingTotal, type BridgeInput, type BridgeKind } from "./decision-bridge";
 
@@ -52,7 +53,7 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
     const { data: owner } = await sb.from("work_items").select("owner").eq("id", DECISION_BRIDGE_PILLAR).range(0, 0);
     // kb_ids は 931ffc7f だけ（宙に浮いた決めの id を入れると次の晩に「行がある」に数えて自分で数を消す）
     const { data: ins, error: ie } = await sb.from("work_items").insert({
-      ...patch, origin: "found_gap", stage: "todo", area: "土台", owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
+      ...patch, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", patch.title), owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
       parent_id: DECISION_BRIDGE_PILLAR, pillar_order: order, kb_ids: [KB_931],
     } as never).select("id").single();
     if (ie || !ins) { run.error = `束の行を作れなかった（${b.kind}: ${ie?.message ?? "?"}）`; continue; }

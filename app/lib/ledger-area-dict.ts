@@ -150,6 +150,14 @@ export function resolveLedgerArea(raw: string | null | undefined, title: string 
   return { area: r.area, how: r.how, fromTitle: false, raw: r.raw };
 }
 
+/** 書く時の分野（#1886 ②・書く台本はここを通す）: 辞書の名前・言い換え→正式の名前／空・種類の名前→題から推す（推せなければ null）／
+ *  辞書に無い名前→そのまま残す（毎朝の点検が「辞書に無い名前」で出す＝辞書に足す合図・黙って消さない） */
+export function ledgerAreaForWrite(raw: string | null | undefined, title: string | null | undefined): string | null {
+  const r = resolveLedgerArea(raw, title);
+  if (r.how === "unknown") return r.raw || null;
+  return r.area;
+}
+
 export type LedgerAreaTally = {
   rows: number;
   name: number;

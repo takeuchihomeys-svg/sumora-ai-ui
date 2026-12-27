@@ -4,6 +4,7 @@
 //   呼ぶ所: scripts/self-improve.ts --write（朝・柱の自動の入口の前）・手は scripts/weakness-bridge.ts [--dry]
 //   書く物: 台帳の束の行（分野ごとに1行・同じ頭の開いた行があれば題と next_step を今の数に書き換える・無ければ柱の子に作る）。
 //   弱い所の表は読むだけ（fixed にしない）。費用: LLM なし・埋め込みなし。DB は brain_weaknesses（数百行）と台帳の束の行だけ。
+import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { WEAK_TITLE_HEAD, weakBundleHead, weakBundleNext, weakBundleTitle, weaknessBundles, type WeakRow } from "./weakness-bridge";
@@ -38,7 +39,7 @@ export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: bool
     const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);
     const { data: owner } = await sb.from("work_items").select("owner").eq("id", b.pillar).range(0, 0);
     const { data: ins, error: ie } = await sb.from("work_items").insert({
-      ...patch, origin: "found_gap", stage: "todo", area: "土台", owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
+      ...patch, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", patch.title), owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
       parent_id: b.pillar, pillar_order: order, kb_ids: ["e237c114-ec28-45a5-811b-920e68a18bee"],
     } as never).select("id").single();
     if (ie || !ins) { run.error = `束の行を作れなかった（${b.area}: ${ie?.message ?? "?"}）`; continue; }

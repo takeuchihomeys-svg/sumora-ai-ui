@@ -8,6 +8,7 @@
 //       → 「届いたが使われていない」= ①は届いたのに②に入らない割合
 //   数: core:linkage = 地図のつながっている行 ÷ 測れた行（%）。欄の届き・使われも quality_daily へ（self-improve が入れる）。低い順に並べ、持ち主（地図の owner）を付ける。
 // 実行: npx tsx --env-file=.env.local scripts/check-linkage.ts [--json]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,7 +65,7 @@ export function linkWeakLedgerItems(
     if (w.kind !== "not_delivered" || !mapIds.has(w.id)) continue;
     const title = openTitles.find((t) => t.includes(w.id)) ?? `連携の地図: 届いていない ${w.id}`;
     if (out.some((x) => x.title === title)) continue;
-    out.push({ title, owner: ownerOf(w.owner, w.id), next: `check-linkage（芯③）: ${w.why.slice(0, 140)}（${w.rate ?? "—"}%）→ 作る側から読む側への届きを本番の記録で確かめて直す（#992）`, area: "土台" });
+    out.push({ title, owner: ownerOf(w.owner, w.id), next: `check-linkage（芯③）: ${w.why.slice(0, 140)}（${w.rate ?? "—"}%）→ 作る側から読む側への届きを本番の記録で確かめて直す（#992）`, area: ledgerAreaForWrite("土台", title) ?? "" });
   }
   return out;
 }
@@ -108,7 +109,7 @@ if (process.argv[1]?.endsWith("check-linkage.ts")) checkLinkage().then((r) => {
       // 今動いている作業員（K2・N・M・G・L・H）を先に・作業員K は K2 に（統括役 11/21）・もういない作業員だけなら統括役が配り直す
       // 読み替えは scripts/lib/live-owner.ts の1か所（作業員K→K2・作業員1／4／7／25→L・ほかは段の持ち主か統括役・統括役 11/22）
       const owner = currentOwnerOf(x.owner, x.id);
-      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner, priority: 20, next_step: `check-linkage（穴の型②）: ${x.why.slice(0, 160)}・値のある番の数を数えられるように記録の欄か見張りをつなぐ（台帳 #505）` }).select("id").single();
+      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner, priority: 20, next_step: `check-linkage（穴の型②）: ${x.why.slice(0, 160)}・値のある番の数を数えられるように記録の欄か見張りをつなぐ（台帳 #505）` }).select("id").single();
       if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-linkage", kind: "assign", note: `持ち主 ${owner}・#505 の子` }); }
     }
     console.log(`台帳に足した ${added}行`);

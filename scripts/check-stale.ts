@@ -5,6 +5,7 @@
 //   毎日の数: 期待する metric（毎朝の1枚が書く物＋土台の表の metric＋台本が手元か main にある K2・G の数）ごとに quality_daily の最後の日（metric・day の索引・limit 1）
 //   --write … 穴を台帳（work_items・origin=found_gap）に持ち主つきで足す（題で重ねない）
 // 実行: npx tsx --env-file=.env.local scripts/check-stale.ts [--json] [--write]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { staleCronsOf, staleMetricsOf, cronNameOf, type Stale } from "./lib/stale-runs";
@@ -76,7 +77,7 @@ if (process.argv[1]?.endsWith("check-stale.ts")) (async () => {
       if (have.has(title)) continue;
       // 2026-12-25 作業員W2: 表の名前（作業員K2・G・N＝11/21 のまま）をそのまま書いていた → 読み替えの表 live-owner の1か所を通す（もういない名前は統括役）
       const owner = currentOwnerOf(s.owner);
-      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
+      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
       if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-stale", kind: "assign", note: `持ち主 ${owner}・#505 の子` }); }
     }
     console.log(`台帳に足した ${added}行`);

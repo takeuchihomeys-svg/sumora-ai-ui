@@ -3,6 +3,7 @@
 //   書く物（applyReachGapPlan）: 作る（柱3 の子・origin found_gap・stage todo・priority 0・持ち主＝柱3 の持ち主）／名簿の書き直し（next_step に輪の1行を足す・段は触らない）／
 //     数つきで閉じる（done・done_at・measured_at・measured_after 0・measured_n＝その晩に持つのある部品の数・next_step に「本番の数: …個→0個」）。
 //   呼ぶ所: 晩の仕事「連携の切れを台帳へ」（scripts/reach-gap-ledger.ts --apply・統括の受け持ち表の後）と流れの点検（scripts/check-improve-flow.ts の reach_gaps_linked・読むだけ）。
+import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { PART_ROWS } from "../../app/lib/part-reach";
@@ -50,7 +51,7 @@ export async function applyReachGapPlan(sb: SupabaseClient, plan: ReachGapPlan, 
   }
   for (const c of plan.create) {
     const { data, error } = await sb.from("work_items").insert({
-      parent_id: parent, title: c.title, area: "土台", origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner,
+      parent_id: parent, title: c.title, area: ledgerAreaForWrite("土台", c.title), origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner,
       done_definition: c.done.slice(0, 2000), next_step: c.next.slice(0, 3000), kb_ids: KB_IDS,
     }).select("id").single();
     if (error || !data) out.errors.push(`作れなかった: ${c.title}（${error?.message ?? "?"}）`);
