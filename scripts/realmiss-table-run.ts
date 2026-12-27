@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { snapshotDay } from "./lib/exam-frozen-input";
-import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, pendingByName, prepLabelOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
+import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, pendingByName, prepLabelOf, prepSideLine, nearRanVerText, ranFromNotes, readNearRanAt, readPrepOutcome, withNotesRan, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
 import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
@@ -454,7 +454,9 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   // 2026-12-25 作業員W2（#1698 ①③・KB c0d680dc）: 表の問題のうち、この写しの日に一度も流れていない問題を数える（印 near-ran ＋表の控え）。
   //   多ければ（EXAM_NEAR_PREP_MIN 問以上）main と全部 on の回の前に LLM を呼ばない回で頼みを作って解く（scripts/lib/exam-near-prep.ts）。--dry でも数えて出す
   const snapRoot = join(examCacheRoot(), "db-snapshot");
-  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: o.group, env: process.env });
+  const headNow = head(); // #1698 の2つ目（12/27）: 今の版で流れた回だけ数える（前の版の印・控えで下ごしらえを飛ばさない・版が読めない時は今まで通り）
+  const nearAt = withNotesRan(readNearRanAt(snapRoot, snapDay, ids, { head: headNow }), ranFromNotes(readTableNotes(), snapDay, headNow));
+  const prepD = decideNearPrep({ ids, ran: nearAt.ran, day: snapDay, group: o.group, env: process.env, ver: nearRanVerText(nearAt, ids) });
   console.log(`  ${prepD.line}`);
   const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)), ...(o.planNote ? { planNote: o.planNote } : {}), ...(spare ? { spare } : {}) };
   const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [] };
@@ -726,7 +728,9 @@ async function autoGate(): Promise<number> {
   // 材料が欠ける見込み（#1698 と同じ数え・下ごしらえが流れる時は欠けない）
   const snapDay = (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now());
   const snapRoot = join(examCacheRoot(), "db-snapshot");
-  const prepD = decideNearPrep({ ids, ran: new Set([...readNearRan(snapRoot, snapDay), ...ranFromNotes(readTableNotes(), snapDay)]), day: snapDay, group: "main", env: process.env });
+  const headNow = head(); // #1698 の2つ目（12/27）: 今の版で流れた回だけ（下ごしらえの数えと同じ）
+  const nearAt = withNotesRan(readNearRanAt(snapRoot, snapDay, ids, { head: headNow }), ranFromNotes(readTableNotes(), snapDay, headNow));
+  const prepD = decideNearPrep({ ids, ran: nearAt.ran, day: snapDay, group: "main", env: process.env, ver: nearRanVerText(nearAt, ids) });
   const materialGap = prepD.run ? [] : prepD.unran;
   const ng = decideNetGate({ total: ids.length, hits, finalClaude: false, env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", materialGap });
   const netWhere = { scene: hits.filter((h) => h.where === "scene").length, pc: hits.filter((h) => h.where === "pc").length, history: hits.filter((h) => h.where === "history").length };

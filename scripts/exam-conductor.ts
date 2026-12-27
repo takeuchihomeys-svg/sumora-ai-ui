@@ -39,7 +39,7 @@ import { nightOutNameOf, nightOutBodyOf, nightOutDirOf, saveNightOut, pruneNight
 import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業員L 2代目
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
-import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, ranFromNotes, readNearRan, readPrepOutcome, readTableNotesIn, snapDayOf } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
+import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, nearPrepEnvStrict, nearRanCountsOf, nearRanVerText, ranFromNotes, readNearRanAt, readPrepOutcome, readTableNotesIn, snapDayOf, withNotesRan } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
 import { cmdLabelsOf, collectJobMatMissLegs, matMissLaneOf, matMissLegsLogLine, matMissLegsOn, writeMatMissLegs } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 依頼の終わりに脚ごとの鍵が要る読みの欠けを quality_daily へ
 import { realPartUsd } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）: 晩の上限は OpenAI の余りの分を引いて数える
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
@@ -98,7 +98,7 @@ import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: �
 import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, preflightGateMode } from "./lib/exam-preflight-reach";
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
-import { appReaders, readDotenvLocal } from "./lib/exam-env-fp";
+import { appReaders, examEnvFingerprintVsBase, readDotenvLocal } from "./lib/exam-env-fp";
 import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
@@ -1669,6 +1669,8 @@ function nearResolveHook(j: ExamJob, stage: "before" | "after" | "probe"): NearH
   log(`  鍵が要る読みを解いた（${stage}・${j.label}・頼み ${d.total}・日 ${d.days.join(",")}・${Math.round((Date.now() - t0) / 1000)}秒）: ${last.slice(0, 200)}`);
   return { ran: true, why: null, status: r.status };
 }
+/** 作業ツリーの今の版（git の短い HEAD・9字）。読めなければ null（#1698 の2つ目・下ごしらえの「流れた」を版で数える） */
+const gitShortHead = (cwd: string): string | null => { try { return execFileSync("git", ["-C", cwd, "rev-parse", "--short=9", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null; } catch { return null; } };
 /**
  * 2026-12-27 作業員W2（#1698 頼み2・統括役 12/27 6時台「下ごしらえを全部の brain-exam の依頼に広げる」）: 依頼の brain-exam の問題のうち、その写しの日に一度も流れていない問題だけ、
  *   依頼の env（jobBaseEnv＋依頼の env）で LLM を呼ばない回（probe・録らない・判定なし・$0.05 の歯止め）を流して鍵が要る読みの頼みを作る（解くのは呼んだ所）。
@@ -1687,14 +1689,20 @@ async function nearPrepInRun(j: ExamJob & { file: string }, o: { setChild?: (c: 
     const resDir = resultsDirOf(j.cwd);
     const recDir = join(RES, NEAR_PREP_RESULTS_SUBDIR);
     mkdirSync(recDir, { recursive: true });
-    const ran = new Set([...readNearRan(join(examCacheRoot(), "db-snapshot"), day), ...ranFromNotes(readTableNotesIn(resDir), day)]);
+    // 2026-12-27 作業員W2（#1698 の2つ目・統括役 12/27 19時台）: 「流れた」は今の版（依頼の作業ツリーの HEAD）で流れた回だけ数える（前の版の印で下ごしらえを飛ばすと最初の脚だけ欠ける・12/27 の q742・q764）。
+    //   env は数えて1行に出すだけ（EXAM_NEAR_PREP_ENV=on で合わせる）。版が読めない時は今まで通り（印があれば流れた）
+    const head = gitShortHead(j.cwd);
+    let envFp: string | null = null;
+    try { envFp = examEnvFingerprintVsBase(all, j.cwd).hash; } catch { envFp = null; }
+    const at = withNotesRan(readNearRanAt(join(examCacheRoot(), "db-snapshot"), day, calls.groups.flatMap((g) => g.ids), { head, envFp, envStrict: nearPrepEnvStrict(all) }), ranFromNotes(readTableNotesIn(resDir), day, head));
+    const ran = at.ran;
     const groups: Array<Record<string, unknown>> = [];
     let any = false;
     for (const [k, g] of calls.groups.entries()) {
       if (o.stopped?.()) break;
-      const d = decideJobNearPrep({ ids: g.ids, ran, day, env: all, nightOnly: !!j.nightOnly });
+      const d = decideJobNearPrep({ ids: g.ids, ran, day, env: all, nightOnly: !!j.nightOnly, ver: nearRanVerText(at, g.ids) });
       log(`  ${d.line}${calls.groups.length > 1 ? `（組 ${k + 1}/${calls.groups.length}${g.problems ? `・問題の置き場 ${g.problems}` : ""}）` : ""}`);
-      const rec: Record<string, unknown> = { group: k + 1, problems: g.problems, extra: g.extra, mode: d.mode, total: d.total, unran: d.unran.length, run: d.run, capMin: d.capMin };
+      const rec: Record<string, unknown> = { group: k + 1, problems: g.problems, extra: g.extra, mode: d.mode, total: d.total, unran: d.unran.length, run: d.run, capMin: d.capMin, head: at.head, envFp, ...nearRanCountsOf(at, g.ids) };
       groups.push(rec);
       if (!d.run) continue;
       const label = jobPrepLabelOf(j.label, k);
