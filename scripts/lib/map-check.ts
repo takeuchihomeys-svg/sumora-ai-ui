@@ -22,7 +22,7 @@
 //      自分も入れると 48.1%）。正本はここ 1つ（#1964 の指標の作り手も同じ数え方を使う・統括役 12/28 2時台「素朴な基準を上回らない指標は使いません」）。
 import type { CheckRow, OwnerTurn } from "./backdata-check";
 import { matchRowsToTurnsBySend, turnKeyMs } from "./rag-vector-compare";
-import { rowSendMsOf, TURN_SEND_MAX_MS } from "./turn-backdata";
+import { DIRECTION_AFTER_APPLY, DIRECTIONS, rowSendMsOf, TURN_SEND_MAX_MS } from "./turn-backdata";
 import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
@@ -30,7 +30,8 @@ import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
 export const MAP_CHECK_VERSION = "map-check@1";
 /** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
 export const MAP_GOAL = "applying";
-export const MAP_AFTER_APPLY_DIRECTION = "申込以降";
+/** 申込以降の向きの名（書き手 turn-backdata の名をそのまま使う＝名前の辞書 #1966 ⓪-3） */
+export const MAP_AFTER_APPLY_DIRECTION: string = DIRECTION_AFTER_APPLY;
 /** ゴールの手前の駅（⓪-4 で埋めるのはここだけ・統括役 12/28 2時台） */
 export const MAP_GOAL_FRONT: readonly string[] = ["viewed", "apply_prep"];
 /** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す） */
@@ -150,7 +151,8 @@ export type MapCheck = {
   noSub: { n: number; noSub: number; byNode: Record<string, { rows: number; noSub: number }> };
   mismatch: { n: number; mismatch: number; bySub: Record<string, number>; atNode: { same: number; other: number; noNode: number } };
   nodesNoSub: { stations: number; todo: string[]; ok: string[]; borrowed: string[]; branchesNoHome: number; rowsAt: Record<string, number> };
-  unknown: { rows: number; node: Record<string, number>; branch: Record<string, number>; substate: Record<string, number>; later: Record<string, number> };
+  /** 正本に無い名（駅・分かれ道・細かい状態・後の駅・向き＝turn-backdata の DIRECTIONS・#1966 ⓪-3） */
+  unknown: { rows: number; node: Record<string, number>; branch: Record<string, number>; substate: Record<string, number>; later: Record<string, number>; direction: Record<string, number> };
   thin: { branches: number; thin: number; thick: number; rows: number; thinRows: number; thickRows: number };
   goalFront: { rows: number; convs: number; byNode: Record<string, number>; record: { total: number; inTable: number; missing: number; byKind: Record<string, number>; beforeTable: number } | null };
   next: NextHit[];
@@ -168,6 +170,7 @@ const msOf = (x: unknown): number | null => { if (typeof x !== "string" || !x) r
 const bump = (o: Record<string, number>, k: string, by = 1) => { o[k] = (o[k] ?? 0) + by; };
 const NODE_SET: ReadonlySet<string> = new Set(Object.keys(ROUTE_NODES));
 const BRANCH_SET: ReadonlySet<string> = new Set(Object.keys(ROUTE_BRANCHES));
+const DIRECTION_SET: ReadonlySet<string> = new Set<string>(DIRECTIONS);
 /** 状態 → 置ける場所（置き場＋足した駅・backdata-check.FINE_PLACES と同じ置き方） */
 const SUB_AT: ReadonlyMap<string, readonly string[]> = new Map(SUBSTATES.map((s) => [s.id, [s.at as string, ...(SUBSTATE_ALSO_AT[s.id] ?? [])]] as const));
 const SUB_HOME: ReadonlyMap<string, string> = new Map(SUBSTATES.map((s) => [s.id, s.at as string] as const));
@@ -234,7 +237,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     noSub: { n: 0, noSub: 0, byNode: {} },
     mismatch: { n: 0, mismatch: 0, bySub: {}, atNode: { same: 0, other: 0, noNode: 0 } },
     nodesNoSub: { stations: NODE_SET.size, todo: [], ok: [], borrowed: [], branchesNoHome: 0, rowsAt: {} },
-    unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {} },
+    unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {}, direction: {} },
     thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
     next: [],
@@ -264,6 +267,8 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     if (sub0 && !SUB_AT.has(sub0)) { bump(m.unknown.substate, sub0); unknown = true; }
     const later = laterOf(r.direction_detail);
     for (const n of later) if (n && !NODE_SET.has(n)) { bump(m.unknown.later, n); unknown = true; }
+    const dir0 = strOf(r.direction);
+    if (dir0 && !DIRECTION_SET.has(dir0)) { bump(m.unknown.direction, dir0); unknown = true; }
     if (unknown) m.unknown.rows++;
     if (String(r.direction ?? "") === MAP_AFTER_APPLY_DIRECTION) { m.afterApply++; return; }
     m.inScope++;
@@ -404,7 +409,7 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   row(MAP_METRIC.noSub, pct(m.noSub.noSub, m.noSub.n), m.noSub.n, { unit: "%", no_sub: m.noSub.noSub, by_node: byNode, line: L.noSubPct, note: "駅のある対象の番のうち細かい状態の無い番（駅ごと）" });
   row(MAP_METRIC.subMismatch, pct(m.mismatch.mismatch, m.mismatch.n), m.mismatch.n, { unit: "%", mismatch: m.mismatch.mismatch, by_sub: topCounts(m.mismatch.bySub), at_node: m.mismatch.atNode, line: L.mismatchPct, note: "細かい状態のある番のうち、その駅にも分かれ道にも置けない（置き場・足した駅に無い）状態。at_node＝置き場が駅の状態の番の駅が置き場と同じ・違う・駅なし（形は ⓪-2 で決める）" });
   row(MAP_METRIC.nodesNoSub, m.nodesNoSub.todo.length, m.nodesNoSub.stations, { unit: "駅", todo: m.nodesNoSub.todo, todo_rows: m.nodesNoSub.rowsAt, ok: m.nodesNoSub.ok, borrowed: m.nodesNoSub.borrowed, branches_no_home: m.nodesNoSub.branchesNoHome, note: "細かい状態の置き場（at）が無く「無しでよい訳」（申込中・成約）も無い駅（1以上で赤）。borrowed＝足した駅だけで状態が出る駅・分かれ道の番は駅の状態を使う" });
-  row(MAP_METRIC.unknownNames, m.unknown.rows, m.rows, { unit: "行", node: topCounts(m.unknown.node, 5), branch: topCounts(m.unknown.branch, 5), substate: topCounts(m.unknown.substate, 5), later: topCounts(m.unknown.later, 5), note: "駅・分かれ道・細かい状態・後の駅の名が地図の正本（apply-route-map・apply-route-substate）に無い行（1以上で赤）" });
+  row(MAP_METRIC.unknownNames, m.unknown.rows, m.rows, { unit: "行", node: topCounts(m.unknown.node, 5), branch: topCounts(m.unknown.branch, 5), substate: topCounts(m.unknown.substate, 5), later: topCounts(m.unknown.later, 5), direction: topCounts(m.unknown.direction, 5), note: "駅・分かれ道・細かい状態・後の駅・向きの名が正本（apply-route-map・apply-route-substate・turn-backdata の DIRECTIONS）に無い行（1以上で赤）" });
   row(MAP_METRIC.thin, pct(m.thin.thin, m.thin.branches), m.thin.branches, { unit: "%", thin: m.thin.thin, thick: m.thin.thick, rows: m.thin.rows, thin_rows: m.thin.thinRows, thin_rows_pct: pct(m.thin.thinRows, m.thin.rows), thick_rows: m.thin.thickRows, thin_n: MAP_THIN_N, thick_n: MAP_THICK_N, line: L.thinRowsPct, note: "枝（駅か駅:細かい状態）のうち細い枝の割合。赤は細い枝にいる番の割合（分け過ぎ）" });
   row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, before_table: m.goalFront.record.beforeTable }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番のうち表にある・無い（無い番の形ごと・1以上で赤）" });
   for (const h of m.next) {

@@ -69,6 +69,8 @@ export type OutcomeStage = "viewing_set" | "viewed" | "applied" | "won" | "lost"
 export const OUTCOME_STAGES: readonly OutcomeStage[] = ["won", "applied", "viewed", "viewing_set", "lost", "stalled", "open"];
 export type Direction = "最初" | "前進" | "足踏み" | "後退" | "止まりそう" | "再開" | "申込以降";
 export const DIRECTIONS: readonly Direction[] = ["最初", "前進", "足踏み", "後退", "止まりそう", "再開", "申込以降"];
+/** 申込以降の番の向き（書くのはここ・読む側＝map-check・backdata-check はこの名を使う＝名前の辞書 #1966 ⓪-3・字を2か所に書かない） */
+export const DIRECTION_AFTER_APPLY: Direction = "申込以降";
 export type NextAct = { kind: ActKind | null; aix_type: string | null; pickers: string | null; at: string; h: number };
 export type OutcomeJson = {
   /** 結末を数えた番の時刻（竹内さんの番の時刻・無ければ送信の時刻） */
@@ -292,7 +294,7 @@ export function directionOf(t: BdTurn, prevTurns: ReadonlyArray<BdTurn>, o: { cu
     remaining_to_apply: cur !== null && APPLY_IDX >= 0 ? Math.max(0, APPLY_IDX - cur) : null, recent_steps: recent, days_to_move_in: null, outlook: null,
   };
   let direction: Direction | null = null;
-  if (t.scope === "post_apply") direction = "申込以降";
+  if (t.scope === "post_apply") direction = DIRECTION_AFTER_APPLY;
   else if (!p) direction = "最初";
   else if (gap !== null && gap * D >= RESUME_GAP_MS) direction = "再開";
   else if (step !== null) {

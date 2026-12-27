@@ -64,7 +64,7 @@
 //   ここは数えた物を日・出どころ付きの行にするだけ（形・前提・入れ物・言い直しは map-check.ts の頭の注）。記録の番に駅（station）も渡す＝ゴールの手前の番を記録と比べる。
 import { matchRowsToTurnsBySend, turnKeyMs } from "./rag-vector-compare";
 import { mapCheckOf, mapMetricRows, type MapCheck } from "./map-check";
-import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, rowSendMsOf, TURN_SEND_MAX_MS, type BdDeal, type OutcomeStage } from "./turn-backdata";
+import { BACKDATA_COLS, BACKDATA_VERSION, DIRECTION_AFTER_APPLY, episodeOf, outcomeOf, rowSendMsOf, TURN_SEND_MAX_MS, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
@@ -117,7 +117,7 @@ export function planCheckOf(rows: ReadonlyArray<Pick<CheckRow, "backdata_src" | 
   };
   const cur = rows.filter((r) => String(r.backdata_src ?? "").startsWith(`${BACKDATA_VERSION}|`));
   // 申込以降の番（向き 申込以降）は作らない番＝分母に入れない（12/26 昼の表では申込以降の 247行は駅が空＝もともと入らない・駅が残る写しの時の守り）
-  const eligible = cur.filter((r) => !!r.route_node && PRE_APPLY_NODES.has(String(r.route_node)) && !r.route_branch && String(r.direction ?? "") !== "申込以降");
+  const eligible = cur.filter((r) => !!r.route_node && PRE_APPLY_NODES.has(String(r.route_node)) && !r.route_branch && String(r.direction ?? "") !== DIRECTION_AFTER_APPLY);
   const outlook: Record<string, number> = {};
   let filled = 0;
   for (const r of eligible) { const p = planOf(r); if (!p) continue; filled++; const k = String(p.outlook ?? "(空)"); outlook[k] = (outlook[k] ?? 0) + 1; }
@@ -384,7 +384,7 @@ export function flowPathsOf(rows: ReadonlyArray<PathRow>, deals: ReadonlyMap<str
       const node = strOf(r.route_node), br = strOf(r.route_branch), sub = strOf(r.route_substate);
       if (!node) {
         out.rows.noNode++;
-        if (String(r.direction ?? "") === "申込以降") out.rows.noNodeAfterApply++;
+        if (String(r.direction ?? "") === DIRECTION_AFTER_APPLY) out.rows.noNodeAfterApply++;
         if (sub) out.rows.subWithoutNode++;
         continue;
       }

@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { DIRECTIONS, DIRECTION_AFTER_APPLY } from "../turn-backdata";
 import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_GROUP, MAP_RED_LEDGER, MAP_RED_LINE } from "../map-red";
 import { backdataCheckOf, backdataQualityRows, flowKindOf, type CheckRow } from "../backdata-check";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
@@ -17,7 +18,7 @@ const M = 60_000, H = 3_600_000, D = 86_400_000;
 const T0 = Date.parse("2026-12-01T03:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const cv = (i: number) => `c${String(i).padStart(7, "0")}-0000-0000-0000-000000000000`;
-const row = (o: Partial<MapRow> & { source_key: string; turn_at: string }): MapRow => ({ conversation_id: cv(1), route_node: "proposing", route_branch: null, route_substate: null, direction: "前へ", direction_detail: null, outcome: null, outcome_stage: "open", episode_no: 1, ...o });
+const row = (o: Partial<MapRow> & { source_key: string; turn_at: string }): MapRow => ({ conversation_id: cv(1), route_node: "proposing", route_branch: null, route_substate: null, direction: "前進", direction_detail: null, outcome: null, outcome_stage: "open", episode_no: 1, ...o });
 const later = (...ns: string[]) => ({ later: ns.map((n) => ({ n, d: 1, br: 0 })) });
 const shapeWith = (f: (s: { nodes: Record<string, unknown>; branches: Record<string, unknown>; substates: Array<{ id: string; at: string }>; alsoAt: Record<string, string[]>; noSubOk: Record<string, string>; subTodo: Record<string, string> }) => void, extra: Partial<ShapeInput> = {}): ShapeInput => {
   const s = {
@@ -122,17 +123,20 @@ t("対象の分け方: 向きが申込以降の行は分母に入れない（名
   assert.deepEqual([g(MAP_METRIC.noNode).value, g(MAP_METRIC.noNode).n], [16.7, 6]);
   assert.deepEqual([g(MAP_METRIC.noSub).value, g(MAP_METRIC.subMismatch).value], [20, 25]);
 });
-t("正本に無い名前: 駅・分かれ道・細かい状態・後の駅のどれかが無い行を1つと数える（名前ごとの数も）", () => {
+t("正本に無い名前: 駅・分かれ道・細かい状態・後の駅・向きのどれかが無い行を1つと数える（名前ごとの数も）", () => {
   const rows = [
     row({ source_key: "msg:1", turn_at: iso(T0), route_node: "ghost_node" }),
     row({ source_key: "msg:2", turn_at: iso(T0 + H), route_branch: "ghost_branch", route_substate: "ghost_sub" }),
     row({ source_key: "msg:3", turn_at: iso(T0 + 2 * H), direction_detail: later("estimate", "ghost_later") }),
     row({ source_key: "msg:4", turn_at: iso(T0 + 3 * H), direction_detail: later("estimate", "viewing_arrange") }),
+    row({ source_key: "msg:5", turn_at: iso(T0 + 4 * H), direction: "申込以後" }), // 向きの字の違い（申込以降の行として外れず、名前の点検で止まる）
+    row({ source_key: "msg:6", turn_at: iso(T0 + 5 * H), direction: null }), // 向きなし＝名前の点検に入れない
   ];
   const m = mapCheckOf(rows, null)!;
-  assert.equal(m.unknown.rows, 3);
-  assert.deepEqual([m.unknown.node, m.unknown.branch, m.unknown.substate, m.unknown.later], [{ ghost_node: 1 }, { ghost_branch: 1 }, { ghost_sub: 1 }, { ghost_later: 1 }]);
-  assert.equal(m.noSub.n, 3, "正本に無い駅の行は地図の数に入れない");
+  assert.equal(m.unknown.rows, 4);
+  assert.deepEqual([m.unknown.node, m.unknown.branch, m.unknown.substate, m.unknown.later, m.unknown.direction], [{ ghost_node: 1 }, { ghost_branch: 1 }, { ghost_sub: 1 }, { ghost_later: 1 }, { "申込以後": 1 }]);
+  assert.deepEqual(mapMetricRows(m, "2026-12-28").find((r) => r.metric === MAP_METRIC.unknownNames)?.detail.direction, { "申込以後": 1 }, "朝の行にも向きの名");
+  assert.equal(m.noSub.n, 5, "正本に無い駅の行（msg:1）は地図の数に入れない・向きは地図の軸でないので msg:5・msg:6 は数える（向きの字の違いは名前の点検の赤で止める）");
 });
 t("細い枝: 駅か駅:細かい状態ごとに数え、5番未満は細い・20番以上は太い・細い枝にいる番の割合", () => {
   const rows: MapRow[] = [];
@@ -419,6 +423,38 @@ t("配線: backdataCheckOf が map を数え、backdataQualityRows が backdata:
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
   assert.ok(/station: o\.station \}/.test(audit), "朝の点検が記録の番の駅を渡す");
   assert.ok(/const mf = pv\.error \? null : \{ today: day, latest: q,/.test(audit) && /mapFlowVerdict\(mf, grp\)/.test(audit) && /\["build", "地図の作り（#1966）"\], \["foresight", "地図の先読み（#1964）"\]/.test(audit), "朝の点検が書く前の数で組ごとの判定を出す");
+});
+
+t("名前の辞書（#1966 ⓪-3）: 申込以降の向きの名は書き手（turn-backdata）の1つ・読む側は字を書かない", () => {
+  assert.equal(MAP_AFTER_APPLY_DIRECTION, DIRECTION_AFTER_APPLY);
+  assert.ok(DIRECTIONS.includes(DIRECTION_AFTER_APPLY), "向きの一覧にある名");
+  for (const f of ["map-check.ts", "backdata-check.ts"]) {
+    const src = readFileSync(join(__dirname, "..", f), "utf8");
+    for (const d of DIRECTIONS) assert.ok(!src.includes(`"${d}"`), `${f} に向きの字 "${d}" をそのまま書かない（turn-backdata の名を使う）`);
+  }
+});
+t("名前の辞書（#1966 ⓪-3）: 表に書かれた名（2026-12-28 の表 1,578行）は今も正本にある＝消す・名を変える時は表の行も 控え→dry→OK で直す（退役は消さない）", () => {
+  const seen = {
+    node: ["proposing", "pickup", "estimate", "viewing_arrange", "hearing", "inquiry", "interested", "viewing_scheduled", "viewed", "apply_prep"],
+    branch: ["condition_change", "brought_property", "screening_concern", "considering", "cannot_come_soon", "negotiation", "rank_offered", "postponed", "competing_estimate", "new_arrival_wait", "move_in_later", "other_agent_viewing", "rank_waiting", "declined"],
+    substate: ["hearing_many_conditions", "brought_vacancy", "viewing_dates", "proposing_mismatch", "proposing_considering", "proposing_detail_question", "proposing_liked_one", "cost_over_budget", "apply_screening_worry", "apply_timing", "cost_initial_question", "apply_intent", "cost_too_cheap", "cost_installment", "viewing_cannot", "viewing_no_view_doubt"],
+    later: ["applying", "proposing", "pickup", "estimate", "viewing_arrange", "viewing_scheduled", "interested", "viewed", "hearing"],
+    direction: ["前進", "足踏み", "申込以降", "最初", "後退", "再開", "止まりそう"],
+  };
+  for (const n of [...seen.node, ...seen.later]) assert.ok(n in ROUTE_NODES, `駅 ${n}`);
+  for (const b of seen.branch) assert.ok(b in ROUTE_BRANCHES, `分かれ道 ${b}`);
+  for (const id of seen.substate) assert.ok(SUBSTATES.some((x) => x.id === id), `細かい状態 ${id}`);
+  for (const d of seen.direction) assert.ok((DIRECTIONS as readonly string[]).includes(d), `向き ${d}`);
+  // 朝の名前の点検も同じ答え（1つの名に1行）
+  let k = 0;
+  const rows = [
+    ...seen.node.map((n) => row({ source_key: `n:${k++}`, turn_at: iso(T0 + k * M), route_node: n })),
+    ...seen.branch.map((b) => row({ source_key: `b:${k++}`, turn_at: iso(T0 + k * M), route_branch: b })),
+    ...seen.substate.map((id) => row({ source_key: `s:${k++}`, turn_at: iso(T0 + k * M), route_substate: id })),
+    row({ source_key: `l:${k++}`, turn_at: iso(T0 + k * M), direction_detail: later(...seen.later) }),
+    ...seen.direction.map((d) => row({ source_key: `d:${k++}`, turn_at: iso(T0 + k * M), direction: d })),
+  ];
+  assert.equal(mapCheckOf(rows, null)!.unknown.rows, 0);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
