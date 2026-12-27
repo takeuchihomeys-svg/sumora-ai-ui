@@ -5,6 +5,7 @@
 //
 // 指紋の決まり:
 //   1. 対象の名前 = app/ の本番コード（__tests__ を除く）が読む env.X / env["X"] の名前 ∪ スイッチの形の名前（FP_SWITCH_RE）。
+//      2026-12-27 作業員W1（#1943）: 名前を定数（const X = "名前"）に置いて読む口（stagedOn 系・g(X, env)・env[X]）に渡す名前も入る（collectReaders）。
 //      鍵・秘密・URL・試験の道具（LLM_*・EXAM_*・REPLAY_* 等）・モデルの選び（DEEPSEEK_MODEL・CLAUDE_*MODEL＝別に鍵に入る）は外す（FP_EXCLUDE_RE）。
 //   2. 既定 = 作業ツリーの .env.local の値（試験は --env-file=.env.local で回す＝本番と同じ構成。.env.local に無い＝付けない）。
 //      指紋に入るのは「今の環境の値が既定と違う」名前だけ＝付けていない回（main・既定）の指紋は空（""）＝今までの鍵・置き場はそのまま使える。
@@ -98,6 +99,37 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
     docSwitch.lastIndex = 0;
     while ((m = docSwitch.exec(src))) { if (!seen.has(m[1])) seen.set(m[1], [{ kind: "raw" }]); }
   }
+  // 2026-12-27 作業員W1（#1943・統括役 12/27 23時台の決め「網の側を1か所で直す」）: 名前を定数に置いてから読む口に渡す形
+  //   （export const X_SWITCH = "名前"; … stagedOnGlobal(X_SWITCH, env)）が網に当たらなかった。積む時の点検が止め（AIX_CATALOG_DECIDED・
+  //   AIX_PICKER_MOVE_1219・BRAIN_AIX_REGISTRY_FACTS・NANISOTSU_FIRST_ENTRANCE の4つ）、名前の頭（FP_SWITCH_RE）に当たらない
+  //   NANISOTSU_FIRST_ENTRANCE は on でも指紋が off と同じだった。
+  //   ＝ const X = "名前" を、読む口（stagedOn 系の1つ目・g(X, env, …) の手伝い・env[X]）に X を渡している時だけ読む名前に入れる（raw）。
+  //   X は同じファイルの手前の定義を先に見る（無ければ同じファイルの定義・それも無ければ他のファイルの export の定義が1つの名前だけを指す時）。
+  //   定義だけで読む口に渡さない定数・名前が2つ以上に割れる export は入れない（今まで通り「コードが読まない名前」で止まる）。
+  const constDef = /\b(export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?=\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*(?:as\s+const\s*)?[;\n]/g;
+  const constUse = [
+    /\bstage(?:d)?On(?:Now|Global)?\(\s*([A-Za-z_$][\w$]*)\s*[,)]/g,
+    /\b[A-Za-z_$][\w$]*\(\s*([A-Za-z_$][\w$]*)\s*,\s*[\w$.?]*\benv\b/g,
+    /\benv\s*(?:\?\.)?\[\s*([A-Za-z_$][\w$]*)\s*\]/g,
+  ];
+  const defsOf = (src: string) => { const out: Array<{ id: string; name: string; at: number; exported: boolean }> = []; let m: RegExpExecArray | null; constDef.lastIndex = 0; while ((m = constDef.exec(src))) out.push({ id: m[2], name: m[3], at: m.index, exported: !!m[1] }); return out; };
+  const fileDefs = sources.map(defsOf);
+  const exportedNames = new Map<string, Set<string>>();
+  for (const ds of fileDefs) for (const d of ds) if (d.exported) exportedNames.set(d.id, (exportedNames.get(d.id) ?? new Set<string>()).add(d.name));
+  sources.forEach((src, i) => {
+    for (const re of constUse) {
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src))) {
+        const id = m[1], at = m.index;
+        const same = fileDefs[i].filter((d) => d.id === id);
+        const before = same.filter((d) => d.at < at);
+        const ex = exportedNames.get(id);
+        const name = (before.length ? before[before.length - 1] : same[0])?.name ?? (ex && ex.size === 1 ? [...ex][0] : undefined);
+        if (name) { const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); }
+      }
+    }
+  });
   const out = new Map<string, EnvReader>();
   for (const [name, rs] of seen) {
     const b = rs.filter((r): r is Extract<EnvReader, { kind: "bool" }> => r.kind === "bool");

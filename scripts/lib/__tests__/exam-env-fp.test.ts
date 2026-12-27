@@ -168,3 +168,52 @@ for (const s of STAGED_SWITCHES) register(s.name);`]);
   if (!appReaders(".").has("COMPANY_FACT_PRORATED_MGMT")) throw new Error("app/ の COMPANY_FACT_PRORATED_MGMT が読む名前に入らない");
   console.log("exam-env-fp の名前の表 ok");
 }
+// 2026-12-27 作業員W1（#1943・統括役 12/27 23時台の決め）: 名前を定数（const X = "名前"）に置いて読む口に渡す形も読む名前に入る・指紋にも入る。
+//   悪い入力: 定義だけで読む口に渡さない定数・名前が2つに割れる export・本当に読まない名前は今まで通り止まる
+{
+  const { collectReaders, envFingerprintOf, appReaders, FP_SWITCH_RE } = require("../exam-env-fp") as typeof import("../exam-env-fp");
+  const { checkEnvNames } = require("../exam-env-check") as typeof import("../exam-env-check");
+  const { cassetteRunSalt } = require("../llm-cassette") as typeof import("../llm-cassette");
+  const bad = (msg: string): never => { throw new Error(`定数の名前: ${msg}`); };
+  const r = collectReaders([
+    // 実物の形（aix-catalog-decided.ts・nanisotsu-first-entrance.ts）: 同じファイルの export const を stagedOnGlobal に渡す
+    'export const FOO_SW = "FOO_CONST_SWITCH";\nexport function fooOn(env = process.env) { return stagedOnGlobal(FOO_SW, env); }',
+    // 手伝いの口 g(X, env, …)（__switchStagedOn）
+    'const BAR_SW = "BAR_CONST_SWITCH";\nexport function barOn(env = process.env) { const g = (globalThis as any).__switchStagedOn; return g ? g(BAR_SW, env, { kind: "off" }) : false; }',
+    // env[X]
+    'const BAZ_ENV = "BAZ_BRACKET_NAME";\nif ((process.env[BAZ_ENV] ?? "").trim() === "on") x();',
+    // 他のファイルの export を読む口に渡す
+    'export const QUX_SW = "QUX_CROSS_SWITCH";',
+    'import { QUX_SW } from "./qux";\nif (stagedOn(QUX_SW, null, env)) y();',
+    // 悪い入力: 定義だけ（読む口に渡さない）
+    'export const UNUSED_SW = "UNUSED_CONST_SWITCH";\nconsole.log(UNUSED_SW);',
+    // 悪い入力: 同じ名前の export が2つの名前に割れる（どちらとも決めない）
+    'export const AMB_SW = "AMB_ONE_SWITCH";',
+    'export const AMB_SW = "AMB_TWO_SWITCH";',
+    'if (stagedOnGlobal(AMB_SW, env)) z();',
+    // 同じファイルに同じ名前の定数が2つ: 手前の定義だけを読む（後ろの読まない定義は入れない）
+    'function a(env) { const nm = "NEAR_ONE_SWITCH"; return stagedOnGlobal(nm, env); }\nfunction b(env) { const nm = "NEAR_TWO_SWITCH"; console.log(nm); }',
+  ]);
+  for (const n of ["FOO_CONST_SWITCH", "BAR_CONST_SWITCH", "BAZ_BRACKET_NAME", "QUX_CROSS_SWITCH", "NEAR_ONE_SWITCH"]) if (r.get(n)?.kind !== "raw") bad(`${n} が読む名前に入らない`);
+  for (const n of ["UNUSED_CONST_SWITCH", "AMB_ONE_SWITCH", "AMB_TWO_SWITCH", "NEAR_TWO_SWITCH"]) if (r.has(n)) bad(`読む口に渡していない ${n} まで読む名前にした`);
+  // 積む時の点検: 定数の形で読む名前は通る・定義だけの名前と本当に読まない名前は今まで通り止まる
+  const c = checkEnvNames({ FOO_CONST_SWITCH: "on", UNUSED_CONST_SWITCH: "on", TOTALLY_UNREAD_SWITCH_X: "on" }, r);
+  if (!c.ok.includes("FOO_CONST_SWITCH")) bad("積む時の点検が定数の形の名前を止めた");
+  if (c.unread.map((u) => u.name).sort().join() !== "TOTALLY_UNREAD_SWITCH_X,UNUSED_CONST_SWITCH") bad(`読まない名前が止まらない（${c.unread.map((u) => u.name).join()}）`);
+  // 指紋: 名前の頭の決まり（FP_SWITCH_RE）に当たらない定数の名前でも、on の脚の指紋は off と違う＝録音の鍵も別（off の答えを使わない）
+  if (FP_SWITCH_RE.test("FOO_CONST_SWITCH")) bad("試験の前提が崩れた（FOO_ が名前の頭の決まりに入った）");
+  const fpOff = envFingerprintOf({}, {}, r), fpOn = envFingerprintOf({ FOO_CONST_SWITCH: "on" }, {}, r);
+  if (fpOff.hash !== "" || fpOn.hash === "" || fpOn.text !== "FOO_CONST_SWITCH=on") bad(`on の脚の指紋が off と同じ（${fpOn.text}）`);
+  const A = "api.anthropic.com";
+  if (cassetteRunSalt({ envFp: fpOn.hash, host: A, action: "brain_fresh", rep: "1", mode: "record" }) === cassetteRunSalt({ envFp: fpOff.hash, host: A, action: "brain_fresh", rep: "1", mode: "record" })) bad("on と off の録音の鍵が同じ");
+  // 悪い入力: 読む口に渡さない定数の名前は指紋に入らない（今まで通り）
+  if (envFingerprintOf({ UNUSED_CONST_SWITCH: "on" }, {}, r).hash !== "") bad("読まない定数の名前が指紋に入った");
+  // 実物（app/）: 12/27 に網が拾えなかった4つ（AIX_CATALOG_DECIDED は #1943 の合流の後にある）が読む名前に入り、積む時の点検を通る
+  const ar = appReaders(".");
+  const real = ["NANISOTSU_FIRST_ENTRANCE", "AIX_PICKER_MOVE_1219", "BRAIN_AIX_REGISTRY_FACTS", ...(require("node:fs").existsSync("app/lib/aix-catalog-decided.ts") ? ["AIX_CATALOG_DECIDED"] : [])];
+  for (const n of real) if (!ar.has(n)) bad(`app/ の ${n} が読む名前に入らない`);
+  const cr = checkEnvNames(Object.fromEntries(real.map((n) => [n, "on"])), ar);
+  if (cr.unread.length) bad(`積む時の点検が止める（${cr.unread.map((u) => u.name).join()}）`);
+  if (envFingerprintOf({ NANISOTSU_FIRST_ENTRANCE: "on" }, {}, ar).hash === "") bad("NANISOTSU_FIRST_ENTRANCE=on の指紋が off と同じ");
+  console.log(`exam-env-fp の定数の名前 ok（実物 ${real.length}）`);
+}
