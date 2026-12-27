@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  appraisalGuardOf, appealPositiveGuardOn, buildAppealInput, resolveAppealFromConversation, resolveAppealTiming, withAppealDirection,
+  appraisalGuardOf, appealPositiveGuardOn, appealPositiveGuardMark, buildAppealInput, resolveAppealFromConversation, resolveAppealTiming, withAppealDirection,
   customerSentUrls, conditionListAsked, APPRAISAL_CONCERN_RE, APPRAISAL_CONDITION_RE, APPRAISAL_NEGATED_RE, APPRAISAL_ALTERNATIVE_RE, ESTIMATE_REQUEST_RE,
   type AppealMsg,
 } from "../appeal-timing";
@@ -262,9 +262,22 @@ it("buildAppealInput の中で: お客様の読みの後・取り消しの読み
 it("印: 試験の物差しの表（SWITCH_TARGET_MARK）と brain-core の印が同じ名で、入力の positiveGuard から付く", () => {
   eq(SWITCH_TARGET_MARK[SW], "appeal_positive_guard");
   const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-  ok(/if \(appealTiming\?\.input\.positiveGuard\) materialMarks\.appeal_positive_guard = 1;/.test(core), "brain-core の印の行");
-  // 印を付ける行は材料の印の入れ物（materialMarks）ができた後にある
-  ok(core.indexOf("const materialMarks: Record<string, number>") < core.indexOf("materialMarks.appeal_positive_guard"), "入れ物の後");
+  // 2026-12-27 統括役（合流 8c2469bf5 の tsc の直し）: brain-core の大きな関数に if を1行足すと tsc が TS2563（型の流れの解析の上限）で落ちた。
+  //   印は入れ物（materialMarks）を作る式に混ぜる（分かれ道は appeal-timing.appealPositiveGuardMark・brain-core は値を渡すだけ）
+  const decl = core.split(/\r?\n/).find((l) => l.includes("const materialMarks: Record<string, number> =")) ?? "";
+  ok(decl.includes("...appealPositiveGuardMark(appealTiming)"), "brain-core の入れ物を作る式に印が混ざっていない");
+  const ifLine = /if \(appealTiming\?\.input\.positiveGuard\)/;
+  ok(!ifLine.test(core), "brain-core に印の if の行がある（TS2563）");
+  // 自己点検: 前の形（if の1行）なら上の検査が止める
+  ok(ifLine.test("  if (appealTiming?.input.positiveGuard) materialMarks.appeal_positive_guard = 1;"), "自己点検（if の行）");
+  // 入れ物を作る式は appealTiming を決めた後にある（const の前に読まない）
+  ok(core.indexOf("const appealTiming = ") > 0 && core.indexOf("const appealTiming = ") < core.indexOf("...appealPositiveGuardMark(appealTiming)"), "appealTiming の後");
+  // 印の値: 読み直した番だけ 1・それ以外は空（off・null・理由なし）
+  eq(appealPositiveGuardMark({ input: { positiveGuard: "concern" } }), { appeal_positive_guard: 1 });
+  eq(appealPositiveGuardMark({ input: { positiveGuard: null } }), {});
+  eq(appealPositiveGuardMark({ input: {} }), {});
+  eq(appealPositiveGuardMark(null), {});
+  eq(appealPositiveGuardMark(undefined), {});
 });
 
 console.log("全部の記録の監査（scripts/audit-appeal-positive-guard.ts）の部品");

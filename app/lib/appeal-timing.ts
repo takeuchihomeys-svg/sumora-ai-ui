@@ -729,6 +729,15 @@ export function withAppealDirection(direction: string | null, v: AppealTimingVer
 }
 
 /**
+ * 2026-12-27 統括役（合流 8c2469bf5 の tsc の直し）: 印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ 1）。
+ * brain-core の材料の印の入れ物（materialMarks）を作る式に混ぜて使う。brain-core の大きな関数は型の流れの解析の上限（TS2563）の手前で、
+ * if を1行（`if (appealTiming?.input.positiveGuard) …`）足しただけで tsc が落ちた。分かれ道（?. と 三項）はここに置き、brain-core は値を渡すだけ。
+ */
+export function appealPositiveGuardMark(t: { input: Pick<AppealTimingInput, "positiveGuard"> } | null | undefined): Record<string, number> {
+  return t?.input.positiveGuard ? { appeal_positive_guard: 1 } : {};
+}
+
+/**
  * 会話と AIX の記録から、今回のお客様の発言に対する訴求を決める（ブレイン用・お客様の反応の分類も返信生成と同じ関数で行う）。
  */
 export function resolveAppealFromConversation(o: {

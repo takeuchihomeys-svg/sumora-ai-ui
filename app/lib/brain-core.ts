@@ -119,7 +119,7 @@ import { askPartsSplitOn, partsAllNow, type AskPart } from "@/app/lib/ask-parts"
 import { sendSequenceOn, sanitizeSendSequence, replyCountOf, SEND_SEQUENCE_FIELD, hearingSendSequence, writerReplyCountOf } from "@/app/lib/send-sequence";
 import { checkQuestionBrainFirstOn, checkQuestionBrainRoute } from "@/app/lib/check-question-brain-first";
 import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRewriteEnabled, sentReactionNoRewriteEnabled, answerableDirectEnabled, twoStageOtherQuestions, type TwoStageVerdict, freshPickupReady, broughtPropertyAsk, broughtEstimateMaterialLine, broughtPropertyCount, broughtTitleOnly, firstContactCheckTwoStage, conditionChangedThisTurn } from "@/app/lib/two-stage";
-import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection } from "@/app/lib/appeal-timing";
+import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection, appealPositiveGuardMark } from "@/app/lib/appeal-timing";
 import { holdSoftNextMaterial, rule8HoldNote, rule8HoldDirectionSuffix } from "@/app/lib/hold-soft-next";
 import { lastPropertyMoveAllUnavailable } from "@/app/lib/unavailable-ack";
 import { resolveCostQuestionEstimate, costQuestionInputFrom, CLEAR_NOT_ESTIMATE_REASONS } from "@/app/lib/cost-question-estimate";
@@ -4002,7 +4002,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）
+  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...appealPositiveGuardMark(appealTiming) }; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印
@@ -4018,7 +4018,6 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (procedureAnswer?.stale) materialMarks.procedure_material_stale = 1; // 2026-12-10 作業員C（PROCEDURE_MATERIAL_FRESH・off でも付く）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
-  if (appealTiming?.input.positiveGuard) materialMarks.appeal_positive_guard = 1; // 2026-12-27 作業員W2（#1903 APPEAL_POSITIVE_GUARD の印・前向きの語があったが訴求の読みで前向きと読まなかった番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
   if (materialMissOn && materialMisses.length) materialMarks.material_miss_note = materialMisses.length;
   // 2026-11-29 作業員L（built_off の仕分け 2A・試験の前の印・記録だけ）: BRAIN_SEVEN_FIELDS=on で出力の欄（7つの欄・潜在の4欄）を頼んだ番だけ字数
