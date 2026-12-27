@@ -28,6 +28,7 @@ import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { GRASP_DICT_VERSION, type GraspCell } from "../../app/lib/grasp-dictionary";
 import { TURN_METERS_VERSION, type TurnMeters } from "./turn-meters";
 import { TURN_BACKPLAN_VERSION, type LaterStation, type TurnBackplan } from "./turn-backplan";
+import { substateDecisionOf, substateNetV2Of, substateSrcTagOf, type SubstateMode, type SubstateSrc } from "./turn-substate-src";
 
 // @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
 // @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
@@ -35,8 +36,9 @@ import { TURN_BACKPLAN_VERSION, type LaterStation, type TurnBackplan } from "./t
 // @5（12/26 昼・#745）: direction_detail.plan（その番の時点の申込から逆算した計画・scripts/lib/turn-backplan.ts）・later（実際に変わった駅）を足し、
 //   null だった days_to_move_in（その時点の入居の時期まで何日）と outlook（間に合い方の札）を埋めた
 export const BACKDATA_VERSION = "turn-backdata@5";
-/** 埋めた台本と版（同じ版の行は埋め直さない・メーター・計画・辞書の版も入れる＝どれかが上がったら埋め直す。grasp は最後のまま＝読む側が endsWith で見る） */
-export const backdataSrcOf = (pinName: string): string => `${BACKDATA_VERSION}|pin:${pinName}|sub:v1|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
+/** 埋めた台本と版（同じ版の行は埋め直さない・メーター・計画・辞書の版も入れる＝どれかが上がったら埋め直す。grasp は最後のまま＝読む側が endsWith で見る）
+ *  2026-12-27 作業員W2（#1941 (b)）: 網の印は札の出どころのスイッチで決める（off＝今まで通り sub:v1／on＝sub:v2keep・turn-substate-src.substateSrcTagOf） */
+export const backdataSrcOf = (pinName: string, subMode: SubstateMode = "off"): string => `${BACKDATA_VERSION}|pin:${pinName}|${substateSrcTagOf(subMode)}|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -87,6 +89,8 @@ export type DirectionDetail = {
 };
 export type BackdataCols = {
   map_version: string | null; route_node: string | null; route_branch: string | null; route_substate: string | null;
+  /** 札の出どころ（#1941 (b)・BACKDATA_SUBSTATE_KEEP=on の時だけ入る＝off の時は列ごと無い＝今まで通り書かない） */
+  route_substate_src?: SubstateSrc | null;
   customer_kind: ReactionCat | null; aims: string[] | null; staff_at_hand: string[] | null; act_kind: ActKind | null;
   aix_type: string | null; aix_pickers: BdPick | null;
   next_customer_kind: ReactionCat | null; next_act: NextAct | null; next_at: string | null;
@@ -284,6 +288,8 @@ export type BackdataInput = {
   pickOf: (u: BdTurn) => BdPick | null;
   win: BdWin | null;
   deals: ReadonlyArray<BdDeal> | null;
+  /** 札の出どころ（#1941 (b)・渡さない呼び方＝今まで通り網 v1・出どころは書かない）。current は表の今の札と出どころ */
+  substate?: { mode: SubstateMode; current: { label: string | null; src: string | null } | null };
   events: ReadonlyArray<BdEvent> | null;
   /** その時の把握（app/lib/grasp-dictionary.graspOfTurn の cell・判断を読んでいない／無い番は null か省く） */
   grasp?: GraspCell | null;
@@ -317,11 +323,15 @@ export function backdataOf(x: BackdataInput): BackdataCols {
   const deal = episodeOf(x.deals, turnMs);
   const oc = Number.isFinite(turnMs) ? outcomeOf(deal, turnMs, nx.atMs, x.nowMs, x.win) : null;
   const dir = t ? directionOf(t, x.sameConvTurns, { customerKind: ck }) : null;
+  // #1941 (b): on の時だけ表の出どころを読む（llm の札は残す・ほかは網 v2）。off・渡さない時は今まで通り網 v1 で、出どころの列は返さない
+  const netV1 = substateIdOf(before);
+  const sub = x.substate && x.substate.mode === "on" ? substateDecisionOf({ mode: "on", current: x.substate.current, netV1, netV2: substateNetV2Of(before) }) : null;
   return {
     map_version: t ? x.mapVersion : null,
     route_node: t?.station ?? null,
     route_branch: t?.branch ?? null,
-    route_substate: substateIdOf(before),
+    route_substate: sub ? sub.label : netV1,
+    ...(sub && sub.src !== null ? { route_substate_src: sub.src } : {}),
     customer_kind: ck,
     aims: t && t.aim && t.aim.length ? [...t.aim] : null,
     staff_at_hand: x.events ? staffAtHandOf(turnMs, x.events) : null,

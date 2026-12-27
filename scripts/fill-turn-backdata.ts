@@ -20,8 +20,14 @@
 //         入居の時期は「入居まで何日」と読みの出所にしてから捨てる（文は書かない・出さない）
 //   写し: full-record-pin（turns・turn-outcomes・turn-pickers・pin.json）。--pin が無ければ一番新しい写し
 //   出す物: 数だけ（会話の id も出さない）
-import { createClient } from "@supabase/supabase-js";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+//   2026-12-27 作業員W2（#1941 (b)・統括役 12/27 23時台「fill は書き手1つのまま、その出どころを読んで、llm の札の行は残し、ほかの行は網 v2 にします」）:
+//     札の出どころの列 route_substate_src（scripts/lib/turn-substate-src.ts・DDL は竹内さんの OK の後）。スイッチ BACKDATA_SUBSTATE_KEEP（既定 off＝今まで通り網 v1・列は読まない・書かない）。
+//     on: 表の出どころが llm:<回> で札が一覧にある行は札を残し、ほかの行は網 v2（出どころ net_v2）。表の版の網の印は sub:v2keep（on にした最初の1回は全部の行を埋め直す）。
+//     止める: on なのに列が無い／列に llm の行があるのに off のまま --apply（網 v1 で上書きして戻すため）／列の確かめが読めない。
+//     1回だけの取り込み: BACKDATA_SUBSTATE_KEEP=on で --substate-import=<2b の結果 jsonl> --substate-net=<2a の網の控え json> --substate-run=<回> [--apply]
+//       （route_substate と route_substate_src の2列だけ・今の札が 2a の控えと同じ行だけ・書く前の札を exam-cache/substate-import に控える）
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { MAP_PIN_DIR } from "./lib/route-map-version";
@@ -36,6 +42,10 @@ import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type Gra
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
 import { aixFollowupLines, aixFollowupSummaryOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnAixFollowupOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type AixFollowup, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
 import { convSplitOf, meterBrierOf, scoreAucOf, type BrierSample } from "./lib/meter-brier";
+import {
+  SUBSTATE_SRC_COLUMN, SUBSTATE_SRC_LLM_PREFIX, SUBSTATE_WHY_JA, isLlmSrc, substateColumnGuardOf, substateGuardOf, substateImportPlanOf, substateKeepModeOf,
+  type ImportLlmRow, type ImportNetRow, type SubstateWhy,
+} from "./lib/turn-substate-src";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -43,6 +53,8 @@ const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-da
 // 2026-12-26 作業員W2（台帳 #1801）: --aix-followup の時だけ、AIX の続きの通が台帳の窓 ±3分の外になる所を数えて出す（数だけ・表には書かない・付けなければ動きは今まで通り）。
 //   表の全部の番で数える時は --refill と一緒に（--apply を付けなければ書かない）: fill-turn-backdata.ts --refill --aix-followup
 const AIX_FOLLOWUP = flag("aix-followup");
+// #1941 (b): 1回だけの取り込み（BACKDATA_SUBSTATE_KEEP=on の時だけ・付けなければ動きは今まで通り）
+const SUB_IMPORT = arg("substate-import");
 const LIMIT = Math.min(5000, Math.max(1, Number(arg("limit", "1500")) || 1500));
 const CHUNK = 15;
 
@@ -60,8 +72,47 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => { const out: T[][] = [
 const msOf = (v: unknown): number | null => (typeof v === "string" && v ? (Number.isFinite(Date.parse(v)) ? Date.parse(v) : null) : null);
 const tally = (xs: ReadonlyArray<string | null | undefined>) => { const m = new Map<string, number>(); for (const x of xs) m.set(x ?? "(空)", (m.get(x ?? "(空)") ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・"); };
 
-type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null; backdata_at: string | null; outcome_stage: string | null };
+type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null; backdata_at: string | null; outcome_stage: string | null; /** #1941 (b): on で列がある時だけ読む */ route_substate?: string | null; route_substate_src?: string | null };
 type PinTurn = BdTurn & { n: number };
+
+/**
+ * 1回だけの取り込み（#1941 (b)・統括役 12/27 23時台「表に書くのは (b) が tsc 0 になってから」）: 2b の LLM の札（sk と札だけの手元の結果）と 2a の網 v2 の控えから、
+ *   表の route_substate と route_substate_src の2列だけを書く（文は書かない・ほかの列は触らない）。計画は turn-substate-src.substateImportPlanOf（純関数）。
+ *   書くのは「今の表の札が 2a を読んだ時の札と同じ行」だけ（間に誰かが書いた行は飛ばす）。書く前の札と出どころは exam-cache/substate-import に控える（戻せるように）。
+ */
+async function importSubstates(sb: SupabaseClient, o: { llmFile: string; netFile: string; run: string; apply: boolean }): Promise<void> {
+  if (!o.netFile || !existsSync(o.netFile) || !existsSync(o.llmFile)) throw new Error("--substate-import=<2b の結果 jsonl> と --substate-net=<2a の網の控え json> が要る（どちらも手元のファイル）");
+  const plan = substateImportPlanOf({ run: o.run, llm: readJsonl<ImportLlmRow>(o.llmFile), net: JSON.parse(readFileSync(o.netFile, "utf8")) as ImportNetRow[] });
+  console.log(`取り込みの計画（回 ${o.run}）: 書く行 ${plan.rows.length}（llm ${plan.llm}・網 v2 ${plan.net}）／一覧に無い LLM の札 ${plan.llmNotCatalog}・同じ行に違う答え ${plan.llmConflict}・網の控えに無い LLM の行 ${plan.llmOutside}・一覧に無い網の札 ${plan.netUnknown}`);
+  type CurRow = { source_key: string; route_substate: string | null; route_substate_src: string | null };
+  const cur = new Map<string, CurRow>();
+  const curSelect: string = `source_key, route_substate, ${SUBSTATE_SRC_COLUMN}`;
+  for (const part of chunks(plan.rows.map((r) => r.sk), 200)) {
+    const { data, error } = await sb.from("conductor_turn_vectors").select(curSelect).in("source_key", part).overrideTypes<CurRow[], { merge: false }>();
+    if (error) throw new Error(`今の表の札を読めない（止める）: ${error.message.slice(0, 120)}`);
+    for (const r of data ?? []) cur.set(r.source_key, r);
+  }
+  const missing = plan.rows.filter((r) => !cur.has(r.sk)).length;
+  const moved = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) !== r.before; }).length;
+  const same = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) === r.label && (c.route_substate_src ?? null) === r.src; }).length;
+  const todo = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) === r.before && !((c.route_substate ?? null) === r.label && (c.route_substate_src ?? null) === r.src); });
+  console.log(`今の表: 無い行 ${missing}・2a の後に札が変わった行 ${moved}（書かない）・もう同じ ${same}・書く ${todo.length}（札が替わる ${todo.filter((r) => r.before !== r.label).length}・出どころだけ ${todo.filter((r) => r.before === r.label).length}）`);
+  if (!o.apply) { console.log("書いていない（--apply で route_substate と route_substate_src の2列だけ書く）"); return; }
+  const dir = join(examCacheRoot(), "substate-import");
+  mkdirSync(dir, { recursive: true });
+  const bak = join(dir, `${o.run}-before-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
+  writeFileSync(bak, todo.map((r) => JSON.stringify({ sk: r.sk, label: cur.get(r.sk)?.route_substate ?? null, src: cur.get(r.sk)?.route_substate_src ?? null })).join("\n") + "\n", "utf8");
+  let ok = 0, skip = 0, ng = 0;
+  for (const part of chunks(todo, 4)) {
+    const res = await Promise.all(part.map((r) => {
+      const q = sb.from("conductor_turn_vectors").update({ route_substate: r.label, [SUBSTATE_SRC_COLUMN]: r.src }).eq("source_key", r.sk);
+      return (r.before === null ? q.is("route_substate", null) : q.eq("route_substate", r.before)).select("source_key");
+    }));
+    for (const x of res) { if (x.error) ng++; else if (!x.data || !x.data.length) skip++; else ok++; }
+  }
+  console.log(`書いた ${ok}行・書く時に今の札が控えと違って書かなかった ${skip}・書けない ${ng}／書く前の控え ${bak}`);
+  if (ng) process.exitCode = 1;
+}
 
 async function main() {
   const h = jstHour();
@@ -70,6 +121,32 @@ async function main() {
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const nowMs = Date.now();
+
+  // ── 札の出どころ（#1941 (b)・スイッチ BACKDATA_SUBSTATE_KEEP 既定 off）──
+  //   列があるかを先に確かめる（無い＝DDL の前＝今まで通り網 v1）。llm の行があるのに off のまま書く時・on なのに列が無い時は止める（静かに網 v1 へ戻さない）
+  const SUB_MODE = substateKeepModeOf(process.env);
+  const probe = await sb.from("conductor_turn_vectors").select(SUBSTATE_SRC_COLUMN).limit(1);
+  const hasSrcCol = !probe.error;
+  if (probe.error && !(probe.error.code === "42703" || /does not exist/i.test(probe.error.message))) throw new Error(`札の出どころの列を確かめられない（止める）: ${probe.error.message.slice(0, 120)}`);
+  let llmRows = 0, srcRows = 0;
+  if (hasSrcCol) {
+    const c = await sb.from("conductor_turn_vectors").select("source_key", { count: "exact", head: true }).like(SUBSTATE_SRC_COLUMN, `${SUBSTATE_SRC_LLM_PREFIX}%`);
+    if (c.error) throw new Error(`札の出どころが llm の行を数えられない（止める）: ${c.error.message.slice(0, 120)}`);
+    llmRows = c.count ?? 0;
+    const a = await sb.from("conductor_turn_vectors").select("source_key", { count: "exact", head: true }).not(SUBSTATE_SRC_COLUMN, "is", null);
+    if (a.error) throw new Error(`札の出どころの入った行を数えられない（止める）: ${a.error.message.slice(0, 120)}`);
+    srcRows = a.count ?? 0;
+  }
+  console.log(`札の出どころ: スイッチ ${SUB_MODE}・列 ${hasSrcCol ? "あり" : "なし（今まで通り網 v1）"}・出どころの入った行 ${srcRows}（llm ${llmRows}）`);
+  const colStop = substateColumnGuardOf({ mode: SUB_MODE, hasColumn: hasSrcCol });
+  if (colStop) throw new Error(colStop);
+  const keepStop = substateGuardOf({ mode: SUB_MODE, hasColumn: hasSrcCol, srcRows, llmRows, apply: APPLY });
+  if (keepStop) throw new Error(keepStop);
+  if (SUB_IMPORT) {
+    if (SUB_MODE !== "on") throw new Error("取り込み（--substate-import）は BACKDATA_SUBSTATE_KEEP=on の時だけ（off のまま書くと次の fill が網 v1 で戻す）");
+    await importSubstates(sb, { llmFile: SUB_IMPORT, netFile: arg("substate-net"), run: arg("substate-run"), apply: APPLY });
+    return;
+  }
 
   // ── 写し ──
   const pinDir = arg("pin") || latestPinDir();
@@ -84,11 +161,13 @@ async function main() {
   const pickOf = (u: BdTurn) => pickBy.get(`${u.conv}|${u.n}`) ?? null;
   const turnsByConv = new Map<string, PinTurn[]>();
   for (const t of turns) { if (!turnsByConv.has(t.conv)) turnsByConv.set(t.conv, []); turnsByConv.get(t.conv)!.push(t); }
-  const src = backdataSrcOf(pinName);
+  const src = backdataSrcOf(pinName, SUB_MODE);
   console.log(`写し ${pinName}（地図の版 ${mapVersion ?? "なし"}）: 番 ${turns.length}・行き先 ${outcomes.length}・ピッカー ${pickers.length}／版 ${src}`);
 
   // ── 表の行と番を結ぶ ──
-  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage").order("source_key").range(a, b), { label: "conductor_turn_vectors" });
+  // #1941 (b): on で列がある時だけ今の札と出どころも読む（off は今まで通りの列だけ）
+  const rowSelect: string = `source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage${SUB_MODE === "on" && hasSrcCol ? `, route_substate, ${SUBSTATE_SRC_COLUMN}` : ""}`;
+  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select(rowSelect).order("source_key").range(a, b).overrideTypes<TableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
   const lite = rows.map((r) => ({ conv: r.conversation_id.slice(0, 8), atMs: Date.parse(r.turn_at) }));
   const { byTurn, noConv, outside } = matchRowsToTurns(lite, turns);
   const turnOfRow = new Map<number, PinTurn>();
@@ -170,6 +249,7 @@ async function main() {
 
   // ── 作る ──
   const built: Array<{ key: string; conv: string; cols: BackdataCols }> = [];
+  const subWhy = new Map<SubstateWhy, number>(); // #1941 (b): on の時の札の決め方（数だけ）
   let noSend = 0, sendFar = 0;
   const graspWhy = new Map<GraspMiss, number>();
   const why4By = new Map<string, SilentWhy>(); // ④の返事なしの訳（--brier の時だけ・鍵は source_key・数だけ）
@@ -215,12 +295,15 @@ async function main() {
       nowMs, src, mapVersion, msgs, sendIdx, turn, sameConvTurns: turn ? turnsByConv.get(turn.conv) ?? [] : [], pickOf,
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
       grasp: g.cell, meters, plan: turn ? plan : undefined, later, moveInDays: moveIn ? moveIn.days : undefined,
+      substate: SUB_MODE === "on" ? { mode: "on", current: { label: r.route_substate ?? null, src: r.route_substate_src ?? null } } : undefined,
     });
     built.push({ key: r.source_key, conv: r.conversation_id, cols });
+    if (SUB_MODE === "on") { const w: SubstateWhy = isLlmSrc(r.route_substate_src) ? (isLlmSrc(cols.route_substate_src) ? "llm_kept" : "llm_bad") : "net_v2"; subWhy.set(w, (subWhy.get(w) ?? 0) + 1); }
   }
   const fc = fillCountsOf(built.map((b) => b.cols));
   const pct = (n: number) => `${((100 * n) / Math.max(1, built.length)).toFixed(1)}%`;
   console.log(`作った ${built.length}行（送信の通が見つからない ${noSend}・番の時刻と送信が2分より離れた ${sendFar}）`);
+  if (SUB_MODE === "on") console.log(`細かい状態の札（#1941 (b)・出どころ）: ${[...subWhy].map(([w, n]) => `${SUBSTATE_WHY_JA[w]} ${n}`).join("・") || "なし"}`);
   console.log(`列ごとの埋まり: ${BACKDATA_COLS.map((c) => `${c} ${fc[c]}（${pct(fc[c])}）`).join("・")}`);
   console.log(`結末: ${tally(built.map((b) => b.cols.outcome_stage))}`);
   console.log(`一手の道: ${tally(built.map((b) => b.cols.act_kind))}／向き: ${tally(built.map((b) => b.cols.direction))}`);
