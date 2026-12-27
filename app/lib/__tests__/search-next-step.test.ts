@@ -117,10 +117,25 @@ console.log("■ 場面3・4 AIX（選択）＝選んだ項目だけ・第二希
   const rs2 = decideNextSearch(inp({ mode: "select", current: "second", first: null, second: second(target(S, [])), hasSecond: true }));
   t("選択で第二希望だけ: 第二希望の絞り込み（第一希望は出さない）", rs2.step === "second_narrow" && rs2.target_id === S, rs2);
   const sN = [audit({ site: "realpro", step: "second_narrow", min: 6, sent: 9 }), audit({ site: "itandi", step: "second_narrow", min: 5, sent: 0 })];
+  // 竹内さん 12/27（KB e31fe3b1）「広げて押してから検索するからね、選択の方は」: 選択は自動で広げない・押したモードの1手だけ
   const rs3 = decideNextSearch(inp({ mode: "select", current: "second", second: second(withMat(target(S, sN), rows(9, 9, { site: "realpro", min: 6 }))), hasSecond: true }));
-  t("選択でも選んだ項目の広げては今の決まり（新規: リアプロは通す9件で10件未満・itandi 0件 → 両方広げる）", rs3.step === "second_widen" && rs3.sites.join() === "realpro,itandi", rs3);
-  const rs4 = decideNextSearch(inp({ mode: "select", current: "second", selectWiden: false, second: second(withMat(target(S, sN))), hasSecond: true }));
-  t("選択で広げてを止める口（selectWiden=false）→ 済み", rs4.step === "done" && rs4.reason_code === "second_done", rs4);
+  t("選択でピンポイント（既定）: 通す9件で10件未満・itandi 0件でも広げない → 済み（自動で広げない）", rs3.step === "done" && rs3.reason_code === "second_done" && rs3.reason.includes("select_no_auto_widen") && rs3.now_label === "いま：第二希望の絞り込み検索完了", rs3);
+  const rs3m = decideNextSearch(inp({ mode: "select", current: "second", press: "pinpoint", second: second(target(S, sN)), hasSecond: true }));
+  t("選択でピンポイント: 広げるかの材料を読まない（need 0・材料が無くても済み）", rs3m.step === "done" && rs3m.need.length === 0, rs3m);
+  const rs4 = decideNextSearch(inp({ mode: "select", current: "second", press: "wide", second: second(target(S, [])), hasSecond: true }));
+  t("選択で「広げて」を押した: 絞り込みを先に足さず、その項目の広げてだけ（両サイト・印は second_widen）",
+    rs4.step === "second_widen" && rs4.is_wide === true && rs4.target_id === S && rs4.sites.join() === "realpro,itandi" && rs4.write?.next_step === "second_widen" && rs4.next_label === "つぎ：第二希望の広げて検索", rs4);
+  t("選択で「広げて」を押した: 広げ方は押した「広げて」のまま（widen_by_site は空＝サーバーは条件を足さない）・材料を読まない", Object.keys(rs4.widen_by_site).length === 0 && rs4.need.length === 0, rs4.widen_by_site);
+  const sWr = [audit({ site: "realpro", step: "second_widen", min: 2, status: "started" })];
+  const rs4w = decideNextSearch(inp({ mode: "select", current: "second", press: "wide", second: second(target(S, sWr)), hasSecond: true }));
+  t("選択で「広げて」: 広げての検索中 → その終わりを待つ（widen_running）", rs4w.step === "wait" && rs4w.reason_code === "widen_running" && rs4w.sites.join() === "realpro", rs4w);
+  const sWd = [audit({ site: "realpro", step: "second_widen", min: 8, sent: 2, keys: ["x|1", "y|2"] }), audit({ site: "itandi", step: "second_widen", min: 7, sent: 0, keys: [] })];
+  const rs4d = decideNextSearch(inp({ mode: "select", current: "second", press: "wide", second: second(target(S, sWd)), hasSecond: true }));
+  t("選択で「広げて」: 広げてが済んだ → 済み（もう一度広げない・絞り込みも足さない）", rs4d.step === "done" && rs4d.reason_code === "second_done" && rs4d.now_label === "いま：第二希望の広げて検索完了" && rs4d.counts.second?.lower === 2, rs4d);
+  const rs4f = decideNextSearch(inp({ mode: "select", current: "first", press: "wide", first: target(F, []), second: second(target(S, [])), hasSecond: true }));
+  t("選択で第一希望に「広げて」: 第一希望の広げてだけ（第二希望は足さない）", rs4f.step === "first_widen" && rs4f.target_id === F && rs4f.is_wide === true, rs4f);
+  const ra = decideNextSearch(inp({ press: "wide", first: target(F, []), second: second(target(S, [])), hasSecond: true }));
+  t("自動は press を見ない（押したモードに関わらず第一希望の絞り込みから・KB a6670b45）", ra.step === "first_narrow" && ra.target_id === F, ra);
   const rs5 = decideNextSearch(inp({ mode: "select", current: "second", second: null, hasSecond: false }));
   t("場面5 選んだ項目の行が無い → hold（探さない・要確認）", rs5.step === "hold" && rs5.needs_check.includes("second_missing"), rs5);
 }
@@ -346,6 +361,8 @@ console.log("■ 配線（ファイルの中身）");
   t("スイッチ off は enabled:false だけ返す", nsrv.includes("if (!searchNextStepOn()) return { ok: true, enabled: false, version }"));
   t("段の表に既定 off で載っている", /\{ name: "SEARCH_NEXT_STEP", defaultStage: \{ kind: "off" \} \}/.test(stage));
   t("認証は検索の点検と同じ口", route.includes("completeAuthOk(") && route.includes("AUTOMATION_API_KEY"));
+  t("API は選択の押したモード（press=pinpoint|wide）を読み、それ以外は 400", route.includes('sp.get("press")') && route.includes('pressRaw !== "pinpoint" && pressRaw !== "wide"') && route.includes("nextSearchFor({ customerId, cycle, mode, sites, commandId, press })"));
+  t("サーバーは press を選択の時だけ決める側へ渡す（自動は見ない）", nsrv.includes('press: q.mode === "select" ? (q.press ?? "pinpoint") : undefined'));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

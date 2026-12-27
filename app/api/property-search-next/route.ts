@@ -1,6 +1,7 @@
 // GET /api/property-search-next — 次の検索を決める所（SEARCH_NEXT_STEP・既定 off・2026-12-27 統括役・竹内さんの決め KB e21c3fdc）
 //   拡張（AIX（自動）／AIX（選択））が1人の各手（絞り込み・広げて）の後に聞く。サーバーが次の手を返し、拡張は同じ PC でその手を回すだけ。
-//   ?customer_id=<いま回している項目の id（第一希望でも第二希望でもよい）>&cycle=<回のまとまりの id>&mode=auto|select&sites=realpro,itandi[&command_id=]
+//   ?customer_id=<いま回している項目の id（第一希望でも第二希望でもよい）>&cycle=<回のまとまりの id>&mode=auto|select&sites=realpro,itandi[&command_id=][&press=pinpoint|wide]
+//   press＝選択の時にスタッフが押したモード（既定 pinpoint）。選択は押したモードの1手だけ（自動で広げない・竹内さん 12/27 KB e31fe3b1）
 //   応答: enabled:false（スイッチ off＝今まで通り）／ step（first_narrow・first_widen・second_narrow・second_widen・wait・done・hold）ほか（search-next-step.ts NextResult）
 //   読むだけ（DB に書かない）。認証は検索の点検（/api/search-audits）と同じ（INTERNAL_API_SECRET の Bearer か x-automation-key）
 import { NextRequest, NextResponse } from "next/server";
@@ -37,6 +38,9 @@ export async function GET(req: NextRequest) {
   const sites = (sp.get("sites") ?? "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 5);
   const commandRaw = (sp.get("command_id") ?? "").trim();
   const commandId = /^[0-9a-f-]{8,40}$/i.test(commandRaw) ? commandRaw : mode === "auto" && /^[0-9a-f-]{8,40}$/i.test(cycle) ? cycle : null;
-  const r = await nextSearchFor({ customerId, cycle, mode, sites, commandId });
+  const pressRaw = (sp.get("press") ?? "").trim();
+  if (pressRaw && pressRaw !== "pinpoint" && pressRaw !== "wide") return NextResponse.json({ ok: false, error: "press は pinpoint か wide（選択の時に押したモード）" }, { status: 400, headers: CORS });
+  const press = pressRaw === "wide" ? "wide" : "pinpoint";
+  const r = await nextSearchFor({ customerId, cycle, mode, sites, commandId, press });
   return NextResponse.json(r, { status: r.ok ? 200 : 500, headers: CORS });
 }

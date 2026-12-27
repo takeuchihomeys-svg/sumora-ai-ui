@@ -5,7 +5,10 @@
 //   ・広げては今の決まり（search-widen-chain.ts decideWiden: 新規は「通す」10件未満・送った後は累計の線）のまま。数を変えない
 //   ・第二希望へ進むかは、第一希望の絞り込み＋広げて（全サイト・同じ部屋は1つ）の送れる物件が5件未満の時だけ（拡張の minResults 5 と同じ）
 //   ・第二希望の無い人は第一希望が済んだら次のお客さん。第二希望も同じ処理（別の仕組みを作らない）
-//   AIX（選択）＝選んだ項目だけ（第二希望を足さない）。選んだ項目の広げては今の決まりのまま（今の動き＝ brain_aix の回は広げる・selectWiden で止められる）
+//   AIX（選択）＝選んだ項目だけ（第二希望を足さない）。竹内さんの決め 12/27 12時台（KB e31fe3b1）「広げて押してから検索するからね、選択の方は」:
+//     選択は自動で広げない。押したモードの1手だけ（press=pinpoint＝絞り込みだけ・press=wide＝広げてだけ・広げ方は押した「広げて」のまま）
+//   AIX（自動）の広げては「広げて」を押した時と同じ仕組み（リアプロも itandi も同じ・押す場所は拡張の同じ所・竹内さん 12/27・KB a6670b45）
+//   判定待ちは最大10分待つ（竹内さん 12/27「10分待ってもいいし、待つ方がいいかもしれない」・KB 4f87ad43）
 //
 // 形（流れの地図 b_tier2 の考え方と同じ・change-premise ①）:
 //   順に行う手（絞り込み → 広げて）× 2つの対象（第一希望 → 第二希望）＋ 分かれ道 2つ
@@ -206,7 +209,7 @@ export function targetStateOf(t: CycleTarget, side: PrefSide, sites: ReadonlyArr
   const need: NextSite[] = [];
   for (const s of sites) {
     if (widenedSites.includes(s)) { decided[s] = "widened"; continue; }
-    if (opts.widenAllowed === false) { decided[s] = "widen_not_allowed"; continue; }
+    if (opts.widenAllowed === false) { decided[s] = "select_no_auto_widen"; continue; }
     const mat = t.widen?.[s];
     if (!mat) { need.push(s); continue; }
     const narrowEnd = lastEnd(of(s, "narrow"));
@@ -236,6 +239,19 @@ export function targetStateOf(t: CycleTarget, side: PrefSide, sites: ReadonlyArr
     return { phase: "wait", reason: `judging:${waiting.map((w) => `${w.site}:${w.reason}`).join(",")}`, waitLeftMs: left, sites: waiting.map((w) => w.site), widened: widenedSites, need: [] };
   }
   return { phase: "complete", notes, widened: widenedSites, decided, need: [] };
+}
+
+/**
+ * 選択でスタッフが「広げて」を押した時の今（竹内さん 12/27「広げて押してから検索するからね、選択の方は」）:
+ *   その項目の広げて検索だけ。絞り込みを先に足さない・広げるかを決めない（押した通り）。検索中はその終わりを待つ・済めば済み
+ */
+export function pressedWideStateOf(t: CycleTarget, side: PrefSide, sites: ReadonlyArray<NextSite>, nowMs: number): { phase: "widen" | "wait" | "complete"; sites: NextSite[] } {
+  const of = (site: NextSite) => t.cycleAudits.filter((a) => nextSiteOf(a.site) === site && nextMarkOf(a).step === stepName(side, "widen"));
+  const running = sites.filter((s) => of(s).some((a) => a.status === "started" && nowMs - ms(a.created_at) < IN_PROGRESS_MS && !runDidNotSearch(a, nowMs)));
+  if (running.length) return { phase: "wait", sites: running };
+  const missing = sites.filter((s) => of(s).length === 0);
+  if (missing.length) return { phase: "widen", sites: missing };
+  return { phase: "complete", sites: [] };
 }
 
 /**
@@ -283,8 +299,11 @@ export type NextInput = {
   activeStatuses: ReadonlySet<string>;
   waitMaxMs?: number;
   minResults?: number;
-  /** 選択の時に選んだ項目を広げるか（既定 true＝今の動き。竹内さんの答えで変える口） */
-  selectWiden?: boolean;
+  /**
+   * 選択の時にスタッフが押したモード（拡張の「ピンポイント」／「広げて」）。既定 pinpoint。自動では見ない。
+   *   竹内さん 12/27「広げて押してから検索するからね、選択の方は」: pinpoint＝その項目の絞り込みだけ（広げてを足さない）・wide＝その項目の広げてだけ（絞り込みを先に足さない）
+   */
+  press?: "pinpoint" | "wide";
   /** この回を回している命令（自動）。広げての「積まれている」に数えない */
   commandId?: string | null;
 };
@@ -326,7 +345,8 @@ export function neededWidenMaterials(input: NextInput): Array<{ side: PrefSide; 
 /**
  * 次の手（純関数）。DB の点検から毎回作る＝同じ答え・同じ手は1回だけ。
  *   自動: 第一希望の絞り込み → 第一希望の広げて（要るサイトだけ） → 〔第一希望が5件未満・第二希望がある〕第二希望の絞り込み → 第二希望の広げて → 済み
- *   選択: 選んだ項目の絞り込み → その項目の広げて（要るサイトだけ） → 済み（第二希望を足さない）
+ *   選択: 押したモードの1手だけ → 済み（第二希望を足さない・自動で広げない＝竹内さん 12/27）
+ *     ピンポイントを押した＝その項目の絞り込みだけ／広げてを押した＝その項目の広げてだけ（広げ方は押した「広げて」のまま）
  */
 export function decideNextSearch(input: NextInput): NextResult {
   const minResults = input.minResults ?? SECOND_PREF_MIN_RESULTS;
@@ -372,7 +392,29 @@ export function decideNextSearch(input: NextInput): NextResult {
         return base({ step: "hold", side, target_id: s.id, reason_code: "second_hold", reason: `第二希望は止めている（${s.hold}）＝選んでいても探さない`, next_label: "つぎ：次のお客さん", needs_check: [...needsCheck, `second_hold:${s.hold}`] });
       }
     }
-    const widenAllowed = input.mode === "select" ? input.selectWiden !== false : true;
+    // 選択で「広げて」を押した: その項目の広げてだけ（竹内さん 12/27「広げて押してから検索するからね、選択の方は」）
+    if (input.mode === "select" && input.press === "wide") {
+      const pw = pressedWideStateOf(t, side, sites, input.nowMs);
+      if (pw.phase === "wait") {
+        return base({
+          step: "wait", side, target_id: t.id, sites: pw.sites, reason_code: "widen_running", reason: "検索中の回がある（widen_running）",
+          now_label: `いま：${stepLabel(side, "widen", hasSecond)}中`, next_label: "つぎ：検索中の回の終わりを待つ", retry_after_sec: NEXT_RETRY_SEC,
+        });
+      }
+      if (pw.phase === "widen") {
+        return base({
+          step: stepName(side, "widen"), side, target_id: t.id, sites: pw.sites, is_wide: true, widen_by_site: {}, reason_code: `${side}_widen`,
+          reason: `スタッフが「広げて」を押した（選択）＝${SIDE_JA[side]}の広げて検索だけ（広げ方は押した「広げて」のまま・サーバーは条件を足さない）`,
+          now_label: "", next_label: `つぎ：${stepLabel(side, "widen", hasSecond)}`, write: { next_step: stepName(side, "widen"), next_cycle: input.cycle },
+        });
+      }
+      const pb = countBounds(countRunsOf(t.cycleAudits, side, input.nowMs));
+      if (side === "first") counts.first = pb; else counts.second = pb;
+      lastDone = stepLabel(side, "widen", hasSecond);
+      return finish(`${side}_done`, `${SIDE_JA[side]}は済み（押した「広げて」の検索）`);
+    }
+    // 選択は自動で広げない（押したモードの1手だけ・竹内さん 12/27）。自動は今の決まりで広げる
+    const widenAllowed = input.mode !== "select";
     const st = targetStateOf(t, side, sites, input.nowMs, { waitMaxMs: input.waitMaxMs, widenAllowed, excludeCommandIds: input.commandId ? [input.commandId] : [] });
     if (st.need.length) return base({ step: "wait", side, target_id: t.id, sites: st.need, reason_code: "material_missing", reason: "広げるかを決める材料を読む", need: st.need.map((site) => ({ side, site })), retry_after_sec: 1 });
     if (st.phase === "narrow") {

@@ -19,7 +19,8 @@ export const CYCLE_LOOKBACK_MS = 12 * 3600_000;
 /** 広げての材料を読み直す回数の上限（第一希望 → 第二希望で2回・余裕を見て4回） */
 const MATERIAL_ROUNDS = 4;
 
-export type NextQuery = { customerId: string; cycle: string; mode: "auto" | "select"; sites: ReadonlyArray<string>; commandId?: string | null; nowMs?: number };
+/** press＝選択の時にスタッフが押したモード（ピンポイント／広げて・竹内さん 12/27 KB e31fe3b1）。自動では見ない */
+export type NextQuery = { customerId: string; cycle: string; mode: "auto" | "select"; sites: ReadonlyArray<string>; commandId?: string | null; press?: "pinpoint" | "wide"; nowMs?: number };
 export type NextResponse =
   | { ok: true; enabled: false; version: number }
   | ({ ok: true; enabled: true; version: number; target_label: string | null; cycle: { id: string; first_id: string | null; second_id: string | null; command_id: string | null } } & NextResult)
@@ -79,7 +80,7 @@ export async function nextSearchFor(q: NextQuery): Promise<NextResponse> {
     const commandId = q.commandId ?? null;
     const input: NextInput = {
       mode: q.mode, cycle: q.cycle, nowMs, sites, first, second, current: fam.current, hasSecond: !!second,
-      activeStatuses: ACTIVE_SEARCH_STATUSES, commandId,
+      activeStatuses: ACTIVE_SEARCH_STATUSES, commandId, press: q.mode === "select" ? (q.press ?? "pinpoint") : undefined,
     };
     // 広げるかを決める材料は要る対象×サイトだけ読む（第一希望が済んでから第二希望の分が要る＝読み直す）
     let origin: Awaited<ReturnType<typeof personOrigin>> | null = null;
@@ -103,7 +104,7 @@ export async function nextSearchFor(q: NextQuery): Promise<NextResponse> {
     }
     const r = decideNextSearch(input);
     const target_label = r.side && input.hasSecond ? (r.side === "first" ? FIRST_PREF_LABEL : SECOND_PREF_LABEL) : null;
-    console.log(JSON.stringify({ tag: "search-next-step", customer: q.customerId.slice(0, 8), mode: q.mode, step: r.step, side: r.side, sites: r.sites, reason: r.reason_code, needs_check: r.needs_check.length ? r.needs_check : undefined }));
+    console.log(JSON.stringify({ tag: "search-next-step", customer: q.customerId.slice(0, 8), mode: q.mode, press: input.press, step: r.step, side: r.side, sites: r.sites, reason: r.reason_code, needs_check: r.needs_check.length ? r.needs_check : undefined }));
     return { ok: true, enabled: true, version, ...r, target_label, cycle: { id: q.cycle, first_id: firstId, second_id: secondId, command_id: commandId } };
   } catch (e) {
     return { ok: false, enabled: true, version, error: e instanceof Error ? e.message : String(e) };

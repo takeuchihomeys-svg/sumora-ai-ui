@@ -967,4 +967,13 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "AIX（自動）で第二希望がある人は、第一希望の広げて検索と第二希望の絞り込み検索のどちらを先にするか", gold: ["e21c3fdc"], from: "decision-1227" },
   { q: "第一希望の絞り込みで5件未満だった時、すぐ第二希望を探すか", gold: ["e21c3fdc", "2f6fa4bb"], from: "decision-1227" },
   { q: "自動の検索の順番　第一希望　広げて　第二希望　次のお客さん", gold: ["e21c3fdc"], ho: true, from: "decision-1227" },
+  // 2026-12-27 12時台 統括役（竹内さんの決め e31fe3b1・a6670b45・66603d39・4f87ad43・統括役の質問①〜③への答え）
+  { q: "AIX（選択）で絞り込み検索の後に物件が少なかったら、自動で広げて検索までするか", gold: ["e31fe3b1"], from: "decision-1227b" },
+  { q: "選択の方は広げてを押してから検索する", gold: ["e31fe3b1"], ho: true, from: "decision-1227b" },
+  { q: "AIX（自動）の広げて検索は、画面で広げてを押した時と同じ広げ方か・itandi も同じか", gold: ["a6670b45"], from: "decision-1227b" },
+  { q: "自動の時はピンポイント検索の次に広げて検索をちゃんとするのか", gold: ["a6670b45", "e21c3fdc"], ho: true, from: "decision-1227b" },
+  { q: "AIX（自動）の PC が11月20日から無いのは壊れか", gold: ["66603d39"], from: "decision-1227b" },
+  { q: "質を上げてから自動にしていく", gold: ["66603d39"], ho: true, from: "decision-1227b" },
+  { q: "送った物件の判定がそろうまで同じ PC は何分まで待つか", gold: ["4f87ad43"], from: "decision-1227b" },
+  { q: "判定待ちの時は次のお客さんへ進むか待つか", gold: ["4f87ad43"], ho: true, from: "decision-1227b" },
 ];
