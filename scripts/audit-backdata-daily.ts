@@ -20,6 +20,7 @@ import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
 import { mapFlowVerdict } from "./lib/map-red";
 import { shapeDailyLineOf } from "./lib/map-shape-compare";
+import { mapCanonLinesOf } from "./lib/map-check";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -50,7 +51,9 @@ async function main() {
     // #1941（2026-12-27 作業員W2）: 流れの物差しが番の種類と会話の結末を読む＝scope・joined・writerSrc・end も渡す（欄の無い古い形は流れを書かない）
     // #1966 ⓪-4（2026-12-28 作業員W2）: 作り手の門の印 docsGate・writerLabel も渡す（流れとゴールの手前の「作り漏れ」から、門で外す番と書き手の札の穴を分ける・印の無い記録は null＝今まで通り）
     // #1966 ⓪-4（2026-12-28 作業員W2）: 流れの線の印 flowMark も渡す（地図のゴールの手前を記録で数える・印の無い記録は null＝今まで通り）
-    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, station: o.station, flowMark: o.flowMark ?? null, docsGate: o.docsGate ?? null, writerLabel: o.writerLabel ?? null }; });
+    // #1966 ③（2026-12-28 作業員W2）: 番の場面 scene・分かれ道 branch も渡す（枝の正本＝駅×場面を記録で数え直す・後の駅は分かれ道の番を駅に数えない＝laterStationsOf）。
+    //   scene は欄が無い時 undefined のまま（古い形の記録は数え直さない＝map-check が欄の有無で分ける）
+    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, scene: o.scene, branch: o.branch ?? null, station: o.station, flowMark: o.flowMark ?? null, docsGate: o.docsGate ?? null, writerLabel: o.writerLabel ?? null }; });
     const sf = join(recDir, "summary.json");
     if (existsSync(sf)) { const s = JSON.parse(readFileSync(sf, "utf8")) as { at?: string }; recordAt = typeof s.at === "string" ? s.at : null; }
   }
@@ -100,6 +103,8 @@ async function main() {
   }
   // #1966 ④: 1つの段（⓪-2 の決め・駅×場面）の駅ごとの差・strict・使う線（並べて見張る・赤にしない・行は backdata:map:next1・next2 の detail.shape）
   for (const step of [1, 2] as const) { const d = c.map?.nextShape[step - 1]; if (d) console.log(shapeDailyLineOf(d, step)); }
+  // #1966 ③: 枝の正本（駅×場面）の細い枝と記録で数え直した数・札を場面に束ねた一致・記録の番の1つの段（行の detail に足すだけ・value と赤は今のまま）
+  if (c.map) for (const line of mapCanonLinesOf(c.map)) console.log(line);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

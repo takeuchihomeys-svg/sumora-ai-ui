@@ -37,10 +37,15 @@ export function shapeUseLineOf(gain: number, inflation: number): boolean {
 }
 /** 場面なしの名（reply-scene の other。turn-situation.turnSceneOf も other を場面なし＝null にする・同じ扱い） */
 const SCENE_NONE = "other";
+/** 番の場面（前後の空白を除く・空・other・字でない時は null＝場面なし）。駅×場面の鍵と、札を束ねた場面との比べ（map-check の label_scene・#1966 ③）が同じ物を使う */
+export function shapeSceneOf(scene: unknown): string | null {
+  const s = typeof scene === "string" ? scene.trim() : "";
+  return s && s !== SCENE_NONE ? s : null;
+}
 /** 駅×場面 の鍵（駅か場面が空・場面が other・字でない時は null＝その段では駅に戻す） */
 export function shapeSceneKeyOf(node: string | null | undefined, scene: string | null | undefined): string | null {
-  const n = typeof node === "string" ? node.trim() : "", s = typeof scene === "string" ? scene.trim() : "";
-  return n && s && s !== SCENE_NONE ? `${n}:${s}` : null;
+  const n = typeof node === "string" ? node.trim() : "", s = shapeSceneOf(scene);
+  return n && s ? `${n}:${s}` : null;
 }
 
 /** 1番の材料: 会話・駅・当てる次の駅・段ごとの細かい鍵（null・空・無い鍵＝その段では駅に戻す） */
@@ -284,9 +289,10 @@ export function shapeDailyOf(samples: readonly ShapeSample[], level: string, o: 
     byNode, down: downs.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([n]) => n),
   };
 }
-/** 朝の1行（audit-backdata-daily が出す・数と駅の id だけ・本文なし） */
-export function shapeDailyLineOf(d: ShapeDaily, step: 1 | 2): string {
+/** 朝の1行（audit-backdata-daily が出す・数と駅の id だけ・本文なし）。src＝表でない番で数えた時の出どころ（例 "記録"＝竹内さんの全部の記録の番・#1966 ③）。渡さない時は今の1行のまま */
+export function shapeDailyLineOf(d: ShapeDaily, step: 1 | 2, o: { src?: string } = {}): string {
   const sg = (x: number) => (x > 0 ? `+${x}` : `${x}`);
   const down = d.down.map((n) => `${n} ${sg(d.byNode[n]?.diff ?? 0)}（strict ${sg(d.byNode[n]?.strict.diff ?? 0)}）`).join("・");
-  return `地図の先読みの1つの段（#1966 ④・${step}手先・読むのは ${SHAPE_READ_LEVEL[step]}・${d.n}番）: ${d.level} 分けて ${d.one.split}%・駅だけ ${d.station}%（上がり分 ${sg(d.gain)}・膨らみ ${d.inflation}・使う線 ${d.useLine ? "通る" : "通らない"}・組 ${d.picked}/${d.folds} で ${d.level}）・strict ${d.strict.level}% 対 ${d.strict.station}%・下がる駅 ${down || "なし"}（外さない・赤にしない）`;
+  const head = o.src ? `#1966 ③・${o.src}の番` : "#1966 ④";
+  return `地図の先読みの1つの段（${head}・${step}手先・読むのは ${SHAPE_READ_LEVEL[step]}・${d.n}番）: ${d.level} 分けて ${d.one.split}%・駅だけ ${d.station}%（上がり分 ${sg(d.gain)}・膨らみ ${d.inflation}・使う線 ${d.useLine ? "通る" : "通らない"}・組 ${d.picked}/${d.folds} で ${d.level}）・strict ${d.strict.level}% 対 ${d.strict.station}%・下がる駅 ${down || "なし"}（外さない・赤にしない）`;
 }

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { nextHitOf, MAP_THIN_N } from "../map-check";
 import { shapeChooseOf, shapeChooseOneOf, shapeCompareOf, shapeFoldOf, SHAPE_STATION, type ShapeSample } from "../map-shape-compare";
-import { shapeDailyLineOf, shapeDailyOf, shapeSceneKeyOf, shapeUseLineOf, SHAPE_DAILY_SEEDS, SHAPE_READ_LEVEL, SHAPE_SCENE } from "../map-shape-compare";
+import { shapeDailyLineOf, shapeDailyOf, shapeSceneKeyOf, shapeSceneOf, shapeUseLineOf, SHAPE_DAILY_SEEDS, SHAPE_READ_LEVEL, SHAPE_SCENE } from "../map-shape-compare";
 import { MAP_THIN_N as DIST_THIN_N, mapDistTop } from "../map-dist";
 import { resolveReplyScene } from "../../../app/lib/reply-scene";
 import { turnSceneOf } from "../../../app/lib/turn-situation";
@@ -363,6 +363,22 @@ t("手で数えた例（下がる駅）: 1つの段は全部の駅で使い、�
   assert.match(line, /1手先・読むのは 駅×場面・48番）: 駅×場面 分けて 75%・駅だけ 37\.5%（上がり分 \+37\.5・膨らみ 0・使う線 通る・組 2\/2 で 駅×場面）・strict 87\.5% 対 62\.5%・下がる駅 n2 -25（strict 0）（外さない・赤にしない）$/);
   assert.ok(!/d1-|d2-/.test(line), "会話の名を写さない");
   assert.match(shapeDailyLineOf(shapeDailyOf(caseA(), L, { seeds: [0] })!, 2), /2手先・読むのは 駅だけ・24番）.*使う線 通らない.*下がる駅 なし/);
+});
+t("朝の1行の出どころ（#1966 ③）: src を渡すと頭だけ変わる（記録の番）・渡さない時は今の1行のまま", () => {
+  const d = shapeDailyOf(downCase(), L, { seeds: [0] })!;
+  const a = shapeDailyLineOf(d, 1), b = shapeDailyLineOf(d, 1, { src: "記録" }), c = shapeDailyLineOf(d, 1, {}), e = shapeDailyLineOf(d, 1, { src: "" });
+  assert.equal(c, a, "空の o は今の1行");
+  assert.equal(e, a, "空の src も今の1行");
+  assert.ok(a.startsWith("地図の先読みの1つの段（#1966 ④・1手先・読むのは 駅×場面・48番）: "), a);
+  assert.ok(b.startsWith("地図の先読みの1つの段（#1966 ③・記録の番・1手先・読むのは 駅×場面・48番）: "), b);
+  assert.equal(b.slice(b.indexOf("・1手先・")), a.slice(a.indexOf("・1手先・")), "数の所は同じ");
+  assert.ok(shapeDailyLineOf(d, 2, { src: "記録" }).includes("記録の番・2手先・読むのは 駅だけ・"));
+});
+t("番の場面（#1966 ③）: shapeSceneOf は鍵と同じ線（other・空・字でない物は null・前後の空白は除く）＝札を束ねた場面との比べも同じ物を使う", () => {
+  for (const s of ["other", " other ", "", "  ", null, undefined, 3, {}]) assert.equal(shapeSceneOf(s), null, String(s));
+  assert.equal(shapeSceneOf(" ack "), "ack");
+  assert.equal(shapeSceneOf("cost"), "cost");
+  for (const s of ["ack", " cost ", "other", "", null, undefined]) assert.equal(shapeSceneKeyOf("n1", s), shapeSceneOf(s) ? `n1:${shapeSceneOf(s)}` : null, String(s));
 });
 t("下がる駅の並び: 差の小さい順・同じ差は名の順（差が負でない駅は入れない）", () => {
   const xs = downCase();

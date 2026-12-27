@@ -87,6 +87,9 @@ export type OwnerTurn = {
   flowMark?: string | null;
   /** 作り手の門の印（#1966 ⓪-4・記録 full-record-turns の turnGateMarksOf＝表の作り手と同じ関数）: docsGate＝申込の書類の門で表に入れない番・writerLabel＝送信の書き手の札（sure／missing／other・conductor-turn-vectors.writerLabelOf）。印の無い古い記録は今まで通り */
   docsGate?: boolean | null; writerLabel?: string | null;
+  /** 番の場面（full-record-turns の turnSceneOf＝お客様の束の文の場面・場面なしは null）と分かれ道（#1966 ③・記録の JSON の欄）。読むのは地図の枝の正本の数え（map-check）だけ。
+   *  scene の欄の無い古い記録（undefined）は記録で数え直さない */
+  scene?: string | null; branch?: string | null;
 };
 export type QualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
 

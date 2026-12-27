@@ -20,15 +20,27 @@
 //      2手先 28.1% 対 30.1%（細かい状態が2手先を当てない＝⓪-2 の形の比べに渡す）・送信から2分より離れた結び 0・記録の番に当たらない行 18。
 //   なぜ「その会話を除く」か: 同じ会話の別の番は同じ続きの駅を持つ。その番だけ除くと細かい段ほど同じ会話の答えが漏れて甘くなる（12/28: 1手先の細かい段 41.0%→40.7%・
 //      自分も入れると 48.1%）。正本はここ 1つ（#1964 の指標の作り手も同じ数え方を使う・統括役 12/28 2時台「素朴な基準を上回らない指標は使いません」）。
+// 2026-12-28 作業員W2（#1966 ③・統括役 12/28 7時台「#1966 ③ は A で進めてください」・KB 45d76c58 の③「細い枝は近い枝へ束ねるか、竹内さんの全部の記録で番を埋める」）:
+//   理解の書面 ① 形: 分かれ道（駅の中でお客様の番は場面で分かれ、どの枝も駅の流れ＝次の駅か申込に合流する）。細い枝＝番が少なく、その先の分かれ方が読めない枝。
+//   ② 前提: 入口は表の行（駅・場面・札）と竹内さんの全部の記録の番（駅・場面・分かれ道）。出口は朝の行の detail だけ（表の札は書き換えない・value と赤は今のまま）。
+//      例外: 申込以降は数えない・駅なしは別に数える・場面なし＝駅だけの枝（どの場面の枝にも入らない番＝no_scene）。記録に場面の欄が無い日は記録で数え直さない。
+//   ③ 入れ物: 札（SUBSTATES）は「1つの駅に置く話題」で駅×話題を表せない。枝の正本は駅×場面（⓪-2 の1つの段・route_node と scene の今ある2つの列）。
+//      札は名前の辞書（apply-route-substate.substateSceneOf）で場面に束ねる（辞書に無い札・場面に当たらない札は束ねない＝数と名を detail に出す）。
+//   ④ 言い直し（私の要約）: 「番の少ない枝は親の駅と一緒に読むか、竹内さんの全部の番で数えて番を足す」。
+//   12/28 の写し（表 1,194番・記録 1,722番）: 表の枝 73・細い枝 27（番 6.1%）→ 記録で数え直すと 枝 79・細い枝 23（番 3.4%）・表の細い枝のうち 10本が記録で5番以上。
+//      札の話題＝番の場面 526/817・置けない札 377 のうち 195 は番の場面が札の話題と同じ（別の駅の同じ話題）。
+//   組分けは会話 id を全部使う（統括役 12/28 7時台）: 表の番は会話 id のまま・記録の番は表の会話 id に引き直す（表に無い会話・頭8字が同じ別の会話がある時は頭8字のまま＝数を出す）。
+//      写し（頭8字）で数えた ③ の比べとは組分けが違う＝分けての数が 1点ほどずれる（その会話を除く whole と駅だけは同じ・試験が止める）。
 import type { CheckRow, OwnerTurn } from "./backdata-check";
 import { matchRowsToTurnsBySend, turnKeyMs } from "./rag-vector-compare";
 import { DIRECTION_AFTER_APPLY, DIRECTIONS, rowSendMsOf, TURN_SEND_MAX_MS } from "./turn-backdata";
 import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
-import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
+import { SUBSTATES, SUBSTATE_ALSO_AT, substateSceneOf } from "../../app/lib/apply-route-substate";
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
 import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN } from "../../app/lib/turn-flow-line";
 import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
-import { shapeDailyOf, shapeSceneKeyOf, SHAPE_READ_LEVEL, SHAPE_SCENE, type ShapeDaily, type ShapeSample } from "./map-shape-compare";
+import { shapeDailyLineOf, shapeDailyOf, shapeSceneKeyOf, shapeSceneOf, SHAPE_READ_LEVEL, SHAPE_SCENE, type ShapeDaily, type ShapeSample } from "./map-shape-compare";
+import { laterStationsOf } from "./turn-backplan";
 
 export const MAP_CHECK_VERSION = "map-check@1";
 /** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
@@ -64,6 +76,8 @@ export const MAP_REACHED: readonly string[] = ["won", "applied"];
 /** 表の行を記録の番に結ぶ窓（rag-vector-compare.matchRowsToTurns の既定と同じ・表の行の時刻から7日の内）。結べない行は2回目に送信の時刻 ±2分で結ぶ（matchRowsToTurnsBySend・#1966 の遅い返事） */
 const MATCH_MAX_DAYS = 7;
 const BY_TOP = 12;
+/** 記録でも細い枝の名と番を detail に出す数（#1966 ③・12/28 の写しで 23本） */
+export const MAP_CANON_THIN_LIST_MAX = 30;
 
 /** 細かい状態が無くてよい駅と訳（申込中・成約は対象外の結末＝番を埋めない・KB 11265fa3） */
 export const MAP_NO_SUB_OK: Readonly<Record<string, string>> = {
@@ -151,7 +165,7 @@ export function mapShapeIssuesOf(s: ShapeInput): string[] {
 
 // ─── 表の行の物差し ─────────────────
 export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no" | "scene">;
-export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel">;
+export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel" | "scene" | "branch">;
 export type NextHit = {
   step: 1 | 2; n: number; convs: number;
   /** その会話を除いて数えた当たり（fine＝細かい段から戻す・naive＝駅だけ＝素朴な基準・overall＝全体だけ） */
@@ -188,6 +202,24 @@ export type MapCheck = {
    *   ⓪-2 の比べ（map-shape-compare.shapeCompareOf）と同じ数え方・同じ番（next と同じ）。赤にしない（統括役 12/28「並べて見張る」・先読みの赤は #1964 の物差しの作り手）
    */
   nextShape: [ShapeDaily | null, ShapeDaily | null];
+  /**
+   * 枝の正本（#1966 ③・駅×場面＝⓪-2 の1つの段・場面なしは駅だけの枝）。表の対象の番（駅が正本の番＝thin と同じ番）の枝・細い枝・太い枝・場面なし。
+   *   record＝竹内さんの全部の記録の対象の番（scope in・駅が正本）で数え直した物（記録が無い日・場面の欄の無い記録は null）: filled＝表の細い枝のうち記録では MAP_THIN_N 番以上の枝
+   *   （filledRows＝その表の番）・thinList＝記録でも細い枝（名と番・番の少ない順・MAP_CANON_THIN_LIST_MAX まで）。赤は今のまま（thin＝駅:札）。赤を駅×場面に替えるかは #1964 で決める
+   */
+  canon: { branches: number; thin: number; thick: number; rows: number; thinRows: number; thickRows: number; noScene: number;
+    record: { turns: number; branches: number; thin: number; thinRows: number; thick: number; noScene: number; filled: number; filledRows: number; thinList: Array<[string, number]> } | null };
+  /**
+   * 札を名前の辞書（apply-route-substate.substateSceneOf）で場面に束ねた時の、札の話題と番の場面（#1966 ③）。labeled＝札のある対象の番（駅が正本）・agree＝札の話題＝番の場面・
+   *   noTurnScene＝番に場面なし・none＝辞書にあるが場面に当たらない札・missing＝辞書に無い札（どちらも束ねない＝名と数を出す・静かに消さない）・
+   *   mismatch＝その駅にも分かれ道にも置けない札（subMismatch と同じ数）・mismatchSame＝そのうち札の話題＝番の場面（別の駅の同じ話題＝札の誤りでなく入れ物の形）
+   */
+  labelScene: { labeled: number; agree: number; noTurnScene: number; none: number; noneIds: Record<string, number>; missing: number; missingIds: Record<string, number>; mismatch: number; mismatchSame: number };
+  /**
+   * 記録の番の1つの段（#1966 ③・[1手先, 2手先]・nextShape と同じ数え方 shapeDailyOf）。後の駅は turn-backplan.laterStationsOf（表の direction_detail.later の作り手と同じ数え方・
+   *   相談の台帳の申込の時刻は記録に無い＝申込は申込以降の番で数える）。convs＝記録の対象の会話のうち表の会話 id に引き直せた数（full）・頭8字のまま（head8）。記録が無い日・場面の欄が無い記録は null
+   */
+  nextShapeRecord: { steps: [ShapeDaily | null, ShapeDaily | null]; convs: { full: number; head8: number } } | null;
   reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
   far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
   /** 記録の番に当たらない行（2回目の後）。bySend＝2回目（送信の時刻 ±2分）で結んだ行・lateReply＝7日の内に番が無く、送信 ±2分の番を他の行に取られた行 */
@@ -260,7 +292,9 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {}, direction: {} },
     thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
-    next: [], nextShape: [null, null],
+    next: [], nextShape: [null, null], nextShapeRecord: null,
+    canon: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0, noScene: 0, record: null },
+    labelScene: { labeled: 0, agree: 0, noTurnScene: 0, none: 0, noneIds: {}, missing: 0, missingIds: {}, mismatch: 0, mismatchSame: 0 },
     reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
     far: null, unmatched: null, flow: null,
   };
@@ -273,6 +307,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
   m.nodesNoSub.branchesNoHome = [...BRANCH_SET].filter((b) => !home.has(b)).length;
   const todoSet = new Set(m.nodesNoSub.todo);
   const branchCount = new Map<string, number>();
+  const canonCount = new Map<string, number>();
   const samples: [Sample[], Sample[]] = [[], []];
   const eps = new Map<string, { nodes: Set<string>; lastMs: number; stage: string | null }>();
   const reachBranch = new Map<string, [number, number]>();
@@ -307,11 +342,12 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     const bn = m.noSub.byNode[node] ?? (m.noSub.byNode[node] = { rows: 0, noSub: 0 });
     bn.rows++;
     if (todoSet.has(node)) bump(m.nodesNoSub.rowsAt, node);
+    let misplaced = false;
     if (!sub0) { m.noSub.noSub++; bn.noSub++; }
     else if (SUB_AT.has(sub0)) {
       m.mismatch.n++;
       const at = SUB_AT.get(sub0)!;
-      if (!at.includes(node) && !(br0 && at.includes(br0))) { m.mismatch.mismatch++; bump(m.mismatch.bySub, sub0); }
+      if (!at.includes(node) && !(br0 && at.includes(br0))) { m.mismatch.mismatch++; bump(m.mismatch.bySub, sub0); misplaced = true; }
       const h = SUB_HOME.get(sub0)!;
       if (NODE_SET.has(h)) { if (h === node) m.mismatch.atNode.same++; else m.mismatch.atNode.other++; }
     }
@@ -319,6 +355,20 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     const scene = shapeSceneKeyOf(node, strOf(r.scene));
     const bk = fine ?? node;
     branchCount.set(bk, (branchCount.get(bk) ?? 0) + 1);
+    // #1966 ③: 枝の正本（駅×場面・場面なしは駅だけの枝）と、札を辞書で場面に束ねた時の札の話題と番の場面
+    const ck = scene ?? node;
+    canonCount.set(ck, (canonCount.get(ck) ?? 0) + 1);
+    if (!scene) m.canon.noScene++;
+    if (sub0) {
+      const ls = m.labelScene, sd = substateSceneOf(sub0), turnScene = shapeSceneOf(r.scene);
+      const same = !!sd.scene && sd.scene === turnScene;
+      ls.labeled++;
+      if (!turnScene) ls.noTurnScene++;
+      if (!sd.inDict) { ls.missing++; bump(ls.missingIds, sub0); }
+      else if (!sd.scene) { ls.none++; bump(ls.noneIds, sub0); }
+      else if (same) ls.agree++;
+      if (misplaced) { ls.mismatch++; if (same) ls.mismatchSame++; }
+    }
     if (MAP_GOAL_FRONT.includes(node)) { m.goalFront.rows++; bump(m.goalFront.byNode, node); gfConvs.add(conv); }
     for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, scene, y }); }
     // 申込に届いた割合（行ごと・回ごと）
@@ -352,6 +402,12 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     m.thin.rows += n;
     if (n < MAP_THIN_N) { m.thin.thin++; m.thin.thinRows += n; }
     if (n >= MAP_THICK_N) { m.thin.thick++; m.thin.thickRows += n; }
+  }
+  m.canon.branches = canonCount.size;
+  for (const n of canonCount.values()) {
+    m.canon.rows += n;
+    if (n < MAP_THIN_N) { m.canon.thin++; m.canon.thinRows += n; }
+    if (n >= MAP_THICK_N) { m.canon.thick++; m.canon.thickRows += n; }
   }
   m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];
   // #1966 ④（2026-12-28 作業員W2・統括役 12/28 5時台「下がる駅（物件ピックアップ −1.4・内覧調整 −3.4）は外さない。代わりに毎朝の数に駅ごとの差
@@ -435,6 +491,35 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     }
     m.goalFront.record = rec;
     m.flow = flow;
+    // #1966 ③: 竹内さんの全部の記録の番で枝の正本（駅×場面）を数え直す（細い枝を記録の番で埋める）と、記録の番の1つの段（nextShape と同じ数え方）。
+    //   場面の欄の無い古い形の記録（どの番も scene が undefined）は数えない（null）。記録の対象＝scope in・駅が正本の番（申込以降・従業員の後の番は入らない）
+    if (turns.some((t) => t.scene !== undefined)) {
+      const recIn = turns.filter((t) => t.scope === "in" && !!t.station && NODE_SET.has(t.station));
+      const rc = new Map<string, number>();
+      const cr = { turns: recIn.length, branches: 0, thin: 0, thinRows: 0, thick: 0, noScene: 0, filled: 0, filledRows: 0, thinList: [] as Array<[string, number]> };
+      for (const t of recIn) { const k = shapeSceneKeyOf(t.station, t.scene); if (!k) cr.noScene++; const kk = k ?? String(t.station); rc.set(kk, (rc.get(kk) ?? 0) + 1); }
+      cr.branches = rc.size;
+      for (const n of rc.values()) { if (n < MAP_THIN_N) { cr.thin++; cr.thinRows += n; } if (n >= MAP_THICK_N) cr.thick++; }
+      for (const [k, n] of canonCount) if (n < MAP_THIN_N && (rc.get(k) ?? 0) >= MAP_THIN_N) { cr.filled++; cr.filledRows += n; }
+      cr.thinList = [...rc].filter(([, n]) => n < MAP_THIN_N).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAP_CANON_THIN_LIST_MAX);
+      m.canon.record = cr;
+      // 組分けは会話 id を全部使う: 記録の会話（頭8字）を表の会話 id に引き直す（表に無い会話・頭8字が同じ別の会話が表にある時は頭8字のまま）
+      const fullOf = new Map<string, string | null>();
+      for (const r of rows) { const id = String(r.conversation_id ?? ""); if (id.length <= 8) continue; const h = id.slice(0, 8), was = fullOf.get(h); if (was === undefined) fullOf.set(h, id); else if (was !== id) fullOf.set(h, null); }
+      const convOf = (c: string) => fullOf.get(c) ?? c;
+      const convs = { full: 0, head8: 0 };
+      for (const c of new Set(recIn.map((t) => t.conv))) { if (convOf(c).length > 8) convs.full++; else convs.head8++; }
+      // 後の駅: 同じ会話の全部の番（対象の外の番も・申込以降の番で申込に入る）から laterStationsOf（分かれ道の番は駅に数えない）
+      const byConv = new Map<string, MapTurn[]>();
+      for (const t of turns) { const xs = byConv.get(t.conv); if (xs) xs.push(t); else byConv.set(t.conv, [t]); }
+      const rs: [ShapeSample[], ShapeSample[]] = [[], []];
+      for (const t of recIn) {
+        const after = laterStationsOf(t, byConv.get(t.conv) ?? [], { max: 2 });
+        const keys = { [SHAPE_SCENE]: shapeSceneKeyOf(t.station, t.scene) };
+        for (const step of [0, 1] as const) { const y = after[step]?.n; if (y) rs[step].push({ conv: convOf(t.conv), node: String(t.station), y, keys }); }
+      }
+      m.nextShapeRecord = { steps: [shapeDailyOf(rs[0], SHAPE_SCENE), shapeDailyOf(rs[1], SHAPE_SCENE)], convs };
+    }
   }
   return m;
 }
@@ -444,7 +529,24 @@ function shapeDetailOf(d: ShapeDaily | null, step: 1 | 2): Record<string, unknow
   if (!d) return null;
   return { level: d.level, read: SHAPE_READ_LEVEL[step], seeds: d.seeds, folds: d.folds, picked: d.picked, n: d.n, convs: d.convs, station: d.station, one: d.one, strict: d.strict, gain: d.gain, inflation: d.inflation, use_line: d.useLine, by_node: d.byNode, down: d.down };
 }
+/** 記録の番の1つの段（#1966 ③）を行の detail の形に（shape と同じ欄＋会話の引き直しの数） */
+function shapeRecordDetailOf(m: MapCheck, step: 1 | 2): Record<string, unknown> | null {
+  const r = m.nextShapeRecord, d = shapeDetailOf(r?.steps[step - 1] ?? null, step);
+  return r && d ? { ...d, conv_ids: { full: r.convs.full, head8: r.convs.head8 } } : null;
+}
 export type MapMetricOut = { metric: string; value: number; n: number; detail: Record<string, unknown> };
+/** 朝の点検の ③ の行（#1966 ③・audit-backdata-daily が書く前に出す＝dry でも出る・数と駅・場面の id だけ・本文と会話の id なし） */
+export function mapCanonLinesOf(m: MapCheck): string[] {
+  const c = m.canon, r = c.record, l = m.labelScene, sr = m.nextShapeRecord;
+  const out = [
+    `地図の枝の正本（#1966 ③・${SHAPE_SCENE}・表 ${c.rows}番）: 枝 ${c.branches}・細い枝 ${c.thin}（その番 ${pct(c.thinRows, c.rows)}%）・場面なし ${c.noScene}番` +
+      (r ? `／記録 ${r.turns}番で数え直すと 枝 ${r.branches}・細い枝 ${r.thin}（その番 ${pct(r.thinRows, r.turns)}%）・表の細い枝 ${c.thin} のうち記録で${MAP_THIN_N}番以上 ${r.filled}（表の ${r.filledRows}番）` : "／記録に場面の欄が無い日（数え直さない）") +
+      "（赤は今のまま＝駅:札の細い枝）",
+    `札を場面に束ねる（#1966 ③・名前の辞書）: 札のある番 ${l.labeled}・札の話題＝番の場面 ${l.agree}（${pct(l.agree, l.labeled)}%）・番に場面なし ${l.noTurnScene}・場面に当たらない札 ${l.none}・辞書に無い札 ${l.missing}（どちらも束ねない）／置けない札 ${l.mismatch} のうち札の話題＝番の場面 ${l.mismatchSame}（${pct(l.mismatchSame, l.mismatch)}%＝別の駅の同じ話題）`,
+  ];
+  if (sr) for (const step of [1, 2] as const) { const d = sr.steps[step - 1]; if (d) out.push(`${shapeDailyLineOf(d, step, { src: "記録" })}（会話は表の id ${sr.convs.full}・頭8字のまま ${sr.convs.head8}）`); }
+  return out;
+}
 /** quality_daily の行の中身（backdata-check.backdataQualityRows が日・出どころを付けて書く）。記録の要る行は記録のある日だけ */
 export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   const L = MAP_RED_LINE, v = MAP_CHECK_VERSION;
@@ -453,10 +555,15 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   row(MAP_METRIC.noNode, pct(m.noNode.noNode, m.noNode.n), m.noNode.n, { unit: "%", no_node: m.noNode.noNode, no_direction: m.noNode.noDirection, record_has_station: m.noNode.recordHasStation, after_apply_rows: m.afterApply, line: L.noNodePct, note: "対象（向きが申込以降でない）の番のうち駅の無い番。no_direction＝埋めた時に写しの番に結べなかった行・record_has_station＝今の記録の番には駅がある（写しを作り直せば入る）" });
   const byNode = Object.fromEntries(Object.entries(m.noSub.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, no_sub: x.noSub, pct: pct(x.noSub, x.rows) }]));
   row(MAP_METRIC.noSub, pct(m.noSub.noSub, m.noSub.n), m.noSub.n, { unit: "%", no_sub: m.noSub.noSub, by_node: byNode, line: L.noSubPct, note: "駅のある対象の番のうち細かい状態の無い番（駅ごと）" });
-  row(MAP_METRIC.subMismatch, pct(m.mismatch.mismatch, m.mismatch.n), m.mismatch.n, { unit: "%", mismatch: m.mismatch.mismatch, by_sub: topCounts(m.mismatch.bySub), at_node: m.mismatch.atNode, line: L.mismatchPct, note: "細かい状態のある番のうち、その駅にも分かれ道にも置けない（置き場・足した駅に無い）状態。at_node＝置き場が駅の状態の番の駅が置き場と同じ・違う・駅なし（形は ⓪-2 で決める）" });
+  row(MAP_METRIC.subMismatch, pct(m.mismatch.mismatch, m.mismatch.n), m.mismatch.n, { unit: "%", mismatch: m.mismatch.mismatch, by_sub: topCounts(m.mismatch.bySub), at_node: m.mismatch.atNode, line: L.mismatchPct,
+    label_scene: { labeled: m.labelScene.labeled, agree: m.labelScene.agree, agree_pct: pct(m.labelScene.agree, m.labelScene.labeled), no_turn_scene: m.labelScene.noTurnScene, none: m.labelScene.none, none_ids: topCounts(m.labelScene.noneIds), missing: m.labelScene.missing, missing_ids: topCounts(m.labelScene.missingIds), mismatch: m.labelScene.mismatch, mismatch_same: m.labelScene.mismatchSame, mismatch_same_pct: pct(m.labelScene.mismatchSame, m.labelScene.mismatch) },
+    note: "細かい状態のある番のうち、その駅にも分かれ道にも置けない（置き場・足した駅に無い）状態。at_node＝置き場が駅の状態の番の駅が置き場と同じ・違う・駅なし（形は ⓪-2 で決める）。label_scene＝札を名前の辞書で場面に束ねた時の札の話題と番の場面（#1966 ③・none＝場面に当たらない札・missing＝辞書に無い札＝どちらも束ねない・mismatch_same＝置けない札のうち番の場面が札の話題と同じ＝別の駅の同じ話題）" });
   row(MAP_METRIC.nodesNoSub, m.nodesNoSub.todo.length, m.nodesNoSub.stations, { unit: "駅", todo: m.nodesNoSub.todo, todo_rows: m.nodesNoSub.rowsAt, ok: m.nodesNoSub.ok, borrowed: m.nodesNoSub.borrowed, branches_no_home: m.nodesNoSub.branchesNoHome, note: "細かい状態の置き場（at）が無く「無しでよい訳」（申込中・成約）も無い駅（1以上で赤）。borrowed＝足した駅だけで状態が出る駅・分かれ道の番は駅の状態を使う" });
   row(MAP_METRIC.unknownNames, m.unknown.rows, m.rows, { unit: "行", node: topCounts(m.unknown.node, 5), branch: topCounts(m.unknown.branch, 5), substate: topCounts(m.unknown.substate, 5), later: topCounts(m.unknown.later, 5), direction: topCounts(m.unknown.direction, 5), note: "駅・分かれ道・細かい状態・後の駅・向きの名が正本（apply-route-map・apply-route-substate・turn-backdata の DIRECTIONS）に無い行（1以上で赤）" });
-  row(MAP_METRIC.thin, pct(m.thin.thin, m.thin.branches), m.thin.branches, { unit: "%", thin: m.thin.thin, thick: m.thin.thick, rows: m.thin.rows, thin_rows: m.thin.thinRows, thin_rows_pct: pct(m.thin.thinRows, m.thin.rows), thick_rows: m.thin.thickRows, thin_n: MAP_THIN_N, thick_n: MAP_THICK_N, line: L.thinRowsPct, note: "枝（駅か駅:細かい状態）のうち細い枝の割合。赤は細い枝にいる番の割合（分け過ぎ）" });
+  row(MAP_METRIC.thin, pct(m.thin.thin, m.thin.branches), m.thin.branches, { unit: "%", thin: m.thin.thin, thick: m.thin.thick, rows: m.thin.rows, thin_rows: m.thin.thinRows, thin_rows_pct: pct(m.thin.thinRows, m.thin.rows), thick_rows: m.thin.thickRows, thin_n: MAP_THIN_N, thick_n: MAP_THICK_N, line: L.thinRowsPct,
+    canon: { level: SHAPE_SCENE, branches: m.canon.branches, thin: m.canon.thin, thick: m.canon.thick, rows: m.canon.rows, thin_rows: m.canon.thinRows, thin_rows_pct: pct(m.canon.thinRows, m.canon.rows), thick_rows: m.canon.thickRows, no_scene: m.canon.noScene,
+      record: m.canon.record && { turns: m.canon.record.turns, branches: m.canon.record.branches, thin: m.canon.record.thin, thin_rows: m.canon.record.thinRows, thin_rows_pct: pct(m.canon.record.thinRows, m.canon.record.turns), thick: m.canon.record.thick, no_scene: m.canon.record.noScene, filled: m.canon.record.filled, filled_rows: m.canon.record.filledRows, thin_list: Object.fromEntries(m.canon.record.thinList) } },
+    note: "枝（駅か駅:細かい状態）のうち細い枝の割合。赤は細い枝にいる番の割合（分け過ぎ）。canon＝枝の正本（#1966 ③・駅×場面・場面なしは駅だけの枝）の枝と細い枝（表）と、竹内さんの全部の記録の番で数え直した数（filled＝表の細い枝のうち記録では5番以上・thin_list＝記録でも細い枝）。赤は今のまま（駅:札）・駅×場面に替えるかは #1964" });
   row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_scope: m.goalFront.record.inScope, between: m.goalFront.record.between, by_node: m.goalFront.record.byNode, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, privacy: m.goalFront.record.privacy, rule_out: m.goalFront.record.ruleOut, label: m.goalFront.record.label, build_miss: m.goalFront.record.buildMiss, before_table: m.goalFront.record.beforeTable }, flow: m.flow && { between: m.flow.between, at_goal_front: m.flow.atGoalFront, elsewhere: m.flow.elsewhere, after: m.flow.after }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番（伏せの線の中＋流れの線で申込の前と分かった番・#1966 ⓪-4）のうち表にある・無い（無い番の形ごと・作れるのに表に無い番 build_miss が1以上で赤・伏せの線の番と決まりで外す番は数だけ）。flow＝流れの線の番（申込の後＝申込中・成約は埋めない）" });
   for (const h of m.next) {
     if (!h.n) continue;
@@ -464,8 +571,8 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
       unit: "%", convs: h.convs, naive: pct(h.naive, h.n), naive_in_sample: pct(h.naiveIn, h.n), overall: pct(h.overall, h.n),
       margin: r1(pct(h.fine, h.n) - pct(h.naive, h.n)), beats_naive: h.fine > h.naive,
       loo: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
-      used: h.used, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[h.step - 1] ?? null, h.step),
-      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たり（細かい段→駅→全体に、${MAP_THIN_N}番以上ある段まで戻す）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。細かい段が素朴な基準を上回らなければ赤（分母 ${L.nextMinN} 以上）。shape＝⓪-2 の1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ番で数えた駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線（#1966 ④・赤にしない・この手先で読む段は ${SHAPE_READ_LEVEL[h.step]}）`,
+      used: h.used, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[h.step - 1] ?? null, h.step), shape_record: shapeRecordDetailOf(m, h.step),
+      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たり（細かい段→駅→全体に、${MAP_THIN_N}番以上ある段まで戻す）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。細かい段が素朴な基準を上回らなければ赤（分母 ${L.nextMinN} 以上）。shape＝⓪-2 の1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ番で数えた駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線（組分けは表の会話 id を全部使う）・shape_record＝同じ数え方を竹内さんの全部の記録の番で（#1966 ③・後の駅は laterStationsOf・会話は表の id に引き直す＝conv_ids）（#1966 ④・赤にしない・この手先で読む段は ${SHAPE_READ_LEVEL[h.step]}）`,
     });
   }
   const rbn = Object.fromEntries(Object.entries(m.reach.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, reached: x.reached, pct: pct(x.reached, x.rows), eps: x.eps, eps_reached: x.epsReached, eps_pct: pct(x.epsReached, x.eps) }]));

@@ -1,7 +1,7 @@
 // app/lib/__tests__/apply-route-substate.test.ts — 地図の2段目（細かい状態）・この番の目的と仕込み（turn_aims）・受け渡し
 //   実行: npx tsx app/lib/__tests__/apply-route-substate.test.ts
 import { readFileSync } from "node:fs";
-import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE, SUBSTATE_TABLE_ONLY, SUBSTATE_BY_SCENE, sceneSubstateOf } from "../apply-route-substate";
+import { SUBSTATES, substatesFor, buildSubstateBrainText, substateBrainTextIfEnabled, applyRouteSubstateOn, SUBSTATE_SKIP_MOVE_IN_RE, SUBSTATE_TABLE_ONLY, SUBSTATE_BY_SCENE, sceneSubstateOf, SUBSTATE_SCENE, substateSceneOf } from "../apply-route-substate";
 import { REPLY_SCENE_JA } from "../reply-scene";
 import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../strategy-table";
 import { PLANT_NOT_PROMISE_RE, turnAimsOn, normalizeTurnAims, BRAIN_TURN_AIMS_RULES, BRAIN_TURN_AIMS_FIELD, turnAimsDigest } from "../brain-turn-aims";
@@ -115,6 +115,23 @@ t("② 決まりの文に確認・約束は書かない", BRAIN_TURN_AIMS_RULES.
     try { tbl.pickup_waiting = ["va_meet"]; const a = leafOk("pickup_waiting"); tbl.pickup_waiting = ["no_such_leaf"]; const b = leafOk("pickup_waiting"); tbl.pickup_waiting = []; const c = leafOk("pickup_waiting"); return !a && !b && !c; }
     finally { tbl.pickup_waiting = keep; }
   })());
+}
+// #1966 ③（12/28・統括役「札→場面の辞書は静的なのでコードに置いて構いません（正本は1つ）。辞書に無い札が出たら「束ねない」に落ち…静かに消さない」）
+{
+  const SCENES = Object.keys(REPLY_SCENE_JA).filter((s) => s !== "other");
+  t("③: 全部の札が辞書に1つずつ（札を足したら辞書にも足す）", SUBSTATES.every((s) => substateSceneOf(s.id).inDict) && Object.keys(SUBSTATE_SCENE).length === SUBSTATES.length);
+  t("③: 辞書にだけある名が無い（辞書の札は全部正本の札）", Object.keys(SUBSTATE_SCENE).every((id) => SUBSTATES.some((s) => s.id === id)));
+  t("③: 場面は reply-scene の場面（other は使わない）か null", Object.values(SUBSTATE_SCENE).every((v) => v === null || SCENES.includes(v)));
+  t("③: 場面から作った状態は SUBSTATE_BY_SCENE の逆（字を2つに書かない）", Object.entries(SUBSTATE_BY_SCENE).every(([st, m]) => Object.entries(m ?? {}).every(([sc, id]) => !!id && substateSceneOf(id).scene === sc && sceneSubstateOf(st, sc) === id)) && Object.values(SUBSTATE_BY_SCENE).reduce((a, m) => a + Object.keys(m ?? {}).length, 0) === 10);
+  t("③: 例（費用の4つは cost・内覧調整の3つは viewing・申込の3つは apply・1件に好意は辞書にあるが束ねない）", ["cost_over_budget", "cost_too_cheap", "cost_installment", "cost_initial_question"].every((id) => substateSceneOf(id).scene === "cost") && ["viewing_dates", "viewing_cannot", "viewing_no_view_doubt"].every((id) => substateSceneOf(id).scene === "viewing") && ["apply_screening_worry", "apply_timing", "apply_intent"].every((id) => substateSceneOf(id).scene === "apply") && substateSceneOf("proposing_liked_one").inDict && substateSceneOf("proposing_liked_one").scene === null);
+  t("③: 束ねない札は1件に好意だけ", Object.entries(SUBSTATE_SCENE).filter(([, v]) => v === null).map(([k]) => k).join(",") === "proposing_liked_one");
+  const badIds: Array<string | null | undefined> = ["", " ", null, undefined, "constructor", "__proto__", "toString", "hasOwnProperty", "rent_check", "COST_OVER_BUDGET", " cost_over_budget", "cost_over_budget ", 3 as unknown as string];
+  t("③: 悪い入力は辞書に無い＝束ねない（空・null・名前の欄の外の鍵・正本に無い名・大文字・空白・字でない）", badIds.every((x) => { const r = substateSceneOf(x); return !r.inDict && r.scene === null; }));
+  t("③: 辞書は凍っている（読む側が書き換えられない）", Object.isFrozen(SUBSTATE_SCENE));
+  // 凍結の守り（11/12）: 材料の関数は辞書を読まない（候補・材料の文は前のまま＝上の「候補に出る状態」「材料の文」の試験も同じ答え）
+  const src = readFileSync("app/lib/apply-route-substate.ts", "utf8").replace(/\r\n/g, "\n");
+  const body = (name: string) => { const i = src.indexOf(`export function ${name}(`); if (i < 0) return ""; const j = src.indexOf("\nexport ", i + 1); return src.slice(i, j < 0 ? undefined : j); };
+  t("③: 材料の関数（substatesFor・buildSubstateBrainText・substateBrainTextIfEnabled）は辞書を読まない", ["substatesFor", "buildSubstateBrainText", "substateBrainTextIfEnabled"].every((f) => { const b = body(f); return b.length > 40 && !b.includes("SUBSTATE_SCENE") && !b.includes("substateSceneOf"); }));
 }
 console.log(`apply-route-substate: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
