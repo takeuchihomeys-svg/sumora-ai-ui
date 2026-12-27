@@ -172,6 +172,10 @@ const green: FlowFacts = {
     { night: "2026-12-22", label: "rt-main-1222-m", job: "rt-main-1222", snapDay: "2026-12-22", ranIds: ["q1", "q2"], miss: {}, missNames: {} },
     { night: "2026-12-22", label: "rt-on-1222-m", job: "rt-on-1222", snapDay: "2026-12-22", ranIds: ["q1", "q2"], miss: {}, missNames: {} },
   ] },
+  // 12/27 統括役（#1949）: 絶対リストの柱の今が進んでいて（試験中・1時間前）、作りかけが全部柱の子にある形
+  mustDo: { pillars: [{ id: 1783, title: "【絶対・柱8】やり切る仕組み: 決め", owner: "統括役" }],
+    kids: [{ id: 1888, title: "子", stage: "testing", owner: "統括役", created_at: new Date(NOW - 5 * 3_600_000).toISOString(), progress_at: new Date(NOW - 3_600_000).toISOString(), parent_id: 1783, pillar_order: 0 }],
+    wip: [{ id: 1888, title: "子", stage: "testing", owner: "統括役", parent_id: 1783 }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 

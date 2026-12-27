@@ -77,6 +77,7 @@ import { qualityChainFacts } from "./lib/quality-chain-health"; // 2026-12-25 �
 import { switchEffectFacts } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 import { fitLoopFacts } from "./lib/fit-loop-files"; // 2026-12-25 作業員W2（#1721）: 当てはめの輪の晩ごとの1行（ファイルだけ）
 import { mergeWaitFacts } from "./lib/merge-wait"; // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち（work_log の14日の commit_ref と手元の git）
+import { mustDoPillarFacts } from "./lib/must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの柱・柱の子・作りかけ（work_items の軽い読み3つ）
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { openaiByNightOf } from "./lib/exam-cost-daily"; // 12/26 統括役（a92080dd）: 試験の OpenAI の余りを晩の上限と別に数える
 import { altUsageUsd } from "../app/lib/llm-price"; // 同上（audit-exam-cost-daily と同じ額の出し方）
@@ -1149,6 +1150,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const ownerRequest = await ownerRequestFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W1（#1701 (4)・#1723）: 開いた竹内さんの頼み・48時間の actor・開いた問い
   const coreRows = await coreRowFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（#473）: 芯の物差しの行が毎日入ったか（頭の数8つと名前の読み2つ）
   const mergeWait = await mergeWaitFacts(sb, nowMs).catch(() => null); // 2026-12-25 作業員W2（KB 4a34cb19）: 報告した sha が main に入ったか（work_log の読み1〜2つと git 4回）
+  const mustDo = await mustDoPillarFacts(sb).catch(() => null); // 2026-12-27 統括役（#1949）: 絶対リストの止まり（hook だけが見ていた赤をこの点検でも見る）
   const examGuards = examGuardFacts();
   const settingsReach = await settingsReachFacts(overQ.error ? null : over).catch(() => null);
   const cronUnlogged0 = cronJobs ? cronUnloggedFacts(cronJobs.map((j) => j.name)) : null;
@@ -1233,6 +1235,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     fitLoop: fitLoopFacts(examCacheRoot()), // 2026-12-25 作業員W2（#1721）: 当てはめの輪が毎晩回って晩ごとの1行が残ったか
     coreRows, // 2026-12-25 作業員W2（#473）: 毎朝の自己改善の芯の物差しの行
     mergeWait, // 2026-12-25 作業員W2（KB 4a34cb19）: 作業員が sha で報告した直しの合流待ち
+    mustDo, // 2026-12-27 統括役（#1949・柱8）: 絶対リストの今やる1つの進み・1人1つ・柱の子でない作りかけ・今と違う行の作り中
     examNightCost,
     selfImprove,
     selfImproveSections,

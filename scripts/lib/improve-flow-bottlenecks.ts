@@ -51,6 +51,7 @@ import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLO
 import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
 import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
+import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -239,6 +240,9 @@ export type FlowFacts = {
   examNightCost?: ExamNightCostFacts | null;
   /** 2026-12-26 作業員W1（台帳 #1786 ⑤）: 試験の輪の計画（exam-cache/exam-fix-loop/latest.json の時刻・点検・朝の1行・台帳を読めたか）。無い・読めない形は null・読んでいなければ undefined */
   examLoop?: ExamLoopFact | null;
+  /** 2026-12-27 統括役（台帳 #1949・柱8・KB 8a553342）: 絶対リストの柱・柱の済みでない子・柱でない作りかけ（scripts/lib/must-do-pillars.mustDoPillarFacts・work_items の軽い読み3つ）。
+   *  読めない・上限に届いた時は null・読んでいなければ undefined */
+  mustDo?: MustDoFact | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
@@ -1748,6 +1752,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "理由の一覧の sha を 合流／入れない に分ける。「合流の枝で push 待ち」の物は、その合流の枝（tmp-merge-*）の試験と tsc の後に push。ほかの合流する物は夜の合流の列へ（merge → tsc → push → READY）。入れない物は work_log に「<sha> は入れない（理由・代わりの sha）」の形で1行（この行が読んで数えから外す）。作り直しが要る物は作業員に頼み、頼んだ行にも「<sha> は作り直し」と書く",
     kb: ["4a34cb19", "c6a9eb08"],
     judge: (f) => mergeWaitVerdict(f.mergeWait, f.nowMs),
+  },
+  {
+    // 2026-12-27 統括役（台帳 #1949・柱8・竹内さん 12/26 0時台「途中で放棄して別のことやって…めっちゃ絶対やらなあかんことをリストに入れといてほしい」KB 8a553342・KB 9e0ef8e5）:
+    //   絶対リストの赤と「1人1つの守り」は記憶の hook（~/.claude/hooks/sync-sumora-memory.js）だけが出していて、この点検（--ledger）が見なかった＝台帳に入らず、手で見ない時は見逃す。
+    //   12/27 19時の見回りで手で見つけた: 柱6 の今と違う行の作り中（W1 #1943・柱6 の今は並びの一番前の #1491 作った・off）／柱の子でない試験中（#1944・#1931）／柱8 の今 #1880 の段の書き漏れ
+    id: "must_do_pillar_stall",
+    label: "絶対リスト（台帳の【絶対・柱N】）の今やる1つが進み、作りかけが全部どれかの柱の子にある",
+    must: `柱ごとの今やる1つ（済みでない子のうち pillar_order が一番前）が、作り中・試験中なら ${MUST_DO_ACTIVE_STALE_HOURS}時間以内・作った・off／試験通過なら ${MUST_DO_MADE_STALE_HOURS}時間以内に進んでいる（progress_at・無ければ作った時刻）／未着手の今の持ち主に作り中か試験中が1本ある／柱の持ち主と今の持ち主の作り中（building）が1人1本／その人たちの作りかけ（building・testing）が全部どれかの柱の子／作り中の行と同じ柱の今が置いて行かれていない（未着手・作った・off・試験通過のまま別の子を作る＝並びか段がずれている）`,
+    owner: "統括役",
+    next: "進まない今: 持ち主に何で止まっているかを聞き、試験に積むか、竹内さん待ち・詰まったに段を直して理由を書く。手が空いている: その人の今やる1つを渡す。1人1つを越えた: 今やる1つ以外に「ここまで済み・続きはここから」を書いて todo に戻す。柱の子でない作りかけ: parent_id と pillar_order を付けて柱の子にする（新しい頼みは柱の子に）。今と違う行の作り中: 置いて行かれた今を試験に積むか段を直す・作っている方が先なら pillar_order を前にする",
+    kb: ["8a553342", "9e0ef8e5"],
+    judge: (f) => mustDoPillarVerdict(f.mustDo, f.nowMs),
   },
   {
     // 2026-12-24 W2（統括役の頼み）: 12/23 の晩は係の関所が cmd の依頼を数えずに「入る」と言い続けた（上の examNightCostVerdict の注）
