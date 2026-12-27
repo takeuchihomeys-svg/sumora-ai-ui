@@ -976,4 +976,12 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "質を上げてから自動にしていく", gold: ["66603d39"], ho: true, from: "decision-1227b" },
   { q: "送った物件の判定がそろうまで同じ PC は何分まで待つか", gold: ["4f87ad43"], from: "decision-1227b" },
   { q: "判定待ちの時は次のお客さんへ進むか待つか", gold: ["4f87ad43"], ho: true, from: "decision-1227b" },
+  // 2026-12-27 16〜17時台 統括役（竹内さんの決め 6b7250db 流れで整備・b3c18415 駅の中のパターンと柔らかい RAG・ecfbebff 第2の竹内も原因の見つけ方を持つ・955ec904 AIX の意味を DB に）
+  { q: "返信の外れの根本はデータベースや地図の整理の弱さか・どう整備するか", gold: ["6b7250db"], from: "decision-1227c" },
+  { q: "初回の問い合わせから申込までの流れで地図とバックデータを整備する", gold: ["6b7250db"], ho: true, from: "decision-1227c" },
+  { q: "近い番の RAG は駅で硬く絞るか、近い事例の中で同じ駅と細かい状態を先にするか", gold: ["b3c18415"], from: "decision-1227c" },
+  { q: "同じ駅の中の色んなパターンを判断すると一手は当たるか", gold: ["b3c18415"], ho: true, from: "decision-1227c" },
+  { q: "第2の竹内は外れの原因をどの順で見つけるか（土台・届き・判断）", gold: ["ecfbebff"], from: "decision-1227c" },
+  { q: "仮説を本番の数で確かめ、答えの先読みでないか確かめてから直す考えを第2の竹内も持つか", gold: ["ecfbebff"], ho: true, from: "decision-1227c" },
+  { q: "AIX のボタンとピッカーの意味を DB に整理して竹内さんに1つずつ確かめるか", gold: ["955ec904"], from: "decision-1227c" },
 ];

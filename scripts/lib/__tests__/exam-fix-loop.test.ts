@@ -115,7 +115,7 @@ ok("束ねる先", () => {
 ok("一言と足し方（前の文は消さない・同じ日の同じ型は1回）", () => {
   const bd: LoopBundle = { type: "q.reply_aix", source: "exam_miss", n: 3, ids: ["q1", "q2"], cells: [{ foundation: "n.asks", scene: "T1_x", n: 3 }], why: LOOP_TYPES["q.reply_aix"].ja };
   const note = loopNoteOf(bd, "12/26");
-  assert.match(note, /^\[12\/26 試験の輪 #1786 q\.reply_aix\] 質・返信か AIX かの取り違え.*: 3回（q1,q2）・土台×場面の上位 n\.asks×T1_x 3・考え em:root_first$/);
+  assert.match(note, /^\[12\/26 試験の輪 #1786 q\.reply_aix\] 質・返信か AIX かの取り違え.*: 3回（q1,q2）・土台×場面の上位 n\.asks×T1_x 3・考え em:root_first,em:cause_by_numbers$/);
   const old = "前の文\n[12/25 試験の輪 #1786 q.reply_aix] 質・前の日";
   const merged = appendLoopNote(old, note);
   assert.equal(merged, `${old}\n${note}`, "後ろに足す（切らない）");
@@ -244,7 +244,7 @@ ok("束の考え（4つの考え＋型の考え・知らない id が無い・�
     for (const base of LOOP_KIND_THOUGHTS[LOOP_TYPES[k].kind]) assert.ok(th.includes(base), `${k}: 4つの考え ${base} を持つ`);
     assert.equal(new Set(th).size, th.length, `${k}: 重ねない`);
   }
-  assert.deepEqual(loopThoughtsOf("q.reply_aix"), ["em:root_first"], "質＝根本から");
+  assert.deepEqual(loopThoughtsOf("q.reply_aix"), ["em:root_first", "em:cause_by_numbers"], "質＝根本から＋原因は数で確かめる（12/27 ecfbebff）");
   assert.deepEqual(loopThoughtsOf("l.decision_reach"), ["em:connect_first", "em:exam_linkage"], "連携＝つなぐ・試験は連携を数える");
   assert.deepEqual(loopThoughtsOf("f.material_absent"), ["em:foundation_subdivide"], "土台＝土台→細分化");
   assert.deepEqual(loopThoughtsOf("f.map_hole"), ["em:foundation_subdivide", MAP_AXIS_THOUGHT], "地図の穴＝土台＋地図を軸の点検");

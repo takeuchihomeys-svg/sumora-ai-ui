@@ -62,7 +62,7 @@ export const KNOWN_CHILD_PARENT: Readonly<Record<number, number>> = { 598: 1781,
  *   自己点検 loopThoughtProblems（試験と台本が使う）: どの型にも1つ以上・知らない考えの id が無い・柱4（地図の土台）の型は地図の点検（em:map_axis_check）を持つ
  */
 export const LOOP_KIND_THOUGHTS: Readonly<Record<LoopKind, readonly string[]>> = {
-  quality: ["em:root_first"],
+  quality: ["em:root_first", "em:cause_by_numbers"], // 12/27 統括役（KB ecfbebff）: 質の型は根本から＋原因を 土台→届き→判断 の順に数で確かめる
   linkage: ["em:connect_first", "em:exam_linkage"],
   foundation: ["em:foundation_subdivide"],
   tidy: [],

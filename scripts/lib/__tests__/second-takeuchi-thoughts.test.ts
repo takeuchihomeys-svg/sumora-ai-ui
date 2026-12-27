@@ -54,7 +54,7 @@ console.log("仕事の進め方");
 {
   const w = workThoughts();
   const P0 = new Set(["75e7121d", "d16cfe1b", "8805bd74", "2e164f41", "d923859f", "80b32481", "415c8259", "57dc5b01", "8b0ff31f", "c645508d"]);
-  t("15本（12/26 #1827 の12＋#1763 の3）・全部 重み（emphasis）・id は em:・表の CHECK の形・重ならない", w.length === 15 && w.every((x) => x.kind === "emphasis" && x.id.startsWith("em:") && ST2_THOUGHT_ID_RE.test(x.id)) && new Set(w.map((x) => x.id)).size === 15, w.map((x) => x.id).join());
+  t("16本（12/26 #1827 の12＋#1763 の3＋12/27 原因の見つけ方 1）・全部 重み（emphasis）・id は em:・表の CHECK の形・重ならない", w.length === 16 && w.every((x) => x.kind === "emphasis" && x.id.startsWith("em:") && ST2_THOUGHT_ID_RE.test(x.id)) && new Set(w.map((x) => x.id)).size === 16, w.map((x) => x.id).join());
   t("場面は work だけ・読む所は統括役・問いの予想・報告（試験と毎朝の自己改善は読まない）", w.every((x) => x.scenes.join() === ST2_WORK_SCENE && (x.readers ?? []).join() === "conductor,question,report") && !ST2_WORK_READERS.includes("exam") && !ST2_WORK_READERS.includes("self_improve"));
   t("お客様の番の30本（seedThoughts）に混ざらない・id も重ならない", seeds.every((x) => !isWorkThought(x)) && w.every((x) => isWorkThought(x)) && !w.some((x) => seeds.some((y) => y.id === x.id)) && seeds.length === 30);
   // 2026-12-26 作業員W1（#1763・KB 632f50ea・be51dbe5・bbf36ee2・454664c1）: 根本・地図・連携の考え方の3本（根拠は全部 P1＝rank 1）
@@ -64,6 +64,13 @@ console.log("仕事の進め方");
     t("#1763 の3本は P1 の決めだけ＝rank 1（P0 の根本 75e7121d は持たない）", [ma, el, sf].every((x) => !!x && x.rank === 1 && !x.kb8.includes("75e7121d")));
     t("地図を軸の点検は4つ（土台・連携・統括・把握）を言う・試験は4つの段（持つ・届く・使う・反映）を言う", !!ma && ["土台", "連携", "統括", "把握"].every((k) => ma.statement.includes(k)) && !!el && ["持った", "届いた", "使った", "反映した"].every((k) => el.statement.includes(k)));
     t("自分で見つけた物を台帳に入れるのは統括役（当たらない時に書く）", !!sf?.when_no && sf.when_no.includes("統括役"));
+  }
+  // 2026-12-27 統括役（竹内さん「このように原因見つけていく考え　第二の竹内も持つように」・KB ecfbebff・6b7250db・b3c18415）
+  {
+    const cb = w.find((x) => x.id === "em:cause_by_numbers");
+    t("12/27 原因の見つけ方: 根拠は ecfbebff・6b7250db・b3c18415（全部 P1＝rank 1）", !!cb && cb.kb8.join() === "ecfbebff,6b7250db,b3c18415" && cb.rank === 1);
+    t("原因の見つけ方は 土台→届き→判断 の順・本番 DB の数・先読み・試算・柔らかく を言う", !!cb && ["流れの土台", "届き", "判断", "本番 DB", "先読み", "試算", "柔らかく"].every((k) => cb.statement.includes(k)) && cb.statement.indexOf("流れの土台") < cb.statement.indexOf("届き（") && cb.statement.indexOf("届き（") < cb.statement.indexOf("判断（"));
+    t("当たらない時も「直した後に同じ物差しで効きを測る」を残す", !!cb?.when_no && cb.when_no.includes("同じ物差し"));
   }
   t("どれも根拠の決め（8字の16進）と当たる時を持つ", w.every((x) => x.kb8.length >= 1 && x.kb8.every((k) => /^[0-9a-f]{8}$/.test(k)) && !!x.when_yes), w.filter((x) => !x.kb8.length || !x.when_yes).map((x) => x.id).join());
   t("rank は根拠の決めの段（P0 を1つでも持てば 0・無ければ 1）", w.every((x) => x.rank === (x.kb8.some((k) => P0.has(k)) ? 0 : 1)), w.filter((x) => x.rank !== (x.kb8.some((k) => P0.has(k)) ? 0 : 1)).map((x) => x.id).join());
