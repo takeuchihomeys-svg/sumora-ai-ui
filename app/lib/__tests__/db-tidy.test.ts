@@ -58,6 +58,12 @@ it("線ちょうどは赤にしない（越えたら赤）・数えていない�
   eq(tidyReds({ ...base, metricStale7: null, metricNames: null, metricTiny: null }), []);
   eq(tidyReds({ ...base, ledgerOldOwner: 1 }).map((r) => r.key), ["ledger_old_owner"]);
 });
+it("分野の名前（#1886 ③）: 数えていない時は赤にしない・7日の行に辞書に無い名前か空が1行でもあれば赤", () => {
+  eq(tidyReds({ ...base, ledgerAreaUnknown7: null, ledgerAreaEmpty7: null }), []);
+  eq(tidyReds({ ...base, ledgerAreaUnknown7: 0, ledgerAreaEmpty7: 0 }), []);
+  eq(tidyReds({ ...base, ledgerAreaUnknown7: 2, ledgerAreaEmpty7: 195 }).map((r) => r.key), ["ledger_area_unknown7", "ledger_area_empty7"]);
+  eq([TIDY_LINES.ledgerAreaUnknown7, TIDY_LINES.ledgerAreaEmpty7], [0, 0]);
+});
 it("設計知見が0行でも割り算で壊れない", () => {
   eq(kbP1Share({ kbP1: 0, kbCurrent: 0 }), 0);
 });

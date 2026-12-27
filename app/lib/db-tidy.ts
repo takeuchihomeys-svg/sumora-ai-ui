@@ -13,6 +13,9 @@
 //   tidy:ledger_dup_pairs      題の頭60字が似た組（文字の3つ組の近さ 0.55 超・pg_trgm の similarity に近い形）
 //   tidy:ledger_old_owner      持ち主が今の人（CURRENT_OWNERS）でない・空
 //   tidy:ledger_stale14        14日進んでいない（本当に進んだ時刻 progress_at か作った時刻の新しい方が14日より前・注記の更新は数えない）
+//   tidy:ledger_area_unknown7  直近7日に足した行の分野の欄が辞書（app/lib/ledger-area-dict.ts）に無い名前（線 0・#1886 ③・済み・落とした行も入れる）
+//   tidy:ledger_area_empty7    直近7日に足した行の分野が空か種類の名前（土台・その他 等＝分野でない）（線 0・#1886 ③）
+//   tidy:ledger_area_alias7    直近7日に足した行のうち言い換え（brain 等）で書かれた数（赤にしない・書く台本を辞書に通すと 0 に向かう＝#1886 ②）
 //   tidy:kb_current / kb_p0 / kb_p1_share（%）/ kb_new7   設計知見の現行の行・P0 の数・P1 の割合・7日で増えた行
 //   tidy:metric_names / metric_stale7 / metric_tiny       物差しの名前の数・7日書かれていない名前・2回以下しか書かれていない名前
 //   tidy:worklog_open / worklog_open14                    途中経過の続きのある作業（最後の状態が done・stopped でない）・そのうち最後の行が14日より前
@@ -31,6 +34,9 @@ export type TidyCounts = {
   ledgerDupPairs: number;
   ledgerOldOwner: number;
   ledgerStale14: number;
+  /** 直近7日に足した行の分野（#1886 ③）。数えていない時は undefined か null＝赤にしない */
+  ledgerAreaUnknown7?: number | null;
+  ledgerAreaEmpty7?: number | null;
   kbCurrent: number;
   kbP0: number;
   kbP1: number;
@@ -48,6 +54,8 @@ export const TIDY_LINES = {
   ledgerDupPairs: 50,
   ledgerOldOwner: 0,
   ledgerStale14: 50,
+  ledgerAreaUnknown7: 0,
+  ledgerAreaEmpty7: 0,
   ledgerFoundGapOpen: 100,
   kbP1Share: 30,
   kbP0: 5,
@@ -73,6 +81,8 @@ export function tidyReds(c: TidyCounts): TidyRed[] {
   over("ledger_dup_pairs", "台帳の似た題の組", c.ledgerDupPairs, TIDY_LINES.ledgerDupPairs);
   over("ledger_old_owner", "台帳の今いない持ち主・空", c.ledgerOldOwner, TIDY_LINES.ledgerOldOwner);
   over("ledger_stale14", "台帳の14日進んでいない行", c.ledgerStale14, TIDY_LINES.ledgerStale14);
+  over("ledger_area_unknown7", "台帳の7日の行の辞書に無い分野の名前", c.ledgerAreaUnknown7 ?? null, TIDY_LINES.ledgerAreaUnknown7);
+  over("ledger_area_empty7", "台帳の7日の行の空の分野（種類の名前を含む）", c.ledgerAreaEmpty7 ?? null, TIDY_LINES.ledgerAreaEmpty7);
   over("ledger_found_gap_open", "台帳の自動で見つけた穴（型ごとに束ねる）", c.ledgerFoundGapOpen, TIDY_LINES.ledgerFoundGapOpen);
   over("kb_p1_share", "設計知見の P1 の割合（%）", kbP1Share(c), TIDY_LINES.kbP1Share);
   over("kb_p0", "設計知見の P0 の数（竹内さんに確認）", c.kbP0, TIDY_LINES.kbP0);

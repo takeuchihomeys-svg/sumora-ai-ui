@@ -8,6 +8,7 @@
 //   2026-12-26 統括役（柱9 の子 #1787）: ⑤ 試験の整理（tidy:exam_*・数え方は app/lib/exam-tidy.ts）。読む: scripts/brain-exam/spec.json（この作業ツリーの）・
 //   退役の見張りの結果（<exam-cache>/problem-decisions-retired.json・W2 #1623 が毎晩の仕事で書く＝正本・ここでは数え直さない）・
 //   exam_runs（label と created_at だけ）・work_items（exam_labels と updated_at だけ）。
+//   2026-12-27 統括役（柱9 #1886 ③・KB 268aa254）: ⑥ 直近7日に足した行の分野の名前（tidy:ledger_area_*・辞書は app/lib/ledger-area-dict.ts）。読む: work_items（id・area だけ・済みも入れる）。
 // 実行: npx tsx --env-file=.env.local scripts/audit-db-tidy.ts [--write] [--force] [--examples]
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,6 +20,7 @@ import {
 } from "../app/lib/exam-tidy";
 import { RETIRED_FILE } from "./exam-problem-decisions";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { ledgerAreaTally, type LedgerAreaTally } from "../app/lib/ledger-area-dict";
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const SOURCE = "scripts/audit-db-tidy.ts（統括役・柱9 #1784）";
@@ -38,6 +40,12 @@ async function main() {
   const open = items.data;
   const owners = new Set<string>(CURRENT_OWNERS);
   const dup = nearDupPairs(open.map((r) => ({ id: r.id, title: r.title })));
+  // ①b 直近7日に足した行の分野の名前（#1886 ③・済み・落とした行も入れる＝書いた時の名前を見る）。読めなければ分野の数だけ書かない
+  const area7Since = new Date(nowMs - 7 * 86_400_000).toISOString();
+  const area7Rows = await fetchAllRowsResult<{ id: number; area: string | null }>((a, b) => sb.from("work_items").select("id, area").gte("created_at", area7Since).order("id").range(a, b), { label: "work_items の7日" });
+  let area7: LedgerAreaTally | null = null;
+  if (area7Rows.error || !area7Rows.data) console.log(`7日の行の分野を読めない: ${area7Rows.error?.message}（分野の数は書かない）`);
+  else area7 = ledgerAreaTally(area7Rows.data);
 
   // ② 設計知見（数だけ）
   const count = async (q: PromiseLike<{ count: number | null; error: { message: string } | null }>, label: string) => {
@@ -112,6 +120,8 @@ async function main() {
     ledgerDupPairs: dup.pairs,
     ledgerOldOwner: open.filter((r) => !r.owner || !owners.has(r.owner)).length,
     ledgerStale14: open.filter((r) => isStale(r, nowMs, 14)).length,
+    ledgerAreaUnknown7: area7 ? area7.unknown : null,
+    ledgerAreaEmpty7: area7 ? area7.empty + area7.kind : null,
     kbCurrent, kbP0, kbP1, kbNew7,
     metricNames, metricStale7, metricTiny,
     worklogOpen: w.open, worklogOpen14: w.old,
@@ -121,6 +131,7 @@ async function main() {
 
   console.log(`整理の点検（${day}・JST ${hourJst}時）`);
   console.log(`  台帳: 開いている ${c.ledgerOpen}（竹内さんの頼み ${c.ledgerOwnerOpen}・自動の穴 ${c.ledgerFoundGapOpen}・作ったまま off ${c.ledgerBuiltOffOpen}）・似た題の組 ${c.ledgerDupPairs}（${dup.rows}行）・今いない持ち主か空 ${c.ledgerOldOwner}・14日進んでいない ${c.ledgerStale14}`);
+  if (area7) console.log(`  分野の名前（7日に足した ${area7.rows}行）: 正式 ${area7.name}・言い換え ${area7.alias}・種類の名前 ${area7.kind}・空 ${area7.empty}・辞書に無い ${area7.unknown}${area7.unknownNames.length ? `（${area7.unknownNames.slice(0, 5).map((x) => `${x.name} ${x.n}`).join("・")}）` : ""}`);
   console.log(`  設計知見: 現行 ${c.kbCurrent}・P0 ${c.kbP0}・P1 ${kbP1Share(c)}%・7日で ${c.kbNew7}`);
   console.log(`  物差し: ${c.metricNames ?? "（読まない）"}種類・7日書かれていない ${c.metricStale7 ?? "-"}・2回以下 ${c.metricTiny ?? "-"}`);
   console.log(`  途中経過: 続きのある作業 ${c.worklogOpen}・14日放っておかれた ${c.worklogOpen14}／竹内さんへの開いている問い ${c.ownerQuestionsOpen}`);
@@ -146,6 +157,11 @@ async function main() {
     { metric: "tidy:owner_questions_open", value: c.ownerQuestionsOpen },
     { metric: "tidy:red", value: reds.length, detail: { reds } },
   ];
+  if (area7) rows.push(
+    { metric: "tidy:ledger_area_unknown7", value: area7.unknown, n: area7.rows, detail: { line: TIDY_LINES.ledgerAreaUnknown7, names: area7.unknownNames.slice(0, 20), dict: "app/lib/ledger-area-dict.ts" } },
+    { metric: "tidy:ledger_area_empty7", value: area7.empty + area7.kind, n: area7.rows, detail: { line: TIDY_LINES.ledgerAreaEmpty7, empty: area7.empty, kind: area7.kind, kinds: area7.kindNames } },
+    { metric: "tidy:ledger_area_alias7", value: area7.alias, n: area7.rows, detail: { aliases: area7.aliasNames.slice(0, 20) } },
+  );
   if (ex && exParts) {
     rows.push(
       { metric: "tidy:exam_problems", value: ex.problems },
