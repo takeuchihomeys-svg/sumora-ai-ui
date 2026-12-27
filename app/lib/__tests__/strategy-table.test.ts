@@ -111,11 +111,15 @@ const aixIndex: StrategyAixIndex = {
   }
   // 2026-12-26 作業員W2: 12/25 の30件＋12/26 の #1764（バックデータの表）＋#745（逆算の計画の土台）−built_off でなくなった外す2件（#1400 on・#1587 done）＝30
   // 2026-12-26 統括役: ＋#1445（物件検索の駅・言葉の学び＝外す・改善の流れの点検の赤）＝31
-  t("作ったまま off は 12/25 の30件・12/26 の #1764 と #745 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587 は外すの表から消した）",
-    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 31 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587));
+  // 2026-12-27 作業員W2（統括役 12/27 の見回り）: −#1764（台帳の段が todo に戻った＝#1400 と同じく割り当てを外した）＋#1665（返信の読み違いの物差し＝外す）＝31
+  t("作ったまま off は 12/25 の30件・#745・#1445・#1665 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587・#1764 は表から消した）",
+    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 31 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587)
+      && ![...STRATEGY_BUILT_OFF, ...STRATEGY_BUILT_OFF_EXCLUDED].some((x) => x.id === 1764) && STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1665));
   { const b745 = STRATEGY_BUILT_OFF.find((b) => b.id === 745), b873 = STRATEGY_BUILT_OFF.find((b) => b.id === 873);
     t("#745 は書き手への1行のスイッチ（材料の APPLY_ROUTE_BACKPLAN は #873 の行だけ＝同じスイッチを2行に書かない）", b745?.sw === "BACKPLAN_TO_WRITER" && b873?.sw === "APPLY_ROUTE_BACKPLAN" && STRATEGY_BUILT_OFF.filter((b) => b.sw === "APPLY_ROUTE_BACKPLAN").length === 1); }
-  t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw)));
+  // 2026-12-27 作業員W2: スイッチの無い外す行（sw が空）は、記録だけの物差しだけ（#1665 返信の読み違いの物差し）。地図の物を sw 空で外す抜け道にしない
+  t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致・スイッチの無い記録だけの物差し）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw) || (e.sw === "" && /物差し/.test(e.why) && /記録だけ/.test(e.why) && /地図ではない/.test(e.why))));
+  t("自己点検: sw が空でも訳に物差し・記録だけが無い外す行は通さない（同じ式に悪い行を当てる）", ![{ id: 1, sw: "", why: "地図ではない" }, { id: 2, sw: "", why: "物差し（記録だけ）" }].some((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw) || (e.sw === "" && /物差し/.test(e.why) && /記録だけ/.test(e.why) && /地図ではない/.test(e.why))));
   const rows: BuiltOffRow[] = [
     { id: 617, stage: "built_off", switch_name: "APPLY_ROUTE_NEXT_BY_TURN", area: "ブレイン", title: "地図の次の一手" },
     { id: 99001, stage: "built_off", switch_name: "SOME_ROUTE_LINE", area: null, title: "x" },
