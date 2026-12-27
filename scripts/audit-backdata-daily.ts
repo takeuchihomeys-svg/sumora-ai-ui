@@ -88,9 +88,12 @@ async function main() {
   const pv = await fetchAllRowsResult<{ day: string; metric: string; value: number }>((a, b) => sb.from("quality_daily").select("day, metric, value").like("metric", "backdata:%").gte("day", since7).lt("day", day).order("day").order("metric").range(a, b), { label: "quality_daily backdata:*" });
   const vd = pv.error ? null : backdataFlowVerdict({ today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> });
   console.log(vd ? `流れの点検の判定（今の数・前の7日 ${(pv.data ?? []).length}行）: ${vd.state === "bad" ? `赤（${vd.why}）` : vd.state === "ok" ? "赤なし" : `？（${vd.why}）`}` : `流れの点検の判定: 前の7日を読めない（${pv.error?.message ?? "?"}）＝赤の有無は分からない`);
-  // #1966 ⓪-0: 地図の枝とステータスの赤（流れの点検の map_branches と同じ判定・前の7日の読みは上と同じ）
-  const mv = pv.error ? null : mapFlowVerdict({ today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> });
-  console.log(mv ? `地図の枝とステータスの判定: ${mv.state === "bad" ? `赤（${mv.why}）` : mv.state === "ok" ? `赤なし（${mv.why}）` : `？（${mv.why}）`}` : "地図の枝とステータスの判定: 前の7日を読めない＝赤の有無は分からない");
+  // #1966 ⓪-0: 地図の枝とステータスの赤（流れの点検の map_branches＝作り→#1966・map_foresight＝先読み→#1964 と同じ判定・前の7日の読みは上と同じ）
+  const mf = pv.error ? null : { today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> };
+  for (const [grp, ja] of [["build", "地図の作り（#1966）"], ["foresight", "地図の先読み（#1964）"]] as const) {
+    const mv = mf ? mapFlowVerdict(mf, grp) : null;
+    console.log(mv ? `${ja}の判定: ${mv.state === "bad" ? `赤（${mv.why}）` : mv.state === "ok" ? `赤なし（${mv.why}）` : `？（${mv.why}）`}` : `${ja}の判定: 前の7日を読めない＝赤の有無は分からない`);
+  }
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
-import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_LINE } from "../map-red";
+import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_GROUP, MAP_RED_LEDGER, MAP_RED_LINE } from "../map-red";
 import { backdataCheckOf, backdataQualityRows, flowKindOf, type CheckRow } from "../backdata-check";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
 import { SUBSTATES } from "../../../app/lib/apply-route-substate";
@@ -299,7 +299,7 @@ const greenRows = (): BackdataMetricRow[] => [
 ];
 const swap = (k: string, f: (r: BackdataMetricRow) => BackdataMetricRow) => greenRows().map((r) => (r.metric === k ? f(r) : r));
 t("赤の線の境目: 線ちょうどは緑・越えたら赤（駅なし 2%・細かい状態なし 20%・置けない 10%・細い枝の番 20%）", () => {
-  assert.deepEqual(mapRedOf(greenRows(), []), { red: false, reasons: [], rows: 12 });
+  assert.deepEqual(mapRedOf(greenRows(), []), { red: false, reasons: [], rows: 12, byGroup: { build: [], foresight: [] } });
   const cases: Array<[string, (r: BackdataMetricRow) => BackdataMetricRow, RegExp]> = [
     [MAP_METRIC.noNode, (r) => ({ ...r, value: 2.1 }), /駅の無い番 2\.1%.*線 2%/],
     [MAP_METRIC.noSub, (r) => ({ ...r, value: 20.1 }), /細かい状態の無い番 20\.1%.*線 20%/],
@@ -348,17 +348,47 @@ t("12/28 03時の本番の形: 駅なし・細かい状態なし・置けない�
   const r = mapRedOf(live, []);
   assert.equal(r.reasons.length, 6, r.reasons.join("|"));
   assert.match(r.reasons.join("／"), /駅の無い番 8\.7%（112\/1290・線 2%・記録には駅がある番 89）.*細かい状態の無い番 31\.4%.*置けない状態 46\.3%.*細かい状態の無い駅 4（inquiry・pickup・viewing_scheduled・viewed.*表に無い番 7.*2手先/);
-  const v = mapFlowVerdict({ today: "2026-12-28", latest: live, prev: [] });
-  assert.equal(v.state, "bad");
+  // 結び先を2つに分ける（統括役 12/28 3時台）: 作りの赤 5（#1966）・先読みの赤 1（2手先・#1964）。訳は全部どちらかの組に1回ずつ
+  assert.deepEqual([r.byGroup.build.length, r.byGroup.foresight.length], [5, 1], r.reasons.join("|"));
+  assert.deepEqual([...r.byGroup.build, ...r.byGroup.foresight].sort(), [...r.reasons].sort());
+  const fact = { today: "2026-12-28", latest: live, prev: [] };
+  const vb = mapFlowVerdict(fact, "build"), vf = mapFlowVerdict(fact, "foresight");
+  assert.equal(vb.state, "bad"); assert.ok(!/手先/.test(vb.why), "作りの判定に先読みの赤を混ぜない");
+  assert.equal(vf.state, "bad");
+  assert.match(vf.why, /^2手先の次の駅の当たり: 細かい段 28\.1% が素朴な基準（駅だけ）30\.1% を上回らない（595番・その会話を除いて数える）$/);
 });
-t("流れの点検の判定: 集めていない・読めない・map の行が無い日は ？（止まりの赤は backdata_turns）・緑は数を出す", () => {
-  assert.equal(mapFlowVerdict(undefined).state, "unknown");
-  assert.equal(mapFlowVerdict(null).state, "unknown");
-  const old = mapFlowVerdict({ today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578)], prev: [] });
-  assert.deepEqual([old.state, /backdata:map:\* が無い/.test(old.why)], ["unknown", true]);
-  const g = mapFlowVerdict({ today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578), ...greenRows()], prev: [] });
-  assert.equal(g.state, "ok");
-  assert.match(g.why, /^2026-12-28: 駅なし 2%・細かい状態なし 20%・置けない状態 10%・1手先 40\.7%（素朴 36\.2%）・2手先 30\.2%（素朴 30\.1%）$/);
+t("赤の組と結び先: 物差しの名は全部どちらかの組・先読みは 1手先・2手先・申込に届いた割合・作りは #1966・先読みは #1964", () => {
+  assert.deepEqual(Object.keys(MAP_RED_GROUP).sort(), Object.keys(MAP_METRIC).sort());
+  assert.deepEqual(Object.entries(MAP_RED_GROUP).filter(([, g]) => g === "foresight").map(([k]) => k).sort(), ["next1", "next2", "reach"]);
+  assert.deepEqual(MAP_RED_LEDGER, { build: 1966, foresight: 1964 });
+  // 申込に届いた割合は数だけ（赤の線なし）: 0% でも赤にしない
+  assert.equal(mapRedOf(swap(MAP_METRIC.reach, (r) => ({ ...r, value: 0 })), []).red, false);
+});
+t("流れの点検の判定（組ごと）: 集めていない・読めない・map の行が無い日は ？（止まりの赤は backdata_turns）・緑は数を出す・先読みは比べられる行が無い日も ？", () => {
+  for (const grp of ["build", "foresight"] as const) {
+    assert.equal(mapFlowVerdict(undefined, grp).state, "unknown");
+    assert.equal(mapFlowVerdict(null, grp).state, "unknown");
+    const old = mapFlowVerdict({ today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578)], prev: [] }, grp);
+    assert.deepEqual([old.state, /backdata:map:\* が無い/.test(old.why)], ["unknown", true]);
+  }
+  const fact = { today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578), ...greenRows()], prev: [] };
+  const gb = mapFlowVerdict(fact, "build"), gf = mapFlowVerdict(fact, "foresight");
+  assert.equal(gb.state, "ok");
+  assert.equal(gb.why, "2026-12-28: 駅なし 2%・細かい状態なし 20%・置けない状態 10%・状態の無い駅 0・記録に当たらない行 18");
+  assert.equal(gf.state, "ok");
+  assert.equal(gf.why, "2026-12-28: 1手先 40.7%（素朴 36.2%・939番）・2手先 30.2%（素朴 30.1%・595番）・申込に届いた 50.3%（数だけ・赤の線なし）");
+  // 先読み: 比べられる行（分母 50 以上・素朴な基準あり）が無い日は ？（作りの判定は緑のまま）・片方だけ比べられれば判定する
+  const withNext = (f: (r: BackdataMetricRow) => BackdataMetricRow | null) => ({ ...fact, latest: fact.latest.map((r) => (r.metric === MAP_METRIC.next1 || r.metric === MAP_METRIC.next2 ? f(r) : r)).filter((r): r is BackdataMetricRow => r !== null) });
+  const few = withNext((r) => ({ ...r, n: 49 }));
+  assert.deepEqual([mapFlowVerdict(few, "foresight").state, /比べられない/.test(mapFlowVerdict(few, "foresight").why), mapFlowVerdict(few, "build").state], ["unknown", true, "ok"]);
+  assert.equal(mapFlowVerdict(withNext(() => null), "foresight").state, "unknown", "次の駅の行が無い");
+  assert.equal(mapFlowVerdict(withNext((r) => ({ ...r, detail: {} })), "foresight").state, "unknown", "素朴な基準の無い行は比べられない");
+  assert.equal(mapFlowVerdict({ ...fact, latest: fact.latest.map((r) => (r.metric === MAP_METRIC.next2 ? { ...r, n: 10 } : r)) }, "foresight").state, "ok", "1手先だけ比べられる");
+  // 作りの赤は先読みの判定を赤にしない・逆も
+  const bRed = { ...fact, latest: swap(MAP_METRIC.noNode, (r) => ({ ...r, value: 9 })) };
+  assert.deepEqual([mapFlowVerdict(bRed, "build").state, mapFlowVerdict(bRed, "foresight").state], ["bad", "ok"]);
+  const fRed = { ...fact, latest: swap(MAP_METRIC.next1, (r) => ({ ...r, value: 36.2 })) };
+  assert.deepEqual([mapFlowVerdict(fRed, "build").state, mapFlowVerdict(fRed, "foresight").state], ["ok", "bad"]);
 });
 
 // ─── 配線 ─────────────────
@@ -374,7 +404,7 @@ t("配線: backdataCheckOf が map を数え、backdataQualityRows が backdata:
   assert.equal(backdataQualityRows(backdataCheckOf({ rows: [], ownerTurns: null, deals: new Map(), nowMs: T0 }), "2026-12-28").some((r) => r.metric.startsWith("backdata:map:")), false);
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
   assert.ok(/station: o\.station \}/.test(audit), "朝の点検が記録の番の駅を渡す");
-  assert.ok(/mapFlowVerdict\(\{ today: day, latest: q,/.test(audit), "朝の点検が書く前の数で判定を出す");
+  assert.ok(/const mf = pv\.error \? null : \{ today: day, latest: q,/.test(audit) && /mapFlowVerdict\(mf, grp\)/.test(audit) && /\["build", "地図の作り（#1966）"\], \["foresight", "地図の先読み（#1964）"\]/.test(audit), "朝の点検が書く前の数で組ごとの判定を出す");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
