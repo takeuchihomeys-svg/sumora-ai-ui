@@ -254,10 +254,22 @@ async function main() {
       const { data: rm, error: rmErr } = await sb.from("quality_daily").select("day,value,n").eq("metric", "reply_match").eq("scope", "takeuchi")
         .gte("day", om.replyCompletionFrom(day)).lt("day", day).order("day", { ascending: false }).range(0, 99);
       if (rmErr) throw new Error(rmErr.message);
-      const c = om.replyCompletionOf([{ day, value: mTk.match, n: mTk.n }, ...((rm ?? []) as Array<{ day: string; value: number | string | null; n: number | string | null }>)], day);
-      completionLine = om.replyCompletionLine(c);
+      const snapRows = [{ day, value: mTk.match, n: mTk.n }, ...((rm ?? []) as Array<{ day: string; value: number | string | null; n: number | string | null }>)];
+      const snap = om.replyCompletionOf(snapRows, day);
+      // 2026-12-28 統括役（台帳 #1970・型 T5 × 返信）: 28日は今の判定から数える（日ごとの行は朝に1回書いた数で、後から付いた判定・直った書き手が入らない）。
+      //   読めない時は今まで通り日ごとの行で数える（detail.src に出す）。日ごとの行との差は reply_match_28d:snapshot_gap（型の帳面の物差し）
+      let c = snap, src: "watch_turns" | "daily_rows" = "daily_rows", gap: ReturnType<typeof om.replyCompletionGapOf> | null = null;
+      try {
+        const nowDays = om.replyMatchDaysOf(await om.readReplyMatchTurns(sb, day));
+        c = om.replyCompletionOf(nowDays, day); src = "watch_turns";
+        gap = om.replyCompletionGapOf(c, snap, nowDays, snapRows);
+      } catch (e) { console.warn(`[self-improve] 28日の一致を今の判定で読めない・日ごとの行で数える: ${String(e instanceof Error ? e.message : e).slice(0, 120)}`); }
+      completionLine = om.replyCompletionLine(c) + (gap && gap.gapPt != null && gap.gapPt !== 0 ? `｜日ごとの行の足し算では ${snap.rate}%（${snap.n}番・差 ${gap.gapPt > 0 ? "+" : ""}${gap.gapPt}pt・数が違う日 ${gap.daysDiffer.length}）` : "");
       completionQd = [{ day, metric: "reply_match_28d", scope: "takeuchi", value: c.rate, n: c.n,
-        detail: { se: c.se, state: c.state, days: c.days, hit: c.hit, from: c.from, gap_pt: c.gapPt, target_pct: om.COMPLETION_TARGET_PCT, min_n: om.COMPLETION_MIN_N, pdca: "C" } }];
+        detail: { se: c.se, state: c.state, days: c.days, hit: c.hit, from: c.from, gap_pt: c.gapPt, target_pct: om.COMPLETION_TARGET_PCT, min_n: om.COMPLETION_MIN_N, pdca: "C",
+          src, snapshot: { rate: snap.rate, n: snap.n, hit: snap.hit } } }];
+      if (gap) completionQd.push({ day, metric: "reply_match_28d:snapshot_gap", scope: "takeuchi", value: gap.gapPt == null ? null : Math.abs(gap.gapPt), n: c.n,
+        detail: { signed_pt: gap.gapPt, n_diff: gap.nDiff, hit_diff: gap.hitDiff, days_differ: gap.daysDiffer.slice(0, 28), snapshot_rate: snap.rate, snapshot_n: snap.n, pattern: "T5", item: 1970 } });
     } catch (e) { completionLine = `- 返信の完成の目安（直近4週間・C 確かめ）: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`; }
   }
   // 2026-12-26 作業員W2（#1682 ③④・統括役の決め 12/26 ④「full_record:route_agree を朝の1枚に1行で（読むだけ・記録だけ）」・竹内さん 12/24「4週間の縛りがボトルネック」）:

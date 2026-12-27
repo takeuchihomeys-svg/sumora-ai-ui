@@ -17,6 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseVerdictText, isOwnerAnswered } from "../../app/lib/second-takeuchi-records";
 import { OWNER_VERDICTS } from "./takeuchi-model";
 import { isTestConversation } from "../../app/lib/test-conversations";
+import { fetchAllRows } from "./fetch-all-rows";
 
 export const OWNER_MODEL_WINDOW_DAYS = 14;
 export const OWNER_MODEL_TARGET = 90;
@@ -169,6 +170,57 @@ export function replyCompletionLine(c: ReplyCompletion): string {
   const head = `- 返信の完成の目安: 竹内さんとの一致 直近4週間 ${c.rate == null ? "—" : `${c.rate}%`}（${c.n}番${c.se != null ? `・±${c.se}` : ""}）／目標${COMPLETION_TARGET_PCT}%`;
   const tail = c.state === "thin" ? `番が少ない（${COMPLETION_MIN_N}番から判定・判定しない）` : c.state === "reached" ? "目標に届いた（完成の目安）" : `まだ（あと ${c.gapPt}pt）`;
   return `${head}｜${OWNER_MODEL_PDCA.stage} ${OWNER_MODEL_PDCA.word}: ${tail}（${c.from.slice(5)}〜${c.to.slice(5)}・番のある日 ${c.days}）`;
+}
+
+// ── 2026-12-28 統括役（台帳 #1970・#1601 の型 T5「物差しの数え方が割れる」× 返信）: 28日の一致は今の判定から数える ──
+//   前の形は「主の日だけ今の回の数・前の27日は quality_daily の日ごとの行（その日の朝に1回書いた数）」。self-improve が数え直すのは
+//   前の前の日まで（確定の見直し）なので、後から付いた判定・直った書き手が28日の数に入らなかった。
+//   実物（12/28 05時・読むだけ）: 12/27 の朝の 72.5%（37/51）は、今の line_watch_turns では 37/54＝68.5%。
+//     ・12/23 23:45 の判定し直しで 12/06・12/10・12/12 に外れが3番増えた（日ごとの行は前のまま）
+//     ・11/29 の4番（一致）は端末の書き手で従業員に直った（日ごとの行は竹内さんの4番のまま）
+//   直し: 28日の番を line_watch_turns から1回で読み（時刻・判定・会話の3列・顧客の文は読まない）、replyMatchDaysOf で日ごとの行にして
+//   replyCompletionOf（重みづけは今のまま）に渡す。日ごとの行の足し算は replyCompletionGapOf で差だけ見る（quality_daily
+//   reply_match_28d:snapshot_gap＝今と日ごとの行の差の大きさ pt・型の帳面 T5 × 返信の物差し）。読めない時は今まで通り日ごとの行で数え、detail.src に出す
+export type TurnVerdict = { at: string; verdict: string | null; conv?: string | null };
+export type ReplyMatchDay = { day: string; value: number; n: number; hit: number };
+/** 番の判定から日ごとの一致の行（純）: JST の日・判定の無い番と na は数えない・same／same_meaning が一致（measureDay と同じ線）・試しの会話は外す・新しい日から */
+export function replyMatchDaysOf(turns: ReadonlyArray<TurnVerdict>): ReplyMatchDay[] {
+  const by = new Map<string, { hit: number; n: number }>();
+  for (const t of turns) {
+    if (!t.verdict || t.verdict === "na" || (t.conv && isTestConversation(t.conv))) continue;
+    const ms = Date.parse(t.at);
+    if (!Number.isFinite(ms)) continue;
+    const day = new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+    const x = by.get(day) ?? { hit: 0, n: 0 };
+    x.n += 1;
+    if (t.verdict === "same" || t.verdict === "same_meaning") x.hit += 1;
+    by.set(day, x);
+  }
+  return [...by.entries()].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0)).map(([day, x]) => ({ day, hit: x.hit, n: x.n, value: (100 * x.hit) / x.n }));
+}
+export type ReplyCompletionGap = { gapPt: number | null; nDiff: number; hitDiff: number; daysDiffer: string[] };
+/** 今の判定の28日と日ごとの行の28日の差（純）: gapPt＝今−日ごとの行（pt・1桁）・番と一致の数の差・番か一致の数が違う日（窓の中だけ） */
+export function replyCompletionGapOf(now: ReplyCompletion, snap: ReplyCompletion, nowDays: ReadonlyArray<{ day: string; n: number; hit: number }>,
+  snapRows: ReadonlyArray<{ day: string; value: number | string | null; n: number | string | null }>): ReplyCompletionGap {
+  const inWin = (d: string) => d >= now.from && d <= now.to;
+  const a = new Map<string, string>(), b = new Map<string, string>();
+  for (const r of nowDays) if (inWin(r.day) && !a.has(r.day)) a.set(r.day, `${r.n}/${r.hit}`);
+  for (const r of snapRows) {
+    if (!inWin(r.day) || b.has(r.day)) continue;
+    const n = Number(r.n ?? 0), v = r.value == null || r.value === "" ? NaN : Number(r.value);
+    b.set(r.day, n > 0 && Number.isFinite(v) ? `${n}/${Math.round((v / 100) * n)}` : "0/0");
+  }
+  const daysDiffer = [...new Set([...a.keys(), ...b.keys()])].filter((d) => (a.get(d) ?? "0/0") !== (b.get(d) ?? "0/0")).sort();
+  return { gapPt: now.rate == null || snap.rate == null ? null : Math.round((now.rate - snap.rate) * 10) / 10, nDiff: now.n - snap.n, hitDiff: now.hit - snap.hit, daysDiffer };
+}
+/** 28日の窓の竹内さんの番の判定を読む（判定のある番だけ・読むのは時刻・判定・会話の3列・1,000行で切れないよう頁で読む） */
+export async function readReplyMatchTurns(sb: SupabaseClient, mainDay: string, span = COMPLETION_WINDOW_DAYS): Promise<TurnVerdict[]> {
+  const fromIso = new Date(Date.parse(`${replyCompletionFrom(mainDay, span)}T00:00:00+09:00`)).toISOString();
+  const toIso = new Date(Date.parse(`${mainDay}T00:00:00+09:00`) + D).toISOString();
+  const rows = await fetchAllRows<{ conversation_id: string; customer_turn_at: string; verdict: string | null }>((f, t) => sb.from("line_watch_turns")
+    .select("conversation_id, customer_turn_at, verdict").eq("verdict_detail->>staff_writer", "takeuchi").not("verdict", "is", null).neq("verdict", "na")
+    .gte("customer_turn_at", fromIso).lt("customer_turn_at", toIso).order("id").range(f, t), { label: "line_watch_turns（28日の一致）" });
+  return rows.map((r) => ({ at: r.customer_turn_at, verdict: r.verdict, conv: r.conversation_id }));
 }
 
 /** 14日の窓（主の日の次の JST 0時で切る・combo-daily の comboDaily(day, 14) と同じ線） */

@@ -166,9 +166,12 @@ export const PATTERN_BOOK: readonly PatternEntry[] = [
     ],
     missedWhy: "物差しの正本（どの数が正か）を決める所が無かった",
     found: "試験の費用の3つの数え方（#1625）", foundAt: "2026-12-24",
-    kb: ["fb274b38"], items: [1625],
-    guard: "正は llm_usage_logs・試験の回の記録は照らし（#1625）",
-    domains: [],
+    kb: ["fb274b38"], items: [1625, 1970],
+    guard: "正は llm_usage_logs・試験の回の記録は照らし（#1625）／28日の一致は今の判定から数え、日ごとの行の足し算は差だけ見る（#1970）",
+    domains: [
+      // 2026-12-28 統括役（#1970）: 28日の一致が日ごとの古い行の足し算で 72.5%・今の判定では 68.5%（判定し直しと書き手の直しが入らない）
+      { area: "返信", how: { kind: "metric", metric: "reply_match_28d:snapshot_gap", writer: "scripts/self-improve.ts", scope: "takeuchi", dir: "down" }, ja: "28日の一致の今の判定と日ごとの行の足し算の差（pt）", since: "2026-12-28" },
+    ],
     next: [
       { area: "費用", ja: "試験の費用の3つの数え方の差を毎朝数える", item: 1625 },
       { area: "返信", ja: "返信の一致の数え方（reply_match と owner_model の文）の差" },

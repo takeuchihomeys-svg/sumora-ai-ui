@@ -179,7 +179,7 @@ export const EXAM_THINKING_PRINCIPLES: ReadonlyArray<ExamPrinciple> = [
     // 2026-12-28 統括役（#1601 ①・KB c172733e）: 数の元を「まだ無い」から型の帳面に。正本 scripts/lib/pattern-book.ts（型→分野→今ある物差し）・
     //   数＝当てた（型・分野）の組のうち物差しが7日に書かれた（試験はファイルがある）組・直近の動き＝7日に新しく当てた分野
     sources: [{ kind: "db", table: "quality_daily（型の帳面 scripts/lib/pattern-book.ts の物差し・8日）・関所の試験のファイル" }],
-    parts: ["#1601 ① 型の帳面 scripts/lib/pattern-book.ts（12/28・統括役・型 13・当てた組 18）", "#1601 ② found_gap を閉じる時の4点・型ごとの再発の線と赤・同じ型が3回で土台の行を柱へ（c172733e ③④）"],
+    parts: ["#1601 ① 型の帳面 scripts/lib/pattern-book.ts（12/28・統括役・型 13・当てた組 19・T5 × 返信は #1970）", "#1601 ② found_gap を閉じる時の4点・型ごとの再発の線と赤・同じ型が3回で土台の行を柱へ（c172733e ③④）"],
     owner: "統括役",
     next: "0 や止まりの時は、帳面の物差しが7日書かれているか（内訳の「書かれていない組」）と、7日に新しく当てた分野があるかを見る。#1601 ②: 型ごとの再発の線と赤・found_gap を閉じる時の4点（なぜ3段・なぜ見つからなかったか・同じ型を全体で数えた数・見張りの1行）",
   },

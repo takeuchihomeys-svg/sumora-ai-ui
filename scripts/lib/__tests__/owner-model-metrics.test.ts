@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/owner-model-metrics.test.ts（全 PASS で exit 0）。値は全部作り物（本物の会話・問いの値は使わない）
 import {
   rateSe, questionHitMetric, askedWithRecommendation, takeuchiTurnMetric, windowDiff, ownerModelLine, ownerModelRows, bothFromRow, ownerModelWindow,
-  OWNER_MODEL_PDCA, type OwnerQRow, replyCompletionOf, replyCompletionLine, replyCompletionFrom,
+  OWNER_MODEL_PDCA, type OwnerQRow, replyCompletionOf, replyCompletionLine, replyCompletionFrom, replyMatchDaysOf, replyCompletionGapOf, type TurnVerdict,
 } from "../owner-model-metrics";
 
 let pass = 0, fail = 0;
@@ -102,6 +102,40 @@ ok("前の行が無い・0番は null", bothFromRow(null) === null && bothFromRo
   ok("完成: 行が無い＝—・番が少ない", replyCompletionLine(replyCompletionOf([], "2026-12-23")).startsWith("- 返信の完成の目安: 竹内さんとの一致 直近4週間 —（0番）／目標90%｜C 確かめ: 番が少ない"));
   // 読む側（self-improve の .gte("day", from)）と数える側の初めの日が同じ（月をまたぐ・28日＝主の日を含めて28日）
   ok("完成: 窓の初めの日は主の日を含めて28日（月・年をまたいでも同じ線）", replyCompletionFrom("2026-12-23") === "2026-11-26" && replyCompletionFrom("2027-01-05") === "2026-12-09" && replyCompletionOf([], "2027-01-05").from === "2026-12-09");
+}
+
+// 2026-12-28 統括役（台帳 #1970・型 T5 × 返信）: 28日の一致は今の判定から数える・日ごとの行の足し算は差だけ見る
+{
+  const T = (at: string, verdict: string | null, conv = "c0000001-0000-0000-0000-000000000000"): TurnVerdict => ({ at, verdict, conv });
+  // 日の切れ目は JST（UTC 15:00 で次の日）・na と判定の無い番は数えない・same_meaning は一致・試しの会話（YUMA）は外す
+  const d1 = replyMatchDaysOf([
+    T("2026-12-10T14:59:00Z", "same"), T("2026-12-10T15:00:00Z", "different"), T("2026-12-10T15:30:00Z", "same_meaning"),
+    T("2026-12-10T16:00:00Z", "na"), T("2026-12-10T16:10:00Z", null), T("2026-12-10T16:20:00Z", "same", "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7"),
+    T("こわれた時刻", "same"),
+  ]);
+  ok("今の判定: JST の日で分ける（12/10 23:59 は 12/10・12/11 0:00 は 12/11）・新しい日から", d1.map((r) => `${r.day}:${r.hit}/${r.n}`).join(",") === "2026-12-11:1/2,2026-12-10:1/1", d1);
+  ok("今の判定: na・判定の無い番・試しの会話・壊れた時刻は数えない", d1.reduce((s, r) => s + r.n, 0) === 3, d1);
+  // 本番の形（12/28 05時の読み）: 日ごとの行は 37/51＝72.5%・今の表は 37/54＝68.5%（11/29 の4番が従業員に直り、判定し直しで外れが3番・一致が4番増えた形）
+  const snapRows = [
+    { day: "2026-12-26", value: 50, n: 2 }, { day: "2026-12-12", value: 100, n: 2 }, { day: "2026-12-10", value: 50, n: 14 }, { day: "2026-12-06", value: 50, n: 2 },
+    { day: "2026-11-29", value: 100, n: 4 }, { day: "2026-12-01", value: 80, n: 25 }, { day: "2026-12-02", value: 100, n: 2 },
+  ];
+  const snap = replyCompletionOf(snapRows, "2026-12-26");
+  const turns: TurnVerdict[] = [];
+  const add = (day: string, hit: number, miss: number) => { for (let i = 0; i < hit; i++) turns.push(T(`${day}T03:00:00Z`, i % 2 ? "same" : "same_meaning")); for (let i = 0; i < miss; i++) turns.push(T(`${day}T04:00:00Z`, i % 2 ? "partial" : "different")); };
+  add("2026-12-26", 1, 1); add("2026-12-12", 2, 2); add("2026-12-10", 9, 7); add("2026-12-06", 2, 1); add("2026-12-01", 21, 6); add("2026-12-02", 2, 0);
+  const nowDays = replyMatchDaysOf(turns);
+  const now = replyCompletionOf(nowDays, "2026-12-26");
+  ok("本番の形: 日ごとの行の足し算は 72.5%（37/51）", snap.rate === 72.5 && snap.n === 51 && snap.hit === 37, snap);
+  ok("本番の形: 今の判定は 68.5%（37/54）＝後から付いた判定と直った書き手が入る", now.rate === 68.5 && now.n === 54 && now.hit === 37, now);
+  const gap = replyCompletionGapOf(now, snap, nowDays, snapRows);
+  ok("差: −4pt・番 +3・一致 ±0・数が違う日は窓の中の5日（11/29 は従業員に直って今は0番）", gap.gapPt === -4 && gap.nDiff === 3 && gap.hitDiff === 0 && gap.daysDiffer.join(",") === "2026-11-29,2026-12-01,2026-12-06,2026-12-10,2026-12-12", gap);
+  const same = replyCompletionGapOf(snap, snap, [{ day: "2026-12-26", n: 2, hit: 1 }, { day: "2026-12-12", n: 2, hit: 2 }, { day: "2026-12-10", n: 14, hit: 7 }, { day: "2026-12-06", n: 2, hit: 1 }, { day: "2026-11-29", n: 4, hit: 4 }, { day: "2026-12-01", n: 25, hit: 20 }, { day: "2026-12-02", n: 2, hit: 2 }], snapRows);
+  ok("差: 同じ数なら 0・数が違う日なし（読み直しが要らない日は赤にしない）", same.gapPt === 0 && same.nDiff === 0 && same.daysDiffer.length === 0, same);
+  const outWin = replyCompletionGapOf(now, snap, [...nowDays, { day: "2026-10-01", n: 9, hit: 0 }], [...snapRows, { day: "2026-10-02", value: 0, n: 9 }]);
+  ok("差: 窓の外（28日より前）の日は数が違っても数えない", outWin.daysDiffer.length === 5, outWin);
+  // わざと壊す: 日ごとの行の足し算を今の数として使う（前の形）と、本番の形で今の判定の 68.5% にならない
+  ok("壊れた形（前の形）を止める: 日ごとの行の足し算は今の判定と割れる", replyCompletionOf(snapRows, "2026-12-26").rate !== now.rate);
 }
 
 console.log(`owner-model-metrics: PASS ${pass} / FAIL ${fail}`);

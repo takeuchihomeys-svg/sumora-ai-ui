@@ -38,12 +38,12 @@ t("物差しの書き手のファイルがあり、物差しの頭を書いて�
 t("帳面が読む物差しは重ならない名前の一覧（流れの点検はこの一覧だけを読む）", () => {
   const ms = patternBookMetrics();
   assert.equal(new Set(ms).size, ms.length);
-  assert.equal(ms.length, 16);
+  assert.equal(ms.length, 17); // 12/28 #1970 で T5 × 返信（reply_match_28d:snapshot_gap）を足した
   assert.ok(ms.includes("backdata:missing_turns") && ms.includes("brain:material_timeout:near_opinion"));
 });
-t("当てた分野の無い型も行に残す（T5・T7・T9 は次に当てる分野だけ）", () => {
+t("当てた分野の無い型も行に残す（T7・T9 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた）", () => {
   const empty = PATTERN_BOOK.filter((p) => !p.domains.length).map((p) => p.key);
-  assert.deepEqual(empty, ["T5", "T7", "T9"]);
+  assert.deepEqual(empty, ["T7", "T9"]);
   for (const k of empty) assert.ok(PATTERN_BOOK.find((p) => p.key === k)!.next.length > 0, k);
 });
 
@@ -104,8 +104,12 @@ t("型の内訳: 当てたのに書かれていない分野は「当てた分野
   assert.ok(f0.sub![0].note!.startsWith("当てた分野 6 は7日書かれていない"), f0.sub![0].note);
   const f1 = patternBookFact(rows, { nowMs: NOW, testExists: testOn, book: book1 });
   assert.ok(f1.sub![0].note!.includes("書かれていない: DB"), f1.sub![0].note);
-  const t5 = patternBookFact([], { nowMs: NOW, testExists: () => false }).sub!.find((x) => x.ja.startsWith("T5 "))!;
-  assert.ok(t5.note!.startsWith("当てた分野なし・次: 費用"), t5.note);
+  const subs = patternBookFact([], { nowMs: NOW, testExists: () => false }).sub!;
+  const t7 = subs.find((x) => x.ja.startsWith("T7 "))!;
+  assert.ok(t7.note!.startsWith("当てた分野なし・次: 改善の流れ"), t7.note);
+  // 12/28 #1970: T5 は返信に当てた＝書かれていない時は「当てた分野 1 は7日書かれていない（返信）」と言う（当てた分野なしと言わない）
+  const t5 = subs.find((x) => x.ja.startsWith("T5 "))!;
+  assert.ok(t5.note!.startsWith("当てた分野 1 は7日書かれていない（返信）"), t5.note);
 });
 t("試験の組はファイルがある時だけ生きている", () => {
   const st2 = patternPairStates(rows, { nowMs: NOW, testExists: () => false, book: book1 });
