@@ -96,15 +96,18 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
       // 2026-11-07 統括役の条件 ③: 申込の書類以降の番の文は渡さない（DeepSeek の線 loadDeepseekCutoff と同じ線・読めない時も渡さない）
       const { loadDeepseekCutoff, NO_CUTOFF } = await import("@/app/lib/post-apply");
       // NEAR_OPINION_PARALLEL=on: 表示名の読み（同じ URL）を申込の線の読みと同時に始める（使うのは線の内側の時だけ）
-      const convEarly = parallel && m?.text ? Promise.resolve(sb.from("conversations").select("customer_name").eq("id", m.conversation_id).maybeSingle()).catch(() => ({ data: null })) : null;
+      const convEarly = parallel && m?.text ? Promise.resolve(sb.from("conversations").select("customer_name, call_name").eq("id", m.conversation_id).maybeSingle()).catch(() => ({ data: null })) : null;
       const cut = m ? await loadDeepseekCutoff(sb as unknown as Parameters<typeof loadDeepseekCutoff>[0], m.conversation_id) : null;
       const okByCut = cut === NO_CUTOFF || (typeof cut === "string" && !!m && Date.parse(m.created_at) > Date.parse(cut));
       if (m?.text && okByCut && !APPLY_DOCS_RE.test(m.text)) {
-        const { data: conv } = convEarly ? await convEarly : await sb.from("conversations").select("customer_name").eq("id", m.conversation_id).maybeSingle();
+        const { data: conv } = convEarly ? await convEarly : await sb.from("conversations").select("customer_name, call_name").eq("id", m.conversation_id).maybeSingle();
         const { maskPII } = await import("@/app/lib/pii-mask");
-        const { customerNameTokens, maskCustomerNames } = await import("@/app/lib/compose-name-mask");
-        const tokens = customerNameTokens([(conv as { customer_name?: string | null } | null)?.customer_name ?? null]);
-        tText = maskContactBits(maskPII(maskCustomerNames(m.text, tokens)));
+        // 2026-12-27 統括役: 表示名だけでは竹内さんの文の頭の「〇〇さん」（呼び名・かな・英字）が残り、他のお客様の名前がブレインの材料に入り得た
+        //   （頭の名前が表示名に無い竹内さんの送信 149通／71会話）。手本の表（11/04）と同じ伏せ＝compose-name-mask の1か所を通す
+        const { otherCustomerNameTokens, maskOtherCustomerNames } = await import("@/app/lib/compose-name-mask");
+        const cv = conv as { customer_name?: string | null; call_name?: string | null } | null;
+        const tokens = otherCustomerNameTokens({ customerName: cv?.customer_name ?? null, callName: cv?.call_name ?? null, staffTexts: [m.text] });
+        tText = maskContactBits(maskPII(maskOtherCustomerNames(m.text, tokens)));
         if (/^\s*\[(?:画像|スタンプ)\]\s*$/.test(tText)) tText = null;
       }
     } catch { tText = null; }
