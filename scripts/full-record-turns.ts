@@ -9,6 +9,9 @@
 //   前の表と比べる: --compare=<前の turns-<日>.jsonl>（同じ番の前と後で悪くなった番・良くなった番を数える＝答え合わせ）
 // 実行: npx tsx --env-file=.env.local scripts/full-record-turns.ts [--convs=<頭8字,…>] [--max-conv=N] [--out=<dir>] [--force] [--compare=<path>]
 //   全部の会話を読む（会話ごとに messages・AIX・判断・結果・申込の門・お客様の状態の材料）。JST 9〜22時は流さない（--convs の時と --force は流す）
+// 2026-12-28 W2（#1941 ⑦・統括役「⑦ のコードは OK…スイッチは既定 off」）: FULL_RECORD_FLOW_LINE=on で流れの線（app/lib/turn-flow-line.ts・申込・成約の記録だけ）の欄
+//   flowLine・flowMark を足し、伏せの線（scope）で外した番に場所を付ける（記録の申込の後＝applying／成約の後＝won・まだ申込の前＝地図に当てる）。
+//   scope・status・文（turnText）・候補・一致は変えない＝試験・解かせる番・LLM の材料の選びは伏せの線のまま。off は今までと同じ形（欄も読みも足さない）
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +29,7 @@ import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId } from "../app/lib/apply-
 import { currentMapVersion, mapDriftOf, type MapDrift, type MapTurnLike } from "./lib/route-map-version";
 import { loadTurnApplicationRecords } from "../app/lib/turn-application-gate-server";
 import { turnApplicationReason } from "../app/lib/turn-application-gate";
+import { flowLineOn, flowLineRecordsOf, flowLineOf, flowLinePlaceOf, type FlowLine, type FlowMark } from "../app/lib/turn-flow-line";
 import { TEST_CONVERSATION_IDS } from "../app/lib/test-conversations";
 
 const argv = process.argv.slice(2);
@@ -63,6 +67,8 @@ async function main() {
   if (h >= 9 && h < 22 && !CONVS.length && !argv.includes("--force")) throw new Error("JST 9〜22時は全件を読まない（--convs=<頭8字> で数会話・--force で外す）");
   const t0 = Date.now();
   const skip = new Set<string>(TEST_CONVERSATION_IDS);
+  const FLOW_LINE = flowLineOn(); // #1941 ⑦: 既定 off
+  if (FLOW_LINE) console.log("流れの線: on（申込・成約の記録で、伏せの線の外の番に場所を付ける・scope と文の扱いは変えない）");
   const fd = await firstDates();
   // 竹内さんの記録（takeuchi_records の3種類）と、竹内さんの通がある会話
   const recsAll = await fetchAllRows<Rec>((a, b) => sb.from("takeuchi_records").select("kind, said_at, scene, scene_raw, source_table, conversation_id").in("kind", ["sent_line", "pressed_aix", "edited_draft"]).is("retired_at", null).order("id").range(a, b), { label: "takeuchi_records" });
@@ -92,14 +98,17 @@ async function main() {
   for (let ci = 0; ci < convs.length; ci++) {
     const c = convs[ci];
     if (ci && ci % 25 === 0) console.log(`  … ${ci}/${convs.length}（${Math.round((Date.now() - startedAt) / 1000)}秒）`);
-    const [mR, aR, dR, dealR] = await Promise.all([
+    const [mR, aR, dR, dealR, evR] = await Promise.all([
       fetchAllRows<MsgRow>((a, b) => sb.from("messages").select("sender, text, created_at, staff_writer, staff_writer_source, is_aix_generated, line_message_id, image_url, image_expires_at").eq("conversation_id", c).order("created_at").range(a, b), { label: "messages" }),
       fetchAllRows<CustomerStateAixRow & { aix_type: string | null; sent_at: string | null; created_at: string }>((a, b) => sb.from("aix_usage_logs").select("aix_type, check_pattern, created_at, sent_at, line_message_id, generated_text, property_names, prop_statuses, estimate_sent, template_name").eq("conversation_id", c).not("sent_at", "is", null).order("created_at").range(a, b), { label: "aix_usage_logs" }),
       fetchAllRows<{ created_at: string; sg: string | null; cp: string | null }>((a, b) => sb.from("brain_decision_logs").select("created_at, sg:digest->>sg, cp:digest->>cp").eq("conversation_id", c).order("created_at").range(a, b), { label: "brain_decision_logs" }),
       sb.from("deal_outcomes").select("viewing_at, viewing_held_at, applied_at, screening_at, won_at, lost_at, result, lost_type").eq("conversation_id", c),
+      // #1941 ⑦: 流れの線の記録（on の時だけ読む・申込と成約の出来事）
+      FLOW_LINE ? sb.from("outcome_events").select("kind, at").eq("conversation_id", c).in("kind", ["applied", "won"]) : Promise.resolve({ data: [] as Array<{ kind: string | null; at: string | null }>, error: null }),
     ]);
     const msgs = mR, aix = aR;
     const deals = ((dealR.data ?? []) as DealLite[]);
+    const flowRec = FLOW_LINE ? flowLineRecordsOf(deals, ((evR as { data?: unknown } | null)?.data ?? []) as Array<{ kind: string | null; at: string | null }>) : null;
     const end = convEndOf(deals);
     const turns = fullTurnsOf(msgs, aix);
     unknownWriterTurns += fullTurnsOf(msgs, aix, { writer: null }).length;
@@ -147,6 +156,19 @@ async function main() {
           catch { hole = "地図に当てられない"; }
         }
       }
+      // 2026-12-28 作業員W2（#1941 ⑦・FULL_RECORD_FLOW_LINE・既定 off）: 流れの線。伏せの線（scope）で外した番だけに場所を付ける:
+      //   記録の申込の後＝applying／成約の後＝won（印 after）・記録ではまだ申込の前＝地図に当てる（印 between）。付けるのは駅と分かれ道だけで、
+      //   文（turnText）・候補・一致・穴・型・内覧までの日数は付けない（scope は post_apply のまま＝試験・解かせる番・材料の選びは今まで通り外す）
+      let flowLine: FlowLine | null = null, flowMark: FlowMark | null = null;
+      if (flowRec) {
+        flowLine = flowLineOf(tAt, flowRec);
+        const fp = flowLinePlaceOf(scope, flowLine);
+        flowMark = fp.mark;
+        if (fp.station) { station = fp.station; branch = null; }
+        else if (fp.locate && input && !t.burstImageLost) {
+          try { const r = locateAt(input, T, false, followup ? { lastStaffAt: t.prevOursAt } : {}); station = r.loc.node; branch = r.loc.branch ?? null; } catch { station = null; branch = null; }
+        }
+      }
       const gaps = materialGapsAt(T, fd);
       const idxLast = msgs.findIndex((m) => m.created_at === t.lastCustAt);
       const beyondLoader = idxLast >= 0 && msgs.length - idxLast > CUSTOMER_STATE_MESSAGE_LIMIT;
@@ -165,6 +187,7 @@ async function main() {
         act: t.act, handInvite: t.handInvite, aim: aimOfAct(t.act, t.handInvite),
         nextCustH: nextCust ? r1((Date.parse(nextCust.created_at) - tAt) / 3_600_000) : null, nextTurnH: k + 1 < turns.length ? r1((Date.parse(turns[k + 1].at) - tAt) / 3_600_000) : null,
         next: nm, end: end.end,
+        ...(flowRec ? { flowLine, flowMark } : {}), // #1941 ⑦（on の時だけ欄を足す＝off は今までと同じ形）
       });
     }
     myRecs.forEach((r, ri) => { recStatus.push({ scene: r.scene ?? "(なし)", kind: r.kind, status: recTurn[ri] < 0 ? "番に入らない" : rowsHere[recTurn[ri]].status }); unitRecs.push(r); unitKeys.push(recTurn[ri] < 0 ? null : `${c}|${recTurn[ri]}`); });
@@ -182,6 +205,10 @@ async function main() {
   // 集計（本文なし）
   const by = (f: (x: TurnOut) => string | string[]) => { const m: Record<string, number> = {}; for (const x of turnsOut) { const v = f(x); for (const k of Array.isArray(v) ? v : [v]) inc(m, k); } return m; };
   const inS = turnsOut.filter((x) => x.scope === "in");
+  if (FLOW_LINE) {
+    const post = turnsOut.filter((x) => x.scope === "post_apply"), af = post.filter((x) => x.flowMark === "after"), bt = post.filter((x) => x.flowMark === "between");
+    console.log(`流れの線（#1941 ⑦）: 伏せの線の外の番 ${post.length}・記録の申込の後 ${af.length}（applying ${af.filter((x) => x.station === "applying").length}・won ${af.filter((x) => x.station === "won").length}）・まだ申込の前 ${bt.length}（地図に当てた ${bt.filter((x) => !!x.station).length}）・段が分からない ${post.filter((x) => !x.flowMark).length}`);
+  }
   // 2026-12-25 W2（点検 2・3）: 場面ごとの数は番と会話で（場面はお客様の束の文から＝答えから作らない）。記録の行の場面（takeuchi_records.scene）は押した AIX の種類から作る行があるので使わない
   const sceneStatus: Record<string, Record<string, number>> = {};
   for (const x of turnsOut) { const s = (sceneStatus[String(x.scene ?? "(なし)")] ??= {}); inc(s, x.status); }
