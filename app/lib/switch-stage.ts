@@ -595,6 +595,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "STRATEGY_TABLE_LINE", defaultStage: { kind: "off" } }, // 2026-12-27 W1（同上）: 作戦の表の候補（今の位置の葉を竹内さんのこの駅の一手の多い順に 進める2・待つ2）を申込までの地図の文の後ろに（route-map-extras.withRouteMapExtras・apply-route-map の包み・印 route_strategy＝候補の数）。off は今と1字も同じ
   { name: "ROUTE_ARMS_LINE", defaultStage: { kind: "off" } }, // 2026-12-27 W1（同上）: 駅の中の分かれ道（腕）の1行と時刻で送る手（番への返しにはしない）を同じ所に（apply-route-map の routeArmOf・routeTimedArmsOf・印 route_arm）。off は今と1字も同じ
   { name: "SCENE_TREE_LINE", defaultStage: { kind: "off" } }, // 2026-12-27 W1（同上）: 大きな地図の木（竹内さんの全部の記録の駅ごとの内覧・申込の割合と申込まで行った番の一手・scripts/build-route-record-snapshot.ts の写し route-record-snapshot・印 scene_tree＝読んだ節の深さ）を同じ所に。off は今と1字も同じ
+  { name: "EXT_SNAP_POLL_ABORT", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W2（竹内さん「シンガポールにしてたやつ…エラー起きてるはず」・KB 14097f34）: 拡張の心拍 GET /api/extension-snapshots?poll=1 の DB の3本を1つの締め切り 6秒で切り 200＋error（12/23 夜の60秒の時間切れ6回は Supabase 全体の詰まり・拡張は 8秒で切っている＝見える事は同じ・返信の材料に触らない＝既定 all・=off で今の形・extension-snapshots.snapPollAbortOn・入れ物の外で読む）
 ];
 
 /** コードの既定を on にした部品の「版の変わり目」（その既定が入った commit の日・JST）。brain_switch_versions に出ない物の all に上がった日 */
