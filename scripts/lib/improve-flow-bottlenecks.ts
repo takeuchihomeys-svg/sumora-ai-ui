@@ -16,7 +16,7 @@
 //     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 // 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
-import { lowNStreak, OWNER_TURN_MEASURES } from "./stall-detectors";
+import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
@@ -169,6 +169,8 @@ export type FlowFacts = {
   tscDaily?: { day: string | null; n: number | null; notifiedDay: string | null } | null;
   /** 2026-12-27 統括役（#1939）: 試験の作業ツリー（exam-night）が、そこで試験を流している最中に動いた回（直近 days 日・reflog と conductor.log・stall-detectors の movesDuringRuns）。読めなければ null */
   examWorktreeMoves?: { moves: Array<{ atMs: number; what: string; label: string }>; spans: number; days: number } | null;
+  /** 2026-12-27 統括役（#1951）: 直近 days 晩の夜の基準と2つ目の目（OpenAI）の「積んだ」「流す:」の回数（係の conductor.log・stall-detectors の nightBaseOnceOf）。読めなければ null */
+  nightBaseOnce?: { nights: NightBaseOnceNight[]; days: number } | null;
   /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
    *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
@@ -672,6 +674,15 @@ export function examWorktreeMovesVerdict(f: FlowFacts["examWorktreeMoves"]): { s
   if (!f.moves.length) return { state: "ok", why: `直近${f.days}日・exam-night で流した ${f.spans}本の間に作業ツリーの動きは無い` };
   const ex = f.moves.slice(-3).map((m) => `${fixMd(m.atMs)} ${m.what.replace(/\b([0-9a-f]{9})[0-9a-f]{31}\b/g, "$1").slice(0, 44)}（${m.label}）`).join("・");
   return { state: "bad", why: `直近${f.days}日・exam-night で試験を流している最中に作業ツリーが ${f.moves.length}回動いた（${ex}）＝1回の試験の中で前と今のコードの版が混ざる` };
+}
+
+/** 2026-12-27 統括役（#1951）: 夜の基準と2つ目の目（OpenAI）が1晩に1本だけ積まれ・流れている（2本ずつだと同じ試験に2回費用がかかる・12/09 の夜の基準は2回流れた） */
+export function nightBaseOnceVerdict(f: FlowFacts["nightBaseOnce"]): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "係の conductor.log を読めなかった（このPCでない？）" };
+  const md = (d: string) => d.slice(5).replace("-", "/");
+  const bad = f.nights.filter((n) => n.baseQueued > 1 || n.oaQueued > 1 || n.baseRan > 1 || n.oaRan > 1);
+  if (!bad.length) return { state: "ok", why: `直近${f.days}晩: 夜の基準と2つ目の目は1晩1本（${f.nights.length ? f.nights.map((n) => `${md(n.day)} 積んだ ${n.baseQueued}・${n.oaQueued}`).join("／") : "積んだ晩なし"}）` };
+  return { state: "bad", why: `直近${f.days}晩で2本ずつの晩 ${bad.length}（${bad.map((n) => `${md(n.day)} 夜の基準 積んだ ${n.baseQueued}・流れた ${n.baseRan}／2つ目の目 積んだ ${n.oaQueued}・流れた ${n.oaRan}`).join("・")}）＝同じ試験に2回費用がかかる` };
 }
 
 /** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
@@ -1500,6 +1511,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "動かしたのがタスクスケジューラの run.cmd（毎時 :29／:59 の checkout）なら台帳 #1939（直し方は竹内さんが選ぶ・run.cmd とタスクは統括役が変えない）。それまで main への push は exam-night で試験が流れていない時にし、すぐ exam-night を早送りする（run.cmd の checkout が空振りになる）。統括役の push の後の早送り（merge origin/main）なら、早送りの前に .claimed と「流す:」を見て流れていない時だけにする（12/26 08:12・12/27 10:53 に統括役が2回動かした）。係の早送り（syncExamWorktree）は「流す:」の前なので数えない",
     judge: (f) => examWorktreeMovesVerdict(f.examWorktreeMoves),
+  },
+  {
+    // 2026-12-27 統括役（台帳 #1951）: 12/27 21:00:11 に main の係と remote-1 の係が夜の基準と2つ目の目（OpenAI）を2本ずつ積んだ
+    //   （札 EXAM_NIGHT_BASE_CLAIM は記録だけの既定のまま・12/09・12/11・12/12 と同じ形）。後の写し2本は統括役が exam-queue/withdrawn へ移した（消していない）。
+    //   直し: 札の既定を on（scripts/lib/exam-night-base-claim.ts）。直した後も2本ずつに戻ったら赤（3晩で消える）
+    id: "night_base_once",
+    label: "夜の基準と2つ目の目（OpenAI）が1晩に1本だけ積まれ、流れている",
+    must: "直近3晩、係の conductor.log で night-base-<日> と night-oa-<日> の「積んだ」と「流す:」がどちらも1晩1回以下",
+    owner: "統括役",
+    next: "2本ずつ積まれた: 試験の係の env が EXAM_NIGHT_BASE_CLAIM=warn／off になっていないか（既定 on）・claim-locks/night-base-<日>.lock と exam-cache/night-base-claim.jsonl を見る。流れる前なら後の写しを exam-queue/withdrawn へ移す（消さない）。2回流れた: 結果の行と費用を見て片方を外す",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 1951,
+    judge: (f) => nightBaseOnceVerdict(f.nightBaseOnce),
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),

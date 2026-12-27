@@ -58,6 +58,13 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   exam_matmiss_one_leg: "not_shipped",
   // 12/27 統括役（#1939）: 試験の最中に exam-night が動いた＝止める守り（run.cmd の1行・係の早送りの守り）がまだ無い（直し方は竹内さんの選び待ち）
   exam_worktree_still: "not_built",
+  // 12/27 21:38 の流れの点検で「型なし」に出た2つ（統括役 #1888・#1952）
+  //   絶対リストの今が本当の今と違う・今が24時間動かない・1人1つを越えた＝並べる持ち主（統括役）と作業員の手が止まっている（理由の文の「止まり」で別の型に当てない）
+  must_do_pillar_stall: "owner_stalled",
+  //   当てはめの輪が毎晩回らない＝毎晩の仕事に入っていない（12/25 の晩に手で1回回しただけ・係の晩の仕事に無い・#1721）
+  fit_loop_nightly: "not_built",
+  //   夜の基準と2つ目の目が1晩に2本積まれた・流れた＝作った札（EXAM_NIGHT_BASE_CLAIM）を記録だけの既定のまま on にしていなかった（#1951）
+  night_base_once: "not_on",
   // 12/27 06:57 の本番（朝の1枚）で「型なし」に出た3つ（朝の1行の「型の表に足す」から足した・統括役 #1888）
   //   結果のファイルはあるのに exam_runs に無い＝作った結果が DB につながっていない（係の鍵・起動し直し・入れ直し exam-runs-sync）。
   //   12/27 の spco-on-1227 は DB には 06:57:09 に入っていた＝係が依頼の終わりの書き込みを待たずに朝の1枚（同期 22分）に入った偽の赤（scripts/lib/pending-writes.ts で直した）

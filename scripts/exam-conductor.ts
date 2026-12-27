@@ -2539,7 +2539,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString(), note: "already" }));
         } else if (nb.due && nb.job && await (async () => {
           // 2026-12-12 晩 作業員R4（統括役 (E) 優先2）: 係が2つ同じ秒に積んでいた（12/09・12/11・12/12 に2本ずつ・2回流れた晩あり）。その日の札を wx で取る。
-          //   既定は記録だけ（EXAM_NIGHT_BASE_CLAIM=on で札が取れない係は積まない・=off で札を見ない）。scripts/lib/exam-night-base-claim.ts
+          //   2026-12-27 夜 統括役（#1951）: 既定を on（札が取れない係は積まない）にした・=warn で記録だけ（今まで通り積む）・=off で札を見ない。scripts/lib/exam-night-base-claim.ts
           try {
             const C = await import("./lib/exam-night-base-claim");
             const mode = C.nightBaseClaimMode(process.env);
@@ -2547,7 +2547,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             const claimed = C.claimNightBase(join(ROOT, "claim-locks"), nb.day, `pid ${process.pid}`);
             if (!claimed) {
               const go = C.nightBaseShouldEnqueue(mode, claimed);
-              log(`  ⚠ 夜の基準の札はもう取られている（${nb.day}・別の係が積んだ）: ${go ? "記録だけ・今まで通り積む（EXAM_NIGHT_BASE_CLAIM=on で積まない）" : "積まない"}`);
+              log(`  ⚠ 夜の基準の札はもう取られている（${nb.day}・別の係が積んだ）: ${go ? "記録だけ・今まで通り積む（EXAM_NIGHT_BASE_CLAIM=warn／off）" : "積まない（札は1晩1本・#1951）"}`);
               try { appendFileSync(join(examCacheRoot(), "night-base-claim.jsonl"), JSON.stringify({ at: new Date().toISOString(), day: nb.day, pid: process.pid, mode, enqueued: go }) + "\n"); } catch { /* 記録できなくても止めない */ }
               if (!go) writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString(), note: "claimed-by-other" }));
               return go;

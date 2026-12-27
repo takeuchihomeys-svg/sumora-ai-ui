@@ -176,6 +176,8 @@ const green: FlowFacts = {
   mustDo: { pillars: [{ id: 1783, title: "【絶対・柱8】やり切る仕組み: 決め", owner: "統括役" }],
     kids: [{ id: 1888, title: "子", stage: "testing", owner: "統括役", created_at: new Date(NOW - 5 * 3_600_000).toISOString(), progress_at: new Date(NOW - 3_600_000).toISOString(), parent_id: 1783, pillar_order: 0 }],
     wip: [{ id: 1888, title: "子", stage: "testing", owner: "統括役", parent_id: 1783 }] },
+  // 12/27 夜 統括役（#1951）: 夜の基準と2つ目の目が1晩1本ずつ積まれて流れた形
+  nightBaseOnce: { nights: [{ day: "2026-12-26", baseQueued: 1, oaQueued: 1, baseRan: 1, oaRan: 1 }], days: 3 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 

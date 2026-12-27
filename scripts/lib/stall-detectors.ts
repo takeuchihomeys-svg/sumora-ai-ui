@@ -460,3 +460,29 @@ export function movesDuringRuns(moves: ReadonlyArray<WorktreeMove>, spans: Reado
   for (const mv of moves) { const s = mine.find((x) => mv.atMs > x.startMs && mv.atMs < x.endMs); if (s) out.push({ ...mv, label: s.label }); }
   return out.sort((a, b) => a.atMs - b.atMs);
 }
+
+/** 2026-12-27 統括役（#1951）: 晩（依頼の名の日）ごとの夜の基準と2つ目の目（OpenAI）の「積んだ」「流す:」の回数 */
+export type NightBaseOnceNight = { day: string; baseQueued: number; oaQueued: number; baseRan: number; oaRan: number };
+/**
+ * 係の conductor.log の行から、直近 days 晩（JST の今日を入れて）の夜の基準と2つ目の目を積んだ回数と流した回数を数える（純・DB を読まない）。
+ *   12/27 の晩は 21:00:11 に main の係と remote-1 の係が2本ずつ積んだ（同じ名・同じ中身・上限 各 $12）。CRLF の行も同じに数える
+ */
+export function nightBaseOnceOf(lines: ReadonlyArray<string>, nowMs: number, days = 3): NightBaseOnceNight[] {
+  const by = new Map<string, NightBaseOnceNight>();
+  const get = (d: string): NightBaseOnceNight => { let x = by.get(d); if (!x) { x = { day: d, baseQueued: 0, oaQueued: 0, baseRan: 0, oaRan: 0 }; by.set(d, x); } return x; };
+  for (const raw of lines) {
+    const l = raw.replace(/\r$/, "");
+    let m = l.match(/夜の基準の依頼を積んだ: night-base-(\d{4}-\d{2}-\d{2})/);
+    if (m) { get(m[1]).baseQueued++; continue; }
+    m = l.match(/夜の2つ目の目（OpenAI）を積んだ: night-oa-(\d{4}-\d{2}-\d{2})/);
+    if (m) { get(m[1]).oaQueued++; continue; }
+    m = l.match(/流す: night-base-(\d{4}-\d{2}-\d{2})（/);
+    if (m) { get(m[1]).baseRan++; continue; }
+    m = l.match(/流す: night-oa-(\d{4}-\d{2}-\d{2})（/);
+    if (m) get(m[1]).oaRan++;
+  }
+  const J = 9 * 3_600_000;
+  const today = new Date(nowMs + J).toISOString().slice(0, 10);
+  const from = new Date(nowMs + J - (Math.max(1, days) - 1) * 86_400_000).toISOString().slice(0, 10);
+  return [...by.values()].filter((x) => x.day >= from && x.day <= today).sort((a, b) => a.day.localeCompare(b.day));
+}

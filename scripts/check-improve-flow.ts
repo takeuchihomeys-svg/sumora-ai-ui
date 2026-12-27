@@ -30,6 +30,7 @@ import { stationMapServable } from "../app/lib/station-miss-learn";
 import { stationLearnApplyFactOf, STATION_LEARN_DIR, STATION_LEARN_SUMMARY_FILE, type StationLearnApplyFact } from "../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445）: 確かな物だけ当てる毎朝の要約
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, mergeFamilyDays, familyStalls, writerWhereOf, FAMILY_RETIRE_DAYS, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { nightBaseOnceOf } from "./lib/stall-detectors"; // 12/27 統括役（#1951）: 夜の基準の二重の数え
 import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detectors"; // 2026-12-27 統括役（#1939）: 試験の最中の作業ツリーの動き・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
@@ -213,6 +214,13 @@ export function localExamWorktreeMoveFacts(nowMs = Date.now(), days = 7, cacheRo
   const spans = examRunSpans(log.split("\n"), nowMs).filter((s) => s.endMs >= since);
   const moves = movesDuringRuns(reflogMoves(reflog.split("\n")).filter((m) => m.atMs >= since), spans, "exam-night");
   return { moves, spans: spans.filter((s) => /[\\/]exam-night[\\/]?$/.test(s.cwd)).length, days };
+}
+
+/** 2026-12-27 統括役（#1951）: 係の conductor.log の末尾から、晩ごとの夜の基準と2つ目の目の「積んだ」「流す:」の回数を数える（読むだけ・DB を読まない）。読めなければ null */
+export function localNightBaseOnceFacts(nowMs = Date.now(), days = 3, cacheRoot = examCacheRoot()): FlowFacts["nightBaseOnce"] {
+  const log = tailText(join(cacheRoot, "exam-queue", "conductor.log"), 4_000_000);
+  if (!log) return null;
+  return { nights: nightBaseOnceOf(log.split("\n"), nowMs, days), days };
 }
 
 /** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
@@ -1244,6 +1252,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ruleVsBrain,
     matMissLegs, // 2026-12-27 作業員W2（#1698 頼み5）: 前の晩の組の試験で片方の脚だけ欠けた問題（exam_matmiss_one_leg）
     examWorktreeMoves: localExamWorktreeMoveFacts(), // 2026-12-27 統括役（#1939）: 試験の最中に exam-night が動いた回
+    nightBaseOnce: localNightBaseOnceFacts(), // 2026-12-27 統括役（#1951）: 夜の基準と2つ目の目の二重
     tscDaily: localTscDailyFacts(),
   };
 }
