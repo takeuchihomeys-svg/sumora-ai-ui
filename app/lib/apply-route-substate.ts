@@ -119,6 +119,15 @@ export const SUBSTATES: Substate[] = [
     plants: [], depth: 1, depthCount: [19, 10, 9], depthWhy: "日時が決まった後は答えて待つ番（19）が多く、内覧・申込に触れる番（10）は1〜2番先", lead: "答えるだけ 19・内覧 7・物件を送る 3・関係をつなぐ 3・申込で押さえる 3" },
   { id: "viewing_set_detail", at: "viewing_scheduled", label: "内覧の時間・場所・日時の変更の連絡", n: 14, turnAim: "時間・場所に答える・日時を合わせ直す", midAim: "内覧→申込（1〜2番先）", longAim: "内覧で決めて頂き申込へ",
     plants: [], depth: 1, depthCount: [6, 5, 3], depthWhy: "連絡に答える番（6）と、内覧へ誘い直す番（5）", lead: "答えるだけ 6・内覧 4・確かめた結果 1・物件を送る 1" },
+  // 12/28 作業員W2（#1966 ⓪-1 の続き・問い合わせ＝最初の客・同じ数え方）: 問い合わせ 106番: 条件 32・持ち込み 32・質問 11 を作った（場面なし 12・費用 9・申込 4・検討 4・了承 1・内覧 1 は作らない）。
+  //   10番未満の場面は ⓪-2（入れ子か駅×話題か）の比べの後に決める（統括役 12/28 4時台 (ア)）。深さが同じ数の時は浅い方（押さない側）。
+  //   申込に届いた回の割合: 条件 25%・持ち込み 41%・質問 64%。持ち込み 32番のうち分かれ道 持ち込み 10（その番は brought_vacancy も置ける＝重なりは ⓪-2 で決める）
+  { id: "inquiry_conditions", at: "inquiry", label: "問い合わせで条件を伝えてきた（探してほしい）", n: 32, turnAim: "条件を受け止め、探す約束（ピックアップしてお送りします）", midAim: "条件に合う物件を送る・見積へご案内（1〜2番先）", longAim: "信用を頂き、選んでもらう",
+    plants: [], depth: 3, depthCount: [2, 7, 23], depthWhy: "最初の条件は探す約束（18）で道を作る番が多く、見積へ誘う番（5）は1〜2番先", lead: "（確かめる・探す）約束 18・見積 5・物件を送る 2・条件を聞く 2・内覧 2" },
+  { id: "inquiry_brought", at: "inquiry", label: "問い合わせでお客様が物件を送ってきた（見積の入口）", n: 32, turnAim: "最大限割引の御見積書を送る（見積書送る）か、御見積書へご案内", midAim: "御見積書→内覧・申込（1〜2番先）", longAim: "持ち込みの物件で決めてもらう",
+    plants: [], depth: 2, depthCount: [1, 23, 8], depthWhy: "持ち込みの最初の通は見積で答える番（21）が多い（確かめた結果 5・約束 3）", lead: "見積 21・確かめた結果 5・（確かめる・探す）約束 3・内覧 2" },
+  { id: "inquiry_question", at: "inquiry", label: "問い合わせの最初の質問（物件・手続き・会社）", n: 11, turnAim: "答える（資料・会社の事実）・条件を伺う", midAim: "条件を伺い、物件を送る・内覧へ（1〜2番先）", longAim: "信用を頂き、選んでもらう",
+    plants: [], depth: 1, depthCount: [4, 3, 4], depthWhy: "答えるだけ（4）と長い道（4）が同じ数＝浅い方。内覧へ誘う番（3）もある", lead: "答えるだけ 4・内覧 3・条件を聞く 2・（確かめる・探す）約束 2" },
 ];
 /** 表の札だけの状態（近い過去の番の表＝バックデータの札にだけ使う・#1941 2d）。ブレインの材料の候補（substatesFor）には出さない＝本番の材料・受け渡しは1字も変わらない。
  *  候補に出すなら、ここから外す前に網（turn-aims-after の MATCH）と材料の試験を先に（統括役の決め） */
@@ -126,6 +135,7 @@ export const SUBSTATE_TABLE_ONLY: ReadonlySet<string> = new Set([
   "cost_initial_question",
   // #1966 ⓪-1（12/28）: 物件ピックアップ・内覧予定の場面から作った状態（11/12 の凍結を守る＝ブレインの材料・網には出さない）
   "pickup_waiting", "pickup_condition_add", "pickup_question", "pickup_brought", "pickup_cost_worry", "viewing_set_ack", "viewing_set_detail",
+  "inquiry_conditions", "inquiry_brought", "inquiry_question", // #1966 ⓪-1 の続き（12/28）: 問い合わせ
 ]);
 /**
  * 細かい状態の無かった駅の、場面から作った状態（#1966 ⓪-1・表の札だけ）: 駅 → 場面（turn-situation.turnSceneOf の場面＝全部の記録の scene）→ 状態の id。
@@ -135,6 +145,7 @@ export const SUBSTATE_TABLE_ONLY: ReadonlySet<string> = new Set([
 export const SUBSTATE_BY_SCENE: Readonly<Partial<Record<RouteNodeId, Readonly<Partial<Record<ReplyScene, string>>>>>> = {
   pickup: { ack: "pickup_waiting", conditions: "pickup_condition_add", question: "pickup_question", property_share: "pickup_brought", cost: "pickup_cost_worry" },
   viewing_scheduled: { ack: "viewing_set_ack", viewing: "viewing_set_detail" },
+  inquiry: { conditions: "inquiry_conditions", property_share: "inquiry_brought", question: "inquiry_question" },
 };
 /** 駅と場面から作った状態の id（作っていない駅・場面・場面なし・空は null。表の名前でない鍵（constructor・__proto__ 等）も null） */
 export function sceneSubstateOf(station: string | null | undefined, scene: string | null | undefined): string | null {

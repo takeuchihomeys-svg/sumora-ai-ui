@@ -67,14 +67,14 @@ t("形（悪い入力で止まる）: ゴールが駅に無い・駅と分かれ
 });
 t("形（どの駅にも細かい状態か「無しでよい訳」か「作る行」）: 無い駅・作ったのに残った作る行・訳・両方・空・駅でない名で止まる", () => {
   // 作る行を消すと、状態の無い駅が止まる
-  const a = mapShapeIssuesOf(shapeWith((s) => { delete s.subTodo.inquiry; }));
-  assert.ok(a.some((x) => x.includes("駅 inquiry に細かい状態も「無しでよい訳」も「作る行」も無い")), a.join("|"));
+  const a = mapShapeIssuesOf(shapeWith((s) => { delete s.subTodo.viewed; }));
+  assert.ok(a.some((x) => x.includes("駅 viewed に細かい状態も「無しでよい訳」も「作る行」も無い")), a.join("|"));
   // 状態を作った駅（置き場ができた）に作る行が残ると止まる＝作ったら外す
   const b = mapShapeIssuesOf(shapeWith((s) => { s.substates.push({ id: "viewed_new", at: "viewed" }); }));
   assert.ok(b.some((x) => x.includes("駅 viewed は細かい状態を作ったのに「作る行」が残っている")), b.join("|"));
   // 12/28 #1966 ⓪-1 で状態を作った駅（物件ピックアップ・内覧予定）に作る行を戻すと止まる
-  const b2 = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.pickup = "#1966"; s.subTodo.viewing_scheduled = "#1966"; }));
-  assert.ok(b2.some((x) => x.includes("駅 pickup は細かい状態を作ったのに「作る行」が残っている")) && b2.some((x) => x.includes("駅 viewing_scheduled は細かい状態を作ったのに「作る行」が残っている")), b2.join("|"));
+  const b2 = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.pickup = "#1966"; s.subTodo.viewing_scheduled = "#1966"; s.subTodo.inquiry = "#1966"; }));
+  assert.ok(["pickup", "viewing_scheduled", "inquiry"].every((n) => b2.some((x) => x.includes(`駅 ${n} は細かい状態を作ったのに「作る行」が残っている`))), b2.join("|"));
   const c = mapShapeIssuesOf(shapeWith((s) => { s.noSubOk.hearing = "訳"; }));
   assert.ok(c.some((x) => x.includes("駅 hearing は細かい状態があるのに「無しでよい訳」が残っている")), c.join("|"));
   const d = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.applying = "#1"; }));
@@ -83,16 +83,19 @@ t("形（どの駅にも細かい状態か「無しでよい訳」か「作る�
   assert.ok(e.some((x) => x.includes("駅 won の「無しでよい訳」が空")) && e.some((x) => x.includes("駅 viewed の「作る行」が空")), e.join("|"));
   const f = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.silent = "#1"; }));
   assert.ok(f.some((x) => x.includes("「無しでよい訳」「作る行」の silent が駅に無い")), f.join("|"));
-  // 足した駅（SUBSTATE_ALSO_AT）だけの駅も置き場は無い扱い（問い合わせは作る行のまま）・12/28 に物件ピックアップと内覧予定は作った
-  assert.ok(Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "inquiry") && Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "viewed"));
-  assert.ok(!Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "pickup") && !Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "viewing_scheduled"));
+  // 足した駅（SUBSTATE_ALSO_AT）だけの駅も置き場は無い扱い: 問い合わせの置き場の状態を外すと（足した駅の apply_screening_worry だけが残る）作る行が要る
+  const g = mapShapeIssuesOf(shapeWith((s) => { for (let i = s.substates.length - 1; i >= 0; i--) if (s.substates[i].at === "inquiry") s.substates.splice(i, 1); }));
+  assert.ok(g.some((x) => x.includes("駅 inquiry に細かい状態も「無しでよい訳」も「作る行」も無い")), g.join("|"));
+  // 12/28 に物件ピックアップ・内覧予定・問い合わせは作った（作る行は内覧後だけ）
+  assert.deepEqual(Object.keys(MAP_SUB_TODO), ["viewed"]);
+  assert.ok(["pickup", "viewing_scheduled", "inquiry"].every((n) => !Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, n)));
 });
 t("作る行・訳とコードの数えが一致（状態の無い駅＝作る行の駅・訳の駅＝申込中と成約だけ）", () => {
   const m = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], null)!;
   assert.deepEqual([...m.nodesNoSub.todo].sort(), Object.keys(MAP_SUB_TODO).sort());
   assert.deepEqual([...m.nodesNoSub.ok].sort(), Object.keys(MAP_NO_SUB_OK).sort());
   assert.deepEqual(Object.keys(MAP_NO_SUB_OK).sort(), ["applying", "won"], "無しでよいのは申込以降の結末だけ（ゴールは申込）");
-  assert.deepEqual([...m.nodesNoSub.borrowed].sort(), ["inquiry"], "物件ピックアップは 12/28 に置き場の状態ができた（足した駅だけではない）");
+  assert.deepEqual([...m.nodesNoSub.borrowed].sort(), [], "物件ピックアップ・問い合わせは 12/28 に置き場の状態ができた（足した駅だけの駅は無くなった）");
   assert.equal(m.nodesNoSub.stations, Object.keys(ROUTE_NODES).length);
   assert.equal(m.nodesNoSub.branchesNoHome, Object.keys(ROUTE_BRANCHES).filter((b) => !SUBSTATES.some((s) => s.at === b)).length);
 });

@@ -67,19 +67,20 @@ t("② 決まりの文に確認・約束は書かない", BRAIN_TURN_AIMS_RULES.
   const bySc = Object.entries(SUBSTATE_BY_SCENE).flatMap(([st, m]) => Object.entries(m ?? {}).map(([sc, id]) => ({ st, sc, id: String(id) })));
   const ids = bySc.map((x) => x.id);
   const subOf = (id: string) => SUBSTATES.find((s) => s.id === id);
-  t("⓪-1: 場面の表は物件ピックアップ 5・内覧予定 2 の7つ（駅は2つだけ）", bySc.length === 7 && Object.keys(SUBSTATE_BY_SCENE).sort().join(",") === "pickup,viewing_scheduled" && bySc.filter((x) => x.st === "pickup").length === 5);
+  t("⓪-1: 場面の表は物件ピックアップ 5・内覧予定 2・問い合わせ 3 の10個（駅は3つだけ）", bySc.length === 10 && Object.keys(SUBSTATE_BY_SCENE).sort().join(",") === "inquiry,pickup,viewing_scheduled" && bySc.filter((x) => x.st === "pickup").length === 5 && bySc.filter((x) => x.st === "inquiry").length === 3);
   t("⓪-1: 場面の表の状態は重ならない（1つの状態は1つの駅・場面）", new Set(ids).size === ids.length);
   t("⓪-1: 場面の表の状態は正本にあり、置き場はその駅", bySc.every((x) => subOf(x.id)?.at === x.st));
   t("⓪-1: 場面の名は reply-scene の場面（その他は作らない）", bySc.every((x) => Object.prototype.hasOwnProperty.call(REPLY_SCENE_JA, x.sc) && x.sc !== "other"));
   t("⓪-1: 表の札だけ＝初期費用の確認＋場面の表 ちょうど", [...SUBSTATE_TABLE_ONLY].sort().join(",") === ["cost_initial_question", ...ids].sort().join(","));
-  t("⓪-1: 物件ピックアップと内覧予定に置く状態は場面の表の物だけ", SUBSTATES.filter((s) => s.at === "pickup" || s.at === "viewing_scheduled").map((s) => s.id).sort().join(",") === [...ids].sort().join(","));
+  t("⓪-1: 物件ピックアップ・内覧予定・問い合わせに置く状態は場面の表の物だけ", SUBSTATES.filter((s) => s.at === "pickup" || s.at === "viewing_scheduled" || s.at === "inquiry").map((s) => s.id).sort().join(",") === [...ids].sort().join(","));
   t("⓪-1: 深さは数の一番多い深さ", ids.every((id) => { const s = subOf(id)!; return s.depthCount[s.depth - 1] === Math.max(...s.depthCount); }));
+  t("⓪-1: 深さが同じ数の時は浅い方（押さない側・問い合わせの質問 [4,3,4]＝1）", ids.every((id) => { const s = subOf(id)!; return s.depth === s.depthCount.indexOf(Math.max(...s.depthCount)) + 1; }) && subOf("inquiry_question")?.depth === 1);
   t("⓪-1: 10番以上の場面だけ（細い枝を作らない）", ids.every((id) => (subOf(id)?.n ?? 0) >= 10));
   t("⓪-1: 仕込みは記録に無い＝空", ids.every((id) => subOf(id)!.plants.length === 0));
   // 引き方
-  t("⓪-1: 引き方（駅と場面→状態）", sceneSubstateOf("pickup", "ack") === "pickup_waiting" && sceneSubstateOf("pickup", "property_share") === "pickup_brought" && sceneSubstateOf("pickup", "cost") === "pickup_cost_worry" && sceneSubstateOf("viewing_scheduled", "ack") === "viewing_set_ack" && sceneSubstateOf("viewing_scheduled", "viewing") === "viewing_set_detail");
+  t("⓪-1: 引き方（駅と場面→状態）", sceneSubstateOf("pickup", "ack") === "pickup_waiting" && sceneSubstateOf("pickup", "property_share") === "pickup_brought" && sceneSubstateOf("pickup", "cost") === "pickup_cost_worry" && sceneSubstateOf("viewing_scheduled", "ack") === "viewing_set_ack" && sceneSubstateOf("viewing_scheduled", "viewing") === "viewing_set_detail" && sceneSubstateOf("inquiry", "property_share") === "inquiry_brought" && sceneSubstateOf("inquiry", "conditions") === "inquiry_conditions");
   t("⓪-1: 表の全部の組で引ける", bySc.every((x) => sceneSubstateOf(x.st, x.sc) === x.id));
-  t("⓪-1: 作っていない駅・場面は null（申込・検討・その他・内覧予定の質問・提案中）", sceneSubstateOf("pickup", "apply") === null && sceneSubstateOf("pickup", "considering") === null && sceneSubstateOf("pickup", "other") === null && sceneSubstateOf("viewing_scheduled", "question") === null && sceneSubstateOf("proposing", "ack") === null && sceneSubstateOf("brought_property", "property_share") === null);
+  t("⓪-1: 作っていない駅・場面は null（申込・検討・その他・内覧予定の質問・問い合わせの費用・内覧後・提案中）", sceneSubstateOf("inquiry", "cost") === null && sceneSubstateOf("viewed", "ack") === null && sceneSubstateOf("pickup", "apply") === null && sceneSubstateOf("pickup", "considering") === null && sceneSubstateOf("pickup", "other") === null && sceneSubstateOf("viewing_scheduled", "question") === null && sceneSubstateOf("proposing", "ack") === null && sceneSubstateOf("brought_property", "property_share") === null);
   const bad: Array<[string | null | undefined, string | null | undefined]> = [["", "ack"], ["pickup", ""], [null, "ack"], ["pickup", null], [undefined, undefined], ["constructor", "ack"], ["constructor", "name"], ["__proto__", "ack"], ["__proto__", "constructor"], ["pickup", "constructor"], ["pickup", "__proto__"], ["pickup", "toString"], ["hasOwnProperty", "ack"], ["Pickup", "ack"], ["pickup", "ACK"], [" pickup", "ack"]];
   t("⓪-1: 悪い入力は null（空・null・未定義・名前の欄の外の鍵・大文字・空白）", bad.every(([a, b]) => sceneSubstateOf(a, b) === null));
   // 凍結（ブレインの材料・網に出ない）

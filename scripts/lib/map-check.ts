@@ -51,9 +51,8 @@ export const MAP_NO_SUB_OK: Readonly<Record<string, string>> = {
 };
 /** 細かい状態の置き場がまだ無い駅と作る行（作ったら外す＝試験が「作ったのに残っている」を止める）。足した駅（SUBSTATE_ALSO_AT）だけの駅も置き場は無い扱い */
 export const MAP_SUB_TODO: Readonly<Record<string, string>> = {
-  inquiry: "#1966 ⓪-1",
-  viewed: "#1966 ⓪-1",
-  // 物件ピックアップ・内覧予定は 12/28 に作った（apply-route-substate の SUBSTATE_BY_SCENE・表の札だけ）
+  viewed: "#1966 ⓪-1（全部の記録で24番・15会話・どの場面も10番未満＝⓪-2 の比べの後に決める）",
+  // 物件ピックアップ・内覧予定・問い合わせは 12/28 に作った（apply-route-substate の SUBSTATE_BY_SCENE・表の札だけ）
 };
 
 // ─── 地図の形の点検（コードの正本だけ・表の行は読まない）─────────────────

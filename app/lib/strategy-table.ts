@@ -577,6 +577,7 @@ export const STRATEGY_SUBSTATE_LEAF: Readonly<Record<string, readonly string[]>>
   pickup_waiting: ["pc_send", "va_invite"], pickup_condition_add: ["rh_change", "pc_send"], pickup_question: ["pc_send", "aw_answer"],
   pickup_brought: ["cr_promise", "cr_result"], pickup_cost_worry: ["pc_promise", "aw_answer"],
   viewing_set_ack: ["va_wait_day", "va_meet"], viewing_set_detail: ["va_wait_day", "va_schedule"],
+  inquiry_conditions: ["pc_promise", "ec_invite"], inquiry_brought: ["ec_sheet", "ec_invite"], inquiry_question: ["aw_answer", "va_invite"],
 };
 
 // ═════════════════════════════════════════════════════════════════════════════
