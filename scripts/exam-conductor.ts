@@ -1330,7 +1330,8 @@ function claimJob(j: ExamJob & { file: string }): boolean {
   //   依頼ごと（id・tries）の鍵を O_EXCL で作れたレーンだけが取る（scripts/lib/exam-claim-lock.ts）。止める: EXAM_CLAIM_LOCK=off
   const lockOn = cl.claimLockOn();
   if (lockOn && !cl.acquireClaimLock(ROOT, j, `${flag("remote") ? "remote" : "exam"}-${arg("lane") || "1"}`)) { log(`  ⏭ ${j.label}: 別のレーンが先に取った（取りの鍵）→ 飛ばす`); return false; }
-  try { renameSync(j.file, j.file + ".claimed"); j.file = j.file + ".claimed"; return true; } catch { if (lockOn) cl.releaseClaimLock(ROOT, j); return false; }
+  // 2026-12-27 統括役（#1888）: 付け替えた .claimed の時刻を取った時にする（付け替えは積んだ時の時刻のまま＝固まりの見張りが「取った印から 672分」と読んだ・renameClaimed の注）
+  try { j.file = cl.renameClaimed(j.file); return true; } catch { if (lockOn) cl.releaseClaimLock(ROOT, j); return false; }
 }
 /** 2026-12-09 作業員L2代目: 済みへ移す。元が無い（別のレーンが先に移した）時は落ちずに記録だけ */
 function moveJobToDone(file: string, label?: string): void {

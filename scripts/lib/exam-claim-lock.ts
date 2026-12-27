@@ -8,7 +8,7 @@
 //      tries を鍵に入れる＝順番待ちに戻した依頼（tries+1）は新しい鍵で取り直せる。6時間より古い鍵は残りとみて取り直せる（係が落ちた時の残り）。
 //   ② 済みへ移す時: 元のファイルが無い（ENOENT）なら落ちずに false を返す（呼ぶ側は記録だけ）。
 //   止める: EXAM_CLAIM_LOCK=off（①だけ止まる・②は常に）
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 export const claimLockOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.EXAM_CLAIM_LOCK ?? "").trim().toLowerCase() !== "off";
@@ -60,6 +60,19 @@ export function sweepClaimLocks(root: string, o: { nowMs?: number; maxAgeMs?: nu
     try { if ((o.nowMs ?? Date.now()) - statSync(join(dir, f)).mtimeMs > (o.maxAgeMs ?? 7 * 86_400_000)) { unlinkSync(join(dir, f)); n++; } } catch { /* */ }
   }
   return n;
+}
+
+/**
+ * 依頼のファイルを .claimed に付け替え、ファイルの時刻を「取った時」にする（付け替えは時刻を変えない＝積んだ時のまま）。
+ * 2026-12-27 統括役（#1888）: 固まりの見張り（staleClaimsOf）は .claimed の時刻を取った時として読む。21時に積んで朝 08:08 に取った night-oa-2026-12-26 は
+ *   「取った印から 672分」と読まれた（08:12 に本線の係を起動し直した直後の見回りで、結果なしで済みに移された）。レーン1が取った読むだけの依頼（cmd の readOnly）も、
+ *   長く列で待った物は流している最中に本線の見回りに拾われうる。時刻を付けられなくても付け替えは今まで通り（落とさない）。返り値は新しい名前
+ */
+export function renameClaimed(file: string, nowMs: number = Date.now()): string {
+  const to = file + ".claimed";
+  renameSync(file, to);
+  try { const t = new Date(nowMs); utimesSync(to, t, t); } catch { /* 時刻が付けられなくても取ったまま */ }
+  return to;
 }
 
 /** 済みへ移す。元が無い（別のレーンが先に移した）時は落ちずに false。他の失敗は今まで通り投げる */
