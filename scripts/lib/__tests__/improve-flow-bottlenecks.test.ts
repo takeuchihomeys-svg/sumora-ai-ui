@@ -124,6 +124,14 @@ const green: FlowFacts = {
     { day: "2026-12-23", metric: "backdata:mismatch:outcome_drift", value: 0, n: 1226 },
     // 12/26 03時台 W2（#1736 の見張り）: AIX の番のピッカー（本番 12/26: 分母 391・鍵 372・つながらない 6）
     { day: "2026-12-23", metric: "backdata:aix_pickers:keyed", value: 95.1, n: 391, detail: { unjoined: 6, empty: 13 } },
+    // 12/28 W2（#1966 ⓪-0）: 地図の枝とステータスの物差し（線の内の形。12/28 03時の本番は赤 6つ＝map-check.test の実物の形）
+    { day: "2026-12-23", metric: "backdata:map:no_node", value: 1.5, n: 1290, detail: { no_node: 19 } },
+    { day: "2026-12-23", metric: "backdata:map:no_sub", value: 18, n: 1178, detail: { no_sub: 212 } },
+    { day: "2026-12-23", metric: "backdata:map:sub_mismatch", value: 8, n: 808, detail: { mismatch: 65 } },
+    { day: "2026-12-23", metric: "backdata:map:nodes_no_sub", value: 0, n: 12, detail: { todo: [] } },
+    { day: "2026-12-23", metric: "backdata:map:next1", value: 40.7, n: 939, detail: { naive: 36.2 } },
+    { day: "2026-12-23", metric: "backdata:map:next2", value: 31.5, n: 595, detail: { naive: 30.1 } },
+    { day: "2026-12-23", metric: "backdata:map:unmatched", value: 18, n: 1578 },
   ], prev: [{ day: "2026-12-22", metric: "backdata:coverage", value: 56 }, { day: "2026-12-22", metric: "backdata:aix_pickers:keyed", value: 95.1 }] },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
@@ -1725,6 +1733,55 @@ t("#1698 頼み5: 片方の脚だけ欠けた問題 0＝緑・最初の脚だけ
   // 流れの点検は results の一覧を読まない（DB の1回の読み）
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/const matMissLegs = await matMissLegFacts\(sb, nowMs\)\.catch\(\(\) => null\)/.test(src) && /\n\s+matMissLegs, \/\//.test(src), "collectFlowFacts の返す物に matMissLegs が無い");
+});
+// 2026-12-28 作業員W2（#1966 ⓪-0・統括役 12/28 2時台「赤なら check-improve-flow が台帳に自動で行を立てる（#1959 と同じ形）」）: 地図の枝とステータスの行
+// 12/28 3時台 統括役「結び先を2つに分けてください」: 地図の作りの赤＝map_branches（#1966）・先読みの赤＝map_foresight（#1964 指標の作り手）
+t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤（作り→#1966・先読み→#1964・型は数が線に届かない）・map の行が無い日／読めない／集めていないは ？・当たらない行の増え・片方の脚の行の後に2行", () => {
+  const K = "map_branches", KF = "map_foresight";
+  const bd = green.backdata!;
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.equal(g.why, "2026-12-23: 駅なし 1.5%・細かい状態なし 18%・置けない状態 8%・状態の無い駅 0・記録に当たらない行 18");
+  const gf = st(green, KF);
+  assert.equal(gf.state, "ok", gf.why);
+  assert.equal(gf.why, "2026-12-23: 1手先 40.7%（素朴 36.2%・939番）・2手先 31.5%（素朴 30.1%・595番）");
+  const live = (metric: string, value: number, n: number, detail: Record<string, unknown>) => ({ day: "2026-12-23", metric, value, n, detail });
+  const redFact = { ...green, backdata: { ...bd, latest: [...bd.latest.filter((r) => !r.metric.startsWith("backdata:map:")),
+    live("backdata:map:no_node", 8.7, 1290, { no_node: 112, record_has_station: 89 }), live("backdata:map:next2", 28.1, 595, { naive: 30.1 })] } };
+  const red = st(redFact, K);
+  assert.equal(red.state, "bad");
+  assert.equal(red.why, "対象の番のうち駅の無い番 8.7%（112/1290・線 2%・記録には駅がある番 89）", "作りの行に先読みの赤を混ぜない");
+  assert.equal(red.ledgerItem, 1966, "作りの赤は台帳 #1966 に結ぶ（開いている間は行を新しく作らない）");
+  assert.equal(stallTypeOf({ id: red.id, state: red.state, why: red.why }), "below_line");
+  const fr = st(redFact, KF);
+  assert.equal(fr.state, "bad");
+  assert.equal(fr.why, "2手先の次の駅の当たり: 細かい段 28.1% が素朴な基準（駅だけ）30.1% を上回らない（595番・その会話を除いて数える）");
+  assert.equal(fr.ledgerItem, 1964, "先読みの赤は台帳 #1964（指標の作り手）に結ぶ");
+  assert.equal(stallTypeOf({ id: fr.id, state: fr.state, why: fr.why }), "below_line");
+  // 記録の番に当たらない行: 前の日より増えたら作りの赤（先読みは緑のまま）
+  const upFact = { ...green, backdata: { ...bd, prev: [...bd.prev, { day: "2026-12-22", metric: "backdata:map:unmatched", value: 17 }] } };
+  const up = st(upFact, K);
+  assert.equal(up.state, "bad"); assert.match(up.why, /記録の番に当たらない行 18（前の日 2026-12-22 の 17 より増えた）/);
+  assert.equal(st(upFact, KF).state, "ok");
+  // map の行が無い日（⓪-0 の版の点検がまだ回っていない）は ？＝止まりの赤は backdata_turns の行だけが出す
+  const noneFact = { ...green, backdata: { ...bd, latest: bd.latest.filter((r) => !r.metric.startsWith("backdata:map:")) } };
+  for (const k of [K, KF]) {
+    const none = st(noneFact, k);
+    assert.equal(none.state, "unknown", k); assert.match(none.why, /backdata:map:\* が無い/);
+    assert.equal(st({ ...green, backdata: null }, k).state, "unknown", k);
+    assert.equal(st({ ...green, backdata: undefined }, k).state, "unknown", k);
+  }
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_matmiss_one_leg") + 1, "片方の脚の行の後");
+  assert.equal(ids.indexOf(KF), ids.indexOf(K) + 1, "先読みの行は作りの行のすぐ後");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(KF) < researchIdx, "研究の型の行より前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["45d76c58", "87b038bd"]); assert.equal(row.ledgerItem, 1966);
+  assert.ok(row.must.includes("backdata:map:") && row.must.includes("駅なし 2% 以下") && row.must.includes("map_foresight"), "決まりの文に読む所と先読みの行");
+  const rowF = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === KF)!;
+  assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b10cab56", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
+  assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("その会話を除いて数える"), "決まりの文に読む所と比べ方");
 });
 // 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
 async function brainClockReaderTest(): Promise<void> {

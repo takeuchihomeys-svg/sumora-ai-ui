@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareRecords, DEFAULT_OPTS, type CmpTurn } from "../rag-map-compare";
 import {
-  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, countBetween, decisionActsOf, dot, fitMixWeights, isOwnerDecision, knnScores, matchRowsToTurns, mixScores, rankOfScores,
-  turnKeyMs, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords, withBrain, type DecisionEvent, type VecInput, type VecRec,
+  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, countBetween, decisionActsOf, dot, fitMixWeights, isOwnerDecision, knnScores, matchRowsToTurns, matchRowsToTurnsBySend, mixScores, rankOfScores,
+  sendLinksOf, turnKeyMs, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords, withBrain, type DecisionEvent, type VecInput, type VecRec,
 } from "../rag-vector-compare";
 
 let pass = 0, fail = 0;
@@ -46,6 +46,89 @@ t("表の行と番を結ぶ: 塊の後の最初の竹内さんの番（7日ま�
   assert.equal(m.byTurn.size, 2);
   assert.equal(m.outside, 1);
   assert.equal(m.noConv, 1);
+});
+// 2026-12-28 作業員W2（#1966・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」）: 1回目で結べない行だけの2回目
+t("送信の時刻で結ぶ（2回目）: 1回目の結びは変えない・遅い返事は送信の番に・2分ちょうどは結ぶ・+1ms は結ばない・7日の窓は広げない・取られた番は取らない・同じ近さは前の番・送信の時刻が無い行と会話の無い行は入れない・1回目の分け方を数える", () => {
+  const MIN = 60_000, SEND = 2 * MIN;
+  const at = (ms: number) => new Date(ms).toISOString();
+  const turns = [
+    { conv: "aaaaaaaa", at: at(T0 + 10 * D) },
+    { conv: "bbbbbbbb", at: at(T0 + H) },
+    { conv: "cccccccc", at: at(T0 + 8 * D) },
+    { conv: "dddddddd", at: at(T0 + 9 * D - SEND) }, { conv: "dddddddd", at: at(T0 + 9 * D + SEND) },
+    { conv: "eeeeeeee", at: at(T0 + 9 * D + SEND + 1) },
+    { conv: "ffffffff", at: at(T0 + 9 * D + SEND) },
+    { conv: "gggggggg", at: at(T0 + 2 * H) }, { conv: "gggggggg", at: at(T0 + 3 * H) },
+  ];
+  const rows = [
+    { conv: "aaaaaaaa", atMs: T0, sendMs: T0 + 10 * D }, // 0: お客様の通から10日後の返事 → 2回目で送信の番に
+    { conv: "bbbbbbbb", atMs: T0, sendMs: T0 + H }, // 1: 1回目で結ぶ
+    { conv: "bbbbbbbb", atMs: T0 - 20 * D, sendMs: T0 + H + MIN }, // 2: 7日の外・送信 ±2分の番は 1 が取っている → 結ばない
+    { conv: "cccccccc", atMs: T0, sendMs: T0 + 8 * D + 3 * MIN }, // 3: 8日後の番は送信から3分 → 結ばない（7日の窓を広げない）
+    { conv: "dddddddd", atMs: T0, sendMs: T0 + 9 * D }, // 4: 前後2分に1つずつ → 前の番
+    { conv: "eeeeeeee", atMs: T0, sendMs: T0 + 9 * D }, // 5: 2分 +1ms → 結ばない
+    { conv: "ffffffff", atMs: T0, sendMs: T0 + 9 * D }, // 6: 2分ちょうど → 結ぶ
+    { conv: "aaaaaaaa", atMs: T0, sendMs: Number.NaN }, // 7: 送信の時刻が無い → 入れない
+    { conv: "zzzzzzzz", atMs: T0, sendMs: T0 }, // 8: 会話が記録に無い
+    { conv: "gggggggg", atMs: T0, sendMs: T0 + 3 * H }, // 9: 1回目は 10 に番を取られる → 2回目で自分の送信の番に（分け方は collision）
+    { conv: "gggggggg", atMs: T0 + H, sendMs: T0 + 2 * H }, // 10: 1回目で結ぶ（後の行が勝つ）
+  ];
+  const one = matchRowsToTurns(rows, turns);
+  const m = matchRowsToTurnsBySend(rows, turns, 7, SEND);
+  for (const [k, ri] of one.byTurn) assert.equal(m.byTurn.get(k), ri, "1回目の結びはそのまま");
+  assert.deepEqual(m.first, { linked: 2, noConv: 1, outside: 7, collision: 1 });
+  assert.equal(m.byTurn.get(turnKeyMs("aaaaaaaa", T0 + 10 * D)), 0, "遅い返事は送信の番に");
+  assert.equal(m.byTurn.get(turnKeyMs("bbbbbbbb", T0 + H)), 1, "取られた番は取り直さない");
+  assert.equal(m.byTurn.get(turnKeyMs("cccccccc", T0 + 8 * D)), undefined, "7日の窓は広げない");
+  assert.equal(m.byTurn.get(turnKeyMs("dddddddd", T0 + 9 * D - SEND)), 4, "同じ近さなら前の番");
+  assert.equal(m.byTurn.get(turnKeyMs("dddddddd", T0 + 9 * D + SEND)), undefined);
+  assert.equal(m.byTurn.get(turnKeyMs("eeeeeeee", T0 + 9 * D + SEND + 1)), undefined, "2分 +1ms は結ばない");
+  assert.equal(m.byTurn.get(turnKeyMs("ffffffff", T0 + 9 * D + SEND)), 6, "2分ちょうどは結ぶ");
+  assert.equal(m.byTurn.get(turnKeyMs("gggggggg", T0 + 3 * H)), 9, "番を取られた行も自分の送信の番が空いていれば結ぶ");
+  assert.deepEqual(m.bySendRows, [0, 4, 6, 9]);
+  assert.deepEqual(m.bySend, { outside: 3, collision: 1 });
+  assert.equal(new Set(m.byTurn.values()).size, m.byTurn.size, "1つの行は1つの番だけ");
+  // 2回目の線を 0 にすると、送信と同じ時刻の番だけ（線は呼ぶ側が渡す＝turn-backdata.TURN_SEND_MAX_MS）
+  assert.deepEqual(matchRowsToTurnsBySend(rows, turns, 7, 0).bySendRows, [0, 9]);
+  // 近い方: 送信の1分前と30秒後なら30秒後
+  const one1 = (xs: number[], send: number, taken: (c: string, ms: number) => boolean) => sendLinksOf([{ ri: 0, conv: "x", sendMs: send }], new Map([["x", xs]]), taken, SEND).get(0) ?? null;
+  assert.equal(one1([T0 - MIN, T0 + 30_000], T0, () => false), T0 + 30_000);
+  assert.equal(one1([T0 - MIN, T0 + 30_000], T0, (_c, x) => x === T0 + 30_000), T0 - MIN, "取られた番は飛ばす");
+  assert.equal(one1([T0], Number.NaN, () => false), null);
+  assert.equal(one1([], T0, () => false), null);
+  assert.equal(one1([T0 + SEND + 1], T0, () => false), null, "線の外");
+});
+t("送信の時刻で結ぶ（2回目）の取り合い: 同じ番の ±2分に2行なら差の小さい行（表の並びに依らない）・同じ差は送信の前の行・1つの番は1つの行", () => {
+  const MIN = 60_000, SEND = 2 * MIN;
+  const at = (ms: number) => new Date(ms).toISOString();
+  const X = T0 + 12 * D;
+  const turns = [{ conv: "hhhhhhhh", at: at(X) }, { conv: "iiiiiiii", at: at(X) }, { conv: "jjjjjjjj", at: at(X) }, { conv: "jjjjjjjj", at: at(X + 3 * MIN) }, { conv: "kkkkkkkk", at: at(T0 + H) }, { conv: "kkkkkkkk", at: at(T0 + H + MIN) }];
+  const rows = [
+    { conv: "hhhhhhhh", atMs: T0, sendMs: X + MIN }, // 0: 番から1分 → 負ける
+    { conv: "hhhhhhhh", atMs: T0 + 1000, sendMs: X }, // 1: 番ちょうど → 勝つ（表では後ろでも）
+    { conv: "iiiiiiii", atMs: T0, sendMs: X + MIN }, // 2: 番の1分後 → 同じ差なら送信の前の行が勝つ
+    { conv: "iiiiiiii", atMs: T0, sendMs: X - MIN }, // 3: 番の1分前 → 勝つ
+    { conv: "jjjjjjjj", atMs: T0, sendMs: X + MIN }, // 4: X（1分）と X+3分（2分）の両方に届く → 近い X
+    { conv: "jjjjjjjj", atMs: T0, sendMs: X + 2 * MIN }, // 5: X（2分）と X+3分（1分）→ X+3分（4 と取り合わない）
+    { conv: "kkkkkkkk", atMs: T0, sendMs: T0 + H + MIN }, // 6: 1回目で T0+H に結ぶ → 2回目の候補に入れない（送信ちょうどの番が空いていても）
+  ];
+  const m = matchRowsToTurnsBySend(rows, turns, 7, SEND);
+  assert.deepEqual(m.bySendRows, [1, 3, 4, 5]);
+  assert.equal(m.byTurn.get(turnKeyMs("hhhhhhhh", X)), 1, "番ちょうどの行が勝つ");
+  assert.equal(m.byTurn.get(turnKeyMs("iiiiiiii", X)), 3, "同じ差は送信の前の行");
+  assert.equal(m.byTurn.get(turnKeyMs("jjjjjjjj", X)), 4);
+  assert.equal(m.byTurn.get(turnKeyMs("jjjjjjjj", X + 3 * MIN)), 5);
+  assert.deepEqual(m.bySend, { outside: 4, collision: 0 });
+  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H)), 6, "1回目の結びはそのまま");
+  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H + MIN)), undefined, "1回目で結べた行は2回目に入れない");
+  assert.equal(m.first.linked, 1);
+  // 表の並びを逆にしても同じ組（行の番号は逆の並びの番号）
+  const rev = [...rows].reverse();
+  const mr = matchRowsToTurnsBySend(rev, turns, 7, SEND);
+  const back = (ri: number) => rows.length - 1 - ri;
+  assert.deepEqual(mr.bySendRows.map(back).sort((a, b) => a - b), [1, 3, 4, 5], "並びに依らない");
+  assert.equal(mr.byTurn.get(turnKeyMs("hhhhhhhh", X)), back(1));
+  assert.equal(new Set(m.byTurn.values()).size, m.byTurn.size, "1つの行は1つの番だけ");
 });
 t("ブレインの記録の一手: 空＝返信・null＝回っていない・ほかは AIX の鍵", () => {
   assert.equal(brainActOf(""), "reply");

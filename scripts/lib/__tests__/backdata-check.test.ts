@@ -2,11 +2,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, type CheckRow, type OwnerTurn } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, SURE_WRITER_SOURCES, flowPathsOf, MAP_PLACES, FINE_PLACES, PATH_ROUND_MARK, type CheckRow, type FlowPaths, type OwnerTurn } from "../backdata-check";
 import { DEVICE_WRITER_SOURCES } from "../guide-measure";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
-import { BACKDATA_VERSION } from "../turn-backdata";
+import { BACKDATA_VERSION, type BdDeal } from "../turn-backdata";
+import { ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
+import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../../app/lib/apply-route-substate";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
 
 let pass = 0, fail = 0;
@@ -33,6 +35,20 @@ t("埋まり: 竹内さんの番のうち表にある番（行の時刻の後の
   assert.equal(c.tableLagDays, 9);
   const none = backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 });
   assert.equal(none.coverage, null, "記録の表が無い日は分母を書かない");
+});
+// 2026-12-28 作業員W2（#1966・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」）
+t("埋まり・流れ（#1966）: 7日の内に番が無い遅い返事の行は送信の時刻（outcome.at）±2分の番に結ぶ・送信の時刻が無い行・3分離れた番には結ばない", () => {
+  const owner = [{ conv: "abcd1234", at: iso(T0 + 9 * D) }]; // お客様の通から9日後の返事の番
+  const late = [row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 9 * D) } })];
+  const cov = (rows: CheckRow[]) => backdataCheckOf({ rows, ownerTurns: owner, deals: new Map(), nowMs: T0 + 11 * D }).coverage?.inTable;
+  assert.equal(cov(late), 1, "送信の時刻の番は表にある");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0) })]), 0, "送信の時刻が無ければ7日の外の番には結ばない（窓は広げない）");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 9 * D - 3 * 60_000) } })]), 0, "送信から3分離れた番には結ばない");
+  const fOwner: OwnerTurn[] = [{ conv: "abcd1234", at: iso(T0 + 9 * D), scope: "in", joined: "first", writerSrc: "device", end: "止まった" }];
+  const f = flowCheckOf(late, fOwner);
+  assert.ok(f); assert.deepEqual([f.inScope, f.inTable], [1, 1], "流れの数えも同じ結び方");
+  const f0 = flowCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], fOwner);
+  assert.ok(f0); assert.deepEqual([f0.inScope, f0.inTable], [1, 0]);
 });
 t("列ごとの埋まりと古い版（版の頭が違う行）", () => {
   const rows = [row({ source_key: "msg:1", turn_at: iso(T0), route_node: null, staff_at_hand: [] }), row({ source_key: "msg:2", turn_at: iso(T0), backdata_src: "old@0", aims: ["内覧"] }), row({ source_key: "msg:3", turn_at: iso(T0), backdata_at: null, backdata_src: null })];
@@ -318,7 +334,7 @@ t("流れ（構造）: 鍵＝表にある対象の番の行のうち駅と細か
   assert.deepEqual({ rows: f.key.rows, withNode: f.key.withNode, withSub: f.key.withSub }, { rows: 6, withNode: 6, withSub: 3 });
   assert.deepEqual(f.key.byNode, { proposing: { rows: 4, sub: 2 }, interested: { rows: 2, sub: 1 } });
 });
-t("流れ: 書き手が確かの出所は guide-measure の DEVICE_WRITER_SOURCES（正本1つ）・欄が無い番は unknown（作り漏れにしない）", () => {
+t("流れ: 書き手が確かの出所は SURE_WRITER_SOURCES（guide-measure の DEVICE_WRITER_SOURCES と manual）・欄が無い番は unknown（作り漏れにしない）", () => {
   for (const s of DEVICE_WRITER_SOURCES) assert.equal(flowKindOf({ joined: "first", writerSrc: s }), "buildable", s);
   assert.equal(flowKindOf({ joined: "first", writerSrc: "style" }), "writer_unsure");
   assert.equal(flowKindOf({ joined: "first", writerSrc: null }), "writer_unsure", "出所が null＝確かでない");
@@ -326,6 +342,16 @@ t("流れ: 書き手が確かの出所は guide-measure の DEVICE_WRITER_SOURCE
   assert.equal(flowKindOf({ joined: "first", writerSrc: undefined }), "unknown");
   assert.equal(flowKindOf({ joined: "somewhere", writerSrc: "device" }), "unknown", "知らない joined も作り漏れにしない");
   assert.deepEqual([...FLOW_REASONS], ["writer_unsure", "followup", "after_other", "build_miss", "unknown"]);
+});
+t("流れ（#1961 A2）: manual の札（竹内さんの答えで付けた札・全部 takeuchi・sure）は確かな出所＝番の形で分ける・境目は字のとおり", () => {
+  for (const s of DEVICE_WRITER_SOURCES) assert.ok(SURE_WRITER_SOURCES.has(s), `端末の札 ${s} も確か`);
+  assert.ok(SURE_WRITER_SOURCES.has("manual"));
+  assert.equal(SURE_WRITER_SOURCES.size, DEVICE_WRITER_SOURCES.length + 1, "足すのは manual だけ");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "manual" }), "buildable");
+  assert.equal(flowKindOf({ joined: "followup", writerSrc: "manual" }), "followup");
+  assert.equal(flowKindOf({ joined: "after_other", writerSrc: "manual" }), "after_other");
+  for (const s of ["Manual", "manual ", " manual", "style", "style_context", ""]) assert.equal(flowKindOf({ joined: "first", writerSrc: s }), "writer_unsure", JSON.stringify(s));
+  assert.ok(!DEVICE_WRITER_SOURCES.includes("manual"), "端末だけの測り（guide-measure）には足さない");
 });
 t("流れ（悪い入力）: 表が空・記録に scope の欄が無い古い形の日は null（行を書かない）・欄の無い番は unknown・会話が記録に無い行と読めない時刻は落ちずに外す", () => {
   assert.equal(flowCheckOf([], fTurns()), null, "表が空");
@@ -375,15 +401,16 @@ t("流れ（mutant）: 分け方の順を入れ替えた形（追客を書き手
 t("流れ: quality_daily の7行（名前が重ならない）・記録が無い日と古い形の日は流れの行を書かない", () => {
   const c = backdataCheckOf({ rows: fRows(), ownerTurns: fTurns(), deals: new Map(), nowMs: FT + 10 * D });
   const q = backdataQualityRows(c, "2026-12-27");
-  const flow = q.filter((r) => r.metric.startsWith("backdata:flow:"));
+  // #1941 ⑧（2026-12-28）: 道のりの4行（backdata:flow:paths:*）は記録の表を読まない＝ここは記録を読む7行だけ（道のりは下の ⑧ の試験）
+  const flow = q.filter((r) => r.metric.startsWith("backdata:flow:") && !r.metric.startsWith("backdata:flow:paths:"));
   assert.deepEqual(flow.map((r) => r.metric), ["backdata:flow:turns", "backdata:flow:rule_coverage", "backdata:flow:conv_complete", "backdata:flow:apply_complete", "backdata:flow:breaks", "backdata:flow:breaks:build_miss", "backdata:flow:key_full"]);
   assert.equal(new Set(q.map((r) => r.metric)).size, q.length, "1回の upsert に同じ metric が2行あると quality_daily の書き込みが落ちる");
   const v = (m: string) => flow.find((r) => r.metric === m);
   assert.deepEqual([v("backdata:flow:turns")?.value, v("backdata:flow:turns")?.n], [50, 12]);
   assert.deepEqual([v("backdata:flow:rule_coverage")?.value, v("backdata:flow:rule_coverage")?.n], [85.7, 7]);
   assert.deepEqual([v("backdata:flow:breaks")?.value, v("backdata:flow:breaks:build_miss")?.value, v("backdata:flow:key_full")?.value], [5, 1, 50]);
-  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: null, deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:")).length, 0, "記録の表が無い日");
-  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: fTurns().map((x) => ({ conv: x.conv, at: x.at })), deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:")).length, 0, "古い形");
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: null, deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:") && !r.metric.startsWith("backdata:flow:paths:")).length, 0, "記録の表が無い日");
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: fTurns().map((x) => ({ conv: x.conv, at: x.at })), deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:") && !r.metric.startsWith("backdata:flow:paths:")).length, 0, "古い形");
 });
 t("流れの赤: 今の決まりで作れる番の表にある割合が 95% 未満（分母 50 以上）・作り漏れの切れ目が前の日より増えた（前の日の行が無い朝は比べない）", () => {
   const day = "2026-12-27";
@@ -403,6 +430,137 @@ t("流れの赤: 今の決まりで作れる番の表にある割合が 95% 未�
 t("流れ: 毎朝の点検は記録の番の scope・joined・writerSrc・end を渡す（渡さないと流れの行が黙って消える）", () => {
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
   for (const k of ["scope", "joined", "writerSrc", "end"]) assert.ok(new RegExp(`${k}: o\\.${k}`).test(audit), k);
+});
+
+// ─── #1941 ⑧ 道のりの物差し（backdata:flow:paths:*）───────────────────────────
+//   形は3つ: 構造（時刻の順・続きの同じ駅は1つ・合流・数え方）／悪い入力（回が2つ・申込が内覧より前・ほかの人の区間・読めない行）／mutant（scratchpad の mutants-8.cjs）
+const PT = Date.parse("2026-11-20T03:00:00.000Z");
+const pid = (k: number) => `path${String(k).padStart(4, "0")}-0000-0000-0000-000000000001`;
+const prow = (k: number, h: number, node: string | null, o: Partial<CheckRow> = {}): CheckRow => row({ source_key: `msg:p${k}-${h}`, conversation_id: pid(k), turn_at: iso(PT + h * H), route_node: node, episode_no: 1, ...o });
+const pdeal = (o: Partial<BdDeal> = {}): BdDeal => ({ episode_no: 1, started_at: iso(PT - D), ...o });
+const dealsOf = (o: Record<number, BdDeal[]>) => new Map(Object.entries(o).map(([k, v]): [string, BdDeal[]] => [pid(Number(k)), v]));
+const PS = (rows: CheckRow[], deals: Map<string, BdDeal[]> = new Map()): FlowPaths => { const p = flowPathsOf(rows, deals); assert.ok(p); return p; };
+const stOf = (p: FlowPaths) => p.station.top.map(([k]) => k);
+
+t("道のり（構造）: 会話ごとに時刻の順・続きの同じ駅は1つ・同じ並びの会話は1つの道に合流・分かれ道と細かい状態は fine にだけ・数え方", () => {
+  const rows = [
+    prow(1, 1, "hearing"), prow(1, 2, "hearing"), prow(1, 3, "proposing", { route_substate: "proposing_detail_question" }), prow(1, 4, "estimate"), prow(1, 5, "viewing_arrange", { route_substate: "viewing_dates" }),
+    prow(2, 1, "hearing", { route_substate: "hearing_many_conditions" }), prow(2, 2, "proposing"), prow(2, 3, "estimate", { route_substate: "cost_over_budget" }), prow(2, 4, "viewing_arrange"),
+    prow(3, 1, "inquiry"), prow(3, 2, "pickup"), prow(3, 3, "proposing", { route_branch: "considering", route_substate: "proposing_considering" }), prow(3, 4, "pickup"),
+    prow(4, 1, "inquiry"), prow(4, 2, "pickup"), prow(4, 3, "proposing", { route_substate: "proposing_considering" }), prow(4, 4, "pickup"),
+  ];
+  const p = PS(rows);
+  assert.deepEqual([p.convs, p.withPath, p.station.distinct, p.fine.distinct, p.fine.nodeSubOnly], [4, 4, 2, 4, 3], "駅は2通り（1・2 と 3・4 が合流）・分かれ道まで見ると 3 と 4 は別・駅:状態だけなら 3 と 4 は同じ");
+  assert.deepEqual(p.station.top, [["hearing>proposing>estimate>viewing_arrange", 2], ["inquiry>pickup>proposing>pickup", 2]], "多い順・同じ数は名の順");
+  const fine = p.fine.top.map(([k]) => k);
+  assert.ok(fine.includes("inquiry>pickup>proposing/considering:proposing_considering>pickup"), "分かれ道は 駅/分かれ道 で入る");
+  assert.ok(fine.includes("hearing>proposing:proposing_detail_question>estimate>viewing_arrange:viewing_dates"), "続きの同じ駅（hearing 2つ）は1つ");
+  assert.equal(p.station.revisit, 2, "同じ回の中で前の駅に戻る（pickup→proposing→pickup）＝繰り返し");
+  assert.equal(p.station.avgLen, 4);
+  assert.deepEqual(p.station.ends, { viewing_arrange: 2, pickup: 2 });
+  assert.equal(p.station.edges, 6);
+  assert.deepEqual(p.station.topEdges.slice(0, 3), [["estimate>viewing_arrange", 2], ["hearing>proposing", 2], ["inquiry>pickup", 2]], "多い順・同じ数は名の順");
+  assert.deepEqual(p.rows, { total: 17, onMap: 17, noNode: 0, noNodeAfterApply: 0, offMap: 0, badTime: 0, subWithoutNode: 0, offMapBranch: 0, subOffCatalog: 0 });
+  assert.equal(flowPathsOf([], new Map()), null, "表が空の日は null");
+});
+t("道のり（数え方）: 多い順・同じ数は名の順・同じ時刻の行は鍵の順（毎朝同じ並び）", () => {
+  const rows = [prow(16, 1, "proposing", { source_key: "msg:b" }), prow(16, 1, "hearing", { source_key: "msg:a" }), prow(17, 1, "hearing"), prow(17, 2, "proposing"), prow(18, 1, "estimate")];
+  assert.deepEqual(PS(rows).station.top, [["hearing>proposing", 2], ["estimate", 1]]);
+});
+t("道のり（悪い入力: 回が2つ）: 回の境に「|」・境を跨いで縮めない・境の前後は移りにも戻りにも数えない・申込の記録は一番早い回", () => {
+  const rows = [
+    prow(5, 1, "hearing"), prow(5, 2, "proposing"), prow(5, 3, null, { direction: "申込以降" }),
+    prow(5, 10, "proposing", { episode_no: 2 }), prow(5, 11, "viewed", { episode_no: 2 }),
+  ];
+  const p = PS(rows, dealsOf({ 5: [pdeal({ applied_at: iso(PT + 2.5 * H), result: "switched" }), pdeal({ episode_no: 2, started_at: iso(PT + 9 * H) })] }));
+  assert.deepEqual(stOf(p), [`hearing>proposing${PATH_ROUND_MARK}proposing>viewed`]);
+  assert.equal(p.multiRound, 1);
+  assert.equal(p.station.revisit, 0, "前の回の駅にもう一度来るのは戻りではない");
+  assert.deepEqual(p.station.topEdges.map(([k]) => k).sort(), ["hearing>proposing", "proposing>viewed"], "回の境の proposing>proposing は移りにしない");
+  assert.equal(p.station.avgLen, 4, "回の印は長さに入れない");
+  assert.deepEqual([p.toApply.reached, p.toApply.lastBefore], [1, { proposing: 1 }]);
+  assert.deepEqual([p.rows.noNode, p.rows.noNodeAfterApply], [1, 1]);
+});
+t("道のり（悪い入力: 申込が内覧より前）: 届いたかは記録で数える（地図の順で並べ替えない・内覧の駅を求めない）・申込の時刻ちょうどの番は申込の後", () => {
+  const rows = [prow(6, 5, "viewed"), prow(6, 3, "estimate"), prow(6, 2, "proposing"), prow(6, 1, "hearing"), prow(7, 1, "hearing"), prow(7, 2, "viewed")];
+  const p = PS(rows, dealsOf({ 6: [pdeal({ applied_at: iso(PT + 3 * H), viewing_at: iso(PT + 4 * H) })], 7: [pdeal({ viewing_held_at: iso(PT + 2 * H) })] }));
+  assert.ok(stOf(p).includes("hearing>proposing>estimate>viewed"), "行の順でなく時刻の順");
+  const ta = p.toApply;
+  assert.deepEqual([ta.convs, ta.reached, ta.won, ta.noRecord, ta.pathExit, ta.pathApplyPrep], [2, 1, 0, 0, 0, 0], "会話7 は内覧まで行っても申込の記録が無い＝届いていない");
+  assert.deepEqual(ta.lastBefore, { proposing: 1 }, "申込の時刻ちょうどの estimate は申込の後（⑦ の流れの線と同じ）");
+});
+t("道のり（悪い入力: ほかの人の区間・ほかの会話・読めない行）: 行の無い区間は道に何も足さない・会話は混ぜない・地図に無い物は入れずに数える", () => {
+  const rows = [
+    prow(8, 1, "hearing"), prow(8, 21, "hearing"), prow(8, 22, "proposing"), prow(8, 23, "estimate"), prow(8, 24, "proposing"), prow(8, 25, "estimate"),
+    prow(9, 2, "estimate"), prow(9, 3, "estimate", { route_branch: "no_such_branch", route_substate: "no_such_state" }),
+    prow(9, 4, "nowhere"), prow(9, 5, null, { route_substate: "brought_vacancy" }), prow(9, 6, "pickup", { turn_at: "not-a-date" }),
+  ];
+  const p = PS(rows, dealsOf({ 8: [pdeal()] }));
+  assert.deepEqual(stOf(p).sort(), ["estimate", "hearing>proposing>estimate>proposing>estimate"], "1h と 21h の間（ほかの人の区間）は何も足さない・会話9 の行は会話8 に混ざらない");
+  assert.deepEqual([p.convs, p.toApply.noRecord], [2, 1], "台帳の無い会話は届いていない側で数える");
+  assert.deepEqual(p.rows, { total: 11, onMap: 8, noNode: 1, noNodeAfterApply: 0, offMap: 1, badTime: 1, subWithoutNode: 1, offMapBranch: 1, subOffCatalog: 1 });
+  assert.deepEqual(p.fine.top.map(([k]) => k).sort(), ["estimate", "hearing>proposing>estimate>proposing>estimate"], "地図に無い分かれ道・一覧に無い状態は入れない＝続きの estimate と1つ");
+  assert.equal(p.station.edges, 3, "同じ会話の2回の proposing>estimate は1つ");
+  assert.equal(p.station.topEdges.find(([k]) => k === "proposing>estimate")?.[1], 1);
+  assert.equal(p.station.revisit, 1);
+});
+t("道のり: 記録は ⑦ の流れの線と同じ取り方（申込が読めなければ審査・成約だけの記録・早い方）・申込・成約の駅に届いた会話（⑦ を on で埋め直した後の形）", () => {
+  const rows = [
+    prow(10, 1, "proposing"), prow(10, 2, "viewed"), prow(10, 4, "applying"), prow(10, 6, "won"),
+    prow(11, 1, "hearing"), prow(11, 2, "apply_prep"),
+    prow(12, 1, "pickup"), prow(12, 4, "estimate"),
+    prow(13, 1, "inquiry"), prow(13, 4, "viewing_arrange"), prow(13, 6, "viewed"),
+  ];
+  const deals = dealsOf({
+    10: [pdeal({ applied_at: iso(PT + 3 * H), won_at: iso(PT + 5 * H) })],
+    11: [pdeal({ applied_at: "読めない", screening_at: iso(PT + 3 * H) })],
+    12: [pdeal({ won_at: iso(PT + 3 * H) })],
+    13: [pdeal({ applied_at: iso(PT + 5 * H), won_at: iso(PT + 3 * H) })],
+  });
+  const ta = PS(rows, deals).toApply;
+  assert.deepEqual([ta.reached, ta.won, ta.pathExit, ta.pathApplyPrep], [4, 3, 1, 1]);
+  assert.deepEqual(ta.lastBefore, { viewed: 1, apply_prep: 1, pickup: 1, inquiry: 1 }, "会話13 は成約の記録（3h）が申込（5h）より前＝早い方の前の最後の駅");
+});
+t("道のり: 細かい状態の置けない場所＝地図の 29 の場所のうち、状態の置き場と足した駅のどれでもない場所（減るだけ・線は 0）・その場所にいる行", () => {
+  const stations = Object.keys(ROUTE_NODES), branches = Object.keys(ROUTE_BRANCHES), places = [...stations, ...branches];
+  assert.deepEqual([...MAP_PLACES], places);
+  assert.equal(MAP_PLACES.length, 29);
+  const fineAt = (pl: string) => SUBSTATES.some((s) => s.at === pl || (SUBSTATE_ALSO_AT[s.id] ?? []).includes(pl));
+  const pp = PS([prow(14, 1, "hearing")]).places;
+  assert.deepEqual(pp.noFine, places.filter((pl) => !fineAt(pl)));
+  assert.equal(pp.withFine + pp.noFine.length, pp.total);
+  assert.equal(pp.total, 29);
+  assert.ok(pp.noFine.length <= 17, `細かい状態の置けない場所は減るだけ（12/28 に 17・#1957 で 0 へ）: ${pp.noFine.length}`);
+  assert.equal(pp.homeWithout, places.filter((pl) => !SUBSTATES.some((s) => s.at === pl)).length, "置き場だけで数えた数");
+  assert.ok(pp.homeWithout >= pp.noFine.length);
+  const noSt = stations.find((x) => !fineAt(x)), noBr = branches.find((x) => !fineAt(x)), fineSt = stations.find(fineAt), fineBr = branches.find(fineAt);
+  if (noSt && noBr && fineSt && fineBr) {
+    const rows = [prow(15, 1, noSt), prow(15, 2, fineSt), prow(15, 3, noSt, { route_branch: noBr }), prow(15, 4, noSt, { route_branch: fineBr }), prow(15, 5, fineSt, { route_branch: noBr })];
+    const q = PS(rows).places;
+    assert.deepEqual([q.rowsAtNoFine, q.rowsAtNoFineByPlace], [2, { [noSt]: 1, [noBr]: 1 }], "駅か分かれ道のどちらかに置ければ数えない（場所は分かれ道があれば分かれ道）");
+  }
+});
+t("道のり: quality_daily の4行（backdata:flow:paths:*・名前が重ならない）・記録の表が無い日も書く（表の行だけで数える）・表が空の日は書かない", () => {
+  const rows = [prow(1, 1, "hearing"), prow(1, 2, "proposing"), prow(2, 1, "hearing"), prow(2, 2, "proposing"), prow(3, 1, null, { direction: "申込以降" })];
+  const deals = dealsOf({ 1: [pdeal({ applied_at: iso(PT + 3 * H) })], 2: [pdeal()], 3: [pdeal({ applied_at: iso(PT) })] });
+  for (const ownerTurns of [null, fTurns()]) {
+    const q = backdataQualityRows(backdataCheckOf({ rows, ownerTurns, deals, nowMs: PT + 10 * D }), "2026-12-28");
+    const ps = q.filter((r) => r.metric.startsWith("backdata:flow:paths:"));
+    assert.deepEqual(ps.map((r) => r.metric), ["backdata:flow:paths:station", "backdata:flow:paths:fine", "backdata:flow:paths:to_apply", "backdata:flow:paths:places_no_fine"]);
+    assert.equal(new Set(q.map((r) => r.metric)).size, q.length, "1回の upsert に同じ metric が2行あると quality_daily の書き込みが落ちる");
+    const v = (m: string) => ps.find((r) => r.metric === `backdata:flow:paths:${m}`);
+    assert.deepEqual([v("station")?.value, v("station")?.n, v("station")?.detail.unit], [1, 2, "通り"], "駅の並び 1通り（2会話が合流）・分母は駅の並びのある会話");
+    assert.deepEqual([v("fine")?.value, v("fine")?.n], [1, 2]);
+    assert.deepEqual([v("to_apply")?.value, v("to_apply")?.n, v("to_apply")?.detail.reached], [66.7, 3, 2], "分母は表の会話の全部（駅の無い会話3 も入る）");
+    assert.deepEqual([v("places_no_fine")?.value, v("places_no_fine")?.n], [MAP_PLACES.filter((pl) => !FINE_PLACES.has(pl)).length, 29]);
+  }
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: [], ownerTurns: null, deals: new Map(), nowMs: PT }), "2026-12-28").filter((r) => r.metric.startsWith("backdata:flow:paths:")).length, 0, "表が空の日");
+});
+t("道のり: 毎朝の点検が読む列に駅・分かれ道・細かい状態・回・向きがある（無いと道のりが黙って縮む）・deal_outcomes を渡す", () => {
+  for (const k of ["route_node", "route_branch", "route_substate", "episode_no", "direction"]) assert.ok((BACKDATA_CHECK_COLS as readonly string[]).includes(k), k);
+  const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
+  assert.match(audit, /\.\.\.BACKDATA_CHECK_COLS\.filter/);
+  assert.match(audit, /backdataCheckOf\(\{ rows, ownerTurns: owner, recordAt, deals, nowMs \}\)/);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

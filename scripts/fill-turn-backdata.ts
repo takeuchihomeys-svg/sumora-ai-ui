@@ -2,7 +2,8 @@
 //
 // 2026-12-26 作業員W2（竹内さん 12/26 0時「列を足していい。その形で進めて…バックデータをちゃんと整える形で」・統括役 12/26 0時台の頼み 1）:
 //   列の作り方は scripts/lib/turn-backdata.ts（純関数・試験 scripts/lib/__tests__/turn-backdata.test.ts）。ここは読む・結ぶ・書くだけ。
-//   実行: npx tsx --env-file=.env.local scripts/fill-turn-backdata.ts [--pin=<写しの dir>] [--apply] [--limit=1500] [--refill] [--force-day] [--lift [--split=<ISO の時刻・無ければ結末が分かる番の真ん中>]] [--brier]
+//   実行: npx tsx --env-file=.env.local scripts/fill-turn-backdata.ts [--pin=<写しの dir>] [--apply] [--limit=1500] [--refill] [--force-day] [--lift [--split=<ISO の時刻・無ければ結末が分かる番の真ん中>]] [--brier] [--late-send]
+//     --late-send（#1966・2026-12-28）: 1回目（7日の窓）で番に結べない行のうち、送信の時刻 ±2分の番に結べた行だけを作る（版が同じでも・ほかの行は触らない・数と駅と結末を出す）。
 //     --lift（#878 ③ の下準備）: 5つのメーターの札ごとの結末を前と後の期間で照らして出す（数だけ・書かない）。
 //     --brier（#878 ③ の次）: 会話で前と後に分け、前だけで学んで、駅だけ／駅＋メーターで後の会話の結末の Brier を比べる（数だけ・書かない）。
 //     既定は数えるだけ（書かない）。--apply の時だけ表の列を書く（source_key ごとの update・今の読みの列は触らない）。
@@ -20,15 +21,29 @@
 //         入居の時期は「入居まで何日」と読みの出所にしてから捨てる（文は書かない・出さない）
 //   写し: full-record-pin（turns・turn-outcomes・turn-pickers・pin.json）。--pin が無ければ一番新しい写し
 //   出す物: 数だけ（会話の id も出さない）
-import { createClient } from "@supabase/supabase-js";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+//   2026-12-28 作業員W2（#1966・統括役 12/28 2〜3時台「記録の番に当たらない 18 行の直し（送信の時刻±2分で結ぶ）」「結ぶ物差しは、今夜の守り…と同じ ±2分にそろえてください」
+//     「7日の窓を広げる形にはしないでください。遅い返信を別の番に結ぶ恐れがあるからです」）: 1回目（matchRowsToTurns・7日の窓）で結べない行は、作る時に
+//     送信の時刻 ±2分の写しの番に結ぶ（rag-vector-compare.sendLinksOf・1回目で取られた番には結ばない・2回目の取り合いは差の小さい組から＝表の並びに依らない）。
+//     2回目は表の全部の行で1回だけ決める（この回に作る行は messages の送信の通の時刻・作らない行は表の outcome.at）。毎朝の点検と地図の物差しは
+//     同じ sendLinksOf を outcome.at で行う（matchRowsToTurnsBySend）。12/28 の表では 18行（16会話・お客様の通から 7.8〜28.3日後の返事）が全部、送信と同じ時刻の番に結べる。
+//   2026-12-28 作業員W2（#1961 A2 ⑤・統括役 12/28 2時台「送信から2分より離れた番には結ばず、写しに番が無い扱いにする形でよいです」）:
+//     結んだ写しの番が表の行の送信から2分より離れていれば結ばない（turn-backdata.turnNearSendOf）。写しにその行の番が無い時、matchRowsToTurns は
+//     行の時刻の後の最初の番（7日の内）に結ぶため（12/28 の A2 で新しく入った 11行が 10〜91時間後の番に結ばれた・前からの 1,449行は 0行）。数は「番の時刻と送信が2分より離れた」に出す
+//   2026-12-27 作業員W2（#1941 (b)・統括役 12/27 23時台「fill は書き手1つのまま、その出どころを読んで、llm の札の行は残し、ほかの行は網 v2 にします」）:
+//     札の出どころの列 route_substate_src（scripts/lib/turn-substate-src.ts・DDL は竹内さんの OK の後）。スイッチ BACKDATA_SUBSTATE_KEEP（既定 off＝今まで通り網 v1・列は読まない・書かない）。
+//     on: 表の出どころが llm:<回> で札が一覧にある行は札を残し、ほかの行は網 v2（出どころ net_v2）。表の版の網の印は sub:v2keep（on にした最初の1回は全部の行を埋め直す）。
+//     止める: on なのに列が無い／列に llm の行があるのに off のまま --apply（網 v1 で上書きして戻すため）／列の確かめが読めない。
+//     1回だけの取り込み: BACKDATA_SUBSTATE_KEEP=on で --substate-import=<2b の結果 jsonl> --substate-net=<2a の網の控え json> --substate-run=<回> [--apply]
+//       （route_substate と route_substate_src の2列だけ・今の札が 2a の控えと同じ行だけ・書く前の札を exam-cache/substate-import に控える）
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { MAP_PIN_DIR } from "./lib/route-map-version";
-import { matchRowsToTurns, turnKeyMs } from "./lib/rag-vector-compare";
+import { matchRowsToTurns, sendLinksOf, turnKeyMs } from "./lib/rag-vector-compare";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import {
-  BACKDATA_COLS, backdataOf, backdataSrcOf, episodeOf, fillCountsOf,
+  BACKDATA_COLS, backdataOf, backdataSrcOf, episodeOf, fillCountsOf, rowSendMsOf, turnNearSendOf, TURN_SEND_MAX_MS,
   type BackdataCols, type BdDeal, type BdEvent, type BdMsg, type BdPick, type BdTurn, type BdWin,
 } from "./lib/turn-backdata";
 import { laterStationsOf, moveInAsOfTurn, planHitsOf, registeredMoveInAsOf, turnBackplanOf, type CondHistoryRow, type TurnBackplan } from "./lib/turn-backplan";
@@ -36,6 +51,10 @@ import { GRASP_MISS_JA, digestFromSelected, graspOfTurn, graspSelectOf, type Gra
 import type { LedgerAixRow, LedgerTask } from "../app/lib/action-ledger";
 import { aixFollowupLines, aixFollowupSummaryOf, liftSplitOf, meterFactsOf, meterLiftOf, meterScoresOf, turnAixFollowupOf, turnMetersOf, turnSilentWhyOf, viewedAsOf, type AixFollowup, type SilentWhy, type TurnMeters } from "./lib/turn-meters";
 import { convSplitOf, meterBrierOf, scoreAucOf, type BrierSample } from "./lib/meter-brier";
+import {
+  SUBSTATE_SRC_COLUMN, SUBSTATE_SRC_LLM_PREFIX, SUBSTATE_WHY_JA, isLlmSrc, substateColumnGuardOf, substateGuardOf, substateImportPlanOf, substateKeepModeOf,
+  type ImportLlmRow, type ImportNetRow, type SubstateWhy,
+} from "./lib/turn-substate-src";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -43,6 +62,10 @@ const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-da
 // 2026-12-26 作業員W2（台帳 #1801）: --aix-followup の時だけ、AIX の続きの通が台帳の窓 ±3分の外になる所を数えて出す（数だけ・表には書かない・付けなければ動きは今まで通り）。
 //   表の全部の番で数える時は --refill と一緒に（--apply を付けなければ書かない）: fill-turn-backdata.ts --refill --aix-followup
 const AIX_FOLLOWUP = flag("aix-followup");
+// #1966（12/28）: 送信の時刻 ±2分で結べる行だけを作る（付けなければ動きは今まで通り＝結べない行の2回目の結びは、ふだんの埋め直しの中でも行う）
+const LATE_SEND = flag("late-send");
+// #1941 (b): 1回だけの取り込み（BACKDATA_SUBSTATE_KEEP=on の時だけ・付けなければ動きは今まで通り）
+const SUB_IMPORT = arg("substate-import");
 const LIMIT = Math.min(5000, Math.max(1, Number(arg("limit", "1500")) || 1500));
 const CHUNK = 15;
 
@@ -60,8 +83,47 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => { const out: T[][] = [
 const msOf = (v: unknown): number | null => (typeof v === "string" && v ? (Number.isFinite(Date.parse(v)) ? Date.parse(v) : null) : null);
 const tally = (xs: ReadonlyArray<string | null | undefined>) => { const m = new Map<string, number>(); for (const x of xs) m.set(x ?? "(空)", (m.get(x ?? "(空)") ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・"); };
 
-type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null; backdata_at: string | null; outcome_stage: string | null };
+type TableRow = { source_key: string; conversation_id: string; turn_at: string; backdata_src: string | null; backdata_at: string | null; outcome_stage: string | null; /** #1966: --late-send の数え（作る前の駅）にだけ使う */ route_node?: string | null; /** #1966: 2回目の結びの送信の時刻（この回に作らない行の outcome.at） */ outcome?: unknown; /** #1941 (b): on で列がある時だけ読む */ route_substate?: string | null; route_substate_src?: string | null };
 type PinTurn = BdTurn & { n: number };
+
+/**
+ * 1回だけの取り込み（#1941 (b)・統括役 12/27 23時台「表に書くのは (b) が tsc 0 になってから」）: 2b の LLM の札（sk と札だけの手元の結果）と 2a の網 v2 の控えから、
+ *   表の route_substate と route_substate_src の2列だけを書く（文は書かない・ほかの列は触らない）。計画は turn-substate-src.substateImportPlanOf（純関数）。
+ *   書くのは「今の表の札が 2a を読んだ時の札と同じ行」だけ（間に誰かが書いた行は飛ばす）。書く前の札と出どころは exam-cache/substate-import に控える（戻せるように）。
+ */
+async function importSubstates(sb: SupabaseClient, o: { llmFile: string; netFile: string; run: string; apply: boolean }): Promise<void> {
+  if (!o.netFile || !existsSync(o.netFile) || !existsSync(o.llmFile)) throw new Error("--substate-import=<2b の結果 jsonl> と --substate-net=<2a の網の控え json> が要る（どちらも手元のファイル）");
+  const plan = substateImportPlanOf({ run: o.run, llm: readJsonl<ImportLlmRow>(o.llmFile), net: JSON.parse(readFileSync(o.netFile, "utf8")) as ImportNetRow[] });
+  console.log(`取り込みの計画（回 ${o.run}）: 書く行 ${plan.rows.length}（llm ${plan.llm}（うち new の型の名から ${plan.llmFromNew}）・網 v2 ${plan.net}）／一覧に無い LLM の札 ${plan.llmNotCatalog}・同じ行に違う答え ${plan.llmConflict}・網の控えに無い LLM の行 ${plan.llmOutside}・一覧に無い網の札 ${plan.netUnknown}`);
+  type CurRow = { source_key: string; route_substate: string | null; route_substate_src: string | null };
+  const cur = new Map<string, CurRow>();
+  const curSelect: string = `source_key, route_substate, ${SUBSTATE_SRC_COLUMN}`;
+  for (const part of chunks(plan.rows.map((r) => r.sk), 200)) {
+    const { data, error } = await sb.from("conductor_turn_vectors").select(curSelect).in("source_key", part).overrideTypes<CurRow[], { merge: false }>();
+    if (error) throw new Error(`今の表の札を読めない（止める）: ${error.message.slice(0, 120)}`);
+    for (const r of data ?? []) cur.set(r.source_key, r);
+  }
+  const missing = plan.rows.filter((r) => !cur.has(r.sk)).length;
+  const moved = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) !== r.before; }).length;
+  const same = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) === r.label && (c.route_substate_src ?? null) === r.src; }).length;
+  const todo = plan.rows.filter((r) => { const c = cur.get(r.sk); return !!c && (c.route_substate ?? null) === r.before && !((c.route_substate ?? null) === r.label && (c.route_substate_src ?? null) === r.src); });
+  console.log(`今の表: 無い行 ${missing}・2a の後に札が変わった行 ${moved}（書かない）・もう同じ ${same}・書く ${todo.length}（札が替わる ${todo.filter((r) => r.before !== r.label).length}・出どころだけ ${todo.filter((r) => r.before === r.label).length}）`);
+  if (!o.apply) { console.log("書いていない（--apply で route_substate と route_substate_src の2列だけ書く）"); return; }
+  const dir = join(examCacheRoot(), "substate-import");
+  mkdirSync(dir, { recursive: true });
+  const bak = join(dir, `${o.run}-before-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
+  writeFileSync(bak, todo.map((r) => JSON.stringify({ sk: r.sk, label: cur.get(r.sk)?.route_substate ?? null, src: cur.get(r.sk)?.route_substate_src ?? null })).join("\n") + "\n", "utf8");
+  let ok = 0, skip = 0, ng = 0;
+  for (const part of chunks(todo, 4)) {
+    const res = await Promise.all(part.map((r) => {
+      const q = sb.from("conductor_turn_vectors").update({ route_substate: r.label, [SUBSTATE_SRC_COLUMN]: r.src }).eq("source_key", r.sk);
+      return (r.before === null ? q.is("route_substate", null) : q.eq("route_substate", r.before)).select("source_key");
+    }));
+    for (const x of res) { if (x.error) ng++; else if (!x.data || !x.data.length) skip++; else ok++; }
+  }
+  console.log(`書いた ${ok}行・書く時に今の札が控えと違って書かなかった ${skip}・書けない ${ng}／書く前の控え ${bak}`);
+  if (ng) process.exitCode = 1;
+}
 
 async function main() {
   const h = jstHour();
@@ -70,6 +132,32 @@ async function main() {
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const nowMs = Date.now();
+
+  // ── 札の出どころ（#1941 (b)・スイッチ BACKDATA_SUBSTATE_KEEP 既定 off）──
+  //   列があるかを先に確かめる（無い＝DDL の前＝今まで通り網 v1）。llm の行があるのに off のまま書く時・on なのに列が無い時は止める（静かに網 v1 へ戻さない）
+  const SUB_MODE = substateKeepModeOf(process.env);
+  const probe = await sb.from("conductor_turn_vectors").select(SUBSTATE_SRC_COLUMN).limit(1);
+  const hasSrcCol = !probe.error;
+  if (probe.error && !(probe.error.code === "42703" || /does not exist/i.test(probe.error.message))) throw new Error(`札の出どころの列を確かめられない（止める）: ${probe.error.message.slice(0, 120)}`);
+  let llmRows = 0, srcRows = 0;
+  if (hasSrcCol) {
+    const c = await sb.from("conductor_turn_vectors").select("source_key", { count: "exact", head: true }).like(SUBSTATE_SRC_COLUMN, `${SUBSTATE_SRC_LLM_PREFIX}%`);
+    if (c.error) throw new Error(`札の出どころが llm の行を数えられない（止める）: ${c.error.message.slice(0, 120)}`);
+    llmRows = c.count ?? 0;
+    const a = await sb.from("conductor_turn_vectors").select("source_key", { count: "exact", head: true }).not(SUBSTATE_SRC_COLUMN, "is", null);
+    if (a.error) throw new Error(`札の出どころの入った行を数えられない（止める）: ${a.error.message.slice(0, 120)}`);
+    srcRows = a.count ?? 0;
+  }
+  console.log(`札の出どころ: スイッチ ${SUB_MODE}・列 ${hasSrcCol ? "あり" : "なし（今まで通り網 v1）"}・出どころの入った行 ${srcRows}（llm ${llmRows}）`);
+  const colStop = substateColumnGuardOf({ mode: SUB_MODE, hasColumn: hasSrcCol });
+  if (colStop) throw new Error(colStop);
+  const keepStop = substateGuardOf({ mode: SUB_MODE, hasColumn: hasSrcCol, srcRows, llmRows, apply: APPLY });
+  if (keepStop) throw new Error(keepStop);
+  if (SUB_IMPORT) {
+    if (SUB_MODE !== "on") throw new Error("取り込み（--substate-import）は BACKDATA_SUBSTATE_KEEP=on の時だけ（off のまま書くと次の fill が網 v1 で戻す）");
+    await importSubstates(sb, { llmFile: SUB_IMPORT, netFile: arg("substate-net"), run: arg("substate-run"), apply: APPLY });
+    return;
+  }
 
   // ── 写し ──
   const pinDir = arg("pin") || latestPinDir();
@@ -84,15 +172,21 @@ async function main() {
   const pickOf = (u: BdTurn) => pickBy.get(`${u.conv}|${u.n}`) ?? null;
   const turnsByConv = new Map<string, PinTurn[]>();
   for (const t of turns) { if (!turnsByConv.has(t.conv)) turnsByConv.set(t.conv, []); turnsByConv.get(t.conv)!.push(t); }
-  const src = backdataSrcOf(pinName);
+  const src = backdataSrcOf(pinName, SUB_MODE);
   console.log(`写し ${pinName}（地図の版 ${mapVersion ?? "なし"}）: 番 ${turns.length}・行き先 ${outcomes.length}・ピッカー ${pickers.length}／版 ${src}`);
 
   // ── 表の行と番を結ぶ ──
-  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage").order("source_key").range(a, b), { label: "conductor_turn_vectors" });
+  // #1941 (b): on で列がある時だけ今の札と出どころも読む（off は今まで通りの列だけ）
+  const rowSelect: string = `source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage, route_node, outcome${SUB_MODE === "on" && hasSrcCol ? `, route_substate, ${SUBSTATE_SRC_COLUMN}` : ""}`;
+  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select(rowSelect).order("source_key").range(a, b).overrideTypes<TableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
   const lite = rows.map((r) => ({ conv: r.conversation_id.slice(0, 8), atMs: Date.parse(r.turn_at) }));
   const { byTurn, noConv, outside } = matchRowsToTurns(lite, turns);
   const turnOfRow = new Map<number, PinTurn>();
   for (const t of turns) { const ri = byTurn.get(turnKeyMs(t.conv, Date.parse(t.at))); if (ri !== undefined) turnOfRow.set(ri, t); }
+  // #1966（12/28）: 2回目（送信の時刻 ±2分）のための写しの番の時刻（会話ごと）と鍵（取られた番＝1回目の結び）
+  const pinTimesByConv = new Map<string, number[]>(), pinTurnByKey = new Map<string, PinTurn>();
+  for (const t of turns) { const ms = Date.parse(t.at); if (!Number.isFinite(ms)) continue; pinTurnByKey.set(turnKeyMs(t.conv, ms), t); const l = pinTimesByConv.get(t.conv); if (l) l.push(ms); else pinTimesByConv.set(t.conv, [ms]); }
+  for (const xs of pinTimesByConv.values()) xs.sort((a, b) => a - b);
   const c8Full = new Map<string, Set<string>>();
   for (const r of rows) { const c = r.conversation_id.slice(0, 8); if (!c8Full.has(c)) c8Full.set(c, new Set()); c8Full.get(c)!.add(r.conversation_id); }
   const c8Clash = [...c8Full.values()].filter((s) => s.size > 1).length;
@@ -101,8 +195,9 @@ async function main() {
 
   // 同じ版でも、結末がまだ決まっていない行（won・lost 以外・番から 90日の内）は1日おきに結末を埋め直す（台帳が後から進む＝毎朝の点検の outcome_drift を増やさない）
   const stale = (r: TableRow) => r.backdata_src === src && !REFILL && r.outcome_stage !== "won" && r.outcome_stage !== "lost" && nowMs - Date.parse(r.turn_at) <= 90 * 86_400_000 && nowMs - (Date.parse(r.backdata_at ?? "") || 0) >= 20 * 3_600_000;
-  const todo = rows.map((r, i) => ({ r, i })).filter(({ r }) => REFILL || r.backdata_src !== src || stale(r)).slice(0, LIMIT);
-  console.log(`埋める行 ${todo.length}（版が違う・まだ ${rows.filter((r) => r.backdata_src !== src).length}／結末の埋め直し ${rows.filter(stale).length}／上限 ${LIMIT}）`);
+  // #1966: --late-send は1回目で番に結べない行のうち会話が写しにある行だけ（版が同じでも読む・送信の時刻 ±2分で結べた行だけ作る）
+  const todo = rows.map((r, i) => ({ r, i })).filter(({ r, i }) => (LATE_SEND ? !turnOfRow.has(i) && pinTimesByConv.has(r.conversation_id.slice(0, 8)) : REFILL || r.backdata_src !== src || stale(r))).slice(0, LIMIT);
+  console.log(LATE_SEND ? `埋める候補 ${todo.length}（--late-send・1回目で番に結べない行のうち会話が写しにある行・送信の時刻 ±${TURN_SEND_MAX_MS / 60_000}分で結べた行だけ作る／上限 ${LIMIT}）` : `埋める行 ${todo.length}（版が違う・まだ ${rows.filter((r) => r.backdata_src !== src).length}／結末の埋め直し ${rows.filter(stale).length}／上限 ${LIMIT}）`);
   if (!todo.length) { console.log("埋める行なし（同じ版で全部埋まっている・結末の埋め直しも無い）"); return; }
   const convIds = [...new Set(todo.map(({ r }) => r.conversation_id))];
 
@@ -168,9 +263,26 @@ async function main() {
   }
   console.log(`読んだ: 会話 ${convIds.length}・通 ${nMsg}（種類の判定にだけ使う）・相談の台帳 ${[...dealsBy.values()].reduce((s, x) => s + x.length, 0)}・手元の印の出来事 ${nEv}・判断の記録 ${nDec}（grasp の欄だけ）・登録の条件のある会話 ${nPc}（入居の時期の読みにだけ使う）`);
 
+  // #1966（12/28）: 2回目の結び（送信の時刻 ±2分）は、表の全部の行で1回だけ決める（毎朝の点検と地図の物差しと同じ sendLinksOf・取り合いは近い方から）。
+  //   候補＝1回目で番に結べない行のうち会話が写しにある行。送信の時刻は、この回に作る行は送信の通（見つからなければ結ばない）・作らない行は表の outcome.at
+  const todoRows = new Set(todo.map(({ i }) => i));
+  const sendCands: Array<{ ri: number; conv: string; sendMs: number }> = [];
+  rows.forEach((r, ri) => {
+    if (turnOfRow.has(ri)) return;
+    const c8 = r.conversation_id.slice(0, 8);
+    if (!pinTimesByConv.has(c8)) return;
+    const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
+    const sendMs = todoRows.has(ri) ? ((msgsBy.get(r.conversation_id) ?? []).find((x) => x.id === sendId)?.atMs ?? Number.NaN) : rowSendMsOf(r.outcome);
+    sendCands.push({ ri, conv: c8, sendMs });
+  });
+  const sendLinkOfRow = sendLinksOf(sendCands, pinTimesByConv, (c, ms) => byTurn.has(turnKeyMs(c, ms)), TURN_SEND_MAX_MS);
+
   // ── 作る ──
   const built: Array<{ key: string; conv: string; cols: BackdataCols }> = [];
-  let noSend = 0, sendFar = 0;
+  const subWhy = new Map<SubstateWhy, number>(); // #1941 (b): on の時の札の決め方（数だけ）
+  let noSend = 0, sendFar = 0, lateSend = 0;
+  // #1966: 送信の時刻で結んだ行の数え（駅・分かれ道・scope・作る前と後の駅と結末・お客様の通から送信までの日数・数だけ）
+  const lateRows: Array<{ station: string | null; branch: string | null; scope: string | null; nodeBefore: string | null; nodeAfter: string | null; stageBefore: string | null; stageAfter: string | null; direction: string | null; days: number }> = [];
   const graspWhy = new Map<GraspMiss, number>();
   const why4By = new Map<string, SilentWhy>(); // ④の返事なしの訳（--brier の時だけ・鍵は source_key・数だけ）
   const fuOf: Array<{ conv: string; fu: AixFollowup | null }> = []; // #1801（--aix-followup の時だけ・数だけ）
@@ -179,8 +291,16 @@ async function main() {
     const sendId = r.source_key.startsWith("msg:") ? r.source_key.slice(4) : "";
     const sendIdx = msgs.findIndex((m) => m.id === sendId);
     if (sendIdx < 0) noSend++;
-    const turn = turnOfRow.get(i) ?? null;
-    if (turn && sendIdx >= 0 && Math.abs(msgs[sendIdx].atMs - Date.parse(turn.at)) > 2 * 60_000) sendFar++;
+    // #1961（12/28）: 送信から2分より離れた番には結ばない＝写しに番が無い扱い（写しにこの行の番が無く、行の時刻の後の別の番に結んだ恐れ・違う駅を書くより駅なしで残す）
+    // #1966（12/28）: 1回目で結べない行は、上で決めた2回目の番（送信の時刻 ±2分・遅い返事・7日の窓は広げない・取られた番には結ばない）に結ぶ
+    const sendAt = sendLinkOfRow.get(i);
+    const t2 = sendAt === undefined ? undefined : pinTurnByKey.get(turnKeyMs(r.conversation_id.slice(0, 8), sendAt));
+    const bySend = t2 !== undefined;
+    const linked: PinTurn | null = turnOfRow.get(i) ?? t2 ?? null;
+    if (bySend) lateSend++;
+    if (LATE_SEND && !bySend) continue;
+    const turn = turnNearSendOf(linked, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);
+    if (linked && !turn) sendFar++;
     // その時の把握: 束（表の turn_at〜送信）のお客様の通を読み、送信より前に作られた判断（無い番は null・理由を数える）
     const g = graspOfTurn(decBy.get(r.conversation_id) ?? [], Date.parse(r.turn_at), sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);
     graspWhy.set(g.why, (graspWhy.get(g.why) ?? 0) + 1);
@@ -215,12 +335,23 @@ async function main() {
       nowMs, src, mapVersion, msgs, sendIdx, turn, sameConvTurns: turn ? turnsByConv.get(turn.conv) ?? [] : [], pickOf,
       win: turn ? winOf.get(`${turn.conv}|${turn.n}`) ?? null : null, deals: dealsBy.get(r.conversation_id) ?? [], events: evsBy.get(r.conversation_id) ?? [],
       grasp: g.cell, meters, plan: turn ? plan : undefined, later, moveInDays: moveIn ? moveIn.days : undefined,
+      substate: SUB_MODE === "on" ? { mode: "on", current: { label: r.route_substate ?? null, src: r.route_substate_src ?? null } } : undefined,
     });
     built.push({ key: r.source_key, conv: r.conversation_id, cols });
+    if (bySend && turn) lateRows.push({ station: turn.station ?? null, branch: turn.branch ?? null, scope: turn.scope ?? null, nodeBefore: r.route_node ?? null, nodeAfter: cols.route_node ?? null, stageBefore: r.outcome_stage ?? null, stageAfter: cols.outcome_stage ?? null, direction: cols.direction ?? null, days: Math.round(((sendMs - Date.parse(r.turn_at)) / 86_400_000) * 10) / 10 });
+    if (SUB_MODE === "on") { const w: SubstateWhy = isLlmSrc(r.route_substate_src) ? (isLlmSrc(cols.route_substate_src) ? "llm_kept" : "llm_bad") : "net_v2"; subWhy.set(w, (subWhy.get(w) ?? 0) + 1); }
   }
   const fc = fillCountsOf(built.map((b) => b.cols));
   const pct = (n: number) => `${((100 * n) / Math.max(1, built.length)).toFixed(1)}%`;
-  console.log(`作った ${built.length}行（送信の通が見つからない ${noSend}・番の時刻と送信が2分より離れた ${sendFar}）`);
+  console.log(`作った ${built.length}行（送信の通が見つからない ${noSend}・番の時刻と送信が2分より離れた ${sendFar}（結ばない＝写しに番が無い扱い・#1961）・送信の時刻 ±${TURN_SEND_MAX_MS / 60_000}分で結んだ ${lateSend}（1回目で番に結べない遅い返事など・#1966））`);
+  if (lateRows.length) {
+    // #1966: 結ばれた番の駅と結末（統括役「結ばれた番の駅と結末も見てください」・数だけ・会話の id は出さない）
+    console.log(`  送信の時刻で結んだ ${lateRows.length}行: 番の駅 ${tally(lateRows.map((x) => x.station))}／分かれ道 ${tally(lateRows.map((x) => x.branch))}／scope ${tally(lateRows.map((x) => x.scope))}`);
+    console.log(`  駅 作る前→作った後: ${tally(lateRows.map((x) => `${x.nodeBefore ?? "なし"}→${x.nodeAfter ?? "なし"}`))}／向き ${tally(lateRows.map((x) => x.direction))}`);
+    console.log(`  結末 作る前→作った後: ${tally(lateRows.map((x) => `${x.stageBefore ?? "なし"}→${x.stageAfter ?? "なし"}`))}`);
+    console.log(`  お客様の通から送信までの日数: ${lateRows.map((x) => x.days).sort((a, b) => a - b).join(", ")}`);
+  }
+  if (SUB_MODE === "on") console.log(`細かい状態の札（#1941 (b)・出どころ）: ${[...subWhy].map(([w, n]) => `${SUBSTATE_WHY_JA[w]} ${n}`).join("・") || "なし"}`);
   console.log(`列ごとの埋まり: ${BACKDATA_COLS.map((c) => `${c} ${fc[c]}（${pct(fc[c])}）`).join("・")}`);
   console.log(`結末: ${tally(built.map((b) => b.cols.outcome_stage))}`);
   console.log(`一手の道: ${tally(built.map((b) => b.cols.act_kind))}／向き: ${tally(built.map((b) => b.cols.direction))}`);

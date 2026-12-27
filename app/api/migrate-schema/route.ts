@@ -5721,6 +5721,12 @@ CREATE INDEX IF NOT EXISTS conductor_turn_vectors_direction_idx ON conductor_tur
 COMMENT ON COLUMN conductor_turn_vectors.grasp IS 'その番の時点の把握（brain_decision_logs.digest を読める名前にした物＋事実）・バックデータ（#1764）';
 COMMENT ON COLUMN conductor_turn_vectors.direction IS '中長期の向き（前進|足踏み|後退|止まりそう|再開 など）・バックデータ（#1764）';
 -- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_direction_idx; ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS grasp, DROP COLUMN IF EXISTS direction, DROP COLUMN IF EXISTS direction_detail;
+-- 2026-12-27 作業員W2（台帳 #1941 (b)・統括役 12/27 23時台「札の出どころ（llm／v2）の正本は…表の中に置いてください」・DDL は竹内さんの OK の後）:
+--   細かい状態の札（route_substate）の出どころ。書くのは scripts/fill-turn-backdata.ts だけ（BACKDATA_SUBSTATE_KEEP=on の時）。NULL＝今までの fill（網 v1）の行。
+--   llm:<回> の行は fill が網で上書きしない（LLM で付けた札を残す）。net_v2／net_v1＝網で付けた札。backdata_src（版の正本）には混ぜない（埋め直しの条件が丸ごとの一致のため）。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_substate_src TEXT;   -- 細かい状態の札の出どころ（llm:<回>｜net_v2｜net_v1・NULL＝今までの fill＝網 v1 扱い）
+COMMENT ON COLUMN conductor_turn_vectors.route_substate_src IS '細かい状態の札の出どころ（llm:<回>|net_v2|net_v1・NULL＝今までの fill の網 v1）・#1941';
+-- 戻す時: ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS route_substate_src;
 -- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_route_idx; DROP INDEX IF EXISTS conductor_turn_vectors_aix_idx;
 --   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS map_version, DROP COLUMN IF EXISTS route_node, DROP COLUMN IF EXISTS route_branch, DROP COLUMN IF EXISTS route_substate,
 --     DROP COLUMN IF EXISTS customer_kind, DROP COLUMN IF EXISTS aims, DROP COLUMN IF EXISTS staff_at_hand, DROP COLUMN IF EXISTS act_kind, DROP COLUMN IF EXISTS aix_type,
