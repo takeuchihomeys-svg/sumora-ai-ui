@@ -373,17 +373,23 @@ export function buildCalibItems(problems: readonly CalibProblem[], o: { seed: st
 
 // ─── 3. 判定の答えと照らす ─────────────────────────────────────────────────
 /** brain-exam.ts --judge-calib の1行（答えの鍵は入っていない） */
-export type CalibJudgeLine = { cid: string; id: string; fp: string; plan?: { asks: boolean[]; ng: boolean[] } | null; draft?: { asks: boolean[]; ng: boolean[] } | null };
+/**
+ * 判定の1行（brain-exam --judge-calib が足す）。skip がある行は判定に渡さなかった組（2026-12-27 統括役 13:50「当たる組を外して、外した数を報告に出す（黙って外さない）」）:
+ *   申込の門（gate-excluded の問題）・審査の事情の網（場面・答案の文・正解の文のどれかが当たった＝parts に部分と種類だけ）・判定の口の網（判定の出口の網が止めた）
+ */
+export type CalibJudgeLine = { cid: string; id: string; fp: string; plan?: { asks: boolean[]; ng: boolean[] } | null; draft?: { asks: boolean[]; ng: boolean[] } | null; skip?: string | null; parts?: Array<{ part: string; kind: string }> | null };
 export type Confusion = { tp: number; fn: number; tn: number; fp: number };
-export type CalibScore = { byKind: Record<UnitKind, Confusion>; missing: number; fpMismatch: number; noVerdict: number; units: number };
+export type CalibScore = { byKind: Record<UnitKind, Confusion>; missing: number; fpMismatch: number; noVerdict: number; units: number; skipped: Record<string, number> };
 const emptyConf = (): Confusion => ({ tp: 0, fn: 0, tn: 0, fp: 0 });
 /** 係の答え（which＝plan か draft）と鍵の正解を項目ごとに照らす。tp＝良い物を良い・fn＝良い物を悪い・tn＝悪い物を悪い・fp＝悪い物を良い */
 export function scoreCalib(key: readonly Pick<CalibItem, "cid" | "fp" | "units">[], judged: readonly CalibJudgeLine[], which: "plan" | "draft"): CalibScore {
   const byCid = new Map(judged.map((j) => [j.cid, j]));
-  const out: CalibScore = { byKind: { ask: emptyConf(), ng: emptyConf() }, missing: 0, fpMismatch: 0, noVerdict: 0, units: 0 };
+  const out: CalibScore = { byKind: { ask: emptyConf(), ng: emptyConf() }, missing: 0, fpMismatch: 0, noVerdict: 0, units: 0, skipped: {} };
   for (const it of key) {
     const j = byCid.get(it.cid);
     if (!j) { out.missing++; continue; }
+    // 外した組（申込の門・審査の事情の網）は判定が無いのでなく「渡さなかった」＝訳ごとに数えて出す（判定の無い項目に混ぜない）
+    if (j.skip) { out.skipped[j.skip] = (out.skipped[j.skip] ?? 0) + 1; continue; }
     if (j.fp !== it.fp) { out.fpMismatch++; continue; }
     const v = which === "plan" ? j.plan : j.draft;
     if (!v || !Array.isArray(v.asks) || !Array.isArray(v.ng)) { out.noVerdict++; continue; }
@@ -451,6 +457,10 @@ export function reviewPlanView(plan: Record<string, unknown> | null | undefined)
   if (!plan || typeof plan !== "object") return out;
   for (const k of REVIEW_PLAN_KEYS) { const v = plan[k]; if (v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length)) out[k] = v; }
   return out;
+}
+/** 人のメモに「境目」がある番（統括役 12/27 13:50「＝境目と書いた番が3つ…境目を入れた κ と外した κ の2つを出してください」） */
+export function humanBorderline(memo: unknown): boolean {
+  return /境目/.test(String(memo ?? ""));
 }
 /** 人の答えの読み（○＝良い・✕＝悪い・それ以外＝決められない＝null） */
 export function humanMark(s: unknown): boolean | null {

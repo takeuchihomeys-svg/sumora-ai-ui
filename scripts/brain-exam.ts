@@ -81,6 +81,7 @@ import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-ra
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
 import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
 import { calibFp } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）
+import { calibNetHitsOf, criteriaTextOf, judgeScreeningNote, judgeScreeningSkip } from "./lib/exam-judge-screening-net"; // 2026-12-27 作業員W2（#1931・統括役 12/27 13:50）: 判定の出口の審査の事情の網
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -411,7 +412,7 @@ const PC_SKIP_SAME = args.includes("--pc-skip-same") || (process.env.EXAM_PC_SKI
 const COUNT_WRITES = PC_SKIP_SAME || args.includes("--count-writes") || args.includes("--reuse-fixture") || REUSE_FIXTURE;
 const writeCount = { msgIns: 0, msgDel: 0, ledgerIns: 0, ledgerDel: 0, pcUpd: 0, pcSkip: 0, reused: 0 };
 // 10/20 COST④: 判定の入力のキャッシュの当たり（DeepSeek の prompt_cache_hit_tokens／miss・出力）も数える（cost.json の judge.tokens）
-const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop: 0, tokens: { hit: 0, miss: 0, out: 0 }, tier: undefined as undefined | { machine: number; flash: number; pro: number; unresolved: number; flashCalls: number; proCalls: number; problems: number } };
+const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop: 0, screeningSkip: 0, screeningKinds: {} as Record<string, number>, tokens: { hit: 0, miss: 0, out: 0 }, tier: undefined as undefined | { machine: number; flash: number; pro: number; unresolved: number; flashCalls: number; proCalls: number; problems: number } };
 // 2026-12-27 作業員W2（#600）: 判定の費用の書き先（DB に書けた時は手元に足さない・書けなかった時は手元に足す・続けて3回書けなければ残りは待たずに手元）
 const judgeSpendTo = makeDbElseLocal({ maxFails: 3 });
 // 2026-11-11 作業員8（統括役の③）: 悪化に見えた回の判定の確かめ（呼んだ回・直した回）と、前（--baseline）の問題ごとの合格（過半数・今の正解で採り直し）
@@ -847,6 +848,11 @@ function judgeCachePath(sys: string, user: string, model: string, salt: string, 
   return join((judgeCacheRoot ??= examCacheRoot()), "exam-brain", "judge-cache", k.slice(0, 2), `${k}.json`);
 }
 async function deepseekJson(sys: string, user: string, modelOverride?: string, opt: { salt?: string; valid?: (o: Record<string, unknown>) => boolean } = {}): Promise<Record<string, unknown> | null> {
+  // 2026-12-27 作業員W2（台帳 #1931・統括役 12/27 13:50「判定の出口に審査の事情の網が無い…deepseekJson の頭で user の文を stripScreeningStaticTexts → screeningSensitiveSignal に当てる。当たれば fetch せず null を返す」）:
+  //   竹内さんの決め（11/25・11/27「審査の事情に当たる番は OpenAI・DeepSeek には出さない」）。ここは DeepSeek への直の fetch で llm-alt-provider の網を通らない＝頭で当てる。
+  //   判定の控えを読むより前（控えの有無で答えが変わらない）・鍵の確かめより前。見るのは user の文だけ（system は採点の決まりの文）。null は判定の失敗と同じ扱い。
+  //   数は judgeCost.screeningSkip と種類ごと（語と本文は出さない・報告の行は judgeScreeningNote）。止める EXAM_JUDGE_SCREENING_NET=off（scripts/lib/exam-judge-screening-net.ts）
+  if (judgeScreeningSkip(user, judgeCost)) return null;
   const key = process.env.DEEPSEEK_API_KEY ?? process.env.LLM_ALT_DEEPSEEK_KEY;
   if (!key) throw new Error("DEEPSEEK_API_KEY が無い（判定に使う）");
   const { DEEPSEEK_ENDPOINT, DEEPSEEK_DEFAULT_MODEL } = await import("../app/lib/llm-alt-provider");
@@ -1234,7 +1240,7 @@ ${fpNote}`);
     if (worse.length && !crossModel) L.push(`  ⚠ 悪くなった問題がある＝この変更はそのまま入れない（DeepSeek の揺れか、--repeat=3 で回し直して確かめる）`);
     for (const p of worse) { const ls = topLinks(kbLinksForReport[p.id]); if (ls.length) L.push(`    ${p.id} に関係する知見: ${formatLinks(ls)}`); }
   }
-  L.push(`\n判定の費用（DeepSeek 直・この回の実行分）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.fail ? `・失敗 ${judgeCost.fail}` : ""}`);
+  L.push(`\n判定の費用（DeepSeek 直・この回の実行分）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.fail ? `・失敗 ${judgeCost.fail}` : ""}${judgeScreeningNote(judgeCost)}`);
   return L.join("\n");
 }
 
@@ -1882,6 +1888,11 @@ async function judgeCompare(): Promise<void> {
 //   ・どちらも試験の判定の関数そのもの＝指示文を写さない（brain-exam-rejudge.ts の「写し・変えたら合わせる」の形にしない）
 //   ・問題は試験と同じ（loadProblems→effectiveProblem）・日付はずらさない（文は元の日の実送信から作った物）。印（calibFp）を出し、採点の時に鍵の印と照らす（問題が変わった項目を数えない）
 //   ・出す: --judge-calib-out（1行ずつ足す＝途中で止まっても続きから・済んだ cid は呼ばない）・--judge-calib-max-usd（既定 1.0）を超えたら止める
+// 2026-12-27 作業員W2（#1931・統括役 12/27 13:50 (a)(b)「較正の組では、当たる組を外して、外した数を報告に出す（黙って外さない）」「gate-excluded…試験と同じに外してください」）:
+//   ・申込の門で外れた問題（gate-excluded）は試験の問題選びと同じ filterGateExcluded で外す
+//   ・判定の前に 場面（contextText）・答案の文・正解の文 を網に当て（calibNetHitsOf）、当たった組は判定に渡さない
+//   ・判定の口の網（deepseekJson の頭）が1回でも止めた組は、答えがそろっていても数えない（段の判定は flash 2回と pro で並びが違う＝一部だけ通る事がある）
+//   ・外した組は skip の行（申込の門／審査の事情の網＝部分と種類だけ／判定の口の網）を足す＝続きの時に呼ばない・採点（--score）が訳ごとに数える
 const JUDGE_CALIB = arg("judge-calib");
 async function judgeCalib(): Promise<void> {
   const outFile = arg("judge-calib-out");
@@ -1891,27 +1902,40 @@ async function judgeCalib(): Promise<void> {
   if (!which.size || ![...which].every((w) => w === "plan" || w === "draft")) throw new Error(`--judge-calib-which は plan・draft のどちらか・両方（${[...which].join(",")}）`);
   const maxUsd = Number(arg("judge-calib-max-usd", "1.0"));
   if (!(maxUsd > 0)) throw new Error(`--judge-calib-max-usd は正の数（${arg("judge-calib-max-usd")}）`);
-  const probs = new Map(loadProblems().map((p) => [p.id, effectiveProblem(p)]));
+  const gate = filterGateExcluded(loadProblems().map(effectiveProblem), readGateExcluded());
+  const gateIds = new Set(gate.dropped.map((x) => x.id));
+  const probs = new Map(gate.kept.map((p) => [p.id, p]));
   const items = readFileSync(JUDGE_CALIB, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l) as { cid?: unknown; id?: unknown; text?: unknown }; } catch { return null; } });
   const done = new Set<string>();
   if (existsSync(outFile)) for (const l of readFileSync(outFile, "utf8").split("\n")) { if (!l.trim()) continue; try { const j = JSON.parse(l) as { cid?: string }; if (j.cid) done.add(j.cid); } catch { /* 壊れた行は無いものに＝もう一度判定する */ } }
   mkdirSync(dirname(outFile), { recursive: true });
   const before = done.size;
-  let n = 0, noProb = 0, bad = 0, fail = 0, stopped = false;
+  let n = 0, noProb = 0, bad = 0, fail = 0, stopped = false, gateSkip = 0, netSkip = 0, mouthSkip = 0;
+  const netPart: Record<string, number> = {};
+  const skipLine = (it: { cid: string; id: string }, fp: string, skip: string, parts?: Array<{ part: string; kind: string }>) => {
+    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp, skip, ...(parts ? { parts } : {}), plan: null, draft: null })}\n`);
+    done.add(it.cid);
+  };
   for (const it of items) {
     if (!it || typeof it.cid !== "string" || typeof it.id !== "string" || typeof it.text !== "string" || !it.text.trim()) { bad++; continue; }
     if (done.has(it.cid)) continue;
     if (judgeCost.usd >= maxUsd) { stopped = true; break; }
+    if (gateIds.has(it.id)) { gateSkip++; skipLine({ cid: it.cid, id: it.id }, "", "申込の門"); continue; }
     const ps = probs.get(it.id);
     if (!ps) { noProb++; continue; }
+    const hits = calibNetHitsOf({ scene: contextText(ps), text: it.text, criteria: criteriaTextOf(ps) });
+    if (hits.length) { netSkip++; for (const h of hits) netPart[h.part] = (netPart[h.part] ?? 0) + 1; skipLine({ cid: it.cid, id: it.id }, calibFp(ps), "審査の事情の網", hits.map((h) => ({ part: h.part, kind: h.kind }))); continue; }
+    const net0 = judgeCost.screeningSkip;
     const plan = which.has("plan") ? await judge(ps, { reply_mode: "reply", reply_direction: it.text }, null, false) : null;
     const draft = which.has("draft") ? await judgeDraft(ps, it.text) : null;
+    if (judgeCost.screeningSkip > net0) { mouthSkip++; skipLine({ cid: it.cid, id: it.id }, calibFp(ps), "判定の口の網"); continue; }
     if ((which.has("plan") && !plan) || (which.has("draft") && !draft)) fail++;
     appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp: calibFp(ps), plan: plan ? { asks: plan.asks, route: plan.route, ng: plan.ng } : null, draft: draft ? { code: draft.code, asks: draft.asks, ng: draft.ng } : null })}\n`);
     done.add(it.cid); n++;
   }
-  console.log(`判定の係の較正: 今回 ${n}件を判定（前に済み ${before}・問題が無い ${noProb}・形の違う行 ${bad}・判定の失敗 ${fail}）${stopped ? `・⚠ 費用の上限 $${maxUsd} で止めた（続きは同じ行でもう一度）` : ""} → ${outFile}`);
-  console.log(`判定（DeepSeek 直）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}・キャッシュの控えから ${judgeCost.cached}回${judgeCost.tier ? `・段: flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回（${judgeCost.tier.problems}件）` : ""}`);
+  const partTxt = ([["scene", "場面"], ["text", "答案の文"], ["criteria", "正解の文"]] as const).map(([k, ja]) => `${ja} ${netPart[k] ?? 0}`).join("・");
+  console.log(`判定の係の較正: 今回 ${n}件を判定（前に済み ${before}・問題が無い ${noProb}・形の違う行 ${bad}・判定の失敗 ${fail}・申込の門で外した ${gateSkip}・審査の事情の網で外した ${netSkip}（当たった部分 ${partTxt}）・判定の口の網で外した ${mouthSkip}）${stopped ? `・⚠ 費用の上限 $${maxUsd} で止めた（続きは同じ行でもう一度）` : ""} → ${outFile}`);
+  console.log(`判定（DeepSeek 直）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}・キャッシュの控えから ${judgeCost.cached}回${judgeCost.tier ? `・段: flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回（${judgeCost.tier.problems}件）` : ""}${judgeScreeningNote(judgeCost)}`);
 }
 const MAIN_WT_CLAIM = `_main-worktree${process.env.EXAM_MAIN_WORKTREE?.trim() ? `-${basename(resolve(process.env.EXAM_MAIN_WORKTREE.trim()))}` : ""}`;
 
@@ -2744,7 +2768,7 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
   if (h) {
     await h.finish();
     if (judgeCost.tier) console.log(`判定の段（EXAM_JUDGE_TIER=on）: ${judgeCost.tier.problems}件・機械で決めた ${judgeCost.tier.machine}項目・flash 2回で揃った ${judgeCost.tier.flash}項目・割れて pro ${judgeCost.tier.pro}項目${judgeCost.tier.unresolved ? `・決まらない ${judgeCost.tier.unresolved}` : ""}（flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回）`);
-    console.log(`判定（DeepSeek 直・記録の外）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}`);
+    console.log(`判定（DeepSeek 直・記録の外）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}${judgeScreeningNote(judgeCost)}`);
     // 2026-10-15 ④ 1回の試験の数え（新しく呼んだ・再生・使い回した）。問題ごとの数えは <label>.cost.json（前の取り置きの「呼んでいたら」に使う）
     const cas = await import("./lib/llm-cassette");
     const cst = cas.cassetteStats();

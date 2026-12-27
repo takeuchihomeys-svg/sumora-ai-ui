@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ASK_REMOVE, MIN_J, REVIEW_PICK_ORDER, REVIEW_PLAN_KEYS, SEG_SEP,
-  askCountable, askNegative, buildCalibItems, buildReview, calibCid, calibFp, cohenKappa, contentBigrams, correctedDiff, dice, diffWord, humanMark,
+  askCountable, askNegative, buildCalibItems, buildReview, calibCid, calibFp, cohenKappa, contentBigrams, correctedDiff, dice, diffWord, humanBorderline, humanMark,
   leftCheckParts, mcnemarExact, ngNegative, ngPhraseOf, pointParts, qCountsOf, removeSentences, replyPartOf, reviewPlanView, roganGladen, saysPhrase,
   scoreCalib, seededRandom, sentencesOf, shuffled,
   type CalibItem, type CalibJudgeLine, type CalibProblem, type ReviewEntry, type ReviewWant,
@@ -271,6 +271,21 @@ t("照らす: tp・fn・tn・fp（言ってはいけない事は violated＝悪�
   assert.equal(s.missing, 1); assert.equal(s.fpMismatch, 1); assert.equal(s.noVerdict, 2); assert.equal(s.units, 4);
   assert.deepEqual(qCountsOf({ tp: 8, fn: 2, tn: 6, fp: 4 }), { q1: { k: 8, n: 10 }, q0: { k: 6, n: 10 } });
   assert.equal(scoreCalib(key, judged, "draft").noVerdict, 5, "draft の欄が無い行は判定が無い");
+  assert.deepEqual(s.skipped, {});
+  // 判定に渡さなかった組（申込の門・審査の事情の網・判定の口の網）は訳ごとに数え、判定が無い項目にも照らした項目にも入れない（印が違っても先に外した訳で数える）
+  const sk = scoreCalib(key, [
+    ...judged.filter((j) => j.cid !== "a" && j.cid !== "e" && j.cid !== "d"),
+    { cid: "a", id: "x", fp: "f", skip: "審査の事情の網", parts: [{ part: "scene", kind: "借金・滞納・信用" }], plan: null },
+    { cid: "e", id: "x", fp: "", skip: "申込の門", plan: null },
+    { cid: "d", id: "x", fp: "OTHER", skip: "判定の口の網", plan: { asks: [true], ng: [] } },
+  ], "plan");
+  assert.deepEqual(sk.skipped, { "審査の事情の網": 1, "申込の門": 1, "判定の口の網": 1 });
+  assert.equal(sk.fpMismatch, 0); assert.equal(sk.noVerdict, 1, "g の asks[1] が無い分だけ");
+  assert.deepEqual(sk.byKind.ask, { tp: 0, fn: 0, tn: 0, fp: 1 }, "外した a・d の判定は数えない");
+});
+t("人のメモの境目（＝境目と書いた番）", () => {
+  for (const s of ["＝境目", "境目", "依頼の読み方しだい＝境目"]) assert.equal(humanBorderline(s), true, s);
+  for (const s of ["", null, undefined, "境界", "目"]) assert.equal(humanBorderline(s), false, String(s));
 });
 
 // ─── 4. 人の○✕の組 ───────────────────────────────────────────────────────
@@ -340,7 +355,7 @@ t("brain-exam.ts --judge-calib: 試験の判定の関数そのもの（judge・j
   assert.match(body, /await judgeDraft\(ps, it\.text\)/);
   assert.match(body, /judgeCost\.usd >= maxUsd/);
   assert.match(body, /fp: calibFp\(ps\)/);
-  assert.match(body, /effectiveProblem\(p\)/);
+  assert.match(body, /filterGateExcluded\(loadProblems\(\)\.map\(effectiveProblem\), readGateExcluded\(\)\)/, "問題は試験と同じ（effectiveProblem・申込の門）");
   const outLine = body.slice(body.indexOf("appendFileSync(outFile"));
   assert.ok(outLine.length > 0 && !/truth|group|negA/.test(outLine.slice(0, outLine.indexOf("\n"))), "出す行に組・正解を入れない");
   const main = src.slice(src.indexOf("async function main()"));
@@ -363,6 +378,9 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
       { id: "q3", customer: "初期費用は", context: ctx, staffText: ["お問い合わせありがとうございます。", "初期費用は家賃の4ヶ月分が目安です。", "よろしくお願い致します。"].join("\n"), asks: [{ q: "初期費用は", point: "初期費用の目安を答える", route: "reply" }], ng: ["「今日中に決めないと無くなります」と急かす"] },
       // 返信の通が無い（組は作らない）＝本物の答案の「良い」だけが使える問題（50件の版の realPos に id が空いている）
       { id: "q4", customer: "見学できますか", context: ctx, staffText: "【AIX】日程を確認する", asks: [{ q: "見学できますか", point: "見学の日程を確認すると約束する", route: "promise" }], ng: [] },
+      // 2026-12-27（統括役 13:50）: 場面（お客様の今の発言）が審査の事情の網に当たる問題・後で申込の門（gate-excluded）に入れる問題
+      { id: "q5", customer: "実は以前に自己破産をしています。駐輪場はありますか", context: ctx, staffText: ["お問い合わせありがとうございます。", "駐輪場は敷地内にございます。", "よろしくお願い致します。"].join("\n"), asks: [{ q: "駐輪場は", point: "駐輪場は敷地内にあると答える", route: "reply" }], ng: [] },
+      { id: "q6", customer: "宅配ボックスはありますか", context: ctx, staffText: ["お問い合わせありがとうございます。", "宅配ボックスは1階にございます。", "よろしくお願い致します。"].join("\n"), asks: [{ q: "宅配ボックスは", point: "宅配ボックスは1階にあると答える", route: "reply" }], ng: [] },
     ];
     const pf = join(tmp, "problems.json"); writeFileSync(pf, JSON.stringify(probs));
     const rd = join(tmp, "results"); mkdirSync(rd);
@@ -371,7 +389,8 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
     writeFileSync(join(rd, "lab-b.jsonl"), [row("q1", 0, true, false, ASK_PET.q, probs[0].ng[0]), row("q2", 0, true, null, "駐車場は"), row("q3", 0, false, false, "初期費用は", probs[2].ng[0])].join("\n") + "\n");
     writeFileSync(join(rd, "lab-p.jsonl"), row("q4", 0, true, null, "見学できますか") + "\n");
     const env = { ...process.env, EXAM_CACHE_DIR: join(tmp, "cache") } as NodeJS.ProcessEnv;
-    const run = (args: string[]) => spawnSync(process.execPath, [cli!, join(ROOT, "scripts", "judge-calibration.ts"), "--set=t-1", `--problems=${pf}`, `--results=${rd}`, ...args], { cwd: ROOT, env, encoding: "utf8", timeout: 120_000, windowsHide: true });
+    // cwd は一時の置き場（申込の門の一覧 readGateExcluded(cwd) が本物の一覧を読まない＝作り物の一覧だけ）。@/ の読みは作業ツリーの tsconfig を名指し
+    const run = (args: string[]) => spawnSync(process.execPath, [cli!, "--tsconfig", join(ROOT, "tsconfig.json"), join(ROOT, "scripts", "judge-calibration.ts"), "--set=t-1", `--problems=${pf}`, `--results=${rd}`, ...args], { cwd: tmp, env, encoding: "utf8", timeout: 120_000, windowsHide: true });
     const b = run(["--build", "--since=2000-01-01T00:00:00Z"]);
     assert.equal(b.status, 0, (b.stdout + b.stderr).slice(-400));
     const dir = join(tmp, "cache", "judge-calibration", "t-1");
@@ -393,13 +412,24 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
     rv0.items[0].答え = "○"; writeFileSync(rvf, JSON.stringify(rv0));
     const again = run(["--build", "--since=2000-01-01T00:00:00Z"]);
     assert.notEqual(again.status, 0); assert.match(again.stderr + again.stdout, /作り直さない/);
+    // 組を作った後で q6 が申込の門に入った（試験と同じ一覧の置き場・本文は書かない）
+    mkdirSync(join(tmp, "scripts", "brain-exam"), { recursive: true });
+    writeFileSync(join(tmp, "scripts", "brain-exam", "gate-excluded.json"), JSON.stringify({ checkedAt: "2026-12-27T00:00:00Z", excluded: [{ id: "q6", reason: "申込以降の番" }] }));
+    const n5 = items.filter((x) => x.id === "q5").length, n6 = items.filter((x) => x.id === "q6").length;
+    assert.ok(n5 >= 1 && n6 >= 1, `q5 ${n5}・q6 ${n6}（網と門の組が作られている）`);
     const pl = run(["--plan", "--cwd=C:/x/exam-night"]);
     assert.equal(pl.status, 0, pl.stderr);
+    // 積む前に送る1行: 網で何件・gate-excluded で何件（部分と種類だけ・語と本文は出さない）
+    assert.ok(pl.stdout.includes(`外す数（組 t-1・${items.length}件）: 申込の門 ${n6}件（問題 1）・審査の事情の網 ${n5}件（問題 1・当たった部分 場面 ${n5}・答案の文 0・正解の文 0・種類 借金・滞納・信用 ${n5}） → 判定に渡す ${items.length - n5 - n6}件`), pl.stdout.split("\n")[0]);
+    assert.ok(!pl.stdout.includes("自己破産"), "当たった語を出さない");
+    assert.match(pl.stdout, new RegExp(`${items.length}件のうち判定に渡す ${items.length - n5 - n6}件`));
     assert.match(pl.stdout, /--runner=cmd --night --cap-usd=1\.0/);
     assert.match(pl.stdout, /--env="EXAM_JUDGE_TIER=on,LLM_TEST_MODE=deepseek-all"/);
     assert.match(pl.stdout, /--judge-calib=\\"[^"]*items\.jsonl\\" --judge-calib-out=\\"[^"]*judged-plan\.jsonl\\" --judge-calib-which=plan --judge-calib-max-usd=1\.0/);
-    // 判定の答え（作り物）: 正の組は全部良い・負の組は全部悪い＝q0=q1=1
+    // 判定の答え（作り物）: 正の組は全部良い・負の組は全部悪い＝q0=q1=1。q5 は網・q6 は門で外した行（brain-exam --judge-calib が書く形）
     const judged = key.map((it) => {
+      if (it.id === "q5") return JSON.stringify({ cid: it.cid, id: it.id, fp: it.fp, skip: "審査の事情の網", parts: [{ part: "scene", kind: "借金・滞納・信用" }], plan: null, draft: null });
+      if (it.id === "q6") return JSON.stringify({ cid: it.cid, id: it.id, fp: "", skip: "申込の門", plan: null, draft: null });
       const p = probs.find((x) => x.id === it.id)!;
       const asks = p.asks.map((_, i) => { const u = it.units.find((x) => x.kind === "ask" && x.i === i); return u ? u.truth : true; });
       const ng = p.ng.map((_, i) => { const u = it.units.find((x) => x.kind === "ng" && x.i === i); return u ? !u.truth : false; });
@@ -408,6 +438,8 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
     writeFileSync(join(dir, "judged-plan.jsonl"), judged.join("\n") + "\n");
     const sc = run(["--score", "--apply=lab-a,lab-b"]);
     assert.equal(sc.status, 0, sc.stderr);
+    const sc0 = sc.stdout.split("\n")[0];
+    assert.ok(sc0.includes("判定に渡さなかった組 ") && sc0.includes(`審査の事情の網 ${n5}`) && sc0.includes(`申込の門 ${n6}`), sc0);
     assert.match(sc.stdout, /依頼: q1（良い物を良い）\d+\/\d+（100\.0%）・q0（悪い物を悪い）\d+\/\d+（100\.0%）/);
     assert.match(sc.stdout, /lab-a 依頼に答えた率: 生 2\/3/);
     assert.match(sc.stdout, /lab-b − lab-a（依頼・同じ問題と回の対 3・on だけ良い 1・off だけ良い 1/);
@@ -417,9 +449,24 @@ t("台本 judge-calibration.ts: --build（2つの版）→ 作り直しを止め
     writeFileSync(join(rd, "lab-c.jsonl"), JSON.stringify({ id: "q2", rep: 0, brain: {}, asks: [{ q: "駐車場は", covered: true, why: "多数決" }], ng: [] }) + "\n");
     const nc = run(["--score", "--apply=lab-c"]);
     assert.match(nc.stdout, /段の判定でない行 1\/1/);
+    // 人の○✕: 判定の答えがある2件に ○・✕（うち1件はメモに「＝境目」）→ 境目を入れた κ は2件・外した κ は1件。網・門で外した組は訳ごとに番号を出す
+    const k40 = (JSON.parse(readFileSync(join(dir, "review-40.key.json"), "utf8")) as { key: Array<{ no: number; cid: string; id: string; group: string; judge?: boolean | null }> }).key;
+    const judgedCid = new Map(judged.map((l) => JSON.parse(l) as { cid: string; skip?: string }).map((j) => [j.cid, j]));
+    const withJudge = k40.filter((k) => (k.group === "real" || k.group === "realPos") ? typeof k.judge === "boolean" : !!judgedCid.get(k.cid) && !judgedCid.get(k.cid)!.skip);
+    assert.ok(withJudge.length >= 2, `判定の答えがある番 ${withJudge.length}`);
+    const rv1 = JSON.parse(readFileSync(rvf, "utf8")) as { items: Array<{ no: number; 答え: string; メモ: string }> };
+    for (const x of rv1.items) { x.答え = ""; x.メモ = ""; }
+    const [h1, h2] = withJudge;
+    rv1.items.find((x) => x.no === h1.no)!.答え = "○";
+    const it2 = rv1.items.find((x) => x.no === h2.no)!; it2.答え = "✕"; it2.メモ = "読み方しだい＝境目";
+    const netNos = k40.filter((k) => (k.group === "pos" || k.group === "negA") && judgedCid.get(k.cid)?.skip === "審査の事情の網").map((k) => k.no);
+    for (const no of netNos) rv1.items.find((x) => x.no === no)!.答え = "○";
+    writeFileSync(rvf, JSON.stringify(rv1));
     const hu = run(["--human", "--review=40"]);
     assert.equal(hu.status, 0, hu.stderr);
-    assert.match(hu.stdout, /人と判定の係の一致: 1件/);
+    assert.match(hu.stdout, /人と判定の係の一致（境目を入れた）: 2件/);
+    assert.match(hu.stdout, new RegExp(`人と判定の係の一致（境目を外した・境目 ${h2.no}）: 1件`));
+    if (netNos.length) assert.match(hu.stdout, new RegExp(`判定と照らせなかった番: [^\\n]*審査の事情の網 ${netNos.length}（${[...netNos].sort((a, b) => a - b).join(",")}）`));
     assert.notEqual(run(["--human", "--review=45"]).status, 0);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

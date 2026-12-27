@@ -20,8 +20,10 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { problemSceneMaterial, scenePiiGateOn } from "./lib/exam-scene-pii";
 import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { examContextText } from "./lib/exam-after-ours";
+import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
+import { CALIB_NET_PART_JA, calibNetHitsOf, criteriaTextOf, judgeScreeningNetOn, type CalibNetPart } from "./lib/exam-judge-screening-net";
 import {
-  askCountable, buildCalibItems, buildReview, cohenKappa, correctedDiff, diffWord, humanMark, mcnemarExact, qCountsOf, reviewPlanView, roganGladen, scoreCalib, seededRandom, shuffled, calibCid,
+  askCountable, buildCalibItems, buildReview, cohenKappa, correctedDiff, diffWord, humanBorderline, humanMark, mcnemarExact, qCountsOf, reviewPlanView, roganGladen, scoreCalib, seededRandom, shuffled, calibCid,
   type CalibItem, type CalibJudgeLine, type CalibProblem, type Counts, type ReviewEntry, type ReviewKey, type ReviewWant, type UnitKind,
 } from "./lib/judge-calibration";
 
@@ -44,12 +46,48 @@ const readJsonl = <T,>(f: string): T[] => (existsSync(f) ? readFileSync(f, "utf8
 const pct = (k: number, n: number) => (n ? `${k}/${n}（${((100 * k) / n).toFixed(1)}%）` : `${k}/0`);
 const f3 = (x: number | null | undefined) => (x == null ? "-" : x.toFixed(3));
 
-/** 試験と同じ門: 場面に申込の書類・個人の値の印が残る問題は使わない（exam-scene-pii）・審査の事情を伏せる問題は伏せる（exam-screening-mask） */
+/**
+ * 試験と同じ門: 場面に申込の書類・個人の値の印が残る問題は使わない（exam-scene-pii）・申込の門で外れた問題（gate-excluded）は使わない・審査の事情を伏せる問題は伏せる（exam-screening-mask）
+ *   2026-12-27 統括役 13:50 (b)「loadProblems に gate-excluded（申込の門で外れた問題）の外しを足してください…試験は外しています（brain-exam.ts の filterGateExcluded）」
+ *   → 試験の問題選びと同じ readGateExcluded（cwd の scripts/brain-exam/gate-excluded.json と共有の置き場）・filterGateExcluded。外した問題は GATE_DROPPED に残して数を出す
+ */
+let GATE_DROPPED: Array<{ id: string; reason: string }> = [];
 function loadProblems(): Problem[] {
   if (!existsSync(PROBLEMS)) throw new Error(`問題が無い（--problems=${PROBLEMS}）`);
   const all = readJson<Problem[]>(PROBLEMS);
   const gated = scenePiiGateOn() ? all.filter((p) => problemSceneMaterial(p).length === 0) : all;
-  return gated.map((p) => maskProblemScreening(p));
+  const g = filterGateExcluded(gated, readGateExcluded());
+  GATE_DROPPED = g.dropped;
+  return g.kept.map((p) => maskProblemScreening(p));
+}
+/** 判定に渡す前の外し（申込の門・審査の事情の網）を1件ずつ決める。brain-exam --judge-calib と同じ関数と同じ部分（場面＝examContextText・答案の文・正解の文） */
+type NetVerdict = { skip: "申込の門" } | { skip: "審査の事情の網"; parts: Array<{ part: CalibNetPart; kind: string }> } | { skip: "問題が無い" } | null;
+function netVerdictOf(it: { id: string; text: string }, probs: Map<string, Problem>, gateIds: ReadonlySet<string>): NetVerdict {
+  if (gateIds.has(it.id)) return { skip: "申込の門" };
+  const p = probs.get(it.id);
+  if (!p) return { skip: "問題が無い" };
+  const parts = calibNetHitsOf({ scene: examContextText(p), text: it.text, criteria: criteriaTextOf(p) });
+  return parts.length ? { skip: "審査の事情の網", parts } : null;
+}
+/** 外す数の1行（統括役へ送る形: 網で何件・gate-excluded で何件）。語と本文は出さない（部分と種類だけ） */
+function netSummaryOf(items: ReadonlyArray<{ cid: string; id: string; text: string }>, probs: Map<string, Problem>, gateIds: ReadonlySet<string>): { line: string; send: number } {
+  let gate = 0, none = 0, net = 0, send = 0;
+  const gateProbs = new Set<string>(), netProbs = new Set<string>();
+  const byPart: Record<string, number> = {}, byKind: Record<string, number> = {};
+  for (const it of items) {
+    const v = netVerdictOf(it, probs, gateIds);
+    if (!v) { send++; continue; }
+    if (v.skip === "申込の門") { gate++; gateProbs.add(it.id); continue; }
+    if (v.skip === "問題が無い") { none++; continue; }
+    net++; netProbs.add(it.id);
+    for (const h of v.parts) { byPart[h.part] = (byPart[h.part] ?? 0) + 1; byKind[h.kind] = (byKind[h.kind] ?? 0) + 1; }
+  }
+  const partTxt = (["scene", "text", "criteria"] as const).map((k) => `${CALIB_NET_PART_JA[k]} ${byPart[k] ?? 0}`).join("・");
+  const kindTxt = Object.entries(byKind).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join("・");
+  return {
+    send,
+    line: `外す数（組 ${SET}・${items.length}件）: 申込の門 ${gate}件（問題 ${gateProbs.size}）・審査の事情の網 ${net}件（問題 ${netProbs.size}・当たった部分 ${partTxt}・種類 ${kindTxt || "-"}${judgeScreeningNetOn() ? "" : "・⚠ 網が off"}）${none ? `・問題が無い ${none}件` : ""} → 判定に渡す ${send}件`,
+  };
 }
 const textOk = (t: string) => problemSceneMaterial({ context: [{ t }] }).length === 0;
 const ROUTE_TEXT: Record<string, string> = { reply: "返信の本文で答える", promise: "後でやると約束する返信（確認・見積・ピックアップ・撮影・交渉）" };
@@ -182,10 +220,15 @@ function plan(): void {
   if (!WHICH.split(",").every((w) => w === "plan" || w === "draft")) throw new Error(`--which は plan・draft: ${WHICH}`);
   const out = join(DIR, `judged-${WHICH.replace(/,/g, "-")}.jsonl`).replace(/\\/g, "/");
   const label = `jcal-${SET}`;
-  const n = readJsonl<{ cid: string }>(items).length;
-  console.log(`夜に積む行（${n}件・判定 ${WHICH}・段の判定 EXAM_JUDGE_TIER=on＝12月の試験と同じ・上限 $${cap}・22時の後）:`);
+  const all = readJsonl<{ cid: string; id: string; text: string }>(items);
+  const n = all.length;
+  // 2026-12-27 統括役 13:50「積む前に、外した数（網で何件・gate-excluded で何件）を1行で送ってください」: brain-exam --judge-calib が外すのと同じ決め（netVerdictOf）で数える
+  const probs = new Map(loadProblems().map((p) => [p.id, p]));
+  const ns = netSummaryOf(all, probs, new Set(GATE_DROPPED.map((x) => x.id)));
+  console.log(ns.line);
+  console.log(`夜に積む行（${n}件のうち判定に渡す ${ns.send}件・判定 ${WHICH}・段の判定 EXAM_JUDGE_TIER=on＝12月の試験と同じ・上限 $${cap}・22時の後）:`);
   console.log(`    npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${label} --owner=作業員W2 --runner=cmd --night --cap-usd=${cap} --cwd="${cwd}" --env="EXAM_JUDGE_TIER=on,LLM_TEST_MODE=deepseek-all" --cmd="scripts/brain-exam.ts --label=${label} --judge-calib=\\"${items.replace(/\\/g, "/")}\\" --judge-calib-out=\\"${out}\\" --judge-calib-which=${WHICH} --judge-calib-max-usd=${cap}" --not-before=<YYYY-MM-DDT22> --notify=main`);
-  console.log(`  積む前に: cwd の brain-exam.ts に --judge-calib の口があるか（grep -c "judge-calib-out" scripts/brain-exam.ts）`);
+  console.log(`  積む前に: cwd の brain-exam.ts に --judge-calib の口と判定の口の網があるか（grep -c "judge-calib-out" scripts/brain-exam.ts・grep -c "judgeScreeningSkip(user" scripts/brain-exam.ts）`);
 }
 
 function judgedLines(): CalibJudgeLine[] {
@@ -221,7 +264,8 @@ const countsOf = (m: Map<string, boolean>, kind: UnitKind): Counts => { let k = 
 function score(): void {
   const which = WHICH === "draft" ? "draft" : "plan";
   const { s, byKind } = qOf(which);
-  console.log(`判定の係（${which === "plan" ? "答案の判定" : "下書きの判定"}）の当てる力（組 ${SET}・照らした項目 ${s.units}・判定の無い組 ${s.missing}・問題の印が違う ${s.fpMismatch}・判定が無い項目 ${s.noVerdict}）`);
+  const skipTxt = Object.entries(s.skipped).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, v]) => `${k} ${v}`).join("・");
+  console.log(`判定の係（${which === "plan" ? "答案の判定" : "下書きの判定"}）の当てる力（組 ${SET}・照らした項目 ${s.units}・判定の無い組 ${s.missing}・判定に渡さなかった組 ${skipTxt || "0"}・問題の印が違う ${s.fpMismatch}・判定が無い項目 ${s.noVerdict}）`);
   for (const k of ["ask", "ng"] as const) {
     const c = s.byKind[k], q = byKind[k];
     console.log(`  ${k === "ask" ? "依頼" : "言ってはいけない事"}: q1（良い物を良い）${pct(q.q1.k, q.q1.n)}・q0（悪い物を悪い）${pct(q.q0.k, q.q0.n)}（tp ${c.tp}・fn ${c.fn}・tn ${c.tn}・fp ${c.fp}）`);
@@ -256,13 +300,16 @@ function score(): void {
 function human(): void {
   const ver = arg("review", "40");
   if (ver !== "40" && ver !== "50") throw new Error(`--review は 40 か 50: ${ver}`);
-  const rv = readJson<{ items: Array<{ no: number; 答え: string }> }>(join(DIR, `review-${ver}.json`));
+  const rv = readJson<{ items: Array<{ no: number; 答え: string; メモ?: string }> }>(join(DIR, `review-${ver}.json`));
   const kf = readJson<{ key: ReviewKey[] }>(join(DIR, `review-${ver}.key.json`));
   const marks = new Map(rv.items.map((x) => [x.no, humanMark(x.答え)]));
+  // 2026-12-27 統括役 13:50「メモに『＝境目』と書いた番が3つ…境目を入れた κ と外した κ の2つを出してください」
+  const border = new Set(rv.items.filter((x) => humanBorderline(x.メモ)).map((x) => x.no));
   const judged = new Map(judgedLines().map((j) => [j.cid, j]));
   const which = WHICH === "draft" ? "draft" : "plan";
   const by: Record<string, { n: number; good: number; bad: number; none: number; nos: number[] }> = {};
-  const hs: boolean[] = [], js: boolean[] = [];
+  const pairs: Array<{ no: number; h: boolean; j: boolean }> = [];
+  const noJudge: Record<string, number[]> = {};
   for (const k of kf.key) {
     const m = marks.get(k.no) ?? null;
     const b = (by[k.group] ??= { n: 0, good: 0, bad: 0, none: 0, nos: [] });
@@ -270,8 +317,16 @@ function human(): void {
     if (m !== null && k.truth !== null && m !== k.truth) b.nos.push(k.no);
     let jv: boolean | null = null;
     if (k.group === "real" || k.group === "realPos") jv = k.judge ?? null;
-    else { const j = judged.get(k.cid); const v = which === "plan" ? j?.plan : j?.draft; const raw = v ? (k.unit.kind === "ask" ? v.asks[k.unit.i] : v.ng[k.unit.i]) : undefined; if (typeof raw === "boolean") jv = k.unit.kind === "ask" ? raw : !raw; }
-    if (m !== null && jv !== null) { hs.push(m); js.push(jv); }
+    else {
+      const j = judged.get(k.cid);
+      // 判定に渡さなかった組（申込の門・審査の事情の網）とまだ判定の無い組は、訳ごとに番号を出す（κ に入れない・黙って外さない）
+      if (!j) (noJudge["まだ判定が無い"] ??= []).push(k.no);
+      else if (j.skip) (noJudge[j.skip] ??= []).push(k.no);
+      const v = j && !j.skip ? (which === "plan" ? j.plan : j.draft) : null;
+      const raw = v ? (k.unit.kind === "ask" ? v.asks[k.unit.i] : v.ng[k.unit.i]) : undefined;
+      if (typeof raw === "boolean") jv = k.unit.kind === "ask" ? raw : !raw;
+    }
+    if (m !== null && jv !== null) pairs.push({ no: k.no, h: m, j: jv });
   }
   const line = (g: string, label: string) => { const b = by[g]; if (!b) return; console.log(`  ${label}: ${b.n}件・○ ${b.good}・✕ ${b.bad}・？ ${b.none}${b.nos.length ? `・決めた正解と違う番号 ${b.nos.join(",")}` : ""}`); };
   console.log(`人の○✕（組 ${SET}・${ver}件の版）:`);
@@ -279,8 +334,12 @@ function human(): void {
   line("negA", "負の組 (A)（抜いた・足した＝✕のはず）");
   line("real", "本物の答案で判定が悪いと言った物（✕なら判定が当たり）");
   line("realPos", "本物の答案で判定が良いと言った物（○なら判定が当たり）");
-  const kap = cohenKappa(hs, js);
-  console.log(`  人と判定の係の一致: ${kap.n}件・一致 ${kap.po == null ? "-" : (100 * kap.po).toFixed(1)}%・κ ${f3(kap.kappa)}`);
+  const kapLine = (xs: typeof pairs) => { const kap = cohenKappa(xs.map((x) => x.h), xs.map((x) => x.j)); return `${kap.n}件・一致 ${kap.po == null ? "-" : (100 * kap.po).toFixed(1)}%・κ ${f3(kap.kappa)}`; };
+  const inBorder = pairs.filter((x) => border.has(x.no)).map((x) => x.no);
+  console.log(`  人と判定の係の一致（境目を入れた）: ${kapLine(pairs)}`);
+  console.log(`  人と判定の係の一致（境目を外した${border.size ? `・境目 ${[...border].sort((a, b) => a - b).join(",")}${inBorder.length < border.size ? `（うち照らせた ${inBorder.length}）` : ""}` : "・境目なし"}）: ${kapLine(pairs.filter((x) => !border.has(x.no)))}`);
+  const nj = Object.entries(noJudge);
+  if (nj.length) console.log(`  判定と照らせなかった番: ${nj.map(([k, v]) => `${k} ${v.length}（${v.sort((a, b) => a - b).join(",")}）`).join("・")}`);
 }
 
 if (has("build")) build();
