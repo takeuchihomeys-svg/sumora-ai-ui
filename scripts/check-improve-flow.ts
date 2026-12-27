@@ -30,6 +30,7 @@ import { stationMapServable } from "../app/lib/station-miss-learn";
 import { stationLearnApplyFactOf, STATION_LEARN_DIR, STATION_LEARN_SUMMARY_FILE, type StationLearnApplyFact } from "../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445）: 確かな物だけ当てる毎朝の要約
 import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnloggedCrons, droppedWithoutReason, ownerDroppedUnconfirmed, mergeFamilyDays, familyStalls, writerWhereOf, FAMILY_RETIRE_DAYS, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter } from "./lib/stall-detectors";
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
+import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detectors"; // 2026-12-27 統括役（#1939）: 試験の最中の作業ツリーの動き・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
@@ -197,6 +198,20 @@ export function localTscDailyFacts(root = join(examCacheRoot(), "exam-queue")): 
     const j = JSON.parse(readFileSync(p, "utf8")) as { day?: unknown; n?: unknown; notifiedDay?: unknown };
     return { day: typeof j.day === "string" ? j.day : null, n: typeof j.n === "number" ? j.n : null, notifiedDay: typeof j.notifiedDay === "string" ? j.notifiedDay : null };
   } catch { return null; }
+}
+
+/** 2026-12-27 統括役（#1939）: exam-night の reflog と係の conductor.log の末尾（約10日分）から、試験の最中の作業ツリーの動きを数える（読むだけ・DB を読まない）。読めなければ null */
+export function localExamWorktreeMoveFacts(nowMs = Date.now(), days = 7, cacheRoot = examCacheRoot()): FlowFacts["examWorktreeMoves"] {
+  const wt = join(cacheRoot, "..", "worktrees", "exam-night");
+  if (!existsSync(wt)) return null;
+  let reflog = "";
+  try { reflog = execFileSync("git", ["-C", wt, "reflog", "--date=iso-strict", "--format=%gd%x09%gs"], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }).toString(); } catch { return null; }
+  const log = tailText(join(cacheRoot, "exam-queue", "conductor.log"), 4_000_000);
+  if (!log) return null;
+  const since = nowMs - days * 24 * 3_600_000;
+  const spans = examRunSpans(log.split("\n"), nowMs).filter((s) => s.endMs >= since);
+  const moves = movesDuringRuns(reflogMoves(reflog.split("\n")).filter((m) => m.atMs >= since), spans, "exam-night");
+  return { moves, spans: spans.filter((s) => /[\\/]exam-night[\\/]?$/.test(s.cwd)).length, days };
 }
 
 /** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
@@ -1225,6 +1240,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examGuards,
     ruleVsBrain,
     matMissLegs, // 2026-12-27 作業員W2（#1698 頼み5）: 前の晩の組の試験で片方の脚だけ欠けた問題（exam_matmiss_one_leg）
+    examWorktreeMoves: localExamWorktreeMoveFacts(), // 2026-12-27 統括役（#1939）: 試験の最中に exam-night が動いた回
     tscDaily: localTscDailyFacts(),
   };
 }

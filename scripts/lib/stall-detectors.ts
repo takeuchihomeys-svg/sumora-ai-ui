@@ -404,3 +404,59 @@ export function workersOf(recent: ReadonlyArray<{ actor: string | null; created_
     return { name, building: rows.length, lastMoveAt: newest([newest(logs.get(name) ?? []), newest(rows.map((r) => r.updatedAt))]) };
   });
 }
+
+/**
+ * 2026-12-27 統括役（台帳 #1939・作業員W2 の見つけ）: 試験の作業ツリー（exam-night）が、そこで試験を流している最中に動いた回を数える（純関数）。
+ *   12/27 の実物: タスクスケジューラ SumoraExamNight の run.cmd が30分ごと（毎時 :29／:59）に checkout --detach origin/main をし、
+ *   pfn-on-1227（14:59:05）と pfn20-off-1227（15:59:03）の流れている最中に exam-night を動かした＝1回の試験の中で前と今のコードの版が混ざる。
+ *   流している間＝係の conductor.log の「流す: <名>（…・<作業ツリー>）」から「済み: <名>」か「⏹ <名>: 固まり…」まで（どちらも無ければ同じ作業ツリーの次の「流す:」か RUN_SPAN_CAP_MS まで）。
+ *   係の早送り（syncExamWorktree）は「流す:」の前に動くので数えない。動き＝reflog の checkout・merge・reset・rebase・pull（その作業ツリーで作った commit は数えない）
+ */
+export type ExamRunSpan = { label: string; startMs: number; endMs: number; cwd: string };
+export type WorktreeMove = { atMs: number; what: string };
+export const RUN_SPAN_CAP_MS = 6 * H;
+const worktreeBase = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+export function examRunSpans(lines: ReadonlyArray<string>, nowMs: number, capMs = RUN_SPAN_CAP_MS): ExamRunSpan[] {
+  const open = new Map<string, { startMs: number; cwd: string }>();
+  const out: ExamRunSpan[] = [];
+  const close = (label: string, endMs: number) => { const o = open.get(label); if (!o) return; out.push({ label, startMs: o.startMs, endMs: Math.min(endMs, o.startMs + capMs), cwd: o.cwd }); open.delete(label); };
+  for (const raw of lines) {
+    const l = raw.replace(/\r$/, "");
+    const ts = Date.parse(l.slice(0, 24));
+    if (!Number.isFinite(ts)) continue;
+    const st = l.match(/^\S+ 流す: ([^（\s]+)（(.*)）\s*$/);
+    if (st) {
+      const cwd = [...st[2].split("・")].reverse().find((x) => /^[A-Za-z]:[\\/]/.test(x.trim()))?.trim() ?? "";
+      if (!cwd) continue;
+      for (const [label, o] of [...open]) if (worktreeBase(o.cwd) === worktreeBase(cwd)) close(label, ts); // 同じ作業ツリーの次の回が始まった＝前の回は終わった
+      open.set(st[1], { startMs: ts, cwd });
+      continue;
+    }
+    const en = l.match(/^\S+\s+済み: (\S+) →/);
+    if (en) { close(en[1], ts); continue; }
+    const stop = l.match(/^\S+\s+⏹ ([^\s:：]+): /); // 固まりで係が済みに移した回（12/26 night-oa-2026-12-26）も終わり
+    if (stop) close(stop[1], ts);
+  }
+  for (const label of [...open.keys()]) close(label, nowMs);
+  return out;
+}
+/** git reflog --date=iso-strict --format=%gd%x09%gs の行 → 作業ツリーの動き */
+export function reflogMoves(lines: ReadonlyArray<string>): WorktreeMove[] {
+  const out: WorktreeMove[] = [];
+  for (const raw of lines) {
+    const m = raw.replace(/\r$/, "").match(/@\{([^}]+)\}\t(.*)$/);
+    if (!m) continue;
+    const atMs = Date.parse(m[1]);
+    const what = m[2].trim();
+    if (!Number.isFinite(atMs) || !/^(checkout|merge|reset|rebase|pull)\b/.test(what)) continue;
+    out.push({ atMs, what });
+  }
+  return out;
+}
+/** 流している間（始めと終わりの間・端は含まない）に動いた回。worktree は作業ツリーの名（既定 exam-night） */
+export function movesDuringRuns(moves: ReadonlyArray<WorktreeMove>, spans: ReadonlyArray<ExamRunSpan>, worktree = "exam-night"): Array<WorktreeMove & { label: string }> {
+  const mine = spans.filter((s) => worktreeBase(s.cwd) === worktree);
+  const out: Array<WorktreeMove & { label: string }> = [];
+  for (const mv of moves) { const s = mine.find((x) => mv.atMs > x.startMs && mv.atMs < x.endMs); if (s) out.push({ ...mv, label: s.label }); }
+  return out.sort((a, b) => a.atMs - b.atMs);
+}

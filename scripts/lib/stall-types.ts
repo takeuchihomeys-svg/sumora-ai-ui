@@ -56,6 +56,8 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   // 12/27 W2（#1698 頼み5・統括役「赤の型は stall-types.ts の表にも1行」）: 片方の脚だけ鍵が要る読みが欠けた＝作った下ごしらえ（#1698 頼み2）が先に流れた脚に届いていない
   //   （係の版が古い・起動し直していない・上限で切れた・EXAM_NEAR_PREP_JOBS=off）。理由の文の「途中」「線 0」で別の型に当てない
   exam_matmiss_one_leg: "not_shipped",
+  // 12/27 統括役（#1939）: 試験の最中に exam-night が動いた＝止める守り（run.cmd の1行・係の早送りの守り）がまだ無い（直し方は竹内さんの選び待ち）
+  exam_worktree_still: "not_built",
   // 12/27 06:57 の本番（朝の1枚）で「型なし」に出た3つ（朝の1行の「型の表に足す」から足した・統括役 #1888）
   //   結果のファイルはあるのに exam_runs に無い＝作った結果が DB につながっていない（係の鍵・起動し直し・入れ直し exam-runs-sync）。
   //   12/27 の spco-on-1227 は DB には 06:57:09 に入っていた＝係が依頼の終わりの書き込みを待たずに朝の1枚（同期 22分）に入った偽の赤（scripts/lib/pending-writes.ts で直した）

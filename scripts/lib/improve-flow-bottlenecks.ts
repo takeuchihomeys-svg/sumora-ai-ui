@@ -166,6 +166,8 @@ export type FlowFacts = {
   selfImprove?: SelfImproveFacts | null;
   /** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate が上限に当たった日に notifiedDay を書く・12/24 統括役）。読めなければ null */
   tscDaily?: { day: string | null; n: number | null; notifiedDay: string | null } | null;
+  /** 2026-12-27 統括役（#1939）: 試験の作業ツリー（exam-night）が、そこで試験を流している最中に動いた回（直近 days 日・reflog と conductor.log・stall-detectors の movesDuringRuns）。読めなければ null */
+  examWorktreeMoves?: { moves: Array<{ atMs: number; what: string; label: string }>; spans: number; days: number } | null;
   /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
    *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
@@ -658,6 +660,14 @@ export function tscCapVerdict(t: FlowFacts["tscDaily"], nowMs: number): { state:
   if (t.day !== today) return { state: "ok", why: `今日（JST ${today}）はまだ0回` };
   if (t.notifiedDay === today) return { state: "bad", why: `型の点検の1日の上限に今日（JST ${today}）当たった（${t.n ?? "?"}回）→ JST 0時まで合流と晩の本番の出しが止まる` };
   return { state: "ok", why: `今日 ${t.n ?? "?"}回（上限の手前）` };
+}
+
+/** 2026-12-27 統括役（#1939・作業員W2 の見つけ）: 試験を流している最中に exam-night が動いたら赤（1回の試験の中で前と今のコードの版が混ざる）。直し方は竹内さんが選ぶ（run.cmd・タスク） */
+export function examWorktreeMovesVerdict(f: FlowFacts["examWorktreeMoves"]): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "exam-night の reflog か係の conductor.log を読めなかった（このPCでない？）" };
+  if (!f.moves.length) return { state: "ok", why: `直近${f.days}日・exam-night で流した ${f.spans}本の間に作業ツリーの動きは無い` };
+  const ex = f.moves.slice(-3).map((m) => `${fixMd(m.atMs)} ${m.what.replace(/\b([0-9a-f]{9})[0-9a-f]{31}\b/g, "$1").slice(0, 44)}（${m.label}）`).join("・");
+  return { state: "bad", why: `直近${f.days}日・exam-night で試験を流している最中に作業ツリーが ${f.moves.length}回動いた（${ex}）＝1回の試験の中で前と今のコードの版が混ざる` };
 }
 
 /** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
@@ -1477,6 +1487,15 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "上限は上げない（竹内さんの許可だけ）。作業員は自分の枝の点検を列に足さず sha を報告するだけ・統括役は合流の後に1回だけ点検する。点検した sha の一覧を覚える（tsc-gh.rememberCheckedList）ので、そのまま main に上げた後は main 側を点検し直さない。当たった日の合流は JST 0時の後",
     judge: (f) => tscCapVerdict(f.tscDaily, f.nowMs),
+  },
+  {
+    // 2026-12-27 統括役（台帳 #1939・作業員W2 の見つけ）: タスクスケジューラの run.cmd が30分ごとに exam-night を checkout し、流している試験の最中に版が変わった（14:59:05・15:59:03）
+    id: "exam_worktree_still",
+    label: "試験の作業ツリー（exam-night）が、試験を流している最中に動いていない",
+    must: "直近7日、exam-night で試験を流している間（係の conductor.log の「流す:」から「済み:」まで）に、reflog の checkout・merge・reset が0",
+    owner: "統括役",
+    next: "動かしたのがタスクスケジューラの run.cmd（毎時 :29／:59 の checkout）なら台帳 #1939（直し方は竹内さんが選ぶ・run.cmd とタスクは統括役が変えない）。それまで main への push は exam-night で試験が流れていない時にし、すぐ exam-night を早送りする（run.cmd の checkout が空振りになる）。統括役の push の後の早送り（merge origin/main）なら、早送りの前に .claimed と「流す:」を見て流れていない時だけにする（12/26 08:12・12/27 10:53 に統括役が2回動かした）。係の早送り（syncExamWorktree）は「流す:」の前なので数えない",
+    judge: (f) => examWorktreeMovesVerdict(f.examWorktreeMoves),
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),
