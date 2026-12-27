@@ -39,7 +39,7 @@
 //      （rule_coverage 95% 未満・作り漏れの切れ目が前の日より増えた）。breaks:build_miss は赤の比べに前の日の数が要るので1行に分けた（prev は value だけを持つ）。
 //      流れの点検は backdata:% を全部読むので読む側は直さない（improve-flow-bottlenecks の行に結ぶのは次・統括役 12/27）。
 //   ④ 言い直し: 「お客様ごとに、最初の問い合わせから申込までの竹内さんの番がどれだけ切れ目なく表にあるか、無い番は決まりで外した物か本当の穴かを毎朝数える」。
-//   番の種類の順は作る側（app/lib/conductor-turn-vectors-server.ts）の門の順: ①書き手が確か（guide-measure の DEVICE_WRITER_SOURCES・表の行は全部この出所＝12/27 の数え）
+//   番の種類の順は作る側（app/lib/conductor-turn-vectors-server.ts）の門の順: ①書き手が確か（SURE_WRITER_SOURCES＝guide-measure の DEVICE_WRITER_SOURCES と manual・表の行は全部この出所＝12/28 の数え: device 1,453・manual 124・group_speaker 1）
 //      → ②お客様の発言の直後（joined first）。追客（followup）とほかの人の後（after_other）は作る門「お客様の発言への一手だけ」で外す（統括役 12/27: (i) まず数えるだけ）。
 //
 // 2026-12-28 作業員W2（台帳 #1941 ⑧・柱1・竹内さん 12/27 16時台「ちゃんと初回の問い合わせから完了までで流れで整備せなあかん／流れちゃんと入れていないと今の状況も
@@ -185,7 +185,13 @@ export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other
 /** 表に無い番の理由（buildable の番が無い＝作り漏れ build_miss・それ以外は決まりで外した番か unknown） */
 export type FlowReason = "writer_unsure" | "followup" | "after_other" | "build_miss" | "unknown";
 export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "build_miss", "unknown"];
-const SURE_WRITER_SOURCES: ReadonlySet<string> = new Set(DEVICE_WRITER_SOURCES);
+/**
+ * 書き手が確かな出所（作る側の門 staff_writer=takeuchi・sure と同じ番になる出所）: 端末の札（DEVICE_WRITER_SOURCES）と manual。
+ * manual は竹内さんの答え（確認事項 6b84df83「竹内さんだけ」・KB e6edb42f）で付けた札＝12/28 の数えで 254通すべて takeuchi・sure（#1961 A2・統括役 12/28 1時台
+ * 「flowKindOf の確かな出所に manual を足し、境目の試験を付けることです」）。足す前は manual の番が表に無い時に「書き手が確かでない」に数えていた（12/28: 表に無い manual の番 30）。
+ * guide-measure の DEVICE_WRITER_SOURCES（端末だけの測り）には足さない（端末の札の測りは manual を数えない）。
+ */
+export const SURE_WRITER_SOURCES: ReadonlySet<string> = new Set([...DEVICE_WRITER_SOURCES, "manual"]);
 /** 申込まで行った会話の結末（記録の end・会話で1つ） */
 const APPLIED_ENDS: ReadonlySet<string> = new Set(["申込", "成約"]);
 /** 番の種類（①書き手が確かか → ②お客様の発言の直後か）。欄の無い古い記録の番は unknown（作り漏れにしない） */

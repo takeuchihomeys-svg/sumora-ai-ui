@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, flowPathsOf, MAP_PLACES, FINE_PLACES, PATH_ROUND_MARK, type CheckRow, type FlowPaths, type OwnerTurn } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, SURE_WRITER_SOURCES, flowPathsOf, MAP_PLACES, FINE_PLACES, PATH_ROUND_MARK, type CheckRow, type FlowPaths, type OwnerTurn } from "../backdata-check";
 import { DEVICE_WRITER_SOURCES } from "../guide-measure";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
@@ -320,7 +320,7 @@ t("流れ（構造）: 鍵＝表にある対象の番の行のうち駅と細か
   assert.deepEqual({ rows: f.key.rows, withNode: f.key.withNode, withSub: f.key.withSub }, { rows: 6, withNode: 6, withSub: 3 });
   assert.deepEqual(f.key.byNode, { proposing: { rows: 4, sub: 2 }, interested: { rows: 2, sub: 1 } });
 });
-t("流れ: 書き手が確かの出所は guide-measure の DEVICE_WRITER_SOURCES（正本1つ）・欄が無い番は unknown（作り漏れにしない）", () => {
+t("流れ: 書き手が確かの出所は SURE_WRITER_SOURCES（guide-measure の DEVICE_WRITER_SOURCES と manual）・欄が無い番は unknown（作り漏れにしない）", () => {
   for (const s of DEVICE_WRITER_SOURCES) assert.equal(flowKindOf({ joined: "first", writerSrc: s }), "buildable", s);
   assert.equal(flowKindOf({ joined: "first", writerSrc: "style" }), "writer_unsure");
   assert.equal(flowKindOf({ joined: "first", writerSrc: null }), "writer_unsure", "出所が null＝確かでない");
@@ -328,6 +328,16 @@ t("流れ: 書き手が確かの出所は guide-measure の DEVICE_WRITER_SOURCE
   assert.equal(flowKindOf({ joined: "first", writerSrc: undefined }), "unknown");
   assert.equal(flowKindOf({ joined: "somewhere", writerSrc: "device" }), "unknown", "知らない joined も作り漏れにしない");
   assert.deepEqual([...FLOW_REASONS], ["writer_unsure", "followup", "after_other", "build_miss", "unknown"]);
+});
+t("流れ（#1961 A2）: manual の札（竹内さんの答えで付けた札・全部 takeuchi・sure）は確かな出所＝番の形で分ける・境目は字のとおり", () => {
+  for (const s of DEVICE_WRITER_SOURCES) assert.ok(SURE_WRITER_SOURCES.has(s), `端末の札 ${s} も確か`);
+  assert.ok(SURE_WRITER_SOURCES.has("manual"));
+  assert.equal(SURE_WRITER_SOURCES.size, DEVICE_WRITER_SOURCES.length + 1, "足すのは manual だけ");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "manual" }), "buildable");
+  assert.equal(flowKindOf({ joined: "followup", writerSrc: "manual" }), "followup");
+  assert.equal(flowKindOf({ joined: "after_other", writerSrc: "manual" }), "after_other");
+  for (const s of ["Manual", "manual ", " manual", "style", "style_context", ""]) assert.equal(flowKindOf({ joined: "first", writerSrc: s }), "writer_unsure", JSON.stringify(s));
+  assert.ok(!DEVICE_WRITER_SOURCES.includes("manual"), "端末だけの測り（guide-measure）には足さない");
 });
 t("流れ（悪い入力）: 表が空・記録に scope の欄が無い古い形の日は null（行を書かない）・欄の無い番は unknown・会話が記録に無い行と読めない時刻は落ちずに外す", () => {
   assert.equal(flowCheckOf([], fTurns()), null, "表が空");
