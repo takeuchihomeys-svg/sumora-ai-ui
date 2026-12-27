@@ -576,6 +576,21 @@ t("ゴールの手前（#1966 ⓪-4 印）: 作り手の申込の書類の門の
   assert.deepEqual([noMiss.goalFront.record?.label, noMiss.goalFront.record?.buildMiss], [2, 0]);
   assert.equal(mapRedOf(mapMetricRows(noMiss).filter((r) => r.metric === MAP_METRIC.goalFront).map((r) => ({ ...r, day: "2026-12-28" })), []).red, false, "札の穴と書類の門だけなら緑（数は朝の行に出る）");
 });
+t("ゴールの手前（#1975 印）: 会話の表に行が無い番・作り手の窓の外の番は決まりで外す（作り漏れにしない・赤にしない）", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [row({ source_key: "msg:1", turn_at: iso(T0), route_node: "viewed" })];
+  const turns = [
+    turn({ conv: c, at: iso(T0 + M), station: "viewed" }), // 表にある
+    turn({ conv: c, at: iso(T0 + D), station: "viewed", convRow: false }), // 会話の表に行が無い＝決まりで外す
+    turn({ conv: c, at: iso(T0 + 2 * D), station: "apply_prep", windowOut: true }), // 作り手の窓の外＝決まりで外す
+    turn({ conv: c, at: iso(T0 + 3 * D), station: "apply_prep", convRow: true, windowOut: false }), // 作り漏れ（赤）
+  ];
+  const m = mapCheckOf(rows, turns, { kindOf: flowKindOf })!;
+  assert.deepEqual([m.goalFront.record?.byKind, m.goalFront.record?.ruleOut, m.goalFront.record?.buildMiss, m.goalFront.record?.label], [{ no_conv: 1, window_out: 1, buildable: 1 }, 2, 1, 0]);
+  const ok = mapCheckOf(rows, turns.slice(0, -1), { kindOf: flowKindOf })!;
+  assert.deepEqual([ok.goalFront.record?.ruleOut, ok.goalFront.record?.buildMiss], [2, 0]);
+  assert.equal(mapRedOf(mapMetricRows(ok).filter((r) => r.metric === MAP_METRIC.goalFront).map((r) => ({ ...r, day: "2026-12-28" })), []).red, false, "決まりで外す番だけなら緑");
+});
 t("ゴールの手前（#1966 ⓪-4）: 番の分けは書き手の印の名を使う・申込の後の番は印 after の駅（申込中・成約）＝ゴールの手前に入らない・決まりで外す形は flowKindOf の名", () => {
   assert.equal(FLOW_LINE_BETWEEN, flowLinePlaceOf("post_apply", "pre_apply").mark);
   assert.equal(FLOW_LINE_AFTER, flowLinePlaceOf("post_apply", "applied").mark);
@@ -592,6 +607,7 @@ t("ゴールの手前（#1966 ⓪-4）: 番の分けは書き手の印の名を�
   assert.equal(goalFrontSideOf({ scope: "in", station: "viewing_scheduled", flowMark: null }), null);
   const kinds = ["writer_unsure", "followup", "after_other"].map((k) => flowKindOf({ joined: k === "writer_unsure" ? "first" : k, writerSrc: k === "writer_unsure" ? "style" : "device" }));
   kinds.push(flowKindOf({ joined: "first", writerSrc: "device", docsGate: true })); // #1966 ⓪-4 印: 作り手の申込の書類の門
+  kinds.push(flowKindOf({ joined: "first", writerSrc: "device", convRow: false }), flowKindOf({ joined: "first", writerSrc: "device", windowOut: true })); // #1975 印: 会話の表に行が無い・作り手の窓の外
   assert.deepEqual(kinds, [...MAP_RULE_OUT_KINDS], "決まりで外す形の名は flowKindOf と同じ");
   assert.deepEqual([flowKindOf({ joined: "first", writerSrc: "device", writerLabel: "missing" }), flowKindOf({ joined: "first", writerSrc: "device", writerLabel: "other" })], [...MAP_LABEL_KINDS], "札の穴の形の名も flowKindOf と同じ");
   assert.ok(!MAP_RULE_OUT_KINDS.some((k) => MAP_LABEL_KINDS.includes(k)) && !MAP_LABEL_KINDS.includes("buildable") && !MAP_RULE_OUT_KINDS.includes("buildable"), "札の穴は決まりで外す形でも作れる形でもない");
@@ -599,7 +615,7 @@ t("ゴールの手前（#1966 ⓪-4）: 番の分けは書き手の印の名を�
   assert.ok(!MAP_RULE_OUT_KINDS.includes(MAP_PRIVACY_KIND));
   // 朝の点検は記録の番の印を map-check に渡す（落とすと流れの線の番が静かに数えられない）
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
-  assert.ok(/station: o\.station, flowMark: o\.flowMark \?\? null, docsGate: o\.docsGate \?\? null, writerLabel: o\.writerLabel \?\? null \}/.test(audit), "朝の点検が流れの線の印を渡す");
+  assert.ok(/station: o\.station, flowMark: o\.flowMark \?\? null, docsGate: o\.docsGate \?\? null, writerLabel: o\.writerLabel \?\? null, convRow: o\.convRow \?\? null, windowOut: o\.windowOut \?\? null \}/.test(audit), "朝の点検が流れの線の印を渡す");
 });
 t("記録の無い日: 記録の要る行（送信から離れた結び・当たらない行）を書かず、ゴールの手前の分母は 0・記録の駅の数は null", () => {
   const m = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), route_node: "viewed" })], null)!;

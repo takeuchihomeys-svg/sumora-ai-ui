@@ -21,7 +21,7 @@ import { wilson } from "./prod-yardstick";
 // 2026-12-25 5時 W2（#1682 決め2）: 押した AIX の1回＝1行の線の正本（取り込みも同じ線で1回の押しを1行にする・ここの dedupePressedAix は前に入った行を落とす読み手の関所）
 import { PRESS_DUP_MS, BUBBLE_GAP_MS, isUnknownPress, pressGroupsOf, type PressRowLite } from "../../app/lib/takeuchi-press-once";
 // #1966 ⓪-4（2026-12-28 作業員W2）: 作り手の門は表の作り手と同じ関数を呼ぶ（ここに書き直さない＝正本 conductor-turn-vectors）
-import { applyDocsGateOf, applyDocsPrevOf, writerLabelOf, type WriterLabel } from "../../app/lib/conductor-turn-vectors";
+import { applyDocsGateOf, applyDocsPrevOf, prevOutsideTurnWindowOf, writerLabelOf, type WriterLabel } from "../../app/lib/conductor-turn-vectors";
 
 export type FMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; staff_writer_confidence?: string | null; staff_writer_source?: string | null; is_aix_generated?: boolean | null; image_url?: string | null; image_expires_at?: string | null };
 export type FAix = { aix_type: string | null; sent_at: string | null; created_at: string };
@@ -271,4 +271,17 @@ export function turnGateMarksOf(msgs: ReadonlyArray<FMsg>, at: string): { docsGa
   if (!send) return { docsGate: null, writerLabel: null };
   const asc = msgs.every((m, i) => i === 0 || msgs[i - 1].created_at <= m.created_at) ? msgs : [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
   return { docsGate: applyDocsGateOf(applyDocsPrevOf(asc, at), send.text), writerLabel: writerLabelOf(send) };
+}
+
+// ─── #1975 作り手の窓の印（2026-12-28 作業員W2・統括役の OK 案 A「記録だけにして、流れの物差しで決まりで外すに数える。赤にはしない」）───
+/**
+ * 番の送信（at）の直前の通（どの送り手でも・作り手と同じ applyDocsPrevOf の最後の1通）が、作り手の読む窓（送信の前 30日・日数は正本 conductor-turn-vectors の定数）より前なら windowOut＝true。
+ *   判定は正本 conductor-turn-vectors.prevOutsideTurnWindowOf（作り手も同じ定数を読む）。送信の通が無い時刻は null（読む側は今まで通り）・直前の通が無い番は false。文は返さない（印だけ）
+ */
+export function turnWindowMarkOf(msgs: ReadonlyArray<FMsg>, at: string): { windowOut: boolean | null } {
+  const send = msgs.find((m) => m.created_at === at && m.sender !== "customer");
+  if (!send) return { windowOut: null };
+  const asc = msgs.every((m, i) => i === 0 || msgs[i - 1].created_at <= m.created_at) ? msgs : [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const prev = applyDocsPrevOf(asc, at);
+  return { windowOut: prevOutsideTurnWindowOf(prev[prev.length - 1]?.created_at ?? null, at) };
 }

@@ -9,7 +9,7 @@ import { maskPII } from "@/app/lib/pii-mask";
 import { maskOtherCustomerNames, otherCustomerNameTokens } from "@/app/lib/compose-name-mask";
 import { textFingerprint } from "@/app/lib/brain-judge-examples";
 import { resolveReplyScene } from "@/app/lib/reply-scene";
-import { applyDocsGateOf, applyDocsPrevOf, TURN_VECTOR_WRITER, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, maskContactBits, turnSendsForShape, stripLoneSurrogates, type TurnVectorRow } from "@/app/lib/conductor-turn-vectors";
+import { applyDocsGateOf, applyDocsPrevOf, TURN_VECTOR_PREV_DAYS, TURN_VECTOR_PREV_DAYS_V1, TURN_VECTOR_WRITER, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, maskContactBits, turnSendsForShape, stripLoneSurrogates, type TurnVectorRow } from "@/app/lib/conductor-turn-vectors";
 import { shapeOfSends } from "@/app/lib/two-message-plan";
 import { focusOfTakeuchiTurn, openPromiseAt, turnSituationTextV2, type HistMsg } from "@/app/lib/conductor-focus";
 
@@ -68,8 +68,8 @@ export async function fillConductorTurnVectors(sb: SupabaseClient, o: { days?: n
     if (Date.now() - t0 > budget) { res.timeBudgetHit = true; break; }
     const chunk = todo.slice(ci, ci + CHUNK);
     const convs = [...new Set(chunk.map((s) => s.conversation_id))];
-    // v2 は進み・送った物を見るので 30日さかのぼる（v1 は 3日のまま）
-    const tMin = new Date(Math.min(...chunk.map((s) => Date.parse(s.created_at))) - (v2 ? 30 : 3) * 86_400_000).toISOString();
+    // v2 は進み・送った物を見るので 30日さかのぼる（v1 は 3日のまま）。日数の正本は conductor-turn-vectors（記録の印 windowOut も同じ数を読む・#1975）
+    const tMin = new Date(Math.min(...chunk.map((s) => Date.parse(s.created_at))) - (v2 ? TURN_VECTOR_PREV_DAYS : TURN_VECTOR_PREV_DAYS_V1) * 86_400_000).toISOString();
     const tMax = new Date(Math.max(...chunk.map((s) => Date.parse(s.created_at))) + 6 * 3_600_000).toISOString(); // 11/05: 番の型（続く AIX・テンプレート）まで見るので 6時間先まで（前は 5分）
     const [convRows, msgRows, aixRows, watchRows] = await Promise.all([
       sb.from("conversations").select("id, customer_name, call_name, property_customer_id, status").in("id", convs),

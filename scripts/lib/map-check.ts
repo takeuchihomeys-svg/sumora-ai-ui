@@ -62,8 +62,9 @@ export function goalFrontSideOf(t: Pick<MapTurn, "scope" | "station" | "flowMark
 }
 /** 表に無いゴールの手前の番の形: 伏せの線の番（流れの線の番・表に入れない決まり） */
 export const MAP_PRIVACY_KIND = "privacy_line";
-/** 表に無い番のうち決まりで外す形（作り漏れでない＝赤にしない・backdata-check.flowKindOf の名と同じ・docs_gate＝作り手の申込の書類の門 #1966 ⓪-4） */
-export const MAP_RULE_OUT_KINDS: readonly string[] = ["writer_unsure", "followup", "after_other", "docs_gate"];
+/** 表に無い番のうち決まりで外す形（作り漏れでない＝赤にしない・backdata-check.flowKindOf の名と同じ・docs_gate＝作り手の申込の書類の門 #1966 ⓪-4・
+ *  no_conv＝会話の表に行が無い会話・window_out＝直前の通が作り手の窓の外 #1975） */
+export const MAP_RULE_OUT_KINDS: readonly string[] = ["writer_unsure", "followup", "after_other", "docs_gate", "no_conv", "window_out"];
 /** 表に無い番のうち送信の書き手の札の穴（本物の穴・統括役 12/28「別の種類として朝の行に数だけ出し、赤にはしない」・作り漏れにも決まりで外すにも入れない・flowKindOf の名と同じ） */
 export const MAP_LABEL_KINDS: readonly string[] = ["writer_label_missing", "writer_label_other"];
 /** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す）。正本は map-dist（#1966 ④ で移した・名と値は同じ） */
@@ -165,7 +166,7 @@ export function mapShapeIssuesOf(s: ShapeInput): string[] {
 
 // ─── 表の行の物差し ─────────────────
 export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no" | "scene">;
-export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel" | "scene" | "branch">;
+export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel" | "convRow" | "windowOut" | "scene" | "branch">;
 export type NextHit = {
   step: 1 | 2; n: number; convs: number;
   /** その会話を除いて数えた当たり（fine＝細かい段から戻す・naive＝駅だけ＝素朴な基準・overall＝全体だけ） */

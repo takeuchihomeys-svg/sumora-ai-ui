@@ -20,6 +20,23 @@ export function applyDocsGateOf(prev: ReadonlyArray<{ text?: string | null }>, s
   return APPLY_DOCS_RE.test([...prev.map((m) => m.text ?? ""), sendText ?? ""].join("\n"));
 }
 /**
+ * 作り手が送信の前に読む日数（#1975・2026-12-28 作業員W2・統括役「窓の 30日は conductor-turn-vectors に定数で出し、記録の側は import する」）:
+ *   作り手（conductor-turn-vectors-server）は束の通・AIX の記録・見張りの番を、束の一番古い送信の前 TURN_VECTOR_PREV_DAYS 日（v2・v1 だけの時は TURN_VECTOR_PREV_DAYS_V1 日）から読む。
+ *   直前の通がこの窓より前の番は、1通ずつ作ると直前の通が読めず「お客様の発言への一手でない」で作らない（12/28 の dry: 10/06 の3番＝直前のお客様の通が 123〜130日前）。
+ *   束に古い送信が混ざると窓が広がって作れてしまう揺れは別の行（#1995・統括役が後で決める）＝ここでは作り手の動きを変えない（数を1か所にしただけ）
+ */
+export const TURN_VECTOR_PREV_DAYS = 30;
+export const TURN_VECTOR_PREV_DAYS_V1 = 3;
+/**
+ * 作り手の窓の外（記録の印 windowOut の正本・#1975）: 送信の直前の通（どの送り手でも）の時刻が、送信の前 days 日より前。
+ *   作り手の読みは窓の始まりちょうどの通を含む（gte）＝ちょうどは窓の内。直前の通が無い・時刻が読めない時は false（窓の外と決めない）
+ */
+export function prevOutsideTurnWindowOf(prevAt: string | null | undefined, sendAt: string | null | undefined, days: number = TURN_VECTOR_PREV_DAYS): boolean {
+  const p = Date.parse(String(prevAt ?? "")), s = Date.parse(String(sendAt ?? ""));
+  if (!Number.isFinite(p) || !Number.isFinite(s)) return false;
+  return s - p > days * 86_400_000;
+}
+/**
  * 表に入れる送信の書き手の札（作り手の選び: messages.staff_writer＝takeuchi・staff_writer_confidence＝sure）。記録の印 writerLabel もこの名で読む（#1966 ⓪-4）:
  *   sure＝作り手が選ぶ札・missing＝staff_writer が空（札の抜け＝本物の穴・統括役 12/28「別の種類として朝の行に数だけ出し、赤にはしない」・埋めるのは別の行）・
  *   other＝札はあるが takeuchi・sure でない（ほかの人・確かでない＝食い違い・数だけ）

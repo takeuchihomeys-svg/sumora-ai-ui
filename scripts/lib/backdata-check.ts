@@ -87,6 +87,9 @@ export type OwnerTurn = {
   flowMark?: string | null;
   /** 作り手の門の印（#1966 ⓪-4・記録 full-record-turns の turnGateMarksOf＝表の作り手と同じ関数）: docsGate＝申込の書類の門で表に入れない番・writerLabel＝送信の書き手の札（sure／missing／other・conductor-turn-vectors.writerLabelOf）。印の無い古い記録は今まで通り */
   docsGate?: boolean | null; writerLabel?: string | null;
+  /** #1975 の印（記録 full-record-turns・統括役の OK 案 A）: convRow＝会話の表（conversations）に行があるか（false＝消えた会話の通・下見 fill-turn-table-gaps の no_conv と同じ線）・
+   *  windowOut＝番の直前の通が作り手の読む窓（送信の前 30日・正本 conductor-turn-vectors.TURN_VECTOR_PREV_DAYS）より前。印の無い古い記録（undefined・null）は今まで通り */
+  convRow?: boolean | null; windowOut?: boolean | null;
   /** 番の場面（full-record-turns の turnSceneOf＝お客様の束の文の場面・場面なしは null）と分かれ道（#1966 ③・記録の JSON の欄）。読むのは地図の枝の正本の数え（map-check）だけ。
    *  scene の欄の無い古い記録（undefined）は記録で数え直さない */
   scene?: string | null; branch?: string | null;
@@ -198,13 +201,14 @@ export function meterCheckOf(rows: ReadonlyArray<Pick<CheckRow, "direction_detai
 
 // ─── #1941 流れの物差し（backdata:flow:*・頭の注 2026-12-27）─────────────────
 /** 番の種類（作る側の門の順）。buildable＝今の決まりで表に作れる番（お客様の発言の直後・書き手が確か） */
-export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other" | "docs_gate" | "writer_label_missing" | "writer_label_other" | "unknown";
+export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other" | "docs_gate" | "no_conv" | "window_out" | "writer_label_missing" | "writer_label_other" | "unknown";
 /**
  * 表に無い番の理由（buildable の番が無い＝作り漏れ build_miss・それ以外は決まりで外した番か unknown）。
  *   #1966 ⓪-4（統括役 12/28）: docs_gate＝作り手の申込の書類の門（決まりで外す）・writer_label_missing／writer_label_other＝送信の書き手の札の穴（本物の穴・数だけ・赤にしない・作り漏れに入れない）
+ *   #1975（統括役 12/28 案 A）: no_conv＝会話の表に行が無い会話の番・window_out＝直前の通が作り手の窓（送信の前 30日）より前の番＝どちらも決まりで外す（数だけ・赤にしない・表に作らない）
  */
-export type FlowReason = "writer_unsure" | "followup" | "after_other" | "docs_gate" | "writer_label_missing" | "writer_label_other" | "build_miss" | "unknown";
-export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "docs_gate", "writer_label_missing", "writer_label_other", "build_miss", "unknown"];
+export type FlowReason = "writer_unsure" | "followup" | "after_other" | "docs_gate" | "no_conv" | "window_out" | "writer_label_missing" | "writer_label_other" | "build_miss" | "unknown";
+export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "docs_gate", "no_conv", "window_out", "writer_label_missing", "writer_label_other", "build_miss", "unknown"];
 /**
  * 書き手が確かな出所（作る側の門 staff_writer=takeuchi・sure と同じ番になる出所）: 端末の札（DEVICE_WRITER_SOURCES）と manual。
  * manual は竹内さんの答え（確認事項 6b84df83「竹内さんだけ」・KB e6edb42f）で付けた札＝12/28 の数えで 254通すべて takeuchi・sure（#1961 A2・統括役 12/28 1時台
@@ -218,19 +222,23 @@ const APPLIED_ENDS: ReadonlySet<string> = new Set(["申込", "成約"]);
  * 番の種類（①書き手が確かか → ②お客様の発言の直後か → ③作り手の門＝送信の書き手の札 → 申込の書類の門）。欄の無い古い記録の番は unknown（作り漏れにしない）。
  *   ③ は #1966 ⓪-4（2026-12-28 作業員W2・統括役の OK）: 作り手（conductor-turn-vectors-server）と同じ順＝札で選んでから書類の門。
  *   印の無い古い記録（docsGate・writerLabel が無い・null）は今まで通り buildable
+ *   #1975（2026-12-28 作業員W2・統括役の OK 案 A）: 番の形の後に 会話の表に行が無い（下見の no_conv＝送信を読む前の門）→ 札 → 作り手の窓の外（直前の通が読めない＝お客様の発言への一手と分からない）→ 書類の門。
+ *     印は true／false だけを見る（convRow は false だけ・windowOut は true だけ）＝印の無い古い記録は今まで通り
  */
-export function flowKindOf(t: Pick<OwnerTurn, "joined" | "writerSrc" | "docsGate" | "writerLabel">): FlowKind {
+export function flowKindOf(t: Pick<OwnerTurn, "joined" | "writerSrc" | "docsGate" | "writerLabel" | "convRow" | "windowOut">): FlowKind {
   if (t.writerSrc === undefined || t.joined === undefined) return "unknown";
   if (!t.writerSrc || !SURE_WRITER_SOURCES.has(t.writerSrc)) return "writer_unsure";
   if (t.joined === "followup") return "followup";
   if (t.joined === "after_other") return "after_other";
   if (t.joined !== "first") return "unknown";
+  if (t.convRow === false) return "no_conv";
   if (t.writerLabel === WRITER_LABEL_MISSING) return "writer_label_missing";
   if (t.writerLabel === WRITER_LABEL_OTHER) return "writer_label_other";
+  if (t.windowOut === true) return "window_out";
   return t.docsGate === true ? "docs_gate" : "buildable";
 }
 const reasonOfKind = (k: FlowKind): FlowReason => (k === "buildable" ? "build_miss" : k);
-const zeroReasons = (): Record<FlowReason, number> => ({ writer_unsure: 0, followup: 0, after_other: 0, docs_gate: 0, writer_label_missing: 0, writer_label_other: 0, build_miss: 0, unknown: 0 });
+const zeroReasons = (): Record<FlowReason, number> => ({ writer_unsure: 0, followup: 0, after_other: 0, docs_gate: 0, no_conv: 0, window_out: 0, writer_label_missing: 0, writer_label_other: 0, build_miss: 0, unknown: 0 });
 export type FlowCheck = {
   /** 表の最初の番（これより前の番は数えない） */
   startAt: string;

@@ -53,7 +53,7 @@ async function main() {
     // #1966 ⓪-4（2026-12-28 作業員W2）: 流れの線の印 flowMark も渡す（地図のゴールの手前を記録で数える・印の無い記録は null＝今まで通り）
     // #1966 ③（2026-12-28 作業員W2）: 番の場面 scene・分かれ道 branch も渡す（枝の正本＝駅×場面を記録で数え直す・後の駅は分かれ道の番を駅に数えない＝laterStationsOf）。
     //   scene は欄が無い時 undefined のまま（古い形の記録は数え直さない＝map-check が欄の有無で分ける）
-    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, scene: o.scene, branch: o.branch ?? null, station: o.station, flowMark: o.flowMark ?? null, docsGate: o.docsGate ?? null, writerLabel: o.writerLabel ?? null }; });
+    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, scene: o.scene, branch: o.branch ?? null, station: o.station, flowMark: o.flowMark ?? null, docsGate: o.docsGate ?? null, writerLabel: o.writerLabel ?? null, convRow: o.convRow ?? null, windowOut: o.windowOut ?? null }; });
     const sf = join(recDir, "summary.json");
     if (existsSync(sf)) { const s = JSON.parse(readFileSync(sf, "utf8")) as { at?: string }; recordAt = typeof s.at === "string" ? s.at : null; }
   }

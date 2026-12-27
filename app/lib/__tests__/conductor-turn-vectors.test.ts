@@ -1,6 +1,6 @@
 // app/lib/__tests__/conductor-turn-vectors.test.ts — 近い過去の番の表の1行（状況の文・一手・当たり・書き手）
 //   実行: npx tsx app/lib/__tests__/conductor-turn-vectors.test.ts
-import { maskContactBits, turnSituationText, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, APPLY_DOCS_RE, SITUATION_CUSTOMER_MAX, stripLoneSurrogates, APPLY_DOCS_PREV, applyDocsPrevOf, applyDocsGateOf, writerLabelOf, TURN_VECTOR_WRITER, WRITER_LABEL_SURE, WRITER_LABEL_MISSING, WRITER_LABEL_OTHER } from "../conductor-turn-vectors";
+import { maskContactBits, turnSituationText, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, APPLY_DOCS_RE, SITUATION_CUSTOMER_MAX, stripLoneSurrogates, APPLY_DOCS_PREV, applyDocsPrevOf, applyDocsGateOf, writerLabelOf, TURN_VECTOR_WRITER, WRITER_LABEL_SURE, WRITER_LABEL_MISSING, WRITER_LABEL_OTHER, TURN_VECTOR_PREV_DAYS, TURN_VECTOR_PREV_DAYS_V1, prevOutsideTurnWindowOf } from "../conductor-turn-vectors";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { turnSituationTextV2 } from "../conductor-focus";
@@ -48,7 +48,21 @@ t("2026-11-04 既定 on・=off で止まる", conductorTurnVectorsOn({}) === tru
   const srv = readFileSync(join(__dirname, "..", "conductor-turn-vectors-server.ts"), "utf8");
   const rec = readFileSync(join(__dirname, "..", "..", "..", "scripts", "lib", "full-record-turns.ts"), "utf8");
   t("作り手: 直前の通と書類の門は正本の関数・選びの札は TURN_VECTOR_WRITER（字の書き直しが無い）", /applyDocsPrevOf\(all, s\.created_at\)\.reverse\(\)/.test(srv) && /if \(applyDocsGateOf\(pv, s\.text\)\) \{ res\.skippedApplyDocs\+\+; continue; \}/.test(srv) && /\.eq\("staff_writer", TURN_VECTOR_WRITER\.writer\)\.eq\("staff_writer_confidence", TURN_VECTOR_WRITER\.confidence\)/.test(srv) && !/APPLY_DOCS_RE/.test(srv) && !/slice\(-12\)/.test(srv) && !/"staff_writer", "takeuchi"/.test(srv));
-  t("記録の印: 正本の関数を import して呼ぶ（書類の語・12・札の字を書かない）", /import \{ applyDocsGateOf, applyDocsPrevOf, writerLabelOf, type WriterLabel \} from "\.\.\/\.\.\/app\/lib\/conductor-turn-vectors"/.test(rec) && /applyDocsGateOf\(applyDocsPrevOf\(asc, at\), send\.text\)/.test(rec) && /writerLabelOf\(send\)/.test(rec) && !/APPLY_DOCS_RE|免許証|マイナンバー|slice\(-12\)|"sure"/.test(rec));
+  t("記録の印: 正本の関数を import して呼ぶ（書類の語・12・札の字を書かない）", /import \{ applyDocsGateOf, applyDocsPrevOf, prevOutsideTurnWindowOf, writerLabelOf, type WriterLabel \} from "\.\.\/\.\.\/app\/lib\/conductor-turn-vectors"/.test(rec) && /applyDocsGateOf\(applyDocsPrevOf\(asc, at\), send\.text\)/.test(rec) && /writerLabelOf\(send\)/.test(rec) && !/APPLY_DOCS_RE|免許証|マイナンバー|slice\(-12\)|"sure"/.test(rec));
+}
+// ─── #1975（2026-12-28 作業員W2・統括役の OK 案 A）: 作り手の窓の日数と窓の外の判定は正本1つ（作り手と記録の印が同じ数を読む）───
+{
+  const D = 86_400_000, S = Date.UTC(2026, 9, 6, 10, 0);
+  const iso = (ms: number) => new Date(ms).toISOString();
+  t("窓の日数: v2 は 30日・v1 は 3日（作り手の今の数のまま）", TURN_VECTOR_PREV_DAYS === 30 && TURN_VECTOR_PREV_DAYS_V1 === 3);
+  t("窓の外: 直前の通が送信の前 30日ちょうどは窓の内（作り手の読みは gte）・1ms でも前なら外", prevOutsideTurnWindowOf(iso(S - 30 * D), iso(S)) === false && prevOutsideTurnWindowOf(iso(S - 30 * D - 1), iso(S)) === true);
+  t("窓の外: 12/28 の dry の形（直前のお客様の通が 123〜130日前）は外・前の日・同じ時刻・後の通は内", prevOutsideTurnWindowOf(iso(S - 123.4 * D), iso(S)) === true && prevOutsideTurnWindowOf(iso(S - 130.4 * D), iso(S)) === true && prevOutsideTurnWindowOf(iso(S - D), iso(S)) === false && prevOutsideTurnWindowOf(iso(S), iso(S)) === false && prevOutsideTurnWindowOf(iso(S + D), iso(S)) === false);
+  t("窓の外: 日数を渡せば v1 の 3日でも同じ境目（既定は v2 の 30日）", prevOutsideTurnWindowOf(iso(S - 3 * D), iso(S), TURN_VECTOR_PREV_DAYS_V1) === false && prevOutsideTurnWindowOf(iso(S - 3 * D - 1), iso(S), TURN_VECTOR_PREV_DAYS_V1) === true && prevOutsideTurnWindowOf(iso(S - 4 * D), iso(S)) === false);
+  t("窓の外（悪い入力）: 直前の通が無い・時刻が読めない・送信の時刻が読めない時は外と決めない", [null, undefined, "", "not-a-date"].every((p) => prevOutsideTurnWindowOf(p, iso(S)) === false) && prevOutsideTurnWindowOf(iso(S - 200 * D), "x") === false && prevOutsideTurnWindowOf(iso(S - 200 * D), null) === false);
+  const srv2 = readFileSync(join(__dirname, "..", "conductor-turn-vectors-server.ts"), "utf8");
+  const rec2 = readFileSync(join(__dirname, "..", "..", "..", "scripts", "lib", "full-record-turns.ts"), "utf8");
+  t("作り手: 窓の日数は正本の定数（30・3 の字を書かない）・束の窓の作り（束の一番古い送信から）は変えない（#1995 で決める）", /Math\.min\(\.\.\.chunk\.map\(\(s\) => Date\.parse\(s\.created_at\)\)\) - \(v2 \? TURN_VECTOR_PREV_DAYS : TURN_VECTOR_PREV_DAYS_V1\) \* 86_400_000/.test(srv2) && !/\(v2 \? 30 : 3\)/.test(srv2));
+  t("記録の印: 窓の外は正本の判定を呼ぶ（日数の字を書かない）", /prevOutsideTurnWindowOf\(prev\[prev\.length - 1\]\?\.created_at \?\? null, at\)/.test(rec2) && !/TURN_VECTOR_PREV_DAYS|30 \* 86_400_000|2_592_000_000/.test(rec2));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
