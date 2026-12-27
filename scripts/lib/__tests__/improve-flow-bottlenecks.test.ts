@@ -1463,7 +1463,7 @@ async function coreRowReaderTest(): Promise<void> {
   ok++;
 }
 // 2026-12-26 作業員W2（#1764 ②・統括役 12/26 0時台の頼み 2「落ちたら流れの点検で赤」）: 近い過去の番の表のバックデータの毎朝の点検の行
-t("バックデータの行: 集めていない／読めない＝？・行が無い／3日前／埋まり 95% より下／番の割合が5点落ちた／表の後の番／結末の食い違い 5% 超＝赤・12/26 の実物の形は緑・台帳 #1764・並びは晩の実費の行の後で研究の型の行の前", () => {
+t("バックデータの行: 集めていない／読めない＝？・行が無い／2日前／埋まり 95% より下／番の割合が5点落ちた／表の後の番／結末の食い違い 5% 超＝赤・12/26 の実物の形は緑・台帳 #1764・並びは晩の実費の行の後で研究の型の行の前", () => {
   const K = "backdata_turns";
   const bd = green.backdata!;
   assert.equal(st(green, K).state, "ok");
@@ -1480,7 +1480,11 @@ t("バックデータの行: 集めていない／読めない＝？・行が無
   assert.equal(none.state, "bad"); assert.match(none.why, /1行も無い/);
   const old = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-20" })) } }, K);
   assert.equal(old.state, "bad"); assert.match(old.why, /2026-12-20（3日前/);
-  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-21" })) } }, K).state, "ok", "2日前までは緑（朝の点検の前）");
+  // 2026-12-28 作業員W2（#1960・統括役 12/28「線を1日に」）: 朝の鎖（BACKDATA_DAILY_MORNING_STEP）が毎朝書く＝1日前（朝の鎖の前の 0〜4時の点検）は緑・2日前は赤。
+  //   前は 2日前まで緑＝どの鎖にも書き手が無かった 12/27・12/28 の朝を、12/26 に手で書いた数で緑のままにした
+  assert.equal(st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-22" })) } }, K).state, "ok", "1日前は緑（朝の鎖の前の点検）");
+  const lag2 = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => ({ ...r, day: "2026-12-21" })) } }, K);
+  assert.equal(lag2.state, "bad", "2日前は赤（12/28 の朝の形）"); assert.match(lag2.why, /2026-12-21（2日前・点検が止まった/);
   const low = st({ ...green, backdata: { ...bd, latest: bd.latest.map((r) => (r.metric === "backdata:filled" ? { ...r, value: 94 } : r)) } }, K);
   assert.equal(low.state, "bad"); assert.match(low.why, /埋まりが 94%/);
   const drop = st({ ...green, backdata: { ...bd, prev: [{ day: "2026-12-20", metric: "backdata:coverage", value: 61 }] } }, K);

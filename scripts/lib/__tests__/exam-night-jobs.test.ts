@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
@@ -174,7 +174,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   // 朝の鎖（exam-conductor の朝の回・前の晩の結果の読みの後）: 連携の4つの1行（晩の初めと同じ物・引数がずれない）→ 駅の学びの確かな物だけ当てる1行
   //   2026-12-26 W2: 2本目を足した（統括役 12/26 #1445「毎朝の鎖に1行入れる」・KB b7a0c71e）。連携の4つの1行の決まり（DB の読み書きなし）は今のまま、駅の学びの1行は確かな物だけ書く（下で絞る）
   const ms = nightResultsMorningSteps();
-  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 3 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
+  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 4 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
   t("#1786: 連携の4つの1行に DB の読み書きを入れない（数だけの --write=auto の1本）", !ms[0].args.includes("--db") && !ms[0].args.includes("--write"));
   t("朝の回の台本はどれも LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", ms.every((s) => has(s.args[0]) && llmReachOf(s.args[0], read, has, safe).hits.length === 0), ms.map((s) => [s.args[0], llmReachOf(s.args[0], read, has, safe).hits]));
   const sl = ms[1];
@@ -184,6 +184,13 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const ar = ms[2];
   t("#1771: 朝の回の3本目は AIX の表の1行（正本 AIX_REGISTRY_MORNING_STEP・晩の初めには入れない）", JSON.stringify(ar) === JSON.stringify(AIX_REGISTRY_MORNING_STEP) && i("scripts/aix-registry-build.ts") < 0);
   t("#1771: AIX の表は --write だけ・上限 5分以下", ar.args[0] === "scripts/aix-registry-build.ts" && ar.args.slice(1).join(" ") === "--write" && ar.timeoutMin > 0 && ar.timeoutMin <= 5, ar.args);
+  // 2026-12-28 作業員W2（台帳 #1960・#1957 ⑥ A1・統括役 12/28 1時台「A1: OK」）: 4本目＝バックデータの毎朝の点検（quality_daily backdata:*）。
+  //   12/26 に手で書いた行だけで、どの鎖にも無かった（12/27・12/28 の朝は古い数で緑）。晩の初めに入れない＝同じ日に2回書かない
+  const bd = ms[3];
+  t("#1960: 朝の回の4本目はバックデータの毎朝の点検（正本 BACKDATA_DAILY_MORNING_STEP・晩の初めには入れない）", JSON.stringify(bd) === JSON.stringify(BACKDATA_DAILY_MORNING_STEP) && i("scripts/audit-backdata-daily.ts") < 0);
+  t("#1960: バックデータの点検は --write だけ（表の置き場は既定の倉庫の exam-cache）・上限 5分以下", bd.args[0] === "scripts/audit-backdata-daily.ts" && bd.args.slice(1).join(" ") === "--write" && bd.timeoutMin > 0 && bd.timeoutMin <= 5, bd.args);
+  const bdSrc = (read("scripts/audit-backdata-daily.ts") ?? "").replace(/\r\n/g, "\n");
+  t("#1960: 台本は --write の時だけ書く・1日1行の上書き（day・metric・scope）・消さない", /const WRITE = process\.argv\.includes\("--write"\)/.test(bdSrc) && /if \(!WRITE\)/.test(bdSrc) && /onConflict: "day,metric,scope"/.test(bdSrc) && !/\.delete\(/.test(bdSrc));
   const arSrc = (read("scripts/aix-registry-build.ts") ?? "").replace(/\r\n/g, "\n"), arLib = (read("scripts/lib/aix-registry.ts") ?? "").replace(/\r\n/g, "\n");
   t("#1771: 台本の中の門（JST 9〜22時は書かずに終わりの番号 1）・1日1行の上書き（day・metric・scope）・古い行は is_current=false（消さない）", /if \(!aixRegistryWindowOk\(nowMs\)\) \{[^\n]*process\.exit\(1\)/.test(arSrc) && /quality_daily: "day,metric,scope"/.test(arLib) && /update\(\{ is_current: false \}\)/.test(arLib) && !/\.delete\(/.test(arLib) && !/\.delete\(/.test(arSrc));
   const cond = (read("scripts/exam-conductor.ts") ?? "").replace(/\r\n/g, "\n");

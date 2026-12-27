@@ -46,9 +46,17 @@ export const STATION_LEARN_MORNING_STEP: { name: string; args: string[]; timeout
  *  朝に回す＝竹内さんの番の表（conductor_turn_vectors・Vercel の cron 01:50）の後。LLM 0・DB は軽い読み（.range の頁・本番 12/27 で約7秒）と2つの表の上書き
  *  （古い行は is_current=false・消さない）。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。止まったら quality-chain-health の NIGHT_JOBS が赤 */
 export const AIX_REGISTRY_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX をデータベースで管理する表（aix_registry・quality_daily aix_registry:red・#1771）", args: ["scripts/aix-registry-build.ts", "--write"], timeoutMin: 5 };
+/** 2026-12-28 作業員W2（台帳 #1960・#1957 ⑥ A1・統括役 12/28 1時台の OK・竹内さん 12/28 0時台「データベースも細部にこだわって強化」KB 11b7fb41）:
+ *  バックデータの毎朝の点検（scripts/audit-backdata-daily.ts --write・quality_daily backdata:*・#1764 ②・#1941 ⑧）。12/26 に手で3回書いただけで、どの鎖にも
+ *  入っていなかった（晩の nightZeroCostSteps・朝のこの並び・self-improve・Vercel の cron のどれにも無い）＝12/27・12/28 の朝は古い 12/26 の数（表 1,226行・表の後の番 0）を
+ *  今の数として読んで緑（backdata-red の線が「2日より前」だけだった・NIGHT_JOBS にも無い・self-improve の「落ち 0」は流した手の落ちしか数えない）。
+ *  朝に回す＝竹内さんの番の表（conductor_turn_vectors・Vercel の cron 01:50）と晩の全部の記録の表（nightZeroCostSteps の full-record-turns）の後・self-improve の前
+ *  （晩に回すと 01:50 の cron より前に数え、昼に竹内さんが送った番が「表の後の番」の誤った赤になる）。LLM 0・DB は軽い読み（表 約1,450行・台帳の結末）と
+ *  quality_daily backdata:* の上書き（day・metric・scope）だけ。止まったら quality-chain-health の NIGHT_JOBS（backdata:rows）が次の朝に赤 */
+export const BACKDATA_DAILY_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "バックデータの毎朝の点検（quality_daily backdata:*・#1764 ②・#1941 ⑧・#1960）", args: ["scripts/audit-backdata-daily.ts", "--write"], timeoutMin: 5 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
