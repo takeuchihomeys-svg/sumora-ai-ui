@@ -144,4 +144,24 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   assert.ok(b.text.indexOf("物件ごとの段") < b.text.indexOf("※位置は網"), "※の行の前");
   assert.equal(b.loc?.node, a.loc?.node, "入口でも駅は同じ");
 }
+// 2026-12-28 作業員W1（#1971・統括役 12/28 8時台・見つけ①）: 見積の記録のつながり（stageEstimateLinks）で、送った物件に合わない見積の物件に名前が付く
+{
+  const now = Date.parse("2026-12-10T03:00:00Z");
+  const sig = {
+    customerTurnText: "",
+    nowMs: now,
+    stageSentProps: [{ property_name: "メゾン本町", sent_at: "2026-12-01T01:00:00Z" }],
+    stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: ["リバーサイド南"] }],
+    stageEstimateLinks: [{ aix_at: "2026-12-05T01:00:00.000+00:00", item_index: 0, property_name: "リバーサイド南 403号室" }],
+  };
+  const loc = locAt("estimate");
+  assert.equal(withRouteMapExtras(loc, sig, {}, deps), loc, "off は同じ物（つながりを渡しても1バイトも変わらない）");
+  const on = withRouteMapExtras(loc, sig, { PROPERTY_STAGE_LINE: "on" }, deps);
+  assert.ok(on.extra?.[0]?.includes("リバーサイド南 403号室＝見積"), "on は見積の記録の名前（時刻の書き方が違っても同じ時刻なら同じ AIX）");
+  const noLink = withRouteMapExtras(loc, { ...sig, stageEstimateLinks: [] }, { PROPERTY_STAGE_LINE: "on" }, deps);
+  assert.ok(noLink.extra?.[0]?.includes("（送った一覧に無い物件）＝見積"), "つながりが無ければ今までと同じ");
+  assert.deepEqual(on.evidence, noLink.evidence, "印（段）は名前で変わらない");
+  const a = applyRouteBrainTextIfEnabled({ stage: "estimate_sent" as const, routeType: null, ...sig }, {});
+  assert.ok(!a.text.includes("物件ごとの段") && !a.text.includes("リバーサイド"), "入口でも off は出さない");
+}
 console.log("route-map-extras: ok");

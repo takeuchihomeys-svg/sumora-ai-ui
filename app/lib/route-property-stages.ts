@@ -13,6 +13,8 @@
 //   T より後の記録は使わない（統括役 12/28 ②: T の後にしか記録の無い物件は一覧に出ない）。取消の内覧は使わない。
 //   at が null の記録は「T の時にもう分かっている」とみなす（本番の材料＝今より前の記録だけを読んだ行。内覧の行は作られた時刻を読んでいない）。
 // 物件名は返さない（鍵だけ）。材料に出す時は呼ぶ側が、もう材料に出ている送った物件の名前に戻す。
+//   例外（2026-12-28 統括役 8時台・見つけ①）: 送った物件に合わない鍵は、見積の AIX の名前の並びの番号と同じ item_index でつながる見積の記録の物件名だけ label に返す
+//   （つながりは AIX の id＝見積の記録の aix_usage_log_id・名前どうしのあいまいな一致はしない・見積の記録の名前は【送った御見積書】でもう材料に出ている）。
 import { MISREAD_METRIC } from "./route-station-misread";
 
 export type PropertyStage = 1 | 2 | 3 | 4 | 5;
@@ -23,10 +25,12 @@ export const STAGE_AIX: Readonly<Record<string, PropertyStage>> = { estimate_she
 export const PROPERTY_ALIVE_DAYS = 30;
 export type StageRecord =
   | { kind: "sent"; name: string | null; at: string | null }
-  | { kind: "aix"; aixType: string | null; names: readonly string[] | null; at: string | null }
+  /** estNames: 見積の AIX の i 番目の名前に、同じ AIX の id・同じ item_index でつながる見積の記録の物件名（i 番目に置く・無ければ持たない） */
+  | { kind: "aix"; aixType: string | null; names: readonly string[] | null; at: string | null; estNames?: ReadonlyArray<string | null | undefined> | null }
   | { kind: "viewing"; name: string | null; scheduledDate: string | null; scheduledTime?: string | null; status: string | null; at: string | null }
   | { kind: "applied"; name: string | null; at: string | null };
-export type PropertyStageRow = { key: string; stage: PropertyStage; lastAt: number; matched: boolean };
+/** label: 送った物件に合わない鍵（matched=false）に、見積の記録の id のつながりで付いた物件名（あいまいな一致はしない・無ければ持たない） */
+export type PropertyStageRow = { key: string; stage: PropertyStage; lastAt: number; matched: boolean; label?: string };
 export type PropertyStagesAt = {
   /** 生きている物件（段の高い順・同じ段は新しい順） */
   alive: PropertyStageRow[];
@@ -70,14 +74,18 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
   const sentKeys: string[] = [];
   for (const r of recs) if (r.kind === "sent" && before(r.at)) { const k = propertyKeyOf(r.name); if (k && !sentKeys.includes(k)) sentKeys.push(k); }
   const by = new Map<string, { stage: PropertyStage; lastAt: number; matched: boolean }>();
-  const put = (name: string | null, stage: PropertyStage, lastAt: number, isSent: boolean): boolean => {
+  /** 置いた鍵を返す（名前が空なら null） */
+  const put = (name: string | null, stage: PropertyStage, lastAt: number, isSent: boolean): string | null => {
     const k0 = propertyKeyOf(name);
-    if (!k0) return false;
+    if (!k0) return null;
     const c = isSent ? k0 : sentKeys.find((s) => sameKey(s, k0)) ?? null;
     const key = c ?? k0, cur = by.get(key);
     by.set(key, { stage: Math.max(cur?.stage ?? 1, stage) as PropertyStage, lastAt: Math.max(cur?.lastAt ?? -Infinity, lastAt), matched: (cur?.matched ?? true) && (isSent || !!c) });
-    return true;
+    return key;
   };
+  // 2026-12-28 作業員W1（#1971・統括役 12/28 8時台「見積の記録に物件の id がある物だけ、その記録の物件名を使う・あいまいな一致はしない」）:
+  //   送った物件に合わない鍵に、その鍵を作った見積の AIX の i 番目の名前と同じ AIX の id・同じ item_index の見積の記録の物件名を付ける（新しい順に最初の1つ）
+  const labels = new Map<string, string>();
   let noNameAix = 0, noNameViewing = 0, noNameAixTop: PropertyStage | null = null, noNameViewingTop: PropertyStage | null = null;
   const hi = (a: PropertyStage | null, b: PropertyStage) => (a === null || b > a ? b : a);
   for (const r of recs) {
@@ -88,9 +96,13 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
     } else if (r.kind === "aix") {
       const st = STAGE_AIX[String(r.aixType ?? "")];
       if (!st || at === null || !Number.isFinite(at)) continue;
-      const names = (r.names ?? []).filter((n) => propertyKeyOf(n));
+      // 名前の並びの番号（i）は空の名前を除く前の番号のまま（見積の記録の item_index と同じ並び）
+      const names = (r.names ?? []).map((n, i) => ({ n, i })).filter((x) => propertyKeyOf(x.n));
       if (!names.length) { if (T - at <= win) { noNameAix++; noNameAixTop = hi(noNameAixTop, st); } continue; }
-      for (const n of names) put(n, st, at, false);
+      for (const { n, i } of names) {
+        const key = put(n, st, at, false), lb = String(r.estNames?.[i] ?? "").trim();
+        if (key && lb && !labels.has(key)) labels.set(key, lb); // 使うのは送った物件に合わない鍵だけ（下の alive で matched を見る）
+      }
     } else {
       const status = String(r.status ?? "");
       if (CANCELED_RE.test(status)) continue;
@@ -102,7 +114,9 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
       if (!put(r.name, st, last, false) && T - last <= win) { noNameViewing++; noNameViewingTop = hi(noNameViewingTop, st); }
     }
   }
-  const alive = [...by.entries()].filter(([, v]) => T - v.lastAt <= win).map(([key, v]) => ({ key, ...v })).sort((a, b) => b.stage - a.stage || b.lastAt - a.lastAt);
+  const alive: PropertyStageRow[] = [...by.entries()].filter(([, v]) => T - v.lastAt <= win)
+    .map(([key, v]) => { const lb = v.matched ? undefined : labels.get(key); return lb ? { key, ...v, label: lb } : { key, ...v }; })
+    .sort((a, b) => b.stage - a.stage || b.lastAt - a.lastAt);
   const hiStages = new Set(alive.filter((a) => a.stage >= 2).map((a) => a.stage));
   return {
     alive, top: alive[0]?.stage ?? null, mixed: alive.filter((a) => a.stage >= 2).length >= 2 && hiStages.size >= 2,
@@ -208,24 +222,45 @@ export function propertyStageMetricRowsOf(turns: ReadonlyArray<StageTurnRow>, re
 //   brain-core が今もう読んでいる行（送った物件 sentProps・AIX の記録 aixLogs・内覧の記録 viewingHistoryRows）をそのまま受け取って段を作る。
 //   内覧の行は作られた時刻を読んでいない＝at null（今の番の時にもう分かっている）。共有だけの物件（お客様が送ってきた物）は「送った」に入れない。
 //   事実だけ（どの物件の話か・一手はブレインが会話を読んで決める＝9eb6aa9c）。駅は会話に1つのまま（地図の形は変えない）。
+//   2026-12-28 作業員W1（統括役 12/28 8時台・見つけ①）: 見積の記録のつながり（est）だけは on の時に route-property-stages-server が読む
+//     （見積の記録の aix_usage_log_id＝見積の AIX の id・item_index＝その AIX の名前の並びの番号。AIX の行は id を読んでいないので、つながる AIX の作られた時刻で同じ行を探す）。
 export type LiveSentRow = { property_name: string | null; sent_at: string | null; shared_only?: boolean | null };
 export type LiveAixRow = { aix_type: string | null; created_at: string | null; property_names?: readonly string[] | null };
 export type LiveViewingRow = { property_name?: string | null; scheduled_date: string | null; scheduled_time?: string | null; status: string | null };
-export function stageRecordsOfLive(m: { sent?: ReadonlyArray<LiveSentRow> | null; aix?: ReadonlyArray<LiveAixRow> | null; vis?: ReadonlyArray<LiveViewingRow> | null }): StageRecord[] {
+/** 見積の記録1行と、つながる見積の AIX（aix_usage_log_id）の作られた時刻 */
+export type LiveEstimateLink = { aix_at: string | null; item_index: number | null; property_name: string | null };
+/** 見積の AIX の行（estimate_sheet）の名前の並びに合わせた、見積の記録の物件名（作られた時刻が同じ AIX の記録だけ・無ければ null） */
+export function estNamesOf(a: LiveAixRow, est: ReadonlyArray<LiveEstimateLink> | null | undefined): (string | null)[] | null {
+  if (a.aix_type !== "estimate_sheet" || !est?.length) return null;
+  const t = Date.parse(a.created_at ?? "");
+  if (!Number.isFinite(t)) return null;
+  const out: (string | null)[] = [];
+  for (const e of est) {
+    const i = e.item_index, nm = String(e.property_name ?? "").trim();
+    if (typeof i === "number" && Number.isInteger(i) && i >= 0 && i < 50 && nm && Date.parse(e.aix_at ?? "") === t) out[i] ??= nm;
+  }
+  return out.length ? Array.from(out, (x) => x ?? null) : null;
+}
+export function stageRecordsOfLive(m: { sent?: ReadonlyArray<LiveSentRow> | null; aix?: ReadonlyArray<LiveAixRow> | null; vis?: ReadonlyArray<LiveViewingRow> | null; est?: ReadonlyArray<LiveEstimateLink> | null }): StageRecord[] {
   const out: StageRecord[] = [];
   for (const s of m.sent ?? []) if (!s.shared_only) out.push({ kind: "sent", name: s.property_name, at: s.sent_at });
-  for (const a of m.aix ?? []) if (STAGE_AIX[String(a.aix_type ?? "")]) out.push({ kind: "aix", aixType: a.aix_type, names: a.property_names ?? null, at: a.created_at });
+  for (const a of m.aix ?? []) {
+    if (!STAGE_AIX[String(a.aix_type ?? "")]) continue;
+    const estNames = estNamesOf(a, m.est);
+    out.push(estNames ? { kind: "aix", aixType: a.aix_type, names: a.property_names ?? null, at: a.created_at, estNames } : { kind: "aix", aixType: a.aix_type, names: a.property_names ?? null, at: a.created_at });
+  }
   for (const v of m.vis ?? []) out.push({ kind: "viewing", name: v.property_name ?? null, scheduledDate: v.scheduled_date, scheduledTime: v.scheduled_time ?? null, status: v.status, at: null });
   return out;
 }
 /** 1行に名前で並べる物件の数（段2以上を段の高い順に） */
 export const PROPERTY_STAGE_LINE_MAX = 4;
-/** 地図の文に足す1行（段2以上の生きている物件がある時だけ・無ければ ""）。名前は送った物件の名前（もう材料に出ている）に戻す・送った物件に合わない物は名前を出さない */
+/** 地図の文に足す1行（段2以上の生きている物件がある時だけ・無ければ ""）。名前は送った物件の名前（もう材料に出ている）に戻す・
+ *  送った物件に合わない物は、見積の記録の id のつながりで付いた名前（label・【送った御見積書】と同じ記録の物件名）だけ出し、無ければ名前を出さない */
 export function propertyStagesLine(st: PropertyStagesAt, sentNames: ReadonlyArray<string | null>): string {
   if ((st.top ?? 0) < 2) return "";
   const nameOf = (key: string) => sentNames.find((n) => propertyKeyOf(n) === key) ?? null;
   const hiAll = st.alive.filter((a) => a.stage >= 2), hi = hiAll.slice(0, PROPERTY_STAGE_LINE_MAX);
-  const parts = hi.map((a) => `${(a.matched && nameOf(a.key)) || "（送った一覧に無い物件）"}＝${PROPERTY_STAGE_JA[a.stage]}`);
+  const parts = hi.map((a) => `${(a.matched ? nameOf(a.key) : a.label) || "（送った一覧に無い物件）"}＝${PROPERTY_STAGE_JA[a.stage]}`);
   const sentOnly = st.alive.filter((a) => a.stage === 1).length, more = hiAll.length - hi.length;
   const rest = [more > 0 ? `ほか段の進んだ物件 ${more}件` : "", sentOnly > 0 ? `ほか送っただけ ${sentOnly}件` : ""].filter(Boolean).join("・");
   const unknown = [st.noNameAixTop, st.noNameViewingTop].some((x) => x !== null && x > (st.top ?? 0)) ? "（物件名の無い見積・内覧の記録があり、一番進んだ段はこれより先かもしれない）" : "";

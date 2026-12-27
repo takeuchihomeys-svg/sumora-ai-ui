@@ -3,7 +3,7 @@
 // 見る物: ①内覧の当日（時刻の前は3・後は4・時刻が無い時はその日いっぱい3）②T の後にしか記録の無い物件は出ない ③ちょうど30日前は線の内
 //   ④名前の無い記録は別に数える・送った物件に合わない名前は別の鍵 ⑤段の混ざり ⑥駅と段の食い違い ⑦悪い入力（時刻が読めない・段の無い AIX・取消）
 //   ⑧毎朝の物差しの行（route:station_misread:property の頭の下・名前の無い AIX は月ごと・時刻の無い表の行は使わない）
-import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, PROPERTY_STAGE_METRIC, propertyStageMetricRowsOf, stageRecordsByConvOf, stageRecordsOfLive, propertyStagesLine, PROPERTY_STAGE_LINE_MAX, type StageRecord } from "../route-property-stages";
+import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, PROPERTY_STAGE_METRIC, propertyStageMetricRowsOf, stageRecordsByConvOf, stageRecordsOfLive, propertyStagesLine, PROPERTY_STAGE_LINE_MAX, estNamesOf, type StageRecord } from "../route-property-stages";
 import { screeningSensitiveSignal } from "../screening-sensitive";
 
 let pass = 0, fail = 0;
@@ -167,6 +167,41 @@ ok("⑥ 生きている物件が無い時: 提案より前の駅は ok・提案�
   // 網（審査の事情）に当たらない（決まった語だけで作る・物件名は材料にもう出ている物）。わざと網の語を足すと当たる＝点検が生きている
   ok("⑨ 行の決まった語は審査の事情の網に当たらない", screeningSensitiveSignal(ln) === null && screeningSensitiveSignal(propertyStagesLine(unk, ["メゾン本町"])) === null && screeningSensitiveSignal(lm) === null);
   ok("⑨ 網の点検が生きている（網の語を足すと当たる）", screeningSensitiveSignal(`${ln}滞納`) !== null);
+}
+
+// ⑩ 見積の記録の id のつながりで名前を付ける（#1971・統括役 12/28 8時台・見つけ①「見積の記録に物件の id がある物だけ、その記録の物件名を使う・あいまいな一致はしない」）
+{
+  const at5 = J("12-05 10:00"), at6 = J("12-06 10:00"), at7 = J("12-07 10:00");
+  const sentRows = [{ property_name: "メゾン本町", sent_at: J("12-01 10:00") }];
+  const aixRows = [
+    { aix_type: "estimate_sheet", created_at: at5, property_names: ["", "リバーサイド南", "メゾン本町"] }, // 0 は空の名前（番号は空を除く前のまま）
+    { aix_type: "estimate_sheet", created_at: at6, property_names: ["ベイコート"] }, // つながる記録が違う番号・違う AIX だけ
+    { aix_type: "meeting_place", created_at: at7, property_names: ["シティ東"] }, // 見積の AIX ではない
+  ];
+  const est = [
+    { aix_at: at5, item_index: 1, property_name: "リバーサイド南 403号室" },
+    { aix_at: at5, item_index: 2, property_name: "別の書き方の名前" }, // 送った物件に合う鍵（メゾン本町）は送った名前のまま
+    { aix_at: at6, item_index: 1, property_name: "番号違いの名前" }, // 番号が違う＝使わない
+    { aix_at: J("12-04 10:00"), item_index: 0, property_name: "別の AIX の名前" }, // つながる AIX の時刻が違う＝使わない
+    { aix_at: at7, item_index: 0, property_name: "待ち合わせの名前" }, // 見積の AIX でない行には付けない
+  ];
+  const recs = stageRecordsOfLive({ sent: sentRows, aix: aixRows, est });
+  const st = propertyStagesAt(T("12-10 12:00"), recs);
+  const ln = propertyStagesLine(st, ["メゾン本町"]);
+  ok("⑩ 送った物件に合わない見積の物件は、同じ AIX・同じ番号の見積の記録の物件名", ln.includes("リバーサイド南 403号室＝見積"), ln);
+  ok("⑩ 送った物件に合う鍵は送った名前のまま（記録の名前に替えない）", ln.includes("メゾン本町＝見積") && !ln.includes("別の書き方の名前"), ln);
+  ok("⑩ 番号違い・時刻の違う AIX の記録は使わない（名前は出さない）", !ln.includes("番号違いの名前") && !ln.includes("別の AIX の名前") && (ln.match(/（送った一覧に無い物件）＝見積/g) ?? []).length === 1, ln);
+  ok("⑩ 見積の AIX でない行（待ち合わせ）には付けない", !ln.includes("待ち合わせの名前") && ln.includes("（送った一覧に無い物件）＝内覧の調整・予定"), ln);
+  const lbRows = st.alive.filter((a) => a.label);
+  ok("⑩ label は合わない鍵の1つだけ・合う鍵と名の付かない鍵は label を持たない", lbRows.length === 1 && lbRows[0].label === "リバーサイド南 403号室" && !lbRows[0].matched && st.alive.filter((a) => !a.label).every((a) => !("label" in a)), st.alive);
+  ok("⑩ つながりが無い時は今までと同じ記録（estNames を持たない）", JSON.stringify(stageRecordsOfLive({ sent: sentRows, aix: aixRows })) === JSON.stringify(stageRecordsOfLive({ sent: sentRows, aix: aixRows, est: [] })) && stageRecordsOfLive({ sent: sentRows, aix: aixRows }).every((r) => !("estNames" in r)));
+  ok("⑩ つながりが無い時の行は今までと同じ（名前は出さない）", propertyStagesLine(propertyStagesAt(T("12-10 12:00"), stageRecordsOfLive({ sent: sentRows, aix: aixRows })), ["メゾン本町"]).includes("（送った一覧に無い物件）＝見積"));
+  ok("⑩ estNamesOf: 見積の AIX でない・時刻が読めない・番号が外れは使わない", estNamesOf(aixRows[2], est) === null && estNamesOf({ aix_type: "estimate_sheet", created_at: "?", property_names: ["x"] }, est) === null
+    && estNamesOf(aixRows[0], [{ aix_at: at5, item_index: -1, property_name: "負" }, { aix_at: at5, item_index: 1.5, property_name: "小数" }, { aix_at: at5, item_index: 1, property_name: "  " }]) === null
+    && JSON.stringify(estNamesOf(aixRows[0], est)) === JSON.stringify([null, "リバーサイド南 403号室", "別の書き方の名前"]));
+  ok("⑩ 名前の付いた行も審査の事情の網に当たらない（決まった語のまま）", screeningSensitiveSignal(ln) === null);
+  const forged = { ...st, alive: st.alive.map((a) => (a.matched ? { ...a, label: "付けてはいけない名前" } : a)) };
+  ok("⑩ 行は送った物件に合う鍵に label があっても送った名前を出す", !propertyStagesLine(forged, ["メゾン本町"]).includes("付けてはいけない名前") && propertyStagesLine(forged, ["メゾン本町"]).includes("メゾン本町＝見積"));
 }
 
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);

@@ -28,7 +28,7 @@ import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-p
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
 import { withRouteMapExtras } from "./route-map-extras";
-import type { LiveAixRow, LiveSentRow, LiveViewingRow } from "./route-property-stages";
+import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -381,6 +381,8 @@ export type ApplyRouteSignals = {
   /** 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行の材料（brain-core の sentProps・aixLogs をそのまま・値を渡すだけ・route-map-extras が読む）。off は読まない */
   stageSentProps?: ReadonlyArray<LiveSentRow> | null;
   stageAixLogs?: ReadonlyArray<LiveAixRow> | null;
+  /** 2026-12-28 作業員W1（#1971・統括役 12/28 8時台）: 見積の記録と見積の AIX のつながり（on の時だけ route-property-stages-server が読む・off は空）。送った物件に合わない見積の物件の名前に使う */
+  stageEstimateLinks?: ReadonlyArray<LiveEstimateLink> | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;
