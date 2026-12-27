@@ -65,6 +65,7 @@ import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上�
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, st2ThoughtsScoredFact, st2MissesBackFact, type St2ThoughtRow, type St2ExamPredRow, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
+import { patternBookFact, patternBookMetrics, type PatternMetricRow } from "./lib/pattern-book"; // 2026-12-28 統括役（#1601・KB c172733e）: 原則7 の数の元＝型の帳面
 import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
@@ -1061,6 +1062,10 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
     safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_thought_problems").select("thought_id, problem_id, status, retired_at").order("thought_id").order("problem_id").range(from, to), { max: 20000, label: "takeuchi_thought_problems（試験と第2の竹内）" })),
     safe(fetchAllRowsResult((from, to) => sb.from("takeuchi_predictions").select("id, predicted_by, predicted_at, verdict, miss_layer, miss_thought_id").like("predicted_by", "exam:%").gte("predicted_at", since7).order("id").range(from, to), { max: 20000, label: "takeuchi_predictions（試験の印・7日）" })),
   ]);
+  // 2026-12-28 統括役（#1601・KB c172733e・aa81cdeb）: 原則7＝型の帳面の（型・分野）の組のうち、物差しが7日に書かれた数。
+  //   読むのは帳面の物差しの名前だけ（16本・8日・数百行）。読めなければ null＝？（見せかけの0にしない）
+  const day8 = new Date(nowMs + 9 * 3_600_000 - 8 * D).toISOString().slice(0, 10);
+  const patternRows = await safe(sb.from("quality_daily").select("day, metric, scope, value, n").in("metric", patternBookMetrics()).gte("day", day8).order("day", { ascending: true }).limit(1000));
   const st2Linked = st2Links.error ? null : new Set((st2Links.data ?? []).filter((r) => r.status === "in_exam" && !r.retired_at).map((r) => String(r.thought_id ?? "")).filter(Boolean));
   const built: Record<ExamPrincipleKey, PrincipleFact | null> = {
     purpose_production: fc.error ? null : forecastFact(fc.data ?? [], nowMs),
@@ -1069,7 +1074,7 @@ export async function examThinkingFacts(sb: SupabaseClient, nowMs = Date.now(), 
     boundary_deep: foundationFact(j("exam-foundation.json") as never),
     usable_only: qualityFact(j("exam-quality.json") as never, 14, examSpend, nowMs),
     connect_all: attach.error ? null : ledgerAttachFact(attach.data ?? [], recentLabels),
-    doubt_spread: { value: null, missing: "型の帳面（#1601）がまだ無い" },
+    doubt_spread: patternRows.error ? null : patternBookFact((patternRows.data ?? []) as unknown as PatternMetricRow[], { nowMs, testExists: (p) => existsSync(join(root, p)) }),
   };
   const AUTO_SET_BY = new Set(["auto-stage-on", "rollout-watch"]);
   const checks: Record<ExamPdcaCheckKey, PrincipleFact | null> = {

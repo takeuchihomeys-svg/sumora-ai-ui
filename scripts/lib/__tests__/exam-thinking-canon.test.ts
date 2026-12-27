@@ -77,7 +77,15 @@ t("原則3: 見える範囲が狭い 0 は信じない（古い spec で数え�
   assert.equal(principleVerdict(p, factAt(p, 0, { scope: { seen: 100, total: 656 } }), NOW).state, "bad");
   assert.equal(principleVerdict(p, factAt(p, 0, { scope: { seen: 656, total: 656 } }), NOW).state, "ok");
 });
-t("原則7: 数の元がまだ無い（型の帳面 #1601）＝事実があっても赤", () => { const p = P.find((x) => x.key === "doubt_spread")!; assert.equal(principleVerdict(p, factAt(p, 9), NOW).state, "bad"); assert.ok(principleVerdict(p, undefined, NOW).why.includes("#1601")); });
+// 2026-12-28 統括役（#1601 ①）: 原則7 の数の元を「まだ無い」から型の帳面（scripts/lib/pattern-book.ts）に変えた＝事実があれば線で緑と赤（細かい試験は pattern-book.test.ts）
+t("原則7: 数の元は型の帳面（12/28 #1601）＝当てた組が1以上で緑・0で赤・止まり（7日に新しく当てた分野 0）は段の止まりにだけ出す", () => {
+  const p = P.find((x) => x.key === "doubt_spread")!;
+  assert.ok(p.sources.every((s) => s.kind !== "none"));
+  assert.equal(principleVerdict(p, factAt(p, 9), NOW).state, "ok");
+  assert.equal(principleVerdict(p, factAt(p, 0), NOW).state, "bad");
+  const still = principleVerdict(p, factAt(p, 9, { activity: { n: 0, days: 7, ja: "新しく当てた分野" } }), NOW);
+  assert.equal(still.state, "ok"); assert.equal(still.stopped, true);
+});
 t("判定は流れの点検の判定に乗る（judgeFlow で同じ答え）", () => {
   const p = P.find((x) => !x.sameAs && !x.sources.some((s) => s.kind === "none"))!; // 任せた原則（sameAs）は W1 の行が合流すると結果に出ない
   const f = { nowMs: NOW, examThinking: { [p.key]: factAt(p, 0.01) } } as unknown as FlowFacts;
@@ -445,10 +453,10 @@ const freshAll = (): ExamThinkingFacts => {
 };
 const judgeWith = (et: ExamThinkingFacts) => judgeFlow({ nowMs: NOW, examThinking: et, nightDbReads: { night: "2026-12-23", maxHourN: 100, maxHour: "2026-12-23T23", total: 500, line: 22_000 } } as unknown as FlowFacts);
 const stOf = (rs: ReturnType<typeof judgeFlow>, id: string) => rs.find((r) => r.id === id)!;
-t("流れの点検: 事実がそろえば段の行は4つとも緑（A の型の帳面がまだ無くても、ほかの点検が動けば緑）", () => {
+t("流れの点検: 事実がそろえば段の行は4つとも緑（12/28 から A の型の帳面も動く・#1601）", () => {
   const rs = judgeWith(freshAll());
   for (const s of PDCA_STAGES) assert.equal(stOf(rs, examPdcaStageFlowId(s.stage)).state, "ok", stOf(rs, examPdcaStageFlowId(s.stage)).why);
-  assert.equal(stOf(rs, ID("doubt_spread")).stopped, true);
+  assert.notEqual(stOf(rs, ID("doubt_spread")).stopped, true);
 });
 t("流れの点検: 段 P の点検が全部止まる（直近の出力0・数の元が古い）と段 P だけ赤・直近の出力0の点検の行は線の中なら緑のまま", () => {
   const et = freshAll();
