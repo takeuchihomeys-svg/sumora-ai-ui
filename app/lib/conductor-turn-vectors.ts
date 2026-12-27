@@ -6,6 +6,33 @@
 export const SITUATION_CUSTOMER_MAX = 120;
 /** 申込の書類の手前まで（replay-build と同じ線）。この語が出た番は表に入れない */
 export const APPLY_DOCS_RE = /(申込(?:書|フォーマット)|本人確認書類|免許証|マイナンバー|源泉徴収|給与明細|生年月日|勤務先)/;
+/**
+ * 申込の書類の門（#1966 ⓪-4・2026-12-28 作業員W2・統括役「門は作り手と同じ関数を import して使い、物差しの側に書き直さないでください（正本を1つに）」）:
+ *   表の作り手（conductor-turn-vectors-server）と記録の印（scripts/lib/full-record-turns の turnGateMarksOf）が、この2つの関数を呼ぶ（ほかに書かない）。
+ *   直前の通＝送信の時刻より前の通の、最後の APPLY_DOCS_PREV 通（古い順の通から選ぶ・お客様もこちらも数える）。送信の文も見る。
+ *   作り手は通を送信の前の 30日から読む（v2）ので、直前12通が30日より前に及ぶ番だけは、記録の方が古い通まで見る（食い違い得るのはその番だけ）
+ */
+export const APPLY_DOCS_PREV = 12;
+export function applyDocsPrevOf<T extends { created_at: string }>(asc: ReadonlyArray<T>, sendAt: string): T[] {
+  return asc.filter((m) => m.created_at < sendAt).slice(-APPLY_DOCS_PREV);
+}
+export function applyDocsGateOf(prev: ReadonlyArray<{ text?: string | null }>, sendText: string | null | undefined): boolean {
+  return APPLY_DOCS_RE.test([...prev.map((m) => m.text ?? ""), sendText ?? ""].join("\n"));
+}
+/**
+ * 表に入れる送信の書き手の札（作り手の選び: messages.staff_writer＝takeuchi・staff_writer_confidence＝sure）。記録の印 writerLabel もこの名で読む（#1966 ⓪-4）:
+ *   sure＝作り手が選ぶ札・missing＝staff_writer が空（札の抜け＝本物の穴・統括役 12/28「別の種類として朝の行に数だけ出し、赤にはしない」・埋めるのは別の行）・
+ *   other＝札はあるが takeuchi・sure でない（ほかの人・確かでない＝食い違い・数だけ）
+ */
+export const TURN_VECTOR_WRITER = { writer: "takeuchi", confidence: "sure" } as const;
+export type WriterLabel = "sure" | "missing" | "other";
+export const WRITER_LABEL_SURE: WriterLabel = "sure";
+export const WRITER_LABEL_MISSING: WriterLabel = "missing";
+export const WRITER_LABEL_OTHER: WriterLabel = "other";
+export function writerLabelOf(m: { staff_writer?: string | null; staff_writer_confidence?: string | null }): WriterLabel {
+  if (m.staff_writer === TURN_VECTOR_WRITER.writer && m.staff_writer_confidence === TURN_VECTOR_WRITER.confidence) return WRITER_LABEL_SURE;
+  return m.staff_writer ? WRITER_LABEL_OTHER : WRITER_LABEL_MISSING;
+}
 
 /** 2026-11-04 統括役: 文の解剖の表と同じ決まり＝URL・電話・〒 は残さない（お客様が貼った SUUMO 等の URL は「〔物件のURL〕」） */
 const PORTAL_RE = /(suumo|homes\.co\.jp|athome|chintai|itandi|realpro|reins|canary|smocca|door\.ac|minimini|apamanshop|able\.co\.jp|eheya|goodrooms)/i;

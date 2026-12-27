@@ -72,6 +72,7 @@ import { flowLineRecordsOf } from "../../app/lib/turn-flow-line";
 import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary";
 import { pressCheckPasses, type NowButtonSummary, type PressCheck } from "../../app/lib/now-button";
 import { DEVICE_WRITER_SOURCES } from "./guide-measure";
+import { WRITER_LABEL_MISSING, WRITER_LABEL_OTHER } from "../../app/lib/conductor-turn-vectors";
 
 export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
 /** 点検する列（埋めた列。grasp は 12/26 02時台に BACKDATA_COLS に入った＝重ねて足さない。重ねると backdata:fill:grasp が1回の upsert に2行＝quality_daily の書き込みが落ちる） */
@@ -84,6 +85,8 @@ export type OwnerTurn = {
   conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null; station?: string | null;
   /** 流れの線の印（#1941 ⑦・FULL_RECORD_FLOW_LINE=on で作った記録だけ・between＝伏せの線で外したが記録ではまだ申込の前／after＝記録の申込の後）。読むのは地図のゴールの手前の数え（map-check・#1966 ⓪-4）だけ */
   flowMark?: string | null;
+  /** 作り手の門の印（#1966 ⓪-4・記録 full-record-turns の turnGateMarksOf＝表の作り手と同じ関数）: docsGate＝申込の書類の門で表に入れない番・writerLabel＝送信の書き手の札（sure／missing／other・conductor-turn-vectors.writerLabelOf）。印の無い古い記録は今まで通り */
+  docsGate?: boolean | null; writerLabel?: string | null;
 };
 export type QualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
 
@@ -192,10 +195,13 @@ export function meterCheckOf(rows: ReadonlyArray<Pick<CheckRow, "direction_detai
 
 // ─── #1941 流れの物差し（backdata:flow:*・頭の注 2026-12-27）─────────────────
 /** 番の種類（作る側の門の順）。buildable＝今の決まりで表に作れる番（お客様の発言の直後・書き手が確か） */
-export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other" | "unknown";
-/** 表に無い番の理由（buildable の番が無い＝作り漏れ build_miss・それ以外は決まりで外した番か unknown） */
-export type FlowReason = "writer_unsure" | "followup" | "after_other" | "build_miss" | "unknown";
-export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "build_miss", "unknown"];
+export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other" | "docs_gate" | "writer_label_missing" | "writer_label_other" | "unknown";
+/**
+ * 表に無い番の理由（buildable の番が無い＝作り漏れ build_miss・それ以外は決まりで外した番か unknown）。
+ *   #1966 ⓪-4（統括役 12/28）: docs_gate＝作り手の申込の書類の門（決まりで外す）・writer_label_missing／writer_label_other＝送信の書き手の札の穴（本物の穴・数だけ・赤にしない・作り漏れに入れない）
+ */
+export type FlowReason = "writer_unsure" | "followup" | "after_other" | "docs_gate" | "writer_label_missing" | "writer_label_other" | "build_miss" | "unknown";
+export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "docs_gate", "writer_label_missing", "writer_label_other", "build_miss", "unknown"];
 /**
  * 書き手が確かな出所（作る側の門 staff_writer=takeuchi・sure と同じ番になる出所）: 端末の札（DEVICE_WRITER_SOURCES）と manual。
  * manual は竹内さんの答え（確認事項 6b84df83「竹内さんだけ」・KB e6edb42f）で付けた札＝12/28 の数えで 254通すべて takeuchi・sure（#1961 A2・統括役 12/28 1時台
@@ -205,16 +211,23 @@ export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup",
 export const SURE_WRITER_SOURCES: ReadonlySet<string> = new Set([...DEVICE_WRITER_SOURCES, "manual"]);
 /** 申込まで行った会話の結末（記録の end・会話で1つ） */
 const APPLIED_ENDS: ReadonlySet<string> = new Set(["申込", "成約"]);
-/** 番の種類（①書き手が確かか → ②お客様の発言の直後か）。欄の無い古い記録の番は unknown（作り漏れにしない） */
-export function flowKindOf(t: Pick<OwnerTurn, "joined" | "writerSrc">): FlowKind {
+/**
+ * 番の種類（①書き手が確かか → ②お客様の発言の直後か → ③作り手の門＝送信の書き手の札 → 申込の書類の門）。欄の無い古い記録の番は unknown（作り漏れにしない）。
+ *   ③ は #1966 ⓪-4（2026-12-28 作業員W2・統括役の OK）: 作り手（conductor-turn-vectors-server）と同じ順＝札で選んでから書類の門。
+ *   印の無い古い記録（docsGate・writerLabel が無い・null）は今まで通り buildable
+ */
+export function flowKindOf(t: Pick<OwnerTurn, "joined" | "writerSrc" | "docsGate" | "writerLabel">): FlowKind {
   if (t.writerSrc === undefined || t.joined === undefined) return "unknown";
   if (!t.writerSrc || !SURE_WRITER_SOURCES.has(t.writerSrc)) return "writer_unsure";
   if (t.joined === "followup") return "followup";
   if (t.joined === "after_other") return "after_other";
-  return t.joined === "first" ? "buildable" : "unknown";
+  if (t.joined !== "first") return "unknown";
+  if (t.writerLabel === WRITER_LABEL_MISSING) return "writer_label_missing";
+  if (t.writerLabel === WRITER_LABEL_OTHER) return "writer_label_other";
+  return t.docsGate === true ? "docs_gate" : "buildable";
 }
 const reasonOfKind = (k: FlowKind): FlowReason => (k === "buildable" ? "build_miss" : k);
-const zeroReasons = (): Record<FlowReason, number> => ({ writer_unsure: 0, followup: 0, after_other: 0, build_miss: 0, unknown: 0 });
+const zeroReasons = (): Record<FlowReason, number> => ({ writer_unsure: 0, followup: 0, after_other: 0, docs_gate: 0, writer_label_missing: 0, writer_label_other: 0, build_miss: 0, unknown: 0 });
 export type FlowCheck = {
   /** 表の最初の番（これより前の番は数えない） */
   startAt: string;

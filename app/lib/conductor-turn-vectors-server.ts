@@ -9,7 +9,7 @@ import { maskPII } from "@/app/lib/pii-mask";
 import { maskOtherCustomerNames, otherCustomerNameTokens } from "@/app/lib/compose-name-mask";
 import { textFingerprint } from "@/app/lib/brain-judge-examples";
 import { resolveReplyScene } from "@/app/lib/reply-scene";
-import { APPLY_DOCS_RE, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, maskContactBits, turnSendsForShape, stripLoneSurrogates, type TurnVectorRow } from "@/app/lib/conductor-turn-vectors";
+import { applyDocsGateOf, applyDocsPrevOf, TURN_VECTOR_WRITER, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, maskContactBits, turnSendsForShape, stripLoneSurrogates, type TurnVectorRow } from "@/app/lib/conductor-turn-vectors";
 import { shapeOfSends } from "@/app/lib/two-message-plan";
 import { focusOfTakeuchiTurn, openPromiseAt, turnSituationTextV2, type HistMsg } from "@/app/lib/conductor-focus";
 
@@ -40,7 +40,7 @@ export async function fillConductorTurnVectors(sb: SupabaseClient, o: { days?: n
     }
     tk.sort((a, b) => b.created_at.localeCompare(a.created_at));
   } else {
-    const { data, error } = await sb.from("messages").select(COLS).eq("staff_writer", "takeuchi").eq("staff_writer_confidence", "sure").neq("sender", "customer")
+    const { data, error } = await sb.from("messages").select(COLS).eq("staff_writer", TURN_VECTOR_WRITER.writer).eq("staff_writer_confidence", TURN_VECTOR_WRITER.confidence).neq("sender", "customer")
       .gte("created_at", since).lt("created_at", o.before ?? new Date(Date.now() + 60_000).toISOString()).order("created_at", { ascending: false }).limit(limit * 4);
     if (error) throw new Error(`messages: ${error.message}`);
     tk = (data ?? []) as Msg[];
@@ -101,13 +101,13 @@ export async function fillConductorTurnVectors(sb: SupabaseClient, o: { days?: n
     for (const s of chunk) {
       if (res.built + built.length >= limit) break;
       const all = msgsOf.get(s.conversation_id) ?? [];
-      const pv = all.filter((m) => m.created_at < s.created_at).slice(-12).reverse();
+      const pv = applyDocsPrevOf(all, s.created_at).reverse(); // #1966 ⓪-4: 直前12通（新しい順）の選びと申込の書類の門は正本 conductor-turn-vectors の関数（記録の印も同じ関数を呼ぶ）
       if (!pv.length || pv[0].sender !== "customer") continue; // お客様の発言への一手だけ
       const turn: Msg[] = []; for (const m of pv) { if (m.sender !== "customer") break; turn.push(m); }
       const turnAt = turn[turn.length - 1]?.created_at ?? s.created_at;
       const key = `${s.conversation_id}|${turnAt}`;
       if (seen.has(key)) continue; seen.add(key);
-      if (APPLY_DOCS_RE.test([...pv.map((m) => m.text ?? ""), s.text ?? ""].join("\n"))) { res.skippedApplyDocs++; continue; }
+      if (applyDocsGateOf(pv, s.text)) { res.skippedApplyDocs++; continue; }
       const c = convOf.get(s.conversation_id);
       // 2026-12-27 統括役（W2 #1941 の見つけ）: 表示名だけでは呼び名・こちらの文の頭の「〇〇さん」・英字の名前が残った（状況の文 v2 に英字の名前＋さんが7行）
       const tokens = otherCustomerNameTokens({ customerName: c?.customer_name ?? null, callName: c?.call_name ?? null, staffTexts: all.filter((m) => m.sender !== "customer").map((m) => m.text) });

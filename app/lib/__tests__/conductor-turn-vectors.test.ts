@@ -1,6 +1,8 @@
 // app/lib/__tests__/conductor-turn-vectors.test.ts — 近い過去の番の表の1行（状況の文・一手・当たり・書き手）
 //   実行: npx tsx app/lib/__tests__/conductor-turn-vectors.test.ts
-import { maskContactBits, turnSituationText, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, APPLY_DOCS_RE, SITUATION_CUSTOMER_MAX, stripLoneSurrogates } from "../conductor-turn-vectors";
+import { maskContactBits, turnSituationText, actualOf, hitsOf, turnVectorRow, conductorTurnVectorsOn, APPLY_DOCS_RE, SITUATION_CUSTOMER_MAX, stripLoneSurrogates, APPLY_DOCS_PREV, applyDocsPrevOf, applyDocsGateOf, writerLabelOf, TURN_VECTOR_WRITER, WRITER_LABEL_SURE, WRITER_LABEL_MISSING, WRITER_LABEL_OTHER } from "../conductor-turn-vectors";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { turnSituationTextV2 } from "../conductor-focus";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -27,6 +29,26 @@ t("2026-11-04 既定 on・=off で止まる", conductorTurnVectorsOn({}) === tru
   const v2 = turnSituationTextV2({ scene: "other", hist: [{ sender: "staff", text: "あ".repeat(59) + "😊 続き", created_at: "2026-11-01T00:00:00Z", aixType: null }], customerMasked: "い".repeat(119) + "😊", nowMs: Date.parse("2026-11-02T00:00:00Z") });
   t("状況の文 v2 に片割れが残らない（直前のこちら60字・お客様120字）", !lone.test(v2));
   t("状況の文 v1 に片割れが残らない", !lone.test(turnSituationText({ scene: null, stage: null, customerMasked: "う".repeat(SITUATION_CUSTOMER_MAX - 1) + "😊", lastStaffKind: null })));
+}
+// ─── #1966 ⓪-4（2026-12-28 作業員W2）: 申込の書類の門と書き手の札は、表の作り手と記録の印で同じ関数（正本 1つ・統括役「物差しの側に書き直さない」）───
+{
+  const at = (min: number) => new Date(Date.UTC(2026, 9, 2, 10, 0) + min * 60_000).toISOString();
+  const M = (min: number, sender: string, text: string | null) => ({ sender, text, created_at: at(min) });
+  const conv = [M(0, "customer", "免許証の写真です"), ...Array.from({ length: 12 }, (_, i) => M(1 + i, i % 2 ? "staff" : "customer", `通${i}`)), M(20, "staff", "送信"), M(20, "customer", "同じ時刻の通"), M(21, "customer", "申込書")];
+  const send = conv[13];
+  const pv = applyDocsPrevOf(conv, send.created_at);
+  t("直前の通: 送信より前の最後の12通（古い順のまま・同じ時刻の通と後の通は入らない）", APPLY_DOCS_PREV === 12 && pv.length === 12 && pv[0] === conv[1] && pv[11] === conv[12] && !pv.includes(send) && !pv.includes(conv[14]) && !pv.includes(conv[15]));
+  t("申込の書類の門: 13通前の語・同じ時刻の通・後の通の語は見ない", applyDocsGateOf(pv, send.text) === false);
+  t("申込の書類の門: 直前12通の語・送信の文の語で止める", applyDocsGateOf(applyDocsPrevOf(conv, conv[12].created_at), "x") === true && applyDocsGateOf(pv, "勤務先を教えてください") === true && applyDocsGateOf([{ text: "源泉徴収票" }], null) === true);
+  t("申込の書類の門: 文が null・空の通は止めない", applyDocsGateOf([{ text: null }, {}], null) === false && applyDocsGateOf([], undefined) === false);
+  t("申込の書類の門: 語は APPLY_DOCS_RE のまま（語ごと）・申込の語だけでは止めない", ["申込書", "申込フォーマット", "本人確認書類", "免許証", "マイナンバー", "源泉徴収", "給与明細", "生年月日", "勤務先"].every((w) => applyDocsGateOf([], w) && APPLY_DOCS_RE.test(w)) && !applyDocsGateOf([], "申込したいです"));
+  t("書き手の札: takeuchi・sure だけ sure・staff_writer が空は missing・ほかは other", writerLabelOf({ staff_writer: "takeuchi", staff_writer_confidence: "sure" }) === WRITER_LABEL_SURE && writerLabelOf({ staff_writer: null, staff_writer_confidence: null }) === WRITER_LABEL_MISSING && writerLabelOf({}) === WRITER_LABEL_MISSING && writerLabelOf({ staff_writer: "", staff_writer_confidence: "sure" }) === WRITER_LABEL_MISSING && writerLabelOf({ staff_writer: "takeuchi", staff_writer_confidence: "unsure" }) === WRITER_LABEL_OTHER && writerLabelOf({ staff_writer: "takeuchi", staff_writer_confidence: null }) === WRITER_LABEL_OTHER && writerLabelOf({ staff_writer: "employee", staff_writer_confidence: "sure" }) === WRITER_LABEL_OTHER);
+  t("書き手の札の名は3つで別々・作り手の選びの札は takeuchi・sure", new Set([WRITER_LABEL_SURE, WRITER_LABEL_MISSING, WRITER_LABEL_OTHER]).size === 3 && TURN_VECTOR_WRITER.writer === "takeuchi" && TURN_VECTOR_WRITER.confidence === "sure");
+  // 構造: 作り手と記録の印は同じ関数を呼ぶ（門の語・12・札の字をほかに書かない）
+  const srv = readFileSync(join(__dirname, "..", "conductor-turn-vectors-server.ts"), "utf8");
+  const rec = readFileSync(join(__dirname, "..", "..", "..", "scripts", "lib", "full-record-turns.ts"), "utf8");
+  t("作り手: 直前の通と書類の門は正本の関数・選びの札は TURN_VECTOR_WRITER（字の書き直しが無い）", /applyDocsPrevOf\(all, s\.created_at\)\.reverse\(\)/.test(srv) && /if \(applyDocsGateOf\(pv, s\.text\)\) \{ res\.skippedApplyDocs\+\+; continue; \}/.test(srv) && /\.eq\("staff_writer", TURN_VECTOR_WRITER\.writer\)\.eq\("staff_writer_confidence", TURN_VECTOR_WRITER\.confidence\)/.test(srv) && !/APPLY_DOCS_RE/.test(srv) && !/slice\(-12\)/.test(srv) && !/"staff_writer", "takeuchi"/.test(srv));
+  t("記録の印: 正本の関数を import して呼ぶ（書類の語・12・札の字を書かない）", /import \{ applyDocsGateOf, applyDocsPrevOf, writerLabelOf, type WriterLabel \} from "\.\.\/\.\.\/app\/lib\/conductor-turn-vectors"/.test(rec) && /applyDocsGateOf\(applyDocsPrevOf\(asc, at\), send\.text\)/.test(rec) && /writerLabelOf\(send\)/.test(rec) && !/APPLY_DOCS_RE|免許証|マイナンバー|slice\(-12\)|"sure"/.test(rec));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

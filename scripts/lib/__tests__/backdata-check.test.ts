@@ -323,7 +323,7 @@ t("流れ（構造）: 表に無い番を作る側の門の順（書き手が確
   assert.equal(f.inScope, 12, "会話1 の 1〜7h・会話2 の3番・会話3 の2番");
   assert.equal(f.inTable, 6);
   assert.equal(f.beforeTable, 1, "-30h の番は表の始まりより前");
-  assert.deepEqual(f.missing, { writer_unsure: 2, followup: 2, after_other: 1, build_miss: 1, unknown: 0 }, "7h の癖の書き手の追客は書き手の門で先に落ちる＝writer_unsure");
+  assert.deepEqual(f.missing, { writer_unsure: 2, followup: 2, after_other: 1, docs_gate: 0, writer_label_missing: 0, writer_label_other: 0, build_miss: 1, unknown: 0 }, "7h の癖の書き手の追客は書き手の門で先に落ちる＝writer_unsure");
   assert.equal(sumR(f.missing), f.inScope - f.inTable, "理由の和＝無い番");
   assert.deepEqual(f.rule, { buildable: 7, inTable: 6 }, "作れる番＝first・端末（会話1 の 1・5・6h・会話2 の 1・3h・会話3 の 2番）");
 });
@@ -331,7 +331,7 @@ t("流れ（構造）: 切れ目は会話の中の表の行どうしの間だけ
   const f = flowCheckOf(fRows(), fTurns());
   assert.ok(f);
   assert.equal(f.breaks.total, 5, "会話1 の 2〜5h の4番＋会話2 の 2h");
-  assert.deepEqual(f.breaks.byReason, { writer_unsure: 1, followup: 2, after_other: 1, build_miss: 1, unknown: 0 });
+  assert.deepEqual(f.breaks.byReason, { writer_unsure: 1, followup: 2, after_other: 1, docs_gate: 0, writer_label_missing: 0, writer_label_other: 0, build_miss: 1, unknown: 0 });
   assert.ok(f.breaks.total <= sumR(f.missing));
 });
 t("流れ（構造）: 会話ごとの全部・決まりの中で全部（作り漏れ 0）・申込まで（申込の後の番がある・結末が申込か成約）", () => {
@@ -352,7 +352,27 @@ t("流れ: 書き手が確かの出所は SURE_WRITER_SOURCES（guide-measure �
   assert.equal(flowKindOf({ joined: undefined, writerSrc: "device" }), "unknown");
   assert.equal(flowKindOf({ joined: "first", writerSrc: undefined }), "unknown");
   assert.equal(flowKindOf({ joined: "somewhere", writerSrc: "device" }), "unknown", "知らない joined も作り漏れにしない");
-  assert.deepEqual([...FLOW_REASONS], ["writer_unsure", "followup", "after_other", "build_miss", "unknown"]);
+  assert.deepEqual([...FLOW_REASONS], ["writer_unsure", "followup", "after_other", "docs_gate", "writer_label_missing", "writer_label_other", "build_miss", "unknown"]);
+});
+t("流れ（#1966 ⓪-4）: 作り手の門の印＝送信の札の穴（missing・other）→ 申込の書類の門 の順（作り手と同じ）・前の門は今まで通り先・印の無い古い記録は作れる形", () => {
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device", docsGate: true }), "docs_gate");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device", writerLabel: "missing" }), "writer_label_missing");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device", writerLabel: "other" }), "writer_label_other");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device", writerLabel: "missing", docsGate: true }), "writer_label_missing", "作り手は札で選んでから書類の門を見る");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "style", docsGate: true, writerLabel: "missing" }), "writer_unsure", "記録の書き手が確かでない番は今まで通り先に落ちる");
+  assert.equal(flowKindOf({ joined: "followup", writerSrc: "device", docsGate: true }), "followup");
+  assert.equal(flowKindOf({ joined: "after_other", writerSrc: "manual", writerLabel: "missing" }), "after_other");
+  assert.equal(flowKindOf({ joined: "somewhere", writerSrc: "device", docsGate: true }), "unknown");
+  for (const o of [{}, { docsGate: null, writerLabel: null }, { docsGate: false, writerLabel: "sure" }, { docsGate: false }]) assert.equal(flowKindOf({ joined: "first", writerSrc: "device", ...o }), "buildable", JSON.stringify(o));
+  for (const s of ["Missing", "missing ", "", "none"]) assert.equal(flowKindOf({ joined: "first", writerSrc: "device", writerLabel: s }), "buildable", `札の字の違い ${JSON.stringify(s)} は作れる形のまま（名は writerLabelOf の3つ・隠さず作り漏れに出る）`);
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "device", docsGate: 1 as unknown as boolean }), "buildable", "docsGate は true だけ");
+});
+t("流れ（#1966 ⓪-4）: 表に無い番のうち書類の門は決まりで外す・札の穴は数だけ（作り漏れにも、決まりの中の作れる番にも入れない）", () => {
+  const turns = [...fTurns(), ft(1, 5.5, { docsGate: true }), ft(1, 5.7, { writerLabel: "missing" }), ft(1, 5.8, { writerLabel: "other" }), ft(2, 2.5, { docsGate: false, writerLabel: "sure" })];
+  const f = flowCheckOf(fRows(), turns)!;
+  assert.deepEqual(f.missing, { writer_unsure: 2, followup: 2, after_other: 1, docs_gate: 1, writer_label_missing: 1, writer_label_other: 1, build_miss: 2, unknown: 0 });
+  assert.equal(sumR(f.missing), f.inScope - f.inTable, "理由の和＝無い番");
+  assert.deepEqual(f.rule, { buildable: 8, inTable: 6 }, "作れる番に書類の門・札の穴は入らない（足した 2.5h の sure の番は作れる番＝作り漏れ）");
 });
 t("流れ（#1961 A2）: manual の札（竹内さんの答えで付けた札・全部 takeuchi・sure）は確かな出所＝番の形で分ける・境目は字のとおり", () => {
   for (const s of DEVICE_WRITER_SOURCES) assert.ok(SURE_WRITER_SOURCES.has(s), `端末の札 ${s} も確か`);

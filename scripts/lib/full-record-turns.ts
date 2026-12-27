@@ -20,8 +20,10 @@ import type { CustomerStateInput } from "../../app/lib/customer-state";
 import { wilson } from "./prod-yardstick";
 // 2026-12-25 5時 W2（#1682 決め2）: 押した AIX の1回＝1行の線の正本（取り込みも同じ線で1回の押しを1行にする・ここの dedupePressedAix は前に入った行を落とす読み手の関所）
 import { PRESS_DUP_MS, BUBBLE_GAP_MS, isUnknownPress, pressGroupsOf, type PressRowLite } from "../../app/lib/takeuchi-press-once";
+// #1966 ⓪-4（2026-12-28 作業員W2）: 作り手の門は表の作り手と同じ関数を呼ぶ（ここに書き直さない＝正本 conductor-turn-vectors）
+import { applyDocsGateOf, applyDocsPrevOf, writerLabelOf, type WriterLabel } from "../../app/lib/conductor-turn-vectors";
 
-export type FMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; staff_writer_source?: string | null; is_aix_generated?: boolean | null; image_url?: string | null; image_expires_at?: string | null };
+export type FMsg = { sender: string; text: string | null; created_at: string; staff_writer?: string | null; staff_writer_confidence?: string | null; staff_writer_source?: string | null; is_aix_generated?: boolean | null; image_url?: string | null; image_expires_at?: string | null };
 export type FAix = { aix_type: string | null; sent_at: string | null; created_at: string };
 export type FTurn = {
   /** 番の最初のこちらの通の位置（古い順の messages の添字） */ i: number;
@@ -256,4 +258,17 @@ export function unitCountsOf(recs: ReadonlyArray<{ kind: string; conversation_id
     const k = turnKeys[i]; if (k) o.turns.add(k); else o.outside++;
   });
   return Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, { records: v.records, turns: v.turns.size, convs: v.convs.size, outside: v.outside }]));
+}
+
+// ─── #1966 ⓪-4 作り手の門の印（2026-12-28 作業員W2・統括役の OK）─────────────────
+/**
+ * 番の送信（番の最初のこちらの通＝at）が、近い番の表（conductor_turn_vectors）の作り手の門に当たるか:
+ *   docsGate＝申込の書類の門（直前12通＋送信の文・作り手と同じ applyDocsPrevOf・applyDocsGateOf）・writerLabel＝送信の書き手の札（writerLabelOf）。
+ *   msgs は古い順（読み込みの order("created_at")・並んでいなくても並べ直して見る）。送信の通が無い番（お客様の通の時刻など）は両方 null＝読む側は今まで通り。文は返さない（印だけ）
+ */
+export function turnGateMarksOf(msgs: ReadonlyArray<FMsg>, at: string): { docsGate: boolean | null; writerLabel: WriterLabel | null } {
+  const send = msgs.find((m) => m.created_at === at && m.sender !== "customer");
+  if (!send) return { docsGate: null, writerLabel: null };
+  const asc = msgs.every((m, i) => i === 0 || msgs[i - 1].created_at <= m.created_at) ? msgs : [...msgs].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return { docsGate: applyDocsGateOf(applyDocsPrevOf(asc, at), send.text), writerLabel: writerLabelOf(send) };
 }

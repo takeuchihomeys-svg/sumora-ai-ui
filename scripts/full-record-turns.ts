@@ -22,7 +22,7 @@ import { guideTurnsOf, outOfScopeAtOf, decisionOfDigest, type GMsg } from "./lib
 import { routeFullTurnsOn } from "./lib/route-full-turns";
 import { routeAgreement } from "./lib/route-progress";
 import { locateAt } from "./lib/route-locate-at";
-import { fullTurnsOf, customerSignalsOf, aimOfAct, materialGapsAt, daysToViewingOf, daysToViewingBucket, convEndOf, nextMilestoneOf, assignRecords, compressSeq, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, type FMsg, type DealLite, type PairRow } from "./lib/full-record-turns";
+import { fullTurnsOf, customerSignalsOf, aimOfAct, materialGapsAt, daysToViewingOf, daysToViewingBucket, convEndOf, nextMilestoneOf, assignRecords, compressSeq, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, turnGateMarksOf, type FMsg, type DealLite, type PairRow } from "./lib/full-record-turns";
 import { loadCustomerStateInput, CUSTOMER_STATE_MESSAGE_LIMIT } from "../app/lib/customer-state-server";
 import type { CustomerStateInput, CustomerStateAixRow } from "../app/lib/customer-state";
 import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId } from "../app/lib/apply-route-map";
@@ -99,7 +99,7 @@ async function main() {
     const c = convs[ci];
     if (ci && ci % 25 === 0) console.log(`  … ${ci}/${convs.length}（${Math.round((Date.now() - startedAt) / 1000)}秒）`);
     const [mR, aR, dR, dealR, evR] = await Promise.all([
-      fetchAllRows<MsgRow>((a, b) => sb.from("messages").select("sender, text, created_at, staff_writer, staff_writer_source, is_aix_generated, line_message_id, image_url, image_expires_at").eq("conversation_id", c).order("created_at").range(a, b), { label: "messages" }),
+      fetchAllRows<MsgRow>((a, b) => sb.from("messages").select("sender, text, created_at, staff_writer, staff_writer_confidence, staff_writer_source, is_aix_generated, line_message_id, image_url, image_expires_at").eq("conversation_id", c).order("created_at").range(a, b), { label: "messages" }),
       fetchAllRows<CustomerStateAixRow & { aix_type: string | null; sent_at: string | null; created_at: string }>((a, b) => sb.from("aix_usage_logs").select("aix_type, check_pattern, created_at, sent_at, line_message_id, generated_text, property_names, prop_statuses, estimate_sent, template_name").eq("conversation_id", c).not("sent_at", "is", null).order("created_at").range(a, b), { label: "aix_usage_logs" }),
       fetchAllRows<{ created_at: string; sg: string | null; cp: string | null }>((a, b) => sb.from("brain_decision_logs").select("created_at, sg:digest->>sg, cp:digest->>cp").eq("conversation_id", c).order("created_at").range(a, b), { label: "brain_decision_logs" }),
       sb.from("deal_outcomes").select("viewing_at, viewing_held_at, applied_at, screening_at, won_at, lost_at, result, lost_type").eq("conversation_id", c),
@@ -187,6 +187,8 @@ async function main() {
         act: t.act, handInvite: t.handInvite, aim: aimOfAct(t.act, t.handInvite),
         nextCustH: nextCust ? r1((Date.parse(nextCust.created_at) - tAt) / 3_600_000) : null, nextTurnH: k + 1 < turns.length ? r1((Date.parse(turns[k + 1].at) - tAt) / 3_600_000) : null,
         next: nm, end: end.end,
+        // #1966 ⓪-4（2026-12-28 作業員W2・統括役の OK）: 作り手の門の印（申込の書類の門 docsGate・送信の書き手の札 writerLabel）＝表の作り手と同じ関数（文は持たない）
+        ...turnGateMarksOf(msgs, t.at),
         ...(flowRec ? { flowLine, flowMark } : {}), // #1941 ⑦（on の時だけ欄を足す＝off は今までと同じ形）
       });
     }
@@ -238,6 +240,8 @@ async function main() {
     followup: turnsOut.filter((x) => x.joined === "followup").length,
     dedup: { pressedRecords: pressedRaw, dupTyped: dd.dupTyped, sameRun: dd.sameRun, pressedKept: pressedRaw - dd.dupTyped - dd.sameRun, rule: "messages 由来の aix_unknown は同じ会話の ±10分に種類つきの行があれば落とす・残りは3分以内の続きを1回に" },
     units, inScopeConvs: new Set(inS.map((x) => x.conv)).size,
+    // #1966 ⓪-4: 作り手の門の印（対象の番）: 申込の書類の門に当たる番・送信の通が見つからない番・送信の書き手の札
+    gateMarks: { docsGate: inS.filter((x) => x.docsGate === true).length, noSend: inS.filter((x) => x.docsGate == null).length, writerLabel: by((x) => (x.scope === "in" ? String(x.writerLabel ?? "（送信なし）") : [])) },
     yardstick: { main: yAll, byJoined, byMonth, note: "主の物差し＝全部の記録の作り直し（合う側 aix_match・promise_match・reply_match・reply_invite・穴は n に入れない・幅は Wilson 95%）。窓つきの数は見張りだけ" },
     forecastFields: forecastFieldsOf(yAll, { fromDay: days[0] ?? "?", toDay: days[days.length - 1] ?? "?" }), forecastCheck: { turnFields: ["nextCustH", "next", "end", "agree"], how: "見込みは同じ番の前と後で答え合わせ（--compare=<前の turns-<日>.jsonl>・悪くなった番の数）" }, compare,
     firstDates: fd, recordsRaw: recsAll.length, records: recs.length, recordsByStatus: recStatus.reduce((m, r) => (inc(m, r.status), m), {} as Record<string, number>), sceneStatus, sceneConvs,
@@ -262,6 +266,7 @@ async function main() {
   console.log(`  最初の通が AIX の番 ${summary.aixFirst}・従業員が先に返した並びで竹内さんが続けた番 ${summary.afterOther}・追客の番 ${summary.followup}・地図の監査（guideTurnsOf）が数えない番 ${summary.notInGuide}（guideTurnsOf の番 ${guideTurnsTotal}）`);
   console.log(`  揃えた後の地図の監査（fullTurns）が数えない番 ${summary.notInGuideFull}（fullTurns の番 ${guideFullTurnsTotal}）・切り替え ROUTE_PROGRESS_FULL_TURNS ${summary.guideFullOn ? "on（主は新の番）" : "off（記録だけ・主はまだ旧の番）"}`);
   console.log(`  押した AIX の二重: 行 ${pressedRaw} のうち落とした ${dd.dupTyped + dd.sameRun}（±10分に種類つき ${dd.dupTyped}・3分以内の続き ${dd.sameRun}）`);
+  console.log(`  作り手の門の印（対象の番・#1966 ⓪-4）: 申込の書類の門 ${summary.gateMarks.docsGate}・送信の書き手の札 ${top(summary.gateMarks.writerLabel)}・送信の通が見つからない ${summary.gateMarks.noSend}`);
   console.log(`  吹き出し・番・会話: ${Object.entries(units).map(([k, v]) => `${k} 行 ${v.records}・番 ${v.turns}・会話 ${v.convs}（番に入らない ${v.outside}）`).join("／")}`);
   const yl = (y: ReturnType<typeof yardOf>) => y.pct == null ? "—" : `${y.k}/${y.n}＝${y.pct}%（${y.lo}〜${y.hi}・±${y.halfPt}）`;
   console.log(`  主の物差し（全部の記録・地図の次の一手と竹内さんの合う側）: ${yl(yAll)}・最初 ${yl(byJoined.first)}・従業員の後 ${yl(byJoined.after_other)}・追客 ${yl(byJoined.followup)}`);
