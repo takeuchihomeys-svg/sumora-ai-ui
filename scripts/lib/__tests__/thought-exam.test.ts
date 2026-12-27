@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  examPredictionRows, examRunRowsOf, harmCheckOf, injectFileOf, keepHumanVerdicts, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtInjectText,
-  totalScoresOf, withPairScores, THOUGHT_EXAM_HARM_VERDICT_BY, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_RUN_ENV, type ExamLine, type ExamProblemLite, type ThoughtPlan, type ThoughtRow,
+  examPredictionRows, examRunRowsOf, harmCheckOf, injectFileOf, keepHumanVerdicts, legRecordOf, legsCheckOf, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtExamAddLine, thoughtInjectText,
+  totalScoresOf, withPairScores, THOUGHT_EXAM_HARM_VERDICT_BY, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_RUN_ENV, THOUGHT_EXAM_SNAP_DAY_RE, type ExamLine, type ExamProblemLite, type ThoughtPlan, type ThoughtRow,
 } from "../thought-exam";
 
 let pass = 0, fail = 0;
@@ -191,9 +191,9 @@ console.log("台本の形（書くのは --write だけ・2度書きを止める
   t("お客様の番の考えだけ・退役した考えは読まない", s.includes('.neq("status", "retired").not("scenes", "cs", ST2_NOT_WORK_CS)'));
   t("LLM を呼ばない（試験の回は係が流す）", !/llm-test-harness|callLLM|fetch\(/.test(s));
   // 2026-12-27 01時台（統括役へ訂正）: 係の前（main）は off にならない＝積む口は runner=cmd の off と on・どちらも --baseline なし・同じ写しの問題
-  const add = s.slice(s.indexOf("const addLine"), s.indexOf("\n", s.indexOf("--cmd=\"scripts/brain-exam.ts")));
-  t("積む口は runner=cmd・brain-exam に --baseline を付けない・係の前の比べ（--switch）に頼らない", add.includes("--runner=cmd") && add.includes('--cmd="scripts/brain-exam.ts --label=${label} --problems=') && !add.includes("--baseline") && !s.includes("--switch=BRAIN_EXAM_INJECT_FILE"), add.slice(0, 300));
-  t("off は全部の回の問題の和で1本・on は回ごと（考えの文は on だけ）", s.includes("addLine(offLabel, offIds, [])") && s.includes("[`BRAIN_EXAM_INJECT_FILE=${injF") && THOUGHT_EXAM_RUN_ENV.includes("EXAM_BRAIN_PROVIDER=openai") && !THOUGHT_EXAM_RUN_ENV.some((x) => x.startsWith("BRAIN_EXAM_INJECT_FILE")));
+  //   12時台（統括役 #1624）: 積む行は thoughtExamAddLine（純関数・下の「脚を2つの作業ツリーで流す」で行の中身を見る）。台本は off を今の作業ツリー・on を --on-cwd で呼ぶ
+  t("積む口は thoughtExamAddLine だけ・台本に別の積む行の組み立てが無い・係の前の比べ（--switch）に頼らない", s.includes("thoughtExamAddLine({ label, ids, envs, cwd: at, problemsFile: snapF, reps: p.reps, capUsd: capOf(ids.length), snapDay })") && !s.includes("exam-conductor.ts --add") && !/--baseline=/.test(s) && !s.includes("--switch=BRAIN_EXAM_INJECT_FILE"));
+  t("off は全部の回の問題の和で1本（今の作業ツリー）・on は回ごと（--on-cwd・考えの文は on だけ）", s.includes("addLine(offLabel, offIds, [], cwd)") && /\[`BRAIN_EXAM_INJECT_FILE=\$\{injF\.replace\(\/\\\\\/g, "\/"\)\}`\], onCwd\)/.test(s) && THOUGHT_EXAM_RUN_ENV.includes("EXAM_BRAIN_PROVIDER=openai") && !THOUGHT_EXAM_RUN_ENV.some((x) => x.startsWith("BRAIN_EXAM_INJECT_FILE")));
   t("on と off と予想の行は同じ問題の写しを読む（--problems=<計画の置き場の problems.json>）", s.includes('const snapF = join(dir, "problems.json")') && (s.match(/--problems=\$\{q\(snapF\)\}/g) ?? []).length >= 2);
   t("門の外の問題は計画に入れない（brain-exam が回す前に外す物と同じ）", s.includes("readGateExcluded(process.cwd())") && s.includes("!gate.has(id)"));
   t("悪い入力: on の予想の行は off の回の名が無ければ止める・on と off が同じ回も止める", s.includes("--side=on は --off=<渡さない回の名> が要る") && s.includes('if (side === "on" && offLabel === label) fail('));
@@ -201,6 +201,78 @@ console.log("台本の形（書くのは --write だけ・2度書きを止める
   t("St2Prediction の target_kind を send まで広げた（owner_question は今まで通り）", /target_kind: "owner_question" \| "send";/.test(rec) && rec.includes('target_kind: "owner_question", target_ref: `oq:${q.id}`'));
   const ddl = src("app/api/migrate-schema/route.ts");
   t("DB の CHECK は send を既に持つ（DDL なし）", ddl.includes("target_kind TEXT NOT NULL CHECK (target_kind IN ('owner_question','send','decision'))"));
+}
+
+// 2026-12-27 12時台 統括役（#1624）「off の脚と on の脚は、同じ sha の写しで流してください」「EXAM_DB_SNAPSHOT_DAY は、両方の脚とも 2026-12-27 に揃えて」
+//   「両方の脚で、流した時の HEAD を記録に残してください」「止めるのは、採点と予想の行の --write の側だけ」
+console.log("脚を2つの作業ツリーで流す（積む行の cwd と写しの日・脚の照らし）");
+{
+  const PF = "C:\\cache\\thought-exam\\thx1227-2210\\problems.json";
+  const INJ1 = "BRAIN_EXAM_INJECT_FILE=C:/cache/thought-exam/thx1227-2210/run-1.inject.json";
+  const offL = thoughtExamAddLine({ label: "thx1227-2210-off", ids: ["q001", "q002", "q003"], envs: [], cwd: "C:\\wt\\exam-night", problemsFile: PF, reps: 3, capUsd: "0.9", snapDay: "2026-12-27" });
+  const onL = thoughtExamAddLine({ label: "thx1227-2210-r1", ids: ["q001", "q003"], envs: [INJ1], cwd: "C:\\wt\\exam-pin-1624", problemsFile: PF, reps: 3, capUsd: "0.6", snapDay: "2026-12-27" });
+  const envOf = (l: string) => (l.match(/ --env="([^"]*)"/)?.[1] ?? "").split(",").filter(Boolean);
+  const cwdOf = (l: string) => l.match(/ --cwd="([^"]*)"/)?.[1] ?? null;
+  const cmdOf = (l: string) => l.match(/ --cmd="(.*)"$/)?.[1] ?? "";
+  t("off の行は off の作業ツリー・on の行は on の作業ツリー（\\ は / に）", cwdOf(offL) === "C:/wt/exam-night" && cwdOf(onL) === "C:/wt/exam-pin-1624", { off: cwdOf(offL), on: cwdOf(onL) });
+  const days = (l: string) => envOf(l).filter((x) => x.startsWith("EXAM_DB_SNAPSHOT_DAY="));
+  t("写しの日は両方の脚に1つずつ・同じ日", days(offL).length === 1 && days(onL).length === 1 && days(offL)[0] === "EXAM_DB_SNAPSHOT_DAY=2026-12-27" && days(onL)[0] === days(offL)[0], { off: days(offL), on: days(onL) });
+  t("脚の違いは渡す文だけ（on の env から BRAIN_EXAM_INJECT_FILE を除くと off の env と同じ並び）", JSON.stringify(envOf(onL).filter((x) => !x.startsWith("BRAIN_EXAM_INJECT_FILE="))) === JSON.stringify(envOf(offL)) && envOf(onL).filter((x) => x.startsWith("BRAIN_EXAM_INJECT_FILE=")).length === 1 && !envOf(offL).some((x) => x.startsWith("BRAIN_EXAM_INJECT_FILE=")), { off: envOf(offL), on: envOf(onL) });
+  t("どちらの脚も OpenAI の送り先と余りの網なし（THOUGHT_EXAM_RUN_ENV）", THOUGHT_EXAM_RUN_ENV.every((x) => envOf(offL).includes(x) && envOf(onL).includes(x)));
+  t("どちらの脚も runner=cmd・夜だけ・--baseline なし", [offL, onL].every((l) => l.includes(" --runner=cmd ") && l.includes(" --night ") && !l.includes("--baseline")));
+  t("--cmd の中は同じ回の名・同じ問題の写し・その回の問題だけ・回数", cmdOf(offL) === `scripts/brain-exam.ts --label=thx1227-2210-off --problems=\\"C:/cache/thought-exam/thx1227-2210/problems.json\\" --only=q001,q002,q003 --stage=brain --repeat=3 --no-judge --conv=auto` && cmdOf(onL).includes("--label=thx1227-2210-r1 ") && cmdOf(onL).includes(" --only=q001,q003 ") && offL.includes(" --label=thx1227-2210-off "), cmdOf(offL));
+  const same = thoughtExamAddLine({ label: "thx-off", ids: ["q001"], envs: [], cwd: "C:/wt/exam-night", problemsFile: PF, reps: 1, capUsd: "0.5" });
+  t("写しの日を渡さない時は env に入れない（同じ晩・同じ作業ツリーの時は今まで通り）", !envOf(same).some((x) => x.startsWith("EXAM_DB_SNAPSHOT_DAY=")) && envOf(same).join(",") === THOUGHT_EXAM_RUN_ENV.join(","));
+  const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
+  const base = { label: "x", ids: ["q001"], envs: [] as string[], cwd: "C:/wt", problemsFile: PF, reps: 3, capUsd: "0.5" };
+  t("悪い入力: 写しの日の形が違う（月・日・区切り・空）・cwd が空・問題の無い回は積む行を作らない",
+    throws(() => thoughtExamAddLine({ ...base, snapDay: "2026-13-01" })) && throws(() => thoughtExamAddLine({ ...base, snapDay: "2026-12-32" })) && throws(() => thoughtExamAddLine({ ...base, snapDay: "2026/12/27" })) &&
+    throws(() => thoughtExamAddLine({ ...base, snapDay: "" })) && throws(() => thoughtExamAddLine({ ...base, cwd: "  " })) && throws(() => thoughtExamAddLine({ ...base, ids: [] })) && !throws(() => thoughtExamAddLine({ ...base, snapDay: null })));
+  t("写しの日の形の自己点検", THOUGHT_EXAM_SNAP_DAY_RE.test("2026-12-27") && !THOUGHT_EXAM_SNAP_DAY_RE.test("2026-12-27T22") && !THOUGHT_EXAM_SNAP_DAY_RE.test("26-12-27"));
+
+  // 脚の記録（brain-exam の meta.json の head・startedAt・inject と matmiss.json の day）と照らし
+  const meta = (head: unknown, inject: unknown = null) => ({ startedAt: "2026-12-27T13:05:00.000Z", head, inject, envFp: { hash: "" } });
+  const mm = (day: unknown) => ({ at: "2026-12-27T15:00:00.000Z", day, skip: 0 });
+  const MAN = { plan: "thx1227-2210", run: 1 };
+  const offR = legRecordOf(meta("e05e51799"), mm("2026-12-27"));
+  const onR = legRecordOf(meta("E05E517990abc", "C:\\cache\\thought-exam\\thx1227-2210\\run-1.inject.json"), mm("2026-12-27"));
+  t("記録を読む（HEAD は小文字に・inject と写しの日と流し始め）", offR.head === "e05e51799" && onR.head === "e05e517990abc" && offR.inject === null && onR.inject !== null && offR.snapDay === "2026-12-27" && offR.startedAt === "2026-12-27T13:05:00.000Z", { offR, onR });
+  const ok = legsCheckOf(onR, offR, MAN);
+  t("同じ版（短い sha の長さ違いは頭で比べる）・同じ写しの日・off に考えなし・on に控えの回の文＝通す", ok.ok && ok.problems.length === 0 && ok.line.includes("同じ版・同じ写しの日"), ok);
+  t("照らしの1行に両方の脚の HEAD と写しの日と流し始めを出す（流した時の HEAD を残す）", ok.line.includes("on HEAD e05e51799") && ok.line.includes("off HEAD e05e51799") && (ok.line.match(/写しの日 2026-12-27/g) ?? []).length === 2 && ok.line.includes("流し始め 2026-12-27T13:05:00.000Z"), ok.line);
+  const bad = (on: Parameters<typeof legsCheckOf>[0], off: Parameters<typeof legsCheckOf>[1], m: Parameters<typeof legsCheckOf>[2], want: string) => { const c = legsCheckOf(on, off, m); return !c.ok && c.problems.some((x) => x.includes(want)) && c.line.includes("合わない"); };
+  t("脚の間に版が進んだ（W1 の epf の型）を止める", bad(legRecordOf(meta("1a2b49994", onR.inject), mm("2026-12-27")), offR, MAN, "脚の間に版が違う（on 1a2b49994・off e05e51799）"));
+  t("写しの日が違うのを止める", bad(legRecordOf(meta("e05e51799", onR.inject), mm("2026-12-28")), offR, MAN, "脚の間に写しの日が違う（on 2026-12-28・off 2026-12-27）"));
+  t("off に考えが渡った・on に渡っていないを止める", bad(onR, legRecordOf(meta("e05e51799", "C:/x/run-1.inject.json"), mm("2026-12-27")), MAN, "off の脚に考えが渡っている") && bad(legRecordOf(meta("e05e51799"), mm("2026-12-27")), offR, MAN, "on の脚に考えが渡っていない"));
+  t("on の渡す文が別の回・別の計画（run-11 も run-1 と取り違えない）を止める",
+    bad(legRecordOf(meta("e05e51799", "C:/cache/thought-exam/thx1227-2210/run-2.inject.json"), mm("2026-12-27")), offR, MAN, "控えの回（thx1227-2210 の回1）の物でない") &&
+    bad(legRecordOf(meta("e05e51799", "C:/cache/thought-exam/thx1227-2210/run-11.inject.json"), mm("2026-12-27")), offR, MAN, "控えの回") &&
+    bad(legRecordOf(meta("e05e51799", "C:/cache/thought-exam/thx1226-0100/run-1.inject.json"), mm("2026-12-27")), offR, MAN, "控えの回"));
+  t("記録が無い（meta.json・matmiss.json が無い）を止める", bad(legRecordOf(null, mm("2026-12-27")), offR, MAN, "on の脚の流した時の HEAD の記録が無い") && bad(onR, legRecordOf(meta("e05e51799"), null), MAN, "off の脚の写しの日の記録が無い") && bad(onR, legRecordOf(null, null), MAN, "off の脚の流した時の HEAD の記録が無い"));
+  const odd = legRecordOf(meta("zzzz51799"), mm("2026-12-32"));
+  t("悪い入力: 形の違う HEAD（16進でない・短い）・日・配列・文字でない値は記録なし", odd.head === null && odd.snapDay === null && legRecordOf(meta("abc"), mm(20261227)).head === null && legRecordOf(meta("abc"), mm(20261227)).snapDay === null && legRecordOf([1, 2], ["x"]).head === null && legRecordOf(meta(51799), mm(null)).head === null && legRecordOf(meta(""), mm(" ")).snapDay === null, odd);
+  const offOnly = legsCheckOf(null, offR, null);
+  t("off の脚だけ（予想の行 off）: 記録があり考えが渡っていなければ通す・渡っていれば止める", offOnly.ok && offOnly.line.includes("off の脚の記録あり") && !offOnly.line.includes("on HEAD") && !legsCheckOf(null, legRecordOf(meta("e05e51799", "C:/x/run-1.inject.json"), mm("2026-12-27")), null).ok);
+  t("控えが無い時は回の取り違えを見ない（版と写しの日と渡りだけ）", legsCheckOf(legRecordOf(meta("e05e51799", "C:/elsewhere/run-9.inject.json"), mm("2026-12-27")), offR, null).ok);
+
+  // 台本の形: off の結果は --off-results から・照らしは書く前・止めるのは --write の時だけ・脚を分ける時は写しの日が要る（DB を読む前に止める）
+  const s = src("scripts/thought-exam.ts");
+  t("採点: on は RESULTS・off は OFF_RESULTS から読む・照らしは同じ置き場で", s.includes("readJsonl(join(RESULTS, `${on}.jsonl`)), b = readJsonl(join(OFF_RESULTS, `${off}.jsonl`))") && s.includes("legsGate({ dir: RESULTS, label: on }, { dir: OFF_RESULTS, label: off }, man)") && s.includes('const OFF_RESULTS = arg("off-results", RESULTS)'));
+  t("予想の行: on は off の脚と照らす・off は off の脚だけ（自分の置き場）", s.includes("readJsonl(join(OFF_RESULTS, `${offLabel}.jsonl`))") && s.includes('if (side === "on") legsGate({ dir: RESULTS, label }, { dir: OFF_RESULTS, label: offLabel }, man);') && s.includes("else legsGate(null, { dir: RESULTS, label }, null);"));
+  const iG1 = s.indexOf("legsGate({ dir: RESULTS, label: on }"), iW1 = s.indexOf("if (!WRITE) { console.log(\"\\n（書かない: --write で takeuchi_thoughts"), iU1 = s.indexOf('.from("takeuchi_thoughts").update(');
+  const iG2 = s.indexOf('if (side === "on") legsGate('), iW2 = s.indexOf("if (!WRITE) { console.log(\"\\n（書かない: --write で takeuchi_predictions"), iU2 = s.indexOf('.from("takeuchi_predictions").upsert(');
+  t("照らしは書き込みの前（採点・予想の行とも）", iG1 > 0 && iW1 > iG1 && iU1 > iW1 && iG2 > 0 && iW2 > iG2 && iU2 > iW2, { iG1, iW1, iU1, iG2, iW2, iU2 });
+  t("照らしが合わない時に止めるのは --write の時だけ（dry は数えて出す・越えるのは --allow-legs-diff）", /if \(!c\.ok && WRITE && !has\("allow-legs-diff"\)\) fail\(/.test(s) && (s.match(/legsGate\(/g) ?? []).length === 4);
+  const iSplit = s.indexOf("if (split && !snapDay) fail("), iDb = s.indexOf("await readThoughtLinks(sb)");
+  t("--on-cwd で脚を分ける時は --snap-day が要る・形も見る（DB を読む前に止める）", iSplit > 0 && iDb > iSplit && s.indexOf("if (snapDay && !THOUGHT_EXAM_SNAP_DAY_RE.test(snapDay)) fail(") > 0 && s.indexOf("if (snapDay && !THOUGHT_EXAM_SNAP_DAY_RE.test(snapDay)) fail(") < iDb);
+  t("脚を分けた時の採点と予想の行に --off-results（off の作業ツリーの results）を付ける", s.includes('const offRes = split ? ` --off-results=${q(join(cwd, "scripts", "brain-exam", "results"))}` : ""') && (s.match(/\$\{offRes\}/g) ?? []).length === 2);
+  // 連携: 照らしが読む記録は brain-exam が流し始めに書く物（brain-exam の書き方が変わったらここで気づく）。書けない時も試験は止めない（統括役 12/27 12時台）
+  const be = src("scripts/brain-exam.ts");
+  t("brain-exam は流した時の HEAD を読み（読めなくても続ける・警告1行）meta.json に head・startedAt・inject を書く（書けなくても続ける・警告1行）",
+    be.includes('let head = ""; try { head = execSync("git rev-parse --short HEAD").toString().trim(); } catch { /* */ }') && be.includes('if (!head) console.warn("⚠ 流した時の HEAD を読めない（git）') &&
+    be.includes("try { writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`") && be.includes("startedAt: new Date().toISOString(), head,") && be.includes("inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null") &&
+    /\}, null, 1\)\); \} catch \(e\) \{ console\.warn\(`⚠ \$\{LABEL\}\.meta\.json を書けない/.test(be));
+  t("brain-exam は matmiss.json に読んだ写しの日（EXAM_DB_SNAPSHOT_DAY か その晩）を書く", be.includes('matmiss.json`, JSON.stringify({ at: new Date().toISOString(), day: (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now()),'));
 }
 
 console.log(`\nthought-exam: ${pass} pass / ${fail} fail`);

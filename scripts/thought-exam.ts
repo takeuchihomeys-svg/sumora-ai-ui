@@ -11,13 +11,17 @@
 //        積む口を出す（積むのは統括役の確認の後）: off（渡さない・全部の回の問題の和で1本）と on（回ごと）を runner=cmd で。どちらも --baseline を付けない
 //        （係の前（main）は off にならない: 前の子にも BRAIN_EXAM_INJECT_FILE が渡り、EXAM_BRAIN_PROVIDER が消える＝2026-12-27 01時台に統括役へ訂正）。
 //        晩を分ける時（統括役 12/27: 12/27 の晩 off・12/28 の晩 on）は同じ版の作業ツリー（--cwd）に固定する
-//   ②③ npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=<考えを渡した回の名> --off=<渡さない回の名> --manifest=<run-n.manifest.json> [--write]
+//        統括役 12/27 12時台: off は今の作業ツリー（exam-night）・on は同じ sha に固定した写し＝[--on-cwd=<写しの作業ツリー>]（on の積む行の --cwd・採点と予想の行もそこで）。
+//        脚を分ける時は [--snap-day=YYYY-MM-DD] が要る（両方の脚の env に同じ EXAM_DB_SNAPSHOT_DAY を入れる）
+//   ②③ npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=<考えを渡した回の名> --off=<渡さない回の名> --manifest=<run-n.manifest.json> [--off-results=<off の脚の results>] [--write]
 //        控え <exam-cache>/thought-exam/scores.json は on の回の名ごとに置き換え（2度数えない）・表の列は控えの合計・当てすぎは問題ごとに off と on の合格の数で比べる
-//   ④ npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=<回の名> --side=on|off [--manifest= と --off=<渡さない回の名>（on の時）] [--problems=<写し>] [--write] [--replace]
+//   ④ npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=<回の名> --side=on|off [--manifest= と --off=<渡さない回の名>（on の時）] [--off-results=] [--problems=<写し>] [--write] [--replace]
+//   ②③④ の前に脚の照らし（流した時の HEAD・写しの日・考えの渡り＝results/<label>.meta.json と .matmiss.json）。合わない時は --write だけを止める（越える: --allow-legs-diff）
 // 試験: scripts/lib/__tests__/thought-exam.test.ts
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "../app/lib/read-all-rows";
 import { ownerTextNames } from "../app/lib/second-takeuchi-records";
@@ -27,8 +31,8 @@ import { readThoughtLinks } from "./lib/exam-problem-thoughts";
 import { readGateExcluded } from "./lib/exam-application-gate";
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
 import {
-  examPredictionRows, injectFileOf, keepHumanVerdicts, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, totalScoresOf, withPairScores,
-  EXAM_PROBLEM_RE, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_RUN_ENV, type ExamLine, type ExamProblemLite, type ExistingPrediction, type RunManifest, type ScoreLedger, type ThoughtRow,
+  examPredictionRows, injectFileOf, keepHumanVerdicts, legRecordOf, legsCheckOf, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtExamAddLine, totalScoresOf, withPairScores,
+  EXAM_PROBLEM_RE, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_SNAP_DAY_RE, type ExamLine, type ExamProblemLite, type ExistingPrediction, type RunManifest, type ScoreLedger, type ThoughtRow,
 } from "./lib/thought-exam";
 
 const argv = process.argv.slice(2);
@@ -43,6 +47,8 @@ if (!url || !key) fail("SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.lo
 const sb = createClient(url ?? "", key ?? "", { auth: { persistSession: false } });
 const EXAM_DIR = join(process.cwd(), "scripts", "brain-exam");
 const RESULTS = arg("results", join(EXAM_DIR, "results"));
+/** off の脚の結果の置き場（統括役 12/27 12時台: off は exam-night・on は固定した写し＝脚の results が分かれる。無ければ RESULTS） */
+const OFF_RESULTS = arg("off-results", RESULTS);
 const LEDGER_DIR = join(examCacheRoot(), "thought-exam");
 
 type Res<T> = { data: T[] | null; error: { message: string } | null };
@@ -75,6 +81,24 @@ function readManifest(f: string): RunManifest {
   if (!m || typeof m.give !== "object" || typeof m.links !== "object" || !m.give || !m.links) fail(`控えの形が違う（give・links が要る）: ${f}`);
   return m;
 }
+/** 無い・読めない JSON は null（脚の記録が無い扱い＝照らしで止まるのは --write だけ） */
+function readJsonOrNull(f: string): unknown {
+  if (!existsSync(f)) return null;
+  try { return JSON.parse(readFileSync(f, "utf8")) as unknown; } catch { return null; }
+}
+type LegAt = { dir: string; label: string };
+const legOf = (x: LegAt) => legRecordOf(readJsonOrNull(join(x.dir, `${x.label}.meta.json`)), readJsonOrNull(join(x.dir, `${x.label}.matmiss.json`)));
+/** 統括役 12/27 12時台: 両方の脚の流した時の HEAD・写しの日・考えの渡りを照らす。合わない時に止めるのは --write だけ（確かめて越える時は --allow-legs-diff） */
+function legsGate(on: LegAt | null, off: LegAt, man: RunManifest | null): void {
+  const c = legsCheckOf(on ? legOf(on) : null, legOf(off), man);
+  console.log(c.line);
+  if (!c.ok && WRITE && !has("allow-legs-diff")) fail(`止めた（--write）: ${c.problems.join("・")}。確かめた上で越える時だけ --allow-legs-diff`);
+}
+/** 作業ツリーの HEAD（読めない時は null＝止めずに「読めない」と出す） */
+function headOf(dir: string): string | null {
+  try { return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null; } catch { return null; }
+}
+const sameDir = (a: string, b: string) => resolve(a).replace(/\\/g, "/").toLowerCase() === resolve(b).replace(/\\/g, "/").toLowerCase();
 /** 計画の名に使う JST の月日時分（MMDD-HHmm・置き場の名になるので数字とハイフンだけ） */
 const jstStamp = () => {
   const ps = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date());
@@ -86,6 +110,13 @@ async function plan() {
   const reps = Number(arg("reps", "3")), harm = Number(arg("harm", "2")), minShows = Number(arg("min", "5")), usd = Number(arg("usd-per-rep", "0.08"));
   const probF = arg("problems", join(EXAM_DIR, "problems.json"));
   if (!existsSync(probF)) fail(`問題集が無い: ${probF}`);
+  // 統括役 12/27 12時台: 晩を分ける時は off（今の作業ツリー）と on（--on-cwd＝同じ sha に固定した写し）を同じ版で・写しの日は両方の脚に同じ物（--snap-day）。DB を読む前に止める
+  const cwd = process.cwd();
+  const onCwd = arg("on-cwd") ? resolve(arg("on-cwd")) : cwd;
+  const split = !sameDir(onCwd, cwd);
+  const snapDay = arg("snap-day") || null;
+  if (snapDay && !THOUGHT_EXAM_SNAP_DAY_RE.test(snapDay)) fail(`--snap-day の形が違う（YYYY-MM-DD）: ${snapDay}`);
+  if (split && !snapDay) fail("--on-cwd で脚を分ける時は --snap-day=<YYYY-MM-DD> が要る（両方の脚の env に同じ EXAM_DB_SNAPSHOT_DAY・統括役 12/27 12時台）");
   const only = new Set(arg("only").split(",").filter(Boolean));
   // brain-exam は門の外の問題を回す前に外す（readGateExcluded）＝計画も同じ物を外す（回らない問題を計画に入れない）
   const gate = readGateExcluded(process.cwd());
@@ -105,6 +136,12 @@ async function plan() {
   for (const r of p.runs) console.log(`  回${r.n}: 問題 ${r.pairs.length}（結び ${r.pairs.filter((x) => x.side === "linked").length}・当てすぎを見る ${r.pairs.filter((x) => x.side === "harm").length}）`);
   for (const [id, t] of Object.entries(p.perThought)) console.log(`  ${id}: 結んだ問題 ${t.linked}/${t.linkedAvail}・当てすぎを見る ${t.harm}${t.short ? `・5回に届かない（${t.linked}問×${p.reps}回）` : ""}`);
   console.log(`  外した: 知らない考えの結び ${p.skipped.unknownThought}・試験の外の結び ${p.skipped.notInExam}・当てすぎを見る問題が無い考え ${p.skipped.noHarmPool}・門の外の問題 ${gate.size ? allProblems.filter((x) => gate.has(String(x?.id ?? ""))).length : 0}`);
+  if (split) {
+    const hOff = headOf(cwd), hOn = existsSync(onCwd) ? headOf(onCwd) : null;
+    const onSide = !existsSync(onCwd) ? "まだ無い＝作ってから on を積む" : `HEAD ${hOn ?? "読めない"}${hOff && hOn && hOff !== hOn ? "・⚠ off と版が違う＝積む前に揃える" : ""}`;
+    console.log(`  脚の作業ツリー: off ${cwd}（HEAD ${hOff ?? "読めない"}）／on ${onCwd}（${onSide}）・写しの日 ${snapDay}（両方の脚）`);
+  } else if (snapDay) console.log(`  写しの日 ${snapDay}（両方の脚）`);
+  if (!p.runs.length || !offIds.length) { console.log("\n（回が無い＝渡す考えも積む行も無い）"); return; }
   if (!has("save")) { console.log("\n（置かない: --save で渡す文と控えと問題の写しを exam-cache に置く・DB には書かない）"); return; }
   const names = await readNames();
   const byId = new Map(thoughts.map((t) => [t.id, t]));
@@ -116,24 +153,26 @@ async function plan() {
   const snapF = join(dir, "problems.json");
   writeFileSync(snapF, JSON.stringify(allProblems.filter((x) => keep.has(String(x?.id ?? ""))), null, 1));
   const q = (s: string) => `"${s.replace(/\\/g, "/")}"`;
-  const qq = (s: string) => `\\"${s.replace(/\\/g, "/")}\\"`;
   const capOf = (n: number) => Math.max(0.5, Math.ceil(n * p.reps * usd * 1.25 * 10) / 10).toFixed(1);
-  const cwd = process.cwd();
-  const addLine = (label: string, ids: ReadonlyArray<string>, envs: ReadonlyArray<string>) =>
-    `    npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${label} --owner=作業員W2 --runner=cmd --night --cap-usd=${capOf(ids.length)} --cwd=${q(cwd)} --env=${q([...envs, ...THOUGHT_EXAM_RUN_ENV].join(","))} --cmd="scripts/brain-exam.ts --label=${label} --problems=${qq(snapF)} --only=${ids.join(",")} --stage=brain --repeat=${p.reps} --no-judge --conv=auto"`;
+  // 脚ごとの作業ツリー（off＝今の作業ツリー・on＝--on-cwd）・写しの日は両方の脚に同じ物（thoughtExamAddLine）
+  const addLine = (label: string, ids: ReadonlyArray<string>, envs: ReadonlyArray<string>, at: string) =>
+    thoughtExamAddLine({ label, ids, envs, cwd: at, problemsFile: snapF, reps: p.reps, capUsd: capOf(ids.length), snapDay });
+  // 脚を分けた時は採点と予想の行を on の作業ツリーで流し、off の脚の結果は off の作業ツリーから読む
+  const offRes = split ? ` --off-results=${q(join(cwd, "scripts", "brain-exam", "results"))}` : "";
+  const onWhere = split ? `（${onCwd.replace(/\\/g, "/")} で）` : "";
   console.log(`\n置いた: ${dir}（問題の写し ${offIds.length}問）`);
-  console.log(`  積み方（費用あり・積む前に統括役の確認・同じ作業ツリーで同じ晩に on と off）:`);
+  console.log(`  積み方（費用あり・積む前に統括役の確認・${split ? "off と on は同じ sha の作業ツリー・同じ写しの日" : "同じ作業ツリーで同じ晩に on と off"}）:`);
   const offLabel = `${planId}-off`;
-  console.log(`  off（渡さない）:\n${addLine(offLabel, offIds, [])}`);
+  console.log(`  off（渡さない）:\n${addLine(offLabel, offIds, [], cwd)}`);
   for (const r of p.runs) {
     const injF = join(dir, `run-${r.n}.inject.json`), manF = join(dir, `run-${r.n}.manifest.json`);
     writeFileSync(injF, JSON.stringify(injectFileOf(r, byId, names), null, 1));
     writeFileSync(manF, JSON.stringify(manifestOf(planId, r, p, byId, madeAt), null, 1));
-    console.log(`  回${r.n}（渡す）:\n${addLine(`${planId}-r${r.n}`, r.pairs.map((x) => x.problem), [`BRAIN_EXAM_INJECT_FILE=${injF.replace(/\\/g, "/")}`])}`);
-    console.log(`    採点: npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=${planId}-r${r.n} --off=${offLabel} --manifest=${q(manF)}`);
-    console.log(`    予想の行: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${planId}-r${r.n} --side=on --off=${offLabel} --manifest=${q(manF)} --problems=${q(snapF)}`);
+    console.log(`  回${r.n}（渡す）:\n${addLine(`${planId}-r${r.n}`, r.pairs.map((x) => x.problem), [`BRAIN_EXAM_INJECT_FILE=${injF.replace(/\\/g, "/")}`], onCwd)}`);
+    console.log(`    採点${onWhere}: npx tsx --env-file=.env.local scripts/thought-exam.ts --score --on=${planId}-r${r.n} --off=${offLabel} --manifest=${q(manF)}${offRes}`);
+    console.log(`    予想の行${onWhere}: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${planId}-r${r.n} --side=on --off=${offLabel} --manifest=${q(manF)} --problems=${q(snapF)}${offRes}`);
   }
-  console.log(`  予想の行（off）: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${offLabel} --side=off --problems=${q(snapF)}`);
+  console.log(`  予想の行（off${split ? `・${cwd.replace(/\\/g, "/")} で` : ""}）: npx tsx --env-file=.env.local scripts/thought-exam.ts --predict --label=${offLabel} --side=off --problems=${q(snapF)}`);
 }
 
 async function score() {
@@ -141,7 +180,8 @@ async function score() {
   if (!on || !off) fail("--on= と --off= が要る");
   if (on === off) fail("on と off が同じ回");
   const man = readManifest(arg("manifest"));
-  const a = readJsonl(join(RESULTS, `${on}.jsonl`)), b = readJsonl(join(RESULTS, `${off}.jsonl`));
+  const a = readJsonl(join(RESULTS, `${on}.jsonl`)), b = readJsonl(join(OFF_RESULTS, `${off}.jsonl`));
+  legsGate({ dir: RESULTS, label: on }, { dir: OFF_RESULTS, label: off }, man);
   const r = scorePairOf(a.rows, b.rows, man);
   const ledF = join(LEDGER_DIR, "scores.json");
   const led: ScoreLedger = existsSync(ledF) ? (JSON.parse(readFileSync(ledF, "utf8")) as ScoreLedger) : { pairs: {} };
@@ -178,8 +218,11 @@ async function predict() {
   const offLabel = arg("off");
   if (side === "on" && !offLabel) fail("--side=on は --off=<渡さない回の名> が要る（当てすぎを見る問題は off と比べて崩したかだけを数える）");
   if (side === "on" && offLabel === label) fail("on と off が同じ回");
-  const offLines = side === "on" ? readJsonl(join(RESULTS, `${offLabel}.jsonl`)) : null;
+  const offLines = side === "on" ? readJsonl(join(OFF_RESULTS, `${offLabel}.jsonl`)) : null;
   const lines = readJsonl(join(RESULTS, `${label}.jsonl`));
+  // 脚の照らし: on は off の脚と（版・写しの日・考えの渡り）・off は off の脚だけ（考えが渡っていない・記録がある）
+  if (side === "on") legsGate({ dir: RESULTS, label }, { dir: OFF_RESULTS, label: offLabel }, man);
+  else legsGate(null, { dir: RESULTS, label }, null);
   const specF = arg("spec", join(EXAM_DIR, "spec.json"));
   if (!existsSync(specF)) fail(`正解の表が無い: ${specF}`);
   const spec = JSON.parse(readFileSync(specF, "utf8")) as Array<Record<string, unknown>>;

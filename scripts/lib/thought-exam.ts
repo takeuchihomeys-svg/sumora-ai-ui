@@ -22,6 +22,11 @@
 //      当たりの数には混ぜず、害の数として別に出してください」）: harmCheckOf＝off と on の合った数を割合で比べる（回を組にしない）。
 //      採点（scorePairOf）は W1 の scoreThoughts の当たり・外れ（回ごと）をそのまま使い、結んでいない問題の 当てすぎ・害なし・off なし だけを問題ごとに数え直す
 //      （回を組にすると数が同じでも害が出る: off ○×○・on ×○○）。予想の行（examPredictionRows）は崩した時だけ はみ出し（rule:exam_harm）・崩していない時は当たり外れを付けない
+//   脚を2つの作業ツリーで流す（統括役 12/27 12時台「off の脚と on の脚は、同じ sha の写しで流してください」「EXAM_DB_SNAPSHOT_DAY は、両方の脚とも 2026-12-27 に揃えて」
+//      「両方の脚で、流した時の HEAD を記録に残してください（W1 が epf で見つけた「脚の間に版が進んだ」を防ぐためです）」）:
+//      積む口は脚ごとに cwd を持つ（thoughtExamAddLine）・写しの日は両方の脚に同じ物を入れる。流した時の HEAD は brain-exam が今も流し始めに results/<label>.meta.json へ書く
+//      （head・startedAt・inject。git が読めない時は空のまま試験は続く）＝brain-exam は変えない。採点と予想の行は両方の脚の記録を照らし（legsCheckOf: 版・写しの日・
+//      off に考えが渡っていない・on の渡す文が控えの回の物）、合わない・記録が無い時は --write だけを止める（統括役 同 12時台「止めるのは、採点と予想の行の --write の側だけ」）
 //
 // 台本: scripts/thought-exam.ts（--plan／--score／--predict）
 // 試験: scripts/lib/__tests__/thought-exam.test.ts
@@ -39,6 +44,22 @@ export const THOUGHT_EXAM_PREDICTED_BY_PREFIX = "exam:";
 export const THOUGHT_EXAM_VERDICT_BY = "rule:exam_path";
 /** on と off の回の env（どちらも同じ: OpenAI で解く・余りの網は使わない＝今夜の frs-oa の回と同じ形）。on だけ BRAIN_EXAM_INJECT_FILE を足す */
 export const THOUGHT_EXAM_RUN_ENV: ReadonlyArray<string> = ["EXAM_BRAIN_PROVIDER=openai", "EXAM_OPENAI_SPARE=off"];
+/** 写しの日（EXAM_DB_SNAPSHOT_DAY）の形 */
+export const THOUGHT_EXAM_SNAP_DAY_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+
+/**
+ * 積む口の1行（係の exam-conductor --add・runner=cmd・どちらの脚も --baseline を付けない）。
+ *   統括役 12/27 12時台: 晩を分ける時は off と on を同じ sha の写しで流す＝cwd は脚ごとに渡す・写しの日（snapDay）は両方の脚に同じ物を入れる。
+ *   悪い入力（写しの日の形が違う・cwd が空・問題の無い回）は投げる（積む行を作らない）
+ */
+export function thoughtExamAddLine(o: { label: string; ids: ReadonlyArray<string>; envs: ReadonlyArray<string>; cwd: string; problemsFile: string; reps: number; capUsd: string; snapDay?: string | null }): string {
+  if (o.snapDay != null && !THOUGHT_EXAM_SNAP_DAY_RE.test(o.snapDay)) throw new Error(`写しの日の形が違う（YYYY-MM-DD）: ${o.snapDay}`);
+  if (!o.cwd.trim()) throw new Error(`積む作業ツリー（cwd）が空（${o.label}）`);
+  if (!o.ids.length) throw new Error(`問題の無い回（${o.label}）`);
+  const slash = (s: string) => s.replace(/\\/g, "/");
+  const env = [...o.envs, ...THOUGHT_EXAM_RUN_ENV, ...(o.snapDay ? [`EXAM_DB_SNAPSHOT_DAY=${o.snapDay}`] : [])];
+  return `    npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --label=${o.label} --owner=作業員W2 --runner=cmd --night --cap-usd=${o.capUsd} --cwd="${slash(o.cwd)}" --env="${slash(env.join(","))}" --cmd="scripts/brain-exam.ts --label=${o.label} --problems=\\"${slash(o.problemsFile)}\\" --only=${o.ids.join(",")} --stage=brain --repeat=${o.reps} --no-judge --conv=auto"`;
+}
 
 export type ThoughtRow = { id: string; kind: string; name: string; statement: string; when_yes?: string | null; when_no?: string | null; version?: number | null; status?: string | null };
 export type ThoughtPair = { problem: string; thought: string; side: "linked" | "harm" };
@@ -375,4 +396,44 @@ export function keepHumanVerdicts(rows: ReadonlyArray<St2Prediction>, existing: 
     return { ...p, new_axis: e?.new_axis ?? null };
   });
   return { rows: out, kept };
+}
+
+// ─── 脚の照らし（統括役 12/27 12時台: 同じ sha の写し・同じ写しの日・流した時の HEAD を残す） ──────────────────────────
+
+/**
+ * 1つの脚（回）の記録: brain-exam が流し始めに results/<label>.meta.json へ書く head（git rev-parse --short HEAD・読めない時は空）・startedAt・inject（BRAIN_EXAM_INJECT_FILE）と、
+ *   results/<label>.matmiss.json の day（読んだ DB の写しの日）。形の違う値・無い値は null（記録が無い扱い）
+ */
+export type LegRecord = { head: string | null; startedAt: string | null; inject: string | null; snapDay: string | null };
+export function legRecordOf(meta: unknown, matmiss: unknown): LegRecord {
+  const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const m = obj(meta), mm = obj(matmiss);
+  const head = str(m.head)?.toLowerCase() ?? null, day = str(mm.day);
+  return { head: head && /^[0-9a-f]{7,40}$/.test(head) ? head : null, startedAt: str(m.startedAt), inject: str(m.inject), snapDay: day && THOUGHT_EXAM_SNAP_DAY_RE.test(day) ? day : null };
+}
+
+/**
+ * 採点と予想の行の前の照らし: on と off の脚が同じ版・同じ写しの日で流れ、off には考えが渡らず、on には控えの回の渡す文が渡ったか。
+ *   on が null＝off の脚だけ（--predict --side=off）。短い sha は長さが揃わないことがある＝片方がもう片方の頭なら同じ版。
+ *   合わない・記録が無い（ok false）時に止めるのは --write だけ（台本の側・dry は数えて出す）
+ */
+export type LegsCheck = { ok: boolean; problems: string[]; line: string };
+export function legsCheckOf(on: LegRecord | null, off: LegRecord, man?: Pick<RunManifest, "plan" | "run"> | null): LegsCheck {
+  const problems: string[] = [];
+  const h9 = (h: string | null) => (h ? h.slice(0, 9) : "なし");
+  if (!off.head) problems.push("off の脚の流した時の HEAD の記録が無い");
+  if (!off.snapDay) problems.push("off の脚の写しの日の記録が無い");
+  if (off.inject) problems.push("off の脚に考えが渡っている（BRAIN_EXAM_INJECT_FILE あり）");
+  if (on) {
+    if (!on.head) problems.push("on の脚の流した時の HEAD の記録が無い");
+    else if (off.head && !(on.head.startsWith(off.head) || off.head.startsWith(on.head))) problems.push(`脚の間に版が違う（on ${h9(on.head)}・off ${h9(off.head)}）`);
+    if (!on.snapDay) problems.push("on の脚の写しの日の記録が無い");
+    else if (off.snapDay && on.snapDay !== off.snapDay) problems.push(`脚の間に写しの日が違う（on ${on.snapDay}・off ${off.snapDay}）`);
+    if (!on.inject) problems.push("on の脚に考えが渡っていない（BRAIN_EXAM_INJECT_FILE なし）");
+    else if (man && !on.inject.replace(/\\/g, "/").endsWith(`/${man.plan}/run-${man.run}.inject.json`)) problems.push(`on の脚の渡す文が控えの回（${man.plan} の回${man.run}）の物でない`);
+  }
+  const rec = (k: string, r: LegRecord) => `${k} HEAD ${h9(r.head)}・写しの日 ${r.snapDay ?? "なし"}・流し始め ${r.startedAt ?? "なし"}`;
+  const line = `脚の照らし（${[...(on ? [rec("on", on)] : []), rec("off", off)].join("／")}）: ${problems.length ? `合わない＝${problems.join("・")}` : on ? "同じ版・同じ写しの日" : "off の脚の記録あり"}`;
+  return { ok: problems.length === 0, problems, line };
 }
