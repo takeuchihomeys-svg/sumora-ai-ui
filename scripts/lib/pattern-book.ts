@@ -244,6 +244,7 @@ export const PATTERN_BOOK: readonly PatternEntry[] = [
     domains: [],
     next: [
       { area: "DB", ja: "書き手が確かでない番の数を毎朝数える（表の作りで外した訳ごと）", item: 1961 },
+      { area: "AIX", ja: "AIX に物件名の印が無く、物件ごとの段が分からない番（12/28 #657 の数えで 55番・駅の読み違いに混ぜない）", item: 657 },
     ],
   },
   {
