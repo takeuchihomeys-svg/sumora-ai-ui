@@ -46,6 +46,7 @@ import { ownerRequestVerdict, PEOPLE_WINDOW_HOURS, STALE_TODO_HOURS_P01, STALE_T
 import { fitLoopVerdict, FIT_LOOP_MIN_TURNS, FIT_LOOP_PARSE_FAIL_LINE, FIT_LOOP_STALE_HOURS, type FitLoopFact } from "./fit-loop-files"; // 2026-12-25 W2（#1721・KB 52a707ff）: 当てはめの輪の晩ごとの1行（ファイルだけ・輪の部品は読まない）
 import { mergeWaitVerdict, MERGE_WAIT_HOURS, type MergeWaitFact } from "./merge-wait"; // 2026-12-25 W2（KB 4a34cb19・c6a9eb08）: 作業員が sha で報告した直しの合流待ち
 import { backdataFlowVerdict, type BackdataFlowFact } from "./backdata-red"; // 2026-12-26 W2（#1764 ②・KB 4c9a9e9a・8a553342）: 近い過去の番の表のバックデータの毎朝の点検
+import { mapFlowVerdict } from "./map-red"; // 2026-12-28 W2（#1966 ⓪-0・KB 45d76c58・87b038bd）: 地図の枝とステータスの毎朝の物差し
 import { STATION_LEARN_STALE_HOURS, type StationLearnApplyFact } from "../../app/lib/station-learn-apply"; // 2026-12-26 W2（#1445・KB b7a0c71e）: 確かな物だけ当てる毎朝の要約
 import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLOCK_METER_STALE_DAYS, type BrainClockFacts } from "../../app/lib/brain-clocks"; // 2026-12-26 W2（#1834・KB 194847ce）: ブレインの道の時計の時間切れ
 import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
@@ -1884,6 +1885,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["a42e7458", "9e0ef8e5"],
     ledgerItem: 1698,
     judge: (f) => matMissOneLegVerdict(f.matMissLegs, f.nowMs),
+  },
+  {
+    // 2026-12-28 作業員W2（#1966 ⓪-0・竹内さん 12/28 1〜2時台「地図の枝もしっかり整備してそろえていく」「ゴール申込で細かく整えるように／見つかった穴改善していくし土台ちゃんと整えるように／
+    //   仕組として強化していく」・KB 45d76c58・11265fa3・87b038bd・統括役 12/28 2時台「赤なら check-improve-flow が台帳に自動で行を立てる（#1959 と同じ形）」）:
+    //   地図の枝とステータス（駅＋細かい状態）の毎朝の物差し backdata:map:*（数え方 scripts/lib/map-check.ts・赤の線 scripts/lib/map-red.ts・朝の鎖の audit-backdata-daily --write が書く）。
+    //   赤は #1966 に結ぶ（ledgerItem・開いている間は流れの点検の行を新しく作らない＝同じ作業を2行にしない・閉じた後の赤は新しい行）。map の行が無い日は ？（止まりの赤は backdata_turns の行が出す）。
+    //   置き場所: 片方の脚の行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "map_branches",
+    ledgerItem: 1966,
+    label: "地図の枝とステータス（駅＋細かい状態）が DB でそろい、ゴール（申込）に向けて毎朝数えている",
+    must: "quality_daily の backdata:map:* で、対象の番の駅なし 2% 以下・細かい状態なし 20% 以下・その駅にも分かれ道にも置けない状態 10% 以下・細かい状態も「無しでよい訳」も無い駅 0・地図の正本に無い名前 0・細い枝（5番未満）にいる番 20% 以下・ゴールの手前（内覧後・申込準備）の竹内さんの番が全部表にある・次の駅の当たり（その会話を除く・1手先と2手先）が素朴な基準（駅だけ）を上回る・送信から2分より離れた記録の番への結び 0・記録の番に当たらない行が前の日より増えない",
+    owner: "作業員W2",
+    next: "駅なし: 写しの pin を今の全部の記録から作り直して fill-turn-backdata（#1961）・遅い返事の番は送信の時刻 ±2分で結ぶ（#1966 ⓪-0 の後）。細かい状態の無い駅: ⓪-1（物件ピックアップ・内覧予定を先に）。置けない状態・2手先が素朴な基準を上回らない: ⓪-2 の形の比べ（駅の下に入れ子／駅×話題の2つの軸・網の形）。正本に無い名前: ⓪-3 の名前の辞書。ゴールの手前の抜け: ⓪-4。細い枝: ⓪-5（細かく持ち、引く時は戻す）。送信から離れた結び・記録に当たらない行の増え: rag-vector-compare.matchRowsToTurns と全部の記録の作り直しを見る",
+    kb: ["45d76c58", "87b038bd"],
+    judge: (f) => mapFlowVerdict(f.backdata),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

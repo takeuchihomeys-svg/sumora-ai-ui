@@ -58,7 +58,12 @@
 //      赤は足さない（線は places_no_fine の 17 → 0・#1957）。detail は駅・分かれ道・状態の id と数だけ（本文・名前なし）。
 //   ④ 言い直し: 「お客様ごとに、最初の問い合わせから申込・成約まで地図のどの場所をどの順で通ったか、何通りの道があり、どこから申込に合流し、
 //      細かい状態の置けない場所がいくつ残っているかを毎朝数える」。
+//
+// 2026-12-28 作業員W2（台帳 #1966 ⓪-0・統括役 12/28 2時台「⓪-0 物差しを先に作る（LLM 0）: backdata-check に map の行を足す」・KB 45d76c58・11265fa3・87b038bd）:
+//   地図の枝とステータスの物差し backdata:map:* の12行を足した（数え方 scripts/lib/map-check.ts・赤の線 scripts/lib/map-red.ts・流れの点検の行 map_branches）。
+//   ここは数えた物を日・出どころ付きの行にするだけ（形・前提・入れ物・言い直しは map-check.ts の頭の注）。記録の番に駅（station）も渡す＝ゴールの手前の番を記録と比べる。
 import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
+import { mapCheckOf, mapMetricRows, type MapCheck } from "./map-check";
 import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
@@ -75,7 +80,7 @@ export type BackdataCheckCol = (typeof BACKDATA_CHECK_COLS)[number];
 
 export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
 /** 竹内さんの全部の記録の番（full-record の turns・会話は頭8字）。scope・joined・writerSrc・end は流れの物差し（#1941）だけが読む（欄の無い古い形の日は流れを書かない） */
-export type OwnerTurn = { conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null };
+export type OwnerTurn = { conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null; station?: string | null };
 export type QualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
 
 const D = 86_400_000;
@@ -101,6 +106,8 @@ export type BackdataCheck = {
   flow: FlowCheck | null;
   /** 道のりの物差し（#1941 ⑧）: 表の行と deal_outcomes だけで数える（表が空の日は null） */
   paths: FlowPaths | null;
+  /** 地図の枝とステータスの物差し（#1966 ⓪-0・map-check.mapCheckOf）: 表が空の日は null */
+  map: MapCheck | null;
 };
 /** 逆算の計画の数え（純関数） */
 export function planCheckOf(rows: ReadonlyArray<Pick<CheckRow, "backdata_src" | "route_node" | "route_branch" | "direction" | "direction_detail">>): BackdataCheck["plan"] {
@@ -488,7 +495,7 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   const eligibleRows = rows.filter((r) => (msOf(r.turn_at) ?? -Infinity) >= since);
   const graspOf = (r: CheckRow) => (r.grasp && typeof r.grasp === "object" ? (r.grasp as { v?: unknown }) : null);
   const grasp = { eligible: eligibleRows.length, filled: eligibleRows.filter((r) => graspOf(r) !== null).length, current: rows.filter((r) => graspOf(r)?.v === GRASP_DICT_VERSION).length };
-  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows), plan: planCheckOf(rows), flow: o.ownerTurns ? flowCheckOf(rows, o.ownerTurns) : null, paths: flowPathsOf(rows, o.deals) };
+  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows), plan: planCheckOf(rows), flow: o.ownerTurns ? flowCheckOf(rows, o.ownerTurns) : null, paths: flowPathsOf(rows, o.deals), map: mapCheckOf(rows, o.ownerTurns, { kindOf: flowKindOf }) };
 }
 
 /** quality_daily の行（backdata:*） */
@@ -541,6 +548,8 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
     out.push(row("backdata:flow:paths:to_apply", pct(pt.reached, pt.convs), pt.convs, { unit: "%", reached: pt.reached, won: pt.won, no_record: pt.noRecord, path_exit: pt.pathExit, path_exit_pct: pct(pt.pathExit, pt.reached), path_apply_prep: pt.pathApplyPrep, last_before: pt.lastBefore, note: "表の会話のうち記録（deal_outcomes の申込・審査・成約の時刻・⑦ の流れの線と同じ取り方）の申込まで届いた割合。path_exit＝そのうち道のりが申込・成約の駅に届く会話（⑦ を on で埋め直すまで 0）・last_before＝記録の申込の前の最後の駅（どこから申込に合流したか）" }));
     out.push(row("backdata:flow:paths:places_no_fine", pp.noFine.length, pp.total, { unit: "場所", with_fine: pp.withFine, home_without: pp.homeWithout, no_fine: pp.noFine, rows_at_no_fine: pp.rowsAtNoFine, rows_at_no_fine_by_place: pp.rowsAtNoFineByPlace, note: "地図の場所（駅 12＋分かれ道 17）のうち細かい状態の置けない場所の数（置き場＋足した駅で数える・home_without＝置き場だけで数えた数）。線は 0（#1957）。rows_at_no_fine＝駅も分かれ道も状態の置けない場所にいる表の行" }));
   }
+  // #1966 ⓪-0（2026-12-28 作業員W2）: 地図の枝とステータスの物差し（表が空の日は書かない・記録の要る行は記録のある日だけ・map-check.mapMetricRows）
+  if (c.map) for (const x of mapMetricRows(c.map)) out.push(row(x.metric, x.value, x.n, x.detail));
   return out;
 }
 

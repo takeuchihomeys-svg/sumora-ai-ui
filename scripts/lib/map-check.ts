@@ -1,0 +1,423 @@
+// scripts/lib/map-check.ts — 地図の枝とステータス（駅＋細かい状態）の毎朝の物差し（backdata:map:*・台帳 #1966 ⓪-0・純関数・LLM 0・DB 0・本文なし）
+//
+// 2026-12-28 作業員W2（竹内さん 12/28 1時台「地図の枝もしっかり整備してそろえていく／かなり今弱い」「データベースで強化していく」・2時台「ゴール申込で細かく整えるように／
+//   見つかった穴改善していくし土台ちゃんと整えるように／仕組として強化していく」・KB 45d76c58・11265fa3・87b038bd・統括役 12/28 2時台の頼み「⓪-0 物差しを先に作る（LLM 0）」）:
+//   ⓪-1〜⓪-5（状態の無い駅を作る・形を比べて決める・名前の辞書・ゴールの手前を埋める・細かく持ち引く時は戻す）を直す前に、穴を毎朝の数にした。
+//   数は毎朝の scripts/audit-backdata-daily.ts --write（朝の鎖）が backdata-check.backdataQualityRows を通して quality_daily に書き、赤の線は scripts/lib/map-red.ts。
+//   理解の書面 ① 形: 順に行う手（表の行 → 対象の番を分ける → 行ごとに駅・分かれ道・状態を数える → 記録の番と結ぶ → 次の駅の当たり → 行にする）。
+//      物差しどうしは独立（1つが落ちても他は数える）。地図の形の点検（mapShapeIssuesOf）は表の行と別の入口（コードの正本だけ・試験が止める）。
+//   ② 前提: 入口は近い過去の番の表（conductor_turn_vectors の駅・分かれ道・細かい状態・向き・後の駅・結末・回）と、竹内さんの全部の記録の番（full-record の turns・会話は頭8字）。
+//      ゴールは申込: 向きが「申込以降」の行（申込中・成約）は対象外の結末＝番を埋めない・分母に入れない（KB 11265fa3）。
+//      例外: 表が空の日＝行を書かない・記録の表が無い日＝記録の要る3つ（送信から離れた結び・記録に当たらない行・ゴールの手前の記録の数）は書かない／分母 0 にする・
+//      後の駅の無い行（最後の番・申込以降）は次の駅の分母に入れない・結末の終わっていない回（open・viewing_set・viewed）は申込に届いた割合に入れない。
+//   ③ 入れ物: quality_daily の 12行（backdata:map:*・value・n・detail に駅・分かれ道・状態の id と数だけ＝本文・名前なし）。流れの点検は backdata:% を全部読む＝読む側は直さない。
+//   ④ 言い直し: 「竹内さんの番の表で、駅の無い番・細かい状態の無い番・その駅に置けない状態・状態の無い駅・正本に無い名前・細い枝・ゴールの手前の番の抜けを数え、
+//      次の駅をその会話を除いて当てた時に素朴な基準（駅だけで一番多い次の駅）を上回るか、駅と枝ごとに申込に届いた割合、
+//      送信から離れた記録の番に結んだ行、記録の番に当たらない行を毎朝数える」。
+//   12/28 03時の本番（表 1,578行・申込以降 288・対象 1,290・記録 2,293番）: 駅なし 8.7%（112＝写し 12/25 に番の無い A2 の 94＋7日より後の遅い返事 18）・
+//      細かい状態なし 31.4%（370/1,178）・置けない状態 46.3%（374/808）・状態の無い駅 4（問い合わせ・物件ピックアップ・内覧予定・内覧後）・正本に無い名前 0・
+//      細い枝（5番未満）59/109 本・その番 10.6%・ゴールの手前 16番（内覧後 15・申込準備 1）・次の駅（その会話を除く）1手先 細かい段 40.7% 対 素朴 36.2%・
+//      2手先 28.1% 対 30.1%（細かい状態が2手先を当てない＝⓪-2 の形の比べに渡す）・送信から2分より離れた結び 0・記録の番に当たらない行 18。
+//   なぜ「その会話を除く」か: 同じ会話の別の番は同じ続きの駅を持つ。その番だけ除くと細かい段ほど同じ会話の答えが漏れて甘くなる（12/28: 1手先の細かい段 41.0%→40.7%・
+//      自分も入れると 48.1%）。正本はここ 1つ（#1964 の指標の作り手も同じ数え方を使う・統括役 12/28 2時台「素朴な基準を上回らない指標は使いません」）。
+import type { CheckRow, OwnerTurn } from "./backdata-check";
+import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
+import { TURN_SEND_MAX_MS } from "./turn-backdata";
+import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
+import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
+import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
+
+export const MAP_CHECK_VERSION = "map-check@1";
+/** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
+export const MAP_GOAL = "applying";
+export const MAP_AFTER_APPLY_DIRECTION = "申込以降";
+/** ゴールの手前の駅（⓪-4 で埋めるのはここだけ・統括役 12/28 2時台） */
+export const MAP_GOAL_FRONT: readonly string[] = ["viewed", "apply_prep"];
+/** 細い枝の線（この番より少ない枝は細い）。次の駅の当たりで細かい段から戻す線も同じ（細い枝は戻す） */
+export const MAP_THIN_N = 5;
+/** 太い枝の線（この番以上） */
+export const MAP_THICK_N = 20;
+/** 終わった結末・申込に届いた結末（申込に届いた割合の分母と分子） */
+export const MAP_FINISHED: readonly string[] = ["won", "applied", "lost", "stalled"];
+export const MAP_REACHED: readonly string[] = ["won", "applied"];
+/** 表の行を記録の番に結ぶ窓（rag-vector-compare.matchRowsToTurns の既定と同じ・表の行の時刻から7日の内） */
+const MATCH_MAX_DAYS = 7;
+const BY_TOP = 12;
+
+/** 細かい状態が無くてよい駅と訳（申込中・成約は対象外の結末＝番を埋めない・KB 11265fa3） */
+export const MAP_NO_SUB_OK: Readonly<Record<string, string>> = {
+  applying: "申込以降は対象外の結末（番は埋めない・ゴールは申込・KB 11265fa3）",
+  won: "申込以降は対象外の結末（番は埋めない・ゴールは申込・KB 11265fa3）",
+};
+/** 細かい状態の置き場がまだ無い駅と作る行（作ったら外す＝試験が「作ったのに残っている」を止める）。足した駅（SUBSTATE_ALSO_AT）だけの駅も置き場は無い扱い */
+export const MAP_SUB_TODO: Readonly<Record<string, string>> = {
+  inquiry: "#1966 ⓪-1",
+  pickup: "#1966 ⓪-1（先に）",
+  viewing_scheduled: "#1966 ⓪-1（先に）",
+  viewed: "#1966 ⓪-1",
+};
+
+// ─── 地図の形の点検（コードの正本だけ・表の行は読まない）─────────────────
+export type ShapeNode = { nextNode: string | null; altNext?: { node: string } | null; arms?: ReadonlyArray<{ to: string }> };
+export type ShapeInput = {
+  nodes: Readonly<Record<string, ShapeNode>>;
+  branches: Readonly<Record<string, { wayBack: { to: string | null } }>>;
+  substates: ReadonlyArray<{ id: string; at: string }>;
+  alsoAt: Readonly<Record<string, readonly string[]>>;
+  noSubOk: Readonly<Record<string, string>>;
+  subTodo: Readonly<Record<string, string>>;
+  goal: string;
+  goalFront: readonly string[];
+};
+export const MAP_SHAPE: ShapeInput = { nodes: ROUTE_NODES, branches: ROUTE_BRANCHES, substates: SUBSTATES, alsoAt: SUBSTATE_ALSO_AT, noSubOk: MAP_NO_SUB_OK, subTodo: MAP_SUB_TODO, goal: MAP_GOAL, goalFront: MAP_GOAL_FRONT };
+const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** 地図の形の点検（純関数）。返すのは問題の文（id だけ）。空＝よい。
+ *  どの駅も本線・内覧なしの道・腕の先で申込に着く（ゴールの後の駅を除く）／分かれ道の戻り先は止まり（null）か申込に着く駅／
+ *  細かい状態の置き場と足した駅は地図にある／どの駅にも細かい状態の置き場があるか「無しでよい訳」か「作る行」がある（作った駅に訳・作る行が残らない） */
+export function mapShapeIssuesOf(s: ShapeInput): string[] {
+  const out: string[] = [];
+  const nodeIds = Object.keys(s.nodes), brIds = Object.keys(s.branches);
+  const isNode = (x: string) => has(s.nodes, x), isBranch = (x: string) => has(s.branches, x);
+  if (!isNode(s.goal)) out.push(`ゴール ${s.goal} が駅に無い`);
+  for (const id of nodeIds) if (isBranch(id)) out.push(`${id} が駅にも分かれ道にもある（置き場の名が重なる）`);
+  const edges = (id: string): string[] => {
+    const n = s.nodes[id];
+    return [n.nextNode, n.altNext?.node ?? null, ...(n.arms ?? []).map((a) => a.to)].filter((x): x is string => typeof x === "string" && x.length > 0);
+  };
+  for (const id of nodeIds) for (const to of edges(id)) if (!isNode(to)) out.push(`駅 ${id} の行き先 ${to} が駅に無い`);
+  // ゴールに着く駅（行き先がゴールに着く駅を足していく）とゴールより後の駅（ゴールから前へたどる）
+  const reach = new Set<string>(isNode(s.goal) ? [s.goal] : []);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const id of nodeIds) if (!reach.has(id) && edges(id).some((to) => reach.has(to))) { reach.add(id); changed = true; }
+  }
+  const after = new Set<string>();
+  const stack = isNode(s.goal) ? [s.goal] : [];
+  while (stack.length) { const x = stack.pop()!; for (const to of edges(x)) if (isNode(to) && !after.has(to)) { after.add(to); stack.push(to); } }
+  for (const id of nodeIds) if (!reach.has(id) && !after.has(id)) out.push(`駅 ${id} から申込（${s.goal}）に着かない（ゴールの後の駅でもない）`);
+  for (const id of brIds) {
+    const to = s.branches[id].wayBack.to;
+    if (to === null) continue; // 止まり（検討・音信不通＝お客様の反応で戻る）
+    if (!isNode(to)) out.push(`分かれ道 ${id} の戻り先 ${to} が駅に無い`);
+    else if (!reach.has(to)) out.push(`分かれ道 ${id} の戻り先 ${to} から申込に着かない`);
+  }
+  for (const id of s.goalFront) if (!isNode(id) || !reach.has(id)) out.push(`ゴールの手前の ${id} が申込に着く駅に無い`);
+  const ids = new Set<string>();
+  for (const x of s.substates) {
+    if (ids.has(x.id)) out.push(`細かい状態 ${x.id} が2つある`);
+    ids.add(x.id);
+    if (!isNode(x.at) && !isBranch(x.at)) out.push(`細かい状態 ${x.id} の置き場 ${x.at} が地図に無い`);
+  }
+  for (const [id, xs] of Object.entries(s.alsoAt)) {
+    if (!ids.has(id)) out.push(`足した駅の表の ${id} が細かい状態の一覧に無い`);
+    for (const p of xs) if (!isNode(p) && !isBranch(p)) out.push(`細かい状態 ${id} の足した駅 ${p} が地図に無い`);
+  }
+  const home = new Set(s.substates.map((x) => x.at));
+  for (const id of nodeIds) {
+    const ok = has(s.noSubOk, id) ? s.noSubOk[id] : undefined, todo = has(s.subTodo, id) ? s.subTodo[id] : undefined;
+    if (home.has(id)) {
+      if (ok !== undefined) out.push(`駅 ${id} は細かい状態があるのに「無しでよい訳」が残っている`);
+      if (todo !== undefined) out.push(`駅 ${id} は細かい状態を作ったのに「作る行」が残っている（外す）`);
+      continue;
+    }
+    if (ok === undefined && todo === undefined) out.push(`駅 ${id} に細かい状態も「無しでよい訳」も「作る行」も無い`);
+    if (ok !== undefined && todo !== undefined) out.push(`駅 ${id} に「無しでよい訳」と「作る行」の両方がある`);
+    if (ok !== undefined && !ok.trim()) out.push(`駅 ${id} の「無しでよい訳」が空`);
+    if (todo !== undefined && !todo.trim()) out.push(`駅 ${id} の「作る行」が空`);
+  }
+  for (const id of [...Object.keys(s.noSubOk), ...Object.keys(s.subTodo)]) if (!isNode(id)) out.push(`「無しでよい訳」「作る行」の ${id} が駅に無い`);
+  return out;
+}
+
+// ─── 表の行の物差し ─────────────────
+export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no">;
+export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc">;
+export type NextHit = {
+  step: 1 | 2; n: number; convs: number;
+  /** その会話を除いて数えた当たり（fine＝細かい段から戻す・naive＝駅だけ＝素朴な基準・overall＝全体だけ） */
+  fine: number; naive: number; overall: number;
+  /** 自分も入れた駅だけ（12/28 の素朴な基準 b7f033b5 と同じ数え方・甘い） */
+  naiveIn: number;
+  /** その番だけ除いた当たり（同じ会話の別の番は残す・比べのため） */
+  loo: { fine: number; naive: number };
+  /** 細かい状態があり、その会話を除いても同じ枝に番がある行だけで比べた駅だけ 対 細かい段 */
+  paired: { n: number; naive: number; fine: number };
+  /** 細かい段から戻した先（細かい段・駅・全体） */
+  used: { fine: number; node: number; all: number };
+};
+export type MapCheck = {
+  rows: number; inScope: number; afterApply: number;
+  noNode: { n: number; noNode: number; noDirection: number; recordHasStation: number | null };
+  noSub: { n: number; noSub: number; byNode: Record<string, { rows: number; noSub: number }> };
+  mismatch: { n: number; mismatch: number; bySub: Record<string, number>; atNode: { same: number; other: number; noNode: number } };
+  nodesNoSub: { stations: number; todo: string[]; ok: string[]; borrowed: string[]; branchesNoHome: number; rowsAt: Record<string, number> };
+  unknown: { rows: number; node: Record<string, number>; branch: Record<string, number>; substate: Record<string, number>; later: Record<string, number> };
+  thin: { branches: number; thin: number; thick: number; rows: number; thinRows: number; thickRows: number };
+  goalFront: { rows: number; convs: number; byNode: Record<string, number>; record: { total: number; inTable: number; missing: number; byKind: Record<string, number>; beforeTable: number } | null };
+  next: NextHit[];
+  reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
+  far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
+  unmatched: { rows: number; unmatched: number; noConv: number; outside: number; lateReply: number; collision: number } | null;
+};
+
+const D = 86_400_000;
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const pct = (a: number, b: number) => (b > 0 ? r1((100 * a) / b) : 0);
+const strOf = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
+const msOf = (x: unknown): number | null => { if (typeof x !== "string" || !x) return null; const m = Date.parse(x); return Number.isFinite(m) ? m : null; };
+const bump = (o: Record<string, number>, k: string, by = 1) => { o[k] = (o[k] ?? 0) + by; };
+const NODE_SET: ReadonlySet<string> = new Set(Object.keys(ROUTE_NODES));
+const BRANCH_SET: ReadonlySet<string> = new Set(Object.keys(ROUTE_BRANCHES));
+/** 状態 → 置ける場所（置き場＋足した駅・backdata-check.FINE_PLACES と同じ置き方） */
+const SUB_AT: ReadonlyMap<string, readonly string[]> = new Map(SUBSTATES.map((s) => [s.id, [s.at as string, ...(SUBSTATE_ALSO_AT[s.id] ?? [])]] as const));
+const SUB_HOME: ReadonlyMap<string, string> = new Map(SUBSTATES.map((s) => [s.id, s.at as string] as const));
+const outcomeAtOf = (o: unknown): number | null => (o && typeof o === "object" ? msOf((o as { at?: unknown }).at) : null);
+/** 後の駅（direction_detail.later の n・位置は残す＝1手先・2手先） */
+const laterOf = (dd: unknown): Array<string | null> => {
+  const l = dd && typeof dd === "object" ? (dd as { later?: unknown }).later : undefined;
+  return Array.isArray(l) ? l.map((x) => (x && typeof x === "object" ? strOf((x as { n?: unknown }).n) : null)) : [];
+};
+const topCounts = (o: Record<string, number>, k = BY_TOP): Record<string, number> => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, k).map(([n, c]) => [n.slice(0, 40), c]));
+
+type Dist = Map<string, number>;
+const addTo = (m: Map<string, Dist>, k: string, y: string) => { const d = m.get(k) ?? new Map<string, number>(); d.set(y, (d.get(y) ?? 0) + 1); m.set(k, d); };
+/** 一番多い答え（同じ数は名の順で先＝毎朝同じ）。minus（その会話の分）と minusOne（その番）を引いてから選ぶ。n＝引いた後の番の数 */
+function topOf(d: Dist | undefined, minus?: Dist | null, minusOne?: string): { top: string | null; n: number } {
+  if (!d) return { top: null, n: 0 };
+  let best: string | null = null, bv = 0, n = 0;
+  for (const k of [...d.keys()].sort()) {
+    const v = (d.get(k) ?? 0) - (minus?.get(k) ?? 0) - (k === minusOne ? 1 : 0);
+    if (v <= 0) continue;
+    n += v;
+    if (v > bv) { bv = v; best = k; }
+  }
+  return { top: best, n };
+}
+type Sample = { conv: string; node: string; fine: string | null; y: string };
+/** 次の駅の当たり（純関数）。細かい段（駅:状態）→駅→全体の順に、その会話を除いて MAP_THIN_N 番以上ある段で一番多い次の駅を当てる */
+export function nextHitOf(samples: ReadonlyArray<Sample>, step: 1 | 2): NextHit {
+  const tot = { all: new Map<string, Dist>(), node: new Map<string, Dist>(), fine: new Map<string, Dist>() };
+  const conv = { all: new Map<string, Dist>(), node: new Map<string, Dist>(), fine: new Map<string, Dist>() };
+  for (const s of samples) {
+    addTo(tot.all, "*", s.y); addTo(conv.all, `${s.conv}|*`, s.y);
+    addTo(tot.node, s.node, s.y); addTo(conv.node, `${s.conv}|${s.node}`, s.y);
+    if (s.fine) { addTo(tot.fine, s.fine, s.y); addTo(conv.fine, `${s.conv}|${s.fine}`, s.y); }
+  }
+  const out: NextHit = { step, n: samples.length, convs: new Set(samples.map((s) => s.conv)).size, fine: 0, naive: 0, overall: 0, naiveIn: 0, loo: { fine: 0, naive: 0 }, paired: { n: 0, naive: 0, fine: 0 }, used: { fine: 0, node: 0, all: 0 } };
+  for (const s of samples) {
+    const cAll = conv.all.get(`${s.conv}|*`), cNode = conv.node.get(`${s.conv}|${s.node}`), cFine = s.fine ? conv.fine.get(`${s.conv}|${s.fine}`) : undefined;
+    const allL = topOf(tot.all.get("*"), cAll), nodeL = topOf(tot.node.get(s.node), cNode), fineL = s.fine ? topOf(tot.fine.get(s.fine), cFine) : { top: null, n: 0 };
+    if (allL.top === s.y) out.overall++;
+    if (nodeL.top === s.y) out.naive++;
+    if (topOf(tot.node.get(s.node)).top === s.y) out.naiveIn++;
+    let p: string | null;
+    if (s.fine && fineL.n >= MAP_THIN_N) { p = fineL.top; out.used.fine++; } else if (nodeL.n >= MAP_THIN_N) { p = nodeL.top; out.used.node++; } else { p = allL.top; out.used.all++; }
+    if (p === s.y) out.fine++;
+    if (s.fine && fineL.n > 0) { out.paired.n++; if (nodeL.top === s.y) out.paired.naive++; if (fineL.top === s.y) out.paired.fine++; }
+    // その番だけ除く（比べのため・同じ戻し方）
+    const nodeO = topOf(tot.node.get(s.node), null, s.y), fineO = s.fine ? topOf(tot.fine.get(s.fine), null, s.y) : { top: null, n: 0 };
+    if (nodeO.top === s.y) out.loo.naive++;
+    const pO = s.fine && fineO.n >= MAP_THIN_N ? fineO.top : nodeO.n >= MAP_THIN_N ? nodeO.top : topOf(tot.all.get("*"), null, s.y).top;
+    if (pO === s.y) out.loo.fine++;
+  }
+  return out;
+}
+
+/** 地図の物差しの数え（純関数）。表が空の日は null＝行を書かない。turns が null の日は記録の要る数を出さない。kindOf は記録の番の形（backdata-check.flowKindOf を渡す） */
+export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<MapTurn> | null, o: { kindOf?: (t: MapTurn) => string } = {}): MapCheck | null {
+  if (!rows.length) return null;
+  const m: MapCheck = {
+    rows: rows.length, inScope: 0, afterApply: 0,
+    noNode: { n: 0, noNode: 0, noDirection: 0, recordHasStation: null },
+    noSub: { n: 0, noSub: 0, byNode: {} },
+    mismatch: { n: 0, mismatch: 0, bySub: {}, atNode: { same: 0, other: 0, noNode: 0 } },
+    nodesNoSub: { stations: NODE_SET.size, todo: [], ok: [], borrowed: [], branchesNoHome: 0, rowsAt: {} },
+    unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {} },
+    thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
+    goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
+    next: [],
+    reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
+    far: null, unmatched: null,
+  };
+  // 状態の置き場の無い駅（コードの正本から・表の行の数は下で足す）
+  const home = new Set(SUBSTATES.map((s) => s.at as string));
+  const also = new Set(Object.values(SUBSTATE_ALSO_AT).flat());
+  m.nodesNoSub.todo = [...NODE_SET].filter((n) => !home.has(n) && !has(MAP_NO_SUB_OK, n));
+  m.nodesNoSub.ok = [...NODE_SET].filter((n) => !home.has(n) && has(MAP_NO_SUB_OK, n));
+  m.nodesNoSub.borrowed = m.nodesNoSub.todo.filter((n) => also.has(n));
+  m.nodesNoSub.branchesNoHome = [...BRANCH_SET].filter((b) => !home.has(b)).length;
+  const todoSet = new Set(m.nodesNoSub.todo);
+  const branchCount = new Map<string, number>();
+  const samples: [Sample[], Sample[]] = [[], []];
+  const eps = new Map<string, { nodes: Set<string>; lastMs: number; stage: string | null }>();
+  const reachBranch = new Map<string, [number, number]>();
+  const gfConvs = new Set<string>();
+  const noNodeIdx: number[] = [];
+  rows.forEach((r, i) => {
+    // 正本に無い名前（全部の行・申込以降も）
+    const node0 = strOf(r.route_node), br0 = strOf(r.route_branch), sub0 = strOf(r.route_substate);
+    let unknown = false;
+    if (node0 && !NODE_SET.has(node0)) { bump(m.unknown.node, node0); unknown = true; }
+    if (br0 && !BRANCH_SET.has(br0)) { bump(m.unknown.branch, br0); unknown = true; }
+    if (sub0 && !SUB_AT.has(sub0)) { bump(m.unknown.substate, sub0); unknown = true; }
+    const later = laterOf(r.direction_detail);
+    for (const n of later) if (n && !NODE_SET.has(n)) { bump(m.unknown.later, n); unknown = true; }
+    if (unknown) m.unknown.rows++;
+    if (String(r.direction ?? "") === MAP_AFTER_APPLY_DIRECTION) { m.afterApply++; return; }
+    m.inScope++;
+    const conv = String(r.conversation_id ?? "");
+    if (!node0) {
+      m.noNode.noNode++;
+      if (!strOf(r.direction)) m.noNode.noDirection++;
+      noNodeIdx.push(i);
+      const h = sub0 ? SUB_HOME.get(sub0) : undefined;
+      if (h && NODE_SET.has(h)) m.mismatch.atNode.noNode++;
+      return;
+    }
+    if (!NODE_SET.has(node0)) return; // 正本に無い駅（上で数えた）は地図の数に入れない
+    const node = node0;
+    m.noSub.n++;
+    const bn = m.noSub.byNode[node] ?? (m.noSub.byNode[node] = { rows: 0, noSub: 0 });
+    bn.rows++;
+    if (todoSet.has(node)) bump(m.nodesNoSub.rowsAt, node);
+    if (!sub0) { m.noSub.noSub++; bn.noSub++; }
+    else if (SUB_AT.has(sub0)) {
+      m.mismatch.n++;
+      const at = SUB_AT.get(sub0)!;
+      if (!at.includes(node) && !(br0 && at.includes(br0))) { m.mismatch.mismatch++; bump(m.mismatch.bySub, sub0); }
+      const h = SUB_HOME.get(sub0)!;
+      if (NODE_SET.has(h)) { if (h === node) m.mismatch.atNode.same++; else m.mismatch.atNode.other++; }
+    }
+    const fine = sub0 ? `${node}:${sub0}` : null;
+    const bk = fine ?? node;
+    branchCount.set(bk, (branchCount.get(bk) ?? 0) + 1);
+    if (MAP_GOAL_FRONT.includes(node)) { m.goalFront.rows++; bump(m.goalFront.byNode, node); gfConvs.add(conv); }
+    for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, y }); }
+    // 申込に届いた割合（行ごと・回ごと）
+    const stage = strOf(r.outcome_stage);
+    const ek = `${conv}|${typeof r.episode_no === "number" ? r.episode_no : "-"}`;
+    const ms = msOf(r.turn_at) ?? -Infinity;
+    const e = eps.get(ek) ?? { nodes: new Set<string>(), lastMs: -Infinity, stage: null };
+    e.nodes.add(node);
+    if (ms >= e.lastMs) { e.lastMs = ms; e.stage = stage; }
+    eps.set(ek, e);
+    if (stage && MAP_FINISHED.includes(stage)) {
+      const ok = MAP_REACHED.includes(stage);
+      m.reach.finished++; if (ok) m.reach.reached++;
+      const rn = m.reach.byNode[node] ?? (m.reach.byNode[node] = { rows: 0, reached: 0, eps: 0, epsReached: 0 });
+      rn.rows++; if (ok) rn.reached++;
+      const rb = reachBranch.get(bk) ?? [0, 0];
+      rb[0]++; if (ok) rb[1]++;
+      reachBranch.set(bk, rb);
+    }
+  });
+  m.noNode.n = m.inScope;
+  for (const e of eps.values()) {
+    if (!e.stage || !MAP_FINISHED.includes(e.stage)) continue;
+    const ok = MAP_REACHED.includes(e.stage);
+    for (const n of e.nodes) { const rn = m.reach.byNode[n] ?? (m.reach.byNode[n] = { rows: 0, reached: 0, eps: 0, epsReached: 0 }); rn.eps++; if (ok) rn.epsReached++; }
+  }
+  m.reach.byBranch = [...reachBranch.entries()].filter(([, [n]]) => n >= MAP_THIN_N).sort((a, b) => b[1][0] - a[1][0] || (a[0] < b[0] ? -1 : 1)).slice(0, BY_TOP).map(([k, [n, ok]]): [string, number, number] => [k, n, ok]);
+  m.goalFront.convs = gfConvs.size;
+  m.thin.branches = branchCount.size;
+  for (const n of branchCount.values()) {
+    m.thin.rows += n;
+    if (n < MAP_THIN_N) { m.thin.thin++; m.thin.thinRows += n; }
+    if (n >= MAP_THICK_N) { m.thin.thick++; m.thin.thickRows += n; }
+  }
+  m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];
+
+  // 記録の番との結び（毎朝の点検の埋まりと同じ matchRowsToTurns・表の行の時刻から7日の内の最初の番）
+  if (turns) {
+    const lite = rows.map((r) => ({ conv: String(r.conversation_id ?? "").slice(0, 8), atMs: Date.parse(String(r.turn_at ?? "")) }));
+    const { byTurn } = matchRowsToTurns(lite, turns);
+    const turnByKey = new Map<string, MapTurn>();
+    const convTimes = new Map<string, number[]>();
+    for (const t of turns) {
+      const ms = Date.parse(t.at);
+      if (!Number.isFinite(ms)) continue;
+      turnByKey.set(turnKeyMs(t.conv, ms), t);
+      const xs = convTimes.get(t.conv);
+      if (xs) xs.push(ms); else convTimes.set(t.conv, [ms]);
+    }
+    for (const xs of convTimes.values()) xs.sort((a, b) => a - b);
+    const turnOfRow = new Map<number, MapTurn>();
+    for (const [k, ri] of byTurn) { const t = turnByKey.get(k); if (t) turnOfRow.set(ri, t); }
+    // 送信から2分より離れた番への結び（outcome.at＝埋めた時の番の時刻か送信の時刻）
+    const far = { linked: turnOfRow.size, far: 0, noSendAt: 0, maxGapMin: 0 };
+    for (const [ri, t] of turnOfRow) {
+      const send = outcomeAtOf(rows[ri].outcome);
+      if (send === null) { far.noSendAt++; continue; }
+      const gap = Math.abs(Date.parse(t.at) - send);
+      if (gap > TURN_SEND_MAX_MS) far.far++;
+      far.maxGapMin = Math.max(far.maxGapMin, r1(gap / 60_000));
+    }
+    m.far = far;
+    // 記録の番に当たらない行（会話が記録に無い・7日の内に番が無い＝うち送信の時刻 ±2分に番がある遅い返事・後の行に番を取られた）
+    const um = { rows: rows.length, unmatched: 0, noConv: 0, outside: 0, lateReply: 0, collision: 0 };
+    lite.forEach((x, ri) => {
+      if (turnOfRow.has(ri)) return;
+      um.unmatched++;
+      const xs = convTimes.get(x.conv);
+      if (!xs) { um.noConv++; return; }
+      const at = xs.find((t) => t >= x.atMs - 1000);
+      if (at === undefined || at - x.atMs > MATCH_MAX_DAYS * D) {
+        um.outside++;
+        const send = outcomeAtOf(rows[ri].outcome);
+        if (send !== null && xs.some((t) => Math.abs(t - send) <= TURN_SEND_MAX_MS)) um.lateReply++;
+        return;
+      }
+      um.collision++;
+    });
+    m.unmatched = um;
+    // 駅の無い対象の番のうち、結んだ記録の番に駅がある（写しを今の記録から作り直せば駅が入る）
+    m.noNode.recordHasStation = noNodeIdx.filter((ri) => !!strOf(turnOfRow.get(ri)?.station)).length;
+    // ゴールの手前の竹内さんの番（記録・申込の前）のうち表にある番
+    const firstMs = Math.min(...lite.map((x) => x.atMs).filter(Number.isFinite));
+    const rec = { total: 0, inTable: 0, missing: 0, byKind: {} as Record<string, number>, beforeTable: 0 };
+    for (const t of turns) {
+      if (t.scope !== "in" || !t.station || !MAP_GOAL_FRONT.includes(t.station)) continue;
+      const ms = Date.parse(t.at);
+      if (!Number.isFinite(ms)) continue;
+      rec.total++;
+      if (byTurn.has(turnKeyMs(t.conv, ms))) { rec.inTable++; continue; }
+      rec.missing++;
+      bump(rec.byKind, o.kindOf ? o.kindOf(t) : "unknown");
+      if (ms < firstMs) rec.beforeTable++;
+    }
+    m.goalFront.record = rec;
+  }
+  return m;
+}
+
+export type MapMetricOut = { metric: string; value: number; n: number; detail: Record<string, unknown> };
+/** quality_daily の行の中身（backdata-check.backdataQualityRows が日・出どころを付けて書く）。記録の要る行は記録のある日だけ */
+export function mapMetricRows(m: MapCheck): MapMetricOut[] {
+  const L = MAP_RED_LINE, v = MAP_CHECK_VERSION;
+  const out: MapMetricOut[] = [];
+  const row = (metric: string, value: number, n: number, detail: Record<string, unknown>) => out.push({ metric, value, n, detail: { ...detail, version: v } });
+  row(MAP_METRIC.noNode, pct(m.noNode.noNode, m.noNode.n), m.noNode.n, { unit: "%", no_node: m.noNode.noNode, no_direction: m.noNode.noDirection, record_has_station: m.noNode.recordHasStation, after_apply_rows: m.afterApply, line: L.noNodePct, note: "対象（向きが申込以降でない）の番のうち駅の無い番。no_direction＝埋めた時に写しの番に結べなかった行・record_has_station＝今の記録の番には駅がある（写しを作り直せば入る）" });
+  const byNode = Object.fromEntries(Object.entries(m.noSub.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, no_sub: x.noSub, pct: pct(x.noSub, x.rows) }]));
+  row(MAP_METRIC.noSub, pct(m.noSub.noSub, m.noSub.n), m.noSub.n, { unit: "%", no_sub: m.noSub.noSub, by_node: byNode, line: L.noSubPct, note: "駅のある対象の番のうち細かい状態の無い番（駅ごと）" });
+  row(MAP_METRIC.subMismatch, pct(m.mismatch.mismatch, m.mismatch.n), m.mismatch.n, { unit: "%", mismatch: m.mismatch.mismatch, by_sub: topCounts(m.mismatch.bySub), at_node: m.mismatch.atNode, line: L.mismatchPct, note: "細かい状態のある番のうち、その駅にも分かれ道にも置けない（置き場・足した駅に無い）状態。at_node＝置き場が駅の状態の番の駅が置き場と同じ・違う・駅なし（形は ⓪-2 で決める）" });
+  row(MAP_METRIC.nodesNoSub, m.nodesNoSub.todo.length, m.nodesNoSub.stations, { unit: "駅", todo: m.nodesNoSub.todo, todo_rows: m.nodesNoSub.rowsAt, ok: m.nodesNoSub.ok, borrowed: m.nodesNoSub.borrowed, branches_no_home: m.nodesNoSub.branchesNoHome, note: "細かい状態の置き場（at）が無く「無しでよい訳」（申込中・成約）も無い駅（1以上で赤）。borrowed＝足した駅だけで状態が出る駅・分かれ道の番は駅の状態を使う" });
+  row(MAP_METRIC.unknownNames, m.unknown.rows, m.rows, { unit: "行", node: topCounts(m.unknown.node, 5), branch: topCounts(m.unknown.branch, 5), substate: topCounts(m.unknown.substate, 5), later: topCounts(m.unknown.later, 5), note: "駅・分かれ道・細かい状態・後の駅の名が地図の正本（apply-route-map・apply-route-substate）に無い行（1以上で赤）" });
+  row(MAP_METRIC.thin, pct(m.thin.thin, m.thin.branches), m.thin.branches, { unit: "%", thin: m.thin.thin, thick: m.thin.thick, rows: m.thin.rows, thin_rows: m.thin.thinRows, thin_rows_pct: pct(m.thin.thinRows, m.thin.rows), thick_rows: m.thin.thickRows, thin_n: MAP_THIN_N, thick_n: MAP_THICK_N, line: L.thinRowsPct, note: "枝（駅か駅:細かい状態）のうち細い枝の割合。赤は細い枝にいる番の割合（分け過ぎ）" });
+  row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, before_table: m.goalFront.record.beforeTable }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番のうち表にある・無い（無い番の形ごと・1以上で赤）" });
+  for (const h of m.next) {
+    if (!h.n) continue;
+    row(h.step === 1 ? MAP_METRIC.next1 : MAP_METRIC.next2, pct(h.fine, h.n), h.n, {
+      unit: "%", convs: h.convs, naive: pct(h.naive, h.n), naive_in_sample: pct(h.naiveIn, h.n), overall: pct(h.overall, h.n),
+      margin: r1(pct(h.fine, h.n) - pct(h.naive, h.n)), beats_naive: h.fine > h.naive,
+      loo: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
+      used: h.used, backoff_n: MAP_THIN_N,
+      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たり（細かい段→駅→全体に、${MAP_THIN_N}番以上ある段まで戻す）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。細かい段が素朴な基準を上回らなければ赤（分母 ${L.nextMinN} 以上）`,
+    });
+  }
+  const rbn = Object.fromEntries(Object.entries(m.reach.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, reached: x.reached, pct: pct(x.reached, x.rows), eps: x.eps, eps_reached: x.epsReached, eps_pct: pct(x.epsReached, x.eps) }]));
+  row(MAP_METRIC.reach, pct(m.reach.reached, m.reach.finished), m.reach.finished, { unit: "%", reached: m.reach.reached, by_node: rbn, by_branch: m.reach.byBranch.map(([k, n, ok]) => ({ branch: k, rows: n, reached: ok, pct: pct(ok, n) })), finished: MAP_FINISHED, reached_stages: MAP_REACHED, note: `結末の終わった対象の番のうち申込（申込・成約）に届いた割合（駅ごと・枝ごと＝${MAP_THIN_N}番以上の枝だけ・eps＝回ごと）。赤なし（見る数・当てはまりは #1964 の物差し）` });
+  if (m.far) row(MAP_METRIC.farMatch, m.far.far, m.far.linked, { unit: "行", no_send_at: m.far.noSendAt, max_gap_min: m.far.maxGapMin, send_max_min: TURN_SEND_MAX_MS / 60_000, note: "記録の番に結んだ行のうち、結んだ番が行の送信（outcome.at）から2分より離れた行（別の番の駅と結末を読む恐れ・1以上で赤）" });
+  if (m.unmatched) row(MAP_METRIC.unmatched, m.unmatched.unmatched, m.unmatched.rows, { unit: "行", no_conv: m.unmatched.noConv, outside: m.unmatched.outside, late_reply: m.unmatched.lateReply, collision: m.unmatched.collision, note: "表の行のうち記録の番に当たらない行（会話が記録に無い・7日の内に番が無い＝late_reply は送信の時刻 ±2分に番がある遅い返事・後の行に番を取られた）。前の日より増えたら赤" });
+  return out;
+}

@@ -1,0 +1,381 @@
+// scripts/lib/__tests__/map-check.test.ts — 地図の枝とステータスの毎朝の物差し（#1966 ⓪-0・LLM 0・DB 0）
+//   構造を見る: 地図の形（どの駅も申込に着く・分かれ道は止まりか申込に合流・置き場は地図にある・状態の無い駅には訳か作る行）・
+//   対象の分け方（申込以降は分母に入れない）・その会話を除いた次の駅の当たり（同じ会話の答えが漏れない）・赤の線の境目・悪い入力で止まる
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { mapCheckOf, mapMetricRows, mapShapeIssuesOf, nextHitOf, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_LINE } from "../map-red";
+import { backdataCheckOf, backdataQualityRows, flowKindOf, type CheckRow } from "../backdata-check";
+import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-route-map";
+import { SUBSTATES } from "../../../app/lib/apply-route-substate";
+import type { BackdataMetricRow } from "../backdata-red";
+
+let pass = 0, fail = 0;
+const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
+const M = 60_000, H = 3_600_000, D = 86_400_000;
+const T0 = Date.parse("2026-12-01T03:00:00.000Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+const cv = (i: number) => `c${String(i).padStart(7, "0")}-0000-0000-0000-000000000000`;
+const row = (o: Partial<MapRow> & { source_key: string; turn_at: string }): MapRow => ({ conversation_id: cv(1), route_node: "proposing", route_branch: null, route_substate: null, direction: "前へ", direction_detail: null, outcome: null, outcome_stage: "open", episode_no: 1, ...o });
+const later = (...ns: string[]) => ({ later: ns.map((n) => ({ n, d: 1, br: 0 })) });
+const shapeWith = (f: (s: { nodes: Record<string, unknown>; branches: Record<string, unknown>; substates: Array<{ id: string; at: string }>; alsoAt: Record<string, string[]>; noSubOk: Record<string, string>; subTodo: Record<string, string> }) => void, extra: Partial<ShapeInput> = {}): ShapeInput => {
+  const s = {
+    nodes: JSON.parse(JSON.stringify(MAP_SHAPE.nodes)) as Record<string, unknown>,
+    branches: JSON.parse(JSON.stringify(MAP_SHAPE.branches)) as Record<string, unknown>,
+    substates: MAP_SHAPE.substates.map((x) => ({ id: x.id, at: x.at })),
+    alsoAt: Object.fromEntries(Object.entries(MAP_SHAPE.alsoAt).map(([k, v]) => [k, [...v]])),
+    noSubOk: { ...MAP_SHAPE.noSubOk }, subTodo: { ...MAP_SHAPE.subTodo },
+  };
+  f(s);
+  return { ...MAP_SHAPE, ...(s as unknown as ShapeInput), goal: MAP_SHAPE.goal, goalFront: MAP_SHAPE.goalFront, ...extra };
+};
+type N = { nextNode: string | null; altNext?: { node: string } | null; arms?: Array<{ to: string }> };
+type B = { wayBack: { to: string | null } };
+
+// ─── 地図の形 ─────────────────
+t("形（実物）: 問題 0・ゴールは本線の最後の駅（申込）・ゴールの手前は本線のゴールの前の2駅", () => {
+  assert.deepEqual(mapShapeIssuesOf(MAP_SHAPE), []);
+  assert.equal(MAIN_ROUTE[MAIN_ROUTE.length - 1], MAP_GOAL);
+  assert.deepEqual([...MAP_GOAL_FRONT], (MAIN_ROUTE as readonly string[]).slice(-3, -1));
+});
+t("形（悪い入力で止まる）: 分かれ道の戻り先が駅に無い・申込に着かない輪・行き先の無い駅・腕の先が駅に無い・内覧なしの道の先が駅に無い", () => {
+  const a = mapShapeIssuesOf(shapeWith((s) => { (s.branches.silent as B).wayBack.to = "nowhere"; }));
+  assert.ok(a.some((x) => x.includes("分かれ道 silent の戻り先 nowhere が駅に無い")), a.join("|"));
+  // 内覧調整 ⇄ 内覧予定 の輪（申込に着かない）＝その2駅とそこへ向かう駅が全部止まる
+  const b = mapShapeIssuesOf(shapeWith((s) => { (s.nodes.viewing_scheduled as N).nextNode = "viewing_arrange"; (s.nodes.viewing_scheduled as N).arms = []; (s.nodes.viewing_arrange as N).arms = []; }));
+  assert.ok(b.some((x) => x.includes("駅 viewing_scheduled から申込（applying）に着かない")), b.join("|"));
+  assert.ok(b.some((x) => x.includes("駅 viewing_arrange から申込")), "輪の両方");
+  const c = mapShapeIssuesOf(shapeWith((s) => { (s.nodes.viewed as N).nextNode = null; (s.nodes.viewed as N).arms = []; }));
+  assert.ok(c.some((x) => x.includes("駅 viewed から申込（applying）に着かない")), c.join("|"));
+  assert.ok(c.some((x) => x.includes("ゴールの手前の viewed が申込に着く駅に無い")), "ゴールの手前も止まる");
+  const d = mapShapeIssuesOf(shapeWith((s) => { const n = s.nodes.proposing as N; n.arms = [...(n.arms ?? []), { to: "ghost" }]; }));
+  assert.ok(d.some((x) => x.includes("駅 proposing の行き先 ghost が駅に無い")), d.join("|"));
+  const e = mapShapeIssuesOf(shapeWith((s) => { (s.nodes.estimate as N).altNext = { node: "ghost2" }; }));
+  assert.ok(e.some((x) => x.includes("駅 estimate の行き先 ghost2 が駅に無い")), e.join("|"));
+  // 分かれ道の戻り先が申込に着かない駅（行き先を消した駅）
+  const f = mapShapeIssuesOf(shapeWith((s) => { (s.nodes.hearing as N).nextNode = null; (s.nodes.hearing as N).arms = []; }));
+  assert.ok(f.some((x) => x.includes("分かれ道 postponed の戻り先 hearing から申込に着かない")), f.join("|"));
+});
+t("形（悪い入力で止まる）: ゴールが駅に無い・駅と分かれ道の名が重なる・状態の置き場が地図に無い・足した駅が地図に無い・一覧に無い状態を足した・同じ状態が2つ", () => {
+  assert.ok(mapShapeIssuesOf({ ...MAP_SHAPE, goal: "ghost" }).some((x) => x.includes("ゴール ghost が駅に無い")));
+  assert.ok(mapShapeIssuesOf(shapeWith((s) => { s.branches.proposing = { wayBack: { to: null } }; })).some((x) => x.includes("proposing が駅にも分かれ道にもある")));
+  assert.ok(mapShapeIssuesOf(shapeWith((s) => { s.substates.push({ id: "x_new", at: "ghost" }); })).some((x) => x.includes("細かい状態 x_new の置き場 ghost が地図に無い")));
+  assert.ok(mapShapeIssuesOf(shapeWith((s) => { s.alsoAt.proposing_liked_one = ["pickup", "ghost"]; })).some((x) => x.includes("細かい状態 proposing_liked_one の足した駅 ghost が地図に無い")));
+  assert.ok(mapShapeIssuesOf(shapeWith((s) => { s.alsoAt.no_such_sub = ["pickup"]; })).some((x) => x.includes("足した駅の表の no_such_sub が細かい状態の一覧に無い")));
+  assert.ok(mapShapeIssuesOf(shapeWith((s) => { s.substates.push({ ...s.substates[0] }); })).some((x) => x.includes(`細かい状態 ${SUBSTATES[0].id} が2つある`)));
+});
+t("形（どの駅にも細かい状態か「無しでよい訳」か「作る行」）: 無い駅・作ったのに残った作る行・訳・両方・空・駅でない名で止まる", () => {
+  // 作る行を消すと、状態の無い駅が止まる
+  const a = mapShapeIssuesOf(shapeWith((s) => { delete s.subTodo.pickup; }));
+  assert.ok(a.some((x) => x.includes("駅 pickup に細かい状態も「無しでよい訳」も「作る行」も無い")), a.join("|"));
+  // 状態を作った駅（置き場ができた）に作る行が残ると止まる＝作ったら外す
+  const b = mapShapeIssuesOf(shapeWith((s) => { s.substates.push({ id: "pickup_new", at: "pickup" }); }));
+  assert.ok(b.some((x) => x.includes("駅 pickup は細かい状態を作ったのに「作る行」が残っている")), b.join("|"));
+  const c = mapShapeIssuesOf(shapeWith((s) => { s.noSubOk.hearing = "訳"; }));
+  assert.ok(c.some((x) => x.includes("駅 hearing は細かい状態があるのに「無しでよい訳」が残っている")), c.join("|"));
+  const d = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.applying = "#1"; }));
+  assert.ok(d.some((x) => x.includes("駅 applying に「無しでよい訳」と「作る行」の両方がある")), d.join("|"));
+  const e = mapShapeIssuesOf(shapeWith((s) => { s.noSubOk.won = " "; s.subTodo.viewed = ""; }));
+  assert.ok(e.some((x) => x.includes("駅 won の「無しでよい訳」が空")) && e.some((x) => x.includes("駅 viewed の「作る行」が空")), e.join("|"));
+  const f = mapShapeIssuesOf(shapeWith((s) => { s.subTodo.silent = "#1"; }));
+  assert.ok(f.some((x) => x.includes("「無しでよい訳」「作る行」の silent が駅に無い")), f.join("|"));
+  // 足した駅（SUBSTATE_ALSO_AT）だけの駅も置き場は無い扱い（物件ピックアップ・問い合わせは作る行のまま）
+  assert.ok(Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "pickup") && Object.prototype.hasOwnProperty.call(MAP_SUB_TODO, "inquiry"));
+});
+t("作る行・訳とコードの数えが一致（状態の無い駅＝作る行の駅・訳の駅＝申込中と成約だけ）", () => {
+  const m = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], null)!;
+  assert.deepEqual([...m.nodesNoSub.todo].sort(), Object.keys(MAP_SUB_TODO).sort());
+  assert.deepEqual([...m.nodesNoSub.ok].sort(), Object.keys(MAP_NO_SUB_OK).sort());
+  assert.deepEqual(Object.keys(MAP_NO_SUB_OK).sort(), ["applying", "won"], "無しでよいのは申込以降の結末だけ（ゴールは申込）");
+  assert.deepEqual([...m.nodesNoSub.borrowed].sort(), ["inquiry", "pickup"]);
+  assert.equal(m.nodesNoSub.stations, Object.keys(ROUTE_NODES).length);
+  assert.equal(m.nodesNoSub.branchesNoHome, Object.keys(ROUTE_BRANCHES).filter((b) => !SUBSTATES.some((s) => s.at === b)).length);
+});
+
+// ─── 表の行 ─────────────────
+t("対象の分け方: 向きが申込以降の行は分母に入れない（名前の点検には入れる）・駅なし・細かい状態なし・置けない状態・置き場の駅と同じ／違う／駅なし", () => {
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), route_node: "proposing", route_substate: "proposing_detail_question" }), // 置き場の駅＝同じ
+    row({ source_key: "msg:2", turn_at: iso(T0 + H), route_node: "estimate", route_substate: "proposing_detail_question" }), // 違う駅＝置けない
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * H), route_node: "estimate", route_branch: "brought_property", route_substate: "brought_vacancy" }), // 分かれ道に置ける
+    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * H), route_node: "pickup", route_substate: "proposing_liked_one" }), // 足した駅に置ける・置き場は駅（違う）
+    row({ source_key: "msg:5", turn_at: iso(T0 + 4 * H), route_node: "hearing" }), // 細かい状態なし
+    row({ source_key: "msg:6", turn_at: iso(T0 + 5 * H), route_node: null, direction: null, route_substate: "hearing_many_conditions" }), // 駅なし（置き場は駅＝駅なしに数える）
+    row({ source_key: "msg:7", turn_at: iso(T0 + 6 * H), route_node: null, direction: "申込以降", route_substate: "ghost_sub" }), // 対象外・名前は数える
+  ];
+  const m = mapCheckOf(rows, null)!;
+  assert.deepEqual([m.rows, m.inScope, m.afterApply], [7, 6, 1]);
+  assert.deepEqual(m.noNode, { n: 6, noNode: 1, noDirection: 1, recordHasStation: null });
+  assert.deepEqual([m.noSub.n, m.noSub.noSub], [5, 1]);
+  assert.deepEqual([m.mismatch.n, m.mismatch.mismatch, m.mismatch.bySub], [4, 1, { proposing_detail_question: 1 }]);
+  assert.deepEqual(m.mismatch.atNode, { same: 1, other: 2, noNode: 1 });
+  assert.equal(m.unknown.rows, 1); assert.deepEqual(m.unknown.substate, { ghost_sub: 1 });
+  const q = mapMetricRows(m), g = (k: string) => q.find((r) => r.metric === k)!;
+  assert.deepEqual([g(MAP_METRIC.noNode).value, g(MAP_METRIC.noNode).n], [16.7, 6]);
+  assert.deepEqual([g(MAP_METRIC.noSub).value, g(MAP_METRIC.subMismatch).value], [20, 25]);
+});
+t("正本に無い名前: 駅・分かれ道・細かい状態・後の駅のどれかが無い行を1つと数える（名前ごとの数も）", () => {
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), route_node: "ghost_node" }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + H), route_branch: "ghost_branch", route_substate: "ghost_sub" }),
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * H), direction_detail: later("estimate", "ghost_later") }),
+    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * H), direction_detail: later("estimate", "viewing_arrange") }),
+  ];
+  const m = mapCheckOf(rows, null)!;
+  assert.equal(m.unknown.rows, 3);
+  assert.deepEqual([m.unknown.node, m.unknown.branch, m.unknown.substate, m.unknown.later], [{ ghost_node: 1 }, { ghost_branch: 1 }, { ghost_sub: 1 }, { ghost_later: 1 }]);
+  assert.equal(m.noSub.n, 3, "正本に無い駅の行は地図の数に入れない");
+});
+t("細い枝: 駅か駅:細かい状態ごとに数え、5番未満は細い・20番以上は太い・細い枝にいる番の割合", () => {
+  const rows: MapRow[] = [];
+  let k = 0;
+  const add = (n: number, o: Partial<MapRow>) => { for (let i = 0; i < n; i++) rows.push(row({ source_key: `msg:${++k}`, turn_at: iso(T0 + k * M), ...o })); };
+  add(20, { route_node: "proposing" }); add(4, { route_node: "proposing", route_substate: "proposing_detail_question" }); add(MAP_THIN_N, { route_node: "estimate" }); add(1, { route_node: "hearing", route_substate: "hearing_many_conditions" });
+  const m = mapCheckOf(rows, null)!;
+  assert.deepEqual(m.thin, { branches: 4, thin: 2, thick: 1, rows: 30, thinRows: 5, thickRows: 20 });
+  const th = mapMetricRows(m).find((r) => r.metric === MAP_METRIC.thin)!;
+  assert.deepEqual([th.value, th.n, th.detail.thin_rows_pct], [50, 4, 16.7]);
+});
+t("次の駅（その会話を除く）: 同じ会話だけが持つ枝は答えを漏らさない（その番だけ除くと甘い）", () => {
+  // 会話1 が6番とも proposing:a→見積・ほかの5会話は細かい状態なしで→気に入った
+  const s = [...Array.from({ length: 6 }, () => ({ conv: "c1", node: "proposing", fine: "proposing:a", y: "estimate" })), ...[2, 3, 4, 5, 6].map((i) => ({ conv: `c${i}`, node: "proposing", fine: null, y: "interested" }))];
+  const h = nextHitOf(s, 1);
+  assert.deepEqual([h.n, h.convs, h.fine, h.naive, h.overall], [11, 6, 0, 0, 0], "会話を除くと会話1 の枝は 0番＝駅へ戻り、駅も他の会話だけ（気に入った 5）で外れる");
+  assert.deepEqual(h.loo, { fine: 6, naive: 6 }, "その番だけ除くと同じ会話の5番が残って当たる（甘い）");
+  assert.equal(h.naiveIn, 6, "自分も入れた素朴な基準（同じ数は名の順＝estimate が先）");
+  assert.deepEqual(h.paired, { n: 0, naive: 0, fine: 0 });
+  assert.deepEqual(h.used, { fine: 0, node: 11, all: 0 });
+});
+t("次の駅（その会話を除く）: ほかの会話が同じ枝を持てば細かい段が当たり、素朴な基準を上回る・5番未満の段は戻す", () => {
+  const s = [...[1, 2, 3, 4, 5, 6].map((i) => ({ conv: `c${i}`, node: "proposing", fine: "proposing:a", y: "estimate" })), ...[7, 8, 9, 10, 11, 12].map((i) => ({ conv: `c${i}`, node: "proposing", fine: null, y: "interested" }))];
+  const h = nextHitOf(s, 2);
+  assert.deepEqual([h.step, h.n, h.fine, h.naive, h.naiveIn], [2, 12, 6, 0, 6]);
+  assert.deepEqual(h.paired, { n: 6, naive: 0, fine: 6 });
+  assert.deepEqual(h.used, { fine: 6, node: 6, all: 0 });
+  // 同じ枝が4会話だけ（その会話を除くと3番＜5）なら細かい段を使わずに戻す
+  const few = nextHitOf([...s.slice(0, 4), ...s.slice(6)], 1);
+  assert.equal(few.used.fine, 0); assert.equal(few.fine, few.naive, "戻した先は駅だけと同じ当たり");
+  // 駅も5番未満なら全体へ（全体もその会話を除く）
+  const tiny = nextHitOf([{ conv: "a", node: "hearing", fine: null, y: "pickup" }, { conv: "b", node: "hearing", fine: null, y: "pickup" }], 1);
+  assert.deepEqual([tiny.used.all, tiny.fine, tiny.overall], [2, 2, 2]);
+});
+t("次の駅の行: 後の駅の位置で1手先・2手先を取り、後の駅の無い行は分母に入れない・申込以降は入れない", () => {
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), direction_detail: later("interested", "estimate") }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + H), direction_detail: later("interested") }),
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * H), direction_detail: { later: [] } }),
+    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * H), direction: "申込以降", route_node: null, direction_detail: later("applying") }),
+  ];
+  const m = mapCheckOf(rows, null)!;
+  assert.deepEqual(m.next.map((h) => h.n), [2, 1]);
+  const q = mapMetricRows(m);
+  assert.ok(q.some((r) => r.metric === MAP_METRIC.next1) && q.some((r) => r.metric === MAP_METRIC.next2));
+  assert.equal(mapMetricRows(mapCheckOf([row({ source_key: "msg:9", turn_at: iso(T0) })], null)!).some((r) => r.metric === MAP_METRIC.next1), false, "分母 0 の日は書かない");
+});
+t("申込に届いた割合: 終わった結末（成約・申込・失注・止まり）だけ・行ごとと回ごと（回の最後の行の結末）・枝は5番以上", () => {
+  const c2 = cv(2);
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), route_node: "hearing", outcome_stage: "applied" }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + H), route_node: "proposing", outcome_stage: "applied" }),
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * H), route_node: "proposing", outcome_stage: "applied" }),
+    row({ source_key: "msg:4", turn_at: iso(T0), conversation_id: c2, route_node: "proposing", outcome_stage: "lost" }),
+    row({ source_key: "msg:5", turn_at: iso(T0), conversation_id: cv(3), route_node: "proposing", outcome_stage: "open" }), // 終わっていない
+    row({ source_key: "msg:6", turn_at: iso(T0), conversation_id: cv(4), route_node: null, direction: "申込以降", outcome_stage: "won" }), // 対象外
+  ];
+  const m = mapCheckOf(rows, null)!;
+  assert.deepEqual([m.reach.finished, m.reach.reached], [4, 3]);
+  assert.deepEqual(m.reach.byNode.proposing, { rows: 3, reached: 2, eps: 2, epsReached: 1 });
+  assert.deepEqual(m.reach.byNode.hearing, { rows: 1, reached: 1, eps: 1, epsReached: 1 });
+  assert.equal(m.reach.byBranch.length, 0, "5番未満の枝は出さない");
+  assert.deepEqual([...MAP_FINISHED].sort(), ["applied", "lost", "stalled", "won"]);
+});
+t("回の結末は時刻で最後の行の結末（最初の行・並びの順で取らない）", () => {
+  const rows = [
+    // 会話5: 先に止まり→後で申込（回の結末＝申込）
+    row({ source_key: "msg:1", turn_at: iso(T0), conversation_id: cv(5), route_node: "proposing", outcome_stage: "stalled" }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + H), conversation_id: cv(5), route_node: "estimate", outcome_stage: "applied" }),
+    // 会話6: 並びは後の行が先（回の結末＝時刻で最後の失注）
+    row({ source_key: "msg:3", turn_at: iso(T0 + H), conversation_id: cv(6), route_node: "interested", outcome_stage: "lost" }),
+    row({ source_key: "msg:4", turn_at: iso(T0), conversation_id: cv(6), route_node: "hearing", outcome_stage: "applied" }),
+  ];
+  const m = mapCheckOf(rows, null)!;
+  assert.deepEqual([m.reach.finished, m.reach.reached], [4, 2], "行ごとは行の結末のまま");
+  assert.deepEqual(m.reach.byNode.proposing, { rows: 1, reached: 0, eps: 1, epsReached: 1 }, "止まりの行でも回は申込に届いた");
+  assert.deepEqual(m.reach.byNode.estimate, { rows: 1, reached: 1, eps: 1, epsReached: 1 });
+  assert.deepEqual(m.reach.byNode.interested, { rows: 1, reached: 0, eps: 1, epsReached: 0 });
+  assert.deepEqual(m.reach.byNode.hearing, { rows: 1, reached: 1, eps: 1, epsReached: 0 }, "並びで先の行の結末を回の結末にしない");
+});
+
+// ─── 記録の番との結び ─────────────────
+const turn = (o: Partial<MapTurn> & { conv: string; at: string }): MapTurn => ({ scope: "in", station: "proposing", joined: "first", writerSrc: "device", ...o });
+t("送信から離れた結び: 行の番が記録に無く7日の内の後の番に結んだ行を数える（境目 2分ちょうどは結ぶ・1ms 超えで数える）・送信の時刻の無い行は分ける", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 5 * M) } }), // 記録の番（T0+5分）と同じ
+    row({ source_key: "msg:2", turn_at: iso(T0 + D), outcome: { at: iso(T0 + D + 3 * M) } }), // 記録の番は T0+D+3分+2分ちょうど
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * D), outcome: { at: iso(T0 + 2 * D + M) } }), // 自分の番が無い＝3日目の番に結ぶ（離れた結び）
+    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * D + 15 * M) }), // 送信の時刻なし（3日目の2つ目の番に結ぶ）
+  ];
+  const turns = [turn({ conv: c, at: iso(T0 + 5 * M) }), turn({ conv: c, at: iso(T0 + D + 5 * M) }), turn({ conv: c, at: iso(T0 + 3 * D + 10 * M) }), turn({ conv: c, at: iso(T0 + 3 * D + 20 * M) })];
+  const m = mapCheckOf(rows, turns)!;
+  assert.deepEqual(m.far, { linked: 4, far: 1, noSendAt: 1, maxGapMin: 1449 });
+  const edge = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 2 * M + 1) } })], [turn({ conv: c, at: iso(T0) })])!;
+  assert.equal(edge.far!.far, 1, "2分を 1ms 超える");
+  const edge0 = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 2 * M) } })], [turn({ conv: c, at: iso(T0) })])!;
+  assert.equal(edge0.far!.far, 0, "2分ちょうどは結ぶ（fill の守り turnNearSendOf と同じ境目）");
+});
+t("記録の番に当たらない行: 遅い返事（7日より後・送信の時刻 ±2分に番）・会話が記録に無い・後の行に番を取られた", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 8 * D) } }), // お客様の通から8日後の返事＝7日の窓の外・送信の時刻に番がある
+    row({ source_key: "msg:2", turn_at: iso(T0 + 10 * D), conversation_id: cv(9), outcome: { at: iso(T0 + 10 * D) } }), // 会話が記録に無い
+    row({ source_key: "msg:3", turn_at: iso(T0 + 20 * D), outcome: { at: iso(T0 + 20 * D + M) } }), // 後の行に番を取られる
+    row({ source_key: "msg:4", turn_at: iso(T0 + 20 * D + 30 * M), outcome: { at: iso(T0 + 20 * D + 40 * M) } }),
+    row({ source_key: "msg:5", turn_at: iso(T0 + 30 * D), outcome: { at: iso(T0 + 39 * D) } }), // 7日の外・送信の時刻にも番が無い
+  ];
+  const turns = [turn({ conv: c, at: iso(T0 + 8 * D + 30_000) }), turn({ conv: c, at: iso(T0 + 20 * D + 40 * M) }), turn({ conv: c, at: iso(T0 + 45 * D) })];
+  const m = mapCheckOf(rows, turns)!;
+  assert.deepEqual(m.unmatched, { rows: 5, unmatched: 4, noConv: 1, outside: 2, lateReply: 1, collision: 1 });
+  const q = mapMetricRows(m);
+  assert.deepEqual(q.find((r) => r.metric === MAP_METRIC.unmatched) && [q.find((r) => r.metric === MAP_METRIC.unmatched)!.value, q.find((r) => r.metric === MAP_METRIC.unmatched)!.detail.late_reply], [4, 1]);
+});
+t("ゴールの手前: 表の内覧後・申込準備の対象の番と、記録の同じ駅の番（申込の前）のうち表に無い番を形ごとに・表の最初より前", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [
+    row({ source_key: "msg:1", turn_at: iso(T0 + D), route_node: "viewed", outcome: { at: iso(T0 + D + M) } }),
+    row({ source_key: "msg:2", turn_at: iso(T0 + 2 * D), route_node: "apply_prep", conversation_id: cv(2) }),
+    row({ source_key: "msg:3", turn_at: iso(T0 + 3 * D), route_node: "viewed", direction: "申込以降" }), // 対象外
+  ];
+  const turns = [
+    turn({ conv: c, at: iso(T0 + D + M), station: "viewed" }), // 表にある
+    turn({ conv: c, at: iso(T0 + 5 * D), station: "viewed", writerSrc: "style" }), // 表に無い・書き手が確かでない
+    turn({ conv: c, at: iso(T0 + 6 * D), station: "apply_prep", joined: "followup" }), // 表に無い・追客
+    turn({ conv: c, at: iso(T0 - D), station: "viewed" }), // 表の最初より前
+    turn({ conv: c, at: iso(T0 + 3 * D + M), station: "applying", scope: "post_apply" }), // msg:3 の番（申込以降）
+    turn({ conv: c, at: iso(T0 + 7 * D), station: "viewed", scope: "post_apply" }), // 申込以降は数えない
+  ];
+  const m = mapCheckOf(rows, turns, { kindOf: flowKindOf })!;
+  assert.deepEqual([m.goalFront.rows, m.goalFront.convs, m.goalFront.byNode], [2, 2, { viewed: 1, apply_prep: 1 }]);
+  assert.deepEqual(m.goalFront.record, { total: 4, inTable: 1, missing: 3, byKind: { writer_unsure: 1, followup: 1, buildable: 1 }, beforeTable: 1 });
+  const nokind = mapCheckOf(rows, turns)!;
+  assert.deepEqual(nokind.goalFront.record?.byKind, { unknown: 3 }, "形の読みを渡さない時は unknown");
+});
+t("記録の無い日: 記録の要る行（送信から離れた結び・当たらない行）を書かず、ゴールの手前の分母は 0・記録の駅の数は null", () => {
+  const m = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), route_node: "viewed" })], null)!;
+  const q = mapMetricRows(m);
+  assert.equal(q.some((r) => r.metric === MAP_METRIC.farMatch || r.metric === MAP_METRIC.unmatched), false);
+  const gf = q.find((r) => r.metric === MAP_METRIC.goalFront)!;
+  assert.deepEqual([gf.value, gf.n, gf.detail.record], [1, 0, null]);
+  assert.equal(q.find((r) => r.metric === MAP_METRIC.noNode)!.detail.record_has_station, null);
+  assert.equal(mapCheckOf([], null), null, "表が空の日は数えない");
+});
+t("駅の無い行のうち、結んだ記録の番に駅がある行（写しを作り直せば入る）", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [row({ source_key: "msg:1", turn_at: iso(T0), route_node: null, direction: null }), row({ source_key: "msg:2", turn_at: iso(T0 + D), route_node: null, direction: null })];
+  const m = mapCheckOf(rows, [turn({ conv: c, at: iso(T0 + M), station: "pickup" }), turn({ conv: c, at: iso(T0 + D + M), station: null })])!;
+  assert.equal(m.noNode.recordHasStation, 1);
+});
+t("行の名前は1つずつ・全部 backdata:map:*・版と線を持つ・本文や会話の id を写さない", () => {
+  const c = cv(1).slice(0, 8);
+  const rows = [row({ source_key: "msg:secret-1", turn_at: iso(T0), direction_detail: later("interested", "estimate"), outcome: { at: iso(T0) } })];
+  const q = mapMetricRows(mapCheckOf(rows, [turn({ conv: c, at: iso(T0) })])!);
+  const names = q.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(names.every((n) => n.startsWith("backdata:map:")));
+  assert.deepEqual(names, Object.values(MAP_METRIC), "記録のある日は 12行（並びも名の表と同じ）");
+  assert.ok(q.every((r) => r.detail.version === "map-check@1"));
+  const js = JSON.stringify(q);
+  assert.ok(!js.includes("secret") && !js.includes(cv(1)), "鍵・会話の id は写さない");
+});
+
+// ─── 赤の線 ─────────────────
+const R = (metric: string, value: number, n: number, detail: Record<string, unknown> = {}, day = "2026-12-28"): BackdataMetricRow => ({ day, metric, value, n, detail });
+const greenRows = (): BackdataMetricRow[] => [
+  R(MAP_METRIC.noNode, 2, 1290, { no_node: 26 }), R(MAP_METRIC.noSub, 20, 1178, { no_sub: 235 }), R(MAP_METRIC.subMismatch, 10, 808, { mismatch: 81 }),
+  R(MAP_METRIC.nodesNoSub, 0, 12, { todo: [] }), R(MAP_METRIC.unknownNames, 0, 1578), R(MAP_METRIC.thin, 54.1, 109, { rows: 1178, thin_rows: 235, thin_rows_pct: 20, thin_n: 5 }),
+  R(MAP_METRIC.goalFront, 25, 25, { record: { total: 25, in_table: 25, missing: 0 } }), R(MAP_METRIC.next1, 40.7, 939, { naive: 36.2 }), R(MAP_METRIC.next2, 30.2, 595, { naive: 30.1 }),
+  R(MAP_METRIC.reach, 50.3, 937), R(MAP_METRIC.farMatch, 0, 1560), R(MAP_METRIC.unmatched, 18, 1578),
+];
+const swap = (k: string, f: (r: BackdataMetricRow) => BackdataMetricRow) => greenRows().map((r) => (r.metric === k ? f(r) : r));
+t("赤の線の境目: 線ちょうどは緑・越えたら赤（駅なし 2%・細かい状態なし 20%・置けない 10%・細い枝の番 20%）", () => {
+  assert.deepEqual(mapRedOf(greenRows(), []), { red: false, reasons: [], rows: 12 });
+  const cases: Array<[string, (r: BackdataMetricRow) => BackdataMetricRow, RegExp]> = [
+    [MAP_METRIC.noNode, (r) => ({ ...r, value: 2.1 }), /駅の無い番 2\.1%.*線 2%/],
+    [MAP_METRIC.noSub, (r) => ({ ...r, value: 20.1 }), /細かい状態の無い番 20\.1%.*線 20%/],
+    [MAP_METRIC.subMismatch, (r) => ({ ...r, value: 10.1 }), /置けない状態 10\.1%.*線 10%/],
+    [MAP_METRIC.thin, (r) => ({ ...r, detail: { ...r.detail, thin_rows_pct: 20.1 } }), /細い枝（5番未満）にいる番 20\.1%/],
+  ];
+  for (const [k, f, re] of cases) { const x = mapRedOf(swap(k, f), []); assert.equal(x.red, true, k); assert.equal(x.reasons.length, 1, k); assert.match(x.reasons[0], re); }
+  assert.deepEqual([MAP_RED_LINE.noNodePct, MAP_RED_LINE.noSubPct, MAP_RED_LINE.mismatchPct, MAP_RED_LINE.thinRowsPct, MAP_RED_LINE.nextMinN], [2, 20, 10, 20, 50]);
+});
+t("赤の線: 状態の無い駅 1以上・名前 1以上・ゴールの手前の抜け 1以上・送信から離れた結び 1以上・分母 0 の行は当てない", () => {
+  const one = (k: string, f: (r: BackdataMetricRow) => BackdataMetricRow) => mapRedOf(swap(k, f), []);
+  assert.match(one(MAP_METRIC.nodesNoSub, (r) => ({ ...r, value: 1, detail: { todo: ["pickup"] } })).reasons.join(), /細かい状態の無い駅 1（pickup/);
+  assert.match(one(MAP_METRIC.unknownNames, (r) => ({ ...r, value: 1 })).reasons.join(), /正本に無い名前の行 1/);
+  assert.match(one(MAP_METRIC.goalFront, (r) => ({ ...r, detail: { record: { total: 25, missing: 1 } } })).reasons.join(), /25 のうち表に無い番 1/);
+  assert.equal(one(MAP_METRIC.goalFront, (r) => ({ ...r, detail: { record: null } })).red, false, "記録の無い日は抜けを当てない");
+  assert.match(one(MAP_METRIC.farMatch, (r) => ({ ...r, value: 1 })).reasons.join(), /送信から2分より離れた記録の番に結んだ行 1/);
+  assert.equal(one(MAP_METRIC.noNode, (r) => ({ ...r, value: 50, n: 0 })).red, false, "分母 0");
+  assert.equal(one(MAP_METRIC.noSub, (r) => ({ ...r, value: 50, n: 0 })).red, false, "分母 0");
+  assert.equal(one(MAP_METRIC.subMismatch, (r) => ({ ...r, value: 50, n: 0 })).red, false, "分母 0");
+  assert.equal(one(MAP_METRIC.thin, (r) => ({ ...r, detail: { ...r.detail, rows: 0, thin_rows_pct: 90 } })).red, false, "分母 0");
+});
+t("赤の線: 次の駅は細かい段が素朴な基準（駅だけ・その会話を除く）を上回らなければ赤（同じでも赤）・分母 50 未満は比べない", () => {
+  const nx = (value: number, n: number, naive: unknown) => mapRedOf(swap(MAP_METRIC.next2, (r) => ({ ...r, value, n, detail: { naive } })), []);
+  assert.equal(nx(30.2, 595, 30.1).red, false);
+  assert.match(nx(30.1, 595, 30.1).reasons.join(), /2手先の次の駅の当たり: 細かい段 30\.1% が素朴な基準（駅だけ）30\.1% を上回らない（595番/);
+  assert.equal(nx(28.1, 49, 30.1).red, false, "分母 49");
+  assert.equal(nx(28.1, 50, 30.1).red, true, "分母 50");
+  assert.equal(nx(28.1, 595, undefined).red, false, "素朴な基準の無い行は比べない");
+  assert.match(mapRedOf(swap(MAP_METRIC.next1, (r) => ({ ...r, value: 36.2 })), []).reasons.join(), /1手先/);
+});
+t("赤の線: 記録の番に当たらない行は前の日（前の7日の一番新しい日）より増えたら赤・同じは緑・前の日の行が無い朝は比べない・同じ日の行は前の日にしない", () => {
+  const um = (v: number) => swap(MAP_METRIC.unmatched, (r) => ({ ...r, value: v }));
+  const prev = [{ day: "2026-12-26", metric: MAP_METRIC.unmatched, value: 30 }, { day: "2026-12-27", metric: MAP_METRIC.unmatched, value: 18 }];
+  assert.equal(mapRedOf(um(18), prev).red, false);
+  assert.match(mapRedOf(um(19), prev).reasons.join(), /記録の番に当たらない行 19（前の日 2026-12-27 の 18 より増えた）/);
+  assert.equal(mapRedOf(um(19), []).red, false, "前の日の行が無い");
+  assert.equal(mapRedOf(um(19), [{ day: "2026-12-28", metric: MAP_METRIC.unmatched, value: 1 }]).red, false, "同じ日の行は前の日ではない");
+});
+t("12/28 03時の本番の形: 駅なし・細かい状態なし・置けない状態・状態の無い駅・ゴールの手前・2手先の6つで赤（1手先・名前・細い枝・離れた結び・当たらない行は緑）", () => {
+  const live: BackdataMetricRow[] = [
+    R(MAP_METRIC.noNode, 8.7, 1290, { no_node: 112, record_has_station: 89 }), R(MAP_METRIC.noSub, 31.4, 1178, { no_sub: 370 }), R(MAP_METRIC.subMismatch, 46.3, 808, { mismatch: 374 }),
+    R(MAP_METRIC.nodesNoSub, 4, 12, { todo: ["inquiry", "pickup", "viewing_scheduled", "viewed"] }), R(MAP_METRIC.unknownNames, 0, 1578), R(MAP_METRIC.thin, 54.1, 109, { rows: 1178, thin_rows: 125, thin_rows_pct: 10.6, thin_n: 5 }),
+    R(MAP_METRIC.goalFront, 16, 25, { record: { total: 25, in_table: 18, missing: 7 } }), R(MAP_METRIC.next1, 40.7, 939, { naive: 36.2 }), R(MAP_METRIC.next2, 28.1, 595, { naive: 30.1 }),
+    R(MAP_METRIC.reach, 50.3, 937), R(MAP_METRIC.farMatch, 0, 1560), R(MAP_METRIC.unmatched, 18, 1578),
+  ];
+  const r = mapRedOf(live, []);
+  assert.equal(r.reasons.length, 6, r.reasons.join("|"));
+  assert.match(r.reasons.join("／"), /駅の無い番 8\.7%（112\/1290・線 2%・記録には駅がある番 89）.*細かい状態の無い番 31\.4%.*置けない状態 46\.3%.*細かい状態の無い駅 4（inquiry・pickup・viewing_scheduled・viewed.*表に無い番 7.*2手先/);
+  const v = mapFlowVerdict({ today: "2026-12-28", latest: live, prev: [] });
+  assert.equal(v.state, "bad");
+});
+t("流れの点検の判定: 集めていない・読めない・map の行が無い日は ？（止まりの赤は backdata_turns）・緑は数を出す", () => {
+  assert.equal(mapFlowVerdict(undefined).state, "unknown");
+  assert.equal(mapFlowVerdict(null).state, "unknown");
+  const old = mapFlowVerdict({ today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578)], prev: [] });
+  assert.deepEqual([old.state, /backdata:map:\* が無い/.test(old.why)], ["unknown", true]);
+  const g = mapFlowVerdict({ today: "2026-12-28", latest: [R("backdata:rows", 1578, 1578), ...greenRows()], prev: [] });
+  assert.equal(g.state, "ok");
+  assert.match(g.why, /^2026-12-28: 駅なし 2%・細かい状態なし 20%・置けない状態 10%・1手先 40\.7%（素朴 36\.2%）・2手先 30\.2%（素朴 30\.1%）$/);
+});
+
+// ─── 配線 ─────────────────
+t("配線: backdataCheckOf が map を数え、backdataQualityRows が backdata:map:* を足す（名前は全部で1つずつ・表が空の日は書かない）・朝の点検は記録の駅を渡し判定を出す", () => {
+  const rows = [{ ...row({ source_key: "msg:1", turn_at: iso(T0), direction_detail: later("interested", "estimate") }), backdata_at: iso(T0 + D), backdata_src: "x" } as CheckRow];
+  const c = backdataCheckOf({ rows, ownerTurns: [{ conv: cv(1).slice(0, 8), at: iso(T0), station: "proposing", scope: "in", joined: "first", writerSrc: "device" }], deals: new Map(), nowMs: T0 + 2 * D });
+  assert.ok(c.map && c.map.unmatched && c.map.unmatched.unmatched === 0);
+  const q = backdataQualityRows(c, "2026-12-28");
+  const names = q.map((r) => r.metric);
+  assert.equal(new Set(names).size, names.length, "1回の upsert に同じ metric が2行あると書き込みが落ちる");
+  assert.equal(names.filter((n) => n.startsWith("backdata:map:")).length, 12);
+  assert.ok(q.filter((r) => r.metric.startsWith("backdata:map:")).every((r) => r.source === "audit-backdata-daily" && r.scope === "all" && r.day === "2026-12-28"));
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: [], ownerTurns: null, deals: new Map(), nowMs: T0 }), "2026-12-28").some((r) => r.metric.startsWith("backdata:map:")), false);
+  const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
+  assert.ok(/station: o\.station \}/.test(audit), "朝の点検が記録の番の駅を渡す");
+  assert.ok(/mapFlowVerdict\(\{ today: day, latest: q,/.test(audit), "朝の点検が書く前の数で判定を出す");
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);
