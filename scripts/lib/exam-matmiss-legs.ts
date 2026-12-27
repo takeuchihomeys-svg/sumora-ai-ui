@@ -10,11 +10,17 @@
 //      その写しの日にその問題が初めて流れた時にでき、依頼の後に解く（係の nearResolveHook）＝同じ写しの日の後の脚だけ材料が揃う。
 //      12/24〜12/27 の exam-night の matmiss.json 25本のうち欠けのある10本は全部最初の脚（後の脚は全部 0）。
 //      入口: brain-exam の <label>.matmiss.json（写しを使う回は欠け 0 でも書く）と <label>.jsonl（流れた問題＝error の無い行）。
-//      出口: quality_daily（day＝晩の鍵＝依頼を始めた時の JST 日付を12時で切った日・metric exam_matmiss:leg・scope＝脚の label・同じ脚は上書き）。
+//      出口: quality_daily（day＝晩の鍵＝依頼を始めた時の JST 日付を12時で切った日・metric exam_matmiss:leg:<係の通り道>・scope all・
+//      1晩1通り道1行の detail.legs に脚を label で足す・同じ脚は上書き）。
 //      例外: 写しを使わない回（matmiss.json が無い）は書かない・下ごしらえ（-prep…）と入力の下見（-probe-off/on）は比べる脚でないので書かない・
 //      依頼を始めるより前に書かれた matmiss.json（前の回の残り）は書かない。
-//   ③入れ物: quality_daily の1行（value＝欠けた回・n＝欠けた問題の数・detail＝依頼・写しの日・流れた問題・問題ごとの欠けと読みの名）。新しい列は足さない（DDL なし）。
+//   ③入れ物: quality_daily の1行（value＝欠けた脚・n＝脚・detail.legs＝脚ごとの依頼・写しの日・流れた問題・問題ごとの欠けと読みの名）。新しい列は足さない（DDL なし）。
 //      流れの点検は DB の1回の読み（4晩・頁で全部）だけ＝results の一覧は読まない。
+//   2026-12-27 作業員W2（統括役 12/27 10:15「scope＝脚の label で書いているので毎回断られる」・係のログ 09:58「quality_daily_scope_chk」）:
+//      前の形は scope に脚の label を入れていた＝DB の CHECK（scope は takeuchi・all・draft・employee の4つだけ・quality-daily-scope.ts）に毎回弾かれた。
+//      今の形: scope は all の1つ・metric は係の通り道ごとの固定の名（main＝run.lock・remote-<n>＝run-remote-<n>.lock・runner-lock.lockNameOf と同じ読み）・
+//      脚は detail.legs に label で足す（読んで足して書く＝1本の通り道は依頼を1本ずつ流すので取り合わない・同じ係の中の書きは順に並べる）。
+//      脚ごとに metric の名を作らない（整理の点検「7日書かれていない物差しの名前」が毎晩増える）。書く前に qualityDailyRowProblems で照らす（外れたら書かない）。
 //   ④片方の脚だけ: 同じ晩・同じ写しの日に同じ問題を流した脚のうち、欠けた脚と欠けずに流れた脚の両方がある問題（先に流れた脚だけ材料が無い＝比べが不公平）。
 //      どの脚でも欠けた問題・1本だけ流れて欠けた問題は数だけ出す（赤にしない＝下ごしらえで作れない物の候補）。
 //      片方の脚だけでも、欠けた読みが書き方の例だけの問題は「作れない物」（下書きの道で決まる＝LLM を呼ばない下ごしらえでは作れない）として別に数え、赤にしない。
@@ -25,13 +31,27 @@ import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { nightKeyOf } from "./exam-night-jobs";
+import { qualityDailyRowProblems } from "./quality-daily-scope";
 
 type Env = Record<string, string | undefined>;
 const H = 3_600_000, D = 24 * H;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** 物差しの名の頭（1行の metric は `${MATMISS_LEG_METRIC}:<係の通り道>`） */
 export const MATMISS_LEG_METRIC = "exam_matmiss:leg";
+/** scope は quality_daily_scope_chk の通す all だけ（脚や通り道の名は metric と detail に入れる） */
+export const MATMISS_LEG_SCOPE = "all";
 export const MATMISS_LEG_SOURCE = "scripts/exam-conductor.ts（#1698 頼み5・係が依頼の終わりに脚ごとの鍵が要る読みの欠けを書く）";
+/** 係の通り道（純関数・runner-lock.lockNameOf と同じ読み）: --remote でない係＝main（run.lock）・--remote＝remote-<lane>（1〜9・それ以外は 1） */
+export function matMissLaneOf(remote: boolean, lane?: string | null): string {
+  if (!remote) return "main";
+  const n = String(lane ?? "1").trim();
+  return `remote-${/^[1-9]$/.test(n) ? n : "1"}`;
+}
+/** 通り道の名簿（固定・読む側はこの名の行だけ読む） */
+export const MATMISS_LEG_LANES: ReadonlyArray<string> = ["main", ...Array.from({ length: 9 }, (_, i) => `remote-${i + 1}`)];
+export function matMissLegMetricOf(lane: string): string { return `${MATMISS_LEG_METRIC}:${lane}`; }
+export const MATMISS_LEG_METRICS: ReadonlyArray<string> = MATMISS_LEG_LANES.map(matMissLegMetricOf);
 /** 下ごしらえ（LLM を呼ばない回）では作れない読み: 書き方の例は下書きの道で決まる（exam-near-prep の pendingByName の注と同じ） */
 export const PREP_UNMAKEABLE_READS: ReadonlySet<string> = new Set(["takeuchi_compose_examples"]);
 /** 判定する晩: その晩の始まり（JST 22時）からこの時間を過ぎたら、その晩を「前の晩」として見る（JST 4時・朝の流れの点検はその晩を見る） */
@@ -110,10 +130,15 @@ export type MatMissLegDetail = {
   /** 問題ごとの欠けた読みの名（12/27 からの brain-exam だけ・古い回は空） */ missNames: Record<string, Record<string, number>>;
   unknown: number; keyed: Record<string, number>;
 };
-export type MatMissLegQualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: MatMissLegDetail };
+/** 1つの脚（1晩1通り道の行の detail.legs の1つになる・skip＝欠けた回・problems＝欠けた問題の数） */
+export type MatMissLegRec = { night: string; label: string; skip: number; problems: number; detail: MatMissLegDetail };
+/** 1晩1通り道の行の detail（legs は脚の label ごと・同じ label は上書き） */
+export type MatMissLaneLeg = MatMissLegDetail & { skip: number; problems: number };
+export type MatMissLaneDetail = { lane: string; at: string; legs: Record<string, MatMissLaneLeg> };
+export type MatMissLaneQualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: MatMissLaneDetail };
 
-/** 1つの脚の quality_daily の行（純関数）。file は <label>.matmiss.json を JSON で読んだ物（形が違う・無い＝null）。写しの日は file.day（12/27 から）か依頼の env の日 */
-export function matMissLegRowOf(o: { label: string; job: string; night: string; file: unknown; ranIds: ReadonlyArray<string>; snapDayFallback?: string | null }): MatMissLegQualityRow | null {
+/** 1つの脚（純関数）。file は <label>.matmiss.json を JSON で読んだ物（形が違う・無い＝null）。写しの日は file.day（12/27 から）か依頼の env の日 */
+export function matMissLegRowOf(o: { label: string; job: string; night: string; file: unknown; ranIds: ReadonlyArray<string>; snapDayFallback?: string | null }): MatMissLegRec | null {
   if (!isObj(o.file) || !o.label || !DAY_RE.test(o.night ?? "")) return null;
   const f = o.file;
   const miss: Record<string, number> = {};
@@ -124,7 +149,7 @@ export function matMissLegRowOf(o: { label: string; job: string; night: string; 
   const snapDay = typeof f.day === "string" && DAY_RE.test(f.day) ? f.day : o.snapDayFallback && DAY_RE.test(o.snapDayFallback) ? o.snapDayFallback : null;
   const ranIds = [...new Set((o.ranIds ?? []).filter((x): x is string => typeof x === "string" && !!x))];
   return {
-    day: o.night, metric: MATMISS_LEG_METRIC, scope: o.label, value: num(f.skip), n: Object.keys(miss).length, source: MATMISS_LEG_SOURCE,
+    night: o.night, label: o.label, skip: num(f.skip), problems: Object.keys(miss).length,
     detail: { job: o.job, snapDay, at: typeof f.at === "string" ? f.at : null, ran: ranIds.length, ranIds, miss, missNames, unknown, keyed: posCounts(f.keyed) },
   };
 }
@@ -133,10 +158,10 @@ export function matMissLegRowOf(o: { label: string; job: string; night: string; 
  * 依頼の終わりに脚を集める（結果の置き場の一覧1回・脚ごとに matmiss.json と jsonl を読む）。
  *   t0（依頼を始めた時）より前に書かれた matmiss.json は前の回の残り＝書かない（stale に名前だけ）
  */
-export function collectJobMatMissLegs(o: { resultsDir: string; jobLabel: string; cmdLabels: ReadonlyArray<string>; t0: number; snapDayFallback: string | null }): { rows: MatMissLegQualityRow[]; stale: string[] } {
+export function collectJobMatMissLegs(o: { resultsDir: string; jobLabel: string; cmdLabels: ReadonlyArray<string>; t0: number; snapDayFallback: string | null }): { rows: MatMissLegRec[]; stale: string[] } {
   let names: string[] = [];
   try { names = readdirSync(o.resultsDir).filter((n) => n.endsWith(".matmiss.json")); } catch { return { rows: [], stale: [] }; }
-  const rows: MatMissLegQualityRow[] = [], stale: string[] = [];
+  const rows: MatMissLegRec[] = [], stale: string[] = [];
   const night = nightKeyOf(o.t0);
   for (const lb of jobLegLabelsOf({ jobLabel: o.jobLabel, cmdLabels: o.cmdLabels, names })) {
     const f = join(o.resultsDir, `${lb}.matmiss.json`);
@@ -151,17 +176,57 @@ export function collectJobMatMissLegs(o: { resultsDir: string; jobLabel: string;
   return { rows, stale };
 }
 
-/** 書く（quality_daily に upsert・同じ晩の同じ脚は上書き）。行が無ければ書かない */
-export async function writeMatMissLegs(sb: SupabaseClient, rows: ReadonlyArray<MatMissLegQualityRow>): Promise<{ ok: boolean; n: number; error?: string }> {
-  if (!rows.length) return { ok: true, n: 0 };
-  const { error } = await sb.from("quality_daily").upsert(rows.map((r) => ({ ...r })), { onConflict: "day,metric,scope" });
-  return error ? { ok: false, n: 0, error: error.message } : { ok: true, n: rows.length };
+/**
+ * 1晩1通り道の行（純関数）: 前の行の detail（無い・形の違う物は空）の legs に脚を label で足す（同じ label は上書き・ほかの脚は残す）。
+ *   value＝欠けた脚・n＝脚。scope は all だけ（quality_daily_scope_chk）
+ */
+export function matMissLaneRowOf(o: { lane: string; night: string; prev: unknown; legs: ReadonlyArray<MatMissLegRec>; nowIso: string }): MatMissLaneQualityRow {
+  const legs: Record<string, MatMissLaneLeg> = {};
+  const prev = o.prev;
+  const pl: Record<string, unknown> = isObj(prev) && isObj(prev.legs) ? prev.legs : {};
+  for (const [lb, d] of Object.entries(pl)) if (lb && isObj(d)) legs[lb] = d as unknown as MatMissLaneLeg;
+  for (const l of o.legs) if (l.night === o.night && l.label) legs[l.label] = { ...l.detail, skip: l.skip, problems: l.problems };
+  const all = Object.values(legs);
+  return {
+    day: o.night, metric: matMissLegMetricOf(o.lane), scope: MATMISS_LEG_SCOPE, value: all.filter((d) => num(d.problems) > 0).length, n: all.length, source: MATMISS_LEG_SOURCE,
+    detail: { lane: o.lane, at: o.nowIso, legs },
+  };
+}
+
+/** 同じ係（1つの流す役）の中の書きを順に並べる（読んで足して書くの間に、同じ通り道の次の書きが入らない） */
+let laneWriteChain: Promise<unknown> = Promise.resolve();
+/**
+ * 書く（1晩1通り道1行: 前の行を読む → 脚を label で足す → 書く前の照らし → upsert）。脚が無ければ DB を呼ばない。
+ *   前の行を読めない時は上書きしない（ok=false・先に書いた脚を消さない）。照らしで外れた行は書かない（ok=false）
+ */
+export function writeMatMissLegs(sb: SupabaseClient, legs: ReadonlyArray<MatMissLegRec>, lane: string, o: { nowIso?: string } = {}): Promise<{ ok: boolean; n: number; error?: string }> {
+  const run = async (): Promise<{ ok: boolean; n: number; error?: string }> => {
+    if (!legs.length) return { ok: true, n: 0 };
+    if (!MATMISS_LEG_LANES.includes(lane)) return { ok: false, n: 0, error: `知らない係の通り道（${lane}）` };
+    const metric = matMissLegMetricOf(lane);
+    let n = 0;
+    for (const night of [...new Set(legs.map((l) => l.night))].sort()) {
+      const mine = legs.filter((l) => l.night === night);
+      const { data, error } = await sb.from("quality_daily").select("detail").eq("day", night).eq("metric", metric).eq("scope", MATMISS_LEG_SCOPE).maybeSingle();
+      if (error) return { ok: false, n, error: `前の行を読めない（${error.message}）＝上書きしない` };
+      const row = matMissLaneRowOf({ lane, night, prev: (data as { detail?: unknown } | null)?.detail ?? null, legs: mine, nowIso: o.nowIso ?? new Date().toISOString() });
+      const pr = qualityDailyRowProblems([row]);
+      if (pr.badScope.length || pr.dupKeys.length) return { ok: false, n, error: `書く前の照らしで止めた（scope の外 ${pr.badScope.join("・") || "なし"}・重なり ${pr.dupKeys.length}）` };
+      const { error: we } = await sb.from("quality_daily").upsert([{ ...row }], { onConflict: "day,metric,scope" });
+      if (we) return { ok: false, n, error: we.message };
+      n += mine.length;
+    }
+    return { ok: true, n };
+  };
+  const p = laneWriteChain.then(run, run);
+  laneWriteChain = p.catch(() => undefined);
+  return p;
 }
 
 /** 係のログの1行（純関数） */
-export function matMissLegsLogLine(rows: ReadonlyArray<MatMissLegQualityRow>, stale: ReadonlyArray<string>): string {
-  const miss = rows.filter((r) => r.n > 0);
-  const body = rows.length ? `${rows.length}脚（欠けた脚 ${miss.length}${miss.length ? `: ${miss.slice(0, 4).map((r) => `${r.scope} ${r.value}回/${r.n}問`).join("・")}${miss.length > 4 ? ` ほか${miss.length - 4}` : ""}` : ""}）` : "脚なし";
+export function matMissLegsLogLine(rows: ReadonlyArray<MatMissLegRec>, stale: ReadonlyArray<string>): string {
+  const miss = rows.filter((r) => r.problems > 0);
+  const body = rows.length ? `${rows.length}脚（欠けた脚 ${miss.length}${miss.length ? `: ${miss.slice(0, 4).map((r) => `${r.label} ${r.skip}回/${r.problems}問`).join("・")}${miss.length > 4 ? ` ほか${miss.length - 4}` : ""}` : ""}）` : "脚なし";
   return `脚ごとの鍵が要る読みの欠け（#1698 頼み5・quality_daily ${MATMISS_LEG_METRIC}）: ${body}${stale.length ? `・前の回の残りで書かない ${stale.length}（${stale.slice(0, 3).join("・")}）` : ""}`;
 }
 
@@ -171,19 +236,33 @@ export type MatMissLeg = { night: string; label: string; job: string | null; sna
 /** nights＝行のある晩（新しい順） */
 export type MatMissLegsFact = { nights: string[]; legs: MatMissLeg[] };
 
-/** DB の行を流れの点検の形に（純関数・形の違う行は飛ばす） */
+/**
+ * DB の行（1晩1通り道・detail.legs に脚）を流れの点検の形に（純関数・形の違う行と脚は飛ばす）。
+ *   同じ晩の同じ脚が2つの通り道の行にある時（係を替えて流し直した等）は、脚の at が新しい方を使う
+ */
 export function matMissLegsFactOf(rows: ReadonlyArray<unknown>): MatMissLegsFact {
-  const legs: MatMissLeg[] = [];
+  const byKey = new Map<string, { leg: MatMissLeg; at: string }>();
   for (const r of Array.isArray(rows) ? rows : []) {
-    if (!isObj(r) || typeof r.day !== "string" || !DAY_RE.test(r.day) || typeof r.scope !== "string" || !r.scope) continue;
-    const d: Record<string, unknown> = isObj(r.detail) ? r.detail : {};
-    const ranIds = Array.isArray(d.ranIds) ? d.ranIds.filter((x): x is string => typeof x === "string" && !!x) : [];
-    const missNames: Record<string, Record<string, number>> = {};
-    if (isObj(d.missNames)) for (const [pid, m] of Object.entries(d.missNames)) { const c = posCounts(m); if (Object.keys(c).length) missNames[pid] = c; }
-    const miss = posCounts(d.miss);
-    delete miss["?"];
-    legs.push({ night: r.day, label: r.scope, job: typeof d.job === "string" ? d.job : null, snapDay: typeof d.snapDay === "string" && DAY_RE.test(d.snapDay) ? d.snapDay : null, ranIds, miss, missNames });
+    if (!isObj(r) || typeof r.day !== "string" || !DAY_RE.test(r.day)) continue;
+    const det = r.detail;
+    const ls: Record<string, unknown> | null = isObj(det) && isObj(det.legs) ? det.legs : null;
+    if (!ls) continue;
+    for (const [label, dv] of Object.entries(ls)) {
+      if (!label || !isObj(dv)) continue;
+      const d = dv;
+      const ranIds = Array.isArray(d.ranIds) ? d.ranIds.filter((x): x is string => typeof x === "string" && !!x) : [];
+      const missNames: Record<string, Record<string, number>> = {};
+      if (isObj(d.missNames)) for (const [pid, m] of Object.entries(d.missNames)) { const c = posCounts(m); if (Object.keys(c).length) missNames[pid] = c; }
+      const miss = posCounts(d.miss);
+      delete miss["?"];
+      const leg: MatMissLeg = { night: r.day, label, job: typeof d.job === "string" ? d.job : null, snapDay: typeof d.snapDay === "string" && DAY_RE.test(d.snapDay) ? d.snapDay : null, ranIds, miss, missNames };
+      const at = typeof d.at === "string" ? d.at : "";
+      const k = `${r.day}|${label}`;
+      const cur = byKey.get(k);
+      if (!cur || at > cur.at) byKey.set(k, { leg, at });
+    }
   }
+  const legs = [...byKey.values()].map((x) => x.leg);
   return { nights: [...new Set(legs.map((l) => l.night))].sort().reverse(), legs };
 }
 
@@ -193,10 +272,10 @@ export function judgedMatMissNight(nowMs: number): string {
   return nowMs >= Date.parse(`${k}T13:00:00Z`) + MATMISS_JUDGE_AFTER_H * H ? k : shiftDay(k, -1);
 }
 
-/** DB から読む（quality_daily exam_matmiss:leg・判定する晩とその前の晩・頁で全部）。読めなければ null（＝？） */
+/** DB から読む（quality_daily の通り道の名簿の名・scope all・判定する晩とその前の晩・頁で全部）。読めなければ null（＝？） */
 export async function matMissLegFacts(sb: SupabaseClient, nowMs: number): Promise<MatMissLegsFact | null> {
   const from = shiftDay(judgedMatMissNight(nowMs), -(MATMISS_READ_NIGHTS - 1));
-  const { data, error } = await fetchAllRowsResult<{ day: string; scope: string; detail: unknown }>((a, b) => sb.from("quality_daily").select("day, scope, detail").eq("metric", MATMISS_LEG_METRIC).gte("day", from).order("day", { ascending: false }).order("id").range(a, b), { label: "flow exam_matmiss:leg", enabled: true });
+  const { data, error } = await fetchAllRowsResult<{ day: string; metric: string; detail: unknown }>((a, b) => sb.from("quality_daily").select("day, metric, detail").in("metric", [...MATMISS_LEG_METRICS]).eq("scope", MATMISS_LEG_SCOPE).gte("day", from).order("day", { ascending: false }).order("id").range(a, b), { label: "flow exam_matmiss:leg", enabled: true });
   if (error) return null;
   return matMissLegsFactOf(data ?? []);
 }

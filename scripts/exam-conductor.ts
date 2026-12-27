@@ -40,7 +40,7 @@ import { notOnMorningDue } from "./lib/not-on-subdivide"; // 2026-12-02 作業�
 import { pendingCounts, decideNearResolve, LEAK_STOP_FILE, isExamJob, ownerBaseDue, selfImproveRunDue, selfImproveTryMark, selfImproveDoneMark, SELF_IMPROVE_MAX_TRIES, SELF_IMPROVE_RETRY_GAP_MIN, type SelfImproveMark } from "./lib/exam-near-hook";
 import { listPending, decideMaterialGate } from "./lib/exam-near-pending"; // 2026-12-24 作業員W2（#1669 ②）: 流す直前の材料の関所
 import { decideJobNearPrep, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobPrepLabelOf, jobPrepLine, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, ranFromNotes, readNearRan, readPrepOutcome, readTableNotesIn, snapDayOf } from "./lib/exam-near-prep"; // 2026-12-27 作業員W2（#1698 頼み2）: 依頼の下ごしらえ
-import { cmdLabelsOf, collectJobMatMissLegs, matMissLegsLogLine, matMissLegsOn, writeMatMissLegs } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 依頼の終わりに脚ごとの鍵が要る読みの欠けを quality_daily へ
+import { cmdLabelsOf, collectJobMatMissLegs, matMissLaneOf, matMissLegsLogLine, matMissLegsOn, writeMatMissLegs } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 依頼の終わりに脚ごとの鍵が要る読みの欠けを quality_daily へ
 import { realPartUsd } from "./lib/exam-openai-spare"; // 2026-12-25 作業員W2（#1680）: 晩の上限は OpenAI の余りの分を引いて数える
 import { missingJobEnvNames, envGateStopLine, envGateAnomalyRow, writeEnvGateAnomaly, resolveEnvGateAnomalies } from "./lib/runner-env-gate"; // 2026-12-24 作業員W1: 晩と朝の仕事の前の鍵の関所（名前だけ）
 import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
@@ -1414,8 +1414,10 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
     log(`  DBへの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`);
   }
   // 2026-12-27 作業員W2（#1698 頼み5・統括役 12/27 6時台「依頼ごとの鍵が要る読みの欠け（matmiss の skip と問題の数）を、係が exam_runs か quality_daily に残してください」）:
-  //   脚ごとの <label>.matmiss.json（写しの日・問題ごとの欠けと読みの名）と <label>.jsonl（流れた問題）を、依頼の終わりに quality_daily exam_matmiss:leg へ1脚1行
-  //   （流れの点検の exam_matmiss_one_leg が DB だけ読んで「前の晩に片方の脚だけ欠けた問題」を数える・scripts/lib/exam-matmiss-legs.ts）。exam_runs が書けなくても書く・止める EXAM_MATMISS_LEGS=off
+  //   脚ごとの <label>.matmiss.json（写しの日・問題ごとの欠けと読みの名）と <label>.jsonl（流れた問題）を、依頼の終わりに quality_daily exam_matmiss:leg:<係の通り道> の
+  //   1晩1行（scope all・detail.legs に脚を label で足す）へ（流れの点検の exam_matmiss_one_leg が DB だけ読んで「前の晩に片方の脚だけ欠けた問題」を数える・
+  //   scripts/lib/exam-matmiss-legs.ts）。exam_runs が書けなくても書く・止める EXAM_MATMISS_LEGS=off
+  //   2026-12-27 作業員W2（統括役 12/27 10:15）: 前は scope＝脚の label で quality_daily_scope_chk に毎回弾かれた（係のログ 09:58）＝通り道は係の起動の --remote と --lane から
   const t0 = runStartMs.get(j.label);
   runStartMs.delete(j.label);
   if (t0 != null && j.cwd && matMissLegsOn(process.env)) {
@@ -1426,7 +1428,8 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
       if (legs.rows.length) {
         void (async () => {
           refreshServiceKey("脚ごとの欠けを DB に残す前");
-          const w = await writeMatMissLegs(db() as never, legs.rows);
+          const lane = matMissLaneOf(flag("remote"), arg("lane") || undefined);
+          const w = await writeMatMissLegs(db() as never, legs.rows, lane);
           log(w.ok ? `  DBにも残しました（quality_daily exam_matmiss:leg・${w.n}脚）` : `  脚ごとの欠けを DB に残せません（${w.error}）※ファイルには残っています`);
         })().catch((e) => log(`  脚ごとの欠けの保存を飛ばしました（${e instanceof Error ? e.message : String(e)}）`));
       }

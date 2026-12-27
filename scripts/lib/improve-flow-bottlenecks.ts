@@ -1843,9 +1843,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   どの脚でも欠けた・1本だけ流れて欠けた・欠けた読みが書き方の例だけ（下ごしらえで作れない物）は数だけ出す。置き場所: 全部の記録の物差しの行の後・研究の型の行（配列の最後）の前
     id: "exam_matmiss_one_leg",
     label: "前の晩の組の試験で、片方の脚だけ鍵が要る読みが欠けた問題が 0（先に流れた脚だけ材料が無い比べが無い）",
-    must: `判定する晩（JST 4時からその晩・それまでは前の晩）の quality_daily ${MATMISS_LEG_METRIC} の脚のうち、同じ写しの日に同じ問題を流した脚で、欠けた脚と欠けずに流れた脚の両方がある問題が 0（欠けた読みが書き方の例だけの問題は作れない物として数えない）`,
+    must: `判定する晩（JST 4時からその晩・それまでは前の晩）の quality_daily ${MATMISS_LEG_METRIC}:<係の通り道>（scope all・1晩1行の detail.legs）の脚のうち、同じ写しの日に同じ問題を流した脚で、欠けた脚と欠けずに流れた脚の両方がある問題が 0（欠けた読みが書き方の例だけの問題は作れない物として数えない）`,
     owner: "作業員W2",
-    next: "赤: 例に出た脚の依頼（係の conductor.log の「近い番の頼みの下ごしらえ（#1698・依頼の env）」の行）で下ごしらえが流れたか・上限で切れたか・EXAM_NEAR_PREP_JOBS=off かを見る（流れていない＝係の版が古い・起動し直していない）。下ごしらえが流れたのに欠けた問題は、欠けた読みの名（detail.missNames）で LLM の答え次第の読みかを分ける。？: 係の版（#1698 頼み5）と EXAM_MATMISS_LEGS を確かめる・写しを使う試験が無かった晩は ？ のまま",
+    next: "赤: 例に出た脚の依頼（係の conductor.log の「近い番の頼みの下ごしらえ（#1698・依頼の env）」の行）で下ごしらえが流れたか・上限で切れたか・EXAM_NEAR_PREP_JOBS=off かを見る（流れていない＝係の版が古い・起動し直していない）。下ごしらえが流れたのに欠けた問題は、欠けた読みの名（detail.legs の脚の missNames）で LLM の答え次第の読みかを分け、下ごしらえのログ（results/near-prep/<依頼>.log）で近い番の意見が end=emb（状況の文の埋め込みが録音に無く読みまで届かない・12/27 tml-off-1227 の6問）かを見る。？: 係の版（#1698 頼み5）と EXAM_MATMISS_LEGS を確かめる・写しを使う試験が無かった晩は ？ のまま",
     kb: ["a42e7458", "9e0ef8e5"],
     ledgerItem: 1698,
     judge: (f) => matMissOneLegVerdict(f.matMissLegs, f.nowMs),
