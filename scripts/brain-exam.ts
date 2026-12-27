@@ -80,6 +80,7 @@ function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
 import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
+import { calibFp } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1874,6 +1875,44 @@ async function judgeCompare(): Promise<void> {
   const t = judgeCost.tier!; if (t.problems) console.log(`tier: 機械 ${t.machine}項目・flash 一致 ${t.flash}・割れて pro ${t.pro}（pro 呼び ${t.proCalls}/${t.problems}答案）・決まらない ${t.unresolved}`);
   const fo = arg("judge-compare-out"); if (fo) writeFileSync(fo, JSON.stringify({ at: new Date().toISOString(), files: JUDGE_COMPARE, acc, tier: t, rows: out }, null, 1));
 }
+// 2026-12-27 作業員W2（台帳 #1931・統括役 12/27 12時台「試験の『依頼』『言ってはいけない事』の判定の係の偏りを、竹内さんの答えで直す（Rogan–Gladen）」）:
+//   判定の係の当てる力を測る口。--judge-calib=<items.jsonl>（scripts/judge-calibration.ts --build が作る・1行＝{cid,id,text}・正の組か負の組かの鍵は入れない＝係は答えを知らずに付ける）
+//   ・答案の判定（judge＝試験と同じ分かれ: EXAM_JUDGE_TIER=on なら段の判定・--judge-repeat）には、文を返信の方向に入れた答案 {reply_mode:"reply", reply_direction:文} を渡す
+//   ・下書きの判定（judgeDraft）には文をそのまま渡す（--judge-calib-which=plan,draft・既定 plan＝12月の試験の判定は 1196行のうち段の判定の答案が 1177行・下書きの判定は 57行）
+//   ・どちらも試験の判定の関数そのもの＝指示文を写さない（brain-exam-rejudge.ts の「写し・変えたら合わせる」の形にしない）
+//   ・問題は試験と同じ（loadProblems→effectiveProblem）・日付はずらさない（文は元の日の実送信から作った物）。印（calibFp）を出し、採点の時に鍵の印と照らす（問題が変わった項目を数えない）
+//   ・出す: --judge-calib-out（1行ずつ足す＝途中で止まっても続きから・済んだ cid は呼ばない）・--judge-calib-max-usd（既定 1.0）を超えたら止める
+const JUDGE_CALIB = arg("judge-calib");
+async function judgeCalib(): Promise<void> {
+  const outFile = arg("judge-calib-out");
+  if (!outFile) throw new Error("--judge-calib-out=<出す所> が要る");
+  if (!existsSync(JUDGE_CALIB)) throw new Error(`較正の組が無い（--judge-calib=${JUDGE_CALIB}）`);
+  const which = new Set((arg("judge-calib-which") || "plan").split(",").map((s) => s.trim()).filter(Boolean));
+  if (!which.size || ![...which].every((w) => w === "plan" || w === "draft")) throw new Error(`--judge-calib-which は plan・draft のどちらか・両方（${[...which].join(",")}）`);
+  const maxUsd = Number(arg("judge-calib-max-usd", "1.0"));
+  if (!(maxUsd > 0)) throw new Error(`--judge-calib-max-usd は正の数（${arg("judge-calib-max-usd")}）`);
+  const probs = new Map(loadProblems().map((p) => [p.id, effectiveProblem(p)]));
+  const items = readFileSync(JUDGE_CALIB, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l) as { cid?: unknown; id?: unknown; text?: unknown }; } catch { return null; } });
+  const done = new Set<string>();
+  if (existsSync(outFile)) for (const l of readFileSync(outFile, "utf8").split("\n")) { if (!l.trim()) continue; try { const j = JSON.parse(l) as { cid?: string }; if (j.cid) done.add(j.cid); } catch { /* 壊れた行は無いものに＝もう一度判定する */ } }
+  mkdirSync(dirname(outFile), { recursive: true });
+  const before = done.size;
+  let n = 0, noProb = 0, bad = 0, fail = 0, stopped = false;
+  for (const it of items) {
+    if (!it || typeof it.cid !== "string" || typeof it.id !== "string" || typeof it.text !== "string" || !it.text.trim()) { bad++; continue; }
+    if (done.has(it.cid)) continue;
+    if (judgeCost.usd >= maxUsd) { stopped = true; break; }
+    const ps = probs.get(it.id);
+    if (!ps) { noProb++; continue; }
+    const plan = which.has("plan") ? await judge(ps, { reply_mode: "reply", reply_direction: it.text }, null, false) : null;
+    const draft = which.has("draft") ? await judgeDraft(ps, it.text) : null;
+    if ((which.has("plan") && !plan) || (which.has("draft") && !draft)) fail++;
+    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp: calibFp(ps), plan: plan ? { asks: plan.asks, route: plan.route, ng: plan.ng } : null, draft: draft ? { code: draft.code, asks: draft.asks, ng: draft.ng } : null })}\n`);
+    done.add(it.cid); n++;
+  }
+  console.log(`判定の係の較正: 今回 ${n}件を判定（前に済み ${before}・問題が無い ${noProb}・形の違う行 ${bad}・判定の失敗 ${fail}）${stopped ? `・⚠ 費用の上限 $${maxUsd} で止めた（続きは同じ行でもう一度）` : ""} → ${outFile}`);
+  console.log(`判定（DeepSeek 直）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}・キャッシュの控えから ${judgeCost.cached}回${judgeCost.tier ? `・段: flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回（${judgeCost.tier.problems}件）` : ""}`);
+}
 const MAIN_WT_CLAIM = `_main-worktree${process.env.EXAM_MAIN_WORKTREE?.trim() ? `-${basename(resolve(process.env.EXAM_MAIN_WORKTREE.trim()))}` : ""}`;
 
 async function main() {
@@ -1881,6 +1920,8 @@ async function main() {
   if (PROBLEMS_PICK.refuse) throw new Error(`回さない: ${PROBLEMS_PICK.refuse}`);
   // 2026-11-11 作業員8: 判定の比べも共通の入口を通す（旧は入口なしで LLM_TEST_MODE の歯止めに全部止められ、0回・失敗 N と出ていた）
   if (JUDGE_COMPARE.length) { const hj = await setupLlmTest(`brain-exam-jc-${LABEL || "judge-compare"}`.slice(0, 60)); try { await judgeCompare(); } finally { await hj.finish(); } return; }
+  // 2026-12-27 作業員W2（#1931）: 判定の係の較正も共通の入口を通す（判定の比べと同じ形）
+  if (JUDGE_CALIB) { const hj = await setupLlmTest(`brain-exam-jcal-${LABEL || "judge-calib"}`.slice(0, 60)); try { await judgeCalib(); } finally { await hj.finish(); } return; }
   if (!LABEL) throw new Error("--label=<名前> が要る（結果のファイル名・続きからの印）");
   mkdirSync(RESULTS_DIR, { recursive: true });
   if (REPORT) { await loadKbLinksForReport(); const s = summarize(LABEL, BASELINE || null); console.log(s); writeFileSync(`${RESULTS_DIR}/${LABEL}.summary.txt`, s); return; }
