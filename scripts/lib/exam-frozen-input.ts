@@ -26,8 +26,12 @@ export function frozenSceneNow(atMs: number, realNowMs: number): { nowMs: number
 }
 
 export const frozenClockOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK ?? "").trim().toLowerCase() !== "off";
-/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（既定 off・比べてから決める） */
-export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() === "on";
+/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（旧は既定 off・比べてから決める）
+ *  2026-12-27 統括役（台帳 #1944・#886・KB b98346b5）: 既定 on（=off で止まる）。12/09 に上書きの表（rollout_overrides）で all にしたが、この名前は
+ *   スイッチの名簿に無く、ここは env しか読まない＝決めが試験に一度も届いていなかった。写しの使い回し（EXAM_REUSE_FIXTURE）が既定 on なので、
+ *   既定の試験は時計を固定せず「回した時刻の今」を見ていた（例 q732: 元の番は水曜 16:43 なのに「今は営業時間外・次に開くのは（月）」を見せ、
+ *   28分あけた2回で「約16時間後→15時間後」とずれて録音の答えが当たらなかった）。表の 282行のうち届いていなかったのはこの1行だけ（12/27 の数え）。 */
+export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() !== "off";
 /** 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を「仮の今＋3分」に合わせ直す（既定 on・=off で止まる）。最後の通は仮の今＋2分まで */
 export const examClockAnchorOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_CLOCK_ANCHOR ?? "").trim().toLowerCase() !== "off";
 export const CLOCK_ANCHOR_LAG_MS = 3 * 60_000;

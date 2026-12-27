@@ -2289,11 +2289,11 @@ async function main() {
   // 2026-11-05 作業員1（弱い所 id 298）: EXAM_REPLAY_ELAPSED=on の時は、元の番の「お客様の通 → 最初の送信」の分だけ時計を進めてブレインを回す（経過だけ・確かめの準備の有無は答えなので入れない）
   const REPLAY_ELAPSED = (process.env.EXAM_REPLAY_ELAPSED ?? "").trim().toLowerCase() === "on";
   const FROZEN_CLOCK = frozenClockOn();
-  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・既定 off）。
+  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・12/27 から既定 on・=off で止まる・#1944）。
   //   旧は使い回す回と YUMA では固定せず回した時刻の今で数えた＝昼と夜で【時間情報】の約束の経過（遅れ気味／期限内）が変わり、q353 が昼 3/3・夜 0/3 に割れた
   const FROZEN_ALL = frozenClockAllOn();
   if (REUSE_FIXTURE || REPLAY_ELAPSED || FROZEN_CLOCK) examClock.installExamClock();
-  if (FROZEN_CLOCK) console.log("  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（借りたテスト用の会話だけ・EXAM_FROZEN_CLOCK=off で止める）");
+  if (FROZEN_CLOCK) console.log(`  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（${FROZEN_ALL ? "写しの使い回し・YUMA のレーンも" : "借りたテスト用の会話で使い回さない回だけ＝使い回しと YUMA は回した時刻の今（EXAM_FROZEN_CLOCK_ALL=off）"}・EXAM_FROZEN_CLOCK=off で止める）`);
   const heldNow = (): HeldFixture | null => S().held;
   const releaseHeld = async () => {
     if (!S().held) return;
