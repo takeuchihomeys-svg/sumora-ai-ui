@@ -116,10 +116,15 @@ export function decideNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<str
   return { ...base, run: true, line: `${head} → 先に LLM を呼ばない回で頼みを作って解く（${what}・$0）` };
 }
 
-/** 下ごしらえの回の env（純関数）: LLM を呼ばない（probe・録らない）・入力の比べなし・費用の歯止め・止めるファイル */
+/**
+ * 下ごしらえの回の env（純関数）: LLM を呼ばない（probe・録らない）・入力の比べなし・費用の歯止め・止めるファイル
+ *   2026-12-27 作業員W2（#1698 (a)・統括役 12/27 10:4x の決め「下ごしらえで埋め込みだけ本当に呼ぶ」）: 埋め込みだけは録音が無ければ本当に呼ぶ（LLM_CASSETTE_EMBED_LIVE=on）。
+ *   止めていた時は generateEmbedding が null＝近い番の意見が end=emb で終わり、鍵が要る読みの頼みが作られなかった（embedding_cache に無い文の問題だけ・tml-off-1227 の6問）。
+ *   守り（宛先は /v1/embeddings だけ・1問の上限・伏せた文だけ・数と額を控えに）は scripts/lib/llm-cassette.ts の EMBED_LIVE。ほかの LLM は今まで通り呼ばない
+ */
 export function nearPrepEnv(base: Env, o: { stopFile: string }): Env {
   // 録らないは消すのでなく "off" を入れる（子は --env-file=.env.local で読み直し、node は env に無い鍵だけをファイルから足す＝消すとファイルの値が戻りうる）
-  return { ...base, LLM_CASSETTE: "probe", LLM_CASSETTE_PROBE_RECORD: "off", EXAM_INPUT_DIFF: "off", EXAM_MAX_USD: NEAR_PREP_SAFETY_USD.toFixed(2), EXAM_STOP_FILE: o.stopFile, EXAM_NEAR_PREP_CHILD: "1" };
+  return { ...base, LLM_CASSETTE: "probe", LLM_CASSETTE_PROBE_RECORD: "off", LLM_CASSETTE_EMBED_LIVE: "on", EXAM_INPUT_DIFF: "off", EXAM_MAX_USD: NEAR_PREP_SAFETY_USD.toFixed(2), EXAM_STOP_FILE: o.stopFile, EXAM_NEAR_PREP_CHILD: "1" };
 }
 /** 下ごしらえの回の brain-exam の引数（純関数）。段は表の回と同じ（全部ブレイン・下書きの問題だけ --draft-ids）・1回・判定なし */
 export function nearPrepArgv(o: { label: string; ids: readonly string[]; draftIds: readonly string[] }): string[] {
@@ -127,18 +132,38 @@ export function nearPrepArgv(o: { label: string; ids: readonly string[]; draftId
   return ["scripts/brain-exam.ts", `--label=${o.label}`, `--only=${o.ids.join(",")}`, "--stage=brain", ...(d.length ? [`--draft-ids=${d.join(",")}`] : []), "--no-judge", "--repeat=1", "--conv=auto", "--input-diff=off"];
 }
 
-export type PrepOutcome = { rows: number; errors: number; problems: number; keyed: Record<string, number>; keyedProblems: number; realUsd: number | null };
+/** 2026-12-27 W2（#1698 (a)）: 下ごしらえで埋め込みだけ本当に呼んだ数・額・呼ばなかった数（1問の上限・伏せていない文）。結果の行の llmCalls から数える */
+export type PrepEmbedLive = { calls: number; usd: number; capped: number; unmasked: number };
+export type PrepOutcome = { rows: number; errors: number; problems: number; keyed: Record<string, number>; keyedProblems: number; realUsd: number | null; embed?: PrepEmbedLive };
+/** 控え（結果の行の llmCalls・JSON から読んだ物）から埋め込みの数を足す（純関数・llm-cassette の CallRef の live／usd／liveSkip） */
+export function addEmbedLive(acc: PrepEmbedLive, calls: unknown): PrepEmbedLive {
+  if (!Array.isArray(calls)) return acc;
+  for (const c of calls as Array<{ live?: unknown; usd?: unknown; liveSkip?: unknown } | null>) {
+    if (!c || typeof c !== "object") continue;
+    if (c.live === "embed") { acc.calls++; const u = Number(c.usd); if (Number.isFinite(u) && u > 0) acc.usd += u; }
+    if (c.liveSkip === "cap") acc.capped++;
+    else if (c.liveSkip === "unmasked") acc.unmasked++;
+  }
+  return acc;
+}
+/** 下ごしらえの行に足す埋め込みの数（純関数）: 無ければ空（今までの行のまま） */
+export function embedLiveText(e: PrepEmbedLive | undefined): string {
+  if (!e || !(e.calls || e.capped || e.unmasked)) return "";
+  return `・埋め込みだけ本当に呼んだ ${e.calls}回 $${e.usd.toFixed(4)}${e.capped ? `・1問の上限で呼ばなかった ${e.capped}回` : ""}${e.unmasked ? `・伏せる関数を通っていない文で呼ばなかった ${e.unmasked}回` : ""}`;
+}
 /** 下ごしらえの回の結果（数だけ・本文は読まない）: 結果の行・失敗の行・鍵が要る読みの頼み（名前ごと）・費用 */
 export function readPrepOutcome(resultsDir: string, label: string): PrepOutcome {
   const out: PrepOutcome = { rows: 0, errors: 0, problems: 0, keyed: {}, keyedProblems: 0, realUsd: null };
   const ids = new Set<string>();
+  const emb: PrepEmbedLive = { calls: 0, usd: 0, capped: 0, unmasked: 0 };
   try {
     for (const l of readFileSync(join(resultsDir, `${label}.jsonl`), "utf8").split(/\r?\n/)) {
       if (!l.trim()) continue;
-      try { const r = JSON.parse(l) as { id?: string; error?: unknown }; out.rows++; if (r.error) out.errors++; if (r.id) ids.add(r.id); } catch { /* 途中の行 */ }
+      try { const r = JSON.parse(l) as { id?: string; error?: unknown; llmCalls?: unknown }; out.rows++; if (r.error) out.errors++; if (r.id) ids.add(r.id); addEmbedLive(emb, r.llmCalls); } catch { /* 途中の行 */ }
     }
   } catch { /* 結果が無い */ }
   out.problems = ids.size;
+  if (emb.calls || emb.capped || emb.unmasked) out.embed = emb;
   try {
     const j = JSON.parse(readFileSync(join(resultsDir, `${label}.matmiss.json`), "utf8")) as { keyed?: Record<string, number>; byProblem?: Record<string, number> };
     out.keyed = { ...(j.keyed ?? {}) };
@@ -191,7 +216,7 @@ export function countsText(m: Readonly<Record<string, number>>): string {
 export function prepSideLine(side: NearPrepSide, r: PrepOutcome, o: { secs: number; code: number | null; timedOut: boolean; asked: number }): string {
   const k = Object.values(r.keyed).reduce((a, b) => a + b, 0);
   return `下ごしらえ（${side === "main" ? "main の env" : "全部 on の env"}）: ${o.asked}問を頼んで ${r.problems}問が流れた・結果の行 ${r.rows}（失敗 ${r.errors}）・${o.secs}秒${o.timedOut ? "（長さの上限で途中で止めた）" : ""}・終わりの番号 ${o.code}`
-    + `・控えが無かった鍵が要る読み ${k}回 ${r.keyedProblems}問（＝頼みにした・${countsText(r.keyed)}）・費用 ${r.realUsd == null ? "読めない" : `$${r.realUsd.toFixed(3)}`}`;
+    + `・控えが無かった鍵が要る読み ${k}回 ${r.keyedProblems}問（＝頼みにした・${countsText(r.keyed)}）・費用 ${r.realUsd == null ? "読めない" : `$${r.realUsd.toFixed(3)}`}${embedLiveText(r.embed)}`;
 }
 
 /* ───── 2026-12-27 作業員W2（#1698 頼み2・統括役 12/27 6時台）: 係の brain-exam の依頼の下ごしらえ ─────
@@ -330,7 +355,7 @@ export function jobNearPrepEnv(base: Env, o: { stopFile: string }): Env {
 export function jobPrepLine(r: PrepOutcome, o: { secs: number; code: number | null; timedOut: boolean; asked: number; label: string }): string {
   const k = Object.values(r.keyed).reduce((a, b) => a + b, 0);
   return `下ごしらえ（依頼の env・${o.label}）: ${o.asked}問を頼んで ${r.problems}問が流れた・結果の行 ${r.rows}（失敗 ${r.errors}＝LLM を呼ばない回は答えが無いので失敗で正しい）・${o.secs}秒${o.timedOut ? "（長さの上限で途中で止めた）" : ""}・終わりの番号 ${o.code}`
-    + `・控えが無かった鍵が要る読み ${k}回 ${r.keyedProblems}問（＝頼みにした・${countsText(r.keyed)}）・費用 ${r.realUsd == null ? "読めない" : `$${r.realUsd.toFixed(3)}`}`;
+    + `・控えが無かった鍵が要る読み ${k}回 ${r.keyedProblems}問（＝頼みにした・${countsText(r.keyed)}）・費用 ${r.realUsd == null ? "読めない" : `$${r.realUsd.toFixed(3)}`}${embedLiveText(r.embed)}`;
 }
 /** 表の控え（<results>/*.realmiss.json）を読む（数えに要る所だけ・読めなければ空） */
 export function readTableNotesIn(resultsDir: string): TableNoteLite[] {
