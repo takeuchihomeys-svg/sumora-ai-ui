@@ -7,6 +7,7 @@
 //   読む: conductor_turn_vectors（鍵・時刻・段と、埋めた列の有る無しを見る列）・deal_outcomes（表の会話だけ）・竹内さんの全部の記録の表（手元 full-record の turns）・
 //     今のボタンで読んだ印の数（手元 full-record の now-button-summary.json・#1826・無い日・古い日は行を書かない）
 //   軽い読み（行 1,226・台帳 300 ほど）＝朝の鎖で回してよい。落ちた時の赤は流れの点検（improve-flow-bottlenecks の backdata の詰まり）が読む。
+//   #1941（2026-12-27 作業員W2）: 流れの物差し backdata:flow:*（記録の番の scope・joined・writerSrc・end も読む・数え方は backdata-check.flowCheckOf・LLM 0・DB の読みは増えない）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +42,8 @@ async function main() {
   const turnsFile = join(recDir, "turns.jsonl");
   let owner: OwnerTurn[] | null = null, recordAt: string | null = null;
   if (existsSync(turnsFile)) {
-    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as { conv: string; at: string }; return { conv: o.conv, at: o.at }; });
+    // #1941（2026-12-27 作業員W2）: 流れの物差しが番の種類と会話の結末を読む＝scope・joined・writerSrc・end も渡す（欄の無い古い形は流れを書かない）
+    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end }; });
     const sf = join(recDir, "summary.json");
     if (existsSync(sf)) { const s = JSON.parse(readFileSync(sf, "utf8")) as { at?: string }; recordAt = typeof s.at === "string" ? s.at : null; }
   }
@@ -63,6 +65,9 @@ async function main() {
   console.log(`AIX の番 ${p.aixTurns}（9/27 より前 ${p.noneBefore}・ボタンの分からない番 ${p.noRow} を除く ${p.base}）: ボタン＋ピッカーの鍵あり ${p.keyed}（一覧に無い値・ボタン ${p.unknown}）・値なし ${p.empty}・つながらない ${p.unjoined}`);
   const pl = c.plan, ph = pl.hits.all, pc = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(1)}%（${a}/${b}）` : "-");
   console.log(`逆算の計画（#745）: 今の版で駅が申込の手前の行 ${pl.eligible} のうち計画あり ${pl.filled}（間に合い方 ${Object.entries(pl.outlook).map(([k, n]) => `${k} ${n}`).join("・") || "-"}）／2手先の当たり（全部の行 ${pl.hits.rows}）: 1手先 ${pc(ph.h1, ph.n1)}・2手先 ${pc(ph.h2, ph.n2)}・3駅のどれか ${pc(ph.in3, ph.n2)}`);
+  // #1941（2026-12-27 作業員W2）: 流れの物差し（backdata:flow:*）の数（記録の番に scope の欄が無い日・表が空の日は出ない＝行も書かない）
+  const fl = c.flow, nz = (o: Record<string, number>) => Object.entries(o).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join("・") || "-";
+  console.log(fl ? `流れ（#1941・表の始まり ${fl.startAt.slice(0, 10)} 以降・その前の対象の番 ${fl.beforeTable} は数えない）: 対象の番 ${fl.inScope} のうち表にある ${pc(fl.inTable, fl.inScope)}・無い番の理由 ${nz(fl.missing)}／決まりの中 ${pc(fl.rule.inTable, fl.rule.buildable)}／会話 ${fl.convs.n}: 全部ある ${pc(fl.convs.complete, fl.convs.n)}・決まりの中で全部 ${pc(fl.convs.completeRule, fl.convs.n)}・申込まで ${fl.convs.applied}（全部 ${pc(fl.convs.appliedComplete, fl.convs.applied)}・決まりの中 ${pc(fl.convs.appliedCompleteRule, fl.convs.applied)}）／切れ目 ${fl.breaks.total}（${fl.convs.withBreak} 会話・${nz(fl.breaks.byReason)}）／駅と細かい状態が両方 ${pc(fl.key.withSub, fl.key.rows)}` : "流れ（#1941）: 記録の番に scope の欄が無い（古い形）か表が空＝backdata:flow:* は書かない");
   console.log(nbRows.length ? `今のボタン（#1826・${nbf?.at ?? "-"}）: ${nbf?.morning ?? "-"}` : `今のボタン（#1826）: 印の数が無い・${NOW_BUTTON_STALE_DAYS}日より古い（${nbFile}・夜の scripts/now-button-label.ts の後から）＝行は書かない`);
   // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
   const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";

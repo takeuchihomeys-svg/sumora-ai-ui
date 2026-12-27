@@ -25,12 +25,29 @@
 //      照らしの json の60日でなく表の全部・申込準備と申込は同じ「申込へ」）。例外: 分母 0 の日は当たりの行を書かない（0% と読ませない）。
 //   ③ 入れ物: quality_daily の2行（value・n・detail に1手先・3駅のどれか・道ごと）。流れの点検は backdata:% を全部読むので読む側は直さない。
 //   ④ 言い直し: 「材料と同じ逆算の計画が竹内さんの番の表に入っているか、その2手先が竹内さんの会話で当たったかを毎朝数える」。
+//
+// 2026-12-27 作業員W2（台帳 #1941・柱1・竹内さん 12/27 16時台「ちゃんと初回の問い合わせから完了までで流れで整備せなあかん／流れちゃんと入れていないと今の状況も把握する力弱くなる」・
+//   KB 6b7250db・統括役 12/27 17時台の OK「案1 の物差し（backdata:flow:*）は今夜の束に」）: 流れの物差し backdata:flow:* を足した（flowCheckOf・純関数・LLM 0・DB 0）。
+//   それまでの backdata:coverage は表全体の最初と最後で前・中・後に分けるだけで、申込の後の番・決まりで外した番（書き手が確かでない・追客・ほかの人の後）と
+//   本当の穴（作り漏れ）を分けず、会話ごとの切れ目も数えなかった（12/26 朝の 56% の無い番 959 のうち、申込の後 258・6/28 より前の癖の書き手 236 は穴でない）。
+//   理解の書面 ① 形: 流れそのものは一列の手ではなく、申込までの地図の上の道のり（本線＋分かれ道＋合流＋繰り返し）。ここで数えるのは、会話ごとに時刻で並べた
+//      対象の番の並びと、その並びの穴。数え方は順に行う手（番を種類に分ける → 表にあるか → 会話ごとに切れ目と全部あるか → 鍵（駅と細かい状態））。
+//   ② 前提: 入口は最初の問い合わせ・出口は申込（申込の後 post_apply・時候の挨拶は数えない）。表の最初の番より前の番は数えない（before_table に数だけ）。
+//      例外: 記録に scope の欄が無い古い形の日・表が空の日は null（行を書かない）／joined・writerSrc の欄が無い番は unknown（作り漏れにしない）／
+//      最初の行より前と最後の行より後の無い番は端（切れ目に数えない）／ほかのスタッフが受け持った区間は記録に竹内さんの番が無い（切れ目にならない）。
+//   ③ 入れ物: quality_daily の7行（turns・rule_coverage・conv_complete・apply_complete・breaks・breaks:build_miss・key_full）。赤は backdata-red.ts の分かれ道に2つ
+//      （rule_coverage 95% 未満・作り漏れの切れ目が前の日より増えた）。breaks:build_miss は赤の比べに前の日の数が要るので1行に分けた（prev は value だけを持つ）。
+//      流れの点検は backdata:% を全部読むので読む側は直さない（improve-flow-bottlenecks の行に結ぶのは次・統括役 12/27）。
+//   ④ 言い直し: 「お客様ごとに、最初の問い合わせから申込までの竹内さんの番がどれだけ切れ目なく表にあるか、無い番は決まりで外した物か本当の穴かを毎朝数える」。
+//   番の種類の順は作る側（app/lib/conductor-turn-vectors-server.ts）の門の順: ①書き手が確か（guide-measure の DEVICE_WRITER_SOURCES・表の行は全部この出所＝12/27 の数え）
+//      → ②お客様の発言の直後（joined first）。追客（followup）とほかの人の後（after_other）は作る門「お客様の発言への一手だけ」で外す（統括役 12/27: (i) まず数えるだけ）。
 import { matchRowsToTurns, turnKeyMs } from "./rag-vector-compare";
 import { BACKDATA_COLS, BACKDATA_VERSION, episodeOf, outcomeOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary";
 import { pressCheckPasses, type NowButtonSummary, type PressCheck } from "../../app/lib/now-button";
+import { DEVICE_WRITER_SOURCES } from "./guide-measure";
 
 export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
 /** 点検する列（埋めた列。grasp は 12/26 02時台に BACKDATA_COLS に入った＝重ねて足さない。重ねると backdata:fill:grasp が1回の upsert に2行＝quality_daily の書き込みが落ちる） */
@@ -38,7 +55,8 @@ export const BACKDATA_CHECK_COLS = BACKDATA_COLS;
 export type BackdataCheckCol = (typeof BACKDATA_CHECK_COLS)[number];
 
 export type CheckRow = { source_key: string; conversation_id: string; turn_at: string; outcome?: unknown; stage?: string | null; backdata_at?: string | null; backdata_src?: string | null; next_at?: string | null; outcome_stage?: string | null; route_node?: string | null } & Partial<Record<BackdataCheckCol, unknown>>;
-export type OwnerTurn = { conv: string; at: string };
+/** 竹内さんの全部の記録の番（full-record の turns・会話は頭8字）。scope・joined・writerSrc・end は流れの物差し（#1941）だけが読む（欄の無い古い形の日は流れを書かない） */
+export type OwnerTurn = { conv: string; at: string; scope?: string | null; joined?: string | null; writerSrc?: string | null; end?: string | null };
 export type QualityRow = { day: string; metric: string; scope: string; value: number; n: number; source: string; detail: Record<string, unknown> };
 
 const D = 86_400_000;
@@ -60,6 +78,8 @@ export type BackdataCheck = {
   pickers: { aixTurns: number; base: number; keyed: number; empty: number; unjoined: number; noneBefore: number; noRow: number; unknown: number };
   /** 逆算の計画（#745）: eligible＝今の版の行で駅が申込の手前の本線・分かれ道でない行・filled＝そのうち計画がある行・outlook＝間に合い方の札の数・hits＝2手先の当たり（全部の行） */
   plan: { eligible: number; filled: number; outlook: Record<string, number>; hits: PlanHits };
+  /** 流れの物差し（#1941）: 記録の番に scope の欄がある日だけ（無い日・表が空の日は null） */
+  flow: FlowCheck | null;
 };
 /** 逆算の計画の数え（純関数） */
 export function planCheckOf(rows: ReadonlyArray<Pick<CheckRow, "backdata_src" | "route_node" | "route_branch" | "direction" | "direction_detail">>): BackdataCheck["plan"] {
@@ -138,6 +158,116 @@ export function meterCheckOf(rows: ReadonlyArray<Pick<CheckRow, "direction_detai
   return out;
 }
 
+// ─── #1941 流れの物差し（backdata:flow:*・頭の注 2026-12-27）─────────────────
+/** 番の種類（作る側の門の順）。buildable＝今の決まりで表に作れる番（お客様の発言の直後・書き手が確か） */
+export type FlowKind = "buildable" | "writer_unsure" | "followup" | "after_other" | "unknown";
+/** 表に無い番の理由（buildable の番が無い＝作り漏れ build_miss・それ以外は決まりで外した番か unknown） */
+export type FlowReason = "writer_unsure" | "followup" | "after_other" | "build_miss" | "unknown";
+export const FLOW_REASONS: readonly FlowReason[] = ["writer_unsure", "followup", "after_other", "build_miss", "unknown"];
+const SURE_WRITER_SOURCES: ReadonlySet<string> = new Set(DEVICE_WRITER_SOURCES);
+/** 申込まで行った会話の結末（記録の end・会話で1つ） */
+const APPLIED_ENDS: ReadonlySet<string> = new Set(["申込", "成約"]);
+/** 番の種類（①書き手が確かか → ②お客様の発言の直後か）。欄の無い古い記録の番は unknown（作り漏れにしない） */
+export function flowKindOf(t: Pick<OwnerTurn, "joined" | "writerSrc">): FlowKind {
+  if (t.writerSrc === undefined || t.joined === undefined) return "unknown";
+  if (!t.writerSrc || !SURE_WRITER_SOURCES.has(t.writerSrc)) return "writer_unsure";
+  if (t.joined === "followup") return "followup";
+  if (t.joined === "after_other") return "after_other";
+  return t.joined === "first" ? "buildable" : "unknown";
+}
+const reasonOfKind = (k: FlowKind): FlowReason => (k === "buildable" ? "build_miss" : k);
+const zeroReasons = (): Record<FlowReason, number> => ({ writer_unsure: 0, followup: 0, after_other: 0, build_miss: 0, unknown: 0 });
+export type FlowCheck = {
+  /** 表の最初の番（これより前の番は数えない） */
+  startAt: string;
+  /** 表の始まり以降の対象（scope in）の番・そのうち表にある番・表の始まりより前の対象の番・scope の欄が無い番 */
+  inScope: number; inTable: number; beforeTable: number; noScope: number;
+  /** 表に無い番の理由（和＝inScope − inTable） */
+  missing: Record<FlowReason, number>;
+  /** 今の決まりで作れる番（buildable）と、そのうち表にある番 */
+  rule: { buildable: number; inTable: number };
+  /** 会話ごと: 対象の番がある会話・全部ある・決まりで外した番を除けば全部ある（作り漏れ 0）・切れ目がある・申込まで行った（とその全部・決まりの中で全部） */
+  convs: { n: number; complete: number; completeRule: number; withBreak: number; applied: number; appliedComplete: number; appliedCompleteRule: number };
+  /** 切れ目＝会話の中で表にある番どうしの間の、表に無い番（最初の行より前・最後の行より後は端＝数えない） */
+  breaks: { total: number; byReason: Record<FlowReason, number> };
+  /** 近い番の柔らかい重みの鍵: 表にある対象の番の行・駅がある行・駅と細かい状態が両方ある行（駅ごと） */
+  key: { rows: number; withNode: number; withSub: number; byNode: Record<string, { rows: number; sub: number }> };
+};
+/** 流れの数え（純関数）。表が空の日・記録に scope の欄が1つも無い（古い形の）日は null＝行を書かない */
+export function flowCheckOf(rows: ReadonlyArray<Pick<CheckRow, "conversation_id" | "turn_at" | "route_node" | "route_substate">>, turns: ReadonlyArray<OwnerTurn>): FlowCheck | null {
+  const lite = rows.map((r) => ({ conv: String(r.conversation_id ?? "").slice(0, 8), atMs: Date.parse(String(r.turn_at ?? "")) }));
+  const ts = lite.map((r) => r.atMs).filter((x) => Number.isFinite(x));
+  if (!ts.length || !turns.some((t) => typeof t.scope === "string")) return null;
+  // 行→番の結び（matchRowsToTurns）は行の時刻の1秒前から番を探す＝同じ線で表の始まりを引く
+  const startMs = Math.min(...ts) - 1000;
+  const { byTurn } = matchRowsToTurns(lite, turns);
+  const byConv = new Map<string, Array<{ t: OwnerTurn; ms: number }>>();
+  let noScope = 0;
+  for (const t of turns) {
+    const ms = Date.parse(t.at);
+    if (!Number.isFinite(ms)) continue;
+    if (typeof t.scope !== "string") { noScope++; continue; }
+    const l = byConv.get(t.conv);
+    if (l) l.push({ t, ms }); else byConv.set(t.conv, [{ t, ms }]);
+  }
+  const out: FlowCheck = {
+    startAt: new Date(startMs + 1000).toISOString(), inScope: 0, inTable: 0, beforeTable: 0, noScope, missing: zeroReasons(), rule: { buildable: 0, inTable: 0 },
+    convs: { n: 0, complete: 0, completeRule: 0, withBreak: 0, applied: 0, appliedComplete: 0, appliedCompleteRule: 0 },
+    breaks: { total: 0, byReason: zeroReasons() }, key: { rows: 0, withNode: 0, withSub: 0, byNode: {} },
+  };
+  for (const xs of byConv.values()) {
+    xs.sort((a, b) => a.ms - b.ms);
+    const applied = xs.some((x) => x.t.scope === "post_apply" || APPLIED_ENDS.has(String(x.t.end ?? "")));
+    const ins = xs.filter((x) => x.t.scope === "in");
+    out.beforeTable += ins.filter((x) => x.ms < startMs).length;
+    const win = ins.filter((x) => x.ms >= startMs);
+    if (!win.length) continue;
+    const hit = win.map((x) => byTurn.get(turnKeyMs(x.t.conv, x.ms)));
+    let miss = 0, missRule = 0;
+    win.forEach((x, i) => {
+      const k = flowKindOf(x.t);
+      out.inScope++;
+      if (k === "buildable") out.rule.buildable++;
+      const ri = hit[i];
+      if (ri === undefined) {
+        miss++;
+        const why = reasonOfKind(k);
+        out.missing[why]++;
+        if (why === "build_miss") missRule++;
+        return;
+      }
+      out.inTable++;
+      if (k === "buildable") out.rule.inTable++;
+      const r = rows[ri];
+      out.key.rows++;
+      const node = r.route_node ? String(r.route_node) : null;
+      if (!node) return;
+      out.key.withNode++;
+      const b = out.key.byNode[node] ?? { rows: 0, sub: 0 };
+      out.key.byNode[node] = b;
+      b.rows++;
+      if (r.route_substate) { out.key.withSub++; b.sub++; }
+    });
+    const idx = hit.map((h, i) => (h !== undefined ? i : -1)).filter((i) => i >= 0);
+    let br = 0;
+    if (idx.length >= 2) {
+      for (let i = idx[0] + 1; i < idx[idx.length - 1]; i++) {
+        if (hit[i] !== undefined) continue;
+        br++;
+        out.breaks.byReason[reasonOfKind(flowKindOf(win[i].t))]++;
+      }
+    }
+    out.breaks.total += br;
+    const c = out.convs;
+    c.n++;
+    if (!miss) c.complete++;
+    if (!missRule) c.completeRule++;
+    if (br) c.withBreak++;
+    if (applied) { c.applied++; if (!miss) c.appliedComplete++; if (!missRule) c.appliedCompleteRule++; }
+  }
+  return out;
+}
+
 /** 点検（純関数）。ownerTurns が null の日は埋まりの分母を書かない */
 export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: ReadonlyArray<OwnerTurn> | null; recordAt?: string | null; deals: ReadonlyMap<string, ReadonlyArray<BdDeal>>; nowMs: number }): BackdataCheck {
   const rows = o.rows;
@@ -193,7 +323,7 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   const eligibleRows = rows.filter((r) => (msOf(r.turn_at) ?? -Infinity) >= since);
   const graspOf = (r: CheckRow) => (r.grasp && typeof r.grasp === "object" ? (r.grasp as { v?: unknown }) : null);
   const grasp = { eligible: eligibleRows.length, filled: eligibleRows.filter((r) => graspOf(r) !== null).length, current: rows.filter((r) => graspOf(r)?.v === GRASP_DICT_VERSION).length };
-  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows), plan: planCheckOf(rows) };
+  return { rows: rows.length, filled: filledRows.length, oldVersion, fill, coverage, freshDays, tableLagDays, mismatch: { outcomeDrift, afterApply, viewedNoViewing, stageAfterApply, checked }, grasp, pickers: pickerCheckOf(rows), plan: planCheckOf(rows), flow: o.ownerTurns ? flowCheckOf(rows, o.ownerTurns) : null };
 }
 
 /** quality_daily の行（backdata:*） */
@@ -224,6 +354,19 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   }
   const p = c.pickers;
   out.push(row("backdata:aix_pickers:keyed", pct(p.keyed, p.base), p.base, { unit: "%", aix_turns: p.aixTurns, keyed: p.keyed, empty: p.empty, unjoined: p.unjoined, none_before: p.noneBefore, no_row: p.noRow, unknown: p.unknown, note: "AIX の番（9/27 の picker_choices より前・ボタンの分からない番を除く）のうちボタン＋ピッカーの鍵がある割合。unjoined＝turn-pickers につながらない番（鎖が止まると増える）" }));
+  // #1941: 流れの物差し（記録の番に scope の欄がある日だけ・頭の注 2026-12-27）
+  const f = c.flow;
+  if (f) {
+    const cv = f.convs;
+    out.push(row("backdata:flow:turns", pct(f.inTable, f.inScope), f.inScope, { unit: "%", in_table: f.inTable, before_table: f.beforeTable, no_scope: f.noScope, missing: f.missing, start_at: f.startAt, note: "表の最初の番より後の対象（申込の前）の竹内さんの番のうち表にある割合。無い番は理由ごと（書き手が確かでない・追客・ほかの人の後＝決まりで外す／作り漏れ＝本当の穴／unknown＝記録に欄が無い）" }));
+    out.push(row("backdata:flow:rule_coverage", pct(f.rule.inTable, f.rule.buildable), f.rule.buildable, { unit: "%", in_table: f.rule.inTable, build_miss: f.missing.build_miss, note: "今の決まりで作れる番（お客様の発言の直後・書き手が確か）のうち表にある割合（95% 未満で赤）" }));
+    out.push(row("backdata:flow:conv_complete", pct(cv.complete, cv.n), cv.n, { unit: "%", complete: cv.complete, complete_rule: cv.completeRule, complete_rule_pct: pct(cv.completeRule, cv.n), note: "対象の番が全部表にある会話の割合（complete_rule＝決まりで外した番を除けば全部ある＝作り漏れ 0 の会話）" }));
+    if (cv.applied > 0) out.push(row("backdata:flow:apply_complete", pct(cv.appliedComplete, cv.applied), cv.applied, { unit: "%", complete: cv.appliedComplete, complete_rule: cv.appliedCompleteRule, complete_rule_pct: pct(cv.appliedCompleteRule, cv.applied), note: "申込まで行った会話（申込の後の番がある・結末が申込か成約）のうち、申込の前の流れが全部表にある割合" }));
+    out.push(row("backdata:flow:breaks", f.breaks.total, cv.n, { unit: "番", convs_with_break: cv.withBreak, convs_with_break_pct: pct(cv.withBreak, cv.n), by_reason: f.breaks.byReason, note: "会話の中で表にある番どうしの間にある、表に無い番（最初の行より前・最後の行より後は端＝数えない）" }));
+    out.push(row("backdata:flow:breaks:build_miss", f.breaks.byReason.build_miss, cv.n, { unit: "番", note: "切れ目のうち作り漏れ（今の決まりで作れるのに表に無い番）。前の日より増えたら赤" }));
+    const byNode = Object.fromEntries(Object.entries(f.key.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, sub_pct: pct(x.sub, x.rows) }]));
+    out.push(row("backdata:flow:key_full", pct(f.key.withSub, f.key.rows), f.key.rows, { unit: "%", with_node: f.key.withNode, with_sub: f.key.withSub, by_node: byNode, note: "表にある対象の番の行のうち、駅と細かい状態が両方ある割合（近い番を引く時の柔らかい重みの鍵・KB b3c18415）" }));
+  }
   return out;
 }
 

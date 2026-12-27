@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, type CheckRow } from "../backdata-check";
+import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, pickerCheckOf, planCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, flowCheckOf, flowKindOf, FLOW_REASONS, type CheckRow, type OwnerTurn } from "../backdata-check";
+import { DEVICE_WRITER_SOURCES } from "../guide-measure";
 import { TURN_BACKPLAN_VERSION } from "../turn-backplan";
 import { backdataFlowVerdict, backdataRedOf } from "../backdata-red";
 import { BACKDATA_VERSION } from "../turn-backdata";
@@ -270,6 +271,138 @@ t("今のボタンの行: ファイルが無い・崩れた・古い（3日よ�
 t("今のボタンの行は流れの点検の赤に入らない（backdata-red は now_button を読まない）", () => {
   const red = readFileSync(join(__dirname, "..", "backdata-red.ts"), "utf8");
   assert.ok(!/now_button/.test(red));
+});
+
+// ─── #1941 流れの物差し（backdata:flow:*）───────────────────────────
+//   形は3つ: 構造（理由の和＝無い番・切れ目は行どうしの間だけ・会話ごとの全部）／悪い入力（欄の無い古い形・表が空・会話が記録に無い）／mutant（順を入れ替えた分け方・端を数える形は止まる）
+const FT = Date.parse("2026-11-10T03:00:00.000Z");
+const fid = (k: number) => `flow000${k}-0000-0000-0000-000000000001`;
+const ft = (k: number, h: number, o: Partial<OwnerTurn> = {}): OwnerTurn => ({ conv: `flow000${k}`, at: iso(FT + h * H), scope: "in", joined: "first", writerSrc: "device", end: "止まった", ...o });
+const frow = (k: number, h: number, o: Partial<CheckRow> = {}): CheckRow => row({ source_key: `msg:f${k}-${h}`, conversation_id: fid(k), turn_at: iso(FT + h * H - 10 * 60_000), route_node: "proposing", ...o });
+// 会話1: -30h 癖の書き手（表の始まりより前）・1h 表・2h 追客・3h 癖の書き手・4h ほかの人の後・5h 作り漏れ・6h 表・7h 癖の書き手の追客（最後の行より後＝端）・8h 申込の後
+// 会話2: 1h 表・2h 追客・3h 表（結末 申込）／会話3: 1h 表・2h 表（結末 成約）
+const fTurns = (): OwnerTurn[] => [
+  ft(1, -30, { writerSrc: "style" }), ft(1, 1), ft(1, 2, { joined: "followup" }), ft(1, 3, { writerSrc: "style" }), ft(1, 4, { joined: "after_other" }), ft(1, 5), ft(1, 6),
+  ft(1, 7, { joined: "followup", writerSrc: "style" }), ft(1, 8, { scope: "post_apply" }),
+  ft(2, 1, { end: "申込" }), ft(2, 2, { joined: "followup", end: "申込" }), ft(2, 3, { end: "申込" }),
+  ft(3, 1, { end: "成約" }), ft(3, 2, { end: "成約" }),
+];
+const fRows = (): CheckRow[] => [frow(1, 1, { route_substate: "viewing_dates" }), frow(1, 6), frow(2, 1, { route_substate: "hearing_many_conditions" }), frow(2, 3), frow(3, 1, { route_node: "interested" }), frow(3, 2, { route_node: "interested", route_substate: "proposing_liked_one" })];
+const sumR = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
+
+t("流れ（構造）: 表に無い番を作る側の門の順（書き手が確か → お客様の発言の直後）で分け、理由の和＝無い番・表の始まりより前と申込の後は数えない", () => {
+  const f = flowCheckOf(fRows(), fTurns());
+  assert.ok(f);
+  assert.equal(f.inScope, 12, "会話1 の 1〜7h・会話2 の3番・会話3 の2番");
+  assert.equal(f.inTable, 6);
+  assert.equal(f.beforeTable, 1, "-30h の番は表の始まりより前");
+  assert.deepEqual(f.missing, { writer_unsure: 2, followup: 2, after_other: 1, build_miss: 1, unknown: 0 }, "7h の癖の書き手の追客は書き手の門で先に落ちる＝writer_unsure");
+  assert.equal(sumR(f.missing), f.inScope - f.inTable, "理由の和＝無い番");
+  assert.deepEqual(f.rule, { buildable: 7, inTable: 6 }, "作れる番＝first・端末（会話1 の 1・5・6h・会話2 の 1・3h・会話3 の 2番）");
+});
+t("流れ（構造）: 切れ目は会話の中の表の行どうしの間だけ（最初の行より前・最後の行より後の無い番は端＝数えない）", () => {
+  const f = flowCheckOf(fRows(), fTurns());
+  assert.ok(f);
+  assert.equal(f.breaks.total, 5, "会話1 の 2〜5h の4番＋会話2 の 2h");
+  assert.deepEqual(f.breaks.byReason, { writer_unsure: 1, followup: 2, after_other: 1, build_miss: 1, unknown: 0 });
+  assert.ok(f.breaks.total <= sumR(f.missing));
+});
+t("流れ（構造）: 会話ごとの全部・決まりの中で全部（作り漏れ 0）・申込まで（申込の後の番がある・結末が申込か成約）", () => {
+  const f = flowCheckOf(fRows(), fTurns());
+  assert.ok(f);
+  assert.deepEqual(f.convs, { n: 3, complete: 1, completeRule: 2, withBreak: 2, applied: 3, appliedComplete: 1, appliedCompleteRule: 2 });
+});
+t("流れ（構造）: 鍵＝表にある対象の番の行のうち駅と細かい状態が両方（駅ごと）", () => {
+  const f = flowCheckOf(fRows(), fTurns());
+  assert.ok(f);
+  assert.deepEqual({ rows: f.key.rows, withNode: f.key.withNode, withSub: f.key.withSub }, { rows: 6, withNode: 6, withSub: 3 });
+  assert.deepEqual(f.key.byNode, { proposing: { rows: 4, sub: 2 }, interested: { rows: 2, sub: 1 } });
+});
+t("流れ: 書き手が確かの出所は guide-measure の DEVICE_WRITER_SOURCES（正本1つ）・欄が無い番は unknown（作り漏れにしない）", () => {
+  for (const s of DEVICE_WRITER_SOURCES) assert.equal(flowKindOf({ joined: "first", writerSrc: s }), "buildable", s);
+  assert.equal(flowKindOf({ joined: "first", writerSrc: "style" }), "writer_unsure");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: null }), "writer_unsure", "出所が null＝確かでない");
+  assert.equal(flowKindOf({ joined: undefined, writerSrc: "device" }), "unknown");
+  assert.equal(flowKindOf({ joined: "first", writerSrc: undefined }), "unknown");
+  assert.equal(flowKindOf({ joined: "somewhere", writerSrc: "device" }), "unknown", "知らない joined も作り漏れにしない");
+  assert.deepEqual([...FLOW_REASONS], ["writer_unsure", "followup", "after_other", "build_miss", "unknown"]);
+});
+t("流れ（悪い入力）: 表が空・記録に scope の欄が無い古い形の日は null（行を書かない）・欄の無い番は unknown・会話が記録に無い行と読めない時刻は落ちずに外す", () => {
+  assert.equal(flowCheckOf([], fTurns()), null, "表が空");
+  assert.equal(flowCheckOf(fRows(), fTurns().map((x) => ({ conv: x.conv, at: x.at }))), null, "scope の欄が無い古い形");
+  const old = fTurns().map((x) => ({ conv: x.conv, at: x.at, scope: x.scope }));
+  const f = flowCheckOf(fRows(), old);
+  assert.ok(f);
+  assert.equal(f.missing.unknown, f.inScope - f.inTable, "joined・writerSrc が無い＝無い番は全部 unknown");
+  assert.equal(f.missing.build_miss, 0);
+  assert.equal(f.rule.buildable, 0, "作れる番として数えない＝決まりの中の割合を作らない");
+  const g = flowCheckOf([...fRows(), frow(9, 1)], [...fTurns(), { ...ft(1, 9), at: "not-a-time" }]);
+  assert.ok(g);
+  assert.equal(g.inScope, 12, "会話が記録に無い行（会話9）・読めない時刻の番は数えない");
+  const h = flowCheckOf(fRows(), [...fTurns(), { conv: "flow0001", at: iso(FT + 9 * H) }]);
+  assert.ok(h);
+  assert.equal(h.noScope, 1, "scope の欄が無い番は noScope に数だけ");
+});
+t("流れ（mutant）: 分け方の順を入れ替えた形（追客を書き手より先）と、端を切れ目に数える形は、上の数と食い違う＝試験が止める・自己点検はどの組み合わせでも保つ", () => {
+  const ts = fTurns(), rs = fRows(), f = flowCheckOf(rs, ts);
+  assert.ok(f);
+  // 表に無い対象の番（表の始まり以降）を手で拾い、入れ替えた順で分けると 7h（癖の書き手の追客）が followup に数わる＝3（本当は 2）
+  const startMs = Date.parse(f.startAt) - 1000;
+  const inTab = (x: OwnerTurn) => rs.some((r) => r.conversation_id.slice(0, 8) === x.conv && Date.parse(r.turn_at) + 10 * 60_000 === Date.parse(x.at));
+  const missing = ts.filter((x) => x.scope === "in" && Date.parse(x.at) >= startMs && !inTab(x));
+  assert.equal(missing.length, sumR(f.missing));
+  const swapped = (x: OwnerTurn) => (x.joined === "followup" ? "followup" : flowKindOf(x));
+  assert.equal(missing.map(swapped).filter((k) => k === "followup").length, 3);
+  assert.notEqual(3, f.missing.followup, "順を入れ替えた分け方はこの試験で止まる");
+  // 端を数える形: この形には最後の行より後の無い番（会話1 の 7h）がある＝無い番を全部数えると 6 で、上の 5 で止まる
+  assert.notEqual(sumR(f.missing), f.breaks.total);
+  // 自己点検: どの組み合わせでも 理由の和＝無い番・切れ目≦無い番・決まりの中の表≦表・会話の全部≦決まりの中で全部
+  const joins = ["first", "followup", "after_other"] as const, writers = ["device", "style", null] as const;
+  let k = 0;
+  for (const j of joins) for (const w of writers) for (const inT of [true, false]) {
+    k++;
+    const turns = [ft(5, 1), ft(5, 2, { joined: j, writerSrc: w }), ft(5, 3)];
+    const rows = [frow(5, 1), ...(inT ? [frow(5, 2)] : []), frow(5, 3)];
+    const x = flowCheckOf(rows, turns);
+    assert.ok(x);
+    const why = `${j}・${w}・${inT}`;
+    assert.equal(sumR(x.missing), x.inScope - x.inTable, why);
+    assert.ok(x.breaks.total <= sumR(x.missing) && x.rule.inTable <= x.inTable && x.convs.complete <= x.convs.completeRule, why);
+    if (!inT) assert.equal(x.breaks.total, 1, `行どうしの間の無い番は必ず切れ目（${why}）`);
+  }
+  assert.equal(k, 18);
+});
+t("流れ: quality_daily の7行（名前が重ならない）・記録が無い日と古い形の日は流れの行を書かない", () => {
+  const c = backdataCheckOf({ rows: fRows(), ownerTurns: fTurns(), deals: new Map(), nowMs: FT + 10 * D });
+  const q = backdataQualityRows(c, "2026-12-27");
+  const flow = q.filter((r) => r.metric.startsWith("backdata:flow:"));
+  assert.deepEqual(flow.map((r) => r.metric), ["backdata:flow:turns", "backdata:flow:rule_coverage", "backdata:flow:conv_complete", "backdata:flow:apply_complete", "backdata:flow:breaks", "backdata:flow:breaks:build_miss", "backdata:flow:key_full"]);
+  assert.equal(new Set(q.map((r) => r.metric)).size, q.length, "1回の upsert に同じ metric が2行あると quality_daily の書き込みが落ちる");
+  const v = (m: string) => flow.find((r) => r.metric === m);
+  assert.deepEqual([v("backdata:flow:turns")?.value, v("backdata:flow:turns")?.n], [50, 12]);
+  assert.deepEqual([v("backdata:flow:rule_coverage")?.value, v("backdata:flow:rule_coverage")?.n], [85.7, 7]);
+  assert.deepEqual([v("backdata:flow:breaks")?.value, v("backdata:flow:breaks:build_miss")?.value, v("backdata:flow:key_full")?.value], [5, 1, 50]);
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: null, deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:")).length, 0, "記録の表が無い日");
+  assert.equal(backdataQualityRows(backdataCheckOf({ rows: fRows(), ownerTurns: fTurns().map((x) => ({ conv: x.conv, at: x.at })), deals: new Map(), nowMs: FT }), "2026-12-27").filter((r) => r.metric.startsWith("backdata:flow:")).length, 0, "古い形");
+});
+t("流れの赤: 今の決まりで作れる番の表にある割合が 95% 未満（分母 50 以上）・作り漏れの切れ目が前の日より増えた（前の日の行が無い朝は比べない）", () => {
+  const day = "2026-12-27";
+  const L = (metric: string, value: number, n: number) => ({ day, metric, value, n });
+  assert.match(backdataRedOf([L("backdata:flow:rule_coverage", 94, 100)], [], day).reasons.join("／"), /今の決まりで作れる/);
+  assert.equal(backdataRedOf([L("backdata:flow:rule_coverage", 96, 100)], [], day).red, false);
+  assert.equal(backdataRedOf([L("backdata:flow:rule_coverage", 80, 40)], [], day).red, false, "分母 50 未満は赤にしない");
+  const bm = (v: number) => L("backdata:flow:breaks:build_miss", v, 300);
+  assert.match(backdataRedOf([bm(3)], [{ day: "2026-12-26", metric: "backdata:flow:breaks:build_miss", value: 2 }], day).reasons.join("／"), /作り漏れが 3（前の日 2026-12-26 の 2 より増えた/);
+  assert.equal(backdataRedOf([bm(2)], [{ day: "2026-12-26", metric: "backdata:flow:breaks:build_miss", value: 2 }], day).red, false);
+  assert.equal(backdataRedOf([bm(5)], [], day).red, false, "前の日の行が無い");
+  assert.equal(backdataRedOf([bm(3)], [{ day: "2026-12-23", metric: "backdata:flow:breaks:build_miss", value: 1 }, { day: "2026-12-26", metric: "backdata:flow:breaks:build_miss", value: 3 }], day).red, false, "比べるのは一番新しい前の日");
+  const vd = backdataFlowVerdict({ today: day, latest: [L("backdata:flow:rule_coverage", 98.1, 1166)], prev: [] });
+  assert.equal(vd.state, "ok");
+  assert.match(vd.why, /流れ（決まりの中）98\.1%/);
+});
+t("流れ: 毎朝の点検は記録の番の scope・joined・writerSrc・end を渡す（渡さないと流れの行が黙って消える）", () => {
+  const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8");
+  for (const k of ["scope", "joined", "writerSrc", "end"]) assert.ok(new RegExp(`${k}: o\\.${k}`).test(audit), k);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
