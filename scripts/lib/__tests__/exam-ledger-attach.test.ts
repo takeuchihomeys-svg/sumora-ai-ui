@@ -69,9 +69,15 @@ t("単独の結果は上書き・束は空か束の行の時だけ（単独と�
   assert.equal(ledgerPatchOf(row({ exam_result: bundle("b0").line }), bundle("b1"))!.exam_result, bundle("b1").line);
   assert.equal(ledgerPatchOf(row(), bundle("b1"))!.exam_result, bundle("b1").line);
 });
-t("閉じた行（done・dropped）・別のスイッチの行・結ばない回は触らない", () => {
+t("閉じた行（done・dropped・on）・別のスイッチの行・結ばない回は触らない", () => {
   assert.equal(ledgerPatchOf(row({ stage: "done" }), single("x")), null);
   assert.equal(ledgerPatchOf(row({ stage: "dropped" }), single("x")), null);
+  // 2026-12-27 統括役（#1888）: on の行に印を足すと引き金が progress_at を今にし、閉じた時刻の点検が「今朝 on にした」と読む
+  assert.equal(ledgerPatchOf(row({ stage: "on" }), single("x")), null);
+  assert.equal(ledgerPatchOf(row({ stage: "on" }), bundle("b1")), null);
+  assert.equal(foldRow(row({ stage: "on" }), [single("s1")]).patch, null);
+  assert.ok(ledgerPatchOf(row({ stage: "waiting_owner" }), single("x")), "waiting_owner は今まで通り書く");
+  assert.ok(ledgerPatchOf(row({ stage: "testing" }), single("x")), "testing は今まで通り書く");
   assert.equal(ledgerPatchOf(row({ switch_name: "SW_Z" }), single("x")), null);
   assert.equal(ledgerPatchOf(row(), { ...single("x"), line: null }), null);
 });

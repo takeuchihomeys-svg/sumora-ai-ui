@@ -22,7 +22,16 @@ import { jobSwitchesOf } from "./exam-shadow-gate";
 export const LEDGER_LINE_HEAD = "係: ";
 /** 台帳の exam_labels に残す回の数（新しい方から・束の回が毎晩足されても膨らまない） */
 export const LEDGER_LABELS_KEEP = 40;
-const CLOSED_STAGES = ["done", "dropped"] as const;
+/**
+ * 印を書かない段。2026-12-27 統括役（#1888・流れの点検 closed_without_measure の偽の赤）: on も外す。
+ *   on の行に印を足すと、台帳の引き金（trg_work_items_progress_at・exam_labels／exam_result の変化で progress_at を今に）が
+ *   進んだ時刻を今にし、閉じた時刻を done_at ?? progress_at で読む点検が「今朝 on にした・本番の数が無い」と読む
+ *   （12/27 9:38 の赤 10行のうち 4行 #298・#435・#591・#1278 は 11/29〜12/26 に on にした行で、今朝の付け直しで時刻だけ今になった）。
+ *   台帳は on を閉じた段として扱う（pillar-intake の CLOSED_STAGES・owner-request-managed も on は閉じた）。
+ *   on の後の回は exam_runs.switch_names に残る（スイッチの一生 switch-life の最後の試験はそこから読む・本物の外れの候補は on の行の結果を見ない）
+ */
+export const ATTACH_SKIP_STAGES = ["done", "dropped", "on"] as const;
+const CLOSED_STAGES = ATTACH_SKIP_STAGES;
 const RESULT_RUNNERS_SKIP = new Set(["tsc", "tsc-gh", "tsc-remote", "merge"]);
 
 export type JobLite = { label: string; switch?: string | null; env?: Record<string, string> | null; runner?: string | null; cmds?: string[] | null; cwd?: string | null; createdAt?: string | null };

@@ -46,7 +46,7 @@ import { rankHitsFacts, rankHitsLine, runRankHits } from "./lib/pillar-rank-hits
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
 /** 自動の入口（3時間ごと）が入れるまでの猶予。作って 6時間を過ぎても柱の外なら入口が止まっている＝赤（#1837 ①） */
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
-import { isQueueResultFile } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
+import { isQueueResultFile, resyncSkipReason } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
@@ -148,6 +148,17 @@ function tailText(path: string, bytes = 2_000_000): string {
 
 /** 書いたばかりの結果のファイルは数えない分（係はファイル→ exam_runs の順に書く・12/27 の spco-on-1227 の偽の赤・#1888） */
 export const EXAM_RESULT_IN_FLIGHT_MIN = 5;
+/** 固まりの印（係が済みに移しただけ・数百バイト）を見分けるために中身を読む大きさの上限。本物の結果はこれより大きい */
+export const STALE_MARK_MAX_BYTES = 4096;
+/**
+ * 2026-12-27 統括役（#1888・流れの点検 exam_results_in_db の偽の赤）: 係が「固まり」で済みに移した印のファイル（stale: true）は finish を通らない＝
+ *   exam_runs に書かない形で、入れ直し（exam-runs-sync --queue-results）も resyncSkipReason で飛ばす。点検だけが「DB に無い結果」に数えていた
+ *   （12/27 08:12 の night-oa-2026-12-26＝係の起動し直しで固まりに移した回）。入れ直しと同じ決まり（resyncSkipReason）で外す。読めない・大きい物は今まで通り数える
+ */
+export function isStaleMarkFile(path: string, sizeBytes: number): boolean {
+  if (sizeBytes > STALE_MARK_MAX_BYTES) return false;
+  try { return resyncSkipReason(JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>)?.startsWith("固まり") === true; } catch { return false; }
+}
 /** 手元の試験の列の事実（係の鍵・48時間の結果の名前・24時間の「DBには残せません」の行） */
 export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam-queue")): { runners: FlowRunner[]; fileLabels: string[]; noKeyLines: number } {
   const started: number[] = [];
@@ -169,7 +180,7 @@ export function localExamFacts(nowMs: number, root = join(examCacheRoot(), "exam
     // 結果のファイルは入れ直し（exam-runs-sync）と同じ isQueueResultFile（.reps・.underlay・.leak-note は結果でない＝exam_runs に入らない）。
     //   12/24 4:00 の点検で .reps を「DB に無い結果」に数える偽の赤が出た（srdc-on-1223b.reps・voa-on-1223b.reps）＝選び方が2つあって食い違っていた
     //   2026-12-27 統括役（#1888）: 係はファイル→ exam_runs の順に書く（ふだん数秒）。書いて EXAM_RESULT_IN_FLIGHT_MIN 分の内のファイルは書きかけとして数えない
-    ? readdirSync(resDir).filter((f) => isQueueResultFile(f)).filter((f) => { try { const age = nowMs - statSync(join(resDir, f)).mtimeMs; return age >= EXAM_RESULT_IN_FLIGHT_MIN * 60_000 && age <= 48 * H; } catch { return false; } }).map((f) => f.slice(0, -".json".length))
+    ? readdirSync(resDir).filter((f) => isQueueResultFile(f)).filter((f) => { try { const st = statSync(join(resDir, f)); const age = nowMs - st.mtimeMs; return age >= EXAM_RESULT_IN_FLIGHT_MIN * 60_000 && age <= 48 * H && !isStaleMarkFile(join(resDir, f), st.size); } catch { return false; } }).map((f) => f.slice(0, -".json".length))
     : [];
   // 「DBには残せません」は、今の係の中で一番古い起動より後の行だけ数える（起動し直す前の古い係の行で、直した後も24時間赤が続かないように）
   const since = new Date(Math.max(nowMs - 24 * H, ...(started.length === RUNNER_LOCKS.length ? [Math.min(...started)] : []))).toISOString();

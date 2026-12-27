@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selfImproveMarkOf, localExamFacts, EXAM_RESULT_IN_FLIGHT_MIN, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
+import { selfImproveMarkOf, localExamFacts, EXAM_RESULT_IN_FLIGHT_MIN, isStaleMarkFile, STALE_MARK_MAX_BYTES, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
@@ -759,9 +759,32 @@ t("試験の結果の名: .reps・.underlay・.leak-note と48時間より前は
     assert.equal(st({ ...green, exam: { fileLabels: facts.fileLabels, dbLabels: ["rt-a"], noKeyLines: 0 } }, "exam_results_in_db").state, "ok");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+// 2026-12-27 統括役（#1888）: 12/27 09:38 の偽の赤＝係の起動し直しで固まりに移した night-oa-2026-12-26 の印（stale: true・260バイト）を「DB に無い結果」に数えた。
+//   入れ直し（exam-runs-sync --queue-results）は resyncSkipReason で同じ印を飛ばす＝点検も同じ決まりで外す。大きい物・読めない物は今まで通り数える
+t("試験の結果の名: 固まりの印（stale: true）は数えない・本物の結果と読めない物は数える（入れ直しの resyncSkipReason と同じ）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "exam-queue-"));
+  try {
+    mkdirSync(join(dir, "results"));
+    const stale = { label: "night-oa-2026-12-26", verdict: "固まり: 取った印から 672分（上限の2倍を越えた）→ 係が済みに移して枠を空けた・結果は無い（積み直すなら手で）", stale: true, at: "2026-12-26T23:12:49.749Z" };
+    writeFileSync(join(dir, "results", "night-oa-2026-12-26.json"), JSON.stringify(stale, null, 1));
+    writeFileSync(join(dir, "results", "rt-b.json"), JSON.stringify({ label: "rt-b", verdict: "流し終えた", pad: "x".repeat(5000) }));
+    writeFileSync(join(dir, "results", "broken.json"), "{ not json");
+    writeFileSync(join(dir, "results", "big-stale.json"), JSON.stringify({ stale: true, pad: "x".repeat(5000) }));
+    const tenMin = (Date.now() - 10 * 60_000) / 1000;
+    for (const n of ["night-oa-2026-12-26.json", "rt-b.json", "broken.json", "big-stale.json"]) utimesSync(join(dir, "results", n), tenMin, tenMin);
+    const facts = localExamFacts(Date.now(), dir);
+    assert.deepEqual([...facts.fileLabels].sort(), ["big-stale", "broken", "rt-b"], "固まりの小さな印だけ外す（4KB を越える物は中を読まずに数える）");
+    assert.equal(isStaleMarkFile(join(dir, "results", "night-oa-2026-12-26.json"), 260), true);
+    assert.equal(isStaleMarkFile(join(dir, "results", "broken.json"), 10), false, "読めない物は印にしない＝数える");
+    assert.equal(isStaleMarkFile(join(dir, "results", "rt-b.json"), 6000), false, "大きい物は読まない");
+    assert.ok(STALE_MARK_MAX_BYTES >= 1024);
+    assert.equal(st({ ...green, exam: { fileLabels: facts.fileLabels, dbLabels: ["rt-b", "broken", "big-stale"], noKeyLines: 0 } }, "exam_results_in_db").state, "ok");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 t("点検の台本の結果の名の選び方は exam-runs-resync の isQueueResultFile（もう1つの選び方を作らない）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
-  assert.ok(src.includes('import { isQueueResultFile } from "./lib/exam-runs-resync"') && src.includes("filter((f) => isQueueResultFile(f))"));
+  // 12/27 統括役（#1888）: 固まりの印を外す決まりも入れ直しと同じ resyncSkipReason（同じ import の中）
+  assert.ok(/import \{ isQueueResultFile, resyncSkipReason \} from "\.\/lib\/exam-runs-resync"/.test(src) && src.includes("filter((f) => isQueueResultFile(f))"));
   assert.ok(!/f\.endsWith\("\.json"\) && !f\.includes\("\.underlay"\)/.test(src), "古い選び方が残っている");
 });
 // 12/24 4:00 の偽の赤 ②: 12/23 に手で回した --only=policy の回で self-improve の間隔が「2時間ごと」に縮んだ（本番の行の時刻と only だけ・会話の中身は無い）

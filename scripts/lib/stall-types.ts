@@ -64,6 +64,13 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   metric_families_flowing: "owner_stalled",
   //   毎晩の外れの表が積まれなかった・壊れた＝晩の仕事（係の自動の積み・#1707）の持ち主が止まっている（繰り返す仕事の落ち続けと同じ型）
   realmiss_nightly: "owner_stalled",
+  // 12/27 09:38 の流れの点検で「型なし」に出た3つ（統括役 #1888・朝の1行の「型の表に足す」から）
+  //   本番に入っていない竹内さんの決めに台帳の行が無い（146本）＝作る物のある決めに作る人と日が無い（柱3 の束 #1912 で古い順に行を作る）
+  decision_floating: "not_built",
+  //   重い行が手で決めた軽い行の後ろに残る＝並べる持ち主（統括役・pillar-intake --rank）の手が止まっている
+  pillar_next_ranked: "owner_stalled",
+  //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
+  //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };
 
 /** 理由の文で決める物（上から順に当てる） */
@@ -76,7 +83,8 @@ export const STALL_TYPE_RULES: ReadonlyArray<readonly [RegExp, StallType]> = [
   [/off のまま|on にしていない|作ったまま off|[A-Z][A-Z0-9_]{3,} off[（(]/, "not_on"],
   [/受けたまま|投げ出し|動いていない|閉じていない|止まっている|書き手がどこからも流れない|直しが効かなかった|直した後の回が来ない/, "owner_stalled"],
   [/main で落ちている/, "main_failing"],
-  [/線 ?[≧≦＞＜]|[＞>] ?線|% 以上|% ?超え|印なし|届かない/, "below_line"],
+  // 「文の番が 30 に足りない」（数の後の「に足りない」＝数が線に届かない・12/27 09:38 の owner_window_ahead）
+  [/線 ?[≧≦＞＜]|[＞>] ?線|% 以上|% ?超え|印なし|届かない|\d ?に足りない/, "below_line"],
 ];
 
 export type StallInput = { id: string; state: string; why: string; stall?: StallType };

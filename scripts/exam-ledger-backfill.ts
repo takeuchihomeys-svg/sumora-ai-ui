@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import {
-  runAttachOf, ledgerPatchOf, attachBucketOf, writeSwitchNames, isRealmissOnCmd, realmissNotePath, realmissComparePath, ATTACH_BUCKET_JA,
+  runAttachOf, ledgerPatchOf, attachBucketOf, writeSwitchNames, isRealmissOnCmd, realmissNotePath, realmissComparePath, ATTACH_BUCKET_JA, ATTACH_SKIP_STAGES,
   type AttachBucket, type JobLite, type LedgerRowLite, type RunAttach, type AttachDb,
 } from "./lib/exam-ledger-attach";
 
@@ -66,7 +66,7 @@ async function main() {
   if (!String(process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()) { console.log("サーバーの鍵（SUPABASE_SERVICE_ROLE_KEY）が無い＝台帳を読めない・書けない（RLS）。鍵のある .env.local で流す"); process.exitCode = 1; return; }
   // 2026-12-25 統括役（合流・supabase-limit-guard）: limit(5000) は1回 1,000行で切れる（開いた行は約600＝いずれ越える）＝1,000行ずつ回して読む
   const stageArg = arg("stage");
-  const ledgerQ = () => { let q = sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").not("switch_name", "is", null).not("stage", "in", "(done,dropped)"); if (stageArg) q = q.eq("stage", stageArg); return q; };
+  const ledgerQ = () => { let q = sb.from("work_items").select("id, stage, switch_name, exam_labels, exam_result").not("switch_name", "is", null).not("stage", "in", `(${ATTACH_SKIP_STAGES.join(",")})`); if (stageArg) q = q.eq("stage", stageArg); return q; };
   const { data, error } = await fetchAllRowsResult((from, to) => ledgerQ().order("id").range(from, to), { max: 5000, label: "台帳" });
   if (error) throw new Error(`台帳を読めない: ${error.message}`);
   const rows = (data ?? []) as LedgerRowLite[];

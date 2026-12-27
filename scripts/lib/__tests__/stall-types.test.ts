@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/stall-types.test.ts — 止まりの型と直し済みの cron の待ち（台帳 #1888・KB ec2da13e）
 // 実行: npx tsx scripts/lib/__tests__/stall-types.test.ts
 import assert from "node:assert/strict";
-import { stallTypeOf, stallTally, stallTypeLines, parseCronFixNotes, latestFixNote, cronFixState, jstMd, CRON_FIX_GRACE_H, STALL_TYPE_ORDER, STALL_TYPE_NAME, type StallType } from "../stall-types";
+import { stallTypeOf, stallTally, stallTypeLines, parseCronFixNotes, latestFixNote, cronFixState, jstMd, CRON_FIX_GRACE_H, STALL_TYPE_ORDER, STALL_TYPE_NAME, STALL_TYPE_BY_ID, type StallType } from "../stall-types";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -88,6 +88,23 @@ t("12/27 06:57 の本番の型なし 3本に型が付く（DB につながって
   assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, state: "bad" })), ["not_shipped", "owner_stalled", "owner_stalled"]);
   // 表が無ければ3本とも型なし（理由の文では決まらない＝id の表で決める）
   assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, id: "zzz", state: "bad" })), ["untyped", "untyped", "untyped"]);
+  // 12/26 20:05 の26本に足しても型なし 0
+  const all = [...REDS_1226, ...NEW].map((r) => ({ ...r, state: "bad" }));
+  assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
+});
+
+// 12/27 09:38 の流れの点検（赤 32/90）で「型なし 6」に出た残りの3本（上の3本は ae52d1ace・統括役 #1888）
+t("12/27 09:38 の本番の型なし 3本に型が付く（宙に浮いた決め・柱の並べ・一致の窓の先回り）", () => {
+  const NEW = [
+    { id: "decision_floating", why: "台帳の行の無い決め 146本（決め 1882本のうち・2026-12-27）＝段が高くても誰の列にも無い" },
+    { id: "pillar_next_ranked", why: "手の帯の軽い行の後ろに重い行 1本（うち竹内さんの決めにつながる 1本・#1912 点 111）＝重い物が後ろに残る" },
+    { id: "owner_window_ahead", why: "窓（28日・30番から判定）: 主の日 2026-12-26 51番・reply_match_28d 72.5%（51番・2026-12-26）・竹内さんの新しい番が0のままなら主の日 2027-01-07 に 20番＝30番を切る（あと11日）｜替わりの全部の記録の物差し: 文 0%（5番）・解いた番 10・最後の晩 2026-12-26・文の番が 30 に足りない（窓の替わりはまだ）・学びに渡す名簿 外れ 2・前の版より悪くなった 0＝窓が切れる前に替わりがそろわない（14日前の線）" },
+  ];
+  assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, state: "bad" })), ["not_built", "owner_stalled", "below_line"]);
+  // owner_window_ahead は id の表で1つに決めない（12/26 20:40 の「まだ一度も回っていない」は次の回待ちのまま・上の試験）
+  assert.equal(STALL_TYPE_BY_ID.owner_window_ahead, undefined);
+  assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "番が 30 に足りない" }), "below_line");
+  assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "材料が足りない" }), "untyped", "数の無い「足りない」は線の型にしない");
   // 12/26 20:05 の26本に足しても型なし 0
   const all = [...REDS_1226, ...NEW].map((r) => ({ ...r, state: "bad" }));
   assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
