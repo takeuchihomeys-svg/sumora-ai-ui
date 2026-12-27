@@ -140,4 +140,7 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   if (ev.some((e) => e.startsWith("腕:"))) materialMarks.route_arm = 1;
   const tr = ev.find((e) => e.startsWith("地図の木:"));
   if (tr) materialMarks.scene_tree = Number(tr.slice("地図の木:".length)) || 1;
+  // 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行を足した番の印（property_stage＝生きている物件の一番上の段 2〜5）
+  const ps = ev.find((e) => e.startsWith("物件の段:"));
+  if (ps) materialMarks.property_stage = Number(ps.slice("物件の段:".length)) || 1;
 }

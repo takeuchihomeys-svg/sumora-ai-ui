@@ -28,6 +28,7 @@ import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-p
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
 import { withRouteMapExtras } from "./route-map-extras";
+import type { LiveAixRow, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -376,7 +377,10 @@ export type ApplyRouteSignals = {
   /** 2026-11-23 作業員R（#621）: 内覧後でも実施の記録が無い（customer-state の stageDetail「実施は未確認」）。VIEWING_LAPSED_BRANCH=on の時だけ使う */
   viewingUnconfirmed?: boolean | null;
   /** 2026-12-09 作業員D（#621）: 内覧の記録（viewing_history の scheduled_date・status）。VIEWING_LAPSED_FROM_HISTORY=on の時だけ viewingUnconfirmed の確かめに使う（viewing-lapsed-signal.ts） */
-  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow> | null;
+  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow & LiveViewingRow> | null;
+  /** 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行の材料（brain-core の sentProps・aixLogs をそのまま・値を渡すだけ・route-map-extras が読む）。off は読まない */
+  stageSentProps?: ReadonlyArray<LiveSentRow> | null;
+  stageAixLogs?: ReadonlyArray<LiveAixRow> | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;

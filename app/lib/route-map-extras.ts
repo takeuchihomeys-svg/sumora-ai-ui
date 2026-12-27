@@ -16,6 +16,10 @@
 //   SCENE_TREE_LINE … 大きな地図の木（scene-map-tree.readWithBackoff・n 10 未満は出さない）の1段目＝今の位置の竹内さんの番の数・14日の内に内覧・
 //     30日の内に申込の割合・申込まで行った番の一手の多い順。木は全部の記録（route-record-snapshot・竹内さん 12/24「4週間の縛り」）。
 //     scene-map-tree の頭「置き方（C）が決まるまで記録だけ」＝ on にする前に守りの問題（c5fd146d の q065・q425・q406・q057・q353）で悪化0を確かめる。
+//   PROPERTY_STAGE_LINE … 2026-12-28 作業員W1（#1971 ③・#657 の子・統括役 12/28 05時台「物件ごとの段・既定 off のスイッチの下で影の材料に」）:
+//     生きている物件ごとの段（送った→見積→内覧の調整・予定→内覧後→申込・route-property-stages.ts）の1行。段2以上の物件がある番だけ。
+//     材料は brain-core が今もう読んでいる行（送った物件・AIX の記録・内覧の記録）を今の呼び出しの値で受け取るだけ（DB は読まない・brain-core に文も分かれ道も足さない）。
+//     駅は会話に1つのまま（地図の形も駅も変えない）・物件の名前はもう材料に出ている送った物件の名前だけ。印 property_stage＝一番上の段。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
@@ -23,12 +27,14 @@ import { readWithBackoff, type TreeNode } from "./scene-map-tree";
 import { customerSignalsOf } from "./turn-situation";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
 import { stagedOnGlobal } from "./staged-global";
+import { propertyStagesAt, propertyStagesLine, stageRecordsOfLive } from "./route-property-stages";
 
 type Env = Record<string, string | undefined>;
 const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
 export const strategyTableLineOn = (env: Env = procEnv()) => stagedOnGlobal("STRATEGY_TABLE_LINE", env);
 export const routeArmsLineOn = (env: Env = procEnv()) => stagedOnGlobal("ROUTE_ARMS_LINE", env);
 export const sceneTreeLineOn = (env: Env = procEnv()) => stagedOnGlobal("SCENE_TREE_LINE", env);
+export const propertyStageLineOn = (env: Env = procEnv()) => stagedOnGlobal("PROPERTY_STAGE_LINE", env);
 
 /** 候補の数の上限（99ffcdbf の 2〜4）・片側（進める／待つ）の上限 */
 export const STRATEGY_CAND_MAX = 4;
@@ -124,10 +130,10 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
  * 地図の位置に3つの行を足す（スイッチが全部 off・位置が無い時は同じ物を返す）。行は loc.extra、印の根拠は loc.evidence に足す。
  * deps は腕の関数（apply-route-map から受け取る＝この包みは地図を型だけ読む）。
  */
-export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
+export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
-  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e);
-  if ((!st && !arms && !tree) || (!loc.node && !loc.branch)) return loc;
+  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e);
+  if ((!st && !arms && !tree && !ps) || (!loc.node && !loc.branch)) return loc;
   const lines: string[] = [];
   const ev: string[] = [];
   if (st) {
@@ -143,6 +149,11 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
   if (tree) {
     const tr = sceneTreeLine(recordKeyOf(loc));
     if (tr.line) { lines.push(tr.line); ev.push(`地図の木:${tr.depth}`); }
+  }
+  if (ps) {
+    const pst = propertyStagesAt(s.nowMs ?? Date.now(), stageRecordsOfLive({ sent: s.stageSentProps, aix: s.stageAixLogs, vis: s.viewingHistoryRows }));
+    const ln = propertyStagesLine(pst, (s.stageSentProps ?? []).filter((p) => !p.shared_only).map((p) => p.property_name));
+    if (ln && pst.top) { lines.push(ln); ev.push(`物件の段:${pst.top}`); }
   }
   if (!lines.length) return loc;
   return { ...loc, extra: [...(loc.extra ?? []), ...lines], evidence: [...loc.evidence, ...ev] };

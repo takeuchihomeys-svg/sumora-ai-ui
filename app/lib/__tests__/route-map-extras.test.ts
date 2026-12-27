@@ -112,4 +112,36 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   assert.ok(on.text.includes("作戦の表の候補") && on.text.includes("大きな地図の木") && !on.text.includes("駅の中の分かれ道（腕）"), "見積の駅には腕が無い");
   assert.ok(!on.text.includes("費用はこれで全部"), "お客様の言葉は入れない");
 }
+// 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行（材料は今ある値を受け取るだけ・駅は変えない）
+{
+  const now = Date.parse("2026-12-10T03:00:00Z");
+  const sig = {
+    customerTurnText: "",
+    nowMs: now,
+    stageSentProps: [{ property_name: "メゾン本町", sent_at: "2026-12-01T01:00:00Z" }, { property_name: "サンハイツ", sent_at: "2026-12-02T01:00:00Z" }, { property_name: "持ち込みの館", sent_at: "2026-12-03T01:00:00Z", shared_only: true }],
+    stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: ["メゾン本町"] }, { aix_type: "property_send", created_at: "2026-12-02T01:00:00Z", property_names: ["サンハイツ"] }],
+    viewingHistoryRows: [{ scheduled_date: "2026-12-12", scheduled_time: "14:00", status: "scheduled", property_name: "サンハイツ" }],
+  };
+  const loc = locAt("estimate");
+  assert.equal(withRouteMapExtras(loc, sig, {}, deps), loc, "off は同じ物（1バイトも変わらない）");
+  const on = withRouteMapExtras(loc, sig, { PROPERTY_STAGE_LINE: "on" }, deps);
+  assert.equal(on.node, "estimate", "駅は変えない");
+  assert.equal(on.extra?.length, 1);
+  const ln = on.extra![0];
+  assert.ok(ln.startsWith("物件ごとの段") && ln.includes("サンハイツ＝内覧の調整・予定") && ln.includes("メゾン本町＝見積"), ln);
+  assert.ok(ln.indexOf("サンハイツ") < ln.indexOf("メゾン本町"), "段の高い順");
+  assert.ok(!ln.includes("持ち込みの館"), "共有だけの物件は送ったに入れない");
+  assert.deepEqual(on.evidence, ["物件の段:3"]);
+  const marks: Record<string, number> = {};
+  routeEvidenceMarks(on.evidence, marks, {});
+  assert.equal(marks.property_stage, 3);
+  assert.equal(withRouteMapExtras(loc, { ...sig, stageAixLogs: [], viewingHistoryRows: [] }, { PROPERTY_STAGE_LINE: "on" }, deps), loc, "段2以上が無い番（送っただけ）は同じ物");
+  assert.equal(withRouteMapExtras(loc, { customerTurnText: "" }, { PROPERTY_STAGE_LINE: "on" }, deps), loc, "材料を渡さない呼び出しも同じ物");
+  // 入口: off は出さない・on は ※の行の前に入る
+  const s2 = { stage: "estimate_sent" as const, routeType: null, ...sig };
+  const a = applyRouteBrainTextIfEnabled(s2, {}), b = applyRouteBrainTextIfEnabled(s2, { PROPERTY_STAGE_LINE: "on" });
+  assert.ok(!a.text.includes("物件ごとの段") && b.text.includes("物件ごとの段"), "off は出さない・on は出す");
+  assert.ok(b.text.indexOf("物件ごとの段") < b.text.indexOf("※位置は網"), "※の行の前");
+  assert.equal(b.loc?.node, a.loc?.node, "入口でも駅は同じ");
+}
 console.log("route-map-extras: ok");

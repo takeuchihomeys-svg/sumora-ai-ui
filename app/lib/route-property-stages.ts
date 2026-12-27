@@ -203,3 +203,31 @@ export function propertyStageMetricRowsOf(turns: ReadonlyArray<StageTurnRow>, re
     { metric: `${H}:noname_viewing`, value: noNameVis, n: located },
   ];
 }
+
+// ─── 本番の材料の1行（2026-12-28 作業員W1・#1971 ③・PROPERTY_STAGE_LINE 既定 off・route-map-extras が呼ぶ・DB は読まない）───
+//   brain-core が今もう読んでいる行（送った物件 sentProps・AIX の記録 aixLogs・内覧の記録 viewingHistoryRows）をそのまま受け取って段を作る。
+//   内覧の行は作られた時刻を読んでいない＝at null（今の番の時にもう分かっている）。共有だけの物件（お客様が送ってきた物）は「送った」に入れない。
+//   事実だけ（どの物件の話か・一手はブレインが会話を読んで決める＝9eb6aa9c）。駅は会話に1つのまま（地図の形は変えない）。
+export type LiveSentRow = { property_name: string | null; sent_at: string | null; shared_only?: boolean | null };
+export type LiveAixRow = { aix_type: string | null; created_at: string | null; property_names?: readonly string[] | null };
+export type LiveViewingRow = { property_name?: string | null; scheduled_date: string | null; scheduled_time?: string | null; status: string | null };
+export function stageRecordsOfLive(m: { sent?: ReadonlyArray<LiveSentRow> | null; aix?: ReadonlyArray<LiveAixRow> | null; vis?: ReadonlyArray<LiveViewingRow> | null }): StageRecord[] {
+  const out: StageRecord[] = [];
+  for (const s of m.sent ?? []) if (!s.shared_only) out.push({ kind: "sent", name: s.property_name, at: s.sent_at });
+  for (const a of m.aix ?? []) if (STAGE_AIX[String(a.aix_type ?? "")]) out.push({ kind: "aix", aixType: a.aix_type, names: a.property_names ?? null, at: a.created_at });
+  for (const v of m.vis ?? []) out.push({ kind: "viewing", name: v.property_name ?? null, scheduledDate: v.scheduled_date, scheduledTime: v.scheduled_time ?? null, status: v.status, at: null });
+  return out;
+}
+/** 1行に名前で並べる物件の数（段2以上を段の高い順に） */
+export const PROPERTY_STAGE_LINE_MAX = 4;
+/** 地図の文に足す1行（段2以上の生きている物件がある時だけ・無ければ ""）。名前は送った物件の名前（もう材料に出ている）に戻す・送った物件に合わない物は名前を出さない */
+export function propertyStagesLine(st: PropertyStagesAt, sentNames: ReadonlyArray<string | null>): string {
+  if ((st.top ?? 0) < 2) return "";
+  const nameOf = (key: string) => sentNames.find((n) => propertyKeyOf(n) === key) ?? null;
+  const hiAll = st.alive.filter((a) => a.stage >= 2), hi = hiAll.slice(0, PROPERTY_STAGE_LINE_MAX);
+  const parts = hi.map((a) => `${(a.matched && nameOf(a.key)) || "（送った一覧に無い物件）"}＝${PROPERTY_STAGE_JA[a.stage]}`);
+  const sentOnly = st.alive.filter((a) => a.stage === 1).length, more = hiAll.length - hi.length;
+  const rest = [more > 0 ? `ほか段の進んだ物件 ${more}件` : "", sentOnly > 0 ? `ほか送っただけ ${sentOnly}件` : ""].filter(Boolean).join("・");
+  const unknown = [st.noNameAixTop, st.noNameViewingTop].some((x) => x !== null && x > (st.top ?? 0)) ? "（物件名の無い見積・内覧の記録があり、一番進んだ段はこれより先かもしれない）" : "";
+  return `物件ごとの段（送った物件・AIX・内覧の記録から・最後の記録が30日の内の物件だけ）: ${parts.join("／")}${rest ? `／${rest}` : ""}${unknown}。地図の駅は会話に1つ（この番がどの物件の話かは会話を読んで決める）`;
+}

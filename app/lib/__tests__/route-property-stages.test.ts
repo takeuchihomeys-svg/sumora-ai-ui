@@ -3,7 +3,8 @@
 // 見る物: ①内覧の当日（時刻の前は3・後は4・時刻が無い時はその日いっぱい3）②T の後にしか記録の無い物件は出ない ③ちょうど30日前は線の内
 //   ④名前の無い記録は別に数える・送った物件に合わない名前は別の鍵 ⑤段の混ざり ⑥駅と段の食い違い ⑦悪い入力（時刻が読めない・段の無い AIX・取消）
 //   ⑧毎朝の物差しの行（route:station_misread:property の頭の下・名前の無い AIX は月ごと・時刻の無い表の行は使わない）
-import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, PROPERTY_STAGE_METRIC, propertyStageMetricRowsOf, stageRecordsByConvOf, type StageRecord } from "../route-property-stages";
+import { propertyStagesAt, stationStageGapOf, viewingDoneAt, propertyKeyOf, PROPERTY_ALIVE_DAYS, STAGE_AIX, PROPERTY_STAGE_METRIC, propertyStageMetricRowsOf, stageRecordsByConvOf, stageRecordsOfLive, propertyStagesLine, PROPERTY_STAGE_LINE_MAX, type StageRecord } from "../route-property-stages";
+import { screeningSensitiveSignal } from "../screening-sensitive";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -141,6 +142,31 @@ ok("⑥ 生きている物件が無い時: 提案より前の駅は ok・提案�
   ok("⑧ 名前の無い AIX は今月の数・月ごとの detail", nn?.value === 1 && nn?.n === 8 && nn?.detail?.month === "2026-12" && bm["2026-12"]?.noname === 1 && bm["2026-12"]?.noname_viewing === 1 && bm["2026-12"]?.judged === 4 && bm["2026-12"]?.gap === 2 && bm["2026-12"]?.no_stage === 1, nn);
   const next = propertyStageMetricRowsOf([turn("c3", "12-07 10:00", "viewing_arrange")], recs, T("01-05 10:00") + 365 * 864e5);
   ok("⑧ 今月に番が無ければ 0（前の月は detail に残る）", next.find((r) => r.metric.endsWith(":noname_aix"))?.value === 0 && next.find((r) => r.metric.endsWith(":noname_aix"))?.n === 0 && next[0].value === null);
+}
+
+// ⑨ 本番の材料の1行（#1971 ③・PROPERTY_STAGE_LINE）
+{
+  const live = stageRecordsOfLive({
+    sent: [{ property_name: "メゾン本町", sent_at: J("12-01 10:00") }, { property_name: "持ち込みの館", sent_at: J("12-01 11:00"), shared_only: true }],
+    aix: [{ aix_type: "estimate_sheet", created_at: J("12-05 10:00"), property_names: ["メゾン本町"] }, { aix_type: "property_send", created_at: J("12-02 10:00"), property_names: ["メゾン本町"] }],
+    vis: [{ property_name: "メゾン本町", scheduled_date: "2026-12-12", scheduled_time: "14:00", status: "scheduled" }],
+  });
+  ok("⑨ 共有だけの物件と段の無い AIX は入れない・内覧の行は作られた時刻なし（もう分かっている）", live.length === 3 && live.every((r) => !(r.kind === "sent" && r.name === "持ち込みの館")) && live.some((r) => r.kind === "viewing" && r.at === null), live);
+  const noHi = propertyStagesAt(T("12-10 12:00"), [sent("メゾン本町", "12-01 10:00")]);
+  ok("⑨ 段2以上が無ければ行は空", propertyStagesLine(noHi, ["メゾン本町"]) === "");
+  const recs = [sent("メゾン本町 302", "12-01 10:00"), sent("サンハイツ", "12-02 10:00"), sent("グラン北堀江", "12-03 10:00"), aix("estimate_sheet", ["メゾン本町"], "12-05 10:00"), aix("viewing_invite", ["送っていない館"], "12-06 10:00"), view("サンハイツ", "2026-12-08", "10:00", "done", "12-04 10:00")];
+  const st = propertyStagesAt(T("12-10 12:00"), recs);
+  const ln = propertyStagesLine(st, ["メゾン本町 302", "サンハイツ", "グラン北堀江"]);
+  ok("⑨ 名前は送った物件の名前に戻す・段の高い順・合わない物は名前を出さない・送っただけは数", ln.includes("サンハイツ＝内覧後") && ln.includes("（送った一覧に無い物件）＝内覧の調整・予定") && ln.includes("メゾン本町 302＝見積") && ln.includes("ほか送っただけ 1件") && !ln.includes("送っていない館") && ln.indexOf("サンハイツ") < ln.indexOf("メゾン本町"), ln);
+  ok("⑨ 駅は会話に1つ・どの物件の話かは会話を読んで決める（決め打ちしない）", ln.endsWith("地図の駅は会話に1つ（この番がどの物件の話かは会話を読んで決める）"), ln);
+  const unk = propertyStagesAt(T("12-10 12:00"), [sent("メゾン本町", "12-01 10:00"), aix("estimate_sheet", ["メゾン本町"], "12-05 10:00"), aix("meeting_place", [], "12-06 10:00")]);
+  ok("⑨ 名前の無い記録が上の段の時は「先かもしれない」を添える", propertyStagesLine(unk, ["メゾン本町"]).includes("一番進んだ段はこれより先かもしれない"));
+  const many = propertyStagesAt(T("12-10 12:00"), ["a館1", "b館2", "c館3", "d館4", "e館5"].flatMap((n, i) => [sent(n, `12-0${i + 1} 10:00`), aix("estimate_sheet", [n], `12-0${i + 2} 10:00`)]));
+  const lm = propertyStagesLine(many, ["a館1", "b館2", "c館3", "d館4", "e館5"]);
+  ok(`⑨ 名前で並べるのは ${PROPERTY_STAGE_LINE_MAX} 件まで・残りは数`, (lm.match(/＝見積/g) ?? []).length === PROPERTY_STAGE_LINE_MAX && lm.includes("ほか段の進んだ物件 1件"), lm);
+  // 網（審査の事情）に当たらない（決まった語だけで作る・物件名は材料にもう出ている物）。わざと網の語を足すと当たる＝点検が生きている
+  ok("⑨ 行の決まった語は審査の事情の網に当たらない", screeningSensitiveSignal(ln) === null && screeningSensitiveSignal(propertyStagesLine(unk, ["メゾン本町"])) === null && screeningSensitiveSignal(lm) === null);
+  ok("⑨ 網の点検が生きている（網の語を足すと当たる）", screeningSensitiveSignal(`${ln}滞納`) !== null);
 }
 
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
