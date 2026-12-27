@@ -4018,6 +4018,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (procedureAnswer?.stale) materialMarks.procedure_material_stale = 1; // 2026-12-10 作業員C（PROCEDURE_MATERIAL_FRESH・off でも付く）
   if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1; // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW）
   if (ackSoftNextText) materialMarks.ack_soft_next = ackSoftNextText.length; // 2026-11-27 作業員L（#815 ACK_SOFT_NEXT の印・候補の1行を渡した番だけ）
+  if (appealTiming?.input.positiveGuard) materialMarks.appeal_positive_guard = 1; // 2026-12-27 作業員W2（#1903 APPEAL_POSITIVE_GUARD の印・前向きの語があったが訴求の読みで前向きと読まなかった番だけ）
   // 2026-11-27 作業員L（BRAIN_MATERIAL_MISS_NOTE の印・on で「読めなかった」を材料に足した番だけ・数＝読めなかった材料の数）
   if (materialMissOn && materialMisses.length) materialMarks.material_miss_note = materialMisses.length;
   // 2026-11-29 作業員L（built_off の仕分け 2A・試験の前の印・記録だけ）: BRAIN_SEVEN_FIELDS=on で出力の欄（7つの欄・潜在の4欄）を頼んだ番だけ字数

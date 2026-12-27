@@ -41,6 +41,7 @@ import { propertyAppealFitEnabled, readAppealReaction, resolvePropertyAppealFit,
 import { decideGapEnabled, decideSignalOf, readDecideGapsInTurn } from "./customer-mindset";
 import { headOfFirstMessage, type PickupAppealRow } from "./recommend-cta";
 import { isOtherAgentViewingApplyQuestion, isOtherAgentViewingPlan } from "./other-agent-viewing";
+import { stagedOnGlobal } from "./staged-global";
 
 /* ───────────── 検出（実送信の文から訴求を読む・監査とテストが同じ関数を使う） ───────────── */
 
@@ -95,6 +96,70 @@ export const CUSTOMER_APPLY_INTENT_RE = /申込(?:み)?(?:したい|します|�
 export const CUSTOMER_VIEWING_WISH_RE = /内覧|内見|見に行|見学|見てみたい|見れますか|見られますか/;
 /** 評価の語（「いいですね」「気になります」）— 前向きの判定の補助（classifyCustomerResponse の positive が取りこぼす短い評価を拾う） */
 export const CUSTOMER_APPRAISAL_RE = /いいですね|良いですね|よいですね|良さそう|よさそう|いい感じ|良い感じ|素敵|気に入り|気に入っ|魅力|綺麗|きれい|最高|ありですね|アリですね|惹かれ|いいかも|良いかも|めっちゃいい|すごくいい/;
+
+/* ───────────── 前向きの読みの歯止め（#1903・APPEAL_POSITIVE_GUARD・段で読む・既定 off） ───────────── */
+// 2026-12-27 作業員W2（台帳 #1903・柱5 把握）: 物件提案の後の「訴求の必須（前向き×今ご内覧頂ける部屋 → 締めに内覧の訴求を必ず1文）」は
+//   全部の記録（6/1〜・人の手打ちの返信）で 27番。そのうち 11番はお客様が前向きではなかった:
+//   否定「気に入った物件がありませんでした」／懸念「とても広いお部屋ですが、〇〇区というのが気になります」「めっちゃいいんですけど入居可能日が引っかかって」
+//   「綺麗でいいのですが、…気まずいのでここ以外で見たいです」／条件「今どきの綺麗な部屋がよくて」「できれば〇〇のような綺麗めのマンションでお願いしたい」
+//   「できれば〜は避けたい」・条件の箇条書き＋「探していただきたい」／お客様が送った物件の URL／「見積も見たいです」（評価の語なし）。
+//   評価の語（綺麗・魅力・めっちゃいい・気になります・見たいです・好き）が1つあるだけで前向きと読んでいた（下の buildAppealInput の
+//   CUSTOMER_APPRAISAL_RE と、classifyCustomerResponse の positive）。お客様の読み（classifyCustomerResponse）は返信の他の所も使うので変えず、
+//   訴求の入力のお客様（customer）が「前向き」になった番だけを読み直す（他の読みの番には触らない）。本当に前向きだった 16番
+//   （「ここいいですね！」「〇〇とここ気になります！」「どれもいい感じの物件なんですが実際に見て決めたいです」等）は前向きのまま（試験 appeal-positive-guard.test.ts）。
+//   戻す: APPEAL_POSITIVE_GUARD（段で読む・既定 off）。印 appeal_positive_guard（brain-core・読み直した番だけ）
+/** お送りした物件を気に入らなかった（「気に入った物件がありませんでした」「気に入らない」「ピンと来ない」） */
+export const APPRAISAL_NEGATED_RE = /気に入(?:った|っている|ってる|る)(?:物件|お?部屋|もの|の|とこ|ところ|所)?(?:が|は)?(?:(?:あり|御座い|ござい)ませ|ない|無い|なかっ|無かっ)|気に入ら(?:な|ず)|気に入りませ|ピンと(?:こ|来)(?:ない|なかっ|ませ)/;
+/** この部屋以外を探してほしい（「ここ以外で見たいです」「他なら〇〇に近くがあれば」）。「ここ以外は」（＝ここの他の点は）は数えない */
+export const APPRAISAL_ALTERNATIVE_RE = /(?:ここ|こちら|この(?:物件|お?部屋|マンション))以外(?:で|の|に|も)|他(?:の(?:物件|お?部屋|ところ|とこ))?(?:なら|で)[^\n。！!？?]{0,20}?(?:あれば|ないか|ありますか|探し|見たい)/;
+/** 条件の語の間に入らない語（待ち合わせ・内覧・見積・日時＝内覧の調整や見積の頼みの「できれば〜でお願い」は条件ではない） */
+const NOT_COND_GAP = "(?:(?!待ち合わせ|集合|現地|内覧|内見|見学|見積|資料|写真|図面|申込|お申し込み|[0-9０-９]+(?:日|時)|曜|午前|午後)[^\\n。！!？?])";
+/** 条件・好みの言い方（「できれば〜のマンションでお願い」・「〜は避けたい」・行の終わりの「今どきの綺麗な部屋がよくて」・「〇〇のようなお部屋で探して」） */
+export const APPRAISAL_CONDITION_RE = new RegExp([
+  `できれば${NOT_COND_GAP}{0,40}?(?:マンション|物件|お?部屋|築|駅|階|間取り|エリア|LDK|ＬＤＫ|DK|和室|洋室|家賃)${NOT_COND_GAP}{0,20}?(?:で(?:お願い|探)|が(?:いい|良い|よい|嬉しい)|を希望|希望です)`,
+  "避けたい|避けて(?:ほしい|欲しい|頂き|いただき)",
+  "(?:な|い)(?:お?部屋|物件|マンション|ところ|所|とこ)が(?:よく|良く)て(?=[ \\t]*(?:$|…|、、|💦))",
+  `のような${NOT_COND_GAP}{0,20}?(?:マンション|物件|お?部屋|ところ|とこ)(?:で|が|を)${NOT_COND_GAP}{0,6}?(?:お願い|探|希望|いい|良い|嬉しい)`,
+].join("|"), "m");
+/** 条件の箇条書きのあとの「探していただきたい」「当てはまる物件」 */
+const CONDITION_ASK_RE = /探して(?:いただ|頂)き(?:たい|ます)|探して(?:ほしい|欲しい|もらえ|いただけ|頂け)|当てはまる(?:ような)?(?:物件|お?部屋)/;
+/** 条件の箇条書き（行の頭が「・」等の行が2行以上）＋「探していただきたい」 */
+export function conditionListAsked(t: string): boolean {
+  return String(t ?? "").split("\n").filter((l) => /^\s*[・●■◆\-－＊*]/.test(l)).length >= 2 && CONDITION_ASK_RE.test(String(t ?? ""));
+}
+const CONTRAST_SRC = "(?:ですが|ますが|ですけど|ですけれど|ますけど|んですけど|んですが|のですが|だけど|けど|けれど|ただ[、,\\s]|でも[、,\\s]|しかし|ただし)";
+const CONCERN_SRC = "(?:気にな(?:り|る|っ)|引っ?かか|引っ掛か|気まず|ネック|心配|不安|厳しい|難しい|高すぎ|高過ぎ|遠すぎ|遠過ぎ|狭すぎ|狭過ぎ|(?:高い|遠い|狭い|古い)かな|微妙|(?:まで|以内)(?:だと|と|が)?(?:思って|考えて))";
+/** 評価の後の「ですが・けど・ただ」に続く懸念と、「〜というのが気になります」（気になる＝心配の言い方。「〇〇気になります」＝興味は数えない） */
+export const APPRAISAL_CONCERN_RE = new RegExp(`${CONTRAST_SRC}[^。！!？?]{0,40}?${CONCERN_SRC}|(?:という|って)(?:の|点|所|ところ|部分)が[^\\n。！!？?]{0,4}気にな|(?:点|部分)が[^\\n。！!？?]{0,4}(?:気にな|心配|不安)`);
+/** 見積の頼み（「見積も見たいです」「見積お願いします」） */
+export const ESTIMATE_REQUEST_RE = /見積(?:もり|り)?(?:書)?(?:も|を|が|の方)?(?:見たい|欲しい|ほしい|頂け|いただけ|頂き|いただき|お願い|出して|作って|下さい|ください|もらえ|貰え|送って)/;
+/** 興味・内覧の語。見積の頼みでもこの語か評価の語があれば前向きのまま（見積書の約束・送付の時も締めの訴求を落とさない＝10/07 竹内さん チンシャン） */
+const APPRAISAL_INTEREST_RE = /気にな(?:り|る)|好き|興味|内覧|内見|見学|見に行/;
+/** お客様の文の URL のうち、こちらがこの番より前に送っていない物（お客様が見つけた物件を送ってきた番） */
+export function customerSentUrls(turnText: string | null | undefined, staffText = ""): string[] {
+  return (String(turnText ?? "").match(/https?:\/\/[^\s「」（）()<>]+/g) ?? []).filter((u) => !String(staffText ?? "").includes(u));
+}
+export type AppraisalGuard = { customer: "concern" | "condition_change" | "other"; why: string };
+/**
+ * 前向きの語があっても前向きと読まない番か（純関数）。null＝前向きのまま。
+ * staffText＝この番より前のこちらの文（お客様が送った URL と、こちらが送った物件の URL を分けるため）。
+ * 順: お客様が送った URL → 否定 → この部屋以外を探して／条件・好み（condition_change）→ 懸念（concern）→ 見積の頼み（評価・興味の語なし）
+ */
+export function appraisalGuardOf(turnText: string | null | undefined, staffText = ""): AppraisalGuard | null {
+  const t = String(turnText ?? "");
+  if (!t.trim()) return null;
+  if (customerSentUrls(t, staffText).length > 0) return { customer: "other", why: "お客様が送った物件（URL）" };
+  if (APPRAISAL_NEGATED_RE.test(t)) return { customer: "other", why: "気に入った物件が無い（否定）" };
+  if (APPRAISAL_ALTERNATIVE_RE.test(t)) return { customer: "condition_change", why: "この部屋以外を探してほしい" };
+  if (APPRAISAL_CONDITION_RE.test(t) || conditionListAsked(t)) return { customer: "condition_change", why: "条件・好みの言い方" };
+  if (APPRAISAL_CONCERN_RE.test(t)) return { customer: "concern", why: "評価の後の懸念（ですが・けど・というのが気になる）" };
+  if (ESTIMATE_REQUEST_RE.test(t) && !CUSTOMER_APPRAISAL_RE.test(t) && !APPRAISAL_INTEREST_RE.test(t)) return { customer: "other", why: "見積の頼み（評価の語なし）" };
+  return null;
+}
+/** APPEAL_POSITIVE_GUARD（段で読む・既定 off）が on か。画面からも読まれる所なので switch-stage を import しない口（staged-global）で読む */
+export function appealPositiveGuardOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("APPEAL_POSITIVE_GUARD", env);
+}
 
 /* ───────────── 判定 ───────────── */
 
@@ -165,6 +230,8 @@ export type AppealTimingInput = {
   lastAppealKind?: "apply" | "viewing" | null;
   /** 2026-10-20 竹内さんの決定（d6b6edc1）: お客様が他社でこれから内覧する予定を伝えた（other-agent-viewing.isOtherAgentViewingPlan）。10/21 竹内さん B7「誘ってよい」で既定 on（止める OTHER_VIEWING_INVITE_APPEAL=off） */
   otherAgentViewingPlan?: boolean;
+  /** 2026-12-27 作業員W2（#1903・APPEAL_POSITIVE_GUARD）: 前向きの語があったが前向きと読まなかった理由（appraisalGuardOf の why）。off・読み直していない番は無し／null。印 appeal_positive_guard の元 */
+  positiveGuard?: string | null;
 };
 
 export type AppealTimingVerdict = {
@@ -516,6 +583,13 @@ export function buildAppealInput(o: {
   else if (ck === "ack_only") customer = "ack";
   else if (ck === "question") customer = "question";
   else customer = "other";
+  // 2026-12-27 作業員W2（#1903・APPEAL_POSITIVE_GUARD・既定 off）: 前向きと読んだ番だけ、お客様が送った URL・否定・この部屋以外・条件・懸念・
+  //   見積の頼み（評価の語なし）を読み直す（上の評価の語と classifyCustomerResponse の positive が1語で前向きにしていた 11番）
+  let positiveGuard: string | null = null;
+  if (customer === "positive" && appealPositiveGuardOn()) {
+    const g = appraisalGuardOf(turnText, staffBefore.map((m) => m.text ?? "").join("\n"));
+    if (g) { customer = g.customer; positiveGuard = g.why; }
+  }
   const viewingCancelled = VIEWING_CANCEL_RE.test(turnText);
   if (viewingCancelled && customer !== "apply_intent") customer = "decline";
 
@@ -575,6 +649,7 @@ export function buildAppealInput(o: {
     hoursSinceLastAppeal: lastAt !== null ? Math.round((turnStart - lastAt) / 3600_000) : null,
     lastAppealKind: lastKind,
     otherAgentViewingPlan: (process.env.OTHER_VIEWING_INVITE_APPEAL ?? "").trim().toLowerCase() !== "off" && isOtherAgentViewingPlan(turnText),
+    ...(positiveGuard ? { positiveGuard } : {}),
   };
 }
 
