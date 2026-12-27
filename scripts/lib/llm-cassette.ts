@@ -10,6 +10,7 @@
 //   record … 全部本当に呼び、要求と答えを録る（試験の既定）
 //   replay … 要求が同じなら録った答えを返す。無い・変わった物だけ本当に呼んで録る
 //   strict … 要求が同じなら録った答え。無い・変わった物は呼ばずに失敗（400）にし、どこが変わったかを出す（API 0回の確かめ）
+//   probe  … 下の型の説明。LLM_CASSETTE_EMBED_LIVE=on（近い番の頼みの下ごしらえだけ・2026-12-27 #1698）は、録音の無い埋め込みだけ守りを通して本当に呼ぶ（下の EMBED_LIVE）
 // 鍵: 宛先（host+path）＋名札（x-sumora-llm-action）＋本文（JSON を鍵の順に並べ、日時・UUID など毎回変わる物を伏せた物）の sha256。
 //   LLM_CASSETTE_KEY=exact で伏せずに鍵にする。LLM_CASSETTE_MASK=<正規表現>,... で伏せる物を足す。
 //   同じ要求を同じ回に何度も呼ぶ時（--repeat=3 の過半数）は n 回目に n 番目の録った答えを返す（足りなければ replay は本当に呼んで足す）。
@@ -23,6 +24,7 @@ import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriter
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
 import { pinTimeTolerantOn, sameExceptRelTime } from "./exam-pin-time-tolerant";
+import { maskForEmbedding } from "../../app/lib/pii-mask";
 
 /** 2026-10-18: LLM_TEST_DS_MODEL_BY_ACTION で替えた名札のモデル（無ければ null）。名札の無い返信生成は system の先頭で見分ける（llm-alt と同じ） */
 function actionModelOverride(env: Record<string, string | undefined>, action: string | null, body: string | null): string | null {
@@ -392,7 +394,9 @@ export function setCassetteTag(tag: Record<string, string>): void {
 export type CallRef = { pk: string; key: string; sha: string; action: string | null; src: "pin" | "replay" | "record" | "miss" | "fail" | "stub";
   /** 2026-11-24 作業員L（#670・切り替えが効いたかの確かめ）: 応答のモデル名と id（読み切りの形だけ・1文字ずつの形は無い） */
   respModel?: string | null; respId?: string | null;
-  /** 2026-12-09 作業員L2代目（EXAM_PIN_TIME_TOLERANT）: main の答えを相対の時刻の小さなずれだけ違う要求に使った */ timeTolerant?: true };
+  /** 2026-12-09 作業員L2代目（EXAM_PIN_TIME_TOLERANT）: main の答えを相対の時刻の小さなずれだけ違う要求に使った */ timeTolerant?: true;
+  /** 2026-12-27 作業員W2（#1698 (a)・LLM_CASSETTE_EMBED_LIVE）: 下ごしらえで埋め込みだけ本当に呼んだ（record／fail の時）・その額。呼ばなかった訳（miss の時・cap＝1問の上限・unmasked＝伏せる関数を通っていない文） */
+  live?: "embed"; usd?: number; liveSkip?: EmbedLiveSkipKind };
 const callLog = new Map<string, CallRef[]>();
 const pinUsed = new Map<string, Set<number>>();
 let pins: Map<string, CallRef[]> | null = null;
@@ -492,6 +496,53 @@ export function isMatchRpcUrl(u: URL | null, env: Record<string, string | undefi
 }
 export type CassetteRpcTally = { replayed: number; recorded: number; failed: number };
 
+// ─── 2026-12-27 作業員W2（台帳 #1698・統括役 12/27 10:4x の決め (a)「下ごしらえで埋め込みだけ本当に呼ぶ」）: EMBED_LIVE ─────────────
+// なぜ: 近い番の頼みの下ごしらえ（scripts/lib/exam-near-prep.ts nearPrepEnv・probe・録らない）は、埋め込み（OpenAI）も録音が無ければ止めていた（400）
+//   → generateEmbedding が null → 近い番の意見が end=emb で終わり、鍵が要る読み（match_conductor_focus・conductor_turn_vectors）の頼みが作られない。
+//   embedding_cache に無い状況の文の問題だけが欠け、先に流した脚だけ読みが欠けた（tml-off-1227: 6問・36回。後に流した tml-on-1227 は 0）。
+//   本番の回（record）は同じ伏せた文を同じ宛先に出している＝新しい出口ではない。費用はほぼ 0（tml-off-1227 の脚1本で埋め込み 78回 $0.0003）。
+// 守る事（統括役の決めの番号のまま）:
+//   ① 本当に呼ぶのは埋め込み（api.openai.com の /v1/embeddings）だけ。ほかの LLM は今まで通り（録音があれば返す・無ければ近い録音の stub／止める）
+//   ② 1問あたりの上限 LLM_CASSETTE_EMBED_LIVE_MAX（既定 20・0＝呼ばない）。超えたら呼ばずに今まで通り止め（400）、控えの liveSkip と下ごしらえの行に数を出す
+//   ③ 呼んだ物は控え（結果の行の llmCalls）に live:"embed" と額（usd）を残す。録音にも録る（同じ文の次の下ごしらえは再生＝呼ばない）
+//   ④ 渡す文は今の伏せる関数（app/lib/pii-mask.ts maskForEmbedding）を通った後の物だけ＝もう一度通しても変わらない文だけ呼ぶ（違えば呼ばない）
+//   ⑤ ここは DB に書かない。呼び元の書き込み（generateEmbedding の embedding_cache の upsert・統括の学びの埋め込みの llm_usage_logs）は本番の回と同じ道のまま
+//   効くのは probe の録らない回（LLM_CASSETTE_PROBE_RECORD が on でない）で LLM_CASSETTE_EMBED_LIVE=on の時だけ（入れるのは nearPrepEnv だけ）。strict は今まで通り API 0回。
+//   埋め込みには近い録音の stub（別の文の埋め込み）を返さない＝頼みの本文のベクトルが別の文の物になると、解き（exam-near-resolve）が違う近い番を控えるため
+export const EMBED_LIVE_MAX_DEFAULT = 20;
+export type EmbedLiveSkipKind = "cap" | "unmasked";
+export function embedLiveOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.LLM_CASSETTE_EMBED_LIVE ?? "").trim().toLowerCase() === "on";
+}
+/** 1問あたりの上限（純関数）: 空・読めない値は既定 20。0 は「呼ばない」 */
+export function embedLiveMax(env: Record<string, string | undefined> = process.env): number {
+  const s = String(env.LLM_CASSETTE_EMBED_LIVE_MAX ?? "").trim();
+  const n = s ? Number(s) : Number.NaN;
+  return Number.isInteger(n) && n >= 0 ? n : EMBED_LIVE_MAX_DEFAULT;
+}
+/** 埋め込みの宛先か（純関数）: api.openai.com の /v1/embeddings だけ（chat・responses・ほかの宛先は違う） */
+export function isEmbeddingUrl(u: URL | null): boolean {
+  return !!u && u.hostname === "api.openai.com" && u.pathname === "/v1/embeddings";
+}
+/** 渡す文が伏せる関数を通った後の物でない訳（純関数・通った後の物なら null）: input（文字か文字の並び）の全部が、もう一度通しても変わらない時だけ null */
+export function embedInputUnmaskedWhy(body: string | null, mask: (s: string) => string = maskForEmbedding): string | null {
+  let j: unknown;
+  try { j = JSON.parse(body ?? ""); } catch { return "本文が読めない"; }
+  const input = j && typeof j === "object" ? (j as { input?: unknown }).input : undefined;
+  const xs: unknown[] | null = typeof input === "string" ? [input] : Array.isArray(input) ? input : null;
+  if (!xs || !xs.length) return "input が無い";
+  if (!xs.every((x) => typeof x === "string")) return "input が文字でない";
+  const bad = (xs as string[]).filter((x) => mask(x) !== x).length;
+  return bad ? `伏せる関数を通っていない文 ${bad}/${xs.length}` : null;
+}
+/** 本当に呼ぶかの決め（純関数）: null＝呼ぶ・{kind, why}＝呼ばない（伏せていない文を先に見る・次に1問の上限） */
+export function embedLiveSkipOf(o: { used: number; max: number; body: string | null; mask?: (s: string) => string }): { kind: EmbedLiveSkipKind; why: string } | null {
+  const um = embedInputUnmaskedWhy(o.body, o.mask);
+  if (um) return { kind: "unmasked", why: um };
+  if (o.used >= o.max) return { kind: "cap", why: `1問の上限 ${o.max}回に届いた（LLM_CASSETTE_EMBED_LIVE_MAX）` };
+  return null;
+}
+
 /**
  * 包みを作る（純粋に inner を包む・テストで使う）。stats に数える。
  * 返り値の Response には x-llm-cassette: replay|record|miss を付ける（判定の費用を二重に数えないため）
@@ -501,6 +552,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
   const tfp = o.transportFp ?? (() => { try { return transportFpOf(env, readDotenvLocal()); } catch { return ""; } })();
   const log = o.log ?? ((s: string) => console.warn(s));
   const seen = new Map<string, number>(); // この回で同じ鍵を何回呼んだか
+  const embedUsed = new Map<string, number>(); // 2026-12-27 W2（#1698 (a)）: 問題ごとに埋め込みを本当に呼んだ数（この包みの間・上の EMBED_LIVE）
   const tallyOf = (m: Map<string, CassetteTally>, k: string) => { let t = m.get(k); if (!t) { t = emptyTally(); m.set(k, t); } return t; };
   const bump = (action: string | null, f: (t: CassetteTally) => void) => {
     f(o.stats.total); f(tallyOf(o.stats.byAction, action ?? "(名札なし)"));
@@ -570,7 +622,18 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     //   近い録音の探しも録音が多すぎて打ち切り（NEAREST_MAX_FILES）＝stub も引けずに止まっていた。LLM_CASSETTE_PROBE_RECORD=on（係が off の側だけに付ける）の時は、
     //   録音が無ければ本当に呼んで probe の鍵（スイッチの指紋なし・回なし＝前（main）の1回目と同じ鍵）で録る。on の側は付けない＝要求が同じならその録音を引き、違えば今まで通り止める（残す）
     const probeRecord = o.mode === "probe" && String(env.LLM_CASSETTE_PROBE_RECORD ?? "").trim().toLowerCase() === "on";
-    if (o.mode === "probe" && !probeRecord) {
+    // 2026-12-27 作業員W2（#1698 (a)・上の EMBED_LIVE）: 録らない probe で録音の無い埋め込みだけ、守り（伏せた文・1問の上限）を通れば本当に呼ぶ（下の録る枝へ）。
+    //   通らなければ今まで通り止める（stub は返さない）
+    const embedGate = o.mode === "probe" && !probeRecord && embedLiveOn(env) && isEmbeddingUrl(u);
+    let embedLive = false;
+    let embedSkip: { kind: EmbedLiveSkipKind; why: string } | null = null;
+    if (embedGate) {
+      const pid = tagNow().problem ?? "(問題の外)";
+      const used = embedUsed.get(pid) ?? 0;
+      embedSkip = embedLiveSkipOf({ used, max: embedLiveMax(env), body });
+      if (!embedSkip) { embedUsed.set(pid, used + 1); embedLive = true; }
+    }
+    if (o.mode === "probe" && !probeRecord && !embedGate) {
       const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
@@ -582,19 +645,20 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       }
       // 近い録音も無い＝strict と同じに止める（下の strict の枝へ）
     }
-    if (o.mode === "strict" || (o.mode === "probe" && !probeRecord)) {
+    if (!embedLive && (o.mode === "strict" || (o.mode === "probe" && !probeRecord))) {
       // 2026-11-27 作業員L（統括役の了承 B）: 印だけ見る回（EXAM_MARKS_PREFLIGHT=on）は近い録音を探さない（見出しは要らない・速さが要る）
       //   録った答えがある時（数が足りないだけ）も見出しに使わないので探さない
       const skipNear = env.EXAM_MARKS_PREFLIGHT === "on" || o.mode === "probe";
       const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near = entry || skipNear ? null : nearestEntry(o.dir, action, tagNow(), normBody, lim);
-      const why = entry ? `録った答えは ${entry.responses.length} 個（この回 ${nth + 1} 回目）`
+      const why = embedSkip ? `埋め込みを本当に呼ばない（${embedSkip.why}）`
+        : entry ? `録った答えは ${entry.responses.length} 個（この回 ${nth + 1} 回目）`
         : skipNear ? "近い録音は探していない（印だけ見る回）"
         : lim.truncated ? `近い録音は探していない（録音が多すぎる・${NEAREST_MAX_FILES}個か${NEAREST_MAX_MS / 1000}秒で打ち切り）`
         : near ? diffHint(near.normBody, normBody) : "同じ名札の録音なし";
       o.stats.misses.push({ action, tag: { ...tagNow() }, hint: why });
       bump(action, (t) => t.missed++);
-      logCall({ pk, key, sha: "", action, src: "miss" });
+      logCall({ pk, key, sha: "", action, src: "miss", ...(embedSkip ? { liveSkip: embedSkip.kind } : {}) });
       log(`[llm-cassette] ⛔ 録音なし（呼ばない）: ${action ?? "(名札なし)"} ${tagNow().problem ?? ""} — ${why}`);
       const msg = `llm-cassette strict: 要求が録音と違う（${action ?? "名札なし"}）`;
       return new Response(JSON.stringify({ type: "error", error: { type: "cassette_miss", message: msg } }), { status: 400, headers: { "content-type": "application/json", [CASSETTE_HEADER]: "miss" } });
@@ -605,12 +669,13 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     // 録るのは成功した答えだけ（失敗を再生すると直った後も失敗が返る）
     if (res.status >= 200 && res.status < 300) {
       const clone = res.clone();
-      const ref = logCall({ pk, key, sha: "", action, src: "record" });
+      const ref = logCall({ pk, key, sha: "", action, src: "record", ...(embedLive ? { live: "embed" as const } : {}) });
       const done = clone.text().then(async (text) => {
         ref.sha = shaOfBody(text);
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
         const usage = usageOfResponse(text, ct);
         const usd = await usdOfUsage(usage, at).catch(() => 0);
+        if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
         const cur = readEntry(o.dir, key);
         let reqModel: string | null = null; try { reqModel = String((JSON.parse(body ?? "{}") as { model?: unknown }).model ?? "") || null; } catch { /* */ }
@@ -620,7 +685,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         l1Save(e.responses[e.responses.length - 1]);
       }).catch((err) => log(`[llm-cassette] 録れなかった: ${err instanceof Error ? err.message : err}`));
       pending.add(done); void done.finally(() => pending.delete(done));
-    } else { bump(action, (t) => t.real++); logCall({ pk, key, sha: "", action, src: "fail" }); }
+    } else { bump(action, (t) => t.real++); logCall({ pk, key, sha: "", action, src: "fail", ...(embedLive ? { live: "embed" as const } : {}) }); }
     return res;
   };
 }
