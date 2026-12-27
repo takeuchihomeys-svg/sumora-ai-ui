@@ -124,6 +124,10 @@ export function decisionIdsIn(...texts: ReadonlyArray<string | null | undefined>
 export const MEANING_HEAD = {
   purpose: "目的: ", info: "送る情報: ", effect: "変わる事: ", when: "使う時: ", have: "押す条件: ",
   sibling: "兄弟との境目: ", lines: "線: ", decided: "竹内さんの決め: ", note: "境目: ", near: "隣: ",
+  /** 文の作り（画面の実物 aix-pickers の textType＝固定の文か AI か・どの道か）＝テンプレートの出所 */
+  template: "文の作り: ",
+  /** 竹内さんが確かめた印（AIX_MEANING_CONFIRMED の日と KB の id）＝朝の作り直しでも表に出る */
+  confirmed: "確かめた: ",
 } as const;
 /** スタッフだけが知る情報の無いボタン（定型の文・フォームを送るだけ）の「送る情報」 */
 export const NO_STAFF_INFO = "（スタッフだけが知る情報なし・定型の文やフォーム）";
@@ -152,7 +156,7 @@ export function buttonMeaningCols(aixType: string): MeaningCols {
   const kb = KB_BOUNDARIES.filter((x) => x.aix === aixType || x.vs === aixType);
   const note = AIX_CATALOG_BOUNDARY_NOTES[aixType] ?? "";
   return {
-    meaning: joinParts([b.purpose && MEANING_HEAD.purpose + b.purpose, MEANING_HEAD.info + (b.staffOnly || NO_STAFF_INFO)]),
+    meaning: joinParts([b.purpose && MEANING_HEAD.purpose + b.purpose, MEANING_HEAD.info + (b.staffOnly || NO_STAFF_INFO), AIX_PICKERS[aixType]?.textType && MEANING_HEAD.template + AIX_PICKERS[aixType]!.textType]),
     when_use: joinParts([b.when && MEANING_HEAD.when + b.when, ...maps.map((m) => m.row.have && MEANING_HEAD.have + lab(m.label, m.row.have))]),
     boundary: joinParts([
       b.lines && MEANING_HEAD.lines + b.lines,
@@ -329,8 +333,9 @@ export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
     const rec = AIX_RECORDS[aixType] ?? null;
     // 意味の欄（#1771 ②）: ボタン全体の行はボタンの意味・ピッカーの行はピッカーの意味。押した記録だけの鍵（extra）は空のまま
     const mc: MeaningCols = kind === "extra" ? { meaning: null, when_use: null, boundary: null, ids: [] } : wholeButton ? buttonMeaningCols(aixType) : pickerMeaningCols(e ?? { staffOnly: "", when: "" });
-    const meaning = mc.meaning, whenUse = mc.when_use, boundary = mc.boundary;
     const confirmed = confirmedMap[key] ?? null;
+    // 竹内さんが確かめた鍵は意味の欄に印（日と KB の id）を付け、お手本の不足（needs_owner_gold）を外す（統括役 12/27 の OK「ownerConfirmed なら needs_owner_gold=false」）
+    const meaning = confirmed ? joinParts([mc.meaning, `${MEANING_HEAD.confirmed}竹内さん ${confirmed.on}（${confirmed.kb}）`]) : mc.meaning, whenUse = mc.when_use, boundary = mc.boundary;
     const firsts = [sc?.first ?? null, oc?.first ?? null].filter((x): x is string => typeof x === "string").sort();
     const row: RegistryRow = {
       key, aix_type: aixType, button,
@@ -338,7 +343,7 @@ export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
       row_kind: kind,
       born_on: ex.from, born_by: ex.by, first_press_on: firsts[0] ?? null,
       meaning, when_use: whenUse, boundary, brain_selectable: e ? e.brainSelectable : null, scenes: e ? [...e.scenes] : [],
-      has_learned: !!learned, needs_owner_gold: learned ? learned.needsOwnerGold : null,
+      has_learned: !!learned, needs_owner_gold: confirmed ? false : learned ? learned.needsOwnerGold : null,
       decision_ids: [...new Set([...mc.ids, ...(learned?.kb ?? []), ...(confirmed ? [confirmed.kb] : [])].filter((x) => /^[0-9a-f]{8}$/.test(x)))].sort(),
       owner_n: oc?.n ?? 0, owner_n30: oc?.n30 ?? 0, staff_n: sc?.n ?? 0, staff_n30: sc?.n30 ?? 0,
       brain_knows: mi.knows, brain_recommend: mi.recommend,

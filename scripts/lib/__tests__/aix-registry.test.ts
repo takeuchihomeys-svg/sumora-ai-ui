@@ -187,6 +187,8 @@ t("ボタンの意味: ボタン全体の行は 目的・送る情報／使う�
   const ps = rowOf("property_send");
   assert.ok(ps.when_use!.includes(MEANING_HEAD.have) && ps.boundary!.includes(MEANING_HEAD.near) && ps.boundary!.startsWith(MEANING_HEAD.lines), "押す条件・隣・線");
   assert.ok(rowOf("condition_hearing").meaning!.includes(NO_STAFF_INFO), "スタッフだけが知る情報の無いボタンはそう書く");
+  assert.ok(ps.meaning!.includes(`${MEANING_HEAD.template}${AIX_PICKERS.property_send.textType}`), "文の作り（テンプレートの出所＝画面の実物の textType）");
+  assert.ok(!rowOf("property_search").meaning!.includes(MEANING_HEAD.template), "文を送らないボタンは文の作りなし");
   const est = rowOf("estimate_sheet");
   assert.ok(est.boundary!.includes(MEANING_HEAD.decided) && est.decision_ids.includes("56d334a6"), "竹内さんの答えの境目（aix-dict-card）と出所の id");
   const pcr = rowOf("property_check_result");
@@ -236,9 +238,14 @@ t("兄弟との境目の形: 「〜＝こちら」が先・ほかの選び先が
 
 t("竹内さんが確かめた印: 鍵ごとの KB の id が決めの id に入る（既定は空＝まだ確かめていない）", () => {
   assert.deepEqual(AIX_MEANING_CONFIRMED, {});
-  const rs = buildRegistryRows({ staff, owner, whys, nowMs, confirmed: { "estimate_sheet/single": { kb: "abcd1234", on: "2026-12-28" } } });
-  assert.ok(rs.find((r) => r.key === "estimate_sheet/single")!.decision_ids.includes("abcd1234"));
+  const rs = buildRegistryRows({ staff, owner, whys, nowMs, confirmed: { "estimate_sheet/single": { kb: "abcd1234", on: "2026-12-28" }, "property_recommendation/条件広げピックアップ": { kb: "abcd5678", on: "2026-12-28" } } });
+  const c1 = rs.find((r) => r.key === "estimate_sheet/single")!, c2 = rs.find((r) => r.key === "property_recommendation/条件広げピックアップ")!;
+  assert.ok(c1.decision_ids.includes("abcd1234"));
+  assert.ok(c1.meaning!.endsWith(`${MEANING_HEAD.confirmed}竹内さん 2026-12-28（abcd1234）`), "意味の欄に確かめた印（日と KB の id）");
+  assert.equal(rowOf("property_recommendation/条件広げピックアップ").needs_owner_gold, true, "前提: お手本が足りない鍵");
+  assert.equal(c2.needs_owner_gold, false, "確かめた鍵はお手本の不足を外す");
   assert.ok(!rowOf("estimate_sheet/single").decision_ids.includes("abcd1234"));
+  assert.ok(!rowOf("estimate_sheet/single").meaning!.includes(MEANING_HEAD.confirmed));
 });
 
 t("ブレインの一覧（catalogBlockForBrain）は目的・変わる事・兄弟との境目を読まない（材料は1文字も変わらない）", () => {
