@@ -244,7 +244,20 @@ export type DecideInput = {
    *   audits・rows・commands は CUMULATIVE_LOOKBACK_DAYS 日分を渡す。SEARCH_WIDEN_CUMULATIVE=off で今までの1回ごと
    */
   cumulative?: boolean;
+  /**
+   * 2026-12-27 統括役（SEARCH_NEXT_STEP・竹内さんの決め e21c3fdc）: 印（search_audits.intended.next_step）の付いた回の広げてを決めてよい呼び手か。
+   *   false＝決めない（今までの3つの呼び手＝まとめ・点検の finished・Cron は、スイッチが on の間 false。別の命令の広げてを積むと別の PC が拾い、
+   *   第一希望の広げて → 第二希望 → 次のお客さん の順が崩れる＝印の付いた回は、拡張が次の検索を決める所に聞いて同じ PC で続けて回す）。
+   *   undefined・true＝今まで通り（印を見ない）。次の検索を決める所（search-next-step.ts）は true
+   */
+  mayDecideOwnedRuns?: boolean;
 };
+
+/** 2026-12-27 統括役: 拡張が次の検索を決める所に従った回の印（search_audits.intended.next_step） */
+export function runOwnedByNextStep(a: AuditLite): boolean {
+  const v = a.intended && typeof a.intended === "object" ? (a.intended as Record<string, unknown>).next_step : null;
+  return typeof v === "string" && v.length > 0;
+}
 
 // ── 送った後の累計の線（2026-09-30 v2.5.44 竹内さんの決定） ────────────────────────────
 // 送った後の回は「前回の検索以降だけ」なので新着が0件なのは正常。1回ごとの「0件なら広げる」をやめ、
@@ -293,6 +306,8 @@ export function decideWiden(input: DecideInput): WidenDecision {
   if (!latest.trigger || latest.trigger === "scrape_compare") return { action: "skip", reason: "trigger" };
   if (runs.some((r) => r.trigger === "single" && !versionAtLeast(r.ext_version, SINGLE_IS_WIDE_FIXED_VERSION))) return { action: "skip", reason: "old_ext_single" };
   if (runs.some(hasOverride)) return { action: "skip", reason: "override" };
+  // 2026-12-27 統括役（SEARCH_NEXT_STEP）: 次の検索を決める所に従った回は、同じ PC が順に広げる（別の命令を積むと別の PC が拾い、第二希望や次のお客さんと順が入れ替わる）
+  if (input.mayDecideOwnedRuns === false && runs.some(runOwnedByNextStep)) return { action: "skip", reason: "next_step_owned" };
   // 午後の便（計画の widen_chain=false）から続く広げては積まない
   if (input.originWidenChain === false) return { action: "skip", reason: "plan_no_chain" };
   // 見張りが「条件が入り切っていない検索」と見た回は、足りない理由が検索の失敗かもしれない＝広げて上塗りしない（人が見る）

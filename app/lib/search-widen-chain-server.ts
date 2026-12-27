@@ -11,8 +11,9 @@ import { supabase } from "@/app/lib/supabase-server";
 import { listingDealStatus } from "@/app/lib/listing-deal-status";
 import {
   decideWiden, commandSiteOf, pickupSiteOf, pinpointSession, LOOKBACK_MS, ROWS_WAIT_MS, CUMULATIVE_LOOKBACK_DAYS,
-  type AuditLite, type PickupLite, type ChainCommandLite, type WidenDecision,
+  type AuditLite, type PickupLite, type ChainCommandLite, type WidenDecision, type DecideInput,
 } from "@/app/lib/search-widen-chain";
+import { searchNextStepOn } from "@/app/lib/search-next-step";
 import { WEB_BRAIN_SOURCE } from "@/app/lib/web-brain-search";
 import { CHAIN_PICKER_AIX_OR_BRAIN } from "@/app/lib/automation-sources";
 import { mayEnqueueAutomation } from "@/app/lib/automation-pause-gate";
@@ -22,7 +23,7 @@ import { firstProposalAtFor } from "@/app/lib/auto-search-plan-server";
 export type ChainTrigger = "complete" | "audit" | "sweep";
 export type ChainResult = { site: string; decision: WidenDecision; commandId: string | null; error: string | null; dry: boolean };
 
-const AUDIT_COLS = "run_id, created_at, finished_at, status, site, mode, trigger, is_wide, pass, command_id, result, customer_snapshot, intended, ext_version, error, error_kind";
+export const AUDIT_COLS = "run_id, created_at, finished_at, status, site, mode, trigger, is_wide, pass, command_id, result, customer_snapshot, intended, ext_version, error, error_kind";
 
 export function widenChainEnabled(): boolean {
   return process.env.SEARCH_WIDEN_CHAIN !== "off";
@@ -43,6 +44,52 @@ async function loadCommands(pcid: string, nowMs: number, cumulative = false): Pr
   return (data ?? []) as ChainCommandLite[];
 }
 
+/** 広げるかを決める材料（DB から読んだ物・decideWiden の入力の site・nowMs 以外）＋ピンポイントの回を積んだ命令の出どころ */
+export type WidenInputLoaded = Omit<DecideInput, "site" | "nowMs"> & { origin: { source: string | null; state: string | null; widenChain: boolean | null } };
+
+/**
+ * そのお客様×サイトの広げての材料を読む（maybeChainWiden と次の検索を決める所 search-next-step-server の共通・2026-12-27 統括役が切り出した。中身は今まで通り）。
+ *   読めない時は投げる（呼ぶ側が拾う）
+ */
+export async function loadWidenInput(propertyCustomerId: string, siteIn: string, nowMs: number, opts: { fromAuditFinish?: boolean } = {}): Promise<WidenInputLoaded> {
+  const site = pickupSiteOf(siteIn) ?? String(siteIn);
+  const since = new Date(nowMs - LOOKBACK_MS).toISOString();
+  // 2026-09-30 v2.5.44 累計の線は7日分の回・行・広げてを見る（決まりの中の1回分の判定は今まで通り3時間で切る）
+  const cumulative = widenCumulativeEnabled();
+  const histSince = cumulative ? new Date(nowMs - CUMULATIVE_LOOKBACK_DAYS * 86400_000).toISOString() : since;
+  const [au, pk, cmds, firstProposalAt] = await Promise.all([
+    supabase.from("search_audits").select(AUDIT_COLS).eq("property_customer_id", propertyCustomerId).gte("created_at", histSince).order("created_at", { ascending: false }).limit(cumulative ? 200 : 40),
+    supabase.from("property_pickups").select("id, created_at, site, verdict, search_mode, complete_group_id, terms").eq("property_customer_id", propertyCustomerId).gte("created_at", histSince).order("created_at", { ascending: false }).limit(cumulative ? 2000 : 500),
+    loadCommands(propertyCustomerId, nowMs, cumulative),
+    // 新規か送った後かは実際にお客様へ届けた送付で（読めない時は undefined＝今までの写し）
+    firstProposalAtFor(supabase, propertyCustomerId),
+  ]);
+  if (au.error) throw new Error(`検索の点検を読めない: ${au.error.message}`);
+  if (pk.error) throw new Error(`売上サポを読めない: ${pk.error.message}`);
+  const audits = (au.data ?? []) as AuditLite[];
+  // 写し（customer_snapshot）が無い回の予備: その回より前の送付の記録の件数
+  let sentBefore: number | null = null;
+  const first = audits.filter((a) => pickupSiteOf(a.site) === site && a.created_at >= since).slice(-1)[0];
+  if (first && !first.customer_snapshot) {
+    const { count } = await supabase.from("sent_properties").select("id", { count: "exact", head: true })
+      .eq("property_customer_id", propertyCustomerId).lt("sent_at", first.created_at);
+    sentBefore = count ?? null;
+  }
+  // 2026-09-29 見張り: 条件が入り切っていない・0件の疑いの印の付いた回（読めない時は []＝今まで通り）
+  const watchBlocked = await import("@/app/lib/screen-watch-server").then((m) => m.watchBlockedRunIds(propertyCustomerId, site, since)).catch(() => [] as string[]);
+  // 2026-09-30 v2.5.44 ピンポイントの回を積んだ命令（自動便か・その人の計画の状態）
+  const origin = await originOf(audits, site, propertyCustomerId, nowMs);
+  return {
+    // 2026-10-01 資料の現況が商談中・審査中の行に印（送れないので「通す」の数に入れない・チンシャンの通す1件は商談中だった）
+    audits, rows: ((pk.data ?? []) as Array<PickupLite & { terms?: { evidence?: { moveIn?: string | null } | null } | null }>)
+      .map(({ terms, ...r }) => ({ ...r, deal: listingDealStatus({ evidenceMoveIn: terms?.evidence?.moveIn ?? null }) != null })),
+    commands: cmds,
+    sentBeforeSession: sentBefore, fromAuditFinish: !!opts.fromAuditFinish, watchBlocked,
+    firstProposalAt, originState: origin.state, originWidenChain: origin.widenChain, cumulative,
+    origin,
+  };
+}
+
 /**
  * そのお客様×サイトで、ピンポイントの回が足りなければ広げてを積む。失敗しても投げない。
  * site は売上サポ・検索の点検の呼び名（realpro / itandi）でもコマンドの呼び名（realnetpro）でもよい
@@ -54,39 +101,12 @@ export async function maybeChainWiden(input: { propertyCustomerId: string; site:
   const out: ChainResult = { site, decision: { action: "skip", reason: "init" }, commandId: null, error: null, dry };
   try {
     if (!commandSiteOf(site)) { out.decision = { action: "skip", reason: "site" }; return out; }
-    const since = new Date(nowMs - LOOKBACK_MS).toISOString();
-    // 2026-09-30 v2.5.44 累計の線は7日分の回・行・広げてを見る（決まりの中の1回分の判定は今まで通り3時間で切る）
-    const cumulative = widenCumulativeEnabled();
-    const histSince = cumulative ? new Date(nowMs - CUMULATIVE_LOOKBACK_DAYS * 86400_000).toISOString() : since;
-    const [au, pk, cmds, firstProposalAt] = await Promise.all([
-      supabase.from("search_audits").select(AUDIT_COLS).eq("property_customer_id", input.propertyCustomerId).gte("created_at", histSince).order("created_at", { ascending: false }).limit(cumulative ? 200 : 40),
-      supabase.from("property_pickups").select("id, created_at, site, verdict, search_mode, complete_group_id, terms").eq("property_customer_id", input.propertyCustomerId).gte("created_at", histSince).order("created_at", { ascending: false }).limit(cumulative ? 2000 : 500),
-      loadCommands(input.propertyCustomerId, nowMs, cumulative),
-      // 新規か送った後かは実際にお客様へ届けた送付で（読めない時は undefined＝今までの写し）
-      firstProposalAtFor(supabase, input.propertyCustomerId),
-    ]);
-    if (au.error) throw new Error(`検索の点検を読めない: ${au.error.message}`);
-    if (pk.error) throw new Error(`売上サポを読めない: ${pk.error.message}`);
-    const audits = (au.data ?? []) as AuditLite[];
-    // 写し（customer_snapshot）が無い回の予備: その回より前の送付の記録の件数
-    let sentBefore: number | null = null;
-    const first = audits.filter((a) => pickupSiteOf(a.site) === site && a.created_at >= since).slice(-1)[0];
-    if (first && !first.customer_snapshot) {
-      const { count } = await supabase.from("sent_properties").select("id", { count: "exact", head: true })
-        .eq("property_customer_id", input.propertyCustomerId).lt("sent_at", first.created_at);
-      sentBefore = count ?? null;
-    }
-    // 2026-09-29 見張り: 条件が入り切っていない・0件の疑いの印の付いた回（読めない時は []＝今まで通り）
-    const watchBlocked = await import("@/app/lib/screen-watch-server").then((m) => m.watchBlockedRunIds(input.propertyCustomerId, site, since)).catch(() => [] as string[]);
-    // 2026-09-30 v2.5.44 ピンポイントの回を積んだ命令（自動便か・その人の計画の状態）
-    const origin = await originOf(audits, site, input.propertyCustomerId, nowMs);
+    const { origin, ...material } = await loadWidenInput(input.propertyCustomerId, site, nowMs, { fromAuditFinish: input.trigger === "audit" });
     const decision = decideWiden({
-      // 2026-10-01 資料の現況が商談中・審査中の行に印（送れないので「通す」の数に入れない・チンシャンの通す1件は商談中だった）
-      site, audits, rows: ((pk.data ?? []) as Array<PickupLite & { terms?: { evidence?: { moveIn?: string | null } | null } | null }>)
-        .map(({ terms, ...r }) => ({ ...r, deal: listingDealStatus({ evidenceMoveIn: terms?.evidence?.moveIn ?? null }) != null })),
-      commands: cmds, nowMs,
-      sentBeforeSession: sentBefore, fromAuditFinish: input.trigger === "audit", watchBlocked,
-      firstProposalAt, originState: origin.state, originWidenChain: origin.widenChain, cumulative,
+      ...material, site, nowMs,
+      // 2026-12-27 統括役（SEARCH_NEXT_STEP）: スイッチが on の間、次の検索を決める所に従った回（印 next_step）は別の命令の広げてを積まない（同じ PC が順に広げる）。
+      //   off（既定）の間は今まで通り（印があっても積む＝拡張を戻した時も広げてが抜けない）
+      mayDecideOwnedRuns: !searchNextStepOn(),
     });
     out.decision = decision;
     if (decision.action !== "widen" || dry) return out;

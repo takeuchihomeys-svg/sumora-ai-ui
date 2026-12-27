@@ -963,4 +963,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "第二希望の直しは本番に入れてよいか・入れる時のスイッチはどうするか", gold: ["a0a73d92"], from: "decision-1227" },
   { q: "第二希望はお客様が言った時だけのスイッチはいつ入れるか", gold: ["a0a73d92", "a4fa6861"], from: "decision-1227" },
   { q: "Cursor への頼みの本番デプロイはしないは第二希望のサーバー側の直しにも当てるか", gold: ["a0a73d92"], ho: true, from: "decision-1227" },
+  // 2026-12-27 統括役（竹内さんの決め e21c3fdc・Cursor の連携指示書 12/27 10:46「第二希望より第一希望の広げて検索を優先」・SEARCH_NEXT_STEP・台帳 #1899）
+  { q: "AIX（自動）で第二希望がある人は、第一希望の広げて検索と第二希望の絞り込み検索のどちらを先にするか", gold: ["e21c3fdc"], from: "decision-1227" },
+  { q: "第一希望の絞り込みで5件未満だった時、すぐ第二希望を探すか", gold: ["e21c3fdc", "2f6fa4bb"], from: "decision-1227" },
+  { q: "自動の検索の順番　第一希望　広げて　第二希望　次のお客さん", gold: ["e21c3fdc"], ho: true, from: "decision-1227" },
 ];
