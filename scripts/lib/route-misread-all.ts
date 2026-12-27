@@ -4,8 +4,12 @@
 //   窓（audit-route-progress-takeuchi --days=21 の json・n 30 ほど）と同じ stationMisreadsOf に、竹内さんの全部の番（conductor_turn_vectors・7月〜・1,600 ほど）を通す。
 //   行の作りは app/lib/route-station-misread.ts の misreadRowsOfTurns（純関数）。ここは読むだけ: 番・送付の床の AIX（見積・待ち合わせ・内覧調整）・内覧の予定。
 //   夜の self-improve から1回（新しい cron は作らない）。読む量は 番 1,600・AIX 1,000・内覧 200 ほど（営業時間に回さない）
+// 2026-12-28 作業員W1（#1971・物件ごとの段）: 同じ読みに 送った物件（sent_properties）・AIX の物件名・内覧の物件名と時刻・申込（deal_outcomes）を足し、
+//   route:station_misread:property（駅と物件ごとの段の食い違い・app/lib/route-property-stages.ts）にも使う。番は1回だけ読む（2つの物差しで共有）。
+//   内覧の表は customer_name を読まない（物件名・日・時刻・状態・作った時刻だけ）。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { misreadRowsOfTurns, MISREAD_SENT_AIX, type MisreadRow, type SentAixRow, type TurnVectorRow, type ViewingRow } from "../../app/lib/route-station-misread";
+import { STAGE_AIX, type AppliedRow, type SentPropertyRow, type StageAixRow, type StageViewingRow } from "../../app/lib/route-property-stages";
 
 async function pages<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, cap = 50_000): Promise<T[]> {
   const out: T[] = [];
@@ -18,15 +22,32 @@ async function pages<T>(q: (from: number, to: number) => PromiseLike<{ data: T[]
   return out;
 }
 
-/** 竹内さんの全部の番を、窓と同じ MisreadRow にして返す */
-export async function loadMisreadAllRows(sb: SupabaseClient): Promise<MisreadRow[]> {
+/** 全部の記録の材料（番は竹内さんの番・ほかは番のある会話だけ） */
+export type RouteAllMaterial = {
+  turns: TurnVectorRow[];
+  aix: Array<SentAixRow & StageAixRow>;
+  vis: Array<ViewingRow & StageViewingRow>;
+  sent: SentPropertyRow[];
+  applied: AppliedRow[];
+};
+/** 段・送付の床に使う AIX の種類（2つの一覧の和＝今は同じ3つ） */
+const ALL_AIX: readonly string[] = [...new Set([...MISREAD_SENT_AIX, ...Object.keys(STAGE_AIX)])];
+export async function loadRouteAllMaterial(sb: SupabaseClient): Promise<RouteAllMaterial> {
   const turns = await pages<TurnVectorRow>((a, b) => sb.from("conductor_turn_vectors").select("conversation_id, turn_at, route_node, route_branch, act_kind, aix_type").eq("writer", "takeuchi").order("turn_at").range(a, b));
   const convs = [...new Set(turns.map((t) => t.conversation_id))];
-  const aix: SentAixRow[] = [], vis: ViewingRow[] = [];
+  const m: RouteAllMaterial = { turns, aix: [], vis: [], sent: [], applied: [] };
   for (let i = 0; i < convs.length; i += 60) {
     const ch = convs.slice(i, i + 60);
-    aix.push(...await pages<SentAixRow>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at").in("conversation_id", ch).in("aix_type", [...MISREAD_SENT_AIX]).range(a, b)));
-    vis.push(...await pages<ViewingRow>((a, b) => sb.from("viewing_history").select("conversation_id, scheduled_date, status, created_at").in("conversation_id", ch).range(a, b)));
+    m.aix.push(...await pages<SentAixRow & StageAixRow>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at, property_names").in("conversation_id", ch).in("aix_type", [...ALL_AIX]).range(a, b)));
+    m.vis.push(...await pages<ViewingRow & StageViewingRow>((a, b) => sb.from("viewing_history").select("conversation_id, scheduled_date, scheduled_time, status, created_at, property_name").in("conversation_id", ch).range(a, b)));
+    m.sent.push(...await pages<SentPropertyRow>((a, b) => sb.from("sent_properties").select("conversation_id, property_name, sent_at").in("conversation_id", ch).range(a, b)));
+    m.applied.push(...await pages<AppliedRow>((a, b) => sb.from("deal_outcomes").select("conversation_id, property_name, applied_at").in("conversation_id", ch).not("applied_at", "is", null).range(a, b)));
   }
-  return misreadRowsOfTurns(turns, aix, vis);
+  return m;
+}
+
+/** 竹内さんの全部の番を、窓と同じ MisreadRow にして返す */
+export async function loadMisreadAllRows(sb: SupabaseClient): Promise<MisreadRow[]> {
+  const m = await loadRouteAllMaterial(sb);
+  return misreadRowsOfTurns(m.turns, m.aix, m.vis);
 }

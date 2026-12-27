@@ -13,6 +13,7 @@
 //   T より後の記録は使わない（統括役 12/28 ②: T の後にしか記録の無い物件は一覧に出ない）。取消の内覧は使わない。
 //   at が null の記録は「T の時にもう分かっている」とみなす（本番の材料＝今より前の記録だけを読んだ行。内覧の行は作られた時刻を読んでいない）。
 // 物件名は返さない（鍵だけ）。材料に出す時は呼ぶ側が、もう材料に出ている送った物件の名前に戻す。
+import { MISREAD_METRIC } from "./route-station-misread";
 
 export type PropertyStage = 1 | 2 | 3 | 4 | 5;
 export const PROPERTY_STAGE_JA: Record<PropertyStage, string> = { 1: "送った", 2: "見積", 3: "内覧の調整・予定", 4: "内覧後", 5: "申込" };
@@ -36,6 +37,9 @@ export type PropertyStagesAt = {
   /** 物件名の無い記録（T の前30日・内覧は予定が先の物も） */
   noNameAix: number;
   noNameViewing: number;
+  /** 名前の無い記録の一番上の段（AIX／内覧で別に・無ければ null）。生きている物件の段より上なら、その番の一番上の段は分からない */
+  noNameAixTop: PropertyStage | null;
+  noNameViewingTop: PropertyStage | null;
   /** 生きている物件のうち、送った物件の名前に合わない鍵の数 */
   unmatched: number;
 };
@@ -74,7 +78,8 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
     by.set(key, { stage: Math.max(cur?.stage ?? 1, stage) as PropertyStage, lastAt: Math.max(cur?.lastAt ?? -Infinity, lastAt), matched: (cur?.matched ?? true) && (isSent || !!c) });
     return true;
   };
-  let noNameAix = 0, noNameViewing = 0;
+  let noNameAix = 0, noNameViewing = 0, noNameAixTop: PropertyStage | null = null, noNameViewingTop: PropertyStage | null = null;
+  const hi = (a: PropertyStage | null, b: PropertyStage) => (a === null || b > a ? b : a);
   for (const r of recs) {
     if (!before(r.at)) continue;
     const at = timeOf(r.at);
@@ -84,7 +89,7 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
       const st = STAGE_AIX[String(r.aixType ?? "")];
       if (!st || at === null || !Number.isFinite(at)) continue;
       const names = (r.names ?? []).filter((n) => propertyKeyOf(n));
-      if (!names.length) { if (T - at <= win) noNameAix++; continue; }
+      if (!names.length) { if (T - at <= win) { noNameAix++; noNameAixTop = hi(noNameAixTop, st); } continue; }
       for (const n of names) put(n, st, at, false);
     } else {
       const status = String(r.status ?? "");
@@ -94,14 +99,14 @@ export function propertyStagesAt(T: number, recs: ReadonlyArray<StageRecord>, wi
       const st: PropertyStage = T >= doneAt && !LAPSED_RE.test(status) ? 4 : 3;
       const dayStart = ymdStart(r.scheduledDate);
       const last = Math.max(at !== null && Number.isFinite(at) ? at : -Infinity, dayStart);
-      if (!put(r.name, st, last, false) && T - last <= win) noNameViewing++;
+      if (!put(r.name, st, last, false) && T - last <= win) { noNameViewing++; noNameViewingTop = hi(noNameViewingTop, st); }
     }
   }
   const alive = [...by.entries()].filter(([, v]) => T - v.lastAt <= win).map(([key, v]) => ({ key, ...v })).sort((a, b) => b.stage - a.stage || b.lastAt - a.lastAt);
   const hiStages = new Set(alive.filter((a) => a.stage >= 2).map((a) => a.stage));
   return {
     alive, top: alive[0]?.stage ?? null, mixed: alive.filter((a) => a.stage >= 2).length >= 2 && hiStages.size >= 2,
-    noNameAix, noNameViewing, unmatched: alive.filter((a) => !a.matched).length,
+    noNameAix, noNameViewing, noNameAixTop, noNameViewingTop, unmatched: alive.filter((a) => !a.matched).length,
   };
 }
 
@@ -117,13 +122,84 @@ const STAGE_STATIONS: Readonly<Record<PropertyStage, { from: Station | null; to:
   5: { from: "applying", to: "applying" },
 };
 export type StationStageGap = "ok" | "behind" | "ahead" | "no_stage";
-/** 駅（会話に1つ）と、一番進んだ生きている物件の段の食い違い。分かれ道が開いている番・駅の無い番は数えない（null） */
+/** 駅（会話に1つ）と、一番進んだ生きている物件の段の食い違い。分かれ道が開いている番・駅の無い番は数えない（null）。
+ *  生きている物件が無い時: 物件の提案より前の駅（問い合わせ・条件ヒアリング・物件ピックアップ＝まだ送っていない）は ok・提案から先の駅は no_stage（送った記録が無い） */
 export function stationStageGapOf(node: string | null | undefined, branch: string | null | undefined, top: PropertyStage | null): StationStageGap | null {
   const i = node ? (ORDER as readonly string[]).indexOf(node) : -1;
   if (i < 0 || branch) return null;
-  if (top === null) return "no_stage";
+  if (top === null) return i < ORDER.indexOf("proposing") ? "ok" : "no_stage";
   const r = STAGE_STATIONS[top];
   if (r.from && i < ORDER.indexOf(r.from)) return "behind";
   if (i > ORDER.indexOf(r.to)) return "ahead";
   return "ok";
+}
+
+// ─── 全部の記録の物差し（2026-12-28 作業員W1・#1971・記録だけ・LLM 0）: 竹内さんの番ごとに propertyStagesAt を通し、駅と段の食い違いを数える ───
+//   名前は route:station_misread の頭の下（物差しを割らない＝帳面 T5・統括役 12/28）。ブレインの判断も駅も変えない（9eb6aa9c）。
+/** 物差しの頭（route:station_misread:property） */
+export const PROPERTY_STAGE_METRIC = `${MISREAD_METRIC}:property`;
+export type StageTurnRow = { conversation_id: string; turn_at: string; route_node: string | null; route_branch: string | null };
+export type SentPropertyRow = { conversation_id: string | null; property_name: string | null; sent_at: string | null };
+export type StageAixRow = { conversation_id: string | null; aix_type: string | null; created_at: string | null; property_names: readonly string[] | null };
+export type StageViewingRow = { conversation_id: string | null; property_name: string | null; scheduled_date: string | null; scheduled_time: string | null; status: string | null; created_at: string | null };
+export type AppliedRow = { conversation_id: string | null; property_name: string | null; applied_at: string | null };
+/** 表の行 → 会話ごとの記録。時刻の無い行は使わない（全部の記録では「いつ分かったか」が分からない物を T の前に入れない＝at が null の「もう分かっている」は本番の材料だけ） */
+export function stageRecordsByConvOf(m: { sent?: ReadonlyArray<SentPropertyRow>; aix?: ReadonlyArray<StageAixRow>; vis?: ReadonlyArray<StageViewingRow>; applied?: ReadonlyArray<AppliedRow> }): Map<string, StageRecord[]> {
+  const by = new Map<string, StageRecord[]>();
+  const add = (c: string | null, r: StageRecord) => { if (!c || !r.at) return; const a = by.get(c); if (a) a.push(r); else by.set(c, [r]); };
+  for (const s of m.sent ?? []) add(s.conversation_id, { kind: "sent", name: s.property_name, at: s.sent_at });
+  for (const a of m.aix ?? []) add(a.conversation_id, { kind: "aix", aixType: a.aix_type, names: a.property_names, at: a.created_at });
+  for (const v of m.vis ?? []) add(v.conversation_id, { kind: "viewing", name: v.property_name, scheduledDate: v.scheduled_date, scheduledTime: v.scheduled_time, status: v.status, at: v.created_at });
+  for (const d of m.applied ?? []) add(d.conversation_id, { kind: "applied", name: d.property_name, at: d.applied_at });
+  return by;
+}
+export type PropertyStageMetricRow = { metric: string; value: number | null; n: number; detail?: Record<string, unknown> };
+type MonthCount = { n: number; noname: number; noname_viewing: number; no_stage: number; judged: number; gap: number };
+const ymJst = (ms: number) => { const j = new Date(ms + 9 * 3600e3); return `${j.getUTCFullYear()}-${String(j.getUTCMonth() + 1).padStart(2, "0")}`; };
+/** 毎朝の行（駅のある番＝駅あり・分かれ道なし）:
+ *  <頭>            … 段で照らせた番（生きている物件の段がある・名前の無い AIX が無い）のうち、駅が段と食い違う（手前＋先）割合（%）。n は照らせた番
+ *                    （物件がまだ無い提案より前の駅の番は照らす物が無いので数えない＝分母を薄めない）
+ *  <頭>:behind／:ahead … 駅が段より手前／先の件数
+ *  <頭>:single     … 食い違いのうち生きている物件が1つ（並行の提案で説明できない＝本当の読み違いの候補）
+ *  <頭>:mixed      … 食い違いのうち段が混ざる番（段2以上の物件が2つ以上で段が違う）
+ *  <頭>:no_stage   … 駅が物件の提案から先なのに生きている物件が無い番（送った記録が無い＝材料の欠け）。n は駅のある番
+ *  <頭>:noname_aix … 段を付ける AIX（見積・内覧調整・待ち合わせ）に物件名が無く、その段が生きている物件の段より上＝一番上の段が分からない番（食い違いに混ぜない）。
+ *                    値は今月（JST）の数・n は今月の駅のある番・detail.byMonth に月ごとの数（T9×AIX は統括役が当てる）。名前の無い AIX の段が上でなければふつうに照らす
+ *  <頭>:noname_viewing … 同じ事を物件名の無い内覧の記録で（AIX の行の後に数える・n は駅のある番）
+ */
+export function propertyStageMetricRowsOf(turns: ReadonlyArray<StageTurnRow>, recsByConv: ReadonlyMap<string, ReadonlyArray<StageRecord>>, nowMs: number): PropertyStageMetricRow[] {
+  let located = 0, judged = 0, behind = 0, ahead = 0, single = 0, mixed = 0, noStage = 0, noNameVis = 0;
+  const byMonth: Record<string, MonthCount> = {};
+  for (const t of turns) {
+    const T = Date.parse(t.turn_at);
+    if (!Number.isFinite(T)) continue;
+    const st = propertyStagesAt(T, recsByConv.get(t.conversation_id) ?? []);
+    const gap = stationStageGapOf(t.route_node, t.route_branch, st.top);
+    if (gap === null) continue;
+    located++;
+    const mo = (byMonth[ymJst(T)] ??= { n: 0, noname: 0, noname_viewing: 0, no_stage: 0, judged: 0, gap: 0 });
+    mo.n++;
+    const up = (x: PropertyStage | null) => x !== null && (st.top === null || x > st.top);
+    if (up(st.noNameAixTop)) { mo.noname++; continue; }
+    if (up(st.noNameViewingTop)) { noNameVis++; mo.noname_viewing++; continue; }
+    if (st.top === null) { if (gap === "no_stage") { noStage++; mo.no_stage++; } continue; }
+    judged++; mo.judged++;
+    if (gap === "ok") continue;
+    mo.gap++;
+    if (gap === "behind") behind++; else ahead++;
+    if (st.alive.length === 1) single++;
+    if (st.mixed) mixed++;
+  }
+  const month = ymJst(nowMs), cur = byMonth[month] ?? { n: 0, noname: 0, noname_viewing: 0, no_stage: 0, judged: 0, gap: 0 };
+  const H = PROPERTY_STAGE_METRIC;
+  return [
+    { metric: H, value: judged ? Math.round(((behind + ahead) / judged) * 1000) / 10 : null, n: judged },
+    { metric: `${H}:behind`, value: behind, n: judged },
+    { metric: `${H}:ahead`, value: ahead, n: judged },
+    { metric: `${H}:single`, value: single, n: judged },
+    { metric: `${H}:mixed`, value: mixed, n: judged },
+    { metric: `${H}:no_stage`, value: noStage, n: located },
+    { metric: `${H}:noname_aix`, value: cur.noname, n: cur.n, detail: { month, byMonth } },
+    { metric: `${H}:noname_viewing`, value: noNameVis, n: located },
+  ];
 }
