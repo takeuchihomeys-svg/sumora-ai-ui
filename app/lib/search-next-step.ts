@@ -108,7 +108,8 @@ export function decideWidenEarly(input: DecideInput): EarlyDecision {
 //   鍵がそろう回: 鍵の重なりを除いた数（ちょうど）。鍵の無い・足りない回: 下の線＝max(鍵の数, 1回の最大)・上の線＝鍵の数＋鍵の無い分。
 //   失敗した回・数の分からない回: 上の線が分からない（unknown）。
 
-export type CountRun = { site: NextSite; kind: StepKind; sent: number | null; keys: string[] | null; failed: boolean };
+/** failed＝検索できていない（runDidNotSearch）・partial＝途中で止まった（error や5分の待ち切れがあるが送れた物件もある＝その数は下の線だけ） */
+export type CountRun = { site: NextSite; kind: StepKind; sent: number | null; keys: string[] | null; failed: boolean; partial?: boolean };
 export type CountBounds = { lower: number; upper: number | null; exact: boolean; unknown: string[]; runs: number; keyed_runs: number };
 
 export function roomKeysOf(a: AuditLite): string[] | null {
@@ -129,7 +130,8 @@ export function countRunsOf(cycleAudits: ReadonlyArray<AuditLite>, side: PrefSid
     if (a.status === "started" && !failed) continue;
     const sc = a.result?.sent_count;
     const sent = failed || sc == null || !Number.isFinite(Number(sc)) ? null : Math.max(0, Number(sc));
-    out.push({ site, kind: step.endsWith("_widen") ? "widen" : "narrow", sent, keys: failed ? null : roomKeysOf(a), failed });
+    const partial = !failed && !!(a.error || a.error_kind || a.result?.batch_timed_out);
+    out.push({ site, kind: step.endsWith("_widen") ? "widen" : "narrow", sent, keys: failed ? null : roomKeysOf(a), failed, partial });
   }
   return out;
 }
@@ -141,6 +143,7 @@ export function countBounds(runs: ReadonlyArray<CountRun>): CountBounds {
   for (const r of runs) {
     if (r.failed) { unknown.push(`${r.site}_${r.kind}_failed`); continue; }
     if (r.sent == null) { unknown.push(`${r.site}_${r.kind}_count_unknown`); continue; }
+    if (r.partial) unknown.push(`${r.site}_${r.kind}_partial`); // 送れた分は下の線に入れる・上の線は分からない
     maxOne = Math.max(maxOne, r.sent);
     const k = r.keys ?? [];
     for (const x of k) union.add(x);

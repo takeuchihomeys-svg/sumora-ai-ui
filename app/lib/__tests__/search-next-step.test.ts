@@ -6,7 +6,7 @@ import {
   SECOND_PREF_MIN_RESULTS, NEXT_WAIT_MAX_MS, NEXT_RETRY_SEC,
   type NextInput, type CycleTarget, type WidenMaterial, type NextSite,
 } from "../search-next-step";
-import { decideWiden, type AuditLite, type PickupLite, type ChainCommandLite } from "../search-widen-chain";
+import { decideWiden, runDidNotSearch, type AuditLite, type PickupLite, type ChainCommandLite } from "../search-widen-chain";
 import { ACTIVE_SEARCH_STATUSES } from "../second-pref-view";
 import * as fs from "fs";
 import * as path from "path";
@@ -307,6 +307,30 @@ console.log("■ 材料が要る時は呼ぶ側に読ませる");
   const n = [audit({ site: "realpro", step: "first_narrow", min: 20, sent: 0 }), audit({ site: "itandi", step: "first_narrow", min: 18, sent: 0 })];
   const r = decideNextSearch(inp({ first: target(F, n) }));
   t("広げての材料が無い → wait・need に（第一希望×両サイト）", r.step === "wait" && r.reason_code === "material_missing" && r.need.length === 2 && r.need.every((x) => x.side === "first"), r);
+}
+
+console.log("■ 失敗の回（12/09 から拡張は止まった回にも 0 の数を書く・本番 12/16〜12/26 の error 20回の形）");
+{
+  // 本番の形（数だけ・名前なし）: 止めるボタンで止まった回（一覧の件数 41 が見えていた）・idle_close・loop_lost・stop_reset
+  const shape = (err: string, kind: string, res: Record<string, unknown>, step = "first_narrow"): AuditLite => ({ ...audit({ site: "realpro", step, min: 20 }), error: err, error_kind: kind, result: res as AuditLite["result"] });
+  const stopped41 = shape("bulk_ended: button", "stopped", { sent_count: 0, read_rows: 0, property_count: 41, count_number: 41, pages: 1 });
+  const idle = shape("idle_close: 終わりの合図（fill-done）が6分届かず閉じた", "idle_close", { sent_count: 0, read_rows: 0, property_count: 0, count_unread: true, pages: 0 });
+  const lost = shape("loop_lost: 一括ループが消え、この客の終わりの合図が出なかった（sw_restart_before_search）", "loop_lost", { sent_count: 0, read_rows: 0, property_count: 13, count_number: 13, pages: 1 });
+  const reset = shape("stop_reset", "stopped", { sent_count: 0, read_rows: 0, property_count: 0 });
+  t("止まった回（0 の数が書いてある）は検索できていない回", [stopped41, idle, lost, reset].every((a) => runDidNotSearch(a, NOW)));
+  const zeroShown = shape("bulk_ended: button", "stopped", { sent_count: 0, read_rows: 0, property_count: 0, count_number: 0, zero_reason: "count_zero", pages: 1 });
+  t("一覧の件数が 0 と読めた回は本当に0件（止まっても検索した回）", runDidNotSearch(zeroShown, NOW) === false);
+  const bto = shape("batch_timeout", "timeout", { sent_count: 0, read_rows: 6, property_count: 6, batch_timed_out: true });
+  t("5分の待ち切れ（batch_timed_out）は検索した回のまま", runDidNotSearch(bto, NOW) === false);
+  const okZero = { ...audit({ site: "realpro", step: "first_narrow", min: 20, sent: 0 }), result: { sent_count: 0, read_rows: 0, property_count: 0, count_number: 0 } };
+  t("error の無い0件は今まで通り検索した回", runDidNotSearch(okZero, NOW) === false);
+  const dw = decideWiden({ site: "realpro", audits: [stopped41], rows: [], commands: [], nowMs: NOW, firstProposalAt: null });
+  t("今までの広げての決まりも、止まった回の後は広げない（pinpoint_failed・0件として広げない）", dw.action === "skip" && dw.reason === "pinpoint_failed", dw);
+  const r = decideNextSearch(inp({ sites: ["realpro"], first: withMat(target(F, [stopped41])), second: second(target(S, [])), hasSecond: true }));
+  t("次の手: 第一希望の絞り込みが止まった → 広げない・数が分からない＝第二希望へ進まない（要確認）", r.step === "done" && r.reason_code === "first_count_unknown" && r.needs_check.some((x) => x.includes("realpro_narrow_failed")), r);
+  const partial = shape("bulk_ended: button", "stopped", { sent_count: 3, read_rows: 3, property_count: 30, count_number: 30, sent_room_keys: ["a|1", "b|2", "c|3"] });
+  const bp = countBounds(countRunsOf([partial], "first", NOW));
+  t("途中で止まった回（送れた3件）＝下の線 3・上の線は分からない", bp.lower === 3 && bp.upper === null && bp.unknown.includes("realpro_narrow_partial"), bp);
 }
 
 console.log("■ 配線（ファイルの中身）");

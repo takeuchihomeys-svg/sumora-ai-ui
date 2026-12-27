@@ -77,7 +77,7 @@ export type AuditLite = {
   is_wide: boolean | null;
   pass?: string | null;
   command_id?: string | null;
-  result?: { sent_count?: number | null; read_rows?: number | null; property_count?: number | null } | null;
+  result?: { sent_count?: number | null; read_rows?: number | null; property_count?: number | null; count_number?: number | null; batch_timed_out?: unknown } | null;
   customer_snapshot?: Record<string, unknown> | null;
   /** 入れようとした条件（rp_update_days＝その回の更新日） */
   intended?: Record<string, unknown> | null;
@@ -96,10 +96,19 @@ export type AuditLite = {
 export function runDidNotSearch(a: AuditLite, nowMs: number): boolean {
   const r = a.result;
   const noCounts = r == null || (r.sent_count == null && r.read_rows == null && r.property_count == null);
-  if (!noCounts) return false;
-  if (a.error || a.error_kind) return true;
-  const at = Date.parse(String(a.created_at ?? ""));
-  return a.status === "started" && Number.isFinite(at) && nowMs - at >= IN_PROGRESS_MS;
+  if (noCounts) {
+    if (a.error || a.error_kind) return true;
+    const at = Date.parse(String(a.created_at ?? ""));
+    return a.status === "started" && Number.isFinite(at) && nowMs - at >= IN_PROGRESS_MS;
+  }
+  // 2026-12-27 統括役（静かに壊れていた所）: 12/09 から拡張（search-audit.js ensureResultCounts）は止まった回・失敗の回にも 0 の数を書く
+  //   （数が「無い」でなく「0」になった）。本番 12/16〜12/26 の error の付いた 20回は全部 sent 0・rows 0（止めるボタン・idle_close・loop_lost・stop_reset。
+  //   一覧の件数 41・135・16415 が見えていた回もある）＝「検索して0件」ではない。上の「数が無い」だけでは失敗を拾えず、0件として広げていた。
+  //   error が付き、読んだ・送ったがどちらも 0 の回は検索できていない。ただし一覧の件数が 0 と読めた回（本当に0件）と5分の待ち切れ（batch_timed_out）は検索した回のまま
+  if (!(a.error || a.error_kind)) return false;
+  if (r.batch_timed_out) return false;
+  if (r.count_number != null && Number(r.count_number) === 0) return false;
+  return !(Number(r.read_rows ?? 0) > 0) && !(Number(r.sent_count ?? 0) > 0);
 }
 
 /**
