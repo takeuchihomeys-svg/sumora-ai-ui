@@ -136,7 +136,9 @@ it("絞る: お礼だけの番の LLM の2択（8807）は返信・お礼でな�
 it("絞る: スタッフしか知らない事で決まる番（室内写真・入居時期）は残す", () => { expect(narrowKeepsTwoChoice("room_photo_request", false)).toBe(true); expect(narrowKeepsTwoChoice("procedure_move_in_unknown", false)).toBe(true); });
 const pon = (kind: "check" | "estimate" | "pickup", side: "promise" | "now") => ({ two: true as const, reason: "x", kind, aix: "a", checkPattern: null, label: "l", side, replyHint: null });
 it("約束かその場か: 持ち込みの確認（10360・10368・10415）は残して先の側＝約束の返信", () => { const v = narrowPromiseOrNow(pon("check", "now")); expect(v.keep).toBe(true); expect(v.keep ? v.preferred : "").toBe("reply"); });
-it("約束かその場か: 見積の後の費用の質問（9758・約束の側）は AIX 見積書で決め切る", () => { const v = narrowPromiseOrNow(pon("estimate", "promise")); expect(v.keep).toBe(false); expect(!v.keep ? v.decide : "").toBe("aix_estimate"); });
+it("約束かその場か: 見積の後の費用の質問（9758・約束の側）は ESTIMATE_PROMISE_FIRST=off なら AIX 見積書で決め切る（今までの道）", () => { const v = narrowPromiseOrNow(pon("estimate", "promise"), false, { estimatePromiseFirst: false }); expect(v.keep).toBe(false); expect(!v.keep ? v.decide : "").toBe("aix_estimate"); });
+// 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST 既定 all）: 既定は見積の約束の側を約束のまま（竹内さんの決め ce45f2ac）
+it("約束かその場か: 既定（ESTIMATE_PROMISE_FIRST all）は見積の約束の側を約束のまま（keep_final）", () => { const v = narrowPromiseOrNow(pon("estimate", "promise")); expect(v.keep).toBe(false); expect(!v.keep ? v.decide : "").toBe("keep_final"); });
 it("約束かその場か: ピックアップのその場の側は、お礼の番は2択を外して AIX のまま・お礼でない番（8950・9767）は残して先の側＝約束の返信", () => { expect(narrowPromiseOrNow(pon("pickup", "now"), true).keep).toBe(false); const v = narrowPromiseOrNow(pon("pickup", "now"), false); expect(v.keep ? v.preferred : "").toBe("reply"); });
 it("約束かその場か: 見積のその場の側は2択を外して今の答え（AIX 見積書）のまま", () => { expect(narrowPromiseOrNow(pon("estimate", "now")).keep).toBe(false); });
 // 2026-11-13 作業員16（TWO_CHOICE_NARROW_CHECK_PROMISE・既定 off・2段の外れ T1・竹内さんの決定 KB 0f475703）

@@ -26,9 +26,9 @@ ok(!broughtEstimateKeepPromiseOn({ BROUGHT_ESTIMATE_KEEP_PROMISE: "off" }) && br
 // 3. on: 持ち込みの見積の約束は約束のまま
 const on = narrowPromiseOrNow(p!, false, { decisionSource: BROUGHT, broughtEstimateKeep: true });
 ok(!on.keep && on.decide === "keep_final", "on: 約束のまま（募集状況の確認と見積の約束）");
-// on でも変えない番
-ok((() => { const v = narrowPromiseOrNow(p!, false, { decisionSource: "rule:two_stage_promise(estimate)", broughtEstimateKeep: true }); return !v.keep && v.decide === "aix_estimate"; })(), "on: 見積の後の費用の質問（9758）は今まで通り見積書");
-ok((() => { const v = narrowPromiseOrNow(p!, false, { decisionSource: "llm", broughtEstimateKeep: true }); return !v.keep && v.decide === "aix_estimate"; })(), "on: 出どころが LLM の見積の約束は今まで通り");
+// on でも変えない番（2026-12-27 作業員W1・#1491: こちらが送った物件・LLM の見積の約束は ESTIMATE_PROMISE_FIRST=off の道で見る。既定 all では約束のまま＝estimate-promise-first.test）
+ok((() => { const v = narrowPromiseOrNow(p!, false, { decisionSource: "rule:two_stage_promise(estimate)", broughtEstimateKeep: true, estimatePromiseFirst: false }); return !v.keep && v.decide === "aix_estimate"; })(), "on: 見積の後の費用の質問（9758）は今まで通り見積書");
+ok((() => { const v = narrowPromiseOrNow(p!, false, { decisionSource: "llm", broughtEstimateKeep: true, estimatePromiseFirst: false }); return !v.keep && v.decide === "aix_estimate"; })(), "on: 出どころが LLM の見積の約束は今まで通り");
 const now = resolvePromiseOrNow({ finalAix: "estimate_sheet", twoStageKind: null, decisionSource: BROUGHT, customerText: "この物件の初期費用いくらですか？", firstContact: false, postApply: false, alreadyTwo: false, nowSide: true });
 ok(now && (() => { const v = narrowPromiseOrNow(now, false, { decisionSource: BROUGHT, broughtEstimateKeep: true }); return !v.keep && v.decide === "keep_final"; })(), "on: その場の側（ブレインが見積書）は今まで通り keep_final（AIX のまま）");
 const chk = resolvePromiseOrNow({ finalAix: null, twoStageKind: "check", decisionSource: "rule:two_stage_promise(brought_both)", customerText: "[画像] 【物件の画面（ポータル）】 空きありますか？", firstContact: false, postApply: false, alreadyTwo: false, nowSide: true });

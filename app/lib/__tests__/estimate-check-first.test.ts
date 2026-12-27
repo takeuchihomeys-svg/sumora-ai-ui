@@ -9,8 +9,9 @@ import { join } from "node:path";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
-const ON = { ESTIMATE_CHECK_FIRST: "on" };
-const OFF = {};
+// 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST 既定 all）: この試験は ESTIMATE_CHECK_FIRST の道を見る＝見積の約束が先（ESTIMATE_PROMISE_FIRST）は off に揃える（on の道は estimate-promise-first.test）
+const ON = { ESTIMATE_CHECK_FIRST: "on", ESTIMATE_PROMISE_FIRST: "off" };
+const OFF = { ESTIMATE_PROMISE_FIRST: "off" };
 const EST = { action: "estimate_sheet", kind: "estimate" } as const;
 
 // 4132bbcc（11/25 の約束 → 11/28 お客様の絵文字だけ）: スタッフは【物件確認した】・ブレインは promise:estimate で【見積書送る】

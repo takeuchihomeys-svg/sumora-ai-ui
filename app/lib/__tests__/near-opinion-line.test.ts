@@ -38,7 +38,8 @@ const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { f
 const ROOT = join(__dirname, "..", "..", "..");
 const ctx = (stage: string | null) => ({ conversationId: "00000000-0000-4000-8000-000000000001", overrides: stage ? [{ switch_name: NEAR_OPINION_LINE_SWITCH, stage }] : [], loadedAt: 0, fellBack: false });
 const on = <T,>(fn: () => T): T => runWithSwitchStage(ctx("all"), fn);
-const off = <T,>(fn: () => T): T => runWithSwitchStage(ctx(null), fn);
+const off = <T,>(fn: () => T): T => runWithSwitchStage(ctx("off"), fn); // 2026-12-27 W1（#1793 既定 all）: off は表の行 off で見る（戻し方と同じ）
+const def = <T,>(fn: () => T): T => runWithSwitchStage(ctx(null), fn); // 既定（表の行なし）
 
 // ─── 作り物の近い番（場面の名前・作り物の問いだけ）───
 const sit = (scene: string, i: number) => `場面: ${scene}\n進み: proposing\n直前のこちら: 返信\n開いている約束: なし\n送った物: なし\nお客様: 作り物の問い ${i}`;
@@ -71,11 +72,11 @@ const CODE_ANYWHERE = /timeout|-\|\d|T2\/|AIX:[a-z_]*:\d|返信(?:\/[a-z_]+)?:\d
     && !nearOpinionReadLine({ ...opAix, exemplar: { ...opAix.exemplar, situation: null } } as NearOpinion).includes("一番近い番")
     && !nearOpinionReadLine({ ...opAix, exemplar: { ...opAix.exemplar, situation: "場面: 不明\nお客様: 作り物" } } as NearOpinion).includes("一番近い番"));
 
-  // ── 切替（段で読む・既定 off） ──
-  t("切替: 既定 off・段の表 all で on・名簿に既定 off で1行", !off(() => nearOpinionLineToComposeOn()) && on(() => nearOpinionLineToComposeOn())
-    && STAGED_SWITCHES.filter((s) => s.name === NEAR_OPINION_LINE_SWITCH).length === 1 && STAGED_SWITCHES.find((s) => s.name === NEAR_OPINION_LINE_SWITCH)?.defaultStage.kind === "off");
+  // ── 切替（段で読む・既定 all＝12/28 から） ──
+  t("切替: 既定 all・表の行 off で off・名簿に既定 all で1行", def(() => nearOpinionLineToComposeOn()) && !off(() => nearOpinionLineToComposeOn()) && on(() => nearOpinionLineToComposeOn())
+    && STAGED_SWITCHES.filter((s) => s.name === NEAR_OPINION_LINE_SWITCH).length === 1 && STAGED_SWITCHES.find((s) => s.name === NEAR_OPINION_LINE_SWITCH)?.defaultStage.kind === "all");
   { const g = globalThis as { __switchStagedOn?: unknown }; const keep = g.__switchStagedOn; g.__switchStagedOn = undefined;
-    t("切替: 口の無い所（画面）は env の =on だけ", !nearOpinionLineToComposeOn({}) && nearOpinionLineToComposeOn({ NEAR_OPINION_LINE_TO_COMPOSE: "on" }) && !nearOpinionLineToComposeOn({ NEAR_OPINION_LINE_TO_COMPOSE: "1" }));
+    t("切替: 口の無い所（画面）は既定 all・env の =off で止まるだけ", nearOpinionLineToComposeOn({}) && nearOpinionLineToComposeOn({ NEAR_OPINION_LINE_TO_COMPOSE: "on" }) && !nearOpinionLineToComposeOn({ NEAR_OPINION_LINE_TO_COMPOSE: "off" }) && !nearOpinionLineToComposeOn({ NEAR_OPINION_LINE_TO_COMPOSE: " OFF " }));
     g.__switchStagedOn = keep; }
 
   // ── 読む口（nearOpinionTextOf）: off＝今の near_opinion そのまま／on＝読む側の1行だけ ──
@@ -259,7 +260,8 @@ const CODE_ANYWHERE = /timeout|-\|\d|T2\/|AIX:[a-z_]*:\d|返信(?:\/[a-z_]+)?:\d
   {
     const offSw = offSwitchesInDir(join(ROOT, "app", "lib"));
     const cov = markCoverage(offSw, coveredSwitches(), loadAllowlist());
-    t("印の点検（switch-mark-coverage と同じ数え）: 既定 off のスイッチとして拾われ、印あり（covered）に入る", offSw.includes(NEAR_OPINION_LINE_SWITCH) && cov.covered.includes(NEAR_OPINION_LINE_SWITCH) && !cov.fresh.includes(NEAR_OPINION_LINE_SWITCH), { fresh: cov.fresh });
+    // 2026-12-27 W1（#1793 既定 all）: 既定 all になったので既定 off の名簿（switch-mark-coverage の数える側）からは外れる。印の表（SWITCH_WRITER_MARK）には残す
+    t("印の点検（switch-mark-coverage と同じ数え）: 既定 all なので既定 off の名簿に出ない・印の要らない名簿にも入れていない", !offSw.includes(NEAR_OPINION_LINE_SWITCH) && !cov.fresh.includes(NEAR_OPINION_LINE_SWITCH), { fresh: cov.fresh });
     t("逃がさない: 許しの名簿（switch-mark-allowlist.json）にも印の要らない名簿（MARK_EXEMPT）にも入れていない", !loadAllowlist().has(NEAR_OPINION_LINE_SWITCH) && !(NEAR_OPINION_LINE_SWITCH in MARK_EXEMPT));
   }
   { // 配線: generate-reply は書き手に渡す注記（composeSentencePlan.note）と同じ物で印を置く（route も brain-core も行を足していない）

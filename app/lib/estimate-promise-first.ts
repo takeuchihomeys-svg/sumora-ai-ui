@@ -1,4 +1,5 @@
-// app/lib/estimate-promise-first.ts — 見積・初期費用は返信の約束が先（ESTIMATE_PROMISE_FIRST・既定 off・読み込み時の定数）（純関数・2026-12-24 作業員W1・台帳 #1491）
+// app/lib/estimate-promise-first.ts — 見積・初期費用は返信の約束が先（ESTIMATE_PROMISE_FIRST・既定 all（12/27 から・前は off）・読み込み時の定数）（純関数・2026-12-24 作業員W1・台帳 #1491）
+//   2026-12-27 作業員W1: 既定 all（試験 epf1227n 悪化0・良化3）。戻すのは本番 env に ESTIMATE_PROMISE_FIRST=off＋出し直し（表の行は効かない）。=off の文は前と1字も同じ
 //
 // ■ 竹内さんの決め（KB P1 ce45f2ac・12/16）「「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】」
 //   見積は数分で済む探す・確かめるとは違い、約束の返信を先に挟む。
@@ -20,7 +21,7 @@ import { stagedOnGlobal } from "./staged-global";
 type Env = Record<string, string | undefined>;
 export const ESTIMATE_PROMISE_FIRST = "ESTIMATE_PROMISE_FIRST";
 export function estimatePromiseFirstOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return stagedOnGlobal("ESTIMATE_PROMISE_FIRST", env, { kind: "off" });
+  return stagedOnGlobal("ESTIMATE_PROMISE_FIRST", env, { kind: "all" }); // 2026-12-27 作業員W1（#1491）: 既定 all（名簿と同じ）。戻すのは env の =off＋出し直し
 }
 
 /** 文の一部を差し替える。差し替え元が1か所に無い時は off の文のまま（読み込みで落とさない・記録だけ）＝off の文が変わって on の文が黙って古くなるのは試験（estimate-promise-first.test）が止める */

@@ -14,7 +14,8 @@
 //      一番近い番のお客様の言葉と竹内さんの実際の文は入れない（meta は会話の行 suggested_aix_meta・last_brain_meta に残り、書き手が他の方の言葉を写さない）。
 //      上位2つ（NEAR_OPINION_TOP2）も同じ形（nearParts と届いたかの確かめが読める）。読む口は nearOpinionTextOf の1つ（下の NEAR_OPINION_READERS）。
 //   ④ 言い直し: 書き手に符号を渡さず、意見がある番だけ「近い竹内さんの番 N件のうち M件（P%）で、竹内さんの最初の一手は X」を渡す。
-//   切替: NEAR_OPINION_LINE_TO_COMPOSE（段で読む・既定 off＝読む口は今の meta.near_opinion をそのまま返す＝書き手の注記は1字も同じ）。
+//   切替: NEAR_OPINION_LINE_TO_COMPOSE（段で読む・既定 all（12/28 から・前は off）。off＝読む口は今の meta.near_opinion をそのまま返す＝書き手の注記は1字も同じ）。
+//      2026-12-27 作業員W1（#1793・10/28 の決まり「悪化0を確かめた直しは既定を on」・統括役の頼み）: 試験 nlc1227 p1〜p3 と取り直し nlc1227r で悪化0 → 既定 all。戻し方: 表（rollout_overrides）の行を off（段で読む）か env の =off
 //      meta.near_opinion_line は切替に関わらず意見の番に置く（記録だけ・on/off の比べと本番の数え用・LLM には読む口が on の時だけ）。
 //   印（12/26 統括役の頼み・switch-mark-coverage）: 書き手の印 near_opinion_line＝on で1行が書き手に渡す設計図の注記に実際に載った番だけ
 //      （writer-part-marks が composePlanForWriter の注記を見て付ける・表 scripts/lib/writer-marks-table.ts・記録だけ＝本文もプロンプトも変えない）。
@@ -24,11 +25,11 @@ type Env = Record<string, string | undefined>;
 
 export const NEAR_OPINION_LINE_SWITCH = "NEAR_OPINION_LINE_TO_COMPOSE";
 
-/** 読む口を meta.near_opinion_line に替えるか（#1793・段で読む・既定 off）。画面からも読まれ得るので switch-stage を import せず、
- *  サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary と同じ）。口が無い所は env の =on だけ */
+/** 読む口を meta.near_opinion_line に替えるか（#1793・段で読む・既定 all＝12/28 から）。画面からも読まれ得るので switch-stage を import せず、
+ *  サーバーで置かれる globalThis.__switchStagedOn の口を使う（aix-boundary と同じ）。口が無い所は env の =off で止まるだけ（既定 all） */
 export function nearOpinionLineToComposeOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
-  return g ? g("NEAR_OPINION_LINE_TO_COMPOSE", env, { kind: "off" }) : (env.NEAR_OPINION_LINE_TO_COMPOSE ?? "").trim().toLowerCase() === "on";
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" } | { kind: "all" }) => boolean }).__switchStagedOn;
+  return g ? g("NEAR_OPINION_LINE_TO_COMPOSE", env, { kind: "all" }) : (env.NEAR_OPINION_LINE_TO_COMPOSE ?? "").trim().toLowerCase() !== "off";
 }
 
 /** digest の符号の形（brain-core の nearOpinionNote: "timeout"／nearOpinionDigest + "|束の数"）。読む口はこの形の文字を書き手に渡さない */
