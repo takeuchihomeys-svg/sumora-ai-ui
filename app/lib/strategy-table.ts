@@ -616,6 +616,10 @@ export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: read
   { id: 1388, sw: "APPLY_INTENT_CHECK_FIRST", leaves: ["join_apply", "cr_promise"], role: "申込の意思でも先に確かめる分かれ道＝合流の替える合図" },
   { id: 1471, sw: "RELATION_MORE_LINE", leaves: ["kr_wait", "kr_silent", "kr_new"], role: "関係の地図（進み・温度・見込み）＝関係をつなぐ作戦" },
   { id: 1472, sw: "SIMPLE_REC_TAKEUCHI_FORM", leaves: ["pc_recommend", "kr_new"], role: "言い方: 簡易の物件の勧めの竹内さんの形" },
+  // 2026-12-27 作業員W1（統括役 12/27 13時台・流れの点検の赤「地図まわりの作ったまま off が作戦の表の葉に割り当てられていない」）: #1759 は題の「地図」で条件に当たる・台帳の switch_name は空。
+  //   #1759（地図のブレイン）は 44aef8a01 でスイッチを4つ作った（どれも既定 off・読むのはブレイン）: 作戦の表の候補 STRATEGY_TABLE_LINE・腕 ROUTE_ARMS_LINE・大きな地図の木 SCENE_TREE_LINE
+  //   （3つとも applyRouteBrainTextIfEnabled の包み＝今の位置の葉に1行ずつ）と条件の地図の1行 CONDITION_MAP_LINE（brain-pickup-tiers の後ろ）。1つの id は1行（2回は赤）＝sw は作戦の表の1行・残り3つは役に書く
+  { id: 1759, sw: "STRATEGY_TABLE_LINE", leaves: "all", role: "地図のブレイン（読み手 brain）: 作戦の表の候補（今の位置の葉を竹内さんのこの駅の一手の数で 進める2・待つ2）を地図の文の包みに1行。同じ #1759 の off の3つ＝腕 ROUTE_ARMS_LINE（地図の次の一手と別の送る手）・大きな地図の木 SCENE_TREE_LINE（節の深さ）・条件の地図の1行 CONDITION_MAP_LINE（前の検索で拡張が使った値と条件の食い違い＝聞く・確かめる葉の材料）" },
   // 2026-12-26 作業員W2（柱1）: #1764 はスイッチの無い記録だけの表（sw は空）。題の「地図の位置（駅・分かれ道）」で条件に当たる＝どの葉にも同じ位置の過去の事例として割り当てる
   { id: 1764, sw: "", leaves: "all", role: "バックデータ（記録だけ）: 近い過去の番の表 conductor_turn_vectors に地図の位置ごとの竹内さんの一手・次に起きた事・結末・その時の把握＝どの葉でも同じ位置の過去の事例（判断に届けるのは柱2 #1765）" },
 ];

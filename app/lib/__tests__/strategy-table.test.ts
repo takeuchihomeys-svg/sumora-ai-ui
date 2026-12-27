@@ -12,6 +12,7 @@ import {
   builtOffUnassigned, type StrategyLeaf, type StrategyAixIndex, type BuiltOffRow, type Strategy, type StrategyMove,
 } from "../strategy-table";
 import { AIX_CATALOG, MAIN_PICKER_FIELD } from "../aix-catalog";
+import { STAGED_SWITCHES } from "../switch-stage";
 import { MAIN_ROUTE, ROUTE_NODES, ROUTE_BRANCHES, type RouteBranchId } from "../apply-route-map";
 import { SUBSTATES } from "../apply-route-substate";
 import { SINK_JA } from "../linkage-gap-matrix";
@@ -111,8 +112,17 @@ const aixIndex: StrategyAixIndex = {
   }
   // 2026-12-26 作業員W2: 12/25 の30件＋12/26 の #1764（バックデータの表）＋#745（逆算の計画の土台）−built_off でなくなった外す2件（#1400 on・#1587 done）＝30
   // 2026-12-26 統括役: ＋#1445（物件検索の駅・言葉の学び＝外す・改善の流れの点検の赤）＝31
-  t("作ったまま off は 12/25 の30件・12/26 の #1764 と #745 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587 は外すの表から消した）",
-    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 31 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587));
+  // 2026-12-27 作業員W1: ＋#1759（地図のブレイン・44aef8a01 の4つ・改善の流れの点検の赤）＝32
+  t("作ったまま off は 12/25 の30件・12/26 の #1764 と #745・12/27 の #1759 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587 は外すの表から消した）",
+    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 32 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && STRATEGY_BUILT_OFF.some((b) => b.id === 1759) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587));
+  // 2026-12-27 作業員W1（#1759）: 1つの id に4つのスイッチ＝sw は作戦の表の1行・残り3つは役に。名前だけでなく、4つとも段の名簿に在って既定 off（作ったまま off の行の前提）を見る
+  { const b1759 = STRATEGY_BUILT_OFF.find((b) => b.id === 1759);
+    const four = ["STRATEGY_TABLE_LINE", "ROUTE_ARMS_LINE", "SCENE_TREE_LINE", "CONDITION_MAP_LINE"];
+    const offOf = (n: string) => STAGED_SWITCHES.find((s) => s.name === n)?.defaultStage.kind === "off";
+    t("#1759 は地図のブレインの4つ（sw＝作戦の表の1行・残り3つは役・葉は全部・読み手はブレイン）",
+      b1759?.sw === "STRATEGY_TABLE_LINE" && b1759.leaves === "all" && four.slice(1).every((n) => b1759.role.includes(n)) && /読み手 brain/.test(b1759.role), b1759);
+    t("#1759 の4つのスイッチは段の名簿に在って既定 off", four.every(offOf), four.map((n) => `${n}:${offOf(n)}`));
+    t("#1759 の4つのスイッチは他の作ったまま off の行の sw に無い（同じスイッチを2行に書かない）", STRATEGY_BUILT_OFF.filter((b) => four.includes(b.sw)).length === 1); }
   { const b745 = STRATEGY_BUILT_OFF.find((b) => b.id === 745), b873 = STRATEGY_BUILT_OFF.find((b) => b.id === 873);
     t("#745 は書き手への1行のスイッチ（材料の APPLY_ROUTE_BACKPLAN は #873 の行だけ＝同じスイッチを2行に書かない）", b745?.sw === "BACKPLAN_TO_WRITER" && b873?.sw === "APPLY_ROUTE_BACKPLAN" && STRATEGY_BUILT_OFF.filter((b) => b.sw === "APPLY_ROUTE_BACKPLAN").length === 1); }
   t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw)));
