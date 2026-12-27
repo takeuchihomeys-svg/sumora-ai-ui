@@ -8,6 +8,7 @@
 //     今のボタンで読んだ印の数（手元 full-record の now-button-summary.json・#1826・無い日・古い日は行を書かない）
 //   軽い読み（行 1,226・台帳 300 ほど）＝朝の鎖で回してよい。落ちた時の赤は流れの点検（improve-flow-bottlenecks の backdata の詰まり）が読む。
 //   #1941（2026-12-27 作業員W2）: 流れの物差し backdata:flow:*（記録の番の scope・joined・writerSrc・end も読む・数え方は backdata-check.flowCheckOf・LLM 0・DB の読みは増えない）
+//   #1941 ⑧（2026-12-28 作業員W2）: 道のりの物差し backdata:flow:paths:*（表の行の駅・分かれ道・細かい状態・回・向きと deal_outcomes・数え方は backdata-check.flowPathsOf・LLM 0・DB の読みは増えない）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,6 +69,9 @@ async function main() {
   // #1941（2026-12-27 作業員W2）: 流れの物差し（backdata:flow:*）の数（記録の番に scope の欄が無い日・表が空の日は出ない＝行も書かない）
   const fl = c.flow, nz = (o: Record<string, number>) => Object.entries(o).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join("・") || "-";
   console.log(fl ? `流れ（#1941・表の始まり ${fl.startAt.slice(0, 10)} 以降・その前の対象の番 ${fl.beforeTable} は数えない）: 対象の番 ${fl.inScope} のうち表にある ${pc(fl.inTable, fl.inScope)}・無い番の理由 ${nz(fl.missing)}／決まりの中 ${pc(fl.rule.inTable, fl.rule.buildable)}／会話 ${fl.convs.n}: 全部ある ${pc(fl.convs.complete, fl.convs.n)}・決まりの中で全部 ${pc(fl.convs.completeRule, fl.convs.n)}・申込まで ${fl.convs.applied}（全部 ${pc(fl.convs.appliedComplete, fl.convs.applied)}・決まりの中 ${pc(fl.convs.appliedCompleteRule, fl.convs.applied)}）／切れ目 ${fl.breaks.total}（${fl.convs.withBreak} 会話・${nz(fl.breaks.byReason)}）／駅と細かい状態が両方 ${pc(fl.key.withSub, fl.key.rows)}` : "流れ（#1941）: 記録の番に scope の欄が無い（古い形）か表が空＝backdata:flow:* は書かない");
+  // #1941 ⑧（2026-12-28 作業員W2）: 道のりの物差し（backdata:flow:paths:*）の数（表が空の日は出ない＝行も書かない）
+  const pa = c.paths;
+  console.log(pa ? `道のり（#1941 ⑧・会話 ${pa.convs}・駅の並びあり ${pa.withPath}・回が2つ以上 ${pa.multiRound}）: 駅の並び ${pa.station.distinct}通り（同じ回で戻る ${pa.station.revisit}・移り ${pa.station.edges}通り）・駅/分かれ道:細かい状態 ${pa.fine.distinct}通り（駅:状態だけ ${pa.fine.nodeSubOnly}）／記録の申込まで ${pc(pa.toApply.reached, pa.toApply.convs)}（道のりが申込・成約の駅に届く ${pa.toApply.pathExit}）／細かい状態の置けない場所 ${pa.places.noFine.length}/${pa.places.total}（その場所の行 ${pa.places.rowsAtNoFine}）` : "道のり（#1941 ⑧）: 表が空＝行は書かない");
   console.log(nbRows.length ? `今のボタン（#1826・${nbf?.at ?? "-"}）: ${nbf?.morning ?? "-"}` : `今のボタン（#1826）: 印の数が無い・${NOW_BUTTON_STALE_DAYS}日より古い（${nbFile}・夜の scripts/now-button-label.ts の後から）＝行は書かない`);
   // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
   const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
