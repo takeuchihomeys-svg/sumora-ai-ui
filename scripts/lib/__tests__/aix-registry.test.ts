@@ -1,10 +1,13 @@
 // npx tsx scripts/lib/__tests__/aix-registry.test.ts
 // 2026-12-27 作業員W1（台帳 #1771・柱6）: AIX をデータベースで管理する表の行（値は全部作り物・名前と本文なし・一覧はコードの AIX_CATALOG）
 import assert from "node:assert/strict";
-import { AIX_CATALOG } from "../../../app/lib/aix-catalog";
+import { AIX_CATALOG, AIX_MEANING_CONFIRMED, buttonMeaningOf, catalogBlockForBrain } from "../../../app/lib/aix-catalog";
+import { AIX_PICKERS } from "../../../app/lib/aix-pickers";
+import { AIX_NAME_IN_TEXT } from "../../../app/lib/aix-dict-card";
+import { PROPERTY_INFO_BUTTON } from "../../../app/lib/aix-new-pickers";
 import {
   AIX_META_KEYS, AIX_REGISTRY_LINES, AIX_REGISTRY_METRIC, AIX_REGISTRY_UPSERT, AIX_REGISTRY_V, RED_CODES, RED_JA,
-  aixMetaOf, aixRegistryWindowOk, brainKeyOf, buildPressWhys, buildRegistryRows, decisionForTurn, decisionIdsIn, redCounts, registryQualityRow, writeAixRegistry,
+  MEANING_HEAD, NO_STAFF_INFO, aixMetaOf, aixRegistryWindowOk, brainKeyOf, buildPressWhys, buildRegistryRows, buttonMeaningCols, decisionForTurn, decisionIdsIn, pickerMeaningCols, redCounts, registryQualityRow, writeAixRegistry,
   type BrainDecision, type OwnerTurn, type PressWhy, type RegistryWriteClient, type StaffPress,
 } from "../aix-registry";
 
@@ -165,6 +168,87 @@ t("赤: 誰も押していない・竹内さんが押していない・画面に
   }
   for (const c of RED_CODES) assert.ok(RED_JA[c]);
   assert.ok(rows.every((r) => r.decision_ids.every((x) => /^[0-9a-f]{8}$/.test(x))));
+});
+
+// ─── #1771 ② 意味の欄（ボタンの意味・ピッカーの意味・出所の id・ブレインの一覧は変わらない） ─────────────────
+/** まず書いた5つのボタンの主のピッカー（竹内さんの押した数の多い順） */
+const TOP5 = (k: string) => /^property_check_result\/(available|alternative|unavailable|exclusive|move_in_date|interior_photo|other_room_check)$/.test(k)
+  || /^(property_send|estimate_sheet|property_recommendation|viewing_invite)\//.test(k);
+
+t("ボタンの意味: ボタン全体の行は 目的・送る情報／使う時（＋押す条件）／境目（線・竹内さんの決め・隣）を持つ・意味の赤が無い", () => {
+  const whole = rows.filter((r) => r.row_kind === "button_only" || (r.row_kind === "catalog" && r.picker_value === null));
+  assert.ok(whole.length >= 17, "ボタン全体の行");
+  for (const r of whole) {
+    assert.ok(r.meaning?.startsWith(MEANING_HEAD.purpose), `目的 ${r.key}`);
+    assert.ok(r.meaning!.includes(MEANING_HEAD.info), `送る情報 ${r.key}`);
+    assert.ok(r.when_use?.startsWith(MEANING_HEAD.when), `使う時 ${r.key}`);
+    assert.ok(!r.red.includes("no_meaning") && !r.red.includes("no_sibling"), `意味の赤 ${r.key}`);
+  }
+  const ps = rowOf("property_send");
+  assert.ok(ps.when_use!.includes(MEANING_HEAD.have) && ps.boundary!.includes(MEANING_HEAD.near) && ps.boundary!.startsWith(MEANING_HEAD.lines), "押す条件・隣・線");
+  assert.ok(rowOf("condition_hearing").meaning!.includes(NO_STAFF_INFO), "スタッフだけが知る情報の無いボタンはそう書く");
+  const est = rowOf("estimate_sheet");
+  assert.ok(est.boundary!.includes(MEANING_HEAD.decided) && est.decision_ids.includes("56d334a6"), "竹内さんの答えの境目（aix-dict-card）と出所の id");
+  const pcr = rowOf("property_check_result");
+  assert.ok(pcr.when_use!.includes("【物件確認した（募集状況）】") && pcr.when_use!.includes("【確認した（条件・交渉）】"), "物件確認した は画面のボタン2つの押す条件");
+  assert.ok(pcr.decision_ids.includes("a95995dd"));
+  assert.ok(rowOf("followup_revive").decision_ids.includes("7ea3753e"), "目的の文の中の決めの id");
+  for (const t2 of [...new Set(AIX_CATALOG.map((e) => e.aixType))]) assert.ok(buttonMeaningOf(t2)?.purpose, `コードの目的 ${t2}`);
+  assert.equal(buttonMeaningOf("no_such_button"), null);
+  assert.deepEqual(buttonMeaningCols("no_such_button"), { meaning: null, when_use: null, boundary: null, ids: [] });
+});
+
+t("ピッカーの意味: 5つのボタンの主のピッカーは 変わる事・兄弟との境目 を持つ／ほかは今まで通りで赤 no_sibling", () => {
+  const pick = rows.filter((r) => r.row_kind === "catalog" && r.picker_value !== null);
+  const top = pick.filter((r) => TOP5(r.key)), rest = pick.filter((r) => !TOP5(r.key));
+  assert.equal(top.length, 23, "物件確認した（募集状況）7・物件ピックアップした 4・見積書送る 2・物件オススメ 6・内覧日調整 4");
+  for (const r of top) {
+    assert.ok(r.meaning?.startsWith(MEANING_HEAD.effect) && r.meaning.includes(MEANING_HEAD.info), `変わる事 ${r.key}`);
+    assert.ok(r.boundary?.startsWith(MEANING_HEAD.sibling), `兄弟との境目 ${r.key}`);
+    assert.ok(!r.red.includes("no_sibling"), `赤なし ${r.key}`);
+  }
+  for (const r of rest) {
+    const e = AIX_CATALOG.find((x) => x.key === r.key)!;
+    assert.equal(r.meaning, e.staffOnly.trim() || null, `今まで通り ${r.key}`);
+    assert.ok(r.red.includes("no_sibling"), `境目の無いピッカーは赤 ${r.key}`);
+  }
+  assert.deepEqual(pickerMeaningCols({ staffOnly: "", when: "使う時", lines: "線" }), { meaning: null, when_use: "使う時", boundary: "線", ids: [] }, "無い物は今まで通り");
+});
+
+t("兄弟との境目の形: 「〜＝こちら」が先・ほかの選び先が1つ以上・選び先の名前は兄弟のピッカー／別のボタン（→）／返信 に実在する（分かれ道が1列にならない）", () => {
+  const names = new Set<string>([...Object.values(AIX_NAME_IN_TEXT).flat(), PROPERTY_INFO_BUTTON, "待ち合わせ"]);
+  for (const e of AIX_CATALOG.filter((x) => x.picker && TOP5(x.key))) {
+    const sib = e.sibling!;
+    const sibs = AIX_CATALOG.filter((x) => x.aixType === e.aixType && x.picker && x.key !== e.key).flatMap((x) => [x.picker!.label, x.picker!.value]);
+    const opts = (AIX_PICKERS[e.aixType]?.pickers ?? []).flatMap((p) => (p.options ?? []).flatMap((o) => [o.label, o.value]));
+    const clauses = sib.split(/。/).flatMap((c) => c.split("／")).filter((c) => c.includes("＝"));
+    const rhs = clauses.map((c) => c.slice(c.lastIndexOf("＝") + 1).replace(/（[^）]*）$/, "").replace(/ が先$/, "").trim());
+    assert.ok(rhs[0]?.startsWith("こちら"), `先に こちら ${e.key}: ${rhs[0]}`);
+    const others = rhs.filter((x) => !x.startsWith("こちら"));
+    assert.ok(others.length >= 1, `ほかの選び先 ${e.key}`);
+    for (const x of others) {
+      const ok = x.includes("→") || x.includes("返信") || [...sibs, ...opts].some((n) => n === x || n.includes(x)) || [...names].some((n) => x.startsWith(n));
+      assert.ok(ok, `選び先が実在しない ${e.key}: 「${x}」`);
+    }
+    assert.ok(e.effect && e.effect.length >= 10, `変わる事 ${e.key}`);
+  }
+});
+
+t("竹内さんが確かめた印: 鍵ごとの KB の id が決めの id に入る（既定は空＝まだ確かめていない）", () => {
+  assert.deepEqual(AIX_MEANING_CONFIRMED, {});
+  const rs = buildRegistryRows({ staff, owner, whys, nowMs, confirmed: { "estimate_sheet/single": { kb: "abcd1234", on: "2026-12-28" } } });
+  assert.ok(rs.find((r) => r.key === "estimate_sheet/single")!.decision_ids.includes("abcd1234"));
+  assert.ok(!rowOf("estimate_sheet/single").decision_ids.includes("abcd1234"));
+});
+
+t("ブレインの一覧（catalogBlockForBrain）は目的・変わる事・兄弟との境目を読まない（材料は1文字も変わらない）", () => {
+  const scenes = [null, "property_share", "question", "cost", "viewing", "ack", "other", "conditions", "considering", "apply"] as const;
+  const texts = AIX_CATALOG.flatMap((e) => [e.purpose, e.effect, e.sibling]).filter((x): x is string => !!x && x.length >= 12);
+  assert.ok(texts.length >= 40);
+  for (const sc of scenes) for (const env of [{}, { BRAIN_CATALOG_ALL_BUTTONS: "off" }, { BRAIN_AIX_CATALOG_MAP: "on", AIX_CATALOG_BOUNDARY_NOTES: "on", AIX_CATALOG_LEARNED: "on", AIX_NEW_PICKERS_1020: "on" }] as Array<Record<string, string>>) {
+    const b = catalogBlockForBrain(sc as never, { env, includeAll: sc === null });
+    for (const x of texts) assert.ok(!b.includes(x), `一覧に出た: ${x.slice(0, 20)}`);
+  }
 });
 
 t("毎朝の1行: quality_daily の aix_registry:red（竹内さんの番が基準）・value＝赤の行の数", () => {

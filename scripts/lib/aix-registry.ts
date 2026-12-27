@@ -14,14 +14,27 @@
 //   ④竹内さんの言葉の言い直し: 「AIX の一致が低いのは、それぞれの AIX のバックデータが取れていないから・なぜここで押すのかを理解できていない」
 //      → ボタンごとに、意味と境目・押した数・ブレインの当たり・押した後に起きた事を1行にまとめ、竹内さんの押した番ごとに、その時の地図の位置と
 //        ブレインの読み（AIX-META）と押した後を並べる。基準は竹内さんの番（全スタッフの数は参考の列）
-import { AIX_CATALOG, MAIN_PICKER_FIELD, catalogKeyOfPress, topicKey, type CatalogEntry } from "../../app/lib/aix-catalog";
+//
+// 2026-12-27 夕 #1771 ②（整理・LLM なし・竹内さん 12/27「AIXボタンそれぞれのボタンの意味とそれぞれのピッカーの意味ちゃんとデータベースにいれておく　整理して入れれば…」）:
+//   ①形＝順に行う手（意味の欄を作る1手を「ボタン×ピッカーの行を作る」の中に足すだけ・分かれ道はボタン全体の行／ピッカーの行の2つ）
+//   ②前提＝意味の正本はコード（aix-catalog の目的・送る情報・使う時・線・ピッカーの変わる事と兄弟との境目／aix-catalog-map の押す条件と隣／
+//      aix-catalog-boundary-notes の境目の行／aix-dict-card の竹内さんの答えの境目）。表はその写し（毎朝上書き）＝竹内さんが確かめた意味は
+//      コード（AIX_MEANING_CONFIRMED の KB の id）と設計知見に残り、朝の作り直しで消えない。例外: 一覧に無いボタン（押した記録だけ）は意味を空のまま
+//   ③入れ物＝今ある列（meaning・when_use・boundary・decision_ids）に見出し（MEANING_HEAD）を付けて入れる（列は足さない・DDL なし）。
+//      ピッカーの行で兄弟との境目が無い物は赤 no_sibling（まず押した数の多い5つのボタンだけ書いた）
+//   ④言い直し: 「ボタンとピッカーの意味を整理して表に入れ、そこから竹内さんに確かめていけば質が上がる」→ 意味をばらばらの5か所から1行に集め、
+//      出所（決めの id）を残し、確かめた物は確かめた印（KB の id）で守る
+import { AIX_CATALOG, AIX_MEANING_CONFIRMED, MAIN_PICKER_FIELD, buttonMeaningOf, catalogKeyOfPress, topicKey, type CatalogEntry } from "../../app/lib/aix-catalog";
+import { AIX_CATALOG_BOUNDARY_NOTES } from "../../app/lib/aix-catalog-boundary-notes";
+import { BUTTON_MAP, SUB_ROWS, type ButtonMapRow } from "../../app/lib/aix-catalog-map";
 import { AIX_LEARNED } from "../../app/lib/aix-catalog-learned";
+import { KB_BOUNDARIES } from "../../app/lib/aix-dict-card";
 import { AIX_RECORDS, aixMapGaps, aixMapRows, type AixMapRow } from "../../app/lib/aix-map";
 import { AIX_PICKERS } from "../../app/lib/aix-pickers";
 import { AIX_BUTTON_LABELS } from "../../app/lib/aix-taxonomy";
 import { existedAt, jstDayOf } from "../../app/lib/now-button";
 
-export const AIX_REGISTRY_V = "aix-registry@1";
+export const AIX_REGISTRY_V = "aix-registry@2";
 export const AIX_REGISTRY_METRIC = "aix_registry:red";
 /** ブレインの当たりを赤にする線（竹内さんの番でブレインの判断がある番が5以上・型の一致が半分未満） */
 export const AIX_REGISTRY_LINES = { brainMinN: 5, brainHitMin: 0.5, recentDays: 30 } as const;
@@ -29,13 +42,14 @@ export const AIX_REGISTRY_LINES = { brainMinN: 5, brainHitMin: 0.5, recentDays: 
 export const AIX_META_KEYS = ["intent", "emo", "emoF", "sig", "dir", "hes", "concern", "cond", "aix", "la", "ds", "ar", "timeline", "shift"] as const;
 
 export type RowKind = "catalog" | "button_only" | "extra";
-export const RED_CODES = ["never_pressed", "owner_zero", "no_meaning", "no_boundary", "no_decision_id", "brain_unknown", "brain_regex", "result_not_in_material", "sub_result_not_in_material", "brain_low", "not_on_screen"] as const;
+export const RED_CODES = ["never_pressed", "owner_zero", "no_meaning", "no_boundary", "no_sibling", "no_decision_id", "brain_unknown", "brain_regex", "result_not_in_material", "sub_result_not_in_material", "brain_low", "not_on_screen"] as const;
 export type RedCode = (typeof RED_CODES)[number];
 export const RED_JA: Readonly<Record<RedCode, string>> = {
   never_pressed: "誰も押していない",
   owner_zero: "竹内さんが押していない（基準の番が無い）",
   no_meaning: "意味（送る情報・使う時）が無い",
   no_boundary: "隣との境目が無い",
+  no_sibling: "兄弟のピッカーとの境目（いつこちらを選ぶか）が無い",
   no_decision_id: "竹内さんの決めの id が無い",
   brain_unknown: "ブレインがこのピッカーを知らない",
   brain_regex: "おすすめが画面の決め打ち",
@@ -103,6 +117,65 @@ export function decisionIdsIn(...texts: ReadonlyArray<string | null | undefined>
   const out = new Set<string>();
   for (const t of texts) for (const m of String(t ?? "").matchAll(ID8)) out.add(m[0]);
   return [...out].sort();
+}
+
+// ─── 意味の欄（#1771 ②・出所はコードの一覧だけ・見出しで中身を分ける） ──────────────────────────
+/** 意味の欄の見出し（組み立てと赤の点検で同じ文字を使う） */
+export const MEANING_HEAD = {
+  purpose: "目的: ", info: "送る情報: ", effect: "変わる事: ", when: "使う時: ", have: "押す条件: ",
+  sibling: "兄弟との境目: ", lines: "線: ", decided: "竹内さんの決め: ", note: "境目: ", near: "隣: ",
+} as const;
+/** スタッフだけが知る情報の無いボタン（定型の文・フォームを送るだけ）の「送る情報」 */
+export const NO_STAFF_INFO = "（スタッフだけが知る情報なし・定型の文やフォーム）";
+export type MeaningCols = { meaning: string | null; when_use: string | null; boundary: string | null; ids: string[] };
+const joinParts = (xs: ReadonlyArray<string | false | null | undefined>): string | null => {
+  const v = xs.filter((x): x is string => typeof x === "string" && !!x.trim()).join("／");
+  return v || null;
+};
+/** ボタンの押す条件・隣の表の行（物件確認した は画面のボタン2つの行） */
+function mapRowsOf(aixType: string): Array<{ label: string | null; row: ButtonMapRow }> {
+  const r = BUTTON_MAP[aixType];
+  if (r) return [{ label: null, row: r }];
+  if (aixType !== "property_check_result") return [];
+  return ["物件確認した（募集状況）", "確認した（条件・交渉）"].flatMap((k) => (SUB_ROWS[k] ? [{ label: k, row: SUB_ROWS[k] }] : []));
+}
+
+/**
+ * ボタン全体の行（ボタンだけの行・ピッカーの無いボタンの一覧の行）の意味。
+ *   意味＝目的・送る情報／使う時＝使う時・押す条件／境目＝線（今ブレインが読む文）・竹内さんの決めの境目（aix-dict-card の答え）・境目の行・隣のボタン
+ */
+export function buttonMeaningCols(aixType: string): MeaningCols {
+  const b = buttonMeaningOf(aixType);
+  if (!b) return { meaning: null, when_use: null, boundary: null, ids: [] };
+  const maps = mapRowsOf(aixType);
+  const lab = (l: string | null, x: string) => (l ? `【${l}】${x}` : x);
+  const kb = KB_BOUNDARIES.filter((x) => x.aix === aixType || x.vs === aixType);
+  const note = AIX_CATALOG_BOUNDARY_NOTES[aixType] ?? "";
+  return {
+    meaning: joinParts([b.purpose && MEANING_HEAD.purpose + b.purpose, MEANING_HEAD.info + (b.staffOnly || NO_STAFF_INFO)]),
+    when_use: joinParts([b.when && MEANING_HEAD.when + b.when, ...maps.map((m) => m.row.have && MEANING_HEAD.have + lab(m.label, m.row.have))]),
+    boundary: joinParts([
+      b.lines && MEANING_HEAD.lines + b.lines,
+      ...kb.map((x) => `${MEANING_HEAD.decided}${x.when}→${x.take}（${x.source}）`),
+      note && MEANING_HEAD.note + note,
+      ...maps.map((m) => m.row.near && MEANING_HEAD.near + lab(m.label, m.row.near)),
+    ]),
+    ids: decisionIdsIn(b.purpose, b.staffOnly, b.when, b.lines, note, ...kb.map((x) => x.source), ...maps.flatMap((m) => [m.row.have, m.row.near])),
+  };
+}
+
+/**
+ * ピッカーの行の意味。変わる事・兄弟との境目（PICKER_MEANING）がある物は見出し付きで、無い物は今まで通り（送る情報・使う時・線）。
+ *   兄弟との境目の無い行は赤 no_sibling（redOf が見出しで見る）
+ */
+export function pickerMeaningCols(e: Pick<CatalogEntry, "staffOnly" | "when" | "lines" | "effect" | "sibling">): MeaningCols {
+  const info = MEANING_HEAD.info + (e.staffOnly || NO_STAFF_INFO);
+  return {
+    meaning: e.effect ? joinParts([MEANING_HEAD.effect + e.effect, info]) : s(e.staffOnly),
+    when_use: s(e.when),
+    boundary: e.sibling ? joinParts([MEANING_HEAD.sibling + e.sibling, e.lines && MEANING_HEAD.lines + e.lines]) : s(e.lines),
+    ids: decisionIdsIn(e.staffOnly, e.when, e.lines, e.effect, e.sibling),
+  };
 }
 
 /** ブレインの判断の鍵（返信・判断なしは null）。押した記録と同じ関数で鍵にする */
@@ -195,12 +268,15 @@ export type RegistryInput = {
   /** 試験の会話か（全スタッフの数から外す） */
   isTest?: (conversationId: string | null) => boolean;
   catalog?: ReadonlyArray<CatalogEntry>;
+  /** 竹内さんが意味を確かめた鍵（既定はコードの AIX_MEANING_CONFIRMED・試験で差し替える） */
+  confirmed?: Readonly<Record<string, { kb: string; on: string }>>;
   mapRows?: ReadonlyArray<AixMapRow>;
 };
 
 /** ボタン×ピッカーの行（一覧の鍵＋ピッカーのあるボタンのボタンだけの行＋押した記録だけにある鍵） */
 export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
   const catalog = input.catalog ?? AIX_CATALOG;
+  const confirmedMap = input.confirmed ?? AIX_MEANING_CONFIRMED;
   const mapRows = input.mapRows ?? aixMapRows();
   const notIn: ReadonlySet<string> = new Set(aixMapGaps(mapRows).notInMaterial);
   const d30 = input.nowMs - AIX_REGISTRY_LINES.recentDays * 86_400_000;
@@ -251,7 +327,10 @@ export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
     const ex = existedAt(key, new Date(input.nowMs).toISOString());
     const sc = staff.get(key), oc = owner.get(key), bc = brain.get(key);
     const rec = AIX_RECORDS[aixType] ?? null;
-    const meaning = s(e?.staffOnly), whenUse = s(e?.when), boundary = s(e?.lines);
+    // 意味の欄（#1771 ②）: ボタン全体の行はボタンの意味・ピッカーの行はピッカーの意味。押した記録だけの鍵（extra）は空のまま
+    const mc: MeaningCols = kind === "extra" ? { meaning: null, when_use: null, boundary: null, ids: [] } : wholeButton ? buttonMeaningCols(aixType) : pickerMeaningCols(e ?? { staffOnly: "", when: "" });
+    const meaning = mc.meaning, whenUse = mc.when_use, boundary = mc.boundary;
+    const confirmed = confirmedMap[key] ?? null;
     const firsts = [sc?.first ?? null, oc?.first ?? null].filter((x): x is string => typeof x === "string").sort();
     const row: RegistryRow = {
       key, aix_type: aixType, button,
@@ -260,7 +339,7 @@ export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
       born_on: ex.from, born_by: ex.by, first_press_on: firsts[0] ?? null,
       meaning, when_use: whenUse, boundary, brain_selectable: e ? e.brainSelectable : null, scenes: e ? [...e.scenes] : [],
       has_learned: !!learned, needs_owner_gold: learned ? learned.needsOwnerGold : null,
-      decision_ids: [...new Set([...decisionIdsIn(e?.staffOnly, e?.when, e?.lines), ...(learned?.kb ?? []).filter((x) => /^[0-9a-f]{8}$/.test(x))])].sort(),
+      decision_ids: [...new Set([...mc.ids, ...(learned?.kb ?? []), ...(confirmed ? [confirmed.kb] : [])].filter((x) => /^[0-9a-f]{8}$/.test(x)))].sort(),
       owner_n: oc?.n ?? 0, owner_n30: oc?.n30 ?? 0, staff_n: sc?.n ?? 0, staff_n30: sc?.n30 ?? 0,
       brain_knows: mi.knows, brain_recommend: mi.recommend,
       brain_n: bc?.n ?? 0, brain_type_hit: bc?.typeHit ?? 0, brain_picker_n: bc?.pickerN ?? 0, brain_picker_hit: bc?.pickerHit ?? 0,
@@ -296,11 +375,14 @@ export function redOf(r: RegistryRow): RedCode[] {
   const red = new Set<RedCode>();
   if (r.owner_n === 0 && r.staff_n === 0) red.add("never_pressed");
   else if (r.owner_n === 0) red.add("owner_zero");
-  if (r.row_kind === "catalog") {
+  // 2026-12-27 #1771 ②: ボタンだけの行も意味を持つ（ボタンの意味）＝意味・境目・決めの id の赤はボタンだけの行にも付ける
+  if (r.row_kind === "catalog" || r.row_kind === "button_only") {
     if (!r.meaning && !r.when_use) red.add("no_meaning");
     if (!r.boundary) red.add("no_boundary");
     if (!r.decision_ids.length) red.add("no_decision_id");
   }
+  // ピッカーの行は兄弟との境目（いつこちらを選ぶか）を自分で持つ（ボタンの線を受け継いだだけでは境目にならない）
+  if (r.row_kind === "catalog" && r.picker_value !== null && !(r.boundary ?? "").startsWith(MEANING_HEAD.sibling)) red.add("no_sibling");
   if (whole) {
     if (r.brain_knows === "no") red.add("brain_unknown");
     if (r.brain_recommend && /^(regex|brain_card_only):/.test(r.brain_recommend)) red.add("brain_regex");
