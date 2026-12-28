@@ -30,6 +30,7 @@ import { customerSignalsOf } from "./turn-situation";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
 import { stagedOnGlobal } from "./staged-global";
 import { propertyStagesAt, propertyStagesLine, stageRecordsOfLive } from "./route-property-stages";
+import { ROUTE_EXTRA_DROPPED } from "./interest-leaf";
 
 type Env = Record<string, string | undefined>;
 const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
@@ -37,6 +38,27 @@ export const strategyTableLineOn = (env: Env = procEnv()) => stagedOnGlobal("STR
 export const routeArmsLineOn = (env: Env = procEnv()) => stagedOnGlobal("ROUTE_ARMS_LINE", env);
 export const sceneTreeLineOn = (env: Env = procEnv()) => stagedOnGlobal("SCENE_TREE_LINE", env);
 export const propertyStageLineOn = (env: Env = procEnv()) => stagedOnGlobal("PROPERTY_STAGE_LINE", env);
+
+/** 包みが足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ）。正本はここ（apply-route-map は同じ名前で出し直すだけ）。
+ *  2026-12-28 #1994 の測り（今の表・作り物の物件の材料）: 4本とも on だと駅の多くで 529〜650字＝超える（後ろの物件の段の行が落ちる）・どの2本の組も入る（最大 約394字） */
+export const APPLY_ROUTE_EXTRA_MAX = 420;
+
+/**
+ * 2026-12-28 作業員W1（#1994・統括役 12/28 8時台「行の途中で切らない・上限を超えたら行ごとに落とし、どの行を落としたかの印を残す」・地図関連が先 12f57af9）:
+ *   足した行を上限 max 字（行の間の改行も数える）に入るだけ、行ごとに丸ごと残す（純関数）。前の行ほど先に入れ（足した順＝作戦の表→腕→木→物件の段）、
+ *   入らない行は丸ごと落とし、その後ろの行は入れば残す。1行で上限を超える行も丸ごと落とす（途中で切らない・「…」も付けない）。空の行は数えない（今までの filter(Boolean)）。
+ *   上限の内なら全部を同じ順で返す＝kept.join("\n") は今までの文と1字も同じ。dropped は落とした行の番号（渡した並びの番号）
+ */
+export function fitRouteExtraLines(lines: ReadonlyArray<string>, max: number = APPLY_ROUTE_EXTRA_MAX): { kept: string[]; dropped: number[] } {
+  const kept: string[] = [], dropped: number[] = [];
+  let used = 0;
+  lines.forEach((l, i) => {
+    if (!l) return;
+    const add = (kept.length ? 1 : 0) + l.length;
+    if (used + add <= max) { kept.push(l); used += add; } else dropped.push(i);
+  });
+  return { kept, dropped };
+}
 
 /** 候補の数の上限（99ffcdbf の 2〜4）・片側（進める／待つ）の上限 */
 export const STRATEGY_CAND_MAX = 4;
@@ -131,6 +153,8 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
 /**
  * 地図の位置に3つの行を足す（スイッチが全部 off・位置が無い時は同じ物を返す）。行は loc.extra、印の根拠は loc.evidence に足す。
  * deps は腕の関数（apply-route-map から受け取る＝この包みは地図を型だけ読む）。
+ * 2026-12-28 #1994: 足した行が上限（APPLY_ROUTE_EXTRA_MAX）に入らない時は行ごとに丸ごと落とし（fitRouteExtraLines）、落とした行の根拠は「足した行を落とした:<根拠>」に替える
+ *   ＝材料の印（route_strategy・route_arm・scene_tree・property_stage）はブレインが見た行だけに付き、落とした行は <印>_dropped（記録だけ・interest-leaf.routeEvidenceMarks）。上限の内は今までと同じ物
  */
 export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
@@ -138,25 +162,30 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
   if ((!st && !arms && !tree && !ps) || (!loc.node && !loc.branch)) return loc;
   const lines: string[] = [];
   const ev: string[] = [];
+  const put = (line: string, why: string) => { lines.push(line); ev.push(why); }; // 行と根拠は同じ番号（#1994 で落とした行の根拠を替える）
   if (st) {
     const signals = customerSignalsOf(s.customerTurnText ?? "", { atMs: s.nowMs ?? Date.now(), silentH: null });
     const cands = strategyCandidates({ station: loc.node, branch: loc.branch, signals });
     const ln = strategyCandidatesLine(cands);
-    if (ln) { lines.push(ln); ev.push(`作戦の候補:${cands.map((l) => l.id).join(",")}`); }
+    if (ln) put(ln, `作戦の候補:${cands.map((l) => l.id).join(",")}`);
   }
   if (arms) {
     const a = routeArmsLine(loc, s.routeType ?? null, deps);
-    if (a.line && a.armId) { lines.push(a.line); ev.push(`腕:${a.armId}`); }
+    if (a.line && a.armId) put(a.line, `腕:${a.armId}`);
   }
   if (tree) {
     const tr = sceneTreeLine(recordKeyOf(loc));
-    if (tr.line) { lines.push(tr.line); ev.push(`地図の木:${tr.depth}`); }
+    if (tr.line) put(tr.line, `地図の木:${tr.depth}`);
   }
   if (ps) {
     const pst = propertyStagesAt(s.nowMs ?? Date.now(), stageRecordsOfLive({ sent: s.stageSentProps, aix: s.stageAixLogs, vis: s.viewingHistoryRows, est: s.stageEstimateLinks }));
     const ln = propertyStagesLine(pst, (s.stageSentProps ?? []).filter((p) => !p.shared_only).map((p) => p.property_name));
-    if (ln && pst.top) { lines.push(ln); ev.push(`物件の段:${pst.top}`); }
+    if (ln && pst.top) put(ln, `物件の段:${pst.top}`);
   }
   if (!lines.length) return loc;
-  return { ...loc, extra: [...(loc.extra ?? []), ...lines], evidence: [...loc.evidence, ...ev] };
+  const prev = loc.extra ?? [];
+  const fit = fitRouteExtraLines([...prev, ...lines]);
+  if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev] };
+  const gone = new Set(fit.dropped.map((i) => i - prev.length));
+  return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x))] };
 }

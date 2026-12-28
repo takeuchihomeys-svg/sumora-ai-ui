@@ -123,6 +123,11 @@ export function withInterestLeaf<L extends { node: RouteNodeId | null; branch: s
   return m ? { ...loc, next: m.next, evidence: ev } : { ...loc, evidence: ev };
 }
 
+/** 2026-12-28 作業員W1（#1994）: 包み route-map-extras が上限（APPLY_ROUTE_EXTRA_MAX）で丸ごと落とした行の根拠の頭。後ろはその行の根拠のまま（例「足した行を落とした:物件の段:3」） */
+export const ROUTE_EXTRA_DROPPED = "足した行を落とした:";
+/** 落とした行の印に写す包みの4行の印（<印>_dropped＝scripts/lib/conductor-duty の脇の印の読み「_dropped」と同じ形） */
+const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "property_stage"] as const;
+
 /** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il */
 export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string }): void {
   const ev = evidence ?? [];
@@ -143,4 +148,7 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   // 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行を足した番の印（property_stage＝生きている物件の一番上の段 2〜5）
   const ps = ev.find((e) => e.startsWith("物件の段:"));
   if (ps) materialMarks.property_stage = Number(ps.slice("物件の段:".length)) || 1;
+  // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
+  const dr = ev.filter((e) => e.startsWith(ROUTE_EXTRA_DROPPED)).map((e) => e.slice(ROUTE_EXTRA_DROPPED.length));
+  if (dr.length) { const dm: Record<string, number> = {}; routeEvidenceMarks(dr, dm, {}); for (const k of ROUTE_EXTRA_MARKS) if (k in dm) materialMarks[`${k}_dropped`] = dm[k]; }
 }

@@ -27,7 +27,7 @@ import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistor
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
-import { withRouteMapExtras } from "./route-map-extras";
+import { fitRouteExtraLines, withRouteMapExtras } from "./route-map-extras";
 import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
@@ -485,8 +485,8 @@ export function applyRouteMapEnabled(env: Record<string, string | undefined> = t
 }
 
 export const APPLY_ROUTE_TEXT_MAX = 600;
-/** 包み route-map-extras が足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ） */
-export const APPLY_ROUTE_EXTRA_MAX = 420;
+/** 包み route-map-extras が足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ）。2026-12-28 #1994 から正本は route-map-extras（行を作る側・同じ名前で出し直す） */
+export { APPLY_ROUTE_EXTRA_MAX } from "./route-map-extras";
 
 const nodeName = (id: RouteNodeId | null) => (id ? ROUTE_NODES[id].name : "—");
 
@@ -508,8 +508,8 @@ export function buildApplyRouteBrainText(loc: ApplyRouteLocation): string {
   // 2026-11-25 作業員A（#728 の成約データ・APPLY_ROUTE_NO_VIEWING_PATH=on の時だけ・既定 off＝1文字も変わらない）: 本線の外の太い道（内覧なしで申込）と、どの時にどちらかの材料
   if (applyRouteNoViewingPathOn() && loc.node && !loc.branch) { const alt = ROUTE_NODES[loc.node]?.altNext; if (alt) parts.push(`別の道（成約データ: 申込の約65%は内覧の記録なしで申込＝推定の申込を外して 77/119）: ${alt.when}が今の通にある時は${alt.label}。それ以外は本線（内覧に入った件の申込到達は約2倍＝内覧予定 61.5%・見積 35.9%）`); }
   // 2026-12-27 作業員W1（#1759）: 包みが足した行（loc.extra・既定 off のスイッチの時だけある）を ※の行の前に。上限は足した行の分だけ広げる（足した行は APPLY_ROUTE_EXTRA_MAX まで）＝無い時は今までと1バイトも同じ
-  let extraText = (loc.extra ?? []).filter(Boolean).join("\n");
-  if (extraText.length > APPLY_ROUTE_EXTRA_MAX) extraText = extraText.slice(0, APPLY_ROUTE_EXTRA_MAX - 1) + "…";
+  //   2026-12-28 作業員W1（#1994）: 上限を超える時は行の途中で切らず、行ごとに丸ごと落とす（fitRouteExtraLines・包みが先に同じ関数で落として印を残す＝ここで落ちる行は無い）。上限の内は1字も同じ
+  const extraText = fitRouteExtraLines(loc.extra ?? []).kept.join("\n");
   if (extraText) parts.push(extraText);
   parts.push("※位置は網。どう返すか・AIX にするかはあなたが会話を読んで決める。");
   let text = parts.join("\n");
