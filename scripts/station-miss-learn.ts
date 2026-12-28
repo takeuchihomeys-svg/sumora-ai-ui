@@ -2,7 +2,7 @@
 //
 // 2026-12-23 W2（竹内さん 12/23・KB 1c8fe0f8「拡張が押せへんかった駅…自己学習できる方法にしたい」・統括役の頼み）
 //   読む物: search_audit_causes（station_missing／route_missing／area_unresolved の行だけ・260行ほど）・station_map（819行ほど・要る列だけ）・
-//           search_audits（30日まで・JSON の要る所だけ: 押せた駅・読み戻しの駅・案内の画面の札・押せなかった駅の見本）・拡張の表（コードのまま）
+//           search_audits（既定30日まで・--since=YYYY-MM-DD でその日から＝読むだけ・夜だけ・JSON の要る所だけ: 押せた駅・読み戻しの駅・案内の画面の札・押せなかった駅の見本）・拡張の表（コードのまま）
 //   判定は app/lib/station-miss-learn.ts（純関数・試験 app/lib/__tests__/station-miss-learn.test.ts）
 //   書く物: 既定は無し（⑥ に確かな3つの案を出すだけ）。
 //     2026-12-26 W2（#1445・竹内さん 12/26「はい、聞かずに入れる（おすすめ）」KB b7a0c71e）: --apply-sure で確かな3つだけ当てる（案と控えは app/lib/station-learn-apply.ts）
@@ -26,7 +26,7 @@
 //     （form.stations・前の自動の回の印 filled.prev_run_id＝拡張の頼み 14章 ②）から、確かな物だけを表 site_station_aliases に書く（app/lib/site-station-aliases.ts）。
 //     書くのは --apply-sure（毎朝の鎖）か --apply-alias で、スイッチ SITE_STATION_ALIAS_LEARN（段で読む・既定 off）が on・表が読める時だけ。書く前に控え
 //     （<exam-cache>/station-learn/alias-<id>.json）・戻す道は --revert-alias=<id>（--yes で書く・書いた行は is_current=false＝消さない・数を直した行は前の値へ）
-// 実行: npx tsx --env-file=.env.local scripts/station-miss-learn.ts [--json=<書き出す先>] [--show=12] [--apply-sure [--max=20] [--only=line,typo,close,ward,town,ignore,not_station]] [--revert=<sml-…> [--yes]]
+// 実行: npx tsx --env-file=.env.local scripts/station-miss-learn.ts [--json=<書き出す先>] [--show=12] [--since=YYYY-MM-DD（読むだけ・夜だけ）] [--apply-sure [--max=20] [--only=line,typo,close,ward,town,ignore,not_station]] [--revert=<sml-…> [--yes]]
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
@@ -51,6 +51,7 @@ import {
 import { loadSwitchStageCtx, runWithSwitchStage, stagedOn } from "../app/lib/switch-stage";
 import { fetchAllRows, fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { stationLearnWindowOf } from "./lib/station-learn-window";
 
 const require_ = createRequire(import.meta.url);
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -74,7 +75,6 @@ const R = (globalThis as unknown as { SUMORA_RESOLUTION: {
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}`).split("=").slice(1).join("=");
 const has = (k: string) => process.argv.includes(`--${k}`);
 const SHOW = Number(arg("show", "12")) || 12;
-const DAY = 86_400_000;
 
 type SmRow = { token: string; realpro_lines: string[] | null; itandi_lines: string[] | null; reins_line: string | null; source: string | null; confidence: number | null };
 type CauseRow = CauseLite & { fixed_in_version?: string | null; fixed_at?: string | null; note?: string | null };
@@ -91,21 +91,26 @@ const safeName = (n: string) => (BUILDING_HIDE.test(n) ? "（物件名）" : n);
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 
 (async () => {
+  // 2026-12-28 作業員W2（#2022 ⑦ の 9/28 からの数え直し）: 読む窓は既定30日のまま（引数が無ければ出力も1字も変わらない）。--since=YYYY-MM-DD は読むだけ・夜だけ
+  //   （窓と門は scripts/lib/station-learn-window.ts）。統括役 12/28「22時より後に読むだけ（LLM 0・書かない）で回してください」→ 書く・戻すの引数と一緒・昼なら DB に触る前に止める
+  const win = stationLearnWindowOf(arg("since"), Date.now(), { writeAsked: has("apply-sure") || has("apply-alias") || has("apply-close") || !!arg("revert") || !!arg("revert-alias"), bareSince: has("since") });
+  if (!win.ok) { console.error(win.error); process.exit(1); }
+  const sinceIso = win.iso, winLabel = win.label;
+  if (win.since) console.log(`読む窓: ${winLabel}（--since=${win.since}・読むだけ・書かない）`);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.error("NEXT_PUBLIC_SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY が無い（--env-file=.env.local）"); process.exit(1); }
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  const since30 = new Date(Date.now() - 30 * DAY).toISOString();
   // 2026-12-26 W2（#1445）: 1,000行で黙って切れる .limit(N) をやめて頁で全部読む（統括役 12/26「.limit(1000) は使わず fetchAllRows で」）
   const [causes, sm, audits] = await Promise.all([
     fetchAllRows<CauseRow>((a, b) => sb.from("search_audit_causes").select("cause_key, site, count_total, count_7d, first_seen, last_seen, status, fixed_in_version, fixed_at, note")
       .or("cause_key.like.station_missing:%,cause_key.like.route_missing:%,cause_key.like.area_unresolved:%").order("cause_key").range(a, b), { label: "search_audit_causes" }),
     fetchAllRows<SmRow>((a, b) => sb.from("station_map").select("token, realpro_lines, itandi_lines, reins_line, source, confidence").order("token").range(a, b), { label: "station_map" }),
     fetchAllRows<AuditRow>((a, b) => sb.from("search_audits").select("run_id, created_at, site, status, ext_version, ok:filled->stations_ok, fs:filled->form->stations, gs:filled->guide_stations, sm:filled->stations_missing, prev:filled->prev_run_id, checks")
-      .gte("created_at", since30).order("created_at").order("run_id").range(a, b) as unknown as PromiseLike<PageResult<AuditRow>>, { label: "search_audits" }), // 2026-12-26 統括役: JSON の欄（filled->…）の型が Json になり AuditRow と合わない tsc の誤り（TS2322）→ 他の台本と同じ付け替え・動きは同じ
+      .gte("created_at", sinceIso).order("created_at").order("run_id").range(a, b) as unknown as PromiseLike<PageResult<AuditRow>>, { label: "search_audits" }), // 2026-12-26 統括役: JSON の欄（filled->…）の型が Json になり AuditRow と合わない tsc の誤り（TS2322）→ 他の台本と同じ付け替え・動きは同じ
   ]);
   const smBy = new Map(sm.map((r) => [r.token, r] as const));
 
-  // ── 30日で押せた駅（閉じる証拠）・リアプロの画面の札の辞書（読み替えの候補） ──
+  // ── 窓（既定30日）で押せた駅（閉じる証拠）・リアプロの画面の札の辞書（読み替えの候補） ──
   const presses: LaterPress[] = audits.filter((a) => a.site).map((a) => ({
     at: a.created_at, site: String(a.site), ext_version: a.ext_version, run_id: a.run_id, pressed: [...new Set([...arr(a.ok), ...arr(a.fs)])],
   }));
@@ -193,7 +198,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   // ── ① 根×サイトの数 ──
   const st = (s: string | null | undefined) => String(s ?? "");
   const open = classified.filter((c) => st(c.status) === "open");
-  console.log(`■ 押せなかった駅・直せなかった言葉の原因の行 ${classified.length}種（open ${open.length}・fixed ${classified.filter((c) => c.status === "fixed").length}・ignored ${classified.filter((c) => c.status === "ignored").length}）・30日の回 ${audits.length}`);
+  console.log(`■ 押せなかった駅・直せなかった言葉の原因の行 ${classified.length}種（open ${open.length}・fixed ${classified.filter((c) => c.status === "fixed").length}・ignored ${classified.filter((c) => c.status === "ignored").length}）・${winLabel}の回 ${audits.length}`);
   const rows = summarizeRoots(classified, 6);
   console.log("\n① 根×サイト（種類／回数／7日の回数／迷う数・見本）");
   for (const r of rows) console.log(`  ${MISS_ROOT_LABEL[r.root]}｜${r.site}｜${r.kinds}種／${r.times}回／7日${r.times7d}${r.unsure ? `／迷う${r.unsure}` : ""}｜${r.examples.map(safeName).join("・")}`);
@@ -201,10 +206,10 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   for (const r of rows) { const cur = byRoot.get(r.root) ?? { kinds: 0, times: 0 }; cur.kinds += r.kinds; cur.times += r.times; byRoot.set(r.root, cur); }
   console.log("  合計: " + [...byRoot.entries()].sort((a, b) => b[1].times - a[1].times).map(([k, v]) => `${k} ${v.kinds}種/${v.times}回`).join("・"));
 
-  // ── ①b 場所が1つも入っていない（all）の回を、押せた駅があったかで分ける（30日） ──
+  // ── ①b 場所が1つも入っていない（all）の回を、押せた駅があったかで分ける（窓・既定30日） ──
   const allRuns = audits.filter((a) => (a.checks ?? []).some((c) => /^area_unresolved:[a-z]+:all$/.test(String(c?.cause_key ?? ""))));
   const allPressed = allRuns.filter((a) => arr(a.ok).length + arr(a.fs).length > 0);
-  console.log(`  (f) の30日の回 ${allRuns.length}: 押せた駅があった（点検の読み違い）${allPressed.length}・押す前に止まった／押せていない ${allRuns.length - allPressed.length}（うち abandoned ${allRuns.filter((a) => a.status === "abandoned").length}）`);
+  console.log(`  (f) の${winLabel}の回 ${allRuns.length}: 押せた駅があった（点検の読み違い）${allPressed.length}・押す前に止まった／押せていない ${allRuns.length - allPressed.length}（うち abandoned ${allRuns.filter((a) => a.status === "abandoned").length}）`);
 
   // ── ①c 根ごとに、直す時に守る竹内さんの決め（W1 の指摘の帳面の検索・地図の行と突き合わせた物・lib の MISS_ROOT_DECISIONS） ──
   console.log("\n①c 直す時に守る竹内さんの決め（根ごと・KB と指摘の帳面の id）");
@@ -215,7 +220,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
 
   // ── ② 閉じる案（後で押せた） ──
   const closes = open.map((c) => closeByLaterPress(c, presses, keyOfSite(c.parsed.site), (n) => siteAliasOf(c.parsed.site, n))).filter((x): x is NonNullable<typeof x> => !!x);
-  console.log(`\n② 後で押せたので閉じてよい行 ${closes.length}（30日の回で同じサイト・同じ駅を押せた）`);
+  console.log(`\n② 後で押せたので閉じてよい行 ${closes.length}（${winLabel}の回で同じサイト・同じ駅を押せた）`);
   closes.slice(0, SHOW).forEach((x) => console.log(`  ${x.cause_key} → fixed_in_version ${x.fixed_in_version ?? "?"}（${x.at.slice(5, 16)}）`));
   const readsNowWait = open.filter((c) => c.verdict.root === "reads_now" && !closes.some((x) => x.cause_key === c.cause_key));
   console.log(`  今の読み替えで読める・押せた記録待ち ${readsNowWait.length}（note に書く案）`);
@@ -252,7 +257,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   console.log(`  自分の表の誤字（our_typo）${typoFix.length}: ${typoFix.map((x) => `${x.token}→${x.canonical}${x.servedNow ? "（今も駅として配っている）" : ""}`).join("・")}`);
   console.log(`  場所でない言葉（not_place・条件の読みで止める）${notPlace.length}種`);
   console.log(`  場所の言葉で表に無い（place_word・町／略称／路線名／市区）${placeWords.length}種: ${placeWords.slice(0, 20).map(safeName).join("・")}`);
-  console.log(`  リアプロの札の読み替え（30日の画面の札 ${rpLabels.size}字から・路線図の正式名が同じ札が1つだけの物）${aliasRp.length}: ${aliasRp.slice(0, SHOW).map((x) => `${x.name}→${x.sure}`).join("／") || "なし"}`);
+  console.log(`  リアプロの札の読み替え（${winLabel}の画面の札 ${rpLabels.size}字から・路線図の正式名が同じ札が1つだけの物）${aliasRp.length}: ${aliasRp.slice(0, SHOW).map((x) => `${x.name}→${x.sure}`).join("／") || "なし"}`);
   const altAsk = open.filter((c) => c.verdict.root === "alias_needed" && c.f.altNames?.length).map((c) => `${c.parsed.site}:${c.parsed.name}（${c.f.altNames!.slice(0, 3).join("・")}?）`);
   if (altAsk.length) console.log(`  サイトの札が別の字かもしれない駅（聞く・画面で確かめる）${altAsk.length}: ${altAsk.slice(0, SHOW).join("・")}`);
 
@@ -349,7 +354,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
     // 表がまだ無い時は、コードの種（DDL と同じ8組）を表にある物として案を作る（種と同じ組を「書く案」に出さない）
     const aliasPlan = aliasLearnPlanOf(aliasEvidence, aliasTableRows ?? CODE_SEED_ALIASES.map((x) => ({ site: x.site, label: x.label, station: x.station, src: "code_seed", is_current: true })), { canon: stationKeyOf });
     const humanRuns = aliasRuns.filter((r) => r.human);
-    console.log(`\n⑦ 読み替えの表（#2022・${SITE_STATION_ALIAS_TABLE} ${aliasTableRows ? `${aliasTableRows.length}行` : "まだ無い・読めない"}）: コードの読み替え リアプロ ${aliasPairsOf(P.STATION_NAME_ALIASES).length}組・ITANDI ${aliasPairsOf(IT.ITANDI_STATION_ALIAS_MAP).length}組（種 ${CODE_SEED_ALIASES.length}）・30日の人の回 ${humanRuns.length}（スタッフが押した札あり ${humanRuns.filter((r) => (r.pressed ?? []).length).length}・前の回の印あり ${humanRuns.filter((r) => r.prevRunId).length}）`);
+    console.log(`\n⑦ 読み替えの表（#2022・${SITE_STATION_ALIAS_TABLE} ${aliasTableRows ? `${aliasTableRows.length}行` : "まだ無い・読めない"}）: コードの読み替え リアプロ ${aliasPairsOf(P.STATION_NAME_ALIASES).length}組・ITANDI ${aliasPairsOf(IT.ITANDI_STATION_ALIAS_MAP).length}組（種 ${CODE_SEED_ALIASES.length}）・${winLabel}の人の回 ${humanRuns.length}（スタッフが押した札あり ${humanRuns.filter((r) => (r.pressed ?? []).length).length}・前の回の印あり ${humanRuns.filter((r) => r.prevRunId).length}）`);
     console.log(`  ${aliasPlanLine(aliasPlan, { mode: "dry", table: aliasTableRows ? aliasTableRows.length : null })}`);
     for (const w of aliasPlan.write.slice(0, SHOW)) console.log(`  書く案 ${w.site}:${safeName(w.label)}→${w.station}（${w.src}・${w.n}回${w.line ? `・${w.line}` : ""}）`);
     for (const u of aliasPlan.unsure.slice(0, SHOW)) console.log(`  迷う（書かない）${u.site}:${safeName(u.label)}→${u.stations.join("／")}（${{ once: "1回だけ", conflict: "同じ札に別の駅", table_other: "表の行と別の駅" }[u.why]}・${u.runs}回）`);
@@ -361,7 +366,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   const out = arg("json");
   if (out) {
     writeFileSync(out, JSON.stringify({
-      at: new Date().toISOString(), counts: rows, closes, readsNowWait: readsNowWait.map((c) => c.cause_key),
+      at: new Date().toISOString(), ...(win.since ? { window: { since: win.since, from: sinceIso, label: winLabel } } : {}), counts: rows, closes, readsNowWait: readsNowWait.map((c) => c.cause_key),
       notServed: { total: notServed.length, bySource: bySrc, wordsAsStationNow: becomeStationNow.map(safeName), afterGuard: becomeStationAfter.map(safeName) },
       learn: { lineFix, typoFix, notPlace: notPlace.map(safeName), placeWords: placeWords.map(safeName), aliasRp },
       alias: aliasDry ? { table: aliasDry.tableRows ? aliasDry.tableRows.length : null, evidence: aliasDry.evidence, write: aliasDry.plan.write, touch: aliasDry.plan.touch.length, unsure: aliasDry.plan.unsure, skip: aliasDry.plan.skip, over: aliasDry.plan.over } : null,
