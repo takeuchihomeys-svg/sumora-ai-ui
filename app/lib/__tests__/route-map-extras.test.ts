@@ -22,6 +22,7 @@ assert.equal(recordKeyOf({ node: "hearing", branch: null }), "hearing");
 assert.equal(recordKeyOf({ node: "pickup", branch: "condition_change" }), "分:condition_change");
 assert.equal(actJa("reply:promise"), "約束の返信（2段の1段目）");
 assert.equal(actJa("aix:property_send"), "AIX property_send");
+assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-12-28 #2012 ①: 地図の木の4段目の返信＋AIX");
 
 // 作戦の表の候補: 進める・待つを2つずつまで・この番の一手が同じ葉は1つ・4つまで・両側を必ず並べる
 {

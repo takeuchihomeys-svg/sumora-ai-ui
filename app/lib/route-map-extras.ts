@@ -41,6 +41,7 @@ import { readWithBackoff, type TreeNode } from "./scene-map-tree";
 import { customerSignalsOf, turnSceneOf } from "./turn-situation";
 import { stationExpectEvidenceOf, stationExpectLineOf, stationExpectLineOn, stationExpectReadEvidenceOf } from "./station-expect";
 import { mapTreeEvidenceOf, mapTreeLineOf, mapTreeLineOn, mapTreeReadEvidenceOf } from "./map-tree-read";
+import { MAP_TREE_BOTH } from "./map-tree-key";
 import { classifyCustomerBurst, REACTION_JA, type ReactionCat } from "./customer-reaction-predict";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
 import { stagedOnGlobal } from "./staged-global";
@@ -105,6 +106,8 @@ export const recordKeyOf = (loc: { node: RouteNodeId | string | null; branch: st
 /** 一手の読み方（reply:<締め>＝作戦の表の言葉・aix:<種類>＝AIX の名前のまま） */
 export function actJa(act: string): string {
   if (act.startsWith("reply:")) { const c = act.slice(6) as ReplyClose; return REPLY_CLOSE_JA[c] ?? `返信（${c}）`; }
+  // 2026-12-28 #2012 ①: 地図の木の4段目の返信＋AIX（both:<種類>・map-tree-key.MAP_TREE_BOTH）
+  if (act.startsWith(MAP_TREE_BOTH)) return `返信＋AIX ${act.slice(MAP_TREE_BOTH.length)}`;
   return act.startsWith("aix:") ? `AIX ${act.slice(4)}` : act;
 }
 

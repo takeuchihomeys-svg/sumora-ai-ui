@@ -6,8 +6,8 @@
 //   表の行と記録の番の結び（送信の時刻・本人と確かめた一手・従業員の行は入れない）／木にも行にも会話 id が入らない／夜だけ書く門
 import assert from "node:assert/strict";
 import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, mapTreeNamesOf, mapTreeSnapshotOf, mapTreeSnapshotFileOf, type MapTreeFitSample, type MapTreeRow,
-  MAP_TREE_NODES_COLS, MAP_TREE_NODES_CONFLICT, MAP_TREE_NODES_TABLE, mapTreeFollowupOf, mapTreeNodeRecordsOf, mapTreeNodesMissing, writeMapTreeNodes, type MapTreeNodesClient } from "../map-tree";
-import { MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_V } from "../../../app/lib/map-tree-key";
+  MAP_TREE_NODES_COLS, MAP_TREE_NODES_CONFLICT, MAP_TREE_NODES_TABLE, mapTreeFollowupOf, mapTreeNodeRecordsOf, mapTreeNodesMissing, writeMapTreeNodes, type MapTreeNodesClient, mapTreeRowKeysOf } from "../map-tree";
+import { MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_JOIN, MAP_TREE_V } from "../../../app/lib/map-tree-key";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
@@ -341,4 +341,21 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
     await assert.rejects(writeMapTreeNodes(mk({ update: { message: "y" } }).client, recs.rows, BUILT), /前の組: y/);
   };
   run().then(() => { console.log("map-tree: ok"); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
+}
+// 2026-12-28 #2012 ①: 返信＋AIX の番（表の act_kind both・記録の一手 aix）は4段目が both:<種類> の別の枝・AIX だけの番と混ざらない・ゴールへの一手も同じ札
+{
+  const rows = [
+    ...Array.from({ length: 3 }, (_, i) => R({ conv: `b${i}`, act: "aix:estimate_sheet", actKind: "both", aixType: "estimate_sheet", stage: "won", ap30: true })),
+    ...Array.from({ length: 2 }, (_, i) => R({ conv: `a${i}`, act: "aix:estimate_sheet", actKind: "aix", aixType: "estimate_sheet" })),
+    R({ conv: "r0", act: "reply:answer", actKind: "both", aixType: "estimate_sheet" }),
+  ];
+  const b = buildMapTree(rows, { thinN: 1, thinConvs: 1 });
+  const k3 = `pickup:cost${MAP_TREE_JOIN}question`;
+  assert.equal(node(b, `${k3}${MAP_TREE_JOIN}both:estimate_sheet`)?.n, 3);
+  assert.equal(node(b, `${k3}${MAP_TREE_JOIN}both:estimate_sheet`)?.act, "both:estimate_sheet");
+  assert.equal(node(b, `${k3}${MAP_TREE_JOIN}aix:estimate_sheet`)?.n, 2, "AIX だけの番と分ける");
+  assert.equal(node(b, `${k3}${MAP_TREE_JOIN}reply:answer`)?.n, 1, "記録に AIX が無い番は記録の一手のまま");
+  assert.equal(node(b, k3)?.goalAct, "both:estimate_sheet", "ゴールへの一手も同じ札");
+  assert.deepEqual(mapTreeRowKeysOf(rows[0])?.[3], `${k3}${MAP_TREE_JOIN}both:estimate_sheet`, "数える所（#2012 ②）と同じ鍵");
+  assert.equal(rows[0].act, "aix:estimate_sheet", "入れた行は書き換えない");
 }
