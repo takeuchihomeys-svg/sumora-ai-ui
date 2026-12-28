@@ -39,6 +39,15 @@ ok("問い: 分母は4つの採点だけ（はみ出しも入れる）", qm.all.
 ok("問い: 外れの分け", qm.all.miss.axis === 1 && qm.all.miss.principle === 1 && qm.all.outside === 1, qm.all);
 ok("問い: おすすめあり／なし", qm.withRec.n === 6 && qm.withRec.hit === 4 && qm.noRec.n === 2 && qm.noRec.hit === 1 && qm.noRec.rate === 50, { w: qm.withRec, n: qm.noRec });
 ok("問い: 採点待ち・形の違う予想・4つ以外", qm.pending === 1 && qm.unparsed === 1 && qm.badVerdict === 1, qm);
+// 2026-12-28 統括役（#2009・KB 7349b51e）: 竹内さんが任せた問い（owner_verdict「任せた」）は分母に入れず、形の誤りにも数えない
+{
+  const qd = questionHitMetric([Q({ owner_verdict: "任せた" }), Q({ owner_verdict: "任せた", recommended: "" }), Q({})], W.fromMs, W.toMs);
+  ok("任せた: 分母に入れない・形の誤りでもない・数は delegated に", qd.all.n === 1 && qd.badVerdict === 0 && qd.delegated === 2 && qd.pending === 0, qd);
+  ok("任せた: 書く行の detail に delegated", (ownerModelRows("2026-12-28", qd, null)[0].detail as { delegated?: number }).delegated === 2);
+}
+// 12/28 13時台からの印はカタカナの「（オススメ）」＝recommended が空でも選択肢の印でおすすめありに数える。○×の決まった2つ（推奨）は見ない
+ok("おすすめの見分け: カタカナの（オススメ）も", askedWithRecommendation({ recommended: "", options: [{ label: "はい（オススメ）" }, { label: "いいえ" }] }) && askedWithRecommendation({ recommended: null, options: ["作る（オススメ）", "作らない"] }));
+ok("おすすめの見分け: 推奨の字だけ（○×の決まった2つ）はおすすめなし", !askedWithRecommendation({ recommended: null, options: ["○（推奨でよい）", "×（推奨と違う・ひとこと）"] }));
 ok("おすすめの見分け", askedWithRecommendation({ recommended: "A" }) && askedWithRecommendation({ options: '["A（おすすめ）"]' }) && !askedWithRecommendation({ recommended: " ", options: [{ label: "A" }] }) && !askedWithRecommendation({}));
 
 // ─── ② 竹内さんの番 ───

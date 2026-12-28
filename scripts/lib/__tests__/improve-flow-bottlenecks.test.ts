@@ -535,6 +535,18 @@ t("第2の竹内: 答えの後3日を過ぎた採点待ち4件＝赤・3件＝�
   assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 4 } }, "second_takeuchi_import").state, "bad");
   assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 3 } }, "second_takeuchi_import").state, "ok");
 });
+// 2026-12-28 統括役（#2009）: 12/27 23時台〜12/28 0時台の竹内さんの答え17行が owner_verdict に入ったまま answer・answered_at が空＝取り込まれず採点待ちも 0 で緑だった型
+t("第2の竹内: 答え済みなのに答えか答えの時刻が空の問い＝赤（採点待ち 0 でも）・0＝緑・読めない（null）＝今まで通り", () => {
+  const r = st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, unscored3d: 0, brokenAnswered: 17 } }, "second_takeuchi_import");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("17件") && r.why.includes("owner-questions.ts --answer"), r.why);
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, brokenAnswered: 0 } }, "second_takeuchi_import").state, "ok");
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, brokenAnswered: null } }, "second_takeuchi_import").state, "ok");
+});
+t("第2の竹内: 判定の欄が5つの名前以外（説明つきの「外れ:軸（…）」等）＝赤・任せたは名前の内", () => {
+  const r = st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, oddVerdict: 2 } }, "second_takeuchi_import");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("2件") && r.why.includes("任せた"), r.why);
+  assert.equal(st({ ...green, secondTakeuchi: { ...green.secondTakeuchi!, oddVerdict: 0 } }, "second_takeuchi_import").state, "ok");
+});
 // 12/24 W1（#1600）: 朝の報告の竹内さんの番の物差し（組ごとに n<10 が3日続いたら赤）
 t("竹内さんの番の物差し: 12/21〜23 の実物（文 0・0・0・両方の行なし）＝赤・読めない組と数を出す", () => {
   const ownerTurnN = ["2026-12-23", "2026-12-22", "2026-12-21"].map((day) => ({ day, n: { reply_match: 0, aix_first_match: 0, "growth:combo:本当の一致": day === "2026-12-21" ? null : 23 } }));

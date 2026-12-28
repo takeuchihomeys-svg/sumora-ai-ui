@@ -1,24 +1,49 @@
 // npx tsx scripts/lib/__tests__/owner-question-intake.test.ts — 竹内さんへの質問の貯め口（2026-11-30 作業員L・純関数）
 import assert from "node:assert/strict";
-import { questionOfPlan, questionOfUnplaced, questionOfSceneRule, dedupeQuestions, kbDraftOfAnswer, scrubPii } from "../owner-question-intake";
+import { questionOfPlan, questionOfUnplaced, questionOfSceneRule, dedupeQuestions, kbDraftOfAnswer, scrubPii, REC_MARK_RE, recommendFor, verdictLine } from "../owner-question-intake";
+import { parseVerdictText } from "../../../app/lib/second-takeuchi-records";
 
 const plan = { needsOwner: true, needsData: false, question: "駅 内覧の後 で、お客様の通が「お礼」の時に返信か AIX か", axis: { axis: "cust", base: 0.5, split: 0.6, groups: [{ value: "お礼", n: 8, top: "返信", share: 0.62 }, { value: "質問", n: 3, top: "AIX:x", share: 0.66 }] } };
 const q = questionOfPlan("closing-when｜内覧の後", plan)!;
-assert.equal(q.recommended, "「お礼」の時は 返信（62%・8番）", "推奨は番の多い組の一手");
-assert.deepEqual(q.options, ["○（推奨でよい）", "×（推奨と違う・ひとこと）"]);
+// 2026-12-28 統括役（#2009・KB 7349b51e）: 返信か AIX かの問い＝お客様への一手＝オススメを付けない。番の多い組の一手は予想として ai_verdict にだけ
+assert.equal(q.recommended, null, "一手の問いにオススメを付けない");
+assert.equal(parseVerdictText(q.ai_verdict)?.predicted, "「お礼」の時は 返信（62%・8番）", "予想は番の多い組の一手（ai_verdict・読める形）");
+assert.equal(parseVerdictText(q.ai_verdict)?.confidence, "低");
+assert.ok(q.options.includes("返信") && q.options[q.options.length - 1] === "その他（ひとこと）", JSON.stringify(q.options));
+assert.ok(!q.options.some((o) => REC_MARK_RE.test(o)), "一手の問いの選択肢にオススメの印を残さない");
 assert.match(q.dedupe_key, /^loop:plan:[0-9a-f]{16}$/);
 assert.equal(questionOfPlan("x", { ...plan, needsOwner: false }), null, "決めが要らない物は聞かない");
 assert.equal(questionOfPlan("x", { ...plan, needsData: true }), null, "番が少ない物は先に数を集める");
 const u = questionOfUnplaced({ name: "新しい土台の案: 場面 ack × お客様の通の種類「お礼」", n: 6, top: "返信", share: 0.5, needsOwner: true, why: "7割に届かない", part: "BASE_ACK_CUST_LINE", convs: ["aaaaaaaa-1111-2222-3333-444444444444"] });
-assert.equal(u.recommended, "今は作らず番を集める（一手が7割で決まらない）");
+assert.equal(u.recommended, "今は作らず番を集める（一手が7割で決まらない）", "作るかどうか＝仕組みの問い＝オススメを付ける");
+assert.deepEqual(u.options, ["○（オススメでよい）", "×（オススメと違う・ひとこと）"], "字はオススメ（竹内さんの「推奨」＝オススメ）");
+assert.equal(parseVerdictText(u.ai_verdict)?.predicted, u.recommended, "仕組みの問いも予想を書く（オススメと同じ）");
 assert.equal(u.source_ref, "BASE_ACK_CUST_LINE・会話 aaaaaaaa", "会話は頭8字だけ");
 assert.equal(questionOfSceneRule({ foundation: "n.promise", scene: "ack", field: "rules" }).dedupe_key, "loop:scene:n.promise:ack:rules");
+{ // 場面の決まり＝一手・文の問い: 呼ぶ側の案は予想へ・オススメにしない・○×を付けない
+  const sr = questionOfSceneRule({ foundation: "n.promise", scene: "ack", field: "rules", recommended: "まず返信で約束を受ける" });
+  assert.equal(sr.recommended, null); assert.equal(parseVerdictText(sr.ai_verdict)?.predicted, "まず返信で約束を受ける");
+  assert.ok(!sr.options.some((o) => REC_MARK_RE.test(o) || /^[○×]/.test(o)), JSON.stringify(sr.options));
+  assert.equal(questionOfSceneRule({ foundation: "n.promise", scene: "ack", field: "rules" }).ai_verdict, null, "案が無ければ予想も無し（作り話をしない）");
+}
+assert.equal(recommendFor("system"), true); assert.ok((["move", "text", "fact", "reading"] as const).every((k) => !recommendFor(k)), "仕組み・作業だけオススメ");
+assert.equal(parseVerdictText(verdictLine({ predicted: "A｜B", axis: "", principle: "p", confidence: "中" }))?.predicted, "A・B", "欄の中の｜は・に・空は「なし」で読める形を保つ");
 assert.equal(dedupeQuestions([q, q, u], new Set([u.dedupe_key])).length, 1, "今回の中と表にある物は重ねない");
 assert.equal(scrubPii("連絡は 090-1234-5678 か a@b.jp https://x.y/z"), "連絡は （電話） か （メール） （URL）");
 const d = kbDraftOfAnswer({ id: "12345678-aaaa", topic: "輪の細分化", question: "Q?", recommended: "R", answer: "○", answered_at: "2026-12-01T01:00:00Z", source_kind: "gap_subdivide", source_ref: "s" });
 assert.equal(d.insight, "竹内さんの決め（2026-12-01）: Q? → R", "「推奨でよい」は推奨を決めとして書く");
 assert.equal(d.priority, 1);
 assert.equal(kbDraftOfAnswer({ id: "1", topic: "t", question: "Q?", recommended: "R", answer: "× AIX にする", answered_at: null, source_kind: null, source_ref: null }).insight, "竹内さんの決め（）: Q? → × AIX にする");
+// オススメの無い問いに「推奨で」＝任せた: 統括役の予想で決めて、任せたと分かるように書く。「はい…」は選択肢そのものの答え
+{
+  const V = "予想: 返信で受ける｜軸: 段｜原則: p｜自信: 低";
+  const base = { id: "1", topic: "t", question: "Q?", recommended: null, answered_at: null, source_kind: null, source_ref: null, ai_verdict: V };
+  assert.equal(kbDraftOfAnswer({ ...base, answer: "推奨で" }).insight, "竹内さんの決め（）: Q? → 返信で受ける（竹内さんは任せた＝統括役の予想で決めた）");
+  assert.equal(kbDraftOfAnswer({ ...base, answer: "オススメで" }).insight, "竹内さんの決め（）: Q? → 返信で受ける（竹内さんは任せた＝統括役の予想で決めた）");
+  assert.equal(kbDraftOfAnswer({ ...base, answer: "はい、返信で良い" }).insight, "竹内さんの決め（）: Q? → はい、返信で良い", "「はい…」は任せたにしない");
+  assert.equal(kbDraftOfAnswer({ ...base, ai_verdict: null, answer: "推奨で" }).insight, "竹内さんの決め（）: Q? → 推奨で", "予想が無ければ答えのまま");
+  assert.equal(kbDraftOfAnswer({ ...base, recommended: "R", answer: "オススメで" }).insight, "竹内さんの決め（）: Q? → R", "オススメのある問いはオススメを決めに");
+}
 console.log("owner-question-intake ok 13");
 // 2026-11-30 作業員L: 場面の決まりの空き → 問い（数で決める台本がある土台はまだ聞かない）
 import { sceneRuleQuestionsOf } from "../owner-question-intake";

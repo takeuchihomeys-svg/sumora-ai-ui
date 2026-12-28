@@ -19,7 +19,10 @@ assert.ok(pos("### 1. 【B】") >= 0 && pos("### 2. 【A】") > pos("### 1. 【B
 assert.ok(md.includes("### 3. 🆕 【F】晩の新しい問い"));
 assert.ok(md.includes("- 選択肢: A: する／B: しない"));
 assert.ok(!md.includes("- 選択肢: ○")); // ○×だけの時は選択肢に並べない
-assert.ok(md.includes("- 推奨: はい") && md.includes("（推奨なし＝選んでください）"));
+// 2026-12-28 統括役（#2009・KB 7349b51e）: 字は「オススメ」・オススメの無い問いは「竹内さんの考えを聞く問い」
+assert.ok(md.includes("- オススメ: はい") && md.includes("- オススメ: なし（竹内さんの考えを聞く問い＝選んでください）"), md);
+assert.ok(!md.includes("推奨: ") && !md.includes("推奨なし"), "ページの見出しの字に「推奨」を残さない");
+assert.ok(md.includes("- 答え: ＿＿（○＝オススメでよい／×＋ひとこと）"), md);
 assert.ok(md.includes("- 答え: ＿＿（記号かひとこと）") && md.includes("- 答え: ＿＿（ひとこと）"));
 assert.ok(!md.includes("090-1234-5678") && md.includes("（電話）"));
 assert.ok(pos("## 答え済み") > pos("### 3."));
@@ -40,5 +43,13 @@ assert.ok(md.includes("番号の控え: 22222222"));
   assert.equal(optionText(3), "3");
   assert.deepEqual(lettered(["A: する", "しない"]), ["A: する", "しない"]); // どれか1つに記号があれば触らない
   assert.deepEqual(lettered(["する", "しない"]), ["A: する", "B: しない"]);
+}
+// 2026-12-28 統括役（#2009）: 聞く前の予想（ai_verdict）はページに決して出さない（見せない当たりを測る・owner_model:question_hit の no_rec）
+{
+  const secret = "予想: 返信で受ける｜軸: 段｜原則: p｜自信: 低";
+  const row = { id: "88888888-aaaa", topic: "J", question: "一手の問い", status: "open", priority: 1, created_at: "2026-12-28T00:00:00Z", dedupe_key: "k8", recommended: "", options: ["返信", "AIX【内覧へ】"], ai_verdict: secret } as Parameters<typeof mergeForPage>[0][number];
+  const md3 = ownerQuestionsPageMd(mergeForPage([row], [{ topic: "K", question: "晩の一手の問い", dedupe_key: "k10", ai_verdict: secret } as Parameters<typeof mergeForPage>[1][number]]), { today: "2026-12-28" });
+  assert.ok(!md3.includes("予想:") && !md3.includes("返信で受ける") && !md3.includes("自信"), md3);
+  assert.ok(md3.includes("- オススメ: なし（竹内さんの考えを聞く問い＝選んでください）") && md3.includes("- 答え: ＿＿（記号かひとこと）"), md3);
 }
 console.log("owner-questions-page: ok");

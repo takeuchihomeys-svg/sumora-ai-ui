@@ -138,6 +138,12 @@ export type FlowFacts = {
     lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number;
     /** 毎日の回の種類ごとの数え（result_json.coverage・新しい順・12/24 夜 W1 #1635）。読めなければ null・前の版の回は coverage が null */
     coverage?: Array<{ at: string; coverage: unknown }> | null;
+    /** 2026-12-28 統括役（#2009・柱7）: 答え済み（status=answered）なのに答え（answer）か答えの時刻（answered_at）が空の問い（30日・更新の時刻で）。
+     *  12/27 23時台〜12/28 0時台の竹内さんの答え17行が、答えを owner_verdict に入れたまま answer・answered_at が空だった＝
+     *  answerRecord が not_owner で飛ばし、第2の竹内の記録にも予想の当たりの数にも入らず、採点待ち（unscored3d）も 0 のまま緑に見えた。読めなければ null */
+    brokenAnswered?: number | null;
+    /** 判定の欄（owner_verdict）が5つの名前（当たり／外れ:軸／外れ:原則／はみ出し／任せた）以外の問い（14日・ai_verdict に予想のある物）。読めなければ null */
+    oddVerdict?: number | null;
   } | null;
   /** 試験の問題の書き手の札（12/24 夜 W1・#1649・writer-labels.json の数・札の付かない問題と最初の時刻・problems.json の更新の時刻）。札の表が無ければ null */
   writerLabels?: WriterLabelFacts;
@@ -1328,7 +1334,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   採点を見るのは ai_verdict で予想を書いた問いだけ（統括役が owner_verdict を付けると決めた物・12/24 で 13問中12問）
     id: "second_takeuchi_import",
     label: "第2の竹内の取り込み（竹内さんの言葉と行動の記録・問いの予想）が毎日回り、答えの来た予想が採点されている",
-    must: "second-takeuchi-data の毎日の回で取り込み（result_json.import.ok）が26時間以内に成功している・答えが来て3日を過ぎても当たり外れの無い ai_verdict の予想（14日以内）が3件以下",
+    must: "second-takeuchi-data の毎日の回で取り込み（result_json.import.ok）が26時間以内に成功している・答えが来て3日を過ぎても当たり外れの無い ai_verdict の予想（14日以内）が3件以下・答え済みの問いに答えと答えの時刻がある（30日で欠け 0）・判定の欄は5つの名前だけ（14日で他 0）",
     owner: "統括役",
     next: "止まり: cron_run_logs の second-takeuchi-data の result_json.import（error）と Vercel の get_runtime_errors を見る・SECOND_TAKEUCHI_IMPORT を off にしたなら理由を設計知見に残す。採点待ち: owner_questions の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）を付ける（次の回で予想の表に入る）",
     judge: (f) => {
@@ -1337,7 +1343,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const ageH = s.lastImportOkAt ? Math.round((f.nowMs - Date.parse(s.lastImportOkAt)) / H) : null;
       if (ageH == null || ageH > 26) return { state: "bad", why: `取り込みの成功が${ageH == null ? "まだ無い" : `${ageH}時間前`}${s.lastImportError ? `（最後の回の誤り: ${s.lastImportError.slice(0, 80)}）` : ""}・記録 ${s.records}行` };
       if (s.unscored3d > 3) return { state: "bad", why: `答えが来て3日を過ぎても当たり外れの無い予想が ${s.unscored3d}件（ai_verdict の予想・14日以内）＝owner_verdict の採点が止まっている` };
-      return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件` };
+      // 2026-12-28 統括役（#2009）: 取り込みの前の形の崩れ。答えが answer・answered_at に無い問いは取り込まれない＝上の採点待ちに出ない（0 のまま緑に見えた）
+      if ((s.brokenAnswered ?? 0) > 0) return { state: "bad", why: `答え済みなのに答えか答えの時刻が空の問い ${s.brokenAnswered}件（30日）＝第2の竹内の記録にも予想の当たりの数にも入らない（答えは scripts/owner-questions.ts --answer で入れる・判定だけを owner_verdict に）` };
+      if ((s.oddVerdict ?? 0) > 0) return { state: "bad", why: `判定の欄（owner_verdict）が5つの名前（当たり／外れ:軸／外れ:原則／はみ出し／任せた）以外の問い ${s.oddVerdict}件（14日・予想のある物）＝当たりの数から落ちる` };
+      return { state: "ok", why: `取り込み ${ageH}時間前・記録 ${s.records}行（7日で ${s.records7d ?? "?"}）・採点待ち ${s.unscored3d}件${s.brokenAnswered == null ? "" : `・形の崩れ 0`}` };
     },
   },
   {

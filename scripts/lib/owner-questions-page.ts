@@ -1,6 +1,7 @@
 // scripts/lib/owner-questions-page.ts — 竹内さんへの確認事項のページに貼る md（作業員D・2026-12-01・統括役の頼み・純関数・LLM/DB なし）
 //   材料: owner_questions（表の行）と、晩の owner-questions-pending.json（まだ表に入っていない行・dedupe_key で表と重ねない）。
-//   形: 番号・推奨・「○（推奨でよい）／×（ひとこと）」か選択肢の記号で答えられる形。まだの確認を上に（優先の高い順→古い順）、答え済みは下へ。
+//   形: 番号・オススメ・「○（オススメでよい）／×（ひとこと）」か選択肢の記号で答えられる形。まだの確認を上に（優先の高い順→古い順）、答え済みは下へ。
+//   2026-12-28 統括役（#2009）: オススメの無い問いは「なし（竹内さんの考えを聞く問い）」と出し、聞く前の予想（ai_verdict）は決して出さない。
 //   個人の情報は出さない（scrubPii を通す・会話の id は頭8字）。貼り付けは統括役。
 import { scrubPii } from "./owner-question-intake";
 
@@ -46,7 +47,7 @@ export function ownerQuestionsPageMd(rows: ReadonlyArray<PageQuestion & { fresh?
   const done = rows.filter((q) => q.status === "answered" && (!cutoff || day(q.answered_at) >= cutoff)).sort((a, b) => String(b.answered_at ?? "").localeCompare(String(a.answered_at ?? "")));
   const L: string[] = [
     `# 竹内さんへの確認（${o.today}）`, "",
-    "答え方: 各番号の「答え」に **○**（推奨でよい）か **×＋ひとこと**。選択肢がある問いは記号（A・B…）でも答えられます。", "",
+    "答え方: オススメのある問いは「答え」に **○**（オススメでよい）か **×＋ひとこと**。オススメの無い問い（竹内さんの考えを聞く問い）は選択肢の記号（A・B…）かひとことで。", "",
     `## まだの確認（${open.length}）`, "",
   ];
   let n = 0;
@@ -54,10 +55,12 @@ export function ownerQuestionsPageMd(rows: ReadonlyArray<PageQuestion & { fresh?
     n++;
     const os = optList(q.options);
     L.push(`### ${n}. ${q.fresh ? "🆕 " : ""}【${scrubPii(q.topic ?? "その他")}】${scrubPii(q.question)}`);
-    L.push(`- 推奨: ${q.recommended ? scrubPii(q.recommended) : "（推奨なし＝選んでください）"}`);
+    // 2026-12-28 統括役（#2009・KB 7349b51e）: 字は「オススメ」（竹内さんの「推奨で」＝オススメでお願い）。予想（ai_verdict）はページに出さない（見せない当たりを測る）
+    const rec = String(q.recommended ?? "").trim();
+    L.push(`- オススメ: ${rec ? scrubPii(rec) : "なし（竹内さんの考えを聞く問い＝選んでください）"}`);
     if (os.length && !isPlainOx(os)) L.push(`- 選択肢: ${lettered(os).map(scrubPii).join("／")}`);
     if (q.why) L.push(`- なぜ聞くか: ${scrubPii(q.why)}`);
-    L.push(q.recommended ? `- 答え: ＿＿（○＝推奨でよい／×＋ひとこと${os.length && !isPlainOx(os) ? "／記号" : ""}）` : `- 答え: ＿＿（${os.length && !isPlainOx(os) ? "記号か" : ""}ひとこと）`);
+    L.push(rec ? `- 答え: ＿＿（○＝オススメでよい／×＋ひとこと${os.length && !isPlainOx(os) ? "／記号" : ""}）` : `- 答え: ＿＿（${os.length && !isPlainOx(os) ? "記号か" : ""}ひとこと）`);
     L.push(`- 番号の控え: ${q.id ? String(q.id).slice(0, 8) : q.fresh ? "新しい（表にまだ無い）" : "—"}・優先 ${q.priority ?? 2}${q.created_at ? `・${day(q.created_at)}` : ""}`, "");
   }
   if (!open.length) L.push("（まだの確認はありません）", "");

@@ -35,17 +35,22 @@ export function rateSe(hit: number, n: number): RateSe {
 
 export type OwnerQRow = { recommended?: string | null; options?: unknown; ai_verdict?: string | null; owner_verdict?: string | null; answered_at?: string | null; status?: string | null; answer?: string | null };
 export type QuestionHit = RateSe & { miss: { axis: number; principle: number }; outside: number };
-export type QuestionHitMetric = { all: QuestionHit; withRec: QuestionHit; noRec: QuestionHit; pending: number; unparsed: number; badVerdict: number };
-/** おすすめを見せて聞いた問いか（recommended が空でない・または選択肢に「おすすめ」の印） */
+/** delegated＝竹内さんが「推奨で（オススメで）」と任せた問い（owner_verdict「任せた」・KB 7349b51e: 当たりの数には入れない＝分母にも入れない・形の誤りでもない）。前の版の行は無い＝0 */
+export type QuestionHitMetric = { all: QuestionHit; withRec: QuestionHit; noRec: QuestionHit; pending: number; unparsed: number; badVerdict: number; delegated?: number };
+/** 竹内さんが任せた問いの印（KB 7349b51e・2026-12-28 統括役 #2009）。OWNER_VERDICTS の4つとは別に数える */
+export const OWNER_VERDICT_DELEGATED = "任せた";
+/** おすすめを見せて聞いた問いか（recommended が空でない・または選択肢に「おすすめ」「オススメ」の印）。
+ *  2026-12-28 統括役（#2009）: 12/28 13時台の決め（KB 7349b51e）から選択肢の印はカタカナの「（オススメ）」＝ひらがなだけを見ると、
+ *  recommended を空にして選択肢だけに印を付けた問いを「おすすめなし」に数えてしまう。「推奨」は見ない（○×の決まった2つは推奨なしの問いにも付いていた＝見せていない） */
 export function askedWithRecommendation(r: Pick<OwnerQRow, "recommended" | "options">): boolean {
   if (String(r.recommended ?? "").trim()) return true;
-  try { return /おすすめ/.test(typeof r.options === "string" ? r.options : JSON.stringify(r.options ?? "")); } catch { return false; }
+  try { return /おすすめ|オススメ/.test(typeof r.options === "string" ? r.options : JSON.stringify(r.options ?? "")); } catch { return false; }
 }
 /** ① 問いの当たり率（答えの日が [fromMs, toMs) の竹内さんの答え） */
 export function questionHitMetric(rows: ReadonlyArray<OwnerQRow>, fromMs: number, toMs: number): QuestionHitMetric {
   const mk = () => ({ n: 0, hit: 0, miss: { axis: 0, principle: 0 }, outside: 0 });
   const acc = { all: mk(), withRec: mk(), noRec: mk() };
-  let pending = 0, unparsed = 0, badVerdict = 0;
+  let pending = 0, unparsed = 0, badVerdict = 0, delegated = 0;
   for (const r of rows) {
     if (!isOwnerAnswered(r)) continue;
     const at = Date.parse(String(r.answered_at));
@@ -53,6 +58,7 @@ export function questionHitMetric(rows: ReadonlyArray<OwnerQRow>, fromMs: number
     if (!parseVerdictText(r.ai_verdict)) { if (String(r.ai_verdict ?? "").trim()) unparsed++; continue; }
     const ov = String(r.owner_verdict ?? "").trim();
     if (!ov) { pending++; continue; }
+    if (ov === OWNER_VERDICT_DELEGATED) { delegated++; continue; }
     if (!(OWNER_VERDICTS as string[]).includes(ov)) { badVerdict++; continue; }
     for (const a of [acc.all, askedWithRecommendation(r) ? acc.withRec : acc.noRec]) {
       a.n++;
@@ -63,7 +69,7 @@ export function questionHitMetric(rows: ReadonlyArray<OwnerQRow>, fromMs: number
     }
   }
   const fin = (a: ReturnType<typeof mk>): QuestionHit => ({ ...rateSe(a.hit, a.n), miss: a.miss, outside: a.outside });
-  return { all: fin(acc.all), withRec: fin(acc.withRec), noRec: fin(acc.noRec), pending, unparsed, badVerdict };
+  return { all: fin(acc.all), withRec: fin(acc.withRec), noRec: fin(acc.noRec), pending, unparsed, badVerdict, delegated };
 }
 
 export type TurnMove = { conv: string; at: string; hit: boolean };
@@ -115,7 +121,7 @@ export function ownerModelRows(day: string, q: QuestionHitMetric, turn: Takeuchi
   const base = { window: OWNER_MODEL_WINDOW_DAYS, pdca: OWNER_MODEL_PDCA.stage };
   const qd = (x: QuestionHit) => ({ ...base, hit: x.hit, se: x.se, miss: x.miss, outside: x.outside });
   const rows: OwnerModelRow[] = [
-    { day, metric: "owner_model:question_hit", scope: "all", value: q.all.rate, n: q.all.n, detail: { ...qd(q.all), pending: q.pending, unparsed: q.unparsed, bad_verdict: q.badVerdict } },
+    { day, metric: "owner_model:question_hit", scope: "all", value: q.all.rate, n: q.all.n, detail: { ...qd(q.all), pending: q.pending, unparsed: q.unparsed, bad_verdict: q.badVerdict, delegated: q.delegated ?? 0 } },
     { day, metric: "owner_model:question_hit:with_rec", scope: "all", value: q.withRec.rate, n: q.withRec.n, detail: qd(q.withRec) },
     { day, metric: "owner_model:question_hit:no_rec", scope: "all", value: q.noRec.rate, n: q.noRec.n, detail: qd(q.noRec) },
   ];

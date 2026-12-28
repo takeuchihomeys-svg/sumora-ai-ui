@@ -573,12 +573,17 @@ export async function coreRowFacts(sb: SupabaseClient, nowMs: number): Promise<F
  *  12/24 夜 W1（#1635）: 毎日の回の種類ごとの数え（result_json.coverage・新しい10回）も返す（second_takeuchi_coverage の判定） */
 export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["secondTakeuchi"]> {
   const iso = (ms: number) => new Date(ms).toISOString();
-  const [runsQ, recQ, rec7Q, openQ] = await Promise.all([
+  // 2026-12-28 統括役（#2009）: 形の崩れ2つも数える（頭の数だけ・全件は読まない）。読めなければ null（判定は今まで通り）
+  const VERDICT_NAMES = '("当たり","外れ:軸","外れ:原則","はみ出し","任せた")';
+  const [runsQ, recQ, rec7Q, openQ, brokenQ, oddQ] = await Promise.all([
     sb.from("cron_run_logs").select("started_at, import_ok:result_json->import->>ok, import_err:result_json->import->>error, coverage:result_json->coverage").eq("cron_name", "second-takeuchi-data").order("started_at", { ascending: false }).limit(10),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }).gte("ingested_at", iso(nowMs - 7 * D)),
     sb.from("takeuchi_predictions").select("id", { count: "exact", head: true }).eq("predicted_by", "oq.ai_verdict").is("verdict", null)
       .not("resolved_at", "is", null).lt("resolved_at", iso(nowMs - 3 * D)).gte("resolved_at", iso(nowMs - 14 * D)),
+    sb.from("owner_questions").select("id", { count: "exact", head: true }).eq("status", "answered").or("answer.is.null,answered_at.is.null").gte("updated_at", iso(nowMs - 30 * D)),
+    sb.from("owner_questions").select("id", { count: "exact", head: true }).eq("status", "answered").like("ai_verdict", "予想:%")
+      .not("owner_verdict", "is", null).not("owner_verdict", "in", VERDICT_NAMES).gte("answered_at", iso(nowMs - 14 * D)),
   ]);
   if (recQ.error || openQ.error) return null;
   const runs = runsQ.error ? [] : ((runsQ.data ?? []) as Array<{ started_at: string; import_ok: string | null; import_err: string | null; coverage?: unknown }>);
@@ -589,6 +594,8 @@ export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Pr
     lastImportError: last && last.import_ok !== "true" ? last.import_err ?? "import.ok が true でない" : null,
     records: recQ.count ?? 0, records7d: rec7Q.error ? null : rec7Q.count ?? 0, unscored3d: openQ.count ?? 0,
     coverage: runsQ.error ? null : runs.map((r) => ({ at: r.started_at, coverage: r.coverage ?? null })),
+    brokenAnswered: brokenQ.error ? null : brokenQ.count ?? 0,
+    oddVerdict: oddQ.error ? null : oddQ.count ?? 0,
   };
 }
 

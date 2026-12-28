@@ -60,7 +60,7 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
   const fresh = sg.ask;
   const write = !!sb && process.argv.includes("--write");
   console.log(`- 竹内さんへの質問の貯め口（owner_questions・${dir ? dir.split(/[\\/]/).pop() : "置き場なし"}${age.day ? `・${age.day}` : ""}）: 新しい ${fresh.length}（元 ${rows.length}・表にもうある ${rows.length - fresh.length - sg.same.length - sg.reask.length}・同じ穴が開いているか答えあり ${sg.same.length}・閉じた穴の聞き直しの候補 ${sg.reask.length}＝統括役が決める）${write ? "・書く" : "・記録だけ"}`);
-  for (const r of fresh.slice(0, 8)) console.log(`  [${r.topic}] ${r.question.slice(0, 80)}｜推奨: ${r.recommended ?? "-"}`);
+  for (const r of fresh.slice(0, 8)) console.log(`  [${r.topic}] ${r.question.slice(0, 80)}｜オススメ: ${r.recommended || "なし（予想は ai_verdict）"}`);
   for (const x of sg.reask.slice(0, 8)) console.log(`  聞き直しの候補: ${x.source_ref}（前 ${x.before ?? "?"}番 → 今 ${x.now ?? "?"}番）`);
   writeFileSync(join(C, "owner-questions-pending.json"), JSON.stringify({ at: new Date().toISOString(), day, dir, dirDay: age.day, staleNights: age.staleNights, sameGap: sg.same.length, reaskCandidates: sg.reask, rows: fresh }, null, 1));
   let writeError: string | null = null;
@@ -69,7 +69,7 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
     if (error) { writeError = error.message; console.warn("owner_questions に書けない:", error.message); }
   }
   if (sb && process.argv.includes("--kb-drafts")) {
-    const { data, error: kbErr } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).eq("status", "answered").not("answer", "is", null).is("kb_id", null).limit(200); // 2026-12-28 統括役（#2005）: 閉じた問い（obsolete・answer に閉じた訳）を設計知見の下書きにしない
+    const { data, error: kbErr } = await sb.from("owner_questions").select("id, topic, question, recommended, ai_verdict, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).eq("status", "answered").not("answer", "is", null).is("kb_id", null).limit(200); // 2026-12-28 統括役（#2005）: 閉じた問い（obsolete・answer に閉じた訳）を設計知見の下書きにしない
     if (kbErr) readErrors.push(`答えの行: ${kbErr.message}`);
     const drafts = ((data ?? []) as Array<Parameters<typeof kbDraftOfAnswer>[0]>).map(kbDraftOfAnswer);
     writeFileSync(join(C, `owner-answers-kb-drafts-${day}.json`), JSON.stringify(drafts, null, 1));
