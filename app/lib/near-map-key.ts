@@ -17,6 +17,8 @@
 //     NEAR_MAP_KEY_RECORD＝記録だけ（先読みが 80件・0.3 で引いて列を読み、受け取りが並べ替えの答えをログの1行に・材料は今のまま）
 //     NEAR_MAP_KEY＝使う（並べ替えた意見を材料の1行に・記録の1行も出す）。
 //     どちらも off の番も、先読みの時間（trace.tookMs）だけはログの1行（brain:near-map）に出す＝on と off の時間の中央と最大を同じ1行で比べる。
+//   試験の届きの門の印（統括役の決め 12/28 午後）: 使う段で材料の1行が今の1行と替わった番だけ trace.mark＝1 → brain-core の受け取りの次の1行が
+//     nearMapMarksOf で material_marks.near_map_key に足す（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）。off・記録だけ・時間切れ・1行が同じ番は何も足さない。
 //   分からない所（残す）: 線 0.2〜0.3 の返信の番は約束の文の読み（isPromiseText）をしない＝重点は表の focus のまま（返信の種類の多数だけに効く・道と AIX の種類には効かない）。
 //     竹内さんの実際の文は、並べ替えた意見の手本が今の意見の手本と同じ番の時だけ添える（先読みの時に今の番の駅が無い＝並べ替えた手本の文を先に読めない）。
 // テスト: app/lib/__tests__/near-map-key.test.ts
@@ -41,6 +43,8 @@ export const NEAR_TEXT_FETCH = 40;
 /** お客様の束の通の数（表の作り turn-backdata.burstBefore と同じ 12通まで） */
 export const NEAR_MAP_BURST_MAX = 12;
 export const NEAR_MAP_LOG_TAG = "brain:near-map";
+/** 試験の届きの門の印（material_marks の欄の名・scripts/lib/exam-snapshot-need の SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ）。使う段で材料の1行が替わった番だけ 1 */
+export const NEAR_MAP_MARK = "near_map_key";
 
 export type NearMapMode = "off" | "record" | "use";
 /** 使う（並べ替えた意見を材料に）。既定 off */
@@ -67,8 +71,8 @@ export type NearMapPack = {
   anatomyLine: string;
   minShare: number;
 };
-/** 先読みの記録の入れ物（brain-core の mpNearTrace と同じ物・mapMode と tookMs は先読みが書く） */
-export type NearMapTrace = { stage?: string; ms?: Record<string, number>; end?: string; read?: string; mapMode?: NearMapMode; tookMs?: number };
+/** 先読みの記録の入れ物（brain-core の mpNearTrace と同じ物・mapMode と tookMs は先読みが書く・mark は受け取りが使う段で書く＝試験の届きの門の印） */
+export type NearMapTrace = { stage?: string; ms?: Record<string, number>; end?: string; read?: string; mapMode?: NearMapMode; tookMs?: number; mark?: number };
 /** 受け取る答えの形（conductor-near-opinion-server の NearOpinionResult） */
 export type NearTakeResult = { op: NearOpinion | null; line: string; inBand: number; map?: NearMapPack };
 /** 受け取りの所で手元にある物（brain-core の customerState・brainLedger.facts・routeTypeNow・typedMessages） */
@@ -174,9 +178,16 @@ export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: Ne
       let read = "";
       try { read = line ? nearOpinionReadLine(op) : ""; } catch { read = ""; }
       if (read) trace.read = read; else delete trace.read;
+      if (line !== r.line) trace.mark = 1; else delete trace.mark; // 試験の届きの門の印（材料の1行が替わった番だけ・nearMapMarksOf が読む）
     }
     return { ...r, op, line, inBand: ranked.length };
   } catch {
     return r;
   }
+}
+
+/** 試験の届きの門の印（brain-core の受け取りの次の1行が Object.assign で material_marks に足す）。印の無い番は空の物＝off・記録だけ・時間切れ・1行が今と同じ番は何も足さない */
+export function nearMapMarksOf(trace: NearMapTrace | null | undefined): Record<string, number> {
+  const m = trace?.mark;
+  return typeof m === "number" && Number.isFinite(m) && m > 0 ? { [NEAR_MAP_MARK]: m } : {};
 }

@@ -182,6 +182,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   STRATEGY_TABLE_LINE: "route_strategy", // 作戦の表の候補を地図の文に足した番（候補の数・route-map-extras → interest-leaf.routeEvidenceMarks）
   ROUTE_ARMS_LINE: "route_arm", // 駅の中の腕の1行を足した番（1）
   SCENE_TREE_LINE: "scene_tree", // 大きな地図の木の1行を足した番（読んだ節の深さ）
+  NEAR_MAP_KEY: "near_map_key", // 2026-12-28 作業員W2（#1890 A・統括役の決め）: on で入口の意見を地図の重みで並べ直し、材料の1行が今の1行と替わった番だけ（near-map-key.nearMapMarksOf・brain-core の受け取りの次の1行）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */

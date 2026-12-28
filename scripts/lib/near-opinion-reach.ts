@@ -22,7 +22,7 @@ import { isTestConversation } from "../../app/lib/test-conversations";
 import type { QualityDailyScope } from "./quality-daily-scope";
 
 /** 近い番の意見の届きに関わる、段で読むスイッチ（待つ秒・上位2つ・材料の先読み） */
-export const NEAR_REACH_SWITCHES = ["NEAR_OPINION_WAIT", "NEAR_OPINION_TOP2", "BRAIN_MATERIAL_PARALLEL"] as const;
+export const NEAR_REACH_SWITCHES = ["NEAR_OPINION_WAIT", "NEAR_OPINION_TOP2", "BRAIN_MATERIAL_PARALLEL", "NEAR_MAP_KEY"] as const; // 2026-12-28 作業員W2（#1890・統括役の OK）: NEAR_MAP_KEY を足した
 export const NEAR_REACH_METRIC = "brain:near_opinion_reach";
 
 export type Move = "AIX" | "返信";
