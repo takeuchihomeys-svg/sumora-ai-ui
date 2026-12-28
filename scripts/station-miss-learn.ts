@@ -448,7 +448,8 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   if ((has("apply-sure") || has("apply-alias")) && aliasDry) {
     const { plan: aliasPlan, tableRows: aliasTableRows } = aliasDry;
     try {
-      const learnOn = runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn(SITE_STATION_ALIAS_LEARN));
+      // 名前は直書き（段の届きの試験 stage-coverage は stagedOn("X") の直書きか同じファイルの定数だけを数える・統括役 12/28 晩の束の関所）
+      const learnOn = runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn("SITE_STATION_ALIAS_LEARN"));
       if ((process.env.STATION_LEARN_APPLY ?? "").trim().toLowerCase() === "off") console.log(`\n${aliasPlanLine(aliasPlan, { mode: "stopped" })}`);
       else if (!learnOn) console.log(`\n${aliasPlanLine(aliasPlan, { mode: "off" })}`);
       else if (!aliasTableRows) console.log(`\n${aliasPlanLine(aliasPlan, { mode: "no_table" })}`);

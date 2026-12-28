@@ -258,7 +258,7 @@ ok("近い: 頭か尻に含む（大阪北浜／北浜・石橋／石橋阪大�
   const up = scr.indexOf(".upsert(aliasInsertRowOf(");
   const gate = scr.slice(wStart, up);
   ok("台本: 書くのは --apply-sure か --apply-alias で、STATION_LEARN_APPLY=off・スイッチ off・表が読めない時は書かない・書く前に控える",
-    wStart > 0 && up > wStart && gate.includes("runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn(SITE_STATION_ALIAS_LEARN))") && gate.includes("=== \"off\") console.log")
+    wStart > 0 && up > wStart && gate.includes("runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn(\"SITE_STATION_ALIAS_LEARN\"))") /* 名前は直書き（段の届きの試験 stage-coverage が数える形・統括役 12/28 晩の束） */ && gate.includes("=== \"off\") console.log")
     && gate.includes("else if (!learnOn)") && gate.includes("else if (!aliasTableRows)") && gate.includes("saveA(); // 書く前に控える"));
   const yesAt = scr.indexOf("if (!has(\"yes\")) return;", scr.indexOf("const revertAliasId = arg(\"revert-alias\")"));
   const elseAt = scr.indexOf("else {", scr.indexOf("else if (!aliasTableRows)"));
