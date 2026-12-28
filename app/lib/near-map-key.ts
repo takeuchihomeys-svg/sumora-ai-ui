@@ -8,7 +8,7 @@
 //      今の番も同じ関数で作る（駅＝resolveRouteNode・細かい状態＝表の作りと同じお客様の束に matchSubstateOf(…, {})＝env を見ない網 v1）。
 //      例外: 駅・細かい状態が無い番はその重みが 0（中立）＝文の近さだけで並ぶ（前回の読みで埋めない・G6）。列が読めない時は今の答えのまま。
 //   ③ 入れ物: 先読みは行の駅と細かい状態を軽く読むだけ（引く数 80・線 0.3・列の読み1回）。受け取りは計算だけ（nearOpinionAtTake）。
-//      brain-core は受け取りの1行だけ（if・try を足さない）。列・DDL は足さない。
+//      brain-core は受け取りの1行だけ（if・try を足さない・その1行にも ?. ?? を置かない＝brain-core-flow-budget の文と分かれ道の上限・#1888）。列・DDL は足さない。
 //   ④ 言い直し: 近い竹内さんの番を「文の近さ＋0.05×同じ駅＋0.1×同じ細かい状態」の点で並べ（絞らない・重みで寄せる＝b3c18415 の柔らかい形）、
 //      上位 40件の多数の一手を入口の意見にする（5件以上・割合 0.8 以上の線は今と同じ）。決めるのはブレイン（意見の1行のまま）。
 //   測った数（12/28・LLM 0・表の竹内さんの番・手元の台本）: 後の半分で一手の当たり 文だけ 54.3% → 55.6%（良く 27・悪く 19）、
@@ -17,8 +17,9 @@
 //     NEAR_MAP_KEY_RECORD＝記録だけ（先読みが 80件・0.3 で引いて列を読み、受け取りが並べ替えの答えをログの1行に・材料は今のまま）
 //     NEAR_MAP_KEY＝使う（並べ替えた意見を材料の1行に・記録の1行も出す）。
 //     どちらも off の番も、先読みの時間（trace.tookMs）だけはログの1行（brain:near-map）に出す＝on と off の時間の中央と最大を同じ1行で比べる。
-//   試験の届きの門の印（統括役の決め 12/28 午後）: 使う段で材料の1行が今の1行と替わった番だけ trace.mark＝1 → brain-core の受け取りの次の1行が
-//     nearMapMarksOf で material_marks.near_map_key に足す（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）。off・記録だけ・時間切れ・1行が同じ番は何も足さない。
+//   試験の届きの門の印（統括役の決め 12/28 午後）: 使う段で材料の1行が今の1行と替わった番だけ material_marks.near_map_key＝1（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）。
+//     brain-core は受け取りの1行で materialMarks を渡すだけ（印の1行を足すと文が1つ増え flow-budget の上限を越える＝tsc の TS2563）。trace.mark にも同じ印（nearMapMarksOf で読む）。
+//     off・記録だけ・時間切れ・列が読めない・1行が同じ番は何も書かない。
 //   分からない所（残す）: 線 0.2〜0.3 の返信の番は約束の文の読み（isPromiseText）をしない＝重点は表の focus のまま（返信の種類の多数だけに効く・道と AIX の種類には効かない）。
 //     竹内さんの実際の文は、並べ替えた意見の手本が今の意見の手本と同じ番の時だけ添える（先読みの時に今の番の駅が無い＝並べ替えた手本の文を先に読めない）。
 // テスト: app/lib/__tests__/near-map-key.test.ts
@@ -75,8 +76,14 @@ export type NearMapPack = {
 export type NearMapTrace = { stage?: string; ms?: Record<string, number>; end?: string; read?: string; mapMode?: NearMapMode; tookMs?: number; mark?: number };
 /** 受け取る答えの形（conductor-near-opinion-server の NearOpinionResult） */
 export type NearTakeResult = { op: NearOpinion | null; line: string; inBand: number; map?: NearMapPack };
-/** 受け取りの所で手元にある物（brain-core の customerState・brainLedger.facts・routeTypeNow・typedMessages） */
-export type NearMapCtx = Pick<ApplyRouteSignals, "stage" | "searching" | "ledger" | "routeType"> & {
+/** 受け取りの所で手元にある物（brain-core の customerState・brainLedger.facts・routeTypeNow・typedMessages）。
+ *  brain-core は state に customerState をそのまま渡す（?. ?? を brain-core に置かない）。stage／searching を直に渡した時はそちらが先 */
+export type NearMapCtx = {
+  state?: { stage?: ApplyRouteSignals["stage"] | null; searching?: ApplyRouteSignals["searching"] } | null;
+  stage?: ApplyRouteSignals["stage"] | null;
+  searching?: ApplyRouteSignals["searching"];
+  ledger?: ApplyRouteSignals["ledger"];
+  routeType?: ApplyRouteSignals["routeType"];
   conversationId?: string | null;
   /** 新しい順の会話の通（brain-core の typedMessages） */
   messages?: ReadonlyArray<{ sender: string; text: string | null }> | null;
@@ -102,7 +109,7 @@ export function nearMapBurstOf(newestFirst: ReadonlyArray<{ sender: string; text
 /** 今の番の鍵（駅・細かい状態）。駅は resolveRouteNode（表の route_node と同じ鎖）・細かい状態は網 v1（表の route_substate と同じ・env を見ない）。無ければ null＝重み 0 */
 export function nearMapQueryOf(ctx: NearMapCtx): NearMapQuery {
   let node: string | null = null, sub: string | null = null;
-  try { node = resolveRouteNode({ stage: ctx.stage ?? null, searching: ctx.searching ?? null, ledger: ctx.ledger ?? null, routeType: ctx.routeType ?? null }).node ?? null; } catch { node = null; }
+  try { node = resolveRouteNode({ stage: ctx.stage ?? ctx.state?.stage ?? null, searching: ctx.searching ?? ctx.state?.searching ?? null, ledger: ctx.ledger ?? null, routeType: ctx.routeType ?? null }).node ?? null; } catch { node = null; }
   try { const b = nearMapBurstOf(ctx.messages); sub = b.length ? matchSubstateOf(b.join("\n"), {})?.id ?? null : null; } catch { sub = null; }
   return { node, sub };
 }
@@ -147,7 +154,7 @@ const numOrNull = (x: unknown): number | null => (typeof x === "number" && Numbe
  *   record: r をそのまま返し、並べ替えた意見の符号（was／now）をログに。
  *   use: 並べ替えた意見の1行を材料に（trace.read も同じ意見の読む側の1行に・意見が無ければ消す）。列が読めない時と例外の時は r のまま。
  */
-export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: NearMapCtx, trace?: NearMapTrace | null, o: { log?: (line: string) => void } = {}): R | null {
+export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: NearMapCtx, trace?: NearMapTrace | null, o: { log?: (line: string) => void; marks?: Record<string, number> | null } = {}): R | null {
   const log = o.log ?? ((s: string) => console.log(s));
   const base = { tag: NEAR_MAP_LOG_TAG, conversationId: ctx?.conversationId ?? null, tookMs: numOrNull(trace?.tookMs) };
   const pack = r ? r.map : undefined;
@@ -174,19 +181,21 @@ export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: Ne
     const tText = pack.exemplarText && op && op.exemplar.key === pack.exemplarText.key ? pack.exemplarText.text : null;
     const line0 = nearOpinionLine(op, tText);
     const line = pack.anatomyLine && op?.move === "返信" && line0 ? `${line0}\n${pack.anatomyLine}` : line0;
+    const changed = line !== r.line;
     if (trace) {
       let read = "";
       try { read = line ? nearOpinionReadLine(op) : ""; } catch { read = ""; }
       if (read) trace.read = read; else delete trace.read;
-      if (line !== r.line) trace.mark = 1; else delete trace.mark; // 試験の届きの門の印（材料の1行が替わった番だけ・nearMapMarksOf が読む）
+      if (changed) trace.mark = 1; else delete trace.mark; // 試験の届きの門の印（材料の1行が替わった番だけ・nearMapMarksOf が読む）
     }
+    if (changed && o.marks) o.marks[NEAR_MAP_MARK] = 1; // brain-core の materialMarks（受け取りの1行が渡す）に同じ印＝試験の届きの門（SWITCH_TARGET_MARK.NEAR_MAP_KEY）
     return { ...r, op, line, inBand: ranked.length };
   } catch {
     return r;
   }
 }
 
-/** 試験の届きの門の印（brain-core の受け取りの次の1行が Object.assign で material_marks に足す）。印の無い番は空の物＝off・記録だけ・時間切れ・1行が今と同じ番は何も足さない */
+/** trace の印を material_marks の欄の形で読む（試験・記録用。brain-core へは受け取りの1行の marks で直に書く）。印の無い番は空の物＝off・記録だけ・時間切れ・1行が今と同じ番 */
 export function nearMapMarksOf(trace: NearMapTrace | null | undefined): Record<string, number> {
   const m = trace?.mark;
   return typeof m === "number" && Number.isFinite(m) && m > 0 ? { [NEAR_MAP_MARK]: m } : {};

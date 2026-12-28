@@ -8,9 +8,9 @@
 //     ⑤ 意見: 重み 0 で線 0.2 の内なら今の意見と同じ・重みで多数が替わる・手本の選び直し（同じ組だけ）・上位2つの形
 //     ⑥ 受け取り: off／時間切れ／記録だけは同じ物をそのまま返す（1字も変わらない）・使うは1行と読む側の1行と inBand を替える・列が読めない時と例外は今のまま・ログは数と id だけ
 //     ⑦ サーバー（作り物の sb）: off は RPC 40／0.2・列の読み無し・map 無し（今と同じ）。記録だけ・使うは 80／0.3・列の読み1回・文の側の答えは off と同じ・時間（tookMs）
-//     ⑥b 試験の届きの門の印（統括役の決め 12/28 午後）: off・時間切れ・記録だけ・列が読めない・1行が今と同じ番は印なし（material_marks は1字も変わらない）・使う段で1行が替わった番だけ near_map_key＝1
+//     ⑥b 試験の届きの門の印（統括役の決め 12/28 午後）: off・時間切れ・記録だけ・列が読めない・1行が今と同じ番は印なし（渡した material_marks は1字も変わらない）・使う段で1行が替わった番だけ near_map_key＝1（他の欄は触らない）
 //     ⑧ 画面（.tsx）から新しい部品に届かない（12/18 の失敗の型）
-//     ⑨ brain-core の受け取りは今ある try の中の1行だけ（if・try を足さない・前の行は nearTrace・後ろの r の使い方は今のまま・使う名の宣言はこの行より前・地図の部品の名はこの1行だけ）＋悪い作り7つを止める自己点検
+//     ⑨ brain-core の受け取りは今ある try の中の1行だけ（if・try を足さない・その1行にも ?. ?? 三項 && || を置かない＝flow-budget・印は materialMarks を渡す・前の行は nearTrace・後ろの r の使い方は今のまま・使う名の宣言はこの行より前・地図の部品の名はこの1行だけ）＋悪い作り10を止める自己点検
 //   悪い入力: 列の読みの誤り・0行・行の駅が他の駅・駅の無い番（重み 0）・時間切れ（null）・壊れた map
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://supabase.test";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon";
@@ -117,17 +117,22 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     const stages = [null, "first", "searching", "proposing", "viewing", "applying", "after_viewing"] as const;
     const reasons = [null, "pickup_promised", "watch_promised", "sent_after_focus"] as const;
     const routeTypes = [null, "condition_feedback", "property_question"] as const;
-    let diff = 0, combos = 0;
+    let diff = 0, combos = 0, diffState = 0;
     const seen = new Set<string>();
     for (const stage of stages) for (const reason of reasons) for (const routeType of routeTypes) for (const sent of [0, 3]) {
       const sig = { stage: stage as never, searching: reason ? { active: true, reason: reason as never } : null, ledger: { propertiesSentCount: sent, pickupPromisedUnfulfilled: reason === "pickup_promised", estimateSent: false, conditionAsked: sent > 0 } as never, routeType: routeType as never };
       const want = resolveRouteNode(sig).node ?? null;
       const got = nearMapQueryOf({ ...sig, messages: [] }).node;
+      const gotState = nearMapQueryOf({ state: { stage: sig.stage, searching: sig.searching }, ledger: sig.ledger, routeType: sig.routeType, messages: [] }).node;
       combos++;
       if (want !== got) diff++;
+      if (want !== gotState) diffState++;
       if (got) seen.add(got);
     }
     t(`駅は resolveRouteNode と同じ（${combos}通り・駅が2つ以上出る）`, diff === 0 && seen.size >= 2, { diff, seen: [...seen] });
+    t(`brain-core の渡し方（state に customerState・?. ?? は部品の中）でも駅は同じ（${combos}通り）`, diffState === 0 && combos > 100, { diffState });
+    t("state が null・無い番は段階なし＝resolveRouteNode の stage null と同じ", nearMapQueryOf({ state: null, ledger: null, routeType: null, messages: [] }).node === (resolveRouteNode({ stage: null, searching: null, ledger: null, routeType: null }).node ?? null)
+      && nearMapQueryOf({ messages: [] }).node === (resolveRouteNode({ stage: null, searching: null, ledger: null, routeType: null }).node ?? null));
     t("壊れた入力でも投げない（null の鍵）", (() => {
       try {
         const r = nearMapQueryOf({ stage: "searching" as never, searching: { get active(): boolean { throw new Error("x"); } } as never, ledger: null, routeType: null, messages: [{ sender: "customer", get text(): string { throw new Error("y"); } }] });
@@ -271,28 +276,37 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       const E = (x: unknown) => JSON.stringify(x);
       const mm0: Record<string, number> = { brought_estimate_material: 1 };
       const mmJson = E(mm0);
-      const mmOff: Record<string, number> = { ...mm0 };
-      Object.assign(mmOff, nearMapMarksOf(offTrace), nearMapMarksOf(recTrace));
+      const mmOff: Record<string, number> = { ...mm0 }, mmTo: Record<string, number> = { ...mm0 }, mmRec: Record<string, number> = { ...mm0 };
       const toTrace: NearMapTrace = { stage: "rpc", ms: {}, end: "clock", mapMode: "use" };
-      nearOpinionAtTake(null, ctx, toTrace, { log: () => undefined });
-      t("印: off・時間切れ・記録だけは印を付けない（受け取りの次の1行で足しても material_marks は1字も変わらない）",
-        offTrace.mark === undefined && toTrace.mark === undefined && recTrace.mark === undefined && E(mmOff) === mmJson
-        && E(nearMapMarksOf(offTrace)) === "{}" && E(nearMapMarksOf(toTrace)) === "{}" && E(nearMapMarksOf(recTrace)) === "{}", { offTrace, toTrace, recTrace, mmOff });
+      nearOpinionAtTake(null, ctx, toTrace, { log: () => undefined, marks: mmTo });
+      nearOpinionAtTake(offR, ctx, { ...offTrace }, { log: () => undefined, marks: mmOff });
+      nearOpinionAtTake(recR, ctx, { ...recTrace }, { log: () => undefined, marks: mmRec });
+      t("印: off・時間切れ・記録だけは印を付けない（渡した material_marks は1字も変わらない）",
+        offTrace.mark === undefined && toTrace.mark === undefined && recTrace.mark === undefined && E(mmOff) === mmJson && E(mmTo) === mmJson && E(mmRec) === mmJson
+        && E(nearMapMarksOf(offTrace)) === "{}" && E(nearMapMarksOf(toTrace)) === "{}" && E(nearMapMarksOf(recTrace)) === "{}", { offTrace, toTrace, recTrace, mmOff, mmTo, mmRec });
+      const mmUse: Record<string, number> = { ...mm0 };
+      nearOpinionAtTake({ ...useR }, ctx, { mapMode: "use" }, { log: () => undefined, marks: mmUse });
+      t("印: 使う段で1行が替わった番は渡した materialMarks に near_map_key＝1（他の欄はそのまま）", E(mmUse) === E({ ...mm0, near_map_key: 1 }), mmUse);
+      const mmNoTr: Record<string, number> = {};
+      nearOpinionAtTake({ ...useR }, ctx, null, { log: () => undefined, marks: mmNoTr });
+      t("印: trace が無くても materialMarks には書く", mmNoTr.near_map_key === 1);
       t("印: 使う段で材料の1行が替わった番は near_map_key＝1（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）",
         gotUse.line !== useR.line && useTrace.mark === 1 && E(nearMapMarksOf(useTrace)) === E({ near_map_key: 1 }) && NEAR_MAP_MARK === "near_map_key" && SWITCH_TARGET_MARK.NEAR_MAP_KEY === NEAR_MAP_MARK, useTrace);
       const sameLine = nearOpinionLine(want, null);
       const sameR: NearTakeResult = { ...useR, line: sameLine };
       const sameTrace: NearMapTrace = { stage: "done", ms: {}, end: "ok", mapMode: "use", mark: 1 };
-      const gotSame = nearOpinionAtTake(sameR, ctx, sameTrace, { log: () => undefined })!;
-      t("印: 使う段でも材料の1行が今と同じ番は印なし（残っていた印も消す）", gotSame !== sameR && gotSame.line === sameLine && sameLine.length > 0 && sameTrace.mark === undefined && E(nearMapMarksOf(sameTrace)) === "{}", sameTrace);
+      const mmSame: Record<string, number> = { ...mm0 };
+      const gotSame = nearOpinionAtTake(sameR, ctx, sameTrace, { log: () => undefined, marks: mmSame })!;
+      t("印: 使う段でも材料の1行が今と同じ番は印なし（残っていた印も消す・materialMarks も今のまま）", gotSame !== sameR && gotSame.line === sameLine && sameLine.length > 0 && sameTrace.mark === undefined && E(nearMapMarksOf(sameTrace)) === "{}" && E(mmSame) === mmJson, sameTrace);
       const thinT: NearMapTrace = { stage: "done", ms: {}, mapMode: "use" };
       nearOpinionAtTake({ ...thin }, ctx, thinT, { log: () => undefined });
       t("印: 並べ替えで意見が無くなり1行が空に替わった番も印＝1（材料が替わった）", thinT.mark === 1);
       const cbT: NearMapTrace = { mapMode: "use" }, brT: NearMapTrace = { mapMode: "use" }, nkT: NearMapTrace = { mapMode: "use" };
-      nearOpinionAtTake(colsBad, ctx, cbT, { log: () => undefined });
-      nearOpinionAtTake(broken, ctx, brT, { log: () => undefined });
-      nearOpinionAtTake({ op: null, line: "", inBand: 0 }, ctx, nkT, { log: () => undefined });
-      t("印: 列が読めない・壊れた map・map の無い答えは印なし", cbT.mark === undefined && brT.mark === undefined && nkT.mark === undefined);
+      const mmBad: Record<string, number> = { ...mm0 };
+      nearOpinionAtTake(colsBad, ctx, cbT, { log: () => undefined, marks: mmBad });
+      nearOpinionAtTake(broken, ctx, brT, { log: () => undefined, marks: mmBad });
+      nearOpinionAtTake({ op: null, line: "", inBand: 0 }, ctx, nkT, { log: () => undefined, marks: mmBad });
+      t("印: 列が読めない・壊れた map・map の無い答えは印なし（materialMarks も今のまま）", cbT.mark === undefined && brT.mark === undefined && nkT.mark === undefined && E(mmBad) === mmJson);
       const badMarks: Array<NearMapTrace | null | undefined> = [null, undefined, {}, { mark: 0 }, { mark: -1 }, { mark: Number.NaN }, { mark: Number.POSITIVE_INFINITY }, { mark: "1" as never }];
       t("印の読み: 悪い入力（無い・0・負・NaN・無限・字）は空の物", badMarks.every((x) => E(nearMapMarksOf(x)) === "{}"));
       t("W1 の届きの数えの名簿に NEAR_MAP_KEY がある（統括役の OK・日ごとの段の組）", (NEAR_REACH_SWITCHES as readonly string[]).includes("NEAR_MAP_KEY"));
@@ -373,7 +387,9 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     t("off: 段は off・時間を書く・終わりは ok・地図の待ちの段は無い", offTr.mapMode === "off" && typeof offTr.tookMs === "number" && offTr.tookMs >= 0 && offTr.end === "ok" && !("map_wait" in offTr.ms), offTr);
     const offLogs: string[] = [];
     t("off: 受け取りは同じ物（1字も変わらない）", nearOpinionAtTake(offRes, { stage: null, searching: null, ledger: null, routeType: null }, offTr, { log: (s) => { offLogs.push(s); } }) === offRes && offLogs.length === 1 && JSON.parse(offLogs[0]).mode === "off");
-    t("off: 印なし（material_marks に何も足さない）", offTr.mark === undefined && JSON.stringify(nearMapMarksOf(offTr)) === "{}");
+    const mmE: Record<string, number> = { a: 1 };
+    nearOpinionAtTake(offRes, { state: null, ledger: null, routeType: null }, offTr, { log: () => undefined, marks: mmE });
+    t("off: 印なし（渡した material_marks に何も足さない）", offTr.mark === undefined && JSON.stringify(nearMapMarksOf(offTr)) === "{}" && JSON.stringify(mmE) === JSON.stringify({ a: 1 }));
 
     // 記録だけ
     process.env.NEAR_MAP_KEY_RECORD = "on";
@@ -402,11 +418,12 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     const useTr = newTrace();
     const useRes = await nearOpinionForTurn(use.sb, turnArgs, useTr);
     t("使う: map.mode は use・読みの答え（文の側）は off と同じ", useRes?.map?.mode === "use" && textPart(useRes) === textPart(offRes));
-    const taken = nearOpinionAtTake(useRes, ctx, useTr, { log: () => undefined })!;
+    const mmU: Record<string, number> = { a: 1 };
+    const taken = nearOpinionAtTake(useRes, ctx, useTr, { log: () => undefined, marks: mmU })!;
     const wantOp = nearMapOpinion(nearMapRank(useRes!.map!.hits, nearMapQueryOf(ctx)), { minShare: 0.8 });
     t("使う: 受け取りは並べ替えた意見の1行・読む側の1行", taken.op?.move === "AIX" && nearOpinionDigest(taken.op) === nearOpinionDigest(wantOp) && taken.line === nearOpinionLine(wantOp, null) && useTr.read === nearOpinionReadLine(wantOp) && taken.inBand === 40, { d: nearOpinionDigest(taken.op), line: taken.line.slice(0, 80) });
     t("使う: 手本の要約（状況の文）は列の読みから付く", !!taken.op?.exemplar.situation && taken.line.includes("作り物"));
-    t("使う: 材料の1行が替わった番に印 near_map_key＝1", taken.line !== useRes!.line && useTr.mark === 1 && JSON.stringify(nearMapMarksOf(useTr)) === JSON.stringify({ [NEAR_MAP_MARK]: 1 }));
+    t("使う: 材料の1行が替わった番に印 near_map_key＝1（渡した materialMarks にも）", taken.line !== useRes!.line && useTr.mark === 1 && JSON.stringify(nearMapMarksOf(useTr)) === JSON.stringify({ [NEAR_MAP_MARK]: 1 }) && JSON.stringify(mmU) === JSON.stringify({ a: 1, [NEAR_MAP_MARK]: 1 }));
     for (const mode of ["error", "empty", "throw"] as const) {
       const bad = mk({ cols: mode });
       const tr = newTrace();
@@ -490,7 +507,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
 
   // ── ⑨ brain-core の受け取りの1行（#1890 の2つ目のコミット・統括役「今ある try の中の1行だけ（if・try は足さない）」） ──
   {
-    const TAKE_LINE = 'const r = (await import("@/app/lib/near-map-key")).nearOpinionAtTake(await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion"), { conversationId, stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null, messages: typedMessages }, nearTrace);';
+    const TAKE_LINE = 'const r = (await import("@/app/lib/near-map-key")).nearOpinionAtTake(await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion"), { conversationId, state: customerState, ledger: brainLedger.facts, routeType: routeTypeNow, messages: typedMessages }, nearTrace, { marks: materialMarks });';
     const SIGNALS = "stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null";
     const takeLineProblems = (src0: string): string[] => {
       const lines = src0.replace(/\r\n/g, "\n").split("\n");
@@ -503,6 +520,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       const code = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
       if (code !== TAKE_LINE) out.push("line");
       if (/\bif \(|\btry \{|\bcatch\b/.test(code)) out.push("if_try");
+      if (/\?\.|\?\?|\s\?\s|&&|\|\||&&=|\|\|=|\?\?=/.test(code)) out.push("branch"); // flow-budget（#1888）: 大きな関数の分かれ道を増やさない
       if ((lines[i - 1] ?? "").trim() !== "const nearTrace = mpNearTrace;") out.push("prev");
       if (!(lines[i + 1] ?? "").trim().startsWith("if (r?.line) customerStateBlockText +=")) out.push("next");
       let tryAt = -1;
@@ -513,7 +531,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       if (catchAt < 0 || !lines[catchAt].includes("near-opinion skipped")) out.push("wrap_catch");
       if (lines.filter((l) => l.includes("near-map-key")).length !== 1) out.push("module_lines");
       if (lines.join("\n").split(SIGNALS).length - 1 < 3) out.push("signals");
-      for (const d of [/^\s*const typedMessages\b/, /^\s*const mpf\b/, /^\s*const mpNearTrace\b/, /^\s*const brainLedger\b/, /^\s*let routeTypeNow\b/, /^\s*const customerState\b/]) {
+      for (const d of [/^\s*const typedMessages\b/, /^\s*const mpf\b/, /^\s*const mpNearTrace\b/, /^\s*const brainLedger\b/, /^\s*let routeTypeNow\b/, /^\s*const customerState\b/, /^\s*const materialMarks\b/]) {
         const k = lines.findIndex((l) => d.test(l));
         if (k < 0 || k > i) out.push("decl:" + d.source);
       }
@@ -524,7 +542,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     t("brain-core の受け取り: 今ある try の中の1行だけ・if と try を足していない・前後の行は今のまま・宣言は前・部品の名はこの1行だけ", probs.length === 0, probs);
     const nTake = (real.match(/mpf\.take</g) ?? []).length;
     t("brain-core の受け取り: mpf.take の数は登録の数と同じまま（受け取りは1か所）", nTake === (real.match(/mpf\.register\(/g) ?? []).length && nTake > 0, { take: nTake });
-    t("brain-core の受け取り: 駅の鍵は他の resolveRouteNode と同じ手元の物（customerState・brainLedger.facts・routeTypeNow）", real.split(SIGNALS).length - 1 >= 4);
+    t("brain-core の受け取り: 駅の鍵は他の resolveRouteNode と同じ手元の物（customerState・brainLedger.facts・routeTypeNow）を渡す", real.split(SIGNALS).length - 1 >= 3 && TAKE_LINE.includes("state: customerState, ledger: brainLedger.facts, routeType: routeTypeNow"));
     // 悪い作りを止める（自己点検）
     const bad: Array<[string, string, string]> = [
       ["if を足した", real.replace(TAKE_LINE, "if (true) " + TAKE_LINE), "if_try"],
@@ -534,6 +552,9 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       ["try の外へ出した", real.replace(/\n(\s*)try \{\n(\s*const \{ nearOpinionDigest \} = await import\("@\/app\/lib\/conductor-near-opinion"\);)/, "\n$1{\n$2"), "wrap_try"],
       ["使う名の宣言が後ろ", real.replace("const customerState = customerStateRes.state;", "const customerStateX = customerStateRes.state;") + "\n  const customerState = 1;", "decl:^\\s*const customerState\\b"],
       ["部品の名を別の行でも使う", real + '\n  void import("@/app/lib/near-map-key");', "module_lines"],
+      ["受け取りの1行に ?. ?? を戻した（分かれ道 +）", real.replace("state: customerState,", "stage: customerState?.stage ?? null,"), "branch"],
+      ["印の1行を後ろに足した（文 +1）", real.replace(TAKE_LINE, TAKE_LINE + '\n      Object.assign(materialMarks, {});'), "next"],
+      ["印の入れ物を渡さない", real.replace(", nearTrace, { marks: materialMarks });", ", nearTrace);"), "line"],
     ];
     for (const [name, src, want] of bad) {
       const p = takeLineProblems(src);
