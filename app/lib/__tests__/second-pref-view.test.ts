@@ -2,6 +2,7 @@
 //   竹内さん 12/27「○○さん（第一希望）　○○さん（第二希望）のように」（KB 05e032a2）。合成データだけ
 import {
   SECOND_PREF_LABEL, FIRST_PREF_LABEL, isSecondPrefRow, baseNameOf, prefFieldsOf, withPrefFields, effectiveSecondPrefStatus, groupSecondPrefRows, ACTIVE_SEARCH_STATUSES, withoutSecondPrefRows,
+  THIRD_PREF_LABEL, PREF_CHILD_LABELS, isThirdPrefRow, isPrefChildRow,
 } from "../second-pref-view";
 
 let pass = 0, fail = 0;
@@ -49,6 +50,35 @@ const K = { id: "k1", customer_name: "鈴木（物置）", profile_label: "物�
 t("自動便: 第二希望の行だけ外す", ord(withoutSecondPrefRows([O, P, C, S, K])) === "o1,p1,s1,k1", ord(withoutSecondPrefRows([O, P, C, S, K])));
 t("自動便: 印だけで親の無い行は外さない（第二希望の行でない）", withoutSecondPrefRows([{ id: "x", profile_label: SECOND_PREF_LABEL, parent_customer_id: null }]).length === 1);
 t("自動便: 空", withoutSecondPrefRows([]).length === 0);
+
+// ── 2026-12-28 #2024 ③（作業員W1・追記1〜3）: 第三希望の行「○○（第三希望）」・pref_rank・third_pref_child_id・並びは第一→第二→第三
+{
+  const T3 = { id: "c3", customer_name: "山田（第三希望）", profile_label: THIRD_PREF_LABEL, parent_customer_id: "p1" };
+  const links3 = [{ id: "c1", parent_customer_id: "p1", hold: null, label: SECOND_PREF_LABEL }, { id: "c3", parent_customer_id: "p1", hold: "第三希望の場所が読めない", label: THIRD_PREF_LABEL }];
+  t("第三: 見分け（印と親の両方）・第二希望の行ではない", isThirdPrefRow(T3) && isPrefChildRow(T3) && !isSecondPrefRow(T3) && !isThirdPrefRow(C) && isPrefChildRow(C) && !isPrefChildRow(S) && !isThirdPrefRow({ id: "x", profile_label: THIRD_PREF_LABEL, parent_customer_id: null }));
+  t("第三: 元の名前は終わりの（第三希望）を外す", baseNameOf("山田（第三希望）") === "山田" && baseNameOf("山田（第一希望）（第三希望）") === "山田（第一希望）");
+  t("第三: 段の名前の表（並び）", JSON.stringify(PREF_CHILD_LABELS) === JSON.stringify(["第二希望", "第三希望"]));
+  const f1 = prefFieldsOf(P, links3), f2 = prefFieldsOf(C, links3), f3 = prefFieldsOf(T3, links3);
+  t("第三: 第一の行は pref_rank 1・second_pref_child_id と third_pref_child_id", f1.pref_label === "第一希望" && f1.pref_rank === 1 && f1.second_pref_child_id === "c1" && f1.third_pref_child_id === "c3" && f1.display_name === "山田（第一希望）", f1);
+  t("第三: 第二の行は pref_rank 2・third_pref_child_id は null", f2.pref_label === "第二希望" && f2.pref_rank === 2 && f2.third_pref_child_id === null && f2.second_pref_parent_id === "p1", f2);
+  t("第三: 第三の行は pref_rank 3・名前「○○（第三希望）」・親・要確認", f3.pref_label === "第三希望" && f3.pref_rank === 3 && f3.display_name === "山田（第三希望）" && f3.second_pref_parent_id === "p1" && f3.second_pref_hold === "第三希望の場所が読めない" && f3.second_pref_child_id === null && f3.third_pref_child_id === null, f3);
+  const fOnly3 = prefFieldsOf(P, [links3[1]]);
+  t("第三だけの人: 第一の行は second_pref_child_id null・third_pref_child_id", fOnly3.pref_rank === 1 && fOnly3.second_pref_child_id === null && fOnly3.third_pref_child_id === "c3", fOnly3);
+  const fOld = prefFieldsOf(P, [{ id: "c1", parent_customer_id: "p1", hold: null }]);
+  t("今の形: 名札の無い link は第二希望（third_pref_child_id null）", fOld.second_pref_child_id === "c1" && fOld.third_pref_child_id === null && fOld.pref_rank === 1, fOld);
+  const fNone = prefFieldsOf(O, links3);
+  t("子の行の無い人: pref_rank null・名前のまま", fNone.pref_rank === null && fNone.pref_label === null && fNone.display_name === "鈴木" && fNone.third_pref_child_id === null, fNone);
+  // 並び: 第一→第二→第三（一覧で第三が先に来ても）・第一の行が一覧に無い子の行は今の場所のまま
+  const g = groupSecondPrefRows([T3, O, C, P]).map((r) => r.id);
+  t("第三: 並びは第一→第二→第三", JSON.stringify(g) === JSON.stringify(["o1", "p1", "c1", "c3"]), g);
+  const g2 = groupSecondPrefRows([T3, O]).map((r) => r.id);
+  t("第三: 第一の行が一覧に無い第三の行は今の場所のまま（隠さない）", JSON.stringify(g2) === JSON.stringify(["c3", "o1"]), g2);
+  const g3 = groupSecondPrefRows([P, S, T3]).map((r) => r.id);
+  t("第三: 物置の行は動かさない・第三は第一のすぐ後", JSON.stringify(g3) === JSON.stringify(["p1", "c3", "s1"]), g3);
+  // 自動便: 第三希望の行も単独で積まない（物置は今まで通り）
+  const w = withoutSecondPrefRows([P, C, T3, S, O]).map((r) => r.id);
+  t("自動便: 第二・第三の行を外す・物置は残す", JSON.stringify(w) === JSON.stringify(["p1", "s1", "o1"]), w);
+}
 
 console.log(`second-pref-view: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

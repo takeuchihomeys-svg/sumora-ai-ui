@@ -4,7 +4,9 @@ import { buildConditionTiers, type ConditionTiers } from "../condition-tiers";
 import {
   secondPrefChildOn, customerSecondTierOf, planSecondPrefChild, secondPrefMetaOf, syncSecondPrefChild, secondStateOf,
   parentTiersWithoutSecond, secondPrefNoteLine, SECOND_PREF_COLUMNS, AREA_LINKED_COLUMNS, type SecondPrefPlan, type SecondPrefParent,
+  planThirdPrefChild, customerTierOf, prefLabelOfMeta, withoutPrefNoteLines, parentValueOf,
 } from "../second-pref-child";
+import { withTierAreas } from "../area-second-tier";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 const ON = { SECOND_PREF_CUSTOMER_ONLY: "on", RENT_SECOND_TIER: "on" };
@@ -190,29 +192,127 @@ if (isPlan(pA) && isPlan(pB)) {
   t("帯: hold は要確認として出す", secondPrefNoteLine("12/27 03:00", "佐藤（第二希望）", h).endsWith("・要確認: 第二希望の場所が読めない"));
 }
 
-// ── 2026-12-27 統括役（本番の読みだけの数え: 作る候補 12人のうち「第二希望」と書いたのは 2人・残り 10人は幅の言葉）:
-//   「〜も検討可」「〜でも大丈夫」だけの人は第二希望の行を作らない（広げて検索で補う・誤解させない KB a4fa6861）
+// ── 2026-12-27 統括役は「〜も検討可」「〜でも大丈夫」だけの人の行を作らなかった（not_stated）→
+//   2026-12-28 作業員W1（#2024 ②・竹内さん 12/28 KB 442c1650・493462d9）: 印 customer_only の第二の段は全部行にする。値は段の値・替えていない項目は第一と同じ・根拠はお客様の幅の言葉のまま
 {
   const tW = buildConditionTiers({ columns: { floor_plan: "1DK", rent_max: 70000, desired_area: "西区" }, texts: ["西区が希望です。北区も検討可です"], env: ON })!;
   const w2 = tW.tiers.find((x) => x.rank === 2);
   t("幅の言葉: 第二希望と書いていない（said が無い）", !(w2?.said ?? []).length, w2);
   const pW = planSecondPrefChild(parentA, tW, NOW);
-  t("幅の言葉: 「〜も検討可」だけの人は作らない（not_stated か no_second）", !isPlan(pW) && ["not_stated", "no_second"].includes(String((pW as { skip?: string }).skip)), pW);
+  t("幅の言葉: 「〜も検討可」だけの人も行を作る", isPlan(pW), pW);
+  if (isPlan(pW)) {
+    t("幅の言葉: エリアは段の値（北区）・根拠はお客様の言葉のまま", pW.fields.desired_area === "北区" && pW.meta.items.desired_area?.state === "stated" && pW.meta.items.desired_area?.quote === "北区も検討可です", pW.meta.items.desired_area);
+    t("幅の言葉: 段が替えていない間取り・家賃は第一と同じ", pW.fields.floor_plan === "1DK" && pW.meta.items.floor_plan?.state === "same_as_first" && pW.fields.rent_max === 70000 && pW.meta.items.rent_max?.state === "same_as_first", { fp: pW.meta.items.floor_plan, rent: pW.meta.items.rent_max });
+    t("幅の言葉: 根拠に幅の言葉", pW.meta.evidence.includes("北区も検討可です"), pW.meta.evidence);
+    t("幅の言葉: 名前は「山田（第二希望）」・印 rank は付けない（第二希望＝12/27 の形）", pW.fields.customer_name === "山田（第二希望）" && pW.meta.rank === undefined, pW.meta.rank);
+  }
+  // 発言だけの家賃の「〜も検討可」は段を作らない（家賃の2つの額はフォームの欄の言葉だけ）＝行も作らない
   const tR = buildConditionTiers({ columns: { floor_plan: "1DK", rent_max: 70000, desired_area: "西区" }, texts: ["家賃は7万までで、8万程も検討可です"], env: ON })!;
   const pR = planSecondPrefChild(parentA, tR, NOW);
-  t("幅の言葉: 家賃の「〜も検討可」だけの人も作らない", !isPlan(pR), { tiers: tR.tiers, pR });
+  t("幅の言葉: 発言だけの家賃の言葉は段が無い＝行も作らない", !isPlan(pR) && !tR.tiers.some((x) => x.rank === 2), { tiers: tR.tiers, pR });
+  // 2つの額（フォームの家賃の欄「5.6万程希望(8万程も検討可)」）＝第二の家賃は上限の額
+  const t2a = buildConditionTiers({ form: { floor_plan: "1DK", rent: "5.6万程希望(8万程も検討可)", area: "西区" }, env: ON })!;
+  const p2a = planSecondPrefChild(parentA, t2a, NOW);
+  t("2つの額: 行を作る・家賃は上限の額 8万（言った）", isPlan(p2a) && p2a.fields.rent_max === 80000 && p2a.meta.items.rent_max?.state === "stated" && /8万/.test(String(p2a.meta.items.rent_max?.quote ?? "")), isPlan(p2a) ? p2a.meta.items.rent_max : p2a);
 }
 {
-  // 「第2希望」と書いた間取り＋同じ人の幅の言葉（エリア）: 値にするのは書いた間取りだけ・エリアは第一と同じ
+  // 「第2希望」と書いた間取り＋同じ人の幅の言葉（エリア）: 段の値（間取り 1K・エリア 北区）をどちらも行に・家賃は第一と同じ
   const tM = buildConditionTiers({ columns: { floor_plan: "1DK", rent_max: 70000, desired_area: "西区" }, texts: ["1DKが第1希望どこも無ければ1Kが第2希望でお願いします。北区も検討可です"], env: ON })!;
   const pM = planSecondPrefChild(parentA, tM, NOW);
   t("混ざり: 計画ができる（書いた間取りがある）", isPlan(pM), pM);
   if (isPlan(pM)) {
-    t("混ざり: 間取りは書いた 1K だけ", pM.fields.floor_plan === "1K" && pM.meta.items.floor_plan?.state === "stated", pM.meta.items.floor_plan);
-    t("混ざり: エリアは幅の言葉を混ぜず第一と同じ", pM.fields.desired_area === "西区" && pM.meta.items.desired_area?.state === "same_as_first", pM.meta.items.desired_area);
-    t("混ざり: 家賃も第一と同じ", pM.fields.rent_max === 70000 && pM.meta.items.rent_max?.state === "same_as_first", pM.meta.items.rent_max);
-    t("混ざり: 根拠に幅の言葉（北区も検討可）を入れない", !pM.meta.evidence.some((x) => x.includes("北区")) && !String(pM.meta.items.rent_max?.quote ?? "").includes("北区"), pM.meta.evidence);
+    t("混ざり: 間取りは書いた 1K", pM.fields.floor_plan === "1K" && pM.meta.items.floor_plan?.state === "stated", pM.meta.items.floor_plan);
+    t("混ざり: エリアも段の値（北区も検討可＝第二の段のエリア）", pM.fields.desired_area === "北区" && pM.meta.items.desired_area?.state === "stated", pM.meta.items.desired_area);
+    t("混ざり: 家賃は第一と同じ", pM.fields.rent_max === 70000 && pM.meta.items.rent_max?.state === "same_as_first", pM.meta.items.rent_max);
+    t("混ざり: 根拠に「第2希望」の言葉と幅の言葉の両方", pM.meta.evidence.some((x) => /第2希望|1K/.test(x)) && pM.meta.evidence.includes("北区も検討可です"), pM.meta.evidence);
   }
+}
+// ── 2026-12-28 #2024 ①②: 沿線の駅（12/09）の第二の段も行にする（値は沿線の駅・根拠はお客様がエリアに書いた言葉）
+{
+  const tL = buildConditionTiers({ columns: { floor_plan: "1DK", rent_max: 70000, desired_area: "御堂筋線の江坂駅" }, env: ON })!;
+  const w = withTierAreas(tL, { stations: ["東三国", "新大阪"], wards: [], from: "line", why: "駅と沿線で書いた希望（試験）" });
+  t("沿線: 段は第一＋第二（origin customer）", customerSecondTierOf(w)?.area?.from === "line", w.tiers.map((x) => ({ rank: x.rank, origin: x.origin })));
+  const pL = planSecondPrefChild(parentA, w, NOW);
+  t("沿線: 行を作る・エリアは沿線の駅", isPlan(pL) && pL.fields.desired_area === "東三国・新大阪" && pL.meta.items.desired_area?.state === "stated", isPlan(pL) ? pL.meta.items.desired_area : pL);
+  t("沿線: 根拠はお客様がエリアに書いた言葉", isPlan(pL) && pL.meta.evidence.includes("御堂筋線の江坂駅"), isPlan(pL) ? pL.meta.evidence : pL);
+  t("沿線: エリアを替えた＝第一の町名・書き添えは写さない", isPlan(pL) && pL.fields.area_mode === null && pL.fields.town_names === null, isPlan(pL) ? pL.fields : pL);
+}
+// ── 2026-12-28 #2024 ③: 第三希望の行（お客様が「第三希望」と書いた段3）
+{
+  const t3 = buildConditionTiers({ form: { floor_plan: "第一希望 1DK 第二希望 1K 第三希望 2K", rent: "7万", area: "西区" }, env: ON })!;
+  t("第三: 段3がある（origin customer）", customerTierOf(t3, 3)?.origin === "customer", t3.tiers.map((x) => x.rank));
+  const p2 = planSecondPrefChild(parentA, t3, NOW), p3 = planThirdPrefChild(parentA, t3, NOW);
+  t("第三: 第二希望の行は 1K（第三の 2K を混ぜない）", isPlan(p2) && p2.fields.floor_plan === "1K", isPlan(p2) ? p2.fields.floor_plan : p2);
+  t("第三: 第三希望の行ができる・名前「山田（第三希望）」・印 第三希望", isPlan(p3) && p3.fields.customer_name === "山田（第三希望）" && p3.fields.profile_label === "第三希望" && p3.fields.parent_customer_id === "p-0001", isPlan(p3) ? p3.fields : p3);
+  t("第三: 間取りは第三希望 2K・家賃とエリアは第一と同じ（第二の値は写さない）", isPlan(p3) && p3.fields.floor_plan === "2K" && p3.meta.items.floor_plan?.state === "stated" && p3.fields.rent_max === 70000 && p3.meta.items.rent_max?.state === "same_as_first" && p3.fields.desired_area === "西区", isPlan(p3) ? p3.meta.items : p3);
+  t("第三: 印 meta.rank 3・帯の1行は「第三希望を…」", isPlan(p3) && p3.meta.rank === 3 && prefLabelOfMeta(p3.meta) === "第三希望" && secondPrefNoteLine("12/28 15:00", "山田（第三希望）", p3.meta).includes("第三希望を「山田（第三希望）」として分けました"), isPlan(p3) ? p3.meta.rank : p3);
+  t("第三: 根拠の言い方も第三希望", isPlan(p3) && String(p3.meta.items.rent_max?.quote ?? "").includes("お客様の第三希望の言葉"), isPlan(p3) ? p3.meta.items.rent_max?.quote : p3);
+  // 悪い入力: 段3の無い人は第三希望の行を作らない・親でない行・印 customer_only の無い段
+  t("第三（悪い入力）: 段3の無い人は作らない", (planThirdPrefChild(parentA, tA, NOW) as { skip?: string }).skip === "no_second");
+  t("第三（悪い入力）: 子の行（親でない）は作らない", (planThirdPrefChild({ ...parentA, parent_customer_id: "p-9" }, t3, NOW) as { skip?: string }).skip === "not_parent");
+  const off3 = buildConditionTiers({ form: { floor_plan: "第一希望 1DK 第二希望 1K 第三希望 2K", rent: "7万", area: "西区" }, env: OFF })!;
+  t("第三（悪い入力）: off の段（印なし）からは作らない", (planThirdPrefChild(parentA, off3, NOW) as { skip?: string }).skip === "no_rule");
+  // 親の段: 第二・第三の段を外して third_pref_child_id
+  const pt = parentTiersWithoutSecond({ tiers: t3.tiers }, "c-2", "c-3") as { tiers: Array<{ rank: number }>; second_pref_child_id: string | null; third_pref_child_id?: string };
+  t("第三: 親の段は第一だけ・second_pref_child_id と third_pref_child_id", JSON.stringify(pt.tiers.map((x) => x.rank)) === "[1]" && pt.second_pref_child_id === "c-2" && pt.third_pref_child_id === "c-3", pt);
+  const pt3 = parentTiersWithoutSecond({ tiers: t3.tiers }, null, "c-3") as { second_pref_child_id: string | null; third_pref_child_id?: string };
+  t("第三だけ: second_pref_child_id は null・third_pref_child_id", pt3.second_pref_child_id === null && pt3.third_pref_child_id === "c-3", pt3);
+  t("第三: 第二だけの人は third_pref_child_id を付けない（今の形）", !("third_pref_child_id" in parentTiersWithoutSecond({ tiers: t3.tiers }, "c-2")), parentTiersWithoutSecond({ tiers: t3.tiers }, "c-2"));
+}
+
+// ── 2026-12-28 #2024（統括役 12/28 15時台の足し・竹内さんの問い（私の要約: 第二・第三希望で言っていない家賃や間取りは第一希望と同じで登録されるか）の裏づけ）:
+//   (1) 第三希望の行も、言っていない欄は第一希望の今の値（same_as_first・第二希望の行の値ではない）・第一が変われば合わせる・スタッフの直しは manual で止める
+//   (2) 追加条件も第一と同じで写す・親に書き添えた「第二希望（第三希望）を「…」として分けました」の行は写さない
+{
+  const NOTE2 = "[12/28 15:00|auto] 第二希望を「鈴木（第二希望）」として分けました（家賃の上限 80000）";
+  const parentC: SecondPrefParent = {
+    id: "p-0003", customer_name: "鈴木", status: "hot", account: null, assignee: null, parent_customer_id: null,
+    desired_area: "江坂駅", floor_plan: "1LDK", rent_max: 70000, walk_minutes: 10,
+    additional_conditions: `[12/20 10:00|staff] 角部屋が良い\n${NOTE2}`,
+  };
+  const tC = buildConditionTiers({ form: { floor_plan: "1LDK", rent: "第一希望 7万 第二希望 8万", area: "第一希望 江坂駅 第二希望 千里中央駅 第三希望 豊中駅" }, env: ON })!;
+  t("第三（地域だけ）: 段 1・2・3 がそろう", JSON.stringify(tC.tiers.map((x) => x.rank)) === "[1,2,3]", tC.tiers.map((x) => [x.rank, x.changed]));
+  const c2 = planSecondPrefChild(parentC, tC, NOW), c3 = planThirdPrefChild(parentC, tC, NOW);
+  t("第三（地域だけ）: 第二希望の行は家賃 8万・千里中央駅（言った値）", isPlan(c2) && c2.fields.rent_max === 80000 && c2.meta.items.rent_max?.state === "stated" && c2.fields.desired_area === "千里中央駅", isPlan(c2) ? c2.fields : c2);
+  t("第三で地域だけ言った→家賃・間取りは第一の値（第二の 8万 でない）・same_as_first",
+    isPlan(c3) && c3.fields.desired_area === "豊中駅" && c3.meta.items.desired_area?.state === "stated" &&
+    c3.fields.rent_max === 70000 && c3.meta.items.rent_max?.state === "same_as_first" && c3.fields.floor_plan === "1LDK" && c3.meta.items.floor_plan?.state === "same_as_first" && c3.fields.walk_minutes === 10,
+    isPlan(c3) ? { f: c3.fields, rent: c3.meta.items.rent_max } : c3);
+  if (isPlan(c2) && isPlan(c3)) {
+    const child2 = clone(c2.fields) as Record<string, unknown>, child3 = clone(c3.fields) as Record<string, unknown>;
+    const moved = { ...parentC, rent_max: 75000 };
+    const s3 = syncSecondPrefChild(child3, c3.meta, moved, c3, LATER);
+    t("第一の家賃が変わる→第三も合わせる（第二の値に引っぱられない）", !!s3 && s3.update.rent_max === 75000 && s3.meta.items.rent_max?.value === 75000 && s3.meta.rank === 3, s3?.update);
+    const s2 = syncSecondPrefChild(child2, c2.meta, moved, c2, LATER);
+    t("第一の家賃が変わる→第二の言った 8万 はそのまま", !s2 || !("rent_max" in s2.update), s2?.update);
+    // スタッフが第三希望の行の家賃を直した → manual で止める（第一が変わっても上書きしない）
+    const s3m = syncSecondPrefChild({ ...child3, rent_max: 72000 }, c3.meta, parentC, c3, LATER);
+    t("第三: スタッフの直しは manual", !!s3m && s3m.meta.items.rent_max?.src === "manual" && !("rent_max" in s3m.update), s3m?.meta.items.rent_max);
+    const s3m2 = s3m && syncSecondPrefChild({ ...child3, rent_max: 72000 }, s3m.meta, moved, c3, LATER);
+    t("第三: 直した欄は第一が変わっても上書きしない", !s3m2 || !("rent_max" in s3m2.update), s3m2?.update);
+    // (2) 追加条件: 第一と同じで写す・分けた書き添えの行は外す（第二・第三とも）
+    t("追加条件: 第二希望の行は第一の追加条件（分けた書き添えの行は外す）", child2.additional_conditions === "[12/20 10:00|staff] 角部屋が良い" && c2.meta.items.additional_conditions?.state === "same_as_first", child2.additional_conditions);
+    t("追加条件: 第三希望の行も同じ（第二の書き添えを写さない）", child3.additional_conditions === "[12/20 10:00|staff] 角部屋が良い" && c3.meta.items.additional_conditions?.state === "same_as_first", child3.additional_conditions);
+    const withThirdNote = { ...parentC, additional_conditions: `${parentC.additional_conditions}\n[12/28 15:01|auto] 第三希望を「鈴木（第三希望）」として分けました` };
+    t("追加条件: 親に第三の書き添えが足されても合わせ直さない（同じ）", syncSecondPrefChild(child3, c3.meta, withThirdNote, c3, LATER) === null);
+    const staffMore = { ...withThirdNote, additional_conditions: `${withThirdNote.additional_conditions}\n[12/28 16:00|staff] 南向き` };
+    const sA = syncSecondPrefChild(child2, c2.meta, staffMore, c2, LATER);
+    t("追加条件: 第一の追加条件が増えたら合わせる（書き添えの行は外したまま）", !!sA && sA.update.additional_conditions === "[12/20 10:00|staff] 角部屋が良い\n[12/28 16:00|staff] 南向き", sA?.update);
+    const sB = syncSecondPrefChild({ ...child2, additional_conditions: "子の行だけのメモ" }, c2.meta, staffMore, c2, LATER);
+    t("追加条件: 子の行で直した追加条件は manual（上書きしない）", !!sB && sB.meta.items.additional_conditions?.src === "manual" && !("additional_conditions" in sB.update), sB?.update);
+  }
+  // withoutPrefNoteLines（悪い入力も）
+  t("書き添えを外す: 書き添えだけ→null", withoutPrefNoteLines(NOTE2) === null);
+  t("書き添えを外す: 書き添えの無い文はそのまま（同じ文字）", withoutPrefNoteLines("角部屋\n\n南向き ") === "角部屋\n\n南向き ");
+  t("書き添えを外す: CRLF でも外す", withoutPrefNoteLines(`角部屋\r\n${NOTE2}\r\n南向き`) === "角部屋\n南向き");
+  t("書き添えを外す（悪い入力）: スタッフの行・物置の書き添え・文の途中の言葉は外さない",
+    withoutPrefNoteLines("[12/28 15:00|staff] 第二希望を「x」として分けました") === "[12/28 15:00|staff] 第二希望を「x」として分けました" &&
+    withoutPrefNoteLines("[12/28 15:00|auto] 物置を「x（物置）」として分けました") === "[12/28 15:00|auto] 物置を「x（物置）」として分けました" &&
+    withoutPrefNoteLines("メモ: [12/28 15:00|auto] 第二希望を「x」として分けました") === "メモ: [12/28 15:00|auto] 第二希望を「x」として分けました");
+  t("書き添えを外す: secondPrefNoteLine の形そのものを外す（第二・第三）", isPlan(c3) && isPlan(c2) &&
+    withoutPrefNoteLines(`a\n${secondPrefNoteLine("12/28 15:00", "鈴木（第三希望）", c3.meta)}\n${secondPrefNoteLine("12/28 15:00", "鈴木（第二希望）", c2.meta)}`) === "a");
+  t("写す値: 追加条件の無い親は null・ほかの列はそのまま", parentValueOf({ ...parentC, additional_conditions: null }, "additional_conditions") === null && parentValueOf(parentC, "rent_max") === 70000 && parentValueOf(null, "rent_max") === null);
+  t("列: 追加条件が写す列に入った", (SECOND_PREF_COLUMNS as ReadonlyArray<string>).includes("additional_conditions") && !AREA_LINKED_COLUMNS.includes("additional_conditions"));
 }
 
 console.log(`second-pref-child: ${pass} pass / ${fail} fail`);

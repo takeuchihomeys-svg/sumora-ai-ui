@@ -16,7 +16,8 @@ export const conditionTiersStoreOn = (env: Env = typeof process !== "undefined" 
 
 /** 列に保存する形（版 v・作った時刻 at・元 source）。拡張は tiers と retry だけ読む */
 //   2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・KB a4fa6861）: 段の出どころ origin・お客様の第二希望の言葉 said・探さない理由 hold と、段の作り方の印 second_rule・「第二希望は特にない」second_none も残す（無い時は付けない＝今の保存と同じ形）
-export type StoredTier = { rank: 1 | 2; floor_plans: string[]; floor_area_min: number | null; room_jo_min: number | null; rent_max: number | null; changed: CondItem[]; relax?: boolean; line: string; origin?: "customer"; said?: Array<{ item: CondItem; text: string }>; hold?: string };
+//   2026-12-28 作業員W1（#2024 ③・KB b85c5702）: 段3（お客様が「第三希望」と書いた値）も保存する。拡張は段を rank で引く（1・2 だけ）＝段3は今の拡張には見えない
+export type StoredTier = { rank: 1 | 2 | 3; floor_plans: string[]; floor_area_min: number | null; room_jo_min: number | null; rent_max: number | null; changed: CondItem[]; relax?: boolean; line: string; origin?: "customer"; said?: Array<{ item: CondItem; text: string }>; hold?: string };
 export type StoredConditionTiers = { v: 1; at: string; source: "form" | "columns"; tiers: StoredTier[]; retry: { minResults: number }; renovated_first: boolean; unsure: CondItem[]; second_rule?: "customer_only"; second_none?: true };
 
 /** 段の読み → 保存する形（純関数）。段が1つも無ければ null（保存しない） */
@@ -40,7 +41,7 @@ export function storedConditionTiersOf(t: ConditionTiers | null | undefined, atI
 /** 保存した段が使える形か（純関数・拡張の tiersOf と同じ見方＋版） */
 export function isStoredConditionTiers(x: unknown): x is StoredConditionTiers {
   const o = x as StoredConditionTiers | null;
-  return !!o && typeof o === "object" && o.v === 1 && Array.isArray(o.tiers) && o.tiers.length > 0 && o.tiers.every((t) => (t.rank === 1 || t.rank === 2) && Array.isArray(t.floor_plans));
+  return !!o && typeof o === "object" && o.v === 1 && Array.isArray(o.tiers) && o.tiers.length > 0 && o.tiers.every((t) => (t.rank === 1 || t.rank === 2 || t.rank === 3) && Array.isArray(t.floor_plans));
 }
 
 /** 2026-12-08 作業員L 2代目: 同じ列に置いた検索の形（ブレインの決定・search-mode-brain）を取り出す（純関数） */
@@ -80,7 +81,7 @@ export function tiersForResponse(live: Record<string, unknown> | null, stored: u
  */
 export function listStoredTiersOf(stored: unknown, customerOnly: boolean): unknown {
   if (!customerOnly || !isStoredConditionTiers(stored) || stored.second_rule === "customer_only") return stored;
-  if (!stored.tiers.some((x) => x.rank === 2)) return stored;
+  if (!stored.tiers.some((x) => x.rank !== 1)) return stored;
   return { ...stored, tiers: stored.tiers.filter((x) => x.rank === 1), stored_stale: "second_rule", second_state: "unknown" };
 }
 

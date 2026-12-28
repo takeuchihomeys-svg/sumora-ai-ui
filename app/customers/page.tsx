@@ -86,9 +86,12 @@ type Customer = {
   // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off）: 第一希望・第二希望の印（API が付ける・off の間は来ない＝今まで通り）
   profile_label?: string | null;
   parent_customer_id?: string | null;
-  pref_label?: "第一希望" | "第二希望" | null;
+  // 2026-12-28 作業員W1（#2024 ③・KB b85c5702）: 第三希望の行（pref_label 第三希望・pref_rank 3）と第一希望の行の third_pref_child_id
+  pref_label?: "第一希望" | "第二希望" | "第三希望" | null;
+  pref_rank?: 1 | 2 | 3 | null;
   display_name?: string | null;
   second_pref_child_id?: string | null;
+  third_pref_child_id?: string | null;
   second_pref_parent_id?: string | null;
   second_pref_hold?: string | null;
   second_pref_parent_status?: string | null;
@@ -2465,7 +2468,7 @@ function CustomersPageInner() {
                     <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                       <span className="text-[14px] font-bold text-[#111b21] truncate">{c.display_name ?? c.customer_name}</span>
                       {c.second_pref_hold && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 shrink-0" title={c.second_pref_hold}>第二希望 要確認</span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 shrink-0" title={c.second_pref_hold}>{c.pref_label === "第三希望" ? "第三希望 要確認" : "第二希望 要確認"}</span>
                       )}
                       {tempAdj[c.id] && (
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 shrink-0">調整中</span>

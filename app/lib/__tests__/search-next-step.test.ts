@@ -348,6 +348,61 @@ console.log("■ 失敗の回（12/09 から拡張は止まった回にも 0 の
   t("途中で止まった回（送れた3件）＝下の線 3・上の線は分からない", bp.lower === 3 && bp.upper === null && bp.unknown.includes("realpro_narrow_partial"), bp);
 }
 
+console.log("■ 2026-12-28 #2024 ③ 第三希望（統括役の読み・竹内さんに確かめ中: 自動は第一＋第二の送れる物件が5件未満の時だけ第三へ・選択は選んだ項目だけ）");
+{
+  const T = "7d7d7d7d-0000-4000-8000-000000000003";
+  const fNarrow = [audit({ site: "realpro", step: "first_narrow", min: 40, sent: 1, keys: ["a|101"] }), audit({ site: "itandi", step: "first_narrow", min: 39, sent: 1, keys: ["b|202"] })];
+  const fWiden = [audit({ site: "realpro", step: "first_widen", min: 35, sent: 2, keys: ["a|101", "c|303"] }), audit({ site: "itandi", step: "first_widen", min: 34, sent: 0, keys: [] })];
+  const fRows = [...rows(1, 1, { site: "realpro", min: 38 }), ...rows(1, 0, { site: "itandi", min: 37 })];
+  const sNarrow = [audit({ site: "realpro", step: "second_narrow", min: 30, sent: 0 }), audit({ site: "itandi", step: "second_narrow", min: 29, sent: 0 })];
+  const sWidenOf = (keys: string[] | undefined, sent: number) => [audit({ site: "realpro", step: "second_widen", min: 25, sent, keys }), audit({ site: "itandi", step: "second_widen", min: 24, sent: 0, keys: [] })];
+  const firstDone = () => withMat(target(F, [...fNarrow, ...fWiden]), fRows);
+  const secondDone = (keys: string[] | undefined, sent = keys?.length ?? 0) => second(withMat(target(S, [...sNarrow, ...sWidenOf(keys, sent)])));
+  const thirdOf = (tg: CycleTarget, hold: string | null = null, status: string | null = "hot") => ({ ...tg, hold, status });
+  // 第一 3件＋第二 1件＝4件（5件未満）→ 第三希望の絞り込み
+  const r1 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第一 3件＋第二 1件＝4件 → 第三希望の絞り込み（第三の id・点検の印 third_narrow）", r1.step === "third_narrow" && r1.side === "third" && r1.target_id === T && r1.write?.next_step === "third_narrow" && r1.counts.first?.lower === 3 && r1.counts.second?.lower === 1, r1);
+  t("表: いま：第二希望の広げて検索完了／つぎ：第三希望の絞り込み検索", r1.now_label === "いま：第二希望の広げて検索完了" && r1.next_label === "つぎ：第三希望の絞り込み検索", [r1.now_label, r1.next_label]);
+  // 重なり: 第二の部屋の1つが第一と同じ部屋 → 同じ部屋は1つ＝4件 → 第三へ
+  const r2 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["a|101", "x|1"]), third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第一 3件＋第二 2件（1件は第一と同じ部屋）＝4件 → 第三へ（部屋の鍵で重なりを除く）", r2.step === "third_narrow" && r2.counts.second?.lower === 2, r2);
+  // 第一＋第二で5件 → 第三へ進まない
+  const r3 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1", "y|2"]), third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第一＋第二で5件 → second_enough（第三へ進まない・次のお客さん・counts.third null）", r3.step === "done" && r3.reason_code === "second_enough" && r3.next_label === "つぎ：次のお客さん" && r3.counts.third === null, r3);
+  // 第二の数が分からない（部屋の鍵の無い古い拡張）→ 0件と数えない・第三へ進まない（要確認）
+  const r4 = decideNextSearch(inp({ first: firstDone(), second: secondDone(undefined, 2), third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第二の数が分からない → second_count_unknown（第三へ進まない・要確認）", r4.step === "done" && r4.reason_code === "second_count_unknown" && r4.needs_check.some((x) => x.startsWith("second_count_")), r4);
+  // 第三が要確認・止まっている
+  const r5 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(target(T, []), "第三希望の場所が読めない"), hasSecond: true }));
+  t("第三が要確認 → third_hold（探さない・次のお客さん・要確認）", r5.step === "done" && r5.reason_code === "third_hold" && r5.needs_check.some((x) => x.startsWith("third_hold:")) && r5.next_label === "つぎ：次のお客さん", r5);
+  const r6 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(target(T, []), null, "applied"), hasSecond: true }));
+  t("第三の状態が止まっている → third_inactive", r6.step === "done" && r6.reason_code === "third_inactive", r6);
+  // 第三も同じ決まりで広げる → 済み
+  const tNarrow = [audit({ site: "realpro", step: "third_narrow", min: 10, sent: 0 }), audit({ site: "itandi", step: "third_narrow", min: 9, sent: 0 })];
+  const r7 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(withMat(target(T, tNarrow))), hasSecond: true }));
+  t("第三も同じ決まりで広げる（新規・0件）→ third_widen", r7.step === "third_widen" && r7.target_id === T && r7.next_label === "つぎ：第三希望の広げて検索", r7);
+  const tWiden = [audit({ site: "realpro", step: "third_widen", min: 3, sent: 1, keys: ["z|9"] }), audit({ site: "itandi", step: "third_widen", min: 2, sent: 0, keys: [] })];
+  const r8 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(withMat(target(T, [...tNarrow, ...tWiden]))), hasSecond: true }));
+  t("第三の広げての後 → third_done・次のお客さん・counts.third", r8.step === "done" && r8.reason_code === "third_done" && r8.now_label === "いま：第三希望の広げて検索完了" && r8.next_label === "つぎ：次のお客さん" && r8.counts.third?.lower === 1, r8);
+  // 第三だけの人（第二の行が無い）
+  const r9 = decideNextSearch(inp({ first: firstDone(), second: null, third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第三だけの人: 第一 3件 → 第三希望の絞り込み", r9.step === "third_narrow" && r9.target_id === T, r9);
+  const fWiden6 = [audit({ site: "realpro", step: "first_widen", min: 35, sent: 4, keys: ["c|303", "d|4", "e|5", "f|6"] }), audit({ site: "itandi", step: "first_widen", min: 34, sent: 0, keys: [] })];
+  const r10 = decideNextSearch(inp({ first: withMat(target(F, [...fNarrow, ...fWiden6]), fRows), second: null, third: thirdOf(target(T, [])), hasSecond: true }));
+  t("第三だけの人: 第一で5件以上 → first_enough（第三へ進まない）", r10.step === "done" && r10.reason_code === "first_enough", r10);
+  // 選択: 選んだ項目だけ
+  const r11 = decideNextSearch(inp({ mode: "select", current: "third", first: firstDone(), second: secondDone(["x|1"]), third: thirdOf(target(T, [])), hasSecond: true }));
+  t("選択で第三希望だけ: 第三希望の絞り込み（第一・第二は出さない）", r11.step === "third_narrow" && r11.target_id === T, r11);
+  const r12 = decideNextSearch(inp({ mode: "select", current: "third", first: firstDone(), second: null, third: thirdOf(target(T, []), "第三希望の場所が読めない"), hasSecond: true }));
+  t("選択で要確認の第三希望 → hold（third_hold・探さない）", r12.step === "hold" && r12.reason_code === "third_hold" && r12.target_id === T, r12);
+  const r12b = decideNextSearch(inp({ mode: "select", current: "third", first: firstDone(), second: null, third: null, hasSecond: true }));
+  t("選択で第三希望の行が無い（悪い入力）→ hold・target_missing", r12b.step === "hold" && r12b.reason_code === "target_missing", r12b);
+  // 第三の無い人は今の形
+  const r13 = decideNextSearch(inp({ first: firstDone(), second: secondDone(["x|1"]), hasSecond: true }));
+  t("第三の無い人: 今の形（second_done・counts.third null）", r13.step === "done" && r13.reason_code === "second_done" && r13.counts.third === null, r13);
+  t("表の言葉: 第三希望", stepLabel("third", "narrow", true) === "第三希望の絞り込み検索" && stepLabel("third", "widen", true) === "第三希望の広げて検索");
+}
+
 console.log("■ 配線（ファイルの中身）");
 {
   const root = path.resolve(__dirname, "..", "..", "..");

@@ -48,11 +48,13 @@ export async function GET(req: NextRequest) {
   //   お客様のヒアリングの答え（元の言葉）から作る。古い拡張はこの欄を読まないだけ（今のキーは変えない）
   let conditionTiers = null;
   let secondPrefOut = null;
+  // 2026-12-28 作業員W1（#2024・第6版 ■5）: 一覧・?id= と同じ印（pref_rank・pref_label・display_name・third_pref_child_id 等）。SECOND_PREF_CHILD off は null＝欄を出さない
+  let prefOut: Record<string, unknown> | null = null;
   // 2026-12-02 夜 作業員D: NG の欄は芯のある節だけ（NG_POINTS_GROUNDED・既定 off は元のまま）
   let ngOut: { ng_points: string | null; ng_points_raw?: string | null } = { ng_points: c.ngPoints ?? null };
   try {
     const { data: row } = await supabase.from("property_customers")
-      .select("id, parent_customer_id, profile_label, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min, condition_tiers")
+      .select("id, customer_name, status, parent_customer_id, profile_label, raw_format_text, desired_area, floor_plan, rent_max, rent_min, building_age, walk_minutes, initial_cost_limit, move_in_time, preferences, ng_points, floor_area_min, condition_tiers")
       .eq("id", customerId).maybeSingle();
     if (row) {
       // 2026-12-05 作業員L 2代目: エリアにサイトごとの駅・区の表記（CONDITION_TIERS_SITES・既定 off＝今と同じ）
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest) {
         const spSrv = await import("@/app/lib/second-pref-child-server");
         conditionTiers = await spSrv.secondPrefTiersForApi(supabase, row, conditionTiers);
         if (row.parent_customer_id && (await import("@/app/lib/second-pref-child")).secondPrefChildOn()) secondPrefOut = spSrv.secondPrefForApi((row as { condition_tiers?: unknown }).condition_tiers ?? null);
+        prefOut = await spSrv.prefFieldsForApi(supabase, row as never);
       }
       if (ngPointsGroundedOn()) ngOut = await ngPointsForSearch(supabase, row);
     }
@@ -131,6 +134,8 @@ export async function GET(req: NextRequest) {
     condition_tiers: conditionTiers,
     // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off）: 第二希望の行だけ（hold・evidence・items＝項目ごとの state／quote／src）。off・第二希望の行でない時は欄を出さない
     ...(secondPrefOut ? { second_pref: secondPrefOut } : {}),
+    // 2026-12-28 作業員W1（#2024・第6版 ■5）: 一覧・?id= と同じ印（SECOND_PREF_CHILD off は欄を出さない）
+    ...(prefOut ?? {}),
     // エリアモード
     area_mode: areaModeOut,
 
