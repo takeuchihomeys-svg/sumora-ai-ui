@@ -107,6 +107,8 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   map_tree: { kind: "move" },
   // (b) 事実の1行（条件の段・入居の時期・答えていない問い・今確かめられるか・話題の古さ・内覧後の状態）
   condition_tiers: { kind: "fact" }, move_in_line: { kind: "fact" }, unanswered: { kind: "fact" }, check_now_possible: { kind: "fact" }, topic_state: { kind: "fact" }, viewed_state: { kind: "fact" },
+  // 2026-12-28 作業員W1（#2003）: 逆算の道の1行は駅の名と数だけ（一手の語は入らない・どの道で進めるかはブレインが会話を読んで決める）＝事実の1行
+  map_tree_routes: { kind: "fact" },
   // (c) 決まりの1行（確かめの順の案内・了承の形 ack_form の選び方）
   check_order_guide: { kind: "rule" }, ack_confirm: { kind: "rule" },
   // 外へ渡す（関係の数は入口の統括の材料＝relation-wire の conductor.focus／our_side・ブレインへは直に入らない）

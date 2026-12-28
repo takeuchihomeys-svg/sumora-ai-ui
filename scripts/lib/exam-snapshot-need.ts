@@ -185,6 +185,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   PROPERTY_STAGE_LINE: "property_stage", // 2026-12-28 作業員W1（#1971 ③）: 物件ごとの段の1行を地図の文に足した番（一番上の段 2〜5・route-map-extras → interest-leaf.routeEvidenceMarks）
   STATION_EXPECT_LINE: "station_expect", // 2026-12-28 作業員W1（#1964）: 駅の想定の1行を地図の文に足した番（元 1 竹内さん本人・2 磨いた従業員・3 上の段へ戻した・route-map-extras → interest-leaf.routeEvidenceMarks）
   MAP_TREE_LINE: "map_tree", // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行を地図の文に足した番（読んだ段 1 駅・2 駅:場面・3 お客様の通・route-map-extras → interest-leaf.routeEvidenceMarks）
+  MAP_TREE_ROUTES_LINE: "map_tree_routes", // 2026-12-28 作業員W1（#2003）: 逆算の道の1行を地図の文に足した番（並べた道の数 1〜5・route-map-extras → interest-leaf.routeEvidenceMarks）
   NEAR_MAP_KEY: "near_map_key", // 2026-12-28 作業員W2（#1890 A・統括役の決め）: on で入口の意見を地図の重みで並べ直し、材料の1行が今の1行と替わった番だけ（near-map-key.nearMapMarksOf・brain-core の受け取りの次の1行）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）

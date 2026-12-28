@@ -540,5 +540,43 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.ok(b.text.indexOf("地図の木（竹内さん本人の記録") < b.text.indexOf("※位置は網"), "※の行の前");
   assert.equal(b.loc?.node, a.loc?.node, "入口でも駅は同じ");
   assert.ok(b.text.includes("次の駅: 内覧の調整 60%・まだ 40%"), "見積の駅の木の節");
+  // 2026-12-28 作業員W1（#2003・MAP_TREE_ROUTES_LINE 既定 off）: 逆算の道の1行（同じ作り物の木・同じ読みの値・この包みは DB を読まない）
+  //   ① 木の1行が off でも出す（読みの根拠は1つ）② 両方 on は木の1行の後・読みの根拠は2回足さない ③ 駅の想定が出た番は1手先の割合を外す
+  //   ④ 読めない・道の無い駅は行なし（読みの根拠だけ）⑤ 上限で落ちる時は残す順の外（木の節と同じ一番先）・印は map_tree_routes_dropped だけ
+  const RT = { MAP_TREE_ROUTES_LINE: "on" };
+  const RL = "逆算の道（竹内さん本人の番・数だけ・どの道で進めるかはあなたが会話を読んで決める）: "
+    + "①物件の提案へ（この通の次 60%・12番/6会話・申込まで 2番 17%）→網に申込への太い道なし／②見積へ（駅の次 13%・5番/3会話・申込まで 1番 20%）→網に申込への太い道なし"
+    + "｜今の駅（物件ピックアップ）の申込まで 2番 5%（40番）";
+  assert.ok(!on.extra!.some((x) => x.startsWith("逆算の道")) && !on.evidence.some((e) => e.startsWith("逆算の道:")), "off（木の1行だけ on）は出さない");
+  const ro = withRouteMapExtras(lp, sig, RT, deps);
+  assert.equal(ro.node, "pickup", "駅は変えない");
+  assert.deepEqual(ro.extra, [RL], "木の1つ目（この通の次）＋駅の段で埋める・終わり（まだ）は道にしない・古い木（会話の数が無い）は番で数える");
+  assert.deepEqual(ro.evidence, ["逆算の道:2:1:0", "木の節の読み:c:1"], "読みの根拠は木の1行が off でも付ける");
+  const mk4: Record<string, number> = {}, fm4: { mtt?: string } = {};
+  routeEvidenceMarks(ro.evidence, mk4, fm4);
+  assert.deepEqual([mk4.map_tree_routes, mk4.map_tree, mk4.map_tree_timeout, fm4.mtt], [2, undefined, undefined, "c|1"], "印は出した道の数・木の節の印は付けない");
+  const rb = withRouteMapExtras(lp, sig, { ...MT, ...RT }, deps);
+  assert.deepEqual(rb.extra, [ln, RL], "木の1行の後に逆算の道（木の1行は道を出さない＝同じ道を2回並べない）");
+  assert.deepEqual(rb.evidence, ["木の節:3:t:2", "逆算の道:2:1:0", "木の節の読み:c:1"], "読みの根拠は2回足さない");
+  const rs = withRouteMapExtras(lp, { ...sig, stationExpect: { table: tb, ms: 0, ok: true, timeout: false, cached: true } }, { ...RT, STATION_EXPECT_LINE: "on" }, deps);
+  assert.ok(rs.extra![0].startsWith("駅の想定（") && rs.extra![1].startsWith("逆算の道（"), rs.extra!.join(" ‖ "));
+  assert.ok(rs.extra![1].includes("①物件の提案へ（12番/6会話・申込まで 2番 17%）") && !rs.extra![1].includes("の次 "), "駅の想定が出た番は1手先の割合を外す（次の駅の割合の出どころは #1964 の1つ）");
+  const rto = withRouteMapExtras(lp, { customerTurnText: txt, mapTree: read(null, { ms: 1500, timeout: true, cached: false }) }, RT, deps);
+  assert.deepEqual([rto.extra, rto.evidence], [undefined, ["木の節の読み:1500:0:t"]], "読めない: 行なし・時間切れの根拠だけ");
+  assert.equal(withRouteMapExtras(lp, { customerTurnText: txt, mapTree: null }, RT, deps), lp, "読みの値が無い: 同じ物");
+  const rh = withRouteMapExtras(lh, sig, RT, deps);
+  assert.deepEqual([rh.extra, rh.evidence], [lh.extra, [...lh.evidence, "木の節の読み:c:1"]], "木に節の無い駅は行なし・読みの根拠だけ");
+  assert.equal(routeExtraRankOf("逆算の道:2:1:0"), ROUTE_EXTRA_KEEP_ORDER.length, "残す順の外（一番先に落とす）");
+  const room2 = APPLY_ROUTE_EXTRA_MAX - RL.length;
+  const rdr = withRouteMapExtras({ ...lp, extra: ["前".repeat(room2)] }, sig, RT, deps);
+  assert.deepEqual([rdr.extra, rdr.evidence], [["前".repeat(room2)], [ROUTE_EXTRA_DROPPED + "逆算の道:2:1:0", "木の節の読み:c:1"]]);
+  const mk5: Record<string, number> = {}; routeEvidenceMarks(rdr.evidence, mk5, {});
+  assert.deepEqual(mk5, { map_tree_routes_dropped: 2 }, "落とした行の印は map_tree_routes_dropped だけ（見ていない行を見た事にしない）");
+  // 入口: off は出さない・on は ※の行の前・駅は同じ（見積の駅は駅の段だけ＝木の1つ目なし）
+  const ra = applyRouteBrainTextIfEnabled(s2, RT);
+  assert.ok(!a.text.includes("逆算の道（") && ra.text.includes("逆算の道（"), "off は出さない・on は出す");
+  assert.ok(ra.text.indexOf("逆算の道（") < ra.text.indexOf("※位置は網"), "※の行の前");
+  assert.equal(ra.loc?.node, a.loc?.node, "入口でも駅は同じ");
+  assert.ok(ra.text.includes("①内覧の調整へ（駅の次 60%・6番/4会話・申込まで 2番 33%）→網に申込への太い道なし｜今の駅（見積）の申込まで 2番 20%（10番）"), "見積の駅の逆算の道");
 }
 console.log("route-map-extras: ok");

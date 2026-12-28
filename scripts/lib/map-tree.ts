@@ -27,7 +27,7 @@ import {
   mapSceneOf, mapTreeActOf, mapTreeBranchOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
   MAP_TREE_APPLY, MAP_TREE_END, MAP_TREE_END_JA, MAP_TREE_LEVELS, MAP_TREE_MAX_STEPS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_REPLY_OPEN,
   MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
-  type MapTreeBestPath, type MapTreeBranch, type MapTreeNode, type MapTreeOrigin,
+  type MapTreeBestPath, type MapTreeBranch, type MapTreeByConv, type MapTreeNode, type MapTreeOrigin,
 } from "../../app/lib/map-tree-key";
 import { mapTreeNodeOk } from "../../app/lib/map-tree-read";
 import { mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
@@ -125,7 +125,7 @@ export function mapTreeAdvancedOf(station: string, next: string): boolean {
 /** 当てはまる番（申込以降でない） */
 export const mapTreeApplicable = (r: Pick<MapTreeRow, "direction">) => r.direction !== DIRECTION_AFTER_APPLY;
 
-type Acc = MapTreeNode & { convSet: Set<string>; goal: Map<string, number>; nextConv: Map<string, Set<string>> };
+type Acc = MapTreeNode & { convSet: Set<string>; goal: Map<string, number>; nextConv: Map<string, Set<string>>; reachedConv: Set<string>; nextReachedConv: Map<string, Set<string>> };
 const topOf = (m: Map<string, number>): string | null => {
   let best: string | null = null, bv = 0;
   for (const k of [...m.keys()].sort()) { const v = m.get(k) ?? 0; if (v > bv) { bv = v; best = k; } }
@@ -176,13 +176,13 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
         a = {
           key: k, origin, depth, station: keys[0], scene: depth >= 2 ? mapTreeSceneOf(r.scene) : null, ck: depth >= 3 ? r.ck ?? MAP_TREE_NO_KIND : null, act: depth === 4 ? r.act : null,
           parent: i ? keys[i - 1] : null, n: 0, convs: 0, advanced: 0, reached: 0, finished: 0, ap30: 0, ap30N: 0, next: {}, nextReply: {}, goalAct: null, readKey: k,
-          convSet: new Set<string>(), goal: new Map<string, number>(), nextConv: new Map<string, Set<string>>(),
+          convSet: new Set<string>(), goal: new Map<string, number>(), nextConv: new Map<string, Set<string>>(), reachedConv: new Set<string>(), nextReachedConv: new Map<string, Set<string>>(),
         };
         acc.set(id, a);
       }
       a.n++; a.convSet.add(r.conv);
       if (adv) a.advanced++;
-      if (reached) a.reached++;
+      if (reached) { a.reached++; a.reachedConv.add(r.conv); const rc = a.nextReachedConv.get(next) ?? new Set<string>(); rc.add(r.conv); a.nextReachedConv.set(next, rc); }
       if (finished) a.finished++;
       if (r.ap30 !== null) { a.ap30N++; if (r.ap30) a.ap30++; }
       const nx = a.next[next] ?? (a.next[next] = [0, 0, 0]);
@@ -197,6 +197,8 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     a.convs = a.convSet.size;
     for (const [k, s] of a.nextConv) { const x = a.next[k]; if (x) x[2] = s.size; }
     a.goalAct = a.depth < 4 ? topOf(a.goal) : null;
+    // 2026-12-28 #2003: 会話で数えた申込（節の会話のうち申込まで行った会話・次の駅ごとの同じ数・0 の駅は入れない＝晩の json と quality_daily の detail に入る）
+    a.byConv = { reached: a.reachedConv.size, next: Object.fromEntries([...a.nextReachedConv.keys()].sort().map((k) => [k, a.nextReachedConv.get(k)!.size])) };
   }
   // 読む節: 番も会話も足りる一番細かい上の段（駅も足りなければ駅のまま）
   for (const a of acc.values()) {
@@ -210,7 +212,7 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     a.readKey = cur.key;
   }
   const nodes: MapTreeNode[] = [...acc.values()]
-    .map(({ convSet: _c, goal: _g, nextConv: _n, ...x }) => x)
+    .map(({ convSet: _c, goal: _g, nextConv: _n, reachedConv: _r, nextReachedConv: _nr, ...x }) => x)
     .sort((p, q) => cmp(p.origin, q.origin) || p.depth - q.depth || q.n - p.n || cmp(p.key, q.key));
   const depth: MapTreeDepthFill[] = ([1, 2, 3, 4] as const).map((d) => {
     const xs = nodes.filter((x) => x.depth === d && x.origin === "takeuchi");
@@ -473,6 +475,14 @@ export const MAP_TREE_NODES_COLS = [
   "day", "origin", "key", "branch", "depth", "station", "scene", "ck", "act", "parent", "read_key", "thick",
   "n", "convs", "advanced", "reached", "finished", "ap30", "ap30_n", "next_stations", "next_reply", "goal_act", "v", "map_fp", "is_current", "built_at",
 ] as const;
+/**
+ * 後から足す列（2026-12-28 作業員W1 #2003・統括役 12/28 16時台「答えが来るまでは、会話ごとの申込の数を表の列にせず、晩の json と quality_daily の detail に置いて作ってください。
+ *   答えが「足す」なら、migrate-schema に ADD COLUMN IF NOT EXISTS の1行を足すだけで済む形にしておいてください」）:
+ *   by_conv＝会話で数えた申込（MapTreeNode.byConv）。足す時の1行（当てるのは統括役・竹内さんの OK の後）:
+ *     ALTER TABLE map_tree_nodes ADD COLUMN IF NOT EXISTS by_conv JSONB;  -- 会話で数えた申込（reached＝節の会話のうち申込まで行った会話・next＝次の駅ごと）
+ *   書き手（writeMapTreeNodes）は列があるかを毎晩確かめ、無い晩は行からこの列を外して書く＝列を足した晩から書く（他の直しは要らない）
+ */
+export const MAP_TREE_NODES_OPT_COLS = ["by_conv"] as const;
 /** upsert の鍵（主の鍵と同じ） */
 export const MAP_TREE_NODES_CONFLICT = "day,origin,key";
 export type MapTreeNodeRecord = {
@@ -481,6 +491,8 @@ export type MapTreeNodeRecord = {
   n: number; convs: number; advanced: number; reached: number; finished: number; ap30: number; ap30_n: number;
   next_stations: Record<string, [number, number, number]>; next_reply: Record<string, number>; goal_act: string | null;
   v: string; map_fp: string | null; is_current: boolean; built_at: string;
+  /** 後から足す列（MAP_TREE_NODES_OPT_COLS）。会話で数えた申込が無い節（追客の枝・古い json）は null */
+  by_conv: MapTreeByConv | null;
 };
 /** 追客の枝の晩の json（W2 の書き手・頭は tree.json と同じ v・built_at・mapFp・thinN・thinConvs・nodes は MapTreeNode の配列） */
 export type MapTreeFollowup = { nodes: MapTreeNode[]; thinN: number; thinConvs: number; builtAt: string };
@@ -517,6 +529,7 @@ export function mapTreeNodeRecordsOf(b: Pick<MapTreeBuild, "v" | "nodes" | "thin
     day: o.day, origin: x.origin, key: x.key, branch, depth: x.depth, station: x.station, scene: x.scene, ck: x.ck, act: x.act, parent: x.parent, read_key: x.readKey,
     thick: mapTreeThick(x.n, x.convs, thin.thinN, thin.thinConvs), n: x.n, convs: x.convs, advanced: x.advanced, reached: x.reached, finished: x.finished,
     ap30: x.ap30, ap30_n: x.ap30N, next_stations: x.next, next_reply: x.nextReply, goal_act: x.goalAct, v: b.v, map_fp: b.mapFp, is_current: true, built_at: o.builtAt,
+    by_conv: x.byConv ?? null,
   });
   for (const x of b.nodes) {
     const k = `${x.origin}|${x.key}`;
@@ -548,21 +561,35 @@ export type MapTreeNodesClient = {
 export const mapTreeNodesMissing = (e: { message: string; code?: string } | null | undefined): boolean =>
   !!e && (e.code === "42P01" || e.code === "PGRST205" || /does not exist|could not find the table/i.test(e.message));
 
+/** 列が無い時の誤り（Postgres 42703・PostgREST PGRST204・言葉）＝後から足す列（MAP_TREE_NODES_OPT_COLS）をまだ当てていない。表が無い時の誤りとは別に確かめる（表の確かめの後だけ） */
+export const mapTreeNodesColMissing = (e: { message: string; code?: string } | null | undefined): boolean =>
+  !!e && (e.code === "42703" || e.code === "PGRST204" || /column \S+ does not exist|could not find the '[^']+' column/i.test(e.message));
+
 /**
  * 表に書く（表がある時だけ・無い時は書かずに skipped）。今晩の組を upsert し、前の組（is_current で built_at が今晩より前）は is_current=false にする（消さない）。
- * 書けない時は投げる（黙って0にしない・aix-registry の書き手と同じ）
+ * 後から足す列（MAP_TREE_NODES_OPT_COLS）は列がある晩だけ書く（無い晩は行から外して noCols に名前）。書けない時は投げる（黙って0にしない・aix-registry の書き手と同じ）
  */
-export async function writeMapTreeNodes(sb: MapTreeNodesClient, rows: ReadonlyArray<MapTreeNodeRecord>, builtAt: string, chunk = 500): Promise<{ wrote: number; skipped?: string }> {
+export async function writeMapTreeNodes(sb: MapTreeNodesClient, rows: ReadonlyArray<MapTreeNodeRecord>, builtAt: string, chunk = 500): Promise<{ wrote: number; skipped?: string; noCols?: string[] }> {
   const probe = await sb.from(MAP_TREE_NODES_TABLE).select("day").limit(1);
   if (probe.error) {
     if (mapTreeNodesMissing(probe.error)) return { wrote: 0, skipped: "表 map_tree_nodes がまだ無い" };
     throw new Error(`${MAP_TREE_NODES_TABLE} を読めない: ${probe.error.message}`);
   }
-  for (let i = 0; i < rows.length; i += chunk) {
-    const { error } = await sb.from(MAP_TREE_NODES_TABLE).upsert(rows.slice(i, i + chunk) as unknown[], { onConflict: MAP_TREE_NODES_CONFLICT });
+  const noCols: string[] = [];
+  for (const c of MAP_TREE_NODES_OPT_COLS) {
+    const p = await sb.from(MAP_TREE_NODES_TABLE).select(c).limit(1);
+    if (!p.error) continue;
+    if (mapTreeNodesColMissing(p.error)) { noCols.push(c); continue; }
+    throw new Error(`${MAP_TREE_NODES_TABLE} を読めない（${c}）: ${p.error.message}`);
+  }
+  const put: ReadonlyArray<Record<string, unknown>> = noCols.length
+    ? rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !noCols.includes(k))))
+    : (rows as ReadonlyArray<Record<string, unknown>>);
+  for (let i = 0; i < put.length; i += chunk) {
+    const { error } = await sb.from(MAP_TREE_NODES_TABLE).upsert(put.slice(i, i + chunk) as unknown[], { onConflict: MAP_TREE_NODES_CONFLICT });
     if (error) throw new Error(`${MAP_TREE_NODES_TABLE}: ${error.message}`);
   }
   const { error } = await sb.from(MAP_TREE_NODES_TABLE).update({ is_current: false }).eq("is_current", true).lt("built_at", builtAt);
   if (error) throw new Error(`${MAP_TREE_NODES_TABLE} の前の組: ${error.message}`);
-  return { wrote: rows.length };
+  return noCols.length ? { wrote: rows.length, noCols } : { wrote: rows.length };
 }

@@ -119,7 +119,7 @@ async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string
   const w = await writeMapTreeNodes(sb as unknown as MapTreeNodesClient, recs.rows, builtAt);
   out.push(w.skipped
     ? `表 map_tree_nodes: 書かない（${w.skipped}・晩の json と quality_daily の1行だけ）`
-    : `書いた: map_tree_nodes ${day}（本線 ${recs.rows.length - recs.followup}節・追客の枝 ${recs.followup}節${"why" in fu ? `（${fu.why}）` : ""}${recs.dropped ? `・捨てた節 ${recs.dropped}` : ""}）`);
+    : `書いた: map_tree_nodes ${day}（本線 ${recs.rows.length - recs.followup}節・追客の枝 ${recs.followup}節${"why" in fu ? `（${fu.why}）` : ""}${recs.dropped ? `・捨てた節 ${recs.dropped}` : ""}${w.noCols?.length ? `・まだ無い列は書かない ${w.noCols.join(",")}` : ""}）`);
   // #2012 ②: 枝ごとの判断の当たり（見張りを読めた晩だけ・木と同じ日と作った時刻）
   if (hit) {
     const hr = mapTreeHitQualityRow(hit, day, builtAt);

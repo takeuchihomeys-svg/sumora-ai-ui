@@ -118,7 +118,14 @@ export type MapTreeNode = {
   goalAct: string | null;
   /** 読む節（薄い節は数の足りる上の段の鍵＝元の印「上の段へ戻した」） */
   readKey: string;
+  /** 会話で数えた申込（2026-12-28 作業員W1 #2003・番で数えると同じ会話の往復が重なって申込の割合が高く出る＝会話でも数える〔私の要約〕）。無い木（古い晩・追客の枝）は読む側が番の数に戻す */
+  byConv?: MapTreeByConv;
 };
+/**
+ * 会話で数えた申込（reached＝この節の会話のうち申込まで行った〔結末 won/applied〕会話・next＝次の駅ごとに、その枝を通った会話のうち申込まで行った会話＝0 の駅は入れない）。
+ * 晩の json と quality_daily の detail に入る。表 map_tree_nodes の列 by_conv は竹内さんの OK の後（scripts/lib/map-tree.ts の MAP_TREE_NODES_OPT_COLS・列が無い晩は書かない）
+ */
+export type MapTreeByConv = { reached: number; next: Record<string, number> };
 
 // ─── 4段目の札（2026-12-28 作業員W1・台帳 #2012 ①・竹内さん 12/28 13時台「AIXと返信組み合わせる場面とか ちゃんとそれぞれ把握できるようになってるんかな」・KB 7425f2fc）───
 /** 返信＋AIX の札の頭（同じ番に手打ちの文か直した下書きと、押した AIX の両方＝表の act_kind both）。札は both:<AIX の種類> */

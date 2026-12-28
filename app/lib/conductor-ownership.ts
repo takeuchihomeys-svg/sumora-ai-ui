@@ -245,6 +245,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "station_expect", name: "駅の想定（竹内さん本人の最新の記録から毎朝作る駅の地図の表・STATION_EXPECT_LINE）", owner: "作業員W1", mark: "station_expect" },
   // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行（竹内さん本人の番の木の今の節〔駅→駅:場面→お客様の通〕とその節の本人の一手・今どこ＝route.now の下・scripts/lib/conductor-duty の PART_KEYS_1228）
   { key: "map_tree", name: "地図の木（竹内さん本人の番の木の今の節と本人の一手・MAP_TREE_LINE）", owner: "作業員W1", mark: "map_tree" },
+  // 2026-12-28 作業員W1（#2003）: 逆算の道の1行（今の駅から1手先の駅を k 通り・その先は網の一番太い道で申込まで・竹内さん本人の番の数だけ・道筋＝route.path の下・scripts/lib/conductor-duty の PART_KEYS_1228）
+  { key: "map_tree_routes", name: "逆算の道（竹内さん本人の番の木から今の駅→1手先→申込への道を k 通り・MAP_TREE_ROUTES_LINE）", owner: "作業員W1", mark: "map_tree_routes" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

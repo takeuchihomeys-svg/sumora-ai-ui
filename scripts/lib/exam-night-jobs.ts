@@ -138,6 +138,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   全部の記録の表の後（一手を同じ晩の記録の番に結ぶ）・駅の想定の表のすぐ後。exam-cache/map-tree/tree.json と quality_daily route:map_tree の1行と表 map_tree_nodes（竹内さん 12/28 13時台 OK・当てるのは統括役・表が無い晩は json と1行だけ。W2 の追客の枝の晩の json exam-cache/map-tree/followup.json が同じ晩・同じ地図ならその節も同じ組に入れる＝表の書き手は1か所）。
     //   2026-12-28 #2012 ②: 同じ段で、枝ごとの判断の当たり（本番の見張り line_watch_turns の竹内さん本人の番を木と同じ行に結ぶ・LLM 0）を quality_daily route:map_tree_branch_hit に1日1行
     { name: "地図の木（exam-cache/map-tree/tree.json・quality_daily route:map_tree と route:map_tree_branch_hit・表 map_tree_nodes・#2004・#2012）", args: ["scripts/map-tree-build.ts", "--write"], timeoutMin: 5 },
+    // 2026-12-28 作業員W1（台帳 #2003・統括役 12/28 16時台「quality_daily の名 route:map_tree_routes で良いです。晩の鎖（NIGHT_JOBS）にも入れてください。置く順は地図の木の後です」）:
+    //   逆算の道の物差し（会話を1つずつ外して木を作り直し、竹内さん本人の番ごとに道を k=1〜5 通り出して、実際の1手先・2手先が道に入るかを数える・駅の段だけの道と並べる・LLM 0・
+    //   表 conductor_turn_vectors の要る列だけを読む・読むのも書くのも JST 22〜8時だけ＝台本の nightWriteOk）。quality_daily route:map_tree_routes に1日1行（value＝k=3 の1手先の入る割合）。
+    //   地図の木のすぐ後（同じ晩の表の行で数える）。12/28 の手元の写し 1578行で約22秒
+    { name: "逆算の道の物差し（quality_daily route:map_tree_routes・#2003）", args: ["scripts/map-tree-routes-cover.ts", "--write"], timeoutMin: 5 },
     // 2026-12-28 統括役（#2005 (4)）: 細分化の点検3つ（上の照らしの json を読む・束 12/28 晩: 駅の想定の表と地図の木の後に並べた＝「設計知見を葉に結ぶ → 駅の想定の表 → 地図の木」を崩さない・穴の集め口 gap-intake と問いの口 owner-question-intake より前＝同じ晩の数で問いを作る）
     ...subdivideNightSteps(jsonPath, o.nowMs ?? Date.now()),
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },

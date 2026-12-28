@@ -1,0 +1,74 @@
+// scripts/map-tree-routes-cover.ts — 逆算の道（#2003・app/lib/map-tree-routes.ts）の物差しを竹内さん本人の番の表から数える（夜の鎖・LLM 0・本文なし・会話 id は書かない）
+//
+// 2026-12-28 作業員W1（台帳 #2003・統括役 12/28 16時台「quality_daily の名 route:map_tree_routes で良いです。晩の鎖（NIGHT_JOBS）にも入れてください。置く順は地図の木の後です」）:
+//   読む: 地図の木（scripts/map-tree-build.ts）と同じ表と列（conductor_turn_vectors の要る列だけ・writer＝takeuchi・本文・situation・埋め込みは読まない・会話は頭8字にして持つ）。
+//         DB は JST 22〜8時だけ読む（昼は --rows=<jsonl> の写しで確かめる＝昼の全件読みをしない決まり）。
+//         一手は結ばない（道は駅・場面・お客様の通と次の駅だけで決まる＝木の1〜3段目は一手に依らない・全部の記録の大きなファイルを読まない）。
+//   数える: 会話を1つずつ外して木を作り直し、外した会話の番ごとに道を k=1〜5 通り出して、実際の次の駅（1手先）と2手先が道に入るか（scripts/lib/map-tree-routes-cover.ts）。
+//         素朴な基準（駅の段だけの道）と、木の当てはまり（buildMapTree の fit.next2・1つだけ予想）を同じ行に並べる。
+//   書く: --write       … quality_daily の1日1行（metric route:map_tree_routes・scope all・value＝k=3 の1手先の入る割合・n＝道のある番・detail＝k ごとの数）。
+//                        JST 22〜8時の外は書かない（昼の書き込みをしない決まり）
+//         --json=<path> … 数の json だけをその場所へ（会話 id も本文も入らない・DB には書かない）
+// 実行: npx tsx --env-file=.env.local scripts/map-tree-routes-cover.ts [--rows=<jsonl>] [--write] [--json=<path>] [--k-max=5] [--thin-convs=3] [--quiet]
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
+import { buildMapTree } from "./lib/map-tree";
+import { MAP_TREE_ROUTES_METRIC, mapTreeRoutesCoverLinesOf, mapTreeRoutesCoverOfRows, mapTreeRoutesCoverQualityRow, type MapTreeFit2Ref } from "./lib/map-tree-routes-cover";
+import { MAP_TREE_TABLE_COLS, mapTreeRowsOf, mapVersionOf, type MapTreeTableRow } from "./map-tree-build";
+import { MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
+import { MAP_TREE_ROUTES_K_MAX } from "../app/lib/map-tree-routes";
+import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
+import { stationExpectMapFpOf } from "../app/lib/station-expect";
+import { nightWriteOk } from "./station-expect-build";
+
+const readJsonl = <T>(p: string): T[] => readFileSync(p, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l) as T);
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+  const has = (k: string) => argv.includes(`--${k}`);
+  const nowMs = Date.now();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  const sb = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
+  const rowsPath = arg("rows");
+  let table: MapTreeTableRow[];
+  if (rowsPath) table = readJsonl<MapTreeTableRow>(rowsPath);
+  else {
+    if (!sb) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）・昼は --rows=<jsonl> の写しで");
+    if (!nightWriteOk(nowMs)) throw new Error("昼（JST 9〜22時）は表を全部読まない: --rows=<jsonl> の写しを渡す");
+    const sel: string = MAP_TREE_TABLE_COLS.join(", ");
+    table = await fetchAllRows<MapTreeTableRow>((a, z) => sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<MapTreeTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  }
+  const thinConvs0 = Number(arg("thin-convs", String(MAP_TREE_THIN_CONVS)));
+  const thinConvs = Number.isFinite(thinConvs0) && thinConvs0 >= 1 ? thinConvs0 : MAP_TREE_THIN_CONVS;
+  const kMax0 = Number(arg("k-max", String(MAP_TREE_ROUTES_K_MAX)));
+  const { rows } = mapTreeRowsOf(table, []);
+  const mapFp = stationExpectMapFpOf(ROUTE_NODES, MAIN_ROUTE);
+  const t0 = Date.now();
+  const c = mapTreeRoutesCoverOfRows(rows, { nowMs, thinN: MAP_TREE_THIN_N, thinConvs, mapFp, kMax: Number.isFinite(kMax0) ? kMax0 : MAP_TREE_ROUTES_K_MAX });
+  const ms = Date.now() - t0;
+  const n2 = buildMapTree(rows, { thinN: MAP_TREE_THIN_N, thinConvs, mapVersion: mapVersionOf(table, null), mapFp }).fit.next2;
+  const fit2: MapTreeFit2Ref = { naive: n2.naive.pct, treeDirect: n2.treeDirect.pct, treeChain: n2.treeChain.pct, n: n2.naive.n };
+  if (!has("quiet")) {
+    for (const l of mapTreeRoutesCoverLinesOf(c, fit2)) console.log(l);
+    console.log(`- 読んだ行 ${table.length}（${rowsPath ? "写し" : "DB"}）・数えにかかった時間 ${ms}ms`);
+  }
+  const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
+  const builtAt = new Date(nowMs).toISOString();
+  const row = mapTreeRoutesCoverQualityRow(c, day, builtAt, { src: { rows: rowsPath ? "file" : "db", writer: "takeuchi", table: table.length, thinN: MAP_TREE_THIN_N, thinConvs }, fit2 });
+  const out = arg("json");
+  if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(row.detail)); console.log(`書いた: ${out}`); }
+  if (has("write")) {
+    if (!sb) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
+    if (!nightWriteOk(nowMs)) { console.log("書かない: JST 22〜8時の外（昼の書き込みをしない決まり）"); return; }
+    const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
+    if (error) throw new Error(`quality_daily ${MAP_TREE_ROUTES_METRIC}: ${error.message}`);
+    console.log(`書いた: quality_daily ${day} ${MAP_TREE_ROUTES_METRIC}（k=3 の1手先 ${row.value ?? "—"}%・道のある番 ${row.n}・${JSON.stringify(row.detail).length}字）`);
+  }
+}
+
+if (process.argv[1] && /map-tree-routes-cover\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) {
+  main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
+}

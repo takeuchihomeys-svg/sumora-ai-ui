@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { MAP_TREE_SNAPSHOT } from "../map-tree-snapshot";
 import { MAP_TREE_METRIC, MAP_TREE_V } from "../map-tree-key";
 import { mapTreeOf } from "../map-tree-read";
-import { MAP_TREE_CACHE_NG_MS, MAP_TREE_CACHE_OK_MS, MAP_TREE_TIMEOUT_MS, mapTreeExamRun, mapTreeNow, mapTreeWarm, resetMapTreeCache, type MapTreeClient } from "../map-tree-server";
+import { MAP_TREE_CACHE_NG_MS, MAP_TREE_CACHE_OK_MS, MAP_TREE_TIMEOUT_MS, mapTreeExamRun, mapTreeNow, mapTreeUsed, mapTreeWarm, resetMapTreeCache, type MapTreeClient } from "../map-tree-server";
 import { STATION_EXPECT_CACHE_NG_MS, STATION_EXPECT_CACHE_OK_MS, STATION_EXPECT_TIMEOUT_MS, stationExpectMapFpNow } from "../station-expect-server";
 import { BRAIN_CLOCKS } from "../brain-clocks";
 
@@ -52,6 +52,20 @@ async function main() {
     mapTreeWarm({ env: {}, client, nowMs: () => T0 });
     assert.equal(await mapTreeNow({ env: {}, client, nowMs: () => T0 }), null);
     assert.equal(calls.from, 0, "off は DB を読まない");
+  }
+  // 2026-12-28 #2003: 逆算の道（MAP_TREE_ROUTES_LINE）だけ on でも木を読む（同じ1行・同じ置き時間）。どちらも off は読まない
+  {
+    assert.deepEqual([mapTreeUsed({}), mapTreeUsed(ON), mapTreeUsed({ MAP_TREE_ROUTES_LINE: "on" }), mapTreeUsed({ MAP_TREE_LINE: "off", MAP_TREE_ROUTES_LINE: "off" })], [false, true, true, false]);
+    resetMapTreeCache();
+    const { calls, client } = mkClient(async () => ({ data: [{ detail: goodTree(T0 - 3_600_000) }], error: null }));
+    const RT = { MAP_TREE_ROUTES_LINE: "on" };
+    mapTreeWarm({ env: RT, client, nowMs: () => T0 });
+    const r = await mapTreeNow({ env: RT, client, nowMs: () => T0 });
+    assert.ok(r && r.ok && r.tree && r.tree.nodes.size === 4, "逆算の道だけ on でも読める");
+    assert.equal(calls.from, 1, "先に始めた読みを待つ（読みは1回）");
+    resetMapTreeCache();
+    const ex = await mapTreeNow({ env: { ...RT, LLM_TEST_MODE: "deepseek-all" }, client, nowMs: () => T0 });
+    assert.ok(ex && ex.ok && ex.cached && calls.from === 1, "試験の回は写し（DB を読まない）");
   }
   // 試験の回: DB を読まず写し（時刻を見ない）・warm も何もしない
   {

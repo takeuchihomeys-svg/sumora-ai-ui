@@ -67,7 +67,9 @@ const NUM_KEYS = ["n", "convs", "advanced", "reached", "finished", "ap30", "ap30
 const okNode = (x: unknown): x is MapTreeNode => isObj(x) && typeof x.key === "string" && typeof x.station === "string" && [1, 2, 3, 4].includes(x.depth as number)
   && (x.origin === "takeuchi" || x.origin === "polished_staff") && isStrOrNull(x.parent) && isStrOrNull(x.act) && isStrOrNull(x.ck) && isStrOrNull(x.scene)
   && NUM_KEYS.every((k) => isNum(x[k])) && isObj(x.next) && Object.values(x.next).every(okTriple)
-  && isObj(x.nextReply) && Object.values(x.nextReply).every(isNum) && isStrOrNull(x.goalAct) && typeof x.readKey === "string";
+  && isObj(x.nextReply) && Object.values(x.nextReply).every(isNum) && isStrOrNull(x.goalAct) && typeof x.readKey === "string"
+  // 2026-12-28 #2003: 会話で数えた申込（無い木＝古い晩・追客の枝は読める・ある時は形を確かめる）
+  && (x.byConv === undefined || (isObj(x.byConv) && isNum(x.byConv.reached) && isObj(x.byConv.next) && Object.values(x.byConv.next).every(isNum)));
 /** 節の形の確かめ（読む時・表 map_tree_nodes に入れる追客の枝の晩の json を読む時の同じ物・2026-12-28 #2004 ⑦） */
 export const mapTreeNodeOk: (x: unknown) => x is MapTreeNode = okNode;
 const okBest = (x: unknown): x is MapTreeBestPath => isObj(x) && typeof x.from === "string" && Array.isArray(x.path) && x.path.every((p) => typeof p === "string") && isNum(x.steps) && isNum(x.p);

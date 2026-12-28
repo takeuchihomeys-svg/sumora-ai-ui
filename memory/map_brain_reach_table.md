@@ -340,3 +340,22 @@ on の前に要る物:
 
 12/28 昼の数: 本番の木（1578行）は厚い節 161。試験の写し（問題の会話を除く・443行/150会話）は厚い節 47（駅 7・駅:場面 19・通 14・一手 7）＝薄い（本番の約3分の1）。
 作り物の記録で読むと、置いた番 1194 のうち 1193 番に1行が出る（読めた段 3段目 953・2段目 163・1段目 77・長さの中央 220字・最長 290字）。
+
+### 逆算の道の1行をつないだ（#2003・12/28 夕・MAP_TREE_ROUTES_LINE 既定 off・作業員W1・LLM 0・試験は積んでいない）
+
+統括役 12/28 16時台の答えのとおり（私の要約）: スイッチ名は MAP_TREE_ROUTES_LINE（既定 off）・つなぐのは route-map-extras の1行だけ・brain-core は触らない・
+物差しは quality_daily `route:map_tree_routes` で晩の鎖の地図の木の後・map_tree_nodes の列は竹内さんの答え待ち（それまで会話ごとの数は晩の json と quality_daily の detail に置く）。
+
+| 所 | 中身 |
+|---|---|
+| 道を並べる | app/lib/map-tree-routes.ts の mapTreeRoutesAt。今の番から1手先の駅を k=3 通り（木の今の節の一番多い次の駅＝木の1つ目〔駅より細かい節の時だけ〕＋駅の段の次の駅で埋める・同じ駅は1つ・終わり〔失注・止まり・まだ〕は道にしない・申込は1手の道）。その先は網の一番太い道（mapTreeBestFrom）で申込まで |
+| 1行 | mapTreeRoutesLineOf。道ごとに 1手先の割合・番と会話・その会話が実際に申込まで行った数、網の道と網の割合の積、最後に今の駅の実際の申込の割合（道の積を高い見込みと読み違えない）。どの道で進めるかはブレインが会話を読んで決める（数だけ・勧めない）・300字まで（後ろの道から網の道を外す→後ろの道を落とす）。駅の想定の1行が同じ番に出る時は1手先の割合を外す。木の1行の後に足す |
+| 会話で数えた申込 | 木の節に byConv（reached＝節の会話のうち申込まで行った会話・next＝次の駅ごと）。版は map-tree@2 のまま（無い古い木は「番」で書く）。表 map_tree_nodes の列 by_conv は ADD COLUMN の1行だけで書き始める形（書き手が列の有無を毎晩確かめる・当てるのは竹内さんの OK の後） |
+| 読む | 木の読み（map-tree-server）は MAP_TREE_LINE か MAP_TREE_ROUTES_LINE のどちらかが on の時（mapTreeUsed）。読みの根拠「木の節の読み:」は1つ |
+| 印 | material_marks `map_tree_routes`（出した道の数 1〜5）・落とした時は `map_tree_routes_dropped`・読みの時間は木と同じ digest `mtt` |
+| 物差し | scripts/map-tree-routes-cover.ts（純関数 scripts/lib/map-tree-routes-cover.ts）。会話を1つずつ外して木を作り直し、竹内さん本人の番ごとに道を k=1〜5 通り出して、実際の1手先・2手先が道に入るか。駅の段だけの道と、木の当てはまり（fit.next2・1つだけ予想）を並べる。晩の鎖の地図の木のすぐ後に `--write` |
+| 名簿 | switch-stage `MAP_TREE_ROUTES_LINE`（既定 off）・conductor-ownership と part-reach（fact）の `map_tree_routes`・conductor-duty（route.path の下）・map-axis-table・exam-snapshot-need・interest-leaf の ROUTE_EXTRA_MARKS |
+
+12/28 夕の数（手元の写し 1578行・会話 198・当てはまる番 945・道あり 944）: 1手先が道に入る k=1 40.9%（駅の段だけ 36%）・k=3 77.6%（76.5%）・k=5 95.2%（95.2%）。
+2手先（1手先が当たった道の網の2手目）k=3 12.1%・2手先の駅（どれかの道の2手目）21.1%。木の当てはまりの2手先（1つだけ予想）は 素朴 29.9%・木で直接 26.1%・木で1手先から 24.4%（598番）。
+＝網の道は「申込への一番太い道」で、実際の2手先の予想ではない（2手目は1つだけの予想より当たらない）。木の1つ目が効くのは k=1（+4.9）で、k=3 では +1.1。
