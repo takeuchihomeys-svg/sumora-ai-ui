@@ -1084,4 +1084,17 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "お客様が春ごろと季節で入居時期を言った時は何月から何月か", gold: ["aaf10c65"], scene: "conditions", from: "decision-1228c" },
   { q: "来年の春の入居は何月とみるか", gold: ["aaf10c65"], from: "decision-1228c" },
   { q: "季節の3か月", gold: ["aaf10c65"], ho: true, from: "decision-1228c" },
+  // 2026-12-28 統括役（竹内さんへの選択式 7回目の決め 3本と前倒しの決め・17時台・決めを記録したら問いを足す CLAUDE.md の手順 ⑥）
+  { q: "第三希望まで言ったお客様で、第三希望の物件を探すのはどの時か", gold: ["d95ead4e"], from: "decision-1228e" },
+  { q: "第一と第二の送れる物件が何件より少ない時に第三希望へ進むか", gold: ["d95ead4e"], from: "decision-1228e" },
+  { q: "第一＋第二で5件未満の時だけ", gold: ["d95ead4e"], ho: true, from: "decision-1228e" },
+  { q: "第二希望が要確認で探せない時に第三希望を探すか", gold: ["3ead658a"], from: "decision-1228e" },
+  { q: "第二希望の場所が読めない時は第二を飛ばして第三希望へ進むか", gold: ["3ead658a"], from: "decision-1228e" },
+  { q: "第三へ進まず次のお客さんへ", gold: ["3ead658a"], ho: true, from: "decision-1228e" },
+  { q: "map_tree_nodes に会話ごとの申込の見込みの列を足してよいか", gold: ["008d55cd"], from: "decision-1228e" },
+  { q: "逆算の道で使う申込の数の見込みは地図の木の表のどこに置くか", gold: ["008d55cd"], from: "decision-1228e" },
+  { q: "地図の木の表に列を1つ足す OK", gold: ["008d55cd"], ho: true, from: "decision-1228e" },
+  { q: "予定の時刻を待たずに準備ができた物から出すか", gold: ["6203424b"], from: "decision-1228e" },
+  { q: "push や選択式は決めた時刻まで待つか", gold: ["6203424b"], from: "decision-1228e" },
+  { q: "まえだおしでやっていく", gold: ["6203424b"], ho: true, from: "decision-1228e" },
 ];
