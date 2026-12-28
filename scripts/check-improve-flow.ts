@@ -66,7 +66,7 @@ import { nightCapUsd } from "./lib/exam-cost-gate"; // 2026-12-24 W2: 晩の上�
 import { readAppFiles, regionDeclsOf, regionMisses, functionRegionOfVercelId, noCtxOfTable, readNoCtxSeen } from "./lib/settings-reach"; // 2026-12-23 作業員W2（#1481）: 書いた設定が本番で効いているか
 // 2026-12-24 作業員W2（#1628・KB e6d3fb79・fb274b38）: 試験のブレインの考え方の7つの原則の数の元（正本 exam-thinking-canon.ts）
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, forecastFact, decisionProblemFact, retiredFact, foundationFact, qualityFact, ledgerAttachFact, autoStageFact, missesToProblemsFact, st2ThoughtsScoredFact, st2MissesBackFact, type St2ThoughtRow, type St2ExamPredRow, type ExamThinkingFacts, type PrincipleFact, type SourceRaw, type SourceSpec, type ExamPrincipleKey, type ExamPdcaCheckKey, type ChainRaw } from "./lib/exam-thinking-canon";
-import { patternBookFact, patternBookMetrics, type PatternMetricRow } from "./lib/pattern-book"; // 2026-12-28 統括役（#1601・KB c172733e）: 原則7 の数の元＝型の帳面
+import { patternBookFact, patternBookMetrics, closedGapsWithoutFourPoints, type PatternMetricRow } from "./lib/pattern-book"; // 2026-12-28 統括役（#1601・KB c172733e）: 原則7 の数の元＝型の帳面
 import { nightZeroCostSteps, nightKeyOf } from "./lib/exam-night-jobs"; // 2026-12-25 作業員W2（#1688 の見張り）: 数の元の書き手が今の晩の鎖のどこにいるか
 import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-12-24 作業員W2（#1625）: 原則5の正の額（控えの差）
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
@@ -485,11 +485,11 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]> } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length };
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs) };
 }
 
 /** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
@@ -1213,6 +1213,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     decisionFloating,
     headRules,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
+    gapFourPoints: pillarLedger?.gapFourPoints ?? null, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点
     threads,
     workers,
     metrics,

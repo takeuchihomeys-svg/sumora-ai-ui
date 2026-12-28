@@ -52,6 +52,7 @@ import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLO
 import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
 import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
+import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括役（#1601 ②・KB c172733e）: 見つけた穴を閉じる時の4点の門
 import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 
 export type FlowState = "ok" | "bad" | "unknown";
@@ -123,6 +124,8 @@ export type FlowFacts = {
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
+  /** 見つけた穴（found_gap）を閉じる時の4点の門（#1601 ②・pattern-book の closedGapsWithoutFourPoints）。読めなければ null */
+  gapFourPoints?: GapFourPointsFacts | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -1143,6 +1146,26 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const req = xs.filter((r) => r.origin === "owner_request").length;
       const late = xs.filter((r) => r.why === "数待ちの期限切れ").length;
       return { state: "bad", why: `根拠の無い閉じ（済みの線の後・7日）${xs.length}本（竹内さんの頼み ${req}本${late ? `・数待ちの期限切れ ${late}本` : ""}・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す${extra ? `（${extra}）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-28 統括役（#1601 ②・柱8・KB c172733e ③・ad2e9dd9・158e9ef0）: 見つけた穴を閉じる時の4点の門。
+    //   実物（12/28 11時）: 7日に閉じた見つけた穴 90本のうち人が閉じた 45本に、4点（なぜ3段・見つからなかった訳・同じ型の数・見張り）も型の印も 0本。
+    //   読み方と数え方の決まりと試験は scripts/lib/pattern-book.ts（fourPointsOf・closedGapsWithoutFourPoints）・scripts/lib/__tests__/pattern-book.test.ts。
+    //   8つの部品（MECHANISM_PARTS・P0 4b0a6d3c の「完全」の線）には入れない（部品の決めは竹内さんの P0・ここは柱8 #1601 の門）
+    id: "found_gap_four_points",
+    label: "見つけた穴（found_gap）を閉じる時に4点（なぜ3段・見つからなかった訳・同じ型の数・見張り）がある（線 12/28 12時の後・7日に人が閉じた物で4点の無い閉じが 0）",
+    must: "見つけた穴の行を on／done にする前に、next_step に「4点: なぜ=①…②…③… ／ 見つからなかった訳=… ／ 同じ型の数=… ／ 見張り=…」の1行を書く。型の帳面（scripts/lib/pattern-book.ts）にある型なら「型: T<n>」でよい（帳面の行が4点を持つ）。点検や見張りの台本が自分で閉じた行は数えない",
+    owner: "統括役（#1601）",
+    next: "4点の無い閉じは持ち主に戻す: 4点の1行を書くか、型の帳面に型を足して「型: T<n>」を書く。書けない時は段を testing に戻す",
+    kb: ["c172733e", "ad2e9dd9", "158e9ef0"],
+    ledgerItem: 1601,
+    judge: (f) => {
+      const g = f.gapFourPoints;
+      if (!g) return { state: "unknown", why: "台帳を読めなかった" };
+      const extra = [g.viaType ? `型の印で足りた ${g.viaType}本` : "", g.auto ? `点検の自動の閉じ ${g.auto}本は数えない` : "", g.before ? `線の前の4点の無い閉じ ${g.before}本は数だけ` : ""].filter(Boolean).join("・");
+      if (!g.bad.length) return { state: "ok", why: `線の後に人が閉じた見つけた穴はどれも4点がある（4点あり ${g.ok}本${extra ? `・${extra}` : ""}）` };
+      return { state: "bad", why: `4点の無い閉じ ${g.bad.length}本（${head(g.bad.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 18)}〔無い: ${r.missing.join("・")}〕`), 4)}）＝持ち主に戻して4点を書く${extra ? `（${extra}）` : ""}` };
     },
   },
   {

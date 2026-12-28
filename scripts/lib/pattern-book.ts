@@ -25,6 +25,7 @@
 //   分野は app/lib/ledger-area-dict.ts の正式の名前で書く。試験 scripts/lib/__tests__/pattern-book.test.ts の自己点検が形を止める。
 
 import type { PrincipleFact, PrincipleSub } from "./exam-thinking-canon";
+import { isPillarTitle, closedAtOf, type PillarLedgerRow } from "./pillar-intake"; // 2026-12-28 統括役（#1601 ②）: 見つけた穴の閉じの門（柱の行・閉じた時刻の正本）
 
 export type PatternHow =
   /** quality_daily の今ある物差し。writer＝その物差しを書く台本（T8: 書き手の鎖が無い物差しを当てない）。scope の既定は all。dir＝良くなる向き。ratio＝value/n で比べる（数が分母と一緒に動く物） */
@@ -452,4 +453,114 @@ export function patternBookFact(rows: readonly PatternMetricRow[], o: { nowMs: n
     missing: null,
     activity: { n: freshPairs.length, days: 7, ja: "新しく当てた分野" },
   };
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 見つけた穴（found_gap）を閉じる時の4点の門（#1601 ②・KB c172733e ③・ad2e9dd9・158e9ef0）
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// 2026-12-28 統括役（#1601 ②・柱8）: 台帳の題「found_gap を閉じる時は なぜ3段・なぜ見つからなかったか・同じ型を全体で数えた数・見張りの1行 を必須にし」の門。
+//   実物（12/28 11時・本番の台帳）: 7日に on／done にした見つけた穴 90本のうち、点検や見張りの台本が自分で閉じた物 45本・人が閉じた物 45本。
+//   人が閉じた 45本に4点（または型の印）があった物は 0本、「なぜ」の語があった物も 2本だけ＝直した事と数だけで閉じ、型にならないまま同じ穴が別の所で繰り返す。
+//
+// 理解の書面（4点・絶対ルール 8）:
+//   ① 形＝合流の前の門。見つけた穴の行は、どの道で閉じても（作業員の報告・統括役の手・竹内さんの答え）「閉じた」に合流する。その合流の前で4点を見る。
+//      分かれ道: 型の帳面にある型の印（型: T<n>）がある行は、帳面の行が4点（why 3段・missedWhy・domains・guard）を持つので足りる／無ければ最後の「4点:」の行を読む。
+//   ② 前提。入口＝持ち主が on／done にする前に next_step に1行書く。出口＝毎朝と3時間ごとの流れの点検の行 found_gap_four_points（赤なら持ち主に戻す）。
+//      例外: 点検や見張りの台本が自分で閉じた行（AUTO_GAP_CLOSE_RE）は数えない（人が掘っていない・型は元の点検の側にある）。
+//      線（FOUR_POINTS_LINE_SINCE）より前の閉じは before に数だけ出す（後から赤を積まない・#1838 の済みの線と同じ）。柱の行・dropped・見つけた穴でない行は見ない。
+//   ③ 入れ物。next_step（文字の欄）は1行に4つの名と中身を持てる。型の帳面の行は4点を持つので、型の印で足りる。DDL は要らない。
+//   ④ 言い直し（私の要約）: 見つけた穴を閉じる時は、なぜ起きたか（3段）・なぜ今まで見つからなかったか・同じ型が全体でいくつあるか・これから何が見張るか、
+//      の4つを書いてから閉じる。型の帳面にある型なら、その型の印でよい。
+//
+// 書き方（next_step の1行・区切りは全角の「／」）:
+//   4点: なぜ=①…②…③… ／ 見つからなかった訳=… ／ 同じ型の数=… ／ 見張り=…
+//   型の帳面にある型なら: 型: T<n>
+
+/** 4点の門の始まり（2026-12-28 12:00 JST）。これより前の4点の無い閉じは before に数だけ出す */
+export const FOUR_POINTS_LINE_SINCE = Date.parse("2026-12-28T03:00:00Z");
+export const FOUR_POINT_LABELS = ["なぜ", "見つからなかった訳", "同じ型の数", "見張り"] as const;
+export type FourPointLabel = (typeof FOUR_POINT_LABELS)[number];
+/** 点検・見張りの台本が自分で閉じた印（各台本が next_step に書く文。台本が文を変えたら試験 pattern-book.test が止める） */
+export const AUTO_GAP_CLOSE_RE = /点検で(?:緑に戻った|線が届いた|線の下に戻った)（|の退役の見張りで|夜の数え・#1881|連携の切れの輪\]/;
+/** 中身の無い印 */
+const EMPTY_POINT_RE = /^(?:なし|無し|ない|無い|未|まだ|-|—|―|ー|？|\?|…)$/;
+const TYPE_MARK_RE = /型[:：]\s*(T\d+)(?!\d)/g;
+const FOUR_HEAD_RE = /4点[:：]/;
+
+const filled = (s: string | undefined) => { const v = (s ?? "").trim(); return v.length >= 2 && !EMPTY_POINT_RE.test(v); };
+const labelOf = (name: string): FourPointLabel | null => {
+  const n = name.replace(/\s+/g, "");
+  if (n.includes("見つから")) return "見つからなかった訳"; // 「なぜ見つからなかったか」も（「なぜ」より先に見る）
+  if (n.startsWith("なぜ")) return "なぜ";
+  if (n.startsWith("同じ型")) return "同じ型の数";
+  if (n.startsWith("見張り")) return "見張り";
+  return null;
+};
+/** なぜ3段: ①②③ が順にあり、各段に2字以上の中身 */
+const whyFilled = (s: string) => {
+  const i1 = s.indexOf("①"), i2 = s.indexOf("②"), i3 = s.indexOf("③");
+  if (i1 < 0 || i2 < i1 || i3 < i2) return false;
+  return [s.slice(i1 + 1, i2), s.slice(i2 + 1, i3), s.slice(i3 + 1)].every((x) => filled(x));
+};
+
+export type FourPointsRead = { ok: boolean; viaType: string | null; missing: FourPointLabel[] };
+
+/** next_step から4点を読む（純）。型の帳面にある型の印があれば足りる／無ければ最後の「4点:」の行（書き直した時は後の行） */
+export function fourPointsOf(nextStep: string | null | undefined, book: readonly PatternEntry[] = PATTERN_BOOK): FourPointsRead {
+  const s = nextStep ?? "";
+  const keys = new Set(book.map((p) => p.key));
+  for (const m of s.matchAll(TYPE_MARK_RE)) if (keys.has(m[1])) return { ok: true, viaType: m[1], missing: [] };
+  const lines = s.split(/\r?\n/).filter((l) => FOUR_HEAD_RE.test(l));
+  const last = lines[lines.length - 1];
+  if (last == null) return { ok: false, viaType: null, missing: [...FOUR_POINT_LABELS] };
+  const body = last.slice(last.search(FOUR_HEAD_RE) + 3);
+  const got = new Map<FourPointLabel, string>();
+  for (const part of body.split("／")) {
+    const m = part.match(/^\s*([^=＝]+?)\s*[=＝]([\s\S]*)$/);
+    const label = m ? labelOf(m[1]) : null;
+    if (m && label) got.set(label, m[2].trim());
+  }
+  const missing = FOUR_POINT_LABELS.filter((l) => {
+    const v = got.get(l);
+    if (v == null) return true;
+    if (l === "なぜ") return !whyFilled(v);
+    if (l === "同じ型の数") return !/\d/.test(v); // 0本も数（数えた事が分かる）
+    return !filled(v);
+  });
+  return { ok: missing.length === 0, viaType: null, missing };
+}
+
+export type GapCloseRow = Pick<PillarLedgerRow, "id" | "stage" | "origin" | "title" | "owner" | "next_step" | "done_at" | "progress_at" | "updated_at">;
+export type GapFourPointsFacts = {
+  /** 線の後・days 日以内に人が閉じた見つけた穴で、4点の無い物（新しい順） */
+  bad: Array<{ id: number; title: string; owner: string | null; missing: FourPointLabel[] }>;
+  /** 4点のある閉じ（型の印で足りた物を含む） */
+  ok: number;
+  /** うち型の帳面の型の印で足りた数 */
+  viaType: number;
+  /** 点検・見張りの台本が自分で閉じた数（数えない） */
+  auto: number;
+  /** 線より前（days 日以内）に人が閉じた、4点の無い物の数（数だけ） */
+  before: number;
+};
+
+/** days 日以内に on／done にした見つけた穴（found_gap・柱の行は除く）の4点の門（純・閉じた時刻は pillar-intake の closedAtOf と同じ） */
+export function closedGapsWithoutFourPoints(rows: readonly GapCloseRow[], nowMs: number, o: { days?: number; sinceMs?: number; book?: readonly PatternEntry[] } = {}): GapFourPointsFacts {
+  const from = nowMs - (o.days ?? 7) * D;
+  const since = o.sinceMs ?? FOUR_POINTS_LINE_SINCE;
+  const book = o.book ?? PATTERN_BOOK;
+  const out: GapFourPointsFacts = { bad: [], ok: 0, viaType: 0, auto: 0, before: 0 };
+  for (const r of rows) {
+    if (r.origin !== "found_gap" || (r.stage !== "on" && r.stage !== "done") || isPillarTitle(r.title)) continue;
+    const t = closedAtOf(r);
+    if (!Number.isFinite(t) || t < from) continue;
+    if (AUTO_GAP_CLOSE_RE.test(r.next_step ?? "")) { out.auto++; continue; }
+    const fp = fourPointsOf(r.next_step, book);
+    if (fp.ok) { out.ok++; if (fp.viaType) out.viaType++; continue; }
+    if (t < since) { out.before++; continue; }
+    out.bad.push({ id: r.id, title: r.title ?? "", owner: r.owner, missing: fp.missing });
+  }
+  out.bad.sort((a, b) => b.id - a.id);
+  return out;
 }
