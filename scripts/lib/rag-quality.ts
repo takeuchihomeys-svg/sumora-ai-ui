@@ -25,6 +25,7 @@
 //   引く段（RPC の並び）だけを測る＝下の RAG_QUALITY_SPECS の note に書いた。
 import { safeSlice } from "../../app/lib/safe-slice";
 import { inferTpoHint } from "../../app/lib/tpo-hint";
+import { filterKnowledgeByState } from "../../app/lib/brain-rag-state-filter";
 import type { QualityDailyScope } from "./quality-daily-scope";
 
 export type RagName = "knowledge" | "reply_examples" | "aix_examples";
@@ -59,10 +60,10 @@ export type RagSpec = {
 };
 export const RAG_QUALITY_SPECS: Readonly<Record<RagName, RagSpec>> = {
   knowledge: {
-    name: "knowledge", label: "ナレッジ（ブレイン）", rpc: "match_reply_knowledge", k: 12, fetch: 12, goldFetch: 50, goldBy: "rpc", line: null, gold: "reply", leak: "none",
+    name: "knowledge", label: "ナレッジ（ブレイン）", rpc: "match_reply_knowledge", k: 12, fetch: 30, goldFetch: 50, goldBy: "rpc", line: null, gold: "reply", leak: "conversation",
     measure: "表の全部の中で竹内さんの文に一番近い行が本番の上位12に入ったか",
     from: "app/lib/brain-core.ts",
-    note: "ブレインの今回の発言の層（isFreshLayer・上位12・重要度8以上・boost_state＝TPO）。BRAIN_RAG_STATE_FILTER は既定 off の形。ナレッジの行は会話に結べない＝漏れの守りなし",
+    note: "ブレインの今回の発言の層（isFreshLayer・上位12・重要度8以上・boost_state＝TPO）。BRAIN_RAG_STATE_FILTER（段階で読む・コードの既定 all）が on の時は 30本→段階の違う行を落とす→上位12・off は 12本＝30本の頭。晩は 30本を1回引いて on と off の両方を数える（主は本番の段・もう一方は detail.extra）。全体分析の層（戦略の無い会話・上位30）は測らない。漏れの守りは行の source_example_id（作った元の手本）の会話で見る（元の分からない行は残す）",
   },
   reply_examples: {
     name: "reply_examples", label: "返信の手本（書き手）", rpc: "match_reply_examples", k: 8, fetch: 24, goldFetch: 50, goldBy: "pool", line: 0.5, gold: "reply", leak: "conversation",
@@ -144,7 +145,7 @@ export function ragGoldTextOf(text: string | null | undefined, minLen = 8): stri
 
 // ─── 1番の採点（㋑ 決められない番を外れに入れない） ─────────────────────────────────
 /** sim＝並べる近さ（本番の行は本番の問いへの近さ・正解の候補は竹内さんの文への近さ）。lineSim＝線を当てる近さ（省く＝sim・pool の正解の候補は本番の問いへの近さ） */
-export type RagRow = { id: string; sim: number; conv?: string | null; lineSim?: number };
+export type RagRow = { id: string; sim: number; conv?: string | null; lineSim?: number; /** 行を作った時刻（その時にあった行だけで数える時） */ atMs?: number | null };
 export type RagUndecided = "no_gold" | "no_query" | "no_candidate" | "below_line" | "rpc_error";
 export const RAG_UNDECIDED_JA: Readonly<Record<RagUndecided, string>> = {
   no_gold: "正解の文が無い", no_query: "問いが空（本番は引かない）", no_candidate: "漏れの守りの後に正解の候補が0", below_line: "線を超える候補が無い", rpc_error: "RPC の失敗",
@@ -186,7 +187,7 @@ export function ragTurnScoreOf(o: { prod: ReadonlyArray<RagRow> | null; gold: Re
  *  並べる近さは gold・線は本番の問いへの近さ（lineSim）。gold の無い行（埋め込みが取れなかった行）は外す（数は呼び手が数える） */
 export function ragPoolGoldOf(pool: ReadonlyArray<RagRow & { gold: number | null }>): RagRow[] {
   const out: RagRow[] = [];
-  for (const r of pool) if (r.gold !== null && Number.isFinite(r.gold)) out.push({ id: r.id, sim: r.gold, conv: r.conv ?? null, lineSim: r.sim });
+  for (const r of pool) if (r.gold !== null && Number.isFinite(r.gold)) out.push({ id: r.id, sim: r.gold, conv: r.conv ?? null, lineSim: r.sim, atMs: r.atMs ?? null });
   return out;
 }
 /** 内積（OpenAI の埋め込みは長さ1＝コサインと同じ） */
@@ -280,6 +281,32 @@ export function ragTpoOf(o: { msgsDesc: ReadonlyArray<RagMsg>; convStatus: strin
   };
   const hint = inferTpoHint({ ...base, prevAction: null });
   return { hint, actionMatters: inferTpoHint({ ...base, prevAction: "application_push" }) !== hint };
+}
+
+/** その時にあった行だけ（行を作った時刻が送信より後の行を外す・時刻の分からない行は残す）。今の表で数える主の数と並べて、後から増えた行の効きを見る */
+export function ragAtTimeOf<T extends RagRow>(rows: ReadonlyArray<T>, sendAtMs: number): T[] {
+  return rows.filter((r) => r.atMs === undefined || r.atMs === null || !Number.isFinite(r.atMs) || r.atMs <= sendAtMs);
+}
+/** 本番の写しの当たり（見張りの番だけ）: 写しの上位 k の id の頭8字と、本番が材料に入れたナレッジの id（line_watch_turns.materials.brain.knIds・頭8字）の重なり。
+ *  記録が無い番は null */
+export function ragMirrorOverlapOf(mirrorIds: ReadonlyArray<string>, usedIds: ReadonlyArray<string> | null | undefined, k: number): { used: number; overlap: number } | null {
+  const used = [...new Set((usedIds ?? []).map((x) => String(x).slice(0, 8)).filter(Boolean))];
+  if (!used.length) return null;
+  const top = new Set(mirrorIds.slice(0, k).map((x) => x.slice(0, 8)));
+  return { used: used.length, overlap: used.filter((x) => top.has(x)).length };
+}
+
+/** ナレッジの本番の並びと正解の候補（BRAIN_RAG_STATE_FILTER）: on＝引いた行から段階の違う行を落とす（brain-core と同じ filterKnowledgeByState）・
+ *  正解の候補も本番が出せる行だけ（落ちた行は正解にしない＝竹内さんの文に一番近い行が落ちた番を oracleFiltered に数える）。off＝引いた並びのまま */
+export function ragKnowledgeListsOf(o: {
+  prodRows: ReadonlyArray<RagRow & { conversation_state?: string | null }>; goldRows: ReadonlyArray<RagRow & { conversation_state?: string | null }>; convStatus: string | null; filterOn: boolean;
+}): { prod: RagRow[]; gold: RagRow[]; oracleFiltered: boolean } {
+  const strip = (rows: ReadonlyArray<RagRow>): RagRow[] => rows.map((r) => ({ id: r.id, sim: r.sim, conv: r.conv ?? null, atMs: r.atMs ?? null }));
+  if (!o.filterOn) return { prod: strip(o.prodRows), gold: strip(o.goldRows), oracleFiltered: false };
+  const prod = filterKnowledgeByState(o.prodRows, o.convStatus, o.prodRows.length);
+  const gold = filterKnowledgeByState(o.goldRows, o.convStatus, o.goldRows.length);
+  const top = o.goldRows.filter((r) => Number.isFinite(r.sim)).slice().sort((a, b) => b.sim - a.sim)[0];
+  return { prod: strip(prod), gold: strip(gold), oracleFiltered: !!top && !gold.some((r) => r.id === top.id) };
 }
 
 // ─── まとめ（㋐ 同じ期間の中で比べる・組ごとの日付の幅） ─────────────────────────────

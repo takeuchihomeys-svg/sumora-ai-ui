@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   RAG_NAMES, RAG_QUALITY_SPECS, RAG_QUALITY_SCOPE, aixExamplesQueryOf, brainKnowledgeQueryOf, customerTurnOfDesc, lastStaffTextOfDesc, ragAggLine, ragAggOf,
   ragCallsHourOf, ragFallLinesOf, ragGoldTextOf, ragLeakFree, ragMedian, ragMetaSplitOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf, ragTurnScoreOf, ragUndecided,
-  writerExamplesQueryOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
+  writerExamplesQueryOf, ragKnowledgeListsOf, ragAtTimeOf, ragMirrorOverlapOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
   type RagConvMsg, type RagDecision, type RagItem, type RagMsg, type RagTurnScore,
 } from "../rag-quality";
 import { STATE_SEARCH_ALIASES } from "../../../app/lib/line-reply-prompts";
@@ -174,6 +174,30 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   ok(s4.state === "undecided" && s4.why === "no_candidate", "漏れの守りの後に候補0は no_candidate");
   ok(Math.abs(ragDot([0.6, 0.8], [0.6, 0.8]) - 1) < 1e-9 && ragDot(new Float32Array([1, 0]), new Float32Array([0, 1])) === 0, "内積");
 }
+// ⑫ ナレッジの段階の絞り（BRAIN_RAG_STATE_FILTER）: on は段階の違う行を本番の並びからも正解の候補からも落とす
+{
+  const prodRows = [{ id: "k1", sim: 0.8, conversation_state: "viewing" }, { id: "k2", sim: 0.7, conversation_state: "proposing" }, { id: "k3", sim: 0.6, conversation_state: null }, { id: "k4", sim: 0.5, conversation_state: "内覧調整" }];
+  const goldRows = [{ id: "k1", sim: 0.95, conversation_state: "viewing" }, { id: "k3", sim: 0.9, conversation_state: null }, { id: "k2", sim: 0.5, conversation_state: "proposing" }];
+  const on = ragKnowledgeListsOf({ prodRows, goldRows, convStatus: "proposing", filterOn: true });
+  ok(on.prod.map((r) => r.id).join(",") === "k2,k3,k4" && on.gold.map((r) => r.id).join(",") === "k3,k2" && on.oracleFiltered, "on: 違う段階の名前の行（k1 viewing）を落とす・段階の無い行と TPO の日本語の行は残す・正解だった行が落ちた");
+  const sOn = ragTurnScoreOf({ prod: on.prod, gold: on.gold, convId: "c", k: 1, line: null, leak: "none" });
+  ok(sOn.state === "decided" && sOn.rank === 2 && !sOn.hit, "on の正解は残った中の1位（k3）＝本番の2番目");
+  const off = ragKnowledgeListsOf({ prodRows, goldRows, convStatus: "proposing", filterOn: false });
+  const sOff = ragTurnScoreOf({ prod: off.prod, gold: off.gold, convId: "c", k: 1, line: null, leak: "none" });
+  ok(off.prod.length === 4 && !off.oracleFiltered && sOff.state === "decided" && sOff.hit && sOff.rank === 1, "off は引いた並びのまま（正解 k1 が1位）");
+  ok(ragKnowledgeListsOf({ prodRows, goldRows, convStatus: null, filterOn: true }).prod.length === 4, "段階が分からない時は落とさない");
+}
+// ⑬ その時にあった行だけ・本番の写しの当たり
+{
+  const rows = [{ id: "a", sim: 0.9, atMs: 100 }, { id: "b", sim: 0.8, atMs: 300 }, { id: "c", sim: 0.7, atMs: null }, { id: "d", sim: 0.6 }];
+  ok(ragAtTimeOf(rows, 200).map((r) => r.id).join(",") === "a,c,d", "送信より後に作った行だけ外す（時刻の分からない行は残す）");
+  const sNow = ragTurnScoreOf({ prod: rows, gold: rows, convId: "c0", k: 1, line: null, leak: "none" });
+  const sAt = ragTurnScoreOf({ prod: ragAtTimeOf([rows[1], rows[0]], 200), gold: ragAtTimeOf(rows, 200), convId: "c0", k: 1, line: null, leak: "none" });
+  ok(sNow.state === "decided" && sNow.hit && sAt.state === "decided" && sAt.hit && sAt.oracleSim === 0.9, "その時の表で数え直す");
+  const m = ragMirrorOverlapOf(["aaaaaaaa-1", "bbbbbbbb-2", "cccccccc-3"], ["aaaaaaaa", "cccccccc", "zzzzzzzz"], 2);
+  ok(m !== null && m.used === 3 && m.overlap === 1, "写しの上位2と本番が入れた id の頭8字の重なり");
+  ok(ragMirrorOverlapOf(["a"], [], 12) === null && ragMirrorOverlapOf(["a"], null, 12) === null, "記録の無い番は null");
+}
 // ⑪ 晩の台本の入力の作り（書き手の今回の文・段階・番の入力・前の判断・TPO）
 {
   const SEP = "<SEP>";
@@ -226,7 +250,10 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   has(BC, 'for (const m of typedMessages) { // 新しい順 if (m.sender === "staff") break; if (m.sender === "customer" && m.text) out.unshift(m.text); } return out.length ? out.join("\\n") : lastCustomerMsg;', "未返信の連投の読み");
   has(BC, "match_count: brainRagStateFilterOn() ? (isFreshLayer ? 30 : 60) : (isFreshLayer ? 12 : 30),", "ナレッジの件数（今回の発言の層 12）");
   has(BC, "min_importance: 8, boost_state: tpoHint ?? null,", "ナレッジの重要度の線と段階の加点");
-  ok(RAG_QUALITY_SPECS.knowledge.k === 12 && RAG_QUALITY_SPECS.knowledge.fetch === 12 && RAG_QUALITY_SPECS.knowledge.line === null, "写しの件数（ナレッジ）");
+  ok(RAG_QUALITY_SPECS.knowledge.k === 12 && RAG_QUALITY_SPECS.knowledge.fetch === 30 && RAG_QUALITY_SPECS.knowledge.line === null, "写しの件数（ナレッジ・段階の絞りが on の時の 30本→12）");
+  has(BC, "if (brainRagStateFilterOn()) ragKnowledgeRaw = filterKnowledgeByState(ragKnowledgeRaw, convStatus, isFreshLayer ? 12 : 30);", "ナレッジの段階の絞り");
+  has("app/lib/brain-rag-state-filter.ts", 'return stagedOn("BRAIN_RAG_STATE_FILTER", env, STAGE_ALL);', "段階の絞りのコードの既定は all");
+  has("app/lib/brain-rag-state-filter.ts", "const keep = (r: T) => !st || !r.conversation_state || !STATUS_VOCAB.has(r.conversation_state) || r.conversation_state === st;", "段階の絞りの決まり（写しは同じ関数を使う）");
   // 書き手の返信の手本
   has(GR, 'const lastStaffPart = lastStaffMessage ? `[前返信]${safeSlice(lastStaffMessage, 100)} ` : "";', "前の返信の部分");
   has(GR, 'const searchQuery = (customerMessage || lastStaffMessage) ? safeSlice(`${state}: ${lastStaffPart}${customerMessage ? `[顧客]${customerMessage}` : ""}`.trim(), 2000) : null;', "手本の問いの形");
@@ -259,9 +286,13 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   has("app/api/backfill-embeddings/route.ts", "(r) => `${r.conversation_state}: ${r.customer_message}`,", "手本の行の埋め込みはお客様の文の側（backfill）");
   has("app/api/save-reply-example/route.ts", "? `${conversationState}: [前返信]${previousStaffMessage.slice(0, 100)} [顧客]${customerMessage}`", "手本の行の埋め込みはお客様の文の側（保存）");
   ok(RAG_QUALITY_SPECS.knowledge.goldBy === "rpc" && RAG_QUALITY_SPECS.reply_examples.goldBy === "pool" && RAG_QUALITY_SPECS.aix_examples.goldBy === "pool", "正解の決め方（ナレッジは rpc・手本は pool）");
+  // 漏れの守り（ナレッジの作った元の手本）と本番の写しの当たり（見張りの材料に入ったナレッジの id）
+  has("app/api/migrate-schema/route.ts", "source_example_id UUID,", "ナレッジの作った元の手本の列");
+  has("app/lib/line-watch-materials.ts", 'case "brain:kn-used": return { source: "brain", key: "knIds", summary: { ids: Array.isArray(o.ids) ? (o.ids as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [] } };', "見張りの材料に入ったナレッジの id（頭8字・12まで）");
+  has("app/lib/line-watch-materials.ts", "out[a.source][a.key] = { ...a.summary, at: a.at };", "材料の入れ物の形（materials.<source>.<key>）");
   // TPO の入力（brain-core）
   has(BC, "prevIntent: opts?.prevMeta?.customer_intent ?? null, prevAction: opts?.prevMeta?.action ?? null,", "TPO の前の意図・一手");
   // RPC の名と正解の種類
-  ok(RAG_NAMES.every((k) => RAG_QUALITY_SPECS[k].name === k) && RAG_QUALITY_SPECS.aix_examples.gold === "aix" && RAG_QUALITY_SPECS.knowledge.leak === "none", "表の形");
+  ok(RAG_NAMES.every((k) => RAG_QUALITY_SPECS[k].name === k) && RAG_QUALITY_SPECS.aix_examples.gold === "aix" && RAG_QUALITY_SPECS.knowledge.leak === "conversation", "表の形（ナレッジも作った元の手本の会話で漏れを守る）");
 }
 console.log(`rag-quality: ${n} ok`);

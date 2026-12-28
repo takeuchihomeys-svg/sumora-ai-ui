@@ -5,15 +5,19 @@
 //   何をするか: 竹内さんの番（conductor_turn_vectors・writer=takeuchi）ごとに、本番と同じ問いの作りでナレッジ・返信の手本・AIX の文の手本の RPC を引き、
 //     竹内さんが実際に送った文に一番近い行（正解）が本番の使う上位に入ったかを数える。AIX-META（判断の記録 grasp）あり／なしを同じ期間の中で比べる。
 //     ナレッジ＝竹内さんの文で同じ RPC を引いた1位（表の全部の中）。手本2つ＝本番の問いの上位50の中で送った文が一番近い行（上位50の中の並びの当たり）。
+//   主の数は「今の表・今の本番の段」。並べて出す物: その時にあった行だけ（行を作った時刻が送信より前）・ナレッジの段階の絞り（BRAIN_RAG_STATE_FILTER）の逆・
+//     本番の写しの当たり（見張りの番だけ・本番が材料に入れたナレッジの id と写しの上位12の重なり＝写しが本番と同じかの確かめ）。
 //   守り:
 //     - JST 9〜22時は回さない（--force で手元の確かめだけ）。既定は書かない（--write の時だけ quality_daily に書く・書く前に scope を照らす・照らしは毎回出す）。
-//     - お客様の文・竹内さんの文・手本の文はメモリの中だけ（ファイル・出力に出さない）。埋め込みに送る前に本番と同じ伏せ字（maskForEmbedding→2000字）。
-//     - 埋め込みの費用の上限 --cap-usd（既定 0.3 ドル・超える前に止めて途中までを出す）。手本の行の送った文の埋め込みは行の id で控えて1回だけ。
+//     - お客様の文・竹内さんの文・手本とナレッジの文はメモリの中だけ（ファイル・出力に出さない）。埋め込みに送る前に本番と同じ伏せ字（maskForEmbedding→2000字）。
+//     - 漏れの守り: 同じ会話から作られた手本・ナレッジ（source_example_id の手本の会話）は引いた物からも正解の候補からも外す。
+//     - 埋め込みの費用の上限 --cap-usd（既定 0.3 ドル・超える前に止めて途中までを出す・途中までの数は書かない）。手本の行の送った文の埋め込みは行の id で控えて1回だけ。
 //     - DB の要求は db-throttle で数える（1本ごと 既定 5／秒＝EXAM_DB_REQ_RPS・区切りで手元の全部の直近5分と1時間を見て待つ）。1時間ごとの数を夜の読みの線
 //       （db-reads-night の DB_READS_HOUR_LINE＝22,000本）と並べて出す。
 //   写しきれない所（数だけ出す）: 段階が表に無い番（line_watch_turns より前）は本番の未知の守りと同じ段階で読む（stateAssumed）・
-//     前回の一手（meta.action）は判断の記録に無い（ragTpoOf の actionMatters）・書き手の並べ直しの加点と AIX のスタッフの言葉は写さない（RAG_QUALITY_SPECS の note）。
-// 実行: node --env-file=<鍵のある env> <tsx> scripts/audit-rag-quality.ts [--limit=40] [--cap-usd=0.3] [--batch=16] [--write] [--day=YYYY-MM-DD] [--force]
+//     前回の一手（meta.action）は判断の記録に無い（ragTpoOf の actionMatters）・書き手の並べ直しの加点と AIX のスタッフの言葉は写さない（RAG_QUALITY_SPECS の note）・
+//     本番の Vercel の env は読まない（段階の絞りは表 rollout_overrides とコードの既定で決める・--state-filter=on|off で決め打ち）。
+// 実行: node --env-file=<鍵のある env> <tsx> scripts/audit-rag-quality.ts [--limit=40] [--cap-usd=0.3] [--batch=16] [--state-filter=auto|on|off] [--write] [--day=YYYY-MM-DD] [--force]
 import { createClient } from "@supabase/supabase-js";
 import { join } from "node:path";
 import { installDbThrottle } from "./lib/db-throttle.cjs";
@@ -27,11 +31,12 @@ import { normalizeStatus } from "../app/lib/status-normalize";
 import { STATE_SEARCH_ALIASES } from "../app/lib/line-reply-prompts";
 import { MSG_SEP } from "../app/lib/reply-context";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { stageOn, type RolloutOverride, type Stage } from "../app/lib/rollout";
 import {
-  RAG_NAMES, RAG_QUALITY_SPECS, aixExamplesQueryOf, brainKnowledgeQueryOf, lastStaffTextOfDesc, ragAggLine, ragAggOf, ragCallsHourOf, ragDot, ragFallLinesOf,
-  ragMetaSplitOf, ragPoolGoldOf, ragPrevDecisionOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf, ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided,
-  writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
-  type RagConvMsg, type RagDecision, type RagItem, type RagName, type RagRow, type RagTurnScore,
+  RAG_NAMES, RAG_QUALITY_SPECS, aixExamplesQueryOf, brainKnowledgeQueryOf, lastStaffTextOfDesc, ragAggLine, ragAggOf, ragAtTimeOf, ragCallsHourOf, ragDot,
+  ragFallLinesOf, ragKnowledgeListsOf, ragMetaSplitOf, ragMirrorOverlapOf, ragPoolGoldOf, ragPrevDecisionOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf,
+  ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided, writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
+  type RagAgg, type RagConvMsg, type RagDecision, type RagItem, type RagName, type RagTurnScore,
 } from "./lib/rag-quality";
 
 const argv = process.argv.slice(2);
@@ -41,9 +46,11 @@ const WRITE = argv.includes("--write");
 const LIMIT = Math.max(0, Math.floor(Number(arg("limit", "0")) || 0));
 const CAP_USD = Math.max(0, Number(arg("cap-usd", "0.3")) || 0);
 const BATCH = Math.min(64, Math.max(1, Math.floor(Number(arg("batch", "16")) || 16)));
+const STATE_FILTER_ARG = arg("state-filter", "auto");
 const jstNow = () => new Date(Date.now() + 9 * 3_600_000);
 const DAY = arg("day", jstNow().toISOString().slice(0, 10));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(DAY)) { console.error(`--day は YYYY-MM-DD（${DAY}）`); process.exit(1); }
+if (!["auto", "on", "off"].includes(STATE_FILTER_ARG)) { console.error(`--state-filter は auto|on|off（${STATE_FILTER_ARG}）`); process.exit(1); }
 const jstHour = jstNow().getUTCHours();
 if (jstHour >= 9 && jstHour < 22 && !FORCE) { console.log(`営業時間（JST ${jstHour}時）は回さない（22時以降に・手元の確かめだけ --force）`); process.exit(0); }
 if (!(CAP_USD > 0)) { console.error("--cap-usd は 0 より大きく（埋め込みの費用の上限）"); process.exit(1); }
@@ -57,9 +64,12 @@ const THR = installDbThrottle({
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const EMBED_PRICE_PER_M = 0.02; // text-embedding-3-small（design-knowledge-rag-server と同じ）
+const STATE_FILTER_SWITCH = "BRAIN_RAG_STATE_FILTER";
+const STATE_FILTER_DEFAULT: Stage = { kind: "all" }; // brain-rag-state-filter の stagedOn の既定（源の試験で止める）
+const msOf = (s: string | null | undefined): number | null => { const v = s ? Date.parse(s) : Number.NaN; return Number.isFinite(v) ? v : null; };
 
 // ─── 埋め込み（伏せ字→2000字＝knowledge-utils.generateEmbedding と同じ入力・控えはメモリの中だけ） ─────────────
-const emb = { calls: 0, texts: 0, tokens: 0, failed: 0, maskTwice: 0, capped: false };
+const emb = { calls: 0, texts: 0, tokens: 0, failed: 0, maskTwice: 0 };
 const costUsd = () => (emb.tokens * EMBED_PRICE_PER_M) / 1_000_000;
 class CapReached extends Error {}
 /** 本番の問いの埋め込みの入力（generateEmbedding: maskForEmbedding(text).slice(0, 2000)）。embedTexts はもう1回伏せる＝変わる文を数える */
@@ -70,7 +80,7 @@ async function embedMany(texts: ReadonlyArray<string>): Promise<Array<Float32Arr
   texts.forEach((t, i) => { const a = uniq.get(t); if (a) a.push(i); else uniq.set(t, [i]); });
   const keys = [...uniq.keys()];
   for (let i = 0; i < keys.length; i += 64) {
-    if (costUsd() >= CAP_USD) { emb.capped = true; throw new CapReached(`埋め込みの費用が上限 $${CAP_USD} に届いた`); }
+    if (costUsd() >= CAP_USD) throw new CapReached(`埋め込みの費用が上限 $${CAP_USD} に届いた`);
     const chunk = keys.slice(i, i + 64);
     let res: { vectors: Array<number[] | null>; tokens: number } | null = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
@@ -78,10 +88,11 @@ async function embedMany(texts: ReadonlyArray<string>): Promise<Array<Float32Arr
     }
     emb.calls++;
     if (!res) { emb.failed += chunk.length; continue; }
-    emb.tokens += res.tokens;
+    const got = res;
+    emb.tokens += got.tokens;
     emb.texts += chunk.length;
     chunk.forEach((k, j) => {
-      const v = res!.vectors[j];
+      const v = got.vectors[j];
       if (!v) { emb.failed++; return; }
       const f = Float32Array.from(v);
       for (const idx of uniq.get(k) ?? []) out[idx] = f;
@@ -102,20 +113,33 @@ async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T[] 
   return null;
 }
 type PoolRow = { id: string; similarity: number; sent_reply: string | null };
-type KnRow = { id: string; similarity: number };
+type KnRow = { id: string; similarity: number; conversation_state: string | null; created_at: string | null };
 
-// ─── 手本の行の控え（行の id ごとに1回だけ: 会話の id と送った文の埋め込み） ─────────────
+// ─── 行の控え（行の id ごとに1回だけ: 手本の会話の id と作った時刻・送った文の埋め込み・ナレッジの作った元の手本） ─────────────
 const exConv = new Map<string, string | null>();
+const exAt = new Map<string, number | null>();
 const exEmb = new Map<string, Float32Array | null>();
+const knSrc = new Map<string, string | null>();
 async function loadExampleConvs(ids: ReadonlyArray<string>): Promise<void> {
-  const need = [...new Set(ids)].filter((id) => !exConv.has(id));
+  const need = [...new Set(ids)].filter((id) => id && !exConv.has(id));
   for (let i = 0; i < need.length; i += 200) {
     const chunk = need.slice(i, i + 200);
-    const { data, error } = await sb.from("ai_reply_examples").select("id, conversation_id").in("id", chunk).range(0, chunk.length - 1);
+    const { data, error } = await sb.from("ai_reply_examples").select("id, conversation_id, created_at").in("id", chunk).range(0, chunk.length - 1);
     if (error) { console.warn(`[手本の会話] 読めない: ${error.message.slice(0, 120)}`); continue; }
-    for (const r of (data ?? []) as Array<{ id: string; conversation_id: string | null }>) exConv.set(String(r.id), r.conversation_id ?? null);
-    for (const id of chunk) if (!exConv.has(id)) exConv.set(id, null);
+    for (const r of (data ?? []) as Array<{ id: string; conversation_id: string | null; created_at: string | null }>) { exConv.set(String(r.id), r.conversation_id ?? null); exAt.set(String(r.id), msOf(r.created_at)); }
+    for (const id of chunk) if (!exConv.has(id)) { exConv.set(id, null); exAt.set(id, null); }
   }
+}
+async function loadKnowledgeSources(ids: ReadonlyArray<string>): Promise<void> {
+  const need = [...new Set(ids)].filter((id) => id && !knSrc.has(id));
+  for (let i = 0; i < need.length; i += 200) {
+    const chunk = need.slice(i, i + 200);
+    const { data, error } = await sb.from("ai_reply_knowledge").select("id, source_example_id").in("id", chunk).range(0, chunk.length - 1);
+    if (error) { console.warn(`[ナレッジの元] 読めない: ${error.message.slice(0, 120)}`); continue; }
+    for (const r of (data ?? []) as Array<{ id: string; source_example_id: string | null }>) knSrc.set(String(r.id), r.source_example_id ? String(r.source_example_id) : null);
+    for (const id of chunk) if (!knSrc.has(id)) knSrc.set(id, null);
+  }
+  await loadExampleConvs([...new Set(need.map((id) => knSrc.get(id)).filter((x): x is string => !!x))]);
 }
 async function loadExampleEmbeds(rows: ReadonlyArray<{ id: string; text: string | null }>): Promise<void> {
   const need = new Map<string, string>();
@@ -130,18 +154,29 @@ async function loadExampleEmbeds(rows: ReadonlyArray<{ id: string; text: string 
   const vecs = await embedMany(ids.map((id) => need.get(id)!));
   ids.forEach((id, i) => exEmb.set(id, vecs[i]));
 }
+const knConvOf = (id: string): string | null => { const src = knSrc.get(id); return src ? exConv.get(src) ?? null : null; };
 
 // ─── 番の入れ物 ─────────────
 type TurnRow = { source_key: string; conversation_id: string; turn_at: string; stage: string | null; act_kind: string | null; aix_type: string | null; gid: string | null; gat: string | null };
+type WatchRow = { customer_turn_at: string; kn: unknown; rn: unknown };
 type Job = {
-  at: string; meta: boolean; conv: string; stateKnown: boolean;
+  at: string; sendAtMs: number; meta: boolean; conv: string; stateKnown: boolean; filterOn: boolean; brainStatus: string;
+  watchIds: string[] | null; watchN: number | null;
   kn: { query: string; gold: string; boost: string | null } | null; knWhy: RagTurnScore | null;
   re: { query: string; gold: string; states: string[] } | null; reWhy: RagTurnScore | null;
   ax: { query: string; gold: string; action: string | null } | null; axWhy: RagTurnScore | null;
 };
-const items: Record<RagName, Array<RagItem & { known: boolean }>> = { knowledge: [], reply_examples: [], aix_examples: [] };
-const side = { turnsRead: 0, testSkipped: 0, noSend: 0, convs: 0, stateAssumed: 0, prevMeta: 0, tpoActionMatters: 0, poolNoEmbed: 0, convReadErr: 0, applicable: { knowledge: 0, reply_examples: 0, aix_examples: 0 } as Record<RagName, number> };
-const push = (name: RagName, j: Job, score: RagTurnScore) => items[name].push({ at: j.at, meta: j.meta, score, known: j.stateKnown });
+type Kept = RagItem & { known: boolean };
+const items: Record<RagName, Kept[]> = { knowledge: [], reply_examples: [], aix_examples: [] };
+const itemsAt: Record<RagName, Kept[]> = { knowledge: [], reply_examples: [], aix_examples: [] };
+const itemsAlt: Kept[] = [];
+const side = {
+  turnsRead: 0, testSkipped: 0, noSend: 0, convs: 0, stateAssumed: 0, prevMeta: 0, tpoActionMatters: 0, poolNoEmbed: 0, convReadErr: 0, oracleStateFiltered: 0,
+  filterOnTurns: 0, filterOffTurns: 0, knLinked: 0, knRows: 0,
+  applicable: { knowledge: 0, reply_examples: 0, aix_examples: 0 } as Record<RagName, number>,
+  watch: { turns: 0, withIds: 0, used: 0, overlap: 0, n12: 0, n30: 0, nOther: 0 },
+};
+const push = (list: Kept[], j: Job, score: RagTurnScore) => list.push({ at: j.at, meta: j.meta, score, known: j.stateKnown });
 
 async function runBatch(jobs: Job[]): Promise<void> {
   if (!jobs.length) return;
@@ -156,53 +191,78 @@ async function runBatch(jobs: Job[]): Promise<void> {
   const vecs = await embedMany(texts);
   const V = (i: number) => (i >= 0 ? vecs[i] : null);
   // 2) RPC（本番の問い・ナレッジは正解の文でも）
-  type Pend = { j: Job; k: { prod: RagRow[] | null; gold: RagRow[] | null } | null; r: PoolRow[] | null | undefined; a: PoolRow[] | null | undefined; rg: Float32Array | null; ag: Float32Array | null };
+  type Pend = { j: Job; kp: KnRow[] | null; kg: KnRow[] | null; r: PoolRow[] | null; a: PoolRow[] | null; rg: Float32Array | null; ag: Float32Array | null };
+  const spK = RAG_QUALITY_SPECS.knowledge, spR = RAG_QUALITY_SPECS.reply_examples, spA = RAG_QUALITY_SPECS.aix_examples;
   const pend: Pend[] = [];
   for (let n = 0; n < jobs.length; n++) {
     const j = jobs[n], ix = idx[n];
-    const p: Pend = { j, k: null, r: undefined, a: undefined, rg: V(ix.rg), ag: V(ix.ag) };
+    const p: Pend = { j, kp: null, kg: null, r: null, a: null, rg: V(ix.rg), ag: V(ix.ag) };
     if (j.kn) {
       const q = V(ix.kq), g = V(ix.kg);
-      const spK = RAG_QUALITY_SPECS.knowledge;
       if (q && g) {
-        const prod = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(q), match_count: spK.fetch, min_importance: 8, boost_state: j.kn.boost });
-        const gold = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(g), match_count: spK.goldFetch, min_importance: 8, boost_state: null });
-        p.k = { prod: prod ? prod.map((r) => ({ id: String(r.id), sim: Number(r.similarity) })) : null, gold: gold ? gold.map((r) => ({ id: String(r.id), sim: Number(r.similarity) })) : null };
-      } else p.k = { prod: null, gold: null };
+        p.kp = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(q), match_count: spK.fetch, min_importance: 8, boost_state: j.kn.boost });
+        p.kg = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(g), match_count: spK.goldFetch, min_importance: 8, boost_state: null });
+      }
     }
-    if (j.re) { const q = V(ix.rq); p.r = q ? await rpc<PoolRow>(RAG_QUALITY_SPECS.reply_examples.rpc, { query_embedding: Array.from(q), match_count: RAG_QUALITY_SPECS.reply_examples.goldFetch, filter_states: j.re.states }) : null; }
-    if (j.ax) { const q = V(ix.aq); p.a = q ? await rpc<PoolRow>(RAG_QUALITY_SPECS.aix_examples.rpc, { query_embedding: Array.from(q), match_count: RAG_QUALITY_SPECS.aix_examples.goldFetch, filter_action: j.ax.action }) : null; }
+    if (j.re) { const q = V(ix.rq); if (q) p.r = await rpc<PoolRow>(spR.rpc, { query_embedding: Array.from(q), match_count: spR.goldFetch, filter_states: j.re.states }); }
+    if (j.ax) { const q = V(ix.aq); if (q) p.a = await rpc<PoolRow>(spA.rpc, { query_embedding: Array.from(q), match_count: spA.goldFetch, filter_action: j.ax.action }); }
     pend.push(p);
   }
-  // 3) 手本の行の控え（会話の id と送った文の埋め込み・行の id ごとに1回）
+  // 3) 行の控え（手本の会話・作った時刻・送った文の埋め込み・ナレッジの元の手本＝行の id ごとに1回）
   const poolRows = pend.flatMap((p) => [...(p.r ?? []), ...(p.a ?? [])]).map((r) => ({ id: String(r.id), text: r.sent_reply }));
   await loadExampleConvs(poolRows.map((r) => r.id));
   await loadExampleEmbeds(poolRows);
-  // 4) 採点
-  const poolScore = (name: "reply_examples" | "aix_examples", j: Job, rows: PoolRow[] | null | undefined, g: Float32Array | null): RagTurnScore => {
+  await loadKnowledgeSources(pend.flatMap((p) => [...(p.kp ?? []), ...(p.kg ?? [])]).map((r) => String(r.id)));
+  // 4) 採点（主＝今の表・今の本番の段／その時にあった行だけ／ナレッジの段階の絞りの逆）
+  const knRowsOf = (rows: KnRow[]) => rows.map((r) => {
+    const id = String(r.id), conv = knConvOf(id);
+    side.knRows++; if (knSrc.get(id)) side.knLinked++;
+    return { id, sim: Number(r.similarity), conv, atMs: msOf(r.created_at), conversation_state: r.conversation_state ?? null };
+  });
+  const poolScore = (name: "reply_examples" | "aix_examples", j: Job, rows: PoolRow[] | null, g: Float32Array | null, atTime: boolean): RagTurnScore => {
     const sp = RAG_QUALITY_SPECS[name];
     if (!rows || !g) return ragUndecided("rpc_error");
-    const pool = rows.map((r) => {
+    let pool = rows.map((r) => {
       const id = String(r.id), e = exEmb.get(id) ?? null;
-      if (!e) side.poolNoEmbed++;
-      return { id, sim: Number(r.similarity), conv: exConv.get(id) ?? null, gold: e ? ragDot(e, g) : null };
+      if (!e && !atTime) side.poolNoEmbed++;
+      return { id, sim: Number(r.similarity), conv: exConv.get(id) ?? null, atMs: exAt.get(id) ?? null, gold: e ? ragDot(e, g) : null };
     });
+    if (atTime) pool = ragAtTimeOf(pool, j.sendAtMs);
     const prod = pool.slice(0, sp.fetch).map(({ id, sim, conv }) => ({ id, sim, conv }));
     return ragTurnScoreOf({ prod, gold: ragPoolGoldOf(pool), convId: j.conv, k: sp.k, line: sp.line, leak: sp.leak });
   };
   for (const p of pend) {
     const j = p.j;
-    if (j.knWhy) push("knowledge", j, j.knWhy);
-    else if (p.k) push("knowledge", j, ragTurnScoreOf({ prod: p.k.prod, gold: p.k.gold, convId: j.conv, k: RAG_QUALITY_SPECS.knowledge.k, line: RAG_QUALITY_SPECS.knowledge.line, leak: RAG_QUALITY_SPECS.knowledge.leak }));
-    if (j.reWhy) push("reply_examples", j, j.reWhy);
-    else if (j.re) push("reply_examples", j, poolScore("reply_examples", j, p.r, p.rg));
-    if (j.axWhy) push("aix_examples", j, j.axWhy);
-    else if (j.ax) push("aix_examples", j, poolScore("aix_examples", j, p.a, p.ag));
+    if (j.knWhy) { push(items.knowledge, j, j.knWhy); push(itemsAt.knowledge, j, j.knWhy); push(itemsAlt, j, j.knWhy); }
+    else if (j.kn) {
+      if (!p.kp || !p.kg) { const e = ragUndecided("rpc_error"); push(items.knowledge, j, e); push(itemsAt.knowledge, j, e); push(itemsAlt, j, e); }
+      else {
+        const kp = knRowsOf(p.kp), kg = knRowsOf(p.kg);
+        const sc = (filterOn: boolean, atTime: boolean) => {
+          const l = ragKnowledgeListsOf({ prodRows: atTime ? ragAtTimeOf(kp, j.sendAtMs) : kp, goldRows: atTime ? ragAtTimeOf(kg, j.sendAtMs) : kg, convStatus: j.brainStatus, filterOn });
+          return { l, s: ragTurnScoreOf({ prod: l.prod, gold: l.gold, convId: j.conv, k: spK.k, line: spK.line, leak: spK.leak }) };
+        };
+        const main = sc(j.filterOn, false);
+        if (main.l.oracleFiltered) side.oracleStateFiltered++;
+        push(items.knowledge, j, main.s);
+        push(itemsAt.knowledge, j, sc(j.filterOn, true).s);
+        push(itemsAlt, j, sc(!j.filterOn, false).s);
+        // 本番の写しの当たり（漏れの守りの前の写しの上位12 と、本番が材料に入れた id）
+        if (j.watchIds) {
+          const m = ragMirrorOverlapOf(main.l.prod.map((r) => r.id), j.watchIds, spK.k);
+          if (m) { side.watch.withIds++; side.watch.used += m.used; side.watch.overlap += m.overlap; }
+        }
+      }
+    }
+    if (j.reWhy) { push(items.reply_examples, j, j.reWhy); push(itemsAt.reply_examples, j, j.reWhy); }
+    else if (j.re) { push(items.reply_examples, j, poolScore("reply_examples", j, p.r, p.rg, false)); push(itemsAt.reply_examples, j, poolScore("reply_examples", j, p.r, p.rg, true)); }
+    if (j.axWhy) { push(items.aix_examples, j, j.axWhy); push(itemsAt.aix_examples, j, j.axWhy); }
+    else if (j.ax) { push(items.aix_examples, j, poolScore("aix_examples", j, p.a, p.ag, false)); push(itemsAt.aix_examples, j, poolScore("aix_examples", j, p.a, p.ag, true)); }
   }
 }
 
-/** 1つの会話の番を作る（会話の通・判断の記録を読む＝メモリの中だけ） */
-async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
+/** 1つの会話の番を作る（会話の通・判断の記録・見張りの材料を読む＝メモリの中だけ） */
+async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: string) => boolean): Promise<Job[]> {
   let msgs: RagConvMsg[];
   try {
     const rows = await fetchAllRows<{ id: string | number; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null }>(
@@ -211,7 +271,7 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
     );
     msgs = rows.map((m) => ({ id: String(m.id), sender: m.sender, text: m.text, atMs: Date.parse(m.created_at), aix: m.is_aix_generated === true }));
   } catch (e) { side.convReadErr++; console.warn(`[会話の通] 読めない: ${e instanceof Error ? e.message.slice(0, 120) : ""}`); return []; }
-  const maxAnchor = Math.max(...turns.map((t) => Math.max(Date.parse(t.turn_at), t.gat ? Date.parse(t.gat) : 0)));
+  const maxAnchor = Math.max(...turns.map((t) => Math.max(Date.parse(t.turn_at), msOf(t.gat) ?? 0)));
   let decs: RagDecision[] = [];
   try {
     const rows = await fetchAllRows<{ id: string; created_at: string; gi: string | null; ge: string | null }>(
@@ -221,31 +281,51 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
     );
     decs = rows.map((d) => ({ id: String(d.id), atMs: Date.parse(d.created_at), intent: d.gi ?? null, emo: d.ge ?? null })).filter((d) => Number.isFinite(d.atMs)).sort((x, y) => x.atMs - y.atMs);
   } catch { /* 判断の記録が読めない会話は前回の AIX-META なしで読む（数は prevMeta に出る） */ }
+  let watch: Array<{ atMs: number; ids: string[] | null; n: number | null }> = [];
+  try {
+    const rows = await fetchAllRows<WatchRow>(
+      (a, b) => sb.from("line_watch_turns").select("customer_turn_at, kn:materials->brain->knIds->ids, rn:materials->brain->rag->knowledge->n").eq("conversation_id", conv)
+        .order("customer_turn_at").range(a, b),
+      { label: "line_watch_turns" },
+    );
+    watch = rows.map((w) => ({ atMs: Date.parse(w.customer_turn_at), ids: Array.isArray(w.kn) ? (w.kn as unknown[]).map((x) => String(x)) : null, n: typeof w.rn === "number" ? w.rn : null }))
+      .filter((w) => Number.isFinite(w.atMs));
+  } catch { /* 見張りの材料が読めない会話は写しの当たりを数えない */ }
   const out: Job[] = [];
+  const filterOn = filterOnOf(conv);
   for (const t of turns) {
     const inp = ragTurnInputsOf({ msgs, srcId: t.source_key.slice(4), actKind: t.act_kind });
     if (!inp) { side.noSend++; continue; }
     const known = !!(t.stage ?? "").trim();
     if (!known) side.stateAssumed++;
     const brainStatus = known ? (t.stage as string) : inp.hasStaffBefore ? "proposing" : "first_reply";
-    const anchor = t.gat ? Date.parse(t.gat) : Date.parse(t.turn_at);
+    const anchor = msOf(t.gat) ?? Date.parse(t.turn_at);
     const prev = ragPrevDecisionOf(decs, anchor, t.gid);
     if (prev) side.prevMeta++;
     const tpo = ragTpoOf({ msgsDesc: inp.msgsDesc, convStatus: brainStatus, prev });
     if (tpo.actionMatters) side.tpoActionMatters++;
-    const ws = writerSearchStateOf(t.stage, inp.hasStaffBefore, STATE_SEARCH_ALIASES as Record<string, string[]>);
+    const aliases = STATE_SEARCH_ALIASES as Record<string, string[]>;
+    const ws = writerSearchStateOf(t.stage, inp.hasStaffBefore, aliases);
     const wMsg = writerCustomerMessageOfDesc(inp.msgsDesc, MSG_SEP);
     const wq = writerExamplesQueryOf({ state: ws.state, customerMessage: wMsg || null, lastStaff: inp.isFollowUp ? lastStaffTextOfDesc(inp.msgsDesc) : undefined });
-    const aq = aixExamplesQueryOf({ state: normalizeStatus(known ? (t.stage as string) : brainStatus), msgsAsc: inp.msgsAsc });
+    const aq = aixExamplesQueryOf({ state: normalizeStatus(brainStatus), msgsAsc: inp.msgsAsc });
     const replyApplies = t.act_kind === null || t.act_kind === "reply" || t.act_kind === "both";
     const aixApplies = t.act_kind === null || t.act_kind === "aix" || t.act_kind === "both";
-    const j: Job = { at: t.turn_at, meta: !!t.gid, conv, stateKnown: known, kn: null, knWhy: null, re: null, reWhy: null, ax: null, axWhy: null };
+    // 見張りの番（この番の頭の2分前〜送信）の一番新しい物
+    const tAt = Date.parse(t.turn_at);
+    const w = [...watch].reverse().find((x) => x.atMs >= tAt - 120_000 && x.atMs <= inp.sendAtMs) ?? null;
+    if (w) { side.watch.turns++; if (w.n === 12) side.watch.n12++; else if (w.n === 30) side.watch.n30++; else if (w.n !== null) side.watch.nOther++; }
+    const j: Job = {
+      at: t.turn_at, sendAtMs: inp.sendAtMs, meta: !!t.gid, conv, stateKnown: known, filterOn, brainStatus, watchIds: w?.ids ?? null, watchN: w?.n ?? null,
+      kn: null, knWhy: null, re: null, reWhy: null, ax: null, axWhy: null,
+    };
     if (replyApplies) {
       side.applicable.knowledge++; side.applicable.reply_examples++;
+      if (filterOn) side.filterOnTurns++; else side.filterOffTurns++;
       if (!inp.replyGold) { j.knWhy = ragUndecided("no_gold"); j.reWhy = ragUndecided("no_gold"); }
       else {
         j.kn = { query: brainKnowledgeQueryOf({ tpoHint: tpo.hint, convStatus: brainStatus, msgsDesc: inp.msgsDesc }), gold: inp.replyGold, boost: tpo.hint ?? null };
-        if (wq) j.re = { query: wq, gold: inp.replyGold, states: [...((STATE_SEARCH_ALIASES as Record<string, string[]>)[ws.state] || [ws.state])] };
+        if (wq) j.re = { query: wq, gold: inp.replyGold, states: [...(aliases[ws.state] || [ws.state])] };
         else j.reWhy = ragUndecided("no_query");
       }
     }
@@ -260,9 +340,21 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
   return out;
 }
 
+const pcOf = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); return r === null ? "-" : `${Math.round(r * 100)}%`; };
+const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); return r === null ? null : Math.round(r * 1000) / 1000; };
+
 (async () => {
   const t0 = Date.now();
   await THR?.pace();
+  // ナレッジの段階の絞り（本番の段）: 表 rollout_overrides の行とコードの既定 all（Vercel の env は読まない）
+  let overrides: RolloutOverride[] = [];
+  let filterSrc = STATE_FILTER_ARG === "auto" ? "コードの既定 all" : `--state-filter=${STATE_FILTER_ARG}`;
+  if (STATE_FILTER_ARG === "auto") {
+    const { data, error } = await sb.from("rollout_overrides").select("switch_name, stage, bucket_key, updated_at").eq("switch_name", STATE_FILTER_SWITCH).limit(5);
+    if (error) filterSrc = `表が読めない（${error.message.slice(0, 60)}）→コードの既定 all`;
+    else if (data && data.length) { overrides = data as RolloutOverride[]; filterSrc = `表の段 ${overrides.map((o) => o.stage).join("・")}`; }
+  }
+  const filterOnOf = (conv: string) => (STATE_FILTER_ARG === "on" ? true : STATE_FILTER_ARG === "off" ? false : stageOn(STATE_FILTER_SWITCH, conv, {}, overrides, STATE_FILTER_DEFAULT));
   const all = await fetchAllRows<TurnRow>(
     (a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, stage, act_kind, aix_type, gid:grasp->>id, gat:grasp->>at")
       .eq("writer", "takeuchi").like("source_key", "msg:%").order("turn_at").order("source_key").range(a, b),
@@ -275,18 +367,19 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
   for (const t of turns) { const a = byConv.get(t.conversation_id); if (a) a.push(t); else byConv.set(t.conversation_id, [t]); }
   side.convs = byConv.size;
   console.log(`RAG の質（#1889・${WRITE ? "書く" : "書かない"}・${DAY}）: 竹内さんの番 ${side.turnsRead}（試験の会話を除く ${side.testSkipped}${LIMIT ? `・新しい ${LIMIT} 番だけ` : ""}）→ 読む番 ${turns.length}・会話 ${side.convs}`);
+  console.log(`  ナレッジの段階の絞り（${STATE_FILTER_SWITCH}）: ${filterSrc}`);
   let queue: Job[] = [];
   let done = 0, stopped: string | null = null;
   try {
     for (const [conv, ts] of byConv) {
-      queue.push(...(await jobsOfConv(conv, ts)));
+      queue.push(...(await jobsOfConv(conv, ts, filterOnOf)));
       while (queue.length >= BATCH) {
         await runBatch(queue.splice(0, BATCH));
         done += BATCH;
         await THR?.pace();
       }
     }
-    if (queue.length) { done += queue.length; await runBatch(queue); queue = []; }
+    if (queue.length) { const n = queue.length; await runBatch(queue); done += n; queue = []; }
   } catch (e) {
     if (e instanceof CapReached) stopped = e.message;
     else throw e;
@@ -294,21 +387,34 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
   const secs = Math.round((Date.now() - t0) / 1000);
   console.log(`読んだ番 ${done}${stopped ? `（${stopped}＝ここで止めた・途中まで）` : ""}・${secs}秒`);
   console.log(`  送信の通が無い ${side.noSend}・段階を本番の守りで読んだ番 ${side.stateAssumed}・前回の判断が読めた番 ${side.prevMeta}・TPO が前回の一手で変わりうる番 ${side.tpoActionMatters}・会話の通が読めない ${side.convReadErr}`);
-  // まとめ（RAG ごと・AIX-META あり／なし・同じ期間・段階の分かる番だけ）
-  const per: Array<{ name: RagName; all: ReturnType<typeof ragAggOf>; split: ReturnType<typeof ragMetaSplitOf>; extra: Record<string, unknown> }> = [];
+  // まとめ（RAG ごと・AIX-META あり／なし・同じ期間・その時にあった行だけ・段階の分かる番だけ）
+  const per: Array<{ name: RagName; all: RagAgg; split: ReturnType<typeof ragMetaSplitOf>; extra: Record<string, unknown> }> = [];
   for (const name of RAG_NAMES) {
     const its = items[name];
-    const a = ragAggOf(its), sp = ragMetaSplitOf(its), kn = ragAggOf(its.filter((i) => i.known));
-    const rate = (x: { decided: number; hit: number }) => { const r = ragRateOf(x); return r === null ? null : Math.round(r * 1000) / 1000; };
+    const a = ragAggOf(its), sp = ragMetaSplitOf(its), kn = ragAggOf(its.filter((i) => i.known)), at = ragAggOf(itemsAt[name]), atSp = ragMetaSplitOf(itemsAt[name]);
     const extra: Record<string, unknown> = {
-      applicable: side.applicable[name], state_known: { decided: kn.decided, hit: kn.hit, rate: rate(kn) }, state_assumed_turns: its.filter((i) => !i.known).length,
-      ...(name === "knowledge" ? { tpo_action_matters: side.tpoActionMatters, prev_meta_turns: side.prevMeta } : { pool_rows_no_embed: side.poolNoEmbed }),
+      applicable: side.applicable[name], state_known: { decided: kn.decided, hit: kn.hit, rate: rate3(kn) }, state_assumed_turns: its.filter((i) => !i.known).length,
+      at_time: { decided: at.decided, hit: at.hit, rate: rate3(at), on_in: atSp.window ? { decided: atSp.onIn.decided, hit: atSp.onIn.hit, rate: rate3(atSp.onIn) } : null, off_in: atSp.window ? { decided: atSp.offIn.decided, hit: atSp.offIn.hit, rate: rate3(atSp.offIn) } : null },
       ...(stopped ? { stopped_at_cap: true } : {}),
     };
+    if (name === "knowledge") {
+      const alt = ragAggOf(itemsAlt);
+      Object.assign(extra, {
+        state_filter: { src: filterSrc, on_turns: side.filterOnTurns, off_turns: side.filterOffTurns, oracle_filtered: side.oracleStateFiltered, flipped: { decided: alt.decided, hit: alt.hit, rate: rate3(alt) } },
+        tpo_action_matters: side.tpoActionMatters, prev_meta_turns: side.prevMeta, leak_linked_rows: side.knRows ? Math.round((side.knLinked / side.knRows) * 1000) / 1000 : null,
+        mirror: { watch_turns: side.watch.turns, with_ids: side.watch.withIds, used: side.watch.used, overlap: side.watch.overlap, n12: side.watch.n12, n30: side.watch.n30, n_other: side.watch.nOther },
+      });
+    } else extra.pool_rows_no_embed = side.poolNoEmbed;
     per.push({ name, all: a, split: sp, extra });
     for (const l of ragAggLine(name, a, sp)) console.log(l);
-    const kr = ragRateOf(kn);
-    console.log(`  段階が表にある番だけ: ${kn.hit}/${kn.decided}（${kr === null ? "-" : `${Math.round(kr * 100)}%`}）・本番の守りで読んだ番 ${extra.state_assumed_turns}・当てはまる番 ${side.applicable[name]}`);
+    console.log(`  その時にあった行だけ: ${at.hit}/${at.decided}（${pcOf(at)}）${atSp.window ? `・同じ期間の中 あり ${pcOf(atSp.onIn)}／なし ${pcOf(atSp.offIn)}` : ""}`);
+    console.log(`  段階が表にある番だけ: ${kn.hit}/${kn.decided}（${pcOf(kn)}）・本番の守りで読んだ番 ${extra.state_assumed_turns}・当てはまる番 ${side.applicable[name]}`);
+    if (name === "knowledge") {
+      const alt = ragAggOf(itemsAlt);
+      console.log(`  段階の絞り: 主 on ${side.filterOnTurns}番・off ${side.filterOffTurns}番・逆にした時 ${alt.hit}/${alt.decided}（${pcOf(alt)}）・正解が絞りで落ちた番 ${side.oracleStateFiltered}・漏れの守りで元の手本に結べた行 ${side.knLinked}/${side.knRows}`);
+      const w = side.watch;
+      console.log(`  本番の写しの当たり（見張りの番 ${w.turns}・id の記録あり ${w.withIds}）: 本番が入れたナレッジ ${w.used}本のうち写しの上位12にある ${w.overlap}本（${w.used ? Math.round((w.overlap / w.used) * 100) : "-"}%）・本番の引く数 12本 ${w.n12}・30本 ${w.n30}・ほか ${w.nOther}`);
+    }
   }
   console.log(`埋め込み: ${emb.calls}回・${emb.texts}文・${emb.tokens}トークン・$${costUsd().toFixed(4)}（上限 $${CAP_USD}）・取れなかった ${emb.failed}・伏せ字の二度掛けで変わった文 ${emb.maskTwice}・手本の行の控え ${exEmb.size}行`);
   console.log(`RPC の失敗（やり直しの後も含む回数）: ${rpcErr.size ? [...rpcErr].map(([k, v]) => `${k} ${v}`).join("・") : "なし"}`);
@@ -336,6 +442,7 @@ async function jobsOfConv(conv: string, turns: TurnRow[]): Promise<Job[]> {
   if (WRITE) {
     if (pr.badScope.length || pr.dupKeys.length) { console.error("scope の照らしで止めた（書かない）"); process.exit(1); }
     if (stopped) { console.error("費用の上限で途中までの数＝書かない"); process.exit(1); }
+    if (LIMIT) { console.error("--limit の数は書かない（全部の番の時だけ）"); process.exit(1); }
     if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) { console.error(`quality_daily: ${error.message}`); process.exit(1); } }
     console.log(`quality_daily に ${rows.length}行 書いた`);
   }
