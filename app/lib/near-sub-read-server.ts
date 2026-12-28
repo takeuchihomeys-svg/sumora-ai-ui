@@ -42,10 +42,14 @@ async function mineTodayUsdDb(nowMs: number): Promise<number | null> {
   const day = jstDayStartIso(nowMs);
   if (mine && mine.day === day && nowMs - mine.at < MINE_CACHE_MS) return mine.usd + mineAdd;
   try {
-    const { supabase } = await import("./supabase-server");
-    const { data, error } = await supabase.from("provider_shadow_logs").select("usd").eq("action", NEAR_SUB_ACTION).gte("created_at", day).limit(5000);
+    const [{ supabase }, { readRowsUpTo }] = await Promise.all([import("./supabase-server"), import("./read-all-rows")]);
+    // 2026-12-28 統括役（晩の束の上限の見張り）: .limit(5000) は PostgREST の 1000行で黙って切れる＝1000行ずつ読む（readRowsUpTo・並びは時刻と id で固定）
+    const { data, error } = await readRowsUpTo<{ usd: number | string | null }>((a, b, paged) => {
+      const q = supabase.from("provider_shadow_logs").select("usd").eq("action", NEAR_SUB_ACTION).gte("created_at", day);
+      return (paged ? q.order("created_at", { ascending: true }).order("id", { ascending: true }) : q).range(a, b);
+    }, 5000);
     if (error) return null;
-    const usd = ((data ?? []) as Array<{ usd: number | string | null }>).reduce((a, r) => a + Number(r.usd ?? 0), 0);
+    const usd = (data ?? []).reduce((a, r) => a + Number(r.usd ?? 0), 0);
     mine = { at: nowMs, day, usd }; mineAdd = 0;
     return usd;
   } catch { return null; }
