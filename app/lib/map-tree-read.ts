@@ -15,8 +15,8 @@
 //   （interest-leaf が digest の欄 mtt と時間切れの材料の印 map_tree_timeout にする・#1964 の sxt／station_expect_timeout と同じ形）。
 import { stagedOnGlobal } from "./staged-global";
 import {
-  MAP_SCENE_SEP, MAP_TREE_APPLY, MAP_TREE_END_JA, MAP_TREE_JOIN, MAP_TREE_MAX_AGE_HOURS, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_V,
-  canonMapSceneKey, mapSceneKeyOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeThick, type MapTreeBestPath, type MapTreeNode,
+  MAP_SCENE_SEP, MAP_TREE_APPLY, MAP_TREE_BY_CONV_IN_TABLE, MAP_TREE_END_JA, MAP_TREE_JOIN, MAP_TREE_MAX_AGE_HOURS, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_V,
+  canonMapSceneKey, mapSceneKeyOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeThick, type MapTreeBestPath, type MapTreeByConv, type MapTreeNode,
 } from "./map-tree-key";
 
 type Env = Record<string, string | undefined>;
@@ -46,9 +46,15 @@ export type MapTreeRead = {
   names: Readonly<Record<string, string>>;
   nodes: ReadonlyMap<string, MapTreeNode>;
   best: readonly MapTreeBestPath[];
+  /** 会話で数えた申込が表 map_tree_nodes の列にある晩の印（detail.byConvIn・2026-12-28 #2003）。ある時は節に byConv が無く、map-tree-server が列から付ける（mapTreeWithByConvRows） */
+  byConvIn?: typeof MAP_TREE_BY_CONV_IN_TABLE;
 };
 /** 読みの結果（map-tree-server が返す・地図の包みが根拠の印にする）。ms＝読みにかかった ms（置いていた答えは cached）・ok＝使える木があった */
-export type MapTreeReadResult = { tree: MapTreeRead | null; ms: number | null; ok: boolean; timeout: boolean; cached: boolean };
+export type MapTreeReadResult = {
+  tree: MapTreeRead | null; ms: number | null; ok: boolean; timeout: boolean; cached: boolean;
+  /** 2026-12-28 #2003: 印 byConvIn のある木だけ＝表の列から会話の数を付けた（table）／付けられなかった（none・番の数に戻る・置くのは 5分） */
+  byConv?: "table" | "none";
+};
 /** 今の番の節（want＝読もうとした段・node.depth＝読めた段・backoff＝上の段へ戻した） */
 export type MapTreeAt = { node: MapTreeNode; want: 1 | 2 | 3; backoff: boolean };
 /** 今の番（station＝地図の駅・scene: undefined＝分からない〔駅で止める〕／null・other＝場面なし・ck: undefined＝分からない〔駅:場面で止める〕／null＝通なし） */
@@ -64,12 +70,14 @@ const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFin
 const isStrOrNull = (x: unknown) => x === null || typeof x === "string";
 const okTriple = (x: unknown) => Array.isArray(x) && x.length === 3 && x.every(isNum);
 const NUM_KEYS = ["n", "convs", "advanced", "reached", "finished", "ap30", "ap30N"] as const;
+/** 会話で数えた申込の形（節の byConv と表の列 by_conv の同じ確かめ） */
+const okByConv = (x: unknown): x is MapTreeByConv => isObj(x) && isNum(x.reached) && isObj(x.next) && Object.values(x.next).every(isNum);
 const okNode = (x: unknown): x is MapTreeNode => isObj(x) && typeof x.key === "string" && typeof x.station === "string" && [1, 2, 3, 4].includes(x.depth as number)
   && (x.origin === "takeuchi" || x.origin === "polished_staff") && isStrOrNull(x.parent) && isStrOrNull(x.act) && isStrOrNull(x.ck) && isStrOrNull(x.scene)
   && NUM_KEYS.every((k) => isNum(x[k])) && isObj(x.next) && Object.values(x.next).every(okTriple)
   && isObj(x.nextReply) && Object.values(x.nextReply).every(isNum) && isStrOrNull(x.goalAct) && typeof x.readKey === "string"
-  // 2026-12-28 #2003: 会話で数えた申込（無い木＝古い晩・追客の枝は読める・ある時は形を確かめる）
-  && (x.byConv === undefined || (isObj(x.byConv) && isNum(x.byConv.reached) && isObj(x.byConv.next) && Object.values(x.byConv.next).every(isNum)));
+  // 2026-12-28 #2003: 会話で数えた申込（無い木＝古い晩・追客の枝・列に移した晩は読める・ある時は形を確かめる）
+  && (x.byConv === undefined || okByConv(x.byConv));
 /** 節の形の確かめ（読む時・表 map_tree_nodes に入れる追客の枝の晩の json を読む時の同じ物・2026-12-28 #2004 ⑦） */
 export const mapTreeNodeOk: (x: unknown) => x is MapTreeNode = okNode;
 const okBest = (x: unknown): x is MapTreeBestPath => isObj(x) && typeof x.from === "string" && Array.isArray(x.path) && x.path.every((p) => typeof p === "string") && isNum(x.steps) && isNum(x.p);
@@ -103,7 +111,31 @@ export function mapTreeOf(detail: unknown, o: { nowMs: number; maxAgeHours?: num
     v: MAP_TREE_V, builtAt, thinN, thinConvs, mapFp,
     record: { from: typeof rec.from === "string" ? rec.from : null, to: typeof rec.to === "string" ? rec.to : null, rows: isNum(rec.rows) ? rec.rows : 0, convs: isNum(rec.convs) ? rec.convs : 0 },
     names, nodes, best: best as MapTreeBestPath[],
+    ...(detail.byConvIn === MAP_TREE_BY_CONV_IN_TABLE ? { byConvIn: MAP_TREE_BY_CONV_IN_TABLE as typeof MAP_TREE_BY_CONV_IN_TABLE } : {}),
   };
+}
+
+/**
+ * 表 map_tree_nodes の列 by_conv を木の節に付ける（純関数・2026-12-28 作業員W1 #2003・竹内さんの OK〔問い 5a11a98c「足す（オススメ）」・KB 008d55cd〕）。
+ * rows＝表の行（key・built_at・by_conv）。木と同じ組（built_at が木の作った時刻と同じ時刻＝書き方の違う時刻の字も同じに見る）で、形の合う by_conv だけを同じ鍵の節に付ける。
+ * 付かない節は会話で数えた申込が無いまま（逆算の道は番の数に戻る＝今まで通り）。木そのものは変えない（新しい木を返す）
+ */
+export function mapTreeWithByConvRows(t: MapTreeRead, rows: unknown): { tree: MapTreeRead; attached: number } {
+  const at = Date.parse(t.builtAt);
+  const got = new Map<string, MapTreeByConv>();
+  for (const r of Array.isArray(rows) ? (rows as unknown[]) : []) {
+    if (!isObj(r) || typeof r.key !== "string" || typeof r.built_at !== "string" || Date.parse(String(r.built_at)) !== at || !okByConv(r.by_conv)) continue;
+    const bc = r.by_conv as MapTreeByConv;
+    got.set(String(r.key), { reached: bc.reached, next: { ...bc.next } });
+  }
+  let attached = 0;
+  const nodes = new Map<string, MapTreeNode>();
+  for (const [k, x] of t.nodes) {
+    const bc = got.get(k);
+    if (bc) attached++;
+    nodes.set(k, bc ? { ...x, byConv: bc } : x);
+  }
+  return attached ? { tree: { ...t, nodes }, attached } : { tree: t, attached: 0 };
 }
 
 /** 節を鍵で引く（木の鍵そのまま・2段目は「駅:場面」と #1964 の「駅 > 場面」の両方を受ける）。厚い節が無ければ null */

@@ -12,8 +12,13 @@
 //     （地図の包みが根拠「木の節の読み:」にし、interest-leaf が digest の欄 mtt と、時間切れの材料の印 map_tree_timeout にする）。
 //   置き: 使える木が読めた答えは 30分・読めなかった答えは 5分置く（読めない間に毎番 DB を読まない）。拒まない（例外は null の答え）。
 //   時計の正本 app/lib/brain-clocks.ts の mat_map_tree（材料の層・race・1.5秒）。
-import { MAP_TREE_METRIC } from "./map-tree-key";
-import { mapTreeLineOn, mapTreeOf, type MapTreeRead, type MapTreeReadResult } from "./map-tree-read";
+// 2026-12-28 作業員W1（台帳 #2003・竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd・統括役 12/28 17時台「読む所（json と quality_daily の detail に
+//   置いていた物から列へ）」「列が無い時（DDL の前）も落ちずに今まで通り動くこと」）: 会話で数えた申込（逆算の道の「申込まで N会話」）の正本は表 map_tree_nodes の列 by_conv。
+//   木の1行の detail に印 byConvIn がある晩だけ、同じ組（その日・竹内さん本人・厚い節・作った時刻が同じ）の列を読んで節に付ける（mapTreeWithByConvRows）。
+//   印が無い晩（列がまだ無い・表に書けなかった晩）は今まで通り detail の節の物＝表は読まない。列の読みは木の読みの残りの時間の内（足りない・読めない・合う組が無い時は
+//   会話の数なしの木を返す＝逆算の道は番の数に戻る・木の1行は変わらない）。会話の数が読めなかった答えは 5分だけ置く（すぐ読み直す）。
+import { MAP_TREE_METRIC, MAP_TREE_NODES_TABLE, mapTreeDayOf } from "./map-tree-key";
+import { mapTreeLineOn, mapTreeOf, mapTreeWithByConvRows, type MapTreeRead, type MapTreeReadResult } from "./map-tree-read";
 import { mapTreeRoutesLineOn } from "./map-tree-routes";
 import { stationExpectExamRun, stationExpectMapFpNow } from "./station-expect-server";
 
@@ -34,6 +39,10 @@ export const MAP_TREE_TIMEOUT_MS = 1500;
 /** 置く時間（使える木が読めた／読めなかった・#1964 と同じ） */
 export const MAP_TREE_CACHE_OK_MS = 30 * 60_000;
 export const MAP_TREE_CACHE_NG_MS = 5 * 60_000;
+/** 列 by_conv の読みに残す時間（木の読みの上限の内・これより残りが少なければ列を読まない） */
+export const MAP_TREE_BY_CONV_MARGIN_MS = 150;
+/** 列 by_conv を読む行の上限（厚い節の数・12/28 の写しで 46・超えた節は会話の数なし＝番の数に戻る） */
+export const MAP_TREE_BY_CONV_ROWS_MAX = 500;
 
 const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
 /** 試験の回（#1964 と同じ決まり＝試験の台本は必ずどちらかを付ける scripts/lib/llm-test-harness） */
@@ -48,13 +57,49 @@ export function resetMapTreeCache(): void { box.slot = null; }
 
 const timedOut = (): MapTreeReadResult => ({ tree: null, ms: MAP_TREE_TIMEOUT_MS, ok: false, timeout: true, cached: false });
 
+type NodesRes = { data: unknown[] | null; error: { message: string } | null };
+type NodesChain = PromiseLike<NodesRes> & { select(cols: string): NodesChain; eq(col: string, v: unknown): NodesChain; limit(n: number): NodesChain };
+/** 上限の時間まで待つ（来なければ null・拒んだ時は呼ぶ側の catch） */
+async function withinMs<T>(p: PromiseLike<T>, ms: number): Promise<T | null> {
+  const timer: { h: ReturnType<typeof setTimeout> | null } = { h: null };
+  try {
+    return await Promise.race([Promise.resolve(p), new Promise<null>((res) => { timer.h = setTimeout(() => res(null), ms); })]);
+  } finally {
+    if (timer.h) clearTimeout(timer.h);
+  }
+}
+/** 列 by_conv を同じ組から読んで節に付ける（印 byConvIn のある木だけ・leftMs＝残りの時間）。付かない時は訳（why）と元の木 */
+async function byConvRead(sb: MapTreeClient, t: MapTreeRead, leftMs: number): Promise<{ tree: MapTreeRead; attached: number; why?: string }> {
+  const day = mapTreeDayOf(t.builtAt);
+  if (!day) return { tree: t, attached: 0, why: "作った時刻が読めない" };
+  if (leftMs <= 0) return { tree: t, attached: 0, why: "時間が残っていない" };
+  try {
+    const q = (sb as unknown as { from(table: string): NodesChain }).from(MAP_TREE_NODES_TABLE)
+      .select("key, built_at, by_conv").eq("day", day).eq("origin", "takeuchi").eq("thick", true).limit(MAP_TREE_BY_CONV_ROWS_MAX);
+    const r = await withinMs(q, leftMs);
+    if (!r) return { tree: t, attached: 0, why: "時間切れ" };
+    if (r.error) return { tree: t, attached: 0, why: String(r.error.message).slice(0, 120) };
+    const w = mapTreeWithByConvRows(t, r.data);
+    return w.attached ? w : { ...w, why: `合う組が無い（${r.data?.length ?? 0}行）` };
+  } catch (e) {
+    return { tree: t, attached: 0, why: String(e).slice(0, 120) };
+  }
+}
+
 /** DB を1回読む（上限の時間まで・拒まない） */
 async function readOnce(d: MapTreeDeps, now: () => number): Promise<MapTreeReadResult> {
   const t0 = now();
   const read = async (): Promise<MapTreeReadResult> => {
     const sb = d.client ?? ((await import("./supabase-server")).supabase as unknown as MapTreeClient);
     const r = await sb.from("quality_daily").select("detail").eq("metric", MAP_TREE_METRIC).eq("scope", "all").order("day", { ascending: false }).limit(1);
-    const tree: MapTreeRead | null = r.error || !r.data?.length ? null : mapTreeOf(r.data[0]?.detail, { nowMs: now(), mapFp: stationExpectMapFpNow() });
+    let tree: MapTreeRead | null = r.error || !r.data?.length ? null : mapTreeOf(r.data[0]?.detail, { nowMs: now(), mapFp: stationExpectMapFpNow() });
+    // #2003: 会話で数えた申込が表の列にある晩だけ、残りの時間で列を読んで付ける（無い晩は表を読まない＝今まで通り）
+    if (tree?.byConvIn) {
+      const w = await byConvRead(sb, tree, (d.timeoutMs ?? MAP_TREE_TIMEOUT_MS) - (now() - t0) - MAP_TREE_BY_CONV_MARGIN_MS);
+      if (w.why) console.warn(JSON.stringify({ tag: "map-tree:by-conv-missing", why: w.why }));
+      tree = w.tree;
+      return { tree, ms: Math.max(0, now() - t0), ok: true, timeout: false, cached: false, byConv: w.attached ? "table" : "none" };
+    }
     return { tree, ms: Math.max(0, now() - t0), ok: !!tree, timeout: false, cached: false };
   };
   const timer: { h: ReturnType<typeof setTimeout> | null } = { h: null };
@@ -72,7 +117,8 @@ async function readOnce(d: MapTreeDeps, now: () => number): Promise<MapTreeReadR
 }
 
 /** 置いた答えがまだ使えるか（読み中も使える＝同じ読みを待つ） */
-const fresh = (s: Slot | null, nowMs: number): s is Slot => !!s && (!s.done || nowMs - s.at < (s.done.ok ? MAP_TREE_CACHE_OK_MS : MAP_TREE_CACHE_NG_MS));
+//   #2003: 会話の数を列から読めなかった木（byConv none）は 5分だけ置く（すぐ読み直す）
+const fresh = (s: Slot | null, nowMs: number): s is Slot => !!s && (!s.done || nowMs - s.at < (s.done.ok && s.done.byConv !== "none" ? MAP_TREE_CACHE_OK_MS : MAP_TREE_CACHE_NG_MS));
 
 function startRead(d: MapTreeDeps, now: () => number): Slot {
   const slot: Slot = { at: now(), p: Promise.resolve(timedOut()), done: null };

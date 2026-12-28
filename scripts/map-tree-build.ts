@@ -27,11 +27,11 @@ import { tableTurnLinksOf } from "./lib/turn-backdata";
 import { turnKeyMs } from "./lib/rag-vector-compare";
 import { labelNoiseOf, type OutcomeTurn } from "./lib/turn-outcomes";
 import {
-  buildMapTree, mapTreeFollowupOf, mapTreeLinesOf, mapTreeNodeRecordsOf, mapTreeQualityRow, mapTreeSnapshotFileOf, mapTreeSnapshotOf, writeMapTreeNodes,
+  buildMapTree, mapTreeByConvInOf, mapTreeFollowupOf, mapTreeLinesOf, mapTreeNodeRecordsOf, mapTreeQualityRow, mapTreeSnapshotFileOf, mapTreeSnapshotOf, writeMapTreeNodes,
   type MapTreeBuild, type MapTreeNodesClient, type MapTreeRow,
 } from "./lib/map-tree";
 import { examConvsOf } from "./lib/station-expect-table";
-import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
+import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, mapTreeDayOf } from "../app/lib/map-tree-key";
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
 import { stationExpectMapFpOf } from "../app/lib/station-expect";
 import { nightWriteOk } from "./station-expect-build";
@@ -103,20 +103,28 @@ export function mapTreeJsonOf(b: MapTreeBuild, builtAt: string, src: Record<stri
  * 表には本線の全部の節と、同じ晩の追客の枝（W2 の followup.json・同じ版・同じ地図の指紋の時だけ）の節を同じ組（day・built_at）で入れる。表に書けない時は投げる
  */
 async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string, nowMs: number, json: string, hit: MapTreeHit | null = null): Promise<string[]> {
-  const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
+  // 表の1組の日＝作った時刻の JST の日（読み手 map-tree-server が同じ mapTreeDayOf で引く・builtAt は nowMs の時刻）
+  const day = mapTreeDayOf(builtAt) ?? new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
   const dir = join(examCacheRoot(), "map-tree");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "tree.json"), json);
   writeFileSync(join(dir, `tree-${day.replace(/-/g, "")}.json`), json);
-  const row = mapTreeQualityRow(b, day, builtAt);
-  const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
-  if (error) throw new Error(`quality_daily: ${error.message}`);
-  const out = [`書いた: ${join(dir, "tree.json")}（${json.length}字）`, `書いた: quality_daily ${day} ${MAP_TREE_METRIC}（厚い節 ${row.value}%・木に入った番 ${row.n}・${JSON.stringify(row.detail).length}字）`];
   // #2004 ⑦: 表 map_tree_nodes（表がある時だけ）。追客の枝は W2 の晩の段が先に書いた json を読む（無い・古い晩は本線だけ）
+  // 2026-12-28 #2003（竹内さんの OK 問い 5a11a98c・KB 008d55cd）: 表を quality_daily より先に書く＝列 by_conv に今晩の組を書けた時だけ、quality_daily の detail の節から
+  //   会話で数えた申込を外して印 byConvIn を置く（正本は列の1つ・読む側 map-tree-server が同じ組の列から付ける）。表が無い・列が無い（DDL の前）・表に書けない晩は
+  //   今まで通り detail の節に入れる。表に書けない時は quality_daily を書いてから投げる（ブレインが読む1行を表の失敗で止めない＝今までと同じ結果）
   const fp = join(dir, "followup.json");
   const fu = mapTreeFollowupOf(existsSync(fp) ? readFileSync(fp, "utf8") : null, { nowMs, mapFp: b.mapFp });
   const recs = mapTreeNodeRecordsOf(b, { day, builtAt, followup: "nodes" in fu ? fu : null });
-  const w = await writeMapTreeNodes(sb as unknown as MapTreeNodesClient, recs.rows, builtAt);
+  let w: { wrote: number; skipped?: string; noCols?: string[] } | null = null;
+  let tableErr: unknown = null;
+  try { w = await writeMapTreeNodes(sb as unknown as MapTreeNodesClient, recs.rows, builtAt); } catch (e) { tableErr = e; }
+  const byConvIn = mapTreeByConvInOf(w);
+  const row = mapTreeQualityRow(b, day, builtAt, { byConvIn });
+  const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
+  if (error) throw new Error(`quality_daily: ${error.message}`);
+  const out = [`書いた: ${join(dir, "tree.json")}（${json.length}字）`, `書いた: quality_daily ${day} ${MAP_TREE_METRIC}（厚い節 ${row.value}%・木に入った番 ${row.n}・${JSON.stringify(row.detail).length}字・会話で数えた申込は${byConvIn ? "表の列 by_conv" : " detail の節"}）`];
+  if (tableErr || !w) throw tableErr instanceof Error ? tableErr : new Error(String(tableErr));
   out.push(w.skipped
     ? `表 map_tree_nodes: 書かない（${w.skipped}・晩の json と quality_daily の1行だけ）`
     : `書いた: map_tree_nodes ${day}（本線 ${recs.rows.length - recs.followup}節・追客の枝 ${recs.followup}節${"why" in fu ? `（${fu.why}）` : ""}${recs.dropped ? `・捨てた節 ${recs.dropped}` : ""}${w.noCols?.length ? `・まだ無い列は書かない ${w.noCols.join(",")}` : ""}）`);

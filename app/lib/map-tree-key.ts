@@ -74,7 +74,8 @@ export function mapSceneCellOf<T>(cells: Readonly<Record<string, T>> | null | un
 // ─── 地図の木の鍵と節 ─────────────────────────────────────
 /** 木の版。2026-12-28 #2012 ①: 4段目の札に both:<種類>（返信＋AIX）を足したので @2（前の版の木は札の種類が違う＝読む側は版が違う木を読まない） */
 export const MAP_TREE_V = "map-tree@2";
-/** 毎朝の物差しの名（quality_daily・頭は route＝地図）。ブレインが読むのはこの1行（#2004 ④）・DB の表 map_tree_nodes は節ごとの数と履歴（#2004 ⑦） */
+/** 毎朝の物差しの名（quality_daily・頭は route＝地図）。ブレインが読むのはこの1行（#2004 ④）・DB の表 map_tree_nodes は節ごとの数と履歴（#2004 ⑦）。
+ *  会話で数えた申込だけは、この1行に印 byConvIn がある晩に表の列 by_conv から付ける（#2003・MAP_TREE_BY_CONV_IN_TABLE） */
 export const MAP_TREE_METRIC = "route:map_tree";
 /** 段の名（古い木 app/lib/scene-map-tree.ts の LEVELS と同じ並び） */
 export const MAP_TREE_LEVELS = ["駅", "細かい状態", "お客様の次の通", "竹内さんの一手"] as const;
@@ -123,9 +124,20 @@ export type MapTreeNode = {
 };
 /**
  * 会話で数えた申込（reached＝この節の会話のうち申込まで行った〔結末 won/applied〕会話・next＝次の駅ごとに、その枝を通った会話のうち申込まで行った会話＝0 の駅は入れない）。
- * 晩の json と quality_daily の detail に入る。表 map_tree_nodes の列 by_conv は竹内さんの OK の後（scripts/lib/map-tree.ts の MAP_TREE_NODES_OPT_COLS・列が無い晩は書かない）
+ * 置き場（2026-12-28 #2003・竹内さんの OK〔問い 5a11a98c「足す（オススメ）」・KB 008d55cd〕）: DB の正本は表 map_tree_nodes の列 by_conv（scripts/lib/map-tree.ts の
+ *   MAP_TREE_NODES_OPT_COLS）。列に書けた晩は quality_daily の detail の節から外して印 byConvIn（MAP_TREE_BY_CONV_IN_TABLE）を置き、読む側（map-tree-server）が列から付ける。
+ *   列がまだ無い・表に書けなかった晩は今まで通り detail の節に入れる。晩の json（tree.json）と試験の写し（map-tree-snapshot.ts）は木を丸ごと持つ写しなので節に入れたまま
  */
 export type MapTreeByConv = { reached: number; next: Record<string, number> };
+/** 木の表の名（書き手 scripts/lib/map-tree.writeMapTreeNodes・読み手 map-tree-server〔会話で数えた申込の列だけ〕） */
+export const MAP_TREE_NODES_TABLE = "map_tree_nodes";
+/** 会話で数えた申込が表の列にある晩の印（quality_daily route:map_tree の detail.byConvIn の値・印が無い晩は detail の節の byConv を読む） */
+export const MAP_TREE_BY_CONV_IN_TABLE = "map_tree_nodes";
+/** 表の1組の日（作った時刻 built_at の JST の日・書き手 map-tree-build と読み手 map-tree-server が同じ物を使う）。読めない時刻は null */
+export function mapTreeDayOf(builtAt: string): string | null {
+  const ms = Date.parse(builtAt);
+  return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10) : null;
+}
 
 // ─── 4段目の札（2026-12-28 作業員W1・台帳 #2012 ①・竹内さん 12/28 13時台「AIXと返信組み合わせる場面とか ちゃんとそれぞれ把握できるようになってるんかな」・KB 7425f2fc）───
 /** 返信＋AIX の札の頭（同じ番に手打ちの文か直した下書きと、押した AIX の両方＝表の act_kind both）。札は both:<AIX の種類> */
