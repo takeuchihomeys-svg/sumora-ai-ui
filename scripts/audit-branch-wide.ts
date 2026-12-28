@@ -3,7 +3,8 @@
 //   元: audit-route-progress-takeuchi の json（竹内さん本人の番・申込以降とテストは外してある・番の時点の地図の位置・oursKind＝前の通の種類 v4）。
 //   今夜: 晩の仕事の 60日の照らし（--days=60）と、6/1 以降の照らし（--days=<6/1からの日数> --max-conv=3000）の2つを並べる。古い番も竹内さんの一手なのでそのまま使う
 // 実行: npx tsx scripts/audit-branch-wide.ts --from60=<json> --fromWide=<json> [--json=<file>] [--questions=<file>]
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { subdivideGap, handoffDraftOf, type GapTurn } from "./lib/gap-subdivide";
 import { BRANCH_STONES } from "../app/lib/route-next-stone";
@@ -41,6 +42,7 @@ if (require.main === module) {
     if (plan.needsOwner) qs.push(`## ${b.name}（分:${b.branch}・6/1 以降 ${tW.length}番）\n${plan.question}`);
     out.push({ branch: b.branch, name: b.name, n60: t60.length, nWide: tW.length, plan });
   }
-  const json = arg("json"); if (json) { writeFileSync(json, JSON.stringify({ builtAt: now, branches: out })); console.log(`書いた: ${json}`); }
-  const qf = arg("questions"); if (qf) { writeFileSync(qf, `# 竹内さんへの確認の下書き（#752・6/1 以降の番で・作業員A）\n\n${qs.join("\n\n") || "（決めが要る分かれ道は無い）"}\n`); console.log(`書いた: ${qf}`); }
+  // 2026-12-28 統括役（#2005 (4)・毎晩の鎖に入れた）: 晩の置き場（night-a-<晩>）はこの台本が初めて書く＝無ければ作る
+  const json = arg("json"); if (json) { mkdirSync(dirname(json), { recursive: true }); writeFileSync(json, JSON.stringify({ builtAt: now, branches: out })); console.log(`書いた: ${json}`); }
+  const qf = arg("questions"); if (qf) { mkdirSync(dirname(qf), { recursive: true }); writeFileSync(qf, `# 竹内さんへの確認の下書き（#752・6/1 以降の番で・作業員A）\n\n${qs.join("\n\n") || "（決めが要る分かれ道は無い）"}\n`); console.log(`書いた: ${qf}`); }
 }
