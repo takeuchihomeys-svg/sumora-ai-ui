@@ -24,6 +24,26 @@ export function materialSideShadowOn(env: Record<string, string | undefined> = t
   return (env.BRAIN_MATERIAL_SIDE_SHADOW ?? "").trim().toLowerCase() !== "off"; // 2026-11-11 既定 on（記録だけ・判断は変えない・統括役の OK・止める =off）
 }
 
+/**
+ * 2026-12-28 作業員W2（台帳 #2025 ③・統括役 12/28 16時台「send_combo も同じ型なら、同じ1行に入れて束ねてください（1つの鍵で済まない時は、次の手に分けてください）」）:
+ *   組の表の選び（meta.send_combo・app/lib/send-combo-table.sendComboRecord）を digest の1語に。「組|型の頭|手がかりの字#行」（例 rq|T11|fh#0・24字まで・本文ではない）。
+ *   組と型の頭は send_combo.digest（sendComboDigest の形）のまま。手がかりは true の物だけ1字ずつ（並びはこの表の順・無ければ -）。行は表 SEND_COMBO_ROWS の並びの番号。
+ *   順の文・間・なぜは行から引ける（同じ表）・aixKind は判断の AIX の種類から読める＝写さない。形が違えば null（落とさない・書かない）
+ */
+export const SEND_COMBO_CUE_LETTERS: ReadonlyArray<readonly [string, string]> = [
+  ["firstContact", "f"], ["hearing", "h"], ["resultReady", "r"], ["badNews", "b"], ["openPromise", "o"], ["twoOpenPromises", "w"], ["multiTopics", "m"], ["broughtUnchecked", "u"],
+];
+export function sendComboDigestWordOf(v: unknown): string | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const d = typeof o.digest === "string" ? o.digest.trim() : "";
+  if (!/^[a-z0-9]{1,3}\|[A-Za-z0-9*-]{1,8}$/.test(d)) return null;
+  const cues = o.cues && typeof o.cues === "object" && !Array.isArray(o.cues) ? (o.cues as Record<string, unknown>) : {};
+  const letters = SEND_COMBO_CUE_LETTERS.filter(([k]) => cues[k] === true).map(([, c]) => c).join("");
+  const row = typeof o.row === "number" && Number.isInteger(o.row) && o.row >= 0 && o.row < 100 ? `#${o.row}` : "";
+  return `${d}|${letters || "-"}${row}`.slice(0, 24);
+}
+
 export type BrainDecisionLedgerCols = { building_key: string | null; room_no: string | null; scene_key: string | null; brain_version: string | null };
 
 /** デプロイの版（Vercel のコミットの頭7字・無ければ local） */
@@ -94,6 +114,9 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   // 2026-12-28 作業員W2（台帳 #2025 ②・統括役 12/28 16時台「② の案（digest.aat）: 作ってください」）: AIX を送った直後に続けて送るテンプレの名前（meta.after_aix_template・
   //   40字まで・本文ではない）を aat に。返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む。記録だけ・既定 off（off は digest が1字も変わらない）
   if (typeof meta.after_aix_template === "string" && meta.after_aix_template.trim() && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)) (out as Record<string, unknown>).aat = meta.after_aix_template.trim().slice(0, 40);
+  // 2026-12-28 作業員W2（台帳 #2025 ③）: 組の表の選び（meta.send_combo・SEND_COMBO_TABLE 既定 shadow）も meta にしか無く次の番で消える＝aat と同じ型。aat の鍵には入らないので
+  //   次の手の鍵 cmb（sendComboDigestWordOf・24字まで）に分け、スイッチは aat と同じ（束ねる）。返信＋AIX の当たりの数えが digest->>cmb で読む。記録だけ・既定 off（off は digest が1字も変わらない）
+  if (meta.send_combo && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)) { const cmb = sendComboDigestWordOf(meta.send_combo); if (cmb) (out as Record<string, unknown>).cmb = cmb; }
   // 2026-10-28 作業員5: ブレインの今の状況（turn_contract.situation）は記録に残っていなかった＝AIX の文の試験（exam-aix-text --snap）で
   //   その番の状況を写せず、AIX_CONTRACT_SITUATION を測れなかった。80字だけ残す（記録だけ・判断は変えない）。入れる BRAIN_DIGEST_SITUATION=on（既定 off）
   if (brainDigestSituationOn(env)) {

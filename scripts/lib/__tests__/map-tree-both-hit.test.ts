@@ -14,9 +14,10 @@ import { MAP_TREE_TABLE_COLS, mapTreeRowsOf } from "../../map-tree-build";
 import { BOTH_HIT_PLAN_CHUNK, BOTH_HIT_PLAN_COLS, BOTH_HIT_TABLE_COLS, BOTH_HIT_WATCH_COLS, bothShapesOf, type BothTableRow } from "../../map-tree-both-hit";
 import type { WatchTurn } from "../reply-match-daily";
 import { MAP_TREE_BOTH, MAP_TREE_JOIN, MAP_TREE_V } from "../../../app/lib/map-tree-key";
+import { sendComboDigest, type SendCombo } from "../../../app/lib/send-combo-table";
 import {
   BOTH_HIT_RULE, BOTH_NO_ACT, BOTH_ROLES, BOTH_STAGES, bothHitLinesOf, bothHitOf, bothHitTurnsOf, bothNearestRowOf, bothPairOf, bothRoleKeyJa, bothRoleKeyOf,
-  bothRolesOf, bothRowKeyOf, bothShapeOf, type BothPlan, type BothWatch,
+  bothRolesOf, bothRowKeyOf, bothShapeOf, bothComboRoleKeyOf, type BothPlan, type BothWatch,
 } from "../map-tree-both-hit";
 
 let n = 0;
@@ -96,17 +97,17 @@ const setShape = (conv: string, s: string | null, at = T(3)) => shapes.set(bothR
 setShape("cvboth02", "RAT"); setShape("cvboth05", "RA"); setShape("cvboth09", null); setShape("cvboth10", "R"); setShape("cvboth12", "AR");
 setShape("cvtie001", "AT", T(3, -1)); setShape("cvtie001", "RAT", T(3, 1));
 const plans = new Map<string, BothPlan>([
-  ["dec-cvboth01", { tm: "single:A>T", aat: "最大限割引の御見積書" }],
-  ["dec-cvboth02", { tm: "single:A>T" }],
-  ["dec-cvboth03", { tm: "single:R" }],
+  ["dec-cvboth01", { tm: "single:A>T", aat: "最大限割引の御見積書", cmb: "ar|-|-#6" }],
+  ["dec-cvboth02", { tm: "single:A>T", cmb: "rq|T11|fh#0" }],
+  ["dec-cvboth03", { tm: "single:R", cmb: "rq|T11|fh#0" }],
   ["dec-cvboth04", { tm: "single:A" }],
   ["dec-cvboth05", { tm: "single:R" }],
   ["dec-cvboth07", { tm: null }],
   ["dec-cvboth08", { tm: "single:R" }],
   ["dec-cvboth09", { tm: "single:A>T" }],
   ["dec-cvboth10", { tm: "single:A>T" }],
-  ["dec-cvboth11", { tm: "single:A>T" }],
-  ["dec-cvboth12", { tm: "aix_first:A>R" }],
+  ["dec-cvboth11", { tm: "single:A>T", cmb: "p2|-|-#8" }],
+  ["dec-cvboth12", { tm: "aix_first:A>R", cmb: "ar|-|-#6" }],
   ["dec-cvboth13", { tm: "single:A>T" }],
   ["dec-cvtie001", { tm: "single:A>T" }],
   ["dec-cvaix001", { tm: "single:A" }],
@@ -217,6 +218,43 @@ t("テンプレの名前（digest.aat）は tpl の席がある番だけ数え�
   assert.equal(by("cvboth03").aat, null, "ブレインは返信");
 });
 
+// 2026-12-28 作業員W2（#2025 ③）: 組の表の選び（digest.cmb）の役目を、役目を数えた番だけ竹内さんの役目と比べる
+t("組の表の役目（digest.cmb）: 組の字を竹内さんの型と同じ役目の鍵にし、役目を数えた番だけ比べる", () => {
+  assert.equal(bothComboRoleKeyOf("rq|T11|fh#0"), "pre", "返信→AIX＝RA");
+  assert.equal(bothComboRoleKeyOf("ar|T10|r#2"), "post", "AIX→返信＝AR");
+  assert.equal(bothComboRoleKeyOf("a|-|-#11"), "none", "AIX だけ");
+  assert.equal(bothComboRoleKeyOf("aa|-|rb#1"), "none", "AIX→AIX は返信の役目なし");
+  assert.equal(bothComboRoleKeyOf(" rq|T11|fh#0 "), "pre", "前後の空白は読む");
+  for (const k of ["rq", "ar", "a", "aa"]) {
+    const sh = ({ rq: "RA", ar: "AR", a: "A", aa: "AA" } as Record<string, string>)[k];
+    assert.equal(bothComboRoleKeyOf(`${k}|-|-`), bothRoleKeyOf(bothRolesOf(sh)), `${k} は竹内さんの型 ${sh} と同じ鍵`);
+  }
+  for (const bad of ["p2|-|-#8", "r|-|-#10", "rr|-|m#9", "", "zz|T1|-", "rq", "RQ|T11|-", null, undefined, 3, {}]) assert.equal(bothComboRoleKeyOf(bad), null, String(bad));
+  // 組の表の短い字（send-combo-table の sendComboDigest）と同じ字で読む（表の字を変えたらここが止める）
+  const WANT: Record<SendCombo, string | null> = {
+    reply_then_aix_quick: "pre", aix_then_reply: "post", aix_then_aix: "none", aix_only: "none", reply_only: null, reply_reply: null, promise_then_aix_later: null,
+  };
+  for (const [combo, want] of Object.entries(WANT) as Array<[SendCombo, string | null]>) {
+    const d = sendComboDigest({ combo, order: "-", gap: "-", why: "-", purpose: "-", missing: "-", keyPoint: "-", count: "-", row: 0 }, "T1_x");
+    assert.equal(bothComboRoleKeyOf(`${d}|-#0`), want, `${combo}（${d}）`);
+  }
+  assert.equal(by("cvboth01").cmb, false, "表は AIX→返信・竹内さんは AIX→テンプレ（表はテンプレを持たない）");
+  assert.equal(by("cvboth02").cmb, false, "表は返信→AIX・竹内さんは返信→AIX→テンプレ");
+  assert.equal(by("cvboth12").cmb, true, "表も竹内さんも AIX→返信");
+  assert.equal(by("cvboth03").cmb, null, "判断が外れた番は比べない（字はある）");
+  assert.equal(by("cvboth11").cmb, null, "約束→後で AIX の字はこの番の役目を持たない");
+  assert.equal(by("cvtie001").cmb, null, "組の表の字が無い");
+  for (const u of x.turns) if (u.role === null) assert.equal(u.cmb, null, "役目を数えない番は組の表も比べない");
+  assert.deepEqual(bothHitOf(x, { minN: 1 }).all.cmb, [3, 1]);
+  assert.deepEqual(bothHitOf(x, { minN: 1 }).all.role, [6, 5], "役目の数は cmb を足しても同じ");
+  // 竹内さんとブレインの役目が違う番で、表は竹内さんと同じ＝表は竹内さんと比べる（ブレインの役目とではない）
+  const r1 = [BOTH("cvcmb001")];
+  const s1 = new Map<string, string | null>([[bothRowKeyOf("cvcmb001", T(3)), "RA"]]);
+  const p1 = new Map<string, BothPlan>([["dec-cvcmb001", { tm: "single:A>T", cmb: "rq|T11|fh#0" }]]);
+  const one = bothHitTurnsOf(r1, s1, [AIXW("cvcmb001", T(3), "estimate_sheet", "estimate_sheet", "same", "aix_same")], p1, { nowMs: NOW }).turns[0];
+  assert.deepEqual([one?.tk, one?.br, one?.role, one?.cmb], ["pre", "tpl", false, true], "表は竹内さんと比べる（ブレインの役目とではない）");
+});
+
 t("入力を書き換えない", () => {
   assert.equal(JSON.stringify({ rows, watch, shapes: [...shapes], plans: [...plans] }), snapshot);
   bothHitOf(x);
@@ -259,6 +297,8 @@ t("朝の行に会話 id と本文が出ない・数が出る", () => {
   assert.ok(s.includes(`数えた番 ${x.link.measured}`));
   assert.ok(s.includes("返信＋AIX estimate_sheet"));
   assert.ok(s.includes("AIX は後（2段） 1"));
+  assert.ok(s.includes("組の表の役目が竹内さんと同じ（digest.cmb）33.3%（3）"), "組の表の役目の数（字は出さない）");
+  assert.ok(!s.includes("rq|") && !s.includes("ar|"), "組の表の字そのものは出さない");
   assert.equal(lines.length, 5);
 });
 
@@ -293,7 +333,7 @@ t("道具の列: W1 の列をそのまま含み、判断の id・竹内さんの
   assert.deepEqual(BOTH_HIT_WATCH_COLS.slice(MAP_TREE_HIT_WATCH_COLS.length), ["decision_id"]);
   for (const c of MAP_TREE_TABLE_COLS) assert.ok((BOTH_HIT_TABLE_COLS as readonly string[]).includes(c), c);
   assert.deepEqual(BOTH_HIT_TABLE_COLS.slice(MAP_TREE_TABLE_COLS.length), ["shape:actual->>shape"]);
-  assert.equal(BOTH_HIT_PLAN_COLS, "id, tm:digest->>tm, aat:digest->>aat", "digest を丸ごと読まない");
+  assert.equal(BOTH_HIT_PLAN_COLS, "id, tm:digest->>tm, aat:digest->>aat, cmb:digest->>cmb", "digest を丸ごと読まない（#2025 ③ で組の表の選び cmb を足した）");
   assert.equal(BOTH_HIT_PLAN_CHUNK, 100);
 });
 

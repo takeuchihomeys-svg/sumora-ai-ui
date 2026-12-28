@@ -102,7 +102,9 @@ for (const env of ON_ENVS) t(`on: ${JSON.stringify(env)} でも空・空白だ�
 {
   const src = readFileSync(join(ROOT, "app", "lib", "brain-decision-ledger.ts"), "utf8");
   const count = (re: RegExp) => (src.match(re) ?? []).length;
-  t("読みは stagedOn の直書き1か所（stage-coverage が数える形）", count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env\)/g) === 1);
+  // 2026-12-28 作業員W2（#2025 ③）: 組の表の選び cmb も同じスイッチに束ねた＝直書きは aat の行と cmb の行の2か所（cmb の側は digest-send-combo.test が見る）
+  const swLines = src.split(/\r?\n/).filter((l) => l.includes(`stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)`));
+  t("読みは stagedOn の直書き（stage-coverage が数える形）・aat の行に1か所", count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env\)/g) === 2 && swLines.filter((l) => l.includes(".aat = ")).length === 1, swLines.length);
   t("書く所は1か所", count(/\(out as Record<string, unknown>\)\.aat = /g) === 1);
   const w = DIGEST_WRITERS.find((x) => x.anchor === "export function brainDecisionDigestExtra(");
   const region = w ? digestWriterRegion(src, w) : null;
