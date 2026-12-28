@@ -72,7 +72,8 @@ export function mapSceneCellOf<T>(cells: Readonly<Record<string, T>> | null | un
 }
 
 // ─── 地図の木の鍵と節 ─────────────────────────────────────
-export const MAP_TREE_V = "map-tree@1";
+/** 木の版。2026-12-28 #2012 ①: 4段目の札に both:<種類>（返信＋AIX）を足したので @2（前の版の木は札の種類が違う＝読む側は版が違う木を読まない） */
+export const MAP_TREE_V = "map-tree@2";
 /** 毎朝の物差しの名（quality_daily・頭は route＝地図）。ブレインが読むのはこの1行（#2004 ④）・DB の表 map_tree_nodes は節ごとの数と履歴（#2004 ⑦） */
 export const MAP_TREE_METRIC = "route:map_tree";
 /** 段の名（古い木 app/lib/scene-map-tree.ts の LEVELS と同じ並び） */
@@ -118,6 +119,27 @@ export type MapTreeNode = {
   /** 読む節（薄い節は数の足りる上の段の鍵＝元の印「上の段へ戻した」） */
   readKey: string;
 };
+
+// ─── 4段目の札（2026-12-28 作業員W1・台帳 #2012 ①・竹内さん 12/28 13時台「AIXと返信組み合わせる場面とか ちゃんとそれぞれ把握できるようになってるんかな」・KB 7425f2fc）───
+/** 返信＋AIX の札の頭（同じ番に手打ちの文か直した下書きと、押した AIX の両方＝表の act_kind both）。札は both:<AIX の種類> */
+export const MAP_TREE_BOTH = "both:";
+/**
+ * 4段目の札（純関数）: 記録の一手（reply:<意図>／aix:<種類>）と表の一手の種類（reply｜aix｜both）から作る。
+ * both で記録の一手が aix の番だけ both:<種類>（返信＋AIX＝どの AIX と組んだか）。ほかはそのまま（both でも記録に AIX が無い番は記録の一手のまま）。
+ * 木を組む所（scripts/lib/map-tree.buildMapTree）と追客の枝（W2）が同じ札を使う
+ */
+export function mapTreeActOf(act: string | null | undefined, actKind: string | null | undefined): string | null {
+  if (!act) return null;
+  return actKind === "both" && act.startsWith("aix:") ? `${MAP_TREE_BOTH}${act.slice(4)}` : act;
+}
+/** 4段目の札の一手の種類（reply｜aix｜both・読めない札は null） */
+export type MapTreeMove = "reply" | "aix" | "both";
+export function mapTreeMoveOf(act: string | null | undefined): MapTreeMove | null {
+  if (!act) return null;
+  return act.startsWith(MAP_TREE_BOTH) ? "both" : act.startsWith("aix:") ? "aix" : act.startsWith("reply:") ? "reply" : null;
+}
+/** 枝ごとの把握の当たり（#2012 ②・毎朝・LLM 0）の quality_daily の metric（書き手は scripts/map-tree-build.ts の1か所） */
+export const MAP_TREE_HIT_METRIC = "route:map_tree_branch_hit";
 
 // ─── 枝（2026-12-28 #2004 ⑦・表 map_tree_nodes の branch） ─────────────
 /** 追客の枝（お客様が黙った時・W2 #2002 (a)）の2段目の場面の所の名。鍵は mapTreeKeysOf({ scene: これ, ck: "黙って<段>", … })＝「駅:（黙った時） > 黙って3〜7日 > 一手」 */

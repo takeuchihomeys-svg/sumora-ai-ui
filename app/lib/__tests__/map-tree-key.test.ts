@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   MAP_NODE_ID_RE, MAP_SCENE_SEP, MAP_SCENE_SEP_1964, MAP_TREE_MAX_AGE_HOURS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N,
   MAP_TREE_BRANCHES, MAP_TREE_FOLLOWUP_SCENE, mapTreeBranchOf,
+  MAP_TREE_BOTH, MAP_TREE_HIT_METRIC, MAP_TREE_JOIN, MAP_TREE_V, mapTreeActOf, mapTreeMoveOf,
   canonMapSceneKey, isMapNodeIn, mapSceneCellOf, mapSceneKeyOf, mapSceneOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeStaleVerdictOf, mapTreeThick, parseMapSceneKey,
 } from "../map-tree-key";
 import { ROUTE_NODES, MAIN_ROUTE } from "../apply-route-map";
@@ -135,5 +136,20 @@ import { STATION_EXPECT_THIN_N } from "../../../scripts/lib/station-expect-table
   assert.equal(mapTreeBranchOf({ depth: 3, scene: MAP_TREE_NO_SCENE }), "reply");
   assert.equal(mapTreeBranchOf({ depth: 2, scene: "cost" }), "reply");
   assert.notEqual(MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_NO_SCENE, "場面なしと別の字");
+}
+// 2026-12-28 #2012 ①: 4段目の札に返信＋AIX（both:<種類>）。表の act_kind both で記録の一手が aix の番だけ・ほかはそのまま・2回かけても同じ
+{
+  const k = { MAP_TREE_BOTH, MAP_TREE_HIT_METRIC, MAP_TREE_JOIN, MAP_TREE_V, mapTreeActOf, mapTreeMoveOf, mapTreeKeysOf };
+  assert.equal(k.MAP_TREE_BOTH, "both:");
+  assert.equal(k.MAP_TREE_V, "map-tree@2", "札の種類が変わったので版を上げた");
+  assert.equal(k.MAP_TREE_HIT_METRIC, "route:map_tree_branch_hit");
+  assert.equal(k.mapTreeActOf("aix:estimate_sheet", "both"), "both:estimate_sheet");
+  assert.equal(k.mapTreeActOf("aix:estimate_sheet", "aix"), "aix:estimate_sheet");
+  assert.equal(k.mapTreeActOf("reply:answer", "both"), "reply:answer", "記録に AIX が無い番は記録の一手のまま");
+  assert.equal(k.mapTreeActOf("both:estimate_sheet", "both"), "both:estimate_sheet", "2回かけても同じ");
+  assert.equal(k.mapTreeActOf(null, "both"), null);
+  assert.deepEqual(["both:x", "aix:x", "reply:answer", "x", null].map((a) => k.mapTreeMoveOf(a)), ["both", "aix", "reply", null, null]);
+  const keys = k.mapTreeKeysOf({ station: "pickup", scene: "cost", ck: "question", act: k.mapTreeActOf("aix:property_send", "both"), actOwn: true }, ROUTE_NODES);
+  assert.equal(keys?.[3], `pickup:cost${k.MAP_TREE_JOIN}question${k.MAP_TREE_JOIN}both:property_send`);
 }
 console.log("map-tree-key: ok");

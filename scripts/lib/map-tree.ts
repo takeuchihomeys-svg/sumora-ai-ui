@@ -19,9 +19,12 @@
 //   ④ 言い直し: 竹内さん本人の番で駅ごとの木を作り、一手の後に実際に行った次の駅へつないで、何手か先まで合流ありでたどれる網にする。
 //   当てはまり（③⑤）: 次の駅（1手先）・2手先・申込30日の Brier を、その会話の番を除いて数え（KB b10cab56）、駅だけ（素朴な基準）と段ごとに並べる。
 //     数え方の部品は W2 の map-dist（一番多い答え）と station-expect-table.looBrierOf（#1964 と同じ）を読む＝数え方を2つに書かない。
+//   2026-12-28 #2012 ①（竹内さん 12/28 13時台・KB 7425f2fc）: 4段目の札に返信＋AIX を足した＝reply:<意図>／aix:<種類>／both:<種類>（表の act_kind both で
+//     記録の一手が aix の番・map-tree-key.mapTreeActOf）。今までは返信＋AIX の番が AIX だけの番と同じ枝に入っていた（12/28 の表 1,578行のうち both 418・aix 242）。版は map-tree@2。
+//     枝ごとの判断の当たり（#2012 ②）は scripts/lib/map-tree-hit.ts（同じ鍵＝mapTreeRowKeysOf）。
 import { MAIN_ROUTE, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import {
-  mapSceneOf, mapTreeBranchOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
+  mapSceneOf, mapTreeActOf, mapTreeBranchOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
   MAP_TREE_APPLY, MAP_TREE_END, MAP_TREE_END_JA, MAP_TREE_LEVELS, MAP_TREE_MAX_STEPS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_REPLY_OPEN,
   MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
   type MapTreeBestPath, type MapTreeBranch, type MapTreeNode, type MapTreeOrigin,
@@ -40,7 +43,7 @@ export type MapTreeRow = {
   ck: string | null;
   /** 一手の後のお客様の返事の種類（表の next_customer_kind・null＝窓が開いている） */
   nck: string | null;
-  /** 記録の一手（reply:<意図>／aix:<種類>）。結べない行は null */
+  /** 記録の一手（reply:<意図>／aix:<種類>）。結べない行は null。木の4段目では actKind と合わせて both:<種類>（返信＋AIX）に分ける（mapTreeActOf・#2012 ①） */
   act: string | null;
   /** 本人と確かめた一手（札の揺れが無い） */
   actOwn: boolean;
@@ -129,6 +132,11 @@ const topOf = (m: Map<string, number>): string | null => {
   return best;
 };
 
+/** 木の行の鍵（4段目は返信＋AIX を分けた札＝buildMapTree と枝ごとの当たり #2012 ② が同じ鍵を使う・2026-12-28） */
+export function mapTreeRowKeysOf(r: Pick<MapTreeRow, "station" | "scene" | "ck" | "act" | "actOwn" | "actKind">, nodes: Readonly<Record<string, unknown>> = ROUTE_NODES): [string, string, string, string | null] | null {
+  return mapTreeKeysOf({ ...r, act: mapTreeActOf(r.act, r.actKind) }, nodes);
+}
+
 /** 木を組む（純関数）。thinN・thinConvs＝薄い節の線（番・会話）・nodes＝地図の駅（既定 ROUTE_NODES）・mapFp＝地図の駅の指紋（書き手が今の地図から入れる） */
 export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; thinConvs?: number; mapVersion?: string | null; mapFp?: string | null; nodes?: Readonly<Record<string, unknown>> } = {}): MapTreeBuild {
   const th: MapTreeThin = { thinN: o.thinN ?? THIN.thinN, thinConvs: o.thinConvs ?? THIN.thinConvs };
@@ -137,7 +145,9 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
   const fitSamples: MapTreeFitSample[] = [];
   let fromMs = Infinity, toMs = -Infinity;
   const convs = new Set<string>();
-  for (const r of rows) {
+  for (const r0 of rows) {
+    // 2026-12-28 #2012 ①: 4段目の札は返信＋AIX（表の act_kind both で記録の一手が aix）を both:<種類> に分ける（鍵・節の一手・ゴールへの一手が同じ札）
+    const r: MapTreeRow = { ...r0, act: mapTreeActOf(r0.act, r0.actKind) };
     if (Number.isFinite(r.atMs)) { fromMs = Math.min(fromMs, r.atMs); toMs = Math.max(toMs, r.atMs); }
     convs.add(r.conv);
     if (!mapTreeApplicable(r)) { fill.afterApply++; continue; }
@@ -145,7 +155,7 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     if (r.linked) fill.linked++;
     if (r.actKind === "aix" || r.actKind === "both") { fill.aixTurns++; if (!r.aixType) fill.aixNoType++; }
     if (!r.station) { fill.noStation++; if (!r.linked) fill.noStationUnlinked++; continue; }
-    const keys = mapTreeKeysOf(r, o.nodes ?? ROUTE_NODES);
+    const keys = mapTreeRowKeysOf(r, o.nodes ?? ROUTE_NODES);
     if (!keys) { fill.unknownStation++; continue; }
     fill.placed++;
     if (!mapSceneOf(r.scene)) fill.noScene++;

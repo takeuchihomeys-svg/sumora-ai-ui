@@ -12,6 +12,9 @@
 //                    2026-12-28 #2004 ⑦（竹内さん 12/28 13時台「作ってよい」・DDL は app/api/migrate-schema/route.ts・当てるのは統括役）: 表 map_tree_nodes が
 //                    ある時だけ、表にも1節1行（本線の全部の節＋同じ晩の追客の枝 <exam-cache>/map-tree/followup.json〔W2 #2002 (a)〕の節）。表が無い時は上の2つだけ。
 //     --out=<path> … 木の json だけをその場所へ（昼の確かめ用・DB には書かない）
+//     --hit        … 2026-12-28 #2012 ②: 枝ごとの判断の当たり（本番の見張り line_watch_turns の竹内さん本人の番を木と同じ行に結んで数える・scripts/lib/map-tree-hit.ts）を
+//                    出すだけ（DB には書かない）。昼（JST 9〜22時）は見張りを 200行ずつ・2秒あけて読む。--write の夜は --hit が無くても数えて
+//                    quality_daily route:map_tree_branch_hit に1日1行（書き手は writeMapTree の1か所）
 //     --snapshot   … 2026-12-28 #2004 ④: 試験の写し app/lib/map-tree-snapshot.ts（問題集 scripts/brain-exam/problems.json の会話を除いて組んだ木・
 //                    読む側が使う物だけ・DB には書かない＝昼も --rows の写しで作れる・station-expect-build --snapshot と同じ考え）
 // 実行: npx tsx --env-file=.env.local scripts/map-tree-build.ts [--rows=<jsonl>] [--dir=<full-record>] [--write] [--out=<path>] [--snapshot] [--problems=<problems.json>] [--thin-convs=3] [--quiet]
@@ -32,6 +35,9 @@ import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
 import { stationExpectMapFpOf } from "../app/lib/station-expect";
 import { nightWriteOk } from "./station-expect-build";
+import { MAP_TREE_HIT_WATCH_COLS, mapTreeHitLinesOf, mapTreeHitOf, mapTreeHitQualityRow, mapTreeHitTurnsOf, type MapTreeHit } from "./lib/map-tree-hit";
+import type { WatchTurn } from "./lib/reply-match-daily";
+import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 
 /** 表の要る列（本文・situation・situation_v2・埋め込みは読まない） */
 export const MAP_TREE_TABLE_COLS = [
@@ -96,7 +102,7 @@ export function mapTreeJsonOf(b: MapTreeBuild, builtAt: string, src: Record<stri
  * 書き手（1か所）: 木の json（既定の置き場と日付の写し）と quality_daily の1日1行と、表 map_tree_nodes（表がある時だけ・#2004 ⑦）。
  * 表には本線の全部の節と、同じ晩の追客の枝（W2 の followup.json・同じ版・同じ地図の指紋の時だけ）の節を同じ組（day・built_at）で入れる。表に書けない時は投げる
  */
-async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string, nowMs: number, json: string): Promise<string[]> {
+async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string, nowMs: number, json: string, hit: MapTreeHit | null = null): Promise<string[]> {
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
   const dir = join(examCacheRoot(), "map-tree");
   mkdirSync(dir, { recursive: true });
@@ -114,6 +120,29 @@ async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string
   out.push(w.skipped
     ? `表 map_tree_nodes: 書かない（${w.skipped}・晩の json と quality_daily の1行だけ）`
     : `書いた: map_tree_nodes ${day}（本線 ${recs.rows.length - recs.followup}節・追客の枝 ${recs.followup}節${"why" in fu ? `（${fu.why}）` : ""}${recs.dropped ? `・捨てた節 ${recs.dropped}` : ""}）`);
+  // #2012 ②: 枝ごとの判断の当たり（見張りを読めた晩だけ・木と同じ日と作った時刻）
+  if (hit) {
+    const hr = mapTreeHitQualityRow(hit, day, builtAt);
+    const { error: he } = await sb.from("quality_daily").upsert(hr, { onConflict: "day,metric,scope" });
+    if (he) throw new Error(`quality_daily ${hr.metric}: ${he.message}`);
+    out.push(`書いた: quality_daily ${day} ${hr.metric}（当たり ${hr.value ?? "—"}%・数えた番 ${hr.n}・厚い節 ${Object.keys(hit.cells).length}・${JSON.stringify(hr.detail).length}字）`);
+  }
+  return out;
+}
+
+/** 見張りの竹内さん本人の番（判定のある行・全部・audit-reply-match-daily と同じ列と線）。昼（JST 9〜22時）は 200行ずつ・2秒あけて読む（全件読みをしない決まり） */
+async function readWatchTurns(sb: SupabaseClient, o: { day: boolean }): Promise<WatchTurn[]> {
+  const sel: string = MAP_TREE_HIT_WATCH_COLS.join(", ");
+  const page = (a: number, z: number) => sb.from("line_watch_turns").select(sel).not("verdict", "is", null).eq("verdict_detail->>staff_writer", "takeuchi").order("id").range(a, z).overrideTypes<WatchTurn[], { merge: false }>();
+  if (!o.day) return fetchAllRows<WatchTurn>(page, { label: "line_watch_turns" });
+  const out: WatchTurn[] = [];
+  for (let a = 0; ; a += 200) {
+    const { data, error } = await page(a, a + 199);
+    if (error) throw new Error(`line_watch_turns: ${error.message}`);
+    out.push(...(data ?? []));
+    if (!data || data.length < 200) break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
   return out;
 }
 
@@ -154,11 +183,20 @@ async function main(): Promise<void> {
     writeFileSync(join(process.cwd(), "app", "lib", "map-tree-snapshot.ts"), file);
     console.log(`書いた: app/lib/map-tree-snapshot.ts（${file.length}字・除いた会話 ${excluded}・残した行 ${kept.length}/${rows.length}）`);
   }
+  // 2026-12-28 #2012 ②: 枝ごとの判断の当たり（夜の --write は毎晩・昼は --hit の時だけ数えて出す）。見張りを読めない晩は木だけ書く（訳を1行）
+  let hit: MapTreeHit | null = null;
+  if (sb && (has("hit") || (has("write") && nightWriteOk(nowMs)))) {
+    try {
+      const watch = await readWatchTurns(sb, { day: !nightWriteOk(nowMs) });
+      hit = mapTreeHitOf(b, mapTreeHitTurnsOf(rows, watch, { nowMs, isTest: (c) => isTestConversation(c) || isNoLineTestConversation(c) }));
+    } catch (e) { console.log(`枝ごとの当たり: 見張りを読めない（${e instanceof Error ? e.message : String(e)}）・数えない`); }
+  }
   const builtAt = new Date(nowMs).toISOString();
   const src = { rows: rowsPath ? "file" : "db", writer: "takeuchi", record_at: summary.at ?? null, turns: turns.length, link };
   if (!has("quiet")) {
     for (const l of mapTreeLinesOf(b)) console.log(l);
     const u = link.unmatched;
+    if (hit) for (const l of mapTreeHitLinesOf(hit, b.names)) console.log(l);
     console.log(`- 記録の番に結んだ行 ${link.linked}/${link.rows}（送信の時刻 ${link.send}・送信の時刻なし ${link.fallback}）・結べない ${link.rows - link.linked}（${Object.entries(u).map(([k, v]) => `${k} ${v}`).join("・")}）`);
   }
   const json = mapTreeJsonOf(b, builtAt, src);
@@ -167,7 +205,7 @@ async function main(): Promise<void> {
   if (has("write")) {
     if (!sb) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
     if (!nightWriteOk(nowMs)) console.log("書かない: JST 22〜8時の外（昼の書き込みをしない決まり）");
-    else for (const l of await writeMapTree(sb, b, builtAt, nowMs, json)) console.log(l);
+    else for (const l of await writeMapTree(sb, b, builtAt, nowMs, json, hit)) console.log(l);
   }
 }
 
