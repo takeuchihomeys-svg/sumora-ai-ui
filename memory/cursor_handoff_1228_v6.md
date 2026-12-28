@@ -100,6 +100,10 @@ API の項目（GET /api/property-customers の一覧と ?id=、GET /api/propert
 - 拡張は、子の行の条件を普通のお客さんと同じ欄から読んでください（?id=<その行の id>）。第一の値を自分で写したり、推測したりしないでください。
 - 子のある第一希望の行には rank 2 が無いので、condition-tiers-ext.js の hasRetry（hasRank2）は false になり、今の b_tier2 は自然に走りません。
 
+- 12/28 夕方の追記（サーバーの作りが main に入りました・統括役が確かめた事実）:
+  - 追加条件（additional_conditions）も第一希望と同じに写します。ただし、親の行に書き添えた「第二希望（第三希望）を「…」として分けました」の1行は写しません（app/lib/second-pref-child.ts の withoutPrefNoteLines）。
+  - search-params の印（pref_rank など）は、一覧と同じ作り方で出ます。SECOND_PREF_CHILD が off の時は、欄そのものがありません。
+
 ■6 一覧（popup）
 1. _axMarkAutoDuplicate（popup.js 6954）: profile_label が「第二希望」か「第三希望」で、parent_customer_id のある行は重複にしない。物置ほか、ほかの子の行は今まで通り重複。
 2. 名前は display_name（無ければ customer_name）。
@@ -190,6 +194,19 @@ GET {APIの元}/api/property-search-next
   - target_missing … 選択の行が無い
 - 名前（step・reason_code・項目）は、サーバーの作りが main に入った時に確定として知らせます。変えたい名前があれば返してください。
 
+- 12/28 夕方の追記（名前の確定・app/lib/search-next-step.ts で確かめた事実）:
+  - step・reason_code・項目の名前は、この版で確定です（サーバーの作りが main に入りました）。
+  - reason_code に second_count_missing（第二希望の行はあるが、第二希望の数が無い＝第三希望へ進まない）を足しました。
+  - 自動で第三希望へ進むかは、この順で決まります。
+    ① 第三希望の行が止めている／動いていない → third_hold／third_inactive
+    ② 第一希望の数が無い → first_count_missing
+    ③ 第二希望の行があり、その数が無い → second_count_missing
+    ④ 第一＋第二の送れる物件（同じ部屋は1つ）が5件以上 → second_enough
+    ⑤ 数が分からない → second_count_unknown（要確認）
+  - 第二希望の行が無く、第三希望だけの人は、④⑤が first_enough／first_count_unknown になります（数えるのは第一だけ）。
+  - 第二希望の行が止めている（second_hold）時は、第三希望を探さずに次のお客さんへ進みます。返りは step: done・next_label「つぎ：次のお客さん」で、needs_check に second_hold:<理由> が入ります。ここは竹内さんに確かめ中です（■23 の 3）。
+  - どの場合も、拡張は返った手をそのまま回すだけです（拡張が自分で数えたり、決めたりしないでください）。
+
 ■11 返った手の回し方（enabled:true の時）
 AIX（自動）（1人ずつ）
 1. cycle＝命令の id、customer_id＝第一希望の行で聞く
@@ -252,6 +269,12 @@ AIX（選択）: ■8 の 2 のとおり（返る手は1つだけ）。選択で
 ④ intended を area_plan を当てた後に送る（_auditPostIntended）。今は当てる前に送るので、駅を押せた回でも「場所が無い」の誤報になる。
 ⑤ 組み込みの駅→路線の表の誤り2つ（popup-maps.js の 小路＝今里筋線 → 正しくは大阪市高速軌道千日前線／公園東口＝大阪モノレール本線 → 正しくは大阪モノレール彩都線）。サーバーの写し app/api/seed-maps/route.ts も同時に直す（試験 seed-maps-ext-copies-sync が写しの一致を見る）。
 - 行番号は 14章を書いた時（2.8.380）の物があるので、関数名で探してください。14章の今の数字と確かめ方は、そのまま生きています。
+
+- 12/28 夕方の追記（サーバーの直しが main に入りました・app/api/station-map/route.ts と app/lib/site-station-aliases.ts で確かめた事実）:
+  - aliases の鍵は、配る行がある時だけ付きます。表が無い・空・読めない時は、今の返りのまま（鍵なし）です。
+  - 守り（STATION_MAP_SERVE_STATIONS_ONLY）で外した行がある時だけ、aliases_held_back（外した行の数）が付きます。拡張はこの数を見なくてよいです。
+  - 配るのは最大 500 行です。
+  - 表の種は、今の拡張の2つの表と同じ8組です（リアプロ 6・itandi 2）。表と種は 12/28 に DB に入れます。
 
 ■18 サーバーで直した静かな壊れ（拡張の変更は不要）
 - 止まった回（error／error_kind があり、読んだ行も送った物件も0）は「探せていない」と数えます（d785e7d8e）。拡張は error と error_kind を今まで通り入れてください。
@@ -318,6 +341,7 @@ itandi の絞り込みが止まった（数が分からない）→ {"step":"don
 ■23 まだ決まっていない事（竹内さんに聞く）
 1. 第三希望へ進む線: AIX（自動）で、第一＋第二の送れる物件が5件未満の時だけ第三へ進む（統括役の読み）。拡張は返った手を回すだけなので、ここが変わっても拡張の変更は要りません。
 2. ■8 の 5 の最後: 手動など AIX 以外のモードでも同じ2か所を通るか（返してもらってから竹内さんに聞く）。
+3. 第二希望の行が要確認（止めている）時に、第三希望を探すか（今は探さずに次のお客さんへ・■10 の 12/28 の追記）。竹内さんに確かめ中です。拡張は返った手を回すだけなので、ここが変わっても拡張の変更は要りません。
 
 ■24 返してほしい物
 1. 拡張の版と commit・変えたファイルと理由
