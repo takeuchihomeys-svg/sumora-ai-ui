@@ -4,7 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildConditionTiers, type ConditionTiers } from "../condition-tiers";
 import {
-  routeSecondPrefAfterWrite, withSecondPrefFieldsFor, secondPrefTiersForApi, secondPrefForApi, secondPrefSentIdsFor,
+  routeSecondPrefAfterWrite, withSecondPrefFieldsFor, secondPrefTiersForApi, secondPrefForApi, secondPrefSentIdsFor, prefFieldsForApi,
 } from "../second-pref-child-server";
 import { secondPrefMetaOf } from "../second-pref-child";
 import { loadConditionTiers } from "../condition-tiers-server";
@@ -232,7 +232,55 @@ const parentRow = (): R => ({
     t("送付済み: 第二希望の行は自分＋第一希望", JSON.stringify(await secondPrefSentIdsFor(g.db, k, ON)) === JSON.stringify([k, "p-0001"]));
     t("送付済み: 第一希望の行は自分＋第二希望（物置は入れない）", JSON.stringify(await secondPrefSentIdsFor(g.db, "p-0001", ON)) === JSON.stringify(["p-0001", k]));
     t("送付済み: 物置の行は自分だけ（今まで通り）", JSON.stringify(await secondPrefSentIdsFor(g.db, "s-0001", ON)) === JSON.stringify(["s-0001"]));
-    t("送付済み: off は自分だけ・読まない", JSON.stringify(await secondPrefSentIdsFor(g.db, k, {})) === JSON.stringify([k]) && g.calls.filter((c) => c.startsWith("select")).length === 4, g.calls);
+    // 2026-12-28 #2024 ③: 子の行は兄弟の行（第三希望）も読む＝on の3回で読みは 5回（自分3回＋第二の行の兄弟1回＋第一の行の子1回）・off は増やさない
+    t("送付済み: off は自分だけ・読まない", JSON.stringify(await secondPrefSentIdsFor(g.db, k, {})) === JSON.stringify([k]) && g.calls.filter((c) => c.startsWith("select")).length === 5, g.calls);
+  }
+
+  // ── 2026-12-28 #2024 ③（統括役 12/28 15時台の足し）: 第三希望の行は言っていない欄を第一希望の今の値で持つ（第二希望の行の値ではない）・追加条件も写す
+  {
+    const first = {
+      id: "p-0003", customer_name: "鈴木", status: "hot", account: "acc-3", assignee: null, parent_customer_id: null, profile_label: null,
+      additional_conditions: "[12/20 10:00|staff] 角部屋が良い", desired_area: "江坂駅", floor_plan: "1LDK", rent_max: 70000, walk_minutes: 10, condition_tiers: null,
+    };
+    const h = fakeDb([first]);
+    const tC = buildConditionTiers({ form: { floor_plan: "1LDK", rent: "第一希望 7万 第二希望 8万", area: "第一希望 江坂駅 第二希望 千里中央駅 第三希望 豊中駅" }, env: ON })!;
+    const r = await routeSecondPrefAfterWrite(h.db, { id: "p-0003", parent_customer_id: null }, tC, ON);
+    const k2 = () => h.rows.find((x) => x.profile_label === "第二希望");
+    const k3 = () => h.rows.find((x) => x.profile_label === "第三希望");
+    t("第三（作る）: 第二・第三の行を1つずつ作る", r.action === "created" && h.rows.length === 3 && !!k2() && !!k3() && h.calls.filter((c) => c.startsWith("insert")).length === 2, { r, calls: h.calls });
+    t("第三（作る）: 第三希望の行は地域だけ言った→家賃・間取りは第一（第二の 8万 でない）",
+      k3()?.desired_area === "豊中駅" && k3()?.rent_max === 70000 && k3()?.floor_plan === "1LDK" && k2()?.rent_max === 80000 && k3()?.parent_customer_id === "p-0003" && k3()?.customer_name === "鈴木（第三希望）", { k2: k2()?.rent_max, k3: k3() });
+    t("第三（作る）: 追加条件は第一の物（分けた書き添えの行は写さない・第二の行の書き添えも第三へ写さない）",
+      k2()?.additional_conditions === "[12/20 10:00|staff] 角部屋が良い" && k3()?.additional_conditions === "[12/20 10:00|staff] 角部屋が良い", { k2: k2()?.additional_conditions, k3: k3()?.additional_conditions });
+    const note = String(h.rows.find((x) => x.id === "p-0003")!.additional_conditions);
+    t("第三（作る）: 親の追加条件に第二・第三の書き添えが1行ずつ", note.includes("第二希望を「鈴木（第二希望）」として分けました") && note.includes("第三希望を「鈴木（第三希望）」として分けました") && note.startsWith("[12/20 10:00|staff] 角部屋が良い\n"), note);
+    const again = await routeSecondPrefAfterWrite(h.db, { id: "p-0003", parent_customer_id: null }, tC, ON);
+    t("第三（同じ）: もう1度書いても作らない・書き添えで合わせ直さない", again.action === "same" && h.rows.length === 3, again);
+    // 第一の家賃が変わる → 第三も合わせる（第二の言った 8万 に引っぱられない）・第二の 8万 はそのまま
+    Object.assign(h.rows.find((x) => x.id === "p-0003")!, { rent_max: 75000 });
+    const moved = await routeSecondPrefAfterWrite(h.db, { id: "p-0003", parent_customer_id: null }, tC, ON);
+    t("第三（合わせる）: 第一の家賃が変わる→第三も 7.5万・第二は 8万 のまま", moved.action === "synced" && k3()?.rent_max === 75000 && k2()?.rent_max === 80000, { moved, k2: k2()?.rent_max, k3: k3()?.rent_max });
+    // 第一の追加条件が増える → 子の行も合わせる（書き添えの行は外したまま）
+    const p3 = h.rows.find((x) => x.id === "p-0003")!;
+    Object.assign(p3, { additional_conditions: `${String(p3.additional_conditions)}\n[12/28 16:00|staff] 南向き` });
+    await routeSecondPrefAfterWrite(h.db, { id: "p-0003", parent_customer_id: null }, tC, ON);
+    t("第三（合わせる）: 追加条件の新しい行も第二・第三へ（書き添えは外す）",
+      k3()?.additional_conditions === "[12/20 10:00|staff] 角部屋が良い\n[12/28 16:00|staff] 南向き" && k2()?.additional_conditions === "[12/20 10:00|staff] 角部屋が良い\n[12/28 16:00|staff] 南向き", { k2: k2()?.additional_conditions, k3: k3()?.additional_conditions });
+    // 送付済み: 第三希望の行は自分＋第一＋第二（同じ人）・名前と引数は今のまま
+    const sent3 = await secondPrefSentIdsFor(h.db, String(k3()!.id), ON);
+    t("送付済み: 第三希望の行は自分＋第一＋第二", JSON.stringify(sent3) === JSON.stringify([String(k3()!.id), "p-0003", String(k2()!.id)]), sent3);
+    const sent1 = await secondPrefSentIdsFor(h.db, "p-0003", ON);
+    t("送付済み: 第一の行は自分＋第二＋第三", sent1.length === 3 && sent1[0] === "p-0003" && sent1.includes(String(k2()!.id)) && sent1.includes(String(k3()!.id)), sent1);
+    // search-params の印（第6版 ■5: 一覧・?id= と同じ名前・off は null＝欄を出さない）
+    const pf3 = await prefFieldsForApi(h.db, { id: String(k3()!.id), customer_name: String(k3()!.customer_name), profile_label: "第三希望", parent_customer_id: "p-0003", status: "hot" }, ON);
+    t("search-params の印: 第三希望の行は pref_rank 3・名前・親・要確認なし・第一の状態", !!pf3 && pf3.pref_rank === 3 && pf3.pref_label === "第三希望" && pf3.display_name === "鈴木（第三希望）" && pf3.second_pref_parent_id === "p-0003" && pf3.second_pref_hold === null && pf3.second_pref_parent_status === "hot", pf3);
+    const pf1 = await prefFieldsForApi(h.db, { id: "p-0003", customer_name: "鈴木", profile_label: null, parent_customer_id: null, status: "hot" }, ON);
+    t("search-params の印: 第一の行は pref_rank 1・second_pref_child_id と third_pref_child_id", !!pf1 && pf1.pref_rank === 1 && pf1.second_pref_child_id === String(k2()!.id) && pf1.third_pref_child_id === String(k3()!.id) && pf1.display_name === "鈴木（第一希望）", pf1);
+    const before = h.calls.length;
+    t("search-params の印: off は null・読まない", (await prefFieldsForApi(h.db, { id: "p-0003", customer_name: "鈴木", profile_label: null, parent_customer_id: null }, {})) === null && h.calls.length === before);
+    const fsx = await import("node:fs");
+    const sp = fsx.readFileSync(`${__dirname}/../../api/property-brain/search-params/route.ts`, "utf8");
+    t("配線: search-params は印を一覧と同じ作り方で出す（customer_name と status も読む）", sp.includes("prefOut = await spSrv.prefFieldsForApi(supabase, row as never)") && sp.includes("...(prefOut ?? {})") && sp.includes('.select("id, customer_name, status, parent_customer_id, profile_label,'));
   }
 
   // ── 段を作る1か所: 第二希望の行は自分の欄だけ（親の会話のフォームを読まない）

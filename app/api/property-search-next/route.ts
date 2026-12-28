@@ -2,7 +2,7 @@
 //   拡張（AIX（自動）／AIX（選択））が1人の各手（絞り込み・広げて）の後に聞く。サーバーが次の手を返し、拡張は同じ PC でその手を回すだけ。
 //   ?customer_id=<いま回している項目の id（第一希望でも第二希望でもよい）>&cycle=<回のまとまりの id>&mode=auto|select&sites=realpro,itandi[&command_id=][&press=pinpoint|wide]
 //   press＝選択の時にスタッフが押したモード（既定 pinpoint）。選択は押したモードの1手だけ（自動で広げない・竹内さん 12/27 KB e31fe3b1）
-//   応答: enabled:false（スイッチ off＝今まで通り）／ step（first_narrow・first_widen・second_narrow・second_widen・wait・done・hold）ほか（search-next-step.ts NextResult）
+//   応答: enabled:false（スイッチ off＝今まで通り）／ step（first_narrow・first_widen・second_narrow・second_widen・third_narrow・third_widen・wait・done・hold・2026-12-28 第三希望を足した＝統括役の読み・竹内さんに確かめ中）ほか（search-next-step.ts NextResult）
 //   読むだけ（DB に書かない）。認証は検索の点検（/api/search-audits）と同じ（INTERNAL_API_SECRET の Bearer か x-automation-key）
 import { NextRequest, NextResponse } from "next/server";
 import { completeAuthOk } from "@/app/lib/pickup-complete";

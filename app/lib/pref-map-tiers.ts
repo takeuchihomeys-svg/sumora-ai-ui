@@ -33,7 +33,10 @@ const firmOf = (map: PrefMap, item: PrefKey) => {
 export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | undefined): ConditionTiers {
   if (!map || !map.items.length || !t.tiers.length) return t;
   const t1 = t.tiers[0];
-  let t2: ConditionTier | null = t.tiers[1] ? { ...t.tiers[1], changed: [...t.tiers[1].changed] } : null;
+  // 2026-12-28 作業員W1（#2024 ③）: 第二の段は rank で引く（第三希望だけの人の tiers[1] は段3）・段3は地図で替えずにそのまま後ろへ残す
+  const sec = t.tiers.find((x) => x.rank === 2) ?? null;
+  const rest3 = t.tiers.filter((x) => x.rank === 3);
+  let t2: ConditionTier | null = sec ? { ...sec, changed: [...sec.changed] } : null;
   const notes: string[] = [];
   let touched = false;
   // 必須・NG の項目は第二で替えない
@@ -71,6 +74,7 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
   } else if (notes.length) {
     tiers[0] = { ...t1, pref: [...notes, "第二の段で替える物が無いので第二は作らない"] };
   }
+  tiers.push(...rest3);
   return { ...t, tiers };
 }
 
@@ -78,7 +82,7 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
 export function relaxStepsOf(t: ConditionTiers, map: PrefMap | null | undefined): RelaxStep[] {
   const order = relaxOrderOf(map);
   if (!order.length || !t.tiers.length) return [];
-  const t1 = t.tiers[0], t2 = t.tiers[1] ?? null;
+  const t1 = t.tiers[0], t2 = t.tiers.find((x) => x.rank === 2) ?? null;
   const partNum = (item: CondItem, k: "minutes" | "years") => { const v = t.parts.filter((p) => p.item === item && (p.strength === "first" || p.strength === "must")).map((p) => p.norm?.[k]).filter((x): x is number => typeof x === "number"); return v.length ? Math.max(...v) : null; };
   const out: RelaxStep[] = [];
   for (const k of order) {

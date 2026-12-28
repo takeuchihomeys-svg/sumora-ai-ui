@@ -22,7 +22,8 @@ export const recommendTierFitOn = (env: Env = typeof process !== "undefined" ? p
 /** 物件1件の段の1行（段が2つ以上か広さの条件がある時だけ・数字は出さない） */
 export function recommendTierFitLine(tiers: ConditionTiers | null | undefined, facts: { plan?: string | null; sqm?: number | null; rooms?: ReadonlyArray<{ name: string; jo: number | null }> | null }): string {
   if (!tiers || !Array.isArray(tiers.tiers) || !tiers.tiers.length) return "";
-  const meaningful = tiers.tiers.length >= 2 || tiers.tiers.some((t) => t.room_jo_min != null || t.floor_area_min != null);
+  const t12 = tiers.tiers.filter((t) => t.rank !== 3); // 2026-12-28 #2024 ③: 段3（第三希望）は第三希望の行で別に探す＝この行の材料の段に数えない（今まで通り）
+  const meaningful = t12.length >= 2 || t12.some((t) => t.room_jo_min != null || t.floor_area_min != null);
   if (!meaningful || !facts.plan) return "";
   const fit = tierFitOf(tiers.tiers, facts);
   if (!fit.codes.length) return "";
@@ -45,13 +46,15 @@ export function sizeJudgeOf(tiers: ConditionTiers | null | undefined, imageFacts
   const sqm = typeof f.area_sqm === "number" && f.area_sqm > 0 ? f.area_sqm : null;
   const out: SizeJudge[] = [];
   for (const t of tiers.tiers) {
+    const rk = t.rank;
+    if (rk === 3) continue; // 2026-12-28 #2024 ③: 段3（第三希望）は第三希望の行の材料（この行の照らしには入れない・今まで通り）
     const needJo = t.room_jo_min ?? null;
     const needSqm = t.floor_area_min ?? null;
     if (needJo == null && needSqm == null) continue;
     let verdict: SizeVerdict = "fit";
     if (needJo != null) verdict = !roomOk ? "check" : (rf!.bedroom_max_jo as number) >= needJo ? verdict : "unfit";
     if (needSqm != null && verdict !== "unfit") verdict = sqm == null ? "check" : sqm >= needSqm ? verdict : "unfit";
-    out.push({ rank: t.rank, verdict });
+    out.push({ rank: rk, verdict });
   }
   return out;
 }
@@ -221,7 +224,8 @@ export function ledgerItemsFitFacts(ledger: { items?: unknown } | null | undefin
 /** 物件ごとの段の1行（段が2つ以上か広さの条件がある時だけ・物件が2件以上の時だけ・数字は書かない） */
 export function recTiersMultiLine(tiers: ConditionTiers | null | undefined, items: ReadonlyArray<LedgerItemFacts>): string {
   if (!tiers || !Array.isArray(tiers.tiers) || !tiers.tiers.length || items.length < 2) return "";
-  const meaningful = tiers.tiers.length >= 2 || tiers.tiers.some((t) => t.room_jo_min != null || t.floor_area_min != null);
+  const t12 = tiers.tiers.filter((t) => t.rank !== 3); // 2026-12-28 #2024 ③: 段3（第三希望）は第三希望の行で別に探す＝この行の材料の段に数えない（今まで通り）
+  const meaningful = t12.length >= 2 || t12.some((t) => t.room_jo_min != null || t.floor_area_min != null);
   if (!meaningful) return "";
   const bits: string[] = [];
   for (const it of items) {

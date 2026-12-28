@@ -39,12 +39,13 @@ import { rangeLineSecondOf } from "./area-range-line-second"; // 2026-12-12 作�
 import { readRankLabels, rankTextsOf, rankItemsOf } from "./second-pref-read"; // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・お客様が書いた「第N希望」・KB 8438b72d）
 
 export type CondItem = "floor_plan" | "floor_area" | "area" | "rent" | "building_age" | "floor_level" | "equipment" | "move_in" | "walk" | "initial_cost";
-export type Strength = "first" | "second" | "must" | "ng" | "unsure";
+/** 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台「第三希望の行も作る」KB b85c5702）: third＝お客様が「第三希望」と書いた値（段3・SECOND_PREF_CUSTOMER_ONLY の時だけ作る） */
+export type Strength = "first" | "second" | "third" | "must" | "ng" | "unsure";
 export const ITEM_JA: Record<CondItem, string> = {
   floor_plan: "間取り", floor_area: "広さ", area: "エリア", rent: "家賃", building_age: "築年数", floor_level: "階",
   equipment: "設備", move_in: "入居時期", walk: "徒歩", initial_cost: "初期費用",
 };
-export const STRENGTH_JA: Record<Strength, string> = { first: "第一", second: "第二", must: "必須", ng: "NG", unsure: "要確認" };
+export const STRENGTH_JA: Record<Strength, string> = { first: "第一", second: "第二", third: "第三", must: "必須", ng: "NG", unsure: "要確認" };
 
 /** 1つの言い方（項目×強さ×値）。norm は検索・判定に使える形に直せた時だけ */
 export type CondPart = {
@@ -74,7 +75,8 @@ export type CondPart = {
 };
 
 export type ConditionTier = {
-  rank: 1 | 2;
+  /** 2026-12-28 #2024 ③: 3＝お客様が「第三希望」と書いた段（SECOND_PREF_CUSTOMER_ONLY の時だけ・並びは 第一→第二→第三） */
+  rank: 1 | 2 | 3;
   floor_plans: string[];
   room_jo_min: number | null;
   floor_area_min: number | null;
@@ -686,22 +688,31 @@ export function splitRankedText(text: string | null | undefined, on: boolean): {
   return { first: [r.rest, t.first].filter((x) => x && x.trim()).join(" ").trim(), second: t.second, third: t.third, none: r.secondNone };
 }
 /** 第二の字の読み（どの読み手でも）を「お客様が書いた第二希望」の部品に直す（NG・要確認はそのまま） */
-function asExplicitSecond(r: { parts: CondPart[]; unread?: string[] }, label: string): { parts: CondPart[]; unread: string[] } {
-  return { parts: r.parts.map((p) => (p.strength === "ng" || p.strength === "unsure" ? p : { ...p, strength: "second" as Strength, explicit: true, why: `お客様が「${label}」と書いた（${p.why}）` })), unread: r.unread ?? [] };
+function asExplicitSecond(r: { parts: CondPart[]; unread?: string[] }, label: string, strength: "second" | "third" = "second"): { parts: CondPart[]; unread: string[] } {
+  return { parts: r.parts.map((p) => (p.strength === "ng" || p.strength === "unsure" ? p : { ...p, strength: strength as Strength, explicit: true, why: `お客様が「${label}」と書いた（${p.why}）` })), unread: r.unread ?? [] };
 }
-const thirdPart = (item: CondItem, text: string): CondPart => ({ item, strength: "unsure", text: `第三希望 ${text}`, why: "第三希望（段は第二まで・要確認で聞き直す・推測で第二に混ぜない）" });
+/** 第三希望の字が読めない時の要確認の部品（2026-12-28 #2024 ③ の前は第三希望は全部これ＝要確認。今は読めない時だけ・推測で第二に混ぜない） */
+const thirdPart = (item: CondItem, text: string): CondPart => ({ item, strength: "unsure", text: `第三希望 ${text}`, why: "第三希望の字が読めない（要確認で聞き直す・推測で第二に混ぜない）" });
 /** お客様が「第二希望」と書いた字を、その項目の読み手で読む（項目が分からない時は字の形で分ける・どれにも当たらなければ何も返さない） */
 export function explicitSecondParts(text: string, item: CondItem | null, o: { bare: boolean; sizePlan: boolean; more: boolean }): CondPart[] {
+  return explicitRankParts(text, item, o, 2);
+}
+/** 2026-12-28 #2024 ③: お客様が「第三希望」と書いた字を、第二希望と同じ読み手で読む（部品の強さは third＝段3・第二の段には混ざらない） */
+export function explicitThirdParts(text: string, item: CondItem | null, o: { bare: boolean; sizePlan: boolean; more: boolean }): CondPart[] {
+  return explicitRankParts(text, item, o, 3);
+}
+function explicitRankParts(text: string, item: CondItem | null, o: { bare: boolean; sizePlan: boolean; more: boolean }, rank: 2 | 3): CondPart[] {
   const items: CondItem[] = item ? [item] : (rankItemsOf(text) as CondItem[]);
   const out: CondPart[] = [];
-  const label = "第二希望";
+  const label = rank === 3 ? "第三希望" : "第二希望";
+  const strength: "second" | "third" = rank === 3 ? "third" : "second";
   for (const it of [...new Set(items)]) {
-    if (it === "floor_plan" || it === "floor_area") out.push(...asExplicitSecond(readFloorPlan(text, { bareUnits: o.bare, sizePlan: o.sizePlan, more: o.more }), label).parts.filter((p) => (it === "floor_plan" ? true : p.item === "floor_area")));
-    else if (it === "rent") out.push(...asExplicitSecond(readRent(text, { bareUnits: o.bare }), label).parts);
-    else if (it === "area") out.push({ item: "area", strength: "second", explicit: true, text, why: "お客様が「第二希望」と書いたエリア" });
-    else if (it === "building_age") out.push(...asExplicitSecond({ parts: simplePart("building_age", text, (t) => buildingAgeNormOf(t, o.bare, o.more)) }, label).parts);
-    else if (it === "walk") out.push(...asExplicitSecond({ parts: simplePart("walk", text, (t) => walkNormOf(t, o.bare, o.more)) }, label).parts);
-    else out.push({ item: it, strength: "second", explicit: true, text, why: "お客様が「第二希望」と書いた" });
+    if (it === "floor_plan" || it === "floor_area") out.push(...asExplicitSecond(readFloorPlan(text, { bareUnits: o.bare, sizePlan: o.sizePlan, more: o.more }), label, strength).parts.filter((p) => (it === "floor_plan" ? true : p.item === "floor_area")));
+    else if (it === "rent") out.push(...asExplicitSecond(readRent(text, { bareUnits: o.bare }), label, strength).parts);
+    else if (it === "area") out.push({ item: "area", strength, explicit: true, text, why: `お客様が「${label}」と書いたエリア` });
+    else if (it === "building_age") out.push(...asExplicitSecond({ parts: simplePart("building_age", text, (t) => buildingAgeNormOf(t, o.bare, o.more)) }, label, strength).parts);
+    else if (it === "walk") out.push(...asExplicitSecond({ parts: simplePart("walk", text, (t) => walkNormOf(t, o.bare, o.more)) }, label, strength).parts);
+    else out.push({ item: it, strength, explicit: true, text, why: `お客様が「${label}」と書いた` });
   }
   const seen = new Set<string>();
   return out.filter((p) => { const k = `${p.item}|${p.strength}|${p.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -795,9 +806,15 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
     const env0 = input.env ?? (typeof process !== "undefined" ? process.env : {});
     const KEY_ITEM: Record<string, CondItem | null> = { floor_plan: "floor_plan", rent: "rent", area: "area", desired_area: "area", building_age: "building_age", walk: "walk", initial_cost: "initial_cost", move_in: "move_in", other: null, preferences: null, other_requests: null };
     const secondOf = (text: string, item: CondItem | null) => explicitSecondParts(text, item, { bare: bareUnitsOn(env0), sizePlan: sizePlanOn(env0), more: kindsMoreOn(env0) });
+    // 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台「第三希望の行も作る」KB b85c5702）: お客様が書いた「第三希望」は第二と同じ読み手で読んで段3の部品（third）に。
+    //   読めない字だけ今まで通り要確認（thirdPart・推測で第二に混ぜない・第一の値で埋めない）
+    const thirdOf = (text: string, item: CondItem | null): CondPart[] => {
+      const ps = explicitThirdParts(text, item, { bare: bareUnitsOn(env0), sizePlan: sizePlanOn(env0), more: kindsMoreOn(env0) });
+      return ps.some((p) => p.strength === "third") ? ps : [...ps, thirdPart(item ?? ((rankItemsOf(text)[0] as CondItem | undefined) ?? "area"), text)];
+    };
     for (const r of ranked) {
       if (r.second) parts.push(...secondOf(r.second, KEY_ITEM[r.key] ?? null));
-      if (r.third) parts.push(thirdPart(KEY_ITEM[r.key] ?? ((rankItemsOf(r.third)[0] as CondItem | undefined) ?? "area"), r.third));
+      if (r.third) parts.push(...thirdOf(r.third, KEY_ITEM[r.key] ?? null));
       if (r.firstEmpty && r.second) parts.push({ item: KEY_ITEM[r.key] ?? "area", strength: "unsure", text: `第二希望 ${r.second}`, why: "第二希望だけ書いて第一希望が無い＝要確認（第二を第一にしない）" });
     }
     for (const tx of input.texts ?? []) {
@@ -806,7 +823,7 @@ export function buildConditionTiers(input: TierInput): ConditionTiers | null {
       if (rr.secondNone) secondNone = true;
       for (const sg of rr.segs) {
         if (sg.rank === 2) parts.push(...secondOf(sg.text, null));
-        else if (sg.rank === 3) parts.push(thirdPart((rankItemsOf(sg.text)[0] as CondItem | undefined) ?? "area", sg.text));
+        else if (sg.rank === 3) parts.push(...thirdOf(sg.text, null));
       }
     }
   }
@@ -954,19 +971,40 @@ export function tiersOf(parts: ReadonlyArray<CondPart>, relax = false, opts?: { 
     t2.line = tierLine(t2);
     tiers.push(t2);
   }
+  // 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台「第三希望の行も作る」KB b85c5702）: 段3＝お客様が「第三希望」と書いた値だけ。
+  //   替えていない項目は第一と同じ（第二の値は写さない・493462d9）。third の部品は SECOND_PREF_CUSTOMER_ONLY の時だけ作られる＝off は今まで通り段3は無い
+  const thirdParts = opts?.customerOnly ? parts.filter((p) => p.strength === "third" && p.explicit) : [];
+  if (thirdParts.length) {
+    const changed: CondItem[] = [];
+    const said3 = [...new Map(thirdParts.map((p) => [`${p.item}|${p.text}`, { item: p.item, text: p.text }] as const)).values()];
+    const t3: ConditionTier = { ...t1, rank: 3, changed, line: "", origin: "customer", said: said3 };
+    const plans3 = plansOf(thirdParts.filter((p) => p.item === "floor_plan")).filter((x) => !firstPlans.includes(x));
+    if (plans3.length) { t3.floor_plans = plans3; changed.push("floor_plan"); }
+    const size3 = thirdParts.filter((p) => p.item === "floor_area");
+    const jo3 = joOf(size3), sqm3 = sqmOf(size3);
+    if (jo3 != null || sqm3 != null) { t3.room_jo_min = jo3; t3.floor_area_min = sqm3 ?? (jo3 != null ? joToFloorAreaMin(jo3) : null); changed.push("floor_area"); }
+    const rent3 = rentOf(thirdParts.filter((p) => p.item === "rent"));
+    if (rent3 != null && rent3 !== firstRent) { t3.rent_max = rent3; changed.push("rent"); }
+    const area3 = thirdParts.filter((p) => p.item === "area").map((p) => p.text);
+    if (area3.length) { t3.area_add = area3; changed.push("area"); }
+    t3.line = tierLine(t3);
+    tiers.push(t3);
+  }
   return tiers;
 }
 
+/** 段の頭の字（第一・第二・第三） */
+export const TIER_RANK_JA: Readonly<Record<1 | 2 | 3, string>> = { 1: "第一", 2: "第二", 3: "第三" };
 export function tierLine(t: ConditionTier): string {
   const bits = [
     t.floor_plans.length ? t.floor_plans.join("/") : null,
     t.room_jo_min != null ? `洋室${t.room_jo_min}帖以上` : null,
     t.rent_max != null ? `家賃〜${(t.rent_max / 10000).toFixed(1).replace(/\.0$/, "")}万` : null,
-    t.area_add?.length ? (t.said?.some((x) => x.item === "area") ? `第二希望のエリア ${t.area_add.join("・")}` : `エリアに${t.area_add.join("・")}も`) : null,
+    t.area_add?.length ? (t.said?.some((x) => x.item === "area") ? `${TIER_RANK_JA[t.rank]}希望のエリア ${t.area_add.join("・")}` : `エリアに${t.area_add.join("・")}も`) : null,
     t.relax ? "条件を1つ変えた物も" : null,
     ...(t.said ?? []).filter((x) => !["floor_plan", "rent", "area", "floor_area"].includes(x.item)).map((x) => `${ITEM_JA[x.item]}「${x.text}」`),
   ].filter(Boolean);
-  return `${t.rank === 1 ? "第一" : "第二"}: ${bits.join("・") || "（段で変わる条件なし）"}`;
+  return `${TIER_RANK_JA[t.rank] ?? "第二"}: ${bits.join("・") || "（段で変わる条件なし）"}`;
 }
 
 /** ブレイン・画面に出す1行（事実だけ・お客様への文ではない） */
@@ -1009,13 +1047,16 @@ export function tierFitOf(tiers: ReadonlyArray<ConditionTier> | null | undefined
   const plan = normPlan(facts.plan);
   const jo = roomJoMax(facts.rooms);
   for (const t of tiers) {
+    // 2026-12-28 #2024 ③: 段3（第三希望）は第三希望の行で別に探す＝同じ行の物件の札（TIER_1/TIER_2）には入れない（今まで通り）
+    const rk = t.rank;
+    if (rk === 3) continue;
     if (t.floor_plans.length && (!plan || !t.floor_plans.map(normPlan).includes(plan))) continue;
     if (t.room_jo_min != null) {
-      if (jo == null) return { rank: t.rank, codes: [t.rank === 1 ? "TIER_1" : "TIER_2", "JO_UNKNOWN"], why: `${t.line}の間取りに合う・帖数は確認` };
+      if (jo == null) return { rank: rk, codes: [rk === 1 ? "TIER_1" : "TIER_2", "JO_UNKNOWN"], why: `${t.line}の間取りに合う・帖数は確認` };
       if (jo < t.room_jo_min) continue;
     }
     if (t.floor_area_min != null && t.room_jo_min == null && facts.sqm != null && facts.sqm < t.floor_area_min) continue;
-    return { rank: t.rank, codes: [t.rank === 1 ? "TIER_1" : "TIER_2"], why: `${t.line}に合う` };
+    return { rank: rk, codes: [rk === 1 ? "TIER_1" : "TIER_2"], why: `${t.line}に合う` };
   }
   return { rank: null, codes: ["TIER_NONE"], why: "どの段の間取り・広さにも合わない" };
 }
@@ -1029,7 +1070,7 @@ export function shouldReadFloorPlan(tiers: ReadonlyArray<ConditionTier> | null |
   if (!tiers || !ctx.isCandidate || ctx.readSoFar >= FLOOR_PLAN_READ_MAX_PER_SEARCH) return false;
   if (roomJoMax(facts.rooms) != null) return false;
   const plan = normPlan(facts.plan);
-  return tiers.some((t) => t.room_jo_min != null && (!t.floor_plans.length || (!!plan && t.floor_plans.map(normPlan).includes(plan))));
+  return tiers.some((t) => t.rank !== 3 && t.room_jo_min != null && (!t.floor_plans.length || (!!plan && t.floor_plans.map(normPlan).includes(plan))));
 }
 
 /** 段3〜5 の届いた印（search_audits.intended.condition_tiers に並べる要約・個人の言葉は入れない） */
@@ -1037,7 +1078,7 @@ export function conditionTiersSummary(t: ConditionTiers | null): Record<string, 
   if (!t) return null;
   return {
     v: 1, source: t.source, tiers: t.tiers.length,
-    second_changed: t.tiers[1]?.changed ?? [],
+    second_changed: t.tiers.find((x) => x.rank === 2)?.changed ?? [],
     plans: t.tiers.map((x) => x.floor_plans),
     room_jo_min: t.tiers.map((x) => x.room_jo_min),
     area_stations: t.area?.stations.length ?? 0, area_wards: t.area?.wards.length ?? 0,

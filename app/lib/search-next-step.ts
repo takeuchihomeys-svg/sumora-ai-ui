@@ -44,9 +44,12 @@ export function searchNextStepOn(env: Env = typeof process !== "undefined" ? pro
 }
 
 export type NextSite = "realpro" | "itandi";
-export type PrefSide = "first" | "second";
+// 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台「第三希望の行も」KB b85c5702）: 第三希望（third）を足す。
+//   ⚠ 第三希望へ進む決まりは統括役の読み・竹内さんに確かめ中: AIX（自動）は第一＋第二の送れる物件（同じ部屋は1つ）が5件未満の時だけ第三へ・
+//   数が分からない時は進まない（0件と数えない・要確認）・止めている第三希望（hold）は探さずに次のお客さん。AIX（選択）は選んだ項目だけ
+export type PrefSide = "first" | "second" | "third";
 export type StepKind = "narrow" | "widen";
-export type NextStepName = "first_narrow" | "first_widen" | "second_narrow" | "second_widen" | "wait" | "done" | "hold";
+export type NextStepName = "first_narrow" | "first_widen" | "second_narrow" | "second_widen" | "third_narrow" | "third_widen" | "wait" | "done" | "hold";
 
 export const stepName = (side: PrefSide, kind: StepKind): NextStepName => `${side}_${kind}` as NextStepName;
 
@@ -292,9 +295,11 @@ export type NextInput = {
   first: CycleTarget | null;
   /** 第二希望の行（無い人は null）。hold＝読めない第二希望の場所 等で探さない理由・status＝第一希望が止まっていればその状態 */
   second: (CycleTarget & { hold: string | null; status: string | null }) | null;
-  /** 選択の時: 拡張が回している項目（first／second）。自動は first から順に */
+  /** 2026-12-28: 第三希望の行（無い人は null・省略も null）。hold・status は第二希望と同じ */
+  third?: (CycleTarget & { hold: string | null; status: string | null }) | null;
+  /** 選択の時: 拡張が回している項目（first／second／third）。自動は first から順に */
   current?: PrefSide;
-  /** 第一希望と第二希望がある人か（無い人は「第一希望」と書かない＝第二希望があると誤解させない・KB a4fa6861） */
+  /** 第一希望と第二希望（か第三希望）がある人か（無い人は「第一希望」と書かない＝第二希望があると誤解させない・KB a4fa6861） */
   hasSecond: boolean;
   activeStatuses: ReadonlySet<string>;
   waitMaxMs?: number;
@@ -322,14 +327,15 @@ export type NextResult = {
   retry_after_sec: number | null;
   wait_left_sec: number | null;
   needs_check: string[];
-  counts: { first: CountBounds | null; second: CountBounds | null; min_results: number };
+  /** third＝第三希望の数（第三希望の無い人・まだの時は null） */
+  counts: { first: CountBounds | null; second: CountBounds | null; third: CountBounds | null; min_results: number };
   /** 広げるかを決める材料が足りない（呼ぶ側が読んでもう一度呼ぶ） */
   need: Array<{ side: PrefSide; site: NextSite }>;
   /** 拡張がこの手の点検（search_audits.intended）に書く印 */
   write: { next_step: NextStepName; next_cycle: string } | null;
 };
 
-const SIDE_JA: Record<PrefSide, string> = { first: "第一希望", second: "第二希望" };
+const SIDE_JA: Record<PrefSide, string> = { first: "第一希望", second: "第二希望", third: "第三希望" };
 const KIND_JA: Record<StepKind, string> = { narrow: "絞り込み検索", widen: "広げて検索" };
 
 /** 表の1語（第二希望の無い人は「第一希望の」を付けない） */
@@ -344,14 +350,15 @@ export function neededWidenMaterials(input: NextInput): Array<{ side: PrefSide; 
 
 /**
  * 次の手（純関数）。DB の点検から毎回作る＝同じ答え・同じ手は1回だけ。
- *   自動: 第一希望の絞り込み → 第一希望の広げて（要るサイトだけ） → 〔第一希望が5件未満・第二希望がある〕第二希望の絞り込み → 第二希望の広げて → 済み
+ *   自動: 第一希望の絞り込み → 第一希望の広げて（要るサイトだけ） → 〔第一希望が5件未満・第二希望がある〕第二希望の絞り込み → 第二希望の広げて →
+ *         〔第一＋第二が5件未満・第三希望がある＝統括役の読み・竹内さんに確かめ中〕第三希望の絞り込み → 第三希望の広げて → 済み
  *   選択: 押したモードの1手だけ → 済み（第二希望を足さない・自動で広げない＝竹内さん 12/27）
  *     ピンポイントを押した＝その項目の絞り込みだけ／広げてを押した＝その項目の広げてだけ（広げ方は押した「広げて」のまま）
  */
 export function decideNextSearch(input: NextInput): NextResult {
   const minResults = input.minResults ?? SECOND_PREF_MIN_RESULTS;
   const hasSecond = input.hasSecond;
-  const counts: NextResult["counts"] = { first: null, second: null, min_results: minResults };
+  const counts: NextResult["counts"] = { first: null, second: null, third: null, min_results: minResults };
   const needsCheck: string[] = [];
   const base = (x: Partial<NextResult> & Pick<NextResult, "step" | "reason_code" | "reason">): NextResult => ({
     side: null, target_id: null, sites: [], is_wide: false, widen_by_site: {}, now_label: "", next_label: "", retry_after_sec: null, wait_left_sec: null,
@@ -368,28 +375,45 @@ export function decideNextSearch(input: NextInput): NextResult {
   const inCycle = <T extends CycleTarget>(x: T | null): T | null => (x ? { ...x, cycleAudits: x.cycleAudits.filter((a) => nextMarkOf(a).cycle === input.cycle) } : null);
   const firstT = inCycle(input.first);
   const secondT = inCycle(input.second);
-  const order: PrefSide[] = input.mode === "select" ? [input.current ?? "first"] : ["first", "second"];
+  const thirdT = inCycle(input.third ?? null);
+  const order: PrefSide[] = input.mode === "select" ? [input.current ?? "first"] : ["first", "second", "third"];
   for (const side of order) {
-    const t = side === "first" ? firstT : secondT;
+    const t = side === "first" ? firstT : side === "second" ? secondT : thirdT;
     if (!t) {
       if (input.mode === "select") return base({ step: "hold", side, reason_code: "target_missing", reason: `${SIDE_JA[side]}の行が無い`, next_label: "つぎ：次のお客さん", needs_check: [...needsCheck, `${side}_missing`] });
       continue;
     }
-    if (side === "second" && secondT) {
-      const s = secondT;
+    const kid = side === "second" ? secondT : side === "third" ? thirdT : null;
+    if (kid) {
+      const s = kid;
+      const ja = SIDE_JA[side];
       if (input.mode === "auto") {
-        // 分かれ道B（自動だけ）: 第二希望へ進むか
-        if (s.hold) { needsCheck.push(`second_hold:${s.hold}`); return finish("second_hold", `第二希望は止めている（${s.hold}）＝探さない`); }
-        if (s.status && !input.activeStatuses.has(s.status)) return finish("second_inactive", `第二希望の状態が ${s.status}（第一希望が止まっている等）＝探さない`);
-        const fb = counts.first;
-        if (!fb) return finish("first_count_missing", "第一希望の数が無い");
-        if (fb.lower >= minResults) return finish("first_enough", `第一希望の送れる物件が ${fb.lower}件（${minResults}件以上）＝第二希望へ進まない`);
-        if (fb.upper == null || fb.upper >= minResults) {
-          needsCheck.push(fb.unknown.length ? `first_count_unknown:${fb.unknown.join(",")}` : "first_count_ambiguous");
-          return finish("first_count_unknown", `第一希望の数が分からない（${fb.lower}〜${fb.upper ?? "?"}件・${fb.unknown.join(",") || "部屋の鍵が足りない"}）＝0件と数えない・第二希望へ進まない（要確認）`);
+        // 分かれ道B（自動だけ）: 第二希望（第三希望）へ進むか
+        if (s.hold) { needsCheck.push(`${side}_hold:${s.hold}`); return finish(`${side}_hold`, `${ja}は止めている（${s.hold}）＝探さない`); }
+        if (s.status && !input.activeStatuses.has(s.status)) return finish(`${side}_inactive`, `${ja}の状態が ${s.status}（第一希望が止まっている等）＝探さない`);
+        if (side === "second") {
+          const fb = counts.first;
+          if (!fb) return finish("first_count_missing", "第一希望の数が無い");
+          if (fb.lower >= minResults) return finish("first_enough", `第一希望の送れる物件が ${fb.lower}件（${minResults}件以上）＝第二希望へ進まない`);
+          if (fb.upper == null || fb.upper >= minResults) {
+            needsCheck.push(fb.unknown.length ? `first_count_unknown:${fb.unknown.join(",")}` : "first_count_ambiguous");
+            return finish("first_count_unknown", `第一希望の数が分からない（${fb.lower}〜${fb.upper ?? "?"}件・${fb.unknown.join(",") || "部屋の鍵が足りない"}）＝0件と数えない・第二希望へ進まない（要確認）`);
+          }
+        } else {
+          // 第三希望へ進むか（統括役の読み・竹内さんに確かめ中）: 第一＋第二の送れる物件（同じ部屋は1つ＝部屋の鍵で重なりを除く）が5件未満の時だけ
+          if (!counts.first) return finish("first_count_missing", "第一希望の数が無い");
+          if (secondT && !counts.second) return finish("second_count_missing", "第二希望の数が無い");
+          const both = countBounds([...countRunsOf(firstT?.cycleAudits ?? [], "first", input.nowMs), ...(secondT ? countRunsOf(secondT.cycleAudits, "second", input.nowMs) : [])]);
+          const what = secondT ? "第一希望＋第二希望" : "第一希望";
+          const pre = secondT ? "second" : "first";
+          if (both.lower >= minResults) return finish(`${pre}_enough`, `${what}の送れる物件が ${both.lower}件（${minResults}件以上・同じ部屋は1つ）＝第三希望へ進まない`);
+          if (both.upper == null || both.upper >= minResults) {
+            needsCheck.push(both.unknown.length ? `${pre}_count_unknown:${both.unknown.join(",")}` : `${pre}_count_ambiguous`);
+            return finish(`${pre}_count_unknown`, `${what}の数が分からない（${both.lower}〜${both.upper ?? "?"}件・${both.unknown.join(",") || "部屋の鍵が足りない"}）＝0件と数えない・第三希望へ進まない（要確認）`);
+          }
         }
       } else if (s.hold) {
-        return base({ step: "hold", side, target_id: s.id, reason_code: "second_hold", reason: `第二希望は止めている（${s.hold}）＝選んでいても探さない`, next_label: "つぎ：次のお客さん", needs_check: [...needsCheck, `second_hold:${s.hold}`] });
+        return base({ step: "hold", side, target_id: s.id, reason_code: `${side}_hold`, reason: `${ja}は止めている（${s.hold}）＝選んでいても探さない`, next_label: "つぎ：次のお客さん", needs_check: [...needsCheck, `${side}_hold:${s.hold}`] });
       }
     }
     // 選択で「広げて」を押した: その項目の広げてだけ（竹内さん 12/27「広げて押してから検索するからね、選択の方は」）
@@ -409,7 +433,7 @@ export function decideNextSearch(input: NextInput): NextResult {
         });
       }
       const pb = countBounds(countRunsOf(t.cycleAudits, side, input.nowMs));
-      if (side === "first") counts.first = pb; else counts.second = pb;
+      counts[side] = pb;
       lastDone = stepLabel(side, "widen", hasSecond);
       return finish(`${side}_done`, `${SIDE_JA[side]}は済み（押した「広げて」の検索）`);
     }
@@ -447,9 +471,10 @@ export function decideNextSearch(input: NextInput): NextResult {
     // 済み
     for (const n of st.notes) needsCheck.push(`${side}:${n}`);
     const b = countBounds(countRunsOf(t.cycleAudits, side, input.nowMs));
-    if (side === "first") counts.first = b; else counts.second = b;
+    counts[side] = b;
     lastDone = stepLabel(side, st.widened.length ? "widen" : "narrow", hasSecond);
     if (input.mode === "select") return finish(`${side}_done`, `${SIDE_JA[side]}は済み（${Object.entries(st.decided).map(([k, v]) => `${k}:${v}`).join("・") || "広げて不要"}）`);
   }
+  if (thirdT) return finish("third_done", "第三希望まで済み");
   return finish(secondT ? "second_done" : "first_done", secondT ? "第二希望まで済み" : "第一希望は済み（第二希望は無い）");
 }

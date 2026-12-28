@@ -26,7 +26,8 @@ export async function familyIdsFor(sb: SupabaseClient, customerId: string): Prom
   //   （送付済みは行ごとに付く＝第二希望の行で送った物を第一希望の検索で送り直さない）。第二希望の行は familyIds で親を含む
   try {
     if (!(data as FamilyRow).parent_customer_id && (await import("./second-pref-child")).secondPrefChildOn()) {
-      const { data: kids } = await sb.from("property_customers").select("id").eq("parent_customer_id", customerId).eq("profile_label", "第二希望").limit(5);
+      // 2026-12-28 #2024 ③: 第三希望の行（同じ人・同じ会話）で送った物件も送付済み
+      const { data: kids } = await sb.from("property_customers").select("id").eq("parent_customer_id", customerId).in("profile_label", ["第二希望", "第三希望"]).limit(5);
       for (const k of (kids ?? []) as Array<{ id: string }>) if (!ids.includes(String(k.id))) ids.push(String(k.id));
     }
   } catch { /* 読めない時は今まで通り */ }

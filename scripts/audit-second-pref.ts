@@ -16,7 +16,7 @@ import { tiersForResponse, conditionTiersStoreOn, isStoredConditionTiers } from 
 import { withAreaSecondTier } from "../app/lib/area-second-tier";
 import { withPrefMapTiers } from "../app/lib/pref-map-tiers";
 import { secondPrefCustomerOnlyOn, type ConditionTiers } from "../app/lib/condition-tiers";
-import { SECOND_PREF_COLUMNS, customerSecondTierOf, planSecondPrefChild, type SecondPrefParent } from "../app/lib/second-pref-child";
+import { SECOND_PREF_COLUMNS, customerSecondTierOf, customerTierOf, planSecondPrefChild, planThirdPrefChild, type SecondPrefParent } from "../app/lib/second-pref-child";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -67,7 +67,8 @@ async function apiTiers(row: Row, env: Env): Promise<ConditionTiers | null> {
 const second = (t: ConditionTiers | null) => (t?.tiers ?? []).find((x) => x.rank === 2) ?? null;
 const originOf = (t: ConditionTiers | null): string => { const s = second(t); return s ? String(s.origin ?? (s.said?.length ? "customer" : "derived")) : "-"; };
 
-type Line = { id8: string; status: string | null; stored2: boolean; off2: string; on2: string; on2hold: boolean; plan: string; stated: string[]; hold: string | null };
+// 2026-12-28 作業員W1（#2024 ②③）: 第二希望の行の内訳（said＝「第二希望」と書いた・width＝幅の言葉・line＝沿線の駅 12/09）と第三希望の行（plan3）
+type Line = { id8: string; status: string | null; stored2: boolean; off2: string; on2: string; on2hold: boolean; plan: string; stated: string[]; hold: string | null; kind?: string; plan3?: string };
 
 (async () => {
   const t0 = Date.now();
@@ -88,9 +89,14 @@ type Line = { id8: string; status: string | null; stored2: boolean; off2: string
         // 第二希望の行を作る口（条件を書いた後）と同じ: その場の段に、言った第二希望がある時だけ段ごとのエリア
         const eOn = envWith("on");
         const live = await loadConditionTiers(sb, r as never, eOn);
-        const tt = live && customerSecondTierOf(live) ? await withAreaSecondTier(sb, live, eOn) : live;
+        // 2026-12-28 #2024 ②: サーバー（routeSecondPrefChild）と同じ＝印 customer_only の段でエリアがあれば段ごとのエリア（沿線の駅の第二はここで初めてできる）
+        const tt = live && live.second_rule === "customer_only" && (live.area || customerSecondTierOf(live) || customerTierOf(live, 3)) ? await withAreaSecondTier(sb, live, eOn) : live;
         const got = planSecondPrefChild(r as unknown as SecondPrefParent, tt, new Date().toISOString());
         const plan = "fields" in got ? got : null;
+        const t2k = (tt?.tiers ?? []).find((x) => x.rank === 2);
+        const kind = !plan ? undefined : (t2k?.said ?? []).length ? "said" : t2k?.area?.from === "line" ? "line" : "width";
+        const got3 = planThirdPrefChild(r as unknown as SecondPrefParent, tt, new Date().toISOString());
+        const plan3 = "fields" in got3 ? "作る" : `作らない:${(got3 as { skip: string }).skip}`;
         if (TRACE && plan) { const t2 = (tt?.tiers ?? []).find((x) => x.rank === 2); console.log(`  [plan ${r.id.slice(0, 8)}] said=${JSON.stringify(t2?.said ?? [])} area_add=${JSON.stringify((t2 as { area_add?: unknown } | undefined)?.area_add ?? null)} evidence=${JSON.stringify(plan.meta.evidence).slice(0, 200)}`); }
         const stored = r.condition_tiers;
         out.push({
@@ -99,7 +105,7 @@ type Line = { id8: string; status: string | null; stored2: boolean; off2: string
           off2: originOf(tOff), on2: originOf(tOn), on2hold: !!second(tOn)?.hold,
           plan: plan ? "作る" : `作らない:${(got as { skip: string }).skip}`,
           stated: plan ? Object.entries(plan.meta.items).filter(([, v]) => v?.state === "stated").map(([k]) => k) : [],
-          hold: plan?.meta.hold ?? null,
+          hold: plan?.meta.hold ?? null, kind, plan3,
         });
       } catch (e) {
         out.push({ id8: r.id.slice(0, 8), status: (r.status ?? null) as string | null, stored2: false, off2: "?", on2: "?", on2hold: false, plan: `読めない:${e instanceof Error ? e.message.slice(0, 60) : String(e)}`, stated: [], hold: null });
@@ -120,7 +126,8 @@ type Line = { id8: string; status: string | null; stored2: boolean; off2: string
   console.log(`\n① 拡張が受け取る段: 今（off）第二の段がある ${off2.length} 人（推測 ${n((x) => x.off2 === "derived")}・お客様 ${n((x) => x.off2 === "customer")}）`);
   console.log(`   on で消える ${gone.length} 人・残る ${kept.length} 人（残る人の第二が要確認 ${kept.filter((x) => x.on2hold).length}）`);
   console.log(`   on で新しく第二の段が出る人 ${n((x) => (x.off2 === "-") && x.on2 !== "-")}（0 のはず＝出たら読み違いを疑う）`);
-  console.log(`② on で第二希望の行を作る ${created.length} 人（要確認つき ${created.filter((x) => x.hold).length}）`);
+  console.log(`② on で第二希望の行を作る ${created.length} 人（要確認つき ${created.filter((x) => x.hold).length}・「第二希望」と書いた ${created.filter((x) => x.kind === "said").length}・幅の言葉 ${created.filter((x) => x.kind === "width").length}・沿線の駅 ${created.filter((x) => x.kind === "line").length}）`);
+  console.log(`②' on で第三希望の行を作る ${n((x) => x.plan3 === "作る")} 人${out.filter((x) => x.plan3 === "作る").map((x) => ` ${x.id8}`).join("")}`);
   for (const [k, v] of [...skipWhy.entries()].sort((a, b) => b[1] - a[1])) console.log(`   ${k}: ${v}`);
   console.log(`③ 保存した段に第二の段がある ${n((x) => x.stored2)} 人（on の直後は重ねない・条件を書き直すと新しい作り方で保存）`);
   console.log(`\n作る人（全員）:`);

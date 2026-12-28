@@ -128,7 +128,8 @@ async function loadConditionTiersInner(sb: SupabaseClient, row: { id: string; pa
       if (sp.secondPrefChildOn(env)) {
         let label = row.profile_label;
         if (label === undefined) { const { data: pl } = await sb.from("property_customers").select("profile_label").eq("id", row.id).maybeSingle(); label = (pl as { profile_label?: string | null } | null)?.profile_label ?? null; }
-        if (label === sp.SECOND_PREF_LABEL) return sp.secondPrefChildTiersOf(buildConditionTiers({ columns: row, env }), row.parent_customer_id);
+        // 2026-12-28 #2024 ③: 第三希望の行も同じ（自分の欄だけ・段は第一だけ）
+        if (label === sp.SECOND_PREF_LABEL || label === sp.THIRD_PREF_LABEL) return sp.secondPrefChildTiersOf(buildConditionTiers({ columns: row, env }), row.parent_customer_id);
       }
     }
     const { form, texts, imageTexts, formAt, newerTexts } = await latestCustomerMaterial(sb, row.id, row.parent_customer_id ?? null);
