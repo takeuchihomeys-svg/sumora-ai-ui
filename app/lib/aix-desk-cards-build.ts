@@ -15,6 +15,7 @@ import { sanitizeExampleText } from "./example-pii-guard";
 import { isTestConversation } from "./test-conversations";
 import { maskExamText, addressNamesOf } from "./text-mask-names";
 import { loadRagRows, searchKb } from "./design-knowledge-rag-server";
+import { screeningSignalOfMaterial } from "./screening-static-texts";
 
 export type AixDeskCardRow = { key: string; button: string; picker: string | null; text: string; owner: number; thin: string[] };
 export const AIX_DESK_OWNER_MIN = 3;
@@ -23,6 +24,14 @@ export const AIX_DESK_OWNER_MIN = 3;
 const safe = (t: string, names: string[], side: "customer" | "staff" = "staff") => sanitizeExampleText(maskExemplar(maskExamText(String(t ?? "").replace(/https?:\/\/\S+/g, "[URL]"), null, names)), side).text;
 const isTestText = (t: string) => /YUMA/i.test(t);
 const one = (s: string, n: number) => Array.from(String(s ?? "").replace(/\s+/g, " ").trim()).slice(0, n).join("");
+/** 札の入力欄の1つ（ピッカーの名前（選択肢の名前を5つまで「／」でつなぐ））。screening-static-texts-extra の足し分（国籍の欄）はこの形と同じ＝ずれたら試験が落ちる */
+export const deskInputLabel = (p: { label: string; options?: ReadonlyArray<{ label: string }> }) => `${p.label}${p.options?.length ? `（${[...new Set(p.options.map((x) => x.label))].slice(0, 5).join("／")}）` : ""}`;
+/**
+ * 2026-12-28 作業員W1（台帳 #1972・統括役の決め 案A）: 札に載せる会話の文（お客様の発言→送った文・押し間違いの例）が審査の網に当たるか。
+ *   札は他のお客様の番の呼び出し（aix_desk_consult／command の【候補の担当の札】）に毎回入る＝お客様の審査の事情を載せない。
+ *   決まった文（screening-static-texts の表と足し分・種類の説明 等）は試験のスイッチに関係なくいつも外して見る（本番の cron でも同じ＝種類の説明の良いお手本は残る）
+ */
+export const deskSceneHitsNet = (...texts: string[]) => screeningSignalOfMaterial(texts.join("\n")) !== null;
 /** ボタン名・ピッカー名の芯の語（括弧・「について」を外す・2字以上・件数や「物件」は外す） */
 export const coreWords = (label: string | null | undefined) => String(label ?? "").split(/[（）()／→・！]/).map((x) => x.replace(/について|した$|する$|送る$|してた$/g, "").trim())
   .filter((x) => x.length >= 2 && !/^(?:[0-9０-９]+件|複数件|物件|通常)$/.test(x)).flatMap((x) => (x.length >= 4 ? [x, x.slice(0, 2)] : [x]));
@@ -77,7 +86,10 @@ export async function buildAixDeskCards(sb: SupabaseClient, o: { days?: number }
     if (mp && m?.staff_writer === "employee") {
       const v = mis.get(key) ?? { n: 0, reasons: new Map<string, number>(), ex: null };
       v.n++; v.reasons.set(mp.reason, (v.reasons.get(mp.reason) ?? 0) + 1);
-      if (!v.ex && !isTestText(sentRaw)) v.ex = safe(sentRaw, addressNamesOf((byConv.get(u.conversation_id) ?? []).filter((x) => x.sender !== "customer").map((x) => x.text ?? "")));
+      if (!v.ex && !isTestText(sentRaw)) {
+        const ex = safe(sentRaw, addressNamesOf((byConv.get(u.conversation_id) ?? []).filter((x) => x.sender !== "customer").map((x) => x.text ?? "")));
+        if (!deskSceneHitsNet(one(ex, 100))) v.ex = ex; // #1972: 網に当たる例は載せない（次の例を待つ）
+      }
       mis.set(key, v);
     }
     if (m && m.staff_writer === "employee" && m.staff_writer_confidence === "sure" && !mp) {
@@ -87,7 +99,10 @@ export async function buildAixDeskCards(sb: SupabaseClient, o: { days?: number }
       const custE = [...listE].reverse().find((x) => x.sender === "customer" && Date.parse(x.created_at) < atE && (x.text ?? "").trim());
       const scE = empScenes.get(key) ?? [];
       const namesE = addressNamesOf(listE.filter((x) => x.sender !== "customer").map((x) => x.text ?? ""));
-      if (scE.length < 3 && custE && !isTestText(sentRaw) && !isTestText(custE.text ?? "")) scE.push({ cust: one(safe(custE.text ?? "", namesE, "customer"), 90), sent: one(safe(sentRaw, namesE), 160) });
+      if (scE.length < 3 && custE && !isTestText(sentRaw) && !isTestText(custE.text ?? "")) {
+        const s = { cust: one(safe(custE.text ?? "", namesE, "customer"), 90), sent: one(safe(sentRaw, namesE), 160) };
+        if (!deskSceneHitsNet(s.cust, s.sent)) scE.push(s); // #1972: 網に当たる番は載せない（次の番を待つ）
+      }
       empScenes.set(key, scE);
     }
     if (!(m && m.staff_writer === "takeuchi" && m.staff_writer_confidence === "sure")) continue;
@@ -99,7 +114,10 @@ export async function buildAixDeskCards(sb: SupabaseClient, o: { days?: number }
     const cust = [...list].reverse().find((x) => x.sender === "customer" && Date.parse(x.created_at) < at && (x.text ?? "").trim());
     const sc = ownerScenes.get(key) ?? [];
     const names = addressNamesOf(list.filter((x) => x.sender !== "customer").map((x) => x.text ?? ""));
-    if (sc.length < 3 && cust && !isTestText(sentRaw) && !isTestText(cust.text ?? "")) sc.push({ cust: one(safe(cust.text ?? "", names, "customer"), 90), sent: one(safe(sentRaw, names), 160) });
+    if (sc.length < 3 && cust && !isTestText(sentRaw) && !isTestText(cust.text ?? "")) {
+      const s = { cust: one(safe(cust.text ?? "", names, "customer"), 90), sent: one(safe(sentRaw, names), 160) };
+      if (!deskSceneHitsNet(s.cust, s.sent)) sc.push(s); // #1972: 網に当たる番は載せない（次の番を待つ）
+    }
     ownerScenes.set(key, sc);
   }
   const tplIds = [...new Set([...tplUse.values()].flatMap((m) => [...m.keys()]))];
@@ -127,7 +145,7 @@ export async function buildAixDeskCards(sb: SupabaseClient, o: { days?: number }
     const learned = AIX_LEARNED[e.key];
     const mainField = MAIN_PICKER_FIELD[e.aixType];
     const inputs = (spec?.pickers ?? []).filter((p) => p.key !== mainField && (!p.onlyWhen || (e.picker && p.onlyWhen.key === e.picker.field && p.onlyWhen.values.includes(e.picker.value))))
-      .map((p) => `${p.label}${p.options?.length ? `（${[...new Set(p.options.map((x) => x.label))].slice(0, 5).join("／")}）` : ""}`).slice(0, 8);
+      .map((p) => deskInputLabel(p)).slice(0, 8);
     const tu = [...(tplUse.get(e.key) ?? new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1]);
     const tuAll = tu.reduce((a, [, n]) => a + n, 0);
     // その鍵の送信の3割以上・3回以上で使われた定型だけ（続きの定型との取り違えを外す）

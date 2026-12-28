@@ -27,7 +27,8 @@ import { isApplicationStatusQuestion } from "../app/lib/aix-new-pickers";
 import { applicationMaterialReason, piiValueSignal } from "../app/lib/test-pii-guard";
 import { maskExamText, addressNamesOf } from "./lib/brain-exam-mask";
 import { fetchAllRows } from "./lib/fetch-all-rows";
-import { piiGate, dedupeCandidates } from "./lib/exam-question-candidates";
+import { piiGate, screeningGate, dedupeCandidates } from "./lib/exam-question-candidates";
+import { screeningSignalOfMaterial } from "../app/lib/screening-static-texts";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { SPEC_FILE } from "./lib/exam-brain-io";
 
@@ -164,7 +165,7 @@ const writerOf = (m: Msg | undefined) => (m?.staff_writer && m.staff_writer_conf
         const raw = r.text; if (raw.length < 40 || raw.length > 600) continue;
         if (applicationMaterialReason(raw)) continue;
         const masked = maskFor(r.u.conversation_id, raw);
-        if (piiGate([masked], gate)) continue;
+        if (piiGate([masked], gate) || screeningGate([masked], screeningSignalOfMaterial)) continue; // 2026-12-28 作業員W1（#1972）: 審査の事情の網に当たるお手本は選ばない
         const short = masked.length > 260 ? `${masked.slice(0, 260)}…` : masked;
         if (exemplars.some((e) => e.slice(0, 40) === short.slice(0, 40))) continue;
         exemplars.push(short);
@@ -216,7 +217,7 @@ const writerOf = (m: Msg | undefined) => (m?.staff_writer && m.staff_writer_conf
     const raw = (m.text ?? "").trim();
     if (o.ex.length >= 3 || raw.length < 40 || raw.length > 600 || applicationMaterialReason(raw)) continue;
     const masked = maskFor(m.conversation_id, raw);
-    if (piiGate([masked], gate)) continue;
+    if (piiGate([masked], gate) || screeningGate([masked], screeningSignalOfMaterial)) continue; // 2026-12-28 作業員W1（#1972）: 手打ちのお手本も同じ
     const short = masked.length > 260 ? `${masked.slice(0, 260)}…` : masked;
     if (o.ex.some((e) => e.slice(0, 40) === short.slice(0, 40)) || learned[k].exemplars.some((e) => e.slice(0, 40) === short.slice(0, 40))) continue;
     o.ex.push(short);

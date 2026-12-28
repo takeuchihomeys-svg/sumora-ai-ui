@@ -9,6 +9,7 @@ import { TURN_READ_BRAIN_FIELD } from "./turn-read";
 import { CUSTOMER_MEMO_HEAD } from "./customer-memo";
 import { ASKS_FACTS_HEAD } from "./compose-asks-facts";
 import { stripScreeningStaticExtra } from "./screening-static-texts-extra";
+import { screeningSensitiveSignal } from "./screening-sensitive";
 
 // 2026-11-27 作業員L（今夜の煙の1問 q472・統括役の急ぎ）: お客様のメモの見出し・書き手の使う事実の見出し（どちらも「出所つき」）を足した
 export const SCREENING_STATIC_TEXTS: readonly string[] = [NOW_VS_LATER_FIELD, ASK_PARTS_FIELD, TURN_READ_BRAIN_FIELD, CUSTOMER_MEMO_HEAD, ASKS_FACTS_HEAD].filter((s) => typeof s === "string" && s.length >= 20);
@@ -19,4 +20,12 @@ export function stripScreeningStaticTexts(text: string): string {
   for (const s of SCREENING_STATIC_TEXTS) if (t.includes(s)) t = t.split(s).join(" ");
   // 2026-12-10 作業員C: 足し分（SCREENING_STATIC_TEXTS_EXTRA・既定 off・試験で on）
   return stripScreeningStaticExtra(t);
+}
+
+/** 2026-12-28 作業員W1（台帳 #1972・統括役 12/28「作る側で網に当たるお手本は選ばない」）: 作る所（学んだ表のお手本 等）で「この材料が呼び出しで網に当たるか」を見る口。
+ *  こちらの決まった文（今の表＋足し分。足し分は試験で効く形＝on で外す）を外した後の網＝お客様の事情・他の会話の事情だけが残って当たる。答えは変えない（読むだけ） */
+export function screeningSignalOfMaterial(text: string): ReturnType<typeof screeningSensitiveSignal> {
+  let t = String(text ?? "");
+  for (const s of SCREENING_STATIC_TEXTS) if (t.includes(s)) t = t.split(s).join(" ");
+  return screeningSensitiveSignal(stripScreeningStaticExtra(t, true));
 }
