@@ -91,6 +91,9 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   { const d0 = ds0FromMarks(meta.material_marks); if (d0) (out as Record<string, unknown>).ds0 = d0; }
   if (typeof meta.checkpoint_stage === "string" && meta.checkpoint_stage.trim()) out.cp = meta.checkpoint_stage.trim().slice(0, 20);
   if (typeof meta.closing_strategy === "string" && meta.closing_strategy.trim()) out.cs = meta.closing_strategy.trim().slice(0, 60);
+  // 2026-12-28 作業員W2（台帳 #2025 ②・統括役 12/28 16時台「② の案（digest.aat）: 作ってください」）: AIX を送った直後に続けて送るテンプレの名前（meta.after_aix_template・
+  //   40字まで・本文ではない）を aat に。返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む。記録だけ・既定 off（off は digest が1字も変わらない）
+  if (typeof meta.after_aix_template === "string" && meta.after_aix_template.trim() && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)) (out as Record<string, unknown>).aat = meta.after_aix_template.trim().slice(0, 40);
   // 2026-10-28 作業員5: ブレインの今の状況（turn_contract.situation）は記録に残っていなかった＝AIX の文の試験（exam-aix-text --snap）で
   //   その番の状況を写せず、AIX_CONTRACT_SITUATION を測れなかった。80字だけ残す（記録だけ・判断は変えない）。入れる BRAIN_DIGEST_SITUATION=on（既定 off）
   if (brainDigestSituationOn(env)) {
