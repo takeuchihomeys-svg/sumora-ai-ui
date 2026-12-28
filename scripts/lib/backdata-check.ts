@@ -62,9 +62,9 @@
 // 2026-12-28 作業員W2（台帳 #1966 ⓪-0・統括役 12/28 2時台「⓪-0 物差しを先に作る（LLM 0）: backdata-check に map の行を足す」・KB 45d76c58・11265fa3・87b038bd）:
 //   地図の枝とステータスの物差し backdata:map:* の12行を足した（数え方 scripts/lib/map-check.ts・赤の線 scripts/lib/map-red.ts・流れの点検の行 map_branches）。
 //   ここは数えた物を日・出どころ付きの行にするだけ（形・前提・入れ物・言い直しは map-check.ts の頭の注）。記録の番に駅（station）も渡す＝ゴールの手前の番を記録と比べる。
-import { matchRowsToTurnsBySend, turnKeyMs } from "./rag-vector-compare";
+import { turnKeyMs } from "./rag-vector-compare";
 import { mapCheckOf, mapMetricRows, type MapCheck } from "./map-check";
-import { BACKDATA_COLS, BACKDATA_VERSION, DIRECTION_AFTER_APPLY, episodeOf, outcomeOf, rowSendMsOf, TURN_SEND_MAX_MS, type BdDeal, type OutcomeStage } from "./turn-backdata";
+import { BACKDATA_COLS, BACKDATA_VERSION, DIRECTION_AFTER_APPLY, episodeOf, outcomeOf, tableTurnLinksOf, type BdDeal, type OutcomeStage } from "./turn-backdata";
 import { planHitsOf, TURN_BACKPLAN_VERSION, type PlanHits } from "./turn-backplan";
 import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT } from "../../app/lib/apply-route-substate";
@@ -257,13 +257,12 @@ export type FlowCheck = {
 };
 /** 流れの数え（純関数）。表が空の日・記録に scope の欄が1つも無い（古い形の）日は null＝行を書かない */
 export function flowCheckOf(rows: ReadonlyArray<Pick<CheckRow, "conversation_id" | "turn_at" | "route_node" | "route_substate" | "outcome">>, turns: ReadonlyArray<OwnerTurn>): FlowCheck | null {
-  const lite = rows.map((r) => ({ conv: String(r.conversation_id ?? "").slice(0, 8), atMs: Date.parse(String(r.turn_at ?? "")), sendMs: rowSendMsOf(r.outcome) }));
-  const ts = lite.map((r) => r.atMs).filter((x) => Number.isFinite(x));
+  const ts = rows.map((r) => Date.parse(String(r.turn_at ?? ""))).filter((x) => Number.isFinite(x));
   if (!ts.length || !turns.some((t) => typeof t.scope === "string")) return null;
-  // 行→番の結び（matchRowsToTurns）は行の時刻の1秒前から番を探す＝同じ線で表の始まりを引く
-  //   #1966（12/28）: 1回目で結べない行（7日の内に番が無い遅い返事など）は送信の時刻（outcome.at）±2分の番に結ぶ（matchRowsToTurnsBySend・地図の物差しと同じ）
+  // 表の始まり＝表の最初の行の時刻（お客様の通）の1秒前（送信の時刻が無い行をお客様の通で結ぶ線と同じ）
+  //   #1966（12/28）→ #1996（12/28）: 行と番の結びは正本 tableTurnLinksOf（送信の時刻 ±2分の番・埋まり・地図の物差し・埋める台本と同じ1つの関数）
   const startMs = Math.min(...ts) - 1000;
-  const { byTurn } = matchRowsToTurnsBySend(lite, turns, 7, TURN_SEND_MAX_MS);
+  const { byTurn } = tableTurnLinksOf(rows, turns);
   const byConv = new Map<string, Array<{ t: OwnerTurn; ms: number }>>();
   let noScope = 0;
   for (const t of turns) {
@@ -477,11 +476,10 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   for (const r of rows) for (const c of BACKDATA_CHECK_COLS) { const v = r[c]; if (v !== null && v !== undefined) fill[c]++; }
   const oldVersion = filledRows.filter((r) => !String(r.backdata_src ?? "").startsWith(`${BACKDATA_VERSION}|`)).length;
 
-  // 埋まり: 竹内さんの全部の番のうち表にある番（行→番の結び方は #1726 と同じ）
+  // 埋まり: 竹内さんの全部の番のうち表にある番（行→番の結びは正本 tableTurnLinksOf・#1996）
   let coverage: BackdataCheck["coverage"] = null;
   if (o.ownerTurns) {
-    const lite = rows.map((r) => ({ conv: r.conversation_id.slice(0, 8), atMs: Date.parse(r.turn_at), sendMs: rowSendMsOf(r.outcome) }));
-    const { byTurn } = matchRowsToTurnsBySend(lite, o.ownerTurns, 7, TURN_SEND_MAX_MS); // #1966: 遅い返事は送信の時刻 ±2分で結ぶ（流れの数え・地図の物差しと同じ）
+    const { byTurn } = tableTurnLinksOf(rows, o.ownerTurns); // #1996: 送信の時刻 ±2分の番（流れの数え・地図の物差し・埋める台本と同じ1つの関数）
     const ts = rows.map((r) => Date.parse(r.turn_at)).filter(Number.isFinite);
     const first = ts.length ? Math.min(...ts) : Infinity, last = ts.length ? Math.max(...ts) : -Infinity;
     let inTable = 0, before = 0, after = 0, inside = 0;

@@ -459,43 +459,48 @@ t("回の結末は時刻で最後の行の結末（最初の行・並びの順�
 
 // ─── 記録の番との結び ─────────────────
 const turn = (o: Partial<MapTurn> & { conv: string; at: string }): MapTurn => ({ scope: "in", station: "proposing", joined: "first", writerSrc: "device", ...o });
-t("送信から離れた結び: 行の番が記録に無く7日の内の後の番に結んだ行を数える（境目 2分ちょうどは結ぶ・1ms 超えで数える）・送信の時刻の無い行は分ける", () => {
+t("送信から離れた結び（#1996 から結びの正本で作りの上で 0・崩れた時の見張り）: 行の番が記録に無い行は7日の内の後の番に結ばない（当たらない行の no_turn_near）・境目 2分ちょうどは結ぶ・1ms 超えは結ばない・送信の時刻の無い行だけお客様の通で結ぶ（no_send_at）", () => {
   const c = cv(1).slice(0, 8);
   const rows = [
     row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 5 * M) } }), // 記録の番（T0+5分）と同じ
     row({ source_key: "msg:2", turn_at: iso(T0 + D), outcome: { at: iso(T0 + D + 3 * M) } }), // 記録の番は T0+D+3分+2分ちょうど
-    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * D), outcome: { at: iso(T0 + 2 * D + M) } }), // 自分の番が無い＝3日目の番に結ぶ（離れた結び）
-    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * D + 15 * M) }), // 送信の時刻なし（3日目の2つ目の番に結ぶ）
+    row({ source_key: "msg:3", turn_at: iso(T0 + 2 * D), outcome: { at: iso(T0 + 2 * D + M) } }), // 自分の番が無い＝3日目の番（1,449分後）には結ばない（#1996 の前の2段は離れた結びにした）
+    row({ source_key: "msg:4", turn_at: iso(T0 + 3 * D + 15 * M) }), // 送信の時刻なし（お客様の通から: 3日目の2つ目の番に結ぶ）
   ];
   const turns = [turn({ conv: c, at: iso(T0 + 5 * M) }), turn({ conv: c, at: iso(T0 + D + 5 * M) }), turn({ conv: c, at: iso(T0 + 3 * D + 10 * M) }), turn({ conv: c, at: iso(T0 + 3 * D + 20 * M) })];
   const m = mapCheckOf(rows, turns)!;
-  assert.deepEqual(m.far, { linked: 4, far: 1, noSendAt: 1, maxGapMin: 1449 });
+  assert.deepEqual(m.far, { linked: 3, far: 0, noSendAt: 1, maxGapMin: 2 });
+  assert.deepEqual(m.unmatched, { rows: 4, unmatched: 1, noConv: 0, noSendAt: 0, noTurnNear: 1, collision: 0, late: 0, fallback: 1 }, "自分の番が無い行は当たらない行（表にあると数えない）");
   const edge = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 2 * M + 1) } })], [turn({ conv: c, at: iso(T0) })])!;
-  assert.equal(edge.far!.far, 1, "2分を 1ms 超える");
+  assert.deepEqual([edge.far!.linked, edge.far!.far, edge.unmatched!.noTurnNear], [0, 0, 1], "2分を 1ms 超えると結ばない（離れた結びにしない）");
   const edge0 = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 2 * M) } })], [turn({ conv: c, at: iso(T0) })])!;
-  assert.equal(edge0.far!.far, 0, "2分ちょうどは結ぶ（fill の守り turnNearSendOf と同じ境目）");
+  assert.deepEqual([edge0.far!.linked, edge0.far!.far, edge0.far!.maxGapMin], [1, 0, 2], "2分ちょうどは結ぶ（fill の守り turnNearSendOf と同じ境目）");
 });
-t("記録の番に当たらない行（#1966 の2回目の後）: 遅い返事は送信の時刻 ±2分の番に結ぶ・7日の窓は広げない・会話が記録に無い・後の行に番を取られた・送信の番を他の行に取られた", () => {
+t("記録の番に当たらない行（結びの正本 tableTurnLinksOf の訳・#1996）: 遅い返事は送信の時刻 ±2分の番に結ぶ（late）・7日の窓は広げない・会話が記録に無い・送信 ±2分に番が無い・送信の番を送信により近い別の行に取られた", () => {
   const c = cv(1).slice(0, 8);
   const rows = [
-    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 8 * D) } }), // お客様の通から8日後の返事＝7日の窓の外・送信の時刻（30秒後）に番がある＝2回目で結ぶ
+    row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 8 * D) } }), // お客様の通から8日後の返事＝送信の時刻（30秒後の番）に結ぶ＝late（#1966 の 18行の型）
     row({ source_key: "msg:2", turn_at: iso(T0 + 10 * D), conversation_id: cv(9), outcome: { at: iso(T0 + 10 * D) } }), // 会話が記録に無い
-    row({ source_key: "msg:3", turn_at: iso(T0 + 20 * D), outcome: { at: iso(T0 + 20 * D + M) } }), // 後の行に番を取られる（送信 ±2分にほかの番も無い）
+    row({ source_key: "msg:3", turn_at: iso(T0 + 20 * D), outcome: { at: iso(T0 + 20 * D + M) } }), // 送信 ±2分に番が無い（39分後の番は msg:4 の番・#1996 の前はお客様の通で後の行に取られた扱い）
     row({ source_key: "msg:4", turn_at: iso(T0 + 20 * D + 30 * M), outcome: { at: iso(T0 + 20 * D + 40 * M) } }),
     row({ source_key: "msg:5", turn_at: iso(T0 + 30 * D), outcome: { at: iso(T0 + 39 * D) } }), // 7日の外・送信の時刻にも番が無い（15日後の番には結ばない＝窓を広げない）
-    row({ source_key: "msg:6", turn_at: iso(T0 + 50 * D), outcome: { at: iso(T0 + 60 * D + M) } }), // 7日の外・送信 ±2分の番は msg:7 が1回目で取っている
+    row({ source_key: "msg:6", turn_at: iso(T0 + 50 * D), outcome: { at: iso(T0 + 60 * D + M) } }), // 送信 ±2分の番は、送信により近い msg:7 が取る＝collision
     row({ source_key: "msg:7", turn_at: iso(T0 + 60 * D - H), outcome: { at: iso(T0 + 60 * D) } }),
   ];
   const turns = [turn({ conv: c, at: iso(T0 + 8 * D + 30_000) }), turn({ conv: c, at: iso(T0 + 20 * D + 40 * M) }), turn({ conv: c, at: iso(T0 + 45 * D) }), turn({ conv: c, at: iso(T0 + 60 * D) })];
   const m = mapCheckOf(rows, turns)!;
-  assert.deepEqual(m.unmatched, { rows: 7, unmatched: 4, noConv: 1, outside: 2, lateReply: 1, collision: 1, bySend: 1, bySendOutside: 1, bySendCollision: 0 });
+  assert.deepEqual(m.unmatched, { rows: 7, unmatched: 4, noConv: 1, noSendAt: 0, noTurnNear: 2, collision: 1, late: 1, fallback: 0 });
   assert.deepEqual([m.far!.linked, m.far!.far], [3, 0], "送信の時刻で結んだ行は離れた結びにならない");
   const q = mapMetricRows(m);
   const u = q.find((r) => r.metric === MAP_METRIC.unmatched)!;
-  assert.deepEqual([u.value, u.detail.late_reply, u.detail.by_send, u.detail.by_send_outside], [4, 1, 1, 1]);
-  // 送信の時刻（outcome.at）が無い遅い返事は2回目に入れない
+  assert.deepEqual([u.value, u.n, u.detail.no_conv, u.detail.no_send_at, u.detail.no_turn_near, u.detail.collision, u.detail.late, u.detail.fallback, u.detail.send_max_min], [4, 7, 1, 0, 2, 1, 1, 0, 2]);
+  for (const k of ["outside", "late_reply", "by_send", "by_send_outside", "by_send_collision"]) assert.equal(k in u.detail, false, `消した欄 ${k} を出さない`);
+  assert.ok(String(u.detail.note).endsWith("前の日より増えたら赤"), "赤の線の文は今のまま");
+  // 送信の時刻（outcome.at）が無い行は、お客様の通から7日の内の番だけ（8日後の番には結ばない）
   const noSend = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], [turn({ conv: c, at: iso(T0 + 8 * D) })])!;
-  assert.deepEqual([noSend.unmatched!.unmatched, noSend.unmatched!.bySend, noSend.unmatched!.outside], [1, 0, 1]);
+  assert.deepEqual([noSend.unmatched!.unmatched, noSend.unmatched!.noSendAt, noSend.unmatched!.late, noSend.unmatched!.fallback], [1, 1, 0, 0]);
+  const noSend7 = mapCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], [turn({ conv: c, at: iso(T0 + 7 * D - M) })])!;
+  assert.deepEqual([noSend7.unmatched!.unmatched, noSend7.unmatched!.fallback, noSend7.far!.noSendAt, noSend7.far!.far], [0, 1, 1, 0]);
 });
 t("ゴールの手前: 表の内覧後・申込準備の対象の番と、記録の同じ駅の番（申込の前）のうち表に無い番を形ごとに・表の最初より前", () => {
   const c = cv(1).slice(0, 8);

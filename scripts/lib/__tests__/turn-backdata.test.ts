@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BACKDATA_COLS, BACKDATA_VERSION, actKindOf, aixTypeOf, backdataOf, backdataSrcOf, burstBefore, directionOf, episodeOf, fillCountsOf,
-  nextActOf, nextCustomerOf, outcomeOf, staffAtHandOf, substateIdOf, customerKindOf, TURN_SEND_MAX_MS, turnNearSendOf, rowSendMsOf,
+  nextActOf, nextCustomerOf, outcomeOf, staffAtHandOf, substateIdOf, customerKindOf, TURN_SEND_MAX_MS, turnNearSendOf, rowSendMsOf, ROW_TURN_MAX_DAYS, tableTurnLinksOf,
   type BdDeal, type BdEvent, type BdMsg, type BdTurn,
 } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
@@ -213,30 +213,80 @@ t("差が比べられない（送信が見つからない・番の時刻が読�
 t("fill の作りは結んだ番を必ず turnNearSendOf に通してから使い、結ばなかった数を出す", () => {
   const fill = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8");
   assert.equal(fill.split("turnOfRow.get(").length - 1, 1, "結んだ番を読むのは1か所だけ（守りを通らない道が無い）");
-  // #1966（12/28）: 1回目の番（turnOfRow）か2回目の番（送信の時刻 ±2分・sendLinksOf で表の全部の行から1回だけ決める）を linked に入れてから、同じ守りを通す
+  // #1996（12/28）: 結んだ番は正本 tableTurnLinksOf の結び（表の全部の行で1回だけ決める）。linked に入れてから同じ守りを通す
   assert.ok(fill.includes("const turn = turnNearSendOf(linked, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);"), "送信の通の時刻で確かめる");
   assert.ok(fill.includes("if (linked && !turn) sendFar++;"), "結ばなかった数を数える");
-  // linked を読むのは 宣言・守り・数え の3か所だけ（守りを通らずに番を使う道が無い）
-  assert.equal((fill.match(/\blinked\b/g) ?? []).length, 3, "linked の出どころと使い道は3か所だけ");
-  const iLinks = fill.indexOf("const sendLinkOfRow = sendLinksOf(");
-  const iDecl = fill.indexOf("const linked: PinTurn | null = turnOfRow.get(i) ?? t2 ?? null;");
-  const iLate = fill.indexOf("if (LATE_SEND && !bySend) continue;");
+  // 変数 linked を読むのは 宣言・守り・数え の3か所だけ（守りを通らずに番を使う道が無い・欄の名の .linked は数えない）
+  assert.equal((fill.match(/\blinked\b/g) ?? []).length - (fill.match(/\.linked\b/g) ?? []).length, 3, "linked の出どころと使い道は3か所だけ");
+  const iLinks = fill.indexOf("const links = tableTurnLinksOf(rows, turns, sendMsOfRow);");
+  const iDecl = fill.indexOf("const linked: PinTurn | null = turnOfRow.get(i) ?? null;");
+  const iLate = fill.indexOf("if (LATE_SEND && !late) continue;");
   const iGuard = fill.indexOf("const turn = turnNearSendOf(linked,");
-  assert.ok(iLinks >= 0 && iDecl > iLinks && iLate > iDecl && iGuard > iLate, "2回目を決める→1回目か2回目の番→--late-send は2回目の行だけ→守りの順");
-  assert.ok(fill.includes("    if (turnOfRow.has(ri)) return;\n") || fill.includes("    if (turnOfRow.has(ri)) return;\r\n"), "2回目の候補は1回目で結べない行だけ");
-  assert.ok(fill.includes("(LATE_SEND ? !turnOfRow.has(i) && pinTimesByConv.has(r.conversation_id.slice(0, 8)) :"), "--late-send は1回目で結べない行だけを読む");
+  assert.ok(iLinks >= 0 && iDecl > iLinks && iLate > iDecl && iGuard > iLate, "正本で結ぶ→結んだ番→--late-send は遅い返事の行だけ→守りの順");
+  assert.ok(fill.includes("for (const [k, ri] of links.byTurn) { const t = pinTurnByKey.get(k); if (t) turnOfRow.set(ri, t); }"), "結んだ番は正本の結びの組だけ");
+  assert.ok(fill.includes("const lateOfRow = new Set(links.lateRows);") && fill.includes("const late = lateOfRow.has(i);"), "遅い返事は正本の lateRows");
+  assert.ok(fill.includes("(LATE_SEND ? preLate.has(i) || (!preLinked.has(i) && pinConvs.has(r.conversation_id.slice(0, 8))) :"), "--late-send は遅い返事の行と、まだ結べない行のうち会話が写しにある行だけを読む");
   assert.ok(fill.includes("番の時刻と送信が2分より離れた ${sendFar}"), "数を台本の出力に出す");
 });
 
-// 2026-12-28 作業員W2（#1966）: 表の行の送信の時刻＝outcome.at（毎朝の点検と地図の物差しの2回目の結びが読む）
+// 2026-12-28 作業員W2（#1966）: 表の行の送信の時刻＝outcome.at（#1996 から正本の入口 tableTurnLinksOf の既定の読み）
 t("送信の時刻の読み（#1966）: outcome.at の時刻・無い・空・読めない・形の違う値は NaN", () => {
   assert.equal(rowSendMsOf({ at: "2026-12-01T03:00:00.000Z" }), Date.parse("2026-12-01T03:00:00.000Z"));
   for (const x of [null, undefined, {}, { at: "" }, { at: null }, { at: 5 }, { at: "あ" }, "2026-12-01T03:00:00.000Z", []]) assert.ok(Number.isNaN(rowSendMsOf(x)), JSON.stringify(x));
-  // 作る時の outcome.at は番の時刻（結べた行）か送信の時刻（結べない行）＝送信から2分の内
+  // 作る時の送信の時刻: この回に作る行は送信の通の時刻（見つからなければ NaN＝お客様の通の結び）・作らない行は表の outcome.at（点検と同じ読み）
   const fill = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8");
-  assert.ok(fill.includes("const sendLinkOfRow = sendLinksOf(sendCands, pinTimesByConv, (c, ms) => byTurn.has(turnKeyMs(c, ms)), TURN_SEND_MAX_MS);"), "埋める台本の2回目は点検と同じ sendLinksOf・1回目で取られた番は取らない・線は TURN_SEND_MAX_MS");
-  assert.ok(fill.includes("const sendMs = todoRows.has(ri) ? ((msgsBy.get(r.conversation_id) ?? []).find((x) => x.id === sendId)?.atMs ?? Number.NaN) : rowSendMsOf(r.outcome);"), "作る行は送信の通の時刻（無ければ結ばない）・作らない行は表の outcome.at（点検と同じ読み）");
+  assert.ok(fill.includes("if (!todoRows.has(ri)) return rowSendMsOf(r.outcome);"), "作らない行は表の outcome.at");
+  assert.ok(fill.includes("return (msgsBy.get(r.conversation_id) ?? []).find((x) => x.id === sendId)?.atMs ?? Number.NaN;"), "作る行は送信の通の時刻・無ければ NaN");
   assert.ok(!fill.includes("turnBySendOf"), "行ごとに表の並びで結ぶ古い形は無い");
+});
+
+// 2026-12-28 作業員W2（#1996・統括役 12/28 9時台「fill・流れの物差し（flowCheckOf）・audit は同じ結びの関数を呼ぶ（正本は1つ）」）
+t("結びの入口（#1996 tableTurnLinksOf）: 送信の時刻は既定で outcome.at・sendMsOf で差し替え・会話は頭8字・線は TURN_SEND_MAX_MS と ROW_TURN_MAX_DAYS・lite は結びに使った値", () => {
+  assert.equal(ROW_TURN_MAX_DAYS, 7);
+  const turns = [{ conv: "aaaaaaaa", at: iso(T0 + 10 * D) }, { conv: "bbbbbbbb", at: iso(T0 + H) }];
+  const rows = [
+    { conversation_id: "aaaaaaaa-1111", turn_at: iso(T0), outcome: { at: iso(T0 + 10 * D + 2 * MIN) } as unknown }, // 0: 2分ちょうど・遅い返事（10日後）
+    { conversation_id: "bbbbbbbb-2222", turn_at: iso(T0), outcome: { at: iso(T0 + H + 2 * MIN + 1) } as unknown }, // 1: 2分 +1ms → 結ばない
+    { conversation_id: "bbbbbbbb-3333", turn_at: iso(T0), outcome: null as unknown }, // 2: 送信の時刻が無い → お客様の通から7日の内（会話は頭8字で同じ）
+  ];
+  const a = tableTurnLinksOf(rows, turns);
+  assert.equal(a.byTurn.get(`aaaaaaaa|${T0 + 10 * D}`), 0, "2分ちょうどは結ぶ（TURN_SEND_MAX_MS）");
+  assert.deepEqual(a.lateRows, [0], "7日より後は遅い返事（ROW_TURN_MAX_DAYS）");
+  assert.equal(a.byTurn.get(`bbbbbbbb|${T0 + H}`), 2, "送信の時刻が無い行だけお客様の通の結び");
+  assert.deepEqual(a.linked, { send: 1, fallback: 1 });
+  assert.deepEqual(a.unmatched, { noConv: 0, noSendAt: 0, noTurnNear: 1, collision: 0 });
+  assert.deepEqual(a.lite.map((x) => x.conv), ["aaaaaaaa", "bbbbbbbb", "bbbbbbbb"]);
+  assert.deepEqual([a.lite[0].atMs, a.lite[0].sendMs], [T0, T0 + 10 * D + 2 * MIN], "lite は結びに使った値");
+  assert.ok(Number.isNaN(a.lite[2].sendMs));
+  // sendMsOf で差し替える（埋める台本: この回に作る行は送信の通の時刻）
+  const b = tableTurnLinksOf(rows, turns, (r, ri) => (ri === 1 ? T0 + H : rowSendMsOf(r.outcome)));
+  assert.equal(b.byTurn.get(`bbbbbbbb|${T0 + H}`), 1, "通の時刻なら送信ちょうど（送信で結ぶ行が先・送信の時刻が無い行は取られた番を取らない）");
+  assert.deepEqual(b.unmatched, { noConv: 0, noSendAt: 1, noTurnNear: 0, collision: 0 });
+  assert.equal(b.lite[1].sendMs, T0 + H, "差し替えた値で結ぶ");
+  // 空の会話・読めない時刻は結ばない
+  const c = tableTurnLinksOf([{ conversation_id: null, turn_at: null, outcome: undefined }], turns);
+  assert.deepEqual([c.byTurn.size, c.unmatched.noConv], [0, 1]);
+});
+t("結びの正本は1つ（#1996）: 埋める台本・毎朝の点検の埋まりと流れ・地図の物差しは tableTurnLinksOf だけを呼び、ほかの結び方を直に呼ばない", () => {
+  const src = (p: string) => readFileSync(join(__dirname, "..", ...p.split("/")), "utf8");
+  const fill = src("../fill-turn-backdata.ts"), bc = src("backdata-check.ts"), mc = src("map-check.ts"), tb = src("turn-backdata.ts"), rvc = src("rag-vector-compare.ts"), au = src("../audit-backdata-daily.ts");
+  const calls = (s: string, f: string) => s.split(`${f}(`).length - 1;
+  assert.equal(calls(fill, "tableTurnLinksOf"), 2, "埋める台本: 先の結び（数と --late-send の候補）と作る行の結び直し");
+  assert.equal(calls(bc, "tableTurnLinksOf"), 2, "点検: 流れ（flowCheckOf）と埋まり（backdataCheckOf）");
+  assert.equal(calls(mc, "tableTurnLinksOf"), 1, "地図の物差し");
+  for (const [name, s] of [["fill", fill], ["backdata-check", bc], ["map-check", mc]] as const) {
+    for (const f of ["matchRowsToTurns", "matchRowsToTurnsBySend", "sendLinksOf", "rowTurnLinksOf"]) assert.equal(calls(s, f), 0, `${name} は ${f} を直に呼ばない`);
+  }
+  assert.ok(tb.includes("return { ...rowTurnLinksOf(lite, turns, TURN_SEND_MAX_MS, ROW_TURN_MAX_DAYS), lite };"), "入口は線を1か所で渡す");
+  assert.ok(tb.includes("sendMs: sendMsOf ? sendMsOf(r, ri) : rowSendMsOf(r.outcome)"), "送信の時刻の既定は outcome.at");
+  assert.ok(!rvc.includes("export function matchRowsToTurnsBySend"), "前の2段は消した");
+  assert.equal(calls(rvc, "sendLinksOf") - 1, 1, "送信の時刻の部品は正本の中だけで使う（宣言を除く）");
+  // 朝の1行は新しい訳の欄を読み、消した欄を読まない
+  for (const k of ["noSendAt", "noTurnNear", "late", "fallback"]) assert.ok(au.includes(`mp.unmatched.${k}`), `朝の1行が ${k} を読む`);
+  for (const k of ["lateReply", "bySend", "outside"]) assert.ok(!au.includes(`mp.unmatched.${k}`), `朝の1行が消した ${k} を読まない`);
+  // 流れの点検の次の手の文も正本の名前（前の結び方を見に行かせない）
+  const bn = src("improve-flow-bottlenecks.ts");
+  assert.ok(bn.includes("結びの正本 turn-backdata.tableTurnLinksOf") && !bn.includes("rag-vector-compare.matchRowsToTurns"), "流れの点検の次の手の文");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

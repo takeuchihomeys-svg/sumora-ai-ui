@@ -50,6 +50,21 @@ t("埋まり・流れ（#1966）: 7日の内に番が無い遅い返事の行は
   const f0 = flowCheckOf([row({ source_key: "msg:1", turn_at: iso(T0) })], fOwner);
   assert.ok(f0); assert.deepEqual([f0.inScope, f0.inTable], [1, 0]);
 });
+// 2026-12-28 作業員W2（#1996・統括役 12/28 9時台「残っている本当の穴（結びの正本が2つあり、12/25 の写しで点検と fill が 11行食い違う）を直す」）
+t("埋まり・流れ（#1996）: 送信の時刻がある行は送信 ±2分の番だけ＝記録にその行の番が無ければ、お客様の通の後の別の番を表にあると数えない（埋める台本の守りと同じ）", () => {
+  // 記録に msg:1 の送信（T0+H）の番が無く、5時間後の別の番だけがある（12/25 の写しの 11行の型）
+  const owner = [{ conv: "abcd1234", at: iso(T0 + 5 * H) }];
+  const far = [row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + H) } })];
+  const cov = (rows: CheckRow[]) => backdataCheckOf({ rows, ownerTurns: owner, deals: new Map(), nowMs: T0 + 11 * D }).coverage?.inTable;
+  assert.equal(cov(far), 0, "送信から離れた別の番は表にあると数えない");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0) })]), 1, "送信の時刻が無い行だけ、今まで通りお客様の通の後の最初の番（7日の内）");
+  assert.equal(cov([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 5 * H + 2 * 60_000) } })]), 1, "送信 ±2分の番は表にある");
+  const fOwner: OwnerTurn[] = [{ conv: "abcd1234", at: iso(T0 + 5 * H), scope: "in", joined: "first", writerSrc: "device", end: "止まった" }];
+  const f = flowCheckOf(far, fOwner);
+  assert.ok(f); assert.deepEqual([f.inScope, f.inTable], [1, 0], "流れの数えも同じ結び方");
+  const f1 = flowCheckOf([row({ source_key: "msg:1", turn_at: iso(T0), outcome: { at: iso(T0 + 5 * H) } })], fOwner);
+  assert.ok(f1); assert.deepEqual([f1.inScope, f1.inTable], [1, 1]);
+});
 t("列ごとの埋まりと古い版（版の頭が違う行）", () => {
   const rows = [row({ source_key: "msg:1", turn_at: iso(T0), route_node: null, staff_at_hand: [] }), row({ source_key: "msg:2", turn_at: iso(T0), backdata_src: "old@0", aims: ["内覧"] }), row({ source_key: "msg:3", turn_at: iso(T0), backdata_at: null, backdata_src: null })];
   const c = backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 });

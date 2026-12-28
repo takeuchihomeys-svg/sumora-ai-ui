@@ -32,8 +32,8 @@
 //   組分けは会話 id を全部使う（統括役 12/28 7時台）: 表の番は会話 id のまま・記録の番は表の会話 id に引き直す（表に無い会話・頭8字が同じ別の会話がある時は頭8字のまま＝数を出す）。
 //      写し（頭8字）で数えた ③ の比べとは組分けが違う＝分けての数が 1点ほどずれる（その会話を除く whole と駅だけは同じ・試験が止める）。
 import type { CheckRow, OwnerTurn } from "./backdata-check";
-import { matchRowsToTurnsBySend, turnKeyMs } from "./rag-vector-compare";
-import { DIRECTION_AFTER_APPLY, DIRECTIONS, rowSendMsOf, TURN_SEND_MAX_MS } from "./turn-backdata";
+import { turnKeyMs } from "./rag-vector-compare";
+import { DIRECTION_AFTER_APPLY, DIRECTIONS, tableTurnLinksOf, TURN_SEND_MAX_MS } from "./turn-backdata";
 import { ROUTE_BRANCHES, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT, substateSceneOf } from "../../app/lib/apply-route-substate";
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
@@ -74,8 +74,6 @@ export const MAP_THICK_N = 20;
 /** 終わった結末・申込に届いた結末（申込に届いた割合の分母と分子） */
 export const MAP_FINISHED: readonly string[] = ["won", "applied", "lost", "stalled"];
 export const MAP_REACHED: readonly string[] = ["won", "applied"];
-/** 表の行を記録の番に結ぶ窓（rag-vector-compare.matchRowsToTurns の既定と同じ・表の行の時刻から7日の内）。結べない行は2回目に送信の時刻 ±2分で結ぶ（matchRowsToTurnsBySend・#1966 の遅い返事） */
-const MATCH_MAX_DAYS = 7;
 const BY_TOP = 12;
 /** 記録でも細い枝の名と番を detail に出す数（#1966 ③・12/28 の写しで 23本） */
 export const MAP_CANON_THIN_LIST_MAX = 30;
@@ -223,11 +221,14 @@ export type MapCheck = {
   nextShapeRecord: { steps: [ShapeDaily | null, ShapeDaily | null]; convs: { full: number; head8: number } } | null;
   reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
   far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
-  /** 記録の番に当たらない行（2回目の後）。bySend＝2回目（送信の時刻 ±2分）で結んだ行・lateReply＝7日の内に番が無く、送信 ±2分の番を他の行に取られた行 */
-  unmatched: { rows: number; unmatched: number; noConv: number; outside: number; lateReply: number; collision: number; bySend: number; bySendOutside: number; bySendCollision: number } | null;
+  /**
+   * 記録の番に当たらない行（結びの正本 tableTurnLinksOf の訳・#1996）: noConv＝会話が記録に無い・noSendAt＝送信の時刻が無く、お客様の通からの番も無い・
+   * noTurnNear＝送信 ±2分に番が無い（記録にその行の番が無い）・collision＝その番を送信により近い別の行に取られた。late＝送信の時刻で結んだ遅い返事
+   * （番がお客様の通から7日より後）・fallback＝送信の時刻が無くお客様の通から7日の内の番に結んだ行（late と fallback は結べた行の内訳）
+   */
+  unmatched: { rows: number; unmatched: number; noConv: number; noSendAt: number; noTurnNear: number; collision: number; late: number; fallback: number } | null;
 };
 
-const D = 86_400_000;
 const r1 = (x: number) => Math.round(x * 10) / 10;
 const pct = (a: number, b: number) => (b > 0 ? r1((100 * a) / b) : 0);
 const strOf = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
@@ -417,24 +418,20 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
   const shapeOf = (s: Sample): ShapeSample => ({ conv: s.conv, node: s.node, y: s.y, keys: { [SHAPE_SCENE]: s.scene ?? null } });
   m.nextShape = [shapeDailyOf(samples[0].map(shapeOf), SHAPE_SCENE), shapeDailyOf(samples[1].map(shapeOf), SHAPE_SCENE)];
 
-  // 記録の番との結び（毎朝の点検の埋まりと同じ matchRowsToTurnsBySend: 1回目＝表の行の時刻から7日の内の最初の番・2回目＝結べない行を送信の時刻 ±2分の番に）
+  // 記録の番との結び（正本 tableTurnLinksOf・#1996: 送信の時刻 ±2分の番・送信の時刻が無い行だけお客様の通から7日の内・毎朝の点検の埋まりと流れ・埋める台本と同じ1つの関数）
   if (turns) {
-    const lite = rows.map((r) => ({ conv: String(r.conversation_id ?? "").slice(0, 8), atMs: Date.parse(String(r.turn_at ?? "")), sendMs: rowSendMsOf(r.outcome) }));
-    const sm = matchRowsToTurnsBySend(lite, turns, MATCH_MAX_DAYS, TURN_SEND_MAX_MS);
+    const sm = tableTurnLinksOf(rows, turns);
+    const lite = sm.lite;
     const byTurn = sm.byTurn;
     const turnByKey = new Map<string, MapTurn>();
-    const convTimes = new Map<string, number[]>();
     for (const t of turns) {
       const ms = Date.parse(t.at);
       if (!Number.isFinite(ms)) continue;
       turnByKey.set(turnKeyMs(t.conv, ms), t);
-      const xs = convTimes.get(t.conv);
-      if (xs) xs.push(ms); else convTimes.set(t.conv, [ms]);
     }
-    for (const xs of convTimes.values()) xs.sort((a, b) => a - b);
     const turnOfRow = new Map<number, MapTurn>();
     for (const [k, ri] of byTurn) { const t = turnByKey.get(k); if (t) turnOfRow.set(ri, t); }
-    // 送信から2分より離れた番への結び（outcome.at＝埋めた時の番の時刻か送信の時刻）
+    // 送信から2分より離れた番への結び（見張り: 正本の結びでは送信の時刻がある行は2分の内だけ＝作りの上で 0。送信の時刻が無い行はお客様の通で結ぶ＝no_send_at に数える）
     const far = { linked: turnOfRow.size, far: 0, noSendAt: 0, maxGapMin: 0 };
     for (const [ri, t] of turnOfRow) {
       const send = lite[ri].sendMs;
@@ -444,23 +441,9 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
       far.maxGapMin = Math.max(far.maxGapMin, r1(gap / 60_000));
     }
     m.far = far;
-    // 記録の番に当たらない行（2回目の後: 会話が記録に無い・7日の内に番が無い＝うち送信の時刻 ±2分に番があるのに他の行に取られた・後の行に番を取られた）
-    const um = { rows: rows.length, unmatched: 0, noConv: 0, outside: 0, lateReply: 0, collision: 0, bySend: sm.bySendRows.length, bySendOutside: sm.bySend.outside, bySendCollision: sm.bySend.collision };
-    lite.forEach((x, ri) => {
-      if (turnOfRow.has(ri)) return;
-      um.unmatched++;
-      const xs = convTimes.get(x.conv);
-      if (!xs) { um.noConv++; return; }
-      const at = xs.find((t) => t >= x.atMs - 1000);
-      if (at === undefined || at - x.atMs > MATCH_MAX_DAYS * D) {
-        um.outside++;
-        const send = x.sendMs;
-        if (Number.isFinite(send) && xs.some((t) => Math.abs(t - send) <= TURN_SEND_MAX_MS)) um.lateReply++;
-        return;
-      }
-      um.collision++;
-    });
-    m.unmatched = um;
+    // 記録の番に当たらない行（正本の訳）と、結べた行のうち送信の時刻で結んだ遅い返事・お客様の通で結んだ行
+    const u = sm.unmatched;
+    m.unmatched = { rows: rows.length, unmatched: u.noConv + u.noSendAt + u.noTurnNear + u.collision, noConv: u.noConv, noSendAt: u.noSendAt, noTurnNear: u.noTurnNear, collision: u.collision, late: sm.lateRows.length, fallback: sm.linked.fallback };
     // 駅の無い対象の番のうち、結んだ記録の番に駅がある（写しを今の記録から作り直せば駅が入る）
     m.noNode.recordHasStation = noNodeIdx.filter((ri) => !!strOf(turnOfRow.get(ri)?.station)).length;
     // ゴールの手前の竹内さんの番（記録・申込の前＝伏せの線の中と流れの線の番 #1966 ⓪-4）のうち表にある番
@@ -578,7 +561,7 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   }
   const rbn = Object.fromEntries(Object.entries(m.reach.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, reached: x.reached, pct: pct(x.reached, x.rows), eps: x.eps, eps_reached: x.epsReached, eps_pct: pct(x.epsReached, x.eps) }]));
   row(MAP_METRIC.reach, pct(m.reach.reached, m.reach.finished), m.reach.finished, { unit: "%", reached: m.reach.reached, by_node: rbn, by_branch: m.reach.byBranch.map(([k, n, ok]) => ({ branch: k, rows: n, reached: ok, pct: pct(ok, n) })), finished: MAP_FINISHED, reached_stages: MAP_REACHED, note: `結末の終わった対象の番のうち申込（申込・成約）に届いた割合（駅ごと・枝ごと＝${MAP_THIN_N}番以上の枝だけ・eps＝回ごと）。赤なし（見る数・当てはまりは #1964 の物差し）` });
-  if (m.far) row(MAP_METRIC.farMatch, m.far.far, m.far.linked, { unit: "行", no_send_at: m.far.noSendAt, max_gap_min: m.far.maxGapMin, send_max_min: TURN_SEND_MAX_MS / 60_000, note: "記録の番に結んだ行のうち、結んだ番が行の送信（outcome.at）から2分より離れた行（別の番の駅と結末を読む恐れ・1以上で赤）" });
-  if (m.unmatched) row(MAP_METRIC.unmatched, m.unmatched.unmatched, m.unmatched.rows, { unit: "行", no_conv: m.unmatched.noConv, outside: m.unmatched.outside, late_reply: m.unmatched.lateReply, collision: m.unmatched.collision, by_send: m.unmatched.bySend, by_send_outside: m.unmatched.bySendOutside, by_send_collision: m.unmatched.bySendCollision, note: "表の行のうち記録の番に当たらない行（2回目の後・会話が記録に無い・7日の内に番が無い＝late_reply は送信の時刻 ±2分の番を他の行に取られた・後の行に番を取られた）。by_send＝7日の内に番が無い遅い返事などを送信の時刻 ±2分で結んだ行（#1966）。前の日より増えたら赤" });
+  if (m.far) row(MAP_METRIC.farMatch, m.far.far, m.far.linked, { unit: "行", no_send_at: m.far.noSendAt, max_gap_min: m.far.maxGapMin, send_max_min: TURN_SEND_MAX_MS / 60_000, note: "記録の番に結んだ行のうち、結んだ番が行の送信（outcome.at）から2分より離れた行（別の番の駅と結末を読む恐れ・1以上で赤）。#1996 から結びの正本は送信の時刻 ±2分＝作りの上で 0（結びが崩れた時の見張り）・no_send_at＝送信の時刻が無くお客様の通で結んだ行" });
+  if (m.unmatched) row(MAP_METRIC.unmatched, m.unmatched.unmatched, m.unmatched.rows, { unit: "行", no_conv: m.unmatched.noConv, no_send_at: m.unmatched.noSendAt, no_turn_near: m.unmatched.noTurnNear, collision: m.unmatched.collision, late: m.unmatched.late, fallback: m.unmatched.fallback, send_max_min: TURN_SEND_MAX_MS / 60_000, note: "表の行のうち記録の番に当たらない行（結びの正本 tableTurnLinksOf・#1996: 送信の時刻 ±2分の番・送信の時刻が無い行だけお客様の通から7日の内）。no_conv＝会話が記録に無い・no_send_at＝送信の時刻が無くお客様の通からの番も無い・no_turn_near＝送信 ±2分に番が無い（記録にその行の番が無い）・collision＝その番を送信により近い別の行に取られた。late＝送信の時刻で結んだ遅い返事（番がお客様の通から7日より後・#1966 の 18行の型）・fallback＝送信の時刻が無くお客様の通で結んだ行（late と fallback は結べた行の内訳）。前の日より増えたら赤" });
   return out;
 }
