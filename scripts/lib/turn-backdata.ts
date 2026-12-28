@@ -30,6 +30,7 @@ import { TURN_METERS_VERSION, type TurnMeters } from "./turn-meters";
 import { TURN_BACKPLAN_VERSION, type LaterStation, type TurnBackplan } from "./turn-backplan";
 import { substateDecisionOf, substateNetV2Of, substateSrcTagOf, type SubstateMode, type SubstateSrc } from "./turn-substate-src";
 import { rowTurnLinksOf, type RowTurnLinks } from "./rag-vector-compare";
+import { turnOutcomeOf, type Milestones } from "./turn-outcomes";
 
 // @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
 // @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
@@ -38,8 +39,12 @@ import { rowTurnLinksOf, type RowTurnLinks } from "./rag-vector-compare";
 //   null だった days_to_move_in（その時点の入居の時期まで何日）と outlook（間に合い方の札）を埋めた
 export const BACKDATA_VERSION = "turn-backdata@5";
 /** 埋めた台本と版（同じ版の行は埋め直さない・メーター・計画・辞書の版も入れる＝どれかが上がったら埋め直す。grasp は最後のまま＝読む側が endsWith で見る）
- *  2026-12-27 作業員W2（#1941 (b)）: 網の印は札の出どころのスイッチで決める（off＝今まで通り sub:v1／on＝sub:v2keep・turn-substate-src.substateSrcTagOf） */
-export const backdataSrcOf = (pinName: string, subMode: SubstateMode = "off"): string => `${BACKDATA_VERSION}|pin:${pinName}|${substateSrcTagOf(subMode)}|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
+ *  2026-12-27 作業員W2（#1941 (b)）: 網の印は札の出どころのスイッチで決める（off＝今まで通り sub:v1／on＝sub:v2keep・turn-substate-src.substateSrcTagOf）
+ *  2026-12-28 作業員W2（#2002 ③・統括役 12/28 13時台の OK「写しを毎晩取り直さない」「写しに番の無い行だけ、今の記録の番で埋める（送信の時刻 ±2分・出どころの札を分ける）」）:
+ *    from＝番の出どころ。pin＝写し（full-record-pin・今まで通り）／rec＝今の全部の記録（写しに番が無い行だけ・名は <地図の版>-<記録の日>）。
+ *    頭（BACKDATA_VERSION|）は同じ＝毎朝の点検の版の数えはそのまま。rec の行は写しの版と違う＝毎晩作り直す（記録は毎晩作り直すので、その晩の記録に合わせる） */
+export type BackdataTurnFrom = "pin" | "rec";
+export const backdataSrcOf = (pinName: string, subMode: SubstateMode = "off", from: BackdataTurnFrom = "pin"): string => `${BACKDATA_VERSION}|${from}:${pinName}|${substateSrcTagOf(subMode)}|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -128,6 +133,27 @@ export function turnNearSendOf<T extends { at: string }>(turn: T | null, sendMs:
   if (!turn) return null;
   const gap = Math.abs(sendMs - Date.parse(turn.at));
   return gap > maxMs ? null : turn;
+}
+/**
+ * #2002 ③（2026-12-28 作業員W2・統括役 12/28 13時台の OK「写しに番の無い行だけ、今の記録の番で埋める（送信の時刻 ±2分・出どころの札を分ける）」）:
+ *   pinTurn＝守り（turnNearSendOf）を通した後の写しの番。あればそれ（今まで通り・送信の時刻が読めない行も今まで通り）。
+ *   無い時だけ今の全部の記録の番（recTurn）を、送信の時刻 ±maxMs で確かめて使う。送信の時刻が読めない行・番の時刻が読めない番は今の記録では結ばない
+ *   （差が比べられない＝7日の窓で後の別の番に結んだ恐れ・#1961 の 11行の型）。12/28: 駅なしの 94行のうち 86 は #1961 ④ で記録に入れた 5〜7月の夜の送信で、12/25 の写しに番が無い。
+ */
+export function pinOrRecTurnOf<T extends { at: string }>(pinTurn: T | null, recTurn: T | null, sendMs: number, maxMs: number = TURN_SEND_MAX_MS): { turn: T | null; from: BackdataTurnFrom | null } {
+  if (pinTurn) return { turn: pinTurn, from: "pin" };
+  if (!Number.isFinite(sendMs) || !recTurn || !Number.isFinite(Date.parse(recTurn.at))) return { turn: null, from: null };
+  const r = turnNearSendOf(recTurn, sendMs, maxMs);
+  return r ? { turn: r, from: "rec" } : { turn: null, from: null };
+}
+/**
+ * #2002 ③: 今の記録の番の行き先の印（写しの turn-outcomes.jsonl と同じ作り＝scripts/rag-map-compare.ts と同じ turnOutcomeOf・範囲の中の番だけ・ほかは null＝写しと同じ）。
+ *   今の記録の置き場の turn-outcomes.jsonl は 12/25 の古い物（番の n が今の記録とずれる）なので読まない。snapshotMs＝記録を作った時刻（summary.json の at）
+ */
+export function recWinOf(t: BdTurn & { nextCustH?: number | null; next?: { kind: string; h: number } | null }, ms: Milestones | null | undefined, snapshotMs: number): BdWin | null {
+  if (t.scope !== "in" || !Number.isFinite(snapshotMs)) return null;
+  const o = turnOutcomeOf(t, ms, snapshotMs);
+  return { reply24: o.reply24, viewing14: o.viewing14, apply30: o.apply30, stop7: o.stop7 };
 }
 
 // ─── 遅い返事の行を送信の時刻で結ぶ（#1966・2026-12-28 作業員W2・統括役 12/28 2〜3時台「記録の番に当たらない 18 行の直し（送信の時刻±2分で結ぶ）」

@@ -5,9 +5,11 @@ import { join } from "node:path";
 import {
   BACKDATA_COLS, BACKDATA_VERSION, actKindOf, aixTypeOf, backdataOf, backdataSrcOf, burstBefore, directionOf, episodeOf, fillCountsOf,
   nextActOf, nextCustomerOf, outcomeOf, staffAtHandOf, substateIdOf, customerKindOf, TURN_SEND_MAX_MS, turnNearSendOf, rowSendMsOf, ROW_TURN_MAX_DAYS, tableTurnLinksOf,
+  pinOrRecTurnOf, recWinOf,
   type BdDeal, type BdEvent, type BdMsg, type BdTurn,
 } from "../turn-backdata";
 import { GRASP_DICT_VERSION } from "../../../app/lib/grasp-dictionary";
+import { turnOutcomeOf } from "../turn-outcomes";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -214,14 +216,15 @@ t("fill の作りは結んだ番を必ず turnNearSendOf に通してから使�
   const fill = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8");
   assert.equal(fill.split("turnOfRow.get(").length - 1, 1, "結んだ番を読むのは1か所だけ（守りを通らない道が無い）");
   // #1996（12/28）: 結んだ番は正本 tableTurnLinksOf の結び（表の全部の行で1回だけ決める）。linked に入れてから同じ守りを通す
-  assert.ok(fill.includes("const turn = turnNearSendOf(linked, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);"), "送信の通の時刻で確かめる");
-  assert.ok(fill.includes("if (linked && !turn) sendFar++;"), "結ばなかった数を数える");
+  // #2002 ③（12/28）: 守りを通した写しの番は pinTurn（その後で、写しの番が無い行だけ今の記録の番を pinOrRecTurnOf で確かめる）
+  assert.ok(fill.includes("const pinTurn = turnNearSendOf(linked, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);"), "送信の通の時刻で確かめる");
+  assert.ok(fill.includes("if (linked && !pinTurn) sendFar++;"), "結ばなかった数を数える");
   // 変数 linked を読むのは 宣言・守り・数え の3か所だけ（守りを通らずに番を使う道が無い・欄の名の .linked は数えない）
   assert.equal((fill.match(/\blinked\b/g) ?? []).length - (fill.match(/\.linked\b/g) ?? []).length, 3, "linked の出どころと使い道は3か所だけ");
   const iLinks = fill.indexOf("const links = tableTurnLinksOf(rows, turns, sendMsOfRow);");
   const iDecl = fill.indexOf("const linked: PinTurn | null = turnOfRow.get(i) ?? null;");
   const iLate = fill.indexOf("if (LATE_SEND && !late) continue;");
-  const iGuard = fill.indexOf("const turn = turnNearSendOf(linked,");
+  const iGuard = fill.indexOf("const pinTurn = turnNearSendOf(linked,");
   assert.ok(iLinks >= 0 && iDecl > iLinks && iLate > iDecl && iGuard > iLate, "正本で結ぶ→結んだ番→--late-send は遅い返事の行だけ→守りの順");
   assert.ok(fill.includes("for (const [k, ri] of links.byTurn) { const t = pinTurnByKey.get(k); if (t) turnOfRow.set(ri, t); }"), "結んだ番は正本の結びの組だけ");
   assert.ok(fill.includes("const lateOfRow = new Set(links.lateRows);") && fill.includes("const late = lateOfRow.has(i);"), "遅い返事は正本の lateRows");
@@ -271,7 +274,8 @@ t("結びの正本は1つ（#1996）: 埋める台本・毎朝の点検の埋ま
   const src = (p: string) => readFileSync(join(__dirname, "..", ...p.split("/")), "utf8");
   const fill = src("../fill-turn-backdata.ts"), bc = src("backdata-check.ts"), mc = src("map-check.ts"), tb = src("turn-backdata.ts"), rvc = src("rag-vector-compare.ts"), au = src("../audit-backdata-daily.ts");
   const calls = (s: string, f: string) => s.split(`${f}(`).length - 1;
-  assert.equal(calls(fill, "tableTurnLinksOf"), 2, "埋める台本: 先の結び（数と --late-send の候補）と作る行の結び直し");
+  // #2002 ③（12/28）: 今の記録の番も同じ正本で結ぶ（先の結び＝写しに番が無く今の記録に番がある行の数え・作る行の結び直し＝同じ送信の時刻）
+  assert.equal(calls(fill, "tableTurnLinksOf"), 4, "埋める台本: 写しの先の結び（数と --late-send の候補）・写しの作る行の結び直し・今の記録の先の結びと結び直し");
   assert.equal(calls(bc, "tableTurnLinksOf"), 2, "点検: 流れ（flowCheckOf）と埋まり（backdataCheckOf）");
   assert.equal(calls(mc, "tableTurnLinksOf"), 1, "地図の物差し");
   for (const [name, s] of [["fill", fill], ["backdata-check", bc], ["map-check", mc]] as const) {
@@ -287,6 +291,58 @@ t("結びの正本は1つ（#1996）: 埋める台本・毎朝の点検の埋ま
   // 流れの点検の次の手の文も正本の名前（前の結び方を見に行かせない）
   const bn = src("improve-flow-bottlenecks.ts");
   assert.ok(bn.includes("結びの正本 turn-backdata.tableTurnLinksOf") && !bn.includes("rag-vector-compare.matchRowsToTurns"), "流れの点検の次の手の文");
+});
+
+// ─── #2002 ③（2026-12-28 作業員W2・統括役 12/28 13時台の OK「写しを毎晩取り直さない」「写しに番の無い行だけ、今の記録の番で埋める（送信の時刻 ±2分・出どころの札を分ける）」）───
+t("写しの番か今の記録の番か（pinOrRecTurnOf）: 写しの番があれば今の記録より先・無い時だけ今の記録を ±2分で確かめる・送信の時刻が読めない行と時刻の読めない番は結ばない", () => {
+  const p = { at: iso(T0), from: "写し" }, r = { at: iso(T0), from: "記録" };
+  assert.deepEqual(pinOrRecTurnOf(p, r, T0), { turn: p, from: "pin" }, "写しが先（今の記録の方が近くても）");
+  assert.deepEqual(pinOrRecTurnOf(p, null, Number.NaN), { turn: p, from: "pin" }, "写しの番は今まで通り（送信の時刻が読めなくても）");
+  assert.deepEqual(pinOrRecTurnOf(null, r, T0 + 2 * MIN), { turn: r, from: "rec" }, "2分ちょうどは結ぶ");
+  assert.deepEqual(pinOrRecTurnOf(null, r, T0 - 2 * MIN), { turn: r, from: "rec" }, "番が送信の後でも2分ちょうどは結ぶ");
+  for (const s of [T0 + 2 * MIN + 1, T0 - 2 * MIN - 1, T0 + 10 * H]) assert.deepEqual(pinOrRecTurnOf(null, r, s), { turn: null, from: null }, `差 ${(s - T0) / MIN}分は結ばない`);
+  assert.deepEqual(pinOrRecTurnOf(null, r, Number.NaN), { turn: null, from: null }, "送信の時刻が読めない行は今の記録では結ばない（7日の窓で後の番に結ぶ恐れ）");
+  assert.deepEqual(pinOrRecTurnOf(null, { at: "時刻でない" }, T0), { turn: null, from: null }, "時刻の読めない番は結ばない");
+  assert.deepEqual(pinOrRecTurnOf(null, null, T0), { turn: null, from: null });
+});
+t("出どころの札（backdataSrcOf の from）: 既定は写し pin:（今までと1字も同じ）・今の記録は rec:・頭の版と後ろの印は同じ＝毎朝の点検の版の数えはそのまま", () => {
+  const pin = backdataSrcOf("m22fcdda4-20261225", "on"), pin2 = backdataSrcOf("m22fcdda4-20261225", "on", "pin"), rec = backdataSrcOf("m22fcdda4-20261228", "on", "rec");
+  assert.equal(pin, pin2, "既定は pin");
+  assert.ok(pin.startsWith(`${BACKDATA_VERSION}|pin:m22fcdda4-20261225|`));
+  assert.ok(rec.startsWith(`${BACKDATA_VERSION}|rec:m22fcdda4-20261228|`), rec);
+  assert.equal(rec.split("|").slice(2).join("|"), pin.split("|").slice(2).join("|"), "網の印・メーター・計画・辞書の版は同じ");
+  assert.notEqual(rec, pin, "今の記録の行は写しの版と違う＝毎晩作り直す");
+  assert.equal(backdataSrcOf("x"), backdataSrcOf("x", "off", "pin"), "引数を渡さない呼び方は今まで通り");
+});
+t("今の記録の番の行き先の印（recWinOf）: 範囲の中の番だけ turnOutcomeOf と同じ・範囲の外と作った時刻が読めない時は null（写しの turn-outcomes と同じ）", () => {
+  const u = { conv: "aaaaaaaa", n: 3, at: iso(T0), scope: "in", nextCustH: 2, next: { kind: "申込", h: 100 } };
+  const ms = { applied: "2026-11-05" };
+  const want = turnOutcomeOf(u, ms, T0 + 40 * D);
+  assert.deepEqual(recWinOf(u, ms, T0 + 40 * D), { reply24: want.reply24, viewing14: want.viewing14, apply30: want.apply30, stop7: want.stop7 });
+  assert.deepEqual(recWinOf(u, ms, T0 + 40 * D), { reply24: true, viewing14: false, apply30: true, stop7: false }, "2時間で返事・100時間で申込");
+  assert.deepEqual(recWinOf({ ...u, nextCustH: null, next: null }, null, T0 + H), { reply24: null, viewing14: null, apply30: null, stop7: null }, "窓が閉じていない番はまだ分からない");
+  for (const scope of ["post_apply", "timed_greeting", null, undefined]) assert.equal(recWinOf({ ...u, scope }, ms, T0 + 40 * D), null, `範囲の外 ${scope}`);
+  assert.equal(recWinOf(u, ms, Number.NaN), null, "作った時刻が読めない");
+});
+t("fill の作り（#2002 ③）: 写しの番が無い行だけ今の記録・材料（同じ会話の番・後の駅・行き先の印・ピッカー・出どころ・地図の版）を出どころで切り替える・--late-send と --no-rec は写しだけ", () => {
+  const fill = readFileSync(join(__dirname, "..", "..", "fill-turn-backdata.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(fill.includes("const rec = LATE_SEND || NO_REC ? null : loadRec(arg(\"rec\") || join(examCacheRoot(), \"full-record\"), mapVersion, SUB_MODE);"), "--late-send と --no-rec は今の記録を読まない・既定は全部の記録の置き場");
+  assert.ok(fill.includes("if (!mv || mv !== pinMapVersion) {"), "地図の版が写しと違う記録は使わない");
+  assert.ok(fill.includes("src: backdataSrcOf(name, subMode, \"rec\")"), "出どころの札は rec:");
+  assert.ok(fill.includes("const recNeed = new Set(preRec ? [...preRec.byTurn.values()].filter((ri) => !preLinked.has(ri)) : []);"), "写しに番が無く今の記録に番がある行");
+  assert.ok(fill.includes(": REFILL || r.backdata_src !== src || stale(r) || recNeed.has(i))).slice(0, LIMIT);"), "版が同じでもその行は作る");
+  assert.ok(fill.includes("const recLinks = rec ? tableTurnLinksOf(rows, rec.turns, sendMsOfRow) : null;"), "作る行は写しと同じ送信の時刻で結ぶ");
+  const iPin = fill.indexOf("const pinTurn = turnNearSendOf(linked,"), iPr = fill.indexOf("const pr = pinOrRecTurnOf(pinTurn, recTurnOfRow.get(i) ?? null, sendIdx >= 0 ? msgs[sendIdx].atMs : Number.NaN);");
+  assert.ok(iPin >= 0 && iPr > iPin, "写しの守りの後で今の記録を確かめる");
+  assert.ok(fill.includes("const turn = pr.turn, fromRec = pr.from === \"rec\" && !!rec;"));
+  assert.equal(fill.split("recTurnOfRow.get(").length - 1, 1, "今の記録の番を読むのは pinOrRecTurnOf の1か所だけ（守りを通らない道が無い）");
+  assert.ok(fill.includes("const sameConv: PinTurn[] = turn ? ((fromRec && rec ? rec.byConv : turnsByConv).get(turn.conv) ?? []) : [];"), "同じ会話の番は出どころの記録から");
+  assert.ok(fill.includes("laterStationsOf(turn, sameConv, { appliedAtMs:"), "後の駅も同じ記録から");
+  assert.ok(fill.includes("src: fromRec && rec ? rec.src : src, mapVersion: fromRec && rec ? rec.mapVersion : mapVersion, msgs, sendIdx, turn, sameConvTurns: sameConv, pickOf: fromRec ? () => null : pickOf,"), "出どころ・地図の版・ピッカー");
+  assert.ok(fill.includes("win: turn ? (fromRec && rec ? recWinOf(turn, rec.milestones.get(turn.conv), rec.snapshotMs) : winOf.get(`${turn.conv}|${turn.n}`) ?? null) : null,"), "行き先の印はその場で作る（古い turn-outcomes.jsonl を読まない）");
+  assert.ok(!/join\(dir, "turn-outcomes\.jsonl"\)|join\(dir, "turn-pickers\.jsonl"\)/.test(fill), "今の記録の置き場の turn-outcomes・turn-pickers を読まない");
+  assert.equal((fill.match(/turnsByConv\.get\(/g) ?? []).length, 1, "写しの同じ会話の番の表を直に読むのは作る所の1か所だけ（読むのは出どころを通した sameConv だけ）");
+  assert.ok(fill.includes("今の記録で作った行（写しに番が無い行だけ・#2002 ③・出どころ ${rec.src}）: ${recUsed}"), "数を出す");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

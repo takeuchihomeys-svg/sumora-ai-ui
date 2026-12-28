@@ -253,7 +253,9 @@ t("埋める台本: 登録の条件をその時点で切り、計画・実際の
   assert.ok(/registeredMoveInAsOf\(pcInfo, sendMs\)/.test(src), "登録の条件をその時点で切っていない");
   assert.ok(/moveInAsOfTurn\(\{ sendMs, msgs,/.test(src), "入居の時期をその時点で読んでいない");
   assert.ok(/turnBackplanOf\(\{/.test(src) && /viewedAt: viewedAsOf\(dealsBy\.get\(r\.conversation_id\), sendMs\), moveIn,/.test(src), "計画に内覧の時刻をその時点で渡していない");
-  assert.ok(/laterStationsOf\(turn, turnsByConv\.get\(turn\.conv\) \?\? \[\], \{ appliedAtMs:/.test(src), "実際に変わった駅を作っていない");
+  // #2002 ③（12/28）: 同じ会話の番は出どころ（写し／今の記録）の記録から＝sameConv（写しに番が無い行は今の記録の後の駅）
+  assert.ok(/laterStationsOf\(turn, sameConv, \{ appliedAtMs:/.test(src), "実際に変わった駅を作っていない");
+  assert.ok(/const sameConv: PinTurn\[\] = turn \? \(\(fromRec && rec \? rec\.byConv : turnsByConv\)\.get\(turn\.conv\) \?\? \[\]\) : \[\];/.test(src), "後の駅を出どころの記録で作っていない");
   assert.ok(/plan: turn \? plan : undefined, later, moveInDays:/.test(src), "backdataOf に渡していない");
   assert.ok(/\.eq\("changed_field", "move_in_time"\)/.test(src), "条件の履歴を入居の時期の行だけにしていない");
   assert.ok(/select\("id, move_in_time, created_at"\)/.test(src), "登録の条件で入居の時期と時刻の外の列を読んでいる");
