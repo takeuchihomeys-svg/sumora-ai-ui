@@ -9,6 +9,7 @@
 //     ⑥ 受け取り: off／時間切れ／記録だけは同じ物をそのまま返す（1字も変わらない）・使うは1行と読む側の1行と inBand を替える・列が読めない時と例外は今のまま・ログは数と id だけ
 //     ⑦ サーバー（作り物の sb）: off は RPC 40／0.2・列の読み無し・map 無し（今と同じ）。記録だけ・使うは 80／0.3・列の読み1回・文の側の答えは off と同じ・時間（tookMs）
 //     ⑧ 画面（.tsx）から新しい部品に届かない（12/18 の失敗の型）
+//     ⑨ brain-core の受け取りは今ある try の中の1行だけ（if・try を足さない・前の行は nearTrace・後ろの r の使い方は今のまま・使う名の宣言はこの行より前・地図の部品の名はこの1行だけ）＋悪い作り7つを止める自己点検
 //   悪い入力: 列の読みの誤り・0行・行の駅が他の駅・駅の無い番（重み 0）・時間切れ（null）・壊れた map
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://supabase.test";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon";
@@ -448,6 +449,59 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     walkTs("app");
     const allowed = new Set(["app/lib/conductor-near-opinion-server.ts", "app/lib/brain-core.ts"]);
     t("新しい部品を取り込むのは入口の2か所だけ（試験と台本を除く）", importers.length >= 1 && importers.every((p) => allowed.has(p)), importers);
+  }
+
+  // ── ⑨ brain-core の受け取りの1行（#1890 の2つ目のコミット・統括役「今ある try の中の1行だけ（if・try は足さない）」） ──
+  {
+    const TAKE_LINE = 'const r = (await import("@/app/lib/near-map-key")).nearOpinionAtTake(await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion"), { conversationId, stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null, messages: typedMessages }, nearTrace);';
+    const SIGNALS = "stage: customerState?.stage ?? null, searching: customerState?.searching ?? null, ledger: brainLedger.facts, routeType: routeTypeNow ?? null";
+    const takeLineProblems = (src0: string): string[] => {
+      const lines = src0.replace(/\r\n/g, "\n").split("\n");
+      const out: string[] = [];
+      const at = lines.map((l, k) => (l.includes("nearOpinionAtTake(") ? k : -1)).filter((k) => k >= 0);
+      if (at.length !== 1) return [`calls:${at.length}`];
+      const i = at[0];
+      const raw = lines[i];
+      const cut = raw.indexOf(" // ");
+      const code = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
+      if (code !== TAKE_LINE) out.push("line");
+      if (/\bif \(|\btry \{|\bcatch\b/.test(code)) out.push("if_try");
+      if ((lines[i - 1] ?? "").trim() !== "const nearTrace = mpNearTrace;") out.push("prev");
+      if (!(lines[i + 1] ?? "").trim().startsWith("if (r?.line) customerStateBlockText +=")) out.push("next");
+      let tryAt = -1;
+      for (let k = i - 1; k >= Math.max(0, i - 8); k--) if (/^\s*try \{\s*$/.test(lines[k])) { tryAt = k; break; }
+      if (tryAt < 1 || !/\.nearOpinionOn\(\)\) \{\s*$/.test(lines[tryAt - 1])) out.push("wrap_try");
+      let catchAt = -1;
+      for (let k = i + 1; k <= Math.min(lines.length - 1, i + 8); k++) if (/^\s*\} catch \(e\)/.test(lines[k])) { catchAt = k; break; }
+      if (catchAt < 0 || !lines[catchAt].includes("near-opinion skipped")) out.push("wrap_catch");
+      if (lines.filter((l) => l.includes("near-map-key")).length !== 1) out.push("module_lines");
+      if (lines.join("\n").split(SIGNALS).length - 1 < 3) out.push("signals");
+      for (const d of [/^\s*const typedMessages\b/, /^\s*const mpf\b/, /^\s*const mpNearTrace\b/, /^\s*const brainLedger\b/, /^\s*let routeTypeNow\b/, /^\s*const customerState\b/]) {
+        const k = lines.findIndex((l) => d.test(l));
+        if (k < 0 || k > i) out.push("decl:" + d.source);
+      }
+      return out;
+    };
+    const real = readFileSync(join(ROOT, "app/lib/brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
+    const probs = takeLineProblems(real);
+    t("brain-core の受け取り: 今ある try の中の1行だけ・if と try を足していない・前後の行は今のまま・宣言は前・部品の名はこの1行だけ", probs.length === 0, probs);
+    const nTake = (real.match(/mpf\.take</g) ?? []).length;
+    t("brain-core の受け取り: mpf.take の数は登録の数と同じまま（受け取りは1か所）", nTake === (real.match(/mpf\.register\(/g) ?? []).length && nTake > 0, { take: nTake });
+    t("brain-core の受け取り: 駅の鍵は他の resolveRouteNode と同じ手元の物（customerState・brainLedger.facts・routeTypeNow）", real.split(SIGNALS).length - 1 >= 4);
+    // 悪い作りを止める（自己点検）
+    const bad: Array<[string, string, string]> = [
+      ["if を足した", real.replace(TAKE_LINE, "if (true) " + TAKE_LINE), "if_try"],
+      ["呼ぶ所が2か所", real + "\n// nearOpinionAtTake(", "calls:2"],
+      ["材料の通（messages）を渡さない", real.replace(", messages: typedMessages }", " }"), "line"],
+      ["前の行を替えた", real.replace("const nearTrace = mpNearTrace;", "const nearTrace = { ...mpNearTrace };"), "prev"],
+      ["try の外へ出した", real.replace(/\n(\s*)try \{\n(\s*const \{ nearOpinionDigest \} = await import\("@\/app\/lib\/conductor-near-opinion"\);)/, "\n$1{\n$2"), "wrap_try"],
+      ["使う名の宣言が後ろ", real.replace("const customerState = customerStateRes.state;", "const customerStateX = customerStateRes.state;") + "\n  const customerState = 1;", "decl:^\\s*const customerState\\b"],
+      ["部品の名を別の行でも使う", real + '\n  void import("@/app/lib/near-map-key");', "module_lines"],
+    ];
+    for (const [name, src, want] of bad) {
+      const p = takeLineProblems(src);
+      t(`（自己点検）悪い作りを止める: ${name}`, src !== real && p.includes(want), p);
+    }
   }
 
   // ── 自己点検（試験が悪い作りを止める） ──
