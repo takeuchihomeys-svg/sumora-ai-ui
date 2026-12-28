@@ -23,6 +23,7 @@ import { ROUTE_ALL_TURN_COLS, routeAllTurnsOf } from "../route-misread-all";
 import { MAP_TREE_READ_COLS, MAP_TREE_TABLE_COLS, mapTreeRowsOf, mapTreeTableSplitOf, type MapTreeTableRow } from "../../map-tree-build";
 import { BOTH_HIT_TABLE_COLS } from "../../map-tree-both-hit";
 import { buildMapTree } from "../map-tree";
+import { A3_READER_APP_KNOWN, A3_READER_EXEMPT } from "../turn-a3-rows";
 import { anatomyPrompt } from "../../../app/lib/takeuchi-anatomy";
 import { rolesPrompt } from "../../../app/lib/takeuchi-anatomy-roles";
 
@@ -279,20 +280,13 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/aix-registry-build.ts": { why: "名簿（本線だけ・A3 は鍵ごとに quality_daily の detail.a3）", marks: ["${TURN_ROW_SELECT}", "const vs2 = vsSplit.main;", "const q = registryQualityRow(rows, whys, day);", "const qOut = a3TotalOf(a3) ? { ...q, detail: { ...q.detail, a3 } } : q;", "writeAixRegistry(sb as unknown as RegistryWriteClient, rows, whys, qOut, builtAt)"] },
   "scripts/lib/route-misread-all.ts": { why: "読み違いと物件ごとの段（本線だけ・A3 は数だけ a3）", marks: ["const sel: string = ROUTE_ALL_TURN_COLS.join(\", \");", "const { turns, a3 } = routeAllTurnsOf(read);"] },
   "scripts/map-tree-build.ts": { why: "地図の木・1行・表 map_tree_nodes（本線だけ・A3 は数だけ出力と json の src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "link, ...(a3TotalOf(a3) ? { a3 } : {}) };"] },
+  // A3 の作りの台本（#1963 (b)・2026-12-28）: 本線の下見は本線の行だけで数える・A3 の作りは本線も A3 も表の鍵にする（同じ番を2回入れない）
+  "scripts/fill-turn-table-gaps.ts": { why: "表の作り（本線の下見は本線の行だけ・A3 の作りは本線も A3 も鍵にする）", marks: ["`source_key, conversation_id, turn_at, ${TURN_ROW_SELECT}`", "const table: TableRow[] = rowSplit.main.map(withoutTurn);", "const tableKeys = await tableKeysOf(sb, tableAll); // 本線も A3 も（同じ番を2回入れない）", "const grew = count == null ? null : count - tableAll.length;"] },
   "scripts/map-tree-routes-cover.ts": { why: "逆算の道の物差し（木と同じ分け・A3 は数だけ出力と src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "thinConvs, ...(a3TotalOf(a3) ? { a3 } : {}) }"] },
 };
-const EXEMPT: Readonly<Record<string, string>> = {
-  "scripts/anatomy-focus-relabel.ts": "送信の鍵（msg:<id>）で状況の文を読むだけ・A3 の空の字は状況なしと同じ文（上の試験）",
-  "scripts/exam-near-resolve.ts": "本番の引きの当たりの鍵か、会話×時刻で embedding_v2 のある行だけ（A3 の行は v2 を持たない）",
-  "scripts/exam-pick-turns.ts": "embedding_v2 のある行だけ・近さは match_conductor_focus（A3 の行は入らない）",
-  "scripts/fill-turn-table-gaps.ts": "表の作り（A3 の行を作る入口・#1963 (b)）",
-  "scripts/remask-turn-vectors.ts": "伏せ直しは全部の行に要る（A3 の行も）",
-};
-const APP_KNOWN: Readonly<Record<string, string>> = {
-  "app/lib/conductor-near-opinion-server.ts": "本番の引き（match_conductor_focus）の当たりの鍵だけで読む",
-  "app/lib/takeuchi-anatomy-server.ts": "送信の鍵で状況の文を読む（A3 の空の字は状況なしと同じ文）",
-  "app/lib/conductor-turn-vectors-server.ts": "本番の作り（変えない）・v2 の作り直しの的は situation_v2 が NULL の行だけ",
-};
+// 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
+const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;
+const APP_KNOWN: Readonly<Record<string, string>> = A3_READER_APP_KNOWN;
 const walk = (dir: string, out: string[] = []): string[] => {
   for (const name of readdirSync(join(ROOT, dir))) {
     if (name === "node_modules" || name === "__tests__" || name.startsWith(".")) continue;
@@ -352,10 +346,10 @@ const reachFromApp = (): Set<string> => {
 
 t("本番の道: app/ から import をたどっても正本と分けた台本の部品に届かない（試験の版の鍵と本番のコードは動かない）・表を引く RPC は match_conductor_focus の2か所だけ・match_conductor_turns の呼び手は 0", () => {
   const app = walk("app");
-  for (const f of app) assert.ok(!read(f).includes("turn-row-kind"), `app/ が正本を読む ${f}`);
+  for (const f of app) assert.ok(!read(f).includes("turn-row-kind") && !read(f).includes("turn-a3-rows"), `app/ が正本か A3 の作りを読む ${f}`);
   const reach = reachFromApp();
   assert.ok([...reach].some((f) => f.startsWith(join(ROOT, "scripts"))), "たどりが効いている（app/ の cron が読む scripts/lib の部品には届く）");
-  for (const f of ["scripts/lib/turn-row-kind.ts", "scripts/lib/backdata-check.ts", "scripts/lib/route-misread-all.ts", "scripts/lib/aix-registry.ts"]) assert.ok(!reach.has(join(ROOT, f)), `本番の道から届く ${f}`);
+  for (const f of ["scripts/lib/turn-row-kind.ts", "scripts/lib/backdata-check.ts", "scripts/lib/route-misread-all.ts", "scripts/lib/aix-registry.ts", "scripts/lib/turn-a3-rows.ts"]) assert.ok(!reach.has(join(ROOT, f)), `本番の道から届く ${f}`);
   const focus = app.filter((f) => /rpc\(\s*["'`]match_conductor_focus["'`]/.test(read(f))).sort();
   assert.deepEqual(focus, ["app/lib/conductor-focus-server.ts", "app/lib/conductor-near-opinion-server.ts"]);
   assert.deepEqual(app.filter((f) => /rpc\(\s*["'`]match_conductor_turns["'`]/.test(read(f))), []);

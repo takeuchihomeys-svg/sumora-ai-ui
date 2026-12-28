@@ -96,7 +96,7 @@ t("台本の形: --apply は夜だけ・作りは今の送信 id の道・束は
   assert.match(src, /const BATCH = 400;/);
   assert.doesNotMatch(src, /\.limit\(/, "読みは頁で全部（fetchAllRows）");
   assert.match(src, /conductorTurnVectorsOn\(\)\) throw/, "表の切り替えが off なら書かない");
-  assert.match(src, /const grew = count == null \? null : count - table\.length;/, "入れた数の正本は表の行の数の増え");
+  assert.match(src, /const grew = count == null \? null : count - tableAll\.length;/, "入れた数の正本は表の行の数の増え（A3 の行も含めた全部の行の数から）");
   assert.match(src, /\} catch \(e\) \{\n\s+sum\.failedBatches\+\+;/, "1つの束が書けなくてもほかの束は進める");
   assert.match(src, /!apply && !sample && !writeHourOk\(now\) && !flag\("force-day"\)\) throw/, "昼の全部の下見は止める");
   assert.doesNotMatch(src, /console\.log\([^)]*conversation_id/, "会話の id を出さない");
