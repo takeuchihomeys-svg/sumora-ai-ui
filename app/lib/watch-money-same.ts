@@ -1,4 +1,5 @@
-// app/lib/watch-money-same.ts — 見張りの物差し V2f: 金額の食い違いを「値」と「会話」で比べ直す（純関数・DB/LLM なし・記録だけ）
+// app/lib/watch-money-same.ts — 見張りの物差し V2f: 金額の食い違いを「値」と「会話」で比べ直す（純関数・DB/LLM なし）
+//   2026-12-28 統括役: on は見張りの判定（line-watch-judge の money の食い違い）を変える＝90% の数（reply_match_28d）が動く。前の「記録だけ」は誤り（台帳 #1575）
 //
 // 2026-12-24 作業員W2（統括役の頼み・KB 246945a7「本物の外れの型の『事実』7番と『答える中身』6番を根本で束ねて直す」）:
 //   12/02〜19 の本物の外れ 13番を1番ずつ本番 DB で読んだ（line_watch_turns・messages・brain_decision_logs）。
