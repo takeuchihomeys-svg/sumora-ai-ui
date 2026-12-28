@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareRecords, DEFAULT_OPTS, type CmpTurn } from "../rag-map-compare";
 import {
-  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, countBetween, decisionActsOf, dot, fitMixWeights, isOwnerDecision, knnScores, matchRowsToTurns, matchRowsToTurnsBySend, mixScores, rankOfScores,
+  VEC_DEFAULT, VEC_METHODS, VEC_METHOD_NOTE, applyMix, brainActOf, brainOnly, commonOf, countBetween, decisionActsOf, dot, fitMixWeights, isOwnerDecision, knnScores, matchRowsToTurns, mixScores, rankOfScores, rowTurnLinksOf,
   sendLinksOf, turnKeyMs, unitize, vecBrierTable, vecDiffCI, vecHitTable, vecMissTable, vecStationTable, vectorRecords, withBrain, type DecisionEvent, type VecInput, type VecRec,
 } from "../rag-vector-compare";
 
@@ -47,8 +47,9 @@ t("表の行と番を結ぶ: 塊の後の最初の竹内さんの番（7日ま�
   assert.equal(m.outside, 1);
   assert.equal(m.noConv, 1);
 });
-// 2026-12-28 作業員W2（#1966・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」）: 1回目で結べない行だけの2回目
-t("送信の時刻で結ぶ（2回目）: 1回目の結びは変えない・遅い返事は送信の番に・2分ちょうどは結ぶ・+1ms は結ばない・7日の窓は広げない・取られた番は取らない・同じ近さは前の番・送信の時刻が無い行と会話の無い行は入れない・1回目の分け方を数える", () => {
+// 2026-12-28 作業員W2（#1996・統括役 12/28 9時台「送信の時刻（source_key の通の時刻）の ±2分で結ぶ形に」「fill・流れの物差し・audit は同じ結びの関数を呼ぶ（正本は1つ）」）:
+//   表の行の結びの正本 rowTurnLinksOf（前の2段 matchRowsToTurnsBySend は消した・#1966 の境目の試験はここに移した）
+t("表の行の結びの正本（rowTurnLinksOf）: 送信 ±2分の番だけ・2分ちょうどは結ぶ・+1ms は結ばない・同じ近さは前の番・遅い返事は late・記録にその行の番が無ければ後の番に結ばない・お客様の通より前の番に結ばない・送信の時刻が無い行だけお客様の通から7日・訳の和", () => {
   const MIN = 60_000, SEND = 2 * MIN;
   const at = (ms: number) => new Date(ms).toISOString();
   const turns = [
@@ -58,77 +59,110 @@ t("送信の時刻で結ぶ（2回目）: 1回目の結びは変えない・遅�
     { conv: "dddddddd", at: at(T0 + 9 * D - SEND) }, { conv: "dddddddd", at: at(T0 + 9 * D + SEND) },
     { conv: "eeeeeeee", at: at(T0 + 9 * D + SEND + 1) },
     { conv: "ffffffff", at: at(T0 + 9 * D + SEND) },
-    { conv: "gggggggg", at: at(T0 + 2 * H) }, { conv: "gggggggg", at: at(T0 + 3 * H) },
+    { conv: "gggggggg", at: at(T0 + 5 * H) },
+    { conv: "hhhhhhhh", at: at(T0 + 3 * H - MIN) },
+    { conv: "iiiiiiii", at: at(T0 + 2 * H) },
+    { conv: "jjjjjjjj", at: at(T0 + 4 * H) },
+    { conv: "llllllll", at: at(T0 + 6 * H - 1000) },
+    { conv: "mmmmmmmm", at: at(T0 + 6 * H - 1001) },
+    { conv: "nnnnnnnn", at: at(T0 + 7 * H) }, { conv: "nnnnnnnn", at: "時刻でない" },
   ];
   const rows = [
-    { conv: "aaaaaaaa", atMs: T0, sendMs: T0 + 10 * D }, // 0: お客様の通から10日後の返事 → 2回目で送信の番に
-    { conv: "bbbbbbbb", atMs: T0, sendMs: T0 + H }, // 1: 1回目で結ぶ
-    { conv: "bbbbbbbb", atMs: T0 - 20 * D, sendMs: T0 + H + MIN }, // 2: 7日の外・送信 ±2分の番は 1 が取っている → 結ばない
-    { conv: "cccccccc", atMs: T0, sendMs: T0 + 8 * D + 3 * MIN }, // 3: 8日後の番は送信から3分 → 結ばない（7日の窓を広げない）
-    { conv: "dddddddd", atMs: T0, sendMs: T0 + 9 * D }, // 4: 前後2分に1つずつ → 前の番
+    { conv: "aaaaaaaa", atMs: T0, sendMs: T0 + 10 * D }, // 0: お客様の通から10日後の返事 → 送信の番・late
+    { conv: "bbbbbbbb", atMs: T0, sendMs: T0 + H }, // 1: 送信ちょうど
+    { conv: "bbbbbbbb", atMs: T0 - 20 * D, sendMs: T0 + H + MIN }, // 2: ±2分の番は送信により近い 1 が取る → collision
+    { conv: "cccccccc", atMs: T0, sendMs: T0 + 8 * D + 3 * MIN }, // 3: 番は送信から3分 → 結ばない（noTurnNear）
+    { conv: "dddddddd", atMs: T0, sendMs: T0 + 9 * D }, // 4: 前後2分に1つずつ → 前の番（9日後＝late）
     { conv: "eeeeeeee", atMs: T0, sendMs: T0 + 9 * D }, // 5: 2分 +1ms → 結ばない
-    { conv: "ffffffff", atMs: T0, sendMs: T0 + 9 * D }, // 6: 2分ちょうど → 結ぶ
-    { conv: "aaaaaaaa", atMs: T0, sendMs: Number.NaN }, // 7: 送信の時刻が無い → 入れない
-    { conv: "zzzzzzzz", atMs: T0, sendMs: T0 }, // 8: 会話が記録に無い
-    { conv: "gggggggg", atMs: T0, sendMs: T0 + 3 * H }, // 9: 1回目は 10 に番を取られる → 2回目で自分の送信の番に（分け方は collision）
-    { conv: "gggggggg", atMs: T0 + H, sendMs: T0 + 2 * H }, // 10: 1回目で結ぶ（後の行が勝つ）
+    { conv: "ffffffff", atMs: T0, sendMs: T0 + 9 * D }, // 6: 2分ちょうど → 結ぶ（late）
+    { conv: "aaaaaaaa", atMs: T0 + 30 * D, sendMs: Number.NaN }, // 7: 送信の時刻が無い・お客様の通から7日の内に番が無い → noSendAt
+    { conv: "zzzzzzzz", atMs: T0, sendMs: T0 }, // 8: 会話が記録に無い → noConv
+    { conv: "gggggggg", atMs: T0 + H, sendMs: T0 + 2 * H }, // 9: 記録にこの行の番が無い（前の1回目なら5時間後の番に結んだ＝A2 の 11行の型）→ 結ばない
+    { conv: "hhhhhhhh", atMs: T0 + 3 * H, sendMs: T0 + 3 * H }, // 10: 送信の1分前の番はお客様の通より前＝前の番 → 結ばない
+    { conv: "iiiiiiii", atMs: T0 + H, sendMs: Number.NaN }, // 11: 送信の時刻が無い → お客様の通から7日の内の最初の番（fallback）
+    { conv: "jjjjjjjj", atMs: T0 + 3 * H, sendMs: Number.NaN }, // 12: 送信の時刻が無い・その番は 13 が送信で取る → noSendAt
+    { conv: "jjjjjjjj", atMs: T0 + 3 * H + MIN, sendMs: T0 + 4 * H }, // 13: 送信ちょうど
+    { conv: "llllllll", atMs: T0 + 6 * H, sendMs: T0 + 6 * H + 30_000 }, // 14: 番がお客様の通のちょうど1秒前 → 結ぶ（matchRowsToTurns と同じ線）
+    { conv: "mmmmmmmm", atMs: T0 + 6 * H, sendMs: T0 + 6 * H + 30_000 }, // 15: 1秒と1ms前 → 結ばない
+    { conv: "nnnnnnnn", atMs: Number.NaN, sendMs: T0 + 7 * H }, // 16: お客様の通の時刻が読めない → 送信だけで結ぶ（late にしない）・読めない番の時刻は飛ばす
   ];
-  const one = matchRowsToTurns(rows, turns);
-  const m = matchRowsToTurnsBySend(rows, turns, 7, SEND);
-  for (const [k, ri] of one.byTurn) assert.equal(m.byTurn.get(k), ri, "1回目の結びはそのまま");
-  assert.deepEqual(m.first, { linked: 2, noConv: 1, outside: 7, collision: 1 });
-  assert.equal(m.byTurn.get(turnKeyMs("aaaaaaaa", T0 + 10 * D)), 0, "遅い返事は送信の番に");
-  assert.equal(m.byTurn.get(turnKeyMs("bbbbbbbb", T0 + H)), 1, "取られた番は取り直さない");
-  assert.equal(m.byTurn.get(turnKeyMs("cccccccc", T0 + 8 * D)), undefined, "7日の窓は広げない");
-  assert.equal(m.byTurn.get(turnKeyMs("dddddddd", T0 + 9 * D - SEND)), 4, "同じ近さなら前の番");
-  assert.equal(m.byTurn.get(turnKeyMs("dddddddd", T0 + 9 * D + SEND)), undefined);
-  assert.equal(m.byTurn.get(turnKeyMs("eeeeeeee", T0 + 9 * D + SEND + 1)), undefined, "2分 +1ms は結ばない");
-  assert.equal(m.byTurn.get(turnKeyMs("ffffffff", T0 + 9 * D + SEND)), 6, "2分ちょうどは結ぶ");
-  assert.equal(m.byTurn.get(turnKeyMs("gggggggg", T0 + 3 * H)), 9, "番を取られた行も自分の送信の番が空いていれば結ぶ");
-  assert.deepEqual(m.bySendRows, [0, 4, 6, 9]);
-  assert.deepEqual(m.bySend, { outside: 3, collision: 1 });
+  const m = rowTurnLinksOf(rows, turns, SEND, 7);
+  const got = (c: string, ms: number) => m.byTurn.get(turnKeyMs(c, ms));
+  assert.equal(got("aaaaaaaa", T0 + 10 * D), 0, "遅い返事は送信の番に");
+  assert.equal(got("bbbbbbbb", T0 + H), 1, "送信ちょうど");
+  assert.equal(got("cccccccc", T0 + 8 * D), undefined, "送信から3分の番には結ばない");
+  assert.equal(got("dddddddd", T0 + 9 * D - SEND), 4, "同じ近さなら前の番");
+  assert.equal(got("dddddddd", T0 + 9 * D + SEND), undefined);
+  assert.equal(got("eeeeeeee", T0 + 9 * D + SEND + 1), undefined, "2分 +1ms は結ばない");
+  assert.equal(got("ffffffff", T0 + 9 * D + SEND), 6, "2分ちょうどは結ぶ");
+  assert.equal(got("gggggggg", T0 + 5 * H), undefined, "記録にその行の番が無い時は後の別の番に結ばない");
+  assert.equal(matchRowsToTurns(rows, turns).byTurn.get(turnKeyMs("gggggggg", T0 + 5 * H)), 9, "前の1回目（お客様の通から7日の内の最初の番）なら結んでいた");
+  assert.equal(got("hhhhhhhh", T0 + 3 * H - MIN), undefined, "お客様の通より前の番には結ばない");
+  assert.equal(got("iiiiiiii", T0 + 2 * H), 11, "送信の時刻が無い行はお客様の通から7日の内の最初の番");
+  assert.equal(got("jjjjjjjj", T0 + 4 * H), 13, "送信で結ぶ行が先・送信の時刻が無い行は取られた番を取らない");
+  assert.equal(got("llllllll", T0 + 6 * H - 1000), 14, "お客様の通の1秒前ちょうどは結ぶ");
+  assert.equal(got("mmmmmmmm", T0 + 6 * H - 1001), undefined, "1秒と1ms前は結ばない");
+  assert.equal(got("nnnnnnnn", T0 + 7 * H), 16, "お客様の通の時刻が読めなくても送信で結ぶ");
+  assert.deepEqual(m.linked, { send: 7, fallback: 1 });
+  assert.deepEqual(m.lateRows, [0, 4, 6], "お客様の通から7日より後の番だけ（昇順・読めない時刻は late にしない）");
+  assert.deepEqual(m.unmatched, { noConv: 1, noSendAt: 2, noTurnNear: 5, collision: 1 });
+  const u = m.unmatched;
+  assert.equal(u.noConv + u.noSendAt + u.noTurnNear + u.collision, rows.length - m.byTurn.size, "訳の和＝結べない行");
   assert.equal(new Set(m.byTurn.values()).size, m.byTurn.size, "1つの行は1つの番だけ");
-  // 2回目の線を 0 にすると、送信と同じ時刻の番だけ（線は呼ぶ側が渡す＝turn-backdata.TURN_SEND_MAX_MS）
-  assert.deepEqual(matchRowsToTurnsBySend(rows, turns, 7, 0).bySendRows, [0, 9]);
-  // 近い方: 送信の1分前と30秒後なら30秒後
-  const one1 = (xs: number[], send: number, taken: (c: string, ms: number) => boolean) => sendLinksOf([{ ri: 0, conv: "x", sendMs: send }], new Map([["x", xs]]), taken, SEND).get(0) ?? null;
+  // 日数の線は結びを変えない（遅い返事の線と、送信の時刻が無い行のお客様の通の窓だけ）
+  const m30 = rowTurnLinksOf(rows, turns, SEND, 30);
+  const sendPairs = (x: typeof m) => [...x.byTurn].filter(([, ri]) => Number.isFinite(rows[ri].sendMs)).map(([k, ri]) => `${k}=${ri}`).sort();
+  assert.deepEqual(sendPairs(m30), sendPairs(m), "送信で結ぶ行は日数の線に依らない");
+  assert.deepEqual(m30.lateRows, [], "30日の線なら遅い返事なし");
+  assert.equal(m30.byTurn.get(turnKeyMs("aaaaaaaa", T0 + 10 * D)), 0);
+  // 遅い返事の線の境目: 番がお客様の通からちょうど7日は late にしない（お客様の通の窓 matchRowsToTurns もちょうど7日は内＝同じ線）・7日と1ms から late
+  const turns7 = [{ conv: "pppppppp", at: new Date(T0 + 7 * D).toISOString() }, { conv: "qqqqqqqq", at: new Date(T0 + 7 * D + 1).toISOString() }];
+  const r7 = rowTurnLinksOf([{ conv: "pppppppp", atMs: T0, sendMs: T0 + 7 * D }, { conv: "qqqqqqqq", atMs: T0, sendMs: T0 + 7 * D + 1 }], turns7, SEND, 7);
+  assert.deepEqual([r7.linked.send, r7.lateRows], [2, [1]], "ちょうど7日は late にしない・7日と1ms は late");
+  assert.equal(matchRowsToTurns([{ conv: "pppppppp", atMs: T0 }], turns7).byTurn.size, 1, "お客様の通の窓もちょうど7日は内（同じ線）");
+  // 近い方: 送信の1分前と30秒後なら30秒後・取られた番は飛ばす・minMs（この時刻より前の番に結ばない・ちょうどは結ぶ・NaN は線なし）
+  const one1 = (xs: number[], send: number, taken: (c: string, ms: number) => boolean, minMs?: number) => sendLinksOf([{ ri: 0, conv: "x", sendMs: send, minMs }], new Map([["x", xs]]), taken, SEND).get(0) ?? null;
   assert.equal(one1([T0 - MIN, T0 + 30_000], T0, () => false), T0 + 30_000);
   assert.equal(one1([T0 - MIN, T0 + 30_000], T0, (_c, x) => x === T0 + 30_000), T0 - MIN, "取られた番は飛ばす");
+  assert.equal(one1([T0 - MIN, T0 + 90_000], T0, () => false, T0 - 30_000), T0 + 90_000, "minMs より前の番は飛ばす");
+  assert.equal(one1([T0 - MIN], T0, () => false, T0 - MIN), T0 - MIN, "minMs ちょうどは結ぶ");
+  assert.equal(one1([T0 - MIN], T0, () => false, Number.NaN), T0 - MIN, "minMs が NaN＝線なし");
   assert.equal(one1([T0], Number.NaN, () => false), null);
   assert.equal(one1([], T0, () => false), null);
   assert.equal(one1([T0 + SEND + 1], T0, () => false), null, "線の外");
 });
-t("送信の時刻で結ぶ（2回目）の取り合い: 同じ番の ±2分に2行なら差の小さい行（表の並びに依らない）・同じ差は送信の前の行・1つの番は1つの行", () => {
+t("表の行の結びの正本の取り合い: 同じ番の ±2分に2行なら差の小さい行（表の並びに依らない）・同じ差は送信の前の行・1つの番は1つの行・送信そのものの番・線 0 は送信と同じ時刻の番だけ", () => {
   const MIN = 60_000, SEND = 2 * MIN;
   const at = (ms: number) => new Date(ms).toISOString();
   const X = T0 + 12 * D;
   const turns = [{ conv: "hhhhhhhh", at: at(X) }, { conv: "iiiiiiii", at: at(X) }, { conv: "jjjjjjjj", at: at(X) }, { conv: "jjjjjjjj", at: at(X + 3 * MIN) }, { conv: "kkkkkkkk", at: at(T0 + H) }, { conv: "kkkkkkkk", at: at(T0 + H + MIN) }];
   const rows = [
-    { conv: "hhhhhhhh", atMs: T0, sendMs: X + MIN }, // 0: 番から1分 → 負ける
+    { conv: "hhhhhhhh", atMs: T0, sendMs: X + MIN }, // 0: 番から1分 → 負ける（collision）
     { conv: "hhhhhhhh", atMs: T0 + 1000, sendMs: X }, // 1: 番ちょうど → 勝つ（表では後ろでも）
-    { conv: "iiiiiiii", atMs: T0, sendMs: X + MIN }, // 2: 番の1分後 → 同じ差なら送信の前の行が勝つ
+    { conv: "iiiiiiii", atMs: T0, sendMs: X + MIN }, // 2: 番の1分後 → 同じ差なら送信の前の行が勝つ（collision）
     { conv: "iiiiiiii", atMs: T0, sendMs: X - MIN }, // 3: 番の1分前 → 勝つ
     { conv: "jjjjjjjj", atMs: T0, sendMs: X + MIN }, // 4: X（1分）と X+3分（2分）の両方に届く → 近い X
     { conv: "jjjjjjjj", atMs: T0, sendMs: X + 2 * MIN }, // 5: X（2分）と X+3分（1分）→ X+3分（4 と取り合わない）
-    { conv: "kkkkkkkk", atMs: T0, sendMs: T0 + H + MIN }, // 6: 1回目で T0+H に結ぶ → 2回目の候補に入れない（送信ちょうどの番が空いていても）
+    { conv: "kkkkkkkk", atMs: T0, sendMs: T0 + H + MIN }, // 6: 送信ちょうどの番 T0+H+1分（前の1回目ならお客様の通の後の最初の番 T0+H に結んだ）
   ];
-  const m = matchRowsToTurnsBySend(rows, turns, 7, SEND);
-  assert.deepEqual(m.bySendRows, [1, 3, 4, 5]);
+  const m = rowTurnLinksOf(rows, turns, SEND, 7);
   assert.equal(m.byTurn.get(turnKeyMs("hhhhhhhh", X)), 1, "番ちょうどの行が勝つ");
   assert.equal(m.byTurn.get(turnKeyMs("iiiiiiii", X)), 3, "同じ差は送信の前の行");
   assert.equal(m.byTurn.get(turnKeyMs("jjjjjjjj", X)), 4);
   assert.equal(m.byTurn.get(turnKeyMs("jjjjjjjj", X + 3 * MIN)), 5);
-  assert.deepEqual(m.bySend, { outside: 4, collision: 0 });
-  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H)), 6, "1回目の結びはそのまま");
-  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H + MIN)), undefined, "1回目で結べた行は2回目に入れない");
-  assert.equal(m.first.linked, 1);
+  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H + MIN)), 6, "送信そのものの番");
+  assert.equal(m.byTurn.get(turnKeyMs("kkkkkkkk", T0 + H)), undefined);
+  assert.equal(matchRowsToTurns(rows, turns).byTurn.get(turnKeyMs("kkkkkkkk", T0 + H)), 6, "前の1回目はお客様の通の後の最初の番だった");
+  assert.deepEqual(m.unmatched, { noConv: 0, noSendAt: 0, noTurnNear: 0, collision: 2 });
+  assert.deepEqual(m.lateRows, [1, 3, 4, 5]);
+  assert.equal(new Set(m.byTurn.values()).size, m.byTurn.size, "1つの行は1つの番だけ");
   // 表の並びを逆にしても同じ組（行の番号は逆の並びの番号）
   const rev = [...rows].reverse();
-  const mr = matchRowsToTurnsBySend(rev, turns, 7, SEND);
   const back = (ri: number) => rows.length - 1 - ri;
-  assert.deepEqual(mr.bySendRows.map(back).sort((a, b) => a - b), [1, 3, 4, 5], "並びに依らない");
-  assert.equal(mr.byTurn.get(turnKeyMs("hhhhhhhh", X)), back(1));
-  assert.equal(new Set(m.byTurn.values()).size, m.byTurn.size, "1つの行は1つの番だけ");
+  const pairs = (x: Map<string, number>, f: (ri: number) => number) => [...x].map(([k, ri]) => `${k}=${f(ri)}`).sort();
+  assert.deepEqual(pairs(rowTurnLinksOf(rev, turns, SEND, 7).byTurn, back), pairs(m.byTurn, (ri) => ri), "並びに依らない");
+  // 線 0 は送信と同じ時刻の番だけ（線は呼ぶ側が渡す＝turn-backdata.TURN_SEND_MAX_MS）
+  assert.deepEqual([...rowTurnLinksOf(rows, turns, 0, 7).byTurn.values()].sort((a, b) => a - b), [1, 6]);
 });
 t("ブレインの記録の一手: 空＝返信・null＝回っていない・ほかは AIX の鍵", () => {
   assert.equal(brainActOf(""), "reply");

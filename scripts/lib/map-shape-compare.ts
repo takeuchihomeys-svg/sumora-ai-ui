@@ -18,10 +18,35 @@
 //   seeds を複数渡すと組の分け方を変えて平均する（1回の分け方の偶然を減らす）。
 // 読む時の注意: その会話を除く当て方（whole・split）は、番の少ない・答えが割れたマスで当たりを下げる（その会話の分を引くと一番多い答えが
 //   ひっくり返る＝2026-12-28 の表で 見積の駅だけ 2.3%・問い合わせの駅だけ 0.0%）。strict はこの偏りが無い代わりに教わる番が半分。両方を並べて読む。
-import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-check";
+// 2026-12-28 作業員W2（#1966 ④・統括役 12/28 5時台の ⓪-2 の決め「1手先＝全部の駅で駅×場面を1つの段・2手先＝駅だけ・使う線＝分けて測った上がり分>0 かつ
+//   膨らみ≤上がり分・駅ごとに選ぶ形は使わない」「下がる駅は外さない。代わりに毎朝の数に駅ごとの差（1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる」）:
+//   朝の数の口 shapeDailyOf を足した（map-check.mapCheckOf が毎朝読む）。数え方は shapeCompareOf を [駅だけ, 1つの段] で回す＝⓪-2 の「1つの段」と同じ。
+//   部品（数え・一番多い答え・細い線）は map-dist から読む（map-check ⇄ ここ の輪を作らない・中身は map-check にあった物と同じ）。
+import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
 
 /** 駅だけの段の名（細かい鍵を使わない＝素朴な基準） */
 export const SHAPE_STATION = "駅だけ";
+/** ⓪-2 の決めの1つの段の名（駅×場面＝駅と、その番のお客様の文の場面） */
+export const SHAPE_SCENE = "駅×場面";
+/** 読む段（⓪-2 の決め・統括役 12/28 5時台「1手先＝全部の駅で駅×場面を1つの段・2手先＝駅だけ」・#1964 の正本へ入れてよい・凍結の守り＝表の札だけは今のまま・
+ *  ブレインの材料に効かせる時は別のスイッチ（既定 off）と試験を通してから）。#1964 で正本を別に作る時は、ここを読むかここを消して1つにする（字を2つに書かない） */
+export const SHAPE_READ_LEVEL: Readonly<Record<1 | 2, string>> = { 1: SHAPE_SCENE, 2: SHAPE_STATION };
+/** 使う線（⓪-2 の決め）: 分けて測った上がり分が 0 より大きく、膨らみ（分けずに−分けて）が上がり分以下。数でない時は使わない */
+export function shapeUseLineOf(gain: number, inflation: number): boolean {
+  return Number.isFinite(gain) && Number.isFinite(inflation) && gain > 0 && inflation <= gain;
+}
+/** 場面なしの名（reply-scene の other。turn-situation.turnSceneOf も other を場面なし＝null にする・同じ扱い） */
+const SCENE_NONE = "other";
+/** 番の場面（前後の空白を除く・空・other・字でない時は null＝場面なし）。駅×場面の鍵と、札を束ねた場面との比べ（map-check の label_scene・#1966 ③）が同じ物を使う */
+export function shapeSceneOf(scene: unknown): string | null {
+  const s = typeof scene === "string" ? scene.trim() : "";
+  return s && s !== SCENE_NONE ? s : null;
+}
+/** 駅×場面 の鍵（駅か場面が空・場面が other・字でない時は null＝その段では駅に戻す） */
+export function shapeSceneKeyOf(node: string | null | undefined, scene: string | null | undefined): string | null {
+  const n = typeof node === "string" ? node.trim() : "", s = shapeSceneOf(scene);
+  return n && s ? `${n}:${s}` : null;
+}
 
 /** 1番の材料: 会話・駅・当てる次の駅・段ごとの細かい鍵（null・空・無い鍵＝その段では駅に戻す） */
 export type ShapeSample = { conv: string; node: string; y: string; keys?: Readonly<Record<string, string | null | undefined>> };
@@ -212,4 +237,62 @@ export function shapeCompareOf(samples: readonly ShapeSample[], levels: readonly
     out.pickRange.strict = [Math.min(out.pickRange.strict[0], strict), Math.max(out.pickRange.strict[1], strict)];
   }
   return out;
+}
+
+// ─── 朝の1つの段の数（#1966 ④・2026-12-28 作業員W2）─────────────────
+/** 朝の数の seed（⓪-2 の比べと同じ5つ・毎朝同じ） */
+export const SHAPE_DAILY_SEEDS: readonly number[] = [0, 1, 2, 3, 4];
+/** 朝の1つの段の数（割合は % で小数1桁・差は % の点）。駅ごとの差＝1つの段（分けて測る）−駅だけ（分けずに）・strict の差＝1つの段 strict−駅だけ strict（⓪-2 の報告と同じ） */
+export type ShapeDaily = {
+  level: string; n: number; convs: number; seeds: number;
+  /** 組の数（seed×2）と、そのうち level を選んだ数（残りは駅だけを選んだ） */
+  folds: number; picked: number;
+  /** 駅だけ（分けずに・その会話を除く） */
+  station: number;
+  /** 1つの段（whole＝全部の番で選んで測る・split＝片方の組で選んで別の組を測る・strict＝数えるのも選ぶ組だけ） */
+  one: { whole: number; split: number; strict: number };
+  /** strict（数えるのも片方の組だけ）の駅だけと、段を level に決めた物 */
+  strict: { station: number; level: number };
+  /** 上がり分（1つの段 分けて−駅だけ）・膨らみ（1つの段 全部で−分けて）・使う線（shapeUseLineOf・丸める前の数で決める） */
+  gain: number; inflation: number; useLine: boolean;
+  /** 駅ごと（番の多い順・同じ数は名の順）: station＝駅だけ・one＝1つの段 分けて・diff＝差・strict＝同じ3つを strict で */
+  byNode: Record<string, { n: number; station: number; one: number; diff: number; strict: { station: number; one: number; diff: number } }>;
+  /** 下がる駅（差が 0 より小さい駅・差の小さい順・同じ差は名の順）。外さない（見張るだけ）。番が MAP_THIN_N 未満の駅は1つの段でも駅だけ＝差は 0 で入らない */
+  down: string[];
+};
+/** 小数1桁（−0 は 0 に＝seed の平均の小さな誤差で差が −0 になる・2026-12-28 試験で見つけた） */
+const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+const pctOf = (a: number, n: number) => (n > 0 ? r1((100 * a) / n) : 0);
+const ptOf = (a: number, b: number, n: number) => (n > 0 ? r1((100 * (a - b)) / n) : 0);
+/** 朝の1つの段の数（純関数）。shapeCompareOf を [駅だけ, level] で回す（⓪-2 の「1つの段」と同じ）。数える番が無い・level が駅だけの時は null（行に書かない） */
+export function shapeDailyOf(samples: readonly ShapeSample[], level: string, o: { seeds?: readonly number[] } = {}): ShapeDaily | null {
+  if (!level || level === SHAPE_STATION) return null;
+  const r = shapeCompareOf(samples, [level], { seeds: o.seeds && o.seeds.length ? o.seeds : SHAPE_DAILY_SEEDS });
+  if (!r.n) return null;
+  const st = r.whole[SHAPE_STATION] ?? 0;
+  const gainRaw = (100 * (r.one.split - st)) / r.n, inflRaw = (100 * (r.one.whole - r.one.split)) / r.n;
+  const byNode: ShapeDaily["byNode"] = {};
+  const downs: Array<[string, number]> = [];
+  for (const [node, x] of Object.entries(r.byNode).sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1))) {
+    const s0 = x.whole[SHAPE_STATION] ?? 0, t0 = x.strict[SHAPE_STATION] ?? 0;
+    byNode[node] = { n: x.n, station: pctOf(s0, x.n), one: pctOf(x.one.split, x.n), diff: ptOf(x.one.split, s0, x.n), strict: { station: pctOf(t0, x.n), one: pctOf(x.one.strict, x.n), diff: ptOf(x.one.strict, t0, x.n) } };
+    const d = x.one.split - s0;
+    if (d < -1e-9) downs.push([node, d / x.n]);
+  }
+  let picked = 0;
+  for (const pair of r.chosen.one.split) for (const l of pair) if (l === level) picked++;
+  return {
+    level, n: r.n, convs: r.convs, seeds: r.seeds.length, folds: r.chosen.one.split.length * 2, picked,
+    station: pctOf(st, r.n), one: { whole: pctOf(r.one.whole, r.n), split: pctOf(r.one.split, r.n), strict: pctOf(r.one.strict, r.n) },
+    strict: { station: pctOf(r.strict[SHAPE_STATION] ?? 0, r.n), level: pctOf(r.strict[level] ?? 0, r.n) },
+    gain: r1(gainRaw), inflation: r1(inflRaw), useLine: shapeUseLineOf(gainRaw, inflRaw),
+    byNode, down: downs.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([n]) => n),
+  };
+}
+/** 朝の1行（audit-backdata-daily が出す・数と駅の id だけ・本文なし）。src＝表でない番で数えた時の出どころ（例 "記録"＝竹内さんの全部の記録の番・#1966 ③）。渡さない時は今の1行のまま */
+export function shapeDailyLineOf(d: ShapeDaily, step: 1 | 2, o: { src?: string } = {}): string {
+  const sg = (x: number) => (x > 0 ? `+${x}` : `${x}`);
+  const down = d.down.map((n) => `${n} ${sg(d.byNode[n]?.diff ?? 0)}（strict ${sg(d.byNode[n]?.strict.diff ?? 0)}）`).join("・");
+  const head = o.src ? `#1966 ③・${o.src}の番` : "#1966 ④";
+  return `地図の先読みの1つの段（${head}・${step}手先・読むのは ${SHAPE_READ_LEVEL[step]}・${d.n}番）: ${d.level} 分けて ${d.one.split}%・駅だけ ${d.station}%（上がり分 ${sg(d.gain)}・膨らみ ${d.inflation}・使う線 ${d.useLine ? "通る" : "通らない"}・組 ${d.picked}/${d.folds} で ${d.level}）・strict ${d.strict.level}% 対 ${d.strict.station}%・下がる駅 ${down || "なし"}（外さない・赤にしない）`;
 }

@@ -154,6 +154,37 @@ export function sceneSubstateOf(station: string | null | undefined, scene: strin
   if (!m || !Object.prototype.hasOwnProperty.call(m, scene)) return null;
   return m[scene as ReplyScene] ?? null;
 }
+// 2026-12-28 作業員W2（台帳 #1966 ③・統括役 12/28 7時台「#1966 ③ は A で進めてください…札→場面の辞書は静的なのでコードに置いて構いません（正本は1つ）。
+//   辞書に無い札が出たら「束ねない」に落ち、その数が朝の detail に出るようにしてください（静かに消さない）」）:
+//   ③ の形＝枝の正本は駅×場面（⓪-2 の1つの段・表の route_node と scene の2つの列で表せる）。札（SUBSTATES）は「1つの駅に置く話題」で、駅×話題を表せない
+//   （置けない札 377番のうち 195番は番の場面が札の話題と同じ＝別の駅の同じ話題・12/28 の写し）。札は名前の辞書で場面（話題）に束ね、「今どこ」の細かい読みとして残す。
+//   辞書は札の話題の意味で引いた（場面から作った状態は SUBSTATE_BY_SCENE の逆＝字を2つに書かない）。null＝話題がどの場面にも当たらない札（1件に好意）＝束ねない。
+//   読むのは朝の物差し（scripts/lib/map-check の label_scene）だけ。ブレインの材料（substatesFor・buildSubstateBrainText）と網は1字も変えない（11/12 の凍結）。
+/** 札の話題 → 場面（場面から作っていない状態の分・札の意味で引いた） */
+const SUBSTATE_TOPIC_SCENE: Readonly<Record<string, ReplyScene | null>> = {
+  hearing_many_conditions: "conditions", brought_vacancy: "property_share", proposing_considering: "considering",
+  proposing_detail_question: "question", proposing_mismatch: "conditions", proposing_liked_one: null,
+  cost_over_budget: "cost", cost_too_cheap: "cost", cost_installment: "cost", cost_initial_question: "cost",
+  viewing_dates: "viewing", viewing_cannot: "viewing", viewing_no_view_doubt: "viewing",
+  apply_screening_worry: "apply", apply_timing: "apply", apply_intent: "apply",
+};
+/** 場面から作った状態の場面（SUBSTATE_BY_SCENE の逆） */
+const sceneMadeSubstateScene = (): Record<string, ReplyScene> => {
+  const out: Record<string, ReplyScene> = {};
+  for (const m of Object.values(SUBSTATE_BY_SCENE)) {
+    if (!m) continue;
+    for (const sc of Object.keys(m) as ReplyScene[]) { const id = m[sc]; if (typeof id === "string" && id) out[id] = sc; }
+  }
+  return out;
+};
+/** 札 → 場面（名前の辞書の正本・#1966 ③）。全部の札が1つずつある（試験が止める）。凍っている＝読む側は書き換えない */
+export const SUBSTATE_SCENE: Readonly<Record<string, ReplyScene | null>> = Object.freeze({ ...SUBSTATE_TOPIC_SCENE, ...sceneMadeSubstateScene() });
+/** 札を束ねる先の場面。inDict=false＝辞書に無い札（空・字でない・名前の欄の外の鍵 constructor・__proto__ 等も）。scene=null＝束ねない（辞書に無いか、場面に当たらない札） */
+export function substateSceneOf(id: string | null | undefined): { inDict: boolean; scene: ReplyScene | null } {
+  const k = typeof id === "string" ? id : "";
+  if (!k || !Object.prototype.hasOwnProperty.call(SUBSTATE_SCENE, k)) return { inDict: false, scene: null };
+  return { inDict: true, scene: SUBSTATE_SCENE[k] ?? null };
+}
 
 /** その位置（駅・分かれ道）の状態の候補（表の札だけの状態は出さない） */
 export function substatesFor(loc: Pick<ApplyRouteLocation, "node" | "branch"> | null | undefined, env?: Env): Substate[] {

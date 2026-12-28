@@ -6,6 +6,50 @@
 export const SITUATION_CUSTOMER_MAX = 120;
 /** 申込の書類の手前まで（replay-build と同じ線）。この語が出た番は表に入れない */
 export const APPLY_DOCS_RE = /(申込(?:書|フォーマット)|本人確認書類|免許証|マイナンバー|源泉徴収|給与明細|生年月日|勤務先)/;
+/**
+ * 申込の書類の門（#1966 ⓪-4・2026-12-28 作業員W2・統括役「門は作り手と同じ関数を import して使い、物差しの側に書き直さないでください（正本を1つに）」）:
+ *   表の作り手（conductor-turn-vectors-server）と記録の印（scripts/lib/full-record-turns の turnGateMarksOf）が、この2つの関数を呼ぶ（ほかに書かない）。
+ *   直前の通＝送信の時刻より前の通の、最後の APPLY_DOCS_PREV 通（古い順の通から選ぶ・お客様もこちらも数える）。送信の文も見る。
+ *   作り手は通を送信の前の 30日から読む（v2）ので、直前12通が30日より前に及ぶ番だけは、記録の方が古い通まで見る（食い違い得るのはその番だけ）
+ */
+export const APPLY_DOCS_PREV = 12;
+export function applyDocsPrevOf<T extends { created_at: string }>(asc: ReadonlyArray<T>, sendAt: string): T[] {
+  return asc.filter((m) => m.created_at < sendAt).slice(-APPLY_DOCS_PREV);
+}
+export function applyDocsGateOf(prev: ReadonlyArray<{ text?: string | null }>, sendText: string | null | undefined): boolean {
+  return APPLY_DOCS_RE.test([...prev.map((m) => m.text ?? ""), sendText ?? ""].join("\n"));
+}
+/**
+ * 作り手が送信の前に読む日数（#1975・2026-12-28 作業員W2・統括役「窓の 30日は conductor-turn-vectors に定数で出し、記録の側は import する」）:
+ *   作り手（conductor-turn-vectors-server）は束の通・AIX の記録・見張りの番を、束の一番古い送信の前 TURN_VECTOR_PREV_DAYS 日（v2・v1 だけの時は TURN_VECTOR_PREV_DAYS_V1 日）から読む。
+ *   直前の通がこの窓より前の番は、1通ずつ作ると直前の通が読めず「お客様の発言への一手でない」で作らない（12/28 の dry: 10/06 の3番＝直前のお客様の通が 123〜130日前）。
+ *   束に古い送信が混ざると窓が広がって作れてしまう揺れは別の行（#1995・統括役が後で決める）＝ここでは作り手の動きを変えない（数を1か所にしただけ）
+ */
+export const TURN_VECTOR_PREV_DAYS = 30;
+export const TURN_VECTOR_PREV_DAYS_V1 = 3;
+/**
+ * 作り手の窓の外（記録の印 windowOut の正本・#1975）: 送信の直前の通（どの送り手でも）の時刻が、送信の前 days 日より前。
+ *   作り手の読みは窓の始まりちょうどの通を含む（gte）＝ちょうどは窓の内。直前の通が無い・時刻が読めない時は false（窓の外と決めない）
+ */
+export function prevOutsideTurnWindowOf(prevAt: string | null | undefined, sendAt: string | null | undefined, days: number = TURN_VECTOR_PREV_DAYS): boolean {
+  const p = Date.parse(String(prevAt ?? "")), s = Date.parse(String(sendAt ?? ""));
+  if (!Number.isFinite(p) || !Number.isFinite(s)) return false;
+  return s - p > days * 86_400_000;
+}
+/**
+ * 表に入れる送信の書き手の札（作り手の選び: messages.staff_writer＝takeuchi・staff_writer_confidence＝sure）。記録の印 writerLabel もこの名で読む（#1966 ⓪-4）:
+ *   sure＝作り手が選ぶ札・missing＝staff_writer が空（札の抜け＝本物の穴・統括役 12/28「別の種類として朝の行に数だけ出し、赤にはしない」・埋めるのは別の行）・
+ *   other＝札はあるが takeuchi・sure でない（ほかの人・確かでない＝食い違い・数だけ）
+ */
+export const TURN_VECTOR_WRITER = { writer: "takeuchi", confidence: "sure" } as const;
+export type WriterLabel = "sure" | "missing" | "other";
+export const WRITER_LABEL_SURE: WriterLabel = "sure";
+export const WRITER_LABEL_MISSING: WriterLabel = "missing";
+export const WRITER_LABEL_OTHER: WriterLabel = "other";
+export function writerLabelOf(m: { staff_writer?: string | null; staff_writer_confidence?: string | null }): WriterLabel {
+  if (m.staff_writer === TURN_VECTOR_WRITER.writer && m.staff_writer_confidence === TURN_VECTOR_WRITER.confidence) return WRITER_LABEL_SURE;
+  return m.staff_writer ? WRITER_LABEL_OTHER : WRITER_LABEL_MISSING;
+}
 
 /** 2026-11-04 統括役: 文の解剖の表と同じ決まり＝URL・電話・〒 は残さない（お客様が貼った SUUMO 等の URL は「〔物件のURL〕」） */
 const PORTAL_RE = /(suumo|homes\.co\.jp|athome|chintai|itandi|realpro|reins|canary|smocca|door\.ac|minimini|apamanshop|able\.co\.jp|eheya|goodrooms)/i;

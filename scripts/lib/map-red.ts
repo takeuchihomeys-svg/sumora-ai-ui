@@ -87,7 +87,12 @@ export function mapRedOf(latest: ReadonlyArray<BackdataMetricRow>, prev: Readonl
   if (th && num(th.detail?.rows) > 0 && thinRowsPct !== null && thinRowsPct > L.thinRowsPct) add("thin", `細い枝（${num(th.detail?.thin_n)}番未満）にいる番 ${thinRowsPct}%（${num(th.detail?.thin_rows)}/${num(th.detail?.rows)}・線 ${L.thinRowsPct}%＝分け過ぎて枝ごとの数が足りない）`);
   const gf = get(MAP_METRIC.goalFront);
   const gfRec = recOf(gf?.detail?.record);
-  if (gf && gfRec && num(gfRec.missing) >= 1) add("goalFront", `ゴールの手前（内覧後・申込準備）の竹内さんの番 ${num(gfRec.total)} のうち表に無い番 ${num(gfRec.missing)}`);
+  // #1966 ⓪-4: 赤は作れるのに表に無い番（build_miss）だけ。伏せの線の番（流れの線で申込の前と分かったが申込の書類の門で表に入れない）と決まりで外す番は数だけ見せる。
+  //   build_miss の無い古い行は今まで通り missing で当てる
+  if (gf && gfRec) {
+    if (gfRec.build_miss === undefined) { if (num(gfRec.missing) >= 1) add("goalFront", `ゴールの手前（内覧後・申込準備）の竹内さんの番 ${num(gfRec.total)} のうち表に無い番 ${num(gfRec.missing)}`); }
+    else if (num(gfRec.build_miss) >= 1) add("goalFront", `ゴールの手前（内覧後・申込準備）の竹内さんの番 ${num(gfRec.total)} のうち作れるのに表に無い番 ${num(gfRec.build_miss)}（決まりで外す ${num(gfRec.rule_out)}・伏せの線 ${num(gfRec.privacy)}・流れの線の番 ${num(gfRec.between)}）`);
+  }
   for (const [k, step] of [["next1", 1], ["next2", 2]] as const) {
     const nx = get(MAP_METRIC[k]);
     const naive = numOrNull(nx?.detail?.naive);

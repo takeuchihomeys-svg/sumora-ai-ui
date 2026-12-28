@@ -8,7 +8,7 @@
 //   --undo --record=<file>: 記録の通りに戻す（今も先の名前の行だけ）
 // 実行: npx tsx --env-file=.env.local scripts/ledger-area-remap.ts [--out=<file>] [--apply --plan=<file> [--record=<file>]] [--undo --record=<file>]
 import { readFileSync, writeFileSync } from "node:fs";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { ledgerAreaRemapPlan, resolveLedgerArea, type LedgerAreaRemap } from "../app/lib/ledger-area-dict";
 
@@ -18,7 +18,7 @@ const flag = (k: string) => argv.includes(`--${k}`);
 
 type Row = { id: number; area: string | null; title: string | null; stage: string | null; created_at: string };
 type Change = Pick<LedgerAreaRemap, "id" | "from" | "to">;
-type Sb = ReturnType<typeof createClient>;
+type Sb = SupabaseClient; // 2026-12-28 統括役: ReturnType<typeof createClient> は型の引数が unknown のままで update の引数が never になる（tsc-batch-1228-noon）
 
 const pairKey = (c: Change) => `${c.from === null ? "\u0000" : c.from}\u0001${c.to}`;
 
