@@ -50,6 +50,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   exam_pdca_st2_misses_back: "not_built",
   // 12/26 20:40 の本番で「型なし」に出た3つ（朝の1行の「型の表に足す」から足した）
   closed_without_measure: "owner_stalled", // 数の無い閉じ＝持ち主に戻して数を付ける
+  found_gap_four_points: "owner_stalled", // 4点の無い閉じ＝持ち主に戻して4点を書く（#1601 ②）
   brain_clock_timeout: "below_line", // 時間切れ 10% 超え（近い番の意見 88.9%）
   // 12/26 20:55: 柱の今の行に作業の前に読む決まりが付いていない＝決まりが行につながっていない（--ledger の3時間ごとにも付けるようにした）
   pillar_head_rules: "not_shipped",

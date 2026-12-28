@@ -4,8 +4,29 @@
 //   ② AIX の外れの組ごとの数: audit-aix-miss-causes --days=30 --write（台帳 #688・毎朝の self-improve も数えるが、晩にも書いておく）
 //   ③ 前の on の回から覚えた表: build-learned-reach --days=60（exam-cache/learned-reach.json・台帳 #683）
 //   晩＝JST 22時〜翌6時。晩の鍵は「JST の日付を12時で切った日」（22時と翌2時は同じ晩）。止める: EXAM_NIGHT_ZERO_COST=off
+import { dirname, join } from "node:path";
 import { QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "./quality-chain-health";
 export function nightKeyOf(nowMs: number): string { return new Date(nowMs + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10); }
+/** 2026-12-28 統括役（台帳 #2005 (4)・竹内さん 12/28「足りていない部分は徹底的に確認」「細分化して深く強化」）: 細分化の点検3つの晩の置き場。
+ *  12/01 に作業員A が手で流した <exam-cache>/night-a-1201 から先が無く、問いの口（owner-question-intake）と穴の集め口（gap-intake）が 12/01 の数を27日読み続けていた
+ *  （12/28 の点検で 30番→数え直し 15番 等の古い数の問いを閉じた）。置き場は今の読み手と同じ形 <exam-cache>/night-a-<晩の日>
+ *  （読み手は名の並びで一番新しい night-a-* を読む・"night-a-2026-12-28" は "night-a-1201" より後に並ぶ）。
+ *  exam-cache は照らしの json（<exam-cache>/conductor-marks/route-progress-60d-<晩の日>.json）の2つ上＝git も時計も呼ばない純関数。晩の日は json の名から（無ければ nowMs の晩） */
+export function nightSubdivideDirOf(jsonPath: string, nowMs: number): string {
+  const m = /route-progress-60d-(\d{4}-\d{2}-\d{2})\.json$/.exec(jsonPath.replace(/\\/g, "/"));
+  return join(dirname(dirname(jsonPath)), `night-a-${m ? m[1] : nightKeyOf(nowMs)}`);
+}
+/** 細分化の点検3つ（決めに行く時 #658・分かれ道 #752・隣り合う AIX の境目 #688）。ファイルだけ読む（同じ晩の照らしの json・DB も LLM も使わない）。
+ *  --device-only は 12/02 の決め（端末で竹内さん本人と分かる番だけ・12/27 の照らしは 583行のうち 4行が外れる）。
+ *  照らしが落ちた晩（json が無い・番が0）は書かない＝置き場を作らない（空の置き場で前の晩の数を消さない・問いの口が古さを出す） */
+export function subdivideNightSteps(jsonPath: string, nowMs: number): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  const d = nightSubdivideDirOf(jsonPath, nowMs), at = (f: string) => join(d, f);
+  return [
+    { name: "決めに行く時の細分化（night-a-<晩>/audit-closing-when.json・#658）", args: ["scripts/audit-closing-when.ts", `--from=${jsonPath}`, "--device-only", `--json=${at("audit-closing-when.json")}`, `--questions=${at("audit-closing-when.questions.md")}`], timeoutMin: 5 },
+    { name: "分かれ道の細分化（night-a-<晩>/audit-branch-wide.json・#752）", args: ["scripts/audit-branch-wide.ts", `--fromWide=${jsonPath}`, "--device-only", `--json=${at("audit-branch-wide.json")}`, `--questions=${at("audit-branch-wide.questions.md")}`], timeoutMin: 5 },
+    { name: "隣り合う AIX の境目の細分化（night-a-<晩>/audit-aix-pair-boundary.json・#688）", args: ["scripts/audit-aix-pair-boundary.ts", `--from=${jsonPath}`, "--device-only", `--json=${at("audit-aix-pair-boundary.json")}`, `--questions=${at("audit-aix-pair-boundary.questions.md")}`], timeoutMin: 5 },
+  ];
+}
 export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: number, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
   const key = nightKeyOf(nowMs);
   if ((env.EXAM_NIGHT_ZERO_COST ?? "").trim().toLowerCase() === "off") return { due: false, key };
@@ -103,6 +124,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   設計知見（現行 P0〜P2 の題・札・段＋当たった行の本文）と第2の竹内の考えの id を作戦の表の葉に結ぶ（LLM 0・費用0）。kb-links.json は7日で古くなり、
     //   試験の輪（exam-fix-loop の束の考えの id・map_hole）が古い結びを読んでいた。作戦の表の読み出しと地図の監査（60日の照らし）の後・試験の輪の前＝同じ晩の葉で結んだ物を輪が読む
     { name: "設計知見と考えを作戦の表の葉に結ぶ（exam-cache/strategy-table/kb-links.json・#1681 ④・#1763）", args: ["scripts/strategy-kb-link.ts"], timeoutMin: 5 },
+    // 2026-12-28 統括役（#2005 (4)）: 細分化の点検3つ（上の照らしの json を読む・穴の集め口 gap-intake と問いの口 owner-question-intake より前＝同じ晩の数で問いを作る）
+    ...subdivideNightSteps(jsonPath, o.nowMs ?? Date.now()),
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
     // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）
     { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },

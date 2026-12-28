@@ -8,7 +8,28 @@ export type PageQuestion = {
   id?: string | null; kind?: string | null; topic?: string | null; question: string; options?: unknown; recommended?: string | null; why?: string | null;
   status?: string | null; answer?: string | null; answered_at?: string | null; priority?: number | null; created_at?: string | null; dedupe_key?: string | null;
 };
-const optList = (o: unknown): string[] => (Array.isArray(o) ? o.map((x) => String(x ?? "").trim()).filter(Boolean) : []);
+/** 選択肢の1つを文字に。文字はそのまま・{label, description} の形は「label（description）」。
+ *  2026-12-28 統括役（#2005）: 統括役の問いは選択肢を {label, description} で入れていたが、ここが String(x) で読み、
+ *  ページの17か所が「[object Object]」になっていた（竹内さんに選択肢が見えないまま聞いていた） */
+export function optionText(x: unknown): string {
+  if (x == null) return "";
+  if (typeof x === "string") return x.trim();
+  if (typeof x === "number" || typeof x === "boolean") return String(x);
+  if (typeof x === "object") {
+    const o = x as { label?: unknown; description?: unknown; text?: unknown };
+    const label = String(o.label ?? o.text ?? "").trim();
+    const desc = String(o.description ?? "").trim();
+    return label ? (desc ? `${label}（${desc}）` : label) : desc;
+  }
+  return "";
+}
+const optList = (o: unknown): string[] => (Array.isArray(o) ? o.map(optionText).filter(Boolean) : []);
+/** 記号の無い選択肢に A・B… を付ける（「記号でも答えられます」と書くのに記号の無い問いがあった）。どれか1つに記号があれば触らない */
+const MARK_RE = /^(?:[A-ZＡ-Ｚ][:：.．）)]|[①-⑳]|[○×])/;
+export function lettered(os: readonly string[]): string[] {
+  if (os.some((x) => MARK_RE.test(x))) return [...os];
+  return os.map((x, i) => `${String.fromCharCode(65 + i)}: ${x}`);
+}
 /** 決まった○×の2つ（intake の ANSWER_OPTIONS）だけの時は、選択肢として並べない */
 const isPlainOx = (os: readonly string[]) => os.length > 0 && os.every((x) => /^[○×]/.test(x));
 const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : "");
@@ -34,7 +55,7 @@ export function ownerQuestionsPageMd(rows: ReadonlyArray<PageQuestion & { fresh?
     const os = optList(q.options);
     L.push(`### ${n}. ${q.fresh ? "🆕 " : ""}【${scrubPii(q.topic ?? "その他")}】${scrubPii(q.question)}`);
     L.push(`- 推奨: ${q.recommended ? scrubPii(q.recommended) : "（推奨なし＝選んでください）"}`);
-    if (os.length && !isPlainOx(os)) L.push(`- 選択肢: ${os.map(scrubPii).join("／")}`);
+    if (os.length && !isPlainOx(os)) L.push(`- 選択肢: ${lettered(os).map(scrubPii).join("／")}`);
     if (q.why) L.push(`- なぜ聞くか: ${scrubPii(q.why)}`);
     L.push(q.recommended ? `- 答え: ＿＿（○＝推奨でよい／×＋ひとこと${os.length && !isPlainOx(os) ? "／記号" : ""}）` : `- 答え: ＿＿（${os.length && !isPlainOx(os) ? "記号か" : ""}ひとこと）`);
     L.push(`- 番号の控え: ${q.id ? String(q.id).slice(0, 8) : q.fresh ? "新しい（表にまだ無い）" : "—"}・優先 ${q.priority ?? 2}${q.created_at ? `・${day(q.created_at)}` : ""}`, "");

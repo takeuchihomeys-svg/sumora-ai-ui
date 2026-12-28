@@ -48,6 +48,39 @@ export function dedupeQuestions(rows: readonly OwnerQuestionRow[], existing: Rea
   for (const r of rows) { if (seen.has(r.dedupe_key)) continue; seen.add(r.dedupe_key); out.push(r); }
   return out;
 }
+/** 2026-12-28 統括役（台帳 #2005 (4)・細分化の点検3つを毎晩の鎖に入れた）: 同じ穴（source_ref が同じ）を前に聞いたか。
+ *  細分化の問いの文には番の数が入る＝数が変わると dedupe_key が変わり、同じ穴が毎晩「新しい問い」に見える（dedupe_key だけでは重ねないが防げない）。
+ *  開いている・答えがある穴は重ねない（same）。閉じた（obsolete）だけの穴も自動では聞き直さない＝聞き直しの候補（reask・前と今の番の数）として控えに出し、統括役が決める。
+ *  訳: 12/28 朝に統括役が閉じた11問は、訳が「古い数」「第2の竹内に答えあり」「新しい問いに束ねた」と分かれる。12/27 の晩の数で回すと8問が同じ穴のまま needsOwner に戻る
+ *  （第2の竹内に答えのある組・束ねた先が開いている組も）＝自動で聞き直すと、答えのある物や重なる問いがページに戻る。純関数 */
+export type PriorQuestion = { source_ref: string | null; status: string | null; question?: string | null };
+/** 問いの文の番の数（gap-subdivide の「（訳・N番）」の最初の N）。無ければ null */
+export function turnCountIn(q: string | null | undefined): number | null { const m = /(\d+)番/.exec(String(q ?? "")); return m ? Number(m[1]) : null; }
+export function sameGapSplit(rows: readonly OwnerQuestionRow[], prior: readonly PriorQuestion[]): { ask: OwnerQuestionRow[]; same: Array<{ source_ref: string; status: string[] }>; reask: Array<{ source_ref: string; before: number | null; now: number | null }> } {
+  const by = new Map<string, PriorQuestion[]>();
+  for (const p of prior) if (p.source_ref) by.set(p.source_ref, [...(by.get(p.source_ref) ?? []), p]);
+  const ask: OwnerQuestionRow[] = [], same: Array<{ source_ref: string; status: string[] }> = [], reask: Array<{ source_ref: string; before: number | null; now: number | null }> = [];
+  for (const r of rows) {
+    const ps = by.get(r.source_ref) ?? [];
+    if (!ps.length) { ask.push(r); continue; }
+    const st = ps.map((p) => String(p.status ?? ""));
+    if (st.some((s) => s === "open" || s === "answered")) { same.push({ source_ref: r.source_ref, status: st }); continue; }
+    const before = ps.map((p) => turnCountIn(p.question)).filter((n): n is number => n != null);
+    reask.push({ source_ref: r.source_ref, before: before.length ? Math.max(...before) : null, now: turnCountIn(r.question) });
+  }
+  return { ask, same, reask };
+}
+/** 置き場の晩の日と、今の晩からの古さ（晩の数）。名は night-a-<YYYY-MM-DD>（毎晩の鎖）か night-a-<MMDD>（12/01 の手の回し・年は今の晩より先にならない年）。
+ *  読めない名は null（古さは分からない＝点検は赤にしない）。晩の鍵は exam-night-jobs の nightKeyOf と同じ（JST の日付を12時で切る）。純関数 */
+export function nightDirAgeOf(dirName: string, nowMs: number): { day: string | null; staleNights: number | null } {
+  const night = new Date(nowMs + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10);
+  const base = dirName.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? "";
+  const full = /^night-a-(\d{4}-\d{2}-\d{2})$/.exec(base), short = /^night-a-(\d{2})(\d{2})$/.exec(base);
+  let day: string | null = full ? full[1] : null;
+  if (!day && short) { const y = Number(night.slice(0, 4)); const md = `${short[1]}-${short[2]}`; day = `${`${y}-${md}` > night ? y - 1 : y}-${md}`; }
+  if (!day || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) return { day: null, staleNights: null };
+  return { day, staleNights: Math.round((Date.parse(`${night}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000) };
+}
 /** 答えが入った行 → kb-insert の JSON の下書き（入れるのは統括役）。「推奨でよい」は推奨を決めとして書く */
 export function kbDraftOfAnswer(q: { id: string; topic: string; question: string; recommended: string | null; answer: string; answered_at: string | null; source_kind: string | null; source_ref: string | null }): Record<string, unknown> {
   const ok = /^(○|推奨|はい|yes|ok)/i.test(q.answer.trim());

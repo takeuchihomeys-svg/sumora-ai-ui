@@ -6,9 +6,11 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PATTERN_BOOK, patternBookProblems, patternBookMetrics, patternPairStates, patternBookFact, type PatternEntry, type PatternMetricRow } from "../pattern-book";
+import { PATTERN_BOOK, patternBookProblems, patternBookMetrics, patternPairStates, patternBookFact, fourPointsOf, closedGapsWithoutFourPoints, FOUR_POINT_LABELS, FOUR_POINTS_LINE_SINCE, AUTO_GAP_CLOSE_RE, type PatternEntry, type PatternMetricRow, type GapCloseRow } from "../pattern-book";
 import { LEDGER_AREAS } from "../../../app/lib/ledger-area-dict";
 import { EXAM_THINKING_PRINCIPLES, principleVerdict, type PrincipleFact } from "../exam-thinking-canon";
+import { IMPROVE_FLOW_BOTTLENECKS, MECHANISM_PARTS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { STALL_TYPE_BY_ID } from "../stall-types";
 
 const ROOT = join(__dirname, "..", "..", "..");
 const AREAS = new Set(LEDGER_AREAS.map((a) => a.name));
@@ -155,6 +157,88 @@ t("流れの点検が型の帳面を読む（物差しの名前の一覧で qual
   assert.ok(src.includes("patternBookMetrics("));
   assert.ok(src.includes("patternBookFact("));
   assert.ok(!src.includes("型の帳面（#1601）がまだ無い"));
+});
+
+// ⑥ 見つけた穴を閉じる時の4点の門（#1601 ②・KB c172733e ③）
+const NOW2 = Date.parse("2026-12-29T00:00:00Z"); // JST 12/29 9:00
+const AFTER = "2026-12-28T05:00:00Z"; // 線（12/28 12時 JST）の後
+const gap = (id: number, next: string, at = AFTER, extra: Partial<GapCloseRow> = {}): GapCloseRow => ({ id, stage: "done", origin: "found_gap", title: `穴 ${id}`, owner: "統括役", next_step: next, done_at: at, ...extra });
+const FULL = "4点: なぜ=①読み手が無かった②閉じる手順が無かった③作業員の入れ替えで待ちを覚える所が無くなった ／ 見つからなかった訳=部品の一覧を回る見張りが無かった ／ 同じ型の数=全体で 12本 ／ 見張り=流れの点検の行 found_gap_four_points";
+t("門の線は 12/28 12時（JST）・4つの名は台帳の題の順", () => {
+  assert.equal(FOUR_POINTS_LINE_SINCE, Date.parse("2026-12-28T03:00:00Z"));
+  assert.deepEqual([...FOUR_POINT_LABELS], ["なぜ", "見つからなかった訳", "同じ型の数", "見張り"]);
+});
+t("4点の1行が全部ある閉じは足りる・型の帳面にある型の印でも足りる", () => {
+  assert.deepEqual(fourPointsOf(FULL), { ok: true, viaType: null, missing: [] });
+  assert.deepEqual(fourPointsOf("[12/28 統括役] 直した（sha abc）。型: T3"), { ok: true, viaType: "T3", missing: [] });
+  assert.equal(fourPointsOf("型：T12").viaType, "T12", "全角のコロンも");
+  assert.equal(fourPointsOf("型: T99").ok, false, "帳面に無い型は足りない");
+  assert.equal(fourPointsOf("型: T130").ok, false, "T13 の頭だけ合う物は型でない");
+});
+t("足りない点を名で返す（なぜが2段・数の無い数・中身の無い印・4点の行が無い）", () => {
+  assert.deepEqual(fourPointsOf(FULL.replace("③作業員の入れ替えで待ちを覚える所が無くなった", "")).missing, ["なぜ"]);
+  assert.deepEqual(fourPointsOf(FULL.replace("全体で 12本", "これから数える")).missing, ["同じ型の数"]);
+  assert.deepEqual(fourPointsOf(FULL.replace("部品の一覧を回る見張りが無かった", "まだ")).missing, ["見つからなかった訳"]);
+  assert.deepEqual(fourPointsOf(FULL.replace("流れの点検の行 found_gap_four_points", "")).missing, ["見張り"]);
+  assert.deepEqual(fourPointsOf("直した。本番の数: 0件").missing, [...FOUR_POINT_LABELS]);
+  assert.deepEqual(fourPointsOf("4点: なぜ=①読み手②手順③記憶").missing, ["見つからなかった訳", "同じ型の数", "見張り"]);
+  assert.deepEqual(fourPointsOf("4点: なぜ=①a②b③c ／ 見つからなかった訳=見張りが無い ／ 同じ型の数=0本 ／ 見張り=朝の点検").missing, ["なぜ"], "1字の段は中身でない・0本は数");
+});
+t("名の言い方の揺れ（なぜ3段・なぜ見つからなかったか・同じ型の全体の数・見張りの行）も読む", () => {
+  const alt = "4点: なぜ3段=①読み手が無い②手順が無い③覚える所が無い ／ なぜ見つからなかったか=一覧が無かった ／ 同じ型の全体の数=3本 ／ 見張りの行=朝の点検";
+  assert.equal(fourPointsOf(alt).ok, true);
+});
+t("読むのは最後の「4点:」の行（書き直した後の1行）", () => {
+  assert.equal(fourPointsOf(`${FULL.replace("全体で 12本", "未")}\n[12/29 統括役] ${FULL}`).ok, true);
+  assert.equal(fourPointsOf(`${FULL}\n[12/29 統括役] 4点: なぜ=①a`).ok, false);
+});
+t("閉じの数え: 線の後に人が閉じた4点の無い物だけ bad・自動の閉じは数えない・線の前は数だけ・柱と dropped と別の起こりと7日より前は見ない", () => {
+  const rows: GapCloseRow[] = [
+    gap(1, FULL),
+    gap(2, "直した（sha abc）"),
+    gap(3, "点検で緑に戻った（2026-12-28T06:00Z）: 0件"),
+    gap(4, "直した", "2026-12-27T10:00:00Z"),
+    gap(5, "直した", AFTER, { origin: "owner_request" }),
+    gap(6, "直した", AFTER, { stage: "dropped" }),
+    gap(7, "直した", AFTER, { title: "【絶対・柱8】やり切る仕組み" }),
+    gap(8, "型: T1"),
+    gap(9, "直した", "2026-12-20T00:00:00Z"),
+    gap(10, "直した", AFTER, { stage: "on", done_at: null, progress_at: "2026-12-28T06:00:00Z" }),
+  ];
+  const f = closedGapsWithoutFourPoints(rows, NOW2);
+  assert.deepEqual(f.bad.map((r) => r.id), [10, 2], "新しい順");
+  assert.deepEqual(f.bad[1].missing, [...FOUR_POINT_LABELS]);
+  assert.deepEqual({ ok: f.ok, viaType: f.viaType, auto: f.auto, before: f.before }, { ok: 2, viaType: 1, auto: 1, before: 1 });
+  assert.deepEqual(closedGapsWithoutFourPoints(rows, NOW2, { sinceMs: Date.parse("2026-12-27T00:00:00Z") }).bad.map((r) => r.id), [10, 4, 2], "線を前にすると線の前の閉じも bad");
+});
+t("自動で閉じる台本の文が、門の印に今も当たる（台本が文を変えたらここが止める）", () => {
+  const srcs: Array<[string, string]> = [
+    ["scripts/check-improve-flow.ts", "点検で緑に戻った（"],
+    ["scripts/lib/link-map-ledger.ts", "点検で線が届いた（"],
+    ["scripts/lib/pointer-kind-ledger.ts", "点検で線の下に戻った（"],
+    ["scripts/exam-problem-decisions.ts", "の退役の見張りで"],
+    ["scripts/lib/decision-bridge-run.ts", "夜の数え・#1881"],
+    ["scripts/lib/reach-gap-rows.ts", "${REACH_AUTO_HEAD}]"],
+  ];
+  for (const [p, mark] of srcs) assert.ok(readFileSync(join(ROOT, p), "utf8").includes(mark), `${p} に「${mark}」が無い`);
+  for (const s of ["点検で緑に戻った（2026-12-28T06:00Z）: 0件", "12/28 点検で線が届いた（2026-12-28T06:00Z）: 届いた", "点検で線の下に戻った（2026-12-28T06:00Z）: 線の下", "見直し済み（2026-12-26T14:25Z の退役の見張りで、退役した決め 1234abcd を持つ問題が 0）", "[12/28 夜の数え・#1881 ②] 台帳の行の無い決めが 0本になったので閉じた", "[12/28 連携の切れの輪] 本番の数: 届くの部品 2個→0個"]) assert.ok(AUTO_GAP_CLOSE_RE.test(s), s);
+  for (const s of ["点検で赤のまま", "閉じた理由: 置き換えた", "連携の切れの輪の話"]) assert.ok(!AUTO_GAP_CLOSE_RE.test(s), s);
+});
+t("流れの点検の行が門の3つの状態を出し、止まりの型・台帳の行・事実の読みにつながっている", () => {
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((b) => b.id === "found_gap_four_points");
+  assert.ok(row);
+  assert.equal(row.ledgerItem, 1601);
+  const ff = (x: Partial<FlowFacts>) => ({ nowMs: NOW2, ...x }) as FlowFacts;
+  assert.equal(row.judge(ff({ gapFourPoints: null })).state, "unknown");
+  assert.equal(row.judge(ff({ gapFourPoints: { bad: [], ok: 3, viaType: 1, auto: 2, before: 0 } })).state, "ok");
+  const bad = row.judge(ff({ gapFourPoints: { bad: [{ id: 2, title: "穴 2", owner: "統括役", missing: ["なぜ"] }], ok: 0, viaType: 0, auto: 0, before: 0 } }));
+  assert.equal(bad.state, "bad");
+  assert.ok(bad.why.includes("#2") && bad.why.includes("なぜ"));
+  assert.equal(STALL_TYPE_BY_ID.found_gap_four_points, "owner_stalled");
+  assert.ok(!MECHANISM_PARTS.some((p) => p.rows.includes("found_gap_four_points")), "8つの部品（P0 の完全の線）には入れない");
+  const src = readFileSync(join(ROOT, "scripts", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("closedGapsWithoutFourPoints(data, nowMs)"));
+  assert.ok(src.includes("gapFourPoints: pillarLedger?.gapFourPoints ?? null"));
 });
 
 console.log(`pattern-book ok ${ok}`);

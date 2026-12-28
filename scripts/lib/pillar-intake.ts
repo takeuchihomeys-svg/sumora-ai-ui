@@ -181,7 +181,7 @@ export function closeBasis(r: Pick<PillarLedgerRow, "measured_at" | "measured_af
   return w.dueMs >= nowMs ? "wait" : "wait_overdue";
 }
 
-const closedAtOf = (r: PillarLedgerRow) => Date.parse(r.done_at ?? r.progress_at ?? r.updated_at ?? "");
+export const closedAtOf = (r: Pick<PillarLedgerRow, "done_at" | "progress_at" | "updated_at">) => Date.parse(r.done_at ?? r.progress_at ?? r.updated_at ?? ""); // 2026-12-28 統括役（#1601 ②）: 型の帳面の4点の門も同じ時刻で数える
 
 export type ClosedNoMeasure = { id: number; title: string; owner: string | null; origin: string | null; why?: "数なし" | "数待ちの期限切れ" | "数待ちの期限が遠い" | "数待ちの書き方が違う" };
 

@@ -47,3 +47,37 @@ import { join } from "node:path";
   assert.ok(/writeError = error\.message/.test(src), "書けなかった訳を拾っていない");
   console.log("owner-question-intake 終わりの1行 ok 9");
 }
+import { sameGapSplit, nightDirAgeOf, turnCountIn } from "../owner-question-intake";
+{ // 2026-12-28 統括役（#2005 (4)）: 同じ穴を重ねない（問いの文の番の数が変わると鍵が変わる）・置き場の古さ
+  const qp = questionOfPlan;
+  const base = { needsOwner: true, needsData: false, axis: { axis: "cust", base: 0.5, split: 0.6, groups: [{ value: "お礼", n: 8, top: "返信", share: 0.62 }] } };
+  const a30 = qp("audit-closing-when｜内覧後", { ...base, question: "【竹内さんへの確認・駅 内覧後】決めに行く時が決まっていない（30番）" })!;
+  const a15 = qp("audit-closing-when｜内覧後", { ...base, question: "【竹内さんへの確認・駅 内覧後】決めに行く時が決まっていない（15番）" })!;
+  const other = qp("audit-closing-when｜提案中", { ...base, question: "【竹内さんへの確認・駅 提案中】決めに行く時が決まっていない（9番）" })!;
+  assert.notEqual(a30.dedupe_key, a15.dedupe_key, "前提: 番の数が変わると鍵が変わる（だから鍵だけでは同じ穴を重ねてしまう）");
+  assert.equal(a30.source_ref, a15.source_ref, "前提: 同じ穴は source_ref が同じ");
+  const open = sameGapSplit([a15, other], [{ source_ref: a30.source_ref, status: "open", question: a30.question }]);
+  assert.deepEqual(open.ask.map((r) => r.source_ref), [other.source_ref], "同じ穴が開いている＝聞かない（数だけ変わった問いを重ねない）");
+  assert.equal(open.same.length, 1); assert.equal(open.reask.length, 0);
+  assert.equal(sameGapSplit([a15], [{ source_ref: a30.source_ref, status: "answered" }]).ask.length, 0, "答えがある穴は聞き直さない（竹内さんが決めた）");
+  const closed = sameGapSplit([a15], [{ source_ref: a30.source_ref, status: "obsolete", question: a30.question }]);
+  assert.equal(closed.ask.length, 0, "閉じただけの穴も自動では聞き直さない（12/28 朝の閉じた訳は「第2の竹内に答えあり」「束ねた」もある）");
+  assert.deepEqual(closed.reask, [{ source_ref: a30.source_ref, before: 30, now: 15 }], "聞き直しの候補として前と今の番の数を出す（統括役が決める）");
+  assert.equal(sameGapSplit([a15], [{ source_ref: a30.source_ref, status: "obsolete", question: null }]).reask[0].before, null, "前の文に番の数が無い時は分からない");
+  assert.equal(sameGapSplit([a15], []).ask.length, 1, "表が読めない（--db なし）時は今まで通り");
+  assert.equal(sameGapSplit([a15], [{ source_ref: null, status: "open" }]).ask.length, 1, "source_ref の無い行で消さない");
+  assert.equal(turnCountIn("【竹内さんへの確認・駅 内覧後】決めに行く時が決まっていない（不明・37番）。一番近いのは 8番"), 37, "番の数は最初の「N番」");
+  // 置き場の古さ（晩の鍵＝JST の日付を12時で切る）
+  const jst = (s: string) => Date.parse(`${s}+09:00`);
+  assert.deepEqual(nightDirAgeOf("C:/x/exam-cache/night-a-1201", jst("2026-12-28T23:00:00")), { day: "2026-12-01", staleNights: 27 }, "12/01 の手の回しの置き場は 12/28 の晩に 27晩前");
+  assert.deepEqual(nightDirAgeOf("C:\\x\\exam-cache\\night-a-2026-12-28", jst("2026-12-29T03:00:00")), { day: "2026-12-28", staleNights: 0 }, "毎晩の置き場・22時と翌3時は同じ晩");
+  assert.deepEqual(nightDirAgeOf("night-a-1230", jst("2027-01-02T23:00:00")), { day: "2026-12-30", staleNights: 3 }, "年をまたぐ MMDD は今の晩より先にならない年");
+  assert.deepEqual(nightDirAgeOf("night-a-xyz", jst("2026-12-28T23:00:00")), { day: null, staleNights: null }, "読めない名は分からない（赤にしない）");
+  assert.ok(["night-a-1201", "night-a-2026-12-28"].sort().pop() === "night-a-2026-12-28", "名の並びで毎晩の置き場が 12/01 の置き場より後（読み手は一番後を読む）");
+  // 自己点検: 台本が同じ穴の分け方を通している・控えに古さを書く
+  const src = readFileSync(join(__dirname, "..", "..", "owner-question-intake.ts"), "utf8");
+  assert.ok(/sameGapSplit\(dedupeQuestions\(rows, existing\), prior\)/.test(src), "台本が同じ穴を重ねない分け方を通していない");
+  assert.ok(/staleNights: age\.staleNights/.test(src) && /select\("dedupe_key, source_ref, status, question"\)/.test(src), "控えに置き場の古さが無い・前の問いの source_ref と status と文を読んでいない");
+  assert.ok(/reaskCandidates: sg\.reask, rows: fresh/.test(src), "聞き直しの候補を rows の外に置いていない（ページと朝の1枚に自動で戻る）");
+  console.log("owner-question-intake 同じ穴と置き場の古さ ok 17");
+}

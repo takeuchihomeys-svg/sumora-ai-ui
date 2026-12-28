@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { freemem } from "node:os";
 import { cheapNow, maxExamsNow } from "./exam-conductor-core";
 import { examCacheRoot } from "./llm-cassette";
+import { isQueuedJobFile } from "./exam-dup-guard"; // 2026-12-28 統括役（#2021）: 列の依頼の名前の正本（node の部品しか読まない＝輪にならない）
 
 /** 2026-12-20 統括役（竹内さん「ちゃんとできるようにして」）: WMI（Get-CimInstance）が固まると 60秒で返らず catch→tsc:true になり、
  *  係が一晩「tsc が動いている」で止まった（12/19 22:00〜・試験16本が待ちのまま・実際は tsc なし）。
@@ -75,7 +76,10 @@ export async function waitExamGate(o: { maxWaitMin?: number; log?: (s: string) =
  */
 export function conductorExamWaiting(now: Date = new Date(), root: string = join(examCacheRoot(), "exam-queue")): string[] {
   let files: string[] = [];
-  try { files = readdirSync(root).filter((f) => (f.endsWith(".json") || f.endsWith(".json.claimed")) && f !== "config.json" && f !== "scene-map.json"); } catch { return []; }
+  // 2026-12-28 統括役（#2021）: 列の依頼の名前（<時刻>-<ラベル>.json と .claimed）だけを数える＝正本 exam-dup-guard.isQueuedJobFile。
+  //   前は config.json・scene-map.json だけ外していたので、係の設定（prod-env.json・runner-watch.json・tsc-daily.json）を
+  //   「待っている試験」と数え、11/15〜12/28 に作り置きの全問を延べ 384回後回しにしていた（全問は 10/28 の絶対ルールで止める物＝下の wholeWarmAllowed）
+  try { files = readdirSync(root).filter(isQueuedJobFile); } catch { return []; }
   const out: string[] = [];
   for (const f of files) {
     try {
@@ -87,5 +91,12 @@ export function conductorExamWaiting(now: Date = new Date(), root: string = join
   }
   return out;
 }
+/**
+ * 2026-12-28 統括役（#2021・10/28 の絶対ルール「全183問の試験は、改善を全部終えてから最後に1回だけ」）:
+ *   作り置きの全問（--warm-main の全部の問題）は、EXAM_WHOLE_WARM=on の時だけ流す。それ以外は予約を残して流さない（--force でも外さない）。
+ *   前は数え違い（係の設定を待っている試験と数えた）で偶然止まっていた＝数え方を直すと流れ始めるので、決まりをここで明示して止める
+ */
+export function wholeWarmAllowed(env: Record<string, string | undefined> = process.env): boolean { return (env.EXAM_WHOLE_WARM ?? "").trim().toLowerCase() === "on"; }
+export const WHOLE_WARM_STOP_LINE = "作り置きの全問は止めている（10/28 の絶対ルール: 全183問の試験は改善を全部終えてから最後に1回だけ・流す時は EXAM_WHOLE_WARM=on）";
 /** 作り置きの全問を始めてよい時間（夜 JST 22〜9 だけ）。昼に main が push されても全問を始めない */
 export function wholeWarmHourOk(now: Date = new Date()): boolean { const h = new Date(now.getTime() + 9 * 3600_000).getUTCHours(); return h >= 22 || h < 9; }

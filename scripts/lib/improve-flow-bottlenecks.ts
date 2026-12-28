@@ -52,6 +52,7 @@ import { clockTimeoutVerdict, brainClockMetrics, CLOCK_RED_PCT, CLOCK_MIN_N, CLO
 import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type ProblemFieldsFact } from "./problem-field-reach"; // 2026-12-26 W2（#1887）: 問題集の欄の届き
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
 import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
+import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括役（#1601 ②・KB c172733e）: 見つけた穴を閉じる時の4点の門
 import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 
 export type FlowState = "ok" | "bad" | "unknown";
@@ -93,7 +94,7 @@ export type FlowFacts = {
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
   /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
-  nightJobs: ({ night: string | null } & NightOutTally) | null;
+  nightJobs: ({ night: string | null; chain?: NightChainFact | null } & NightOutTally) | null;
   /** 係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）の行があるか（中身は読み出さない）。読めなければ null */
   envKeys: Array<{ where: string; exists: boolean; hasKey: boolean }> | null;
   /** 拡張が押せなかった駅・言葉の学び（KB 1c8fe0f8）: servedBad＝本番の配る口（GET /api/station-map）が今配っている駅でない行の数（読めなければ null）・
@@ -123,6 +124,8 @@ export type FlowFacts = {
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
+  /** 見つけた穴（found_gap）を閉じる時の4点の門（#1601 ②・pattern-book の closedGapsWithoutFourPoints）。読めなければ null */
+  gapFourPoints?: GapFourPointsFacts | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -252,6 +255,11 @@ export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestN
 export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number; openaiUsd?: number | null }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
+/** 2026-12-28 統括役（見回り・12/27 の晩 141本中 68本で止まった）: 晩の鎖の名簿（nightZeroCostSteps の出力の名）と並べた数。
+ *  expected＝名簿の本数・have＝出力のある名簿の台本・missing＝出力の無い名簿の台本（鎖の順）・lastAtMs＝名簿の台本の出力の一番新しい時刻（頭の行の ISO） */
+export type NightChainFact = { expected: number; have: number; missing: string[]; lastAtMs: number | null };
+/** 晩の鎖が途中で止まったと見る、最後の出力からの間（1本の上限は最長 48分＋DB の区切り待ち 10分＝これより長く黙る鎖は止まっている） */
+export const NIGHT_CHAIN_STALL_MIN = 90;
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
@@ -328,6 +336,22 @@ export function nightOutTally(files: ReadonlyArray<{ name: string; body: string 
     else out.otherFailed.push(f.name);
   }
   return out;
+}
+
+/** 2026-12-28 統括役: 晩の鎖の名簿（出力の名・鎖の順）と出力のファイルを並べる。名簿に無いファイル（朝の回の -morning・README）は数えない。純関数 */
+export function nightChainFactOf(stepNames: ReadonlyArray<string>, files: ReadonlyArray<{ name: string; body: string }>): NightChainFact {
+  const byName = new Map(files.map((f) => [f.name, f.body] as const));
+  let have = 0, lastAtMs: number | null = null;
+  const missing: string[] = [];
+  for (const n of stepNames) {
+    const body = byName.get(n);
+    if (body == null) { missing.push(n); continue; }
+    have++;
+    const m = body.match(/^# 終わりの番号: [^\r\n]*・(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s*$/m);
+    const t = m ? Date.parse(m[1]) : NaN;
+    if (Number.isFinite(t) && (lastAtMs == null || t > lastAtMs)) lastAtMs = t;
+  }
+  return { expected: stepNames.length, have, missing, lastAtMs };
 }
 
 /** 押せなかった駅・言葉の原因の行（search_audit_causes の station_missing・route_missing・area_unresolved）から、7日以内に出て open の種類と14日以内に閉じた行を数える */
@@ -978,9 +1002,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   落ちても試験は止めない作りなので、係の記録（conductor.log）の「落ちた」を誰も数えていなかった。原因の型は出力の先頭の誤りで分ける（nightOutTally）
     id: "night_zero_cost_jobs",
     label: "晩の費用0の仕事（係が晩の初めに流す台本）が毎晩流れて、落ちていない",
-    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0",
+    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0。鎖の名簿の台本が全部流れた（途中で止まっていない）",
     owner: "統括役",
-    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）",
+    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）。鎖が途中で止まった晩（係の起動し直し・係の落ち＝同じ晩は流し直さない作り）は、残りの台本だけを同じ引数・同じ出力の置き場で流し直す（9時まで・DB の読みの区切り待ちあり・12/28 朝の実物）。係の起動し直しは晩の鎖の途中でしない（conductor.log の「晩の費用0の仕事・」の最後の行と、名簿の残りを先に見る）",
     judge: (f) => {
       const n = f.nightJobs;
       if (!n) return { state: "unknown", why: "晩の出力の置き場を読めなかった（このPCでない？）" };
@@ -989,6 +1013,14 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const expected = jh >= 23 ? jstDayOf(f.nowMs) : jstDayOf(f.nowMs - 24 * H);
       if (!n.night || n.night < expected) return { state: "bad", why: `${expected.slice(5)} の晩に流れていない（最後に流れたのは ${n.night ? n.night.slice(5) : "無し"} の晩）` };
       if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      // 2026-12-28 統括役（12/27 の晩の実物）: 出力のある台本だけ数えると、鎖が途中で止まった晩も「落ち 1本＝緑」になる。名簿と並べ、最後の出力から 90分を過ぎて足りなければ赤
+      const c = n.chain;
+      if (c && c.expected > 0 && c.have < c.expected) {
+        const quietMin = c.lastAtMs == null ? null : Math.round((f.nowMs - c.lastAtMs) / 60_000);
+        const lastAt = c.lastAtMs == null ? "無し" : new Date(c.lastAtMs + 9 * H).toISOString().slice(11, 16);
+        if (quietMin == null || quietMin >= NIGHT_CHAIN_STALL_MIN) return { state: "bad", why: `${n.night.slice(5)} の晩の鎖が途中で止まった（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・流れていない ${c.missing.length}本: ${head(c.missing, 4)}）＝同じ晩は流し直さない作り（係の起動し直し・係の落ちで切れる）` };
+        return { state: "ok", why: `${n.night.slice(5)} の晩の鎖を流している途中（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・${quietMin}分前）・落ち ${n.failed}本` };
+      }
       return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
     },
   },
@@ -1114,6 +1146,26 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const req = xs.filter((r) => r.origin === "owner_request").length;
       const late = xs.filter((r) => r.why === "数待ちの期限切れ").length;
       return { state: "bad", why: `根拠の無い閉じ（済みの線の後・7日）${xs.length}本（竹内さんの頼み ${req}本${late ? `・数待ちの期限切れ ${late}本` : ""}・${head(xs.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）＝持ち主に戻して数を付けるか段を戻す${extra ? `（${extra}）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-28 統括役（#1601 ②・柱8・KB c172733e ③・ad2e9dd9・158e9ef0）: 見つけた穴を閉じる時の4点の門。
+    //   実物（12/28 11時）: 7日に閉じた見つけた穴 90本のうち人が閉じた 45本に、4点（なぜ3段・見つからなかった訳・同じ型の数・見張り）も型の印も 0本。
+    //   読み方と数え方の決まりと試験は scripts/lib/pattern-book.ts（fourPointsOf・closedGapsWithoutFourPoints）・scripts/lib/__tests__/pattern-book.test.ts。
+    //   8つの部品（MECHANISM_PARTS・P0 4b0a6d3c の「完全」の線）には入れない（部品の決めは竹内さんの P0・ここは柱8 #1601 の門）
+    id: "found_gap_four_points",
+    label: "見つけた穴（found_gap）を閉じる時に4点（なぜ3段・見つからなかった訳・同じ型の数・見張り）がある（線 12/28 12時の後・7日に人が閉じた物で4点の無い閉じが 0）",
+    must: "見つけた穴の行を on／done にする前に、next_step に「4点: なぜ=①…②…③… ／ 見つからなかった訳=… ／ 同じ型の数=… ／ 見張り=…」の1行を書く。型の帳面（scripts/lib/pattern-book.ts）にある型なら「型: T<n>」でよい（帳面の行が4点を持つ）。点検や見張りの台本が自分で閉じた行は数えない",
+    owner: "統括役（#1601）",
+    next: "4点の無い閉じは持ち主に戻す: 4点の1行を書くか、型の帳面に型を足して「型: T<n>」を書く。書けない時は段を testing に戻す",
+    kb: ["c172733e", "ad2e9dd9", "158e9ef0"],
+    ledgerItem: 1601,
+    judge: (f) => {
+      const g = f.gapFourPoints;
+      if (!g) return { state: "unknown", why: "台帳を読めなかった" };
+      const extra = [g.viaType ? `型の印で足りた ${g.viaType}本` : "", g.auto ? `点検の自動の閉じ ${g.auto}本は数えない` : "", g.before ? `線の前の4点の無い閉じ ${g.before}本は数だけ` : ""].filter(Boolean).join("・");
+      if (!g.bad.length) return { state: "ok", why: `線の後に人が閉じた見つけた穴はどれも4点がある（4点あり ${g.ok}本${extra ? `・${extra}` : ""}）` };
+      return { state: "bad", why: `4点の無い閉じ ${g.bad.length}本（${head(g.bad.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 18)}〔無い: ${r.missing.join("・")}〕`), 4)}）＝持ち主に戻して4点を書く${extra ? `（${extra}）` : ""}` };
     },
   },
   {

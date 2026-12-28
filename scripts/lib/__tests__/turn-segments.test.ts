@@ -80,11 +80,13 @@ t("全部の記録の番の束の文: 追客の番も前の番と同じ並び（
   assert.equal(a.burstRaw, "一つ目\n二つ目"); assert.equal(b.burstRaw, a.burstRaw, "追客の番の束の文の並び");
 });
 
-t("切り替え ROUTE_PROGRESS_FULL_TURNS: 名簿に記録だけ・既定 off・日付つき（3日の見張りが見る）・env で on・引数で上書き", () => {
+t("切り替え ROUTE_PROGRESS_FULL_TURNS: 12/28 から既定 all（4晩並べた後・台帳 #1711）＝記録だけの off の見張りから外れる・名簿と読む所の既定が同じ・env の off で止まる・引数で上書き", () => {
   const sw = src("../../../app/lib/switch-stage.ts");
   const off = recordOnlyOffFromSource(sw, new Set());
-  assert.deepEqual(off.find((x) => x.name === "ROUTE_PROGRESS_FULL_TURNS"), { name: "ROUTE_PROGRESS_FULL_TURNS", since: "2026-12-25" }, "記録だけの off の見張り（3日を超えたら赤）が数える");
-  assert.equal(routeFullTurnsOn({}), false); assert.equal(routeFullTurnsOn({ ROUTE_PROGRESS_FULL_TURNS: "on" }), true); assert.equal(routeFullTurnsOn({ ROUTE_PROGRESS_FULL_TURNS_STAGE: "all" }), true);
+  assert.equal(off.find((x) => x.name === "ROUTE_PROGRESS_FULL_TURNS"), undefined, "既定 all＝記録だけの off の見張り（3日を超えたら赤）が数えない");
+  assert.match(sw, /\{ name: "ROUTE_PROGRESS_FULL_TURNS", defaultStage: \{ kind: "all" \} \}/, "名簿の既定が all");
+  assert.match(src("../route-full-turns.ts"), /stagedOn\("ROUTE_PROGRESS_FULL_TURNS", env, STAGE_ALL\)/, "読む所の既定も all（名簿だけ変えても台本の既定が off のままだと届かない・12/28 の確かめ）");
+  assert.equal(routeFullTurnsOn({}), true); assert.equal(routeFullTurnsOn({ ROUTE_PROGRESS_FULL_TURNS: "off" }), false); assert.equal(routeFullTurnsOn({ ROUTE_PROGRESS_FULL_TURNS_STAGE: "off" }), false); assert.equal(routeFullTurnsOn({ ROUTE_PROGRESS_FULL_TURNS: "on" }), true);
   assert.equal(turnsModeArg(["--full-turns"]), "full"); assert.equal(turnsModeArg(["--old-turns"]), "old"); assert.equal(turnsModeArg([]), null);
 });
 

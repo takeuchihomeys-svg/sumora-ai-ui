@@ -126,6 +126,8 @@ export type SelfImproveMark = { day?: string | null; at?: string; ok?: boolean |
 export const SELF_IMPROVE_RETRY_GAP_MIN = 30;
 /** 1日に流す回数の上限（1回目＋流し直し1回） */
 export const SELF_IMPROVE_MAX_TRIES = 2;
+/** 係の朝の1枚の1回の上限（分）。2026-12-28 統括役（台帳 #1985）: 25 → 40（長さが 1,202→1,335秒と伸び、12/28 の1回目が 25分で切られた・遅い段を削るのは #1985 の続き） */
+export const SELF_IMPROVE_TIMEOUT_MIN = 40;
 /**
  * 2026-12-24 作業員W1（統括役の頼み・KB 9e0ef8e5）: 係の朝の1枚を流す時か（純関数）。
  *   前は流す前に「この日は済み」の印を付けていた（先に印＝失敗しても同じ日に繰り返さない）。12/15〜12/23 の朝は .env.local の鍵が消えて
