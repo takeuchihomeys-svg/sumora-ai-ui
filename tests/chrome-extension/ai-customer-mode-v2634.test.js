@@ -23,10 +23,10 @@ function ok(name, c, extra) { if (c) { pass++; console.log("  ✓ " + name); } e
 
 console.log("■ ① モードは4つ");
 eq("MODES", M.MODES, ["normal", "staff", "aix", "ai"]);
-eq("表示名", [M.modeLabel("normal"), M.modeLabel("staff"), M.modeLabel("aix"), M.modeLabel("ai")], ["通常", "スタッフ", "自動", "AIX"]);
+eq("表示名", [M.modeLabel("normal"), M.modeLabel("staff"), M.modeLabel("aix"), M.modeLabel("ai")], ["通常", "スタッフ", "AIX（自動）", "AIX（選択）"]);
 {
   const html = read("popup.html");
-  ok("popup.html に4つ目の選択肢（AIX）", /<option value="ai">/.test(html) && /AIX（選んだお客さん）/.test(html));
+  ok("popup.html に4つ目の選択肢（AIX）", /<option value="ai">AIX（選択）</.test(html));
   const opts = (html.match(/<option value="(normal|staff|aix|ai)"/g) || []).length;
   eq("選択肢の数", opts, 4);
 }

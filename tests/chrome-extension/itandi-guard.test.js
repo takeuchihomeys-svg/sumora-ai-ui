@@ -103,7 +103,7 @@ console.log("\n■ 配線（itandi-bulk-dl・background・manifest）");
   const bg = read("background.js");
   ok("background が itandi-guard.js を import", /^import "\.\/itandi-guard\.js";/m.test(bg));
   ok("background: 見分けは一括の回のお客様の条件（_itandiGuardCtx）だけ・別のお客様・手動は進む", /String\(ctx\.customerId\) !== String\(msg\.customerId\)\) \{\s*sendResponse\(\{ action: "proceed"/.test(bg));
-  ok("background: ITANDI の回の前に条件を置き、後で消す", /_itandiGuardCtx = \{\s*customerId: String\(effectiveCustomer\.id\), isWide: batchIsWide, attempt: 0/.test(bg) && /_itandiGuardCtx = null;/.test(bg));
+  ok("background: ITANDI の回の前に条件を置き、後で消す", /_itandiGuardCtx = \{\s*customerId: String\(effectiveCustomer\.id\), isWide: _laneWide, attempt: 0/.test(bg) && /_itandiGuardCtx = null;/.test(bg));
   ok("background: 止めたら1回だけ入れ直す（_itandiGuardRetry・見張りの中）", /if \(_scrapeOutcomeFor\("itandi"\)\.guard && _scrapeOutcomeFor\("itandi"\)\.guard\.suspect\) \{\s*_passCount = await _passGuard\.race\(_itandiGuardRetry\(/.test(bg));
   ok("background: 入れ直しの前に人の間（retryGapMs）・1回目の読み戻しを控える", /var gap = G \? G\.retryGapMs\(\)/.test(bg) && /var firstFill = _compactFill\(run && run\.filled\);/.test(bg));
   ok("background: 入れ直しは1回だけ（attempt=1・連続の再試行の loop が無い）", /_itandiGuardCtx\.attempt = 1;/.test(bg) && !/for \([^)]*attempt[^)]*\) \{[\s\S]{0,300}_itandiGuardRetry/.test(bg));

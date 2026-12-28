@@ -115,7 +115,7 @@ console.log("\n■ bulk-dl・itandi-bulk-dl の配線（静的に確かめる）
   ok("itandi: 点検の result に stopped_at_last_search", /if \(_itUpdateStop\) r\.stopped_at_last_search = _itUpdateStop;/.test(it));
   ok("itandi: 回の始めに持ち越しを消す", /_itUpdateCarry = null;[^\n]*\n\s*_itUpdateStop = null;/.test(it));
   const bg = read("background.js");
-  ok("background: 線は計画の last_by_site から・広げての回と一時調整の回は置かない", /\(!batchIsWide && !searchOverride && self\.AxlxUpdateOrderStop && cmdPayload && cmdPayload\.update_days_plan/.test(bg) && /lastSearchFor\(cmdPayload\.update_days_plan\.by_customer\[String\(effectiveCustomer\.id\)\], batchSite\)/.test(bg));
+  ok("background: 線は計画の last_by_site から・広げての回と一時調整の回は置かない", /\(!_laneWide && !searchOverride && self\.AxlxUpdateOrderStop && cmdPayload && cmdPayload\.update_days_plan/.test(bg) && /lastSearchFor\(cmdPayload\.update_days_plan\.by_customer\[String\(effectiveCustomer\.id\)\], batchSite\)/.test(bg));
   const mf = JSON.parse(read("manifest.json"));
   const cs = mf.content_scripts.map((c) => c.js.join(","));
   /**

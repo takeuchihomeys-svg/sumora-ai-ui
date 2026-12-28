@@ -12,6 +12,9 @@ const LEARNED_WARD_MAP    = {};  // 地名 → 市区
 const LEARNED_STATION_MAP = {};  // 駅名 → { ward, realpro_lines[], itandi_lines[], reins_line }
 const LEARNED_LINE_ORDER  = {};  // 路線名 → 駅配列（順序付き）- DBのline_stationsから起動時にロード
 const LEARNED_OVERRIDE_MAP = {}; // 2026-09-24 従業員の手直し（priority 100）: 語 → "station" | "area"。仕分けで何より先に効く
+// 2026-12-28 申し送り■17①: サイトの駅の札の読み替えの表（site_station_aliases）から配られた aliases（[{site,name,label,line}]）。
+//   page-script（リアプロ）・itandi-page-script（ITANDI）へ条件に載せて渡す（無い・空の時は空のまま＝今まで通り）
+let _learnedStationAliases = [];
 
 // ── 駅名エイリアス（ひらがな・略称 → 正式駅名）──────────────────────────────
 // お客様が口語・ひらがな・略称で入力する場合に正式名に変換する。
@@ -156,6 +159,10 @@ function _applyLearnedMaps(d) {
     if ((r.priority || 0) >= 100) LEARNED_OVERRIDE_MAP[r.token] = "station";
   }
   Object.assign(LEARNED_LINE_ORDER, d.lines || {});
+  // 2026-12-28 申し送り■17①: サイトの駅の札の読み替え（site_station_aliases）。無い・空の時は空のまま
+  if (Array.isArray(d.aliases) && d.aliases.length) {
+    _learnedStationAliases = d.aliases.filter((a) => a && a.site && a.name && a.label);
+  }
   // v2.5.87 表が変わった → 一覧の「駅／地域」の札の覚えを捨てる（computeAreaModeBadgeHtml）
   if (typeof _areaBadgeMemo !== "undefined") _areaBadgeMemo.clear();
 }
@@ -197,10 +204,13 @@ async function fetchLearnedMaps() {
       ]);
       clearTimeout(timer);
       // 2026-09-24 従業員の手直し（priority 100）は仕分けでハードコードの駅名より先に効く（_applyLearnedMaps）
+      const _stationJson = stationRes.ok ? await stationRes.json() : {};
       const data = {
         regions: regionRes.ok ? ((await regionRes.json()).regions || []) : [],
-        stations: stationRes.ok ? ((await stationRes.json()).stations || []) : [],
+        stations: _stationJson.stations || [],
         lines: lineRes.ok ? ((await lineRes.json()).lines || {}) : {},
+        // 2026-12-28 申し送り■17①: サイトの駅の札の読み替え（site_station_aliases）。無い・空の時は空配列
+        aliases: Array.isArray(_stationJson.aliases) ? _stationJson.aliases : [],
       };
       _applyLearnedMaps(data);
       console.log("[AX] 学習済みロード: 地名", Object.keys(LEARNED_WARD_MAP).length,
@@ -3460,12 +3470,25 @@ function renderCustomerRow(c, dimmed) {
    *   ⚠ 代わりに「重複」の印を出す（人が「これは重複」と分かる・手で消せる）。
    */
   const dup = !!c._axIsAutoDuplicate;
+  /**
+   * ★ 2026-12-28 申し送り■6: 第二・第三希望の行は重複にしない（チェックを出す）。
+   *   ⚠ second_pref_hold がある行・実効の status が止まっている行（new_inquiry/hot/property_search 以外）は選べない。
+   */
+  const prefLabel = _prefChildLabel(c);
+  const checkHtml = (function () {
+    if (dup) return '<label class="bulk-check-wrap" title="重複してできた行のため自動検索の対象外です"><span style="font-size:11px;opacity:.55;">重複</span></label>';
+    if (prefLabel && c.second_pref_hold) return '<label class="bulk-check-wrap pref-hold" title="' + esc(String(c.second_pref_hold || "")) + '"><span style="font-size:11px;opacity:.55;color:#c2410c;">' + esc(prefLabel) + ' 要確認</span></label>';
+    if (prefLabel && !_ACTIVE_SEARCH_STATUSES.has(c.status)) { const st = STATUS_LABELS[c.status] || c.status; return '<label class="bulk-check-wrap pref-hold" title="' + esc(prefLabel + "（" + st + "）のため選べません") + '"><span style="font-size:11px;opacity:.55;">' + esc(st) + '</span></label>'; }
+    return '<label class="bulk-check-wrap"><input type="checkbox" class="bulk-check" data-id="' + esc(String(c.id)) + '"></label>';
+  })();
+  const holdNote = (prefLabel && c.second_pref_hold) ? '<div class="c-meta" style="color:#c2410c;">' + esc(String(c.second_pref_hold)) + '</div>' : "";
   return `
     <div class="customer-item${dimmed ? " dimmed" : ""}${doneClass}" data-id="${esc(String(c.id))}">
-      ${dup ? '<label class="bulk-check-wrap" title="重複してできた行のため自動検索の対象外です"><span style="font-size:11px;opacity:.55;">重複</span></label>' : `<label class="bulk-check-wrap"><input type="checkbox" class="bulk-check" data-id="${esc(String(c.id))}"></label>`}
+      ${checkHtml}
       <div class="c-dot dot-${esc(c.status)}"></div>
       <div class="c-body">
-        <div class="c-name">${c.is_linked ? '<span class="link-chip">🔗</span>' : ""}${esc(c.customer_name)}${customerAccountChipHtml(c)}${computeAreaModeBadgeHtml(d.area)}</div>
+        <div class="c-name">${c.is_linked ? '<span class="link-chip">🔗</span>' : ""}${esc(c.display_name || c.customer_name)}${customerAccountChipHtml(c)}${computeAreaModeBadgeHtml(d.area)}</div>
+        ${holdNote}
         ${meta ? `<div class="c-meta">${esc(meta)}</div>` : ""}
         ${(function() {
           const chips = [];
@@ -5662,6 +5685,8 @@ function openInstructions(siteKey) {
 
       // 駅名リスト（広げて検索：各マッチ駅＋前後駅、ピンポイント：マッチ駅のみ）
       let stationNames = null;
+      // 2026-12-28 申し送り■17③: 駅の出どころ（area_plan かローカルの読みか）を記録
+      let _stationVia_it = null;
       if (!isWardArea_itandi && matchedStations.length > 0) {
         stationNames = [...matchedStations];
         // ハブ駅展開: 梅田→東梅田/西梅田/大阪梅田 等、各路線モーダルで駅クリックが効くよう全ハブ駅名を追加
@@ -5756,6 +5781,7 @@ function openInstructions(siteKey) {
             itandiLines.length = 0;
             _planLines_it.forEach((n) => { if (!itandiLines.includes(n)) itandiLines.push(n); });
             stationNames = [...new Set(_planSt_it)];
+            _stationVia_it = "area_plan";
             _selectAllLineStations_it = _linesMode_it;
             if (isWardArea_itandi) {
               isWardArea_itandi = false;
@@ -5826,6 +5852,8 @@ function openInstructions(siteKey) {
         town_area:   null, // ward_town_mapで代替（後方互換用として残す）
         itandi_lines: !isWardArea_itandi ? itandiLines : [],
         station_names: stationNames,
+        _station_via: _stationVia_it,
+        _station_aliases: _learnedStationAliases,
         select_all_line_stations: _selectAllLineStations_it,
         rp_update_days: adjUpdateDaysIt ? Number(adjUpdateDaysIt) : null, // 募集条件更新 N日以内（v2.5.34）
         // 2026-09-27 自動便だけ（手動は null）。ITANDI は並び替えを持たない（itandi-page-script は見ない・点検に残す）・ページ数は itandi-bulk-dl が storage で守る
@@ -6179,6 +6207,8 @@ function openInstructions(siteKey) {
 
       const areaParts = parseAreaTokens(adjAreaClean);
       const realpro_station_names = [];
+      // 2026-12-28 申し送り■17③: 駅の出どころ（area_plan かローカルの読みか）を記録（押せなかった駅の via に添える）
+      let _stationVia = null;
       /**
        * ★ 2026-11-16 tomoさん「天満橋駅指定なのに光らなかった」:
        *   通勤圏展開前の**指定駅**（希望エリア＋通勤の目的駅）。案内はこれを先に光らせる。
@@ -6375,6 +6405,7 @@ function openInstructions(siteKey) {
             _planSt.forEach((s) => { if (!realpro_station_names.includes(s)) realpro_station_names.push(s); });
             route_ids.length = 0;
             _planRoutes.forEach((r) => { if (!route_ids.includes(r)) route_ids.push(r); });
+            _stationVia = "area_plan";
             city_codes.length = 0;
             _selectAllLineStations = _linesMode;
             if (currentAreaMode !== "station") {
@@ -6548,6 +6579,8 @@ function openInstructions(siteKey) {
           city_codes,
           route_ids,
           station_names: realpro_station_names,
+          _station_via: _stationVia,
+          _station_aliases: _learnedStationAliases,
           primary_stations: primary_stations.slice(),
           primary_route_ids: primary_route_ids.slice(),
           select_all_line_stations: _selectAllLineStations,
@@ -6940,6 +6973,51 @@ function customerMatchesAreaTypeFilter(c, filterMode) {
     : _badge.includes("badge-area-ward");
 }
 
+// ── 第二・第三希望の子の行（申し送り■6・2026-12-28）───────────────
+/**
+ * 第二希望・第三希望の行は、`profile_label` が「第二希望」「第三希望」で `parent_customer_id`（第一希望の行）を持つ。
+ *   物置ほか、ほかの子の行とは別物なので、重複にはしない（独立した行としてチェックを出す）。
+ *   並び・重複判定・名前はサーバーの純関数 groupSecondPrefRows（app/lib/second-pref-view.ts）と同じ形を JS で再現する。
+ */
+/** 第二・第三希望の行か（profile_label が「第二希望」「第三希望」で親の行がある） */
+function _isPrefChildRow(c) {
+  return !!c && !!c.parent_customer_id && (c.profile_label === "第二希望" || c.profile_label === "第三希望");
+}
+/** 子の行の段（第二希望=2・第三希望=3） */
+function _prefChildRank(c) { return (c.profile_label === "第三希望") ? 3 : 2; }
+/** 子の行の名札（第二希望／第三希望・子でなければ null） */
+function _prefChildLabel(c) {
+  if (!_isPrefChildRow(c)) return null;
+  return c.profile_label === "第三希望" ? "第三希望" : "第二希望";
+}
+/** 物件出しで動いている状態（新規問い合わせ・毎日物件出し・物件出し）。これ以外（申込・成約・失注等）は止まっている */
+var _ACTIVE_SEARCH_STATUSES = new Set(["new_inquiry", "hot", "property_search"]);
+/**
+ * 子の行を第一希望の行のすぐ後ろへ（第一→第二→第三・ほかの並びは変えない）。
+ *   第一希望の行がこの一覧に無い子の行は、今の場所のまま（隠さない）。
+ */
+function _groupPrefChildRows(rows) {
+  if (!Array.isArray(rows)) return rows;
+  var ids = new Set(rows.map(function (r) { return String(r.id); }));
+  var kids = new Map();
+  rows.forEach(function (r) {
+    if (!_isPrefChildRow(r) || !ids.has(String(r.parent_customer_id))) return;
+    var k = String(r.parent_customer_id);
+    var arr = kids.get(k) || [];
+    arr.push(r);
+    kids.set(k, arr);
+  });
+  var out = [];
+  rows.forEach(function (r) {
+    // 親が一覧に居る子は親の後ろに出すので、ここでは出さない
+    if (_isPrefChildRow(r) && ids.has(String(r.parent_customer_id))) return;
+    out.push(r);
+    var cs = kids.get(String(r.id)) || [];
+    cs.slice().sort(function (a, b) { return _prefChildRank(a) - _prefChildRank(b); }).forEach(function (c) { out.push(c); });
+  });
+  return out;
+}
+
 // ── Search + Account + AreaType + Linked filter ────────────────────
 /**
  * ★ 2026-11-15 竹内さん「会話に結ばれていない new_inquiry の行（重複してできた行）は、
@@ -6960,11 +7038,16 @@ function _axMarkAutoDuplicate(list) {
       if (!c) return;
       var isDup = false;
       try {
-        var pid = c.parent_customer_id;
-        // 親が一覧に居る＝この行は重複してできた子
-        if (pid != null && byId[String(pid)]) isDup = true;
-        // ⚠ 親が一覧に居なくても、parent があるなら重複（除外は一覧の外に居るだけ）
-        else if (pid != null && String(pid) !== "") isDup = true;
+        // 2026-12-28 申し送り■6: 第二・第三希望の行は重複にしない（独立した項目・チェックを出す）
+        if (_isPrefChildRow(c)) {
+          isDup = false;
+        } else {
+          var pid = c.parent_customer_id;
+          // 親が一覧に居る＝この行は重複してできた子
+          if (pid != null && byId[String(pid)]) isDup = true;
+          // ⚠ 親が一覧に居なくても、parent があるなら重複（除外は一覧の外に居るだけ）
+          else if (pid != null && String(pid) !== "") isDup = true;
+        }
       } catch (_) {}
       c._axIsAutoDuplicate = isDup;
     });
@@ -7003,11 +7086,13 @@ function getFilteredCustomers(q) {
     const kw = q.trim().toLowerCase();
     result = result.filter((c) =>
       String(c.customer_name || "").toLowerCase().includes(kw) ||
+      String(c.display_name || "").toLowerCase().includes(kw) ||
       (c.desired_area || "").toLowerCase().includes(kw) ||
       (c.area || "").toLowerCase().includes(kw)
     );
   }
-  return result;
+  // 2026-12-28 申し送り■6: 第一 → 第二 → 第三 の順に、第一のすぐ後ろへ（子の行が親の後ろに並ぶ）
+  return _groupPrefChildRows(result);
 }
 
 function filterCustomers(q) {

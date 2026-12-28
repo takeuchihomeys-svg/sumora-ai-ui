@@ -4162,7 +4162,7 @@ function _guideLikeAreaSkip(why) {
     done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第1希望で送れた件数が5未満で第2希望があれば同じ客でもう1回／それ以外は次のお客さん）" }
   };
   /* PANEL_WORDS:END */
-  var _AXLX_PAGE_VER = "2.8.390";
+  var _AXLX_PAGE_VER = "2.8.391";
   try { window.__axlxPageVer = _AXLX_PAGE_VER; } catch (_) {}
   /**
    * ★ 2.8.274 竹内さん「重くて固まったと思う」: 一括が止まった時、PC が重かったのかを後から DB で確かめられるようにする計測。
@@ -9352,12 +9352,61 @@ function _guideLikeAreaSkip(why) {
   // 2026-11-10 自動入力の検索の印（axlx_search_for）を書く時に使う、この回の検索の条件（notifyDone まで持つ）
   var _fillCondForStamp = null;
 
+  // 2026-12-28 申し送り■17①: DB の駅の読み替えの表（site_station_aliases）から配られた aliases（[{site,name,label,line}]）。
+  //   name＝サーバーの駅の名・label＝サイトの札。_stationNameMatch の ALIAS に重ねる（同じサイト×札は表の方＝後から来た表の値を優先）。
+  var _axStationAliases = [];
+  var _axDbRealproAlias = {}; // name↔label の両向き（リアプロ用・_axApplyStationAliases が作り直す）
+  function _axApplyStationAliases(aliases) {
+    if (!Array.isArray(aliases) || !aliases.length) return;
+    var out = [];
+    for (var i = 0; i < aliases.length; i++) {
+      var a = aliases[i];
+      if (!a || !a.site || !a.name || !a.label || a.name === a.label) continue;
+      // 同じサイト×札（label）か同じ駅（name）は、表の方（＝新しい方）に置き換える
+      for (var j = out.length - 1; j >= 0; j--) {
+        if (out[j].site === a.site && (out[j].label === a.label || out[j].name === a.name)) out.splice(j, 1);
+      }
+      out.push({ site: a.site, name: a.name, label: a.label });
+    }
+    _axStationAliases = out;
+    var rp = {};
+    for (var k = 0; k < out.length; k++) {
+      var b = out[k];
+      if (b.site !== "realpro") continue;
+      (rp[b.name] = rp[b.name] || []).push(b.label);
+      (rp[b.label] = rp[b.label] || []).push(b.name);
+    }
+    _axDbRealproAlias = rp;
+  }
+
   // ── 検索の点検（2026-09-25 竹内「検索がちゃんとされていなかったら原因を見つけられるようにする」）──
   // popup が conditions._audit_run_id を載せた時（＝ブレインの時）だけ、この入力で「押せた・押せなかった駅」「路線」「部品」
   // 「リセットの失敗」「条件を外した検索」と、検索ボタンを押す直前のフォームの読み戻しを集め、fill-done の audit に載せて返す（8KB まで）。
   // 読み戻しはこのファイルが値を入れている name（rental_cost1/2・update_date・required_time・structured_date・room_layout_id[]・
   // station_id[]・route_id[]・city_code[]・town_code[]）だけ。見つからない欄は入れない（点検側は比べない）
   var _fillRunId = null;
+  // 2026-12-28 申し送り■17②: 直前の自動の回（run_id）を覚える（人が検索した回に prev_run_id として添える）
+  var _axLastAutoRun = null;
+  var _AX_LAST_AUTO_RUN_KEY = "axlx_last_auto_run";
+  function _axLoadLastAutoRun() {
+    try {
+      if (_axLastAutoRun) return _axLastAutoRun;
+      var raw = window.sessionStorage && window.sessionStorage.getItem(_AX_LAST_AUTO_RUN_KEY);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      if (!o || !o.runId || Date.now() - Number(o.at || 0) > 6 * 3600 * 1000) return null;
+      _axLastAutoRun = o;
+      return o;
+    } catch (_) { return null; }
+  }
+  function _axSaveLastAutoRun(cid, runId) {
+    try {
+      var o = { cid: String(cid || ""), runId: String(runId || ""), at: Date.now() };
+      if (!o.runId) return;
+      _axLastAutoRun = o;
+      if (window.sessionStorage) window.sessionStorage.setItem(_AX_LAST_AUTO_RUN_KEY, JSON.stringify(o));
+    } catch (_) {}
+  }
   var _audit = null;
   // 2026-09-27 v2.5.31 竹内「操作ごとの待ち時間を本物の検索の記録で測る」「広げての回が条件を入れ終わる前に85秒の見張りで止まった（点検23）」:
   //   ・段（steps）は 20 → 60 件まで（リセット・モーダルの各段・検索を押した時刻・タブが見えていたかも足した）
@@ -10104,6 +10153,8 @@ function _guideLikeAreaSkip(why) {
      */
     if (_audit) {
       if (_fillRunId) msg.runId = _fillRunId;
+      // 2026-12-28 申し送り■17②: 自動の回の run_id を覚える（人が検索した回の prev_run_id に使う）
+      if (_fillRunId && _fillCustomerId) _axSaveLastAutoRun(_fillCustomerId, _fillRunId);
       if (errMsg) _auditStepP('done_error', errMsg);
       try {
         msg.audit = _auditPack();
@@ -10181,6 +10232,22 @@ function _guideLikeAreaSkip(why) {
        */
       function _sendHumanSearchDone(t0) {
         /**
+         * 2026-12-28 申し送り■17②: 人が押した駅・路線の札を読み戻す（駅名と路線名だけ・お客様の情報は入れない）。
+         *   検索を押した直後（結果の画面へ移る前）に読む＝setTimeout の中ではなく、ここ（同期）で読む。
+         */
+        var _humanForm = null;
+        try {
+          var _hst = _checkedLabelTexts('station_id[]');
+          var _hln = _checkedLabelTexts('route_id[]');
+          if (_hst.length || _hln.length) _humanForm = { stations: _hst, lines: _hln };
+        } catch (_) {}
+        // 直前の自動の回（同じお客様）の run_id＝「自動で押せなかった駅を、スタッフが何と押したか」をつなぐ
+        var _prevRun = null;
+        try {
+          var _lr = _axLoadLastAutoRun();
+          if (_lr && _fillCustomerId && String(_lr.cid) === String(_fillCustomerId)) _prevRun = String(_lr.runId);
+        } catch (_) {}
+        /**
          * ⚠ 待ちは**人の間隔**にする（固定の数字はテストで落ちる・実測で指摘された）。
          *   `AxlxHumanWait.logNormalDelay` を使う（無ければ 2.5秒）。
          */
@@ -10190,7 +10257,15 @@ function _guideLikeAreaSkip(why) {
           try {
             if (_doneNotified) return;
             if (_audit) {
-              try { _auditStepP('human_search', '人が検索を押した（' + Math.round((Date.now() - t0) / 1000) + '秒後に合図）'); } catch (_) {}
+              try {
+                _auditStepP('human_search', '人が検索を押した（' + Math.round((Date.now() - t0) / 1000) + '秒後に合図）');
+                if (_humanForm) {
+                  if (!_audit.form) _audit.form = {};
+                  if (_humanForm.stations && _humanForm.stations.length) _audit.form.stations = _humanForm.stations;
+                  if (_humanForm.lines && _humanForm.lines.length) _audit.form.lines = _humanForm.lines;
+                }
+                if (_prevRun) _audit.prev_run_id = _prevRun;
+              } catch (_) {}
             } else {
               /**
                * ⚠ 通常モードは `_audit` が無い。それでも**段を1つ残す**ために最低限の器を作る
@@ -10199,12 +10274,13 @@ function _guideLikeAreaSkip(why) {
               try {
                 _audit = {
                   v: 1, site: 'realpro', search_clicked: Date.now(), search_press: null, search_buttons: null,
-                  sel_mismatch: [], form: null, stations_ok: [], stations_missing: [], lines_missing: [],
+                  sel_mismatch: [], form: _humanForm, stations_ok: [], stations_missing: [], lines_missing: [],
                   click_fails: [], reset_fail: null, area_path: null, fallback: null,
                   steps: [{ at: t0, k: "human_search", d: "人が検索を押した" }], ops: [],
                   late_max: 0, late_over_1s: 0, stall: null,
                   local_run_id: 'human_' + t0.toString(36), no_run_id: true,
                 };
+                if (_prevRun) _audit.prev_run_id = _prevRun;
               } catch (_) {}
             }
             notifyDone();
@@ -11171,6 +11247,12 @@ function _guideLikeAreaSkip(why) {
     for (var i = 0; i < alts.length; i++) if (t === key(alts[i])) return true;
     alts = ALIAS[t] || [];
     for (var j = 0; j < alts.length; j++) if (c === key(alts[j])) return true;
+    // 2026-12-28 申し送り■17①: DB の読み替えの表（site_station_aliases）を重ねる（同じ札は表の方）
+    var _dbAlias = (typeof _axDbRealproAlias === "object" && _axDbRealproAlias) || {};
+    alts = _dbAlias[c] || [];
+    for (var d = 0; d < alts.length; d++) if (t === key(alts[d])) return true;
+    alts = _dbAlias[t] || [];
+    for (var d2 = 0; d2 < alts.length; d2++) if (c === key(alts[d2])) return true;
     return false;
   }
   /** want 駅名に当たる label.one_station（または station_id[]）の本数＝沿線ごとの候補 */
@@ -14330,7 +14412,22 @@ function _guideLikeAreaSkip(why) {
       if (found) { _okMark(); }
       else if (_audit && !_audit.stations_missing.some(function (m) { return m.name === clean; })) {
         var _stInputs = Array.prototype.slice.call(document.querySelectorAll('input[name="station_id[]"]'));
-        _audit.stations_missing.push({ name: clean, line: null, label_count: _stInputs.length,
+        // 2026-12-28 申し送り■17③: その時の路線・出どころ・3分予算の残りを添える（「路線を開いていない」と「札の字が違う」を分けられる）
+        var _missLine = null, _missVia = null, _missBudgetLeft = null;
+        try {
+          var _sln = _selectedLineNamesNow(null) || [];
+          if (_sln.length) _missLine = _sln.slice(0, 6).join("・");
+        } catch (_) {}
+        try {
+          var _vc = (typeof _fillCondForStamp !== "undefined" ? _fillCondForStamp : null) || window.__axlxFillCond || null;
+          _missVia = (_vc && _vc._station_via) ? String(_vc._station_via) : "ローカルの読み";
+        } catch (_) {}
+        try {
+          if (window.__axlxStationSelectBudgetActive && window.__axlxStationSelectDeadline) {
+            _missBudgetLeft = Math.max(0, Math.round(Number(window.__axlxStationSelectDeadline) - Date.now()));
+          }
+        } catch (_) {}
+        _audit.stations_missing.push({ name: clean, line: _missLine, via: _missVia, budget_left_ms: _missBudgetLeft, label_count: _stInputs.length,
           sample: _stInputs.slice(0, 6).map(function (x) { return x.parentElement ? (x.parentElement.textContent || '').replace(/\s+/g, '').slice(0, 16) : ''; }) });
       }
     });
@@ -14793,6 +14890,7 @@ function _guideLikeAreaSkip(why) {
       // 今客の番号は一連完了（ready_next）まで「前客」として残す。途中で上書きしない。
       try {
         _fillCondForStamp = cond || null;
+        try { _axApplyStationAliases(cond && cond._station_aliases); } catch (_) {}
         try { window.__axlxFillCond = cond || null; } catch (_) {}
         _noteNowCustomer("fill_start", "検索開始");
         try { _graspNextCustomerAndMove("fill_start"); } catch (_) {}
@@ -15267,6 +15365,7 @@ function _guideLikeAreaSkip(why) {
     // 2026-09-27 v2.5.32 入力を始めた合図（content.js → background）。一括検索はこれが来なければタブを読み直して1回だけやり直す
     try { window.postMessage({ from: 'aixlinx-fill-started', customerId: _fillCustomerId || null, runId: _fillRunId || null }, '*'); } catch (_) {}
     _fillCondForStamp = cond || null; // 2026-11-10 検索の印（誰の一覧か）を notifyDone で書く時に使う
+    try { _axApplyStationAliases(cond && cond._station_aliases); } catch (_) {}
     try { window.__axlxFillCond = cond || null; } catch (_) {}
     if (!cond) { notifyDone(); return; }
 

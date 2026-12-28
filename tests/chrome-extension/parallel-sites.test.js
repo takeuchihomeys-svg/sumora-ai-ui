@@ -126,7 +126,7 @@ console.log("\n■ 2本目のずらし・合流の上限");
     const bg = read("background.js");
     ok("parallel-sites.js・update-order-stop.js を読む", /import "\.\/parallel-sites\.js";/.test(bg) && /import "\.\/update-order-stop\.js";/.test(bg));
     const rb = bg.slice(bg.indexOf("async function _runBatchSearch(command)"), bg.indexOf("function _recordBulkSearch("));
-    ok("1人×1サイトの回は _runSiteLane（var が本ごと）", /async function _runSiteLane\(customer, batchSite, laneMode, laneNote\) \{/.test(rb));
+    ok("1人×1サイトの回は _runSiteLane（var が本ごと）", /async function _runSiteLane\(customer, batchSite, laneMode, laneNote, laneWide\) \{/.test(rb));
     ok("お客様ごとに同時か順かを決める → 同時なら2本・順なら今まで通り", /var _lanePlan = await _decideLanes\(custSites\);/.test(rb) && /if \(_lanePlan\.parallel\) \{\s*var _laneRes = await _runLanesParallel\(customer, _runSiteLane, _laneNote\);/.test(rb) && /var _seqRes = await _runSiteLane\(customer, batchSite, false,/.test(rb));
     ok("同時の回の見張りは本ごと（_startPassGuard の lane）", /_startPassGuard\(\{\s*lane: laneMode,/.test(rb));
     ok("両方終わってから次のお客様（合流の後に processed_customers）", rb.indexOf("_runLanesParallel(customer") < rb.indexOf("processed_customers: i + 1"));

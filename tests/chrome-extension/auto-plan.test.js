@@ -113,7 +113,7 @@ console.log("\n■ stop_at_last（前回の検索より古い行で止める線�
   ok("★ stop_at_last:true（午後・送った後）は置く", R.stopLineAllowed(R.payloadForCustomer(PM, "c_act", NOW)) && U.lastSearchFor(PM.update_days_plan.by_customer.c_act, "realnetpro") === "2026-09-30T02:00:00Z");
   ok("計画の無い命令は今まで通り置いてよい", R.stopLineAllowed(R.payloadForCustomer({ source: "auto_schedule", mode: "pm" }, "c1", NOW)) && R.stopLineAllowed(null));
   const bg = read("background.js");
-  ok("background: 線は stopLineAllowed(_custPayload) の時だけ", /var _uoLast = \(!batchIsWide && !searchOverride [\s\S]{0,300}_AR\.stopLineAllowed\(_custPayload\)\)\)\s*\n\s*\? self\.AxlxUpdateOrderStop\.lastSearchFor/.test(bg));
+  ok("background: 線は stopLineAllowed(_custPayload) の時だけ", /var _uoLast = \(!_laneWide && !searchOverride [\s\S]{0,300}_AR\.stopLineAllowed\(_custPayload\)\)\)\s*\n\s*\? self\.AxlxUpdateOrderStop\.lastSearchFor/.test(bg));
   ok("background: 指定はお客様の写し（_custPayload）から（_autoOpts はその後の予備）", /_AR\.optsFromPayload\(_custPayload\) \|\| _autoOpts/.test(bg));
   ok("background: _buildBatchConditions の並び・ページは optsFromPayload の1か所から", /sort_order: _arOpts \? \(_arOpts\.sort \|\| null\) : null,\s*\n\s*max_pages: _arOpts \? \(_arOpts\.max_pages \|\| null\) : null/.test(bg));
   ok("background: 自動便の上の sort だけを読む所が残っていない", !/sort_order: autoSched/.test(bg));

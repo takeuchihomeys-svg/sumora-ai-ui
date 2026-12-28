@@ -285,6 +285,9 @@
    */
   function normName(s) {
     var v = String(s == null ? "" : s);
+    // 2026-12-28 申し送り■16: 第二・第三希望の行の名前（「○○（第二希望）」等）は末尾の（…）を外して比べる（server の baseNameOf と同じ）。
+    //   ⚠ NFKC より先に外す（NFKC は全角括弧（）を半角()に変えるため、NFKC の後に全角の正規表現では外れない）。
+    v = v.replace(/（[^）]*）$/, "");
     try { v = v.normalize("NFKC"); } catch (_) {}
     return v.replace(/(さん|様)\s*$/, "").replace(/[\s　]+/g, "");
   }

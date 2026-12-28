@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-28 **拡張 2.8.391: 第二・第三希望の独立・AIX（選択／自動）の次の手・駅名の読み替え（Cursor）**
+- 指示書第6版 memory/cursor_handoff_1228_v6.md に沿った拡張側の実装（配線を完成させてから反映・竹内さん「配線を完成させてから反映する」）。
+- **第二・第三希望を独立した項目に**: 子の行（第二希望・第三希望）を独立のチェックで扱う。AIX（選択）は選んだ項目だけ進む（チェックしてない項目は進まない・第二の段へ進まない・竹内さん「選択してなかったら進まないってことね。その通り」）。
+- **AIX（自動）の次の手**: /api/property-search-next が enabled:true の時、_runBatchSearch が _runNextStepLoop で返った手（narrow/widen/wait/done/hold）を1つずつ回す（最大80回・2時間・同じ手の連続は止める）。enabled:false・404・失敗の時は今の 2.8.390 の動きのまま。
+- **AIX（選択）の cycle チェック**: _manualBulkRun が AxlxSearchNext.makeSelectCycleId() の cycle で mode=select を聞き、done/hold なら飛ばす（印 next_select_check）。
+- **駅名の読み替え**: station-map の aliases を _getLearnedMapsCached で読んで重ねる（同じサイト×札は表の方）。組み込みの表の誤り2つ（小路→千日前線・公園東口→彩都線）を popup-maps.js・resolution-core.js・seed-maps で直す。
+- 新ファイル: chrome-extension/search-next.js（AxlxSearchNext・makeSelectCycleId）。site-split-rules.json に site-station-aliases.ts を共有ファイルとして登録（サーバー側が main に入れた表）。
+- 試験: ext-test-all 421本（青419／赤2＝基準の古い赤のみ・新しい赤ゼロ）・second-third-pref-next-step-v28391.test.js 全合格（S-a〜S-j）。版5か所 2.8.391 に。
+
 ## 2026-12-28 **サーバー: 第三希望の段・沿線の駅の第二（customer_only）・次の手の名前・駅名の読み替えの表**（統括役・台帳 #2024・#2022・#2023・#2026・拡張は触っていない）
 - 竹内さんの決め 12/28: b85c5702（第三希望の行も作る）／c5783a7b（サーバー側至急）／d58ff188（駅名の読み替えの表）／d95ead4e（第三へ進むのは第一＋第二の送れる物件が5件未満の時だけ）／3ead658a（第二が要確認の時は第三へ進まず次のお客さんへ）
 - **main に入った（071fc2196・12/28 16:57・Vercel READY・実行時の誤り 0）**: #2024 第二・第三希望の行のサーバー側（5e12f2d48 ほか）・#2023 一意の索引・#2026 候補の判断・#2022 駅名の読み替えの表 site_station_aliases（DDL を当てた・種8行・RLS on）
