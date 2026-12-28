@@ -4891,9 +4891,9 @@ ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS parent_customer_id UUID;
 CREATE INDEX IF NOT EXISTS idx_property_customers_parent ON property_customers(parent_customer_id) WHERE parent_customer_id IS NOT NULL;
 COMMENT ON COLUMN property_customers.profile_label IS '2つ目の探し物の種類（物置・店舗・事務所・セカンドハウス・家族用・仕事用）。住まい（主）は NULL';
 COMMENT ON COLUMN property_customers.parent_customer_id IS '2つ目の探し物の行の親（同じお客様の住まいの行）。会話・LINE の紐付けは親を使う';
--- 2026-12-28 作業員W1（台帳 #2023・竹内さん 12/28 14時台「1人の第一希望に、段（第二・第三）ごとに行は1つだけ」KB 5e44b01f・b85c5702）:
---   第二希望・第三希望の子の行（second-pref-child-server が作る）は、1人の第一希望の行に段ごとに1つだけ。列は足さない（親の id と profile_label の部分の索引）。
---   足す前に本番の重なりを数えた（12/28 15時・第二希望・第三希望の子の行 0件＝重なり 0・子の行は物置の1件だけ＝この索引の外）。当てるのは統括役（竹内さんの OK の後）
+-- 2026-12-28 作業員W1（台帳 #2023）: 竹内さん 12/28 14時台の答え「足す（オススメ）」（問い c29277a0・KB 5e44b01f）と「第三希望の行も作る」（問い dbdf3942・KB b85c5702）
+--   → 段ごとに1つは統括役の当てはめ。第二希望・第三希望の子の行（second-pref-child-server が作る）は、1人の第一希望の行に段ごとに1つだけ。列は足さない（親の id と profile_label の部分の索引）。
+--   足す前に本番の重なりを数えた（12/28 15時・第二希望・第三希望の子の行 0件＝重なり 0・子の行は物置の1件だけ＝この索引の外）。当てるのは統括役の束（push の後の 00:10 の定期・push の前に統括役が重なりをもう一度数える）
 CREATE UNIQUE INDEX IF NOT EXISTS uq_property_customers_pref_child ON property_customers (parent_customer_id, profile_label) WHERE parent_customer_id IS NOT NULL AND profile_label IN ('第二希望', '第三希望');
 
 -- 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）「10月入居っていう希望が今回の場合は絶対となるので、そこも読みとれるように」:
