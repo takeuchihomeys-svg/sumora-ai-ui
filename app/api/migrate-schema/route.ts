@@ -3929,6 +3929,45 @@ CREATE TABLE IF NOT EXISTS search_audit_causes (
 );
 CREATE INDEX IF NOT EXISTS idx_search_audit_causes_last_seen ON search_audit_causes(last_seen DESC);
 
+-- ── 2026-12-28 作業員W2（台帳 #2022・竹内さん 12/28 14時台の答え「作る（オススメ）」・KB d58ff188 の決め「押せなかった駅を、スタッフが手で押した記録や
+--     サイトの札から学んで貯める表 site_station_aliases を作る（今はコードに手で書いている読み替えを表に移す）。拡張は起動の時に表を読むだけにする」・
+--     統括役 12/28 14時台の頼み・当てるのは統括役 束の後）──
+-- site_station_aliases: サイトの駅の札の読み替え（サイト×札 → 正しい駅＝サーバーの駅の表 osaka-geo の名）。1行＝サイト×札（一意）。
+--   出どころ src: code_seed＝コードに手で書いた読み替えの種（下の INSERT・8組）／staff_press＝スタッフが手で押した札／site_label＝その回の画面の札。
+--   書くのは scripts/station-miss-learn.ts の --apply-sure だけ（スイッチ SITE_STATION_ALIAS_LEARN・既定 off）。確かな物だけ（2回以上・駅の表の名・同じ札に別の駅が無い）。
+--   退役は is_current=false（消さない・学びで生き返らせない）。配るのは GET /api/station-map の返りの aliases（[{site, name, label, line}]・拡張は起動の時に読む）。
+--   字と数だけ（お客様の名前・本文・会話 id は入れない）。サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。
+CREATE TABLE IF NOT EXISTS site_station_aliases (
+  id BIGSERIAL PRIMARY KEY,
+  site TEXT NOT NULL CHECK (site IN ('realpro', 'itandi', 'reins')),
+  label TEXT NOT NULL CHECK (char_length(label) BETWEEN 1 AND 30),
+  station TEXT NOT NULL CHECK (char_length(station) BETWEEN 1 AND 30),
+  line TEXT CHECK (line IS NULL OR char_length(line) BETWEEN 1 AND 40),
+  src TEXT NOT NULL CHECK (src IN ('code_seed', 'staff_press', 'site_label')),
+  n INTEGER NOT NULL DEFAULT 0 CHECK (n >= 0),
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  note TEXT,
+  UNIQUE (site, label),
+  CHECK (label <> station)
+);
+ALTER TABLE site_station_aliases ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON site_station_aliases FROM anon, authenticated;
+-- 種: コードに手で書いた読み替え（2026-12-28 の拡張 realpro-guide-plan.js STATION_NAME_ALIASES の6組・itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP の2組。
+--   拡張の表は両向き＝駅はサーバーの駅の表の名・札はもう片方。app/lib/site-station-aliases.ts CODE_SEED_ALIASES と同じ並び・試験が拡張の表と組を比べる）。
+--   ON CONFLICT DO NOTHING＝毎晩流しても増えない・退役させた行は戻さない
+INSERT INTO site_station_aliases (site, label, station, src, n, note) VALUES
+  ('realpro', 'あびこ', '我孫子', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '石橋', '石橋阪大前', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '難波', 'なんば', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '阿部野橋', '大阪阿部野橋', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '三宮', '三ノ宮', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '恵比須町', '恵美須町', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('itandi', '難波', 'なんば', 'code_seed', 0, 'itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP'),
+  ('itandi', '大阪北浜', '北浜', 'code_seed', 0, 'itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP')
+ON CONFLICT (site, label) DO NOTHING;
+
 -- ── 人の動きの学習（2026-11-11 竹内さん「普通モードでのマウスの動かし方やボタンのどこ押すかもちゃんとたまるんかな。画面のうごかしかたも」
 --     「データベース等にはいっているのか」→ 承認「新しい表を作る」）──
 -- human_motion_learn: 通常モード・スタッフモードで**人が実際にどう動いたか**を1回分ずつ残す。

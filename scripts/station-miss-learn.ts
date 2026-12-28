@@ -20,6 +20,12 @@
 //       ⑦' 同じ型（根が大阪の外・場所でない言葉と確かに分かった語の AI の学びの行）は当てずに「統括役へ」として止めた物に出す（朝の1行に数が出る）
 //     --apply-close は --apply-sure --only=close と同じ（前の書き方・控えあり）
 //   読み替えの表（site_station_aliases）は竹内さんの OK 待ちの新しい表なので、ここでは案（JSON）を出すだけ。迷う物（町→駅・名前だけでは大阪の外と分からない駅・消すしかない行）は今まで通り聞く
+//   2026-12-28 作業員W2（台帳 #2022・竹内さん 12/28 14時台の答え「作る（オススメ）」・KB d58ff188 の決め「…スタッフが手で押した記録やサイトの札から学んで貯める表 site_station_aliases を作る…」・
+//     統括役 12/28 14時台「学ぶ所…スイッチは既定 off（本番に書くのは統括役が on にしてから）。確かな物だけ書く（1回だけの物・駅の表に無い名は書かない）」）:
+//     ⑦ 読み替えの表: その回の押せなかった駅（案内の missing・自動の stations_missing）と画面の札（page_labels・見本 sample）・人の回にスタッフが押した札
+//     （form.stations・前の自動の回の印 filled.prev_run_id＝拡張の頼み 14章 ②）から、確かな物だけを表 site_station_aliases に書く（app/lib/site-station-aliases.ts）。
+//     書くのは --apply-sure（毎朝の鎖）か --apply-alias で、スイッチ SITE_STATION_ALIAS_LEARN（段で読む・既定 off）が on・表が読める時だけ。書く前に控え
+//     （<exam-cache>/station-learn/alias-<id>.json）・戻す道は --revert-alias=<id>（--yes で書く・書いた行は is_current=false＝消さない・数を直した行は前の値へ）
 // 実行: npx tsx --env-file=.env.local scripts/station-miss-learn.ts [--json=<書き出す先>] [--show=12] [--apply-sure [--max=20] [--only=line,typo,close,ward,town,ignore,not_station]] [--revert=<sml-…> [--yes]]
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "module";
@@ -37,8 +43,13 @@ import {
   type TownWardInput, type RegionRowLite, type OutsideInput, type NotStationInput, type NotStationSuspect, OWNER_NOT_STATION,
 } from "../app/lib/station-learn-apply";
 import { AREA_TOWN_WORDS, AREA_TOWN_STATIONS, AREA_TOWN_WARDS } from "../app/lib/area-town-words";
-import { ALIASES as GEO_ALIASES } from "../app/lib/osaka-geo";
-import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
+import { ALIASES as GEO_ALIASES, stationKeyOf } from "../app/lib/osaka-geo";
+import {
+  aliasEvidenceOf, aliasInsertRowOf, aliasLearnPlanOf, aliasPairsOf, aliasPlanLine, CODE_SEED_ALIASES, SITE_STATION_ALIAS_LEARN, SITE_STATION_ALIAS_TABLE,
+  type AliasPlan, type AliasRow, type AliasRun, type AliasSite,
+} from "../app/lib/site-station-aliases";
+import { loadSwitchStageCtx, runWithSwitchStage, stagedOn } from "../app/lib/switch-stage";
+import { fetchAllRows, fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const require_ = createRequire(import.meta.url);
@@ -69,7 +80,9 @@ type SmRow = { token: string; realpro_lines: string[] | null; itandi_lines: stri
 type CauseRow = CauseLite & { fixed_in_version?: string | null; fixed_at?: string | null; note?: string | null };
 type AuditRow = {
   run_id: string; created_at: string; site: string | null; status: string | null; ext_version: string | null; checks: Array<{ cause_key?: string }> | null;
-  ok: string[] | null; fs: string[] | null; gs: { page_labels?: string[] } | null; sm: Array<{ name: string; label_count?: number; sample?: string[] }> | null;
+  ok: string[] | null; fs: string[] | null; gs: { page_labels?: string[]; missing?: string[]; lines?: string[] } | null; sm: Array<{ name: string; label_count?: number; sample?: string[] }> | null;
+  /** 2026-12-28 #2022: 人の回の前の自動の回（拡張の頼み 14章 ②・まだ来ていない） */
+  prev?: unknown;
 };
 
 const BUILDING_HIDE = /(メゾン|カシータ|ハイツ|マンション|レジデンス|コーポ|ハイム|ヴィラ|パレス|コート|ガーデン|アパート|荘$|ビル$)/;
@@ -87,7 +100,7 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
     fetchAllRows<CauseRow>((a, b) => sb.from("search_audit_causes").select("cause_key, site, count_total, count_7d, first_seen, last_seen, status, fixed_in_version, fixed_at, note")
       .or("cause_key.like.station_missing:%,cause_key.like.route_missing:%,cause_key.like.area_unresolved:%").order("cause_key").range(a, b), { label: "search_audit_causes" }),
     fetchAllRows<SmRow>((a, b) => sb.from("station_map").select("token, realpro_lines, itandi_lines, reins_line, source, confidence").order("token").range(a, b), { label: "station_map" }),
-    fetchAllRows<AuditRow>((a, b) => sb.from("search_audits").select("run_id, created_at, site, status, ext_version, ok:filled->stations_ok, fs:filled->form->stations, gs:filled->guide_stations, sm:filled->stations_missing, checks")
+    fetchAllRows<AuditRow>((a, b) => sb.from("search_audits").select("run_id, created_at, site, status, ext_version, ok:filled->stations_ok, fs:filled->form->stations, gs:filled->guide_stations, sm:filled->stations_missing, prev:filled->prev_run_id, checks")
       .gte("created_at", since30).order("created_at").order("run_id").range(a, b) as unknown as PromiseLike<PageResult<AuditRow>>, { label: "search_audits" }), // 2026-12-26 統括役: JSON の欄（filled->…）の型が Json になり AuditRow と合わない tsc の誤り（TS2322）→ 他の台本と同じ付け替え・動きは同じ
   ]);
   const smBy = new Map(sm.map((r) => [r.token, r] as const));
@@ -314,12 +327,44 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
   for (const s of plan.codeStale.slice(0, SHOW)) console.log(`  拡張の組み込みの表 ${s.token}: ${s.code.join("・")} → 路線図 ${s.graph.join("・")}（DB だけでは area_plan の無い回に効かない・頼み書きでカーソルへ）`);
   if (typoTableOnly.length) console.log(`  同じ型の表の行（押した記録なし・当てない・数えて出すだけ）${typoTableOnly.length}: ${typoTableOnly.slice(0, SHOW).map((x) => `${safeName(x.token)}→${x.canonical}（${x.source ?? "空"}）`).join("・")}`);
 
+  // ── ⑦ 読み替えの表（#2022・竹内さんの決め d58ff188・app/lib/site-station-aliases.ts）: 押せなかった駅と、その回の画面の札・スタッフが手で押した札から確かな物だけ ──
+  //   ここが落ちても、今の駅の学び（下の --apply-sure・毎朝の鎖）は止めない（1行出して先へ）
+  let aliasDry: { plan: AliasPlan; tableRows: AliasRow[] | null; evidence: number } | null = null;
+  try {
+    const siteKeyOf = (site: AliasSite, n: string) => (site === "itandi" ? IT.stationKeyIt(n) : P.stationKey(n));
+    const aliasRuns: AliasRun[] = audits.map((a) => ({
+      run_id: a.run_id, site: a.site, at: a.created_at,
+      missing: [...arr(a.gs?.missing), ...(a.sm ?? []).map((m) => String(m?.name ?? "")).filter(Boolean)],
+      labels: [...arr(a.gs?.page_labels), ...(a.sm ?? []).flatMap((m) => arr(m?.sample))],
+      pressed: [...arr(a.ok), ...arr(a.fs)],
+      line: arr(a.gs?.lines).length === 1 ? arr(a.gs?.lines)[0] : null,
+      human: a.run_id.startsWith("human_"), // 人の回の印（playbook-reflect-server の run_id=not.like.human_* と同じ）
+      prevRunId: typeof a.prev === "string" && a.prev ? a.prev : null,
+    }));
+    const aliasEvidence = aliasEvidenceOf(aliasRuns, { canon: stationKeyOf, siteKey: siteKeyOf });
+    // 頁で全部読む（.limit(N) で黙って切らない・#1445 と同じ・上限の関所 supabase-limit-guard）。表がまだ無い・読めない時は null
+    const aliasRead = await fetchAllRowsResult<AliasRow>((a, b) => sb.from(SITE_STATION_ALIAS_TABLE).select("site, label, station, src, n, last_seen_at, is_current")
+      .order("id").range(a, b) as unknown as PromiseLike<PageResult<AliasRow>>, { label: SITE_STATION_ALIAS_TABLE });
+    const aliasTableRows = aliasRead.error ? null : (aliasRead.data ?? []);
+    // 表がまだ無い時は、コードの種（DDL と同じ8組）を表にある物として案を作る（種と同じ組を「書く案」に出さない）
+    const aliasPlan = aliasLearnPlanOf(aliasEvidence, aliasTableRows ?? CODE_SEED_ALIASES.map((x) => ({ site: x.site, label: x.label, station: x.station, src: "code_seed", is_current: true })), { canon: stationKeyOf });
+    const humanRuns = aliasRuns.filter((r) => r.human);
+    console.log(`\n⑦ 読み替えの表（#2022・${SITE_STATION_ALIAS_TABLE} ${aliasTableRows ? `${aliasTableRows.length}行` : "まだ無い・読めない"}）: コードの読み替え リアプロ ${aliasPairsOf(P.STATION_NAME_ALIASES).length}組・ITANDI ${aliasPairsOf(IT.ITANDI_STATION_ALIAS_MAP).length}組（種 ${CODE_SEED_ALIASES.length}）・30日の人の回 ${humanRuns.length}（スタッフが押した札あり ${humanRuns.filter((r) => (r.pressed ?? []).length).length}・前の回の印あり ${humanRuns.filter((r) => r.prevRunId).length}）`);
+    console.log(`  ${aliasPlanLine(aliasPlan, { mode: "dry", table: aliasTableRows ? aliasTableRows.length : null })}`);
+    for (const w of aliasPlan.write.slice(0, SHOW)) console.log(`  書く案 ${w.site}:${safeName(w.label)}→${w.station}（${w.src}・${w.n}回${w.line ? `・${w.line}` : ""}）`);
+    for (const u of aliasPlan.unsure.slice(0, SHOW)) console.log(`  迷う（書かない）${u.site}:${safeName(u.label)}→${u.stations.join("／")}（${{ once: "1回だけ", conflict: "同じ札に別の駅", table_other: "表の行と別の駅" }[u.why]}・${u.runs}回）`);
+    aliasDry = { plan: aliasPlan, tableRows: aliasTableRows, evidence: aliasEvidence.length };
+  } catch (e) {
+    console.error(`\n⑦ 読み替えの表（#2022）: 案を作れなかった（今の駅の学びは続ける）: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+  }
+
   const out = arg("json");
   if (out) {
     writeFileSync(out, JSON.stringify({
       at: new Date().toISOString(), counts: rows, closes, readsNowWait: readsNowWait.map((c) => c.cause_key),
       notServed: { total: notServed.length, bySource: bySrc, wordsAsStationNow: becomeStationNow.map(safeName), afterGuard: becomeStationAfter.map(safeName) },
       learn: { lineFix, typoFix, notPlace: notPlace.map(safeName), placeWords: placeWords.map(safeName), aliasRp },
+      alias: aliasDry ? { table: aliasDry.tableRows ? aliasDry.tableRows.length : null, evidence: aliasDry.evidence, write: aliasDry.plan.write, touch: aliasDry.plan.touch.length, unsure: aliasDry.plan.unsure, skip: aliasDry.plan.skip, over: aliasDry.plan.over } : null,
       unsure: Object.fromEntries(qByRoot),
       sure: { applyId, changes: plan.changes, held: plan.held, codeStale: plan.codeStale, already: plan.already, over: plan.over, max: plan.max, blocked: [...blocked], typoTableOnly: typoTableOnly.map((x) => ({ ...x, token: safeName(x.token) })) },
       classified: classified.map((c) => ({ cause_key: c.parsed.kind === "area_unresolved" && isNotPlaceWord(c.parsed.name) && BUILDING_HIDE.test(c.parsed.name) ? `${c.parsed.kind}:${c.parsed.site}:（物件名）` : c.cause_key, root: c.verdict.root, sure: c.verdict.sure, why: c.verdict.why, times: c.count_total, d7: c.count_7d, last: c.last_seen })),
@@ -375,6 +420,72 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(B
       console.log(`駅の学び（#1445）: 戻した ${restored.length}（${j.applyId}）・戻した物は次から自動で当てない`);
     }
     return;
+  }
+
+  // ── ⑦ 読み替えの表の戻す道（1つ）: --revert-alias=<id>（既定は案だけ・--yes で書く）。書いた行は is_current=false（消さない）・数を直した行は前の値へ ──
+  const revertAliasId = arg("revert-alias");
+  if (revertAliasId) {
+    const p = join(LDIR, `alias-${revertAliasId}.json`);
+    if (!existsSync(p)) { console.error(`控えが無い: ${p}`); process.exit(1); }
+    const j = JSON.parse(readFileSync(p, "utf8")) as { write?: Array<{ site: string; label: string; station: string; src: string }>; touch?: Array<{ site: string; label: string; station: string; before: { n: number | null; last_seen_at: string | null } }>; results?: Record<string, string> };
+    const ok = (k: string) => j.results?.[k] === "ok";
+    const ws = (j.write ?? []).filter((w) => ok(`write|${w.site}|${w.label}`)), ts = (j.touch ?? []).filter((t) => ok(`touch|${t.site}|${t.label}`));
+    console.log(`読み替えの表の戻す案（${revertAliasId}）: 書いた行を退役 ${ws.length}・数を前へ ${ts.length}${has("yes") ? "" : "（--yes で書く）"}`);
+    if (!has("yes")) return;
+    let done = 0;
+    for (const w of ws) {
+      const { data, error } = await sb.from(SITE_STATION_ALIAS_TABLE).update({ is_current: false, note: `revert:${revertAliasId}` }).eq("site", w.site).eq("label", w.label).eq("station", w.station).eq("src", w.src).eq("is_current", true).select("site");
+      if (error) console.error(`  戻せない ${w.site}:${w.label}: ${error.message.slice(0, 120)}`); else done += (data ?? []).length;
+    }
+    for (const t of ts) {
+      const { data, error } = await sb.from(SITE_STATION_ALIAS_TABLE).update({ n: t.before.n ?? 0, last_seen_at: t.before.last_seen_at }).eq("site", t.site).eq("label", t.label).eq("station", t.station).select("site");
+      if (error) console.error(`  戻せない ${t.site}:${t.label}: ${error.message.slice(0, 120)}`); else done += (data ?? []).length;
+    }
+    console.log(`読み替えの表（#2022）: 戻した ${done}（${revertAliasId}）`);
+    return;
+  }
+  // ── ⑦ 読み替えの表に書く（--apply-sure か --apply-alias・スイッチ SITE_STATION_ALIAS_LEARN が on・表が読める時だけ・既定は案と数だけ） ──
+  if ((has("apply-sure") || has("apply-alias")) && aliasDry) {
+    const { plan: aliasPlan, tableRows: aliasTableRows } = aliasDry;
+    try {
+      const learnOn = runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn(SITE_STATION_ALIAS_LEARN));
+      if ((process.env.STATION_LEARN_APPLY ?? "").trim().toLowerCase() === "off") console.log(`\n${aliasPlanLine(aliasPlan, { mode: "stopped" })}`);
+      else if (!learnOn) console.log(`\n${aliasPlanLine(aliasPlan, { mode: "off" })}`);
+      else if (!aliasTableRows) console.log(`\n${aliasPlanLine(aliasPlan, { mode: "no_table" })}`);
+      else {
+        mkdirSync(LDIR, { recursive: true });
+        let aliasId = applyIdOf(nowMs);
+        for (let i = 2; existsSync(join(LDIR, `alias-${aliasId}.json`)); i++) aliasId = `${applyIdOf(nowMs)}-${i}`;
+        const byKey = new Map(aliasTableRows.map((r) => [`${r.site}|${r.label}`, r] as const));
+        const touches = aliasPlan.touch.flatMap((t) => {
+          const b = byKey.get(`${t.site}|${t.label}`);
+          if (!b) return [];
+          const n = Math.max(Number(b.n ?? 0), t.n), lastMs = Math.max(Date.parse(String(b.last_seen_at ?? "")) || 0, Date.parse(t.last_seen_at) || 0);
+          if (n === Number(b.n ?? 0) && lastMs <= (Date.parse(String(b.last_seen_at ?? "")) || 0)) return [];
+          return [{ site: t.site, label: t.label, station: t.station, before: { n: b.n ?? null, last_seen_at: b.last_seen_at ?? null }, after: { n, last_seen_at: new Date(lastMs).toISOString() } }];
+        });
+        const aj = { at: nowIso, kind: "alias", aliasId, write: aliasPlan.write, touch: touches, results: {} as Record<string, string> };
+        const ajPath = join(LDIR, `alias-${aliasId}.json`);
+        const saveA = () => writeFileSync(ajPath, JSON.stringify(aj, null, 1));
+        saveA(); // 書く前に控える
+        let written = 0, touched = 0;
+        for (const w of aliasPlan.write) {
+          const { data, error } = await sb.from(SITE_STATION_ALIAS_TABLE).upsert(aliasInsertRowOf(w), { onConflict: "site,label", ignoreDuplicates: true }).select("site");
+          const r = error ? `error:${error.message.slice(0, 160)}` : (data ?? []).length ? "ok" : "skip:もう行があった";
+          aj.results[`write|${w.site}|${w.label}`] = r; saveA();
+          if (r === "ok") written++; else console.error(`  書かない ${w.site}:${w.label}: ${r}`);
+        }
+        for (const t of touches) {
+          const { data, error } = await sb.from(SITE_STATION_ALIAS_TABLE).update(t.after).eq("site", t.site).eq("label", t.label).eq("station", t.station).eq("is_current", true).select("site");
+          const r = error ? `error:${error.message.slice(0, 160)}` : (data ?? []).length ? "ok" : "skip:行が変わった";
+          aj.results[`touch|${t.site}|${t.label}`] = r; saveA();
+          if (r === "ok") touched++;
+        }
+        console.log(`\n${aliasPlanLine(aliasPlan, { mode: "apply", written, touched })}（控え alias-${aliasId}.json）`);
+      }
+    } catch (e) {
+      console.error(`\n⑦ 読み替えの表（#2022）: 書く所で落ちた（今の駅の学びは続ける・控えを見る）: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+    }
   }
 
   // ── 当てる: --apply-sure（--apply-close は閉じだけ）。既定は案だけ ──
