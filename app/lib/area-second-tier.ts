@@ -201,7 +201,7 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   }
   let from: AreaSecond["from"] = "order";
   // 1.5 駅と沿線の両方を書いた人はその沿線の駅（12/09 竹内さん・お客様が順を書いた時はそちら）
-  //   2026-12-27 統括役（customerOnly）は作らなかった → 2026-12-28 作業員W1（#2024 ①・竹内さん 12/28 14時台「サーバー側至急」・KB c5783a7b・a4fa6861）:
+  //   2026-12-27 統括役（customerOnly）は作らなかった → 2026-12-28 作業員W1（#2024 ①・竹内さん 12/28 14時台「サーバー側至急やっていって」・KB c5783a7b・a4fa6861）:
   //   沿線の駅（12/09 の決め）はお客様が「駅」と「沿線」を両方書いた言葉の第二＝customerOnly でも作る（段の origin は customer・withTierAreas）。
   //   推測の第二＝前後1駅（下の 2.）と「〜でなくても」で代わりの場所が無い時の前後1駅（上）は今まで通り customerOnly では作らない
   if (!ordered) {

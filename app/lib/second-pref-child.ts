@@ -17,7 +17,7 @@ import { secondaryProfileName } from "./secondary-profile";
 import { stagedOnGlobal } from "./staged-global";
 import { SECOND_PREF_LABEL, THIRD_PREF_LABEL } from "./second-pref-view";
 export { SECOND_PREF_LABEL, FIRST_PREF_LABEL, THIRD_PREF_LABEL } from "./second-pref-view";
-// 2026-12-28 作業員W1（#2024 ②③・竹内さん 12/28 14時台「サーバー側至急」・KB 442c1650／b85c5702／493462d9）:
+// 2026-12-28 作業員W1（#2024 ②③・竹内さん 12/28 14時台「サーバー側至急やっていって」・KB 442c1650／b85c5702／493462d9）:
 //   ② 「第二希望」と書いた人だけ（not_stated）をやめ、印 customer_only の第二の段は全部行にする（沿線の駅・〜も検討可・〜でも可・〜でも大丈夫・2つの額）。
 //      値は段の値（段が替えた項目）・替えていない項目は第一と同じ。根拠はお客様の幅の言葉のまま
 //   ③ お客様が「第三希望」と書いた段3も同じ形で子の行「○○（第三希望）」にする（profile_label 第三希望・親は第一希望の行・印 meta.rank 3）

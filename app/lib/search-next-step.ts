@@ -44,7 +44,7 @@ export function searchNextStepOn(env: Env = typeof process !== "undefined" ? pro
 }
 
 export type NextSite = "realpro" | "itandi";
-// 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台「第三希望の行も」KB b85c5702）: 第三希望（third）を足す。
+// 2026-12-28 作業員W1（#2024 ③・竹内さん 12/28 14時台の答え「第三希望の行も作る」（問い dbdf3942）・KB b85c5702）: 第三希望（third）を足す。
 //   ⚠ 第三希望へ進む決まりは統括役の読み・竹内さんに確かめ中: AIX（自動）は第一＋第二の送れる物件（同じ部屋は1つ）が5件未満の時だけ第三へ・
 //   数が分からない時は進まない（0件と数えない・要確認）・止めている第三希望（hold）は探さずに次のお客さん。AIX（選択）は選んだ項目だけ
 export type PrefSide = "first" | "second" | "third";
