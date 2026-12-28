@@ -99,6 +99,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "全部の記録の表（exam-cache/full-record/turns.jsonl・#1682）", args: ["scripts/full-record-turns.ts"], timeoutMin: 25 },
     { name: "作戦の表の読み出し（exam-cache/strategy-table/summary.json・朝の1行・#1681）", args: ["scripts/strategy-table-readout.ts"], timeoutMin: 3 },
     { name: "駅ごとの元の数（9/1〜の照らし・竹内さん本人の番は過去の LINE を見る・11/29）", args: ["scripts/audit-route-progress-takeuchi.ts", "--since=2026-09-01", "--max-conv=400", "--first-move", `--json=${jsonPath}`], timeoutMin: 40 },
+    // 2026-12-28 作業員W2（台帳 #2002 (a)・統括役 12/28 13時台「晩の json と quality_daily route:map_followup の1行」・W1 と合わせた形「あなたの段を私の map-tree-build の前に」）:
+    //   地図の木の追客の枝（お客様が黙った時・全部の記録の表の追客の番から 駅:（黙った時） → 黙った段 → 一手 → 次の駅・LLM 0・DB は読まない・書くのは JST 22〜8時と
+    //   同じ晩の記録の時だけ）。全部の記録の表の後（同じ晩の表で作る）・W1 の地図の木（同じ晩に exam-cache/map-tree/followup.json を読んで表 map_tree_nodes に入れる）の前。
+    //   駅の想定の表と地図の木の並び（設計知見を葉に結ぶ → 駅の想定の表 → 地図の木）を崩さないよう、その前の 60日の照らしのすぐ後に置く
+    { name: "地図の木の追客の枝（exam-cache/map-tree/followup.json・quality_daily route:map_followup・#2002 (a)）", args: ["scripts/map-followup-build.ts", "--write"], timeoutMin: 5 },
     // 2026-12-26 作業員W1（統括役の OK 12/26「strategy-kb-link を晩の鎖に入れる → OK。DB は軽い読みだけ・LLM 0 の時に限ります」・#1763 の候補）:
     //   設計知見（現行 P0〜P2 の題・札・段＋当たった行の本文）と第2の竹内の考えの id を作戦の表の葉に結ぶ（LLM 0・費用0）。kb-links.json は7日で古くなり、
     //   試験の輪（exam-fix-loop の束の考えの id・map_hole）が古い結びを読んでいた。作戦の表の読み出しと地図の監査（60日の照らし）の後・試験の輪の前＝同じ晩の葉で結んだ物を輪が読む

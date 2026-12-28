@@ -39,7 +39,8 @@ const D_SIDE_STEPS = ["aix-suggestion-triage", "audit-exam-unusable", "audit-exa
 const F_SIDE_STEPS = ["root-cause-diff"];
 // 2026-12-24 作業員W2（#1623・試験の考え方の正本の原則2・3・4 の数の元）: 問題の目録とつなぎ・近さの選びの記録・退役の見張り（決めと正解の点検のすぐ前）
 const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "scripts/exam-problem-decisions.ts", /* 2026-12-24 作業員W2（#1644・古い決め打ちとブレインの毎晩の表・読むだけ＋quality_daily と台帳の候補・他の仕事の json を読まない） */ "scripts/audit-rule-vs-brain.ts",
-  /* 2026-12-26 作業員W2（#1835・#1887 で1本に: 問題集の考えの欄と spec の欄の写し・並びと LLM 0 は scripts/lib/__tests__/exam-problem-thoughts.test.ts・problem-field-reach.test.ts） */ "scripts/exam-problem-fields.ts"];
+  /* 2026-12-26 作業員W2（#1835・#1887 で1本に: 問題集の考えの欄と spec の欄の写し・並びと LLM 0 は scripts/lib/__tests__/exam-problem-thoughts.test.ts・problem-field-reach.test.ts） */ "scripts/exam-problem-fields.ts",
+  /* 2026-12-28 作業員W2（#2002 (a)・地図の木の追客の枝・60日の照らしのすぐ後・W1 の地図の木の前・下の自分の試験で見る） */ "scripts/map-followup-build.ts"];
 // 2026-12-25 作業員W1: 並びの確かめの外（決まった位置は下の自分の試験で見る）。書き手の札（#1649・12/24 夜に足した時にここへ入れ忘れ、下の「順」の試験が 12/24 夜から落ちていた）と、
 //   全部の記録の表 → 作戦の表の読み出し（#1682／#1681・地図の監査の前）
 //   全部の試験の晩の回し（#1709 ②・晩の一番後）
@@ -223,6 +224,18 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
 { // 2026-12-28 作業員W1（台帳 #2004）: 地図の木＝毎晩1本・--write（DB の写し --rows を渡さない）・全部の記録の表の後・駅の想定の表のすぐ後・上限 5分以下・LLM 0
   const xs = nightZeroCostSteps("x.json", { env: {} }); const S = "scripts/map-tree-build.ts"; const at = xs.findIndex((x) => x.args[0] === S);
   t("#2004: 地図の木は毎晩1本・--write・写しを渡さない・全部の記録の表の後・駅の想定の表のすぐ後・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === S).length === 1 && xs[at].args.includes("--write") && !xs[at].args.some((a) => a.startsWith("--rows=") || a.startsWith("--out=")) && at > xs.findIndex((x) => x.args[0] === "scripts/full-record-turns.ts") && xs[at - 1].args[0] === "scripts/station-expect-build.ts" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5, at);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const r = llmReachOf(S, read, has, LLM_REACH_SAFE);
+  t(`${S}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(S) && r.files > 1 && r.hits.length === 0, r.hits);
+}
+{ // 2026-12-28 作業員W2（台帳 #2002 (a)）: 地図の木の追客の枝＝毎晩1本・--write（--out・--dir を渡さない）・全部の記録の表の後・W1 の地図の木（同じ晩に followup.json を読む）の前・
+  //   設計知見を葉に結ぶ → 駅の想定の表 → 地図の木 の並びを崩さない（60日の照らしのすぐ後）・上限 5分以下・LLM 0
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const S = "scripts/map-followup-build.ts"; const at = xs.findIndex((x) => x.args[0] === S);
+  const i = (f: string) => xs.findIndex((x) => x.args[0] === f);
+  t("#2002 (a): 追客の枝は毎晩1本・--write・--out も --dir も無し・全部の記録の表の後・W1 の地図の木の前・60日の照らしのすぐ後・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === S).length === 1 && xs[at].args.includes("--write") && !xs[at].args.some((a) => a.startsWith("--out=") || a.startsWith("--dir=")) && at > i("scripts/full-record-turns.ts") && at < i("scripts/map-tree-build.ts") && xs[at - 1].args[0] === "scripts/audit-route-progress-takeuchi.ts" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5, at);
+  t("#2002 (a): 入れても 葉に結ぶ → 駅の想定の表 → 地図の木 のすぐ後ろの並びは同じ", xs[i("scripts/station-expect-build.ts") - 1].args[0] === "scripts/strategy-kb-link.ts" && xs[i("scripts/map-tree-build.ts") - 1].args[0] === "scripts/station-expect-build.ts");
   const ROOT = join(__dirname, "..", "..", "..");
   const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
   const has = (p: string) => existsSync(join(ROOT, p));
