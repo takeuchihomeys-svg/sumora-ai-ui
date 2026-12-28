@@ -11,12 +11,16 @@ import { liveSituationV2 } from "@/app/lib/conductor-focus-server";
 import { nearAnatomyOn, nearAnatomyMajority, nearAnatomyLine, turnAnatomyOf } from "@/app/lib/turn-anatomy-fields";
 import { nearOpinion, nearOpinionLine, nearOpinionReadLine, isPromiseText, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "@/app/lib/conductor-near-opinion";
 import { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
+// 2026-12-28 作業員W2（#1890 A・B）: 地図の鍵（引く数 80・線 0.3・行の駅と細かい状態の列・受け取りで並べ替え）と、今の番の細かい状態の速い読み手（裏で・記録だけ）
+import { nearMapReadMode, nearTextHitsOf, NEAR_MAP_BAND, NEAR_MAP_FETCH, type NearMapHit, type NearMapMode, type NearMapPack } from "@/app/lib/near-map-key";
+import { nearSubReadOn } from "@/app/lib/near-sub-read";
 // 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
 export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
 // 2026-12-26 作業員W1（#1789・記録だけ）: 読みと時計の先に終えた側（trace.end）。brain-core の時計も同じ import の行で受け取って clock を書く（言葉は app/lib/near-opinion-end.ts）
 export { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
 
-export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: number };
+/** map（#1890）: 地図の段（NEAR_MAP_KEY_RECORD／NEAR_MAP_KEY）の時だけ。受け取り（near-map-key.nearOpinionAtTake）が並べ替えに使う行と列（off は付けない＝今と同じ） */
+export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: number; map?: NearMapPack };
 
 /**
  * 2026-11-15 作業員H（統括役の頼み 5・nop9o-1 の時間切れ）: match_conductor_focus の RPC そのものは 18ms（1,150行・EXPLAIN）・手元から 130〜180ms。
@@ -29,12 +33,21 @@ export type NearOpinionResult = { op: NearOpinion | null; line: string; inBand: 
 export const nearOpinionParallelOn = (env: Record<string, string | undefined> = process.env): boolean => (env.NEAR_OPINION_PARALLEL ?? "").trim().toLowerCase() !== "off";
 /** end（#1789）: 読みが終えた時に先に終えた側を書く（ok＝答えを返した・cut〜err＝空で返した理由）。時計は brain-core が clock を書く。先に書いた方が残る */
 /** read（#1793）: 意見を返す時だけ、読む側の1行（conductor-near-opinion.nearOpinionReadLine）。brain-core が時計より先に終えた番だけ meta.near_opinion_line に写す（near-opinion-line.nearOpinionLineForMeta） */
-export type NearOpinionTrace = { stage: string; ms: Record<string, number>; end?: string; read?: string };
+/** mapMode・tookMs（#1890・記録だけ）: 地図の段（読みの初めに1回）と、読みが返すまでの ms（空・例外でも書く・時計の後に終えた時も書く）。受け取りのログの1行が読む */
+export type NearOpinionTrace = { stage: string; ms: Record<string, number>; end?: string; read?: string; mapMode?: NearMapMode; tookMs?: number };
 
-/** minShare: 既定 0.8（入口の意見の線）。作業員5の 294（予算と止め時）は 0.65 等を渡して使う */
+/** minShare: 既定 0.8（入口の意見の線）。作業員5の 294（予算と止め時）は 0.65 等を渡して使う
+ *  2026-12-28 作業員W2（#1890）: 地図の段（near-map-key.nearMapReadMode）は初めに1回だけ読み trace.mapMode に・返すまでの ms は trace.tookMs に（答えは変えない） */
 export async function nearOpinionForTurn(sb: SupabaseClient, o: {
   conversationId: string; propertyCustomerId: string | null; turnAt: string; scene: string; customerTurn: string; minShare?: number;
 }, trace?: NearOpinionTrace): Promise<NearOpinionResult | null> {
+  const t0 = Date.now();
+  const mapMode: NearMapMode = (() => { try { return nearMapReadMode(); } catch { return "off"; } })();
+  if (trace) trace.mapMode = mapMode;
+  try { return await nearOpinionForTurnBody(sb, o, trace, mapMode, t0); } finally { if (trace) trace.tookMs = Date.now() - t0; }
+}
+
+async function nearOpinionForTurnBody(sb: SupabaseClient, o: Parameters<typeof nearOpinionForTurn>[1], trace: NearOpinionTrace | undefined, mapMode: NearMapMode, t0: number): Promise<NearOpinionResult | null> {
   let tMark = Date.now();
   const mark = (stage: string) => { if (!trace) return; const n = Date.now(); trace.ms[trace.stage] = n - tMark; trace.stage = stage; tMark = n; };
   if (trace) trace.stage = "situation";
@@ -44,18 +57,56 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     const sitNote: { why?: "cut" | "sit" } = {};
     const situationV2 = await liveSituationV2(sb, { conversationId: o.conversationId, turnAt: o.turnAt, scene: o.scene, customerTurn: o.customerTurn }, sitNote);
     if (!situationV2) { markNearOpinionEnd(trace, sitNote.why ?? "sit"); return null; }
+    // #1890 B（NEAR_SUB_READ・既定 off・記録だけ）: 今の番の細かい状態の速い読み手を裏で始める（待たない・この読みの答えと時間は変えない・決まりは near-sub-read.ts）
+    try { if (nearSubReadOn()) void import("@/app/lib/near-sub-read-server").then((m) => m.startNearSubRead({ conversationId: o.conversationId, turnAt: o.turnAt, situationV2, customerTurn: o.customerTurn, startedAtMs: t0 })).catch(() => { /* 記録だけ */ }); } catch { /* 記録だけ */ }
     mark("embedding");
     const emb = await generateEmbedding(situationV2);
     if (!emb) { markNearOpinionEnd(trace, "emb"); return null; }
     mark("rpc");
+    // #1890: 地図の段（記録だけ／使う）は 80件・線 0.3 で引く（文の側は線 0.2 の頭 40件＝今の答えと同じ・near-map-key.nearTextHitsOf）。off は今まで通り
     const { data, error } = await sb.rpc("match_conductor_focus", {
       query_embedding: JSON.stringify(emb), p_before: o.turnAt, p_exclude_conv: o.conversationId, p_exclude_pc: o.propertyCustomerId,
-      match_count: 40, max_distance: NEAR_OPINION_BAND, p_writer: "takeuchi",
+      match_count: mapMode === "off" ? 40 : NEAR_MAP_FETCH, max_distance: mapMode === "off" ? NEAR_OPINION_BAND : NEAR_MAP_BAND, p_writer: "takeuchi",
     });
     if (error || !data) { markNearOpinionEnd(trace, "rpc"); return null; }
-    const hits = data as Array<{ source_key: string; distance: number; turn_at?: string | null; focus?: string | null; actual: { route?: string; aix?: string | null; picker?: string | null } | null }>;
-    if (!hits.length) { markNearOpinionEnd(trace, "ok"); return { op: null, line: "", inBand: 0 }; }
+    const hitsAll = data as Array<{ source_key: string; distance: number; turn_at?: string | null; focus?: string | null; actual: { route?: string; aix?: string | null; picker?: string | null } | null }>;
+    const hits = mapMode === "off" ? hitsAll : nearTextHitsOf(hitsAll);
     const tNow = Date.parse(o.turnAt);
+    // #1890: 地図の段だけ、線 0.3 の行の駅・細かい状態・状況の文を1回で読み始める（下の読みと同時・待つのは返す直前の done）
+    const mapRows0 = mapMode === "off" ? [] : nearOpinionRows(hitsAll, tNow);
+    const mapColsP = mapMode === "off" ? null : nearMapColsRead(sb, mapRows0.map((h) => h.source_key));
+    let textRows: NearTurnRow[] = [];
+    let anatomyLine = "";
+    let exemplarText: { key: string; text: string } | null = null;
+    // off: 今まで通り ok を書いて返す。地図の段: 列の読みを待ち、行に駅と細かい状態を付けて map に入れてから ok（時計が先なら残らない＝受け取りは時間切れ）
+    const withMap = async (res: NearOpinionResult): Promise<NearOpinionResult> => {
+      let out: NearOpinionResult = res;
+      try {
+        mark("map_wait");
+        const cols = await mapColsP;
+        mark("done");
+        const focusOf = new Map(textRows.map((r) => [r.key, r.focus ?? null] as const));
+        const sitOfText = new Map(textRows.map((r) => [r.key, r.situation ?? null] as const));
+        const mapHits: NearMapHit[] = mapRows0.map((h) => {
+          const c = cols?.get(h.source_key);
+          return {
+            key: h.source_key, distance: h.distance, route: h.actual!.route as "aix" | "reply", aix: h.actual?.aix ?? null, picker: h.actual?.picker ?? null,
+            situation: c?.situation ?? sitOfText.get(h.source_key) ?? null,
+            focus: focusOf.has(h.source_key) ? focusOf.get(h.source_key) ?? null : h.focus ?? null, // 線 0.2 の番は約束の文の読みの後の重点
+            node: c?.node ?? null, sub: c?.sub ?? null,
+          };
+        });
+        const colsOk = !!cols && (mapRows0.length === 0 || cols.size > 0);
+        out = { ...res, map: { mode: mapMode === "use" ? "use" : "record", hits: mapHits, colsOk, exemplarText, anatomyLine, minShare: o.minShare ?? NEAR_OPINION_MIN_SHARE } };
+      } catch { out = res; }
+      markNearOpinionEnd(trace, "ok");
+      return out;
+    };
+    const done = (res: NearOpinionResult): NearOpinionResult | Promise<NearOpinionResult> => {
+      if (!mapColsP) { markNearOpinionEnd(trace, "ok"); return res; }
+      return withMap(res);
+    };
+    if (!hits.length) return done({ op: null, line: "", inBand: 0 });
     const rows0 = nearOpinionRows(hits, tNow);
     mark("meta");
     // NEAR_OPINION_PARALLEL=on: 近い返信の文の読み（下の replyIds と同じ物・同じ URL）を状況の文の読みと同時に始める
@@ -67,10 +118,10 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     mark("reply_texts");
     const sitOf = new Map(((meta ?? []) as Array<{ source_key: string; situation: string | null }>).map((m) => [m.source_key, m.situation]));
     const rows: NearTurnRow[] = rows0.map((h) => ({ key: h.source_key, distance: h.distance, route: h.actual!.route as "aix" | "reply", aix: h.actual?.aix ?? null, picker: h.actual?.picker ?? null, situation: sitOf.get(h.source_key) ?? null, focus: h.focus ?? null }));
+    textRows = rows; // #1890: 地図の段の行に重点（約束の文の読みの後）と状況の文を写す（同じ物を指す）
     // 2026-11-07 統括役の決め (a): 重点（focus）は「ピックアップしてお送り」の約束の文を propose に分けていた（nop4-on）。
     //   返信の番は、竹内さんの実際の最初の文が約束の形（探してお送り・確認させて頂きます・作成しお送り）なら約束（promise_make）として数える
     // 2026-11-12 作業員23（根C・CONDUCTOR_NEAR_ANATOMY=on の時だけ・既定 off）: 同じ近い返信の番の文から、誘導先・継続の約束・期日・締め・推す点の多数派（文は渡さない・種類と割合だけ）
-    let anatomyLine = "";
     try {
       const replyIds = replyIdsOf(rows);
       if (replyIds.length) {
@@ -86,7 +137,7 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     } catch { /* 読めなければ重点のまま */ }
     mark("exemplar");
     const op = nearOpinion(rows, { minShare: o.minShare ?? NEAR_OPINION_MIN_SHARE });
-    if (!op) { mark("done"); markNearOpinionEnd(trace, "ok"); return { op: null, line: "", inBand: rows.length }; }
+    if (!op) { mark("done"); return done({ op: null, line: "", inBand: rows.length }); }
     // 一番近い同じ一手の番の、竹内さんの実際の最初の文（伏せる: その会話の表示名・連絡先）
     let tText: string | null = null;
     try {
@@ -116,8 +167,8 @@ export async function nearOpinionForTurn(sb: SupabaseClient, o: {
     const res: NearOpinionResult = { op, line: anatomyLine && op.move === "返信" && line0 ? `${line0}\n${anatomyLine}` : line0, inBand: rows.length };
     // #1793: 読む側の1行（他のお客様の言葉なし）を trace に。作れない時は諦める（ここで投げるとブレインの材料の1行まで落ちる）
     try { if (trace && res.line) trace.read = nearOpinionReadLine(op); } catch { /* 読む側の1行だけ無し */ }
-    markNearOpinionEnd(trace, "ok"); // 返す値を作り終えてから（作る途中の例外は下の err）
-    return res;
+    if (tText) exemplarText = { key: op.exemplar.key, text: tText }; // #1890: 並べ替えた手本が同じ番の時だけ受け取りが使う
+    return done(res); // 返す値を作り終えてから ok（作る途中の例外は下の err）。地図の段は列の読みを待ってから ok
   } catch {
     markNearOpinionEnd(trace, "err");
     return null;
@@ -131,4 +182,17 @@ export function nearOpinionRows<T extends { turn_at?: string | null; actual: { r
 /** 近い番の状況の文の読み（問い合わせの形を1か所に・台本と同じ URL になる） */
 export function turnMetaQuery(sb: SupabaseClient, keys: ReadonlyArray<string>) {
   return sb.from("conductor_turn_vectors").select("source_key, situation").in("source_key", [...keys]);
+}
+/** #1890 地図の鍵の列の読み（線 0.3 の行の駅・細かい状態・状況の文・80件まで1回）。形は1か所（試験の写しの台本 exam-near-followups が同じ URL で先に控える） */
+export function nearMapColsQuery(sb: SupabaseClient, keys: ReadonlyArray<string>) {
+  return sb.from("conductor_turn_vectors").select("source_key, route_node, route_substate, situation").in("source_key", [...keys]);
+}
+/** 列を鍵で（読めない・誤りは null＝受け取りは今の答えのまま・投げない） */
+async function nearMapColsRead(sb: SupabaseClient, keys: ReadonlyArray<string>): Promise<Map<string, { node: string | null; sub: string | null; situation: string | null }> | null> {
+  if (!keys.length) return new Map();
+  try {
+    const { data, error } = await nearMapColsQuery(sb, keys);
+    if (error || !data) return null;
+    return new Map((data as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null }>).map((r) => [r.source_key, { node: r.route_node ?? null, sub: r.route_substate ?? null, situation: r.situation ?? null }]));
+  } catch { return null; }
 }

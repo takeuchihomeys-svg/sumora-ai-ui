@@ -143,7 +143,9 @@ export function reduceKeyedBody(name: string, text: string, situations: Readonly
     const act = a ? { aix: a.aix ?? null, route: a.route ?? null, shape: a.shape ?? null, picker: typeof a.picker === "string" && /^[a-z_]{1,40}$/.test(a.picker) ? a.picker : null } : null;
     if (name === "match_conductor_focus" || name === "match_conductor_turns") return { source_key: r.source_key ?? null, scene: r.scene ?? null, focus: r.focus ?? null, distance: r.distance ?? null, turn_at: r.turn_at ?? null, actual: act };
     if (name === "takeuchi_compose_examples") return { message_id: r.message_id ?? null, keep: r.keep === true ? true : r.keep === false ? false : null };
-    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), situation: k && situations[k] ? situations[k] : null }; }
+    // 2026-12-28 作業員W2（#1890 地図の鍵）: 駅・細かい状態（route_node・route_substate）は決まった id だけ残す（本文ではない）。読みに無い欄は足さない＝今の控えは1字も変わらない
+    const idOf = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,40}$/.test(v) ? v : null);
+    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), ...("route_node" in r ? { route_node: idOf(r.route_node) } : {}), ...("route_substate" in r ? { route_substate: idOf(r.route_substate) } : {}), situation: k && situations[k] ? situations[k] : null }; }
     return {};
   };
   return JSON.stringify(rows.map((r) => pick((r ?? {}) as Record<string, unknown>)));
