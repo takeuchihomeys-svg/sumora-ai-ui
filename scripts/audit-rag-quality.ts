@@ -35,7 +35,7 @@ import { stageOn, type RolloutOverride, type Stage } from "../app/lib/rollout";
 import {
   RAG_NAMES, RAG_QUALITY_SPECS, aixExamplesQueryOf, brainKnowledgeQueryOf, lastStaffTextOfDesc, ragAggLine, ragAggOf, ragAtTimeOf, ragCallsHourOf, ragDot,
   ragFallLinesOf, ragKnowledgeListsOf, ragMetaSplitOf, ragMirrorOverlapOf, ragPoolGoldOf, ragPrevDecisionOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf,
-  ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided, writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
+  ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided, ragWatchBucketOf, ragWatchKnOf, writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
   type RagAgg, type RagConvMsg, type RagDecision, type RagItem, type RagName, type RagTurnScore,
 } from "./lib/rag-quality";
 
@@ -66,6 +66,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const EMBED_PRICE_PER_M = 0.02; // text-embedding-3-small（design-knowledge-rag-server と同じ）
 const STATE_FILTER_SWITCH = "BRAIN_RAG_STATE_FILTER";
 const STATE_FILTER_DEFAULT: Stage = { kind: "all" }; // brain-rag-state-filter の stagedOn の既定（源の試験で止める）
+const t0Run = Date.now();
 const msOf = (s: string | null | undefined): number | null => { const v = s ? Date.parse(s) : Number.NaN; return Number.isFinite(v) ? v : null; };
 
 // ─── 埋め込み（伏せ字→2000字＝knowledge-utils.generateEmbedding と同じ入力・控えはメモリの中だけ） ─────────────
@@ -158,10 +159,10 @@ const knConvOf = (id: string): string | null => { const src = knSrc.get(id); ret
 
 // ─── 番の入れ物 ─────────────
 type TurnRow = { source_key: string; conversation_id: string; turn_at: string; stage: string | null; act_kind: string | null; aix_type: string | null; gid: string | null; gat: string | null };
-type WatchRow = { customer_turn_at: string; kn: unknown; rn: unknown };
+type WatchRow = { customer_turn_at: string; kn: unknown; rn: unknown; ly: string | null };
 type Job = {
   at: string; sendAtMs: number; meta: boolean; conv: string; stateKnown: boolean; filterOn: boolean; brainStatus: string;
-  watchIds: string[] | null; watchN: number | null;
+  watchIds: string[] | null; watchN: number | null; watchLayer: string | null;
   kn: { query: string; gold: string; boost: string | null } | null; knWhy: RagTurnScore | null;
   re: { query: string; gold: string; states: string[] } | null; reWhy: RagTurnScore | null;
   ax: { query: string; gold: string; action: string | null } | null; axWhy: RagTurnScore | null;
@@ -171,10 +172,13 @@ const items: Record<RagName, Kept[]> = { knowledge: [], reply_examples: [], aix_
 const itemsAt: Record<RagName, Kept[]> = { knowledge: [], reply_examples: [], aix_examples: [] };
 const itemsAlt: Kept[] = [];
 const side = {
-  turnsRead: 0, testSkipped: 0, noSend: 0, convs: 0, stateAssumed: 0, prevMeta: 0, tpoActionMatters: 0, poolNoEmbed: 0, convReadErr: 0, oracleStateFiltered: 0,
+  turnsRead: 0, testSkipped: 0, noSend: 0, convs: 0, stateAssumed: 0, prevMeta: 0, tpoActionMatters: 0, convReadErr: 0, oracleStateFiltered: 0,
+  poolNoEmbed: { reply_examples: 0, aix_examples: 0 } as Record<"reply_examples" | "aix_examples", number>,
   filterOnTurns: 0, filterOffTurns: 0, knLinked: 0, knRows: 0,
   applicable: { knowledge: 0, reply_examples: 0, aix_examples: 0 } as Record<RagName, number>,
-  watch: { turns: 0, withIds: 0, used: 0, overlap: 0, n12: 0, n30: 0, nOther: 0 },
+  watch: { turns: 0, withIds: 0, used: 0, overlap: 0, n12: 0, n30: 0, nOther: 0, filterDiff: 0, recentTurns: 0, recentFilterDiff: 0 },
+  /** 見張りで読んだ本番の引き方の組ごと（fresh-off・fresh-on・combined-off・combined-on・unknown）: 番・写せた番・本番が入れた本数・写しの中にある本数 */
+  watchBy: {} as Record<string, { turns: number; recent: number; mirrored: number; used: number; overlap: number }>,
 };
 const push = (list: Kept[], j: Job, score: RagTurnScore) => list.push({ at: j.at, meta: j.meta, score, known: j.stateKnown });
 
@@ -224,7 +228,7 @@ async function runBatch(jobs: Job[]): Promise<void> {
     if (!rows || !g) return ragUndecided("rpc_error");
     let pool = rows.map((r) => {
       const id = String(r.id), e = exEmb.get(id) ?? null;
-      if (!e && !atTime) side.poolNoEmbed++;
+      if (!e && !atTime) side.poolNoEmbed[name]++;
       return { id, sim: Number(r.similarity), conv: exConv.get(id) ?? null, atMs: exAt.get(id) ?? null, gold: e ? ragDot(e, g) : null };
     });
     if (atTime) pool = ragAtTimeOf(pool, j.sendAtMs);
@@ -242,15 +246,30 @@ async function runBatch(jobs: Job[]): Promise<void> {
           const l = ragKnowledgeListsOf({ prodRows: atTime ? ragAtTimeOf(kp, j.sendAtMs) : kp, goldRows: atTime ? ragAtTimeOf(kg, j.sendAtMs) : kg, convStatus: j.brainStatus, filterOn });
           return { l, s: ragTurnScoreOf({ prod: l.prod, gold: l.gold, convId: j.conv, k: spK.k, line: spK.line, leak: spK.leak }) };
         };
-        const main = sc(j.filterOn, false);
+        const main = sc(j.filterOn, false), atT = sc(j.filterOn, true);
         if (main.l.oracleFiltered) side.oracleStateFiltered++;
         push(items.knowledge, j, main.s);
-        push(itemsAt.knowledge, j, sc(j.filterOn, true).s);
+        push(itemsAt.knowledge, j, atT.s);
         push(itemsAlt, j, sc(!j.filterOn, false).s);
-        // 本番の写しの当たり（漏れの守りの前の写しの上位12 と、本番が材料に入れた id）
+        // 本番の写しの当たり（漏れの守りの前・その時にあった行だけの写しの上位12 と、本番が材料に入れた id）。
+        //   本番は材料に入れる前に 0.55 の線・AIX の段の行を先に・上位8 に絞る＝入れた id は本番の上位の中の物＝写しが本番と同じなら重なりは 100% に近い
         if (j.watchIds) {
-          const m = ragMirrorOverlapOf(main.l.prod.map((r) => r.id), j.watchIds, spK.k);
-          if (m) { side.watch.withIds++; side.watch.used += m.used; side.watch.overlap += m.overlap; }
+          const m = ragMirrorOverlapOf(atT.l.prod.map((r) => r.id), j.watchIds, spK.k);
+          if (m) {
+            side.watch.withIds++; side.watch.used += m.used; side.watch.overlap += m.overlap;
+            // 見張りの材料（層・RPC の行数）で本番のその番の引き方を読み、同じ引き方の写しで重なりを数え直す（段階の絞りが写しの前提と違う番も数える）
+            const wk = ragWatchKnOf(j.watchLayer, j.watchN, spK.fetch);
+            const key = ragWatchBucketOf(wk);
+            const b = side.watchBy[key] ?? (side.watchBy[key] = { turns: 0, recent: 0, mirrored: 0, used: 0, overlap: 0 });
+            const recent = j.sendAtMs >= t0Run - 7 * 86_400_000;
+            b.turns++; if (recent) { b.recent++; side.watch.recentTurns++; }
+            if (wk && wk.filterOn !== j.filterOn) { side.watch.filterDiff++; if (recent) side.watch.recentFilterDiff++; }
+            if (wk && wk.mirrorable) {
+              const l2 = ragKnowledgeListsOf({ prodRows: ragAtTimeOf(kp, j.sendAtMs), goldRows: [], convStatus: j.brainStatus, filterOn: wk.filterOn });
+              const m2 = ragMirrorOverlapOf(l2.prod.map((r) => r.id), j.watchIds, wk.keep);
+              if (m2) { b.mirrored++; b.used += m2.used; b.overlap += m2.overlap; }
+            }
+          }
         }
       }
     }
@@ -281,14 +300,14 @@ async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: str
     );
     decs = rows.map((d) => ({ id: String(d.id), atMs: Date.parse(d.created_at), intent: d.gi ?? null, emo: d.ge ?? null })).filter((d) => Number.isFinite(d.atMs)).sort((x, y) => x.atMs - y.atMs);
   } catch { /* 判断の記録が読めない会話は前回の AIX-META なしで読む（数は prevMeta に出る） */ }
-  let watch: Array<{ atMs: number; ids: string[] | null; n: number | null }> = [];
+  let watch: Array<{ atMs: number; ids: string[] | null; n: number | null; layer: string | null }> = [];
   try {
     const rows = await fetchAllRows<WatchRow>(
-      (a, b) => sb.from("line_watch_turns").select("customer_turn_at, kn:materials->brain->knIds->ids, rn:materials->brain->rag->knowledge->n").eq("conversation_id", conv)
+      (a, b) => sb.from("line_watch_turns").select("customer_turn_at, kn:materials->brain->knIds->ids, rn:materials->brain->rag->knowledge->n, ly:materials->brain->blocks->>layer").eq("conversation_id", conv)
         .order("customer_turn_at").range(a, b),
       { label: "line_watch_turns" },
     );
-    watch = rows.map((w) => ({ atMs: Date.parse(w.customer_turn_at), ids: Array.isArray(w.kn) ? (w.kn as unknown[]).map((x) => String(x)) : null, n: typeof w.rn === "number" ? w.rn : null }))
+    watch = rows.map((w) => ({ atMs: Date.parse(w.customer_turn_at), ids: Array.isArray(w.kn) ? (w.kn as unknown[]).map((x) => String(x)) : null, n: typeof w.rn === "number" ? w.rn : null, layer: typeof w.ly === "string" ? w.ly : null }))
       .filter((w) => Number.isFinite(w.atMs));
   } catch { /* 見張りの材料が読めない会話は写しの当たりを数えない */ }
   const out: Job[] = [];
@@ -316,7 +335,7 @@ async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: str
     const w = [...watch].reverse().find((x) => x.atMs >= tAt - 120_000 && x.atMs <= inp.sendAtMs) ?? null;
     if (w) { side.watch.turns++; if (w.n === 12) side.watch.n12++; else if (w.n === 30) side.watch.n30++; else if (w.n !== null) side.watch.nOther++; }
     const j: Job = {
-      at: t.turn_at, sendAtMs: inp.sendAtMs, meta: !!t.gid, conv, stateKnown: known, filterOn, brainStatus, watchIds: w?.ids ?? null, watchN: w?.n ?? null,
+      at: t.turn_at, sendAtMs: inp.sendAtMs, meta: !!t.gid, conv, stateKnown: known, filterOn, brainStatus, watchIds: w?.ids ?? null, watchN: w?.n ?? null, watchLayer: w?.layer ?? null,
       kn: null, knWhy: null, re: null, reWhy: null, ax: null, axWhy: null,
     };
     if (replyApplies) {
@@ -402,9 +421,11 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
       Object.assign(extra, {
         state_filter: { src: filterSrc, on_turns: side.filterOnTurns, off_turns: side.filterOffTurns, oracle_filtered: side.oracleStateFiltered, flipped: { decided: alt.decided, hit: alt.hit, rate: rate3(alt) } },
         tpo_action_matters: side.tpoActionMatters, prev_meta_turns: side.prevMeta, leak_linked_rows: side.knRows ? Math.round((side.knLinked / side.knRows) * 1000) / 1000 : null,
-        mirror: { watch_turns: side.watch.turns, with_ids: side.watch.withIds, used: side.watch.used, overlap: side.watch.overlap, n12: side.watch.n12, n30: side.watch.n30, n_other: side.watch.nOther },
+        mirror: { watch_turns: side.watch.turns, with_ids: side.watch.withIds, used: side.watch.used, overlap: side.watch.overlap, rate: side.watch.used ? Math.round((side.watch.overlap / side.watch.used) * 1000) / 1000 : null, n12: side.watch.n12, n30: side.watch.n30, n_other: side.watch.nOther,
+          filter_diff: side.watch.filterDiff, recent7d: { turns: side.watch.recentTurns, filter_diff: side.watch.recentFilterDiff },
+          by_watch: Object.fromEntries(Object.entries(side.watchBy).map(([k, b]) => [k, { ...b, rate: b.used ? Math.round((b.overlap / b.used) * 1000) / 1000 : null }])) },
       });
-    } else extra.pool_rows_no_embed = side.poolNoEmbed;
+    } else extra.pool_rows_no_embed = side.poolNoEmbed[name];
     per.push({ name, all: a, split: sp, extra });
     for (const l of ragAggLine(name, a, sp)) console.log(l);
     console.log(`  その時にあった行だけ: ${at.hit}/${at.decided}（${pcOf(at)}）${atSp.window ? `・同じ期間の中 あり ${pcOf(atSp.onIn)}／なし ${pcOf(atSp.offIn)}` : ""}`);
@@ -413,7 +434,9 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
       const alt = ragAggOf(itemsAlt);
       console.log(`  段階の絞り: 主 on ${side.filterOnTurns}番・off ${side.filterOffTurns}番・逆にした時 ${alt.hit}/${alt.decided}（${pcOf(alt)}）・正解が絞りで落ちた番 ${side.oracleStateFiltered}・漏れの守りで元の手本に結べた行 ${side.knLinked}/${side.knRows}`);
       const w = side.watch;
-      console.log(`  本番の写しの当たり（見張りの番 ${w.turns}・id の記録あり ${w.withIds}）: 本番が入れたナレッジ ${w.used}本のうち写しの上位12にある ${w.overlap}本（${w.used ? Math.round((w.overlap / w.used) * 100) : "-"}%）・本番の引く数 12本 ${w.n12}・30本 ${w.n30}・ほか ${w.nOther}`);
+      console.log(`  本番の写しの当たり（見張りの番 ${w.turns}・id の記録あり ${w.withIds}・写しの前提の段・その時にあった行）: 本番が入れたナレッジ ${w.used}本のうち写しの上位12にある ${w.overlap}本（${w.used ? Math.round((w.overlap / w.used) * 100) : "-"}%）・本番の RPC の行数 12本 ${w.n12}・30本 ${w.n30}・ほか ${w.nOther}`);
+      console.log(`  見張りで読んだ本番の引き方（層・RPC の行数）: ${Object.entries(side.watchBy).sort((x, y) => y[1].turns - x[1].turns).map(([k, b]) => `${k} ${b.turns}番（直近7日 ${b.recent}）・重なり ${b.mirrored ? `${b.overlap}/${b.used}（${b.used ? Math.round((b.overlap / b.used) * 100) : "-"}%）` : "写せない"}`).join("／") || "なし"}`);
+      console.log(`  段階の絞りが写しの前提（${filterSrc}）と違った番: ${w.filterDiff}（直近7日 ${w.recentFilterDiff}/${w.recentTurns}）`);
     }
   }
   console.log(`埋め込み: ${emb.calls}回・${emb.texts}文・${emb.tokens}トークン・$${costUsd().toFixed(4)}（上限 $${CAP_USD}）・取れなかった ${emb.failed}・伏せ字の二度掛けで変わった文 ${emb.maskTwice}・手本の行の控え ${exEmb.size}行`);

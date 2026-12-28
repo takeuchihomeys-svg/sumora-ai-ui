@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   RAG_NAMES, RAG_QUALITY_SPECS, RAG_QUALITY_SCOPE, aixExamplesQueryOf, brainKnowledgeQueryOf, customerTurnOfDesc, lastStaffTextOfDesc, ragAggLine, ragAggOf,
   ragCallsHourOf, ragFallLinesOf, ragGoldTextOf, ragLeakFree, ragMedian, ragMetaSplitOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf, ragTurnScoreOf, ragUndecided,
-  writerExamplesQueryOf, ragKnowledgeListsOf, ragAtTimeOf, ragMirrorOverlapOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
+  writerExamplesQueryOf, ragKnowledgeListsOf, ragAtTimeOf, ragMirrorOverlapOf, ragWatchKnOf, ragWatchBucketOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
   type RagConvMsg, type RagDecision, type RagItem, type RagMsg, type RagTurnScore,
 } from "../rag-quality";
 import { STATE_SEARCH_ALIASES } from "../../../app/lib/line-reply-prompts";
@@ -197,6 +197,17 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   const m = ragMirrorOverlapOf(["aaaaaaaa-1", "bbbbbbbb-2", "cccccccc-3"], ["aaaaaaaa", "cccccccc", "zzzzzzzz"], 2);
   ok(m !== null && m.used === 3 && m.overlap === 1, "写しの上位2と本番が入れた id の頭8字の重なり");
   ok(ragMirrorOverlapOf(["a"], [], 12) === null && ragMirrorOverlapOf(["a"], null, 12) === null, "記録の無い番は null");
+  // 見張りの材料（層と RPC の行数）から本番のその番の引き方を読む
+  const F = RAG_QUALITY_SPECS.knowledge.fetch;
+  const w1 = ragWatchKnOf("fresh", 12, F), w2 = ragWatchKnOf("fresh", 30, F), w3 = ragWatchKnOf("combined", 30, F), w4 = ragWatchKnOf("combined", 60, F);
+  ok(!!w1 && !w1.filterOn && w1.keep === 12 && w1.mirrorable && ragWatchBucketOf(w1) === "fresh-off", "fresh・12本＝絞り off・上位12");
+  ok(!!w2 && w2.filterOn && w2.keep === 12 && w2.mirrorable && ragWatchBucketOf(w2) === "fresh-on", "fresh・30本＝絞り on（30本から落として12）");
+  ok(!!w3 && !w3.filterOn && w3.keep === 30 && w3.mirrorable && ragWatchBucketOf(w3) === "combined-off", "combined・30本＝絞り off・30本");
+  ok(!!w4 && w4.filterOn && w4.keep === 30 && !w4.mirrorable && ragWatchBucketOf(w4) === "combined-on", "combined・60本＝絞り on・写しの30本では覆えない");
+  const o1 = ragWatchKnOf(null, 12, F), o2 = ragWatchKnOf(undefined, 60, F);
+  ok(!!o1 && o1.layer === "fresh" && !o1.filterOn && !!o2 && o2.layer === "combined" && o2.filterOn, "層の無い古い行は 12＝fresh・60＝combined");
+  ok(ragWatchKnOf(null, 30, F) === null && ragWatchKnOf("fresh", null, F) === null && ragWatchKnOf("fresh", 7, F) === null && ragWatchKnOf("combined", 12, F) === null && ragWatchKnOf("x", 30, F) === null, "分けられない・読めない番は null");
+  ok(ragWatchBucketOf(null) === "unknown" && ragWatchKnOf("fresh", 30, 24)?.mirrorable === false, "読めない組の名・写しの引く数が足りない時は写せない");
 }
 // ⑪ 晩の台本の入力の作り（書き手の今回の文・段階・番の入力・前の判断・TPO）
 {
@@ -290,6 +301,12 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   has("app/api/migrate-schema/route.ts", "source_example_id UUID,", "ナレッジの作った元の手本の列");
   has("app/lib/line-watch-materials.ts", 'case "brain:kn-used": return { source: "brain", key: "knIds", summary: { ids: Array.isArray(o.ids) ? (o.ids as unknown[]).slice(0, 12).map((x) => String(x).slice(0, 8)) : [] } };', "見張りの材料に入ったナレッジの id（頭8字・12まで）");
   has("app/lib/line-watch-materials.ts", "out[a.source][a.key] = { ...a.summary, at: a.at };", "材料の入れ物の形（materials.<source>.<key>）");
+  // 見張りの材料で本番の引き方を読む所（層＝brain:blocks の layer・行の数＝brain:rag の knowledge.n は絞りの前の RPC の行数）
+  has(BC, 'tag: "brain:blocks", conversationId, mode: opts?.mode ?? "full", layer: isFreshLayer ? "fresh" : "combined",', "見張りの層の印");
+  has(BC, "knowledge: { n: (knRes.data ?? []).length,", "見張りのナレッジの行の数は RPC の行数（絞りの前）");
+  has("app/lib/line-watch-materials.ts", 'return { source: "brain", key: "blocks", summary: { mode: short(o.mode, 30), layer: short(o.layer, 20),', "見張りに層が残る（materials.brain.blocks.layer）");
+  has("app/lib/line-watch-materials.ts", 'return { source: "brain", key: "rag", summary: { knowledge: queryStat(o.knowledge),', "見張りにナレッジの行の数が残る（materials.brain.rag.knowledge）");
+  has("app/lib/line-watch-materials.ts", 'if (typeof o.n === "number") st.n = o.n;', "行の数の n");
   // TPO の入力（brain-core）
   has(BC, "prevIntent: opts?.prevMeta?.customer_intent ?? null, prevAction: opts?.prevMeta?.action ?? null,", "TPO の前の意図・一手");
   // RPC の名と正解の種類

@@ -295,6 +295,28 @@ export function ragMirrorOverlapOf(mirrorIds: ReadonlyArray<string>, usedIds: Re
   const top = new Set(mirrorIds.slice(0, k).map((x) => x.slice(0, 8)));
   return { used: used.length, overlap: used.filter((x) => top.has(x)).length };
 }
+/** 見張りの番の材料から、本番がその番でナレッジをどう引いたかを読む（2026-12-28 夜 W1・統括役「重なりが低い時は env で切られていないか」の手前の切り分け）。
+ *  brain-core: 層（brain:blocks の layer）fresh は 12本（段階の絞り on は 30本を引いて落としてから12）・combined は 30本（on は 60本を引いて30）。
+ *  n は RPC が返した行の数（brain:rag の knowledge.n・絞りの前）。層が無い古い行は n が 12 なら fresh・60 なら combined と読み、30 は分けられない＝null。
+ *  mirrorable＝写しの引く数（fetch）で本番の引いた数を覆える（combined の on は 60本＝写せない）。読めない時は null */
+export type RagWatchKn = { layer: "fresh" | "combined"; filterOn: boolean; keep: number; mirrorable: boolean };
+export function ragWatchKnOf(layer: string | null | undefined, n: number | null | undefined, fetch: number): RagWatchKn | null {
+  if (typeof n !== "number" || !Number.isFinite(n)) return null;
+  const ly = layer === "fresh" || layer === "combined" ? layer : null;
+  if (ly === "fresh" || (ly === null && n === 12)) {
+    if (n === 12) return { layer: "fresh", filterOn: false, keep: 12, mirrorable: 12 <= fetch };
+    if (n === 30) return { layer: "fresh", filterOn: true, keep: 12, mirrorable: 30 <= fetch };
+    return null;
+  }
+  if (ly === "combined" || (ly === null && n === 60)) {
+    if (n === 30) return { layer: "combined", filterOn: false, keep: 30, mirrorable: 30 <= fetch };
+    if (n === 60) return { layer: "combined", filterOn: true, keep: 30, mirrorable: 60 <= fetch };
+    return null;
+  }
+  return null;
+}
+/** 見張りで読んだ本番の引き方の組の名（出力と detail の鍵） */
+export const ragWatchBucketOf = (w: RagWatchKn | null): string => (w ? `${w.layer}-${w.filterOn ? "on" : "off"}` : "unknown");
 
 /** ナレッジの本番の並びと正解の候補（BRAIN_RAG_STATE_FILTER）: on＝引いた行から段階の違う行を落とす（brain-core と同じ filterKnowledgeByState）・
  *  正解の候補も本番が出せる行だけ（落ちた行は正解にしない＝竹内さんの文に一番近い行が落ちた番を oracleFiltered に数える）。off＝引いた並びのまま */
