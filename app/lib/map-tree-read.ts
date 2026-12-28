@@ -68,6 +68,8 @@ const okNode = (x: unknown): x is MapTreeNode => isObj(x) && typeof x.key === "s
   && (x.origin === "takeuchi" || x.origin === "polished_staff") && isStrOrNull(x.parent) && isStrOrNull(x.act) && isStrOrNull(x.ck) && isStrOrNull(x.scene)
   && NUM_KEYS.every((k) => isNum(x[k])) && isObj(x.next) && Object.values(x.next).every(okTriple)
   && isObj(x.nextReply) && Object.values(x.nextReply).every(isNum) && isStrOrNull(x.goalAct) && typeof x.readKey === "string";
+/** 節の形の確かめ（読む時・表 map_tree_nodes に入れる追客の枝の晩の json を読む時の同じ物・2026-12-28 #2004 ⑦） */
+export const mapTreeNodeOk: (x: unknown) => x is MapTreeNode = okNode;
 const okBest = (x: unknown): x is MapTreeBestPath => isObj(x) && typeof x.from === "string" && Array.isArray(x.path) && x.path.every((p) => typeof p === "string") && isNum(x.steps) && isNum(x.p);
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const desc = (o: Readonly<Record<string, number>>): Array<[string, number]> => Object.entries(o).sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));

@@ -6,14 +6,16 @@
 //         DB は JST 22〜8時だけ読む（昼は --rows=<jsonl> の写しで確かめる＝昼の全件読みをしない決まり）。
 //         一手（reply:<意図>／aix:<種類>）は全部の記録（<exam-cache>/full-record/turns.jsonl）の番に W2 の tableTurnLinksOf（送信の時刻 ±2分）で結んで読み、
 //         本人と確かめた一手だけ4段目に入れる（labelNoiseOf・KB 584dd29b）。申込30日は表の outcome.win.apply30（全部の記録の番の結果を W2 の fill-turn-backdata が写した物）。
-//   書く（書き手は writeMapTree の1か所。竹内さんの OK で表 map_tree_nodes ができたら、DDL・migrate-schema と同じコミットでここから表へも書く）:
+//   書く（書き手は writeMapTree の1か所）:
 //     --write      … <exam-cache>/map-tree/tree.json（と日付の写し tree-YYYYMMDD.json）と quality_daily の1日1行（metric route:map_tree・scope all・
 //                    value＝厚い節の割合・n＝木に入った番・detail＝数と厚い節）。JST 22〜8時の外は何も書かない（昼の書き込みをしない決まり）。
+//                    2026-12-28 #2004 ⑦（竹内さん 12/28 13時台「作ってよい」・DDL は app/api/migrate-schema/route.ts・当てるのは統括役）: 表 map_tree_nodes が
+//                    ある時だけ、表にも1節1行（本線の全部の節＋同じ晩の追客の枝 <exam-cache>/map-tree/followup.json〔W2 #2002 (a)〕の節）。表が無い時は上の2つだけ。
 //     --out=<path> … 木の json だけをその場所へ（昼の確かめ用・DB には書かない）
 //     --snapshot   … 2026-12-28 #2004 ④: 試験の写し app/lib/map-tree-snapshot.ts（問題集 scripts/brain-exam/problems.json の会話を除いて組んだ木・
 //                    読む側が使う物だけ・DB には書かない＝昼も --rows の写しで作れる・station-expect-build --snapshot と同じ考え）
 // 実行: npx tsx --env-file=.env.local scripts/map-tree-build.ts [--rows=<jsonl>] [--dir=<full-record>] [--write] [--out=<path>] [--snapshot] [--problems=<problems.json>] [--thin-convs=3] [--quiet]
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -21,7 +23,10 @@ import { fetchAllRows } from "./lib/fetch-all-rows";
 import { tableTurnLinksOf } from "./lib/turn-backdata";
 import { turnKeyMs } from "./lib/rag-vector-compare";
 import { labelNoiseOf, type OutcomeTurn } from "./lib/turn-outcomes";
-import { buildMapTree, mapTreeLinesOf, mapTreeQualityRow, mapTreeSnapshotFileOf, mapTreeSnapshotOf, type MapTreeBuild, type MapTreeRow } from "./lib/map-tree";
+import {
+  buildMapTree, mapTreeFollowupOf, mapTreeLinesOf, mapTreeNodeRecordsOf, mapTreeQualityRow, mapTreeSnapshotFileOf, mapTreeSnapshotOf, writeMapTreeNodes,
+  type MapTreeBuild, type MapTreeNodesClient, type MapTreeRow,
+} from "./lib/map-tree";
 import { examConvsOf } from "./lib/station-expect-table";
 import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
@@ -88,8 +93,8 @@ export function mapTreeJsonOf(b: MapTreeBuild, builtAt: string, src: Record<stri
 }
 
 /**
- * 書き手（1か所）: 木の json（既定の置き場と日付の写し）と quality_daily の1日1行。
- * 竹内さんの OK で表 map_tree_nodes ができたら、ここで表へも書く（DDL と migrate-schema はその時に同じコミットで・それまでは表に書かない）。
+ * 書き手（1か所）: 木の json（既定の置き場と日付の写し）と quality_daily の1日1行と、表 map_tree_nodes（表がある時だけ・#2004 ⑦）。
+ * 表には本線の全部の節と、同じ晩の追客の枝（W2 の followup.json・同じ版・同じ地図の指紋の時だけ）の節を同じ組（day・built_at）で入れる。表に書けない時は投げる
  */
 async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string, nowMs: number, json: string): Promise<string[]> {
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -100,7 +105,16 @@ async function writeMapTree(sb: SupabaseClient, b: MapTreeBuild, builtAt: string
   const row = mapTreeQualityRow(b, day, builtAt);
   const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
-  return [`書いた: ${join(dir, "tree.json")}（${json.length}字）`, `書いた: quality_daily ${day} ${MAP_TREE_METRIC}（厚い節 ${row.value}%・木に入った番 ${row.n}・${JSON.stringify(row.detail).length}字）`];
+  const out = [`書いた: ${join(dir, "tree.json")}（${json.length}字）`, `書いた: quality_daily ${day} ${MAP_TREE_METRIC}（厚い節 ${row.value}%・木に入った番 ${row.n}・${JSON.stringify(row.detail).length}字）`];
+  // #2004 ⑦: 表 map_tree_nodes（表がある時だけ）。追客の枝は W2 の晩の段が先に書いた json を読む（無い・古い晩は本線だけ）
+  const fp = join(dir, "followup.json");
+  const fu = mapTreeFollowupOf(existsSync(fp) ? readFileSync(fp, "utf8") : null, { nowMs, mapFp: b.mapFp });
+  const recs = mapTreeNodeRecordsOf(b, { day, builtAt, followup: "nodes" in fu ? fu : null });
+  const w = await writeMapTreeNodes(sb as unknown as MapTreeNodesClient, recs.rows, builtAt);
+  out.push(w.skipped
+    ? `表 map_tree_nodes: 書かない（${w.skipped}・晩の json と quality_daily の1行だけ）`
+    : `書いた: map_tree_nodes ${day}（本線 ${recs.rows.length - recs.followup}節・追客の枝 ${recs.followup}節${"why" in fu ? `（${fu.why}）` : ""}${recs.dropped ? `・捨てた節 ${recs.dropped}` : ""}）`);
+  return out;
 }
 
 const readJsonl = <T>(p: string): T[] => readFileSync(p, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as T);

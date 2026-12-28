@@ -109,8 +109,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "駅の想定の表（quality_daily route:station_expect・#1964）", args: ["scripts/station-expect-build.ts", "--write"], timeoutMin: 5 },
     // 2026-12-28 作業員W1（台帳 #2004・統括役 12/28 12時台「晩の json と quality_daily の route:map_tree の1行で進めてください。書き手は1か所に」）: 地図の木
     //   （竹内さん本人の番の表から 駅 → 駅:場面 → お客様の通 → 一手 → 次の駅・LLM 0・表 conductor_turn_vectors の要る列だけを読む・読むのも書くのも JST 22〜8時だけ＝台本の nightWriteOk）。
-    //   全部の記録の表の後（一手を同じ晩の記録の番に結ぶ）・駅の想定の表のすぐ後。exam-cache/map-tree/tree.json と quality_daily route:map_tree の1行（表 map_tree_nodes は竹内さんの OK の後）
-    { name: "地図の木（exam-cache/map-tree/tree.json・quality_daily route:map_tree・#2004）", args: ["scripts/map-tree-build.ts", "--write"], timeoutMin: 5 },
+    //   全部の記録の表の後（一手を同じ晩の記録の番に結ぶ）・駅の想定の表のすぐ後。exam-cache/map-tree/tree.json と quality_daily route:map_tree の1行と表 map_tree_nodes（竹内さん 12/28 13時台 OK・当てるのは統括役・表が無い晩は json と1行だけ。W2 の追客の枝の晩の json exam-cache/map-tree/followup.json が同じ晩・同じ地図ならその節も同じ組に入れる＝表の書き手は1か所）
+    { name: "地図の木（exam-cache/map-tree/tree.json・quality_daily route:map_tree・表 map_tree_nodes・#2004）", args: ["scripts/map-tree-build.ts", "--write"], timeoutMin: 5 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
     // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）
     { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },
