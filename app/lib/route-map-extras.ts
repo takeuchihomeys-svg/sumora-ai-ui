@@ -40,6 +40,8 @@
 //     どの道で進めるかはブレインが会話を読んで決める（数だけ・勧めない）。同じ番に駅の想定の1行が出る時は1手先の割合を外す（withShare:false・#1964 の1つ）。
 //     木の1行の後に足す（木の1行は道を出さない＝同じ道を2回並べない）。読みの根拠「木の節の読み:」は木の1行と同じ1つ（どちらかが on の番だけ・2回足さない）。
 //     印 map_tree_routes＝出した道の数（interest-leaf）。上限で落ちる時は残す順の外（駅の想定・木の節と同じ一番先に落とす所）。
+//     12/28 17時台（統括役の決め・地図の案1・2）: 駅に申込の枝があり k 本に申込が無い時は申込への1手を k の外に1つ・道ごとに「その次」
+//     （1手先の駅の次に一番多い駅）。1行は 350字まで（駅の想定と同じ番は1手先の割合を外すので短い）。この包みの呼び出しは変えない（既定の引数のまま）。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";

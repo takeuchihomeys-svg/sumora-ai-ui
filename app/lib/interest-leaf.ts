@@ -167,7 +167,7 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   const mr = ev.find((e) => e.startsWith(MAP_TREE_READ_EVIDENCE));
   const mrr = mr ? mapTreeReadOf(mr) : null;
   if (mrr) { flowMarks.mtt = mrr.mtt; if (mrr.timeout) materialMarks.map_tree_timeout = 1; }
-  // 2026-12-28 作業員W1（#2003・MAP_TREE_ROUTES_LINE 既定 off）: 逆算の道の1行を足した番の印（map_tree_routes＝出した道の数 1〜5）。読みの時間は木の1行と同じ根拠（mtt）
+  // 2026-12-28 作業員W1（#2003・MAP_TREE_ROUTES_LINE 既定 off）: 逆算の道の1行を足した番の印（map_tree_routes＝出した道の数 1〜6・12/28 17時台から k の外の申込の1手も数える）。読みの時間は木の1行と同じ根拠（mtt）
   const rtl = ev.find((e) => e.startsWith(MAP_TREE_ROUTES_EVIDENCE));
   if (rtl && mapTreeRoutesCountOf(rtl)) materialMarks.map_tree_routes = mapTreeRoutesCountOf(rtl);
   // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
