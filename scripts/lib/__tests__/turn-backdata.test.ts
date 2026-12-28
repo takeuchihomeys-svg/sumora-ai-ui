@@ -276,7 +276,7 @@ t("結びの正本は1つ（#1996）: 埋める台本・毎朝の点検の埋ま
   const calls = (s: string, f: string) => s.split(`${f}(`).length - 1;
   // #2002 ③（12/28）: 今の記録の番も同じ正本で結ぶ（先の結び＝写しに番が無く今の記録に番がある行の数え・作る行の結び直し＝同じ送信の時刻）
   assert.equal(calls(fill, "tableTurnLinksOf"), 4, "埋める台本: 写しの先の結び（数と --late-send の候補）・写しの作る行の結び直し・今の記録の先の結びと結び直し");
-  assert.equal(calls(bc, "tableTurnLinksOf"), 2, "点検: 流れ（flowCheckOf）と埋まり（backdataCheckOf）");
+  assert.equal(calls(bc, "tableTurnLinksOf"), 3, "点検: 流れ（flowCheckOf）と埋まり（backdataCheckOf）と A3 の数え（a3CheckOf・#1963・A3 の行だけで結ぶ）");
   assert.equal(calls(mc, "tableTurnLinksOf"), 1, "地図の物差し");
   for (const [name, s] of [["fill", fill], ["backdata-check", bc], ["map-check", mc]] as const) {
     for (const f of ["matchRowsToTurns", "matchRowsToTurnsBySend", "sendLinksOf", "rowTurnLinksOf"]) assert.equal(calls(s, f), 0, `${name} は ${f} を直に呼ばない`);

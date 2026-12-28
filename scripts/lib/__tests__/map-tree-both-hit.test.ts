@@ -332,7 +332,7 @@ t("道具の列: W1 の列をそのまま含み、判断の id・竹内さんの
   for (const c of MAP_TREE_HIT_WATCH_COLS) assert.ok((BOTH_HIT_WATCH_COLS as readonly string[]).includes(c), c);
   assert.deepEqual(BOTH_HIT_WATCH_COLS.slice(MAP_TREE_HIT_WATCH_COLS.length), ["decision_id"]);
   for (const c of MAP_TREE_TABLE_COLS) assert.ok((BOTH_HIT_TABLE_COLS as readonly string[]).includes(c), c);
-  assert.deepEqual(BOTH_HIT_TABLE_COLS.slice(MAP_TREE_TABLE_COLS.length), ["shape:actual->>shape"]);
+  assert.deepEqual(BOTH_HIT_TABLE_COLS.slice(MAP_TREE_TABLE_COLS.length), ["shape:actual->>shape", "turn:actual->>turn"], "#1963 A3 で番の型（actual.turn）を足した＝本線だけ数える");
   assert.equal(BOTH_HIT_PLAN_COLS, "id, tm:digest->>tm, aat:digest->>aat, cmb:digest->>cmb", "digest を丸ごと読まない（#2025 ③ で組の表の選び cmb を足した）");
   assert.equal(BOTH_HIT_PLAN_CHUNK, 100);
 });
