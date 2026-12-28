@@ -16,7 +16,7 @@ import { stagedOnGlobal } from "./staged-global";
 type Env = Record<string, string | undefined>;
 export const prefMapAreaUnreadOn = (env?: Env) => stagedOnGlobal("PREF_MAP_AREA_UNREAD", env);
 
-const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", ng: "NG", unsure: "要確認" };
+const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", third: "第三", ng: "NG", unsure: "要確認" };
 
 /** 読めない語に重なる地図の項目（area か other・要確認でない物）。重なり＝字を揃えて片方がもう片方を含む（2字以上） */
 export function prefItemForUnread(map: PrefMap | null | undefined, unread: string): PrefItem | null {
