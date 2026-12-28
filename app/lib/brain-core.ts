@@ -4397,7 +4397,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       // 11/15 作業員H: 時間切れの時にどの段まで進んだかをログに（nop9o-1 の原因の切り分け・NEAR_OPINION_PARALLEL）
       // 2026-11-27 作業員L: 読み（2秒まで）は材料の初めに登録した物（BRAIN_MATERIAL_PARALLEL=on で先に始める・off は今ここで呼ぶ）。段の記録も同じ入れ物
       const nearTrace = mpNearTrace;
-      const r = await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion");
+      const r = (await import("@/app/lib/near-map-key")).nearOpinionAtTake(await mpf.take<Awaited<ReturnType<typeof import("@/app/lib/conductor-near-opinion-server").nearOpinionForTurn>> | null>("nearOpinion"), { conversationId, state: customerState, ledger: brainLedger.facts, routeType: routeTypeNow, messages: typedMessages }, nearTrace, { marks: materialMarks }); // 2026-12-28 作業員W2（#1890）: 受け取りで駅と細かい状態の重みで並べ直す（計算だけ・NEAR_MAP_KEY／_RECORD・off は r をそのまま・印 near_map_key は使う段で1行が替わった番だけ部品が書く・この行に ?. ?? を置かない＝flow-budget）
       if (r?.line) customerStateBlockText += `\n\n${r.line}`;
       nearOpinionNote = r === null ? "timeout" : `${nearOpinionDigest(r.op)}|${r.inBand}`;
       console.log(JSON.stringify({ tag: "brain:near-opinion", conversationId, op: nearOpinionDigest(r?.op ?? null), inBand: r?.inBand ?? null, timeout: r === null, end: r === null ? (nearTrace.end ?? "unk") : undefined, stage: r === null ? nearTrace.stage : undefined, stageMs: r === null ? nearTrace.ms : undefined })); // #1789: end＝空の番の先に終えた側

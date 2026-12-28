@@ -5,7 +5,8 @@
 //   どの関数を使うかは app/lib の持ち主の関数そのもの（nearFromFocusRows・keepMidsOf・nearOpinionRows）。ここで同じ計算を書き直さない
 import { createClient } from "@supabase/supabase-js";
 import { nearFromFocusRows, keepMidsOf, keepQuery, type FocusRpcRow } from "../../app/lib/conductor-focus-server";
-import { nearOpinionRows, turnMetaQuery } from "../../app/lib/conductor-near-opinion-server";
+import { nearOpinionRows, turnMetaQuery, nearMapColsQuery } from "../../app/lib/conductor-near-opinion-server";
+import { nearTextHitsOf } from "../../app/lib/near-map-key";
 
 export type Followup = { name: "takeuchi_compose_examples" | "conductor_turn_vectors"; url: string };
 
@@ -25,6 +26,8 @@ async function captureUrls(baseUrl: string, run: (sb: never) => Promise<unknown>
  *   ① 文の統括（作業員9）: nearFocusForTurn の束の ids → nearKeepShareFor の keep の読み（minN 3 未満は読まない）
  *   ② 入口の意見（作業員4）: nearOpinionForTurn の近い番（今より前・返信か AIX）→ 状況の文の読み（近い順に5件）
  *   同じ RPC は引数（件数・線）を変えて2回呼ばれる＝どちらの答えからも両方を作る（使われない控えが少し増えるだけ）
+ *   ③ 2026-12-28 作業員W2（#1890 地図の鍵・NEAR_MAP_KEY／NEAR_MAP_KEY_RECORD）: 地図の段は 80件・線 0.3 で引き、文の側は線 0.2 の頭 40件の状況の文
+ *      （②と同じ URL になる番が多い・違う時だけ足す）と、線 0.3 の行の駅・細かい状態の列（nearMapColsQuery・1回）を読む。どちらの答えからも作る（off の答えから作る控えは使われない）
  */
 export async function followupUrls(baseUrl: string, name: string, rows: ReadonlyArray<Record<string, unknown>>, nowMs: number): Promise<Followup[]> {
   if (name !== "match_conductor_focus" || !rows.length) return [];
@@ -34,5 +37,8 @@ export async function followupUrls(baseUrl: string, name: string, rows: Readonly
   if (mids.length >= 3) for (const u of await captureUrls(baseUrl, (sb) => keepQuery(sb as never, mids) as unknown as Promise<unknown>)) out.push({ name: "takeuchi_compose_examples", url: u });
   const rows0 = nearOpinionRows(rows as unknown as Array<{ source_key: string; turn_at?: string | null; actual: { route?: string } | null }>, nowMs);
   if (rows0.length) for (const u of await captureUrls(baseUrl, (sb) => turnMetaQuery(sb as never, rows0.slice(0, 5).map((h) => h.source_key)) as unknown as Promise<unknown>)) out.push({ name: "conductor_turn_vectors", url: u });
+  const textRows0 = nearOpinionRows(nearTextHitsOf(rows as unknown as Array<{ source_key: string; distance: number; turn_at?: string | null; actual: { route?: string } | null }>), nowMs);
+  if (textRows0.length) for (const u of await captureUrls(baseUrl, (sb) => turnMetaQuery(sb as never, textRows0.slice(0, 5).map((h) => h.source_key)) as unknown as Promise<unknown>)) if (!out.some((x) => x.url === u)) out.push({ name: "conductor_turn_vectors", url: u });
+  if (rows0.length) for (const u of await captureUrls(baseUrl, (sb) => nearMapColsQuery(sb as never, rows0.map((h) => h.source_key)) as unknown as Promise<unknown>)) if (!out.some((x) => x.url === u)) out.push({ name: "conductor_turn_vectors", url: u });
   return out;
 }
