@@ -11,7 +11,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { childEnvOf, outcomeOf } from "./changed-tests";
 import { DUMMY_DB_ENV, combineRuns, shouldRetryPlain, type GuardHit, type OneRun, type RunMark } from "./all-tests-night";
 
@@ -79,11 +79,23 @@ export function repoEnvNamesOf(root: string): string[] {
   for (const f of [".env", ".env.local"]) { try { for (const n of envFileNamesOf(readFileSync(join(root, f), "utf8"))) out.add(n); } catch { /* 無い */ } }
   return [...out];
 }
-/** 試験の子に渡す env の元（鍵の形の名を外す＋env のファイルに書いてある名を外す）。純関数 */
-export function testBaseEnvOf(env: Readonly<Record<string, string | undefined>>, dropNames: Iterable<string>): Record<string, string | undefined> {
+/** 試験の子に渡す env の元（鍵の形の名を外す＋env のファイルに書いてある名を外す）。純関数
+ *  2026-12-28 統括役（台帳 #2033・KB 7fdbc657）: root を渡すと、写しの外の tsconfig を指す TSX_TSCONFIG_PATH（親の tsx --tsconfig）も外す（foreignTsconfigOf） */
+export function testBaseEnvOf(env: Readonly<Record<string, string | undefined>>, dropNames: Iterable<string>, root?: string): Record<string, string | undefined> {
   const out = childEnvOf(env);
   for (const n of dropNames) delete out[n];
+  if (root && foreignTsconfigOf(env, root)) delete out.TSX_TSCONFIG_PATH;
   return out;
+}
+/** 2026-12-28 統括役（台帳 #2033・KB 7fdbc657）: 親の tsx --tsconfig は env の TSX_TSCONFIG_PATH で子に渡る（tsx の cli）。写しの外（例: exam-night）の
+ *  tsconfig を指したまま子の試験に渡すと、@/ の import がその別の写しのコードを読み、相対の ../x だけ自分の写しを読む混ざった形で回る
+ *  （12/28 の束の関所: brain-pet-wording の再輸出の確かめが落ち、統括役が2回「揺れ」と見誤った）。写しの外を指す時はその値を返す
+ *  （子の env から外す・呼び手は1行の警告を出す）。写しの中・値なしは null（今まで通り渡す）。純関数 */
+export function foreignTsconfigOf(env: Readonly<Record<string, string | undefined>>, root: string): string | null {
+  const p = env.TSX_TSCONFIG_PATH?.trim();
+  if (!p) return null;
+  const rel = relative(resolve(root), resolve(root, p));
+  return isAbsolute(rel) || rel.split(/[\\/]/)[0] === ".." ? p : null;
 }
 /** 既知の赤（拡張の tests/chrome-extension/_known-red.json・前の pre-commit の scripts/hooks/lib-tests-known.json の knownFail＝持ち主と台帳つき） */
 export function knownRedTestsOf(root: string): Set<string> {

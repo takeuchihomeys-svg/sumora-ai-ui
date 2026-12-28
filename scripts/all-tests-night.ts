@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { isTestPath, importSpecsOf, resolveSpec } from "./lib/changed-tests";
-import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf } from "./lib/run-test-file";
+import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf, foreignTsconfigOf } from "./lib/run-test-file";
 import {
   ALL_TESTS_DIR, ALL_TESTS_SUMMARY_FILE, EXCLUDED_LIST_PATH, orderForNight, nextTestState, summarizeAll, morningOf, excludedListProblems, writePlanOf, newDirtyOf,
   type StateFile, type ExcludedRow, type RunMark,
@@ -72,7 +72,9 @@ async function main(): Promise<void> {
   const roots = [ROOT, dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))].join(";");
   const curLog = join(C, "guard-current.jsonl"), nightLog = join(C, `guard-${night}.jsonl`);
   const dropNames = repoEnvNamesOf(ROOT);
-  const baseEnv = { ...testBaseEnvOf(process.env, dropNames), npm_config_prefer_offline: "true", NO_COLOR: "1" };
+  // 2026-12-28 統括役（台帳 #2033・KB 7fdbc657）: 親の --tsconfig が写しの外なら子の試験に渡さない（@/ が別の写しのコードを読むのを防ぐ）
+  { const ft = foreignTsconfigOf(process.env, ROOT); if (ft) console.log(`  ⚠ 親の --tsconfig が写しの外（${ft}）＝子の試験には渡さない（@/ が別の写しのコードを読むのを防ぐ・#2033）`); }
+  const baseEnv = { ...testBaseEnvOf(process.env, dropNames, ROOT), npm_config_prefer_offline: "true", NO_COLOR: "1" };
   const dummyDb = val("dummy-db") !== "off";
   console.log(`  tsx: ${cli ? "cli.mjs を直に" : "npx tsx（cli.mjs が見つからない）"}・門: ${existsSync(guardPath) ? "あり" : "⚠ 無い"}・偽の DB: ${dummyDb ? "あり（落ちたらなしでもう1回）" : "なし"}・env のファイルの名 ${dropNames.length} を子から外す・晩 ${night}・${sha}${plan.why ? `・書き: ${plan.why}` : ""}`);
   const before = statusLines();

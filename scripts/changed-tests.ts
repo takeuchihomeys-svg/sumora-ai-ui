@@ -22,7 +22,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildRepoIndex, selectTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
-import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf } from "./lib/run-test-file";
+import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf, foreignTsconfigOf } from "./lib/run-test-file";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const ROOT = join(__dirname, "..");
@@ -91,8 +91,10 @@ async function main(): Promise<void> {
   const tsxCli = resolveTsxCli();
   const logDir = join(examCacheRoot(), "changed-tests");
   mkdirSync(logDir, { recursive: true });
+  // 2026-12-28 統括役（台帳 #2033・KB 7fdbc657）: 親の --tsconfig が写しの外なら子の試験に渡さない（@/ が別の写しのコードを読むのを防ぐ）
+  { const ft = foreignTsconfigOf(process.env, ROOT); if (ft) console.log(`  ⚠ 親の --tsconfig が写しの外（${ft}）＝子の試験には渡さない（@/ が別の写しのコードを読むのを防ぐ・#2033）`); }
   const guard = {
-    cwd: ROOT, baseEnv: { ...testBaseEnvOf(process.env, repoEnvNamesOf(ROOT)), npm_config_prefer_offline: "true", NO_COLOR: "1" },
+    cwd: ROOT, baseEnv: { ...testBaseEnvOf(process.env, repoEnvNamesOf(ROOT), ROOT), npm_config_prefer_offline: "true", NO_COLOR: "1" },
     guardPath: join(ROOT, "scripts", "lib", "test-net-guard.cjs"), logPath: join(logDir, "guard-current.jsonl"),
     roots: [ROOT, dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))].join(";"),
     heapMb: Number.isFinite(heapArg) && heapArg >= 256 ? Math.floor(heapArg) : 1536, timeoutMs, tsxCli, dummyDb: val("dummy-db") !== "off",

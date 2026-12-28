@@ -15,7 +15,7 @@ import {
   combineRuns, shouldRetryPlain, newDirtyOf, writePlanOf,
   type StateFile, type TestState, type ExcludedRow, type OneRun,
 } from "../all-tests-night";
-import { compareVersion, resolveTsxCli, runTestFile, runTestGuarded, envFileNamesOf, testBaseEnvOf, knownRedTestsOf, readGuardLog } from "../run-test-file";
+import { compareVersion, resolveTsxCli, runTestFile, runTestGuarded, envFileNamesOf, testBaseEnvOf, knownRedTestsOf, readGuardLog, foreignTsconfigOf } from "../run-test-file";
 import { isTestPath, outcomeOf, childEnvOf } from "../changed-tests";
 
 let ok = 0;
@@ -129,6 +129,28 @@ t("子の env: 鍵の形の名と env のファイルに書いてある名を外
   const env = { PATH: "p", LLM_ALT_PROVIDER: "x", AUTO_STAGE_ON_FROM_EXAM: "1", OPENAI_API_KEY: "k", SUPABASE_URL: "u", HOME: "h" };
   assert.deepEqual(testBaseEnvOf(env, ["LLM_ALT_PROVIDER", "AUTO_STAGE_ON_FROM_EXAM", "NAI"]), { PATH: "p", HOME: "h" });
   assert.deepEqual(testBaseEnvOf(env, []), { PATH: "p", LLM_ALT_PROVIDER: "x", AUTO_STAGE_ON_FROM_EXAM: "1", HOME: "h" }, "名のファイルが無ければ鍵の形だけ外す");
+});
+
+// 2026-12-28 統括役（台帳 #2033・KB 7fdbc657）: 親の tsx --tsconfig が写しの外を指す時は子に渡さない（@/ が別の写しのコードを読むのを防ぐ）
+t("子の env: 写しの外の tsconfig を指す TSX_TSCONFIG_PATH は外す・写しの中と値なしは今まで通り・呼び手2つが写しを渡す", () => {
+  const root = join(tmpdir(), "wt-2033", "boss");
+  const other = join(tmpdir(), "wt-2033", "exam-night", "tsconfig.json");
+  const twin = join(tmpdir(), "wt-2033", "boss-x", "tsconfig.json");
+  assert.equal(foreignTsconfigOf({}, root), null, "値なし");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: "  " }, root), null, "空白だけ");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: join(root, "tsconfig.json") }, root), null, "写しの中");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: "tsconfig.json" }, root), null, "相対は写しの中として読む");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: other }, root), other, "別の写し（exam-night）");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: twin }, root), twin, "名前の頭が同じ隣の写しも外");
+  assert.equal(foreignTsconfigOf({ TSX_TSCONFIG_PATH: join(root, "..foo", "tsconfig.json") }, root), null, "写しの中の ..foo は中");
+  assert.deepEqual(testBaseEnvOf({ PATH: "p", TSX_TSCONFIG_PATH: other }, [], root), { PATH: "p" }, "外を指す値は子に渡さない");
+  assert.deepEqual(testBaseEnvOf({ PATH: "p", TSX_TSCONFIG_PATH: join(root, "tsconfig.json") }, [], root), { PATH: "p", TSX_TSCONFIG_PATH: join(root, "tsconfig.json") }, "中を指す値は残す");
+  assert.deepEqual(testBaseEnvOf({ PATH: "p", TSX_TSCONFIG_PATH: other }, []), { PATH: "p", TSX_TSCONFIG_PATH: other }, "写しを渡さない呼び方は今まで通り");
+  for (const f of ["scripts/changed-tests.ts", "scripts/all-tests-night.ts"]) {
+    const src = readFileSync(join(ROOT, f), "utf8");
+    assert.ok(/testBaseEnvOf\(process\.env, .+?, ROOT\)/.test(src), `${f}: 子の env に写しを渡す`);
+    assert.ok(src.includes("foreignTsconfigOf(process.env, ROOT)"), `${f}: 外を指す時に1行の警告`);
+  }
 });
 
 t("既知の赤の名簿・門の記録の読み・増えた変更・書くかの決め", () => {
