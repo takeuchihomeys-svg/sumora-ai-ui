@@ -32,6 +32,8 @@ export const MAP_STATION_MARKS: readonly string[] = [
   "mindset_station", "chain_insight", "info_fill", "route_strategy", "route_arm", "scene_tree", "condition_map",
   // 2026-12-28 作業員W1（#1964）: 駅の想定の1行（駅ごとの次の駅・一手ごとの次の駅・申込の見込み・STATION_EXPECT_LINE 既定 off）
   "station_expect",
+  // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行（竹内さん本人の番の木の今の節とその節の本人の一手・MAP_TREE_LINE 既定 off）
+  "map_tree",
 ];
 
 /** 入口の統括へ渡す行の印（ブレインの材料そのものではない）。連携は「ブレインの材料だけ」の割合も別に出し、穴はそちらで見る */

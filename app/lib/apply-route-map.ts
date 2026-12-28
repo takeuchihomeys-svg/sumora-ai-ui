@@ -30,6 +30,7 @@ import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-b
 import { fitRouteExtraLines, withRouteMapExtras } from "./route-map-extras";
 import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 import type { StationExpectRead } from "./station-expect";
+import type { MapTreeReadResult } from "./map-tree-read";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -386,6 +387,8 @@ export type ApplyRouteSignals = {
   stageEstimateLinks?: ReadonlyArray<LiveEstimateLink> | null;
   /** 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の表の読み（station-expect-server.stationExpectNow・off は null＝読まない）。route-map-extras が1行と根拠の印にする */
   stationExpect?: StationExpectRead | null;
+  /** 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木の読み（map-tree-server.mapTreeNow・off は null＝読まない）。route-map-extras が木の節の1行と根拠の印（届いたか・時間切れ）にする */
+  mapTree?: MapTreeReadResult | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;

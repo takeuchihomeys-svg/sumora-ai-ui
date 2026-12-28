@@ -1,4 +1,4 @@
-// app/lib/map-tree-read.ts — 地図の木を読む純関数（台帳 #2004 ④ と逆算 #2003 の共通の口・LLM 0・DB 0・読むのは map-tree-key だけ）
+// app/lib/map-tree-read.ts — 地図の木を読む純関数・スイッチ・根拠の印（台帳 #2004 ④ と逆算 #2003 の共通の口・LLM 0・DB 0・読むのは map-tree-key と staged-global だけ）
 //
 // 2026-12-28 作業員W1（台帳 #2004・統括役 12/28 12時台「ブレインと逆算（#2003）が読むのは新しい木だけ」「鍵と節の型は app/lib に置いてください。後で map-tree-server が同じ物を使うため」
 //   「読む側は「駅:場面」と「駅 > 場面」の両方を受けます」）:
@@ -7,12 +7,29 @@
 //   出口＝今の番の節（駅 → 駅:場面 → お客様の通・上の段へ戻したかの印）・その下の竹内さん本人の一手（4段目の厚い節・番の多い順）・申込への一番太い道・数だけの1行。
 //   例外＝版・地図の駅の指紋が違う・作った時刻が読めない・古い（36時間）・形が違う木は null（読む側は今のまま）。会話 id も本文も入らない（木に無い）。
 //   一手を勧めない（並びは番の多い順＝竹内さんがよくした順・一手ごとの申込は出さない・P0 9eb6aa9c「判断はすべてブレイン基準」・#1964 と同じ）。
-//   名前（駅・一手・お客様の通）は呼ぶ側が渡す（route-map-extras.actJa 等を import すると輪になる・ここは map-tree-key だけを読む）。
-//   スイッチ・DB の読み（map-tree-server）・地図の包み（route-map-extras）へのつなぎは統括役の OK の後（このファイルはどこからも呼ばれない＝本番は1字も変わらない）。
+//   名前: 駅は木に入れた名前（書き手が今の地図から・指紋で守る）・一手とお客様の通は呼ぶ側が渡す（route-map-extras.actJa 等を import すると輪になる）。
+// 2026-12-28 作業員W1（#2004 ④・統括役 12/28 13時台の OK）: スイッチ MAP_TREE_LINE（既定 off・段で読む）の後ろで、地図の包み route-map-extras が1行を足す。
+//   ① 同じ番に #1964 の駅の想定の1行が出る時は次の駅を外す（withNext:false・次の駅の出どころは #1964 の1つ）
+//   ② 申込への一番太い道は1行に出さない（withBest:false・道は #2003 で駅ごとの実際の申込の割合と並べて出す）。木の1行の役目は「竹内さんがその節で何をしたか」の材料。
+//   根拠の印: 1行＝「木の節:<読んだ段 1〜3>:<t 本人の節|b 上の段へ戻した>:<一手の数>」（材料の印 map_tree＝読んだ段）・読みの時間＝「木の節の読み:<ms か c>:<1|0>[:t]」
+//   （interest-leaf が digest の欄 mtt と時間切れの材料の印 map_tree_timeout にする・#1964 の sxt／station_expect_timeout と同じ形）。
+import { stagedOnGlobal } from "./staged-global";
 import {
   MAP_SCENE_SEP, MAP_TREE_APPLY, MAP_TREE_END_JA, MAP_TREE_JOIN, MAP_TREE_MAX_AGE_HOURS, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_V,
   canonMapSceneKey, mapSceneKeyOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeThick, type MapTreeBestPath, type MapTreeNode,
 } from "./map-tree-key";
+
+type Env = Record<string, string | undefined>;
+/** スイッチ（既定 off・switch-stage の STAGED_SWITCHES） */
+export const MAP_TREE_SWITCH = "MAP_TREE_LINE";
+/** スイッチを段階で読む（影の比べが ALS で on にした番も効く・読む所は地図の包みと map-tree-server の2つ＝同じ口） */
+export const mapTreeLineOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => stagedOnGlobal(MAP_TREE_SWITCH, env);
+/** 材料の印（読んだ段 1 駅・2 駅:場面・3 駅:場面 > 通）と、読みの時間切れの印 */
+export const MAP_TREE_MARK = "map_tree";
+export const MAP_TREE_TIMEOUT_MARK = "map_tree_timeout";
+/** 根拠（evidence）の頭: 1行を足した（木の節:<段>:<t|b>:<一手の数>）・読みの時間（木の節の読み:<ms か c>:<1|0>[:t]）。古い木の「地図の木:」とは別の頭 */
+export const MAP_TREE_EVIDENCE = "木の節:";
+export const MAP_TREE_READ_EVIDENCE = "木の節の読み:";
 
 /** 1行を出さない駅（申込から先はこのツールの外・station-expect の STATION_EXPECT_OUT_OF_SCOPE と同じ＝試験で突き合わせる） */
 export const MAP_TREE_OUT_OF_SCOPE: readonly string[] = [MAP_TREE_APPLY, "won"];
@@ -25,9 +42,13 @@ export const MAP_TREE_ACTS_MAX = 3;
 export type MapTreeRead = {
   v: string; builtAt: string; thinN: number; thinConvs: number; mapFp: string | null;
   record: { from: string | null; to: string | null; rows: number; convs: number };
+  /** 駅の名前（木に入れた物・無い駅は id のまま） */
+  names: Readonly<Record<string, string>>;
   nodes: ReadonlyMap<string, MapTreeNode>;
   best: readonly MapTreeBestPath[];
 };
+/** 読みの結果（map-tree-server が返す・地図の包みが根拠の印にする）。ms＝読みにかかった ms（置いていた答えは cached）・ok＝使える木があった */
+export type MapTreeReadResult = { tree: MapTreeRead | null; ms: number | null; ok: boolean; timeout: boolean; cached: boolean };
 /** 今の番の節（want＝読もうとした段・node.depth＝読めた段・backoff＝上の段へ戻した） */
 export type MapTreeAt = { node: MapTreeNode; want: 1 | 2 | 3; backoff: boolean };
 /** 今の番（station＝地図の駅・scene: undefined＝分からない〔駅で止める〕／null・other＝場面なし・ck: undefined＝分からない〔駅:場面で止める〕／null＝通なし） */
@@ -72,10 +93,12 @@ export function mapTreeOf(detail: unknown, o: { nowMs: number; maxAgeHours?: num
   if (!best.every(okBest)) return null;
   const nodes = new Map<string, MapTreeNode>();
   for (const x of raw as MapTreeNode[]) if (x.origin === "takeuchi" && mapTreeThick(x.n, x.convs, thinN, thinConvs)) nodes.set(x.key, x);
+  const names: Record<string, string> = {};
+  if (isObj(detail.names)) for (const [k, v] of Object.entries(detail.names)) if (typeof v === "string" && v) names[k] = v;
   return {
     v: MAP_TREE_V, builtAt, thinN, thinConvs, mapFp,
     record: { from: typeof rec.from === "string" ? rec.from : null, to: typeof rec.to === "string" ? rec.to : null, rows: isNum(rec.rows) ? rec.rows : 0, convs: isNum(rec.convs) ? rec.convs : 0 },
-    nodes, best: best as MapTreeBestPath[],
+    names, nodes, best: best as MapTreeBestPath[],
   };
 }
 
@@ -141,7 +164,7 @@ export function mapTreeLineOf(t: MapTreeRead, at: MapTreeWhere, o: { names?: Map
   if (!hit) return null;
   const { node, want, backoff } = hit;
   const depth = node.depth as 1 | 2 | 3;
-  const nmSt = (id: string) => MAP_TREE_END_JA[id] ?? (o.names?.station ? o.names.station(id) : id);
+  const nmSt = (id: string) => MAP_TREE_END_JA[id] ?? (o.names?.station ? o.names.station(id) : Object.prototype.hasOwnProperty.call(t.names, id) ? t.names[id] : id);
   const nmAct = (a: string) => (o.names?.act ? o.names.act(a) : a);
   const nmKind = (k: string) => (o.names?.kind ? o.names.kind(k) : k);
   const where = backoff
@@ -171,4 +194,22 @@ export function mapTreeLineOf(t: MapTreeRead, at: MapTreeWhere, o: { names?: Map
   if (line.length > max && nxPart) { nxPart = ""; line = build(nxPart, shown, bestPart); }
   if (line.length > max || (!nxPart && !shown.length && !bestPart)) return null;
   return { line, key: node.key, depth, want, backoff, acts: shown.length, best: !!bestPart, next: !!nxPart };
+}
+
+/** 1行の根拠（木の節:<読んだ段>:<t 本人の節|b 上の段へ戻した>:<一手の数>） */
+export const mapTreeEvidenceOf = (l: Pick<MapTreeLine, "depth" | "backoff" | "acts">): string => `${MAP_TREE_EVIDENCE}${l.depth}:${l.backoff ? "b" : "t"}:${l.acts}`;
+/** 根拠 → 材料の印 map_tree の値（読んだ段 1〜3・読めない時は 1） */
+export function mapTreeMarkOf(evidence: string): number {
+  const d = Number(evidence.slice(MAP_TREE_EVIDENCE.length).split(":")[0]);
+  return d === 1 || d === 2 || d === 3 ? d : 1;
+}
+/** 読みの根拠（木の節の読み:<ms か c>:<1|0>[:t]）。c＝置いていた答え（DB を読んでいない） */
+export function mapTreeReadEvidenceOf(r: Pick<MapTreeReadResult, "ms" | "ok" | "timeout" | "cached">): string {
+  const ms = r.cached ? "c" : String(Math.max(0, Math.round(r.ms ?? 0)));
+  return `${MAP_TREE_READ_EVIDENCE}${ms}:${r.ok ? 1 : 0}${r.timeout ? ":t" : ""}`;
+}
+/** 読みの根拠 → digest の欄 mtt（"<ms か c>|<1|0>"）と時間切れ。形が違えば null */
+export function mapTreeReadOf(evidence: string): { mtt: string; timeout: boolean } | null {
+  const m = /^(\d+|c):([01])(:t)?$/.exec(evidence.slice(MAP_TREE_READ_EVIDENCE.length));
+  return m ? { mtt: `${m[1]}|${m[2]}`, timeout: !!m[3] } : null;
 }

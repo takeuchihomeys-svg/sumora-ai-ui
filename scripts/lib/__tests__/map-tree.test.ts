@@ -5,7 +5,8 @@
 //   網（合流・後退・繰り返し・申込への一番太い道・鎖の見込み・葉）／当てはまり（その会話を除く・段ごと・2手先・申込30日の Brier）／
 //   表の行と記録の番の結び（送信の時刻・本人と確かめた一手・従業員の行は入れない）／木にも行にも会話 id が入らない／夜だけ書く門
 import assert from "node:assert/strict";
-import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, type MapTreeFitSample, type MapTreeRow } from "../map-tree";
+import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, mapTreeNamesOf, mapTreeSnapshotOf, mapTreeSnapshotFileOf, type MapTreeFitSample, type MapTreeRow } from "../map-tree";
+import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
 import { MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, mapTreeThick, type MapTreeNode } from "../../../app/lib/map-tree-key";
 import { mapTreeJsonOf, mapTreeRowsOf, mapVersionOf, MAP_TREE_TABLE_COLS, type MapTreeTableRow } from "../../map-tree-build";
 import { nightWriteOk } from "../../station-expect-build";
@@ -244,5 +245,23 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
   const jst = (h: number, m = 0) => Date.parse(`2026-12-28T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+09:00`);
   for (const h of [9, 12, 15, 21]) assert.equal(nightWriteOk(jst(h)), false, `${h}時は書かない`);
   for (const h of [22, 23, 0, 3, 8]) assert.equal(nightWriteOk(jst(h, 30)), true, `${h}時台は書く`);
+}
+// 2026-12-28 #2004 ④: 駅の名前（木に出る駅と次の駅だけ・地図の名前・名前の無い駅は入れない）と試験の写し（厚い節だけ・除いた会話の数・会話 id なし）
+{
+  const rows: MapTreeRow[] = Array.from({ length: 6 }, (_, i) => R({ conv: `cv-n${i}`, later: i < 4 ? ["proposing"] : [] }));
+  const b = buildMapTree(rows, { thinN: 5, thinConvs: 3 });
+  assert.deepEqual(mapTreeNamesOf(b.nodes, { pickup: { name: "ピ" }, proposing: { name: "提" }, x: { name: "外" }, applying: { name: "" } }), { pickup: "ピ", proposing: "提" }, "木に出る駅だけ・名前の無い駅は入れない");
+  assert.equal(b.names.pickup, ROUTE_NODES.pickup.name, "既定は今の地図の名前");
+  assert.equal(b.names.proposing, ROUTE_NODES.proposing.name, "次の駅の名前も");
+  assert.equal(Object.prototype.hasOwnProperty.call(b.names, "end:open"), false, "終わりは名前に入れない（読む側の MAP_TREE_END_JA）");
+  assert.deepEqual((mapTreeQualityRow(b, "2026-12-28", "2026-12-28T13:00:00.000Z").detail as { names?: unknown }).names, b.names, "quality_daily の detail にも名前");
+  const snap = mapTreeSnapshotOf(b, "2026-12-28T13:00:00.000Z", 7);
+  assert.equal(snap.excludedConvs, 7);
+  const sn = snap.nodes as MapTreeNode[];
+  assert.ok(sn.length > 0 && sn.every((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)), "厚い節だけ");
+  const file = mapTreeSnapshotFileOf(snap);
+  assert.ok(file.includes("export const MAP_TREE_SNAPSHOT: unknown = {") && !file.includes("cv-n"), "会話 id を入れない");
+  const body = file.split("\n").filter((l) => !l.startsWith("//")).join("\n").replace("export const MAP_TREE_SNAPSHOT: unknown = ", "return ");
+  assert.deepEqual(new Function(body)(), JSON.parse(JSON.stringify(snap)), "ファイルの中身は写しと同じ物");
 }
 console.log("map-tree: ok");

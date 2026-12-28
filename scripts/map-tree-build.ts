@@ -10,7 +10,9 @@
 //     --write      … <exam-cache>/map-tree/tree.json（と日付の写し tree-YYYYMMDD.json）と quality_daily の1日1行（metric route:map_tree・scope all・
 //                    value＝厚い節の割合・n＝木に入った番・detail＝数と厚い節）。JST 22〜8時の外は何も書かない（昼の書き込みをしない決まり）。
 //     --out=<path> … 木の json だけをその場所へ（昼の確かめ用・DB には書かない）
-// 実行: npx tsx --env-file=.env.local scripts/map-tree-build.ts [--rows=<jsonl>] [--dir=<full-record>] [--write] [--out=<path>] [--thin-convs=3] [--quiet]
+//     --snapshot   … 2026-12-28 #2004 ④: 試験の写し app/lib/map-tree-snapshot.ts（問題集 scripts/brain-exam/problems.json の会話を除いて組んだ木・
+//                    読む側が使う物だけ・DB には書かない＝昼も --rows の写しで作れる・station-expect-build --snapshot と同じ考え）
+// 実行: npx tsx --env-file=.env.local scripts/map-tree-build.ts [--rows=<jsonl>] [--dir=<full-record>] [--write] [--out=<path>] [--snapshot] [--problems=<problems.json>] [--thin-convs=3] [--quiet]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -19,7 +21,8 @@ import { fetchAllRows } from "./lib/fetch-all-rows";
 import { tableTurnLinksOf } from "./lib/turn-backdata";
 import { turnKeyMs } from "./lib/rag-vector-compare";
 import { labelNoiseOf, type OutcomeTurn } from "./lib/turn-outcomes";
-import { buildMapTree, mapTreeLinesOf, mapTreeQualityRow, type MapTreeBuild, type MapTreeRow } from "./lib/map-tree";
+import { buildMapTree, mapTreeLinesOf, mapTreeQualityRow, mapTreeSnapshotFileOf, mapTreeSnapshotOf, type MapTreeBuild, type MapTreeRow } from "./lib/map-tree";
+import { examConvsOf } from "./lib/station-expect-table";
 import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
 import { stationExpectMapFpOf } from "../app/lib/station-expect";
@@ -123,10 +126,20 @@ async function main(): Promise<void> {
   }
   const thinConvs = Number(arg("thin-convs", String(MAP_TREE_THIN_CONVS)));
   const { rows, link } = mapTreeRowsOf(table, turns);
-  const b = buildMapTree(rows, {
+  const opts = {
     thinN: MAP_TREE_THIN_N, thinConvs: Number.isFinite(thinConvs) && thinConvs >= 1 ? thinConvs : MAP_TREE_THIN_CONVS,
     mapVersion: mapVersionOf(table, summary.mapVersion ?? null), mapFp: stationExpectMapFpOf(ROUTE_NODES, MAIN_ROUTE),
-  });
+  };
+  const b = buildMapTree(rows, opts);
+  if (has("snapshot")) {
+    // 試験の写し: 問題集の会話（頭8字）を除いてから組む（問題の会話の後の数が混ざらない）
+    const ex = examConvsOf(readFileSync(arg("problems", join(process.cwd(), "scripts", "brain-exam", "problems.json")), "utf8"));
+    const kept = rows.filter((r) => !ex.has(r.conv));
+    const excluded = new Set(rows.filter((r) => ex.has(r.conv)).map((r) => r.conv)).size;
+    const file = mapTreeSnapshotFileOf(mapTreeSnapshotOf(buildMapTree(kept, opts), new Date(nowMs).toISOString(), excluded));
+    writeFileSync(join(process.cwd(), "app", "lib", "map-tree-snapshot.ts"), file);
+    console.log(`書いた: app/lib/map-tree-snapshot.ts（${file.length}字・除いた会話 ${excluded}・残した行 ${kept.length}/${rows.length}）`);
+  }
   const builtAt = new Date(nowMs).toISOString();
   const src = { rows: rowsPath ? "file" : "db", writer: "takeuchi", record_at: summary.at ?? null, turns: turns.length, link };
   if (!has("quiet")) {

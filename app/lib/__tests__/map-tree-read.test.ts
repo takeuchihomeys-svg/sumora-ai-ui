@@ -11,7 +11,8 @@ import { buildMapTree, mapTreeQualityRow, type MapTreeRow } from "../../../scrip
 import { mapTreeJsonOf } from "../../../scripts/map-tree-build";
 import { MAP_TREE_NO_SCENE, MAP_TREE_V, mapTreeThick, type MapTreeNode } from "../map-tree-key";
 import {
-  MAP_TREE_LINE_MAX, MAP_TREE_OUT_OF_SCOPE,
+  MAP_TREE_EVIDENCE, MAP_TREE_LINE_MAX, MAP_TREE_OUT_OF_SCOPE, MAP_TREE_READ_EVIDENCE, MAP_TREE_SWITCH,
+  mapTreeEvidenceOf, mapTreeLineOn, mapTreeMarkOf, mapTreeReadEvidenceOf, mapTreeReadOf,
   mapTreeActsAt, mapTreeBestFrom, mapTreeLineOf, mapTreeNodeAt, mapTreeNodeOfKey, mapTreeOf, type MapTreeNames, type MapTreeRead,
 } from "../map-tree-read";
 import { STATION_EXPECT_LINE_MAX, STATION_EXPECT_OUT_OF_SCOPE, stationExpectMapFpOf } from "../station-expect";
@@ -163,10 +164,11 @@ const t: MapTreeRead = mapTreeOf(detail, { nowMs: NOW, mapFp: FP })!;
   assert.deepEqual([bk.depth, bk.want, bk.backoff, bk.acts], [2, 3, true, 0]);
   const b1 = mapTreeLineOf(t, { station: "pickup", scene: "rare", ck: "question" }, { names: NAMES })!;
   assert.ok(b1.line.startsWith(`${head}〔上の段へ戻した・この場面は本人の番が少ない・この駅の本人 22番/19会話〕／次の駅: 提案 68%・`), b1.line);
-  // 名前を渡さない時は id のまま（申込と終わりだけは日本語）
+  // 名前を渡さない時: 駅は木に入れた名前（#2004 ④・書き手が今の地図から）・申込と終わりは日本語・一手とお客様の通は id のまま（名前の無い古い木は下の t3）
   const raw = mapTreeLineOf(t, { station: "pickup", scene: "cost", ck: "question" })!;
-  assert.ok(raw.line.includes("次の駅: proposing 50%・まだ 29%・estimate 21%"), raw.line);
-  assert.ok(raw.line.includes("pickup→proposing→申込 56.8%"), raw.line);
+  assert.ok(raw.line.includes(`次の駅: ${ROUTE_NODES.proposing.name} 50%・まだ 29%・${ROUTE_NODES.estimate.name} 21%`), raw.line);
+  assert.ok(raw.line.includes("aix:property_send（6番）→お客様 question 67%"), raw.line);
+  assert.ok(!raw.best || raw.line.includes(`${ROUTE_NODES.pickup.name}→${ROUTE_NODES.proposing.name}→申込 56.8%`), raw.line);
   // 駅の想定（#1964）の1行が同じ番に出る時は次の駅を並べない
   const nn = mapTreeLineOf(t, { station: "pickup", scene: "cost", ck: "question" }, { names: NAMES, withNext: false })!;
   assert.equal(nn.line.includes("次の駅:"), false);
@@ -197,10 +199,49 @@ const t: MapTreeRead = mapTreeOf(detail, { nowMs: NOW, mapFp: FP })!;
   assert.equal(mapTreeLineOf(t, { station: undefined }), null);
 }
 
-// このファイルは map-tree-key だけを読む（route-map-extras・station-expect・apply-route-map を読むと輪になる）
+// 2026-12-28 #2004 ④: 駅の名前は木に入れた物（書き手が今の地図から・指紋で守る）＝呼ぶ側が駅の名前を渡さない時に使う。名前の無い古い木は id のまま
+{
+  const t2 = mapTreeOf(detail, { nowMs: NOW, mapFp: FP })!;
+  assert.equal(t2.names.pickup, ROUTE_NODES.pickup.name, "木に駅の名前");
+  assert.equal(t2.names.proposing, ROUTE_NODES.proposing.name);
+  const l2 = mapTreeLineOf(t2, { station: "pickup", scene: "cost", ck: "question" }, { names: { act: NAMES.act, kind: NAMES.kind } })!;
+  assert.ok(l2.line.includes(`次の駅: ${ROUTE_NODES.proposing.name} 50%・まだ 29%・${ROUTE_NODES.estimate.name} 21%`), l2.line);
+  const t3 = mapTreeOf({ ...(detail as Record<string, unknown>), names: undefined }, { nowMs: NOW, mapFp: FP })!;
+  assert.deepEqual(t3.names, {});
+  assert.ok(mapTreeLineOf(t3, { station: "pickup", scene: "cost", ck: "question" })!.line.includes("次の駅: proposing 50%"), "名前の無い木は id のまま");
+  const t4 = mapTreeOf({ ...(detail as Record<string, unknown>), names: { pickup: 3, proposing: "", estimate: "見積" } }, { nowMs: NOW, mapFp: FP })!;
+  assert.deepEqual(t4.names, { estimate: "見積" }, "形の違う名前は入れない");
+}
+
+// 根拠と印（#2004 ④）: 1行の根拠 → 材料の印 map_tree（読んだ段）・読みの根拠 → digest の mtt と時間切れ（届いたかを番ごとに数える）
+{
+  const ev = mapTreeEvidenceOf({ depth: 3, backoff: false, acts: 2 });
+  assert.equal(ev, `${MAP_TREE_EVIDENCE}3:t:2`);
+  assert.equal(mapTreeMarkOf(ev), 3);
+  assert.equal(mapTreeEvidenceOf({ depth: 1, backoff: true, acts: 0 }), `${MAP_TREE_EVIDENCE}1:b:0`);
+  assert.equal(mapTreeMarkOf(`${MAP_TREE_EVIDENCE}2:b:0`), 2);
+  assert.equal(mapTreeMarkOf(`${MAP_TREE_EVIDENCE}x`), 1, "読めない時は 1");
+  assert.equal(mapTreeReadEvidenceOf({ ms: 312.4, ok: true, timeout: false, cached: false }), `${MAP_TREE_READ_EVIDENCE}312:1`);
+  assert.equal(mapTreeReadEvidenceOf({ ms: 1500, ok: false, timeout: true, cached: false }), `${MAP_TREE_READ_EVIDENCE}1500:0:t`);
+  assert.equal(mapTreeReadEvidenceOf({ ms: 0, ok: true, timeout: false, cached: true }), `${MAP_TREE_READ_EVIDENCE}c:1`);
+  assert.equal(mapTreeReadEvidenceOf({ ms: null, ok: false, timeout: false, cached: false }), `${MAP_TREE_READ_EVIDENCE}0:0`);
+  assert.deepEqual(mapTreeReadOf(`${MAP_TREE_READ_EVIDENCE}312:1`), { mtt: "312|1", timeout: false });
+  assert.deepEqual(mapTreeReadOf(`${MAP_TREE_READ_EVIDENCE}1500:0:t`), { mtt: "1500|0", timeout: true });
+  assert.deepEqual(mapTreeReadOf(`${MAP_TREE_READ_EVIDENCE}c:1`), { mtt: "c|1", timeout: false });
+  assert.equal(mapTreeReadOf(`${MAP_TREE_READ_EVIDENCE}x:1`), null);
+  assert.equal(MAP_TREE_EVIDENCE.startsWith("地図の木:"), false, "古い木（SCENE_TREE_LINE）の根拠の頭と別");
+  assert.equal(`${MAP_TREE_READ_EVIDENCE}c:1`.startsWith(MAP_TREE_EVIDENCE), false, "読みの根拠は1行の根拠に当たらない");
+  // スイッチ（既定 off・段で読む）
+  assert.equal(MAP_TREE_SWITCH, "MAP_TREE_LINE");
+  assert.equal(mapTreeLineOn({}), false);
+  assert.equal(mapTreeLineOn({ MAP_TREE_LINE: "on" }), true);
+  assert.equal(mapTreeLineOn({ MAP_TREE_LINE: "off" }), false);
+}
+
+// このファイルは staged-global と map-tree-key だけを読む（route-map-extras・station-expect・apply-route-map を読むと輪になる・画面からも読める）
 {
   const src = readFileSync(join(__dirname, "..", "map-tree-read.ts"), "utf8");
   const imports = [...src.matchAll(/^import[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ["./map-tree-key"]);
+  assert.deepEqual(imports, ["./staged-global", "./map-tree-key"]);
 }
 console.log("map-tree-read: ok");

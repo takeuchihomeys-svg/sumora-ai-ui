@@ -89,6 +89,8 @@ export type MapTreeBuild = {
   v: string; thinN: number; thinConvs: number; mapVersion: string | null;
   /** 地図の駅の指紋（station-expect.stationExpectMapFpOf・駅の id と名前と本線）。読む側（app/lib/map-tree-read.mapTreeOf）は今の地図と違えば読まない（#1964 と同じ） */
   mapFp: string | null;
+  /** 駅の名前（木に出る駅の id → 地図の名前・指紋 mapFp と同じ地図から）。読む側は地図を import しない（apply-route-map → route-map-extras の輪を作らない・#1964 の names と同じ） */
+  names: Record<string, string>;
   record: { from: string | null; to: string | null; rows: number; convs: number };
   fill: MapTreeFill; depth: MapTreeDepthFill[]; nodes: MapTreeNode[]; network: MapTreeNetwork; fit: MapTreeFit;
 };
@@ -209,11 +211,24 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
   });
   return {
     v: MAP_TREE_V, thinN: th.thinN, thinConvs: th.thinConvs, mapVersion: o.mapVersion ?? null, mapFp: o.mapFp ?? null,
+    names: mapTreeNamesOf(nodes, o.nodes ?? ROUTE_NODES),
     record: { from: Number.isFinite(fromMs) ? ymd(fromMs) : null, to: Number.isFinite(toMs) ? ymd(toMs) : null, rows: rows.length, convs: convs.size },
     fill, depth, nodes,
     network: mapTreeNetworkOf(nodes, th),
     fit: mapTreeFitOf(fitSamples, th),
   };
+}
+
+/** 木に出る駅（節の駅と次の駅）の名前（地図の name・名前の無い駅と終わりは入れない） */
+export function mapTreeNamesOf(nodes: readonly MapTreeNode[], map: Readonly<Record<string, unknown>>): Record<string, string> {
+  const ids = new Set<string>();
+  for (const x of nodes) { ids.add(x.station); for (const k of Object.keys(x.next)) ids.add(k); }
+  const out: Record<string, string> = {};
+  for (const id of [...ids].sort()) {
+    const v = Object.prototype.hasOwnProperty.call(map, id) ? (map as Record<string, { name?: unknown }>)[id] : undefined;
+    if (v && typeof v === "object" && typeof v.name === "string" && v.name) out[id] = v.name;
+  }
+  return out;
 }
 
 /**
@@ -403,8 +418,36 @@ export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string)
   return {
     day, metric: MAP_TREE_METRIC, scope: "all", value: pct(thick, all), n: b.fill.placed, source: "map-tree-build",
     detail: {
-      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
+      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
       nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
     },
   };
+}
+
+/**
+ * 試験の写し（app/lib/map-tree-snapshot.ts の中身・#2004 ④）: 読む側（map-tree-read.mapTreeOf）が使う物だけ（版・作った時刻・線・指紋・駅の名前・記録・申込への道・厚い節）。
+ * 問題集の会話は書き手が木を組む前に除く（excludedConvs＝除いた会話の数）。本文も会話 id も入らない
+ */
+export function mapTreeSnapshotOf(b: MapTreeBuild, builtAt: string, excludedConvs: number): Record<string, unknown> {
+  return {
+    v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record,
+    excludedConvs, network: { best: b.network.best },
+    nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
+  };
+}
+/** 写しのファイルの字（頭の注・1節1行） */
+export function mapTreeSnapshotFileOf(snap: Record<string, unknown>): string {
+  const { nodes, ...head } = snap as { nodes: unknown[] } & Record<string, unknown>;
+  return [
+    "// app/lib/map-tree-snapshot.ts — 地図の木の試験の写し（自動で作った木・手で直さない）",
+    "// 作り方: npx tsx --env-file=.env.local scripts/map-tree-build.ts --snapshot [--rows=<jsonl>]（竹内さん本人の番の表から問題集の会話を除いて作る・本文も会話 id も入れない）",
+    "// 読む所: app/lib/map-tree-server.ts（試験の回だけ・本番は quality_daily の route:map_tree）。地図の駅の id・名前・本線が変わったら作り直す（試験 map-tree-server.test.ts が止める）",
+    "export const MAP_TREE_SNAPSHOT: unknown = {",
+    ...Object.entries(head).map(([k, v]) => ` ${JSON.stringify(k)}: ${JSON.stringify(v)},`),
+    ' "nodes": [',
+    nodes.map((x) => `  ${JSON.stringify(x)}`).join(",\n"),
+    " ],",
+    "};",
+    "",
+  ].join("\n");
 }

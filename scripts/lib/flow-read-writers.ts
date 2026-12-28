@@ -65,6 +65,8 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "writer_link", writer: "scripts/self-improve.ts", chain: "self_improve", note: "writer_link:timeline:words:to_brain（scripts/audit-timeline-delivery.ts を self-improve が流す・型の帳面 #1601 が読む）" },
   // 2026-12-28 作業員W1（#1964・統括役 12/28 の OK「一番下に足す・並べ替えない」）: 駅の想定の表の読み（app/lib/station-expect-server.ts・brain-core の先＝流れの点検の import の木）
   { head: "route", writer: "scripts/station-expect-build.ts", chain: "night", note: "route:station_expect（#1964・nightZeroCostSteps・STATION_EXPECT_LINE が on の時だけブレインが読む）" },
+  // 2026-12-28 作業員W1（#2004 ④・統括役 12/28 13時台の OK「#1964 と同じ形・どちらも一番下・並べ替えない」）: 地図の木の読み（app/lib/map-tree-server.ts・brain-core の先）
+  { head: "route", writer: "scripts/map-tree-build.ts", chain: "night", note: "route:map_tree（#2004・nightZeroCostSteps・MAP_TREE_LINE が on の時だけブレインが読む）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */
@@ -91,6 +93,8 @@ export const FLOW_READ_IDENTS: Readonly<Record<string, Readonly<Record<string, R
   "app/lib/llm-budget-route-server.ts": { BUDGET_SNAPSHOT_METRIC: ["budget"] },
   // 2026-12-28 作業員W1（#1964・統括役 12/28 の OK）: 駅の想定の表の読み（STATION_EXPECT_METRIC は app/lib/station-expect の定数・route:station_expect）
   "app/lib/station-expect-server.ts": { STATION_EXPECT_METRIC: ["route"] },
+  // 2026-12-28 作業員W1（#2004 ④・統括役 12/28 13時台の OK）: 地図の木の読み（MAP_TREE_METRIC は app/lib/map-tree-key の定数・route:map_tree）
+  "app/lib/map-tree-server.ts": { MAP_TREE_METRIC: ["route"] },
 };
 
 /** 頭が DB の行から決まる読み（固定の頭でない・訳が要る）。file と名前（.or(名前(…)) などの名前） */

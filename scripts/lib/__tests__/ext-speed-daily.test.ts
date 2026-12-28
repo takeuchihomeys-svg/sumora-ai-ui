@@ -1,6 +1,6 @@
 // 2026-12-23 W2（台帳 #1481）: 拡張の判定のサーバーの秒・近い番の意見の時間切れの日ごとの数え（ext-speed-daily.ts）
 import assert from "node:assert/strict";
-import { judgeSrvFromOneSend, judgeSrvFromApiWait, judgeSrvDaily, nearOpinionTimeoutDaily, nearOpinionClockDaily, overdueTimeoutDaily, stationExpectReadDaily, extSpeedRows, extSpeedMorningLine } from "../ext-speed-daily";
+import { judgeSrvFromOneSend, judgeSrvFromApiWait, judgeSrvDaily, nearOpinionTimeoutDaily, nearOpinionClockDaily, overdueTimeoutDaily, stationExpectReadDaily, mapTreeReadDaily, extSpeedRows, extSpeedMorningLine } from "../ext-speed-daily";
 
 let n = 0;
 // 拡張 bulk-dl.js の実の形: "判定" + judgeMs + "s" + "(srv" + judgeSrvMs + "s)" + " 送り" …
@@ -120,5 +120,20 @@ assert.deepEqual(extSpeedRows(j, near).map((r) => r.metric), ["ext:judge_srv_ms"
   assert.equal(extSpeedMorningLine("d", jd, nd, {}, null, null, none), extSpeedMorningLine("d", jd, nd, {}, null, null), "数え無しの日の朝の1行は今までと同じ"); n++;
   const ml = extSpeedMorningLine("d", jd, nd, { stationExpectShare: 10 }, null, null, sx);
   assert.ok(ml.endsWith(`／駅の想定の表の読みの時間切れ 20%（1/5番・前の日 10%・DB を読んだ 3番の中央 ${sx.p50}ms・最長 1500ms・置いた答え 2番）`), ml); n++;
+}
+// 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木の読み（digest.mtt・時間切れは mtk の map_tree_timeout）＝駅の想定と同じ数え方・印は別
+{
+  const mt = mapTreeReadDaily([
+    { mtt: "300|1", mtk: "map_tree" }, { mtt: "c|1" }, { mtt: "1500|0", mtk: "map_tree_timeout" }, { mtt: "1500|0", mtk: "station_expect_timeout" }, { mtt: "" }, { mtk: "map_tree_timeout" },
+  ]);
+  assert.deepEqual([mt.total, mt.timeout, mt.share, mt.fresh, mt.cached, mt.ok, mt.max], [4, 1, 25, 3, 1, 2, 1500], JSON.stringify(mt)); n++;
+  assert.equal(stationExpectReadDaily([{ sxt: "1500|0", mtk: "map_tree_timeout" }]).timeout, 0, "駅の想定は木の節の時間切れを数えない"); n++;
+  const jd = judgeSrvDaily([]), nd = nearOpinionTimeoutDaily([]);
+  const none = mapTreeReadDaily([{ mtk: "a" }]);
+  assert.deepEqual(extSpeedRows(jd, nd, null, null, null, none), extSpeedRows(jd, nd, null, null), "数え無しの日は行を足さない"); n++;
+  assert.deepEqual(extSpeedRows(jd, nd, null, null, null, mt).map((r) => [r.metric, r.value, r.n]), [["brain:material_timeout:map_tree", 25, 4]]); n++;
+  assert.equal(extSpeedMorningLine("d", jd, nd, {}, null, null, null, none), extSpeedMorningLine("d", jd, nd, {}, null, null), "数え無しの日の朝の1行は今までと同じ"); n++;
+  const ml = extSpeedMorningLine("d", jd, nd, { mapTreeShare: 5 }, null, null, null, mt);
+  assert.ok(ml.endsWith(`／地図の木の読みの時間切れ 25%（1/4番・前の日 5%・DB を読んだ 3番の中央 ${mt.p50}ms・最長 1500ms・置いた答え 1番）`), ml); n++;
 }
 console.log(`ext-speed-daily: ${n} 通り OK`);

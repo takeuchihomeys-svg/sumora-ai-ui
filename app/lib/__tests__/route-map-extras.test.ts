@@ -8,6 +8,9 @@ import { ROUTE_RECORD } from "../route-record-snapshot";
 import { leafFirstActs } from "../strategy-table";
 import { STATION_EXPECT_V, type StationExpectRead, type StationExpectTable } from "../station-expect";
 import { turnSceneOf } from "../turn-situation";
+import { mapTreeOf, type MapTreeRead, type MapTreeReadResult } from "../map-tree-read";
+import { MAP_TREE_JOIN, MAP_TREE_REPLY_OPEN, MAP_TREE_V, mapSceneKeyOf, type MapTreeNode } from "../map-tree-key";
+import { classifyCustomerBurst, REACTION_JA } from "../customer-reaction-predict";
 
 const deps = { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf };
 const locAt = (node: ApplyRouteLocation["node"], branch: ApplyRouteLocation["branch"] = null): ApplyRouteLocation =>
@@ -440,5 +443,101 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   assert.ok(b.text.indexOf("駅の想定") < b.text.indexOf("※位置は網"), "※の行の前");
   assert.equal(b.loc?.node, a.loc?.node, "入口でも駅は同じ");
   assert.ok(b.text.includes("内覧の案内→内覧の調整 86%（7番）"), "見積の駅の一手");
+}
+// 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 木の節の1行（木は作り物・読みの値を受け取るだけ・この包みは DB を読まない）
+//   ① 駅の想定の1行が同じ番に出る時は次の駅を外す ② 申込への一番太い道は出さない ③ 出た番は古い木の1行を出さない ④ 読みの根拠（届いたか・時間切れ）は行が無くても残す
+{
+  const txt = "初期費用はいくらくらいになりますか";
+  const sc = turnSceneOf(txt), ck = classifyCustomerBurst(txt.split("\n"));
+  const k1 = "pickup", k2 = mapSceneKeyOf(k1, sc)!, k3 = `${k2}${MAP_TREE_JOIN}${ck}`;
+  assert.ok(sc && k2, "作り文の場面が読める");
+  const nd = (key: string, depth: 1 | 2 | 3 | 4, parent: string | null, o: Partial<MapTreeNode> = {}): MapTreeNode => ({
+    key, origin: "takeuchi", depth, station: "pickup", scene: depth >= 2 ? sc : null, ck: depth >= 3 ? ck : null, act: null, parent,
+    n: 20, convs: 8, advanced: 5, reached: 2, finished: 3, ap30: 2, ap30N: 15, next: { proposing: [12, 2, 6], estimate: [5, 1, 3], "end:open": [3, 0, 2] }, nextReply: {}, goalAct: null, readKey: key, ...o,
+  });
+  const detail = {
+    v: MAP_TREE_V, built_at: "2026-12-28T13:00:00.000Z", thinN: 5, thinConvs: 3, mapVersion: null, mapFp: "fx",
+    names: { pickup: "物件ピックアップ", proposing: "物件の提案", estimate: "見積", viewing_arrange: "内覧の調整" },
+    record: { from: "2026-05-18", to: "2026-12-27", rows: 100, convs: 20 },
+    network: { best: [{ from: "pickup", path: ["pickup", "proposing", "applying"], steps: 2, p: 0.3 }] },
+    nodes: [
+      nd(k1, 1, null, { n: 40, convs: 12 }), nd(k2, 2, k1, { n: 25, convs: 10 }), nd(k3, 3, k2),
+      nd(`${k3}${MAP_TREE_JOIN}reply:answer`, 4, k3, { act: "reply:answer", n: 12, convs: 6, nextReply: { thanks: 8, question: 2 }, next: { proposing: [9, 1, 5] } }),
+      nd(`${k3}${MAP_TREE_JOIN}aix:estimate_sheet`, 4, k3, { act: "aix:estimate_sheet", n: 6, convs: 4, nextReply: { question: 4, [MAP_TREE_REPLY_OPEN]: 2 }, next: { estimate: [6, 1, 4] } }),
+      nd("estimate", 1, null, { station: "estimate", n: 10, convs: 5, next: { viewing_arrange: [6, 2, 4], "end:open": [4, 0, 2] } }),
+    ],
+  };
+  const tree = mapTreeOf(detail, { nowMs: Date.parse("2026-12-28T14:00:00.000Z"), mapFp: "fx" })!;
+  assert.ok(tree && tree.nodes.size === 6, "作り物の木が読める");
+  const read = (t: MapTreeRead | null, o: Partial<MapTreeReadResult> = {}): MapTreeReadResult => ({ tree: t, ms: 0, ok: !!t, timeout: false, cached: true, ...o });
+  const lp = locAt("pickup"), MT = { MAP_TREE_LINE: "on" };
+  const sig = { customerTurnText: txt, mapTree: read(tree) };
+  // off: 読みの値を渡しても同じ物（1バイトも変わらない）・根拠も付けない
+  assert.equal(withRouteMapExtras(lp, sig, {}, deps), lp, "off は同じ物");
+  assert.ok(!withRouteMapExtras(lp, sig, { SCENE_TREE_LINE: "on" }, deps).evidence.some((e) => e.startsWith("木の節")), "off は根拠も付けない");
+  // on: 1行（今の節＝駅:場面:お客様の通・本人の一手は名前で・道は出さない）と根拠2つ（行・読み）・駅は変えない
+  const on = withRouteMapExtras(lp, sig, MT, deps);
+  assert.equal(on.node, "pickup", "駅は変えない");
+  assert.equal(on.extra?.length, 1);
+  const ln = on.extra![0];
+  assert.ok(ln.startsWith("地図の木（竹内さん本人の記録 5/18〜12/27・数だけ・どの一手もあなたが会話を読んで決める）: この駅・この場面・このお客様の通の本人 20番/8会話／次の駅: 物件の提案 60%・見積 25%・まだ 15%／"), ln);
+  assert.ok(ln.includes(`${actJa("reply:answer")}（12番）→お客様 ${REACTION_JA.thanks} 80%・次 物件の提案 75%`), ln);
+  assert.ok(ln.includes(`${actJa("aix:estimate_sheet")}（6番）→お客様 ${REACTION_JA.question} 100%・次 見積 100%`), "窓が開いている番は返事の割合から除く");
+  assert.ok(!ln.includes("申込への一番太い道"), "道は出さない（#2003 で駅ごとの実際の申込の割合と並べる）");
+  assert.deepEqual(on.evidence, ["木の節:3:t:2", "木の節の読み:c:1"]);
+  const mk: Record<string, number> = {}, fm: { il?: string; sxt?: string; mtt?: string } = {};
+  routeEvidenceMarks(on.evidence, mk, fm);
+  assert.deepEqual([mk.map_tree, mk.map_tree_timeout, fm.mtt], [3, undefined, "c|1"], "印は読んだ段（3＝お客様の通）・digest の mtt");
+  // 通の文が無い番: 場面なし・通なしの節が無ければ駅の段へ戻す（訳を書く・一手は並べない）
+  const noTxt = withRouteMapExtras(lp, { customerTurnText: "", mapTree: read(tree) }, MT, deps);
+  assert.ok(noTxt.extra![0].includes("〔上の段へ戻した・この場面は本人の番が少ない・この駅の本人 40番/12会話〕／次の駅: 物件の提案 30%"), noTxt.extra![0]);
+  assert.deepEqual(noTxt.evidence, ["木の節:1:b:0", "木の節の読み:c:1"]);
+  // ① 駅の想定の1行が同じ番に出る時は次の駅を外す（次の駅の出どころは #1964 の1つ）
+  const tb: StationExpectTable = {
+    v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: "fx", mapV: null,
+    record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
+    level1: "駅×場面", level1From: "試験", thinN: 5, names: { proposing: "提案" }, acts: {},
+    rows: { pickup: { n: 40, c: 12, nx: [["proposing", 20]], nxN: 30, ap: [8, 40], vw: [10, 40], dA: 6.5, mA: 4, src: "takeuchi", mv: [] } },
+    cells: { "駅×場面": {} },
+  };
+  const both = withRouteMapExtras(lp, { ...sig, stationExpect: { table: tb, ms: 0, ok: true, timeout: false, cached: true } }, { ...MT, STATION_EXPECT_LINE: "on" }, deps);
+  assert.equal(both.extra?.length, 2);
+  assert.ok(both.extra![0].startsWith("駅の想定（") && both.extra![1].startsWith("地図の木（") && !both.extra![1].includes("次の駅:"), both.extra!.join(" ‖ "));
+  assert.ok(both.extra![1].includes(`${actJa("reply:answer")}（12番）`), "一手は残す");
+  assert.ok(both.evidence[0].startsWith("駅の想定:"));
+  assert.deepEqual(both.evidence.slice(1), ["木の節:3:t:2", "駅の想定の読み:c:1", "木の節の読み:c:1"]);
+  // ③ 出た番は古い木（SCENE_TREE_LINE）を出さない・木に節の無い駅は古い木のまま（読みの根拠は残す）
+  const withOld = withRouteMapExtras(lp, sig, { ...MT, SCENE_TREE_LINE: "on" }, deps);
+  assert.deepEqual(withOld.extra, on.extra, "古い木の1行は出さない（同じ駅の数を2回並べない）");
+  assert.ok(!withOld.evidence.some((e) => e.startsWith("地図の木:")));
+  const lh = locAt("hearing");
+  const noNode = withRouteMapExtras(lh, sig, { ...MT, SCENE_TREE_LINE: "on" }, deps), treeH = withRouteMapExtras(lh, sig, { SCENE_TREE_LINE: "on" }, deps);
+  assert.ok(treeH.extra?.length === 1, "ヒアリングは古い木の行がある（今の表）");
+  assert.deepEqual(noNode.extra, treeH.extra, "木に節の無い駅は古い木の行のまま");
+  assert.deepEqual(noNode.evidence, [...treeH.evidence, "木の節の読み:c:1"], "読みの根拠は残す");
+  // ④ 読めない（時間切れ）: 行は無し・根拠と時間切れの印だけ（地図の文は off と同じ）
+  const to = withRouteMapExtras(lp, { customerTurnText: txt, mapTree: read(null, { ms: 1500, timeout: true, cached: false }) }, MT, deps);
+  assert.deepEqual([to.extra, to.evidence], [undefined, ["木の節の読み:1500:0:t"]]);
+  const mk2: Record<string, number> = {}, fm2: { mtt?: string } = {};
+  routeEvidenceMarks(to.evidence, mk2, fm2);
+  assert.deepEqual([mk2.map_tree, mk2.map_tree_timeout, fm2.mtt], [undefined, 1, "1500|0"]);
+  assert.equal(buildApplyRouteBrainText(to), buildApplyRouteBrainText(lp), "地図の文は off と同じ");
+  // 読みの値が無い（null・渡さない）: 同じ物
+  assert.equal(withRouteMapExtras(lp, { customerTurnText: txt, mapTree: null }, MT, deps), lp);
+  assert.equal(withRouteMapExtras(lp, { customerTurnText: txt }, MT, deps), lp);
+  // 上限: 入らない時は木の節の行を丸ごと落とす（正本の並びの外＝駅の想定と同じ一番先に落とす所）・印は map_tree_dropped だけ
+  assert.equal(routeExtraRankOf("木の節:3:t:2"), ROUTE_EXTRA_KEEP_ORDER.length);
+  const room = APPLY_ROUTE_EXTRA_MAX - ln.length;
+  const dr = withRouteMapExtras({ ...lp, extra: ["前".repeat(room)] }, sig, MT, deps);
+  assert.deepEqual([dr.extra, dr.evidence], [["前".repeat(room)], [ROUTE_EXTRA_DROPPED + "木の節:3:t:2", "木の節の読み:c:1"]]);
+  const mk3: Record<string, number> = {}; routeEvidenceMarks(dr.evidence, mk3, {});
+  assert.deepEqual(mk3, { map_tree_dropped: 3 }, "落とした行の印は map_tree_dropped だけ（見ていない行を見た事にしない）");
+  // 入口: off は出さない・on は ※の行の前・駅は同じ
+  const s2 = { stage: "estimate_sent" as const, routeType: null, customerTurnText: "", mapTree: read(tree) };
+  const a = applyRouteBrainTextIfEnabled(s2, {}), b = applyRouteBrainTextIfEnabled(s2, MT);
+  assert.ok(!a.text.includes("地図の木（竹内さん本人の記録") && b.text.includes("地図の木（竹内さん本人の記録"), "off は出さない・on は出す");
+  assert.ok(b.text.indexOf("地図の木（竹内さん本人の記録") < b.text.indexOf("※位置は網"), "※の行の前");
+  assert.equal(b.loc?.node, a.loc?.node, "入口でも駅は同じ");
+  assert.ok(b.text.includes("次の駅: 内覧の調整 60%・まだ 40%"), "見積の駅の木の節");
 }
 console.log("route-map-extras: ok");

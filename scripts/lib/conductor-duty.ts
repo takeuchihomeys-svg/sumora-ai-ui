@@ -90,9 +90,10 @@ export const PART_KEYS_1227: Readonly<Record<string, readonly string[]>> = {
   "route.path": ["condition_map", "route_strategy", "route_arm", "scene_tree"],
 };
 /** 2026-12-28 作業員W1（台帳 #1971 ③）: 物件ごとの段の1行（app/lib/conductor-ownership の property_stage）を今どこ（route.now）の土台の下へ（ほかの表は触らない）。
- *  同日 #1964: 駅の想定の1行（station_expect・次の駅と申込の見込み）を道筋（route.path）の土台の下へ */
+ *  同日 #1964: 駅の想定の1行（station_expect・次の駅と申込の見込み）を道筋（route.path）の土台の下へ。
+ *  同日 #2004 ④: 木の節の1行（map_tree・今の節〔駅→駅:場面→お客様の通〕とその節の本人の一手）を今どこ（route.now）の土台の下へ */
 export const PART_KEYS_1228: Readonly<Record<string, readonly string[]>> = {
-  "route.now": ["property_stage"],
+  "route.now": ["property_stage", "map_tree"],
   "route.path": ["station_expect"],
 };
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
