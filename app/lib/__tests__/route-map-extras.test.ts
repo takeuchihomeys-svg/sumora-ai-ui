@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { applyRouteBrainTextIfEnabled, buildApplyRouteBrainText, routeArmOf, routeTimedArmsOf, ROUTE_NODES, APPLY_ROUTE_EXTRA_MAX, type ApplyRouteLocation } from "../apply-route-map";
 import { routeEvidenceMarks, ROUTE_EXTRA_DROPPED } from "../interest-leaf";
-import { actJa, fitRouteExtraLines, recordKeyOf, routeArmsLine, sceneTreeLine, strategyCandidates, strategyCandidatesLine, withRouteMapExtras } from "../route-map-extras";
+import { actJa, fitRouteExtraLines, recordKeyOf, routeArmsLine, routeExtraRankOf, ROUTE_EXTRA_KEEP_ORDER, sceneTreeLine, strategyCandidates, strategyCandidatesLine, withRouteMapExtras } from "../route-map-extras";
 import { ROUTE_RECORD } from "../route-record-snapshot";
 import { leafFirstActs } from "../strategy-table";
 
@@ -86,9 +86,12 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   assert.deepEqual([s1.extra?.length, a1.extra?.length, t1.extra?.length], [1, 1, 1], "1本ずつ on は行が1つ");
   assert.ok(/^作戦の候補:[a-z_,]+$/.test(s1.evidence[0]) && a1.evidence[0] === "腕:vs_wait_answer" && t1.evidence[0] === "地図の木:1");
   const on = withRouteMapExtras(loc, sg, ON, deps);
-  // 2026-12-28 作業員W1（#1994）: 3本 on は足した順（作戦の表→腕→木）に、上限に入る行だけ丸ごと（今の表ではこの駅の3行の計 453字＝木の行が落ちる・前は木の行を途中で切っていた）
-  const want = fitRouteExtraLines([s1.extra![0], a1.extra![0], t1.extra![0]]);
-  assert.deepEqual(on.extra, want.kept, "包みの行＝1本ずつの行を足した順に fitRouteExtraLines");
+  // 2026-12-28 作業員W1（#1994）: 3本 on は足した順（作戦の表→腕→木）に、上限に入る行だけ丸ごと。#1759 ①（上限 620・残す順 物件の段→腕→作戦の表→木）:
+  //   今の表ではこの駅の3行の計 453字＝上限の内で全部（420 の時は木の行が落ちていた・その前は木の行を途中で切っていた）
+  const want = fitRouteExtraLines([s1.extra![0], a1.extra![0], t1.extra![0]], APPLY_ROUTE_EXTRA_MAX, [s1, a1, t1].map((x) => routeExtraRankOf(x.evidence[0])));
+  assert.deepEqual(on.extra, want.kept, "包みの行＝1本ずつの行を足した順に fitRouteExtraLines（残す順つき）");
+  const sum3 = [s1, a1, t1].reduce((n, x) => n + x.extra![0].length + 1, -1);
+  assert.ok(sum3 <= APPLY_ROUTE_EXTRA_MAX ? want.dropped.length === 0 : want.dropped.includes(2), `3行（${sum3}字）が上限の内なら全部・超えるなら先に落ちるのは木の行`);
   assert.deepEqual(on.evidence, [s1.evidence[0], a1.evidence[0], t1.evidence[0]].map((e, k) => (want.dropped.includes(k) ? ROUTE_EXTRA_DROPPED : "") + e), "落とした行の根拠だけ「足した行を落とした:」");
   assert.ok(!on.extra!.some((l) => l.includes("駐車場")), "お客様の言葉は入れない");
   const text = buildApplyRouteBrainText(on);
@@ -180,6 +183,7 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   const MAX = APPLY_ROUTE_EXTRA_MAX;
   const L = (c: string, n: number) => c.repeat(n);
   const TAIL = "\n※位置は網";
+  const markOf = (ev: readonly string[]) => { const m: Record<string, number> = {}; routeEvidenceMarks(ev, m, {}); return m; };
   /** #1994 の前の足した行の文（filter(Boolean).join → 上限を超えたら途中で切って「…」） */
   const oldExtra = (xs: readonly string[]) => { const t = xs.filter(Boolean).join("\n"); return t.length > MAX ? t.slice(0, MAX - 1) + "…" : t; };
   /** #1994 の前の地図の文（足した行の無い文の ※の行の前に、今までの足した行の文を入れる） */
@@ -188,11 +192,13 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   // ① 純関数: 上限の内は全部を同じ順で（今までの文と1字も同じ）・空の行は数えない／超える時は渡した行そのもの・計は上限の内・落とした行は前に残した行と並べると超える
   assert.deepEqual(fitRouteExtraLines([]), { kept: [], dropped: [] });
   assert.deepEqual(fitRouteExtraLines(["", "あ", "", "い"]), { kept: ["あ", "い"], dropped: [] }, "空の行は数えない（落とした事にもしない）");
+  assert.deepEqual(fitRouteExtraLines(["", "あ", "", "い"], MAX, [3, 2, 1, 0]), { kept: ["あ", "い"], dropped: [] }, "残す順つきでも空の行は数えない・表示の順");
   let seed = 7;
   const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  const LEN = Math.round(MAX * 0.6); // 行の長さは上限の 6割まで（上限の内と超えの両方が出る）
   let under = 0, over = 0;
   for (let k = 0; k < 3000; k++) {
-    const xs = Array.from({ length: 1 + rnd(5) }, () => (rnd(6) === 0 ? "" : L("あいうえお"[rnd(5)], 1 + rnd(260))));
+    const xs = Array.from({ length: 1 + rnd(5) }, () => (rnd(6) === 0 ? "" : L("あいうえお"[rnd(5)], 1 + rnd(LEN))));
     const f = fitRouteExtraLines(xs);
     if (xs.filter(Boolean).join("\n").length <= MAX) { under++; assert.equal(f.kept.join("\n"), oldExtra(xs), "上限の内は今までと1字も同じ"); assert.deepEqual(f.dropped, []); continue; }
     over++;
@@ -202,21 +208,60 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
     for (const d of f.dropped) assert.ok([...keptAt.filter((n) => n < d).map((n) => xs[n]), xs[d]].join("\n").length > MAX, "落とした行は前に残した行と並べると上限を超える（前の行が先）");
   }
   assert.ok(under > 300 && over > 300, `上限の内 ${under}・超え ${over} の両方を試す`);
+  // #1759 ①: 残す順（rank・小さいほど先・同じ番号は前の行が先）つき。上限の内は rank があっても rank 無しと同じ（全部・表示の順＝今までと1字も同じ）／
+  //   超える時: 残した行は渡した行そのもの（表示の順）・計は上限の内・dropped は小さい順・落とした行は「残す順で前に残した行」と並べると超える（残す順が先）
+  let rUnder = 0, rOver = 0, rDiff = 0;
+  for (let k = 0; k < 3000; k++) {
+    const xs = Array.from({ length: 1 + rnd(5) }, () => (rnd(6) === 0 ? "" : L("あいうえお"[rnd(5)], 1 + rnd(LEN))));
+    const rk = xs.map(() => rnd(5) - 1);
+    const f = fitRouteExtraLines(xs, MAX, rk), f0 = fitRouteExtraLines(xs);
+    if (xs.filter(Boolean).join("\n").length <= MAX) { rUnder++; assert.deepEqual(f, f0, "上限の内は rank があっても同じ（全部・表示の順）"); continue; }
+    rOver++;
+    if (JSON.stringify(f) !== JSON.stringify(f0)) rDiff++;
+    const keptAt = xs.map((_, n) => n).filter((n) => xs[n] && !f.dropped.includes(n));
+    assert.deepEqual(f.kept, keptAt.map((n) => xs[n]), "残した行は渡した行そのもの・表示の順のまま");
+    assert.deepEqual(f.dropped, [...f.dropped].sort((a, b) => a - b), "dropped は小さい順");
+    assert.ok(f.dropped.every((n) => xs[n]) && f.kept.join("\n").length <= MAX, "空の行は落とした事にしない・計は上限の内");
+    const first = (a: number, b: number) => rk[a] < rk[b] || (rk[a] === rk[b] && a < b);
+    for (const d of f.dropped) assert.ok([...keptAt.filter((n) => first(n, d)).map((n) => xs[n]), xs[d]].join("\n").length > MAX, "落とした行は残す順で前に残した行と並べると上限を超える");
+  }
+  assert.ok(rUnder > 300 && rOver > 300 && rDiff > 100, `残す順つき: 上限の内 ${rUnder}・超え ${rOver}（rank 無しと残す行が違う ${rDiff}）`);
 
-  // ② 落とす順と境目（行の間の改行も数える）
-  assert.deepEqual(fitRouteExtraLines([L("あ", 200), L("い", 219)]).dropped, [], "ちょうど上限（200＋改行＋219＝420）は全部");
-  assert.deepEqual(fitRouteExtraLines([L("あ", 200), L("い", 220)]), { kept: [L("あ", 200)], dropped: [1] }, "1字超え（421）は後ろの行を丸ごと");
-  assert.deepEqual(fitRouteExtraLines([L("あ", 250), L("い", 200), L("う", 150)]), { kept: [L("あ", 250), L("う", 150)], dropped: [1] }, "入らない行だけ落とし、後ろの短い行は入れば残す");
-  assert.deepEqual(fitRouteExtraLines([L("い", 200), L("あ", 250)]), { kept: [L("い", 200)], dropped: [1] }, "前の行ほど先（長さでは選ばない）");
+  // ② 落とす順と境目（行の間の改行も数える）。#1759 ①（統括役 12/28 9時台の決め）で上限は 620・境目は 619・620・621 字
+  assert.equal(MAX, 620, "上限は 620（#1759 ①）");
+  assert.deepEqual([619, 620, 621].map((n) => fitRouteExtraLines([L("あ", n)]).dropped), [[], [], [0]], "1行は 619・620 は入る・621 は丸ごと落とす");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 300), L("い", 318)]).dropped, [], "619（300＋改行＋318）は全部");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 300), L("い", 319)]).dropped, [], "ちょうど上限（300＋改行＋319＝620）は全部");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 300), L("い", 320)]), { kept: [L("あ", 300)], dropped: [1] }, "1字超え（621）は後ろの行を丸ごと");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 350), L("い", 300), L("う", 200)]), { kept: [L("あ", 350), L("う", 200)], dropped: [1] }, "入らない行だけ落とし、後ろの短い行は入れば残す");
+  assert.deepEqual(fitRouteExtraLines([L("い", 400), L("あ", 250)]), { kept: [L("い", 400)], dropped: [1] }, "残す順が無い時は前の行ほど先（長さでは選ばない）");
   assert.deepEqual(fitRouteExtraLines([L("あ", MAX + 1), L("い", 10)]), { kept: [L("い", 10)], dropped: [0] }, "1行で上限を超える行も丸ごと落とす");
   assert.deepEqual(fitRouteExtraLines([L("あ", 30), L("い", 30)], 40), { kept: [L("あ", 30)], dropped: [1] }, "上限は引数でも");
+  // #1759 ①: 残す順（rank・小さいほど先）で入れる・残した行は表示の順（渡した並び）のまま・dropped は小さい順
+  assert.deepEqual(fitRouteExtraLines([L("い", 400), L("あ", 250)], MAX, [1, 0]), { kept: [L("あ", 250)], dropped: [0] }, "番号の小さい行が先（後ろの行でも）");
+  assert.deepEqual(fitRouteExtraLines([L("い", 400), L("あ", 250)], MAX, [0, 0]), fitRouteExtraLines([L("い", 400), L("あ", 250)]), "同じ番号は前の行が先（残す順が無い時と同じ）");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 350), L("い", 300), L("う", 200), L("え", 100)], MAX, [3, 2, 1, 0]), { kept: [L("い", 300), L("う", 200), L("え", 100)], dropped: [0] }, "残す順で入れ、残した行は表示の順");
+  assert.deepEqual(fitRouteExtraLines([L("あ", 300), L("い", 300), L("う", 300), L("え", 300)], MAX, [1, 3, 0, 2]), { kept: [L("あ", 300), L("う", 300)], dropped: [1, 3] }, "dropped は小さい順（落ちた順ではない）");
+  //   残す順の正本と根拠の頭（物件の段→腕→作戦の表→木・知らない根拠は一番後ろ・「足した行を落とした:」の根拠も一番後ろ）
+  assert.deepEqual([...ROUTE_EXTRA_KEEP_ORDER], ["物件の段", "腕", "作戦の候補", "地図の木"], "残す順の正本（統括役 12/28 9時台の決め）");
+  assert.deepEqual(["物件の段:2", "腕:vs_wait_answer", "作戦の候補:a,b", "地図の木:1", "物件の段", "x:1", "", ROUTE_EXTRA_DROPPED + "物件の段:2"].map(routeExtraRankOf), [0, 1, 2, 3, 4, 4, 4, 4]);
+  //   4本の境目（作戦の表 200・腕 100・木 T・物件の段 170＝計 473＋T）: 619・620 は全部・621 は木の行だけ落とす（残す順が無いと物件の段の行が落ちていた）
+  const RK4 = ["作戦の候補:a,b", "腕:x", "地図の木:1", "物件の段:2"].map(routeExtraRankOf);
+  const four = (t: number) => [L("作", 200), L("腕", 100), L("木", t), L("物", 170)];
+  assert.deepEqual([146, 147].map((t) => fitRouteExtraLines(four(t), MAX, RK4)), [{ kept: four(146), dropped: [] }, { kept: four(147), dropped: [] }], "619・620 は4行とも");
+  assert.deepEqual(fitRouteExtraLines(four(148), MAX, RK4), { kept: [L("作", 200), L("腕", 100), L("物", 170)], dropped: [2] }, "621 は木の行だけ落とす（表示の順のまま）");
+  assert.deepEqual(fitRouteExtraLines(four(148)).dropped, [3], "残す順が無い時（#1994）は後ろの物件の段の行が落ちていた");
+  assert.deepEqual(fitRouteExtraLines([L("作", 400), L("腕", 100), L("木", 100), L("物", 170)], MAX, RK4), { kept: [L("腕", 100), L("木", 100), L("物", 170)], dropped: [0] }, "作戦の表の行が入らない時は落とし、後ろの順の木の行は入れば残す");
 
   // ③ 地図の文: 上限の内は今までの文と1字も同じ・超える時は入らない行を丸ごと落とす（途中で切った行も「…」も無い）・※の行は残す
   const lh = locAt("hearing"), dots = (t: string) => (t.match(/…/g) ?? []).length;
   const xsU = [L("あ", 150), "", L("い", 150), L("う", 100)];
   assert.equal(buildApplyRouteBrainText({ ...lh, extra: xsU }), oldText(lh, xsU), "上限の内（402字）は今までの文と1字も同じ");
-  const xsO = [L("あ", 250), L("い", 200), L("う", 150)], tO = buildApplyRouteBrainText({ ...lh, extra: xsO });
-  assert.equal(tO, oldText(lh, [L("あ", 250), L("う", 150)]), "超える時は入らない行を丸ごと落とす");
+  const xsE = [L("あ", 300), L("い", 319)];
+  assert.equal(buildApplyRouteBrainText({ ...lh, extra: xsE }), oldText(lh, xsE), "ちょうど上限（620字）も今までの文と1字も同じ");
+  assert.equal(buildApplyRouteBrainText({ ...lh, extra: [L("あ", 300), L("い", 320)] }), oldText(lh, [L("あ", 300)]), "621字は後ろの行を丸ごと落とす");
+  const xsO = [L("あ", 350), L("い", 300), L("う", 200)], tO = buildApplyRouteBrainText({ ...lh, extra: xsO });
+  assert.equal(tO, oldText(lh, [L("あ", 350), L("う", 200)]), "超える時は入らない行を丸ごと落とす（地図の文の守りは表示の順・包みが先に残す順で落とす）");
   assert.ok(dots(tO) === dots(buildApplyRouteBrainText(lh)) && tO.endsWith("※位置は網。どう返すか・AIX にするかはあなたが会話を読んで決める。"), "「…」を足さない・※の行は残す");
   assert.notEqual(tO, oldText(lh, xsO), "今までは「い」の行を途中で切っていた（ここだけ変わる）");
 
@@ -237,9 +282,31 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
   const h = withRouteMapExtras(le, { ...sigE, stageSentProps: [{ property_name: huge, sent_at: "2026-12-01T01:00:00Z" }], stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: [huge] }] }, PS, deps);
   assert.deepEqual([h.extra, h.evidence], [undefined, [ROUTE_EXTRA_DROPPED + "物件の段:2"]], "1行で上限を超える行は丸ごと落とし、行は無し・根拠だけ");
   assert.equal(buildApplyRouteBrainText(h), buildApplyRouteBrainText(le), "地図の文は off と同じ");
+  // #1759 ①: 4本 on で上限を超える時は残す順（物件の段→腕→作戦の表→木）で入れる＝木の行から落ちる・物件の段の行は残る（表示の順は足した順のまま）。
+  //   今の表の駅（内覧の予定）の3行に、作り物の物件の名前の長さで物件の段の行の長さを合わせ、4行の計を 619・620・621 字にする
+  const lv = locAt("viewing_scheduled"), ALL4 = { ...ON, ...PS };
+  const sigN = (n: number) => { const nm = "館" + L("あ", n); return { ...sigE, routeType: null, customerTurnText: "当日の駐車場はありますか", stageSentProps: [{ property_name: nm, sent_at: "2026-12-01T01:00:00Z" }], stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: [nm] }] }; };
+  const one4 = (k: string, n: number) => withRouteMapExtras(lv, sigN(n), { [k]: "on" }, deps);
+  const k3 = ["STRATEGY_TABLE_LINE", "ROUTE_ARMS_LINE", "SCENE_TREE_LINE"].map((k) => one4(k, 10));
+  const s3 = k3.reduce((n, x) => n + x.extra![0].length, 0), p10 = one4("PROPERTY_STAGE_LINE", 10).extra![0].length; // 名前が短いと送った物件に合わない（名前が出ない）ので 11字から
+  const n620 = 10 + MAX - 3 - s3 - p10;
+  assert.ok(n620 > 10 && one4("PROPERTY_STAGE_LINE", n620).extra![0].length === p10 + n620 - 10, `物件の段の行は名前の長さだけ伸びる（3行の計 ${s3}・物件の段 ${p10}）`);
+  for (const [n, sum] of [[n620 - 1, 619], [n620, 620]] as const) {
+    const g = withRouteMapExtras(lv, sigN(n), ALL4, deps);
+    assert.equal(g.extra!.join("\n").length, sum);
+    assert.deepEqual([g.extra!.length, g.evidence.some((x) => x.startsWith(ROUTE_EXTRA_DROPPED))], [4, false], `${sum}字は4行とも・落とした根拠なし`);
+  }
+  const g21 = withRouteMapExtras(lv, sigN(n620 + 1), ALL4, deps), p21 = one4("PROPERTY_STAGE_LINE", n620 + 1);
+  assert.deepEqual(g21.extra, [k3[0].extra![0], k3[1].extra![0], p21.extra![0]], "621字は木の行だけ落とす（物件の段の行は残る・表示の順のまま）");
+  assert.deepEqual(g21.evidence, [k3[0].evidence[0], k3[1].evidence[0], ROUTE_EXTRA_DROPPED + k3[2].evidence[0], p21.evidence[0]], "木の行の根拠だけ「足した行を落とした:」");
+  const m21 = markOf(g21.evidence);
+  assert.ok(m21.scene_tree === undefined && m21.scene_tree_dropped === 1 && m21.property_stage === 2 && m21.route_arm === 1 && m21.route_strategy >= 2, JSON.stringify(m21));
+  const tx21 = buildApplyRouteBrainText(g21);
+  assert.ok(tx21.includes(p21.extra![0] + "\n") && !tx21.includes("大きな地図の木"), "地図の文に物件の段の行は丸ごと・木の行は無い");
+  assert.deepEqual(fitRouteExtraLines([...k3, p21].map((x) => x.extra![0])).dropped, [3], "残す順が無い時（#1994）は物件の段の行が落ちていた");
 
   // ⑤ 今の表の4行（作り物の物件の材料）: 包みの行＝1本ずつの行を足した順に fitRouteExtraLines・地図の文で2度目に落ちる行は無い・印は残した行と落とした行に分かれる
-  //   上限の内の組（1本・2本の全部）は今までの文と1字も同じ
+  //   上限の内の組（1本〜4本の全部の組）は今までの文と1字も同じ。#1759 ①: 短い名前の材料は 4本とも上限 620 の内・長い名前の材料（物件の段の行が長い）は超える＝残す順で木の行から落ちる
   const KEYS = ["STRATEGY_TABLE_LINE", "ROUTE_ARMS_LINE", "SCENE_TREE_LINE", "PROPERTY_STAGE_LINE"] as const;
   const sig4 = {
     customerTurnText: "", nowMs: Date.parse("2026-12-10T03:00:00Z"), routeType: null,
@@ -247,14 +314,31 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
     stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: ["メゾン本町", "サンハイツ"] }],
     viewingHistoryRows: [{ scheduled_date: "2026-12-12", scheduled_time: "14:00", status: "scheduled", property_name: "リバーサイド南" }],
   };
-  const markOf = (ev: readonly string[]) => { const m: Record<string, number> = {}; routeEvidenceMarks(ev, m, {}); return m; };
-  let dropAt = 0, allAt = 0, same = 0, sets = 0;
-  for (const node of ["inquiry", "hearing", "pickup", "proposing", "interested", "estimate", "viewing_arrange", "viewing_scheduled", "viewed", "apply_prep"] as const) {
-    const l0 = locAt(node);
-    const ones = KEYS.map((k) => withRouteMapExtras(l0, sig4, { [k]: "on" }, deps)).filter((x) => x.extra?.length);
-    const w = fitRouteExtraLines(ones.map((x) => x.extra![0]));
-    const got = withRouteMapExtras(l0, sig4, Object.fromEntries(KEYS.map((k) => [k, "on"])), deps);
-    assert.deepEqual(got.extra ?? [], w.kept, `${node}: 包みの行＝1本ずつの行を足した順に fitRouteExtraLines`);
+  const longNm = ["メゾン本町", "サンハイツ", "リバーサイド南", "グランコート"].map((n) => n + L("東", 45));
+  const sig4L = {
+    ...sig4,
+    stageSentProps: longNm.map((n) => ({ property_name: n, sent_at: "2026-12-01T01:00:00Z" })),
+    stageAixLogs: [{ aix_type: "estimate_sheet", created_at: "2026-12-05T01:00:00Z", property_names: longNm.slice(0, 3) }],
+    viewingHistoryRows: [{ scheduled_date: "2026-12-12", scheduled_time: "14:00", status: "scheduled", property_name: longNm[3] }],
+  };
+  // 試験の側の残す順（正本と別に書く＝正本の順を入れ替えたら落ちる）
+  const PRI = ["物件の段:", "腕:", "作戦の候補:", "地図の木:"];
+  const refDropped = (xs: readonly string[], whys: readonly string[]) => {
+    const r = (n: number) => PRI.findIndex((p) => whys[n].startsWith(p));
+    const ord = xs.map((_, n) => n).sort((a, b) => r(a) - r(b) || a - b), keep = new Set<number>();
+    let used = -1;
+    for (const n of ord) if (used + 1 + xs[n].length <= MAX) { keep.add(n); used += 1 + xs[n].length; }
+    return xs.map((_, n) => n).filter((n) => !keep.has(n));
+  };
+  const cnt = { 短い名前: { dropAt: 0, allAt: 0, treeFirst: 0 }, 長い名前: { dropAt: 0, allAt: 0, treeFirst: 0 } };
+  let same = 0, sets = 0;
+  for (const [tag, sg] of [["短い名前", sig4], ["長い名前", sig4L]] as const) for (const node of ["inquiry", "hearing", "pickup", "proposing", "interested", "estimate", "viewing_arrange", "viewing_scheduled", "viewed", "apply_prep"] as const) {
+    const l0 = locAt(node), c = cnt[tag];
+    const ones = KEYS.map((k) => withRouteMapExtras(l0, sg, { [k]: "on" }, deps)).filter((x) => x.extra?.length);
+    const w = fitRouteExtraLines(ones.map((x) => x.extra![0]), MAX, ones.map((x) => routeExtraRankOf(x.evidence[0])));
+    assert.deepEqual(w.dropped, refDropped(ones.map((x) => x.extra![0]), ones.map((x) => x.evidence[0])), `${node}: 落とす行は残す順（物件の段→腕→作戦の表→木）で決まる`);
+    const got = withRouteMapExtras(l0, sg, Object.fromEntries(KEYS.map((k) => [k, "on"])), deps);
+    assert.deepEqual(got.extra ?? [], w.kept, `${node}: 包みの行＝1本ずつの行を足した順に fitRouteExtraLines（残す順つき）`);
     assert.deepEqual(got.evidence, ones.map((x, n) => (w.dropped.includes(n) ? ROUTE_EXTRA_DROPPED : "") + x.evidence[0]), `${node}: 落とした行の根拠だけ替える`);
     assert.deepEqual(fitRouteExtraLines(got.extra ?? []).dropped, [], `${node}: 地図の文で2度目に落ちる行は無い（同じ上限）`);
     const tx = buildApplyRouteBrainText(got);
@@ -264,18 +348,20 @@ assert.equal(actJa("aix:property_send"), "AIX property_send");
       const [[k, v]] = Object.entries(markOf(x.evidence));
       assert.deepEqual([mm[k], mm[`${k}_dropped`]], w.dropped.includes(n) ? [undefined, v] : [v, undefined], `${node}: ${k} の印`);
     }
-    if (w.dropped.length) dropAt++; else allAt++;
-    for (let a = 0; a < KEYS.length; a++) for (let b = a; b < KEYS.length; b++) {
-      const env = { [KEYS[a]]: "on", [KEYS[b]]: "on" }, r = withRouteMapExtras(l0, sig4, env, deps);
-      const all = KEYS.filter((k) => k in env).map((k) => withRouteMapExtras(l0, sig4, { [k]: "on" }, deps).extra?.[0]).filter((x): x is string => !!x);
+    if (w.dropped.length) c.dropAt++; else c.allAt++;
+    if (w.dropped.length && ones.some((x, n) => x.evidence[0].startsWith("地図の木:") && w.dropped.includes(n)) && ones.every((x, n) => !x.evidence[0].startsWith("物件の段:") || !w.dropped.includes(n))) c.treeFirst++;
+    for (let mask = 1; mask < 1 << KEYS.length; mask++) {
+      const env = Object.fromEntries(KEYS.filter((_, b) => mask & (1 << b)).map((k) => [k, "on"])), r = withRouteMapExtras(l0, sg, env, deps);
+      const all = KEYS.filter((k) => k in env).map((k) => withRouteMapExtras(l0, sg, { [k]: "on" }, deps).extra?.[0]).filter((x): x is string => !!x);
       if (all.join("\n").length > MAX) continue;
       sets++;
       assert.deepEqual(r.extra ?? [], all, `${node}: 上限の内の組は行が全部`);
       if (buildApplyRouteBrainText(r) === oldText(l0, all)) same++;
     }
   }
-  assert.ok(dropAt > 0, "今の表と作り物の材料で4本 on は上限を超える駅がある（落とす道を本物の行で試す）");
   assert.ok(sets > 0 && same === sets, `上限の内の組 ${sets} のうち今までの文と1字も同じ ${same}`);
-  console.log(`route-map-extras: #1994 上限の内の組 ${sets}（今までと同じ ${same}）・4本 on で行を落とした駅 ${dropAt}/${dropAt + allAt}`);
+  assert.equal(cnt.短い名前.dropAt, 0, "短い名前の材料は4本 on でも上限 620 の内（#1759 ①）");
+  assert.ok(cnt.長い名前.dropAt >= 5 && cnt.長い名前.treeFirst === cnt.長い名前.dropAt, `長い名前の材料は超える駅があり、どれも木の行から落として物件の段の行は残す（${JSON.stringify(cnt.長い名前)}）`);
+  console.log(`route-map-extras: #1994/#1759 上限 ${MAX}・上限の内の組 ${sets}（今までと同じ ${same}）・4本 on で行を落とした駅 短い名前 ${cnt.短い名前.dropAt}/10・長い名前 ${cnt.長い名前.dropAt}/10（木から落として物件の段は残した ${cnt.長い名前.treeFirst}）`);
 }
 console.log("route-map-extras: ok");

@@ -40,24 +40,38 @@ export const sceneTreeLineOn = (env: Env = procEnv()) => stagedOnGlobal("SCENE_T
 export const propertyStageLineOn = (env: Env = procEnv()) => stagedOnGlobal("PROPERTY_STAGE_LINE", env);
 
 /** 包みが足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ）。正本はここ（apply-route-map は同じ名前で出し直すだけ）。
- *  2026-12-28 #1994 の測り（今の表・作り物の物件の材料）: 4本とも on だと駅の多くで 529〜650字＝超える（後ろの物件の段の行が落ちる）・どの2本の組も入る（最大 約394字） */
-export const APPLY_ROUTE_EXTRA_MAX = 420;
+ *  2026-12-28 #1994 の測り（今の表・作り物の物件の材料）: 4本とも on だと駅の多くで 529〜650字＝超える（後ろの物件の段の行が落ちる）・どの2本の組も入る（最大 約394字）。
+ *  2026-12-28 統括役 9時台の決め（#1759 ①・作業員W1 の案1＋案2）: 420 → 620。問題集の駅のある 386問で4本の計は最大 608・9割 519（3本は最大 453）＝今の表では落ちる行 0。
+ *    1回の増えは平均 約36トークン・最大 270トークン（o200k_base）。それでも超えた時は ROUTE_EXTRA_KEEP_ORDER の順に残す */
+export const APPLY_ROUTE_EXTRA_MAX = 620;
+/** 上限を超えた時に残す順（先ほど残す・根拠の頭の名前）。統括役 12/28 9時台の決め（#1759 ①）: 物件の段（その会話の事実）→腕→作戦の表→木（数だけ）。表示の順は足した順のまま */
+export const ROUTE_EXTRA_KEEP_ORDER = ["物件の段", "腕", "作戦の候補", "地図の木"] as const;
+/** 足した行の根拠（「物件の段:3」等）から残す順の番号（小さいほど先に残す・知らない根拠は一番後ろ） */
+export function routeExtraRankOf(why: string): number {
+  const i = ROUTE_EXTRA_KEEP_ORDER.findIndex((k) => why.startsWith(`${k}:`));
+  return i < 0 ? ROUTE_EXTRA_KEEP_ORDER.length : i;
+}
 
 /**
  * 2026-12-28 作業員W1（#1994・統括役 12/28 8時台「行の途中で切らない・上限を超えたら行ごとに落とし、どの行を落としたかの印を残す」・地図関連が先 12f57af9）:
  *   足した行を上限 max 字（行の間の改行も数える）に入るだけ、行ごとに丸ごと残す（純関数）。前の行ほど先に入れ（足した順＝作戦の表→腕→木→物件の段）、
  *   入らない行は丸ごと落とし、その後ろの行は入れば残す。1行で上限を超える行も丸ごと落とす（途中で切らない・「…」も付けない）。空の行は数えない（今までの filter(Boolean)）。
- *   上限の内なら全部を同じ順で返す＝kept.join("\n") は今までの文と1字も同じ。dropped は落とした行の番号（渡した並びの番号）
+ *   上限の内なら全部を同じ順で返す＝kept.join("\n") は今までの文と1字も同じ。dropped は落とした行の番号（渡した並びの番号・小さい順）
+ *   2026-12-28 #1759 ①: rank（行ごとの残す順の番号・小さいほど先）を渡すと、その順に入れる（同じ番号は前の行が先）。kept は渡した並び（表示の順）のまま。
+ *     行の計は並びによらない（字の和＋改行の数）ので、残す行の組だけが変わる。rank 無しは前の行ほど先（#1994 のまま）
  */
-export function fitRouteExtraLines(lines: ReadonlyArray<string>, max: number = APPLY_ROUTE_EXTRA_MAX): { kept: string[]; dropped: number[] } {
-  const kept: string[] = [], dropped: number[] = [];
+export function fitRouteExtraLines(lines: ReadonlyArray<string>, max: number = APPLY_ROUTE_EXTRA_MAX, rank?: ReadonlyArray<number>): { kept: string[]; dropped: number[] } {
+  const order = lines.map((_, i) => i);
+  if (rank) order.sort((a, b) => (rank[a] ?? 0) - (rank[b] ?? 0) || a - b);
+  const keep = new Set<number>(), dropped: number[] = [];
   let used = 0;
-  lines.forEach((l, i) => {
-    if (!l) return;
-    const add = (kept.length ? 1 : 0) + l.length;
-    if (used + add <= max) { kept.push(l); used += add; } else dropped.push(i);
-  });
-  return { kept, dropped };
+  for (const i of order) {
+    const l = lines[i];
+    if (!l) continue;
+    const add = (keep.size ? 1 : 0) + l.length;
+    if (used + add <= max) { keep.add(i); used += add; } else dropped.push(i);
+  }
+  return { kept: lines.filter((_, i) => keep.has(i)), dropped: dropped.sort((a, b) => a - b) };
 }
 
 /** 候補の数の上限（99ffcdbf の 2〜4）・片側（進める／待つ）の上限 */
@@ -153,7 +167,7 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
 /**
  * 地図の位置に3つの行を足す（スイッチが全部 off・位置が無い時は同じ物を返す）。行は loc.extra、印の根拠は loc.evidence に足す。
  * deps は腕の関数（apply-route-map から受け取る＝この包みは地図を型だけ読む）。
- * 2026-12-28 #1994: 足した行が上限（APPLY_ROUTE_EXTRA_MAX）に入らない時は行ごとに丸ごと落とし（fitRouteExtraLines）、落とした行の根拠は「足した行を落とした:<根拠>」に替える
+ * 2026-12-28 #1994: 足した行が上限（APPLY_ROUTE_EXTRA_MAX）に入らない時は行ごとに丸ごと落とし（fitRouteExtraLines・#1759 ① から残す順は ROUTE_EXTRA_KEEP_ORDER）、落とした行の根拠は「足した行を落とした:<根拠>」に替える
  *   ＝材料の印（route_strategy・route_arm・scene_tree・property_stage）はブレインが見た行だけに付き、落とした行は <印>_dropped（記録だけ・interest-leaf.routeEvidenceMarks）。上限の内は今までと同じ物
  */
 export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
@@ -184,7 +198,8 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
   }
   if (!lines.length) return loc;
   const prev = loc.extra ?? [];
-  const fit = fitRouteExtraLines([...prev, ...lines]);
+  // 前の行（今は書く所が無い）は先に残す・足した行は根拠の頭で残す順（#1759 ①）
+  const fit = fitRouteExtraLines([...prev, ...lines], APPLY_ROUTE_EXTRA_MAX, [...prev.map(() => -1), ...ev.map(routeExtraRankOf)]);
   if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev] };
   const gone = new Set(fit.dropped.map((i) => i - prev.length));
   return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x))] };

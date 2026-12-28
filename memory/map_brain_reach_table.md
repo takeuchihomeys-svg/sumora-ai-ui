@@ -224,7 +224,7 @@
 | つないだ物（スイッチ・既定 off） | つないだ場所 | 材料 | 印 |
 |---|---|---|---|
 | 条件の地図の1行（CONDITION_MAP_LINE） | brain-pickup-tiers.ts の brainPickupTiersMaterial の後ろ（brain-core 4011 の呼び出しはそのまま）・app/lib/condition-map-brain.ts | その客の直近14日の search_audits（12行まで）→ サイトごとの最新1行 → auditObs → 食い違いの欄。検索の後に条件を変えた欄は外す。金額は出さず欄の名と「狭い」だけ | condition_map（食い違いの欄の数） |
-| 作戦の表の候補（STRATEGY_TABLE_LINE） | apply-route-map.ts の applyRouteBrainTextIfEnabled の包み（app/lib/route-map-extras.ts の withRouteMapExtras）。※ の行の前に足す（足す行は 420字まで） | 今の位置の葉（leavesAt）を、その駅の竹内さんの一手の数で並べて 進める2・待つ2。最初の手を使い終えた葉と数 0 の葉は飛ばす | route_strategy（候補の数） |
+| 作戦の表の候補（STRATEGY_TABLE_LINE） | apply-route-map.ts の applyRouteBrainTextIfEnabled の包み（app/lib/route-map-extras.ts の withRouteMapExtras）。※ の行の前に足す（足す行は 620字まで・超えたら行ごとに丸ごと落として印 <印>_dropped＝#1994・残す順は 物件の段→腕→作戦の表→木＝#1759 ① 12/28） | 今の位置の葉（leavesAt）を、その駅の竹内さんの一手の数で並べて 進める2・待つ2。最初の手を使い終えた葉と数 0 の葉は飛ばす | route_strategy（候補の数） |
 | 駅の中の腕（ROUTE_ARMS_LINE） | 同じ包み | routeArmOf（今の番の腕）と routeTimedArmsOf（時刻で送る手）。腕の名が地図の次の一手と同じ時は出さない | route_arm |
 | 大きな地図の木（SCENE_TREE_LINE） | 同じ包み | 写し app/lib/route-record-snapshot.ts（竹内さんの全部の記録 5/30〜12/20・1632番・25の駅と分かれ道・会話の id と文は入れない）。readWithBackoff で駅→分かれ道（n 10 未満は1段上）・一手は n 5 以上 | scene_tree（読んだ節の深さ） |
 
@@ -250,7 +250,7 @@
 
 on にした時の字数（合成の番・3つとも on）:
 
-- 物件検索中 249 → 617字・見積を送った後 210 → 570字・内覧予定 217 → 638字（足す行は 420字で切る）。
+- 物件検索中 249 → 617字・見積を送った後 210 → 570字・内覧予定 217 → 638字（足す行は 2026-12-28 から 620字まで・行の途中で切らず行ごとに落とす＝#1994・#1759 ①。問題集の駅のある 386問で4本の計は最大 608字＝今の表では落ちる行 0）。
 
 名簿: STAGED_SWITCHES 4・SWITCH_TARGET_MARK 4・SNAPSHOT_NEED 1（CONDITION_MAP_LINE）・受け持ち表 OWN_ROWS 4・土台 PART_KEYS_1227（道筋 route.path）。
 
