@@ -60,7 +60,7 @@ const KINDS = ["gap_subdivide", "gap_unplaced", "scene_rule_gap"];
     if (error) { writeError = error.message; console.warn("owner_questions に書けない:", error.message); }
   }
   if (sb && process.argv.includes("--kb-drafts")) {
-    const { data, error: kbErr } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).not("answer", "is", null).is("kb_id", null).limit(200);
+    const { data, error: kbErr } = await sb.from("owner_questions").select("id, topic, question, recommended, answer, answered_at, source_kind, source_ref").in("source_kind", KINDS).eq("status", "answered").not("answer", "is", null).is("kb_id", null).limit(200); // 2026-12-28 統括役（#2005）: 閉じた問い（obsolete・answer に閉じた訳）を設計知見の下書きにしない
     if (kbErr) readErrors.push(`答えの行: ${kbErr.message}`);
     const drafts = ((data ?? []) as Array<Parameters<typeof kbDraftOfAnswer>[0]>).map(kbDraftOfAnswer);
     writeFileSync(join(C, `owner-answers-kb-drafts-${day}.json`), JSON.stringify(drafts, null, 1));
