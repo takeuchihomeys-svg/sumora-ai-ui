@@ -263,7 +263,15 @@ t("朝の行に会話 id と本文が出ない・数が出る", () => {
 });
 
 // ── 本番の道に入らない（材料・meta・判断の記録は1字も変わらない） ──────────────
-t("本番の道（app/ の下）はこのファイルを読まない", () => {
+// 2026-12-28 作業員W2（#2025 ② digest.aat）: 字があるかではなく import（from・import()・require）で見る。digest.aat の書く所と辞書が
+//   「読む所＝この道具」と名前を書くようになった（コメントと辞書の files）＝字で見ると読まないのに止まる。読み込めば止まるのは同じ
+const IMPORTS_BOTH_HIT = /(?:\bfrom\s+|\bimport\(\s*|\brequire\(\s*)["'][^"']*map-tree-both-hit(?:\.ts)?["']/;
+t("本番の道（app/ の下）はこのファイルを読み込まない（import の形で見る・名前を書いただけの所は数えない）", () => {
+  assert.ok(IMPORTS_BOTH_HIT.test('import { bothHitOf } from "../../scripts/lib/map-tree-both-hit";'), "from の形");
+  assert.ok(IMPORTS_BOTH_HIT.test('const m = await import("@/scripts/lib/map-tree-both-hit");'), "import() の形");
+  assert.ok(IMPORTS_BOTH_HIT.test("const m = require('../scripts/lib/map-tree-both-hit.ts');"), "require の形");
+  assert.ok(!IMPORTS_BOTH_HIT.test('// 返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む'), "コメントの名前は数えない");
+  assert.ok(!IMPORTS_BOTH_HIT.test('files: "s:map-tree-both-hit"'), "辞書の files は数えない");
   const root = process.cwd();
   const hits: string[] = [];
   const walk = (d: string) => {
@@ -272,11 +280,11 @@ t("本番の道（app/ の下）はこのファイルを読まない", () => {
       const p = join(d, name);
       const s = statSync(p);
       if (s.isDirectory()) walk(p);
-      else if (/\.(?:ts|tsx)$/.test(name) && readFileSync(p, "utf8").includes("map-tree-both-hit")) hits.push(p);
+      else if (/\.(?:ts|tsx)$/.test(name) && IMPORTS_BOTH_HIT.test(readFileSync(p, "utf8"))) hits.push(p);
     }
   };
   walk(join(root, "app"));
-  assert.deepEqual(hits, [], "app/ から読むとブレイン・下書き・判断の記録に入る");
+  assert.deepEqual(hits, [], "app/ から読み込むとブレイン・下書き・判断の記録に入る");
 });
 
 // ── 数える道具（scripts/map-tree-both-hit.ts・読むだけ・夜だけ） ────────────────────
