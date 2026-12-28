@@ -89,6 +89,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1623: 日曜の晩だけつなぎを全部付け直す（--relink）", !xs[i("scripts/exam-rag.ts")].args.includes("--relink") && examRagNightSteps({ nowMs: sun, env: {} })[0].args.includes("--relink"));
   t("#1623: EXAM_NIGHT_RAG_INDEX=off で埋め込みの2本だけ止まる（退役の見張りは残る）", (() => { const off = nightZeroCostSteps("x.json", { nowMs: sat, env: { EXAM_NIGHT_RAG_INDEX: "off" } }); return !off.some((x) => x.args[0] === "scripts/exam-rag.ts" || x.args[0] === "scripts/exam-problem-rag.ts") && off.some((x) => x.args[0] === "scripts/exam-problem-decisions.ts"); })());
   t("#1623: 近さの選びの記録は空きの memory を待つ（--wait-min）", xs[i("scripts/exam-problem-rag.ts")].args.some((a) => a.startsWith("--wait-min=")));
+  t("#1997: 内覧の記録の shadow も空きの memory を待つ（--wait-min・12/27 の晩 825MB で落ちた）・待つ分は枠より短い", (() => { const v = xs[i("scripts/audit-viewing-sync.ts")]; const w = Number(v?.args.find((a) => a.startsWith("--wait-min="))?.slice(11)); return !!v && w > 0 && w < (v.timeoutMin ?? 0); })());
 }
 { // 2026-12-24 作業員W2（#1644）
   const xs = nightZeroCostSteps("x.json", { env: {} }); const i = xs.findIndex((x) => x.args[0] === "scripts/audit-rule-vs-brain.ts");
