@@ -9,9 +9,13 @@
 //     物差しを直す前の数え方（値が同じか）だと 14日 16客で、ほとんどが広げての決まった上乗せと要約の文の形だった
 //     → 先に condition-map-measure を食い違いの正本 conditionDrift に寄せてからつないだ（このまま渡すと、わざと広げた家賃を「切れている」とブレインに言う）。
 //   ■ 条件がその検索の後に変わった欄は渡さない（前回の検索の写しと今の行の値が違う＝次の検索は新しい値で回る）。
-//   ■ 試験（LLM_TEST_MODE・LLM_TEST_FINAL_CLAUDE=1）では読まない: 試験は YUMA の条件の行に問題の条件を入れて回すので、YUMA の本当の検索の記録を読むと
-//     どの問題にも同じ外れが付く。問題の写し（brain-exam-add の LEDGER_TABLES）に search_audits は無い＝試験の辞書は「写しに要る行が無い」
-//     （scripts/lib/exam-snapshot-need の SNAPSHOT_NEED）。効き目は本番の影の比べで見る。
+//   ■ 試験（LLM_TEST_MODE・LLM_TEST_FINAL_CLAUDE=1）では YUMA の本当の検索の記録を読まない: 試験は YUMA の条件の行に問題の条件を入れて回すので、
+//     YUMA の記録を読むと、どの問題にも同じ外れが付く。問題の写し（brain-exam-add の LEDGER_TABLES）に search_audits は無い。効き目は本番の影の比べで見る。
+//   ■ 2026-12-28 作業員W1（#1759 ②・統括役 12/28 9時台の OK・案1）: 試験の回で、横のファイルの場所（EXAM_SEARCH_AUDITS_FILE）と今の問題の id（EXAM_PROBLEM_ID）の
+//     両方が env にある時だけ、その問題の「元のお客様の前回の検索」の写し（scripts/exam-search-audits-build.ts が作る・会話の id・お客様の id・名前は入れない）を読む。
+//     どちらかが無い時は今まで通り読まない（""）。試験でない回（本番）は env が無い＝今までと1字も同じ（DB の読みもそのまま）。
+//     置くのは scripts/brain-exam.ts（問題ごとに EXAM_PROBLEM_ID・ファイルがある時だけ場所）。前例は REPLAY_FLOOR_FILE（env でファイルの場所を渡す）。
+//     ファイルは process.getBuiltinModule で読む（node:fs を静的に import しない＝画面の束に入らない・前例 test-replay-floor）。時刻は場面の今から「元の番の何分前」で戻す
 //   ■ 印 material_marks.condition_map＝渡した葉の数（渡した番だけ）。ログ brain:condition-map は数だけ（値・名前・言葉は出さない）。
 //   ■ 渡すのは欄・段・サイト・向きだけ（家賃の額やお客様の言葉は出さない＝事実の材料。どう返すか・AIX にするかはブレインが決める）。
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -27,6 +31,35 @@ export const conditionMapLineOn = (env: Env = typeof process !== "undefined" ? p
 export const conditionMapExamRun = (env: Env) => !!String(env.LLM_TEST_MODE ?? "").trim() || String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim() === "1";
 
 export type ConditionCut = { field: ConditionFieldName; stage: ConditionStageName; site: ConditionSite | null; narrow: boolean };
+
+/** 試験の回だけ読む env（本番には置かない）: 横のファイルの場所・今の問題の id（どちらも scripts/brain-exam.ts が置く） */
+export const CONDITION_MAP_EXAM_FILE_ENV = "EXAM_SEARCH_AUDITS_FILE";
+export const EXAM_PROBLEM_ID_ENV = "EXAM_PROBLEM_ID";
+/** 横のファイルの1行（scripts/exam-search-audits-build.ts が書く）。agoMin＝元の番の何分前の検索か・欄の値は条件の地図が見る欄だけ */
+export type ExamSideAudit = { agoMin: number; site: string | null; area_mode: string | null; intended: Record<string, unknown> | null; customer_snapshot: Record<string, unknown> | null };
+export type ExamSideFile = { problems?: Record<string, ExamSideAudit[] | undefined> };
+
+/** 横のファイルのこの問題の行 → 前回の検索の形（場面の今 nowMs から agoMin 分前・新しい順）（純関数） */
+export function examSideAudits(file: ExamSideFile | null | undefined, problemId: string, nowMs: number): AuditLike[] {
+  const rows = file?.problems?.[problemId];
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((r) => r && Number.isFinite(r.agoMin) && r.agoMin >= 0).sort((a, b) => a.agoMin - b.agoMin)
+    .map((r) => ({ site: r.site ?? null, area_mode: r.area_mode ?? null, created_at: new Date(nowMs - r.agoMin * 60_000).toISOString(), customer_snapshot: r.customer_snapshot ?? null, intended: r.intended ?? null }));
+}
+
+const sideFiles = new Map<string, ExamSideFile | null>();
+/** 横のファイルを読む（試験の回で2つの env がある時だけ呼ぶ・1つの実行で1回・読めない時は null と1回だけ警告） */
+export function readExamSideFile(path: string): ExamSideFile | null {
+  if (sideFiles.has(path)) return sideFiles.get(path) ?? null;
+  let v: ExamSideFile | null = null;
+  try {
+    const fsm = (globalThis.process as unknown as { getBuiltinModule?: (m: string) => { readFileSync: (p: string, e: string) => string } | undefined })?.getBuiltinModule?.("node:fs");
+    if (fsm) v = JSON.parse(fsm.readFileSync(path, "utf8")) as ExamSideFile;
+  } catch { v = null; }
+  if (!v) console.warn("[condition-map-brain] 試験の横のファイル（前回の検索の写し）を読めない（無しで続ける）");
+  sideFiles.set(path, v);
+  return v;
+}
 
 /** サイトごとの前回の検索（新しい順の行 → サイトごとに最初の1回・入れようとした値のある回だけ）（純関数） */
 export function latestAuditPerSite<T extends AuditLike>(rowsNewestFirst: readonly T[]): T[] {
@@ -103,19 +136,25 @@ export async function brainConditionMapMaterial(
   current: Record<string, unknown> | null | undefined,
   marks?: ConditionMapMarks,
   conversationId?: string,
-  deps?: { env?: Env; nowMs?: number; read?: (sb: SupabaseClient, customerId: string, sinceIso: string) => Promise<AuditLike[]> },
+  deps?: { env?: Env; nowMs?: number; read?: (sb: SupabaseClient, customerId: string, sinceIso: string) => Promise<AuditLike[]>; readSide?: (path: string) => ExamSideFile | null },
 ): Promise<string> {
   const env = deps?.env ?? (typeof process !== "undefined" ? process.env : {});
-  if (!customerId || !conditionMapLineOn(env) || conditionMapExamRun(env)) return "";
+  if (!customerId || !conditionMapLineOn(env)) return "";
+  // 試験の回は横のファイルの場所と問題の id の両方がある時だけ、その問題の写しを読む（無ければ読まない＝今まで通り・#1759 ②）
+  const exam = conditionMapExamRun(env);
+  const side = exam ? { path: String(env[CONDITION_MAP_EXAM_FILE_ENV] ?? "").trim(), id: String(env[EXAM_PROBLEM_ID_ENV] ?? "").trim() } : null;
+  if (side && (!side.path || !side.id)) return "";
   try {
-    const sinceIso = new Date((deps?.nowMs ?? Date.now()) - CONDITION_MAP_LOOKBACK_DAYS * 86_400_000).toISOString();
-    const latest = latestAuditPerSite(await (deps?.read ?? readAudits)(sb, customerId, sinceIso));
+    const nowMs = deps?.nowMs ?? Date.now();
+    const sinceIso = new Date(nowMs - CONDITION_MAP_LOOKBACK_DAYS * 86_400_000).toISOString();
+    const rows = side ? examSideAudits((deps?.readSide ?? readExamSideFile)(side.path), side.id, nowMs).filter((r) => r.created_at >= sinceIso) : await (deps?.read ?? readAudits)(sb, customerId, sinceIso);
+    const latest = latestAuditPerSite(rows);
     const ct = current?.condition_tiers as { search_mode?: StoredSearchMode } | null | undefined;
     const cuts = conditionCutsOf(latest, ct?.search_mode ?? null, current);
     const text = conditionMapMaterialText(cuts, latest[0]?.created_at ?? null);
     if (text) {
       putMark(marks, cuts.length);
-      console.log(JSON.stringify({ tag: "brain:condition-map", conversationId: conversationId ?? null, searches: latest.length, cuts: cuts.length, narrow: cuts.filter((c) => c.narrow).length }));
+      console.log(JSON.stringify({ tag: "brain:condition-map", conversationId: conversationId ?? null, searches: latest.length, cuts: cuts.length, narrow: cuts.filter((c) => c.narrow).length, ...(side ? { from: "exam-side" } : {}) }));
     }
     return text;
   } catch (e) {

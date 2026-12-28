@@ -4833,6 +4833,10 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         greetingSentToday: greetingSentTodayOf(aixLogs, Date.now()), // 2026-11-23 作業員A: APPLY_ROUTE_GREETING_SENT_SKIP=on の時だけ読む（off は文が変わらない）
         viewingUnconfirmed: customerState?.stage === "viewed" && customerState?.stageDetail === "実施は未確認", // 2026-11-23 作業員R（#621）: VIEWING_LAPSED_BRANCH=on の時だけ読む
         viewingHistoryRows, // 2026-12-09 作業員D（#621・VIEWING_LAPSED_FROM_HISTORY・既定 off）: 内覧の記録でも実施を確かめる（判定は apply-route-map → viewing-lapsed-signal.ts・ここは値を渡すだけ＝TS2563 の手前で式も分かれ道も足さない）
+        stageSentProps: sentProps, stageAixLogs: aixLogs, // 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE・既定 off）: 物件ごとの段の1行の材料（route-map-extras が読む・ここは今ある値を渡すだけ＝文も分かれ道も足さない）
+        stageEstimateLinks: await (await import("@/app/lib/route-property-stages-server")).stageEstimateLinksOf(conversationId), // 2026-12-28 作業員W1（#1971・統括役 8時台）: 見積の記録のつながり（on の時だけ読む・off は空＝読まない）
+        stationExpect: await (await import("@/app/lib/station-expect-server")).stationExpectNow(), // 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の表（off は null＝読まない・読みは材料の先読みで始めてここは待つだけ・1.5秒まで・値を入れるだけ＝文も分かれ道も足さない）
+        mapTree: await (await import("@/app/lib/map-tree-server")).mapTreeNow(), // 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木（off は null＝読まない・読みは材料の先読みで始めてここは待つだけ・1.5秒まで・値を入れるだけ＝文も分かれ道も足さない・届いたかは根拠「木の節の読み:」→ digest.mtt と map_tree_timeout）
       });
       // 2026-11-30 作業員A（#657・統括役の決め・BROUGHT_CHECK_PENDING_BRANCH・既定 off・段階で読む）: 持ち込みの物件の確認を約束して結果がまだの番は 分かれ道「他社物件の持ち込み」（q452・q453）。印 brought_check_pending
       const ar0 = await (async () => { try { const bc = await import("@/app/lib/route-brought-check"); const on = bc.broughtCheckPendingBranchOn(); if (!on) return ar0raw; const r = bc.withBroughtCheckPending(ar0raw, { on, pending: bc.broughtCheckPendingOf(typedMessages, aixLogs) }); if (r.changed) materialMarks.brought_check_pending = 1; return { text: r.text, loc: r.loc }; } catch { return ar0raw; } })();

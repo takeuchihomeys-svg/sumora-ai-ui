@@ -56,6 +56,8 @@ export const BRAIN_CLOCK_FILES: ReadonlyArray<string> = [
   "app/lib/line-webhook-text.ts",
   "app/api/generate-draft-bg-async/route.ts",
   "app/lib/material-prefetch-server.ts",
+  "app/lib/station-expect-server.ts", // 2026-12-28 作業員W1（#1964）: 駅の想定の表の読み（材料の先読みが始め、地図の文の所で待つ）
+  "app/lib/map-tree-server.ts", // 2026-12-28 作業員W1（#2004 ④）: 地図の木の読み（同じ形・材料の先読みが始め、地図の文の所で待つ）
   "app/lib/conductor-intake-server.ts",
   "app/lib/brain-core.ts",
   "app/api/generate-reply/route.ts",
@@ -73,6 +75,8 @@ const LW = "app/api/line-webhook/route.ts";
 const LWT = "app/lib/line-webhook-text.ts";
 const BG = "app/api/generate-draft-bg-async/route.ts";
 const MPS = "app/lib/material-prefetch-server.ts";
+const SXS = "app/lib/station-expect-server.ts";
+const MTS = "app/lib/map-tree-server.ts";
 const CI = "app/lib/conductor-intake-server.ts";
 const BC = "app/lib/brain-core.ts";
 const GR = "app/api/generate-reply/route.ts";
@@ -107,6 +111,11 @@ export const BRAIN_CLOCKS: ReadonlyArray<BrainClock> = [
   { id: "mat_pt_note", ja: "物件ごとの状況の台帳の要約（先読み）", ms: 8_000, file: MPS, anchor: "ptNote: async () =>", layer: "material", kind: "race", loses: "物件ごとの今の状況の行", meter: null },
   { id: "mat_reapply", ja: "申込から戻ったお客様の行（先読み）", ms: 4_000, file: MPS, anchor: "reapply: async () =>", layer: "material", kind: "race", loses: "前の申込の結末の行", meter: null },
   { id: "mat_offline", ja: "電話・来店の結果の行（先読み）", ms: 5_000, file: MPS, anchor: "loadOfflineResultLineWithin(5_000", layer: "material", kind: "within", loses: "電話や来店で分かった事（KB の根本②「電話の結果が見えない」）", meter: null },
+  // 2026-12-28 作業員W1（#1964・統括役 12/28 11時台「正本に1行・meter は今は null（trace 付き）で OK・on にする時に名前を入れる」）:
+  //   meter が null なのは、既定 off で行が出ない間に物差しを付けると clockTimeoutVerdict が「物差しが無い」で毎朝赤にするため（on にする時の手は台帳 #1964 の next_step）
+  { id: "mat_station_expect", ja: "駅の想定の表の読み（quality_daily route:station_expect の1行・先読みで始めて地図の文の所で待つ）", ms: 1_500, msNote: "STATION_EXPECT_TIMEOUT_MS（読みの始めから数える・読めた答えは30分置く）", file: SXS, anchor: "timer.h = setTimeout(() => res(timedOut())", layer: "material", kind: "race", loses: "駅の想定の1行（地図の文は今のまま・判断は変えない）", meter: null, trace: "digest.sxt（読みの ms|ok）と mtk の station_expect_timeout（朝の数 brain:material_timeout:station_expect は scripts/lib/ext-speed-daily.ts が sxt のある日だけ書く）", fix: "STATION_EXPECT_LINE 既定 off（#1964）" },
+  // 2026-12-28 作業員W1（#2004 ④・統括役 12/28 13時台の OK「#1964 と同じ 1.5秒と置き時間」）: mat_station_expect と同じ形・meter は on にする時に名前を入れる（off の間は行が出ない）
+  { id: "mat_map_tree", ja: "地図の木の読み（quality_daily route:map_tree の1行・先読みで始めて地図の文の所で待つ）", ms: 1_500, msNote: "MAP_TREE_TIMEOUT_MS（読みの始めから数える・読めた答えは30分置く）", file: MTS, anchor: "timer.h = setTimeout(() => res(timedOut())", layer: "material", kind: "race", loses: "木の節の1行（地図の文は今のまま・判断は変えない）", meter: null, trace: "digest.mtt（読みの ms|ok）と mtk の map_tree_timeout（朝の数 brain:material_timeout:map_tree は scripts/lib/ext-speed-daily.ts が mtt のある日だけ書く）", fix: "MAP_TREE_LINE 既定 off（#2004）" },
   { id: "mat_property_threads", ja: "物件ごとの状況の台帳（指す物を解く・文書の要点の対象選び）", ms: 6_000, file: BC, anchor: "const loadPtOnce = () =>", layer: "material", kind: "race", loses: "お客様の言葉が指す物件と、資料の要点の対象", meter: null },
   { id: "mat_contract_doc", ja: "対象のお部屋の資料（契約の条件）の読み", ms: 6_000, file: BC, anchor: "loadContractMaterial({ conversationId, name: fr.name", layer: "material", kind: "race", loses: "資料の要点の1行（駐車場・契約の条件）", meter: null, trace: "ログ brain:focus-doc-digest skipped: timeout" },
   { id: "mat_vague_ref", ja: "あいまいな指し（「あの物件」）の調べ", ms: 8_000, msNote: "budgetMs（関数の中で切る）", file: BC, anchor: "budgetMs: 8_000", layer: "material", kind: "budget", loses: "指す物の見当", meter: null },

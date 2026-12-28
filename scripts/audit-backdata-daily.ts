@@ -19,6 +19,8 @@ import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf
 import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
 import { mapFlowVerdict } from "./lib/map-red";
+import { shapeDailyLineOf } from "./lib/map-shape-compare";
+import { mapCanonLinesOf } from "./lib/map-check";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -30,7 +32,8 @@ async function main() {
   const nowMs = Date.now();
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
 
-  const cols = ["source_key", "conversation_id", "turn_at", "stage", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
+  // #1966 ④（2026-12-28 作業員W2）: 地図の1つの段（駅×場面）の朝の数が場面を読む＝scene も読む（今ある列・BACKDATA_COLS には入れない＝埋まりの行 backdata:fill:* を増やさない）
+  const cols = ["source_key", "conversation_id", "turn_at", "stage", "scene", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
   // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（GenericStringError）＝行の型は overrideTypes で付ける（実行では this を返すだけ）
   const selectCols: string = [...new Set(cols)].join(", ");
   const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<CheckRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
@@ -46,8 +49,11 @@ async function main() {
   let owner: OwnerTurn[] | null = null, recordAt: string | null = null;
   if (existsSync(turnsFile)) {
     // #1941（2026-12-27 作業員W2）: 流れの物差しが番の種類と会話の結末を読む＝scope・joined・writerSrc・end も渡す（欄の無い古い形は流れを書かない）
+    // #1966 ⓪-4（2026-12-28 作業員W2）: 作り手の門の印 docsGate・writerLabel も渡す（流れとゴールの手前の「作り漏れ」から、門で外す番と書き手の札の穴を分ける・印の無い記録は null＝今まで通り）
     // #1966 ⓪-4（2026-12-28 作業員W2）: 流れの線の印 flowMark も渡す（地図のゴールの手前を記録で数える・印の無い記録は null＝今まで通り）
-    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, station: o.station, flowMark: o.flowMark ?? null }; });
+    // #1966 ③（2026-12-28 作業員W2）: 番の場面 scene・分かれ道 branch も渡す（枝の正本＝駅×場面を記録で数え直す・後の駅は分かれ道の番を駅に数えない＝laterStationsOf）。
+    //   scene は欄が無い時 undefined のまま（古い形の記録は数え直さない＝map-check が欄の有無で分ける）
+    owner = readFileSync(turnsFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => { const o = JSON.parse(l) as OwnerTurn; return { conv: o.conv, at: o.at, scope: o.scope, joined: o.joined, writerSrc: o.writerSrc, end: o.end, scene: o.scene, branch: o.branch ?? null, station: o.station, flowMark: o.flowMark ?? null, docsGate: o.docsGate ?? null, writerLabel: o.writerLabel ?? null, convRow: o.convRow ?? null, windowOut: o.windowOut ?? null }; });
     const sf = join(recDir, "summary.json");
     if (existsSync(sf)) { const s = JSON.parse(readFileSync(sf, "utf8")) as { at?: string }; recordAt = typeof s.at === "string" ? s.at : null; }
   }
@@ -77,7 +83,7 @@ async function main() {
   console.log(pa ? `道のり（#1941 ⑧・会話 ${pa.convs}・駅の並びあり ${pa.withPath}・回が2つ以上 ${pa.multiRound}）: 駅の並び ${pa.station.distinct}通り（同じ回で戻る ${pa.station.revisit}・移り ${pa.station.edges}通り）・駅/分かれ道:細かい状態 ${pa.fine.distinct}通り（駅:状態だけ ${pa.fine.nodeSubOnly}）／記録の申込まで ${pc(pa.toApply.reached, pa.toApply.convs)}（道のりが申込・成約の駅に届く ${pa.toApply.pathExit}）／細かい状態の置けない場所 ${pa.places.noFine.length}/${pa.places.total}（その場所の行 ${pa.places.rowsAtNoFine}）` : "道のり（#1941 ⑧）: 表が空＝行は書かない");
   // #1966 ⓪-0（2026-12-28 作業員W2）: 地図の枝とステータスの物差し（backdata:map:*）の数（表が空の日は出ない＝行も書かない）
   const mp = c.map, n1 = mp?.next[0], n2 = mp?.next[1], gr = mp?.goalFront.record;
-  console.log(mp ? `地図（#1966 ⓪-0・対象 ${mp.inScope}・申込以降 ${mp.afterApply}）: 駅なし ${pc(mp.noNode.noNode, mp.noNode.n)}（記録には駅 ${mp.noNode.recordHasStation ?? "-"}）・細かい状態なし ${pc(mp.noSub.noSub, mp.noSub.n)}・置けない状態 ${pc(mp.mismatch.mismatch, mp.mismatch.n)}・状態の無い駅 ${mp.nodesNoSub.todo.join("・") || "-"}・正本に無い名前 ${mp.unknown.rows}・細い枝 ${mp.thin.thin}/${mp.thin.branches}（その番 ${pc(mp.thin.thinRows, mp.thin.rows)}）・ゴールの手前 ${mp.goalFront.rows}番${gr ? `（記録 ${gr.total}${gr.between ? `（流れの線の番 ${gr.between}）` : ""} のうち無い ${gr.missing}＝作り漏れ ${gr.buildMiss}・決まりで外す ${gr.ruleOut}・伏せの線 ${gr.privacy}）` : ""}／次の駅（その会話を除く）: 1手先 ${n1 && n1.n ? `${pc(n1.fine, n1.n)} 対 素朴 ${pc(n1.naive, n1.n)}` : "-"}・2手先 ${n2 && n2.n ? `${pc(n2.fine, n2.n)} 対 素朴 ${pc(n2.naive, n2.n)}` : "-"}／申込に届いた ${pc(mp.reach.reached, mp.reach.finished)}／送信から離れた結び ${mp.far?.far ?? "-"}・記録に当たらない行 ${mp.unmatched ? `${mp.unmatched.unmatched}（遅い返事で送信の番を他の行に取られた ${mp.unmatched.lateReply}・会話なし ${mp.unmatched.noConv}・取られた ${mp.unmatched.collision}）・送信の時刻 ±2分で結んだ ${mp.unmatched.bySend}（7日の外 ${mp.unmatched.bySendOutside}・取られた ${mp.unmatched.bySendCollision}）` : "-"}` : "地図（#1966 ⓪-0）: 表が空");
+  console.log(mp ? `地図（#1966 ⓪-0・対象 ${mp.inScope}・申込以降 ${mp.afterApply}）: 駅なし ${pc(mp.noNode.noNode, mp.noNode.n)}（記録には駅 ${mp.noNode.recordHasStation ?? "-"}）・細かい状態なし ${pc(mp.noSub.noSub, mp.noSub.n)}・置けない状態 ${pc(mp.mismatch.mismatch, mp.mismatch.n)}・状態の無い駅 ${mp.nodesNoSub.todo.join("・") || "-"}・正本に無い名前 ${mp.unknown.rows}・細い枝 ${mp.thin.thin}/${mp.thin.branches}（その番 ${pc(mp.thin.thinRows, mp.thin.rows)}）・ゴールの手前 ${mp.goalFront.rows}番${gr ? `（記録 ${gr.total}${gr.between ? `（流れの線の番 ${gr.between}）` : ""} のうち無い ${gr.missing}＝作り漏れ ${gr.buildMiss}・決まりで外す ${gr.ruleOut}・伏せの線 ${gr.privacy}${gr.label ? `・書き手の札の穴 ${gr.label}` : ""}）` : ""}／次の駅（その会話を除く）: 1手先 ${n1 && n1.n ? `${pc(n1.fine, n1.n)} 対 素朴 ${pc(n1.naive, n1.n)}` : "-"}・2手先 ${n2 && n2.n ? `${pc(n2.fine, n2.n)} 対 素朴 ${pc(n2.naive, n2.n)}` : "-"}／申込に届いた ${pc(mp.reach.reached, mp.reach.finished)}／送信から離れた結び ${mp.far?.far ?? "-"}・記録に当たらない行 ${mp.unmatched ? `${mp.unmatched.unmatched}（会話なし ${mp.unmatched.noConv}・送信の時刻なし ${mp.unmatched.noSendAt}・送信 ±2分に番なし ${mp.unmatched.noTurnNear}・近い行に取られた ${mp.unmatched.collision}）・遅い返事を送信の時刻で結んだ ${mp.unmatched.late}・送信の時刻が無くお客様の通で結んだ ${mp.unmatched.fallback}` : "-"}` : "地図（#1966 ⓪-0）: 表が空");
   console.log(nbRows.length ? `今のボタン（#1826・${nbf?.at ?? "-"}）: ${nbf?.morning ?? "-"}` : `今のボタン（#1826）: 印の数が無い・${NOW_BUTTON_STALE_DAYS}日より古い（${nbFile}・夜の scripts/now-button-label.ts の後から）＝行は書かない`);
   // #878（12/26 10時台 統括役の頼み「4本の行に効く数（③温度・⑤見込みの空き・手の反応の「その他」の割合）」）: 数えるだけ（quality_daily には書かない・dry でも出る）
   const mc = meterCheckOf(rows), tl = (o: Record<string, number>) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "-";
@@ -95,6 +101,10 @@ async function main() {
     const mv = mf ? mapFlowVerdict(mf, grp) : null;
     console.log(mv ? `${ja}の判定: ${mv.state === "bad" ? `赤（${mv.why}）` : mv.state === "ok" ? `赤なし（${mv.why}）` : `？（${mv.why}）`}` : `${ja}の判定: 前の7日を読めない＝赤の有無は分からない`);
   }
+  // #1966 ④: 1つの段（⓪-2 の決め・駅×場面）の駅ごとの差・strict・使う線（並べて見張る・赤にしない・行は backdata:map:next1・next2 の detail.shape）
+  for (const step of [1, 2] as const) { const d = c.map?.nextShape[step - 1]; if (d) console.log(shapeDailyLineOf(d, step)); }
+  // #1966 ③: 枝の正本（駅×場面）の細い枝と記録で数え直した数・札を場面に束ねた一致・記録の番の1つの段（行の detail に足すだけ・value と赤は今のまま）
+  if (c.map) for (const line of mapCanonLinesOf(c.map)) console.log(line);
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で ${q.length}行）`); return; }
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   console.log(error ? `書けない: ${error.message}` : `quality_daily に ${q.length}行（${day}・backdata:*）`);

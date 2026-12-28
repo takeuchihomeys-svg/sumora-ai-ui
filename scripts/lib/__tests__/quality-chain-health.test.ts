@@ -42,7 +42,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-27 作業員W1（#598）: 同じ env を逆の既定で読む所の数えを足して10本（W1 3）・書く最初の晩のある物は 12/27 の3本
   // 2026-12-27 作業員W1（#1771）: AIX をデータベースで管理する表（朝の鎖）を足して11本（W1 4）・書く最初の晩のある物は 12/27 の4本
   // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検（朝の鎖）を足して12本（W2 1）・書く最初の晩のある物は 12/27 の4本と 12/28 の1本
-  ok("①: 名簿は12本（F 1・D 5・W1 4・統括役 1・W2 1）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検", NIGHT_JOBS.length === 12 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 4 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28");
+  // 2026-12-28 作業員W2（#2002 (a)）: 地図の木の追客の枝（晩の鎖）を足して13本（W2 2）・書く最初の晩のある物に 12/29 の1本
+  ok("①: 名簿は13本（F 1・D 5・W1 4・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝", NIGHT_JOBS.length === 13 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 4 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));

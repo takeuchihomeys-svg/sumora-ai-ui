@@ -1,7 +1,10 @@
 // npx tsx app/lib/__tests__/condition-map-brain.test.ts
 // 2026-12-27 作業員W1（#1759 柱4・CONDITION_MAP_LINE 既定 off）: 条件の地図の切れている葉の1行（値は全部作り物・名前なし）
 import assert from "node:assert/strict";
-import { brainConditionMapMaterial, changedSinceSearch, conditionCutsOf, conditionMapLineOn, conditionMapMaterialText, latestAuditPerSite } from "../condition-map-brain";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brainConditionMapMaterial, changedSinceSearch, conditionCutsOf, conditionMapLineOn, conditionMapMaterialText, examSideAudits, latestAuditPerSite, readExamSideFile } from "../condition-map-brain";
 import { brainPickupTiersMaterial } from "../brain-pickup-tiers";
 import type { AuditLike } from "../condition-map-measure";
 
@@ -67,5 +70,47 @@ const A = (snap: Record<string, unknown>, it: Record<string, unknown> | null, o:
   assert.match(both, /^\n【条件の地図/, "段の読みが失敗しても条件の地図は足す");
   assert.equal(m2.condition_map, 1);
   if (prev === undefined) delete process.env.CONDITION_MAP_LINE; else process.env.CONDITION_MAP_LINE = prev;
+
+  // 2026-12-28 作業員W1（#1759 ②・統括役 12/28 9時台の条件 1・4）: 試験の回は横のファイルの場所（EXAM_SEARCH_AUDITS_FILE）と問題の id（EXAM_PROBLEM_ID）の両方がある時だけ、
+  //   その問題の写しを読む（値は全部作り物）。env が無い時はファイルも DB も読まない・本番は今まで通り DB だけ・同じ会話の2問はそれぞれ自分の行
+  {
+    const calls = { db: 0, side: 0, path: "" };
+    const dbRead = async () => { calls.db++; return [A({ rent_max: 90000 }, { rent_max: 80000, is_wide: false })]; };
+    const file = { problems: {
+      qA: [{ agoMin: 1440, site: "realpro", area_mode: "ward", intended: { rent_max: 80000, is_wide: false }, customer_snapshot: { rent_max: 90000 } }],
+      qB: [{ agoMin: 30, site: "itandi", area_mode: "station", intended: { station_names: [] }, customer_snapshot: { desired_area: "作り物駅" } }],
+    } };
+    const readSide = (p: string) => { calls.side++; calls.path = p; return file; };
+    const NOW = Date.parse("2027-01-03T03:00:00Z");
+    const ex = (extra: Record<string, string>) => ({ env: { CONDITION_MAP_LINE: "on", LLM_TEST_MODE: "deepseek-all", ...extra }, read: dbRead, readSide, nowMs: NOW });
+    for (const e of [{}, { EXAM_SEARCH_AUDITS_FILE: "side.json" }, { EXAM_PROBLEM_ID: "qA" }, { EXAM_SEARCH_AUDITS_FILE: " ", EXAM_PROBLEM_ID: "qA" }]) {
+      assert.equal(await brainConditionMapMaterial({} as never, "pcY", {}, undefined, "cY", ex(e)), "", JSON.stringify(e));
+    }
+    assert.deepEqual([calls.db, calls.side], [0, 0], "試験の回で env が無い（片方だけも）時はファイルを読まない（DB も読まない）");
+    const prodOn = await brainConditionMapMaterial({} as never, "pc1", {}, undefined, "c1", { env: { CONDITION_MAP_LINE: "on", EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qA" }, read: dbRead, readSide, nowMs: NOW });
+    assert.match(prodOn, /家賃が/);
+    assert.deepEqual([calls.db, calls.side], [1, 0], "試験でない回（本番）は env があっても今まで通り DB だけ");
+    assert.equal(await brainConditionMapMaterial({} as never, "pcY", {}, undefined, "cY", { ...ex({}), env: { LLM_TEST_MODE: "deepseek-all", EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qA" } }), "");
+    assert.deepEqual([calls.db, calls.side], [1, 0], "スイッチ off は env があっても何も読まない");
+    const mA: Record<string, number> = {}, mB: Record<string, number> = {};
+    const tA = await brainConditionMapMaterial({} as never, "pcY", {}, mA, "cY", ex({ EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qA" }));
+    const tB = await brainConditionMapMaterial({} as never, "pcY", {}, mB, "cY", ex({ EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qB" }));
+    assert.deepEqual([calls.db, calls.side, calls.path], [1, 2, "side.json"], "試験の回で両方ある時は横のファイルだけ（DB は読まない）");
+    assert.ok(/家賃が/.test(tA) && !/エリア（駅）/.test(tA), "qA は自分の行（家賃）");
+    assert.ok(/エリア（駅）/.test(tB) && !/家賃が/.test(tB), "qB は自分の行（駅）＝同じ会話の2問でも取り違えない");
+    assert.deepEqual([mA.condition_map, mB.condition_map], [1, 1], "印は今まで通り");
+    assert.match(tA, /前回の検索 1\/2・/, "日付は場面の今の1440分前（場面の日付）");
+    assert.equal(await brainConditionMapMaterial({} as never, "pcY", {}, undefined, "cY", ex({ EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qZ" })), "", "写しの無い問題は無し");
+    const old = { problems: { qA: [{ ...file.problems.qA[0], agoMin: 15 * 1440 }] } };
+    assert.equal(await brainConditionMapMaterial({} as never, "pcY", {}, undefined, "cY", { ...ex({ EXAM_SEARCH_AUDITS_FILE: "side.json", EXAM_PROBLEM_ID: "qA" }), readSide: () => old }), "", "14日より前の写しは使わない");
+    // 本物のファイルの読み（node:fs は process.getBuiltinModule で・読めない時は null で落ちない）
+    const tmpf = join(tmpdir(), `w1-cmb-side-${process.pid}.json`);
+    writeFileSync(tmpf, JSON.stringify(file));
+    try { assert.equal(readExamSideFile(tmpf)?.problems?.qB?.[0]?.site, "itandi"); } finally { unlinkSync(tmpf); }
+    assert.equal(readExamSideFile(join(tmpdir(), "w1-no-such-dir", "none.json")), null);
+    assert.deepEqual(examSideAudits(null, "qA", NOW), []);
+    const src = readFileSync("app/lib/condition-map-brain.ts", "utf8");
+    assert.ok(!/^\s*import[^\n]*["']node:/m.test(src) && !/require\(["']node:/.test(src), "node: の静的な import が無い（画面の束に入らない・12/18 の型）");
+  }
   console.log("condition-map-brain: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

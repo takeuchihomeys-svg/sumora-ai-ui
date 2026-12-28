@@ -2,9 +2,17 @@
 //   構造を見る: 分けずに測る数は朝の物差し（nextHitOf）と同じ当て方・段を選ぶ組と測る組は会話で分かれる（測る組の答えで選ばない）・
 //   測る時の数えは分けずにと同じ（選び方の膨らみだけを見る）／strict は選ぶ組だけで数える・番の少ない駅は駅だけ（MAP_THIN_N の境目）・
 //   同じ数は駅だけ・その会話の答えが漏れる段は選ばない・組の分け方は会話の名と seed だけで決まり seed で本当に変わる・悪い入力は数えない
+//   #1966 ④（朝の1つの段の数）: 読む段の決め（1手先＝駅×場面・2手先＝駅だけ）・使う線の境目・駅×場面の鍵（other は場面なし）・shapeCompareOf と同じ数・
+//   手で数えた例（膨らみで使う線を通らない・下がる駅）・悪い入力・部品は map-dist の1つ（map-check ⇄ map-shape-compare の輪が無い）
 import assert from "node:assert/strict";
 import { nextHitOf, MAP_THIN_N } from "../map-check";
 import { shapeChooseOf, shapeChooseOneOf, shapeCompareOf, shapeFoldOf, SHAPE_STATION, type ShapeSample } from "../map-shape-compare";
+import { shapeDailyLineOf, shapeDailyOf, shapeSceneKeyOf, shapeSceneOf, shapeUseLineOf, SHAPE_DAILY_SEEDS, SHAPE_READ_LEVEL, SHAPE_SCENE } from "../map-shape-compare";
+import { MAP_THIN_N as DIST_THIN_N, mapDistTop } from "../map-dist";
+import { resolveReplyScene } from "../../../app/lib/reply-scene";
+import { turnSceneOf } from "../../../app/lib/turn-situation";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -270,6 +278,156 @@ t("鍵が null・空・字でない・受け継いだ物は、その段では駅
   }
   // 比べ: 同じ鍵（字）を2つの駅に付けると混ざって当たらない＝上の 20 は戻した証し
   assert.equal(shapeCompareOf(mk(() => ({ [L]: "同じ鍵" })), [L]).whole[L], 0);
+});
+
+// ─── 朝の1つの段の数（#1966 ④・統括役 12/28 5時台「下がる駅は外さない。代わりに毎朝の数に駅ごとの差（1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる」）─────
+console.log("■ 朝の1つの段の数（#1966 ④）");
+const pc1 = (a: number, n: number) => Math.round(((100 * a) / n) * 10) / 10;
+t("読む段の決め（⓪-2）: 1手先＝駅×場面・2手先＝駅だけ／使う線＝上がり分>0 かつ 膨らみ≤上がり分（境目・数でない物は使わない）", () => {
+  assert.equal(SHAPE_SCENE, "駅×場面");
+  assert.deepEqual(SHAPE_READ_LEVEL, { 1: SHAPE_SCENE, 2: SHAPE_STATION });
+  assert.equal(shapeUseLineOf(1, 1), true, "膨らみ＝上がり分ちょうどは通る");
+  assert.equal(shapeUseLineOf(1, 1.01), false);
+  assert.equal(shapeUseLineOf(0, 0), false, "上がり分 0 は通らない");
+  assert.equal(shapeUseLineOf(0.1, -2), true, "膨らみが負（分けての方が良い）は通る");
+  assert.equal(shapeUseLineOf(-1, -5), false);
+  for (const [g, i] of [[NaN, 0], [1, NaN], [Infinity, 0], [1, -Infinity]]) assert.equal(shapeUseLineOf(g, i), false, `${g}/${i}`);
+  assert.deepEqual([...SHAPE_DAILY_SEEDS], [0, 1, 2, 3, 4], "⓪-2 の比べと同じ seed 5つ");
+});
+t("駅×場面 の鍵: 場面の other・空・字でない物・駅が空は null（記録の場面 turnSceneOf と同じく other は場面なし）", () => {
+  assert.equal(shapeSceneKeyOf("proposing", "ack"), "proposing:ack");
+  assert.equal(shapeSceneKeyOf(" proposing ", " ack "), "proposing:ack");
+  for (const s of ["other", " other ", "", "  ", null, undefined]) assert.equal(shapeSceneKeyOf("proposing", s), null, String(s));
+  assert.equal(shapeSceneKeyOf("", "ack"), null); assert.equal(shapeSceneKeyOf(null, "ack"), null);
+  assert.equal(shapeSceneKeyOf("proposing", 3 as unknown as string), null);
+  const ot = resolveReplyScene({ customerText: "電話します" }).scene;
+  assert.equal(ot, "other");
+  assert.equal(turnSceneOf("電話します"), null, "記録の場面も other は場面なし");
+  assert.equal(shapeSceneKeyOf("n1", ot), null);
+  const ok = resolveReplyScene({ customerText: "ありがとうございます" }).scene;
+  assert.equal(shapeSceneKeyOf("n1", ok), turnSceneOf("ありがとうございます") ? `n1:${turnSceneOf("ありがとうございます")}` : null, "場面がある文は記録の場面と同じ鍵");
+});
+t("朝の数は shapeCompareOf を [駅だけ, 段] で回した物と同じ（全体・strict・選んだ回数・駅ごと・番の多い順）", () => {
+  const xs = randomSamples();
+  const d = shapeDailyOf(xs, L)!;
+  const r = shapeCompareOf(xs, [L], { seeds: SHAPE_DAILY_SEEDS });
+  assert.deepEqual([d.level, d.n, d.convs, d.seeds, d.folds], [L, r.n, r.convs, 5, 10]);
+  assert.equal(d.station, pc1(r.whole[ST], r.n));
+  assert.deepEqual(d.one, { whole: pc1(r.one.whole, r.n), split: pc1(r.one.split, r.n), strict: pc1(r.one.strict, r.n) });
+  assert.deepEqual(d.strict, { station: pc1(r.strict[ST], r.n), level: pc1(r.strict[L], r.n) });
+  assert.equal(d.gain, Math.round(((100 * (r.one.split - r.whole[ST])) / r.n) * 10) / 10);
+  assert.equal(d.inflation, Math.round(((100 * (r.one.whole - r.one.split)) / r.n) * 10) / 10);
+  assert.equal(d.useLine, shapeUseLineOf((100 * (r.one.split - r.whole[ST])) / r.n, (100 * (r.one.whole - r.one.split)) / r.n));
+  assert.equal(d.picked, r.chosen.one.split.flat().filter((l) => l === L).length);
+  assert.ok(d.picked >= 0 && d.picked <= d.folds);
+  const order = Object.entries(r.byNode).sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1)).map(([k]) => k);
+  assert.deepEqual(Object.keys(d.byNode), order, "駅は番の多い順・同じ数は名の順");
+  for (const [nd, x] of Object.entries(r.byNode)) {
+    const y = d.byNode[nd];
+    assert.deepEqual(y, { n: x.n, station: pc1(x.whole[ST], x.n), one: pc1(x.one.split, x.n), diff: Math.round(((100 * (x.one.split - x.whole[ST])) / x.n) * 10) / 10,
+      strict: { station: pc1(x.strict[ST], x.n), one: pc1(x.one.strict, x.n), diff: Math.round(((100 * (x.one.strict - x.strict[ST])) / x.n) * 10) / 10 } }, nd);
+  }
+  assert.equal(Object.values(d.byNode).reduce((a, x) => a + x.n, 0), d.n, "駅ごとの番を足すと全体");
+  assert.deepEqual(d.down, Object.entries(r.byNode).filter(([, x]) => x.one.split - x.whole[ST] < -1e-9).sort((a, b) => (a[1].one.split - a[1].whole[ST]) / a[1].n - (b[1].one.split - b[1].whole[ST]) / b[1].n || (a[0] < b[0] ? -1 : 1)).map(([k]) => k));
+});
+t("手で数えた例（caseA・seed 0）: 全部で選ぶと 100%・分けて 75%＝駅だけと同じ＝上がり分 0・膨らみ 25 で使う線を通らない・組の選びは 1/2", () => {
+  const d = shapeDailyOf(caseA(), L, { seeds: [0] })!;
+  assert.deepEqual([d.n, d.seeds, d.folds, d.picked], [24, 1, 2, 1]);
+  assert.deepEqual([d.station, d.one.whole, d.one.split, d.one.strict], [75, 100, 75, 25]);
+  assert.deepEqual(d.strict, { station: 25, level: 25 });
+  assert.deepEqual([d.gain, d.inflation, d.useLine], [0, 25, false]);
+  assert.deepEqual(d.byNode, { n1: { n: 24, station: 75, one: 75, diff: 0, strict: { station: 25, one: 25, diff: 0 } } });
+  assert.deepEqual(d.down, []);
+});
+/** 下がる駅の例（seed 0・組ごとに同じ形）: n1 は鍵 a→X・b→Y（段で全部当たる）／n2 は鍵 q が X と Y 半々（その会話を除くと答えがひっくり返る）＋鍵なし Y。
+ *  手で数えた答え: 全体 48番・駅だけ 18（37.5%）・1つの段 分けて 36（75%）・全部で 36・strict 駅だけ 30（62.5%）・段 42（87.5%）／
+ *  n1 は 0→24（差 +100・strict 12→24 の +50）・n2 は 18→12（差 −25・strict 18→18 の 0）＝下がる駅は n2 だけ */
+const downCase = (): ShapeSample[] => {
+  const xs: ShapeSample[] = [];
+  const [a0, a1] = poolOf(0, 12, "d1-"), [b0, b1] = poolOf(0, 12, "d2-");
+  for (const f of [a0, a1]) f.forEach((c, i) => xs.push({ conv: c, node: "n1", y: i < 6 ? "X" : "Y", keys: { [L]: i < 6 ? "n1:a" : "n1:b" } }));
+  for (const f of [b0, b1]) f.forEach((c, i) => xs.push({ conv: c, node: "n2", y: i < 3 ? "X" : "Y", keys: { [L]: i < 6 ? "n2:q" : null } }));
+  return xs;
+};
+t("手で数えた例（下がる駅）: 1つの段は全部の駅で使い、差が負の駅は外さずに down に並べる・使う線は全体で決める", () => {
+  const d = shapeDailyOf(downCase(), L, { seeds: [0] })!;
+  assert.deepEqual([d.n, d.picked, d.folds], [48, 2, 2]);
+  assert.deepEqual([d.station, d.one.whole, d.one.split, d.one.strict], [37.5, 75, 75, 87.5]);
+  assert.deepEqual(d.strict, { station: 62.5, level: 87.5 });
+  assert.deepEqual([d.gain, d.inflation, d.useLine], [37.5, 0, true]);
+  assert.deepEqual(d.byNode.n1, { n: 24, station: 0, one: 100, diff: 100, strict: { station: 50, one: 100, diff: 50 } });
+  assert.deepEqual(d.byNode.n2, { n: 24, station: 75, one: 50, diff: -25, strict: { station: 75, one: 75, diff: 0 } });
+  assert.deepEqual(Object.keys(d.byNode), ["n1", "n2"], "同じ番の数は名の順");
+  assert.deepEqual(d.down, ["n2"], "下がる駅は外さない（数えた番にも全体の当たりにも残る）");
+  const line = shapeDailyLineOf(d, 1);
+  assert.match(line, /1手先・読むのは 駅×場面・48番）: 駅×場面 分けて 75%・駅だけ 37\.5%（上がり分 \+37\.5・膨らみ 0・使う線 通る・組 2\/2 で 駅×場面）・strict 87\.5% 対 62\.5%・下がる駅 n2 -25（strict 0）（外さない・赤にしない）$/);
+  assert.ok(!/d1-|d2-/.test(line), "会話の名を写さない");
+  assert.match(shapeDailyLineOf(shapeDailyOf(caseA(), L, { seeds: [0] })!, 2), /2手先・読むのは 駅だけ・24番）.*使う線 通らない.*下がる駅 なし/);
+});
+t("朝の1行の出どころ（#1966 ③）: src を渡すと頭だけ変わる（記録の番）・渡さない時は今の1行のまま", () => {
+  const d = shapeDailyOf(downCase(), L, { seeds: [0] })!;
+  const a = shapeDailyLineOf(d, 1), b = shapeDailyLineOf(d, 1, { src: "記録" }), c = shapeDailyLineOf(d, 1, {}), e = shapeDailyLineOf(d, 1, { src: "" });
+  assert.equal(c, a, "空の o は今の1行");
+  assert.equal(e, a, "空の src も今の1行");
+  assert.ok(a.startsWith("地図の先読みの1つの段（#1966 ④・1手先・読むのは 駅×場面・48番）: "), a);
+  assert.ok(b.startsWith("地図の先読みの1つの段（#1966 ③・記録の番・1手先・読むのは 駅×場面・48番）: "), b);
+  assert.equal(b.slice(b.indexOf("・1手先・")), a.slice(a.indexOf("・1手先・")), "数の所は同じ");
+  assert.ok(shapeDailyLineOf(d, 2, { src: "記録" }).includes("記録の番・2手先・読むのは 駅だけ・"));
+});
+t("番の場面（#1966 ③）: shapeSceneOf は鍵と同じ線（other・空・字でない物は null・前後の空白は除く）＝札を束ねた場面との比べも同じ物を使う", () => {
+  for (const s of ["other", " other ", "", "  ", null, undefined, 3, {}]) assert.equal(shapeSceneOf(s), null, String(s));
+  assert.equal(shapeSceneOf(" ack "), "ack");
+  assert.equal(shapeSceneOf("cost"), "cost");
+  for (const s of ["ack", " cost ", "other", "", null, undefined]) assert.equal(shapeSceneKeyOf("n1", s), shapeSceneOf(s) ? `n1:${shapeSceneOf(s)}` : null, String(s));
+});
+t("下がる駅の並び: 差の小さい順・同じ差は名の順（差が負でない駅は入れない）", () => {
+  const xs = downCase();
+  const twin = xs.filter((s) => s.node === "n2").map((s) => ({ ...s, conv: `t${s.conv}`, node: "n0", keys: { [L]: s.keys?.[L] ? "n0:q" : null } }));
+  const d = shapeDailyOf([...xs, ...twin], L, { seeds: [0] })!;
+  assert.equal(d.byNode.n0.diff, d.byNode.n2.diff);
+  assert.deepEqual(d.down, ["n0", "n2"]);
+  // 差の順と名の順が逆の例: na（鍵 q が X と Y 半々＋鍵なし Y 18・差 −12.5）と nb（n2 と同じ形・差 −25）→ 差の小さい nb が先
+  const xs2: ShapeSample[] = xs.filter((s) => s.node === "n1");
+  const [p0, p1] = poolOf(0, 24, "na-"), [q0, q1] = poolOf(0, 12, "nb-");
+  for (const f of [p0, p1]) f.forEach((c, i) => xs2.push({ conv: c, node: "na", y: i < 3 ? "X" : "Y", keys: { [L]: i < 6 ? "na:q" : null } }));
+  for (const f of [q0, q1]) f.forEach((c, i) => xs2.push({ conv: c, node: "nb", y: i < 3 ? "X" : "Y", keys: { [L]: i < 6 ? "nb:q" : null } }));
+  const d2 = shapeDailyOf(xs2, L, { seeds: [0] })!;
+  assert.deepEqual([d2.byNode.na.diff, d2.byNode.nb.diff, d2.picked], [-12.5, -25, 2]);
+  assert.deepEqual(d2.down, ["nb", "na"], "差の小さい順（名の順でない）");
+});
+t("番の少ない駅（MAP_THIN_N 未満）は1つの段でも駅だけ＝差 0・下がる駅に入らない（seed 5つの平均でも 0）", () => {
+  const thin: ShapeSample[] = [["t1", "X", "n9:z"], ["t2", "Y", "n9:z"], ["t3", "X", "n9:w"], ["t4", "Y", "n9:w"]].map(([c, y, k]) => ({ conv: c, node: "n9", y, keys: { [L]: k } }));
+  const d = shapeDailyOf([...downCase(), ...thin], L)!;
+  assert.ok(d.byNode.n9.n < MAP_THIN_N);
+  assert.deepEqual([d.byNode.n9.diff, d.byNode.n9.one], [0, d.byNode.n9.station]);
+  assert.ok(!d.down.includes("n9"));
+});
+t("悪い入力: 番が無い・段が空・段が駅だけは null（行に書かない）／seed が空は既定の5つ／鍵の無い番は駅に戻り差 0・上がり分 0 で使う線を通らない", () => {
+  assert.equal(shapeDailyOf([], L), null);
+  assert.equal(shapeDailyOf([{ conv: "", node: "n1", y: "X" }], L), null, "数えない番だけ＝null");
+  assert.equal(shapeDailyOf(randomSamples(), ""), null);
+  assert.equal(shapeDailyOf(randomSamples(), ST), null, "駅だけ と 駅だけ は比べない");
+  assert.deepEqual(shapeDailyOf(randomSamples(), L, { seeds: [] }), shapeDailyOf(randomSamples(), L), "seed が空は既定");
+  const bare = randomSamples().map((s) => ({ conv: s.conv, node: s.node, y: s.y }));
+  const d = shapeDailyOf(bare, L)!;
+  assert.deepEqual([d.gain, d.inflation, d.useLine, d.picked, d.down], [0, 0, false, 0, []]);
+  assert.ok(Object.values(d.byNode).every((x) => x.diff === 0 && x.strict.diff === 0 && x.one === x.station));
+  assert.equal(d.one.split, d.station);
+});
+t("部品は map-dist の1つ（map-check も map-shape-compare もそこから読む・map-shape-compare は map-check を読まない＝輪が無い・数えの中身を2つ書かない）", () => {
+  const rd = (f: string) => readFileSync(join(__dirname, "..", f), "utf8").replace(/\r\n/g, "\n");
+  const sc = rd("map-shape-compare.ts"), mc = rd("map-check.ts"), md = rd("map-dist.ts");
+  assert.ok(/from "\.\/map-dist";/.test(sc) && !/from "\.\/map-check"/.test(sc), "map-shape-compare は map-check を読まない");
+  assert.ok(/import \{ MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist \} from "\.\/map-dist";/.test(mc));
+  assert.ok(/from "\.\/map-shape-compare";/.test(mc), "朝の数（map-check）が1つの段を数える");
+  assert.ok(!/^import /m.test(md), "map-dist は何も読まない");
+  for (const src of [sc, mc]) assert.ok(!/minusOne \? 1 : 0/.test(src) && !/d\.set\(y, \(d\.get\(y\) \?\? 0\) \+ 1\)/.test(src), "数えの中身は map-dist だけ");
+  assert.equal(DIST_THIN_N, MAP_THIN_N, "細い線は同じ1つ");
+  assert.deepEqual(mapDistTop(new Map([["Y", 2], ["X", 2]])), { top: "X", n: 4 }, "同じ数は名の順");
+  assert.deepEqual(mapDistTop(new Map([["X", 3], ["Y", 3]]), null, "X"), { top: "Y", n: 5 }, "その番（X）を1つ引く");
+  assert.deepEqual(mapDistTop(new Map([["X", 3], ["Y", 3]]), new Map([["Y", 3]])), { top: "X", n: 3 }, "その会話の分を引く（0 になった答えは数えない）");
+  assert.deepEqual(mapDistTop(new Map([["X", 1]]), new Map([["X", 2]])), { top: null, n: 0 }, "引いて負は数えない");
+  assert.deepEqual(mapDistTop(undefined), { top: null, n: 0 });
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

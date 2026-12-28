@@ -49,6 +49,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   BACKDATA_DAILY_MORNING_STEP）。朝に書く＝day は朝の日付（晩の鍵の翌日＝okDays に入る）。12/28 の晩から数える（合流の次の朝 12/29 が最初・12/28 は手の1回）。
   //   backdata:rows は毎回必ず書く1行（表が空でも 0 で書く）＝書いたかの印に使う
   { name: "バックデータの毎朝の点検", owner: "W2", re: /^backdata:rows$/, from: "2026-12-28" },
+  // 2026-12-28 作業員W2（#2002 (a)・統括役 12/28 13時台の OK「晩の json と quality_daily route:map_followup の1行」）: 地図の木の追客の枝（scripts/map-followup-build.ts --write・
+  //   晩の鎖 exam-night-jobs の nightZeroCostSteps・W1 の map-tree-build の前）。12/28 の晩の束で入る＝最初に書く晩は 12/28 か 12/29 なので 12/29 の晩から数える（入った晩の次の朝に赤を出さない）
+  { name: "地図の木の追客の枝", owner: "W2", re: /^route:map_followup$/, from: "2026-12-29" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);

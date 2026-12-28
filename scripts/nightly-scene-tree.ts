@@ -1,4 +1,5 @@
 // scripts/nightly-scene-tree.ts — #804 の大きな地図の木を毎晩数え直す（#687・費用0・LLM なし・2026-11-27 作業員A）
+// 【古い木・#804】正本は新しい地図の木（#2004・鍵と節の型 app/lib/map-tree-key.ts・木を組む scripts/lib/map-tree.ts・書き手 scripts/map-tree-build.ts・統括役 12/28 12時台「新しい木を正本に・古い木は切り替えるまで印を付けて残す」）。消さない・新しく読む所はこの木を読まない
 //   入力: audit-scene-branches.ts --tree-out の json（今夜の広げの json から最初の1回）。前の晩の写しと比べ、一番弱い節を1つ選ぶ。
 //   --write: quality_daily に tree:* を書き、今夜の木の写しを .claude/exam-cache/conductor-marks/scene-tree-<日>.json に残す（次の晩の前の晩になる）。
 //            SCENE_TREE_LEDGER=on の時だけ、一番弱い節を台帳（work_items・origin=found_gap）に持ち主つきで積む（既定 off・記録だけから・題で重ねない）

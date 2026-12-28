@@ -27,7 +27,10 @@ import { viewingUnconfirmedSignal, viewingLapsedFromHistoryOn, type LapsedHistor
 import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-path";
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
-import { withRouteMapExtras } from "./route-map-extras";
+import { fitRouteExtraLines, withRouteMapExtras } from "./route-map-extras";
+import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
+import type { StationExpectRead } from "./station-expect";
+import type { MapTreeReadResult } from "./map-tree-read";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -376,7 +379,16 @@ export type ApplyRouteSignals = {
   /** 2026-11-23 作業員R（#621）: 内覧後でも実施の記録が無い（customer-state の stageDetail「実施は未確認」）。VIEWING_LAPSED_BRANCH=on の時だけ使う */
   viewingUnconfirmed?: boolean | null;
   /** 2026-12-09 作業員D（#621）: 内覧の記録（viewing_history の scheduled_date・status）。VIEWING_LAPSED_FROM_HISTORY=on の時だけ viewingUnconfirmed の確かめに使う（viewing-lapsed-signal.ts） */
-  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow> | null;
+  viewingHistoryRows?: ReadonlyArray<LapsedHistoryRow & LiveViewingRow> | null;
+  /** 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行の材料（brain-core の sentProps・aixLogs をそのまま・値を渡すだけ・route-map-extras が読む）。off は読まない */
+  stageSentProps?: ReadonlyArray<LiveSentRow> | null;
+  stageAixLogs?: ReadonlyArray<LiveAixRow> | null;
+  /** 2026-12-28 作業員W1（#1971・統括役 12/28 8時台）: 見積の記録と見積の AIX のつながり（on の時だけ route-property-stages-server が読む・off は空）。送った物件に合わない見積の物件の名前に使う */
+  stageEstimateLinks?: ReadonlyArray<LiveEstimateLink> | null;
+  /** 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の表の読み（station-expect-server.stationExpectNow・off は null＝読まない）。route-map-extras が1行と根拠の印にする */
+  stationExpect?: StationExpectRead | null;
+  /** 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木の読み（map-tree-server.mapTreeNow・off は null＝読まない）。route-map-extras が木の節の1行と根拠の印（届いたか・時間切れ）にする */
+  mapTree?: MapTreeReadResult | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;
@@ -479,8 +491,8 @@ export function applyRouteMapEnabled(env: Record<string, string | undefined> = t
 }
 
 export const APPLY_ROUTE_TEXT_MAX = 600;
-/** 包み route-map-extras が足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ） */
-export const APPLY_ROUTE_EXTRA_MAX = 420;
+/** 包み route-map-extras が足す行の上限（2026-12-27 作業員W1・既定 off のスイッチの時だけ）。2026-12-28 #1994 から正本は route-map-extras（行を作る側・同じ名前で出し直す） */
+export { APPLY_ROUTE_EXTRA_MAX } from "./route-map-extras";
 
 const nodeName = (id: RouteNodeId | null) => (id ? ROUTE_NODES[id].name : "—");
 
@@ -502,8 +514,8 @@ export function buildApplyRouteBrainText(loc: ApplyRouteLocation): string {
   // 2026-11-25 作業員A（#728 の成約データ・APPLY_ROUTE_NO_VIEWING_PATH=on の時だけ・既定 off＝1文字も変わらない）: 本線の外の太い道（内覧なしで申込）と、どの時にどちらかの材料
   if (applyRouteNoViewingPathOn() && loc.node && !loc.branch) { const alt = ROUTE_NODES[loc.node]?.altNext; if (alt) parts.push(`別の道（成約データ: 申込の約65%は内覧の記録なしで申込＝推定の申込を外して 77/119）: ${alt.when}が今の通にある時は${alt.label}。それ以外は本線（内覧に入った件の申込到達は約2倍＝内覧予定 61.5%・見積 35.9%）`); }
   // 2026-12-27 作業員W1（#1759）: 包みが足した行（loc.extra・既定 off のスイッチの時だけある）を ※の行の前に。上限は足した行の分だけ広げる（足した行は APPLY_ROUTE_EXTRA_MAX まで）＝無い時は今までと1バイトも同じ
-  let extraText = (loc.extra ?? []).filter(Boolean).join("\n");
-  if (extraText.length > APPLY_ROUTE_EXTRA_MAX) extraText = extraText.slice(0, APPLY_ROUTE_EXTRA_MAX - 1) + "…";
+  //   2026-12-28 作業員W1（#1994）: 上限を超える時は行の途中で切らず、行ごとに丸ごと落とす（fitRouteExtraLines・包みが先に同じ関数で落として印を残す＝ここで落ちる行は無い）。上限の内は1字も同じ
+  const extraText = fitRouteExtraLines(loc.extra ?? []).kept.join("\n");
   if (extraText) parts.push(extraText);
   parts.push("※位置は網。どう返すか・AIX にするかはあなたが会話を読んで決める。");
   let text = parts.join("\n");

@@ -101,6 +101,10 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   //   本番の持つ（quality_daily own:*:hold・12/25・296番）が 1 以上で型が表に無かった 21部品＋同じ関係の数の1つ。型は材料の作り（brain-core の materialBlocks と各部品の lib の文）を読んで決めた
   // (a) 1行の中に竹内さん本人の一手が入る（連鎖の見立て・駅の中の分け・分かれ道の中の分け）＝勧めは1行の AIX の語から（本番は1行の文が記録に無い）
   chain_insight: { kind: "move" }, station_ours_split: { kind: "move" }, branch_split: { kind: "move" },
+  // 2026-12-28 作業員W1（#1964）: 駅の想定の1行にも竹内さん本人の一手（その駅で多い一手と、その一手の後の次の駅）が入る＝上の3つと同じ型（勧めは1行の AIX の語から）
+  station_expect: { kind: "move" },
+  // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行にも竹内さん本人の一手（その節で多い一手と、一手の後のお客様の返事・次の駅）が入る＝上と同じ型（勧めは1行の AIX の語から）
+  map_tree: { kind: "move" },
   // (b) 事実の1行（条件の段・入居の時期・答えていない問い・今確かめられるか・話題の古さ・内覧後の状態）
   condition_tiers: { kind: "fact" }, move_in_line: { kind: "fact" }, unanswered: { kind: "fact" }, check_now_possible: { kind: "fact" }, topic_state: { kind: "fact" }, viewed_state: { kind: "fact" },
   // (c) 決まりの1行（確かめの順の案内・了承の形 ack_form の選び方）

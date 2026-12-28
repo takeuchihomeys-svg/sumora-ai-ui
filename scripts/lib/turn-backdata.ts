@@ -5,7 +5,7 @@
 //   本文は書かない（列は鍵と札だけ）」・列の意味は migrate-schema 553fad1ca と aeb956917 の注）:
 //   理解の書面 ① 形: 順に行う手（行ごとに 地図の位置 → その番の中身と手元の印 → 竹内さんの一手 → 次に起きた事 → 結末 → 向き を並べて1行にする）。分かれ道・合流は無い。
 //   ② 前提: 入口＝表の行（source_key＝竹内さんの送信 msg:<id>・turn_at＝その前のお客様の塊の最初の時刻）と、竹内さんの全部の記録の表の写し（会話は頭8字・番の時刻）。
-//      行と番は rag-vector-compare.matchRowsToTurns で結ぶ（#1726 の A1/A2 と同じ結び方）。結べない行は地図の列（駅・分かれ道・意図・一手）を空のまま＝DB から分かる列だけ。
+//      行と番は tableTurnLinksOf で結ぶ（#1996 から送信の時刻 ±2分の番・正本は rag-vector-compare.rowTurnLinksOf・前は #1726 の A1/A2 と同じお客様の通からの結び方）。結べない行は地図の列（駅・分かれ道・意図・一手）を空のまま＝DB から分かる列だけ。
 //      例外: 最初の番（前の番なし＝向きは「最初」）・最後の番（次の番なし＝next_act は空）・窓が閉じていない番（次の通は null・結末は open）・申込以降の番（駅なし）。
 //   ③ 入れ物: 列は全部 NULL 可・今の読み（match_conductor_turns・match_conductor_focus）は変えない＝書くだけ。版（backdata_src）が同じ行は埋め直さない。
 //      ここは鍵と札だけを返す（お客様の文は種類の判定にだけ使い、返す値に入れない）。
@@ -29,6 +29,8 @@ import { GRASP_DICT_VERSION, type GraspCell } from "../../app/lib/grasp-dictiona
 import { TURN_METERS_VERSION, type TurnMeters } from "./turn-meters";
 import { TURN_BACKPLAN_VERSION, type LaterStation, type TurnBackplan } from "./turn-backplan";
 import { substateDecisionOf, substateNetV2Of, substateSrcTagOf, type SubstateMode, type SubstateSrc } from "./turn-substate-src";
+import { rowTurnLinksOf, type RowTurnLinks } from "./rag-vector-compare";
+import { turnOutcomeOf, type Milestones } from "./turn-outcomes";
 
 // @2（12/26 00時台）: outcome に番の時刻 at を足した（毎朝の点検が同じ時刻で結末を数え直せる）
 // @3（12/26 02時台）: grasp（その時の把握・辞書の版を src に入れる＝辞書の版が上がったら埋め直す）を足した
@@ -37,8 +39,12 @@ import { substateDecisionOf, substateNetV2Of, substateSrcTagOf, type SubstateMod
 //   null だった days_to_move_in（その時点の入居の時期まで何日）と outlook（間に合い方の札）を埋めた
 export const BACKDATA_VERSION = "turn-backdata@5";
 /** 埋めた台本と版（同じ版の行は埋め直さない・メーター・計画・辞書の版も入れる＝どれかが上がったら埋め直す。grasp は最後のまま＝読む側が endsWith で見る）
- *  2026-12-27 作業員W2（#1941 (b)）: 網の印は札の出どころのスイッチで決める（off＝今まで通り sub:v1／on＝sub:v2keep・turn-substate-src.substateSrcTagOf） */
-export const backdataSrcOf = (pinName: string, subMode: SubstateMode = "off"): string => `${BACKDATA_VERSION}|pin:${pinName}|${substateSrcTagOf(subMode)}|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
+ *  2026-12-27 作業員W2（#1941 (b)）: 網の印は札の出どころのスイッチで決める（off＝今まで通り sub:v1／on＝sub:v2keep・turn-substate-src.substateSrcTagOf）
+ *  2026-12-28 作業員W2（#2002 ③・統括役 12/28 13時台の OK「写しを毎晩取り直さない」「写しに番の無い行だけ、今の記録の番で埋める（送信の時刻 ±2分・出どころの札を分ける）」）:
+ *    from＝番の出どころ。pin＝写し（full-record-pin・今まで通り）／rec＝今の全部の記録（写しに番が無い行だけ・名は <地図の版>-<記録の日>）。
+ *    頭（BACKDATA_VERSION|）は同じ＝毎朝の点検の版の数えはそのまま。rec の行は写しの版と違う＝毎晩作り直す（記録は毎晩作り直すので、その晩の記録に合わせる） */
+export type BackdataTurnFrom = "pin" | "rec";
+export const backdataSrcOf = (pinName: string, subMode: SubstateMode = "off", from: BackdataTurnFrom = "pin"): string => `${BACKDATA_VERSION}|${from}:${pinName}|${substateSrcTagOf(subMode)}|meters:${TURN_METERS_VERSION}|plan:${TURN_BACKPLAN_VERSION}|grasp:${GRASP_DICT_VERSION}`;
 
 const MIN = 60_000, H = 3_600_000, D = 24 * H;
 /** 次の通の窓（#804 の木・audit-next-line-ready と同じ48時間） */
@@ -118,6 +124,8 @@ const msOf = (v: string | null | undefined): number | null => { if (!v) return n
  * 結んだ写しの番の時刻（turn.at＝竹内さんの送信の時刻）と、表の行の送信（source_key の通）の時刻の差の上限。
  * matchRowsToTurns は「行の時刻（お客様の通）以後の最初の番（7日の内）」に結ぶので、写しにその行の番が無い時は後の別の番に結んでしまう
  * （12/28: A2 で新しく入った 11行が 10〜91時間後の番に結ばれ、違う駅・結末が書かれるところだった・前から埋まっていた 1,449行は 0行）。
+ * #1996 から結びは送信の時刻 ±2分（tableTurnLinksOf）なので、送信の時刻がある行は作りの上でこの線の内。守りは結びの作りが崩れた時の止めとして残す
+ * （送信の時刻が無い行は差が比べられない＝今まで通り結ぶ）。
  */
 export const TURN_SEND_MAX_MS = 2 * 60_000;
 /** 結んだ番が送信から TURN_SEND_MAX_MS より離れていれば結ばない（null＝写しに番が無い扱い）。差が比べられない（送信が見つからない・番の時刻が読めない＝NaN）時は今まで通り結ぶ */
@@ -126,16 +134,53 @@ export function turnNearSendOf<T extends { at: string }>(turn: T | null, sendMs:
   const gap = Math.abs(sendMs - Date.parse(turn.at));
   return gap > maxMs ? null : turn;
 }
+/**
+ * #2002 ③（2026-12-28 作業員W2・統括役 12/28 13時台の OK「写しに番の無い行だけ、今の記録の番で埋める（送信の時刻 ±2分・出どころの札を分ける）」）:
+ *   pinTurn＝守り（turnNearSendOf）を通した後の写しの番。あればそれ（今まで通り・送信の時刻が読めない行も今まで通り）。
+ *   無い時だけ今の全部の記録の番（recTurn）を、送信の時刻 ±maxMs で確かめて使う。送信の時刻が読めない行・番の時刻が読めない番は今の記録では結ばない
+ *   （差が比べられない＝7日の窓で後の別の番に結んだ恐れ・#1961 の 11行の型）。12/28: 駅なしの 94行のうち 86 は #1961 ④ で記録に入れた 5〜7月の夜の送信で、12/25 の写しに番が無い。
+ */
+export function pinOrRecTurnOf<T extends { at: string }>(pinTurn: T | null, recTurn: T | null, sendMs: number, maxMs: number = TURN_SEND_MAX_MS): { turn: T | null; from: BackdataTurnFrom | null } {
+  if (pinTurn) return { turn: pinTurn, from: "pin" };
+  if (!Number.isFinite(sendMs) || !recTurn || !Number.isFinite(Date.parse(recTurn.at))) return { turn: null, from: null };
+  const r = turnNearSendOf(recTurn, sendMs, maxMs);
+  return r ? { turn: r, from: "rec" } : { turn: null, from: null };
+}
+/**
+ * #2002 ③: 今の記録の番の行き先の印（写しの turn-outcomes.jsonl と同じ作り＝scripts/rag-map-compare.ts と同じ turnOutcomeOf・範囲の中の番だけ・ほかは null＝写しと同じ）。
+ *   今の記録の置き場の turn-outcomes.jsonl は 12/25 の古い物（番の n が今の記録とずれる）なので読まない。snapshotMs＝記録を作った時刻（summary.json の at）
+ */
+export function recWinOf(t: BdTurn & { nextCustH?: number | null; next?: { kind: string; h: number } | null }, ms: Milestones | null | undefined, snapshotMs: number): BdWin | null {
+  if (t.scope !== "in" || !Number.isFinite(snapshotMs)) return null;
+  const o = turnOutcomeOf(t, ms, snapshotMs);
+  return { reply24: o.reply24, viewing14: o.viewing14, apply30: o.apply30, stop7: o.stop7 };
+}
 
 // ─── 遅い返事の行を送信の時刻で結ぶ（#1966・2026-12-28 作業員W2・統括役 12/28 2〜3時台「記録の番に当たらない 18 行の直し（送信の時刻±2分で結ぶ）」
 //     「結ぶ物差しは、今夜の守り（送信から2分より離れた番には結ばない）と同じ ±2分にそろえてください」「7日の窓を広げる形にはしないでください。遅い返信を別の番に結ぶ恐れがあるからです」）───
 //   12/28 03時の数え: 表の 1,578行のうち 18行（16会話）は、お客様の通から 7.8〜28.3日後の返事（遅い返事）で、1回目の7日の窓の外＝番に結べず駅なしだった。
 //   全部の記録にも 12/25 の写しにも、18行とも送信と同じ時刻（差 0秒）の番がある。7日の窓を広げると、写しに番が無い行を後の別の番に結ぶ（A2 の 11行と同じ型）。
-//   結び方（2回目）は rag-vector-compare.matchRowsToTurnsBySend・sendLinksOf（matchRowsToTurns の隣・線は TURN_SEND_MAX_MS を渡す・取り合いは近い方から）。ここは送信の時刻の読み方だけ。
+//   結び方は #1996 から rag-vector-compare.rowTurnLinksOf（送信の時刻 ±TURN_SEND_MAX_MS の番だけ・取り合いは近い方から・入口は下の tableTurnLinksOf）。ここは送信の時刻の読み方と入口。
 /** 表の行の送信の時刻＝outcome.at（埋める時に、番に結べた行は番の時刻＝送信から2分の内・結べない行は送信の時刻を書く＝backdataOf）。無い・読めない＝NaN */
 export function rowSendMsOf(outcome: unknown): number {
   const at = outcome && typeof outcome === "object" ? (outcome as { at?: unknown }).at : undefined;
   return typeof at === "string" && at ? Date.parse(at) : Number.NaN;
+}
+
+// ─── 表の行と記録の番の結びの入口（#1996・2026-12-28 作業員W2・統括役 12/28 9時台「fill・流れの物差し（flowCheckOf）・audit は同じ結びの関数を呼ぶ（正本は1つ）」）───
+/** 送信の時刻が無い行だけに使う窓（お客様の通から7日の内の最初の番・前からの matchRowsToTurns の既定と同じ）。送信の時刻がある行は TURN_SEND_MAX_MS だけで結び、この日数は遅い返事（late）の線にだけ使う */
+export const ROW_TURN_MAX_DAYS = 7;
+/**
+ * 表の行（conductor_turn_vectors）と記録・写しの番を結ぶ1つの入口: 埋める台本 fill-turn-backdata・毎朝の点検の埋まり backdataCheckOf・流れ flowCheckOf・
+ * 地図の物差し mapCheckOf が呼ぶ。結び方は rag-vector-compare.rowTurnLinksOf（送信の時刻 ±TURN_SEND_MAX_MS の番・送信の時刻が無い行だけお客様の通から ROW_TURN_MAX_DAYS の内）。
+ * 送信の時刻＝source_key の通の時刻。表では outcome.at（rowSendMsOf・埋める時に、送信の通の時刻か、そこから2分の内の番の時刻を書く）。
+ * 埋める台本は、この回に作る行の送信の通の時刻を sendMsOf で渡す。返す lite は結びに使った値（地図の物差しが同じ値で送信と番の差を数える）。
+ */
+export function tableTurnLinksOf<R extends { conversation_id?: string | null; turn_at?: string | null; outcome?: unknown }>(
+  rows: ReadonlyArray<R>, turns: ReadonlyArray<{ conv: string; at: string }>, sendMsOf?: (r: R, ri: number) => number,
+): RowTurnLinks & { lite: Array<{ conv: string; atMs: number; sendMs: number }> } {
+  const lite = rows.map((r, ri) => ({ conv: String(r.conversation_id ?? "").slice(0, 8), atMs: Date.parse(String(r.turn_at ?? "")), sendMs: sendMsOf ? sendMsOf(r, ri) : rowSendMsOf(r.outcome) }));
+  return { ...rowTurnLinksOf(lite, turns, TURN_SEND_MAX_MS, ROW_TURN_MAX_DAYS), lite };
 }
 
 // ─── お客様の束（表の作りと同じ: 送信の直前に続くお客様の通・12通まで） ─────────────────

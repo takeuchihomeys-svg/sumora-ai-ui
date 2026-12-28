@@ -1,7 +1,9 @@
 // npx tsx scripts/lib/__tests__/full-record-turns.test.ts
 // 2026-12-25 作業員W2（台帳 #1682 段1・KB b8746c44）: 全部の記録の番・合図・めがけた所・結末・記録の割り当て（作った文だけ・本番の本文は使わない）
 import assert from "node:assert/strict";
-import { fullTurnsOf, customerSignalsOf, applyIntentOf, SIGNALS, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, daysToViewingOf, daysToViewingBucket, type FMsg } from "../full-record-turns";
+import { fullTurnsOf, customerSignalsOf, applyIntentOf, SIGNALS, monthsAheadOf, aimOfAct, materialGapsAt, convEndOf, nextMilestoneOf, assignRecords, compressSeq, majorityOf, dedupePressedAix, turnSceneOf, preTurnStateInput, yardOf, forecastFieldsOf, pairedAgreeDiff, unitCountsOf, FOLLOWUP_GAP_MS, FULL_RECORD_METRIC, daysToViewingOf, daysToViewingBucket, turnGateMarksOf, turnWindowMarkOf, type FMsg } from "../full-record-turns";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { locateAt } from "../route-locate-at";
 import { routeTypeOf } from "../../../app/lib/brain-route-type";
 import { isAckOnlyTurn } from "../../../app/lib/ack-topic-scope";
@@ -230,6 +232,76 @@ t("地図に当てる時の内覧の日と番の型: locateAt が番の時点の
   // 番の時刻より後に作られた予定は、番の時点ではまだ無い（cutAt）
   const later = locateAt({ ...base, viewingHistory: [{ ...vh("2026-12-27"), created_at: jstIso("2026-12-25T12:00:00") }] }, T, false);
   assert.equal(later.upcoming, null);
+});
+
+// ─── #1966 ⓪-4 作り手の門の印（2026-12-28 作業員W2・統括役の OK）───
+const tks = (h: number, text: string, conf: string | null = "sure"): FMsg => ({ ...tk(h, text), staff_writer_confidence: conf });
+t("作り手の門の印: 番の送信の直前12通＋送信の文に書類の語があれば docsGate・13通前と後の通は見ない（文は返さない）", () => {
+  const mid = Array.from({ length: 12 }, (_, i) => (i % 2 ? tks(1 + i * 0.1, `通${i}`) : cust(1 + i * 0.1, `通${i}`)));
+  const ms = [cust(0, "免許証あります"), ...mid, tks(3, "承知しました"), cust(4, "申込書ください")];
+  assert.deepEqual(turnGateMarksOf(ms, at(3)), { docsGate: false, writerLabel: "sure" }, "免許証は13通前・申込書は送信の後");
+  const ms11 = [cust(0, "免許証あります"), ...mid.slice(1), tks(3, "承知しました")];
+  assert.equal(turnGateMarksOf(ms11, at(3)).docsGate, true, "12通前に入れば止める");
+  assert.equal(turnGateMarksOf([cust(0, "こんにちは"), tks(1, "勤務先を教えてください")], at(1)).docsGate, true, "送信の文");
+  assert.deepEqual(Object.keys(turnGateMarksOf(ms, at(3))).sort(), ["docsGate", "writerLabel"], "印だけ（文は持たない）");
+  assert.deepEqual(turnGateMarksOf([...ms].reverse(), at(3)), turnGateMarksOf(ms, at(3)), "並んでいない通も並べ直して同じ");
+});
+t("作り手の門の印: 送信の書き手の札（takeuchi・sure／空＝missing／ほか＝other）・送信の通が無い時刻は両方 null", () => {
+  const base = [cust(0, "こんにちは")];
+  assert.equal(turnGateMarksOf([...base, tks(1, "はい")], at(1)).writerLabel, "sure");
+  assert.equal(turnGateMarksOf([...base, tk(1, "はい", true, null)], at(1)).writerLabel, "missing", "AIX の通の札が空");
+  assert.equal(turnGateMarksOf([...base, tks(1, "はい", "unsure")], at(1)).writerLabel, "other");
+  assert.equal(turnGateMarksOf([...base, tk(1, "はい", false, "employee")], at(1)).writerLabel, "other");
+  assert.deepEqual(turnGateMarksOf([...base, tks(1, "はい")], at(0)), { docsGate: null, writerLabel: null }, "お客様の通の時刻");
+  assert.deepEqual(turnGateMarksOf([...base, tks(1, "はい")], at(2)), { docsGate: null, writerLabel: null }, "通の無い時刻");
+});
+t("作り手の門の印: fullTurnsOf の番の at は番の最初のこちらの通＝作り手が選ぶ送信（AIX が先で札が空の番は missing・従業員の後の番は竹内さんの通）", () => {
+  const ms = [cust(0, "物件ありますか"), tk(1, "物件のご案内", true, null), tks(1.1, "ご確認ください"), cust(5, "ありがとうございます"), tks(6, "ご都合のよろしい日時はございますか")];
+  const ours = fullTurnsOf(ms, [{ aix_type: "property_send", sent_at: at(1), created_at: at(1) }]);
+  assert.equal(ours.length, 2);
+  assert.deepEqual(ours.map((x) => turnGateMarksOf(ms, x.at).writerLabel), ["missing", "sure"], "1番目は AIX の通（札が空）が送信＝記録の書き手（device）と食い違う形");
+  assert.equal(ours[0].writerSrc, "device");
+  const ms2 = [cust(0, "こんにちは"), tk(1, "こんにちは", false, "employee"), cust(2, "質問です"), tks(3, "はい")];
+  assert.deepEqual(fullTurnsOf(ms2, []).map((x) => turnGateMarksOf(ms2, x.at)), [{ docsGate: false, writerLabel: "sure" }]);
+});
+t("作り手の門の印（配線）: 記録は送信の札の確かさも読み、番ごとに turnGateMarksOf を足す・数えを summary に出す", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "full-record-turns.ts"), "utf8");
+  assert.match(src, /select\("sender, text, created_at, staff_writer, staff_writer_confidence, staff_writer_source,/);
+  assert.match(src, /\.\.\.turnGateMarksOf\(msgs, t\.at\),/);
+  assert.match(src, /gateMarks: \{ docsGate: inS\.filter\(\(x\) => x\.docsGate === true\)\.length/);
+  assert.ok(!/APPLY_DOCS_RE|applyDocsGateOf/.test(src), "記録を作る所で門を書かない（純関数を通す）");
+});
+
+// ─── #1975 作り手の窓の印・会話の表の行の印（2026-12-28 作業員W2・統括役の OK 案 A「記録だけにして、流れの物差しで決まりで外すに数える。赤にはしない」）───
+t("作り手の窓の印: 直前の通（どの送り手でも）が送信の前 30日より前なら windowOut・ちょうど30日は内・直前の通が無い番は false・送信の通が無い時刻は null（文は返さない）", () => {
+  const D = 24;
+  assert.deepEqual(turnWindowMarkOf([cust(0, "物件ありますか"), tks(30 * D, "ご連絡いたします")], at(30 * D)), { windowOut: false }, "ちょうど30日は作り手の窓の内");
+  assert.deepEqual(turnWindowMarkOf([cust(0, "物件ありますか"), tks(30 * D + 0.001, "ご連絡いたします")], at(30 * D + 0.001)), { windowOut: true }, "30日と3.6秒は外");
+  const revival = [cust(0, "見積お願いします"), cust(0.1, "よろしくお願いします"), tks(0.2, "承知しました"), cust(0.3, "ありがとうございます"), tks(123.4 * D, "その後いかがでしょうか")];
+  assert.equal(turnWindowMarkOf(revival, at(123.4 * D)).windowOut, true, "12/28 の dry の形（直前のお客様の通が 123日前）");
+  assert.equal(turnWindowMarkOf(revival, at(0.2)).windowOut, false, "同じ会話の前の番は内");
+  assert.equal(turnWindowMarkOf([cust(0, "a"), tks(700, "b"), tks(30 * D + 1, "c")], at(30 * D + 1)).windowOut, false, "直前の通はどの送り手でも（こちらの通が窓の内にあれば内）");
+  assert.equal(turnWindowMarkOf([tks(1, "はじめまして")], at(1)).windowOut, false, "直前の通が無い番は外と決めない");
+  assert.deepEqual(turnWindowMarkOf([cust(0, "a"), tks(1, "b")], at(0)), { windowOut: null }, "お客様の通の時刻");
+  assert.deepEqual(turnWindowMarkOf([cust(0, "a"), tks(1, "b")], at(2)), { windowOut: null }, "通の無い時刻");
+  assert.deepEqual(turnWindowMarkOf([...revival].reverse(), at(123.4 * D)), turnWindowMarkOf(revival, at(123.4 * D)), "並んでいない通も並べ直して同じ");
+  const mixed = [cust(0, "a"), tks(700, "b"), tks(30 * D + 1, "c")];
+  assert.deepEqual([turnWindowMarkOf([...mixed].reverse(), at(30 * D + 1)), turnWindowMarkOf([mixed[1], mixed[2], mixed[0]], at(30 * D + 1))], [{ windowOut: false }, { windowOut: false }], "並びが逆でも直前の通は一番新しい通（古い通を直前と取り違えない）");
+  assert.deepEqual(Object.keys(turnWindowMarkOf(revival, at(123.4 * D))), ["windowOut"], "印だけ（文は持たない）");
+});
+t("作り手の窓の印: 記録の番の形は first のままで、窓の外は別の印（番の形を変えない・流れの物差しが決まりで外すに数える）", () => {
+  const ms = [cust(0, "物件ありますか"), tks(0.5, "お探しします"), cust(1, "お願いします"), tks(131 * 24, "お久しぶりです")];
+  const turns = fullTurnsOf(ms, []);
+  assert.deepEqual(turns.map((x) => [x.joined, turnWindowMarkOf(ms, x.at).windowOut]), [["first", false], ["first", true]]);
+});
+t("作り手の窓の印・会話の表の行の印（配線）: 記録は番ごとに turnWindowMarkOf と convRow を足す・会話の表は主キーで束ねて読む・数えを summary に出す", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "full-record-turns.ts"), "utf8");
+  assert.match(src, /\.\.\.turnGateMarksOf\(msgs, t\.at\),\s*\n\s*\/\/ #1975[^\n]*\n\s*\.\.\.turnWindowMarkOf\(msgs, t\.at\), convRow: convRowIds\.has\(c\),/);
+  assert.match(src, /const \{ data, error \} = await sb\.from\("conversations"\)\.select\("id"\)\.in\("id", convs\.slice\(i, i \+ 100\)\);/);
+  assert.ok(src.includes("if (error) throw new Error(`conversations（会話の行）: "), "読めない時は止める（全部 false にして静かに外さない）");
+  assert.match(src, /windowOut: inS\.filter\(\(x\) => x\.windowOut === true\)\.length, noConv: inS\.filter\(\(x\) => x\.convRow === false\)\.length/);
+  assert.ok(src.indexOf("const convRowIds = new Set<string>();") > src.indexOf("if (maxConv > 0) convs = convs.slice(0, maxConv);"), "会話を絞った後に読む");
+  assert.ok(!/TURN_VECTOR_PREV_DAYS|30 \* 86_400_000|prevOutsideTurnWindowOf/.test(src), "記録を作る所で窓の日数と判定を書かない（純関数を通す）");
 });
 
 console.log(`\n${n} ok`);

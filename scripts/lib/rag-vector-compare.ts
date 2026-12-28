@@ -77,6 +77,7 @@ export function countBetween(xs: ReadonlyArray<number>, lo: number, hi: number):
 export const turnKeyMs = (conv: string, atMs: number) => `${conv}|${atMs}`;
 
 // ─── 表の行と番を結ぶ（表の turn_at＝竹内さんの送信の直前のお客様の通の塊の最初の時刻・conductor-turn-vectors-server 107行）───────────
+// #1996 から表の行の結びの正本は rowTurnLinksOf（送信の時刻 ±2分・下）。ここは、その中の送信の時刻が無い行と、お客様の通の時刻しか無い比べ（#1726 の比べ・上書きの数え直し・道の比べ）だけ
 /** 行（会話の頭8字・お客様の塊の時刻）→ その後の最初の竹内さんの番（maxDays まで）。同じ番に2行なら近い方（時刻の遅い方）。返すのは 番の鍵→行の番号 */
 export function matchRowsToTurns(rows: ReadonlyArray<{ conv: string; atMs: number }>, turns: ReadonlyArray<{ conv: string; at: string }>, maxDays = 7): { byTurn: Map<string, number>; noConv: number; outside: number } {
   const byConv = new Map<string, number[]>();
@@ -95,20 +96,21 @@ export function matchRowsToTurns(rows: ReadonlyArray<{ conv: string; atMs: numbe
   });
   return { byTurn, noConv, outside };
 }
-// ─── 1回目で結べない行を送信の時刻で結ぶ（#1966・2026-12-28 作業員W2・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」・訳は turn-backdata の注）───
+// ─── 送信の時刻で結ぶ部品（#1966・2026-12-28 作業員W2・統括役「送信の時刻±2分で結ぶ」「7日の窓を広げる形にはしないでください」・訳は turn-backdata の注）───
 /**
- * 2回目の結び: 候補の行（1回目で結べない行）を、送信の時刻 ±maxMs の取られていない番に結ぶ（行の番号 → 番の時刻）。
+ * 候補の行を、送信の時刻 ±maxMs の取られていない番に結ぶ（行の番号 → 番の時刻）。表の行の結びの正本 rowTurnLinksOf（下）の中で使う。
  * 取り合い（同じ会話の2行の送信が同じ番の ±maxMs）は差の小さい組から決める＝表の並びに依らない
  *   （表は source_key＝送信の通の id の順で、時刻と関係ない。並びで決めると、送信ちょうどの行が負けて1分離れた行が番を取る恐れ）。
- * 同じ差は 送信の前の行 → 前の番 → 行の番号 の順。送信の時刻が無い（NaN）行は結ばない。taken＝1回目で取られた番。
+ * 同じ差は 送信の前の行 → 前の番 → 行の番号 の順。送信の時刻が無い（NaN）行は結ばない。taken＝ほかの道で取られた番（取られた番には結ばない）。
+ * minMs（#1996）＝この時刻より前の番には結ばない（行のお客様の通の1秒前＝matchRowsToTurns と同じ線・記録にその行の番が無い時に前の番を取らない）。無い・NaN＝線なし。
  */
-export function sendLinksOf(cands: ReadonlyArray<{ ri: number; conv: string; sendMs: number }>, turnsByConv: ReadonlyMap<string, ReadonlyArray<number>>, taken: (conv: string, ms: number) => boolean, maxMs: number): Map<number, number> {
+export function sendLinksOf(cands: ReadonlyArray<{ ri: number; conv: string; sendMs: number; minMs?: number }>, turnsByConv: ReadonlyMap<string, ReadonlyArray<number>>, taken: (conv: string, ms: number) => boolean, maxMs: number): Map<number, number> {
   const pairs: Array<{ ri: number; conv: string; ms: number; gap: number; send: number }> = [];
   for (const c of cands) {
     if (!Number.isFinite(c.sendMs)) continue;
     for (const x of turnsByConv.get(c.conv) ?? []) {
       const gap = Math.abs(x - c.sendMs);
-      if (gap <= maxMs && !taken(c.conv, x)) pairs.push({ ri: c.ri, conv: c.conv, ms: x, gap, send: c.sendMs });
+      if (gap <= maxMs && !(c.minMs !== undefined && x < c.minMs) && !taken(c.conv, x)) pairs.push({ ri: c.ri, conv: c.conv, ms: x, gap, send: c.sendMs });
     }
   }
   pairs.sort((a, b) => a.gap - b.gap || a.send - b.send || a.ms - b.ms || a.ri - b.ri);
@@ -121,40 +123,62 @@ export function sendLinksOf(cands: ReadonlyArray<{ ri: number; conv: string; sen
   }
   return out;
 }
-export type SendMatch = {
-  /** 番の鍵（turnKeyMs）→ 行の番号（1回目と2回目の両方） */
+// ─── 表の行と記録の番の結びの正本（#1996・2026-12-28 作業員W2・統括役 12/28 9時台「送信の時刻（source_key の通の時刻）の ±2分で結ぶ形にしてください」
+//     「fill・流れの物差し（flowCheckOf）・audit は同じ結びの関数を呼ぶ（正本は1つ）」・統括役 12/28 9時台「残っている本当の穴（結びの正本が2つあり、
+//     12/25 の写しで点検と fill が 11行食い違う）を直す、あなたの案で進めてください。2段のまま fill だけそろえる形にはしません」）───
+//   表の行は竹内さんの1つの送信（source_key）から作り、記録の番の時刻はその番の竹内さんの最初の送信の時刻＝行の送信そのものの番は送信の時刻で引ける
+//   （12/28 の全部の記録で 1,578行とも差 0秒）。お客様の通から7日の内の最初の番（matchRowsToTurns）で結ぶと、記録にその行の番が無い時に後の別の番に結び
+//   （12/25 の写しで 11行・送信から 10〜91時間後の番）、7日より遅い返事は結べない（12/28 の 18行）。前の2段（#1966 の matchRowsToTurnsBySend＝1回目は7日の窓・
+//   結べない行だけ送信 ±2分）は、離れた番への結びを点検で「表にある」と数え、埋める台本は守り（turn-backdata.turnNearSendOf）で外す＝点検と台本が食い違っていた。
+//   だから送信の時刻がある行は送信 ±maxMs の番だけに結ぶ（1回だけ・取り合いは近い方から・お客様の通より前の番には結ばない）。
+//   送信の時刻が無い行（表の outcome がまだ無い・送信の通が見つからない）だけ、今まで通りお客様の通から maxDays の内の最初の番に結ぶ（送信で取られた番には結ばない）。
+//   表の行の形で呼ぶ入口は turn-backdata.tableTurnLinksOf（送信の時刻の読み方と線 TURN_SEND_MAX_MS・ROW_TURN_MAX_DAYS をそこで1つに）。
+export type RowTurnLinks = {
+  /** 番の鍵（turnKeyMs）→ 行の番号 */
   byTurn: Map<string, number>;
-  /** 1回目（matchRowsToTurns）の数: 会話が記録に無い・7日の内に番が無い・同じ番を後の行に取られた */
-  first: { linked: number; noConv: number; outside: number; collision: number };
-  /** 2回目（送信の時刻 ±2分）で結んだ行の番号と、1回目の分け方ごとの数 */
-  bySendRows: number[];
-  bySend: { outside: number; collision: number };
+  /** 結んだ行の数: send＝送信の時刻 ±maxMs の番・fallback＝送信の時刻が無い行をお客様の通から maxDays の内の最初の番に */
+  linked: { send: number; fallback: number };
+  /** 送信の時刻で結んだ行のうち、結んだ番がお客様の通から maxDays より後の行（お客様の通の窓では結べない遅い返事・#1966 の 18行の型）の番号（昇順） */
+  lateRows: number[];
+  /**
+   * 結べない行の訳（和＝行の数 − 結んだ行）: noConv＝会話が記録に無い・noSendAt＝送信の時刻が無く、お客様の通からの番も無い（送信で取られた番を含む）・
+   * noTurnNear＝送信 ±maxMs（お客様の通より後）に記録の番が無い（記録にその行の番が無い）・collision＝その番を、送信により近い別の行に取られた
+   */
+  unmatched: { noConv: number; noSendAt: number; noTurnNear: number; collision: number };
 };
-/**
- * 行と番を結ぶ（毎朝の点検・地図の物差し・埋める台本が同じ結び方を使う）。1回目は rag-vector-compare.matchRowsToTurns のまま（7日の窓は広げない）。
- * 1回目で結べなかった行だけ、2回目に送信の時刻 ±maxMs の番に結ぶ（=その行の送信そのものの番・sendLinksOf）。1回目で取られた番には結ばない・2回目の取り合いは近い方から。
- */
-export function matchRowsToTurnsBySend(rows: ReadonlyArray<{ conv: string; atMs: number; sendMs: number }>, turns: ReadonlyArray<{ conv: string; at: string }>, maxDays: number, maxMs: number): SendMatch {
-  const one = matchRowsToTurns(rows, turns, maxDays);
-  const byTurn = new Map(one.byTurn);
-  const linked = new Set(byTurn.values());
-  const first = { linked: byTurn.size, noConv: one.noConv, outside: one.outside, collision: rows.length - byTurn.size - one.noConv - one.outside };
+/** 表の行と記録の番の結び（正本・純関数）。rows の conv は記録と同じ頭8字・atMs＝お客様の通の時刻・sendMs＝行の送信の時刻（無い＝NaN）。表の行からは turn-backdata.tableTurnLinksOf で呼ぶ */
+export function rowTurnLinksOf(rows: ReadonlyArray<{ conv: string; atMs: number; sendMs: number }>, turns: ReadonlyArray<{ conv: string; at: string }>, maxMs: number, maxDays: number): RowTurnLinks {
   const byConv = new Map<string, number[]>();
   for (const t of turns) { const ms = Date.parse(t.at); if (!Number.isFinite(ms)) continue; const l = byConv.get(t.conv); if (l) l.push(ms); else byConv.set(t.conv, [ms]); }
   for (const xs of byConv.values()) xs.sort((a, b) => a - b);
-  const cands: Array<{ ri: number; conv: string; sendMs: number }> = [];
-  rows.forEach((r, ri) => { if (!linked.has(ri) && byConv.has(r.conv)) cands.push({ ri, conv: r.conv, sendMs: r.sendMs }); });
-  const links = sendLinksOf(cands, byConv, (conv, ms) => one.byTurn.has(turnKeyMs(conv, ms)), maxMs);
-  const bySendRows = [...links.keys()].sort((a, b) => a - b);
-  const bySend = { outside: 0, collision: 0 };
-  for (const ri of bySendRows) {
-    const r = rows[ri], xs = byConv.get(r.conv) ?? [];
-    byTurn.set(turnKeyMs(r.conv, links.get(ri) as number), ri);
-    // 1回目の分け方（matchRowsToTurns と同じ線: 行の時刻の1秒前から最初の番・7日の内）
-    const at1 = xs.find((x) => x >= r.atMs - 1000);
-    if (at1 === undefined || at1 - r.atMs > maxDays * 86_400_000) bySend.outside++; else bySend.collision++;
+  const out: RowTurnLinks = { byTurn: new Map(), linked: { send: 0, fallback: 0 }, lateRows: [], unmatched: { noConv: 0, noSendAt: 0, noTurnNear: 0, collision: 0 } };
+  // 1) 送信の時刻がある行: 送信 ±maxMs の番（1回だけ・取り合いは差の小さい組から・お客様の通の1秒前より前の番には結ばない）
+  const cands: Array<{ ri: number; conv: string; sendMs: number; minMs: number }> = [];
+  rows.forEach((r, ri) => { if (byConv.has(r.conv) && Number.isFinite(r.sendMs)) cands.push({ ri, conv: r.conv, sendMs: r.sendMs, minMs: r.atMs - 1000 }); });
+  const links = sendLinksOf(cands, byConv, () => false, maxMs);
+  for (const [ri, ms] of [...links].sort((a, b) => a[0] - b[0])) {
+    out.byTurn.set(turnKeyMs(rows[ri].conv, ms), ri);
+    out.linked.send++;
+    if (ms - rows[ri].atMs > maxDays * 86_400_000) out.lateRows.push(ri);
   }
-  return { byTurn, first, bySendRows, bySend };
+  // 2) 送信の時刻が無い行だけ: お客様の通から maxDays の内の最初の番（matchRowsToTurns と同じ線・1) で取られた番には結ばない）
+  const noSend: number[] = [];
+  rows.forEach((r, ri) => { if (byConv.has(r.conv) && !Number.isFinite(r.sendMs)) noSend.push(ri); });
+  if (noSend.length) {
+    const fb = matchRowsToTurns(noSend.map((ri) => rows[ri]), turns, maxDays);
+    for (const [k, j] of fb.byTurn) { if (out.byTurn.has(k)) continue; out.byTurn.set(k, noSend[j]); out.linked.fallback++; }
+  }
+  // 結べない行の訳（送信 ±maxMs・お客様の通より後に番があれば、近い別の行に取られた）
+  const linkedRows = new Set(out.byTurn.values());
+  rows.forEach((r, ri) => {
+    if (linkedRows.has(ri)) return;
+    const xs = byConv.get(r.conv);
+    if (!xs) out.unmatched.noConv++;
+    else if (!Number.isFinite(r.sendMs)) out.unmatched.noSendAt++;
+    else if (xs.some((x) => Math.abs(x - r.sendMs) <= maxMs && !(x < r.atMs - 1000))) out.unmatched.collision++;
+    else out.unmatched.noTurnNear++;
+  });
+  return out;
 }
 
 /** ブレインの記録の一手（brain_action）を比べの一手の形に（空＝返信・null＝回っていない）。返信の型は記録に無い */

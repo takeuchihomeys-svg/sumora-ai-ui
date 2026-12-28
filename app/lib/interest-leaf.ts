@@ -22,6 +22,8 @@
 // どの葉の一手も地図の本線（estimate→viewing_arrange→…→apply_prep）へ合流する（試験 interest-leaf.test.ts が止める）。
 // スイッチ APPLY_ROUTE_INTEREST_LEAF（段で読む・既定 off）。off は地図の一手を1バイトも変えない。
 import type { RouteNodeId, RouteStep } from "./apply-route-map";
+import { STATION_EXPECT_EVIDENCE, STATION_EXPECT_READ_EVIDENCE, stationExpectMarkOf, stationExpectReadOf } from "./station-expect";
+import { MAP_TREE_EVIDENCE, MAP_TREE_READ_EVIDENCE, mapTreeMarkOf, mapTreeReadOf } from "./map-tree-read";
 
 type Env = Record<string, string | undefined>;
 
@@ -123,8 +125,13 @@ export function withInterestLeaf<L extends { node: RouteNodeId | null; branch: s
   return m ? { ...loc, next: m.next, evidence: ev } : { ...loc, evidence: ev };
 }
 
-/** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il */
-export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string }): void {
+/** 2026-12-28 作業員W1（#1994）: 包み route-map-extras が上限（APPLY_ROUTE_EXTRA_MAX）で丸ごと落とした行の根拠の頭。後ろはその行の根拠のまま（例「足した行を落とした:物件の段:3」） */
+export const ROUTE_EXTRA_DROPPED = "足した行を落とした:";
+/** 落とした行の印に写す包みの行の印（<印>_dropped＝scripts/lib/conductor-duty の脇の印の読み「_dropped」と同じ形・#1964 で駅の想定・#2004 ④ で木の節を足して6つ） */
+const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "property_stage", "station_expect", "map_tree"] as const;
+
+/** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il・駅の想定の読みの時間＝flowMarks.sxt・木の節の読みの時間＝flowMarks.mtt */
+export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string; sxt?: string; mtt?: string }): void {
   const ev = evidence ?? [];
   if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
   // 2026-12-15 作業員W3（#617・APPLY_ROUTE_NEXT_SHADOW_MARK 既定 off）: off の番で選び直しが当たる番の影の印（記録だけ・材料は変えない）
@@ -140,4 +147,26 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   if (ev.some((e) => e.startsWith("腕:"))) materialMarks.route_arm = 1;
   const tr = ev.find((e) => e.startsWith("地図の木:"));
   if (tr) materialMarks.scene_tree = Number(tr.slice("地図の木:".length)) || 1;
+  // 2026-12-28 作業員W1（#1971 ③・PROPERTY_STAGE_LINE 既定 off）: 物件ごとの段の1行を足した番の印（property_stage＝生きている物件の一番上の段 2〜5）
+  const ps = ev.find((e) => e.startsWith("物件の段:"));
+  if (ps) materialMarks.property_stage = Number(ps.slice("物件の段:".length)) || 1;
+  // 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の1行を足した番の印（station_expect＝元 1 竹内さん本人・2 磨いた従業員・3 上の段へ戻した）。
+  //   読みの時間は行が無くても根拠に残る → digest の欄 sxt（"<ms か c>|<1|0>"・brain-layers が写す）と、時間切れの番の材料の印 station_expect_timeout
+  //   （期日の約束の overdue_timeout と同じ形・朝の数 brain:material_timeout:station_expect は scripts/lib/ext-speed-daily.ts）
+  const sx = ev.find((e) => e.startsWith(STATION_EXPECT_EVIDENCE));
+  if (sx) materialMarks.station_expect = stationExpectMarkOf(sx);
+  const sr = ev.find((e) => e.startsWith(STATION_EXPECT_READ_EVIDENCE));
+  const rr = sr ? stationExpectReadOf(sr) : null;
+  if (rr) { flowMarks.sxt = rr.sxt; if (rr.timeout) materialMarks.station_expect_timeout = 1; }
+  // 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 木の節の1行を足した番の印（map_tree＝読んだ段 1 駅・2 駅:場面・3 お客様の通）。駅の想定と同じ形で、
+  //   読みの時間は行が無くても根拠に残る → digest の欄 mtt（"<ms か c>|<1|0>"・brain-layers が写す）と、時間切れの番の材料の印 map_tree_timeout
+  //   （届いたかを番ごとに数える・朝の数 brain:material_timeout:map_tree は scripts/lib/ext-speed-daily.ts）
+  const mtl = ev.find((e) => e.startsWith(MAP_TREE_EVIDENCE));
+  if (mtl) materialMarks.map_tree = mapTreeMarkOf(mtl);
+  const mr = ev.find((e) => e.startsWith(MAP_TREE_READ_EVIDENCE));
+  const mrr = mr ? mapTreeReadOf(mr) : null;
+  if (mrr) { flowMarks.mtt = mrr.mtt; if (mrr.timeout) materialMarks.map_tree_timeout = 1; }
+  // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
+  const dr = ev.filter((e) => e.startsWith(ROUTE_EXTRA_DROPPED)).map((e) => e.slice(ROUTE_EXTRA_DROPPED.length));
+  if (dr.length) { const dm: Record<string, number> = {}; routeEvidenceMarks(dr, dm, {}); for (const k of ROUTE_EXTRA_MARKS) if (k in dm) materialMarks[`${k}_dropped`] = dm[k]; }
 }
