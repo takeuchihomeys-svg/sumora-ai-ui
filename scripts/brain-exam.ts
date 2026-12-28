@@ -123,6 +123,7 @@ const args = process.argv.slice(2);
 //   係の子は NODE_OPTIONS で先に包まれている（ここは同じ口を返す）・作業員が直に流す時はここで包む。写し（installDbSnapshot）はこの外側＝写しに当たった読みは数えない。止める: EXAM_DB_THROTTLE=off／EXAM_DB_RPS=0
 const DB_THROTTLE = installDbThrottle({ env: process.env, dir: String(process.env.EXAM_DB_THROTTLE_DIR ?? "").trim() || join(examCacheRoot(), "db-reads") });
 DB_THROTTLE?.noRequestWaits();
+if (!String(process.env.EXAM_SEARCH_AUDITS_FILE ?? "").trim() && existsSync(join(examCacheRoot(), "search-audits", "problem-search-audits.json"))) process.env.EXAM_SEARCH_AUDITS_FILE = join(examCacheRoot(), "search-audits", "problem-search-audits.json"); // 2026-12-28 作業員W1（#1759 ②・統括役 OK）: 条件の地図の横のファイル（scripts/exam-search-audits-build.ts が作る）がある時だけ場所を置く（読むのは app/lib/condition-map-brain の試験の回だけ）
 /**
  * 2026-10-15 ③ 問題を読む。手元の problems.json が今の正解（spec.json）と違う問題・手元に無い問題（手元の problems.json が無い時か --only で名指しした時）は
  *   全部の作業ツリーで共有する置き場（.claude/exam-cache/brain-exam-problems）の同じ正解の物を使い、手元の problems.json を書き直す（.gitignore）。
@@ -2349,6 +2350,7 @@ async function main() {
     S().currentProblemTurn = p.conv && p.at ? { conv: p.conv, at: p.at } : null; // 11/10 作業員4: 近い番の読みは元の会話を外し元の番より前だけ（答えの漏れ・leakSafeKeyedBody）
     setCassetteTag({ problem: p.id, rep: String(rep) });
     process.env.BRAIN_JUDGE_EXAMPLES_EXCLUDE_CONV = p.conv; // 10/13 判断の手本: 問題の元の会話の番は手本に入れない（答えが漏れない）
+    process.env.EXAM_PROBLEM_ID = p.id; // 2026-12-28 作業員W1（#1759 ②・統括役 OK）: 今の問題の id（条件の地図の横のファイルを問題ごとに引く・レーンの中はレーンの env）
     // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先は問題ごと（名簿 EXAM_OPENAI_SPARE_PROBLEMS・main と全部 on で同じ）。名簿の問題の回だけ印を置く（レーンの中ならレーンの env）。
     //   最後の Claude の回は置かない（Claude で答える回）
     if (spareAssignMode(process.env)) { if (h.run !== "final-claude" && assignedSpareProblems(process.env).has(p.id)) process.env[SPARE_NOW_ENV] = spareNowValue(p.id, rep); else delete process.env[SPARE_NOW_ENV]; }
