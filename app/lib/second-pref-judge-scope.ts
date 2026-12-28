@@ -12,13 +12,13 @@
 // 前提（②）: off・子の行でない・物置の行・親が読めない時は今まで通り（自分の行だけ＝クエリの形も1字も変わらない）。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { secondPrefChildOn } from "./second-pref-child";
-import { SECOND_PREF_LABEL } from "./second-pref-view";
+import { PREF_CHILD_LABELS } from "./second-pref-view";
 
 type Env = Record<string, string | undefined>;
 
 /** 判断の材料を同じお客さんとして見る子の行の札（第二・第三希望）。物置の行は入れない（今まで通り自分だけ）。
- *  第三希望の札は作業員W1 の #2024 で second-pref-view に名前が入ったら、そちらを読む形に替える */
-export const JUDGE_PERSON_CHILD_LABELS: ReadonlyArray<string> = [SECOND_PREF_LABEL, "第三希望"];
+ *  札の正本は second-pref-view の PREF_CHILD_LABELS（作業員W1 の #2024 で第三希望が入った・同じ夜の束で読む形に替えた） */
+export const JUDGE_PERSON_CHILD_LABELS: ReadonlyArray<string> = PREF_CHILD_LABELS;
 
 export type JudgeScopeRow = { id: string; parent_customer_id?: string | null; profile_label?: string | null };
 /** condId＝条件を読む行（判断する行のまま）／personId＝人の行（会話・利益・成約の狙い）／sentIds＝送付済み／patternIds＝選び方の学び */
