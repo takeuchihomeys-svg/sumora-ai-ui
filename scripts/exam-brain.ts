@@ -959,6 +959,11 @@ async function runQueueItems(due: ReturnType<typeof readQueue>) {
     //   10/23 査読: 黙って消していた（cwd の区切りが抜けた手書きの予約もここで消えた）→ 大きく知らせて残す（直せば次の回に流れる）
     if (!existsSync(cwd)) { log(`  ⚠⚠ 予約した作業ツリーが無い（${cwd}）→ 流さず残す（${x.file}）${cwdLooksStripped(cwd) ? "。cwd の区切り（\\）が抜けている＝手書きの JSON。enqueue（JSON.stringify・path.resolve）で書き直す" : "。作業ツリーを戻すか予約を消す"}`); continue; }
     // 2026-11-04 指揮役（根の直し①）: 作り置きの全問は一番後ろ。試験の統括の列に1本でも試験があれば始めない・夜（JST 22〜9）だけ（予約は残して次の回に）
+    // 2026-12-28 統括役（#2021）: 10/28 の絶対ルールで、作り置きの全問は EXAM_WHOLE_WARM=on の時だけ（--force でも外さない・予約は残す）
+    if (whole) {
+      const ps = await import("./lib/exam-pc-state");
+      if (!ps.wholeWarmAllowed()) { log(`  ${ps.WHOLE_WARM_STOP_LINE} → ${x.label} は残す`); continue; }
+    }
     if (whole && !flag("force")) {
       const ps = await import("./lib/exam-pc-state");
       const waiting = ps.conductorExamWaiting();
