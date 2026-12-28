@@ -57,7 +57,7 @@ t("枝の名は W1 の MAP_TREE_FOLLOWUP_SCENE を名前で読む（自分で同
   assert.ok(!/["'`]（黙った時）["'`]/.test(SRC_LIB), "台本の中に同じ字の文字列を書かない");
   assert.ok(/MAP_TREE_FOLLOWUP_SCENE/.test(SRC_LIB));
   assert.ok(!Object.keys(REPLY_SCENE_JA).includes(MAP_TREE_FOLLOWUP_SCENE) && !Object.values(REPLY_SCENE_JA).includes(MAP_TREE_FOLLOWUP_SCENE));
-  assert.ok(MAP_TREE_FOLLOWUP_SCENE !== MAP_TREE_NO_SCENE && MAP_TREE_FOLLOWUP_SCENE !== MAP_SCENE_NONE);
+  assert.ok((MAP_TREE_FOLLOWUP_SCENE as string) !== MAP_TREE_NO_SCENE && (MAP_TREE_FOLLOWUP_SCENE as string) !== MAP_SCENE_NONE);
   assert.equal(mapSceneOf(MAP_TREE_FOLLOWUP_SCENE), MAP_TREE_FOLLOWUP_SCENE, "場面として読める（other や空にならない）");
 });
 t("黙った段の線（お客様の最後の通から・3日・7日・14日・30日で切る）と読めない値", () => {

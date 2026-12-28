@@ -156,7 +156,7 @@ export function buildStationExpectTable(i: ExpectBuildInput): StationExpectTable
   type CellAcc = { n: number; nx: Map<string, number>; nxN: number };
   const rows = new Map<string, RowAcc>(), cells = new Map<string, CellAcc>();
   for (const s of ss) {
-    const r = rows.get(s.node) ?? { n: 0, convs: new Set<string>(), nx: new Map(), nxN: 0, ap: 0, apN: 0, vw: 0, vwN: 0, dA: [], mA: [], mv: new Map() };
+    const r: RowAcc = rows.get(s.node) ?? { n: 0, convs: new Set<string>(), nx: new Map(), nxN: 0, ap: 0, apN: 0, vw: 0, vwN: 0, dA: [], mA: [], mv: new Map() };
     r.n++; r.convs.add(s.conv);
     if (s.y1) { bump(r.nx, s.y1); r.nxN++; }
     if (s.ap !== null) { r.apN++; if (s.ap) r.ap++; }

@@ -371,7 +371,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     };
     const { nearOpinionForTurn } = await import("../conductor-near-opinion-server");
     const turnArgs = { conversationId: "00000000-0000-4000-8000-0000000018b0", propertyCustomerId: null, turnAt: tNow, scene: "question", customerTurn: "分割で払えますか（作り物）" };
-    type Tr = { stage: string; ms: Record<string, number>; end?: string; read?: string; mapMode?: "off" | "record" | "use"; tookMs?: number };
+    type Tr = { stage: string; ms: Record<string, number>; end?: string; read?: string; mapMode?: "off" | "record" | "use"; tookMs?: number; mark?: number };
     const newTrace = (): Tr => ({ stage: "start", ms: {} });
     const colsCalls = (calls: Call[]) => calls.filter((c) => c.table === "conductor_turn_vectors" && c.cols.includes("route_node"));
     const textPart = (r: { op: unknown; line: string; inBand: number } | null) => JSON.stringify(r ? { op: r.op, line: r.line, inBand: r.inBand } : null);

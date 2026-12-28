@@ -83,7 +83,7 @@ const A = (snap: Record<string, unknown>, it: Record<string, unknown> | null, o:
     const readSide = (p: string) => { calls.side++; calls.path = p; return file; };
     const NOW = Date.parse("2027-01-03T03:00:00Z");
     const ex = (extra: Record<string, string>) => ({ env: { CONDITION_MAP_LINE: "on", LLM_TEST_MODE: "deepseek-all", ...extra }, read: dbRead, readSide, nowMs: NOW });
-    for (const e of [{}, { EXAM_SEARCH_AUDITS_FILE: "side.json" }, { EXAM_PROBLEM_ID: "qA" }, { EXAM_SEARCH_AUDITS_FILE: " ", EXAM_PROBLEM_ID: "qA" }]) {
+    for (const e of [{}, { EXAM_SEARCH_AUDITS_FILE: "side.json" }, { EXAM_PROBLEM_ID: "qA" }, { EXAM_SEARCH_AUDITS_FILE: " ", EXAM_PROBLEM_ID: "qA" }] as Record<string, string>[]) {
       assert.equal(await brainConditionMapMaterial({} as never, "pcY", {}, undefined, "cY", ex(e)), "", JSON.stringify(e));
     }
     assert.deepEqual([calls.db, calls.side], [0, 0], "試験の回で env が無い（片方だけも）時はファイルを読まない（DB も読まない）");

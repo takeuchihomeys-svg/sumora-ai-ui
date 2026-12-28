@@ -85,7 +85,7 @@ async function main() {
     assert.ok(r2 && r2.ok && r2.cached && calls.from === 1, "30分の内は置いた答え（DB を読まない）");
     now = T0 + STATION_EXPECT_CACHE_OK_MS + 60_000;
     const r3 = await stationExpectNow({ env: ON, client, nowMs: () => now });
-    assert.ok(r3 && r3.ok && !r3.cached && calls.from === 2, "30分を過ぎたら読み直す");
+    assert.ok(r3 && r3.ok && !r3.cached && (calls.from as number) === 2, "30分を過ぎたら読み直す");
   }
   // 読めない答え（DB の誤り・行が無い・古い表・地図の駅が違う）: table null・5分置く
   {
