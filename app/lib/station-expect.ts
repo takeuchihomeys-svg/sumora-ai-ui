@@ -18,6 +18,7 @@
 //     ④ 言い直し＝「本人の最新の記録の数を、その番の駅と場面で引いて1行の材料にする。決めるのはブレイン」。
 import { fnv1a } from "./switch-fingerprint";
 import { stagedOnGlobal } from "./staged-global";
+import { mapSceneCellOf } from "./map-tree-key";
 
 type Env = Record<string, string | undefined>;
 /** スイッチ（既定 off・switch-stage の STAGED_SWITCHES） */
@@ -164,10 +165,12 @@ export function stationExpectLineOf(t: StationExpectTable, loc: { node: string |
   let next = "";
   if (t.level1 === "駅×場面") {
     const sk = expectSceneKeyOf(node, scene);
-    const cell = sk ? t.cells["駅×場面"]?.[sk] : undefined;
-    if (sk && cell && cell.src !== "backoff" && cell.nxN >= t.thinN && cell.nx.length) {
+    // #2004 ⑧（2026-12-28 作業員W1）: 表の鍵は #1964 の「駅 > 場面」でも #1966 の正本「駅:場面」でも同じマス（map-tree-key.mapSceneCellOf・鍵の正本は1つ）
+    const hit = sk ? mapSceneCellOf(t.cells["駅×場面"], node, scene) : null;
+    const cell = hit?.cell;
+    if (hit && cell && cell.src !== "backoff" && cell.nxN >= t.thinN && cell.nx.length) {
       src = cell.src;
-      key = sk;
+      key = hit.key;
       next = `次の駅（${cell.src === "staff_polished" ? `${EXPECT_SRC_JA.staff_polished}の流れ・この場面 ${cell.nxN}番` : `この駅でこの場面の本人 ${cell.nxN}番`}）: ${tops(cell.nx, cell.nxN)}`;
     } else if (row.nxN >= t.thinN && row.nx.length) {
       src = "backoff";

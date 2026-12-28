@@ -104,32 +104,39 @@ export function expectSamplesOf(i: Pick<ExpectBuildInput, "turns" | "milestones"
 
 /**
  * Brier（その会話の番を除いて数える・純関数）。keysOf は細かい段から順の鍵（null は飛ばす）・最後に全部（"*"）。
- * 除いた後に thinN 番以上ある一番細かい段の割合で当てる。base＝鍵なし（全部の番の割合）。
+ * 除いた後に thinN 番以上ある一番細かい段の割合で当てる。base＝鍵なし（全部の番の割合）。y が null の番は数えない。
+ * 2026-12-28 作業員W1（#2004）: 地図の木（scripts/lib/map-tree.ts）も同じ数え方で読むので、番の形を問わない形にした（中身は brierLooOf と同じ・数え方を2つに書かない）。
+ *   thinConvs＝除いた後に残る会話の数の線（地図の木は 3・統括役 12/28「薄い節は会話の数も見る」）。既定 0＝#1964 の表の数え方は今と同じ。
  */
-export function brierLooOf(samples: readonly ExpectSample[], lab: "ap" | "vw", keysOf: (s: ExpectSample) => ReadonlyArray<string | null>, thinN = STATION_EXPECT_THIN_N): { n: number; convs: number; brier: number | null } {
-  const rs = samples.filter((s) => s[lab] !== null);
-  const all = new Map<string, { n: number; p: number }>(), per = new Map<string, { n: number; p: number }>();
-  const add = (m: Map<string, { n: number; p: number }>, k: string, y: boolean) => { const x = m.get(k) ?? { n: 0, p: 0 }; x.n++; if (y) x.p++; m.set(k, x); };
+export function looBrierOf<T>(samples: readonly T[], yOf: (s: T) => boolean | null, convOf: (s: T) => string, keysOf: (s: T) => ReadonlyArray<string | null>, thinN = STATION_EXPECT_THIN_N, thinConvs = 0): { n: number; convs: number; brier: number | null } {
+  const rs = samples.filter((s) => yOf(s) !== null);
+  type Cell = { n: number; p: number; cs: Set<string> };
+  const all = new Map<string, Cell>(), per = new Map<string, Cell>();
+  const add = (m: Map<string, Cell>, k: string, y: boolean, c: string) => { const x = m.get(k) ?? { n: 0, p: 0, cs: new Set<string>() }; x.n++; if (y) x.p++; x.cs.add(c); m.set(k, x); };
   for (const s of rs) {
-    const y = !!s[lab];
-    add(all, "*", y); add(per, `${s.conv}\u0000*`, y);
-    for (const k of keysOf(s)) if (k) { add(all, k, y); add(per, `${s.conv}\u0000${k}`, y); }
+    const y = !!yOf(s), c = convOf(s);
+    add(all, "*", y, c); add(per, `${c}\u0000*`, y, c);
+    for (const k of keysOf(s)) if (k) { add(all, k, y, c); add(per, `${c}\u0000${k}`, y, c); }
   }
   let sum = 0, n = 0;
   for (const s of rs) {
-    const y = s[lab] ? 1 : 0;
+    const y = yOf(s) ? 1 : 0, c = convOf(s);
     let p: number | null = null;
     for (const k of [...keysOf(s), "*"]) {
       if (!k) continue;
-      const a = all.get(k), b = per.get(`${s.conv}\u0000${k}`) ?? { n: 0, p: 0 };
+      const a = all.get(k), b = per.get(`${c}\u0000${k}`);
       if (!a) continue;
-      const nn = a.n - b.n;
-      if (nn >= thinN) { p = (a.p - b.p) / nn; break; }
+      const nn = a.n - (b?.n ?? 0);
+      if (nn >= thinN && a.cs.size - (b ? 1 : 0) >= thinConvs) { p = (a.p - (b?.p ?? 0)) / nn; break; }
     }
     if (p === null) continue;
     sum += (p - y) ** 2; n++;
   }
-  return { n, convs: new Set(rs.map((s) => s.conv)).size, brier: n ? Math.round((sum / n) * 10000) / 10000 : null };
+  return { n, convs: new Set(rs.map(convOf)).size, brier: n ? Math.round((sum / n) * 10000) / 10000 : null };
+}
+/** 駅の想定の表の番（ExpectSample）の Brier（looBrierOf の入口・lab＝申込30日 ap／内覧14日 vw） */
+export function brierLooOf(samples: readonly ExpectSample[], lab: "ap" | "vw", keysOf: (s: ExpectSample) => ReadonlyArray<string | null>, thinN = STATION_EXPECT_THIN_N): { n: number; convs: number; brier: number | null } {
+  return looBrierOf(samples, (s) => s[lab], (s) => s.conv, keysOf, thinN);
 }
 
 /** 段ごとの Brier（全部／駅／駅×場面／駅×一手） */

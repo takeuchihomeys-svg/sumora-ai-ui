@@ -1,0 +1,248 @@
+// npx tsx scripts/lib/__tests__/map-tree.test.ts
+// 2026-12-28 作業員W1（台帳 #2004）: 地図の木（scripts/lib/map-tree.ts）と書き手（scripts/map-tree-build.ts）の試験（作り物の行だけ・お客様の文は入れない）
+//   構造を見る: 4段の節と親・当てはまる番の分母（申込以降を外す・駅なし・地図に無い駅）・穴の数・通なし・終わり（申込・失注・止まり・まだ）・
+//   薄い節＝番と会話の両方と上の段へ戻す読み・次の駅の数 [番, 申込まで, 会話]・一手の後の返事・ゴールへの一手／
+//   網（合流・後退・繰り返し・申込への一番太い道・鎖の見込み・葉）／当てはまり（その会話を除く・段ごと・2手先・申込30日の Brier）／
+//   表の行と記録の番の結び（送信の時刻・本人と確かめた一手・従業員の行は入れない）／木にも行にも会話 id が入らない／夜だけ書く門
+import assert from "node:assert/strict";
+import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, type MapTreeFitSample, type MapTreeRow } from "../map-tree";
+import { MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, mapTreeThick, type MapTreeNode } from "../../../app/lib/map-tree-key";
+import { mapTreeJsonOf, mapTreeRowsOf, mapVersionOf, MAP_TREE_TABLE_COLS, type MapTreeTableRow } from "../../map-tree-build";
+import { nightWriteOk } from "../../station-expect-build";
+
+const T0 = Date.parse("2026-12-01T00:00:00.000Z");
+const R = (o: Partial<MapTreeRow> & { conv: string }): MapTreeRow => ({
+  atMs: T0, station: "pickup", scene: "cost", ck: "question", nck: "thanks", act: "reply:answer", actOwn: true,
+  actKind: "reply", aixType: null, later: [], stage: "open", ap30: false, direction: "前進", linked: true, ...o,
+});
+const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((x) => x.key === key);
+
+// 次の駅・前に進んだ・当てはまる番（純関数）
+{
+  assert.equal(mapTreeNextOf({ later: ["proposing", "estimate"], stage: "lost" }), "proposing", "実際に変わった駅が先");
+  assert.equal(mapTreeNextOf({ later: [], stage: "won" }), "applying");
+  assert.equal(mapTreeNextOf({ later: [], stage: "applied" }), "applying");
+  assert.equal(mapTreeNextOf({ later: [], stage: "lost" }), "end:lost");
+  assert.equal(mapTreeNextOf({ later: [], stage: "stalled" }), "end:stalled");
+  for (const s of ["open", "viewed", "viewing_set", null]) assert.equal(mapTreeNextOf({ later: [], stage: s }), "end:open", `まだ ${s}`);
+  assert.equal(mapTreeAdvancedOf("pickup", "proposing"), true);
+  assert.equal(mapTreeAdvancedOf("proposing", "pickup"), false, "後退");
+  assert.equal(mapTreeAdvancedOf("viewed", "applying"), true);
+  assert.equal(mapTreeAdvancedOf("pickup", "end:lost"), false);
+  assert.equal(mapTreeApplicable({ direction: "申込以降" }), false);
+  assert.equal(mapTreeApplicable({ direction: null }), true);
+}
+
+// 木の形・分母・穴・通なし・終わり
+{
+  const rows: MapTreeRow[] = [
+    R({ conv: "c1", later: ["proposing"] }),
+    R({ conv: "c1", station: null, linked: false }), // 駅なし（結べない）
+    R({ conv: "c1", station: null }), // 駅なし（結べた）
+    R({ conv: "c2", direction: "申込以降" }), // 当てはまらない
+    R({ conv: "c2", station: "nowhere" }), // 地図に無い駅
+    R({ conv: "c3", scene: "other", ck: null, act: "aix:property_send", actOwn: false, actKind: "aix", aixType: null }), // 場面なし・通なし・本人と確かめていない一手・AIX の種類なし
+    R({ conv: "c3", stage: "won", ap30: true, actKind: "both", aixType: "property_send" }),
+    R({ conv: "c4", stage: "lost", act: null }), // 一手なし
+    R({ conv: "c4", stage: "stalled", nck: null, ap30: null }),
+    R({ conv: "c5", stage: "viewed" }),
+  ];
+  const b = buildMapTree(rows);
+  assert.deepEqual(b.fill, {
+    rows: 10, afterApply: 1, applicable: 9, noStation: 2, noStationUnlinked: 1, unknownStation: 1, placed: 6,
+    noScene: 1, noKind: 1, noAct: 1, actNoise: 1, aixTurns: 2, aixNoType: 1, linked: 8,
+  });
+  assert.deepEqual(b.record, { from: "2026-12-01", to: "2026-12-01", rows: 10, convs: 5 });
+  const st = node(b, "pickup")!;
+  assert.equal(st.depth, 1);
+  assert.equal(st.parent, null);
+  assert.equal(st.n, 6);
+  assert.equal(st.convs, 4);
+  assert.deepEqual(st.next, { proposing: [1, 0, 1], "end:lost": [1, 0, 1], applying: [1, 1, 1], "end:stalled": [1, 0, 1], "end:open": [2, 0, 2] });
+  assert.equal(st.reached, 1);
+  assert.equal(st.finished, 3, "won・lost・stalled");
+  assert.equal(st.advanced, 2, "proposing と申込");
+  assert.equal(st.ap30N, 5);
+  assert.equal(st.ap30, 1);
+  // 2段目: 場面なしは「駅:（場面なし）」・3段目: 通なし・4段目: 本人と確かめた一手だけ
+  const ns = node(b, `pickup:${MAP_TREE_NO_SCENE}`)!;
+  assert.equal(ns.depth, 2);
+  assert.equal(ns.scene, MAP_TREE_NO_SCENE);
+  assert.equal(ns.parent, "pickup");
+  const nk = node(b, `pickup:${MAP_TREE_NO_SCENE} > ${MAP_TREE_NO_KIND}`)!;
+  assert.equal(nk.depth, 3);
+  assert.equal(nk.ck, MAP_TREE_NO_KIND, "竹内さんが続けて送った番は通なしで数える（落とさない）");
+  assert.equal(b.nodes.filter((x) => x.depth === 4 && x.key.startsWith(`pickup:${MAP_TREE_NO_SCENE}`)).length, 0, "本人と確かめていない一手は4段目に入れない");
+  const leaf = node(b, "pickup:cost > question > reply:answer")!;
+  assert.equal(leaf.depth, 4);
+  assert.equal(leaf.parent, "pickup:cost > question");
+  assert.equal(leaf.act, "reply:answer");
+  assert.equal(leaf.n, 4, "一手なしの番は4段目に入らない");
+  assert.deepEqual(leaf.nextReply, { thanks: 3, [MAP_TREE_REPLY_OPEN]: 1 });
+  assert.deepEqual(node(b, "pickup:cost")!.nextReply, {}, "一手の後の返事は4段目だけ");
+  assert.equal(node(b, "pickup:cost")!.goalAct, "reply:answer", "申込まで行った番の本人の一手");
+  assert.equal(leaf.goalAct, null);
+  // 厚い節（駅 6番・駅:場面 と通 5番・4会話）はそのまま読み、薄い節は数の足りる一番細かい上の段へ戻して読む
+  assert.deepEqual(Object.fromEntries(b.nodes.map((x) => [x.key, x.readKey])), {
+    pickup: "pickup", "pickup:cost": "pickup:cost", "pickup:cost > question": "pickup:cost > question",
+    "pickup:cost > question > reply:answer": "pickup:cost > question", // 4番＝薄い
+    [`pickup:${MAP_TREE_NO_SCENE}`]: "pickup", [`pickup:${MAP_TREE_NO_SCENE} > ${MAP_TREE_NO_KIND}`]: "pickup",
+  });
+  assert.deepEqual(b.depth.map((d) => [d.thick, d.backoff]), [[1, 0], [1, 1], [1, 1], [0, 1]]);
+  // 会話 id は木にも行にも入らない
+  const json = JSON.stringify(b), lines = mapTreeLinesOf(b).join("\n");
+  for (const c of ["c1", "c2", "c3", "c4", "c5"]) { assert.ok(!json.includes(`"${c}"`), c); assert.ok(!lines.includes(c), c); }
+  assert.ok(lines.includes("当てはまる番 9（申込以降 1 は外す）・木に入った番 6（66.7%）・駅なし 2（うち記録の番に結べない 1）・地図に無い駅 1"), lines);
+  assert.ok(lines.includes("通なし 1・一手なし 1・本人と確かめていない一手 1（4段目に入れない）・AIX の種類なし 1/2"), lines);
+}
+
+// 薄い節＝番と会話の両方・上の段へ戻す読み・会話が足りない節の数
+{
+  const rows: MapTreeRow[] = [];
+  for (let i = 0; i < 6; i++) rows.push(R({ conv: "h1", station: "hearing", scene: "cost", later: ["pickup"] })); // 1つの会話で6番
+  for (const c of ["h2", "h3", "h4"]) for (let i = 0; i < 2; i++) rows.push(R({ conv: c, station: "hearing", scene: "conditions", later: ["pickup"] }));
+  const b = buildMapTree(rows);
+  assert.equal(node(b, "hearing")!.readKey, "hearing");
+  assert.ok(mapTreeThick(node(b, "hearing")!.n, node(b, "hearing")!.convs));
+  assert.equal(node(b, "hearing:cost")!.readKey, "hearing", "1つの会話の6番は薄い＝駅へ戻す");
+  assert.equal(node(b, "hearing:cost > question")!.readKey, "hearing", "2段上へ戻す");
+  assert.equal(node(b, "hearing:conditions")!.readKey, "hearing:conditions", "3会話の6番は厚い");
+  assert.equal(node(b, "hearing:conditions > question > reply:answer")!.readKey, "hearing:conditions > question > reply:answer");
+  const d2 = b.depth.find((d) => d.depth === 2)!;
+  assert.deepEqual(d2, { depth: 2, nodes: 2, thick: 1, turns: 12, thickTurns: 6, backoff: 1, thinByConvs: 1 });
+  assert.deepEqual(node(b, "hearing")!.next, { pickup: [12, 0, 4] });
+  // 会話の線を 1 にすると、1つの会話の節も厚い
+  const b1 = buildMapTree(rows, { thinConvs: 1 });
+  assert.equal(b1.thinConvs, 1);
+  assert.equal(node(b1, "hearing:cost")!.readKey, "hearing:cost");
+  assert.equal(b1.depth.find((d) => d.depth === 2)!.thinByConvs, 0);
+  // 厚い節だけ quality_daily の行に入る・作った時刻
+  const q = mapTreeQualityRow(b, "2026-12-28", "2026-12-28T13:00:00.000Z");
+  assert.equal(q.metric, MAP_TREE_METRIC);
+  assert.equal(q.scope, "all");
+  assert.equal(q.source, "map-tree-build");
+  assert.equal(q.n, 12);
+  assert.equal((q.detail as { built_at: string }).built_at, "2026-12-28T13:00:00.000Z");
+  const qn = (q.detail as { nodes: MapTreeNode[] }).nodes;
+  assert.ok(qn.length > 0 && qn.every((x) => mapTreeThick(x.n, x.convs)), "厚い節だけ");
+  assert.ok(!qn.some((x) => x.key.startsWith("hearing:cost")));
+  assert.equal(q.value, Math.round((qn.length / b.nodes.length) * 1000) / 10);
+}
+
+// 網: 合流・後退・繰り返し・申込への一番太い道・鎖の見込み
+{
+  const nd = (station: string, n: number, convs: number, next: Record<string, [number, number, number]>, reached = 0): MapTreeNode => ({
+    key: station, origin: "takeuchi", depth: 1, station, scene: null, ck: null, act: null, parent: null, n, convs, advanced: 0, reached, finished: 0, ap30: 0, ap30N: 0,
+    next, nextReply: {}, goalAct: null, readKey: station,
+  });
+  const nodes = [
+    nd("pickup", 20, 6, { proposing: [12, 3, 5], estimate: [5, 2, 4], "end:lost": [3, 0, 3] }, 5),
+    nd("proposing", 20, 6, { pickup: [10, 2, 5], estimate: [6, 3, 4], applying: [4, 4, 3] }),
+    nd("estimate", 10, 5, { applying: [5, 5, 4], proposing: [5, 1, 3] }),
+    nd("hearing", 4, 2, { pickup: [4, 0, 2] }), // 薄い駅
+  ];
+  const n = mapTreeNetworkOf(nodes);
+  assert.equal(n.edges, 9);
+  assert.equal(n.thickEdges, 6, "番が5未満の枝（end:lost・proposing→applying・hearing→pickup）は厚くない");
+  assert.deepEqual(n.merges, [{ to: "estimate", from: ["pickup", "proposing"] }, { to: "proposing", from: ["estimate", "pickup"] }]);
+  assert.deepEqual(n.backEdges, [["proposing", "pickup", 10], ["estimate", "proposing", 5]]);
+  assert.deepEqual(n.traces.map((t) => [t.from, t.path.join(">"), t.end]), [
+    ["pickup", "pickup>proposing>pickup", "loop"],
+    ["proposing", "proposing>pickup>proposing", "loop"],
+    ["estimate", "estimate>applying", "applying"],
+  ], "薄い駅（hearing）はたどらない・同じ番の枝は鍵の順");
+  assert.deepEqual(n.best, [
+    { from: "pickup", path: ["pickup", "estimate", "applying"], steps: 2, p: 0.125 },
+    { from: "proposing", path: ["proposing", "estimate", "applying"], steps: 2, p: 0.15 },
+    { from: "estimate", path: ["estimate", "applying"], steps: 1, p: 0.5 },
+  ]);
+  assert.deepEqual(n.reach, {
+    hearing: { chain: 0.738, actual: 0, n: 4 }, pickup: { chain: 0.738, actual: 0.25, n: 20 },
+    proposing: { chain: 0.846, actual: 0, n: 20 }, estimate: { chain: 0.923, actual: 0, n: 10 },
+  });
+  assert.deepEqual(n.leaves, { thick: 0, reachApply: 0, stepsMedian: null, stepsMax: 0 });
+  // 会話の線: 会話が足りない枝は厚くない
+  const n2 = mapTreeNetworkOf([nd("estimate", 10, 5, { applying: [5, 5, 2], proposing: [5, 1, 3] })]);
+  assert.equal(n2.thickEdges, 1);
+  assert.deepEqual(n2.best, [], "申込への枝が2会話だけ＝道にしない");
+}
+
+// 当てはまり（その会話を除く）: 駅だけでは外れ、場面の段で当たる作り
+{
+  const rows: MapTreeRow[] = [];
+  for (const c of ["a1", "a2", "a3", "a4"]) for (let i = 0; i < 5; i++) rows.push(R({ conv: c, station: "proposing", scene: "cost", later: ["estimate", "viewing_arrange"], ap30: true }));
+  for (const c of ["b1", "b2", "b3", "b4"]) for (let i = 0; i < 5; i++) rows.push(R({ conv: c, station: "proposing", scene: "viewing", later: ["interested", "pickup"], ap30: false }));
+  const b = buildMapTree(rows);
+  const f = b.fit;
+  assert.deepEqual(f.next1["駅"], { n: 40, hit: 0, pct: 0, noPred: 0 }, "その会話を除くと駅の段は逆の答え（自分の会話で当てない）");
+  for (const l of ["駅:場面", "お客様の通", "一手"]) assert.deepEqual(f.next1[l], { n: 40, hit: 40, pct: 100, noPred: 0 }, l);
+  assert.deepEqual(f.next2.naive, { n: 40, hit: 0, pct: 0, noPred: 0 });
+  assert.deepEqual(f.next2.treeDirect, { n: 40, hit: 40, pct: 100, noPred: 0 });
+  assert.deepEqual(f.next2.treeChain, { n: 40, hit: 0, pct: 0, noPred: 40 }, "1手先の駅に番が無い＝読めない");
+  assert.equal(f.ap30["全部"].brier, 0.3265);
+  assert.equal(f.ap30["駅"].brier, 0.3265);
+  for (const l of ["駅:場面", "お客様の通", "一手"]) assert.equal(f.ap30[l].brier, 0, l);
+  assert.equal(f.ap30["駅"].n, 40);
+  assert.equal(f.ap30["駅"].convs, 8);
+  // 会話が足りない段は使わない: 場面ごとに3会話（除くと2会話）なら駅の段へ戻す
+  const few = rows.filter((r) => r.conv !== "a4" && r.conv !== "b4");
+  const g = buildMapTree(few).fit;
+  assert.equal(g.next1["駅:場面"].hit, 0, "除いた後に2会話＝薄い＝駅の段（逆の答え）");
+  assert.equal(buildMapTree(few, { thinConvs: 2 }).fit.next1["駅:場面"].hit, 30, "会話の線を 2 にすると場面の段で当たる");
+  // 申込以降の番・駅の無い番は当てはまりに入らない
+  const h = buildMapTree([...rows, R({ conv: "z1", direction: "申込以降", later: ["estimate"] }), R({ conv: "z1", station: null, later: ["estimate"] })]).fit;
+  assert.equal(h.next1["駅"].n, 40);
+  // 純関数を直接: 鍵の無い番・y の無い番
+  const s: MapTreeFitSample[] = [{ conv: "x", keys: ["pickup", "pickup:cost", "pickup:cost > question", null], y1: null, y2: null, ap30: null }];
+  const e = mapTreeFitOf(s);
+  assert.equal(e.next1["駅"].n, 0);
+  assert.equal(e.ap30["駅"].brier, null);
+}
+
+// 表の行と記録の番の結び（送信の時刻 ±2分）・本人と確かめた一手・従業員の行は入れない・地図の版
+{
+  const cid = "abcdef12-0000-4000-8000-000000000001";
+  const base: MapTreeTableRow = {
+    conversation_id: cid, turn_at: "2026-12-01T00:00:00.000Z", route_node: "pickup", scene: "cost", customer_kind: "question", next_customer_kind: "thanks",
+    act_kind: "reply", aix_type: null, outcome_stage: "open", outcome: { at: "2026-12-01T00:05:00.000Z", win: { apply30: false } }, direction: "前進", later: [{ n: "proposing" }, null, { n: "estimate" }],
+  };
+  const trows: MapTreeTableRow[] = [
+    { ...base, map_version: "m1" },
+    { ...base, writer: "employee", turn_at: "2026-12-01T01:00:00.000Z", outcome: { at: "2026-12-01T01:05:00.000Z", win: null } }, // 従業員の行は入れない
+    { ...base, map_version: "m1", turn_at: "2026-12-02T00:00:00.000Z", outcome: { at: "2026-12-02T00:05:00.000Z", win: null }, later: null },
+    { ...base, map_version: "m2", conversation_id: "zzzzzzzz-0000-4000-8000-000000000002", outcome: { at: "2026-12-01T00:05:00.000Z", win: { apply30: true } } },
+  ];
+  const turns = [
+    { conv: "abcdef12", at: "2026-12-01T00:05:30.000Z", act: "reply:answer", writerSrc: "device", moves: { sent_line: 1 } },
+    { conv: "abcdef12", at: "2026-12-02T00:05:10.000Z", act: "reply:promise", writerSrc: "style" }, // 書き手が推定＝本人と確かめていない
+    { conv: "abcdef12", at: "2026-12-01T01:05:00.000Z", act: "reply:wait", writerSrc: "device" }, // 従業員の行の番（結ばない）
+  ];
+  const { rows, link } = mapTreeRowsOf(trows, turns);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(link, { rows: 3, linked: 2, send: 2, fallback: 0, unmatched: { noConv: 1, noSendAt: 0, noTurnNear: 0, collision: 0 } });
+  assert.deepEqual(rows.map((r) => [r.conv, r.act, r.actOwn, r.linked, r.ap30, r.later.join(">")]), [
+    ["abcdef12", "reply:answer", true, true, false, "proposing>estimate"],
+    ["abcdef12", "reply:promise", false, true, null, ""],
+    ["zzzzzzzz", null, false, false, true, "proposing>estimate"],
+  ]);
+  assert.equal(rows[0].atMs, Date.parse("2026-12-01T00:00:00.000Z"));
+  assert.equal(rows[0].origin, "takeuchi");
+  assert.equal(mapVersionOf(trows, "fb"), "m1");
+  assert.equal(mapVersionOf([{ ...base }], "fb"), "fb");
+  // 昼の写しの行（conv＝頭8字）も同じに読む
+  const { rows: r2 } = mapTreeRowsOf([{ ...base, conversation_id: undefined, conv: "abcdef12" }], turns);
+  assert.equal(r2[0].act, "reply:answer");
+  // 木の json に会話 id も会話の頭も入らない・要る列に本文や埋め込みが無い
+  const json = mapTreeJsonOf(buildMapTree(rows), "2026-12-28T13:00:00.000Z", { rows: "file", link });
+  assert.ok(!json.includes("abcdef12") && !json.includes("zzzzzzzz") && !json.includes(cid));
+  assert.ok(json.startsWith('{"built_at":"2026-12-28T13:00:00.000Z"'));
+  for (const c of MAP_TREE_TABLE_COLS) assert.ok(!/situation|embedding|text|staff_reason/.test(c), c);
+}
+
+// 書く門: JST 22〜8時だけ（昼の書き込みをしない・時刻を渡す純関数で見る）
+{
+  const jst = (h: number, m = 0) => Date.parse(`2026-12-28T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+09:00`);
+  for (const h of [9, 12, 15, 21]) assert.equal(nightWriteOk(jst(h)), false, `${h}時は書かない`);
+  for (const h of [22, 23, 0, 3, 8]) assert.equal(nightWriteOk(jst(h, 30)), true, `${h}時台は書く`);
+}
+console.log("map-tree: ok");

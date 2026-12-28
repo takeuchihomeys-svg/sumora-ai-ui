@@ -187,4 +187,34 @@ assert.equal(expectSceneKeyOf(null, null), null);
   assert.equal(stationExpectReadOf(`${STATION_EXPECT_READ_EVIDENCE}12:2`), null);
   assert.equal(stationExpectMarkOf(`${STATION_EXPECT_EVIDENCE}?:1`), 1, "読めない元は 1");
 }
+
+// #2004 ⑧（2026-12-28 作業員W1）: 表の鍵が #1966 の正本「駅:場面」で書かれていても同じマスを読む（両方の書き方を通す・鍵の正本は map-tree-key）
+{
+  const base = table();
+  const cells = base.cells["駅×場面"] ?? {};
+  const canon = Object.fromEntries(Object.entries(cells).map(([k, v]) => [k.replace(EXPECT_KEY_JOIN, ":"), v]));
+  assert.deepEqual(Object.keys(canon).sort(), ["pickup:cost", "pickup:question", "pickup:viewing"]);
+  const t = table({ cells: { "駅×場面": canon } });
+  const a = stationExpectLineOf(base, { node: "pickup" }, "cost"), b = stationExpectLineOf(t, { node: "pickup" }, "cost");
+  assert.ok(a && b, "どちらの書き方でも行が出る");
+  assert.equal(b!.line, a!.line, "同じマス＝同じ1行");
+  assert.equal(b!.src, a!.src);
+  assert.equal(a!.key, "pickup > cost");
+  assert.equal(b!.key, "pickup:cost", "鍵は表にあった字");
+  // 磨いた従業員のマスも、どちらの書き方でも同じ
+  assert.equal(stationExpectLineOf(t, { node: "pickup" }, "question")!.src, "staff_polished");
+  // 薄いマス・場面が読めない番は、どちらの書き方でも上の段へ戻す
+  for (const tb of [base, t]) {
+    assert.equal(stationExpectLineOf(tb, { node: "pickup" }, "viewing")!.src, "backoff");
+    assert.equal(stationExpectLineOf(tb, { node: "pickup" }, "other")!.src, "backoff");
+    assert.equal(stationExpectLineOf(tb, { node: "pickup" }, " ")!.src, "backoff");
+  }
+  // 両方の書き方が並んだ表は正本（駅:場面）を先に読む
+  const both = table({ cells: { "駅×場面": { ...cells, "pickup:cost": { n: 12, nx: [["proposing", 12]], nxN: 12, src: "takeuchi" } } } });
+  const c = stationExpectLineOf(both, { node: "pickup" }, "cost");
+  assert.equal(c!.key, "pickup:cost");
+  assert.ok(c!.line.includes("次の駅（この駅でこの場面の本人 12番）: 提案 100%"), c!.line);
+  // 表の門（stationExpectTableOf）はどちらの書き方の表も通す
+  assert.ok(stationExpectTableOf(t, { mapFp: FP, nowMs: NOW }));
+}
 console.log("station-expect: ok");
