@@ -13,11 +13,12 @@ import {
   type FollowupTurn,
 } from "../map-followup";
 import {
-  mapSceneOf, mapTreeBranchOf, mapTreeKeysOf, mapTreeThick, MAP_SCENE_NONE, MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_V,
+  mapSceneOf, mapTreeActOf, mapTreeBranchOf, mapTreeKeysOf, mapTreeThick, MAP_SCENE_NONE, MAP_TREE_BOTH, MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_NO_SCENE, MAP_TREE_REPLY_OPEN,
+  MAP_TREE_V,
   type MapTreeNode,
 } from "../../../app/lib/map-tree-key";
 import { mapTreeNodeOk } from "../../../app/lib/map-tree-read";
-import { mapTreeFollowupOf, mapTreeNodeRecordsOf, MAP_TREE_FOLLOWUP_MAX_AGE_HOURS } from "../map-tree";
+import { mapTreeFollowupOf, mapTreeNodeRecordsOf, mapTreeRowKeysOf, MAP_TREE_FOLLOWUP_MAX_AGE_HOURS } from "../map-tree";
 import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
 import { REPLY_SCENE_JA } from "../../../app/lib/reply-scene";
 import { QUIET_SIGNAL_H } from "../../../app/lib/turn-situation";
@@ -89,7 +90,7 @@ t("入れない番を数えて外す: 追客でない・当てはまらない・
     ft({ writerSrc: "manual" }), ft(),
   ];
   const { rows, fill } = followupRowsOf(turns, { milestones: NO_MS, snapshotMs: SNAP });
-  assert.deepEqual(fill, { turns: 14, followup: 12, outScope: 2, writerNotSure: 2, badAt: 1, noStation: 1, unknownStation: 1, noQuiet: 2, placed: 3, noAct: 0, actNoise: 2, noMilestones: 3 });
+  assert.deepEqual(fill, { turns: 14, followup: 12, outScope: 2, writerNotSure: 2, badAt: 1, noStation: 1, unknownStation: 1, noQuiet: 2, placed: 3, noAct: 0, actNoise: 2, noMilestones: 3, both: 0 });
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.map((r) => r.actOwn), [false, false, true], "group_speaker と manual は書き手が確か（表の門 SURE_WRITER_SOURCES と同じ）だが端末の札でない＝札の揺れ（style_writer）で4段目に入れない");
 });
@@ -99,6 +100,29 @@ t("一手: 札の揺れ（aix:unknown・押した記録の無い AIX）は4段�
   assert.equal(b.fill.noAct, 1);
   assert.equal(b.nodes.filter((x) => x.depth === 4).length, 0);
   assert.equal(nodeOf(b, K3("黙って3〜7日"))?.n, 3);
+});
+t("4段目の札: 返信＋AIX（手の文か直した下書きと押した AIX＝actKindOf の both）は W1 の mapTreeActOf で both:<種類>・本線の木の鍵（mapTreeRowKeysOf）と同じ字・押しただけ／一手が返信の番はそのまま", () => {
+  const step = "黙って3〜7日", BOTH_REC = `${MAP_TREE_BOTH}property_recommendation`;
+  const turns = [
+    ft({ moves: { sent_line: 1, pressed_aix: 1, edited_draft: 0 } }),
+    ft({ moves: { sent_line: 0, pressed_aix: 1, edited_draft: 1 } }),
+    ft({ moves: { sent_line: 0, pressed_aix: 1, edited_draft: 0 } }),
+    ft({ act: "reply:answer", moves: { sent_line: 1, pressed_aix: 1, edited_draft: 0 } }),
+  ];
+  const { rows, fill } = followupRowsOf(turns, { milestones: NO_MS, snapshotMs: SNAP });
+  assert.deepEqual(rows.map((r) => r.act), [BOTH_REC, BOTH_REC, "aix:property_recommendation", "reply:answer"]);
+  assert.deepEqual(rows.map((r) => r.actOwn), [true, true, true, true], "返信＋AIX は札の揺れでない（4段目に入れる）");
+  assert.equal(fill.both, 2);
+  const b = build(turns);
+  assert.equal(b.fill.both, 2);
+  assert.deepEqual(b.nodes.filter((x) => x.depth === 4).map((x) => `${x.key}=${x.n}`).sort(), [`${K4(step, "aix:property_recommendation")}=1`, `${K4(step, BOTH_REC)}=2`, `${K4(step, "reply:answer")}=1`].sort());
+  assert.equal(nodeOf(b, K4(step, BOTH_REC))?.act, BOTH_REC);
+  assert.equal(nodeOf(b, K3(step))?.n, 4, "3段目は札に依らず全部");
+  const w1 = mapTreeRowKeysOf({ station: "proposing", scene: MAP_TREE_FOLLOWUP_SCENE, ck: step, act: "aix:property_recommendation", actOwn: true, actKind: "both" });
+  assert.deepEqual(w1?.slice(1), [K2, K3(step), K4(step, BOTH_REC)], "本線の木の鍵の関数（表の act_kind both・記録の一手 aix）と同じ字");
+  assert.equal(mapTreeActOf(BOTH_REC, "both"), BOTH_REC, "2度通しても同じ（本線の mapTreeRowKeysOf がもう1度通す）");
+  assert.ok(/mapTreeActOf\(/.test(SRC_LIB) && /actKindOf\(t\)/.test(SRC_LIB), "札は W1 の mapTreeActOf と turn-backdata の actKindOf で作る（自分で both: を組まない）");
+  assert.ok(!/["'`]both:/.test(SRC_LIB), "台本の中に both: の字を書かない");
 });
 
 // ─── 結末・申込の時刻・次の駅 ─────────────────────────────────

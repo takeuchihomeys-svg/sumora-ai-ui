@@ -23,9 +23,12 @@
 //     表に書くのは W1 の map-tree-build の1か所（この枝の晩の json <exam-cache>/map-tree/followup.json を同じ晩に読む）。この台本が書くのは json と quality_daily の1行だけ。
 //   ④ 言い直し: お客様が黙った時に、竹内さんが何日目にどの一手で追い、その後お客様が返したか・どの駅へ進んだか・申込まで行ったかを、駅ごと・黙った段ごとに数える。
 //     統括役 12/28 の地図の案「黙った段ごとの返った割合を『待つか物件オススメか』の材料に」の数の元（読む所はまだ作らない）。
+//   2026-12-28 14時台（W1 #2012 ① の map-tree@2 に合わせて）: 4段目の札は本線の木と同じ mapTreeActOf（返信＋AIX＝both:<種類>）。種類は記録の番の moves を
+//     turn-backdata.actKindOf で読む（本線の表の act_kind と同じ線）。置いた番のうち返信＋AIX の数は fill.both。
 import { ROUTE_NODES } from "../../app/lib/apply-route-map";
 import {
-  isMapNodeIn, mapTreeKeysOf, mapTreeThick, MAP_TREE_ACT_NOISE, MAP_TREE_END_JA, MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
+  isMapNodeIn, mapTreeActOf, mapTreeKeysOf, mapTreeMoveOf, mapTreeThick, MAP_TREE_ACT_NOISE, MAP_TREE_END_JA, MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_REPLY_OPEN, MAP_TREE_THIN_CONVS,
+  MAP_TREE_THIN_N, MAP_TREE_V,
   type MapTreeNode,
 } from "../../app/lib/map-tree-key";
 import { QUIET_SIGNAL_H } from "../../app/lib/turn-situation";
@@ -34,7 +37,7 @@ import { MAP_FINISHED, MAP_REACHED } from "./map-check";
 import { mapDistTop, type MapDist } from "./map-dist";
 import { labelNoiseOf, turnOutcomeOf, type Milestones, type OutcomeTurn } from "./turn-outcomes";
 import { laterStationsOf } from "./turn-backplan";
-import { STALL_MS } from "./turn-backdata";
+import { actKindOf, STALL_MS } from "./turn-backdata";
 import { SURE_WRITER_SOURCES } from "./backdata-check";
 
 /** 全部の記録の番の joined の追客の名（scripts/lib/full-record-turns.ts の FTurn.joined） */
@@ -66,6 +69,8 @@ export type FollowupFill = {
   turns: number; followup: number; outScope: number; writerNotSure: number; badAt: number;
   noStation: number; unknownStation: number; noQuiet: number; placed: number;
   noAct: number; actNoise: number; noMilestones: number;
+  /** 置いた番のうち4段目の札が返信＋AIX（both:<種類>・W1 の mapTreeActOf） */
+  both: number;
 };
 /** 黙った段ごとのまとめ（駅をまたいで・数だけ）。acts＝本人と確かめた一手の多い順3つ（返した＝窓の閉じた番のうち） */
 export type FollowupStepSum = {
@@ -137,7 +142,7 @@ export function followupMilestonesOf(convs: ReadonlyArray<{ conv?: unknown; mile
 /** 追客の番 → 枝の行（純関数）と数。sameConv（同じ会話の全部の番・申込以降の番も）で次の駅を読む */
 export function followupRowsOf(turns: readonly FollowupTurn[], o: { milestones: ReadonlyMap<string, Milestones>; snapshotMs: number; nodes?: Nodes }): { rows: FollowupRow[]; fill: FollowupFill } {
   const nodes = o.nodes ?? ROUTE_NODES;
-  const fill: FollowupFill = { turns: turns.length, followup: 0, outScope: 0, writerNotSure: 0, badAt: 0, noStation: 0, unknownStation: 0, noQuiet: 0, placed: 0, noAct: 0, actNoise: 0, noMilestones: 0 };
+  const fill: FollowupFill = { turns: turns.length, followup: 0, outScope: 0, writerNotSure: 0, badAt: 0, noStation: 0, unknownStation: 0, noQuiet: 0, placed: 0, noAct: 0, actNoise: 0, noMilestones: 0, both: 0 };
   const byConv = new Map<string, FollowupTurn[]>();
   for (const t of turns) { const xs = byConv.get(t.conv) ?? []; xs.push(t); byConv.set(t.conv, xs); }
   const rows: FollowupRow[] = [];
@@ -155,10 +160,15 @@ export function followupRowsOf(turns: readonly FollowupTurn[], o: { milestones: 
     fill.placed++;
     const ms = o.milestones.get(t.conv);
     if (!ms) fill.noMilestones++;
-    const act = t.act ? String(t.act) : null;
+    // 2026-12-28 W1 #2012 ①（map-tree@2・W1「同じ札にそろえる時は、act を mapTreeActOf(act, actKind) に通してください」）: 4段目の札は本線の木と同じ
+    //   mapTreeActOf で、返信＋AIX（同じ番に手の文か直した下書きと押した AIX＝turn-backdata.actKindOf の both で一手が aix:<種類>）を both:<種類> に分ける。
+    //   本線の木は表の act_kind（同じ actKindOf を写しの番で読んだ物）・追客の番は表に無いので記録の番の moves で同じ actKindOf を読む＝線は1つ。
+    //   鍵・節の一手・ゴールへの一手・段ごとの一手が同じ札（12/28 の記録で置いた 141番のうち 107番が返信＋AIX）
+    const act = mapTreeActOf(t.act ? String(t.act) : null, actKindOf(t));
     const actOwn = !!act && !labelNoiseOf(t).some((x) => MAP_TREE_ACT_NOISE.includes(x));
     if (!act) fill.noAct++;
     else if (!actOwn) fill.actNoise++;
+    if (mapTreeMoveOf(act) === "both") fill.both++;
     rows.push({
       conv: t.conv, atMs, station: t.station, step, act, actOwn,
       later: laterStationsOf(t, byConv.get(t.conv) ?? [], { appliedAtMs: followupAppliedAtOf(t, ms) }).map((x) => x.n),
@@ -314,7 +324,7 @@ export function followupLinesOf(b: FollowupBuild, o: { orphans?: number | null }
   return [
     `### 地図の追客の枝（#2002 (a)・${b.v}・記録 ${b.record.from ?? "—"}〜${b.record.to ?? "—"}・薄い＝${b.thinN}番未満か${b.thinConvs}会話未満・黙った段＝お客様の最後の通から）`,
     `- 追客の番 ${f.followup}（記録の番 ${f.turns} のうち）・当てはまらない ${f.outScope}・書き手が確かでない ${f.writerNotSure}・時刻が読めない ${f.badAt}・駅なし ${f.noStation}・地図に無い駅 ${f.unknownStation}・黙った長さなし ${f.noQuiet}・枝に入った番 ${f.placed}（${pct(f.placed, f.followup) ?? "—"}%・${b.record.convs}会話）`,
-    `- 枝に入った番の穴: 一手なし ${f.noAct}・本人と確かめていない一手 ${f.actNoise}（4段目に入れない）・節目の分からない会話の番 ${f.noMilestones}`,
+    `- 枝に入った番の穴: 一手なし ${f.noAct}・本人と確かめていない一手 ${f.actNoise}（4段目に入れない）・節目の分からない会話の番 ${f.noMilestones}／返信＋AIX の札（both:<種類>） ${f.both}`,
     `- 節の埋まり: ${d}${o.orphans === undefined ? "" : `・本線の木に駅の根が無い 駅:${MAP_TREE_FOLLOWUP_SCENE} ${o.orphans ?? "—（tree.json なし）"}`}`,
     `- 黙った段ごと（返した＝${FOLLOWUP_REPLY_H}時間内・窓の閉じた番のうち）: ${st || "—"}`,
     `- 段ごとの一手（本人と確かめた一手の多い順）: ${acts || "—"}`,
