@@ -114,6 +114,9 @@ t("名前の表: FOUR_COUNTS_METRIC・MATMISS_LEG_METRICS・RANK_*_METRIC の頭
   // 費用の線の部品は import すると重い（LLM の呼び出しの線）＝元の文字で確かめる
   const bm = /export const BUDGET_SNAPSHOT_METRIC = "([^"]+)"/.exec(read("app/lib/llm-budget-route-server.ts") ?? "");
   t("名前の表: BUDGET_SNAPSHOT_METRIC（llm-budget-route-server）の頭", !!bm && JSON.stringify(headsOf([bm[1]])) === JSON.stringify(FLOW_READ_IDENTS["app/lib/llm-budget-route-server.ts"]?.BUDGET_SNAPSHOT_METRIC), bm?.[1]);
+  // 2026-12-28 作業員W1（#1964・統括役 12/28 の OK）: 駅の想定の表の読み（定数は app/lib/station-expect・読むのは station-expect-server）
+  const sx = /export const STATION_EXPECT_METRIC = "([^"]+)"/.exec(read("app/lib/station-expect.ts") ?? "");
+  t("名前の表: STATION_EXPECT_METRIC（station-expect）の頭", !!sx && JSON.stringify(headsOf([sx[1]])) === JSON.stringify(FLOW_READ_IDENTS["app/lib/station-expect-server.ts"]?.STATION_EXPECT_METRIC), sx?.[1]);
 }
 {
   const cifSrc = dropCommentLines(read(FLOW_READ_ENTRY) ?? "");

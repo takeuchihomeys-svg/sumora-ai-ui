@@ -63,6 +63,8 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "watch", writer: "app/api/cron/rollout-watch/route.ts", chain: "cron", note: "watch:rollout" },
   { head: "watch", writer: "scripts/self-improve.ts", chain: "self_improve", note: "watch:match_7d（芯 ⑤ 地図）" },
   { head: "writer_link", writer: "scripts/self-improve.ts", chain: "self_improve", note: "writer_link:timeline:words:to_brain（scripts/audit-timeline-delivery.ts を self-improve が流す・型の帳面 #1601 が読む）" },
+  // 2026-12-28 作業員W1（#1964・統括役 12/28 の OK「一番下に足す・並べ替えない」）: 駅の想定の表の読み（app/lib/station-expect-server.ts・brain-core の先＝流れの点検の import の木）
+  { head: "route", writer: "scripts/station-expect-build.ts", chain: "night", note: "route:station_expect（#1964・nightZeroCostSteps・STATION_EXPECT_LINE が on の時だけブレインが読む）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */
@@ -87,6 +89,8 @@ export const FLOW_READ_IDENTS: Readonly<Record<string, Readonly<Record<string, R
   "scripts/lib/quality-chain-health.ts": { onKeys: ["brain_dir_loss"], PROGRESS_METRICS: ["aix_root", "brain_dir_loss", "root_layer"] },
   // 費用の線の控え（budget:month_sums）を読む所。流れの点検の import の木の深い所（LLM の呼び出しの線の部品）にある
   "app/lib/llm-budget-route-server.ts": { BUDGET_SNAPSHOT_METRIC: ["budget"] },
+  // 2026-12-28 作業員W1（#1964・統括役 12/28 の OK）: 駅の想定の表の読み（STATION_EXPECT_METRIC は app/lib/station-expect の定数・route:station_expect）
+  "app/lib/station-expect-server.ts": { STATION_EXPECT_METRIC: ["route"] },
 };
 
 /** 頭が DB の行から決まる読み（固定の頭でない・訳が要る）。file と名前（.or(名前(…)) などの名前） */

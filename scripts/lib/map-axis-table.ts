@@ -30,6 +30,8 @@ export const MAP_STATION_MARKS: readonly string[] = [
   "interest_leaf", "route_next_by_turn", "branch_split", "station_ours_split", "substate_also_at", "route_lapsed_viewing",
   "route_ack_setup_not_today", "route_greeting_sent_skip", "route_type_material", "deal_flow_pre_apply", "deal_flow_intake",
   "mindset_station", "chain_insight", "info_fill", "route_strategy", "route_arm", "scene_tree", "condition_map",
+  // 2026-12-28 作業員W1（#1964）: 駅の想定の1行（駅ごとの次の駅・一手ごとの次の駅・申込の見込み・STATION_EXPECT_LINE 既定 off）
+  "station_expect",
 ];
 
 /** 入口の統括へ渡す行の印（ブレインの材料そのものではない）。連携は「ブレインの材料だけ」の割合も別に出し、穴はそちらで見る */

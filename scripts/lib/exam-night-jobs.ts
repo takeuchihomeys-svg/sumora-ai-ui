@@ -103,6 +103,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   設計知見（現行 P0〜P2 の題・札・段＋当たった行の本文）と第2の竹内の考えの id を作戦の表の葉に結ぶ（LLM 0・費用0）。kb-links.json は7日で古くなり、
     //   試験の輪（exam-fix-loop の束の考えの id・map_hole）が古い結びを読んでいた。作戦の表の読み出しと地図の監査（60日の照らし）の後・試験の輪の前＝同じ晩の葉で結んだ物を輪が読む
     { name: "設計知見と考えを作戦の表の葉に結ぶ（exam-cache/strategy-table/kb-links.json・#1681 ④・#1763）", args: ["scripts/strategy-kb-link.ts"], timeoutMin: 5 },
+    // 2026-12-28 作業員W1（台帳 #1964・統括役 12/28「#1964 は今のまま進めてください」）: 駅の想定の表（竹内さん本人の最新の記録＝同じ晩の全部の記録の表から・
+    //   駅ごとの次の駅・一手ごとの次の駅・申込の見込み）を quality_daily route:station_expect の1行に上書き（LLM 0・DB は W2 の朝の数 backdata:map:next1 を1行読むだけ・
+    //   書くのは JST 22〜8時だけ＝台本の nightWriteOk）。全部の記録の表の後（同じ晩の表で作る）。ブレインは STATION_EXPECT_LINE が on の時だけ読む（既定 off）
+    { name: "駅の想定の表（quality_daily route:station_expect・#1964）", args: ["scripts/station-expect-build.ts", "--write"], timeoutMin: 5 },
     { name: "駅ごとの物差し（quality_daily）", args: ["scripts/audit-route-station-daily.ts", `--from=${jsonPath}`, "--since=2026-09-01", "--write"], timeoutMin: 15 },
     // 2026-12-07 作業員A（朝の自己改善・作ったのに回っていない）: 土台 route.now の物差し route:substate_mismatch_v2（同じ照らしの json・DB は書くだけ）
     { name: "駅の中の状態の食い違い（quality_daily route:substate_mismatch_v2）", args: ["scripts/audit-substate-stations.ts", jsonPath, "--write"], timeoutMin: 5 },

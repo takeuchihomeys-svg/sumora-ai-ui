@@ -306,3 +306,21 @@ on の前に要る物:
 - 12/27 の晩は、epf1227-oa（38問×3回＝関所の見込み $25.7）と nfe（28問×1回・下書き＝$8.8）だけで、残り（約 $11.6＋足し $20）を越える見込み。
 - 案: 組1 は 12/28 の晩、組2 は 12/29 の晩。または 612ac823 の昼（1本ずつ）。昼は関所が数えないので、余りから引かれる。
 - 決めは統括役。
+
+### 駅の想定の1行をつないだ（#1964・12/28 昼・STATION_EXPECT_LINE 既定 off・作業員W1・LLM 0・試験は積んでいない）
+
+統括役 12/28 10〜11時台の決めのとおり（私の要約）。off は DB も読まず、地図の文は1字も同じ（試験で確かめた）。
+
+| 所 | 中身 |
+|---|---|
+| 表を作る | scripts/station-expect-build.ts（純関数は scripts/lib/station-expect-table.ts）。竹内さん本人の全部の記録（full-record の turns・convs・summary）から、駅ごとの次の駅・駅×場面のマス・一手ごとの次の駅・申込30日／内覧14日・申込までの日と手（中央）。夜の鎖 nightZeroCostSteps に `--write`（JST 22〜8時だけ書く）＝quality_daily `route:station_expect`（scope all・1日1行・DDL なし） |
+| 薄い所 | 番が 5（MAP_THIN_N と同じ）に届かない駅・マス・一手は表に入れない。読む側が上の段（駅）へ戻し、戻した事を文に書く |
+| 一手の数 | 本人と確かめた一手だけ（labelNoiseOf の style_writer・aix_no_press・aix_unknown を除く・584dd29b） |
+| 読む | app/lib/station-expect-server.ts（on の時だけ・1.5秒まで・使える答え 30分／読めない答え 5分置く・拒まない）。材料の先読み（material-prefetch-server）で読みを始め、地図の文の所（brain-core の呼び出しの引数に値を1つ）は待つだけ。試験の回は写し app/lib/station-expect-snapshot.ts（問題集の 195会話を除いた表） |
+| 1行 | app/lib/station-expect.ts の stationExpectLineOf（地図の包み route-map-extras）。次の駅＋一手ごとの次の駅（本人の太い一手の多い順に3つ＋待つ一手）＋申込の見込み（駅の段だけ）。一手を勧めない・一手ごとの申込は出さない・300字まで。出た番は木の1行を出さない |
+| 印 | material_marks `station_expect`（1 本人・2 磨いた従業員・3 上の段へ戻した）・`station_expect_timeout`・落とした時は `station_expect_dropped`・digest `sxt`（読みの ms か c と、使える表か） |
+| 時計・朝の数 | brain-clocks `mat_station_expect`（1.5秒・物差しは on にする時に足す）・ext-speed-daily `brain:material_timeout:station_expect`（sxt のある日だけ） |
+
+12/28 昼の表の数（全部の記録 5/18〜12/27・1722番/358会話）: 駅の行 9・駅×場面のマス 45・一手 47。
+申込30日の Brier（その会話を除く）: 全部 0.2057・駅 0.1978・駅×場面 0.2007・駅×一手 0.202＝申込の見込みは駅の段が一番（W2 #1890 と同じ向き）。
+試験の写し（問題の会話を除く）: 614番/193会話・駅の行 9・マス 25・一手 11＝薄い（本番の表の約3分の1）。

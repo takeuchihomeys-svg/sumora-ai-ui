@@ -75,9 +75,30 @@ export function overdueTimeoutDaily(rows: ReadonlyArray<{ ci?: string | null; mt
   return { total, timeout, share: total ? Math.round((timeout / total) * 1000) / 10 : null };
 }
 
+export type StationExpectReadDaily = { total: number; timeout: number; share: number | null; fresh: number; cached: number; ok: number; p50: number | null; max: number | null };
+/**
+ * 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off・統括役 12/28 11時台「読みの時間は digest の欄・時間切れは材料の印・数えは同じ書き手に」）:
+ *   駅の想定の表の読み（digest.sxt＝"<ms か c>|<1|0>"・c＝置いていた答え）の時間切れの割合（%・小数1桁）と、DB を読んだ番の ms の中央・最長。
+ *   分母は sxt のある番（スイッチが on の番だけ）。時間切れ＝mtk に station_expect_timeout（ほかの時計と同じ印の形・mtk は先頭 30 鍵）。
+ *   sxt の無い日は total 0＝行を作らない（「0」と「数えていない」を混ぜない）
+ */
+export function stationExpectReadDaily(rows: ReadonlyArray<{ sxt?: string | null; mtk?: string | null }>): StationExpectReadDaily {
+  let total = 0, timeout = 0, cached = 0, ok = 0;
+  const ms: number[] = [];
+  for (const r of rows) {
+    const m = /^(\d+|c)\|([01])$/.exec(String(r.sxt ?? "").trim());
+    if (!m) continue;
+    total++;
+    if (m[2] === "1") ok++;
+    if (m[1] === "c") cached++; else ms.push(Number(m[1]));
+    if (typeof r.mtk === "string" && r.mtk.split(",").includes("station_expect_timeout")) timeout++;
+  }
+  return { total, timeout, share: total ? Math.round((timeout / total) * 1000) / 10 : null, fresh: ms.length, cached, ok, p50: pct(ms, 0.5), max: ms.length ? Math.max(...ms) : null };
+}
+
 export type SpeedRow = { metric: string; value: number; n: number; detail: Record<string, unknown> };
 /** quality_daily の行（scope=all）。数が無い物は行を作らない＝「0」と「数えていない」を混ぜない */
-export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null): SpeedRow[] {
+export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null, stationExpect?: StationExpectReadDaily | null): SpeedRow[] {
   const out: SpeedRow[] = [];
   if (judge && judge.n > 0 && judge.p50 != null) {
     out.push({ metric: "ext:judge_srv_ms", value: judge.p50, n: judge.n, detail: { p90: judge.p90, max: judge.max, api_wait_slow: judge.apiWaitN, api_wait_p50: judge.apiWaitP50, from: "search_audits.steps dl:one_send_ms(srv)" } });
@@ -94,11 +115,15 @@ export function extSpeedRows(judge: JudgeSrvDaily | null, near: MaterialTimeoutD
   if (overdue && overdue.day.total > 0 && overdue.day.share != null && (overdue.day.timeout > 0 || overdue.live)) {
     out.push({ metric: "brain:material_timeout:overdue", value: overdue.day.share, n: overdue.day.total, detail: { timeout: overdue.day.timeout, from: "brain_decision_logs.digest.mtk overdue_timeout / digest.ci" } });
   }
+  // #1964: 駅の想定の表の読み（sxt のある番が1つでもある日だけ・上の行は渡しても1字も変わらない）。読みの ms は DB を読んだ番だけ（置いていた答え c は数えない）
+  if (stationExpect && stationExpect.total > 0 && stationExpect.share != null) {
+    out.push({ metric: "brain:material_timeout:station_expect", value: stationExpect.share, n: stationExpect.total, detail: { timeout: stationExpect.timeout, fresh: stationExpect.fresh, cached: stationExpect.cached, ok: stationExpect.ok, p50_ms: stationExpect.p50, max_ms: stationExpect.max, from: "brain_decision_logs.digest.sxt / digest.mtk station_expect_timeout" } });
+  }
   return out;
 }
 
 /** 朝の1枚の行（前の日と比べる） */
-export function extSpeedMorningLine(day: string, judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, prev?: { judgeP50?: number | null; nearShare?: number | null; overdueShare?: number | null; nearClockShare?: number | null }, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null): string {
+export function extSpeedMorningLine(day: string, judge: JudgeSrvDaily | null, near: MaterialTimeoutDaily | null, prev?: { judgeP50?: number | null; nearShare?: number | null; overdueShare?: number | null; nearClockShare?: number | null; stationExpectShare?: number | null }, overdue?: { day: MaterialTimeoutDaily; live: boolean } | null, nearClock?: NearClockDaily | null, stationExpect?: StationExpectReadDaily | null): string {
   const s = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)}秒`);
   const j = judge && judge.n ? `判定のサーバーの秒 中央 ${s(judge.p50)}・上位1割 ${s(judge.p90)}・最長 ${s(judge.max)}（${judge.n}件${judge.apiWaitN ? `・2秒以上の待ち ${judge.apiWaitN}回` : ""}${prev?.judgeP50 != null ? `・前の日 ${s(prev.judgeP50)}` : ""}）` : "判定のサーバーの秒 数え無し（srv の無い回だけ）";
   // #1789: 時計だけの数と空の理由は noe がある日だけ足す（noe の無い日は今までと1字も同じ）
@@ -110,5 +135,9 @@ export function extSpeedMorningLine(day: string, judge: JudgeSrvDaily | null, ne
   const od = overdue && overdue.day.total && (overdue.day.timeout > 0 || overdue.live)
     ? `期日超えの約束の読みの時間切れ ${overdue.day.share}%（${overdue.day.timeout}/${overdue.day.total}番${prev?.overdueShare != null ? `・前の日 ${prev.overdueShare}%` : ""}）`
     : "期日超えの約束の読みの時間切れ 数え無し（印 overdue_timeout がまだ出ていない）";
-  return `- 拡張の重さ・材料の時間切れ（${day}・#1481）: ${j}／${nr}／${od}`;
+  // #1964: 駅の想定の表の読みは sxt のある日だけ足す（無い日は今までと1字も同じ）
+  const sx = stationExpect && stationExpect.total > 0
+    ? `／駅の想定の表の読みの時間切れ ${stationExpect.share}%（${stationExpect.timeout}/${stationExpect.total}番${prev?.stationExpectShare != null ? `・前の日 ${prev.stationExpectShare}%` : ""}・DB を読んだ ${stationExpect.fresh}番の中央 ${stationExpect.p50 ?? "—"}ms・最長 ${stationExpect.max ?? "—"}ms・置いた答え ${stationExpect.cached}番）`
+    : "";
+  return `- 拡張の重さ・材料の時間切れ（${day}・#1481）: ${j}／${nr}／${od}${sx}`;
 }

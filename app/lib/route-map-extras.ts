@@ -22,11 +22,17 @@
 //     駅は会話に1つのまま（地図の形も駅も変えない）・物件の名前はもう材料に出ている送った物件の名前だけ。印 property_stage＝一番上の段。
 //     2026-12-28 統括役 8時台（見つけ①）: 送った物件に合わない見積の物件は、見積の記録（AIX の id・item_index のつながり）の物件名を出す。
 //     つながりは on の時だけ route-property-stages-server.stageEstimateLinksOf が読む（off は読まない＝1字も変わらない）・brain-core は今の呼び出しの値に入れるだけ。
+//   STATION_EXPECT_LINE … 2026-12-28 作業員W1（#1964・柱4・KB 181aad1b「駅の地図は竹内さんの最新の記録から毎朝作り直して AIX-META に届ける」）:
+//     駅の想定（station-expect.ts の表・夜に quality_daily へ・読むのは brain-core が今の呼び出しの値に入れる station-expect-server.stationExpectNow）の1行＝
+//     次の駅（駅×場面のマス・薄ければ上の段へ戻した事を書く）・一手ごとの次の駅（一手ごとの申込は出さない）・駅ごとの申込の見込み。この包みは DB を読まない。
+//     1行が出た番は木の1行（SCENE_TREE_LINE）を出さない（同じ駅の割合を2回並べない）。読みの時間（ms・ok）は行が出なくても根拠「駅の想定の読み:」に残す
+//     （interest-leaf が digest の sxt と時間切れの印 station_expect_timeout にする）。印 station_expect＝元（1 本人・2 磨いた従業員・3 上の段へ戻した）。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
 import { readWithBackoff, type TreeNode } from "./scene-map-tree";
-import { customerSignalsOf } from "./turn-situation";
+import { customerSignalsOf, turnSceneOf } from "./turn-situation";
+import { stationExpectEvidenceOf, stationExpectLineOf, stationExpectLineOn, stationExpectReadEvidenceOf } from "./station-expect";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
 import { stagedOnGlobal } from "./staged-global";
 import { propertyStagesAt, propertyStagesLine, stageRecordsOfLive } from "./route-property-stages";
@@ -44,7 +50,9 @@ export const propertyStageLineOn = (env: Env = procEnv()) => stagedOnGlobal("PRO
  *  2026-12-28 統括役 9時台の決め（#1759 ①・作業員W1 の案1＋案2）: 420 → 620。問題集の駅のある 386問で4本の計は最大 608・9割 519（3本は最大 453）＝今の表では落ちる行 0。
  *    1回の増えは平均 約36トークン・最大 270トークン（o200k_base）。それでも超えた時は ROUTE_EXTRA_KEEP_ORDER の順に残す */
 export const APPLY_ROUTE_EXTRA_MAX = 620;
-/** 上限を超えた時に残す順（先ほど残す・根拠の頭の名前）。統括役 12/28 9時台の決め（#1759 ①）: 物件の段（その会話の事実）→腕→作戦の表→木（数だけ）。表示の順は足した順のまま */
+/** 上限を超えた時に残す順（先ほど残す・根拠の頭の名前）。統括役 12/28 9時台の決め（#1759 ①）: 物件の段（その会話の事実）→腕→作戦の表→木（数だけ）。表示の順は足した順のまま。
+ *  2026-12-28 #1964: 駅の想定（駅の想定:…・数だけ）はこの並びに入れない＝知らない根拠の一番後ろ。駅の想定が出た番は木を出さない（同じ番に2つは並ばない）ので、
+ *  木と同じ「一番先に落とす」所になる（正本の並びは変えない・試験 route-map-extras.test.ts が見る） */
 export const ROUTE_EXTRA_KEEP_ORDER = ["物件の段", "腕", "作戦の候補", "地図の木"] as const;
 /** 足した行の根拠（「物件の段:3」等）から残す順の番号（小さいほど先に残す・知らない根拠は一番後ろ） */
 export function routeExtraRankOf(why: string): number {
@@ -169,13 +177,15 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
  * deps は腕の関数（apply-route-map から受け取る＝この包みは地図を型だけ読む）。
  * 2026-12-28 #1994: 足した行が上限（APPLY_ROUTE_EXTRA_MAX）に入らない時は行ごとに丸ごと落とし（fitRouteExtraLines・#1759 ① から残す順は ROUTE_EXTRA_KEEP_ORDER）、落とした行の根拠は「足した行を落とした:<根拠>」に替える
  *   ＝材料の印（route_strategy・route_arm・scene_tree・property_stage）はブレインが見た行だけに付き、落とした行は <印>_dropped（記録だけ・interest-leaf.routeEvidenceMarks）。上限の内は今までと同じ物
+ * 2026-12-28 #1964: 駅の想定（STATION_EXPECT_LINE）は木の位置に足し、出た番は木を出さない。読みの根拠（駅の想定の読み:）は行ではないので上限の数えに入れず最後に足す
  */
-export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
+export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks" | "stationExpect">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
-  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e);
-  if ((!st && !arms && !tree && !ps) || (!loc.node && !loc.branch)) return loc;
+  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e), sx = stationExpectLineOn(e);
+  if ((!st && !arms && !tree && !ps && !sx) || (!loc.node && !loc.branch)) return loc;
   const lines: string[] = [];
   const ev: string[] = [];
+  const rd: string[] = []; // 行の無い根拠（駅の想定の読みの時間）
   const put = (line: string, why: string) => { lines.push(line); ev.push(why); }; // 行と根拠は同じ番号（#1994 で落とした行の根拠を替える）
   if (st) {
     const signals = customerSignalsOf(s.customerTurnText ?? "", { atMs: s.nowMs ?? Date.now(), silentH: null });
@@ -187,7 +197,14 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     const a = routeArmsLine(loc, s.routeType ?? null, deps);
     if (a.line && a.armId) put(a.line, `腕:${a.armId}`);
   }
-  if (tree) {
+  let sxShown = false;
+  if (sx && s.stationExpect) {
+    rd.push(stationExpectReadEvidenceOf(s.stationExpect));
+    const tb = s.stationExpect.table;
+    const sl = tb ? stationExpectLineOf(tb, loc, turnSceneOf(s.customerTurnText ?? "")) : null;
+    if (sl) { put(sl.line, stationExpectEvidenceOf(sl)); sxShown = true; }
+  }
+  if (tree && !sxShown) {
     const tr = sceneTreeLine(recordKeyOf(loc));
     if (tr.line) put(tr.line, `地図の木:${tr.depth}`);
   }
@@ -196,11 +213,11 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     const ln = propertyStagesLine(pst, (s.stageSentProps ?? []).filter((p) => !p.shared_only).map((p) => p.property_name));
     if (ln && pst.top) put(ln, `物件の段:${pst.top}`);
   }
-  if (!lines.length) return loc;
+  if (!lines.length) return rd.length ? { ...loc, evidence: [...loc.evidence, ...rd] } : loc;
   const prev = loc.extra ?? [];
   // 前の行（今は書く所が無い）は先に残す・足した行は根拠の頭で残す順（#1759 ①）
   const fit = fitRouteExtraLines([...prev, ...lines], APPLY_ROUTE_EXTRA_MAX, [...prev.map(() => -1), ...ev.map(routeExtraRankOf)]);
-  if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev] };
+  if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev, ...rd] };
   const gone = new Set(fit.dropped.map((i) => i - prev.length));
-  return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x))] };
+  return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x)), ...rd] };
 }
