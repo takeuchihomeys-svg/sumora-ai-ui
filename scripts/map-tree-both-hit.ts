@@ -3,7 +3,8 @@
 // 2026-12-28 作業員W2（統括役 12/28 15時台「③ 純関数＋試験で「返信＋AIX」の当たり（AIX の種類が合う＋返信の一言の役目が合う）を数える形」）:
 //   数え方は scripts/lib/map-tree-both-hit.ts（W1 の map-tree-hit をそのまま1番ずつ呼ぶ＝結び・判断・種類・4段目の鍵は W1 と同じ）。ここは読むだけ:
 //     表 conductor_turn_vectors（竹内さん本人の行・W1 の木と同じ列＋actual.shape）・見張り line_watch_turns（W1 と同じ列と線＋decision_id）・
-//     判断 brain_decision_logs（decision_id の行の digest.tm と digest.aat だけ・100件ずつ）・全部の記録の写し（W1 の mapTreeRowsOf と同じ turns.jsonl）。
+//     判断 brain_decision_logs（decision_id の行の digest.tm・digest.aat・digest.cmb だけ・100件ずつ）・全部の記録の写し（W1 の mapTreeRowsOf と同じ turns.jsonl）。
+//     2026-12-28 作業員W2（#2025 ③）: digest.cmb＝組の表の選びの短い字（BRAIN_DIGEST_AFTER_AIX_TEMPLATE が on の日から入る・それまでは空＝数は「—」）。
 //   夜（JST 22〜8時）だけ回す（昼は表と見張りを全部読まない決まり）。書くのは --out の手元の json だけ（会話 id も本文も入らない）。
 //   毎朝の1行（quality_daily）に書くかは統括役の決め（今は書かない）。
 //   実行: npx tsx --env-file=.env.local scripts/map-tree-both-hit.ts [--dir=<全部の記録の写し>] [--out=<json>]
@@ -23,8 +24,8 @@ import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-co
 export const BOTH_HIT_TABLE_COLS = [...MAP_TREE_TABLE_COLS, "shape:actual->>shape"] as const;
 /** 見張りの列（W1 と同じ列＋判断の id） */
 export const BOTH_HIT_WATCH_COLS = [...MAP_TREE_HIT_WATCH_COLS, "decision_id"] as const;
-/** 判断の列（組の字とテンプレの名前だけ） */
-export const BOTH_HIT_PLAN_COLS = "id, tm:digest->>tm, aat:digest->>aat";
+/** 判断の列（組の字・テンプレの名前・組の表の選びの短い字だけ） */
+export const BOTH_HIT_PLAN_COLS = "id, tm:digest->>tm, aat:digest->>aat, cmb:digest->>cmb";
 /** 判断を読む束の大きさ */
 export const BOTH_HIT_PLAN_CHUNK = 100;
 
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
   for (let i = 0; i < ids.length; i += BOTH_HIT_PLAN_CHUNK) {
     const { data, error } = await sb.from("brain_decision_logs").select(planSel).in("id", ids.slice(i, i + BOTH_HIT_PLAN_CHUNK)).limit(BOTH_HIT_PLAN_CHUNK);
     if (error) throw new Error(`brain_decision_logs: ${error.message}`);
-    for (const r of (data ?? []) as unknown as Array<{ id: string; tm: string | null; aat: string | null }>) plans.set(r.id, { tm: r.tm, aat: r.aat });
+    for (const r of (data ?? []) as unknown as Array<{ id: string; tm: string | null; aat: string | null; cmb: string | null }>) plans.set(r.id, { tm: r.tm, aat: r.aat, cmb: r.cmb });
   }
   const x = bothHitTurnsOf(rows, shapes, watch, plans, { nowMs, isTest: (c) => isTestConversation(c) || isNoLineTestConversation(c) });
   const h = bothHitOf(x);
