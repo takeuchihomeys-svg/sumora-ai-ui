@@ -1322,9 +1322,12 @@ function beatLock(blockMs = 0): void {
   } catch { /* 鼓動が書けなくても続ける */ }
 }
 /** 長く止まる同期の呼び出しの前に鼓動を書いてから呼ぶ（timeout の間は止まり扱いにしない） */
+// 2026-12-28 統括役（#1997・流れの点検 night_zero_cost_jobs）: 子の出力の受け取りの上限。spawnSync の既定 1MB を超えた台本は ENOBUFS で殺され（終わりの番号 null）、
+//   晩の費用0の仕事の audit-pickup-scores が 12/12 ごろから20晩落ちていた（資料の文を多く出す）。呼ぶ側が maxBuffer を渡した時はその値
+const SPAWN_MAX_BUFFER = 32 * 1024 * 1024;
 function spawnSyncBeat(cmd: string, argv: string[], opts: import("node:child_process").SpawnSyncOptionsWithStringEncoding): import("node:child_process").SpawnSyncReturns<string> {
   beatLock(opts?.timeout ?? 30 * 60_000);
-  try { return spawnSync(cmd, argv, opts); } finally { beatLock(); }
+  try { return spawnSync(cmd, argv, { maxBuffer: SPAWN_MAX_BUFFER, ...opts }); } finally { beatLock(); }
 }
 /** 係の鍵を全部見て、止まった・いない・使い回しの係を統括役へ知らせる（notify.jsonl・同じ状態は1回だけ）。返り値は知らせた行 */
 function watchRunners(o: { print?: boolean } = {}): string[] {
