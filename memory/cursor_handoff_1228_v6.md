@@ -144,7 +144,7 @@ API の項目（GET /api/property-customers の一覧と ?id=、GET /api/propert
 2. API が enabled:true の時は、全部サーバーの次の手に従ってください（■10・■11）。順は次のとおりです。
    - first_narrow → first_widen →〔第一が5件未満〕second_narrow → second_widen →〔第一＋第二が5件未満〕third_narrow → third_widen → done（次のお客さん）
    - 第二・第三の無い人は first だけ。第三の無い人は second まで。
-   - 第三へ進む線（第一＋第二で5件未満）は統括役の読みで、竹内さんに確かめ中です（■23）。拡張は返った手を回すだけなので、線が変わっても拡張の変更は要りません。
+   - 第三へ進む線（第一＋第二で5件未満）は竹内さんが決めました（d95ead4e・12/28 17時台）。拡張は返った手を回すだけなので、線が変わっても拡張の変更は要りません。
 3. 要確認: サーバーが hold（reason_code second_hold／third_hold）を返したら、その行を探さずに次のお客さんへ進み、いま／つぎ と要確認を出してください（決め fefdb910）。
 4. 返った手の回し方・印の書き方・wait・done・守りは、■11 のとおりです。
 5. enabled:true の間は、拡張の中の第二希望の道を全部通らないでください。
@@ -197,7 +197,7 @@ GET {APIの元}/api/property-search-next
   - first_done／second_done／third_done … 済み
   - no_delivery_site … リアプロも itandi も無い回
   - target_missing … 選択の行が無い
-- 名前（step・reason_code・項目）は、サーバーの作りが main に入った時に確定として知らせます。変えたい名前があれば返してください。
+- 名前（step・reason_code・項目）は、12/28 夕方の追記（下）で確定しました。変えたい名前があれば返してください。
 
 - 12/28 夕方の追記（名前の確定・app/lib/search-next-step.ts で確かめた事実）:
   - step・reason_code・項目の名前は、この版で確定です（サーバーの作りが main に入りました）。
@@ -209,7 +209,7 @@ GET {APIの元}/api/property-search-next
     ④ 第一＋第二の送れる物件（同じ部屋は1つ）が5件以上 → second_enough
     ⑤ 数が分からない → second_count_unknown（要確認）
   - 第二希望の行が無く、第三希望だけの人は、④⑤が first_enough／first_count_unknown になります（数えるのは第一だけ）。
-  - 第二希望の行が止めている（second_hold）時は、第三希望を探さずに次のお客さんへ進みます。返りは step: done・next_label「つぎ：次のお客さん」で、needs_check に second_hold:<理由> が入ります。ここは竹内さんに確かめ中です（■23 の 3）。
+  - 第二希望の行が止めている（second_hold）時は、第三希望を探さずに次のお客さんへ進みます。返りは step: done・next_label「つぎ：次のお客さん」で、needs_check に second_hold:<理由> が入ります。竹内さんが決めました（3ead658a・12/28 17時台）。
   - どの場合も、拡張は返った手をそのまま回すだけです（拡張が自分で数えたり、決めたりしないでください）。
 
 ■11 返った手の回し方（enabled:true の時）
@@ -245,7 +245,7 @@ AIX（選択）: ■8 の 2 のとおり（返る手は1つだけ）。選択で
 
 ■14 数え方（混ぜない・二重に数えない）
 - 第二希望へ進むか: この回の第一希望の絞り込み＋広げての、リアプロ＋itandi の送った部屋（同じ部屋は1つ）が5件未満
-- 第三希望へ進むか: この回の第一＋第二の絞り込み＋広げての送った部屋（同じ部屋は1つ）が5件未満（統括役の読み・■23）
+- 第三希望へ進むか: この回の第一＋第二の絞り込み＋広げての送った部屋（同じ部屋は1つ）が5件未満（竹内さんの決め d95ead4e）
 - 新規の広げて: 今まで通り（通す物件が10件未満）。送った後のお客さんの広げて: 今まで通り（累計の線）
 - 数が分からない（失敗・途中で止まった・sent_count が無い・鍵が足りず5をまたぐ）は0件と数えない → 次の段へ進まない → 要確認
 
@@ -261,7 +261,7 @@ AIX（選択）: ■8 の 2 のとおり（返る手は1つだけ）。選択で
 
 ■17 駅名の読み替えの表（決め d58ff188・14章の続き）
 ① サイトの札の読み替えを DB から読む（14章 ① の形のまま。新しい口は作らない）
-   - サーバーは、今ある GET /api/station-map の返りに aliases（[{site, name, label, line}]）を足します（表 site_station_aliases。サーバーの直しが main に入ったら知らせます）。
+   - サーバーは、今ある GET /api/station-map の返りに aliases（[{site, name, label, line}]）を足します（表 site_station_aliases。main に入りました・本番の表に8行）。
    - 拡張は、起動の時に読んでいる _getLearnedMapsCached（background.js 6224・2.8.390）で返りの aliases を読み、ページに渡してください。aliases が無い・空の時は今まで通りです。
    - リアプロ: _stationNameMatch（page-script.js）の ALIAS に足す（今は window.AxlxRealproGuidePlan.STATION_NAME_ALIASES（realpro-guide-plan.js）だけ）。案内の matchStations も同じ表を使う。
    - ITANDI: ITANDI_STATION_ALIAS_MAP（itandi-guide-plan.js・今は 難波⇔なんば・北浜⇔大阪北浜 の2つ）に足す。
@@ -279,7 +279,7 @@ AIX（選択）: ■8 の 2 のとおり（返る手は1つだけ）。選択で
   - aliases の鍵は、配る行がある時だけ付きます。表が無い・空・読めない時は、今の返りのまま（鍵なし）です。
   - 守り（STATION_MAP_SERVE_STATIONS_ONLY）で外した行がある時だけ、aliases_held_back（外した行の数）が付きます。拡張はこの数を見なくてよいです。
   - 配るのは最大 500 行です。
-  - 表の種は、今の拡張の2つの表と同じ8組です（リアプロ 6・itandi 2）。表と種は 12/28 に DB に入れます。
+  - 表の種は、今の拡張の2つの表と同じ8組です（リアプロ 6・itandi 2）。表と種は 12/28 に DB に入れました（本番の GET /api/station-map は今 aliases を返します）。
 
 ■18 サーバーで直した静かな壊れ（拡張の変更は不要）
 - 止まった回（error／error_kind があり、読んだ行も送った物件も0）は「探せていない」と数えます（d785e7d8e）。拡張は error と error_kind を今まで通り入れてください。
@@ -291,7 +291,7 @@ AIX（選択）: ■8 の 2 のとおり（返る手は1つだけ）。選択で
 ・ほかの場面（主な項目だけ。省いた項目は上と同じ形）:
 何もしていない → {"step":"first_narrow","target_id":"f1f1f1f1-…01","target_label":"第一希望","sites":["realpro","itandi"],"is_wide":false,"reason_code":"first_narrow","now_label":"","next_label":"つぎ：第一希望の絞り込み検索","write":{"next_step":"first_narrow","next_cycle":"c0ffee00-…01"}}
 第一希望の広げての後・第一希望が3件 → {"step":"second_narrow","target_id":"5e5e5e5e-…02","target_label":"第二希望","sites":["realpro","itandi"],"reason_code":"second_narrow","now_label":"いま：第一希望の広げて検索完了","next_label":"つぎ：第二希望の絞り込み検索","counts":{"first":{"lower":3,"upper":3,"exact":true,"unknown":[],"runs":4,"keyed_runs":4}},"write":{"next_step":"second_narrow","next_cycle":"c0ffee00-…01"}}
-第三希望のある人・第二希望の広げての後・第一＋第二が4件 → {"step":"third_narrow","side":"third","target_id":"7d7d7d7d-…03","target_label":"第三希望","sites":["realpro","itandi"],"reason_code":"third_narrow","now_label":"いま：第二希望の広げて検索完了","next_label":"つぎ：第三希望の絞り込み検索","counts":{"first":{"lower":1,"upper":1,"exact":true,"unknown":[],"runs":4,"keyed_runs":4},"second":{"lower":3,"upper":3,"exact":true,"unknown":[],"runs":4,"keyed_runs":4}},"write":{"next_step":"third_narrow","next_cycle":"c0ffee00-…01"}}（第三の見本は 12/28 の案の形。確定は main に入った時に知らせます）
+第三希望のある人・第二希望の広げての後・第一＋第二が4件 → {"step":"third_narrow","side":"third","target_id":"7d7d7d7d-…03","target_label":"第三希望","sites":["realpro","itandi"],"reason_code":"third_narrow","now_label":"いま：第二希望の広げて検索完了","next_label":"つぎ：第三希望の絞り込み検索","counts":{"first":{"lower":1,"upper":1,"exact":true,"unknown":[],"runs":4,"keyed_runs":4},"second":{"lower":3,"upper":3,"exact":true,"unknown":[],"runs":4,"keyed_runs":4}},"write":{"next_step":"third_narrow","next_cycle":"c0ffee00-…01"}}（名前は ■10 の 12/28 夕方の追記で確定。細かい形は origin/main の app/lib/search-next-step.ts で確かめてください）
 第三希望のある人・第一＋第二が6件 → {"step":"done","reason_code":"second_enough","now_label":"いま：第二希望の広げて検索完了","next_label":"つぎ：次のお客さん","write":null}
 第二希望が要確認（場所が読めない）→ {"step":"hold","side":"second","target_id":"5e5e5e5e-…02","reason_code":"second_hold","reason":"第二希望は止めている（第二希望の場所が読めない（要確認・第一の場所で代わりに探さない））＝選んでいても探さない","next_label":"つぎ：次のお客さん","needs_check":["second_hold:第二希望の場所が読めない（要確認・第一の場所で代わりに探さない）"],"write":null}
 判定待ち（第二希望の無い人・リアプロだけの回）→ {"step":"wait","target_id":"f1f1f1f1-…01","target_label":null,"sites":["realpro"],"reason_code":"judging","now_label":"いま：絞り込み検索完了","next_label":"つぎ：判定待ち（広げて検索をするか）","retry_after_sec":30,"wait_left_sec":540,"write":null}
