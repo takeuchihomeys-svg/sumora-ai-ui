@@ -74,7 +74,7 @@ t("鍵の欄を外した写し: 今の行（鍵を読む前）と JSON の字ま
   const readNow = { ...old, turn: null };
   same(withoutTurn(readNow), old, "外すと今の行と同じ");
   assert.ok("turn" in readNow, "元は変えない");
-  same(withoutTurn({ ...old }), old, "鍵の欄が無い行もそのまま");
+  same(withoutTurn({ ...old } as typeof old & { turn?: unknown }), old, "鍵の欄が無い行もそのまま"); // 2026-12-28 統括役（束の tsc TS2559・型だけ）: 弱い型 { turn?: unknown } と共通の欄が無いと止まるので型だけ合わせる（中身は turn の無い行のまま）
 });
 
 t("出力の字: A3 の行が無ければ空（今の出力と1字も同じ）・あれば型ごとの数・読めない行は 0 なら出さない", () => {
