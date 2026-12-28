@@ -90,6 +90,7 @@ const green: FlowFacts = {
   ledgerOpen: [{ id: 1, stage: "building", priority: 0, owner: "W2", updatedAt: "2026-12-22T10:00:00Z", title: "動いている作業" }],
   pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
+  gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
   decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
