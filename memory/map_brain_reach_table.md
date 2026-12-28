@@ -324,3 +324,19 @@ on の前に要る物:
 12/28 昼の表の数（全部の記録 5/18〜12/27・1722番/358会話）: 駅の行 9・駅×場面のマス 45・一手 47。
 申込30日の Brier（その会話を除く）: 全部 0.2057・駅 0.1978・駅×場面 0.2007・駅×一手 0.202＝申込の見込みは駅の段が一番（W2 #1890 と同じ向き）。
 試験の写し（問題の会話を除く）: 614番/193会話・駅の行 9・マス 25・一手 11＝薄い（本番の表の約3分の1）。
+
+### 地図の木の節の1行をつないだ（#2004 ④・12/28 昼・MAP_TREE_LINE 既定 off・作業員W1・LLM 0・試験は積んでいない）
+
+統括役 12/28 13時台の OK のとおり（私の要約）。#1964 と同じ形。off は DB も読まず、地図の文も digest も1字も同じ（試験で確かめた）。
+
+| 所 | 中身 |
+|---|---|
+| 木を作る | scripts/map-tree-build.ts（純関数は scripts/lib/map-tree.ts・鍵と節の型は app/lib/map-tree-key.ts）。竹内さん本人の番の表から 駅 → 駅:場面 → お客様の通 → 一手 の木と次の駅の網。夜の鎖 nightZeroCostSteps に `--write`（JST 22〜8時だけ）→ exam-cache/map-tree/tree.json と quality_daily `route:map_tree` の1行（厚い節だけ）。木に駅の名前（今の地図から・指紋 mapFp で守る） |
+| 読む | app/lib/map-tree-server.ts（on の時だけ・1.5秒まで・使える答え 30分／読めない答え 5分置く・拒まない）。材料の先読み（material-prefetch-server）で読みを始め、brain-core は今の呼び出しの引数に値を1つ（mapTree）入れるだけ。試験の回は写し app/lib/map-tree-snapshot.ts（問題集の 168会話を除く・`--snapshot` で作る） |
+| 1行 | app/lib/map-tree-read.ts の mapTreeLineOf（地図の包み route-map-extras）。今の節（薄い段は上の段へ戻し、戻した事を書く）＋その節の本人の一手（番の多い順・3つまで・一手の後のお客様の返事と次の駅）。一手を勧めない・300字まで。① 駅の想定の1行が同じ番に出る時は次の駅を外す ② 申込への一番太い道は出さない（#2003）③ 出た番は古い木（SCENE_TREE_LINE）を出さない。お客様の通は包みが今の通の文から決める（classifyCustomerBurst＝木を組んだ表と同じ） |
+| 印 | material_marks `map_tree`（読んだ段 1 駅・2 駅:場面・3 お客様の通）・`map_tree_timeout`・落とした時は `map_tree_dropped`・digest `mtt`（読みの ms か c と、使える木か）＝届いたかを番ごとに数える |
+| 時計・朝の数 | brain-clocks `mat_map_tree`（1.5秒・物差しは on にする時に足す）・ext-speed-daily `brain:material_timeout:map_tree`（mtt のある日だけ） |
+| 名簿 | switch-stage `MAP_TREE_LINE`（既定 off）・conductor-ownership と part-reach（move）の `map_tree`・conductor-duty（route.now の下）・map-axis-table・exam-snapshot-need・flow-read-writers（2行・統括役の OK） |
+
+12/28 昼の数: 本番の木（1578行）は厚い節 161。試験の写し（問題の会話を除く・443行/150会話）は厚い節 47（駅 7・駅:場面 19・通 14・一手 7）＝薄い（本番の約3分の1）。
+作り物の記録で読むと、置いた番 1194 のうち 1193 番に1行が出る（読めた段 3段目 953・2段目 163・1段目 77・長さの中央 220字・最長 290字）。

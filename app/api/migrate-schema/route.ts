@@ -6668,6 +6668,46 @@ CREATE INDEX IF NOT EXISTS idx_aix_press_whys_key ON aix_press_whys(key, turn_at
 CREATE INDEX IF NOT EXISTS idx_aix_press_whys_conv ON aix_press_whys(conversation_id, turn_at DESC);
 ALTER TABLE aix_press_whys ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON aix_press_whys FROM anon, authenticated;
+-- 2026-12-28 作業員W1（台帳 #2004 ⑦・柱4・竹内さん 12/28 13時台「作ってよい（オススメ）」・当てるのは統括役 今夜22時以降）: 地図の木の1節1行。
+--   竹内さん本人の全部の記録から毎晩作る 駅 > 場面 > お客様の通 > 一手 の木（scripts/lib/map-tree.ts・節の型は app/lib/map-tree-key.ts の MapTreeNode）。
+--   数だけ（お客様の名前・本文・会話 id は入れない）。日ごとに1組（day＝作った晩の JST の日）＝節ごとの数と履歴が残る（AIX の表 #1771 とつなぐ）。
+--   一番新しい組が is_current（前の組は false にするだけ＝消さない）。thick＝番も会話も足りる節（ブレインが読むのは quality_daily route:map_tree の厚い節・#2004 ④）。
+--   枝 branch: reply＝お客様の通に答える番（本線）・followup＝お客様が黙った時の追客の枝（W2 #2002 (a)・2段目の場面が「（黙った時）」・W2 の晩の json を同じ書き手が入れる）。
+--   書くのは scripts/map-tree-build.ts の writeMapTree だけ（JST 22〜8時・表が無い晩は晩の json と quality_daily の1行だけ）。
+--   サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。
+CREATE TABLE IF NOT EXISTS map_tree_nodes (
+  day DATE NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('takeuchi','polished_staff')),
+  key TEXT NOT NULL,
+  branch TEXT NOT NULL CHECK (branch IN ('reply','followup')),
+  depth SMALLINT NOT NULL CHECK (depth BETWEEN 1 AND 4),
+  station TEXT NOT NULL,
+  scene TEXT,
+  ck TEXT,
+  act TEXT,
+  parent TEXT,
+  read_key TEXT NOT NULL,
+  thick BOOLEAN NOT NULL,
+  n INTEGER NOT NULL,
+  convs INTEGER NOT NULL,
+  advanced INTEGER NOT NULL,
+  reached INTEGER NOT NULL,
+  finished INTEGER NOT NULL,
+  ap30 INTEGER NOT NULL,
+  ap30_n INTEGER NOT NULL,
+  next_stations JSONB NOT NULL DEFAULT '{}'::jsonb,
+  next_reply JSONB NOT NULL DEFAULT '{}'::jsonb,
+  goal_act TEXT,
+  v TEXT NOT NULL,
+  map_fp TEXT,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (day, origin, key)
+);
+CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_current ON map_tree_nodes(station, depth) WHERE is_current;
+CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_key_day ON map_tree_nodes(key, day DESC);
+ALTER TABLE map_tree_nodes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON map_tree_nodes FROM anon, authenticated;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

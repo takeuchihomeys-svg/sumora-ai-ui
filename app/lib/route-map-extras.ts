@@ -27,12 +27,21 @@
 //     次の駅（駅×場面のマス・薄ければ上の段へ戻した事を書く）・一手ごとの次の駅（一手ごとの申込は出さない）・駅ごとの申込の見込み。この包みは DB を読まない。
 //     1行が出た番は木の1行（SCENE_TREE_LINE）を出さない（同じ駅の割合を2回並べない）。読みの時間（ms・ok）は行が出なくても根拠「駅の想定の読み:」に残す
 //     （interest-leaf が digest の sxt と時間切れの印 station_expect_timeout にする）。印 station_expect＝元（1 本人・2 磨いた従業員・3 上の段へ戻した）。
+//   MAP_TREE_LINE … 2026-12-28 作業員W1（#2004 ④・柱4・統括役 12/28 13時台の OK）: 地図の木（map-tree-read.ts・竹内さん本人の番の木・夜に quality_daily route:map_tree へ・
+//     読むのは brain-core が今の呼び出しの値に入れる map-tree-server.mapTreeNow）の1行＝今の節（駅 → 駅:場面 → お客様の通・薄い段は上の段へ戻した事を書く）と
+//     その節の竹内さん本人の一手（番の多い順・勧める順ではない・一手の後のお客様の返事と次の駅）。木の1行の役目は「竹内さんがその節で何をしたか」の材料。
+//     ① 同じ番に駅の想定の1行が出る時は次の駅を外す（withNext:false・次の駅の出どころは #1964 の1つ）② 申込への一番太い道は出さない（withBest:false・#2003 で
+//     駅ごとの実際の申込の割合と並べて出す）。1行が出た番は古い木の1行（SCENE_TREE_LINE）も出さない。お客様の通はこの包みが今の通の文から決める
+//     （classifyCustomerBurst＝木を組んだ表と同じ分け方・通が無い番は「通なし」の節）。読みの時間（ms・ok・時間切れ）は行が出なくても根拠「木の節の読み:」に残す
+//     （interest-leaf が digest の mtt と時間切れの印 map_tree_timeout にする＝届いたかを番ごとに数える）。印 map_tree＝読んだ段（1 駅・2 駅:場面・3 通）。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
 import { readWithBackoff, type TreeNode } from "./scene-map-tree";
 import { customerSignalsOf, turnSceneOf } from "./turn-situation";
 import { stationExpectEvidenceOf, stationExpectLineOf, stationExpectLineOn, stationExpectReadEvidenceOf } from "./station-expect";
+import { mapTreeEvidenceOf, mapTreeLineOf, mapTreeLineOn, mapTreeReadEvidenceOf } from "./map-tree-read";
+import { classifyCustomerBurst, REACTION_JA, type ReactionCat } from "./customer-reaction-predict";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
 import { stagedOnGlobal } from "./staged-global";
 import { propertyStagesAt, propertyStagesLine, stageRecordsOfLive } from "./route-property-stages";
@@ -178,14 +187,15 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
  * 2026-12-28 #1994: 足した行が上限（APPLY_ROUTE_EXTRA_MAX）に入らない時は行ごとに丸ごと落とし（fitRouteExtraLines・#1759 ① から残す順は ROUTE_EXTRA_KEEP_ORDER）、落とした行の根拠は「足した行を落とした:<根拠>」に替える
  *   ＝材料の印（route_strategy・route_arm・scene_tree・property_stage）はブレインが見た行だけに付き、落とした行は <印>_dropped（記録だけ・interest-leaf.routeEvidenceMarks）。上限の内は今までと同じ物
  * 2026-12-28 #1964: 駅の想定（STATION_EXPECT_LINE）は木の位置に足し、出た番は木を出さない。読みの根拠（駅の想定の読み:）は行ではないので上限の数えに入れず最後に足す
+ * 2026-12-28 #2004 ④: 地図の木（MAP_TREE_LINE）の1行は駅の想定の後に足す（駅の想定が出た番は次の駅を外す・道は出さない）。出た番は古い木を出さない。読みの根拠（木の節の読み:）も最後に足す
  */
-export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks" | "stationExpect">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
+export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks" | "stationExpect" | "mapTree">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
-  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e), sx = stationExpectLineOn(e);
-  if ((!st && !arms && !tree && !ps && !sx) || (!loc.node && !loc.branch)) return loc;
+  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e), sx = stationExpectLineOn(e), mt = mapTreeLineOn(e);
+  if ((!st && !arms && !tree && !ps && !sx && !mt) || (!loc.node && !loc.branch)) return loc;
   const lines: string[] = [];
   const ev: string[] = [];
-  const rd: string[] = []; // 行の無い根拠（駅の想定の読みの時間）
+  const rd: string[] = []; // 行の無い根拠（駅の想定・木の節の読みの時間）
   const put = (line: string, why: string) => { lines.push(line); ev.push(why); }; // 行と根拠は同じ番号（#1994 で落とした行の根拠を替える）
   if (st) {
     const signals = customerSignalsOf(s.customerTurnText ?? "", { atMs: s.nowMs ?? Date.now(), silentH: null });
@@ -204,7 +214,15 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     const sl = tb ? stationExpectLineOf(tb, loc, turnSceneOf(s.customerTurnText ?? "")) : null;
     if (sl) { put(sl.line, stationExpectEvidenceOf(sl)); sxShown = true; }
   }
-  if (tree && !sxShown) {
+  let mtShown = false;
+  if (mt && s.mapTree) {
+    rd.push(mapTreeReadEvidenceOf(s.mapTree));
+    const tr = s.mapTree.tree;
+    const txt = s.customerTurnText ?? "";
+    const ml = tr && loc.node ? mapTreeLineOf(tr, { station: loc.node, scene: turnSceneOf(txt), ck: txt.trim() ? classifyCustomerBurst(txt.split("\n")) : null }, { names: { act: actJa, kind: (k) => REACTION_JA[k as ReactionCat] ?? k }, withNext: !sxShown, withBest: false }) : null;
+    if (ml) { put(ml.line, mapTreeEvidenceOf(ml)); mtShown = true; }
+  }
+  if (tree && !sxShown && !mtShown) {
     const tr = sceneTreeLine(recordKeyOf(loc));
     if (tr.line) put(tr.line, `地図の木:${tr.depth}`);
   }

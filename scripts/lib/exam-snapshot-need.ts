@@ -184,6 +184,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   SCENE_TREE_LINE: "scene_tree", // 大きな地図の木の1行を足した番（読んだ節の深さ）
   PROPERTY_STAGE_LINE: "property_stage", // 2026-12-28 作業員W1（#1971 ③）: 物件ごとの段の1行を地図の文に足した番（一番上の段 2〜5・route-map-extras → interest-leaf.routeEvidenceMarks）
   STATION_EXPECT_LINE: "station_expect", // 2026-12-28 作業員W1（#1964）: 駅の想定の1行を地図の文に足した番（元 1 竹内さん本人・2 磨いた従業員・3 上の段へ戻した・route-map-extras → interest-leaf.routeEvidenceMarks）
+  MAP_TREE_LINE: "map_tree", // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行を地図の文に足した番（読んだ段 1 駅・2 駅:場面・3 お客様の通・route-map-extras → interest-leaf.routeEvidenceMarks）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */

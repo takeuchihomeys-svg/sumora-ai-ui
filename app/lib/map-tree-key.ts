@@ -6,7 +6,9 @@
 //     （W2 のファイルは触らない＝同じ字になる事は試験 app/lib/__tests__/map-tree-key.test.ts が W2 の関数と突き合わせて止める）。
 //   ・読む側は parseMapSceneKey・mapSceneCellOf で「駅:場面」（#1966）と「駅 > 場面」（#1964 の station-expect の表の書き方）の両方を受ける。
 //   ・木の節の鍵＝段の値を「 > 」でつないだ物（2段目は 駅:場面・場面なしは「駅:（場面なし）」）。木を組む純関数は scripts/lib/map-tree.ts、
-//     DB の表（map_tree_nodes・竹内さんの OK の後）と読み手（map-tree-server・既定 off のスイッチの後ろ）も同じ型を使う。
+//     DB の表（map_tree_nodes・竹内さん 12/28 13時台「作ってよい」・書き手 scripts/map-tree-build.ts）と読み手（map-tree-server・既定 off のスイッチの後ろ）も同じ型を使う。
+//   ・枝（2026-12-28 #2004 ⑦・W2 #2002 (a) と1通で合わせた形）: 本線＝お客様の通に答える番。追客の枝＝お客様が黙った時（2段目の場面の所が MAP_TREE_FOLLOWUP_SCENE・
+//     3段目が黙った段・4段目が一手・鍵は同じ mapTreeKeysOf で作る・1段目の駅の根は本線の根＝枝は根の下にぶら下がる）。表の branch は mapTreeBranchOf で決める。
 //   ・薄い節＝番が MAP_TREE_THIN_N 未満か、会話が MAP_TREE_THIN_CONVS 未満（統括役 12/28 12時台「1つの会話で5番では薄い」）。
 //   ・古さ: 木は毎晩作り直す。作った時刻から MAP_TREE_MAX_AGE_HOURS を超えた木は読まない（PC が止まった晩に古い木を読まない）。流れの点検も同じ線で赤にする。
 //   ・地図の駅（apply-route-map の ROUTE_NODES）は引数でもらう＝このファイルは何も import しない（apply-route-map → route-map-extras → station-expect →
@@ -71,7 +73,7 @@ export function mapSceneCellOf<T>(cells: Readonly<Record<string, T>> | null | un
 
 // ─── 地図の木の鍵と節 ─────────────────────────────────────
 export const MAP_TREE_V = "map-tree@1";
-/** 毎朝の物差しの名（quality_daily・頭は route＝地図）。DB の表（map_tree_nodes）ができるまでは、晩の json とこの1行が木の置き場 */
+/** 毎朝の物差しの名（quality_daily・頭は route＝地図）。ブレインが読むのはこの1行（#2004 ④）・DB の表 map_tree_nodes は節ごとの数と履歴（#2004 ⑦） */
 export const MAP_TREE_METRIC = "route:map_tree";
 /** 段の名（古い木 app/lib/scene-map-tree.ts の LEVELS と同じ並び） */
 export const MAP_TREE_LEVELS = ["駅", "細かい状態", "お客様の次の通", "竹内さんの一手"] as const;
@@ -109,13 +111,27 @@ export type MapTreeNode = {
   n: number; convs: number; advanced: number; reached: number; finished: number; ap30: number; ap30N: number;
   /** 次の駅 → [番, そのうち申込まで行った番, 会話] */
   next: Record<string, [number, number, number]>;
-  /** 4段目だけ: 一手の後のお客様の返事 → 番 */
+  /** 本線は4段目だけ: 一手の後のお客様の返事 → 番。追客の枝（followup）は2〜4段目: 返した（48時間内）・返さない・（窓が開いている） → 番（W2 #2002 (a)） */
   nextReply: Record<string, number>;
   /** 申込まで行った番で一番多かった本人の一手（1〜3段目） */
   goalAct: string | null;
   /** 読む節（薄い節は数の足りる上の段の鍵＝元の印「上の段へ戻した」） */
   readKey: string;
 };
+
+// ─── 枝（2026-12-28 #2004 ⑦・表 map_tree_nodes の branch） ─────────────
+/** 追客の枝（お客様が黙った時・W2 #2002 (a)）の2段目の場面の所の名。鍵は mapTreeKeysOf({ scene: これ, ck: "黙って<段>", … })＝「駅:（黙った時） > 黙って3〜7日 > 一手」 */
+export const MAP_TREE_FOLLOWUP_SCENE = "（黙った時）";
+/** 枝: reply＝お客様の通に答える番（本線）・followup＝お客様が黙った時の追客 */
+export type MapTreeBranch = "reply" | "followup";
+export const MAP_TREE_BRANCHES: readonly MapTreeBranch[] = ["reply", "followup"];
+/** 節の枝（2段目より下で場面が MAP_TREE_FOLLOWUP_SCENE なら追客・ほかは本線。1段目の駅の根は本線＝追客の枝は本線の根の下にぶら下がる） */
+export function mapTreeBranchOf(x: { depth: number; scene: string | null }): MapTreeBranch {
+  return x.depth >= 2 && x.scene === MAP_TREE_FOLLOWUP_SCENE ? "followup" : "reply";
+}
+
+/** 申込への一番太い道（駅の網の厚い枝の割合の積・path は駅から申込まで・木を組む scripts/lib/map-tree.mapTreeNetworkOf と読む map-tree-read が同じ型） */
+export type MapTreeBestPath = { from: string; path: string[]; steps: number; p: number };
 
 /** 2段目の値（場面・other と空は場面なし） */
 export function mapTreeSceneOf(scene: unknown): string {

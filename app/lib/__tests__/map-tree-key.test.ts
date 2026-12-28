@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   MAP_NODE_ID_RE, MAP_SCENE_SEP, MAP_SCENE_SEP_1964, MAP_TREE_MAX_AGE_HOURS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_NO_SCENE, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N,
+  MAP_TREE_BRANCHES, MAP_TREE_FOLLOWUP_SCENE, mapTreeBranchOf,
   canonMapSceneKey, isMapNodeIn, mapSceneCellOf, mapSceneKeyOf, mapSceneOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeStaleVerdictOf, mapTreeThick, parseMapSceneKey,
 } from "../map-tree-key";
 import { ROUTE_NODES, MAIN_ROUTE } from "../apply-route-map";
@@ -121,5 +122,18 @@ import { STATION_EXPECT_THIN_N } from "../../../scripts/lib/station-expect-table
   const old = mapTreeStaleVerdictOf({ day: "2026-12-26", detail: { built_at: "2026-12-26T13:00:00.000Z" } }, now);
   assert.equal(old.red, true);
   assert.equal(old.hours, 59);
+}
+// 2026-12-28 #2004 ⑦: 枝（本線＝お客様の通に答える番・追客＝お客様が黙った時）。追客の鍵も同じ mapTreeKeysOf で作り、2段目は「駅:（黙った時）」＝駅と場面に読める（取り違えない）
+{
+  assert.deepEqual(MAP_TREE_BRANCHES, ["reply", "followup"]);
+  const ks = mapTreeKeysOf({ station: "proposing", scene: MAP_TREE_FOLLOWUP_SCENE, ck: "黙って3〜7日", act: "aix:property_recommendation", actOwn: true }, ROUTE_NODES)!;
+  assert.deepEqual(ks, ["proposing", "proposing:（黙った時）", "proposing:（黙った時） > 黙って3〜7日", "proposing:（黙った時） > 黙って3〜7日 > aix:property_recommendation"]);
+  assert.deepEqual(parseMapSceneKey(ks[1], ROUTE_NODES), { node: "proposing", scene: MAP_TREE_FOLLOWUP_SCENE }, "2段目は駅と場面に読める");
+  assert.equal(mapTreeBranchOf({ depth: 2, scene: MAP_TREE_FOLLOWUP_SCENE }), "followup");
+  assert.equal(mapTreeBranchOf({ depth: 4, scene: MAP_TREE_FOLLOWUP_SCENE }), "followup");
+  assert.equal(mapTreeBranchOf({ depth: 1, scene: null }), "reply", "駅の根は本線");
+  assert.equal(mapTreeBranchOf({ depth: 3, scene: MAP_TREE_NO_SCENE }), "reply");
+  assert.equal(mapTreeBranchOf({ depth: 2, scene: "cost" }), "reply");
+  assert.notEqual(MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_NO_SCENE, "場面なしと別の字");
 }
 console.log("map-tree-key: ok");

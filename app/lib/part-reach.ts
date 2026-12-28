@@ -103,6 +103,8 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   chain_insight: { kind: "move" }, station_ours_split: { kind: "move" }, branch_split: { kind: "move" },
   // 2026-12-28 作業員W1（#1964）: 駅の想定の1行にも竹内さん本人の一手（その駅で多い一手と、その一手の後の次の駅）が入る＝上の3つと同じ型（勧めは1行の AIX の語から）
   station_expect: { kind: "move" },
+  // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行にも竹内さん本人の一手（その節で多い一手と、一手の後のお客様の返事・次の駅）が入る＝上と同じ型（勧めは1行の AIX の語から）
+  map_tree: { kind: "move" },
   // (b) 事実の1行（条件の段・入居の時期・答えていない問い・今確かめられるか・話題の古さ・内覧後の状態）
   condition_tiers: { kind: "fact" }, move_in_line: { kind: "fact" }, unanswered: { kind: "fact" }, check_now_possible: { kind: "fact" }, topic_state: { kind: "fact" }, viewed_state: { kind: "fact" },
   // (c) 決まりの1行（確かめの順の案内・了承の形 ack_form の選び方）

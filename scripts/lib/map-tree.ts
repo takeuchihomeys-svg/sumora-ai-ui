@@ -21,11 +21,12 @@
 //     数え方の部品は W2 の map-dist（一番多い答え）と station-expect-table.looBrierOf（#1964 と同じ）を読む＝数え方を2つに書かない。
 import { MAIN_ROUTE, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import {
-  mapSceneOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
+  mapSceneOf, mapTreeBranchOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
   MAP_TREE_APPLY, MAP_TREE_END, MAP_TREE_END_JA, MAP_TREE_LEVELS, MAP_TREE_MAX_STEPS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_REPLY_OPEN,
   MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
-  type MapTreeNode, type MapTreeOrigin,
+  type MapTreeBestPath, type MapTreeBranch, type MapTreeNode, type MapTreeOrigin,
 } from "../../app/lib/map-tree-key";
+import { mapTreeNodeOk } from "../../app/lib/map-tree-read";
 import { mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
 import { MAP_FINISHED, MAP_REACHED } from "./map-check";
 import { DIRECTION_AFTER_APPLY } from "./turn-backdata";
@@ -78,7 +79,7 @@ export type MapTreeNetwork = {
   reach: Record<string, { chain: number; actual: number | null; n: number }>;
   leaves: { thick: number; reachApply: number; stepsMedian: number | null; stepsMax: number };
 };
-export type MapTreeBestPath = { from: string; path: string[]; steps: number; p: number };
+export type { MapTreeBestPath };
 export type MapTreeHit = { n: number; hit: number; pct: number | null; noPred: number };
 export type MapTreeFit = {
   next1: Record<string, MapTreeHit>;
@@ -87,6 +88,10 @@ export type MapTreeFit = {
 };
 export type MapTreeBuild = {
   v: string; thinN: number; thinConvs: number; mapVersion: string | null;
+  /** 地図の駅の指紋（station-expect.stationExpectMapFpOf・駅の id と名前と本線）。読む側（app/lib/map-tree-read.mapTreeOf）は今の地図と違えば読まない（#1964 と同じ） */
+  mapFp: string | null;
+  /** 駅の名前（木に出る駅の id → 地図の名前・指紋 mapFp と同じ地図から）。読む側は地図を import しない（apply-route-map → route-map-extras の輪を作らない・#1964 の names と同じ） */
+  names: Record<string, string>;
   record: { from: string | null; to: string | null; rows: number; convs: number };
   fill: MapTreeFill; depth: MapTreeDepthFill[]; nodes: MapTreeNode[]; network: MapTreeNetwork; fit: MapTreeFit;
 };
@@ -124,8 +129,8 @@ const topOf = (m: Map<string, number>): string | null => {
   return best;
 };
 
-/** 木を組む（純関数）。thinN・thinConvs＝薄い節の線（番・会話）・nodes＝地図の駅（既定 ROUTE_NODES） */
-export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; thinConvs?: number; mapVersion?: string | null; nodes?: Readonly<Record<string, unknown>> } = {}): MapTreeBuild {
+/** 木を組む（純関数）。thinN・thinConvs＝薄い節の線（番・会話）・nodes＝地図の駅（既定 ROUTE_NODES）・mapFp＝地図の駅の指紋（書き手が今の地図から入れる） */
+export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; thinConvs?: number; mapVersion?: string | null; mapFp?: string | null; nodes?: Readonly<Record<string, unknown>> } = {}): MapTreeBuild {
   const th: MapTreeThin = { thinN: o.thinN ?? THIN.thinN, thinConvs: o.thinConvs ?? THIN.thinConvs };
   const fill: MapTreeFill = { rows: rows.length, afterApply: 0, applicable: 0, noStation: 0, noStationUnlinked: 0, unknownStation: 0, placed: 0, noScene: 0, noKind: 0, noAct: 0, actNoise: 0, aixTurns: 0, aixNoType: 0, linked: 0 };
   const acc = new Map<string, Acc>();
@@ -206,12 +211,25 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     };
   });
   return {
-    v: MAP_TREE_V, thinN: th.thinN, thinConvs: th.thinConvs, mapVersion: o.mapVersion ?? null,
+    v: MAP_TREE_V, thinN: th.thinN, thinConvs: th.thinConvs, mapVersion: o.mapVersion ?? null, mapFp: o.mapFp ?? null,
+    names: mapTreeNamesOf(nodes, o.nodes ?? ROUTE_NODES),
     record: { from: Number.isFinite(fromMs) ? ymd(fromMs) : null, to: Number.isFinite(toMs) ? ymd(toMs) : null, rows: rows.length, convs: convs.size },
     fill, depth, nodes,
     network: mapTreeNetworkOf(nodes, th),
     fit: mapTreeFitOf(fitSamples, th),
   };
+}
+
+/** 木に出る駅（節の駅と次の駅）の名前（地図の name・名前の無い駅と終わりは入れない） */
+export function mapTreeNamesOf(nodes: readonly MapTreeNode[], map: Readonly<Record<string, unknown>>): Record<string, string> {
+  const ids = new Set<string>();
+  for (const x of nodes) { ids.add(x.station); for (const k of Object.keys(x.next)) ids.add(k); }
+  const out: Record<string, string> = {};
+  for (const id of [...ids].sort()) {
+    const v = Object.prototype.hasOwnProperty.call(map, id) ? (map as Record<string, { name?: unknown }>)[id] : undefined;
+    if (v && typeof v === "object" && typeof v.name === "string" && v.name) out[id] = v.name;
+  }
+  return out;
 }
 
 /**
@@ -401,8 +419,140 @@ export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string)
   return {
     day, metric: MAP_TREE_METRIC, scope: "all", value: pct(thick, all), n: b.fill.placed, source: "map-tree-build",
     detail: {
-      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
+      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
       nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
     },
   };
+}
+
+/**
+ * 試験の写し（app/lib/map-tree-snapshot.ts の中身・#2004 ④）: 読む側（map-tree-read.mapTreeOf）が使う物だけ（版・作った時刻・線・指紋・駅の名前・記録・申込への道・厚い節）。
+ * 問題集の会話は書き手が木を組む前に除く（excludedConvs＝除いた会話の数）。本文も会話 id も入らない
+ */
+export function mapTreeSnapshotOf(b: MapTreeBuild, builtAt: string, excludedConvs: number): Record<string, unknown> {
+  return {
+    v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record,
+    excludedConvs, network: { best: b.network.best },
+    nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
+  };
+}
+/** 写しのファイルの字（頭の注・1節1行） */
+export function mapTreeSnapshotFileOf(snap: Record<string, unknown>): string {
+  const { nodes, ...head } = snap as { nodes: unknown[] } & Record<string, unknown>;
+  return [
+    "// app/lib/map-tree-snapshot.ts — 地図の木の試験の写し（自動で作った木・手で直さない）",
+    "// 作り方: npx tsx --env-file=.env.local scripts/map-tree-build.ts --snapshot [--rows=<jsonl>]（竹内さん本人の番の表から問題集の会話を除いて作る・本文も会話 id も入れない）",
+    "// 読む所: app/lib/map-tree-server.ts（試験の回だけ・本番は quality_daily の route:map_tree）。地図の駅の id・名前・本線が変わったら作り直す（試験 map-tree-server.test.ts が止める）",
+    "export const MAP_TREE_SNAPSHOT: unknown = {",
+    ...Object.entries(head).map(([k, v]) => ` ${JSON.stringify(k)}: ${JSON.stringify(v)},`),
+    ' "nodes": [',
+    nodes.map((x) => `  ${JSON.stringify(x)}`).join(",\n"),
+    " ],",
+    "};",
+    "",
+  ].join("\n");
+}
+
+// ─── 表 map_tree_nodes（2026-12-28 作業員W1・台帳 #2004 ⑦・竹内さん 12/28 13時台「作ってよい（オススメ）」・当てるのは統括役・DDL は app/api/migrate-schema/route.ts）───
+//   1節1行・日ごとに1組（day＝作った晩の JST の日）＝節ごとの数と履歴。一番新しい組が is_current（古い組は false にするだけ＝消さない）。
+//   枝 branch: reply＝本線（この木）・followup＝お客様が黙った時の追客の枝（W2 #2002 (a) の晩の json <exam-cache>/map-tree/followup.json を同じ書き手が入れる
+//   ＝表の書き手は1か所・W2 と 12/28 14時台に1通で合わせた形）。数だけ（お客様の名前・本文・会話 id は入れない）。
+export const MAP_TREE_NODES_TABLE = "map_tree_nodes";
+/** 表の列（DDL と同じ順・試験が migrate-schema の CREATE TABLE と突き合わせる） */
+export const MAP_TREE_NODES_COLS = [
+  "day", "origin", "key", "branch", "depth", "station", "scene", "ck", "act", "parent", "read_key", "thick",
+  "n", "convs", "advanced", "reached", "finished", "ap30", "ap30_n", "next_stations", "next_reply", "goal_act", "v", "map_fp", "is_current", "built_at",
+] as const;
+/** upsert の鍵（主の鍵と同じ） */
+export const MAP_TREE_NODES_CONFLICT = "day,origin,key";
+export type MapTreeNodeRecord = {
+  day: string; origin: MapTreeOrigin; key: string; branch: MapTreeBranch; depth: 1 | 2 | 3 | 4;
+  station: string; scene: string | null; ck: string | null; act: string | null; parent: string | null; read_key: string; thick: boolean;
+  n: number; convs: number; advanced: number; reached: number; finished: number; ap30: number; ap30_n: number;
+  next_stations: Record<string, [number, number, number]>; next_reply: Record<string, number>; goal_act: string | null;
+  v: string; map_fp: string | null; is_current: boolean; built_at: string;
+};
+/** 追客の枝の晩の json（W2 の書き手・頭は tree.json と同じ v・built_at・mapFp・thinN・thinConvs・nodes は MapTreeNode の配列） */
+export type MapTreeFollowup = { nodes: MapTreeNode[]; thinN: number; thinConvs: number; builtAt: string };
+/** 追客の枝の json を表に入れてよい古さ（同じ晩＝作って12時間の内） */
+export const MAP_TREE_FOLLOWUP_MAX_AGE_HOURS = 12;
+
+/**
+ * 追客の枝の晩の json を読む（純関数）。同じ版・同じ地図の指紋・作って12時間の内の時だけ。節は形が合って追客の枝（mapTreeBranchOf＝followup）の物だけ。
+ * 無い・読めない・合わない時は { why }（本線だけを表に入れて、書き手が訳を1行残す）
+ */
+export function mapTreeFollowupOf(text: string | null | undefined, o: { nowMs: number; mapFp: string | null }): MapTreeFollowup | { why: string } {
+  if (!text) return { why: "追客の枝の json が無い" };
+  let d: unknown;
+  try { d = JSON.parse(text); } catch { return { why: "追客の枝の json が読めない" }; }
+  const x = (d && typeof d === "object" && !Array.isArray(d) ? d : {}) as Record<string, unknown>;
+  if (x.v !== MAP_TREE_V) return { why: `版が違う（${String(x.v).slice(0, 20)}）` };
+  if ((typeof x.mapFp === "string" ? x.mapFp : null) !== o.mapFp) return { why: "地図の駅の指紋が違う" };
+  const builtAt = mapTreeBuiltAtOf(x);
+  if (!builtAt || !mapTreeFreshOf(builtAt, o.nowMs, MAP_TREE_FOLLOWUP_MAX_AGE_HOURS).fresh) return { why: "同じ晩に作った json でない" };
+  const thinN = Number(x.thinN), thinConvs = Number(x.thinConvs);
+  if (!Number.isFinite(thinN) || thinN < 1 || !Number.isFinite(thinConvs) || thinConvs < 1 || !Array.isArray(x.nodes)) return { why: "頭か節の形が違う" };
+  const nodes = (x.nodes as unknown[]).filter((n): n is MapTreeNode => mapTreeNodeOk(n) && mapTreeBranchOf(n) === "followup");
+  return { nodes, thinN, thinConvs, builtAt };
+}
+
+/**
+ * 表の行（純関数）: 本線の木の全部の節（厚いかの印つき）＋追客の枝の節（追客の枝でない節・本線と同じ鍵の節は捨てて数える）。
+ * day＝作った晩の JST の日・builtAt＝今晩の作った時刻（追客の枝の行も同じ組に入れる）
+ */
+export function mapTreeNodeRecordsOf(b: Pick<MapTreeBuild, "v" | "nodes" | "thinN" | "thinConvs" | "mapFp">, o: { day: string; builtAt: string; followup?: MapTreeFollowup | null }): { rows: MapTreeNodeRecord[]; followup: number; dropped: number } {
+  const seen = new Set<string>();
+  const rows: MapTreeNodeRecord[] = [];
+  const rec = (x: MapTreeNode, branch: MapTreeBranch, thin: MapTreeThin): MapTreeNodeRecord => ({
+    day: o.day, origin: x.origin, key: x.key, branch, depth: x.depth, station: x.station, scene: x.scene, ck: x.ck, act: x.act, parent: x.parent, read_key: x.readKey,
+    thick: mapTreeThick(x.n, x.convs, thin.thinN, thin.thinConvs), n: x.n, convs: x.convs, advanced: x.advanced, reached: x.reached, finished: x.finished,
+    ap30: x.ap30, ap30_n: x.ap30N, next_stations: x.next, next_reply: x.nextReply, goal_act: x.goalAct, v: b.v, map_fp: b.mapFp, is_current: true, built_at: o.builtAt,
+  });
+  for (const x of b.nodes) {
+    const k = `${x.origin}|${x.key}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    rows.push(rec(x, mapTreeBranchOf(x), b));
+  }
+  let followup = 0, dropped = 0;
+  for (const x of o.followup?.nodes ?? []) {
+    const k = `${x.origin}|${x.key}`;
+    if (mapTreeBranchOf(x) !== "followup" || seen.has(k)) { dropped++; continue; }
+    seen.add(k);
+    rows.push(rec(x, "followup", o.followup!));
+    followup++;
+  }
+  return { rows, followup, dropped };
+}
+
+type NodesRes = PromiseLike<{ error: { message: string; code?: string } | null }>;
+/** 表に書く口（本番は supabase-js・試験は作り物） */
+export type MapTreeNodesClient = {
+  from: (t: string) => {
+    select: (cols: string) => { limit: (n: number) => NodesRes };
+    upsert: (rows: unknown[], o: { onConflict: string }) => NodesRes;
+    update: (v: Record<string, unknown>) => { eq: (col: string, v: unknown) => { lt: (col: string, v: string) => NodesRes } };
+  };
+};
+/** 表が無い時の誤り（Postgres 42P01・PostgREST PGRST205・言葉）＝まだ当てていない */
+export const mapTreeNodesMissing = (e: { message: string; code?: string } | null | undefined): boolean =>
+  !!e && (e.code === "42P01" || e.code === "PGRST205" || /does not exist|could not find the table/i.test(e.message));
+
+/**
+ * 表に書く（表がある時だけ・無い時は書かずに skipped）。今晩の組を upsert し、前の組（is_current で built_at が今晩より前）は is_current=false にする（消さない）。
+ * 書けない時は投げる（黙って0にしない・aix-registry の書き手と同じ）
+ */
+export async function writeMapTreeNodes(sb: MapTreeNodesClient, rows: ReadonlyArray<MapTreeNodeRecord>, builtAt: string, chunk = 500): Promise<{ wrote: number; skipped?: string }> {
+  const probe = await sb.from(MAP_TREE_NODES_TABLE).select("day").limit(1);
+  if (probe.error) {
+    if (mapTreeNodesMissing(probe.error)) return { wrote: 0, skipped: "表 map_tree_nodes がまだ無い" };
+    throw new Error(`${MAP_TREE_NODES_TABLE} を読めない: ${probe.error.message}`);
+  }
+  for (let i = 0; i < rows.length; i += chunk) {
+    const { error } = await sb.from(MAP_TREE_NODES_TABLE).upsert(rows.slice(i, i + chunk) as unknown[], { onConflict: MAP_TREE_NODES_CONFLICT });
+    if (error) throw new Error(`${MAP_TREE_NODES_TABLE}: ${error.message}`);
+  }
+  const { error } = await sb.from(MAP_TREE_NODES_TABLE).update({ is_current: false }).eq("is_current", true).lt("built_at", builtAt);
+  if (error) throw new Error(`${MAP_TREE_NODES_TABLE} の前の組: ${error.message}`);
+  return { wrote: rows.length };
 }
