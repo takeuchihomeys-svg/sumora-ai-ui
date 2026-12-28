@@ -7,8 +7,8 @@
 import assert from "node:assert/strict";
 import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, mapTreeNamesOf, mapTreeSnapshotOf, mapTreeSnapshotFileOf, type MapTreeFitSample, type MapTreeRow,
   MAP_TREE_NODES_COLS, MAP_TREE_NODES_CONFLICT, MAP_TREE_NODES_TABLE, mapTreeFollowupOf, mapTreeNodeRecordsOf, mapTreeNodesMissing, writeMapTreeNodes, type MapTreeNodesClient, mapTreeRowKeysOf,
-  MAP_TREE_NODES_OPT_COLS, mapTreeNodesColMissing } from "../map-tree";
-import { MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_JOIN, MAP_TREE_V } from "../../../app/lib/map-tree-key";
+  MAP_TREE_NODES_OPT_COLS, mapTreeNodesColMissing, mapTreeByConvInOf } from "../map-tree";
+import { MAP_TREE_BY_CONV_IN_TABLE, MAP_TREE_FOLLOWUP_SCENE, MAP_TREE_JOIN, MAP_TREE_NODES_TABLE as KEY_NODES_TABLE, MAP_TREE_V, mapTreeDayOf } from "../../../app/lib/map-tree-key";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
@@ -308,7 +308,7 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
   assert.deepEqual([recs.followup, recs.dropped], [3, 2], "同じ鍵（1）と追客でない節（1）を捨てる");
   // 2026-12-28 #2003: 後から足す列（by_conv＝会話で数えた申込）も行に入る（列が無い晩は書き手が外す）。後から足す列は CREATE TABLE の列と重ならない
   for (const r of recs.rows) assert.deepEqual(Object.keys(r).sort(), [...MAP_TREE_NODES_COLS, ...MAP_TREE_NODES_OPT_COLS].sort());
-  assert.ok(MAP_TREE_NODES_OPT_COLS.every((c) => !(MAP_TREE_NODES_COLS as readonly string[]).includes(c) && !cols.includes(c)), "後から足す列は CREATE TABLE に無い（足すのは ADD COLUMN の1行）");
+  assert.ok(MAP_TREE_NODES_OPT_COLS.every((c) => !(MAP_TREE_NODES_COLS as readonly string[]).includes(c) && !(cols as readonly string[]).includes(c)), "後から足す列は CREATE TABLE に無い（足すのは ADD COLUMN の1行）");
   assert.deepEqual(recs.rows.find((r) => r.key === "pickup")!.by_conv, node(b, "pickup")!.byConv, "本線の節は会話で数えた申込をそのまま");
   assert.ok(recs.rows.filter((r) => r.branch === "followup").every((r) => r.by_conv === null), "追客の枝の json の節（会話で数えた申込が無い）は null");
   assert.ok(recs.rows.filter((r) => r.branch === "reply").length === b.nodes.length && recs.rows.filter((r) => r.branch === "followup").every((r) => r.scene === MAP_TREE_FOLLOWUP_SCENE));
@@ -392,4 +392,58 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
     && Object.entries(x.byConv.next).every(([k, v]) => v >= 1 && v <= (x.next[k]?.[2] ?? 0) && v <= (x.next[k]?.[1] ?? 0))), "自己点検: 会話で数えた申込は会話の数と番で数えた申込を超えない");
   const js = JSON.stringify(b.nodes);
   assert.ok(!js.includes("\"convSet\"") && !js.includes("reachedConv") && !js.includes("nextConv"), "数えの入れ物（会話の集合）は節に残さない");
+}
+// 2026-12-28 #2003（竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd）: 会話で数えた申込の列 by_conv（migrate-schema の ADD COLUMN の1行・当てるのは統括役）と、
+//   列に書けた晩だけ quality_daily の detail の節から外して印を置く（正本は列の1つ）。列が無い晩（DDL の前）・表が無い・表に書けない晩は今まで通り
+{
+  const src = readFileSync(join(__dirname, "..", "..", "..", "app", "api", "migrate-schema", "route.ts"), "utf8");
+  const iT = src.indexOf(`CREATE TABLE IF NOT EXISTS ${MAP_TREE_NODES_TABLE} (`);
+  for (const c of MAP_TREE_NODES_OPT_COLS) {
+    const line = `ALTER TABLE ${MAP_TREE_NODES_TABLE} ADD COLUMN IF NOT EXISTS ${c} JSONB;`;
+    assert.ok(src.includes(line) && src.indexOf(line) > iT, `migrate-schema に後から足す列の1行（表の後）: ${c}`);
+  }
+  assert.ok(src.lastIndexOf("SELECT pg_notify('pgrst', 'reload schema');") > src.indexOf(`ADD COLUMN IF NOT EXISTS by_conv`), "列を足した後にスキーマの読み直し");
+  assert.equal(MAP_TREE_NODES_TABLE, KEY_NODES_TABLE, "表の名の正本は map-tree-key（読み手と同じ物）");
+  // 置き場の決め: 表に書けて列もある晩だけ列
+  assert.equal(mapTreeByConvInOf({ wrote: 12 }), MAP_TREE_BY_CONV_IN_TABLE);
+  assert.equal(mapTreeByConvInOf({ wrote: 12, noCols: ["by_conv"] }), undefined, "列が無い晩（DDL の前）は detail の節");
+  assert.equal(mapTreeByConvInOf({ wrote: 0, skipped: "表 map_tree_nodes がまだ無い" }), undefined, "表が無い晩は detail の節");
+  assert.equal(mapTreeByConvInOf(null), undefined, "表に書けなかった晩は detail の節");
+  assert.equal(mapTreeByConvInOf({ wrote: 0 }), undefined, "1節も書いていない晩は detail の節");
+  // quality_daily の1行: 列の晩は節から外して印・それ以外は今まで通り（印なし・節に byConv）
+  const rows = Array.from({ length: 6 }, (_, k) => R({ conv: `cv-q${k}`, later: k < 4 ? ["proposing"] : [], stage: k < 2 ? "applied" : "open" }));
+  const b = buildMapTree(rows, { thinN: 5, thinConvs: 3, mapFp: "fx" });
+  const BUILT = "2026-12-28T14:00:00.000Z";
+  const old = mapTreeQualityRow(b, "2026-12-28", BUILT);
+  const same = mapTreeQualityRow(b, "2026-12-28", BUILT, { byConvIn: undefined });
+  const moved = mapTreeQualityRow(b, "2026-12-28", BUILT, { byConvIn: MAP_TREE_BY_CONV_IN_TABLE });
+  assert.deepEqual(same, old, "印を渡さない晩は今までと同じ1行");
+  const oldNodes = old.detail.nodes as MapTreeNode[], movedNodes = moved.detail.nodes as MapTreeNode[];
+  assert.ok(oldNodes.length > 0 && oldNodes.every((x) => !!x.byConv) && !("byConvIn" in old.detail), "今まで: 節に byConv・印なし");
+  assert.equal(moved.detail.byConvIn, MAP_TREE_BY_CONV_IN_TABLE);
+  assert.ok(movedNodes.every((x) => x.byConv === undefined), "列の晩: 節から外す");
+  assert.deepEqual(movedNodes, oldNodes.map(({ byConv: _b, ...x }) => x), "外すのは byConv だけ（ほかの数は同じ）");
+  const { nodes: _n1, byConvIn: _i1, ...headMoved } = moved.detail as Record<string, unknown>;
+  const { nodes: _n2, ...headOld } = old.detail as Record<string, unknown>;
+  assert.deepEqual(headMoved, headOld, "頭（版・時刻・数）は同じ");
+  assert.ok(JSON.stringify(moved.detail).length < JSON.stringify(old.detail).length);
+  // 表の1組の日＝作った時刻の JST の日（書き手と読み手が同じ物）
+  assert.equal(mapTreeDayOf("2026-12-28T14:00:00.000Z"), "2026-12-28");
+  assert.equal(mapTreeDayOf("2026-12-28T15:30:00.000Z"), "2026-12-29", "UTC 15時を過ぎたら JST の次の日");
+  assert.equal(mapTreeDayOf("2026-12-28T15:30:00.000+00:00"), "2026-12-29", "表の時刻の書き方でも同じ日");
+  assert.equal(mapTreeDayOf("x"), null);
+  // 書き手の順（構造）: 表を先に書いて置き場を決め、その印で quality_daily の1行を作る・表に書けない時は1行を書いてから投げる・日は mapTreeDayOf
+  const SRC = readFileSync(join(__dirname, "..", "..", "map-tree-build.ts"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  const fnAt = SRC.indexOf("async function writeMapTree(");
+  const body = SRC.slice(fnAt, SRC.indexOf("\n}", fnAt));
+  const at = (re: RegExp) => { const m = re.exec(body); assert.ok(m, `書き手に ${re}`); return m!.index; };
+  const iDay = at(/const day = mapTreeDayOf\(builtAt\)/);
+  const iNodes = at(/await writeMapTreeNodes\(/);
+  const iIn = at(/const byConvIn = mapTreeByConvInOf\(w\)/);
+  const iRow = at(/mapTreeQualityRow\(b, day, builtAt, \{ byConvIn \}\)/);
+  const iUp = at(/from\("quality_daily"\)\.upsert\(row,/);
+  const iThrow = at(/if \(tableErr \|\| !w\) throw/);
+  assert.ok(iDay < iNodes && iNodes < iIn && iIn < iRow && iRow < iUp && iUp < iThrow, "日 → 表 → 置き場 → 1行 → quality_daily → 表の失敗を投げる の順");
+  assert.ok(/try \{ w = await writeMapTreeNodes\(/.test(body) && /catch \(e\) \{ tableErr = e; \}/.test(body), "表の失敗は受け止めて1行を先に書く");
+  assert.equal((body.match(/mapTreeQualityRow\(/g) ?? []).length, 1, "quality_daily の1行は1か所で作る");
 }

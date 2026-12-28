@@ -6751,6 +6751,10 @@ CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_current ON map_tree_nodes(station,
 CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_key_day ON map_tree_nodes(key, day DESC);
 ALTER TABLE map_tree_nodes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON map_tree_nodes FROM anon, authenticated;
+-- 2026-12-28 作業員W1（台帳 #2003・柱5・竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd・当てるのは統括役）: 会話で数えた申込（逆算の道の「申込まで N会話」）。
+--   形は {"reached": 節の会話のうち申込まで行った会話, "next": {次の駅: その枝を通って申込まで行った会話}}（scripts/lib/map-tree.ts の MapTreeByConv・数だけ）。
+--   NULL＝会話で数えていない節（追客の枝・列を足す前の晩）。書き手は writeMapTreeNodes の1か所（列が無い晩は外して書く）・読み手は app/lib/map-tree-server.ts。
+ALTER TABLE map_tree_nodes ADD COLUMN IF NOT EXISTS by_conv JSONB;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

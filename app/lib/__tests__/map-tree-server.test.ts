@@ -4,9 +4,9 @@
 //   先に始めた読み（warm）を地図の文の所（now）が待つ＝読みは1回／写しの木は今の地図の駅で読める（地図を変えたら作り直す）・問題の会話を除いている・会話 id が無い
 import assert from "node:assert/strict";
 import { MAP_TREE_SNAPSHOT } from "../map-tree-snapshot";
-import { MAP_TREE_METRIC, MAP_TREE_V } from "../map-tree-key";
+import { MAP_TREE_BY_CONV_IN_TABLE, MAP_TREE_METRIC, MAP_TREE_NODES_TABLE, MAP_TREE_V } from "../map-tree-key";
 import { mapTreeOf } from "../map-tree-read";
-import { MAP_TREE_CACHE_NG_MS, MAP_TREE_CACHE_OK_MS, MAP_TREE_TIMEOUT_MS, mapTreeExamRun, mapTreeNow, mapTreeUsed, mapTreeWarm, resetMapTreeCache, type MapTreeClient } from "../map-tree-server";
+import { MAP_TREE_BY_CONV_ROWS_MAX, MAP_TREE_CACHE_NG_MS, MAP_TREE_CACHE_OK_MS, MAP_TREE_TIMEOUT_MS, mapTreeExamRun, mapTreeNow, mapTreeUsed, mapTreeWarm, resetMapTreeCache, type MapTreeClient } from "../map-tree-server";
 import { STATION_EXPECT_CACHE_NG_MS, STATION_EXPECT_CACHE_OK_MS, STATION_EXPECT_TIMEOUT_MS, stationExpectMapFpNow } from "../station-expect-server";
 import { BRAIN_CLOCKS } from "../brain-clocks";
 
@@ -36,6 +36,30 @@ const goodTree = (builtMs: number) => ({
   nodes: [node("pickup", 1, null), node("pickup:cost", 2, "pickup"), node("pickup:cost > question", 3, "pickup:cost"), node("pickup:cost > question > reply:answer", 4, "pickup:cost > question")],
 });
 const ON = { MAP_TREE_LINE: "on" };
+/** 作り物の口（表ごとに別の答え）: 2026-12-28 #2003 の列 by_conv の読み */
+type Res2 = { data: unknown[] | null; error: { message: string; code?: string } | null };
+type Chain2 = PromiseLike<Res2> & { select(c: string): Chain2; eq(c: string, v: unknown): Chain2; order(c: string, o: { ascending: boolean }): Chain2; limit(n: number): Chain2 };
+function mkClient2(res: Record<string, () => Promise<Res2>>): { calls: string[]; client: MapTreeClient } {
+  const calls: string[] = [];
+  const client = { from: (t: string): Chain2 => {
+    calls.push(`from:${t}`);
+    const chain: Chain2 = {
+      select(c: string): Chain2 { calls.push(`select:${c}`); return chain; },
+      eq(c: string, v: unknown): Chain2 { calls.push(`eq:${c}=${String(v)}`); return chain; },
+      order(c: string, o: { ascending: boolean }): Chain2 { calls.push(`order:${c}:${o.ascending}`); return chain; },
+      limit(n: number): Chain2 { calls.push(`limit:${n}`); return chain; },
+      then<A = Res2, B = never>(a?: ((v: Res2) => A | PromiseLike<A>) | null, b?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
+        const f: () => Promise<Res2> = res[t] ?? (async () => ({ data: null, error: { message: "no table" } }));
+        return f().then(a, b);
+      },
+    };
+    return chain;
+  } } as unknown as MapTreeClient;
+  return { calls, client };
+}
+/** 列に移した晩の木（節に byConv なし・印あり）と、同じ組の列の行 */
+const movedTree = (builtMs: number) => ({ ...goodTree(builtMs), byConvIn: MAP_TREE_BY_CONV_IN_TABLE });
+const colRows = (builtMs: number, at = new Date(builtMs).toISOString().replace(".000Z", "+00:00")) => goodTree(builtMs).nodes.map((x, i) => ({ key: x.key, built_at: at, by_conv: { reached: i + 1, next: { proposing: 1 } } }));
 
 async function main() {
   // 試験の回の決まり（#1964 と同じ）・時間と置き時間も #1964 と同じ
@@ -162,6 +186,58 @@ async function main() {
     release({ data: [{ detail: goodTree(T0 - 60_000) }], error: null });
     const r = await p;
     assert.ok(r && r.ok && calls.from === 1, "now は始めた読みを待つ（読みは1回）");
+  }
+  // 2026-12-28 #2003: 会話で数えた申込が表の列にある晩（印 byConvIn）だけ、同じ組（その日・本人・厚い節）の列を読んで節に付ける。印が無い晩は表を読まない（上の「1行だけ読む」）
+  {
+    resetMapTreeCache();
+    let now = T0;
+    const built = T0 - 3_600_000;
+    const { calls, client } = mkClient2({
+      quality_daily: async () => ({ data: [{ detail: movedTree(built) }], error: null }),
+      [MAP_TREE_NODES_TABLE]: async () => ({ data: colRows(built), error: null }),
+    });
+    const r = await mapTreeNow({ env: ON, client, nowMs: () => now });
+    assert.ok(r && r.ok && r.tree && r.byConv === "table", "列から付けた");
+    assert.deepEqual([...r!.tree!.nodes.values()].map((x) => x.byConv?.reached), [1, 2, 3, 4], "同じ鍵の節に付く");
+    const day = new Date(built + 9 * 3_600_000).toISOString().slice(0, 10);
+    assert.deepEqual(calls.slice(6), [`from:${MAP_TREE_NODES_TABLE}`, "select:key, built_at, by_conv", `eq:day=${day}`, "eq:origin=takeuchi", "eq:thick=true", `limit:${MAP_TREE_BY_CONV_ROWS_MAX}`], "同じ組の要る列だけ・厚い節だけ");
+    assert.ok(MAP_TREE_BY_CONV_ROWS_MAX < 1000, "1回で読める行の内（頁なしで読む）");
+    now = T0 + MAP_TREE_CACHE_OK_MS - 60_000;
+    const r2 = await mapTreeNow({ env: ON, client, nowMs: () => now });
+    assert.ok(r2 && r2.cached && r2.byConv === "table" && calls.filter((c) => c.startsWith("from:")).length === 2, "30分は置いた答え（表も読まない）");
+  }
+  // 列が読めない（列がまだ無い・誤り）・別の組しか無い・時間が足りない: 木は返す（会話の数なし＝番の数に戻る）・5分だけ置く
+  {
+    const built = T0 - 3_600_000;
+    for (const [why, nodesRes] of [
+      ["列が無い", async () => ({ data: null, error: { message: "column map_tree_nodes.by_conv does not exist", code: "42703" } })],
+      ["別の組", async () => ({ data: colRows(built, "2026-12-27T13:00:00+00:00"), error: null })],
+      ["行が無い", async () => ({ data: [], error: null })],
+      ["投げる", async () => { throw new Error("boom"); }],
+    ] as const) {
+      resetMapTreeCache();
+      let now = T0;
+      const { calls, client } = mkClient2({ quality_daily: async () => ({ data: [{ detail: movedTree(built) }], error: null }), [MAP_TREE_NODES_TABLE]: nodesRes });
+      const r = await mapTreeNow({ env: ON, client, nowMs: () => now });
+      assert.ok(r && r.ok && r.tree && r.tree.nodes.size === 4 && r.byConv === "none", `${why}: 木は返す`);
+      assert.ok([...r!.tree!.nodes.values()].every((x) => x.byConv === undefined), `${why}: 会話の数なし`);
+      now = T0 + MAP_TREE_CACHE_NG_MS - 1000;
+      await mapTreeNow({ env: ON, client, nowMs: () => now });
+      assert.equal(calls.filter((c) => c === "from:quality_daily").length, 1, `${why}: 5分の内は置いた答え`);
+      now = T0 + MAP_TREE_CACHE_NG_MS + 1000;
+      await mapTreeNow({ env: ON, client, nowMs: () => now });
+      assert.equal(calls.filter((c) => c === "from:quality_daily").length, 2, `${why}: 5分を過ぎたら読み直す`);
+    }
+    // 列の読みが遅い: 木の読みの上限の内で切って木を返す（木ごと時間切れにしない）
+    resetMapTreeCache();
+    const { client } = mkClient2({
+      quality_daily: async () => ({ data: [{ detail: movedTree(built) }], error: null }),
+      [MAP_TREE_NODES_TABLE]: () => new Promise<Res2>(() => undefined),
+    });
+    const t0 = Date.now();
+    const r = await mapTreeNow({ env: ON, client, nowMs: () => T0, timeoutMs: 400 });
+    assert.ok(r && r.ok && r.tree && !r.timeout && r.byConv === "none", "列が遅くても木は返す");
+    assert.ok(Date.now() - t0 < 1000, "上限の内で切る");
   }
   // 時計の正本に読みの時計が1行・上限の秒が同じ
   {

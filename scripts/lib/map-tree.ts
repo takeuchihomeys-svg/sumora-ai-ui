@@ -26,7 +26,7 @@ import { MAIN_ROUTE, ROUTE_NODES } from "../../app/lib/apply-route-map";
 import {
   mapSceneOf, mapTreeActOf, mapTreeBranchOf, mapTreeBuiltAtOf, mapTreeFreshOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
   MAP_TREE_APPLY, MAP_TREE_END, MAP_TREE_END_JA, MAP_TREE_LEVELS, MAP_TREE_MAX_STEPS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_REPLY_OPEN,
-  MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
+  MAP_TREE_BY_CONV_IN_TABLE, MAP_TREE_NODES_TABLE, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
   type MapTreeBestPath, type MapTreeBranch, type MapTreeByConv, type MapTreeNode, type MapTreeOrigin,
 } from "../../app/lib/map-tree-key";
 import { mapTreeNodeOk } from "../../app/lib/map-tree-read";
@@ -425,16 +425,31 @@ export function mapTreeLinesOf(b: MapTreeBuild): string[] {
   ];
 }
 
-/** quality_daily の1行（value＝厚い節の割合・n＝木に入った番・detail＝数と厚い節だけ）。DB の表 map_tree_nodes ができたら、書き手（map-tree-build）が表へも書く */
-export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string): { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> } {
+/**
+ * quality_daily の1行（value＝厚い節の割合・n＝木に入った番・detail＝数と厚い節だけ）。書き手（map-tree-build）は表 map_tree_nodes へも書く。
+ * byConvIn（2026-12-28 #2003・竹内さんの OK〔問い 5a11a98c・KB 008d55cd〕）: 表の列 by_conv に今晩の組を書けた時だけ MAP_TREE_BY_CONV_IN_TABLE を渡す
+ *   ＝detail の節から会話で数えた申込（byConv）を外し、印 byConvIn を置く（正本は列の1つ・読む側 map-tree-server が列から付ける）。渡さない晩は今まで通り（節に byConv・印なし）
+ */
+export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string, o: { byConvIn?: typeof MAP_TREE_BY_CONV_IN_TABLE } = {}): { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> } {
   const all = b.depth.reduce((s, x) => s + x.nodes, 0), thick = b.depth.reduce((s, x) => s + x.thick, 0);
+  const inTable = o.byConvIn === MAP_TREE_BY_CONV_IN_TABLE;
+  const nodes = b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs));
   return {
     day, metric: MAP_TREE_METRIC, scope: "all", value: pct(thick, all), n: b.fill.placed, source: "map-tree-build",
     detail: {
       v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
-      nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
+      nodes: inTable ? nodes.map(({ byConv: _byConv, ...x }) => x) : nodes,
+      ...(inTable ? { byConvIn: MAP_TREE_BY_CONV_IN_TABLE } : {}),
     },
   };
+}
+
+/**
+ * 会話で数えた申込の置き場（純関数・2026-12-28 #2003）: 表に今晩の組を書けて（表がある・書けた）、列 by_conv もあった晩だけ表の列（MAP_TREE_BY_CONV_IN_TABLE）。
+ * 表が無い・列がまだ無い（DDL の前）・表に書けなかった（w が null）晩は undefined＝今まで通り detail の節に入れる
+ */
+export function mapTreeByConvInOf(w: { wrote: number; skipped?: string; noCols?: string[] } | null): typeof MAP_TREE_BY_CONV_IN_TABLE | undefined {
+  return w && !w.skipped && w.wrote > 0 && !(w.noCols ?? []).includes("by_conv") ? MAP_TREE_BY_CONV_IN_TABLE : undefined;
 }
 
 /**
@@ -469,7 +484,8 @@ export function mapTreeSnapshotFileOf(snap: Record<string, unknown>): string {
 //   1節1行・日ごとに1組（day＝作った晩の JST の日）＝節ごとの数と履歴。一番新しい組が is_current（古い組は false にするだけ＝消さない）。
 //   枝 branch: reply＝本線（この木）・followup＝お客様が黙った時の追客の枝（W2 #2002 (a) の晩の json <exam-cache>/map-tree/followup.json を同じ書き手が入れる
 //   ＝表の書き手は1か所・W2 と 12/28 14時台に1通で合わせた形）。数だけ（お客様の名前・本文・会話 id は入れない）。
-export const MAP_TREE_NODES_TABLE = "map_tree_nodes";
+// 表の名の正本は app/lib/map-tree-key（読み手 map-tree-server と同じ物・2026-12-28 #2003 で移した）
+export { MAP_TREE_NODES_TABLE };
 /** 表の列（DDL と同じ順・試験が migrate-schema の CREATE TABLE と突き合わせる） */
 export const MAP_TREE_NODES_COLS = [
   "day", "origin", "key", "branch", "depth", "station", "scene", "ck", "act", "parent", "read_key", "thick",
@@ -478,9 +494,10 @@ export const MAP_TREE_NODES_COLS = [
 /**
  * 後から足す列（2026-12-28 作業員W1 #2003・統括役 12/28 16時台「答えが来るまでは、会話ごとの申込の数を表の列にせず、晩の json と quality_daily の detail に置いて作ってください。
  *   答えが「足す」なら、migrate-schema に ADD COLUMN IF NOT EXISTS の1行を足すだけで済む形にしておいてください」）:
- *   by_conv＝会話で数えた申込（MapTreeNode.byConv）。足す時の1行（当てるのは統括役・竹内さんの OK の後）:
+ *   by_conv＝会話で数えた申込（MapTreeNode.byConv）。竹内さんの OK（問い 5a11a98c「足す（オススメ）」・KB 008d55cd）で migrate-schema に1行を足した（当てるのは統括役）:
  *     ALTER TABLE map_tree_nodes ADD COLUMN IF NOT EXISTS by_conv JSONB;  -- 会話で数えた申込（reached＝節の会話のうち申込まで行った会話・next＝次の駅ごと）
- *   書き手（writeMapTreeNodes）は列があるかを毎晩確かめ、無い晩は行からこの列を外して書く＝列を足した晩から書く（他の直しは要らない）
+ *   書き手（writeMapTreeNodes）は列があるかを毎晩確かめ、無い晩は行からこの列を外して書く＝列を足した晩から書く。
+ *   列に書けた晩は quality_daily の detail の節から外す（mapTreeByConvInOf → mapTreeQualityRow の byConvIn・読む側は map-tree-server が列から付ける）
  */
 export const MAP_TREE_NODES_OPT_COLS = ["by_conv"] as const;
 /** upsert の鍵（主の鍵と同じ） */

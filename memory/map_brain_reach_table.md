@@ -346,6 +346,8 @@ on の前に要る物:
 統括役 12/28 16時台の答えのとおり（私の要約）: スイッチ名は MAP_TREE_ROUTES_LINE（既定 off）・つなぐのは route-map-extras の1行だけ・brain-core は触らない・
 物差しは quality_daily `route:map_tree_routes` で晩の鎖の地図の木の後・map_tree_nodes の列は竹内さんの答え待ち（それまで会話ごとの数は晩の json と quality_daily の detail に置く）。
 
+**12/28 18時台の追記（竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd）**: 列 `by_conv JSONB` を migrate-schema に1行（当てるのは統括役）。書き手は表を quality_daily より先に書き、列に今晩の組を書けた晩だけ detail の節から `byConv` を外して印 `byConvIn: "map_tree_nodes"` を置く。読み手（map-tree-server）は印のある晩だけ同じ組（その日・本人・厚い節・作った時刻が同じ）の列を、木の読みの残りの時間（1.5秒の内）で読んで節に付ける。列がまだ無い・表に書けない・読めない晩は今まで通り（detail の節の物か、番の数に戻る）。逆算の道の1行は置き場が変わっても同じ（試験で確かめた）。晩の json と試験の写しは木を丸ごと持つ写しなので節に入れたまま。
+
 | 所 | 中身 |
 |---|---|
 | 道を並べる | app/lib/map-tree-routes.ts の mapTreeRoutesAt。今の番から1手先の駅を k=3 通り（木の今の節の一番多い次の駅＝木の1つ目〔駅より細かい節の時だけ〕＋駅の段の次の駅で埋める・同じ駅は1つ・終わり〔失注・止まり・まだ〕は道にしない・申込は1手の道）。その先は網の一番太い道（mapTreeBestFrom）で申込まで |

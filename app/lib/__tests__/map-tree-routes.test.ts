@@ -9,9 +9,9 @@
 //   案2＝道ごとに1手先の駅の次に一番多い駅（then・終わりは除く・申込の道と節の無い駅は無し）・網の道の2手目と同じ駅なら1行に書かない・縮める時は一番先に外す／
 //   apply・then を false にすると 9ef1c3ace の道と同じ
 import assert from "node:assert/strict";
-import { buildMapTree, mapTreeQualityRow, type MapTreeRow } from "../../../scripts/lib/map-tree";
-import { MAP_TREE_APPLY } from "../map-tree-key";
-import { mapTreeOf, type MapTreeNames, type MapTreeRead } from "../map-tree-read";
+import { buildMapTree, mapTreeNodeRecordsOf, mapTreeQualityRow, type MapTreeRow } from "../../../scripts/lib/map-tree";
+import { MAP_TREE_APPLY, MAP_TREE_BY_CONV_IN_TABLE } from "../map-tree-key";
+import { mapTreeOf, mapTreeWithByConvRows, type MapTreeNames, type MapTreeRead } from "../map-tree-read";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -310,4 +310,32 @@ const brief = (r: MapTreeRoutes | null) => r && r.routes.map((x) => [x.via, x.sr
   assert.equal(JSON.stringify(all).includes("cv-"), false);
 }
 
+// 2026-12-28 #2003（竹内さんの OK 問い 5a11a98c・KB 008d55cd）: 会話で数えた申込を表の列 by_conv に移した晩も、列から付けた木の道と1行は detail の節の木と同じ
+//   （移しても逆算の道は1字も変わらない）。列の行は同じ組（作った時刻が同じ・時刻の書き方は表の +00:00 でも同じ）・形の合う物だけ。付けない木は番の数に戻る
+{
+  const moved = mapTreeQualityRow(b, "2026-12-28", BUILT, { byConvIn: MAP_TREE_BY_CONV_IN_TABLE }).detail;
+  const tm = mapTreeOf(moved, { nowMs: NOW, mapFp: FP })!;
+  assert.ok(tm && tm.byConvIn === MAP_TREE_BY_CONV_IN_TABLE && [...tm.nodes.values()].every((x) => x.byConv === undefined), "印を読み・節に byConv が無い");
+  assert.equal("byConvIn" in t, false, "印の無い木（今まで）には付けない");
+  const pgTime = BUILT.replace(".000Z", "+00:00");
+  const recs = mapTreeNodeRecordsOf(b, { day: "2026-12-28", builtAt: BUILT }).rows.map((r) => ({ key: r.key, built_at: pgTime, by_conv: r.by_conv }));
+  const w = mapTreeWithByConvRows(tm, recs);
+  assert.equal(w.attached, t.nodes.size, "厚い節の全部に付く");
+  const ats = [...t.nodes.values()].filter((x) => x.depth <= 3).map((x) => ({ station: x.station, scene: x.scene ?? undefined, ck: x.ck ?? undefined }));
+  const lineOf = (tr: MapTreeRead) => ats.map((at) => mapTreeRoutesLineOf(tr, mapTreeRoutesAt(tr, at), { names: NAMES })?.line ?? null);
+  assert.ok(lineOf(t).some((l) => l !== null && /申込まで \d+会話/.test(l)), "前提: 会話で数えた申込（申込まで N会話）が1行に出ている");
+  assert.deepEqual(lineOf(w.tree), lineOf(t), "列から付けた木の1行は detail の節の木と同じ");
+  assert.deepEqual(ats.map((at) => brief(mapTreeRoutesAt(w.tree, at))), ats.map((at) => brief(mapTreeRoutesAt(t, at))), "道も同じ");
+  assert.ok(lineOf(tm).every((l) => l === null || !/申込まで \d+会話/.test(l)) && lineOf(tm).some((l) => l !== null && /申込まで \d+番/.test(l)), "付けない木は会話の数が無い（申込まで N番＝番の数に戻る）");
+  assert.ok(lineOf(tm).every((l, i) => (l === null) === (lineOf(t)[i] === null)), "付けなくても1行が出る番は同じ（落ちない）");
+  // 合わない行は付けない: 別の組（作った時刻が違う）・形の違う by_conv・NULL（追客の枝）・鍵の無い行
+  assert.equal(mapTreeWithByConvRows(tm, recs.map((r) => ({ ...r, built_at: "2026-12-27T13:00:00+00:00" }))).attached, 0, "別の晩の組は付けない");
+  const bad = [{ ...recs[0], by_conv: { reached: "1", next: {} } }, { ...recs[1], by_conv: null }, { built_at: pgTime, by_conv: recs[2].by_conv }, "x", null];
+  assert.equal(mapTreeWithByConvRows(tm, bad).attached, 0, "形の違う行は付けない");
+  assert.equal(mapTreeWithByConvRows(tm, null).tree, tm, "行が無ければ元の木のまま");
+  const one = mapTreeWithByConvRows(tm, [recs[0]]);
+  assert.equal(one.attached, 1);
+  assert.equal(one.tree.nodes.get(recs[0].key)?.byConv?.reached, (recs[0].by_conv as { reached: number }).reached);
+  assert.equal(tm.nodes.get(recs[0].key)?.byConv, undefined, "元の木は書き換えない");
+}
 console.log("map-tree-routes: ok");
