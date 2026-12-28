@@ -117,6 +117,9 @@ export type MapTreeNode = {
   readKey: string;
 };
 
+/** 申込への一番太い道（駅の網の厚い枝の割合の積・path は駅から申込まで・木を組む scripts/lib/map-tree.mapTreeNetworkOf と読む map-tree-read が同じ型） */
+export type MapTreeBestPath = { from: string; path: string[]; steps: number; p: number };
+
 /** 2段目の値（場面・other と空は場面なし） */
 export function mapTreeSceneOf(scene: unknown): string {
   return mapSceneOf(scene) ?? MAP_TREE_NO_SCENE;

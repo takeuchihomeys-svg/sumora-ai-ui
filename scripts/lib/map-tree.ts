@@ -24,7 +24,7 @@ import {
   mapSceneOf, mapTreeKeysOf, mapTreeSceneOf, mapTreeThick,
   MAP_TREE_APPLY, MAP_TREE_END, MAP_TREE_END_JA, MAP_TREE_LEVELS, MAP_TREE_MAX_STEPS, MAP_TREE_METRIC, MAP_TREE_NO_KIND, MAP_TREE_REPLY_OPEN,
   MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N, MAP_TREE_V,
-  type MapTreeNode, type MapTreeOrigin,
+  type MapTreeBestPath, type MapTreeNode, type MapTreeOrigin,
 } from "../../app/lib/map-tree-key";
 import { mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
 import { MAP_FINISHED, MAP_REACHED } from "./map-check";
@@ -78,7 +78,7 @@ export type MapTreeNetwork = {
   reach: Record<string, { chain: number; actual: number | null; n: number }>;
   leaves: { thick: number; reachApply: number; stepsMedian: number | null; stepsMax: number };
 };
-export type MapTreeBestPath = { from: string; path: string[]; steps: number; p: number };
+export type { MapTreeBestPath };
 export type MapTreeHit = { n: number; hit: number; pct: number | null; noPred: number };
 export type MapTreeFit = {
   next1: Record<string, MapTreeHit>;
@@ -87,6 +87,8 @@ export type MapTreeFit = {
 };
 export type MapTreeBuild = {
   v: string; thinN: number; thinConvs: number; mapVersion: string | null;
+  /** 地図の駅の指紋（station-expect.stationExpectMapFpOf・駅の id と名前と本線）。読む側（app/lib/map-tree-read.mapTreeOf）は今の地図と違えば読まない（#1964 と同じ） */
+  mapFp: string | null;
   record: { from: string | null; to: string | null; rows: number; convs: number };
   fill: MapTreeFill; depth: MapTreeDepthFill[]; nodes: MapTreeNode[]; network: MapTreeNetwork; fit: MapTreeFit;
 };
@@ -124,8 +126,8 @@ const topOf = (m: Map<string, number>): string | null => {
   return best;
 };
 
-/** 木を組む（純関数）。thinN・thinConvs＝薄い節の線（番・会話）・nodes＝地図の駅（既定 ROUTE_NODES） */
-export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; thinConvs?: number; mapVersion?: string | null; nodes?: Readonly<Record<string, unknown>> } = {}): MapTreeBuild {
+/** 木を組む（純関数）。thinN・thinConvs＝薄い節の線（番・会話）・nodes＝地図の駅（既定 ROUTE_NODES）・mapFp＝地図の駅の指紋（書き手が今の地図から入れる） */
+export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; thinConvs?: number; mapVersion?: string | null; mapFp?: string | null; nodes?: Readonly<Record<string, unknown>> } = {}): MapTreeBuild {
   const th: MapTreeThin = { thinN: o.thinN ?? THIN.thinN, thinConvs: o.thinConvs ?? THIN.thinConvs };
   const fill: MapTreeFill = { rows: rows.length, afterApply: 0, applicable: 0, noStation: 0, noStationUnlinked: 0, unknownStation: 0, placed: 0, noScene: 0, noKind: 0, noAct: 0, actNoise: 0, aixTurns: 0, aixNoType: 0, linked: 0 };
   const acc = new Map<string, Acc>();
@@ -206,7 +208,7 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     };
   });
   return {
-    v: MAP_TREE_V, thinN: th.thinN, thinConvs: th.thinConvs, mapVersion: o.mapVersion ?? null,
+    v: MAP_TREE_V, thinN: th.thinN, thinConvs: th.thinConvs, mapVersion: o.mapVersion ?? null, mapFp: o.mapFp ?? null,
     record: { from: Number.isFinite(fromMs) ? ymd(fromMs) : null, to: Number.isFinite(toMs) ? ymd(toMs) : null, rows: rows.length, convs: convs.size },
     fill, depth, nodes,
     network: mapTreeNetworkOf(nodes, th),
@@ -401,7 +403,7 @@ export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string)
   return {
     day, metric: MAP_TREE_METRIC, scope: "all", value: pct(thick, all), n: b.fill.placed, source: "map-tree-build",
     detail: {
-      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
+      v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
       nodes: b.nodes.filter((x) => mapTreeThick(x.n, x.convs, b.thinN, b.thinConvs)),
     },
   };

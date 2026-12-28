@@ -21,6 +21,8 @@ import { turnKeyMs } from "./lib/rag-vector-compare";
 import { labelNoiseOf, type OutcomeTurn } from "./lib/turn-outcomes";
 import { buildMapTree, mapTreeLinesOf, mapTreeQualityRow, type MapTreeBuild, type MapTreeRow } from "./lib/map-tree";
 import { MAP_TREE_ACT_NOISE, MAP_TREE_METRIC, MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
+import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
+import { stationExpectMapFpOf } from "../app/lib/station-expect";
 import { nightWriteOk } from "./station-expect-build";
 
 /** 表の要る列（本文・situation・situation_v2・埋め込みは読まない） */
@@ -121,7 +123,10 @@ async function main(): Promise<void> {
   }
   const thinConvs = Number(arg("thin-convs", String(MAP_TREE_THIN_CONVS)));
   const { rows, link } = mapTreeRowsOf(table, turns);
-  const b = buildMapTree(rows, { thinN: MAP_TREE_THIN_N, thinConvs: Number.isFinite(thinConvs) && thinConvs >= 1 ? thinConvs : MAP_TREE_THIN_CONVS, mapVersion: mapVersionOf(table, summary.mapVersion ?? null) });
+  const b = buildMapTree(rows, {
+    thinN: MAP_TREE_THIN_N, thinConvs: Number.isFinite(thinConvs) && thinConvs >= 1 ? thinConvs : MAP_TREE_THIN_CONVS,
+    mapVersion: mapVersionOf(table, summary.mapVersion ?? null), mapFp: stationExpectMapFpOf(ROUTE_NODES, MAIN_ROUTE),
+  });
   const builtAt = new Date(nowMs).toISOString();
   const src = { rows: rowsPath ? "file" : "db", writer: "takeuchi", record_at: summary.at ?? null, turns: turns.length, link };
   if (!has("quiet")) {
