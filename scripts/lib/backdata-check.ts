@@ -73,6 +73,7 @@ import { DIGEST_SINCE, GRASP_DICT_VERSION } from "../../app/lib/grasp-dictionary
 import { pressCheckPasses, type NowButtonSummary, type PressCheck } from "../../app/lib/now-button";
 import { DEVICE_WRITER_SOURCES } from "./guide-measure";
 import { WRITER_LABEL_MISSING, WRITER_LABEL_OTHER } from "../../app/lib/conductor-turn-vectors";
+import { turnRowKindOf, type A3Kind } from "./turn-row-kind";
 
 export const BACKDATA_CHECK_SOURCE = "audit-backdata-daily";
 /** 点検する列（埋めた列。grasp は 12/26 02時台に BACKDATA_COLS に入った＝重ねて足さない。重ねると backdata:fill:grasp が1回の upsert に2行＝quality_daily の書き込みが落ちる） */
@@ -606,3 +607,55 @@ export function nowButtonQualityRows(f: NowButtonSummaryFile | null | undefined,
 
 // 流れの点検の赤（落ちた時）は scripts/lib/backdata-red.ts（流れの点検が軽く読めるよう import を持たない）
 export const BACKDATA_OUTCOME_STAGES: readonly OutcomeStage[] = ["won", "applied", "viewed", "viewing_set", "lost", "stalled", "open"];
+
+// ─── #1963 A3 の行の数え（2026-12-28 作業員W2・統括役 12/28 18時台の OK「本線の率には混ぜず、turn=followup／after_other の別の欄で並べてください」）─────
+//   本線の数（backdataCheckOf）は本線の行だけで数える（呼ぶ側 audit-backdata-daily が正本 turn-row-kind の splitTurnRows で分けて渡す＝A3 の行が入っても1字も変わらない）。
+//   ここは A3 の行だけ: 型ごとの行の数・記録の番との結び（正本 tableTurnLinksOf を A3 の行だけで呼ぶ＝本線の行の結びの取り合いに入らない）・結んだ番の joined が行の型と同じか
+//   （違う＝作りの誤りの印）・記録の対象の番（scope in・書き手が確か＝flowKindOf が followup／after_other の番）のうち A3 の行がある番。行は backdata:a3:rows に1つ（A3 の行が無い日は書かない）
+export type A3Check = {
+  rows: Record<A3Kind | "unknown", number>;
+  /** A3 の行のうち記録の番に結べた行・結んだ番の joined が行の型と同じ・違う */
+  linked: number; sameKind: number; otherKind: number;
+  /** 記録の対象の番（scope in・flowKindOf が followup／after_other）の [番, そのうち A3 の行がある番]。記録が無い日は null */
+  turns: Record<A3Kind, [number, number]> | null;
+};
+/** A3 の行の数え（純関数）。rows は表の行（本線の行が混ざっていてもよい＝鍵の無い行は数えない）・turns は記録の番（無い日は null） */
+export function a3CheckOf(rows: ReadonlyArray<Pick<CheckRow, "conversation_id" | "turn_at" | "outcome"> & { turn?: unknown }>, turns: ReadonlyArray<OwnerTurn> | null): A3Check {
+  const out: A3Check = { rows: { followup: 0, after_other: 0, unknown: 0 }, linked: 0, sameKind: 0, otherKind: 0, turns: null };
+  const a3: Array<(typeof rows)[number]> = [];
+  for (const r of rows) {
+    const k = turnRowKindOf(r.turn);
+    if (k === "reply") continue;
+    out.rows[k]++;
+    a3.push(r);
+  }
+  if (!turns) return out;
+  const turnOf = new Map<string, OwnerTurn>();
+  for (const t of turns) { const ms = Date.parse(t.at); if (Number.isFinite(ms)) turnOf.set(turnKeyMs(t.conv, ms), t); }
+  const { byTurn } = a3.length ? tableTurnLinksOf(a3, turns) : { byTurn: new Map<string, number>() };
+  for (const [k, ri] of byTurn) {
+    out.linked++;
+    if (turnOf.get(k)?.joined === turnRowKindOf(a3[ri].turn)) out.sameKind++; else out.otherKind++;
+  }
+  const tc: Record<A3Kind, [number, number]> = { followup: [0, 0], after_other: [0, 0] };
+  for (const t of turns) {
+    if (t.scope !== "in") continue;
+    const k = flowKindOf(t);
+    if (k !== "followup" && k !== "after_other") continue;
+    const ms = Date.parse(t.at);
+    if (!Number.isFinite(ms)) continue;
+    tc[k][0]++;
+    if (byTurn.has(turnKeyMs(t.conv, ms))) tc[k][1]++;
+  }
+  out.turns = tc;
+  return out;
+}
+/** A3 の行の1行（A3 の行が無い日は null＝書かない）。fill は A3 の行だけで数えた列ごとの埋まり（backdataCheckOf の fill・filled を呼ぶ側が渡す） */
+export function a3QualityRow(a: A3Check, day: string, fill: { filled: number; fill: Record<string, number> } | null): QualityRow | null {
+  const n = a.rows.followup + a.rows.after_other + a.rows.unknown;
+  if (!n) return null;
+  return {
+    day, metric: "backdata:a3:rows", scope: "all", value: n, n, source: BACKDATA_CHECK_SOURCE,
+    detail: { followup: a.rows.followup, after_other: a.rows.after_other, unknown: a.rows.unknown, linked: a.linked, same_kind: a.sameKind, other_kind: a.otherKind, turns: a.turns, filled: fill?.filled ?? null, fill: fill?.fill ?? null, note: "#1963 A3（追客・ほかの後の竹内さんの番の行）。本線の backdata:* には入れない。other_kind＝結んだ記録の番の joined が行の型と違う（作りの誤りの印）" },
+  };
+}

@@ -6,6 +6,8 @@
 //     --late-send（#1966・2026-12-28・#1996 で読み替え）: 遅い返事の行（送信の時刻 ±2分で結んだ番が、お客様の通から7日より後）だけを作る（版が同じでも・ほかの行は触らない・数と駅と結末を出す）。
 //     --lift（#878 ③ の下準備）: 5つのメーターの札ごとの結末を前と後の期間で照らして出す（数だけ・書かない）。
 //     --brier（#878 ③ の次）: 会話で前と後に分け、前だけで学んで、駅だけ／駅＋メーターで後の会話の結末の Brier を比べる（数だけ・書かない）。
+//     --a3（#1963 A3・2026-12-28 作業員W2・統括役 18時台の OK）: 追客・ほかの後の行（鍵 actual.turn のある行・正本 scripts/lib/turn-row-kind）だけを埋める。
+//       付けなければ本線の行（鍵の無い行）だけを埋める＝A3 の行が入っても本線の動き（埋める行・順・上限・結びの取り合い）は今と1字も同じ。鍵が読めない行（unknown）はどちらでも埋めない。
 //     既定は数えるだけ（書かない）。--apply の時だけ表の列を書く（source_key ごとの update・今の読みの列は触らない）。
 //     同じ版（backdata_src）の行は飛ばす（--refill で埋め直す）。1回の上限 --limit（既定 1500・最大 5000）。
 //     ただし結末がまだ決まっていない行（won・lost 以外・番から90日の内）は、前に埋めてから20時間たったら埋め直す（台帳が後から進む）。
@@ -68,6 +70,7 @@ import {
   SUBSTATE_SRC_COLUMN, SUBSTATE_SRC_LLM_PREFIX, SUBSTATE_WHY_JA, isLlmSrc, substateColumnGuardOf, substateGuardOf, substateImportPlanOf, substateKeepModeOf,
   type ImportLlmRow, type ImportNetRow, type SubstateMode, type SubstateWhy,
 } from "./lib/turn-substate-src";
+import { A3_KIND_JA, TURN_ROW_SELECT, a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, withoutTurn } from "./lib/turn-row-kind";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -77,6 +80,8 @@ const APPLY = flag("apply"), REFILL = flag("refill"), FORCE_DAY = flag("force-da
 const AIX_FOLLOWUP = flag("aix-followup");
 // #1966（12/28）: 送信の時刻 ±2分で結べる行だけを作る（付けなければ動きは今まで通り＝結べない行の2回目の結びは、ふだんの埋め直しの中でも行う）
 const LATE_SEND = flag("late-send");
+// #1963 A3（12/28）: 追客・ほかの後の行だけを埋める（付けなければ本線の行だけ＝今まで通り）
+const A3 = flag("a3");
 // #2002 ③（12/28）: 写しに番が無い行だけ今の全部の記録の番で埋める（既定で入れる・--no-rec で今まで通り写しだけ・--late-send の時は使わない）
 const NO_REC = flag("no-rec");
 // #1941 (b): 1回だけの取り込み（BACKDATA_SUBSTATE_KEEP=on の時だけ・付けなければ動きは今まで通り）
@@ -220,8 +225,14 @@ async function main() {
 
   // ── 表の行と番を結ぶ ──
   // #1941 (b): on で列がある時だけ今の札と出どころも読む（off は今まで通りの列だけ）
-  const rowSelect: string = `source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage, route_node, outcome${SUB_MODE === "on" && hasSrcCol ? `, route_substate, ${SUBSTATE_SRC_COLUMN}` : ""}`;
-  const rows = await fetchAllRows<TableRow>((a, b) => sb.from("conductor_turn_vectors").select(rowSelect).order("source_key").range(a, b).overrideTypes<TableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  // #1963 A3: 番の型（actual.turn）も読み、本線の行（既定）か A3 の行（--a3）だけを残す（鍵の欄は外す＝後の動きは今と同じ入力）
+  const rowSelect: string = `source_key, conversation_id, turn_at, backdata_src, backdata_at, outcome_stage, route_node, outcome${SUB_MODE === "on" && hasSrcCol ? `, route_substate, ${SUBSTATE_SRC_COLUMN}` : ""}, ${TURN_ROW_SELECT}`;
+  const rowsAll = await fetchAllRows<TableRow & { turn?: string | null }>((a, b) => sb.from("conductor_turn_vectors").select(rowSelect).order("source_key").range(a, b).overrideTypes<Array<TableRow & { turn?: string | null }>, { merge: false }>(), { label: "conductor_turn_vectors" });
+  const rowSplit = splitTurnRows(rowsAll, (r) => r.turn);
+  const a3Counts = a3CountsOf(rowSplit);
+  const rows: TableRow[] = (A3 ? [...rowSplit.followup, ...rowSplit.after_other] : rowSplit.main).map(withoutTurn);
+  if (A3) console.log(`A3 の行だけ埋める（--a3・#1963）: ${A3_KIND_JA.followup} ${a3Counts.followup}・${A3_KIND_JA.after_other} ${a3Counts.after_other}${a3Counts.unknown ? `・読めない ${a3Counts.unknown}（埋めない）` : ""}・本線の行 ${rowSplit.main.length} は埋めない`);
+  else if (a3TotalOf(a3Counts)) console.log(`本線の行だけ埋める${a3NoteOf(a3Counts)}（A3 の行は --a3 で埋める）`);
   // #1996（12/28）: 行と番の結びは正本 tableTurnLinksOf（送信の時刻 ±2分の番・送信の時刻が無い行だけお客様の通から7日の内・毎朝の点検の埋まりと流れ・地図の物差しと同じ1つの関数）。
   //   ここは表の outcome.at で先に結ぶ（数と --late-send の候補だけ）。作る行の結びは、通を読んだ後に送信の通の時刻で結び直す（下の links）
   const pre = tableTurnLinksOf(rows, turns);

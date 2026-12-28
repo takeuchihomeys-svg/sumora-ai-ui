@@ -10,12 +10,16 @@
 //   #1941（2026-12-27 作業員W2）: 流れの物差し backdata:flow:*（記録の番の scope・joined・writerSrc・end も読む・数え方は backdata-check.flowCheckOf・LLM 0・DB の読みは増えない）
 //   #1941 ⑧（2026-12-28 作業員W2）: 道のりの物差し backdata:flow:paths:*（表の行の駅・分かれ道・細かい状態・回・向きと deal_outcomes・数え方は backdata-check.flowPathsOf・LLM 0・DB の読みは増えない）
 //   #1966 ⓪-0（2026-12-28 作業員W2）: 地図の枝とステータスの物差し backdata:map:*（記録の番の駅 station も読む・数え方は scripts/lib/map-check.ts・赤の線は scripts/lib/map-red.ts・LLM 0・DB の読みは増えない）
+//   #1963 A3（2026-12-28 作業員W2・統括役 12/28 18時台の OK）: 表の行は本線（お客様の発言への一手＝鍵 actual.turn の無い行）だけを今までの数え（backdataCheckOf）に渡す
+//     （正本 scripts/lib/turn-row-kind の splitTurnRows・A3 の行が入っても本線の backdata:* は1字も変わらない）。追客・ほかの後の行（A3）は backdata-check.a3CheckOf で別に数え、
+//     出力の1行と quality_daily backdata:a3:rows の1行に並べる（A3 の行が無い日は出力も行も今と1字も同じ）。
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRows, fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { BACKDATA_CHECK_COLS, backdataCheckOf, backdataQualityRows, meterCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, type CheckRow, type NowButtonSummaryFile, type OwnerTurn } from "./lib/backdata-check";
+import { BACKDATA_CHECK_COLS, a3CheckOf, a3QualityRow, backdataCheckOf, backdataQualityRows, meterCheckOf, nowButtonQualityRows, NOW_BUTTON_STALE_DAYS, type CheckRow, type NowButtonSummaryFile, type OwnerTurn } from "./lib/backdata-check";
+import { TURN_ROW_SELECT, A3_KIND_JA, splitTurnRows, withoutTurn } from "./lib/turn-row-kind";
 import type { BdDeal } from "./lib/turn-backdata";
 import { backdataFlowVerdict } from "./lib/backdata-red";
 import { mapFlowVerdict } from "./lib/map-red";
@@ -35,13 +39,26 @@ async function main() {
   // #1966 ④（2026-12-28 作業員W2）: 地図の1つの段（駅×場面）の朝の数が場面を読む＝scene も読む（今ある列・BACKDATA_COLS には入れない＝埋まりの行 backdata:fill:* を増やさない）
   const cols = ["source_key", "conversation_id", "turn_at", "stage", "scene", "backdata_at", "backdata_src", "next_at", "outcome_stage", "route_node", ...BACKDATA_CHECK_COLS.filter((c) => !["next_at", "outcome_stage", "route_node"].includes(c))];
   // 型の直し（2026-12-26 統括役の tsc-remote・動きは同じ）: 組み立てた select の文字は supabase-js の型が読めない（GenericStringError）＝行の型は overrideTypes で付ける（実行では this を返すだけ）
-  const selectCols: string = [...new Set(cols)].join(", ");
-  const rows = await fetchAllRows<CheckRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<CheckRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  // #1963 A3: 番の型（actual.turn）も読み、本線の行だけを今までの数えに渡す（鍵の欄は外して渡す＝本線の数えの入力は今と同じ）
+  const selectCols: string = [...new Set([...cols, TURN_ROW_SELECT])].join(", ");
+  type ReadRow = CheckRow & { turn?: string | null };
+  const rowsAll = await fetchAllRows<ReadRow>((a, b) => sb.from("conductor_turn_vectors").select(selectCols).order("source_key").range(a, b).overrideTypes<ReadRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  const split = splitTurnRows(rowsAll, (r) => r.turn);
+  const stripTurn = (r: ReadRow): CheckRow => withoutTurn(r);
+  const rows: CheckRow[] = split.main.map(stripTurn);
+  const a3Rows: ReadRow[] = [...split.followup, ...split.after_other, ...split.unknown];
   const convs = [...new Set(rows.map((r) => r.conversation_id))];
   const deals = new Map<string, BdDeal[]>();
   for (let i = 0; i < convs.length; i += 50) {
     const ds = await fetchAllRows<BdDeal & { conversation_id: string }>((a, b) => sb.from("deal_outcomes").select("conversation_id, episode_no, started_at, viewing_at, viewing_held_at, applied_at, screening_at, won_at, lost_at, result, max_stage").in("conversation_id", convs.slice(i, i + 50)).order("id").range(a, b), { label: "deal_outcomes" });
     for (const d of ds) { if (!deals.has(d.conversation_id)) deals.set(d.conversation_id, []); deals.get(d.conversation_id)!.push(d); }
+  }
+  // #1963 A3: A3 の行の会話の台帳（本線の会話に無い会話だけ読み足す・本線の数えに渡す台帳は本線の会話だけ＝今と同じ）
+  const a3Deals = new Map<string, BdDeal[]>(deals);
+  const a3Convs = [...new Set(a3Rows.map((r) => r.conversation_id))].filter((cv) => !deals.has(cv) && !convs.includes(cv));
+  for (let i = 0; i < a3Convs.length; i += 50) {
+    const ds = await fetchAllRows<BdDeal & { conversation_id: string }>((a, b) => sb.from("deal_outcomes").select("conversation_id, episode_no, started_at, viewing_at, viewing_held_at, applied_at, screening_at, won_at, lost_at, result, max_stage").in("conversation_id", a3Convs.slice(i, i + 50)).order("id").range(a, b), { label: "deal_outcomes（A3）" });
+    for (const d of ds) { if (!a3Deals.has(d.conversation_id)) a3Deals.set(d.conversation_id, []); a3Deals.get(d.conversation_id)!.push(d); }
   }
   // 竹内さんの全部の記録の表（無い日は埋まりの分母を書かない）
   const recDir = arg("record") || join(examCacheRoot(), "full-record");
@@ -59,6 +76,11 @@ async function main() {
   }
   const c = backdataCheckOf({ rows, ownerTurns: owner, recordAt, deals, nowMs });
   const q = backdataQualityRows(c, day);
+  // #1963 A3: 追客・ほかの後の行（本線の数に入れない・A3 の行が無い日は出さない・書かない）
+  const a3 = a3CheckOf(a3Rows, owner);
+  const a3Fill = a3Rows.length ? backdataCheckOf({ rows: a3Rows.map(stripTurn), ownerTurns: null, recordAt, deals: a3Deals, nowMs }) : null;
+  const a3Row = a3QualityRow(a3, day, a3Fill ? { filled: a3Fill.filled, fill: a3Fill.fill as Record<string, number> } : null);
+  if (a3Row) q.push(a3Row);
   // #1826（2026-12-26 作業員W2）: 夜の now-button-label の印の数（now-button-summary.json・数だけ）。無い・古い日は行を書かない
   const nbFile = join(recDir, "now-button-summary.json");
   let nbf: (NowButtonSummaryFile & { morning?: string }) | null = null;
@@ -69,6 +91,10 @@ async function main() {
   console.log(`表の行 ${c.rows}・埋めた ${c.filled}（古い版 ${c.oldVersion}）・最後に埋めてから ${c.freshDays ?? "-"}日・表の最後の番から ${c.tableLagDays ?? "-"}日`);
   console.log(cov ? `竹内さんの番 ${cov.owner}（記録 ${cov.recordAt ?? "-"}）のうち表にある ${cov.inTable}（${((100 * cov.inTable) / Math.max(1, cov.owner)).toFixed(1)}%）・無い番: 表の最初より前 ${cov.before}・最後より後 ${cov.after}・間 ${cov.inside}` : "竹内さんの全部の記録の表が無い＝埋まりの分母は書かない");
   console.log(`列ごと: ${BACKDATA_CHECK_COLS.map((k) => `${k} ${c.fill[k]}`).join("・")}`);
+  if (a3Row && a3Fill) {
+    const at = a3.turns;
+    console.log(`A3 の行（#1963・本線の数に入れない）: ${A3_KIND_JA.followup} ${a3.rows.followup}・${A3_KIND_JA.after_other} ${a3.rows.after_other}${a3.rows.unknown ? `・読めない ${a3.rows.unknown}` : ""}・記録の番に結べた ${a3.linked}（型が同じ ${a3.sameKind}・違う ${a3.otherKind}）${at ? `・記録の${A3_KIND_JA.followup}の番 ${at.followup[1]}/${at.followup[0]}・${A3_KIND_JA.after_other}の番 ${at.after_other[1]}/${at.after_other[0]}` : ""}・埋めた ${a3Fill.filled}・列ごと: ${BACKDATA_CHECK_COLS.map((k) => `${k} ${a3Fill.fill[k]}`).join("・")}`);
+  }
   const m = c.mismatch;
   console.log(`食い違い（台帳あり ${m.checked}行）: 結末 ${m.outcomeDrift}・駅が申込の前なのに申込済み ${m.afterApply}・駅が内覧の後なのに内覧なし ${m.viewedNoViewing}・段は申込以降なのに駅が申込の前 ${m.stageAfterApply}`);
   const p = c.pickers;

@@ -26,6 +26,8 @@ import {
 } from "./lib/rag-vector-compare";
 // 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて、今夜の比べは今の apply-route-map の固定の写しで回して・版が変わったら表を版ごとに分けて出す」）
 import { MAP_PIN_DIR, MAP_PIN_FILES, currentMapVocab, pinNameOf, tableMapVersionOf, type MapPin } from "./lib/route-map-version";
+// #1963 A3（2026-12-28 作業員W2）: 比べは本線の行（お客様の発言への一手）だけ＝追客・ほかの後の行（鍵 actual.turn）は読んで数えるだけで入れない（正本 scripts/lib/turn-row-kind）
+import { TURN_ROW_SELECT, turnRowKindOf } from "./lib/turn-row-kind";
 import { fnv1a } from "../app/lib/switch-fingerprint";
 
 const argv = process.argv.slice(2);
@@ -67,12 +69,13 @@ async function fetchAll(): Promise<void> {
   const PAGE = 100;
   const rows: IndexRow[] = [];
   const chunks: Float32Array[] = [];
-  let badDim = 0;
+  let badDim = 0, a3Skip = 0;
   for (let i = 0; ; i += PAGE) {
-    const { data, error } = await sb.from("conductor_turn_vectors").select("conversation_id, turn_at, stage, embedding, embedding_v2").order("source_key", { ascending: true }).range(i, i + PAGE - 1);
+    const { data, error } = await sb.from("conductor_turn_vectors").select(`conversation_id, turn_at, stage, embedding, embedding_v2, ${TURN_ROW_SELECT}`).order("source_key", { ascending: true }).range(i, i + PAGE - 1);
     if (error) throw new Error(`conductor_turn_vectors: ${error.message}`);
-    const xs = (data ?? []) as Array<{ conversation_id: string | null; turn_at: string | null; stage: string | null; embedding: unknown; embedding_v2: unknown }>;
+    const xs = (data ?? []) as Array<{ conversation_id: string | null; turn_at: string | null; stage: string | null; embedding: unknown; embedding_v2: unknown; turn?: string | null }>;
     for (const x of xs) {
+      if (turnRowKindOf(x.turn) !== "reply") { a3Skip++; continue; } // #1963 A3: 本線の行だけ比べる
       const atMs = Date.parse(String(x.turn_at ?? ""));
       if (!x.conversation_id || !Number.isFinite(atMs)) continue;
       const v1 = parseVec(x.embedding), v2 = parseVec(x.embedding_v2);
@@ -93,6 +96,7 @@ async function fetchAll(): Promise<void> {
   writeFileSync(VEC_BIN, Buffer.from(all.buffer, all.byteOffset, all.byteLength));
   const at = new Date().toISOString();
   writeFileSync(VEC_IDX, JSON.stringify({ at, dims: DIMS, rows, badDim, source: "conductor_turn_vectors" } satisfies VecIndex));
+  if (a3Skip) console.log(`A3 の行（#1963・追客・ほかの後）${a3Skip}行は比べに入れない`);
   const brain: BrainFile["rows"] = [];
   for (let i = 0; ; i += 1000) {
     const { data, error } = await sb.from("line_watch_turns").select("id, conversation_id, customer_turn_at, brain_action").order("id", { ascending: true }).range(i, i + 999);

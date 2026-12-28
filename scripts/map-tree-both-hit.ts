@@ -7,6 +7,8 @@
 //     2026-12-28 作業員W2（#2025 ③）: digest.cmb＝組の表の選びの短い字（BRAIN_DIGEST_AFTER_AIX_TEMPLATE が on の日から入る・それまでは空＝数は「—」）。
 //   夜（JST 22〜8時）だけ回す（昼は表と見張りを全部読まない決まり）。書くのは --out の手元の json だけ（会話 id も本文も入らない）。
 //   毎朝の1行（quality_daily）に書くかは統括役の決め（今は書かない）。
+//   2026-12-28 作業員W2（#1963 A3・統括役 18時台の OK）: 表の行は本線（お客様の発言への一手）だけを数える（鍵 actual.turn の無い行・正本 scripts/lib/turn-row-kind）。
+//     追客・ほかの後の行（A3）は数えに入れず、読んだ行の1行の後ろと json の a3 に数だけ並べる（A3 の行が無い日は出力も json も今と1字も同じ）。
 //   実行: npx tsx --env-file=.env.local scripts/map-tree-both-hit.ts [--dir=<全部の記録の写し>] [--out=<json>]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,9 +21,10 @@ import { MAP_TREE_HIT_WATCH_COLS } from "./lib/map-tree-hit";
 import { nightWriteOk } from "./station-expect-build";
 import { bothHitLinesOf, bothHitOf, bothHitTurnsOf, bothRowKeyOf, type BothPlan, type BothWatch } from "./lib/map-tree-both-hit";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
+import { TURN_ROW_SELECT, a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, withoutTurn } from "./lib/turn-row-kind";
 
-/** 表の列（W1 の木と同じ列＋竹内さんの型） */
-export const BOTH_HIT_TABLE_COLS = [...MAP_TREE_TABLE_COLS, "shape:actual->>shape"] as const;
+/** 表の列（W1 の木と同じ列＋竹内さんの型＋番の型 #1963 A3） */
+export const BOTH_HIT_TABLE_COLS = [...MAP_TREE_TABLE_COLS, "shape:actual->>shape", TURN_ROW_SELECT] as const;
 /** 見張りの列（W1 と同じ列＋判断の id） */
 export const BOTH_HIT_WATCH_COLS = [...MAP_TREE_HIT_WATCH_COLS, "decision_id"] as const;
 /** 判断の列（組の字・テンプレの名前・組の表の選びの短い字だけ） */
@@ -29,7 +32,7 @@ export const BOTH_HIT_PLAN_COLS = "id, tm:digest->>tm, aat:digest->>aat, cmb:dig
 /** 判断を読む束の大きさ */
 export const BOTH_HIT_PLAN_CHUNK = 100;
 
-export type BothTableRow = MapTreeTableRow & { shape?: string | null };
+export type BothTableRow = MapTreeTableRow & { shape?: string | null; turn?: string | null };
 
 /** 表の行 → 竹内さんの型（会話の頭8字｜turn_at の ms → actual.shape）。同じ鍵が2つある時は先の行（W1 の結びは同じ近さなら先の行）（純関数） */
 export function bothShapesOf(rows: readonly BothTableRow[]): Map<string, string | null> {
@@ -57,7 +60,11 @@ async function main(): Promise<void> {
   const dir = arg("dir", join(examCacheRoot(), "full-record"));
   const turns = readJsonl<OutcomeTurn & { scope?: string | null }>(join(dir, "turns.jsonl"));
   const tableSel: string = BOTH_HIT_TABLE_COLS.join(", ");
-  const table = await fetchAllRows<BothTableRow>((a, z) => sb.from("conductor_turn_vectors").select(tableSel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<BothTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  const tableAll = await fetchAllRows<BothTableRow>((a, z) => sb.from("conductor_turn_vectors").select(tableSel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<BothTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+  // #1963 A3: 本線の行だけ数える（鍵の欄は外す＝木と型の入力は今と1字も同じ・追客・ほかの後の行は数だけ別に並べる）
+  const split = splitTurnRows(tableAll, (r) => r.turn);
+  const table: BothTableRow[] = split.main.map(withoutTurn);
+  const a3 = a3CountsOf(split);
   const { rows } = mapTreeRowsOf(table, turns);
   const shapes = bothShapesOf(table);
   const watchSel: string = BOTH_HIT_WATCH_COLS.join(", ");
@@ -73,11 +80,11 @@ async function main(): Promise<void> {
   const x = bothHitTurnsOf(rows, shapes, watch, plans, { nowMs, isTest: (c) => isTestConversation(c) || isNoLineTestConversation(c) });
   const h = bothHitOf(x);
   for (const l of bothHitLinesOf(h)) console.log(l);
-  console.log(`- 読んだ: 表の行 ${table.length}・見張りの番 ${watch.length}・判断 ${plans.size}/${ids.length}（DB には書いていない）`);
+  console.log(`- 読んだ: 表の行 ${table.length}${a3NoteOf(a3)}・見張りの番 ${watch.length}・判断 ${plans.size}/${ids.length}（DB には書いていない）`);
   const out = arg("out");
   if (out) {
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, JSON.stringify({ built_at: new Date(nowMs).toISOString(), ...h }));
+    writeFileSync(out, JSON.stringify({ built_at: new Date(nowMs).toISOString(), ...h, ...(a3TotalOf(a3) ? { a3 } : {}) }));
     console.log(`書いた（手元の json だけ）: ${out}`);
   }
 }
