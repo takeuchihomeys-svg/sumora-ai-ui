@@ -1,0 +1,389 @@
+// scripts/lib/rag-quality.ts — RAG ごとの質の物差し: 竹内さんが実際に使った材料を、本番の問いで上位に引けたか（純関数・DB/LLM なし）
+//
+// 2026-12-28 作業員W1（台帳 #1889・柱2・竹内さん 12/26 19時台「RAGのところちゃんとAIX-METAと連携して質の高いRAGできるようになっているのか／
+//   RAGおこなう全般のところ」・KB 2571310c）。設計は統括役 12/28 18:55 の OK と足し3つ:
+//   ㋐ AIX-META あり／なしは時期で混ざる（判断の記録 grasp がある番は新しい番に寄る）＝同じ期間の中で比べ、組ごとの日付の幅も detail に出す
+//   ㋑ 決められない番は外れに入れず別に数える（value の分母は決められた番だけ・決められない番の数と訳も detail に出す）
+//   ㋒ 晩の RPC は夜の読みの線（1時間 22,000本・db-reads-night の DB_READS_HOUR_LINE）の内に収め、1時間あたりの回数を出力に出す
+//
+// ① 形: 繰り返し（RAG ごと×竹内さんの番ごとに1つ採点）→ 合流（RAG ごとに1行・AIX-META あり／なし）→ 分かれ道（線を下回った RAG は台帳の行の案を
+//    出すだけ＝行は作らない・決めるのは統括役）。
+// ② 前提:
+//    - 番の正本は近い番の表（conductor_turn_vectors・writer=takeuchi）。竹内さんの最初の送信の文は晩にメモリの中だけで読む（ファイルに残さない）。
+//    - 正解＝竹内さんの実際の文（返信の文・AIX の文）の埋め込みで、同じ RPC・同じ絞り（重要度・段階・AIX の種類）で引いた時の1位
+//      ＝その RAG が届く範囲の最善の行（「本当に使った材料」に一番近い行）。
+//    - 当たり＝本番と同じ問いの作り（下の写し）で同じ RPC を引き、本番が使う上位 k に正解が入るか。近さは「正解の近さ − 引いた上位 k の一番近い物」の差。
+//    - 漏れの守り: 同じ会話から作られた行（手本は送った文から作る）は、引いた物からも正解の候補からも外す。外さないと自分の文を当てる。
+//    - 本番の線（返信の手本 0.5・AIX の文の手本 0.45）: 線の下の行は本番が使わない＝引いた物からも正解の候補からも外す。
+//    - 決められない番（㋑）: 正解の文が無い（no_gold）・問いが空＝本番が引かない（no_query）・漏れの守りの後に正解の候補が0（no_candidate）・
+//      候補はあるが線を超える物が無い（below_line）・RPC の失敗（rpc_error）。
+// ③ 入れ物: quality_daily rag:<名>:top（scope takeuchi・value＝決められた番のうち上位 k に正解が入った割合）。書く前に quality-daily-scope で照らす。
+// ④ 言い直し: 「RAG ごとに、竹内さんが実際に送った文や押した AIX の文に一番近い材料を、本番の問いで上の方に引けているかを、竹内さんの全部の番で数え、
+//    AIX-META がある番とない番に（同じ期間の中で）分けて並べる。落ちた RAG は台帳の行の案にする」。
+// 本番の問いの作りの写し（brainKnowledgeQueryOf・writerExamplesQueryOf・aixExamplesQueryOf）は、brain-core・generate-reply・aix-template-generate の
+//   該当の行と食い違えば落ちる源の試験で止める（scripts/lib/__tests__/rag-quality.test.ts）。写しきれない所（書き手の並べ直しの加点・AIX のスタッフの言葉）は
+//   引く段（RPC の並び）だけを測る＝下の RAG_QUALITY_SPECS の note に書いた。
+import { safeSlice } from "../../app/lib/safe-slice";
+import { inferTpoHint } from "../../app/lib/tpo-hint";
+import type { QualityDailyScope } from "./quality-daily-scope";
+
+export type RagName = "knowledge" | "reply_examples" | "aix_examples";
+export type RagGoldKind = "reply" | "aix";
+export type RagSpec = {
+  name: RagName;
+  label: string;
+  rpc: "match_reply_knowledge" | "match_reply_examples" | "match_aix_reply_examples";
+  /** 本番が使う上位の数（この中に正解が入れば当たり） */
+  k: number;
+  /** 本番の問いで引く数（RPC の match_count） */
+  fetch: number;
+  /** 正解を決めるために引く数（漏れの守りで外す分と、引いた行の正解への近さを読む分を多めに）。goldBy pool の時は本番の問いで引く深さ（本番の上位 fetch はその頭） */
+  goldFetch: number;
+  /**
+   * 正解の決め方（2026-12-28 19時台 W1・統括役に知らせた変え方）:
+   *   rpc＝竹内さんの文の埋め込みで同じ RPC を引いた1位（行の埋め込みが本文の側＝ナレッジ「本文・きっかけ例＋state」）。
+   *   pool＝本番の問いで goldFetch 本まで引いた行の「送った文」を埋め込み、竹内さんの文に一番近い行（行の埋め込みがお客様の文の側＝手本
+   *   「段階: [前返信]… [顧客]…」・backfill-embeddings は「段階: お客様の文」。竹内さんの文でそのまま引くと、お客様の文が返信に似た行を正解にしてしまう）
+   */
+  goldBy: "rpc" | "pool";
+  /** 物差しの意味（人が読む・detail と出力に出す。pool は「上位50の中の並びの当たり」＝50の外は測らない・統括役 12/28 19時台） */
+  measure: string;
+  /** 本番の近さの線（線の下は本番が使わない）。null＝線なし */
+  line: number | null;
+  gold: RagGoldKind;
+  /** 漏れの守り: conversation＝同じ会話の行を外す（行の会話は晩に表から読む）・none＝会話に結べない表 */
+  leak: "conversation" | "none";
+  /** 本番の呼び手（源の試験が読むファイル） */
+  from: string;
+  note: string;
+};
+export const RAG_QUALITY_SPECS: Readonly<Record<RagName, RagSpec>> = {
+  knowledge: {
+    name: "knowledge", label: "ナレッジ（ブレイン）", rpc: "match_reply_knowledge", k: 12, fetch: 12, goldFetch: 50, goldBy: "rpc", line: null, gold: "reply", leak: "none",
+    measure: "表の全部の中で竹内さんの文に一番近い行が本番の上位12に入ったか",
+    from: "app/lib/brain-core.ts",
+    note: "ブレインの今回の発言の層（isFreshLayer・上位12・重要度8以上・boost_state＝TPO）。BRAIN_RAG_STATE_FILTER は既定 off の形。ナレッジの行は会話に結べない＝漏れの守りなし",
+  },
+  reply_examples: {
+    name: "reply_examples", label: "返信の手本（書き手）", rpc: "match_reply_examples", k: 8, fetch: 24, goldFetch: 50, goldBy: "pool", line: 0.5, gold: "reply", leak: "conversation",
+    measure: "上位50の中の並びの当たり（本番の問いの上位50の中で送った文が竹内さんの文に一番近い行が本番の上位8に入ったか・50の外の良い行は測らない）",
+    from: "app/api/generate-reply/route.ts",
+    note: "書き手の手本（上位24→近さ 0.5 以上→上位8）。並べ直しの加点（星・角度・段階・方向の語・意図）と前提の除きは写さない＝引く段の並びで測る。上位24は上位50の頭（HNSW の緩い並びで数行ずれる事がある）",
+  },
+  aix_examples: {
+    name: "aix_examples", label: "AIX の文の手本（AIX の文の作り）", rpc: "match_aix_reply_examples", k: 8, fetch: 15, goldFetch: 50, goldBy: "pool", line: 0.45, gold: "aix", leak: "conversation",
+    measure: "上位50の中の並びの当たり（本番の問いの上位50の中で送った文が竹内さんの AIX の文に一番近い行が本番の上位8に入ったか・50の外の良い行は測らない）",
+    from: "app/api/aix-template-generate/route.ts",
+    note: "AIX の文の作りの手本（押したボタンで絞る・上位15→近さ 0.45 以上→上位8）。スタッフの言葉（【伝えたいこと】）は昔の番に残っていない＝無しの問いで測る",
+  },
+};
+export const RAG_NAMES: ReadonlyArray<RagName> = ["knowledge", "reply_examples", "aix_examples"];
+export const RAG_QUALITY_SCOPE: QualityDailyScope = "takeuchi";
+/** quality_daily の metric。pool の RAG は名前でも「上位50の中」と分かる形（rag:reply_examples:top_in50）・rpc は rag:knowledge:top */
+export const ragQualityMetricOf = (name: RagName) => {
+  const sp = RAG_QUALITY_SPECS[name];
+  return sp.goldBy === "pool" ? `rag:${name}:top_in${sp.goldFetch}` : `rag:${name}:top`;
+};
+/** detail の pool の印（pool=top50・rpc は null） */
+export const ragPoolMarkOf = (name: RagName): string | null => (RAG_QUALITY_SPECS[name].goldBy === "pool" ? `top${RAG_QUALITY_SPECS[name].goldFetch}` : null);
+
+// ─── 本番の問いの作りの写し（源の試験で食い違いを止める） ───────────────────────────────
+export type RagMsg = { sender: string; text: string | null };
+
+/** brain-core の unrepliedTurnForTpo: 新→旧の並びから、今回のお客様の未返信の連投（古い順に改行でつなぐ）。無ければ最後のお客様の文 */
+export function customerTurnOfDesc(msgsDesc: ReadonlyArray<RagMsg>): string {
+  const lastCustomerMsg = msgsDesc.find((m) => m.sender === "customer" && Boolean(m.text))?.text ?? "";
+  const out: string[] = [];
+  for (const m of msgsDesc) {
+    if (m.sender === "staff") break;
+    if (m.sender === "customer" && m.text) out.unshift(m.text);
+  }
+  return out.length ? out.join("\n") : lastCustomerMsg;
+}
+/** brain-core の lastStaffForRag（新→旧の並びで一番新しいスタッフの文） */
+export const lastStaffTextOfDesc = (msgsDesc: ReadonlyArray<RagMsg>): string => msgsDesc.find((m) => m.sender === "staff" && Boolean(m.text))?.text ?? "";
+
+/** brain-core の ragQueryInput（ナレッジの問い）。tpoHint は app/lib/tpo-hint.inferTpoHint の答え（晩の台本が同じ入力で呼ぶ） */
+export function brainKnowledgeQueryOf(o: { tpoHint: string | null; convStatus: string | null; msgsDesc: ReadonlyArray<RagMsg> }): string {
+  const lastStaffForRag = lastStaffTextOfDesc(o.msgsDesc);
+  const unrepliedTurnForTpo = customerTurnOfDesc(o.msgsDesc);
+  const recentCustomerMsgs = o.msgsDesc.filter((m) => m.sender === "customer" && m.text).slice(0, 3).map((m) => m.text).join(" ");
+  return [
+    o.tpoHint ? `[TPO:${o.tpoHint}]` : null,
+    `${o.convStatus ?? ""}:`,
+    lastStaffForRag ? `[前返信]${lastStaffForRag.slice(0, 150)}` : null,
+    `[顧客]${(unrepliedTurnForTpo || recentCustomerMsgs).slice(0, 600)}`,
+  ].filter(Boolean).join(" ").slice(0, 1500);
+}
+
+/** generate-reply の fetchExamples の searchQuery（返信の手本の問い）。lastStaff は追客の時だけ本番が渡す（お客様の番では undefined）。空＝本番は引かない */
+export function writerExamplesQueryOf(o: { state: string; customerMessage: string | null; lastStaff?: string | null }): string | null {
+  const lastStaffPart = o.lastStaff ? `[前返信]${safeSlice(o.lastStaff, 100)} ` : "";
+  return (o.customerMessage || o.lastStaff)
+    ? safeSlice(`${o.state}: ${lastStaffPart}${o.customerMessage ? `[顧客]${o.customerMessage}` : ""}`.trim(), 2000)
+    : null;
+}
+
+/** aix-template-generate の docQuery（AIX の文の手本の問い）。msgsAsc は古い→新しい順。お客様の文が無い時の本番は AIX-META の長い問い（ragQuery）に
+ *  戻るが、昔の番の AIX-META は作り直せない＝null（決められない番 no_query） */
+export function aixExamplesQueryOf(o: { state: string; msgsAsc: ReadonlyArray<RagMsg>; kwPrefix?: string }): string | null {
+  const recentCustomerMsgs = o.msgsAsc
+    .filter((m) => m.sender === "customer" && m.text && m.text !== "[画像]" && m.text !== "[動画]")
+    .slice(-3)
+    .map((m) => m.text)
+    .join(" ");
+  return recentCustomerMsgs.trim() ? `${o.kwPrefix ?? ""}${o.state}: [顧客]${recentCustomerMsgs.slice(0, 600)}`.slice(0, 2000) : null;
+}
+
+/** 正解の文（竹内さんの送った文）。空・画像やスタンプだけ・短すぎる（既定 8字未満）は null＝決められない番 no_gold */
+export function ragGoldTextOf(text: string | null | undefined, minLen = 8): string | null {
+  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!t || /^\[(画像|スタンプ|動画|ファイル|位置情報)\]$/.test(t)) return null;
+  return t.length >= minLen ? t : null;
+}
+
+// ─── 1番の採点（㋑ 決められない番を外れに入れない） ─────────────────────────────────
+/** sim＝並べる近さ（本番の行は本番の問いへの近さ・正解の候補は竹内さんの文への近さ）。lineSim＝線を当てる近さ（省く＝sim・pool の正解の候補は本番の問いへの近さ） */
+export type RagRow = { id: string; sim: number; conv?: string | null; lineSim?: number };
+export type RagUndecided = "no_gold" | "no_query" | "no_candidate" | "below_line" | "rpc_error";
+export const RAG_UNDECIDED_JA: Readonly<Record<RagUndecided, string>> = {
+  no_gold: "正解の文が無い", no_query: "問いが空（本番は引かない）", no_candidate: "漏れの守りの後に正解の候補が0", below_line: "線を超える候補が無い", rpc_error: "RPC の失敗",
+};
+export type RagTurnScore =
+  | { state: "decided"; hit: boolean; hit1: boolean; rank: number | null; oracleSim: number; bestSim: number | null; censoredAt: number | null }
+  | { state: "undecided"; why: RagUndecided };
+
+export const ragUndecided = (why: RagUndecided): RagTurnScore => ({ state: "undecided", why });
+
+/** 漏れの守り: 同じ会話の行を外す（会話の分からない行は残す） */
+export function ragLeakFree<T extends { conv?: string | null }>(rows: ReadonlyArray<T>, convId: string): T[] {
+  return rows.filter((r) => !(r.conv && r.conv === convId));
+}
+
+/** 1番の採点。prod＝本番の問いで引いた行（本番の並び）・gold＝正解の候補（rpc は竹内さんの文で引いた行・pool は ragPoolGoldOf の行）。
+ *  どちらも null＝RPC の失敗。線は行の lineSim（無ければ sim）に当てる＝pool の候補は本番の問いへの近さで線を見る（線の下しか無い番は below_line） */
+export function ragTurnScoreOf(o: { prod: ReadonlyArray<RagRow> | null; gold: ReadonlyArray<RagRow> | null; convId: string; k: number; line: number | null; leak: RagSpec["leak"] }): RagTurnScore {
+  if (o.gold === null || o.prod === null) return ragUndecided("rpc_error");
+  const guard = <T extends RagRow>(rows: ReadonlyArray<T>): T[] => (o.leak === "conversation" ? ragLeakFree(rows, o.convId) : [...rows]);
+  const above = (r: RagRow) => { const v = r.lineSim ?? r.sim; return o.line === null || (Number.isFinite(v) && v >= o.line); };
+  const g1 = guard(o.gold).filter((r) => Number.isFinite(r.sim));
+  if (!g1.length) return ragUndecided("no_candidate");
+  const g2 = g1.filter(above).sort((a, b) => b.sim - a.sim);
+  if (!g2.length) return ragUndecided("below_line");
+  const oracle = g2[0];
+  const p2 = guard(o.prod).filter(above);
+  const idx = p2.findIndex((r) => r.id === oracle.id);
+  const rank = idx >= 0 ? idx + 1 : null;
+  const goldSim = new Map(g1.map((r) => [r.id, r.sim] as const));
+  let bestSim: number | null = null;
+  for (const r of p2.slice(0, o.k)) { const s = goldSim.get(r.id); if (s !== undefined && (bestSim === null || s > bestSim)) bestSim = s; }
+  const censoredAt = bestSim === null ? Math.min(...g1.map((r) => r.sim)) : null;
+  return { state: "decided", hit: rank !== null && rank <= o.k, hit1: rank === 1, rank, oracleSim: oracle.sim, bestSim, censoredAt };
+}
+
+// ─── pool の正解の候補・晩の台本の入力の作り（純） ───────────────────────────────────
+/** pool の正解の候補: 本番の問いで goldFetch 本まで引いた行（sim＝本番の問いへの近さ）に、行の送った文と竹内さんの文の近さ gold を付けた物 →
+ *  並べる近さは gold・線は本番の問いへの近さ（lineSim）。gold の無い行（埋め込みが取れなかった行）は外す（数は呼び手が数える） */
+export function ragPoolGoldOf(pool: ReadonlyArray<RagRow & { gold: number | null }>): RagRow[] {
+  const out: RagRow[] = [];
+  for (const r of pool) if (r.gold !== null && Number.isFinite(r.gold)) out.push({ id: r.id, sim: r.gold, conv: r.conv ?? null, lineSim: r.sim });
+  return out;
+}
+/** 内積（OpenAI の埋め込みは長さ1＝コサインと同じ） */
+export function ragDot(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const n = Math.min(a.length, b.length);
+  let s = 0;
+  for (let i = 0; i < n; i++) s += a[i] * b[i];
+  return s;
+}
+
+/** 書き手の今回のお客様の文（generate-draft-bg-async の targetMessage の写し）: 一番新しいスタッフの通より後のお客様の通（画像・動画を除く・最後の10通）を
+ *  古い順に sep（本番は reply-context の MSG_SEP）でつなぐ。空＝本番は作らない（問いが空） */
+export function writerCustomerMessageOfDesc(msgsDesc: ReadonlyArray<RagMsg>, sep: string): string {
+  const after: RagMsg[] = [];
+  for (const m of msgsDesc) { if (m.sender === "staff") break; after.unshift(m); }
+  return after.filter((m) => m.sender === "customer" && m.text && m.text !== "[画像]" && m.text !== "[動画]").slice(-10).map((m) => m.text).join(sep);
+}
+
+/** generate-reply の resolveState の写し（ALLOWED_STATES・STATE_ALIAS・RAG_PHASE・SEARCH_ALIAS_REVERSE。源の試験で止める） */
+export const WRITER_ALLOWED_STATES: ReadonlyArray<string> = ["first_reply", "hearing", "proposing", "viewing", "applying", "closed_won", "closed_lost"];
+export const WRITER_STATE_ALIAS: Readonly<Record<string, string>> = {
+  condition_hearing: "hearing", property_search: "hearing", searching: "hearing",
+  property_recommendation: "proposing", estimate_request: "proposing", availability_check: "proposing",
+  initial: "first_reply", new: "first_reply", new_inquiry: "first_reply",
+  application: "applying", screening: "applying", contract: "applying",
+  lost: "closed_lost", cancelled: "closed_lost", closed: "closed_lost",
+};
+export const WRITER_RAG_PHASE: Readonly<Record<string, string>> = { viewing: "proposing", closed_lost: "proposing" };
+/** 書き手の手本の段階（resolveState の searchState）。aliases は line-reply-prompts の STATE_SEARCH_ALIASES（呼び手が渡す）。
+ *  分からない段階は本番の守りと同じ（スタッフの文があれば proposing・無ければ first_reply）＝known false。
+ *  写さない所: hearing で条件が揃う時の proposing・ブレインの checkpoint_stage の前倒し（fresh の時だけ）・内覧の古い値の畳み（searchState は同じ proposing） */
+export function writerSearchStateOf(raw: string | null | undefined, hasStaffMsg: boolean, aliases: Readonly<Record<string, ReadonlyArray<string>>>): { state: string; known: boolean } {
+  const allowed = new Set(WRITER_ALLOWED_STATES);
+  const reverse: Record<string, string> = {};
+  for (const [parent, kids] of Object.entries(aliases)) for (const k of kids) { if (allowed.has(k) || reverse[k]) continue; reverse[k] = parent; }
+  const k = (raw ?? "").trim();
+  const aliased = (Object.prototype.hasOwnProperty.call(WRITER_STATE_ALIAS, k) ? WRITER_STATE_ALIAS[k] : undefined) ?? reverse[k] ?? k;
+  const known = !!k && allowed.has(aliased);
+  const phase = known ? aliased : hasStaffMsg ? "proposing" : "first_reply";
+  return { state: WRITER_RAG_PHASE[phase] ?? phase, known };
+}
+
+/** 会話の1通（晩にメモリの中だけで持つ・古い→新しいに並べて渡す） */
+export type RagConvMsg = { id: string; sender: string; text: string | null; atMs: number; aix: boolean };
+export type RagTurnInputs = {
+  sendAtMs: number; msgsDesc: RagMsg[]; msgsAsc: RagMsg[]; replyGold: string | null; aixGold: string | null;
+  /** 送信より前にスタッフの文が1通でもある（resolveState の hasStaffMsg） */ hasStaffBefore: boolean;
+  /** 送信の直前の通がスタッフ（書き手の追客＝前の返信を問いに入れる） */ isFollowUp: boolean;
+};
+/** 番の入力: 竹内さんの最初の送信（srcId）の前の通は window 通まで（新しい物から）・送信の束は次のお客様の通の手前まで（burstMs まで）。
+ *  正解の文: 返信＝AIX でない最初の送信の文・AIX＝AIX の最初の送信の文（act_kind が reply なら AIX は見ない・aix なら返信は見ない・null は両方）。
+ *  送信の通が会話に無い時は null */
+export function ragTurnInputsOf(o: { msgs: ReadonlyArray<RagConvMsg>; srcId: string; actKind: string | null; window?: number; burstMs?: number }): RagTurnInputs | null {
+  const i = o.msgs.findIndex((m) => m.id === o.srcId);
+  if (i < 0) return null;
+  const win = o.window ?? 30, burst = o.burstMs ?? 3 * 3_600_000;
+  const src = o.msgs[i];
+  const before = o.msgs.slice(Math.max(0, i - win), i);
+  const msgsAsc: RagMsg[] = before.map((m) => ({ sender: m.sender, text: m.text }));
+  const sends: RagConvMsg[] = [];
+  for (let j = i; j < o.msgs.length; j++) {
+    const m = o.msgs[j];
+    if (m.sender === "customer" || m.atMs - src.atMs > burst) break;
+    if (m.sender === "staff") sends.push(m);
+  }
+  const wantReply = o.actKind === null || o.actKind === "reply" || o.actKind === "both";
+  const wantAix = o.actKind === null || o.actKind === "aix" || o.actKind === "both";
+  const pick = (aix: boolean): string | null => { for (const m of sends) if (m.aix === aix) { const g = ragGoldTextOf(m.text); if (g) return g; } return null; };
+  return {
+    sendAtMs: src.atMs, msgsDesc: [...msgsAsc].reverse(), msgsAsc,
+    replyGold: wantReply ? pick(false) : null, aixGold: wantAix ? pick(true) : null,
+    hasStaffBefore: o.msgs.slice(0, i).some((m) => m.sender === "staff" && Boolean(m.text)),
+    isFollowUp: before.length > 0 && before[before.length - 1].sender === "staff",
+  };
+}
+
+/** 判断の記録の1行（brain_decision_logs の digest のうち tpo に要る欄だけ） */
+export type RagDecision = { id: string; atMs: number; intent: string | null; emo: string | null };
+/** 前回の AIX-META の代わり: anchor より前に作られた一番新しい判断（self は除く）。ds は古い→新しい */
+export function ragPrevDecisionOf(ds: ReadonlyArray<RagDecision>, anchorMs: number, selfId: string | null): RagDecision | null {
+  let best: RagDecision | null = null;
+  for (const d of ds) { if (!(d.atMs < anchorMs)) break; if (d.id !== selfId) best = d; }
+  return best;
+}
+/** ナレッジの TPO（brain-core の inferTpoHint と同じ入力）。前回の一手（meta.action）は判断の記録に無い＝null で読み、
+ *  一手で答えが変わりうる番（決まりの最後の手段まで来た番）を actionMatters に数える */
+export function ragTpoOf(o: { msgsDesc: ReadonlyArray<RagMsg>; convStatus: string | null; prev: RagDecision | null }): { hint: string | null; actionMatters: boolean } {
+  const base = {
+    customerTurn: customerTurnOfDesc(o.msgsDesc), lastStaffMsg: lastStaffTextOfDesc(o.msgsDesc) || null, convStatus: o.convStatus,
+    prevIntent: o.prev?.intent ?? null, prevEmotion: o.prev?.emo ?? null,
+  };
+  const hint = inferTpoHint({ ...base, prevAction: null });
+  return { hint, actionMatters: inferTpoHint({ ...base, prevAction: "application_push" }) !== hint };
+}
+
+// ─── まとめ（㋐ 同じ期間の中で比べる・組ごとの日付の幅） ─────────────────────────────
+export type RagItem = { at: string; meta: boolean; score: RagTurnScore };
+export type RagAgg = {
+  turns: number; decided: number; hit: number; hit1: number; inList: number; rankP50: number | null; gapP50: number | null; censored: number;
+  undecided: number; undecidedBy: Partial<Record<RagUndecided, number>>; from: string | null; to: string | null;
+};
+const jstDay = (at: string): string | null => { const ms = Date.parse(at); return Number.isFinite(ms) ? new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10) : null; };
+export function ragMedian(xs: ReadonlyArray<number>): number | null {
+  const a = xs.filter((x) => Number.isFinite(x)).slice().sort((x, y) => x - y);
+  if (!a.length) return null;
+  const h = Math.floor(a.length / 2);
+  return Math.round((a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2) * 1000) / 1000;
+}
+export function ragAggOf(items: ReadonlyArray<Pick<RagItem, "at" | "score">>): RagAgg {
+  const r: RagAgg = { turns: 0, decided: 0, hit: 0, hit1: 0, inList: 0, rankP50: null, gapP50: null, censored: 0, undecided: 0, undecidedBy: {}, from: null, to: null };
+  const ranks: number[] = [], gaps: number[] = [];
+  for (const it of items) {
+    r.turns++;
+    const d = jstDay(it.at);
+    if (d) { if (!r.from || d < r.from) r.from = d; if (!r.to || d > r.to) r.to = d; }
+    const s = it.score;
+    if (s.state === "undecided") { r.undecided++; r.undecidedBy[s.why] = (r.undecidedBy[s.why] ?? 0) + 1; continue; }
+    r.decided++;
+    if (s.hit) r.hit++;
+    if (s.hit1) r.hit1++;
+    if (s.rank !== null) { r.inList++; ranks.push(s.rank); }
+    if (s.bestSim !== null) gaps.push(Math.max(0, s.oracleSim - s.bestSim)); else r.censored++;
+  }
+  r.rankP50 = ragMedian(ranks);
+  r.gapP50 = ragMedian(gaps);
+  return r;
+}
+/** 当たりの割合（決められた番が分母・0番は null） */
+export const ragRateOf = (a: Pick<RagAgg, "decided" | "hit">): number | null => (a.decided ? a.hit / a.decided : null);
+
+export type RagMetaSplit = { on: RagAgg; off: RagAgg; window: { from: string; to: string } | null; onIn: RagAgg; offIn: RagAgg };
+/** AIX-META あり／なし（㋐）: 組ごとの全部と、2つの組の時刻の重なる期間の中だけの比べ。重ならなければ window は null・中の組は空 */
+export function ragMetaSplitOf(items: ReadonlyArray<RagItem>): RagMetaSplit {
+  const on = items.filter((i) => i.meta), off = items.filter((i) => !i.meta);
+  const span = (xs: ReadonlyArray<RagItem>) => { const ms = xs.map((x) => Date.parse(x.at)).filter((x) => Number.isFinite(x)); return ms.length ? { a: Math.min(...ms), b: Math.max(...ms) } : null; };
+  const so = span(on), sf = span(off);
+  const a = so && sf ? Math.max(so.a, sf.a) : null, b = so && sf ? Math.min(so.b, sf.b) : null;
+  const inWin = (x: RagItem) => a !== null && b !== null && Date.parse(x.at) >= a && Date.parse(x.at) <= b;
+  const window = a !== null && b !== null && a <= b ? { from: jstDay(new Date(a).toISOString())!, to: jstDay(new Date(b).toISOString())! } : null;
+  return { on: ragAggOf(on), off: ragAggOf(off), window, onIn: ragAggOf(window ? on.filter(inWin) : []), offIn: ragAggOf(window ? off.filter(inWin) : []) };
+}
+
+// ─── quality_daily の行・台帳の行の案・1時間の数 ────────────────────────────────────
+export type RagQualityRow = { day: string; metric: string; scope: QualityDailyScope; value: number; n: number; detail: Record<string, unknown>; source: string };
+const compact = (a: RagAgg) => ({ turns: a.turns, decided: a.decided, hit: a.hit, rate: ragRateOf(a), undecided: a.undecided, from: a.from, to: a.to });
+/** RAG ごとに1行（決められた番が0の RAG は行を作らない） */
+export function ragQualityRowsOf(day: string, per: ReadonlyArray<{ name: RagName; all: RagAgg; split: RagMetaSplit; extra?: Record<string, unknown> }>, source = "audit-rag-quality"): RagQualityRow[] {
+  const out: RagQualityRow[] = [];
+  for (const p of per) {
+    const rate = ragRateOf(p.all);
+    if (rate === null) continue;
+    const sp = RAG_QUALITY_SPECS[p.name];
+    out.push({
+      day, metric: ragQualityMetricOf(p.name), scope: RAG_QUALITY_SCOPE, value: Math.round(rate * 1000) / 1000, n: p.all.decided, source,
+      detail: {
+        k: sp.k, line: sp.line, rpc: sp.rpc, goldBy: sp.goldBy, pool: ragPoolMarkOf(p.name), measure: sp.measure, turns: p.all.turns, decided: p.all.decided, hit: p.all.hit, hit1: p.all.hit1, inList: p.all.inList,
+        rankP50: p.all.rankP50, gapP50: p.all.gapP50, censored: p.all.censored, undecided: p.all.undecided, undecidedBy: p.all.undecidedBy,
+        from: p.all.from, to: p.all.to,
+        meta: { on: compact(p.split.on), off: compact(p.split.off), window: p.split.window, on_in: compact(p.split.onIn), off_in: compact(p.split.offIn) },
+        ...(p.extra ? { extra: p.extra } : {}),
+      },
+    });
+  }
+  return out;
+}
+/** 線を下回った RAG の台帳の行の案（作るのは統括役）。prev＝前の日の value（metric ごと） */
+export function ragFallLinesOf(rows: ReadonlyArray<Pick<RagQualityRow, "metric" | "value" | "n">>, prev: ReadonlyMap<string, number> = new Map(), o: { minRate?: number; dropPt?: number; minN?: number } = {}): string[] {
+  const minRate = o.minRate ?? 0.5, dropPt = o.dropPt ?? 0.1, minN = o.minN ?? 30;
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.n < minN) continue;
+    const pc = (x: number) => `${Math.round(x * 100)}%`;
+    if (r.value < minRate) out.push(`台帳の行の案: ${r.metric} が線の下（${pc(r.value)} < ${pc(minRate)}・決められた番 ${r.n}）`);
+    const p = prev.get(r.metric);
+    if (p !== undefined && p - r.value >= dropPt) out.push(`台帳の行の案: ${r.metric} が前の日より ${Math.round((p - r.value) * 100)}点下がった（${pc(p)} → ${pc(r.value)}）`);
+  }
+  return out;
+}
+/** 1時間あたりの DB の回数（㋒・db-throttle の stats().byHour の形＝JST "YYYY-MM-DDTHH" → 本数）。線は db-reads-night の DB_READS_HOUR_LINE */
+export function ragCallsHourOf(byHour: Readonly<Record<string, number>>, line: number): { maxHour: string | null; maxN: number; over: boolean; lines: string[] } {
+  const hs = Object.entries(byHour).filter(([, n]) => Number.isFinite(n)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  let maxHour: string | null = null, maxN = 0;
+  for (const [h, n] of hs) if (n > maxN) { maxN = n; maxHour = h; }
+  return { maxHour, maxN, over: maxN > line, lines: hs.map(([h, n]) => `  ${h.replace("T", " ")}時台 ${n}本${n > line ? `（線 ${line} を超えた）` : ""}`) };
+}
+
+/** 1つの RAG の出力の1行（人が読む形・本文なし） */
+export function ragAggLine(name: RagName, all: RagAgg, split: RagMetaSplit): string[] {
+  const sp = RAG_QUALITY_SPECS[name];
+  const pc = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); return r === null ? "-" : `${Math.round(r * 100)}%`; };
+  const und = Object.entries(all.undecidedBy).map(([k, v]) => `${RAG_UNDECIDED_JA[k as RagUndecided] ?? k} ${v}`).join("・") || "なし";
+  const g = (a: RagAgg) => `${a.hit}/${a.decided}（${pc(a)}・${a.from ?? "-"}〜${a.to ?? "-"}・決められない ${a.undecided}）`;
+  return [
+    `■ ${sp.label}（${sp.rpc}・上位 ${sp.k}${sp.line === null ? "" : `・線 ${sp.line}`}）: 番 ${all.turns}・決められた ${all.decided}・上位 ${sp.k} に正解 ${all.hit}（${pc(all)}）・1位 ${all.hit1}・引いた中にある ${all.inList}（順位の中央 ${all.rankP50 ?? "-"}）・近さの差の中央 ${all.gapP50 ?? "-"}（読めない ${all.censored}）・期間 ${all.from ?? "-"}〜${all.to ?? "-"}`,
+    `  物差し: ${sp.measure}`,
+    `  決められない ${all.undecided}: ${und}`,
+    `  AIX-META あり ${g(split.on)}／なし ${g(split.off)}`,
+    split.window ? `  同じ期間（${split.window.from}〜${split.window.to}）の中: あり ${g(split.onIn)}／なし ${g(split.offIn)}` : "  同じ期間: あり／なしの時期が重ならない（比べない）",
+  ];
+}
