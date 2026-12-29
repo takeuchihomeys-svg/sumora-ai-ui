@@ -13,12 +13,24 @@
 //      同じ文字と比べているなら、効く値（=on / !=on）で比べる＝付けない と 既定の値を明示（X=off）は同じ指紋。読み方が分からない名前は
 //      前後の空白を除いた生の値（付けない＝""）で比べる（安全側＝違えば別の鍵）。
 //   4. 文字 = 違う名前を並べた「NAME=値」の列（値は今の生の値・付けない時は (unset)）。hash = その sha256 の先頭 10字（空なら ""）。
+//   5. 2026-12-29 作業員W2（台帳 #2072・統括役 12/29 14:55「直し A と B は1組で」）: 段で読むスイッチ（stagedOn 系の口に渡す名前・段の表 STAGED_SWITCHES の行）は、
+//      名前に KEY 等の秘密の形があっても指紋に入れる（appStageNames）。値は段（on／off／all／割合）＝秘密ではない。試験の道具の頭（FP_TOOL_RE）は今まで通り外す。
+//      ・なぜ: 秘密の形の外し（KEY）が NEAR_MAP_KEY に当たり、nmk1890-off と nmk1890-on（12/29）の指紋が同じ c3bc65700c になった。下ごしらえは on の脚を
+//        「この版で流れた」と数えて飛ばし（04:50 の係の1行「0/25 → 要らない」）、on の脚は 25問全部で鍵が要る読みが欠けた（57回）＝比べにならない。
+//        同じ型: 段で読む名前のうち秘密の形は5つ（NEAR_MAP_KEY・NEAR_MAP_KEY_RECORD・BRAIN_INPUT_KEY_STRICT・DEPOSIT_KEY_FILL・FC_REVISION_KEEP_BRAIN_KEY）。
+//        使い回しの鍵・録音の鍵・main の取り置き・前（main）の子の env（defaultEnvOf が戻さず on のまま前を回しうる）も同じ穴だった。
+//      ・本物の秘密（API の鍵・トークン・URL）は段の口で読まない＝入らない（試験で止める: 秘密の形の段の名前は全部、段の表の行にある）。
+//      ・止める: EXAM_ENV_FP_STAGE_NAMES=off（段の名前を渡さない＝12/29 より前の外し方）。これらの名前を既定と違う値で付けない回の指紋は1字も変わらない。
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/** 指紋から外す名前（鍵・秘密・URL・試験の道具・モデルの選び＝別の鍵に入る・端末の物） */
-export const FP_EXCLUDE_RE = /KEY|SECRET|TOKEN|PASSWORD|_URL$|^NEXT_PUBLIC_SUPABASE|^(?:LLM_|EXAM_|BRAIN_EXAM_|REPLAY_|NODE_|VERCEL|CRON_|TEST_CLOCK|DEEPSEEK_MODEL$|CLAUDE_\w*MODEL|CLAUDE_SONNET55_ACTIONS$|TZ$|CI$|PATH$|HOME$|TEMP$|TMP$|PWD$|SHELL$|USER|LANG$|TERM)/;
+/** 鍵・秘密・URL の形（値を指紋・記録に書かない）。段で読むスイッチ（appStageNames）は形が当たっても秘密でない（isSecretEnvName・2026-12-29 #2072） */
+export const FP_SECRET_SHAPE_RE = /KEY|SECRET|TOKEN|PASSWORD|_URL$|^NEXT_PUBLIC_SUPABASE/;
+/** 試験の道具・モデルの選び（別の鍵に入る）・端末の物（段で読む名前でも指紋に入れない） */
+export const FP_TOOL_RE = /^(?:LLM_|EXAM_|BRAIN_EXAM_|REPLAY_|NODE_|VERCEL|CRON_|TEST_CLOCK|DEEPSEEK_MODEL$|CLAUDE_\w*MODEL|CLAUDE_SONNET55_ACTIONS$|TZ$|CI$|PATH$|HOME$|TEMP$|TMP$|PWD$|SHELL$|USER|LANG$|TERM)/;
+/** 指紋から外す名前（鍵・秘密・URL・試験の道具・モデルの選び＝別の鍵に入る・端末の物）＝秘密の形と道具の和（12/29 より前の1本と同じ文字・段の名前を渡さない時の外し方） */
+export const FP_EXCLUDE_RE = new RegExp(`${FP_SECRET_SHAPE_RE.source}|${FP_TOOL_RE.source}`);
 /** コードから見つからなくても（env[`X_${part}`] のような読み方）スイッチとみる名前の形 */
 export const FP_SWITCH_RE = /^(?:DAY_SUBJECT_READER|STAFF_ONLY_AIX_|WRITING_BLUEPRINT|APPLY_ROUTE_MAP|SECOND_MSG_MATERIALS|OTHER_VIEWING_INVITE|SCREENING_PII_CLAUDE|ACK_|WRITER_|LINE_WATCH_|COMPANY_FACT_|BRAIN_|AIX_|TWO_STAGE_|SEARCH_|TURN_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_|REPLY_)/;
 
@@ -43,8 +55,11 @@ export function parseDotenv(src: string): Record<string, string> {
 /**
  * ソースの文字から、名前ごとの読み方を集める。1か所でも形が読めない・比べる文字や既定が違う → raw
  *   読める形: `env.X ?? "d")[.trim()][.toLowerCase()] ===|!== "lit"` ／ `env.X ===|!== "lit"`（process.env. も同じ）
+ *   2026-12-29 作業員W2（#2072）: o.stageNames を渡すと、段で読む口（stagedOn 系の1つ目に文字・表[i].name・定数で渡す名前）と段の表の行（{ name: "X", defaultStage: … }）の
+ *   名前もそこへ足す（網は1か所＝#1943 の決め。読み方の Map は1字も変わらない・段の表の行だけの名前は読む名前に入れない＝今まで通り）
  */
-export function collectReaders(sources: string[]): Map<string, EnvReader> {
+export function collectReaders(sources: string[], o: { stageNames?: Set<string> } = {}): Map<string, EnvReader> {
+  const stageNames = o.stageNames;
   const seen = new Map<string, Array<EnvReader>>();
   // 2026-10-21 確かめる人: process.env?.X（?. の読み方）が拾えず PII_MASK_KEEP_OWNER・STAFF_RESULT_GATE・RENT_BAND_SCORING 等が指紋から漏れていた → ?. も拾う
   const ref = /\benv(?:\??\.([A-Z][A-Z0-9_]{2,})|(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]{2,})["'`]\s*\])/g;
@@ -85,15 +100,18 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
       const body = new RegExp(`\\b(?:const|let)\\s+${t}\\s*(?::[^=]+)?=\\s*\\[([\\s\\S]*?)\\]\\s*(?:as\\s+const\\s*)?;`).exec(src)?.[1] ?? "";
       const nm = /\bname\s*:\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]/g;
       let k: RegExpExecArray | null;
-      while ((k = nm.exec(body))) { const a = seen.get(k[1]) ?? []; a.push({ kind: "raw" }); seen.set(k[1], a); }
+      while ((k = nm.exec(body))) { const a = seen.get(k[1]) ?? []; a.push({ kind: "raw" }); seen.set(k[1], a); stageNames?.add(k[1]); }
     }
   }
+  // 2026-12-29 作業員W2（#2072）: 段の表の行（app/lib/switch-stage.ts の STAGED_SWITCHES の { name: "X", defaultStage: … }）は段のスイッチ＝段の名前だけに足す（読む名前には入れない）
+  const stageRow = /\{\s*name\s*:\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*,\s*defaultStage\s*:/g;
   for (const src of sources) {
     let m: RegExpExecArray | null;
+    if (stageNames) { stageRow.lastIndex = 0; while ((m = stageRow.exec(src))) stageNames.add(m[1]); }
     viaNameVar.lastIndex = 0;
     while ((m = viaNameVar.exec(src))) { const a = seen.get(m[1]) ?? []; a.push({ kind: "raw" }); seen.set(m[1], a); }
     viaStage.lastIndex = 0;
-    while ((m = viaStage.exec(src))) { const a = seen.get(m[1]) ?? []; a.push({ kind: "raw" }); seen.set(m[1], a); }
+    while ((m = viaStage.exec(src))) { const a = seen.get(m[1]) ?? []; a.push({ kind: "raw" }); seen.set(m[1], a); stageNames?.add(m[1]); }
     viaHelper.lastIndex = 0;
     while ((m = viaHelper.exec(src))) { const name = m[1] ?? m[2]; const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); }
     docSwitch.lastIndex = 0;
@@ -126,7 +144,7 @@ export function collectReaders(sources: string[]): Map<string, EnvReader> {
         const before = same.filter((d) => d.at < at);
         const ex = exportedNames.get(id);
         const name = (before.length ? before[before.length - 1] : same[0])?.name ?? (ex && ex.size === 1 ? [...ex][0] : undefined);
-        if (name) { const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); }
+        if (name) { const a = seen.get(name) ?? []; a.push({ kind: "raw" }); seen.set(name, a); if (re === constUse[0]) stageNames?.add(name); } // 段の名前は stagedOn 系の口だけ（g(X, env)・env[X] の手伝いは段と決められない）
       }
     }
   });
@@ -159,14 +177,24 @@ function walk(dir: string, out: string[]) {
     else if (/\.(?:ts|tsx|mts|js|mjs)$/.test(n) && !/\.test\.[tj]sx?$/.test(n)) out.push(p);
   }
 }
-const readerMemo = new Map<string, Map<string, EnvReader>>();
-/** root/app（本番コード）の読み方（同じ root は1回だけ読む） */
-export function appReaders(root = "."): Map<string, EnvReader> {
-  const hit = readerMemo.get(root); if (hit) return hit;
+const scanMemo = new Map<string, { readers: Map<string, EnvReader>; stageNames: ReadonlySet<string> }>();
+/** root/app（本番コード）を1回だけ読んで、読み方と段の名前を一緒に出す（同じ root は1回だけ読む） */
+function appScan(root: string): { readers: Map<string, EnvReader>; stageNames: ReadonlySet<string> } {
+  const hit = scanMemo.get(root); if (hit) return hit;
   const files: string[] = []; walk(join(root, "app"), files);
-  const m = collectReaders(files.map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }));
-  readerMemo.set(root, m);
-  return m;
+  const stageNames = new Set<string>();
+  const readers = collectReaders(files.map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }), { stageNames });
+  const v = { readers, stageNames };
+  scanMemo.set(root, v);
+  return v;
+}
+/** root/app（本番コード）の読み方（同じ root は1回だけ読む） */
+export function appReaders(root = "."): Map<string, EnvReader> { return appScan(root).readers; }
+/** root/app（本番コード）の段で読むスイッチの名前（stagedOn 系の口・段の表の行・2026-12-29 #2072） */
+export function appStageNames(root = "."): ReadonlySet<string> { return appScan(root).stageNames; }
+/** 指紋で秘密の形の外しを越える段の名前。EXAM_ENV_FP_STAGE_NAMES=off で渡さない（12/29 より前の外し方＝秘密の形は全部外す） */
+export function fpStageNamesOf(env: Record<string, string | undefined> = process.env, root = "."): ReadonlySet<string> | undefined {
+  return String(env.EXAM_ENV_FP_STAGE_NAMES ?? "").trim().toLowerCase() === "off" ? undefined : appStageNames(root);
 }
 export function readDotenvLocal(root = "."): Record<string, string> {
   const f = join(root, ".env.local");
@@ -196,18 +224,23 @@ export function baseDotenvOf(env: Record<string, string | undefined>, root = "."
 /** 指紋を前の既定（baseDotenvOf）に対して取る＝前と今の違いが依頼の env だけになる */
 export function examEnvFingerprintVsBase(env: Record<string, string | undefined> = process.env, root = "."): EnvFingerprint {
   if (String(env.EXAM_ENV_FP ?? "").trim().toLowerCase() === "off") return EMPTY_ENV_FP;
-  return envFingerprintOf(env, baseDotenvOf(env, root), appReaders(root));
+  return envFingerprintOf(env, baseDotenvOf(env, root), appReaders(root), fpStageNamesOf(env, root));
 }
 
-/** 対象の名前か（外す名前でない・コードが読むかスイッチの形） */
-export function isFpName(name: string, readers: Map<string, EnvReader>): boolean {
-  if (FP_EXCLUDE_RE.test(name)) return false;
+/** 秘密の形の名前か（純関数）: 形が当たっても段で読むスイッチ（stageNames）は秘密でない。stageNames を渡さない時は形だけ（12/29 より前と同じ） */
+export function isSecretEnvName(name: string, stageNames?: ReadonlySet<string>): boolean {
+  return FP_SECRET_SHAPE_RE.test(name) && !stageNames?.has(name);
+}
+
+/** 対象の名前か（試験の道具でない・秘密でない・コードが読むかスイッチの形）。stageNames を渡さない時は今まで通り（FP_EXCLUDE_RE で外す） */
+export function isFpName(name: string, readers: Map<string, EnvReader>, stageNames?: ReadonlySet<string>): boolean {
+  if (FP_TOOL_RE.test(name) || isSecretEnvName(name, stageNames)) return false;
   return readers.has(name) || FP_SWITCH_RE.test(name);
 }
 
-/** 指紋（純粋・テスト用に readers・dotenv を渡せる） */
-export function envFingerprintOf(env: Record<string, string | undefined>, dotenv: Record<string, string>, readers: Map<string, EnvReader>): EnvFingerprint {
-  const names = [...new Set([...Object.keys(env), ...Object.keys(dotenv)])].filter((k) => isFpName(k, readers)).sort();
+/** 指紋（純粋・テスト用に readers・dotenv・段の名前を渡せる） */
+export function envFingerprintOf(env: Record<string, string | undefined>, dotenv: Record<string, string>, readers: Map<string, EnvReader>, stageNames?: ReadonlySet<string>): EnvFingerprint {
+  const names = [...new Set([...Object.keys(env), ...Object.keys(dotenv)])].filter((k) => isFpName(k, readers, stageNames)).sort();
   const pairs: Array<[string, string]> = [];
   for (const k of names) {
     const r = readers.get(k);
@@ -220,7 +253,7 @@ export function envFingerprintOf(env: Record<string, string | undefined>, dotenv
 /** 今の作業ツリー（root）の指紋。EXAM_ENV_FP=off で止める（旧＝指紋なし） */
 export function examEnvFingerprint(env: Record<string, string | undefined> = process.env, root = "."): EnvFingerprint {
   if (String(env.EXAM_ENV_FP ?? "").trim().toLowerCase() === "off") return EMPTY_ENV_FP;
-  return envFingerprintOf(env, readDotenvLocal(root), appReaders(root));
+  return envFingerprintOf(env, readDotenvLocal(root), appReaders(root), fpStageNamesOf(env, root));
 }
 
 /** 試験だけで相手（OpenAI）を替える名前。前（main）の子には渡さない */

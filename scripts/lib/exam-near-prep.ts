@@ -21,6 +21,12 @@
 //     数える時は今の版で流れた回だけ数える（readNearRanAt・表の控えも同じ版だけ ranFromNotes(notes, day, head)）。版の無い古い印は流れていない側（下ごしらえをもう一度するだけ・害は時間だけ）。
 //     env は数えて1行に出すだけ（同じ版で env が違う問題）＝12/24〜12/27 の組の試験 25本で後の脚の欠けは 0（jobNearPrepMode の上の注）。EXAM_NEAR_PREP_ENV=on で env も合わせる。
 //     今の版が読めない時（git が無い）は今まで通り（印があれば流れた）。
+// 2026-12-29 作業員W2（台帳 #2072 の B・統括役 12/29 14:55「直し A と B は1組で」）: 依頼の下ごしらえは既定で env も合わせる（nearPrepEnvStrict・EXAM_NEAR_PREP_ENV=off で数えるだけ）。
+//   ・なぜ: 「後の脚の欠けは 0」は 12/28 に崩れていた。night-oa-2026-12-28（スイッチを付けない夜の OpenAI の回）は、同じ版 c2d220905 を全部 on の env（rt-on-1228-m・指紋 5c02e80b59）で
+//     先に流した 15問を「流れた」と数えて飛ばし、16問で鍵が要る読みが欠けた（15問がその形・見張り quality_daily exam_matmiss:leg が拾った）。12/29 の nmk1890-on は指紋の穴（A）で
+//     off と同じ指紋になり 25問全部が欠けた。env が違えば鍵が要る読みの引数が変わりうる＝env が違う回は流れていない側（その env で頼みを作る）。
+//   ・「スイッチを付けた依頼だけ合わせる」形は採らない: night-oa のようにスイッチの無い脚が後に流れると同じ欠けが残る（片方の脚だけ守る形）。
+//   ・費用: LLM を呼ばない回＝$0・時間だけ（12/27〜28 に env が違うと数えた問題 7本で 57問・night-oa の下ごしらえは 9問 201秒＝1問 約22秒）。表の台本は両方の env で先に作る（env を渡さない）＝変わらない。
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dbSnapshotOn, snapshotDay } from "./exam-frozen-input";
@@ -128,13 +134,13 @@ export function readNearRan(snapRoot: string, day: string, list: (d: string) => 
   return out;
 }
 
-/** 今の版で数える時に渡す物: head＝今の版（形でなければ今まで通り）・envFp＝今の env の指紋（null＝見ない）・envStrict＝env も合わせる（EXAM_NEAR_PREP_ENV=on） */
+/** 今の版で数える時に渡す物: head＝今の版（形でなければ今まで通り）・envFp＝今の env の指紋（null＝見ない）・envStrict＝env も合わせる（係は nearPrepEnvStrict＝既定 合わせる） */
 export type NearRanWant = { head: string | null; envFp?: string | null; envStrict?: boolean };
 /** 版で数えた結果: ran＝今の版で流れた問題・otherHead＝前の版でだけ流れた・legacy＝版の無い古い印だけ・envDiff＝同じ版で env が違う回だけ（envStrict でなければ ran にも入る＝数えるだけ） */
 export type NearRanAt = { ran: Set<string>; otherHead: string[]; legacy: string[]; envDiff: string[]; head: string | null; envStrict: boolean };
 export type NearRanClass = "ran" | "envDiff" | "otherHead" | "legacy" | "none";
-/** EXAM_NEAR_PREP_ENV=on の時だけ env も合わせる（既定は数えるだけ） */
-export const nearPrepEnvStrict = (env: Env = process.env): boolean => String(env.EXAM_NEAR_PREP_ENV ?? "").trim().toLowerCase() === "on";
+/** env も合わせるか。2026-12-29 作業員W2（#2072 の B）: 既定で合わせる（同じ版で env が違う回は流れていない側）・EXAM_NEAR_PREP_ENV=off で数えるだけ（12/27〜12/29 の形） */
+export const nearPrepEnvStrict = (env: Env = process.env): boolean => String(env.EXAM_NEAR_PREP_ENV ?? "").trim().toLowerCase() !== "off";
 /**
  * 1つの印の分け（純関数）。exists＝印のファイルがある（中身が読めなくても）。
  *   今の版が読めない（want.head が形でない）時は今まで通り: 印があれば "ran"。今の版がある時: 同じ版の回があれば "ran"（env を見る時に同じ env の回が無ければ "envDiff"）・
@@ -190,7 +196,7 @@ export function nearRanVerText(at: NearRanAt, ids?: readonly string[]): string {
   const parts = [`版 ${at.head.slice(0, 9)} で流れた回だけ数えた`];
   if (c.otherHead) parts.push(`前の版でだけ流れた ${c.otherHead}問`);
   if (c.legacy) parts.push(`版の無い古い印 ${c.legacy}問`);
-  if (c.envDiff) parts.push(at.envStrict ? `同じ版で env が違う ${c.envDiff}問（流れていない側）` : `同じ版で env が違う ${c.envDiff}問（数えるだけ・EXAM_NEAR_PREP_ENV=on で流れていない側）`);
+  if (c.envDiff) parts.push(at.envStrict ? `同じ版で env が違う ${c.envDiff}問（流れていない側）` : `同じ版で env が違う ${c.envDiff}問（数えるだけ・EXAM_NEAR_PREP_ENV=off）`);
   return parts.join("・");
 }
 
@@ -350,6 +356,7 @@ export function prepSideLine(side: NearPrepSide, r: PrepOutcome, o: { secs: numb
  *   問題の決まっていない呼び出し（--only なし＝--select=rag・--types だけ）・写しを使わない依頼（EXAM_DB_SNAPSHOT=off＝頼みが出来ない）。
  * 「流れたか」は env に依らない（その日の印と表の控え）: 12/24〜12/27 の組の試験 25本で、後に流れた脚（全部 on・on の側）の欠けは全部 0＝on のスイッチだけが足す鍵の読みは
  *   今は無い。もし出たら後の脚だけの欠けになり、見張り（片方の脚だけ欠けた問題）で見える。
+ *   → 2026-12-29 作業員W2（#2072 の B）: 出た（12/28 night-oa 16問・12/29 nmk1890-on 25問・見張り exam_matmiss:leg が拾った）＝係は既定で env も合わせる（nearPrepEnvStrict・ファイルの頭の注）。
  * 夜だけの依頼（--night）は、下ごしらえで LLM の回を JST 9時の後へ押さない（長さの上限を9時までの分に縮め、5分より少なければしない）。
  */
 export type JobNearPrepMode = "on" | "night" | "shadow" | "off";

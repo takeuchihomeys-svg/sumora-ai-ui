@@ -352,7 +352,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       assert.equal(runs.length, NEAR_RAN_RUNS_MAX); assert.equal(runs[runs.length - 1].label, `l${NEAR_RAN_RUNS_MAX + 4}`, "新しい方を残す"); assert.equal(runs[0].label, "l5");
       assert.deepEqual(nearRanRunsOf("{壊れた"), []); assert.deepEqual(nearRanRunsOf({ runs: [{ at: "x" }] }), [], "label の無い回は落とす");
     });
-    await t("印の分け: 今の版で流れた＝流れた・前の版だけ／版の無い古い印＝流れていない・今の版が読めない時は今まで通り・env は数えるだけ（EXAM_NEAR_PREP_ENV=on で流れていない側）", () => {
+    await t("印の分け: 今の版で流れた＝流れた・前の版だけ／版の無い古い印＝流れていない・今の版が読めない時は今まで通り・env は係の既定で合わせる（#2072 の B・EXAM_NEAR_PREP_ENV=off で数えるだけ・envStrict を渡さない表の台本は数えるだけ）", () => {
       const dir = join(root, "db-snapshot-ver"), day = "2026-12-27";
       markNearRan(dir, day, "q742", { label: "nfe1227-off", keyedMiss: 0, head: "e05e51799", envFp: "" });
       markNearRan(dir, day, "q742", { label: "nfe1227-on", keyedMiss: 0, head: "e05e51799", envFp: "f00" });
@@ -363,11 +363,14 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       const ids = ["q742", "q592", "q637", "q782", "q764", "q701"];
       assert.deepEqual([...readNearRan(dir, day)].sort(), ["q592", "q637", "q742", "q764", "q782"], "直す前の数え（名前だけ）は前の版も古い印も読めない印も流れた側");
       const at = readNearRanAt(dir, day, ids, { head: "2bd770123", envFp: "" });
-      assert.deepEqual([...at.ran].sort(), ["q592", "q637"], "今の版で流れた2問だけ（q637 は env が違うが数えるだけ）");
+      assert.deepEqual([...at.ran].sort(), ["q592", "q637"], "今の版で流れた2問だけ（envStrict を渡さない時は q637 は env が違うが数えるだけ）");
       assert.deepEqual(at.otherHead, ["q742"]); assert.deepEqual([...at.legacy].sort(), ["q764", "q782"]); assert.deepEqual(at.envDiff, ["q637"]); assert.equal(at.head, "2bd770123");
-      const strict = readNearRanAt(dir, day, ids, { head: "2bd770123", envFp: "", envStrict: nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: "on" }) });
-      assert.deepEqual([...strict.ran], ["q592"], "env も合わせる時は env が違う q637 は流れていない側"); assert.deepEqual(strict.envDiff, ["q637"]);
-      assert.equal(nearPrepEnvStrict({}), false); assert.equal(nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: " ON " }), true);
+      const strict = readNearRanAt(dir, day, ids, { head: "2bd770123", envFp: "", envStrict: nearPrepEnvStrict({}) });
+      assert.deepEqual([...strict.ran], ["q592"], "係の既定（env も合わせる）では env が違う q637 は流れていない側"); assert.deepEqual(strict.envDiff, ["q637"]);
+      const loose = readNearRanAt(dir, day, ids, { head: "2bd770123", envFp: "", envStrict: nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: "off" }) });
+      assert.deepEqual([...loose.ran].sort(), ["q592", "q637"], "EXAM_NEAR_PREP_ENV=off は数えるだけ（12/27〜12/29 の形）");
+      assert.equal(nearPrepEnvStrict({}), true, "既定で合わせる（#2072 の B）"); assert.equal(nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: " ON " }), true);
+      assert.equal(nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: " OFF " }), false); assert.equal(nearPrepEnvStrict({ EXAM_NEAR_PREP_ENV: "shadow" }), true, "off 以外は合わせる");
       assert.deepEqual([...readNearRanAt(dir, day, ids, { head: "2bd770123", envFp: null, envStrict: true }).ran].sort(), ["q592", "q637"], "今の env の指紋が読めない時は env を見ない");
       const noHead = readNearRanAt(dir, day, ids, { head: "?" });
       assert.deepEqual([...noHead.ran].sort(), ["q592", "q637", "q742", "q764", "q782"], "今の版が読めない時は今まで通り（印があれば流れた）"); assert.equal(noHead.head, null);
@@ -398,9 +401,10 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     });
     await t("決めの1行: 版の中身を括弧に付ける（ver を渡した時だけ・渡さない時は今までの1行）・組の問題だけ数える", () => {
       const at = { ran: new Set(["q592"]), otherHead: ["q742"], legacy: ["q782"], envDiff: ["q592"], head: "2bd770123607478e95cd302a54a93b82e00493ad", envStrict: false };
-      const all = "版 2bd770123 で流れた回だけ数えた・前の版でだけ流れた 1問・版の無い古い印 1問・同じ版で env が違う 1問（数えるだけ・EXAM_NEAR_PREP_ENV=on で流れていない側）";
+      const all = "版 2bd770123 で流れた回だけ数えた・前の版でだけ流れた 1問・版の無い古い印 1問・同じ版で env が違う 1問（数えるだけ・EXAM_NEAR_PREP_ENV=off）";
       assert.equal(nearRanVerText(at), all);
-      assert.equal(nearRanVerText(at, ["q592"]), "版 2bd770123 で流れた回だけ数えた・同じ版で env が違う 1問（数えるだけ・EXAM_NEAR_PREP_ENV=on で流れていない側）", "組の問題だけ");
+      assert.equal(nearRanVerText(at, ["q592"]), "版 2bd770123 で流れた回だけ数えた・同じ版で env が違う 1問（数えるだけ・EXAM_NEAR_PREP_ENV=off）", "組の問題だけ");
+      assert.equal(nearRanVerText({ ...at, envStrict: true }, ["q592"]), "版 2bd770123 で流れた回だけ数えた・同じ版で env が違う 1問（流れていない側）", "合わせる時（係の既定）");
       assert.deepEqual(nearRanCountsOf(at, ["q742", "q701"]), { otherHead: 1, legacy: 0, envDiff: 0 });
       assert.equal(nearRanVerText({ ...at, head: null }), "版を読めない＝印があれば流れたと数える（今まで通り）");
       const ids = ["q592", "q742", "q782"];
@@ -410,7 +414,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       assert.ok(decideNearPrep({ ids, ran: at.ran, day: "2026-12-27", group: "main", env: {}, ver: "版 2bd770123 で流れた回だけ数えた" }).line.includes("一度も流れていない問題 2/3（版 2bd770123 で流れた回だけ数えた） → 先に"));
       assert.ok(!decideNearPrep({ ids, ran: at.ran, day: "2026-12-27", group: "main", env: {} }).line.includes("（版"), "ver を渡さない時は今までの1行");
     });
-    await t("12/27 の q742 の形: 前の版で流れた問題を名前だけで数えると、鍵の元が変わった版の最初の脚だけ欠ける・版で数えると下ごしらえで欠け 0・後の脚（env 違い）は下ごしらえ要らない", async () => {
+    await t("12/27 の q742 の形: 前の版で流れた問題を名前だけで数えると、鍵の元が変わった版の最初の脚だけ欠ける・版で数えると下ごしらえで欠け 0・env を見ない数え（表の台本）では後の脚（env 違い）は下ごしらえ要らない", async () => {
       const dir = join(root, "db-snapshot-q742");
       const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
       // 版が変わると鍵に入る所（問題の鍵は埋め込みと p_before を外す＝ここでは引数）が変わりうる（12/27: env の指紋は同じで版だけ e05e51799→2bd770123）・q782 は変わらない（実際も欠けなかった）
@@ -448,11 +452,57 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
         await leg(dB, b.unran, "2bd770123", null); resolveAll(dB);
         assert.equal(await leg(dB, ids, "2bd770123", "nlc1227-p1-off"), 0, "直した後: 最初の脚も欠け 0");
         const c = decideJobNearPrep({ ids, ran: readNearRanAt(dir, dB, ids, { head: "2bd770123", envFp: "f00" }).ran, day: dB, env: {}, nowMs });
-        assert.equal(c.run, false, "後の脚（on・env が違う）は同じ版の印がある＝下ごしらえ要らない（env は数えるだけ）");
+        assert.equal(c.run, false, "env を見ない数え（envStrict を渡さない）では、後の脚（on・env が違う）は同じ版の印がある＝下ごしらえ要らない（鍵が env に依らないこの形では欠けない・依る形は次の試験）");
         assert.equal(await leg(dB, ids, "2bd770123", "nlc1227-p1-on", "f00"), 0, "後の脚も欠け 0");
         // 自己点検: 埋め込みと p_before だけ違う頼みは同じ鍵（問題の鍵）＝欠けない（試験の鍵の作りが本当の keyedKey に合っている）
         pid = "q592"; const k1 = keyed(); await fetch(u, { method: "POST", body: bodyOf("2bd770123", "q592", "[0.9]") });
         assert.equal(keyed() - k1, 0, "埋め込みだけ違う頼みは控えに当たる");
+      } finally {
+        globalThis.fetch = orig;
+        if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
+      }
+    });
+    // 2026-12-29 作業員W2（台帳 #2072 の B）: 12/28 の night-oa-2026-12-28 の形（同じ版 c2d220905 を全部 on の env の rt-on-1228-m が先に流した 15問を「流れた」と数えて飛ばし、16問で欠けた）
+    await t("12/28 night-oa の形（#2072 の B）: env で鍵が変わる読みは、別の env の印で数えると後の脚が全部欠ける・係の既定（env も合わせる）は後の脚もその env で下ごしらえして欠け 0・同じ env の次の脚は下ごしらえしない", async () => {
+      const dir = join(root, "db-snapshot-envkey");
+      const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
+      // env で鍵に入る引数が変わる（全部 on の env とスイッチを付けない env で match_conductor_focus の引数が違う）
+      const bodyOf = (envOn: boolean) => JSON.stringify({ query_embedding: "[0.2]", p_before: "2026-12-28T10:00:00Z", p_exclude_conv: "orig", p_exclude_pc: "pcA", match_count: envOn ? 50 : 40, max_distance: 0.3, p_writer: "takeuchi" });
+      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY;
+      globalThis.fetch = (async () => new Response("[]", { status: 401 })) as typeof fetch;
+      try {
+        let pid = "q564";
+        const st = installDbSnapshot({ dir, excludeIds: () => ["convA", "pcA"], keyHint: () => pid });
+        const keyed = () => Object.values(st.skipKeyed ?? {}).reduce((a, b) => a + b, 0);
+        const VER = "c2d220905", FP_ON = "5c02e80b59", FP_OFF = "c3bc65700c";
+        const leg = async (d: string, ids: string[], envOn: boolean, label: string | null) => {
+          process.env.EXAM_DB_SNAPSHOT_DAY = d; const k0 = keyed();
+          for (const id of ids) { pid = id; const kb = keyed(); await fetch(u, { method: "POST", body: bodyOf(envOn) }); if (label) markNearRan(dir, d, id, { label, keyedMiss: keyed() - kb, head: VER, envFp: envOn ? FP_ON : FP_OFF }); }
+          return keyed() - k0;
+        };
+        const resolveAll = (d: string) => { const p = join(dir, d, "pending"); let k = 0; for (const f of existsSync(p) ? readdirSync(p) : []) { writeFileSync(join(dir, d, f), JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: "[]", at: "x", table: "match_conductor_focus" })); unlinkSync(join(p, f)); k++; } return k; };
+        const ids = ["q564", "q554", "q665", "q565", "q581"];
+        const nowMs = Date.parse("2026-12-28T23:00:00+09:00");
+        // 先の脚: 全部 on の env が下ごしらえ→解く→流す＝欠け 0・印は on の指紋
+        const onLeg = async (d: string) => { assert.equal(await leg(d, ids, true, null), ids.length); resolveAll(d); assert.equal(await leg(d, ids, true, "rt-on-1228-m"), 0); };
+        // 係の数え（exam-conductor の nearPrepInRun と同じ組み立て: 今の版・今の env の指紋・合わせるかは nearPrepEnvStrict(依頼の env)）
+        const atOf = (d: string, env: Record<string, string>) => withNotesRan(readNearRanAt(dir, d, ids, { head: VER, envFp: FP_OFF, envStrict: nearPrepEnvStrict(env) }), ranFromNotes([], d, VER));
+        // 直す前の形（EXAM_NEAR_PREP_ENV=off＝数えるだけ）: 後の脚（スイッチなし）は「流れた」と数えて飛ばし、全部の問題で欠ける
+        const dA = "2026-12-28"; await onLeg(dA);
+        const atA = atOf(dA, { EXAM_NEAR_PREP_ENV: "off" });
+        const a = decideJobNearPrep({ ids, ran: atA.ran, day: dA, env: {}, nowMs, ver: nearRanVerText(atA, ids) });
+        assert.equal(a.run, false); assert.ok(a.line.includes(`同じ版で env が違う ${ids.length}問（数えるだけ・EXAM_NEAR_PREP_ENV=off）`), a.line);
+        assert.equal(await leg(dA, ids, false, "night-oa-2026-12-28"), ids.length, "直す前: 後の脚は全部の問題で欠ける（12/28 の 15問の形）");
+        // 直した後（係の既定＝env も合わせる）: 後の脚は自分の env で下ごしらえ→解く→流す＝欠け 0
+        const dB = "2026-12-29"; await onLeg(dB);
+        const atB = atOf(dB, {});
+        const b = decideJobNearPrep({ ids, ran: atB.ran, day: dB, env: {}, nowMs, ver: nearRanVerText(atB, ids) });
+        assert.equal(b.run, true); assert.deepEqual(b.unran, ids, "env が違う回は流れていない側"); assert.ok(b.line.includes(`同じ版で env が違う ${ids.length}問（流れていない側）`), b.line);
+        assert.equal(await leg(dB, b.unran, false, null), ids.length, "下ごしらえが後の脚の env の頼みを作る"); resolveAll(dB);
+        assert.equal(await leg(dB, ids, false, "night-oa-2026-12-29"), 0, "直した後: 後の脚も欠け 0");
+        // 同じ版・同じ env の印があれば要らない（時間を足すのは env が違う時だけ）
+        const c = decideJobNearPrep({ ids, ran: atOf(dB, {}).ran, day: dB, env: {}, nowMs });
+        assert.equal(c.run, false, "同じ env の次の脚は下ごしらえしない"); assert.deepEqual(c.unran, []);
       } finally {
         globalThis.fetch = orig;
         if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;

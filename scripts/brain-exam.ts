@@ -73,7 +73,7 @@ import { mergeBaseProblems, problemsArrayOf, baseMergeOn } from "./lib/exam-base
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
 import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
-import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
+import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote, fpStageNamesOf } from "./lib/exam-env-fp";
 import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamSeeded } from "./lib/exam-pref-map-seed"; // 2026-12-09 作業員C: 試験の地図の種（EXAM_PREF_MAP_SEED=columns）
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
@@ -2213,9 +2213,11 @@ async function main() {
   console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}${prefMapSeedMode() ? `・${seedFpText()}` : ""}`); // 2026-12-09 作業員C: 地図の種の有無も隣に
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
   // 2026-12-27 W2（#1624・統括役 12/27 12時台）: 書けない時も試験は止めない（警告を1行だけ・止めるのは採点と予想の行の --write の側）
+  // 2026-12-29 W2（#2072）: 構成のスイッチも、段で読む名前（BRAIN_INPUT_KEY_STRICT 等）は KEY の形でも残す（指紋と同じ決め・exam-env-fp の fpStageNamesOf）
+  const metaStageNames = fpStageNamesOf(process.env);
   try { writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), ...(PROBLEMS_PICK.path ? { problemsFile: PROBLEMS_PICK.path } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
-    switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1)); } catch (e) { console.warn(`⚠ ${LABEL}.meta.json を書けない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）＝試験は続ける（流した時の HEAD は記録なし）`); }
+    switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && (!/KEY|SECRET|TOKEN/.test(k) || !!metaStageNames?.has(k))).sort()) }, null, 1)); } catch (e) { console.warn(`⚠ ${LABEL}.meta.json を書けない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）＝試験は続ける（流した時の HEAD は記録なし）`); }
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
   // 2026-10-15 ④ 揺れの記録と、揺れる問題だけ繰り返す決め方（--repeat-flaky）
   const B0 = await import("./lib/brain-exam-baseline");
