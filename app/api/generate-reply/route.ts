@@ -5,7 +5,7 @@ import { ourItemsWriterNoteOn, ourItemsReplyNote } from "@/app/lib/situation-wri
 import { promiseRestateMarkOn, promiseRestatePreNote } from "@/app/lib/promise-restate";
 import { stripTrailingLineSpaces, stripSystemDateTagLines, dedupeFirstIntroSentences } from "@/app/lib/draft-text";
 import { replyBreaksByLengthOn, breaksByLength } from "@/app/lib/reply-breaks";
-import { nanisotsuEndRoleOn, applyNanisotsuByEndRole } from "@/app/lib/nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）
+import { nanisotsuEndRoleMode, applyNanisotsuByEndRole } from "@/app/lib/nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）・12/29 #2058（8a0894d7・NANISOTSU_END_ROLE_PS_COND 既定 off）
 import { estimateNextByStageOn, appliedThisSearch, vacatingRoom, estimateNextStep, type DealEpisodeRow } from "@/app/lib/estimate-next-step"; // 2026-12-24 作業員W1（14b7d9af・337c7690・ESTIMATE_NEXT_BY_STAGE 既定 off） // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）
 import { buildScreeningHistoryNote } from "@/app/lib/guarantor-companies";
 import { enforceCallName } from "@/app/lib/call-name-guard";
@@ -6049,7 +6049,7 @@ ${note}` : "";
         // 2026-10-08 竹内さん: 了承だけ（了解です・わかりました）への3行の型／締めの何卒の付け方（竹内さんの手打ちの率・takeuchi-reply-form-r13.ts）
         const ackOnly = isAckOnlyAgree(message);
         if (ackOnly) lines.push(relaxAckOpener(ACK_ONLY_NOTE)); // 2026-12-04 作業員D: ACK_OPENER_EITHER（既定 off）で開口を「はい😊！！」か「はい！！」に緩める
-        const nn = nanisotsuNote({ scene: resolveReplyScene({ customerText: message ?? "" }).scene, isFirstContact: isFirstEverReplyFromMsgs === true, ackOnly });
+        const nn = nanisotsuNote({ scene: resolveReplyScene({ customerText: message ?? "" }).scene, isFirstContact: isFirstEverReplyFromMsgs === true, ackOnly, cell: pairContext.ruleId }); // cell: 12/29 #2058（2回目以降の PS_CONDITION_CHANGE は NANISOTSU_END_ROLE_PS_COND で通の終わり方の注記）
         if (nn) lines.push(nn);
         const sit = buildSituationNote(message);   // r12 の調査⑧: お客様の事情（審査の不安・お金の用意・同居の相談・人生の出来事…）。CUSTOMER_SITUATION_R11=off
         if (sit) lines.push(sit);
@@ -7026,9 +7026,12 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
               const tidied = exitRec.record(exitG, "tidy", fsFixed.text, dedupeFirstIntroSentences(stripSystemDateTagLines(stripTrailingLineSpaces(fsFixed.text))));
               // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）: 段落の空行を通の長さで整える（空白だけ・字は消さない）
               // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）: 2回目以降の最後の1行の何卒を通の終わり方と長さで足す・外す（文の中の何卒・初回は触らない）
-              const nr = nanisotsuEndRoleOn() && !isFollowUp && !isTemplateOptimize ? applyNanisotsuByEndRole(tidied, { isFirstContact: isFirstEverReplyFromMsgs === true }) : null;
-              if (nr?.change) noteWriterMark("nanisotsu_end_role"); // 記録だけ（出口が変えた番）
-              const tidied2 = nr?.change ? exitRec.record(exitG, "nanisotsuByEndRole", tidied, nr.text, [nr.change]) : tidied;
+              // 2026-12-29 作業員W1（#2058・8a0894d7・NANISOTSU_END_ROLE_PS_COND 既定 off）: 全体が off でも 2回目以降の PS_CONDITION_CHANGE は足すだけ（外さない・締めのあいさつがあれば足さない）。
+              //   印と出口の控えの名前をこのセルの道だけ分ける（nanisotsu_ps_cond・nanisotsuPsCond＝毎晩の phrase-source-count が「竹内さんが消して送った」を数える）
+              const nrMode = !isFollowUp && !isTemplateOptimize ? nanisotsuEndRoleMode({ cell: pairContext.ruleId, isFirstContact: isFirstEverReplyFromMsgs === true }) : null;
+              const nr = nrMode ? applyNanisotsuByEndRole(tidied, { isFirstContact: isFirstEverReplyFromMsgs === true, addOnly: nrMode === "add_only" }) : null;
+              if (nr?.change) { if (nrMode === "add_only") noteWriterMark("nanisotsu_ps_cond"); else noteWriterMark("nanisotsu_end_role"); } // 記録だけ（出口が変えた番・印は字のまま＝試験の名簿が探す）
+              const tidied2 = nr?.change ? exitRec.record(exitG, nrMode === "add_only" ? "nanisotsuPsCond" : "nanisotsuByEndRole", tidied, nr.text, [nr.change]) : tidied;
               const brk = replyBreaksByLengthOn() ? breaksByLength(tidied2) : null;
               return { cleaned: brk?.changes.length ? exitRec.record(exitG, "breaksByLength", tidied2, brk.text, brk.changes) : tidied2, issues: vr.issues };
             };
@@ -7675,7 +7678,9 @@ ${pendingSection ? `\n【🔑 予約送信待ちのAIXメッセージ（物件�
                 }
                 // 2026-12-24 作業員W1（KB ad98546a・REPLY_BREAKS_BY_LENGTH 既定 off）: 修正ループ・挨拶の掛け直しの後にも空行を通の長さで整え直す（同じ関数を2回掛けても同じ答え）
                 // 2026-12-24 作業員W1（8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）: 修正ループの後にも何卒の行を決めに合わせ直す（同じ関数を2回掛けても同じ答え）
-                if (nanisotsuEndRoleOn() && !isFollowUp && !isTemplateOptimize) { const nr2 = applyNanisotsuByEndRole(draftBody, { isFirstContact: isFirstEverReplyFromMsgs === true }); if (nr2.change) { noteWriterMark("nanisotsu_end_role"); draftBody = exitRec.record(0, "nanisotsuByEndRole", draftBody, nr2.text, [nr2.change]); } }
+                //   12/29 #2058（8a0894d7）: 上と同じ口（全体の決め／2回目以降の PS_CONDITION_CHANGE は足すだけ）
+                const nrMode2 = !isFollowUp && !isTemplateOptimize ? nanisotsuEndRoleMode({ cell: pairContext.ruleId, isFirstContact: isFirstEverReplyFromMsgs === true }) : null;
+                if (nrMode2) { const nr2 = applyNanisotsuByEndRole(draftBody, { isFirstContact: isFirstEverReplyFromMsgs === true, addOnly: nrMode2 === "add_only" }); if (nr2.change) { if (nrMode2 === "add_only") noteWriterMark("nanisotsu_ps_cond"); else noteWriterMark("nanisotsu_end_role"); draftBody = exitRec.record(0, nrMode2 === "add_only" ? "nanisotsuPsCond" : "nanisotsuByEndRole", draftBody, nr2.text, [nr2.change]); } }
                 if (replyBreaksByLengthOn()) { const brk2 = breaksByLength(draftBody); if (brk2.changes.length) draftBody = exitRec.record(0, "breaksByLength", draftBody, brk2.text, brk2.changes); }
               } catch (checkErr) {
                 // A-2: final-check の例外時も決定論チェック（純関数・LLM不要）だけは必ず実行する（fail-open with deterministic）

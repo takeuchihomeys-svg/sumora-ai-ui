@@ -2,8 +2,10 @@
 //   見る物: 分かれ道（初回／お手数／付けない終わり方／付ける終わり方／長さで分かれる探す約束／決めに無い）ごとの on の結果と動いた向き・
 //   悪くなる番の内訳（外す・足す・文の中の何卒）・決めの無い番を分母に入れない事・悪い入力を止める・束ねの数の揃いの自己点検・鍵が ASCII
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { nanisotsuByEndRole } from "../../../app/lib/nanisotsu-end-role";
-import { NANI_ROLES, aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniSummaryLine, selfCheckNani, type NaniTurn, type NaniTurnIn } from "../nanisotsu-compare";
+import { NANI_ROLES, PS_COND_EXIT_NAME, aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniPsCondLine, naniSummaryLine, selfCheckNani, type NaniTurn, type NaniTurnIn } from "../nanisotsu-compare";
 
 let ok = 0;
 function t(name: string, fn: () => void): void { fn(); ok++; console.log(`ok ${ok} - ${name}`); }
@@ -285,5 +287,85 @@ t("初回の入口: 悪い入力（月の鍵・束ねの改ざん）を自己点
   assert.equal(u.ok, false);
   assert.equal(u.feChanged, false);
 });
+
+// ── 2026-12-29 #2058: 2回目以降の PS_CONDITION_CHANGE の足すだけの出口（NANISOTSU_END_ROLE_PS_COND）と戻しの合図 ──────────
+{
+  const PS_ECHO = "エリアは梅田・中津・福島・野田・西梅田の周辺全域、家賃は管理費込みで9万円以内、間取りは1LDK以上、築年数は15年以内、駅からの徒歩は10分以内、2階以上でバストイレ別のご条件で";
+  const PS_LONG = `かしこまりました！！\n${PS_ECHO}新たにピックアップしてお送りさせて頂きます😌！！\nテストさんにご満足頂けるお部屋が見つかるまで全力でサポートさせて頂きます！！`;
+  const PS_CHECK = `かしこまりました！！\n${CHECK}\n${NANI}`;
+  const ps = (draft: string, sent: string, o: Partial<NaniTurnIn> = {}) => turn(draft, sent, { cell: "PS_CONDITION_CHANGE", ...o });
+
+  t("ps: このセルの2回目以降で付けるの通に足す・竹内さんも付けていれば合う", () => {
+    const r = ps(PS_LONG, `${PS_LONG}\n${NANI}`);
+    assert.equal(r.psCell, true);
+    assert.equal(r.psAdded, true);
+    assert.equal(r.ps, true);
+    assert.equal(r.draft, false);
+    const a = aggregateNani([r]);
+    assert.deepEqual([a.ps.n, a.ps.tk, a.ps.added, a.ps.agree, a.ps.notAdded, a.ps.draftFit, a.ps.psFit], [1, 1, 1, 1, 0, 0, 1]);
+    assert.deepEqual(selfCheckNani(a), []);
+  });
+  t("ps: 竹内さんが付けずに送った番は付けずに送った（そのまま／ほかを直した）に分ける", () => {
+    const same = ps(PS_LONG, PS_LONG), edited = ps(PS_LONG, PS_LONG.replace("全力で", "精一杯"));
+    const a = aggregateNani([same, edited]);
+    assert.deepEqual([a.ps.added, a.ps.agree, a.ps.notAdded, a.ps.notAddedSame, a.ps.notAddedEdited], [2, 0, 2, 1, 1]);
+    assert.equal(a.ps.psFit - a.ps.draftFit, -2);
+    assert.deepEqual(selfCheckNani(a), []);
+  });
+  t("ps: 外さない（確認の約束で終える通の何卒の行はそのまま・全体の決めの on は外す）", () => {
+    const r = ps(PS_CHECK, PS_CHECK);
+    assert.equal(r.psCell, true);
+    assert.equal(r.psAdded, false);
+    assert.equal(r.ps, true);
+    assert.equal(r.on, false);
+  });
+  t("ps: 初回・ほかのセル・セル無し・入力の問題の番は当たらない（今の下書きのまま）", () => {
+    for (const r of [ps(PS_LONG, PS_LONG, { isFirstContact: true }), turn(PS_LONG, PS_LONG, { cell: "PS_CONDITION_CHANGE_SEARCHED" }), turn(PS_LONG, PS_LONG, { cell: "ANY_CONDITION_CHANGE" }), turn(PS_LONG, PS_LONG), ps(PS_LONG, "")]) {
+      assert.equal(r.psCell, false);
+      assert.equal(r.psAdded, false);
+      assert.equal(r.ps, r.draft);
+    }
+  });
+  t("ps: 締めのあいさつ（よろしくお願い の言い方の違い）がある通には足さない", () => {
+    const r = ps(PS_LONG.replace("かしこまりました！！", "かしこまりました！！\n今後ともよろしくお願いいたします！！"), "x");
+    assert.equal(r.psCell, true);
+    assert.equal(r.psAdded, false);
+    assert.equal(ps(PS_LONG, "x").psAdded, true);
+  });
+  t("戻しの合図: 本番の出口の控えに nanisotsuPsCond がある番で竹内さんの文に何卒が無い番だけ数える", () => {
+    const added = `${PS_LONG}\n${NANI}`;
+    const removed = ps(added, PS_LONG, { exitNames: ["tidy", PS_COND_EXIT_NAME] });
+    const kept = ps(added, added, { exitNames: [PS_COND_EXIT_NAME] });
+    const other = ps(added, PS_LONG, { exitNames: ["nanisotsuByEndRole"] });
+    const none = ps(added, PS_LONG, { exitNames: "nanisotsuPsCond" as unknown as string[] });
+    const a = aggregateNani([removed, kept, other, none]);
+    assert.deepEqual([a.ps.prodAdded, a.ps.prodRemovedBySender], [2, 1]);
+    assert.deepEqual(selfCheckNani(a), []);
+    const rows = naniMetricRows(a);
+    const fit = rows.find((x) => x.metric === "phrase_nanisotsu:ps_cond_fit"), sig = rows.find((x) => x.metric === "phrase_nanisotsu:ps_cond_removed_by_sender");
+    assert.ok(fit && sig);
+    assert.equal(sig!.value, 1);
+    assert.equal(sig!.n, 2);
+    assert.equal(fit!.n, a.ps.n);
+    assert.ok(asciiOnly(rows.map((x) => x.metric)));
+    assert.match(naniPsCondLine(a), /竹内さんが消して送った 1/);
+    assert.match(naniPsCondLine(a), /外す 0/);
+  });
+  t("ps の自己点検: 足した番の内訳・当たりの差・戻しの合図の分母が崩れたら止める", () => {
+    const base = [ps(PS_LONG, `${PS_LONG}\n${NANI}`), ps(PS_LONG, PS_LONG)];
+    const a = aggregateNani(base); a.ps.added += 1;
+    assert.ok(selfCheckNani(a).includes("ps_split"));
+    const b = aggregateNani(base); b.ps.psFit += 1;
+    assert.ok(selfCheckNani(b).includes("ps_fit_delta"));
+    const c = aggregateNani(base); c.ps.prodRemovedBySender = 1;
+    assert.ok(selfCheckNani(c).includes("ps_prod"));
+    const d = aggregateNani(base); d.ps.notAddedSame += 1;
+    assert.ok(selfCheckNani(d).includes("ps_not_added_split"));
+  });
+  t("ps の出口の控えの名前は本番の generate-reply と同じ字", () => {
+    const route = readFileSync(join(__dirname, "..", "..", "..", "app", "api", "generate-reply", "route.ts"), "utf8");
+    assert.equal((route.match(new RegExp(`"${PS_COND_EXIT_NAME}"`, "g")) ?? []).length, 2);
+  });
+}
 
 console.log(`\n${ok} ok`);

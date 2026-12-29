@@ -43,7 +43,7 @@ import { turnNeedsSupport, type TurnContract } from "../app/lib/turn-contract";
 import { aggregatePhraseReports, phraseMetricRows, phraseSourceOf, selfCheckAggregate, selfCheckPhraseReport, type ExitEditIn, type GateEditIn, type PhraseTurnIn, type TurnPhraseReport } from "./lib/phrase-source";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { fetchAllRowsResult, type PageResult } from "./lib/fetch-all-rows";
-import { aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
+import { aggregateNani, naniCompareOf, naniDecisionMisses, naniFirstEntranceLine, naniMetricRows, naniPsCondLine, naniSummaryLine, selfCheckNani } from "./lib/nanisotsu-compare";
 import { aggregateHandEdits, handEditRank, handMetricRows, selfCheckHandEdits } from "./lib/phrase-hand-edit";
 import { aggregateConflicts, conflictMetricRows, conflictSummaryLine, instructionConflictOf, nanisotsuNoteLean, selfCheckConflicts, shownCellExample, topConflictKeys } from "./lib/instruction-conflict";
 import { K_PHRASE_IDS, aggregateKnowledge, batchWindowOf, knowledgeMetricRows, knowledgePhraseLine, knowledgeSummaryLine, latestBatchOf, selfCheckKnowledge, topKnowledgeIds, topKnowledgeItems, type KnowledgeTurnIn, type PickedBatch } from "./lib/knowledge-phrase";
@@ -181,6 +181,8 @@ async function main(): Promise<void> {
   const nani = aggregateNani(picked.map((r) => naniCompareOf({
     draft: r.ai_draft, sent: r.sent_reply, closerNanisotsu: r.c?.nanisotsu, closerReason: r.c?.reason, closerKind: r.c?.kind,
     isFirstContact: firstContactOf(r.conversation_id as string, r.created_at), cell: r.cell, at: r.created_at,
+    // 2026-12-29 作業員W1（#2058）: 本番の出口の控えの名前（PS_CONDITION_CHANGE の足すだけの出口が足した番＝戻しの合図「竹内さんが消して送った」を数える）
+    exitNames: Array.isArray(r.pp?.exitEdits) ? (r.pp?.exitEdits as unknown[]).map((e) => (e && typeof e === "object" ? (e as { exit?: unknown }).exit : undefined)) : [],
   })));
   const naniBad = selfCheckNani(nani);
   if (naniBad.length) { console.error("何卒の比べの数が揃わない（書かない）:", naniBad.join(", ")); process.exit(1); }
@@ -314,6 +316,7 @@ async function main(): Promise<void> {
   if (Object.keys(nani.problems).length) console.log(`何卒の比べの入力の点検: ${JSON.stringify(nani.problems)}`);
   // 2026-12-26 作業員W1（#1833・NANISOTSU_FIRST_ENTRANCE）: 初回の入口を on にした時の決め・下書きの見込み・竹内さんの手の直し（月ごと）
   console.log(naniFirstEntranceLine(nani));
+  console.log(naniPsCondLine(nani)); // 2026-12-29 作業員W1（#2058・NANISOTSU_END_ROLE_PS_COND）: 足すだけの出口の見込みと、on の後の戻しの合図
   console.log("  月ごと（番・今の決め→on・今の下書き→見込み・変える番・手で足した・手で外した・付けずに送った）:");
   for (const [k, m] of Object.entries(nani.feMonths).sort((x, y) => (x[0] < y[0] ? -1 : 1))) console.log(`  ${k.padEnd(7)} ${String(m.n).padStart(4)}  決め ${m.baseNowFit}→${m.nowFit}  下書き ${m.baseDraftFit}→${m.draftFit}  変える ${m.changed}  足した ${m.agree}  外した ${m.against}/${m.draftYes}  付けず ${m.notAdded}（そのまま ${m.notAddedSame}）`);
   console.log(`\n${conflictSummaryLine(conf)}`);

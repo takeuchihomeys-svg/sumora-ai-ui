@@ -18,8 +18,13 @@
 //   当てるのは 初回 かつ 控えの理由の鍵が milestone_commit（resolveCloser の同じ分かれ道）の番だけ。下書きの見込み＝決めを付けるに変えた番は何卒あり（🔚の行に何卒が載る）・他は今の下書き。
 //   悪くなるの見方は竹内さんの手の直し（統括役の決め）: 合う＝下書きに無い何卒を竹内さんが足した番・逆＝下書きの何卒を竹内さんが外した番（0 であること）。
 //   付けずに送った番（そのまま／ほかを直した）は悪化に数えない（分けて数えるだけ）。月ごと（YYYY-MM）にも束ねる（直近の効きを読む）。
+//
+// 2026-12-29 作業員W1（台帳 #2058・KB 8a0894d7・統括役の決め 12/29）: 4つ目の決め ps＝NANISOTSU_END_ROLE_PS_COND を on にした時の出口
+//   （2回目以降の PS_CONDITION_CHANGE だけ・足すだけ・締めのあいさつがあれば足さない）を今の下書きに当てた見込みと、竹内さんの手の直しで分けた数（合う／付けずに送った）。
+//   on の後の戻しの合図（統括役 12/29「竹内さんが、出口の足した何卒を消して送った」番）は本番の出口の控え（exitEdits の名前 nanisotsuPsCond）がある番で
+//   竹内さんの文に何卒が無い番を数える（ps_cond_removed_by_sender・1つでも出たら統括役へ）。
 // テスト: scripts/lib/__tests__/nanisotsu-compare.test.ts
-import { applyNanisotsuByEndRole, nanisotsuByEndRole } from "../../app/lib/nanisotsu-end-role";
+import { applyNanisotsuByEndRole, nanisotsuByEndRole, NANISOTSU_PS_COND_CELL } from "../../app/lib/nanisotsu-end-role";
 import { firstEntranceNanisotsu } from "../../app/lib/nanisotsu-first-entrance";
 import { bodyOf, closerReasonKey } from "./phrase-source";
 
@@ -27,8 +32,11 @@ import { bodyOf, closerReasonKey } from "./phrase-source";
 export const NANI_RE = /何卒/;
 export const NANI_ROLES = ["first", "task", "viewing_invite", "apply_invite", "check_promise", "keep", "uke", "search_promise", "support", "other"] as const;
 export type NaniRole = typeof NANI_ROLES[number];
+/** 本番の出口の控え（postprocess.exitEdits の exit）で、このセルの足すだけの出口が付ける名前（generate-reply と同じ字） */
+export const PS_COND_EXIT_NAME = "nanisotsuPsCond";
 
-export type NaniTurnIn = { draft: unknown; sent: unknown; closerNanisotsu?: unknown; closerReason?: unknown; closerKind?: unknown; isFirstContact?: unknown; /** 往復文脈のセル（turnPair.ruleId・ASCII） */ cell?: unknown; /** 番の時刻（ISO・月の束ねだけに使う） */ at?: unknown };
+export type NaniTurnIn = { draft: unknown; sent: unknown; closerNanisotsu?: unknown; closerReason?: unknown; closerKind?: unknown; isFirstContact?: unknown; /** 往復文脈のセル（turnPair.ruleId・ASCII） */ cell?: unknown; /** 番の時刻（ISO・月の束ねだけに使う） */ at?: unknown;
+  /** 本番の出口の控えの名前（postprocess.exitEdits[].exit）・無い番は省略 */ exitNames?: unknown };
 export type NaniTurn = {
   ok: boolean;
   problems: string[];
@@ -63,6 +71,14 @@ export type NaniTurn = {
   feDraft: boolean;
   /** 番の月（YYYY-MM・分からない番は "-"） */
   month: string;
+  /** 2回目以降の PS_CONDITION_CHANGE の ok な番（ps の出口が当たる番・#2058） */
+  psCell: boolean;
+  /** ps の出口（足すだけ）を今の下書きに当てた結果に何卒（当たらない番は今の下書き） */
+  ps: boolean;
+  /** ps の出口が足した番 */
+  psAdded: boolean;
+  /** 本番の出口の控えに ps の出口（nanisotsuPsCond）の名前がある番（on の後に本番で足した番） */
+  psExit: boolean;
 };
 
 const hasNani = (t: string) => NANI_RE.test(bodyOf(t));
@@ -90,7 +106,11 @@ export function naniCompareOf(t: NaniTurnIn): NaniTurn {
   const fe = now !== null && reasonKey === "milestone_commit" ? firstEntranceNanisotsu(now, { isFirstContact: first, on: true }) : { nanisotsu: now, changed: false };
   const atS = typeof t.at === "string" ? t.at : "";
   const month = /^\d{4}-\d{2}/.test(atS) ? atS.slice(0, 7) : "-";
-  const base = { problems, decided: now !== null, tk, tkLine, now, draft, reasonKey, cell, edited, feNow: fe.nanisotsu, feChanged: fe.changed, feDraft: fe.changed ? true : draft, month };
+  const psCell = cell === NANISOTSU_PS_COND_CELL && first === false && !!draftS.trim() && !!sentS.trim();
+  const psR = psCell ? applyNanisotsuByEndRole(draftS, { isFirstContact: false, addOnly: true }) : null;
+  const psExit = Array.isArray(t.exitNames) && t.exitNames.some((x) => x === PS_COND_EXIT_NAME);
+  const base = { problems, decided: now !== null, tk, tkLine, now, draft, reasonKey, cell, edited, feNow: fe.nanisotsu, feChanged: fe.changed, feDraft: fe.changed ? true : draft, month,
+    psCell, ps: psR?.change ? hasNani(psR.text) : draft, psAdded: !!psR?.change, psExit };
   if (!draftS.trim() || !sentS.trim() || first === null) {
     if (!draftS.trim() && typeof t.draft === "string") problems.push("draft_empty");
     if (!sentS.trim() && typeof t.sent === "string") problems.push("sent_empty");
@@ -117,6 +137,13 @@ const fe0 = (): FeCount => ({ nowFit: 0, draftFit: 0, changed: 0, agree: 0, agai
 /** 月ごと: base* は今の決め・今の下書きの当たり（fe の nowFit・draftFit と並べる） */
 export type FeMonth = { n: number; baseNowFit: number; baseDraftFit: number } & FeCount;
 const fit0 = (): Fit => ({ n: 0, tk: 0, nowTrue: 0, nowFit: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 });
+/** ps の出口（2回目以降の PS_CONDITION_CHANGE・足すだけ・#2058）の数: 決めの有無を問わない ok な番 */
+export type PsCount = {
+  n: number; tk: number; draftFit: number; psFit: number;
+  /** 出口が足した番・そのうち竹内さんも付けた（合う）／付けずに送った（悪化に数えない・そのまま／ほかを直した） */ added: number; agree: number; notAdded: number; notAddedSame: number; notAddedEdited: number;
+  /** 本番の出口の控えに ps の名前がある番（on の後）・そのうち竹内さんが何卒を消して送った番（戻しの合図・0 であること） */ prodAdded: number; prodRemovedBySender: number;
+};
+const ps0 = (): PsCount => ({ n: 0, tk: 0, draftFit: 0, psFit: 0, added: 0, agree: 0, notAdded: 0, notAddedSame: 0, notAddedEdited: 0, prodAdded: 0, prodRemovedBySender: 0 });
 
 export type NaniAggregate = {
   /** ok な番（決めの有無を問わない） */
@@ -147,6 +174,8 @@ export type NaniAggregate = {
   fe: FeCount;
   /** 決めのある番を月ごと（今の決め・今の下書きと fe を並べる） */
   feMonths: Record<string, FeMonth>;
+  /** NANISOTSU_END_ROLE_PS_COND を on にした時（2回目以降の PS_CONDITION_CHANGE・足すだけ・#2058）と、on の後の戻しの合図 */
+  ps: PsCount;
   problems: Record<string, number>;
 };
 
@@ -154,12 +183,21 @@ export type NaniAggregate = {
 export function aggregateNani(turns: ReadonlyArray<NaniTurn>): NaniAggregate {
   const a: NaniAggregate = {
     turns: 0, bad: 0, decided: 0, nowFit: 0, draftFit: 0, onFit: 0, better: 0, worse: 0, worseRemove: 0, worseAdd: 0, worseMid: 0, changeSame: 0,
-    undecided: 0, undecidedTk: 0, first: 0, task: 0, all: { n: 0, tk: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 }, roles: {}, reasons: {}, decisionCells: {}, fe: fe0(), feMonths: {}, problems: {},
+    undecided: 0, undecidedTk: 0, first: 0, task: 0, all: { n: 0, tk: 0, draftFit: 0, onFit: 0, better: 0, worse: 0 }, roles: {}, reasons: {}, decisionCells: {}, fe: fe0(), feMonths: {}, ps: ps0(), problems: {},
   };
   for (const t of turns) {
     for (const p of t.problems) a.problems[p] = (a.problems[p] ?? 0) + 1;
     if (!t.ok) { a.bad++; continue; }
     a.turns++;
+    if (t.psExit) { a.ps.prodAdded++; if (!t.tk) a.ps.prodRemovedBySender++; }
+    if (t.psCell) {
+      const p = a.ps;
+      p.n++;
+      if (t.tk) p.tk++;
+      if (t.draft === t.tk) p.draftFit++;
+      if (t.ps === t.tk) p.psFit++;
+      if (t.psAdded) { p.added++; if (t.tk) p.agree++; else { p.notAdded++; if (t.edited) p.notAddedEdited++; else p.notAddedSame++; } }
+    }
     const moved = t.on !== t.draft;
     a.all.n++;
     if (t.tk) a.all.tk++;
@@ -250,6 +288,13 @@ export function selfCheckNani(a: NaniAggregate): string[] {
   if (msum("n") !== a.decided || msum("baseNowFit") !== a.nowFit || msum("baseDraftFit") !== a.draftFit) bad.push("fe_months_base");
   for (const f of ["nowFit", "draftFit", "changed", "agree", "against", "draftYes", "bothYes", "notAdded", "notAddedSame", "notAddedEdited"] as const) if (msum(f) !== fe[f]) bad.push(`fe_months_${f}`);
   for (const k of Object.keys(a.feMonths)) if (!/^(?:\d{4}-\d{2}|-)$/.test(k)) bad.push(`fe_month_key:${k.slice(0, 10)}`);
+  // ps（#2058）: 足した番の分け方が漏れなく重ならない・当たりの差が足した番の内訳と合う（足すだけ＝外さない）・戻しの合図は本番で足した番の中だけ
+  const ps = a.ps;
+  if (ps.agree + ps.notAdded !== ps.added) bad.push("ps_split");
+  if (ps.notAddedSame + ps.notAddedEdited !== ps.notAdded) bad.push("ps_not_added_split");
+  if (ps.psFit - ps.draftFit !== ps.agree - ps.notAdded) bad.push("ps_fit_delta");
+  if (ps.added > ps.n || ps.tk > ps.n || ps.n > a.turns) bad.push("ps_n");
+  if (ps.prodRemovedBySender > ps.prodAdded || ps.prodAdded > a.turns) bad.push("ps_prod");
   return bad;
 }
 
@@ -281,7 +326,19 @@ export function naniMetricRows(a: NaniAggregate): NaniMetricRow[] {
     { metric: "phrase_nanisotsu:first_entrance_hand", value: fe.against, n: fe.changed, detail: { ...fe } },
   );
   for (const [k, m] of Object.entries(a.feMonths)) rows.push({ metric: `phrase_nanisotsu:first_entrance_month.${k}`, value: rate(m.draftFit, m.n), n: m.n, detail: { ...m } });
+  // 2回目以降の PS_CONDITION_CHANGE の足すだけの出口（NANISOTSU_END_ROLE_PS_COND・#2058）: 見込みの当たりと、on の後の戻しの合図（value＝竹内さんが消して送った番・0 であること）
+  const ps = a.ps;
+  rows.push(
+    { metric: "phrase_nanisotsu:ps_cond_fit", value: rate(ps.psFit, ps.n), n: ps.n, detail: { ...ps } },
+    { metric: "phrase_nanisotsu:ps_cond_removed_by_sender", value: ps.prodRemovedBySender, n: ps.prodAdded, detail: {} },
+  );
   return rows;
+}
+
+/** 報告の1行（2回目以降の PS_CONDITION_CHANGE の足すだけの出口を on にした時・#2058） */
+export function naniPsCondLine(a: NaniAggregate): string {
+  const p = a.ps;
+  return `何卒の PS_CONDITION_CHANGE の2回目以降（NANISOTSU_END_ROLE_PS_COND を on・足すだけ）: 番 ${p.n}（竹内さんが付けた ${p.tk}）・下書き ${p.draftFit}→見込み ${p.psFit}/${p.n}・足す ${p.added}（合う ${p.agree}・付けずに送った ${p.notAdded}＝そのまま ${p.notAddedSame}・ほかを直した ${p.notAddedEdited}）・外す 0｜本番で足した番 ${p.prodAdded}・竹内さんが消して送った ${p.prodRemovedBySender}（戻しの合図・0 であること）`;
 }
 
 /** 報告の1行（初回の入口を on にした時: 決め・下書きの見込み・手の直し・直近の月） */
