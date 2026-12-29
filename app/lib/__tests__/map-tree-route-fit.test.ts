@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/map-tree-route-fit.test.ts
 // 2026-12-29 作業員W1（台帳 #2003・KB 5c06b451・3b3bacfb の手5）: 道の当てはめ（app/lib/map-tree-route-fit.ts）の試験（作り物の行だけ・お客様の文は入れない）
 //   構造を見る: 道＝今の駅の次の駅の全部（k 本に絞らない・終わりは道にしない）／分け方＝当てはまりそう（今の節の割合 5% 以上）・
-//   数で外せる（今の節が 10番以上で 0・親の段もあって 0 の時だけ）・少ない（それ以外＝薄い節・駅の段だけの番・親の段にある道は外さない）／
+//   数で外せる（今の節が 10番以上で 0・親の段もあって 0 の時だけ・申込への道は外さない＝統括役 12/29 20時台の決め）・少ない（それ以外＝薄い節・駅の段だけの番・親の段にある道は外さない）／
 //   並べ方（当てはまりそう＝今の節の番の順・少ない／数で外せる＝駅の段の番の順）／詳しく書く道＝頭から k 本＋上限の外の申込への1手（当てはまりそうの時だけ）／
 //   1行は数だけ・外す訳は1回・縮める順（その次→申込まで→詳しく書く道を名前に→名前を数に→外す訳）・1つ目と申込への1手は最後まで残す／
 //   根拠の印は数えられる・壊れた根拠は 0／物差しの読み（実際の次の駅がどこに入ったか）／会話 id は出ない
@@ -11,7 +11,7 @@ import { MAP_TREE_APPLY } from "../map-tree-key";
 import { mapTreeOf, type MapTreeNames, type MapTreeRead } from "../map-tree-read";
 import { mapTreeRoutesAt, mapTreeThenOf } from "../map-tree-routes";
 import {
-  MAP_TREE_ROUTE_FIT_DETAIL, MAP_TREE_ROUTE_FIT_EVIDENCE, MAP_TREE_ROUTE_FIT_LINE_MAX, MAP_TREE_ROUTE_FIT_MARK, MAP_TREE_ROUTE_FIT_NAMES, MAP_TREE_ROUTE_FIT_OUT_MIN_N, MAP_TREE_ROUTE_FIT_SHARE,
+  MAP_TREE_ROUTE_FIT_DETAIL, MAP_TREE_ROUTE_FIT_EVIDENCE, MAP_TREE_ROUTE_FIT_LINE_MAX, MAP_TREE_ROUTE_FIT_MARK, MAP_TREE_ROUTE_FIT_NAMES, MAP_TREE_ROUTE_FIT_NEVER_OUT, MAP_TREE_ROUTE_FIT_OUT_MIN_N, MAP_TREE_ROUTE_FIT_SHARE,
   mapTreeRouteFitAt, mapTreeRouteFitClassOf, mapTreeRouteFitCountOf, mapTreeRouteFitDetailOf, mapTreeRouteFitEvidenceOf, mapTreeRouteFitLineOf, mapTreeRouteFitOn, mapTreeRouteFitWhereOf,
   type MapTreeRouteFit,
 } from "../map-tree-route-fit";
@@ -88,15 +88,39 @@ const A = { station: "pickup", scene: "cost", ck: "question" };
 
 // 分け方（道1本）: 線ちょうどは当てはまりそう・外すのは 10番以上で 0 かつ親の段もあって 0 の時だけ
 {
-  assert.equal(mapTreeRouteFitClassOf({ n: 1, of: 20, pn: 3 }), "fit", "5% ちょうどは当てはまりそう");
-  assert.equal(mapTreeRouteFitClassOf({ n: 1, of: 21, pn: 3 }), "few", "5% より下は少ない");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 10, pn: 0 }), "out", "10番で 0・親も 0 は数で外せる");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 9, pn: 0 }), "few", "9番の節からは外さない（薄い）");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 30, pn: 2 }), "few", "親の段にある道は外さない");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 30, pn: null }), "few", "親の段が無い（駅の段）時は外さない");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 0, pn: 0 }), "few", "番の無い節は外さない");
-  assert.equal(mapTreeRouteFitClassOf({ n: 2, of: 30, pn: 3 }, { share: 0.1 }), "few", "線は引数で替えられる（物差しの比べ）");
-  assert.equal(mapTreeRouteFitClassOf({ n: 0, of: 15, pn: 0 }, { outMinN: 20 }), "few", "外す番の線も引数で替えられる");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 1, of: 20, pn: 3 }), "fit", "5% ちょうどは当てはまりそう");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 1, of: 21, pn: 3 }), "few", "5% より下は少ない");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 10, pn: 0 }), "out", "10番で 0・親も 0 は数で外せる");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 9, pn: 0 }), "few", "9番の節からは外さない（薄い）");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 30, pn: 2 }), "few", "親の段にある道は外さない");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 30, pn: null }), "few", "親の段が無い（駅の段）時は外さない");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 0, pn: 0 }), "few", "番の無い節は外さない");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 2, of: 30, pn: 3 }, { share: 0.1 }), "few", "線は引数で替えられる（物差しの比べ）");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 15, pn: 0 }, { outMinN: 20 }), "few", "外す番の線も引数で替えられる");
+}
+
+// 申込への道は数だけでは外さない（統括役 12/29 20時台の決め「申込へ直に行く道は、数だけでは「外せる」にしないでください（「少ない」に留める）」・この形を止める）:
+//   外す数の形（今の節 10番以上で 0・親の段もあって 0）でも申込は 少ない。ほかの道の外す線は今のまま。替えられるのは物差しで決めの前の形を数える時だけ（neverOut）
+{
+  assert.deepEqual(MAP_TREE_ROUTE_FIT_NEVER_OUT, [MAP_TREE_APPLY], "数で外さない道は申込への道だけ");
+  assert.equal(mapTreeRouteFitClassOf({ via: MAP_TREE_APPLY, n: 0, of: 10, pn: 0 }), "few", "10番で 0・親も 0 でも申込は少ない");
+  assert.equal(mapTreeRouteFitClassOf({ via: MAP_TREE_APPLY, n: 0, of: 500, pn: 0 }, { outMinN: 1, share: 0.9 }), "few", "線を替えても申込は外さない");
+  assert.equal(mapTreeRouteFitClassOf({ via: MAP_TREE_APPLY, n: 2, of: 24, pn: 2 }), "fit", "申込の当てはまりそうはそのまま");
+  assert.equal(mapTreeRouteFitClassOf({ via: "hearing", n: 0, of: 10, pn: 0 }), "out", "同じ数のほかの道は外す");
+  assert.equal(mapTreeRouteFitClassOf({ via: MAP_TREE_APPLY, n: 0, of: 10, pn: 0 }, { neverOut: [] }), "out", "決めの前の形（物差しだけ）は申込も外す");
+  // C（場面なし・お客様の通 10番）: 今の節も親の段（場面なし 10番）も申込 0＝外す数の形。ほかの 0 の道は外し、申込は少ない（並べ方は少ないの駅の段の番の順）
+  const at = { station: "pickup", scene: "other", ck: "question" };
+  const f = mapTreeRouteFitAt(t, at)!;
+  assert.equal(f.at.node.depth, 3, "お客様の通の節");
+  const ap = f.paths.find((x) => x.via === MAP_TREE_APPLY)!;
+  assert.deepEqual([ap.cls, ap.n, ap.of, ap.pn, ap.pof], ["few", 0, 10, 0, 10], "外す数の形でも申込は少ない");
+  assert.deepEqual(f.paths.filter((x) => x.cls === "out").map((x) => x.via), ["proposing", "estimate", "viewing_arrange", "interested"], "ほかの 0 の道は今の線で外す（駅の段の番の順）");
+  assert.ok(f.paths.filter((x) => x.cls === "out").every((x) => x.n === 0 && x.of === 10 && x.pn === 0), "外した道は申込と同じ数の形");
+  assert.deepEqual(mapTreeRouteFitAt(t, at, { neverOut: [] })!.paths.find((x) => x.via === MAP_TREE_APPLY)!.cls, "out", "決めの前の形なら申込も外していた（この試験の前提）");
+  const ln = mapTreeRouteFitLineOf(t, f, { names: NAMES })!;
+  assert.ok(/／少ない: 申込｜|／少ない: 申込／/.test(ln.line), `申込は 少ない に書く: ${ln.line}`);
+  assert.ok(!/数で外せる[^｜]*申込/.test(ln.line), `申込は 数で外せる に書かない: ${ln.line}`);
+  assert.deepEqual(mapTreeRouteFitWhereOf(f, MAP_TREE_APPLY), { cls: "few", detail: false }, "物差しの読みも 少ない（申込へ直に外した は 0）");
 }
 
 // A（一番細かい節・24番）: 道は駅の次の駅の全部（終わりは道にしない）・分けと並べ方

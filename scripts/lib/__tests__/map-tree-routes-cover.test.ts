@@ -10,6 +10,7 @@
 //   数で外せる（今の節 14番で 0・親の段も 0）／少ない（外す線 20 では外さない）／駅の道に無い に入る番と、申込へ直に行った番の外し過ぎを数える
 //   2026-12-29 20時台（統括役「申込へ直に外した…を (d) で別の数として毎晩出してください」）: 申込へ直に外した の別の1行（quality_daily の2本目・字の1行）と、
 //   裏の向き（申込への道を数で外した番のうち実際に申込＝外し間違い）を数える。台本は同じ upsert で2行を書く（字の印で止める）
+//   同日 20時台の統括役の決め（申込への道は数だけでは外さない）の後: 今の形では 0（夜の見張り）・数え方は決めの前の形（fitNeverOut: []）で確かめる
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -109,7 +110,7 @@ t("行: 1行目に数・k=3 に「今の既定」・木の当てはまりの行�
   assert.ok(ls[3].startsWith("- k=3（今の既定）: "), ls[3]);
   assert.ok(ls[6].includes("2手先 素朴 29.9%・木で直接 26.1%・木で1手先から 24.4%（598番）"), ls[6]);
   assert.equal(mapTreeRoutesCoverLinesOf(c).length, 7 + MAP_TREE_ROUTE_FIT_GRID.length, "木の当てはまりが無い時は6行＋道の当てはめ＋申込へ直に外した");
-  assert.equal(ls[ls.length - 1], "- 申込へ直に外した（#2003 L2 の決め用の別の数・今の既定 線 5%・外す 10番以上）: 申込へ直に 6番のうち 数で外した 0番（0%）・申込への道を数で外した 0番のうち 実際に申込へ直に 0番（—）"
+  assert.equal(ls[ls.length - 1], "- 申込へ直に外した（#2003 の見張り・申込への道は数だけでは外さない＝0 が続くはず・今の既定 線 5%・外す 10番以上）: 申込へ直に 6番のうち 数で外した 0番（0%）・申込への道を数で外した 0番のうち 実際に申込へ直に 0番（—）"
     + "｜ほかの線 5%・20番 0%（外した 0番のうち 0番）／10%・10番 0%（外した 0番のうち 0番）／10%・20番 0%（外した 0番のうち 0番）");
   assert.ok(!ls.join("\n").includes("cv-"));
 });
@@ -178,35 +179,52 @@ const rows3: MapTreeRow[] = [
   ...rep(3, (i) => R({ conv: `cv-y${i}`, scene: "other", ck: "thanks", later: ["applying"], stage: "applied" })),
 ];
 const c3 = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW });
-t("道の当てはめ: 外す線 10 は H・X を数で外す（今の節 14番で 0・親の段も 0）＝外し過ぎ 2/24・外す線 20 は外さず少ない・N は駅の道に無い", () => {
+// 決めの前の形（申込も数で外す・fitNeverOut: []）＝数え方そのものの試験（本番の夜は渡さない）
+const c3raw = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW, fitNeverOut: [] });
+const APPLY_OUT_HEAD = "- 申込へ直に外した（#2003 の見張り・申込への道は数だけでは外さない＝0 が続くはず・今の既定 線 5%・外す 10番以上）: ";
+t("道の当てはめ: 外す線 10 は H を数で外す（今の節 14番で 0・親の段も 0）＝外し過ぎ 1/24・X の申込は同じ数の形でも少ない（統括役 12/29 の決め）・外す線 20 は外さず少ない・N は駅の道に無い", () => {
   assert.equal(c3.samples, 24);
   const [d, d20, s10, s20] = c3.fit;
-  assert.deepEqual(fitBrief(d), [24, 0, 21, 0, 2, 1, 21, 4, 3, 1, 0, 0, 0, 2.88, 1, 0.08, 2.38, 1, 1], "今の既定（5%・10番）: 申込への道を数で外したのは X の番だけ（ほかの番は X の申込 1/14＝7.1% で当てはまりそう）");
+  assert.deepEqual(fitBrief(d), [24, 0, 21, 1, 1, 1, 21, 4, 3, 0, 0, 0, 0, 2.88, 1.04, 0.04, 2.38, 0, 0], "今の既定（5%・10番）: X の申込は少ない・外すのは H のヒアリングだけ");
   assert.deepEqual(fitBrief(d20), [24, 0, 21, 2, 0, 1, 21, 4, 3, 0, 0, 0, 0, 2.88, 1.08, 0, 2.38, 0, 0], "外す線 20: 14番の節では外さない（少ない）");
-  assert.deepEqual(fitBrief(s10), [24, 0, 21, 0, 2, 1, 21, 4, 3, 1, 0, 0, 0, 1.13, 2.75, 0.08, 1.13, 1, 1], "割合の線 10%: 1/14 の道は少ない（当てはまりそうの本数が減る・申込を外すのは X の番だけ）");
+  assert.deepEqual(fitBrief(s10), [24, 0, 21, 1, 1, 1, 21, 4, 3, 0, 0, 0, 0, 1.13, 2.79, 0.04, 1.13, 0, 0], "割合の線 10%: 1/14 の道は少ない（当てはまりそうの本数が減る）・申込は外さない");
   assert.deepEqual(fitBrief(s20), [24, 0, 21, 2, 0, 1, 21, 4, 3, 0, 0, 0, 0, 1.13, 2.83, 0, 1.13, 0, 0]);
-  assert.deepEqual([d.inFit.pct, d.inOut.pct, d.none.pct, d.applyFit.pct, d.applyOut.pct, d.hop2Path.pct], [87.5, 8.3, 4.2, 75, 25, null], "2手先の分かる番が無ければ —");
-  assert.deepEqual([d.applyOutAt, d20.applyOutAt], [{ n: 1, hit: 1, pct: 100 }, { n: 0, hit: 0, pct: null }], "裏の向き: 申込へ直に行った番の 25% でも、数で外した番のうちでは 100%（外した番が少ない）");
+  assert.deepEqual([d.inFit.pct, d.inOut.pct, d.none.pct, d.applyFit.pct, d.applyOut.pct, d.hop2Path.pct], [87.5, 4.2, 4.2, 75, 0, null], "2手先の分かる番が無ければ —");
+  assert.ok(c3.fit.every((f) => f.applyOut.hit === 0 && f.applyOutAt.n === 0), "どの線でも申込へ直に外した 0・申込への道を数で外した番 0（夜の見張りは 0）");
   const ls = mapTreeRoutesCoverLinesOf(c3);
   const fl = ls.filter((l) => l.startsWith("- 道の当てはめ"));
   assert.equal(fl.length, 4);
-  assert.equal(fl[0], "- 道の当てはめ（#2003 手5・数だけ）線 5%・外す 10番以上（今の既定）: 番 24（作れない 0）・実際の次の駅が 当てはまりそう 87.5%（2.88本）・少ない 0%（1本）"
-    + "・数で外せる 8.3%（0.08本・線は 2% 以下）・駅の道に無い 4.2%・詳しく書く道 87.5%（2.38本）・申込へ直に 4番のうち当てはまりそう 75%・外した 25%・2手先 道のまま —・どれかのその次 —");
+  assert.equal(fl[0], "- 道の当てはめ（#2003 手5・数だけ）線 5%・外す 10番以上（今の既定）: 番 24（作れない 0）・実際の次の駅が 当てはまりそう 87.5%（2.88本）・少ない 4.2%（1.04本）"
+    + "・数で外せる 4.2%（0.04本・線は 2% 以下）・駅の道に無い 4.2%・詳しく書く道 87.5%（2.38本）・申込へ直に 4番のうち当てはまりそう 75%・外した 0%・2手先 道のまま —・どれかのその次 —");
   assert.ok(fl[1].startsWith("- 道の当てはめ（#2003 手5・数だけ）線 5%・外す 20番以上: "), fl[1]);
   const al = ls.filter((l) => l.startsWith("- 申込へ直に外した"));
-  assert.deepEqual(al, ["- 申込へ直に外した（#2003 L2 の決め用の別の数・今の既定 線 5%・外す 10番以上）: 申込へ直に 4番のうち 数で外した 1番（25%）・申込への道を数で外した 1番のうち 実際に申込へ直に 1番（100%）"
-    + "｜ほかの線 5%・20番 0%（外した 0番のうち 0番）／10%・10番 25%（外した 1番のうち 1番）／10%・20番 0%（外した 0番のうち 0番）"], "別の1行・道の当てはめの行の後（最後）");
+  assert.deepEqual(al, [APPLY_OUT_HEAD + "申込へ直に 4番のうち 数で外した 0番（0%）・申込への道を数で外した 0番のうち 実際に申込へ直に 0番（—）"
+    + "｜ほかの線 5%・20番 0%（外した 0番のうち 0番）／10%・10番 0%（外した 0番のうち 0番）／10%・20番 0%（外した 0番のうち 0番）"], "別の1行・道の当てはめの行の後（最後）");
   assert.equal(ls[ls.length - 1], al[0]);
   assert.ok(!ls.join("\n").includes("cv-"));
   const q = mapTreeRoutesCoverQualityRow(c3, "2026-12-29", "2026-12-29T13:00:00.000Z");
   assert.equal((q.detail.fit as unknown[]).length, 4, "1日1行の detail に道の当てはめ");
   assert.ok(!JSON.stringify(q).includes("cv-"));
 });
+t("決めの前の形（申込も数で外す・fitNeverOut: []）で数え方を確かめる: X の申込を数で外す＝申込へ直に外した 1/4（25%）・裏の向き 1/1（100%）・外す線 20 は外さない", () => {
+  const [d, d20, s10, s20] = c3raw.fit;
+  assert.deepEqual(fitBrief(d), [24, 0, 21, 0, 2, 1, 21, 4, 3, 1, 0, 0, 0, 2.88, 1, 0.08, 2.38, 1, 1], "今の既定の線: 申込への道を数で外したのは X の番だけ（ほかの番は X の申込 1/14＝7.1% で当てはまりそう）");
+  assert.deepEqual(fitBrief(d20), fitBrief(c3.fit[1]), "外す線 20 は決めの前でも外さない（同じ数）");
+  assert.deepEqual(fitBrief(s10), [24, 0, 21, 0, 2, 1, 21, 4, 3, 1, 0, 0, 0, 1.13, 2.75, 0.08, 1.13, 1, 1], "割合の線 10%: 申込を外すのは X の番だけ");
+  assert.deepEqual(fitBrief(s20), fitBrief(c3.fit[3]));
+  assert.deepEqual([d.inOut.pct, d.applyOut.pct, d.applyOutAt, d20.applyOutAt], [8.3, 25, { n: 1, hit: 1, pct: 100 }, { n: 0, hit: 0, pct: null }], "裏の向き: 申込へ直に行った番の 25% でも、数で外した番のうちでは 100%（外した番が少ない）");
+  const al = mapTreeRoutesCoverLinesOf(c3raw).filter((l) => l.startsWith("- 申込へ直に外した"));
+  assert.deepEqual(al, [APPLY_OUT_HEAD + "申込へ直に 4番のうち 数で外した 1番（25%）・申込への道を数で外した 1番のうち 実際に申込へ直に 1番（100%）"
+    + "｜ほかの線 5%・20番 0%（外した 0番のうち 0番）／10%・10番 25%（外した 1番のうち 1番）／10%・20番 0%（外した 0番のうち 0番）"]);
+  assert.deepEqual([c3raw.convs, c3raw.samples, c3raw.withRoutes, c3raw.byK], [c3.convs, c3.samples, c3.withRoutes, c3.byK], "逆算の道（k ごと）は道の当てはめの決めに依らない");
+});
 t("申込へ直に外した の別の1行（quality_daily の2本目）: 名 route:map_tree_routes_apply_out・value＝今の既定の外した割合・n＝申込へ直に行った番・detail に線の組ごと・会話 id は出ない", () => {
   assert.equal(MAP_TREE_ROUTES_APPLY_OUT_METRIC, "route:map_tree_routes_apply_out");
   assert.notEqual(MAP_TREE_ROUTES_APPLY_OUT_METRIC, MAP_TREE_ROUTES_METRIC, "1本目と別の行（同じ日・同じ scope で upsert しても上書きしない）");
+  const qr = mapTreeRoutesApplyOutQualityRow(c3raw, "2026-12-29", "2026-12-29T13:00:00.000Z");
+  assert.deepEqual([qr.value, qr.n], [25, 4], "決めの前の形なら 25%（数え方そのもの）");
   const q = mapTreeRoutesApplyOutQualityRow(c3, "2026-12-29", "2026-12-29T13:00:00.000Z", { src: { rows: "file" } });
-  assert.deepEqual([q.day, q.metric, q.scope, q.value, q.n, q.source], ["2026-12-29", "route:map_tree_routes_apply_out", "all", 25, 4, "map-tree-routes-cover"]);
+  assert.deepEqual([q.day, q.metric, q.scope, q.value, q.n, q.source], ["2026-12-29", "route:map_tree_routes_apply_out", "all", 0, 4, "map-tree-routes-cover"], "今の決め（申込への道は数で外さない）では 0");
   assert.deepEqual(q.detail.src, { rows: "file" });
   assert.deepEqual([q.detail.built_at, q.detail.v, q.detail.samples, q.detail.fitDefault], ["2026-12-29T13:00:00.000Z", MAP_TREE_ROUTES_COVER_V, 24, { share: MAP_TREE_ROUTE_FIT_SHARE, outMinN: MAP_TREE_ROUTE_FIT_OUT_MIN_N }]);
   const cells = q.detail.cells as Array<{ share: number; outMinN: number; n: number; applyOut: unknown; applyFit: unknown; applyOutAt: unknown }>;

@@ -7,13 +7,16 @@
 //      判断はブレイン（P0 9eb6aa9c・ブレインの欄は BRAIN_ROUTE_FIT＝この行の後の段）。ここ（数・L1）は道ごとの数の当てはまりと、確かに外せる道だけを出す。
 //   ② 前提: 入口は駅があり申込より前で、木の今の節が読める時だけ（逆算の道と同じ・map-tree-read.mapTreeNodeAt）。
 //      外すのは今の節（MAP_TREE_ROUTE_FIT_OUT_MIN_N 番以上）と親の段の両方で 0 の道だけ＝薄い節・駅の段だけの番からは外さない。
+//      申込へ直に行く道は数だけでは外さない（少ない に留める・MAP_TREE_ROUTE_FIT_NEVER_OUT・統括役 12/29 20時台の決め＝下の線の数）。
 //      終わり（失注・止まり・まだ）は道にしない（止まり・失注の割合だけ今の節に添える）。今の番の駅・場面・お客様の通で引く（前の番の読みで埋めない・G6）。
 //   ③ 入れ物: 地図の包み（route-map-extras）の足した行。逆算の道の1行の代わりに出す（同じ道を2回並べない）。根拠「道の当てはめ:」・印 map_tree_routes_fit。
 //   ④ 言い直し: 起こりうる道を細かく全部持ち、今のお客様に当てはまる物を手1〜3（会話・ブレインの読み・AIX-META）と手4（地図・木・ゴールの数）を
 //      合わせてブレインが見極める。ここは手4 の数を道ごとに分けて渡すだけ（数の一番太い道を選ばない・勧めない）。
 //   線（下見の数・手元の写し 1578行・会話を1つずつ外して木を作り直す・944番・LLM 0・DB 0）:
 //     当てはまりそう＝今の節の割合 5% 以上 → 実際の次の駅が入る 83.9%（平均 3.88本・今の k=3 は 82.8%・3.44本）。
-//     数で外せる＝今の節（10番以上）と親の段の両方で 0 → 外した道に実際の次の駅が入った 1.7%（平均 0.72本）。20番以上なら 0.4%（0.40本）。
+//     数で外せる＝今の節（10番以上）と親の段の両方で 0（申込への道は除く）→ 外した道に実際の次の駅が入った 1.6%（平均 0.66本）。20番以上なら 0.4%（0.40本）。
+//     申込への道も外していた時（決めの前）は 1.7%（0.72本）＝申込へ直に行った 185番のうち 1番（0.5%）を外し、申込への道を外した 51番のうち 1番（2%）が実際に申込へ直に。
+//     決めの後は申込へ直に外した 0（夜の見張り quality_daily route:map_tree_routes_apply_out）。
 //     ＝数だけでは k=3 と同じ。良くするのはブレインの判断（L2）と似た番（#2003 (c)・晩の数の後）。線は物差し（scripts/lib/map-tree-routes-cover.ts の fit）で見張る。
 // テスト: app/lib/__tests__/map-tree-route-fit.test.ts
 import { stagedOnGlobal } from "./staged-global";
@@ -32,6 +35,12 @@ export const MAP_TREE_ROUTE_FIT_EVIDENCE = "道の当てはめ:";
 export const MAP_TREE_ROUTE_FIT_SHARE = 0.05;
 /** 数で外す線（今の節の番。親の段も 0 の時だけ外す） */
 export const MAP_TREE_ROUTE_FIT_OUT_MIN_N = 10;
+/**
+ * 数だけでは外さない道（数で外す形でも 少ない に留める）。2026-12-29 20時台 統括役の決め（夜の物差し route:map_tree_routes_apply_out の数を見て）:
+ * 「申込へ直に行く道は、数だけでは「外せる」にしないでください（「少ない」に留める）」。訳1: 線 10 だと数で外した 51番のうち 1番（2%）が実際に申込へ直に行った・
+ * 線 20 なら外す番は 0＝外して得をする番がほとんど無い。訳2: 外し違えた時の損（申込を逃す）がどの道より大きい。ほかの道の外す線は今のまま
+ */
+export const MAP_TREE_ROUTE_FIT_NEVER_OUT: readonly string[] = [MAP_TREE_APPLY];
 /** 詳しく書く道の上限（当てはまりそうの頭から・申込への1手は上限の外でも詳しく書く＝#2003 案1 と同じ考え）。残りの当てはまりそうは名前だけ */
 export const MAP_TREE_ROUTE_FIT_DETAIL = MAP_TREE_ROUTES_K;
 /** 少ない・数で外せる の名前の上限（超えた分は「ほか N」） */
@@ -39,7 +48,7 @@ export const MAP_TREE_ROUTE_FIT_NAMES = 4;
 /** 1行の上限（字）。逆算の道と同じ（写しの 944番で測った長さは map_brain_reach_table.md の #2003） */
 export const MAP_TREE_ROUTE_FIT_LINE_MAX = 350;
 
-/** fit＝当てはまりそう（今の節の割合が線以上）・few＝少ない（線より下・薄い・今の節は 0 でも親の段にある）・out＝数で外せる（今の節と親の段の両方で 0） */
+/** fit＝当てはまりそう（今の節の割合が線以上）・few＝少ない（線より下・薄い・今の節は 0 でも親の段にある・数で外さない道）・out＝数で外せる（今の節と親の段の両方で 0・申込への道は除く） */
 export type MapTreeFitClass = "fit" | "few" | "out";
 export type MapTreeFitPath = {
   /** 1手先の駅（申込なら applying） */
@@ -65,16 +74,18 @@ export type MapTreeRouteFit = {
   /** 今の駅（駅の節）の番・会話と、実際に申込まで行った番・会話（会話の数が無い古い木は null） */
   here: { station: string; n: number; convs: number; reached: number; reachedConvs: number | null };
 };
-export type MapTreeRouteFitOpts = { share?: number; outMinN?: number; then?: boolean };
+/** neverOut＝数で外さない道（既定 MAP_TREE_ROUTE_FIT_NEVER_OUT）。替えるのは物差しで決めの前の形を数える時だけ（本番の呼び出しは渡さない） */
+export type MapTreeRouteFitOpts = { share?: number; outMinN?: number; then?: boolean; neverOut?: readonly string[] };
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** 道1本の分け方（純関数）。外すのは今の節が線以上の番で 0・親の段もあって 0 の時だけ（親の段が無い＝今の節が駅の段の時は外さない） */
-export function mapTreeRouteFitClassOf(p: Pick<MapTreeFitPath, "n" | "of" | "pn">, o: MapTreeRouteFitOpts = {}): MapTreeFitClass {
+/** 道1本の分け方（純関数）。外すのは今の節が線以上の番で 0・親の段もあって 0 の時だけ（親の段が無い＝今の節が駅の段の時は外さない）・数で外さない道（申込）は外さない */
+export function mapTreeRouteFitClassOf(p: Pick<MapTreeFitPath, "via" | "n" | "of" | "pn">, o: MapTreeRouteFitOpts = {}): MapTreeFitClass {
   const share = Number.isFinite(o.share) ? (o.share as number) : MAP_TREE_ROUTE_FIT_SHARE;
   const minN = Number.isFinite(o.outMinN) ? (o.outMinN as number) : MAP_TREE_ROUTE_FIT_OUT_MIN_N;
+  const never = Array.isArray(o.neverOut) ? o.neverOut : MAP_TREE_ROUTE_FIT_NEVER_OUT;
   if (p.of > 0 && p.n > 0 && p.n / p.of >= share) return "fit";
-  if (p.n === 0 && p.of >= minN && p.pn === 0) return "out";
+  if (p.n === 0 && p.of >= minN && p.pn === 0 && !never.includes(p.via)) return "out";
   return "few";
 }
 
@@ -97,7 +108,7 @@ export function mapTreeRouteFitAt(t: MapTreeRead, at: MapTreeWhere, o: MapTreeRo
     const pc0 = par ? par.next[via] : undefined;
     const base = { n: c ? c[0] : 0, of: node.n, pn: par ? (pc0 ? pc0[0] : 0) : null, pof: par ? par.n : null };
     return {
-      via, cls: mapTreeRouteFitClassOf(base, o), ...base, convs: c ? c[2] : 0, reached: c ? c[1] : 0,
+      via, cls: mapTreeRouteFitClassOf({ ...base, via }, o), ...base, convs: c ? c[2] : 0, reached: c ? c[1] : 0,
       reachedConvs: node.byConv ? node.byConv.next[via] ?? 0 : null, sn: st.next[via][0],
       then: o.then === false ? null : mapTreeThenOf(t, via),
     };
