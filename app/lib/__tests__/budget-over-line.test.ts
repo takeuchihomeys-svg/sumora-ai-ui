@@ -179,6 +179,7 @@ async function dbChecks() {
   // 試験の側の止めは月の数え（budgetSpendNow・budgetSumsNoWait）を呼ばない
   const w2 = src("app/lib/llm-alt-provider.ts").replace(/\r\n/g, "\n");
   const body = w2.slice(w2.indexOf("async function examOpenaiStopWhy()"), w2.indexOf("async function examOpenaiStopWhy()") + 900);
-  t("試験の止めは控えの1行だけ（budgetSpendNow・budgetSumsNoWait・monthSums を呼ばない）", body.includes("await examBudgetNow(supabase, Date.now())") && !/budgetSpendNow|budgetSumsNoWait|monthSums/.test(body.slice(0, body.indexOf("} catch { return null; }"))));
+  //   2026-12-29 作業員W2（#2037 (A3)）: 控えは本当の今で読む（試験の時計の仮の今だと控えが「先の時刻」で null＝止めなかった）＝examRealNowMs()（試験の時計が無い本番は Date.now() と同じ）
+  t("試験の止めは控えの1行だけ（budgetSpendNow・budgetSumsNoWait・monthSums を呼ばない）", body.includes("await examBudgetNow(supabase, examRealNowMs())") && !/budgetSpendNow|budgetSumsNoWait|monthSums/.test(body.slice(0, body.indexOf("} catch { return null; }"))));
 }
 dbChecks().then(() => console.log(`budget-over-line ok ${n}`)).catch((e) => { console.error(e); process.exit(1); });
