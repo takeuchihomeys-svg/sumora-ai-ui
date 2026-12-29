@@ -79,6 +79,8 @@ import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamS
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
+import { judgeCallUsd, examSpentUsd, childSpentUsd } from "./lib/exam-spent-usd"; // 2026-12-29 作業員W2（#2037）: 判定の額は本当の今・判定を2回数えない
+import { realNow as realNowMs } from "./lib/exam-clock"; // 2026-12-29 作業員W2（#2037）: 費用の時刻は試験の時計（仮の今）でなく本当の今
 import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
 import { calibFp, tierTagsOf } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）・判定の段の印（記録だけ）
 import { calibNetHitsOf, criteriaTextOf, judgeScreeningNote, judgeScreeningSkip } from "./lib/exam-judge-screening-net"; // 2026-12-27 作業員W2（#1931・統括役 12/27 13:50）: 判定の出口の審査の事情の網
@@ -252,7 +254,8 @@ const IS_BASELINE_CHILD = process.env.BRAIN_EXAM_BASELINE_CHILD === "1";
 // 2026-11-06 作業員8（--cap-usd が依頼に残らず止まる保証が無かった）: EXAM_MAX_USD（係が依頼の --cap-usd から渡す）に、使った額（呼んだ分＋判定＋前を作った子）が届いたら止める印と同じく次の問題の前で止める
 const MAX_USD = capUsdOf();
 let budgetNoted = false;
-const spentUsdNow = (): number => { const st = cassetteStatsNow(); return (st?.total.realUsd ?? 0) + (typeof judgeCost === "undefined" ? 0 : judgeCost.usd) + (baseChildUsdNow ?? 0); };
+// 2026-12-29 作業員W2（#2037 (C)）: 判定の fetch も録音を通る＝録音の「新しく呼んだ」に判定が入っている。録音がある回は録音だけ（旧は判定を足して2回数えた・scripts/lib/exam-spent-usd.ts）
+const spentUsdNow = (): number => { const st = cassetteStatsNow(); return examSpentUsd({ cassetteRealUsd: st ? st.total.realUsd : null, judgeUsd: typeof judgeCost === "undefined" ? 0 : judgeCost.usd, childUsd: baseChildUsdNow }); };
 let baseChildUsdNow = 0;
 const stopAsked = (): boolean => {
   if (!!STOP_FILE && existsSync(STOP_FILE)) return true;
@@ -865,7 +868,6 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
   const key = process.env.DEEPSEEK_API_KEY ?? process.env.LLM_ALT_DEEPSEEK_KEY;
   if (!key) throw new Error("DEEPSEEK_API_KEY が無い（判定に使う）");
   const { DEEPSEEK_ENDPOINT, DEEPSEEK_DEFAULT_MODEL } = await import("../app/lib/llm-alt-provider");
-  const { altPriceOf, isDeepseekPeakAt } = await import("../app/lib/llm-price");
   const model = modelOverride || JUDGE_MODEL || (process.env.DEEPSEEK_MODEL ?? DEEPSEEK_DEFAULT_MODEL);
   const cachePath = judgeCacheOn() ? judgeCachePath(sys, user, model, opt.salt ?? "", DEEPSEEK_ENDPOINT) : "";
   if (cachePath && existsSync(cachePath)) {
@@ -881,10 +883,10 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
       });
       const j = await res.json() as { id?: string; choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
       if (!res.ok) throw new Error(`DeepSeek ${res.status}: ${JSON.stringify(j).slice(0, 200)}`);
-      const pr = altPriceOf(model);
       // 2026-10-15: 録った答えの再生（x-llm-cassette: replay）は払っていない＝数えない
       if (res.headers.get("x-llm-cassette") === "replay") { judgeCost.replayed++; return remember(JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>); }
-      const usd1 = pr && j.usage ? (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1) : 0;
+      // 2026-12-29 作業員W2（#2037 (A)）: 混雑2倍は本当の今で決める（旧は new Date() の時刻＝試験の時計の仮の今で決め、12/28 rs1893 の判定は記録の 1.67倍）
+      const usd1 = judgeCallUsd(model, j.usage, realNowMs());
       judgeCost.usd += usd1;
       judgeCost.calls++;
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
@@ -905,7 +907,7 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
         let appendLocal: () => void = () => {};
         try {
           const { appendLocalSpend } = await import("./lib/brain-self-review-io");
-          appendLocal = () => appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: usage.cache_read_input_tokens, cacheMiss: usage.input_tokens, out: usage.output_tokens, label: LABEL, reqId });
+          appendLocal = () => appendLocalSpend({ at: new Date(realNowMs()).toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: usage.cache_read_input_tokens, cacheMiss: usage.input_tokens, out: usage.output_tokens, label: LABEL, reqId }); // #2037: 時刻は本当の今（仮の今だと今日の上限で別の日に入る）
         } catch { /* 手元の口が読めない */ }
         try { await judgeSpendTo({ dbOn: (process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off", writeDb, appendLocal }); } catch { /* 記録の失敗で判定は止めない */ }
       }
@@ -1669,7 +1671,8 @@ async function prepareMainBaseline(): Promise<boolean> {
         const rows = (() => { const f = join(wt, RESULTS_DIR, `${runLabel}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as ResultRow) : []; })();
         const cost = (() => { try { return JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.cost.json`), "utf8")) as { byTag?: Record<string, { real: number; realUsd: number; replayed: number; replayUsd: number }>; total?: { realUsd?: number }; judge?: { usd?: number } }; } catch { return {}; } })();
         // 2026-11-05 作業員8（統括役 11/05「作業員の報告の費用に、前を作る側の分も入るように」）: 子の費用（呼んだ分＋判定）を依頼の報告に足す
-        childUsd += (cost.total?.realUsd ?? 0) + (cost.judge?.usd ?? 0); childRuns.push(runLabel); baseChildUsdNow = childUsd;
+        //   2026-12-29 作業員W2（#2037 (C)）: 子の録音の数え（total）に判定が入っている＝total があれば total だけ（旧は判定を足して2回数えた）
+        childUsd += childSpentUsd(cost); childRuns.push(runLabel); baseChildUsdNow = childUsd;
         const nowIso = new Date().toISOString();
         // 下見は「全部の回の入力が同じ」問題だけ取り置く（回が足りない・違う回がある問題は本当に回す）
         const items = mode === "plan" ? (() => { try { return (JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.inputdiff.json`), "utf8")) as { items?: Record<string, { same: boolean; firstChanged: string | null; pinned: number }> }).items ?? null; } catch { return null; } })() : null;
@@ -2805,7 +2808,8 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     writeMatMissNow();
     (await import("./lib/exam-blocked-record")).writeBlockedRecord(); // 2026-12-27 W2（#1835）: 止めた名札（h.finish の「止めた N回」と同じ控えから・問題ごと）
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
-    if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
+    // 2026-12-29 作業員W2（#2037 (C)）: 録音の数えに判定が入っている＝判定を足さない（旧は2回数えた）
+    if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${examSpentUsd({ cassetteRealUsd: cst.total?.realUsd ?? 0, judgeUsd: judgeCost.usd, childUsd: baselineReuse.childUsd }).toFixed(4)}`);
     if (cst && LABEL) {
       try { writeFileSync(`${RESULTS_DIR}/${LABEL}.cost.json`, JSON.stringify({ mode: cst.mode, total: cst.total, byTag: cas.tallyByTagJson(cst), byAction: Object.fromEntries(cst.byAction), misses: cst.misses, judge: judgeCost, baseline: baselineReuse, flakeSkip, stage: STAGE_DECISION ? { mode: "diff", stage: STAGE_DECISION.stage, cls: STAGE_DECISION.cls, files: STAGE_DECISION.files.length } : STAGE }, null, 1)); } catch { /* */ }
       if (cst.mode === "strict" && cst.total.missed) console.log(`⚠ --replay=strict で録音の無い・変わった要求が ${cst.total.missed}回（呼んでいない）。その問題の答案は失敗になっている。変わった所が直した所なら --replay（変わった所だけ呼ぶ）で回す`);

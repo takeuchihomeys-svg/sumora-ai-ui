@@ -23,6 +23,7 @@ import { execFileSync } from "node:child_process";
 import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName } from "../../app/lib/llm-alt-provider";
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
+import { realNow } from "./exam-clock";
 import { pinTimeTolerantOn, sameExceptRelTime } from "./exam-pin-time-tolerant";
 import { maskForEmbedding } from "../../app/lib/pii-mask";
 
@@ -234,7 +235,7 @@ export function usageOfResponse(text: string, contentType: string): CassetteUsag
   } else { try { take(JSON.parse(text) as Record<string, unknown>); } catch { /* */ } }
   return u;
 }
-/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は録った時刻で） */
+/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037） */
 export async function usdOfUsage(u: CassetteUsage, at: string): Promise<number> {
   const { claudeUsageUsd, altUsageUsd } = await import("../../app/lib/llm-price");
   return /claude/.test(u.model ?? "") ? claudeUsageUsd(u) : altUsageUsd({ ...u, created_at: at });
@@ -665,6 +666,11 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     }
     const res = await inner(input, init);
     const at = new Date().toISOString();
+    // 2026-12-29 作業員W2（#2037・統括役「どちらの数えが正しいかは DeepSeek 側の数で決めて」）: 額は本当の今で出す。
+    //   旧は上の at（試験の時計＝元の番の曜日・時刻の仮の今・12/27 から既定で全部の回）で DeepSeek の混雑2倍を決め、12/28 の回の「新しく呼んだ $」が
+    //   記録（llm_usage_logs は DB の今）の 1.16〜1.64倍になった。DeepSeek は本当の時刻で2倍を取る（12/29 10:11 の4回で残高 −$0.07・記録の2倍ありが $0.0732・なしは $0.0366）。
+    //   at（録った時刻の控え・近い録音の並び）は今のまま
+    const priceAt = new Date(realNow()).toISOString();
     const ct = res.headers.get("content-type") ?? "";
     // 録るのは成功した答えだけ（失敗を再生すると直った後も失敗が返る）
     if (res.status >= 200 && res.status < 300) {
@@ -674,7 +680,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         ref.sha = shaOfBody(text);
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
         const usage = usageOfResponse(text, ct);
-        const usd = await usdOfUsage(usage, at).catch(() => 0);
+        const usd = await usdOfUsage(usage, priceAt).catch(() => 0);
         if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
         const cur = readEntry(o.dir, key);
