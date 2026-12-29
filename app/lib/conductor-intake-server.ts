@@ -9,6 +9,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sumoraLlmMarks } from "./llm-usage-recorder";
 import { stagedOnGlobal } from "./staged-global";
 import { intakePrefix, intakeUser, parseIntake, intakeCompareTurn, intakeAgreement, type IntakeAnswer } from "./conductor-intake";
+import { READ_INTAKE_EXTRA_TOKENS, READ_INTAKE_TIMEOUT_MS, readIntakeOn, readIntakePrefixPart } from "./read-intake"; // 2026-12-29 作業員W1（#2064 案1・BRAIN_READ_INTAKE・既定 off）
 
 /**
  * 2026-11-11 作業員2（統括役 C3・入口の統括の作り置き 30%）: 前置き（約2.1k トークン・鍵1種類）は 5分の寿命で、本番 6.4日 436回のうち 193回が書き直し
@@ -92,11 +93,15 @@ export async function runConductorIntake(o: {
   const key = process.env.ANTHROPIC_API_KEY ?? "";
   if (!key) return null;
   const t0 = Date.now();
-  const prefix = intakePrefix(await loadManualShortForms());
+  // 2026-12-29 作業員W1（台帳 #2064 案1・BRAIN_READ_INTAKE・段で読む・既定 off）: on の時だけ先頭の文に ② の読みの1段と欄 read（app/lib/read-intake.ts）・
+  //   字数の上限と打ち切りを読みの欄の分だけ広げる。off は送る文・上限・打ち切りが今と1字も同じ（readOn が false の時の値は前と同じ式）
+  const readOn = readIntakeOn();
+  const prefix = intakePrefix(await loadManualShortForms(), process.env, readOn ? readIntakePrefixPart() : null);
   const { conductorFocusMode, nearFocusLine } = await import("./conductor-focus");
   const focusOn = conductorFocusMode() !== "off";
   const user = intakeUser({ ...o, nearFocusLine: focusOn ? nearFocusLine(o.nearFocus ?? null) : "" });
-  const maxTokens = (await import("./conductor-intake")).intakeMaxTokens(focusOn); // 2026-11-26 #749: 既定 700／450（=off で前の 450／300）
+  const maxTokens = (await import("./conductor-intake")).intakeMaxTokens(focusOn) + (readOn ? READ_INTAKE_EXTRA_TOKENS : 0); // 2026-11-26 #749: 既定 700／450（=off で前の 450／300）
+  const timeoutMs = o.timeoutMs ?? (readOn ? READ_INTAKE_TIMEOUT_MS : 8_000);
   /** 近い番の重点を focus_read.near に（統括が添える物・決めるのは統括） */
   const withNear = (a: IntakeAnswer | null): IntakeAnswer | null => {
     if (!a?.focus_read || !o.nearFocus) return a;
@@ -106,7 +111,7 @@ export async function runConductorIntake(o: {
   const sonnet = (async (): Promise<{ answer: IntakeAnswer | null; cacheRead: number | null }> => {
     try {
       const r = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST", signal: AbortSignal.timeout(o.timeoutMs ?? 8_000),
+        method: "POST", signal: AbortSignal.timeout(timeoutMs),
         headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-beta": "prompt-caching-2024-07-31", ...sumoraLlmMarks("conductor_intake", o.conversationId) },
         body: JSON.stringify({
           model: "claude-sonnet-5", max_tokens: maxTokens, thinking: { type: "disabled" },
@@ -131,7 +136,7 @@ export async function runConductorIntake(o: {
       if (dsUser === null) skippedDs = "ds_mask_failed";
       else {
         const { callDeepSeek } = await import("./vision-alt-provider");
-        dsP = callDeepSeek(prefix, dsUser, { maxTokens, thinking: false, temperature: 0, timeoutMs: o.timeoutMs ?? 8_000, action: "conductor_intake" })
+        dsP = callDeepSeek(prefix, dsUser, { maxTokens, thinking: false, temperature: 0, timeoutMs, action: "conductor_intake" })
           .then((res) => withNear(parseIntake(res?.text ?? "")))
           .catch(() => null);
       }

@@ -46,6 +46,10 @@ ok("既定の環境: .env.local に無い名前は消す・ある名前は .env.
   const e2 = { ...base, EXAM_BRAIN_PROVIDER: "openai", EXAM_BRAIN_MODEL: "gpt-6.2-sol", EXAM_WRITER_PROVIDER: "openai", EXAM_WRITER_MODEL: "gpt-x", LLM_TEST_MODE: "deepseek-all" };
   const d2 = defaultEnvOf(e2, fp(e2), dot);
   ok("前の子に試験だけの相手の切り替えを渡さない", !("EXAM_BRAIN_PROVIDER" in d2) && !("EXAM_BRAIN_MODEL" in d2) && !("EXAM_WRITER_PROVIDER" in d2) && !("EXAM_WRITER_MODEL" in d2) && d2.LLM_TEST_MODE === "deepseek-all");
+  // 2026-12-29 作業員W1（#2064）: 入口の係の切り替え（EXAM_CONDUCTOR_PROVIDER・EXAM_CONDUCTOR_MODEL）も前の子に渡さない（前は本番の構成）
+  const e3 = { ...e2, EXAM_CONDUCTOR_PROVIDER: "openai", EXAM_CONDUCTOR_MODEL: "gpt-6.1-terra" };
+  const d3 = defaultEnvOf(e3, fp(e3), dot);
+  ok("前の子に入口の係の切り替えも渡さない", !("EXAM_CONDUCTOR_PROVIDER" in d3) && !("EXAM_CONDUCTOR_MODEL" in d3) && !("EXAM_BRAIN_PROVIDER" in d3) && d3.LLM_TEST_MODE === "deepseek-all");
 }
 ok("比べの注意: 同じなら null・違えば出す", envFpMismatchNote(on, on) === null && !!envFpMismatchNote(on, null)?.includes("DAY_SUBJECT_READER=on") && envFpMismatchNote(null, { hash: "" }) === null);
 

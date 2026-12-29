@@ -42,6 +42,12 @@
 //     印 map_tree_routes＝出した道の数（interest-leaf）。上限で落ちる時は残す順の外（駅の想定・木の節と同じ一番先に落とす所）。
 //     12/28 17時台（統括役の決め・地図の案1・2）: 駅に申込の枝があり k 本に申込が無い時は申込への1手を k の外に1つ・道ごとに「その次」
 //     （1手先の駅の次に一番多い駅）。1行は 350字まで（駅の想定と同じ番は1手先の割合を外すので短い）。この包みの呼び出しは変えない（既定の引数のまま）。
+//   MAP_TREE_ROUTES_FIT … 2026-12-29 作業員W1（#2003・手5「当てはめて判断」KB 5c06b451・3b3bacfb・統括役 12/29 19時台の OK「作る順は案のまま」）:
+//     道の当てはめ（map-tree-route-fit.ts・同じ木の読みの値）の1行＝今の駅の次の駅の全部（細分化した道・k 本に絞らない）を今の節の数で
+//     当てはまりそう（割合 5% 以上）／少ない／数で外せる（今の節 10番以上と親の段の両方で 0）に分け、当てはまりそうの頭3本（＋申込への1手）に割合・申込まで・その次。
+//     どの道が当てはまるかはブレインが会話と把握を読んで決める（数だけ・P0 9eb6aa9c）。on の番は逆算の道の1行の代わり（同じ道を2回並べない）・木の1行の後。
+//     出た番は木の1行の次の駅を外す（同じ節の割合を2回並べない）。上限で道の当てはめが落ちた番は、入るなら木の1行を次の駅つきに戻す（次の駅の割合を失わない）。
+//     駅の想定が出た番は割合を外す（#1964 の1つ）。印 map_tree_routes_fit＝並べた道の数（interest-leaf）・落とした時は map_tree_routes_fit_dropped。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
@@ -50,6 +56,7 @@ import { customerSignalsOf, turnSceneOf } from "./turn-situation";
 import { stationExpectEvidenceOf, stationExpectLineOf, stationExpectLineOn, stationExpectReadEvidenceOf } from "./station-expect";
 import { mapTreeEvidenceOf, mapTreeLineOf, mapTreeLineOn, mapTreeReadEvidenceOf } from "./map-tree-read";
 import { mapTreeRoutesAt, mapTreeRoutesEvidenceOf, mapTreeRoutesLineOf, mapTreeRoutesLineOn } from "./map-tree-routes";
+import { mapTreeRouteFitAt, mapTreeRouteFitEvidenceOf, mapTreeRouteFitLineOf, mapTreeRouteFitOn } from "./map-tree-route-fit";
 import { MAP_TREE_BOTH } from "./map-tree-key";
 import { classifyCustomerBurst, REACTION_JA, type ReactionCat } from "./customer-reaction-predict";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
@@ -201,11 +208,13 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
  * 2026-12-28 #1964: 駅の想定（STATION_EXPECT_LINE）は木の位置に足し、出た番は木を出さない。読みの根拠（駅の想定の読み:）は行ではないので上限の数えに入れず最後に足す
  * 2026-12-28 #2004 ④: 地図の木（MAP_TREE_LINE）の1行は駅の想定の後に足す（駅の想定が出た番は次の駅を外す・道は出さない）。出た番は古い木を出さない。読みの根拠（木の節の読み:）も最後に足す
  * 2026-12-28 #2003: 逆算の道（MAP_TREE_ROUTES_LINE）の1行は木の1行の後に足す（同じ木の読み・駅の想定が出た番は1手先の割合を外す）。読みの根拠は木の1行と同じ1つ
+ * 2026-12-29 #2003 手5: 道の当てはめ（MAP_TREE_ROUTES_FIT）の1行は逆算の道の代わりに木の1行の後に足す。出た番は木の1行の次の駅を外し、
+ *   上限で道の当てはめが落ちた番だけ木の1行を次の駅つきに戻す（入る時だけ・次の駅の割合を失わない）。読みの根拠は木の1行と同じ1つ
  */
 export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks" | "stationExpect" | "mapTree">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
-  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e), sx = stationExpectLineOn(e), mt = mapTreeLineOn(e), rt = mapTreeRoutesLineOn(e);
-  if ((!st && !arms && !tree && !ps && !sx && !mt && !rt) || (!loc.node && !loc.branch)) return loc;
+  const st = strategyTableLineOn(e), arms = routeArmsLineOn(e), tree = sceneTreeLineOn(e), ps = propertyStageLineOn(e), sx = stationExpectLineOn(e), mt = mapTreeLineOn(e), rt = mapTreeRoutesLineOn(e), ft = mapTreeRouteFitOn(e);
+  if ((!st && !arms && !tree && !ps && !sx && !mt && !rt && !ft) || (!loc.node && !loc.branch)) return loc;
   const lines: string[] = [];
   const ev: string[] = [];
   const rd: string[] = []; // 行の無い根拠（駅の想定・木の節の読みの時間）
@@ -228,16 +237,26 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     if (sl) { put(sl.line, stationExpectEvidenceOf(sl)); sxShown = true; }
   }
   let mtShown = false;
-  if ((mt || rt) && s.mapTree) {
+  let swap: { at: number; fitAt: number; line: string; why: string } | null = null; // #2003 手5: 道の当てはめが上限で落ちた時に戻す木の1行（次の駅つき）
+  if ((mt || rt || ft) && s.mapTree) {
     rd.push(mapTreeReadEvidenceOf(s.mapTree));
     const tr = s.mapTree.tree;
     const txt = s.customerTurnText ?? "";
     const where = { station: loc.node, scene: turnSceneOf(txt), ck: txt.trim() ? classifyCustomerBurst(txt.split("\n")) : null };
-    const ml = mt && tr && loc.node ? mapTreeLineOf(tr, where, { names: { act: actJa, kind: (k) => REACTION_JA[k as ReactionCat] ?? k }, withNext: !sxShown, withBest: false }) : null;
+    // #2003 手5: 道の当てはめ（同じ今の節から・on の番は逆算の道の代わり）。出す番は木の1行の次の駅を外す（同じ節の割合を2回並べない）
+    const fl = ft && tr && loc.node ? mapTreeRouteFitLineOf(tr, mapTreeRouteFitAt(tr, where), { withShare: !sxShown }) : null;
+    const treeOpts = { names: { act: actJa, kind: (k: string) => REACTION_JA[k as ReactionCat] ?? k }, withBest: false };
+    const ml = mt && tr && loc.node ? mapTreeLineOf(tr, where, { ...treeOpts, withNext: !sxShown && !fl }) : null;
+    const mi = lines.length;
     if (ml) { put(ml.line, mapTreeEvidenceOf(ml)); mtShown = true; }
     // #2003: 逆算の道（同じ今の節から・木の1行の後）
-    const rl = rt && tr && loc.node ? mapTreeRoutesLineOf(tr, mapTreeRoutesAt(tr, where), { withShare: !sxShown }) : null;
+    const rl = rt && !fl && tr && loc.node ? mapTreeRoutesLineOf(tr, mapTreeRoutesAt(tr, where), { withShare: !sxShown }) : null;
     if (rl) put(rl.line, mapTreeRoutesEvidenceOf(rl));
+    if (fl) {
+      const m1 = ml && tr && !sxShown ? mapTreeLineOf(tr, where, { ...treeOpts, withNext: true }) : null;
+      if (m1 && m1.line !== ml?.line) swap = { at: mi, fitAt: lines.length, line: m1.line, why: mapTreeEvidenceOf(m1) };
+      put(fl.line, mapTreeRouteFitEvidenceOf(fl));
+    }
   }
   if (tree && !sxShown && !mtShown) {
     const tr = sceneTreeLine(recordKeyOf(loc));
@@ -251,7 +270,16 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
   if (!lines.length) return rd.length ? { ...loc, evidence: [...loc.evidence, ...rd] } : loc;
   const prev = loc.extra ?? [];
   // 前の行（今は書く所が無い）は先に残す・足した行は根拠の頭で残す順（#1759 ①）
-  const fit = fitRouteExtraLines([...prev, ...lines], APPLY_ROUTE_EXTRA_MAX, [...prev.map(() => -1), ...ev.map(routeExtraRankOf)]);
+  const rank = [...prev.map(() => -1), ...ev.map(routeExtraRankOf)];
+  let fit = fitRouteExtraLines([...prev, ...lines], APPLY_ROUTE_EXTRA_MAX, rank);
+  // #2003 手5: 道の当てはめが落ちて、次の駅を外した木の1行が残った番は、次の駅つきの木の1行に戻す（それも入る時だけ・入らなければ外したまま）
+  if (swap && fit.dropped.includes(prev.length + swap.fitAt) && !fit.dropped.includes(prev.length + swap.at)) {
+    const was = lines[swap.at];
+    lines[swap.at] = swap.line;
+    const f2 = fitRouteExtraLines([...prev, ...lines], APPLY_ROUTE_EXTRA_MAX, rank);
+    if (f2.dropped.includes(prev.length + swap.at)) lines[swap.at] = was;
+    else { ev[swap.at] = swap.why; fit = f2; }
+  }
   if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev, ...rd] };
   const gone = new Set(fit.dropped.map((i) => i - prev.length));
   return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x)), ...rd] };

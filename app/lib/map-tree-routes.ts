@@ -76,6 +76,17 @@ const firstSteps = (next: MapTreeNode["next"]): Array<[string, number]> =>
   Object.entries(next).filter(([k]) => !k.startsWith(MAP_TREE_END)).map(([k, v]): [string, number] => [k, v[0]]).sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
 
 /**
+ * 1手先の駅の次に実際に一番多い駅（その駅の節の次の駅・終わりは除く・どこから来たかは問わない駅の段・#2003 案2）。
+ * 申込・駅の節が無い・次が終わりだけの時は null。逆算の道（mapTreeRoutesAt）と道の当てはめ（map-tree-route-fit.ts）の「その次」の1つの出どころ（2026-12-29 #2003 で外に出した・中身は同じ）
+ */
+export function mapTreeThenOf(t: MapTreeRead, via: string): MapTreeRouteThen | null {
+  if (via === MAP_TREE_APPLY) return null;
+  const vn = t.nodes.get(via);
+  const f = vn ? firstSteps(vn.next) : [];
+  return vn && f.length ? { station: f[0][0], n: f[0][1], of: vn.n } : null;
+}
+
+/**
  * 今の番から申込までの道を k 通り（純関数）。並べ方＝木の1つ目（今の節が駅より細かい時だけ・その節の次の駅の一番多い物）＋駅の段の次の駅で埋める（同じ駅は1つ）。
  * 道＝1手先の駅から網の一番太い道（map-tree-read.mapTreeBestFrom）。網に道の無い1手先は1手先で止める（steps・pPath null）。
  * 網の道が今の駅に戻る時もそのまま（実際の往復＝後退の枝も竹内さんのお客様の進み方）。
@@ -93,12 +104,7 @@ export function mapTreeRoutesAt(t: MapTreeRead, at: MapTreeWhere, o: { k?: numbe
   const kRaw = Number.isFinite(o.k) ? Math.floor(o.k as number) : MAP_TREE_ROUTES_K;
   const k = Math.min(MAP_TREE_ROUTES_K_MAX, Math.max(0, kRaw));
   const routes: MapTreeRoute[] = [];
-  const thenOf = (via: string): MapTreeRouteThen | null => {
-    if (o.then === false || via === MAP_TREE_APPLY) return null;
-    const vn = t.nodes.get(via);
-    const f = vn ? firstSteps(vn.next) : [];
-    return vn && f.length ? { station: f[0][0], n: f[0][1], of: vn.n } : null;
-  };
+  const thenOf = (via: string): MapTreeRouteThen | null => (o.then === false ? null : mapTreeThenOf(t, via));
   const push = (via: string, src: MapTreeRouteSrc, node: MapTreeNode) => {
     const [n, reached, convs] = node.next[via];
     const b = via === MAP_TREE_APPLY ? null : mapTreeBestFrom(t, via);

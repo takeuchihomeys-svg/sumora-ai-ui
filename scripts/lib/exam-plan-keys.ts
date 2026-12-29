@@ -45,7 +45,10 @@ export const PLAN_KEYS = ["current_property", "reply_mode", "action", "check_pat
   // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id（D の決めと試験の照らしが読む）
   "owner_book_cards",
   // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1・記録だけ）: 番ごとの1枚（候補 2〜4・選んだ手・出所ごとの勧め・手元の材料）。#1721 当てはめの試験が答案から読む
-  "conductor_decision"] as const;
+  "conductor_decision",
+  // 2026-12-29 作業員W1（#2064・統括役 12/29 17:56「試験の報告で ② の届く・使う・反映が案ごとに出るように」・18時台「案1 で入口の答えを待った秒（中央と95%）と上限の秒で合流した数」）:
+  //   流れの印（meta.flow_marks・digest と同じ短い語）。② の3案の rfs（案|印|② の読みの駅|決まりの駅）・rft（② に足した ms）を答案から数える（scripts/audit-read-step.ts）。無い番は欄なし＝答案は今と同じ
+  "flow_marks"] as const;
 export function planOf(meta: Record<string, unknown> | null): Record<string, unknown> {
   if (!meta) return {};
   const out: Record<string, unknown> = {};

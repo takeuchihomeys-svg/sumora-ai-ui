@@ -249,6 +249,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "map_tree", name: "地図の木（竹内さん本人の番の木の今の節と本人の一手・MAP_TREE_LINE）", owner: "作業員W1", mark: "map_tree" },
   // 2026-12-28 作業員W1（#2003）: 逆算の道の1行（今の駅から1手先の駅を k 通り・その先は網の一番太い道で申込まで・竹内さん本人の番の数だけ・道筋＝route.path の下・scripts/lib/conductor-duty の PART_KEYS_1228）
   { key: "map_tree_routes", name: "逆算の道（竹内さん本人の番の木から今の駅→1手先→申込への道を k 通り・MAP_TREE_ROUTES_LINE）", owner: "作業員W1", mark: "map_tree_routes" },
+  // 2026-12-29 作業員W1（#2003 手5）: 道の当てはめの1行（今の駅の次の駅の全部を今の節の数で 当てはまりそう／少ない／数で外せる に分ける・竹内さん本人の番の数だけ・どれが当てはまるかはブレインが決める・道筋＝route.path の下）
+  { key: "map_tree_routes_fit", name: "道の当てはめ（竹内さん本人の番の木の今の駅の次の駅の全部を数で 当てはまりそう／少ない／数で外せる に分ける・MAP_TREE_ROUTES_FIT）", owner: "作業員W1", mark: "map_tree_routes_fit" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

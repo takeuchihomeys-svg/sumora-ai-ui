@@ -86,6 +86,9 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   AREA_PLAN_LINE: "brain_read", // #1324 エリアの1行
   UNSCORED_WISH_LINE: "brain_read", // #1330 設備の鍵に当たらない希望
   PREF_MAP_BRAIN: "brain_read", // #1237 こだわりの地図をブレインへ（竹内さんの決め f77f229c）
+  BRAIN_READ_FIRST: "brain_read", // #2064 案2 ブレインを2回呼ぶ（② 読む→③〜⑤ の数→一手・2026-12-29 作業員W1）
+  BRAIN_READ_INTAKE: "brain_read", // #2064 案1 入口の統括の LLM が ② を読む（ブレインは1回・2026-12-29 作業員W1）
+  BRAIN_READ_ORDER: "brain_read", // #2064 案3 1回のまま答えの順（読み→駅→一手・2026-12-29 作業員W1）
   // ── ③ 地図の位置（駅・分かれ道・細かい状態＝指標）
   STATION_EXPECT_LINE: "map_pos", // #1964 駅ごとの想定（次の駅の割合・素朴な基準の門）
   PROPERTY_STAGE_LINE: "map_pos", // #1971 物件ごとの段と駅の食い違い
@@ -101,6 +104,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // ── ④ 木の枝（指標）
   MAP_TREE_LINE: "tree", // #2004 地図の木の1行
   MAP_TREE_ROUTES_LINE: "tree", // #2003 逆算の道を何通りか（k=3）
+  MAP_TREE_ROUTES_FIT: "tree", // #2003 手5 の材料＝細分化した道と数の当てはまり（道の全部を数で分ける・判断はブレイン・2026-12-29 作業員W1。手5 が正本の並びに入ったら置き場所は統括役が決める）
   // ── ⑤ その先とゴール（申込までの逆算・次の一手・狙い＝指標）
   APPLY_ROUTE_BACKPLAN: "goal", // #873 申込から逆算した計画
   APPLY_ROUTE_NEXT_BY_TURN: "goal", // #617 次の一手の候補を番の型・内覧の日で選び直す

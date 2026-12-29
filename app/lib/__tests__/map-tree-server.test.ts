@@ -80,6 +80,8 @@ async function main() {
   // 2026-12-28 #2003: 逆算の道（MAP_TREE_ROUTES_LINE）だけ on でも木を読む（同じ1行・同じ置き時間）。どちらも off は読まない
   {
     assert.deepEqual([mapTreeUsed({}), mapTreeUsed(ON), mapTreeUsed({ MAP_TREE_ROUTES_LINE: "on" }), mapTreeUsed({ MAP_TREE_LINE: "off", MAP_TREE_ROUTES_LINE: "off" })], [false, true, true, false]);
+    // 2026-12-29 #2003 手5: 道の当てはめ（MAP_TREE_ROUTES_FIT）だけ on でも読む・3つとも off は読まない
+    assert.deepEqual([mapTreeUsed({ MAP_TREE_ROUTES_FIT: "on" }), mapTreeUsed({ MAP_TREE_LINE: "off", MAP_TREE_ROUTES_LINE: "off", MAP_TREE_ROUTES_FIT: "off" })], [true, false]);
     resetMapTreeCache();
     const { calls, client } = mkClient(async () => ({ data: [{ detail: goodTree(T0 - 3_600_000) }], error: null }));
     const RT = { MAP_TREE_ROUTES_LINE: "on" };

@@ -39,13 +39,17 @@ export const intakePrefixVersion = (env: Env = typeof process !== "undefined" ? 
 const SCENES = Object.keys(REPLY_SCENE_JA) as ReplyScene[];
 const ROLES = ["aix_desk", "compose", "writer", "check", "fetch", "deep", "second"] as const;
 
-/** 先頭（作り置き）の固定の文。取扱説明書の短い形は、版が変わる時（毎週の書き直し）だけ変わる */
-export function intakePrefix(manualShortForms: ReadonlyArray<{ brain: string; short: string }>, env: Env = typeof process !== "undefined" ? process.env : {}): string {
+/**
+ * 先頭（作り置き）の固定の文。取扱説明書の短い形は、版が変わる時（毎週の書き直し）だけ変わる。
+ *   2026-12-29 作業員W1（台帳 #2064 案1・BRAIN_READ_INTAKE・既定 off）: read＝② の読みの1段と欄（app/lib/read-intake.ts の readIntakePrefixPart・呼ぶ側 conductor-intake-server が on の時だけ渡す）。
+ *   無い時（off）は先頭の文が1字も同じ。有る時は版に +<v>・【書き方】の前に1段・JSON に欄 read
+ */
+export function intakePrefix(manualShortForms: ReadonlyArray<{ brain: string; short: string }>, env: Env = typeof process !== "undefined" ? process.env : {}, read: { block: string; field: string; v: string } | null = null): string {
   const v3 = intakeCuesV3On(env);
   const focus = conductorFocusMode(env) !== "off";
   const manuals = [...manualShortForms].sort((a, b) => a.brain.localeCompare(b.brain)).map((m) => `- ${m.brain}: ${m.short}`).join("\n");
   return [
-    `あなたは賃貸の仲介会社の LINE 返信の「入口の統括」です（版 ${intakePrefixVersion(env)}）。お客様の今の番を最初に読み、場面・やる事・動かす担当・要る材料・迷いを決まった形の JSON で書きます。返信の文は書きません。判断（返信か AIX か）は判断のブレインが決めます。あなたは担当の選び方と材料の当たりを付ける役です。`,
+    `あなたは賃貸の仲介会社の LINE 返信の「入口の統括」です（版 ${intakePrefixVersion(env)}${read ? `+${read.v}` : ""}）。お客様の今の番を最初に読み、場面・やる事・動かす担当・要る材料・迷いを決まった形の JSON で書きます。返信の文は書きません。判断（返信か AIX か）は判断のブレインが決めます。あなたは担当の選び方と材料の当たりを付ける役です。`,
     `【絶対の決まり（P0）】スタッフだけが知る事（管理会社の確認の結果・募集状況・交渉の結果・撮影した写真・見積の金額・内覧の日程の確定・入居可能日）は AIX で送る番。返信は AI が知り得る事だけ。判断はすべてブレインが決める（決まった計算は候補と安全の線だけ）。`,
     CONDUCTOR_PRIORITY_LINE,
     ...(v3 ? [`【AIX の番になる合図（場面ごと）】\n${INTAKE_AIX_CUES_V3.map((c) => `- ${c}`).join("\n")}`] : []),
@@ -60,7 +64,8 @@ export function intakePrefix(manualShortForms: ReadonlyArray<{ brain: string; sh
     `【担当（roles はこの中から）】${ROSTER.filter((r) => (ROLES as readonly string[]).includes(r.id)).map((r) => `${r.id}=${r.does}`).join("／")}`,
     `【要る材料（need はこの中から）】${NEED_TOOLS.join("・")}`,
     `【担当の取扱説明書（短い形）】\n${manuals || "- （まだ無い）"}`,
-    `【書き方】JSON だけを返す: {"scene": "場面", "roles": ["担当"], "need": ["材料"], "todos": [{"kind": "answer|promise|aix|fetch|check", "what": "20字以内"}], "doubt": {"kind": "何の迷いか（20字以内）", "between": ["案A", "案B"]} または null, "confidence": "high|mid|low"${focus ? `, ${focusIntakeField(env)}${turnTopicsOn(env) ? `, ${TURN_TOPICS_FIELD}` : ""}${focusGuardOn(env) ? `, ${FOCUS_GUARD_FIELD}` : ""}` : ""}}。一覧に無い言葉を作らない。${v3 ? "軽い番（お礼・スタンプだけ）は、上の合図（帳面に果たしていない約束）に当たらない限り roles を [\"writer\"] だけにする。" : "軽い番（お礼・スタンプだけ）は roles を [\"writer\"] だけにする。"}`,
+    ...(read ? [read.block] : []),
+    `【書き方】JSON だけを返す: {"scene": "場面", "roles": ["担当"], "need": ["材料"], "todos": [{"kind": "answer|promise|aix|fetch|check", "what": "20字以内"}], "doubt": {"kind": "何の迷いか（20字以内）", "between": ["案A", "案B"]} または null, "confidence": "high|mid|low"${focus ? `, ${focusIntakeField(env)}${turnTopicsOn(env) ? `, ${TURN_TOPICS_FIELD}` : ""}${focusGuardOn(env) ? `, ${FOCUS_GUARD_FIELD}` : ""}` : ""}${read ? `, ${read.field}` : ""}}。一覧に無い言葉を作らない。${v3 ? "軽い番（お礼・スタンプだけ）は、上の合図（帳面に果たしていない約束）に当たらない限り roles を [\"writer\"] だけにする。" : "軽い番（お礼・スタンプだけ）は roles を [\"writer\"] だけにする。"}`,
   ].join("\n\n");
 }
 
@@ -83,7 +88,20 @@ export type IntakeAnswer = {
   confidence: "high" | "mid" | "low";
   /** 2026-11-05 作業員5: 表→背景→重点（CONDUCTOR_FOCUS=shadow の時だけ・無い番は省く） */
   focus_read?: FocusRead | null;
+  /** 2026-12-29 作業員W1（#2064 案1・BRAIN_READ_INTAKE の時だけ・無い番は省く）: ② の読み（今の駅・訳・読みの1行） */
+  read?: IntakeRead | null;
 };
+/** ② の読み（駅は文字のまま・地図の駅かは読む側 brain-read-first の readStationOf が確かめる） */
+export type IntakeRead = { station: string | null; why: string; note: string };
+/** 2026-12-29 作業員W1（#2064 案1）: 答えの欄 read の読み（形が違う・3つとも空の時は null・字数は頼んだ長さの少し上で切る） */
+export function parseIntakeRead(v: unknown): IntakeRead | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const s = (x: unknown, n: number) => (typeof x === "string" ? x.trim().slice(0, n) : "");
+  const station = s(o.read_station, 40) || null;
+  const why = s(o.read_station_why, 40), note = s(o.read_note, 80);
+  return station || why || note ? { station, why, note } : null;
+}
 const TODO_KINDS = ["answer", "promise", "aix", "fetch", "check"] as const;
 /** 答えの読み（一覧に無い値は捨てる・造語を入れない） */
 export function parseIntake(raw: string | null | undefined): IntakeAnswer | null {
@@ -102,7 +120,7 @@ export function parseIntake(raw: string | null | undefined): IntakeAnswer | null
   const between = Array.isArray(d?.between) ? d!.between.map((x) => String(x).slice(0, 30)) : [];
   const conf = ["high", "mid", "low"].includes(String(o.confidence)) ? (String(o.confidence) as IntakeAnswer["confidence"]) : "mid";
   const fr = o.focus_read !== undefined ? parseFocusRead(o) : undefined;
-  return { scene: o.scene as ReplyScene, roles: [...new Set(roles)], need: [...new Set(need)], todos, doubt: d && between.length === 2 ? { kind: String(d.kind ?? "").slice(0, 20), between: [between[0], between[1]] } : null, confidence: conf, ...(fr !== undefined ? { focus_read: fr } : {}) };
+  return { scene: o.scene as ReplyScene, roles: [...new Set(roles)], need: [...new Set(need)], todos, doubt: d && between.length === 2 ? { kind: String(d.kind ?? "").slice(0, 20), between: [between[0], between[1]] } : null, confidence: conf, ...(fr !== undefined ? { focus_read: fr } : {}), ...(o.read !== undefined ? { read: parseIntakeRead(o.read) } : {}) };
 }
 
 /** 5番に1番を DeepSeek でも読む（会話と番の時刻の決まった hash・繊細な会話は呼ぶ側で外す） */

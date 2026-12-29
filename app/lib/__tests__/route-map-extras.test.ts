@@ -585,5 +585,59 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.ok(ra.text.indexOf("逆算の道（") < ra.text.indexOf("※位置は網"), "※の行の前");
   assert.equal(ra.loc?.node, a.loc?.node, "入口でも駅は同じ");
   assert.ok(ra.text.includes("①内覧の調整へ（駅の次 60%・6番/4会話・申込まで 2番 33%）→網に申込への太い道なし｜今の駅（見積）の申込まで 2番 20%（10番）"), "見積の駅の逆算の道");
+  // 2026-12-29 作業員W1（#2003 手5・MAP_TREE_ROUTES_FIT 既定 off）: 道の当てはめの1行（同じ作り物の木・同じ読みの値・この包みは DB を読まない）
+  //   ① 木の1行が off でも出す（読みの根拠は1つ）② 逆算の道と両方 on は道の当てはめだけ（同じ道を2回並べない）③ 木の1行と両方 on は木の1行の後・木の1行の次の駅を外す
+  //   ④ 駅の想定が出た番は割合を外す ⑤ 読めない・道の無い駅は行なし ⑥ 上限で落ちる時は残す順の外・印は map_tree_routes_fit_dropped だけ
+  //   ⑦ 道の当てはめが落ちて木の1行が残る番は、入るなら木の1行を次の駅つきに戻す（次の駅の割合を失わない）・入らなければ外したまま（木の1行を失わない）
+  const FT = { MAP_TREE_ROUTES_FIT: "on" };
+  const FL = "道の当てはめ（竹内さん本人の番・数だけ・当てはまるかはあなたが会話と把握を読んで決める）: "
+    + "今の節＝この通 20番/8会話／当てはまりそう ①物件の提案へ（60%・申込まで 2番 17%）②見積へ（25%・申込まで 1番 20%・その次 内覧の調整 60%）"
+    + "｜今の駅（物件ピックアップ）の申込まで 2番 5%（40番）";
+  const FE = "道の当てはめ:2:0:0:3:2:1";
+  assert.ok(![...on.extra!, ...ro.extra!].some((x) => x.startsWith("道の当てはめ")), "off（木の1行・逆算の道だけ on）は出さない");
+  const fo = withRouteMapExtras(lp, sig, FT, deps);
+  assert.equal(fo.node, "pickup", "駅は変えない");
+  assert.deepEqual(fo.extra, [FL], "道＝駅の次の駅の全部（まだ は道にしない）・古い木（会話の数が無い）は番で数える");
+  assert.deepEqual(fo.evidence, [FE, "木の節の読み:c:1"], "読みの根拠は木の1行が off でも付ける");
+  const mk6: Record<string, number> = {}, fm6: { mtt?: string } = {};
+  routeEvidenceMarks(fo.evidence, mk6, fm6);
+  assert.deepEqual([mk6.map_tree_routes_fit, mk6.map_tree_routes, mk6.map_tree, fm6.mtt], [2, undefined, undefined, "c|1"], "印は並べた道の数・逆算の道と木の節の印は付けない");
+  assert.deepEqual(withRouteMapExtras(lp, sig, { ...FT, ...RT }, deps), fo, "逆算の道と両方 on は道の当てはめだけ（同じ道を2回並べない）");
+  const lnNoNext = ln.replace("／次の駅: 物件の提案 60%・見積 25%・まだ 15%", "");
+  assert.notEqual(lnNoNext, ln, "作り物の木の1行に次の駅がある（この試験の前提）");
+  const fb = withRouteMapExtras(lp, sig, { ...MT, ...FT }, deps);
+  assert.deepEqual(fb.extra, [lnNoNext, FL], "木の1行の後に道の当てはめ・木の1行は次の駅を外す（同じ節の割合を2回並べない）・一手は残す");
+  assert.deepEqual(fb.evidence, ["木の節:3:t:2", FE, "木の節の読み:c:1"], "読みの根拠は2回足さない");
+  assert.deepEqual(withRouteMapExtras(lp, sig, { ...MT, ...FT, ...RT }, deps), fb, "3つとも on も同じ");
+  const fsx = withRouteMapExtras(lp, { ...sig, stationExpect: { table: tb, ms: 0, ok: true, timeout: false, cached: true } }, { ...FT, STATION_EXPECT_LINE: "on" }, deps);
+  assert.ok(fsx.extra![0].startsWith("駅の想定（") && fsx.extra![1].startsWith("道の当てはめ（"), fsx.extra!.join(" ‖ "));
+  assert.ok(fsx.extra![1].includes("①物件の提案へ（申込まで 2番 17%）②見積へ（申込まで 1番 20%・その次 内覧の調整 60%）"), "駅の想定が出た番は割合を外す（その次は残す）");
+  const fto = withRouteMapExtras(lp, { customerTurnText: txt, mapTree: read(null, { ms: 1500, timeout: true, cached: false }) }, FT, deps);
+  assert.deepEqual([fto.extra, fto.evidence], [undefined, ["木の節の読み:1500:0:t"]], "読めない: 行なし・時間切れの根拠だけ");
+  assert.equal(withRouteMapExtras(lp, { customerTurnText: txt, mapTree: null }, FT, deps), lp, "読みの値が無い: 同じ物");
+  const fh = withRouteMapExtras(lh, sig, FT, deps);
+  assert.deepEqual([fh.extra, fh.evidence], [lh.extra, [...lh.evidence, "木の節の読み:c:1"]], "木に節の無い駅は行なし・読みの根拠だけ");
+  assert.equal(routeExtraRankOf(FE), ROUTE_EXTRA_KEEP_ORDER.length, "残す順の外（一番先に落とす）");
+  const room3 = APPLY_ROUTE_EXTRA_MAX - FL.length;
+  const fdr = withRouteMapExtras({ ...lp, extra: ["前".repeat(room3)] }, sig, FT, deps);
+  assert.deepEqual([fdr.extra, fdr.evidence], [["前".repeat(room3)], [ROUTE_EXTRA_DROPPED + FE, "木の節の読み:c:1"]]);
+  const mk7: Record<string, number> = {}; routeEvidenceMarks(fdr.evidence, mk7, {});
+  assert.deepEqual(mk7, { map_tree_routes_fit_dropped: 2 }, "落とした行の印は map_tree_routes_fit_dropped だけ（見ていない行を見た事にしない）");
+  // ⑦ 次の駅つきの木の1行は入るが道の当てはめは入らない番: 木の1行を次の駅つきに戻す
+  const room4 = APPLY_ROUTE_EXTRA_MAX - 1 - ln.length;
+  const fsw = withRouteMapExtras({ ...lp, extra: ["前".repeat(room4)] }, sig, { ...MT, ...FT }, deps);
+  assert.deepEqual(fsw.extra, ["前".repeat(room4), ln], "道の当てはめが落ちた番は木の1行に次の駅を戻す");
+  assert.deepEqual(fsw.evidence, ["木の節:3:t:2", ROUTE_EXTRA_DROPPED + FE, "木の節の読み:c:1"]);
+  // 次の駅つきは入らないが、外した木の1行は入る番: 外したまま
+  const room5 = APPLY_ROUTE_EXTRA_MAX - 1 - lnNoNext.length;
+  const fkeep = withRouteMapExtras({ ...lp, extra: ["前".repeat(room5)] }, sig, { ...MT, ...FT }, deps);
+  assert.deepEqual(fkeep.extra, ["前".repeat(room5), lnNoNext], "次の駅つきが入らなければ外したまま（木の1行を失わない）");
+  assert.deepEqual(fkeep.evidence, ["木の節:3:t:2", ROUTE_EXTRA_DROPPED + FE, "木の節の読み:c:1"]);
+  // 入口: off は出さない・on は ※の行の前・駅は同じ（見積の駅は駅の段だけ）
+  const fa = applyRouteBrainTextIfEnabled(s2, FT);
+  assert.ok(!a.text.includes("道の当てはめ（") && fa.text.includes("道の当てはめ（"), "off は出さない・on は出す");
+  assert.ok(fa.text.indexOf("道の当てはめ（") < fa.text.indexOf("※位置は網"), "※の行の前");
+  assert.equal(fa.loc?.node, a.loc?.node, "入口でも駅は同じ");
+  assert.ok(fa.text.includes("①内覧の調整へ（60%・申込まで 2番 33%）｜今の駅（見積）の申込まで 2番 20%（10番）"), "見積の駅の道の当てはめ");
 }
 console.log("route-map-extras: ok");

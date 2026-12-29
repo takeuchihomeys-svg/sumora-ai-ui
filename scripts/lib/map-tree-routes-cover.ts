@@ -7,13 +7,35 @@
 //   2026-12-28 17時台（統括役の決め・地図の案1・2 を採る）: 道は k の外の申込の1手（案1）と、1手先の駅の次に実際に一番多い駅（案2）を含めて数え、
 //   案の前（9ef1c3ace の道＝k 本だけ・網の2手目だけ）も同じ記録に並べる（hop1K・hop2PathNet・hop2AnyNet）。k の外の申込の1手は k ごとに変わる＝k ごとに道を作る。
 //   ここで数えるのは「候補に入るか」まで（選ぶのはブレイン＝選んだ道の当たりはスイッチの後の本番の影で数える）。数だけ（会話 id・本文・名前は出さない）
+//   2026-12-29 作業員W1（#2003 手5「当てはめて判断」・統括役 12/29 19時台の OK「作る順は案のまま・(d) の夜の物差し」）: 道の当てはめ（app/lib/map-tree-route-fit.ts）も
+//   同じ外し方で数える（fit）＝実際の次の駅が 当てはまりそう／少ない／数で外せる／駅の道に無い のどれに入ったか・詳しく書く道に入ったか・申込へ直に行った番・2手先・番あたりの道の数。
+//   線の組（MAP_TREE_ROUTE_FIT_GRID＝割合の線 5%・10% × 外す番の線 10・20）を並べる（頭が今の既定）。台帳 #2003 の done_def ③ の「数で外した道に実際の次の駅が入る割合 2% 以下」は inOut で見る
+//   2026-12-29 20時台（統括役「「申込へ直に外した 0.5%」を、(d) で別の数として毎晩出してください。L2 で、数だけで申込への道を「外せる」にしてよいかは、その数を見て決めます」）:
+//   申込へ直に外した（applyOut＝実際に申込へ直に行った番のうち、申込への道を数で外せるにした番）を quality_daily の別の1行（MAP_TREE_ROUTES_APPLY_OUT_METRIC）と
+//   別の1行の字にする。裏の向きの数（applyOutAt＝申込への道を数で外した番のうち、実際に申込へ直に行った番＝外し間違い）も同じ行に並べる
+//   （申込へ直に行った番の 0.5% でも、外した番が少なければ外し間違いの割合は高い＝L2 の決めには両方が要る）
+//   2026-12-29 20時台（統括役の決め「申込へ直に行く道は、数だけでは「外せる」にしないでください（「少ない」に留める）…夜の数はこのまま毎晩出して、0 が続くかを見ます」）:
+//   L1 は申込への道を数で外さない（app/lib/map-tree-route-fit.ts の MAP_TREE_ROUTE_FIT_NEVER_OUT）＝この別の数は 0 が続くはずの見張り（0 でない晩は L1 の決まりが崩れた印）。
+//   数え方そのものの試験は決めの前の形（fitNeverOut: []＝申込も数で外す）で回す（本番の夜は渡さない）
 import { buildMapTree, mapTreeApplicable, mapTreeQualityRow, type MapTreeRow } from "./map-tree";
 import { mapTreeOf } from "../../app/lib/map-tree-read";
 import { MAP_TREE_ROUTES_K, MAP_TREE_ROUTES_K_MAX, mapTreeRouteSecondsOf, mapTreeRoutesAt, mapTreeRoutesCoverOf } from "../../app/lib/map-tree-routes";
+import { MAP_TREE_APPLY } from "../../app/lib/map-tree-key";
+import { MAP_TREE_ROUTE_FIT_OUT_MIN_N, MAP_TREE_ROUTE_FIT_SHARE, mapTreeRouteFitAt, mapTreeRouteFitDetailOf, mapTreeRouteFitWhereOf } from "../../app/lib/map-tree-route-fit";
 
 /** quality_daily の1行の名（案・晩の鎖に入れるかは統括役が決める） */
 export const MAP_TREE_ROUTES_METRIC = "route:map_tree_routes";
-export const MAP_TREE_ROUTES_COVER_V = "map-tree-routes-cover@2";
+/** 申込へ直に外した（#2003・同じ台本が同じ晩に書く2本目の行・統括役 12/29 の決めの後は 0 が続くかの見張り） */
+export const MAP_TREE_ROUTES_APPLY_OUT_METRIC = "route:map_tree_routes_apply_out";
+/** @3＝道の当てはめ（fit）を足した形・@4＝fit に applyOutAt（申込への道を数で外した番）を足し、L1 の決め（申込への道は数で外さない）の後で数える形（@3・@4 とも main に入る前） */
+export const MAP_TREE_ROUTES_COVER_V = "map-tree-routes-cover@4";
+/** 道の当てはめの線の組（#2003 手5・頭＝今の既定・下見の 944番で比べた組と同じ） */
+export const MAP_TREE_ROUTE_FIT_GRID: ReadonlyArray<{ share: number; outMinN: number }> = [
+  { share: MAP_TREE_ROUTE_FIT_SHARE, outMinN: MAP_TREE_ROUTE_FIT_OUT_MIN_N },
+  { share: MAP_TREE_ROUTE_FIT_SHARE, outMinN: 20 },
+  { share: 0.1, outMinN: MAP_TREE_ROUTE_FIT_OUT_MIN_N },
+  { share: 0.1, outMinN: 20 },
+];
 
 export type CoverTally = { n: number; hit: number; pct: number | null };
 export type MapTreeRoutesCoverK = {
@@ -27,6 +49,22 @@ export type MapTreeRoutesCoverK = {
   /** 番あたりの道の数（k の外の申込の1手も入る）・そのうち申込まで道がある数・k の外の申込の1手を足した番の割合・1手先の駅の次に多い駅のある道の数（道のある番の平均） */
   routesAvg: number | null; toApplyAvg: number | null; applyAvg: number | null; thenAvg: number | null;
 };
+/** 道の当てはめの物差し（線の組1つ）。tally の n＝道の当てはめが作れた番（applyFit・applyOut は申込へ直に行った番・hop2 は2手先の分かる番） */
+export type MapTreeRouteFitCoverCell = {
+  share: number; outMinN: number;
+  /** 道の当てはめが作れた番・作れない番（入口は逆算の道と同じ＝駅の厚い節と次の駅がある番） */
+  n: number; noFit: number;
+  /** 実際の次の駅（later[0]）が 当てはまりそう／少ない／数で外せる／今の駅の道に無い に入った番・詳しく書く道（頭3本＋申込への1手）に入った番 */
+  inFit: CoverTally; inFew: CoverTally; inOut: CoverTally; none: CoverTally; inDetail: CoverTally;
+  /** 実際に申込へ直に行った番（later[0]＝申込）のうち 当てはまりそう・数で外せる に入った番 */
+  applyFit: CoverTally; applyOut: CoverTally;
+  /** 裏の向き: 申込への道を数で外せるにした番（n）のうち、実際に申込へ直に行った番（hit＝外し間違い・applyOut の hit と同じ数） */
+  applyOutAt: CoverTally;
+  /** 2手先: 実際の次の駅の道が当てはまりそうでその次が later[1]・当てはまりそうの道のどれかのその次が later[1] */
+  hop2Path: CoverTally; hop2Any: CoverTally;
+  /** 番あたりの道の数（当てはまりそう・少ない・数で外せる・詳しく書く道） */
+  fitAvg: number | null; fewAvg: number | null; outAvg: number | null; detailAvg: number | null;
+};
 export type MapTreeRoutesCover = {
   v: string;
   /** 外して数えた会話・当てはまる番（駅と1手先が分かる・申込以降でない）・道が作れた番・作れない番・2手先の分かる番（道あり） */
@@ -34,6 +72,8 @@ export type MapTreeRoutesCover = {
   /** 道の作れた番の読めた段（1 駅・2 駅:場面・3 お客様の通）と上の段へ戻した番・木の1つ目がある番 */
   depth: Record<"1" | "2" | "3", number>; backoff: number; tree1: number;
   byK: MapTreeRoutesCoverK[];
+  /** 2026-12-29 #2003 手5: 道の当てはめ（線の組ごと・頭＝今の既定） */
+  fit: MapTreeRouteFitCoverCell[];
 };
 
 const pct = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
@@ -43,7 +83,7 @@ const avg = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1
  * 物差し（純関数）。rows は木の行（scripts/map-tree-build の mapTreeRowsOf の形・竹内さん本人の番）。
  * k ごとに道を作る（k の外の申込の1手は k 本に申込があるかで変わる）。案の前の道は mapTreeRoutesAt の apply・then を false にした物
  */
-export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs: number; thinN?: number; thinConvs?: number; mapFp?: string | null; kMax?: number }): MapTreeRoutesCover {
+export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs: number; thinN?: number; thinConvs?: number; mapFp?: string | null; kMax?: number; fitNeverOut?: readonly string[] }): MapTreeRoutesCover {
   const kMax = Math.min(MAP_TREE_ROUTES_K_MAX, Math.max(1, Math.floor(Number.isFinite(o.kMax) ? (o.kMax as number) : MAP_TREE_ROUTES_K_MAX)));
   const builtAt = new Date(o.nowMs).toISOString();
   const day = new Date(o.nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -52,6 +92,9 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
   type Acc = { n: number; hit: number };
   const z = (): Acc => ({ n: 0, hit: 0 });
   const acc = Array.from({ length: kMax }, (_, i) => ({ k: i + 1, hop1: z(), hop2Path: z(), hop2Any: z(), hop1K: z(), hop2PathNet: z(), hop2AnyNet: z(), base1: z(), base2Path: z(), base2Any: z(), routes: 0, toApply: 0, apply: 0, then: 0 }));
+  const fitAcc = MAP_TREE_ROUTE_FIT_GRID.map((g) => ({
+    ...g, n: 0, noFit: 0, fit: 0, few: 0, out: 0, none: 0, detail: 0, applyN: 0, applyFit: 0, applyOut: 0, applyOutAt: 0, n2: 0, hop2Path: 0, hop2Any: 0, fitSum: 0, fewSum: 0, outSum: 0, detSum: 0,
+  }));
   const depth: Record<"1" | "2" | "3", number> = { 1: 0, 2: 0, 3: 0 };
   let convs = 0, samples = 0, withRoutes = 0, noRoutes = 0, with2 = 0, backoff = 0, tree1 = 0;
   const score = (a: Acc, hit: boolean) => { a.n++; if (hit) a.hit++; };
@@ -66,6 +109,24 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
       samples++;
       const y1 = r.later[0], y2 = r.later[1] ?? null;
       const where = { station: r.station, scene: r.scene, ck: r.ck };
+      // #2003 手5: 道の当てはめ（線の組ごと・道の無い番も数える＝逆算の道の continue の前）
+      for (const g of fitAcc) {
+        const f = t ? mapTreeRouteFitAt(t, where, { share: g.share, outMinN: g.outMinN, neverOut: o.fitNeverOut }) : null;
+        const w = mapTreeRouteFitWhereOf(f, y1);
+        if (!f || !w) { g.noFit++; continue; }
+        g.n++;
+        g[w.cls]++;
+        if (w.detail) g.detail++;
+        if (y1 === MAP_TREE_APPLY) { g.applyN++; if (w.cls === "fit") g.applyFit++; if (w.cls === "out") g.applyOut++; }
+        if (f.paths.some((x) => x.via === MAP_TREE_APPLY && x.cls === "out")) g.applyOutAt++;
+        if (y2) {
+          g.n2++;
+          if (f.paths.some((x) => x.via === y1 && x.cls === "fit" && x.then?.station === y2)) g.hop2Path++;
+          if (f.paths.some((x) => x.cls === "fit" && x.then?.station === y2)) g.hop2Any++;
+        }
+        for (const x of f.paths) { if (x.cls === "fit") g.fitSum++; else if (x.cls === "few") g.fewSum++; else g.outSum++; }
+        g.detSum += mapTreeRouteFitDetailOf(f).length;
+      }
       const top = t ? mapTreeRoutesAt(t, where, { k: kMax }) : null;
       if (!top) { noRoutes++; continue; }
       withRoutes++;
@@ -102,6 +163,15 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
       base1: done(a.base1), base2Path: done(a.base2Path), base2Any: done(a.base2Any),
       routesAvg: avg(a.routes, withRoutes), toApplyAvg: avg(a.toApply, withRoutes), applyAvg: avg(a.apply, withRoutes), thenAvg: avg(a.then, withRoutes),
     })),
+    fit: fitAcc.map((g) => {
+      const tl = (hit: number, n: number): CoverTally => ({ n, hit, pct: pct(hit, n) });
+      return {
+        share: g.share, outMinN: g.outMinN, n: g.n, noFit: g.noFit,
+        inFit: tl(g.fit, g.n), inFew: tl(g.few, g.n), inOut: tl(g.out, g.n), none: tl(g.none, g.n), inDetail: tl(g.detail, g.n),
+        applyFit: tl(g.applyFit, g.applyN), applyOut: tl(g.applyOut, g.applyN), applyOutAt: tl(g.applyOut, g.applyOutAt), hop2Path: tl(g.hop2Path, g.n2), hop2Any: tl(g.hop2Any, g.n2),
+        fitAvg: avg(g.fitSum, g.n), fewAvg: avg(g.fewSum, g.n), outAvg: avg(g.outSum, g.n), detailAvg: avg(g.detSum, g.n),
+      };
+    }),
   };
 }
 
@@ -120,6 +190,19 @@ export function mapTreeRoutesCoverLinesOf(c: MapTreeRoutesCover, fit2: MapTreeFi
       + `・2手先の駅 ${p(x.hop2Any)}（案2 の前 ${p(x.hop2AnyNet)}・駅の段だけ ${p(x.base2Any)}）・道の数 ${x.routesAvg ?? "—"}（申込まで道 ${x.toApplyAvg ?? "—"}・k の外の申込 ${x.applyAvg ?? "—"}・次は ${x.thenAvg ?? "—"}）`);
   }
   if (fit2) out.push(`- 木の当てはまり（同じ行・1つだけ予想・その会話を除く）: 2手先 素朴 ${fit2.naive ?? "—"}%・木で直接 ${fit2.treeDirect ?? "—"}%・木で1手先から ${fit2.treeChain ?? "—"}%（${fit2.n}番）`);
+  // 2026-12-29 #2003 手5: 道の当てはめ（線の組ごと・頭が今の既定）
+  for (const [i, f] of (c.fit ?? []).entries()) {
+    out.push(`- 道の当てはめ（#2003 手5・数だけ）線 ${Math.round(f.share * 100)}%・外す ${f.outMinN}番以上${i === 0 ? "（今の既定）" : ""}: 番 ${f.n}（作れない ${f.noFit}）・実際の次の駅が `
+      + `当てはまりそう ${p(f.inFit)}（${f.fitAvg ?? "—"}本）・少ない ${p(f.inFew)}（${f.fewAvg ?? "—"}本）・数で外せる ${p(f.inOut)}（${f.outAvg ?? "—"}本・線は 2% 以下）・駅の道に無い ${p(f.none)}`
+      + `・詳しく書く道 ${p(f.inDetail)}（${f.detailAvg ?? "—"}本）・申込へ直に ${f.applyFit.n}番のうち当てはまりそう ${p(f.applyFit)}・外した ${p(f.applyOut)}・2手先 道のまま ${p(f.hop2Path)}・どれかのその次 ${p(f.hop2Any)}`);
+  }
+  // 2026-12-29 20時台（統括役）: 申込へ直に外した＝別の数（quality_daily MAP_TREE_ROUTES_APPLY_OUT_METRIC と同じ数）。決めの後は申込への道を数で外さない＝0 が続くかの見張り
+  const [d, ...others] = c.fit ?? [];
+  if (d) {
+    out.push(`- 申込へ直に外した（#2003 の見張り・申込への道は数だけでは外さない＝0 が続くはず・今の既定 線 ${Math.round(d.share * 100)}%・外す ${d.outMinN}番以上）: 申込へ直に ${d.applyOut.n}番のうち 数で外した ${d.applyOut.hit}番（${p(d.applyOut)}）`
+      + `・申込への道を数で外した ${d.applyOutAt.n}番のうち 実際に申込へ直に ${d.applyOutAt.hit}番（${p(d.applyOutAt)}）`
+      + (others.length ? `｜ほかの線 ${others.map((x) => `${Math.round(x.share * 100)}%・${x.outMinN}番 ${p(x.applyOut)}（外した ${x.applyOutAt.n}番のうち ${x.applyOutAt.hit}番）`).join("／")}` : ""));
+  }
   return out;
 }
 
@@ -129,5 +212,21 @@ export function mapTreeRoutesCoverQualityRow(c: MapTreeRoutesCover, day: string,
   return {
     day, metric: MAP_TREE_ROUTES_METRIC, scope: "all", value: k3?.hop1.pct ?? null, n: c.withRoutes, source: "map-tree-routes-cover",
     detail: { ...extra, built_at: builtAt, kDefault: MAP_TREE_ROUTES_K, ...c },
+  };
+}
+
+/**
+ * 申込へ直に外した（#2003 L2 の決め用の別の数）の quality_daily の1日1行。同じ台本が同じ晩に MAP_TREE_ROUTES_METRIC の行と並べて書く。
+ * value＝今の既定の線（線の組の頭）で、実際に申込へ直に行った番のうち申込への道を数で外せるにした割合・n＝申込へ直に行った番（道の当てはめが作れた番だけ）。
+ * detail の cells は線の組ごと（頭＝今の既定）に 申込へ直に外した（applyOut）・当てはまりそう（applyFit）・裏の向き（applyOutAt＝数で外した番のうち実際に申込）。数だけ（会話 id も本文も入らない）
+ */
+export function mapTreeRoutesApplyOutQualityRow(c: MapTreeRoutesCover, day: string, builtAt: string, extra: Record<string, unknown> = {}): { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> } {
+  const d = (c.fit ?? [])[0] ?? null;
+  return {
+    day, metric: MAP_TREE_ROUTES_APPLY_OUT_METRIC, scope: "all", value: d?.applyOut.pct ?? null, n: d?.applyOut.n ?? 0, source: "map-tree-routes-cover",
+    detail: {
+      ...extra, built_at: builtAt, v: c.v, samples: c.samples, fitDefault: { share: MAP_TREE_ROUTE_FIT_SHARE, outMinN: MAP_TREE_ROUTE_FIT_OUT_MIN_N },
+      cells: (c.fit ?? []).map((f) => ({ share: f.share, outMinN: f.outMinN, n: f.n, applyOut: f.applyOut, applyFit: f.applyFit, applyOutAt: f.applyOutAt })),
+    },
   };
 }
