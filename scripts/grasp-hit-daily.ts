@@ -15,6 +15,9 @@
 //   本番のスイッチの組＝brain_switch_versions の最新の行（係の prod-env と同じ読み exam-prod-env.parseSwitchText）・段の表＝rollout_overrides。
 //   判断ごとに本番と同じ stageOn（会話 id・表が env より先）で ROUTE_SUBSTATE_ALSO_AT を読み、行の alsoOn にする。どちらかが読めない時は止める（本番と同じに数えられない）。
 //   申込の後（地図の外）は分母から外し、別の行 grasp:substate:out_of_map に書く。
+// v3（2026-12-30・作業員W2・#2081 ■3 の決め ②・数え方は digest-substate-rate.ts の v3）:
+//   状態の置き場の正本 app/lib/substate-places.ts の自己点検 (a)〜(c)（コードの表だけ・DB を読まない）を毎朝1行出し、grasp:substate の all の detail.places_check に残す。
+//   (d) 合わない判断のうち葉の入る所にはある数（leaf_only）は数え方の中（detail.leaf_only・駅ごと）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +27,8 @@ import { writeHourOk } from "./lib/auto-forecast";
 import { qualityDailyRowProblems } from "./lib/quality-daily-scope";
 import { parseSwitchText } from "./lib/exam-prod-env";
 import { stageOn, type RolloutOverride } from "../app/lib/rollout";
-import { DIGEST_SUBSTATE_WINDOW_DAYS, substateRateLineOf, substateRateOf, substateRateQualityRows, writerKindOf, type SubRateIn } from "./lib/digest-substate-rate";
+import { DIGEST_SUBSTATE_WINDOW_DAYS, SUBSTATE_PLACES_CHECK_IN, substateRateLineOf, substateRateOf, substateRateQualityRows, writerKindOf, type SubRateIn } from "./lib/digest-substate-rate";
+import { substatePlacesCheckOf, substatePlacesLineOf, substatePlacesSummaryOf } from "../app/lib/substate-places";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -67,17 +71,21 @@ async function main() {
   const rate = substateRateOf(rows);
   const line = substateRateLineOf(rate, days);
   console.log(line);
+  // v3: 状態の置き場の正本の自己点検（コードの表だけ）
+  const placesCheck = substatePlacesCheckOf(SUBSTATE_PLACES_CHECK_IN);
+  const placesLine = substatePlacesLineOf(placesCheck);
+  console.log(placesLine);
   console.log(`隣の駅の段（本番の組 ${(sv[0] as { hash?: string }).hash ?? "-"}・表）: ${alsoAtStage}`);
 
   const dir = join(examCacheRoot(), "grasp-hit");
   mkdirSync(dir, { recursive: true });
-  const out = { at: new Date(nowMs).toISOString(), day, window_days: days, decisions: decisions.length, watch_rows: watch.length, also_at_stage: alsoAtStage, prod_env_hash: (sv[0] as { hash?: string }).hash ?? null, line, substate: rate, note: "数と駅の id だけ（会話 id・本文・名前なし）・LLM 0" };
+  const out = { at: new Date(nowMs).toISOString(), day, window_days: days, decisions: decisions.length, watch_rows: watch.length, also_at_stage: alsoAtStage, prod_env_hash: (sv[0] as { hash?: string }).hash ?? null, line, substate: rate, places_line: placesLine, places_check: substatePlacesSummaryOf(placesCheck), note: "数と駅の id だけ（会話 id・本文・名前なし）・LLM 0" };
   writeFileSync(join(dir, `${day}.json`), JSON.stringify(out, null, 1));
   writeFileSync(join(dir, "summary.json"), JSON.stringify(out, null, 1));
   console.log(`書いた: ${join(dir, "summary.json")}`);
 
   if (!WRITE) { console.log("quality_daily には書いていない（--write で grasp:substate を書く）"); return; }
-  const q = substateRateQualityRows(rate, day, days, { alsoAtStage });
+  const q = substateRateQualityRows(rate, day, days, { alsoAtStage, placesCheck: substatePlacesSummaryOf(placesCheck) });
   // 書く前の照らし（DB の CHECK quality_daily_scope_chk と同じ名簿・同じ鍵の2行）
   const bad = qualityDailyRowProblems(q);
   if (bad.badScope.length || bad.dupKeys.length) throw new Error(`quality_daily の行が CHECK に合わない: ${JSON.stringify(bad)}`);

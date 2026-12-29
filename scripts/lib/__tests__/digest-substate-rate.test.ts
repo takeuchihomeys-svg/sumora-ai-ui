@@ -3,8 +3,11 @@
 import assert from "node:assert/strict";
 import {
   substateRateOf, substateRateLineOf, substateRateQualityRows, stationSubHomeOf, writerKindOf, DIGEST_SUB_SHAPE, WRITER_KINDS, DIGEST_SUBSTATE_VERSION,
-  type SubRateIn,
+  SUBSTATE_PLACES_CHECK_IN, type SubRateIn,
 } from "../digest-substate-rate";
+import { substatePlacesCheckOf, substatePlacesRedOf, substateLeafPlacesOf } from "../../../app/lib/substate-places";
+import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../../../app/lib/strategy-table";
+import { ROUTE_NODES, ROUTE_BRANCHES } from "../../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT, SUBSTATE_TABLE_ONLY } from "../../../app/lib/apply-route-substate";
 import { MAIN_ROUTE } from "../../../app/lib/apply-route-map";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "../map-check";
@@ -153,5 +156,51 @@ ok("行は DB の CHECK の scope の名簿に合い、同じ鍵の2行が無い
 ok("detail に駅ごとの置き場の種類と従業員の数", (q[0].detail.by_station as Record<string, { home: string; emp_n: number }>)[netSub.at].home === "net" && (q[0].detail.by_station as Record<string, { emp_n: number }>)[netSub.at].emp_n >= 1);
 const q2 = substateRateQualityRows(substateRateOf([{ ar: `${netSub.at}||${netSub.id}|v1`, writer: "employee" }]), "2026-12-29");
 ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.filter((x) => x.metric === "grasp:substate").map((x) => x.scope).join(",") === "all,employee");
+
+// ── v3 (d): 合わない判断のうち、駅か分かれ道がその状態の葉の入る所にある数（leafOnly・合う数には入れない）（#2081 ■3 の決め ②） ──
+{
+  const lp = DIGEST_SUB_SHAPE.leafPlaces!;
+  ok("v3: 版は 3", DIGEST_SUBSTATE_VERSION === "digest-substate@3");
+  ok("葉の入る所は正本の表から（strategy-table の状態→葉→駅と分かれ道・全部の状態に行）", !!lp && SUBSTATES.every((s) => (lp.get(s.id)?.size ?? 0) > 0) &&
+    JSON.stringify([...lp.entries()].map(([k, v]) => [k, [...v].sort()])) === JSON.stringify([...substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).entries()].map(([k, v]) => [k, [...v].sort()])));
+  const inMap = (x: string) => (MAIN_ROUTE as readonly string[]).includes(x) && !(x in MAP_NO_SUB_OK);
+  const net = SUBSTATES.filter((s) => !SUBSTATE_TABLE_ONLY.has(s.id));
+  const pick = net.flatMap((s) => [...(lp.get(s.id) ?? [])].filter((x) => inMap(x) && x !== s.at && !(SUBSTATE_ALSO_AT[s.id] ?? []).includes(x)).map((x) => ({ id: s.id, node: x })))[0];
+  const miss = net.flatMap((s) => MAIN_ROUTE.filter((x) => inMap(x) && x !== s.at && !(SUBSTATE_ALSO_AT[s.id] ?? []).includes(x) && !lp.get(s.id)?.has(x)).map((x) => ({ id: s.id, node: x as string })))[0];
+  const brPick = net.flatMap((s) => [...(lp.get(s.id) ?? [])].filter((x) => x in ROUTE_BRANCHES && x !== s.at).map((b) => ({ id: s.id, branch: b, node: MAIN_ROUTE.find((y) => inMap(y) && y !== s.at && !(SUBSTATE_ALSO_AT[s.id] ?? []).includes(y) && !lp.get(s.id)?.has(y)) })))
+    .find((x) => !!x.node);
+  ok("試験の材料が表から取れる（葉にはある駅・葉にも無い駅・葉にある分かれ道）", !!pick && !!miss && !!brPick, { pick, miss, brPick });
+  const d = substateRateOf([
+    { ar: `${pick.node}||${pick.id}|v3`, writer: "employee" },    // 合わない・葉にはある
+    { ar: `${miss.node}||${miss.id}|v3`, writer: "employee" },    // 合わない・葉にも無い
+    { ar: `${netSub.at}||${netSub.id}|v3`, writer: "takeuchi" },  // 合う（家）＝葉にあっても数えない
+    { ar: `${otherNode}|||v3`, writer: "takeuchi" },               // 札なし
+  ]);
+  ok("leafOnly は合わない判断で葉の入る所にある時だけ（1）", d.total.leafOnly === 1 && d.byWriter.employee.leafOnly === 1 && d.byWriter.takeuchi.leafOnly === 0, d.total);
+  ok("合う数・入る数は leafOnly と別（合う 1・入る 3）", d.total.atMatch === 1 && d.total.withSub === 3, d.total);
+  ok("駅ごとにも leafOnly（葉にはある駅 1・葉にも無い駅 0）", d.byStation[pick.node]?.leafOnly === 1 && (pick.node === miss.node || d.byStation[miss.node]?.leafOnly === 0), { p: d.byStation[pick.node], m: d.byStation[miss.node] });
+  ok("葉にある分かれ道で合わない判断も leafOnly（駅は葉に無い）", substateRateOf([{ ar: `${brPick!.node}|${brPick!.branch}|${brPick!.id}|v3`, writer: "employee" }]).total.leafOnly === 1, brPick);
+  const a1 = substateRateOf([{ ar: `${alsoPair.node}||${alsoPair.id}|v3`, writer: "employee", alsoOn: true }]);
+  ok("合う側に数えた隣の駅は leafOnly に入れない", a1.total.atMatch === 1 && a1.total.leafOnly === 0, a1.total);
+  ok("辞書に無い状態は leafOnly に入れない", substateRateOf([{ ar: `${pick.node}||no_such_sub|v3`, writer: "employee" }]).total.leafOnly === 0);
+  ok("葉の入る所を渡さない形では leafOnly 0（v2 と同じ数）", substateRateOf([{ ar: `${pick.node}||${pick.id}|v3`, writer: "employee" }], { ...DIGEST_SUB_SHAPE, leafPlaces: undefined }).total.leafOnly === 0);
+  ok("v2 の行（上の rows）の合う・入る・隣の駅は v3 でも同じ", r.total.atMatch === 3 && r.total.withSub === 6 && r.total.alsoAt === 1 && r.total.unknownSub === 1, r.total);
+  const dq = substateRateQualityRows(d, "2026-12-30", 14, { alsoAtStage: "all", placesCheck: { rows: 21, red: false } });
+  const all = dq.find((x) => x.metric === "grasp:substate" && x.scope === "all")!, emp = dq.find((x) => x.scope === "employee")!;
+  ok("detail に leaf_only（all・書き手・駅ごと）と places_check（all だけ）", all.detail.leaf_only === 1 && emp.detail.leaf_only === 1 &&
+    (all.detail.by_station as Record<string, { leaf_only: number }>)[pick.node].leaf_only === 1 && (all.detail.places_check as { rows: number }).rows === 21 && !("places_check" in emp.detail), all.detail);
+  ok("placesCheck を渡さない時は null", substateRateQualityRows(d, "2026-12-30").find((x) => x.scope === "all")!.detail.places_check === null);
+  ok("1行に leafOnly", substateRateLineOf(d).includes("合わないうち葉の入る所にはある 1"), substateRateLineOf(d));
+  ok("行を足しても DB の CHECK の scope に合う", (() => { const b = qualityDailyRowProblems(dq); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
+}
+// ── v3: 自己点検の本物の入力（本番が読む表そのもの）と、朝の数えで赤が出ない事 ──
+{
+  const ci = SUBSTATE_PLACES_CHECK_IN;
+  ok("自己点検の入力は本番が読む表（合う＝route-record・材料＝apply-route-substate・葉＝strategy-table・状態＝SUBSTATES）",
+    ci.matchTable === SUBSTATE_ALSO_AT && ci.materialTable === MATERIAL_ALSO_AT && ci.leafTable === STRATEGY_SUBSTATE_LEAF && ci.leaves === STRATEGY_LEAVES && ci.substates === SUBSTATES && ci.tableOnly === SUBSTATE_TABLE_ONLY);
+  ok("地図の置き場は駅と分かれ道の全部", ci.mapPlaces.size === Object.keys(ROUTE_NODES).length + Object.keys(ROUTE_BRANCHES).length && Object.keys(ROUTE_NODES).every((x) => ci.mapPlaces.has(x)) && Object.keys(ROUTE_BRANCHES).every((x) => ci.mapPlaces.has(x)));
+  const c = substatePlacesCheckOf(ci);
+  ok("本物の表で赤なし（(a)(c) 0）・(b) は 4", !substatePlacesRedOf(c) && c.matchNotInLeaves.length === 4, c);
+}
 
 console.log(`digest-substate-rate ok ${n}`);
