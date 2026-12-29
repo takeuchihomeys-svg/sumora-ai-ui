@@ -36,6 +36,7 @@ import { altPiiSignal, altPiiGateEnabled, altPiiSignalReapply, altPiiSignalReapp
 import { screeningSensitiveSignal, screeningPiiClaudeEnabled, screeningSensitiveLocate } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts"; // 2026-11-26 作業員L: 決まりの文は system と同じく網にかけない
 import { altUsageUsd } from "./llm-price";
+import { examRealNowMs } from "./exam-real-now"; // 2026-12-29 作業員W2（#2037 (A3)）: 試験の OpenAI の線は本当の今で読む（試験の時計の外）
 import { shadowDsMaskBody } from "./brain-shadow-pii"; // 2026-12-06 作業員A（影の比べを DeepSeek で・BRAIN_SHADOW_PROVIDER 既定 off）
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -553,7 +554,9 @@ export function isAutoSendCall(headers: Headers): boolean {
 async function examOpenaiStopWhy(): Promise<string | null> {
   try {
     const [{ examBudgetNow }, { supabase }, ol] = await Promise.all([import("./llm-budget-route-server"), import("./supabase-server"), import("./budget-over-line")]);
-    const eb = await examBudgetNow(supabase, Date.now());
+    // 2026-12-29 作業員W2（#2037 (A3)）: 控えの1行は本当の今に書かれる＝本当の今で比べる（試験の時計の仮の今だと控えが「先の時刻」で null＝止めなかった・12/27 から）。
+    //   この関数を呼ぶのは試験の間だけ（cfg.testMode）・本番は試験の時計が無い＝Date.now() と同じ値
+    const eb = await examBudgetNow(supabase, examRealNowMs());
     if (!eb) return null;
     return ol.examOpenaiStopReason(eb.openaiUsd, ol.openaiStopAtUsdFor("exam", { allowanceUsd: eb.allowanceUsd, stopShare: eb.stopShare }, process.env));
   } catch { return null; }
@@ -987,6 +990,19 @@ export function createSseConverter(model: string) {
   };
 }
 
+/**
+ * 2026-12-29 作業員W2（台帳 #2037 (B)）: 1文字ずつの形で返した Response ごとの「読めた分の usage」（入力は命中を除く・記録 recordAltUsage と同じ数え）。
+ *   返す Anthropic の SSE は入力を 0（message_start）・出力だけ（message_delta）のまま＝SSE だけを読む側（試験の録音 scripts/lib/llm-cassette.ts）は
+ *   入力を数えられなかった（12/26 frs-oa の4回: 試験の道具 $12.67 対 記録 $16.21＝0.78倍・差は書き手 reply_generate の流す答えの入力と一致）。
+ *   SSE の中身と記録の1行は変えない（この口を読むのは試験の録音だけ・本番の読み手は読まない）。Response が捨てられれば一緒に消える（WeakMap）
+ */
+export type AltStreamUsage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number };
+const altStreamUsageByRes = new WeakMap<Response, () => AltStreamUsage>();
+/** 別クラウドの1文字ずつの形で返した Response なら、その時点で読めた分の usage。それ以外・読めない時は null */
+export function altStreamUsageOf(res: Response): AltStreamUsage | null {
+  try { const f = altStreamUsageByRes.get(res); return f ? f() : null; } catch { return null; }
+}
+
 // ── DeepSeek が混んでいる・落ちている時の予備（2026-10-15）────────────────────────────
 // 2026-10-15 10:33 JST〜 DeepSeek（deepseek-v4-pro）が「200 を返したまま1文字も流さない」状態になり、
 //   返信生成（reply_generate・1文字ずつの形）が 28回全部 90秒待って stream_error（出力0）。
@@ -1268,7 +1284,9 @@ async function callOpenAICompatible(
         report("stream_cancelled");
       },
     });
-    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } });
+    const sseRes = new Response(stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } });
+    altStreamUsageByRes.set(sseRes, () => conv.usage()); // #2037 (B): 読む口を添えるだけ（SSE・記録は変えない）
+    return sseRes;
   }
   const json = await res.json() as Parameters<typeof fromOpenAIResponse>[0];
   // テスト用の切り替えの時だけ: 全体が ```json で囲まれた応答を外す（Claude 前提の JSON.parse がそのまま読めるように）

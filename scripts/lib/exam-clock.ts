@@ -5,6 +5,7 @@
 //   ブレインは試験と同じ処理の中で動くので、その回の間だけ Date.now()／new Date() を「1回目の写しを作った時からの経過」だけ戻す
 //   ＝毎回写し直した時と同じ経過になる。setTimeout・performance.now は触らない。ずらしが 0 の時は元の Date と同じ値を返す。
 import { currentLane } from "./exam-lane";
+import { EXAM_REAL_NOW_KEY } from "../../app/lib/exam-real-now";
 const RealDate = Date;
 let offsetMs = 0;
 let installed = false;
@@ -18,6 +19,8 @@ export function realNow(): number { return RealDate.now(); }
 export function installExamClock(): void {
   if (installed) return;
   installed = true;
+  // 2026-12-29 作業員W2（#2037 (A3)）: app の試験だけの線（llm-alt-provider の examOpenaiStopWhy）が本当の今を読む口（app/lib/exam-real-now.ts）
+  (globalThis as Record<string, unknown>)[EXAM_REAL_NOW_KEY] = (): number => RealDate.now();
   class ExamDate extends RealDate {
     constructor(...a: unknown[]) {
       if (a.length === 0) super(RealDate.now() - offNow());

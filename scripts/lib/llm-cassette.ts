@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName } from "../../app/lib/llm-alt-provider";
+import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName, altStreamUsageOf } from "../../app/lib/llm-alt-provider";
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
 import { realNow } from "./exam-clock";
@@ -234,6 +234,20 @@ export function usageOfResponse(text: string, contentType: string): CassetteUsag
     }
   } else { try { take(JSON.parse(text) as Record<string, unknown>); } catch { /* */ } }
   return u;
+}
+/**
+ * 2026-12-29 作業員W2（#2037 (B)・統括役「危ないのは、12/27 の少なめ（0.22倍＝上限が効かない）の向きです」）:
+ *   別クラウドの1文字ずつの形は、返る SSE に入力が出ない（message_start は 0・message_delta は出力だけ）＝SSE だけでは入力を数えられなかった
+ *   （12/26 frs-oa の4回: 道具 $12.67 対 記録 $16.21＝0.78倍）。alt の読み口（altStreamUsageOf・記録と同じ数え）で足す。項目ごとに大きい方（純関数）
+ */
+export function withAltStreamUsage(u: CassetteUsage, alt: { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown } | null | undefined): CassetteUsage {
+  if (!alt) return u;
+  return {
+    ...u,
+    input_uncached: Math.max(u.input_uncached, n0(alt.input_tokens)),
+    cache_read: Math.max(u.cache_read, n0(alt.cache_read_input_tokens)),
+    output_tokens: Math.max(u.output_tokens, n0(alt.output_tokens)),
+  };
 }
 /** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037） */
 export async function usdOfUsage(u: CassetteUsage, at: string): Promise<number> {
@@ -679,7 +693,8 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       const done = clone.text().then(async (text) => {
         ref.sha = shaOfBody(text);
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
-        const usage = usageOfResponse(text, ct);
+        // #2037 (B): 別クラウドの1文字ずつの形は SSE に入力が出ない＝alt の読み口で足す（clone を読み切った後＝読めた分は全部入っている）
+        const usage = withAltStreamUsage(usageOfResponse(text, ct), altStreamUsageOf(res));
         const usd = await usdOfUsage(usage, priceAt).catch(() => 0);
         if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
