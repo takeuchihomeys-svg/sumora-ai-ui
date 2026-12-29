@@ -10,6 +10,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { enterSwitchStage } from "../app/lib/switch-stage";
 import { useProdStages } from "./lib/prod-stages";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 export const BACKFILL_STATUSES = ["new_inquiry", "hot", "property_search"] as const;
 export const BACKFILL_MAX = 20;
@@ -56,7 +57,8 @@ async function main() {
   const why = guardOf({ ids, childStage: (ov as { stage?: string } | null)?.stage ?? null });
   if (why && (APPLY || !ids.length)) { console.error(`止めた: ${why}`); process.exitCode = 1; return; }
   if (why) console.log(`⚠ ${why}（--list だけ・--apply は止める）`);
-  const { data: rows, error } = await sb.from("property_customers").select("id, status").is("parent_customer_id", null).in("status", [...BACKFILL_STATUSES]);
+  // 1000行で黙って切れないように頁で読む（supabase-limit-guard・12/29）
+  const { data: rows, error } = await fetchAllRowsResult<{ id: string; status: string | null }>((from, to) => sb.from("property_customers").select("id, status").is("parent_customer_id", null).in("status", [...BACKFILL_STATUSES]).order("id").range(from, to), { max: 50_000, label: "backfill-second-pref-child 親の行" });
   if (error) { console.error(`止めた: 親の行が読めない（${error.message}）`); process.exitCode = 1; return; }
   const r = resolveIds(ids, (rows ?? []) as Array<{ id: string }>);
   if (r.missing.length) console.log(`見つからない（状態が対象の外か id8 の誤り）: ${r.missing.join(",")}`);
@@ -65,7 +67,7 @@ async function main() {
   const { saveConditionTiersAfterWrite } = await import("../app/lib/condition-tiers-store");
   let made = 0, same = 0, failed = 0;
   for (const [id8, id] of r.found) {
-    const kidsOf = async () => ((await sb.from("property_customers").select("id, profile_label").eq("parent_customer_id", id)).data ?? []) as Array<{ id: string; profile_label: string | null }>;
+    const kidsOf = async () => ((await sb.from("property_customers").select("id, profile_label").eq("parent_customer_id", id).limit(20)).data ?? []) as Array<{ id: string; profile_label: string | null }>;
     const before = await kidsOf();
     if (!APPLY) { console.log(`  ${id8} ${statusOf.get(id) ?? "-"} 今: ${kidsLine(before)}`); continue; }
     try {
