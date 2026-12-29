@@ -232,6 +232,8 @@ export type AppealTimingInput = {
   otherAgentViewingPlan?: boolean;
   /** 2026-12-27 作業員W2（#1903・APPEAL_POSITIVE_GUARD）: 前向きの語があったが前向きと読まなかった理由（appraisalGuardOf の why）。off・読み直していない番は無し／null。印 appeal_positive_guard の元 */
   positiveGuard?: string | null;
+  /** 2026-12-29 作業員W2（#2008・APPEAL_POSITIVE_VIEWING_OPTIONAL）: 物件を送った後の場面（VIEWING_OPTIONAL_SCENES）で段が on の番だけ true。off の時は無し（入力は1字も変わらない） */
+  viewingOptional?: boolean;
 };
 
 export type AppealTimingVerdict = {
@@ -245,6 +247,8 @@ export type AppealTimingVerdict = {
   staffRate: number | null;
   /** 生成・ブレインに渡す1行（空なら何も足さない） */
   note: string;
+  /** 2026-12-29 作業員W2（#2008）: 前向き×今ご案内できる部屋で、必須（must）だった内覧の1文を材料（suggest）にした番だけ true。印 appeal_viewing_optional の元 */
+  optionalViewing?: true;
 };
 
 export const APPEAL_LINES = {
@@ -315,6 +319,24 @@ const none = (level: AppealLevel, reason: string, note: string, staffRate: numbe
 
 /** 物件を見せた後（訴求が意味を持つ場面） */
 const SHOWN_SCENES: ReadonlySet<AppealScene> = new Set(["after_recommend", "after_pickup", "after_estimate", "after_check", "post_viewing"]);
+
+/* ───────────── 前向きの番の内覧の1文を必須にしない（#2008・APPEAL_POSITIVE_VIEWING_OPTIONAL・段で読む・既定 off） ───────────── */
+// 2026-12-29 作業員W2（台帳 #2008・竹内さんの決め 12/28 13時台「必ずにはしない」・KB 0a30aab7・問い ecf7adf9）:
+//   AIX で物件をお送りした後（物件オススメ・ピックアップ）にお客様が前向きに返し（「いいですね」「ここ気になります」）、そのお部屋が今ご案内できる番で、
+//   締めの内覧のお誘いを必須（must）にしない＝材料（suggest）。見積書・内覧の案内・申込のお誘いのどれでも正解で、内覧の1文は場面で入れてよい。
+//   10/07 から下の ④ の must が場面を問わず付けていた（「御見積書の約束・送付を書く時も、締めの訴求を落とさない」の1文も）。
+//   全部の記録（6/1〜12/26）でこの場面の前向き 15番のうち人が内覧の一文を書いたのは 5（33%）＝過半数の形ではない（CLAUDE.md「必須にしてよいのは過半数が守っている形だけ」）。
+//   場面は決めの言葉（物件を送った後）だけ。見積書の後（10/07 の数えで前向き 8番のうち内覧 75%）と物件確認の後は今のまま必須。
+//   最終チェックは変えない: 決めの場面のセル（reply-context の PS_POSITIVE・ANY_POSITIVE）の必須の要素は「次の一手を1つ（ご案内／募集状況の確認／御見積書の作成）」で、
+//   見積だけでも通る（内覧のご案内を要素に持つのは見積書の後の ES_POSITIVE だけ＝決めの外）。
+//   段を読む所は全部 level の1つの値（返信の材料・ブレインの材料・2段の方向 withAppealDirection・appeal-plan・conductor-doubt・describeAppeal）＝源のここで替える。
+//   戻す: APPEAL_POSITIVE_VIEWING_OPTIONAL（段で読む・既定 off）。印 appeal_viewing_optional（必須を材料にした番だけ・appealPositiveGuardMark が足す＝brain-core は値を渡すだけ）
+/** 内覧の1文を必須にしない場面（決めの言葉「AIX で物件をお送りした後」＝物件オススメ・ピックアップ）。入力（buildAppealInput）と判定（resolveAppealTiming）が同じ名簿を読む */
+export const VIEWING_OPTIONAL_SCENES: ReadonlySet<AppealScene> = new Set(["after_recommend", "after_pickup"]);
+/** APPEAL_POSITIVE_VIEWING_OPTIONAL（段で読む・既定 off）が on か。画面からも読まれる所なので switch-stage を import しない口（staged-global）で読む */
+export function appealPositiveViewingOptionalOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("APPEAL_POSITIVE_VIEWING_OPTIONAL", env);
+}
 
 /**
  * 訴求の要否と種類。
@@ -457,11 +479,15 @@ export function resolveAppealTiming(i: AppealTimingInput): AppealTimingVerdict {
       : cannotViewSoon ? APPEAL_LINES.apply_hold_then_view
       : i.onlyOneRoom && i.customer !== "positive" ? APPEAL_LINES.apply_scarce
       : APPEAL_LINES.apply;
-    const why = applyWhy ?? (i.customer === "positive" ? "前向きな反応・今ご内覧頂ける部屋" : "今ご内覧頂ける部屋");
+    // 2026-12-29 作業員W2（#2008・APPEAL_POSITIVE_VIEWING_OPTIONAL・既定 off）: 物件を送った後（VIEWING_OPTIONAL_SCENES）の前向き×今ご案内できる部屋は
+    //   必須にしない（竹内さん 12/28「必ずにはしない」）。入力の印（段 on）と場面の名簿の両方がそろった番だけ（off・ほかの場面は下の式が今と1字も同じ）
+    const optional = i.customer === "positive" && kind === "viewing" && i.viewingOptional === true && VIEWING_OPTIONAL_SCENES.has(i.scene);
+    const why = (applyWhy ?? (i.customer === "positive" ? "前向きな反応・今ご内覧頂ける部屋" : "今ご内覧頂ける部屋")) + (optional ? "（内覧の1文は必須にしない）" : "");
     const custJa = i.customer === "positive" ? "前向きな反応（評価）" : i.customer === "thinking" ? "検討します" : "了承・お礼";
     // 必須は「前向き（評価）×今ご内覧頂ける部屋」だけ（2026-10-07 竹内さん チンシャン「なぜ良いですねってきてて、お部屋空室なのに内覧誘導をいれないのか」
     //   ＋実送信: 見積書後の評価 8番で内覧 75%・申込 0%）。物件オススメ後の評価は 6番で内覧 17%（件数が少なく竹内さんの指示で必須に・要確認）
-    const must = i.customer === "positive" && kind === "viewing";
+    //   → 2026-12-28 竹内さんの答え「必ずにはしない」（KB 0a30aab7）: 物件を送った後は上の optional で材料にする（#2008）
+    const must = i.customer === "positive" && kind === "viewing" && !optional;
     return {
       kind, level: must ? "must" : "suggest", line, staffRate: rateOf(kind),
       reason: `${custJa}・${why}`,
@@ -470,9 +496,10 @@ export function resolveAppealTiming(i: AppealTimingInput): AppealTimingVerdict {
         : `【訴求のタイミング】お客様は${custJa}。${why}。締めに1文入れるなら${kind === "apply" ? "申込（お部屋を抑える）" : "内覧"}の訴求「${line}」の形${rateTxt(kind)}。`)
         + (kind === "apply" ? "日時のない内覧の誘い（ご都合よろしいお日にち）は書かない。" : "申込の一文は書かない。")
         + (i.customer === "thinking" ? "「ごゆっくりご検討ください」で受け止めた後に置く。急かさない（この1文は扉の文で、禁止している申込の催促・申込誘導には当たらない）。" : "")
-        + (i.customer === "positive" ? "御見積書の約束・送付を書く時も、締めの訴求を落とさない。" : "")
+        + (i.customer === "positive" && !optional ? "御見積書の約束・送付を書く時も、締めの訴求を落とさない。" : "")
         + (kind === "apply" && i.viewingDelayed ? onlineTxt : "")
         + "煽り（埋まってしまう前に・残り1部屋・好条件）は会話・資料に書いてある時だけ。",
+      ...(optional ? { optionalViewing: true as const } : {}),
     };
   }
 
@@ -590,6 +617,8 @@ export function buildAppealInput(o: {
     const g = appraisalGuardOf(turnText, staffBefore.map((m) => m.text ?? "").join("\n"));
     if (g) { customer = g.customer; positiveGuard = g.why; }
   }
+  // 2026-12-29 作業員W2（#2008・APPEAL_POSITIVE_VIEWING_OPTIONAL・既定 off）: 物件を送った後の場面だけ印（必須を材料にするかは判定が同じ名簿で決める）
+  const viewingOptional = VIEWING_OPTIONAL_SCENES.has(scene) && appealPositiveViewingOptionalOn();
   const viewingCancelled = VIEWING_CANCEL_RE.test(turnText);
   if (viewingCancelled && customer !== "apply_intent") customer = "decline";
 
@@ -650,6 +679,7 @@ export function buildAppealInput(o: {
     lastAppealKind: lastKind,
     otherAgentViewingPlan: (process.env.OTHER_VIEWING_INVITE_APPEAL ?? "").trim().toLowerCase() !== "off" && isOtherAgentViewingPlan(turnText),
     ...(positiveGuard ? { positiveGuard } : {}),
+    ...(viewingOptional ? { viewingOptional: true } : {}),
   };
 }
 
@@ -732,9 +762,11 @@ export function withAppealDirection(direction: string | null, v: AppealTimingVer
  * 2026-12-27 統括役（合流 8c2469bf5 の tsc の直し）: 印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ 1）。
  * brain-core の材料の印の入れ物（materialMarks）を作る式に混ぜて使う。brain-core の大きな関数は型の流れの解析の上限（TS2563）の手前で、
  * if を1行（`if (appealTiming?.input.positiveGuard) …`）足しただけで tsc が落ちた。分かれ道（?. と 三項）はここに置き、brain-core は値を渡すだけ。
+ * 2026-12-29 作業員W2（#2008・APPEAL_POSITIVE_VIEWING_OPTIONAL）: 印 appeal_viewing_optional（必須だった内覧の1文を材料にした番だけ 1）も同じ口で足す
+ *   （brain-core は今の `...appealPositiveGuardMark(appealTiming)` のまま＝1字も変えない・判定 verdict が無い呼び方は今と同じ答え）。
  */
-export function appealPositiveGuardMark(t: { input: Pick<AppealTimingInput, "positiveGuard"> } | null | undefined): Record<string, number> {
-  return t?.input.positiveGuard ? { appeal_positive_guard: 1 } : {};
+export function appealPositiveGuardMark(t: { input: Pick<AppealTimingInput, "positiveGuard">; verdict?: Pick<AppealTimingVerdict, "optionalViewing"> | null } | null | undefined): Record<string, number> {
+  return { ...(t?.input.positiveGuard ? { appeal_positive_guard: 1 } : {}), ...(t?.verdict?.optionalViewing ? { appeal_viewing_optional: 1 } : {}) };
 }
 
 /**

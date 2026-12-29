@@ -179,6 +179,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "COMPANY_FACT_PROACTIVE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（同）: 口にした不安から先回りで使える会社の事実（数えは L の w21-night）
   { name: "APPEAL_EFFECT_STUCK_LINE", defaultStage: { kind: "off" } }, // 2026-12-01 作業員A（#878 ④ の書き手の側）: 同じ手が続けて進まない時だけ訴求の材料に事実の1行（印 appeal_effect_stuck・書き手の印）
   { name: "APPEAL_POSITIVE_GUARD", defaultStage: { kind: "off" } }, // 2026-12-27 作業員W2（台帳 #1903・柱5）: 訴求の入力のお客様の読みが「前向き」の番だけ、お客様が送った URL・否定・この部屋以外・条件・懸念（ですが・けど）・見積の頼み（評価の語なし）を読み直す（appeal-timing.appraisalGuardOf・画面からも読まれる所＝staged-global の口・印 appeal_positive_guard）。off は今と1字も同じ
+  { name: "APPEAL_POSITIVE_VIEWING_OPTIONAL", defaultStage: { kind: "off" } }, // 2026-12-29 作業員W2（台帳 #2008・竹内さんの決め 12/28 13時台「必ずにはしない」・KB 0a30aab7）: AIX で物件を送った後（物件オススメ・ピックアップ＝appeal-timing.VIEWING_OPTIONAL_SCENES）の前向き×今ご案内できる部屋で、締めの内覧の1文を必須（must）から材料（suggest）にする（見積書の後・物件確認の後は今のまま必須・画面からも読まれる所＝staged-global の口・印 appeal_viewing_optional）。off は今と1字も同じ
   { name: "EQUIP_SCORE_INSTALL_ONLY", defaultStage: { kind: "off" } }, // #479 竹内さんの決め② 物件出しの点数でも「設置可」だけの書き方は付いている扱いにしない（parseListingEquipment・画面からも読む＝globalThis.__switchStagedOn の口）
   { name: "EQUIP_INSTALL_ONLY_SPLIT", defaultStage: { kind: "off" } }, // #479 設備の質問の答えで「ガスコンロ設置可」等の書き方しか無い項目を 有る にせず 記載なし（設置可の書き方だけ）と言い分ける（物件出しの点数は変えない）
   { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）・決め KB ecc7507c
