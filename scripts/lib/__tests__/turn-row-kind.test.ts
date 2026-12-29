@@ -250,6 +250,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/rag-vector-compare.ts": { why: "RAG の比べ（本線だけ）", marks: ["${TURN_ROW_SELECT}", "if (turnRowKindOf(x.turn) !== \"reply\") { a3Skip++; continue; }"] },
   // 2026-12-29 作業員W1（#1889・この名簿に落ちたので足した）: RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）
   "scripts/audit-rag-quality.ts": { why: "RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "const all: TurnRow[] = turnSplit.main.map(withoutTurn);", "${a3NoteOf(a3)}"] },
+  // 2026-12-29 作業員W1（#2038）: 条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）
+  "scripts/audit-condition-map-chance.ts": { why: "条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "turnSplit.main.map(withoutTurn)", "${a3NoteOf(a3)}"] },
 };
 const EXEMPT: Readonly<Record<string, string>> = {
   "scripts/anatomy-focus-relabel.ts": "送信の鍵（msg:<id>）で状況の文を読むだけ・A3 の空の字は状況なしと同じ文（上の試験）",
