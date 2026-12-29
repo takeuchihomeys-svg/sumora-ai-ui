@@ -1144,4 +1144,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "逆算の何通りかの道から申込に一番近い道を選べばよいか", gold: ["5c06b451"], from: "decision-1229" },
   { q: "お客様に当てはまらない道をどう扱うか", gold: ["5c06b451"], from: "decision-1229" },
   { q: "今の状況と地図の見通しを合わせて次の向きを判断する手は", gold: ["5c06b451", "3b3bacfb"], ho: true, from: "decision-1229" },
+  // 2026-12-29 18時台 統括役: 竹内さん「AIX-META　土台が足りておらずでちゃんと精密になっていない可能性ある」「仕組で強化するように」→ 6d711388（台帳 #2081）
+  { q: "AIX-META の読みが精密かどうかをどう測って強化するか", gold: ["6d711388"], from: "decision-1229" },
+  { q: "状況の読みの欄ごとの当たりを毎朝数えて外れを台帳に出す仕組み", gold: ["6d711388"], from: "decision-1229" },
+  { q: "読みの無い古い番が多くて把握の土台が足りない", gold: ["6d711388", "f8028c8f"], ho: true, from: "decision-1229" },
 ];
