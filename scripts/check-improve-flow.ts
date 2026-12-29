@@ -51,6 +51,7 @@ import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile, resyncSkipReason } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import { examNullNamedFactOf } from "./lib/exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null の事実（exam-queue/results の口を読むだけ）
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
@@ -1240,6 +1241,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gateTests: gateTestsFacts(),
     settingsReach,
     examBrainNull: localBrainNullFacts(nowMs),
+    examNullNamed: examNullNamedFactOf(join(examCacheRoot(), "exam-queue", "results"), nowMs), // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null（ファイルだけ）
     examThinking,
     fullRecord: withRouteTurnsFacts(fullRecordFacts()), // 2026-12-25 作業員W2（#1682 段1・2時 決め1: 切り替えの状態と2つの数の並べ）
     backdata, // 2026-12-26 作業員W2（#1764 ②）: 近い過去の番の表のバックデータの毎朝の点検

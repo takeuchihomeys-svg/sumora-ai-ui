@@ -114,13 +114,24 @@ export function blankConversationRow(body: unknown, status = "proposing", keepPr
 }
 
 let cache: { at: number; v: ReplayFloor | null; file?: string } = { at: 0, v: null };
+/**
+ * 2026-12-29 作業員W2（台帳 #2036・null の訳）: 覚える1秒は試験の時計で数えない。
+ *   試験の時計（scripts/lib/exam-clock）は Date を差し替え、ブレインを呼ぶ直前に問題ごとの「仮の今＋3分」へ合わせる。
+ *   旧は Date.now() で数えた＝12/27 に試験の時計を全部の回で固定（EXAM_FROZEN_CLOCK_ALL 既定 on・#1944）してから、仮の今が前の問題より前に戻ると
+ *   「今 − 覚えた時」が負になり 1秒未満と見なされ、前の問題の線を返し続けた（線が新しくなるのは、もっと後の仮の今の問題が来た時だけ）。
+ *   実物（rs1893 の前（main）の子・edge_logs のブレインの通の読み）: q016 の線（2026-12-26T14:44:59Z）が後の問題でも当たり、空の読み 39本は全部この線・
+ *   見積りで 30回のうち 26回が前の問題の線（通が全部見えない 12回＝null の 12回と一致／頭の欠けた会話 6回: q075 は 30通のうち 5通）。
+ *   直し: 単調な時計（performance.now・Date の差し替えの外）で数え、負の経過は切れた扱い。本番は REPLAY_FLOOR_FILE が無く上で null を返す＝本番の道は変わらない
+ */
+const monoNow = (): number => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
 /** 線を読む（1秒だけ覚える）。動く条件がそろわなければ null */
 export function currentReplayFloor(env: Record<string, string | undefined> = process.env): ReplayFloor | null {
   const file = env.REPLAY_FLOOR_FILE;
   if (!file || !isTestModeAllowed(env)) return null;
-  const now = Date.now();
+  const now = monoNow();
+  const age = now - cache.at;
   // 2026-11-04 試験の同時（レーンごとに別の線のファイル）: 覚える物をファイル名で分ける（旧は名前を見ずに1秒覚え、他のレーンの線を返しえた）
-  if (cache.file === file && now - cache.at < 1000) return cache.v;
+  if (cache.file === file && age >= 0 && age < 1000) return cache.v;
   let v: ReplayFloor | null = null;
   try {
     const fsm = (globalThis.process as unknown as { getBuiltinModule?: (m: string) => { readFileSync: (p: string, e: string) => string } | undefined })?.getBuiltinModule?.("node:fs");
