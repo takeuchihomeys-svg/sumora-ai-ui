@@ -2068,14 +2068,16 @@ async function main() {
       // 替える係の使い方の表の版が今決まるか（11/24 の決め・exam-conductor の積む前の確かめと同じ examProfileVersions）
       const pv = examProfileVersions({ ...process.env, EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" });
       const profileOk = { brain: !!pv.brain, writer: !!pv.writer };
-      const plan = sp.planExamProvider({ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip });
+      // 2026-12-29 作業員W2（#1680 決め A）: 回の上限（EXAM_MAX_USD）も渡す＝今夜の残りと比べる額は見込みと回の上限の小さい方（上限は回の中の本当の止め・上の stopAsked）
+      const plan = sp.planExamProvider({ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip, capUsd: MAX_USD });
       console.log(plan.line);
       try {
         const dir = join(examCacheRoot(), "openai-spare");
         mkdirSync(dir, { recursive: true });
         const row: import("./lib/exam-openai-spare").ProviderPlanLine = { at: new Date().toISOString(), label: LABEL || null, mode: pm, action: plan.action, apply: plan.apply, estUsd: plan.estUsd,
           nightLeftUsd: Math.round(gate.nightLeftUsd * 100) / 100, partner, manual: manual.brain || manual.writer, roles: plan.roles, resume, why: plan.why, extraLeftUsd: Math.round((gate.extraLeftUsd ?? 0) * 100) / 100,
-          ...(gate.baseCapUsd != null ? { baseCapUsd: Math.round(gate.baseCapUsd * 100) / 100, extraCapUsd: Math.round((gate.extraCapUsd ?? 0) * 100) / 100 } : {}) };
+          ...(gate.baseCapUsd != null ? { baseCapUsd: Math.round(gate.baseCapUsd * 100) / 100, extraCapUsd: Math.round((gate.extraCapUsd ?? 0) * 100) / 100 } : {}),
+          capUsd: plan.capUsd, countUsd: plan.countUsd };
         appendFileSync(join(dir, "provider-auto.jsonl"), JSON.stringify(row) + "\n");
       } catch { /* 記録だけ */ }
       if (plan.apply && plan.action === "to_openai") { if (plan.roles.brain) process.env.EXAM_BRAIN_PROVIDER = "openai"; if (plan.roles.writer) process.env.EXAM_WRITER_PROVIDER = "openai"; }

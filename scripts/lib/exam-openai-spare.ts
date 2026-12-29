@@ -314,8 +314,11 @@ export type ProviderPlanIn = {
   profileOk?: ProviderRoles | null;
   /** 替えない訳（最後の確かめ・前（main）を作る子） */
   skip: string | null;
+  /** 2026-12-29 作業員W2（#1680・統括役 12/29 11時台の決め A）: この回の上限（EXAM_MAX_USD＝係が依頼の --cap-usd から渡す・capUsdOf）。無い時は null＝今まで通り見込みで数える */
+  capUsd?: number | null;
 };
-export type ProviderPlan = { action: "keep" | "to_openai" | "hold"; apply: boolean; estUsd: number; why: string; line: string; /** 替える（数えた）係 */ roles: ProviderRoles };
+/** estUsd＝見込み（呼び出しの数×1回）・countUsd＝今夜の残りと比べた額（見込みと回の上限の小さい方）・capUsd＝回の上限（無い＝null） */
+export type ProviderPlan = { action: "keep" | "to_openai" | "hold"; apply: boolean; estUsd: number; countUsd: number; capUsd: number | null; why: string; line: string; /** 替える（数えた）係 */ roles: ProviderRoles };
 /** 決め（純）。apply＝on の段で実際に替える・止める（shadow は書くだけ） */
 export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
   const reps = Math.max(0, Math.floor(Number(i.reps) || 0)), draftReps = Math.max(0, Math.min(reps, Math.floor(Number(i.draftReps) || 0)));
@@ -329,19 +332,26 @@ export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
   // 数える係: 名指し＞同じ label の続きの前の送り先＞前の組の係＞両方
   const roles: ProviderRoles = manualAny ? { ...i.manual } : resumeRoles && (resumeRoles.brain || resumeRoles.writer) ? { ...resumeRoles } : i.partner === "openai" ? { ...pRoles } : both;
   const estUsd = Math.round(callsOf(roles) * per * 10000) / 10000;
+  // 2026-12-29 作業員W2（#1680・統括役 12/29 11時台の決め A「上限は回の中の本当の止めなので、回の頭も見込みと回の上限の小さい方で数えるのが正しい」）:
+  //   見込みは記録の 2.0〜7.8倍（12/26〜12/28 の名指しの OpenAI の回 42・中央 4.4倍・1回の答えを5回と数える／記録は約1〜2.4回）。
+  //   見込みのまま今夜の残りと比べると、回の上限で収まる回を回の頭で止める（12/28 の night-oa: 見込み $6.39＞今夜の残り $3.44 で止めたつもり・回の上限 $3.00 は内・
+  //   数えるだけの段なので流れた。frs-oa の対は on の段＝見込み約 $3.3 のままだと残りが足りない晩に止まる）。12/27 の対の止めは関所の止め（今夜の上限を使い切った）＝この直しでも止まる。
+  //   今夜の残りと比べる額＝見込みと回の上限（EXAM_MAX_USD）の小さい方。上限の無い回は今まで通り見込み。上限は次の問題の前で止める＝1問ぶん越え得る（行に出す）
+  const capUsd = typeof i.capUsd === "number" && Number.isFinite(i.capUsd) && i.capUsd > 0 ? i.capUsd : null;
+  const countUsd = capUsd != null ? Math.min(estUsd, capUsd) : estUsd;
   const left = Math.max(0, Number(i.gate.nightLeftUsd) || 0);
   const head = `試験の送り先（OpenAI の余り・KB a92080dd・${i.mode === "on" ? "替える" : i.mode === "shadow" ? "数えるだけ" : "関所なし"}）`;
   const done = (action: ProviderPlan["action"], why: string): ProviderPlan => {
     const apply = i.mode === "on" && action !== "keep";
     const tail = action === "keep" ? "そのまま" : action === "to_openai" ? (apply ? `OpenAI に替える（${rolesText(roles)}）` : `OpenAI に替えたつもり（${rolesText(roles)}・数えるだけ）`) : (apply ? "回さない" : "止めたつもり（数えるだけ）");
-    return { action, apply, estUsd, why, line: `${head}: ${why}→ ${tail}`, roles };
+    return { action, apply, estUsd, countUsd, capUsd, why, line: `${head}: ${why}→ ${tail}`, roles };
   };
   if (i.mode === "off") return done("keep", "EXAM_PROVIDER_AUTO=off");
   if (i.skip) return done("keep", i.skip);
-  const est = `見込み $${estUsd.toFixed(2)}（答え ${reps}・うち下書き ${draftReps}・1回 $${per.toFixed(3)}）`;
-  // 竹内さんの足し（KB 07d4d82a）: 今夜の残りのうち足しの分を行で分けて出す（見込みが余りの分を越えて足しに入る時は「足しを使う」と書く）
+  const est = `見込み $${estUsd.toFixed(2)}（答え ${reps}・うち下書き ${draftReps}・1回 $${per.toFixed(3)}）${capUsd != null && capUsd < estUsd ? `→ 回の上限 $${capUsd.toFixed(2)} で数える（上限は次の問題の前で止める＝1問ぶん越え得る）` : ""}`;
+  // 竹内さんの足し（KB 07d4d82a）: 今夜の残りのうち足しの分を行で分けて出す（数える額が余りの分を越えて足しに入る時は「足しを使う」と書く）
   const extraLeft = Math.max(0, Math.min(left, Number(i.gate.extraLeftUsd) || 0));
-  const room = `今夜の残り $${left.toFixed(2)}${extraLeft > 0 ? `（うち竹内さんの足し ${SPARE_EXTRA_KB} $${extraLeft.toFixed(2)}${estUsd > left - extraLeft + 1e-9 && estUsd <= left ? "・足しを使う" : ""}）` : ""}`;
+  const room = `今夜の残り $${left.toFixed(2)}${extraLeft > 0 ? `（うち竹内さんの足し ${SPARE_EXTRA_KB} $${extraLeft.toFixed(2)}${countUsd > left - extraLeft + 1e-9 && countUsd <= left ? "・足しを使う" : ""}）` : ""}`;
   // 替える前に、替える係の使い方の表の版が今決まるか（決まらない係は OpenAI で流さない）。mustSame＝前と同じ送り先でないと比べが壊れる回（止める）
   const pOk = i.profileOk ?? { brain: true, writer: true };
   const profileMiss = (roles.brain && !pOk.brain) || (roles.writer && !pOk.writer);
@@ -357,26 +367,27 @@ export function planExamProvider(i: ProviderPlanIn): ProviderPlan {
     if (!manualAny) {
       if (!resumeRoles.brain && !resumeRoles.writer) return done("keep", "同じ label の続き・前は DeepSeek（同じ送り先のまま）");
       if (i.gate.skipped || i.gate.hold) return done("hold", `同じ label の続き・前は OpenAI（${rolesText(resumeRoles)}）・関所が回さない（${i.gate.why ?? "?"}）＝DeepSeek で続けると混ざる`);
-      return estUsd <= left ? toOpenai(`同じ label の続き・前は OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `同じ label の続き・前は OpenAI・${est} が ${room} を越える（DeepSeek で続けると混ざる）`);
+      return countUsd <= left ? toOpenai(`同じ label の続き・前は OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `同じ label の続き・前は OpenAI・${est} が ${room} を越える（DeepSeek で続けると混ざる）`);
     }
   }
   if (manualAny) {
     // 名指しの OpenAI の回: 昼は関所が数えない＝止めない（昼の OpenAI の係の依頼は今まで通り）
     if (i.gate.skipped) return done("keep", `名指しの OpenAI の回・関所が数えていない（${i.gate.why ?? "?"}）＝上限を見ない`);
-    if (!i.gate.hold && estUsd <= left) return done("keep", `名指しの OpenAI の回・${est} は ${room} の内`);
+    if (!i.gate.hold && countUsd <= left) return done("keep", `名指しの OpenAI の回・${est} は ${room} の内`);
     return done("hold", `名指しの OpenAI の回・${est} が ${i.gate.hold ? `関所の止め（${i.gate.why ?? "?"}）` : `${room} を越える`}（DeepSeek に替えると前との比べが壊れる）`);
   }
   if (i.partner === "main") return done("keep", "前（main）と比べる回（前は送り先を外して作る＝今だけ OpenAI にすると比べが壊れる）");
   if (i.partner === "deepseek") return done("keep", "前の組が DeepSeek（同じ送り先のまま）");
   if (i.partner === "unknown") return done("keep", "前の組の送り先が読めない（替えない）");
   if (i.gate.skipped || i.gate.hold) return done(i.partner === "openai" ? "hold" : "keep", `関所が回さない（${i.gate.why ?? "?"}）${i.partner === "openai" ? "・前の組が OpenAI＝DeepSeek で流すと比べが壊れる" : "＝DeepSeek のまま"}`);
-  if (i.partner === "openai") return estUsd <= left ? toOpenai(`前の組が OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `前の組が OpenAI・${est} が ${room} を越える（DeepSeek で流すと比べが壊れる）`);
+  if (i.partner === "openai") return countUsd <= left ? toOpenai(`前の組が OpenAI・${est} は ${room} の内（同じ送り先に）`, true) : done("hold", `前の組が OpenAI・${est} が ${room} を越える（DeepSeek で流すと比べが壊れる）`);
   // 前の無い回（off の組）: 後で on の組も同じ送り先で流せるよう、2組の分が今夜の残りに収まる時だけ替える
-  return estUsd * 2 <= left ? toOpenai(`前の無い回・${est}×2組（on の組の分も取っておく）は ${room} の内`, false) : done("keep", `前の無い回・${est}×2組が ${room} を越える＝DeepSeek のまま`);
+  return countUsd * 2 <= left ? toOpenai(`前の無い回・${est}×2組（on の組の分も取っておく）は ${room} の内`, false) : done("keep", `前の無い回・${est}×2組が ${room} を越える＝DeepSeek のまま`);
 }
 /** 回の頭の記録（exam-cache/openai-spare/provider-auto.jsonl へ1行） */
 export type ProviderPlanLine = { at: string; label: string | null; mode: ProviderAutoMode; action: ProviderPlan["action"]; apply: boolean; estUsd: number; nightLeftUsd: number; partner: ProviderPartner; manual: boolean; roles: ProviderRoles; resume: ProviderRoles | "unknown" | null; why: string;
-  /** 2026-12-26 作業員W2: 今夜の残りのうち竹内さんの足し（KB 07d4d82a）の分・今夜の上限の内訳（余りの分・足し）。無い行は前の形（足しなし） */ extraLeftUsd?: number; baseCapUsd?: number; extraCapUsd?: number };
+  /** 2026-12-26 作業員W2: 今夜の残りのうち竹内さんの足し（KB 07d4d82a）の分・今夜の上限の内訳（余りの分・足し）。無い行は前の形（足しなし） */ extraLeftUsd?: number; baseCapUsd?: number; extraCapUsd?: number;
+  /** 2026-12-29 作業員W2（#1680 決め A）: 回の上限（無い＝null）・今夜の残りと比べた額（見込みと回の上限の小さい方）。無い行は前の形（見込みで数えた） */ capUsd?: number | null; countUsd?: number };
 
 // ─── 最後の確かめのブレインを本番にそろえる（2026-12-26 作業員W2・台帳 #1680 ④・統括役 12/26 02時 (c)「本番のブレインが OpenAI の間は最後の確かめも OpenAI」） ───
 //   理解の書面: ① 形＝分かれ道（最後の確かめの入口 setupLlmTest で1回）: 手の段 BRAIN_PROVIDER_OPENAI が off でない／自動の段 BRAIN_BUDGET_AUTO_OPENAI が off でなく
