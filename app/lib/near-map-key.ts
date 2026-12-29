@@ -4,8 +4,8 @@
 //   ① 形: 順に行う手の1つ（入口の意見の読み→材料の1行）の中の「近い番の並べ方」だけを替える。分かれ道・合流は足さない。
 //   ② 前提: 入口の意見は今、状況の文の近さだけで竹内さんの近い番を引き（線 0.2・40件）、多数の一手を材料の1行にする（conductor-near-opinion-server）。
 //      今の番の駅は先読み（brain-core の材料の初め・mpf.register）の時にはまだ無い（お客様の段階・台帳・発言の型が揃うのは受け取りの所）＝並べ替えは受け取りの所。
-//      表の行の駅（route_node）は scripts/lib/route-locate-at（locateApplyRoute＝resolveRouteNode と同じ鎖）、細かい状態（route_substate）は網 v1（turn-backdata.substateIdOf）。
-//      今の番も同じ関数で作る（駅＝resolveRouteNode・細かい状態＝表の作りと同じお客様の束に matchSubstateOf(…, {})＝env を見ない網 v1）。
+//      表の行の駅（route_node）は scripts/lib/route-locate-at（locateApplyRoute＝resolveRouteNode と同じ鎖）、細かい状態（route_substate）は LLM の札＋網 v2（#1941／#1961・12/27 から・下の 12/30 の注）。
+//      今の番も同じ関数で作る（駅＝resolveRouteNode・細かい状態＝表の作りと同じお客様の束に matchSubstateOf(…, { ROUTE_SUBSTATE_NET_V2: "on" })＝env を見ない網 v2・12/30 から）。
 //      例外: 駅・細かい状態が無い番はその重みが 0（中立）＝文の近さだけで並ぶ（前回の読みで埋めない・G6）。列が読めない時は今の答えのまま。
 //   ③ 入れ物: 先読みは行の駅と細かい状態を軽く読むだけ（引く数 80・線 0.3・列の読み1回）。受け取りは計算だけ（nearOpinionAtTake）。
 //      brain-core は受け取りの1行だけ（if・try を足さない・その1行にも ?. ?? を置かない＝brain-core-flow-budget の文と分かれ道の上限・#1888）。列・DDL は足さない。
@@ -22,6 +22,11 @@
 //     off・記録だけ・時間切れ・列が読めない・1行が同じ番は何も書かない。
 //   分からない所（残す）: 線 0.2〜0.3 の返信の番は約束の文の読み（isPromiseText）をしない＝重点は表の focus のまま（返信の種類の多数だけに効く・道と AIX の種類には効かない）。
 //     竹内さんの実際の文は、並べ替えた意見の手本が今の意見の手本と同じ番の時だけ添える（先読みの時に今の番の駅が無い＝並べ替えた手本の文を先に読めない）。
+// 2026-12-30 作業員W2（台帳 #1890・統括役 12/30 8時台の決め「nearMapQueryOf を v2 固定（{ ROUTE_SUBSTATE_NET_V2: "on" }）に替えて OK です。表（LLM 806・v2 772・v1 0）に一番近いのが v2 なので、そろえます」）:
+//   見つけた食い違い: 表の route_substate は 12/27 から LLM の札と網 v2（scripts/lib/turn-substate-src の substateNetV2Of・LLM の札が無い行）＝網 v1 の行は 0（12/30）。
+//     今の番だけ網 v1（{}）で作っていた＝「同じ細かい状態 +0.1」を違う網どうしで比べていた（nmk1890s の7問: v1 は状態あり 0/7・v2 は 1/7）。
+//   直し: 今の番の網を v2 固定（env を見ない＝ROUTE_SUBSTATE_NET_V2 の段や env では変わらない）。今の番は LLM を呼ばない（受け取りは計算だけ）＝表の LLM の札が無い行と同じ網。
+//   NEAR_MAP_KEY・NEAR_MAP_KEY_RECORD が off の番（答えに map が無い）はこの関数を呼ばない＝材料と meta は1字も同じ（試験が止める）。本番は両方 off。
 // テスト: app/lib/__tests__/near-map-key.test.ts
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { nearOpinion, nearOpinionLine, nearOpinionReadLine, nearOpinionDigest, nearMoveKeyOf, NEAR_OPINION_BAND, NEAR_OPINION_MIN_SHARE, type NearOpinion, type NearTurnRow } from "./conductor-near-opinion";
@@ -106,11 +111,11 @@ export function nearMapBurstOf(newestFirst: ReadonlyArray<{ sender: string; text
   return out;
 }
 
-/** 今の番の鍵（駅・細かい状態）。駅は resolveRouteNode（表の route_node と同じ鎖）・細かい状態は網 v1（表の route_substate と同じ・env を見ない）。無ければ null＝重み 0 */
+/** 今の番の鍵（駅・細かい状態）。駅は resolveRouteNode（表の route_node と同じ鎖）・細かい状態は網 v2 固定（表の route_substate の LLM の札が無い行と同じ網・env を見ない・12/30 から）。無ければ null＝重み 0 */
 export function nearMapQueryOf(ctx: NearMapCtx): NearMapQuery {
   let node: string | null = null, sub: string | null = null;
   try { node = resolveRouteNode({ stage: ctx.stage ?? ctx.state?.stage ?? null, searching: ctx.searching ?? ctx.state?.searching ?? null, ledger: ctx.ledger ?? null, routeType: ctx.routeType ?? null }).node ?? null; } catch { node = null; }
-  try { const b = nearMapBurstOf(ctx.messages); sub = b.length ? matchSubstateOf(b.join("\n"), {})?.id ?? null : null; } catch { sub = null; }
+  try { const b = nearMapBurstOf(ctx.messages); sub = b.length ? matchSubstateOf(b.join("\n"), { ROUTE_SUBSTATE_NET_V2: "on" })?.id ?? null : null; } catch { sub = null; }
   return { node, sub };
 }
 
