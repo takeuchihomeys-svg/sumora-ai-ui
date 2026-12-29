@@ -1148,4 +1148,6 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "AIX-META の読みが精密かどうかをどう測って強化するか", gold: ["6d711388"], from: "decision-1229" },
   { q: "状況の読みの欄ごとの当たりを毎朝数えて外れを台帳に出す仕組み", gold: ["6d711388"], from: "decision-1229" },
   { q: "読みの無い古い番が多くて把握の土台が足りない", gold: ["6d711388", "f8028c8f"], ho: true, from: "decision-1229" },
+  // 2026-12-29 18時台 統括役: 竹内さん「AIX-METAのもかなり重要」→ 6d711388 を P0 の束 ce3c4aec の子（束の ⑧）に
+  { q: "AIX-META の精密さを上げるのはどのくらい大切な決まりか", gold: ["6d711388", "ce3c4aec"], from: "decision-1229" },
 ];
