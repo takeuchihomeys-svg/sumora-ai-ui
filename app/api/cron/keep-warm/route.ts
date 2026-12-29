@@ -103,10 +103,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: "disabled(既定オフ・KEEP_WARM=on か KEEP_WARM_BUSY で開く)" });
   }
   const nowMs = Date.now();
+  // 2026-12-29 統括役（台帳 #2086・流れの点検 ⑧ の赤「止まっている 1（keep-warm 最後 12-29 19:20・いつもは10分ごと）」）:
+  //   込まない時間の見送り（not_busy）も、記録を始めてから返す（ok・理由つき）。12/27 は「not_busy は前から決まった見送りなので
+  //   記録の前のまま（stall-detectors の同じ時刻の見方が扱う）」としたが、込む時間は直近7日の書き手（Sonnet）の呼び出しの数で決まり、
+  //   12/27 に本番の書き手が OpenAI に替わってから日ごとに狭くなる（本番の cron_run_logs: 12/28 は 20時台まで・12/29 は 19:20 まで）。
+  //   前の日の同じ時刻と比べる見方では「止まった」に見える＝見送りも記録すれば、10分ごとに動いている事が残る。
+  //   disabled（KEEP_WARM と KEEP_WARM_BUSY の両方 off＝ずっと止めた物）だけは記録の前のまま（stale-runs の既定オフの名簿が扱う）。
+  //   試験 app/lib/__tests__/cron-over-line-logged.test.ts（込まない時の見送りも記録の後）
+  const runLogId = await startCronLog("keep-warm");
   if (busyOn) {
     const busy = await busyNow(nowMs);
     console.log(JSON.stringify({ tag: "keep-warm:busy", hour_jst: new Date(nowMs + 9 * 3_600_000).getUTCHours(), per_day: busy.perDay, source: busy.source, busy: busy.busy }));
-    if (!busy.busy) return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: `not_busy(${busy.perDay ?? "表"}回/時)` });
+    if (!busy.busy) {
+      await finishCronLog(runLogId, true, { warmed: 0, skipped: 0, reason: "not_busy", per_day: busy.perDay, source: busy.source });
+      return NextResponse.json({ ok: true, warmed: [], skipped: 0, reason: `not_busy(${busy.perDay ?? "表"}回/時)` });
+    }
   }
 
   // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物の書き手が OpenAI に回っている間は Claude の前置きを読み直さない（読まれない）
@@ -114,8 +125,8 @@ export async function GET(req: NextRequest) {
   //   前は記録の前に返していたので、12/27 12:50 に Claude の今月の使用が線を越えた後、10分ごとに動いているのに cron_run_logs が
   //   空になり、流れの点検が「止まっている（keep-warm 最後 12:50）」と赤にした。disabled・not_busy は前から決まった見送り
   //   （stale-runs の既定オフ・stall-detectors の同じ時刻の見方が扱う）なので記録の前のまま。途中でお金の線が変わって黙る道だけを記録する。
+  //   → 12/29 に not_busy も記録の後へ移した（上の 12/29 の注）。記録は上で始めている。
   //   試験 app/lib/__tests__/cron-over-line-logged.test.ts（線で見送る道は記録の後）
-  const runLogId = await startCronLog("keep-warm");
   const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
   if (ol.skip) {
     await finishCronLog(runLogId, true, { warmed: 0, skipped: 0, reason: "over_line_openai", why: ol.why });

@@ -10,6 +10,9 @@
 //   ここでは app/api/cron/*/route.ts の入口（export の GET・POST）の中で、お金の線の見送り（…SkipNow(）を読む前に startCronLog があり、
 //   その見送りの return の前に finishCronLog があることを確かめる。
 //   ・disabled・not_busy・営業時間の見送りは前から決まった形（scripts/lib/stale-runs.ts の既定オフ・stall-detectors の同じ時刻の見方）なので見ない
+//     → 2026-12-29 統括役（台帳 #2086・流れの点検 ⑧ の赤「keep-warm 最後 12-29 19:20」）: keep-warm の not_busy（busyNow）は見る。
+//       込む時間は直近7日の書き手（Sonnet）の呼び出しの数で決まり、12/27 に書き手が OpenAI に替わってから日ごとに狭くなる
+//       （12/28 は 20時台まで・12/29 は 19:20 まで）＝同じ時刻の見方では「止まった」に見えるので、見送りも記録の後にした
 //   ・入口の外の関数（brain-sweep の温めの関数等）は、入口が記録を始めた後で呼ぶ形なので見ない
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +20,8 @@ import ts from "typescript";
 
 /** お金の線で見送るかを今読む関数（名前が …SkipNow で終わる物。12/27 は overLineWarmSkipNow だけ） */
 const SKIP_CALL = /\b[A-Za-z]+SkipNow\(/;
+/** 込まない時間で見送るかを今読む関数（keep-warm の busyNow・2026-12-29 から記録の後） */
+const BUSY_CALL = /\bbusyNow\(/;
 
 type Bad = { route: string; why: string };
 
@@ -38,11 +43,11 @@ function handlerBodies(src: string): string[] {
 }
 
 /** 1つの route の違反（線の見送りの前に記録が始まっていない・見送りの return の前に記録を閉じない） */
-function checkRoute(route: string, src: string): { usesSkip: boolean; bad: Bad[] } {
+function checkRoute(route: string, src: string, re: RegExp = SKIP_CALL): { usesSkip: boolean; bad: Bad[] } {
   const bad: Bad[] = [];
   let usesSkip = false;
   for (const body of handlerBodies(src)) {
-    const m = SKIP_CALL.exec(body);
+    const m = re.exec(body);
     if (!m) continue;
     usesSkip = true;
     const skipAt = m.index;
@@ -81,6 +86,13 @@ t("入口で線の見送りを読む route は全部、記録を始めてから�
 });
 console.log(`    （入口で線の見送りを読む route: ${users.join("・")}）`);
 
+// 2026-12-29 統括役（台帳 #2086）: keep-warm の込まない時間の見送り（busyNow → not_busy）も記録の後（12/27 は見ないとしていた）
+const kw = checkRoute("keep-warm", readFileSync(join(CRON_DIR, "keep-warm", "route.ts"), "utf8"), BUSY_CALL);
+t("keep-warm の入口で込まない時間の見送り（busyNow）を読んでいる（空で通らない）", () => ok(kw.usesSkip, "keep-warm の入口に busyNow( が無い（名前か場所が変わった？）"));
+t("keep-warm の込まない時間の見送りも、記録を始めてから読み、見送る時は記録を閉じてから返す", () => {
+  ok(kw.bad.length === 0, kw.bad.map((b) => `${b.route}: ${b.why}`).join("\n      ") + "\n      → const runLogId = await startCronLog(\"keep-warm\") を busyNow の前に置き、if (!busy.busy) { await finishCronLog(runLogId, true, { reason: \"not_busy\" }); return … } にする");
+});
+
 // ── 自己点検（止めるべき形を止める・正しい形を通す） ──
 const OLD = `export async function GET(req: NextRequest) { const nowMs = 1;
   const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
@@ -112,6 +124,22 @@ export async function GET(req: NextRequest) { const runLogId = await startCronLo
   const arrow = `export const GET = async (req: NextRequest) => { const ol = await overLineWarmSkipNow(supabase, 1); if (ol.skip) return NextResponse.json({}); return NextResponse.json({}); };`;
   const c = checkRoute("arrow", arrow);
   ok(c.usesSkip && c.bad.length === 2, `矢印の入口: 違反 ${c.bad.length}（2 のはず）`);
+});
+
+t("自己点検: 込まない時間の見送りを記録の前に返す形（12/29 の前の keep-warm の形）は2つとも止める", () => {
+  const before = `export async function GET(req: NextRequest) { const nowMs = 1;
+  if (busyOn) { const busy = await busyNow(nowMs); if (!busy.busy) return NextResponse.json({ ok: true, reason: "not_busy" }); }
+  const runLogId = await startCronLog("keep-warm"); return NextResponse.json({ ok: true }); }`;
+  const c = checkRoute("before", before, BUSY_CALL);
+  ok(c.usesSkip && c.bad.length === 2, `違反 ${c.bad.length}（2 のはず）: ${c.bad.map((b) => b.why).join("／")}`);
+});
+t("自己点検: 込まない時間の見送りを記録の後に閉じて返す形は通す", () => {
+  const after = `export async function GET(req: NextRequest) { const nowMs = 1;
+  const runLogId = await startCronLog("keep-warm");
+  if (busyOn) { const busy = await busyNow(nowMs); if (!busy.busy) { await finishCronLog(runLogId, true, { reason: "not_busy" }); return NextResponse.json({ ok: true }); } }
+  return NextResponse.json({ ok: true }); }`;
+  const c = checkRoute("after", after, BUSY_CALL);
+  ok(c.usesSkip && c.bad.length === 0, `違反 ${c.bad.length}: ${c.bad.map((b) => b.why).join("／")}`);
 });
 
 console.log(`cron-over-line-logged: ${pass} pass / ${fail} fail`);
