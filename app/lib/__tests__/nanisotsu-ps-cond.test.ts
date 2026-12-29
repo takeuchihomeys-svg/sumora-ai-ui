@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  applyNanisotsuByEndRole, nanisotsuByEndRole, nanisotsuEndRoleMode, nanisotsuPsCondOn, CLOSING_GREETING_RE,
+  applyNanisotsuByEndRole, nanisotsuByEndRole, nanisotsuEndRoleMode, nanisotsuPsCondOn, CLOSING_GREETING_RE, lastSentenceMixedPromise,
   NANISOTSU_LINE, NANISOTSU_END_ROLE_NOTE, NANISOTSU_PS_COND_CELL, NANISOTSU_PS_COND_SWITCH,
 } from "../nanisotsu-end-role";
 import { nanisotsuNote } from "../takeuchi-reply-form-r13";
@@ -83,6 +83,24 @@ const KEEP_SHORT = "かしこまりました！！\n新着のお部屋が募集�
     return nanisotsuByEndRole(src).want === true && applyNanisotsuByEndRole(src, { isFirstContact: false, addOnly: true }).change === null && applyNanisotsuByEndRole(src, { isFirstContact: false }).change !== null;
   })());
   t("締めのあいさつの見張りは「お願い」だけの依頼の文を止めない（よろしく が無い）", !CLOSING_GREETING_RE.test("ご確認お願い致します！！") && !CLOSING_GREETING_RE.test("全力でサポートさせて頂きます！！"));
+
+  // 最後の文に姿勢の語と確認の約束・内覧・申込の語の両方がある通には足さない（12/29 全件監査の 60a626f6 の型・作り文）
+  {
+    const mixedCheck = `かしこまりました！！\n${ECHO}新たにピックアップしてお送りさせて頂きます😊！！\nお送り頂きましたお部屋の募集状況を確認させて頂きます！！確認出来次第、最大限割引させて頂いた初期費用の御見積書をお送りさせて頂きます😌！！`;
+    const vm = nanisotsuByEndRole(mixedCheck);
+    t("作り物の前提: 最後の文は姿勢と読む（最大限割引）・140字以上・決めは付ける", vm.role === "support" && vm.chars >= 140 && vm.want === true, vm);
+    t("最後の文に確認の約束の語もある通には足さない（足すだけの口）", lastSentenceMixedPromise(mixedCheck) && applyNanisotsuByEndRole(mixedCheck, { isFirstContact: false, addOnly: true }).change === null);
+    t("（比べ）全体の決めの答えは変えない（足す）", applyNanisotsuByEndRole(mixedCheck, { isFirstContact: false }).change !== null);
+    const mixedViewing = `かしこまりました！！\n${ECHO}新たにピックアップしてお送りさせて頂きます😊！！\nご内覧のご案内も含めてご満足頂けるお部屋が見つかるまで全力でサポートさせて頂きます！！`;
+    t("最後の文に内覧の語もある通には足さない", nanisotsuByEndRole(mixedViewing).want === true && lastSentenceMixedPromise(mixedViewing) && applyNanisotsuByEndRole(mixedViewing, { isFirstContact: false, addOnly: true }).change === null);
+    const mixedApply = `かしこまりました！！\n${ECHO}新たにピックアップしてお送りさせて頂きます😊！！\nお申込みまでご満足頂けるお部屋が見つかるまで全力でサポートさせて頂きます！！`;
+    t("最後の文に申込の語もある通には足さない", nanisotsuByEndRole(mixedApply).want === true && lastSentenceMixedPromise(mixedApply) && applyNanisotsuByEndRole(mixedApply, { isFirstContact: false, addOnly: true }).change === null);
+    t("前の文の確認の約束は見ない（最後の文が姿勢だけなら足す）", (() => {
+      const src = `かしこまりました！！\n${ECHO}募集状況を確認させて頂きます！！確認出来次第ご連絡させて頂きます！！\nテストさんにご満足頂けるお部屋が見つかるまで全力でサポートさせて頂きます！！`;
+      return !lastSentenceMixedPromise(src) && applyNanisotsuByEndRole(src, { isFirstContact: false, addOnly: true }).text === `${src}\n${NANISOTSU_LINE}`;
+    })());
+    t("姿勢だけの最後の文・新着だけの最後の文は迷わない", !lastSentenceMixedPromise(LONG_SUPPORT) && !lastSentenceMixedPromise(KEEP_SHORT) && !lastSentenceMixedPromise("") && !lastSentenceMixedPromise(`${LONG_SUPPORT}\n${NANISOTSU_LINE}`));
+  }
 
   // 長さと終わり方は全体の決めと同じ
   t("短い姿勢の通（140字未満）には足さない", applyNanisotsuByEndRole(SHORT_SUPPORT, { isFirstContact: false, addOnly: true }).change === null);

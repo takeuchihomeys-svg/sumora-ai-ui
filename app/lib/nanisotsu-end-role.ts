@@ -22,10 +22,12 @@
 //      足すのは決めが「付ける」（了承だけ・新着で続ける・140字以上の探す約束と姿勢）の通で、本文に締めのあいさつ（「よろしくお願い」の言い方の違い全部・
 //      お願い申し上げます）が無く、最後の行に「お願い」が無い時だけ（重ねない・統括役 12/29）。足す場所は竹内さんの形どおり最後の行。
 //      お手数の何卒・決めに無い終わり方（答え・問いかけ・ご査収）は今のまま触らない。
+//      全件監査（12/29・セルの過去の下書き 117番）で、最後の文が姿勢の語（最大限割引）と確認の約束の語（確認出来次第）の両方を持つ通に足す番が1つ出た
+//      （44番の組には 0）＝最後の文に確認の約束・内覧・申込の語がある通にも足さない（lastSentenceMixedPromise・迷う通は足さない）。
 //   ③ 入れ物: スイッチ1つ（段の表）・決めの口 nanisotsuEndRoleMode（full＝全体の決め／add_only＝このセル／null＝今のまま）・
 //      出口の印 nanisotsu_ps_cond・出口の控えの名前 nanisotsuPsCond（毎晩の phrase-source-count が数える）。
 //   ④ 言い直し: 「物件を送った後の条件の言い直しの返信（2回目以降）だけ、何卒を通の終わり方で決める注記と締めの行を書き手に渡し、
-//      出口は決めが付けるの通に締めのあいさつが無い時だけ最後の行に足す（外さない）」。
+//      出口は決めが付けるの通に締めのあいさつも確認・内覧・申込の語も最後に無い時だけ最後の行に足す（外さない）」。
 //   on の後の戻しの合図（統括役 12/29）: 竹内さんが出口の足した何卒を消して送った番（quality_daily phrase_nanisotsu:ps_cond_removed_by_sender）。
 import { splitDraftBubbles } from "./draft-bubbles";
 import { stagedOnGlobal } from "./staged-global";
@@ -128,9 +130,21 @@ export function nanisotsuByEndRole(draft: string): EndRoleVerdict {
 }
 
 /**
+ * 2026-12-29 作業員W1（#2058 の全件監査で見つけた）: 最後の文が姿勢・新着の語と、確認の約束・内覧・申込の語の両方を持つ通。
+ *   例「確認出来次第、最大限割引させて頂いた初期費用の御見積書をお送りさせて頂きます」＝決めの数えの順（姿勢＞…＞約束）では姿勢と読むが、確認の約束で締める通でもある。
+ *   本番のセルの過去の下書き 117番で 1番（44番の組には 0）。足すだけの口は迷う通に足さない（全体の決めの答えは変えない）
+ */
+export function lastSentenceMixedPromise(draft: string): boolean {
+  const sents = sentencesOf(String(draft ?? "").replace(/\r\n/g, "\n").replace(/\s+$/u, "")).filter((s) => !NAME_ONLY_RE.test(s.trim()) && !/^(?:何卒|よろしくお願い|宜しくお願い)/.test(strip(s)));
+  const last = strip(sents[sents.length - 1] ?? "");
+  return last.length > 0 && (CHECK_RE.test(last) || VIEWING_RE.test(last) || APPLY_RE.test(last));
+}
+
+/**
  * 出口: 最後の1行の何卒を決めに合わせる（足す・外す）。初回・お手数の何卒・文の中の何卒は触らない。
  *   外すのは最後の行が何卒だけの時だけ。足すのは本文のどこにも何卒が無い時だけ（文の中の何卒を重ねない）
- *   addOnly（2026-12-29 #2058・PS_CONDITION_CHANGE の2回目以降）: 外さない。足すのは本文に締めのあいさつ（CLOSING_GREETING_RE）が無く、最後の行に「お願い」が無い時だけ
+ *   addOnly（2026-12-29 #2058・PS_CONDITION_CHANGE の2回目以降）: 外さない。足すのは本文に締めのあいさつ（CLOSING_GREETING_RE）が無く、最後の行に「お願い」が無く、
+ *     最後の文に確認の約束・内覧・申込の語が無い時だけ（lastSentenceMixedPromise・迷う通は足さない）
  */
 export function applyNanisotsuByEndRole(draft: string, o: { isFirstContact: boolean; addOnly?: boolean }): { text: string; change: string | null; verdict: EndRoleVerdict | null } {
   const src = String(draft ?? "");
@@ -145,7 +159,7 @@ export function applyNanisotsuByEndRole(draft: string, o: { isFirstContact: bool
     while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
     return { text: kept.join("\n"), change: `何卒の行を外した（${v.why}）`, verdict: v };
   }
-  if (v.want === true && !v.hasTrailingLine && !v.hasAny && !(o.addOnly && (CLOSING_GREETING_RE.test(src) || /お願い/.test(src.replace(/\s+$/u, "").split("\n").pop() ?? "")))) {
+  if (v.want === true && !v.hasTrailingLine && !v.hasAny && !(o.addOnly && (CLOSING_GREETING_RE.test(src) || /お願い/.test(src.replace(/\s+$/u, "").split("\n").pop() ?? "") || lastSentenceMixedPromise(src)))) {
     return { text: `${src.replace(/\s+$/u, "")}\n${NANISOTSU_LINE}`, change: `何卒の行を足した（${v.why}${o.addOnly ? "・このセルは足すだけ" : ""}）`, verdict: v };
   }
   return { text: src, change: null, verdict: v };
