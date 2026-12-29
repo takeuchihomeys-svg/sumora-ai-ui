@@ -95,7 +95,7 @@ async function plan(root: string, set: RereadSet): Promise<void> {
     const oc = outcomeBy.get(c.key);
     const gAt = (c.grasp as { at?: unknown } | null)?.at;
     picks.push({ key: c.key, conv8: c.conv.slice(0, 8), at: c.at, gid8: c.gid.slice(0, 8), cut: c.cut, real: c.real, period: periodOf(typeof gAt === "string" ? gAt : c.cut),
-      a30: oc?.apply30 ?? null, v14: oc?.viewing14 ?? null, chars: g.pr.chars });
+      a30: oc?.apply30 ?? null, v14: oc?.viewing14 ?? null, chars: g.pr.chars, node: c.node ?? null }); // 駅（地図の案・駅ごとの合う割合）
   }
   const model = frsWriterModelOf(process.env);
   const reserveUsd = Math.round(picks.reduce((a, p) => a + rereadReserveUsd(model, p.chars), 0) * 1e4) / 1e4;

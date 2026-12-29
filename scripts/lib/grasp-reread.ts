@@ -301,6 +301,8 @@ export function labelBrierOf(train: ReadonlyArray<LabelSample>, test: ReadonlyAr
 export type RereadPick = {
   key: string; conv8: string; at: string; gid8: string; cut: string; real: RealFields; period: "claude" | "openai";
   a30: boolean | null; v14: boolean | null; chars: number;
+  /** 2026-12-30 統括役「地図の案（欄ごとの合う割合を駅ごとにも分ける）も、結果の出力に入れてください（追加の費用が無い範囲で）」: その番の駅（表の route_node・無い＝null・無い版の表＝undefined） */
+  node?: string | null;
 };
 export type RereadTrain = { conv8: string; sig: string | null; hes: string; a30: boolean | null; v14: boolean | null };
 export type RereadPlan = {
@@ -392,9 +394,34 @@ export function rereadEffectOf(plan: Pick<RereadPlan, "picks" | "train">, rows: 
 }
 /** 効きの線（作業員W2 の案）: 読み直しの札の Brier が本物の札の Brier より 0.005 を越えて悪くない */
 export const REREAD_EFFECT_SLACK = 0.005;
+// ─── 駅ごと（地図の案・統括役 12/30 01時台 OK・LLM 0・追加の費用 0）─────────────────────────────
+/** 駅の無い番（表の route_node が空・前の版の表）の名前 */
+export const REREAD_NO_NODE = "（駅なし）";
+/** 駅ごとに並べる欄（線のある欄・行を短くする）と短い名前 */
+export const REREAD_NODE_KEYS = ["intent", "emo", "hes", "sig", "cp"] as const satisfies readonly RereadCompareKey[];
+export const REREAD_NODE_JA: Record<typeof REREAD_NODE_KEYS[number], string> = { intent: "意図", emo: "気持ち", hes: "迷い", sig: "買う合図", cp: "段" };
+/** 駅ごとの割合を読む最小の番（これ未満の駅は数だけ出して割合を出さない） */
+export const REREAD_NODE_MIN_N = 10;
+export type RereadNodeAgree = { node: string; n: number; agree: Record<RereadCompareKey, FieldAgree> };
+/** 欄ごとの合う割合を駅ごとに（駅は番の表の node・番の多い順・同じ数は名前順）。n＝読み直しのある番（誤り・送らないは数えない） */
+export function rereadByNodeOf(plan: Pick<RereadPlan, "picks">, rows: ReadonlyArray<RereadResultRow>): RereadNodeAgree[] {
+  const nodeOf = new Map(plan.picks.map((p) => [p.key, p.node ? p.node : REREAD_NO_NODE] as const));
+  const groups = new Map<string, RereadResultRow[]>();
+  for (const r of rows) {
+    const node = nodeOf.get(r.key) ?? REREAD_NO_NODE;
+    const g = groups.get(node);
+    if (g) g.push(r); else groups.set(node, [r]);
+  }
+  return [...groups.entries()]
+    .map(([node, rs]) => ({ node, n: new Set(rs.filter((r) => r.reread && !r.err).map((r) => r.key)).size, agree: rereadAgreeOf(rs) }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
+}
 export type RereadScore = {
   rows: number; reread: number; skipped: number; errs: number; usd: number;
   agree: Record<RereadCompareKey, FieldAgree>; byPeriod: Record<"claude" | "openai", Record<RereadCompareKey, FieldAgree>>; effect: RereadEffect[];
+  /** 駅ごと（無い＝前の版の数え） */
+  byNode?: RereadNodeAgree[];
 };
 export function rereadScoreOf(plan: Pick<RereadPlan, "picks" | "train">, rows: ReadonlyArray<RereadResultRow>): RereadScore {
   const ok = rows.filter((r) => r.reread && !r.err);
@@ -404,6 +431,7 @@ export function rereadScoreOf(plan: Pick<RereadPlan, "picks" | "train">, rows: R
     agree: rereadAgreeOf(rows),
     byPeriod: { claude: rereadAgreeOf(rows.filter((r) => r.period === "claude")), openai: rereadAgreeOf(rows.filter((r) => r.period === "openai")) },
     effect: rereadEffectOf(plan, rows),
+    byNode: rereadByNodeOf(plan, rows),
   };
 }
 /** 数えの行（札と数だけ・線は案と書く） */
@@ -420,6 +448,13 @@ export function rereadScoreLines(s: RereadScore): string[] {
   for (const e of s.effect) {
     const bad = e.real !== null && e.reread !== null && e.reread > e.real + REREAD_EFFECT_SLACK;
     lines.push(`  効き ${e.label === "sig" ? "買う合図" : "迷い"}×${e.outcome === "a30" ? "申込30日" : "内覧14日"}: n ${e.n}・Brier 全体の割合 ${e.base ?? "—"}・本物の札 ${e.real ?? "—"}・読み直しの札 ${e.reread ?? "—"}${e.real === null || e.reread === null ? "" : bad ? `・本物より ${REREAD_EFFECT_SLACK} を越えて悪い（案の線に届かない）` : "・本物並み（案の線の内）"}`);
+  }
+  if (s.byNode?.length) {
+    lines.push(`  駅ごと（地図の案・欄ごとの合う割合を駅ごとに・番の多い順・${REREAD_NODE_MIN_N}番未満の駅は数だけで割合を出さない）:`);
+    for (const b of s.byNode) {
+      const cells = REREAD_NODE_KEYS.map((k) => { const a = b.agree[k]; return `${REREAD_NODE_JA[k]} ${a.same}/${a.n}${b.n >= REREAD_NODE_MIN_N && a.pct !== null ? `（${a.pct}%）` : ""}`; }).join("・");
+      lines.push(`    ${b.node}（${b.n}番）: ${cells}`);
+    }
   }
   if (s.reread < 30) lines.push(`  読み直しが ${s.reread}番＝30番未満なので割合は読まない（線の判定は 30番以上から）`);
   return lines;

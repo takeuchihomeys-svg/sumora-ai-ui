@@ -17,6 +17,7 @@ import {
   BRAIN_DEFS, GRASP_REREAD_ACTION, GRASP_REREAD_MAX_USD, GRASP_REREAD_MSGS, GRASP_REREAD_MSG_CHARS, GRASP_REREAD_SRC, GRASP_REREAD_VERSION, REREAD_COMPARE,
   brainDefNeedles, compareOf, graspIdOf, labelBrierOf, parseRereadAnswer, periodOf, realFieldsOf, rereadAgreeOf, rereadCandidatesOf, rereadCapOf, rereadCutoffOf,
   rereadEffectOf, rereadMsgsOf, rereadPromptOf, rereadReserveUsd, rereadScoreLines, rereadScoreOf, rereadSkipLine, rereadSysFingerprint, rereadSystemOf, rereadUserOf,
+  rereadByNodeOf, REREAD_NO_NODE, REREAD_NODE_MIN_N,
   stateOf, tableRowOutcomeOf,
   type RealFields, type RereadCandIn, type RereadFields, type RereadMsg, type RereadMsgRow, type RereadPick, type RereadResultRow, type RereadTrain,
 } from "../grasp-reread";
@@ -246,6 +247,37 @@ t("合う割合: 読み直しのある行だけ・同じ鍵は後ろの行・誤
   assert.ok(lines[0].includes(GRASP_REREAD_SRC));
 });
 
+// 2026-12-30（統括役 01時台 OK「地図の案（欄ごとの合う割合を駅ごとにも分ける）も、結果の出力に入れてください（追加の費用が無い範囲で）」）
+t("駅ごと: 番の表の駅で分ける・駅の無い番と表に無い番は（駅なし）・誤りと送らないは n に入れない・n 0 の駅は出さない・番の多い順（同じ数は名前順）", () => {
+  const pk = (key: string, node: string | null | undefined): RereadPick => ({ key, conv8: key, at: iso(1), gid8: "g", cut: iso(1), real: R(), period: "claude", a30: null, v14: null, chars: 10, ...(node === undefined ? {} : { node }) });
+  const picks = [pk("k1", "hearing"), pk("k2", "hearing"), pk("k3", "proposing"), pk("k4", null), pk("k5", "viewing"), pk("k6", undefined), pk("k7", "applying_x")];
+  const rows = [
+    ROW("k1", R(), RR()), ROW("k2", R(), RR({ intent: "chat" })), ROW("k2", R(), RR({ intent: "chat" })), ROW("k3", R(), RR()),
+    ROW("k4", R(), RR()), ROW("k5", R(), RR(), { err: "答えが空" }), ROW("k6", R(), RR({ sig: "peak" })), ROW("k9", R(), RR()), ROW("k7", R(), null, { skip: "screening" }),
+  ];
+  const b = rereadByNodeOf({ picks }, rows);
+  assert.deepEqual(b.map((x) => [x.node, x.n]), [[REREAD_NO_NODE, 3], ["hearing", 2], ["proposing", 1]]);
+  const h = b.find((x) => x.node === "hearing")!;
+  assert.deepEqual([h.agree.intent.n, h.agree.intent.same, h.agree.intent.pct], [2, 1, 50], "同じ鍵は後ろの行（k2 は1番）");
+  assert.deepEqual(h.agree.intent.pairs, { "question→chat": 1 });
+  const none = b.find((x) => x.node === REREAD_NO_NODE)!;
+  assert.deepEqual([none.agree.sig.n, none.agree.sig.same], [3, 2], "（駅なし）は駅の空・前の版の表・表に無い番の3つ");
+  assert.deepEqual(rereadByNodeOf({ picks: [] }, []), []);
+  // 数えの行: 駅ごとの行は MIN 未満の駅で割合を出さない・以上で出す
+  const s = rereadScoreOf({ picks, train: [] }, rows);
+  assert.deepEqual(s.byNode, b);
+  const lines = rereadScoreLines(s);
+  const head = lines.findIndex((l) => l.includes("駅ごと（地図の案"));
+  assert.ok(head > 0, lines.join("\n"));
+  assert.ok(lines.some((l) => l === "    hearing（2番）: 意図 1/2・気持ち 2/2・迷い 2/2・買う合図 2/2・段 2/2"), lines.join("\n"));
+  const many = Array.from({ length: REREAD_NODE_MIN_N }, (_, i) => pk(`m${i}`, "viewing"));
+  const mrows = many.map((p, i) => ROW(p.key, R(), RR(i < 7 ? {} : { intent: "chat" })));
+  const ml = rereadScoreLines(rereadScoreOf({ picks: many, train: [] }, mrows));
+  assert.ok(ml.some((l) => l === `    viewing（${REREAD_NODE_MIN_N}番）: 意図 7/10（70%）・気持ち 10/10（100%）・迷い 10/10（100%）・買う合図 10/10（100%）・段 10/10（100%）`), ml.join("\n"));
+  const old = rereadScoreLines({ ...s, byNode: undefined });
+  assert.ok(!old.some((l) => l.includes("駅ごと")), "前の版の数え（byNode 無し）は駅の行を出さない");
+});
+
 // ─── ⑦ 効き ───────────────────────────────────────────────────────────
 t("Brier（手計算）: 札ごとの割合（学ぶ側で 5件以上）・少ない札は全体の割合・窓の閉じていない番は数えない", () => {
   const tr = [...Array.from({ length: 5 }, (_, k) => ({ conv8: "t", label: "A", y: k < 4 })), ...Array.from({ length: 5 }, (_, k) => ({ conv8: "t", label: "B", y: k < 1 })), { conv8: "t", label: "C", y: true }, { conv8: "t", label: "A", y: null }];
@@ -380,6 +412,7 @@ function cliContract(src0: string): Contract {
   const mainBody = fnBody(src, "async function main(", /\nmain\(\)/);
   orderOf(mainBody, [["埋めるは断る", "if (flag(\"fill\"))"], ["組の確かめ", "if (!isRereadSet(set))"], ["選ぶ", "if (flag(\"plan\"))"]], why);
   if (!/typeof p\.sys === "string"/.test(src)) why.push("番の表の読みで指紋を確かめていない");
+  if (!planBody.includes("chars: g.pr.chars, node: c.node ?? null });")) why.push("番の表に駅（route_node）を残していない（駅ごとの合う割合が出ない）");
   return { ok: why.length === 0, why };
 }
 t("元を読む: 台本の守りの順・fetch は1か所・DB に書かない・答えの文を残さない・埋めるは断る", () => { const c = cliContract(CLI); assert.ok(c.ok, c.why.join("／")); });
@@ -406,6 +439,7 @@ t("変異: 守りを1つ外す・順を変える・fetch を足す・答えの�
     ["埋めるを断らない", rep1(src, "  if (flag(\"fill\")) {", "  if (false) {")],
     ["上限を積む行から外す", rep1(src, " --cap-usd=1 --notify=main", " --notify=main")],
     ["番の表に指紋を書かない", rep1(src, "sys: rereadSysFingerprint(), n: picks.length", "sys: \"\", n: picks.length")],
+    ["番の表に駅を残さない", rep1(src, "chars: g.pr.chars, node: c.node ?? null });", "chars: g.pr.chars });")],
   ];
   for (const [name, m] of mutants) {
     assert.notEqual(m, src, `${name}: 変異が当たっていない（元の形が変わった）`);
