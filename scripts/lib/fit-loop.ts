@@ -508,6 +508,8 @@ export type FitSummary = {
   mapV: string | null;
   /** (b) 重点（竹内さんの送信の読み解きと比べた段ごとの数・正解の読みが無い晩は欄なし＝測れない） */
   focusB?: Partial<Record<FitStep, FocusStepStats>> | null;
+  /** 駅×竹内さんの一手の表（P0→P1・#2107・P0 か P1 を回さない晩は null・欄の無い古い表は undefined） */
+  stationTable?: StationTable | null;
 };
 export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string; at: string }): FitSummary {
   const steps = [...new Set(rows.map((r) => r.step))].sort((a, b) => STEP_ORDER[a] - STEP_ORDER[b]);
@@ -537,10 +539,113 @@ export function summarizeFit(rows: ReadonlyArray<FitRow>, meta: { night: string;
     informative: [...sc.entries()].sort((a, b) => b[1].turns - a[1].turns).map(([scene, v]) => ({ scene, ...v })),
     calls: rows.length, usd: Math.round(rows.reduce((s, r) => s + (r.usd || 0), 0) * 10000) / 10000, usage,
     mapV: oneMapVersionOf(rows.map((r) => r.mapV)),
+    stationTable: stationActTableOf(rows, "P0", "P1"),
   };
 }
+// ─── 駅×竹内さんの一手の表（台帳 #2107・柱4）────────────────────────────────────────
+// 2026-12-30 作業員W2（統括役 12/30 7時台「その後は #2107（fit の駅×一手の表）に進んでください」・理解の書面 SP r2107/shomen-2107-1230.txt）:
+//   形（①）: summarizeFit の中で作る＝--run と --summarize の両方の後に必ず出る（係の鎖の手は足さない）。地図の塊（P1）の直しが効いた駅と下げた駅をすぐ分ける。
+//   前提（②）: 当てはめる組（fit）で、比べる2つの段（既定 P0→P1＝地図の位置の塊の効き）がどちらも ok の番だけ（scratch の fit-station.cjs と同じ数え）。
+//     粒は道・ボタン・返信の型の1つ目。P0 か P1 を回さない晩は null（欠けではない）。正解の駅が無い番は「（駅なし）」。会話の id と文は出さない（数と札だけ）。
+//     下げた駅＝○→✕ が ✕→○ より多い粒のある駅（粒ごと・n を付ける＝少ない番の揺れは読む人が見る）・効いた駅＝逆。駅×一手の升でも同じ印を出す（駅では差し引き 0 でも一手で下げた所を見落とさない）。
+//   入れ物（③）: FitSummary.stationTable（省いてよい＝古い summary.json はそのまま）・晩の1行の st（小さい形・流れの点検 fit_loop_nightly が欠けを赤にする）・印字の行 stationTableLinesOf。
+export const STATION_TABLE_VERSION = "st-v1";
+export const STATION_TABLE_GRAINS = ["path", "button", "kind"] as const;
+export type StationGrain = (typeof STATION_TABLE_GRAINS)[number];
+export const STATION_GRAIN_JA: Readonly<Record<StationGrain, string>> = { path: "道", button: "ボタン", kind: "型" };
+export const NO_STATION = "（駅なし）";
+/** a・b＝比べる2つの段で1つ目に当たった番の数・up＝✕→○・down＝○→✕・n＝その粒を数えた番 */
+export type StationGrainCell = { n: number; a: number; b: number; up: number; down: number };
+/** act が null の行はその駅の全部 */
+export type StationActCell = { station: string; act: string | null; n: number; grains: Record<StationGrain, StationGrainCell> };
+export type StationMove = { station: string; act: string | null; grain: StationGrain; net: number; up: number; down: number; n: number };
+export type StationTable = {
+  v: string; a: FitStep; b: FitStep;
+  /** 組がそろった番（当てはめる組・2つの段がどちらも ok） */
+  pairs: number;
+  /** 駅ごと（番の多い順） */
+  stations: StationActCell[];
+  /** 駅×竹内さんの一手（駅の並びの中で一手の番の多い順） */
+  cells: StationActCell[];
+  /** 下げた駅・効いた駅（駅の並び→粒の順）と、駅×一手の升の同じ印 */
+  down: StationMove[]; up: StationMove[]; downCells: StationMove[]; upCells: StationMove[];
+};
+const stationGrainCells = (): Record<StationGrain, StationGrainCell> => ({ path: { n: 0, a: 0, b: 0, up: 0, down: 0 }, button: { n: 0, a: 0, b: 0, up: 0, down: 0 }, kind: { n: 0, a: 0, b: 0, up: 0, down: 0 } });
+function stationMovesOf(cs: ReadonlyArray<StationActCell>): { down: StationMove[]; up: StationMove[] } {
+  const down: StationMove[] = [], up: StationMove[] = [];
+  for (const c of cs) for (const g of STATION_TABLE_GRAINS) {
+    const x = c.grains[g], net = x.up - x.down;
+    const m: StationMove = { station: c.station, act: c.act, grain: g, net, up: x.up, down: x.down, n: x.n };
+    if (net < 0) down.push(m); else if (net > 0) up.push(m);
+  }
+  return { down, up };
+}
+/** 2つの段の駅×竹内さんの一手の表（当てはめる組に a か b の段の行が無い晩・a と b が同じ時は null） */
+export function stationActTableOf(rows: ReadonlyArray<FitRow>, a: FitStep = "P0", b: FitStep = "P1"): StationTable | null {
+  if (a === b) return null;
+  const fit = rows.filter((r) => r.group === "fit" && (r.step === a || r.step === b));
+  if (!fit.some((r) => r.step === a) || !fit.some((r) => r.step === b)) return null;
+  const okRow = (r: FitRow | undefined): r is FitRow => !!r && r.ok && !!r.score;
+  const by = new Map<string, Partial<Record<FitStep, FitRow>>>();
+  // 同じ番・同じ段の行が2つある時（晩の続き）は ok の行を先に取る
+  for (const r of fit) { const k = turnKeyOf(r); const m = by.get(k) ?? {}; if (!okRow(m[r.step])) m[r.step] = r; by.set(k, m); }
+  const st = new Map<string, { all: StationActCell; acts: Map<string, StationActCell> }>();
+  let pairs = 0;
+  for (const m of by.values()) {
+    const x = m[a], y = m[b];
+    if (!okRow(x) || !okRow(y)) continue;
+    pairs++;
+    const station = x.truth.station || NO_STATION, act = x.truth.act || "?";
+    const s = st.get(station) ?? { all: { station, act: null, n: 0, grains: stationGrainCells() }, acts: new Map<string, StationActCell>() };
+    st.set(station, s);
+    const c = s.acts.get(act) ?? { station, act, n: 0, grains: stationGrainCells() };
+    s.acts.set(act, c);
+    for (const cell of [s.all, c]) {
+      cell.n++;
+      for (const g of STATION_TABLE_GRAINS) {
+        const ra = x.score!.rank[g], rb = y.score!.rank[g];
+        if (ra === "na" || rb === "na") continue;
+        const ha = ra === 1, hb = rb === 1, gc = cell.grains[g];
+        gc.n++; if (ha) gc.a++; if (hb) gc.b++; if (!ha && hb) gc.up++; if (ha && !hb) gc.down++;
+      }
+    }
+  }
+  const order = [...st.values()].sort((p, q) => q.all.n - p.all.n || (p.all.station < q.all.station ? -1 : p.all.station > q.all.station ? 1 : 0));
+  const stations = order.map((s) => s.all);
+  const cells = order.flatMap((s) => [...s.acts.values()].sort((p, q) => q.n - p.n || (String(p.act) < String(q.act) ? -1 : String(p.act) > String(q.act) ? 1 : 0)));
+  const sm = stationMovesOf(stations), cm = stationMovesOf(cells);
+  return { v: STATION_TABLE_VERSION, a, b, pairs, stations, cells, down: sm.down, up: sm.up, downCells: cm.down, upCells: cm.up };
+}
+/** 印字の行（数と駅・一手の札だけ・会話の id は出さない）。undefined＝欄の無い古い表・null＝P0 か P1 を回していない晩 */
+export function stationTableLinesOf(t: StationTable | null | undefined, o: { maxActs?: number } = {}): string[] {
+  if (t === undefined) return ["  ■ 駅×竹内さんの一手の表（#2107）: この表に欄が無い（古い版で作った表＝--summarize で作り直す）"];
+  if (t === null) return ["  ■ 駅×竹内さんの一手の表（#2107）: P0 と P1 の両方を回していない晩＝表なし（欠けではない）"];
+  const G = STATION_GRAIN_JA;
+  const cellText = (c: StationActCell) => STATION_TABLE_GRAINS.map((g) => { const x = c.grains[g]; return `${G[g]} ${x.a}→${x.b}/${x.n}（✕→○ ${x.up}・○→✕ ${x.down}）`; }).join("｜");
+  const mv = (xs: ReadonlyArray<StationMove>) => xs.map((m) => `${m.station}${m.act ? `×${m.act}` : ""} の${G[m.grain]}（✕→○ ${m.up}・○→✕ ${m.down}・${m.n}番）`).join("・") || "なし";
+  const L = [
+    `  ■ 駅×竹内さんの一手（#2107・${t.a}→${t.b}・当てはめる組・組がそろった番 ${t.pairs}・1つ目の当たり）: 下げた駅 ${mv(t.down)}｜効いた駅 ${mv(t.up)}`,
+    `     駅×一手の升で下げた所 ${mv(t.downCells)}｜効いた所 ${mv(t.upCells)}`,
+  ];
+  const maxActs = Math.max(1, o.maxActs ?? 4);
+  for (const s of t.stations) {
+    L.push(`     ${s.station} ${s.n}番: ${cellText(s)}`);
+    const acts = t.cells.filter((c) => c.station === s.station);
+    for (const c of acts.slice(0, maxActs)) L.push(`       ${c.act} ${c.n}番: ${cellText(c)}`);
+    if (acts.length > maxActs) L.push(`       ほか ${acts.length - maxActs} の一手（${acts.slice(maxActs).reduce((x, c) => x + c.n, 0)}番）`);
+  }
+  return L;
+}
+
 /** 晩ごとの1行（runs.jsonl・流れの点検が読む） */
-export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null; focus1?: number | null }>>; mapV?: string | null };
+export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null; focus1?: number | null }>>; mapV?: string | null; st?: FitRunStation | null };
+/** 晩の1行の駅×一手の表（#2107・小さい形: 下げた駅と効いた駅は「駅|粒」・升は「駅|一手|粒」）。null＝P0 か P1 を回さない晩・欄が無い＝古い版のコードの晩 */
+export type FitRunStation = { v: string; a: FitStep; b: FitStep; pairs: number; stations: number; down: string[]; up: string[]; downCells: string[]; upCells: string[] };
+export function runStationOf(t: StationTable | null | undefined): FitRunStation | null {
+  if (!t) return null;
+  const id = (m: StationMove) => (m.act ? `${m.station}|${m.act}|${m.grain}` : `${m.station}|${m.grain}`);
+  return { v: t.v, a: t.a, b: t.b, pairs: t.pairs, stations: t.stations.length, down: t.down.map(id), up: t.up.map(id), downCells: t.downCells.map(id), upCells: t.upCells.map(id) };
+}
 export function runLineOf(s: FitSummary): FitRunLine {
   const fit = s.groups.fit;
   const head: FitRunLine["head"] = {};
@@ -550,7 +655,7 @@ export function runLineOf(s: FitSummary): FitRunLine {
     if (x) head[st] = { kind1: x.hit.kind.at[0], kind3: x.hit.kind.at[2], button1: x.hit.button.at[0], bp1: x.hit.button_picker.at[0], path1: x.hit.path.at[0], ...(fb ? { focus1: fb.lead1 } : {}) };
   }
   const parseFail = Object.values(fit?.byStep ?? {}).reduce((t, x) => t + (x?.parseFail ?? 0), 0);
-  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null };
+  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null, st: runStationOf(s.stationTable) };
 }
 
 // 流れの点検の行（fit_loop_nightly）の判定は scripts/lib/fit-loop-files.ts（流れの点検がこの台本の部品を全部読み込まないように・型だけをここから読む）

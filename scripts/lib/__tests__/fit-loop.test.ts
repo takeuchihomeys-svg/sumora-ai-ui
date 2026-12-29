@@ -8,6 +8,7 @@ import {
   AIX_KEYS, DEFAULT_NIGHT_STEPS, FIT_GRAINS, REPLY_KINDS, blocksOfStep, casesBlockOf, convHash, dictBlockOf, eligibleForFit, estimateRunUsd, fitGrainValue, fitNightKeyOf, fitNightOk,
   fitSetOf, flowLinesOf, flowTextOf, groupOfConv, mapBlockOf, materialsBlockOf, nowLineOf, parseFitAnswer, parseSteps, pickerValueOf, pickerValuesOf, runLineOf, scoreFit, stepStatsOf, summarizeFit,
   systemPromptOf, turnKeyOf, userMessageOf,
+  NO_STATION, STATION_TABLE_VERSION, runStationOf, stationActTableOf, stationTableLinesOf,
   type FitRow, type FitTruth, type FitTurnIn, type FlowItem,
 } from "../fit-loop";
 import { fitLoopFacts, fitLoopVerdict, FIT_LOOP_STALE_HOURS } from "../fit-loop-files";
@@ -219,6 +220,102 @@ t("表: 段ごとの当たり（粒×1〜3つ目）・Brier と A0／A1 比の�
   assert.equal(inf.differ, 1, "見積の番は P0 で外れ P2 で当たった＝段で変わった");
   const line = runLineOf(s);
   assert.equal(line.turns, 3); assert.equal(line.parseFail, 1); assert.equal(line.head.P2!.kind1, 100);
+});
+// 2026-12-30 作業員W2（台帳 #2107・柱4）: 駅×竹内さんの一手の表（P0→P1・当てはめる組・組がそろった番だけ・粒は道・ボタン・型の1つ目・会話の id は出さない）
+const sr = (conv: string, step: FitRow["step"], act: string, station: string | null, h: [boolean, boolean, boolean], o: Partial<FitRow> = {}): FitRow => ({
+  v: "fit-v1", sys: "sys-v1", night: "2026-12-29", group: "fit", conv, n: 1, at: "2026-12-01T00:00:00.000Z", step, blocks: [], model: "m", ok: true, err: null, ms: 1,
+  usage: { in: 1, cached: 0, out: 1, reasoning: 0 }, usd: 0.001, ans: null, truth: { act, picker: null, aim: [], scene: null, station },
+  score: { rank: { path: h[0] ? 1 : 2, button: h[1] ? 1 : null, button_picker: "na", kind: h[2] ? 1 : 3, meaning: null }, miss: null, brier: {}, stationAgree: null },
+  ...o,
+});
+const Y = true, N = false;
+const stRows: FitRow[] = [
+  sr("conv-aaaa1111", "P0", "reply:promise", "proposing", [Y, Y, N]), sr("conv-aaaa1111", "P1", "reply:promise", "proposing", [Y, Y, Y]),
+  sr("conv-aaaa1111", "P2", "reply:promise", "proposing", [N, N, N]),
+  sr("conv-bbbb2222", "P0", "aix:estimate_sheet", "proposing", [Y, N, Y]), sr("conv-bbbb2222", "P1", "aix:estimate_sheet", "proposing", [Y, Y, N]),
+  sr("conv-iiii9999", "P0", "reply:promise", "proposing", [N, N, N]), sr("conv-iiii9999", "P1", "reply:promise", "proposing", [N, N, N]),
+  sr("conv-cccc3333", "P0", "reply:promise", "pickup", [Y, Y, Y]), sr("conv-cccc3333", "P1", "reply:promise", "pickup", [N, N, N]),
+  sr("conv-hhhh8888", "P0", "reply:promise", "pickup", [Y, Y, Y]), sr("conv-hhhh8888", "P1", "reply:promise", "pickup", [Y, Y, Y]),
+  { ...sr("conv-hhhh8888", "P1", "reply:promise", "pickup", [N, N, N]), ok: false, err: "parse", score: null }, // 同じ番・同じ段の2つ目（晩の続き）＝ok の行を残す
+  sr("conv-gggg7777", "P0", "reply:wait", null, [N, N, N]), sr("conv-gggg7777", "P1", "reply:wait", null, [Y, N, N]),
+  // 数えない番: P1 が読めない・P1 が無い・取っておいた組
+  sr("conv-dddd4444", "P0", "reply:answer", "pickup", [Y, Y, Y]), { ...sr("conv-dddd4444", "P1", "reply:answer", "pickup", [N, N, N]), ok: false, err: "parse", score: null },
+  sr("conv-eeee5555", "P0", "reply:answer", "hearing", [Y, Y, Y]),
+  sr("conv-ffff6666", "P0", "reply:answer", "proposing", [Y, Y, Y], { group: "hold" }), sr("conv-ffff6666", "P1", "reply:answer", "proposing", [N, N, N], { group: "hold" }),
+];
+const gc = (n: number, a: number, b: number, up: number, down: number) => ({ n, a, b, up, down });
+t("#2107 駅×一手の表: 組がそろった番だけ（当てはめる組・P0 と P1 がどちらも ok・P2 と取っておいた組は外）・駅は番の多い順・粒ごとに 1つ目の当たりの前→後と ✕→○／○→✕・下げた駅と効いた駅・升の同じ印", () => {
+  const tb = stationActTableOf(stRows)!;
+  assert.equal(tb.v, STATION_TABLE_VERSION); assert.equal(tb.a, "P0"); assert.equal(tb.b, "P1");
+  assert.equal(tb.pairs, 6, "読めない P1・P1 の無い番・取っておいた組は数えない");
+  assert.deepEqual(tb.stations.map((s) => [s.station, s.n]), [["proposing", 3], ["pickup", 2], [NO_STATION, 1]]);
+  assert.deepEqual(tb.stations[0].grains, { path: gc(3, 2, 2, 0, 0), button: gc(3, 1, 2, 1, 0), kind: gc(3, 1, 1, 1, 1) }, "駅では差し引き 0 の型も ✕→○ と ○→✕ を残す");
+  assert.deepEqual(tb.stations[1].grains, { path: gc(2, 2, 1, 0, 1), button: gc(2, 2, 1, 0, 1), kind: gc(2, 2, 1, 0, 1) }, "同じ番の P1 の2つ目（読めない）は ok の行を残す");
+  assert.deepEqual(tb.stations[2].grains, { path: gc(1, 0, 1, 1, 0), button: gc(1, 0, 0, 0, 0), kind: gc(1, 0, 0, 0, 0) });
+  assert.deepEqual(tb.cells.map((c) => [c.station, c.act, c.n]), [["proposing", "reply:promise", 2], ["proposing", "aix:estimate_sheet", 1], ["pickup", "reply:promise", 2], [NO_STATION, "reply:wait", 1]]);
+  assert.deepEqual(tb.cells[0].grains.kind, gc(2, 0, 1, 1, 0));
+  assert.deepEqual(tb.cells[1].grains, { path: gc(1, 1, 1, 0, 0), button: gc(1, 0, 1, 1, 0), kind: gc(1, 1, 0, 0, 1) });
+  const ids = (xs: ReadonlyArray<{ station: string; act: string | null; grain: string; net: number }>) => xs.map((m) => `${m.station}|${m.act ?? "-"}|${m.grain}|${m.net}`);
+  assert.deepEqual(ids(tb.down), ["pickup|-|path|-1", "pickup|-|button|-1", "pickup|-|kind|-1"], "下げた駅＝○→✕ の多い粒（駅の並び→粒の順）");
+  assert.deepEqual(ids(tb.up), ["proposing|-|button|1", `${NO_STATION}|-|path|1`], "効いた駅（差し引き 0 の proposing の型はどちらにも入らない）");
+  assert.deepEqual(ids(tb.downCells), ["proposing|aix:estimate_sheet|kind|-1", "pickup|reply:promise|path|-1", "pickup|reply:promise|button|-1", "pickup|reply:promise|kind|-1"], "駅では差し引き 0 でも升で下げた所を見落とさない");
+  assert.deepEqual(ids(tb.upCells), ["proposing|reply:promise|kind|1", "proposing|aix:estimate_sheet|button|1", `${NO_STATION}|reply:wait|path|1`]);
+});
+t("#2107 駅×一手の表: P0 か P1 を回さない晩・同じ段どうしは null（欠けではない）・P1 が全部読めない晩は組 0 の表・取っておいた組だけの P1 は null", () => {
+  assert.equal(stationActTableOf(stRows.filter((r) => r.step !== "P1")), null);
+  assert.equal(stationActTableOf(stRows.filter((r) => r.step !== "P0")), null);
+  assert.equal(stationActTableOf(stRows, "P1", "P1"), null);
+  assert.equal(stationActTableOf(stRows.filter((r) => r.step !== "P1" || r.group === "hold")), null, "当てはめる組に P1 が無い");
+  const none = stationActTableOf(stRows.map((r) => (r.step === "P1" ? { ...r, ok: false, score: null } : r)))!;
+  assert.equal(none.pairs, 0); assert.deepEqual([none.stations, none.cells, none.down, none.up, none.downCells, none.upCells], [[], [], [], [], [], []]);
+  const p2 = stationActTableOf(stRows, "P0", "P2")!;
+  assert.equal(p2.pairs, 1, "比べる段は引数で選べる（P0→P2 は conv-aaaa1111 だけ）"); assert.deepEqual(p2.stations[0].grains.path, gc(1, 1, 0, 0, 1));
+});
+t("#2107 表と晩の1行: summarizeFit が表を持つ（P1 の無い晩は null）・晩の1行の st は小さい形（駅|粒・駅|一手|粒）", () => {
+  const s = summarizeFit(stRows, { night: "2026-12-29", at: "2026-12-29T15:00:00.000Z" });
+  assert.deepEqual(s.stationTable, stationActTableOf(stRows));
+  assert.deepEqual(runLineOf(s).st, {
+    v: STATION_TABLE_VERSION, a: "P0", b: "P1", pairs: 6, stations: 3, down: ["pickup|path", "pickup|button", "pickup|kind"], up: ["proposing|button", `${NO_STATION}|path`],
+    downCells: ["proposing|aix:estimate_sheet|kind", "pickup|reply:promise|path", "pickup|reply:promise|button", "pickup|reply:promise|kind"],
+    upCells: ["proposing|reply:promise|kind", "proposing|aix:estimate_sheet|button", `${NO_STATION}|reply:wait|path`],
+  });
+  const s0 = summarizeFit(stRows.filter((r) => r.step !== "P1"), { night: "2026-12-29", at: "x" });
+  assert.equal(s0.stationTable, null); assert.equal(runLineOf(s0).st, null); assert.equal(runStationOf(undefined), null);
+});
+t("#2107 印字: 下げた駅・効いた駅・升の行・駅ごとの粒（前→後/n・✕→○・○→✕）・一手は上から maxActs まで・会話の id は出さない・無い時の文", () => {
+  const L = stationTableLinesOf(stationActTableOf(stRows), { maxActs: 1 });
+  assert.ok(L[0].includes("P0→P1") && L[0].includes("組がそろった番 6"), L[0]);
+  assert.ok(L[0].includes("下げた駅 pickup の道（✕→○ 0・○→✕ 1・2番）・pickup のボタン（✕→○ 0・○→✕ 1・2番）・pickup の型（✕→○ 0・○→✕ 1・2番）"), L[0]);
+  assert.ok(L[0].includes(`効いた駅 proposing のボタン（✕→○ 1・○→✕ 0・3番）・${NO_STATION} の道（✕→○ 1・○→✕ 0・1番）`), L[0]);
+  assert.ok(L[1].includes("升で下げた所 proposing×aix:estimate_sheet の型（✕→○ 0・○→✕ 1・1番）"), L[1]);
+  assert.ok(L.includes("     proposing 3番: 道 2→2/3（✕→○ 0・○→✕ 0）｜ボタン 1→2/3（✕→○ 1・○→✕ 0）｜型 1→1/3（✕→○ 1・○→✕ 1）"), L.join("\n"));
+  assert.ok(L.includes("       reply:promise 2番: 道 1→1/2（✕→○ 0・○→✕ 0）｜ボタン 1→1/2（✕→○ 0・○→✕ 0）｜型 0→1/2（✕→○ 1・○→✕ 0）"), L.join("\n"));
+  assert.ok(L.includes("       ほか 1 の一手（1番）"), "proposing の2つ目の一手は maxActs 1 で畳む");
+  assert.ok(!L.some((l) => l.includes("aix:estimate_sheet 1番:")), "maxActs 1 の時は2つ目の一手の行を出さない");
+  assert.ok(!L.some((l) => l.includes("conv-")), "会話の id を出さない");
+  assert.ok(stationTableLinesOf(null)[0].includes("表なし（欠けではない）"));
+  assert.ok(stationTableLinesOf(undefined)[0].includes("欄が無い"));
+  const src = readFileSync(join(__dirname, "..", "..", "fit-loop.ts"), "utf8");
+  assert.ok(/\n\s+for \(const l of stationTableLinesOf\(s\.stationTable\)\) L\.push\(l\);/.test(src), "printSummary（--run と --summarize の両方）が表を出す");
+});
+t("#2107 流れの点検 fit_loop_nightly: P0 と P1 を回した晩なのに表（st）が無い＝赤・表がある晩は1行の終わりに数・P1 を回さない晩は今までの1行・古さの赤が先", () => {
+  const NOW = Date.parse("2026-12-30T03:00:00Z");
+  const base = runLineOf(summarizeFit(stRows, { night: "2026-12-29", at: new Date(NOW - 5 * H).toISOString() }));
+  const last = { ...base, turns: 60, calls: 120, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 }, P1: { kind1: 38, kind3: 70, button1: 58, bp1: 22, path1: 75 } } };
+  const ok = fitLoopVerdict({ last, runs: 1 }, NOW);
+  assert.equal(ok.state, "ok", ok.why);
+  assert.ok(ok.why.endsWith("・駅×一手の表 下げた駅 3（pickup|path・pickup|button・pickup|kind）・効いた駅 2・升で下げた 4"), ok.why);
+  const { st: _st, ...noSt } = last;
+  const miss = fitLoopVerdict({ last: noSt, runs: 1 }, NOW);
+  assert.equal(miss.state, "bad"); assert.ok(miss.why.startsWith("P0 と P1 を回した晩なのに駅×竹内さんの一手の表（#2107・st）が晩の1行に無い") && miss.why.endsWith("・駅×一手の表 欄なし"), miss.why);
+  const nul = fitLoopVerdict({ last: { ...last, st: null }, runs: 1 }, NOW);
+  assert.equal(nul.state, "ok"); assert.ok(nul.why.endsWith("・駅×一手の表 表なし"), nul.why);
+  const p4 = fitLoopVerdict({ last: { ...noSt, steps: ["P0", "P4"] as FitRow["step"][] }, runs: 1 }, NOW);
+  assert.equal(p4.state, "ok"); assert.ok(!p4.why.includes("駅×一手"), "P1 を回さない晩は表を待たない＝今までの1行のまま");
+  const stale = fitLoopVerdict({ last: { ...noSt, at: new Date(NOW - 40 * H).toISOString() }, runs: 1 }, NOW);
+  assert.equal(stale.state, "bad"); assert.ok(stale.why.startsWith("当てはめの輪が 40時間 回っていない"), stale.why);
+  const weird = fitLoopVerdict({ last: { ...last, st: { down: "壊れた" } as unknown as typeof last.st }, runs: 1 }, NOW);
+  assert.equal(weird.state, "ok"); assert.ok(weird.why.endsWith("・駅×一手の表 下げた駅 0・効いた駅 0・升で下げた 0"), "欄の形が崩れていても投げない");
 });
 t("流れの点検の行: 読んでいない／まだ回っていない＝？・36時間より古い／番が少ない／読めない答えが多い＝赤・ほかは緑（一番良い段と P0 を出す）", () => {
   const NOW = Date.parse("2026-12-26T03:00:00Z");

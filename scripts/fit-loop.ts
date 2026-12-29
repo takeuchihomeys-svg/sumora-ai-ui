@@ -28,7 +28,7 @@ import type { Milestones } from "./lib/turn-outcomes";
 import { aimOfAct } from "./lib/full-record-turns";
 import {
   DEFAULT_NIGHT_STEPS, FIT_GRAINS, FIT_GRAIN_NOTE, FIT_LOOP_VERSION, FIT_STEPS, FIT_SYSTEM_VERSION, blocksOfStep, casesBlockOf, dictBlockOf, estimateRunUsd, fitNightKeyOf, fitNightOk,
-  fitSetOf, flowTextOf, groupOfConv, mapBlockOf, materialsBlockOf, nowLineOf, parseFitAnswer, parseSteps, pickerValueOf, runLineOf, scoreFit, summarizeFit, systemPromptOf, turnKeyOf, userMessageOf,
+  fitSetOf, flowTextOf, groupOfConv, mapBlockOf, materialsBlockOf, nowLineOf, parseFitAnswer, parseSteps, pickerValueOf, runLineOf, scoreFit, stationTableLinesOf, summarizeFit, systemPromptOf, turnKeyOf, userMessageOf,
   type FitRow, type FitSetEntry, type FitStep, type FitSummary, type FitTurnIn, type FitUsage, type FlowItem,
 } from "./lib/fit-loop";
 import { FIT_LOOP_DIR } from "./lib/fit-loop-files";
@@ -221,6 +221,7 @@ function printSummary(s: FitSummary, L: string[]) {
       L.push(`     (d) AIX の番の意味ごと（ボタン1つ目・当たった時のピッカー）: ${x.byButton.slice(0, 8).map((b) => `${b.meaning} n${b.n} ${fmt(b.button1)}%・${fmt(b.pickerGivenButton)}%（n${b.pickerN}）`).join("｜") || "—"}`);
     }
   }
+  for (const l of stationTableLinesOf(s.stationTable)) L.push(l); // 2026-12-30 作業員W2（#2107）: 駅×竹内さんの一手の表（P0→P1）
   L.push(`  ② 試験のやり方の点検（場面ごと: 段で当たりが変わった番＝部品の効きが見える／どの段も上位3つに入らない番＝足りない物がある）: ${s.informative.map((x) => `${x.scene} ${x.turns}番（変わった ${x.differ}・全部外れ ${x.allMiss}）`).join("｜") || "—"}`);
   L.push(`  ${focusLineOf(s.focusB, s.steps)}`);
   for (const st of s.steps) { const fb = s.focusB?.[st]; if (fb?.pairs.length) L.push(`     ${st} の (b) の外れの組（竹内さんの一番先 → 予測）: ${fb.pairs.map((p) => `${p.gold}→${p.pred} ${p.n}`).join("・")}`); }
@@ -256,7 +257,7 @@ async function main() {
     const lines = readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as ReturnType<typeof runLineOf>]; } catch { return []; } });
     for (const g of groupByMapVersion(lines)) {
       L.push(`■ 地図の版 ${g.mapV}（${g.items.length}晩）`);
-      for (const x of g.items) L.push(`  ${x.night ?? "?"} ${x.turns ?? 0}番・${x.calls ?? 0}回 $${x.usd ?? 0}・${x.model ?? "?"}・返信の型の1つ目／3つ目まで: ${Object.entries(x.head ?? {}).map(([st, h]) => `${st} ${fmt(h?.kind1)}/${fmt(h?.kind3)}%`).join("・") || "—"}`);
+      for (const x of g.items) L.push(`  ${x.night ?? "?"} ${x.turns ?? 0}番・${x.calls ?? 0}回 $${x.usd ?? 0}・${x.model ?? "?"}・返信の型の1つ目／3つ目まで: ${Object.entries(x.head ?? {}).map(([st, h]) => `${st} ${fmt(h?.kind1)}/${fmt(h?.kind3)}%`).join("・") || "—"}・駅×一手の表（#2107）${x.st === undefined ? " 欄なし" : x.st === null ? " 表なし（P0 か P1 なし）" : ` 下げた駅 ${x.st.down.length}・効いた駅 ${x.st.up.length}・升で下げた ${x.st.downCells.length}`}`);
     }
     console.log(L.join("\n") || "（晩の1行が読めない）");
     return;
