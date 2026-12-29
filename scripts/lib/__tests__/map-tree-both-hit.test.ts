@@ -4,6 +4,9 @@
 //   W1 の map-tree-hit と同じ結び・判断・種類・4段目の鍵（同じ入力で W1 の関数と突き合わせる）／外れの段は1つ（判断→2段→種類→役目の順）／
 //   数えない理由（判断の id なし・組なし・道と組の食い違い・型なし・型に AIX なし）／同じ近さの行は W1 と同じ行を選ぶ／札ごと・節ごとの数と直す順／
 //   朝の行に会話 id と本文が出ない／入力を書き換えない／本番の道（ブレイン・下書き・判断の記録）はこのファイルを読まない＝材料と meta は1字も変わらない
+// 2026-12-29 作業員W2（台帳 #2030）: 同じ番でブレインと組の表を竹内さんの役目と並べる4つ（分かれ道＝重ならず足すと比べた番）／役目を数えた番だけ／
+//   表は竹内さんと比べる（ブレインとではない）／比べない理由（字なし・道が違う・読めない）／表の字は表の書く形（sendComboDigestWordOf）で作って読む
+//   （AIX の道の行の頭は役目の鍵・ほかの道は route＝表の行が変わったら止まる）／cmb（#2025 ③）と同じ線／@1 の数は1つも変わらない／朝の1行の形
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -14,10 +17,12 @@ import { MAP_TREE_TABLE_COLS, mapTreeRowsOf } from "../../map-tree-build";
 import { BOTH_HIT_PLAN_CHUNK, BOTH_HIT_PLAN_COLS, BOTH_HIT_TABLE_COLS, BOTH_HIT_WATCH_COLS, bothShapesOf, type BothTableRow } from "../../map-tree-both-hit";
 import type { WatchTurn } from "../reply-match-daily";
 import { MAP_TREE_BOTH, MAP_TREE_JOIN, MAP_TREE_V } from "../../../app/lib/map-tree-key";
-import { sendComboDigest, type SendCombo } from "../../../app/lib/send-combo-table";
+import { SEND_COMBO_ROWS, sendComboDigest, type SendCombo } from "../../../app/lib/send-combo-table";
+import { sendComboDigestWordOf } from "../../../app/lib/brain-decision-ledger";
 import {
   BOTH_HIT_RULE, BOTH_NO_ACT, BOTH_ROLES, BOTH_STAGES, bothHitLinesOf, bothHitOf, bothHitTurnsOf, bothNearestRowOf, bothPairOf, bothRoleKeyJa, bothRoleKeyOf,
   bothRolesOf, bothRowKeyOf, bothShapeOf, bothComboRoleKeyOf, type BothPlan, type BothWatch,
+  BOTH_COMBO_OFF_ROUTE, BOTH_TABLE_NO_ROW, BOTH_TABLE_SKIPS, BOTH_VS, bothComboTableOf, bothVsLineOf, bothVsOf, type BothHitTurn,
 } from "../map-tree-both-hit";
 
 let n = 0;
@@ -255,6 +260,99 @@ t("組の表の役目（digest.cmb）: 組の字を竹内さんの型と同じ�
   assert.deepEqual([one?.tk, one?.br, one?.role, one?.cmb], ["pre", "tpl", false, true], "表は竹内さんと比べる（ブレインの役目とではない）");
 });
 
+// ── 2026-12-29 作業員W2（#2030）: 同じ番でブレインと組の表を竹内さんの役目と並べる ────────────────
+t("組の表の字を読む（bothComboTableOf）: 役目の鍵は bothComboRoleKeyOf と同じ・行の番号・AIX の道に無い字・読めない字・字なし", () => {
+  assert.deepEqual(bothComboTableOf("rq|T11|fh#0"), { key: "pre", row: "0" });
+  assert.deepEqual(bothComboTableOf("ar|T10|r#2"), { key: "post", row: "2" });
+  assert.deepEqual(bothComboTableOf("a|-|-#11"), { key: "none", row: "11" }, "2桁の行");
+  assert.deepEqual(bothComboTableOf(" aa|-|rb#1 "), { key: "none", row: "1" }, "前後の空白は読む");
+  assert.deepEqual(bothComboTableOf("ar|T10|r"), { key: "post", row: null }, "行の番号が無い字");
+  for (const s of ["p2|-|-#8", "r|-|-#10", "rr|-|m#9", " p2|T7|u#7 "]) assert.equal(bothComboTableOf(s), "route", s);
+  for (const s of ["zz|T1|-", "rq", "RQ|T11|-", "|T1|-#3", 3, {}, true]) assert.equal(bothComboTableOf(s), "bad", String(s));
+  for (const s of [null, undefined, "", "   "]) assert.equal(bothComboTableOf(s), null, String(s));
+  for (const s of ["rq|T11|fh#0", "ar|-|-#6", "a|-|-#11", "aa|-|rb#1", "p2|-|-#8", "zz|T1|-", "", null, " rq|T11|fh#0 ", 3]) {
+    const r = bothComboTableOf(s);
+    assert.equal(r && typeof r === "object" ? r.key : null, bothComboRoleKeyOf(s), `役目の鍵は cmb の数と同じ関数 ${String(s)}`);
+  }
+});
+
+t("組の表の行から作った字で読む: AIX の道の行の頭は役目の鍵と行の番号・ほかの道の行の頭は route（表の行や書く形が変わったら止まる）", () => {
+  const routes = new Set<string>();
+  const offHeads = new Set<string>();
+  SEND_COMBO_ROWS.forEach((r, idx) => {
+    const digest = sendComboDigest({ combo: r.combo, order: r.order, gap: r.gap, why: r.why, purpose: r.purpose, missing: r.missing, keyPoint: r.keyPoint, count: r.count, row: idx }, null);
+    const word = sendComboDigestWordOf({ combo: r.combo, row: idx, digest, cues: { hearing: true } });
+    assert.ok(word, `行 ${idx} の字（brain-core が meta.send_combo に書く形）`);
+    const read = bothComboTableOf(word);
+    routes.add(r.route);
+    if (r.route === "aix") {
+      assert.ok(read && typeof read === "object", `AIX の道の行 ${idx}（${r.combo}）は役目の鍵`);
+      assert.equal(read.row, String(idx), `行 ${idx} の番号`);
+    } else {
+      assert.equal(read, "route", `${r.route} の道の行 ${idx}（${r.combo}）は route`);
+      offHeads.add(String(word).split("|")[0]);
+    }
+  });
+  assert.deepEqual([...routes].sort(), ["aix", "reply", "two_stage"]);
+  assert.deepEqual([...offHeads].sort(), [...BOTH_COMBO_OFF_ROUTE].sort(), "AIX の道に無い頭は表の AIX 以外の道の行の頭と同じ");
+});
+
+const vsPick = (u: BothHitTurn | undefined) => [u?.role, u?.tbl, u?.vs, u?.tblRow];
+t("同じ番の4つ: 役目を数えた番だけ・表は竹内さんと比べる・4つは重ならず足すと比べた番・cmb と同じ線・@1 の数は同じ", () => {
+  assert.deepEqual(vsPick(by("cvboth01")), [true, "diff", "table_miss", "6"], "ブレインは竹内さんと同じ tpl・表は AIX→返信（post）");
+  assert.deepEqual(vsPick(by("cvboth02")), [false, "diff", "both_miss", "0"], "竹内さん pre+tpl・ブレイン tpl・表 pre");
+  assert.deepEqual(vsPick(by("cvboth03")), [null, null, null, null], "判断が外れた番は表の字があっても並べない");
+  assert.deepEqual(vsPick(by("cvboth11")), [true, "route", null, null], "約束→後で AIX の字＝表を引いた時の道が最後の道と違う＝比べない");
+  assert.deepEqual(vsPick(by("cvboth12")), [true, "same", "both_hit", "6"]);
+  assert.deepEqual(vsPick(by("cvboth13")), [true, "none", null, null], "表の字が無い");
+  assert.deepEqual(vsPick(by("cvtie001")), [true, "none", null, null]);
+  for (const u of x.turns) {
+    if (u.role === null) assert.deepEqual([u.tbl, u.vs, u.tblRow], [null, null, null], "役目を数えない番は並べない");
+    else assert.ok(u.tbl !== null, "役目を数えた番は表の側が必ず1つ");
+    assert.equal(u.vs !== null, u.tbl === "same" || u.tbl === "diff", "4つに入るのは表が same／diff の番だけ");
+    assert.equal(u.cmb, u.tbl === "same" ? true : u.tbl === "diff" ? false : null, "cmb（#2025 ③）と同じ線");
+    if (u.vs) {
+      assert.equal(u.vs === "both_hit" || u.vs === "table_miss", u.role === true, "ブレインの側は role");
+      assert.equal(u.vs === "both_hit" || u.vs === "brain_miss", u.tbl === "same", "表の側は tbl");
+    }
+  }
+  const h = bothHitOf(x, { minN: 1 });
+  assert.deepEqual(h.all.vs, { both_hit: 1, brain_miss: 0, table_miss: 1, both_miss: 1 });
+  assert.deepEqual(h.all.vsSkip, { none: 2, route: 1, bad: 0 });
+  assert.deepEqual(h.all.tblRows, { "0": [1, 0], "6": [2, 1] });
+  const vsN = BOTH_VS.reduce((s, k) => s + h.all.vs[k], 0);
+  assert.equal(vsN, h.all.cmb[0], "4つを足すと cmb の番");
+  assert.equal(h.all.vs.both_hit + h.all.vs.brain_miss, h.all.cmb[1], "表が合った番は cmb の当たり");
+  assert.equal(vsN + BOTH_TABLE_SKIPS.reduce((s, k) => s + h.all.vsSkip[k], 0), h.all.role[0], "4つ＋比べない番＝役目を数えた番");
+  assert.equal(Object.values(h.all.tblRows).reduce((s, v) => s + v[0], 0), vsN, "表の行を足すと比べた番");
+  for (const k of BOTH_VS) assert.equal(Object.values(h.byAct).reduce((s, c) => s + c.vs[k], 0), h.all.vs[k], `札ごとを足すと全体 ${k}`);
+  assert.deepEqual([h.all.role, h.all.cmb, h.all.aat, h.all.hit, h.all.n], [[6, 5], [3, 1], [5, 1], 5, 9], "@1 の数は変わらない");
+  assert.deepEqual([bothVsOf(true, true), bothVsOf(false, true), bothVsOf(true, false), bothVsOf(false, false)], ["both_hit", "brain_miss", "table_miss", "both_miss"]);
+  // ブレインだけ外れ（表は竹内さんと同じ・ブレインは違う）・読めない字・行の番号の無い字
+  const r1 = [BOTH("cvcmb001")];
+  const s1 = new Map<string, string | null>([[bothRowKeyOf("cvcmb001", T(3)), "RA"]]);
+  const one = (cmb: string | null) => bothHitTurnsOf(r1, s1, [AIXW("cvcmb001", T(3), "estimate_sheet", "estimate_sheet", "same", "aix_same")], new Map<string, BothPlan>([["dec-cvcmb001", { tm: "single:A>T", cmb }]]), { nowMs: NOW });
+  assert.deepEqual(vsPick(one("rq|T11|fh#0").turns[0]), [false, "same", "brain_miss", "0"], "表は竹内さんと比べる（ブレインの役目とではない）");
+  assert.deepEqual(vsPick(one("zz|T1|-#3").turns[0]), [false, "bad", null, null], "読めない字は比べない");
+  assert.deepEqual(vsPick(one("ar|T10|r").turns[0]), [false, "diff", "both_miss", null], "行の番号が無い字");
+  assert.deepEqual(vsPick(one(null).turns[0]), [false, "none", null, null]);
+  assert.deepEqual(bothHitOf(one("ar|T10|r"), { minN: 1 }).all.tblRows, { [BOTH_TABLE_NO_ROW]: [1, 0] }, "番号の無い字は ? の置き場");
+  assert.deepEqual(bothHitOf(one("zz|T1|-#3"), { minN: 1 }).all.vsSkip, { none: 0, route: 0, bad: 1 });
+});
+
+t("同じ番の1行: 4つの割合と直す先・竹内さんと同じ役目（ブレイン・表）・比べない番・表の外れの多い行（数だけ・字は出さない）", () => {
+  const all = bothHitOf(x, { minN: 1 }).all;
+  assert.equal(bothVsLineOf(all), "- 同じ番でブレインと組の表（#2030・役目を数えた番で表の字がある番 3）: 両方合う 33.3%・ブレインだけ外れ 0%（直す先＝ブレインの組の判断）・表だけ外れ 33.3%（直す先＝組の表の行）・両方外れ 33.3%（直す先＝材料か場面の読み）・竹内さんと同じ役目 ブレイン 66.7%・表 33.3%・比べない 表の字なし 2・道が違う 1・読めない 0・表の外れの多い行 #0 外れ 1/1・#6 外れ 1/2");
+  // 表の字が1つも無い日（on の前）は割合を出さない
+  const empty = bothVsLineOf({ ...all, vs: { both_hit: 0, brain_miss: 0, table_miss: 0, both_miss: 0 }, vsSkip: { none: 6, route: 0, bad: 0 }, tblRows: {} });
+  assert.equal(empty, "- 同じ番でブレインと組の表（#2030・役目を数えた番で表の字がある番 0）: 両方合う —・ブレインだけ外れ —（直す先＝ブレインの組の判断）・表だけ外れ —（直す先＝組の表の行）・両方外れ —（直す先＝材料か場面の読み）・竹内さんと同じ役目 ブレイン —・表 —・比べない 表の字なし 6・道が違う 0・読めない 0・表の外れの多い行 —");
+  // 外れの多い順・同じ数は行の番号の数の順（字の順ではない）・番号の無い字は最後・外れ0の行は出さない・3つまで
+  const many = bothVsLineOf({ ...all, tblRows: { "11": [3, 0], "2": [3, 0], [BOTH_TABLE_NO_ROW]: [5, 2], "6": [9, 9], "0": [1, 0] } });
+  assert.ok(many.endsWith("表の外れの多い行 #2 外れ 3/3・#11 外れ 3/3・#? 外れ 3/5"), many);
+  const zero = bothVsLineOf({ ...all, tblRows: { "3": [2, 2], "5": [1, 0] } });
+  assert.ok(zero.endsWith("表の外れの多い行 #5 外れ 1/1"), `外れ0の行（表が全部合った行）は出さない ${zero}`);
+});
+
 t("入力を書き換えない", () => {
   assert.equal(JSON.stringify({ rows, watch, shapes: [...shapes], plans: [...plans] }), snapshot);
   bothHitOf(x);
@@ -299,7 +397,11 @@ t("朝の行に会話 id と本文が出ない・数が出る", () => {
   assert.ok(s.includes("AIX は後（2段） 1"));
   assert.ok(s.includes("組の表の役目が竹内さんと同じ（digest.cmb）33.3%（3）"), "組の表の役目の数（字は出さない）");
   assert.ok(!s.includes("rq|") && !s.includes("ar|"), "組の表の字そのものは出さない");
-  assert.equal(lines.length, 5);
+  // 2026-12-29 作業員W2（#2030）: 同じ番の1行を組の表の行の後・直す順の前に足した（6行）
+  assert.equal(lines.length, 6);
+  assert.ok(lines[0].includes("both-hit@2"), "版は @2（@1 の数は変わらない）");
+  assert.equal(lines[4], bothVsLineOf(bothHitOf(x, { minN: 1 }).all));
+  assert.ok(lines[5].startsWith("- 直す順"));
 });
 
 // ── 本番の道に入らない（材料・meta・判断の記録は1字も変わらない） ──────────────

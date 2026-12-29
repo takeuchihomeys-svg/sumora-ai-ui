@@ -27,13 +27,27 @@
 //   ④ 竹内さんの言葉の言い直し: 竹内さんが返信と AIX を組んだ番で、ブレインが同じ AIX を選び、返信の一言を竹内さんと同じ所（AIX の前・AIX の後のテンプレ・AIX の後の返信）に
 //      置けているかを枝ごとの数にし、外れの多い札（どの AIX と組んだか）から直す。
 //   当たりの線は W1 と同じ: AIX の種類が分からない番（aix_verdict が same でも other でもない）は種類の外れにしない（W1 の hit＝judge && kind !== false と同じ）。
+//
+// 2026-12-29 作業員W2（台帳 #2030・柱4 の子・統括役の順 #2055 → #2025/#2030・竹内さん 12/29 12時台「返信やAIXの組み合わせの判断の部分の組み込み等も強化細かくしていくように」KB d99c5a31）:
+//   同じ番で、ブレインの組（digest.tm）と組の表の組（digest.cmb）を竹内さんの役目と並べ、4つ（両方合う／ブレインだけ外れ／表だけ外れ／両方外れ）に分ける。
+//   理解の書面（CLAUDE.md 8）:
+//   ① 形: 分かれ道（役目を数えた番ごとに、4つのどれか1つか、比べない理由の1つ）。順に行う手ではない＝4つは重ならず、足すと比べた番になる。
+//   ② 前提: 入口は役目を数えた番（判断・この番に AIX・種類が通った番＝role が null でない番）だけ。ブレインの側は今の role（br と tk）をそのまま使う。
+//      表の側は digest.cmb の頭の役目を竹内さんの役目（tk）と比べる（ブレインの役目とではない）。例外（比べない・番ごとに1つ）:
+//      none＝表の字が無い（記録の無い日・古い判断）／route＝頭が AIX の道の行に無い字（p2・r・rr）＝表を引いた時の道（brain-core が send_combo を作る所は
+//      最後の道を決める所より前）が最後の道（AIX）と違う＝表の行の選びの外れではない（直す先は配線）／bad＝字が読めない（書く所の形が変わった）。
+//      表の AIX の道の行（SEND_COMBO_ROWS の route: "aix"）が持つ頭は rq・aa・ar・a だけ（試験が表の行から確かめる）。
+//   ③ 入れ物: 番に tbl（same／diff／none／route／bad）・vs（4つ）・tblRow（表の行の番号「#k」）を足し、札・節ごとの数に vs・vsSkip・tblRows を足す。
+//      今までの数（cmb・role ほか）は1つも変えない（cmb は tbl の same／diff から読む＝同じ値・試験が全部の番で突き合わせる）。朝の行は1行足す（x%（n）・字は出さない）。
+//      直す先: ブレインだけ外れ＝ブレインの組の判断（#189 の次の手）／表だけ外れ＝組の表の行（行の番号ごとの外れ）／両方外れ＝材料か場面の読み（外れの3つ）。
+//   ④ 言い直し: 竹内さんが返信と AIX を組んだ番で、ブレインと組の表のどちらが竹内さんと違う所に返信の一言を置いたかを同じ番で数え、違った側の正本を直す。
 import { MAP_TREE_HIT_LINK_MS, MAP_TREE_HIT_MIN_N, MAP_TREE_HIT_ORDER_MAX, mapTreeHitTurnsOf } from "./map-tree-hit";
 import type { MapTreeRow } from "./map-tree";
 import type { WatchTurn } from "./reply-match-daily";
 import { MAP_TREE_BOTH, MAP_TREE_JOIN, MAP_TREE_V } from "../../app/lib/map-tree-key";
 
-/** この数え方の版（役目の分け方を変えたら上げる） */
-export const BOTH_HIT_RULE = "both-hit@1";
+/** この数え方の版（役目の分け方か並べ方を変えたら上げる）。@2（12/29 #2030）＝同じ番でブレインと組の表を並べる4つを足した（@1 の数は1つも変わらない） */
+export const BOTH_HIT_RULE = "both-hit@2";
 
 /** 返信の一言の役目（AIX との位置）。two-message-plan の席（reply・aix_template）と同じ分け */
 export type BothRole = "pre" | "tpl" | "post";
@@ -107,6 +121,35 @@ export function bothComboRoleKeyOf(cmb: unknown): string | null {
   const shape = head ? BOTH_COMBO_SHAPE[head] : undefined;
   return shape ? bothRoleKeyOf(bothRolesOf(shape)) : null;
 }
+/** 組の表の字の頭（send-combo-table の SHORT）のうち、AIX の道の行（route: "aix"）に無い字（約束→後で AIX・返信だけ・返信2通）。試験が表の行から確かめる */
+export const BOTH_COMBO_OFF_ROUTE: readonly string[] = ["p2", "r", "rr"];
+/**
+ * 組の表の選び（digest.cmb）を読む（台帳 #2030・純関数）: 役目を持つ字は役目の鍵（bothComboRoleKeyOf と同じ）と表の行の番号（字の「#k」・無ければ null）／
+ * AIX の道の行に無い字（BOTH_COMBO_OFF_ROUTE）は "route"／読めない字は "bad"／字が無い（null・空）は null
+ */
+export function bothComboTableOf(cmb: unknown): { key: string; row: string | null } | "route" | "bad" | null {
+  if (cmb === null || cmb === undefined || (typeof cmb === "string" && !cmb.trim())) return null;
+  const s = typeof cmb === "string" ? cmb.trim() : "";
+  const key = bothComboRoleKeyOf(cmb);
+  if (key) return { key, row: /#(\d{1,2})$/.exec(s)?.[1] ?? null };
+  const head = /^([a-z0-9]{1,3})\|/.exec(s)?.[1];
+  return head && BOTH_COMBO_OFF_ROUTE.includes(head) ? "route" : "bad";
+}
+/** 同じ番の表の側（役目を数えた番だけ）: same／diff＝表の役目が竹内さんと同じ／違う・none／route／bad＝比べない（bothComboTableOf の3つ） */
+export type BothTable = "same" | "diff" | BothTableSkip;
+export type BothTableSkip = "none" | "route" | "bad";
+export const BOTH_TABLE_SKIPS: readonly BothTableSkip[] = ["none", "route", "bad"];
+export const BOTH_TABLE_SKIP_JA: Readonly<Record<BothTableSkip, string>> = { none: "表の字なし", route: "道が違う", bad: "読めない" };
+/** 同じ番の4つ（台帳 #2030 ②・表の側が same／diff の番だけ） */
+export type BothVs = "both_hit" | "brain_miss" | "table_miss" | "both_miss";
+export const BOTH_VS: readonly BothVs[] = ["both_hit", "brain_miss", "table_miss", "both_miss"];
+export const BOTH_VS_JA: Readonly<Record<BothVs, string>> = { both_hit: "両方合う", brain_miss: "ブレインだけ外れ", table_miss: "表だけ外れ", both_miss: "両方外れ" };
+/** 直す先（台帳 #2030 ③・両方合うは無し） */
+export const BOTH_VS_FIX: Readonly<Partial<Record<BothVs, string>>> = { brain_miss: "ブレインの組の判断", table_miss: "組の表の行", both_miss: "材料か場面の読み" };
+/** 4つに分ける（純関数）: ブレインの役目が竹内さんと同じか × 表の役目が竹内さんと同じか */
+export function bothVsOf(brainHit: boolean, tableHit: boolean): BothVs {
+  return brainHit ? (tableHit ? "both_hit" : "table_miss") : (tableHit ? "brain_miss" : "both_miss");
+}
 export type BothSkip = "no_decision" | "no_plan" | "plan_route_mismatch" | "no_shape" | "shape_no_aix";
 /** 外れの段（順に行う手の順: 判断 → この番に AIX を置いたか → 種類 → 役目） */
 export type BothStage = "judge" | "two_stage" | "kind" | "role";
@@ -134,6 +177,12 @@ export type BothHitTurn = {
   /** 組の表の役目（digest.cmb）が竹内さんの役目と同じ（役目を数えた番で、表の字が役目を持つ番だけ・ほかは null） */
   cmb: boolean | null;
   recent: boolean;
+  /** 同じ番の表の側（台帳 #2030・役目を数えた番だけ・ほかは null）。cmb は tbl が same／diff の番だけ（same＝true）＝cmb と同じ線 */
+  tbl: BothTable | null;
+  /** 同じ番の4つ（tbl が same／diff の番だけ・ほかは null） */
+  vs: BothVs | null;
+  /** 表の行の番号（digest.cmb の「#k」＝SEND_COMBO_ROWS の並び・tbl が same／diff で番号がある番だけ） */
+  tblRow: string | null;
 };
 export type BothHitLink = {
   /** W1 が数えた番（結べた・木の内・判定がある） */
@@ -201,11 +250,15 @@ export function bothHitTurnsOf(
     const key4 = t.keys[3] ?? null;
     const last = key4 ? key4.split(MAP_TREE_JOIN).pop() ?? null : null;
     const hasTpl = t.brain === "aix" && brShape.includes("T");
-    const comboRole = role !== null ? bothComboRoleKeyOf(plan?.cmb) : null;
+    // 2026-12-29 作業員W2（#2030）: 表の側は役目を数えた番だけ読み、竹内さんの役目（tk）と比べる。cmb（#2025 ③）は tbl の same／diff から読む（今までと同じ値）
+    const tread = role !== null ? bothComboTableOf(plan?.cmb) : undefined;
+    const tbl: BothTable | null = tread === undefined ? null : tread === null ? "none" : typeof tread === "string" ? tread : tread.key === tk ? "same" : "diff";
+    const compared = role !== null && (tbl === "same" || tbl === "diff");
     turns.push({
       act: last && last.startsWith(MAP_TREE_BOTH) ? last : null, key4,
       judge, kind: t.kind, tk, br, role, hit: stage === null, stage,
-      aat: hasTpl ? !!String(plan?.aat ?? "").trim() : null, cmb: comboRole === null ? null : comboRole === tk, recent: t.recent,
+      aat: hasTpl ? !!String(plan?.aat ?? "").trim() : null, cmb: tbl === "same" ? true : tbl === "diff" ? false : null, recent: t.recent,
+      tbl, vs: compared ? bothVsOf(role === true, tbl === "same") : null, tblRow: compared && tread && typeof tread === "object" ? tread.row : null,
     });
     link.measured++;
   }
@@ -214,13 +267,21 @@ export function bothHitTurnsOf(
 
 /** 札・節ごとの数（n＝数えた番・hit＝当たり・judge＝判断が合った・kind＝[種類の分かる番, 同じ]・role＝[役目を数えた番, 同じ]・stage＝外れの段・
  *  tk＝竹内さんの役目の組 → [番, 当たり]・pairs＝役目の外れの組（竹内さん→ブレイン）→ 番・aat＝[tpl の席, 名前あり]・
- *  cmb＝[役目を数えた番で組の表の字があった番, 表の役目が竹内さんと同じ]・recent＝28日の窓 [番, 当たり]） */
+ *  cmb＝[役目を数えた番で組の表の字があった番, 表の役目が竹内さんと同じ]・recent＝28日の窓 [番, 当たり]・
+ *  #2030: vs＝同じ番の4つの番の数（足すと cmb の番）・vsSkip＝役目を数えた番で表と比べない番（表の字なし・道が違う・読めない）・
+ *  tblRows＝表の行の番号 → [比べた番, 表の役目が竹内さんと同じ]（番号の無い字は "?"）） */
 export type BothHitCell = {
   n: number; hit: number; judge: number; kind: [number, number]; role: [number, number];
   stage: Record<BothStage, number>;
   tk: Record<string, [number, number]>; pairs: Record<string, number>; aat: [number, number]; cmb: [number, number]; recent: [number, number];
+  vs: Record<BothVs, number>; vsSkip: Record<BothTableSkip, number>; tblRows: Record<string, [number, number]>;
 };
-const newCell = (): BothHitCell => ({ n: 0, hit: 0, judge: 0, kind: [0, 0], role: [0, 0], stage: { judge: 0, two_stage: 0, kind: 0, role: 0 }, tk: {}, pairs: {}, aat: [0, 0], cmb: [0, 0], recent: [0, 0] });
+const newCell = (): BothHitCell => ({
+  n: 0, hit: 0, judge: 0, kind: [0, 0], role: [0, 0], stage: { judge: 0, two_stage: 0, kind: 0, role: 0 }, tk: {}, pairs: {}, aat: [0, 0], cmb: [0, 0], recent: [0, 0],
+  vs: { both_hit: 0, brain_miss: 0, table_miss: 0, both_miss: 0 }, vsSkip: { none: 0, route: 0, bad: 0 }, tblRows: {},
+});
+/** 表の行が無い字の置き場（#2030） */
+export const BOTH_TABLE_NO_ROW = "?";
 
 /** 役目の外れの組の札（竹内さん → ブレイン・読める名） */
 export function bothPairOf(t: Pick<BothHitTurn, "tk" | "br">): string {
@@ -239,6 +300,9 @@ function add(c: BothHitCell, t: BothHitTurn): void {
   if (t.aat !== null) { c.aat[0]++; if (t.aat) c.aat[1]++; }
   if (t.cmb !== null) { c.cmb[0]++; if (t.cmb) c.cmb[1]++; }
   if (t.recent) { c.recent[0]++; if (t.hit) c.recent[1]++; }
+  if (t.vs) c.vs[t.vs]++;
+  if (t.tbl === "none" || t.tbl === "route" || t.tbl === "bad") c.vsSkip[t.tbl]++;
+  if (t.vs) { const k = t.tblRow ?? BOTH_TABLE_NO_ROW; const r = c.tblRows[k] ?? (c.tblRows[k] = [0, 0]); r[0]++; if (t.tbl === "same") r[1]++; }
 }
 
 /** 4段目の鍵が無い番の札の置き場（W1 の木で一手が本人と確かめられない番） */
@@ -279,6 +343,19 @@ export function bothHitOf(x: { turns: readonly BothHitTurn[]; link: BothHitLink 
 
 const cellPct = (c: [number, number] | undefined): string => (c && c[0] ? `${pct(c[1], c[0])}%（${c[0]}）` : "—");
 const actJa = (a: string): string => (a.startsWith(MAP_TREE_BOTH) ? `返信＋AIX ${a.slice(MAP_TREE_BOTH.length)}` : a);
+/** 表の行の番号の並び（数の順・番号の無い字は最後） */
+const rowCmp = (p: string, q: string): number => (p === q ? 0 : p === BOTH_TABLE_NO_ROW ? 1 : q === BOTH_TABLE_NO_ROW ? -1 : Number(p) - Number(q));
+
+/** 同じ番でブレインと組の表を並べた1行（#2030・数だけ・表の字も会話 id も出さない） */
+export function bothVsLineOf(a: BothHitCell): string {
+  const n = BOTH_VS.reduce((s, k) => s + a.vs[k], 0);
+  const p = (x: number) => (n ? `${pct(x, n)}%` : "—");
+  const four = BOTH_VS.map((k) => `${BOTH_VS_JA[k]} ${p(a.vs[k])}${BOTH_VS_FIX[k] ? `（直す先＝${BOTH_VS_FIX[k]}）` : ""}`).join("・");
+  const skip = BOTH_TABLE_SKIPS.map((k) => `${BOTH_TABLE_SKIP_JA[k]} ${a.vsSkip[k]}`).join("・");
+  const rows = Object.entries(a.tblRows).map(([k, v]): [string, number, number] => [k, v[0] - v[1], v[0]]).filter((r) => r[1] > 0)
+    .sort((x, y) => y[1] - x[1] || rowCmp(x[0], y[0])).slice(0, 3).map(([k, m, c]) => `#${k} 外れ ${m}/${c}`).join("・");
+  return `- 同じ番でブレインと組の表（#2030・役目を数えた番で表の字がある番 ${n}）: ${four}・竹内さんと同じ役目 ブレイン ${p(a.vs.both_hit + a.vs.table_miss)}・表 ${p(a.vs.both_hit + a.vs.brain_miss)}・比べない ${skip}・表の外れの多い行 ${rows || "—"}`;
+}
 
 /** 朝の行・報告の行（数だけ・会話 id も本文も出さない） */
 export function bothHitLinesOf(h: BothHit): string[] {
@@ -292,6 +369,7 @@ export function bothHitLinesOf(h: BothHit): string[] {
     `- W1 の数えた番 ${l.counted}・そのうち返信＋AIX ${l.both}・数えない理由 ${Object.values(l.skipped).reduce((s, v) => s + (v ?? 0), 0)}（${sk || "—"}）・数えた番 ${l.measured}`,
     `- 当たり（AIX を選び・同じ AIX で・返信の一言の役目も同じ）${pct(a.hit, a.n) ?? "—"}%（${a.n}）・判断だけ ${pct(a.judge, a.n) ?? "—"}%・AIX の種類 ${cellPct(a.kind)}・役目 ${cellPct(a.role)}・外れの段 ${stg(a.stage)}・28日 ${cellPct(a.recent)}`,
     `- 竹内さんの組ごとの当たり: ${tks || "—"}・ブレインの tpl の席にテンプレの名前（digest.aat）${a.aat[0] ? `${a.aat[1]}/${a.aat[0]}` : "—"}・組の表の役目が竹内さんと同じ（digest.cmb）${cellPct(a.cmb)}`,
+    bothVsLineOf(a),
     `- 直す順（札ごと・数えた番 ${h.minN} 以上・外れの多い順）: ${ord || "—"}`,
   ];
 }
