@@ -155,18 +155,19 @@ export function plainSkipCount(acc: { why: Partial<Record<PlainSkipWhy, number>>
 /** frs の書き手のモデル（EXAM_WRITER_PROVIDER=openai の時の examWriterTarget と同じ決め方） */
 export const frsWriterModelOf = (env: EnvLike): string => (env.EXAM_WRITER_MODEL ?? "").trim() || OPENAI_DEFAULT_MODEL;
 export type PlainRoute = { ok: boolean; why: string[]; model: string | null };
-export function plainRouteCheck(env: EnvLike): PlainRoute {
+/** 2026-12-30 作業員W2（#2081 (d) の読み直しの道具 scripts/grasp-reread.ts も同じ守りを使う）: 名札を渡せる（既定は当たり前の返信の名札＝今までと同じ） */
+export function plainRouteCheck(env: EnvLike, action: string = PLAIN_REPLY_ACTION): PlainRoute {
   const why: string[] = [];
   const v = (k: string) => String(env[k] ?? "").trim();
   if (v("LLM_TEST_MODE") !== "deepseek-all") why.push(`LLM_TEST_MODE が deepseek-all でない（${v("LLM_TEST_MODE") || "空"}・setupLlmTest の試行錯誤の形で回す）`);
   if (v("LLM_TEST_FINAL_CLAUDE") && !/^(?:0|false|off|no)$/i.test(v("LLM_TEST_FINAL_CLAUDE"))) why.push("LLM_TEST_FINAL_CLAUDE が付いている（Claude は使わない）");
   if (v("LLM_TEST_ALLOW_CLAUDE")) why.push("LLM_TEST_ALLOW_CLAUDE が付いている（Claude は使わない）");
-  const route = readAltRoutes(env).get(PLAIN_REPLY_ACTION);
-  if (!route) why.push(`LLM_ALT_ROUTES に ${PLAIN_REPLY_ACTION}=openai が無い（無いと DeepSeek に回る）`);
+  const route = readAltRoutes(env).get(action);
+  if (!route) why.push(`LLM_ALT_ROUTES に ${action}=openai が無い（無いと DeepSeek に回る）`);
   else if (route.provider !== "openai") why.push(`振り分けの相手が OpenAI でない（${route.provider}）`);
   const cfg = readAltConfig(env);
-  const target = cfg ? targetConfigFor(cfg, PLAIN_REPLY_ACTION) : null;
-  if (!cfg || !shouldRouteAlt(cfg, PLAIN_REPLY_ACTION)) why.push("別クラウドの包みがこの名札を回さない（Claude に行く）");
+  const target = cfg ? targetConfigFor(cfg, action) : null;
+  if (!cfg || !shouldRouteAlt(cfg, action)) why.push("別クラウドの包みがこの名札を回さない（Claude に行く）");
   else if (!target || target.provider !== "openai") why.push(`この名札の送り先が OpenAI でない（${target?.provider ?? "なし"}）`);
   const model = target && target.provider === "openai" ? target.model : null;
   const want = frsWriterModelOf(env);
