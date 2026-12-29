@@ -71,6 +71,9 @@ const D = (...ns: number[]) => ns.map((n, i) => ({ day: `2026-12-${String(20 + i
   ok("台本: 行は count（head）で数える＝行を持ってこない", s.includes(`select(p.dayColumn, { count: "exact", head: true })`));
   ok("台本: 段は rollout.stageOf（表→env→名簿の既定）・env は switchEnvOf で抜いた物だけを渡す", /stageOf\(n, env, overrides, STAGED_SWITCHES\.find/.test(s) && /const env = switchEnvOf\(prodEnvAll, names\);/.test(s) && !/console\.log\([^)]*prodEnvAll/.test(s) && !/console\.log\([^)]*env\[/.test(s));
   ok("台本: DB に書くのは --write の quality_daily の upsert 1か所だけ", (s.match(/\.(?:insert|update|upsert|delete)\(/g) ?? []).length === 1 && /if \(has\("write"\)\)/.test(s) && /from\("quality_daily"\)\.upsert\(/.test(s));
+  // 2026-12-29 作業員W1（#1677 ③）: 流れの点検の switch_mark_place の行（scripts/lib/switch-mark-place-facts.ts の読み）が赤の訳に名前を出す・晩の鎖の台本の終わり方
+  ok("台本: --write の detail に赤のスイッチの名（redNames）と、無い置き場の数（noPlace.noneN）", /redNames: verdicts\.filter\(\(v\) => v\.red\)\.map\(\(v\) => v\.name\)/.test(s) && /noneN: np\.none\.length/.test(s));
+  ok("台本: 終わりは process.exitCode（晩の鎖・書いた後に process.exit で終わらない）", /main\(\)\.catch\(\(e\) => \{[^}]*process\.exitCode = 1; \}\);\s*$/.test(s.replace(/\r\n/g, "\n")) && !/\.then\(\s*\(\)\s*=>\s*process\.exit/.test(s));
 }
 
 console.log(`switch-mark-places: ${pass} ok / ${fail} ng`);

@@ -88,10 +88,12 @@ async function main() {
   if (has("write")) {
     const day = nightKeyOf(Date.now());
     const row = { day, metric: "switch_mark_place_red", scope: "all", value: L.red, n: verdicts.length, source: "scripts/audit-switch-mark-places.ts（#1677 ③）",
-      detail: { v: 1, days, detail, onCount: onNames.length, noPlace: { material: np.material.length, exempt: np.exempt.slice(0, 50), none: np.none.slice(0, 50), exemptN: np.exempt.length, noneN: np.none.length } } };
+      // 2026-12-29 作業員W1（#1677 ③）: redNames＝赤のスイッチの名（流れの点検の switch_mark_place の行が赤の訳に出す・読むのは scripts/lib/switch-mark-place-facts.ts）
+      detail: { v: 1, days, detail, onCount: onNames.length, redNames: verdicts.filter((v) => v.red).map((v) => v.name), noPlace: { material: np.material.length, exempt: np.exempt.slice(0, 50), none: np.none.slice(0, 50), exemptN: np.exempt.length, noneN: np.none.length } } };
     const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
     if (error) throw new Error(`quality_daily: ${error.message}`);
     console.log(`quality_daily に1行（${day}・switch_mark_place_red・scope all・赤 ${L.red}）`);
   }
 }
-if (process.argv[1]?.endsWith("audit-switch-mark-places.ts")) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+// 2026-12-29 作業員W1（#1677 ③・晩の鎖に入る・統括役 12/29「これからの台本の終わりは process.exitCode に」＝書いた後の 0xC0000409 を避ける）: 止まった時も exitCode で返す
+if (process.argv[1]?.endsWith("audit-switch-mark-places.ts")) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

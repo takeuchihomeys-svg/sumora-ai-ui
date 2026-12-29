@@ -121,6 +121,9 @@ export type FlowFacts = {
   headRules?: { heads: number; missing: Array<{ pillar: number; id: number }> } | null;
   /** 夜の決めの数えの、台帳の行の無い決めの数（quality_daily core:decision_floating の一番新しい日・#1881 ②④）。読めなければ null */
   decisionFloating?: { value: number; n: number | null; day: string } | null;
+  /** 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張りの一番新しい1行（quality_daily switch_mark_place_red・晩の鎖の scripts/audit-switch-mark-places.ts --write・
+   *  読みは scripts/lib/switch-mark-place-facts.ts）。行が無い・読めなければ null・読んでいなければ undefined */
+  switchMarkPlace?: SwitchMarkPlaceFact | null;
   /** 数待ち（期限の中）の閉じの数と、済みの線（12/26 16時）の前に根拠なしで閉じた数（#1838） */
   closedWaiting?: number | null;
   closedBeforeLine?: number | null;
@@ -786,6 +789,45 @@ export function examLoopVerdict(f: ExamLoopFact | null | undefined, nowMs: numbe
   if (!f.ok) return { state: "bad", why: `${f.line || "計画の点検が赤"}｜${tail}` };
   if (f.ledgerRead === false) return { state: "unknown", why: `台帳を読めなかった回（${jst}・済みの関所を確かめられない）｜${tail}` };
   return { state: "ok", why: `${f.line}｜${tail}` };
+}
+
+/**
+ * 2026-12-29 作業員W1（台帳 #1677 ③・統括役 12/29 9時台「両方にしてください」＝晩の鎖に1行＋流れの点検にその数を読む1行・書く人と読む人をそろえる）:
+ *   印の置き場の見張り（scripts/audit-switch-mark-places.ts --write・quality_daily switch_mark_place_red・day＝晩の鍵）の1行。
+ *   red＝段が pct/all なのに印の置き場（app/lib/switch-mark-places.ts）のどれかが2日続けて0のスイッチの数・n＝表のスイッチの数・
+ *   redNames＝赤のスイッチの名（detail.redNames）・noneN＝段が on なのに印の置き場も材料の印も無いスイッチの数（赤にしない・数だけ）
+ */
+export type SwitchMarkPlaceFact = { day: string; red: number; n: number | null; redNames: string[]; noneN: number | null };
+export const SWITCH_MARK_PLACE_METRIC = "switch_mark_place_red";
+/** 行がこの日数より古ければ止まった＝赤（晩の鍵の日の0時 JST から数える）。day は晩の鍵（nightKeyOf＝夕方の日付）なので、鍵 D の行は D の 22時〜D+1 の朝に書かれ、
+ *  次の鍵 D+1 は D+2 の朝までに書かれる。2日（decision_floating の線）だと、毎晩 0時から鎖がこの台本に届くまでの間に見回りが赤を出す。
+ *  2.5日＝D+2 の 12時 JST: 夜の間は赤にせず、1晩抜けたら次の昼の見回りで赤（朝の self-improve では quality-chain-health の NIGHT_JOBS が「昨夜書いていない」を先に出す） */
+export const SWITCH_MARK_PLACE_STALE_DAYS = 2.5;
+/** quality_daily の1行 → 事実（day・value が読めない形は null）。純関数 */
+export function switchMarkPlaceFactOf(row: unknown): SwitchMarkPlaceFact | null {
+  if (!row || typeof row !== "object") return null;
+  const r = row as { day?: unknown; value?: unknown; n?: unknown; detail?: unknown };
+  const day = typeof r.day === "string" ? r.day.slice(0, 10) : "";
+  const red = r.value == null || r.value === "" ? Number.NaN : Number(r.value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(red)) return null;
+  const d = (r.detail && typeof r.detail === "object" ? r.detail : {}) as { redNames?: unknown; noPlace?: { noneN?: unknown } | null };
+  const noneN = d.noPlace && typeof d.noPlace === "object" && d.noPlace.noneN != null && Number.isFinite(Number(d.noPlace.noneN)) ? Number(d.noPlace.noneN) : null;
+  return {
+    day, red,
+    n: r.n == null || !Number.isFinite(Number(r.n)) ? null : Number(r.n),
+    redNames: Array.isArray(d.redNames) ? d.redNames.filter((x): x is string => typeof x === "string") : [],
+    noneN,
+  };
+}
+/** 判定（純関数）: 行がまだ無い＝？（晩の鎖に入る前・次の晩待ち）・古い＝赤（止まった）・赤のスイッチが1本でも＝赤・0＝緑 */
+export function switchMarkPlaceVerdict(f: SwitchMarkPlaceFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "印の置き場の見張りの行を読んでいない" };
+  if (f === null) return { state: "unknown", why: `印の置き場の見張りの行（quality_daily ${SWITCH_MARK_PLACE_METRIC}）がまだ無い・読めない（晩の鎖に入る前は次の晩待ち）` };
+  const age = (nowMs - Date.parse(`${f.day}T00:00:00+09:00`)) / 86_400_000;
+  const none = f.noneN != null ? `・段が on で印の置き場も材料の印も無い ${f.noneN}本は数だけ` : "";
+  if (!(age <= SWITCH_MARK_PLACE_STALE_DAYS)) return { state: "bad", why: `印の置き場の見張りが ${f.day} の晩から止まっている（晩の鎖の audit-switch-mark-places --write）` };
+  if (f.red > 0) return { state: "bad", why: `段が on なのに印が2日続けて0のスイッチ ${f.red}本（${f.redNames.length ? f.redNames.join("・") : "名前は detail に無い"}・表の ${f.n ?? "?"}本のうち・${f.day} の晩${none}）` };
+  return { state: "ok", why: `印の置き場の表のスイッチ ${f.n ?? "?"}本に、段が on なのに印が2日続けて0の物は無い（${f.day} の晩${none}）` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -1999,6 +2041,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "素朴な基準を上回らない段: #1964 の指標の作り手（枝ごとの次の駅の分かれ方・申込に届く割合・止まりやすさを全部の記録から毎朝作り、数の足りる段まで戻す・芯の数え方は会話ごと除く）と #1966 ⓪-2 の形の比べ（細かい状態の形が2手先の見込みを悪くしていないか）",
     kb: ["b10cab56", "8fb3a5e7"],
     judge: (f) => mapFlowVerdict(f.backdata, "foresight"),
+  },
+  {
+    // 2026-12-29 作業員W1（台帳 #1677 ③・統括役 12/29 9時台「両方にしてください」＝晩の鎖に1行（audit-switch-mark-places --write で quality_daily に数を書く）＋
+    //   この表にその数を読む1行（書く人と読む人をそろえる・同じ sha に試験も））: 段が pct/all なのに印の置き場（app/lib/switch-mark-places.ts）の印が2日続けて0のスイッチを赤に。
+    //   12/10〜24 の PROVIDER_SHADOW（影は1日約72回動いたのに、影の費用と名札が0のまま 1,028回）を2日で見つける型。表に無い on のスイッチは赤にしない（数だけ）。
+    //   行がまだ無い朝（晩の鎖に入る前）は ？。置き場所: 地図の先読みの行の後・研究の型の行（配列の最後）の前（ほかの行の隣り合わせの試験を崩さない）
+    id: "switch_mark_place",
+    label: "段が on（pct/all）のスイッチの印が本番に出ている（印の置き場の表のスイッチで、印が2日続けて0の物が無い）",
+    must: `晩の鎖の scripts/audit-switch-mark-places.ts --write が quality_daily ${SWITCH_MARK_PLACE_METRIC} を${SWITCH_MARK_PLACE_STALE_DAYS}日以内に書いていて、値（段が on なのに印の置き場のどれかが2日続けて0のスイッチの数）が0`,
+    owner: "作業員W1",
+    next: "赤のスイッチは、印の置き場（app/lib/switch-mark-places.ts の表と列・llm_usage_logs の名札）を書く所が本番で動いているかを見る（12/25 の PROVIDER_SHADOW は影の費用の usd と :shadow の名札の書き忘れ）。直すか段を下げる。止まった時は晩の鎖の出力（audit-switch-mark-places の行）と台本の夜の門（JST 8〜22時は書かない）を見る",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 1677,
+    judge: (f) => switchMarkPlaceVerdict(f.switchMarkPlace, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

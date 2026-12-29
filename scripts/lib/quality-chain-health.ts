@@ -52,6 +52,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-28 作業員W2（#2002 (a)・統括役 12/28 13時台の OK「晩の json と quality_daily route:map_followup の1行」）: 地図の木の追客の枝（scripts/map-followup-build.ts --write・
   //   晩の鎖 exam-night-jobs の nightZeroCostSteps・W1 の map-tree-build の前）。12/28 の晩の束で入る＝最初に書く晩は 12/28 か 12/29 なので 12/29 の晩から数える（入った晩の次の朝に赤を出さない）
   { name: "地図の木の追客の枝", owner: "W2", re: /^route:map_followup$/, from: "2026-12-29" },
+  // 2026-12-29 作業員W1（#1677 ③・統括役 12/29 9時台「両方にしてください」）: 印の置き場の見張り（scripts/audit-switch-mark-places.ts --write・晩の鎖 exam-night-jobs の
+  //   nightZeroCostSteps・流れの点検の switch_mark_place の行が読む）。入る晩は統括役の合わせ（係の起動し直し）の後＝早くて 12/29 の晩なので 12/30 の晩から数える
+  { name: "印の置き場の見張り", owner: "W1", re: /^switch_mark_place_red$/, from: "2026-12-30" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);

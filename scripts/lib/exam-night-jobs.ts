@@ -195,6 +195,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   1日1行の上書き（値＝別々のファイルで逆の名前の数・detail.live＝うち本番の値で食い違う・名前と数だけで env の値は入れない）。LLM 0・DB は段の表の軽い読みと1行の書きだけ。
     //   台本の中の門で JST 22〜8時の外は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤
     { name: "同じ env を逆の既定で読む所の数え（quality_daily env_default:mismatch・#598）", args: ["scripts/audit-env-default-reads.ts", "--overrides", "--write"], timeoutMin: 5 },
+    // 2026-12-29 作業員W1（台帳 #1677 ③・統括役 12/29 9時台「両方にしてください」）: 段が pct/all なのに印の置き場（app/lib/switch-mark-places.ts）の印が
+    //   2日続けて0のスイッチの数を quality_daily switch_mark_place_red に1日1行の上書き（LLM 0・DB は段の表の読みと count（head）の数えと1行の書きだけ・お客様の文は読まない）。
+    //   読むのは流れの点検の switch_mark_place の行（scripts/lib/switch-mark-place-facts.ts）。台本の中の門で JST 8〜22時は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤
+    { name: "印の置き場の見張り（quality_daily switch_mark_place_red・#1677 ③）", args: ["scripts/audit-switch-mark-places.ts", "--write"], timeoutMin: 5 },
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },
