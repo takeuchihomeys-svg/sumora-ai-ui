@@ -1140,4 +1140,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "お客様の文が来てから返信の文を書くまでの流れを人の脳のように組むとは", gold: ["3b3bacfb"], from: "decision-1229" },
   { q: "返信の書き手にブレインの読みと地図の指標を渡すか", gold: ["3b3bacfb"], from: "decision-1229" },
   { q: "AIX-META を作るのはブレインが考えた後か前か", gold: ["3b3bacfb", "253a706b"], ho: true, from: "decision-1229" },
+  // 2026-12-29 18時台 統括役: 竹内さん「何通りかの道から一番選ぶんじゃなくて」「今の部分、4の部分とか合わせて5を、判断する」→ 5c06b451（b4b99aa9 を退役）
+  { q: "逆算の何通りかの道から申込に一番近い道を選べばよいか", gold: ["5c06b451"], from: "decision-1229" },
+  { q: "お客様に当てはまらない道をどう扱うか", gold: ["5c06b451"], from: "decision-1229" },
+  { q: "今の状況と地図の見通しを合わせて次の向きを判断する手は", gold: ["5c06b451", "3b3bacfb"], ho: true, from: "decision-1229" },
 ];
