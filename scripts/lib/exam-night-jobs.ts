@@ -82,9 +82,14 @@ export const BACKDATA_DAILY_MORNING_STEP: { name: string; args: string[]; timeou
  *  試験の OpenAI の止める線（試験と同じ毎時の控えの1行・null が2回続けば赤）・関所の数え（provider-auto.jsonl の数えた額・回の上限を記録と並べ、残りの内なのに止めた行を赤）を
  *  <exam-cache>/cost-watch/summary.json の1行に（朝の頁 self-improve が読む）。LLM 0・DB は窓の読み（created_at と route の索引）と quality_daily の1行だけ・書くのは cost-watch/ の2つのファイルだけ */
 export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "費用の記録の見張り（exam-cache/cost-watch/summary.json・朝の1行・#2037）", args: ["scripts/cost-record-watch.ts"], timeoutMin: 3 };
+/** 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)・統括役 12/29 22時台「判断書 digest.ar の substate が入る率を、駅ごとに朝の数え（#2081 の (a)）に足してください」）:
+ *  AIX-META の朝の数え（scripts/grasp-hit-daily.ts・v1＝判断書の細かい状態が入る率と駅か分かれ道と合う率・駅ごと・書き手ごと）。<exam-cache>/grasp-hit/summary.json に1行。
+ *  12/29 夜の下見: 14日の判断 584・入る 27.2%・合う 8.7%（従業員 23/238）。quality_daily の grasp:substate は統括役が数を見て OK の後に --write を足す（今は数えるだけ）。
+ *  LLM 0・DB は窓の読み（判断の id と digest->>ar 約600行・見張りの番の decision_id と書き手 約700行）だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1） */
+export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・exam-cache/grasp-hit/summary.json・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
