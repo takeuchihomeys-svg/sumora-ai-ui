@@ -1,13 +1,14 @@
 // 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)）: 判断書 digest.ar の細かい状態が入る率（駅ごと・書き手ごと）の純関数の試験
 // 実行: npx tsx scripts/lib/__tests__/digest-substate-rate.test.ts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   substateRateOf, substateRateLineOf, substateRateQualityRows, stationSubHomeOf, writerKindOf, DIGEST_SUB_SHAPE, WRITER_KINDS, DIGEST_SUBSTATE_VERSION,
-  SUBSTATE_PLACES_CHECK_IN, DIGEST_SUBSTATE_PLACES_METRIC, type SubRateIn,
+  SUBSTATE_PLACES_CHECK_IN, DIGEST_SUBSTATE_PLACES_METRIC, DIGEST_SUBSTATE_HOME_MISS_METRIC, ROUTE_BRANCH_ORDER, ROUTE_BRANCH_LATE, type SubRateIn,
 } from "../digest-substate-rate";
 import { substatePlacesCheckOf, substatePlacesRedOf, substateLeafPlacesOf, substatePlacesSummaryOf } from "../../../app/lib/substate-places";
 import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../../../app/lib/strategy-table";
-import { ROUTE_NODES, ROUTE_BRANCHES } from "../../../app/lib/apply-route-map";
+import { ROUTE_NODES, ROUTE_BRANCHES, resolveRouteBranch, type RouteBranchId, type ApplyRouteSignals } from "../../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT, SUBSTATE_TABLE_ONLY } from "../../../app/lib/apply-route-substate";
 import { MAIN_ROUTE } from "../../../app/lib/apply-route-map";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "../map-check";
@@ -148,7 +149,7 @@ const line = substateRateLineOf(r);
 ok("1行に判断の数・入る・合う・従業員・竹内さん・辞書に無い 🔴", line.includes("判断 7") && line.includes("入る 6") && line.includes("合う 3") && line.includes("従業員 2/4") && line.includes("竹内さん 0/1") && line.includes("🔴 辞書に無い状態 1"), line);
 ok("1行に会話 id・本文の欄が無い（数と駅の id だけ）", !/[0-9a-f]{8}-[0-9a-f]{4}/.test(line));
 const q = substateRateQualityRows(r, "2026-12-29");
-ok("行は all・employee・takeuchi と申込の後の別の行（n が 0 の書き手は出さない・申込の後の行は毎日出す）", q.map((x) => `${x.metric}/${x.scope}`).join(",") === "grasp:substate/all,grasp:substate/employee,grasp:substate/takeuchi,grasp:substate:out_of_map/all", q.map((x) => `${x.metric}/${x.scope}`));
+ok("行は all・employee・takeuchi と申込の後の別の行（n が 0 の書き手は出さない・申込の後の行は毎日出す）・v5 は家が分かれ道の状態がある日だけ後ろに1行", q.map((x) => `${x.metric}/${x.scope}`).join(",") === "grasp:substate/all,grasp:substate/employee,grasp:substate/takeuchi,grasp:substate:out_of_map/all" + (r.homeBranch.n > 0 ? ",grasp:substate:home_branch_miss/all" : ""), { rows: q.map((x) => `${x.metric}/${x.scope}`), hb: r.homeBranch.n });
 ok("申込の後が 0 の日の別の行は n 0・値 null", (() => { const x = q.find((y) => y.metric === "grasp:substate:out_of_map")!; return x.n === 0 && x.value === null; })());
 ok("all の値は合う率・n は判断", q[0].metric === "grasp:substate" && q[0].value === 42.9 && q[0].n === 7 && q[0].day === "2026-12-29");
 ok("どの行にも source（書いた台本）が付く", q.every((x) => x.source === "grasp-hit-daily"));
@@ -160,7 +161,7 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
 // ── v3 (d): 合わない判断のうち、駅か分かれ道がその状態の葉の入る所にある数（leafOnly・合う数には入れない）（#2081 ■3 の決め ②） ──
 {
   const lp = DIGEST_SUB_SHAPE.leafPlaces!;
-  ok("v4: 版は 4（12/30 #2081 ③ で葉の表が広がった・物差しの行を1つ足した）", DIGEST_SUBSTATE_VERSION === "digest-substate@4");
+  ok("v5: 版は 5（12/30 #2081 ③ の v4 の上に #2108 案3 で家が分かれ道の状態の行を足した）", DIGEST_SUBSTATE_VERSION === "digest-substate@5");
   ok("葉の入る所は正本の表から（strategy-table の状態→葉→駅と分かれ道・全部の状態に行）", !!lp && SUBSTATES.every((s) => (lp.get(s.id)?.size ?? 0) > 0) &&
     JSON.stringify([...lp.entries()].map(([k, v]) => [k, [...v].sort()])) === JSON.stringify([...substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).entries()].map(([k, v]) => [k, [...v].sort()])));
   const inMap = (x: string) => (MAIN_ROUTE as readonly string[]).includes(x) && !(x in MAP_NO_SUB_OK);
@@ -217,6 +218,97 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
   const unread: Array<[string, Record<string, unknown> | null]> = [["数でない", { match: 17, match_not_in_leaves: "4" }], ["欠け", { rows: 21, red: false }], ["n が無い", { match_not_in_leaves: 0 }], ["null", null]];
   for (const [name, pc] of unread) ok(`v4: 自己点検の数が読めない（${name}）時は行を出さない（推測で 0 にしない）`, !substateRateQualityRows(r4, "2026-12-30", 14, { placesCheck: pc }).some((x) => x.metric === DIGEST_SUBSTATE_PLACES_METRIC));
   ok("v4: 行を足しても DB の CHECK の scope に合う（同じ鍵の2行なし）", (() => { const b = qualityDailyRowProblems(q4); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
+}
+
+// ── v5（#2108 案3・統括役 12/30 8時台 OK）: 家が分かれ道の状態の 合う・強い分かれ道が先・合わない ──
+{
+  ok("v5: 物差しの名は grasp:substate:home_branch_miss（grasp:substate の頭の下）", DIGEST_SUBSTATE_HOME_MISS_METRIC === "grasp:substate:home_branch_miss");
+  const allBranches = Object.keys(ROUTE_BRANCHES).sort().join();
+  ok("v5: 強い順＋後から開く2つ＝分かれ道の全部（分かれ道を足したら止まる）", [...ROUTE_BRANCH_ORDER, ...ROUTE_BRANCH_LATE].sort().join() === allBranches, { order: ROUTE_BRANCH_ORDER, late: ROUTE_BRANCH_LATE });
+  ok("v5: 強い順に重なりなし・後から開く2つは強い順に入らない", new Set(ROUTE_BRANCH_ORDER).size === ROUTE_BRANCH_ORDER.length && !ROUTE_BRANCH_LATE.some((b) => ROUTE_BRANCH_ORDER.includes(b)));
+  // 並びの写しは resolveRouteBranch の本文（return の分かれ道の初めて出る順）と同じ＝発言の型どうし・文の網の分かれ道の並べ替えも止める（試験は repo の頭で回す）
+  const srcAr = readFileSync("app/lib/apply-route-map.ts", "utf8");
+  const fnAt = srcAr.indexOf("export function resolveRouteBranch(");
+  const fnEnd = srcAr.indexOf("\nexport function", fnAt + 10);
+  const seenOrder: string[] = [];
+  for (const m of srcAr.slice(fnAt, fnEnd < 0 ? undefined : fnEnd).matchAll(/branch: "([a-z_]+)"/g)) if (!seenOrder.includes(m[1])) seenOrder.push(m[1]);
+  ok("v5: 強い順の写しは resolveRouteBranch の本文の並びと同じ（並べ替え・分かれ道の足し・抜きで止まる）", fnAt >= 0 && seenOrder.join() === ROUTE_BRANCH_ORDER.join(), { seenOrder, order: ROUTE_BRANCH_ORDER });
+  // 並びは本物の resolveRouteBranch でも確かめる（2つの引き金を同時に入れて、強い順の先が勝つ）。発言の型どうしは同じ番に並ばない（型は1つ）ので組にしない
+  const NOW = Date.parse("2026-12-30T00:00:00Z");
+  const TRIG: Partial<Record<RouteBranchId, Partial<ApplyRouteSignals>>> = {
+    declined: { stage: "dropped" },
+    postponed: { routeType: "postpone_cancel" },
+    rank_waiting: { parallelSecond: true },
+    competing_estimate: { customerTurnText: "相見積もりで比べています" },
+    screening_concern: { sceneId: "S3_screening" },
+    negotiation: { routeType: "negotiation" },
+    brought_property: { routeType: "brought_property" },
+    condition_change: { routeType: "condition_feedback", ledger: { propertiesSentCount: 2 } as ApplyRouteSignals["ledger"] },
+    cannot_come_soon: { holdReason: "遠方のため" },
+    move_in_later: { farMoveIn: true },
+    considering: { routeType: "considering" },
+    new_arrival_wait: { searching: { active: true, reason: "watch_promised" } as ApplyRouteSignals["searching"] },
+    silent: { lastStaffAtIfStaffLast: new Date(NOW - 10 * 86_400_000).toISOString() },
+  };
+  const base: ApplyRouteSignals = { stage: "proposing", farMoveIn: false, nowMs: NOW, customerTurnText: "" };
+  const keys = Object.keys(TRIG) as RouteBranchId[];
+  for (const k of keys) {
+    const got = resolveRouteBranch({ ...base, ...TRIG[k] } as ApplyRouteSignals).branch;
+    ok(`v5: 引き金 ${k} だけなら ${k}（引き金の作りの確かめ）`, got === k, got);
+  }
+  let pairs = 0;
+  for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+    const a = keys[i], b = keys[j];
+    if (TRIG[a]!.routeType && TRIG[b]!.routeType) continue;
+    const want = ROUTE_BRANCH_ORDER.indexOf(a) < ROUTE_BRANCH_ORDER.indexOf(b) ? a : b;
+    const got = resolveRouteBranch({ ...base, ...TRIG[b], ...TRIG[a] } as ApplyRouteSignals).branch;
+    pairs++;
+    ok(`v5: ${a} と ${b} が同時なら強い順の先（${want}）`, got === want, got);
+  }
+  ok("v5: 並びを確かめた組が十分ある（13の引き金の組 78 から発言の型どうし 10 を除く）", pairs === 68, pairs);
+
+  // 数え方（fixtures の前提も確かめる: 家が分かれ道の状態と、家が駅の状態）
+  ok("v5: 前提 apply_screening_worry の家は screening_concern・brought_vacancy は brought_property・隣の駅に pickup", SUBSTATES.find((x) => x.id === "apply_screening_worry")?.at === "screening_concern" && SUBSTATES.find((x) => x.id === "brought_vacancy")?.at === "brought_property" && (SUBSTATE_ALSO_AT.brought_vacancy ?? []).includes("pickup"));
+  const nodeHome = SUBSTATES.find((x) => !(x.at in ROUTE_BRANCHES) && x.at in ROUTE_NODES && !SUBSTATE_TABLE_ONLY.has(x.id) && !(x.at in MAP_NO_SUB_OK))!;
+  const hbRows: SubRateIn[] = [
+    { ar: "proposing|screening_concern|apply_screening_worry|v1", writer: "employee" },
+    { ar: "interested|postponed|apply_screening_worry|v1", writer: "employee" },
+    { ar: "estimate|rank_offered|apply_screening_worry|v1", writer: "takeuchi" },
+    { ar: "proposing|move_in_later|apply_screening_worry|v1", writer: "employee" },
+    { ar: "hearing|-|apply_screening_worry|v1", writer: "unwatched" },
+    { ar: "pickup|-|brought_vacancy|v1", writer: "employee", alsoOn: true },
+    { ar: "pickup|-|brought_vacancy|v1", writer: "employee", alsoOn: false },
+    { ar: "applying|postponed|apply_screening_worry|v1", writer: "employee" },
+    { ar: `${nodeHome.at}|-|${nodeHome.id}|v1`, writer: "employee" },
+    { ar: "proposing|-|no_such_state|v1", writer: "employee" },
+    { ar: "-|considering|proposing_considering|v1", writer: "employee" },
+    { ar: "pickup|viewing_lapsed|brought_vacancy|v1", writer: "employee", alsoOn: true },
+    { ar: "estimate|viewing_lapsed|apply_screening_worry|v1", writer: "employee" },
+    { ar: "", writer: "employee" },
+  ];
+  const hr = substateRateOf(hbRows);
+  const h = hr.homeBranch;
+  ok("v5: 数える判断＝家が分かれ道の状態・地図の中・辞書にある（申込の後・家が駅の状態・辞書に無い・ar の無い判断は数えない）", h.n === 10, h);
+  ok("v5: 合う 4（家の分かれ道・隣の駅で段が on・駅なしの分かれ道だけ・後から開く分かれ道でも隣の駅）", h.match === 4, h);
+  ok("v5: 強い分かれ道が先 2（postponed・rank_offered は screening_concern より先）", h.stronger === 2, h);
+  ok("v5: 合わない 4（家より弱い move_in_later・分かれ道なし・隣の駅で段が off・後から開く viewing_lapsed は強い側にしない）", h.miss === 4, h);
+  ok("v5: 3つの和は n（強い分かれ道が先を合わないに混ぜない）", h.match + h.stronger + h.miss === h.n);
+  ok("v5: 割合（合わない 40%・強い分かれ道が先 20%）", h.missPct === 40 && h.strongerPct === 20, h);
+  ok("v5: 状態ごと（apply_screening_worry 6＝合う1・強い2・合わない3／brought_vacancy 3＝合う2・合わない1・多い順）",
+    JSON.stringify(h.bySub.apply_screening_worry) === JSON.stringify({ n: 6, match: 1, stronger: 2, miss: 3 }) && JSON.stringify(h.bySub.brought_vacancy) === JSON.stringify({ n: 3, match: 2, stronger: 0, miss: 1 }) && Object.keys(h.bySub)[0] === "apply_screening_worry", h.bySub);
+  ok("v5: 今までの数はそのまま（入る 12＝地図の中で札のある判断・合う 5＝家の分かれ道1・隣の駅2・家が駅1・駅なしの分かれ道1）", hr.total.withSub === 12 && hr.total.atMatch === 5, hr.total);
+  const rev = substateRateOf(hbRows, { ...DIGEST_SUB_SHAPE, branchOrder: [...ROUTE_BRANCH_ORDER].reverse() }).homeBranch;
+  ok("v5: 強い順を逆にすると強い分かれ道が先が入れ替わる（並びを本当に使っている）", rev.stronger === 1 && rev.miss === 5 && rev.match === 4, rev);
+  const line = substateRateLineOf(hr, 14);
+  ok("v5: 朝の1行に 合わない と 強い分かれ道が先 を別の数で出す", line.includes("家が分かれ道の状態 10: 合わない 4（40%）・強い分かれ道が先 2（線の数の外・別に数える）"), line);
+  const line0 = substateRateLineOf(substateRateOf([]), 14);
+  ok("v5: 判断が無い日も朝の1行に強い分かれ道が先の数を必ず出す（0 と書く）", line0.includes("家が分かれ道の状態 0: 合わない 0（-%）・強い分かれ道が先 0（線の数の外・別に数える）"), line0);
+  const hq = substateRateQualityRows(hr, "2026-12-30", 14, { alsoAtStage: "all" });
+  const hm = hq.find((x) => x.metric === DIGEST_SUBSTATE_HOME_MISS_METRIC);
+  ok("v5: 物差しの行（all・値は合わないの割合・n は判断・書き手 grasp-hit-daily・単位 %）", !!hm && hm.scope === "all" && hm.value === 40 && hm.n === 10 && hm.source === "grasp-hit-daily" && hm.detail.unit === "%" && hm.detail.version === "digest-substate@5", hm);
+  ok("v5: 行の detail に強い分かれ道が先の数と割合・合う・合わない・状態ごとを必ず残す", !!hm && hm.detail.stronger === 2 && hm.detail.stronger_pct === 20 && hm.detail.match === 4 && hm.detail.miss === 4 && (hm.detail.by_sub as Record<string, { stronger: number }>).apply_screening_worry.stronger === 2, hm?.detail);
+  ok("v5: 判断が無い日は物差しの行を出さない（推測で 0 にしない）", !substateRateQualityRows(substateRateOf([{ ar: "pickup||hearing_many_conditions|v1", writer: "takeuchi" }]), "2026-12-30", 14).some((x) => x.metric === DIGEST_SUBSTATE_HOME_MISS_METRIC));
+  ok("v5: 行を足しても DB の CHECK の scope に合う（同じ鍵の2行なし）", (() => { const b = qualityDailyRowProblems(hq); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
 }
 
 console.log(`digest-substate-rate ok ${n}`);

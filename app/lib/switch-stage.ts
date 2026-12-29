@@ -183,7 +183,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "EQUIP_SCORE_INSTALL_ONLY", defaultStage: { kind: "off" } }, // #479 竹内さんの決め② 物件出しの点数でも「設置可」だけの書き方は付いている扱いにしない（parseListingEquipment・画面からも読む＝globalThis.__switchStagedOn の口）
   { name: "EQUIP_INSTALL_ONLY_SPLIT", defaultStage: { kind: "off" } }, // #479 設備の質問の答えで「ガスコンロ設置可」等の書き方しか無い項目を 有る にせず 記載なし（設置可の書き方だけ）と言い分ける（物件出しの点数は変えない）
   { name: "EQUIP_TEXT_LOOSE", defaultStage: { kind: "off" } }, // #479 資料の設備欄の言い換え（カウンター付キッチン・ガス2口 等）を、厳しい読みが記載なしの項目だけ有るに上げる（設備の質問に答える経路だけ）・決め KB ecc7507c
-  { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）
+  { name: "SUBSTATE_FACT_LINE", defaultStage: { kind: "off" } }, // #687 駅の中の状態を事実の1行だけ（目的・狙いは書かない・APPLY_ROUTE_SUBSTATE の q065 の寄りを避ける形）・2026-12-30 統括役の決め（#2108）: 凍結に触れる・統括役の確かめが要る（on にすると網が v1 でも v2 でも判断の前のブレインの材料に入る＝11/12 の凍結の外にならない）＝段上げの候補にしない
   { name: "AIMS_AFTER_AIX_TOO", defaultStage: { kind: "off" } }, // #687 道が決まった後の状態の狙いを AIX の番でも統括の狙いへ（道は変えない）
   { name: "BROUGHT_CHECK_PENDING_BRANCH", defaultStage: { kind: "off" } }, // #657 持ち込みの物件の確認を約束して結果がまだの番は地図の分かれ道「他社物件の持ち込み」（q452・q453）
   { name: "AIX_USAGE_CONTEXT_LINE", defaultStage: { kind: "off" } }, // #688 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表から・記録の1行）

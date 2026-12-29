@@ -20,6 +20,8 @@
 //   (d) 合わない判断のうち葉の入る所にはある数（leaf_only）は数え方の中（detail.leaf_only・駅ごと）。
 // v4（2026-12-30・作業員W2・#2081 ③・統括役 OK）: 葉に無い合うの置き場を 4→0 にした（葉の表の側）。その数 (b) を --write の時に1行の物差し
 //   grasp:substate:places_not_in_leaves（all・値は件数）にも書く（台帳 #2093 の門は value だけを読む）。
+// v5（2026-12-30・作業員W2・#2108 案3・統括役 OK）: 家が分かれ道の状態の合わない割合を --write の時に1行の物差し grasp:substate:home_branch_miss（all・値は %）に書く。
+//   強い分かれ道が先の数は線の数の外だが、朝の1行（line）と行の detail.stronger に必ず出す（統括役「見張りをごまかさないため」）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -93,7 +95,7 @@ async function main() {
   if (bad.badScope.length || bad.dupKeys.length) throw new Error(`quality_daily の行が CHECK に合わない: ${JSON.stringify(bad)}`);
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
-  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves）`);
+  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves と grasp:substate:home_branch_miss）`);
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
