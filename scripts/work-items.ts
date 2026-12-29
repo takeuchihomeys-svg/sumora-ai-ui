@@ -4,7 +4,8 @@
 //   段: todo → building → built_off → testing → passed → on → done（ほかに blocked・waiting_owner・dropped）
 //   使い方（鍵のある .env で）:
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
-//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
+//     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --line=<線> [--no-line --note=理由] --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
+//       （12/30 #2093: 竹内さんの頼みと人が持つ弱い所の行は線が要る・--line は next_step の頭の【線】の1行。--stage で on／done にする時は数で読める線を朝の数と照らし、届かなければ断る）
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --link=<id> --work-log-task=<作業名> [--dry] [--replace --note=理由] [--force]   今ある行に work_log の作業名を後からつなぐ（二重につながない・段は変えない・12/24 W1）
 //     --name-switch=<id> --switch=<スイッチの名前> [--dry] [--replace --note=理由] [--force]   名前の無い行にスイッチの名前を付ける（名簿に無い・別の行に付いている時は書かない・段は変えない・12/24 W1）
@@ -15,6 +16,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
+import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
 
 export const STAGES = ["todo", "building", "built_off", "testing", "passed", "on", "done", "blocked", "waiting_owner", "dropped"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -115,11 +117,22 @@ async function cmdAdd() {
   if (!title) throw new Error("--title= が要る");
   const stage = arg("stage", "todo");
   if (!isStage(stage)) throw new Error(`段が違う: ${stage}`);
+  // 2026-12-30 統括役（#2093・KB e1b48e32・竹内さん 12/29 23時台「ちゃんと強化するまで…仕組み化」）: --line=<線> は next_step の頭に【線】の1行で入れる。
+  //   竹内さんの頼み（owner_request）は線が無いと足さない（線の書けない時は --no-line --note=理由）。弱い所（found_gap）は注意だけ＝始める時（--stage で todo から動かす時）に --line で書く
+  //   （audit-night-cost 等の見張りが --add で弱い所の行を作るので、ここで断ると晩の点検が落ちる）
+  const nextArg = arg("next"), lineArg = arg("line").trim();
+  const nextStep = lineArg ? `${LINE_MARK}${lineArg}${nextArg ? `\n${nextArg}` : ""}` : nextArg || null;
   const row = {
     title, area: arg("area") || null, origin: arg("origin") || null, stage, owner: arg("owner") || null, switch_name: arg("switch") || null, switch_default: arg("switch-default") || null,
     priority: arg("priority") ? Number(arg("priority")) : null, requested_quote: arg("quote") || null, requested_at: arg("requested-at") || new Date().toISOString(),
-    next_step: arg("next") || null, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
+    next_step: nextStep, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
   };
+  const pl = parseLine(row.next_step);
+  if (lineTarget(row) && !pl.has) {
+    const how = `--line=<線>（数で読める形「<quality_daily の metric>[@scope] ≧ <数>」・物差しが無ければ文の線）か --next の頭に【線】`;
+    if (lineRequired(row) && !(flag("no-line") && arg("note"))) throw new Error(`線が無い: 竹内さんの頼みと人が持つ弱い所の行は ${how} が要る（#2093・KB e1b48e32）。書けない時は --no-line --note=理由`);
+    console.log(`⚠ 線が無い（${lineRequired(row) ? `--no-line で足す: ${arg("note")}` : "まだ始めていない弱い所の行＝始める時に --stage=<id> building --line=<線> で書く"}）`);
+  } else if (pl.has) console.log(pl.terms.length ? `線: 数で読める項 ${pl.terms.map((x) => x.raw).join("／")}` : "線: 文の線（数で読める項なし＝閉じる時は本番の数の根拠で見る）");
   if (flag("dry")) { console.log(JSON.stringify(row)); return; }
   const { data, error } = await sb().from("work_items").insert(row).select("id").single();
   if (error) throw new Error(error.message);
@@ -258,8 +271,30 @@ async function cmdStage() {
   const to = argv.find((a) => !a.startsWith("--")) ?? "";
   if (!id || !isStage(to)) throw new Error("--stage=<id> <新しい段>（段: " + STAGES.join("/") + "）");
   const db = sb();
-  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name,blocker").eq("id", id).single();
+  const { data: cur, error } = await db.from("work_items").select("id,stage,commits,exam_labels,switch_name,blocker,origin,title,owner,created_at,next_step").eq("id", id).single();
   if (error || !cur) throw new Error(error?.message ?? "無い");
+  // 2026-12-30 統括役（#2093・KB e1b48e32）: --line=<線> は next_step の頭に【線】の1行で入れる（前の線は残さない＝線を直す時は1本目を書き換える）。
+  //   始める時（todo から動かす時）に線が無い弱い所の行は注意を出す（流れの点検 close_line_gate の赤になる）
+  const lineArg = arg("line").trim();
+  const baseNext = arg("next") || cur.next_step || "";
+  const nextAfter = lineArg ? `${LINE_MARK}${lineArg}${baseNext ? `\n${baseNext.split("\n").filter((l: string) => !l.trimStart().startsWith(LINE_MARK)).join("\n")}` : ""}` : (arg("next") || null);
+  if (lineTarget({ ...cur, stage: to }) && !parseLine(nextAfter ?? cur.next_step).has && lineRequired({ ...cur, stage: to }) && cur.stage === "todo")
+    console.log("⚠ 線が無いまま始める: --line=<線>（数で読める形「<quality_daily の metric>[@scope] ≧ <数>」か文の線）で【線】を1行（流れの点検 close_line_gate の赤になる・#2093）");
+  // on／done にする時は線を朝の数と照らす。数で読める線が届いていない・数が出ていない時は閉じない（--force と --note=理由 がそろった時だけ通す）
+  if ((to === "on" || to === "done") && lineTarget(cur)) {
+    const p = parseLine(nextAfter ?? cur.next_step);
+    if (p.terms.length) {
+      const { latest, error: le } = await fetchLineLatest(db, p.terms, Date.now());
+      const v = le ? null : lineVerdictOf(p, latest, Date.now());
+      const why = v ? lineVerdictText(v) : `線の物差しを読めない（${le}）`;
+      if (!v || v.state !== "met") {
+        if (!(flag("force") && arg("note"))) throw new Error(`閉じない: ${why}。届かない訳（届いていない・順番・組み合わせ・土台・物差し）を1行足して次の手を入れる（越えるのは --force --note=理由 だけ・#2093）`);
+        console.log(`⚠ 線に届かないまま閉じる（--force: ${arg("note")}）: ${why}`);
+      } else console.log(`✓ ${why}`);
+    } else if (p.has) console.log("線は文の線（数で読める項なし）＝閉じの根拠（本番の数・竹内さんの OK・数待ち）を next_step に書く（closed_without_measure が見る）");
+    else if (lineRequired(cur) && Date.parse(cur.created_at) >= LINE_RULE_SINCE) console.log("⚠ 線が無いまま閉じる（流れの点検 close_line_gate で見る）");
+    if (cur.origin === "owner_request") console.log("注: 竹内さんの頼みの行は閉じる前に waiting_owner で案と根拠を見せる（KB e5927f92）");
+  }
   // 2026-11-25 作業員A（統括役の頼み・試験は DeepSeek／本番は Claude）: 本番と割れやすい場面の型の効く問題がある直しは、on の前に Claude の確かめの記録を見る（CLAUDE_CHECK_GATE 既定 warn・on で止める・--force で越える）
   if (to === "on" && cur.switch_name) {
     try {
@@ -284,7 +319,7 @@ async function cmdStage() {
   if (arg("exam")) patch.exam_labels = [...new Set([...(cur.exam_labels ?? []), arg("exam")])];
   if (arg("result")) patch.exam_result = arg("result");
   if (arg("commit")) patch.commits = [...new Set([...(cur.commits ?? []), arg("commit")])];
-  if (arg("next")) patch.next_step = arg("next");
+  if (lineArg || arg("next")) patch.next_step = nextAfter; // 2026-12-30 #2093: --line は頭の【線】の1行を書き換える
   const stopBlocker = stopReasonBlocker(to, note, arg("blocker"), cur.blocker as string | null);
   if (stopBlocker) patch.blocker = stopBlocker;
   if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）

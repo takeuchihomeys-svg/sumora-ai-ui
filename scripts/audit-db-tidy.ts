@@ -9,6 +9,8 @@
 //   退役の見張りの結果（<exam-cache>/problem-decisions-retired.json・W2 #1623 が毎晩の仕事で書く＝正本・ここでは数え直さない）・
 //   exam_runs（label と created_at だけ）・work_items（exam_labels と updated_at だけ）。
 //   2026-12-27 統括役（柱9 #1886 ③・KB 268aa254）: ⑥ 直近7日に足した行の分野の名前（tidy:ledger_area_*・辞書は app/lib/ledger-area-dict.ts）。読む: work_items（id・area だけ・済みも入れる）。
+//   2026-12-30 統括役（#2093・KB e1b48e32）: ⑦ 線の門の数（tidy:ledger_line_*・数え方は scripts/lib/close-line.ts）。読む: work_items（頼みと弱い所で決めの後に作ったか7日に動いた行・next_step 込み）・
+//   quality_daily（線に書かれた物差しの名前だけ14日）。
 // 実行: npx tsx --env-file=.env.local scripts/audit-db-tidy.ts [--write] [--force] [--examples]
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,6 +23,7 @@ import {
 import { RETIRED_FILE } from "./exam-problem-decisions";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { ledgerAreaTally, type LedgerAreaTally } from "../app/lib/ledger-area-dict";
+import { LINE_ORIGINS, LINE_RULE_SINCE, closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts, type CloseLineRowIn } from "./lib/close-line"; // 2026-12-30 統括役（#2093）
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const SOURCE = "scripts/audit-db-tidy.ts（統括役・柱9 #1784）";
@@ -46,6 +49,18 @@ async function main() {
   let area7: LedgerAreaTally | null = null;
   if (area7Rows.error || !area7Rows.data) console.log(`7日の行の分野を読めない: ${area7Rows.error?.message}（分野の数は書かない）`);
   else area7 = ledgerAreaTally(area7Rows.data);
+  // ①c 線の門（#2093・KB e1b48e32）: 決めの後に作った頼みと弱い所の行の線なしと、7日に閉じた行で線に届いていない数（数え方は scripts/lib/close-line.ts＝流れの点検 close_line_gate と同じ関数）。
+  //   読むのは出どころが頼みか弱い所で、決めの後に作ったか7日に動いた行だけ。読めなければ線の数は書かない（赤はここでは出さない＝流れの点検の行が持つ）
+  let line: CloseLineFacts | null = null;
+  const lineSince = new Date(LINE_RULE_SINCE).toISOString(), lineFrom = new Date(Math.max(nowMs - 7 * 86_400_000, LINE_RULE_SINCE)).toISOString();
+  const lineRows = await fetchAllRowsResult<CloseLineRowIn>((a, b) => sb.from("work_items").select("id,title,origin,owner,stage,created_at,done_at,progress_at,updated_at,next_step").in("origin", [...LINE_ORIGINS])
+    .or(`created_at.gte."${lineSince}",done_at.gte."${lineFrom}",progress_at.gte."${lineFrom}",updated_at.gte."${lineFrom}"`).order("id").range(a, b), { label: "work_items の線" });
+  if (lineRows.error || !lineRows.data) console.log(`線の行を読めない: ${lineRows.error?.message}（線の数は書かない）`);
+  else {
+    const lat = await fetchLineLatest(sb, lineRows.data.filter(lineTarget).flatMap((r) => parseLine(r.next_step).terms), nowMs);
+    if (lat.error) console.log(`線の物差しを読めない: ${lat.error}（線の数は書かない）`);
+    else line = closeLineFacts(lineRows.data, lat.latest, nowMs);
+  }
 
   // ② 設計知見（数だけ）
   const count = async (q: PromiseLike<{ count: number | null; error: { message: string } | null }>, label: string) => {
@@ -133,6 +148,7 @@ async function main() {
   console.log(`  台帳: 開いている ${c.ledgerOpen}（竹内さんの頼み ${c.ledgerOwnerOpen}・自動の穴 ${c.ledgerFoundGapOpen}・作ったまま off ${c.ledgerBuiltOffOpen}）・似た題の組 ${c.ledgerDupPairs}（${dup.rows}行）・今いない持ち主か空 ${c.ledgerOldOwner}・14日進んでいない ${c.ledgerStale14}`);
   if (area7) console.log(`  分野の名前（7日に足した ${area7.rows}行）: 正式 ${area7.name}・言い換え ${area7.alias}・種類の名前 ${area7.kind}・空 ${area7.empty}・辞書に無い ${area7.unknown}${area7.unknownNames.length ? `（${area7.unknownNames.slice(0, 5).map((x) => `${x.name} ${x.n}`).join("・")}）` : ""}`);
   console.log(`  設計知見: 現行 ${c.kbCurrent}・P0 ${c.kbP0}・P1 ${kbP1Share(c)}%・7日で ${c.kbNew7}`);
+  if (line) console.log(`  線（#2093）: 決めの後に作った頼みと弱い所 ${line.made}本・線なし ${line.missing.length}${line.missing.length ? `（${line.missing.slice(0, 5).map((r) => `#${r.id}`).join("・")}）` : ""}・まだ始めていない弱い所の線なし ${line.deferredMissing}・数で読める ${line.readable}・文の線 ${line.textOnly}／7日に閉じた線のある ${line.closed}本のうち届いていない ${line.unmet.length}・数が出ていない ${line.noData.length}`);
   console.log(`  物差し: ${c.metricNames ?? "（読まない）"}種類・7日書かれていない ${c.metricStale7 ?? "-"}・2回以下 ${c.metricTiny ?? "-"}`);
   console.log(`  途中経過: 続きのある作業 ${c.worklogOpen}・14日放っておかれた ${c.worklogOpen14}／竹内さんへの開いている問い ${c.ownerQuestionsOpen}`);
   if (ex && exParts) console.log(`  試験: 問題 ${ex.problems}・試す決めの欄を持つ ${ex.goldLinkedShare ?? "-"}%・正解の見直し待ち ${ex.retiredPending ?? "-"}（見張り #1623 の結果・${ex.retiredWatchAgeDays === null ? "結果が無い" : `${ex.retiredWatchAgeDays}日前`}・${exParts.watch.examples.map((r) => `${r.kb}→${r.by ?? "?"}:${r.problems.join("/")}`).join(" ") || "なし"}）・同じ番で同じ型 ${ex.sameTurnType}（${exParts.groups.map((g) => g.join("+")).join(" ") || "なし"}）／14日の試験 ${exParts.link.runs}本のうち台帳から辿れない ${ex.runsUnlinkedShare ?? "-"}%・台帳の試験の札 ${exParts.link.labels}本のうち試験の記録が無い ${ex.labelsNoRunShare ?? "-"}%`);
@@ -161,6 +177,12 @@ async function main() {
     { metric: "tidy:ledger_area_unknown7", value: area7.unknown, n: area7.rows, detail: { line: TIDY_LINES.ledgerAreaUnknown7, names: area7.unknownNames.slice(0, 20), dict: "app/lib/ledger-area-dict.ts" } },
     { metric: "tidy:ledger_area_empty7", value: area7.empty + area7.kind, n: area7.rows, detail: { line: TIDY_LINES.ledgerAreaEmpty7, empty: area7.empty, kind: area7.kind, kinds: area7.kindNames } },
     { metric: "tidy:ledger_area_alias7", value: area7.alias, n: area7.rows, detail: { aliases: area7.aliasNames.slice(0, 20) } },
+  );
+  // 2026-12-30 統括役（#2093）: 線の門の数（#2093 の線「tidy:ledger_line_missing ≦ 0 ／ tidy:ledger_line_closed_unmet ≦ 0」はこの2行を読む）
+  if (line) rows.push(
+    { metric: "tidy:ledger_line_missing", value: line.missing.length, n: line.made, detail: { gate: "close_line_gate（#2093）", ids: line.missing.slice(0, 20).map((r) => r.id), deferredMissing: line.deferredMissing } },
+    { metric: "tidy:ledger_line_closed_unmet", value: line.unmet.length + line.noData.length, n: line.closed, detail: { unmet: line.unmet.slice(0, 20).map((r) => ({ id: r.id, terms: r.terms })), noData: line.noData.slice(0, 20).map((r) => ({ id: r.id, terms: r.terms })) } },
+    { metric: "tidy:ledger_line_readable_share", value: line.readable + line.textOnly ? Math.round((line.readable / (line.readable + line.textOnly)) * 1000) / 10 : 0, n: line.readable + line.textOnly },
   );
   if (ex && exParts) {
     rows.push(

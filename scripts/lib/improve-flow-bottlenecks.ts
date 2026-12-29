@@ -36,6 +36,7 @@ import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
+import { closeLineVerdict, type CloseLineFacts } from "./close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）: 線に届くまで閉じない門
 import { matMissOneLegVerdict, MATMISS_LEG_METRIC, isAuxLegLabel, type MatMissLegsFact } from "./exam-matmiss-legs"; // 2026-12-27 W2（#1698 頼み5）・12/30 統括役: isAuxLegLabel は試験の null の点検でも使う
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
@@ -133,6 +134,8 @@ export type FlowFacts = {
   closedBeforeLine?: number | null;
   /** 見つけた穴（found_gap）を閉じる時の4点の門（#1601 ②・pattern-book の closedGapsWithoutFourPoints）。読めなければ null */
   gapFourPoints?: GapFourPointsFacts | null;
+  /** 2026-12-30 統括役（#2093・KB e1b48e32）: 頼みの行と弱い所の行の線（【線】）の門（scripts/lib/close-line.ts の closeLineFacts）。読めなければ null */
+  closeLine?: CloseLineFacts | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
@@ -1265,6 +1268,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!g.bad.length) return { state: "ok", why: `線の後に人が閉じた見つけた穴はどれも4点がある（4点あり ${g.ok}本${extra ? `・${extra}` : ""}）` };
       return { state: "bad", why: `4点の無い閉じ ${g.bad.length}本（${head(g.bad.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 18)}〔無い: ${r.missing.join("・")}〕`), 4)}）＝持ち主に戻して4点を書く${extra ? `（${extra}）` : ""}` };
     },
+  },
+  {
+    // 2026-12-30 統括役（竹内さん 12/29 23時台「ちゃんと強化するまでとか、土台整えないと土台整えるまでっていうのを仕組み化せえへんとあかへん」・12/30 6時台「すすめてよい」・
+    //   KB e1b48e32・f06c2a00・#2093・柱8）: 頼みの行と弱い所の行は線（【線】）を持ち、本番の数が線に届くまで閉じない。
+    //   実物（12/30 06:5x）: 開いた頼みの行 307本のうち【線】ありは 8本・決めの後に作った 12本のうち線なし 4本（流れの点検の自動の行 3本を除くと #2091・#2099）・数で読める線 0本。
+    //   読み方・数え方・判定と試験は scripts/lib/close-line.ts・scripts/lib/__tests__/close-line.test.ts。閉じの根拠の門（closed_without_measure）とは別の分かれ道:
+    //   あちらは「本番の数がある」、ここは「数が線に届いた」。8つの部品（MECHANISM_PARTS・P0 4b0a6d3c）には入れない（部品の決めは竹内さんの P0）
+    id: "close_line_gate",
+    label: "頼みの行と弱い所の行が線（【線】）を持ち、線に届く前に閉じていない（決めの 12/29 23時の後に作った行の線なし 0・7日に閉じた行で線に届いていない・数が出ていない 0）",
+    must: "台帳に竹内さんの頼み（owner_request）か弱い所（found_gap）の行を作る時、next_step の頭に【線】を1行書く（物差しがある時は数で読める形「<quality_daily の metric>[@scope] ≧ <数>」・無ければ文の線）。on／done にする時は、数で読める線なら朝の数が線に届いてから（scripts/work-items.ts --stage が断る）。届かない時は閉じずに、届かない訳（届いていない・順番・組み合わせ・土台・物差し）を1行足して次の手を入れる",
+    owner: "統括役（#2093）",
+    next: "線なしの行は持ち主が【線】の1行を足す（行を自動で作る台本は作る時に線を書く）。線に届かずに閉じた行は持ち主に戻す（段を testing に戻し届かない訳を1行）。線に届いて開いている行は持ち主が閉じてよい（竹内さんの頼みは waiting_owner で見せる）",
+    kb: ["e1b48e32", "f06c2a00", "8a553342"],
+    ledgerItem: 2093,
+    judge: (f) => closeLineVerdict(f.closeLine),
   },
   {
     // 2026-12-26 統括役（竹内さん 12/26 20時台「最優先で整える／かんりょうするまでちゃんとおこなう」・KB 4b0a6d3c ⑦・f06c2a00・bbf36ee2・#1838・#1770）:

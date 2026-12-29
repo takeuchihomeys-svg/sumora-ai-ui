@@ -102,6 +102,7 @@ export const FLOW_READ_IDENTS: Readonly<Record<string, Readonly<Record<string, R
 /** 頭が DB の行から決まる読み（固定の頭でない・訳が要る）。file と名前（.or(名前(…)) などの名前） */
 export const FLOW_READ_DYNAMIC: ReadonlyArray<{ file: string; ident: string; why: string }> = [
   { file: "scripts/check-improve-flow.ts", ident: "famFilter", why: "物差しの族の止まり（metricFamilies）: その日に読めた全部の族のうち止まった族だけを .or(famFilter(族)) で遡って読む＝頭は DB の行から決まる。止まった族は流れの点検が自分で赤にする（familyStalls・書き手の場所は writerRunnersOf）" },
+  { file: "scripts/lib/close-line.ts", ident: "metrics", why: "2026-12-30 統括役（#2093）線の門: 台帳の行の【線】に書かれた物差しの名前だけを .in(\"metric\", metrics) で14日読む＝頭は台帳の行から決まる。書き手は線に書かれた物差しそれぞれの書き手。行が無い・3日より古い物は「数が出ていない」＝閉じない側に倒れる（close_line_gate が赤にする）" },
 ];
 
 /** 注の行を除く（行の頭が // ・ /* ・ * の行だけ。行の中の // は文字の中にもあり得るので残す） */

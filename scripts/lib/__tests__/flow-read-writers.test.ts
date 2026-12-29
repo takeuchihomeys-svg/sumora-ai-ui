@@ -120,7 +120,10 @@ t("名前の表: FOUR_COUNTS_METRIC・MATMISS_LEG_METRICS・RANK_*_METRIC の頭
 }
 {
   const cifSrc = dropCommentLines(read(FLOW_READ_ENTRY) ?? "");
-  t("頭の決まらない読み: famFilter は .or(famFilter(…)) で読む物差しの族の止まり（metric.eq.${f}・metric.like.${f}:* の形）", FLOW_READ_DYNAMIC.length === 1 && /const famFilter = \(f: string\) => `metric\.eq\.\$\{f\},metric\.like\.\$\{f\}:\*`/.test(cifSrc) && /\.or\(famFilter\(/.test(cifSrc) && FLOW_READ_DYNAMIC.every((d) => d.why.trim().length >= 20));
+  t("頭の決まらない読み: famFilter は .or(famFilter(…)) で読む物差しの族の止まり（metric.eq.${f}・metric.like.${f}:* の形）", FLOW_READ_DYNAMIC.length === 2 && /const famFilter = \(f: string\) => `metric\.eq\.\$\{f\},metric\.like\.\$\{f\}:\*`/.test(cifSrc) && /\.or\(famFilter\(/.test(cifSrc) && FLOW_READ_DYNAMIC.every((d) => d.why.trim().length >= 20));
+  // 2026-12-30 統括役（#2093）: 線の門は台帳の【線】に書かれた物差しの名前だけを読む（名前の一覧 metrics は線の項から作る＝固定の頭でない）
+  const clSrc = dropCommentLines(read("scripts/lib/close-line.ts") ?? "");
+  t("頭の決まらない読み: close-line の metrics は線の項の物差しの名前から作り .in(\"metric\", metrics) で読む", FLOW_READ_DYNAMIC.some((d) => d.file === "scripts/lib/close-line.ts" && d.ident === "metrics") && /const metrics = \[\.\.\.new Set\(terms\.map\(\(t\) => t\.metric\)\)\]/.test(clSrc) && /\.in\("metric", metrics\)/.test(clSrc));
 }
 
 // ── 悪い入力（形の自己点検）───────────────────────────────────────────

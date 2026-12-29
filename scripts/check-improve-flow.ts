@@ -42,6 +42,7 @@ import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業�
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
+import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
 import { intakeFloating } from "./lib/pillar-intake-run";
 import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
@@ -507,11 +508,14 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]> } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs) };
+  // 2026-12-30 統括役（#2093・KB e1b48e32）: 線の門。同じ台帳の読みを使い、数で読める線の物差しだけ quality_daily を14日読む（物差しの名前で絞る・線が無ければ読まない）
+  const lines = await fetchLineLatest(sb, data.filter(lineTarget).flatMap((r) => parseLine(r.next_step).terms), nowMs).catch(() => null);
+  const closeLine = lines && !lines.error ? closeLineFacts(data, lines.latest, nowMs) : null;
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine };
 }
 
 /** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
@@ -1248,6 +1252,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     headRules,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     gapFourPoints: pillarLedger?.gapFourPoints ?? null, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点
+    closeLine: pillarLedger?.closeLine ?? null, // 2026-12-30 統括役（#2093）: 線に届くまで閉じない門
     threads,
     workers,
     metrics,

@@ -95,6 +95,7 @@ const green: FlowFacts = {
   pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
+  closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
   decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
