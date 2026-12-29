@@ -1131,4 +1131,9 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "一連の流れの部品を on にする順番は試験で決めるのか", gold: ["5e4aef1e"], from: "decision-1229" },
   { q: "部品を組み合わせた時の効きはどう確かめるか", gold: ["5e4aef1e"], from: "decision-1229" },
   { q: "届いていない部品を off と on で比べてよいか", gold: ["5e4aef1e", "bbf36ee2"], ho: true, from: "decision-1229" },
+  // 2026-12-29 18時台 統括役: 竹内さん「試験のたびの振り返りを作ってよいで」→ 8c118a18／「今日のこれらのところは…設計知見のところとかでもめっちゃ重要にしといて」→ 束ね ce3c4aec
+  { q: "試験でおかしい所が出た時に順番や土台の抜けを考える仕組みはあるか", gold: ["8c118a18"], from: "decision-1229" },
+  { q: "試験の後に第2の竹内と一緒に何を見るか", gold: ["8c118a18"], from: "decision-1229" },
+  { q: "12/29 に決めた一連の流れの決めをまとめて見たい", gold: ["ce3c4aec"], from: "decision-1229" },
+  { q: "状況把握から文までの流れと試験の振り返りで一番大切な決まりは", gold: ["ce3c4aec", "5e4aef1e"], ho: true, from: "decision-1229" },
 ];
