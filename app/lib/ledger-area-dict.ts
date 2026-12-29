@@ -44,7 +44,7 @@ export const LEDGER_AREAS: readonly LedgerAreaEntry[] = [
   { name: "試験", aliases: ["exam"], note: "試験の問題・係・物差しの試験" },
   { name: "物差し", aliases: ["quality", "見張り", "metric"], note: "物差し・見張り（quality_daily）" },
   { name: "指摘", aliases: ["指摘の点検", "指摘の帳面", "owner-fb"], note: "竹内さんの指摘の点検" },
-  { name: "DB", aliases: ["台帳", "設計知見", "行動台帳", "カルテ", "deal_outcomes", "データベース", "整理"], note: "表・台帳・設計知見・整理整頓" },
+  { name: "DB", aliases: ["台帳", "設計知見", "行動台帳", "カルテ", "deal_outcomes", "データベース", "整理", "バックデータ"], note: "表・台帳・設計知見・整理整頓" },
   { name: "改善の流れ", aliases: ["自己改善", "仕組み", "合流", "ops", "作業場所の棚卸し", "連携", "つなぎ", "学び"], note: "改善の流れ（点検・合流・作業員・連携の数え）" },
 ];
 
