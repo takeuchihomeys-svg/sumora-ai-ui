@@ -390,7 +390,12 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
   t("brain-exam の回の頭: 前（main）を作る前に1回・on の時だけ替える・止める・最後の確かめと前を作る子は飛ばす", () => {
     const src = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8").split(/\r?\n/);
     const at = (re: RegExp) => src.findIndex((l) => re.test(l));
-    const planAt = at(/const plan = sp\.planExamProvider\(\{ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip \}\);/);
+    const planAt = at(/const plan = sp\.planExamProvider\(\{ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip, capUsd: MAX_USD \}\);/);
+    // 2026-12-29（#1680 決め A）: 回の上限は回の中の止め（stopAsked）と同じ MAX_USD＝EXAM_MAX_USD（capUsdOf）を渡す
+    const maxAt = at(/^const MAX_USD = capUsdOf\(\);$/);
+    assert.ok(maxAt > 0 && maxAt < planAt, `回の上限は回の中の止めと同じ値 ${maxAt} ${planAt}`);
+    assert.ok(at(/if \(MAX_USD !== null && overBudget\(spentUsdNow\(\), MAX_USD\)\)/) > 0, "回の中の止めも同じ MAX_USD");
+    assert.ok(at(/^          capUsd: plan\.capUsd, countUsd: plan\.countUsd \};$/) > planAt, "回の頭の記録に回の上限と数えた額");
     const pvAt = at(/const pv = examProfileVersions\(\{ \.\.\.process\.env, EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" \}\);/);
     assert.ok(pvAt > 0 && pvAt < planAt, `使い方の表の版を決める前に読む ${pvAt} ${planAt}`);
     const prepAt = at(/^  if \(BASELINE_MAIN && process\.env\.BRAIN_EXAM_BASELINE_CHILD !== "1"\) \{ const go = await prepareMainBaseline\(\);/);
@@ -403,6 +408,76 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     assert.ok(at(/if \(plan\.apply && plan\.action === "hold"\) \{ refuseRun\(/) > planAt, "止めるのは apply の時だけ");
     assert.ok(at(/const skip = readTestRun\(process\.env\) === "final-claude" \? "最後の確かめ（替えない）" : process\.env\.BRAIN_EXAM_BASELINE_CHILD === "1" \? "前（main）を作る子（替えない）" : null;/) > 0);
     assert.ok(at(/appendFileSync\(join\(dir, "provider-auto\.jsonl"\)/) > planAt, "回の頭の記録");
+  });
+  // 2026-12-29 作業員W2（#1680・統括役 12/29 11時台の決め A）: 今夜の残りと比べる額＝見込みと回の上限（EXAM_MAX_USD）の小さい方
+  //   12/26〜12/28 の名指しの OpenAI の回 42: 見込み÷記録 中央 4.4倍（2.0〜7.8）。12/28 の night-oa は見込み $6.39＞残り $3.44 で止めたつもり（上限 $3.00 は内・数えるだけの段で流れた）
+  t("回の上限: 名指しの回は上限が今夜の残りの内なら流す（見込みが越えても）・境目は内・上限が越える／関所の止めは止める", () => {
+    const man = { brain: true, writer: true };
+    const est = (20 * 5 + 4 * 2) * 0.05; // 5.4
+    const a = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 3 }), capUsd: 1.45 });
+    assert.equal(a.action, "keep"); assert.equal(a.apply, false);
+    assert.ok(Math.abs(a.estUsd - est) < 1e-9, "見込みは今まで通り");
+    assert.equal(a.countUsd, 1.45); assert.equal(a.capUsd, 1.45);
+    assert.match(a.why, /^名指しの OpenAI の回・見込み \$5\.40（答え 20・うち下書き 4・1回 \$0\.050）→ 回の上限 \$1\.45 で数える（上限は次の問題の前で止める＝1問ぶん越え得る） は 今夜の残り \$3\.00 の内$/);
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 3 }) }).action, "hold", "上限が無ければ今まで通り止める");
+    // 12/28 の night-oa の実物の数（25答え・下書き 0・1回 $0.051・残り $3.44・上限 $3.00）: 見込み約 $6.4 は越えるが上限は内
+    const oa = planExamProvider({ ...P0, manual: man, reps: 25, draftReps: 0, gate: g({ nightLeftUsd: 3.44, perCallUsd: 0.051 }), capUsd: 3 });
+    assert.equal(oa.action, "keep"); assert.ok(oa.estUsd > 3.44, `${oa.estUsd}`);
+    assert.equal(planExamProvider({ ...P0, manual: man, reps: 25, draftReps: 0, gate: g({ nightLeftUsd: 3.44, perCallUsd: 0.051 }) }).action, "hold", "上限を見ないと止める（12/28 の行の形）");
+    // 12/27 の対の実物: 関所の止め（今夜の上限を使い切った・残り 0）は上限 1.45 でも止める
+    assert.equal(planExamProvider({ ...P0, manual: man, reps: 10, draftReps: 6, gate: g({ hold: true, why: "今夜の上限を使い切った", nightLeftUsd: 0, perCallUsd: 0.054 }), capUsd: 1.45 }).action, "hold");
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 1.45 }), capUsd: 1.45 }).action, "keep", "残り＝上限は内");
+    const b = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 1.44 }), capUsd: 1.45 });
+    assert.equal(b.action, "hold"); assert.equal(b.apply, true); assert.match(b.why, /回の上限 \$1\.45 で数える（上限は次の問題の前で止める＝1問ぶん越え得る） が 今夜の残り \$1\.44 を越える（DeepSeek に替えると前との比べが壊れる）$/);
+    const h = planExamProvider({ ...P0, manual: man, gate: g({ hold: true, why: "今夜の上限を使い切った", nightLeftUsd: 100 }), capUsd: 0.5 });
+    assert.equal(h.action, "hold", "関所の止めは上限があっても止める"); assert.match(h.why, /関所の止め（今夜の上限を使い切った）/);
+    const s = planExamProvider({ ...P0, mode: "shadow", manual: man, gate: g({ nightLeftUsd: 1.44 }), capUsd: 1.45 });
+    assert.equal(s.action, "hold"); assert.equal(s.apply, false, "数えるだけは止めない");
+  });
+  t("回の上限: 無い・0・負・NaN・Infinity は今まで通り見込みで数える（行も同じ）・見込み以上の上限は見込みで数える（行に上限を書かない）", () => {
+    const man = { brain: true, writer: true };
+    const base = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 3 }) });
+    assert.equal(base.action, "hold"); assert.equal(base.capUsd, null); assert.equal(base.countUsd, base.estUsd);
+    for (const c of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const p = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 3 }), capUsd: c });
+      assert.equal(p.action, "hold", String(c)); assert.equal(p.capUsd, null, String(c)); assert.equal(p.countUsd, p.estUsd, String(c));
+      assert.equal(p.line, base.line, `行も今まで通り ${c}`);
+    }
+    const big = planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 6 }), capUsd: 20 });
+    assert.equal(big.action, "keep"); assert.equal(big.countUsd, big.estUsd); assert.equal(big.capUsd, 20);
+    assert.doesNotMatch(big.line, /回の上限/, "上限が見込み以上＝見込みで数える（行に書かない）");
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 5.39 }), capUsd: 20 }).action, "hold", "上限が見込みより大きい時は見込みが越えると止める");
+    assert.equal(planExamProvider({ ...P0, manual: man, gate: g({ nightLeftUsd: 5.39 }), capUsd: 5.4 }).action, "hold", "上限＝見込みは見込みで数える");
+  });
+  t("回の上限: 自動の道（同じ label の続き・前の組が OpenAI・前の無い回の×2）も見込みと上限の小さい方・昼／最後の確かめ／off は今まで通り", () => {
+    const br = { brain: true, writer: false };
+    const r = planExamProvider({ ...P0, resume: br, gate: g({ nightLeftUsd: 3 }), capUsd: 2 }); // 見込み 5.0（ブレインだけ）は越えるが上限 2 は内
+    assert.equal(r.action, "to_openai"); assert.deepEqual(r.roles, br); assert.equal(r.countUsd, 2);
+    assert.equal(planExamProvider({ ...P0, resume: br, gate: g({ nightLeftUsd: 3 }) }).action, "hold", "上限が無ければ今まで通り止める");
+    assert.equal(planExamProvider({ ...P0, resume: br, gate: g({ nightLeftUsd: 1.99 }), capUsd: 2 }).action, "hold");
+    const p = planExamProvider({ ...P0, partner: "openai", gate: g({ nightLeftUsd: 3 }), capUsd: 3 });
+    assert.equal(p.action, "to_openai"); assert.equal(p.countUsd, 3);
+    assert.equal(planExamProvider({ ...P0, partner: "openai", gate: g({ nightLeftUsd: 2.99 }), capUsd: 3 }).action, "hold");
+    const n = planExamProvider({ ...P0, gate: g({ nightLeftUsd: 4 }), capUsd: 2 });
+    assert.equal(n.action, "to_openai"); assert.match(n.why, /回の上限 \$2\.00 で数える（上限は次の問題の前で止める＝1問ぶん越え得る）×2組（on の組の分も取っておく）は 今夜の残り \$4\.00 の内$/);
+    const n2 = planExamProvider({ ...P0, gate: g({ nightLeftUsd: 3.99 }), capUsd: 2 });
+    assert.equal(n2.action, "keep"); assert.match(n2.why, /×2組が 今夜の残り \$3\.99 を越える＝DeepSeek のまま$/);
+    assert.equal(planExamProvider({ ...P0, manual: { brain: true, writer: true }, gate: g({ skipped: true, why: "昼", hold: true }), capUsd: 0.1 }).action, "keep", "昼は上限を見ない（今まで通り）");
+    assert.equal(planExamProvider({ ...P0, skip: "最後の確かめ（替えない）", gate: g({ nightLeftUsd: 0 }), capUsd: 0.1 }).action, "keep");
+    assert.equal(planExamProvider({ ...P0, mode: "off", gate: g({ nightLeftUsd: 0 }), capUsd: 0.1 }).action, "keep");
+    // 竹内さんの足しを使うかも数える額で見る
+    const g3 = { ...g({ nightLeftUsd: 30 }), extraLeftUsd: 20 };
+    assert.match(planExamProvider({ ...P0, manual: { brain: true, writer: true }, gate: g3, reps: 40 }).line, /・足しを使う）/, "見込み $10.40 は余りの分 $10 を越える");
+    assert.doesNotMatch(planExamProvider({ ...P0, manual: { brain: true, writer: true }, gate: g3, reps: 40, capUsd: 3 }).line, /足しを使う/, "上限 $3 は余りの分の内");
+  });
+  t("全部の記録の物差しの作る前の確かめ（full-record-solve-build）: 積む1行と同じ上限で数える", () => {
+    const fb = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n");
+    assert.match(fb, /async function openaiSpareCheck\(sb: SupabaseClient, reps: number, draftReps: number, capUsd: number\)/);
+    assert.match(fb, /profileOk: \{ brain: !!pv\.brain, writer: !!pv\.writer \}, skip: null, capUsd,\n  \}\);/);
+    const capAt = fb.indexOf("const capUsd = capOverride ?? est.capUsd ?? 0.5;");
+    const checkAt = fb.indexOf("const sc = await openaiSpareCheck(sb, items.length, drafts, capUsd);");
+    const queueAt = fb.indexOf("solveQueueCmdOf(run, { cwd: fwd(process.cwd()), capUsd })");
+    assert.ok(capAt > 0 && checkAt > capAt && queueAt > checkAt, `上限を決めてから確かめ・同じ上限で積む ${capAt} ${checkAt} ${queueAt}`);
   });
 }
 // 2026-12-26 作業員W2（#1680 ④・統括役 12/26 02時 (c)）: 最後の確かめのブレインを本番にそろえる（planFinalClaudeBrain）
@@ -565,7 +640,7 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     const rd = (p: string) => readFileSync(join(__dirname, ...p.split("/")), "utf8").replace(/\r\n/g, "\n");
     const be = rd("../../brain-exam.ts");
     assert.match(be, /extraLeftUsd: d\.extraLeftUsd, \.\.\.\(d\.spareUsd != null \? \{ baseCapUsd: d\.baseCapUsd, extraCapUsd: d\.extraCapUsd \} : \{\}\) \};/);
-    assert.match(be, /\.\.\.\(gate\.baseCapUsd != null \? \{ baseCapUsd: Math\.round\(gate\.baseCapUsd \* 100\) \/ 100, extraCapUsd: Math\.round\(\(gate\.extraCapUsd \?\? 0\) \* 100\) \/ 100 \} : \{\}\) \};/);
+    assert.match(be, /\.\.\.\(gate\.baseCapUsd != null \? \{ baseCapUsd: Math\.round\(gate\.baseCapUsd \* 100\) \/ 100, extraCapUsd: Math\.round\(\(gate\.extraCapUsd \?\? 0\) \* 100\) \/ 100 \} : \{\}\),\n\s+capUsd: plan\.capUsd, countUsd: plan\.countUsd \};/);
     const rdr = rd("../exam-openai-spare-read.ts");
     assert.match(rdr, /\.\.\.\(d\.spareUsd != null \? \{ baseCapUsd: Math\.round\(d\.baseCapUsd \* 100\) \/ 100, extraCapUsd: Math\.round\(d\.extraCapUsd \* 100\) \/ 100, extraUsedUsd: Math\.round\(d\.extraUsedUsd \* 100\) \/ 100 \} : \{\}\) \};/);
     const au = rd("../../audit-exam-cost-daily.ts");

@@ -43,8 +43,9 @@ async function custAtRead(sb: SupabaseClient, fullConv: string, sendAt: string):
 /**
  * OpenAI の回だけ: 今夜の OpenAI の余りの関所（brain-exam の回の頭と同じ planExamProvider・名指しの OpenAI の回）で、積む前に通るかを見る。
  *   通る＝関所が数えた（昼・枠が分からない等で数えていないは通らない）・見込みが今夜の残りの内・使い方の表の版が決まる。DB は余りの読みだけ・LLM 0
+ *   2026-12-29 作業員W2（#1680 決め A）: capUsd＝積む1行の --cap-usd（係が EXAM_MAX_USD で回に渡す）＝回の頭と同じく見込みと回の上限の小さい方で数える
  */
-async function openaiSpareCheck(sb: SupabaseClient, reps: number, draftReps: number): Promise<{ ok: boolean; line: string }> {
+async function openaiSpareCheck(sb: SupabaseClient, reps: number, draftReps: number, capUsd: number): Promise<{ ok: boolean; line: string }> {
   const sp = await import("./lib/exam-openai-spare");
   const { loadExamSpareFacts } = await import("./lib/exam-openai-spare-read");
   const { examProfileVersions } = await import("../app/lib/provider-profile");
@@ -54,7 +55,7 @@ async function openaiSpareCheck(sb: SupabaseClient, reps: number, draftReps: num
   const pv = examProfileVersions(env);
   const plan = sp.planExamProvider({
     mode: "on", manual: { brain: true, writer: true }, gate: { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped, extraLeftUsd: d.extraLeftUsd },
-    reps, draftReps, partner: "none", partnerRoles: null, resume: null, profileOk: { brain: !!pv.brain, writer: !!pv.writer }, skip: null,
+    reps, draftReps, partner: "none", partnerRoles: null, resume: null, profileOk: { brain: !!pv.brain, writer: !!pv.writer }, skip: null, capUsd,
   });
   const why = f.skipped ? `関所が数えていない（${f.skipped}）` : !pv.brain || !pv.writer ? "使い方の表の版が決まらない係がある（provider-profile）" : plan.action !== "keep" ? plan.why : null;
   return { ok: !why, line: `${plan.line}｜今夜の残り $${d.nightLeftUsd.toFixed(2)}${d.extraLeftUsd > 0 ? `（うち竹内さんの足し 07d4d82a $${d.extraLeftUsd.toFixed(2)}）` : ""}・1回 $${d.perCallUsd.toFixed(3)}（${d.perCallFrom}）${why ? `→ 積まない（${why}）` : "→ 通る"}` };
@@ -165,7 +166,7 @@ async function main() {
   console.log(`  夜の回の守り（${SOLVE_PROVIDER_NOTE[provider]}）: ${guard.ok ? "OK" : `断る（${guard.why.join("／")}）`}`);
   let spareOk = true;
   if (provider === "openai" && items.length) {
-    const sc = await openaiSpareCheck(sb, items.length, drafts);
+    const sc = await openaiSpareCheck(sb, items.length, drafts, capUsd);
     spareOk = sc.ok;
     console.log(`  ${sc.line}`);
   }
