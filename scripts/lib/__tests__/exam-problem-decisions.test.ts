@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   parseDecisionArg, checkProblemDecisions, explicitKbIdsOf, deriveDecisions, planProblem, namedProblemsOf, countPlan, alignByField, toField,
-  decisionsGateOn, goldHas, NEAR_MIN_SIM, type ProblemDecision,
+  decisionsGateOn, goldHas, NEAR_MIN_SIM, type ProblemDecision, type DecisionGold,
   retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, retiredLedgerTitle, RETIRED_LEDGER_PREFIX,
   retiredCitations, reviewedPairsOf, reviewedRetiredCount,
+  retiredDatedQuotes, goldTextsOf, DATED_WINDOW, DATED_MIN_LEN,
 } from "../exam-problem-decisions";
 import { polarityAt, type KbDecision } from "../decision-exam-align";
 import { problemHash } from "../brain-exam-baseline";
@@ -220,6 +221,82 @@ t("足す入口3つが門を通す・表は門を通さず数だけ出す・数�
   t("q014・q120・q133: 印は AIX 直接（前の 5aa28356 の形）を正解から外した後だけ", () => ["q014", "q120", "q133"].every((id) => fixedOr(id, "5aa28356", (p) => !(p.accept ?? []).some((a) => a === "AIX:estimate_sheet" || a === "AIX:property_check_result"))));
   t("q039: 印は acceptStrict を前の形（別の物件）から直した後だけ", () => fixedOr("q039", "d5c33e6e", (p) => !(p.acceptStrict ?? []).some((a) => a === "AIX:property_recommendation" || a === "2段:pickup")));
   t("q666: 印は返信だけの正解を外した後だけ（f9df2089 返信だけで済ませない）", () => fixedOr("q666", "95a09d19", (p) => !(p.accept ?? []).includes("返信")));
+}
+
+// ── 5つ目の持ち方「日付と言葉」（2026-12-29 W2 #2060・#1623 の子・統括役 12/29「拾っていなければ見張りの穴なので…拾えるようにしてください」）──
+//   退役した決めの題・問題の文・番号は作った物。形だけ実物（q195 は 12/28 に退役した決めを「10/20 P1: 物件資料への『…』」で引き、文の id・欄・結んだつなぎ・名指しのどれも無かった）
+{
+  const current = new Set(["bbbbbbbb"]);
+  const rowsR = [
+    { kb: "aaaaaaaa", title: "【決定】物件資料への『初期費用お願いします』は確認の旨と御見積書", createdAt: "2026-10-20T00:42:35Z" }, // JST 10/20
+    { kb: "bbbbbbbb", title: "【決定】現行の決め『初期費用お願いします』", createdAt: "2026-10-20T03:00:00Z" }, // 現行＝見ない
+    { kb: "cccccccc", title: "【決定】作った決め「内覧の日を先に聞く」（竹内さん 11/03 夜）", createdAt: "2026-11-04T01:00:00Z" }, // 作った日 11/4・題の日付 11/3
+    { kb: "dddddddd", title: "【決定】日付の境目『夜中に作った決め』", createdAt: "2026-10-19T16:30:00Z" }, // JST 10/20 01:30（UTC では 10/19）
+    { kb: "eeeeeeee", title: "【決定】別の日の決め『同じ日でない決め』", createdAt: "2026-10-21T03:00:00Z" }, // JST 10/21
+    { kb: "ffffffff", title: "【決定】『四字の決』と『五字の決め』", createdAt: "2026-10-20T05:00:00Z" },
+    { kb: "zz", title: "【決定】頭8字でない『初期費用お願いします』", createdAt: "2026-10-20T05:00:00Z" },
+  ];
+  const P = (id: string, why: string, more: Partial<DecisionGold> = {}) => ({ id, accept: ["返信"], why, ...more });
+  const probs = [
+    P("q901", "10/20 P1: 物件資料への『初期費用お願いします』は物件名を挙げて確認の旨"),
+    P("q902", "竹内さんの決め『初期費用お願いします』（10/20）に合わせる"),
+    P("q903", "10/21 の『初期費用お願いします』"),
+    P("q904", "10/20 の決めで『初期費用のご案内』"),
+    P("q905", "11/3 の決め「内覧の日を先に聞く」"),
+    P("q906", "11/4 の決め「内覧の日を先に聞く」"),
+    P("q907", "", { asks: [{ point: "10/20『夜中に作った決め』の形" }] }),
+    P("q908", `10/20${"x".repeat(DATED_WINDOW)}『初期費用お願いします』`),
+    P("q909", `10/20${"x".repeat(DATED_WINDOW + 1)}『初期費用お願いします』`),
+    P("q910", "10/20『四字の決』"),
+    P("q911", "10/20『五字の決め』"),
+    P("q912", "10/20 の『物件資料への初期費用お願いしますという言葉』"),
+    P("q913", "10月20日の『初期費用お願いします』"),
+    P("q914", "１０/２０『初期費用お願いします』"),
+    P("q915", "110/20『初期費用お願いします』・10/200『初期費用お願いします』"),
+    P("q916", "10/20『初期費用お願いします』", { ng: ["10/20『初期費用お願いします』"] }),
+    P("q917", "", { writerNote: "10/20『初期費用お願いします』" }),
+    P("q918", "", { acceptWhen: { note: "10/20『初期費用お願いします』" } }),
+    P("q919", "10/20 P1 の決め（言葉なし）・別の所に『初期費用お願いします』だけ".replace("別の所に", "x".repeat(60))),
+  ];
+  const got = retiredDatedQuotes(rowsR, probs, current);
+  const has = (kb: string, id: string) => got.some((x) => x.kb === kb && x.problem === id);
+  t("日付と言葉: 日付の後の言葉・前の言葉（q195 の形）", () => has("aaaaaaaa", "q901") && has("aaaaaaaa", "q902"));
+  t("日付と言葉: 日付が違う・言葉が題に無い・日付だけ・言葉だけは組にしない", () => !got.some((x) => ["q903", "q904", "q919"].includes(x.problem)));
+  t("日付と言葉: 題に書いた日付と作った日（JST）の両方で引く・JST の日付の境目", () => has("cccccccc", "q905") && has("cccccccc", "q906") && has("dddddddd", "q907"));
+  t("日付と言葉: 幅は DATED_WINDOW 字ちょうどまで（1字超えたら組にしない）", () => has("aaaaaaaa", "q908") && !got.some((x) => x.problem === "q909"));
+  t("日付と言葉: 言葉は DATED_MIN_LEN 字以上（4字は組にしない・5字は組にする）", () => DATED_MIN_LEN === 5 && !got.some((x) => x.problem === "q910") && has("ffffffff", "q911"));
+  t("日付と言葉: 問題の言葉が題の言葉を含む時も組にする", () => has("aaaaaaaa", "q912"));
+  t("日付と言葉: 10月20日・全角の数字も読む・110/20 と 10/200 は日付にしない", () => has("aaaaaaaa", "q913") && has("aaaaaaaa", "q914") && !got.some((x) => x.problem === "q915"));
+  t("日付と言葉: 正解の訳・言ってはいけない・要点・書き手の注・acceptWhen の注を読む・同じ組は1つ", () => got.filter((x) => x.problem === "q916").length === 1 && has("aaaaaaaa", "q917") && has("aaaaaaaa", "q918") && has("dddddddd", "q907"));
+  t("日付と言葉: 現行の決め・頭8字でない行は見ない", () => !got.some((x) => x.kb === "bbbbbbbb" || x.kb === "zz"));
+  t("日付と言葉: 退役した行が無ければ組は 0（空の入力で落ちない）", () => retiredDatedQuotes([], probs, current).length === 0 && retiredDatedQuotes([{ kb: "aaaaaaaa", title: "", createdAt: null }], probs, current).length === 0);
+  t("問題の文の欄は1か所（goldTextsOf）・決めの頭8字も同じ欄を読む", () => goldTextsOf({ why: "w", writerNote: "n", kbCheck: "k", acceptWhen: { note: "a" }, ng: ["g1", "g2"], asks: [{ point: "p" }] }).join() === "w,n,k,a,g1,g2,p"
+    && explicitKbIdsOf({ acceptWhen: { note: "決め 1234abcd" }, asks: [{ point: "9876fedc の形" }] }).sort().join() === "1234abcd,9876fedc");
+  // 見直し待ちに入れた時の持ち方と並び・見直した組は外す
+  const retired = new Map<string, string | null>([["aaaaaaaa", "bbbbbbbb"], ["cccccccc", null], ["dddddddd", null], ["ffffffff", null]]);
+  const field = { retired: [] as Array<{ kb: string; problem: string; by: string | null }> };
+  const rv = retiredReviews([{ id: "q901", retired: [] }], field, null, retired, current, { cited: [{ kb: "aaaaaaaa", problem: "q902" }], dated: got });
+  const a = rv.find((r) => r.kb === "aaaaaaaa");
+  t("日付と言葉は5つ目の持ち方として見直し待ちに入る・名指しと重なれば並びは 決めが名指し→日付と言葉", () => a?.by === "bbbbbbbb" && a.problems.find((p) => p.id === "q901")?.via.join("・") === "日付と言葉"
+    && a.problems.find((p) => p.id === "q902")?.via.join("・") === "決めが名指し・日付と言葉");
+  const rv2 = retiredReviews([], field, null, retired, current, { dated: got, reviewed: new Map([["q901", new Set(["aaaaaaaa"])]]) });
+  t("日付と言葉: 見直した組（retiredReviewed）は外す・退役の集合に無い決めは入れない", () => !rv2.find((r) => r.kb === "aaaaaaaa")?.problems.some((p) => p.id === "q901")
+    && !retiredReviews([], field, null, new Map([["cccccccc", null]]), current, { dated: got }).some((r) => r.kb === "aaaaaaaa"));
+  t("朝の1行: 見直し待ちに入れる前は日付と言葉の候補の数を出す（0 の時は出さない）", () => retiredMorningLine([], { problems: 5, retiredRead: 3, autoLinks: 0, datedHeld: 3 }).includes("日付と言葉の候補 3組")
+    && retiredMorningLine(rv, { problems: 5, retiredRead: 3, autoLinks: 0, datedHeld: 2 }).includes("日付と言葉の候補 2組") && !retiredMorningLine([], { problems: 5, retiredRead: 3, autoLinks: 0, datedHeld: 0 }).includes("日付と言葉"));
+  // 晩の見張りの線: 毎晩数える・見直し待ちに入れるのは --dated-quotes の時だけ・退役した行は1回だけ読む（作った日も）
+  const cli = rd("exam-problem-decisions.ts"), server = rd("lib/exam-problem-decisions-server.ts");
+  t("晩の見張り: 日付と言葉を毎晩数えて記録に残し、見直し待ちには --dated-quotes の時だけ入れる", () => cli.includes('const datedOn = flag("dated-quotes");') && cli.includes("retiredDatedQuotes(retiredRows, spec, kb.current)")
+    && cli.includes("dated: datedOn ? dated : []") && cli.includes("datedCandidates: dated") && cli.includes("datedHeld: datedOn ? 0 : dated.length"));
+  t("退役した行は1回だけ読み（作った日の列つき）本文と題の両方に使う", () => server.includes('select("id, title, insight, rationale, context, created_at")') && server.includes("return retiredTextsOf(await loadRetiredRows(sb));")
+    && cli.includes("retiredTextsOf(retiredRows)") && !cli.includes("loadRetiredTexts("));
+}
+// 実物: q195 の文は退役した 359c8c60（10/20 JST に作った・題の言葉『初期費用お願いします』）を日付と言葉で引く。題は作った物（本物の題は使わない）。
+//   見直した印（retiredReviewed）を付けるか、文を新しい決めに直すまで、5つ目の持ち方が拾う
+{
+  const spec = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as Array<{ id: string; accept: string[]; why?: string; retiredReviewed?: unknown }>;
+  const got = retiredDatedQuotes([{ kb: "359c8c60", title: "【決定】物件資料への『初期費用お願いします』", createdAt: "2026-10-20T00:42:35Z" }], spec, new Set());
+  t("q195: 5つ目の持ち方が退役した 359c8c60 を拾う（見直した印があれば外れてよい）", () => got.some((x) => x.kb === "359c8c60" && x.problem === "q195") || !!reviewedPairsOf(spec).get("q195")?.has("359c8c60"));
 }
 
 console.log(`exam-problem-decisions: ${ok} OK / ${ng} NG`);

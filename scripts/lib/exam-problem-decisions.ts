@@ -85,13 +85,16 @@ export function checkProblemDecisions(p: DecisionGold, o: { current?: ReadonlySe
   return { ok: why.length === 0, why };
 }
 
+/** 問題の文の欄（正解の訳・書き手の注・kbCheck・acceptWhen の注・言ってはいけない・要点）。決めの頭8字（explicitKbIdsOf）と日付と言葉（retiredDatedQuotes）が同じ欄を読む＝欄の並びは1か所 */
+export function goldTextsOf(p: DecisionGold): string[] {
+  return [p.why, p.writerNote, p.kbCheck, p.acceptWhen?.note, ...(p.ng ?? []), ...(p.asks ?? []).map((a) => a?.point)].map((x) => String(x ?? ""));
+}
 /** 問題の中に書いてある決めの頭8字（欄 kb・札「決め:」・正解の訳・書き手の注・要点・言ってはいけない・acceptWhen の注・kbCheck）。決めかどうかは呼ぶ側が設計知見の集合で確かめる */
 export function explicitKbIdsOf(p: DecisionGold): string[] {
   const out = new Set<string>();
   for (const k of p.kb ?? []) if (KB8_RE.test(String(k).slice(0, 8).toLowerCase())) out.add(String(k).slice(0, 8).toLowerCase());
   for (const t of p.tags ?? []) { const m = /^決め[:：]([0-9a-f]{8})/.exec(String(t)); if (m) out.add(m[1]); }
-  const texts = [p.why, p.writerNote, p.kbCheck, p.acceptWhen?.note, ...(p.ng ?? []), ...(p.asks ?? []).map((a) => a?.point)].map((x) => String(x ?? ""));
-  for (const t of texts) for (const m of t.matchAll(/(?<![0-9a-zA-Z])([0-9a-f]{8})(?![0-9a-zA-Z])/g)) out.add(m[1]);
+  for (const t of goldTextsOf(p)) for (const m of t.matchAll(/(?<![0-9a-zA-Z])([0-9a-f]{8})(?![0-9a-zA-Z])/g)) out.add(m[1]);
   return [...out];
 }
 
@@ -256,7 +259,11 @@ export function alignByField(probs: ReadonlyArray<DecisionGold & { id: string }>
 //   問題の番号（q777）か、問題の会話の頭8字（後ろに日付 12/09 が続けばその日の問題だけ）を書いている物。q777 は問題の文に決めの id が無く、欄もつなぎも無かった＝
 //   3つの持ち方では見えなかった（退役した b1aa3683 の根拠「実送信がこの形（2cc8695b 12/09）」）。
 //   見直した組は問題の欄 retiredReviewed（[{ kb, at, note }]・note が理由）に書く。書いた組は見直し待ちから外す（名指しは退役した行に残り消えない＝印が無いと台帳の行が閉じない）
-export type RetiredVia = "文の id" | "欄" | "結んだつなぎ" | "決めが名指し";
+// 2026-12-29 W2（台帳 #2060・#1623 の子・統括役 12/29「拾っていなければ見張りの穴なので、#1623 の子に1行足して、拾えるようにしてください」）:
+//   5つ目の持ち方「日付と言葉」＝問題の文が決めを id でなく「日付＋決めの言葉」で引く物（q195 は 12/28 に退役した決めを「10/20 P1: 物件資料への『…』」で引くのに
+//   12/28 晩の見張りは 0＝4つの持ち方のどれでもない: 文に id 無し・欄は別の決め・結んだつなぎ無し（近さだけ）・退役した行の本文は問題も会話も名指ししない）。
+//   形は retiredDatedQuotes の頭。候補は晩の数えを統括役に見せてから見直し待ちに入れる（CLI の --dated-quotes・既定は数えるだけ）
+export type RetiredVia = "文の id" | "欄" | "結んだつなぎ" | "決めが名指し" | "日付と言葉";
 export type RetiredReview = { kb: string; by: string | null; problems: Array<{ id: string; via: RetiredVia[] }> };
 const jstMd = (ms: number) => { const d = new Date(ms + 9 * 3_600_000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
 /** 退役した決めの本文が名指しした問題（純関数）。texts＝退役した行の頭8字 → 本文。問題番号（q123）か、会話の頭8字＋前後16字の日付（12/09・12月9日）＝その日の問題だけ。
@@ -286,6 +293,49 @@ export function retiredCitations(texts: ReadonlyMap<string, string>, problems: R
   }
   return { pairs: out, convOnly };
 }
+/** 5つ目の持ち方「日付と言葉」の幅と長さ（問題の文の日付の前後 DATED_WINDOW 字の中の『』「」の言葉・DATED_MIN_LEN 字以上） */
+export const DATED_WINDOW = 40;
+export const DATED_MIN_LEN = 5;
+/** 退役した行の題と作った日（loadRetiredRows の2列） */
+export type RetiredTitleRow = { kb: string; title: string; createdAt?: string | null };
+const DATE_IN_TEXT_RE = /(?<!\d)(\d{1,2})(?:\/|月)(\d{1,2})(?!\d)/g;
+const QUOTE_IN_TEXT_RE = /[『「]([^『「』」]{1,160})[』」]/g;
+const normPhrase = (s: string) => s.normalize("NFKC").replace(/\s+/g, "");
+const mdOf = (m: string, d: string): string | null => { const M = Number(m), D = Number(d); return M >= 1 && M <= 12 && D >= 1 && D <= 31 ? `${M}/${D}` : null; };
+/** 退役した決めを「日付＋言葉」で引いた問題（純関数・#2060）。退役した行の日付＝作った日（JST）と題に書いた日付・言葉＝題の『』「」の中（DATED_MIN_LEN 字以上）。
+ *  問題の文（goldTextsOf）の日付の前後 DATED_WINDOW 字に『』「」の言葉があり、その日付の退役した行の題が言葉を含む（か題の言葉を言葉が含む）組だけ。
+ *  日付だけ・言葉だけでは組にしない（同じ日の決めは何本もある・お客様の言葉は他の問題にも出る＝見直し待ちを溢れさせない） */
+export function retiredDatedQuotes(rows: ReadonlyArray<RetiredTitleRow>, problems: ReadonlyArray<DecisionGold & { id: string }>, current: ReadonlySet<string>, o: { window?: number; minLen?: number } = {}): Array<{ kb: string; problem: string }> {
+  const W = o.window ?? DATED_WINDOW, L = o.minLen ?? DATED_MIN_LEN;
+  const byMd = new Map<string, Array<{ kb: string; title: string; phrases: string[] }>>();
+  for (const r of rows) {
+    const kb = String(r.kb ?? "").slice(0, 8).toLowerCase();
+    if (!KB8_RE.test(kb) || current.has(kb)) continue;
+    const raw = String(r.title ?? "").normalize("NFKC");
+    const title = normPhrase(raw); if (!title) continue;
+    const phrases = [...raw.matchAll(QUOTE_IN_TEXT_RE)].map((m) => normPhrase(m[1])).filter((x) => x.length >= L);
+    const mds = new Set<string>();
+    const ms = Date.parse(String(r.createdAt ?? "")); if (Number.isFinite(ms)) mds.add(jstMd(ms));
+    for (const m of raw.matchAll(DATE_IN_TEXT_RE)) { const md = mdOf(m[1], m[2]); if (md) mds.add(md); }
+    for (const md of mds) byMd.set(md, [...(byMd.get(md) ?? []), { kb, title, phrases }]);
+  }
+  const out: Array<{ kb: string; problem: string }> = [], seen = new Set<string>();
+  if (!byMd.size) return out;
+  for (const p of problems) for (const text of goldTextsOf(p)) {
+    const t = text.normalize("NFKC");
+    const quotes = [...t.matchAll(QUOTE_IN_TEXT_RE)].map((m) => ({ s: m.index ?? 0, e: (m.index ?? 0) + m[0].length, q: normPhrase(m[1]) })).filter((x) => x.q.length >= L);
+    if (!quotes.length) continue;
+    for (const d of t.matchAll(DATE_IN_TEXT_RE)) {
+      const md = mdOf(d[1], d[2]); const cands = md ? byMd.get(md) : undefined; if (!cands) continue;
+      const ds = d.index ?? 0, de = ds + d[0].length;
+      for (const q of quotes) {
+        if (!((q.s >= de && q.s - de <= W) || (q.e <= ds && ds - q.e <= W))) continue;
+        for (const c of cands) if (c.title.includes(q.q) || c.phrases.some((x) => q.q.includes(x))) { const k = `${c.kb}|${p.id}`; if (!seen.has(k)) { seen.add(k); out.push({ kb: c.kb, problem: p.id }); } }
+      }
+    }
+  }
+  return out;
+}
 /** 見直した組の印（問題の欄 retiredReviewed: [{ kb, at, note }]）→ 問題 id → 決めの頭8字（純関数）。頭8字でない・理由（note）の無い印は使わない */
 export function reviewedPairsOf(problems: ReadonlyArray<{ id: string; retiredReviewed?: unknown }>): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -307,7 +357,7 @@ export function retiredReviews(
   links: ReadonlyMap<string, ReadonlyArray<{ kb: string; kind: string }>> | null,
   retired: ReadonlyMap<string, string | null>,
   current: ReadonlySet<string>,
-  extra: { cited?: ReadonlyArray<{ kb: string; problem: string }>; reviewed?: ReadonlyMap<string, ReadonlySet<string>> } = {},
+  extra: { cited?: ReadonlyArray<{ kb: string; problem: string }>; dated?: ReadonlyArray<{ kb: string; problem: string }>; reviewed?: ReadonlyMap<string, ReadonlySet<string>> } = {},
 ): RetiredReview[] {
   const by = new Map<string, Map<string, Set<RetiredVia>>>();
   const add = (kb: string, problem: string, via: RetiredVia) => { const m = by.get(kb) ?? new Map<string, Set<RetiredVia>>(); const s = m.get(problem) ?? new Set<RetiredVia>(); s.add(via); m.set(problem, s); by.set(kb, m); };
@@ -315,7 +365,8 @@ export function retiredReviews(
   for (const x of field.retired) add(x.kb, x.problem, "欄");
   for (const [pid, ls] of links ?? []) for (const l of ls) { const kb = String(l.kb).slice(0, 8).toLowerCase(); if (l.kind === "fixed" && retired.has(kb) && !current.has(kb)) add(kb, pid, "結んだつなぎ"); }
   for (const x of extra.cited ?? []) if (retired.has(x.kb) && !current.has(x.kb)) add(x.kb, x.problem, "決めが名指し");
-  const order: RetiredVia[] = ["文の id", "欄", "結んだつなぎ", "決めが名指し"];
+  for (const x of extra.dated ?? []) if (retired.has(x.kb) && !current.has(x.kb)) add(x.kb, x.problem, "日付と言葉");
+  const order: RetiredVia[] = ["文の id", "欄", "結んだつなぎ", "決めが名指し", "日付と言葉"];
   return [...by.entries()]
     .map(([kb, m]) => ({ kb, by: retired.get(kb) ?? null, problems: [...m.entries()].filter(([id]) => !extra.reviewed?.get(id)?.has(kb)).map(([id, s]) => ({ id, via: order.filter((v) => s.has(v)) })).sort((a, b) => a.id.localeCompare(b.id)) }))
     .filter((r) => r.problems.length)
@@ -328,13 +379,15 @@ export function retiredAutoLinks(links: ReadonlyMap<string, ReadonlyArray<{ kb: 
   return n;
 }
 /** 朝の1行（morning-cache-lines が problem-decisions-retired.json の morning を出す） */
-export function retiredMorningLine(reviews: ReadonlyArray<RetiredReview>, o: { problems: number; retiredRead: number; autoLinks: number; reviewed?: number }): string {
+export function retiredMorningLine(reviews: ReadonlyArray<RetiredReview>, o: { problems: number; retiredRead: number; autoLinks: number; reviewed?: number; datedHeld?: number }): string {
   const holding = new Set(reviews.flatMap((r) => r.problems.map((p) => p.id))).size;
   const head = `- 試験の正解の見直し待ち（退役した決めを持つ問題・#1623・試験の考え方 ③）: ${holding}問`;
   const scope = `問題 ${o.problems} を見た・退役の行 ${o.retiredRead} を読んだ${o.reviewed ? `・見直し済み ${o.reviewed}組` : ""}`;
-  if (!reviews.length) return `${head}（${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}`;
+  // #2060: 5つ目の持ち方（日付と言葉）が見直し待ちに入る前（--dated-quotes の無い晩）は候補の数だけ出す＝見せかけの 0 にしない
+  const held = o.datedHeld ? `・日付と言葉の候補 ${o.datedHeld}組（見直し待ちにはまだ入れない・#2060）` : "";
+  if (!reviews.length) return `${head}（${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}${held}`;
   const list = reviews.slice(0, 6).map((r) => `${r.kb}→${r.by ?? "上書き先なし"} ${r.problems.length}問`).join("・");
-  return `${head}（決め ${reviews.length}本: ${list}${reviews.length > 6 ? ` ほか${reviews.length - 6}本` : ""}・${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}→ 台帳の「${RETIRED_LEDGER_PREFIX}…」の行で正解を新しい決めで読み直す`;
+  return `${head}（決め ${reviews.length}本: ${list}${reviews.length > 6 ? ` ほか${reviews.length - 6}本` : ""}・${scope}）${o.autoLinks ? `・近さのつなぎの退役 ${o.autoLinks}本（晩の作り直しで消える）` : ""}${held}→ 台帳の「${RETIRED_LEDGER_PREFIX}…」の行で正解を新しい決めで読み直す`;
 }
 
 export const RETIRED_LEDGER_PREFIX = "試験の正解の見直し待ち: 退役した決め ";
