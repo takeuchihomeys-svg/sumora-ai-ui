@@ -5357,7 +5357,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-09-13 RAG 監査: 旧 5m は45回中12回で書き直し（直前の呼び出しから5分13秒〜51分）＝ブレイン入力費用の約11%の損。
     //   内容が変われば TTL に関係なくキャッシュは外れるので、5m にする利点は無い → 1h
     // 2026-12-29 作業員W1（#2064 案2・統括役 16:44 の決め・竹内さん KB P1 253a706b・BRAIN_READ_FIRST・段で読む・既定 off）: callBrain の式だけを入れ物（app/lib/brain-read-first.ts）に替えた。
-    //   off・2回目以降の呼び出しは send(userContent, headers)＝今と1字も同じ送る文。on の最初の1回だけ ② 読む（地図と木の行を外す）→ ③〜⑤ の数 → 一手 の2回（1回目が使えない番は今の1回に合流）。flow: flowMarks＝判断の記録 digest.rfs（② の読みの駅と決まりの駅）の元・on の脚だけ書く（12/29 17時台）
+    //   off・2回目以降の呼び出しは send(userContent, headers)＝今と1字も同じ送る文。on の最初の1回だけ ② 読む（地図と木の行を外す）→ ③〜⑤ の数 → 一手 の2回（1回目が使えない番は今の1回に合流）。flow: flowMarks＝判断の記録 digest.rfs（② の読みの駅と決まりの駅）の元・on の脚だけ書く（12/29 17時台）。12/29 18時台: ② の形の3案（案1 BRAIN_READ_INTAKE・案3 BRAIN_READ_ORDER も既定 off）・intake: intakeP＝案1 が待つ入口の統括の答え（入れ子の矢印の中・文と分かれ道は増えない）
     const callBrain = brainReadFirstCaller({
       send: (content: typeof userContent, headers: Record<string, string>) => client.messages.create({
         ...brainRequestBase(sys),
@@ -5366,7 +5366,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }, { headers }),
       content: () => userContent,
       headers: brainHeaders,
-      turn: () => ({ fresh: isFreshLayer, postApply: isPostApplyStatus(convStatus), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc?.node ?? null, customerText: unrepliedTurn.text ?? "", conversationId: conversationId ?? null, marks: materialMarks, flow: flowMarks }),
+      turn: () => ({ fresh: isFreshLayer, postApply: isPostApplyStatus(convStatus), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc?.node ?? null, customerText: unrepliedTurn.text ?? "", conversationId: conversationId ?? null, marks: materialMarks, flow: flowMarks, intake: intakeP }),
     });
     // 2026-11-13 作業員5（BRAIN_DEPTH_V2=on・浅い番だけ・記録）: 浅い番を軽くしたら呼び出しの字数がどれだけ減るか（前＝今・後＝今の番の塊だけ）
     if (depthRec?.v2 && depthRec.depth === "light") {

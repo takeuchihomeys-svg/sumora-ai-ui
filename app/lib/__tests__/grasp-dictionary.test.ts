@@ -17,7 +17,7 @@ const ROOT = join(__dirname, "..", "..", "..");
 
 // 12/26 01時の本番の brain_decision_logs.digest に出た鍵（85）と、コードにだけある鍵（23）。消したら止まる
 const PROD_KEYS = "ac ad aix al am ar cb cdv ci ck cm co concern cond cp cs cw dc dir dm dp drop ds dv emo emoF emoSrc fa fc fl fs hc hes intent itm la li lp ltc mcl mg mh mif mk mks mm mpr ms msm mtk nl nop odn odp op or pp pr prop q rc rdir rk rl rp rst rv rw sg shift shr sig sn st ta tb tc td timeline tm ts tt tw ver zc".split(" ");
-const CODE_ONLY_KEYS = "nd pa cf tl mp dr dpr fg cpf ppf bpn abd dct obc mx ds0 tr tf jbr cxw ls lsm ld noe sxt mtt aat cmb ht rfs".split(" "); // 2026-12-26 統括役: noe（W1 #1789・本番に出る前）を足した・12/28 W1 #1964: sxt（駅の想定の読みの時間・既定 off）・12/28 W2 #2025 ②: aat（AIX の後のテンプレの名前・既定 off）・#2025 ③: cmb（組の表の選び・aat と同じスイッチ・既定 off）
+const CODE_ONLY_KEYS = "nd pa cf tl mp dr dpr fg cpf ppf bpn abd dct obc mx ds0 tr tf jbr cxw ls lsm ld noe sxt mtt aat cmb ht rfs rft".split(" "); // 2026-12-26 統括役: noe（W1 #1789・本番に出る前）を足した・12/28 W1 #1964: sxt（駅の想定の読みの時間・既定 off）・12/28 W2 #2025 ②: aat（AIX の後のテンプレの名前・既定 off）・#2025 ③: cmb（組の表の選び・aat と同じスイッチ・既定 off）
 
 t("欄の決まり: 鍵と名前は1つずつ・名前は snake_case・意味と出どころと読む所がある・in は札と数の形だけ・part は取り出し方・out は理由", () => {
   const keys = DIGEST_FIELDS.map((f) => f.key), names = DIGEST_FIELDS.map((f) => f.name);
@@ -40,12 +40,12 @@ t("欄の決まり: 鍵と名前は1つずつ・名前は snake_case・意味と
 
 t("本番の 85 の鍵とコードにだけある 28 の鍵が全部辞書にある（本番は seen>0・コードだけは seen=0・12/28 W1 #1964 で sxt を足して 24→25・#2004 ④ で mtt を足して 25→26・W2 #2025 ② で aat を足して 26→27・③ で cmb を足して 27→28）", () => {
   assert.equal(PROD_KEYS.length, 85);
-  assert.equal(CODE_ONLY_KEYS.length, 30); // 2026-12-29 W1 #2064 F: ht（お客様の型・記録だけ）・#2064 案2: rfs（② の読みの駅と決まりの駅・BRAIN_READ_FIRST 既定 off）
+  assert.equal(CODE_ONLY_KEYS.length, 31); // 2026-12-29 W1 #2064 F: ht（お客様の型・記録だけ）・#2064 案2: rfs（② の読みの駅と決まりの駅・BRAIN_READ_FIRST 既定 off）・3案: rft（② に足した ms・3案とも既定 off）
   for (const k of PROD_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無い本番の鍵 ${k}`); assert.ok(f!.seen > 0, `${k} の seen`); }
   for (const k of CODE_ONLY_KEYS) { const f = digestFieldOf(k); assert.ok(f, `辞書に無いコードの鍵 ${k}`); assert.equal(f!.seen, 0, `${k} の seen`); }
   assert.equal(DIGEST_FIELDS.length, PROD_KEYS.length + CODE_ONLY_KEYS.length, "辞書の欄＝本番＋コードだけ");
   const s = digestDictSummary();
-  assert.deepEqual([s.fields, s.inProd, s.codeOnly], [115, 85, 30]);
+  assert.deepEqual([s.fields, s.inProd, s.codeOnly], [116, 85, 31]);
   assert.equal(s.grasp, s.graspIn + s.graspPart);
 });
 
