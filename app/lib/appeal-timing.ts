@@ -345,6 +345,22 @@ export function appealPositiveViewingOptionalOn(env: Record<string, string | und
  *   off・ほかの場面は「申込の一文は書かない。」のまま（1字も同じ）
  */
 export const APPEAL_OPTIONAL_CLOSING = "締めは見積書・内覧の案内・申込のお誘いのどれでもよい（会話で選ぶ）。";
+/**
+ * 2026-12-30 統括役の決め（#2008・12/30 01:13「on の時も締めの1文を残す（見積書・内覧の案内・申込のお誘いのどれか。どれも合わない番はいつもの締め）。
+ *   狙いの1文のほかは消さない。」・vo2008 の対の q180・q356 を受けて・段 APPEAL_POSITIVE_VIEWING_OPTIONAL は既定 off のまま）:
+ *   q356＝off の締めだった内覧の誘いが on で消え、代わりの締めが無い（締めの欠け）／q180＝on で締めの1文（全力でサポートする旨）とお送りしたお部屋の1文が消えた。
+ *   理解の書面（CLAUDE.md 8）: ① 形＝締めの手の中の分かれ道（3つのどれか／どれも合わない＝いつもの締め）＋「替えてよいのは締めの訴求の1文だけ」の守り
+ *   ② 前提＝前は答え・お送りしたお部屋に触れる文などの本文、締めは最後。例外＝質問（答えるだけ）・申込の種類（別の文）・off（1字も同じ）は当たらない
+ *   ③ 入れ物＝材料の文の頭は2つの形（必ず／材料）しか無く、on の番は材料の頭「締めに1文入れるなら…の形」（入れなくてよいと読める）のままだった＝
+ *      on の番を3つ目の形にする（頭は【訴求のタイミング】のまま・「入れるなら」を書かない → 3つのどれでも → 内覧ならこの形 → 締めは無くさない → ほかの文は消さない）
+ *   ④ 私の言い直し＝内覧の1文を必須から外した番でも締めは無くさない。締めは3つのどれかを会話で選び、どれも合わなければいつもの締め。
+ *      外してよいのは内覧のお誘いが必須でなくなったことだけで、お送りしたお部屋に触れる1文・いつもの締めの言葉は消さない。
+ *   「必ず」の字は使わない（内覧の1文が必須に読めないように）。off・ほかの場面は1字も同じ
+ */
+export const APPEAL_OPTIONAL_KEEP_CLOSING = "締めの1文は無くさない（3つのどれも合わない番はいつもの締めの1文）。";
+export const APPEAL_OPTIONAL_KEEP_OTHERS = "替えてよいのは締めの訴求の1文だけ。ほかの文（お送りしたお部屋に触れる1文・いつもの締めの言葉 等）はいつも通り書く（消さない）。";
+/** on の番で内覧のご案内を選ぶ時の形（off の材料の「締めに1文入れるなら内覧の訴求…の形」の替わり・「入れるなら」を書かない） */
+export const appealOptionalViewingForm = (line: string, rate: string) => `内覧のご案内にするなら「${line}」の形${rate}。`;
 
 /**
  * 訴求の要否と種類。
@@ -501,9 +517,14 @@ export function resolveAppealTiming(i: AppealTimingInput): AppealTimingVerdict {
       reason: `${custJa}・${why}`,
       note: (must
         ? `【訴求のタイミング（必ず）】お客様は${custJa}で、このお部屋は今ご内覧頂ける。締めに内覧の訴求「${line}」を必ず1文入れる${rateTxt(kind)}。`
+        // 2026-12-30 統括役の決め（#2008・01:13）: 段 on の番（optional）は「締めに1文入れるなら」と書かない＝締めを無くしてよいと読ませない（形は下の4つ）
+        : optional ? `【訴求のタイミング】お客様は${custJa}。${why}。`
         : `【訴求のタイミング】お客様は${custJa}。${why}。締めに1文入れるなら${kind === "apply" ? "申込（お部屋を抑える）" : "内覧"}の訴求「${line}」の形${rateTxt(kind)}。`)
         // 2026-12-29 統括役の決め（#2008）: 段 on の番（optional）だけ「申込の一文は書かない。」を APPEAL_OPTIONAL_CLOSING に替える（off は1字も同じ）
-        + (kind === "apply" ? "日時のない内覧の誘い（ご都合よろしいお日にち）は書かない。" : optional ? APPEAL_OPTIONAL_CLOSING : "申込の一文は書かない。")
+        //   2026-12-30（01:13）: on の番は 3つのどれでも → 内覧ならこの形 → 締めは無くさない → 替えてよいのは締めの訴求の1文だけ
+        + (kind === "apply" ? "日時のない内覧の誘い（ご都合よろしいお日にち）は書かない。"
+          : optional ? APPEAL_OPTIONAL_CLOSING + appealOptionalViewingForm(line, rateTxt(kind)) + APPEAL_OPTIONAL_KEEP_CLOSING + APPEAL_OPTIONAL_KEEP_OTHERS
+          : "申込の一文は書かない。")
         + (i.customer === "thinking" ? "「ごゆっくりご検討ください」で受け止めた後に置く。急かさない（この1文は扉の文で、禁止している申込の催促・申込誘導には当たらない）。" : "")
         + (i.customer === "positive" && !optional ? "御見積書の約束・送付を書く時も、締めの訴求を落とさない。" : "")
         + (kind === "apply" && i.viewingDelayed ? onlineTxt : "")
