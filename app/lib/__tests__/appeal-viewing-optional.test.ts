@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   resolveAppealTiming, buildAppealInput, resolveAppealFromConversation, withAppealDirection, buildAppealReplyNote, buildAppealBrainText, describeAppeal,
-  appealPositiveGuardMark, appealPositiveViewingOptionalOn, VIEWING_OPTIONAL_SCENES, APPEAL_LINES,
+  appealPositiveGuardMark, appealPositiveViewingOptionalOn, VIEWING_OPTIONAL_SCENES, APPEAL_LINES, APPEAL_OPTIONAL_CLOSING,
   type AppealTimingInput, type AppealScene, type AppealCustomer, type AppealRoom, type AppealMsg, type AppealAixLog,
 } from "../appeal-timing";
 import { timingToStrengthAim } from "../appeal-plan";
@@ -42,6 +42,7 @@ for (const scene of ["after_recommend", "after_pickup"] as const) {
   it(`${scene}: 印なし（off）は今のまま必須・必ずの1文と御見積書の1文`, () => {
     const v = resolveAppealTiming(base({ scene }));
     eq(v.kind, "viewing"); eq(v.level, "must"); has(v.note, "（必ず）"); has(v.note, "御見積書の約束・送付を書く時も"); ok(!("optionalViewing" in v), "off なのに印");
+    has(v.note, "申込の一文は書かない。"); hasNot(v.note, APPEAL_OPTIONAL_CLOSING);
   });
   it(`${scene}: 印 false も off と1字も同じ`, () => {
     eq(resolveAppealTiming(base({ scene, viewingOptional: false })), resolveAppealTiming(base({ scene })));
@@ -51,10 +52,24 @@ for (const scene of ["after_recommend", "after_pickup"] as const) {
     eq(v.kind, "viewing"); eq(v.level, "suggest"); eq(v.line, APPEAL_LINES.viewing); eq(v.optionalViewing, true);
     hasNot(v.note, "（必ず）"); hasNot(v.note, "必ず1文"); hasNot(v.note, "御見積書の約束・送付を書く時も");
     has(v.note, "【訴求のタイミング】"); has(v.note, "（内覧の1文は必須にしない）"); has(v.note, `締めに1文入れるなら内覧の訴求「${APPEAL_LINES.viewing}」の形`);
-    has(v.note, "申込の一文は書かない。"); has(v.note, "煽り（埋まってしまう前に・残り1部屋・好条件）は会話・資料に書いてある時だけ。");
+    has(v.note, "煽り（埋まってしまう前に・残り1部屋・好条件）は会話・資料に書いてある時だけ。");
     has(v.reason, "前向きな反応（評価）・前向きな反応・今ご内覧頂ける部屋（内覧の1文は必須にしない）");
   });
+  // 2026-12-29 統括役の決め（#2008）: on の番だけ「申込の一文は書かない。」を「締めは見積書・内覧の案内・申込のお誘いのどれでもよい（会話で選ぶ）。」に替える
+  it(`${scene}: 印あり（on）は「申込の一文は書かない。」が無く、締めの3つのどれでもよいの1文が1回・内覧の形の後・煽りの禁止の前`, () => {
+    const v = resolveAppealTiming(base({ scene, viewingOptional: true }));
+    hasNot(v.note, "申込の一文は書かない"); has(v.note, APPEAL_OPTIONAL_CLOSING);
+    eq(v.note.split(APPEAL_OPTIONAL_CLOSING).length - 1, 1, "1回だけ");
+    const iForm = v.note.indexOf(`締めに1文入れるなら内覧の訴求「${APPEAL_LINES.viewing}」の形`);
+    const iClose = v.note.indexOf(APPEAL_OPTIONAL_CLOSING);
+    const iHype = v.note.indexOf("煽り（埋まってしまう前に・残り1部屋・好条件）は会話・資料に書いてある時だけ。");
+    ok(iForm >= 0 && iForm < iClose && iClose < iHype, `順: 内覧の形 ${iForm} → 3つのどれでも ${iClose} → 煽りの禁止 ${iHype}`);
+    hasNot(v.note, "急かさない"); // 検討中の「急かさない」は前向きでない番だけ（optional に当たらない）
+  });
 }
+it("締めの3つのどれでもよいの1文は統括役の案の字のまま（見積書・内覧の案内・申込のお誘い・会話で選ぶ）", () => {
+  eq(APPEAL_OPTIONAL_CLOSING, "締めは見積書・内覧の案内・申込のお誘いのどれでもよい（会話で選ぶ）。");
+});
 
 console.log("判定: 決めの言葉の外は on でも同じ（悪い入力も含む）");
 for (const scene of ["after_estimate", "after_check"] as const) {
@@ -94,9 +109,12 @@ it("場面×お客様×部屋×すぐ来られない×他の申込×1部屋の�
     if (target) {
       changed++; changedKeys.push(`${scene}|${room}|${viewingDelayed}|${competing}|${onlyOneRoom}`);
       eq(on.level, "suggest", `${scene}/${room}`); eq(on.kind, off.kind); eq(on.line, off.line); eq(on.staffRate, off.staffRate); eq(on.optionalViewing, true);
+      ok(on.note.includes(APPEAL_OPTIONAL_CLOSING) && !on.note.includes("申込の一文は書かない"), `on の決めの番に3つのどれでも（${scene}/${room}）`);
+      ok(off.note.includes("申込の一文は書かない。") && !off.note.includes(APPEAL_OPTIONAL_CLOSING), `off の決めの番は今のまま（${scene}/${room}）`);
     } else {
       eq(on, off, `${scene}/${customer}/${room}/${viewingDelayed}/${competing}/${onlyOneRoom}`);
       ok(!("optionalViewing" in off) && !("optionalViewing" in on), "決めの外に印");
+      ok(!off.note.includes(APPEAL_OPTIONAL_CLOSING) && !on.note.includes(APPEAL_OPTIONAL_CLOSING), `決めの外に3つのどれでもの1文（${scene}/${customer}/${room}）`);
     }
   }
   eq(n, 10 * 10 * 4 * 2 * 2 * 2);
@@ -126,6 +144,9 @@ it("off（名前が無い・空・off の字）: 入力に印の鍵が無い・�
 it("on: 物件オススメの後（文から）→ 印・材料", () => {
   const r = withSwitch("on", () => read(conv(STAFF_RECOMMEND)));
   eq(r!.input.viewingOptional, true); eq(r!.verdict.level, "suggest"); eq(r!.verdict.optionalViewing, true);
+  has(r!.verdict.note, APPEAL_OPTIONAL_CLOSING); hasNot(r!.verdict.note, "申込の一文は書かない");
+  const off = read(conv(STAFF_RECOMMEND))!.verdict;
+  has(off.note, "申込の一文は書かない。"); hasNot(off.note, APPEAL_OPTIONAL_CLOSING);
 });
 it("on（大文字・前後の空白）: 段の口は env の =on を読む", () => {
   eq(withSwitch(" ON ", () => appealPositiveViewingOptionalOn()), true);
@@ -182,6 +203,11 @@ it("返信の材料（buildAppealReplyNote）とブレインの材料（buildApp
   has(buildAppealReplyNote(vOff), "必ず1文入れる");
   hasNot(buildAppealReplyNote(vOn), "必ず"); has(buildAppealReplyNote(vOn), "- 【訴求のタイミング】");
   hasNot(buildAppealBrainText(base({ viewingOptional: true }), vOn), "必ず1文");
+  // 統括役の決め（#2008）: on は返信とブレインの両方の材料に「3つのどれでも」・「申込の一文は書かない」が無い／off は今のまま
+  has(buildAppealReplyNote(vOn), APPEAL_OPTIONAL_CLOSING); hasNot(buildAppealReplyNote(vOn), "申込の一文は書かない");
+  has(buildAppealBrainText(base({ viewingOptional: true }), vOn), APPEAL_OPTIONAL_CLOSING); hasNot(buildAppealBrainText(base({ viewingOptional: true }), vOn), "申込の一文は書かない");
+  has(buildAppealReplyNote(vOff), "申込の一文は書かない。"); hasNot(buildAppealReplyNote(vOff), APPEAL_OPTIONAL_CLOSING);
+  has(buildAppealBrainText(base({}), vOff), "申込の一文は書かない。"); hasNot(buildAppealBrainText(base({}), vOff), APPEAL_OPTIONAL_CLOSING);
 });
 it("統括の疑い（conductor-doubt）の強さは level の must だけを strong に読む（読む所の形の確かめ）", () => {
   const cd = src("app/lib/conductor-doubt.ts");

@@ -337,6 +337,14 @@ export const VIEWING_OPTIONAL_SCENES: ReadonlySet<AppealScene> = new Set(["after
 export function appealPositiveViewingOptionalOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOnGlobal("APPEAL_POSITIVE_VIEWING_OPTIONAL", env);
 }
+/**
+ * 2026-12-29 統括役の決め（#2008・段 on の番＝optional の時だけ）: 内覧の種類の材料の「申込の一文は書かない。」を替える1文。
+ *   訳: 「申込の一文は書かない。」は竹内さんの決めではなく、9/23 の実送信の数え（recommend-closing.ts・空室の通で申込の一文 4.7%）から作った決まり。
+ *   竹内さんの決め 0a30aab7（12/28・新しい P1）はこの場面で「見積書・内覧の案内・申込のお誘いのどれでも正解」＝新しい P1 の決めが古い行より先・
+ *   P0 9eb6aa9c（判断はブレイン基準・古い決まりでブレインの選びを消さない）。煽りの禁止はそのまま残す（検討中の「急かさない」は前向きでない番だけで、optional に当たらない）。
+ *   off・ほかの場面は「申込の一文は書かない。」のまま（1字も同じ）
+ */
+export const APPEAL_OPTIONAL_CLOSING = "締めは見積書・内覧の案内・申込のお誘いのどれでもよい（会話で選ぶ）。";
 
 /**
  * 訴求の要否と種類。
@@ -494,7 +502,8 @@ export function resolveAppealTiming(i: AppealTimingInput): AppealTimingVerdict {
       note: (must
         ? `【訴求のタイミング（必ず）】お客様は${custJa}で、このお部屋は今ご内覧頂ける。締めに内覧の訴求「${line}」を必ず1文入れる${rateTxt(kind)}。`
         : `【訴求のタイミング】お客様は${custJa}。${why}。締めに1文入れるなら${kind === "apply" ? "申込（お部屋を抑える）" : "内覧"}の訴求「${line}」の形${rateTxt(kind)}。`)
-        + (kind === "apply" ? "日時のない内覧の誘い（ご都合よろしいお日にち）は書かない。" : "申込の一文は書かない。")
+        // 2026-12-29 統括役の決め（#2008）: 段 on の番（optional）だけ「申込の一文は書かない。」を APPEAL_OPTIONAL_CLOSING に替える（off は1字も同じ）
+        + (kind === "apply" ? "日時のない内覧の誘い（ご都合よろしいお日にち）は書かない。" : optional ? APPEAL_OPTIONAL_CLOSING : "申込の一文は書かない。")
         + (i.customer === "thinking" ? "「ごゆっくりご検討ください」で受け止めた後に置く。急かさない（この1文は扉の文で、禁止している申込の催促・申込誘導には当たらない）。" : "")
         + (i.customer === "positive" && !optional ? "御見積書の約束・送付を書く時も、締めの訴求を落とさない。" : "")
         + (kind === "apply" && i.viewingDelayed ? onlineTxt : "")
