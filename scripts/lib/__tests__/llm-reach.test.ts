@@ -28,6 +28,12 @@ const CASSETTE = 'import { routeName } from "../../app/lib/provider";\nexport fu
   // 自己点検: 印の1つ1つが単独で当たる（1つを消すと、その形の呼び出しだけ素通りになる）
   const each = ['"https://api.anthropic.com/v1/messages"', '"https://api.openai.com/v1/chat"', '"https://api.deepseek.com/chat"', '"@anthropic-ai/sdk"', 'from "openai"', "new Anthropic({", "new OpenAI({", "callClaude(x)", "callDeepSeekRead(x)", "callOpenAi(x)", "callOpenAIChat(x)", "callLlm(x)"];
   t("自己点検: 印の形は1つずつ単独で当たる", each.every((s) => LLM_CALL_SIGN.test(s)), each.filter((s) => !LLM_CALL_SIGN.test(s)));
+  // 2026-12-29 作業員W2（台帳 #2037）: DeepSeek の残高の口（GET /user/balance・トークンを使わない）だけは印にしない。外すのはその道ちょうど（引用符で閉じる）だけ
+  const bal = ['"https://api.deepseek.com/user/balance"', "'https://api.deepseek.com/user/balance'", "`https://api.deepseek.com/user/balance`"];
+  t("#2037: 残高の口（引用符で閉じる /user/balance）は印にしない（3つの引用符とも）", bal.every((s) => !LLM_CALL_SIGN.test(`fetch(${s}, { headers })`)), bal.filter((s) => LLM_CALL_SIGN.test(`fetch(${s}, { headers })`)));
+  const stillLlm = ['"https://api.deepseek.com"', '"https://api.deepseek.com/chat/completions"', '"https://api.deepseek.com/user/balance/x"', '"https://api.deepseek.com/user/balances"', '`https://api.deepseek.com/user/balance${q}`', '"https://api.deepseek.com/v1/user/balance"'];
+  t("#2037: 基の URL・/chat・残高の口の先や似た道は今まで通り印（外すのはちょうどの1つだけ）", stillLlm.every((s) => LLM_CALL_SIGN.test(s)), stillLlm.filter((s) => !LLM_CALL_SIGN.test(s)));
+  t("#2037: 同じ行に残高の口と /chat が並べば印（外すのは残高の口の1か所だけ）", LLM_CALL_SIGN.test('const a = "https://api.deepseek.com/user/balance", b = "https://api.deepseek.com/chat";'));
 }
 { // たどらない線: 型だけ・録音の層の examCacheRoot だけ
   const base = { "app/lib/provider.ts": PROVIDER, "scripts/lib/llm-cassette.ts": CASSETTE };
@@ -59,6 +65,12 @@ const CASSETTE = 'import { routeName } from "../../app/lib/provider";\nexport fu
   const p = llmReachOf("app/lib/llm-alt-provider.ts", read, has);
   t("本物: 呼び出しの実装（llm-alt-provider）に印がある", p.hits.includes("app/lib/llm-alt-provider.ts"), p.hits);
   t("本物: 録音の層は名簿のとおり置き場にある", has("scripts/lib/llm-cassette.ts") && /export function examCacheRoot\(/.test(read("scripts/lib/llm-cassette.ts") ?? ""));
+  // 2026-12-29 作業員W2（#2037）: 費用の記録の見張りは残高の口を呼ぶが LLM 0。口を /chat に替えると印が出る（外しが目隠しになっていない）
+  const W = "scripts/cost-record-watch.ts", wsrc = read(W) ?? "";
+  const w = llmReachOf(W, read, has);
+  t("#2037 本物: 費用の記録の見張りは残高の口を持つが、たどって LLM の印 0", has(W) && /api\.deepseek\.com\/user\/balance/.test(wsrc) && w.files > 3 && w.hits.length === 0, w.hits);
+  const swapped = (p: string) => (p === W ? wsrc.replace("https://api.deepseek.com/user/balance", "https://api.deepseek.com/chat/completions") : read(p));
+  t("#2037 自己点検: 見張りの口を /chat に替えると印が出る", llmReachOf(W, swapped, has).hits.includes(W));
 }
 console.log(`llm-reach: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);
