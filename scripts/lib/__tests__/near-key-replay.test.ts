@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   B1_W, FAMILIES, agreeOf, b2TextOf, buttonLabelOf, buttonOfKey, chooseOnFit, chosenMd, diffCI, eligible, evalIndexOf, fillTo, graspLineOf, graspLiteOfNames,
-  inBandFidelityOf, k3KeyOf, kindLabelOf, nearList, prevGraspOf, prodInBandOf, rankBy, replayAll, slowSetOf, statsOf, tableMd, visibleFromMs, TABLE_ORDER,
+  inBandFidelityOf, k3KeyOf, kindLabelOf, mapHitsOf, nearList, prevGraspOf, prodInBandOf, prodRowsOf, rankBy, replayAll, slowSetOf, statsOf, tableMd, visibleFromMs, TABLE_ORDER,
   type GraspLite, type ReplayTurn, type TurnScore,
 } from "../near-key-replay";
 
@@ -251,6 +251,32 @@ t("本番の digest の束の数と当てはめの束の数の比べ", () => {
   const { rows, vecs } = scenario();
   const [q] = lastOf(replayAll(rows, { v2: vecs }).scores);
   assert.equal(q.aIn, 30); // 線 0.2 の内は返信の番 30
+});
+
+// ─── 重点の上書きの範囲（本番 conductor-near-opinion-server と同じ: 文の側は線 0.2 の頭 40件・その内の返信の頭 30件だけ）─────
+// 2026-12-29 作業員W1: 地図の段の行（線 0.3・頭 80件）も、上書きは文の側の 40件の内だけ（本番の withMap は textRows の重点を写し、外の行は元の重点）
+t("重点の上書き: 線 0.2 の頭 40件の内の返信の頭 30件だけ promise_make・地図の段の 41件目より先と線 0.2 の外は元の重点", () => {
+  const rows: ReplayTurn[] = [], near: Array<{ j: number; d: number }> = [];
+  // 0〜4: AIX（30件に数えない）・5〜44: 返信（約束の形・線 0.2 の内）・45〜49: 返信（線 0.2 の外・0.3 の内）・50〜51: 線 0.3 の外
+  for (let j = 0; j < 52; j++) {
+    const aixRow = j < 5;
+    rows.push(base({ conv: `c${String(j).padStart(7, "0")}`, atMs: jst("2026-12-20T12:00:00") + j * MIN, route: aixRow ? "aix" : "reply", aix: aixRow ? "property_send" : null, focus: aixRow ? "send_property" : "answer", promise: !aixRow }));
+    near.push({ j, d: j < 45 ? 0.001 * (j + 1) : j < 50 ? 0.25 : 0.31 });
+  }
+  const p = prodRowsOf(rows, near);
+  assert.equal(p.rows.length, 40);
+  for (let k = 0; k < 5; k++) assert.equal(p.rows[k].focus, "send_property");
+  for (let k = 5; k < 35; k++) assert.equal(p.rows[k].focus, "promise_make");
+  for (let k = 35; k < 40; k++) assert.equal(p.rows[k].focus, "answer");
+  const m = mapHitsOf(rows, near, p.focusOf);
+  assert.equal(m.length, 50);
+  for (let k = 0; k < 5; k++) assert.equal(m[k].focus, "send_property");
+  for (let k = 5; k < 35; k++) assert.equal(m[k].focus, "promise_make");
+  for (let k = 35; k < 50; k++) assert.equal(m[k].focus, "answer");
+  assert.deepEqual(m.map((h) => Number(h.key)), Array.from({ length: 50 }, (_, k) => k));
+  // 地図の段は頭 80件まで
+  const far = Array.from({ length: 90 }, (_, j) => ({ j: j % 52, d: 0.25 }));
+  assert.equal(mapHitsOf(rows, far, new Map()).length, 80);
 });
 
 console.log(`\nnear-key-replay: ${pass} ok / ${fail} ng`);
