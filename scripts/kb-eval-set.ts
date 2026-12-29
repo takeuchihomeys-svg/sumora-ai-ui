@@ -1136,4 +1136,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "試験の後に第2の竹内と一緒に何を見るか", gold: ["8c118a18"], from: "decision-1229" },
   { q: "12/29 に決めた一連の流れの決めをまとめて見たい", gold: ["ce3c4aec"], from: "decision-1229" },
   { q: "状況把握から文までの流れと試験の振り返りで一番大切な決まりは", gold: ["ce3c4aec", "5e4aef1e"], ho: true, from: "decision-1229" },
+  // 2026-12-29 18時台 統括役: 竹内さん「まず脳を作り上げなきゃいけないな。人間のように」「指標とか、ブレインとかのところから連携して」→ 3b3bacfb（台帳 #2080）
+  { q: "お客様の文が来てから返信の文を書くまでの流れを人の脳のように組むとは", gold: ["3b3bacfb"], from: "decision-1229" },
+  { q: "返信の書き手にブレインの読みと地図の指標を渡すか", gold: ["3b3bacfb"], from: "decision-1229" },
+  { q: "AIX-META を作るのはブレインが考えた後か前か", gold: ["3b3bacfb", "253a706b"], ho: true, from: "decision-1229" },
 ];
