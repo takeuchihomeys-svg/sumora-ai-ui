@@ -115,9 +115,20 @@ const aixIndex: StrategyAixIndex = {
   // 2026-12-27 作業員W1: ＋#1759（地図のブレイン・44aef8a01 の4つ・改善の流れの点検の赤）＝32
   // 2026-12-27 作業員W2（統括役 12/27 の見回り）: −#1764（台帳の段が todo に戻った＝#1400 と同じく割り当てを外した）＋#1665（返信の読み違いの物差し＝外す）＝31
   // 2026-12-27 統括役（合流 e0cbfb262＋1ada6eb15）: 両方を重ねて 31−1（#1764）＋1（#1665）＋1（#1759）＝32
-  t("作ったまま off は 12/25 の30件・#745・#1445・#1665・12/27 の #1759 を全部、割り当てか外すにした（built_off でなくなった #1400・#1587・#1764 は表から消した）",
-    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 32 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && STRATEGY_BUILT_OFF.some((b) => b.id === 1759) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587)
-      && ![...STRATEGY_BUILT_OFF, ...STRATEGY_BUILT_OFF_EXCLUDED].some((x) => x.id === 1764) && STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1665));
+  // 2026-12-29 統括役（改善の流れの点検 15:42 の赤）: −#330（PICKUP_FOCUS_ONE が 12/28 に all＝台帳 on）＋地図の5つ（#1890・#1971・#2003・#2038・#2055）＋物件検索の2つ（#2022・#2024＝外す）＝38
+  t("作ったまま off は 12/25 の30件・#745・#1445・#1665・12/27 の #1759・12/29 の7つを全部、割り当てか外すにした（built_off でなくなった #330・#1400・#1587・#1764 は表から消した）",
+    STRATEGY_BUILT_OFF.length + STRATEGY_BUILT_OFF_EXCLUDED.length === 38 && STRATEGY_BUILT_OFF.some((b) => b.id === 745) && STRATEGY_BUILT_OFF.some((b) => b.id === 1759) && !STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1400 || e.id === 1587)
+      && ![...STRATEGY_BUILT_OFF, ...STRATEGY_BUILT_OFF_EXCLUDED].some((x) => x.id === 1764 || x.id === 330) && STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === 1665)
+      && [1890, 1971, 2003, 2038, 2055].every((id) => STRATEGY_BUILT_OFF.some((b) => b.id === id)) && [2022, 2024].every((id) => STRATEGY_BUILT_OFF_EXCLUDED.some((e) => e.id === id)));
+  // 2026-12-29 統括役: 1つの id は1行（割り当てと外すの両方・2回は赤）・名前のある sw は段の名簿に在る（打ち間違いの名前で割り当てた気にならない）
+  { const ids = [...STRATEGY_BUILT_OFF.map((b) => b.id), ...STRATEGY_BUILT_OFF_EXCLUDED.map((e) => e.id)];
+    const named = [...STRATEGY_BUILT_OFF.map((b) => b.sw), ...STRATEGY_BUILT_OFF_EXCLUDED.map((e) => e.sw)].filter((s) => s !== "");
+    const unknownSw = named.filter((n) => !STAGED_SWITCHES.some((s) => s.name === n) && !/^(PREF_MAP_|REPLY_MATCH_|BACKPLAN_)/.test(n));
+    t("1つの id は割り当てか外すのどちらか1行だけ", new Set(ids).size === ids.length, ids.filter((x, i) => ids.indexOf(x) !== i));
+    t("12/29 の7つの sw は段の名簿に在って既定 off（sw が空の2つは役にスイッチ無しと書く）",
+      ["NEAR_MAP_KEY", "PROPERTY_STAGE_LINE", "MAP_TREE_ROUTES_LINE", "SITE_STATION_ALIAS_LEARN", "SECOND_PREF_CHILD"].every((n) => STAGED_SWITCHES.find((s) => s.name === n)?.defaultStage.kind === "off")
+        && [2038, 2055].every((id) => { const b = STRATEGY_BUILT_OFF.find((x) => x.id === id); return b?.sw === "" && /スイッチ無し/.test(b.role); }), unknownSw);
+    t("sw が空の割り当ては役に「スイッチ無し」と書いた物だけ（名前の書き忘れを通さない）", STRATEGY_BUILT_OFF.filter((b) => b.sw === "").every((b) => /スイッチ無し/.test(b.role)) && !/スイッチ無し/.test("地図の次の一手の入れ物")); }
   // 2026-12-27 作業員W1（#1759）: 1つの id に4つのスイッチ＝sw は作戦の表の1行・残り3つは役に。名前だけでなく、4つとも段の名簿に在って既定 off（作ったまま off の行の前提）を見る
   { const b1759 = STRATEGY_BUILT_OFF.find((b) => b.id === 1759);
     const four = ["STRATEGY_TABLE_LINE", "ROUTE_ARMS_LINE", "SCENE_TREE_LINE", "CONDITION_MAP_LINE"];
@@ -129,8 +140,13 @@ const aixIndex: StrategyAixIndex = {
   { const b745 = STRATEGY_BUILT_OFF.find((b) => b.id === 745), b873 = STRATEGY_BUILT_OFF.find((b) => b.id === 873);
     t("#745 は書き手への1行のスイッチ（材料の APPLY_ROUTE_BACKPLAN は #873 の行だけ＝同じスイッチを2行に書かない）", b745?.sw === "BACKPLAN_TO_WRITER" && b873?.sw === "APPLY_ROUTE_BACKPLAN" && STRATEGY_BUILT_OFF.filter((b) => b.sw === "APPLY_ROUTE_BACKPLAN").length === 1); }
   // 2026-12-27 作業員W2: スイッチの無い外す行（sw が空）は、記録だけの物差しだけ（#1665 返信の読み違いの物差し）。地図の物を sw 空で外す抜け道にしない
-  t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致・スイッチの無い記録だけの物差し）", STRATEGY_BUILT_OFF_EXCLUDED.every((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw) || (e.sw === "" && /物差し/.test(e.why) && /記録だけ/.test(e.why) && /地図ではない/.test(e.why))));
-  t("自己点検: sw が空でも訳に物差し・記録だけが無い外す行は通さない（同じ式に悪い行を当てる）", ![{ id: 1, sw: "", why: "地図ではない" }, { id: 2, sw: "", why: "物差し（記録だけ）" }].some((e) => /^PREF_MAP_|^AREA_MODE|^STATION_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw) || (e.sw === "" && /物差し/.test(e.why) && /記録だけ/.test(e.why) && /地図ではない/.test(e.why))));
+  // 2026-12-29 統括役: 物件検索の名前に SITE_STATION_（駅の札の読み替えの表 #2022）・SECOND_PREF_（第二・第三希望の行 #2024）を足した。物件検索の外す行は訳に「物件検索」も要る
+  const excludedOk = (e: { sw: string; why: string }) => (/^PREF_MAP_|^EXAM_|^REPLY_MATCH/.test(e.sw)) || (/^AREA_MODE|^STATION_MAP_|^SITE_STATION_|^SECOND_PREF_/.test(e.sw) && /物件検索/.test(e.why))
+    || (e.sw === "" && /物差し/.test(e.why) && /記録だけ/.test(e.why) && /地図ではない/.test(e.why));
+  t("外したのは地図でない物だけ（好みの地図・物件検索・試験・返信の一致・スイッチの無い記録だけの物差し）", STRATEGY_BUILT_OFF_EXCLUDED.every(excludedOk), STRATEGY_BUILT_OFF_EXCLUDED.filter((e) => !excludedOk(e)));
+  t("自己点検: sw が空でも訳に物差し・記録だけが無い外す行・物件検索の名前でも訳に物件検索が無い外す行は通さない（同じ式に悪い行を当てる）",
+    ![{ id: 1, sw: "", why: "地図ではない" }, { id: 2, sw: "", why: "物差し（記録だけ）" }, { id: 3, sw: "SECOND_PREF_X", why: "地図の材料" }, { id: 4, sw: "ROUTE_X_LINE", why: "物件検索" }].some(excludedOk)
+      && [{ id: 5, sw: "SITE_STATION_ALIAS_LEARN", why: "物件検索の表" }].every(excludedOk));
   const rows: BuiltOffRow[] = [
     { id: 617, stage: "built_off", switch_name: "APPLY_ROUTE_NEXT_BY_TURN", area: "ブレイン", title: "地図の次の一手" },
     { id: 99001, stage: "built_off", switch_name: "SOME_ROUTE_LINE", area: null, title: "x" },

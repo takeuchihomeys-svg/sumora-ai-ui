@@ -595,7 +595,8 @@ export function builtOffMatches(r: BuiltOffRow): boolean {
 export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: readonly string[] | "all"; role: string }[] = [
   { id: 75, sw: "AIX_SECOND_APPEAL_POINTS", leaves: ["pc_send"], role: "言い方: 2通目の訴求の要素の数（竹内さんの形）" },
   { id: 175, sw: "BRAIN_READ_CANDIDATES", leaves: "all", role: "置き方の前例: 事実の欄として道の前に（次の一手・誘導の語は入れない）＝段3 の置き場所の答えの材料" },
-  { id: 330, sw: "PICKUP_FOCUS_ONE", leaves: ["pc_send"], role: "言い方: 一番のこだわり1つのピックアップ（竹内さんの形）" },
+  // 2026-12-29 統括役（改善の流れの点検の赤「built_off でなくなった割り当て #330」）: PICKUP_FOCUS_ONE は 12/28 09:20 に all＝台帳 on＝条件（stage=built_off だけ）に
+  //   当たらない＝下の #1400・#1764 と同じく消した。段を戻して built_off に戻ったら赤で出る（その時ここに { id: 330, sw: "PICKUP_FOCUS_ONE", leaves: ["pc_send"], role: "言い方: …" } を戻す）
   { id: 439, sw: "INFO_FILL_MAP", leaves: ["rh_hearing", "cr_promise"], role: "今の駅で足りない情報＝聞く・確かめる葉の入口" },
   { id: 617, sw: "APPLY_ROUTE_NEXT_BY_TURN", leaves: ["ec_answer", "va_wait_day", "aw_answer"], role: "番の型・内覧の日で一手を選び直す＝葉の入る合図と駅で選ぶ（畳む）" },
   // 2026-12-26 作業員W2（#745 を built_off にした・統括役 12/26 09:3x「sw は #745 のスイッチ・葉と役目はあなたの判断で」）: 台帳の switch_name は空。
@@ -628,6 +629,14 @@ export const STRATEGY_BUILT_OFF: readonly { id: number; sw: string; leaves: read
   // 2026-12-27 作業員W2（統括役 12/27 の見回り「#1764 が todo に戻ったので built_off でなくなった割り当てと出ている」）: 12/26 に足した #1764
   //   （近い過去の番の表 conductor_turn_vectors に地図の位置の列・記録だけ・sw 無し）の行は、台帳の段が todo に戻った＝条件（builtOffMatches は stage=built_off だけ）に
   //   当たらない＝外した（下の #1400 と同じ扱い）。また built_off になったら赤で出る＝その時に { id: 1764, sw: "", leaves: "all", role: "バックデータ（記録だけ）…" } を戻す
+  // 2026-12-29 統括役（改善の流れの点検 15:42 の赤「地図まわりの作ったまま off の割り当て無し 7」のうち地図の5つ・台帳の switch_name はどれも空＝sw は作った物の段の名前）:
+  //   どれも既定 off（段の名簿 app/lib/switch-stage.ts）・葉と役目は台帳の題と作った物のコメントから。sw が空の2つは自分のスイッチが無い（#2038 は #1759 の CONDITION_MAP_LINE を数える・
+  //   #2055 は地図の正本の入れ物の直しでブレインの材料は1字も同じ）＝同じスイッチを2行に書かない
+  { id: 1890, sw: "NEAR_MAP_KEY", leaves: "all", role: "AIX-META を近い過去の番の鍵に（並べ替えた近い番の意見を入口の意見の1行に・地図の段の近い番・判断の手本・成約事例も AIX-META の近さで引く・記録の1行は NEAR_MAP_KEY_RECORD）＝どの葉でも近い過去の番の材料（読み手 intake・brain）" },
+  { id: 1971, sw: "PROPERTY_STAGE_LINE", leaves: ["ec_invite", "va_invite", "va_after", "join_apply"], role: "生きている物件ごとの段（送った→見積→内覧の調整・予定→内覧後→申込）の1行・駅は会話に1つのまま上書きしない＝一番進んだ物件の段で見積・内覧・内覧後・申込の葉のどれに入るかを確かめる材料（駅との食い違いは記録だけの物差しで数える・読み手 brain）" },
+  { id: 2003, sw: "MAP_TREE_ROUTES_LINE", leaves: "all", role: "逆算の道 k=3 通り（竹内さん本人の番の木の今の節から申込まで・1手先の駅と道ごとの網の割合・その道の会話が申込まで行った割合・数だけ）＝葉の next の2手先・3手先の候補（どの道で進めるかはブレインが選ぶ P0 9eb6aa9c・読み手 brain）" },
+  { id: 2038, sw: "", leaves: ["rh_change", "rh_hearing"], role: "条件の地図の1行（スイッチ CONDITION_MAP_LINE は #1759 の行が持つ）の機会の大きさを竹内さんの全部の記録で数える物差し（記録だけ・LLM 0・スイッチ無し）＝前の検索の値と条件がずれた番で、竹内さんの次の一手がずれを直す方（探し直し・条件の確かめ）だった数（少なければ止める・多ければ影の比べ・読み手 shadow）" },
+  { id: 2055, sw: "", leaves: ["pc_promise", "cr_promise", "ec_promise", "cr_screening", "rh_hearing", "rh_change"], role: "地図の次の一手の入れ物（RouteStep の返信の手 reply・約束の後に果たす AIX afterPromise・2段は文が2段を書く7つだけ: ヒアリング・持ち込み・相見積もり・審査の相談・条件変更・交渉・申込の前の確かめ）＝約束の返信の葉が「返信してから AIX」の順を持つ（スイッチ無し・ブレインの材料は1字も同じ・読み手 strategy）" },
 ];
 export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why: string }[] = [
   { id: 1231, sw: "PREF_MAP_RANK", why: "好みの地図（条件の好み）＝申込までの地図ではない" },
@@ -645,6 +654,10 @@ export const STRATEGY_BUILT_OFF_EXCLUDED: readonly { id: number; sw: string; why
   //   返信の読み違いの物差し（app/lib/root-cause-diff.ts の7層の数え方の直し・記録だけ・スイッチ無し＝sw は空）。「次の一手の抜け」は読み違いの型の名前で、地図の葉の手ではない。
   //   直しがブレインの次の一手（地図の葉の手）に触れるスイッチを作った時は、そのスイッチで上の STRATEGY_BUILT_OFF に移す
   { id: 1665, sw: "", why: "返信の読み違いの物差し（根本の差分 root-cause-diff の層の数え方・記録だけ・スイッチ無し）＝地図ではない" },
+  // 2026-12-29 統括役（改善の流れの点検 15:42 の赤「割り当て無し 7」のうち物件検索の2つ）: 題の「駅」で条件に当たるが、拡張の検索の表と第二・第三希望の行＝物件検索。
+  //   on になって built_off でなくなったら、上の #1400 と同じく消してよい
+  { id: 2022, sw: "SITE_STATION_ALIAS_LEARN", why: "物件検索（サイトの駅の札の読み替えの表 site_station_aliases・拡張は起動の時に読むだけ）＝申込までの地図ではない" },
+  { id: 2024, sw: "SECOND_PREF_CHILD", why: "物件検索（第二・第三希望の行と条件の段・拡張の検索の段）＝申込までの地図ではない" },
 ];
 /** 条件に当たるのに割り当ても外す訳も無い行（赤） */
 export function builtOffUnassigned(rows: readonly BuiltOffRow[]): BuiltOffRow[] {

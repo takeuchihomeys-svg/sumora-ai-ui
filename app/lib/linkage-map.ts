@@ -468,14 +468,31 @@ export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow
 // 入口の手の配列（ENTRY_ORDER）
 // 2026-12-29 統括役（竹内さん 12/29 14時台「これちゃんとした配列にして」・KB P1 804474b2／5a831ec0「入口の並びの一番先は AIX-META からの RAG・一番早く」／
 //   09dad6db「地図・木も AIX-META をフル活用」／498e7800「①状況の読み→②地図の位置→③木の枝→④その先とゴール→⑤統括の確かめの順→一手」／b3d3abd6 DB の1本化）。
-//   形（決まり8 ①）: 順に行う手の列＋番をまたぐ繰り返し（⑥ が次の番の ⓪ の鍵になる）。分かれ道は ⓪ の例外（最初の番・引けない・時間切れ）だけ。
-//   決まり: ⓪ より後の手は全部 ⓪ の答えを読む（統括とブレインを別々に読ませない）。読むのは前の手だけ（⓪ だけは前の番の ⑥ を読む＝輪）。
+//   形（決まり8 ①）: 順に行う手の列＋番をまたぐ繰り返し（書き戻し（今は ⑦）が次の番の ⓪ の鍵になる）。分かれ道は ⓪ の例外（最初の番・引けない・時間切れ）だけ。
+//   決まり: ⓪ より後の手は全部 ⓪ の答えを読む（統括とブレインを別々に読ませない）。読むのは前の手だけ（⓪ だけは前の番の書き戻し（今は ⑦）を読む＝輪）。
 //   files は今の本番の所・gap は今の本番が配列に届いていない所（null＝届いている）。形の案（⓪ の鍵・駅の決め方・入口の前後）は夜の試験の対で選ぶ（2bd2b56a）。
 //   この配列の写しを他の表やコメントに作らない（人が読む形は formatEntryOrderMd）。試験: app/lib/__tests__/linkage-entry-order.test.ts
-export type EntryStepId = "aixmeta_rag" | "situation" | "map_pos" | "tree" | "goal" | "check_order" | "act" | "aixmeta_writeback";
+// 2026-12-29 16時台 統括役（竹内さん「AIX-METAとブレインの方が地図やツリーよりもさきやで／そうじゃないとちゃんとした判断できないので／そこからまたブレインにわたすなど」・
+//   KB P1 253a706b・前の順の 804474b2・498e7800 は退役）: 統括役の前の配列はブレインを最後の一手にしか置かず、12時台の「統括やブレインを入り口にして地図やツリーいれる」を取りこぼしていた。
+//   直し: ② ブレインの読み（今の番の AIX-META）を地図・木より前に入れる。③〜⑤ の地図・木・ゴールは指標（8fb3a5e7）＝ブレインの読みを鍵に引いた数だけを出し、
+//   出す数・当たりの物差し・渡さない門（素朴な基準を超えない時は数を渡さない）を欄に持つ。一手は「ブレインに戻す」＝② の読みと ③〜⑤ の数と ⑥ の順でブレインが決める。
+//   形（決まり8 ①）: 順に行う手の列のまま。ブレインは ② と一手の2回出る（読む→数を見て決める）。② の例外（最初の番・読みが間に合わない）は作る時に夜の試験の対で決める（推測で書かない）。
+//   点検（entryOrderProblems）が止める: ② が無い・地図／木／ゴールが ② より前・② を読まない・指標の欄が無い・一手が ② と3つの数を読まない
+export type EntryStepId = "aixmeta_rag" | "situation" | "brain_read" | "map_pos" | "tree" | "goal" | "check_order" | "act" | "aixmeta_writeback";
+/** 指標の手（数だけを出す・どの一手もブレインが決める・8fb3a5e7）: 地図の位置・木の枝・その先とゴール */
+export const ENTRY_INDICATORS: readonly EntryStepId[] = ["map_pos", "tree", "goal"];
+/** 指標の欄（竹内さん 12/29「地図の部分は指標として使う」への統括役の約束: 出す数・当たりの物差し・基準を超えない時は渡さない門） */
+export type EntryIndicator = {
+  /** 出す数（数だけ・一手を勧めない） */
+  serves: string;
+  /** 当たりの物差し（毎朝測る所） */
+  ruler: string;
+  /** 渡さない門（素朴な基準を超えない時は数を渡さない・まだ無い時は「まだ無い」と書く） */
+  gate: string;
+};
 export type EntryStep = {
   id: EntryStepId;
-  /** 表示の番号（⓪〜⑥・一手） */
+  /** 表示の番号（⓪〜⑦・一手） */
   no: string;
   label: string;
   stage: StageId;
@@ -491,6 +508,8 @@ export type EntryStep = {
   gap: string | null;
   /** 例外の時（⓪ は必須） */
   fallback?: string;
+  /** 指標の欄（ENTRY_INDICATORS の手は必須・ほかの手は持たない） */
+  indicator?: EntryIndicator;
 };
 export const ENTRY_ORDER: readonly EntryStep[] = [
   {
@@ -507,44 +526,65 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
     gap: "入口は ⓪ の答えを読まない・入口の答えは材料を組み終えた所より中央 3.6秒遅れ（#2064 本番 785番）・入口の答えが締めに間に合った番 0/189（作業員W1 12/29）",
   },
   {
-    id: "map_pos", no: "②", label: "地図の位置（駅・分かれ道・細かい状態）", stage: "conductor", reads: ["aixmeta_rag", "situation"],
-    key: "⓪ の近い番の駅・細かい状態と ① の読みで今の駅を決める（食い違えば両方を見せる）",
+    id: "brain_read", no: "②", label: "ブレインの読み（今の番の AIX-META・地図と木より先）", stage: "read", reads: ["aixmeta_rag", "situation"],
+    key: "ブレインがまず今の番を読む（今の番の AIX-META＝段階・お客様が求めている事・気持ち・温度感・押し引き・人物の型）・⓪ の近い番と ① の状況を読む・ここではまだ一手を決めない（253a706b）",
+    files: ["app/lib/brain-core.ts", "app/lib/brain-layers.ts"], rows: ["read.brain"],
+    gap: "今の本番ではブレインは1回の呼び出しで、前の番の AIX-META と地図・木の行を同時に材料として読む＝地図の駅は決まり（apply-route-map）でブレインの読みより前に決まり、ブレインの読みを地図と木の鍵にする口が無い・地図の次の AIX が探す約束の返信を物件を送るへ引っぱった（#2055・当てはめの輪 12/28 探す約束の30番で道 P0 28→P1 13）",
+  },
+  {
+    id: "map_pos", no: "③", label: "地図の位置（駅・分かれ道・細かい状態）", stage: "conductor", reads: ["aixmeta_rag", "situation", "brain_read"],
+    key: "① の状況と ② のブレインの読み（今の番の AIX-META）を鍵に今の駅を決める・⓪ の近い番の駅も並べる（食い違えば両方を見せる）",
     files: ["app/lib/apply-route-map.ts", "app/lib/near-map-key.ts"], rows: ["read.route_map", "read.route_substate"],
-    gap: "近い番の駅は並べ替えにだけ使う（NEAR_MAP_KEY 試験中）・今の駅の決めには使っていない",
+    gap: "今の駅は決まり（apply-route-map）で決まり、ブレインの読みを鍵にしない・近い番の駅は並べ替えにだけ使う（NEAR_MAP_KEY 試験中）・駅の想定の1行は本番 off（STATION_EXPECT_LINE）",
+    indicator: {
+      serves: "今の駅・次の駅の割合（竹内さん本人の記録・数だけ・どの一手もブレインが決める）",
+      ruler: "毎朝の地図の先読みの当たり（駅×場面の1手先・quality_daily・#1966）",
+      gate: "素朴な基準（その駅で一番多い次の駅）を超えない段は次の駅の割合を渡さない（STATION_EXPECT_LINE の門・#1964・既定 off）",
+    },
   },
   {
-    id: "tree", no: "③", label: "木の枝", stage: "conductor", reads: ["aixmeta_rag", "map_pos"],
-    key: "② の駅から木の枝（map_tree_nodes）・⓪ の近い番がどの枝に進んだか",
+    id: "tree", no: "④", label: "木の枝", stage: "conductor", reads: ["aixmeta_rag", "brain_read", "map_pos"],
+    key: "③ の駅と ② のブレインの読みから木の枝（map_tree_nodes）・⓪ の近い番がどの枝に進んだか",
     files: ["app/lib/map-tree-key.ts"], rows: [],
-    gap: "連携の地図に行が無い・近い番の表に木の欄が無い・ブレインに届く口が無い（#2013）",
+    gap: "連携の地図に行が無い・近い番の表に木の欄が無い・ブレインに届く口が無い（#2013）・渡さない門が無い",
+    indicator: {
+      serves: "枝ごとの割合・逆算の道 k=3 通りの割合（数だけ）",
+      ruler: "同じ番でブレインの組と組の表を竹内さんの一手と並べる当たり（map-tree-both-hit@2・#2030）",
+      gate: "まだ無い（当たりが素朴な基準を超えない時は数を渡さない門を作る）",
+    },
   },
   {
-    id: "goal", no: "④", label: "その先とゴール", stage: "conductor", reads: ["aixmeta_rag", "map_pos", "tree"],
+    id: "goal", no: "⑤", label: "その先とゴール", stage: "conductor", reads: ["aixmeta_rag", "brain_read", "map_pos", "tree"],
     key: "⓪ の近い番の次に起きた事（next_act）と結末（outcome）・地図の次の一手（route-next-stone）",
     files: ["app/lib/route-next-stone.ts"], rows: [],
-    gap: "連携の地図に行が無い・ブレインが読む次の一手は label の文1本（#2055・backplan_next_stone は本番3日で 0/77）",
+    gap: "連携の地図に行が無い・ブレインが読む次の一手は label の文1本（#2055・backplan_next_stone は本番3日で 0/77）・渡さない門が無い",
+    indicator: {
+      serves: "申込に届く割合と日数・手数（30日の内 X%）",
+      ruler: "申込の見込みの当たり（申込30日の Brier で駅の段と全部の段を比べる・作業員W1 12/29）",
+      gate: "まだ無い（駅の段の当たりが全部の段を上回らない時は数を渡さない門を作る）",
+    },
   },
   {
-    id: "check_order", no: "⑤", label: "統括の確かめの順", stage: "conductor", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal"],
-    key: "⓪〜④ を読んで、この番でブレインが確かめる順を選ぶ（P0 7d6fe3eb）",
+    id: "check_order", no: "⑥", label: "統括の確かめの順", stage: "conductor", reads: ["aixmeta_rag", "situation", "brain_read", "map_pos", "tree", "goal"],
+    key: "⓪〜⑤ を読んで、この番でブレインが確かめる順を選ぶ（P0 7d6fe3eb）",
     files: ["app/lib/check-order-wire.ts"], rows: ["conductor.check_order"],
-    gap: "確かめの順は場面×状態の表から選ぶ・⓪〜④ の答えを読む口は無い",
+    gap: "確かめの順は場面×状態の表から選ぶ・⓪〜⑤ の答えを読む口は無い",
   },
   {
-    id: "act", no: "一手", label: "一手（返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal", "check_order"],
-    key: "ブレインの判断（返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番）",
+    id: "act", no: "一手", label: "一手（ブレインに戻す・返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "brain_read", "map_pos", "tree", "goal", "check_order"],
+    key: "ブレインに戻す: ② の読みと ③〜⑤ の数（指標）と ⑥ の順で、ブレインが返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番を決める（P0 9eb6aa9c）",
     files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo"],
-    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・表と match_conductor_focus は組の型（actual.shape・1,563/1,578行）を持つが、読む側の NearTurnRow（conductor-near-opinion.ts）が route・aix・picker だけを取る＝⓪ から返信と AIX の組は届かない（作業員W1・W2 12/29）",
+    gap: "今の本番は ② の読みと一手が同じ1回の呼び出し（読んでから数を見て決める形になっていない）・⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・表と match_conductor_focus は組の型（actual.shape・1,563/1,578行）を持つが、読む側の NearTurnRow（conductor-near-opinion.ts）が route・aix・picker だけを取る＝⓪ から返信と AIX の組は届かない（作業員W1・W2 12/29）",
   },
   {
-    id: "aixmeta_writeback", no: "⑥", label: "AIX-META の書き戻し（次の番の ⓪ の鍵）", stage: "next", reads: ["aixmeta_rag", "act"],
+    id: "aixmeta_writeback", no: "⑦", label: "AIX-META の書き戻し（次の番の ⓪ の鍵）", stage: "next", reads: ["aixmeta_rag", "act"],
     key: "番の終わりにブレインが今の番の AIX-META を書く（conversations.last_brain_meta＝次の番の ⓪ の鍵）・竹内さんの番は把握・駅・一手つきで近い番の表へ（⓪ が引く元）",
     files: ["app/lib/brain-core.ts", "app/lib/conductor-turn-vectors-server.ts"], rows: [],
     gap: "近い番の表の元は竹内さん本人の送信だけ（夜の係は毎晩回る・12/28 から本人の送信は0通＝今の状況の番が増えない・12月の返信の番のうち本人は 8%・作業員W1 12/29）",
   },
 ];
 
-/** 配列の自己点検（悪い配列を止める・試験と点検が使う）: 先頭は ⓪・最後は ⑥・⓪ より後は全部 ⓪ を読む・前の手だけを読む・⓪ は前の番の ⑥ だけを読む（輪）・⓪ に例外・同じ手の重なり無し */
+/** 配列の自己点検（悪い配列を止める・試験と点検が使う）: 先頭は ⓪・最後は ⑦ 書き戻し・⓪ より後は全部 ⓪ を読む・前の手だけを読む・⓪ は前の番の ⑦ だけを読む（輪）・⓪ に例外・同じ手の重なり無し */
 export function entryOrderProblems(steps: ReadonlyArray<EntryStep>, rowIds: ReadonlySet<string> = new Set(LINKAGE_MAP.map((r) => r.id))): string[] {
   if (!steps.length) return ["配列が空"];
   const out: string[] = [];
@@ -552,8 +592,8 @@ export function entryOrderProblems(steps: ReadonlyArray<EntryStep>, rowIds: Read
   if (new Set(ids).size !== ids.length) out.push("同じ手が2回ある");
   const head = steps[0], last = steps[steps.length - 1];
   if (head.id !== "aixmeta_rag") out.push(`先頭が ⓪ AIX-META の RAG でない（${head.id}）`);
-  if (last.id !== "aixmeta_writeback") out.push(`最後が ⑥ 書き戻しでない（${last.id}）`);
-  if (!head.reads.includes(last.id)) out.push("⓪ が前の番の ⑥ を読まない（輪が閉じていない）");
+  if (last.id !== "aixmeta_writeback") out.push(`最後が ⑦ 書き戻しでない（${last.id}）`);
+  if (!head.reads.includes(last.id)) out.push("⓪ が前の番の ⑦ を読まない（輪が閉じていない）");
   if (!head.fallback) out.push("⓪ に例外（最初の番・引けない・時間切れ）が無い");
   const stageIds = new Set<string>(STAGES.map((s) => s.id));
   steps.forEach((s, i) => {
@@ -562,20 +602,42 @@ export function entryOrderProblems(steps: ReadonlyArray<EntryStep>, rowIds: Read
     for (const r of s.reads) {
       const j = ids.indexOf(r);
       if (j < 0) out.push(`${s.no} が読む ${r} が配列に無い`);
-      else if (i === 0 && r !== last.id) out.push(`⓪ が今の番の手 ${r} を読む（⓪ が読めるのは前の番の ⑥ だけ）`);
+      else if (i === 0 && r !== last.id) out.push(`⓪ が今の番の手 ${r} を読む（⓪ が読めるのは前の番の ⑦ だけ）`);
       else if (i > 0 && j >= i) out.push(`${s.no} が後ろの手 ${r} を読む（前の手だけを読む）`);
     }
     for (const row of s.rows) if (!rowIds.has(row)) out.push(`${s.no} の連携の地図の行 ${row} が LINKAGE_MAP に無い`);
     if (!s.files.length) out.push(`${s.no} に今の本番の所（ファイル）が無い`);
+    if (s.indicator && !ENTRY_INDICATORS.includes(s.id)) out.push(`${s.no} は指標の手でないのに指標の欄がある`);
   });
+  // 2026-12-29 16時台 統括役（竹内さん「AIX-METAとブレインの方が地図やツリーよりもさき…そこからまたブレインにわたす」・253a706b）
+  const br = ids.indexOf("brain_read");
+  if (br < 0) out.push("ブレインの読みの手が無い（AIX-META とブレインの読みが地図・木より先・253a706b）");
+  for (const ind of ENTRY_INDICATORS) {
+    const j = ids.indexOf(ind);
+    if (j < 0) { out.push(`指標の手 ${ind} が無い`); continue; }
+    const s = steps[j];
+    if (br >= 0 && j < br) out.push(`${s.no} ${s.label} がブレインの読みより前にある（地図と木はブレインの読みの後）`);
+    if (!s.reads.includes("brain_read")) out.push(`${s.no} ${s.label} がブレインの読みを読まない（地図と木はブレインの読みを鍵に引く）`);
+    const x = s.indicator;
+    if (!x || !x.serves.trim() || !x.ruler.trim() || !x.gate.trim()) out.push(`${s.no} ${s.label} に指標の欄（出す数・当たりの物差し・渡さない門）が無い`);
+  }
+  const act = steps.find((s) => s.id === "act");
+  if (!act) out.push("一手の手が無い");
+  else if (!["brain_read", ...ENTRY_INDICATORS].every((r) => act.reads.includes(r as EntryStepId))) out.push("一手がブレインの読みと地図・木・ゴールの数を読まない（ブレインに戻す）");
   return out;
 }
 
 /** 人が読む md（配列の順・読む手・今の本番・届いていない所） */
 export function formatEntryOrderMd(steps: ReadonlyArray<EntryStep> = ENTRY_ORDER): string {
   const by = new Map(steps.map((s) => [s.id, s]));
-  const out = ["## 入口の手の配列（ENTRY_ORDER・竹内さん 12/29「これちゃんとした配列にして」・804474b2）", "", "| 手 | 何をする | 読む手 | 鍵・置き場 | 今の本番 | 届いていない所 |", "|---|---|---|---|---|---|"];
-  for (const s of steps) out.push(`| ${s.no} | ${s.label} | ${s.reads.map((r) => (r === "aixmeta_writeback" && s.id === "aixmeta_rag" ? "前の番の ⑥" : by.get(r)?.no ?? r)).join("・")} | ${s.key} | ${s.files.join("・")} | ${s.gap ?? "届いている"} |`);
+  const last = steps[steps.length - 1];
+  const out = ["## 入口の手の配列（ENTRY_ORDER・竹内さん 12/29「これちゃんとした配列にして」「AIX-METAとブレインの方が地図やツリーよりもさき」・253a706b）", "", "| 手 | 何をする | 読む手 | 鍵・置き場 | 今の本番 | 届いていない所 |", "|---|---|---|---|---|---|"];
+  for (const s of steps) out.push(`| ${s.no} | ${s.label} | ${s.reads.map((r) => (r === "aixmeta_writeback" && s.id === "aixmeta_rag" ? `前の番の ${last?.no ?? "書き戻し"}` : by.get(r)?.no ?? r)).join("・")} | ${s.key} | ${s.files.join("・")} | ${s.gap ?? "届いている"} |`);
+  const inds = steps.filter((s) => s.indicator);
+  if (inds.length) {
+    out.push("", "### 指標の手（数だけを出す・どの一手もブレインが決める・8fb3a5e7）", "", "| 指標 | 出す数 | 当たりの物差し | 渡さない門 |", "|---|---|---|---|");
+    for (const s of inds) out.push(`| ${s.no} ${s.label} | ${s.indicator!.serves} | ${s.indicator!.ruler} | ${s.indicator!.gate} |`);
+  }
   out.push("", `届いていない手 ${steps.filter((s) => s.gap).length}/${steps.length}（形の案は夜の試験の対で選ぶ・2bd2b56a）`);
   return out.join("\n");
 }
