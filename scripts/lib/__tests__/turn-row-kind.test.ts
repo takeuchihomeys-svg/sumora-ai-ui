@@ -285,6 +285,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   // A3 の作りの台本（#1963 (b)・2026-12-28）: 本線の下見は本線の行だけで数える・A3 の作りは本線も A3 も表の鍵にする（同じ番を2回入れない）
   "scripts/fill-turn-table-gaps.ts": { why: "表の作り（本線の下見は本線の行だけ・A3 の作りは本線も A3 も鍵にする）", marks: ["`source_key, conversation_id, turn_at, ${TURN_ROW_SELECT}`", "const table: TableRow[] = rowSplit.main.map(withoutTurn);", "const tableKeys = await tableKeysOf(sb, tableAll); // 本線も A3 も（同じ番を2回入れない）", "const grew = count == null ? null : count - tableAll.length;"] },
   "scripts/map-tree-routes-cover.ts": { why: "逆算の道の物差し（木と同じ分け・A3 は数だけ出力と src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "thinConvs, ...(a3TotalOf(a3) ? { a3 } : {}) }"] },
+  // 2026-12-29 作業員W1（#2038）: 条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）
+  "scripts/audit-condition-map-chance.ts": { why: "条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "turnSplit.main.map(withoutTurn)", "${a3NoteOf(a3)}"] },
 };
 // 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
 const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;
