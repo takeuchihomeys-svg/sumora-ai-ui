@@ -25,7 +25,9 @@ export type ClockLayer = "entry" | "wait" | "material" | "intake" | "brain" | "r
 /** race＝Promise.race で先に終えた方／abort＝fetch を中断／sleep＝決まった秒だけ待つ（切れて失う物は無い）／budget・within・client＝呼ぶ関数に秒を渡す（setTimeout はその中） */
 export type ClockKind = "race" | "abort" | "sleep" | "budget" | "within" | "client";
 /** 毎日の物差し（quality_daily・scope=all）。timeout_pct＝値が時間切れの割合／in_time_pct＝値が間に合った割合（時間切れ＝100−値） */
-export type ClockMeter = { metric: string; sense: "timeout_pct" | "in_time_pct" };
+/** gate＝行が出るのはこのスイッチが本番でお客様の番に効いている（all・pct の一部）時だけの物差し（2026-12-29 作業員W1・#1964 ①）。
+ *  効いていない（off・yuma・記録だけ）間は行が無くて当たり前＝赤にしない（clockReadings の "off"）。段は流れの点検が BrainClockFacts.gateLive で渡す */
+export type ClockMeter = { metric: string; sense: "timeout_pct" | "in_time_pct"; gate?: string };
 export type BrainClock = {
   id: string;
   /** 何を待つか */
@@ -112,8 +114,10 @@ export const BRAIN_CLOCKS: ReadonlyArray<BrainClock> = [
   { id: "mat_reapply", ja: "申込から戻ったお客様の行（先読み）", ms: 4_000, file: MPS, anchor: "reapply: async () =>", layer: "material", kind: "race", loses: "前の申込の結末の行", meter: null },
   { id: "mat_offline", ja: "電話・来店の結果の行（先読み）", ms: 5_000, file: MPS, anchor: "loadOfflineResultLineWithin(5_000", layer: "material", kind: "within", loses: "電話や来店で分かった事（KB の根本②「電話の結果が見えない」）", meter: null },
   // 2026-12-28 作業員W1（#1964・統括役 12/28 11時台「正本に1行・meter は今は null（trace 付き）で OK・on にする時に名前を入れる」）:
-  //   meter が null なのは、既定 off で行が出ない間に物差しを付けると clockTimeoutVerdict が「物差しが無い」で毎朝赤にするため（on にする時の手は台帳 #1964 の next_step）
-  { id: "mat_station_expect", ja: "駅の想定の表の読み（quality_daily route:station_expect の1行・先読みで始めて地図の文の所で待つ）", ms: 1_500, msNote: "STATION_EXPECT_TIMEOUT_MS（読みの始めから数える・読めた答えは30分置く）", file: SXS, anchor: "timer.h = setTimeout(() => res(timedOut())", layer: "material", kind: "race", loses: "駅の想定の1行（地図の文は今のまま・判断は変えない）", meter: null, trace: "digest.sxt（読みの ms|ok）と mtk の station_expect_timeout（朝の数 brain:material_timeout:station_expect は scripts/lib/ext-speed-daily.ts が sxt のある日だけ書く）", fix: "STATION_EXPECT_LINE 既定 off（#1964）" },
+  //   meter が null だったのは、既定 off で行が出ない間に物差しを付けると clockTimeoutVerdict が「物差しが無い」で毎朝赤にするため
+  // 2026-12-29 作業員W1（#1964 ①・統括役 12/29 12時台「on の前の2つを済ませる: 時計の行 mat_station_expect にメーターの名前を入れ…3→4」）:
+  //   物差しを入れ、gate に STATION_EXPECT_LINE を持つ＝本番で効いていない間は行が無くても赤にしない（効いたら行が無い・止まった＝赤）
+  { id: "mat_station_expect", ja: "駅の想定の表の読み（quality_daily route:station_expect の1行・先読みで始めて地図の文の所で待つ）", ms: 1_500, msNote: "STATION_EXPECT_TIMEOUT_MS（読みの始めから数える・読めた答えは30分置く）", file: SXS, anchor: "timer.h = setTimeout(() => res(timedOut())", layer: "material", kind: "race", loses: "駅の想定の1行（地図の文は今のまま・判断は変えない）", meter: { metric: "brain:material_timeout:station_expect", sense: "timeout_pct", gate: "STATION_EXPECT_LINE" }, trace: "digest.sxt（読みの ms|ok）と mtk の station_expect_timeout（朝の数 brain:material_timeout:station_expect は scripts/lib/ext-speed-daily.ts が sxt のある日だけ書く）", fix: "STATION_EXPECT_LINE 既定 off（#1964）" },
   // 2026-12-28 作業員W1（#2004 ④・統括役 12/28 13時台の OK「#1964 と同じ 1.5秒と置き時間」）: mat_station_expect と同じ形・meter は on にする時に名前を入れる（off の間は行が出ない）
   { id: "mat_map_tree", ja: "地図の木の読み（quality_daily route:map_tree の1行・先読みで始めて地図の文の所で待つ）", ms: 1_500, msNote: "MAP_TREE_TIMEOUT_MS（読みの始めから数える・読めた答えは30分置く）", file: MTS, anchor: "timer.h = setTimeout(() => res(timedOut())", layer: "material", kind: "race", loses: "木の節の1行（地図の文は今のまま・判断は変えない）", meter: null, trace: "digest.mtt（読みの ms|ok）と mtk の map_tree_timeout（朝の数 brain:material_timeout:map_tree は scripts/lib/ext-speed-daily.ts が mtt のある日だけ書く）", fix: "MAP_TREE_LINE 既定 off（#2004）" },
   // 2026-12-28 作業員W1（#2003・竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd）: 木の読みの残りの時間で表 map_tree_nodes の列 by_conv を読む（木の1行に印 byConvIn がある晩だけ・mat_map_tree の 1.5秒の内）
@@ -195,6 +199,7 @@ export function clockCanonProblems(clocks: ReadonlyArray<BrainClock> = BRAIN_CLO
       if (metrics.has(c.meter.metric)) out.push(`${c.id}: 物差し ${c.meter.metric} を2つの時計で使っている（赤を2回数える）`);
       metrics.add(c.meter.metric);
       if (c.kind === "sleep") out.push(`${c.id}: sleep に時間切れの物差しは付けない（切れる物が無い）`);
+      if (c.meter.gate !== undefined && !/^[A-Z][A-Z0-9_]*$/.test(c.meter.gate)) out.push(`${c.id}: gate はスイッチの名の形（大文字・数字・_）`);
     }
   }
   return out;
@@ -203,31 +208,43 @@ export function clockCanonProblems(clocks: ReadonlyArray<BrainClock> = BRAIN_CLO
 /** 物差しの名（毎朝読む quality_daily の metric） */
 export const brainClockMetrics = (clocks: ReadonlyArray<BrainClock> = BRAIN_CLOCKS): string[] => [...new Set(clocks.map((c) => c.meter?.metric).filter((m): m is string => !!m))];
 
+/** 2026-12-29 作業員W1（#1964 ①）: 物差しの gate のスイッチの名（流れの点検がこの名の本番の段を読んで BrainClockFacts.gateLive に渡す） */
+export const brainClockGates = (clocks: ReadonlyArray<BrainClock> = BRAIN_CLOCKS): string[] => [...new Set(clocks.map((c) => c.meter?.gate).filter((g): g is string => !!g))].sort();
+
 /** 物差しの無い時計（穴）。sleep は切れる物が無いので穴に数えない */
 export const brainClockHoles = (clocks: ReadonlyArray<BrainClock> = BRAIN_CLOCKS): BrainClock[] => clocks.filter((c) => !c.meter && c.kind !== "sleep");
 
 export type ClockMeterRow = { day: string; metric: string; value: number | null; n: number | null };
-/** 流れの点検に渡す事実（check-improve-flow の brainClockFacts が集める）。today＝JST の今日 */
-export type BrainClockFacts = { today: string; rows: ReadonlyArray<ClockMeterRow> };
-export type ClockReading = { id: string; ja: string; metric: string; day: string | null; missPct: number | null; n: number | null; state: "red" | "ok" | "few" | "stale" | "none" };
+/** 流れの点検に渡す事実（check-improve-flow の brainClockFacts が集める）。today＝JST の今日。
+ *  gateLive＝物差しの gate のスイッチごとに本番でお客様の番に効いているか（true＝all・pct の一部／false＝off・yuma・記録だけ）。名が無い・gateLive が無い＝段が分からない */
+export type BrainClockFacts = { today: string; rows: ReadonlyArray<ClockMeterRow>; gateLive?: Readonly<Record<string, boolean>> | null };
+/** off＝gate のスイッチが本番で効いていない（か段が分からず行も無い）ので数えない物差し（赤にしない）。それ以外は今まで通り */
+export type ClockReading = { id: string; ja: string; metric: string; day: string | null; missPct: number | null; n: number | null; state: "red" | "ok" | "few" | "stale" | "none" | "off"; gate?: string };
 
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 
-/** 物差しのある時計ごとの一番新しい日の時間切れの割合（in_time_pct は 100−値）と状態 */
+/** 物差しのある時計ごとの一番新しい日の時間切れの割合（in_time_pct は 100−値）と状態。
+ *  2026-12-29 作業員W1（#1964 ①）: gate のある物差し（スイッチが本番で効いている時だけ行が出る）は、
+ *    効いている（gateLive true）＝今まで通り（行が無い・止まった＝赤）／効いていない（false）＝新しい行があれば数え、無い・止まった行は off（赤にしない・戻した後も）／
+ *    段が分からない＝新しい行・止まった行は今まで通り数え（流れていた物が止まった＝赤）、行が1本も無い時だけ off（始まっていない＝効く前。on なのに印が出ない形は
+ *    印の置き場の見張り #1677 ③ が見る） */
 export function clockReadings(f: BrainClockFacts, clocks: ReadonlyArray<BrainClock> = BRAIN_CLOCKS, o: { redPct?: number; minN?: number; staleDays?: number } = {}): ClockReading[] {
   const redPct = o.redPct ?? CLOCK_RED_PCT, minN = o.minN ?? CLOCK_MIN_N, staleDays = o.staleDays ?? CLOCK_METER_STALE_DAYS;
   const out: ClockReading[] = [];
   for (const c of clocks) {
     if (!c.meter) continue;
+    const gate = c.meter.gate;
+    const live = gate ? f.gateLive?.[gate] : undefined;
+    const g = gate ? { gate } : {};
     const rows = f.rows.filter((r) => r.metric === c.meter!.metric && typeof r.day === "string" && r.day <= f.today && Number.isFinite(Date.parse(`${r.day}T00:00:00Z`))).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
     const r = rows[0];
-    if (!r) { out.push({ id: c.id, ja: c.ja, metric: c.meter.metric, day: null, missPct: null, n: null, state: "none" }); continue; }
+    if (!r) { out.push({ id: c.id, ja: c.ja, metric: c.meter.metric, day: null, missPct: null, n: null, state: gate && live !== true ? "off" : "none", ...g }); continue; }
     const v = typeof r.value === "number" && Number.isFinite(r.value) ? r.value : null;
     const missPct = v == null ? null : Math.round((c.meter.sense === "in_time_pct" ? 100 - v : v) * 10) / 10;
     const n = typeof r.n === "number" && Number.isFinite(r.n) ? r.n : null;
     const stale = dayDiff(f.today, r.day) > staleDays || missPct == null;
-    const state: ClockReading["state"] = stale ? "stale" : (n ?? 0) < minN ? "few" : missPct! > redPct ? "red" : "ok";
-    out.push({ id: c.id, ja: c.ja, metric: c.meter.metric, day: r.day, missPct, n, state });
+    const state: ClockReading["state"] = stale ? (gate && live === false ? "off" : "stale") : (n ?? 0) < minN ? "few" : missPct! > redPct ? "red" : "ok";
+    out.push({ id: c.id, ja: c.ja, metric: c.meter.metric, day: r.day, missPct, n, state, ...g });
   }
   return out;
 }
@@ -236,14 +253,19 @@ export function clockReadings(f: BrainClockFacts, clocks: ReadonlyArray<BrainClo
 export function clockTimeoutVerdict(f: BrainClockFacts | null | undefined, clocks: ReadonlyArray<BrainClock> = BRAIN_CLOCKS): { state: "ok" | "bad" | "unknown"; why: string } {
   if (f === undefined) return { state: "unknown", why: "時計の物差しを集めていない" };
   if (f === null || typeof f.today !== "string" || !Array.isArray(f.rows)) return { state: "unknown", why: "時計の物差し（quality_daily）が読めない" };
-  const rs = clockReadings(f, clocks);
+  const all = clockReadings(f, clocks);
   const holes = brainClockHoles(clocks).length;
   const pct = (r: ClockReading) => `${r.ja} ${r.missPct}%（${r.n ?? "?"}番・${r.day}）`;
+  // 2026-12-29 作業員W1（#1964 ①）: gate のスイッチが本番で効く前の物差しは数えない（赤にも「どれも 10% 以下」にも入れず、待ちとして名だけ出す）
+  const off = all.filter((r) => r.state === "off");
+  const rs = all.filter((r) => r.state !== "off");
   const red = rs.filter((r) => r.state === "red");
   const stale = rs.filter((r) => r.state === "stale" || r.state === "none");
   const few = rs.filter((r) => r.state === "few");
-  const tail = `・物差しの無い時計 ${holes}（正本 app/lib/brain-clocks.ts の meter: null）`;
-  if (!rs.length) return { state: "bad", why: `物差しのある時計が 0${tail}` };
+  const offNote = off.length ? `・スイッチが効く前で数えない物差し ${off.length}（${off.map((r) => `${r.ja}＝${r.gate}`).join("／")}）` : "";
+  const tail = `${offNote}・物差しの無い時計 ${holes}（正本 app/lib/brain-clocks.ts の meter: null）`;
+  if (!all.length) return { state: "bad", why: `物差しのある時計が 0${tail}` };
+  if (!rs.length) return { state: "ok", why: `数える物差しが 0（どれもスイッチが効く前）${tail}` };
   const parts: string[] = [];
   if (red.length) parts.push(`時間切れ ${CLOCK_RED_PCT}% 超え ${red.length}: ${red.map(pct).join("／")}`);
   if (stale.length) parts.push(`物差しが止まった・無い ${stale.length}: ${stale.map((r) => `${r.ja}（${r.metric}・最後 ${r.day ?? "なし"}）`).join("／")}`);
@@ -256,7 +278,8 @@ export function brainClockTableLines(clocks: ReadonlyArray<BrainClock> = BRAIN_C
   const by = new Map(readings.map((r) => [r.id, r] as const));
   return clocks.map((c) => {
     const r = by.get(c.id);
-    const meter = c.meter ? `${c.meter.metric}${r && r.missPct != null ? ` ${r.missPct}%（${r.n ?? "?"}番・${r.day}）` : ""}` : c.kind === "sleep" ? "（待つだけ）" : `穴${c.trace ? `（印: ${c.trace}）` : ""}`;
+    const gateNote = c.meter?.gate ? `（${c.meter.gate} が本番で効いている時だけ${r?.state === "off" ? "・今は数えない" : ""}）` : "";
+    const meter = c.meter ? `${c.meter.metric}${gateNote}${r && r.missPct != null ? ` ${r.missPct}%（${r.n ?? "?"}番・${r.day}）` : ""}` : c.kind === "sleep" ? "（待つだけ）" : `穴${c.trace ? `（印: ${c.trace}）` : ""}`;
     return `${c.layer}｜${c.ja}｜${c.ms / 1000}秒${c.msNote ? `（${c.msNote}）` : ""}｜${c.file}｜切れたら: ${c.loses}｜物差し: ${meter}${c.fix ? `｜直し: ${c.fix}` : ""}`;
   });
 }

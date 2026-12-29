@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BRAIN_CLOCKS, BRAIN_CLOCK_FILES, CLOCK_ANCHOR_WINDOW, CLOCK_RED_PCT, CLOCK_MIN_N, CLOCK_METER_STALE_DAYS,
-  clockSiteLines, clockFileProblems, clockCanonProblems, brainClockMetrics, brainClockHoles, clockReadings, clockTimeoutVerdict, brainClockTableLines,
+  clockSiteLines, clockFileProblems, clockCanonProblems, brainClockMetrics, brainClockGates, brainClockHoles, clockReadings, clockTimeoutVerdict, brainClockTableLines,
   type BrainClock, type BrainClockFacts, type ClockMeterRow,
 } from "../brain-clocks";
 
@@ -34,8 +34,13 @@ t("物差しの名は書く側（毎朝の台本）に実在する", () => {
   const writers = [src("scripts/lib/ext-speed-daily.ts"), src("scripts/self-improve.ts")].join("\n");
   for (const m of brainClockMetrics()) assert.ok(writers.includes(`"${m}"`), `書く側に無い物差し ${m}`);
 });
-t("物差しのある時計は3つ（近い番の意見・期日を過ぎた約束・入口の間に合い）", () => {
-  assert.deepEqual(BRAIN_CLOCKS.filter((c) => c.meter).map((c) => c.id), ["mat_near_opinion", "intake_overdue", "intake_ready_check"]);
+// 2026-12-29 作業員W1（#1964 ①・統括役 12/29 12時台「メーター 3→4」）: 駅の想定の表の読みに物差し（gate STATION_EXPECT_LINE＝本番で効く前は数えない）
+t("物差しのある時計は4つ（近い番の意見・駅の想定の表の読み・期日を過ぎた約束・入口の間に合い）", () => {
+  assert.deepEqual(BRAIN_CLOCKS.filter((c) => c.meter).map((c) => c.id), ["mat_near_opinion", "mat_station_expect", "intake_overdue", "intake_ready_check"]);
+  const se = BRAIN_CLOCKS.find((c) => c.id === "mat_station_expect")!.meter!;
+  assert.deepEqual(se, { metric: "brain:material_timeout:station_expect", sense: "timeout_pct", gate: "STATION_EXPECT_LINE" }, "時間切れの割合・gate はスイッチの名");
+  assert.deepEqual(brainClockGates(), ["STATION_EXPECT_LINE"], "gate のある物差しは駅の想定の1つ（地図の木は #2004 で足す）");
+  assert.equal(BRAIN_CLOCKS.filter((c) => c.meter && !c.meter.gate).length, 3, "gate の無い物差しは今まで通り3つ");
   assert.equal(BRAIN_CLOCKS.find((c) => c.id === "intake_ready_check")!.meter!.sense, "in_time_pct", "in_time は間に合った割合");
 });
 t("穴＝物差しの無い時計（待つだけの sleep は数えない）", () => {
@@ -166,6 +171,84 @@ t("物差しのある時計が無い正本は赤（数えていない＝見ら�
   assert.equal(v.state, "bad"); assert.match(v.why, /物差しのある時計が 0/);
 });
 
+
+// ── 2026-12-29 作業員W1（#1964 ①）: gate のある物差し（スイッチが本番で効いている時だけ行が出る・駅の想定の表の読み）──
+const SXT = "brain:material_timeout:station_expect", SXG = "STATION_EXPECT_LINE";
+const base3 = () => [row(NEAR, 5, 27), row(OVER, 3, 27), row(INTAKE, 95, 24)];
+const gf = (rows: ClockMeterRow[], gateLive?: Record<string, boolean> | null): BrainClockFacts => ({ today: TODAY, rows, ...(gateLive !== undefined ? { gateLive } : {}) });
+const seOf = (f: BrainClockFacts) => clockReadings(f).find((r) => r.id === "mat_station_expect")!;
+t("gate: スイッチが効いていない・段が分からないで行が無い＝数えない（off）＝ほかが緑なら緑・名だけ出す", () => {
+  for (const gl of [undefined, null, {}, { [SXG]: false }] as Array<Record<string, boolean> | null | undefined>) {
+    const f = gf(base3(), gl);
+    assert.equal(seOf(f).state, "off", JSON.stringify(gl));
+    assert.equal(seOf(f).gate, SXG);
+    const v = clockTimeoutVerdict(f);
+    assert.equal(v.state, "ok", v.why);
+    assert.match(v.why, /^物差しのある時計 3 がどれも 10% 以下（/, "数えるのは3つ（効く前の物差しは「どれも 10% 以下」に入れない）");
+    assert.match(v.why, /・スイッチが効く前で数えない物差し 1（駅の想定の表の読み（[^＝]*）＝STATION_EXPECT_LINE）・物差しの無い時計 \d+/);
+  }
+});
+t("gate: スイッチが効いているのに行が無い＝赤（物差しが流れていない）", () => {
+  const f = gf(base3(), { [SXG]: true });
+  assert.equal(seOf(f).state, "none");
+  const v = clockTimeoutVerdict(f);
+  assert.equal(v.state, "bad"); assert.match(v.why, /物差しが止まった・無い 1: 駅の想定の表の読み（[^＝]*）（brain:material_timeout:station_expect・最後 なし）/);
+  assert.doesNotMatch(v.why, /スイッチが効く前で数えない/);
+});
+t("gate: 効いていて新しい行＝今まで通り数える（4つとも 10% 以下で緑・超えたら赤・番が少ない日は few）", () => {
+  const ok4 = clockTimeoutVerdict(gf([...base3(), row(SXT, 2, 27)], { [SXG]: true }));
+  assert.equal(ok4.state, "ok", ok4.why); assert.match(ok4.why, /^物差しのある時計 4 がどれも 10% 以下（近い番の意見（竹内さんの似た番の RAG） 5%・駅の想定の表の読み（[^＝]*） 2%・期日/);
+  const red = clockTimeoutVerdict(gf([...base3(), row(SXT, 30, 27)], { [SXG]: true }));
+  assert.equal(red.state, "bad"); assert.match(red.why, /時間切れ 10% 超え 1: 駅の想定の表の読み（[^＝]*） 30%（27番・2026-12-25）/);
+  assert.equal(seOf(gf([...base3(), row(SXT, 50, CLOCK_MIN_N - 1)], { [SXG]: true })).state, "few");
+});
+t("gate: 段が効いていないと読めても新しい行があれば数える（yuma の日・段の表の直後）＝時間切れは赤", () => {
+  for (const gl of [{ [SXG]: false }, undefined] as Array<Record<string, boolean> | undefined>) {
+    const v = clockTimeoutVerdict(gf([...base3(), row(SXT, 40, 27)], gl));
+    assert.equal(v.state, "bad", JSON.stringify(gl)); assert.match(v.why, /時間切れ 10% 超え 1: 駅の想定の表の読み/);
+  }
+});
+t("gate: 止まった行（2日より古い）は、効いていない（戻した後）なら off・効いている／段が分からないなら赤", () => {
+  const old = `2026-12-${String(26 - CLOCK_METER_STALE_DAYS - 1).padStart(2, "0")}`;
+  assert.equal(seOf(gf([...base3(), row(SXT, 2, 27, old)], { [SXG]: false })).state, "off", "段上げを戻した後に毎朝赤にしない");
+  assert.equal(clockTimeoutVerdict(gf([...base3(), row(SXT, 2, 27, old)], { [SXG]: false })).state, "ok");
+  for (const gl of [{ [SXG]: true }, undefined, {}] as Array<Record<string, boolean> | undefined>) {
+    assert.equal(seOf(gf([...base3(), row(SXT, 2, 27, old)], gl)).state, "stale", JSON.stringify(gl));
+    const v = clockTimeoutVerdict(gf([...base3(), row(SXT, 2, 27, old)], gl));
+    assert.equal(v.state, "bad"); assert.match(v.why, /物差しが止まった・無い 1: 駅の想定の表の読み/);
+  }
+  assert.equal(seOf(gf([...base3(), row(SXT, null, 27)], { [SXG]: true })).state, "stale", "値が null は止まった扱い（効いている時）");
+  assert.equal(seOf(gf([...base3(), row(SXT, null, 27)], { [SXG]: false })).state, "off", "値が null でも効いていなければ数えない");
+});
+t("gate: gate の無い物差しは段の読みに関係なく今まで通り（行が無ければ赤）", () => {
+  const f = gf([row(OVER, 3, 27), row(INTAKE, 95, 24)], { [SXG]: false, NEAR_OPINION_WAIT: false });
+  const n = clockReadings(f).find((r) => r.id === "mat_near_opinion")!;
+  assert.equal(n.state, "none"); assert.equal(n.gate, undefined);
+  assert.equal(clockTimeoutVerdict(f).state, "bad");
+});
+t("gate: どれも効く前なら赤にしない（数える物差しが 0）・物差しの無い正本は今まで通り赤", () => {
+  const only = BRAIN_CLOCKS.filter((c) => c.id === "mat_station_expect");
+  const v = clockTimeoutVerdict(gf([], { [SXG]: false }), only);
+  assert.equal(v.state, "ok", v.why); assert.match(v.why, /^数える物差しが 0（どれもスイッチが効く前）・スイッチが効く前で数えない物差し 1/);
+  assert.equal(clockTimeoutVerdict(gf([], { [SXG]: true }), only).state, "bad", "効いているのに行が無い");
+});
+t("gate の形の点検（スイッチの名の形でない gate は止める）", () => {
+  const ok = BRAIN_CLOCKS.find((c) => c.id === "mat_station_expect")!;
+  for (const g of ["", "station_expect_line", "STATION EXPECT", "1ABC"]) {
+    assert.ok(clockCanonProblems([{ ...ok, meter: { ...ok.meter!, gate: g } }]).some((p) => /gate はスイッチの名の形/.test(p)), g);
+  }
+  assert.deepEqual(clockCanonProblems([ok]), []);
+});
+t("gate のスイッチは名簿（STAGED_SWITCHES）に既定の段つきである＝流れの点検が段を読める", () => {
+  const sw = src("app/lib/switch-stage.ts");
+  for (const g of brainClockGates()) assert.match(sw, new RegExp(`\\{\\s*name:\\s*"${g}",\\s*defaultStage:\\s*\\{\\s*kind:\\s*"[a-z]+"`), `名簿に無い gate ${g}`);
+});
+t("表: gate の物差しは「本番で効いている時だけ」・数えない日は「今は数えない」", () => {
+  const lines = brainClockTableLines(BRAIN_CLOCKS, clockReadings(gf(base3(), { [SXG]: false })));
+  assert.ok(lines.some((l) => l.includes("駅の想定の表の読み") && l.includes("brain:material_timeout:station_expect（STATION_EXPECT_LINE が本番で効いている時だけ・今は数えない）")));
+  const live = brainClockTableLines(BRAIN_CLOCKS, clockReadings(gf([...base3(), row(SXT, 2, 27)], { [SXG]: true })));
+  assert.ok(live.some((l) => l.includes("brain:material_timeout:station_expect（STATION_EXPECT_LINE が本番で効いている時だけ） 2%（27番・2026-12-25）")));
+});
 // ── 表の行 ──
 t("表: 時計ごとに1行・物差しの値・穴の印・待つだけ", () => {
   const rs = clockReadings(facts([row(NEAR, 88.9, 27), row(OVER, 11.1, 27), row(INTAKE, 100, 24, TODAY)]));
