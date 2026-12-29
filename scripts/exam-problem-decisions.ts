@@ -17,16 +17,18 @@
 //     退役した決めを持つ問題（問題の文の id・試す決めの欄・結んだつなぎ）を <exam-cache>/problem-decisions-retired.json に（朝の1行 morning・流れの点検の数の元）。
 //     --write-ledger: 決めごとに台帳 work_items「試験の正解の見直し待ち: 退役した決め <頭8字>（→ <新しい行>）」を作る・次の一手を今の問題に・見直し済みは閉じる
 //     （書くのは JST 22〜9時だけ＝統括役の決め・auto-forecast.writeHourOk と同じ）。problems.json（50MB）は読まない・spec.json と設計知見と目録のつなぎだけ
+//     --dated-quotes（2026-12-29 W2 #2060）: 5つ目の持ち方「日付と言葉」（問題の文が退役した決めを日付＋題の『』「」の言葉で引く）の組も見直し待ちに入れる。
+//       無い時は数えるだけ（記録の datedCandidates・counts.dated・朝の1行の「日付と言葉の候補」）＝晩の数えを統括役に見せてから入れる
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, alignByField, retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, RETIRED_LEDGER_PREFIX, retiredCitations, reviewedPairsOf, reviewedRetiredCount, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { countPlan, namedProblemsOf, planProblem, toField, NEAR_MIN_SIM, alignByField, retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, RETIRED_LEDGER_PREFIX, retiredCitations, retiredDatedQuotes, reviewedPairsOf, reviewedRetiredCount, type DecisionGold, type PlanRow, type ProblemDecision } from "./lib/exam-problem-decisions";
 import { writeHourOk } from "./lib/auto-forecast";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveReplyScene } from "../app/lib/reply-scene";
 import { maskForEmbedding } from "../app/lib/pii-mask";
-import { loadKbSets, loadRetiredTexts } from "./lib/exam-problem-decisions-server";
+import { loadKbSets, loadRetiredRows, retiredTextsOf, type RetiredRow } from "./lib/exam-problem-decisions-server";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -121,18 +123,23 @@ async function retiredWatch(sb: SupabaseClient, spec: Array<DecisionGold & { id:
   const rows = spec.map((p) => planProblem(p, { decisions: kb.decisions, retired: kb.retired, otherCurrent: kb.otherCurrent }, kb.byId8, named));
   const field = alignByField(spec, kb.current, kb.retired);
   // 2026-12-24 W2（統括役 12/24 q777）: 4つ目の持ち方＝退役した決めの本文が問題番号か会話（＋日付）を名指し。見直した組（問題の欄 retiredReviewed）は外す
-  let texts = new Map<string, string>();
-  try { texts = await loadRetiredTexts(sb); } catch (e) { console.log(`  退役した行の本文を読めない（${e instanceof Error ? e.message : String(e)}）→ 決めの名指しは数えない`); }
+  let retiredRows: RetiredRow[] = [];
+  try { retiredRows = await loadRetiredRows(sb); } catch (e) { console.log(`  退役した行の本文を読めない（${e instanceof Error ? e.message : String(e)}）→ 決めの名指し・日付と言葉は数えない`); }
+  const texts = retiredTextsOf(retiredRows);
   const cite = retiredCitations(texts, spec, kb.current);
   const reviewed = reviewedPairsOf(spec as Array<{ id: string; retiredReviewed?: unknown }>);
-  const reviews = retiredReviews(rows, field, links.map, kb.retired, kb.current, { cited: cite.pairs, reviewed });
+  // 2026-12-29 W2（#2060）: 5つ目の持ち方「日付と言葉」は毎晩数える・見直し待ちに入れるのは --dated-quotes の時だけ（統括役が晩の数えを見てから）
+  const datedOn = flag("dated-quotes");
+  const dated = retiredDatedQuotes(retiredRows, spec, kb.current).filter((x) => kb.retired.has(x.kb) && !reviewed.get(x.problem)?.has(x.kb));
+  const reviews = retiredReviews(rows, field, links.map, kb.retired, kb.current, { cited: cite.pairs, dated: datedOn ? dated : [], reviewed });
   const autoLinks = retiredAutoLinks(links.map, kb.retired, kb.current);
   const holding = new Set(reviews.flatMap((r) => r.problems.map((x) => x.id))).size;
   const reviewedN = reviewedRetiredCount(reviewed, kb.retired, kb.current);
-  const counts = { problems: spec.length, holding, retiredKb: reviews.length, retiredRead: kb.retired.size, retiredTexts: texts.size, cited: cite.pairs.length, citedConvOnly: cite.convOnly.length, citedConvOnlyProblems: cite.convOnly.reduce((a, x) => a + x.problems, 0), reviewed: reviewedN, autoLinks, links: links.rows, linksFrom: links.from };
-  const morning = retiredMorningLine(reviews, { problems: spec.length, retiredRead: kb.retired.size, autoLinks, reviewed: reviewedN });
-  writeFileSync(RETIRED_FILE(), JSON.stringify({ at: new Date().toISOString(), counts, morning, reviews }, null, 1));
+  const counts = { problems: spec.length, holding, retiredKb: reviews.length, retiredRead: kb.retired.size, retiredTexts: texts.size, cited: cite.pairs.length, citedConvOnly: cite.convOnly.length, citedConvOnlyProblems: cite.convOnly.reduce((a, x) => a + x.problems, 0), dated: dated.length, datedOn, reviewed: reviewedN, autoLinks, links: links.rows, linksFrom: links.from };
+  const morning = retiredMorningLine(reviews, { problems: spec.length, retiredRead: kb.retired.size, autoLinks, reviewed: reviewedN, datedHeld: datedOn ? 0 : dated.length });
+  writeFileSync(RETIRED_FILE(), JSON.stringify({ at: new Date().toISOString(), counts, morning, reviews, datedCandidates: dated }, null, 1));
   console.log(morning);
+  if (dated.length) console.log(`日付と言葉の候補 ${dated.length}組: ${dated.slice(0, 40).map((x) => `${x.kb}:${x.problem}`).join("・")}${dated.length > 40 ? " ほか" : ""}${datedOn ? "（見直し待ちに入れた）" : "（数えるだけ・--dated-quotes で見直し待ちに入れる）"}`);
   console.log(`記録: ${RETIRED_FILE()}（つなぎ ${links.rows}本・${links.from}）`);
   const { data: open, error } = await sb.from("work_items").select("id, title, stage, next_step").like("title", `${RETIRED_LEDGER_PREFIX}%`).limit(500);
   if (error) { console.log(`台帳を読めない（${error.message}）→ 台帳は触らない`); return; }
