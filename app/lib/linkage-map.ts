@@ -497,14 +497,14 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
     id: "aixmeta_rag", no: "⓪", label: "AIX-META の RAG（番の頭・一番早く）", stage: "rag", reads: ["aixmeta_writeback"],
     key: "前の番の AIX-META（conversations.last_brain_meta の段階・お客様の型・気持ち・求めている事・温度感・押し引き）＋今のお客様の文 → 近い番の表 conductor_turn_vectors（竹内さんの過去の番）",
     files: ["app/lib/conductor-near-opinion-server.ts", "app/lib/brain-meta-load.ts"], rows: ["conductor.near", "rag.near_focus"],
-    gap: "鍵は状況の文 v2 で AIX-META の把握が入っていない（#1890 built_off）・表の把握の埋まり 46%（9月より前は0・12/29）・番の頭でなく材料の途中で引く",
+    gap: "鍵は状況の文 v2 で AIX-META の把握が入っていない（#1890 built_off）・表の把握の埋まり 46%（9月より前は0・12/29）・番の頭でなく材料の途中で引く・同じ鍵の引きが1つの番で2回（入口の意見と入口の中の liveNearTurns）・鍵の時点が表（その番を読んだ後の読み）と番の頭（前の番の読み）でずれる（作業員W1 12/29）",
     fallback: "会話の最初の番（前の番の AIX-META が無い）は今の文と統括メタ（conductor-meta）を鍵にする／引けない・時間切れはブレインが ⓪ なしで今まで通り進む",
   },
   {
     id: "situation", no: "①", label: "状況の読み（統括の入口）", stage: "conductor", reads: ["aixmeta_rag"],
     key: "統括の入口の読み（conductor-intake）と統括メタ（conductor-meta）が ⓪ の近い番（その時竹内さんがどうしたか）を見て、今の状況・ステータス・お客様の型を読む",
     files: ["app/lib/conductor-intake.ts", "app/lib/conductor-meta.ts"], rows: ["conductor.intake"],
-    gap: "入口は ⓪ の答えを読まない・入口の答えは材料を組み終えた所より中央 3.6秒遅れ（#2064 本番 785番）",
+    gap: "入口は ⓪ の答えを読まない・入口の答えは材料を組み終えた所より中央 3.6秒遅れ（#2064 本番 785番）・入口の答えが締めに間に合った番 0/189（作業員W1 12/29）",
   },
   {
     id: "map_pos", no: "②", label: "地図の位置（駅・分かれ道・細かい状態）", stage: "conductor", reads: ["aixmeta_rag", "situation"],
@@ -534,13 +534,13 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
     id: "act", no: "一手", label: "一手（返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal", "check_order"],
     key: "ブレインの判断（返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番）",
     files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo"],
-    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ",
+    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・近い番の行は組の型（actual.shape）を持たない＝⓪ から返信と AIX の組は届かない（作業員W2 12/29）",
   },
   {
     id: "aixmeta_writeback", no: "⑥", label: "AIX-META の書き戻し（次の番の ⓪ の鍵）", stage: "next", reads: ["aixmeta_rag", "act"],
     key: "番の終わりにブレインが今の番の AIX-META を書く（conversations.last_brain_meta＝次の番の ⓪ の鍵）・竹内さんの番は把握・駅・一手つきで近い番の表へ（⓪ が引く元）",
     files: ["app/lib/brain-core.ts", "app/lib/conductor-turn-vectors-server.ts"], rows: [],
-    gap: "近い番の表は夜だけ・竹内さんの送信だけ・1晩 200・最後の作り直しは 12/28 2:07（12/27 の番まで）",
+    gap: "近い番の表の元は竹内さん本人の送信だけ（夜の係は毎晩回る・12/28 から本人の送信は0通＝今の状況の番が増えない・12月の返信の番のうち本人は 8%・作業員W1 12/29）",
   },
 ];
 
