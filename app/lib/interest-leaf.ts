@@ -25,6 +25,7 @@ import type { RouteNodeId, RouteStep } from "./apply-route-map";
 import { STATION_EXPECT_EVIDENCE, STATION_EXPECT_READ_EVIDENCE, stationExpectMarkOf, stationExpectReadOf } from "./station-expect";
 import { MAP_TREE_EVIDENCE, MAP_TREE_READ_EVIDENCE, mapTreeMarkOf, mapTreeReadOf } from "./map-tree-read";
 import { MAP_TREE_ROUTES_EVIDENCE, mapTreeRoutesCountOf } from "./map-tree-routes";
+import { MAP_TREE_ROUTE_FIT_EVIDENCE, mapTreeRouteFitCountOf } from "./map-tree-route-fit";
 
 type Env = Record<string, string | undefined>;
 
@@ -128,8 +129,8 @@ export function withInterestLeaf<L extends { node: RouteNodeId | null; branch: s
 
 /** 2026-12-28 作業員W1（#1994）: 包み route-map-extras が上限（APPLY_ROUTE_EXTRA_MAX）で丸ごと落とした行の根拠の頭。後ろはその行の根拠のまま（例「足した行を落とした:物件の段:3」） */
 export const ROUTE_EXTRA_DROPPED = "足した行を落とした:";
-/** 落とした行の印に写す包みの行の印（<印>_dropped＝scripts/lib/conductor-duty の脇の印の読み「_dropped」と同じ形・#1964 で駅の想定・#2004 ④ で木の節・#2003 で逆算の道を足して7つ） */
-const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "property_stage", "station_expect", "map_tree", "map_tree_routes"] as const;
+/** 落とした行の印に写す包みの行の印（<印>_dropped＝scripts/lib/conductor-duty の脇の印の読み「_dropped」と同じ形・#1964 で駅の想定・#2004 ④ で木の節・#2003 で逆算の道を足して7つ・12/29 #2003 手5 で道の当てはめを足して8つ） */
+const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "property_stage", "station_expect", "map_tree", "map_tree_routes", "map_tree_routes_fit"] as const;
 
 /** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il・駅の想定の読みの時間＝flowMarks.sxt・木の節の読みの時間＝flowMarks.mtt */
 export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string; sxt?: string; mtt?: string }): void {
@@ -170,6 +171,9 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   // 2026-12-28 作業員W1（#2003・MAP_TREE_ROUTES_LINE 既定 off）: 逆算の道の1行を足した番の印（map_tree_routes＝出した道の数 1〜6・12/28 17時台から k の外の申込の1手も数える）。読みの時間は木の1行と同じ根拠（mtt）
   const rtl = ev.find((e) => e.startsWith(MAP_TREE_ROUTES_EVIDENCE));
   if (rtl && mapTreeRoutesCountOf(rtl)) materialMarks.map_tree_routes = mapTreeRoutesCountOf(rtl);
+  // 2026-12-29 作業員W1（#2003 手5・MAP_TREE_ROUTES_FIT 既定 off）: 道の当てはめの1行を足した番の印（map_tree_routes_fit＝並べた道の数＝当てはまりそう・少ない・数で外せる の計 1〜）
+  const ftl = ev.find((e) => e.startsWith(MAP_TREE_ROUTE_FIT_EVIDENCE));
+  if (ftl && mapTreeRouteFitCountOf(ftl)) materialMarks.map_tree_routes_fit = mapTreeRouteFitCountOf(ftl);
   // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
   const dr = ev.filter((e) => e.startsWith(ROUTE_EXTRA_DROPPED)).map((e) => e.slice(ROUTE_EXTRA_DROPPED.length));
   if (dr.length) { const dm: Record<string, number> = {}; routeEvidenceMarks(dr, dm, {}); for (const k of ROUTE_EXTRA_MARKS) if (k in dm) materialMarks[`${k}_dropped`] = dm[k]; }

@@ -92,10 +92,11 @@ export const PART_KEYS_1227: Readonly<Record<string, readonly string[]>> = {
 /** 2026-12-28 作業員W1（台帳 #1971 ③）: 物件ごとの段の1行（app/lib/conductor-ownership の property_stage）を今どこ（route.now）の土台の下へ（ほかの表は触らない）。
  *  同日 #1964: 駅の想定の1行（station_expect・次の駅と申込の見込み）を道筋（route.path）の土台の下へ。
  *  同日 #2004 ④: 木の節の1行（map_tree・今の節〔駅→駅:場面→お客様の通〕とその節の本人の一手）を今どこ（route.now）の土台の下へ。
- *  同日 #2003: 逆算の道の1行（map_tree_routes・今の駅から1手先の駅を k 通り・その先は申込まで）を道筋（route.path）の土台の下へ */
+ *  同日 #2003: 逆算の道の1行（map_tree_routes・今の駅から1手先の駅を k 通り・その先は申込まで）を道筋（route.path）の土台の下へ。
+ *  12/29 #2003 手5: 道の当てはめの1行（map_tree_routes_fit・今の駅の次の駅の全部を数で分ける）も道筋（route.path）の土台の下へ */
 export const PART_KEYS_1228: Readonly<Record<string, readonly string[]>> = {
   "route.now": ["property_stage", "map_tree"],
-  "route.path": ["station_expect", "map_tree_routes"],
+  "route.path": ["station_expect", "map_tree_routes", "map_tree_routes_fit"],
 };
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
   const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? [])];

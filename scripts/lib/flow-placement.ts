@@ -104,6 +104,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // ── ④ 木の枝（指標）
   MAP_TREE_LINE: "tree", // #2004 地図の木の1行
   MAP_TREE_ROUTES_LINE: "tree", // #2003 逆算の道を何通りか（k=3）
+  MAP_TREE_ROUTES_FIT: "tree", // #2003 手5 の材料＝細分化した道と数の当てはまり（道の全部を数で分ける・判断はブレイン・2026-12-29 作業員W1。手5 が正本の並びに入ったら置き場所は統括役が決める）
   // ── ⑤ その先とゴール（申込までの逆算・次の一手・狙い＝指標）
   APPLY_ROUTE_BACKPLAN: "goal", // #873 申込から逆算した計画
   APPLY_ROUTE_NEXT_BY_TURN: "goal", // #617 次の一手の候補を番の型・内覧の日で選び直す

@@ -6,6 +6,7 @@
 //         一手は結ばない（道は駅・場面・お客様の通と次の駅だけで決まる＝木の1〜3段目は一手に依らない・全部の記録の大きなファイルを読まない）。
 //   数える: 会話を1つずつ外して木を作り直し、外した会話の番ごとに道を k=1〜5 通り出して、実際の次の駅（1手先）と2手先が道に入るか（scripts/lib/map-tree-routes-cover.ts）。
 //         素朴な基準（駅の段だけの道）と、木の当てはまり（buildMapTree の fit.next2・1つだけ予想）を同じ行に並べる。
+//         2026-12-29 #2003 手5: 道の当てはめ（app/lib/map-tree-route-fit.ts）も同じ外し方で数え、線の組ごとの行を足す（detail の fit・value は今まで通り k=3 の1手先）。
 //   書く: --write       … quality_daily の1日1行（metric route:map_tree_routes・scope all・value＝k=3 の1手先の入る割合・n＝道のある番・detail＝k ごとの数）。
 //                        JST 22〜8時の外は書かない（昼の書き込みをしない決まり）
 //         --json=<path> … 数の json だけをその場所へ（会話 id も本文も入らない・DB には書かない）

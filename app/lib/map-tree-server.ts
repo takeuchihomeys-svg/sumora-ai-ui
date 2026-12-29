@@ -1,4 +1,4 @@
-// app/lib/map-tree-server.ts — 地図の木（quality_daily の route:map_tree の一番新しい日の1行）を読む（MAP_TREE_LINE か MAP_TREE_ROUTES_LINE〔#2003 逆算の道〕が on の時だけ）
+// app/lib/map-tree-server.ts — 地図の木（quality_daily の route:map_tree の一番新しい日の1行）を読む（MAP_TREE_LINE か MAP_TREE_ROUTES_LINE〔#2003 逆算の道〕か MAP_TREE_ROUTES_FIT〔#2003 手5 道の当てはめ〕が on の時だけ）
 //
 // 2026-12-28 作業員W1（台帳 #2004 ④・統括役 12/28 13時台の OK「map-tree-server（quality_daily の1行を読む・#1964 と同じ 1.5秒と置き時間）」）:
 //   station-expect-server.ts（#1964）と同じ形。brain-core は今の呼び出し（applyRouteBrainTextIfEnabled の引数の物）に mapTreeNow() の値を入れるだけ
@@ -20,6 +20,7 @@
 import { MAP_TREE_METRIC, MAP_TREE_NODES_TABLE, mapTreeDayOf } from "./map-tree-key";
 import { mapTreeLineOn, mapTreeOf, mapTreeWithByConvRows, type MapTreeRead, type MapTreeReadResult } from "./map-tree-read";
 import { mapTreeRoutesLineOn } from "./map-tree-routes";
+import { mapTreeRouteFitOn } from "./map-tree-route-fit";
 import { stationExpectExamRun, stationExpectMapFpNow } from "./station-expect-server";
 
 type Env = Record<string, string | undefined>;
@@ -47,8 +48,9 @@ export const MAP_TREE_BY_CONV_ROWS_MAX = 500;
 const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
 /** 試験の回（#1964 と同じ決まり＝試験の台本は必ずどちらかを付ける scripts/lib/llm-test-harness） */
 export const mapTreeExamRun = (env: Env) => stationExpectExamRun(env);
-/** 木を読む番（2026-12-28 #2003: 木の1行 MAP_TREE_LINE か、逆算の道 MAP_TREE_ROUTES_LINE のどちらかが on・どちらも off は DB を読まない） */
-export const mapTreeUsed = (env: Env): boolean => mapTreeLineOn(env) || mapTreeRoutesLineOn(env);
+/** 木を読む番（2026-12-28 #2003: 木の1行 MAP_TREE_LINE か、逆算の道 MAP_TREE_ROUTES_LINE のどちらかが on・どちらも off は DB を読まない）
+ *  2026-12-29 #2003 手5: 道の当てはめ MAP_TREE_ROUTES_FIT だけ on でも読む（同じ木の読み・同じ置き時間） */
+export const mapTreeUsed = (env: Env): boolean => mapTreeLineOn(env) || mapTreeRoutesLineOn(env) || mapTreeRouteFitOn(env);
 
 type Slot = { at: number; p: Promise<MapTreeReadResult>; done: MapTreeReadResult | null };
 const box: { slot: Slot | null } = { slot: null };
