@@ -248,6 +248,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/audit-backdata-daily.ts": { why: "毎朝の点検（本線だけ・A3 は backdata:a3:rows）", marks: ["TURN_ROW_SELECT", "const rows: CheckRow[] = split.main.map(stripTurn);", "backdataCheckOf({ rows, ownerTurns: owner, recordAt, deals, nowMs })", "if (a3Row) q.push(a3Row);"] },
   "scripts/fill-turn-backdata.ts": { why: "バックデータの埋め（既定は本線だけ・--a3 で A3 だけ・読めない行は埋めない）", marks: ["TURN_ROW_SELECT", "(A3 ? [...rowSplit.followup, ...rowSplit.after_other] : rowSplit.main).map(withoutTurn)"] },
   "scripts/rag-vector-compare.ts": { why: "RAG の比べ（本線だけ）", marks: ["${TURN_ROW_SELECT}", "if (turnRowKindOf(x.turn) !== \"reply\") { a3Skip++; continue; }"] },
+  // 2026-12-29 作業員W1（#1889・この名簿に落ちたので足した）: RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）
+  "scripts/audit-rag-quality.ts": { why: "RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "const all: TurnRow[] = turnSplit.main.map(withoutTurn);", "${a3NoteOf(a3)}"] },
 };
 const EXEMPT: Readonly<Record<string, string>> = {
   "scripts/anatomy-focus-relabel.ts": "送信の鍵（msg:<id>）で状況の文を読むだけ・A3 の空の字は状況なしと同じ文（上の試験）",

@@ -32,6 +32,7 @@ import { STATE_SEARCH_ALIASES } from "../app/lib/line-reply-prompts";
 import { MSG_SEP } from "../app/lib/reply-context";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { stageOn, type RolloutOverride, type Stage } from "../app/lib/rollout";
+import { TURN_ROW_SELECT, a3CountsOf, a3NoteOf, splitTurnRows, withoutTurn } from "./lib/turn-row-kind";
 import {
   RAG_NAMES, RAG_QUALITY_SPECS, aixExamplesQueryOf, brainKnowledgeQueryOf, lastStaffTextOfDesc, ragAggLine, ragAggOf, ragAtTimeOf, ragCallsHourOf, ragDot,
   ragFallLinesOf, ragKnowledgeListsOf, ragMetaSplitOf, ragMirrorOverlapOf, ragPoolGoldOf, ragPrevDecisionOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf,
@@ -374,18 +375,22 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     else if (data && data.length) { overrides = data as RolloutOverride[]; filterSrc = `表の段 ${overrides.map((o) => o.stage).join("・")}`; }
   }
   const filterOnOf = (conv: string) => (STATE_FILTER_ARG === "on" ? true : STATE_FILTER_ARG === "off" ? false : stageOn(STATE_FILTER_SWITCH, conv, {}, overrides, STATE_FILTER_DEFAULT));
-  const all = await fetchAllRows<TurnRow>(
-    (a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, turn_at, stage, act_kind, aix_type, gid:grasp->>id, gat:grasp->>at")
+  // #1963 A3（番の型の正本 turn-row-kind・12/29 W1）: 本線（お客様の発言への一手）の行だけを数える。追客・ほかの後の行は数だけ頭の行に出す（無ければ今と1字も同じ）
+  const read = await fetchAllRows<TurnRow & { turn?: unknown }>(
+    (a, b) => sb.from("conductor_turn_vectors").select(`source_key, conversation_id, turn_at, stage, act_kind, aix_type, gid:grasp->>id, gat:grasp->>at, ${TURN_ROW_SELECT}`)
       .eq("writer", "takeuchi").like("source_key", "msg:%").order("turn_at").order("source_key").range(a, b),
     { label: "conductor_turn_vectors" },
   );
+  const turnSplit = splitTurnRows(read, (r) => r.turn);
+  const a3 = a3CountsOf(turnSplit);
+  const all: TurnRow[] = turnSplit.main.map(withoutTurn);
   side.turnsRead = all.length;
   let turns = all.filter((t) => { const test = isTestConversation(t.conversation_id); if (test) side.testSkipped++; return !test; });
   if (LIMIT) turns = turns.slice(-LIMIT);
   const byConv = new Map<string, TurnRow[]>();
   for (const t of turns) { const a = byConv.get(t.conversation_id); if (a) a.push(t); else byConv.set(t.conversation_id, [t]); }
   side.convs = byConv.size;
-  console.log(`RAG の質（#1889・${WRITE ? "書く" : "書かない"}・${DAY}）: 竹内さんの番 ${side.turnsRead}（試験の会話を除く ${side.testSkipped}${LIMIT ? `・新しい ${LIMIT} 番だけ` : ""}）→ 読む番 ${turns.length}・会話 ${side.convs}`);
+  console.log(`RAG の質（#1889・${WRITE ? "書く" : "書かない"}・${DAY}）: 竹内さんの番 ${side.turnsRead}（試験の会話を除く ${side.testSkipped}${LIMIT ? `・新しい ${LIMIT} 番だけ` : ""}）→ 読む番 ${turns.length}・会話 ${side.convs}${a3NoteOf(a3)}`);
   console.log(`  ナレッジの段階の絞り（${STATE_FILTER_SWITCH}）: ${filterSrc}`);
   let queue: Job[] = [];
   let done = 0, stopped: string | null = null;
