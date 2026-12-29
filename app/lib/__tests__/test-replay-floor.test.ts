@@ -111,7 +111,7 @@ it("2026-12-29 試験の時計が6日戻っても、1秒たてば書き換えた
   const RealDate = Date;
   let offset = 0;
   class ShiftedDate extends RealDate {
-    constructor(...a: ConstructorParameters<typeof Date>) { if (a.length === 0) super(RealDate.now() - offset); else super(...a); }
+    constructor(...a: unknown[]) { if (a.length === 0) super(RealDate.now() - offset); else super(...(a as ConstructorParameters<typeof Date>)); }
     static now(): number { return RealDate.now() - offset; }
   }
   try {
@@ -140,7 +140,7 @@ it("2026-12-29 performance が無い所（Date.now に戻る）でも、時計�
   const RealDate = Date;
   let offset = 0;
   class ShiftedDate extends RealDate {
-    constructor(...a: ConstructorParameters<typeof Date>) { if (a.length === 0) super(RealDate.now() - offset); else super(...a); }
+    constructor(...a: unknown[]) { if (a.length === 0) super(RealDate.now() - offset); else super(...(a as ConstructorParameters<typeof Date>)); }
     static now(): number { return RealDate.now() - offset; }
   }
   const perfDesc = Object.getOwnPropertyDescriptor(globalThis, "performance");

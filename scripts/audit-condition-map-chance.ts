@@ -50,7 +50,7 @@ async function main(): Promise<void> {
   await THR?.pace();
 
   // ① 竹内さんの番（本線だけ・A3 は数だけ）
-  const sel = `source_key, conversation_id, property_customer_id, turn_at, act_kind, aix_type, ${TURN_ROW_SELECT}`;
+  const sel = `source_key, conversation_id, property_customer_id, turn_at, act_kind, aix_type, ${TURN_ROW_SELECT}` as const; // as const＝字の型のまま select に渡す（string に広がると行の型が GenericStringError になり tsc が落ちた・12/29 統括役）
   const read: Array<TurnRow & { turn?: unknown }> = LIMIT
     ? await (async () => {
       const { data, error } = await sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").like("source_key", "msg:%").order("turn_at", { ascending: false }).limit(LIMIT);

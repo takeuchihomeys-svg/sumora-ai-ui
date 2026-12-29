@@ -302,7 +302,7 @@ async function mainA3() {
   const chars = res.built.reduce((n, b) => n + a3EmbedInputOf(b.row.situation).length, 0);
   const B = res.built, after = B.filter((b) => b.info.kind === "after_other");
   console.log(`夜の読み: 表 ${tableAll.length}行（A3 の行 追客 ${a3Before.followup}・ほかの後 ${a3Before.after_other}・読めない ${a3Before.unknown}）・候補 ${a3KindLineOf(p.pick)}（もう表にある ${p.skip.filter((x) => x.reason === "in_table").length}）・会話 ${need.length}・通 ${msgs.length}・AIX の記録 ${aixRows.length}・見張りの番 ${watchRows.length}`);
-  console.log(`  作れた ${a3KindLineOf(B)}・作れない ${res.skip.length}・守りの外 ${preBad.length}${preBad.length ? `（${tallyLine(a3TallyOf(preBad, (x) => x))}）` : ""}`);
+  console.log(`  作れた ${a3KindLineOf(B.map((b) => b.info))}・作れない ${res.skip.length}・守りの外 ${preBad.length}${preBad.length ? `（${tallyLine(a3TallyOf(preBad, (x) => x))}）` : ""}`);
   for (const [r, n] of a3TallyOf(res.skip, (x) => x.reason)) console.log(`  作れない: ${(A3_BUILD_SKIP_JA as Record<string, string>)[r] ?? NO_CONV_JA[r] ?? r} ${n}（${a3KindLineOf(res.skip.filter((x) => x.reason === r).map((x) => x.pick))}）`);
   console.log(`  場面: ${tallyLine(a3TallyOf(B, (b) => b.row.scene))}／一手: ${tallyLine(a3TallyOf(B, (b) => (b.info.aix ? `aix:${b.info.aix}` : "返信")))}`);
   console.log(`  組み合わせの型: ${tallyLine(a3TallyOf(B, (b) => b.info.shape ?? "なし"))}／直前のこちら: ${tallyLine(a3TallyOf(B, (b) => b.info.lastKind ?? "なし"))}`);
