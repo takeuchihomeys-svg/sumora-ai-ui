@@ -7,10 +7,15 @@
 //     ・網でない null の理由の名前（直前の「⛔ DeepSeek が失敗（名札）」の失敗の種類・「⛔ … 止めました（名札: X・理由: Y）」）
 //   を数える。null が回の2割を超えたら赤。
 //   スイッチ: EXAM_NULL_WATCH（既定 on・=off で止まる）。記録だけの物差し（試験の判断・費用は変えない）。
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+//   2026-12-29 作業員W2（台帳 #2036 ①・統括役 12/28「① exam-null-watch に、この止まり（brain-core の通が0）の理由の名前を足す」）:
+//     brain-core が null を返す前に出す「analyzeConversation abort: …」の3つの形に名前を付けた（brainAbortOf）。旧は名前が無く、
+//     14日で 7回・53回・14問の null が「理由の行なし」に沈んでいた（訳は app/lib/test-replay-floor の線の控えの古さ・0767edbe6）。
+//     回ごとの「写した通」の行（scripts/lib/exam-copy-line・brain-exam が書く）があれば、通が0の止まりを写す側／読む側・線のずれに分ける（copyReasonOf）。
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseRowMark, screenRouteOf } from "./exam-preflight";
 import { nightKeyOf } from "./exam-night-jobs";
+import { parseExamCopyLine, type ParsedCopyLine } from "./exam-copy-line";
 
 type Env = Record<string, string | undefined>;
 export function examNullWatchOn(env: Env = process.env): boolean {
@@ -53,6 +58,38 @@ export function brainCallFailOf(line: string): { conv: string; reason: string } 
   return { conv: m[1], reason: `ブレインの呼び出し失敗（${kind}）` };
 }
 
+/** 名前の無い null の理由（朝の点検 exam-null-named が数える印） */
+export const NULL_REASON_NONE = "理由の行なし";
+/** brain-core の読みが通ったのに通が0行（誤り none）＝12/27〜28 の 53回の形 */
+export const BRAIN_MSGS_EMPTY = "ブレインの通が0（誤り none）";
+/**
+ * 「[brain-core] analyzeConversation abort: <種類> <会話 id> …」の行（brain-core が null を返す前の3つ）→ { conv8, 理由の名前 }。合わない行は null
+ *   msgs fetch failed or empty … error: none → ブレインの通が0（誤り none）／error: <誤り> → ブレインの通が読めない（誤りの頭 30字）
+ *   all messages have no text → ブレインの通に文が無い／Claude returned no parsable JSON … stop_reason: X → ブレインの答えが読めない（stop_reason X）
+ */
+export function brainAbortOf(line: string): { conv: string; reason: string } | null {
+  const m = line.match(/\[brain-core\] analyzeConversation abort: (.+?) ([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(.*)$/);
+  if (!m) return null;
+  const kind = m[1].trim(), rest = m[3];
+  if (kind === "msgs fetch failed or empty") {
+    const err = rest.match(/error:\s*(.*)$/)?.[1]?.trim() ?? "";
+    return { conv: m[2], reason: !err || err === "none" ? BRAIN_MSGS_EMPTY : `ブレインの通が読めない（${err.slice(0, 30)}）` };
+  }
+  if (kind === "all messages have no text") return { conv: m[2], reason: "ブレインの通に文が無い（画像だけ）" };
+  if (kind === "Claude returned no parsable JSON") return { conv: m[2], reason: `ブレインの答えが読めない（stop_reason ${rest.match(/stop_reason:\s*(\S+)/)?.[1] ?? "不明"}）` };
+  return { conv: m[2], reason: `ブレインの止まり（${kind.slice(0, 30)}）` };
+}
+/**
+ * 回ごとの「写した通」の行で、その回の止まりの名前を分ける（純関数）。変えない時は null。
+ *   線のずれ（app の線が同じ会話で書いた線と違う）→ 読む側の線の古さ／写した通が0 → 写す側／通が0の止まりで写した通がある → 読む側
+ */
+export function copyReasonOf(cp: ParsedCopyLine, cur: string | undefined): string | null {
+  if (cp.drift) return "線のずれ（app の線が書いた線と違う・読む側）";
+  if (cp.copied === 0) return "写した通が0（写す側）";
+  if (cur === BRAIN_MSGS_EMPTY) return `${BRAIN_MSGS_EMPTY}・写した通あり（読む側）`;
+  return null;
+}
+
 /**
  * 口の全文を読み、回ごとに null・網の止まり・語・理由を付ける（純関数）。
  *   レーンは「レーン（…）: … YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。「=== テスト「」で組み直す。
@@ -70,8 +107,15 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
     // 「レーン（…）」の行は「=== テスト「」の行より前に出る（実物の口）＝区切りでは名の表を消さず、待ちの語と理由だけ消す。名の表は「レーン（」の行ごとに作り直す
     //   レーンの行の無い区切り（1本の口）では前の名の表を消す（exam-preflight.parseRowMarksText と同じ形）
     if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; screen.clear(); screenCats.clear(); laneFail.clear(); other = null; continue; }
-    const bf = brainCallFailOf(l);
+    const bf = brainCallFailOf(l) ?? brainAbortOf(l);
     if (bf) { laneFail.set(laneOf.size ? (laneOf.get(bf.conv) ?? "") : "", bf.reason); continue; }
+    const cp = parseExamCopyLine(l);
+    if (cp) {
+      const lane = laneOf.size ? (laneOf.get(cp.conv) ?? "") : "";
+      const why = copyReasonOf(cp, laneFail.get(lane));
+      if (why) laneFail.set(lane, why);
+      continue;
+    }
     if (l.startsWith("レーン（")) { laneOf.clear(); screen.clear(); screenCats.clear(); laneFail.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l, routes)) {
       const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? "";
@@ -88,7 +132,7 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     const words = screen.get(lane) ?? [];
     const screenStop = r.brainNull && words.length > 0;
-    out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? "理由の行なし") : null, cats: screenStop ? [...new Set(screenCats.get(lane) ?? [])] : [] });
+    out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? NULL_REASON_NONE) : null, cats: screenStop ? [...new Set(screenCats.get(lane) ?? [])] : [] });
     screen.delete(lane);
     screenCats.delete(lane);
     laneFail.delete(lane);
@@ -106,7 +150,7 @@ export function summarizeNullRows(label: string, rows: ReadonlyArray<NullRow>): 
   for (const r of rows) {
     if (!r.brainNull) continue;
     s.nulls++;
-    if (r.screenStop) { s.screen++; for (const w of r.words) add(s.words, w); } else add(s.reasons, r.reason ?? "理由の行なし");
+    if (r.screenStop) { s.screen++; for (const w of r.words) add(s.words, w); } else add(s.reasons, r.reason ?? NULL_REASON_NONE);
   }
   return s;
 }
@@ -134,11 +178,13 @@ export function nullWatchLine(s: NullNightSum): string {
     + `${reasons.length ? `｜網でない理由: ${reasons.join("・")}` : ""}${worst.length ? `｜多い組: ${worst.join("・")}` : ""}${red ? `（2割超え・比べた問題が少ない で流さない）` : ""}`;
 }
 
-/** 晩の結果を読む（results/<label>.json の at がその晩・tsc と依頼者採点でない brain-exam の口だけ）→ 1行 */
-export function runExamNullWatch(resultsDir: string, night: string): { sum: NullNightSum; line: string } {
+/** 晩の結果を読む（results/<label>.json の at がその晩・tsc と依頼者採点でない brain-exam の口だけ）→ 1行。
+ *  minMtimeMs（2026-12-29 W2 #2036 ③）: これより古いファイルは開かない（3時間ごとの点検で 4,500本の json を毎回開かない・無ければ今まで通り全部） */
+export function runExamNullWatch(resultsDir: string, night: string, opts: { minMtimeMs?: number } = {}): { sum: NullNightSum; line: string } {
   const labels: NullLabelSum[] = [];
   for (const f of existsSync(resultsDir) ? readdirSync(resultsDir) : []) {
     if (!f.endsWith(".json") || f.endsWith(".reps.json") || f.endsWith(".underlay.json")) continue;
+    if (opts.minMtimeMs !== undefined) { try { if (statSync(join(resultsDir, f)).mtimeMs < opts.minMtimeMs) continue; } catch { continue; } }
     let j: { label?: string; at?: string; verdict?: string; runner?: string };
     try { j = JSON.parse(readFileSync(join(resultsDir, f), "utf8")); } catch { continue; }
     if (!j.label || !j.at || nightKeyOf(Date.parse(j.at)) !== night) continue;

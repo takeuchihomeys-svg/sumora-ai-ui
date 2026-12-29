@@ -108,6 +108,8 @@ const green: FlowFacts = {
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
   examBrainNull: [{ label: "rt-main-1220-m", problems: 48, nullProblems: 1, pair: "rt-on-1220-m" }, { label: "rt-on-1220-m", problems: 48, nullProblems: 2, pair: "rt-main-1220-m" }],
+  // 12/29 W2（#2036 ③）: 直近2晩の試験の null 3回に全部、理由の名前が付いている形（細かい試験は exam-null-named.test.ts）
+  examNullNamed: { nights: ["2026-12-22", "2026-12-21"], runs: 2, nulls: 3, unnamed: 0, reasons: { "ブレインの通が0（誤り none）": 3 }, unnamedLabels: [] },
   selfImprove: { lastOkAt: "2026-12-22T22:00:00Z", failsSinceOk: 0, mark: { day: "2026-12-23", ok: true, tries: 1, status: 0 } },
   tscDaily: { day: "2026-12-23", n: 12, notifiedDay: null },
   examWorktreeMoves: { moves: [], spans: 12, days: 7 }, // 2026-12-27 統括役（#1939）
@@ -727,6 +729,13 @@ t("試験の null: 両方とも割合の線の下でも、片方だけ10点以�
   assert.equal(st({ ...green, examBrainNull: null }, "exam_brain_null").state, "unknown");
   const { examBrainNull: _drop, ...noFact } = green; void _drop;
   assert.equal(st(noFact as FlowFacts, "exam_brain_null").state, "unknown");
+});
+// 2026-12-29 W2（#2036 ③）: 12/28 rs1893 の null 12回は全部「理由の行なし」に隠れていた（直しの後は名前が付く）。1回でも名前が無ければ赤
+t("実物 12/28: 名前の無い null が残る朝＝赤（組の名と数）・全部名前があれば緑・読めない＝？", () => {
+  const r = st({ ...green, examNullNamed: { nights: ["2026-12-28", "2026-12-27"], runs: 1, nulls: 12, unnamed: 12, reasons: { "理由の行なし": 12 }, unnamedLabels: [{ label: "rs1893-1228", unnamed: 12, nulls: 12 }] } }, "exam_null_named");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("rs1893-1228 12/12"), r.why);
+  assert.equal(st(green, "exam_null_named").state, "ok");
+  assert.equal(st({ ...green, examNullNamed: null }, "exam_null_named").state, "unknown");
 });
 t("試験の null の数え: 全部の回が「ブレインが null」の問題だけ・写しのずれは数えない・回の1つでも答えがあれば数えない", () => {
   const got = brainNullTally([

@@ -54,6 +54,7 @@ import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_D
 import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
 import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括役（#1601 ②・KB c172733e）: 見つけた穴を閉じる時の4点の門
 import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
+import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -173,6 +174,8 @@ export type FlowFacts = {
   /** 直近48時間の試験の回ごとの、全部の回でブレインが null（ふるい・審査の網で止まった）の問題の数（scripts/check-improve-flow.ts の localBrainNullFacts・12/24 W1）。
    *  pair は比べる相手の組の名（「-main-」⇔「-on-」・前＝base-snap は「<名>（前）」）。結果の置き場を読めなければ null */
   examBrainNull?: ExamNullGroup[] | null;
+  /** 2026-12-29 作業員W2（#2036 ③）: 直近2晩の試験の null のうち理由の名前の無い回（exam-queue/results/*.out.log を exam-null-watch で読む・scripts/lib/exam-null-named）。読めなければ null */
+  examNullNamed?: ExamNullNamedFact | null;
   /** 毎朝の自己改善の最後の成功（cron_run_logs の self-improve・--only でない回）・その後に落ちた記録の数・係の印（12/24 W1・KB 9e0ef8e5）。読めなければ null */
   selfImprove?: SelfImproveFacts | null;
   /** 型の点検の1日（JST）の回数（exam-queue/tsc-daily.json・係の tscDailyGate が上限に当たった日に notifiedDay を書く・12/24 統括役）。読めなければ null */
@@ -1556,6 +1559,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     owner: "統括役",
     next: "片方の組だけ高い時は、組の env の違い（候補で off にした名）を先に見る（12/23 は SCREENING_STATIC_TEXTS_EXTRA=off の組だけ＝59e124d5b）。両方の組で高い時は、null の問題の会話の文が審査の網（screeningSensitiveSignal）に当たっていないかを読む。直すまで同じ組の試験を積まない（費用の半分が比べられない）",
     judge: (f) => examBrainNullVerdict(f.examBrainNull),
+  },
+  {
+    // 2026-12-29 作業員W2（台帳 #2036 ③・統括役 12/28「③ 名前の無い null が出た朝は…赤になる行を1本足して、試験も付ける。次に別の型の null が出ても隠れないようにするためです。」）:
+    //   14日で 7回・53回・14問の null が「理由の行なし」に沈んでいた（訳は app/lib/test-replay-floor の線の控えの古さ・0767edbe6）。上の行は null の割合、この行は名前の有無
+    id: "exam_null_named",
+    label: "試験の null に全部、理由の名前が付いている（名前の無い型が隠れない）",
+    must: "直近2晩の晩の結果（exam-queue/results/*.out.log・exam-null-watch の読み）で、網でない null の全部に理由の名前がある（「理由の行なし」が 0回）",
+    owner: "統括役",
+    next: "名前の無い null の回の口（out.log）で、null の行の前の brain-core の行・⛔ の行・回の「写した通」の行を見て型を決め、exam-null-watch に名前の行を足す（試験も）。訳を追う間は台帳の行に結ぶ",
+    ledgerItem: 2036,
+    judge: (f) => examNullNamedVerdict(f.examNullNamed),
   },
   {
     id: "tsc_cap_left",

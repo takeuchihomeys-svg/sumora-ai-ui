@@ -1,9 +1,10 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-null-watch.test.ts
 // 2026-12-12 作業員R3: 晩の試験の null の見張り（行の形は晩の結果 exam-queue/results/*.out.log の実物から）
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { examNullWatchOn, parseNullRows, screenWordOf, stopReasonOf, brainCallFailOf, summarizeNullRows, summarizeNight, nullWatchLine, runExamNullWatch } from "../exam-null-watch";
+import { examNullWatchOn, parseNullRows, screenWordOf, stopReasonOf, brainCallFailOf, brainAbortOf, copyReasonOf, summarizeNullRows, summarizeNight, nullWatchLine, runExamNullWatch, BRAIN_MSGS_EMPTY, NULL_REASON_NONE } from "../exam-null-watch";
+import { examCopyLine, parseExamCopyLine, floorDrift } from "../exam-copy-line";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -63,6 +64,46 @@ t("YUMA2 の null は YUMA2 の失敗（写しの外れ）", lr[0].reason === "�
 t("YUMA3 の null は YUMA3 の失敗（接続）", lr[1].reason === "ブレインの呼び出し失敗（接続の失敗）", String(lr[1].reason));
 t("使った失敗は次の回に持ち越さない", lr[2].reason === "理由の行なし", String(lr[2].reason));
 
+// 2026-12-29 作業員W2（台帳 #2036 ①②）: brain-core の止まり（analyzeConversation abort）の名前と、回ごとの「写した通」の行（行の形は rs1893-1228.out.log の実物）
+console.log("ブレインの止まり（analyzeConversation abort）の名前");
+const AB_EMPTY = "[brain-core] analyzeConversation abort: msgs fetch failed or empty d040f80a-4fae-4fd0-abca-66eb2630906f error: none";
+const AB_ERR = "[brain-core] analyzeConversation abort: msgs fetch failed or empty f7deb105-f908-41ad-95e7-f13aafdfa032 error: TypeError: fetch failed";
+const AB_NOTEXT = "[brain-core] analyzeConversation abort: all messages have no text d040f80a-4fae-4fd0-abca-66eb2630906f";
+const AB_JSON = "[brain-core] analyzeConversation abort: Claude returned no parsable JSON d040f80a-4fae-4fd0-abca-66eb2630906f stop_reason: max_tokens content_len: 1 content[0]_type: text raw: {";
+t("通が0（誤り none）", brainAbortOf(AB_EMPTY)?.reason === BRAIN_MSGS_EMPTY && brainAbortOf(AB_EMPTY)?.conv === "d040f80a", JSON.stringify(brainAbortOf(AB_EMPTY)));
+t("通が読めない（誤りの頭）", brainAbortOf(AB_ERR)?.reason === "ブレインの通が読めない（TypeError: fetch failed）" && brainAbortOf(AB_ERR)?.conv === "f7deb105", JSON.stringify(brainAbortOf(AB_ERR)));
+t("通に文が無い", brainAbortOf(AB_NOTEXT)?.reason === "ブレインの通に文が無い（画像だけ）");
+t("答えが JSON で読めない（stop_reason）", brainAbortOf(AB_JSON)?.reason === "ブレインの答えが読めない（stop_reason max_tokens）", JSON.stringify(brainAbortOf(AB_JSON)));
+t("知らない種類も名前を付ける（理由の行なしに沈めない）", brainAbortOf("[brain-core] analyzeConversation abort: new kind d040f80a-4fae-4fd0-abca-66eb2630906f")?.reason === "ブレインの止まり（new kind）");
+t("合わない行は null（会話 id の無い行・呼び出し失敗の行）", brainAbortOf("[brain-core] analyzeConversation abort: msgs fetch failed or empty") === null && brainAbortOf(HF_CONN) === null);
+
+console.log("回ごとの写した通の行（書く口と読む口）");
+const CL_OK = examCopyLine({ id: "q016", rep: 1, copied: 25, head: 21, tail: 4, reusedHead: false, conv: "d040f80a-4fae-4fd0-abca-66eb2630906f", floor: "2026-12-26T14:44:59.000Z" });
+t("書いた形（文なし・id の頭8字）", CL_OK === "  写した通: q016#1 25通（前半 21・後半 4）・ブレインに渡した会話 d040f80a・線 2026-12-26T14:44:59.000Z", CL_OK);
+const CL_DRIFT = examCopyLine({ id: "q074", rep: 1, copied: 22, head: 20, tail: 2, reusedHead: true, conv: "d040f80a-4fae-4fd0-abca-66eb2630906f", floor: "2026-12-21T14:37:59.000Z", app: { floor: "2026-12-26T14:44:59.000Z", conv: "d040f80a-4fae-4fd0-abca-66eb2630906f" } });
+t("null の回は app の線も並べ、同じ会話で違えば（ずれ）", CL_DRIFT.endsWith("・app の線 2026-12-26T14:44:59.000Z（ずれ）") && CL_DRIFT.includes("前半 20・使い回し・後半 2"), CL_DRIFT);
+const CL_OTHER = examCopyLine({ id: "q074", rep: 1, copied: 22, head: 20, tail: 2, reusedHead: false, conv: "d040f80a-4fae-4fd0-abca-66eb2630906f", floor: "2026-12-21T14:37:59.000Z", app: { floor: "2026-12-26T14:44:59.000Z", conv: "f7deb105-f908-41ad-95e7-f13aafdfa032" } });
+t("app が別の会話の線を見ている時はずれと数えない", !CL_OTHER.includes("（ずれ）") && CL_OTHER.includes("（別の会話 f7deb105）"), CL_OTHER);
+t("同じ時刻の別の書き方はずれでない", !floorDrift({ conv: "d040f80a", floor: "2026-12-21T14:37:59.000Z", app: { floor: "2026-12-21T14:37:59Z", conv: "d040f80a" } }));
+t("読む口: 数・会話・ずれ", JSON.stringify(parseExamCopyLine(CL_DRIFT)) === JSON.stringify({ id: "q074", rep: 1, copied: 22, conv: "d040f80a", drift: true, appShown: true }), JSON.stringify(parseExamCopyLine(CL_DRIFT)));
+t("レーンの頭が付いても読む", parseExamCopyLine(`[YUMA3] ${CL_OK.trim()}`)?.copied === 25);
+t("合わない行は null", parseExamCopyLine("書き込み（試験の写し）: 通 +584／-584") === null);
+const cp0 = parseExamCopyLine(examCopyLine({ id: "q1", rep: 1, copied: 0, head: 0, tail: 0, reusedHead: false, conv: "d040f80a", floor: null }))!;
+t("止まりの名前を分ける: ずれ→読む側の線／0通→写す側／通が0で写した通あり→読む側／ほかは変えない",
+  copyReasonOf(parseExamCopyLine(CL_DRIFT)!, BRAIN_MSGS_EMPTY) === "線のずれ（app の線が書いた線と違う・読む側）"
+  && copyReasonOf(cp0, BRAIN_MSGS_EMPTY) === "写した通が0（写す側）"
+  && copyReasonOf(parseExamCopyLine(CL_OK)!, BRAIN_MSGS_EMPTY) === `${BRAIN_MSGS_EMPTY}・写した通あり（読む側）`
+  && copyReasonOf(parseExamCopyLine(CL_OK)!, "ブレインの呼び出し失敗（接続の失敗）") === null && copyReasonOf(parseExamCopyLine(CL_OK)!, undefined) === null);
+
+console.log("実物の順（止まり×3 → 写した通 → null の行）");
+const rs = parseNullRows(["=== テスト「brain-exam-main-071fc21」 試行錯誤 ===", AB_EMPTY, AB_EMPTY, AB_EMPTY, NULL("x", "q074").replace(/^\[x\] /, ""), OK("x", "q016").replace(/^\[x\] /, "")].join("\n"));
+t("rs1893 の形（写した通の行が無い旧の口）: 名前は 通が0（誤り none）・理由の行なしに沈まない", rs[0].reason === BRAIN_MSGS_EMPTY && rs[1].reason === null, JSON.stringify(rs));
+const rs2 = parseNullRows(["=== テスト「a」", AB_EMPTY, AB_EMPTY, AB_EMPTY, CL_DRIFT, NULL("x", "q074").replace(/^\[x\] /, "")].join("\n"));
+t("写した通の行がずれを言えば、名前は線のずれ", rs2[0].reason === "線のずれ（app の線が書いた線と違う・読む側）", String(rs2[0].reason));
+const ln = parseNullRows([LANES, AB_EMPTY, `[YUMA3] ${examCopyLine({ id: "q8", rep: 1, copied: 0, head: 0, tail: 0, reusedHead: false, conv: "f7deb105", floor: null }).trim()}`, NULL("YUMA3", "q8"), NULL("YUMA2", "q7")].join("\n"));
+t("レーン: 止まりは会話 id でレーンに結ぶ（YUMA3 は写す側・YUMA2 は通が0）", ln[0].reason === "写した通が0（写す側）" && ln[1].reason === BRAIN_MSGS_EMPTY, JSON.stringify(ln.map((r) => r.reason)));
+t("名前の無い null は今まで通りの印", parseNullRows(NULL("x", "q9").replace(/^\[x\] /, ""))[0].reason === NULL_REASON_NONE);
+
 console.log("実物の順（レーンの行 → === テスト「 の行）");
 const real = parseNullRows([LANES, "=== テスト「brain-exam-y」 試行錯誤 ===", SCREEN_Y3, NULL("YUMA2", "q20"), NULL("YUMA3", "q21")].join("\n"));
 t("区切りの後もレーンの名が残る: YUMA2 の null は網でない", real[0].brainNull && !real[0].screenStop, JSON.stringify(real[0]));
@@ -95,6 +136,10 @@ writeFileSync(join(dir, "r3-tsc.out.log"), NULL("YUMA2", "q1"));
 const r = runExamNullWatch(dir, "2026-12-12");
 t("その晩の試験の組だけ（古い晩・tsc は数えない）", r.sum.labels.length === 1 && r.sum.labels[0].label === "r3-a", JSON.stringify(r.sum.labels.map((l) => l.label)));
 t("無い場所は回した回なし", runExamNullWatch(join(dir, "none"), "2026-12-12").line.includes("回した回なし"));
+// 2026-12-29 W2（#2036 ③）: 古いファイルは開かない（3時間ごとの点検）
+const old = new Date(Date.now() - 5 * 86_400_000);
+utimesSync(join(dir, "r3-a.json"), old, old);
+t("minMtimeMs より古い結果は数えない（無ければ今まで通り）", runExamNullWatch(dir, "2026-12-12", { minMtimeMs: Date.now() - 86_400_000 }).sum.labels.length === 0 && runExamNullWatch(dir, "2026-12-12").sum.labels.length === 1);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

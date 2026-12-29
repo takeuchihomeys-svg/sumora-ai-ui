@@ -109,6 +109,7 @@ const examCopyCheckOn = () => (process.env.EXAM_COPY_CHECK ?? "").trim().toLower
 // 2026-12-26 作業員W2（台帳 #1682 ②・統括役の決め 12/26 ③）: 別の問題の置き場を渡す口 --problems=<path> の1つだけ（既定は今のまま problems.json・scripts/lib/exam-problems-file.ts）。
 //   付けた時は その置き場の問題だけを読む（共有の置き場・spec.json は見ない・場面の印の門 dropScenePii は通す）。--baseline・--select とは一緒に使わない（main の頭で断る）
 import { DEFAULT_PROBLEMS_FILE, problemsFileOf } from "./lib/exam-problems-file";
+import { examCopyLine } from "./lib/exam-copy-line"; // 2026-12-29 作業員W2（#2036 ②）: 回ごとの写した通の1行
 const PROBLEMS_PICK = problemsFileOf(process.argv.slice(2));
 const PROBLEMS_FILE = DEFAULT_PROBLEMS_FILE;
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
@@ -482,6 +483,13 @@ function writeFloor(floor: string | null) {
   const f = floor ? { conversationId: L.conv, floor, status: "proposing", messageIdPrefix: PREFIX, keepPropertyCustomer: true } : null;
   L.floor = f; // 2026-11-04 レーンの線の包み（installLaneFetch）が読む
   writeFileSync(floorFile(), JSON.stringify(f ?? {}));
+}
+/** 2026-12-29 作業員W2（台帳 #2036 ②）: app が今見ている線（ブレインが null の回の記録だけに使う・読めなければ null）。レーンの時は env の包みでそのレーンの線のファイルを読む */
+async function appFloorNow(): Promise<{ floor: string | null; conv: string | null } | null> {
+  try {
+    const f = (await import("../app/lib/test-replay-floor")).currentReplayFloor();
+    return { floor: f?.floor ?? null, conv: f?.conversationId ?? null };
+  } catch { return null; }
 }
 async function waitOtherPcCopies(maxMin = 240) {
   const deadline = Date.now() + maxMin * 60_000;
@@ -2504,6 +2512,10 @@ async function main() {
         if (LAYER === "prod") row.trace = { strategy: "なし（初回・前の会話が無い）" };
       }
       mark("brain"); // 通の写し＋ブレイン（2層なら両方）＋その間の決まった待ち
+      // 2026-12-29 作業員W2（台帳 #2036 ②・統括役 12/28「② 回の記録に、問題ごとに写した通の数と、ブレインに渡った id を出す」）: 回ごとに1行（文なし・数と id の頭と時刻だけ・
+      //   scripts/lib/exam-copy-line）。null の回だけ app が見ている線も並べ、同じ会話で書いた線と違えば（ずれ）＝null の見張り（exam-null-watch）が写す側／読む側／線のずれに分ける
+      console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}${examCopyLine({ id: p.id, rep, copied: S().own.length, head: prodOk ? burst : p.context.length, tail: prodOk ? p.context.length - burst : 0,
+        reusedHead: !!reuse, conv: S().conv, floor: S().curFloor, app: meta ? undefined : await appFloorNow() }).trimStart()}`);
       if (!meta) throw new Error("ブレインが null");
       // 2026-12-25 作業員W2（#1721）: 本番は保存の道で足す判断書を、試験は analyzeConversation の meta に同じ純関数で足す（記録だけ・合否と採点は変えない・
       //   お客様の文は渡さない＝合図と押さえたいは空・候補と選びは文を読まないので本番と同じ）。止める: CONDUCTOR_DECISION_RECORD=off
