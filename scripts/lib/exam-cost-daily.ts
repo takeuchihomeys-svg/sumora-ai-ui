@@ -27,7 +27,8 @@ export function nightCostsOf(rows: readonly CostRow[]): NightCost[] {
  *   exam_cost_usd（self-improve）＝exam_runs の cost_usd を「前の24時間」で足した物。今までは作った時刻（created_at）で窓を切っていた＝取り込み直しの行も入る
  *     （12/23 は 12/15〜21 に流れた 180行 $21.28 が 10:26 にまとめて作られ、$29.05 と出た・窓の中で本当に流れた 78行は $7.77）
  *   exam_cost:total（このファイル・audit-exam-cost-daily）＝llm_usage_logs の名札（script:brain-exam*）で晩ごとに数えた本当の払い（正・11/28 の決め）。
- *   そろえ方: 朝の1枚も流した時刻（ran_at・無ければ created_at）で窓を切る（下の examRunsWindow）。残る差は判定（DeepSeek 直・記録の外）と窓の端だけ
+ *   そろえ方: 朝の1枚も流した時刻（ran_at・無ければ created_at）で窓を切る（下の examRunsWindow）。残る差は窓の端だけ
+ *   （判定は 11/29 から route の exam_judge の行で記録の中＝名札の和に入っている・ここの字「判定（DeepSeek 直・記録の外）」は古かった・#2037 12/29 に nmk1890-off 37行で確かめた）
  */
 export function examRunsWindow<T extends { ran_at?: string | null; created_at?: string | null }>(rows: ReadonlyArray<T>, sinceMs: number, untilMs: number): T[] {
   return rows.filter((r) => { const t = Date.parse(String(r.ran_at ?? r.created_at ?? "")); return Number.isFinite(t) && t >= sinceMs && t < untilMs; });

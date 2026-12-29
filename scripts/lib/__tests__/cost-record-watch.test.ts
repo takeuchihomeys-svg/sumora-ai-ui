@@ -76,6 +76,18 @@ const C = (o: Partial<ExamLogCost>): ExamLogCost => ({ toolUsd: 0, toolCalls: 0,
   const c = examLogCostOf(log);
   t("out.log: 新しく呼んだ の回数と額・上限を見ない", c.sessions === 1 && c.toolCalls === 141 && c.toolUsd === 1.649 && c.noCapCheck && c.capStops.length === 0, c);
   t("out.log: 判定の行（…記録の外）は足さない（判定は録音の層を通る＝新しく呼んだ の中・記録も route の行に入る）", examLogCostOf(log.replace("判定（DeepSeek 直・記録の外）: 37回 $0.0750", "判定（DeepSeek 直・記録の外）: 37回 $9.0000")).toolUsd === 1.649);
+  // 2026-12-29 作業員W2（#2037・統括役 12/29 19時台「字と注釈だけ・数え方は変えない」）: brain-exam.ts の字を「記録の中＝route の exam_judge の行・新しく呼んだ の内数」に直した。
+  //   古い out.log（12/29 まで）は古い字のまま＝新しい字の行も古い字の行も、判定の額を足さない（判定の行の額を大きくしても道具の数えは同じ）
+  const newJudge = "判定（DeepSeek 直・記録の中＝route の exam_judge の行・新しく呼んだ の内数）: 37回 $9.0000（入力のキャッシュ 9%＝当たり 36992・外れ 381256トークン・並び as-is）";
+  t("out.log: 新しい字の判定の行も足さない（古い字の行と同じ数え）", examLogCostOf(log.replace(/^判定（DeepSeek 直・記録の外）.*$/m, newJudge)).toolUsd === 1.649 && examLogCostOf(log.replace(/^判定（DeepSeek 直・記録の外）.*$/m, newJudge)).toolCalls === 141);
+  { const be = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8");
+    const line = be.split(/\r?\n/).find((l) => l.includes("console.log(`判定（DeepSeek 直・")) ?? "";
+    t("自己点検: brain-exam.ts の判定の行は既定で「記録の中」・EXAM_JUDGE_USAGE_LOG=off の時だけ「記録の外」（同じ env の読みで判定の記録を止める所と合う）",
+      line.includes("記録の中＝route の exam_judge の行・新しく呼んだ の内数") && line.includes("記録の外（EXAM_JUDGE_USAGE_LOG=off）")
+      && line.includes(`(process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off" ?`)
+      && be.includes(`dbOn: (process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off"`), line.slice(0, 160));
+    t("自己点検: brain-exam.ts に「記録の外なので」の古い注釈が残っていない（字だけ直して注釈が食い違う形を止める）", !be.includes("記録の外なので"));
+  }
   const two = examLogCostOf("  新しく呼んだ   1,204回 $12.3456\n…\n  新しく呼んだ   10回 $0.0500");
   t("out.log: 2つの回（選び・本番）は足す・3桁の区切りの , を読む", two.sessions === 2 && two.toolCalls === 1214 && two.toolUsd === 12.396 && !two.noCapCheck, two);
   const cap = examLogCostOf("  新しく呼んだ   90回 $1.5100\n⏹ 費用の上限 $1.50 に届いた（使った額 約 $1.512）→ 次の問題の前で止める（EXAM_MAX_USD）");

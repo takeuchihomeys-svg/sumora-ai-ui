@@ -8,7 +8,8 @@
 //   上限の関所も試験の道具の数えも llm_usage_logs の記録だけを見るので、記録に残らない使い方は誰も見ていなかった＝この見張りで次の朝に出す（直すのではなく見つける）。
 //   ① 残高の窓: 前の控え → 今の控え の残高の減り ÷ その窓の DeepSeek の記録の額（記録の時刻で混雑2倍）。0.9〜1.1 の外は赤。
 //      記録の窓は残高の反映の遅れの分（BALANCE_LAG_MIN）だけ前にずらす。
-//      試験の判定（out.log の「判定（DeepSeek 直・記録の外）」）は 11/29 から llm_usage_logs にその回の route（action exam_judge）で1行ずつ入る＝記録の中（字の「記録の外」は古い）。
+//      試験の判定（out.log の「判定（DeepSeek 直・…）」）は 11/29 から llm_usage_logs にその回の route（action exam_judge）で1行ずつ入る＝記録の中
+//      （12/29 まで字は「記録の外」・同じ日に字を「記録の中＝route の exam_judge の行・新しく呼んだ の内数」に直した・古い out.log には古い字が残る＝どちらの字の行も足さない）。
 //      12/29 の nmk1890-off で確かめた: 判定 37回 $0.075 は route の exam_judge 37行と同じ・route の計 $1.649 は道具の数え $1.6490 と同じ（判定を足すと2回数える＝足さない）
 //      分かれ道（どれも1行に出すが赤にしない）: 初めて（前の控えが無い）・読めない（残高の口の失敗）・入金（残高が増えた）・少ない（減りも記録も BALANCE_MIN_DROP_USD 未満）
 //   ② 試験の回: 回ごとの道具の数え（out.log の「新しく呼んだ N回 $X」の和・録音の層を通る判定も入る）÷ 記録（route＝script:brain-exam-<名札> と sel・jc・jcal の頭）。0.95〜1.05 の外は赤
@@ -116,7 +117,7 @@ export function balanceWindowOf(prev: BalanceReading | null, now: BalanceReading
 export type CapStop = { capUsd: number; usedUsd: number };
 export type ExamLogCost = { toolUsd: number; toolCalls: number; sessions: number; capStops: CapStop[]; noCapCheck: boolean };
 
-/** 試験の out.log の字 → 道具の数え（「新しく呼んだ N回 $X」の和・判定の呼び出しもこの中＝「判定（…記録の外）」の行は別に足さない）・
+/** 試験の out.log の字 → 道具の数え（「新しく呼んだ N回 $X」の和・判定の呼び出しもこの中＝「判定（DeepSeek 直・…）」の行は古い字「記録の外」も新しい字「記録の中」も別に足さない）・
  *  上限で止めた所（「⏹ 費用の上限 $C に届いた（使った額 約 $U）」）・上限を見ない回（昼の名指しの OpenAI の回＝関所が今夜の残りで数えていない）か */
 export function examLogCostOf(text: string): ExamLogCost {
   const out: ExamLogCost = { toolUsd: 0, toolCalls: 0, sessions: 0, capStops: [], noCapCheck: false };
