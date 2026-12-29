@@ -137,8 +137,8 @@ const green: FlowFacts = {
     { day: "2026-12-23", metric: "backdata:map:no_sub", value: 18, n: 1178, detail: { no_sub: 212 } },
     { day: "2026-12-23", metric: "backdata:map:sub_mismatch", value: 8, n: 808, detail: { mismatch: 65 } },
     { day: "2026-12-23", metric: "backdata:map:nodes_no_sub", value: 0, n: 12, detail: { todo: [] } },
-    { day: "2026-12-23", metric: "backdata:map:next1", value: 40.7, n: 939, detail: { naive: 36.2 } },
-    { day: "2026-12-23", metric: "backdata:map:next2", value: 31.5, n: 595, detail: { naive: 30.1 } },
+    { day: "2026-12-23", metric: "backdata:map:next1", value: 40.7, n: 939, detail: { naive: 36.2, value_level: "駅×場面", read: "駅×場面", naive_level: "駅だけ" } }, // 12/29 W2（#1966 ⑤）: map-check@2 の形（読む段の印）
+    { day: "2026-12-23", metric: "backdata:map:next2", value: 31.5, n: 595, detail: { naive: 30.1, value_level: "駅だけ", read: "駅だけ", naive_level: "駅だけ" } },
     { day: "2026-12-23", metric: "backdata:map:unmatched", value: 18, n: 1578 },
   ], prev: [{ day: "2026-12-22", metric: "backdata:coverage", value: 56 }, { day: "2026-12-22", metric: "backdata:aix_pickers:keyed", value: 95.1 }] },
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
@@ -1803,10 +1803,10 @@ t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤
   assert.equal(g.why, "2026-12-23: 駅なし 1.5%・細かい状態なし 18%・置けない状態 8%・状態の無い駅 0・記録に当たらない行 18");
   const gf = st(green, KF);
   assert.equal(gf.state, "ok", gf.why);
-  assert.equal(gf.why, "2026-12-23: 1手先 40.7%（素朴 36.2%・939番）・2手先 31.5%（素朴 30.1%・595番）");
+  assert.equal(gf.why, "2026-12-23: 1手先 40.7%（駅×場面・素朴 36.2%・939番）・2手先 31.5%（駅だけ・素朴 30.1%・595番）");
   const live = (metric: string, value: number, n: number, detail: Record<string, unknown>) => ({ day: "2026-12-23", metric, value, n, detail });
   const redFact = { ...green, backdata: { ...bd, latest: [...bd.latest.filter((r) => !r.metric.startsWith("backdata:map:")),
-    live("backdata:map:no_node", 8.7, 1290, { no_node: 112, record_has_station: 89 }), live("backdata:map:next2", 28.1, 595, { naive: 30.1 })] } };
+    live("backdata:map:no_node", 8.7, 1290, { no_node: 112, record_has_station: 89 }), live("backdata:map:next1", 35.1, 939, { naive: 36.2, value_level: "駅×場面", read: "駅×場面", naive_level: "駅だけ" })] } };
   const red = st(redFact, K);
   assert.equal(red.state, "bad");
   assert.equal(red.why, "対象の番のうち駅の無い番 8.7%（112/1290・線 2%・記録には駅がある番 89）", "作りの行に先読みの赤を混ぜない");
@@ -1814,9 +1814,14 @@ t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤
   assert.equal(stallTypeOf({ id: red.id, state: red.state, why: red.why }), "below_line");
   const fr = st(redFact, KF);
   assert.equal(fr.state, "bad");
-  assert.equal(fr.why, "2手先の次の駅の当たり: 細かい段 28.1% が素朴な基準（駅だけ）30.1% を上回らない（595番・その会話を除いて数える）");
+  assert.equal(fr.why, "1手先の次の駅の当たり: 読む段 駅×場面 35.1% が素朴な基準（駅だけ）36.2% を下回る（939番・その会話を除いて数える）");
   assert.equal(fr.ledgerItem, 1964, "先読みの赤は台帳 #1964（指標の作り手）に結ぶ");
   assert.equal(stallTypeOf({ id: fr.id, state: fr.state, why: fr.why }), "below_line");
+  // 12/29 W2（#1966 ⑤・統括役の決め「赤は読む段が駅でなく、素朴を下回る時だけ」）: 2手先は駅で読む＝下回っても赤にしない・前の版の行（value_level なし・12/28 の形）は ？
+  const withMap = (xs: ReturnType<typeof live>[]) => ({ ...green, backdata: { ...bd, latest: [...bd.latest.filter((r) => !r.metric.startsWith("backdata:map:next")), ...xs] } });
+  assert.equal(st(withMap([live("backdata:map:next2", 28.1, 595, { naive: 30.1, value_level: "駅だけ", read: "駅だけ", naive_level: "駅だけ" })]), KF).state, "ok", "2手先は駅で読む＝素朴な基準そのもの");
+  const old = st(withMap([live("backdata:map:next2", 28.1, 595, { naive: 30.1 })]), KF);
+  assert.deepEqual([old.state, /前の版/.test(old.why)], ["unknown", true], old.why);
   // 記録の番に当たらない行: 前の日より増えたら作りの赤（先読みは緑のまま）
   const upFact = { ...green, backdata: { ...bd, prev: [...bd.prev, { day: "2026-12-22", metric: "backdata:map:unmatched", value: 17 }] } };
   const up = st(upFact, K);

@@ -289,6 +289,18 @@ export function shapeDailyOf(samples: readonly ShapeSample[], level: string, o: 
     byNode, down: downs.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([n]) => n),
   };
 }
+/**
+ * その手先の読む段（SHAPE_READ_LEVEL）での当たり（%・純関数）。2026-12-29 作業員W2（#1966 ⑤・統括役 12/29 12時台の決め「2手先は駅で読む（細かい段は素朴を上回るまで使わない）」
+ *   「朝の行 backdata:map:thin・next1・next2 の value と赤を決めた段（1手先 駅×場面・2手先 駅）に替え」・KB 12f57af9）:
+ *   読む段が駅だけ＝1つの段の数の station（駅だけ・その会話を除く・番の足りない駅は全体へ戻す）・読む段が1つの段の level＝分けて測った one.split
+ *   （選ぶ側と測る側を会話で分ける＝⓪-2 の上がり分と同じ数）。読む段を数えていない時（1つの段の数が無い・level が読む段と違う）は null
+ *   ＝書く側（map-check.mapMetricRows）は前の段（駅×札）の数を value に置き、value の段の印 value_level が読む段と食い違う赤にする（map-red）
+ */
+export function shapeReadHitOf(d: Pick<ShapeDaily, "level" | "station" | "one"> | null | undefined, read: string): number | null {
+  if (!d) return null;
+  if (read === SHAPE_STATION) return d.station;
+  return d.level === read ? d.one.split : null;
+}
 /** 朝の1行（audit-backdata-daily が出す・数と駅の id だけ・本文なし）。src＝表でない番で数えた時の出どころ（例 "記録"＝竹内さんの全部の記録の番・#1966 ③）。渡さない時は今の1行のまま */
 export function shapeDailyLineOf(d: ShapeDaily, step: 1 | 2, o: { src?: string } = {}): string {
   const sg = (x: number) => (x > 0 ? `+${x}` : `${x}`);
