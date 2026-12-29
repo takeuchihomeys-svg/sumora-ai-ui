@@ -100,6 +100,63 @@ it("2026-11-04 覚える物はファイルごと（試験の同時のレーン�
 it("本番（REPLAY_FLOOR_FILE が無い）では今まで通り null（本番の道に効かない）", () => {
   eq(currentReplayFloor({}), null);
 });
+// 2026-12-29 作業員W2（台帳 #2036）: 試験の時計（Date の差し替え）が前の問題より何日も前に戻っても、1秒たてば新しい線を読む
+//   （旧は Date.now() で数え、負の経過を「1秒未満」と見て前の問題の線を返し続けた＝rs1893 の null 12回・頭の欠けた会話 6回）
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+it("2026-12-29 試験の時計が6日戻っても、1秒たてば書き換えた線を読む（前の問題の線を返し続けない）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "floor-clock-"));
+  const f = join(dir, "f.json");
+  const Y2 = "d040f80a-4fae-4fd0-abca-66eb2630906f";
+  const env = { REPLAY_FLOOR_FILE: f, LLM_TEST_MODE: "deepseek-all" };
+  const RealDate = Date;
+  let offset = 0;
+  class ShiftedDate extends RealDate {
+    constructor(...a: ConstructorParameters<typeof Date>) { if (a.length === 0) super(RealDate.now() - offset); else super(...a); }
+    static now(): number { return RealDate.now() - offset; }
+  }
+  try {
+    (globalThis as { Date: DateConstructor }).Date = ShiftedDate as unknown as DateConstructor;
+    writeFileSync(f, JSON.stringify({ conversationId: Y2, floor: "2026-12-26T14:44:59.000Z" }));
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-26T14:44:59.000Z");
+    // 次の問題: 線を書き換え、時計を6日戻す（仮の今が前の問題より前）
+    writeFileSync(f, JSON.stringify({ conversationId: Y2, floor: "2026-12-20T03:00:00.000Z" }));
+    offset = 6 * 86_400_000;
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-26T14:44:59.000Z"); // 1秒の中は今まで通り覚えた線（読み直しを減らす）
+    sleepSync(1100);
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-20T03:00:00.000Z");
+    // 時計が先へ跳んでも（使い回しの戻し・別の問題）、1秒の中で読み直さない＝今まで通り
+    writeFileSync(f, JSON.stringify({ conversationId: Y2, floor: "2026-12-21T03:00:00.000Z" }));
+    offset = -3 * 86_400_000;
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-20T03:00:00.000Z");
+  } finally {
+    (globalThis as { Date: DateConstructor }).Date = RealDate;
+  }
+});
+it("2026-12-29 performance が無い所（Date.now に戻る）でも、時計が戻ったら覚えた線を捨てて読み直す（負の経過は切れた扱い）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "floor-noperf-"));
+  const f = join(dir, "f.json");
+  const Y2 = "d040f80a-4fae-4fd0-abca-66eb2630906f";
+  const env = { REPLAY_FLOOR_FILE: f, LLM_TEST_MODE: "deepseek-all" };
+  const RealDate = Date;
+  let offset = 0;
+  class ShiftedDate extends RealDate {
+    constructor(...a: ConstructorParameters<typeof Date>) { if (a.length === 0) super(RealDate.now() - offset); else super(...a); }
+    static now(): number { return RealDate.now() - offset; }
+  }
+  const perfDesc = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  try {
+    Object.defineProperty(globalThis, "performance", { value: undefined, configurable: true, writable: true });
+    (globalThis as { Date: DateConstructor }).Date = ShiftedDate as unknown as DateConstructor;
+    writeFileSync(f, JSON.stringify({ conversationId: Y2, floor: "2026-12-26T14:44:59.000Z" }));
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-26T14:44:59.000Z");
+    writeFileSync(f, JSON.stringify({ conversationId: Y2, floor: "2026-12-20T03:00:00.000Z" }));
+    offset = 6 * 86_400_000;
+    eq(currentReplayFloor(env)?.floor ?? null, "2026-12-20T03:00:00.000Z");
+  } finally {
+    (globalThis as { Date: DateConstructor }).Date = RealDate;
+    if (perfDesc) Object.defineProperty(globalThis, "performance", perfDesc);
+  }
+});
 
 console.log("classifyAixAutofill（AIX を入力なしで作れるか）");
 it("申込へ・ヒアリング・電話は会話だけで作れる", () => {
