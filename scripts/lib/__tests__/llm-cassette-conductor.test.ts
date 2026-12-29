@@ -57,7 +57,9 @@ async function run(mode: CassetteMode, env: Record<string, string>, url: string,
   ok("録る: 入口・ブレイン・埋め込み（スイッチなし＝今までの回）", [recI, recB, recE].every((x) => x.status === 200 && x.called === 1 && x.src !== "replay" && x.src !== "miss"), JSON.stringify([recI, recB, recE].map((x) => [x.status, x.called, x.src])));
 
   // ① off は鍵が1字も変わらない
-  for (const env of [{}, { EXAM_CONDUCTOR_PROVIDER: "off" }, { EXAM_CONDUCTOR_PROVIDER: "" }, { EXAM_CONDUCTOR_PROVIDER: "deepseek" }, { EXAM_CONDUCTOR_PROVIDER: "on" }, { EXAM_CONDUCTOR_MODEL: "gpt-6.2-sol" }]) {
+  // 2026-12-30 統括役: 束の型の点検（tsc-bundle-1230）で TS2345（配列の要素が欄の無い形の和になり Record<string, string> に入らない）→ 型を付けた（中身は同じ）
+  const offEnvs: Array<Record<string, string>> = [{}, { EXAM_CONDUCTOR_PROVIDER: "off" }, { EXAM_CONDUCTOR_PROVIDER: "" }, { EXAM_CONDUCTOR_PROVIDER: "deepseek" }, { EXAM_CONDUCTOR_PROVIDER: "on" }, { EXAM_CONDUCTOR_MODEL: "gpt-6.2-sol" }];
+  for (const env of offEnvs) {
     const h = await run("strict", env, ANTH, anth("conductor_intake"));
     ok(`① off（${JSON.stringify(env)}）: 今までの入口の録音が当たる（呼ばない）`, h.status === 200 && h.src === "replay" && h.called === 0 && h.text === recI.text, JSON.stringify({ status: h.status, src: h.src }));
   }
