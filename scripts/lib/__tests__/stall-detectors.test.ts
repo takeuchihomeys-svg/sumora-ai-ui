@@ -28,6 +28,17 @@ t("優先の小さい順・同じなら古い順", () => {
   const ab = abandonedLedger([row(1, "building", 4, 2), row(2, "building", 9, 0), row(3, "building", 5, 0)], NOW);
   assert.deepEqual(ab.map((r) => r.id), [2, 3, 1]);
 });
+// 2026-12-29 統括役（15:42 の流れの点検で柱7 の頭 #1782 が投げ出しの候補に出た）: 柱の頭の行（段は決まりで building のまま）は数えない
+t("柱の頭の行（【絶対・柱N】）は投げ出しの候補にしない・柱の子と似た題は今まで通り数える", () => {
+  const head = { ...row(1782, "building", 3.2, 0, "統括役"), title: "【絶対・柱7】第2の竹内: 竹内さんの考え方（根本・地図・連携・反映）で絶対リストを毎朝点検し" };
+  const head2 = { ...row(1785, "testing", 9, 0, "統括役"), title: "【絶対・柱9】DB の整理整頓" };
+  const kid = { ...row(1827, "building", 4, 0, "統括役"), title: "竹内さんの指示が来たら、設計知見と第2の竹内で最善の方法を考えて伝える（【絶対・柱7】の子）" };
+  const notHead = { ...row(9, "building", 5, 0), title: "【絶対・最優先】柱の話（柱の頭ではない）" };
+  const ab = abandonedLedger([head, head2, kid, notHead], NOW);
+  assert.deepEqual(ab.map((r) => r.id), [9, 1827]); // 頭の2行は外す・子と【絶対・最優先】は数える（同じ優先 0 は古い順＝5日の #9 が先）
+  // 直す前の形（頭も数える）なら頭の2行が先に出ていた＝この試験が止める
+  assert.equal(abandonedLedger([head], NOW).length, 0);
+});
 t("持ち主ごとの数（12/23 の実物の形: 作業員A 49・作業員L 41）", () => {
   const rows = [...Array.from({ length: 3 }, (_, i) => row(i, "building", 5)), row(9, "building", 5, 1, "作業員L")];
   assert.equal(countByOwner(rows), "作業員A 3・作業員L 1");

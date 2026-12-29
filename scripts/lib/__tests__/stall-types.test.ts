@@ -178,4 +178,32 @@ t("直しの後の回で決める: 待ち・来ない・直った・効かなか
   assert.equal(latestFixNote(notes, "nothing"), null);
 });
 
+// 12/29 15:42 の流れの点検（赤 35/99）で「型なし 2」に出た2本（統括役 #1888・scratchpad/cif-1229-16.txt の理由の文）
+t("12/29 15:42 の本番の型なし 2本に型が付く（合流の後に回していない・要約が回っていない＝持ち主・changed-tests の NG＝main）", () => {
+  const NEW = [
+    { id: "changed_tests_main_head", why: "記録の後に main でコードと試験が 3 ファイル変わった（app/lib/__tests__/linkage-entry-order.test.ts・app/lib/linkage-map.ts・scripts/audit-flow-canon.ts）＝その後に回していない（--base=73fa50923 で回すと足りる）" },
+    { id: "owner_window_ahead", why: "窓（28日・30番から判定）: 主の日 2026-12-28 52番・reply_match_28d 70.2%（57番・2026-12-28）・竹内さんの新しい番が0のままなら主の日 2027-01-07 に 25番＝30番を切る（あと9日）｜替わりの全部の記録の物差し: 要約が古い（54時間前・線 48時間＝--summarize が回っていない）・学びに渡す名簿 外れ 2・前の版より悪くなった 0＝一度回した物差しが止まった・数えるだけで行が無い（窓が遠くても赤）" },
+  ];
+  assert.deepEqual(NEW.map((r) => stallTypeOf({ ...r, state: "bad" })), ["owner_stalled", "owner_stalled"]);
+  // 表が無ければ型なし（id の表には足さない＝理由の文で決める）
+  assert.equal(STALL_TYPE_BY_ID.changed_tests_main_head, undefined);
+  assert.equal(STALL_TYPE_BY_ID.owner_window_ahead, undefined);
+  // 記録の無い形も持ち主・NG と時間切れは main で落ちている試験
+  assert.equal(stallTypeOf({ id: "changed_tests_main_head", state: "bad", why: "main の頭 80480eb2 とその祖先に changed-tests の記録が無い（記録 12 行）＝合流の後に回していない" }), "owner_stalled");
+  assert.equal(stallTypeOf({ id: "changed_tests_main_head", state: "bad", why: "changed-tests の回の記録が無い（exam-cache/changed-tests/runs.jsonl）＝合流の後に回していない（または CHANGED_TESTS_RECORD=off）" }), "owner_stalled");
+  assert.equal(stallTypeOf({ id: "changed_tests_main_head", state: "bad", why: "main の頭の changed-tests で NG 2・時間切れ 0｜記録 80480eb2＝main の頭" }), "main_failing");
+  assert.equal(stallTypeOf({ id: "changed_tests_main_head", state: "bad", why: "main の頭の changed-tests で NG 0・時間切れ 1｜記録 80480eb2＝main の頭" }), "main_failing");
+  // 「まだ一度も回っていない」は今まで通り次の回待ち（上の wait_next_run が先に当たる）
+  assert.equal(stallTypeOf({ id: "owner_window_ahead", state: "bad", why: "替わりの全部の記録の物差し: 夜の回（#1835 ①）がまだ一度も回っていない（exam-cache/full-record-solve/summary.json が無い）" }), "wait_next_run");
+  // 言葉は1つずつでも当たる（同じ文に2つあるので、片方を消しても上の試験は通ってしまう＝1つずつ確かめる）
+  assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "替わりの全部の記録の物差し: 要約が古い（54時間前・線 48時間＝--summarize が回っていない）" }), "owner_stalled");
+  assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "学びに渡す名簿 外れ 2＝一度回した物差しが止まった" }), "owner_stalled");
+  // 「N時間回っていない」（数の入った形）は今の当て方のまま（「が回っていない」に当てない）
+  assert.equal(stallTypeOf({ id: "zzz", state: "bad", why: "毎朝の「確かな物だけ当てる」が 30時間回っていない（線 26時間）" }), "untyped");
+  // 12/26 20:05 の26本の型ごとの数は変わらない
+  const tally = stallTally(REDS_1226.map((r) => ({ ...r, state: "bad" })));
+  const count = Object.fromEntries(tally.map((x) => [x.type, x.ids.length]));
+  assert.deepEqual(count, { not_built: 8, below_line: 7, owner_stalled: 4, not_shipped: 2, not_on: 2, wait_next_run: 2, main_failing: 1 });
+});
+
 console.log(`stall-types ok ${ok}`);

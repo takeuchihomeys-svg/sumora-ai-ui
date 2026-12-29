@@ -16,10 +16,17 @@ export type ThreadLast = { task: string; status: string; at: string; actor: stri
 export type CronRun = { at: string; ok: boolean };
 export type CronState = "ok" | "stale" | "failing" | "few" | "retired";
 
-/** 投げ出しの候補: building・testing は3日、blocked は7日動いていない行（持ち主がいても・いなくても）。優先の小さい順・古い順 */
+/** 柱の頭の行（題が【絶対・柱N】で始まる）。段は決まりで building のまま（scripts/lib/next-work.ts の isPillarTitle と同じ形） */
+const PILLAR_HEAD_RE = /^【絶対・柱\d+】/;
+
+/** 投げ出しの候補: building・testing は3日、blocked は7日動いていない行（持ち主がいても・いなくても）。優先の小さい順・古い順。
+ *  2026-12-29 統括役（15:42 の流れの点検で柱7 の頭 #1782 が「投げ出しの候補」に出た）: 柱の頭の行は数えない。
+ *  頭の行は決まりで building のまま置く傘で、止まりは子の「今」で見る（must-do-pillars の stale_active・now_mismatch）。頭を数えると、
+ *  子が動いていても頭の updated_at が古いだけで赤になり、印を押し直すだけの偽の直しを呼ぶ */
 export function abandonedLedger(rows: ReadonlyArray<LedgerRow>, nowMs: number): LedgerRow[] {
   return rows
     .filter((r) => {
+      if (PILLAR_HEAD_RE.test(String(r.title ?? ""))) return false;
       const age = nowMs - Date.parse(r.updatedAt);
       if (r.stage === "building" || r.stage === "testing") return age > 3 * D;
       if (r.stage === "blocked") return age > 7 * D;

@@ -96,8 +96,12 @@ export const STALL_TYPE_RULES: ReadonlyArray<readonly [RegExp, StallType]> = [
   [/つないでいない|main に入っていない|push していない|出せていない|上限に.{0,20}当たった/, "not_shipped"],
   // 「切り替え ROUTE_PROGRESS_FULL_TURNS off（記録だけ」の形（スイッチの名前の後の off）も on にしていない（12/26 の full_record_turns）
   [/off のまま|on にしていない|作ったまま off|[A-Z][A-Z0-9_]{3,} off[（(]/, "not_on"],
-  [/受けたまま|投げ出し|動いていない|閉じていない|止まっている|書き手がどこからも流れない|直しが効かなかった|直した後の回が来ない/, "owner_stalled"],
-  [/main で落ちている/, "main_failing"],
+  // 2026-12-29 統括役（#1888・15:42 の流れの点検で「型なし 2」）: 「合流の後に回していない」（changed_tests_main_head の記録なし・記録の後に変わった）と
+  //   「--summarize が回っていない」「一度回した物差しが止まった」（owner_window_ahead の替わりの物差しの書き手）＝持ち主の手が止まっている。
+  //   「まだ一度も回っていない」は上の wait_next_run が先に当たる（今夜初めて回る＝次の回待ちのまま）
+  [/受けたまま|投げ出し|動いていない|閉じていない|止まっている|書き手がどこからも流れない|直しが効かなかった|直した後の回が来ない|回していない|が回っていない|一度回した物差しが止まった/, "owner_stalled"],
+  // 2026-12-29 統括役（#1888）: main の頭の changed-tests で NG・時間切れ＝main で落ちている試験（changed_tests_main_head は理由の文で2つに分ける）
+  [/main で落ちている|changed-tests で NG/, "main_failing"],
   // 「文の番が 30 に足りない」（数の後の「に足りない」＝数が線に届かない・12/27 09:38 の owner_window_ahead）
   [/線 ?[≧≦＞＜]|[＞>] ?線|% 以上|% ?超え|印なし|届かない|\d ?に足りない/, "below_line"],
 ];
