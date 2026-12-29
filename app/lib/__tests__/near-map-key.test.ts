@@ -3,7 +3,7 @@
 //   確かめる事（文言の有無でなく構造）:
 //     ① 段: 既定 off・記録だけ／使うの読み分け（use が強い）・名簿に3つとも既定 off
 //     ② 引き: 80件・線 0.3 の答えから取り出す文の側（線 0.2・頭 40件）は、今の 40件・線 0.2 の答えと同じ（乱数の答え 300通り）
-//     ③ 今の番の鍵: 駅は resolveRouteNode と同じ・細かい状態は表の作り（turn-backdata.burstBefore＋substateIdOf）と同じ（束の切れ目・12通・画像の行）
+//     ③ 今の番の鍵: 駅は resolveRouteNode と同じ・細かい状態は表の網（turn-backdata.burstBefore＋turn-substate-src.substateNetV2Of＝網 v2・12/30 から・env を見ない）と同じ（束の切れ目・12通・画像の行）
 //     ④ 点と並べ方: 重みは 0.05／0.1・null 同士は重みにしない・線 0.3（0.3 は入る・NaN は入らない）・上位 40・同点は近い順→鍵の順
 //     ⑤ 意見: 重み 0 で線 0.2 の内なら今の意見と同じ・重みで多数が替わる・手本の選び直し（同じ組だけ）・上位2つの形
 //     ⑥ 受け取り: off／時間切れ／記録だけは同じ物をそのまま返す（1字も変わらない）・使うは1行と読む側の1行と inBand を替える・列が読めない時と例外は今のまま・ログは数と id だけ
@@ -35,6 +35,7 @@ import { nearOpinion, nearOpinionDigest, nearOpinionLine, nearOpinionReadLine, N
 import { resolveRouteNode } from "../apply-route-map";
 import { STAGED_SWITCHES, runWithSwitchStage } from "../switch-stage";
 import { burstBefore, substateIdOf, type BdMsg } from "../../../scripts/lib/turn-backdata";
+import { substateNetV2Of } from "../../../scripts/lib/turn-substate-src";
 
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n}${info === undefined ? "" : ` → ${JSON.stringify(info).slice(0, 600)}`}`); } };
@@ -112,7 +113,22 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     t("頭がこちらの通なら束は空（表の作りも空）", nearMapBurstOf([{ sender: "staff", text: "x" }, { sender: "customer", text: "分割" }]).length === 0 && burstBefore([{ id: "a", sender: "customer", text: "分割", atMs: 1 }, { id: "b", sender: "staff", text: "x", atMs: 2 }], 2).length === 0);
     t("通が無い・null は空", nearMapBurstOf(null).length === 0 && nearMapBurstOf(undefined).length === 0 && nearMapBurstOf([]).length === 0);
     const q = nearMapQueryOf({ stage: null, searching: null, ledger: null, routeType: null, messages: newest });
-    t("細かい状態は表の作り（substateIdOf）と同じ", q.sub === substateIdOf(burstBefore(chrono, chrono.length)) && q.sub !== null, q);
+    t("細かい状態は表の網（substateNetV2Of＝網 v2）と同じ", q.sub === substateNetV2Of(burstBefore(chrono, chrono.length)) && q.sub !== null, q);
+    // 2026-12-30（#1890・統括役の決め）: 今の番の網は v2 固定（表の LLM の札が無い行の網と同じ）・env を見ない。v1 と v2 で札が割れる作り物の束で確かめる
+    {
+      const one = (text: string) => [{ sender: "customer", text }];
+      const condForm = "ご希望条件\nエリア：作り物の町\n家賃：7万円まで\n間取り：1K\n入居時期：3月\n保証会社：利用可";
+      const pet = "ペットは飼えますか（作り物）";
+      const qa = nearMapQueryOf({ messages: one(condForm) }), qb = nearMapQueryOf({ messages: one(pet) });
+      t("網 v1 と v2 で札が割れる束は v2 の札（表の網）・v1 の札ではない", qa.sub === substateNetV2Of([condForm]) && qa.sub === "hearing_many_conditions" && substateIdOf([condForm]) === "apply_screening_worry", { qa, v1: substateIdOf([condForm]) });
+      t("網 v1 では状態なし・v2 では状態ありの束も v2 の札", qb.sub === "proposing_detail_question" && qb.sub === substateNetV2Of([pet]) && substateIdOf([pet]) === null, { qb, v1: substateIdOf([pet]) });
+      const envWas = process.env.ROUTE_SUBSTATE_NET_V2;
+      try {
+        const subs: Array<string | null> = [];
+        for (const v of ["off", "on", undefined]) { if (v === undefined) delete process.env.ROUTE_SUBSTATE_NET_V2; else process.env.ROUTE_SUBSTATE_NET_V2 = v; subs.push(nearMapQueryOf({ messages: one(condForm) }).sub, nearMapQueryOf({ messages: one(pet) }).sub); }
+        t("env の ROUTE_SUBSTATE_NET_V2（off・on・無い）で今の番の札は変わらない（env を見ない）", JSON.stringify(subs) === JSON.stringify(["hearing_many_conditions", "proposing_detail_question", "hearing_many_conditions", "proposing_detail_question", "hearing_many_conditions", "proposing_detail_question"]), subs);
+      } finally { if (envWas === undefined) delete process.env.ROUTE_SUBSTATE_NET_V2; else process.env.ROUTE_SUBSTATE_NET_V2 = envWas; }
+    }
     t("段階が無い番は駅 null（重み 0）", q.node === null);
     const stages = [null, "first", "searching", "proposing", "viewing", "applying", "after_viewing"] as const;
     const reasons = [null, "pickup_promised", "watch_promised", "sent_after_focus"] as const;
@@ -284,6 +300,24 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       t("印: off・時間切れ・記録だけは印を付けない（渡した material_marks は1字も変わらない）",
         offTrace.mark === undefined && toTrace.mark === undefined && recTrace.mark === undefined && E(mmOff) === mmJson && E(mmTo) === mmJson && E(mmRec) === mmJson
         && E(nearMapMarksOf(offTrace)) === "{}" && E(nearMapMarksOf(toTrace)) === "{}" && E(nearMapMarksOf(recTrace)) === "{}", { offTrace, toTrace, recTrace, mmOff, mmTo, mmRec });
+      // 2026-12-30（#1890・網を v2 固定にした時の統括役の条件「off の時に材料と meta が1字も同じになることを試験で止めてください」）:
+      //   網の env（ROUTE_SUBSTATE_NET_V2 の off・on・無い）を替えても、off（map が無い）と記録だけの番は同じ物をそのまま返し、渡した material_marks も1字も変わらない
+      {
+        const envWas = process.env.ROUTE_SUBSTATE_NET_V2;
+        const bad: string[] = [];
+        try {
+          for (const v of ["off", "on", undefined]) {
+            if (v === undefined) delete process.env.ROUTE_SUBSTATE_NET_V2; else process.env.ROUTE_SUBSTATE_NET_V2 = v;
+            const mmA: Record<string, number> = { ...mm0 }, mmB: Record<string, number> = { ...mm0 };
+            const trA: NearMapTrace = { ...offTrace, read: undefined, mark: undefined }, trB: NearMapTrace = { ...recTrace, read: "元の読む側の1行", mark: undefined };
+            const gA = nearOpinionAtTake(offR, ctx, trA, { log: () => undefined, marks: mmA });
+            const gB = nearOpinionAtTake(recR, ctx, trB, { log: () => undefined, marks: mmB });
+            if (gA !== offR || E(gA) !== offJson || E(mmA) !== mmJson || trA.read !== undefined || trA.mark !== undefined) bad.push(`off:${v}`);
+            if (gB !== recR || E(gB) !== recJson || E(mmB) !== mmJson || trB.read !== "元の読む側の1行" || trB.mark !== undefined) bad.push(`record:${v}`);
+          }
+        } finally { if (envWas === undefined) delete process.env.ROUTE_SUBSTATE_NET_V2; else process.env.ROUTE_SUBSTATE_NET_V2 = envWas; }
+        t("網の env を替えても off と記録だけの番は同じ物・material_marks も trace も1字も変わらない", bad.length === 0, bad);
+      }
       const mmUse: Record<string, number> = { ...mm0 };
       nearOpinionAtTake({ ...useR }, ctx, { mapMode: "use" }, { log: () => undefined, marks: mmUse });
       t("印: 使う段で1行が替わった番は渡した materialMarks に near_map_key＝1（他の欄はそのまま）", E(mmUse) === E({ ...mm0, near_map_key: 1 }), mmUse);
