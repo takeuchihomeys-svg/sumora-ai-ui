@@ -93,6 +93,19 @@ it("2026-11-27 #821 ピッカーの書き換え digest.rp（物件確認した �
   expect(toFreshDigest({ action: "estimate_sheet", check_pattern: null, llm_raw: { action: "estimate_sheet", cpat: "available" } }, null).rp).toBe(undefined);
   expect(toFreshDigest({ action: "property_check_result", check_pattern: "available", llm_raw: { action: "property_check_result" } }, null).rp).toBe("-→available");
 });
+// 2026-12-29 作業員W1（#2064 F・記録だけ）: お客様の型 digest.ht（meta.human_type_label・30字まで・空や無い時は付けない）
+it("#2064 F お客様の型 digest.ht（記録だけ・30字まで・空や無い時は付けない）", () => {
+  const ht = (m: Record<string, unknown>) => (toFreshDigest(m, null) as Record<string, unknown>).ht;
+  expect(ht({ action: "estimate_sheet", human_type_label: "慎重に比べる型" })).toBe("慎重に比べる型");
+  expect(ht({ human_type_label: "  即決型  " })).toBe("即決型");
+  expect(ht({ human_type_label: "あ".repeat(30) })).toBe("あ".repeat(30));
+  expect(ht({ human_type_label: "あ".repeat(31) })).toBe(undefined);
+  expect(ht({ human_type_label: "   " })).toBe(undefined);
+  expect(ht({ human_type_label: null })).toBe(undefined);
+  expect(ht({ human_type_label: 3 })).toBe(undefined);
+  expect(ht({ action: "estimate_sheet" })).toBe(undefined);
+  expect("ht" in (toFreshDigest({ action: "estimate_sheet" }, null) as Record<string, unknown>)).toBe(false);
+});
 it("スイッチ: 既定 shadow・off・on", () => {
   expect(strategyStaleDeferMode({})).toBe("shadow");
   expect(strategyStaleDeferMode({ BRAIN_STRATEGY_STALE_DEFER: " ON " })).toBe("on");
