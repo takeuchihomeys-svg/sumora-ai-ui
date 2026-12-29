@@ -6,7 +6,8 @@
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
 //   scripts/grasp-hit-daily.ts [--days=14] [--write]
 //     既定は数えて <exam-cache>/grasp-hit/summary.json と <JST の日>.json に書くだけ（DB には書かない）。
-//     --write の時だけ quality_daily に grasp:substate（scope all・employee・takeuchi・day・metric・scope で上書き）を書く。
+//     --write の時だけ quality_daily に grasp:substate（scope all・employee・takeuchi・day・metric・scope で上書き）を書く（統括役 12/29 23時台の OK・朝の回は --write 付き）。
+//     書く前に scope の CHECK（quality_daily_scope_chk と同じ名簿 scripts/lib/quality-daily-scope.ts）と照らし、合わない時は投げる。
 //   夜だけ（JST 22〜9時・朝の鎖で回す）。読むのは窓の判断（id と digest->>ar だけ・14日で約600行）と見張りの番（decision_id と書き手だけ・約700行）。
 //   書き手は見張り line_watch_turns の verdict_detail.staff_writer（decision_id でつなぐ・つながらない判断は「見張りの外」）。
 import { createClient } from "@supabase/supabase-js";

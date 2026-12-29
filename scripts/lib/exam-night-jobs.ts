@@ -84,9 +84,11 @@ export const BACKDATA_DAILY_MORNING_STEP: { name: string; args: string[]; timeou
 export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "費用の記録の見張り（exam-cache/cost-watch/summary.json・朝の1行・#2037）", args: ["scripts/cost-record-watch.ts"], timeoutMin: 3 };
 /** 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)・統括役 12/29 22時台「判断書 digest.ar の substate が入る率を、駅ごとに朝の数え（#2081 の (a)）に足してください」）:
  *  AIX-META の朝の数え（scripts/grasp-hit-daily.ts・v1＝判断書の細かい状態が入る率と駅か分かれ道と合う率・駅ごと・書き手ごと）。<exam-cache>/grasp-hit/summary.json に1行。
- *  12/29 夜の下見: 14日の判断 584・入る 27.2%・合う 8.7%（従業員 23/238）。quality_daily の grasp:substate は統括役が数を見て OK の後に --write を足す（今は数えるだけ）。
- *  LLM 0・DB は窓の読み（判断の id と digest->>ar 約600行・見張りの番の decision_id と書き手 約700行）だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1） */
-export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・exam-cache/grasp-hit/summary.json・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts"], timeoutMin: 3 };
+ *  12/29 夜の下見: 14日の判断 584・入る 27.2%・合う 8.7%（従業員 23/238）。
+ *  quality_daily の grasp:substate（scope all・employee・takeuchi・1日1行の上書き）は統括役 12/29 23時台の OK「枝に --write を足してください（行を足すだけで DDL は無し・
+ *  scope の CHECK と照らす試験・本番で書き始めるのは束が入った後の朝の回から）」＝ --write 付き。書く前に quality-daily-scope.qualityDailyRowProblems で照らす。
+ *  LLM 0・DB は窓の読み（判断の id と digest->>ar 約600行・見張りの番の decision_id と書き手 約700行）と quality_daily の3行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1） */
+export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
   return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP];
