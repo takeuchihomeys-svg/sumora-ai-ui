@@ -4,14 +4,18 @@
 //   分かれ道「1回目が使えたか」の全部の枝（時間切れ・落ちた・JSON 崩れ・読みの欄が無い・地図の行が見つからない・層・申込以降・地図が空）が今の1回に合流／
 //   2回目の JSON 崩れは答えのまま返して取り直しの道へ／2回目が落ちたら投げる／読みの欄は1回目・決める欄は2回目／駅が食い違う番は両方を見せる／
 //   手の順は ENTRY_ORDER から読む（配列が崩れたら使わない）／brain-core は callBrain の式だけ（送る文の形を固定）
+// 2026-12-29 17時台 作業員W1（統括役の頼み 2つ）: ① 配列は entry-order.ts（ブレインの入口から linkage-map.ts に届かない・entry-order.ts は何も読まない・連携の地図は同じ物を出し直す）
+//   ② 判断の記録の1語 rfs（印|② の読みの駅|決まりの駅）は on の脚の全部の枝で flow_marks に書き、off は書かない・toFreshDigest が digest.rfs に写す
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   READ_FIRST_READ_MS, READ_SUB_FIELDS, READ_TOP_FIELDS, brainReadFirstCaller, decideTaskText, mergeReadFirst, parseBrainJsonObject, readFirstOn, readFirstStepsOf,
-  readStationOf, readTaskText, sumUsage, withoutRouteText, type ReadFirstRecord, type ReadFirstTurn,
+  readFirstDigestOf, readStationOf, readTaskText, sumUsage, withoutRouteText, type ReadFirstRecord, type ReadFirstTurn,
 } from "../brain-read-first";
-import { ENTRY_ORDER, ENTRY_INDICATORS, type EntryStep } from "../linkage-map";
+import { ENTRY_ORDER, ENTRY_INDICATORS, type EntryStep } from "../entry-order";
+import * as linkageMap from "../linkage-map";
+import { toFreshDigest } from "../brain-layers";
 import { ROUTE_NODES } from "../apply-route-map";
 
 let n = 0;
@@ -35,14 +39,15 @@ function rig(o: { on?: boolean; turn?: Partial<ReadFirstTurn>; replies?: Array<M
   const calls: Call[] = [];
   const recs: ReadFirstRecord[] = [];
   const marks: Record<string, number> = {};
+  const flow: Record<string, string | undefined> = {};
   const replies = [...(o.replies ?? [])];
   const base = o.content ?? (() => { const b = blocks(); return () => b; })();
-  const turn: ReadFirstTurn = { fresh: true, postApply: false, route: ROUTE, mask, ruleNode: "viewing_arrange", customerText: "作り文の問い", conversationId: "conv-test", marks, ...o.turn };
+  const turn: ReadFirstTurn = { fresh: true, postApply: false, route: ROUTE, mask, ruleNode: "viewing_arrange", customerText: "作り文の問い", conversationId: "conv-test", marks, flow, ...o.turn };
   const call = brainReadFirstCaller<B, Msg>({
     send: (content, headers) => { calls.push({ content, headers }); const r = replies.shift() ?? msg(JSON.stringify(DECIDE)); return r === "hang" ? new Promise<Msg>(() => {}) : r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
     content: base, headers: HEAD, turn: () => turn,
   }, { on: () => o.on ?? true, readMs: o.readMs ?? 50, log: (r) => recs.push({ ...r }), reads: async () => ({ stationExpect: null, mapTree: null }) });
-  return { call, calls, recs, marks, base };
+  return { call, calls, recs, marks, flow, base };
 }
 const textOf = (m: Msg) => m.content.find((c) => c.type === "text")?.text ?? "";
 
@@ -82,6 +87,7 @@ async function main() {
     assert.equal(r.calls[0].headers, HEAD, "既定の見出し");
     assert.equal(textOf(out), "{}");
     assert.deepEqual(r.marks, {}, "off は印を付けない");
+    assert.deepEqual(r.flow, {}, "off は判断の記録の1語も書かない（flow_marks・digest は今と同じ）");
     assert.equal(r.recs.length, 0);
     const h2 = { a: "b" };
     await r.call(h2);
@@ -115,6 +121,8 @@ async function main() {
     assert.deepEqual(out.usage, { input_tokens: 200, output_tokens: 50, cache_read_input_tokens: 140 });
     assert.equal(out.stop_reason, "end_turn");
     assert.equal(r.marks.read_first, 1);
+    assert.equal(r.flow.rfs, "1|viewing_arrange|viewing_arrange", "判断の記録の1語: 印|② の読みの駅|決まりの駅");
+    assert.deepEqual(Object.keys(r.flow), ["rfs"], "flow_marks に書くのは rfs だけ");
     assert.equal(r.recs.length, 1);
     assert.deepEqual({ ...r.recs[0], ms1: 0, ms2: 0 }, { tag: "brain:read-first", v: "rf1", conversationId: "conv-test", ran: true, why: null, ms1: 0, ms2: 0, station: "viewing_arrange", rule: "viewing_arrange", diff: false, alt: false });
     // 2回目以降の呼び出し（取り直し等）は今の1回の形
@@ -133,6 +141,7 @@ async function main() {
     assert.ok(t2.includes(`今どこ: ${ROUTE_NODES.interested.name}`));
     assert.ok(t2.includes(ROUTE_NODES.interested.next.label), "読みの駅の次の一手の候補（今の地図の行と同じ作り）");
     assert.equal(r.marks.read_first, 3);
+    assert.equal(r.flow.rfs, "3|interested|viewing_arrange", "読みの駅と決まりの駅を並べて残す");
     assert.equal(r.recs[0].diff, true); assert.equal(r.recs[0].alt, true); assert.equal(r.recs[0].station, "interested");
   });
 
@@ -155,6 +164,7 @@ async function main() {
       assert.equal(r.calls[r.calls.length - 1].headers, HEAD);
       assert.equal(textOf(out), '{"aix":null}', c.why);
       assert.equal(r.marks.read_first, 2, c.why);
+      assert.equal(r.flow.rfs, `2:${c.why}|-|viewing_arrange`, `${c.why}: 合流した番も訳と決まりの駅を残す`);
       assert.equal(r.recs[0].why, c.why);
       assert.equal(r.recs[0].ran, false);
     }
@@ -171,6 +181,7 @@ async function main() {
     assert.equal(out.usage.output_tokens, 17);
     assert.equal(r.marks.read_first, 2);
     assert.equal(r.recs[0].why, "decide_json");
+    assert.equal(r.flow.rfs, "2:decide_json|viewing_arrange|viewing_arrange", "2回目が崩れた番も読みの駅は残す");
     const retry = await r.call();
     assert.equal(r.calls.length, 3);
     assert.equal(r.calls[2].content, r.base());
@@ -219,6 +230,37 @@ async function main() {
     for (const m of s.marks) assert.ok(t.includes(m.label), m.id);
   });
 
+  await ok("判断の記録の1語 rfs: 形（印|読み|決まり・無い駅は -）と toFreshDigest が digest.rfs に写す（無い番は欄なし）", () => {
+    assert.equal(readFirstDigestOf(1, null, "pickup", "pickup"), "1|pickup|pickup");
+    assert.equal(readFirstDigestOf(3, null, "interested", "viewing_arrange"), "3|interested|viewing_arrange");
+    assert.equal(readFirstDigestOf(2, "layer", null, null), "2:layer|-|-");
+    assert.equal(readFirstDigestOf(2, null, null, ""), "2|-|-");
+    assert.equal(readFirstDigestOf(1, null, null, "pickup"), "1|-|pickup", "読みの駅が無い（null・駅の一覧の外）番は -");
+    assert.ok(readFirstDigestOf(2, "x".repeat(80), "a", "b").length <= 60, "60字まで");
+    const dg = toFreshDigest({ flow_marks: { rfs: "3|interested|viewing_arrange", sxt: "c|1" } }, null) as Record<string, unknown>;
+    assert.equal(dg.rfs, "3|interested|viewing_arrange");
+    assert.equal(dg.sxt, "c|1", "ほかの flow_marks の欄はそのまま");
+    assert.equal("rfs" in (toFreshDigest({ flow_marks: { sxt: "c|1" } }, null) as Record<string, unknown>), false, "rfs の無い番（off）は欄なし");
+    assert.equal("rfs" in (toFreshDigest({}, null) as Record<string, unknown>), false);
+  });
+
+  await ok("配列は entry-order.ts: 連携の地図は同じ物を出し直す・ブレインの入口から linkage-map.ts に届かない（型だけの取り込みも辿る線で）・entry-order.ts は何も読まない", async () => {
+    assert.equal(linkageMap.ENTRY_ORDER, ENTRY_ORDER, "連携の地図の ENTRY_ORDER は同じ物（今の読み手はそのまま）");
+    assert.equal(linkageMap.ENTRY_INDICATORS, ENTRY_INDICATORS);
+    assert.deepEqual(linkageMap.entryOrderProblems(ENTRY_ORDER), [], "連携の地図の点検は分けた配列でも通る");
+    const { reach, workingFiles, importSpecs, BRAIN_ENTRIES } = await import("../../../scripts/lib/exam-scope");
+    const files = workingFiles(join(__dirname, "..", "..", ".."));
+    const got = reach(BRAIN_ENTRIES, files);
+    assert.ok(got.has("app/lib/brain-read-first.ts") && got.has("app/lib/entry-order.ts"), "ブレインの道に入れ物と配列がある");
+    assert.equal(got.has("app/lib/linkage-map.ts"), false, "ブレインの入口から linkage-map.ts に届かない");
+    assert.deepEqual(importSpecs(files.get("app/lib/entry-order.ts") ?? "x"), [], "entry-order.ts は何も読まない（型だけの取り込みも無い）");
+    // 自己点検: 線は型だけの取り込みと出し直しも辿る＝型だけでも linkage-map を読むと届く（悪い入力を止める）
+    assert.deepEqual(importSpecs('import type { A } from "./x";\nexport type { B } from "./y";\nexport { C } from "./z";'), ["./x", "./y", "./z"]);
+    const bad = new Map(files);
+    bad.set("app/lib/entry-order.ts", `${files.get("app/lib/entry-order.ts")}\nimport type { StageId } from "./linkage-map";\n`);
+    assert.equal(reach(BRAIN_ENTRIES, bad).has("app/lib/linkage-map.ts"), true, "型だけの取り込みでも届く＝試験が止める");
+  });
+
   await ok("スイッチ BRAIN_READ_FIRST は既定 off・on で入る", () => {
     assert.equal(readFirstOn({}), false);
     assert.equal(readFirstOn({ BRAIN_READ_FIRST: "on" }), true);
@@ -233,7 +275,9 @@ async function main() {
     assert.ok(body.includes("send: (content: typeof userContent, headers: Record<string, string>) => client.messages.create({\n        ...brainRequestBase(sys),\n        max_tokens: 4000,\n        messages: [{ role: \"user\", content }],\n      }, { headers }),"));
     assert.ok(body.includes("content: () => userContent,"));
     assert.ok(body.includes("headers: brainHeaders,"));
-    assert.ok(/turn: \(\) => \(\{ fresh: isFreshLayer, postApply: isPostApplyStatus\(convStatus\), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc\?\.node \?\? null,[^\n]*marks: materialMarks \}\),/.test(body));
+    assert.ok(/turn: \(\) => \(\{ fresh: isFreshLayer, postApply: isPostApplyStatus\(convStatus\), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc\?\.node \?\? null,[^\n]*marks: materialMarks, flow: flowMarks \}\),/.test(body));
+    assert.ok(src.includes("...(Object.keys(flowMarks).length ? { flow_marks: flowMarks } : {}),"), "flowMarks は meta.flow_marks に入る（digest.rfs の元）");
+    assert.ok(/^  const flowMarks: \{[^\n]*\} = \{\};/m.test(src), "flowMarks は大きな関数の頭の入れ物（同じ物を渡す）");
     assert.ok(!src.includes("const callBrain = (headers: Record<string, string> = brainHeaders) =>"), "前の式は残さない");
     assert.equal(src.split("brainReadFirstCaller(").length - 1, 1, "呼ぶのは1か所");
   });

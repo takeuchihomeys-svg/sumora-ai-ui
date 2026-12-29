@@ -9,14 +9,17 @@
 //      2回目以降の呼び出し（JSON の取り直し・速い道の戻り・じっくりの道・方向が空の取り直し）は今の1回の形（1番で増えるのは最大1回）。
 //      2回目の JSON 崩れは答えをそのまま返す＝brain-core の今の取り直しの道（今の1回の形）に合流。2回目が落ちた時は今の1回が落ちた時と同じ（投げる）。
 //      時計: 1回目は READ_FIRST_READ_MS で打ち切り＋2回目（今の1回と同じ長さ）＝最悪でも T3（90秒）の内。
-//   ③ 入れ物: 手の順は ENTRY_ORDER（linkage-map.ts）から読む（② の手＝stage "read"・③〜⑤＝ENTRY_INDICATORS・一手＝id "act"）。順をここに別に書かない。
+//   ③ 入れ物: 手の順は ENTRY_ORDER（entry-order.ts・連携の地図の全部 linkage-map.ts は読まない）から読む（② の手＝stage "read"・③〜⑤＝ENTRY_INDICATORS・一手＝id "act"）。順をここに別に書かない。
 //      ③〜⑤ の数＝今の地図の行（決まりの駅で引いた物）を1回目から外して2回目の頭へ移す。② の読みの駅が決まりの駅と違う番は両方を見せる
 //      （ENTRY_ORDER ③「食い違えば両方を見せる」）。その時は ② の読みの駅でも今の地図の行の作り（buildApplyRouteBrainText＋withRouteMapExtras）で引く
 //      （駅の想定・木はそのスイッチが on の段だけ・門は今の門のまま）。① 入口の答えと ⑥ 確かめの順の行は今の材料のまま（1回目にも見える）。
 //      off は今と1字も同じ送る文（send(content(), headers) をそのまま呼ぶ・試験で止める）。
 //   ④ 言い直し: ブレインがまず今の番を読み（地図と木はまだ見ない）、その読みの駅で地図・木・ゴールの数を引いて、もう一度ブレインに渡し、一手を決める。
 //   印（material_marks.read_first）: 1＝2回で決めた（駅は決まりと同じ）・3＝2回で決めた（駅が食い違い両方を見せた）・2＝今の1回に合流した。記録の行は brain:read-first。
-import { ENTRY_ORDER, ENTRY_INDICATORS, type EntryStep, type EntryStepId } from "./linkage-map";
+//   2026-12-29 17時台 作業員W1（統括役の頼み「② の読みの駅を、判断の記録（digest）に残してください。置き場は JSON の中の欄…on の脚だけ書き、off は今と同じ」・#2077 の元）:
+//     判断の記録の1語 rfs＝「印|② の読みの駅|決まりの駅」（readFirstDigestOf）を flow_marks に書く（brain-core の flowMarks＝meta.flow_marks → brain-layers.toFreshDigest が digest.rfs に写す）。
+//     on の脚の全部の枝（2回で決めた・今の1回に合流した）が finish を通って書く。off は turn() も呼ばない＝flow_marks・digest は今と1字も同じ。
+import { ENTRY_ORDER, ENTRY_INDICATORS, type EntryStep, type EntryStepId } from "./entry-order"; // 2026-12-29 作業員W1（#2064・統括役の頼み）: 配列だけの部品（ブレインの道から連携の地図の全部に届かない）
 import { ROUTE_NODES, buildApplyRouteBrainText, routeArmOf, routeTimedArmsOf, type ApplyRouteLocation, type RouteNodeId } from "./apply-route-map";
 import { withRouteMapExtras } from "./route-map-extras";
 import { escapeControlCharsInStrings } from "./checkpoint-format";
@@ -132,6 +135,14 @@ export function mergeReadFirst(read: Record<string, unknown>, decide: Record<str
   return out;
 }
 
+/**
+ * 判断の記録（digest.rfs）の1語: 「印|② の読みの駅|決まりの駅」。印は 1・3（2回で決めた）／2:<訳>（今の1回に合流・訳は記録の行の why と同じ）。駅が無い時は -。
+ *   例 1|viewing_arrange|viewing_arrange・3|interested|viewing_arrange・2:read_timeout|-|pickup。夜の対と朝の数（#2077）が digest->>rfs で数える
+ */
+export function readFirstDigestOf(mark: 1 | 2 | 3, why: string | null, read: string | null, rule: string | null): string {
+  return `${mark === 2 && why ? `2:${why}` : mark}|${read || "-"}|${rule || "-"}`.slice(0, 60);
+}
+
 /** ② の読みの駅（地図の駅の id だけ・ほかは null） */
 export function readStationOf(read: Record<string, unknown> | null): RouteNodeId | null {
   const v = read?.[READ_STATION_FIELD];
@@ -180,6 +191,8 @@ export type ReadFirstTurn = {
   conversationId: string | null;
   /** material_marks（印を書くだけ） */
   marks: Record<string, number>;
+  /** flow_marks（判断の記録 digest.rfs の元・書くだけ・brain-core の flowMarks） */
+  flow: Record<string, string | undefined>;
 };
 type Usage = Record<string, unknown>;
 export type BrainMessageLike = { content: ReadonlyArray<{ type: string }>; usage: unknown; stop_reason?: unknown };
@@ -227,8 +240,14 @@ export function brainReadFirstCaller<B extends Block, M extends BrainMessageLike
     if (!(deps.on ? deps.on() : readFirstOn(deps.env ?? procEnv()))) return single(headers);
     const t = o.turn();
     const rec: ReadFirstRecord = { tag: "brain:read-first", v: READ_FIRST_VERSION, conversationId: t.conversationId, ran: false, why: null, ms1: null, ms2: null, station: null, rule: t.ruleNode, diff: false, alt: false };
-    const done = (why: string | null) => { rec.why = why; (deps.log ?? ((r) => console.log(JSON.stringify(r))))(rec); };
-    const merge = (why: string) => { t.marks.read_first = 2; done(why); return single(headers); };
+    /** on の脚の終わり（全部の枝がここを通る）: 印・判断の記録の1語（flow_marks.rfs）・記録の行 */
+    const finish = (mark: 1 | 2 | 3, why: string | null) => {
+      t.marks.read_first = mark;
+      t.flow.rfs = readFirstDigestOf(mark, why, rec.station, rec.rule);
+      rec.why = why;
+      (deps.log ?? ((r) => console.log(JSON.stringify(r))))(rec);
+    };
+    const merge = (why: string) => { finish(2, why); return single(headers); };
     const steps = readFirstStepsOf();
     if (!t.fresh) return merge("layer");
     if (t.postApply) return merge("post_apply");
@@ -260,10 +279,9 @@ export function brainReadFirstCaller<B extends Block, M extends BrainMessageLike
     rec.ms2 = now() - t1;
     const usage = sumUsage(r1.usage, r2.usage);
     const decide = parseBrainJsonObject(textOf(r2));
-    if (!decide) { t.marks.read_first = 2; done("decide_json"); return { ...r2, usage } as unknown as M; }
+    if (!decide) { finish(2, "decide_json"); return { ...r2, usage } as unknown as M; }
     rec.ran = true;
-    t.marks.read_first = alt ? 3 : 1;
-    done(null);
+    finish(alt ? 3 : 1, null);
     return { ...r2, content: [{ type: "text", text: JSON.stringify(mergeReadFirst(read, decide)), citations: null }], usage } as unknown as M;
   };
 }
