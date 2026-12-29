@@ -318,17 +318,86 @@ export function ragWatchKnOf(layer: string | null | undefined, n: number | null 
 /** 見張りで読んだ本番の引き方の組の名（出力と detail の鍵） */
 export const ragWatchBucketOf = (w: RagWatchKn | null): string => (w ? `${w.layer}-${w.filterOn ? "on" : "off"}` : "unknown");
 
+/** 段階の絞りで落ちた正解の1位（id・竹内さんの文への近さ・行の段） */
+export type RagKnDropped = { id: string; sim: number; state: string | null };
 /** ナレッジの本番の並びと正解の候補（BRAIN_RAG_STATE_FILTER）: on＝引いた行から段階の違う行を落とす（brain-core と同じ filterKnowledgeByState）・
- *  正解の候補も本番が出せる行だけ（落ちた行は正解にしない＝竹内さんの文に一番近い行が落ちた番を oracleFiltered に数える）。off＝引いた並びのまま */
+ *  正解の候補も本番が出せる行だけ（落ちた行は正解にしない＝竹内さんの文に一番近い行が落ちた番を oracleFiltered に数える）。off＝引いた並びのまま。
+ *  convId を渡すと、落ちたかを見る正解の1位を漏れの守りの後の行から選ぶ（同じ会話の行が1位の番は、守りで外れる行なので「絞りで落ちた」に数えない・12/29 W1）。
+ *  dropped＝絞りで落ちた正解の1位（落ちていない時は null） */
 export function ragKnowledgeListsOf(o: {
   prodRows: ReadonlyArray<RagRow & { conversation_state?: string | null }>; goldRows: ReadonlyArray<RagRow & { conversation_state?: string | null }>; convStatus: string | null; filterOn: boolean;
-}): { prod: RagRow[]; gold: RagRow[]; oracleFiltered: boolean } {
+  convId?: string | null;
+}): { prod: RagRow[]; gold: RagRow[]; oracleFiltered: boolean; dropped: RagKnDropped | null } {
   const strip = (rows: ReadonlyArray<RagRow>): RagRow[] => rows.map((r) => ({ id: r.id, sim: r.sim, conv: r.conv ?? null, atMs: r.atMs ?? null }));
-  if (!o.filterOn) return { prod: strip(o.prodRows), gold: strip(o.goldRows), oracleFiltered: false };
+  if (!o.filterOn) return { prod: strip(o.prodRows), gold: strip(o.goldRows), oracleFiltered: false, dropped: null };
   const prod = filterKnowledgeByState(o.prodRows, o.convStatus, o.prodRows.length);
   const gold = filterKnowledgeByState(o.goldRows, o.convStatus, o.goldRows.length);
-  const top = o.goldRows.filter((r) => Number.isFinite(r.sim)).slice().sort((a, b) => b.sim - a.sim)[0];
-  return { prod: strip(prod), gold: strip(gold), oracleFiltered: !!top && !gold.some((r) => r.id === top.id) };
+  const pool = o.convId ? ragLeakFree(o.goldRows, o.convId) : o.goldRows;
+  const top = pool.filter((r) => Number.isFinite(r.sim)).slice().sort((a, b) => b.sim - a.sim)[0];
+  const filtered = !!top && !gold.some((r) => r.id === top.id);
+  return { prod: strip(prod), gold: strip(gold), oracleFiltered: filtered, dropped: filtered && top ? { id: top.id, sim: top.sim, state: top.conversation_state ?? null } : null };
+}
+
+// ─── 段階の絞りで落ちた正解の分け（2026-12-29 W1・統括役 12/29 9時台「どの段の絞りで落ちたかを段ごとの数で／落ちた番のうち、竹内さんの次の一手に効くナレッジだった数も」）───
+//   柱2 の直しの候補を選ぶための分け（読むだけ・quality_daily の value は変えない）。私の読み（効くの意味）:
+//     reach＝絞りが無ければ本番の上位 k に入っていた（漏れの守りの後の本番の並び）＝問いでは届いていて、絞りだけが止めた
+//     moved＝竹内さんの一手の後（送信より後の最初のお客様の番の見張りの conv_status）に、会話が落ちた行の段へ進んだ＝次の一手の段の知識だった
+//     close＝竹内さんの文への近さが RAG_DROP_CLOSE_LINE 以上（本番が材料に入れる近さの線と同じ数）
+//   直しの候補＝reach かつ（moved が「その行の段へ」か close）。今の段は近い番の表の stage（＝見張りの conv_status・源の試験で止める）か、無い番は本番の守りで読んだ段（known=false）。
+export const RAG_DROP_CLOSE_LINE = 0.55;
+export type RagDropMoved = "その行の段へ" | "そのまま" | "別の段へ" | "分からない";
+export type RagFilterDrop = { now: string; known: boolean; row: string; reach: boolean; moved: RagDropMoved; close: boolean; sim: number; move: string };
+/** 送信より後の最初のお客様の番の段（見張りの行は customer_turn_at の昇順）。後の番が無い＝undefined・段が空＝null */
+export function ragNextStatusOf(watch: ReadonlyArray<{ atMs: number; status: string | null }>, sendAtMs: number): string | null | undefined {
+  const nx = watch.find((w) => w.atMs > sendAtMs);
+  return nx ? (nx.status ?? "").trim() || null : undefined;
+}
+/** 1番の分け（落ちた正解の1位ごと） */
+export function ragFilterDropOf(o: {
+  now: string | null; known: boolean; dropped: RagKnDropped; prodUnfiltered: ReadonlyArray<{ id: string; conv?: string | null }>; convId: string; k: number;
+  nextStatus: string | null | undefined; actKind: string | null; aixType: string | null;
+}): RagFilterDrop {
+  const now = (o.now ?? "").trim() || "（段なし）";
+  const row = (o.dropped.state ?? "").trim() || "（段なし）";
+  const idx = ragLeakFree(o.prodUnfiltered, o.convId).findIndex((r) => r.id === o.dropped.id);
+  const next = (o.nextStatus ?? "").trim();
+  const moved: RagDropMoved = !next ? "分からない" : next === row ? "その行の段へ" : next === now ? "そのまま" : "別の段へ";
+  const move = o.actKind === "aix" || o.actKind === "both" ? `AIX:${(o.aixType ?? "").trim() || "?"}` : "返信";
+  return { now, known: o.known, row, reach: idx >= 0 && idx < o.k, moved, close: Number.isFinite(o.dropped.sim) && o.dropped.sim >= RAG_DROP_CLOSE_LINE, sim: o.dropped.sim, move };
+}
+export type RagFilterDropSplit = {
+  n: number; known: number; assumed: number; byPair: Record<string, number>; reach: number; moved: Record<RagDropMoved, number>;
+  close: number; simP50: number | null; byMove: Record<string, number>; fixable: number; fixByPair: Record<string, number>;
+};
+export function ragFilterDropSplitOf(drops: ReadonlyArray<RagFilterDrop>): RagFilterDropSplit {
+  const s: RagFilterDropSplit = { n: 0, known: 0, assumed: 0, byPair: {}, reach: 0, moved: { "その行の段へ": 0, "そのまま": 0, "別の段へ": 0, "分からない": 0 }, close: 0, simP50: null, byMove: {}, fixable: 0, fixByPair: {} };
+  const inc = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+  for (const d of drops) {
+    s.n++;
+    if (d.known) s.known++; else s.assumed++;
+    const pair = `${d.now}→${d.row}`;
+    inc(s.byPair, pair);
+    if (d.reach) s.reach++;
+    s.moved[d.moved]++;
+    if (d.close) s.close++;
+    inc(s.byMove, d.move);
+    if (d.reach && (d.moved === "その行の段へ" || d.close)) { s.fixable++; inc(s.fixByPair, pair); }
+  }
+  s.simP50 = ragMedian(drops.map((d) => d.sim));
+  return s;
+}
+/** 出力の行（組は多い順・top 組まで・残りは「ほか」） */
+export function ragFilterDropLines(s: RagFilterDropSplit, k: number, top = 8): string[] {
+  if (!s.n) return ["  正解が絞りで落ちた番の分け: なし"];
+  const fmt = (o: Record<string, number>) => {
+    const e = Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return e.slice(0, top).map(([x, v]) => `${x} ${v}`).join("・") + (e.length > top ? `・ほか ${e.length - top}組 ${e.slice(top).reduce((t, [, v]) => t + v, 0)}` : "");
+  };
+  return [
+    `  正解が絞りで落ちた番 ${s.n}（今の段が表にある ${s.known}・本番の守りで読んだ ${s.assumed}）の段ごと（今の段→落ちた行の段）: ${fmt(s.byPair)}`,
+    `    効き: 絞りが無ければ本番の上位${k}に入った ${s.reach}／一手の後 その行の段へ ${s.moved["その行の段へ"]}・そのまま ${s.moved["そのまま"]}・別の段へ ${s.moved["別の段へ"]}・分からない ${s.moved["分からない"]}／竹内さんの文への近さ ${RAG_DROP_CLOSE_LINE} 以上 ${s.close}（中央 ${s.simP50 ?? "-"}）`,
+    `    竹内さんの一手: ${fmt(s.byMove)}／直しの候補（上位${k}に入り、その行の段へ進んだか近さが線以上）${s.fixable}${s.fixable ? `: ${fmt(s.fixByPair)}` : ""}`,
+  ];
 }
 
 // ─── まとめ（㋐ 同じ期間の中で比べる・組ごとの日付の幅） ─────────────────────────────

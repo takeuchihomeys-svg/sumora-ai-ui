@@ -7,6 +7,7 @@ import {
   RAG_NAMES, RAG_QUALITY_SPECS, RAG_QUALITY_SCOPE, aixExamplesQueryOf, brainKnowledgeQueryOf, customerTurnOfDesc, lastStaffTextOfDesc, ragAggLine, ragAggOf,
   ragCallsHourOf, ragFallLinesOf, ragGoldTextOf, ragLeakFree, ragMedian, ragMetaSplitOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf, ragTurnScoreOf, ragUndecided,
   writerExamplesQueryOf, ragKnowledgeListsOf, ragAtTimeOf, ragMirrorOverlapOf, ragWatchKnOf, ragWatchBucketOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
+  ragFilterDropOf, ragFilterDropSplitOf, ragFilterDropLines, ragNextStatusOf, RAG_DROP_CLOSE_LINE,
   type RagConvMsg, type RagDecision, type RagItem, type RagMsg, type RagTurnScore,
 } from "../rag-quality";
 import { STATE_SEARCH_ALIASES } from "../../../app/lib/line-reply-prompts";
@@ -186,6 +187,50 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   const sOff = ragTurnScoreOf({ prod: off.prod, gold: off.gold, convId: "c", k: 1, line: null, leak: "none" });
   ok(off.prod.length === 4 && !off.oracleFiltered && sOff.state === "decided" && sOff.hit && sOff.rank === 1, "off は引いた並びのまま（正解 k1 が1位）");
   ok(ragKnowledgeListsOf({ prodRows, goldRows, convStatus: null, filterOn: true }).prod.length === 4, "段階が分からない時は落とさない");
+  ok(on.dropped?.id === "k1" && on.dropped.state === "viewing" && on.dropped.sim === 0.95 && off.dropped === null, "落ちた正解の1位（id・近さ・段）・off は null");
+}
+// ⑭ 段階の絞りで落ちた正解の分け（12/29 統括役「どの段の絞りで落ちたかを段ごとの数で／竹内さんの次の一手に効くナレッジだった数も」）
+{
+  // 落ちたかは漏れの守りの後の正解の1位で見る（同じ会話の行が1位の番は、守りで外れる行なので数えない）
+  const prodRows = [{ id: "a", sim: 0.8, conv: "c-self", conversation_state: "viewing" }, { id: "b", sim: 0.7, conv: "c-o", conversation_state: "proposing" }];
+  const goldRows = [{ id: "a", sim: 0.95, conv: "c-self", conversation_state: "viewing" }, { id: "b", sim: 0.9, conv: "c-o", conversation_state: "proposing" }];
+  const noConv = ragKnowledgeListsOf({ prodRows, goldRows, convStatus: "proposing", filterOn: true });
+  ok(noConv.oracleFiltered && noConv.dropped?.id === "a", "convId なしは今まで通り（全部の行の1位 a が落ちた）");
+  const withConv = ragKnowledgeListsOf({ prodRows, goldRows, convStatus: "proposing", filterOn: true, convId: "c-self" });
+  ok(!withConv.oracleFiltered && withConv.dropped === null, "同じ会話の行（a）が1位の番は絞りで落ちたに数えない（守りの後の1位 b は残る）");
+  const g2 = [{ id: "a", sim: 0.95, conv: "c-self", conversation_state: "viewing" }, { id: "v", sim: 0.9, conv: "c-o", conversation_state: "viewing" }, { id: "b", sim: 0.5, conv: "c-o", conversation_state: "proposing" }];
+  const d2 = ragKnowledgeListsOf({ prodRows, goldRows: g2, convStatus: "proposing", filterOn: true, convId: "c-self" });
+  ok(d2.oracleFiltered && d2.dropped?.id === "v" && d2.dropped.state === "viewing" && d2.dropped.sim === 0.9, "守りの後の1位（v viewing）が落ちた＝dropped に id・近さ・段");
+  ok(ragKnowledgeListsOf({ prodRows, goldRows: g2, convStatus: "proposing", filterOn: false, convId: "c-self" }).dropped === null, "off は落とさない");
+  // 次の番の段（送信より後の最初のお客様の番の見張りの conv_status）
+  const watch = [{ atMs: 100, status: "proposing" }, { atMs: 300, status: "viewing" }, { atMs: 500, status: " " }];
+  ok(ragNextStatusOf(watch, 50) === "proposing" && ragNextStatusOf(watch, 200) === "viewing" && ragNextStatusOf(watch, 300) === null && ragNextStatusOf(watch, 600) === undefined,
+    "送信より後の最初の番の段（同じ時刻は後に入れない・空は null・後の番が無い時は undefined）");
+  // 1番の分け
+  const prodU = [{ id: "x", conv: "c-o" }, { id: "self", conv: "c-self" }, { id: "v", conv: "c-o" }];
+  const base = { now: "proposing", known: true, prodUnfiltered: prodU, convId: "c-self", k: 2, actKind: "aix", aixType: "viewing_schedule" };
+  const f1 = ragFilterDropOf({ ...base, dropped: { id: "v", sim: 0.6, state: "viewing" }, nextStatus: "viewing" });
+  ok(f1.reach && f1.moved === "その行の段へ" && f1.close && f1.move === "AIX:viewing_schedule" && f1.now === "proposing" && f1.row === "viewing",
+    "同じ会話の行を外した本番の並びで2番目＝上位2に入る・次の番が viewing＝その行の段へ・近さ 0.6 は線以上");
+  const f2 = ragFilterDropOf({ ...base, k: 1, dropped: { id: "v", sim: 0.4, state: "viewing" }, nextStatus: "proposing", actKind: "reply", aixType: null });
+  ok(!f2.reach && f2.moved === "そのまま" && !f2.close && f2.move === "返信", "上位1の外・段はそのまま・近さは線の下・返信");
+  const f3 = ragFilterDropOf({ ...base, dropped: { id: "zz", sim: 0.7, state: "viewing" }, nextStatus: "applying" });
+  ok(!f3.reach && f3.moved === "別の段へ", "本番の並びに無い行は届かない・別の段へ");
+  const f4 = ragFilterDropOf({ ...base, now: null, known: false, dropped: { id: "x", sim: 0.5, state: "hearing" }, nextStatus: undefined });
+  ok(f4.reach && f4.moved === "分からない" && f4.now === "（段なし）" && !f4.known && !f4.close, "後の番が無い＝分からない・今の段が空・近さ 0.5 は線の下");
+  ok(RAG_DROP_CLOSE_LINE === 0.55, "近さの線は本番が材料に入れる線と同じ 0.55");
+  // まとめと出力の行
+  const sp = ragFilterDropSplitOf([f1, f2, f3, f4]);
+  ok(sp.n === 4 && sp.known === 3 && sp.assumed === 1 && sp.byPair["proposing→viewing"] === 3 && sp.byPair["（段なし）→hearing"] === 1, "組ごとの数（今の段→落ちた行の段）");
+  ok(sp.reach === 2 && sp.moved["その行の段へ"] === 1 && sp.moved["そのまま"] === 1 && sp.moved["別の段へ"] === 1 && sp.moved["分からない"] === 1 && sp.close === 2, "効きの数");
+  ok(sp.fixable === 1 && sp.fixByPair["proposing→viewing"] === 1 && sp.byMove["AIX:viewing_schedule"] === 3 && sp.byMove["返信"] === 1,
+    "直しの候補＝上位に入り、その行の段へ進んだか近さが線以上（f4 は上位に入るが近さ 0.5・分からない＝候補でない）");
+  ok(sp.simP50 === 0.55, "近さの中央（0.4・0.5・0.6・0.7 → 0.55）");
+  const ls = ragFilterDropLines(sp, 12);
+  ok(ls.length === 3 && ls[0].includes("proposing→viewing 3・（段なし）→hearing 1") && ls[1].includes("上位12に入った 2") && ls[2].includes("直しの候補") && ls[2].includes("proposing→viewing 1"), "出力の行");
+  ok(ragFilterDropLines(ragFilterDropSplitOf([]), 12)[0].includes("なし"), "落ちた番が無い時");
+  const many = ragFilterDropSplitOf(Array.from({ length: 10 }, (_, i) => ({ ...f1, now: `s${i}` })));
+  ok(ragFilterDropLines(many, 12, 8)[0].includes("ほか 2組 2"), "組が多い時は top 組まで・残りはほか");
 }
 // ⑬ その時にあった行だけ・本番の写しの当たり
 {
@@ -307,6 +352,8 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   has("app/lib/line-watch-materials.ts", 'return { source: "brain", key: "blocks", summary: { mode: short(o.mode, 30), layer: short(o.layer, 20),', "見張りに層が残る（materials.brain.blocks.layer）");
   has("app/lib/line-watch-materials.ts", 'return { source: "brain", key: "rag", summary: { knowledge: queryStat(o.knowledge),', "見張りにナレッジの行の数が残る（materials.brain.rag.knowledge）");
   has("app/lib/line-watch-materials.ts", 'if (typeof o.n === "number") st.n = o.n;', "行の数の n");
+  // 段階の絞りで落ちた正解の分け: 今の段（近い番の表の stage）と次の番の段（見張りの conv_status）は同じ言葉
+  has("app/lib/conductor-turn-vectors-server.ts", "stage: wt?.conv_status ?? null,", "近い番の表の段は見張りの conv_status");
   // TPO の入力（brain-core）
   has(BC, "prevIntent: opts?.prevMeta?.customer_intent ?? null, prevAction: opts?.prevMeta?.action ?? null,", "TPO の前の意図・一手");
   // RPC の名と正解の種類
