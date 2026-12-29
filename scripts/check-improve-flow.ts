@@ -87,7 +87,8 @@ import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { openaiByNightOf } from "./lib/exam-cost-daily"; // 12/26 統括役（a92080dd）: 試験の OpenAI の余りを晩の上限と別に数える
 import { altUsageUsd } from "../app/lib/llm-price"; // 同上（audit-exam-cost-daily と同じ額の出し方）
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
-import { brainClockMetrics, type ClockMeterRow } from "../app/lib/brain-clocks"; // 2026-12-26 作業員W2（#1834・KB 194847ce）: ブレインの道の時計の物差しの名
+import { brainClockMetrics, brainClockGates, type ClockMeterRow } from "../app/lib/brain-clocks"; // 2026-12-26 作業員W2（#1834・KB 194847ce）: ブレインの道の時計の物差しの名（12/29 W1 #1964 ①: gate の名）
+import { brainClockGateLive } from "./lib/brain-clock-gates"; // 2026-12-29 作業員W1（#1964 ①）: 物差しの gate のスイッチの本番の段（段の表＋名簿の既定）
 
 const H = 3_600_000, D = 24 * H;
 const RUNNER_LOCKS = ["run.lock", "run-remote-1.lock", "run-remote-2.lock"] as const;
@@ -859,7 +860,9 @@ export async function brainClockFacts(sb: SupabaseClient, nowMs: number): Promis
   const { data, error } = await fetchAllRowsResult<ClockMeterRow>((a, b) => sb.from("quality_daily").select("day, metric, value, n").in("metric", metrics).eq("scope", "all").gte("day", from).order("day", { ascending: false }).order("id").range(a, b), { label: "flow brain clocks" });
   if (error) return null;
   const rows = ((data ?? []) as ClockMeterRow[]).map((r) => ({ day: String(r.day), metric: String(r.metric), value: r.value == null ? null : Number(r.value), n: r.n == null ? null : Number(r.n) }));
-  return { today, rows };
+  // 2026-12-29 作業員W1（#1964 ①）: スイッチが本番で効いている時だけ行が出る物差しの段（段の表の gate の行だけ1回・読めなければ無し＝段が分からない）
+  const gateLive = await brainClockGateLive(sb, brainClockGates(), switchStageSource()).catch(() => null);
+  return gateLive ? { today, rows, gateLive } : { today, rows };
 }
 
 /** 2026-12-26 作業員W2（#1835 ③・KB 2c377b1d）: 竹内さんとの一致の窓の見込みの元（quality_daily の reply_match と reply_match_28d・scope takeuchi・JST の今日から窓＋3日・1回の読み・数十行）と

@@ -44,7 +44,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検（朝の鎖）を足して12本（W2 1）・書く最初の晩のある物は 12/27 の4本と 12/28 の1本
   // 2026-12-28 作業員W2（#2002 (a)）: 地図の木の追客の枝（晩の鎖）を足して13本（W2 2）・書く最初の晩のある物に 12/29 の1本
   // 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張り（晩の鎖）を足して14本（W1 5）・書く最初の晩のある物に 12/30 の1本
-  ok("①: 名簿は14本（F 1・D 5・W1 5・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張り", NIGHT_JOBS.length === 14 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30");
+  // 2026-12-29 作業員W1（#1964 ②）: 駅の想定の表（晩の鎖）を足して15本（W1 6）・書く最初の晩のある物に 12/28 の1本
+  ok("①: 名簿は15本（F 1・D 5・W1 6・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表", NIGHT_JOBS.length === 15 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 6 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -80,9 +81,12 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   ok("①b: 書く最初の晩より前（12/26）は地図の表を数えない（昨夜の書き 7/7）", before.line.includes("昨夜の書き 7/7") && !before.items.some((x) => x.kind === "job"), before.line);
   // 2026-12-28 作業員W2（#1960）: バックデータの毎朝の点検は 12/28 の晩から見る＝12/27 の晩（上の 11/11）は数えない。12/28 の晩は朝（12/29）の行で書き
   const now28 = at("2026-12-29T08:30:00"); // 昨夜＝2026-12-28
-  const base28 = [...jobs("2026-12-28"), q("2026-12-28", "map_axis:holes"), q("2026-12-28", "loop:joints"), q("2026-12-28", "env_default:mismatch"), q("2026-12-29", "aix_registry:red", 73, "takeuchi")];
+  // 2026-12-29 作業員W1（#1964 ②）: 駅の想定の表（12/28 の晩から）も 12/28 の晩に書いた形（12/28 22:25 の本番の行と同じ日付）＝13本
+  const base28 = [...jobs("2026-12-28"), q("2026-12-28", "map_axis:holes"), q("2026-12-28", "loop:joints"), q("2026-12-28", "env_default:mismatch"), q("2026-12-29", "aix_registry:red", 73, "takeuchi"), q("2026-12-28", "route:station_expect", 9)];
   const with28 = chainHealth([...base28, q("2026-12-29", "backdata:rows", 1449)], [], [], now28);
-  ok("①c: 12/28 の晩は12本とも書けば赤なし（昨夜の書き 12/12・バックデータは朝の 12/29 の行）", with28.line.includes("昨夜の書き 12/12") && !with28.items.some((x) => x.kind === "job"), with28.line);
+  ok("①c: 12/28 の晩は13本とも書けば赤なし（昨夜の書き 13/13・バックデータは朝の 12/29 の行）", with28.line.includes("昨夜の書き 13/13") && !with28.items.some((x) => x.kind === "job"), with28.line);
+  const missSe = chainHealth([...base28.filter((r) => r.metric !== "route:station_expect"), q("2026-12-29", "backdata:rows", 1449)], [], [], now28);
+  ok("①c: 駅の想定の表だけ書いていない＝その1本の赤（W1）", missSe.reds.length === 1 && missSe.reds[0].includes("駅の想定の表（W1）"), missSe.reds);
   const missBd = chainHealth(base28, [], [], now28);
   ok("①c: バックデータの点検だけ書いていない＝その1本の赤（W2）", missBd.reds.length === 1 && missBd.reds[0].includes("バックデータの毎朝の点検（W2）"), missBd.reds);
   const oldBd = chainHealth([...base28, q("2026-12-27", "backdata:rows", 1449)], [], [], now28);
@@ -287,6 +291,7 @@ void (async () => {
       "バックデータの毎朝の点検": { metric: "backdata:rows", nextDay: true },
       "地図の木の追客の枝": { metric: "route:map_followup" },
       "印の置き場の見張り": { metric: "switch_mark_place_red" },
+      "駅の想定の表": { metric: "route:station_expect" }, // 2026-12-29 W1（#1964 ②）
     };
     const night9 = "2026-12-30", now9 = jst("2026-12-31T08:30:00"); // 昨夜＝12/30（名簿の全部の行の書く最初の晩より後）
     const next9 = new Date(Date.parse(`${night9}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
