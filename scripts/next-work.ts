@@ -6,6 +6,7 @@
 // 実行: npx tsx --env-file=.env.local scripts/next-work.ts --owner=作業員W1   （--all で今いる持ち主ぜんぶ）
 import { createClient } from "@supabase/supabase-js";
 import { returnsOf, nextWorkOf, isPillarHead, type ReturnRow, type TodoRef, type WorkRef, type PillarRef } from "./lib/next-work";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const ALL = process.argv.includes("--all");
@@ -19,12 +20,14 @@ async function main(): Promise<void> {
   const ref = (r: Row): WorkRef => ({ id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at });
   const [withReturn, open] = await Promise.all([
     sb.from("work_items").select(cols).not("return_to", "is", null).limit(500),
-    sb.from("work_items").select(cols).in("owner", OWNERS).in("stage", ["todo", "building"]).limit(3000),
+    fetchAllRowsResult<Row>((from, to) => sb.from("work_items").select(cols).in("owner", OWNERS).in("stage", ["todo", "building"]).order("id").range(from, to), { max: 20_000, label: "next-work の todo と作り中" }),
   ]);
   if (withReturn.error || open.error) { console.log(`読めなかった: ${withReturn.error?.message ?? open.error?.message}`); process.exitCode = 1; return; }
   const rs = (withReturn.data ?? []) as Row[], os = (open.data ?? []) as Row[];
   const needIds = [...new Set([...rs.map((r) => Number(r.return_to)), ...os.map((r) => r.parent_id).filter((x): x is number => x != null)])];
-  const more = needIds.length ? await sb.from("work_items").select(cols).in("id", needIds).limit(1000) : { data: [] as Row[], error: null };
+  // 戻り先と柱の頭だけ（数十〜百行・500 で足りなければ増えた分は柱の並びと戻り先の判定から外れる＝下の行で知らせる）
+  const more = needIds.length ? await sb.from("work_items").select(cols).in("id", needIds.slice(0, 500)).limit(500) : { data: [] as Row[], error: null };
+  if (needIds.length > 500) console.log(`⚠ 戻り先と柱の頭が ${needIds.length}（500 だけ読んだ）`);
   if (more.error) { console.log(`読めなかった: ${more.error.message}`); process.exitCode = 1; return; }
   const byId = new Map(((more.data ?? []) as Row[]).map((r) => [Number(r.id), r] as const));
   const returns = returnsOf(rs.map((r): ReturnRow => ({ ...ref(r), returnTo: Number(r.return_to), to: byId.has(Number(r.return_to)) ? ref(byId.get(Number(r.return_to))!) : null })), Date.now());
