@@ -15,6 +15,7 @@ import { nearOpinionEndCounts, nearOpinionNullTotal } from "../app/lib/near-opin
 import type { RolloutOverride } from "../app/lib/rollout";
 import { NEAR_REACH_METRIC, NEAR_REACH_SWITCHES, nearReachByStage, nearReachLines, nearReachRowsByDay, reachOf, reachWriteWindow, type NearReachTurn } from "./lib/near-opinion-reach";
 import { qualityDailyRowProblems } from "./lib/quality-daily-scope";
+import { nearOpinionUseLine, nearOpinionUseOf, type NearUseTurn } from "./lib/near-opinion-use";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date()));
@@ -71,6 +72,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   const miss: string[] = [];
   const endRows: Array<{ nop: string; noe: string | null }> = []; // #1789: 時間切れの番の先に終えた側（digest.noe）
   const reachTurns: NearReachTurn[] = []; // #1832: 届きの物差しに渡す番（上の数えと同じ番・同じ除き方）
+  const useTurns: NearUseTurn[] = []; // #1832（12/30）: 「使う」＝上位2つの番の意見の①とブレインの一手（下の上位2つの数えと同じ番）
   for (const w of ws) {
     const t = Date.parse(w.customer_turn_at);
     const fm = staffFirstMove(t, staffMsgs.get(w.conversation_id) ?? [], aixLogsFromWatch(w.staff_aix));
@@ -89,6 +91,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
       const s1 = mv[0]?.share ?? null;
       if (s1 != null) { c.t2Share1 += s1; c.t2Share1N++; }
       if (brain === staff) c.brainHitT2++;
+      useTurns.push({ op, brain, staff });
     } else if (op) {
       c.fired++; if (op === staff) c.opHit++; else if (miss.length < 10) miss.push(`  番 ${w.id}（${w.scene_key ?? "場面なし"}）: 意見 ${nop} ／ スタッフ ${fm.kind === "aix" ? `AIX:${fm.aix}` : "返信"}`);
       if (brain === staff) c.brainHitFired++;
@@ -107,6 +110,7 @@ type W = { id: number; conversation_id: string; customer_turn_at: string; decisi
   if (c.t2) {
     const share1 = c.t2Share1N ? c.t2Share1 / c.t2Share1N : null;
     console.log(`  上位2つ（T2・NEAR_OPINION_TOP2）: 出た ${c.t2}（${pct(c.t2, c.n)}）・①がスタッフの最初の一手と同じ ${c.t2Hit1}/${c.t2}（${pct(c.t2Hit1, c.t2)}・①の割合の平均 ${share1 == null ? "-" : `${Math.round(share1 * 100)}%`}）・上位2つのどちらか ${c.t2Hit2}/${c.t2}（${pct(c.t2Hit2, c.t2)}）・ブレインがスタッフと同じ ${c.brainHitT2}/${c.t2}（${pct(c.brainHitT2, c.t2)}）`);
+    { const ul = nearOpinionUseLine(nearOpinionUseOf(useTurns)); if (ul) console.log(ul); } // #1832（12/30）: 使う（①に従って外したか）
     const badT2 = c.t2 >= 10 && ((c.noOpN >= 10 && c.brainHitT2 / c.t2 + 0.1 < c.brainHitNoOp / c.noOpN) || (share1 != null && c.t2Hit1 / c.t2 + 0.15 < share1));
     console.log(badT2 ? "  ⚠ 上位2つの線を下回った（ブレインの当たりが意見なしより10点以上低い・か①の当たりが①の割合より15点以上低い。3日続けば NEAR_OPINION_TOP2=off を統括役に）" : "  上位2つの線の内（ブレインの当たりが意見なしより10点以上低くない・①の当たりが①の割合より15点以上低くない）");
   }
