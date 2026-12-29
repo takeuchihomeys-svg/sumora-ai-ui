@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { ENTRY_ORDER, entryOrderProblems, formatEntryOrderMd, LINKAGE_MAP, STAGES } from "../app/lib/linkage-map";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { flowCanonInventoryOf, formatFlowCanonMd, type LedgerSwitchRow, type WatchLite } from "./lib/flow-canon-inventory";
+import { FLOW_PLACEMENT, formatPlacementMd, placementProblems, placementTallyOf } from "./lib/flow-placement";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const NO_WATCH = process.argv.includes("--no-watch");
@@ -69,9 +70,14 @@ async function main(): Promise<void> {
   const at = new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
   // 2026-12-29 統括役（竹内さん「これちゃんとした配列にして」・804474b2）: 入口の手の配列（正本 linkage-map の ENTRY_ORDER）を棚卸しの後ろに出す・配列の点検に問題があればその前に ⚠ の1行
   const eoBad = entryOrderProblems(ENTRY_ORDER);
-  const md = [formatFlowCanonMd(inv, { at, watchNote }), "", ...(eoBad.length ? [`⚠ 入口の配列の点検: ${eoBad.join(" / ")}`, ""] : []), formatEntryOrderMd()].join("\n");
+  // 2026-12-29 統括役（#2066「今ある部品を全部どこかの手に置き」・253a706b の新しい順）: 地図の行に載っていないスイッチを表 FLOW_PLACEMENT で手に置き、手ごとの数と置けない物を出す
+  const mapSwitches = new Set<string>(LINKAGE_MAP.flatMap((r) => [...r.switches, ...r.readerSwitches]));
+  const plBad = placementProblems(FLOW_PLACEMENT, { stepIds: ENTRY_ORDER.map((s) => s.id), mapSwitches });
+  const placement = placementTallyOf(ledger, { table: FLOW_PLACEMENT, mapSwitches });
+  const placementMd = formatPlacementMd(placement, ENTRY_ORDER.map((s) => ({ id: s.id, no: s.no, label: s.label })));
+  const md = [formatFlowCanonMd(inv, { at, watchNote }), "", ...(eoBad.length ? [`⚠ 入口の配列の点検: ${eoBad.join(" / ")}`, ""] : []), formatEntryOrderMd(), "", ...(plBad.length ? [`⚠ 置く表の点検: ${plBad.join(" / ")}`, ""] : []), placementMd].join("\n");
   if (arg("md")) writeFileSync(arg("md"), md);
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, inv }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, inv, placement }, null, 1));
   console.log(md);
 }
 
