@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import {
   substateRateOf, substateRateLineOf, substateRateQualityRows, stationSubHomeOf, writerKindOf, DIGEST_SUB_SHAPE, WRITER_KINDS, DIGEST_SUBSTATE_VERSION,
-  SUBSTATE_PLACES_CHECK_IN, type SubRateIn,
+  SUBSTATE_PLACES_CHECK_IN, DIGEST_SUBSTATE_PLACES_METRIC, type SubRateIn,
 } from "../digest-substate-rate";
-import { substatePlacesCheckOf, substatePlacesRedOf, substateLeafPlacesOf } from "../../../app/lib/substate-places";
+import { substatePlacesCheckOf, substatePlacesRedOf, substateLeafPlacesOf, substatePlacesSummaryOf } from "../../../app/lib/substate-places";
 import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../../../app/lib/strategy-table";
 import { ROUTE_NODES, ROUTE_BRANCHES } from "../../../app/lib/apply-route-map";
 import { SUBSTATES, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT, SUBSTATE_TABLE_ONLY } from "../../../app/lib/apply-route-substate";
@@ -160,7 +160,7 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
 // ── v3 (d): 合わない判断のうち、駅か分かれ道がその状態の葉の入る所にある数（leafOnly・合う数には入れない）（#2081 ■3 の決め ②） ──
 {
   const lp = DIGEST_SUB_SHAPE.leafPlaces!;
-  ok("v3: 版は 3", DIGEST_SUBSTATE_VERSION === "digest-substate@3");
+  ok("v4: 版は 4（12/30 #2081 ③ で葉の表が広がった・物差しの行を1つ足した）", DIGEST_SUBSTATE_VERSION === "digest-substate@4");
   ok("葉の入る所は正本の表から（strategy-table の状態→葉→駅と分かれ道・全部の状態に行）", !!lp && SUBSTATES.every((s) => (lp.get(s.id)?.size ?? 0) > 0) &&
     JSON.stringify([...lp.entries()].map(([k, v]) => [k, [...v].sort()])) === JSON.stringify([...substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).entries()].map(([k, v]) => [k, [...v].sort()])));
   const inMap = (x: string) => (MAIN_ROUTE as readonly string[]).includes(x) && !(x in MAP_NO_SUB_OK);
@@ -200,7 +200,23 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
     ci.matchTable === SUBSTATE_ALSO_AT && ci.materialTable === MATERIAL_ALSO_AT && ci.leafTable === STRATEGY_SUBSTATE_LEAF && ci.leaves === STRATEGY_LEAVES && ci.substates === SUBSTATES && ci.tableOnly === SUBSTATE_TABLE_ONLY);
   ok("地図の置き場は駅と分かれ道の全部", ci.mapPlaces.size === Object.keys(ROUTE_NODES).length + Object.keys(ROUTE_BRANCHES).length && Object.keys(ROUTE_NODES).every((x) => ci.mapPlaces.has(x)) && Object.keys(ROUTE_BRANCHES).every((x) => ci.mapPlaces.has(x)));
   const c = substatePlacesCheckOf(ci);
-  ok("本物の表で赤なし（(a)(c) 0）・(b) は 4", !substatePlacesRedOf(c) && c.matchNotInLeaves.length === 4, c);
+  ok("本物の表で赤なし（(a)(b)(c) 0・(b) は ③ 12/30 に 4→0）", !substatePlacesRedOf(c) && c.matchNotInLeaves.length === 0, c);
+}
+// ── v4（12/30・#2081 ③）: 葉に無い合うの置き場の数を1行の物差し grasp:substate:places_not_in_leaves に（台帳 #2093 の門は value だけを読む） ──
+{
+  const real = substatePlacesSummaryOf(substatePlacesCheckOf(SUBSTATE_PLACES_CHECK_IN));
+  const r4 = substateRateOf([{ ar: "pickup||hearing_many_conditions|v4", writer: "takeuchi" }]);
+  const q4 = substateRateQualityRows(r4, "2026-12-30", 14, { alsoAtStage: "all", placesCheck: real });
+  const p = q4.find((x) => x.metric === DIGEST_SUBSTATE_PLACES_METRIC);
+  ok("v4: 物差しの名は grasp:substate:places_not_in_leaves（grasp:substate の頭の下）", DIGEST_SUBSTATE_PLACES_METRIC === "grasp:substate:places_not_in_leaves");
+  ok("v4: 本物の表では値 0・n は合うの置き場の行 17・all・書き手 grasp-hit-daily・単位は件・葉に無い所の id は空・赤でない",
+    !!p && p.value === 0 && p.n === 17 && p.scope === "all" && p.source === "grasp-hit-daily" && p.detail.unit === "件" && Array.isArray(p.detail.at) && (p.detail.at as string[]).length === 0 && p.detail.red === false && p.detail.version === DIGEST_SUBSTATE_VERSION, p);
+  ok("v4: 行は1つ足すだけ（ほかの行は placesCheck を渡さない時と同じ数）", q4.length === substateRateQualityRows(r4, "2026-12-30", 14, { alsoAtStage: "all" }).length + 1);
+  const bad = substateRateQualityRows(r4, "2026-12-30", 14, { placesCheck: { match: 17, match_not_in_leaves: 2, match_not_in_leaves_at: ["a@x", "b@y"], red: true } }).find((x) => x.metric === DIGEST_SUBSTATE_PLACES_METRIC);
+  ok("v4: 葉に無い置き場がある時は値がその数・赤の印・id の一覧", !!bad && bad.value === 2 && bad.detail.red === true && (bad.detail.at as string[]).join() === "a@x,b@y", bad);
+  const unread: Array<[string, Record<string, unknown> | null]> = [["数でない", { match: 17, match_not_in_leaves: "4" }], ["欠け", { rows: 21, red: false }], ["n が無い", { match_not_in_leaves: 0 }], ["null", null]];
+  for (const [name, pc] of unread) ok(`v4: 自己点検の数が読めない（${name}）時は行を出さない（推測で 0 にしない）`, !substateRateQualityRows(r4, "2026-12-30", 14, { placesCheck: pc }).some((x) => x.metric === DIGEST_SUBSTATE_PLACES_METRIC));
+  ok("v4: 行を足しても DB の CHECK の scope に合う（同じ鍵の2行なし）", (() => { const b = qualityDailyRowProblems(q4); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
 }
 
 console.log(`digest-substate-rate ok ${n}`);

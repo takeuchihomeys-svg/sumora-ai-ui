@@ -24,6 +24,9 @@
 //   scripts/lib/digest-substate-rate（朝の数え）＝この表の match の列（数は変わらない）・自己点検の数を detail に残す
 //   map-check・backdata-check の FINE_PLACES＝今は材料の表のまま。置ける場所（SUBSTATE_PLACEABLE_ALSO_AT＝match か material）へ替えるのは、前後の数を統括役に見せて OK の後
 //   葉（strategy-table の STRATEGY_SUBSTATE_LEAF・葉の stations）＝中身は今のまま。match の置き場がその状態の葉に入るかを自己点検で数えるだけ（入らない所は ③ の後で直す）
+//   ③（2026-12-30 作業員W2・統括役 OK・書面の4点）: 葉に無い合うの置き場 4（brought_vacancy@pickup・viewing_dates@viewing_scheduled・cost_over_budget@proposing・
+//      cost_installment@proposing）を葉の表の側で 0 にした（STRATEGY_SUBSTATE_LEAF に3つ・va_slots の駅に1つ・この表は変えない）。0 を保つため (b) も赤に入れた。
+//      材料の列の置き場は (b) の外（材料だけの apply_screening_worry@hearing・@inquiry の2つは葉に無いが、決め 12/02 で選ぶ所＝台帳の別の行）
 //
 // ⚠ 実行時の import を持たない（route-record が本番で読む・循環と重さを足さない）。点検に要る表は呼ぶ側が渡す（substatePlacesCheckOf の入力）。
 
@@ -184,9 +187,9 @@ export function substatePlacesCheckOf(i: SubstatePlacesCheckIn): SubstatePlacesC
   };
 }
 
-/** 赤（直すまで閉じない）: (a) と (c)。(b) は ③ の後で直す数＝赤にせず毎朝数を出す */
+/** 赤（直すまで閉じない）: (a)・(b)・(c)。(b) は ③（12/30）で 0 にした＝0 を保つため赤に入れた（③ の前は赤にせず数だけ出していた） */
 export function substatePlacesRedOf(c: SubstatePlacesCheck): boolean {
-  return !!(c.matchDiff.length || c.materialDiff.length || c.noLeafEntry.length || c.homeNotInLeaves.length || c.missingLeafIds.length || c.danglingIds.length || c.badRows.length);
+  return !!(c.matchDiff.length || c.materialDiff.length || c.matchNotInLeaves.length || c.noLeafEntry.length || c.homeNotInLeaves.length || c.missingLeafIds.length || c.danglingIds.length || c.badRows.length);
 }
 /** 朝の頁・係の1行（数と id だけ） */
 export function substatePlacesLineOf(c: SubstatePlacesCheck): string {

@@ -18,6 +18,8 @@
 // v3（2026-12-30・作業員W2・#2081 ■3 の決め ②・数え方は digest-substate-rate.ts の v3）:
 //   状態の置き場の正本 app/lib/substate-places.ts の自己点検 (a)〜(c)（コードの表だけ・DB を読まない）を毎朝1行出し、grasp:substate の all の detail.places_check に残す。
 //   (d) 合わない判断のうち葉の入る所にはある数（leaf_only）は数え方の中（detail.leaf_only・駅ごと）。
+// v4（2026-12-30・作業員W2・#2081 ③・統括役 OK）: 葉に無い合うの置き場を 4→0 にした（葉の表の側）。その数 (b) を --write の時に1行の物差し
+//   grasp:substate:places_not_in_leaves（all・値は件数）にも書く（台帳 #2093 の門は value だけを読む）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,7 +93,7 @@ async function main() {
   if (bad.badScope.length || bad.dupKeys.length) throw new Error(`quality_daily の行が CHECK に合わない: ${JSON.stringify(bad)}`);
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
-  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map）`);
+  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves）`);
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
