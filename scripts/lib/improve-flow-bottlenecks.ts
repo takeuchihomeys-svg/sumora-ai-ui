@@ -55,6 +55,7 @@ import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-re
 import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括役（#1601 ②・KB c172733e）: 見つけた穴を閉じる時の4点の門
 import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
+import { returnsOf, RETURN_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -105,6 +106,8 @@ export type FlowFacts = {
   stationLearn?: { servedBad: number | null; openRecent: number; closed14d: number; recurred?: number; apply?: StationLearnApplyFact | null } | null;
   /** 台帳の building・testing・blocked の行（投げ出しの候補を数える元）。読めなければ null */
   ledgerOpen?: LedgerRow[] | null;
+  /** 2026-12-29 統括役（#2063）: return_to の付いた行（割り込みの仕事）と戻り先。読めなければ null */
+  returnRows?: ReturnRow[] | null;
   /** 14日以内に dropped にした行のうち理由の無い物（blocker が空・next_step にやらない理由も置き換え先も無い）。読めなければ null */
   droppedNoReason?: Array<{ id: number; title: string; owner: string | null }> | null;
   /** 14日以内に、竹内さんの頼みの行を竹内さんの確認なしで dropped にした行（KB e5927f92） */
@@ -1136,6 +1139,26 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     },
   },
   // ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張り（scripts/lib/stall-detectors.ts）──
+  {
+    // 2026-12-29 統括役（台帳 #2063・竹内さん 12/29 12時台「ちゃんと別の仕事やっていても完了したら優先して仕事していたことに戻れるように仕組と土台ちゃん整えるようにする」・KB 303df21a・8067c23b）:
+    //   12/29 昼、作業員の手は試験の土台の直しに使われ、柱4 は済み 0/49・#1966 は27時間進まなかった（戻る印・表示・点検が無かった）。割り込みの行に return_to を付け、手が空いたら戻ったかを数える
+    id: "return_to_returned",
+    label: "割り込みの仕事が済んだ・夜待ちになった後、戻り先（return_to）の仕事に戻っている",
+    must: `return_to の付いた行が手の空く段（done・on・dropped・built_off・testing・passed・waiting_owner）になってから ${RETURN_GRACE_H}時間以内に、戻り先の行が動いている。戻り先が閉じた・待ち（testing・waiting_owner）の時は柱の並びの次へ（赤にしない）`,
+    owner: "統括役（持ち主ごとの次は scripts/next-work.ts）",
+    next: "戻っていない持ち主に scripts/next-work.ts --owner=<名> の「戻る」を渡す（割り込みの次を自分で選ばない）。戻り先が要らなくなったら、理由を next_step に書いて戻り先の行を閉じるか return_to を外す",
+    kb: ["303df21a", "8067c23b", "ba65b366"],
+    ledgerItem: 2063,
+    judge: (f) => {
+      if (!f.returnRows) return { state: "unknown", why: "台帳の return_to を読めなかった" };
+      const vs = returnsOf(f.returnRows, f.nowMs);
+      const c = (st: string) => vs.filter((v) => v.state === st).length;
+      const late = vs.filter((v) => v.state === "late");
+      const tally = `戻り先の付いた行 ${vs.length}（途中 ${c("on_side")}・戻った ${c("returned")}・猶予の内 ${c("due")}・待ち ${c("waiting")}・戻り先が閉じた ${c("closed_target")}）`;
+      if (!late.length) return { state: "ok", why: tally };
+      return { state: "bad", why: `戻っていない ${late.length}（${head(late.map((v) => `#${v.from}→#${v.to}${v.owner ? `（${v.owner}・${v.hours ?? "?"}時間）` : ""}`), 4)}）・${tally}` };
+    },
+  },
   {
     // 12/23 の実物: building・testing・blocked 102行のうち96行が3日以上動かず、95行の持ち主（作業員A 50・作業員L 41 等）はもういない。
     //   竹内さん自身の頼み（11/26〜27 の最優先・承認）を含む優先0〜2 の30行が投げ出されたまま、誰も拾い直さなかった

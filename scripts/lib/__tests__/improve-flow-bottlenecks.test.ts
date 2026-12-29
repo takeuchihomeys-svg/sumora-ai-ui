@@ -91,6 +91,7 @@ const green: FlowFacts = {
   envKeys: [{ where: "exam-night（係・晩の台本）", exists: true, hasKey: true }, { where: "元の場所（手で回す台本）", exists: true, hasKey: true }],
   stationLearn: { servedBad: 0, openRecent: 4, closed14d: 2 },
   ledgerOpen: [{ id: 1, stage: "building", priority: 0, owner: "W2", updatedAt: "2026-12-22T10:00:00Z", title: "動いている作業" }],
+  returnRows: [], // 2026-12-29 統括役（#2063）: 戻り先の付いた行が無い＝緑
   pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
@@ -2085,3 +2086,21 @@ void (async () => {
   await switchMarkPlaceReaderTest(); // 12/29 W1（#1677 ③）
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });
+// 2026-12-29 統括役（台帳 #2063・KB 303df21a）: 割り込みの仕事が済んだ後、戻り先へ戻ったか
+t("#2063: 戻り先の付いた行が済んで12時間を越えても戻り先が動いていない＝赤（誰の何から何へ・何時間）・戻った／待ち／閉じた／途中は緑・読めない＝？", () => {
+  const P = (stage: string, progressAt: string | null) => ({ id: 1964, stage, owner: "作業員W1", title: "地図の駅の想定", progressAt });
+  const S = (stage: string, progressAt: string | null, to: ReturnType<typeof P> | null) => ({ id: 2064, stage, owner: "作業員W1", title: "入口と順番", progressAt, returnTo: 1964, to });
+  const nowMs = Date.parse("2026-12-31T03:00:00Z");
+  const bad = st({ ...green, nowMs, returnRows: [S("built_off", "2026-12-30T10:00:00Z", P("todo", "2026-12-29T03:00:00Z"))] }, "return_to_returned");
+  assert.equal(bad.state, "bad");
+  assert.ok(bad.why.includes("戻っていない 1") && bad.why.includes("#2064→#1964") && bad.why.includes("作業員W1") && bad.why.includes("17時間"), bad.why);
+  assert.equal(st({ ...green, nowMs, returnRows: [S("built_off", "2026-12-30T10:00:00Z", P("building", "2026-12-30T11:00:00Z"))] }, "return_to_returned").state, "ok", "戻った");
+  assert.equal(st({ ...green, nowMs, returnRows: [S("done", "2026-12-30T10:00:00Z", P("testing", null))] }, "return_to_returned").state, "ok", "戻り先は夜待ち");
+  assert.equal(st({ ...green, nowMs, returnRows: [S("done", "2026-12-30T10:00:00Z", P("on", null))] }, "return_to_returned").state, "ok", "戻り先は閉じた");
+  assert.equal(st({ ...green, nowMs, returnRows: [S("building", "2026-12-30T10:00:00Z", P("todo", null))] }, "return_to_returned").state, "ok", "割り込みの途中");
+  assert.equal(st({ ...green, nowMs, returnRows: [S("done", "2026-12-31T00:00:00Z", P("todo", null))] }, "return_to_returned").state, "ok", "猶予の内");
+  assert.equal(st({ ...green, nowMs, returnRows: null }, "return_to_returned").state, "unknown");
+  assert.equal(st({ ...green, nowMs, returnRows: [] }, "return_to_returned").state, "ok", "戻り先の付いた行が無い");
+  const r = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === "return_to_returned")!;
+  assert.equal(r.ledgerItem, 2063); assert.ok(r.kb?.includes("303df21a"));
+});

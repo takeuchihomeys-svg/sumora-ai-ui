@@ -51,6 +51,7 @@ import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile, resyncSkipReason } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
+import type { ReturnRow } from "./lib/next-work"; // 2026-12-29 統括役（#2063）
 import { examNullNamedFactOf } from "./lib/exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null の事実（exam-queue/results の口を読むだけ）
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
@@ -470,6 +471,20 @@ export async function servedNonStationRows(base = process.env.AUDIT_BASE || "htt
 
 // ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張りの元（軽い読みだけ） ──
 
+/** 2026-12-29 統括役（#2063）: return_to の付いた行と戻り先（数十行の読み2回・題は短く切って判定の文にだけ使う） */
+export async function returnRowsFacts(sb: SupabaseClient): Promise<ReturnRow[] | null> {
+  const { data, error } = await sb.from("work_items").select("id, stage, owner, title, return_to, progress_at, updated_at").not("return_to", "is", null).limit(500);
+  if (error) return null;
+  const rows = (data ?? []) as Array<{ id: number; stage: string; owner: string | null; title: string | null; return_to: number; progress_at: string | null; updated_at: string | null }>;
+  const ids = [...new Set(rows.map((r) => Number(r.return_to)))];
+  const to = new Map<number, { id: number; stage: string; owner: string | null; title: string; progressAt: string | null }>();
+  if (ids.length) {
+    const q = await sb.from("work_items").select("id, stage, owner, title, progress_at, updated_at").in("id", ids).limit(500);
+    if (q.error) return null;
+    for (const r of (q.data ?? []) as Array<{ id: number; stage: string; owner: string | null; title: string | null; progress_at: string | null; updated_at: string | null }>) to.set(Number(r.id), { id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at });
+  }
+  return rows.map((r) => ({ id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at, returnTo: Number(r.return_to), to: to.get(Number(r.return_to)) ?? null }));
+}
 /** 台帳の building・testing・blocked の行（百行ほど） */
 export async function ledgerOpenFacts(sb: SupabaseClient): Promise<LedgerRow[] | null> {
   const { data, error } = await sb.from("work_items").select("id, stage, priority, owner, updated_at, created_at, title").in("stage", ["building", "testing", "blocked"]).limit(2000);
@@ -1155,6 +1170,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examNightCostFacts(sb, nowMs).catch(() => null),
     metricFamilyFacts(sb, nowMs).catch(() => null),
   ]);
+  const returnRows = await returnRowsFacts(sb).catch(() => null); // 2026-12-29 統括役（#2063）
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
   const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
@@ -1215,6 +1231,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     envKeys: envKeyFacts(),
     stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses(causesQ.data ?? [], nowMs), apply: stationLearnApplyFacts(nowMs) },
     ledgerOpen,
+    returnRows,
     droppedNoReason: dropped?.noReason ?? null,
     ownerDroppedUnconfirmed: dropped?.ownerUnconfirmed ?? null,
     pillarOutside: pillarLedger?.outside ?? null,
