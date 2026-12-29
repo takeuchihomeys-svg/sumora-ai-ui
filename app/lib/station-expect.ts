@@ -27,6 +27,14 @@
 //     ③ 入れ物＝表に任意の欄 gate1（段・当たり・素朴・写した欄・朝の数の日）を足す。版は上げない（古い表は gate1 が無い＝出さない）。試験の写しは作り直す。
 //        スイッチは足さない（STATION_EXPECT_LINE の中の決まり・既定 off のまま）。
 //     ④ 言い直し＝「朝に測った1手先の当たりが、駅だけで一番多い次の駅（素朴な基準）を上回る段の日だけ、次の駅の割合を1行に出す」。
+// 2026-12-29 作業員W1（#1964・統括役 12/29 16時台の決め「測るまで出さないでください（fb3df722 ②・素朴な基準を超えたと分かった数だけ渡す）」）:
+//   一手ごとの次の駅（駅×一手）は朝の数にこの段が無い＝測っていない＝出さない（stationExpectMovesOpenOf）。朝の数に段を足すのは W2 の #1966 の子の行（今は作らない）。
+//   理解の書面: ① 形＝分かれ道1つ（表に駅×一手の朝の当たり gateMv があり、素朴な基準を上回るか）→ 上回る日だけ今の「一手ごとの次の駅」・それ以外は出さない
+//     →次の駅（1手先の門）と申込の見込み（別の物差し）はそのままで1行に合流。
+//     ② 前提＝入口は表の任意の欄 gateMv（今の表には無い・作る側はまだ写さない）。出口は「一手ごとの次の駅」の有無と根拠の一手の数（閉じた日は 0）。
+//        例外: 欄が無い（測っていない）・同じ・下回る（出さない）／欄の形や段の名が違う（表ごと読まない＝null）。
+//     ③ 入れ物＝表に任意の欄 gateMv（gate1 と同じ形・段は駅×一手）。版は上げない（今の表は欄が無い＝出さない）。試験の写しは作り直さない（同じ理由で出さない）。
+//     ④ 言い直し＝「一手ごとの次の駅は、朝に測った当たりが素朴な基準を上回ると分かった日だけ渡す。今は測っていないので渡さない」。
 import { fnv1a } from "./switch-fingerprint";
 import { stagedOnGlobal } from "./staged-global";
 import { mapSceneCellOf } from "./map-tree-key";
@@ -86,6 +94,8 @@ export type ExpectFit = { n: number; convs: number; base: number | null; station
 /** 1手先の段の朝の当たり（W2 の map-check の backdata:map:next1 を表を作る時に写す・%）。hit＝その段の当たり（その会話を除く）・naive＝素朴な基準（駅だけで一番多い次の駅）・
  *  from＝写した欄（例 "shape_record.one.split／shape_record.station"）・day＝朝の数の日（JST） */
 export type ExpectNextGate = { level: "駅" | "駅×場面"; hit: number; naive: number; from: string; day: string };
+/** 一手ごとの次の駅（駅×一手）の朝の当たり（%・2026-12-29 #1964 統括役 16時台）。朝の数にまだこの段は無い（W2 の #1966 の子の行で足す）＝今の表には無い */
+export type ExpectMoveGate = { level: "駅×一手"; hit: number; naive: number; from: string; day: string };
 export type StationExpectTable = {
   v: string;
   builtAt: string;
@@ -99,6 +109,8 @@ export type StationExpectTable = {
   level1From: string;
   /** 2026-12-29 #1964: 1手先の段の朝の当たり（素朴な基準の門・stationExpectNextOpenOf）。無い表＝測っていない＝次の駅の割合を出さない */
   gate1?: ExpectNextGate;
+  /** 2026-12-29 #1964（統括役 16時台「測るまで出さない」）: 一手ごとの次の駅の門（stationExpectMovesOpenOf）。無い表＝測っていない＝一手ごとの次の駅を出さない */
+  gateMv?: ExpectMoveGate;
   thinN: number;
   names: Readonly<Record<string, string>>;
   acts: Readonly<Record<string, string>>;
@@ -135,6 +147,7 @@ const okPair = (x: unknown) => Array.isArray(x) && x.length === 2 && isNum(x[0])
 const okCell = (x: unknown) => isObj(x) && isNum(x.n) && okNext(x.nx) && isNum(x.nxN) && SRCS.includes(String(x.src));
 const okMove = (x: unknown) => okCell(x) && typeof (x as { act?: unknown }).act === "string";
 const okGate = (x: unknown) => isObj(x) && (x.level === "駅" || x.level === "駅×場面") && isNum(x.hit) && isNum(x.naive) && typeof x.from === "string" && typeof x.day === "string";
+const okMoveGate = (x: unknown) => isObj(x) && x.level === "駅×一手" && isNum(x.hit) && isNum(x.naive) && typeof x.from === "string" && typeof x.day === "string";
 const okRow = (x: unknown) => okCell(x) && isNum((x as { c?: unknown }).c) && okPair((x as { ap?: unknown }).ap) && okPair((x as { vw?: unknown }).vw)
   && Array.isArray((x as { mv?: unknown }).mv) && ((x as { mv: unknown[] }).mv).every(okMove);
 
@@ -155,6 +168,7 @@ export function stationExpectTableOf(detail: unknown, o: { mapFp: string; nowMs:
   if (!Object.values(detail.rows).every(okRow)) return null;
   for (const lv of Object.values(detail.cells)) if (!isObj(lv) || !Object.values(lv).every(okCell)) return null;
   if (detail.gate1 !== undefined && !okGate(detail.gate1)) return null;
+  if (detail.gateMv !== undefined && !okMoveGate(detail.gateMv)) return null;
   const rec = detail.record;
   if (typeof rec.from !== "string" || typeof rec.to !== "string") return null;
   return detail as unknown as StationExpectTable;
@@ -163,11 +177,19 @@ export function stationExpectTableOf(detail: unknown, o: { mapFp: string; nowMs:
 /**
  * 素朴な基準の門（純関数・2026-12-29 #1964・fb3df722 ②）: 1手先の「次の駅」の割合を出してよいか。開くのは、表に朝の当たり（gate1）があり、
  *   その段が表の1手先の段と同じで、当たりが素朴な基準を上回る時だけ。駅の段は素朴な基準そのもの（駅だけで一番多い次の駅＝差 0）なので開かない。
- *   古さは表を作る時に見る（2日より古い朝の数は写さない・station-expect-table.next1GateOf）。一手ごとの次の駅・申込の見込みはこの門で止めない。
+ *   古さは表を作る時に見る（2日より古い朝の数は写さない・station-expect-table.next1GateOf）。一手ごとの次の駅は別の門（stationExpectMovesOpenOf）・申込の見込みはこの門で止めない。
  */
 export function stationExpectNextOpenOf(t: Pick<StationExpectTable, "level1" | "gate1">): boolean {
   const g = t.gate1;
   return !!g && t.level1 !== "駅" && g.level === t.level1 && g.hit > g.naive;
+}
+/**
+ * 一手ごとの次の駅の門（純関数・2026-12-29 #1964・統括役 16時台「測るまで出さない」・fb3df722 ②）: 開くのは、表に駅×一手の朝の当たり（gateMv）があり、
+ *   当たりが素朴な基準を上回る時だけ。朝の数にこの段はまだ無い（W2 の #1966 の子の行で足す）＝今の表は閉じる。次の駅の門と申込の見込みとは別（互いに止めない）。
+ */
+export function stationExpectMovesOpenOf(t: Pick<StationExpectTable, "gateMv">): boolean {
+  const g = t.gateMv;
+  return !!g && g.level === "駅×一手" && g.hit > g.naive;
 }
 
 const pc = (a: number, n: number) => (n > 0 ? Math.round((a / n) * 100) : 0);
@@ -181,6 +203,7 @@ export type StationExpectLine = { line: string; src: ExpectSrc; moves: number; k
  *   一手ごとの次の駅: 本人と確かめた一手で次の駅が thinN 番以上分かる物を、本人の番の多い順に STATION_EXPECT_MOVES_MAX まで＋待つ一手を1つ（多い順＝竹内さんがよく使う順・勧める順ではない）。
  *   申込の見込み: 駅の段だけ（W2 #1890 の Brier で駅だけが一番良い）。一手ごとの申込は出さない。
  *   2026-12-29 #1964: 次の駅は素朴な基準の門（stationExpectNextOpenOf）が開いた日だけ（閉じた日は一手ごとの次の駅と申込の見込みだけ・どちらも無ければ null）。
+ *   2026-12-29 #1964（統括役 16時台）: 一手ごとの次の駅は一手ごとの門（stationExpectMovesOpenOf）が開いた日だけ（今の表は朝の数が無い＝出さない・根拠の一手の数は 0）。
  */
 export function stationExpectLineOf(t: StationExpectTable, loc: { node: string | null | undefined }, scene: string | null | undefined): StationExpectLine | null {
   const node = typeof loc.node === "string" ? loc.node : "";
@@ -208,7 +231,8 @@ export function stationExpectLineOf(t: StationExpectTable, loc: { node: string |
       next = `次の駅〔${EXPECT_SRC_JA.backoff}・${sk ? "この場面は本人の番が少ない" : "場面が読めない番"}・この駅の本人 ${row.nxN}番〕: ${tops(row.nx, row.nxN)}`;
     }
   } else if (open && row.nxN >= t.thinN && row.nx.length) next = `次の駅（この駅の本人 ${row.nxN}番）: ${tops(row.nx, row.nxN)}`; // 駅の段は門が開かない（今は通らない・門の決まりを変えた時の形）
-  const thick = row.mv.filter((m) => m.src === "takeuchi" && m.nxN >= t.thinN && m.nx.length).slice().sort((a, b) => b.n - a.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0));
+  // 2026-12-29 #1964（統括役 16時台・fb3df722 ②）: 一手ごとの次の駅は駅×一手の朝の当たりが素朴な基準を上回る日だけ（測っていない今は出さない）
+  const thick: ExpectMove[] = !stationExpectMovesOpenOf(t) ? [] : row.mv.filter((m) => m.src === "takeuchi" && m.nxN >= t.thinN && m.nx.length).slice().sort((a, b) => b.n - a.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0));
   const picked = thick.slice(0, STATION_EXPECT_MOVES_MAX);
   const wait = thick.find((m) => STATION_EXPECT_WAIT_ACTS.includes(m.act));
   if (wait && !picked.includes(wait)) picked.push(wait);

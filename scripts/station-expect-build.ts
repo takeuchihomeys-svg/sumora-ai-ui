@@ -18,7 +18,7 @@ import { buildStationExpectTable, examConvsOf, level1FromYardstick, next1GateOf,
 import type { Milestones } from "./lib/turn-outcomes";
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
 import { actJa } from "../app/lib/route-map-extras";
-import { STATION_EXPECT_METRIC, stationExpectMapFpOf, stationExpectNextOpenOf, type StationExpectTable } from "../app/lib/station-expect";
+import { STATION_EXPECT_METRIC, stationExpectMapFpOf, stationExpectMovesOpenOf, stationExpectNextOpenOf, type StationExpectTable } from "../app/lib/station-expect";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -41,6 +41,7 @@ function summaryLines(t: StationExpectTable): string[] {
     `駅の想定の表: 記録 ${t.record.from}〜${t.record.to}・数えた番 ${t.record.turns}/${t.record.convs}会話・駅の行 ${rows.length}・駅×場面のマス ${cells}・一手 ${rows.reduce((a, [, r]) => a + r.mv.length, 0)}・1手先の段 ${t.level1}（${t.level1From}）${t.excludedConvs ? `・除いた会話 ${t.excludedConvs}` : ""}`,
     `  ${fit}`,
     `  ${gate}`,
+    `  一手ごとの次の駅の門 ${stationExpectMovesOpenOf(t) ? "開く" : "閉じる（一手ごとの次の駅を出さない）"}（${t.gateMv ? `${t.gateMv.level} ${t.gateMv.hit}% 対 素朴 ${t.gateMv.naive}%・${t.gateMv.from}・朝の数 ${t.gateMv.day}` : "駅×一手の朝の数なし＝測っていない"}）`,
     ...rows.slice(0, 12).map(([k, r]) => `  ${k} 番${r.n}/会話${r.c}｜次（${r.nxN}）${r.nx.slice(0, 3).map(([y, c]) => `${y} ${Math.round((c / Math.max(1, r.nxN)) * 100)}%`).join("・")}｜申込30日 ${r.ap[1] ? Math.round((r.ap[0] / r.ap[1]) * 100) : "-"}%（${r.ap[1]}）｜一手 ${r.mv.length}`),
   ];
 }
