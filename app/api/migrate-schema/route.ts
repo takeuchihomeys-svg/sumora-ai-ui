@@ -6316,6 +6316,19 @@ END
 $func$;
 -- 本体の引用符は func の形のドル引用（app/lib/sql-split.ts が中のセミコロンで分けないのは、ドル2つと func の形の2つだけ。この注釈にドルの字を書くと数え方が狂う）。トリガーは DROP せず CREATE OR REPLACE（間で止まって消えない）
 CREATE OR REPLACE TRIGGER trg_work_items_progress_at BEFORE UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION public.work_items_set_progress_at();
+-- 2026-12-29 統括役（竹内さん 12/29 12時台「たしてよい」・問い 042cebf9・柱8 #2063・KB 303df21a・ba65b366・本番に流した: work_items_return_to_1229）:
+--   return_to … 割り込みで別の仕事に移った時の戻り先。この行（割り込みの仕事 S）が済む・夜待ちになったら戻る優先の仕事 P の id。
+--   入れ子（S の途中で S2）は S2.return_to=S・S.return_to=P と積む。進みの印ではない（上の progress_at のトリガーは見ない）。
+--   読む所: 手が空いた時の次を出す台本・始めの表示（~/.claude/hooks/sync-sumora-memory.js）・改善の流れの点検（#2063）。
+--   戻す: DROP INDEX IF EXISTS idx_work_items_return_to; ALTER TABLE work_items DROP CONSTRAINT IF EXISTS work_items_return_to_not_self_chk; ALTER TABLE work_items DROP COLUMN IF EXISTS return_to;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS return_to BIGINT REFERENCES work_items(id) ON DELETE SET NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'work_items_return_to_not_self_chk') THEN
+    ALTER TABLE work_items ADD CONSTRAINT work_items_return_to_not_self_chk CHECK (return_to IS NULL OR return_to <> id);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_work_items_return_to ON work_items(return_to) WHERE return_to IS NOT NULL;
+COMMENT ON COLUMN work_items.return_to IS '戻り先: 割り込みで別の仕事に移った時、この行（割り込みの仕事）が済んだら戻る優先の仕事の id。NULL＝割り込みでない。入れ子は積む（S2.return_to=S・S.return_to=P）。進みの印ではない（竹内さん 12/29「たしてよい」・問い 042cebf9・#2063・KB 303df21a）';
 -- metric_map_nodes … 数ごとの地図（木）の1日分。根（数の名前）× 書き手の選び方 × 葉の鍵（<根>/<段>=<値>/…）で1行。
 --   葉には伸びしろ・順位・動かす作業（work_items の id）・次の一手・止まっている理由・判断保留（n が小さい）・穴（作業の無い大きな葉）を持つ。数だけ（お客様の文・名前は入れない）。
 --   戻す: DROP TABLE IF EXISTS metric_map_nodes;
