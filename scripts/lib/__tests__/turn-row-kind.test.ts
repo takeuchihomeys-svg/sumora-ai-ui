@@ -287,6 +287,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/map-tree-routes-cover.ts": { why: "逆算の道の物差し（木と同じ分け・A3 は数だけ出力と src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "thinConvs, ...(a3TotalOf(a3) ? { a3 } : {}) }"] },
   // 2026-12-29 作業員W1（#2038）: 条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）
   "scripts/audit-condition-map-chance.ts": { why: "条件の地図の行の機会の大きさの晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "turnSplit.main.map(withoutTurn)", "${a3NoteOf(a3)}"] },
+  // 2026-12-29 統括役（夕方の束で落ちた所・作業員W1 の ⓪ の鍵の当てはめ ccf9c2011）: 行ごとに型の札 turn を付け、正解の番は本線だけ（scripts/lib/near-key-replay.ts で turn が reply 以外は notMain で外す）・近い番の池は embedding_v2 のある行だけ（A3 の行は v2 を持たない）
+  "scripts/near-key-replay.ts": { why: "⓪ の鍵の当てはめ（夜だけ読む・行ごとに型の札 turn・正解の番は本線だけ・A3 は notMain で外す）", marks: ["turn: turnRowKindOfActual(x.actual)", "x.writer !== \"takeuchi\""] },
 };
 // 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
 const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;
