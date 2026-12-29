@@ -534,7 +534,7 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
     id: "act", no: "一手", label: "一手（返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal", "check_order"],
     key: "ブレインの判断（返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番）",
     files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo"],
-    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・近い番の行は組の型（actual.shape）を持たない＝⓪ から返信と AIX の組は届かない（作業員W2 12/29）",
+    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・表と match_conductor_focus は組の型（actual.shape・1,563/1,578行）を持つが、読む側の NearTurnRow（conductor-near-opinion.ts）が route・aix・picker だけを取る＝⓪ から返信と AIX の組は届かない（作業員W1・W2 12/29）",
   },
   {
     id: "aixmeta_writeback", no: "⑥", label: "AIX-META の書き戻し（次の番の ⓪ の鍵）", stage: "next", reads: ["aixmeta_rag", "act"],
