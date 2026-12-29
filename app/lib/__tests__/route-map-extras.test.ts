@@ -377,7 +377,8 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   const tb: StationExpectTable = {
     v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: "fx", mapV: null,
     record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
-    level1: "駅×場面", level1From: "試験", thinN: 5,
+    level1: "駅×場面", level1From: "試験", thinN: 5, gate1: { level: "駅×場面", hit: 43.9, naive: 40.1, from: "試験", day: "2026-12-27" }, // 2026-12-29 #1964: 素朴な基準の門が開く朝の数
+    gateMv: { level: "駅×一手", hit: 50, naive: 40.1, from: "試験", day: "2026-12-27" }, // 2026-12-29 #1964（統括役 16時台）: 一手ごとの次の駅の門が開く作り物の朝の数（本番の表にはまだ無い）
     names: { proposing: "提案", estimate: "見積", viewing_arrange: "内覧の調整" }, acts: { "aix:property_send": "物件送付", "aix:viewing_invite": "内覧の案内" },
     rows: {
       pickup: { n: 40, c: 12, nx: [["proposing", 20], ["estimate", 6]], nxN: 30, ap: [8, 40], vw: [10, 40], dA: 6.5, mA: 4, src: "takeuchi", mv: [{ act: "aix:property_send", n: 15, nx: [["proposing", 10]], nxN: 12, src: "takeuchi" }] },
@@ -398,6 +399,10 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.ok(on.extra![0].startsWith("駅の想定（竹内さん本人の記録 5/18〜12/27") && on.extra![0].includes("次の駅〔上の段へ戻した・場面が読めない番・この駅の本人 30番〕: 提案 67%・見積 20%"), on.extra![0]);
   assert.ok(on.extra![0].includes("一手ごとの次の駅: 物件送付→提案 83%（12番）") && on.extra![0].includes("申込の見込み（駅の段・この駅の本人 40番/12会話）: 30日の内 20%"), on.extra![0]);
   assert.deepEqual(on.evidence, ["駅の想定:b:1", "駅の想定の読み:c:1"]);
+  // 2026-12-29 #1964（統括役 16時台「測るまで出さない」）: 一手ごとの門の朝の数が無い表（今の本番）は一手ごとの次の駅を出さない・根拠の一手の数は 0
+  const noMv = withRouteMapExtras(lp, { ...sig, stationExpect: read({ ...tb, gateMv: undefined }) }, SX, deps);
+  assert.ok(!noMv.extra![0].includes("一手ごと") && noMv.extra![0].includes("次の駅〔上の段へ戻した") && noMv.extra![0].includes("申込の見込み"), noMv.extra![0]);
+  assert.deepEqual(noMv.evidence, ["駅の想定:b:0", "駅の想定の読み:c:1"]);
   const mk: Record<string, number> = {}, fm: { il?: string; sxt?: string } = {};
   routeEvidenceMarks(on.evidence, mk, fm);
   assert.deepEqual([mk.station_expect, mk.station_expect_timeout, fm.sxt], [3, undefined, "c|1"], "印は元（3＝上の段へ戻した）・digest の sxt");
@@ -497,7 +502,7 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   const tb: StationExpectTable = {
     v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: "fx", mapV: null,
     record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
-    level1: "駅×場面", level1From: "試験", thinN: 5, names: { proposing: "提案" }, acts: {},
+    level1: "駅×場面", level1From: "試験", thinN: 5, gate1: { level: "駅×場面", hit: 43.9, naive: 40.1, from: "試験", day: "2026-12-27" }, names: { proposing: "提案" }, acts: {},
     rows: { pickup: { n: 40, c: 12, nx: [["proposing", 20]], nxN: 30, ap: [8, 40], vw: [10, 40], dA: 6.5, mA: 4, src: "takeuchi", mv: [] } },
     cells: { "駅×場面": {} },
   };

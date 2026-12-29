@@ -3,18 +3,25 @@
 // 読む所: app/lib/station-expect-server.ts（試験の回だけ・本番は quality_daily の表）。地図の駅の id・名前・本線が変わったら作り直す（試験 station-expect-server.test.ts が止める）
 export const STATION_EXPECT_SNAPSHOT: unknown = {
  "v": "station-expect@1",
- "builtAt": "2026-12-27T17:03:50.303Z",
+ "builtAt": "2026-12-28T13:12:36.041Z",
  "mapFp": "f14212465",
  "mapV": "m22fcdda4",
  "record": {
   "from": "2026-05-18",
   "to": "2026-12-27",
-  "at": "2026-12-27T17:03:50.303Z",
-  "turns": 614,
-  "convs": 193
+  "at": "2026-12-28T13:12:36.041Z",
+  "turns": 585,
+  "convs": 190
  },
  "level1": "駅×場面",
- "level1From": "既定（統括役 12/28 5時台の ⓪-2 の決め＝1手先は駅×場面・朝の数に use_line が無い）",
+ "level1From": "朝の数 backdata:map:next1 の shape_record.use_line=true",
+ "gate1": {
+  "level": "駅×場面",
+  "hit": 43.9,
+  "naive": 40.1,
+  "from": "shape_record.one.split／shape_record.station",
+  "day": "2026-12-29"
+ },
  "thinN": 5,
  "names": {
   "applying": "申込・審査",
@@ -33,17 +40,16 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
   "aix:property_recommendation": "AIX property_recommendation",
   "aix:property_send": "AIX property_send",
   "reply:answer": "答える返信",
-  "reply:invite_viewing": "内覧へ誘う返信",
   "reply:promise": "約束の返信（2段の1段目）"
  },
  "rows": {
   "proposing": {
-   "n": 181,
-   "c": 86,
+   "n": 171,
+   "c": 82,
    "nx": [
     [
      "estimate",
-     33
+     31
     ],
     [
      "pickup",
@@ -51,7 +57,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     ],
     [
      "applying",
-     17
+     16
     ],
     [
      "interested",
@@ -66,36 +72,36 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      3
     ]
    ],
-   "nxN": 96,
+   "nxN": 93,
    "ap": [
     36,
-    179
+    169
    ],
    "vw": [
-    8,
-    178
+    7,
+    168
    ],
    "dA": 5.9,
    "mA": 4,
    "mv": [
     {
      "act": "aix:property_recommendation",
-     "n": 47,
+     "n": 45,
      "nx": [
-      [
-       "estimate",
-       3
-      ],
       [
        "pickup",
        3
+      ],
+      [
+       "estimate",
+       2
       ],
       [
        "viewing_arrange",
        1
       ]
      ],
-     "nxN": 7,
+     "nxN": 6,
      "src": "takeuchi"
     },
     {
@@ -119,26 +125,6 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      "src": "takeuchi"
     },
     {
-     "act": "aix:estimate_sheet",
-     "n": 11,
-     "nx": [
-      [
-       "estimate",
-       5
-      ],
-      [
-       "pickup",
-       3
-      ],
-      [
-       "applying",
-       2
-      ]
-     ],
-     "nxN": 10,
-     "src": "takeuchi"
-    },
-    {
      "act": "reply:answer",
      "n": 9,
      "nx": [
@@ -157,17 +143,37 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      ],
      "nxN": 7,
      "src": "takeuchi"
+    },
+    {
+     "act": "aix:estimate_sheet",
+     "n": 8,
+     "nx": [
+      [
+       "estimate",
+       4
+      ],
+      [
+       "pickup",
+       3
+      ],
+      [
+       "applying",
+       1
+      ]
+     ],
+     "nxN": 8,
+     "src": "takeuchi"
     }
    ],
    "src": "takeuchi"
   },
   "pickup": {
-   "n": 132,
-   "c": 75,
+   "n": 125,
+   "c": 73,
    "nx": [
     [
      "proposing",
-     43
+     41
     ],
     [
      "applying",
@@ -186,14 +192,14 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      6
     ]
    ],
-   "nxN": 79,
+   "nxN": 77,
    "ap": [
     26,
-    131
+    124
    ],
    "vw": [
     7,
-    131
+    124
    ],
    "dA": 17.5,
    "mA": 5,
@@ -226,20 +232,20 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
    "src": "takeuchi"
   },
   "hearing": {
-   "n": 95,
-   "c": 76,
+   "n": 92,
+   "c": 74,
    "nx": [
     [
      "pickup",
-     23
+     22
     ],
     [
      "applying",
-     19
+     18
     ],
     [
      "proposing",
-     7
+     6
     ],
     [
      "estimate",
@@ -250,25 +256,25 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      2
     ]
    ],
-   "nxN": 53,
+   "nxN": 50,
    "ap": [
-    6,
-    91
+    8,
+    88
    ],
    "vw": [
-    5,
-    91
+    2,
+    88
    ],
-   "dA": 54,
-   "mA": 4,
+   "dA": 65.1,
+   "mA": 3,
    "mv": [
     {
      "act": "reply:promise",
-     "n": 32,
+     "n": 30,
      "nx": [
       [
        "pickup",
-       14
+       13
       ],
       [
        "applying",
@@ -276,10 +282,10 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
       ],
       [
        "proposing",
-       2
+       1
       ]
      ],
-     "nxN": 19,
+     "nxN": 17,
      "src": "takeuchi"
     },
     {
@@ -302,20 +308,20 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
    "src": "takeuchi"
   },
   "estimate": {
-   "n": 64,
-   "c": 36,
+   "n": 55,
+   "c": 34,
    "nx": [
-    [
-     "applying",
-     16
-    ],
-    [
-     "pickup",
-     14
-    ],
     [
      "proposing",
      13
+    ],
+    [
+     "applying",
+     12
+    ],
+    [
+     "pickup",
+     9
     ],
     [
      "interested",
@@ -330,58 +336,18 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      2
     ]
    ],
-   "nxN": 51,
+   "nxN": 42,
    "ap": [
     21,
-    64
+    55
    ],
    "vw": [
-    11,
-    64
+    7,
+    55
    ],
-   "dA": 5,
+   "dA": 8.3,
    "mA": 3,
    "mv": [
-    {
-     "act": "aix:estimate_sheet",
-     "n": 8,
-     "nx": [
-      [
-       "applying",
-       3
-      ],
-      [
-       "pickup",
-       1
-      ],
-      [
-       "proposing",
-       1
-      ]
-     ],
-     "nxN": 5,
-     "src": "takeuchi"
-    },
-    {
-     "act": "reply:answer",
-     "n": 7,
-     "nx": [
-      [
-       "applying",
-       3
-      ],
-      [
-       "interested",
-       2
-      ],
-      [
-       "pickup",
-       2
-      ]
-     ],
-     "nxN": 7,
-     "src": "takeuchi"
-    },
     {
      "act": "aix:property_recommendation",
      "n": 6,
@@ -389,26 +355,6 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
       [
        "proposing",
        5
-      ]
-     ],
-     "nxN": 5,
-     "src": "takeuchi"
-    },
-    {
-     "act": "reply:invite_viewing",
-     "n": 5,
-     "nx": [
-      [
-       "pickup",
-       2
-      ],
-      [
-       "viewing_arrange",
-       2
-      ],
-      [
-       "proposing",
-       1
       ]
      ],
      "nxN": 5,
@@ -453,7 +399,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
    ],
    "vw": [
     3,
-    50
+    51
    ],
    "dA": 15.2,
    "mA": 3,
@@ -604,14 +550,10 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
  "cells": {
   "駅×場面": {
    "estimate > ack": {
-    "n": 13,
+    "n": 12,
     "nx": [
      [
       "applying",
-      3
-     ],
-     [
-      "pickup",
       3
      ],
      [
@@ -619,34 +561,15 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
       3
      ],
      [
-      "viewing_arrange",
-      1
-     ]
-    ],
-    "nxN": 10,
-    "src": "takeuchi"
-   },
-   "estimate > apply": {
-    "n": 5,
-    "nx": [
-     [
-      "applying",
+      "pickup",
       2
      ],
      [
-      "pickup",
-      1
-     ],
-     [
-      "viewed",
-      1
-     ],
-     [
       "viewing_arrange",
       1
      ]
     ],
-    "nxN": 5,
+    "nxN": 9,
     "src": "takeuchi"
    },
    "estimate > conditions": {
@@ -665,7 +588,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "estimate > cost": {
-    "n": 9,
+    "n": 8,
     "nx": [
      [
       "proposing",
@@ -673,26 +596,22 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      ],
      [
       "applying",
-      3
+      2
      ],
      [
       "pickup",
       1
      ]
     ],
-    "nxN": 8,
+    "nxN": 7,
     "src": "takeuchi"
    },
    "estimate > question": {
-    "n": 14,
+    "n": 10,
     "nx": [
      [
       "applying",
-      4
-     ],
-     [
-      "pickup",
-      4
+      3
      ],
      [
       "proposing",
@@ -701,9 +620,13 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      [
       "interested",
       1
+     ],
+     [
+      "pickup",
+      1
      ]
     ],
-    "nxN": 11,
+    "nxN": 7,
     "src": "takeuchi"
    },
    "hearing > ack": {
@@ -722,26 +645,26 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "hearing > conditions": {
-    "n": 52,
+    "n": 49,
     "nx": [
      [
       "pickup",
-      20
+      19
      ],
      [
       "applying",
-      4
+      3
      ],
      [
       "proposing",
-      4
+      3
      ],
      [
       "estimate",
       1
      ]
     ],
-    "nxN": 29,
+    "nxN": 26,
     "src": "takeuchi"
    },
    "inquiry > conditions": {
@@ -791,7 +714,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "inquiry > question": {
-    "n": 11,
+    "n": 10,
     "nx": [
      [
       "applying",
@@ -810,11 +733,11 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "pickup > ack": {
-    "n": 63,
+    "n": 60,
     "nx": [
      [
       "proposing",
-      24
+      23
      ],
      [
       "applying",
@@ -833,7 +756,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
       4
      ]
     ],
-    "nxN": 44,
+    "nxN": 43,
     "src": "takeuchi"
    },
    "pickup > conditions": {
@@ -874,27 +797,8 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "nxN": 5,
     "src": "takeuchi"
    },
-   "pickup > question": {
-    "n": 11,
-    "nx": [
-     [
-      "proposing",
-      3
-     ],
-     [
-      "estimate",
-      1
-     ],
-     [
-      "viewing_arrange",
-      1
-     ]
-    ],
-    "nxN": 5,
-    "src": "takeuchi"
-   },
    "proposing > ack": {
-    "n": 34,
+    "n": 33,
     "nx": [
      [
       "pickup",
@@ -903,13 +807,9 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
      [
       "applying",
       2
-     ],
-     [
-      "estimate",
-      1
      ]
     ],
-    "nxN": 8,
+    "nxN": 7,
     "src": "takeuchi"
    },
    "proposing > apply": {
@@ -955,30 +855,30 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "proposing > cost": {
-    "n": 19,
+    "n": 16,
     "nx": [
      [
       "estimate",
-      7
+      6
      ],
      [
       "pickup",
       4
      ],
      [
-      "applying",
+      "viewing_arrange",
       2
      ],
      [
-      "viewing_arrange",
-      2
+      "applying",
+      1
      ],
      [
       "interested",
       1
      ]
     ],
-    "nxN": 16,
+    "nxN": 14,
     "src": "takeuchi"
    },
    "proposing > property_share": {
@@ -1005,7 +905,7 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
     "src": "takeuchi"
    },
    "proposing > question": {
-    "n": 25,
+    "n": 19,
     "nx": [
      [
       "estimate",
@@ -1130,25 +1030,25 @@ export const STATION_EXPECT_SNAPSHOT: unknown = {
  },
  "fit": {
   "apply30": {
-   "n": 604,
-   "convs": 186,
-   "base": 0.1976,
-   "station": 0.1704,
-   "stationScene": 0.1797,
-   "stationMove": 0.1721
+   "n": 575,
+   "convs": 183,
+   "base": 0.2055,
+   "station": 0.1789,
+   "stationScene": 0.188,
+   "stationMove": 0.1806
   },
   "viewing14": {
-   "n": 603,
-   "convs": 185,
-   "base": 0.0884,
-   "station": 0.0788,
-   "stationScene": 0.0806,
-   "stationMove": 0.0823
+   "n": 575,
+   "convs": 183,
+   "base": 0.0806,
+   "station": 0.07,
+   "stationScene": 0.0719,
+   "stationMove": 0.0729
   }
  },
- "excludedConvs": 195,
+ "excludedConvs": 196,
  "srcCounts": {
-  "takeuchi": 45,
+  "takeuchi": 40,
   "staff_polished": 0,
   "backoff": 0
  }

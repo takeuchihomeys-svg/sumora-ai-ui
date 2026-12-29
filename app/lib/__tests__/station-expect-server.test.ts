@@ -4,7 +4,7 @@
 //   先に始めた読み（warm）を地図の文の所（now）が待つ＝読みは1回／写しの表は今の地図の駅で読める（地図を変えたら作り直す）
 import assert from "node:assert/strict";
 import { STATION_EXPECT_SNAPSHOT } from "../station-expect-snapshot";
-import { STATION_EXPECT_METRIC, STATION_EXPECT_V, stationExpectTableOf, type StationExpectTable } from "../station-expect";
+import { STATION_EXPECT_METRIC, STATION_EXPECT_V, stationExpectNextOpenOf, stationExpectTableOf, type StationExpectTable } from "../station-expect";
 import {
   STATION_EXPECT_CACHE_NG_MS, STATION_EXPECT_CACHE_OK_MS, STATION_EXPECT_TIMEOUT_MS, resetStationExpectCache, stationExpectExamRun, stationExpectMapFpNow,
   stationExpectNow, stationExpectWarm, type StationExpectClient,
@@ -71,6 +71,10 @@ async function main() {
     assert.ok(Object.keys(snap!.rows).length > 0 && (snap!.excludedConvs ?? 0) > 0, "問題の会話を除いて作った写し");
     const text = JSON.stringify(STATION_EXPECT_SNAPSHOT);
     assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-/.test(text), "写しに会話の id を入れない");
+    // 2026-12-29 #1964（fb3df722 ②）: 写しは朝の数で測った段と素朴な基準の門の数を持つ（無いと試験の on で次の駅の割合が出ない＝作り直す）
+    assert.ok(snap!.gate1 && snap!.gate1.level === snap!.level1, "写しに素朴な基準の門の数（1手先の段と同じ段）");
+    assert.ok(!snap!.level1From.startsWith("既定"), "写しの段は朝の数で決めた物（既定＝測っていない段で作らない）");
+    assert.equal(typeof stationExpectNextOpenOf(snap!), "boolean");
   }
   // 本番の on: 読む列と条件・使える答えは 30分置く
   {

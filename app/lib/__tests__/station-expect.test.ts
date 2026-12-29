@@ -2,21 +2,27 @@
 // 2026-12-28 作業員W1（台帳 #1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の表の読み・1行・根拠の印（作り物の表だけ・お客様の文は入れない）
 //   構造を見る: 表の門（版・地図の指紋・段・形・古さ）／次の駅の段の分かれ道（場面のマス・薄い時と場面が読めない時は上の段へ戻した事を書く）／
 //   一手ごとの次の駅（本人の太い一手の多い順に3つ＋待つ一手・一手ごとの申込は出さない）／上限 300字で一手を後ろから落とす／根拠と印の往復
+//   2026-12-29 #1964（fb3df722 ②）: 素朴な基準の門（朝の当たりが素朴な基準を上回る段の日だけ次の駅の割合・駅の段と測っていない表は出さない）
+//   2026-12-29 #1964（統括役 16時台「測るまで出さない」）: 一手ごとの次の駅の門（駅×一手の朝の当たりが素朴な基準を上回る日だけ・今の表は欄が無い＝出さない）
 import assert from "node:assert/strict";
 import {
   EXPECT_KEY_JOIN, STATION_EXPECT_EVIDENCE, STATION_EXPECT_LINE_MAX, STATION_EXPECT_READ_EVIDENCE, STATION_EXPECT_V,
   expectSceneKeyOf, stationExpectEvidenceOf, stationExpectLineOf, stationExpectLineOn, stationExpectMapFpOf, stationExpectMarkOf,
-  stationExpectReadEvidenceOf, stationExpectReadOf, stationExpectTableOf, type ExpectMove, type StationExpectTable,
+  stationExpectMovesOpenOf, stationExpectNextOpenOf, stationExpectReadEvidenceOf, stationExpectReadOf, stationExpectTableOf, type ExpectMove, type ExpectMoveGate, type ExpectNextGate, type StationExpectTable,
 } from "../station-expect";
 
 const NODES = { pickup: { name: "物件出し" }, proposing: { name: "提案" }, estimate: { name: "見積" }, viewing_arrange: { name: "内覧の調整" } };
 const MAIN = ["pickup", "proposing", "estimate", "viewing_arrange"];
 const FP = stationExpectMapFpOf(NODES, MAIN);
 const mv = (act: string, n: number, nx: Array<[string, number]>, nxN: number, src: ExpectMove["src"] = "takeuchi"): ExpectMove => ({ act, n, nx, nxN, src });
+/** 素朴な基準の門が開く朝の数（12/29 の本番の朝の数 shape_record と同じ形: 駅×場面 43.9% 対 駅だけ 40.1%） */
+const GATE: ExpectNextGate = { level: "駅×場面", hit: 43.9, naive: 40.1, from: "shape_record.one.split／shape_record.station", day: "2026-12-27" };
+/** 一手ごとの次の駅の門が開く作り物の朝の数（2026-12-29 統括役 16時台・朝の数にまだこの段は無い＝本番の表と試験の写しには欄が無い） */
+const GATE_MV: ExpectMoveGate = { level: "駅×一手", hit: 50, naive: 40.1, from: "試験（作り物）", day: "2026-12-27" };
 const table = (over: Partial<StationExpectTable> = {}): StationExpectTable => ({
   v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: FP, mapV: "m1",
   record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
-  level1: "駅×場面", level1From: "試験", thinN: 5,
+  level1: "駅×場面", level1From: "試験", gate1: GATE, gateMv: GATE_MV, thinN: 5,
   names: { pickup: "物件出し", proposing: "提案", estimate: "見積", viewing_arrange: "内覧の調整" },
   acts: { "aix:property_send": "物件送付", "reply:promise": "約束の返信", "reply:answer": "答える", "reply:wait": "待つ返信", "aix:estimate_sheet": "見積書", "aix:thin": "薄い一手", "aix:staff": "従業員の一手" },
   rows: {
@@ -135,13 +141,104 @@ assert.equal(expectSceneKeyOf(null, null), null);
   assert.equal(stationExpectEvidenceOf(l), `${STATION_EXPECT_EVIDENCE}s:4`);
   assert.equal(stationExpectMarkOf(stationExpectEvidenceOf(l)), 2);
 }
-// 1手先の段が駅（W2 の朝の数が駅だけを選んだ日）: 場面を見ない
+// 1手先の段が駅（W2 の朝の数が駅だけを選んだ日）: 場面を見ない。2026-12-29 #1964 から駅の段は素朴な基準そのもの（差 0）＝門が開かない＝
+//   次の駅の割合を出さない（一手ごとの次の駅と申込の見込みは出す）
 {
-  const l = stationExpectLineOf(table({ level1: "駅" }), { node: "pickup" }, "cost")!;
+  const t = table({ level1: "駅", gate1: { level: "駅", hit: 40.1, naive: 40.1, from: "shape_record.station", day: "2026-12-27" } });
+  assert.equal(stationExpectNextOpenOf(t), false, "駅の段は開かない");
+  const l = stationExpectLineOf(t, { node: "pickup" }, "cost")!;
   assert.equal(l.src, "takeuchi");
   assert.equal(l.key, "pickup");
-  assert.ok(l.line.includes("次の駅（この駅の本人 30番）: 提案 67%・見積 20%・内覧の調整 13%"), l.line);
+  assert.ok(!l.line.includes("次の駅（") && !l.line.includes("次の駅〔"), l.line);
+  assert.ok(l.line.includes("一手ごとの次の駅: 物件送付→提案 83%（12番）") && l.line.includes("申込の見込み（駅の段・この駅の本人 40番/12会話）"), l.line);
   assert.ok(!l.line.includes("場面"), l.line);
+  // 駅の当たりが素朴を上回る作り物でも、駅の段は開かない（素朴な基準＝駅だけで一番多い次の駅そのもの）
+  assert.equal(stationExpectNextOpenOf({ level1: "駅", gate1: { level: "駅", hit: 50, naive: 40, from: "x", day: "2026-12-27" } }), false);
+}
+// 2026-12-29 #1964（竹内さんの決め fb3df722 ②「素朴な基準を上回らない指標は使わない」）: 素朴な基準の門
+{
+  const open = table();
+  assert.equal(stationExpectNextOpenOf(open), true, "駅×場面 43.9 対 素朴 40.1＝開く");
+  const lo = stationExpectLineOf(open, { node: "pickup" }, "cost")!;
+  const segOpen = lo.line.split("／");
+  // 閉じる: 朝の数が無い（測っていない）・同じ（上回らない）・下回る・朝の数の段が表の段と違う
+  const closed: Array<[string, StationExpectTable]> = [
+    ["朝の数が無い", table({ gate1: undefined })],
+    ["同じ", table({ gate1: { ...GATE, hit: 40.1 } })],
+    ["下回る", table({ gate1: { ...GATE, hit: 39.9 } })],
+    ["段が違う", table({ gate1: { ...GATE, level: "駅" } })],
+  ];
+  for (const [why, t] of closed) {
+    assert.equal(stationExpectNextOpenOf(t), false, why);
+    const l = stationExpectLineOf(t, { node: "pickup" }, "cost")!;
+    assert.ok(l, `${why}: 一手ごとと申込の見込みがあるので行は出る`);
+    assert.ok(!l.line.includes("次の駅（") && !l.line.includes("次の駅〔"), `${why}: ${l.line}`);
+    const seg = l.line.split("／");
+    assert.equal(seg.length, 2, `${why}: 一手ごと／申込の見込み の2つ`);
+    assert.equal(seg[0].replace(/^駅の想定（[^）]*）: /, ""), segOpen[1], `${why}: 一手ごとの字は開いた日と同じ`);
+    assert.equal(seg[1], segOpen[2], `${why}: 申込の見込みの字は開いた日と同じ`);
+    assert.equal(l.src, "takeuchi", `${why}: 元の印は本人のまま`);
+    assert.equal(l.key, "pickup", `${why}: マスを引かない`);
+    assert.equal(l.moves, lo.moves);
+    // 上の段へ戻す番（薄いマス・場面が読めない番）も、戻した駅の割合を出さない
+    for (const sc of ["viewing", null, "question"]) {
+      const b = stationExpectLineOf(t, { node: "pickup" }, sc)!;
+      assert.ok(!b.line.includes("次の駅") || b.line.includes("一手ごとの次の駅") && !b.line.includes("次の駅（") && !b.line.includes("次の駅〔"), `${why}/${sc}: ${b.line}`);
+      assert.equal(b.src, "takeuchi", `${why}/${sc}: 戻した印・磨いた従業員の印は付けない`);
+    }
+  }
+  // 次の駅しか無い駅（一手も申込の見込みも薄い）: 開いた日は次の駅だけの行・閉じた日は行を出さない
+  const onlyNext = { rows: { pickup: { ...open.rows.pickup, mv: [], ap: [1, 4] as const } } };
+  assert.ok(stationExpectLineOf(table(onlyNext), { node: "pickup" }, "cost")!.line.includes("次の駅（この駅でこの場面の本人 10番）"));
+  assert.equal(stationExpectLineOf(table({ ...onlyNext, gate1: undefined }), { node: "pickup" }, "cost"), null, "閉じた日に残る物が無い＝行を出さない");
+  // 表の門: gate1 は無くても読む（古い表＝測っていない）・形が違えば読まない
+  assert.ok(stationExpectTableOf(table({ gate1: undefined }), { mapFp: FP, nowMs: NOW }));
+  assert.equal(stationExpectTableOf(open, { mapFp: FP, nowMs: NOW })?.gate1, GATE);
+  for (const bad of [null, "x", { ...GATE, level: "駅×細かい状態" }, { ...GATE, hit: "43.9" }, { ...GATE, naive: NaN }, { ...GATE, day: 20261227 }, { level: "駅×場面", hit: 1, naive: 0 }])
+    assert.equal(stationExpectTableOf({ ...open, gate1: bad as never }, { mapFp: FP, nowMs: NOW }), null, JSON.stringify(bad));
+}
+// 2026-12-29 #1964（統括役 16時台の決め「測るまで出さないでください（fb3df722 ②）」）: 一手ごとの次の駅の門（駅×一手の朝の当たり gateMv）
+//   作り物の表は門が開く朝の数を持つ（上の一手ごとの試験は開いた日の形）。今の本番の表と試験の写しは欄が無い＝閉じる
+{
+  const open = table();
+  assert.equal(stationExpectMovesOpenOf(open), true, "作り物の朝の数 50 対 素朴 40.1＝開く");
+  assert.equal(stationExpectMovesOpenOf({ gateMv: { ...GATE_MV, level: "駅×場面" as never } }), false, "段の名が違う");
+  const closed: Array<[string, StationExpectTable]> = [
+    ["朝の数が無い（今の本番の表）", table({ gateMv: undefined })],
+    ["同じ", table({ gateMv: { ...GATE_MV, hit: 40.1 } })],
+    ["下回る", table({ gateMv: { ...GATE_MV, hit: 39.9 } })],
+  ];
+  for (const [why, t] of closed) {
+    assert.equal(stationExpectMovesOpenOf(t), false, why);
+    assert.equal(stationExpectNextOpenOf(t), true, `${why}: 次の駅の門とは別`);
+    for (const sc of ["cost", "viewing", null, "question"]) {
+      const lOpen = stationExpectLineOf(open, { node: "pickup" }, sc)!;
+      const l = stationExpectLineOf(t, { node: "pickup" }, sc)!;
+      assert.ok(l, `${why}/${sc}: 次の駅と申込の見込みがあるので行は出る`);
+      assert.ok(lOpen.line.includes("一手ごとの次の駅"), `${why}/${sc}: 開いた日は一手ごとがある`);
+      assert.ok(!l.line.includes("一手ごと"), `${why}/${sc}: ${l.line}`);
+      for (const a of Object.values(t.acts)) assert.ok(!l.line.includes(a), `${why}/${sc}: 一手の名前を出さない（${a}）`);
+      assert.deepEqual(l.line.split("／"), lOpen.line.split("／").filter((s) => !s.startsWith("一手ごとの次の駅")), `${why}/${sc}: 次の駅と申込の見込みの字は開いた日と同じ`);
+      assert.equal(l.moves, 0, `${why}/${sc}: 根拠の一手の数は 0`);
+      assert.equal(stationExpectEvidenceOf(l), stationExpectEvidenceOf({ src: lOpen.src, moves: 0 }), `${why}/${sc}: 根拠の元の印は開いた日と同じ`);
+      assert.equal(l.key, lOpen.key, `${why}/${sc}: マスは同じ`);
+    }
+  }
+  // 次の駅の門も閉じた日: 申込の見込みだけの行・申込の見込みも薄ければ行を出さない
+  const lb = stationExpectLineOf(table({ gate1: undefined, gateMv: undefined }), { node: "pickup" }, "cost")!;
+  assert.ok(lb.line.startsWith("駅の想定（") && lb.line.includes("申込の見込み（駅の段・この駅の本人 40番/12会話）"), lb.line);
+  assert.equal(lb.line.split("／").length, 1, lb.line);
+  assert.ok(!lb.line.includes("次の駅"), lb.line);
+  assert.equal(stationExpectLineOf(table({ gate1: undefined, gateMv: undefined, rows: { pickup: { ...open.rows.pickup, ap: [1, 4] } } }), { node: "pickup" }, "cost"), null, "残る物が無い＝行を出さない");
+  // 一手ごとしか無い駅（次の駅も申込の見込みも薄い）: 開いた日は一手ごとだけの行・閉じた日は行を出さない
+  const onlyMv: Partial<StationExpectTable> = { rows: { pickup: { ...open.rows.pickup, nx: [], nxN: 0, ap: [1, 4] } }, cells: {} };
+  assert.ok(stationExpectLineOf(table(onlyMv), { node: "pickup" }, "cost")!.line.includes("一手ごとの次の駅: 物件送付→提案 83%（12番）"));
+  assert.equal(stationExpectLineOf(table({ ...onlyMv, gateMv: undefined }), { node: "pickup" }, "cost"), null, "閉じた日に残る物が無い＝行を出さない");
+  // 表の門: gateMv は無くても読む（測っていない＝閉じる）・形や段の名が違えば読まない
+  assert.ok(stationExpectTableOf(table({ gateMv: undefined }), { mapFp: FP, nowMs: NOW }));
+  assert.equal(stationExpectTableOf(open, { mapFp: FP, nowMs: NOW })?.gateMv, GATE_MV);
+  for (const bad of [null, "x", { ...GATE_MV, level: "駅×場面" }, { ...GATE_MV, hit: "50" }, { ...GATE_MV, naive: NaN }, { ...GATE_MV, day: 20261227 }, { level: "駅×一手", hit: 1, naive: 0 }])
+    assert.equal(stationExpectTableOf({ ...open, gateMv: bad as never }, { mapFp: FP, nowMs: NOW }), null, JSON.stringify(bad));
 }
 // 行を出さない: 申込から先・表に無い駅・薄い駅・次も一手も申込も薄い駅・本人でない行・位置が無い
 {

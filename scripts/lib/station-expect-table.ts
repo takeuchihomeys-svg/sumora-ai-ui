@@ -8,11 +8,12 @@
 //   薄い所: 駅の行・場面のマス・一手は、数える番が thinN（MAP_THIN_N と同じ 5）に届く物だけ表に入れる（届かないマスは読む側が上の段＝駅へ戻す）。
 //   当てはまり（fit）: 申込30日・内覧14日の Brier を、その会話の番を除いて数える（段＝全部／駅／駅×場面／駅×一手・thinN に届かない段は上の段へ）。
 //     次の駅の当たりは W2 の map-check の朝の数（backdata:map:next1）が正本＝ここでは数えない（表の段 level1 はその数から読む・station-expect-build.ts）。
+// 2026-12-29 作業員W1（#1964・fb3df722 ②）: 素朴な基準の門の数（gate1）も同じ朝の数の1行から写す（next1GateOf・数えるのは W2 の正本のまま・ここは写すだけ）。
 import { laterStationsOf } from "./turn-backplan";
 import { labelNoiseOf, turnOutcomeOf, type LabelNoise, type Milestones, type OutcomeTurn } from "./turn-outcomes";
 import {
-  EXPECT_KEY_JOIN, expectSceneKeyOf, STATION_EXPECT_V,
-  type ExpectCell, type ExpectFit, type ExpectMove, type ExpectNext, type ExpectRow, type ExpectSrc, type StationExpectTable,
+  EXPECT_KEY_JOIN, expectSceneKeyOf, STATION_EXPECT_MAX_AGE_DAYS, STATION_EXPECT_V,
+  type ExpectCell, type ExpectFit, type ExpectMove, type ExpectNext, type ExpectNextGate, type ExpectRow, type ExpectSrc, type StationExpectTable,
 } from "../../app/lib/station-expect";
 
 /** 薄い所の線（scripts/lib/map-check.MAP_THIN_N と同じ 5） */
@@ -39,6 +40,8 @@ export type ExpectBuildInput = {
   mapV: string | null;
   level1: "駅" | "駅×場面";
   level1From: string;
+  /** 2026-12-29 #1964: 素朴な基準の門の数（next1GateOf・無い時は表に入れない＝読む側は次の駅の割合を出さない） */
+  gate1?: ExpectNextGate | null;
   builtAt: string;
   /** 除く会話（頭8字・試験の写しは問題の会話を除く） */
   excludeConvs?: ReadonlySet<string>;
@@ -208,7 +211,7 @@ export function buildStationExpectTable(i: ExpectBuildInput): StationExpectTable
   return {
     v: STATION_EXPECT_V, builtAt: i.builtAt, mapFp: i.mapFp, mapV: i.mapV,
     record: { from: times.length ? jstDay(Math.min(...times)) : "", to: times.length ? jstDay(Math.max(...times)) : "", at: i.snapshotAt, turns: ss.length, convs: new Set(ss.map((s) => s.conv)).size },
-    level1: i.level1, level1From: i.level1From, thinN, names, acts, rows: outRows, cells: { "駅×場面": scene },
+    level1: i.level1, level1From: i.level1From, ...(i.gate1 ? { gate1: i.gate1 } : {}), thinN, names, acts, rows: outRows, cells: { "駅×場面": scene },
     fit: { apply30: expectFitOf(ss, "ap", thinN), viewing14: expectFitOf(ss, "vw", thinN) },
     excludedConvs: i.excludeConvs?.size ?? 0, srcCounts,
   };
@@ -222,6 +225,30 @@ export function level1FromYardstick(detail: unknown): { level1: "駅" | "駅×�
   if (typeof rec === "boolean") return { level1: rec ? "駅×場面" : "駅", from: `朝の数 backdata:map:next1 の shape_record.use_line=${rec}` };
   if (typeof sh === "boolean") return { level1: sh ? "駅×場面" : "駅", from: `朝の数 backdata:map:next1 の shape.use_line=${sh}` };
   return { level1: "駅×場面", from: "既定（統括役 12/28 5時台の ⓪-2 の決め＝1手先は駅×場面・朝の数に use_line が無い）" };
+}
+
+/**
+ * 2026-12-29 作業員W1（#1964・竹内さんの決め fb3df722 ②「素朴な基準を上回らない指標は使わない」・b7f033b5）: 素朴な基準の門の数（表の gate1）を
+ *   W2 の朝の数（backdata:map:next1 の1行・day と detail）から写す（純関数）。写す欄は level1FromYardstick と同じ順（shape_record → shape）:
+ *   駅×場面＝one.split（分けて測った当たり・その会話を除く）と station（駅だけ＝素朴な基準）。駅の段は station を当たりと素朴の両方に置く
+ *   （素朴な基準そのもの＝門は開かない・数は見えるように残す）。朝の数の日（JST）が今日より先・STATION_EXPECT_MAX_AGE_DAYS 日より古い・読めない時は null
+ *   （＝測っていない＝読む側は次の駅の割合を出さない・朝の数が止まったら2日で門が閉じる）。
+ */
+export function next1GateOf(detail: unknown, level1: "駅" | "駅×場面", day: unknown, nowMs: number): ExpectNextGate | null {
+  const d = detail && typeof detail === "object" ? (detail as Record<string, unknown>) : null;
+  const dd = typeof day === "string" ? day.slice(0, 10) : "";
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(dd)) return null;
+  const age = (Date.parse(`${jstDay(nowMs)}T00:00:00Z`) - Date.parse(`${dd}T00:00:00Z`)) / D;
+  if (!(age >= 0 && age <= STATION_EXPECT_MAX_AGE_DAYS)) return null;
+  const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+  for (const k of ["shape_record", "shape"] as const) {
+    const s = d[k] && typeof d[k] === "object" ? (d[k] as { level?: unknown; station?: unknown; one?: unknown }) : null;
+    if (!s || !num(s.station)) continue;
+    if (level1 === "駅") return { level: "駅", hit: s.station, naive: s.station, from: `${k}.station`, day: dd };
+    const split = s.one && typeof s.one === "object" ? (s.one as { split?: unknown }).split : undefined;
+    if (s.level === "駅×場面" && num(split)) return { level: "駅×場面", hit: split, naive: s.station, from: `${k}.one.split／${k}.station`, day: dd };
+  }
+  return null;
 }
 
 /** 問題集（problems.json の本文）から会話の頭8字を拾う（"conv":"<uuid>" だけ・本文は読まない＝正規表現で id の形だけ） */
