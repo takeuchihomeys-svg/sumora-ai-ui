@@ -87,7 +87,8 @@ export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin:
  *  12/29 夜の下見: 14日の判断 584・入る 27.2%・合う 8.7%（従業員 23/238）。
  *  quality_daily の grasp:substate（scope all・employee・takeuchi・1日1行の上書き）は統括役 12/29 23時台の OK「枝に --write を足してください（行を足すだけで DDL は無し・
  *  scope の CHECK と照らす試験・本番で書き始めるのは束が入った後の朝の回から）」＝ --write 付き。書く前に quality-daily-scope.qualityDailyRowProblems で照らす。
- *  LLM 0・DB は窓の読み（判断の id と digest->>ar 約600行・見張りの番の decision_id と書き手 約700行）と quality_daily の3行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1） */
+ *  LLM 0・DB は窓の読み（判断の id・会話 id・digest->>ar 約600行・見張りの番の decision_id と書き手 約700行・本番のスイッチの組 1行と段の表）と quality_daily の4行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）
+ *  v2（12/29 23時台・作業員W2・統括役の決め ①）: 申込の後（地図の外）は分母から外し別の行 grasp:substate:out_of_map（all）に書く・隣の駅は本番の段（ROUTE_SUBSTATE_ALSO_AT を本番と同じ stageOn で）で合う側に数える（スイッチの組か段の表が読めない時は止める） */
 export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {

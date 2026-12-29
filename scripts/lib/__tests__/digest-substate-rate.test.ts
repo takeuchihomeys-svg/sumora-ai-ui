@@ -40,7 +40,7 @@ ok("混ざる駅は net・表の札だけの駅は table_only・訳・作る行�
 // ── 率の数え ──
 // 正本の表から、駅と合う状態・合わない状態・隣の駅の状態を選ぶ（決め打ちの id にしない）
 const netSub = SUBSTATES.find((s) => !SUBSTATE_TABLE_ONLY.has(s.id) && (MAIN_ROUTE as readonly string[]).includes(s.at))!;
-const otherNode = MAIN_ROUTE.find((x) => x !== netSub.at && !(SUBSTATE_ALSO_AT[netSub.id] ?? []).includes(x))!;
+const otherNode = MAIN_ROUTE.find((x) => x !== netSub.at && !(SUBSTATE_ALSO_AT[netSub.id] ?? []).includes(x) && !(x in MAP_NO_SUB_OK))!;
 const alsoPair = Object.entries(SUBSTATE_ALSO_AT).filter(([id]) => id !== netSub.id).map(([id, xs]) => ({ id, node: xs.find((x) => (MAIN_ROUTE as readonly string[]).includes(x) && SUBSTATES.find((s) => s.id === id)?.at !== x) })).find((x) => !!x.node)!;
 const branchSub = SUBSTATES.find((s) => !(MAIN_ROUTE as readonly string[]).includes(s.at))!;
 ok("試験の材料が表から取れる", !!netSub && !!otherNode && !!alsoPair?.node && !!branchSub, { netSub: netSub?.id, otherNode, alsoPair, branchSub: branchSub?.id });
@@ -76,6 +76,55 @@ ok("駅ごとの書き手の n の和＝その駅の n", Object.values(r.byStati
 ok("駅と合う駅の行に置き場の種類が付く", r.byStation[netSub.at]?.home === "net" && r.byStation[netSub.at]?.atMatch === 1);
 ok("合わない状態は offStation に id で（隣・辞書に無い・合わない）", r.offStation[netSub.id] === 1 && r.offStation[alsoPair.id] === 1 && r.offStation["no_such_sub"] === 1 && !(branchSub.id in r.offStation), r.offStation);
 ok("駅ごとは判断の多い順", (() => { const xs = Object.values(r.byStation).map((s) => s.n); return xs.every((v, i) => i === 0 || v <= xs[i - 1]); })());
+ok("v1 の行（alsoOn の無い行）は隣の駅を合う側に数えない（alsoCounted 0）", r.total.alsoCounted === 0, r.total);
+ok("地図の外の判断が無い日は outOfMap が 0", r.outOfMap.n === 0 && Object.keys(r.outOfMap.byNode).length === 0, r.outOfMap);
+
+// ── v2 ①: 申込の後（地図の外＝MAP_NO_SUB_OK の駅）は分母から外して別に数える（統括役 12/29 23時台の決め ①・竹内さんの決め「申込以降は対象外」） ──
+const outNodes = Object.keys(MAP_NO_SUB_OK);
+ok("地図の外の駅は正本の表から（applying・won）", outNodes.includes("applying") && outNodes.includes("won"), outNodes);
+{
+  const oRows: SubRateIn[] = [
+    ...rows,
+    { ar: `applying|rank_waiting|${netSub.id}|v1`, writer: "unwatched" },  // 申込の後・札あり
+    { ar: `applying|postponed||v1`, writer: "none" },                      // 申込の後・札なし
+    { ar: `won|||v1`, writer: "employee" },                                // 成約・札なし
+    { ar: `applying|${branchSub.at}|${branchSub.id}|v1`, writer: "unwatched" }, // 申込の後でも分かれ道の置き場は合う（数えるのは outOfMap の中だけ）
+  ];
+  const o = substateRateOf(oRows);
+  ok("申込の後は total・書き手・駅ごとに入れない（v1 の 7 のまま）", o.total.n === r.total.n && o.total.withSub === r.total.withSub && o.total.atMatch === r.total.atMatch && WRITER_KINDS.every((k) => o.byWriter[k].n === r.byWriter[k].n), { o: o.total, r: r.total });
+  ok("申込の後の駅は駅ごとの表に出ない", !("applying" in o.byStation) && !("won" in o.byStation), Object.keys(o.byStation));
+  ok("申込の後の状態は offStation に入れない", JSON.stringify(o.offStation) === JSON.stringify(r.offStation), o.offStation);
+  ok("outOfMap に 4（札あり 2・分かれ道で合う 1）・駅ごとの判断の数（applying 3・won 1）", o.outOfMap.n === 4 && o.outOfMap.withSub === 2 && o.outOfMap.atMatch === 1 && o.outOfMap.byNode.applying === 3 && o.outOfMap.byNode.won === 1, o.outOfMap);
+  ok("outOfMap の割合（札あり 50%）", o.outOfMap.subPct === 50, o.outOfMap);
+  const ol = substateRateLineOf(o);
+  ok("1行に申込の後（地図の外・分母の外）と札ありの数", ol.includes("申込の後（地図の外・分母の外）4（札あり 2）"), ol);
+  const oq = substateRateQualityRows(o, "2026-12-29", 14, { alsoAtStage: "all" });
+  const oo = oq.find((x) => x.metric === "grasp:substate:out_of_map")!;
+  ok("別の行 grasp:substate:out_of_map（all・値は札ありの割合・n は判断・駅ごとの数）", !!oo && oo.scope === "all" && oo.value === 50 && oo.n === 4 && (oo.detail.by_node as Record<string, number>).applying === 3, oo);
+  ok("主の行の detail に分母から外した数と本番の段の字", oq[0].detail.out_of_map_n === 4 && oq[0].detail.also_at_stage === "all", oq[0].detail);
+  ok("別の行を足しても DB の CHECK の scope に合い、同じ鍵の2行が無い", (() => { const b = qualityDailyRowProblems(oq); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
+}
+
+// ── v2 ②: 隣の駅は本番の段（行ごとの alsoOn）が on の時だけ合う側（detail の also_at は残す） ──
+{
+  const a0 = substateRateOf([{ ar: `${alsoPair.node}||${alsoPair.id}|v2`, writer: "employee" }]);
+  const a1 = substateRateOf([{ ar: `${alsoPair.node}||${alsoPair.id}|v2`, writer: "employee", alsoOn: true }]);
+  const aF = substateRateOf([{ ar: `${alsoPair.node}||${alsoPair.id}|v2`, writer: "employee", alsoOn: false }]);
+  ok("段 off（alsoOn 無し・false）: 合わない・隣の駅 1・合う側 0・offStation に出る", a0.total.atMatch === 0 && a0.total.alsoAt === 1 && a0.total.alsoCounted === 0 && a0.offStation[alsoPair.id] === 1 && aF.total.atMatch === 0 && aF.total.alsoCounted === 0, { a0: a0.total, aF: aF.total });
+  ok("段 on（alsoOn true）: 合う 1・隣の駅 1（残す）・合う側 1・offStation に出ない", a1.total.atMatch === 1 && a1.total.alsoAt === 1 && a1.total.alsoCounted === 1 && !(alsoPair.id in a1.offStation), a1);
+  ok("段 on でも駅ごとの行に隣の駅の数が残る", a1.byStation[alsoPair.node!]?.alsoAt === 1 && a1.byStation[alsoPair.node!]?.alsoCounted === 1 && a1.byStation[alsoPair.node!]?.atMatch === 1, a1.byStation[alsoPair.node!]);
+  // 合わない駅の状態に alsoOn を付けても合う側に入らない（隣の駅の表に無い駅）
+  const n1 = substateRateOf([{ ar: `${otherNode}||${netSub.id}|v1`, writer: "employee", alsoOn: true }]);
+  ok("隣の駅の表に無い駅は alsoOn でも合わない", n1.total.atMatch === 0 && n1.total.alsoAt === 0 && n1.total.alsoCounted === 0, n1.total);
+  // 置き場の駅（家）は alsoOn に関係なく合う・隣の駅に数えない
+  const h1 = substateRateOf([{ ar: `${netSub.at}||${netSub.id}|v1`, writer: "employee", alsoOn: true }]);
+  ok("家の駅は alsoOn でも隣の駅に数えない", h1.total.atMatch === 1 && h1.total.alsoAt === 0 && h1.total.alsoCounted === 0, h1.total);
+  const aq = substateRateQualityRows(a1, "2026-12-29", 14, { alsoAtStage: "all" });
+  ok("detail に also_at（残す）と also_counted", aq[0].detail.also_at === 1 && aq[0].detail.also_counted === 1 && aq[0].value === 100, aq[0].detail);
+  const al = substateRateLineOf(a1);
+  ok("1行に隣の駅と本番の段で合う側の数", al.includes("隣の駅 1（うち本番の段で合う側 1）"), al);
+}
+
 // 書き手の字が型の外（壊れた入力）は見張りの外に寄せる（落とさない）
 const bad = substateRateOf([{ ar: `${netSub.at}||${netSub.id}|v1`, writer: "boss" as never }]);
 ok("型の外の書き手は unwatched", bad.byWriter.unwatched.n === 1 && bad.total.n === 1);
@@ -96,12 +145,13 @@ const line = substateRateLineOf(r);
 ok("1行に判断の数・入る・合う・従業員・竹内さん・辞書に無い 🔴", line.includes("判断 7") && line.includes("入る 6") && line.includes("合う 3") && line.includes("従業員 2/4") && line.includes("竹内さん 0/1") && line.includes("🔴 辞書に無い状態 1"), line);
 ok("1行に会話 id・本文の欄が無い（数と駅の id だけ）", !/[0-9a-f]{8}-[0-9a-f]{4}/.test(line));
 const q = substateRateQualityRows(r, "2026-12-29");
-ok("行は all・employee・takeuchi（n が 0 の書き手は出さない）", q.map((x) => x.scope).join(",") === "all,employee,takeuchi", q.map((x) => x.scope));
+ok("行は all・employee・takeuchi と申込の後の別の行（n が 0 の書き手は出さない・申込の後の行は毎日出す）", q.map((x) => `${x.metric}/${x.scope}`).join(",") === "grasp:substate/all,grasp:substate/employee,grasp:substate/takeuchi,grasp:substate:out_of_map/all", q.map((x) => `${x.metric}/${x.scope}`));
+ok("申込の後が 0 の日の別の行は n 0・値 null", (() => { const x = q.find((y) => y.metric === "grasp:substate:out_of_map")!; return x.n === 0 && x.value === null; })());
 ok("all の値は合う率・n は判断", q[0].metric === "grasp:substate" && q[0].value === 42.9 && q[0].n === 7 && q[0].day === "2026-12-29");
 ok("どの行にも source（書いた台本）が付く", q.every((x) => x.source === "grasp-hit-daily"));
 ok("行は DB の CHECK の scope の名簿に合い、同じ鍵の2行が無い", (() => { const b = qualityDailyRowProblems(q); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
 ok("detail に駅ごとの置き場の種類と従業員の数", (q[0].detail.by_station as Record<string, { home: string; emp_n: number }>)[netSub.at].home === "net" && (q[0].detail.by_station as Record<string, { emp_n: number }>)[netSub.at].emp_n >= 1);
 const q2 = substateRateQualityRows(substateRateOf([{ ar: `${netSub.at}||${netSub.id}|v1`, writer: "employee" }]), "2026-12-29");
-ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.map((x) => x.scope).join(",") === "all,employee");
+ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.filter((x) => x.metric === "grasp:substate").map((x) => x.scope).join(",") === "all,employee");
 
 console.log(`digest-substate-rate ok ${n}`);

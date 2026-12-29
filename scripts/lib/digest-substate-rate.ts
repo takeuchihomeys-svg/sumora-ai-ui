@@ -15,12 +15,24 @@
 //     入るのは分かれ道の状態だけ）／no_sub_ok＝無しでよい訳（申込中・成約）／todo＝作る行がある／none＝どれも無い（地図の形の穴）
 //   書き手（見張り line_watch_turns.decision_id でつなぐ・つなぐのは台本 scripts/grasp-hit-daily.ts）:
 //     takeuchi／employee（ほかのスタッフ）／none（見張りの番だが書き手が決まらない）／unwatched（見張りの番につながらない判断＝作り直し・追客 等）
+//
+// 2026-12-29 23時台 v2（作業員W2・#2081 ■3 の決め ①）:
+//   統括役「朝の数えで、申込の後（駅 applying）は分母から外し、別の行「申込の後（地図の外）」として数えてください。竹内さんの決め「申込以降は対象外」に合わせます。」
+//   統括役「隣の駅の9番は、本番の段（ROUTE_SUBSTATE_ALSO_AT）を読んで、本番と同じく「合う」側に数えてください。読み方は env {} でなく、係が読む本番のスイッチの組（prod-env）と同じにします。detail の also_at は残してください。」
+//   見つけ（■3・14日の合わない 85）: 申込の後の駅 applying が 55（会話の状態 screening・applying）・隣の駅が 9（本番は 12/12 晩から段 all＝合う扱い）だった。
+//   ① 地図の外の駅＝MAP_NO_SUB_OK の駅（applying・won＝申込以降は対象外の結末・KB 11265fa3・地図の形の点検と同じ正本）の判断は、
+//      total・書き手・駅ごと・offStation に入れず outOfMap に数える（駅ごとの判断の数は byNode）
+//   ② 隣の駅は、行ごとの alsoOn（台本が本番のスイッチの組 brain_switch_versions＋段の表 rollout_overrides で ROUTE_SUBSTATE_ALSO_AT を会話ごとに
+//      本番と同じ stageOn で読んだ答え）が true の時だけ atMatch に入れる。alsoAt は隣の駅の数のまま・そのうち合う側に数えた数は alsoCounted
+//      （alsoOn の無い行＝false＝v1 と同じく隣の駅は合わない側）
 import { SUBSTATES, SUBSTATE_TABLE_ONLY } from "../../app/lib/apply-route-substate";
 import { substateAtMatch, SUBSTATE_ALSO_AT as ROUTE_SUBSTATE_ALSO_AT } from "../../app/lib/route-record";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "./map-check";
 
-export const DIGEST_SUBSTATE_VERSION = "digest-substate@1";
+export const DIGEST_SUBSTATE_VERSION = "digest-substate@2";
+/** 申込の後（地図の外）の別の行の metric（統括役 12/29 23時台の決め ①） */
+export const DIGEST_SUBSTATE_OUT_OF_MAP_METRIC = "grasp:substate:out_of_map";
 /** 朝の数えの窓（日）＝ほかの駅の物差し（route:station_misread_move 等）と同じ */
 export const DIGEST_SUBSTATE_WINDOW_DAYS = 14;
 export type WriterKind = "takeuchi" | "employee" | "none" | "unwatched";
@@ -57,8 +69,10 @@ export function stationSubHomeOf(node: string, shape: ShapeIn = DIGEST_SUB_SHAPE
   return "none";
 }
 
-export type SubRateIn = { ar: string | null | undefined; writer: WriterKind };
-export type SubRateCell = { n: number; withSub: number; atMatch: number; alsoAt: number; unknownSub: number; subPct: number | null; atMatchPct: number | null };
+/** alsoOn: 本番の段で隣の駅を合うと数えるか（台本が会話ごとに本番と同じ読み方で付ける）。無い＝false（隣の駅は合わない側） */
+export type SubRateIn = { ar: string | null | undefined; writer: WriterKind; alsoOn?: boolean };
+/** atMatch は合う数（alsoOn の行は隣の駅も含む）・alsoAt は隣の駅の数・alsoCounted はそのうち合う側に数えた数 */
+export type SubRateCell = { n: number; withSub: number; atMatch: number; alsoAt: number; alsoCounted: number; unknownSub: number; subPct: number | null; atMatchPct: number | null };
 export type SubRateStation = SubRateCell & { home: SubHomeKind; byWriter: Record<WriterKind, SubRateCell> };
 export type SubRate = {
   version: string;
@@ -69,16 +83,19 @@ export type SubRate = {
   byStation: Record<string, SubRateStation>;
   /** 駅と合わない状態の id ごとの数（網の作りを直す時の入口・多い順） */
   offStation: Record<string, number>;
+  /** 申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断（分母の外・byNode は駅ごとの判断の数） */
+  outOfMap: SubRateCell & { byNode: Record<string, number> };
 };
 const pct = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
-const cell = (): SubRateCell => ({ n: 0, withSub: 0, atMatch: 0, alsoAt: 0, unknownSub: 0, subPct: null, atMatchPct: null });
+const cell = (): SubRateCell => ({ n: 0, withSub: 0, atMatch: 0, alsoAt: 0, alsoCounted: 0, unknownSub: 0, subPct: null, atMatchPct: null });
 const byW = (): Record<WriterKind, SubRateCell> => ({ takeuchi: cell(), employee: cell(), none: cell(), unwatched: cell() });
 const fin = (c: SubRateCell): SubRateCell => ({ ...c, subPct: pct(c.withSub, c.n), atMatchPct: pct(c.atMatch, c.n) });
 const finW = (w: Record<WriterKind, SubRateCell>): Record<WriterKind, SubRateCell> => ({ takeuchi: fin(w.takeuchi), employee: fin(w.employee), none: fin(w.none), unwatched: fin(w.unwatched) });
 
-/** 判断書の ar の並びから、駅ごと・書き手ごとの率（ar の版の4つ目は見ない・駅の無い分かれ道だけの判断は total には入れ、駅ごとには入れない） */
+/** 判断書の ar の並びから、駅ごと・書き手ごとの率（ar の版の4つ目は見ない・駅の無い分かれ道だけの判断は total には入れ、駅ごとには入れない・地図の外の駅の判断は outOfMap だけ） */
 export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = DIGEST_SUB_SHAPE): SubRate {
-  const total = cell(), w = byW();
+  const total = cell(), w = byW(), oom = cell();
+  const oomBy: Record<string, number> = {};
   const st: Record<string, { c: SubRateCell; w: Record<WriterKind, SubRateCell> }> = {};
   const off: Record<string, number> = {};
   let noAr = 0, branchOnly = 0;
@@ -89,10 +106,14 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
     const kind: WriterKind = WRITER_KINDS.includes(r.writer) ? r.writer : "unwatched";
     const sub = p.substate ? subById.get(p.substate) ?? null : null;
     const has = !!p.substate, unknown = has && !sub;
-    // 正本 route-record.substateAtMatch に空の env（隣の駅の足しを数えない）
-    const match = !!sub && substateAtMatch(sub as Parameters<typeof substateAtMatch>[0], p.node, p.branch, {});
-    const also = !!sub && !match && !!p.node && (ROUTE_SUBSTATE_ALSO_AT[sub.id] ?? []).includes(p.node);
-    const bump = (c: SubRateCell) => { c.n++; if (has) c.withSub++; if (match) c.atMatch++; if (also) c.alsoAt++; if (unknown) c.unknownSub++; };
+    // 置き場は正本 route-record.substateAtMatch に空の env（ここでは隣の駅を足さない）・隣の駅は同じ正本の表で別に見て、本番の段（行の alsoOn）が on の時だけ合う側へ
+    const exact = !!sub && substateAtMatch(sub as Parameters<typeof substateAtMatch>[0], p.node, p.branch, {});
+    const also = !!sub && !exact && !!p.node && (ROUTE_SUBSTATE_ALSO_AT[sub.id] ?? []).includes(p.node);
+    const counted = also && r.alsoOn === true;
+    const match = exact || counted;
+    const bump = (c: SubRateCell) => { c.n++; if (has) c.withSub++; if (match) c.atMatch++; if (also) c.alsoAt++; if (counted) c.alsoCounted++; if (unknown) c.unknownSub++; };
+    // 申込の後（地図の外）は分母の外の別の数え（竹内さんの決め「申込以降は対象外」・統括役 12/29 23時台の決め ①）
+    if (p.node && own(shape.noSubOk, p.node)) { bump(oom); oomBy[p.node] = (oomBy[p.node] ?? 0) + 1; continue; }
     bump(total); bump(w[kind]);
     if (has && !match) off[p.substate!] = (off[p.substate!] ?? 0) + 1;
     if (!p.node) { branchOnly++; continue; }
@@ -104,7 +125,8 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
     byStation[k] = { ...fin(v.c), home: stationSubHomeOf(k, shape), byWriter: finW(v.w) };
   }
   const offStation = Object.fromEntries(Object.entries(off).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
-  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation };
+  const byNode = Object.fromEntries(Object.entries(oomBy).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation, outOfMap: { ...fin(oom), byNode } };
 }
 
 /** 朝の頁・係の1行（数と駅の id だけ） */
@@ -114,10 +136,12 @@ export function substateRateLineOf(r: SubRate, windowDays = DIGEST_SUBSTATE_WIND
   const net = Object.entries(r.byStation).filter(([, s]) => s.home === "net");
   const netN = net.reduce((a, [, s]) => a + s.n, 0), netM = net.reduce((a, [, s]) => a + s.atMatch, 0);
   const tbl = homes("table_only"), none = homes("none"), todo = homes("todo");
+  const o = r.outOfMap;
   return [
-    `判断書の細かい状態（${windowDays}日・判断 ${t.n}）: 入る ${t.withSub}（${t.subPct ?? "-"}%）・駅か分かれ道と合う ${t.atMatch}（${t.atMatchPct ?? "-"}%）・隣の駅 ${t.alsoAt}`,
+    `判断書の細かい状態（${windowDays}日・判断 ${t.n}）: 入る ${t.withSub}（${t.subPct ?? "-"}%）・駅か分かれ道と合う ${t.atMatch}（${t.atMatchPct ?? "-"}%）・隣の駅 ${t.alsoAt}（うち本番の段で合う側 ${t.alsoCounted}）`,
     `従業員 ${e.atMatch}/${e.n}（${e.atMatchPct ?? "-"}%）・竹内さん ${k.atMatch}/${k.n}（${k.atMatchPct ?? "-"}%）`,
     `網で出る置き場のある駅で合う ${netM}/${netN}（${pct(netM, netN) ?? "-"}%）`,
+    o.n ? `申込の後（地図の外・分母の外）${o.n}（札あり ${o.withSub}）` : "",
     tbl.length ? `置き場が表の札だけの駅 ${tbl.join("・")}` : "",
     todo.length ? `作る行の駅 ${todo.join("・")}` : "",
     none.length ? `🔴 置き場も訳も無い駅 ${none.join("・")}` : "",
@@ -128,20 +152,27 @@ export function substateRateLineOf(r: SubRate, windowDays = DIGEST_SUBSTATE_WIND
 /** quality_daily の source（どの台本が書いた行か） */
 export const DIGEST_SUBSTATE_SOURCE = "grasp-hit-daily";
 export type SubRateQualityRow = { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> };
-/** quality_daily の行（day・metric・scope で上書き）: grasp:substate の all（駅か分かれ道と合う率）と書き手ごと（従業員・竹内さん） */
-export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS): SubRateQualityRow[] {
+/** quality_daily の行（day・metric・scope で上書き）: grasp:substate の all（駅か分かれ道と合う率）と書き手ごと（従業員・竹内さん）と、
+ *  申込の後（地図の外）の別の行 grasp:substate:out_of_map（all・値は札が付いた割合・n は判断）。alsoAtStage は台本が読んだ本番の段の字（detail に残すだけ） */
+export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS, opts: { alsoAtStage?: string | null } = {}): SubRateQualityRow[] {
   const detail = (c: SubRateCell, extra: Record<string, unknown> = {}) => ({
-    unit: "%", version: r.version, window_days: windowDays, with_sub: c.withSub, sub_pct: c.subPct, at_match: c.atMatch, also_at: c.alsoAt, unknown_sub: c.unknownSub, ...extra,
+    unit: "%", version: r.version, window_days: windowDays, with_sub: c.withSub, sub_pct: c.subPct, at_match: c.atMatch, also_at: c.alsoAt, also_counted: c.alsoCounted, unknown_sub: c.unknownSub,
+    also_at_stage: opts.alsoAtStage ?? null, out_of_map_n: r.outOfMap.n, ...extra,
   });
   const station = Object.fromEntries(Object.entries(r.byStation).map(([k, s]) => [k, {
-    n: s.n, with_sub: s.withSub, at_match: s.atMatch, also_at: s.alsoAt, home: s.home, emp_n: s.byWriter.employee.n, emp_match: s.byWriter.employee.atMatch,
+    n: s.n, with_sub: s.withSub, at_match: s.atMatch, also_at: s.alsoAt, also_counted: s.alsoCounted, home: s.home, emp_n: s.byWriter.employee.n, emp_match: s.byWriter.employee.atMatch,
   }]));
   const out: SubRateQualityRow[] = [
-    { day, metric: "grasp:substate", scope: "all", value: r.total.atMatchPct, n: r.total.n, source: DIGEST_SUBSTATE_SOURCE, detail: detail(r.total, { no_ar: r.noAr, branch_only: r.branchOnly, by_station: station, off_station: r.offStation, note: "判断書 digest.ar の細かい状態が駅か分かれ道と合う率（入る率は sub_pct）" }) },
+    { day, metric: "grasp:substate", scope: "all", value: r.total.atMatchPct, n: r.total.n, source: DIGEST_SUBSTATE_SOURCE, detail: detail(r.total, { no_ar: r.noAr, branch_only: r.branchOnly, by_station: station, off_station: r.offStation, note: "判断書 digest.ar の細かい状態が駅か分かれ道と合う率（入る率は sub_pct・合うは本番の段どおり隣の駅を含む＝also_counted・申込の後は分母の外＝out_of_map_n）" }) },
   ];
   for (const k of ["employee", "takeuchi"] as const) {
     const c = r.byWriter[k];
     if (c.n) out.push({ day, metric: "grasp:substate", scope: k, value: c.atMatchPct, n: c.n, source: DIGEST_SUBSTATE_SOURCE, detail: detail(c) });
   }
+  const o = r.outOfMap;
+  out.push({
+    day, metric: DIGEST_SUBSTATE_OUT_OF_MAP_METRIC, scope: "all", value: o.subPct, n: o.n, source: DIGEST_SUBSTATE_SOURCE,
+    detail: { unit: "%", version: r.version, window_days: windowDays, with_sub: o.withSub, at_match: o.atMatch, unknown_sub: o.unknownSub, by_node: o.byNode, note: "申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断＝竹内さんの決め「申込以降は対象外」で grasp:substate の分母から外した数（値は札が付いた割合）" },
+  });
   return out;
 }
