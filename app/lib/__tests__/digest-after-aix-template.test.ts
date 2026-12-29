@@ -1,12 +1,13 @@
 // 2026-12-28 作業員W2（台帳 #2025 ②・統括役 12/28 16時台「② の案（digest.aat）: 作ってください」）: 判断の記録の digest に AIX の後のテンプレの名前 aat を残す1行
 // 実行: npx tsx app/lib/__tests__/digest-after-aix-template.test.ts
 // 見る物（構造）:
-//   ① off（既定・=off・知らない値・会話の外の yuma／pct）は digest が1字も変わらない（いろいろな meta とテンプレの名前で JSON の字まで同じ）・meta も変えない（凍らせて呼ぶ）
-//   ② on（=on・段 all）は aat だけが増える（他の鍵と値と並びは off と同じ）・前後の空白を落として40字まで・空／空白だけ／文字列でない物は入れない
+//   ① off（=off・_STAGE=off・会話の外の yuma／pct）は digest が1字も変わらない（いろいろな meta とテンプレの名前で JSON の字まで同じ）・meta も変えない（凍らせて呼ぶ）
+//   ② on（既定＝env 無し・知らない値・空・=on・段 all）は aat だけが増える（他の鍵と値と並びは off と同じ）・前後の空白を落として40字まで・空／空白だけ／文字列でない物は入れない
+//     2026-12-29 作業員W2（#2025 の済みの線「既定 on」・10/28 の決まり）: 既定を off → all にした（本番は表で 12/28 19時台から all）。既定の env は ① から ② に移した
 //   ③ 入れ物の中（ブレインの番）: 段 yuma は YUMA の会話だけ on・表の行が off なら env の on より表（戻せる）
 //   ④ 把握（grasp）と材料に入らない: 辞書で out・GRASP_FIELDS と select に無い・graspFieldsOf は aat があっても同じ・app/ で aat の字が出るのは書く所・辞書・名簿だけ
-//   ⑤ 名簿に既定 off で1つ・読みは stagedOn の直書き1か所・書く所は1か所（辞書の走査が brainDecisionDigestExtra の範囲に aat を見る）
-//   ⑥ 悪い作りの自己点検: off でも書く／40字で切らない／他の鍵を変える／空白を落とさない作りを ①② の物差しが止める
+//   ⑤ 名簿に既定 all で1つ・読みは stagedOn の直書き（3つ目の引数 STAGE_ALL＝名簿と同じ既定）・書く所は1か所（辞書の走査が brainDecisionDigestExtra の範囲に aat を見る）
+//   ⑥ 悪い作りの自己点検: off でも書く／40字で切らない／他の鍵を変える／空白を落とさない／既定が off のままの作りを ①② の物差しが止める
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brainDecisionDigestExtra } from "../brain-decision-ledger";
@@ -33,8 +34,9 @@ const BASES: ReadonlyArray<Record<string, unknown>> = [
   { turn_contract: { situation: "内覧の後に申込を迷っている" }, deep_check: { before: 1, after: 2 }, checkpoint_stage: "viewing" },
 ];
 const TEMPLATES: readonly string[] = ["内覧の流れのご案内", "  申込の流れ  ", "あ".repeat(55)];
-const OFF_ENVS: readonly Env[] = [{}, { [SW]: "off" }, { [SW]: "OFF" }, { [SW]: "maybe" }, { [SW]: "" }, { [`${SW}_STAGE`]: "yuma" }, { [`${SW}_STAGE`]: "pct:10" }];
-const ON_ENVS: readonly Env[] = [{ [SW]: "on" }, { [SW]: " ON " }, { [`${SW}_STAGE`]: "all" }];
+// 2026-12-29 作業員W2（#2025・既定 all）: env 無し・知らない値・空は既定（all）＝on の側。止まるのは =off・_STAGE=off と、会話の外の yuma／pct（会話が無い＝入らない）
+const OFF_ENVS: readonly Env[] = [{ [SW]: "off" }, { [SW]: "OFF" }, { [SW]: " off " }, { [`${SW}_STAGE`]: "off" }, { [`${SW}_STAGE`]: "yuma" }, { [`${SW}_STAGE`]: "pct:10" }];
+const ON_ENVS: readonly Env[] = [{}, { [SW]: "maybe" }, { [SW]: "" }, { [SW]: "on" }, { [SW]: " ON " }, { [`${SW}_STAGE`]: "all" }];
 const BAD_VALUES: readonly unknown[] = ["", "   ", "\n\t", null, undefined, 123, true, ["内覧"], { name: "内覧" }];
 
 /** off の物差し: どの meta・どのテンプレでも、after_aix_template があっても無くても digest の JSON が1字も同じ */
@@ -103,14 +105,16 @@ for (const env of ON_ENVS) t(`on: ${JSON.stringify(env)} でも空・空白だ�
   const src = readFileSync(join(ROOT, "app", "lib", "brain-decision-ledger.ts"), "utf8");
   const count = (re: RegExp) => (src.match(re) ?? []).length;
   // 2026-12-28 作業員W2（#2025 ③）: 組の表の選び cmb も同じスイッチに束ねた＝直書きは aat の行と cmb の行の2か所（cmb の側は digest-send-combo.test が見る）
-  const swLines = src.split(/\r?\n/).filter((l) => l.includes(`stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)`));
-  t("読みは stagedOn の直書き（stage-coverage が数える形）・aat の行に1か所", count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env\)/g) === 2 && swLines.filter((l) => l.includes(".aat = ")).length === 1, swLines.length);
+  // 2026-12-29 作業員W2（#2025・既定 all）: 読む側の既定は3つ目の引数 STAGE_ALL（名簿の既定と同じ値）。引数の無い読み（既定 off）が残っていたら止める
+  const swLines = src.split(/\r?\n/).filter((l) => l.includes(`stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL)`));
+  t("読みは stagedOn の直書き（stage-coverage が数える形・既定 STAGE_ALL）・aat の行に1か所", count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL\)/g) === 2 && swLines.filter((l) => l.includes(".aat = ")).length === 1, swLines.length);
+  t("既定の無い読み（名簿と違う既定 off）が残っていない", count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env\)/g) === 0 && count(/stagedOn\("BRAIN_DIGEST_AFTER_AIX_TEMPLATE"/g) === 2);
   t("書く所は1か所", count(/\(out as Record<string, unknown>\)\.aat = /g) === 1);
   const w = DIGEST_WRITERS.find((x) => x.anchor === "export function brainDecisionDigestExtra(");
   const region = w ? digestWriterRegion(src, w) : null;
   t("辞書の走査が brainDecisionDigestExtra の範囲に aat を見る", !!region && digestKeysInSource(region).includes("aat"));
   const rows = STAGED_SWITCHES.filter((s) => s.name === SW);
-  t("名簿に既定 off で1つ（読み込み時の定数ではない＝表の段が効く）", rows.length === 1 && rows[0].defaultStage.kind === "off" && !rows[0].loadTimeOnly, rows);
+  t("名簿に既定 all で1つ（読み込み時の定数ではない＝表の段が効く・読む側の STAGE_ALL と同じ）", rows.length === 1 && rows[0].defaultStage.kind === "all" && !rows[0].loadTimeOnly, rows);
 }
 
 // ── ⑥ 悪い作りの自己点検（物差しが止めるか） ──
@@ -120,7 +124,10 @@ for (const env of ON_ENVS) t(`on: ${JSON.stringify(env)} でも空・空白だ�
   const noCut: DigestFn = (m, env) => { const d = real(m, env); if ("aat" in d) d.aat = String(m.after_aix_template).trim(); return d; };
   const dropsOther: DigestFn = (m, env) => { const d = real(m, env); if ("aat" in d) delete d.cp; return d; };
   const noTrim: DigestFn = (m, env) => { const d = real(m, env); if (typeof m.after_aix_template === "string" && env[SW] === "on") d.aat = m.after_aix_template.slice(0, 40); return d; };
-  t("自己点検: off でも書く作りは off の物差しが止める", !offSame(writesWhenOff, {}));
+  t("自己点検: off でも書く作りは off の物差しが止める", !offSame(writesWhenOff, { [SW]: "off" }));
+  // 2026-12-29 作業員W2（#2025・既定 all）: 既定が off のままの読み（env 無し・知らない値で書かない）は on の物差しが止める
+  const oldDefaultOff: DigestFn = (m, env) => real(m, String(env[SW] ?? "").trim().toLowerCase() === "on" || env[`${SW}_STAGE`] !== undefined ? env : { ...env, [SW]: "off" });
+  t("自己点検: 既定が off のままの作りは on の物差しが止める（env 無し・知らない値・空）", [{}, { [SW]: "maybe" }, { [SW]: "" }].every((e) => !onRight(oldDefaultOff, e)) && onRight(oldDefaultOff, ON));
   t("自己点検: 40字で切らない作りは on の物差しが止める", !onRight(noCut, ON));
   t("自己点検: 他の鍵を変える作りは on の物差しが止める", !onRight(dropsOther, ON));
   t("自己点検: 空白を落とさない作りは on と入れない値の物差しが止める", !onRight(noTrim, ON) && !noBad(noTrim, ON));
