@@ -41,12 +41,22 @@
 //      今までの数（cmb・role ほか）は1つも変えない（cmb は tbl の same／diff から読む＝同じ値・試験が全部の番で突き合わせる）。朝の行は1行足す（x%（n）・字は出さない）。
 //      直す先: ブレインだけ外れ＝ブレインの組の判断（#189 の次の手）／表だけ外れ＝組の表の行（行の番号ごとの外れ）／両方外れ＝材料か場面の読み（外れの3つ）。
 //   ④ 言い直し: 竹内さんが返信と AIX を組んだ番で、ブレインと組の表のどちらが竹内さんと違う所に返信の一言を置いたかを同じ番で数え、違った側の正本を直す。
+//   同じ日 14時台 統括役「報告では、どの行が外れの元かと一緒に、その外れが ⓪（近い番の竹内さんの一手）で拾えそうかも1行あると助かります」
+//   （入口の手の配列 ENTRY_ORDER・竹内さんの決め 804474b2「⓪AIX-META の RAG → ①状況 → ②地図 → ③木 → ④その先 → ⑤確かめの順 → 一手 → ⑥書き戻し」）:
+//   ① 形: 分かれ道（役目を数えた番ごとに 拾えそう／多いが割合が届かない／違う役目が多い／近い番が少ない の1つ）。
+//   ② 前提: ⓪ の近い番は conductor_turn_vectors の竹内さんの番（今の番より前・同じ会話を外す・conductor-near-opinion-server）で、意見の線は5件・割合 0.8
+//      （conductor-near-opinion の NEAR_OPINION_MIN_N・NEAR_OPINION_MIN_SHARE を読む＝写さない）。ただし ⓪ の近い番の行（NearTurnRow）は道・AIX の種類・
+//      ピッカー・返信の重点だけで組の型（actual.shape）を持たない＝今の本番では ⓪ から組は届かない。ここで数えるのは見込み:
+//      埋め込みの近さの代わりに、同じ3段目の節（駅・場面・お客様の型＝W1 の keys[2]）で同じ AIX を送った竹内さんの行（一手が本人＝4段目の鍵がある・型に A がある・試しの会話を除く）。
+//   ③ 入れ物: 番に near（役目を数えた番だけ）、数に nearBrain・nearTable（当たり／外れごと）と表の行ごとの「外れで拾えそう」の数。朝の行に1行（数だけ）。
+//   ④ 言い直し: 表の行やブレインが外した番で、竹内さんの前の同じ場面の番を並べると竹内さんの役目が多数になるか（＝⓪ が組の型を読めば拾えるか）を数で言う。
 import { MAP_TREE_HIT_LINK_MS, MAP_TREE_HIT_MIN_N, MAP_TREE_HIT_ORDER_MAX, mapTreeHitTurnsOf } from "./map-tree-hit";
-import type { MapTreeRow } from "./map-tree";
+import { mapTreeApplicable, mapTreeRowKeysOf, type MapTreeRow } from "./map-tree";
+import { NEAR_OPINION_MIN_N, NEAR_OPINION_MIN_SHARE } from "../../app/lib/conductor-near-opinion";
 import type { WatchTurn } from "./reply-match-daily";
 import { MAP_TREE_BOTH, MAP_TREE_JOIN, MAP_TREE_V } from "../../app/lib/map-tree-key";
 
-/** この数え方の版（役目の分け方か並べ方を変えたら上げる）。@2（12/29 #2030）＝同じ番でブレインと組の表を並べる4つを足した（@1 の数は1つも変わらない） */
+/** この数え方の版（役目の分け方か並べ方を変えたら上げる）。@2（12/29 #2030）＝同じ番でブレインと組の表を並べる4つと ⓪ の見込みを足した（@1 の数は1つも変わらない） */
 export const BOTH_HIT_RULE = "both-hit@2";
 
 /** 返信の一言の役目（AIX との位置）。two-message-plan の席（reply・aix_template）と同じ分け */
@@ -150,6 +160,29 @@ export const BOTH_VS_FIX: Readonly<Partial<Record<BothVs, string>>> = { brain_mi
 export function bothVsOf(brainHit: boolean, tableHit: boolean): BothVs {
   return brainHit ? (tableHit ? "both_hit" : "table_miss") : (tableHit ? "brain_miss" : "both_miss");
 }
+/** ⓪ の見込み（#2030）: 拾えそう＝近い番の多い役目が竹内さんと同じで割合が ⓪ の線以上／lean＝多いのは同じ（並びを含む）が割合が届かない（⓪ は黙る）／
+ *  wrong＝ほかの役目が多い／few＝近い番が ⓪ の線（件数）より少ない */
+export type BothNear = "pick" | "lean" | "wrong" | "few";
+export const BOTH_NEARS: readonly BothNear[] = ["pick", "lean", "wrong", "few"];
+export const BOTH_NEAR_JA: Readonly<Record<BothNear, string>> = { pick: "拾えそう", lean: "多いが割合が届かない", wrong: "違う役目が多い", few: "近い番が少ない" };
+/** ⓪ の見込みの元の1行（会話の頭8字・時刻・竹内さんの役目の鍵）。数えた番の外には出さない */
+export type BothNearRow = { conv: string; atMs: number; role: string };
+/**
+ * ⓪ の見込み（純関数）: 今の番（at）より前・ほかの会話の行の役目を数え、⓪ の意見の線（minN 件・割合 minShare・割合は ⓪ と同じく小数2桁に丸める）で
+ * 竹内さんの役目（tk）と比べる
+ */
+export function bothNearOf(pool: readonly BothNearRow[], at: { conv: string; atMs: number }, tk: string, o: { minN?: number; minShare?: number } = {}): BothNear {
+  const minN = o.minN ?? NEAR_OPINION_MIN_N, minShare = o.minShare ?? NEAR_OPINION_MIN_SHARE;
+  const c = new Map<string, number>();
+  let n = 0;
+  for (const p of pool) if (p.atMs < at.atMs && p.conv !== at.conv) { c.set(p.role, (c.get(p.role) ?? 0) + 1); n++; }
+  if (n < minN) return "few";
+  const mine = c.get(tk) ?? 0;
+  if (mine < Math.max(...c.values())) return "wrong";
+  return Math.round((mine / n) * 100) / 100 >= minShare ? "pick" : "lean";
+}
+/** ⓪ の見込みの元の鍵（3段目の節×AIX の種類） */
+const nearPoolKey = (k3: string, aix: string): string => `${k3}\u0000${aix}`;
 export type BothSkip = "no_decision" | "no_plan" | "plan_route_mismatch" | "no_shape" | "shape_no_aix";
 /** 外れの段（順に行う手の順: 判断 → この番に AIX を置いたか → 種類 → 役目） */
 export type BothStage = "judge" | "two_stage" | "kind" | "role";
@@ -183,6 +216,8 @@ export type BothHitTurn = {
   vs: BothVs | null;
   /** 表の行の番号（digest.cmb の「#k」＝SEND_COMBO_ROWS の並び・tbl が same／diff で番号がある番だけ） */
   tblRow: string | null;
+  /** ⓪ の見込み（役目を数えた番だけ・ほかは null） */
+  near: BothNear | null;
 };
 export type BothHitLink = {
   /** W1 が数えた番（結べた・木の内・判定がある） */
@@ -221,6 +256,21 @@ export function bothHitTurnsOf(
   const link: BothHitLink = { counted: 0, both: 0, skipped: {}, measured: 0 };
   const skip = (k: BothSkip) => { link.skipped[k] = (link.skipped[k] ?? 0) + 1; };
   const turns: BothHitTurn[] = [];
+  // 2026-12-29 作業員W2（#2030）: ⓪ の見込みの元＝同じ3段目の節で同じ AIX を送った竹内さんの行（一手が本人・型に A・試しの会話を除く）。
+  //   試しの会話は見張りの id で決める（行は頭8字だけ）。結び・数えた番には使わない（W1 と同じ答えのまま）
+  const isTest = o.isTest ?? (() => false);
+  const testHeads = new Set(watch.map((w) => String(w.conversation_id ?? "")).filter((c) => c && isTest(c)).map(T8));
+  const nearPool = new Map<string, BothNearRow[]>();
+  for (const r of rows) {
+    if (!Number.isFinite(r.atMs) || !r.aixType || testHeads.has(r.conv) || isTest(r.conv)) continue;
+    const keys = mapTreeApplicable(r) && r.station ? mapTreeRowKeysOf(r, o.nodes) : null;
+    if (!keys || !keys[3]) continue;
+    const role = bothRoleKeyOf(bothRolesOf(bothShapeOf(shapes.get(bothRowKeyOf(r.conv, r.atMs)))));
+    if (!role) continue;
+    const k = nearPoolKey(keys[2], r.aixType);
+    const xs = nearPool.get(k);
+    if (xs) xs.push({ conv: r.conv, atMs: r.atMs, role }); else nearPool.set(k, [{ conv: r.conv, atMs: r.atMs, role }]);
+  }
   for (const w of watch) {
     const convRows = byConv.get(T8(String(w.conversation_id ?? ""))) ?? [];
     // W1 の数え方をそのまま1番ずつ（結び・木の外・数えない理由・判断・種類は W1 と同じ答え）
@@ -259,6 +309,7 @@ export function bothHitTurnsOf(
       judge, kind: t.kind, tk, br, role, hit: stage === null, stage,
       aat: hasTpl ? !!String(plan?.aat ?? "").trim() : null, cmb: tbl === "same" ? true : tbl === "diff" ? false : null, recent: t.recent,
       tbl, vs: compared ? bothVsOf(role === true, tbl === "same") : null, tblRow: compared && tread && typeof tread === "object" ? tread.row : null,
+      near: role !== null && best ? bothNearOf(best.aixType ? nearPool.get(nearPoolKey(t.keys[2], best.aixType)) ?? [] : [], best, tk) : null,
     });
     link.measured++;
   }
@@ -269,16 +320,20 @@ export function bothHitTurnsOf(
  *  tk＝竹内さんの役目の組 → [番, 当たり]・pairs＝役目の外れの組（竹内さん→ブレイン）→ 番・aat＝[tpl の席, 名前あり]・
  *  cmb＝[役目を数えた番で組の表の字があった番, 表の役目が竹内さんと同じ]・recent＝28日の窓 [番, 当たり]・
  *  #2030: vs＝同じ番の4つの番の数（足すと cmb の番）・vsSkip＝役目を数えた番で表と比べない番（表の字なし・道が違う・読めない）・
- *  tblRows＝表の行の番号 → [比べた番, 表の役目が竹内さんと同じ]（番号の無い字は "?"）） */
+ *  tblRows＝表の行の番号 → [比べた番, 表の役目が竹内さんと同じ, 表の外れで ⓪ が拾えそう]（番号の無い字は "?"）・
+ *  nearBrain＝役目を数えた番のブレインの当たり／外れごとの ⓪ の見込み・nearTable＝表と比べた番の表の当たり／外れごとの ⓪ の見込み） */
 export type BothHitCell = {
   n: number; hit: number; judge: number; kind: [number, number]; role: [number, number];
   stage: Record<BothStage, number>;
   tk: Record<string, [number, number]>; pairs: Record<string, number>; aat: [number, number]; cmb: [number, number]; recent: [number, number];
-  vs: Record<BothVs, number>; vsSkip: Record<BothTableSkip, number>; tblRows: Record<string, [number, number]>;
+  vs: Record<BothVs, number>; vsSkip: Record<BothTableSkip, number>; tblRows: Record<string, [number, number, number]>;
+  nearBrain: Record<"hit" | "miss", Record<BothNear, number>>; nearTable: Record<"hit" | "miss", Record<BothNear, number>>;
 };
+const newNear = (): Record<BothNear, number> => ({ pick: 0, lean: 0, wrong: 0, few: 0 });
 const newCell = (): BothHitCell => ({
   n: 0, hit: 0, judge: 0, kind: [0, 0], role: [0, 0], stage: { judge: 0, two_stage: 0, kind: 0, role: 0 }, tk: {}, pairs: {}, aat: [0, 0], cmb: [0, 0], recent: [0, 0],
   vs: { both_hit: 0, brain_miss: 0, table_miss: 0, both_miss: 0 }, vsSkip: { none: 0, route: 0, bad: 0 }, tblRows: {},
+  nearBrain: { hit: newNear(), miss: newNear() }, nearTable: { hit: newNear(), miss: newNear() },
 });
 /** 表の行が無い字の置き場（#2030） */
 export const BOTH_TABLE_NO_ROW = "?";
@@ -302,7 +357,14 @@ function add(c: BothHitCell, t: BothHitTurn): void {
   if (t.recent) { c.recent[0]++; if (t.hit) c.recent[1]++; }
   if (t.vs) c.vs[t.vs]++;
   if (t.tbl === "none" || t.tbl === "route" || t.tbl === "bad") c.vsSkip[t.tbl]++;
-  if (t.vs) { const k = t.tblRow ?? BOTH_TABLE_NO_ROW; const r = c.tblRows[k] ?? (c.tblRows[k] = [0, 0]); r[0]++; if (t.tbl === "same") r[1]++; }
+  if (t.vs) {
+    const k = t.tblRow ?? BOTH_TABLE_NO_ROW;
+    const r = c.tblRows[k] ?? (c.tblRows[k] = [0, 0, 0]);
+    r[0]++;
+    if (t.tbl === "same") r[1]++; else if (t.near === "pick") r[2]++;
+  }
+  if (t.near && t.role !== null) c.nearBrain[t.role ? "hit" : "miss"][t.near]++;
+  if (t.near && t.vs) c.nearTable[t.tbl === "same" ? "hit" : "miss"][t.near]++;
 }
 
 /** 4段目の鍵が無い番の札の置き場（W1 の木で一手が本人と確かめられない番） */
@@ -352,9 +414,15 @@ export function bothVsLineOf(a: BothHitCell): string {
   const p = (x: number) => (n ? `${pct(x, n)}%` : "—");
   const four = BOTH_VS.map((k) => `${BOTH_VS_JA[k]} ${p(a.vs[k])}${BOTH_VS_FIX[k] ? `（直す先＝${BOTH_VS_FIX[k]}）` : ""}`).join("・");
   const skip = BOTH_TABLE_SKIPS.map((k) => `${BOTH_TABLE_SKIP_JA[k]} ${a.vsSkip[k]}`).join("・");
-  const rows = Object.entries(a.tblRows).map(([k, v]): [string, number, number] => [k, v[0] - v[1], v[0]]).filter((r) => r[1] > 0)
-    .sort((x, y) => y[1] - x[1] || rowCmp(x[0], y[0])).slice(0, 3).map(([k, m, c]) => `#${k} 外れ ${m}/${c}`).join("・");
+  const rows = Object.entries(a.tblRows).map(([k, v]): [string, number, number, number] => [k, v[0] - v[1], v[0], v[2]]).filter((r) => r[1] > 0)
+    .sort((x, y) => y[1] - x[1] || rowCmp(x[0], y[0])).slice(0, 3).map(([k, m, c, pk]) => `#${k} 外れ ${m}/${c}（⓪ で拾えそう ${pk}）`).join("・");
   return `- 同じ番でブレインと組の表（#2030・役目を数えた番で表の字がある番 ${n}）: ${four}・竹内さんと同じ役目 ブレイン ${p(a.vs.both_hit + a.vs.table_miss)}・表 ${p(a.vs.both_hit + a.vs.brain_miss)}・比べない ${skip}・表の外れの多い行 ${rows || "—"}`;
+}
+
+/** ⓪ で拾えそうかの1行（#2030・数だけ・見込み＝⓪ の近い番の行は今は組の型を持たない） */
+export function bothNearLineOf(a: BothHitCell): string {
+  const part = (m: Record<BothNear, number>) => `${BOTH_NEARS.reduce((s, k) => s + m[k], 0)} のうち ${BOTH_NEARS.map((k) => `${BOTH_NEAR_JA[k]} ${m[k]}`).join("・")}`;
+  return `- ⓪ で拾えそうか（#2030・見込み: 近い番の代わりに同じ駅・場面・お客様の型で同じ AIX を送った竹内さんの前の番・ほかの会話・⓪ の線 ${NEAR_OPINION_MIN_N}件・割合 ${NEAR_OPINION_MIN_SHARE}）: 表の外れ ${part(a.nearTable.miss)}／ブレインの外れ ${part(a.nearBrain.miss)}／ブレインの当たり ${part(a.nearBrain.hit)}・今の ⓪ の近い番の行は組の型（actual.shape）を持たない＝届く口が無い`;
 }
 
 /** 朝の行・報告の行（数だけ・会話 id も本文も出さない） */
@@ -370,6 +438,7 @@ export function bothHitLinesOf(h: BothHit): string[] {
     `- 当たり（AIX を選び・同じ AIX で・返信の一言の役目も同じ）${pct(a.hit, a.n) ?? "—"}%（${a.n}）・判断だけ ${pct(a.judge, a.n) ?? "—"}%・AIX の種類 ${cellPct(a.kind)}・役目 ${cellPct(a.role)}・外れの段 ${stg(a.stage)}・28日 ${cellPct(a.recent)}`,
     `- 竹内さんの組ごとの当たり: ${tks || "—"}・ブレインの tpl の席にテンプレの名前（digest.aat）${a.aat[0] ? `${a.aat[1]}/${a.aat[0]}` : "—"}・組の表の役目が竹内さんと同じ（digest.cmb）${cellPct(a.cmb)}`,
     bothVsLineOf(a),
+    bothNearLineOf(a),
     `- 直す順（札ごと・数えた番 ${h.minN} 以上・外れの多い順）: ${ord || "—"}`,
   ];
 }
