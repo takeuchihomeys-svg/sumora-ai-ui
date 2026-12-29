@@ -760,6 +760,18 @@ t("試験の null: 両方とも割合の線の下でも、片方だけ10点以�
   const { examBrainNull: _drop, ...noFact } = green; void _drop;
   assert.equal(st(noFact as FlowFacts, "exam_brain_null").state, "unknown");
 });
+// 2026-12-30 統括役（点検 03:38 の赤 cat1943e-on-prep 10/10）: 下ごしらえ（#1698）と入力の下見は LLM を呼ばない回＝null は仕組みどおり。数えず、外した数を文に出す
+t("実物 12/30: 下ごしらえ（cat1943e-on-prep 10/10）と下見の回は数えない＝緑・外した数を出す／本物の回の赤は残る／名の続く別の回は数える", () => {
+  const only = st({ ...green, examBrainNull: [G("cat1943e-on-prep", 10, 10, null), G("rt-main-1229-prep-main", 75, 72, "rt-on-1229-prep-main"), G("x-1229-probe-off", 12, 12, null)] }, "exam_brain_null");
+  assert.equal(only.state, "ok", only.why);
+  assert.ok(only.why.includes("数える回なし") && only.why.includes("下ごしらえと下見の回 3（"), only.why);
+  const mixed = st({ ...green, examBrainNull: [G("cat1943e-on-prep", 10, 10, null), G("rt-main-1229-m", 40, 10, "rt-on-1229-m"), G("rt-on-1229-m", 40, 1, "rt-main-1229-m")] }, "exam_brain_null");
+  assert.equal(mixed.state, "bad");
+  assert.ok(mixed.why.includes("rt-main-1229-m 10/40（25%）") && !mixed.why.includes("cat1943e-on-prep 10/10"), mixed.why);
+  assert.ok(mixed.why.includes("下ごしらえと下見の回 1（cat1943e-on-prep）は数えない"), mixed.why);
+  // 名の続く別の回（-prepare-…）は下ごしらえではない＝本物の試験を隠さない
+  assert.equal(st({ ...green, examBrainNull: [G("w2-prepare-1230", 20, 10, null)] }, "exam_brain_null").state, "bad");
+});
 // 2026-12-29 W2（#2036 ③）: 12/28 rs1893 の null 12回は全部「理由の行なし」に隠れていた（直しの後は名前が付く）。1回でも名前が無ければ赤
 t("実物 12/28: 名前の無い null が残る朝＝赤（組の名と数）・全部名前があれば緑・読めない＝？", () => {
   const r = st({ ...green, examNullNamed: { nights: ["2026-12-28", "2026-12-27"], runs: 1, nulls: 12, unnamed: 12, reasons: { "理由の行なし": 12 }, unnamedLabels: [{ label: "rs1893-1228", unnamed: 12, nulls: 12 }] } }, "exam_null_named");

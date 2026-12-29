@@ -36,7 +36,7 @@ import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
 import { realmissFlowVerdict, type RealmissNightsFact } from "./realmiss-auto"; // 2026-12-25 W2（#1707・KB dcf0dfa4 ④）
-import { matMissOneLegVerdict, MATMISS_LEG_METRIC, type MatMissLegsFact } from "./exam-matmiss-legs"; // 2026-12-27 W2（#1698 頼み5）
+import { matMissOneLegVerdict, MATMISS_LEG_METRIC, isAuxLegLabel, type MatMissLegsFact } from "./exam-matmiss-legs"; // 2026-12-27 W2（#1698 頼み5）・12/30 統括役: isAuxLegLabel は試験の null の点検でも使う
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
@@ -649,11 +649,20 @@ export function changedTestsFactOf(text: string, mainHead: string | null, isAnce
   return { mainHead, records: rows.length, exact: false, sinceFiles: [], rec: null };
 }
 
+/** 比べる脚でない回（下ごしらえ -prep・-prep-main/on・入力の下見 -probe-off/on）か。「（前）」の付いた写しの名も元の名で見る */
+export const isAuxNullGroup = (g: Pick<ExamNullGroup, "label">): boolean => isAuxLegLabel(g.label.replace(/（前）$/, ""));
+
 export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null | undefined): { state: FlowState; why: string } {
   if (!groups) return { state: "unknown", why: "試験の結果の置き場を読めなかった" };
-  const big = groups.filter((g) => g.problems >= EXAM_NULL_MIN_PROBLEMS);
-  if (!big.length) return { state: "ok", why: `48時間に数える回なし（問題 ${EXAM_NULL_MIN_PROBLEMS} 以上の回が無い）` };
-  const byLabel = new Map(groups.map((g) => [g.label, g]));
+  // 2026-12-30 統括役（改善の流れの点検 03:38 で cat1943e-on-prep 10/10（100%）が赤）: 下ごしらえ（#1698）と入力の下見は、わざと LLM を呼ばない回で、
+  //   ブレインが null なのは仕組みどおり。走っている間だけ results/ に .jsonl があり、終わると near-prep/ へ移る（movePrepResults）ので、
+  //   点検がその間に回ると普通の試験と同じに数えて赤にしていた。比べる脚でない回（exam-matmiss-legs の isAuxLegLabel）は数えず、外した数は文に出す（黙って外さない）
+  const aux = groups.filter(isAuxNullGroup);
+  const auxNote = aux.length ? `・下ごしらえと下見の回 ${aux.length}（${head(aux.map((g) => g.label), 2)}）は数えない（LLM を呼ばない回）` : "";
+  const real = groups.filter((g) => !isAuxNullGroup(g));
+  const big = real.filter((g) => g.problems >= EXAM_NULL_MIN_PROBLEMS);
+  if (!big.length) return { state: "ok", why: `48時間に数える回なし（問題 ${EXAM_NULL_MIN_PROBLEMS} 以上の回が無い）${auxNote}` };
+  const byLabel = new Map(real.map((g) => [g.label, g]));
   const high = big.filter((g) => pctOf(g) >= EXAM_NULL_RATE_BAD).sort((a, b) => pctOf(b) - pctOf(a));
   const gaps: string[] = [];
   const seenPair = new Set<string>();
@@ -668,10 +677,10 @@ export function examBrainNullVerdict(groups: ReadonlyArray<ExamNullGroup> | null
     if (gap >= EXAM_NULL_GAP_BAD && hi.nullProblems - lo.nullProblems >= EXAM_NULL_GAP_MIN) gaps.push(`${nullText(hi)} ↔ ${nullText(lo)}（+${Math.round(gap * 100)}点）`);
   }
   if (high.length || gaps.length) {
-    return { state: "bad", why: [gaps.length ? `片方の組だけ高い ${gaps.length}（${head(gaps, 3)}）＝組の env の違いを先に見る` : "", high.length ? `null の割合が ${Math.round(EXAM_NULL_RATE_BAD * 100)}% 以上 ${high.length}回（${head(high.map(nullText), 4)}）` : ""].filter(Boolean).join("・") };
+    return { state: "bad", why: [gaps.length ? `片方の組だけ高い ${gaps.length}（${head(gaps, 3)}）＝組の env の違いを先に見る` : "", high.length ? `null の割合が ${Math.round(EXAM_NULL_RATE_BAD * 100)}% 以上 ${high.length}回（${head(high.map(nullText), 4)}）` : ""].filter(Boolean).join("・") + auxNote };
   }
   const worst = [...big].sort((a, b) => pctOf(b) - pctOf(a))[0];
-  return { state: "ok", why: `数えた回 ${big.length}・一番多い回 ${nullText(worst)}` };
+  return { state: "ok", why: `数えた回 ${big.length}・一番多い回 ${nullText(worst)}${auxNote}` };
 }
 
 // ── 毎朝の自己改善の成功（12/24 W1・統括役の頼み・KB 9e0ef8e5）────────────────────────────
