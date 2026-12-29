@@ -2103,4 +2103,9 @@ t("#2063: 戻り先の付いた行が済んで12時間を越えても戻り先�
   assert.equal(st({ ...green, nowMs, returnRows: [] }, "return_to_returned").state, "ok", "戻り先の付いた行が無い");
   const r = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === "return_to_returned")!;
   assert.equal(r.ledgerItem, 2063); assert.ok(r.kb?.includes("303df21a"));
+  // 12/29 13時台: 戻り先が testing で試験の結果が全部来たのに 24時間を越えて動かない＝割り込みの途中でも赤（結果が来たと出す）
+  const landedLate = st({ ...green, nowMs, returnRows: [S("building", "2026-12-29T10:00:00Z", { ...P("testing", "2026-12-30T01:00:00Z"), labelsLandedAt: "2026-12-30T01:00:00Z" } as never)] }, "return_to_returned");
+  assert.equal(landedLate.state, "bad"); assert.ok(landedLate.why.includes("結果が来て26時間") && landedLate.why.includes("うち試験の結果が来た 1"), landedLate.why);
+  assert.equal(st({ ...green, nowMs, returnRows: [S("building", "2026-12-29T10:00:00Z", { ...P("testing", "2026-12-30T20:00:00Z"), labelsLandedAt: "2026-12-30T20:00:00Z" } as never)] }, "return_to_returned").state, "ok", "結果が来て猶予の内");
+  assert.ok(r.must.includes("割り込みの途中でも"), r.must);
 });

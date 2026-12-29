@@ -51,7 +51,8 @@ import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "
 export const OUTSIDE_GRACE_HOURS = 6; // 2026-12-26 統括役（#1837・#1838）: 柱の外の行と数の無い閉じ
 import { isQueueResultFile, resyncSkipReason } from "./lib/exam-runs-resync"; // 2026-12-24 W1: 結果のファイルの選び方は入れ直し（exam-runs-sync）と同じ1つ（NOT_RESULT_RE）
 import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
-import type { ReturnRow } from "./lib/next-work"; // 2026-12-29 統括役（#2063）
+import type { ReturnRow } from "./lib/next-work";
+import { landedAtByTarget } from "./lib/next-work-read"; // 2026-12-29 統括役（#2063）
 import { examNullNamedFactOf } from "./lib/exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null の事実（exam-queue/results の口を読むだけ）
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
@@ -471,17 +472,20 @@ export async function servedNonStationRows(base = process.env.AUDIT_BASE || "htt
 
 // ── 12/23 14時 竹内さんの決め（KB ec8cb2ad 止まりを見逃さない・c6a9eb08 作業の完了はマスト）: 型で数える止まりの見張りの元（軽い読みだけ） ──
 
-/** 2026-12-29 統括役（#2063）: return_to の付いた行と戻り先（数十行の読み2回・題は短く切って判定の文にだけ使う） */
+/** 2026-12-29 統括役（#2063）: return_to の付いた行と戻り先（数十行の読み2回＋戻り先の試験の印の結果 1回・題は短く切って判定の文にだけ使う） */
 export async function returnRowsFacts(sb: SupabaseClient): Promise<ReturnRow[] | null> {
   const { data, error } = await sb.from("work_items").select("id, stage, owner, title, return_to, progress_at, updated_at").not("return_to", "is", null).limit(500);
   if (error) return null;
   const rows = (data ?? []) as Array<{ id: number; stage: string; owner: string | null; title: string | null; return_to: number; progress_at: string | null; updated_at: string | null }>;
   const ids = [...new Set(rows.map((r) => Number(r.return_to)))];
-  const to = new Map<number, { id: number; stage: string; owner: string | null; title: string; progressAt: string | null }>();
+  const to = new Map<number, { id: number; stage: string; owner: string | null; title: string; progressAt: string | null; labelsLandedAt?: string | null }>();
   if (ids.length) {
-    const q = await sb.from("work_items").select("id, stage, owner, title, progress_at, updated_at").in("id", ids).limit(500);
+    const q = await sb.from("work_items").select("id, stage, owner, title, progress_at, updated_at, exam_labels").in("id", ids).limit(500);
     if (q.error) return null;
-    for (const r of (q.data ?? []) as Array<{ id: number; stage: string; owner: string | null; title: string | null; progress_at: string | null; updated_at: string | null }>) to.set(Number(r.id), { id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at });
+    const ts = (q.data ?? []) as Array<{ id: number; stage: string; owner: string | null; title: string | null; progress_at: string | null; updated_at: string | null; exam_labels: string[] | null }>;
+    // 戻り先が testing で試験の印が全部結果を持ったか（読めない時は今まで通りの「待ち」＝赤にしない側）
+    const landed = await landedAtByTarget(sb, ts.map((r) => ({ id: Number(r.id), stage: r.stage, exam_labels: r.exam_labels }))).catch(() => null);
+    for (const r of ts) to.set(Number(r.id), { id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at, labelsLandedAt: landed?.get(Number(r.id)) ?? null });
   }
   return rows.map((r) => ({ id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at, returnTo: Number(r.return_to), to: to.get(Number(r.return_to)) ?? null }));
 }

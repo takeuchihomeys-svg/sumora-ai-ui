@@ -7,6 +7,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { returnsOf, nextWorkOf, isPillarHead, type ReturnRow, type TodoRef, type WorkRef, type PillarRef } from "./lib/next-work";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { landedAtByTarget } from "./lib/next-work-read";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
 const ALL = process.argv.includes("--all");
@@ -15,8 +16,8 @@ const OWNERS = ALL ? ["統括役", "作業員W1", "作業員W2"] : [arg("owner")
 async function main(): Promise<void> {
   if (!OWNERS.length) { console.log("使い方: --owner=<持ち主>（例 作業員W1）か --all"); process.exitCode = 2; return; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
-  type Row = { id: number; stage: string; owner: string | null; title: string | null; return_to: number | null; progress_at: string | null; updated_at: string | null; parent_id: number | null; pillar_order: number | null };
-  const cols = "id, stage, owner, title, return_to, progress_at, updated_at, parent_id, pillar_order";
+  type Row = { id: number; stage: string; owner: string | null; title: string | null; return_to: number | null; progress_at: string | null; updated_at: string | null; parent_id: number | null; pillar_order: number | null; exam_labels: string[] | null };
+  const cols = "id, stage, owner, title, return_to, progress_at, updated_at, parent_id, pillar_order, exam_labels";
   const ref = (r: Row): WorkRef => ({ id: Number(r.id), stage: r.stage, owner: r.owner, title: r.title ?? "", progressAt: r.progress_at ?? r.updated_at });
   const [withReturn, open] = await Promise.all([
     sb.from("work_items").select(cols).not("return_to", "is", null).limit(500),
@@ -30,7 +31,14 @@ async function main(): Promise<void> {
   if (needIds.length > 500) console.log(`⚠ 戻り先と柱の頭が ${needIds.length}（500 だけ読んだ）`);
   if (more.error) { console.log(`読めなかった: ${more.error.message}`); process.exitCode = 1; return; }
   const byId = new Map(((more.data ?? []) as Row[]).map((r) => [Number(r.id), r] as const));
-  const returns = returnsOf(rs.map((r): ReturnRow => ({ ...ref(r), returnTo: Number(r.return_to), to: byId.has(Number(r.return_to)) ? ref(byId.get(Number(r.return_to))!) : null })), Date.now());
+  // 戻り先が testing で試験の印が全部結果を持ったら、割り込みの途中でも「戻る」に出す（読めない時は今まで通りの「待ち」）
+  const targets = [...new Set(rs.map((r) => Number(r.return_to)))].map((id) => byId.get(id)).filter((r): r is Row => !!r);
+  const landed = await landedAtByTarget(sb, targets.map((r) => ({ id: Number(r.id), stage: r.stage, exam_labels: r.exam_labels }))).catch(() => null);
+  if (!landed) console.log("⚠ 戻り先の試験の結果（exam_runs）を読めなかった＝結果が来た戻り先は「待ち」のまま出る");
+  const returns = returnsOf(rs.map((r): ReturnRow => {
+    const t = byId.get(Number(r.return_to));
+    return { ...ref(r), returnTo: Number(r.return_to), to: t ? { ...ref(t), labelsLandedAt: landed?.get(Number(t.id)) ?? null } : null };
+  }), Date.now());
   // 柱の並びは柱の頭（【絶対・柱N】）の直下の行だけ（子の子は親の仕事の中の手＝次の仕事に数えない）
   const pillars: PillarRef[] = [...new Set(os.map((r) => r.parent_id).filter((x): x is number => x != null))].filter((id) => isPillarHead(byId.get(id)?.title)).map((id) => ({ id, title: byId.get(id)?.title ?? "", order: byId.get(id)?.pillar_order ?? null }));
   const todos: TodoRef[] = os.filter((r) => r.stage === "todo").map((r) => ({ ...ref(r), parentId: r.parent_id, order: r.pillar_order }));

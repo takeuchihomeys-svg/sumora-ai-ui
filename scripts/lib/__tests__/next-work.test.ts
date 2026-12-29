@@ -57,3 +57,39 @@ t("柱の頭の行は作り中に数えない（題の頭で見る）", () => {
   assert.ok(!isPillarHead("【決定】柱4 の子") && !isPillarHead("地図の駅の想定") && !isPillarHead(null));
 });
 console.log(`next-work ok ${n}（柱の頭まで）`);
+// 12/29 13時台 統括役: 戻り先が夜の試験待ちで結果が全部来たら、割り込みの途中でも先に戻る（文の約束を数える所が無かった）
+import { labelsLandedAtOf, RESULTS_GRACE_H, RESULTS_ATTACH_SLACK_MIN } from "../next-work";
+t("試験の印が全部結果を持った時だけ時刻を出す（1つでも無い・印が無い・時刻が無いは null）", () => {
+  const runs = [{ label: "se1964-off", at: "2026-12-30T18:10:00Z" }, { label: "se1964-on", at: "2026-12-30T19:40:00Z" }, { label: "old-x", at: "2026-12-20T00:00:00Z" }];
+  assert.equal(labelsLandedAtOf(["se1964-off", "se1964-on"], runs), "2026-12-30T19:40:00.000Z", "一番遅い方");
+  assert.equal(labelsLandedAtOf(["se1964-off", "se1964-on", "se1964-oa"], runs), null, "1つでも結果が無ければ待ち");
+  assert.equal(labelsLandedAtOf([], runs), null); assert.equal(labelsLandedAtOf(null, runs), null);
+  assert.equal(labelsLandedAtOf(["se1964-off"], [{ label: "se1964-off", at: null }]), null, "時刻の無い行は結果に数えない");
+  assert.equal(labelsLandedAtOf([" se1964-off ", "se1964-off"], runs), "2026-12-30T18:10:00.000Z", "空白と重なりはまとめる");
+});
+t("戻り先が testing で結果が全部来た＝割り込みの途中（building）でも due・猶予を越えたら late（赤）・時刻なしは late", () => {
+  // 戻り先の進みは係の自動の印（結果の5秒後）だけ＝持ち主はまだ読んでいない
+  const landed = (at: string | null, stage = "testing") => ({ ...P(stage, at && Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at) + 5000).toISOString() : "2026-12-30T00:00:00Z"), labelsLandedAt: at });
+  const due = returnsOf([S("building", "2026-12-30T00:00:00Z", landed("2026-12-30T19:00:00Z"))], now)[0];
+  assert.equal(due.state, "due"); assert.equal(due.kind, "results"); assert.equal(due.hours, 8);
+  assert.ok(due.why.includes("#1964") && due.why.includes("#2064 の途中でも先に"), due.why);
+  const late = returnsOf([S("building", "2026-12-29T00:00:00Z", landed(new Date(now - (RESULTS_GRACE_H + 0.1) * 3_600_000).toISOString()))], now)[0];
+  assert.equal(late.state, "late"); assert.equal(late.kind, "results");
+  assert.equal(returnsOf([S("done", "2026-12-30T00:00:00Z", landed("2026-12-30T19:00:00Z"))], now)[0].state, "due", "手が空いた後でも待ちでなく戻る");
+  assert.equal(returnsOf([S("building", "2026-12-30T00:00:00Z", landed(null))], now)[0].state, "on_side", "結果がまだなら今まで通り（途中）");
+  assert.equal(returnsOf([S("done", "2026-12-30T00:00:00Z", landed(null))], now)[0].state, "waiting", "結果がまだなら今まで通り（待ち）");
+  for (const st of ["waiting_owner", "passed", "built_off", "on"]) assert.notEqual(returnsOf([S("building", "2026-12-30T00:00:00Z", landed("2026-12-30T19:00:00Z", st))], now)[0].kind, "results", `${st} は結果の戻りにしない`);
+  const r = nextWorkOf("作業員W1", { returns: [due], building: [{ id: 2064, stage: "building", owner: "作業員W1", title: "x", progressAt: null }], todos: [], pillars: [] });
+  assert.ok(r.line.startsWith("戻る: #1964（試験の結果が来た・#2064 の途中でも先に"), r.line);
+  const odd = returnsOf([S("building", "2026-12-30T00:00:00Z", landed("時刻でない"))], now)[0];
+  assert.equal(odd.state, "late", "結果の時刻が読めない＝黙って緑にしない"); assert.equal(odd.hours, null);
+  const freed = returnsOf([S("done", "2026-12-30T20:00:00Z")], now)[0];
+  assert.equal(freed.kind, "freed"); assert.ok(nextWorkOf("作業員W1", { returns: [freed], building: [], todos: [], pillars: [] }).line.includes("#2064 の後"));
+});
+t("結果の後に戻り先が動いた（係の自動の印の幅より後）＝持ち主が読んだ＝今まで通り・幅の内の動きは自動の印＝結果の戻りのまま", () => {
+  const tgt = (progressAt: string) => ({ ...P("testing", progressAt), labelsLandedAt: "2026-12-30T19:00:00Z" });
+  assert.equal(returnsOf([S("building", "2026-12-30T00:00:00Z", tgt("2026-12-30T19:00:05Z"))], now)[0].kind, "results", "数秒後＝係の印");
+  assert.equal(returnsOf([S("building", "2026-12-30T00:00:00Z", tgt(new Date(Date.parse("2026-12-30T19:00:00Z") + (RESULTS_ATTACH_SLACK_MIN + 1) * 60_000).toISOString()))], now)[0].state, "on_side", "幅より後に動いた＝読んだ");
+  assert.equal(returnsOf([S("done", "2026-12-30T00:00:00Z", tgt("2026-12-31T01:00:00Z"))], now)[0].state, "waiting", "手が空いていて読んだ後＝待ち");
+});
+console.log(`next-work ok ${n}（結果が来た戻りまで）`);
