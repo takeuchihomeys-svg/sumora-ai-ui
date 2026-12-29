@@ -57,6 +57,31 @@ export function pcNetHits(ps: readonly NetProblem[], signal: (t: string) => Scre
   return out;
 }
 
+/**
+ * 2026-12-30 作業員W2（台帳 #1835 (i)・統括役 12/30 01時台）: 試験が YUMA に写す台帳の行（ledger・伏せた後の row の文）が網に当たる問題（id と区分だけ・本文は返さない）。
+ *   台帳の行（送った事実・送った物件・確認の頼み 等）はブレインが読む＝呼び出しの網で止まる。materialNetHits には入れない（積む前の関所・係の関所の数えは変えない）。
+ *   使うのは全部の記録の物差しを作る時の外し（scripts/lib/full-record-solve-screen.ts）だけ。where は付けない（NetWhere を増やさない＝読み手の分け方を変えない）
+ */
+export function ledgerNetHits(ps: readonly { id: string; ledger?: Record<string, ReadonlyArray<{ row?: Record<string, unknown> | null } | null> | null> | null }[], signal: (t: string) => ScreeningSensitiveHit | null = screeningSensitiveSignal): NetHit[] {
+  const out: NetHit[] = [];
+  for (const p of ps) {
+    let hit: ScreeningSensitiveHit | null = null;
+    for (const rows of Object.values(p.ledger ?? {})) {
+      for (const r of rows ?? []) {
+        for (const t of stringsOf(r?.row ?? null, [])) {
+          if (!t.trim()) continue;
+          hit = signal(t);
+          if (hit) break;
+        }
+        if (hit) break;
+      }
+      if (hit) break;
+    }
+    if (hit) out.push({ id: p.id, category: hit.category });
+  }
+  return out;
+}
+
 /** 前の回の網の止まりの控え（exam-cache/<この名前>）。1問1行・新しい回で上書き */
 export const NET_STOPS_FILE = "exam-net-stops.json";
 /** 前の回の止まりを使う長さ（日）。写しの日が変わると DB の文（RAG・勝ちパターン）も変わる */
