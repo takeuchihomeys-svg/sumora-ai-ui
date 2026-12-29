@@ -394,6 +394,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "古い決め打ちとブレイン（rule-vs-brain・quality_daily rule_vs_brain・下げの候補）", args: ["scripts/audit-rule-vs-brain.ts", "--days=30", "--write"], timeoutMin: 20 },
     // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（差の根本の層の後・朝の quality-chain-health と切れ目の物差しが読む・他の仕事の json を読まない）
     ...qualityChainNightSteps(env),
+    // 2026-12-29 作業員W1（台帳 #1833・統括役 12/29 10時台「phrase-source-count は晩の鎖に入れてください（LLM 0・費用0なら決めは「入れる」）。毎晩の竹内さんの送信で
+    //   出所ごとの数が出れば、#2058 の効きを測る物差しになります」）: 竹内さんの全部の送信（7/11〜）と AI の下書きの対で、句の出所（決め・出口・書き手・ナレッジ）・何卒の比べ・
+    //   指示の食い違い・手の直しを数えて quality_daily phrase_*（scope takeuchi・day＝晩の鍵・1晩 約620行の上書き）。12/26 の晩の手の2回（59秒）だけで止まっていた。
+    //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ。台本の中の門で --write は JST 22〜8時の外は書かない。質の仕組みの数え（同じ晩の層）の後
+    { name: "句の出所の数え（quality_daily phrase_*・#1833）", args: ["scripts/phrase-source-count.ts", "--write"], timeoutMin: 10 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

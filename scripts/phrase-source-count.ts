@@ -365,4 +365,5 @@ async function main(): Promise<void> {
   console.log(`quality_daily へ ${metricRows.length}行（day ${day}・scope ${scope}）`);
 }
 
-main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+// 2026-12-29 作業員W1（#1833・晩の鎖に入る・統括役 12/29「終わりは process.exitCode に」＝書いた後の 0xC0000409 を避ける）: 止まった時も exitCode で返す
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
