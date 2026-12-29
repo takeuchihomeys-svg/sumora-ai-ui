@@ -29,6 +29,7 @@
     "app/api/property-search-focus/route.ts": { "regions": ["sin1"] },
     "app/api/station-map/route.ts": { "regions": ["sin1"] },
     "app/api/search-audits/route.ts": { "regions": ["sin1"] },
+    "app/api/property-search-next/route.ts": { "regions": ["sin1"] },
     "app/api/property-conditions/route.ts": { "regions": ["sin1"] },
     "app/api/region-map/route.ts": { "regions": ["sin1"] },
     "app/api/log-property-candidates/route.ts": { "regions": ["sin1"] },
