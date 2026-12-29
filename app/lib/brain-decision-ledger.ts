@@ -112,11 +112,13 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   if (typeof meta.checkpoint_stage === "string" && meta.checkpoint_stage.trim()) out.cp = meta.checkpoint_stage.trim().slice(0, 20);
   if (typeof meta.closing_strategy === "string" && meta.closing_strategy.trim()) out.cs = meta.closing_strategy.trim().slice(0, 60);
   // 2026-12-28 作業員W2（台帳 #2025 ②・統括役 12/28 16時台「② の案（digest.aat）: 作ってください」）: AIX を送った直後に続けて送るテンプレの名前（meta.after_aix_template・
-  //   40字まで・本文ではない）を aat に。返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む。記録だけ・既定 off（off は digest が1字も変わらない）
-  if (typeof meta.after_aix_template === "string" && meta.after_aix_template.trim() && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)) (out as Record<string, unknown>).aat = meta.after_aix_template.trim().slice(0, 40);
+  //   40字まで・本文ではない）を aat に。返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む。記録だけ・off は digest が1字も変わらない
+  // 2026-12-29 作業員W2（#2025 の済みの線「既定 on」）: 既定 all（名簿と同じ値・本番は表で 12/28 19時台から all）。止める: =off／_STAGE=off／表の off。
+  //   名前が入るのは、ほぼ物件を送る AIX の番だけ（試験の録音 12/09〜12/29: OpenAI は property_send 16/18・ほかの AIX の種類 1/52（条件ヒアリング 1）＝null が多いのは正しい形）
+  if (typeof meta.after_aix_template === "string" && meta.after_aix_template.trim() && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL)) (out as Record<string, unknown>).aat = meta.after_aix_template.trim().slice(0, 40);
   // 2026-12-28 作業員W2（台帳 #2025 ③）: 組の表の選び（meta.send_combo・SEND_COMBO_TABLE 既定 shadow）も meta にしか無く次の番で消える＝aat と同じ型。aat の鍵には入らないので
-  //   次の手の鍵 cmb（sendComboDigestWordOf・24字まで）に分け、スイッチは aat と同じ（束ねる）。返信＋AIX の当たりの数えが digest->>cmb で読む。記録だけ・既定 off（off は digest が1字も変わらない）
-  if (meta.send_combo && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env)) { const cmb = sendComboDigestWordOf(meta.send_combo); if (cmb) (out as Record<string, unknown>).cmb = cmb; }
+  //   次の手の鍵 cmb（sendComboDigestWordOf・24字まで）に分け、スイッチは aat と同じ（束ねる）。返信＋AIX の当たりの数えが digest->>cmb で読む。記録だけ・off は digest が1字も変わらない（既定 all は aat と同じ 12/29）
+  if (meta.send_combo && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL)) { const cmb = sendComboDigestWordOf(meta.send_combo); if (cmb) (out as Record<string, unknown>).cmb = cmb; }
   // 2026-10-28 作業員5: ブレインの今の状況（turn_contract.situation）は記録に残っていなかった＝AIX の文の試験（exam-aix-text --snap）で
   //   その番の状況を写せず、AIX_CONTRACT_SITUATION を測れなかった。80字だけ残す（記録だけ・判断は変えない）。入れる BRAIN_DIGEST_SITUATION=on（既定 off）
   if (brainDigestSituationOn(env)) {
