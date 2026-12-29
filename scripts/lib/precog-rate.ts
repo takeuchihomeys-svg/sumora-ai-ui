@@ -1,0 +1,111 @@
+// scripts/lib/precog-rate.ts — 第2の竹内の先回りの率（台帳 #2094・柱7・LLM 0・DB 0 の純関数）
+// 2026-12-30 統括役（竹内さん 12/29 23時台「こういったところさ、ちゃんと俺に言われずにもさ、具体的にできることにできてへんから」・
+//   12/30 0時台「ちゃんとそれも第二の竹内のブラッシュアップないとできへんから、そこをちゃんとやるように」・KB 36f1b051・74acc18d）:
+//   竹内さんの指摘（owner_pointers）1件ごとに、言われる前に同じ型が「台帳の弱い所（found_gap）・弱い所の表（brain_weaknesses）・
+//   流れの点検の赤（頭が『改善の流れの詰まり: 』の台帳の行）」のどこかに入っていたかを数える＝先回りの率。
+//   理解の書面 v1（決まり8の4点）は台帳 #2094 の next_step。v1 は「見つけていたか」だけ（直すまでは #2093 の線の門で見る）。
+// 決め:
+//   ・分母は弱い型の種類（PRECOG_WEAK_KINDS）が付いた指摘だけ（会社の事実・言葉の読み・お客様への一手の決めは入れない）
+//   ・同じ言葉を設計知見に分けて入れた指摘は1つに束ねる（言葉の頭 PRECOG_GROUP_HEAD 字で束ねる・時刻は一番早い物）
+//   ・「先に入っていた」は指摘の PRECOG_MIN_LEAD_MS より前・PRECOG_LOOKBACK_DAYS 日の内に作られた行だけ。指摘から作った台帳の行（work_item_ids）は数えない
+//   ・分野: 指摘の分野と行の分野（pointerAreasOf で同じ読み）が両方とも other でなければ重なりが要る
+//   ・同じ型の見分けは字の組（2字）の重なり: 指摘の言葉の組のうち行の文に入っている割合（包含）≧ τ。τ は見本を目で読んで決める（PRECOG_TAU は仮）
+// テスト: scripts/lib/__tests__/precog-rate.test.ts
+import { pointerAreasOf } from "../../app/lib/owner-pointers";
+
+export const PRECOG_METRIC = "owner_model:precog_rate";
+export const PRECOG_WEAK_KINDS: ReadonlySet<string> = new Set(["not_subdivided", "no_measure", "link_broken", "not_delivered", "no_grasp", "left_off", "no_foundation", "outage"]);
+export const PRECOG_LOOKBACK_DAYS = 30;
+export const PRECOG_MIN_LEAD_MS = 60 * 60 * 1000;
+export const PRECOG_GROUP_HEAD = 40;
+export const PRECOG_MIN_QUOTE = 10;
+/** 仮の線（12/30 v1）。見本（当たり・外れ 20本ずつ）を目で読んで決め直す */
+export const PRECOG_TAU = 0.3;
+
+export type PrecogPointer = { id: number; said_at: string; quote: string | null; kinds: string[] | null; areas: string[] | null; work_item_ids: number[] | null };
+export type PrecogPrior = { src: "found_gap" | "weakness" | "flow_red"; id: number; at: string; text: string };
+export type PrecogUnit = { ids: number[]; said_at: string; quote: string; kinds: string[]; areas: string[]; workItemIds: number[] };
+export type PrecogBest = { src: PrecogPrior["src"]; id: number; sim: number } | null;
+export type PrecogRate = {
+  units: number; n: number; hits: number; pct: number | null;
+  bySrc: Record<PrecogPrior["src"], number>;
+  hitList: Array<{ ids: number[]; said_at: string; best: NonNullable<PrecogBest> }>;
+  missList: Array<{ ids: number[]; said_at: string; areas: string[]; kinds: string[]; best: PrecogBest }>;
+  tau: number;
+};
+
+/** 字の組を作る前の形: NFKC・小文字・空白と記号を外す（漢字・かな・英数字だけ残す） */
+export function precogNorm(s: string | null | undefined): string {
+  return String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+export function precogBigrams(s: string | null | undefined): Set<string> {
+  const t = [...precogNorm(s)];
+  const out = new Set<string>();
+  for (let i = 0; i + 1 < t.length; i++) out.add(t[i] + t[i + 1]);
+  return out;
+}
+/** 指摘の言葉の組のうち、行の文に入っている割合（0〜1・組が無ければ 0） */
+export function precogContain(q: ReadonlySet<string>, r: ReadonlySet<string>): number {
+  if (!q.size) return 0;
+  let k = 0;
+  for (const x of q) if (r.has(x)) k++;
+  return k / q.size;
+}
+
+/** 同じ言葉の指摘を1つに束ねる（言葉の頭で・時刻は一番早い物・種類と分野と台帳の行は和） */
+export function precogUnitsOf(pointers: ReadonlyArray<PrecogPointer>): PrecogUnit[] {
+  const by = new Map<string, PrecogUnit>();
+  for (const p of pointers) {
+    const quote = String(p.quote ?? "").trim();
+    const key = precogNorm(quote).slice(0, PRECOG_GROUP_HEAD) || `#${p.id}`;
+    const u = by.get(key);
+    if (!u) { by.set(key, { ids: [p.id], said_at: p.said_at, quote, kinds: [...(p.kinds ?? [])], areas: [...(p.areas ?? [])], workItemIds: [...(p.work_item_ids ?? [])] }); continue; }
+    u.ids.push(p.id);
+    if (Date.parse(p.said_at) < Date.parse(u.said_at)) u.said_at = p.said_at;
+    if (quote.length > u.quote.length) u.quote = quote;
+    for (const k of p.kinds ?? []) if (!u.kinds.includes(k)) u.kinds.push(k);
+    for (const a of p.areas ?? []) if (!u.areas.includes(a)) u.areas.push(a);
+    for (const w of p.work_item_ids ?? []) if (!u.workItemIds.includes(w)) u.workItemIds.push(w);
+  }
+  return [...by.values()].map((u) => ({ ...u, ids: [...u.ids].sort((a, b) => a - b) }));
+}
+
+/** 分母に入るか: 弱い型の種類が1つ以上・言葉が短すぎない */
+export function precogCounted(u: PrecogUnit): boolean {
+  return u.quote.length >= PRECOG_MIN_QUOTE && u.kinds.some((k) => PRECOG_WEAK_KINDS.has(k));
+}
+
+const realAreas = (xs: ReadonlyArray<string>) => xs.filter((a) => a !== "other");
+
+/** 1つの指摘に、先に入っていた一番近い行（τ に届かなくても一番近い物を返す・届いたかは呼ぶ側） */
+export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number } = {}): PrecogBest {
+  const said = Date.parse(u.said_at);
+  const from = said - (o.lookbackDays ?? PRECOG_LOOKBACK_DAYS) * 86_400_000, until = said - (o.minLeadMs ?? PRECOG_MIN_LEAD_MS);
+  const q = precogBigrams(u.quote);
+  const ua = realAreas(u.areas);
+  let best: PrecogBest = null;
+  for (const r of priors) {
+    const at = Date.parse(r.at);
+    if (!(at >= from && at < until)) continue;
+    if (r.src !== "weakness" && u.workItemIds.includes(r.id)) continue;
+    const ra = realAreas(pointerAreasOf(r.text));
+    if (ua.length && ra.length && !ua.some((a) => ra.includes(a))) continue;
+    const sim = precogContain(q, precogBigrams(r.text));
+    if (!best || sim > best.sim || (sim === best.sim && r.id < best.id)) best = { src: r.src, id: r.id, sim };
+  }
+  return best;
+}
+
+export function precogRateOf(pointers: ReadonlyArray<PrecogPointer>, priors: ReadonlyArray<PrecogPrior>, o: { tau?: number; lookbackDays?: number; minLeadMs?: number } = {}): PrecogRate {
+  const tau = o.tau ?? PRECOG_TAU;
+  const units = precogUnitsOf(pointers);
+  const counted = units.filter(precogCounted);
+  const out: PrecogRate = { units: units.length, n: counted.length, hits: 0, pct: null, bySrc: { found_gap: 0, weakness: 0, flow_red: 0 }, hitList: [], missList: [], tau };
+  for (const u of counted) {
+    const best = precogBestOf(u, priors, o);
+    if (best && best.sim >= tau) { out.hits++; out.bySrc[best.src]++; out.hitList.push({ ids: u.ids, said_at: u.said_at, best }); }
+    else out.missList.push({ ids: u.ids, said_at: u.said_at, areas: u.areas, kinds: u.kinds.filter((k) => PRECOG_WEAK_KINDS.has(k)), best });
+  }
+  out.pct = out.n ? Math.round((out.hits / out.n) * 1000) / 10 : null;
+  return out;
+}

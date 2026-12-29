@@ -1,0 +1,92 @@
+// scripts/lib/__tests__/precog-rate.test.ts — 第2の竹内の先回りの率の純関数（台帳 #2094・DB 0・LLM 0・作り文だけ）
+// 実行: npx tsx scripts/lib/__tests__/precog-rate.test.ts
+import assert from "node:assert/strict";
+import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
+
+let pass = 0, fail = 0;
+const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`); } };
+
+const H = 3_600_000, D = 86_400_000;
+const SAID = Date.parse("2026-12-29T14:30:00Z");
+const at = (ms: number) => new Date(ms).toISOString();
+const ptr = (id: number, quote: string, kinds: string[], areas: string[], wi: number[] = [], said = SAID): PrecogPointer => ({ id, said_at: at(said), quote, kinds, areas, work_item_ids: wi });
+const prior = (src: PrecogPrior["src"], id: number, text: string, ms: number): PrecogPrior => ({ src, id, at: at(ms), text });
+
+t("形: NFKC・小文字・空白と記号を外す", () => {
+  assert.equal(precogNorm("ＡＩＸ－ＭＥＴＡ の 質"), "aixmetaの質");
+  assert.equal(precogNorm(null), "");
+});
+t("字の組: 2字ずつ（重なりは1つ）", () => {
+  assert.deepEqual([...precogBigrams("AIX-META")].sort(), ["ai", "et", "ix", "me", "ta", "xm"]);
+  assert.equal(precogBigrams("あ").size, 0);
+});
+t("包含: 指摘の組のうち行に入る割合・組が無ければ 0", () => {
+  assert.equal(precogContain(new Set(["ab", "bc"]), new Set(["ab", "zz"])), 0.5);
+  assert.equal(precogContain(new Set(), new Set(["ab"])), 0);
+});
+t("束ね: 同じ言葉の頭は1つ（時刻は一番早い・種類と分野と台帳の行は和・id は並べる）", () => {
+  const u = precogUnitsOf([
+    ptr(9, "RAG との連携もなんでそんな弱いんかな", ["link_broken"], ["foundation"], [2092], SAID + H),
+    ptr(4, "RAG との連携もなんでそんな弱いんかな", ["no_foundation"], ["conductor"], [2094], SAID),
+    ptr(5, "別の言葉の指摘です、地図の駅", ["no_measure"], ["route_map"]),
+  ]);
+  assert.equal(u.length, 2);
+  const a = u.find((x) => x.ids.includes(4))!;
+  assert.deepEqual(a.ids, [4, 9]);
+  assert.equal(a.said_at, at(SAID));
+  assert.deepEqual(a.kinds.sort(), ["link_broken", "no_foundation"]);
+  assert.deepEqual(a.workItemIds.sort(), [2092, 2094]);
+});
+t("分母: 弱い型の種類が要る・短すぎる言葉は入れない", () => {
+  const [a, b, c] = precogUnitsOf([ptr(1, "試験の問題を作り直してください", ["exam"], ["exam"]), ptr(2, "物差しが無いまま閉じている所がある", ["no_measure"], ["foundation"]), ptr(3, "短い", ["no_measure"], [])]);
+  assert.equal(precogCounted(a), false);
+  assert.equal(precogCounted(b), true);
+  assert.equal(precogCounted(c), false);
+});
+const U = precogUnitsOf([ptr(1, "RAG に AIX-META の具体的な状況を構造で渡せていない", ["not_delivered"], ["aix1"], [2092])])[0];
+const TEXT = "RAG に AIX-META の具体的な状況を構造で渡せていない所がある";
+t("先に入っていた: 指摘の1時間より前・30日の内だけ", () => {
+  assert.equal(precogBestOf(U, [prior("found_gap", 10, TEXT, SAID - 30 * 60_000)]), null, "30分前は同じ打ち合わせの中");
+  assert.equal(precogBestOf(U, [prior("found_gap", 11, TEXT, SAID - 31 * D)]), null, "31日前は外");
+  assert.equal(precogBestOf(U, [prior("found_gap", 12, TEXT, SAID + H)]), null, "後の行は数えない");
+  assert.equal(precogBestOf(U, [prior("found_gap", 13, TEXT, SAID - 2 * H)])?.id, 13);
+});
+t("指摘から作った台帳の行は数えない（弱い所の表の同じ番号は別の表＝数える）", () => {
+  assert.equal(precogBestOf(U, [prior("found_gap", 2092, TEXT, SAID - 2 * D)]), null);
+  assert.equal(precogBestOf(U, [prior("weakness", 2092, TEXT, SAID - 2 * D)])?.src, "weakness");
+});
+t("分野: 両方とも other でなければ重なりが要る", () => {
+  assert.equal(precogBestOf(U, [prior("found_gap", 20, "返信の文の書き手の下書きで RAG に具体的な状況を構造で渡せていない", SAID - D)]), null, "返信の行（AIX の語なし）は AIX の指摘に当てない");
+  assert.equal(precogBestOf(U, [prior("found_gap", 21, "RAG に具体的な状況を構造で渡せていない", SAID - D)])?.id, 21, "分野の語の無い行は分野を見ない");
+});
+t("率: 当たり2（台帳・弱い所の表）・外れ1・分母の外1", () => {
+  const ps = [
+    ptr(1, "RAG に AIX-META の具体的な状況を構造で渡せていない", ["not_delivered"], ["aix1"]),
+    ptr(2, "地図の駅ごとの数が毎朝出ていない", ["no_measure"], ["route_map"]),
+    ptr(3, "第2の竹内の予想が外れた所を材料に足していない", ["left_off"], ["conductor"]),
+    ptr(4, "会社の住所は本町駅からと答える", ["other"], ["reply"]),
+  ];
+  const pr = [prior("found_gap", 30, TEXT, SAID - D), prior("weakness", 31, "地図の駅ごとの数が毎朝出ていない（駅の数え）", SAID - 3 * D), prior("flow_red", 32, "改善の流れの詰まり: 試験の段上げ", SAID - D)];
+  const r = precogRateOf(ps, pr);
+  assert.equal(r.units, 4);
+  assert.equal(r.n, 3);
+  assert.equal(r.hits, 2);
+  assert.equal(r.pct, 66.7);
+  assert.deepEqual(r.bySrc, { found_gap: 1, weakness: 1, flow_red: 0 });
+  assert.deepEqual(r.missList.map((m) => m.ids), [[3]]);
+  assert.deepEqual(r.missList[0].kinds, ["left_off"]);
+  assert.equal(r.tau, PRECOG_TAU);
+});
+t("線ちょうど（sim = τ）は当たり", () => {
+  const q = "abcd を直す所がまだある";
+  const u = precogUnitsOf([ptr(1, q, ["no_measure"], [])]);
+  assert.ok(precogCounted(u[0]), "作り文は分母に入る長さ");
+  const best = precogBestOf(u[0], [prior("found_gap", 1, "ab", SAID - D)])!;
+  assert.ok(best.sim > 0 && best.sim < 1);
+  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim }).hits, 1);
+  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim + 0.001 }).hits, 0);
+});
+t("分母 0 の時は率を出さない（null）", () => { assert.equal(precogRateOf([], []).pct, null); });
+
+console.log(`precog-rate: ${pass} ok / ${fail} NG`);
+if (fail) process.exit(1);
