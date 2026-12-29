@@ -52,3 +52,42 @@ export function syncExamWorktree(cwd: string, env: Record<string, string | undef
   const head = (() => { try { return g(["rev-parse", "--short", "HEAD"]).trim(); } catch { return "?"; } })();
   return { ok: true, line: `作業ツリーを origin/main に合わせた（${behind}個進めて ${head}${d.memoryOnlyDirty ? "・memory/ の未コミットの md はそのまま" : ""}）` };
 }
+
+// 2026-12-29 統括役（13時の見回り・12/28 の晩の本物の外れの表の実物）: 係は依頼を流す前に毎回 exam-night を origin/main へ早送りする（上の syncExamWorktree）。
+//   rt-main-1228 は版 3dd8a9ea2 で流れ、12/29 03:00:49 に rt-on-1228 を流す直前に 1個進めて c2d220905 になった（Cursor の 01:35 の push）＝2つの組を違う版で比べた（「⚠ 版が違う」）。
+//   off／on の対（nmk1890-off／on・cat1943e-off／on・se1964-off／on）も、2組の間に main が進めば同じ事が起きる。
+//   → 対の後ろの組は、前の組が流れた版が今の作業ツリーと同じなら早送りしない（同じ版で比べる）。版が既に違う時は戻せないので ⚠ を出して今まで通り。
+//   前の組の版は係が結果の JSON に残す runHead（この直しから）。runHead の無い前の形の結果は今まで通り。止める: EXAM_PAIR_PIN=off
+
+/** 対の相手の名（ハイフンで切った塊の on／off／main を入れ替えた物・純）。rt-on-1228 → rt-off-1228・rt-main-1228／nmk1890-off → nmk1890-on */
+export function pairPartnerLabels(label: string): string[] {
+  const parts = String(label ?? "").split("-");
+  const out = new Set<string>();
+  parts.forEach((p, i) => {
+    const alts = p === "on" ? ["off", "main"] : p === "off" || p === "main" ? ["on"] : [];
+    for (const a of alts) out.add([...parts.slice(0, i), a, ...parts.slice(i + 1)].join("-"));
+  });
+  out.delete(label);
+  return [...out];
+}
+
+export type PairPartnerRun = { label: string; at: string | null; runHead: string | null };
+/** 対の後ろの組を前の組と同じ版のまま流すか（純）。partners＝相手の結果（流れた時刻 at と流した版 runHead）・head＝今の作業ツリーの HEAD。
+ *  相手が windowMs（既定 18時間）以内に流れていて、その版が今の HEAD と同じなら pin（早送りしない）。版が違えば pin しないで ⚠ の行を返す */
+export function decidePairPin(i: { partners: ReadonlyArray<PairPartnerRun>; head: string | null; nowMs: number; enabled: boolean; windowMs?: number }): { pin: boolean; line: string } {
+  if (!i.enabled) return { pin: false, line: "" };
+  const win = i.windowMs ?? 18 * 3_600_000;
+  const ms = (s: string | null) => (s ? Date.parse(s) : NaN);
+  const recent = i.partners
+    .filter((p) => Number.isFinite(ms(p.at)) && i.nowMs - ms(p.at) >= 0 && i.nowMs - ms(p.at) <= win)
+    .sort((a, b) => ms(b.at) - ms(a.at));
+  const p = recent[0];
+  if (!p || !p.runHead) return { pin: false, line: "" };
+  if (i.head && p.runHead === i.head) return { pin: true, line: `対の後ろ: 前の組 ${p.label} と同じ版 ${i.head.slice(0, 9)} のまま流す（早送りしない・2つの組を同じ版で比べる・止める EXAM_PAIR_PIN=off）` };
+  return { pin: false, line: `⚠ 対の前の組 ${p.label} は版 ${p.runHead.slice(0, 9)}・今の作業ツリーは ${i.head ? i.head.slice(0, 9) : "?"}＝同じ版に戻せない（今まで通り合わせる・比べは版の違いを ⚠ で出す）` };
+}
+
+/** 作業ツリーの HEAD（全部の sha・読めなければ null） */
+export function headOfCwd(cwd: string): string | null {
+  try { return execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null; } catch { return null; }
+}

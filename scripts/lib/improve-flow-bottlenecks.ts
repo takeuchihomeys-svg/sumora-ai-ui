@@ -269,7 +269,8 @@ export type ExamNullGroup = { label: string; problems: number; nullProblems: num
 export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
 /** 2026-12-28 統括役（見回り・12/27 の晩 141本中 68本で止まった）: 晩の鎖の名簿（nightZeroCostSteps の出力の名）と並べた数。
  *  expected＝名簿の本数・have＝出力のある名簿の台本・missing＝出力の無い名簿の台本（鎖の順）・lastAtMs＝名簿の台本の出力の一番新しい時刻（頭の行の ISO） */
-export type NightChainFact = { expected: number; have: number; missing: string[]; lastAtMs: number | null };
+export type NightChainFact = { expected: number; have: number; missing: string[]; lastAtMs: number | null; tail?: string[] };
+// tail（任意・2026-12-29 統括役）: missing のうち、鎖の順で最後に出力のある台本より後ろの物（鎖が止まった所から先）。途中の抜けは入れない
 /** 晩の鎖が途中で止まったと見る、最後の出力からの間（1本の上限は最長 48分＋DB の区切り待ち 10分＝これより長く黙る鎖は止まっている） */
 export const NIGHT_CHAIN_STALL_MIN = 90;
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
@@ -353,17 +354,21 @@ export function nightOutTally(files: ReadonlyArray<{ name: string; body: string 
 /** 2026-12-28 統括役: 晩の鎖の名簿（出力の名・鎖の順）と出力のファイルを並べる。名簿に無いファイル（朝の回の -morning・README）は数えない。純関数 */
 export function nightChainFactOf(stepNames: ReadonlyArray<string>, files: ReadonlyArray<{ name: string; body: string }>): NightChainFact {
   const byName = new Map(files.map((f) => [f.name, f.body] as const));
-  let have = 0, lastAtMs: number | null = null;
+  let have = 0, lastAtMs: number | null = null, lastHaveIdx = -1;
   const missing: string[] = [];
-  for (const n of stepNames) {
+  const missingIdx: number[] = [];
+  stepNames.forEach((n, i) => {
     const body = byName.get(n);
-    if (body == null) { missing.push(n); continue; }
+    if (body == null) { missing.push(n); missingIdx.push(i); return; }
     have++;
+    lastHaveIdx = i;
     const m = body.match(/^# 終わりの番号: [^\r\n]*・(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s*$/m);
     const t = m ? Date.parse(m[1]) : NaN;
     if (Number.isFinite(t) && (lastAtMs == null || t > lastAtMs)) lastAtMs = t;
-  }
-  return { expected: stepNames.length, have, missing, lastAtMs };
+  });
+  // 2026-12-29 統括役: 止まりは最後に出力のある台本より後ろだけ（途中の抜け＝晩の後に名簿へ足した・飛ばした物は入れない）
+  const tail = missing.filter((_, k) => missingIdx[k] > lastHaveIdx);
+  return { expected: stepNames.length, have, missing, lastAtMs, tail };
 }
 
 /** 押せなかった駅・言葉の原因の行（search_audit_causes の station_missing・route_missing・area_unresolved）から、7日以内に出て open の種類と14日以内に閉じた行を数える */
@@ -1067,10 +1072,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       // 2026-12-28 統括役（12/27 の晩の実物）: 出力のある台本だけ数えると、鎖が途中で止まった晩も「落ち 1本＝緑」になる。名簿と並べ、最後の出力から 90分を過ぎて足りなければ赤
       const c = n.chain;
       if (c && c.expected > 0 && c.have < c.expected) {
+        // 2026-12-29 統括役（12/29 13時の見回り・12/28 の晩「150本中 148本」の赤の実物）: 足りない2本（audit-switch-mark-places・phrase-source-count）は
+        //   12/29 の朝に名簿へ足した物で、鎖の順で後ろの台本（exam-problem-candidates・exam-lessons-shadow・all-tests-night）は流れていた＝止まっていない。
+        //   止まりは「最後に出力のある台本より後ろ」（tail）だけで見る。途中の抜け（後の台本は流れた＝晩の後に足したか飛ばした）は緑のまま名前を出す。
+        //   tail が無い前の形の事実は、無い物を全部 tail とみなす（今まで通り）
+        const tail = c.tail ?? c.missing;
+        const gap = c.missing.filter((m) => !tail.includes(m));
+        const gapNote = gap.length ? `・途中で出力の無い ${gap.length}本（後ろの台本は流れた＝晩の後に名簿へ足したか飛ばした: ${head(gap, 3)}）` : "";
         const quietMin = c.lastAtMs == null ? null : Math.round((f.nowMs - c.lastAtMs) / 60_000);
         const lastAt = c.lastAtMs == null ? "無し" : new Date(c.lastAtMs + 9 * H).toISOString().slice(11, 16);
-        if (quietMin == null || quietMin >= NIGHT_CHAIN_STALL_MIN) return { state: "bad", why: `${n.night.slice(5)} の晩の鎖が途中で止まった（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・流れていない ${c.missing.length}本: ${head(c.missing, 4)}）＝同じ晩は流し直さない作り（係の起動し直し・係の落ちで切れる）` };
-        return { state: "ok", why: `${n.night.slice(5)} の晩の鎖を流している途中（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・${quietMin}分前）・落ち ${n.failed}本` };
+        if (tail.length > 0) {
+          if (quietMin == null || quietMin >= NIGHT_CHAIN_STALL_MIN) return { state: "bad", why: `${n.night.slice(5)} の晩の鎖が途中で止まった（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・流れていない ${tail.length}本: ${head(tail, 4)}${gapNote}）＝同じ晩は流し直さない作り（係の起動し直し・係の落ちで切れる）` };
+          return { state: "ok", why: `${n.night.slice(5)} の晩の鎖を流している途中（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・${quietMin}分前）・落ち ${n.failed}本${gapNote}` };
+        }
+        return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本・鎖は最後まで流れた（名簿 ${c.expected}本中 ${c.have}本${gapNote}）${n.otherFailed.length ? `（落ち: ${head(n.otherFailed, 3)}）` : ""}` };
       }
       return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
     },

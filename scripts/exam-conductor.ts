@@ -91,7 +91,7 @@ import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-proble
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
-import { syncExamWorktree, followMainAllowed } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, followMainAllowed, decidePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import * as tg from "./lib/tsc-gh"; // 2026-12-11 作業員G: 型の点検を GitHub Actions へ（Vercel の組み立て代 $337/月の止め）・1日の上限
 import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
@@ -1425,8 +1425,23 @@ function aixFieldVerdictOfRun(j: ExamJob, logPart: string): string | null {
 }
 /** 2026-12-27 作業員W2（#1698 頼み5）: 依頼を始めた時（runJob が作業ツリーを合わせた直後に置き、finish が脚ごとの欠けを集める時に前の回の残りのファイルを外す） */
 const runStartMs = new Map<string, number>();
+/** 2026-12-29 統括役: 依頼を流した作業ツリーの版（runJob が合わせた直後に置き、finish が結果の JSON に runHead として残す＝対の後ろの組が同じ版で流すかを決める元） */
+const runHeadOf = new Map<string, string>();
+/** 対の相手（on／off／main を入れ替えた名）の結果から、流れた時刻と版を読む（無い・読めない相手は外す） */
+function pairPartnerRunsOf(label: string): PairPartnerRun[] {
+  const out: PairPartnerRun[] = [];
+  for (const l of pairPartnerLabels(label)) {
+    try {
+      const r = JSON.parse(readFileSync(join(RES, `${l}.json`), "utf8")) as Record<string, unknown>;
+      out.push({ label: l, at: typeof r.at === "string" ? r.at : null, runHead: typeof r.runHead === "string" ? r.runHead : null });
+    } catch { /* 相手の結果が無い＝この組が前の半分 */ }
+  }
+  return out;
+}
 function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, line: string, status: string): void {
-  writeFileSync(join(RES, `${j.label}.json`), JSON.stringify(result, null, 1));
+  const runHead = runHeadOf.get(j.label);
+  runHeadOf.delete(j.label);
+  writeFileSync(join(RES, `${j.label}.json`), JSON.stringify(runHead && result.runHead == null ? { ...result, runHead } : result, null, 1));
   appendFileSync(join(RES, "results.md"), line + "\n");
   moveJobToDone(j.file, j.label);
   writeBack(j, status);
@@ -1937,11 +1952,16 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
   // 2026-11-22 作業員H（統括役・前と今のコードの版の一致）: 試験の依頼を流す前に係の試験の作業ツリーを origin/main に合わせる（scripts/lib/exam-worktree-sync.ts）。
   //   未コミットの変更があって合わせられない時は流さずに止めて知らせる（30分後に見直す）
   {
-    const sy = syncExamWorktree(j.cwd, process.env, !!j.followMain); // 2026-12-12 作業員C: --follow-main の依頼は作業員の作業ツリーでも早送り
+    // 2026-12-29 統括役（12/28 の晩 rt-main-1228 が 3dd8a9ea2・rt-on-1228 が直前の早送りで c2d220905＝違う版で比べた）: 対の後ろの組は、
+    //   前の組が流れた版（結果の runHead）が今の HEAD と同じなら早送りしない（scripts/lib/exam-worktree-sync.ts の decidePairPin・止める EXAM_PAIR_PIN=off）
+    const pin = decidePairPin({ partners: pairPartnerRunsOf(j.label), head: headOfCwd(j.cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
+    if (pin.line) log(`  ${pin.line}`);
+    const sy = pin.pin ? { ok: true, line: "" } : syncExamWorktree(j.cwd, process.env, !!j.followMain); // 2026-12-12 作業員C: --follow-main の依頼は作業員の作業ツリーでも早送り
     if (sy.line) log(`  ${sy.line}`);
     if (!sy.ok) { requeueJob({ ...j, notBefore: new Date(Date.now() + 30 * 60_000).toISOString() }); const msg = `${j.label} を流す前に止めた: ${sy.line}`; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg }) + "\n"); log(`  📣 知らせる: to=main ${msg}`); return; }
   }
   runStartMs.set(j.label, Date.now()); // 2026-12-27 作業員W2（#1698 頼み5）: 依頼を始めた時（下ごしらえの前・finish の脚ごとの欠けの集めが前の回の残りを外す）
+  { const h = headOfCwd(j.cwd); if (h) runHeadOf.set(j.label, h); } // 2026-12-29 統括役: 流した版を結果の runHead に（対の後ろの組が同じ版か見る）
   const outFile = join(RES, `${j.label}.out.log`);
   const at = () => new Date().toISOString();
   // 本番の見張り（5分ごと・2026-11-14 作業員F が2分から延ばした・EXAM_PROD_WATCH_MS）: 悪ければ止めて片付け・順番待ちに戻す

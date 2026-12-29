@@ -403,8 +403,31 @@ t("実物⑫の数え: 名簿の順で無い物を並べ、名簿に無いファ
   const files = [out("audit-a", "0", "済み"), out("audit-c", "1", "x"), { name: "audit-night-results-morning", body: "# x\n# 終わりの番号: 0・3秒・2026-12-27T19:01:00.000Z\n" }, { name: "README", body: "メモ" }];
   files[1] = { name: "audit-c", body: files[1].body.replace("2026-12-22T13:00:25.014Z", "2026-12-22T13:05:00.000Z") };
   const c = nightChainFactOf(["audit-a", "audit-b", "audit-c", "audit-d"], files);
-  assert.deepEqual(c, { expected: 4, have: 2, missing: ["audit-b", "audit-d"], lastAtMs: Date.parse("2026-12-22T13:05:00.000Z") });
-  assert.deepEqual(nightChainFactOf([], files), { expected: 0, have: 0, missing: [], lastAtMs: null });
+  // tail＝最後に出力のある台本（audit-c）より後ろだけ。audit-b は途中の抜け（後ろの audit-c は流れた）
+  assert.deepEqual(c, { expected: 4, have: 2, missing: ["audit-b", "audit-d"], lastAtMs: Date.parse("2026-12-22T13:05:00.000Z"), tail: ["audit-d"] });
+  assert.deepEqual(nightChainFactOf([], files), { expected: 0, have: 0, missing: [], lastAtMs: null, tail: [] });
+  // 1本も出力が無い晩は全部が tail（鎖の頭で止まった）
+  assert.deepEqual(nightChainFactOf(["x-1", "x-2"], files).tail, ["x-1", "x-2"]);
+  // 頭だけ抜けた（後ろは全部流れた）＝tail 0
+  assert.deepEqual(nightChainFactOf(["audit-b", "audit-a", "audit-c"], files).tail, []);
+});
+// 12/29 13時の見回りの実物 ⑬: 12/28 の晩「名簿 150本中 148本・流れていない audit-switch-mark-places・phrase-source-count」で赤になった。
+//   2本は 12/29 の朝に名簿へ足した物で、鎖の順で後ろの exam-problem-candidates・exam-lessons-shadow・all-tests-night は流れていた＝止まっていない
+t("実物⑬: 途中の抜けだけ（後ろの台本は流れた＝晩の後に名簿へ足した）は緑で名前を出す・後ろが止まっていれば今まで通り赤", () => {
+  const chain = { expected: 150, have: 148, missing: ["audit-switch-mark-places", "phrase-source-count"], lastAtMs: Date.parse("2026-12-28T15:30:45Z"), tail: [] as string[] };
+  const f = { ...green, nowMs: Date.parse("2026-12-29T03:38:00Z"), nightJobs: { night: "2026-12-28", total: 154, failed: 1, keyFailed: 0, chainFailed: 0, otherFailed: ["audit-x"], chain } };
+  const r = st(f, "night_zero_cost_jobs");
+  assert.equal(r.state, "ok", r.why);
+  assert.ok(r.why.includes("鎖は最後まで流れた") && r.why.includes("名簿 150本中 148本") && r.why.includes("途中で出力の無い 2本") && r.why.includes("audit-switch-mark-places") && r.why.includes("phrase-source-count"), r.why);
+  // 後ろも止まっていた（tail あり）＝赤・流れていないは tail の数・途中の抜けも添える
+  const stop = st({ ...f, nightJobs: { ...f.nightJobs, chain: { ...chain, have: 140, missing: [...chain.missing, "z-1", "z-2"], tail: ["z-1", "z-2"] } } }, "night_zero_cost_jobs");
+  assert.equal(stop.state, "bad");
+  assert.ok(stop.why.includes("鎖が途中で止まった") && stop.why.includes("流れていない 2本: z-1・z-2") && stop.why.includes("途中で出力の無い 2本"), stop.why);
+  // 後ろが止まって 90分たたない＝流している途中（緑）
+  assert.equal(st({ ...f, nowMs: Date.parse("2026-12-28T15:50:45Z"), nightJobs: { ...f.nightJobs, chain: { ...chain, tail: ["z-1"], missing: [...chain.missing, "z-1"] } } }, "night_zero_cost_jobs").state, "ok");
+  // tail の無い前の形の事実は、無い物を全部止まりとみなす（今まで通り赤）
+  const old = { expected: chain.expected, have: chain.have, missing: chain.missing, lastAtMs: chain.lastAtMs };
+  assert.equal(st({ ...f, nightJobs: { ...f.nightJobs, chain: old } }, "night_zero_cost_jobs").state, "bad");
 });
 // 12/23 昼の実物 ⑪: 12/16 17:13 に .env.local が Vercel CLI で作り直され、鍵の行が消えた（12/23 08:54 まで7日）
 t("実物⑪: exam-night の .env.local に鍵の行が無い＝赤（どこに無いかを出す）・.env.local が無いのも赤", () => {

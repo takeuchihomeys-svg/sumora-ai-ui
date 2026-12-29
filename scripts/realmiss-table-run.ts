@@ -763,6 +763,8 @@ async function main() {
     if (note) console.log(`# ${note}`);
     // --follow-main は既定で付けない: 付けると係が組ごとに流す前に origin/main へ早送りし、2つの組の間に main が進むと版が違う組を比べる（版の差が直りと悪化に入る）。
     //   積む前に作業ツリーを合わせておけば（git merge --ff-only origin/main）2つの組は同じ版。付けたい時だけ --follow-main（比べは版の違いを ⚠ で出す）
+    //   2026-12-29 統括役: exam-night は係が依頼ごとに早送りするので、12/28 の晩は2組の間に main が進み違う版になった（rt-main 3dd8a9ea2・rt-on c2d220905）。
+    //   係は対の後ろの組を前の組と同じ版のまま流す（exam-worktree-sync.ts の decidePairPin・結果の runHead・止める EXAM_PAIR_PIN=off）
     const alsoArg = alsoOnNames().length ? ` --also-on=${alsoOnNames().join(",")}` : "";
     for (const l of planLines(plan)) console.log(`# ${l}`);
     if (alsoArg) console.log(`# 統括役が全部 on の組に足す名前（2つの組に同じ引数）:${alsoArg}`);
