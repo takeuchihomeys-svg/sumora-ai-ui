@@ -1127,4 +1127,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "AIX-META とブレインの読みと、地図や木はどちらが先か", gold: ["253a706b"], from: "decision-1229" },
   { q: "地図と木の数をブレインに渡すのは、ブレインが読む前か後か", gold: ["253a706b"], from: "decision-1229" },
   { q: "地図を先に見せると判断が引っぱられる", gold: ["253a706b"], ho: true, from: "decision-1229" },
+  // 2026-12-29 17時台 統括役: 竹内さん「何通りもやってさ、どれが一番いいんかっていうのが、ちゃんと試験してさ」「どの順番がいいか」「9割絶対超えれるように」→ 5e4aef1e
+  { q: "一連の流れの部品を on にする順番は試験で決めるのか", gold: ["5e4aef1e"], from: "decision-1229" },
+  { q: "部品を組み合わせた時の効きはどう確かめるか", gold: ["5e4aef1e"], from: "decision-1229" },
+  { q: "届いていない部品を off と on で比べてよいか", gold: ["5e4aef1e", "bbf36ee2"], ho: true, from: "decision-1229" },
 ];
