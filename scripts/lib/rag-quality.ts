@@ -505,3 +505,168 @@ export function ragAggLine(name: RagName, all: RagAgg, split: RagMetaSplit): str
     split.window ? `  同じ期間（${split.window.from}〜${split.window.to}）の中: あり ${g(split.onIn)}／なし ${g(split.offIn)}` : "  同じ期間: あり／なしの時期が重ならない（比べない）",
   ];
 }
+
+// ─── 外れの3つの分け・文書の側の欄の型・返信の一致との比べ（2026-12-30 W1・統括役 12/30 0時台）───────────────────────
+//   統括役「RAG が正解の材料を引けた番と引けなかった番で、竹内さんとの返信の一致がどれだけ違うか（一致は reply_match_28d の出所 watch_turns と同じ番）・
+//   引けた番の割合・場面ごとの同じ比べ（n が少ない場面はまとめて）」「外れの3つの分け（引けていない／段階の絞りで落ちた／引いたが線より下の順位）と、
+//   文書の側に同じ形の欄が無い型の数」（竹内さんの 12/30 0時台の決め 03c47434＝強化の前に効きの数を出す、の1つ）。私の読み:
+//   外れ＝決められた番で正解が上位 k に入らない。分けは、絞り（正解より竹内さんの文に近い行が段階の絞りで外れた）を先に、次に順位（本番の引いた中にあるが
+//     上位 k の外）、残りが引けていない（本番の引く数の外。pool の RAG は上位50の中だが引く数 24／15 の外）。
+//     段階の絞り: ナレッジ＝BRAIN_RAG_STATE_FILTER（ragKnowledgeListsOf の dropped）・返信の手本＝RPC の filter_states（全部の段でも引いて比べる）・
+//     AIX の文の手本＝絞りが無い（filter_action は近さに +0.05 を足すだけで並びは変えない）。
+//   文書の側に同じ形の欄が無い型＝外れ（絞りを除く）で、その番に AIX-META の状況（近い番の表の駅 route_node）があり、正解の行も上位 k の行もすべて番と同じ段
+//     ＝文書にある欄（段）では並びを変えられない（段より細かい欄＝駅・本質・聞かれた事が文書に無い）。ほかの型: 上位 k に段の違う行がある（段の欄で並べ直せば
+//     届きうる）・正解の行の段が番と違う・段が分からない・番に駅が無い。
+//   一致＝見張りの番（line_watch_turns）の判定が same／same_meaning（owner-model-metrics の TEXT_HIT と同じ・staff_writer=takeuchi・na と空は数えない）。
+export const RAG_MATCH_HIT: ReadonlySet<string> = new Set(["same", "same_meaning"]);
+/** 見張りの判定から一致の印（reply_match_28d と同じ線: 竹内さんの番・判定あり・na でない）。数えない番は null */
+export function ragWatchMatchOf(verdict: string | null | undefined, staffWriter: string | null | undefined): boolean | null {
+  const v = (verdict ?? "").trim();
+  if (staffWriter !== "takeuchi" || !v || v === "na") return null;
+  return RAG_MATCH_HIT.has(v);
+}
+export type RagMissKind = "not_fetched" | "filter_drop" | "below_rank";
+export const RAG_MISS_KINDS: ReadonlyArray<RagMissKind> = ["not_fetched", "filter_drop", "below_rank"];
+export const RAG_MISS_JA: Readonly<Record<RagMissKind, string>> = { not_fetched: "引けていない", filter_drop: "段階の絞りで落ちた", below_rank: "引いたが線より下の順位" };
+/** 外れの分け（当たり・決められない番は null）。filterDropped＝正解より竹内さんの文に近い行が段階の絞りで外れた */
+export function ragMissKindOf(s: RagTurnScore, filterDropped: boolean): RagMissKind | null {
+  if (s.state !== "decided" || s.hit) return null;
+  if (filterDropped) return "filter_drop";
+  return s.rank === null ? "not_fetched" : "below_rank";
+}
+/** ragTurnScoreOf と同じ線（漏れの守り・本番の線・並び）で、正解の行と本番の上位 k の行の id（文書の側の欄の型を見る）。正解が決まらない時は oracleId null */
+export function ragTopOracleOf(o: { prod: ReadonlyArray<RagRow>; gold: ReadonlyArray<RagRow>; convId: string; k: number; line: number | null; leak: RagSpec["leak"] }): { oracleId: string | null; topIds: string[] } {
+  const guard = <T extends RagRow>(rows: ReadonlyArray<T>): T[] => (o.leak === "conversation" ? ragLeakFree(rows, o.convId) : [...rows]);
+  const above = (r: RagRow) => { const v = r.lineSim ?? r.sim; return o.line === null || (Number.isFinite(v) && v >= o.line); };
+  const g2 = guard(o.gold).filter((r) => Number.isFinite(r.sim)).filter(above).sort((a, b) => b.sim - a.sim);
+  return { oracleId: g2[0]?.id ?? null, topIds: guard(o.prod).filter(above).slice(0, o.k).map((r) => r.id) };
+}
+export type RagShapeKind = "no_field" | "stage_can_sort" | "oracle_other_stage" | "stage_unknown" | "no_station";
+export const RAG_SHAPE_KINDS: ReadonlyArray<RagShapeKind> = ["no_field", "stage_can_sort", "oracle_other_stage", "stage_unknown", "no_station"];
+export const RAG_SHAPE_JA: Readonly<Record<RagShapeKind, string>> = {
+  no_field: "文書の側に同じ形の欄が無い（正解も上位も番と同じ段）", stage_can_sort: "上位に段の違う行（段の欄で並べ直せば届きうる）",
+  oracle_other_stage: "正解の行の段が番と違う", stage_unknown: "段が分からない", no_station: "番に駅（AIX-META の状況）が無い",
+};
+/** 外れ（絞りを除く）の文書の側の欄の型。norm＝段の言い換えをそろえる（呼び手が normalizeStatus を渡す）。段の無い上位の行は段で分けられない＝同じ扱い */
+export function ragShapeKindOf(o: {
+  kind: RagMissKind | null; station: boolean; turnStage: string | null | undefined; oracleStage: string | null | undefined;
+  topStages: ReadonlyArray<string | null | undefined>; norm?: (s: string) => string;
+}): RagShapeKind | null {
+  if (o.kind === null || o.kind === "filter_drop") return null;
+  if (!o.station) return "no_station";
+  const nz = (s: string | null | undefined): string | null => { const t = (s ?? "").trim(); return t ? (o.norm ? o.norm(t) : t) : null; };
+  const ts = nz(o.turnStage), os = nz(o.oracleStage);
+  if (!ts || !os) return "stage_unknown";
+  if (os !== ts) return "oracle_other_stage";
+  return o.topStages.some((s) => { const x = nz(s); return x !== null && x !== ts; }) ? "stage_can_sort" : "no_field";
+}
+/** 返信の手本の段階の絞り（RPC の filter_states）で落ちた正解: 全部の段で引いた上位50（漏れの守り・本番の線の後）で竹内さんの文に一番近い行が、
+ *  絞りの外の段で、絞りの中の正解より近い（gold が上）。reach＝絞りが無ければ本番の上位 k に入った（全部の段の並びの頭 fetch 本・守りと線の後）。当たらなければ null */
+export function ragPoolFilterDropOf(o: {
+  pool: ReadonlyArray<{ id: string; sim: number; conv?: string | null; gold: number | null; state?: string | null }>; allowed: ReadonlyArray<string>;
+  convId: string; line: number | null; oracleSim: number; k: number; fetch: number;
+}): { id: string; sim: number; state: string | null; reach: boolean } | null {
+  const allowed = new Set(o.allowed.map((s) => s.trim()));
+  const above = (v: number) => o.line === null || (Number.isFinite(v) && v >= o.line);
+  const free = o.pool.filter((r) => !(r.conv && r.conv === o.convId));
+  const cand = free.filter((r) => r.gold !== null && Number.isFinite(r.gold) && above(r.sim)).sort((a, b) => (b.gold as number) - (a.gold as number));
+  const best = cand[0];
+  if (!best || allowed.has((best.state ?? "").trim()) || !((best.gold as number) > o.oracleSim)) return null;
+  const prod = o.pool.slice(0, o.fetch).filter((r) => !(r.conv && r.conv === o.convId) && above(r.sim));
+  const idx = prod.findIndex((r) => r.id === best.id);
+  return { id: best.id, sim: best.gold as number, state: best.state ?? null, reach: idx >= 0 && idx < o.k };
+}
+export type RagMatchCell = { n: number; match: number };
+export type RagMatchScene = { scene: string; hit: RagMatchCell; miss: RagMatchCell };
+export type RagMatchSplit = { n: number; hit: RagMatchCell; miss: RagMatchCell; hitShare: number | null; diffPt: number | null; scenes: RagMatchScene[]; adjPt: number | null; merged: string[] };
+/** 引けた番と引けなかった番の一致（決められた番で一致の印のある番だけ）。場面は少ない側が minGroup 未満なら「ほか」にまとめる。
+ *  adjPt＝場面をそろえた差（場面ごとの差を nh·nm/(nh+nm) で重み付けた平均・両方の組がある場面だけ＝引けた番が易しい場面に寄った読み違いを減らす） */
+export function ragMatchSplitOf(items: ReadonlyArray<{ hit: boolean; match: boolean; scene: string | null | undefined }>, o: { minGroup?: number } = {}): RagMatchSplit {
+  const minGroup = o.minGroup ?? 5;
+  const cell = (): RagMatchCell => ({ n: 0, match: 0 });
+  const add = (c: RagMatchCell, x: RagMatchCell) => { c.n += x.n; c.match += x.match; };
+  const by = new Map<string, RagMatchScene>();
+  const hit = cell(), miss = cell();
+  for (const it of items) {
+    const sc = (it.scene ?? "").trim() || "（場面なし）";
+    let r = by.get(sc);
+    if (!r) { r = { scene: sc, hit: cell(), miss: cell() }; by.set(sc, r); }
+    const c = it.hit ? r.hit : r.miss, t = it.hit ? hit : miss;
+    c.n++; t.n++;
+    if (it.match) { c.match++; t.match++; }
+  }
+  const scenes: RagMatchScene[] = [], merged: string[] = [];
+  const other: RagMatchScene = { scene: "ほか", hit: cell(), miss: cell() };
+  for (const r of [...by.values()].sort((a, b) => b.hit.n + b.miss.n - (a.hit.n + a.miss.n) || a.scene.localeCompare(b.scene))) {
+    if (Math.min(r.hit.n, r.miss.n) >= minGroup) scenes.push(r);
+    else { add(other.hit, r.hit); add(other.miss, r.miss); merged.push(r.scene); }
+  }
+  if (merged.length) scenes.push(other);
+  let wsum = 0, dsum = 0;
+  for (const r of scenes) {
+    if (!r.hit.n || !r.miss.n) continue;
+    const w = (r.hit.n * r.miss.n) / (r.hit.n + r.miss.n);
+    wsum += w; dsum += w * (r.hit.match / r.hit.n - r.miss.match / r.miss.n);
+  }
+  const n = hit.n + miss.n;
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  return {
+    n, hit, miss, hitShare: n ? hit.n / n : null,
+    diffPt: hit.n && miss.n ? r1((hit.match / hit.n - miss.match / miss.n) * 100) : null,
+    scenes, adjPt: wsum ? r1((dsum / wsum) * 100) : null, merged,
+  };
+}
+const pcCell = (c: RagMatchCell) => (c.n ? `${c.match}/${c.n}（${Math.round((c.match / c.n) * 100)}%）` : "0/0（-）");
+const signPt = (x: number | null) => (x === null ? "-" : `${x > 0 ? "+" : ""}${x}点`);
+/** 一致の比べの出力の行（本文なし） */
+export function ragMatchLines(head: string, s: RagMatchSplit): string[] {
+  if (!s.n) return [`  ${head}: 一致の印のある番なし`];
+  return [
+    `  ${head}（一致の印のある番 ${s.n}）: 引けた番 ${pcCell(s.hit)}・引けなかった番 ${pcCell(s.miss)}・差 ${signPt(s.diffPt)}・場面をそろえた差 ${signPt(s.adjPt)}・引けた番の割合 ${s.hitShare === null ? "-" : `${Math.round(s.hitShare * 100)}%`}`,
+    `    場面ごと（引けた／引けなかった）: ${s.scenes.map((r) => `${r.scene} ${pcCell(r.hit)}／${pcCell(r.miss)}`).join("・")}${s.merged.length ? `（ほか＝${s.merged.join("・")}）` : ""}`,
+  ];
+}
+export type RagMissSplit = { decided: number; miss: number; by: Record<RagMissKind, number>; dropReach: number; shape: Record<RagShapeKind, number> };
+/** 外れの3つの分けと、絞りの外の外れの文書の側の欄の型（決められた番だけ） */
+export function ragMissSplitOf(items: ReadonlyArray<{ score: RagTurnScore; kind: RagMissKind | null; shape: RagShapeKind | null; reach: boolean | null }>): RagMissSplit {
+  const s: RagMissSplit = { decided: 0, miss: 0, by: { not_fetched: 0, filter_drop: 0, below_rank: 0 }, dropReach: 0, shape: { no_field: 0, stage_can_sort: 0, oracle_other_stage: 0, stage_unknown: 0, no_station: 0 } };
+  for (const it of items) {
+    if (it.score.state !== "decided") continue;
+    s.decided++;
+    if (!it.kind) continue;
+    s.miss++; s.by[it.kind]++;
+    if (it.kind === "filter_drop" && it.reach) s.dropReach++;
+    if (it.shape) s.shape[it.shape]++;
+  }
+  return s;
+}
+/** 外れの分けの出力の行（本文なし）。filterNote＝絞りの無い RAG の断り */
+export function ragMissLines(head: string, s: RagMissSplit, k: number, filterNote: string | null = null): string[] {
+  if (!s.miss) return [`  ${head}: 外れなし（決められた ${s.decided}）`];
+  const pc = (x: number) => `${Math.round((x / s.miss) * 100)}%`;
+  return [
+    `  ${head}: 外れ ${s.miss}/${s.decided}＝${RAG_MISS_KINDS.map((x) => `${RAG_MISS_JA[x]} ${s.by[x]}（${pc(s.by[x])}）`).join("・")}${s.by.filter_drop ? `（絞りで落ちたうち、絞りが無ければ上位${k}に入った ${s.dropReach}）` : ""}${filterNote ? `・${filterNote}` : ""}`,
+    `    絞りの外の外れ ${s.miss - s.by.filter_drop} の文書の側の欄の型: ${RAG_SHAPE_KINDS.map((x) => `${RAG_SHAPE_JA[x]} ${s.shape[x]}`).join("・")}`,
+  ];
+}
+/** 番ごとの結果のファイルの印（本文なし）: 当たり h<順位>・外れ m:<分け>:<順位か ->[:<欄の型>]・決められない u:<訳> */
+export function ragTurnMarkOf(it: { score: RagTurnScore; kind: RagMissKind | null; shape: RagShapeKind | null }): string {
+  const s = it.score;
+  if (s.state === "undecided") return `u:${s.why}`;
+  if (s.hit) return `h${s.rank ?? ""}`;
+  return `m:${it.kind ?? "?"}:${s.rank ?? "-"}${it.shape ? `:${it.shape}` : ""}`;
+}
+export type RagTurnFileItem = { key: string; match: boolean | null; score: RagTurnScore; kind: RagMissKind | null; shape: RagShapeKind | null };
+const RAG_FILE_SHORT: Readonly<Record<RagName, string>> = { knowledge: "kn", reply_examples: "re", aix_examples: "ax" };
+/** 番ごとの結果のファイルの行（統括役 12/30「番の id と当たりの印だけ・本文なし」）: id＝番の id・kn/re/ax＝その時にあった行だけの印・*_now＝今の表の印・
+ *  v＝一致の印（1＝same／same_meaning・0＝ほか・数えない番は無し）。ほかの欄は作らない */
+export function ragTurnFileRowsOf(at: Readonly<Record<RagName, ReadonlyArray<RagTurnFileItem>>>, now: Readonly<Record<RagName, ReadonlyArray<RagTurnFileItem>>>): Array<Record<string, string | number>> {
+  const rows = new Map<string, Record<string, string | number>>();
+  const rec = (key: string) => { let m = rows.get(key); if (!m) { m = { id: key }; rows.set(key, m); } return m; };
+  for (const name of RAG_NAMES) {
+    for (const [list, suffix] of [[at[name], ""], [now[name], "_now"]] as const) {
+      for (const it of list) { const m = rec(it.key); m[`${RAG_FILE_SHORT[name]}${suffix}`] = ragTurnMarkOf(it); if (it.match !== null) m.v = it.match ? 1 : 0; }
+    }
+  }
+  return [...rows.values()];
+}
