@@ -34,7 +34,7 @@ import {
 import { FIT_LOOP_DIR } from "./lib/fit-loop-files";
 import { FOCUS_GOLD_ROUTE, FOCUS_GOLD_VERSION, focusLineOf, focusStatsOf, goldInputOf, goldMapOf, goldSystemPromptOf, goldUserOf, parseFocusGold, type GoldRow } from "./lib/fit-focus-gold";
 // 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて、今夜の比べは今の apply-route-map の固定の写しで回して・版が変わったら表を版ごとに分けて出す」）
-import { currentMapVocab, groupByMapVersion, tableMapVersionOf, type TableMapVersion } from "./lib/route-map-version";
+import { currentMapStepVersion, currentMapVocab, groupByMapVersion, tableMapVersionOf, type TableMapVersion } from "./lib/route-map-version";
 import { maskPII } from "../app/lib/pii-mask";
 import { customerNameTokens, maskCustomerNames } from "../app/lib/compose-name-mask";
 import { maskContactBits } from "../app/lib/conductor-turn-vectors";
@@ -438,7 +438,7 @@ async function main() {
             const score = ans ? scoreFit(ans, { ...truth, near: rec.near, y: rec.y, base: { A0: rec.pred.A0, A1: rec.pred.A1 } }) : null;
             const row: FitRow = {
               v: FIT_LOOP_VERSION, sys: FIT_SYSTEM_VERSION, night, group, conv: e.conv, n: e.n, at: e.at, step: s, blocks: blocksOfStep(s, steps), model,
-              ok: !!ans, err: r.err ?? (ans ? null : "parse"), ms: r.ms, usage: r.usage, usd: Math.round(cost * 1e6) / 1e6, ans, truth, score, mapV: tb.map.v,
+              ok: !!ans, err: r.err ?? (ans ? null : "parse"), ms: r.ms, usage: r.usage, usd: Math.round(cost * 1e6) / 1e6, ans, truth, score, mapV: tb.map.v, mapS: currentMapStepVersion(),
             };
             appendFileSync(rowsFile, JSON.stringify(row) + "\n");
           }

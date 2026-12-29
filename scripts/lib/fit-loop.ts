@@ -18,6 +18,7 @@ import { missTypeCore, type CmpTurn, type EvalRec, type MapLevel, type MissType 
 import { OUTCOME_LABELS, type OutcomeLabel, type TurnOutcome } from "./turn-outcomes";
 // 2026-12-25 作業員W2（統括役 12/25 12時台「地図に版を付けて…版が変わったら表を版ごとに分けて出す」）: 行・晩の表・晩の1行に表の地図の版（mapV）
 import { oneMapVersionOf } from "./route-map-version";
+import { routeStepAt, routeStepMovesOf } from "../../app/lib/apply-route-map";
 import type { FocusStepStats } from "./fit-focus-gold";
 
 export const FIT_LOOP_VERSION = "fit-v1";
@@ -227,10 +228,19 @@ export function nowLineOf(items: ReadonlyArray<FlowItem>, nowMs: number): string
 export function mapBlockOf(t: Pick<FitTurnIn, "station" | "stationName" | "branch" | "branchName" | "scene" | "signal" | "mapNext">): string {
   const sig = (t.signal ?? []).filter((s) => s && s !== "その他");
   const nx = (t.mapNext ?? []).filter(Boolean);
+  // 2026-12-29 作業員W2（#2055・統括役 12/29 12時台「当てはめの P1 の塊は、その正本を読むようにする」）: 次の一手は地図の正本（apply-route-map の
+  //   routeStepAt → routeStepMovesOf・判断書の地図の声と同じ読み）。表の駅・分かれ道・mapNext が正本と同じ2段の一手だけ「先に返信で約束 → 揃ってから AIX」を書く。
+  //   ほかの一手（2段でない・正本と違う古い表）は今までの1行のまま＝1字も変わらない
+  const mv = routeStepMovesOf(routeStepAt({ node: t.station, branch: t.branch, aix: nx }));
+  const aixText = (ks: readonly string[]) => ks.map((x) => `${buttonLabelOf(x)}（${x}）`).join("・");
+  const direct = (mv?.now ?? []).filter((m) => m.startsWith("aix:")).map((m) => m.slice(4));
+  const nextLine = mv?.two
+    ? `地図が勧める次の手（2段・先に返信）: まず返信で約束する（返信の型 promise）→ 物・結果が手元に揃ってから AIX ${aixText(mv.later.map((m) => m.slice(4)))}で約束を果たす${direct.length ? `／この番にそのまま送れる AIX: ${aixText(direct)}` : ""}`
+    : `地図が勧める次の AIX: ${nx.length ? aixText(nx) : "なし"}`;
   return [
     "【P1 地図の今の位置（この番の時点の申込までの地図）】",
     `駅: ${t.stationName ?? t.station ?? "不明"}／分かれ道: ${t.branchName ?? t.branch ?? "なし"}／場面: ${t.scene ? SCENE_NOTE[t.scene] ?? t.scene : "不明"}／お客様の合図: ${sig.length ? sig.join("・") : "なし"}`,
-    `地図が勧める次の AIX: ${nx.length ? nx.map((x) => `${buttonLabelOf(x)}（${x}）`).join("・") : "なし"}`,
+    nextLine,
   ].join("\n");
 }
 export function casesBlockOf(cases: EvalRec["cases"] | null | undefined, predA1: Partial<Record<OutcomeLabel, number>> | null | undefined): string {
@@ -438,6 +448,8 @@ export type FitRow = {
   score: FitScore | null;
   /** 表の地図の版（scripts/lib/route-map-version・地図の塊と駅の正解はこの版の表から）。欄の無い古い行は null 扱い */
   mapV?: string | null;
+  /** 2026-12-29 作業員W2（#2055）: 回した時のコードの一手の返信の手と2段の指紋（route-map-version の currentMapStepVersion・P1 の塊の2段の書き方はこれで決まる）。欄の無い古い行は2段を書く前 */
+  mapS?: string | null;
 };
 const pct1 = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;

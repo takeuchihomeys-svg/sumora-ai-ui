@@ -3,7 +3,7 @@
 //   今の主の数（一手の後に駅が申込に近づいた割合 45.6%）は、飛ばして申込へ押す一手も良く数え、一歩ずつ進めた番と区別できない。
 //   次の石の出所: 成約データの太い道（route-backplan の THICK_PATH・L の deal_outcomes）の1手先と、竹内さん本人の60日の番で駅が進んだ一手の向かう駅。
 import type { RouteNodeId } from "./apply-route-map";
-import { MAIN_ROUTE } from "./apply-route-map";
+import { MAIN_ROUTE, ROUTE_NODES } from "./apply-route-map";
 
 export type Stone = { to: RouteNodeId[]; label: string };
 /** 駅 → 次の石（ここに向かう一手が「一歩ずつ」。これより先へ向かう一手は「飛ばした」） */
@@ -28,17 +28,30 @@ export const NEXT_STONE: Partial<Record<RouteNodeId, Stone>> = {
  *   （例: 提案中は 約束 10・内覧の誘い 6・見積書 3／ヒアリングは 約束 13・おすすめ 3／見積の後は 内覧の誘い 4・約束 2）
  */
 export type StoneTool = { reply: string[]; aix: string[]; boundary: string[] };
-export const STONE_TOOLS: Partial<Record<RouteNodeId, StoneTool>> = {
-  inquiry: { reply: ["promise", "invite_estimate"], aix: ["condition_hearing"], boundary: [] },
-  hearing: { reply: ["promise"], aix: ["property_recommendation", "property_send"], boundary: ["pickup_ack_ready", "pickup_ack_not_ready"] },
-  pickup: { reply: ["promise", "invite_viewing"], aix: ["property_recommendation", "property_send"], boundary: ["pickup_ack_ready", "pickup_ack_not_ready"] },
-  proposing: { reply: ["promise", "invite_viewing"], aix: ["estimate_sheet", "property_check_result"], boundary: ["check_ack_wait", "check_question", "check_brought_new", "check_ack_plus", "general_explain"] },
-  interested: { reply: ["promise", "invite_viewing", "invite_estimate"], aix: ["estimate_sheet", "viewing_invite"], boundary: [] },
-  estimate: { reply: ["invite_viewing", "promise"], aix: ["viewing_invite", "application_push"], boundary: [] },
-  viewing_arrange: { reply: ["promise", "ask_schedule"], aix: ["viewing_invite", "meeting_place"], boundary: [] },
-  viewing_scheduled: { reply: [], aix: ["meeting_place", "greeting_viewing"], boundary: [] },
-  viewed: { reply: ["invite_apply"], aix: ["application_push"], boundary: [] },
+/**
+ * 2026-12-29 作業員W2（台帳 #2055・統括役 12/29 12時台「apply-route-map.ts:157 と route-next-stone.ts:33 の正本を 1つにする」）:
+ *   返信の手は地図の駅の次の一手（apply-route-map の ROUTE_NODES[駅].next.reply）が正本＝ここには持たない（前はここにだけあり、実行時に読む物が無かった）。
+ *   AIX は 60日の番で石を進めた AIX（下の表・並びは前のまま）に、地図の次の一手の AIX を足した物（前は提案中の おすすめ が抜けていた）。境目の行はここが正本
+ */
+const STONE_SEEN: Partial<Record<RouteNodeId, { aix: string[]; boundary: string[] }>> = {
+  inquiry: { aix: ["condition_hearing"], boundary: [] },
+  hearing: { aix: ["property_recommendation", "property_send"], boundary: ["pickup_ack_ready", "pickup_ack_not_ready"] },
+  pickup: { aix: ["property_recommendation", "property_send"], boundary: ["pickup_ack_ready", "pickup_ack_not_ready"] },
+  proposing: { aix: ["estimate_sheet", "property_check_result"], boundary: ["check_ack_wait", "check_question", "check_brought_new", "check_ack_plus", "general_explain"] },
+  interested: { aix: ["estimate_sheet", "viewing_invite"], boundary: [] },
+  estimate: { aix: ["viewing_invite", "application_push"], boundary: [] },
+  viewing_arrange: { aix: ["viewing_invite", "meeting_place"], boundary: [] },
+  viewing_scheduled: { aix: ["meeting_place", "greeting_viewing"], boundary: [] },
+  viewed: { aix: ["application_push"], boundary: [] },
 };
+export const STONE_TOOLS: Partial<Record<RouteNodeId, StoneTool>> = Object.fromEntries(
+  (Object.keys(STONE_SEEN) as RouteNodeId[]).map((id) => {
+    const seen = STONE_SEEN[id]!;
+    const step = ROUTE_NODES[id].next;
+    const tool: StoneTool = { reply: [...(step.reply ?? [])], aix: [...new Set([...seen.aix, ...step.aix])], boundary: [...seen.boundary] };
+    return [id, tool] as [RouteNodeId, StoneTool];
+  }),
+) as Partial<Record<RouteNodeId, StoneTool>>;
 /** 同じ石で AIX の種類だけ違う（石は合っている・AIX の選び違い）か（純関数） */
 export function aixKindMissOf(node: RouteNodeId | string | null | undefined, takeuchiAct: string, brainAct: string, target: (a: string) => RouteNodeId | "promise" | null): boolean {
   if (!takeuchiAct.startsWith("aix:") || !brainAct.startsWith("aix:") || takeuchiAct === brainAct) return false;

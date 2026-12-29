@@ -46,11 +46,37 @@ export type RouteNodeId =
 /** 場面の狙い（9d41ce71 の一覧の言葉） */
 export type SceneAim = "信用を頂く" | "条件を聞き出す" | "比べて選んでもらう" | "申込へ誘う" | "不安を解く" | "関係をつなぐ" | "断りを受け止める";
 
+/**
+ * 2026-12-29 作業員W2（台帳 #2055・統括役 12/29 12時台「駅の next に返信の手（例: 探す約束の返信）も持たせ、apply-route-map.ts:157 と route-next-stone.ts:33 の正本を 1つにする」・決まり8「入れ物を先に直す」）:
+ *   ①形: 駅（と分かれ道）の次の一手は「この番に送る手」の分かれ道（返信か AIX か）で、その中の一部は順に行う2段（約束の返信 → 物・結果が手元に揃ってから AIX で約束を果たす＝2段目は後の番）。
+ *   ②前提: 入口＝locateApplyRoute が選ぶ正本の一手（下の ROUTE_NODES／ROUTE_BRANCHES の next）。出口＝ブレインの材料の文（label と合う AIX・buildApplyRouteBrainText）・
+ *      判断書の地図の声（conductor-decision・記録の next_aix）・全部の記録の表の mapNext → 当てはめの P1 の塊（scripts/lib/fit-loop mapBlockOf）。
+ *      例外＝選び直しのスイッチ（apply-route-next・関心の葉・入居時期の分け）が作った一手は正本に無い＝正本で読めない（読み手は今まで通り AIX の並びだけ）。
+ *   ③入れ物: 今までの RouteStep は AIX の並びだけ＝返信の手と「返信してから AIX」の順は label の文にしか無く（ヒアリング「約束の返信→物件ピックアップした」）、機械の欄から落ちていた。
+ *      返信の手は route-next-stone の STONE_TOOLS.reply（実行時に読む物なし）に、約束を果たす AIX の種類は scripts/lib/route-progress の PROMISE_FULFILS にもう1つずつあった。
+ *      → reply（返信の手）と afterPromise（約束の返信の後に果たす AIX）をこの欄に足し、STONE_TOOLS はここから作り、PROMISE_FULFIL_AIX はここに置く（正本1つ）。
+ *      2段（afterPromise）を書くのは、正本の文（label）が2段を書いている一手だけ（ヒアリング・持ち込み・相見積もり・審査の相談・条件変更・交渉・申込の前の確かめ）。
+ *      駅の返信の手は STONE_TOOLS にあった物（竹内さん本人の60日の番・11/26）をそのまま移した。ほかの一手（返信だけの分かれ道等）は書いていない＝今まで通り「空＝返信」。
+ *   ④言い直し: 地図の次の一手の欄そのものに返信の手と順を入れ、読み手は同じ関数（routeStepMovesOf）で読む。ブレインの材料の文は label と aix だけを読む＝1字も変わらない（スイッチは要らない・試験で止める）。
+ *   数え（全部の記録の表 12/28・竹内さん本人の番 1,483）: ヒアリング 164番の一手は 約束の返信 87・物件ピックアップした 18（地図の次は物件ピックアップした だけ）／条件変更 109番は 約束 47・物件ピックアップした 12。
+ *     当てはめの輪 12/28（同じ組 120番・地図の版 m22fcdda4）: この7つの一手の43番で 道の当たり P0 65.1% → P1 46.5%（ほかの77番は 68.8% → 64.9%）・ヒアリング 24番は P0 20 → P1 11（P1 の1つ目が物件ピックアップした 15番）。
+ */
+/** 返信の手（返信の締めの型＝reply-direction.replyCloseKindOf・作戦の表 REPLY_CLOSES・当てはめの輪 REPLY_KINDS と同じ8つ・試験でそろえる。地図は作戦の表を import しない） */
+export const ROUTE_REPLY_MOVES = ["promise", "answer", "invite_viewing", "invite_estimate", "invite_apply", "wait", "ask_schedule", "ask"] as const;
+export type RouteReplyMove = (typeof ROUTE_REPLY_MOVES)[number];
+/** 約束（探す・確かめる・見積る）を果たす AIX（2段の2段目になれる種類・KB 9e11ed47 ①「見積・物件ピックアップ・管理会社に確認した等は、まず返信で約束し、そのあと AIX で約束を果たす」）。
+ *  scripts/lib/route-progress の地図の一致（promise_match）もこれを読む（前は同じ4つを別に持っていた） */
+export const PROMISE_FULFIL_AIX: readonly string[] = ["property_send", "property_recommendation", "property_check_result", "estimate_sheet"];
+
 export type RouteStep = {
   /** 申込へ向けた次の一手（日本語・短く） */
   label: string;
   /** その一手に合う AIX（aix_type/ピッカー）。空＝返信・約束の返信で進める */
   aix: string[];
+  /** 2026-12-29 作業員W2（#2055）: この一手を進める返信の手（返信の締めの型・竹内さん本人の番で多い順）。省く＝正本に書いていない（今まで通り aix だけで読む）・空＝返信の手なし */
+  reply?: readonly RouteReplyMove[];
+  /** 2026-12-29 作業員W2（#2055）: 約束の返信（reply の promise）の後に、物・結果が手元に揃ってから約束を果たす AIX（aix の中・PROMISE_FULFIL_AIX の中）。ある一手は2段＝この番は約束の返信が先 */
+  afterPromise?: readonly string[];
 };
 
 /**
@@ -152,23 +178,23 @@ const VIEWED_ARMS: readonly RouteArm[] = [
 
 export const ROUTE_NODES: Record<RouteNodeId, RouteNode> = {
   inquiry: { id: "inquiry", name: "問い合わせ", aim: ["信用を頂く", "条件を聞き出す"], signals: "初めての連絡・こちらはまだ何も送っていない",
-    next: { label: "ご挨拶と希望条件のヒアリング", aix: ["condition_hearing"] }, nextNode: "hearing" },
+    next: { label: "ご挨拶と希望条件のヒアリング", aix: ["condition_hearing"], reply: ["promise", "invite_estimate"] }, nextNode: "hearing" },
   hearing: { id: "hearing", name: "条件ヒアリング", aim: ["条件を聞き出す", "信用を頂く"], signals: "条件のやり取り中・物件はまだ送っていない・探す約束もまだ",
-    next: { label: "条件がそろったらピックアップしてお送りする（約束の返信→物件ピックアップした）", aix: ["property_send"] }, nextNode: "pickup" },
+    next: { label: "条件がそろったらピックアップしてお送りする（約束の返信→物件ピックアップした）", aix: ["property_send"], reply: ["promise"], afterPromise: ["property_send"] }, nextNode: "pickup" },
   pickup: { id: "pickup", name: "物件ピックアップ", aim: ["信用を頂く"], signals: "ピックアップしてお送りすると約束した（まだ送っていない）",
-    next: { label: "約束どおり物件をピックアップしてお送りする", aix: ["property_send"] }, nextNode: "proposing" },
+    next: { label: "約束どおり物件をピックアップしてお送りする", aix: ["property_send"], reply: ["promise", "invite_viewing"] }, nextNode: "proposing" },
   proposing: { id: "proposing", name: "物件の提案（反応待ち）", aim: ["比べて選んでもらう"], signals: "物件を送った・お客様の反応待ち",
-    next: { label: "気になるお部屋を伺い、募集状況の確認・見積へ", aix: ["property_check_result", "property_recommendation"] }, nextNode: "interested", altNext: NO_VIEWING_ALT },
+    next: { label: "気になるお部屋を伺い、募集状況の確認・見積へ", aix: ["property_check_result", "property_recommendation"], reply: ["promise", "invite_viewing"] }, nextNode: "interested", altNext: NO_VIEWING_ALT },
   interested: { id: "interested", name: "気に入った物件あり", aim: ["申込へ誘う", "比べて選んでもらう"], signals: "確認の結果を報告した・送った物件への言及・お客様の共有",
-    next: { label: "最大限割引の御見積書をお送りする", aix: ["estimate_sheet"] }, nextNode: "estimate", altNext: NO_VIEWING_ALT },
+    next: { label: "最大限割引の御見積書をお送りする", aix: ["estimate_sheet"], reply: ["promise", "invite_viewing", "invite_estimate"] }, nextNode: "estimate", altNext: NO_VIEWING_ALT },
   estimate: { id: "estimate", name: "見積", aim: ["申込へ誘う"], signals: "御見積書を送った",
-    next: { label: "ご内覧のご案内（候補日）", aix: ["viewing_invite"] }, nextNode: "viewing_arrange", altNext: NO_VIEWING_ALT },
+    next: { label: "ご内覧のご案内（候補日）", aix: ["viewing_invite"], reply: ["invite_viewing", "promise"] }, nextNode: "viewing_arrange", altNext: NO_VIEWING_ALT },
   viewing_arrange: { id: "viewing_arrange", name: "内覧調整", aim: ["申込へ誘う"], signals: "内覧を打診した・お客様が内覧を希望・日時はまだ",
-    next: { label: "日時を決めて待ち合わせ場所をお送りする", aix: ["viewing_invite", "meeting_place"] }, nextNode: "viewing_scheduled" },
+    next: { label: "日時を決めて待ち合わせ場所をお送りする", aix: ["viewing_invite", "meeting_place"], reply: ["promise", "ask_schedule"] }, nextNode: "viewing_scheduled" },
   viewing_scheduled: { id: "viewing_scheduled", name: "内覧予定", aim: ["信用を頂く"], signals: "内覧の日時が決まっている",
-    next: { label: "当日のご挨拶で確実にご来場頂く", aix: ["greeting_viewing"] }, nextNode: "viewed", arms: VIEWING_SCHEDULED_ARMS },
+    next: { label: "当日のご挨拶で確実にご来場頂く", aix: ["greeting_viewing"], reply: [] }, nextNode: "viewed", arms: VIEWING_SCHEDULED_ARMS },
   viewed: { id: "viewed", name: "内覧後", aim: ["申込へ誘う"], signals: "内覧が済んだ（内覧後のお礼）",
-    next: { label: "気に入ったお部屋はお申込みでお部屋を抑える", aix: ["application_push"] }, nextNode: "apply_prep", arms: VIEWED_ARMS },
+    next: { label: "気に入ったお部屋はお申込みでお部屋を抑える", aix: ["application_push"], reply: ["invite_apply"] }, nextNode: "apply_prep", arms: VIEWED_ARMS },
   apply_prep: { id: "apply_prep", name: "申込準備", aim: ["申込へ誘う", "不安を解く"], signals: "申込のフォーマットを送った／フォームが届いた",
     next: { label: "フォーマットと本人確認書類（裏表）を揃えて頂き申込", aix: ["application_push"] }, nextNode: "applying" },
   applying: { id: "applying", name: "申込・審査", aim: ["不安を解く", "関係をつなぐ"], signals: "状態が申込以降（審査中）",
@@ -261,25 +287,25 @@ export type RouteBranch = {
 
 export const ROUTE_BRANCHES: Record<RouteBranchId, RouteBranch> = {
   brought_property: { id: "brought_property", name: "他社物件の持ち込み", meaning: "お客様が自分で見つけた物件（URL・画像）を送ってきた", aim: ["信用を頂く"],
-    next: { label: "募集状況の確認の約束→結果を物件確認したで", aix: ["property_check_result"] },
+    next: { label: "募集状況の確認の約束→結果を物件確認したで", aix: ["property_check_result"], reply: ["promise"], afterPromise: ["property_check_result"] },
     wayBack: { to: "interested", how: "募集中なら最大限割引の御見積書へ（気に入った物件ありに戻る）" } },
   other_agent_viewing: { id: "other_agent_viewing", name: "他社で内覧", meaning: "他社で内覧する／した物件の話（内覧はどこでもでき、申込は決めた会社でする）", aim: ["信用を頂く"],
     next: { label: "スモラで申込できると即答し、弊社でもご内覧できる旨を伝える", aix: [] },
     wayBack: { to: "viewing_arrange", how: "弊社での内覧の調整、または気に入ればそのまま弊社で申込（申込準備へ）" } },
   competing_estimate: { id: "competing_estimate", name: "相見積もり", meaning: "他社の見積と比べている", aim: ["比べて選んでもらう"],
     // 10/20 竹内さんの決定（87ff68e1）: 物件確認した ではなく、他社より抑えた見積の約束と申込への背中押し
-    next: { label: "他社より抑えた見積の約束と申込への背中押し（見積ができたら御見積書）", aix: ["estimate_sheet"] },
+    next: { label: "他社より抑えた見積の約束と申込への背中押し（見積ができたら御見積書）", aix: ["estimate_sheet"], reply: ["promise"], afterPromise: ["estimate_sheet"] },
     wayBack: { to: "estimate", how: "抑えた見積で決めて頂き、内覧へ" } },
   screening_concern: { id: "screening_concern", name: "審査の相談", meaning: "審査・保証会社・保証人の不安や問い", aim: ["不安を解く"],
     // 10/20 竹内さんの決定（a0c5ecf0・84519320）: 物件の審査の見込み→AIX【保証会社について】／名義・職業・保証人等の相談→確認の約束の後 AIX【管理会社に確認した→審査について（ご相談）】
     // 10/21 竹内さんの答え D3（f7ed2a87）: 次の一手は「通るまでサポート＋通りやすい物件」（今はこれ・今後変える）
-    next: { label: "保証会社の説明と、通るまでサポートする旨（物件の審査の見込み→保証会社について／名義・職業などの相談→確認の後 審査について（ご相談））。必要なら審査の通りやすいお部屋もご提案", aix: ["guarantor_info", "property_check_result"] },
+    next: { label: "保証会社の説明と、通るまでサポートする旨（物件の審査の見込み→保証会社について／名義・職業などの相談→確認の後 審査について（ご相談））。必要なら審査の通りやすいお部屋もご提案", aix: ["guarantor_info", "property_check_result"], reply: ["promise"], afterPromise: ["property_check_result"] },
     wayBack: { to: "apply_prep", how: "気に入ったお部屋ならまず審査をかけてみる（申込へ）" } },
   condition_change: { id: "condition_change", name: "条件変更", meaning: "条件の言い直し・物件への感想・別の物件の依頼", aim: ["条件を聞き出す"],
-    next: { label: "新しい条件でピックアップしてお送りする（約束の返信→物件ピックアップした）", aix: ["property_send"] },
+    next: { label: "新しい条件でピックアップしてお送りする（約束の返信→物件ピックアップした）", aix: ["property_send"], reply: ["promise"], afterPromise: ["property_send"] },
     wayBack: { to: "pickup", how: "新しい条件で物件を送り、提案に戻る" } },
   negotiation: { id: "negotiation", name: "交渉", meaning: "礼金・家賃などの交渉の依頼", aim: ["申込へ誘う"],
-    next: { label: "交渉の約束→結果を確認した（交渉）で", aix: ["property_check_result"] },
+    next: { label: "交渉の約束→結果を確認した（交渉）で", aix: ["property_check_result"], reply: ["promise"], afterPromise: ["property_check_result"] },
     wayBack: { to: "apply_prep", how: "交渉の結果でお申込みへ" } },
   cannot_come_soon: { id: "cannot_come_soon", name: "すぐ来られない", meaning: "遠方・海外・内覧に来られるのが先・予定が詰まっている", aim: ["申込へ誘う"],
     next: { label: "お申込みでお部屋を抑えた状態でのご内覧を提案（オンライン内見・撮影も）", aix: ["application_push"] },
@@ -317,9 +343,79 @@ export const ROUTE_BRANCHES: Record<RouteBranchId, RouteBranch> = {
   // 2026-12-13 作業員W3（竹内さんの決め 12/13 a2b2056b「確かめるのが基本」）: 申込の意思の番の分かれ道。入口＝申込の意思（申込準備の手前）、
   //   出口＝確かめた結果を【物件確認した】で送り、空いていて時期が合えば申込準備へ合流／空いていなければ提案へ戻る。開く線は apply-check-first.applyCheckFirstSignalOf
   apply_check_first: { id: "apply_check_first", name: "申込の前の確かめ", meaning: "申込の意思を頂いたが、お部屋の空き・入居可能時期がまだ確かめられていない（退去予定の部屋で時期を伝えていない等）", aim: ["信用を頂く", "申込へ誘う"],
-    next: { label: "申込のご案内（フォーマット・書類）より先に、管理会社で空き・入居可能時期を確かめる約束の返信→結果を物件確認したで", aix: ["property_check_result"] },
+    next: { label: "申込のご案内（フォーマット・書類）より先に、管理会社で空き・入居可能時期を確かめる約束の返信→結果を物件確認したで", aix: ["property_check_result"], reply: ["promise"], afterPromise: ["property_check_result"] },
     wayBack: { to: "apply_prep", how: "空いていて入居時期が合えば申込のご案内（申込準備へ）／空いていなければ代わりの物件で提案に戻る" } },
 };
+
+// ─── 一手の読み（2026-12-29 作業員W2・#2055・読み手は全部ここを通す＝判断書の地図の声・当てはめの P1 の塊）────────────────
+/** 正本の文（label）が2段（約束の返信 → 後で AIX）を書いている形。validateRouteSteps が欄 afterPromise と食い違わないかを見る */
+export const ROUTE_TWO_STEP_LABEL_RE = /約束(?:の返信)?→|約束[^→]*できたら|確認の後/;
+/** 一手を手に読んだ物（手の名前は判断書と同じ: 返信は "reply"・AIX は "aix:<鍵>"） */
+export type RouteStepMoves = {
+  /** この番に送る手。2段＝返信（約束）が先・2段目でない AIX も並べる／2段でない一手＝AIX の並び・空なら返信（今までの読みと同じ） */
+  now: string[];
+  /** 約束の返信の後に、物・結果が手元に揃ってから約束を果たす AIX（2段の一手だけ・ほかは空） */
+  later: string[];
+  two: boolean;
+  /** 返信の手（正本に書いていない一手は null） */
+  reply: RouteReplyMove[] | null;
+};
+export function routeStepMovesOf(step: (Pick<RouteStep, "aix"> & Partial<Pick<RouteStep, "reply" | "afterPromise">>) | null | undefined): RouteStepMoves | null {
+  if (!step) return null;
+  const aixRaw: readonly unknown[] = Array.isArray(step.aix) ? step.aix : [];
+  const aix = [...new Set(aixRaw.filter((k): k is string => typeof k === "string" && !!k))];
+  const reply: RouteReplyMove[] | null = Array.isArray(step.reply) ? [...(step.reply as readonly RouteReplyMove[])] : null;
+  const afterRaw: readonly unknown[] = Array.isArray(step.afterPromise) ? step.afterPromise : [];
+  const after = afterRaw.filter((k): k is string => typeof k === "string" && aix.includes(k));
+  const two = after.length > 0 && !!reply?.includes("promise");
+  if (!two) return { now: aix.length ? aix.map((k) => `aix:${k}`) : ["reply"], later: [], two: false, reply };
+  return { now: ["reply", ...aix.filter((k) => !after.includes(k)).map((k) => `aix:${k}`)], later: after.map((k) => `aix:${k}`), two: true, reply };
+}
+const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+/**
+ * 駅・分かれ道の id から正本の一手を引く（分かれ道があれば分かれ道の一手＝locateApplyRoute と同じ）。読み手が持っている AIX の並びが正本と同じ時だけ返す
+ *   （aix＝判断の記録の next_aix＝頭3つ／全部の記録の表の mapNext＝全部）。label（判断の記録の next＝文の頭40字）がある時は文も比べる。
+ *   違えば null＝選び直しのスイッチが作った一手・古い地図の記録＝読み手は今まで通り AIX の並びだけで読む
+ */
+export function routeStepAt(at: { node?: unknown; branch?: unknown; aix?: unknown; label?: unknown } | null | undefined): RouteStep | null {
+  if (!at || !Array.isArray(at.aix)) return null;
+  const b = typeof at.branch === "string" && at.branch ? at.branch : null;
+  const n = typeof at.node === "string" && at.node ? at.node : null;
+  const step = b ? (own(ROUTE_BRANCHES, b) ? ROUTE_BRANCHES[b as RouteBranchId].next : null) : n && own(ROUTE_NODES, n) ? ROUTE_NODES[n as RouteNodeId].next : null;
+  if (!step) return null;
+  const ra = at.aix.map((x) => String(x));
+  const same = (xs: readonly string[]) => xs.length === ra.length && xs.every((k, i) => k === ra[i]);
+  if (!same(step.aix) && !same(step.aix.slice(0, 3))) return null;
+  if (at.label !== undefined && at.label !== step.label.slice(0, 40)) return null;
+  return step;
+}
+/** 判断の記録（meta.apply_route＝brain-core の { node, branch, next: 文の頭40字, next_aix: AIX の頭3つ }）から正本の一手。文の無い記録は引かない（選び直しの一手と分けられない） */
+export function routeStepOfRecord(rec: { node?: unknown; branch?: unknown; next?: unknown; next_aix?: unknown } | null | undefined): RouteStep | null {
+  if (!rec || typeof rec.next !== "string") return null;
+  return routeStepAt({ node: rec.node, branch: rec.branch, aix: rec.next_aix, label: rec.next });
+}
+/**
+ * 一手の自己点検（悪い地図を止める・空＝よい）: 返信の手は8つの語の中で重ならない／2段目の AIX は aix の中で約束を果たす種類（PROMISE_FULFIL_AIX）／
+ *   2段なら返信の手に約束がある／文が2段を書く一手（ROUTE_TWO_STEP_LABEL_RE）⇔ 欄 afterPromise がある／本線の申込準備の手前の駅は返信の手を書く
+ */
+export function validateRouteSteps(nodes: Readonly<Record<string, RouteNode>> = ROUTE_NODES, branches: Readonly<Record<string, RouteBranch>> = ROUTE_BRANCHES, main: readonly RouteNodeId[] = MAIN_ROUTE): string[] {
+  const out: string[] = [];
+  const steps: Array<[string, RouteStep]> = [...Object.entries(nodes).map(([k, x]) => [k, x.next] as [string, RouteStep]), ...Object.entries(branches).map(([k, x]) => [`分:${k}`, x.next] as [string, RouteStep])];
+  for (const [k, st] of steps) {
+    const reply: readonly string[] = st.reply ?? [];
+    for (const r of reply) if (!(ROUTE_REPLY_MOVES as readonly string[]).includes(r)) out.push(`${k}: 返信の手 ${r} が語の外`);
+    if (new Set(reply).size !== reply.length) out.push(`${k}: 返信の手が重なる`);
+    const after = st.afterPromise ?? [];
+    for (const a of after) {
+      if (!st.aix.includes(a)) out.push(`${k}: 2段目の AIX ${a} が aix の外`);
+      if (!PROMISE_FULFIL_AIX.includes(a)) out.push(`${k}: 2段目の AIX ${a} が約束を果たす種類でない`);
+    }
+    if (after.length && !reply.includes("promise")) out.push(`${k}: 2段なのに返信の手に約束が無い`);
+    if (ROUTE_TWO_STEP_LABEL_RE.test(st.label) !== after.length > 0) out.push(`${k}: 文の2段（約束→）と欄 afterPromise が食い違う`);
+  }
+  for (const id of main.slice(0, Math.max(0, main.indexOf("apply_prep")))) if (!nodes[id]?.next.reply) out.push(`${id}: 本線の駅に返信の手が書いていない`);
+  return out;
+}
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 合図（既存の計算の値を受け取る）

@@ -13,7 +13,7 @@
 // 竹内さんの番が物差し（竹内さんの決め c6366918: 従業員の番は参考）。scope は all／takeuchi／employee（書き手は verdict_detail.staff_writer）。
 import { firstMoveOf } from "./watch-first-move";
 import { aixFamilyOf } from "./aix-family";
-import { CONDUCTOR_DECISION_VERSION, HAND_METRIC_CANDS, HAND_METRIC_PICK } from "./conductor-decision";
+import { CONDUCTOR_DECISION_VERSION, HAND_METRIC_CANDS, HAND_METRIC_PICK, decisionMapHitOf } from "./conductor-decision";
 
 export { HAND_METRIC_CANDS, HAND_METRIC_PICK };
 export const HAND_V = "h1-2026-12-25";
@@ -87,7 +87,8 @@ export function decisionHandOf(cdv: unknown, actual: string | null): DecisionHan
   const keysHit = (v: unknown) => String(v).split("+").filter(Boolean).some((k) => `aix:${k}` === actual);
   const src: Partial<Record<HandSrc, boolean>> = {};
   if (str(sg.d)) src.desk = `aix:${str(sg.d)}` === actual;
-  if (typeof sg.m === "string") src.map = sg.m === "" ? actual === "reply" : keysHit(sg.m);
+  // 2026-12-29 W2（#2055）: 地図の出所は判断書と同じ読み（decisionMapHitOf・2段の一手＝sg.mt のある番は返信も地図の手）
+  { const mh = decisionMapHitOf(sg, actual); if (mh != null) src.map = mh; }
   if (str(sg.f)) src.feel = `aix:${str(sg.f)}` === actual;
   if (str(sg.p)) src.pri = keysHit(sg.p);
   return {

@@ -28,7 +28,7 @@ export const BPN_AIX: Readonly<Record<string, string>> = { estimate: "estimate_s
  */
 export type DecisionSource = "d" | "m" | "f" | "p";
 const finalAixOf = (d: Record<string, unknown>) => String(d.aix ?? "").trim();
-export function decisionSuggestOf(d: Record<string, unknown>, k: DecisionSource): string | null {
+export function decisionSuggestOf(d: Record<string, unknown>, k: DecisionSource | "mt"): string | null {
   const c = d.cdv;
   const sg = c && typeof c === "object" ? (c as Record<string, unknown>).sg : null;
   const v = sg && typeof sg === "object" ? (sg as Record<string, unknown>)[k] : null;
@@ -39,6 +39,8 @@ export function decisionSourceUsed(d: Record<string, unknown>, k: DecisionSource
   if (v == null) return null;
   const aix = finalAixOf(d);
   if (v === "") return aix === "";
+  // 2026-12-29 作業員W2（#2055）: 地図の2段の一手（sg.mt＝約束を果たす AIX がある番）はこの番の返信（約束）も地図どおり（判断書 decisionMapHitOf と同じ読み）
+  if (k === "m" && aix === "" && !!decisionSuggestOf(d, "mt")) return true;
   return !!aix && v.split("+").some((x) => !!x && aix.startsWith(x));
 }
 export function decisionSourceWant(d: Record<string, unknown>, k: DecisionSource): string | null | undefined {
