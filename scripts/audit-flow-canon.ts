@@ -9,7 +9,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LINKAGE_MAP, STAGES } from "../app/lib/linkage-map";
+import { ENTRY_ORDER, entryOrderProblems, formatEntryOrderMd, LINKAGE_MAP, STAGES } from "../app/lib/linkage-map";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { flowCanonInventoryOf, formatFlowCanonMd, type LedgerSwitchRow, type WatchLite } from "./lib/flow-canon-inventory";
 
@@ -67,7 +67,9 @@ async function main(): Promise<void> {
   } else watchNote = "見張りは回していない（--no-watch）＝状態は「測れない」";
   const inv = flowCanonInventoryOf({ stages: STAGES, mapRows: LINKAGE_MAP, watch, ledger, codeFiles });
   const at = new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
-  const md = formatFlowCanonMd(inv, { at, watchNote });
+  // 2026-12-29 統括役（竹内さん「これちゃんとした配列にして」・804474b2）: 入口の手の配列（正本 linkage-map の ENTRY_ORDER）を棚卸しの後ろに出す・配列の点検に問題があればその前に ⚠ の1行
+  const eoBad = entryOrderProblems(ENTRY_ORDER);
+  const md = [formatFlowCanonMd(inv, { at, watchNote }), "", ...(eoBad.length ? [`⚠ 入口の配列の点検: ${eoBad.join(" / ")}`, ""] : []), formatEntryOrderMd()].join("\n");
   if (arg("md")) writeFileSync(arg("md"), md);
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, inv }, null, 1));
   console.log(md);

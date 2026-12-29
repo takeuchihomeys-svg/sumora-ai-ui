@@ -463,3 +463,119 @@ export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow
   }
   return out.join("\n");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 入口の手の配列（ENTRY_ORDER）
+// 2026-12-29 統括役（竹内さん 12/29 14時台「これちゃんとした配列にして」・KB P1 804474b2／5a831ec0「入口の並びの一番先は AIX-META からの RAG・一番早く」／
+//   09dad6db「地図・木も AIX-META をフル活用」／498e7800「①状況の読み→②地図の位置→③木の枝→④その先とゴール→⑤統括の確かめの順→一手」／b3d3abd6 DB の1本化）。
+//   形（決まり8 ①）: 順に行う手の列＋番をまたぐ繰り返し（⑥ が次の番の ⓪ の鍵になる）。分かれ道は ⓪ の例外（最初の番・引けない・時間切れ）だけ。
+//   決まり: ⓪ より後の手は全部 ⓪ の答えを読む（統括とブレインを別々に読ませない）。読むのは前の手だけ（⓪ だけは前の番の ⑥ を読む＝輪）。
+//   files は今の本番の所・gap は今の本番が配列に届いていない所（null＝届いている）。形の案（⓪ の鍵・駅の決め方・入口の前後）は夜の試験の対で選ぶ（2bd2b56a）。
+//   この配列の写しを他の表やコメントに作らない（人が読む形は formatEntryOrderMd）。試験: app/lib/__tests__/linkage-entry-order.test.ts
+export type EntryStepId = "aixmeta_rag" | "situation" | "map_pos" | "tree" | "goal" | "check_order" | "act" | "aixmeta_writeback";
+export type EntryStep = {
+  id: EntryStepId;
+  /** 表示の番号（⓪〜⑥・一手） */
+  no: string;
+  label: string;
+  stage: StageId;
+  /** どの手の答えを読むか（前の手だけ・⓪ は前の番の aixmeta_writeback だけ） */
+  reads: readonly EntryStepId[];
+  /** 鍵・置き場 */
+  key: string;
+  /** 今の本番の所（リポジトリの中のファイル・試験が実在を見る） */
+  files: readonly string[];
+  /** 連携の地図の行（LINKAGE_MAP の id・試験が実在を見る・無ければ空＝連携の地図に行が無い） */
+  rows: readonly string[];
+  /** 今の本番が配列に届いていない所（null＝届いている） */
+  gap: string | null;
+  /** 例外の時（⓪ は必須） */
+  fallback?: string;
+};
+export const ENTRY_ORDER: readonly EntryStep[] = [
+  {
+    id: "aixmeta_rag", no: "⓪", label: "AIX-META の RAG（番の頭・一番早く）", stage: "rag", reads: ["aixmeta_writeback"],
+    key: "前の番の AIX-META（conversations.last_brain_meta の段階・お客様の型・気持ち・求めている事・温度感・押し引き）＋今のお客様の文 → 近い番の表 conductor_turn_vectors（竹内さんの過去の番）",
+    files: ["app/lib/conductor-near-opinion-server.ts", "app/lib/brain-meta-load.ts"], rows: ["conductor.near", "rag.near_focus"],
+    gap: "鍵は状況の文 v2 で AIX-META の把握が入っていない（#1890 built_off）・表の把握の埋まり 46%（9月より前は0・12/29）・番の頭でなく材料の途中で引く",
+    fallback: "会話の最初の番（前の番の AIX-META が無い）は今の文と統括メタ（conductor-meta）を鍵にする／引けない・時間切れはブレインが ⓪ なしで今まで通り進む",
+  },
+  {
+    id: "situation", no: "①", label: "状況の読み（統括の入口）", stage: "conductor", reads: ["aixmeta_rag"],
+    key: "統括の入口の読み（conductor-intake）と統括メタ（conductor-meta）が ⓪ の近い番（その時竹内さんがどうしたか）を見て、今の状況・ステータス・お客様の型を読む",
+    files: ["app/lib/conductor-intake.ts", "app/lib/conductor-meta.ts"], rows: ["conductor.intake"],
+    gap: "入口は ⓪ の答えを読まない・入口の答えは材料を組み終えた所より中央 3.6秒遅れ（#2064 本番 785番）",
+  },
+  {
+    id: "map_pos", no: "②", label: "地図の位置（駅・分かれ道・細かい状態）", stage: "conductor", reads: ["aixmeta_rag", "situation"],
+    key: "⓪ の近い番の駅・細かい状態と ① の読みで今の駅を決める（食い違えば両方を見せる）",
+    files: ["app/lib/apply-route-map.ts", "app/lib/near-map-key.ts"], rows: ["read.route_map", "read.route_substate"],
+    gap: "近い番の駅は並べ替えにだけ使う（NEAR_MAP_KEY 試験中）・今の駅の決めには使っていない",
+  },
+  {
+    id: "tree", no: "③", label: "木の枝", stage: "conductor", reads: ["aixmeta_rag", "map_pos"],
+    key: "② の駅から木の枝（map_tree_nodes）・⓪ の近い番がどの枝に進んだか",
+    files: ["app/lib/map-tree-key.ts"], rows: [],
+    gap: "連携の地図に行が無い・近い番の表に木の欄が無い・ブレインに届く口が無い（#2013）",
+  },
+  {
+    id: "goal", no: "④", label: "その先とゴール", stage: "conductor", reads: ["aixmeta_rag", "map_pos", "tree"],
+    key: "⓪ の近い番の次に起きた事（next_act）と結末（outcome）・地図の次の一手（route-next-stone）",
+    files: ["app/lib/route-next-stone.ts"], rows: [],
+    gap: "連携の地図に行が無い・ブレインが読む次の一手は label の文1本（#2055・backplan_next_stone は本番3日で 0/77）",
+  },
+  {
+    id: "check_order", no: "⑤", label: "統括の確かめの順", stage: "conductor", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal"],
+    key: "⓪〜④ を読んで、この番でブレインが確かめる順を選ぶ（P0 7d6fe3eb）",
+    files: ["app/lib/check-order-wire.ts"], rows: ["conductor.check_order"],
+    gap: "確かめの順は場面×状態の表から選ぶ・⓪〜④ の答えを読む口は無い",
+  },
+  {
+    id: "act", no: "一手", label: "一手（返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "map_pos", "tree", "goal", "check_order"],
+    key: "ブレインの判断（返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番）",
+    files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo"],
+    gap: "⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ",
+  },
+  {
+    id: "aixmeta_writeback", no: "⑥", label: "AIX-META の書き戻し（次の番の ⓪ の鍵）", stage: "next", reads: ["aixmeta_rag", "act"],
+    key: "番の終わりにブレインが今の番の AIX-META を書く（conversations.last_brain_meta＝次の番の ⓪ の鍵）・竹内さんの番は把握・駅・一手つきで近い番の表へ（⓪ が引く元）",
+    files: ["app/lib/brain-core.ts", "app/lib/conductor-turn-vectors-server.ts"], rows: [],
+    gap: "近い番の表は夜だけ・竹内さんの送信だけ・1晩 200・最後の作り直しは 12/28 2:07（12/27 の番まで）",
+  },
+];
+
+/** 配列の自己点検（悪い配列を止める・試験と点検が使う）: 先頭は ⓪・最後は ⑥・⓪ より後は全部 ⓪ を読む・前の手だけを読む・⓪ は前の番の ⑥ だけを読む（輪）・⓪ に例外・同じ手の重なり無し */
+export function entryOrderProblems(steps: ReadonlyArray<EntryStep>, rowIds: ReadonlySet<string> = new Set(LINKAGE_MAP.map((r) => r.id))): string[] {
+  if (!steps.length) return ["配列が空"];
+  const out: string[] = [];
+  const ids = steps.map((s) => s.id);
+  if (new Set(ids).size !== ids.length) out.push("同じ手が2回ある");
+  const head = steps[0], last = steps[steps.length - 1];
+  if (head.id !== "aixmeta_rag") out.push(`先頭が ⓪ AIX-META の RAG でない（${head.id}）`);
+  if (last.id !== "aixmeta_writeback") out.push(`最後が ⑥ 書き戻しでない（${last.id}）`);
+  if (!head.reads.includes(last.id)) out.push("⓪ が前の番の ⑥ を読まない（輪が閉じていない）");
+  if (!head.fallback) out.push("⓪ に例外（最初の番・引けない・時間切れ）が無い");
+  const stageIds = new Set<string>(STAGES.map((s) => s.id));
+  steps.forEach((s, i) => {
+    if (!stageIds.has(s.stage)) out.push(`${s.no} の段 ${s.stage} が STAGES に無い`);
+    if (i > 0 && !s.reads.includes(head.id)) out.push(`${s.no} ${s.label} が ⓪ の答えを読まない`);
+    for (const r of s.reads) {
+      const j = ids.indexOf(r);
+      if (j < 0) out.push(`${s.no} が読む ${r} が配列に無い`);
+      else if (i === 0 && r !== last.id) out.push(`⓪ が今の番の手 ${r} を読む（⓪ が読めるのは前の番の ⑥ だけ）`);
+      else if (i > 0 && j >= i) out.push(`${s.no} が後ろの手 ${r} を読む（前の手だけを読む）`);
+    }
+    for (const row of s.rows) if (!rowIds.has(row)) out.push(`${s.no} の連携の地図の行 ${row} が LINKAGE_MAP に無い`);
+    if (!s.files.length) out.push(`${s.no} に今の本番の所（ファイル）が無い`);
+  });
+  return out;
+}
+
+/** 人が読む md（配列の順・読む手・今の本番・届いていない所） */
+export function formatEntryOrderMd(steps: ReadonlyArray<EntryStep> = ENTRY_ORDER): string {
+  const by = new Map(steps.map((s) => [s.id, s]));
+  const out = ["## 入口の手の配列（ENTRY_ORDER・竹内さん 12/29「これちゃんとした配列にして」・804474b2）", "", "| 手 | 何をする | 読む手 | 鍵・置き場 | 今の本番 | 届いていない所 |", "|---|---|---|---|---|---|"];
+  for (const s of steps) out.push(`| ${s.no} | ${s.label} | ${s.reads.map((r) => (r === "aixmeta_writeback" && s.id === "aixmeta_rag" ? "前の番の ⑥" : by.get(r)?.no ?? r)).join("・")} | ${s.key} | ${s.files.join("・")} | ${s.gap ?? "届いている"} |`);
+  out.push("", `届いていない手 ${steps.filter((s) => s.gap).length}/${steps.length}（形の案は夜の試験の対で選ぶ・2bd2b56a）`);
+  return out.join("\n");
+}
