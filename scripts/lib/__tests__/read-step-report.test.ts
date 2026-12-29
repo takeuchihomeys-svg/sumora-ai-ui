@@ -7,6 +7,7 @@ import { parseRfs, quantileOf, readStepLines, readStepOf, readStepReport } from 
 import { readFirstDigestOf, readFirstMsOf } from "../../../app/lib/brain-read-first";
 import { READ_INTAKE_WAIT_MS } from "../../../app/lib/read-intake";
 import type { ExamRow } from "../exam-part-reach";
+import { PLAN_KEYS, planOf } from "../exam-plan-keys";
 
 let n = 0;
 const ok = (name: string, f: () => void) => { try { f(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -38,6 +39,16 @@ ok("答案の ② の記録: rfs が無い・形が違う番は null・rft は�
   assert.equal(readStepOf(row("q1", { plan: "p1", ms: 4210.4 }))!.ms, 4210);
   assert.equal(readStepOf(row("q1", { plan: "p3" }))!.ms, null);
   assert.equal(readStepOf({ id: "q1", brain: { flow_marks: { rfs: "p1|1|-|-", rft: "4.2" } } })!.ms, null, "整数の字でない rft は数えない");
+});
+
+ok("答案に流れの印が載る（PLAN_KEYS に flow_marks・planOf が写す＝この表が答案から読める）・入口の読みの1行は答案に写さない", () => {
+  assert.ok((PLAN_KEYS as readonly string[]).includes("flow_marks"));
+  const fm = { rfs: readFirstDigestOf("p1", 1, null, "pickup", "pickup"), rft: readFirstMsOf(4210) };
+  const brain = planOf({ flow_marks: fm, conductor_intake: { answer: { scene: "question", read: { station: "pickup", why: "訳（作り文）", note: "読みの1行（作り文）" } }, ms: 3000 } });
+  assert.deepEqual(brain.flow_marks, fm);
+  assert.deepEqual(readStepOf({ id: "q", brain }), { plan: "p1", mark: 1, why: null, read: "pickup", rule: "pickup", ms: 4210 });
+  assert.ok(!JSON.stringify(brain).includes("読みの1行"), "入口の read.note は答案（試験のファイル）に入れない");
+  assert.equal("flow_marks" in planOf({}), false, "無い番は欄なし＝答案は今と同じ");
 });
 
 ok("分位: 近い順位（並べ替えてから・空は null・端は最小と最大）", () => {

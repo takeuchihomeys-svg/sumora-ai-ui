@@ -62,6 +62,7 @@ export const BRAIN_CLOCK_FILES: ReadonlyArray<string> = [
   "app/lib/map-tree-server.ts", // 2026-12-28 作業員W1（#2004 ④）: 地図の木の読み（同じ形・材料の先読みが始め、地図の文の所で待つ）
   "app/lib/conductor-intake-server.ts",
   "app/lib/brain-core.ts",
+  "app/lib/brain-read-first.ts", // 2026-12-29 作業員W1（#2064 3案・既定 off）: ② の読みを待つ時計（callBrain の入れ物の中）
   "app/api/generate-reply/route.ts",
 ];
 /** 時計の行から上に何行までを anchor の近くとみるか */
@@ -81,6 +82,7 @@ const SXS = "app/lib/station-expect-server.ts";
 const MTS = "app/lib/map-tree-server.ts";
 const CI = "app/lib/conductor-intake-server.ts";
 const BC = "app/lib/brain-core.ts";
+const BRF = "app/lib/brain-read-first.ts";
 const GR = "app/api/generate-reply/route.ts";
 
 /** ブレインの道の時計（流れの順） */
@@ -107,6 +109,8 @@ export const BRAIN_CLOCKS: ReadonlyArray<BrainClock> = [
   { id: "bg_reply_fetch", ja: "返信の書き手（generate-reply）を呼ぶ", ms: 180_000, file: BG, anchor: "setTimeout(() => controller.abort(), 180000)", layer: "reply", kind: "abort", loses: "下書き（出ない）", meter: null },
   // ── ブレインの材料（brain-core・先読み material-prefetch-server）──
   { id: "brain_llm_client", ja: "ブレインの Claude の1回の呼び出し（共有の client）", ms: 60_000, file: BC, anchor: "const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 60_000", layer: "brain", kind: "client", loses: "その呼び出しの答え（maxRetries 0＝やり直さない）", meter: null },
+  // 2026-12-29 作業員W1（台帳 #2064 の3案・既定 off）: ② の読みを待つ（切れたら今の1回＝off と同じ送る文・ブレインの 90秒 T3 の内）。秒の数は digest.rft・切れは digest.rfs の 2:read_timeout／2:intake_timeout（scripts/audit-read-step.ts が案ごとに数える）
+  { id: "brain_read_first_wait", ja: "② の読みを待つ（案2＝1回目のブレインの答え・案1＝入口の統括の答え・BRAIN_READ_FIRST／BRAIN_READ_INTAKE が on の番だけ）", ms: 20_000, msNote: "案2 READ_FIRST_READ_MS 20_000（1回目の呼び出しから）・案1 READ_INTAKE_WAIT_MS 8_000（ブレインの呼び出しの時から）・どちらも既定 off", file: BRF, anchor: "const withTimeout = <T,>(p: PromiseLike<T>, ms: number)", layer: "brain", kind: "race", loses: "② の読み（今の1回に合流＝off と同じ送る文・判断は今のまま）", meter: null, trace: "digest.rfs の 2:read_timeout／2:intake_timeout と digest.rft（ms）" },
   { id: "mat_near_opinion", ja: "近い番の意見（竹内さんの似た番の RAG）", ms: 5_000, msNote: "nearOpinionWaitMs()＝NEAR_OPINION_WAIT on 5秒／off 2秒", file: BC, anchor: "mpf.register(\"nearOpinion\"", layer: "material", kind: "race", loses: "似た番で竹内さんが選んだ一手の割合（入口とブレインが知らずに判断）", meter: { metric: "brain:material_timeout:near_opinion", sense: "timeout_pct" }, trace: "digest.nop=timeout・digest.noe（clock／timeout）", fix: "NEAR_OPINION_WAIT・NEAR_OPINION_TOP2（段の表 all・12/26 14:51 統括役）" },
   { id: "mat_sent_bundles", ja: "送った物件の束の読み", ms: 4_000, file: BC, anchor: "mpf.register(\"sentBundles\"", layer: "material", kind: "race", loses: "送った物件の束（何をいつ送ったか）", meter: null },
   { id: "mat_customer_memo", ja: "お客様のメモ（場面で要る種類・伝えた事・気持ちの流れ）", ms: 5_000, file: BC, anchor: "mpf.register(\"customerMemo\"", layer: "material", kind: "race", loses: "お客様のメモの1行", meter: null },
@@ -131,7 +135,7 @@ export const BRAIN_CLOCKS: ReadonlyArray<BrainClock> = [
   { id: "mat_threads_8s", ja: "物件ごとの状況の台帳（後ろの読み）", ms: 8_000, file: BC, anchor: "await Promise.race([loadPropertyThreads(conversationId), new Promise<null>((r) => setTimeout(() => r(null), 8_000))])", layer: "material", kind: "race", loses: "物件ごとの状況（後ろの判断の材料）", meter: null },
   { id: "mat_room_material", ja: "対象のお部屋の資料の行", ms: 6_000, file: BC, anchor: "loadRoomMaterialLines({ conversationId, name: focusRoomForMaterial.name", layer: "material", kind: "race", loses: "お部屋の資料の行", meter: null },
   // ── 統括の入口（conductor_intake）──
-  { id: "intake_llm", ja: "統括の入口の LLM の呼び出し", ms: 8_000, msNote: "o.timeoutMs ?? 8_000（ブレインは渡していない）", file: CI, anchor: "signal: AbortSignal.timeout(o.timeoutMs ?? 8_000)", layer: "intake", kind: "abort", loses: "入口の重点と確かめる順", meter: null },
+  { id: "intake_llm", ja: "統括の入口の LLM の呼び出し", ms: 8_000, msNote: "o.timeoutMs ?? 8_000（ブレインは渡していない）・2026-12-29 作業員W1（#2064 案1）: BRAIN_READ_INTAKE（既定 off）が on の時だけ READ_INTAKE_TIMEOUT_MS 12_000（欄 read の字数の分・DeepSeek の比べの道も同じ秒）", file: CI, anchor: "signal: AbortSignal.timeout(timeoutMs)", layer: "intake", kind: "abort", loses: "入口の重点と確かめる順", meter: null },
   { id: "intake_done_wait", ja: "入口の答えを待つ共有の時計（最初に呼んだ所から 4秒）", ms: 4_000, msNote: "MATERIAL_PRIORITY が on の時だけ待つ（既定 shadow＝下の 0秒）", file: BC, anchor: "const intakeDoneGet = () =>", layer: "intake", kind: "race", loses: "入口の重点（材料の並べ替えと統括の重点）", meter: null, fix: "MATERIAL_PRIORITY（段の表に行なし＝既定 shadow）" },
   { id: "intake_near_turns", ja: "入口に渡す近い番（liveNearTurns）", ms: 1_500, file: BC, anchor: "await Promise.race([liveNearTurns(supabase", layer: "intake", kind: "race", loses: "入口の近い番の重点", meter: null },
   { id: "intake_estimate", ja: "入口に渡す一番新しい見積の1行", ms: 1_500, file: BC, anchor: "erb.conductorIntakeEstimateOn()", layer: "intake", kind: "race", loses: "見積の送った日・合計・反応の1行", meter: null, fix: "CONDUCTOR_INTAKE_ESTIMATE（既定 off）" },
