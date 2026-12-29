@@ -8,6 +8,9 @@
 //   実行: npx tsx --env-file=.env.local scripts/audit-night-results.ts [--hours=24] [--write-candidates] [--apply] [--json=<出力>]
 import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+// 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
+import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, FINAL_CHECK_LIMITS } from "./lib/final-check-auto";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, type NightGroup, type ProbRow } from "./lib/night-results";
@@ -214,6 +217,31 @@ const readRows = (p: string): ProbRow[] => {
         applied.push(d.switch);
         console.log(`  ${d.switch}: ${first} で on にした`);
       }
+    }
+    // 2026-12-29 統括役（台帳 #2059 (b)）: 最後の確かめだけが足りない（no_claude）スイッチに、最後の確かめを1本ずつ人と同じ --add で積む（今晩 JST 22時から・1朝2本まで）。
+    //   12/20 から最後の確かめが0本で、効きありのスイッチが毎朝 no_claude で止まっていた。決め方は scripts/lib/final-check-auto.ts（理解の書面もそこ）。止める AUTO_FINAL_CHECK_QUEUE=off（shadow＝案だけ）
+    const finMode = finalCheckQueueMode(process.env);
+    const finQueued: string[] = [], finRefused: string[] = [];
+    if (finMode !== "off") {
+      try {
+        const fin = planFinalChecks({ decisions, groups: [...groups, ...effectGroups], jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day });
+        if (fin.plans.length || fin.skips.length) console.log(`\n### 最後の確かめを積む（#2059・no_claude のスイッチ・${finMode === "on" ? "積む" : "案だけ"}）`);
+        for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
+        const nb = tonightJst22Iso(Date.now());
+        const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
+        for (const p of fin.plans) {
+          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb });
+          if (finMode === "shadow") { console.log(`  ◇ ${p.switch}: 積む案 ${p.label}（${p.why}）`); continue; }
+          // 1本 90秒まで（晩の初めの回の枠は 5分・ふだんの読みは 11〜17秒＝2本積んでも枠に収まる）
+          const ra = spawnSync("npx", ["tsx", "--env-file=.env.local", ...argv.map(qa)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 90_000 });
+          if (ra.status === 0) { finQueued.push(p.label); console.log(`  ◎ ${p.switch}: 積んだ ${p.label}（${p.only.length}問・今晩 22時から・${p.why}）`); }
+          else { finRefused.push(p.label); console.log(`  ⚠ ${p.switch}: --add が断った（${String(ra.stderr || ra.stdout || "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0]?.slice(0, 200) ?? `終わりの番号 ${ra.status}`}）`); }
+        }
+        // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数（流れの点検と朝の1枚が同じ行を読める）
+        const { error: fe } = await sb.from("quality_daily").upsert({ day, metric: "auto_final_check_queue", scope: "all", value: finQueued.length, n: fin.plans.length + fin.skips.length,
+          detail: { mode: finMode, queued: finQueued, refused: finRefused, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059）" }, { onConflict: "day,metric,scope" });
+        if (fe) console.log(`  最後の確かめの1行を書けない（${fe.message}）`);
+      } catch (e) { console.log(`  最後の確かめを積めない（#2059: ${e instanceof Error ? e.message : String(e)}）`); }
     }
     // 2026-12-24 作業員W2（台帳 #1640 ③・統括役「断った訳を毎晩 quality_daily に数で」）: 段上げの on/off と別に、判定の訳の数を毎晩1行（記録だけ・止める AUTO_STAGE_REFUSALS=off）。
     //   14日で判定61本・上がった0本の時に、どこで止まっているか（束だけ・効いた問題0・Claude の確かめがまだ…）を朝の流れの点検（試験の PDCA の A の段）が同じ行で出す
