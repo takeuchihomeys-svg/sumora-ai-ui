@@ -159,18 +159,22 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 // ⑧ 読み（偽の DB・PostgREST と同じく1回 1,000行で切る）と、書く台本 → 晩の予定 → 読み の鎖
 type Tab = Record<string, Array<Record<string, unknown>>>;
 const likeRe = (p: string) => new RegExp(`^${p.replace(/\\(.)|%|_|[.*+?^${}()|[\]\\]/g, (m, esc: string | undefined) => (esc !== undefined ? esc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : m === "%" ? ".*" : m === "_" ? "." : `\\${m}`))}$`);
-function fakeSb(tab: Tab, o: { failLike?: RegExp } = {}) {
+/** 偽の DB が受けた問い合わせ（⑨ の読みの数え・2026-12-29 W1）: 表と、絞りの [種類, 列, 値] */
+type ReadLog = Array<{ table: string; f: Array<[string, string, unknown]> }>;
+function fakeSb(tab: Tab, o: { failLike?: RegExp; log?: ReadLog } = {}) {
   return {
     from: (t: string) => {
       let rows = [...(tab[t] ?? [])]; let cols: string[] | null = null; let err = false; let lim = 1000;
+      const rec: ReadLog[number] = { table: t, f: [] };
+      o.log?.push(rec);
       const pick = (r: Record<string, unknown>) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : r);
       const done = (xs: Array<Record<string, unknown>>) => Promise.resolve(err ? { data: null, error: { message: "fake down" } } : { data: xs.map(pick), error: null });
       const b: Record<string, (...a: never[]) => unknown> = {
         select: (c: string) => { cols = c.split(",").map((s) => s.trim()); return b; },
-        like: (c: string, p: string) => { if (o.failLike?.test(p)) err = true; const re = likeRe(p); rows = rows.filter((r) => re.test(String(r[c]))); return b; },
-        eq: (c: string, v: unknown) => { rows = rows.filter((r) => r[c] === v); return b; },
-        in: (c: string, vs: unknown[]) => { rows = rows.filter((r) => vs.includes(r[c])); return b; },
-        gte: (c: string, v: string) => { rows = rows.filter((r) => String(r[c]) >= v); return b; },
+        like: (c: string, p: string) => { rec.f.push(["like", c, p]); if (o.failLike?.test(p)) err = true; const re = likeRe(p); rows = rows.filter((r) => re.test(String(r[c]))); return b; },
+        eq: (c: string, v: unknown) => { rec.f.push(["eq", c, v]); rows = rows.filter((r) => r[c] === v); return b; },
+        in: (c: string, vs: unknown[]) => { rec.f.push(["in", c, vs]); rows = rows.filter((r) => vs.includes(r[c])); return b; },
+        gte: (c: string, v: string) => { rec.f.push(["gte", c, v]); rows = rows.filter((r) => String(r[c]) >= v); return b; },
         order: () => b,
         limit: (n: number) => { lim = n; return b; },
         range: (a: number, z: number) => done(rows.slice(a, Math.min(z, a + 999) + 1)),
@@ -262,6 +266,68 @@ void (async () => {
     const tb: Tab = { quality_daily: [{ day: "2026-12-29", metric: "backdata:rows", scope: "all", value: 1449, n: 1449, detail: null }, { day: "2026-12-29", metric: "backdata:filled", scope: "all", value: 100, n: 1449, detail: null }], work_items: [], work_item_events: [] };
     const rb = await readChainInputs(fakeSb(tb), Date.parse("2026-12-29T08:30:00+09:00"), 0);
     ok("鎖: バックデータの点検の行は読みに入る（朝の日付・scope all・backdata:rows だけ＝ほかの backdata:* は読まない）", rb.errors.length === 0 && rb.rows.some((x) => x.metric === "backdata:rows" && x.day === "2026-12-29") && !rb.rows.some((x) => x.metric === "backdata:filled"), rb);
+  }
+  // ⑨ 2026-12-29 作業員W1（#1964 ② の途中で見つけた・統括役 12/29 12時台「名簿の行が全部読み口に入っているかを1つずつ見る形に加えて、読み口から1本外すと落ちる自己点検（変異）も」）:
+  //   名簿 NIGHT_JOBS に足して読み口 readChainInputs に足し忘れた2本（地図の木の追客の枝 route:map_followup・印の置き場の見張り switch_mark_place_red）は、
+  //   どの試験も止めなかった（行ごとの読みの試験は、足した人が書いた時だけあった）。名簿の全部の行に見本の metric を1つずつ置き、読み口がその見本を読む問い合わせを
+  //   持つか・行を返すかを見る。見本の無い名簿の行も止める（名簿に足したら見本も足す＝そこで読み口を考える）
+  {
+    const NIGHT_JOB_SAMPLES: Readonly<Record<string, { metric: string; scope?: string; nextDay?: true }>> = {
+      "root-cause-diff": { metric: "root_layer:read:K1" },
+      "brain-dir-loss": { metric: "brain_dir_loss:all" },
+      "AIX のボタン比べ": { metric: "aix_match:all", scope: "takeuchi" },
+      "fc-health": { metric: "fc_health:miss_rate" },
+      "AIX の文が弱いボタン": { metric: "aix_text_weak:all", scope: "takeuchi" },
+      "下書きの頭のかしこまり": { metric: "opener:all" },
+      "AIX の順番の行き過ぎ": { metric: "aix_flip:estimate_sheet:property_check_result", scope: "takeuchi" },
+      "地図を軸の点検の1枚の表": { metric: "map_axis:holes" },
+      "改善の輪のつなぎ目の表": { metric: "loop:joints" },
+      "同じ env を逆の既定で読む所の数え": { metric: "env_default:mismatch" },
+      "AIX をデータベースで管理する表": { metric: "aix_registry:red", scope: "takeuchi", nextDay: true }, // 朝に書く＝晩の鍵の翌日の日付
+      "バックデータの毎朝の点検": { metric: "backdata:rows", nextDay: true },
+      "地図の木の追客の枝": { metric: "route:map_followup" },
+      "印の置き場の見張り": { metric: "switch_mark_place_red" },
+    };
+    const night9 = "2026-12-30", now9 = jst("2026-12-31T08:30:00"); // 昨夜＝12/30（名簿の全部の行の書く最初の晩より後）
+    const next9 = new Date(Date.parse(`${night9}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const sampleRow = (name: string) => { const s = NIGHT_JOB_SAMPLES[name]; return s ? { day: s.nextDay ? next9 : night9, metric: s.metric, scope: s.scope ?? "all" } : null; };
+    const noSample = NIGHT_JOBS.filter((j) => !NIGHT_JOB_SAMPLES[j.name]).map((j) => j.name);
+    ok("⑨: 名簿の全部の行に見本がある（名簿に足したら見本も足す）", noSample.length === 0, noSample);
+    ok("⑨: 見本は名簿の行と同じ数・名簿に無い見本は無い", Object.keys(NIGHT_JOB_SAMPLES).length === NIGHT_JOBS.length && Object.keys(NIGHT_JOB_SAMPLES).every((n) => NIGHT_JOBS.some((j) => j.name === n)), Object.keys(NIGHT_JOB_SAMPLES).filter((n) => !NIGHT_JOBS.some((j) => j.name === n)));
+    ok("⑨: 見本はその行の re だけに当たる", NIGHT_JOBS.every((j) => { const s = sampleRow(j.name); return !!s && j.re.test(s.metric) && NIGHT_JOBS.filter((k) => k.re.test(s.metric)).length === 1; }), NIGHT_JOBS.filter((j) => { const s = sampleRow(j.name); return !s || !j.re.test(s.metric); }).map((j) => j.name));
+    ok("⑨: 見本の晩は名簿のどの行の書く最初の晩より後（from で外れる行を作らない）", NIGHT_JOBS.every((j) => !j.from || j.from <= night9), NIGHT_JOBS.filter((j) => j.from && j.from > night9).map((j) => j.name));
+    const t9: Tab = { quality_daily: NIGHT_JOBS.flatMap((j) => { const s = sampleRow(j.name); return s ? [{ ...s, value: 1, n: 1, detail: null }] : []; }), work_items: [], work_item_events: [] };
+    const log: ReadLog = [];
+    const r9 = await readChainInputs(fakeSb(t9, { log }), now9, 0);
+    // 読み口の問い合わせ（quality_daily）がその見本の行を通すか（metric・scope・日の絞りを全部当てる）
+    type Rd = ReadLog[number];
+    const admits = (rd: Rd, s: { day: string; metric: string; scope: string }) => rd.table === "quality_daily" && rd.f.some(([, c]) => c === "metric") && rd.f.every(([op, c, v]) => {
+      const x = c === "metric" ? s.metric : c === "scope" ? s.scope : c === "day" ? s.day : null;
+      if (x == null) return true;
+      if (op === "eq") return x === v;
+      if (op === "like") return likeRe(String(v)).test(x);
+      if (op === "in") return Array.isArray(v) && v.includes(x);
+      if (op === "gte") return x >= String(v);
+      return true;
+    });
+    const reads9 = log.filter((rd) => rd.table === "quality_daily");
+    const unreadBy = (rds: ReadonlyArray<Rd>) => NIGHT_JOBS.filter((j) => { const s = sampleRow(j.name); return !!s && !rds.some((rd) => admits(rd, s)); }).map((j) => j.name);
+    ok("⑨: 読み口は名簿の行ごとに、その見本を読む問い合わせを1本以上持つ", reads9.length > 0 && unreadBy(reads9).length === 0, unreadBy(reads9));
+    const lost = NIGHT_JOBS.filter((j) => !r9.rows.some((x) => x.metric === sampleRow(j.name)?.metric)).map((j) => j.name);
+    ok("⑨: 読み口は名簿の全部の行の見本を返す（1つずつ）", r9.errors.length === 0 && lost.length === 0, { lost, errors: r9.errors });
+    const h9 = chainHealth(r9.rows, r9.led, r9.ev, now9);
+    ok(`⑨: 読んだ行で昨夜の書き ${NIGHT_JOBS.length}/${NIGHT_JOBS.length}・job の赤なし`, h9.line.includes(`昨夜の書き ${NIGHT_JOBS.length}/${NIGHT_JOBS.length}`) && !h9.items.some((x) => x.kind === "job"), h9.line);
+    // 変異（読み口から1本ずつ外す）: 外した問い合わせだけが読んでいた名簿の行が、上の点検で名指しで落ちる（ほかの行は落ちない）。
+    //   上の点検で落ちた行（base）は数えない＝本物の読み漏れの時に、同じ行が変異の全部の行に重ねて出ない
+    const base9 = new Set(unreadBy(reads9));
+    let soleN = 0;
+    for (let i = 0; i < reads9.length; i++) {
+      const sole = NIGHT_JOBS.filter((j) => { const s = sampleRow(j.name); if (!s) return false; const cov = reads9.filter((rd) => admits(rd, s)); return cov.length === 1 && cov[0] === reads9[i]; }).map((j) => j.name);
+      soleN += sole.length;
+      const got = unreadBy(reads9.filter((_, k) => k !== i)).filter((n) => !base9.has(n));
+      ok(`⑨ 変異: 読み口から ${i + 1}本目（${JSON.stringify(reads9[i].f.filter(([, c]) => c === "metric").map(([op, , v]) => `${op}:${String(v)}`))}）を外すと、それだけが読んでいた行が名指しで落ちる`, got.join("|") === sole.join("|"), { got, sole });
+    }
+    ok("⑨ 変異: 名簿の行は全部、外すと落ちる問い合わせを持つ（2本で重ねて読む行は無い）", soleN === NIGHT_JOBS.length, { soleN, jobs: NIGHT_JOBS.length });
   }
   console.log(`quality-chain-health: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail ? 1 : 0);

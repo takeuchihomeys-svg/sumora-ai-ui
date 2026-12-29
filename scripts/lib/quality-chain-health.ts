@@ -248,6 +248,11 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("aix_registry", (q) => q.eq("metric", "aix_registry:red"), recent),
     // 2026-12-28 作業員W2（#1960）: 名簿に足したバックデータの毎朝の点検も読む（読みを忘れると毎朝「書いていない」の赤に見える）
     lite("backdata", (q) => q.eq("metric", "backdata:rows"), recent),
+    // 2026-12-29 作業員W1（#1964 ② の途中で見つけた・統括役 12/29 12時台の OK）: 名簿に足して読みを忘れていた2本＝地図の木の追客の枝（W2 #2002・12/29 の晩から）と
+    //   印の置き場の見張り（W1 #1677 ③・12/30 の晩から）。読まないと 12/30 の朝から毎朝「書いていない」の偽の赤。名簿の全部の行が読みに入るかは
+    //   試験 quality-chain-health.test の ⑨（名簿の行ごとの見本を1つずつ読む・読みを1本ずつ外すと落ちる）が止める
+    lite("map_followup", (q) => q.eq("metric", "route:map_followup"), recent),
+    lite("switch_mark_place", (q) => q.eq("metric", "switch_mark_place_red"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
