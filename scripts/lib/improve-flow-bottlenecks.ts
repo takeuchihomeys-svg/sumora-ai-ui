@@ -1899,9 +1899,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   次の一手（上位3つ）と行き先を当て、部品を1つずつ足した段（P0 流れだけ→P1 地図の位置→P2 過去の事例→P3 AIX の辞書→P4 手元の材料）で同じ番に繰り返す輪。
     //   今までは当てはめの試験が表示だけで、回した記録の置き場も見張りも無かった＝どの部品が一致を上げるかが晩ごとに積もらない。
     //   赤の線（fitLoopVerdict）: 一番新しい晩の1行が 36時間より古い／数えた番が 30 未満（途中で止まった回）／読めない答えが 2割を超えた。まだ1回も回っていない間は「？」
+    //   2026-12-30 作業員W2（#2107）: P0 と P1 を回した晩なのに駅×竹内さんの一手の表（晩の1行の st）が無い＝古い版のコードで回した晩も赤（P1 を回さない晩は待たない）
     id: "fit_loop_nightly",
     label: "当てはめの輪: 竹内さんの番に段ごとの部品を足して次の一手を当てる回が毎晩回り、晩ごとの1行が残る",
-    must: `exam-cache/fit-loop/runs.jsonl の一番新しい行が ${FIT_LOOP_STALE_HOURS}時間以内・数えた番が ${FIT_LOOP_MIN_TURNS}番以上・読めない答えが ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}% 以下`,
+    must: `exam-cache/fit-loop/runs.jsonl の一番新しい行が ${FIT_LOOP_STALE_HOURS}時間以内・数えた番が ${FIT_LOOP_MIN_TURNS}番以上・読めない答えが ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}% 以下・P0 と P1 を回した晩は駅×一手の表（#2107）が晩の1行にある`,
     owner: "作業員W2",
     next: "古い: JST 22時すぎに LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run（OpenAI の余り・上限 $8・既定 120番×P0/P1/P2/P4）を回す（毎晩の仕事に入れるかは統括役の決め）。番が少ない: 止まった訳（上限の手前・夜の窓の終わり）と飛ばした番（pos・docs・pii・id）を --summarize の出力で見る。読めない答えが多い: rows.jsonl の err を数え、指示文の版（sys）と答えの読み（parseFitAnswer）の食い違いを直す",
     kb: ["52a707ff", "f5a47e76"],

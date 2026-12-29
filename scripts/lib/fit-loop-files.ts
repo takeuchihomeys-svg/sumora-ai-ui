@@ -46,10 +46,18 @@ export function fitLoopVerdict(f: FitLoopFact | null | undefined, nowMs: number)
   const head = L.head && typeof L.head === "object" ? L.head : {};
   const best = (Object.entries(head) as Array<[FitStep, NonNullable<FitRunLine["head"][FitStep]>]>).filter(([, v]) => v && typeof v.kind1 === "number").sort((a, b) => (b[1].kind1 ?? 0) - (a[1].kind1 ?? 0))[0];
   const p0 = head.P0?.kind1;
-  const line = `${L.night ?? "?"} の晩 ${turns}番・${calls}回 $${num(L.usd)}・返信の型の1つ目 ${best ? `${best[0]} ${best[1].kind1}%` : "—"}（P0 ${p0 ?? "—"}%）・読めない答え ${parseFail}・地図の版 ${typeof L.mapV === "string" && L.mapV ? L.mapV : "—"}`;
+  // 2026-12-30 作業員W2（#2107）: 駅×竹内さんの一手の表（st）。P0 と P1 を回した晩なのに欄が無い＝古い版のコードで回した晩＝欠け（赤・36時間の古さの赤が先）。
+  //   1行の終わりに足すのは表がある晩と P0 と P1 を回した晩だけ（P1 を回さない晩は表を待たない＝今までの1行のまま）
+  const steps = Array.isArray(L.steps) ? (L.steps as string[]) : [];
+  const wantSt = steps.includes("P0") && steps.includes("P1");
+  const st = L.st && typeof L.st === "object" ? L.st : L.st === null ? null : undefined;
+  const arr = (x: unknown): string[] => (Array.isArray(x) ? x.map(String) : []);
+  const stText = st ? `・駅×一手の表 下げた駅 ${arr(st.down).length}${arr(st.down).length ? `（${arr(st.down).slice(0, 3).join("・")}）` : ""}・効いた駅 ${arr(st.up).length}・升で下げた ${arr(st.downCells).length}` : wantSt ? `・駅×一手の表 ${st === null ? "表なし" : "欄なし"}` : "";
+  const line = `${L.night ?? "?"} の晩 ${turns}番・${calls}回 $${num(L.usd)}・返信の型の1つ目 ${best ? `${best[0]} ${best[1].kind1}%` : "—"}（P0 ${p0 ?? "—"}%）・読めない答え ${parseFail}・地図の版 ${typeof L.mapV === "string" && L.mapV ? L.mapV : "—"}${stText}`;
   if (!Number.isFinite(age) || age > FIT_LOOP_STALE_HOURS) return { state: "bad", why: `当てはめの輪が ${Number.isFinite(age) ? `${Math.round(age)}時間` : "?"} 回っていない（線 ${FIT_LOOP_STALE_HOURS}時間）・前の回 ${line}` };
   if (turns < FIT_LOOP_MIN_TURNS) return { state: "bad", why: `数えた番が少ない（${turns}番・線 ${FIT_LOOP_MIN_TURNS}）・${line}` };
   if (calls && parseFail / calls > FIT_LOOP_PARSE_FAIL_LINE) return { state: "bad", why: `読めない答えが多い（${parseFail}/${calls}・線 ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}%）・${line}` };
   if (!best) return { state: "bad", why: `晩の1行に段ごとの当たり（head）が無い＝数えた結果が残っていない・${line}` };
+  if (wantSt && st === undefined) return { state: "bad", why: `P0 と P1 を回した晩なのに駅×竹内さんの一手の表（#2107・st）が晩の1行に無い＝古い版のコードで回した晩・${line}` };
   return { state: "ok", why: line };
 }
