@@ -11,12 +11,41 @@
 //   出口で変えるのは**通の最後の1行が何卒だけの行**（足す・外す）だけ。文の中の何卒（「〜ので何卒よろしくお願い致します」）・お手数の何卒・初回は触らない。
 //   決めに無い終わり方（答え・扉・問いかけ・ご査収・その他の約束）は触らない（決めが無い所は推測で変えない）。
 //   長さは何卒の行を除いた最後の1通（画面で2通に分かれる時は後ろの通）の字数（足す・外すで線をまたいで行き来しないように）。
+//
+// 2026-12-29 作業員W1（台帳 #2058・竹内さんの決め KB 8a0894d7・統括役の決め 12/29「作る」）: 2回目以降・物件を送った後にお客様が条件を言い直した番
+//   （往復文脈のセル PS_CONDITION_CHANGE）だけ、上の①②（入口の注記・🔚の行）と③の出口の「足す」側を当てる（NANISOTSU_END_ROLE_PS_COND・既定 off）。
+//   ① 形: 分かれ道1つ（2回目以降 かつ セルが PS_CONDITION_CHANGE → 通の終わり方の決め・出口は足すだけ／それ以外 → 今のまま）。
+//      NANISOTSU_BY_END_ROLE が on の時はそちらが先（全部の2回目以降・足す・外す）＝このスイッチは何も変えない。
+//   ② 前提: 入口＝往復文脈のセルの id（resolveTurnPair の ruleId）と初回か（初回は NANISOTSU_FIRST_ENTRANCE の決め・ここは触らない）。
+//      出口は足すだけ（外さない）: このセルの竹内さんの 44番（7/10〜12/26）で、下書きの何卒を竹内さんが外した番は 0/4。
+//      外す側も当てると、竹内さんが残した何卒を外す番が1つ出る（cc09617f）＝「出口は誤削除0でなければ入れない」。
+//      足すのは決めが「付ける」（了承だけ・新着で続ける・140字以上の探す約束と姿勢）の通で、本文に締めのあいさつ（「よろしくお願い」の言い方の違い全部・
+//      お願い申し上げます）が無く、最後の行に「お願い」が無い時だけ（重ねない・統括役 12/29）。足す場所は竹内さんの形どおり最後の行。
+//      お手数の何卒・決めに無い終わり方（答え・問いかけ・ご査収）は今のまま触らない。
+//   ③ 入れ物: スイッチ1つ（段の表）・決めの口 nanisotsuEndRoleMode（full＝全体の決め／add_only＝このセル／null＝今のまま）・
+//      出口の印 nanisotsu_ps_cond・出口の控えの名前 nanisotsuPsCond（毎晩の phrase-source-count が数える）。
+//   ④ 言い直し: 「物件を送った後の条件の言い直しの返信（2回目以降）だけ、何卒を通の終わり方で決める注記と締めの行を書き手に渡し、
+//      出口は決めが付けるの通に締めのあいさつが無い時だけ最後の行に足す（外さない）」。
+//   on の後の戻しの合図（統括役 12/29）: 竹内さんが出口の足した何卒を消して送った番（quality_daily phrase_nanisotsu:ps_cond_removed_by_sender）。
 import { splitDraftBubbles } from "./draft-bubbles";
+import { stagedOnGlobal } from "./staged-global";
 
 type SwEnv = Record<string, string | undefined>;
 export function nanisotsuEndRoleOn(env: SwEnv = typeof process !== "undefined" ? process.env : {}): boolean {
   const g = (globalThis as { __switchStagedOn?: (n: string, e: SwEnv, d: { kind: "off" }) => boolean }).__switchStagedOn;
   return g ? g("NANISOTSU_BY_END_ROLE", env, { kind: "off" }) : (env.NANISOTSU_BY_END_ROLE ?? "").trim().toLowerCase() === "on";
+}
+export const NANISOTSU_PS_COND_SWITCH = "NANISOTSU_END_ROLE_PS_COND";
+export const NANISOTSU_PS_COND_CELL = "PS_CONDITION_CHANGE";
+/** 段で読む（既定 off）。画面からも読める（switch-stage を import しない） */
+export function nanisotsuPsCondOn(env?: SwEnv): boolean {
+  return stagedOnGlobal(NANISOTSU_PS_COND_SWITCH, env);
+}
+/** 2回目以降の何卒をどの決めで扱うか: full＝NANISOTSU_BY_END_ROLE（全部の2回目以降・足す・外す）／add_only＝このセルだけ（足すだけ）／null＝今のまま */
+export function nanisotsuEndRoleMode(o: { cell?: string | null; isFirstContact: boolean }, env?: SwEnv): "full" | "add_only" | null {
+  if (o.isFirstContact) return null;
+  if (nanisotsuEndRoleOn(env)) return "full";
+  return o.cell === NANISOTSU_PS_COND_CELL && nanisotsuPsCondOn(env) ? "add_only" : null;
 }
 
 export const NANISOTSU_LONG_CHARS = 140;
@@ -26,6 +55,8 @@ const NANISOTSU_ONLY_LINE_RE = /^[ \t　]*何卒(?:よろしく|宜しく)お願
 const NANISOTSU_ANY_RE = /何卒(?:よろしく|宜しく)お願い/;
 /** お手数＋何卒・依頼の何卒は別の決まり（顧客への依頼で終える返信）＝触らない */
 const TASK_NANISOTSU_RE = /お手数|ご記入|ご提出|お送り(?:頂|いただ)けますと/;
+/** 締めのあいさつ（「よろしくお願い」の言い方の違い全部・お願い申し上げます）。このセルの足すだけの出口は、本文のどこかにあれば足さない（重ねない・統括役 12/29） */
+export const CLOSING_GREETING_RE = /(?:よろしく|宜しく|ヨロシク|よろしゅう)[\s　]*(?:お願い|おねがい)|お願い申し上げ/u;
 
 export type EndRole = "viewing_invite" | "apply_invite" | "check_promise" | "keep" | "uke" | "search_promise" | "support" | "other";
 export const END_ROLE_JA: Record<EndRole, string> = {
@@ -99,13 +130,14 @@ export function nanisotsuByEndRole(draft: string): EndRoleVerdict {
 /**
  * 出口: 最後の1行の何卒を決めに合わせる（足す・外す）。初回・お手数の何卒・文の中の何卒は触らない。
  *   外すのは最後の行が何卒だけの時だけ。足すのは本文のどこにも何卒が無い時だけ（文の中の何卒を重ねない）
+ *   addOnly（2026-12-29 #2058・PS_CONDITION_CHANGE の2回目以降）: 外さない。足すのは本文に締めのあいさつ（CLOSING_GREETING_RE）が無く、最後の行に「お願い」が無い時だけ
  */
-export function applyNanisotsuByEndRole(draft: string, o: { isFirstContact: boolean }): { text: string; change: string | null; verdict: EndRoleVerdict | null } {
+export function applyNanisotsuByEndRole(draft: string, o: { isFirstContact: boolean; addOnly?: boolean }): { text: string; change: string | null; verdict: EndRoleVerdict | null } {
   const src = String(draft ?? "");
   if (!src.trim() || o.isFirstContact) return { text: src, change: null, verdict: null };
   if (TASK_NANISOTSU_RE.test(src)) return { text: src, change: null, verdict: null };
   const v = nanisotsuByEndRole(src);
-  if (v.want === false && v.hasTrailingLine) {
+  if (v.want === false && v.hasTrailingLine && !o.addOnly) {
     const lines = src.replace(/\r\n/g, "\n").split("\n");
     let end = lines.length;
     while (end > 0 && !lines[end - 1].trim()) end--;
@@ -113,8 +145,8 @@ export function applyNanisotsuByEndRole(draft: string, o: { isFirstContact: bool
     while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
     return { text: kept.join("\n"), change: `何卒の行を外した（${v.why}）`, verdict: v };
   }
-  if (v.want === true && !v.hasTrailingLine && !v.hasAny) {
-    return { text: `${src.replace(/\s+$/u, "")}\n${NANISOTSU_LINE}`, change: `何卒の行を足した（${v.why}）`, verdict: v };
+  if (v.want === true && !v.hasTrailingLine && !v.hasAny && !(o.addOnly && (CLOSING_GREETING_RE.test(src) || /お願い/.test(src.replace(/\s+$/u, "").split("\n").pop() ?? "")))) {
+    return { text: `${src.replace(/\s+$/u, "")}\n${NANISOTSU_LINE}`, change: `何卒の行を足した（${v.why}${o.addOnly ? "・このセルは足すだけ" : ""}）`, verdict: v };
   }
   return { text: src, change: null, verdict: v };
 }

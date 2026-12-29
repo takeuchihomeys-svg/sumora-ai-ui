@@ -17,7 +17,7 @@ import { costQuestionBeforeProperty } from "./cost-question-scope";
 import { brainCondObjectGuardOn } from "./brain-cond-object-guard"; // 2026-12-08 作業員L2（BRAIN_COND_OBJECT_GUARD 既定 off）
 import { brainCondGuardReason } from "./brain-cond-object-rest";
 import { applyOfferLiteral } from "./estimate-next-step"; // 2026-12-24 作業員W1（14b7d9af・ESTIMATE_NEXT_BY_STAGE 既定 off）
-import { nanisotsuEndRoleOn } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）
+import { nanisotsuEndRoleMode } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）・12/29 #2058（8a0894d7・NANISOTSU_END_ROLE_PS_COND 既定 off）
 import { firstEntranceNanisotsu, nanisotsuFirstEntranceOn, FIRST_ENTRANCE_REASON_TAG } from "./nanisotsu-first-entrance"; // 2026-12-26 作業員W1（#1833・b579ad45・NANISOTSU_FIRST_ENTRANCE 既定 off）
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-10 作業員F: PAIR_BRAIN_FIRST（既定 off） // 2026-12-09 作業員L2代目: 守りは残りに条件・希望の言い方が無い番だけ（過去120日の型 B 12番）
 
@@ -3128,8 +3128,9 @@ export function buildStanceNote(pair: PairContext, hedge: HedgeVerdict, closer: 
     noteWriterMark("resolved_viewing_invite"); // 記録だけ（当てた番）
     L.push(resolvedViewingInviteLine());
   }
-  else if (!opts.isFirstContact && nanisotsuEndRoleOn()) {
+  else if (nanisotsuEndRoleMode({ cell: pair.ruleId, isFirstContact: opts.isFirstContact === true }) !== null) {
     // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）: 2回目以降の何卒は通の終わり方で決める（🙏の注記と出口 applyNanisotsuByEndRole）。
+    //   2026-12-29 #2058（8a0894d7・NANISOTSU_END_ROLE_PS_COND 既定 off）: 全体が off でも、2回目以降の PS_CONDITION_CHANGE の番はこの道（出口は足すだけ）
     //   ここで「何卒を足さない」「何卒を最終行に」と決め打つと、了承だけ・新着で続ける・長い探す約束の通と食い違う＝締めの文から何卒を外して🙏に任せる
     const body = closer.text.split("\n").filter((l) => l.trim() && l.trim() !== NANISOTSU_TEXT).join("\n");
     L.push(body
