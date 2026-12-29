@@ -400,6 +400,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   指示の食い違い・手の直しを数えて quality_daily phrase_*（scope takeuchi・day＝晩の鍵・1晩 約620行の上書き）。12/26 の晩の手の2回（59秒）だけで止まっていた。
     //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ。台本の中の門で --write は JST 22〜8時の外は書かない。質の仕組みの数え（同じ晩の層）の後
     { name: "句の出所の数え（quality_daily phrase_*・#1833）", args: ["scripts/phrase-source-count.ts", "--write"], timeoutMin: 10 },
+    // 2026-12-29 統括役（13時の見回り・流れの点検の赤「compound 12-25・road 12-25 は1〜2日だけ書かれて止まり書き手がどこからも流れない」）: 作業員W1 が 12/25 に作った
+    //   本番までの道の地図（#1641）と複利の線の6つ（#1666）。台本の頭「晩の鎖に入れるのは了承の後」＝統括役が入れる。記録だけ・LLM 0・費用 0・小さい表だけ読む。
+    //   --ledger（台帳の行を足す）は入れない（自動で見つけた穴が既に 618＝整理の赤・足すのは別の決め）
+    { name: "本番までの道の地図と複利の線の6つ（quality_daily compound:*・road:*・#1641・#1666）", args: ["scripts/compound-road-daily.ts", "--write"], timeoutMin: 5 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

@@ -37,11 +37,13 @@ export function followMainAllowed(head: string | null, originMain: string | null
 }
 
 /** 合わせる（副作用あり）。結果を1行で返す */
-export function syncExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env, followMain = false): { ok: boolean; line: string } {
+export function syncExamWorktree(cwd: string, env: Record<string, string | undefined> = process.env, followMain = false, pairPinned = false): { ok: boolean; line: string } {
   const g = (a: string[]) => execFileSync("git", ["-C", cwd, ...a], { stdio: ["ignore", "pipe", "pipe"] }).toString();
   const enabled = String(env.EXAM_WORKTREE_SYNC ?? "").trim().toLowerCase() !== "off";
   const isExam = isExamWorktree(cwd, env, followMain);
   if (!enabled || !isExam) return { ok: true, line: "" };
+  // 2026-12-29 統括役: 対の後ろの組で前の組と同じ版（decidePairPin の pin）＝早送りしない（呼ぶ側が理由の行を出す）
+  if (pairPinned) return { ok: true, line: "" };
   try { g(["fetch", "-q", "origin", "main"]); } catch (e) { return { ok: true, line: `作業ツリーを合わせられない（fetch の失敗・今のまま流す）: ${String(e).slice(0, 120)}` }; }
   let behind = 0; try { behind = Number(g(["rev-list", "--count", "HEAD..origin/main"]).trim()) || 0; } catch { /* 数えられなければ合わせない */ }
   const porcelain = (() => { try { return g(["status", "--porcelain"]).split("\n"); } catch { return []; } })();

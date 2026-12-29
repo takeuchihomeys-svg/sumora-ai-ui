@@ -1951,12 +1951,12 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
   }
   // 2026-11-22 作業員H（統括役・前と今のコードの版の一致）: 試験の依頼を流す前に係の試験の作業ツリーを origin/main に合わせる（scripts/lib/exam-worktree-sync.ts）。
   //   未コミットの変更があって合わせられない時は流さずに止めて知らせる（30分後に見直す）
+  // 2026-12-29 統括役（12/28 の晩 rt-main-1228 が 3dd8a9ea2・rt-on-1228 が直前の早送りで c2d220905＝違う版で比べた）: 対の後ろの組は、
+  //   前の組が流れた版（結果の runHead）が今の HEAD と同じなら早送りしない（scripts/lib/exam-worktree-sync.ts の decidePairPin・止める EXAM_PAIR_PIN=off）
+  const pairPin = decidePairPin({ partners: pairPartnerRunsOf(j.label), head: headOfCwd(j.cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
+  if (pairPin.line) log(`  ${pairPin.line}`);
   {
-    // 2026-12-29 統括役（12/28 の晩 rt-main-1228 が 3dd8a9ea2・rt-on-1228 が直前の早送りで c2d220905＝違う版で比べた）: 対の後ろの組は、
-    //   前の組が流れた版（結果の runHead）が今の HEAD と同じなら早送りしない（scripts/lib/exam-worktree-sync.ts の decidePairPin・止める EXAM_PAIR_PIN=off）
-    const pin = decidePairPin({ partners: pairPartnerRunsOf(j.label), head: headOfCwd(j.cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
-    if (pin.line) log(`  ${pin.line}`);
-    const sy = pin.pin ? { ok: true, line: "" } : syncExamWorktree(j.cwd, process.env, !!j.followMain); // 2026-12-12 作業員C: --follow-main の依頼は作業員の作業ツリーでも早送り
+    const sy = syncExamWorktree(j.cwd, process.env, !!j.followMain, pairPin.pin); // 2026-12-12 作業員C: --follow-main の依頼は作業員の作業ツリーでも早送り
     if (sy.line) log(`  ${sy.line}`);
     if (!sy.ok) { requeueJob({ ...j, notBefore: new Date(Date.now() + 30 * 60_000).toISOString() }); const msg = `${j.label} を流す前に止めた: ${sy.line}`; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg }) + "\n"); log(`  📣 知らせる: to=main ${msg}`); return; }
   }

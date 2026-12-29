@@ -306,7 +306,10 @@ export const PATTERN_BOOK: readonly PatternEntry[] = [
     kb: ["b7f033b5", "b10cab56"], items: [745, 1964],
     guard: "地図の物差し backdata:map:next1・next2 は素朴な基準（naive）と beats_naive を detail に持つ（#1966 ⓪-0）",
     domains: [
-      { area: "地図", how: { kind: "metric", metric: "backdata:map:next2", writer: "scripts/lib/backdata-check.ts", dir: "up" }, ja: "2手先の次の駅の当たり（素朴な基準と並べ・会話ごと除く）", since: "2026-12-28" },
+      // 2026-12-29 統括役（作業員W2 の指摘・map-check@2）: 2手先は駅で読む決め（12/29 12時台）になり、駅で読む 2手先の値は素朴な基準そのもの（差 0・形の上で上がらない）。
+      //   上がりで見る意味のある数は、素朴を上回る段で読む 1手先（駅×場面）に移す。@2 の初日は数え方が変わった段差（+0.8）なので since を 12/30 に（段差を効きと数えない）。
+      //   素朴との差そのものを数にする物差しができたら、そちらへ移す（#2065）
+      { area: "地図", how: { kind: "metric", metric: "backdata:map:next1", writer: "scripts/lib/backdata-check.ts", dir: "up" }, ja: "1手先の次の駅の当たり（駅×場面・素朴な基準と並べ・会話ごと除く・素朴との差は detail）", since: "2026-12-30" },
     ],
     next: [
       { area: "統括", ja: "逆算の計画の先読み（#745）を素朴な基準と並べて毎朝数える", item: 745 },

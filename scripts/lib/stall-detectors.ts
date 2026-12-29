@@ -104,7 +104,11 @@ export const FAMILY_MIN_RUN = 3;
 /** 控え（exam-cache/metric-family-days.json）に残す日数 */
 export const FAMILY_KEEP_DAYS = 45;
 /** わざと止めた族（退いた）: 族 → 理由と日付（止めた事を設計知見にも残す）。足す時は理由を必ず書く */
-export const RETIRED_METRIC_FAMILIES: Readonly<Record<string, string>> = {};
+export const RETIRED_METRIC_FAMILIES: Readonly<Record<string, string>> = {
+  // 2026-12-29 統括役（13時の見回り・流れの点検の赤「root_layer_past 最後 12-25・止まった」の実物）: scripts/root-cause-diff.ts --backfill は 30日ずつ過去へ読み、
+  //   12/25 に 2026-05-01 まで読み切った（12/26・12/28 の晩の出力「遡り: 全期間を読み切っています（2026-05-01 まで）」・晩の一覧で毎晩流れている）＝書く物が無くなって止まるのが正しい
+  root_layer_past: "遡りを全期間読み切った（2026-05-01 まで・12/25 に済み・root-cause-diff --backfill は毎晩流れて『読み切っています』と出す）・2026-12-29 統括役",
+};
 /** 書く物が無い日は書かない族: 待つ日数（これを超えたら止まり）と理由 */
 export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: number; why: string }>> = {
   // app/lib/search-miss-daily-server.ts（cron search-audit-daily・前の日の検索の回が0なら書かない）。12/18・19・21・22 は検索0回
