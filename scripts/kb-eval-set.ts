@@ -1101,9 +1101,9 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "別の仕事に呼ばれた作業員が、それを終えた後に何から始めるか", gold: ["303df21a"], from: "decision-1229" },
   { q: "割り込みで止めた優先の仕事に戻るのを忘れないようにする仕組み", gold: ["303df21a"], from: "decision-1229" },
   { q: "手が空いた時に自分で次の仕事を選んでよいか", gold: ["303df21a"], ho: true, from: "decision-1229" },
-  { q: "統括とブレインの入口で、地図と木と状況の読みをどの順に並べるか", gold: ["498e7800"], from: "decision-1229" },
-  { q: "状況の読みの次に地図の位置を見る順番は決まっているか", gold: ["498e7800"], from: "decision-1229" },
-  { q: "入口の順番を変えてよいか", gold: ["498e7800"], ho: true, from: "decision-1229" },
+  { q: "統括とブレインの入口で、地図と木と状況の読みをどの順に並べるか", gold: ["253a706b"], from: "decision-1229" },
+  { q: "状況の読みの次に地図の位置を見る順番は決まっているか", gold: ["253a706b"], from: "decision-1229" },
+  { q: "入口の順番を変えてよいか", gold: ["253a706b"], ho: true, from: "decision-1229" },
   { q: "台帳の戻り先の列 return_to を足す OK は出ているか", gold: ["ba65b366"], from: "decision-1229" },
   { q: "戻り先を止まっている訳の欄に書いてよいか", gold: ["ba65b366"], ho: true, from: "decision-1229" },
   { q: "作業員が同時に何本作ってよいか・どこまで終えたら次へ進むか", gold: ["8067c23b"], from: "decision-1229" },
@@ -1123,4 +1123,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "地図・木・判断・ブレイン・返信・AIX・RAG・指標をつなぐ一連の流れの正本", gold: ["ced2ea36"], from: "decision-1229" },
   { q: "部品はあるのに流れがばらばらで使い切れていない時、何から直すか", gold: ["ced2ea36"], from: "decision-1229" },
   { q: "連携の地図と申込までの地図と木を1本の流れに束ねる", gold: ["ced2ea36"], ho: true, from: "decision-1229" },
+  // 2026-12-29 16時台 統括役: 竹内さん「AIX-METAとブレインの方が地図やツリーよりもさきやで」→ 253a706b（498e7800 の3問も 253a706b へ付け替え・498e7800 は退役）
+  { q: "AIX-META とブレインの読みと、地図や木はどちらが先か", gold: ["253a706b"], from: "decision-1229" },
+  { q: "地図と木の数をブレインに渡すのは、ブレインが読む前か後か", gold: ["253a706b"], from: "decision-1229" },
+  { q: "地図を先に見せると判断が引っぱられる", gold: ["253a706b"], ho: true, from: "decision-1229" },
 ];
