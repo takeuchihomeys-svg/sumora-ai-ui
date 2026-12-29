@@ -68,10 +68,9 @@ const MAP_PLACES = new Set([...Object.keys(ROUTE_NODES), ...Object.keys(ROUTE_BR
 const REAL: SubstatePlacesCheckIn = { substates: SUBSTATES, tableOnly: SUBSTATE_TABLE_ONLY, matchTable: RR_ALSO, materialTable: MAT_ALSO, leafTable: STRATEGY_SUBSTATE_LEAF, leaves: STRATEGY_LEAVES, mapPlaces: MAP_PLACES };
 const c = substatePlacesCheckOf(REAL);
 ok("(a) 読み手の表と正本の列の差 0（合う・材料）", c.matchDiff.length === 0 && c.materialDiff.length === 0, { m: c.matchDiff, t: c.materialDiff });
-ok("(b) 合うの置き場で葉に無い所は 12/30 の4つだけ（③ の後で直す・増えたら試験が止まる）",
-  JSON.stringify([...c.matchNotInLeaves].sort()) === JSON.stringify(["brought_vacancy@pickup", "cost_installment@proposing", "cost_over_budget@proposing", "viewing_dates@viewing_scheduled"]), c.matchNotInLeaves);
+ok("(b) 合うの置き場で葉に無い所は 0（③ 12/30 に 4→0・葉の表の側で足した）", c.matchNotInLeaves.length === 0, c.matchNotInLeaves);
 ok("(c) 葉の行が無い・家が葉に無い・葉の id が無い・どの表にも無い id・表の形の誤りは 0", c.noLeafEntry.length + c.homeNotInLeaves.length + c.missingLeafIds.length + c.danglingIds.length + c.badRows.length === 0, c);
-ok("本物の表は赤でない（(b) は赤にしない）", !substatePlacesRedOf(c));
+ok("本物の表は赤でない（(a)(b)(c) どれも 0）", !substatePlacesRedOf(c));
 ok("数: 行 21・合う 17・材料 6", c.rows === 21 && c.match === 17 && c.material === 6);
 {
   const lp = substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES);
@@ -120,17 +119,41 @@ const withRows = (rows: readonly SubstatePlaceRow[]) => substatePlacesCheckOf({ 
   ok("(c) 家が葉に入らない状態", !!away && l3.homeNotInLeaves.includes("viewing_dates") && substatePlacesRedOf(l3), { away, h: l3.homeNotInLeaves });
 }
 {
-  // (b) 葉に無い合うの置き場を足すと数が増える（赤にはしない＝③ の後で直す数）
+  // (b) 葉に無い合うの置き場を足すと数が増える・赤（③ 12/30 の後は 0 を保つ）
   const ctLeaf = substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).get("cost_too_cheap")!;
   const ctHome = SUBSTATES.find((s) => s.id === "cost_too_cheap")!.at as string;
   const x = Object.keys(ROUTE_NODES).find((p) => !ctLeaf.has(p) && p !== ctHome)!;
   const b1 = withRows([...base, row("cost_too_cheap", x)]);
-  ok("(b) 葉に無い合うの置き場を足す → 数が増える・赤にしない", !!x && b1.matchNotInLeaves.includes(`cost_too_cheap@${x}`) && b1.matchNotInLeaves.length === c.matchNotInLeaves.length + 1 && !substatePlacesRedOf(b1), { x, b: b1.matchNotInLeaves });
+  ok("(b) 葉に無い合うの置き場を足す → 数が増える・赤", !!x && b1.matchNotInLeaves.includes(`cost_too_cheap@${x}`) && b1.matchNotInLeaves.length === c.matchNotInLeaves.length + 1 && substatePlacesRedOf(b1), { x, b: b1.matchNotInLeaves });
   const inLeaf = [...ctLeaf].find((p) => p !== ctHome && MAP_PLACES.has(p))!;
   const b2 = withRows([...base, row("cost_too_cheap", inLeaf)]);
   ok("(b) 葉に入る置き場なら数は増えない", !!inLeaf && b2.matchNotInLeaves.length === c.matchNotInLeaves.length, { inLeaf, b: b2.matchNotInLeaves });
   const b3 = withRows([...base, row("cost_too_cheap", x, false, true)]);
   ok("(b) 材料だけの行は (b) に数えない", b3.matchNotInLeaves.length === c.matchNotInLeaves.length);
+}
+
+// ── ③（12/30・統括役 OK）: 葉に無い合うの置き場 4→0 は葉の表の側で4つ足した。変異＝どれか1つを戻すと、その置き場だけが (b) に出て赤 ──
+{
+  const LEAF = STRATEGY_SUBSTATE_LEAF as Readonly<Record<string, readonly string[]>>;
+  const vaSlots = STRATEGY_LEAVES.find((l) => l.id === "va_slots")!;
+  ok("③ 足した4つ（brought_vacancy に cr_result・cost_over_budget に ec_cost・cost_installment に aw_answer・va_slots の駅に viewing_scheduled）",
+    LEAF.brought_vacancy.includes("cr_result") && LEAF.cost_over_budget.includes("ec_cost") && LEAF.cost_installment.includes("aw_answer") && vaSlots.stations.includes("viewing_scheduled"),
+    { bv: LEAF.brought_vacancy, cob: LEAF.cost_over_budget, ci: LEAF.cost_installment, va: vaSlots.stations });
+  ok("③ 前からの葉と駅は残す（家の葉が先頭・va_slots の前の駅3つはそのまま）",
+    LEAF.brought_vacancy[0] === "cr_promise" && LEAF.cost_over_budget[0] === "ec_answer" && LEAF.cost_installment[0] === "ec_answer" && vaSlots.stations.slice(0, 3).join() === "viewing_arrange,interested,apply_prep");
+  const back = (leafTable: Readonly<Record<string, readonly string[]>>, leaves: typeof STRATEGY_LEAVES) => substatePlacesCheckOf({ ...REAL, leafTable, leaves });
+  const without = (id: string, x: string): Readonly<Record<string, readonly string[]>> => ({ ...LEAF, [id]: LEAF[id].filter((y) => y !== x) });
+  const noSched = STRATEGY_LEAVES.map((l) => (l.id === "va_slots" ? { ...l, stations: l.stations.filter((s) => s !== "viewing_scheduled") } : l));
+  const cases: Array<[string, ReturnType<typeof substatePlacesCheckOf>, string]> = [
+    ["brought_vacancy から cr_result を戻す", back(without("brought_vacancy", "cr_result"), STRATEGY_LEAVES), "brought_vacancy@pickup"],
+    ["cost_over_budget から ec_cost を戻す", back(without("cost_over_budget", "ec_cost"), STRATEGY_LEAVES), "cost_over_budget@proposing"],
+    ["cost_installment から aw_answer を戻す", back(without("cost_installment", "aw_answer"), STRATEGY_LEAVES), "cost_installment@proposing"],
+    ["va_slots の駅から viewing_scheduled を戻す", back(LEAF, noSched), "viewing_dates@viewing_scheduled"],
+  ];
+  for (const [name, cc, at] of cases) ok(`③ 変異: ${name} → (b) はその置き場だけ・赤`, JSON.stringify(cc.matchNotInLeaves) === JSON.stringify([at]) && substatePlacesRedOf(cc), cc.matchNotInLeaves);
+  // 材料だけの置き場の2つは今回は足さない（統括役 12/30 7時台「決め 12/02 で選ぶ所＝別の行」）。足す時はこの試験も直す
+  const lp = substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).get("apply_screening_worry")!;
+  ok("③ 材料だけの置き場 apply_screening_worry@hearing・@inquiry は葉に足していない（別の行）", !lp.has("hearing") && !lp.has("inquiry"), [...lp]);
 }
 {
   // 列から表を作る関数の形
@@ -143,15 +166,15 @@ const withRows = (rows: readonly SubstatePlaceRow[]) => substatePlacesCheckOf({ 
 // ── 1行と detail の形（数と id だけ） ──
 {
   const line = substatePlacesLineOf(c);
-  ok("1行に数（行 21・合う 17・材料 6・差 0・葉に無い 4）", line.includes("行 21（合う 17・材料 6）") && line.includes("表と正本の差 合う 0・材料 0") && line.includes("合うの置き場で葉に無い 4（") && !line.startsWith("🔴"), line);
+  ok("1行に数（行 21・合う 17・材料 6・差 0・葉に無い 0）", line.includes("行 21（合う 17・材料 6）") && line.includes("表と正本の差 合う 0・材料 0") && line.includes("合うの置き場で葉に無い 0・") && !line.startsWith("🔴"), line);
   ok("赤の時は 🔴 から", substatePlacesLineOf(substatePlacesCheckOf({ ...REAL, matchTable: MAT_ALSO })).startsWith("🔴"));
   ok("1行に会話 id・本文が無い（id と数だけ）", !/[0-9a-f]{8}-[0-9a-f]{4}/.test(line) && line.length < 800, line.length);
   const many = withRows([...base, ...["a1", "a2", "a3", "a4", "a5", "a6", "a7"].map((id) => row(id, "viewed"))]);
   const ml = substatePlacesLineOf(many);
   ok("長い一覧は6つまで・ほかの数（正本 7＋合うの表 7＝14 → 6 と ほか 8）", many.danglingIds.length === 14 && ml.includes("どの表にも無い id 14（") && ml.includes("・ほか 8）"), ml);
   const sm = substatePlacesSummaryOf(c);
-  ok("detail の形（数・赤・葉に無い所の id）", sm.rows === 21 && sm.match === 17 && sm.material === 6 && sm.red === false && sm.match_diff === 0 && sm.material_diff === 0 && sm.match_not_in_leaves === 4 &&
-    Array.isArray(sm.match_not_in_leaves_at) && (sm.match_not_in_leaves_at as string[]).length === 4 && sm.no_leaf_entry === 0 && sm.home_not_in_leaves === 0 && sm.missing_leaf_ids === 0 && sm.dangling_ids === 0 && sm.bad_rows === 0, sm);
+  ok("detail の形（数・赤・葉に無い所の id）", sm.rows === 21 && sm.match === 17 && sm.material === 6 && sm.red === false && sm.match_diff === 0 && sm.material_diff === 0 && sm.match_not_in_leaves === 0 &&
+    Array.isArray(sm.match_not_in_leaves_at) && (sm.match_not_in_leaves_at as string[]).length === 0 && sm.no_leaf_entry === 0 && sm.home_not_in_leaves === 0 && sm.missing_leaf_ids === 0 && sm.dangling_ids === 0 && sm.bad_rows === 0, sm);
 }
 
 // ── 入れ物の約束（手書きの表が戻らない・正本は実行時の import を持たない・朝の数えは正本を読む） ──

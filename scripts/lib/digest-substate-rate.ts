@@ -31,6 +31,9 @@
 //   (d) leafOnly＝状態が入ったが合わない判断のうち、駅か分かれ道がその状態の葉（strategy-table の STRATEGY_SUBSTATE_LEAF → 葉の stations・branches）に入る数
 //       （12/30 0時台の手元の数え: 14日・申込の前の合わない 21 のうち葉の駅にはある 13）。合うの置き場を足す候補の入口（足すかは数を見て決める）。
 //   自己点検 (a)〜(c)（substate-places.substatePlacesCheckOf・コードの表だけ）の数を grasp:substate の all の detail.places_check に残す（台本 grasp-hit-daily が渡す）。
+// 2026-12-30 v4（作業員W2・#2081 ③・統括役 OK）: 葉の表（strategy-table）に4つ足した（葉に無い合うの置き場 4→0）＝(d) leaf_only の葉の入る所が広がった
+//   （12/15 19:43Z〜12/29 19:44Z の14日では 22 のまま）。自己点検 (b) の数を1行の物差し grasp:substate:places_not_in_leaves（all・値は件数・n は合うの置き場の行の数）に書く
+//   （台帳 #2093 の門は quality_daily の value だけを読む＝detail の中は読めない・統括役 12/30 7時台）。行は placesCheck を渡した時だけ出す。
 import { SUBSTATES, SUBSTATE_TABLE_ONLY, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT } from "../../app/lib/apply-route-substate";
 import { substateAtMatch, SUBSTATE_ALSO_AT as ROUTE_RECORD_ALSO_AT } from "../../app/lib/route-record";
 import { SUBSTATE_MATCH_ALSO_AT as ROUTE_SUBSTATE_ALSO_AT, substateLeafPlacesOf, type SubstatePlacesCheckIn } from "../../app/lib/substate-places";
@@ -39,9 +42,11 @@ import { ROUTE_NODES, ROUTE_BRANCHES } from "../../app/lib/apply-route-map";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "./map-check";
 
-export const DIGEST_SUBSTATE_VERSION = "digest-substate@3";
+export const DIGEST_SUBSTATE_VERSION = "digest-substate@4";
 /** 申込の後（地図の外）の別の行の metric（統括役 12/29 23時台の決め ①） */
 export const DIGEST_SUBSTATE_OUT_OF_MAP_METRIC = "grasp:substate:out_of_map";
+/** v4: 葉に無い合うの置き場の数（自己点検 (b)・all・値は件数＝0 が線） */
+export const DIGEST_SUBSTATE_PLACES_METRIC = "grasp:substate:places_not_in_leaves";
 /** 朝の数えの窓（日）＝ほかの駅の物差し（route:station_misread_move 等）と同じ */
 export const DIGEST_SUBSTATE_WINDOW_DAYS = 14;
 export type WriterKind = "takeuchi" | "employee" | "none" | "unwatched";
@@ -175,7 +180,9 @@ export function substateRateLineOf(r: SubRate, windowDays = DIGEST_SUBSTATE_WIND
 export const DIGEST_SUBSTATE_SOURCE = "grasp-hit-daily";
 export type SubRateQualityRow = { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> };
 /** quality_daily の行（day・metric・scope で上書き）: grasp:substate の all（駅か分かれ道と合う率）と書き手ごと（従業員・竹内さん）と、
- *  申込の後（地図の外）の別の行 grasp:substate:out_of_map（all・値は札が付いた割合・n は判断）。alsoAtStage は台本が読んだ本番の段の字（detail に残すだけ） */
+ *  申込の後（地図の外）の別の行 grasp:substate:out_of_map（all・値は札が付いた割合・n は判断）。alsoAtStage は台本が読んだ本番の段の字（detail に残すだけ）。
+ *  v4: placesCheck（substate-places.substatePlacesSummaryOf の形）を渡した時だけ、葉に無い合うの置き場の数の行 grasp:substate:places_not_in_leaves（all・値は件数・n は合うの置き場の行）。
+ *  数が読めない（数でない）時は行を出さない（推測で 0 にしない） */
 export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS, opts: { alsoAtStage?: string | null; placesCheck?: Record<string, unknown> | null } = {}): SubRateQualityRow[] {
   const detail = (c: SubRateCell, extra: Record<string, unknown> = {}) => ({
     unit: "%", version: r.version, window_days: windowDays, with_sub: c.withSub, sub_pct: c.subPct, at_match: c.atMatch, also_at: c.alsoAt, also_counted: c.alsoCounted, leaf_only: c.leafOnly, unknown_sub: c.unknownSub,
@@ -196,5 +203,13 @@ export function substateRateQualityRows(r: SubRate, day: string, windowDays = DI
     day, metric: DIGEST_SUBSTATE_OUT_OF_MAP_METRIC, scope: "all", value: o.subPct, n: o.n, source: DIGEST_SUBSTATE_SOURCE,
     detail: { unit: "%", version: r.version, window_days: windowDays, with_sub: o.withSub, at_match: o.atMatch, unknown_sub: o.unknownSub, by_node: o.byNode, note: "申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断＝竹内さんの決め「申込以降は対象外」で grasp:substate の分母から外した数（値は札が付いた割合）" },
   });
+  const pc = opts.placesCheck;
+  const notIn = pc ? pc.match_not_in_leaves : undefined, matchRows = pc ? pc.match : undefined;
+  if (typeof notIn === "number" && Number.isFinite(notIn) && typeof matchRows === "number" && Number.isFinite(matchRows)) {
+    out.push({
+      day, metric: DIGEST_SUBSTATE_PLACES_METRIC, scope: "all", value: notIn, n: matchRows, source: DIGEST_SUBSTATE_SOURCE,
+      detail: { unit: "件", version: r.version, at: Array.isArray(pc!.match_not_in_leaves_at) ? pc!.match_not_in_leaves_at : [], red: pc!.red === true, note: "判断書の合うの置き場（substate-places の match の列）のうち、その状態の葉（strategy-table の STRATEGY_SUBSTATE_LEAF の葉の駅と分かれ道）に入らない数＝0 が線（#2081 ③・コードの表だけ）" },
+    });
+  }
   return out;
 }

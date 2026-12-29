@@ -267,7 +267,8 @@ export const STRATEGY_LEAVES: readonly StrategyLeaf[] = [
     say: "弊社からもお申込み可能でございます！！弊社でもご内覧ご案内可能ですので、お気軽にお申し付けくださいませ",
     next: ["va_slots", "join_apply"], switchOn: [S_FAR], waitOn: [W_FAMILY], kb: [] },
   { id: "va_slots", strategy: "view_apply", kind: "step", label: "内覧日調整（候補日・退去予定・日時の指定・日程変更はピッカーで）",
-    stations: ["viewing_arrange", "interested", "apply_prep"], signals: ["*"], mode: "show", push: "進める",
+    // 2026-12-30 作業員W2（#2081 ③・統括役 OK）: 決まった内覧の時間の変更は AIX【内覧日調整】で送る・返信だけで済ませない（決め f9df2089）＝内覧予定の駅にも入る（合うの置き場 viewing_dates@viewing_scheduled）
+    stations: ["viewing_arrange", "interested", "apply_prep", "viewing_scheduled"], signals: ["*"], mode: "show", push: "進める",
     why: "内覧の希望が来たら、スタッフの空いている日時を AIX で出す（スタッフだけが知る情報・地図の内覧調整）。退去予定の部屋は先に内覧開始日を確かめる",
     moves: [A("viewing_invite", "内覧日調整")],
     pick: { viewing_invite: [P("通常", "今見られる部屋の候補日"), P("退去予定物件", "退去予定の部屋（内覧開始日）"), P("内覧日指定あり", "お客様が日時を指定した"), P("日程変更", "日程を変える")] },
@@ -568,9 +569,14 @@ export const STRATEGY_CONTAINERS: readonly StrategyContainer[] = [
 
 /** 駅の中の状態（apply-route-substate の SUBSTATES）→ 葉（畳む先・lead は竹内さんの記録の誘導先の数） */
 export const STRATEGY_SUBSTATE_LEAF: Readonly<Record<string, readonly string[]>> = {
-  hearing_many_conditions: ["pc_promise"], brought_vacancy: ["cr_promise"], proposing_considering: ["kr_wait", "va_invite"],
+  // 2026-12-30 作業員W2（#2081 ③・統括役 OK・書面の4点）: 判断書の合うの置き場（app/lib/substate-places.ts の match の列）がその状態の葉に入るように3つ足した
+  //   （va_slots の駅に viewing_scheduled と合わせて 葉に無い置き場 4→0・12/15〜12/29 の14日の 入る 98・合う 65・leaf_only 22 は同じ・この表は本番では読まれない＝点検と朝の数えだけ）:
+  //   brought_vacancy に cr_result（前＝確認の約束・後＝確認の結果＝ピックアップの駅にも入る・pickup_brought と同じ組・分かれ道 持ち込みの次と同じ）
+  //   cost_over_budget に ec_cost（提案中の駅の予算超え 5番のうち 4番は前に見積書を送っていた＝見積の後の総額・決め 10eb9a98「なぜ安い・高い」だけ→説明のボタン）
+  //   cost_installment に aw_answer（決め 380bc8eb「聞かれた時だけクレジットカードの分割も可（3.24%）と答える・自分から言わない」＝答えるだけの番）
+  hearing_many_conditions: ["pc_promise"], brought_vacancy: ["cr_promise", "cr_result"], proposing_considering: ["kr_wait", "va_invite"],
   proposing_detail_question: ["aw_answer"], proposing_mismatch: ["rh_change"], proposing_liked_one: ["va_invite", "ec_invite"],
-  cost_over_budget: ["ec_answer"], cost_too_cheap: ["ec_cost"], cost_installment: ["ec_answer"], cost_initial_question: ["ec_sheet", "ec_promise"], // #1941 2d: 竹内さんの一手 見積書の AIX 12・作る約束 12（表の札だけの状態）
+  cost_over_budget: ["ec_answer", "ec_cost"], cost_too_cheap: ["ec_cost"], cost_installment: ["ec_answer", "aw_answer"], cost_initial_question: ["ec_sheet", "ec_promise"], // #1941 2d: 竹内さんの一手 見積書の AIX 12・作る約束 12（表の札だけの状態）
   viewing_dates: ["va_slots"], viewing_cannot: ["hf_invite"], viewing_no_view_doubt: ["hf_invite"],
   apply_screening_worry: ["cr_screening"], apply_timing: ["join_apply"], apply_intent: ["join_apply"],
   // #1966 ⓪-1（12/28 作業員W2）: 物件ピックアップ・内覧予定の場面から作った状態（表の札だけ）。畳み先は竹内さんの狙いの多い順で、その駅（持ち込みは分かれ道 持ち込み）に入る葉
