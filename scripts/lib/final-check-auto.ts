@@ -80,11 +80,26 @@ export function planFinalChecks(o: {
   return { plans, skips };
 }
 
-/** 積む引数（人と同じ exam-conductor --add・積む前の関所をそのまま通る）。夜だけ・JST 22時から・1回・stage brain・上限 $0.6 */
-export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number }): string[] {
+/**
+ * 2026-12-29 統括役（#2059 (b) の続き・竹内さんの決め d2c52b34「試験のopenai１日１０ドルまで」）: 最後の確かめのブレインの送り先。
+ *   見つけた抜け: 最後の確かめは本番の段 BRAIN_PROVIDER_OPENAI で OpenAI に回るのに、積む時の関所（exam-cost-gate.isOpenaiNightJob）は
+ *   依頼の env の EXAM_BRAIN_PROVIDER／EXAM_WRITER_PROVIDER だけで OpenAI の依頼を見分ける＝印の無い fin-* は試験の OpenAI の晩の上限 $10 に数えられない。
+ *   12/29 の晩は予定がもう $9.45（nmk1890 の対＋night-oa＋frs-oa）で、2本（各 $0.6）が通ると $10 を越え得た。
+ *   決め: 本番のブレインが OpenAI（exam-openai-spare.planFinalClaudeBrain の prodOpenai＝最後の確かめの入口と同じ読み）なら依頼に EXAM_BRAIN_PROVIDER=openai を付ける
+ *   （関所が OpenAI の晩の合計に入れて数え、越える時は断る・入口の印 mark と同じ印＝走る道は今と同じ）。Claude なら付けない（Claude と DeepSeek の晩の上限で数える）。
+ *   送り先が読めない時は積まない（d2c52b34 の上限に数えられないまま OpenAI に回り得る＝決まりを守れない）
+ */
+export type FinalCheckBrainRoute = "openai" | "claude" | "unknown";
+export function finalCheckBrainRouteOf(prodOpenai: boolean | null | undefined): FinalCheckBrainRoute {
+  return prodOpenai === true ? "openai" : prodOpenai === false ? "claude" : "unknown";
+}
+
+/** 積む引数（人と同じ exam-conductor --add・積む前の関所をそのまま通る）。夜だけ・JST 22時から・1回・stage brain・上限 $0.6・本番のブレインが OpenAI なら OpenAI の印 */
+export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number; brain: Exclude<FinalCheckBrainRoute, "unknown"> }): string[] {
+  const env = [`${p.switch}=on`, "LLM_TEST_FINAL_CLAUDE=1", ...(o.brain === "openai" ? ["EXAM_BRAIN_PROVIDER=openai"] : [])].join(",");
   return ["scripts/exam-conductor.ts", "--add", `--label=${p.label}`, "--owner=統括役（自動・#2059）", `--switch=${p.switch}`, `--cwd=${o.cwd}`,
     `--only=${p.only.join(",")}`, "--stage=brain", "--repeat=1", "--night", `--cap-usd=${o.capUsd ?? FINAL_CHECK_LIMITS.capUsd}`,
-    `--not-before=${o.notBeforeIso}`, `--env=${p.switch}=on,LLM_TEST_FINAL_CLAUDE=1`, "--notify=main"];
+    `--not-before=${o.notBeforeIso}`, `--env=${env}`, "--notify=main"];
 }
 
 /** その日の JST 22:00 の時刻（UTC の ISO）。朝の回（JST 0〜22時）から見た今晩 */

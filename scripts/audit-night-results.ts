@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } 
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
-import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, FINAL_CHECK_LIMITS } from "./lib/final-check-auto";
+import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, type NightGroup, type ProbRow } from "./lib/night-results";
@@ -224,13 +224,28 @@ const readRows = (p: string): ProbRow[] => {
     const finQueued: string[] = [], finRefused: string[] = [];
     if (finMode !== "off") {
       try {
-        const fin = planFinalChecks({ decisions, groups: [...groups, ...effectGroups], jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day });
+        const fin0 = planFinalChecks({ decisions, groups: [...groups, ...effectGroups], jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day });
+        // 本番のブレインの送り先（最後の確かめの入口 llm-test-harness と同じ読み・積む案がある時だけ DB を読む）。OpenAI なら依頼に OpenAI の印＝積む時の関所が
+        //   試験の OpenAI の晩の上限（$10・竹内さんの決め d2c52b34）に入れて数える。読めない時は積まない（理由は final-check-auto.finalCheckBrainRouteOf）
+        let brain: FinalCheckBrainRoute = "unknown", brainLine = "積む案なし（読まない）";
+        if (fin0.plans.length) {
+          try {
+            const [rd, osp] = await Promise.all([import("./lib/exam-openai-spare-read"), import("./lib/exam-openai-spare")]);
+            const bp = osp.planFinalClaudeBrain({ mode: "shadow", ...(await rd.loadFinalBrainFacts(sb as never, process.env, Date.now(), { warm: false })) });
+            brain = finalCheckBrainRouteOf(bp.prodOpenai); brainLine = bp.line;
+          } catch (e) { brainLine = `読めない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`; }
+        }
+        const fin: { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] } = brain === "unknown" && fin0.plans.length
+          ? { plans: [], skips: [...fin0.skips, ...fin0.plans.map((p) => ({ switch: p.switch, why: `本番のブレインの送り先が読めない＝試験の OpenAI の晩の上限（d2c52b34）に数えられない（${p.label}・${brainLine.slice(0, 80)}）` }))] }
+          : fin0;
         if (fin.plans.length || fin.skips.length) console.log(`\n### 最後の確かめを積む（#2059・no_claude のスイッチ・${finMode === "on" ? "積む" : "案だけ"}）`);
+        if (fin0.plans.length) console.log(`  本番のブレインの送り先: ${brain === "openai" ? "OpenAI＝依頼に EXAM_BRAIN_PROVIDER=openai（関所が試験の OpenAI の晩の上限 $10 に入れて数える）" : brain === "claude" ? "Claude＝印なし（Claude と DeepSeek の晩の上限で数える）" : "読めない＝積まない"}｜${brainLine.slice(0, 160)}`);
         for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
         const nb = tonightJst22Iso(Date.now());
         const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
         for (const p of fin.plans) {
-          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb });
+          if (brain === "unknown") break; // 上で積む案を外している（型のための守り）
+          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb, brain });
           if (finMode === "shadow") { console.log(`  ◇ ${p.switch}: 積む案 ${p.label}（${p.why}）`); continue; }
           // 1本 90秒まで（晩の初めの回の枠は 5分・ふだんの読みは 11〜17秒＝2本積んでも枠に収まる）
           const ra = spawnSync("npx", ["tsx", "--env-file=.env.local", ...argv.map(qa)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 90_000 });
@@ -239,7 +254,7 @@ const readRows = (p: string): ProbRow[] => {
         }
         // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数（流れの点検と朝の1枚が同じ行を読める）
         const { error: fe } = await sb.from("quality_daily").upsert({ day, metric: "auto_final_check_queue", scope: "all", value: finQueued.length, n: fin.plans.length + fin.skips.length,
-          detail: { mode: finMode, queued: finQueued, refused: finRefused, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059）" }, { onConflict: "day,metric,scope" });
+          detail: { mode: finMode, brain, queued: finQueued, refused: finRefused, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059）" }, { onConflict: "day,metric,scope" });
         if (fe) console.log(`  最後の確かめの1行を書けない（${fe.message}）`);
       } catch (e) { console.log(`  最後の確かめを積めない（#2059: ${e instanceof Error ? e.message : String(e)}）`); }
     }

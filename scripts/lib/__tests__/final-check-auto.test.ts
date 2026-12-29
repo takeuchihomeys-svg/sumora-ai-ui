@@ -3,9 +3,11 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { planFinalChecks, finalCheckAddArgv, finalCheckLabelOf, finalCheckQueueMode, tonightJst22Iso, readFinalCheckJobs, doneFileRecent, FINAL_CHECK_LIMITS,
+import { planFinalChecks, finalCheckAddArgv, finalCheckLabelOf, finalCheckQueueMode, tonightJst22Iso, readFinalCheckJobs, doneFileRecent, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS,
   type FinalCheckDecisionLite, type FinalCheckGroupLite, type FinalCheckJobLite } from "../final-check-auto";
 import { autoOnCandidates, type NightGroup } from "../night-results";
+import { isOpenaiNightJob } from "../exam-cost-gate";
+import { planFinalClaudeBrain } from "../exam-openai-spare";
 
 let passed = 0, failed = 0;
 const t = (name: string, c: boolean, d?: unknown) => { if (c) passed++; else { failed++; console.log("  NG  " + name + (d !== undefined ? "  " + JSON.stringify(d) : "")); } };
@@ -63,15 +65,43 @@ const job = (label: string, env: Record<string, string>, state: FinalCheckJobLit
 // 6) 積む引数: 人の最後の確かめ（w1-routenext-claude2）と同じ形＝スイッチの名が env に on・最後の確かめの印・夜だけ・1回・brain・上限
 {
   const p = planFinalChecks({ decisions: [dec("MINDSET_GAP_NEAR_ONLY", "no_claude", ["q553"])], groups: [], jobs: [], nowMs: now, dayJst: day }).plans[0];
-  const a = finalCheckAddArgv(p, { cwd: "C:/x/exam-night", notBeforeIso: tonightJst22Iso(now) });
+  const a = finalCheckAddArgv(p, { cwd: "C:/x/exam-night", notBeforeIso: tonightJst22Iso(now), brain: "claude" });
   const has = (s: string) => a.includes(s);
   t("--add で積む（積む前の関所を通る）", a[0] === "scripts/exam-conductor.ts" && has("--add"));
-  t("env にスイッチ on と最後の確かめの印", has("--env=MINDSET_GAP_NEAR_ONLY=on,LLM_TEST_FINAL_CLAUDE=1"), a);
+  t("env にスイッチ on と最後の確かめの印（Claude の時は OpenAI の印なし）", has("--env=MINDSET_GAP_NEAR_ONLY=on,LLM_TEST_FINAL_CLAUDE=1"), a);
   t("--switch がある（off 同士の比べを防ぐ関所が読む）", has("--switch=MINDSET_GAP_NEAR_ONLY"));
   t("夜だけ・1回・brain・上限", has("--night") && has("--repeat=1") && has("--stage=brain") && has(`--cap-usd=${FINAL_CHECK_LIMITS.capUsd}`), a);
   t("名は fin-<小文字>-<MMDD>", p.label === "fin-mindset-gap-near-only-1230", p.label);
   t("今晩 JST 22時", tonightJst22Iso(now) === "2026-12-30T13:00:00.000Z", tonightJst22Iso(now));
   t("名は24字で切って末の - を落とす", finalCheckLabelOf("BRAIN_AIX_FOLLOWS_PROMISE_ONLY", day) === "fin-brain-aix-follows-promis-1230" && finalCheckLabelOf("A__B___", day) === "fin-a-b-1230", finalCheckLabelOf("BRAIN_AIX_FOLLOWS_PROMISE_ONLY", day));
+}
+// 6b) 本番のブレインが OpenAI の時は OpenAI の印＝積む時の関所（exam-cost-gate.isOpenaiNightJob）が試験の OpenAI の晩の上限（d2c52b34）に入れて数える。
+//     依頼の env の読みは exam-conductor.ts の --add と同じ（","で切り、最初の "=" で名と値に分ける）
+{
+  const p = planFinalChecks({ decisions: [dec("MINDSET_GAP_NEAR_ONLY", "no_claude", ["q553"])], groups: [], jobs: [], nowMs: now, dayJst: day }).plans[0];
+  const envOfArgv = (argv: string[]): Record<string, string> => {
+    const raw = (argv.find((x) => x.startsWith("--env=")) ?? "--env=").slice("--env=".length);
+    return Object.fromEntries(raw.split(",").filter(Boolean).map((kv) => { const i = kv.indexOf("="); return [kv.slice(0, i), kv.slice(i + 1)]; }));
+  };
+  const lite = (env: Record<string, string>) => ({ label: p.label, createdAt: new Date(now).toISOString(), env, runner: "brain-exam", capUsd: FINAL_CHECK_LIMITS.capUsd } as unknown as Parameters<typeof isOpenaiNightJob>[0]);
+  const ao = finalCheckAddArgv(p, { cwd: "C:/x/exam-night", notBeforeIso: tonightJst22Iso(now), brain: "openai" });
+  const ac = finalCheckAddArgv(p, { cwd: "C:/x/exam-night", notBeforeIso: tonightJst22Iso(now), brain: "claude" });
+  const eo = envOfArgv(ao), ec = envOfArgv(ac);
+  t("OpenAI: 印 EXAM_BRAIN_PROVIDER=openai が付く", eo.EXAM_BRAIN_PROVIDER === "openai", eo);
+  t("OpenAI: スイッチ on と最後の確かめの印は残る", eo.MINDSET_GAP_NEAR_ONLY === "on" && eo.LLM_TEST_FINAL_CLAUDE === "1", eo);
+  t("OpenAI: 関所が OpenAI の依頼と見る（晩の $10 に数える）", isOpenaiNightJob(lite(eo)) === true);
+  t("Claude: 印は付かない", !("EXAM_BRAIN_PROVIDER" in ec), ec);
+  t("Claude: 関所は OpenAI の依頼と見ない（Claude と DeepSeek の晩の上限で数える）", isOpenaiNightJob(lite(ec)) === false);
+  t("自己点検: 印が無いと関所は OpenAI と見ない（直す前の抜けの形）", isOpenaiNightJob(lite({ MINDSET_GAP_NEAR_ONLY: "on", LLM_TEST_FINAL_CLAUDE: "1" })) === false);
+  // 送り先の読み（本物の planFinalClaudeBrain＝最後の確かめの入口と同じ決め）→ 依頼の印
+  const facts = (manualStage: string, autoStage: string, claudeSpendUsd: number | null) => ({ mode: "shadow" as const, manualStage, autoStage, claudeSpendUsd, lineUsd: 150, spendFrom: null });
+  t("手の段 all → openai", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("all", "off", null)).prodOpenai) === "openai");
+  t("手の段 yuma（試験は YUMA の道）→ openai", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("yuma", "off", null)).prodOpenai) === "openai");
+  t("両方 off → claude", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("off", "off", null)).prodOpenai) === "claude");
+  t("自動の段で使用額が読めない → unknown（積まない）", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("off", "all", null)).prodOpenai) === "unknown");
+  t("自動の段で線を越えた → openai", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("off", "all", 200)).prodOpenai) === "openai");
+  t("自動の段で線の手前 → claude", finalCheckBrainRouteOf(planFinalClaudeBrain(facts("off", "all", 10)).prodOpenai) === "claude");
+  t("undefined も unknown", finalCheckBrainRouteOf(undefined) === "unknown");
 }
 // 7) 止める口
 t("既定は on", finalCheckQueueMode({}) === "on");
