@@ -9,6 +9,9 @@
 //   書く: --write       … quality_daily の1日1行（metric route:map_tree_routes・scope all・value＝k=3 の1手先の入る割合・n＝道のある番・detail＝k ごとの数）。
 //                        JST 22〜8時の外は書かない（昼の書き込みをしない決まり）
 //         --json=<path> … 数の json だけをその場所へ（会話 id も本文も入らない・DB には書かない）
+// #1963 A3（2026-12-28 作業員W2・統括役 12/28 18時台「本線（お客様の発言への一手）の率には混ぜず…鍵が無い行の数は1字も変わらないこと（試験で止める）」）:
+//   木と同じく番の型（actual.turn）も読み、物差しには本線の行だけを渡す（map-tree-build の mapTreeTableSplitOf・正本 scripts/lib/turn-row-kind）。
+//   追客・ほかの後の行（A3）は数だけ出力と1行の src に付ける（A3 の行が無い晩は今と1字も同じ）
 // 実行: npx tsx --env-file=.env.local scripts/map-tree-routes-cover.ts [--rows=<jsonl>] [--write] [--json=<path>] [--k-max=5] [--thin-convs=3] [--quiet]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -16,7 +19,8 @@ import { createClient } from "@supabase/supabase-js";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { buildMapTree } from "./lib/map-tree";
 import { MAP_TREE_ROUTES_METRIC, mapTreeRoutesCoverLinesOf, mapTreeRoutesCoverOfRows, mapTreeRoutesCoverQualityRow, type MapTreeFit2Ref } from "./lib/map-tree-routes-cover";
-import { MAP_TREE_TABLE_COLS, mapTreeRowsOf, mapVersionOf, type MapTreeTableRow } from "./map-tree-build";
+import { MAP_TREE_READ_COLS, mapTreeRowsOf, mapTreeTableSplitOf, mapVersionOf, type MapTreeTableRow } from "./map-tree-build";
+import { a3NoteOf, a3TotalOf } from "./lib/turn-row-kind";
 import { MAP_TREE_THIN_CONVS, MAP_TREE_THIN_N } from "../app/lib/map-tree-key";
 import { MAP_TREE_ROUTES_K_MAX } from "../app/lib/map-tree-routes";
 import { MAIN_ROUTE, ROUTE_NODES } from "../app/lib/apply-route-map";
@@ -33,14 +37,17 @@ async function main(): Promise<void> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   const sb = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
   const rowsPath = arg("rows");
-  let table: MapTreeTableRow[];
-  if (rowsPath) table = readJsonl<MapTreeTableRow>(rowsPath);
+  type ReadRow = MapTreeTableRow & { turn?: string | null };
+  let read: ReadRow[];
+  if (rowsPath) read = readJsonl<ReadRow>(rowsPath);
   else {
     if (!sb) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）・昼は --rows=<jsonl> の写しで");
     if (!nightWriteOk(nowMs)) throw new Error("昼（JST 9〜22時）は表を全部読まない: --rows=<jsonl> の写しを渡す");
-    const sel: string = MAP_TREE_TABLE_COLS.join(", ");
-    table = await fetchAllRows<MapTreeTableRow>((a, z) => sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<MapTreeTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+    const sel: string = MAP_TREE_READ_COLS.join(", ");
+    read = await fetchAllRows<ReadRow>((a, z) => sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<ReadRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
   }
+  // #1963 A3: 物差しは本線の行だけ（木と同じ分け・A3 の数は出力と src に付けるだけ）
+  const { table, a3 } = mapTreeTableSplitOf(read);
   const thinConvs0 = Number(arg("thin-convs", String(MAP_TREE_THIN_CONVS)));
   const thinConvs = Number.isFinite(thinConvs0) && thinConvs0 >= 1 ? thinConvs0 : MAP_TREE_THIN_CONVS;
   const kMax0 = Number(arg("k-max", String(MAP_TREE_ROUTES_K_MAX)));
@@ -53,11 +60,11 @@ async function main(): Promise<void> {
   const fit2: MapTreeFit2Ref = { naive: n2.naive.pct, treeDirect: n2.treeDirect.pct, treeChain: n2.treeChain.pct, n: n2.naive.n };
   if (!has("quiet")) {
     for (const l of mapTreeRoutesCoverLinesOf(c, fit2)) console.log(l);
-    console.log(`- 読んだ行 ${table.length}（${rowsPath ? "写し" : "DB"}）・数えにかかった時間 ${ms}ms`);
+    console.log(`- 読んだ行 ${table.length}（${rowsPath ? "写し" : "DB"}）・数えにかかった時間 ${ms}ms${a3NoteOf(a3)}`);
   }
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
   const builtAt = new Date(nowMs).toISOString();
-  const row = mapTreeRoutesCoverQualityRow(c, day, builtAt, { src: { rows: rowsPath ? "file" : "db", writer: "takeuchi", table: table.length, thinN: MAP_TREE_THIN_N, thinConvs }, fit2 });
+  const row = mapTreeRoutesCoverQualityRow(c, day, builtAt, { src: { rows: rowsPath ? "file" : "db", writer: "takeuchi", table: table.length, thinN: MAP_TREE_THIN_N, thinConvs, ...(a3TotalOf(a3) ? { a3 } : {}) }, fit2 });
   const out = arg("json");
   if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(row.detail)); console.log(`書いた: ${out}`); }
   if (has("write")) {

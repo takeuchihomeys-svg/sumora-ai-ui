@@ -17,6 +17,10 @@
 //                    quality_daily route:map_tree_branch_hit に1日1行（書き手は writeMapTree の1か所）
 //     --snapshot   … 2026-12-28 #2004 ④: 試験の写し app/lib/map-tree-snapshot.ts（問題集 scripts/brain-exam/problems.json の会話を除いて組んだ木・
 //                    読む側が使う物だけ・DB には書かない＝昼も --rows の写しで作れる・station-expect-build --snapshot と同じ考え）
+// #1963 A3（2026-12-28 作業員W2・統括役 12/28 18時台「本線（お客様の発言への一手）の率には混ぜず、turn=followup／after_other の別の欄で並べてください。
+//   鍵が無い行の数は1字も変わらないこと（試験で止める）」・19時台「この頭から W1 の4本…を分けてください」）:
+//   表の行は番の型（actual.turn・正本 scripts/lib/turn-row-kind）も読み、木・1行・表 map_tree_nodes・逆算の道の物差しには本線の行だけを渡す（mapTreeTableSplitOf）。
+//   追客・ほかの後の行（A3）は数だけ出力と木の json の src に付ける（A3 の行が無い晩は今と1字も同じ）。木の列 MAP_TREE_TABLE_COLS は変えない（読む列は MAP_TREE_READ_COLS）
 // 実行: npx tsx --env-file=.env.local scripts/map-tree-build.ts [--rows=<jsonl>] [--dir=<full-record>] [--write] [--out=<path>] [--snapshot] [--problems=<problems.json>] [--thin-convs=3] [--quiet]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,6 +42,7 @@ import { nightWriteOk } from "./station-expect-build";
 import { MAP_TREE_HIT_WATCH_COLS, mapTreeHitLinesOf, mapTreeHitOf, mapTreeHitQualityRow, mapTreeHitTurnsOf, type MapTreeHit } from "./lib/map-tree-hit";
 import type { WatchTurn } from "./lib/reply-match-daily";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
+import { TURN_ROW_SELECT, a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, withoutTurn, type A3Counts } from "./lib/turn-row-kind";
 
 /** 表の要る列（本文・situation・situation_v2・埋め込みは読まない） */
 export const MAP_TREE_TABLE_COLS = [
@@ -53,6 +58,16 @@ export type MapTreeTableRow = {
   direction: string | null; later: Array<{ n?: string | null } | null> | null;
 };
 type FullTurn = OutcomeTurn & { scope?: string | null };
+/**
+ * DB から読む列（#1963 A3）: 木の列に番の型（actual.turn）を足す。木の列 MAP_TREE_TABLE_COLS は変えない
+ *   （返信＋AIX の当たりの BOTH_HIT_TABLE_COLS は木の列の後ろに型の列を自分で足す＝木の列に足すと2回になる）
+ */
+export const MAP_TREE_READ_COLS = [...MAP_TREE_TABLE_COLS, TURN_ROW_SELECT] as const;
+/** 読んだ行（番の型つき）→ 木に入れる本線の行（鍵の欄を外す・並びは元のまま）と A3 の数（純関数・木と逆算の道の物差しが呼ぶ） */
+export function mapTreeTableSplitOf(read: ReadonlyArray<MapTreeTableRow & { turn?: unknown }>): { table: MapTreeTableRow[]; a3: A3Counts } {
+  const split = splitTurnRows(read, (r) => r.turn);
+  return { table: split.main.map((r) => withoutTurn(r)), a3: a3CountsOf(split) };
+}
 
 /** 表の行 → 木の行（純関数）。一手は結んだ全部の記録の番から・本人と確かめた一手だけ actOwn。結びの数も返す */
 export function mapTreeRowsOf(rows: readonly MapTreeTableRow[], turns: readonly FullTurn[]): { rows: MapTreeRow[]; link: { rows: number; linked: number; send: number; fallback: number; unmatched: Record<string, number> } } {
@@ -167,14 +182,17 @@ async function main(): Promise<void> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   const sb = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
   const rowsPath = arg("rows");
-  let table: MapTreeTableRow[];
-  if (rowsPath) table = readJsonl<MapTreeTableRow>(rowsPath);
+  type ReadRow = MapTreeTableRow & { turn?: string | null };
+  let read: ReadRow[];
+  if (rowsPath) read = readJsonl<ReadRow>(rowsPath);
   else {
     if (!sb) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）・昼は --rows=<jsonl> の写しで");
     if (!nightWriteOk(nowMs)) throw new Error("昼（JST 9〜22時）は表を全部読まない: --rows=<jsonl> の写しを渡す");
-    const sel: string = MAP_TREE_TABLE_COLS.join(", ");
-    table = await fetchAllRows<MapTreeTableRow>((a, z) => sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<MapTreeTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
+    const sel: string = MAP_TREE_READ_COLS.join(", ");
+    read = await fetchAllRows<ReadRow>((a, z) => sb.from("conductor_turn_vectors").select(sel).eq("writer", "takeuchi").order("source_key").range(a, z).overrideTypes<ReadRow[], { merge: false }>(), { label: "conductor_turn_vectors" });
   }
+  // #1963 A3: 木は本線の行だけで組む（A3 の行が入っても木・1行・表は今と1字も同じ・A3 の数は出力と json の src に付けるだけ）
+  const { table, a3 } = mapTreeTableSplitOf(read);
   const thinConvs = Number(arg("thin-convs", String(MAP_TREE_THIN_CONVS)));
   const { rows, link } = mapTreeRowsOf(table, turns);
   const opts = {
@@ -200,12 +218,13 @@ async function main(): Promise<void> {
     } catch (e) { console.log(`枝ごとの当たり: 見張りを読めない（${e instanceof Error ? e.message : String(e)}）・数えない`); }
   }
   const builtAt = new Date(nowMs).toISOString();
-  const src = { rows: rowsPath ? "file" : "db", writer: "takeuchi", record_at: summary.at ?? null, turns: turns.length, link };
+  const src = { rows: rowsPath ? "file" : "db", writer: "takeuchi", record_at: summary.at ?? null, turns: turns.length, link, ...(a3TotalOf(a3) ? { a3 } : {}) };
   if (!has("quiet")) {
     for (const l of mapTreeLinesOf(b)) console.log(l);
     const u = link.unmatched;
     if (hit) for (const l of mapTreeHitLinesOf(hit, b.names)) console.log(l);
     console.log(`- 記録の番に結んだ行 ${link.linked}/${link.rows}（送信の時刻 ${link.send}・送信の時刻なし ${link.fallback}）・結べない ${link.rows - link.linked}（${Object.entries(u).map(([k, v]) => `${k} ${v}`).join("・")}）`);
+    if (a3TotalOf(a3)) console.log(`- 木に入れない行${a3NoteOf(a3)}`);
   }
   const json = mapTreeJsonOf(b, builtAt, src);
   const out = arg("out");

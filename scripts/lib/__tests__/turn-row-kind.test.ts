@@ -7,7 +7,7 @@
 //   鍵が無い行の数は1字も変わらない（毎朝の点検・読み違いの全部の記録・名簿の行と毎朝の1行: A3 の行を混ぜて分けても本線だけの数と同じ・分けないと変わる＝試験が効く）／
 //   A3 の数え（型ごと・記録の番との結び・型の食い違い・記録の対象の番）／状況の空の字は状況なしと同じ文（本番の解剖の下読み）／
 //   本番の道（app/）は正本を読まない・本番で表を引く所は match_conductor_focus の2か所だけ・関数は embedding_v2 と focus が空でない行だけ・
-//   v2 の作り直しの的は situation_v2 が NULL の行だけ／表を直に読む台本は全部「分けた」「外してよい訳がある」「W1 の束の後（保留）」のどれか（新しい読み手は名簿に足すまで落ちる）
+//   v2 の作り直しの的は situation_v2 が NULL の行だけ／表を直に読む台本は全部「分けた」「外してよい訳がある」のどれか（新しい読み手は名簿に足すまで落ちる・12/28 19時台に W1 の4本も分けた）
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,6 +19,11 @@ import { SURE_WRITER_SOURCES, a3CheckOf, a3QualityRow, backdataCheckOf, backdata
 import { BACKDATA_VERSION } from "../turn-backdata";
 import { misreadRowsOfTurns, type TurnVectorRow } from "../../../app/lib/route-station-misread";
 import { buildPressWhys, buildRegistryRows, registryQualityRow, type OwnerTurn as RegOwnerTurn } from "../aix-registry";
+import { ROUTE_ALL_TURN_COLS, routeAllTurnsOf } from "../route-misread-all";
+import { MAP_TREE_READ_COLS, MAP_TREE_TABLE_COLS, mapTreeRowsOf, mapTreeTableSplitOf, type MapTreeTableRow } from "../../map-tree-build";
+import { BOTH_HIT_TABLE_COLS } from "../../map-tree-both-hit";
+import { buildMapTree } from "../map-tree";
+import { A3_READER_APP_KNOWN, A3_READER_EXEMPT } from "../turn-a3-rows";
 import { anatomyPrompt } from "../../../app/lib/takeuchi-anatomy";
 import { rolesPrompt } from "../../../app/lib/takeuchi-anatomy-roles";
 
@@ -192,7 +197,7 @@ t("A3 の数え: 型ごとの行・記録の番との結び（A3 の行だけで
   assert.equal(a3QualityRow(a3CheckOf(mainRows(), recTurns()), "2026-12-28", null), null, "A3 の行が無い日は書かない（今と1字も同じ）");
 });
 
-t("読み違いの全部の記録（分け方の試験・台本 route-misread-all の分けは2回目の push の後）: A3 の番を混ぜて読んで分けても turns と読み違いの行は本線だけと同じ・A3 は数だけ・分けないと変わる", () => {
+t("読み違いの全部の記録（台本 route-misread-all の分け routeAllTurnsOf）: A3 の番を混ぜて読んで分けても turns と読み違いの行は本線だけと同じ・A3 は数だけ・分けないと変わる", () => {
   const tv = (conv: string, h: number, o: Partial<TurnVectorRow> = {}): TurnVectorRow => ({ conversation_id: conv, turn_at: iso(T0 + h * H), route_node: "proposing", route_branch: null, act_kind: "reply", aix_type: null, ...o });
   const main = [tv(convA, 1), tv(convA, 5, { act_kind: "aix", aix_type: "estimate_sheet" }), tv(convB, 9, { route_branch: "condition_change" })];
   const readRows = [{ ...main[0], turn: null }, { ...tv(convB, 2, { act_kind: "aix", aix_type: "viewing_schedule" }), turn: "followup" }, { ...main[1], turn: null }, { ...tv(convA, 7), turn: "after_other" }, { ...main[2], turn: null }];
@@ -202,9 +207,13 @@ t("読み違いの全部の記録（分け方の試験・台本 route-misread-al
   assert.deepEqual(r.a3, { followup: 1, after_other: 1, unknown: 0 });
   same(misreadRowsOfTurns(r.turns, [], []), misreadRowsOfTurns(main, [], []), "読み違いの行は1字も同じ");
   differs(misreadRowsOfTurns(readRows.map(withoutTurn), [], []), misreadRowsOfTurns(main, [], []), "分けずに混ぜると行が増える");
+  // 台本の分け（routeAllTurnsOf）は正本の分けと同じ・読む列は今の6列の後ろに型の列だけ
+  same(routeAllTurnsOf(readRows), r, "台本の分けは正本の分けと1字も同じ");
+  same(routeAllTurnsOf(main.map((x) => ({ ...x, turn: null }))), { turns: main, a3: { followup: 0, after_other: 0, unknown: 0 } }, "A3 の番が無い晩は今の turns と同じ");
+  assert.deepEqual(ROUTE_ALL_TURN_COLS, ["conversation_id", "turn_at", "route_node", "route_branch", "act_kind", "aix_type", TURN_ROW_SELECT]);
 });
 
-t("名簿（分け方の試験・台本 aix-registry-build の分けは2回目の push の後）: A3 の番を混ぜて読んで分けても、名簿の行・なぜ・毎朝の1行は本線だけと同じ・分けないと変わる・A3 は鍵ごとの別の欄", () => {
+t("名簿（台本 aix-registry-build の分け）: A3 の番を混ぜて読んで分けても、名簿の行・なぜ・毎朝の1行は本線だけと同じ・分けないと変わる・A3 は鍵ごとの別の欄", () => {
   type V = Omit<RegOwnerTurn, "key" | "sent_at"> & { k: string | null; aix_type: string | null; turn?: string | null };
   const v = (id: string, conv: string, h: number, aix: string, o: Partial<V> = {}): V => ({
     source_key: `msg:${id}`, conversation_id: conv, turn_at: iso(T0 + h * H), k: null, aix_type: aix, route_node: "proposing", route_branch: null, route_substate: null,
@@ -233,6 +242,25 @@ t("名簿（分け方の試験・台本 aix-registry-build の分けは2回目�
   assert.equal(c.unknown, 1);
 });
 
+t("地図の木と逆算の道（台本 map-tree-build・map-tree-routes-cover の分け mapTreeTableSplitOf）: A3 の行を混ぜて読んで分けても、木の行・木は本線だけと同じ・分けないと変わる・読む列は木の列の後ろに型の列だけ", () => {
+  const tr = (conv: string, h: number, o: Partial<MapTreeTableRow> = {}): MapTreeTableRow => ({
+    conversation_id: conv, turn_at: iso(T0 + h * H), map_version: "m1", route_node: "proposing", scene: "pickup", customer_kind: "question", next_customer_kind: "reply",
+    act_kind: "reply", aix_type: null, outcome_stage: "open", outcome: null, direction: null, later: null, ...o,
+  });
+  const main = [tr(convA, 1), tr(convA, 5, { route_node: "viewing", act_kind: "aix", aix_type: "viewing_schedule" }), tr(convB, 9, { route_node: "applying" })];
+  const readRows = [{ ...main[0], turn: null }, { ...tr(convB, 2, { route_node: "searching" }), turn: "followup" }, { ...main[1], turn: null }, { ...tr(convA, 7, { route_node: "viewing" }), turn: "after_other" }, { ...main[2], turn: null }, { ...tr(convA, 8), turn: "x" }];
+  const sp = mapTreeTableSplitOf(readRows);
+  same(sp.table, main, "木に入れる行は今の読みと1字も同じ（鍵の欄は外す・並びも同じ）");
+  assert.deepEqual(sp.a3, { followup: 1, after_other: 1, unknown: 1 });
+  const opts = { thinN: 1, thinConvs: 1, mapVersion: "m1", mapFp: "fp" };
+  same(buildMapTree(mapTreeRowsOf(sp.table, []).rows, opts), buildMapTree(mapTreeRowsOf(main, []).rows, opts), "木は1字も同じ");
+  differs(buildMapTree(mapTreeRowsOf(readRows.map(withoutTurn), []).rows, opts), buildMapTree(mapTreeRowsOf(main, []).rows, opts), "分けずに混ぜると木が変わる＝試験が効く");
+  same(mapTreeTableSplitOf(main.map((x) => ({ ...x, turn: null }))), { table: main, a3: { followup: 0, after_other: 0, unknown: 0 } }, "A3 の行が無い晩は今と同じ");
+  same(mapTreeTableSplitOf(main.map((x) => ({ ...x }) as typeof x & { turn?: unknown })).table, main, "写しの行（型の欄が無い・昼の --rows）は全部本線");
+  assert.deepEqual([...MAP_TREE_READ_COLS], [...MAP_TREE_TABLE_COLS, TURN_ROW_SELECT], "読む列＝木の列＋型の列");
+  assert.equal(BOTH_HIT_TABLE_COLS.filter((x) => x === TURN_ROW_SELECT).length, 1, "返信＋AIX の当たりの列に型の列は1回だけ（木の列に足していない）");
+});
+
 t("状況の空の字（A3 の行の situation_v2）は、本番の解剖の下読みで状況なしと同じ文", () => {
   const o = { maskedCustomer: "（作り物）お客様の文", maskedBody: "（作り物）こちらの文", scene: "pickup" };
   assert.equal(anatomyPrompt({ ...o, situation: A3_V2_FIELDS.situation_v2 }), anatomyPrompt({ ...o }));
@@ -250,26 +278,17 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/rag-vector-compare.ts": { why: "RAG の比べ（本線だけ）", marks: ["${TURN_ROW_SELECT}", "if (turnRowKindOf(x.turn) !== \"reply\") { a3Skip++; continue; }"] },
   // 2026-12-29 作業員W1（#1889・この名簿に落ちたので足した）: RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）
   "scripts/audit-rag-quality.ts": { why: "RAG ごとの質の晩の読み（本線だけ・A3 は数だけ頭の行に）", marks: ["${TURN_ROW_SELECT}", "const turnSplit = splitTurnRows(read, (r) => r.turn);", "const all: TurnRow[] = turnSplit.main.map(withoutTurn);", "${a3NoteOf(a3)}"] },
+  // W1 の4本（統括役 12/28 19時台「この頭（3dd8a9ea2）から W1 の4本…を分けてください。控えておいた2本の差分も、この頭に当て直してください」）
+  "scripts/aix-registry-build.ts": { why: "名簿（本線だけ・A3 は鍵ごとに quality_daily の detail.a3）", marks: ["${TURN_ROW_SELECT}", "const vs2 = vsSplit.main;", "const q = registryQualityRow(rows, whys, day);", "const qOut = a3TotalOf(a3) ? { ...q, detail: { ...q.detail, a3 } } : q;", "writeAixRegistry(sb as unknown as RegistryWriteClient, rows, whys, qOut, builtAt)"] },
+  "scripts/lib/route-misread-all.ts": { why: "読み違いと物件ごとの段（本線だけ・A3 は数だけ a3）", marks: ["const sel: string = ROUTE_ALL_TURN_COLS.join(\", \");", "const { turns, a3 } = routeAllTurnsOf(read);"] },
+  "scripts/map-tree-build.ts": { why: "地図の木・1行・表 map_tree_nodes（本線だけ・A3 は数だけ出力と json の src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "link, ...(a3TotalOf(a3) ? { a3 } : {}) };"] },
+  // A3 の作りの台本（#1963 (b)・2026-12-28）: 本線の下見は本線の行だけで数える・A3 の作りは本線も A3 も表の鍵にする（同じ番を2回入れない）
+  "scripts/fill-turn-table-gaps.ts": { why: "表の作り（本線の下見は本線の行だけ・A3 の作りは本線も A3 も鍵にする）", marks: ["`source_key, conversation_id, turn_at, ${TURN_ROW_SELECT}`", "const table: TableRow[] = rowSplit.main.map(withoutTurn);", "const tableKeys = await tableKeysOf(sb, tableAll); // 本線も A3 も（同じ番を2回入れない）", "const grew = count == null ? null : count - tableAll.length;"] },
+  "scripts/map-tree-routes-cover.ts": { why: "逆算の道の物差し（木と同じ分け・A3 は数だけ出力と src）", marks: ["const sel: string = MAP_TREE_READ_COLS.join(\", \");", "const { table, a3 } = mapTreeTableSplitOf(read);", "thinConvs, ...(a3TotalOf(a3) ? { a3 } : {}) }"] },
 };
-const EXEMPT: Readonly<Record<string, string>> = {
-  "scripts/anatomy-focus-relabel.ts": "送信の鍵（msg:<id>）で状況の文を読むだけ・A3 の空の字は状況なしと同じ文（上の試験）",
-  "scripts/exam-near-resolve.ts": "本番の引きの当たりの鍵か、会話×時刻で embedding_v2 のある行だけ（A3 の行は v2 を持たない）",
-  "scripts/exam-pick-turns.ts": "embedding_v2 のある行だけ・近さは match_conductor_focus（A3 の行は入らない）",
-  "scripts/fill-turn-table-gaps.ts": "表の作り（A3 の行を作る入口・#1963 (b)）",
-  "scripts/remask-turn-vectors.ts": "伏せ直しは全部の行に要る（A3 の行も）",
-};
-const PENDING: Readonly<Record<string, string>> = {
-  // W1 の4本（統括役 12/28 18時台後半「頭の sha は push の後に知らせます。それまで W1 の4本…には触らないでください」）
-  "scripts/map-tree-build.ts": "W1 の4本・2回目の push の頭の知らせの後に分ける（木の行）",
-  "scripts/map-tree-routes-cover.ts": "W1 の4本・同上（木と同じ表と列）",
-  "scripts/aix-registry-build.ts": "W1 の4本・同上（名簿は本線だけ・A3 は鍵ごとに detail.a3＝上の分け方の試験・差分は控えてある）",
-  "scripts/lib/route-misread-all.ts": "W1 の4本・同上（読み違いと物件ごとの段は本線だけ・A3 は数だけ＝上の分け方の試験・差分は控えてある）",
-};
-const APP_KNOWN: Readonly<Record<string, string>> = {
-  "app/lib/conductor-near-opinion-server.ts": "本番の引き（match_conductor_focus）の当たりの鍵だけで読む",
-  "app/lib/takeuchi-anatomy-server.ts": "送信の鍵で状況の文を読む（A3 の空の字は状況なしと同じ文）",
-  "app/lib/conductor-turn-vectors-server.ts": "本番の作り（変えない）・v2 の作り直しの的は situation_v2 が NULL の行だけ",
-};
+// 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
+const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;
+const APP_KNOWN: Readonly<Record<string, string>> = A3_READER_APP_KNOWN;
 const walk = (dir: string, out: string[] = []): string[] => {
   for (const name of readdirSync(join(ROOT, dir))) {
     if (name === "node_modules" || name === "__tests__" || name.startsWith(".")) continue;
@@ -282,13 +301,13 @@ const walk = (dir: string, out: string[] = []): string[] => {
 };
 const FROM_TABLE = /from\(\s*["'`]conductor_turn_vectors["'`]\s*\)/;
 
-t("表を直に読む所は全部、分けた・外してよい訳がある・保留（W1 の束の後）・本番の既知のどれか（新しい読み手は名簿に足すまで落ちる）", () => {
+t("表を直に読む所は全部、分けた・外してよい訳がある・本番の既知のどれか（新しい読み手は名簿に足すまで落ちる・W1 の4本も分けた）", () => {
   const readers = [...walk("scripts"), ...walk("app")].filter((f) => FROM_TABLE.test(read(f))).sort();
-  const known = new Set([...Object.keys(SPLIT), ...Object.keys(EXEMPT), ...Object.keys(PENDING), ...Object.keys(APP_KNOWN)]);
+  const known = new Set([...Object.keys(SPLIT), ...Object.keys(EXEMPT), ...Object.keys(APP_KNOWN)]);
   for (const f of readers) assert.ok(known.has(f), `名簿に無い読み手 ${f}（分けるか、外してよい訳を EXEMPT に書く）`);
   for (const f of [...Object.keys(SPLIT), ...Object.keys(EXEMPT), ...Object.keys(APP_KNOWN)]) assert.ok(readers.includes(f), `名簿の古い行（もう読んでいない）${f}`);
-  for (const f of Object.keys(PENDING)) if (existsSync(join(ROOT, f))) assert.ok(readers.includes(f), `保留の行が読み手でない ${f}`);
-  for (const [f, w] of Object.entries({ ...EXEMPT, ...PENDING, ...APP_KNOWN })) assert.ok(w.length > 8, `訳が無い ${f}`);
+  for (const f of readers) if (f.startsWith("scripts/")) assert.ok(Object.prototype.hasOwnProperty.call(SPLIT, f) || Object.prototype.hasOwnProperty.call(EXEMPT, f), `台本の読み手は分けたか外してよい訳がある ${f}`);
+  for (const [f, w] of Object.entries({ ...EXEMPT, ...APP_KNOWN })) assert.ok(w.length > 8, `訳が無い ${f}`);
 });
 
 t("分けた台本: 正本の列と分けを使い、本線の数えの呼び出しは今のまま（目印の字が全部ある）", () => {
@@ -329,10 +348,10 @@ const reachFromApp = (): Set<string> => {
 
 t("本番の道: app/ から import をたどっても正本と分けた台本の部品に届かない（試験の版の鍵と本番のコードは動かない）・表を引く RPC は match_conductor_focus の2か所だけ・match_conductor_turns の呼び手は 0", () => {
   const app = walk("app");
-  for (const f of app) assert.ok(!read(f).includes("turn-row-kind"), `app/ が正本を読む ${f}`);
+  for (const f of app) assert.ok(!read(f).includes("turn-row-kind") && !read(f).includes("turn-a3-rows"), `app/ が正本か A3 の作りを読む ${f}`);
   const reach = reachFromApp();
   assert.ok([...reach].some((f) => f.startsWith(join(ROOT, "scripts"))), "たどりが効いている（app/ の cron が読む scripts/lib の部品には届く）");
-  for (const f of ["scripts/lib/turn-row-kind.ts", "scripts/lib/backdata-check.ts", "scripts/lib/route-misread-all.ts", "scripts/lib/aix-registry.ts"]) assert.ok(!reach.has(join(ROOT, f)), `本番の道から届く ${f}`);
+  for (const f of ["scripts/lib/turn-row-kind.ts", "scripts/lib/backdata-check.ts", "scripts/lib/route-misread-all.ts", "scripts/lib/aix-registry.ts", "scripts/lib/turn-a3-rows.ts"]) assert.ok(!reach.has(join(ROOT, f)), `本番の道から届く ${f}`);
   const focus = app.filter((f) => /rpc\(\s*["'`]match_conductor_focus["'`]/.test(read(f))).sort();
   assert.deepEqual(focus, ["app/lib/conductor-focus-server.ts", "app/lib/conductor-near-opinion-server.ts"]);
   assert.deepEqual(app.filter((f) => /rpc\(\s*["'`]match_conductor_turns["'`]/.test(read(f))), []);
