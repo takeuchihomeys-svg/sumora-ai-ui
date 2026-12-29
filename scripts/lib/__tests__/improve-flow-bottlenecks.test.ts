@@ -35,6 +35,9 @@ import { ownerWindowFacts } from "../../check-improve-flow"; // 12/26 W2（#1835
 import { ownerWindowAheadVerdict, WINDOW_AHEAD_DAYS, type OwnerWindowFact } from "../owner-window-ahead"; // 12/26 W2（#1835 ③）: 判定の細かい試験は owner-window-ahead.test.ts
 import { SOLVE_MEASURE_PROVIDER, SOLVE_SUMMARY_FILE } from "../full-record-solve"; // 12/26 W2（#1835 ③）: 要約の置き場は書く側と同じ名前（21:5x の B: 物差しの送り先の置き場）
 import { STRATEGY_KEYS, type FieldCounts } from "../problem-field-reach"; // 12/26 W2（#1887）: 問題集の欄の届き（細かい試験は problem-field-reach.test.ts）
+import { switchMarkPlaceVerdict, switchMarkPlaceFactOf, SWITCH_MARK_PLACE_METRIC, SWITCH_MARK_PLACE_STALE_DAYS } from "../improve-flow-bottlenecks"; // 12/29 W1（#1677 ③）: 印の置き場の見張りの行
+import { switchMarkPlaceFacts } from "../switch-mark-place-facts"; // 12/29 W1（#1677 ③）: 読み（quality_daily の新しい1行）
+import { NIGHT_JOBS } from "../quality-chain-health"; // 12/29 W1（#1677 ③）: 朝の見張りの名と同じか
 import type { SupabaseClient } from "@supabase/supabase-js"; // 12/25 W1（#1700）: 読みの試験の偽の DB
 import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, selfImproveSuccessVerdict, selfImproveSectionsVerdict, SELF_IMPROVE_OK_MAX_HOURS, IMPROVE_FLOW_BOTTLENECKS, fullRecordVerdict, FULL_RECORD_STALE_DAYS, type FlowFacts, type ExamNullGroup, examNightKeyOf, examNightCostVerdict } from "../improve-flow-bottlenecks";
 
@@ -94,6 +97,7 @@ const green: FlowFacts = {
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
   decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
+  switchMarkPlace: { day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 163 }, // 12/29 W1（#1677 ③）: 昨夜（鍵 12/22）の印の置き場の見張りで赤 0
   headRules: { heads: 9, missing: [] }, // 2026-12-26 統括役（#1881 ③）
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
   workers: [{ name: "W2", building: 1, lastMoveAt: "2026-12-23T00:30:00Z" }],
@@ -1838,6 +1842,81 @@ t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤
   assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b10cab56", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
   assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("その会話を除いて数える"), "決まりの文に読む所と比べ方");
 });
+// 2026-12-29 作業員W1（#1677 ③・統括役 12/29 9時台「両方にしてください」）: 印の置き場の見張りの行（書く人＝晩の鎖の audit-switch-mark-places --write・読む人＝この行）
+t("印の置き場の見張り: 赤0＝緑・赤のスイッチ＝赤（名前と数）・古い行＝赤（止まった）・行が無い／読んでいない＝？・置き場は地図の先読みの行の後", () => {
+  const K = "switch_mark_place";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.ok(g.why.includes("1本") && g.why.includes("2026-12-22 の晩") && g.why.includes("163本は数だけ"), g.why);
+  // 12/10〜24 の PROVIDER_SHADOW の形（影は動いたのに費用と名札が0のまま）＝赤・名前を出す
+  const red = st({ ...green, switchMarkPlace: { day: "2026-12-22", red: 1, n: 1, redNames: ["PROVIDER_SHADOW"], noneN: 163 } }, K);
+  assert.equal(red.state, "bad"); assert.ok(red.why.includes("1本") && red.why.includes("PROVIDER_SHADOW"), red.why);
+  assert.equal(red.ledgerItem, 1677, "赤は台帳 #1677 に結ぶ");
+  // 名前が detail に無い古い形でも数で赤
+  const redNoName = st({ ...green, switchMarkPlace: { day: "2026-12-22", red: 2, n: 3, redNames: [], noneN: null } }, K);
+  assert.equal(redNoName.state, "bad"); assert.ok(redNoName.why.includes("2本") && redNoName.why.includes("名前は detail に無い"), redNoName.why);
+  // 古さ: 鍵 D の行は D+2 の 12時 JST まで緑（夜の0時から鎖がこの台本に届くまでの間に赤を出さない）・それより後は止まった
+  const day = "2026-12-20";
+  const edge = Date.parse(`${day}T00:00:00+09:00`) + SWITCH_MARK_PLACE_STALE_DAYS * 86_400_000;
+  assert.equal(new Date(edge + 9 * 3_600_000).toISOString().slice(0, 16), "2026-12-22T12:00", "線＝鍵の2日後の12時 JST");
+  assert.equal(switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0 }, edge).state, "ok", "線のちょうどは緑");
+  const stale = switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0 }, edge + 60_000);
+  assert.equal(stale.state, "bad"); assert.ok(stale.why.includes("2026-12-20 の晩から止まっている"), stale.why);
+  assert.equal(switchMarkPlaceVerdict({ day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 0 }, Date.parse("2026-12-24T03:00:00+09:00")).state, "ok", "12/23 の晩の鎖がまだ届かない 12/24 の 3時は緑");
+  assert.equal(switchMarkPlaceVerdict({ day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 0 }, Date.parse("2026-12-24T13:00:00+09:00")).state, "bad", "1晩抜けた次の昼は赤");
+  assert.ok(switchMarkPlaceVerdict({ day, red: 3, n: 3, redNames: ["A"], noneN: 0 }, edge + 60_000).why.includes("止まっている"), "止まった時は赤のスイッチより先に止まりを出す");
+  assert.equal(st({ ...green, switchMarkPlace: null }, K).state, "unknown");
+  const { switchMarkPlace: _drop, ...noFact } = green; void _drop;
+  assert.equal(st(noFact as FlowFacts, K).state, "unknown");
+  // 置き場: 地図の先読みの行のすぐ後・研究の型の行（配列の最後）の前
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids[ids.indexOf(K) - 1], "map_foresight");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.equal(row.owner, "作業員W1"); assert.deepEqual(row.kb, ["9e0ef8e5"]); assert.equal(row.ledgerItem, 1677);
+  assert.ok(row.must.includes(SWITCH_MARK_PLACE_METRIC) && row.must.includes("audit-switch-mark-places"), "決まりの文に書く人と読む所");
+});
+t("印の置き場の見張りの1行の読み: 書く側（audit-switch-mark-places --write）の形をそのまま読む・悪い入力は null・書く人／読む人／朝の見張りの名が同じ", () => {
+  const row = { day: "2026-12-29", value: 1, n: 2, detail: { v: 1, days: ["2026-12-26", "2026-12-27", "2026-12-28"], detail: {}, onCount: 40, redNames: ["PROVIDER_SHADOW"], noPlace: { material: 20, exempt: [], none: ["X"], exemptN: 12, noneN: 8 } } };
+  assert.deepEqual(switchMarkPlaceFactOf(row), { day: "2026-12-29", red: 1, n: 2, redNames: ["PROVIDER_SHADOW"], noneN: 8 });
+  assert.deepEqual(switchMarkPlaceFactOf({ day: "2026-12-29", value: "0", n: "2", detail: { v: 1 } }), { day: "2026-12-29", red: 0, n: 2, redNames: [], noneN: null }, "数が文字でも読む・redNames の無い行は []・noPlace の無い行は null");
+  for (const bad of [null, undefined, "x", 1, {}, { day: "2026-12-29" }, { day: "12/29", value: 0 }, { day: "2026-12-29", value: null }, { day: "2026-12-29", value: "x" }]) assert.equal(switchMarkPlaceFactOf(bad), null, JSON.stringify(bad));
+  const root = join(__dirname, "..", "..", "..");
+  const writer = readFileSync(join(root, "scripts/audit-switch-mark-places.ts"), "utf8");
+  const reader = readFileSync(join(root, "scripts/lib/switch-mark-place-facts.ts"), "utf8");
+  assert.ok(writer.includes(`metric: "${SWITCH_MARK_PLACE_METRIC}"`) && writer.includes(`scope: "all"`) && writer.includes("redNames: verdicts.filter"), "書く側の名・scope・赤の名");
+  assert.ok(reader.includes(`.eq("metric", "${SWITCH_MARK_PLACE_METRIC}")`) && reader.includes(`.eq("scope", "all")`), "読む側の名と scope");
+  const job = NIGHT_JOBS.find((j) => j.re.test(SWITCH_MARK_PLACE_METRIC));
+  assert.ok(job && job.owner === "W1" && !job.re.test(`${SWITCH_MARK_PLACE_METRIC}:x`), "朝の見張り（quality-chain-health の NIGHT_JOBS）にも同じ名");
+  const src = readFileSync(join(root, "scripts/check-improve-flow.ts"), "utf8");
+  assert.ok(/switchMarkPlace: await switchMarkPlaceFacts\(sb\)\.catch\(\(\) => null\)/.test(src), "collectFlowFacts の返す物に switchMarkPlace が無い");
+});
+// 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張りの読み（quality_daily・metric と scope all・新しい日の1行だけ・読めない／無い＝null）
+async function switchMarkPlaceReaderTest(): Promise<void> {
+  const calls: Array<{ table: string; cols: string; eq: Array<[string, unknown]>; order: Array<[string, unknown]>; range: Array<[number, number]> }> = [];
+  const fake = (o: { rows?: unknown[]; err?: boolean }) => ({
+    from(table: string) {
+      const c = { table, cols: "", eq: [] as Array<[string, unknown]>, order: [] as Array<[string, unknown]>, range: [] as Array<[number, number]> };
+      calls.push(c);
+      const q = {
+        select: (cols: string) => { c.cols = cols; return q; },
+        eq: (k: string, v: unknown) => { c.eq.push([k, v]); return q; },
+        order: (k: string, v: unknown) => { c.order.push([k, v]); return q; },
+        range: async (a: number, b: number) => { c.range.push([a, b]); return o.err ? { data: null, error: { message: "x" } } : { data: (o.rows ?? []).slice(a, b + 1), error: null }; },
+      };
+      return q;
+    },
+  }) as unknown as SupabaseClient;
+  const got = await switchMarkPlaceFacts(fake({ rows: [{ day: "2026-12-29", value: 0, n: 1, detail: { redNames: [], noPlace: { noneN: 5 } } }, { day: "2026-12-28", value: 3, n: 1, detail: {} }] }));
+  assert.deepEqual(got, { day: "2026-12-29", red: 0, n: 1, redNames: [], noneN: 5 }, "新しい日の1行だけ");
+  const c = calls[calls.length - 1];
+  assert.equal(c.table, "quality_daily"); assert.equal(c.cols, "day,value,n,detail");
+  assert.deepEqual(c.eq, [["metric", SWITCH_MARK_PLACE_METRIC], ["scope", "all"]]);
+  assert.deepEqual(c.order, [["day", { ascending: false }]]);
+  assert.deepEqual(c.range, [[0, 0]], "1行だけ読む");
+  assert.equal(await switchMarkPlaceFacts(fake({ rows: [] })), null, "行がまだ無い＝null（？）");
+  assert.equal(await switchMarkPlaceFacts(fake({ err: true })), null, "読めない＝null（？）");
+  ok++;
+}
 // 2026-12-26 作業員W2（#1834 ③）: 時計の物差しの読み（quality_daily・正本の物差しの名だけ・scope all・JST の今日から9日・新しい順・頁）
 async function brainClockReaderTest(): Promise<void> {
   type Row = { day: string; metric: string; value: unknown; n: unknown };
@@ -1962,5 +2041,6 @@ void (async () => {
   await backdataReaderTest();
   await brainClockReaderTest();
   await ownerWindowReaderTest();
+  await switchMarkPlaceReaderTest(); // 12/29 W1（#1677 ③）
   console.log(`improve-flow-bottlenecks ok ${ok}`);
 })().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -195,6 +195,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   1日1行の上書き（値＝別々のファイルで逆の名前の数・detail.live＝うち本番の値で食い違う・名前と数だけで env の値は入れない）。LLM 0・DB は段の表の軽い読みと1行の書きだけ。
     //   台本の中の門で JST 22〜8時の外は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤
     { name: "同じ env を逆の既定で読む所の数え（quality_daily env_default:mismatch・#598）", args: ["scripts/audit-env-default-reads.ts", "--overrides", "--write"], timeoutMin: 5 },
+    // 2026-12-29 作業員W1（台帳 #1677 ③・統括役 12/29 9時台「両方にしてください」）: 段が pct/all なのに印の置き場（app/lib/switch-mark-places.ts）の印が
+    //   2日続けて0のスイッチの数を quality_daily switch_mark_place_red に1日1行の上書き（LLM 0・DB は段の表の読みと count（head）の数えと1行の書きだけ・お客様の文は読まない）。
+    //   読むのは流れの点検の switch_mark_place の行（scripts/lib/switch-mark-place-facts.ts）。台本の中の門で JST 8〜22時は書かない。止まったら quality-chain-health の NIGHT_JOBS が赤
+    { name: "印の置き場の見張り（quality_daily switch_mark_place_red・#1677 ③）", args: ["scripts/audit-switch-mark-places.ts", "--write"], timeoutMin: 5 },
     { name: "ブレインの穴の候補（find-brain-gaps）", args: ["scripts/find-brain-gaps.ts", "--days=30"], timeoutMin: 10 },
     // 2026-12-08 作業員L2（竹内さん KB 379f3ca0 の③・統括役の OK）: 合う AIX が無い場面→提案タブの pending（AIX_GAP_SUGGEST が all の時だけ書く）・朝の1行は aix-gaps.json
     { name: "合う AIX が無い場面（find-aix-gaps）", args: ["scripts/find-aix-gaps.ts", "--days=30", "--write"], timeoutMin: 10 },
@@ -391,6 +395,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "古い決め打ちとブレイン（rule-vs-brain・quality_daily rule_vs_brain・下げの候補）", args: ["scripts/audit-rule-vs-brain.ts", "--days=30", "--write"], timeoutMin: 20 },
     // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（差の根本の層の後・朝の quality-chain-health と切れ目の物差しが読む・他の仕事の json を読まない）
     ...qualityChainNightSteps(env),
+    // 2026-12-29 作業員W1（台帳 #1833・統括役 12/29 10時台「phrase-source-count は晩の鎖に入れてください（LLM 0・費用0なら決めは「入れる」）。毎晩の竹内さんの送信で
+    //   出所ごとの数が出れば、#2058 の効きを測る物差しになります」）: 竹内さんの全部の送信（7/11〜）と AI の下書きの対で、句の出所（決め・出口・書き手・ナレッジ）・何卒の比べ・
+    //   指示の食い違い・手の直しを数えて quality_daily phrase_*（scope takeuchi・day＝晩の鍵・1晩 約620行の上書き）。12/26 の晩の手の2回（59秒）だけで止まっていた。
+    //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ。台本の中の門で --write は JST 22〜8時の外は書かない。質の仕組みの数え（同じ晩の層）の後
+    { name: "句の出所の数え（quality_daily phrase_*・#1833）", args: ["scripts/phrase-source-count.ts", "--write"], timeoutMin: 10 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

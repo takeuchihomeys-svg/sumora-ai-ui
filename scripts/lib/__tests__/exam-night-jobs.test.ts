@@ -47,7 +47,7 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
 //   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
 //   2026-12-26: 設計知見と考えを作戦の表の葉に結ぶ（#1763・作戦の表の読み出しの後・試験の輪の前）・近い番の意見の届き（#1832・段の組ごと）＝下の自分の試験で見る
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts"];
+const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts", /* 2026-12-29 作業員W1（#1677 ③・逆の既定の数えのすぐ後・下の自分の試験で見る） */ "scripts/audit-switch-mark-places.ts", /* 2026-12-29 作業員W1（#1833・質の仕組みの数えのすぐ後・下の自分の試験で見る） */ "scripts/phrase-source-count.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
@@ -287,6 +287,36 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#598: 逆の既定の数えは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(E) && r.files > 1 && r.hits.length === 0, r.hits);
   const src = (read(E) ?? "").replace(/\r\n/g, "\n");
   t("#598: 台本の中の門（--write は JST 22〜8時の外は書かない）と1日1行の上書き（day・metric・scope）", /nightOk/.test(src) && /process\.exit\(1\)/.test(src) && /onConflict: "day,metric,scope"/.test(src));
+}
+{ // 2026-12-29 作業員W1（台帳 #1677 ③・統括役 12/29 9時台「両方にしてください」＝晩の鎖に1行＋流れの点検にその数を読む1行）: 印の置き場の見張り＝毎晩1本・
+  //   逆の既定の数え（#598）のすぐ後・--write・上限 5分以下・LLM 0。読む側（流れの点検の switch_mark_place の行）は improve-flow-bottlenecks.test.ts で見る
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const E = "scripts/audit-switch-mark-places.ts"; const at = xs.findIndex((x) => x.args[0] === E);
+  t("#1677 ③: 印の置き場の見張りは毎晩1本・逆の既定の数え（#598）のすぐ後・--write だけ・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === E).length === 1 && xs[at - 1].args[0] === "scripts/audit-env-default-reads.ts" && xs[at].args.slice(1).join(" ") === "--write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
+  const r = llmReachOf(E, read, has, safe);
+  t("#1677 ③: 印の置き場の見張りは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(E) && r.files > 1 && r.hits.length === 0, r.hits);
+  const src = (read(E) ?? "").replace(/\r\n/g, "\n");
+  t("#1677 ③: 台本の中の門（JST 8〜22時は止める）と1日1行の上書き（day・metric・scope）と赤の名（redNames）", /if \(jstH >= 8 && jstH < 22 && !has\("force-day"\)\)/.test(src) && /onConflict: "day,metric,scope"/.test(src) && /metric: "switch_mark_place_red"/.test(src) && /redNames: verdicts\.filter\(\(v\) => v\.red\)\.map\(\(v\) => v\.name\)/.test(src));
+  t("#1677 ③: 終わりは process.exitCode（書いた後に process.exit で終わらない・0xC0000409 の型）", /main\(\)\.catch\(\(e\) => \{[^}]*process\.exitCode = 1; \}\);\s*$/.test(src) && !/\.then\(\s*\(\)\s*=>\s*process\.exit/.test(src));
+}
+{ // 2026-12-29 作業員W1（台帳 #1833・統括役 12/29 10時台「phrase-source-count は晩の鎖に入れてください（LLM 0・費用0なら決めは「入れる」）」）: 句の出所の数え＝毎晩1本・
+  //   質の仕組みの数え（qualityChainNightSteps の6本）のすぐ後・--write だけ（7/11〜の竹内さんの番・scope takeuchi）・上限 10分以下・LLM 0
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const E = "scripts/phrase-source-count.ts"; const at = xs.findIndex((x) => x.args[0] === E);
+  const qcLast = xs.map((x) => x.args[0]).lastIndexOf(QC_SIDE_STEPS[QC_SIDE_STEPS.length - 1]);
+  t("#1833: 句の出所の数えは毎晩1本・質の仕組みの数えの6本のすぐ後・--write だけ・上限 10分以下", at > 0 && xs.filter((x) => x.args[0] === E).length === 1 && qcLast > 0 && at === qcLast + 1 && xs[at].args.slice(1).join(" ") === "--write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 10);
+  t("#1833: QUALITY_CHAIN_NIGHT=off（質の仕組みの6本を止めた晩）でも句の出所の数えは流れる・全部の試験の晩の回しはまだ一番後", nightZeroCostSteps("x.json", { env: { QUALITY_CHAIN_NIGHT: "off" } }).some((x) => x.args[0] === E) && xs[xs.length - 1].args[0] === "scripts/all-tests-night.ts");
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const safe = { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] };
+  const r = llmReachOf(E, read, has, safe);
+  t("#1833: 句の出所の数えは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(E) && r.files > 1 && r.hits.length === 0, r.hits);
+  const src = (read(E) ?? "").replace(/\r\n/g, "\n");
+  t("#1833: 台本の中の門（--write は JST 22〜8時の外は書かない・昼は14日までの下見）と1日1行の上書き（day・metric・scope）", /if \(WRITE && !nightWindow\(now\)\)/.test(src) && /function nightWindow\(ms: number\): boolean \{ const h = jstHour\(ms\); return h >= 22 \|\| h < 8; \}/.test(src) && /onConflict: "day,metric,scope"/.test(src));
+  t("#1833: 終わりは process.exitCode（書いた後に process.exit で終わらない・0xC0000409 の型）", /main\(\)\.catch\(\(e\) => \{[^}]*process\.exitCode = 1; \}\);\s*$/.test(src) && !/\.then\(\s*\(\)\s*=>\s*process\.exit/.test(src));
 }
 { // 2026-12-28 統括役（台帳 #2005 (4)・竹内さん 12/28「足りていない部分は徹底的に確認」）: 細分化の点検3つを毎晩。12/01 に作業員A が手で流した後は誰も流さず、
   //   問いの口と穴の集め口が <exam-cache>/night-a-1201 の数を27晩読み続けていた

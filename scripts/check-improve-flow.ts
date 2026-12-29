@@ -59,6 +59,7 @@ import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
 import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
 import { reflectionRunFactOf, type ReflectionRunFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1700）: 週の振り返りの問いの届き
+import { switchMarkPlaceFacts } from "./lib/switch-mark-place-facts"; // 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張りの行（quality_daily switch_mark_place_red の1行だけ）
 import { REFLECTION_SOURCE_KIND } from "../app/lib/conductor-reflection"; // 2026-12-25 作業員W1（#1700）: 書く側と同じ出所の印
 import { writerLabelFactsOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 import { PROBLEM_FIELDS_FILE, type ProblemFieldsFile } from "./lib/problem-field-reach"; // 2026-12-26 作業員W2（#1887）: 問題集の欄の届き
@@ -1219,6 +1220,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     weakLink,
     pillarRank,
     decisionFloating,
+    switchMarkPlace: await switchMarkPlaceFacts(sb).catch(() => null), // 2026-12-29 作業員W1（#1677 ③）: 段が on なのに印が2日続けて0のスイッチの数（晩の鎖が書く）
     headRules,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     gapFourPoints: pillarLedger?.gapFourPoints ?? null, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点
