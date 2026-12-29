@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/precog-rate.test.ts — 第2の竹内の先回りの率の純関数（台帳 #2094・DB 0・LLM 0・作り文だけ）
 // 実行: npx tsx scripts/lib/__tests__/precog-rate.test.ts
 import assert from "node:assert/strict";
-import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
+import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogIdfOf, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`); } };
@@ -83,8 +83,27 @@ t("線ちょうど（sim = τ）は当たり", () => {
   assert.ok(precogCounted(u[0]), "作り文は分母に入る長さ");
   const best = precogBestOf(u[0], [prior("found_gap", 1, "ab", SAID - D)])!;
   assert.ok(best.sim > 0 && best.sim < 1);
-  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim }).hits, 1);
-  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim + 0.001 }).hits, 0);
+  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim, weighted: false }).hits, 1);
+  assert.equal(precogRateOf([ptr(1, q, ["no_measure"], [])], [prior("found_gap", 1, "ab", SAID - D)], { tau: best.sim + 0.001, weighted: false }).hits, 0);
+});
+t("重み: どの文書にもある組は 0・少ない組ほど重い・見たことの無い組は一番重い", () => {
+  const idf = precogIdfOf(["ちゃんと地図", "ちゃんと返信", "ちゃんと試験"]);
+  assert.equal(idf.get("ちゃ"), 0);
+  assert.ok((idf.get("地図") ?? 0) > 0);
+  assert.equal(idf.get(""), Math.log(4));
+});
+t("重みの包含: よくある組だけの一致は低く、少ない組の一致は高い（v1 の見本の型）", () => {
+  const texts = ["ちゃんとようにする地図", "ちゃんとようにする返信", "ちゃんとようにする試験", "ちゃんとようにする約束"];
+  const idf = precogIdfOf(texts);
+  const q = precogBigrams("ちゃんとようにする地図の駅");
+  const common = precogBigrams("ちゃんとようにする返信の文");
+  const rare = precogBigrams("地図の駅の数");
+  assert.ok(precogContain(q, common) > precogContain(q, rare), "重みなしだと、よくある組の行の方が近く見える");
+  assert.ok(precogContain(q, rare, idf) > precogContain(q, common, idf), "重みありだと、少ない組の行の方が近い");
+});
+t("分母: 選択肢への答え・案の了承は入れない（v1 の見本の型）", () => {
+  const us = precogUnitsOf([ptr(1, "長さで分ける（おすすめ）ようにしておいて", ["no_measure"], []), ptr(2, "【決定】AIX のピッカーの分かれ目（竹内さん「この通り」）", ["not_subdivided"], ["aix1"]), ptr(3, "main に入れたら全員 on (推し) にしておく", ["left_off"], [])]);
+  for (const u of us) assert.equal(precogCounted(u), false, u.quote);
 });
 t("分母 0 の時は率を出さない（null）", () => { assert.equal(precogRateOf([], []).pct, null); });
 
