@@ -217,3 +217,86 @@ for (const s of STAGED_SWITCHES) register(s.name);`]);
   if (envFingerprintOf({ NANISOTSU_FIRST_ENTRANCE: "on" }, {}, ar).hash === "") bad("NANISOTSU_FIRST_ENTRANCE=on の指紋が off と同じ");
   console.log(`exam-env-fp の定数の名前 ok（実物 ${real.length}）`);
 }
+// 2026-12-29 作業員W2（台帳 #2072 の A・統括役 12/29 14:55「直し A と B は1組で」）: 段で読むスイッチは名前に KEY 等があっても指紋に入る
+//   （12/29 の nmk1890-off と nmk1890-on が同じ指紋 c3bc65700c になり、下ごしらえが on の脚を飛ばして 25問全部で鍵が要る読みが欠けた穴）。
+//   悪い入力: 本物の鍵の読み方（env.X・env["X"]・手伝いの口・const name・定数を手伝いに渡す）・試験の道具の頭（CRON_）・段の名前を渡さない時（12/29 より前と同じ）は入らない
+{
+  const M = require("../exam-env-fp") as typeof import("../exam-env-fp");
+  const { cassetteRunSalt } = require("../llm-cassette") as typeof import("../llm-cassette");
+  const bad = (msg: string): never => { throw new Error(`段の名前（#2072）: ${msg}`); };
+  // ① 入れ物: 外す名前の1本は「秘密の形」と「道具」の和で、12/29 より前と同じ文字（段の名前を渡さない時の外し方は1字も変わらない）
+  const OLD = "KEY|SECRET|TOKEN|PASSWORD|_URL$|^NEXT_PUBLIC_SUPABASE|^(?:LLM_|EXAM_|BRAIN_EXAM_|REPLAY_|NODE_|VERCEL|CRON_|TEST_CLOCK|DEEPSEEK_MODEL$|CLAUDE_\\w*MODEL|CLAUDE_SONNET55_ACTIONS$|TZ$|CI$|PATH$|HOME$|TEMP$|TMP$|PWD$|SHELL$|USER|LANG$|TERM)";
+  if (M.FP_EXCLUDE_RE.source !== OLD) bad(`外す名前の1本が 12/29 より前と違う（${M.FP_EXCLUDE_RE.source}）`);
+  for (const n of ["NEAR_MAP_KEY", "ANTHROPIC_API_KEY", "CRON_SECRET", "EXAM_MAX_USD", "CRON_LOG_TRIGGER", "NEXT_PUBLIC_SUPABASE_URL", "BRAIN_FOO", "DAY_SUBJECT_READER", "SUPABASE_URL", "PATH", "LLM_TEST_MODE"])
+    if (M.FP_EXCLUDE_RE.test(n) !== (M.FP_SECRET_SHAPE_RE.test(n) || M.FP_TOOL_RE.test(n))) bad(`秘密の形と道具の和になっていない: ${n}`);
+  // ② 網（collectReaders の1か所）: 段の口（stagedOn 系の1つ目に文字・定数・表[i].name）に渡す名前と段の表の行だけが段の名前
+  const stage = new Set<string>();
+  const src = [
+    // 実物の形（app/lib/near-map-key.ts・brain-input-key.ts）
+    'export const nearMapKeyOn = (env = ENV0()) => stagedOn("NEAR_MAP_KEY", env, STAGE_OFF);',
+    'const strict = stagedOnGlobal("BRAIN_INPUT_KEY_STRICT", env);',
+    // 定数で渡す形・表[i].name の形
+    'export const QQ_SW = "QQ_TOKEN_SWITCH";\nexport function qqOn(env = process.env) { return stagedOnGlobal(QQ_SW, env); }',
+    'export const TBL = [\n  { name: "TT_KEY_ONE" },\n] as const;\nexport function tOn(env) { return TBL.map((_, i) => i).filter((i) => stagedOn(TBL[i].name, env, STAGE_OFF)); }',
+    // 段の表の行（段の名前だけ・読む名前には入れない）
+    'export const STAGED_SWITCHES = [\n  { name: "REG_ONLY_KEY_SW", defaultStage: { kind: "off" } },\n];',
+    // 悪い入力: 本物の鍵の読み方
+    'const k = process.env.ANTHROPIC_API_KEY; const t = process.env["LINE_CHANNEL_ACCESS_TOKEN"];',
+    'const s = readSecret("SUPABASE_SERVICE_ROLE_KEY", env);',
+    'function f(env) { const name = "OPENAI_API_KEY"; return env[name]; }',
+    'const OAI = "DEEPSEEK_API_KEY"; const w = pick(OAI, env);',
+    // 道具の頭の段の名前（段の名前には入るが指紋には入らない）
+    'export const cronTriggerOn = (env = process.env) => stagedOnGlobal("CRON_LOG_TRIGGER", env, { kind: "all" });',
+  ];
+  const r = M.collectReaders(src, { stageNames: stage });
+  const r0 = M.collectReaders(src);
+  if (JSON.stringify([...r.entries()].sort()) !== JSON.stringify([...r0.entries()].sort())) bad("段の名前を集めると読み方の Map が変わった");
+  for (const n of ["NEAR_MAP_KEY", "BRAIN_INPUT_KEY_STRICT", "QQ_TOKEN_SWITCH", "TT_KEY_ONE", "REG_ONLY_KEY_SW", "CRON_LOG_TRIGGER"]) if (!stage.has(n)) bad(`段の名前に入らない: ${n}`);
+  for (const n of ["ANTHROPIC_API_KEY", "LINE_CHANNEL_ACCESS_TOKEN", "SUPABASE_SERVICE_ROLE_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"]) {
+    if (stage.has(n)) bad(`本物の鍵の読み方を段の名前にした: ${n}`);
+    if (M.isFpName(n, r, stage)) bad(`本物の鍵が指紋の名前になった: ${n}`);
+  }
+  if (r.has("REG_ONLY_KEY_SW")) bad("段の表の行だけの名前を読む名前にした（コードが読まない名前の関所が止めなくなる）");
+  // ③ 指紋: 段の名前を渡すと on と off が別の指紋・使い回しの鍵も録音の鍵も別・前（main）の子は既定に戻す。渡さない時は 12/29 より前と同じ（＝穴の再現）
+  const off = M.envFingerprintOf({}, {}, r, stage), on = M.envFingerprintOf({ NEAR_MAP_KEY: "on" }, {}, r, stage);
+  if (off.hash !== "" || on.hash === "" || on.text !== "NEAR_MAP_KEY=on") bad(`on の脚の指紋（${on.text}）`);
+  const oldOn = M.envFingerprintOf({ NEAR_MAP_KEY: "on" }, {}, r);
+  if (oldOn.hash !== off.hash) bad("段の名前を渡さない時の外し方が変わった（12/29 より前は KEY の形で外していた＝on と off が同じ指紋）");
+  if (M.envFingerprintOf({ QQ_TOKEN_SWITCH: "on" }, {}, r, stage).text !== "QQ_TOKEN_SWITCH=on" || M.envFingerprintOf({ TT_KEY_ONE: "all" }, {}, r, stage).text !== "TT_KEY_ONE=all") bad("定数・表の形の段の名前が指紋に入らない");
+  const withKey = M.envFingerprintOf({ ANTHROPIC_API_KEY: "sk-aaa", OPENAI_API_KEY: "sk-ccc", NEAR_MAP_KEY: "on" }, { ANTHROPIC_API_KEY: "sk-bbb" }, r, stage);
+  if (withKey.text !== "NEAR_MAP_KEY=on" || withKey.text.includes("sk-")) bad(`本物の鍵の値が指紋に入った（${withKey.pairs.map(([k]) => k).join(",")}）`);
+  if (M.isFpName("CRON_LOG_TRIGGER", r, stage) || M.envFingerprintOf({ CRON_LOG_TRIGGER: "off" }, {}, r, stage).hash !== "") bad("道具の頭（CRON_）の段の名前が指紋に入った");
+  if (reuseKey({ ...rk, envFp: on.hash }) === reuseKey({ ...rk, envFp: off.hash })) bad("使い回しの鍵が on と off で同じ");
+  const salt = (h: string) => cassetteRunSalt({ envFp: h, host: "api.anthropic.com", action: "brain_fresh", rep: "1", mode: "record" });
+  if (salt(on.hash) === salt(off.hash)) bad("録音の鍵が on と off で同じ");
+  const mainEnv = M.defaultEnvOf({ NEAR_MAP_KEY: "on", LLM_TEST_MODE: "deepseek-all" }, on, {});
+  if ("NEAR_MAP_KEY" in mainEnv || mainEnv.LLM_TEST_MODE !== "deepseek-all") bad("前（main）の子の env に on の段のスイッチが残る");
+  if (M.defaultEnvOf({ NEAR_MAP_KEY: "on" }, oldOn, {}).NEAR_MAP_KEY !== "on") bad("試験の前提が崩れた（12/29 より前は前の子に on が残っていた＝その再現）");
+  if (M.isSecretEnvName("NEAR_MAP_KEY", stage) || !M.isSecretEnvName("NEAR_MAP_KEY") || !M.isSecretEnvName("ANTHROPIC_API_KEY", stage) || M.isSecretEnvName("DAY_SUBJECT_READER")) bad("秘密の形の決め（isSecretEnvName）");
+  // ④ 実物（app/）: 秘密の形の段の名前5つが指紋の名前・道具の頭は外す・秘密の形の段の名前は全部段の表の行にある（本物の鍵が段の口から混ざらない）
+  const ar = M.appReaders("."), as = M.appStageNames(".");
+  const five = ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_INPUT_KEY_STRICT", "DEPOSIT_KEY_FILL", "FC_REVISION_KEEP_BRAIN_KEY"];
+  for (const n of five) { if (!as.has(n)) bad(`app/ の ${n} が段の名前に入らない`); if (!M.isFpName(n, ar, as)) bad(`app/ の ${n} が指紋の名前にならない`); if (M.isFpName(n, ar)) bad(`試験の前提が崩れた（段の名前を渡さないのに ${n} が指紋の名前）`); }
+  if (!as.has("CRON_LOG_TRIGGER") || M.isFpName("CRON_LOG_TRIGGER", ar, as)) bad("app/ の CRON_LOG_TRIGGER（道具の頭）の扱い");
+  const regSrc = readFileSync("app/lib/switch-stage.ts", "utf8");
+  const reg = new Set<string>(); { const re = /\{\s*name\s*:\s*["'`]([A-Z][A-Z0-9_]{3,})["'`]\s*,\s*defaultStage\s*:/g; let m: RegExpExecArray | null; while ((m = re.exec(regSrc))) reg.add(m[1]); }
+  if (reg.size < 100) bad(`段の表の行が読めない（${reg.size}）`);
+  const secretStage = [...as].filter((n) => M.FP_SECRET_SHAPE_RE.test(n) && !M.FP_TOOL_RE.test(n));
+  const notInReg = secretStage.filter((n) => !reg.has(n));
+  if (notInReg.length) bad(`秘密の形の段の名前が段の表に無い（本物の鍵が段の口から混ざったかもしれない）: ${notInReg.join(",")}`);
+  for (const n of five) if (!secretStage.includes(n)) bad(`秘密の形の段の名前に ${n} が無い`);
+  const realSecrets = [...ar.keys()].filter((n) => M.FP_SECRET_SHAPE_RE.test(n) && !as.has(n));
+  if (realSecrets.length < 3) bad(`試験の前提: app/ が読む本物の鍵が少なすぎる（${realSecrets.length}）`);
+  for (const n of realSecrets) if (M.isFpName(n, ar, as)) bad(`app/ の本物の鍵 ${n} が指紋の名前になった`);
+  const fpOn = M.examEnvFingerprint({ NEAR_MAP_KEY: "on" }, "."), fpOff = M.examEnvFingerprint({}, ".");
+  if (fpOn.hash === fpOff.hash || !fpOn.text.includes("NEAR_MAP_KEY=on")) bad(`examEnvFingerprint の on と off が同じ（${fpOn.text}）`);
+  if (!M.examEnvFingerprintVsBase({ NEAR_MAP_KEY: "on" }, ".").text.includes("NEAR_MAP_KEY=on")) bad("examEnvFingerprintVsBase（下ごしらえと brain-exam の印の指紋）に段の名前が入らない");
+  // 止める: EXAM_ENV_FP_STAGE_NAMES=off＝12/29 より前の外し方（on と off が同じ指紋）
+  if (M.fpStageNamesOf({ EXAM_ENV_FP_STAGE_NAMES: " OFF " }) !== undefined || M.fpStageNamesOf({}) !== as) bad("止めるスイッチ（fpStageNamesOf）");
+  if (M.examEnvFingerprint({ NEAR_MAP_KEY: "on", EXAM_ENV_FP_STAGE_NAMES: "off" }, ".").hash !== M.examEnvFingerprint({ EXAM_ENV_FP_STAGE_NAMES: "off" }, ".").hash) bad("EXAM_ENV_FP_STAGE_NAMES=off で 12/29 より前の外し方に戻らない");
+  // ⑤ つなぎ: brain-exam の構成のスイッチ（meta.switches）も同じ決め（段の名前は KEY の形でも残す）
+  const be = readFileSync("scripts/brain-exam.ts", "utf8");
+  if (!be.includes("const metaStageNames = fpStageNamesOf(process.env);") || !be.includes("&& (!/KEY|SECRET|TOKEN/.test(k) || !!metaStageNames?.has(k))).sort())")) bad("brain-exam の meta.switches が段の名前の決めを使っていない");
+  if (be.includes("&& !/KEY|SECRET|TOKEN/.test(k)).sort())")) bad("brain-exam の meta.switches に前の外し方が残る");
+  console.log(`exam-env-fp の段の名前 ok（秘密の形の段の名前 ${secretStage.length}・本物の鍵 ${realSecrets.length} は外す）`);
+}

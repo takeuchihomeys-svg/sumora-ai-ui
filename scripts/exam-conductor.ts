@@ -1752,6 +1752,7 @@ async function nearPrepInRun(j: ExamJob & { file: string }, o: { setChild?: (c: 
     mkdirSync(recDir, { recursive: true });
     // 2026-12-27 作業員W2（#1698 の2つ目・統括役 12/27 19時台）: 「流れた」は今の版（依頼の作業ツリーの HEAD）で流れた回だけ数える（前の版の印で下ごしらえを飛ばすと最初の脚だけ欠ける・12/27 の q742・q764）。
     //   env は数えて1行に出すだけ（EXAM_NEAR_PREP_ENV=on で合わせる）。版が読めない時は今まで通り（印があれば流れた）
+    //   2026-12-29 作業員W2（#2072 の B）: env も既定で合わせる（同じ版で env が違う回は流れていない側・EXAM_NEAR_PREP_ENV=off で数えるだけ）。指紋は段の名前も入る（A・exam-env-fp）
     const head = gitShortHead(j.cwd);
     let envFp: string | null = null;
     try { envFp = examEnvFingerprintVsBase(all, j.cwd).hash; } catch { envFp = null; }
