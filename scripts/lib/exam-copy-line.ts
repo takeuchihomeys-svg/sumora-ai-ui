@@ -42,7 +42,8 @@ export function examCopyLine(c: ExamCopyLine): string {
 export type ParsedCopyLine = { id: string; rep: number; copied: number; conv: string; drift: boolean; appShown: boolean };
 /** 読む（純関数）。レーンの頭「[YUMA2] 」が付いていても読む。合わない行は null */
 export function parseExamCopyLine(line: string): ParsedCopyLine | null {
-  const m = line.match(/^\s*(?:\[[^\]]{1,20}\] )?\s*写した通: (q\d+)#(\d+) (\d+)通（.*?）・ブレインに渡した会話 ([0-9a-f]{8})/);
+  // 問題の id は q326 の形と全部の記録の解き直しの fr-261227-009 の形（12/10 から実物の口にあるのはこの2つだけ）
+  const m = line.match(/^\s*(?:\[[^\]]{1,20}\] )?\s*写した通: (q\d+|fr-\d+-\d+)#(\d+) (\d+)通（.*?）・ブレインに渡した会話 ([0-9a-f]{8})/);
   if (!m) return null;
   return { id: m[1], rep: Number(m[2]), copied: Number(m[3]), conv: m[4], drift: line.includes("（ずれ）"), appShown: line.includes("・app の線 ") };
 }

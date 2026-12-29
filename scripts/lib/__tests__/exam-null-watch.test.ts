@@ -141,5 +141,23 @@ const old = new Date(Date.now() - 5 * 86_400_000);
 utimesSync(join(dir, "r3-a.json"), old, old);
 t("minMtimeMs より古い結果は数えない（無ければ今まで通り）", runExamNullWatch(dir, "2026-12-12", { minMtimeMs: Date.now() - 86_400_000 }).sum.labels.length === 0 && runExamNullWatch(dir, "2026-12-12").sum.labels.length === 1);
 
+// 2026-12-29 W2（#2036 ③）: 実物 frs-2026-12-27（全部の記録の解き直し・レーン2本）の形。fr の形の回は今まで null の見張りに入っていなかった（null 3回が見えない）
+console.log("全部の記録の解き直しの回（fr の形）");
+const frs = [
+  "レーン（EXAM_CONCURRENCY=2）: 2本 YUMA2（d040f80a・線 scripts/.replay-out/brain-exam-floor-frs-2026-12-27-yuma2.json）・YUMA3（f7deb105・線 scripts/.replay-out/brain-exam-floor-frs-2026-12-27-yuma3.json）",
+  "=== テスト「brain-exam-frs-2026-12-27」 試行錯誤（全部 DeepSeek・Claude は止める） ===",
+  "[brain-core] Haiku analysis failed: conv=d040f80a-4fae-4fd0-abca-66eb2630906f Connection error.",
+  "[YUMA2] ✕ fr-261227-010#1 [全部の記録の解き直し] ブレイン=- 正解=AIX:estimate_sheet 失敗: ブレインが null",
+  "[YUMA3] ○ fr-261227-003#1 [全部の記録の解き直し] 本質=返信 ブレイン=返信 正解=返信",
+  "[brain-core] analyzeConversation abort: msgs fetch failed or empty d040f80a-4fae-4fd0-abca-66eb2630906f error: none",
+  "[YUMA2] 写した通: fr-261227-009#1 30通（前半 29・後半 1）・ブレインに渡した会話 d040f80a・線 2026-12-20T01:00:00.000Z・app の線 2026-12-24T01:00:00.000Z（ずれ）",
+  "[YUMA2] ✕ fr-261227-009#1 [全部の記録の解き直し] ブレイン=- 正解=2段 失敗: ブレインが null",
+].join("\n");
+const fr = parseNullRows(frs);
+t("fr の形の回も読む（3回・null 2）", fr.length === 3 && fr.filter((x) => x.brainNull).length === 2, JSON.stringify(fr.map((x) => x.id)));
+t("fr の null に名前（接続の失敗・線のずれ）", fr[0].reason === "ブレインの呼び出し失敗（接続の失敗）" && fr[2].reason === "線のずれ（app の線が書いた線と違う・読む側）", JSON.stringify(fr.map((x) => x.reason)));
+t("fr の形の写した通の行も読む", parseExamCopyLine("[YUMA2] 写した通: fr-261227-009#1 30通（前半 29・後半 1）・ブレインに渡した会話 d040f80a・線 なし")?.id === "fr-261227-009");
+t("回の行でない fr の字は読まない", parseNullRows("fr-261227-009#1 は null").length === 0);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

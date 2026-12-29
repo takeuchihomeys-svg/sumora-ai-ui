@@ -91,6 +91,19 @@ export function copyReasonOf(cp: ParsedCopyLine, cur: string | undefined): strin
 }
 
 /**
+ * 2026-12-29 作業員W2（台帳 #2036 ③）: 回の行（○/✕）。exam-preflight.parseRowMark は q326 の形しか読まず、全部の記録の解き直し（#1835・--problems）の
+ *   fr-261227-009 の形の回は null の見張りに1回も入っていなかった（12/26・12/27 の frs の null 6回＝名前があっても無くても数えられない）。
+ *   共有の parseRowMark（前の手の点検も使う）は変えず、この見張りだけ fr の形も読む
+ */
+export function nullRowMarkOf(line: string): { id: string; pass: boolean; brainNull: boolean } | null {
+  const r = parseRowMark(line);
+  if (r) return r;
+  const m = line.match(/^(?:\[[^\]]{1,20}\] )?([○✕]) (fr-\d+-\d+)#\d+[ 【]/);
+  if (!m) return null;
+  return { id: m[2], pass: m[1] === "○", brainNull: m[1] === "✕" && /失敗: ブレインが null/.test(line) };
+}
+
+/**
  * 口の全文を読み、回ごとに null・網の止まり・語・理由を付ける（純関数）。
  *   レーンは「レーン（…）: … YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。「=== テスト「」で組み直す。
  *   網でない理由: ブレインの呼び出し失敗の行（会話 id 付き）はそのレーンに結ぶ。⛔ の行はレーンが書かれないので、どのレーンでも次に出た null の回に付ける（近似・名前を見るため）。
@@ -127,7 +140,7 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
     }
     const why = stopReasonOf(l);
     if (why && !/本文に審査の事情/.test(l)) { other = why; continue; }
-    const r = parseRowMark(l);
+    const r = nullRowMarkOf(l);
     if (!r) continue;
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     const words = screen.get(lane) ?? [];
