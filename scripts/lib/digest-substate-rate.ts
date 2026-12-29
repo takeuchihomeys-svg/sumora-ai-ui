@@ -34,19 +34,38 @@
 // 2026-12-30 v4（作業員W2・#2081 ③・統括役 OK）: 葉の表（strategy-table）に4つ足した（葉に無い合うの置き場 4→0）＝(d) leaf_only の葉の入る所が広がった
 //   （12/15 19:43Z〜12/29 19:44Z の14日では 22 のまま）。自己点検 (b) の数を1行の物差し grasp:substate:places_not_in_leaves（all・値は件数・n は合うの置き場の行の数）に書く
 //   （台帳 #2093 の門は quality_daily の value だけを読む＝detail の中は読めない・統括役 12/30 7時台）。行は placesCheck を渡した時だけ出す。
+// 2026-12-30 v5（作業員W2・#2108 案3・統括役 12/30 8時台 OK「(c) 強い分かれ道が先の番は、線の数から外すだけにせず、朝の1行に別の数として必ず出してください（見張りをごまかさないため）」）:
+//   家が分かれ道の状態（SUBSTATES の at が ROUTE_BRANCHES の id）の判断（地図の中）を 合う／強い分かれ道が先／合わない の3つに分ける（homeBranch）。
+//     合う＝今までの atMatch と同じ（家の分かれ道か駅・本番の段で合う側の隣の駅）
+//     強い分かれ道が先＝分かれ道が家でなく、resolveRouteBranch の強い順（ROUTE_BRANCH_ORDER・写し・試験が本物の関数で組を当てて並びを確かめる）で家より先
+//       （1つの番に家より強い分かれ道がある＝読みの誤りではない。14日の 6番のうち3番は家の分かれ道も開いていた・3番は発言の型が1つで家が開けなかった）
+//     合わない＝それ以外（分かれ道が空か家より弱い）＝#2108 の線の数
+//   後から開く2つ（viewing_lapsed・apply_check_first）は強い順に入れない＝強い側に数えない（見張りを甘くしない側）。
+//   物差しの行 grasp:substate:home_branch_miss（all・値は合わないの割合 %・n は家が分かれ道の状態の判断・判断が0の日は行を出さない）。
+//   強い分かれ道が先の数は朝の1行（substateRateLineOf）と行の detail.stronger に必ず出す。
+//   12/15 19:43Z〜12/29 19:44Z の14日（手元の組の表）: 64＝合う 44・強い分かれ道が先 6・合わない 14（21.9%）。
 import { SUBSTATES, SUBSTATE_TABLE_ONLY, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT } from "../../app/lib/apply-route-substate";
 import { substateAtMatch, SUBSTATE_ALSO_AT as ROUTE_RECORD_ALSO_AT } from "../../app/lib/route-record";
 import { SUBSTATE_MATCH_ALSO_AT as ROUTE_SUBSTATE_ALSO_AT, substateLeafPlacesOf, type SubstatePlacesCheckIn } from "../../app/lib/substate-places";
 import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../../app/lib/strategy-table";
-import { ROUTE_NODES, ROUTE_BRANCHES } from "../../app/lib/apply-route-map";
+import { ROUTE_NODES, ROUTE_BRANCHES, type RouteBranchId } from "../../app/lib/apply-route-map";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "./map-check";
 
-export const DIGEST_SUBSTATE_VERSION = "digest-substate@4";
+export const DIGEST_SUBSTATE_VERSION = "digest-substate@5";
 /** 申込の後（地図の外）の別の行の metric（統括役 12/29 23時台の決め ①） */
 export const DIGEST_SUBSTATE_OUT_OF_MAP_METRIC = "grasp:substate:out_of_map";
 /** v4: 葉に無い合うの置き場の数（自己点検 (b)・all・値は件数＝0 が線） */
 export const DIGEST_SUBSTATE_PLACES_METRIC = "grasp:substate:places_not_in_leaves";
+/** v5: 家が分かれ道の状態の合わない割合（#2108 案3・all・値は %・強い分かれ道が先は detail.stronger＝線の数の外） */
+export const DIGEST_SUBSTATE_HOME_MISS_METRIC = "grasp:substate:home_branch_miss";
+/** v5: resolveRouteBranch（app/lib/apply-route-map.ts）の強い順の写し。並びが変われば試験（本物の関数で2つの引き金を同時に当てる）が止める */
+export const ROUTE_BRANCH_ORDER: readonly RouteBranchId[] = [
+  "declined", "postponed", "other_agent_viewing", "rank_waiting", "rank_offered", "competing_estimate", "screening_concern", "negotiation",
+  "brought_property", "condition_change", "cannot_come_soon", "move_in_later", "considering", "new_arrival_wait", "silent",
+];
+/** v5: 位置を作った後から開く分かれ道（withLapsedViewing・withApplyCheckFirst）＝強い順に入れない（強い側に数えない） */
+export const ROUTE_BRANCH_LATE: readonly RouteBranchId[] = ["viewing_lapsed", "apply_check_first"];
 /** 朝の数えの窓（日）＝ほかの駅の物差し（route:station_misread_move 等）と同じ */
 export const DIGEST_SUBSTATE_WINDOW_DAYS = 14;
 export type WriterKind = "takeuchi" | "employee" | "none" | "unwatched";
@@ -72,6 +91,8 @@ type ShapeIn = {
   subTodo: Readonly<Record<string, string>>;
   /** v3 (d): 状態 → その状態の葉の入る所（駅と分かれ道）。無い＝leafOnly は数えない */
   leafPlaces?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** v5: 分かれ道の強い順（無い＝ROUTE_BRANCH_ORDER）。家が分かれ道の状態の「強い分かれ道が先」を決める */
+  branchOrder?: readonly string[];
 };
 export const DIGEST_SUB_SHAPE: ShapeIn = {
   substates: SUBSTATES, tableOnly: SUBSTATE_TABLE_ONLY, noSubOk: MAP_NO_SUB_OK, subTodo: MAP_SUB_TODO,
@@ -98,6 +119,9 @@ export type SubRateIn = { ar: string | null | undefined; writer: WriterKind; als
 /** atMatch は合う数（alsoOn の行は隣の駅も含む）・alsoAt は隣の駅の数・alsoCounted はそのうち合う側に数えた数・leafOnly は合わないうち葉の入る所にはある数（v3 (d)） */
 export type SubRateCell = { n: number; withSub: number; atMatch: number; alsoAt: number; alsoCounted: number; leafOnly: number; unknownSub: number; subPct: number | null; atMatchPct: number | null };
 export type SubRateStation = SubRateCell & { home: SubHomeKind; byWriter: Record<WriterKind, SubRateCell> };
+/** v5: 家が分かれ道の状態の判断の数（n＝判断・match＝合う・stronger＝強い分かれ道が先・miss＝合わない＝線の数・3つの和は n） */
+export type HomeBranchCell = { n: number; match: number; stronger: number; miss: number };
+export type HomeBranchRate = HomeBranchCell & { missPct: number | null; strongerPct: number | null; bySub: Record<string, HomeBranchCell> };
 export type SubRate = {
   version: string;
   /** 駅も分かれ道も読めない ar（空・"-|-|…"・文字列でない）と、駅が無く分かれ道だけの判断 */
@@ -109,6 +133,8 @@ export type SubRate = {
   offStation: Record<string, number>;
   /** 申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断（分母の外・byNode は駅ごとの判断の数） */
   outOfMap: SubRateCell & { byNode: Record<string, number> };
+  /** v5: 家が分かれ道の状態の判断（地図の中）の 合う・強い分かれ道が先・合わない（#2108 案3） */
+  homeBranch: HomeBranchRate;
 };
 const pct = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
 const cell = (): SubRateCell => ({ n: 0, withSub: 0, atMatch: 0, alsoAt: 0, alsoCounted: 0, leafOnly: 0, unknownSub: 0, subPct: null, atMatchPct: null });
@@ -124,6 +150,9 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
   const off: Record<string, number> = {};
   let noAr = 0, branchOnly = 0;
   const subById = new Map(shape.substates.map((s) => [s.id, s] as const));
+  const order = shape.branchOrder ?? ROUTE_BRANCH_ORDER;
+  const hb: HomeBranchCell = { n: 0, match: 0, stronger: 0, miss: 0 };
+  const hbBy: Record<string, HomeBranchCell> = {};
   for (const r of rows) {
     const p = parseAr(typeof r.ar === "string" ? r.ar : null);
     if (!p) { noAr++; continue; }
@@ -142,6 +171,13 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
     // 申込の後（地図の外）は分母の外の別の数え（竹内さんの決め「申込以降は対象外」・統括役 12/29 23時台の決め ①）
     if (p.node && own(shape.noSubOk, p.node)) { bump(oom); oomBy[p.node] = (oomBy[p.node] ?? 0) + 1; continue; }
     bump(total); bump(w[kind]);
+    // v5（#2108 案3）: 家が分かれ道の状態は 合う／強い分かれ道が先／合わない に分ける（地図の中の判断だけ・駅の無い分かれ道だけの判断も入れる）
+    if (sub && own(ROUTE_BRANCHES, sub.at)) {
+      const hi = order.indexOf(sub.at), bi = p.branch ? order.indexOf(p.branch) : -1;
+      const stronger = !match && !!p.branch && p.branch !== sub.at && bi >= 0 && hi >= 0 && bi < hi;
+      const c = (hbBy[sub.id] ??= { n: 0, match: 0, stronger: 0, miss: 0 });
+      for (const x of [hb, c]) { x.n++; if (match) x.match++; else if (stronger) x.stronger++; else x.miss++; }
+    }
     if (has && !match) off[p.substate!] = (off[p.substate!] ?? 0) + 1;
     if (!p.node) { branchOnly++; continue; }
     const s = (st[p.node] ??= { c: cell(), w: byW() });
@@ -153,7 +189,8 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
   }
   const offStation = Object.fromEntries(Object.entries(off).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
   const byNode = Object.fromEntries(Object.entries(oomBy).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
-  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation, outOfMap: { ...fin(oom), byNode } };
+  const homeBranch: HomeBranchRate = { ...hb, missPct: pct(hb.miss, hb.n), strongerPct: pct(hb.stronger, hb.n), bySub: Object.fromEntries(Object.entries(hbBy).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))) };
+  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation, outOfMap: { ...fin(oom), byNode }, homeBranch };
 }
 
 /** 朝の頁・係の1行（数と駅の id だけ） */
@@ -168,6 +205,8 @@ export function substateRateLineOf(r: SubRate, windowDays = DIGEST_SUBSTATE_WIND
     `判断書の細かい状態（${windowDays}日・判断 ${t.n}）: 入る ${t.withSub}（${t.subPct ?? "-"}%）・駅か分かれ道と合う ${t.atMatch}（${t.atMatchPct ?? "-"}%）・隣の駅 ${t.alsoAt}（うち本番の段で合う側 ${t.alsoCounted}）・合わないうち葉の入る所にはある ${t.leafOnly}`,
     `従業員 ${e.atMatch}/${e.n}（${e.atMatchPct ?? "-"}%）・竹内さん ${k.atMatch}/${k.n}（${k.atMatchPct ?? "-"}%）`,
     `網で出る置き場のある駅で合う ${netM}/${netN}（${pct(netM, netN) ?? "-"}%）`,
+    // v5（#2108 案3）: 強い分かれ道が先は線の数の外だが、毎朝必ず別の数で出す（統括役「見張りをごまかさないため」）
+    `家が分かれ道の状態 ${r.homeBranch.n}: 合わない ${r.homeBranch.miss}（${r.homeBranch.missPct ?? "-"}%）・強い分かれ道が先 ${r.homeBranch.stronger}（線の数の外・別に数える）`,
     o.n ? `申込の後（地図の外・分母の外）${o.n}（札あり ${o.withSub}）` : "",
     tbl.length ? `置き場が表の札だけの駅 ${tbl.join("・")}` : "",
     todo.length ? `作る行の駅 ${todo.join("・")}` : "",
@@ -182,6 +221,7 @@ export type SubRateQualityRow = { day: string; metric: string; scope: string; va
 /** quality_daily の行（day・metric・scope で上書き）: grasp:substate の all（駅か分かれ道と合う率）と書き手ごと（従業員・竹内さん）と、
  *  申込の後（地図の外）の別の行 grasp:substate:out_of_map（all・値は札が付いた割合・n は判断）。alsoAtStage は台本が読んだ本番の段の字（detail に残すだけ）。
  *  v4: placesCheck（substate-places.substatePlacesSummaryOf の形）を渡した時だけ、葉に無い合うの置き場の数の行 grasp:substate:places_not_in_leaves（all・値は件数・n は合うの置き場の行）。
+ *  v5: 家が分かれ道の状態の合わない割合の行 grasp:substate:home_branch_miss（all・値は %・n は判断・強い分かれ道が先は detail.stronger・判断が0の日は出さない）。
  *  数が読めない（数でない）時は行を出さない（推測で 0 にしない） */
 export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS, opts: { alsoAtStage?: string | null; placesCheck?: Record<string, unknown> | null } = {}): SubRateQualityRow[] {
   const detail = (c: SubRateCell, extra: Record<string, unknown> = {}) => ({
@@ -202,6 +242,12 @@ export function substateRateQualityRows(r: SubRate, day: string, windowDays = DI
   out.push({
     day, metric: DIGEST_SUBSTATE_OUT_OF_MAP_METRIC, scope: "all", value: o.subPct, n: o.n, source: DIGEST_SUBSTATE_SOURCE,
     detail: { unit: "%", version: r.version, window_days: windowDays, with_sub: o.withSub, at_match: o.atMatch, unknown_sub: o.unknownSub, by_node: o.byNode, note: "申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断＝竹内さんの決め「申込以降は対象外」で grasp:substate の分母から外した数（値は札が付いた割合）" },
+  });
+  // v5（#2108 案3）: 家が分かれ道の状態の合わない割合（判断が無い日は行を出さない＝推測で 0 にしない）。強い分かれ道が先は detail に必ず残す
+  const hb = r.homeBranch;
+  if (hb.n > 0) out.push({
+    day, metric: DIGEST_SUBSTATE_HOME_MISS_METRIC, scope: "all", value: hb.missPct, n: hb.n, source: DIGEST_SUBSTATE_SOURCE,
+    detail: { unit: "%", version: r.version, window_days: windowDays, match: hb.match, stronger: hb.stronger, stronger_pct: hb.strongerPct, miss: hb.miss, by_sub: hb.bySub, note: "家が分かれ道の状態の判断（地図の中）のうち、家の分かれ道でも合うの置き場でもなく、強い分かれ道が先でもない割合（#2108 の線の数）。強い分かれ道が先（stronger）は線の数の外で別に数える（resolveRouteBranch の強い順の写し ROUTE_BRANCH_ORDER）" },
   });
   const pc = opts.placesCheck;
   const notIn = pc ? pc.match_not_in_leaves : undefined, matchRows = pc ? pc.match : undefined;
