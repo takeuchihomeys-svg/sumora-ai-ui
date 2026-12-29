@@ -32,8 +32,8 @@ t("台帳のスイッチ: 作る側も読む側の親も正本に載っている
 });
 t("束は多い順・同じ束に例は8つまで・名前は4つまで", () => {
   const ledger = Array.from({ length: 10 }, (_, i) => L(100 + i, `ROUTE_X${i}`));
-  const codeFiles = new Map(ledger.map((r) => [r.switch_name, ["app/lib/route-next-stone.ts"]] as const));
-  const inv = flowCanonInventoryOf({ stages, mapRows, watch: null, ledger: [...ledger, L(1, "ONE_Y")], codeFiles: new Map([...codeFiles, ["ONE_Y", ["app/lib/final-check.ts"]]]) });
+  const codeFiles = new Map<string, readonly string[]>(ledger.map((r): [string, readonly string[]] => [r.switch_name, ["app/lib/route-next-stone.ts"]]));
+  const inv = flowCanonInventoryOf({ stages, mapRows, watch: null, ledger: [...ledger, L(1, "ONE_Y")], codeFiles: new Map<string, readonly string[]>([...codeFiles, ["ONE_Y", ["app/lib/final-check.ts"]]]) });
   assert.equal(inv.unplacedFamilies[0].family, "route"); assert.equal(inv.unplacedFamilies[0].n, 10);
   assert.equal(inv.unplacedFamilies[0].ids.length, 8); assert.equal(inv.unplacedFamilies[0].names.length, 4);
   assert.equal(inv.unplacedFamilies[1].family, "final");
