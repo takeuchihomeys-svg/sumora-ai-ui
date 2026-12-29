@@ -22,11 +22,11 @@ const withSrc = (f: PrincipleFact): PrincipleFact => ({ ...f, sources: P7.source
 
 // ① 帳面の形
 t("帳面の自己点検が空", () => assert.deepEqual(patternBookProblems(PATTERN_BOOK, AREAS), []));
-t("12/24 の型 T1〜T7 と 12/28 の見つけ T8〜T13 が全部ある（#1601 の書き置きの順）", () =>
-  assert.deepEqual(PATTERN_BOOK.map((p) => p.key), ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13"]));
-t("応用の繰り返し: 当てた先で見つけた型は親の型を持つ（T4←T2・T8←T1・T9←T10・T13←T12）", () => {
+t("12/24 の型 T1〜T7 と 12/28 の見つけ T8〜T13・12/30 の T14 が全部ある（#1601 の書き置きの順）", () =>
+  assert.deepEqual(PATTERN_BOOK.map((p) => p.key), ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14"]));
+t("応用の繰り返し: 当てた先で見つけた型は親の型を持つ（T4←T2・T8←T1・T9←T10・T13←T12・T14←T12）", () => {
   const from = Object.fromEntries(PATTERN_BOOK.filter((p) => p.from).map((p) => [p.key, p.from]));
-  assert.deepEqual(from, { T4: "T2", T8: "T1", T9: "T10", T13: "T12" });
+  assert.deepEqual(from, { T4: "T2", T8: "T1", T9: "T10", T13: "T12", T14: "T12" });
 });
 t("物差しの書き手のファイルがあり、物差しの頭を書いている（T8 を帳面にも当てる）", () => {
   for (const p of PATTERN_BOOK) for (const d of p.domains) {
@@ -43,9 +43,9 @@ t("帳面が読む物差しは重ならない名前の一覧（流れの点検�
   assert.equal(ms.length, 17); // 12/28 #1970 で T5 × 返信（reply_match_28d:snapshot_gap）を足した
   assert.ok(ms.includes("backdata:missing_turns") && ms.includes("brain:material_timeout:near_opinion"));
 });
-t("当てた分野の無い型も行に残す（T7・T9 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた）", () => {
+t("当てた分野の無い型も行に残す（T7・T9・T14 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた・T14 は #2098 の数え直しの後に当てる）", () => {
   const empty = PATTERN_BOOK.filter((p) => !p.domains.length).map((p) => p.key);
-  assert.deepEqual(empty, ["T7", "T9"]);
+  assert.deepEqual(empty, ["T7", "T9", "T14"]);
   for (const k of empty) assert.ok(PATTERN_BOOK.find((p) => p.key === k)!.next.length > 0, k);
 });
 
@@ -141,9 +141,9 @@ t("本物の帳面: 行が1つも無い日は 0（書かれていない組に全
   const f = patternBookFact([], { nowMs: NOW, testExists: () => false });
   assert.equal(f.value, 0);
   assert.equal(subOf(f, "物差しが7日").value, f.n);
-  assert.equal(subOf(f, "7日に新しく見つけた型").value, 13, "12/21 より後に見つけた型（12/24 の T1〜T7・12/28 の T8〜T13）");
+  assert.equal(subOf(f, "7日に新しく見つけた型").value, 14, "12/21 より後に見つけた型（12/24 の T1〜T7・12/28 の T8〜T13・12/30 の T14）");
   const later = patternBookFact([], { nowMs: Date.parse("2027-01-02T00:00:00Z"), testExists: () => false });
-  assert.equal(subOf(later, "7日に新しく見つけた型").value, 6, "1/2 から見ると 12/26 より後の T8〜T13 だけ");
+  assert.equal(subOf(later, "7日に新しく見つけた型").value, 7, "1/2 から見ると 12/26 より後の T8〜T14 だけ");
 });
 
 // ⑤ つながり（流れの点検と正本）

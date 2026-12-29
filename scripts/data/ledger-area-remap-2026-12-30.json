@@ -1,0 +1,12 @@
+{
+ "at": "2026-12-29T19:06:12.142Z",
+ "by": "scripts/ledger-area-remap.ts（#1886 ④）",
+ "note": "元の名前の記録（消さない）。戻す: --undo --record=<このファイル>",
+ "changes": [
+  {
+   "id": 2068,
+   "from": null,
+   "to": "地図"
+  }
+ ]
+}
