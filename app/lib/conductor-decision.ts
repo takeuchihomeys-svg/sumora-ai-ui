@@ -17,9 +17,13 @@
 //   ⑦ の「結果が手元にある」はブレインからは見えない（確かめの結果はスタッフだけが知る＝P0「人だけが知る情報は AIX」）。
 //     見えるのは 今すぐ結果を出せる（印 result_now_ready）・確かめの結果の1行（印 check_result_state）・確かめの約束が開いている の3つだけ＝res に分けて残す（穴は統括役へ）
 //   止める: CONDUCTOR_DECISION_RECORD=off（段階で読む・既定 all・記録だけ＝返信と AIX とプロンプトは1バイトも変えない）
+//   2026-12-29 作業員W2（台帳 #2055・統括役 12/29 12時台「判断書の地図の声（conductor-decision.ts:95）は、その正本を読むようにする」）:
+//     地図の声は地図の正本の一手（apply-route-map の routeStepOfRecord → routeStepMovesOf）で読む。2段の一手（ヒアリング「約束の返信→物件ピックアップした」等）は
+//     この番の返信（約束）も地図の手・約束を果たす AIX は by.mapThen（短い形 sg.mt）に残す。記録の一手が正本と違う時（選び直しのスイッチ・古い地図）は今まで通り next_aix だけ
 import { stagedOnGlobal } from "./staged-global";
 import { customerSignalsOf, holdIntentOf, turnSceneOf } from "./turn-situation";
 import { YUMA_CONVERSATION_ID } from "./test-conversations";
+import { routeStepMovesOf, routeStepOfRecord } from "./apply-route-map";
 
 export const CONDUCTOR_DECISION_VERSION = "v1" as const;
 export type DecisionSrc = "brain" | "desk" | "map" | "feel" | "pri" | "alt";
@@ -30,8 +34,9 @@ export type ConductorDecision = {
   at: { node: string | null; branch: string | null; sub: string | null; scene: string | null; sig: string[] };
   focus: { f: string | null; pri: string[]; n: number; toConfirm: number | null; mismatch: number | null };
   cands: DecisionCand[];
-  /** ③ の続き: 出所ごとの勧め（AIX の鍵だけ・地図の [] は返信・null は欄が無い）＝受け持ち表の ② 使う・③ 反映の元（統括役 12/25 (c)） */
-  by: { desk: string | null; map: string[] | null; feel: string | null; pri: string[] };
+  /** ③ の続き: 出所ごとの勧め（AIX の鍵だけ・地図の [] は返信・null は欄が無い）＝受け持ち表の ② 使う・③ 反映の元（統括役 12/25 (c)）。
+   *  mapThen（2026-12-29 #2055）: 地図の一手が2段の時だけ＝約束の返信の後に約束を果たす AIX の鍵（この番の返信も地図の手） */
+  by: { desk: string | null; map: string[] | null; mapThen?: string[]; feel: string | null; pri: string[] };
   pred: null;
   pick: { m: string; rank: number | null; src: string | null; map: boolean | null; desk: boolean | null };
   hand: string[];
@@ -93,7 +98,9 @@ export function conductorDecisionOf(meta: Record<string, unknown> | null | undef
     if (deskPick) add(`aix:${deskPick}`, "desk");
     for (const c of arr(desk?.cands)) { const k = aixKey(c); if (k) add(`aix:${k}`, "desk"); }
     const mapNext = arr(ar?.next_aix).map(aixKey).filter((k): k is string => !!k);
-    const mapMoves = ar ? (mapNext.length ? mapNext.map((k) => `aix:${k}`) : ["reply"]) : [];
+    const mapStep = ar ? routeStepMovesOf(routeStepOfRecord(ar)) : null;
+    const mapMoves = mapStep ? [...mapStep.now, ...mapStep.later] : ar ? (mapNext.length ? mapNext.map((k) => `aix:${k}`) : ["reply"]) : [];
+    const mapThen = mapStep?.two ? mapStep.later.map((m) => m.slice(4)) : [];
     for (const m of mapMoves) add(m, "map");
     const fn = obj(obj(meta.feeling_conductor)?.next);
     { const k = aixKey(fn?.aix); if (k) add(`aix:${k}`, "feel"); }
@@ -105,7 +112,7 @@ export function conductorDecisionOf(meta: Record<string, unknown> | null | undef
     if (!top.includes(pick)) top = [...top.slice(0, MAX_CANDS - 1), pick];
     const cands: DecisionCand[] = top.map((m) => ({ m, from: [...found.get(m)!].sort((a, b) => SRC_WEIGHT[b] - SRC_WEIGHT[a]) }));
     const rank = top.indexOf(pick) + 1 || null;
-    const by = { desk: deskPick, map: ar ? mapNext.slice(0, 3) : null, feel: aixKey(fn?.aix), pri: [...new Set(pris.map((p) => aixKey(p.aix)).filter((k): k is string => !!k))].slice(0, 3) };
+    const by: ConductorDecision["by"] = { desk: deskPick, map: ar ? mapNext.slice(0, 3) : null, ...(mapThen.length ? { mapThen } : {}), feel: aixKey(fn?.aix), pri: [...new Set(pris.map((p) => aixKey(p.aix)).filter((k): k is string => !!k))].slice(0, 3) };
     // ⑤ 選んだ手
     const pickRec = {
       m: pick, rank,
@@ -177,16 +184,26 @@ export function conductorDecisionDigest(d: unknown): Record<string, unknown> | n
 }
 
 /** 出所ごとの勧めの短い形（d＝AIX の統括の選び・m＝地図の次（"" は返信）・f＝気持ちの表の次・p＝優先の AIX・複数は + でつなぐ）。
- *  受け持ち表（app/lib/conductor-ownership.ts）の判断書の行が、最終の AIX（digest.aix）と比べて ② 使う・③ 反映を数える元 */
+ *  受け持ち表（app/lib/conductor-ownership.ts）の判断書の行が、最終の AIX（digest.aix）と比べて ② 使う・③ 反映を数える元。
+ *  mt（2026-12-29 #2055）＝地図の一手が2段の時だけ・約束を果たす AIX（ある番はこの番の返信も地図の手＝decisionMapHitOf・受け持ち表の decision_map も同じ読み） */
 function suggestDigest(by: Record<string, unknown> | null): Record<string, string> | null {
   if (!by) return null;
   const keys = (v: unknown) => arr(v).filter((k): k is string => typeof k === "string" && !!k);
   const sg: Record<string, string> = {};
   const d = s(by.desk); if (d) sg.d = d;
   if (Array.isArray(by.map)) sg.m = keys(by.map).join("+");
+  if (Array.isArray(by.map) && keys(by.mapThen).length) sg.mt = keys(by.mapThen).join("+");
   const f = s(by.feel); if (f) sg.f = f;
   const p = keys(by.pri); if (p.length) sg.p = p.join("+");
   return Object.keys(sg).length ? sg : null;
+}
+/** 2026-12-29 W2（#2055）: 短い形の地図の勧め（sg.m・sg.mt）が実際の手（"reply"／"aix:<鍵>"）と合うか（勧めの無い番は null）。
+ *  返信は m が空（返信の駅）か mt がある（2段の一手＝この番は約束の返信）時に合う・AIX は m の鍵のどれか（判断書の pick.map と同じ読み） */
+export function decisionMapHitOf(sg: Record<string, unknown> | null | undefined, actual: string): boolean | null {
+  const m = sg?.m;
+  if (typeof m !== "string") return null;
+  if (actual === "reply") return m === "" || (typeof sg?.mt === "string" && sg.mt !== "");
+  return m.split("+").filter(Boolean).some((k) => `aix:${k}` === actual);
 }
 
 export type DecisionDigestRow = { cdv?: unknown };

@@ -47,6 +47,24 @@ export function currentMapVocab(): MapVocab {
 export function currentMapVersion(): string {
   return mapVersionOf(currentMapVocab());
 }
+/**
+ * 2026-12-29 作業員W2（台帳 #2055）: 一手の返信の手と2段（apply-route-map の RouteStep.reply・afterPromise）の指紋 s＋8桁。地図の版（m＋8桁）には入れない＝
+ *   label の言い直しと同じく、表の駅・分かれ道・mapNext を変えない（全部の記録の表を版で分けない・fill-turn-backdata の今の記録の門 loadRec は写しと版の一致で読む）。
+ *   当てはめの P1 の塊の2段の書き方は、回した時のコードの正本で決まる＝輪の行に mapS として残す（書き方が変わった晩を分けて読める）
+ */
+export type MapStepVocab = Array<[key: string, reply: string[] | null, after: string[]]>;
+type StepLike = { next?: { reply?: readonly string[]; afterPromise?: readonly string[] } | null };
+export function mapStepVocabOf(nodes: Readonly<Record<string, StepLike>>, branches: Readonly<Record<string, StepLike>>): MapStepVocab {
+  const row = (k: string, x: StepLike): [string, string[] | null, string[]] => [k, x.next?.reply ? [...x.next.reply] : null, [...(x.next?.afterPromise ?? [])]];
+  return [...Object.keys(nodes).sort().map((k) => row(k, nodes[k])), ...Object.keys(branches).sort().map((k) => row(`分:${k}`, branches[k]))];
+}
+export const MAP_STEP_VERSION_RE = /^s[0-9a-f]{8}$/;
+export function mapStepVersionOf(v: MapStepVocab): string {
+  return "s" + fnv1a(JSON.stringify(v));
+}
+export function currentMapStepVersion(): string {
+  return mapStepVersionOf(mapStepVocabOf(ROUTE_NODES, ROUTE_BRANCHES));
+}
 
 // ─── 表の確かめ（印の無い表）──────────────────────────────────────────────
 export type MapTurnLike = {
