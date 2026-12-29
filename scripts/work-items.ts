@@ -6,6 +6,7 @@
 //     --list [--stage=built_off] [--area=2通] [--owner=作業員M]      段ごとの残りの件数と上位
 //     --add --title=... [--area= --origin= --stage= --owner= --switch= --switch-default= --priority= --quote= --next= --line=<線> [--no-line --note=理由] --work-log-task= --kb=a,b --turn=<見張りの番の id,…>]
 //       （12/30 #2093: 竹内さんの頼みと人が持つ弱い所の行は線が要る・--line は next_step の頭の【線】の1行。--stage で on／done にする時は数で読める線を朝の数と照らし、届かなければ断る）
+//       （12/30 #1886 ②: --area は辞書 app/lib/ledger-area-dict.ts の正式の名前か言い換え。辞書に無い名前は断る・辞書に足す新しい名前だけ --area-new --note=理由）
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --link=<id> --work-log-task=<作業名> [--dry] [--replace --note=理由] [--force]   今ある行に work_log の作業名を後からつなぐ（二重につながない・段は変えない・12/24 W1）
 //     --name-switch=<id> --switch=<スイッチの名前> [--dry] [--replace --note=理由] [--force]   名前の無い行にスイッチの名前を付ける（名簿に無い・別の行に付いている時は書かない・段は変えない・12/24 W1）
@@ -17,6 +18,21 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
 import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
+import { LEDGER_AREAS, ledgerAreaForWrite, ledgerAreaOf } from "../app/lib/ledger-area-dict"; // 2026-12-30 統括役（#1886 ② の取りこぼし）: --add の分野も辞書を通す
+
+/** --add の分野（純関数・2026-12-30 統括役・#1886 ② の取りこぼし）: 12/30 07:31 の整理の点検で辞書に無い分野が 1→4（「DB の整理整頓（柱9）」「試験の仕組み（柱8）」）＝
+ *  書く台本は ledgerAreaForWrite を通すのに、手で足すこの道具だけ通していなかった。言い換え→正式の名前・空と種類の名前→題から推す（書く台本と同じ）。
+ *  辞書に無い名前は断る（正式の名前を並べる）。辞書に足すつもりの新しい名前だけ --area-new --note=理由 でそのまま入れる（毎朝の点検が辞書に足す合図として出す）。
+ *  自動で --add を呼ぶのは audit-night-cost の「--area=試験」だけ（正式の名前）＝晩の点検は落ちない */
+export function addAreaOf(raw: string | null, title: string, allowNew: boolean): { area: string | null; refuse: string | null; note: string | null } {
+  const how = ledgerAreaOf(raw).how;
+  const area = ledgerAreaForWrite(raw, title);
+  if (how === "unknown" && !allowNew) return { area: null, refuse: `分野「${raw}」は辞書（app/lib/ledger-area-dict.ts）に無い。正式の名前: ${LEDGER_AREAS.map((e) => e.name).join("・")}（辞書に足す新しい名前なら --area-new --note=理由）`, note: null };
+  if (how === "unknown") return { area, refuse: null, note: `⚠ 分野「${raw}」は辞書に無い新しい名前として入れる（辞書 app/lib/ledger-area-dict.ts に足すまで毎朝の整理の点検に出る）` };
+  if (how === "alias") return { area, refuse: null, note: `分野: 「${raw}」→ 正式の名前「${area}」` };
+  if ((how === "empty" || how === "kind") && area) return { area, refuse: null, note: `分野: 題から「${area}」${how === "kind" ? `（「${raw}」は種類の名前で分野ではない）` : ""}` };
+  return { area, refuse: null, note: null };
+}
 
 export const STAGES = ["todo", "building", "built_off", "testing", "passed", "on", "done", "blocked", "waiting_owner", "dropped"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -122,8 +138,11 @@ async function cmdAdd() {
   //   （audit-night-cost 等の見張りが --add で弱い所の行を作るので、ここで断ると晩の点検が落ちる）
   const nextArg = arg("next"), lineArg = arg("line").trim();
   const nextStep = lineArg ? `${LINE_MARK}${lineArg}${nextArg ? `\n${nextArg}` : ""}` : nextArg || null;
+  const ar = addAreaOf(arg("area") || null, title, flag("area-new") && !!arg("note"));
+  if (ar.refuse) throw new Error(ar.refuse);
+  if (ar.note) console.log(ar.note);
   const row = {
-    title, area: arg("area") || null, origin: arg("origin") || null, stage, owner: arg("owner") || null, switch_name: arg("switch") || null, switch_default: arg("switch-default") || null,
+    title, area: ar.area, origin: arg("origin") || null, stage, owner: arg("owner") || null, switch_name: arg("switch") || null, switch_default: arg("switch-default") || null,
     priority: arg("priority") ? Number(arg("priority")) : null, requested_quote: arg("quote") || null, requested_at: arg("requested-at") || new Date().toISOString(),
     next_step: nextStep, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
   };
