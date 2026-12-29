@@ -167,6 +167,7 @@ import { sentScopeEquipmentMaterial } from "@/app/lib/sent-scope-equipment-quest
 import { generalMoveInFrom, generalMoveInMaterial } from "@/app/lib/general-movein-question"; // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）
 import { searchModeCondSuffix, searchModeSchemaField, searchModeRawOf, searchModeExtraColumns, searchModeCallField, SEARCH_MODE_FIELD } from "@/app/lib/search-mode-brain";
 import { withAixMissingCue, aixMissingRawOf } from "@/app/lib/aix-missing-brain"; // 2026-12-09 作業員D（AIX_MISSING_BRAIN 既定 off）
+import { brainReadFirstCaller } from "@/app/lib/brain-read-first"; // 2026-12-29 作業員W1（#2064 案2・BRAIN_READ_FIRST・段で読む・既定 off）: ② 読む→③〜⑤ の数→一手（callBrain の入れ物）
 // 2026-12-09 作業員C（竹内さんの決定 12/09・KB f77f229c・PREF_MAP_BRAIN 既定 off）: こだわりの地図の材料・出力の欄・受け取り。分かれ道は pref-map-brain の中
 import { prefMapCondSuffix, prefMapRawOf, prefMapExtraColumns } from "@/app/lib/pref-map-brain"; import { commuteModeExtraColumns, commuteCondLine, commuteBrainField } from "@/app/lib/commute-mode-brain"; // 2026-12-11 作業員C（commute_mode・AREA_MODE_DIST・同じ行に）
 import { latentRowCandidate, latentSubkindsOn } from "@/app/lib/latent-subkinds";
@@ -5355,11 +5356,18 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     //   ここに system の文字列を直接書かない（温めと1文字でも違うと「毎回読めているつもりで毎回書いている」状態になる）
     // 2026-09-13 RAG 監査: 旧 5m は45回中12回で書き直し（直前の呼び出しから5分13秒〜51分）＝ブレイン入力費用の約11%の損。
     //   内容が変われば TTL に関係なくキャッシュは外れるので、5m にする利点は無い → 1h
-    const callBrain = (headers: Record<string, string> = brainHeaders) => client.messages.create({
-      ...brainRequestBase(sys),
-      max_tokens: 4000,
-      messages: [{ role: "user", content: userContent }],
-    }, { headers });
+    // 2026-12-29 作業員W1（#2064 案2・統括役 16:44 の決め・竹内さん KB P1 253a706b・BRAIN_READ_FIRST・段で読む・既定 off）: callBrain の式だけを入れ物（app/lib/brain-read-first.ts）に替えた。
+    //   off・2回目以降の呼び出しは send(userContent, headers)＝今と1字も同じ送る文。on の最初の1回だけ ② 読む（地図と木の行を外す）→ ③〜⑤ の数 → 一手 の2回（1回目が使えない番は今の1回に合流）
+    const callBrain = brainReadFirstCaller({
+      send: (content: typeof userContent, headers: Record<string, string>) => client.messages.create({
+        ...brainRequestBase(sys),
+        max_tokens: 4000,
+        messages: [{ role: "user", content }],
+      }, { headers }),
+      content: () => userContent,
+      headers: brainHeaders,
+      turn: () => ({ fresh: isFreshLayer, postApply: isPostApplyStatus(convStatus), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc?.node ?? null, customerText: unrepliedTurn.text ?? "", conversationId: conversationId ?? null, marks: materialMarks }),
+    });
     // 2026-11-13 作業員5（BRAIN_DEPTH_V2=on・浅い番だけ・記録）: 浅い番を軽くしたら呼び出しの字数がどれだけ減るか（前＝今・後＝今の番の塊だけ）
     if (depthRec?.v2 && depthRec.depth === "light") {
       const tx = (b: { text?: string }) => (typeof b.text === "string" ? b.text.length : 0);

@@ -86,6 +86,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   AREA_PLAN_LINE: "brain_read", // #1324 エリアの1行
   UNSCORED_WISH_LINE: "brain_read", // #1330 設備の鍵に当たらない希望
   PREF_MAP_BRAIN: "brain_read", // #1237 こだわりの地図をブレインへ（竹内さんの決め f77f229c）
+  BRAIN_READ_FIRST: "brain_read", // #2064 案2 ブレインを2回呼ぶ（② 読む→③〜⑤ の数→一手・2026-12-29 作業員W1）
   // ── ③ 地図の位置（駅・分かれ道・細かい状態＝指標）
   STATION_EXPECT_LINE: "map_pos", // #1964 駅ごとの想定（次の駅の割合・素朴な基準の門）
   PROPERTY_STAGE_LINE: "map_pos", // #1971 物件ごとの段と駅の食い違い
