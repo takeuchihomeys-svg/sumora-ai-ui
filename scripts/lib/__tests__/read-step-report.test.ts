@@ -2,8 +2,12 @@
 // 2026-12-29 作業員W1（台帳 #2064・統括役 12/29 17:56／18時台の頼み）: ② の形の3案を試験の答案で案ごとに数える表（scripts/lib/read-step-report.ts）。
 //   構造を見る: rfs の読み（形が違う物は数えない）・案ごとの届く／使う／合流と訳・案1 の待った秒の中央と95%・上限で合流した数・
 //   off との対（同じ問題・同じ回だけ・一手が動いた・合否）・表は数と駅の id だけ（本文を出さない）。答案は全部作り物
+// 2026-12-29 作業員W1（統括役 12/29 20時台・--spec）: ② の読みの駅と決まりの駅を問題の駅（spec の station）と同じ番で比べる表（読みだけ当たり／決まりだけ当たり）・
+//   spec は id と station の字だけ読む・組の番号（「0:」）を外して引く（外さないと 0 件＝自己点検）・台本は --spec の時だけ表を出す
 import assert from "node:assert/strict";
-import { parseRfs, quantileOf, readStepLines, readStepOf, readStepReport } from "../read-step-report";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseRfs, problemIdOf, quantileOf, readStationLines, readStationReport, readStepLines, readStepOf, readStepReport, specStationMapOf } from "../read-step-report";
 import { readFirstDigestOf, readFirstMsOf } from "../../../app/lib/brain-read-first";
 import { READ_INTAKE_WAIT_MS } from "../../../app/lib/read-intake";
 import type { ExamRow } from "../exam-part-reach";
@@ -129,6 +133,97 @@ ok("表は数と駅の id だけ（本文の欄を読まない）・案1 の行�
   assert.ok(p2.includes("6.0／6.0／6.0（1）") && p2.includes("pickup 1"));
   const empty = readStepLines(readStepReport([]), "空").join("\n");
   assert.ok(empty.includes("（② の印のある答案が無い）"));
+});
+
+ok("問題の駅（spec）: 配列の id と station の字だけ読む・字でない駅・空・id の無い物は入れない・配列でなければ空", () => {
+  const spec: unknown[] = [
+    { id: "q1", station: "pickup", conv: "会話の id（作り物）", why: "本文（作り文）" },
+    { id: "q2", station: " interested " },
+    { id: "q3", station: null },
+    { id: "q4", station: { node: "pickup" } },
+    { id: "q5", station: "  " },
+    { id: "", station: "pickup" },
+    { station: "pickup" },
+    null, 3, "q6",
+  ];
+  const m = specStationMapOf(spec);
+  assert.deepEqual([...m.entries()], [["q1", "pickup"], ["q2", "interested"]]);
+  assert.ok(![...m.values()].some((v) => v.includes("作り")), "会話の id・本文の欄は読まない");
+  for (const bad of [null, undefined, {}, { problems: spec }, "spec"]) assert.equal(specStationMapOf(bad).size, 0, String(bad));
+});
+
+ok("組の番号を外す: 「0:q1」「12:q9」→ 問題の id・番号の無い id はそのまま", () => {
+  assert.equal(problemIdOf("0:q1"), "q1");
+  assert.equal(problemIdOf("12:q9"), "q9");
+  assert.equal(problemIdOf("q7"), "q7");
+  assert.equal(problemIdOf("a:q7"), "a:q7", "数字でない頭は外さない");
+  assert.equal(problemIdOf(undefined), "");
+});
+
+/** rfs を形のまま作る（row() は決まりの駅が null の番を作れない＝?? で既定の駅になる） */
+const rowRfs = (id: string, plan: string, mark: 1 | 2 | 3, why: string | null, read: string | null, rule: string | null, extra: Partial<ExamRow> = {}): ExamRow =>
+  ({ id, rep: 0, brain: { flow_marks: { rfs: readFirstDigestOf(plan, mark, why, read, rule) }, reply_mode: "reply" }, score: { pass: null }, ...extra });
+const stOn: ExamRow[] = [
+  rowRfs("a", "p1", 1, null, "pickup", "pickup"), // 両方当たり
+  rowRfs("b", "p1", 3, null, "interested", "pickup"), // 読みだけ当たり
+  rowRfs("c", "p1", 3, null, "proposing", "pickup"), // 決まりだけ当たり（読みの外れ pickup→proposing）
+  rowRfs("d", "p1", 2, "intake_timeout", null, "pickup"), // 読みが無い（決まりだけ数える・外れ）
+  rowRfs("e", "p1", 3, null, "proposing", "hearing"), // 両方外れ（estimate→proposing）
+  rowRfs("f", "p1", 1, null, "pickup", "pickup"), // 問題の駅が無い＝数えない
+  row("g"), // ② の印が無い（off の答案の形）＝数えない
+  rowRfs("h", "p3", 2, "order_late", "pickup", null), // 合流でも読みの駅があれば数える・決まりが無い
+  rowRfs("i", "p1", 3, null, "proposing", "pickup"), // 決まりだけ当たり（2本目）
+];
+const stSpec = new Map<string, string>([["a", "pickup"], ["b", "interested"], ["c", "pickup"], ["d", "estimate"], ["e", "estimate"], ["g", "pickup"], ["h", "pickup"], ["i", "pickup"]]);
+const stOf = (r: ExamRow) => stSpec.get(String(r.id)) ?? null;
+
+ok("② の読みの駅の当たり: 読み・決まりをそれぞれ問題の駅と比べる・両方ある番で読みだけ／決まりだけ／両方当たり／両方外れ・読みの外れの組", () => {
+  const rows = readStationReport(stOn, stOf);
+  assert.deepEqual(rows.map((r) => r.plan), ["p1", "p3"], "案の表の順");
+  const nums = (r: (typeof rows)[number]) => ({ n: r.n, readN: r.readN, readHit: r.readHit, ruleN: r.ruleN, ruleHit: r.ruleHit, both: r.both, readOnly: r.readOnly, ruleOnly: r.ruleOnly, bothHit: r.bothHit, bothMiss: r.bothMiss });
+  const p1 = nums(rows[0]);
+  assert.deepEqual(p1, { n: 6, readN: 5, readHit: 2, ruleN: 6, ruleHit: 3, both: 5, readOnly: 1, ruleOnly: 2, bothHit: 1, bothMiss: 1 });
+  assert.deepEqual(rows[0].readMiss, [["pickup→proposing", 2], ["estimate→proposing", 1]]);
+  assert.deepEqual(nums(rows[1]), { n: 1, readN: 1, readHit: 1, ruleN: 0, ruleHit: 0, both: 0, readOnly: 0, ruleOnly: 0, bothHit: 0, bothMiss: 0 });
+  assert.deepEqual(rows[1].readMiss, []);
+  assert.equal(p1.readOnly + p1.ruleOnly + p1.bothHit + p1.bothMiss, p1.both, "両方ある番は4つのどれか1つ");
+  assert.deepEqual(readStationReport(stOn, () => null), [], "問題の駅が無ければ表は空");
+});
+
+ok("自己点検（悪い入力）: 組の番号の付いた id のまま引くと 0 件＝problemIdOf で外して引く（台本と同じ引き方）", () => {
+  const pre = stOn.map((r) => ({ ...r, id: `0:${r.id}` }));
+  assert.equal(readStationReport(pre, stOf).length, 0, "番号を外さないと1件も引けない");
+  assert.deepEqual(readStationReport(pre, (r) => stSpec.get(problemIdOf(r.id)) ?? null), readStationReport(stOn, stOf));
+});
+
+ok("当たりの表: 数と駅の id だけ（本文の欄を読まない）・欄の数は見出しと同じ・答案が無い時も表の形", () => {
+  const secret = "お客様の本文（作り文・出してはいけない）";
+  const on = [...stOn, rowRfs("s", "p2", 1, null, "pickup", "pickup", { raw: { reason: secret, reply_text: secret } } as Partial<ExamRow>)];
+  const spec = new Map(stSpec); spec.set("s", "pickup");
+  const lines = readStationLines(readStationReport(on, (r) => spec.get(String(r.id)) ?? null));
+  const all = lines.join("\n");
+  assert.ok(!all.includes(secret));
+  const head = lines.find((l) => l.startsWith("| 案 |"))!;
+  const cols = head.split("|").length;
+  const body = lines.filter((x) => x.startsWith("| p"));
+  assert.equal(body.length, 3);
+  for (const l of body) assert.equal(l.split("|").length, cols, "行の欄の数は見出しと同じ");
+  const p1 = body.find((l) => l.startsWith("| p1 "))!;
+  assert.ok(p1.includes("| 6 | 2/5（40%） | 3/6（50%） | 5 | 1 | 2 | 1 | 1 | pickup→proposing 2・estimate→proposing 1 |"), p1);
+  const p3 = body.find((l) => l.startsWith("| p3 "))!;
+  assert.ok(p3.includes("| 1 | 1/1（100%） | 0/0（-） | 0 | 0 | 0 | 0 | 0 | - |"), p3);
+  const empty = readStationLines([]).join("\n");
+  assert.ok(empty.includes("（問題の駅と ② の印のある答案が無い）"));
+});
+
+ok("台本（audit-read-step.ts）: --spec の時だけ当たりの表・spec は specStationMapOf で読み・組の番号を problemIdOf で外して引く・--spec だけなら試験の spec", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "audit-read-step.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(src.includes('const specFlag = process.argv.find((a) => a === "--spec" || a.startsWith("--spec="));'));
+  assert.ok(src.includes('specFlag === undefined ? null : specFlag === "--spec" ? join(process.cwd(), "scripts", "brain-exam", "spec.json") : specFlag.slice("--spec=".length)'));
+  assert.ok(src.includes("if (specPath !== null) {"), "--spec が無い時は今の表だけ");
+  assert.ok(src.includes('const spec = specStationMapOf(JSON.parse(readFileSync(specPath, "utf8")));'));
+  assert.ok(src.includes("readStationReport(onRows, (r) => spec.get(problemIdOf(r.id)) ?? null)"), "組の番号を外して引く");
+  assert.ok(src.includes("if (!specPath || !existsSync(specPath)) {") && src.includes("return 2; }"), "spec が無ければ止める");
 });
 
 console.log(`read-step-report: ${n} 件 OK`);

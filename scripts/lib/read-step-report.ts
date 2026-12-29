@@ -5,6 +5,9 @@
 //   届く＝印 1・3（② の読みが一手の呼び出しに届いた）／使う＝印 3（② の読みの駅が決まりの駅と違い、読みの駅で指標を引いた・案3 は駅の読みだけ）／
 //   合流＝印 2（訳つき・案1 の上限の秒で合流＝intake_timeout）／反映＝同じ問題・同じ回の off との対で一手（最終の AIX・返信は ""）が動いた・合否が良くなった／悪くなった。
 //   出すのは数と駅の id だけ（本文・お客様の言葉は出さない）
+// 2026-12-29 作業員W1（統括役 12/29 20時台「audit-read-step の --spec（② の読みの駅の当たり）も作ってよい・晩1 の採点の前まで」）:
+//   ② の読みの駅と決まりの駅を、それぞれ問題の駅（spec.json の station）と比べる（readStationReport）。同じ番で両方を比べる＝読みが決まりより当たるか。
+//   spec から読むのは id と station の字だけ（会話の id・本文の欄は読まない）。駅の無い問題・② の印の無い答案は数えない
 import { READ_PLANS } from "../../app/lib/brain-read-first";
 import { READ_INTAKE_WAIT_MS } from "../../app/lib/read-intake";
 import { examDigestOf, examRowKey, examVerdictOf, type ExamRow } from "./exam-part-reach";
@@ -121,5 +124,87 @@ export function readStepLines(rep: ReadStepReport, title: string): string[] {
     L.push(`| ${r.plan} ${r.ja} | ${r.rows} | ${r.reached}（${pct(r.reached, r.rows)}） | ${r.diff} | ${r.merged} | ${r.why.map(([k, n]) => `${k} ${n}`).join("・") || "-"} | ${sec(r.ms.p50)}／${sec(r.ms.p95)}／${sec(r.ms.max)}（${r.ms.n}） | ${r.plan === "p1" ? `${r.capMerged}（上限 ${sec(READ_INTAKE_WAIT_MS)}秒）` : "-"} | ${r.stations.map(([k, n]) => `${k} ${n}`).join("・") || "-"} | ${r.pairs} | ${r.moved}（${r.movedDiff}） | ${r.better} | ${r.worse} |`);
   }
   if (!rep.rows.length) L.push("| （② の印のある答案が無い） | 0 | - | - | - | - | - | - | - | - | - | - | - |");
+  return L;
+}
+
+/** 問題の駅（spec.json の配列の id → station の字）。読むのは id と station だけ（ほかの欄は読まない）・駅が字でない問題は入れない */
+export function specStationMapOf(spec: unknown): Map<string, string> {
+  const m = new Map<string, string>();
+  if (!Array.isArray(spec)) return m;
+  for (const p of spec) {
+    if (!p || typeof p !== "object") continue;
+    const { id, station } = p as { id?: unknown; station?: unknown };
+    if (typeof id === "string" && id && typeof station === "string" && station.trim()) m.set(id, station.trim());
+  }
+  return m;
+}
+/** 組の番号の付いた id（audit-read-step が対にするために付ける「0:q123」）から問題の id */
+export const problemIdOf = (id: unknown): string => String(id ?? "").replace(/^\d+:/, "");
+
+export type ReadStationRow = {
+  plan: string; ja: string;
+  /** 問題の駅がある答案（② の印のある番だけ） */
+  n: number;
+  /** ② の読みの駅がある番／その内の当たり */
+  readN: number; readHit: number;
+  /** 決まりの駅がある番／その内の当たり */
+  ruleN: number; ruleHit: number;
+  /** 読みと決まりの両方がある番／読みだけ当たり／決まりだけ当たり／両方当たり／両方外れ */
+  both: number; readOnly: number; ruleOnly: number; bothHit: number; bothMiss: number;
+  /** 読みの外れ（「問題の駅→読みの駅」・多い順・上位3） */
+  readMiss: Array<[string, number]>;
+};
+/** 案ごとの ② の読みの駅の当たり（stationOf＝答案の問題の駅・無ければ null） */
+export function readStationReport(onRows: readonly ExamRow[], stationOf: (r: ExamRow) => string | null): ReadStationRow[] {
+  const by = new Map<string, Array<{ s: RfsParsed; want: string }>>();
+  for (const r of onRows) {
+    const s = readStepOf(r);
+    const want = s ? stationOf(r) : null;
+    if (!s || !want) continue;
+    const a = by.get(s.plan) ?? [];
+    a.push({ s, want });
+    by.set(s.plan, a);
+  }
+  const order = [...READ_PLANS.map((p) => p.id as string), ...[...by.keys()].filter((k) => !READ_PLANS.some((p) => p.id === k)).sort()];
+  const out: ReadStationRow[] = [];
+  for (const plan of order) {
+    const xs = by.get(plan);
+    if (!xs?.length) continue;
+    const row: ReadStationRow = {
+      plan, ja: READ_PLANS.find((p) => p.id === plan)?.ja ?? "2つ以上 on（今の1回）",
+      n: xs.length, readN: 0, readHit: 0, ruleN: 0, ruleHit: 0, both: 0, readOnly: 0, ruleOnly: 0, bothHit: 0, bothMiss: 0, readMiss: [],
+    };
+    const miss: string[] = [];
+    for (const { s, want } of xs) {
+      const rd = s.read !== null ? s.read === want : null;
+      const ru = s.rule !== null ? s.rule === want : null;
+      if (rd !== null) { row.readN++; if (rd) row.readHit++; else miss.push(`${want}→${s.read}`); }
+      if (ru !== null) { row.ruleN++; if (ru) row.ruleHit++; }
+      if (rd === null || ru === null) continue;
+      row.both++;
+      if (rd && ru) row.bothHit++;
+      else if (rd) row.readOnly++;
+      else if (ru) row.ruleOnly++;
+      else row.bothMiss++;
+    }
+    row.readMiss = countTop(miss, 3);
+    out.push(row);
+  }
+  return out;
+}
+/** 人が読む表（数と駅の id だけ） */
+export function readStationLines(rows: readonly ReadStationRow[]): string[] {
+  const L = [
+    "## ② の読みの駅の当たり（問題の駅＝spec の station）",
+    "- 問題の駅がある on の答案だけ数える（② の印のある番・合流の番も読みの駅があれば数える）。読み＝rfs の ② の読みの駅／決まり＝rfs の決まりの駅（off の脚と同じ作りの駅）",
+    "- 両方ある番で「読みだけ当たり」が「決まりだけ当たり」より多ければ、② の読みが決まりより当たっている",
+    "",
+    "| 案 | 問題の駅がある行 | 読みの当たり | 決まりの当たり | 両方ある番 | 読みだけ当たり | 決まりだけ当たり | 両方当たり | 両方外れ | 読みの外れ（問題の駅→読みの駅・多い順） |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+  ];
+  for (const r of rows) {
+    L.push(`| ${r.plan} ${r.ja} | ${r.n} | ${r.readHit}/${r.readN}（${pct(r.readHit, r.readN)}） | ${r.ruleHit}/${r.ruleN}（${pct(r.ruleHit, r.ruleN)}） | ${r.both} | ${r.readOnly} | ${r.ruleOnly} | ${r.bothHit} | ${r.bothMiss} | ${r.readMiss.map(([k, n]) => `${k} ${n}`).join("・") || "-"} |`);
+  }
+  if (!rows.length) L.push("| （問題の駅と ② の印のある答案が無い） | 0 | - | - | - | - | - | - | - | - |");
   return L;
 }
