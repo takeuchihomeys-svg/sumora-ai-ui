@@ -74,5 +74,5 @@ type Row = { conv: string; at: string; node: string | null; branch: string | nul
   lines.push(`■ 行き止まり: 申込への道が無い節（n≥10） ${de.noGoal.length}${de.noGoal.length ? `（${de.noGoal.join("・")}）` : ""}・n が少なく分からない節（2段目まで） ${de.unknown.length}`);
   const treeOut = arg("tree-out", ""); if (treeOut) writeFileSync(treeOut, JSON.stringify({ nodes: [...tree.values()], returns: rp, deadEnds: de }, null, 2));
   console.log(lines.join("\n"));
-  process.exit(0);
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 })().catch((e) => { console.error(e); process.exit(1); });

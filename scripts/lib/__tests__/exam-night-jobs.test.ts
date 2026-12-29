@@ -306,5 +306,27 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   for (const f of S) { const src = (read(f) ?? "").replace(/\r\n/g, "\n"); t(`#2005: ${f} は置き場を作ってから書く（初めて書く晩に落ちない）・--device-only を読む`, /mkdirSync\(dirname\(json\), \{ recursive: true \}\)/.test(src) && /mkdirSync\(dirname\(qf\), \{ recursive: true \}\)/.test(src) && /--device-only/.test(src)); }
   for (const f of ["scripts/audit-closing-when.ts", "scripts/audit-aix-pair-boundary.ts"]) { const src = (read(f) ?? "").replace(/\r\n/g, "\n"); t(`#2005: ${f} は照らしの番が0の晩は書かない（空の置き場で前の晩の数を消さない）`, /照らしの番が0＝書かない/.test(src) && /process\.exit\(0\)/.test(src)); }
 }
+// 2026-12-29 統括役（晩の鎖の落ち「終わりの番号 3221226505」＝0xC0000409・11/26〜12/28 に5回・どれも quality_daily を書いた後）:
+//   晩の鎖の台本は、書いた後に process.exit(0) で終わらない（Windows の Node で通信の口を閉じる途中に落ちる・13330ed0b の型）。
+//   process.exitCode = 0 にして口が閉じてから自然に終わる。途中の「書く物が無い」の早い終わりは見ない（通信の前が多い・落ちた5回に無い）
+{
+  const ROOT3 = join(__dirname, "..", "..", "..");
+  const hardExitAtEnd = (src: string): boolean => {
+    const s = src.replace(/\r\n/g, "\n");
+    if (/\.then\(\s*\(\)\s*=>\s*process\.exit\(0\)/.test(s)) return true;
+    const code = s.split("\n").map((l) => l.replace(/^\s*\/\/.*$/, "").trim()).filter(Boolean);
+    return code[code.length - 1] === "process.exit(0);";
+  };
+  t("終わり方の見分け: main().then(() => process.exit(0)) は止める", hardExitAtEnd("main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });\n"));
+  t("終わり方の見分け: then の2つ目の引数の形も止める", hardExitAtEnd("main().then(() => process.exit(0), (e) => { process.exit(1); });\n"));
+  t("終わり方の見分け: ファイルの最後の process.exit(0); は止める", hardExitAtEnd("await run();\nprocess.exit(0);\n"));
+  t("終わり方の見分け: process.exitCode は通す", !hardExitAtEnd("await run();\nprocess.exitCode = 0; // コメント\n"));
+  t("終わり方の見分け: 途中の早い終わりは通す", !hardExitAtEnd("if (!rows.length) { console.log(\"0\"); process.exit(0); }\nawait write();\nprocess.exitCode = 0;\n"));
+  const jobsSrc = readFileSync(join(ROOT3, "scripts/lib/exam-night-jobs.ts"), "utf8");
+  const files = [...new Set([...jobsSrc.matchAll(/"(scripts\/[^"]+\.ts)"/g)].map((m) => m[1]))].filter((f) => existsSync(join(ROOT3, f)));
+  const bad = files.filter((f) => hardExitAtEnd(readFileSync(join(ROOT3, f), "utf8")));
+  t(`晩の鎖の台本 ${files.length}本は書いた後に process.exit(0) で終わらない（process.exitCode にする）`, files.length > 50 && bad.length === 0, bad);
+}
+
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);

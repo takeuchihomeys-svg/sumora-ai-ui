@@ -78,5 +78,5 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] && /map-followup-build\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) {
-  main().then(() => process.exit(0)).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
+  main().then(() => { process.exitCode = 0; }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; }); // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 }

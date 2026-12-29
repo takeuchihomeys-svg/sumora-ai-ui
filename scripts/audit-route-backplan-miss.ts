@@ -103,5 +103,5 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.
   const miss2 = outs.filter((o) => o.cls2 && o.cls2 !== "当たり");
   console.log(`\n2手先の外れ ${miss2.length}番（会話の頭8字・時刻・駅 → 地図の この先 ／ 実際）:`);
   for (const o of miss2) console.log(`  ${o.conv} ${o.at.slice(5, 16)} ${o.node} → ${o.ahead.join("→")} ／ 実際 ${o.changes.join("→")} ・${o.cls2}${o.plant ? `・竹内さんの狙い ${o.plant}` : ""}`);
-  process.exit(0);
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 })().catch((e) => { console.error(e); process.exit(1); });

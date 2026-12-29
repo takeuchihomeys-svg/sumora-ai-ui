@@ -60,5 +60,5 @@ const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.sl
     }
     console.log(`書いた: quality_daily ${qd.length}行（${jd}）・弱い葉 ${weak.length}`);
   }
-  process.exit(0);
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 })().catch((e) => { console.error(e); process.exit(1); });

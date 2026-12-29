@@ -82,4 +82,4 @@ if (write) {
   const s = partReachSummary(cs);
   console.log(`連携の4つ（試験 ${label}）: 部品 ${s.parts}・持つ ${s.held}・使う 数えた ${s.usedCounted}・反映 番で ${s.reflectCounted}・対 ${stats.pairs}${target ? `・書いた ${target.split(/[\\/]/).slice(-2).join("/")}` : ""}`);
 }
-process.exit(0);
+process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
