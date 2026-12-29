@@ -9,8 +9,11 @@
 //   ほかの名前・import * as・既定の import・require・動的 import・export … from は全部たどる（控えめ＝印が出たら人が見る）。
 import { importSpecsOf, resolveSpec } from "./changed-tests";
 
-/** LLM の呼び出しの印（コードの行だけに当てる）。呼び出しの名前は括弧つき（コメントや文の中の名前で当てない） */
-export const LLM_CALL_SIGN = /api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|["']@anthropic-ai\/sdk["']|from\s+["']openai["']|new\s+Anthropic\s*\(|new\s+OpenAI\s*\(|\bcall(?:Claude|DeepSeek|OpenAi|OpenAI|Llm|LLM)\w*\s*\(/;
+/** LLM の呼び出しの印（コードの行だけに当てる）。呼び出しの名前は括弧つき（コメントや文の中の名前で当てない）
+ *  2026-12-29 作業員W2（台帳 #2037・統括役 12/29 17時台「毎朝の『残高の減り ÷ 記録の額』…（LLM 0）」）: DeepSeek の残高の口
+ *  「https://api.deepseek.com/user/balance」（GET・トークンを使わない＝LLM の呼び出しでない・scripts/cost-record-watch.ts）だけは印にしない。
+ *  外すのは引用符ですぐ閉じるその道ちょうどだけ（/user/balance/… や基の URL「https://api.deepseek.com」・/chat は今まで通り印＝試験 llm-reach.test.ts） */
+export const LLM_CALL_SIGN = /api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com(?!\/user\/balance["'`])|["']@anthropic-ai\/sdk["']|from\s+["']openai["']|new\s+Anthropic\s*\(|new\s+OpenAI\s*\(|\bcall(?:Claude|DeepSeek|OpenAi|OpenAI|Llm|LLM)\w*\s*\(/;
 
 /** コメントの行（// ・ * ・ /* で始まる）と行末の「 // …」を除いたコードの行。URL の「https://」は // の前が空白でないので消えない */
 export function codeLinesOf(src: string): string[] {

@@ -11,6 +11,7 @@ import { routePathToBriefOn, routePathOf, routePathCheck, type RoutePath, type P
 import { SUBSTATES, DEPTH_JA, type Substate, type Plant } from "./apply-route-substate";
 import type { PlantFact } from "./next-move-detail";
 import { SUBSTATE_PHRASING, type SubstatePhrasing } from "./route-substate-phrasing";
+import { SUBSTATE_MATCH_ALSO_AT } from "./substate-places";
 
 type Env = Record<string, string | undefined>;
 export function applyRouteRecordOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -102,18 +103,10 @@ export function substateUsable(s: Pick<Substate, "id" | "few">, env: Env = typeo
  *   状態の at は1つの駅か分かれ道だけで、同じ状態が隣の駅でも出る（検討します＝提案中・気に入った・見積の後／条件が多い＝問い合わせ・ピックアップ）。
  *   分かれ道が開いていない番は地図が親の駅に居る＝at が分かれ道の状態は、その分かれ道が開く駅でも合うと数える。
  *   R の json（r-route60f）に当てると食い違い 2版 34→14・1版 48→37（同じ番で決めた表＝甘く出る・夜に別の番で測り直す）。ROUTE_SUBSTATE_ALSO_AT=on の時だけ（既定 off）
+ *   2026-12-30 作業員W2（台帳 #2081 ■3 の決め ②・#2090）: 中身は正本 app/lib/substate-places.ts の match の列から作る（ここの手書きの表は無くした）。
+ *   今までの 17 か所と1字も同じ事・並びも同じ事は試験 app/lib/__tests__/substate-places.test.ts が止める。材料の候補の同じ名の表（apply-route-substate）とは列で分ける。
  */
-export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = {
-  hearing_many_conditions: ["inquiry", "pickup"],
-  proposing_considering: ["proposing", "interested", "estimate"],
-  proposing_liked_one: ["proposing"],
-  proposing_mismatch: ["proposing", "pickup"],
-  brought_vacancy: ["pickup", "proposing"],
-  viewing_dates: ["viewing_scheduled"],
-  proposing_detail_question: ["estimate", "interested"],
-  cost_over_budget: ["proposing", "interested"],
-  cost_installment: ["proposing", "interested"],
-};
+export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = SUBSTATE_MATCH_ALSO_AT;
 export function substateAlsoAtOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-12-10 作業員L2（台帳 #1019・#619）: 表（rollout_overrides）は 12/09 に all にしたのに、env だけで読んでいて段が届かなかった（本番 7日 381番で印 substate_also_at が0回）。
   //   サーバーでは段の表でも読む。口が無い所（試験・台本）は今まで通り env の =on だけ（apply-route-next.lapsedViewingBranchOn と同じ形）

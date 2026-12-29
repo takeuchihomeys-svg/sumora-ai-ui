@@ -8,7 +8,8 @@
 //   判定: ①道（返信／約束の種類／AIX の種類×ピッカー）は決まった計算（scripts/lib/brain-exam-score.ts）
 //         ②依頼の一覧（asks）が答え方つきで入ったか・③言ってはいけない事を守ったか、は DeepSeek の判定（--no-judge で止める）
 //   モデル: 既定は LLM_TEST_MODE=deepseek-all（ブレインも DeepSeek）。本番のブレイン（Claude）で回すのは LLM_TEST_FINAL_CLAUDE=1（場面ごとに1〜2回・--only か --per-type で絞る）。
-//           判定はどちらでも DeepSeek を直に呼ぶ（記録の外なので費用はこのスクリプトが数えて出す）。
+//           判定はどちらでも DeepSeek を直に呼ぶ（費用はこのスクリプトも数えて出す）。11/29 から判定は llm_usage_logs にもその回の route の exam_judge の行で入る＝記録の中
+//           （EXAM_JUDGE_USAGE_LOG=off の時だけ記録の外）。12/29 まで字は「記録の外」だった（足すと2回数える・#2037 12/29 に nmk1890-off 37行で確かめた）。
 //
 // 2026-10-09 竹内さん「テストの際ブレインの判断を邪魔している部分も調査」で見つかった試験の穴を直した（scripts だけ・app は触らない）:
 //   ① 台帳: 問題の ledger（その番の時点の aix_usage_logs・sent_properties・property_pickups・estimate_records・viewings・viewing_history・sent_facts）を
@@ -837,7 +838,7 @@ function codeFromString(c: string): PathCode {
   return { codes: [k], hard: [k], label: s };
 }
 
-// ─── 判定（DeepSeek を直に・記録の外なので費用はここで数える） ─────────────────
+// ─── 判定（DeepSeek を直に・費用はここでも数える・11/29 から記録の中＝route の exam_judge の行・EXAM_JUDGE_USAGE_LOG=off の時だけ記録の外・#2037） ─────────────────
 // 2026-11-13 作業員22: 答案に残す欄の一覧（PLAN_KEYS）と planOf は scripts/lib/exam-plan-keys.ts に移した（brain-exam.ts は読み込むと試験が走るのでテストから読めない）
 export { planOf } from "./lib/exam-plan-keys";
 import { planOf } from "./lib/exam-plan-keys";
@@ -2802,7 +2803,9 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
   if (h) {
     await h.finish();
     if (judgeCost.tier) console.log(`判定の段（EXAM_JUDGE_TIER=on）: ${judgeCost.tier.problems}件・機械で決めた ${judgeCost.tier.machine}項目・flash 2回で揃った ${judgeCost.tier.flash}項目・割れて pro ${judgeCost.tier.pro}項目${judgeCost.tier.unresolved ? `・決まらない ${judgeCost.tier.unresolved}` : ""}（flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回）`);
-    console.log(`判定（DeepSeek 直・記録の外）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}${judgeScreeningNote(judgeCost)}`);
+    // 2026-12-29 作業員W2（#2037・統括役 12/29 19時台「字と注釈だけ・数え方は変えない」）: 字の「記録の外」は 11/29 から古い（判定は exam_judge の行で記録の中・新しく呼んだ の内数）。
+    //   out.log のこの行を字で読む台本・試験は無い（grep 12/29・cost-record-watch の試験は古い字と新しい字のどちらの行も足さない事を見る）
+    console.log(`判定（DeepSeek 直・${(process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off" ? "記録の中＝route の exam_judge の行・新しく呼んだ の内数" : "記録の外（EXAM_JUDGE_USAGE_LOG=off）"}）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}${judgeScreeningNote(judgeCost)}`);
     // 2026-10-15 ④ 1回の試験の数え（新しく呼んだ・再生・使い回した）。問題ごとの数えは <label>.cost.json（前の取り置きの「呼んでいたら」に使う）
     const cas = await import("./lib/llm-cassette");
     const cst = cas.cassetteStats();

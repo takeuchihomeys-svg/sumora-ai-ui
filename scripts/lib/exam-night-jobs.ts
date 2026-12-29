@@ -75,9 +75,24 @@ export const AIX_REGISTRY_MORNING_STEP: { name: string; args: string[]; timeoutM
  *  （晩に回すと 01:50 の cron より前に数え、昼に竹内さんが送った番が「表の後の番」の誤った赤になる）。LLM 0・DB は軽い読み（表 約1,450行・台帳の結末）と
  *  quality_daily backdata:* の上書き（day・metric・scope）だけ。止まったら quality-chain-health の NIGHT_JOBS（backdata:rows）が次の朝に赤 */
 export const BACKDATA_DAILY_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "バックデータの毎朝の点検（quality_daily backdata:*・#1764 ②・#1941 ⑧・#1960）", args: ["scripts/audit-backdata-daily.ts", "--write"], timeoutMin: 5 };
+/** 2026-12-29 作業員W2（台帳 #2037・統括役 12/29 17時台「案（毎朝の『残高の減り ÷ 記録の額』・0.9〜1.1 の外を赤）は OK です。#2037 の閉じる時の見張りの1行として」）:
+ *  費用の記録の見張り（scripts/cost-record-watch.ts）。12/29 15:32〜16:27 に DeepSeek の残高が $1.24 減ったのに記録は $0.14（記録に無い減り 約 $1.1・出所は分からない）＝
+ *  上限の関所も試験の道具の数えも llm_usage_logs だけを見ていて、記録に残らない使い方を誰も見ていなかった。DeepSeek の残高の口（GET /user/balance・トークンを使わない）を
+ *  晩の初めと朝の回の2回読み（昼の窓と晩の窓）、窓の残高の減り ÷ DeepSeek の記録（試験の判定も route の exam_judge の行で記録の中）と、回ごとの道具の数え ÷ 記録（0.95〜1.05）・上限で早く止まった回・
+ *  試験の OpenAI の止める線（試験と同じ毎時の控えの1行・null が2回続けば赤）・関所の数え（provider-auto.jsonl の数えた額・回の上限を記録と並べ、残りの内なのに止めた行を赤）を
+ *  <exam-cache>/cost-watch/summary.json の1行に（朝の頁 self-improve が読む）。LLM 0・DB は窓の読み（created_at と route の索引）と quality_daily の1行だけ・書くのは cost-watch/ の2つのファイルだけ */
+export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "費用の記録の見張り（exam-cache/cost-watch/summary.json・朝の1行・#2037）", args: ["scripts/cost-record-watch.ts"], timeoutMin: 3 };
+/** 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)・統括役 12/29 22時台「判断書 digest.ar の substate が入る率を、駅ごとに朝の数え（#2081 の (a)）に足してください」）:
+ *  AIX-META の朝の数え（scripts/grasp-hit-daily.ts・v1＝判断書の細かい状態が入る率と駅か分かれ道と合う率・駅ごと・書き手ごと）。<exam-cache>/grasp-hit/summary.json に1行。
+ *  12/29 夜の下見: 14日の判断 584・入る 27.2%・合う 8.7%（従業員 23/238）。
+ *  quality_daily の grasp:substate（scope all・employee・takeuchi・1日1行の上書き）は統括役 12/29 23時台の OK「枝に --write を足してください（行を足すだけで DDL は無し・
+ *  scope の CHECK と照らす試験・本番で書き始めるのは束が入った後の朝の回から）」＝ --write 付き。書く前に quality-daily-scope.qualityDailyRowProblems で照らす。
+ *  LLM 0・DB は窓の読み（判断の id・会話 id・digest->>ar 約600行・見張りの番の decision_id と書き手 約700行・本番のスイッチの組 1行と段の表）と quality_daily の4行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）
+ *  v2（12/29 23時台・作業員W2・統括役の決め ①）: 申込の後（地図の外）は分母から外し別の行 grasp:substate:out_of_map（all）に書く・隣の駅は本番の段（ROUTE_SUBSTATE_ALSO_AT を本番と同じ stageOn で）で合う側に数える（スイッチの組か段の表が読めない時は止める） */
+export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
@@ -410,6 +425,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },
+    // 2026-12-29 作業員W2（台帳 #2037）: 費用の記録の見張り（朝の回と同じ1行 COST_RECORD_WATCH_STEP・晩の初めの控え＝昼の窓を閉じる・朝の回＝晩の窓を閉じる）。全部の試験の晩の回しの前（一番後はそちら）
+    COST_RECORD_WATCH_STEP,
     // 2026-12-25 作業員W1（台帳 #1709 ②・統括役 12/25 05:05「晩の費用0の仕事で全部の試験を1回（LLM 0・1本ずつ・メモリを食わない順に・時間の上限つき）」）:
     //   全部の試験（約2,400本）のうち外す名簿（scripts/lib/all-tests-excluded.json）の外を1本ずつ。鍵は子に渡さず・DB は偽の宛先・網と本物の env は門で止める（LLM 0・DB 0）。
     //   上限 40分で回しきれない分は次の晩に続ける（前に回したのが古い順）。一番後＝ほかの段の出力を遅らせない。朝の1行は exam-cache/all-tests-night.json。止める ALL_TESTS_NIGHT=off

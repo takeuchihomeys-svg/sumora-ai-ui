@@ -12,8 +12,10 @@ import { join, sep } from "node:path";
 let fail = 0, pass = 0;
 function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } }
 
-/** DeepSeek の宛先（直の URL・llm-alt-provider の DEEPSEEK_ENDPOINT・物件の画像の読みの PROPERTY_IMAGE_ENDPOINT） */
-const DEST_RE = /api\.deepseek\.com|\bDEEPSEEK_ENDPOINT\b|\bPROPERTY_IMAGE_ENDPOINT\b/;
+/** DeepSeek の宛先（直の URL・llm-alt-provider の DEEPSEEK_ENDPOINT・物件の画像の読みの PROPERTY_IMAGE_ENDPOINT）
+ *  2026-12-29 作業員W2（台帳 #2037）: 残高の口「https://api.deepseek.com/user/balance」（GET・トークンを使わない＝記録する費用が無い・scripts/cost-record-watch.ts）は宛先にしない。
+ *  外すのは引用符ですぐ閉じるその道ちょうどだけ（llm-reach の LLM_CALL_SIGN と同じ形・/user/balance/… と /chat は今まで通り宛先） */
+const DEST_RE = /api\.deepseek\.com(?!\/user\/balance["'`])|\bDEEPSEEK_ENDPOINT\b|\bPROPERTY_IMAGE_ENDPOINT\b/;
 const FETCH_RE = /\bfetch\s*\(/;
 /** 費用を残す口（DB の記録の口・書けたかを返す口・中で記録する callDeepSeek の口・手元の記録・共通の deepseekJson の記録） */
 const RECORD_RE = /recordAltUsage(Auto|Checked)?\s*\(|appendLocalSpend\s*\(|recordAixEvalUsage\s*\(/;
@@ -44,6 +46,12 @@ ok("自己点検: 手元の記録（appendLocalSpend）も recorded", directKind
 ok("自己点検: 宛先の名前だけ（fetch しない）は none", directKindOf(`import { DEEPSEEK_ENDPOINT } from "./llm-alt-provider"; export const X = DEEPSEEK_ENDPOINT;`) === "none");
 ok("自己点検: fetch しても DeepSeek 宛てでなければ none", directKindOf(`await fetch("https://api.anthropic.com/v1/messages", {})`) === "none");
 ok("自己点検: 記録の口の名前を言うだけ（呼ばない）は recorded にしない", directKindOf(`await fetch(DEEPSEEK_ENDPOINT, {}); // recordAltUsage は呼ばない`) === "unrecorded");
+// 2026-12-29 作業員W2（#2037）: 残高の口だけは宛先にしない（3つの引用符とも）。道が続く・別の口が同じファイルにある時は今まで通り
+ok("自己点検 #2037: 残高の口（引用符で閉じる /user/balance）だけの fetch は none（3つの引用符とも）",
+  ['"https://api.deepseek.com/user/balance"', "'https://api.deepseek.com/user/balance'", "`https://api.deepseek.com/user/balance`"].every((u) => directKindOf(`await fetch(${u}, { headers })`) === "none"));
+ok("自己点検 #2037: 道が続く /user/balance/x は宛先のまま（unrecorded）", directKindOf(`await fetch("https://api.deepseek.com/user/balance/x", {})`) === "unrecorded");
+ok("自己点検 #2037: 残高の口と /chat が同じファイルにあれば宛先（unrecorded）", directKindOf(`await fetch("https://api.deepseek.com/user/balance", {}); await fetch("https://api.deepseek.com/chat/completions", {})`) === "unrecorded");
+ok("自己点検 #2037: 残高の口と DEEPSEEK_ENDPOINT が同じファイルにあれば宛先（unrecorded）", directKindOf(`await fetch("https://api.deepseek.com/user/balance", {}); await fetch(DEEPSEEK_ENDPOINT, {})`) === "unrecorded");
 
 // ─── 倉庫の全部の .ts（app と scripts・__tests__・tmp-・_ で始まる置き場は外す） ───
 const ROOT = process.cwd();
@@ -66,6 +74,8 @@ ok("DeepSeek を直に呼んで記録しない所が名簿の外に増えてい�
 const stale = UNRECORDED.filter((f) => kinds.get(f) !== "unrecorded");
 ok("名簿の物は今も記録していない（記録した・消えた物は名簿から外す）", stale.length === 0, stale.map((f) => `${f}=${kinds.get(f) ?? "無い"}`).join("・"));
 for (const f of MUST_RECORD) ok(`直した所は記録する: ${f}`, kinds.get(f) === "recorded", String(kinds.get(f)));
+// 2026-12-29 作業員W2（#2037）: 残高を読む見張りは LLM を呼ばない（宛先に数えない）。残高の口の外に DeepSeek を呼ぶ所が増えたら none でなくなって止まる
+ok("#2037: 残高を読む見張り scripts/cost-record-watch.ts は宛先に数えない（none）", kinds.get("scripts/cost-record-watch.ts") === "none", String(kinds.get("scripts/cost-record-watch.ts")));
 // 共通の deepseekJson は答えが返った回だけ記録の1行を作る（形の決まりは script-usage-record の純関数）
 {
   const s = readFileSync(join(ROOT, "scripts/lib/aix-eval-common.ts"), "utf8");

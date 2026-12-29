@@ -39,6 +39,8 @@ export const COST_LINKS: readonly CostLink[] = [
     measure: "—（決めの後に）", switchName: "（決めの後に）", mark: "—", needsOwner: true,
     question: "費用の枠に近い日に、統括が「ブレインの深い読み（2層目）を回す番」を絞って費用を抑えるのは、質より費用を先にする事になります。この向きは取りますか？（A: 取らない＝今まで通り質を先に／B: 枠の9割を超えた日だけ取る）" },
   { id: "exam_to_morning", monitor: "晩ごとの試験の費用", monitorWhere: "scripts/audit-exam-cost-daily.ts", dest: "朝の1枚", destWhere: "self-improve の費用の欄", probe: /exam_cost:/, files: ["scripts/self-improve.ts"], plan: "（届いている）", measure: "—", switchName: "—", mark: "—", needsOwner: false },
+  // 2026-12-29 作業員W2（台帳 #2037・統括役の決め3）: 費用の記録と払い（DeepSeek の残高）の差の見張り → 朝の頁の1行（連携の地図 next.cost_record_watch）
+  { id: "cost_watch_to_morning", monitor: "費用の記録と払い（DeepSeek の残高）の差（cost-watch/summary.json）", monitorWhere: "scripts/cost-record-watch.ts", dest: "朝の1枚", destWhere: "self-improve の費用の見張りの1行（costWatchSummaryLineOf）", probe: /costWatchSummaryLineOf/, files: ["scripts/self-improve.ts"], plan: "（届いている）", measure: "—", switchName: "—", mark: "—", needsOwner: false },
 ];
 
 export function costLinkStatus(l: CostLink, read: (rel: string) => string = src): "届く" | "届かない" | "確かめられない" {

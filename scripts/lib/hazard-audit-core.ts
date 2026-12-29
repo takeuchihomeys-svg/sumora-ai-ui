@@ -153,6 +153,8 @@ export const DS_GATE_ALLOW: Readonly<Record<string, string>> = {
   // 2026-12-25 W1（統括役の頼み・main で落ちていた）: DeepSeek の URL はスタブの fetch に渡すだけ（本番の fetch の包みが宛先に届ける本文を写して見る）。
   //   setupLlmTest は本物の LLM を呼ぶ試験の入口なので当てない（呼んでいないのに試験の印が付く）
   "scripts/audit-alt-birthdate.ts": "作り物の値だけ・fetch はスタブで宛先に出ない・DB を読まない（ALT_BIRTHDATE_MASK の伏せの監査・2026-12-24 W1）",
+  // 2026-12-29 作業員W2（台帳 #2037）: 宛先は残高の口（GET https://api.deepseek.com/user/balance）だけ＝LLM の呼び出しでない。会話・個人情報は送らない
+  "scripts/cost-record-watch.ts": "DeepSeek の残高の口（GET /user/balance）だけ読む・トークンも会話の材料も送らない・DB は読むだけ（#2037 費用の記録の見張り・2026-12-29 W2）",
 };
 export function deepseekWithoutCutoff(src: string, file?: string): boolean {
   if (file && DS_GATE_ALLOW[file.replace(/\\/g, "/")]) return false;
