@@ -377,7 +377,7 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   const tb: StationExpectTable = {
     v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: "fx", mapV: null,
     record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
-    level1: "駅×場面", level1From: "試験", thinN: 5,
+    level1: "駅×場面", level1From: "試験", thinN: 5, gate1: { level: "駅×場面", hit: 43.9, naive: 40.1, from: "試験", day: "2026-12-27" }, // 2026-12-29 #1964: 素朴な基準の門が開く朝の数
     names: { proposing: "提案", estimate: "見積", viewing_arrange: "内覧の調整" }, acts: { "aix:property_send": "物件送付", "aix:viewing_invite": "内覧の案内" },
     rows: {
       pickup: { n: 40, c: 12, nx: [["proposing", 20], ["estimate", 6]], nxN: 30, ap: [8, 40], vw: [10, 40], dA: 6.5, mA: 4, src: "takeuchi", mv: [{ act: "aix:property_send", n: 15, nx: [["proposing", 10]], nxN: 12, src: "takeuchi" }] },
@@ -497,7 +497,7 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   const tb: StationExpectTable = {
     v: STATION_EXPECT_V, builtAt: "2026-12-27T17:00:00.000Z", mapFp: "fx", mapV: null,
     record: { from: "2026-05-18", to: "2026-12-27", at: "2026-12-27T17:00:00.000Z", turns: 100, convs: 20 },
-    level1: "駅×場面", level1From: "試験", thinN: 5, names: { proposing: "提案" }, acts: {},
+    level1: "駅×場面", level1From: "試験", thinN: 5, gate1: { level: "駅×場面", hit: 43.9, naive: 40.1, from: "試験", day: "2026-12-27" }, names: { proposing: "提案" }, acts: {},
     rows: { pickup: { n: 40, c: 12, nx: [["proposing", 20]], nxN: 30, ap: [8, 40], vw: [10, 40], dA: 6.5, mA: 4, src: "takeuchi", mv: [] } },
     cells: { "駅×場面": {} },
   };

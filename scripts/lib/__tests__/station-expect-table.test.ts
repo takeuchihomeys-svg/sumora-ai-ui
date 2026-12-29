@@ -2,9 +2,10 @@
 // 2026-12-28 作業員W1（台帳 #1964）: 駅の想定の表の作り（作り物の番だけ・お客様の文も会話の本物の id も入れない）
 //   構造を見る: 数える番（scope in・地図の駅・除く会話）／次の駅（申込に入った時は applying）／本人と確かめた一手だけ／薄いマス（thinN）は表に入れない／
 //   申込までの日と手／その会話を除いた Brier（戻し方も）／W2 の朝の数から段を読む／問題集から会話の頭8字を拾う／書く時刻の門
+//   2026-12-29 #1964（fb3df722 ②）: 素朴な基準の門の数（gate1）を朝の数の1行から写す（欄の順・駅の段・古さ・形）・表に入れる／入れない
 import assert from "node:assert/strict";
-import { brierLooOf, buildStationExpectTable, examConvsOf, expectSamplesOf, level1FromYardstick, STATION_EXPECT_THIN_N, type ExpectSample, type ExpectTurn } from "../station-expect-table";
-import { stationExpectTableOf, stationExpectLineOf } from "../../../app/lib/station-expect";
+import { brierLooOf, buildStationExpectTable, examConvsOf, expectSamplesOf, level1FromYardstick, next1GateOf, STATION_EXPECT_THIN_N, type ExpectSample, type ExpectTurn } from "../station-expect-table";
+import { stationExpectTableOf, stationExpectLineOf, stationExpectNextOpenOf, type ExpectNextGate } from "../../../app/lib/station-expect";
 import type { Milestones } from "../turn-outcomes";
 import { nightWriteOk } from "../../station-expect-build";
 
@@ -39,7 +40,9 @@ const milestones = new Map<string, Milestones>([
 ]);
 const snapshotAt = "2026-12-27T17:00:00.000Z";
 const actName = (a: string) => `読み:${a}`;
-const input = { turns, milestones, snapshotAt, nodes: NODES, actName, mapFp: FP, mapV: "m1", level1: "駅×場面" as const, level1From: "試験", builtAt: snapshotAt };
+/** 素朴な基準の門が開く朝の数（12/29 の本番の朝の数と同じ形） */
+const GATE: ExpectNextGate = { level: "駅×場面", hit: 43.9, naive: 40.1, from: "shape_record.one.split／shape_record.station", day: "2026-12-27" };
+const input = { turns, milestones, snapshotAt, nodes: NODES, actName, mapFp: FP, mapV: "m1", level1: "駅×場面" as const, level1From: "試験", gate1: GATE, builtAt: snapshotAt };
 
 // 数える番
 {
@@ -126,6 +129,40 @@ const input = { turns, milestones, snapshotAt, nodes: NODES, actName, mapFp: FP,
   assert.equal(level1FromYardstick({ shape_record: { use_line: false }, shape: { use_line: true } }).level1, "駅", "記録の線が先");
   assert.equal(level1FromYardstick({ shape: { use_line: "yes" } }).level1, "駅×場面", "真偽でない値は読まない");
   assert.ok(level1FromYardstick({ shape_record: { use_line: true } }).from.includes("shape_record"));
+}
+
+// 2026-12-29 #1964（fb3df722 ②）: 素朴な基準の門の数を W2 の朝の数（backdata:map:next1 の1行）から写す
+{
+  const NOW = Date.parse("2026-12-29T13:30:00Z"); // JST 12/29 22:30（夜の鎖で表を作る時）
+  const det = { shape: { level: "駅×場面", station: 36, one: { split: 40.4 } }, shape_record: { level: "駅×場面", station: 40.1, one: { split: 43.9 } } };
+  assert.deepEqual(next1GateOf(det, "駅×場面", "2026-12-29", NOW), { level: "駅×場面", hit: 43.9, naive: 40.1, from: "shape_record.one.split／shape_record.station", day: "2026-12-29" }, "記録の欄が先（level1FromYardstick と同じ順）");
+  assert.deepEqual(next1GateOf({ shape: det.shape }, "駅×場面", "2026-12-29", NOW), { level: "駅×場面", hit: 40.4, naive: 36, from: "shape.one.split／shape.station", day: "2026-12-29" }, "記録の欄が無ければ表の欄");
+  assert.deepEqual(next1GateOf({ shape_record: { level: "駅×札", station: 1, one: { split: 2 } }, shape: det.shape }, "駅×場面", "2026-12-29", NOW)?.from, "shape.one.split／shape.station", "段の違う欄は飛ばす");
+  assert.deepEqual(next1GateOf(det, "駅", "2026-12-29", NOW), { level: "駅", hit: 40.1, naive: 40.1, from: "shape_record.station", day: "2026-12-29" }, "駅の段は素朴な基準そのもの");
+  assert.equal(stationExpectNextOpenOf({ level1: "駅", gate1: next1GateOf(det, "駅", "2026-12-29", NOW)! }), false);
+  assert.equal(stationExpectNextOpenOf({ level1: "駅×場面", gate1: next1GateOf(det, "駅×場面", "2026-12-29", NOW)! }), true);
+  assert.equal(stationExpectNextOpenOf({ level1: "駅×場面", gate1: next1GateOf({ shape_record: { level: "駅×場面", station: 31.6, one: { split: 31 } } }, "駅×場面", "2026-12-29", NOW)! }), false, "12/29 の2手先の形（31.0 対 31.6）は閉じる");
+  // 古さ: 2日前まで写す・3日前・今日より先・読めない日は写さない（JST の日で数える）
+  assert.ok(next1GateOf(det, "駅×場面", "2026-12-27", NOW), "2日前まで");
+  assert.equal(next1GateOf(det, "駅×場面", "2026-12-26", NOW), null, "3日前");
+  assert.equal(next1GateOf(det, "駅×場面", "2026-12-30", NOW), null, "今日より先");
+  assert.ok(next1GateOf(det, "駅×場面", "2026-12-30", Date.parse("2026-12-29T15:00:00Z")), "JST 12/30 0時は 12/30 の朝の数を写す");
+  assert.equal(next1GateOf(det, "駅×場面", "2026-12-29", Date.parse("2026-12-28T14:59:00Z")), null, "JST 12/28 23:59 から見た 12/29 は先");
+  for (const bad of ["x", null, 20261229, ""]) assert.equal(next1GateOf(det, "駅×場面", bad, NOW), null, String(bad));
+  // 形: 数でない・欄が無い・detail が無い
+  assert.equal(next1GateOf({ shape: { level: "駅×場面", station: "36", one: { split: 40 } } }, "駅×場面", "2026-12-29", NOW), null);
+  assert.equal(next1GateOf({ shape: { level: "駅×場面", station: 36, one: { split: null } } }, "駅×場面", "2026-12-29", NOW), null);
+  assert.equal(next1GateOf({ shape: { level: "駅×場面", station: 36 } }, "駅×場面", "2026-12-29", NOW), null);
+  assert.equal(next1GateOf(null, "駅×場面", "2026-12-29", NOW), null);
+  assert.equal(next1GateOf({}, "駅", "2026-12-29", NOW), null);
+  // 表に入れる: 数がある時だけ欄を作る（無い時は欄が無い＝読む側は次の駅の割合を出さない）
+  const withGate = buildStationExpectTable(input), noGate = buildStationExpectTable({ ...input, gate1: null });
+  assert.deepEqual(withGate.gate1, GATE);
+  assert.ok(!("gate1" in noGate), "欄を作らない");
+  assert.ok(stationExpectTableOf(noGate, { mapFp: FP, nowMs: Date.parse(snapshotAt) }), "欄の無い表も読む");
+  assert.ok(stationExpectLineOf(withGate, { node: "hearing" }, "cost")!.line.includes("次の駅（"));
+  const ln = stationExpectLineOf(noGate, { node: "hearing" }, "cost");
+  assert.ok(!ln || !ln.line.includes("次の駅（") && !ln.line.includes("次の駅〔"), ln?.line);
 }
 
 // 問題集から会話の頭8字（id の形だけ）
