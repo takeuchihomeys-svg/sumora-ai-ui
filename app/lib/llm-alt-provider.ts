@@ -21,7 +21,7 @@
 
 import { WRITER_FLASH_ACTION } from "./writer-flash-scenes";
 import { profileFor, openaiRequestOf, moveExamplesFirst, shapeHintOf, charsHintOf, openaiProfileGate } from "./provider-profile";
-import { budgetPiiToOpenAIOn, BUDGET_PII_WRITER_PROFILE } from "./llm-budget-route";
+import { budgetPiiToOpenAIOn, BUDGET_PII_WRITER_PROFILE, budgetRoleOf, readBudgetConfig, BUDGET_ROLE_TABLE } from "./llm-budget-route";
 import { AIX_BRAIN_ACTION } from "./aix-brain";
 import { LLM_ACTION_HEADER, LLM_AUTO_SEND_HEADER, LLM_POST_APPLY_HEADER, LLM_CONVERSATION_HEADER, LLM_CUTOFF_HEADER, recordAltUsage, systemFullKey } from "./llm-usage-recorder";
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
@@ -97,6 +97,28 @@ export function examBrainTarget(env: EnvLike): ProviderTarget | null {
   const apiKey = (env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) return null;
   return { provider: "openai", endpoint: OPENAI_CHAT_ENDPOINT, apiKey, model: (env.EXAM_BRAIN_MODEL ?? "").trim() || OPENAI_DEFAULT_MODEL };
+}
+/**
+ * 2026-12-29 作業員W1（台帳 #2064・統括役の許し 12/29「EXAM_CONDUCTOR_PROVIDER=openai（試験だけ・EXAM_BRAIN_PROVIDER と同じ形）は作ってよい」）:
+ *   試験の入口の係（本番の予算の振り分けで係 conductor の名札＝conductor_intake）だけ、本番と同じ OpenAI のモデルへ回す。
+ *   訳: 本番の入口は gpt-6.1-terra・試験（deepseek-all）は deepseek-v4-pro で、試験の脚の相手が入口だけ本番と食い違っていた。
+ *   既定 off（名指しした脚だけ効く＝今までの OpenAI の脚の結果と混ぜない）。モデルは EXAM_CONDUCTOR_MODEL → 本番の係の表（LLM_BUDGET_ROLE_MODELS の conductor）→ BUDGET_ROLE_TABLE.conductor の順。
+ *   審査の事情の網は今のまま先に効く（網に当たった入口の読みは LLM_TEST_ALLOW_INTAKE_OPENAI の道だけ・examRoleOa に入れない・DeepSeek には出さない）。本番（Vercel）では null。
+ *   録音の鍵: scripts/lib/llm-cassette.ts の actionModelOverride が入口の名札に openai-conductor:<モデル> を足す（off の鍵は1字も変わらない）。
+ *   限り: 積む前の費用の関所（scripts/lib/exam-cost-gate.ts）は、入口だけ OpenAI の脚（ブレイン・書き手は DeepSeek）を DeepSeek の依頼に数える（統括役 12/29: 今は直さない）。
+ */
+export function isExamConductorRouteName(name: string | null | undefined): boolean {
+  return budgetRoleOf(name) === "conductor";
+}
+export function examConductorModelOf(env: EnvLike): string {
+  return (env.EXAM_CONDUCTOR_MODEL ?? "").trim() || readBudgetConfig(env).models.conductor || BUDGET_ROLE_TABLE.conductor.model;
+}
+export function examConductorTarget(env: EnvLike): ProviderTarget | null {
+  if ((env.EXAM_CONDUCTOR_PROVIDER ?? "").trim().toLowerCase() !== "openai") return null;
+  if (!isTestModeAllowed(env)) return null;
+  const apiKey = (env.OPENAI_API_KEY ?? "").trim();
+  if (!apiKey) return null;
+  return { provider: "openai", endpoint: OPENAI_CHAT_ENDPOINT, apiKey, model: examConductorModelOf(env) };
 }
 /**
  * 2026-12-25 作業員W2（台帳 #1680・竹内さんの決め 12/24 KB 061d883d「OpenAI の枠が余りそうなら試験でも OpenAI を使ってよい」）:
@@ -204,6 +226,8 @@ export type AltProviderConfig = {
   examBrain?: ProviderTarget | null;
   /** 2026-11-24 #670: 試験だけ、返信の書き手の名札を回す相手（examWriterTarget） */
   examWriter?: ProviderTarget | null;
+  /** 2026-12-29 作業員W1（#2064）: 試験だけ、入口の係の名札（conductor_intake）を回す相手（examConductorTarget） */
+  examConductor?: ProviderTarget | null;
 };
 
 /** 相手（provider）ごとの宛先・鍵・モデル。欠けていれば null */
@@ -390,7 +414,8 @@ export function readAltConfig(env: EnvLike = process.env): AltProviderConfig | n
   for (const a of batchAltDefaultActions(env)) actions.add(a);
   const examBrain = testMode ? examBrainTarget(env) : null;
   const examWriter = testMode ? examWriterTarget(env) : null;
-  return { ...main, actions, fallbackToAnthropic, allowAutoSend, testMode, routes, ...(examBrain ? { examBrain } : {}), ...(examWriter ? { examWriter } : {}) };
+  const examConductor = testMode ? examConductorTarget(env) : null;
+  return { ...main, actions, fallbackToAnthropic, allowAutoSend, testMode, routes, ...(examBrain ? { examBrain } : {}), ...(examWriter ? { examWriter } : {}), ...(examConductor ? { examConductor } : {}) };
 }
 
 /** 参考（2026-09-19 の判断・readProviderTarget に移した）:
@@ -414,6 +439,8 @@ export function targetConfigFor(cfg: AltProviderConfig, routeName: string | null
   // 2026-11-24 #670: 試験だけ、ブレインの名札は EXAM_BRAIN_PROVIDER の相手（OpenAI）
   if (cfg.examBrain && isBrainRouteName(routeName)) return { ...cfg, ...cfg.examBrain, routes: new Map() };
   if (cfg.examWriter && isWriterRouteName(routeName)) return { ...cfg, ...cfg.examWriter, routes: new Map() };
+  // 2026-12-29 作業員W1（#2064）: 試験だけ、入口の係の名札は EXAM_CONDUCTOR_PROVIDER の相手（OpenAI・本番と同じ係のモデル）
+  if (cfg.examConductor && isExamConductorRouteName(routeName)) return { ...cfg, ...cfg.examConductor, routes: new Map() };
   const base0 = (routeName && cfg.routes?.get(routeName)) || cfg;
   // 2026-10-21 書く役の flash（writer-flash-scenes.ts・WRITER_FLASH_SCENES）: 名札 reply_generate_flash は同じ DeepSeek の鍵で flash のモデルに送る
   // 2026-10-22 AIX のブレイン（指揮官・実行役・aix-brain.ts）も DeepSeek の時は flash（伏せた材料だけ・申込以降／審査の事情は入口で Claude に固定）
@@ -482,6 +509,7 @@ export function shouldRouteAlt(cfg: AltProviderConfig | null, routeName: string 
   // 2026-11-24 #670: 試験だけ、ブレインの名札を OpenAI に（examBrainTarget）
   if (cfg.examBrain && isBrainRouteName(routeName) && isTestModeAllowed(process.env)) return true;
   if (cfg.examWriter && isWriterRouteName(routeName) && isTestModeAllowed(process.env)) return true;
+  if (cfg.examConductor && isExamConductorRouteName(routeName) && isTestModeAllowed(process.env)) return true; // 2026-12-29 作業員W1（#2064）: 入口の係
   // 2026-11-24 #670（統括役の許し・Claude $1 まで）: 試験だけ、返信の書き手を本番と同じ Claude で（EXAM_WRITER_PROVIDER=claude・LLM_TEST_ALLOW_CLAUDE に名札が要る）
   if (isWriterRouteName(routeName) && (process.env.EXAM_WRITER_PROVIDER ?? "").trim().toLowerCase() === "claude" && cfg.testMode && isTestModeAllowed(process.env)) return false;
   if (cfg.actions.has(routeName)) return true;
@@ -1358,7 +1386,7 @@ async function shadowToOpenAI(body: AnthropicBody, routeName: string | null, con
   if (why) { console.log(JSON.stringify({ tag: "provider-shadow:skip", routeName, why })); return; }
   const oa = readProviderTarget(process.env, "openai");
   if (!oa) return;
-  const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, fallbackToAnthropic: false };
+  const sCfg: AltProviderConfig = { ...cfg, ...oa, routes: new Map(), testMode: null, examBrain: null, examWriter: null, examConductor: null, fallbackToAnthropic: false };
   const t0 = Date.now();
   const reqKey = systemFullKey(body.system); // 2026-11-30: 組の鍵（llm_usage_logs.sys_key_full と同じハッシュ）
   let usd = 0;

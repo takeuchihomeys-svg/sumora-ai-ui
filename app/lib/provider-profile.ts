@@ -198,8 +198,8 @@ export function openaiRequestOf(p: ProviderProfile, o: { routeName: string | nul
   };
 }
 
-/** 試験の答案・結果に残す版（相手が openai の時だけ・係ごと） */
-export function examProfileVersions(env: Env): { brain: string | null; writer: string | null; unknown: string[] } {
+/** 試験の答案・結果に残す版（相手が openai の時だけ・係ごと）。2026-12-29 作業員W1（#2064）: 入口の係（EXAM_CONDUCTOR_PROVIDER=openai）は版が決まる時だけ conductor を足す（off の時は今までと1字も同じ形） */
+export function examProfileVersions(env: Env): { brain: string | null; writer: string | null; conductor?: string; unknown: string[] } {
   const unknown: string[] = [];
   const pick = (provEnv: string, route: string) => {
     if (String(env[provEnv] ?? "").trim().toLowerCase() !== "openai") return null;
@@ -207,7 +207,8 @@ export function examProfileVersions(env: Env): { brain: string | null; writer: s
     if (!p) { unknown.push(String(env[`OPENAI_PROFILE_${profileRoleOf(route).toUpperCase()}`] ?? route)); return null; }
     return p.version;
   };
-  return { brain: pick("EXAM_BRAIN_PROVIDER", "brain_fresh"), writer: pick("EXAM_WRITER_PROVIDER", "reply_generate"), unknown };
+  const brain = pick("EXAM_BRAIN_PROVIDER", "brain_fresh"), writer = pick("EXAM_WRITER_PROVIDER", "reply_generate"), conductor = pick("EXAM_CONDUCTOR_PROVIDER", "conductor_intake");
+  return { brain, writer, ...(conductor ? { conductor } : {}), unknown };
 }
 
 /** 手本の塊の見出し（書き手の指示文・line-reply-prompts の静的な部分） */

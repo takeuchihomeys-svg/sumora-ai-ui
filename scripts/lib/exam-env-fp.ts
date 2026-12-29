@@ -256,8 +256,8 @@ export function examEnvFingerprint(env: Record<string, string | undefined> = pro
   return envFingerprintOf(env, readDotenvLocal(root), appReaders(root), fpStageNamesOf(env, root));
 }
 
-/** 試験だけで相手（OpenAI）を替える名前。前（main）の子には渡さない */
-export const EXAM_PROVIDER_ENV_NAMES = ["EXAM_BRAIN_PROVIDER", "EXAM_BRAIN_MODEL", "EXAM_WRITER_PROVIDER", "EXAM_WRITER_MODEL"] as const;
+/** 試験だけで相手（OpenAI）を替える名前。前（main）の子には渡さない（2026-12-29 作業員W1 #2064: 入口の係 EXAM_CONDUCTOR_PROVIDER／EXAM_CONDUCTOR_MODEL も） */
+export const EXAM_PROVIDER_ENV_NAMES = ["EXAM_BRAIN_PROVIDER", "EXAM_BRAIN_MODEL", "EXAM_WRITER_PROVIDER", "EXAM_WRITER_MODEL", "EXAM_CONDUCTOR_PROVIDER", "EXAM_CONDUCTOR_MODEL"] as const;
 /** 既定の環境（main＝本番の構成）: 指紋に入る名前を .env.local の値に戻す（.env.local に無い名前は消す） */
 export function defaultEnvOf(env: Record<string, string | undefined>, fp: EnvFingerprint, dotenv: Record<string, string>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };

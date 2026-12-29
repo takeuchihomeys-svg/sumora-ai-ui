@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName, altStreamUsageOf } from "../../app/lib/llm-alt-provider";
+import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName, altStreamUsageOf, isExamConductorRouteName, examConductorModelOf } from "../../app/lib/llm-alt-provider";
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
 import { realNow } from "./exam-clock";
@@ -39,6 +39,10 @@ function actionModelOverride(env: Record<string, string | undefined>, action: st
     let h = "";
     if (!action && body) { try { const sys = (JSON.parse(body) as { system?: unknown }).system; h = typeof sys === "string" ? sys : Array.isArray(sys) ? sys.map((b) => (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")).join("") : ""; } catch { h = ""; } }
     if (isWriterRouteName(resolveRouteName(action, h.slice(0, 200)))) return (env.EXAM_WRITER_PROVIDER ?? "").trim().toLowerCase() === "claude" ? "claude-writer" : `openai-writer:${(env.EXAM_WRITER_MODEL ?? "").trim() || "gpt-6.2-sol"}:${(env.EXAM_WRITER_REASONING ?? "").trim()}${(env.EXAM_WRITER_GPT_NOTE ?? "").trim().toLowerCase() === "on" ? ":note" : ""}${(env.EXAM_WRITER_LEN_HINT ?? "").trim().toLowerCase() === "on" ? ":len" : ""}${(env.OPENAI_PROFILE_WRITER ?? "").trim() ? `:${(env.OPENAI_PROFILE_WRITER ?? "").trim()}` : ""}`;
+  }
+  // 2026-12-29 作業員W1（#2064・統括役の今回だけの許し）: 試験だけ入口の係を OpenAI に回す回（EXAM_CONDUCTOR_PROVIDER=openai）は、入口の名札（llm-alt-provider.isExamConductorRouteName）の鍵にモデルを足す（前の DeepSeek の入口の録音を返さない）。off の時の鍵は1字も変わらない
+  if ((env.EXAM_CONDUCTOR_PROVIDER ?? "").trim().toLowerCase() === "openai") {
+    if (isExamConductorRouteName(action)) return `openai-conductor:${examConductorModelOf(env)}`;
   }
   if (!(env.LLM_TEST_DS_MODEL_BY_ACTION ?? "").trim()) return null;
   let head = "";
