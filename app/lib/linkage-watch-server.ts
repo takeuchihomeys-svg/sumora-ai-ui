@@ -2,6 +2,7 @@
 //
 // 2026-11-15 作業員L（KB P0 3041baaa）。呼ぶ所: 作業員H の朝の1本の cron から runLinkageWatchAndLog（cron は足さない・上限100本）と手元の scripts/linkage-watch.ts。地図の行ごとに
 //   (a) 作る側のスイッチが本番で on か（brain_switch_versions の最新の行・無い名前はコードの既定 linkage-switch-defaults）
+//       2026-12-30 作業員W2（#2108）: 段階で読む名前（名簿 STAGED_SWITCHES）は段の表（rollout_overrides）の行が一番強い（rollout.stageOf と同じ順・表を読まない時は env だけ＝ROLLOUT_OVERRIDES=off）
 //   (b) 読む側の親のスイッチが on か
 //   (c) 本番の直近の判断の記録（conversations.suggested_aix_meta・表の直近の行）で、その欄が空でない割合
 //   (d) RAG の空・失敗（作業員H の RAG の見張り rag_call_logs の本番7日・2026-11-28 作業員L #557 でつないだ）
@@ -12,6 +13,7 @@ import { LINKAGE_SWITCH_DEFAULTS } from "./linkage-switch-defaults";
 import { SWITCH_PREFIXES } from "./switch-fingerprint";
 import { NO_LINE_TEST_CONVERSATION_IDS, STAFF_INTERNAL_CONVERSATION_IDS, YUMA_CONVERSATION_ID } from "./test-conversations";
 import { stagedOnGlobal } from "./staged-global";
+import { STAGED_SWITCHES } from "./switch-stage"; // 2026-12-30 作業員W2（#2108）: 段の表を読む名前（段階で読む名前だけ）
 
 export const LINKAGE_CRON_NAME = "linkage-watch";
 
@@ -44,9 +46,21 @@ export async function runLinkageWatch(sb: SupabaseClient, o: { metaLimit?: numbe
     if (error) notes.push(`brain_switch_versions: ${error.message}`); else if (data?.[0]) prod = parseSwitchText((data[0] as { switches: string }).switches);
     if (!prod) notes.push("本番のスイッチの記録が無い＝コードの既定で見た");
   }
+  // 2026-12-30 作業員W2（#2108・入れ物の穴）: 段の表の段（地図のスイッチのうち段階で読む名前だけ・行は数十・本番の ROLLOUT_OVERRIDES=off の時は読まない＝本番と同じ）
+  const staged = new Set(STAGED_SWITCHES.map((s) => s.name));
+  const table: Record<string, string> = {};
+  {
+    const names = mapSwitchNames().filter((n) => staged.has(n));
+    if (names.length && String(prod?.ROLLOUT_OVERRIDES ?? "").trim().toLowerCase() !== "off") {
+      const { data, error } = await sb.from("rollout_overrides").select("switch_name, stage").in("switch_name", names);
+      if (error) notes.push(`rollout_overrides: ${error.message}（段の表を読めず env とコードの既定で見た）`);
+      else for (const r of (data ?? []) as Array<{ switch_name: string; stage: string }>) table[r.switch_name] = r.stage;
+    }
+  }
+  const stageView = { table, staged };
   const switches: Record<string, SwitchState> = {};
-  for (const n of mapSwitchNames()) switches[n] = switchStateOf(n, prod, LINKAGE_SWITCH_DEFAULTS, SWITCH_PREFIXES);
-  const sw = (n: string) => switches[n] ?? switchStateOf(n, prod, LINKAGE_SWITCH_DEFAULTS, SWITCH_PREFIXES);
+  for (const n of mapSwitchNames()) switches[n] = switchStateOf(n, prod, LINKAGE_SWITCH_DEFAULTS, SWITCH_PREFIXES, stageView);
+  const sw = (n: string) => switches[n] ?? switchStateOf(n, prod, LINKAGE_SWITCH_DEFAULTS, SWITCH_PREFIXES, stageView);
 
   // (c) meta の欄（直近の会話の最新の判断・テストの会話は外す）
   const tests = new Set<string>([YUMA_CONVERSATION_ID, ...NO_LINE_TEST_CONVERSATION_IDS, ...STAFF_INTERNAL_CONVERSATION_IDS]);

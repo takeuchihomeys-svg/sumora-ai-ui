@@ -9,6 +9,7 @@
 //   app/lib/linkage-switch-defaults.ts（scripts/linkage-switch-defaults.ts がソースから読んで作る）を使う。本番の値は brain_switch_versions の最新の行。
 //   見張り（毎朝）: linkage-watch-server.runLinkageWatchAndLog を作業員H の朝の1本の cron から呼ぶ（費用0・LLM なし・cron は足さない）。名前は作業員I（統括の判断の表）・H（RAG の選び）・K（物件出し）と揃える（decided・ragPick・toolItem）。
 import { APPLY_HOT_WHERE } from "./apply-readiness"; // 2026-12-09 作業員D（#678）: read.apply_readiness の分母を hot の番だけに（APPLY_READINESS_LEVEL_MARK 既定 off）
+import { parseStage, stageText } from "./rollout"; // 2026-12-30 作業員W2（#2108・入れ物の穴）: 段の表の段の字の読み（rollout.stageOf と同じ読み）
 import { ENTRY_INDICATORS, ENTRY_ORDER, type EntryStageId, type EntryStep, type EntryStepId } from "./entry-order"; // 2026-12-29 作業員W1（#2064）: 入口の手の配列は entry-order.ts（下の「入口の手の配列」の所で同じ名前で出し直す）
 
 export type LinkFlow = "line" | "aix_tool" | "bridge" | "staff";
@@ -347,7 +348,15 @@ export function mapSwitchNames(rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): s
 }
 
 // ── 状態の決め方 ──────────────────────────────────────────────
-export type SwitchState = { name: string; value: string; from: "prod" | "default" | "unknown"; on: boolean };
+/** from: prod＝本番の env の記録（brain_switch_versions）・default＝コードの既定・unknown＝記録の外（既定で見る）・table＝段の表（rollout_overrides・2026-12-30 #2108） */
+export type SwitchState = { name: string; value: string; from: "prod" | "default" | "unknown" | "table"; on: boolean };
+/**
+ * 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」の入れ物の穴）: 段の表（rollout_overrides）の見え方。
+ *   見張りは本番の env（brain_switch_versions）とコードの既定しか読まず、段の表で上げたスイッチ（env に無い）をコードの既定（off）と読んでいた
+ *   ＝本番で動いている作る側の行が「親が off」（on 待ち）に見えた（12/30 の DB: 地図のスイッチのうち表に行があるのは CHAIN_INSIGHT_LINE all・PROMISE_READ_UNIFIED all・IMAGE_READ_ROOMS off。
+ *   read.promise_read が本番 all なのに on 待ちに数えられていた）。staged は名簿 STAGED_SWITCHES の名前（表を読むのは段階で読む名前だけ＝rollout.stageOf と同じ）
+ */
+export type StageTableView = { table: Readonly<Record<string, string>>; staged: ReadonlySet<string> };
 export type RowStatus = "connected" | "broken" | "parent_off" | "sparse" | "few" | "unknown";
 export const STATUS_LABEL: Record<RowStatus, string> = { connected: "つながっている", broken: "切れている", parent_off: "親が off", sparse: "空が多い", few: "数が少ない", unknown: "測れない" };
 export type RowResult = { id: string; status: RowStatus; why: string; fill: number | null; fillN: number | null; offSwitches: string[]; offReaders: string[] };
@@ -359,7 +368,11 @@ export const isOnValue = (v: string) => !["off", "0", "false", "なし", "", "?"
  * 本番の値（brain_switch_versions の最新の行の K=V）とコードの既定から、スイッチの今の状態を決める。
  * 本番の記録は SWITCH_PREFIXES の頭の名前だけ入る＝記録に無い名前は、頭が記録の範囲ならコードの既定、範囲の外なら unknown（既定で見る）。
  */
-export function switchStateOf(name: string, prod: Record<string, string> | null, defaults: Record<string, string>, recordedPrefixes: ReadonlyArray<string>): SwitchState {
+export function switchStateOf(name: string, prod: Record<string, string> | null, defaults: Record<string, string>, recordedPrefixes: ReadonlyArray<string>, stage?: StageTableView): SwitchState {
+  // 2026-12-30 作業員W2（#2108）: 段階で読む名前に表の行（読める段の字）があれば表が一番強い（rollout.stageOf の順）。all と pct は on（pct は一部の会話だけ動く＝欄の割合は低めに出る）・off と yuma（試しの会話だけ）は off
+  const tv = stage && stage.staged.has(name) ? stage.table[name] : undefined;
+  const ts = tv != null ? parseStage(tv) : null;
+  if (ts) return { name, value: stageText(ts), from: "table", on: ts.kind === "all" || ts.kind === "pct" };
   if (prod && name in prod) return { name, value: prod[name], from: "prod", on: isOnValue(prod[name]) };
   const def = defaults[name] ?? "?";
   const covered = prod != null && recordedPrefixes.some((p) => name.startsWith(p));
@@ -375,7 +388,8 @@ export const SPARSE_BELOW = 0.3;
 export const LINKAGE_MIN_DENOM = 6;
 /** 1行の状態（fills は行の id → {rate, n}・rate は 0〜1） */
 export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fills: Record<string, { rate: number | null; n: number } | undefined>, supplies: Record<string, number | undefined> = {}): RowResult {
-  const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want ? want.includes(st.value.trim().toLowerCase()) : st.on; };
+  // 2026-12-30 作業員W2（#2108）: 段の表から来た値（all・pct:N）は onWhen の値の字（on・shadow 等）で読まない＝表の段の on/off のまま
+  const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want && st.from !== "table" ? want.includes(st.value.trim().toLowerCase()) : st.on; };
   const offSwitches = row.switches.filter((s) => !onOf(s));
   const offReaders = row.readerSwitches.filter((s) => !sw(s).on);
   const f = fills[row.id];
@@ -451,7 +465,7 @@ export function summaryLine(rep: Pick<WatchReport, "results" | "prevBroken">): s
 export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): string {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const res = new Map(rep.results.map((r) => [r.id, r]));
-  const on = (r: LinkageRow) => { const all = [...r.switches]; if (!all.length) return "常に動く"; return all.map((s) => { const st = rep.switches[s]; return st ? `${s}=${st.value}${st.from === "prod" ? "（本番）" : st.from === "default" ? "（既定）" : "（本番の記録の外・既定）"}` : s; }).join("・"); };
+  const on = (r: LinkageRow) => { const all = [...r.switches]; if (!all.length) return "常に動く"; return all.map((s) => { const st = rep.switches[s]; return st ? `${s}=${st.value}${st.from === "prod" ? "（本番）" : st.from === "table" ? "（段の表）" : st.from === "default" ? "（既定）" : "（本番の記録の外・既定）"}` : s; }).join("・"); };
   const pct = (x: RowResult | undefined) => (x && x.fill != null ? `${Math.round(x.fill * 100)}%（${x.fillN}行）` : "-");
   const out: string[] = [`# 連携の地図（${rep.at}）`, "", summaryLine(rep), ""];
   const cuts = rep.results.filter((r) => isCut(r.status)).sort((a, b) => ["broken", "parent_off", "sparse"].indexOf(a.status) - ["broken", "parent_off", "sparse"].indexOf(b.status));
