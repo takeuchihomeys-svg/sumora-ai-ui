@@ -5,6 +5,7 @@ import { stageUpCandidates, stageUpMorningLines, ROLLBACK_LOOKBACK_DAYS, type Ov
 import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
 import { loadTimeOnlyRefusal } from "../../app/lib/switch-stage";
 import { sharedClockStageRefusal } from "../../app/lib/linkage-map";
+import { clientGlobalOnlyStageRefusal } from "../../app/lib/client-stages";
 
 /**
  * 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 毎朝の点検 settings_reach と同じ読み（コードの読み × 本番ログの印）で、段が効かない／要確認の名前と理由。
@@ -16,6 +17,8 @@ export function stageUpHold(rows: ReadonlyArray<OverrideRow>, root: string = pro
   for (const r of rows) { const why = loadTimeOnlyRefusal(r.switch_name); if (why) out.set(r.switch_name, why); }
   // 2026-12-26 作業員W1（#1830 ㋐・統括役の決め）: 共有の時計（入口の intakeDoneGet）をブレインの前で呼ぶ所のスイッチは上げない（名前は連携の地図の時計の表から）
   for (const r of rows) { if (out.has(r.switch_name)) continue; const why = sharedClockStageRefusal(r.switch_name); if (why) out.set(r.switch_name, why); }
+  // 2026-12-30 統括役（#2112）: 画面が会話なしに読む名は yuma・pct にしても画面で全員 off＝段上げの候補にも試験からの自動 on にもしない
+  for (const r of rows) { if (out.has(r.switch_name)) continue; const why = clientGlobalOnlyStageRefusal(r.switch_name); if (why) out.set(r.switch_name, why); }
   try {
     const v = noCtxVerdicts(noCtxOfTable(rows, root), readNoCtxSeen(root, nowMs));
     for (const x of v) if (x.verdict !== "ok" && !out.has(x.name)) out.set(x.name, `settings_reach ${x.verdict === "bad" ? "赤" : "要確認"}: ${x.why}`);
