@@ -354,7 +354,7 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
         t("持つの印: 今の番に細かい状態の無い番（駅だけ・何も無い）は使う段でも near_map_sub を書かない", qn.node !== null && qn.sub === null && mmNode.near_map_sub === undefined && mmNone.near_map_sub === undefined, { qn, mmNode, mmNone });
         nearOpinionAtTake(recR, ctx, { ...recTrace }, { log: () => undefined, marks: mmRec2 });
         t("持つの印: 記録だけの段は今の番に細かい状態があっても書かない（材料も meta も1字も変わらない）", qs.sub !== null && E(mmRec2) === mmJson, mmRec2);
-        t("持つの印の名は near_map_sub（連携の地図の分母が読む字と同じ・届きの印とは別の名）", NEAR_MAP_SUB_MARK === "near_map_sub" && NEAR_MAP_SUB_MARK !== NEAR_MAP_MARK);
+        t("持つの印の名は near_map_sub（連携の地図の分母が読む字と同じ・届きの印とは別の名）", NEAR_MAP_SUB_MARK === "near_map_sub" && (NEAR_MAP_SUB_MARK as string) !== NEAR_MAP_MARK); // 字が決まった定数どうしの !== は型で TS2367 になる＝片方を string に広げて実行時に比べる（統括役 12/30 1230h）
       }
       const badMarks: Array<NearMapTrace | null | undefined> = [null, undefined, {}, { mark: 0 }, { mark: -1 }, { mark: Number.NaN }, { mark: Number.POSITIVE_INFINITY }, { mark: "1" as never }];
       t("印の読み: 悪い入力（無い・0・負・NaN・無限・字）は空の物", badMarks.every((x) => E(nearMapMarksOf(x)) === "{}"));
