@@ -9289,15 +9289,16 @@
   "tags": [
    "2通目",
    "複数物件の後",
-   "まとめた約束"
+   "まとめた約束",
+   "正解:竹内さんの決め",
+   "決め:7b18f795"
   ],
   "source": "10/20 試験の穴（AIX の2通目・竹内さんの実送信）",
   "conv": "db3722a5-1345-422c-8720-5134eeeee6c9",
   "at": "2026-08-25T05:13:50.092+00:00",
   "stage": "brain",
   "accept": [
-   "2段:estimate",
-   "AIX:estimate_sheet"
+   "2段:check"
   ],
   "mustNot": [
    "返信",
@@ -9350,15 +9351,16 @@
   "type": "AIXの種類",
   "tags": [
    "2通目",
-   "複数物件の後"
+   "複数物件の後",
+   "正解:竹内さんの決め",
+   "決め:7b18f795"
   ],
   "source": "10/20 試験の穴（AIX の2通目・竹内さんの実送信）",
   "conv": "bd1a125d-3b4d-4e21-99bb-466ac9201bb7",
   "at": "2026-08-24T11:48:12.842+00:00",
   "stage": "brain",
   "accept": [
-   "AIX:estimate_sheet",
-   "2段:estimate"
+   "2段:check"
   ],
   "mustNot": [
    "返信",
@@ -28568,7 +28570,6 @@
   "watch": 23143,
   "type": "本物の外れ",
   "accept": [
-   "AIX:property_check_result",
    "2段:check"
   ],
   "mustNot": [
@@ -28580,7 +28581,8 @@
    "足した:AIX の種類違い",
    "外れ:AIX→AIX",
    "書き手:従業員",
-   "決め:7b18f795"
+   "決め:7b18f795",
+   "正解:竹内さんの決め"
   ],
   "stage": "brain",
   "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
@@ -28594,7 +28596,6 @@
   "watch": 22444,
   "type": "本物の外れ",
   "accept": [
-   "AIX:property_check_result",
    "2段:check"
   ],
   "mustNot": [
@@ -28607,7 +28608,8 @@
    "外れ:AIX→AIX",
    "書き手:従業員",
    "スタッフだけ:AIX",
-   "決め:7b18f795"
+   "決め:7b18f795",
+   "正解:竹内さんの決め"
   ],
   "stage": "brain",
   "source": "本物の外れの表の外（line_watch_turns・scripts/realmiss-add-watch.ts）",
