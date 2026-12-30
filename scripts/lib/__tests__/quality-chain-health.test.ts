@@ -45,7 +45,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-28 作業員W2（#2002 (a)）: 地図の木の追客の枝（晩の鎖）を足して13本（W2 2）・書く最初の晩のある物に 12/29 の1本
   // 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張り（晩の鎖）を足して14本（W1 5）・書く最初の晩のある物に 12/30 の1本
   // 2026-12-29 作業員W1（#1964 ②）: 駅の想定の表（晩の鎖）を足して15本（W1 6）・書く最初の晩のある物に 12/28 の1本
-  ok("①: 名簿は15本（F 1・D 5・W1 6・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表", NIGHT_JOBS.length === 15 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 6 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28");
+  // 2026-12-30 作業員W1（#1889）: RAG の効きの数（晩の鎖）を足して16本（W1 7）・書く最初の晩のある物に 12/30 の1本
+  ok("①: 名簿は16本（F 1・D 5・W1 7・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数", NIGHT_JOBS.length === 16 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -93,6 +94,22 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   ok("①c: 2晩前の朝の行（12/27）は 12/28 の晩の書きにしない（止まった朝を古い行で緑にしない）", oldBd.reds.length === 1 && oldBd.reds[0].includes("バックデータの毎朝の点検（W2）"), oldBd.reds);
   const ns = chainNights([...jobs("2026-12-26"), ...with27], [], [], now27, 3);
   ok("①b: 晩ごと: 足した晩より前の晩を地図の表・輪のつなぎ目の表の赤にしない（続きが伸びない）", redStreakOf(ns, ["job"]) === 0 && !ns.some((x) => x.items.some((i) => i.text.includes("地図を軸の点検") || i.text.includes("輪のつなぎ目") || i.text.includes("逆の既定") || i.text.includes("AIX をデータベース"))), ns.map((x) => [x.night, x.items.length]));
+}
+// ①d 2026-12-30 作業員W1（#1889・統括役 12/30「試験も1本：今夜の初回の前＝明朝の点検で『まだ走っていない』を赤にしない形か確かめる」）:
+//   RAG の効きの数は 12/30 の晩が初回（晩の鎖の終わり・0時を過ぎて書くので日付は 12/31 の事が多い）。12/30 の間（昨夜＝12/29）の点検は数えない・
+//   12/31 の朝（昨夜＝12/30）からは数える＝書いた晩は緑・書かない晩（飛ばした: メモリ も）は赤。名簿の re は rag:* の3行だけに当たる
+{
+  const rag = NIGHT_JOBS.find((j) => j.name === "RAG の効きの数");
+  ok("①d: 名簿に RAG の効きの数（W1・12/30 の晩から・rag:* だけ）", !!rag && rag.owner === "W1" && rag.from === "2026-12-30" && ["rag:knowledge:top", "rag:reply_examples:top_in50", "rag:aix_examples:top_in50"].every((m) => rag.re.test(m)) && !rag.re.test("grasp:substate") && !rag.re.test("brag:x"));
+  const ragRed = (h: ReturnType<typeof chainHealth>) => h.items.some((x) => x.kind === "job" && x.text.includes("RAG の効きの数"));
+  for (const s of ["2026-12-30T08:30:00", "2026-12-30T15:00:00", "2026-12-30T23:59:00"]) ok(`①d: 初回の前（${s}・昨夜＝12/29）は書いていなくても赤にしない`, !ragRed(chainHealth([], [], [], jst(s))));
+  const morning = jst("2026-12-31T06:30:00");
+  const none = chainHealth([], [], [], morning);
+  ok("①d: 初回の晩の翌朝（12/31・昨夜＝12/30）に書いていなければ赤（飛ばした晩も見える）", ragRed(none) && none.reds.some((r) => r.includes("RAG の効きの数（W1）が昨夜（2026-12-30）")), none.reds.filter((r) => r.includes("RAG")));
+  const rows31 = [q("2026-12-31", "rag:knowledge:top", 0.153, "takeuchi"), q("2026-12-31", "rag:reply_examples:top_in50", 0.278, "takeuchi"), q("2026-12-31", "rag:aix_examples:top_in50", 0.192, "takeuchi")];
+  ok("①d: 0時を過ぎて書いた（12/31 の日付）晩は緑", !ragRed(chainHealth(rows31, [], [], morning)));
+  ok("①d: 0時より前に書いた（12/30 の日付）晩も緑", !ragRed(chainHealth([q("2026-12-30", "rag:knowledge:top", 0.153, "takeuchi")], [], [], morning)));
+  ok("①d: 2晩前（12/29）の行では緑にしない", ragRed(chainHealth([q("2026-12-29", "rag:knowledge:top", 0.153, "takeuchi")], [], [], morning)));
 }
 // ④ 上位の型と台帳（W 行の受け持ち）・効き目
 {
@@ -292,6 +309,7 @@ void (async () => {
       "地図の木の追客の枝": { metric: "route:map_followup" },
       "印の置き場の見張り": { metric: "switch_mark_place_red" },
       "駅の想定の表": { metric: "route:station_expect" }, // 2026-12-29 W1（#1964 ②）
+      "RAG の効きの数": { metric: "rag:knowledge:top", scope: "takeuchi" }, // 2026-12-30 W1（#1889）
     };
     const night9 = "2026-12-30", now9 = jst("2026-12-31T08:30:00"); // 昨夜＝12/30（名簿の全部の行の書く最初の晩より後）
     const next9 = new Date(Date.parse(`${night9}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);

@@ -69,6 +69,8 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "route", writer: "scripts/map-tree-build.ts", chain: "night", note: "route:map_tree（#2004・nightZeroCostSteps・MAP_TREE_LINE が on の時だけブレインが読む）" },
   // 2026-12-29 作業員W1（#1677 ③・統括役 12/29 9時台「両方にしてください」＝晩の鎖に1行＋流れの点検にその数を読む1行・一番下に足す・並べ替えない）: 印の置き場の見張りの読み（scripts/lib/switch-mark-place-facts.ts）
   { head: "switch_mark_place_red", writer: "scripts/audit-switch-mark-places.ts", chain: "night", note: "switch_mark_place_red（#1677 ③・nightZeroCostSteps・流れの点検の switch_mark_place の行が読む）" },
+  // 2026-12-30 作業員W1（#1889・統括役 12/30 の OK・一番下に足す・並べ替えない）: RAG の効きの数（quality-chain-health の読み口 readChainInputs が rag:% を読む＝NIGHT_JOBS の名簿）
+  { head: "rag", writer: "scripts/audit-rag-quality.ts", chain: "night", note: "rag:*（#1889・nightZeroCostSteps の ragQualityNightSteps・止める RAG_QUALITY_NIGHT=off）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */
