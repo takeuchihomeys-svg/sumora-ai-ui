@@ -75,5 +75,27 @@ export function kbRowForAnswer(q: Pick<OwnerQuestion, "id" | "topic" | "question
   };
 }
 
+/** 2026-12-31 統括役（流れの点検 decision_floating・始めの表示「竹内さんの決めで台帳の行が無い物」・KB 5b0ed51c）:
+ *  --answer は答えの設計知見（P1）を作るが、台帳の kb_ids には結ばなかった。12/30 19時台の答え6本は出どころの台帳の行（#2003・#2092 等）の
+ *  next_step に答えの1行が有るのに、kb_ids が空のため「台帳の行が無い決め」に出た（点検は kb_ids の頭8字だけで照らす）。
+ *  出どころの字（source_ref）から台帳の行の番号の候補を順に出す: 「台帳 #N」「work_items #N」の印つきが先・次に印の無い #N（語に続く # は外す）。
+ *  番の番号（例「realmiss q777 #21697」）も候補に出るので、本当に台帳にあって dropped でない行かは呼ぶ側が DB で確かめ、最初の1行だけに結ぶ */
+export function ledgerIdsOfSourceRef(ref: string | null | undefined): number[] {
+  const s = String(ref ?? "");
+  const out: number[] = [];
+  const push = (v: string) => { const n = Number(v); if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n); };
+  for (const m of s.matchAll(/(?:台帳|work_items)\s*#\s*(\d{1,6})(?!\d)/g)) push(m[1]);
+  for (const m of s.matchAll(/(?:^|[^\w#])#(\d{1,6})(?!\d)/g)) push(m[1]);
+  return out;
+}
+
+/** 台帳の kb_ids に設計知見の id（頭8字）を足す（もう有れば元のまま・点検と同じく頭8字で照らす・8字に満たない id は足さない） */
+export function withKbId(kbIds: ReadonlyArray<string> | null | undefined, kbId: string): string[] {
+  const id8 = String(kbId ?? "").trim().slice(0, 8).toLowerCase();
+  const cur = (kbIds ?? []).map((k) => String(k));
+  if (!/^[0-9a-f]{8}$/.test(id8) || cur.some((k) => k.trim().slice(0, 8).toLowerCase() === id8)) return cur;
+  return [...cur, id8];
+}
+
 /** 見張りの番の AI の判定（same/partial/different）の日本語 */
 export const VERDICT_JA: Record<string, string> = { same: "同じ", partial: "一部同じ", different: "違う" };

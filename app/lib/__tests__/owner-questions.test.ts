@@ -1,7 +1,9 @@
 // 2026-10-22 質問の台帳（owner_questions）とブレインの分からない事（brain_unknowns）の純関数のテスト
 // 実行: npx tsx app/lib/__tests__/owner-questions.test.ts（全 PASS で exit 0）
 import { aggregateUnknowns, mergeUnknownRow, unknownsFromExamReasons, unknownsFromLinkSummary, unknownsFromTurn, brainUnknownsEnabled } from "../brain-unknowns";
-import { groupOpenQuestions, renderOpenQuestions, kbRowForAnswer, type OwnerQuestion } from "../owner-questions";
+import { groupOpenQuestions, renderOpenQuestions, kbRowForAnswer, ledgerIdsOfSourceRef, withKbId, type OwnerQuestion } from "../owner-questions";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let fail = 0;
 const ok = (c: boolean, m: string) => { if (c) console.log(`PASS ${m}`); else { fail++; console.log(`FAIL ${m}`); } };
@@ -52,6 +54,35 @@ const kb = kbRowForAnswer(rows[0], "そうする", "2026-10-22T10:00:00Z");
 ok(kb.category === "architecture" && kb.priority === 1 && (kb.tags as string[]).includes("竹内さんの決定"), "答えの設計知見は P1・札 竹内さんの決定");
 
 ok(String(kbRowForAnswer(rows[0], "x", "2026-10-21T23:58:00Z").insight).includes("2026-10-22"), "答えの日付は日本の日付");
+
+// 2026-12-31 統括役（KB 5b0ed51c）: 答えの決めを台帳の行に結ぶ先（出どころの字の #N の候補・本物の形）と kb_ids の足し方・配線
+const ids = (s: string | null) => JSON.stringify(ledgerIdsOfSourceRef(s));
+ok(ids("#2003") === "[2003]", "出どころ #N");
+ok(ids("台帳 #1526") === "[1526]", "台帳 #N");
+ok(ids("work_items#973 試験の会話の Realtime（前の問い 524d96f7 の続き）") === "[973]", "work_items#N（間なし）");
+ok(ids("問い 50152950・台帳 #997") === "[997]", "印つきと印なしの同じ番号は1つ");
+ok(ids("会話 12/26 0時・#1764") === "[1764]", "印の無い #N も候補");
+ok(ids("work_items #1723（7,313,479,675）") === "[1723]", "括弧の中の数（# なし）は候補にしない");
+ok(ids("W2 型E の読み・台帳 #1491・#1480") === "[1491,1480]", "印つきが先・次に印なし");
+ok(ids("#2092n の受け取り") === "[2092]", "番号の後の字は番号に入れない");
+ok(ids("app/lib/line-webhook-text.ts 464・696") === "[]", "行番号（# なし）は候補にしない");
+ok(ids("realmiss q777 #21697") === "[21697]", "番の番号も候補に出る（台帳にあるかは DB で確かめる）");
+ok(ids("abc#12") === "[]", "語に続く # は候補にしない");
+ok(ids(null) === "[]" && ids("") === "[]", "空");
+ok(JSON.stringify(withKbId(["c6a9eb08"], "7b34b66b-1234-5678-9abc-def012345678")) === '["c6a9eb08","7b34b66b"]', "kb_ids に頭8字で足す");
+ok(JSON.stringify(withKbId(["7B34B66B"], "7b34b66b")) === '["7B34B66B"]', "もう有れば足さない（大文字小文字を照らす）");
+ok(JSON.stringify(withKbId(null, "f1e69ac7")) === '["f1e69ac7"]', "空の kb_ids");
+ok(JSON.stringify(withKbId(["a"], "xyz")) === '["a"]' && JSON.stringify(withKbId([], "zzzzzzzz")) === "[]", "8字の16進でない id は足さない");
+{
+  const src = readFileSync(join(__dirname, "..", "..", "..", "scripts", "owner-questions.ts"), "utf8").replace(/\r\n/g, "\n");
+  const ans = src.slice(src.indexOf('if (has("answer"))'), src.indexOf('if (has("link-answered"))'));
+  const upd = ans.indexOf('from("owner_questions").update(patch)');
+  const link = ans.indexOf("linkKbToLedger(rows, String(patch.kb_id))");
+  ok(upd > 0 && link > upd, "--answer は答えを入れた後に台帳の kb_ids に結ぶ（結べなくても答えは止めない）");
+  ok(/ledgerRowsForQuestion\(q\)[\s\S]{0,200}台帳に結ぶ先（dry）/.test(ans), "--dry は結ぶ先を見せるだけ");
+  ok(/owner_question_uuid[\s\S]{0,400}ledgerIdsOfSourceRef\(q\.source_ref\)/.test(src), "結ぶ先は 問いの台帳の行 → 出どころの #N の順");
+  ok(/neq\("stage", "dropped"\)\.maybeSingle\(\)/.test(src), "出どころの #N は台帳にあって dropped でない行だけ");
+}
 
 if (fail) { console.log(`\n${fail} 件 FAIL`); process.exit(1); }
 console.log("\nALL PASS");
