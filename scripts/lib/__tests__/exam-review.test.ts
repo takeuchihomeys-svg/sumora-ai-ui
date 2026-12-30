@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  baselineLabelOf, bundleNoteOf, classifyPick, codesOfPathLabel, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, goldDriftOf, jobEnvDiffOf, kindOverrideOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawAixCodeOf, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, codesOfPathLabel, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, goldDriftOf, jobEnvDiffOf, kindOverrideOf, maskName, MATERIAL_KINDS, materialKindsOf, matGapMismatchOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawAixCodeOf, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, goldMapOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -181,6 +181,24 @@ t("片方だけ材料の欠け（matmiss）: 欠けの数が off と on で違�
       && matMissDoubtOf(mm({ q1: 2 }), mm({ q1: 2 })).size === 0 && matMissDoubtOf(mm({ "": 2 }), mm({})).size === 0
       && p.type === "物差しの誤り:片方だけ材料の欠け" && /片方の脚だけ材料が無い/.test(p.why)
       && sh.problems.doubt === 1 && sh.picks[0]?.type === "物差しの誤り:片方だけ材料の欠け";
+  })());
+t("材料の差の印と控えの食い違い（#1938 の見張り）: matGap>0 で byProblem に欠けの無い行だけ数える・欠けのある問題・印 0・失敗の行・id の無い行は数えない・控えが無い／byProblem が無い・配列は null",
+  (() => {
+    const mm = (bp: unknown) => ({ at: "x", byProblem: bp });
+    const rs: ReviewRow[] = [
+      row({ id: "q1", matGap: 2 }), row({ id: "q1", rep: 2, matGap: 1 }), // 控えに欠けあり＝合っている
+      row({ id: "q2", matGap: 1 }), row({ id: "q2", rep: 2, matGap: 3 }), // 控えに無い＝食い違い 2行・1問
+      row({ id: "q3", matGap: 0 }), row({ id: "q4" }), // 印 0・印なし
+      row({ id: "q5", matGap: 1, error: "timeout" }), // 失敗の行
+      row({ id: "", matGap: 1 }), // id なし
+      row({ id: "q6", matGap: 1 }), // 控えの値が 0
+      row({ id: "q7", matGap: 1 }), // 控えの値が数でない
+    ];
+    const x = matGapMismatchOf(rs, mm({ q1: 2, q5: 0, q6: 0, q7: "x" }));
+    return x?.rows === 4 && x.ids.join() === "q2,q6,q7"
+      && matGapMismatchOf(rs, mm({ q1: 1, q2: 1, q6: 1, q7: 1 }))?.rows === 0
+      && matGapMismatchOf(rs, null) === null && matGapMismatchOf(rs, { at: "x" }) === null && matGapMismatchOf(rs, mm([1])) === null && matGapMismatchOf(rs, "壊れ") === null
+      && matGapMismatchOf([], mm({}))?.rows === 0;
   })());
 
 // ─── 流れの点検の事実（#2079 の線「試験が終わるたびに1枚が出る」）: 追いつきと同じ組み方で、1枚が無い・答案より古い対だけ ───

@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, mergeDoubts, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
+  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matGapMismatchOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
   type ExamKeys, type Gold, type PairPlan, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
@@ -169,6 +169,11 @@ function buildSheet(i: BuildIn): ReviewSheet {
   sheet.warnings.push(owner.note);
   if (onNull === null || offNull === null) sheet.warnings.push(`out.log を読めない側がある（${[onNull === null ? "on" : "", offNull === null ? "off" : ""].filter(Boolean).join("・")}）＝網の止まりとブレインの null を見ていない`);
   if (onMM === null || offMM === null) sheet.warnings.push(`材料の欠けの控え（matmiss）を読めない側がある（${[onMM === null ? "on" : "", offMM === null ? "off" : ""].filter(Boolean).join("・")}）＝片方だけの材料の欠けを見ていない`);
+  // 材料の差の印と控えの食い違い（#1938 の見張り・12/30 19時台）: 印が別の問題の欠けを拾う型が戻ったら、この1枚で必ず見える
+  for (const [s, mm] of [[on, onMM], [off, offMM]] as const) {
+    const x = matGapMismatchOf(s.rows, mm);
+    if (x?.rows) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の材料の差の印（matGap>0）が、控えの byProblem に欠けの無い問題に付いた行 ${x.rows}（${x.ids.slice(0, 6).join("・")}${x.ids.length > 6 ? " …" : ""}）＝別の問題の欠けが混ざる型（#1938）の戻り`);
+  }
   for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
   if (fixed.note) sheet.warnings.push(fixed.note);
   const actualAll = [...new Set([...(actualSw ?? []), ...jobSw])].sort();

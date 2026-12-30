@@ -49,6 +49,8 @@ export type ReviewRow = {
   brain?: { turn_contract?: unknown; material_missing?: unknown; conductor_focus?: { focus?: string | null } | null; check_order_type?: string | null; material_marks?: Record<string, unknown> | null } | null;
   draft?: { code?: string; pass?: boolean; ok?: boolean; marks?: Record<string, unknown> | null } | null;
   writerMarks?: Record<string, unknown> | null;
+  /** 材料の差の印（その問題の鍵が要る読みの欠けの数の差・dbSnap の回だけ・#1938・RowLite と同じ形） */
+  matGap?: number;
 };
 const asRowLite = (r: ReviewRow): RowLite => r;
 const asMissRow = (r: ReviewRow): MissRow => r;
@@ -282,6 +284,25 @@ export function matMissDoubtOf(onMM: unknown, offMM: unknown): Map<string, strin
   const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; };
   for (const id of new Set([...Object.keys(on), ...Object.keys(off)])) if (id && n(on[id]) !== n(off[id])) m.set(id, "片方だけ材料の欠け");
   return m;
+}
+/**
+ * 材料の差の印（答案の行の matGap）と控え（<名札>.matmiss.json の byProblem）の食い違い（純関数・12/30 19時台・#1938 の見張り）。
+ *   12/27 まで matGap は回全体の欠けの数の差で、並べて流すと別の問題の欠けが混ざり、悪化を「材料の差」へ逃がしていた（a9375ab4d で問題ごとに直した）。
+ *   matGap>0 なのに byProblem にその問題の欠けが無い行＝同じ型の戻り（12/29 の晩〜12/30 朝の 10 名札・130 行では 0）。
+ *   控えが無い・読めない・byProblem が無い時は null（数えない・呼ぶ側は「控えを読めない」の注を別に出す）。失敗の行・id の無い行は数えない
+ */
+export function matGapMismatchOf(rows: readonly ReviewRow[], mm: unknown): { rows: number; ids: string[] } | null {
+  const b = mm && typeof mm === "object" ? (mm as { byProblem?: unknown }).byProblem : null;
+  if (!b || typeof b !== "object" || Array.isArray(b)) return null;
+  const bp = b as Record<string, unknown>;
+  const pos = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0; };
+  const ids = new Set<string>();
+  let n = 0;
+  for (const r of valid(rows)) {
+    if (!r?.id || !pos(r.matGap) || pos(bp[r.id])) continue;
+    n++; ids.add(String(r.id));
+  }
+  return { rows: n, ids: [...ids].sort() };
 }
 /**
  * 材料の不足の文 → 決まった種類の名前（純関数・12/30 16時台・#2079）。ブレインの書く材料の不足は自由な文で物件名も混ざる（例: 「〇〇号室の御見積書」）＝
