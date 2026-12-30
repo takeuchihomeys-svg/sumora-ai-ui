@@ -13,7 +13,7 @@
   function _itFG() { return (typeof self !== "undefined" ? self : window).AxlxItandiFormGuard; }
 
   // ★ 2026-11-27 ITANDI 専用手順書（app/lib/auto-itandi-rules.ts と id 一覧・版を揃える）
-  var _AXLX_ITANDI_PAGE_VER = "2.8.390";
+  var _AXLX_ITANDI_PAGE_VER = "2.8.392";
   try { window.__axlxItandiPageVer = _AXLX_ITANDI_PAGE_VER; } catch (_) {}
   var _AXLX_ITANDI_RULES_DONE = [
     "it_reset_before_fill",
@@ -634,6 +634,31 @@
   }
   function getStationAliases(name) {
     return ITANDI_STATION_ALIAS_MAP[name] || [name];
+  }
+
+  // 2026-12-28 申し送り■17①: DB の駅の読み替えの表（site_station_aliases）から配られた aliases を重ねる（同じ札は表の方）。
+  //   name＝サーバーの駅の名・label＝サイトの札。両向きに入れる（getStationAliases は自己を含む [name, ...別名] の形）。
+  function _axAliasPutIt(m, key, val) {
+    if (!key || !val || key === val) return;
+    var cur = m[key] || [key];
+    if (cur.indexOf(val) === -1) cur.push(val);
+    m[key] = cur;
+  }
+  function _axApplyStationAliasesIt(aliases) {
+    if (!Array.isArray(aliases) || !aliases.length) return;
+    var maps = [ITANDI_STATION_ALIAS_MAP];
+    try {
+      var G = window.AxlxItandiGuidePlan;
+      if (G && G.ITANDI_STATION_ALIAS_MAP) maps.push(G.ITANDI_STATION_ALIAS_MAP);
+    } catch (_) {}
+    for (var i = 0; i < aliases.length; i++) {
+      var a = aliases[i];
+      if (!a || a.site !== "itandi" || !a.name || !a.label) continue;
+      for (var j = 0; j < maps.length; j++) {
+        _axAliasPutIt(maps[j], a.name, a.label);
+        _axAliasPutIt(maps[j], a.label, a.name);
+      }
+    }
   }
 
   function isTargetStation(lblText, stNames) {
@@ -2494,6 +2519,8 @@
       return;
     }
     _lastFillReq = { key: _key, at: _now };
+    // 2026-12-28 申し送り■17①: DB の読み替えの表を重ねる（案内・自動の両方で同じ表を使う）
+    try { _axApplyStationAliasesIt(e.data.conditions && e.data.conditions._station_aliases); } catch (_) {}
     // 2026-09-18: 誰の入力かを覚えてから実行する（fill が fill-done に載せて返す）
     _pendingFillCid = e.data.customerId || null;
     // 2026-10-01 竹内「ITANDIも画面表示光らせるようにする。検索の画面の入力は手動でそれ以外は今まで通りに」:

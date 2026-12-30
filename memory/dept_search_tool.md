@@ -4,6 +4,64 @@
 
 ---
 
+## 2026-12-30 拡張 2.8.392（リセット2回の根本原因を修正）
+- **症状**: 客A検索→送付後リセット（1回目）→次客Bへ移るはずが、もう一度リセット（2回目）が走り、リセット後の空確認が何回も繰り返された。
+- **根本原因**: 2.8.337 の URL チェック（`method=estate|display=building`）が、リセット成功後も URL が `method=estate`（物件一覧）のまま残るのに、それを「検索結果が残っている」と誤判定して「見送り取消→リセット必須」に戻していた。
+- **直し（Claude の 2.8.392 修正を復元）**: `method=estate` は「空フォーム（リセット後）」と「結果ページ」で同じ URL なので、URL だけで「残りあり」にしない。建物詳細（`display=building`）だけリセット必須にする。`method=estate` は実際にフォームを読んで、空なら「残りなし」。押した把握（`_prevResetOk`）があれば URL で再判定しない。
+- **経緯**: Claude が 2.8.392 で書いていた修正（未コミット）が、前回「cursor_wins」で chrome-extension を 2.8.391 に揃えた際に消えていた。保全 patch（Temp）から該当修正を復元し、main の 2.8.391 に再適用。
+- **試験**: `tests/chrome-extension/reset-grasp-authoritative-v28392.test.js`（全緑）。
+- **版**: 5か所とも 2.8.392 に統一。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない。
+
+## 2026-12-27 拡張 2.8.391（台帳 #1932・手順書 46・ローカル合成試験）
+- 13e584a3c を基点に、AIX 自動は命令ID、選択はチェック行ごとの cycle で property-search-next に照会。初回 off・失敗は従来の道。連携中は従来の第2段を追加しない。広げては既存の入力経路を使う。
+- 点検の intended に next_step / next_cycle、result に送付を確認できた sent_room_keys。途中の照会失敗は30秒おきに3回まで。待機中はリセットしない。
+- node --test tests/chrome-extension/aix-next.test.js。実顧客での検索・送信、本番への反映、スイッチ変更は未実施。itandi の広げては既存の町域指定解除を使用。隣接区を加える処理は追加していない。
+
+## 2026-12-27 **リアプロが途中で止まった／リセットを繰り返す時の調査手順（読み取りのみ・仕組み化）**
+- **なぜ**: 「画面が固まった」「地域だけ入って間取り・家賃が入らない」「リセットし続ける」を見て、画面の文だけで原因を決めない。先に DB の印（`search_audits.steps`／`error_kind`）を読む（CLAUDE.md 絶対ルール6）。
+- **実行版との一致は未確認として扱う**: 画面の版（例 2.8.390）と読むソースが同一か都度確かめる。
+- **読む道具（全て読み取りのみ・顧客名は出ない・DeepSeek を呼ばない）**:
+  - `npx tsx --env-file=.env.local scripts/search-audit-timeline.ts --id=N`（または `--customer=<id>`）＝1回の「登録の条件↔入れようとした値↔画面に入った値」「段の時刻と間」「`filled.stall`＝止まった時の様子」
+  - `npx tsx --env-file=.env.local scripts/audit-search-runs.ts`＝直近の search_audits（リアプロ）
+  - `npx tsx --env-file=.env.local scripts/search-audit-report.ts --days=7`＝原因ごとの集計
+  - 管理画面: AIXツール（`/conditions`）→「🔍 検索の点検」（原因ごと／回ごと）
+- **止まった理由の見分け（`error_kind`／`steps` の印）**: `leftover_stuck`（前客の条件が残って中止）／`stop_reset`・`reset_stop`（空を確かめられず停止）／`bulk_retry_same`→`bulk_retry_give_up`（一時エラー3回で諦めた）／`fill_timeout`（fill-done 待ち切れ）／`loop_lost`（裏が落ちて途切れ）／`api_reload`（条件の読み直し失敗）。
+- **再試行・安全停止の上限（コード上の事実）**: 同じ客の一時エラーは3回まで・リセットの押し直しは1回＋保険待ち1回・以降は `batchStopRequested` で停止。「無限リセット」は現行コードに上限あり（実行版の一致は未確認）。
+- **原因の記録と自動改善の区別**: ①再試行（回数上限あり）②安全停止（`batchStopRequested`）③原因の記録（`search_audits`・`search_audit_causes`・`error_kind`）④見立て（DeepSeek の `ai_diagnosis`＝自動・同原因は7日以内 reused）⑤実際の修正は自動ではない（`PATCH /api/search-audits` で人が open/fixed/ignored を付ける・統括が判断して竹内さんに聞く）。
+- **DB の容量・資源（Supabase ダッシュボード＝外部の管理画面で人が見る・Cursor からは読めない・この時は何も実行しない）**: リポジトリ内に DB 容量・使用量を読む道具は無い（`scripts/audit-storage-watch.ts` は PC の C: 空き＝DB ではない）。停止前後の**時刻は JST（UTC+9）に揃え**、`search_audits.created_at`（例 15:16:47 JST）とダッシュボードのグラフの時刻軸を合わせる。見る項目と場所（プロジェクト `wfwsmwxakhyxobytszoq`）:
+  - **Postgres／API のエラー**: Database → Logs（Postgres・Edge／API のログ）で停止時刻±数分の ERROR／タイムアウトを探す（生ログは持ち出さず、エラーの種類と時刻だけ記す）。
+  - **ディスク使用量と容量**: Usage／Database の「Database size」と上限（近い＝書き込み阻害の手がかり。近くても原因とは断定しない）。
+  - **CPU・RAM／swap・memory commitment**: Database → Reports（CPU・メモリ）または Metrics 相当。**commitment の警告だけでは OOM・停止原因と断定しない**（同時刻の高値は時間的一致で、因果は別）。
+  - **接続数**: Database → Connection pooling（Supavisor／PgBouncer）の接続数と上限（枯渇＝新規接続失敗の手がかり）。
+- **時間的一致と因果の区別**: 「停止時刻に CPU／commitment が高い」「接続が張り付いた」は**同時に起きた＝相関**。原因は `search_audits` の `error_kind`・`steps`（上の止まった理由）と突き合わせてから。**グラフの山だけで OOM・DB 容量・リソース枯渇を断定しない**。Chrome タスクマネージャーのメモリも瞬間値で断定に使わない。
+- **原因候補を断定せずに残す土台（純関数・値は出さない・2026-12-27 追加）**: `app/lib/incident-cause-candidates.ts`（原因候補ごとに根拠・反証・未確認・今回との対応・次の検証を hit/refuted/unknown で判定）／`app/lib/finding-record.ts`（work_log・findings へ書ける非機密レコードに整形）／`app/lib/load-observe.ts`（拡張の perf 印 `dl:perf_nav`・`dl:perf_loaf`・`dl:perf_loaf_prev` を数字だけ読み、山の判定は少数サンプルではしない）。試験 `app/lib/__tests__/incident-cause-candidates.test.ts`・`load-observe-finding.test.ts`。
+- **未計測なら計測する（Windows 標準だけ・ローカル限定・人が PID を明示・2026-12-27 追加）**: `npx tsx scripts/process-load-observe.ts --pid=<PID> --role=<役割> --interval=10 --max=3600 --out=tmp/process-load.jsonl`（`--once` で1回）。Get-Process の CPU 時間・ワーキングセット・プライベートのみで、URL・コマンドライン・顧客情報は取らない。対象は明示した1 PID のみ（子プロセスは含まない）・サンプル間の短いピークは見えない・PID 再利用は `pid_reused`・保持上限と壁時計で自動停止。試験 `app/lib/__tests__/process-load.test.ts`。
+- **掟**: 顧客名・条件値・認証情報・生ログをチャットや外部に出さない。稼働中の検索を妨げない。営業時間（JST 9〜22時）は全件読み・重い集計をしない。実検索・送付・**追加の DB クエリ**・ファイル変更（この記録の追記以外）・コミット・デプロイはしない。既存の未コミット変更は壊さない。
+
+## 2026-12-26 **本物の入れ本体を隔離し、合図欠落の待ち切れを件数不明にした**
+- 合成3人の一括を、偽Chromeの上で本物の `_batchAutofill`・読み直し・20秒待ちまで通した。画面入力と送付の合図は代替。fetch は外へ出していない。
+- **形**: 地図 `b_tier2`。件数が分からない時は第2希望へ進まない。
+- **抜け（私の要約）**: 見張りが無く合図が落ちると、約20分の待ち切れのあと件数を0とみなし、第1希望0件として第2希望を入れていた。知らせの文は「0件とは限らない」。
+- **直し**: 待ち切れで送れた件数が無い時は `countUnknown`。一括ループは件数不明なら印と枠へ0を渡さない。
+- 試験 `tests/chrome-extension/bulk-real-autofill-v28390.test.js`。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない。版は上げていない。
+
+## 2026-12-26 **隔離模擬: 第2希望の入れでも API 読み直しを通す**
+- 合成3人の一括を偽Chromeで通した。順は 1人目第1→第2、2人目は5件で第2なし、3人目第1→第2。合図欠落は見張りがあれば同じ順で回復。
+- **形**: 地図 `b_tier2`。第2希望の入れは次客と同じ読み直し。一括の第2希望経路はループ側で読み直さず、`_batchAutofill` の中で読む。
+- **抜け（私の要約）**: 模擬の `_batchAutofill` が読み直しを飛ばしていた。そのため第2希望の回に `customer_api_reload` が残らず、実コードより緩い通しになっていた。検索の順自体は模擬でも通っていた。
+- **直し**: `tests/chrome-extension/lib/bulk-sim.js` の入れ偽物が、本物と同じく読み直し→失敗なら入れない→印を残す。20秒の `api_reload_gap` は模擬の時計では重ねていない。
+- 試験 `tests/chrome-extension/bulk-tier2-three-v28390.test.js`。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない。版は上げていない。拡張本体の動きは変えていない。
+
+## 2026-12-26 **枠: 送付完了の合図が無いリセットは、次客の読み直しに見せない**
+- 隔離で再現した表示のずれを、作業ツリーの枠の言葉へ最小適用。隔離の括弧分け・「人が選ぶ」は入れていない。
+- **形**: 分かれ道の前の表示。希望の完了印が無く、入れる前リセットでもなく、つぎ＝第2希望の印も無い「いま＝リセットを押す／リセット後／空確認後」は、いま「送付完了の合図を待っている」、つぎ「送付完了の合図のあと、第2希望か次へ進むかを判断する」。間取外の表示は変えていない。第2希望の完了印があるときは、つぎは次のお客さん。
+- **対象**: `chrome-extension/bulk-panel-grasp.js` と写し元 `app/lib/bulk-panel-grasp.ts`。
+- 試験 `tests/chrome-extension/bulk-panel-await-done.test.js` と `app/lib/__tests__/bulk-panel-grasp.test.ts`。
+- 実機の停滞原因の修正とは断定しない。反映済みとは言わない。版は上げていない。
+
 ## 2026-12-24 **拡張 2.8.390 自動の回の外でも API の失敗を残し、心拍の失敗をまとめる**
 - 指示（12/24 統括役）: 12/23 夜の物件検索の口のエラーはサーバー側。拡張側は、手で使っている時の API 失敗がどこにも残らないこと、心拍が失敗するたびに console.warn を出すこと、を直す。サーバー側（app/api・vercel.json）は触らない。
 - **形**: お客さんの流れの地図は変えていない。記録と心拍の間隔だけ。
@@ -16213,6 +16271,14 @@ Claude（統括役）からの依頼2件への対応。
 - **④ 見張りと実機残**:
   - 新規・更新防衛テスト: `playbook-clean-and-itandi-sync.test.ts`（46/46）・`itandi-rules-separate.test.ts`（27/27）・`playbook-and-motion-hardening.test.ts`（25/25）・`playbook-site-split.test.ts`・`scripts/check-playbook-sync.ts`・`scripts/ext-test-all.ts`（失敗詳細出力追加、344本 232青 / 新赤0）。`.githooks/pre-commit` に追加済み。
   - 本番反映待ち（竹内さん OK 待ち）: commit / push（main デプロイ）→ `playbook-gap-audit.ts --write-baseline` → `attach-playbook.ts --apply` & `?refresh=1&scope=realpro|itandi` → ローカル `git pull`・拡張再読込・Realpro/ITANDI 各1回の自動検索で `F6/F38/F55/F63` 通過＆`playbook_seen` 実測確認。
+
+### 2026-12-29 申し送りv6 の二重実装を解消（main の chrome-extension を Cursor 版 2.8.391 に揃える）
+- **状況**: 申し送り v6（第二・第三希望を独立・AIX(選択)は選んだ物だけ進む・AIX(自動)は `/api/property-search-next` を聞く・駅名読み替え `aliases`・人の回に `prev_run_id`）を、Cursor（`cursor-ext` 枝・commit `c2d220905`・2.8.391）と Claude Code（main 作業ツリー・`cursor-ext-2.8.388` 枝上に未コミット・2.8.392）が**別々に実装**していた。
+- **2実装の違い**: Cursor 版 `search-next.js`＝`AxlxSearchNext`（`fetchNextStep`／`makeSelectCycleId`／`kindOf`／`sideOf`・77行）。Claude 版＝`cursor(q, io, state)` 型ステートマシン（66行）。aliases・prev_run_id は Cursor 版のみ完備（Claude 版 main には aliases=0・prev_run_id=0）。
+- **対応（竹内さん選択「cursor_wins」）**: main の `chrome-extension/` 全体を `git checkout cursor-ext -- chrome-extension/` で Cursor 版（2.8.391）に揃えた。検証: aliases background13/page-script16/popup17、prev_run_id page-script4、`_runNextStepLoop`/`_nextStepEnabled`、manifest/page-script/itandi すべて 2.8.391。
+- **保全**: Claude 側の未コミット差分（12ファイル・169KB）は `Temp\claude-chrome-ext-backup-20261229.patch` に保存。app/lib・memory・scripts・tests は触れていない。
+- **残る課題（次回リリース前）**: ①版の食い違い（chrome-extension 2.8.391 vs app/lib `auto-*-rules.ts` 2.8.392）②試験整理（Claude 版 `aix-next.test.js` vs Cursor 版 `second-third-pref-next-step-v28391.test.js`）。どちらも実機検証には無関係・ext-release 前に解消。
+- **次の実機検証**: Chrome 拡張を再読込 → 自動2客以上 → `search_audits` で ①起動時 `aliases` 読み ②人の回に `prev_run_id` 付与 を確認。
 
 
 

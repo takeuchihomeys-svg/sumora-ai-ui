@@ -45,6 +45,7 @@ import "./learn-refresh-gate.js"; // 2.8.183 束・手順書の強制取込判�
 import "./bulk-panel-grasp.js"; // 2.8.217 一括パネル「誰・何件・次客・把握」
 import "./condition-tiers-ext.js"; // 2.8.331 条件の段（第1／第2希望）の間取り・広さ差し替え
 import "./api-wait-summary.js"; // 2.8.390 API の失敗・遅さを回の外でも数える（self.AxlxApiWaitSummary）
+import "./search-next.js"; // 2.8.391 サーバーの次の手（/api/property-search-next・SEARCH_NEXT_STEP）の読み方（self.AxlxSearchNext）
 
 // ── 2026-09-29 v2.5.40 SW のログの末尾（画面の写真に添える・最大80行） ──
 //   console.log / warn / error をそのまま出したうえで、メモリの輪に貯める（storage.session へは15秒に1回まで）。
@@ -1160,6 +1161,15 @@ async function _refreshAutoModeChosen() {
 /** 検索後も監査を開けたままにする（自動／AIX／スタッフ） */
 function _keepAuditOpenAfterFill() {
   return !!(_autoModeChosen || _staffModeChosen);
+}
+/** 2026-12-28 AIX（選択）判定用: 今の実効モードを読む（"ai" なら第2の段へ進まない・■8） */
+async function _readModeNow() {
+  try {
+    var core = self.AxlxModeCore;
+    if (!core || !core.effectiveState) return null;
+    var st = await chrome.storage.local.get(["staffMode", "staffModeAt", "aixMode", "autoModeAt", "brainMode", "aiMode"]);
+    return core.effectiveState(st || {}, Date.now()).mode;
+  } catch (_) { return null; }
 }
 try {
   _refreshAutoModeChosen();
@@ -6242,7 +6252,7 @@ async function _getLearnedMapsCached() {
     } finally {
       clearTimeout(timer);
     }
-    var wards = {}, stations = {}, lineOrder = {};
+    var wards = {}, stations = {}, lineOrder = {}, aliases = [];
     if (results[0].ok) {
       var rd = await results[0].json();
       (rd.regions || []).forEach(function (r) { wards[r.token] = r.ward; });
@@ -6257,12 +6267,16 @@ async function _getLearnedMapsCached() {
           reins_line: s.reins_line || null,
         };
       });
+      // 2026-12-28 申し送り■17①: サイトの駅の札の読み替えの表（site_station_aliases）。無い・空の時は今まで通り（空のまま）
+      if (Array.isArray(sd.aliases)) {
+        aliases = sd.aliases.filter(function (a) { return a && a.site && a.name && a.label; });
+      }
     }
     if (results[2].ok) {
       var ld = await results[2].json();
       lineOrder = ld.lines || {};
     }
-    _learnedMapsCache = { wards: wards, stations: stations, lineOrder: lineOrder };
+    _learnedMapsCache = { wards: wards, stations: stations, lineOrder: lineOrder, aliases: aliases };
     _learnedMapsCacheAt = now;
     return _learnedMapsCache;
   } catch (e) {
@@ -6271,6 +6285,17 @@ async function _getLearnedMapsCached() {
     _learnedMapsCacheAt = now;
     return {};
   }
+}
+
+// 2026-12-28 申し送り■17①: サイトの駅の札の読み替え（site_station_aliases）を、popup を通らない直接入力の経路でも条件に載せる
+//   （popup を通る経路は popup.js が fetchLearnedMaps で同じ aliases を載せる。無い・空の時は何もしない）
+function _axAttachStationAliases(conds) {
+  try {
+    if (!conds || conds._station_aliases) return;
+    if (_learnedMapsCache && Array.isArray(_learnedMapsCache.aliases) && _learnedMapsCache.aliases.length) {
+      conds._station_aliases = _learnedMapsCache.aliases;
+    }
+  } catch (_) {}
 }
 
 // ── ローカル解決結果にAPI結果をマージ（配列はローカル優先の和集合・順序保持）──
@@ -6408,6 +6433,71 @@ async function _getAutomationKeyHeader() {
   } catch (e) {
     return {};
   }
+}
+
+// ── サーバーの次の手（/api/property-search-next・SEARCH_NEXT_STEP・■8・■9〜■12） ──────────
+// 拡張は第二・第三希望を自分で足さない・第一の値を写さない・広げるかを自分で決めない。
+// enabled:false・404・失敗の時は今までの 2.8.390 の動きのまま（印も書かない）。
+// 返った手を1つ回したら、客完了 → リセット → また聞く（新しい動きは作らない）。
+async function _askSearchNext(o) {
+  var N = self.AxlxSearchNext;
+  if (!N || !N.fetchNextStep) return { ok: false, error: "no_module" };
+  var headers = await _getAutomationKeyHeader();
+  var res = await N.fetchNextStep({
+    apiBase: SUMORA_BATCH_API,
+    headers: headers,
+    customerId: o.customerId,
+    cycle: o.cycle,
+    mode: o.mode,
+    sites: o.sites,
+    commandId: o.commandId,
+    press: o.press,
+  });
+  if (!res || !res.ok) return { ok: false, notFound: !!(res && res.notFound), status: res && res.status };
+  var body = (res.body && typeof res.body === "object") ? res.body : {};
+  if (body.enabled !== true) return { ok: true, enabled: false };
+  var step = String(body.step || "");
+  var kind = N.kindOf(step);
+  var side = N.sideOf ? N.sideOf(step, body) : null;
+  // 点検に残す段（search-audit.js の KEEP_STEP に next_step_ で残る・地図の印と一致）
+  var marker =
+    kind === "narrow" ? (side === "second" ? "next_step_second" : side === "third" ? "next_step_third" : "next_step_narrow")
+    : kind === "widen" ? "next_step_widen"
+    : kind === "wait" ? "next_step_wait"
+    : kind === "done" ? "next_step_done"
+    : kind === "hold" ? "next_step_hold"
+    : "next_step_unknown";
+  return {
+    ok: true, enabled: true, step: step, kind: kind, side: side,
+    targetId: body.target_id != null ? String(body.target_id) : null,
+    targetLabel: body.target_label != null ? String(body.target_label) : null,
+    sites: Array.isArray(body.sites) ? body.sites : [],
+    isWide: !!body.is_wide,
+    widenBySite: (body.widen_by_site && typeof body.widen_by_site === "object") ? body.widen_by_site : {},
+    reasonCode: String(body.reason_code || ""), reason: String(body.reason || ""),
+    nowLabel: String(body.now_label || ""), nextLabel: String(body.next_label || ""),
+    retryAfterSec: body.retry_after_sec != null ? body.retry_after_sec : null,
+    waitLeftSec: body.wait_left_sec != null ? body.wait_left_sec : null,
+    needsCheck: Array.isArray(body.needs_check) ? body.needs_check : [],
+    write: (body.write && typeof body.write === "object") ? body.write : null,
+    marker: marker,
+  };
+}
+
+// AIX（選択）の入口: 選んだ項目だけを確かめる（未選択は探さない・hold と止まった行は飛ばす・同じ人の第2の段へ進まない）
+//   skip が null なら探してよい。文字列なら飛ばす理由（点検の段 next_select_check に残す）。
+//   実効の状態が動いている（検索してよい）状態は popup.js と同じ1つ（new_inquiry／hot／property_search）。
+var _NEXT_SELECT_CHECK_STEP = "next_select_check";
+var _ACTIVE_SEARCH_STATUSES = new Set(["new_inquiry", "hot", "property_search"]);
+function _selectCheckSkipReason(c) {
+  if (!c || c.id == null) return "行が無い（取得できなかった）";
+  // 第二・第三希望の行だけ（物置ほか、ほかの子の行と普通のお客さんには当てない＝popup の選べないと同じ線）
+  var isPref = !!(c.parent_customer_id && (c.profile_label === "第二希望" || c.profile_label === "第三希望"));
+  if (!isPref) return null;
+  if (c.second_pref_hold) return "第二希望 要確認（" + String(c.second_pref_hold).slice(0, 40) + "）";
+  var st = String(c.status || "");
+  if (st && !_ACTIVE_SEARCH_STATUSES.has(st)) return "申込中など（実効の状態が止まっている・" + st + "）";
+  return null;
 }
 
 // ── 検索の点検（2026-09-25 竹内「ブレインモードで物件自動検索や一括検索した際に、検索がちゃんとされていなかったら原因を見つけられるようにする」）──
@@ -7500,6 +7590,9 @@ async function _manualBulkRun(o) {
   var _bulkIsWide = !!o.isWide;
   var _startIndex = Math.max(0, Number(o.startIndex) || 0);
   var _resume = !!o.resume;
+  // ★ 2026-12-28 ■8: AIX（選択）の回は第2の段へ進まない（mode を1回読んで覚える・off/失敗でも守る）
+  var _bulkMode = null;
+  try { _bulkMode = await _readModeNow(); } catch (_) { _bulkMode = null; }
   var _myGen = ++_manualBulkGen;
   _manualBulkAlive = true;
   /** ★ 2.8.364: 詰まり／API失敗で「次客へ飛ばさず同じ客をやり直す」時は finally で全件完了にしない */
@@ -7766,6 +7859,27 @@ async function _manualBulkRun(o) {
       if (_watchSkipSite(_bc, _bulkSite)) continue;
       console.log("[manual-bulk-search] (" + (_bi+1) + "/" + _bulkTargets.length + ") " + _bc.customer_name);
       /**
+       * ★ 2026-12-28 ■8: AIX（選択）の回は、hold（要確認）と実効の状態が止まっている第二・第三希望の行を飛ばす。
+       *   理由を点検の段（next_select_check）に残して、次の項目へ。API の off・失敗でも守る（2f6fa4bb）。
+       */
+      if (_bulkMode === "ai") {
+        try {
+          var _selSkip = _selectCheckSkipReason(_bc);
+          if (_selSkip) {
+            var _selAudit = await _auditBegin({
+              site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
+              is_wide: _bulkIsWide, area_mode: null,
+            });
+            if (_selAudit) {
+              _auditStep(_selAudit.runId, _NEXT_SELECT_CHECK_STEP, ("選択の回・飛ばす: " + _selSkip).slice(0, 120));
+              _auditFinish(_selAudit.runId, { error: "select_skip", error_kind: "hold_or_inactive", skipped: true });
+            }
+            _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+            continue;
+          }
+        } catch (_) {}
+      }
+      /**
        * ★ 2.8.364: 一覧欠落の客は監査を残して次へ（位置ずれで別人を検索しない）。
        */
       if (_bc && _bc._axlxMissing) {
@@ -7782,6 +7896,46 @@ async function _manualBulkRun(o) {
         _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
         continue;
       }
+      /**
+       * ★ 2026-12-28 ■8-2: AIX（選択）の回は、項目ごとに新しい cycle を作り、mode=select・press で
+       *   サーバーの次の手（/api/property-search-next）に聞く。返る手は1つだけ:
+       *   press=pinpoint → narrow → done／press=wide → widen → done。
+       *   done/hold が返ったら、この項目は飛ばして次の項目へ。off・404・失敗・narrow/widen は今までの検索のまま。
+       */
+      if (_bulkMode === "ai") {
+        var _selNextSkip = null;
+        try {
+          var _selCycleId = (self.AxlxSearchNext && self.AxlxSearchNext.makeSelectCycleId) ? self.AxlxSearchNext.makeSelectCycleId() : ("sel-" + Date.now());
+          var _selNextStep = await _askSearchNext({
+            customerId: String(_bc.id),
+            cycle: _selCycleId,
+            mode: "select",
+            sites: [_bulkSite],
+            commandId: null,
+            press: _bulkIsWide ? "wide" : "pinpoint",
+          });
+          if (_selNextStep && _selNextStep.ok && _selNextStep.enabled === true) {
+            var _snk = _selNextStep.kind;
+            if (_snk === "done" || _snk === "hold") {
+              _selNextSkip = (_snk === "hold" ? "hold:" : "done:") + (_selNextStep.reason || _selNextStep.step || "");
+            }
+            // narrow / widen → その項目を検索する手。選択では is_wide は押したモード（press）と一致するのでそのまま回す。
+            // wait / narrow_running / widen_running / その他 → 押したモードのまま回す（選択では judging は返らない）。
+          }
+        } catch (_) { _selNextSkip = null; }
+        if (_selNextSkip) {
+          var _selNextAudit = await _auditBegin({
+            site: _bulkSite, customer_id: _bc.id, customer: _bc, trigger: "bulk_manual",
+            is_wide: _bulkIsWide, area_mode: null,
+          });
+          if (_selNextAudit) {
+            _auditStep(_selNextAudit.runId, _NEXT_SELECT_CHECK_STEP, ("選択の回・次の手が飛ばす: " + _selNextSkip).slice(0, 120));
+            _auditFinish(_selNextAudit.runId, { error: "select_skip", error_kind: "next_step_done_or_hold", skipped: true });
+          }
+          _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", handledCids: _bulkHandledCidsWith(String(_bc.id)) });
+          continue;
+        }
+      }
       // 2026-12-05/06: condition_tiers は ?id= の1人取得にしか付かない（一覧には無い）。段の判断の前に読み直す。
       //   第1希望の間取り・広さは _batchAutofill 内（読み直しの直後）でもう一度載せ、API 列で上書きされないようにする。
       var _bcRaw = _bc;
@@ -7795,8 +7949,6 @@ async function _manualBulkRun(o) {
       var _resetDoneBeforeApi = false;
       if (_bulkSite === "realnetpro") {
         var _firstCustReset = (_bi === _startIndex && !_resume);
-        var _dirtyBeforeApi = false;
-        try { _dirtyBeforeApi = await _realproResultsStillOnPage(); } catch (_) { _dirtyBeforeApi = false; }
         var _prevResetOk = false;
         var _thisResetOkPre = false;
         try { if (_bc && _bc.id != null) _thisResetOkPre = await _thisCidResetOk(String(_bc.id)); } catch (_) { _thisResetOkPre = false; }
@@ -7806,6 +7958,13 @@ async function _manualBulkRun(o) {
         } catch (_) { _prevResetOk = false; }
         // ★ 2.8.385: 1人目の再開は前客がいない。この客の送付後リセットが済んでいれば、入れる前のリセットを繰り返さない
         if (_thisResetOkPre) _prevResetOk = true;
+        // ★ 2.8.392 竹内さん「押したら押したってことをちゃんと把握する」: URL（method=estate）は空フォームと結果ページで
+        //   同じ文字列。前客のリセットが「押して空を確認済み（_prevResetOk）」ならページは確実に空。URL／フォームで
+        //   「結果が残る」と再判定せず、押した把握（イベントの印）を正本にして API へ進む（松山→金太郎の再リセットの原因）。
+        var _dirtyBeforeApi = false;
+        if (!_prevResetOk) {
+          try { _dirtyBeforeApi = await _realproResultsStillOnPage(); } catch (_) { _dirtyBeforeApi = false; }
+        }
         var _sendOpenApi = false;
         try { _sendOpenApi = _bc && _bc.id != null ? await _bulkSameCidSearchOpen(String(_bc.id)) : false; } catch (_) { _sendOpenApi = false; }
         if (_sendOpenApi) {
@@ -7834,7 +7993,8 @@ async function _manualBulkRun(o) {
           _resetDoneBeforeApi = true;
         }
         // ★ 2.8.376: リセットのあとまだ結果ページなら、API にも入れにも進まない
-        if (!_firstCustReset) {
+        // ★ 2.8.392: 押した把握（_prevResetOk）があればページは確実に空。URLで「まだ結果」と再判定しない
+        if (!_firstCustReset && !_prevResetOk) {
           var _dirtyAfterReset = false;
           try { _dirtyAfterReset = await _realproResultsStillOnPage(); } catch (_) { _dirtyAfterReset = true; }
           if (_dirtyAfterReset) {
@@ -8059,14 +8219,16 @@ async function _manualBulkRun(o) {
             if (_thisOkFill) _skipPreFill = "この客のリセットが空と確かめ済み（第2希望もそのまま入れる）";
           }
         } catch (_) { _skipPreFill = ""; }
-        // ★ 2.8.337: 前客リセット済みでも、検索結果ページ（0棟0戸含む）のままなら空フォームではない→入れる前にリセット必須
+        // ★ 2.8.337→2.8.392: 前客リセット済みの「押した把握」を正本にする。URL（method=estate）は空フォームと結果ページで
+        //   同じ文字列なので、method=estate だけで「見送り取消（リセット必須）」にしない。建物詳細（display=building）だけ
+        //   検索フォームに戻す必要があるので取消す（松山→金太郎で空フォームをまたリセットした原因）。
         if (_skipPreFill) {
           try {
             var _tabsForce = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
             var _tabForce = _pickRealproResetTab(_tabsForce, null);
             var _urlForce = String((_tabForce && _tabForce.url) || "");
-            if (/method=estate|display=building/i.test(_urlForce)) {
-              try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", ("見送り取消=検索結果のまま→リセット必須 " + _skipPreFill + " " + _urlForce.slice(0, 40)).slice(0, 120)); } catch (_) {}
+            if (/display=building/i.test(_urlForce)) {
+              try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", ("見送り取消=建物詳細のまま→リセット必須 " + _skipPreFill + " " + _urlForce.slice(0, 40)).slice(0, 120)); } catch (_) {}
               _skipPreFill = "";
             }
           } catch (_) {}
@@ -8187,6 +8349,11 @@ async function _manualBulkRun(o) {
             );
             try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "tier_decide", _tier2DecideText(_decBulk)); } catch (_) {}
             var _needT2 = !!_decBulk.needTier2;
+            // ★ 2026-12-28 ■8: AIX（選択）の回は同じ人の第2の段へ進まない（off/失敗でも守る）
+            if (_needT2 && _bulkMode === "ai") {
+              _needT2 = false;
+              try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "tier_decide", "選択の回なので第2の段へ進まない（mode=ai）"); } catch (_) {}
+            }
             try { await _publishHandoffNextGrasp(String(_bc.id), _bulkAudit && _bulkAudit.runId, isFinite(Number(_bulkPropN)) ? Number(_bulkPropN) : null); } catch (_) {}
             if (_needT2) {
               console.log("[manual-bulk-search] 第1希望 " + _bulkPropN + "件 < " + _tierMeta.minResults + " → 第2希望で検索し直し (" + (_bc.customer_name || "") + ")");
@@ -9146,6 +9313,13 @@ async function _afterIndividualSearchDone(o) {
     var dec = _tier2DecideFromMeta(meta, o.sentCount, o.searchCount, !!o.countUnknown, rankNow, rankNow === 2);
     if (runId) _auditStep(runId, "tier_decide", _tier2DecideText(dec));
     if (!dec.needTier2) return;
+    // ★ 2026-12-28 ■8: AIX（選択）の回は同じ人の第2の段（b_tier2）へ進まない（API の off・失敗でも守る）
+    try {
+      if (await _readModeNow() === "ai") {
+        if (runId) _auditStep(runId, "tier_decide", "選択の回なので第2の段へ進まない（mode=ai）");
+        return null;
+      }
+    } catch (_) {}
     if (_individualTier2Busy && _individualTier2Busy.cid === cid && Date.now() - _individualTier2Busy.at < 20 * 60 * 1000) {
       if (runId) _auditStep(runId, "tier_decide", "枝=tier2 すでに第2希望を始めている");
       return;
@@ -11674,6 +11848,8 @@ async function _runBatchSearch(command) {
   var sites = (self.AxlxAutoRun && self.AxlxAutoRun.orderSites) ? self.AxlxAutoRun.orderSites(command.sites || ["reins"]) : (command.sites || ["reins"]);
   // 修正5: is_wide をキュー経路（trigger API → payload.is_wide）から伝搬
   var batchIsWide = !!(command.is_wide || (command.payload && command.payload.is_wide));
+  // 2026-12-28 ■9〜■12: サーバーの次の手（SEARCH_NEXT_STEP）。enabled:true の時だけサーバー駆動に切り替える（下のお客様ループの直前で確認）。
+  var _nextStepEnabled = false;
   // 2026-09-19 竹内「毎日11:00に…／17:00に今日出た新規物件を…（更新順・1ページだけ）」:
   //   時刻起動の自動便（/api/cron/auto-property-search が積む payload.source="auto_schedule"）だけ、
   //   更新日・並び順・ページ数を payload の指定で上書きする。手動の一括検索は今までどおり。
@@ -11734,7 +11910,9 @@ async function _runBatchSearch(command) {
   // 2026-09-30 v2.5.43 1人×1サイトの回（地域→駅の2パスを含む）。順の回も同時の回もここを通る（var はこの関数の中だけ＝2本が並んでも混ざらない）。
   //   laneMode=true の時は見張り（_batchWatch.lanes[site]）・待ち手・時間切れがこのサイトだけで閉じる（片方の失敗がもう片方を止めない）
   //   返り: { cancelled }（止める要求＝呼び出し元が命令を cancelled にする）／{ skipped }（見張りが止めたサイト）
-  async function _runSiteLane(customer, batchSite, laneMode, laneNote) {
+  async function _runSiteLane(customer, batchSite, laneMode, laneNote, laneWide) {
+    // 2026-12-28 ■11: サーバーの次の手（is_wide）をこの1人×1サイトに反映する。指定が無ければ命令の広げてのまま
+    var _laneWide = (laneWide == null) ? batchIsWide : !!laneWide;
     // 2026-09-29 見張り: ログイン切れ・サイトのエラーで見張りが止めたサイトは、次のお客様の境目から見送る（1人ずつの失敗の知らせは出さない）
     if (_watchSkipSite(customer, batchSite)) return { skipped: true };
     // ★ 2.8.354: 地域・駅なしは一括バッチでも飛ばす（場所なし全件を防ぐ）
@@ -11841,7 +12019,7 @@ async function _runBatchSearch(command) {
       var _batchAudit = await _auditBegin({
         site: batchSite, customer_id: effectiveCustomer.id, customer: effectiveCustomer,
         trigger: isWebBrain ? "web_brain" : "bulk_queue", command_id: command.id,
-        is_wide: batchIsWide, area_mode: effectiveCustomer.area_mode || null,
+        is_wide: _laneWide, area_mode: effectiveCustomer.area_mode || null,
         pass: (_laneTier && _laneTier.pass) || areaModePasses[k] || null,
         search_override: searchOverride, // 2026-09-27 どの上書きで検索したか（点検に残す）
       });
@@ -11862,7 +12040,7 @@ async function _runBatchSearch(command) {
         //   自動便でない回（web_brain）でも線がある時は置く（ページ数・並びの指定は無い＝bulk-dl は今まで通り）。広げての回・一時調整の回は線を置かない（前回と条件が違う）
         //   同時の回は2本が同じ鍵に書くので、サイトごとに by_site へ並べる（_arMem＝この SW の中の写し・読み直して書く間に片方を消さない）
         //   2026-09-30 v2.5.44 計画が stop_at_last:false の人（新規・条件の言い直し）は last_by_site があっても線を置かない（auto-run.js stopLineAllowed）
-        var _uoLast = (!batchIsWide && !searchOverride && self.AxlxUpdateOrderStop && cmdPayload && cmdPayload.update_days_plan && cmdPayload.update_days_plan.by_customer
+        var _uoLast = (!_laneWide && !searchOverride && self.AxlxUpdateOrderStop && cmdPayload && cmdPayload.update_days_plan && cmdPayload.update_days_plan.by_customer
           && (!_AR || !_AR.stopLineAllowed || _AR.stopLineAllowed(_custPayload)))
           ? self.AxlxUpdateOrderStop.lastSearchFor(cmdPayload.update_days_plan.by_customer[String(effectiveCustomer.id)], batchSite) : null;
         var _arOptsNow = _AR ? (_AR.optsFromPayload(_custPayload) || _autoOpts || (_uoLast ? {} : null)) : null;
@@ -11877,7 +12055,7 @@ async function _runBatchSearch(command) {
           : null;
         // _batchAutofill は解決済み条件（itandi_lines 等を含む）を返す
         var _laneFillOpts = Object.assign({}, _custPayload || {}, { tierRank: _ranksQueue[_ri] || 1 });
-        var resolvedBatchConds = await _passGuard.race(_batchAutofill(effectiveCustomer, batchSite, batchIsWide, _laneFillOpts, _batchAudit), PASS_AUTOFILL_PHASE_MS);
+        var resolvedBatchConds = await _passGuard.race(_batchAutofill(effectiveCustomer, batchSite, _laneWide, _laneFillOpts, _batchAudit), PASS_AUTOFILL_PHASE_MS);
         _watchSet({ waitingFor: batchSite === "reins" ? "レインズの入力" : "検索の完了（fill-done）と全ページの送信" }, batchSite);
         // AIXツールの一括検索も検索日を記録する（拡張の手動の一括と同じ・顧客リストの RP/IT/RE のグリッドが埋まる）
         // 2026-09-27 v2.5.32 竹内「重い順から治す」④: 記録は検索が終わってから（下・失敗した回は記録しない。旧はここで記録し、90秒の時間切れでも「検索した日」が付いた）
@@ -11887,14 +12065,14 @@ async function _runBatchSearch(command) {
           // itandi-bulk-dl.js の autoSendAllPages が axlx-batch-customer-done シグナルを送信する
           // 2026-09-30 v2.5.42 資料を開く前の見分け（itandi-guard.js）に、このお客様の条件を渡す（一括の回だけ）
           _itandiGuardCtx = {
-            customerId: String(effectiveCustomer.id), isWide: batchIsWide, attempt: 0, runId: _batchAudit ? _batchAudit.runId : null,
+            customerId: String(effectiveCustomer.id), isWide: _laneWide, attempt: 0, runId: _batchAudit ? _batchAudit.runId : null,
             cond: { rent_max: effectiveCustomer.rent_max, floor_plan: effectiveCustomer.floor_plan, desired_area: effectiveCustomer.desired_area, area_mode: effectiveCustomer.area_mode },
           };
           _passCount = await _passGuard.race(_scrapeAndSendRealpro(
             fillDoneP,
             String(effectiveCustomer.id),
             effectiveCustomer.customer_name || null,
-            resolvedBatchConds || _buildBatchConditions(effectiveCustomer, batchIsWide, _custPayload),
+            resolvedBatchConds || _buildBatchConditions(effectiveCustomer, _laneWide, _custPayload),
             "itandi",
             _isMultiPass,  // suppressZeroNotify: both顧客は呼び出し元が集計して1回通知
             _batchAudit ? _batchAudit.runId : null,
@@ -11920,7 +12098,7 @@ async function _runBatchSearch(command) {
           //   直ればそのまま続ける・直らなければこのお客様の ITANDI は見送り＋★物件出し★に1行。原因の分け方はサーバーの点検（itandi_guard:<原因>:<直った/直らない>）
           if (_scrapeOutcomeFor("itandi").guard && _scrapeOutcomeFor("itandi").guard.suspect) {
             _passCount = await _passGuard.race(_itandiGuardRetry({
-              customer: effectiveCustomer, isWide: batchIsWide, payload: _custPayload, audit: _batchAudit, first: _scrapeOutcomeFor("itandi").guard, suppressZero: _isMultiPass,
+              customer: effectiveCustomer, isWide: _laneWide, payload: _custPayload, audit: _batchAudit, first: _scrapeOutcomeFor("itandi").guard, suppressZero: _isMultiPass,
             }));
           }
           _itandiGuardCtx = null;
@@ -11931,7 +12109,7 @@ async function _runBatchSearch(command) {
             fillDoneP,
             String(effectiveCustomer.id),
             effectiveCustomer.customer_name || null,
-            resolvedBatchConds || _buildBatchConditions(effectiveCustomer, batchIsWide, _custPayload),
+            resolvedBatchConds || _buildBatchConditions(effectiveCustomer, _laneWide, _custPayload),
             null,         // siteLabel → "リアプロ" (default)
             _isMultiPass,  // suppressZeroNotify: both顧客は呼び出し元が集計して1回通知
             _batchAudit ? _batchAudit.runId : null,
@@ -11957,7 +12135,7 @@ async function _runBatchSearch(command) {
         }
         _totalPassCount += (_passCount || 0);
         // ここまで来た＝検索を押せた（fill-done を受け取った）。お客様×サイトで1回だけ記録（地域→駅の2パスは先に成功した方で）
-        if (isWebBrain && !_searchRecorded) { _searchRecorded = true; _recordBulkSearch(customer, batchSite, batchIsWide); }
+        if (isWebBrain && !_searchRecorded) { _searchRecorded = true; _recordBulkSearch(customer, batchSite, _laneWide); }
         if ((batchSite === "itandi" || batchSite === "realnetpro") && _scrapeOutcomeFor(batchSite).timedOut) _passFailed++;
         // 2026-09-27 v2.5.30: 件数の分からない完了（送信エラー等）は「0件」の集計に入れない
         if ((batchSite === "itandi" || batchSite === "realnetpro") && _scrapeOutcomeFor(batchSite).countUnknown) _passCountUnknown++;
@@ -12019,7 +12197,8 @@ async function _runBatchSearch(command) {
           var _laneUnk = _passCountUnknown > 0 && !(Number(_totalPassCount) > 0);
           var _decLane = _tier2DecideFromMeta(_laneTier, _totalPassCount, null, _laneUnk, 1, false);
           try { if (_batchAudit) _auditStep(_batchAudit.runId, "tier_decide", _tier2DecideText(_decLane)); } catch (_) {}
-          if (_decLane.needTier2) _ranksQueue.push(2);
+          // 2026-12-28 ■9-5: サーバーの次の手（SEARCH_NEXT_STEP）が enabled の間は、拡張が同じ人の第2希望を自分で足さない
+          if (_decLane.needTier2 && !_nextStepEnabled) _ranksQueue.push(2);
         }
       } catch (_) {}
     } // _ranksQueue
@@ -12039,6 +12218,135 @@ async function _runBatchSearch(command) {
     return { cancelled: false };
   }
 
+  // 2026-12-28 ■9〜■12: サーバーの次の手（SEARCH_NEXT_STEP）が enabled:true の時に、返った手を1つずつ回すループ。
+  //   拡張は第二・第三希望を自分で足さない・第一の値を写さない・広げるかを自分で決めない。cycle＝命令の id。
+  async function _runNextStepLoop(cmd, baseSites) {
+    var cycle = String(cmd.id);
+    var _guard = 0;
+    var _startedAt = Date.now();
+    var _lastKey = null;
+    while (true) {
+      if (_batchShouldStop) { await _updateBatchCommand(cmd.id, { status: "cancelled", completed_at: new Date().toISOString() }); return; }
+      var _stopSt = await chrome.storage.local.get("batchStopRequested");
+      if (_stopSt.batchStopRequested) { await _updateBatchCommand(cmd.id, { status: "cancelled", completed_at: new Date().toISOString() }); return; }
+      _guard++;
+      if (_guard > 80 || (Date.now() - _startedAt) > 2 * 60 * 60 * 1000) {
+        console.warn("[batch] サーバーの次の手: 上限（80回/2時間）を超えた → 要確認で次のお客さんへ");
+        batchErrors.push("next_step_limit");
+        break;
+      }
+      var step = null;
+      var _retry = 3;
+      while (_retry > 0) {
+        try {
+          step = await _askSearchNext({ customerId: null, cycle: cycle, mode: "auto", sites: baseSites, commandId: cmd.id, press: null });
+          if (step && step.ok) break;
+        } catch (_) {}
+        _retry--;
+        if (_retry > 0) await new Promise(function (r) { setTimeout(r, 30000); });
+      }
+      if (!step || !step.ok || step.enabled !== true) {
+        // 途中失敗（30秒×3回でもだめ）→ 要確認で次のお客さんへ。今までの動きと混ぜない（■12）。
+        console.warn("[batch] サーバーの次の手: 途中で失敗 → 要確認で次のお客さんへ");
+        batchErrors.push("next_step_api_fail");
+        break;
+      }
+      var kind = step.kind;
+      if (kind === "done" || kind === "hold") {
+        try {
+          await _publishBulkGrasp({
+            total: 1, index: 1,
+            currentName: step.nowLabel || step.targetLabel || "",
+            nextName: step.nextLabel || "",
+            names: (step.targetLabel ? [step.targetLabel] : []),
+            nextMove: step.nextLabel || "リセットで空にして次のお客さんへ",
+            waitingFor: kind === "hold" ? "要確認（" + (step.reason || "") + "）" : "完了",
+          });
+        } catch (_) {}
+        break;
+      }
+      if (kind === "wait") {
+        try {
+          await _publishBulkGrasp({
+            total: 1, index: 1,
+            currentName: step.nowLabel || step.targetLabel || "",
+            nextName: step.nextLabel || "",
+            names: (step.targetLabel ? [step.targetLabel] : []),
+            nextMove: step.nextLabel || "",
+            waitingFor: "判定待ち（" + (step.reason || "") + "）",
+          });
+        } catch (_) {}
+        var _waitMs = Math.min(30000, Math.max(0, Number(step.retryAfterSec || 0)) * 1000);
+        if (_waitMs > 0) await new Promise(function (r) { setTimeout(r, _waitMs); });
+        continue;
+      }
+      if (kind !== "narrow" && kind !== "widen") { break; }
+      var key = step.step + "|" + (step.targetId || "") + "|" + (Array.isArray(step.sites) ? step.sites.join(",") : "");
+      if (key === _lastKey) {
+        // 同じ手が直後 → 印（INTENDED_FIELDS の next_step）が届いていない。繰り返さず要確認で次のお客さんへ。
+        console.warn("[batch] サーバーの次の手: 同じ手が直後 → 要確認で次のお客さんへ: " + key);
+        batchErrors.push("next_step_repeat");
+        break;
+      }
+      _lastKey = key;
+      var target = null;
+      if (step.targetId) {
+        try {
+          target = allCustomers.find(function (c) { return String(c.id) === String(step.targetId); }) || null;
+        } catch (_) { target = null; }
+      }
+      if (!target) {
+        console.warn("[batch] サーバーの次の手: target の行が一覧に無い → 要確認で次のお客さんへ: " + (step.targetId || ""));
+        batchErrors.push("next_step_target_missing");
+        break;
+      }
+      target = searchOverride ? self.AxlxSearchOverride.applyToCustomer(target, searchOverride) : target;
+      try {
+        self._axlxQueueLoopMeta = { currentName: target.customer_name || "", nextName: step.nextLabel || "", index: 1, total: 1 };
+        await _publishBulkGrasp({
+          total: 1, index: 1,
+          currentName: target.customer_name || "",
+          nextName: step.nextLabel || "",
+          names: [target.customer_name || ""],
+          nextMove: step.nextLabel || "サーバーの次の手",
+          waitingFor: kind === "widen" ? "広げて検索" : "絞り込み検索",
+        });
+      } catch (_) {}
+      var _stepSites = (Array.isArray(step.sites) && step.sites.length) ? step.sites : baseSites;
+      for (var _si = 0; _si < _stepSites.length; _si++) {
+        var _ss = _stepSites[_si];
+        var _res = await _runSiteLane(target, _ss, false, null, !!step.isWide);
+        if (_res && _res.cancelled) {
+          await _updateBatchCommand(cmd.id, { status: "cancelled", completed_at: new Date().toISOString() });
+          return;
+        }
+      }
+      // 客完了 → リセット（送付側が担う）→ ループ先頭で次の手を聞き直す
+    }
+    // 命令を閉じる
+    var _done = { status: "done", completed_at: new Date().toISOString() };
+    if (batchErrors.length > 0) _done.error_message = "一部失敗: " + batchErrors.join(" | ").slice(0, 1800);
+    await _updateBatchCommand(cmd.id, _done);
+  }
+
+  // サーバーの次の手が enabled:true か、その人の最初の問いで確認する（■12: 最初の問いで失敗→今まで通り）
+  try {
+    var _probeNext = await _askSearchNext({
+      customerId: null,
+      cycle: String(command.id || ("cmd-" + Date.now())),
+      mode: "auto",
+      sites: sites,
+      commandId: command.id,
+      press: null,
+    });
+    _nextStepEnabled = !!(_probeNext && _probeNext.ok && _probeNext.enabled === true);
+  } catch (_) { _nextStepEnabled = false; }
+
+  if (_nextStepEnabled) {
+    await _runNextStepLoop(command, sites);
+    // サーバー駆動の回は既存のお客様ループを通らない（_runNextStepLoop が命令を閉じる）
+    return;
+  }
 
   for (var i = 0; i < targets.length; i++) {
     // ストップフラグをチェック（同期フラグを優先、フォールバックで storage も確認）
@@ -12383,7 +12691,7 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
         var _missSet = {};
         for (var _mi = 0; _mi < _miss.length; _mi++) _missSet[String(_miss[_mi])] = true;
         var _stKeep = (_fp.station_names || []).filter(function (s) { return !_missSet[s]; });
-        if (_stKeep.length) conds.station_names = _stKeep;
+        if (_stKeep.length) { conds.station_names = _stKeep; conds._station_via = "area_plan"; }
         if (_siteKey === "itandi" && (_fp.itandi_lines || []).length) {
           conds.itandi_lines = _fp.itandi_lines.slice();
           conds.ward_names = null;
@@ -12757,6 +13065,7 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
         throw new Error("AXLX_NO_LOCATION: 希望エリアから地域を決められないため検索しません（全件検索の防止）");
       }
       var _fbStartP = _createFillStartWaiter(_cidStr, _startTimeout);
+      _axAttachStationAliases(conds);
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: "MAIN",
@@ -12856,6 +13165,7 @@ async function _batchAutofill(customer, site, isWide, opts, auditRun) { // opts:
       console.warn("[batchAutofill] itandi: axlx-switch-customer 未応答 → direct fallback");
       _auditStep(auditRun && auditRun.runId, "popup_fallback", "switch-customer 未応答 → 直接入力");
       _auditPostIntended(auditRun, site, conds);
+      _axAttachStationAliases(conds);
       if (auditRun && auditRun.runId && !conds._audit_run_id) conds._audit_run_id = auditRun.runId;
       var itandiFbSent = await new Promise(function(resolve) {
         chrome.tabs.sendMessage(tab.id, { type: "axlx-itandi-autofill", conditions: conds, customerId: String(customer.id) }, function(resp) {
@@ -13417,6 +13727,7 @@ function _pickRealproResetTab(tabs, preferredTabId) {
  * ★ 2.8.368: 検索結果ページ（method=estate / display=building）が残っているか。
  *   残っているのに「いま＝API読み直し」にすると、リセット未押しを把握できない（おーわき 3/10）。
  */
+var _resultsStillCache = { at: 0, tabId: 0, url: "", val: false };
 async function _realproResultsStillOnPage() {
   try {
     // ★ 2.8.376: www 無しのタブも見る。www だけだと結果ページを見落とし、いま＝API のまま残る
@@ -13424,7 +13735,34 @@ async function _realproResultsStillOnPage() {
     var _tab = _pickRealproResetTab(_tabs, null);
     if (!_tab) return false;
     var _url = String((_tab && (_tab.url || _tab.pendingUrl)) || "");
-    return /method=estate|display=building/i.test(_url);
+    if (!/method=estate|display=building/i.test(_url)) return false;
+    // ★ 2.8.392: method=estate は「空フォーム（リセット後）」と「結果ページ」の両方。URL だけでは区別できない。
+    //   リセット済みの空フォームでまたリセットを押し「空を確かめられず止めた」になるのを止めるため、
+    //   建物詳細（display=building）以外は実際にフォームを読んで、空なら「結果が残っていない」と返す。
+    var _tabId = Number(_tab.id || 0);
+    if (_resultsStillCache && _resultsStillCache.tabId === _tabId && _resultsStillCache.url === _url && Date.now() - _resultsStillCache.at < 3000) {
+      return _resultsStillCache.val;
+    }
+    var _val = true;
+    if (!/display=building/i.test(_url)) {
+      try {
+        var _pv = await _withTimeout(chrome.scripting.executeScript({
+          target: { tabId: _tab.id },
+          world: "MAIN",
+          func: function () {
+            try {
+              if (document.hidden) return { ok: false, empty: false, why: "hidden" };
+              if (typeof window.__axlxResetVerifyP === "function") return window.__axlxResetVerifyP({ maxMs: 2500, cid: "" });
+            } catch (_) {}
+            return { ok: false, empty: false, why: "no_fn" };
+          },
+        }), 6000, "results_still_probe");
+        var _v = (_pv && !_pv.__timeout && _pv[0] && _pv[0].result) || null;
+        if (_v && _v.ok && _v.empty) _val = false;
+      } catch (_) { /* 読めない時は従来どおり URL で「残りあり」と見る */ }
+    }
+    _resultsStillCache = { at: Date.now(), tabId: _tabId, url: _url, val: _val };
+    return _val;
   } catch (_) { return false; }
 }
 async function _publishResetBeforeApiGrasp(customer, index1, total, nextName, nextId, names) {
@@ -14713,8 +15051,11 @@ async function _resetBeforeFillOnce(customer, runId, preferredTabId) {
       }
     } catch (_) {}
     var _urlPre = String((_tab && _tab.url) || "");
-    if (/method=estate|display=building/i.test(_urlPre)) {
-      _stamp("建物・物件ページのまま→空とみなさずリセットを押す url=" + _urlPre.slice(0, 60));
+    // ★ 2.8.392: method=estate は空フォーム（リセット後）と結果ページの両方。建物詳細（display=building）だけ
+    //   空判定を飛ばして押し、method=estate は実際にフォームを読んで空なら押さない（リセット済みをまた押して
+    //   「空を確かめられず止めた」になるのを防ぐ）。
+    if (/display=building/i.test(_urlPre)) {
+      _stamp("建物詳細のまま→空とみなさずリセットを押す url=" + _urlPre.slice(0, 60));
       // 空判定を飛ばして押す（検索フォームに戻すため）
     } else {
     // ① いま空か（フォームの読み戻し）。空なら押さない
