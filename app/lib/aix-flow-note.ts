@@ -16,9 +16,21 @@
 //   【⚠️ 自己ループ警告】property_check_result が2回以上連続した時だけ
 //   【会話全体で使用済みのAIXアクション（回数と最後に押した時刻）】
 //   ※ 文面は 2026-09-23 までの brain-core 内の組み立てをそのまま移した（動的ブロックなので変えてもキャッシュは割れないが、意味を変えない）
+//
+// 2026-12-30 作業員W1（台帳 #1727 案④ (0)・竹内さん 12/30 昼の決め 05036e16「それぞれのデータベースをちゃんと整理」→ 案④「古い表の昔のデータをブレインに渡すのをやめる」・
+//   統括役 12/30 13時台「推しの (0)『古い表を外すだけ』で進めます」）: スイッチ AIX_FLOW_OLD_MAP_DROP（段階・既定 off）が on の時、【成約実績・次打ちマップ】を出さない。
+//   訳: 元の表 aix_transition_stats は失注でない閉じた会話の「AIX→次の AIX」の累計（全スタッフ・8/27 から・期間なし・analyze-closed-conversation が足す）。
+//     12/30 の表では1位が自分自身（物件確認した→物件確認した 62・見積書→見積書 36）や 物件送付→オススメ 165 で、同じ注の自己ループ警告・
+//     「物件送付直後は aix:null」と逆向き＝ブレインの外れ 11番の元（30日・台帳 #1727 の頭）。表 aix_registry の next_top は「お客様の次の通の種類」で次のボタンではなく
+//     （ブレインが判断する時にはもう見えている）替わりにしない（(A) は作らない）。竹内さんの次の一手は地図の木（MAP_TREE_LINE・#2004・#2013）に任せる。
+//   変わる所: 地図を作るのは buildAixTransitionMap だけ＝brain-core の毎回の分析（analyzeConversation）と戦略の層の普段の整理（consolidateStrategy）の2か所とも消える
+//     （brain-core は触らない・表の読み 100行は残る）。直近3件・自己ループ警告・使用済みの回数と「物件送付直後は aix:null」の注は1字も変えない。
+//   残した事: 戦略の層の固定の文 STRATEGY_FLOW_LINE が【成約実績・次打ちマップ】を名前で呼ぶ所は、段上げの時に一緒に直す（統括役 12/30・off/on の間は触らない）。
+//   試験: app/lib/__tests__/aix-flow-note.test.ts（on/off・段階の口・brain-core の2か所の形・壊し）
 
 import { jstAgo, jstMDHm } from "./jst-date";
 import { AVAILABILITY_CHECK_PICKER_LABELS } from "./aix-taxonomy";
+import { stagedOnGlobal } from "./staged-global";
 
 export type AixFlowLog = {
   aix_type: string | null;
@@ -30,8 +42,18 @@ export type AixFlowLog = {
 /** from_aix_type → [{to, count}]（count 降順） */
 export type AixTransitionMap = Record<string, Array<{ to: string; count: number }>>;
 
-export function buildAixTransitionMap(rows: ReadonlyArray<{ from_aix_type: string; to_aix_type: string; count: number }>): AixTransitionMap {
+type Env = Record<string, string | undefined>;
+
+/** 2026-12-30 作業員W1（#1727 案④ (0)）: on＝古い表（aix_transition_stats）の地図を空にする（段階・既定 off・env の =on も効く・名前の訳は頭の注） */
+export const AIX_FLOW_OLD_MAP_DROP_SWITCH = "AIX_FLOW_OLD_MAP_DROP";
+export function aixFlowOldMapDropOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal(AIX_FLOW_OLD_MAP_DROP_SWITCH, env);
+}
+
+/** env は試験用（brain-core は渡さない＝本番は段階で読む）。AIX_FLOW_OLD_MAP_DROP が on の時は行に関係なく空（注に【成約実績・次打ちマップ】が出ない） */
+export function buildAixTransitionMap(rows: ReadonlyArray<{ from_aix_type: string; to_aix_type: string; count: number }>, env?: Env): AixTransitionMap {
   const map: AixTransitionMap = {};
+  if (aixFlowOldMapDropOn(env)) return map;
   for (const row of rows) {
     if (!map[row.from_aix_type]) map[row.from_aix_type] = [];
     map[row.from_aix_type].push({ to: row.to_aix_type, count: row.count });
