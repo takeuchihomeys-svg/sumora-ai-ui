@@ -1,6 +1,6 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, auxSectionOf, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -147,6 +147,27 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   // 2026-12-24 作業員W2（#1606 の空振り・害0）: 既定 on・=off で止める
   ok("従業員の番: スイッチは既定 on・=off で止まる", skipEmployeeOn({}) && !skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "off" }) && skipEmployeeOn({ EXAM_ADD_SKIP_EMPLOYEE: "on" }));
   ok("従業員の番: writer:employee だけを拾う", [...employeeIdsOf([{ id: "q187", writer: "employee" }, { id: "q188", writer: "takeuchi" }, { id: "q189" }])].join(",") === "q187");
+  // 2026-12-30 W2（#1918 (a)・統括役「null と取り違えの数えは下ごしらえを外して m・a・g だけ」）: 比べる脚でない回（下ごしらえ・入力の下見）の行は数えない
+  ok("回の頭: 下ごしらえ（-prep-on・-prep-main・依頼の -prep・-prep2）と入力の下見（-probe-off・-probe-on）は比べる脚でない",
+    ["rt-on-1228-prep-on", "rt-main-1228-prep-main", "c1943-prep", "c1943-prep2", "x-probe-off", "x-probe-on"].every((n) => auxSectionOf(`=== テスト「brain-exam-${n}」 試行錯誤 ===`) === true));
+  ok("回の頭: 表の回（-m・-a・-g）と普通の依頼・brain-exam でない回は脚", ["rt-on-1228-m", "rt-on-1228-a", "rt-main-1228-g", "frs-2026-12-29", "rsn2-probe-off-1230"].every((n) => auxSectionOf(`=== テスト「brain-exam-${n}」 ===`) === false)
+    && auxSectionOf("=== テスト「a」") === false);
+  ok("回の頭: 係の頭（=== <時刻>）は回の外・ほかの行は今の回のまま（null）", auxSectionOf("=== 2026-12-28T18:00:49.048Z npx tsx scripts/realmiss-table-run.ts --group=on ===") === false
+    && auxSectionOf("=== llm_usage_logs（route=script:brain-exam-rt-on-1228-prep-on・この回）: 196行 ===") === null && auxSectionOf("レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）") === null && auxSectionOf("✕ q1#1 失敗: ブレインが null") === null);
+  const NUL = (lane: string, q: string) => `[${lane}] ✕ ${q}#1 [x] ブレイン=- 正解=y 失敗: ブレインが null`;
+  const rtLog = [
+    "=== 2026-12-28T18:00:49.048Z npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --group=on --label=rt-on-1228 ===",
+    "=== テスト「brain-exam-rt-on-1228-prep-on」 試行錯誤 ===", NUL("YUMA2", "q001"), alt("40f0db25"), NUL("YUMA4", "q002"),
+    "レーン（EXAM_CONCURRENCY=4）: 4本 YUMA2（d040f80a・線 a）・YUMA4（40f0db25・線 b）",
+    "=== テスト「brain-exam-rt-on-1228-m」 試行錯誤 ===", NUL("YUMA4", "q553"), alt("40f0db25"), NUL("YUMA2", "q554"), NUL("YUMA4", "q555"),
+    "=== テスト「brain-exam-rt-on-1228-prep-main」 ===", NUL("YUMA2", "q003"),
+    "=== 2026-12-28T20:00:00.000Z npx tsx scripts/brain-exam.ts --label=y ===", NUL("YUMA2", "q010"),
+  ].join("\n");
+  const st = { aux: 0 };
+  const rm = parseRowMarksText(rtLog, st);
+  ok("下ごしらえの回の行は数えない・外した数は stats に（12/28 の口の形）", rm.map((x) => x.id).join(",") === "q553,q554,q555,q010" && st.aux === 3, JSON.stringify({ ids: rm.map((x) => x.id), aux: st.aux }));
+  ok("下ごしらえの回の網は次の回に残らない・下ごしらえの回の後ろのレーンの行は次の回に効く", !rm[0].screenStop && !rm[1].screenStop && rm[2].screenStop, JSON.stringify(rm));
+  ok("係の頭の後は数える・stats を渡さなくても同じ", rm[3].id === "q010" && parseRowMarksText(rtLog).length === 4);
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);

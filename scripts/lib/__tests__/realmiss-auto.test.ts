@@ -5,12 +5,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addRefusalLineOf, claimRealmissAuto, realmissReserveUsd, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
+  addRefusalLineOf, claimRealmissAuto, realmissReserveUsd, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, partialNightsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
   realmissAutoWindow, realmissFlowVerdict, realmissMorningLine, realmissNightFacts, realmissTally, writeRealmissMark, REALMISS_AUTO_MAX_TRIES, REALMISS_SINCE_NIGHT,
   type GroupRun, type NightRun, type RealmissAutoMark, type RealmissNightsFact,
 } from "../realmiss-auto";
 import { morningCacheLines } from "../morning-cache-lines";
 import { UNCOMPARABLE_FILE } from "../realmiss-compare";
+import { realmissNightRecordOf, writeRealmissNight, REALMISS_PARTIAL_RED, type NightRowIn, type PartRunLite, type RealmissNightRecord } from "../realmiss-night";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
@@ -257,6 +258,110 @@ t("係の積む前の関所が取り分を通る（cmd と brain-exam の2か所
   assert.equal((add.match(/capAfterReserve\(rr\)/g) ?? []).length, 3, "cmd・brain-exam・実際の比");
   assert.equal((add.match(/nightCapUsd\(\)/g) ?? []).length, 0, "積む前の関所に取り分を通らない上限が残っていない");
   assert.ok(src.includes("RA.realmissReserveUsd({"), "純関数を通す");
+});
+
+// ── 2026-12-30 W2（#1918 (c)・統括役 12/30 13時台）: 晩の控えの3つの状態（比べた 0＝赤・一部落ち＝黄・7晩で3回以上は赤・流れた＝緑・読めない） ──
+const NR = (id: string, main: boolean, on: boolean, kind = "miss", scene = "返信:条件提示", comparable = main && on): NightRowIn => ({ id, kind, scene, main, on, comparable });
+const mmddOfKey = (key: string) => `${key.slice(5, 7)}${key.slice(8, 10)}`;
+const recOf = (key: string, rows: NightRowIn[], o: { main?: string; on?: string; unreadable?: string; mainUsd?: number; onParts?: PartRunLite[] } = {}): RealmissNightRecord => realmissNightRecordOf({
+  key, at: `${key}T15:00:00.000Z`, from: "run", labels: { main: o.main ?? `rt-main-${mmddOfKey(key)}`, on: o.on ?? `rt-on-${mmddOfKey(key)}` }, rows,
+  parts: { main: [{ key: "m", label: `rt-main-${mmddOfKey(key)}-m`, ids: ["x"], exit: 1, spentUsd: o.mainUsd ?? 2, capUsd: 3, completed: true, done: 50 }], on: o.onParts ?? [] },
+  unitBrainUsd: 0.037, unreadable: o.unreadable,
+});
+// 2組の結果（終わりの番号は 12/26〜12/28 の実物の形＝main 0・on 1）と、その晩の控え
+const runRec = (key: string, rec: RealmissNightRecord | null, o: { codes?: [number[], number[]]; main?: string; on?: string | null; compare?: NightRun["compare"] } = {}): NightRun => {
+  const mm = mmddOfKey(key), codes = o.codes ?? [[0], [1]];
+  const results = [gr(o.main ?? `rt-main-${mm}`, codes[0], `${key}T14:00:00Z`), ...(o.on === null ? [] : [gr(o.on ?? `rt-on-${mm}`, codes[1], `${key}T16:00:00Z`)])];
+  return nightRunsOf({ keys: [key], marks: new Map(), results, queueNames: [], compare: o.compare ?? null, nights: new Map(rec ? [[key, rec]] : []) })[0];
+};
+const flowedRows = [NR("q1", true, true), NR("q2", true, true)];
+const partialRows = [NR("q1", true, true), NR("q2", true, true), NR("g1", false, true, "guard", "AIX:property_send"), NR("g2", false, false, "guard", "AIX:property_send"), NR("a1", true, false, "added", "足す:保留の締め")];
+
+t("晩の控えの3つの状態: 2組の結果があり控えの組の名が合えば控えで見る（終わりの番号 1 でも流れた・比べた 0 は壊れた・一部落ちは黄・読めない）／名が違う・全部 on が無い晩は今まで通り", () => {
+  const key = "2026-12-28", morning = jst("2026-12-29T07:00:00");
+  const fl = nightRunState(runRec(key, recOf(key, flowedRows)), morning);
+  assert.equal(fl.state, "ok", "歯止めだけの終わりの番号 1（on）でも両脚がそろえば流れた");
+  assert.equal(fl.why, "main rt-main-1228・全部 on rt-on-1228・比べた 2/2（歯止めだけの終わりの番号 1 は流れたに数える）");
+  assert.equal(nightRunState(runRec(key, recOf(key, flowedRows), { codes: [[1], [1]] }), morning).state, "ok", "12/23 の形（2組とも 1）も控えで見る");
+  const z = nightRunState(runRec(key, recOf(key, [NR("q1", true, false), NR("q2", true, false)])), morning);
+  assert.equal(z.state, "broken"); assert.match(z.why, /^main rt-main-1228・全部 on rt-on-1228・比べた 0\/2（全部 on の結果の行が無い/);
+  const p = nightRunState(runRec(key, recOf(key, partialRows)), morning);
+  assert.equal(p.state, "partial");
+  assert.match(p.why, /一部落ち（両脚がそろわない 3\/5＝守り 2・足した 1・落ちた問題の場面 AIX:property_send 2・足す:保留の締め 1）・比べた 2\/5$/);
+  const u = nightRunState(runRec(key, recOf(key, flowedRows, { unreadable: "比べの行が rt-on-1228.out.log に無い（比べは別の時に回した＝その晩の流れの数ではない）" })), morning);
+  assert.equal(u.state, "unreadable"); assert.match(u.why, /比べの行が rt-on-1228\.out\.log に無い/);
+  // 控えの組の名が今の2組と違う（後で別の組を流した）→ 今まで通り（終わりの番号 1 は壊れた）
+  const other = nightRunState(runRec(key, recOf(key, flowedRows), { on: "rt-on-1228r" }), morning);
+  assert.equal(other.state, "broken"); assert.match(other.why, /全部 on の組 rt-on-1228r が終わりの番号 1/);
+  assert.equal(nightRunState(runRec(key, recOf(key, flowedRows, { main: "rt-main-1228r" })), morning).state, "broken", "main の名が違う");
+  // 全部 on の結果が無い晩は控えがあっても今まで通り（朝を過ぎたら壊れた）
+  assert.match(nightRunState(runRec(key, recOf(key, flowedRows), { on: null }), jst("2026-12-29T10:00:00")).why, /全部 on の組が流れていない/);
+  assert.equal(nightRunState(runRec(key, null), morning).state, "broken", "控えの無い晩は今まで通り（終わりの番号 1）");
+});
+
+t("比べたは両脚がそろった問題だけ（12/28 の守りの形: 全部 on だけ流れた 1/5 は比べたに入れない・比べの数は控えから）", () => {
+  const key = "2026-12-28";
+  const rows = [...Array.from({ length: 51 }, (_, i) => NR(`m${i}`, true, true)), ...Array.from({ length: 23 }, (_, i) => NR(`a${i}`, true, true, "added", "足す:保留の締め")),
+    NR("g0", false, true, "guard", "AIX:property_send", true), ...Array.from({ length: 4 }, (_, i) => NR(`g${i + 1}`, false, false, "guard", "AIX:property_send"))];
+  const r = runRec(key, recOf(key, rows), { compare: { main: "rt-main-1228", on: "rt-on-1228", total: 79, compared: 79, at: null } });
+  assert.deepEqual(r.compare, { main: "rt-main-1228", on: "rt-on-1228", total: 79, compared: 74, at: "2026-12-28T15:00:00.000Z" }, "控えの数が比べ（realmiss-uncomparable）より先・守りの 1/5 は入らない");
+  const s = nightRunState(r, jst("2026-12-29T07:00:00"));
+  assert.equal(s.state, "partial"); assert.match(s.why, /両脚がそろわない 5\/79＝守り 5・/); assert.match(s.why, /比べた 74\/79$/);
+  const old = runRec(key, recOf(key, rows, { main: "rt-main-1228r" }), { compare: { main: "rt-main-1228", on: "rt-on-1228", total: 79, compared: 60, at: null } });
+  assert.equal(old.compare?.compared, 60, "控えの組の名が違えば比べ（main の名が合う時）");
+});
+
+t("一部落ちの数: 7晩で3回以上は流れの点検で赤・2回までは黄（ok）・7晩より前と since より前は数えない・朝の1行は ⚠ と場面ごとの数", () => {
+  const keys = ["2026-12-28", "2026-12-27", "2026-12-26", "2026-12-25", "2026-12-24", "2026-12-23", "2026-12-22", "2026-12-21"];
+  const morning = jst("2026-12-29T07:00:00");
+  const runsWith = (partial: string[]) => keys.map((k) => runRec(k, recOf(k, partial.includes(k) ? partialRows : flowedRows, { mainUsd: k === "2026-12-28" ? 2.1 : 1.5 })));
+  const f3 = fact(runsWith(["2026-12-28", "2026-12-27", "2026-12-22"]), "2026-12-01");
+  assert.equal(partialNightsOf(f3, morning, "2026-12-28"), 3, "12/22 は 12/28 から7晩の内");
+  assert.equal(partialNightsOf(f3, morning, "2026-12-27"), 2, "判定する晩より後の晩は数えない（12/27 から7晩＝12/21 まで）");
+  const v3 = realmissFlowVerdict(f3, morning);
+  assert.equal(v3.state, "bad"); assert.match(v3.why, /^12\/28 の晩: 一部落ちが7晩で 3回（3回で赤・main rt-main-1228・全部 on rt-on-1228・一部落ち（/);
+  const line3 = realmissMorningLine(f3, morning)!;
+  assert.match(line3, /^- ⚠ 昨晩（12\/28）の本物の外れの表は一部落ち（main rt-main-1228・全部 on rt-on-1228・一部落ち（両脚がそろわない 3\/5＝守り 2・足した 1・落ちた問題の場面 AIX:property_send 2・足す:保留の締め 1）・比べた 2\/5）・7晩で一部落ち 3回（3回で赤）・直近8晩: 流れた 5・一部落ち 3・積まれなかった 0・壊れた 0・main の外れの1問の額: 12\/28 \$0\.042・12\/27 \$0\.030・/);
+  assert.match(line3, /・main の外れの1問の額: 12\/28 \$0\.042・12\/27 \$0\.030・12\/26 \$0\.030（見込みの単価 \$0\.037）（#1918）$/, "朝の1行の額は新しい3晩まで（毎朝の1行を長くしない）");
+  const f2 = fact(runsWith(["2026-12-28", "2026-12-27", "2026-12-21"]), "2026-12-01");
+  assert.equal(partialNightsOf(f2, morning, "2026-12-28"), 2, "12/21 は7晩の外");
+  const v2 = realmissFlowVerdict(f2, morning);
+  assert.equal(v2.state, "ok"); assert.match(v2.why, /^12\/28 の晩: 黄・一部落ち（main rt-main-1228・/); assert.match(v2.why, /・7晩で 2回（3回で赤）・直近8晩: /);
+  assert.match(realmissMorningLine(f2, morning)!, /^- 昨晩（12\/28）の本物の外れの表は一部落ち（/, "3回より少なければ ⚠ を付けない");
+  assert.equal(partialNightsOf(fact(runsWith(["2026-12-28", "2026-12-27", "2026-12-22"])), morning, "2026-12-28"), 2, "since（12/23）より前は数えない");
+  assert.equal(REALMISS_PARTIAL_RED, 3);
+  // 流れた晩は朝の1行を出さない・流れの点検は ok に main の外れの1問の額を付ける
+  const ok28 = fact(runsWith([]), "2026-12-01");
+  assert.equal(realmissMorningLine(ok28, morning), null);
+  assert.match(realmissFlowVerdict(ok28, morning).why, /^12\/28 の晩: 流れた（main rt-main-1228・全部 on rt-on-1228・比べた 2\/2（歯止めだけ.*・直近8晩: 流れた 8・積まれなかった 0・壊れた 0・main の外れの1問の額: 12\/28 \$0\.042・12\/27 \$0\.030・12\/26 \$0\.030・12\/25 \$0\.030・12\/24 \$0\.030・12\/23 \$0\.030・12\/22 \$0\.030（見込みの単価 \$0\.037）$/, "流れの点検は7晩");
+});
+
+t("読めない晩: 流れたに数えない（直近の数は別に出す）・流れの点検は ？・比べた 0 の晩は朝の1行に main の外れの1問の額", () => {
+  const morning = jst("2026-12-29T07:00:00");
+  const un = fact([runRec("2026-12-28", recOf("2026-12-28", flowedRows, { unreadable: "比べの行が rt-on-1228.out.log に無い" })), runRec("2026-12-27", recOf("2026-12-27", flowedRows))]);
+  const tl = realmissTally(un, morning);
+  assert.equal(tl.ok, 1); assert.equal(tl.unreadable, 1);
+  assert.equal(realmissMorningLine(un, morning), "- 昨晩（12/28）の本物の外れの表は読めない（main rt-main-1228・全部 on rt-on-1228・比べの行が rt-on-1228.out.log に無い）・直近2晩: 流れた 1・積まれなかった 0・壊れた 0・読めない 1（#1918）");
+  const v = realmissFlowVerdict(un, morning);
+  assert.equal(v.state, "unknown"); assert.match(v.why, /^12\/28 の晩: 読めない（/);
+  const zero = fact([runRec("2026-12-28", recOf("2026-12-28", [NR("q1", true, false)], { mainUsd: 1.1 }))]);
+  assert.match(realmissMorningLine(zero, morning)!, /^- ⚠ 昨晩（12\/28）の本物の外れの表が壊れた（main rt-main-1228・全部 on rt-on-1228・比べた 0\/1（全部 on の結果の行が無い））・直近1晩: 流れた 0・積まれなかった 0・壊れた 1・main の外れの1問の額: 12\/28 \$0\.022（見込みの単価 \$0\.037）（#1707）$/);
+  assert.equal(realmissFlowVerdict(zero, morning).state, "bad");
+});
+
+t("置き場からの読み: 晩の控え（realmiss-night/<晩>.json）を晩ごとに読む・組の名が合えば控えで状態と比べの数", () => {
+  const root = mkdtempSync(join(tmpdir(), "ra-night-"));
+  try {
+    const q = join(root, "exam-queue"); mkdirSync(join(q, "results"), { recursive: true });
+    const w = (p: string, j: unknown) => writeFileSync(p, JSON.stringify(j));
+    w(join(q, "results", "rt-main-1228.json"), { label: "rt-main-1228", codes: [0], verdict: "流し終えた", at: "2026-12-28T15:00:00Z" });
+    w(join(q, "results", "rt-on-1228.json"), { label: "rt-on-1228", codes: [1], verdict: "失敗あり（終わりの番号 1）", at: "2026-12-28T19:00:00Z" });
+    writeRealmissNight(root, recOf("2026-12-28", partialRows));
+    const f = realmissNightFacts(root, jst("2026-12-29T07:00:00"), 2)!;
+    assert.equal(f.runs[0].night?.key, "2026-12-28"); assert.equal(f.runs[1].night, null, "控えの無い晩");
+    assert.equal(f.runs[0].compare?.compared, 2);
+    assert.equal(nightRunState(f.runs[0], jst("2026-12-29T07:00:00")).state, "partial");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 console.log(`realmiss-auto ok ${ok}`);

@@ -1,7 +1,7 @@
 // 2026-12-23 W2（統括役の頼み: 1晩の上限 $10 に収める・問題ごとの段・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）
 // 実行: npx tsx scripts/lib/__tests__/realmiss-plan.test.ts
 import assert from "node:assert/strict";
-import { choosePlanFile, interleaveByScene, largestRemainder, lastIncludedOf, PLAN_UNIT, planLines, planNight, prevAddedDeferredOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanProblem } from "../realmiss-plan";
+import { choosePlanFile, groupCapOfPlan, groupCapsOf, interleaveByScene, largestRemainder, lastIncludedOf, onCostRatioOf, onRatioText, PLAN_ON_RATIO_DEFAULT, PLAN_ON_RATIO_NIGHTS, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type OnRatio, type PlanProblem, type RatioNightIn, type RatioNoteLite, type RatioSide } from "../realmiss-plan";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
@@ -99,5 +99,110 @@ t("悪い入力: ファイルが無い→main も on も作る・注なし", [nu
 t("悪い入力: 引数の欄が無い／null／空＝食い違い（引数なし）・main は作り直し・on は従う", [{}, { args: null }, { args: "" }].every((h) => { const m = choosePlanFile(h, A37, { rebuild: true }), o = choosePlanFile(h, A37); return m.use === "build" && !!m.note?.includes("ファイル 引数なし") && o.use === "file" && !!o.note?.startsWith("⚠"); }));
 t("悪い入力: 時刻の無いファイルは注に時刻を出さない・前後の空白は同じ引数", (() => { const c = choosePlanFile({ args: A7 }, A37, { rebuild: true }); const s = choosePlanFile({ args: ` ${A37} ` }, A37, { rebuild: true }); return !!c.note?.includes(`（ファイル ${A7}／今 `) && s.use === "file" && s.note === null; })());
 t("版: 前の版のファイル（--defer-added の無い文字列）と口なしの今は同じ・口ありの今は食い違い（main は作り直す）", choosePlanFile({ args: A37 }, A37, { rebuild: true }).use === "file" && choosePlanFile({ args: A37 }, `${A37} --defer-added`, { rebuild: true }).use === "build" && choosePlanFile({ args: A37 }, `${A37} --defer-added`).use === "file");
+
+// ─── 2026-12-30 W2（#1918 (b)・統括役 12/30 13時台）: 上限を main 1 : 全部 on 比 で分ける（比は前の3晩の外れの回の1問あたりの額の比の中ほど・無ければ 1.3） ───
+// 形＝組み方の手の中の1つの手（上限を組に分ける）の中身。分かれ道は 比がある／無い だけ。守りの減らし方は変えない（同じ main の上限なら同じ組み方）
+// 本物の控え（exam-night の results/rt-main|on-MMDD.realmiss.json の外れの回・額は 3桁に丸めた）
+const S = (usd: number | null, done: number | null): RatioSide => ({ usd, done });
+const NIGHTS: RatioNightIn[] = [
+  { night: "2026-12-25", main: S(1.221, 51), on: S(1.649, 51) },
+  { night: "2026-12-26", main: S(1.531, 51), on: S(1.893, 49) }, // 全部 on は組の上限で途中（49/51）＝1問あたりで比べる
+  { night: "2026-12-27", main: S(1.759, 51), on: S(1.905, 41) },
+  { night: "2026-12-28", main: S(2.138, 51), on: S(2.932, 51) },
+  { night: "2026-12-29", main: S(1.141, 51), on: S(0, 0) }, // 全部 on は通信の落ちで結果の行 0
+];
+const r30 = onCostRatioOf(NIGHTS, "2026-12-30");
+t("比: 12/30 の晩は 12/29 を数えず（全部 on の結果 0）12/28 1.371・12/27 1.347・12/26 1.287 の中ほど 1.347", r30.from === "measured" && r30.value === 1.347 && r30.used.map((u) => `${u.night}:${u.ratio}`).join() === "2026-12-28:1.371,2026-12-27:1.347,2026-12-26:1.287" && r30.skipped.length === 1 && r30.skipped[0].night === "2026-12-29" && r30.skipped[0].why.includes("全部 on の外れの回で結果の行のある問題 0（10問より少ない）"));
+const r28 = onCostRatioOf(NIGHTS, "2026-12-28");
+t("比: 12/28 の晩はその前の3晩（12/27・12/26・12/25 1.351）＝その晩と後の晩は数えない", r28.value === 1.347 && r28.used.map((u) => u.night).join() === "2026-12-27,2026-12-26,2026-12-25" && !r28.used.some((u) => u.night >= "2026-12-28"));
+t("比: 途中で止まった回は1問あたり（12/27 の全部 on 41問 $1.905 ÷ main 51問 $1.759 ＝ 1.347・額だけの比 1.083 ではない）", onCostRatioOf([NIGHTS[2]]).used[0].ratio === 1.347);
+t("比: 前の晩が無い・数えられる晩が無い＝既定 1.3（最初の晩）", (() => { const a = onCostRatioOf([]), b = onCostRatioOf([NIGHTS[4]]); return a.from === "default" && a.value === PLAN_ON_RATIO_DEFAULT && a.value === 1.3 && b.from === "default" && b.value === 1.3 && b.skipped.length === 1; })());
+t("比: 2晩だけなら真ん中2つの平均・1晩ならその晩", (() => { const two = onCostRatioOf(NIGHTS.slice(2, 4)); const one = onCostRatioOf([NIGHTS[0]]); return two.value === Math.round(((1.347 + 1.371) / 2) * 1000) / 1000 && one.value === 1.351; })());
+t("比: 数えるのは新しい方から3晩まで（4晩あっても古い 12/25 は使わない）", (() => { const r = onCostRatioOf(NIGHTS.slice(0, 4)); return r.used.length === PLAN_ON_RATIO_NIGHTS && !r.used.some((u) => u.night === "2026-12-25"); })());
+// 悪い入力: 片方の控えが無い・10問より少ない・額が 0／null／NaN・晩が空・同じ晩が2つ（先の物）・並びがばらばら
+t("比（悪い入力）: 控えが無い・問題が少ない・額が読めない晩は数えず訳を残す", (() => {
+  const r = onCostRatioOf([{ night: "2026-12-20", main: null, on: S(1, 50) }, { night: "2026-12-21", main: S(1, 9), on: S(1, 50) }, { night: "2026-12-22", main: S(1, 50), on: S(0, 50) }, { night: "2026-12-23", main: S(Number.NaN, 50), on: S(1, 50) }, { night: "2026-12-24", main: S(1, 50), on: S(null, 50) }]);
+  return r.from === "default" && r.skipped.length === 5 && r.skipped.some((s) => s.why.includes("main の控え")) && r.skipped.some((s) => s.why.includes("main の外れの回で結果の行のある問題 9")) && r.skipped.filter((s) => s.why.includes("額が読めない")).length === 3;
+})());
+t("比（悪い入力）: 晩が空の物は数えない・同じ晩は先の物・並びに依らない", (() => {
+  const r = onCostRatioOf([{ night: "", main: S(1, 50), on: S(9, 50) }, { night: "2026-12-26", main: S(1, 50), on: S(1.2, 50) }, { night: "2026-12-26", main: S(1, 50), on: S(2, 50) }, { night: "2026-12-25", main: S(1, 50), on: S(1.1, 50) }]);
+  const back = onCostRatioOf([{ night: "2026-12-25", main: S(1, 50), on: S(1.1, 50) }, { night: "2026-12-26", main: S(1, 50), on: S(1.2, 50) }]);
+  return r.used.map((u) => `${u.night}:${u.ratio}`).join() === "2026-12-26:1.2,2026-12-25:1.1" && back.used.map((u) => u.night).join() === "2026-12-26,2026-12-25";
+})());
+// 組ごとの上限
+const c7 = groupCapsOf(7, 2, 1.347);
+t("上限: $7 を main 1 : 全部 on 1.347 で分ける（2.983 : 4.017・合計は $7 のまま）", c7.main === 2.982531 && c7.on === 4.017469 && Math.abs(c7.main + c7.on - 7) < 1e-5 && Math.abs(c7.on / c7.main - 1.347) < 1e-5);
+t("上限（悪い入力）: 比が 0・負・NaN は等しく割る・組が 1 なら main は上限の全部", (() => { const z = groupCapsOf(7, 2, 0), ng = groupCapsOf(7, 2, -1), na = groupCapsOf(7, 2, Number.NaN), one = groupCapsOf(7, 1, 1.3); return z.main === 3.5 && z.on === 3.5 && ng.main === 3.5 && na.on === 3.5 && one.main === 7; })());
+// 組み方: 比があれば守りを選ぶ線は main の上限・全部 on の見込みは main×比で全部 on の上限の内・守りの減らし方は同じ
+const R = (value: number): OnRatio => ({ value, from: "measured", used: [{ night: "2026-12-28", ratio: value }], skipped: [] });
+const sp = planNight({ problems, capUsd: 0.6, groups: 2, reps, onRatio: R(1.5) });
+t("比あり: caps の合計は上限・perGroupCapUsd は main の上限・守りは等しく割る時より少ない", !!sp.caps && Math.abs(sp.caps.main + sp.caps.on - 0.6) < 1e-6 && sp.perGroupCapUsd === sp.caps.main && sp.caps.main === 0.24 && sp.guards.kept < cut.guards.kept);
+t("比あり: main の見込みは main の上限の内・全部 on の見込み（main×比）は全部 on の上限の内・合計は2つの和", sp.est.usdPerGroup <= sp.caps!.main + 1e-9 && sp.est.usdOn !== undefined && Math.abs(sp.est.usdOn - sp.est.usdPerGroup * 1.5) < 1e-6 && sp.est.usdOn <= sp.caps!.on + 1e-9 && Math.abs(sp.est.usdTotal - (sp.est.usdPerGroup + sp.est.usdOn)) < 1e-6);
+t("比あり: 守りの減らし方は今のまま（同じ main の上限を等しく割った組み方と同じ問題・同じ順・同じ減らした場面）", (() => { const eq = planNight({ problems, capUsd: 2 * sp.caps!.main, groups: 2, reps }); return JSON.stringify(eq.parts) === JSON.stringify(sp.parts) && JSON.stringify(eq.guards) === JSON.stringify(sp.guards) && JSON.stringify(eq.draftIds) === JSON.stringify(sp.draftIds); })());
+t("比 1: 等しく割る時と同じ問題（上限 $0.6 を 0.3 : 0.3）", (() => { const one = planNight({ problems, capUsd: 0.6, groups: 2, reps, onRatio: R(1) }); return one.caps?.main === 0.3 && one.caps.on === 0.3 && JSON.stringify(one.parts) === JSON.stringify(cut.parts); })());
+t("比なし: 前と1字も同じ組み方（caps・onRatio・usdOn の鍵が無い）", (() => { const a = planNight({ problems, capUsd: 0.6, groups: 2, reps }), b = planNight({ problems, capUsd: 0.6, groups: 2, reps, onRatio: null }); return JSON.stringify(a) === JSON.stringify(cut) && JSON.stringify(b) === JSON.stringify(cut) && !("caps" in a) && !("onRatio" in a) && !("usdOn" in a.est); })());
+t("比あり・外れだけで超える: 注は main の組の上限で出す（外れは落とさない）", (() => { const o2 = planNight({ problems, capUsd: 0.1, groups: 2, reps, onRatio: R(1.3) }); return !!o2.over && o2.over.includes("main の組の上限") && o2.over.includes("外れは減らさない") && o2.parts.miss.length === 2 && o2.guards.kept === 0; })());
+t("比あり: 組み方のファイルの比は写し（後で元を変えても組み方は変わらない）", (() => { const src = R(1.4); const p = planNight({ problems, capUsd: 0.6, groups: 2, reps, onRatio: src }); src.used[0].ratio = 9; src.skipped.push({ night: "x", why: "y" }); return p.onRatio!.used[0].ratio === 1.4 && p.onRatio!.skipped.length === 0; })());
+// 読む行と組の上限
+t("組の上限: 比のある組み方は組ごと・前の版（caps なし）は perGroupCapUsd", groupCapOfPlan(sp, "main") === sp.caps!.main && groupCapOfPlan(sp, "on") === sp.caps!.on && groupCapOfPlan(cut, "on") === cut.perGroupCapUsd && groupCapOfPlan({ perGroupCapUsd: 3.5 }, "main") === 3.5);
+t("口の頭の1行: 上限の分け方・使った比と晩・問題の数（両方の組で同じ）・見込み・この組の上限", (() => {
+  const p = planNight({ problems, capUsd: 7, groups: 2, reps, onRatio: r30 });
+  const l = planHeadLine(p, "on"), m = planHeadLine(p, "main");
+  return l.startsWith("組み方（#1918）: 上限 $7.00＝main $2.98 : 全部 on $4.02（比 1.347＝前の晩の全部 on と main の外れの回の1問あたりの額の比の中ほど（12/28 1.371・12/27 1.347・12/26 1.287・数えない晩 12/29（")
+    && l.includes("・問題 13（両方の組で同じ・外れ 2・足した 1・守り 10）・") && l.includes(`見込み main $${p.est.usdPerGroup.toFixed(2)}・全部 on $${p.est.usdOn!.toFixed(2)}`) && l.endsWith("この組 全部 on（上限 $4.02）") && m.endsWith("この組 main（上限 $2.98）");
+})());
+t("口の頭の1行: 比の無い前の版の組み方は「等しく割る」・既定の比は「前の晩の比が無い」", (() => { const old = planHeadLine(cut, "on"); const d = planHeadLine(planNight({ problems, capUsd: 7, groups: 2, reps, onRatio: onCostRatioOf([]) }), "main"); return old.includes("比の無い前の版の組み方＝等しく割る") && old.includes("この組 全部 on（上限 $0.30）") && d.includes("比 1.3＝前の晩の比が無い（既定）"); })());
+t("読む行: 比のある組み方は分け方・比・main と全部 on の見込み", (() => { const l = planLines(sp).join("\n"); return l.includes("＝main $0.24 : 全部 on $0.36（main 1 : 全部 on 比）") && l.includes("  比 1.5＝") && l.includes("全部 on の見込み $") && l.includes("（main×比）"); })());
+t("比の読む字: 測った晩と数えない晩の訳", onRatioText(r30).includes("12/28 1.371・12/27 1.347・12/26 1.287・数えない晩 12/29（全部 on の外れの回で結果の行のある問題 0（10問より少ない））") && onRatioText(onCostRatioOf([])) === "比 1.3＝前の晩の比が無い（既定）");
+// 控えから晩ごとの2組（ratioNightsOf）: 全部 on の控えごとに main の控えと組・晩は組み方のファイルの名前・無ければ時刻の晩・半分ずつの組は数えない
+const PLAN = (d: string) => `C:/x/exam-cache/realmiss-candidates/${d}-plan.json`;
+const NOTE = (label: string, group: string, o: Partial<RatioNoteLite> = {}): RatioNoteLite => ({ label, group, half: null, main: null, plan: null, at: "2026-12-28T13:00:00.000Z", parts: [], ...o });
+const M = (label: string, spentUsd: number | null, done?: number | null) => ({ key: "m", label: `${label}-m`, spentUsd, ...(done === undefined ? {} : { done }) });
+const doneOf = (label: string) => (label === "rt-on-1228-m" ? 51 : label === "rt-main-1227-m" ? 51 : null);
+const nightOfAt = (ms: number) => new Date(ms + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10);
+const RN = ratioNightsOf([
+  NOTE("rt-main-1228", "main", { plan: PLAN("20261228"), parts: [M("rt-main-1228", 2.138, 51)] }),
+  NOTE("rt-on-1228", "on", { main: "rt-main-1228", plan: PLAN("20261228"), parts: [M("rt-on-1228", 2.932)] }), // done の無い前の版＝結果の行から数える
+  NOTE("rt-main-1227", "main", { at: "2026-12-27T13:00:00.000Z", parts: [M("rt-main-1227", 1.759)] }), // 組み方のファイルの名前が無い＝時刻の晩
+  NOTE("rt-on-1227", "on", { main: "rt-main-1227", at: "2026-12-27T13:30:00.000Z", parts: [M("rt-on-1227", 1.905, 41)] }),
+  NOTE("rt-on-1227h", "on", { main: "rt-main-1227", half: "a", at: "2026-12-27T15:00:00.000Z", parts: [M("rt-on-1227h", 9, 50)] }), // 半分ずつ＝数えない
+  NOTE("rt-on-1226", "on", { main: null, at: "2026-12-26T13:30:00.000Z", parts: [M("rt-on-1226", 1.893, 49)] }), // main の名が無い＝組にしない
+], doneOf, nightOfAt);
+t("控え→晩: 組み方の名前の晩・時刻の晩・done の無い控えは結果の行から・半分ずつと main の名の無い控えは数えない", RN.length === 2 && JSON.stringify(RN.find((x) => x.night === "2026-12-28")) === JSON.stringify({ night: "2026-12-28", main: { usd: 2.138, done: 51 }, on: { usd: 2.932, done: 51 } }) && JSON.stringify(RN.find((x) => x.night === "2026-12-27")) === JSON.stringify({ night: "2026-12-27", main: { usd: 1.759, done: 51 }, on: { usd: 1.905, done: 41 } }));
+t("控え→晩→比: 本物の形の2晩で比（12/28 1.371・12/27 1.347）", (() => { const r = onCostRatioOf(RN, "2026-12-30"); return r.used.map((u) => `${u.night}:${u.ratio}`).join() === "2026-12-28:1.371,2026-12-27:1.347" && r.value === Math.round(((1.371 + 1.347) / 2) * 1000) / 1000; })());
+t("控え→晩（悪い入力）: main の控えが無い・外れの回が無い・額が null は片側 null（比は数えない）・時刻も組み方も無い控えは晩にしない", (() => {
+  const r = ratioNightsOf([
+    NOTE("rt-on-1225", "on", { main: "rt-main-1225", plan: PLAN("20261225"), parts: [M("rt-on-1225", 1.649, 51)] }),
+    NOTE("rt-main-1224", "main", { plan: PLAN("20261224"), parts: [{ key: "a", label: "rt-main-1224-a", spentUsd: 1 }] }),
+    NOTE("rt-on-1224", "on", { main: "rt-main-1224", plan: PLAN("20261224"), parts: [M("rt-on-1224", null, 51)] }),
+    NOTE("rt-on-1223", "on", { main: "rt-main-1223", at: null, parts: [M("rt-on-1223", 1, 51)] }),
+    NOTE("rt-on-1222", "on", { main: "rt-main-1222", parts: null }),
+  ], () => null, nightOfAt);
+  const ratio = onCostRatioOf(r);
+  return r.length === 2 && r.find((x) => x.night === "2026-12-25")?.main === null && JSON.stringify(r.find((x) => x.night === "2026-12-24")) === JSON.stringify({ night: "2026-12-24", main: null, on: { usd: null, done: 51 } }) && ratio.from === "default" && ratio.skipped.length === 2;
+})());
+t("控え→晩: 同じ晩の2つの全部 on は新しい控えが先（onCostRatioOf は先の物を使う）", (() => {
+  const r = ratioNightsOf([
+    NOTE("rt-main-1224", "main", { plan: PLAN("20261224"), parts: [M("rt-main-1224", 1, 50)] }),
+    NOTE("rt-on-1224", "on", { main: "rt-main-1224", plan: PLAN("20261224"), at: "2026-12-24T13:00:00.000Z", parts: [M("rt-on-1224", 1.1, 50)] }),
+    NOTE("rt-on-1224r", "on", { main: "rt-main-1224", plan: PLAN("20261224"), at: "2026-12-24T16:00:00.000Z", parts: [M("rt-on-1224r", 1.5, 50)] }),
+  ], () => null, nightOfAt);
+  return r.length === 2 && r[0].on?.usd === 1.5 && onCostRatioOf(r).used.length === 1 && onCostRatioOf(r).used[0].ratio === 1.5;
+})());
+t("控え→晩: 晩は main の控えの組み方で決める（全部 on が晩をまたいで流れても main の晩）", (() => {
+  const r = ratioNightsOf([
+    NOTE("rt-main-1227", "main", { plan: PLAN("20261227"), parts: [M("rt-main-1227", 1, 50)] }),
+    NOTE("rt-on-1227", "on", { main: "rt-main-1227", plan: null, at: "2026-12-28T13:00:00.000Z", parts: [M("rt-on-1227", 1.2, 50)] }),
+  ], () => null, nightOfAt);
+  return r.length === 1 && r[0].night === "2026-12-27";
+})());
+// 係に積む2行の上限の字（queueCapArgsOf）
+t("積む上限: 比のある組み方は組ごとに2桁（2.98・4.02）・前の版は perGroupCapUsd・手の --cap-usd は2組同じ・上限が読めない前の版は上限÷組", (() => {
+  const a = queueCapArgsOf({ caps: { main: 2.982531, on: 4.017469 }, perGroupCapUsd: 2.982531 }, { capUsd: 7, groups: 2 });
+  const b = queueCapArgsOf({ perGroupCapUsd: 3.5 }, { capUsd: 7, groups: 2 });
+  const c = queueCapArgsOf({ caps: { main: 2.98, on: 4.02 }, perGroupCapUsd: 2.98 }, { capUsd: 7, groups: 2 }, "1.5");
+  const d = queueCapArgsOf({ perGroupCapUsd: Number.NaN }, { capUsd: 7, groups: 0 });
+  return a.main === "2.98" && a.on === "4.02" && b.main === "3.5" && b.on === "3.5" && c.main === "1.5" && c.on === "1.5" && d.main === "7" && d.on === "7";
+})());
 
 console.log(`realmiss-plan ok ${n}`);
