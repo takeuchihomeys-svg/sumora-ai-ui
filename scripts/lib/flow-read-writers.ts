@@ -71,6 +71,9 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "switch_mark_place_red", writer: "scripts/audit-switch-mark-places.ts", chain: "night", note: "switch_mark_place_red（#1677 ③・nightZeroCostSteps・流れの点検の switch_mark_place の行が読む）" },
   // 2026-12-30 作業員W1（#1889・統括役 12/30 の OK・一番下に足す・並べ替えない）: RAG の効きの数（quality-chain-health の読み口 readChainInputs が rag:% を読む＝NIGHT_JOBS の名簿）
   { head: "rag", writer: "scripts/audit-rag-quality.ts", chain: "night", note: "rag:*（#1889・nightZeroCostSteps の ragQualityNightSteps・止める RAG_QUALITY_NIGHT=off）" },
+  // 2026-12-31 統括役（#2045・一番下に足す・並べ替えない）: 返信の外れの最初に切れたつなぎ（quality-chain-health の読み口 readChainInputs が root_chain:all を読む＝NIGHT_JOBS の名簿・
+  //   朝の1枚の切れ目の物差し ③ 統括→ブレイン は root_chain:focus:28d を読む）。12/25 に手で1回書いて止まっていた
+  { head: "root_chain", writer: "scripts/reply-miss-chain.ts", chain: "night", note: "root_chain:*（#1722 ②・#2045・nightZeroCostSteps の replyMissChainNightSteps・止める REPLY_MISS_CHAIN_NIGHT=off）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */

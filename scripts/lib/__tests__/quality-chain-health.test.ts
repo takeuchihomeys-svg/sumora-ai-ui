@@ -46,7 +46,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張り（晩の鎖）を足して14本（W1 5）・書く最初の晩のある物に 12/30 の1本
   // 2026-12-29 作業員W1（#1964 ②）: 駅の想定の表（晩の鎖）を足して15本（W1 6）・書く最初の晩のある物に 12/28 の1本
   // 2026-12-30 作業員W1（#1889）: RAG の効きの数（晩の鎖）を足して16本（W1 7）・書く最初の晩のある物に 12/30 の1本
-  ok("①: 名簿は16本（F 1・D 5・W1 7・統括役 1・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数", NIGHT_JOBS.length === 16 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 1 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30");
+  // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎ（晩の鎖）を足して17本（統括役 2）・書く最初の晩のある物に 12/31 の1本
+  ok("①: 名簿は17本（F 1・D 5・W1 7・統括役 2・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数と 12/31 の返信の外れの最初に切れたつなぎ", NIGHT_JOBS.length === 17 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30,2026-12-31");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -310,8 +311,9 @@ void (async () => {
       "印の置き場の見張り": { metric: "switch_mark_place_red" },
       "駅の想定の表": { metric: "route:station_expect" }, // 2026-12-29 W1（#1964 ②）
       "RAG の効きの数": { metric: "rag:knowledge:top", scope: "takeuchi" }, // 2026-12-30 W1（#1889）
+      "返信の外れの最初に切れたつなぎ": { metric: "root_chain:all", scope: "takeuchi" }, // 2026-12-31 統括役（#2045）
     };
-    const night9 = "2026-12-30", now9 = jst("2026-12-31T08:30:00"); // 昨夜＝12/30（名簿の全部の行の書く最初の晩より後）
+    const night9 = "2026-12-31", now9 = jst("2027-01-01T08:30:00"); // 昨夜＝12/31（名簿の全部の行の書く最初の晩より後・2026-12-31 統括役 #2045: 12/31 の晩から数える行を足したので1晩後ろへ）
     const next9 = new Date(Date.parse(`${night9}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const sampleRow = (name: string) => { const s = NIGHT_JOB_SAMPLES[name]; return s ? { day: s.nextDay ? next9 : night9, metric: s.metric, scope: s.scope ?? "all" } : null; };
     const noSample = NIGHT_JOBS.filter((j) => !NIGHT_JOB_SAMPLES[j.name]).map((j) => j.name);

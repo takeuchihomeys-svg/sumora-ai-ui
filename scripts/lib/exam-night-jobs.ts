@@ -135,6 +135,47 @@ export const RAG_QUALITY_NIGHT_STEP: { name: string; args: string[]; timeoutMin:
 export function ragQualityNightSteps(env: Record<string, string | undefined> = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
   return (env.RAG_QUALITY_NIGHT ?? "").trim().toLowerCase() === "off" ? [] : [RAG_QUALITY_NIGHT_STEP];
 }
+/** 2026-12-31 統括役（台帳 #2045＝流れの点検の赤「root_chain 12-25 は1〜2日だけ書かれて止まり書き手がどこからも流れない」・#1722 ②・12/29 13:05 の統括役の決め
+ *  「晩の鎖に入れてよい（記録だけ）」・竹内さん 12/23「ボトルネックは見つけ次第埋める」KB 9e0ef8e5）: 返信の外れの「最初に切れたつなぎ」の晩の段。
+ *  作業員W1 の scripts/reply-miss-chain.ts --write（quality_daily root_chain:*・scope takeuchi・20行）は 12/25 に手で1回書いただけで、朝の1枚の切れ目の物差し
+ *  ③ 統括→ブレイン（root_chain:focus:28d）が 12/25 の数を読み続けていた（12/31 の本番の DB: root_chain の行は 12-25 の20行だけ）。回す配線が無かった訳＝材料が2つ要る:
+ *    --rc＝差の層の写し（scripts/root-cause-diff.ts を --to と --cache で 30日ずつ今の物差しで読み直した置き場・本番の写し exam-cache/root-cause は触らない）
+ *    --miss＝AIX の外れの軸（scripts/aix-miss-layers.ts --json・書かない）
+ *  置き場は晩ごとの <exam-cache>/reply-miss-chain/<晩の日>（照らしの json の2つ上・晩の日は json の名から＝nightSubdivideDirOf と同じ決め方）。晩ごとに分ける訳:
+ *  窓の終わりは晩ごとに動き、写しの名（recent-<窓の終わりの日>.json）も変わる＝1つの置き場に重ねると、reply-miss-chain が名の新しい順に番を取る時に前の晩の古い物差しの写しが混ざる。
+ *  順: 窓の読み直し（置き場の mkdir もここ）→ 軸の書き出し（置き場が出来てから・writeFileSync は親の置き場を作らない）→ 数えて書く。
+ *  窓は今から30日ずつ、窓の終わりが 2026-07-01（JST・竹内さんの外れの判定の最初 7/05 より前）より後の間・多くて24窓（12/31 の晩は7窓）。
+ *  1窓 約10秒（12/28〜12/30 の晩の直近30日の段が 6〜10秒）・軸 約14秒・数え 1分以内＝全部で数分。全部 LLM 0（root-cause-diff は --llm-budget=0）・DB は読むだけ＋
+ *  quality_daily の upsert だけ（台本の中の門で昼は書かない・点検に問題があれば「書かない:」と出す＝流れの点検の族の止まりが赤のまま見える）。
+ *  既にある段（差の根本の層の直近と遡り・質の仕組みの6本）とは別の段＝それらの数え・並び・止め方の試験は名の頭 REPLY_MISS_CHAIN_STEP_HEAD で外して数える。
+ *  止まりに気づく所: 朝の quality-chain-health の NIGHT_JOBS（昨夜書いたか）・流れの点検の族の止まり（#2045）。止める: REPLY_MISS_CHAIN_NIGHT=off */
+export const REPLY_MISS_CHAIN_STEP_HEAD = "返信の外れの最初に切れたつなぎ";
+export const REPLY_MISS_CHAIN_FLOOR_DAY = "2026-07-01";
+export const REPLY_MISS_CHAIN_WINDOW_DAYS = 30;
+export const REPLY_MISS_CHAIN_MAX_WINDOWS = 24;
+export function nightReplyMissChainDirOf(jsonPath: string, nowMs: number): string {
+  const m = /route-progress-60d-(\d{4}-\d{2}-\d{2})\.json$/.exec(jsonPath.replace(/\\/g, "/"));
+  return join(dirname(dirname(jsonPath)), "reply-miss-chain", m ? m[1] : nightKeyOf(nowMs));
+}
+/** 窓の終わり（ISO）: 今から30日ずつ前へ、窓の終わりが床の日（JST 0時）より後の間・多くて REPLY_MISS_CHAIN_MAX_WINDOWS。今が床より前なら空 */
+export function replyMissChainWindowEnds(nowMs: number, floorDay = REPLY_MISS_CHAIN_FLOOR_DAY): string[] {
+  const floorMs = Date.parse(`${floorDay}T00:00:00+09:00`), stepMs = REPLY_MISS_CHAIN_WINDOW_DAYS * 86_400_000, out: string[] = [];
+  if (!Number.isFinite(floorMs) || !Number.isFinite(nowMs)) return out;
+  for (let to = nowMs; to > floorMs && out.length < REPLY_MISS_CHAIN_MAX_WINDOWS; to -= stepMs) out.push(new Date(to).toISOString());
+  return out;
+}
+export function replyMissChainNightSteps(jsonPath: string, nowMs: number, env: Record<string, string | undefined> = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  if ((env.REPLY_MISS_CHAIN_NIGHT ?? "").trim().toLowerCase() === "off") return [];
+  const ends = replyMissChainWindowEnds(nowMs);
+  if (!ends.length) return [];
+  const d = nightReplyMissChainDirOf(jsonPath, nowMs), rc = join(d, "rc"), miss = join(d, "aix-miss.jsonl"), H = REPLY_MISS_CHAIN_STEP_HEAD;
+  return [
+    ...ends.map((to, k) => ({ name: `${H} ①差の層の読み直し ${k + 1}/${ends.length}（〜${to.slice(0, 10)} の${REPLY_MISS_CHAIN_WINDOW_DAYS}日・今の物差し・読むだけ・#2045）`,
+      args: ["scripts/root-cause-diff.ts", `--to=${to}`, `--days=${REPLY_MISS_CHAIN_WINDOW_DAYS}`, `--cache=${rc}`, "--llm-budget=0", "--examples=0"], timeoutMin: 10 })),
+    { name: `${H} ②AIX の外れの軸（reply-miss-chain/<晩>/aix-miss.jsonl・書かない・#2045）`, args: ["scripts/aix-miss-layers.ts", `--json=${miss}`], timeoutMin: 10 },
+    { name: `${H} ③数えて書く（quality_daily root_chain:*・朝の切れ目の物差し ③ 統括→ブレイン・#1722 ②・#2045）`, args: ["scripts/reply-miss-chain.ts", `--rc=${rc}`, `--miss=${miss}`, "--write"], timeoutMin: 10 },
+  ];
+}
 /** 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回しの上限（分）。段の時間の上限はこれ＋8分（回しきれない分は次の晩・state は20本ごとと終わりに書く） */
 export const ALL_TESTS_NIGHT_BUDGET_MIN = 40;
 export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
@@ -431,6 +472,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   本番までの道の地図（#1641）と複利の線の6つ（#1666）。台本の頭「晩の鎖に入れるのは了承の後」＝統括役が入れる。記録だけ・LLM 0・費用 0・小さい表だけ読む。
     //   --ledger（台帳の行を足す）は入れない（自動で見つけた穴が既に 618＝整理の赤・足すのは別の決め）
     { name: "本番までの道の地図と複利の線の6つ（quality_daily compound:*・road:*・#1641・#1666）", args: ["scripts/compound-road-daily.ts", "--write"], timeoutMin: 5 },
+    // 2026-12-31 統括役（#2045・同じ形の2本目＝12/25 に手で1回書いて止まった族 root_chain）: 返信の外れの「最初に切れたつなぎ」の3段（材料2つを同じ晩に作って渡す・
+    //   差の根本の層の直近と遡り・質の仕組みの6本より後＝同じ晩の層と AIX の外れの後に数える・置き場は晩ごと・全部 LLM 0）。中身は replyMissChainNightSteps の注
+    ...replyMissChainNightSteps(jsonPath, o.nowMs ?? Date.now(), env),
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

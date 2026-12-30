@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps, REPLY_MISS_CHAIN_STEP_HEAD, REPLY_MISS_CHAIN_FLOOR_DAY, REPLY_MISS_CHAIN_MAX_WINDOWS, nightReplyMissChainDirOf, replyMissChainWindowEnds, replyMissChainNightSteps } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
@@ -54,9 +54,12 @@ const W1_SIDE_STEPS = [/* 2026-12-30 作業員W1（#1889・RAG の効きの数�
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
 //   同じ日 統括役（#1880）: 改善の輪のつなぎ目の表（地図の表のすぐ後・位置と LLM 0 は下の自分の試験で見る）
 //   2026-12-28 統括役（#2005 (4)）: 細分化の点検3つ（照らしの json の後・穴の集め口と問いの口の前・位置と LLM 0 は下の自分の試験で見る）
-const BOSS_SIDE_STEPS = ["scripts/reach-gap-ledger.ts", "scripts/audit-loop-joints.ts", "scripts/audit-closing-when.ts", "scripts/audit-branch-wide.ts", "scripts/audit-aix-pair-boundary.ts", "scripts/compound-road-daily.ts"]; // 2026-12-29 統括役: 道の地図と複利の線（位置と LLM 0 は下の自分の試験で見る）
+const BOSS_SIDE_STEPS = ["scripts/reach-gap-ledger.ts", "scripts/audit-loop-joints.ts", "scripts/audit-closing-when.ts", "scripts/audit-branch-wide.ts", "scripts/audit-aix-pair-boundary.ts", "scripts/compound-road-daily.ts", "scripts/reply-miss-chain.ts"]; // 2026-12-29 統括役: 道の地図と複利の線（位置と LLM 0 は下の自分の試験で見る）・2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの数え（同じく下の自分の試験で見る）
+// 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの3段（差の層の読み直し・AIX の外れの軸・数え）は、既にある段（差の根本の層の直近と遡り・質の仕組みの6本）と
+//   同じ台本を別の旗で読むだけ＝それらの数え・並び・止め方の試験からは名の頭で外す（外さないと root-cause-diff が9本・aix-miss-layers が2本に見える）。位置と LLM 0 は下の自分の試験で見る
+const RMC = (s: { name: string }) => s.name.startsWith(REPLY_MISS_CHAIN_STEP_HEAD);
 const QC_SIDE_STEPS = ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts", "scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"];
-const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff"));
+const _RC = nightZeroCostSteps("x.json").map((s, i) => [s, i] as const).filter(([s]) => s.args[0].includes("root-cause-diff") && !RMC(s));
 t("差の根本の層: 直近の次に遡り・どちらも LLM 0 で書く", _RC.length === 2 && _RC[1][1] === _RC[0][1] + 1 && !_RC[0][0].args.includes("--backfill") && _RC[1][0].args.includes("--backfill") && _RC.every(([s]) => s.args.includes("--write") && s.args.includes("--llm-budget=0")));
 // 2026-12-15 作業員W1（#747）: shadow の当たりのスタッフ全体（--writer=all・他の仕事の json を読まない・上の竹内さん本人の行のすぐ後）は並びの確かめの外
 const W1_SIDE = (s: { args: string[] }) => s.args.includes("--writer=all");
@@ -112,7 +115,8 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1599: 係は朝の回を self-improve の前に流し、晩の出力を別の名で残す", iMorning > 0 && iSelf > iMorning && src.includes('"audit-night-results-morning"') && src.includes("night-results-morning-last.json"));
 }
 { // 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「LLM なしを確かめて、晩の費用0の仕事に入れる（上限の秒・止める env・遡りの cursor の続き）」）
-  const xs = nightZeroCostSteps("x.json", { env: {} }); const i = (f: string) => xs.findIndex((x) => x.args[0] === f); const n = (f: string) => xs.filter((x) => x.args[0] === f).length;
+  // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの3段（同じ台本を別の旗で読むだけ・上の RMC の注）はこの組の数え・並び・止め方から外す
+  const xs = nightZeroCostSteps("x.json", { env: {} }).filter((x) => !RMC(x)); const i = (f: string) => xs.findIndex((x) => x.args[0] === f); const n = (f: string) => xs.filter((x) => x.args[0] === f).length;
   const at = i("scripts/audit-rule-vs-brain.ts");
   t("#1719: 6本は毎晩1本ずつ・古い決め打ちとブレインのすぐ後に決まった順", at > 0 && QC_SIDE_STEPS.every((f) => n(f) === 1) && QC_SIDE_STEPS.every((f, k) => i(f) === at + 1 + k), QC_SIDE_STEPS.map(i));
   t("#1719: 6本は差の根本の層（直近と遡り）より後＝同じ晩の層を書いた後に数える", QC_SIDE_STEPS.every((f) => i(f) > xs.map((x) => x.args[0]).lastIndexOf("scripts/root-cause-diff.ts")));
@@ -124,7 +128,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const rest = ["scripts/audit-final-check-health.ts", "scripts/audit-aix-text-weak.ts", "scripts/audit-opener-adders.ts", "scripts/aix-miss-layers.ts"].map((f) => xs[i(f)]);
   t("#1719: 残りの4本は --write・台帳の口は無い", rest.every((s) => s.args.includes("--write") && !s.args.some((a) => a.startsWith("--ledger"))));
   t("#1719: 時間の上限は1本 30分以下・6本で 90分以下（晩の鎖を遅らせすぎない）", QC_SIDE_STEPS.every((f) => xs[i(f)].timeoutMin > 0 && xs[i(f)].timeoutMin <= 30) && QC_SIDE_STEPS.reduce((a, f) => a + xs[i(f)].timeoutMin, 0) <= 90);
-  const off = nightZeroCostSteps("x.json", { env: { QUALITY_CHAIN_NIGHT: "off" } });
+  const off = nightZeroCostSteps("x.json", { env: { QUALITY_CHAIN_NIGHT: "off" } }).filter((x) => !RMC(x));
   const keep = xs.filter((x) => !QC_SIDE_STEPS.includes(x.args[0]));
   t("#1719: QUALITY_CHAIN_NIGHT=off で6本だけ止まる（ほかの並びは同じ）", off.length === xs.length - QC_SIDE_STEPS.length && !off.some((x) => QC_SIDE_STEPS.includes(x.args[0])) && keep.every((x, k) => off[k].args.join(" ") === x.args.join(" ")));
   t("#1719: 止める env は大文字・空白でも効く／off 以外は止めない", qualityChainNightSteps({ QUALITY_CHAIN_NIGHT: " OFF " }).length === 0 && qualityChainNightSteps({ QUALITY_CHAIN_NIGHT: "on" }).length === QC_SIDE_STEPS.length && qualityChainNightSteps({}).length === QC_SIDE_STEPS.length);
@@ -285,7 +289,8 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const r = llmReachOf(R, read, has);
   t("#1879: 連携の切れを台帳へは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(R) && r.files > 1 && r.hits.length === 0, r.hits);
   // 2026-12-28 統括役（#2005 (4)）: 細分化の点検3つを足して5本（数を決めて持つ＝名簿に足しただけで何でも外れる形にしない）
-  t("#1879・#1880・#2005・12/29 道の地図: 外の名簿は6本ちょうど・どれも晩の仕事に1本ずつある（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 6 && BOSS_SIDE_STEPS.every((n) => xs.filter((x) => x.args[0] === n).length === 1));
+  // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの数えを足して7本
+  t("#1879・#1880・#2005・12/29 道の地図・12/31 返信の外れの数え: 外の名簿は7本ちょうど・どれも晩の仕事に1本ずつある（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 7 && BOSS_SIDE_STEPS.every((n) => xs.filter((x) => x.args[0] === n).length === 1));
 }
 { // 2026-12-27 統括役（台帳 #1880・柱8）: 改善の輪のつなぎ目の表＝毎晩1本・地図の表（同じ晩の台帳の数）のすぐ後・--write だけ・上限 5分以下・LLM 0
   const xs = nightZeroCostSteps("x.json", { env: {} }); const L = "scripts/audit-loop-joints.ts"; const at = xs.findIndex((x) => x.args[0] === L);
@@ -327,7 +332,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
 { // 2026-12-29 作業員W1（台帳 #1833・統括役 12/29 10時台「phrase-source-count は晩の鎖に入れてください（LLM 0・費用0なら決めは「入れる」）」）: 句の出所の数え＝毎晩1本・
   //   質の仕組みの数え（qualityChainNightSteps の6本）のすぐ後・--write だけ（7/11〜の竹内さんの番・scope takeuchi）・上限 10分以下・LLM 0
   const xs = nightZeroCostSteps("x.json", { env: {} }); const E = "scripts/phrase-source-count.ts"; const at = xs.findIndex((x) => x.args[0] === E);
-  const qcLast = xs.map((x) => x.args[0]).lastIndexOf(QC_SIDE_STEPS[QC_SIDE_STEPS.length - 1]);
+  const qcLast = xs.map((x) => (RMC(x) ? "" : x.args[0])).lastIndexOf(QC_SIDE_STEPS[QC_SIDE_STEPS.length - 1]); // 2026-12-31 統括役（#2045）: 返信の外れの数えの軸の段（同じ台本を --json だけで読む）は外す
   t("#1833: 句の出所の数えは毎晩1本・質の仕組みの数えの6本のすぐ後・--write だけ・上限 10分以下", at > 0 && xs.filter((x) => x.args[0] === E).length === 1 && qcLast > 0 && at === qcLast + 1 && xs[at].args.slice(1).join(" ") === "--write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 10);
   t("#1833: QUALITY_CHAIN_NIGHT=off（質の仕組みの6本を止めた晩）でも句の出所の数えは流れる・全部の試験の晩の回しはまだ一番後", nightZeroCostSteps("x.json", { env: { QUALITY_CHAIN_NIGHT: "off" } }).some((x) => x.args[0] === E) && xs[xs.length - 1].args[0] === "scripts/all-tests-night.ts");
   const ROOT = join(__dirname, "..", "..", "..");
@@ -350,6 +355,55 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const has = (p: string) => existsSync(join(ROOT, p));
   const r = llmReachOf(E, read, has, { ...LLM_REACH_SAFE, "scripts/lib/llm-cassette.ts": ["examCacheRoot", "DEFAULT_CASSETTE_DIR", "readEntry"] });
   t("道の地図と複利の線: import をたどって LLM の呼び出しの印 0（晩の費用0）", has(E) && r.files > 1 && r.hits.length === 0, r.hits);
+}
+{ // 2026-12-31 統括役（台帳 #2045・流れの点検の赤「root_chain 12-25 は1〜2日だけ書かれて止まり書き手がどこからも流れない」・#1722 ②・12/29 13:05 の決め「入れてよい（記録だけ）」）:
+  //   返信の外れの最初に切れたつなぎ（scripts/reply-miss-chain.ts --write）を毎晩。材料2つ（差の層の写しを30日ずつ今の物差しで読み直した置き場・AIX の外れの軸の json）を
+  //   同じ晩に作って渡す。並び＝道の地図と複利の線のすぐ後に ①窓の読み直し（古い窓ほど後）→ ②軸 → ③数え。置き場は晩ごと。全部 LLM 0
+  const C0 = "C:/c/exam-cache", J = `${C0}/conductor-marks/route-progress-60d-2026-12-31.json`, now = jst("2026-12-31T22:05:00");
+  const xs = nightZeroCostSteps(J, { nowMs: now, env: {} }), own = xs.filter(RMC), at = xs.findIndex(RMC);
+  const d = nightReplyMissChainDirOf(J, now), rc = join(d, "rc"), miss = join(d, "aix-miss.jsonl");
+  const ends = replyMissChainWindowEnds(now), floorMs = Date.parse(`${REPLY_MISS_CHAIN_FLOOR_DAY}T00:00:00+09:00`), DAY = 86_400_000;
+  t("#2045: 置き場は照らしの json の2つ上の reply-miss-chain/<晩の日>（晩の日は json の名から・無ければ今の晩の鍵）",
+    d === join(C0, "reply-miss-chain", "2026-12-31") && nightReplyMissChainDirOf(`${C0}/conductor-marks/x.json`, jst("2027-01-01T01:30:00")) === join(C0, "reply-miss-chain", "2026-12-31")
+      && nightReplyMissChainDirOf(J, jst("2027-01-02T23:00:00")) === join(C0, "reply-miss-chain", "2026-12-31"), d); // json の名の晩が今より前でも json の晩（同じ晩の照らしと揃える）
+  t("#2045: 12/31 22:05 の晩は7窓・30日ずつ前へ・一番古い窓が床の日（2026-07-01 JST）まで届く・窓の終わりの日の名は全部違う",
+    ends.length === 7 && ends[0] === new Date(now).toISOString() && ends.every((e, k) => k === 0 || Date.parse(ends[k - 1]) - Date.parse(e) === 30 * DAY)
+      && Date.parse(ends[6]) > floorMs && Date.parse(ends[6]) - 30 * DAY <= floorMs && new Set(ends.map((e) => e.slice(0, 10))).size === ends.length, ends);
+  t("#2045: 段は 窓7本＋軸1本＋数え1本＝9本・名は全部違う・道の地図と複利の線のすぐ後に続けて並ぶ",
+    own.length === 9 && new Set(own.map((s) => s.name)).size === 9 && at > 0 && xs[at - 1].args[0] === "scripts/compound-road-daily.ts" && own.every((s, k) => xs[at + k] === s), own.map((s) => s.name));
+  const win = own.slice(0, 7), ax = own[7], ch = own[8];
+  t("#2045: ①窓は差の層の台本を --to と --cache だけで読む（--write・--backfill なし＝本番の数と写しを触らない・LLM の上限 0・例 0）・新しい窓から古い窓へ",
+    win.every((s, k) => s.args.join(" ") === ["scripts/root-cause-diff.ts", `--to=${ends[k]}`, "--days=30", `--cache=${rc}`, "--llm-budget=0", "--examples=0"].join(" "))
+      && !win.some((s) => s.args.includes("--write") || s.args.includes("--backfill")) && !rc.replace(/\\/g, "/").endsWith("exam-cache/root-cause"), win.map((s) => s.args));
+  t("#2045: ②軸は書かない（--write なし＝aix_flip は質の仕組みの段だけが書く）・置き場の json へ", ax.args.join(" ") === `scripts/aix-miss-layers.ts --json=${miss}`, ax.args);
+  t("#2045: ③数えは窓の置き場と軸の json をそのまま受け取って書く（--write・物差しと日数の旗は付けない＝今の物差し・全部の記録の時だけ台本が書く）",
+    ch.args.join(" ") === `scripts/reply-miss-chain.ts --rc=${rc} --miss=${miss} --write`, ch.args);
+  t("#2045: 時間の上限は1本 10分以下（窓は 6〜10秒・軸 14秒・数え 1分以内の実測）・全部の試験の晩の回しはまだ一番後",
+    own.every((s) => s.timeoutMin > 0 && s.timeoutMin <= 10) && xs[xs.length - 1].args[0] === "scripts/all-tests-night.ts");
+  const off = nightZeroCostSteps(J, { nowMs: now, env: { REPLY_MISS_CHAIN_NIGHT: " Off " } });
+  t("#2045: REPLY_MISS_CHAIN_NIGHT=off（大文字・空白も）で9本だけ止まる（ほかの並びと旗は同じ）",
+    !off.some(RMC) && off.length === xs.length - 9 && xs.filter((x) => !RMC(x)).every((x, k) => off[k].name === x.name && off[k].args.join(" ") === x.args.join(" ")));
+  t("#2045: 質の仕組みの止め（QUALITY_CHAIN_NIGHT=off）では止まらない（別の段）", nightZeroCostSteps(J, { nowMs: now, env: { QUALITY_CHAIN_NIGHT: "off" } }).filter(RMC).length === 9);
+  t("#2045: 悪い入力: 今が床の日より前・今が数でない・床の日が読めない時は段を作らない（空の置き場や1日も無い窓を作らない）",
+    replyMissChainNightSteps(J, jst("2026-06-30T23:00:00")).length === 0 && replyMissChainNightSteps(J, NaN).length === 0 && replyMissChainWindowEnds(now, "2026-13-40").length === 0);
+  t("#2045: 窓は多くて24（2年先でも晩の鎖を延ばしすぎない）・床の日のちょうど後の今は1窓",
+    replyMissChainWindowEnds(jst("2029-01-01T22:05:00")).length === REPLY_MISS_CHAIN_MAX_WINDOWS && REPLY_MISS_CHAIN_MAX_WINDOWS === 24 && replyMissChainWindowEnds(jst("2026-07-01T00:00:01")).length === 1 && replyMissChainWindowEnds(jst("2026-07-01T00:00:00")).length === 0);
+  // 鎖: 書いた行の source の道が晩の一覧の台本の名と同じ（流れの点検の族の止まりが書き手を「晩」と読む）・写しの名が読み手の取る名と同じ・読み直しの門と書き手の門
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const chainSrc = read("scripts/reply-miss-chain.ts") ?? "", rcdSrc = read("scripts/root-cause-diff.ts") ?? "", axSrc = read("scripts/aix-miss-layers.ts") ?? "";
+  t("#2045 鎖: 数えの台本が書く source は晩の一覧の道（scripts/reply-miss-chain.ts）で始まる＝流れの点検の書き手の流れ先が「晩」になる",
+    /source: "scripts\/reply-miss-chain\.ts/.test(chainSrc) && nightZeroCostSteps("x.json").map((s) => s.args[0]).includes("scripts/reply-miss-chain.ts"));
+  t("#2045 鎖: 窓の写しの名（recent-<窓の終わりの日>.json）を数えの台本の読みが取る（名の形が合う）",
+    rcdSrc.includes('`${BACKFILL ? "past" : "recent"}-${TO_ARG ? to.slice(0, 10) : day}.json`') && chainSrc.includes("/^(recent|past)-\\d{4}-\\d{2}-\\d{2}\\.json$/"));
+  t("#2045 鎖: 差の層の台本は --to を読むだけに限る（--write・--backfill・本番の写しの置き場と一緒なら止める）・LLM は上限が 0 より大きい時だけ",
+    /if \(TO_ARG && \(WRITE \|\| BACKFILL \|\| CACHE === CACHE_DEFAULT/.test(rcdSrc) && /const harness = LLM_BUDGET > 0 \?/.test(rcdSrc));
+  t("#2045 鎖: 軸の台本は --write の無い時は quality_daily に書かない（書くのは --write の中だけ）", /const WRITE = process\.argv\.includes\("--write"\)/.test(axSrc) && /if \(JSON_OUT\) \{/.test(axSrc));
+  for (const E of ["scripts/reply-miss-chain.ts", "scripts/aix-miss-layers.ts"]) {
+    const r = llmReachOf(E, read, has, LLM_REACH_SAFE);
+    t(`#2045: ${E} は import をたどって LLM の呼び出しの印 0（晩の費用0）`, has(E) && r.files > 1 && r.hits.length === 0, r.hits);
+  }
 }
 { // 2026-12-28 統括役（台帳 #2005 (4)・竹内さん 12/28「足りていない部分は徹底的に確認」）: 細分化の点検3つを毎晩。12/01 に作業員A が手で流した後は誰も流さず、
   //   問いの口と穴の集め口が <exam-cache>/night-a-1201 の数を27晩読み続けていた
