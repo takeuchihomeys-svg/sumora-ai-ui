@@ -6,13 +6,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  LINKAGE_MAP, SUBSTATE_CHAIN_PARTS, SUBSTATE_CHAIN_DENOM, SUBSTATE_HAS_DENOM, NEAR_RAN_DENOM, SUB_NET_KINDS,
+  LINKAGE_MAP, SUBSTATE_CHAIN_PARTS, SUBSTATE_CHAIN_DENOM, SUBSTATE_HAS_DENOM, NEAR_SUB_DENOM, SUB_NET_KINDS,
   metaFills, rowStatus, switchStateOf, substateNetReadLine, mapSwitchNames, type LinkageRow, type SubNetKind,
 } from "../linkage-map";
 import { CHAIN_PATTERNS, chainInsightLine, featuresOf } from "../chain-patterns";
 import { CHAIN_PATTERNS_REPLY } from "../chain-patterns-reply";
 import { LINKAGE_SWITCH_DEFAULTS } from "../linkage-switch-defaults";
 import { COUNT_CHANGE_MARKS, countChangeMorningLine } from "../../../scripts/lib/count-change-marks";
+import { NEAR_MAP_SUB_MARK } from "../near-map-key";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -113,21 +114,27 @@ t("事実・近い番の分母と meta の数え（持つ→届く）", () => {
   assert.equal(SUBSTATE_HAS_DENOM.test!({ apply_route: { node: "pickup", substate: "sent_waiting" } }), true);
   assert.equal(SUBSTATE_HAS_DENOM.test!({ apply_route: { node: "pickup", substate: "" } }), false);
   assert.equal(SUBSTATE_HAS_DENOM.test!({ apply_route: { node: "pickup" } }), false);
-  assert.equal(NEAR_RAN_DENOM.test!({ near_opinion: "返信|0.71|3" }), true);
-  assert.equal(NEAR_RAN_DENOM.test!({ near_opinion: "timeout" }), false, "時間切れは印が付けられない");
-  assert.equal(NEAR_RAN_DENOM.test!({ near_opinion: " " }), false);
-  assert.equal(NEAR_RAN_DENOM.test!({}), false);
+  // 近い番の分母＝持つの印（#1890 の次の手・統括役の決め 12/30 9時台「NEAR_MAP_KEY の分母を「状態を持つ番」に締める」）
+  assert.equal(NEAR_SUB_DENOM.test!({ material_marks: { [NEAR_MAP_SUB_MARK]: 1 } }), true, "印の名は near-map-key が書く名と同じ");
+  assert.equal(NEAR_SUB_DENOM.test!({ material_marks: { near_map_key: 1 } }), false, "届きの印だけ（細かい状態の無い番の並べ替え）は分母の外");
+  assert.equal(NEAR_SUB_DENOM.test!({ near_opinion: "返信|0.71|3" }), false, "近い番の意見が出ただけ（前の分母）では入れない");
+  for (const bad of [0, -1, "1", null, Number.NaN]) assert.equal(NEAR_SUB_DENOM.test!({ material_marks: { near_map_sub: bad } }), false, String(bad));
+  assert.equal(NEAR_SUB_DENOM.test!({ material_marks: null }), false);
+  assert.equal(NEAR_SUB_DENOM.test!({ material_marks: "near_map_sub" }), false);
+  assert.equal(NEAR_SUB_DENOM.test!({}), false);
+  assert.equal(byId("read.substate_near").denomWhere, NEAR_SUB_DENOM, "近い番の行の分母は持つの印");
   const metas = [
-    { apply_route: { node: "hearing", branch: null, substate: "cost_over_budget" }, material_marks: { chain_insight: 88 }, near_opinion: "返信|0.7|2", },
+    { apply_route: { node: "hearing", branch: null, substate: "cost_over_budget" }, material_marks: { chain_insight: 88, near_map_sub: 1 }, near_opinion: "返信|0.7|2", },
     { apply_route: { node: "hearing", branch: null, substate: "apply_screening_worry" }, material_marks: {}, near_opinion: "timeout" },
-    { apply_route: { node: "pickup", branch: null, substate: "sent_waiting" }, material_marks: { substate_fact: 30, near_map_key: 1 }, near_opinion: "AIX|0.6|4" },
+    { apply_route: { node: "pickup", branch: null, substate: "sent_waiting" }, material_marks: { substate_fact: 30, near_map_sub: 1, near_map_key: 1 }, near_opinion: "AIX|0.6|4" },
     { apply_route: { node: "pickup", branch: null, substate: null }, material_marks: {} },
+    { material_marks: { near_map_key: 1 }, near_opinion: "返信|0.8|5" }, // 細かい状態の無い番の並べ替え（届きの印だけ）＝近い番の分母の外
   ];
   const rows = NET_IDS.map(byId);
   const f = metaFills(metas, rows);
   assert.deepEqual(f["read.substate_chain"], { rate: 0.5, n: 2 }, "分母は状態で決まる組の2番・届いたのは1番");
   assert.deepEqual(f["read.substate_fact"], { rate: 1 / 3, n: 3 });
-  assert.deepEqual(f["read.substate_near"], { rate: 0.5, n: 2 }, "時間切れの番は分母の外");
+  assert.deepEqual(f["read.substate_near"], { rate: 0.5, n: 2 }, "分母は持つの印の番だけ（時間切れ・細かい状態の無い番は外）・届いたのは1番");
 });
 
 t("行の状態: 連鎖は段の表で all なら親が off にならない・事実と近い番は off の間は on 待ち", () => {
