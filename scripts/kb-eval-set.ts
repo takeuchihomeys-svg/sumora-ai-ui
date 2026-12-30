@@ -1174,4 +1174,26 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "AIX の一致が低いのはブレインの判断の部品が少ないからか DB が弱いからか", gold: ["05036e16"], from: "decision-1230" },
   { q: "ボタンは合っているのにピッカーが外れるのをどう直すか", gold: ["05036e16"], from: "decision-1230" },
   { q: "AIX の知識がいくつもの表に分かれているのを1つにまとめる", gold: ["05036e16", "f79e159e"], ho: true, from: "decision-1230" },
+  // 2026-12-30 19時台 統括役: 竹内さん「オススメでおすすめで全部進めていって」→ 確認事項 6本の答え（owner-questions --answer が作った P1 の行）
+  // c3cdbbce → f1e69ac7（台帳 #2003 L2・訳つきで判断する道は最大5本）
+  { q: "地図の道のうちブレインが訳つきで当てはまるかを判断するのは何本までか", gold: ["f1e69ac7"], from: "decision-1230" },
+  { q: "木の上位4本と竹内さんの似た番の後の道のほかの細分化した道はどう扱うか", gold: ["f1e69ac7"], from: "decision-1230" },
+  { q: "当てはまりそうな道を全部ブレインに読ませると長くなる", gold: ["f1e69ac7", "5c06b451"], ho: true, from: "decision-1230" },
+  // d74c19c6 → cf81063d（台帳 #2092・5ba55a96 を竹内さんが確かめた形）
+  { q: "AIX-META を RAG に渡す時、問いの文に JSON を足すのか欄どうしで当てるのか", gold: ["cf81063d", "5ba55a96"], from: "decision-1230" },
+  { q: "引かれる行の側にも駅やこの番の本質の欄を持たせて突き合わせる", gold: ["cf81063d", "5ba55a96"], ho: true, from: "decision-1230" },
+  // 2415b490 → 7149d0c6（台帳 #2097・試験の OpenAI の回だけ）
+  { q: "試験の OpenAI の回で審査の事情（借入・滞納・信用）を含む材料を送ってよいか", gold: ["7149d0c6"], from: "decision-1230" },
+  { q: "竹内さんの全部の記録の物差しで審査の場面の番を外して数えているのをやめられるか", gold: ["7149d0c6"], from: "decision-1230" },
+  { q: "試験で個人情報を含む材料をどの送り先に渡してよいか", gold: ["7149d0c6", "d0d02fd4"], ho: true, from: "decision-1230" },
+  // 6c91bf92 → e0e0970e（台帳 #1927・物件検索の次の手）
+  { q: "拡張の実機の確かめの後、第二希望と第三希望の行を作ってから次の手のスイッチを on にする順", gold: ["e0e0970e"], from: "decision-1230" },
+  { q: "SEARCH_NEXT_STEP をいつ on にしてよいか", gold: ["e0e0970e"], ho: true, from: "decision-1230" },
+  // 3f403f19 → 7b34b66b（台帳 #1526・やることリストの新しい形）
+  { q: "スタッフのやることリストの新しい形を全員に on にする前に何をするか", gold: ["7b34b66b"], from: "decision-1230" },
+  { q: "STAFF_TODO_FORMAT_V2 は見本を見せてから決める", gold: ["7b34b66b"], ho: true, from: "decision-1230" },
+  // 636a4ca5 → d4a60edf（台帳 #1516・Claude は line-webhook-text.ts を触らない）
+  { q: "line-webhook-text.ts に除外を入れる直しは誰に頼むか", gold: ["d4a60edf"], from: "decision-1230" },
+  { q: "申込の後の下書きの扉を LINE の受け口でも効かせるには", gold: ["d4a60edf"], from: "decision-1230" },
+  { q: "Claude が触らないファイルの直しが要る時の頼み方", gold: ["d4a60edf"], ho: true, from: "decision-1230" },
 ];
