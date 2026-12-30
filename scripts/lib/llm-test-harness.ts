@@ -46,6 +46,8 @@ export type UsageSummary = {
   /** 2026-12-26 作業員W1（#1800）: Claude の行を許しの印（env の :allow）で分けた数（llm-test-mode の splitTestClaudeUsage・その版の app/lib に無い時は null＝分けられない） */
   claudeAllowed: number | null; claudeAllowedUsd: number | null; claudeLeak: number | null;
   byKey: Array<{ key: string; calls: number; usd: number }>;
+  /** 2026-12-30 統括役（#2123）: 読めなかった時の訳（DB の error・1回読み直しても読めない）。この時の数は 0 で入るが数えていない＝出す所は「読めない」と出す */
+  unreadable?: string | null;
 };
 
 export type LlmTestHarness = {
@@ -82,6 +84,25 @@ const sb = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", proces
 function fail(msg: string): never {
   console.error(`\n⛔ ${msg}\n  手順書: memory/test_protocol_brain.md\n`);
   throw new Error(msg.split("\n")[0]);
+}
+
+/**
+ * 2026-12-30 統括役（#2123・作業員W2 が #1721 で見つけた）: 回の数えは error を見ずに data ?? [] で数えていた＝12/30 04:45 の DB の切れで、
+ *   llm_usage_logs に 111行ある回を「この回 0行」と出した（読めない時に 0 と出す静かな壊れ）。読み1回を、落ちたら waitMs おいて1回だけ読み直す。
+ *   投げた時も error として返す（終わりの点検で落ちない）。作り物の読み手で試験する
+ */
+export async function readOnceMore<T>(read: () => PromiseLike<{ data: T | null; error: { message?: string } | null }>, waitMs = 3000): Promise<{ data: T | null; error: string | null }> {
+  const once = async (): Promise<{ data: T | null; error: string | null }> => {
+    try { const r = await read(); return { data: r.data ?? null, error: r.error ? String(r.error.message || "読めない") : null }; } catch (e) { return { data: null, error: e instanceof Error ? e.message : String(e) }; }
+  };
+  const a = await once();
+  if (!a.error) return a;
+  await new Promise((r) => setTimeout(r, waitMs));
+  return once();
+}
+/** この回の行の頭（#2123）: 読めない時は「0行」と出さない。読み手（exam-null-watch・exam-preflight 等）は頭の「=== llm_usage_logs（route=…・この回）:」で区切る＝読める時の形は変えない */
+export function usageHeadOf(route: string, s: { rows: number; unreadable?: string | null }): string {
+  return `=== llm_usage_logs（route=${route}・この回）: ${s.unreadable ? `読めない（${s.unreadable.slice(0, 120)}）＝数は分からない` : `${s.rows}行`} ===`;
 }
 
 export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
@@ -214,9 +235,10 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
 
   // 2026-12-26 作業員W1（#1800）: 数え方を1つに（この回の route も、子の route も同じ関数で数える）
   const usageOf = async (route: string, since: string): Promise<UsageSummary> => {
-    const { data } = await sb().from("llm_usage_logs")
+    // 2026-12-30 統括役（#2123）: 読めない時は1回だけ読み直し、それでも読めなければ unreadable に訳を入れる（上の readOnceMore の注）
+    const { data, error: unreadable } = await readOnceMore(() => sb().from("llm_usage_logs")
       .select("created_at, action, model, status, error_type, env, input_uncached, cache_read, cache_write_5m, cache_write_1h, cache_write, output_tokens, request_id, duration_ms")
-      .eq("route", route).gte("created_at", since).order("created_at").limit(5000);
+      .eq("route", route).gte("created_at", since).order("created_at").limit(5000));
     const rows = (data ?? []) as Array<Record<string, unknown> & { model: string | null; action: string | null; status: number; error_type: string | null; env: string | null; created_at: string; request_id?: string | null; duration_ms?: number | null }>;
     const sp = splitOn ? testModeLib.splitTestClaudeUsage(rows) : null;
     const by = new Map<string, { calls: number; usd: number }>();
@@ -234,7 +256,7 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     }
     return { rows: rows.length, claudeCalls, claudeUsd, altCalls, altUsd, blocked, openaiCalls, openaiUsd, claudeBatchCalls, claudeBatchUsd, claudeSec: llmSecondsByRoute(claudeOk),
       claudeAllowed: sp ? sp.allowed.length : null, claudeAllowedUsd: sp ? sp.allowed.reduce((a, r) => a + claudeUsageUsd(r), 0) : null, claudeLeak: sp ? sp.leak.length : null,
-      byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd) };
+      byKey: [...by].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.usd - a.usd), unreadable };
   };
   const summary = async (): Promise<UsageSummary> => {
     await rec.flushLlmUsage();
@@ -249,7 +271,7 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     const cst = cas.cassetteStats();
     if (cst) console.log(`\n${cas.formatCassetteStats(cst)}`);
     const blockedLog = testBlockedLog();
-    console.log(`\n=== llm_usage_logs（route=${routeLabel}・この回）: ${s.rows}行 ===`);
+    console.log(`\n${usageHeadOf(routeLabel, s)}`); // 2026-12-30 統括役（#2123）: 読めない時は 0行と出さない
     for (const b of s.byKey) console.log(`  ${String(b.calls).padStart(3)}回 $${b.usd.toFixed(4)}  ${b.key}`);
     console.log(`  Claude ${s.claudeCalls}回 $${s.claudeUsd.toFixed(4)}／DeepSeek・Jev 等 ${s.altCalls}回 $${s.altUsd.toFixed(4)}／止めた ${Math.max(s.blocked, blockedLog.length)}回`);
     // 2026-12-26 作業員W1（#1800）: Claude のうち許しで通した分（env の :allow・LLM_TEST_ALLOW_CLAUDE）。手順書「費用は報告に書く」
@@ -295,6 +317,7 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
         for (const k of kidLinks) {
           try {
             const u = await usageOf(k.route, k.t0);
+            if (u.unreadable) { console.warn(`  子 ${k.route} の呼び出しを読めない: ${u.unreadable}（数は分からない・#2123）`); continue; }
             if (!u.rows) { quiet++; continue; }
             const side = sideOf(u);
             sides.push({ who: k.kind === "baseline" ? "前" : "子", label: k.route, ...side, ...(k.marks === false ? { claudeAllowed: null, claudeLeak: null } : {}), scenes: k.scenes ?? null });
@@ -324,6 +347,8 @@ export async function setupLlmTest(name: string): Promise<LlmTestHarness> {
     // 2026-12-26 作業員W1（#1800）: 漏れは許しの印（:allow）の無い Claude だけ＝許しがあっても漏れを数える（旧は許しが1つでもあると数えなかった）。
     //   印を付けない古い版の app/lib（試験の前は main の作業ツリーで回る）は旧のまま
     if (run === "deepseek-all") {
+      // 2026-12-30 統括役（#2123）: 読めない時は「漏れ 0」と読まない。呼び出しの時の止め（Claude に行く物は止まる）は別にあるので、終わりの番号は変えずに確かめ方を出す
+      if (s.unreadable) console.error(`\n⚠ deepseek-all の漏れの点検ができない（llm_usage_logs を読めない・${s.unreadable}）。scripts/test-llm-usage.ts --since=${t0} で後から数える`);
       if (s.claudeLeak != null) { if (s.claudeLeak > 0) { console.error(`\n⛔ deepseek-all なのに許しの印の無い Claude が ${s.claudeLeak}回記録されています（漏れ・許した ${s.claudeAllowed ?? 0}回とは別）。手順書の「漏れの見つけ方」を見てください`); process.exitCode = 1; } }
       else if (s.claudeCalls > 0 && readAllowClaude(env).size === 0) { console.error(`\n⛔ deepseek-all なのに Claude が ${s.claudeCalls}回記録されています（漏れ）。手順書の「漏れの見つけ方」を見てください`); process.exitCode = 1; }
     }
