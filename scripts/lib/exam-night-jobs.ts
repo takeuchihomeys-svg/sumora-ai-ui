@@ -92,9 +92,15 @@ export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin:
  *  v4（12/30・作業員W2・#2081 ③・統括役 OK）: 葉に無い合うの置き場の数の行 grasp:substate:places_not_in_leaves（all・値は件数・0 が線）を足した＝quality_daily に書くのは5行
  *  v5（12/30・作業員W2・#2108 案3・統括役 OK）: 家が分かれ道の状態の合わない割合の行 grasp:substate:home_branch_miss（all・値は %・強い分かれ道が先は detail.stronger と朝の1行）を足した＝6行 */
 export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write"], timeoutMin: 3 };
+/** 2026-12-31 作業員W2（台帳 #2068・統括役 12/29 13:38「新しい物差しを別に作らず、地図の2段の一手で分けた行を足す」・12/31 の答え (a)）:
+ *  地図の2段の一手（判断書の sg.mt）の後の2段目の AIX の朝の数え（scripts/map-two-step-daily.ts --write・数え方は scripts/lib/map-two-step.ts）。
+ *  quality_daily map:promise:kept_true:two_step（scope takeuchi＝物差し・all＝参考・1日2行の上書き・根 promise:kept_true は動かさない）と <exam-cache>/map-two-step/summary.json の1行。
+ *  朝に回す＝見張りの判定（line-watch-eval・JST 20:40）の後。晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は軽い読み（見張りの番は 12/28 からの累計＝12/31 に 36行・1日に十数行ずつ増える・その会話の後の番・
+ *  判断書は id の行だけ）と quality_daily の2行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。値は n が 20 を超えてから読む（統括役 12/31） */
+export const MAP_TWO_STEP_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "地図の2段の一手の後の2段目の AIX（quality_daily map:promise:kept_true:two_step・#2068）", args: ["scripts/map-two-step-daily.ts", "--write"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
 export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
@@ -225,6 +231,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-26 作業員W2（#1887）: 考えの欄（#1835）と spec の問題の中身でない欄（試す決め・作戦の欄）を1本で写す＝50MB の問題集を1回だけ読み書き・欄ごとの数を problems.json の隣の problem-fields.json に（流れの点検 problem_fields_reach）
     { name: "問題集の欄（spec の試す決め・作戦の欄と表の考えの欄を problems.json に写す・#1835 #1887）", args: ["scripts/exam-problem-fields.ts"], timeoutMin: 5 },
     { name: "試験の問題の書き手の札（writer-labels.json）", args: ["scripts/exam-writer-labels.ts", "--write"], timeoutMin: 10 },
+    // 2026-12-31 作業員W2（台帳 #2076・統括役 12/31 01:4x「#2076 の書面4点を受け取りました。その順で作ってください」）: 訴求の段（appeal-timing の must・suggest・avoid を
+    //   問題の会話で回し直す・APPEAL_POSITIVE_VIEWING_OPTIONAL の off と on）×竹内さん本人のその番の一手（spec の nextMoves）の食い違いを作戦の表の葉ごとに数えて晩の初めの1行
+    //   （問題集を1問ずつ流して読む・LLM 0・DB 0・本番に書かない・係の置き場の appeal-move-gap/summary.json に問題の番号と数だけ・試験 scripts/lib/__tests__/appeal-move-gap.test.ts）
+    { name: "訴求の段×竹内さんの一手の食い違い（葉ごと・off と on・#2076・LLM 0）", args: ["scripts/appeal-move-gap.ts"], timeoutMin: 3 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
     { name: "地図の先読みの当たり（quality_daily）", args: ["scripts/audit-route-backplan-hit.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-26 作業員A（#745 の直し④）: 竹内さんの先読みとの一致（主の物差し・竹内さん本人の文を軽く読む）
