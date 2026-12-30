@@ -28,14 +28,22 @@
 // 2026-12-30 #1771【線】①（統括役の OK の書面・LLM なし）: 決めの id の出所に対応表 aix-registry-decisions.ts（鍵→設計知見の P0/P1 の id8・
 //   本文まで読んで付けた物だけ）を1つ足す。decision_ids と赤 no_decision_id だけが変わる（意味の欄・ブレインの一覧・判断は変えない・
 //   ブレインはこの列を読まない）。押した記録だけの鍵（extra）には付けない
+//
+// 2026-12-30 夜 #2125 案4（統括役 16:50 の OK・LLM なし）: 画面の【物件について】のピッカーのうち一覧（AIX_CATALOG）に無い2つ
+//   （入居日について about_move_in・設備について sent_equipment）を、表の行だけに足す（下の REGISTRY_ONLY_CATALOG）。押した記録は鍵
+//   property_check_result/<値> で来るので、今までは extra（画面に無い鍵）と読まれ、意味と決めの id が空だった。一覧・ブレインの材料・画面・AIX の文は変えない
 import { AIX_REGISTRY_DECISIONS, registryDecisionIdsOf, type RegistryDecisionFound } from "./aix-registry-decisions";
 import { AIX_CATALOG, AIX_MEANING_CONFIRMED, MAIN_PICKER_FIELD, buttonMeaningOf, catalogKeyOfPress, topicKey, type CatalogEntry } from "../../app/lib/aix-catalog";
 import { AIX_CATALOG_BOUNDARY_NOTES } from "../../app/lib/aix-catalog-boundary-notes";
 import { BUTTON_MAP, SUB_ROWS, type ButtonMapRow } from "../../app/lib/aix-catalog-map";
 import { AIX_LEARNED } from "../../app/lib/aix-catalog-learned";
+import { aboutLabelOf } from "../../app/lib/aix-check-about";
 import { KB_BOUNDARIES } from "../../app/lib/aix-dict-card";
 import { AIX_RECORDS, aixMapGaps, aixMapRows, type AixMapRow } from "../../app/lib/aix-map";
+import { MOVEIN_ABOUT_CHECK_PATTERN } from "../../app/lib/aix-movein-about";
+import { PROPERTY_INFO_BUTTON } from "../../app/lib/aix-new-pickers";
 import { AIX_PICKERS } from "../../app/lib/aix-pickers";
+import { SENT_EQUIPMENT_CHECK_PATTERN } from "../../app/lib/aix-sent-equipment";
 import { AIX_BUTTON_LABELS } from "../../app/lib/aix-taxonomy";
 import { existedAt, jstDayOf } from "../../app/lib/now-button";
 
@@ -269,6 +277,44 @@ function mapInfoOf(aixType: string, field: string | null, rows: ReadonlyArray<Ai
 const top = (m: Map<string, number>, n = 5): Record<string, number> => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n));
 const bump = (m: Map<string, number>, k: string | null) => { const key = k ?? "-"; m.set(key, (m.get(key) ?? 0) + 1); };
 
+// ─── 表の行だけに足す一覧の鍵（#2125 案4・2026-12-30 W1・統括役 16:50 の OK・LLM なし） ──────────────────────────
+//   ①形＝順に行う手（行を作る一覧の既定に2つ足すだけ・分かれ道なし）
+//   ②前提＝画面の【物件について】のピッカー（app/lib/aix-check-about の ABOUT_MAIN_CHOICES）のうち2つが一覧（AIX_CATALOG）に無い:
+//      入居日について（about_move_in）は check_pattern の主のピッカーの値に無い（物件について の画面だけにある）。
+//      設備について（sent_equipment）は値にあるが、一覧を作る所（aix-catalog の buildAixCatalog）が同じ名札「設備について」の mgmt_equipment と1つにまとめて落とす。
+//      押した記録は鍵 property_check_result/<値> で来る（catalogKeyOfPress）ので、今までは extra（画面に無い鍵・赤 not_on_screen）と読まれ、意味と決めの id が空だった。
+//      退去予定日（vacate_date）・初期費用（mgmt_initial_cost）・その他（mgmt_*）は一覧の鍵と同じ値なので一覧の行に入る（足さない）
+//   ③入れ物＝この表の行だけ（AIX_CATALOG・ブレインの一覧・画面・AIX の文は変えない＝ブレインの材料は1文字も変わらない）。
+//      兄弟との境目（sibling）はまだ書かない＝ほかのピッカーと同じく赤 no_sibling（境目の書面は別に出す）。一覧に同じ鍵が入ったら一覧の行を使う。
+//      brainSelectable＝ブレインの出口の名簿（app/lib/brain-check-pattern）が読む値か（about_move_in は AIX_MOVEIN_ABOUT_PICKER・sent_equipment は送った物件の設備のスイッチの時に読む）
+//   ④言い直し: 画面にあるのに表で「画面に無い」と読まれていた2つのピッカーに、意味（送る情報・使う時・線）と決めの出所を持たせる
+//   意味の文は私の要約（出所はコードの注と決め 2331d3a4・b2bcbbe4・379f3ca0・7aef7138・cd550b96 の本文・竹内さんの言葉そのものではない）。決めの id は aix-registry-decisions の表だけに書く
+const PCR = "property_check_result";
+const aboutPicker = (value: string): NonNullable<CatalogEntry["picker"]> => ({ field: MAIN_PICKER_FIELD[PCR] ?? "check_pattern", value, label: aboutLabelOf(value) ?? value });
+export const REGISTRY_ONLY_CATALOG: readonly CatalogEntry[] = [
+  {
+    key: `${PCR}/${MOVEIN_ABOUT_CHECK_PATTERN}`, aixType: PCR, button: PROPERTY_INFO_BUTTON, picker: aboutPicker(MOVEIN_ABOUT_CHECK_PATTERN),
+    staffOnly: "資料（募集の図面・物件ページ）で見た入居できる時期（空室・即入居など）",
+    when: "特定の物件の入居日（いつから住めるか）を聞かれ、資料に空室・即入居など入居日が分かる記載がある",
+    lines: "資料が退去予定・清掃中、または即入居の記載が無い時は 確認した（条件・交渉）→管理会社に確認した（聞かれた番は確認の約束の返信が先）・空きの有無は 物件確認した（募集状況）",
+    brainSelectable: true, scenes: ["question"],
+  },
+  {
+    key: `${PCR}/${SENT_EQUIPMENT_CHECK_PATTERN}`, aixType: PCR, button: PROPERTY_INFO_BUTTON, picker: aboutPicker(SENT_EQUIPMENT_CHECK_PATTERN),
+    staffOnly: "送った物件のうち、資料で確かめてその設備（温水洗浄便座 等）がある部屋（物件ごとに あり／なし）",
+    when: "送った物件の中に、ある設備が付いた部屋があるかを聞かれた（設備の問いは資料に書いてあってもこのピッカー）",
+    lines: "資料に記載が無い物件は 確認した（条件・交渉）→設備について（mgmt_equipment）で別に送る・送った物件に1つも無い時は探し直す約束まで書く",
+    brainSelectable: true, scenes: ["question"],
+  },
+];
+/** 一覧の後ろに表の行だけの鍵を足す（一覧に同じ鍵があれば一覧の行だけ＝上書きしない・2つ目を足さない） */
+export function withRegistryOnly(base: ReadonlyArray<CatalogEntry>, extra: ReadonlyArray<CatalogEntry> = REGISTRY_ONLY_CATALOG): CatalogEntry[] {
+  const have = new Set(base.map((e) => e.key));
+  return [...base, ...extra.filter((e) => !have.has(e.key))];
+}
+/** 表の行を作る一覧の既定（コードの一覧＋表の行だけの2つ） */
+export const AIX_REGISTRY_CATALOG: readonly CatalogEntry[] = withRegistryOnly(AIX_CATALOG);
+
 export type RegistryInput = {
   staff: ReadonlyArray<StaffPress>;
   owner: ReadonlyArray<OwnerTurn>;
@@ -276,6 +322,7 @@ export type RegistryInput = {
   nowMs: number;
   /** 試験の会話か（全スタッフの数から外す） */
   isTest?: (conversationId: string | null) => boolean;
+  /** 行を作る一覧（既定は AIX_REGISTRY_CATALOG＝コードの一覧＋表の行だけの2つ・#2125 案4） */
   catalog?: ReadonlyArray<CatalogEntry>;
   /** 竹内さんが意味を確かめた鍵（既定はコードの AIX_MEANING_CONFIRMED・試験で差し替える） */
   confirmed?: Readonly<Record<string, { kb: string; on: string }>>;
@@ -286,7 +333,7 @@ export type RegistryInput = {
 
 /** ボタン×ピッカーの行（一覧の鍵＋ピッカーのあるボタンのボタンだけの行＋押した記録だけにある鍵） */
 export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
-  const catalog = input.catalog ?? AIX_CATALOG;
+  const catalog = input.catalog ?? AIX_REGISTRY_CATALOG;
   const confirmedMap = input.confirmed ?? AIX_MEANING_CONFIRMED;
   const decisionsMap = input.decisions ?? AIX_REGISTRY_DECISIONS;
   const mapRows = input.mapRows ?? aixMapRows();
