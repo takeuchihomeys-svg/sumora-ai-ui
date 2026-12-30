@@ -41,6 +41,7 @@ export type ReviewRow = {
   path?: { code?: string; ok?: boolean };
   score?: { pass?: boolean; path?: boolean };
   raw?: { reply_mode?: string | null; two_stage?: unknown } | null;
+  trace?: { decision_source_no_aix?: unknown } | null;
   brain?: { turn_contract?: unknown; material_missing?: unknown; conductor_focus?: { focus?: string | null } | null; check_order_type?: string | null; material_marks?: Record<string, unknown> | null } | null;
   draft?: { code?: string; pass?: boolean; ok?: boolean; marks?: Record<string, unknown> | null } | null;
   writerMarks?: Record<string, unknown> | null;
@@ -66,6 +67,17 @@ export function rawRouteClassOf(raw: ReviewRow["raw"]): RouteClass | null {
   return null;
 }
 /** 後の手の上書き（純関数）: ブレインの生の答えの種類と最後の道の種類が違う。harm＝生が正解の種類・最後が正解の外（後の手が外れに書き換えた） */
+/**
+ * 書き換えた手の名前（答案の trace.decision_source_no_aix・純関数）: 決まりの名前の形（rule:two_stage_promise(check_question)・brain:aix_follows_contract(reply)）はそのまま、
+ *   LLM が決めた番（llm で始まる文）は "llm"、ほかの形は "?"（文は1枚に残さない）・無ければ null
+ */
+export function overrideRuleOf(r: ReviewRow): string | null {
+  const v = String(r?.trace?.decision_source_no_aix ?? "").trim();
+  if (!v) return null;
+  const m = /^([a-z_]+:[A-Za-z0-9_]+(?:\([A-Za-z0-9_,|]+\))?)/.exec(v);
+  if (m) return m[1];
+  return /^llm/i.test(v) ? "llm" : "?";
+}
 export function overrideOf(r: ReviewRow, accept: readonly string[]): { raw: RouteClass | null; final: RouteClass | null; overridden: boolean; harm: boolean } {
   const raw = rawRouteClassOf(r.raw), fin = routeClassOf(r.path?.code);
   const want = new Set(accept.map(routeClassOf).filter((x): x is RouteClass => !!x));
@@ -184,7 +196,12 @@ export function classifyPick(c: PickCtx): ReviewPick {
   const ml = missLayerOf(asMissRow(fr), c.accept);
   const want = new Set(c.accept.map(routeClassOf).filter((x): x is RouteClass => !!x));
   const ov = overrideOf(fr, c.accept);
-  if (ov.harm) return out("順番", `上書き:${ov.raw}→${ov.final}`, `ブレインの生の答え（${ov.raw}）は正解の種類・後の手が ${ov.final} に書き換えた`);
+  if (ov.harm) {
+    // 12/30: 書き換えた手の名前（trace.decision_source_no_aix）があれば型はその名前（直す相手は決まり・元と先は訳の文に）＝
+    //   7日の束ねが「どの決まりが何問を書き換えたか」になり、そのまま直す行の元になる。名前が無い時は今まで通り 元→先
+    const rule = overrideRuleOf(fr);
+    return out("順番", rule ? `上書き:${rule}` : `上書き:${ov.raw}→${ov.final}`, `ブレインの生の答え（${ov.raw}）は正解の種類・後の手${rule ? `（${rule}）` : ""}が ${ov.final} に書き換えた`);
+  }
   const finCls = routeClassOf(fr.path?.code);
   if (finCls && want.has(finCls) && fr.path?.ok === false) return out("土台が足りない", "種類", `道の種類（${finCls}）は合う・AIX か約束の種類が違う`);
   const missing = Array.isArray(fr.brain?.material_missing) ? (fr.brain!.material_missing as unknown[]).filter((x) => String(x ?? "").trim()).length : 0;

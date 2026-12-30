@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, newMarksOf, overrideOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -129,6 +129,18 @@ t("伏せ: 鍵の形の名前は1枚に出さない（拾いのスイッチ・�
   maskName("NEAR_MAP_KEY") === "鍵の形の名前" && maskName("SW_A") === "SW_A"
   && (() => { const p = classifyPick(ctx({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["NEAR_MAP_KEY", "SW_B"], reachedMarks: ["mark_k", "mark_b"] })); return !JSON.stringify(p).includes("NEAR_MAP_KEY") && p.reason === "組み合わせのぶつかり"; })()
   && !(bundleNoteOf(["SW_A"], ["SW_A", "OTHER_TOKEN_X"]) ?? "").includes("OTHER_TOKEN_X"));
+
+t("書き換えた手の名前: 決まりの名前はそのまま型に・LLM の番は llm・ほかの形は ?・文は型に残さない・無ければ今まで通り",
+  (() => {
+    const R2 = (trace: unknown) => classifyPick(ctx({ on: [fail("q1", "2段:check", { raw: { reply_mode: "aix" }, trace } as Partial<ReviewRow>)], accept: ["AIX:property_check_result"] }));
+    const a = R2({ decision_source_no_aix: "rule:two_stage_promise(check_question)" }), b = R2({ decision_source_no_aix: "llm：返信で確かめる約束" }), c = R2({ decision_source_no_aix: "ほかの文" }), d = R2(null);
+    const e = classifyPick(ctx({ on: [fail("q2", "2段:check", { raw: { reply_mode: "auto_reply" }, trace: { decision_source_no_aix: "rule:two_stage_promise(check_question)" } } as Partial<ReviewRow>)], accept: ["返信"] }));
+    return a.type === "順番:上書き:rule:two_stage_promise(check_question)" && /aix/.test(a.why ?? "") && /two_stage_promise\(check_question\)/.test(a.why ?? "")
+      && e.type === a.type // 元と先が違っても同じ決まりなら同じ型（12/28 の q554 reply→promise と q662 aix→promise）
+      && b.type === "順番:上書き:llm" && c.type === "順番:上書き:?" && d.type === "順番:上書き:aix→promise"
+      && !JSON.stringify([a, b, c]).includes("返信で確かめる") && !JSON.stringify(c).includes("ほかの文")
+      && overrideRuleOf({ id: "q", rep: 1, trace: { decision_source_no_aix: "brain:aix_follows_contract(reply)" } }) === "brain:aix_follows_contract(reply)";
+  })());
 
 // ─── 追いつき: 名札→対・型の束ね ───
 t("対の名札: rt は部分ごと（係の頼みは部分を外す）・X-on-Y と X-off-Y・部分の無い rt と on/off の無い名札と字が2つの名札は対にしない",
