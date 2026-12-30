@@ -79,7 +79,7 @@ export function newMarksOf(onRows: readonly ReviewRow[], offRows: readonly Revie
   return new Set([...lit(onRows)].filter((k) => !off.has(k)));
 }
 /** 1枚に出す名前（鍵の形の名前は伏せる・W2 の PRE_SECRET_NAME_RE と同じ線。NEAR_MAP_KEY のようなスイッチも伏せる＝安全側） */
-export const maskName = (n: string): string => (PRE_SECRET_NAME_RE.test(n) ? "（鍵の形の名前）" : n);
+export const maskName = (n: string): string => (PRE_SECRET_NAME_RE.test(n) ? "鍵の形の名前" : n);
 /**
  * 頼みのスイッチ（--switch・宣言）より、off と on で実際に値の違うスイッチが多い時の注（純関数）。束で比べた＝1本の効きとは言えない。
  *   12/30: W1 の cat1943e・q003r は頼みが AIX_CATALOG_DECIDED だけで、on の組の env に DOC_FACT_AIX=on・CHECK_SOURCE_AXIS=on も入っていた（off は3本とも既定）
@@ -307,4 +307,88 @@ export function reviewLines(s: ReviewSheet): string[] {
   lines.push(rep.length ? `  同じ型2回以上（柱の子の行の候補）: ${rep.slice(0, 6).map((t) => `${t.type} ${t.n}（${t.ids.slice(0, 4).join("・")}${t.n > 4 ? "…" : ""}）`).join("／")}` : "  同じ型2回以上: なし");
   for (const w of s.warnings) lines.push(`  注: ${w}`);
   return lines;
+}
+
+// ─── 追いつき（#2079 の線「振り返りが出ない試験 0」・統括役 12/30） ───
+// 理解の書面:
+//   ①形＝繰り返し（対ごとに同じ手: 対を見つける→係が両方終えたか→1枚が答案より新しければ飛ばす→書く）、最後に合流（7日の同じ型を束ねる）
+//   ②前提＝入口は答案の置き場の名札（rt-on-<晩>-<部分> と rt-main-<晩>-<部分>・X-on-Y と X-off-Y）と係の結果の名札（rt は部分を外した名札）。
+//     出口は exam-review/<on>.json と _index.json（数と問題の id だけ）。
+//     例外＝片方の答案が無い（流れていない・失敗）→注付きで書く／係が終えていない→飛ばして次の回に／相手の無い名札・on と off の字が両方ある名札→対にしない（数と名札を出す）
+//   ③入れ物＝この純関数（名札→対・型の束ね）と台本の --catch-up（読むだけ・書くのは exam-review の置き場だけ・LLM 0・DB 0）
+//   ④言い直し＝試験が終わるたびに1枚が出る＝出ていない対を数えて0にする（飛ばした物も数で見せる）
+const RT_PART_RE = /^rt-(on|main)-(\d{4}[a-z]?)-(m|a|g)$/;
+/** 答案の名札の相手と係の頼みの名札（rt-on-<晩>-m ↔ rt-main-<晩>-m・X-on-Y ↔ X-off-Y）。対の形でなければ null（純関数） */
+export function pairSideOf(label: string): { side: "on" | "off"; partner: string; job: string; partnerJob: string } | null {
+  const rt = RT_PART_RE.exec(label);
+  if (rt) {
+    const side = rt[1] === "on" ? "on" : "off", other = side === "on" ? "main" : "on";
+    return { side, partner: `rt-${other}-${rt[2]}-${rt[3]}`, job: `rt-${rt[1]}-${rt[2]}`, partnerJob: `rt-${other}-${rt[2]}` };
+  }
+  if (/^rt-(?:on|main)-/.test(label)) return null; // 部分の無い rt の名札は係の頼み（答案の名札ではない）
+  const t = label.split("-");
+  const i = t.findIndex((x) => x === "on" || x === "off");
+  if (i < 0 || t.some((x, k) => k !== i && (x === "on" || x === "off"))) return null; // on と off の字が2つある名札は分けない
+  const side = t[i] === "on" ? "on" : "off";
+  const p = [...t]; p[i] = side === "on" ? "off" : "on";
+  const partner = p.join("-");
+  return { side, partner, job: label, partnerJob: partner };
+}
+export type PairPlan = { on: string; off: string; onJob: string; offJob: string; running: boolean };
+/** 答案の名札（と係が終えた頼みの名札）→ off/on の対。running＝どちらかの係がまだ終えていない（飛ばして次の回に）。lone＝相手の無い名札（純関数） */
+export function reviewPairsOf(answers: readonly string[], finished: ReadonlySet<string>): { pairs: PairPlan[]; lone: string[] } {
+  const have = new Set(answers.map((s) => String(s ?? "").trim()).filter(Boolean));
+  const m = new Map<string, PairPlan>();
+  const lone: string[] = [];
+  for (const l of [...have].sort()) {
+    const s = pairSideOf(l);
+    if (!s) continue;
+    if (!have.has(s.partner) && !finished.has(s.partnerJob)) { lone.push(l); continue; }
+    const on = s.side === "on" ? l : s.partner, off = s.side === "on" ? s.partner : l;
+    const onJob = s.side === "on" ? s.job : s.partnerJob, offJob = s.side === "on" ? s.partnerJob : s.job;
+    if (!m.has(on)) m.set(on, { on, off, onJob, offJob, running: !finished.has(onJob) || !finished.has(offJob) });
+  }
+  return { pairs: [...m.values()], lone };
+}
+/**
+ * 係の頼みの env（exam-queue/done/<時刻>-<名札>.json の env・名前→値）の off と on の違い（純関数）。読めない側があれば null。
+ *   12/30: 1本ずつの比べの組（nmk1890・nfe1227 等）は答案の写し（meta の envFp は教材の文を変える名前だけ・switches は決まった 16 本）に
+ *   試すスイッチの値が無く、W2 の envCheckOf が「試すスイッチが違わない」と答えて1枚が全部「物差しの誤り」になっていた（見えないのを同じと読んだ）。
+ *   switches＝スイッチの形の名前・run＝回の設定（EXAM_*・LLM_TEST_*・頼みごとに変わる EXAM_STOP_FILE は見ない）
+ */
+export function jobEnvDiffOf(off: Readonly<Record<string, unknown>> | null | undefined, on: Readonly<Record<string, unknown>> | null | undefined): { switches: string[]; run: string[] } | null {
+  if (!off || !on || typeof off !== "object" || typeof on !== "object") return null;
+  const s = (x: unknown) => (x === null || x === undefined ? "\u0000" : typeof x === "object" ? JSON.stringify(x) : String(x));
+  const names = [...new Set([...Object.keys(off), ...Object.keys(on)])].filter((k) => k !== "EXAM_STOP_FILE" && s(off[k]) !== s(on[k])).sort();
+  const isRun = (k: string) => /^(?:EXAM_|LLM_TEST_)/.test(k);
+  return { switches: names.filter((k) => !isRun(k) && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)), run: names.filter(isRun) };
+}
+/**
+ * 答案の写しに試すスイッチの値が無い時の env の見比べの決め直し（純関数）。
+ *   switch_same で、試すスイッチが off と on の写し（pairs・switches）のどちらにも無い時だけ、係の頼みの env の違い（jobEnvDiffOf）で決め直す:
+ *   頼みの env で違う → same（注）／頼みの env でも違わない → switch_same のまま（止める）／頼みの env が読めない → unknown（注・止めない）
+ *   写しにある時（本物の外れの晩の組・教材の文を変えるスイッチ）は今まで通り
+ */
+export function envWithJobOf(env: PreEnvCheck | null, off: PreEnvSide | null | undefined, on: PreEnvSide | null | undefined, tested: readonly string[], job: { switches: readonly string[] } | null): { env: PreEnvCheck | null; testedDiff: number | null; note: string | null } {
+  if (!env || env.verdict !== "switch_same" || !tested.length) return { env, testedDiff: null, note: null };
+  const seen = (n: string) => [off?.pairs, on?.pairs, off?.switches, on?.switches].some((m) => !!m && Object.prototype.hasOwnProperty.call(m, n));
+  if (tested.some(seen)) return { env, testedDiff: null, note: null };
+  const names = switchBaseNames(tested).map(maskName).join("・");
+  if (!job) return { env: { ...env, verdict: "unknown" }, testedDiff: null, note: `試すスイッチ（${names}）の値が答案の写しに無く、係の頼みの env も読めない＝off と on で違ったかを確かめられない（物差しで止めない）` };
+  const hit = tested.filter((n) => job.switches.includes(n)).length;
+  if (!hit) return { env, testedDiff: 0, note: `試すスイッチ（${names}）は係の頼みの env でも off と on で違わない` };
+  return { env: { ...env, verdict: "same" }, testedDiff: hit, note: `試すスイッチ（${names}）の値は答案の写しに無い＝係の頼みの env で off と on の違いを確かめた` };
+}
+export type CrossType = { type: string; reason: ReviewReason; pairs: number; n: number; ids: string[] };
+/** 何枚かの1枚の型を束ねる（7日の同じ型・柱の子の行の候補・数の多い順・純関数） */
+export function crossTypesOf(sheets: ReadonlyArray<{ types?: readonly ReviewType[] | null }>): CrossType[] {
+  const m = new Map<string, CrossType>();
+  for (const s of sheets) for (const t of s?.types ?? []) {
+    if (!t?.type) continue;
+    const c = m.get(t.type) ?? { type: t.type, reason: t.reason, pairs: 0, n: 0, ids: [] };
+    c.pairs++; c.n += Number(t.n) || 0;
+    for (const id of t.ids ?? []) if (c.ids.length < 8 && !c.ids.includes(id)) c.ids.push(id);
+    m.set(t.type, c);
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n || b.pairs - a.pairs || (a.type < b.type ? -1 : 1));
 }

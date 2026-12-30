@@ -2,10 +2,10 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  bundleNoteOf, classifyPick, envDiffNamesOf, examReviewOf, maskName, newMarksOf, overrideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines,
+  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, newMarksOf, overrideOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
-import { acceptMapOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const MARKS: Record<string, string> = { SW_A: "mark_a", SW_B: "mark_b", SW_C: "mark_c", SW_D: "mark_d", SW_E: "mark_e" };
@@ -126,11 +126,64 @@ t("束の注: 頼みが1本で実際は3本違う → 注（ほかの名前）�
   && /3 本/.test(bundleNoteOf(["AIX_CATALOG_DECIDED"], ["AIX_CATALOG_DECIDED", "CHECK_SOURCE_AXIS", "DOC_FACT_AIX"]) ?? "")
   && bundleNoteOf(["SW_A"], ["SW_A", "SW_A_STAGE"]) === null && bundleNoteOf([], ["SW_A", "SW_B"]) === null);
 t("伏せ: 鍵の形の名前は1枚に出さない（拾いのスイッチ・ぶつかりの名前・束の注）",
-  maskName("NEAR_MAP_KEY") === "（鍵の形の名前）" && maskName("SW_A") === "SW_A"
+  maskName("NEAR_MAP_KEY") === "鍵の形の名前" && maskName("SW_A") === "SW_A"
   && (() => { const p = classifyPick(ctx({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["NEAR_MAP_KEY", "SW_B"], reachedMarks: ["mark_k", "mark_b"] })); return !JSON.stringify(p).includes("NEAR_MAP_KEY") && p.reason === "組み合わせのぶつかり"; })()
   && !(bundleNoteOf(["SW_A"], ["SW_A", "OTHER_TOKEN_X"]) ?? "").includes("OTHER_TOKEN_X"));
 
+// ─── 追いつき: 名札→対・型の束ね ───
+t("対の名札: rt は部分ごと（係の頼みは部分を外す）・X-on-Y と X-off-Y・部分の無い rt と on/off の無い名札と字が2つの名札は対にしない",
+  JSON.stringify(pairSideOf("rt-on-1228-m")) === JSON.stringify({ side: "on", partner: "rt-main-1228-m", job: "rt-on-1228", partnerJob: "rt-main-1228" })
+  && pairSideOf("rt-main-1224r-a")?.partner === "rt-on-1224r-a" && pairSideOf("rt-main-1224r-a")?.job === "rt-main-1224r"
+  && pairSideOf("nmk1890s-on-1230")?.partner === "nmk1890s-off-1230" && pairSideOf("cat1943e-off")?.side === "off"
+  && pairSideOf("rt-on-1228") === null && pairSideOf("frs-2026-12-27") === null && pairSideOf("x-on-off") === null && pairSideOf("n1933-offb-1227") === null);
+t("対: 係が両方終えた対だけ流れ済み・片方の答案が無くても係が終えていれば対（注付きで書く）・相手の無い名札は lone",
+  (() => {
+    const fin = new Set(["rt-on-1229", "rt-main-1229", "cat1943e-on", "cat1943e-off", "nmk1890s-off-1230", "solo-on-1"]);
+    const r = reviewPairsOf(["rt-main-1229-m", "rt-main-1229-a", "cat1943e-on", "cat1943e-off", "nmk1890s-off-1230", "nmk1890s-on-1230", "solo-on-1", "frs-x"], fin);
+    const by = new Map(r.pairs.map((p) => [p.on, p]));
+    return r.pairs.length === 4 && by.get("rt-on-1229-m")?.off === "rt-main-1229-m" && by.get("rt-on-1229-m")?.running === false
+      && by.get("rt-on-1229-a")?.onJob === "rt-on-1229" && by.get("cat1943e-on")?.running === false && by.get("nmk1890s-on-1230")?.running === true
+      && r.lone.join() === "solo-on-1";
+  })());
+t("対: 係がまだ終えていない片側（待ち）は running・相手の答案も係の結果も無ければ lone・悪い名札（空・null）は無視",
+  (() => { const r = reviewPairsOf(["a-on", "b-off", "", null as unknown as string], new Set(["a-on"])); return r.pairs.length === 0 && r.lone.join() === "a-on,b-off"; })()
+  && reviewPairsOf(["a-on", "a-off"], new Set(["a-on"])).pairs[0]?.running === true);
+t("型の束ね: 対をまたいで同じ型の数と対の数を足す・id は重ねず8つまで・多い順・型の無い1枚と壊れた型は飛ばす",
+  (() => {
+    const c = crossTypesOf([
+      { types: [{ type: "土台が足りない:判断", reason: "土台が足りない", n: 12, ids: ["q1", "q2"] }, { type: "順番:上書き:aix→promise", reason: "順番", n: 2, ids: ["q3", "q4"] }] },
+      { types: [{ type: "土台が足りない:判断", reason: "土台が足りない", n: 3, ids: ["q2", "q5"] }, { type: "", reason: "順番", n: 9, ids: [] }] },
+      { types: null }, {},
+    ]);
+    return c.length === 2 && c[0].type === "土台が足りない:判断" && c[0].n === 15 && c[0].pairs === 2 && c[0].ids.join() === "q1,q2,q5" && c[1].pairs === 1;
+  })());
+
+t("係の頼みの env の違い: スイッチの形の名前と回の設定に分ける・頼みごとの止めのファイルは見ない・片側が無い時は null",
+  JSON.stringify(jobEnvDiffOf({ LLM_TEST_MODE: "deepseek-all", EXAM_STOP_FILE: "a" }, { LLM_TEST_MODE: "deepseek-all", EXAM_STOP_FILE: "b", NEAR_MAP_KEY: "on" })) === JSON.stringify({ switches: ["NEAR_MAP_KEY"], run: [] })
+  && JSON.stringify(jobEnvDiffOf({ EXAM_BRAIN_PROVIDER: "openai", SW_A: "on" }, { EXAM_BRAIN_PROVIDER: "deepseek", SW_A: "on", lower_x: "1" })) === JSON.stringify({ switches: [], run: ["EXAM_BRAIN_PROVIDER"] })
+  && jobEnvDiffOf(null, {}) === null && jobEnvDiffOf({}, undefined) === null);
+
+t("写しに無いスイッチ: 頼みの env で違う → same（止めない）・頼みでも違わない → 止める・頼みが読めない → unknown・写しにある時と switch_same 以外は今まで通り",
+  (() => {
+    const side = { pairs: { SCREENING_STATIC_TEXTS_EXTRA: "x" }, switches: { PICKUP_ORDER_ANALYZED_FIRST: "on" }, run: { model: "m" } };
+    const ss = { verdict: "switch_same" as const, tested: ["NEAR_MAP_KEY"], others: [], run: [], hidden: 0 };
+    const t2 = ["NEAR_MAP_KEY", "NEAR_MAP_KEY_STAGE"];
+    const a = envWithJobOf(ss, side, side, t2, { switches: ["NEAR_MAP_KEY"] });
+    const b = envWithJobOf(ss, side, side, t2, { switches: [] });
+    const c = envWithJobOf(ss, side, side, t2, null);
+    const d = envWithJobOf(ss, side, side, ["PICKUP_ORDER_ANALYZED_FIRST"], { switches: ["PICKUP_ORDER_ANALYZED_FIRST"] });
+    const e = envWithJobOf({ ...ss, verdict: "differ" }, side, side, t2, { switches: ["NEAR_MAP_KEY"] });
+    return a.env?.verdict === "same" && a.testedDiff === 1 && !String(a.note).includes("NEAR_MAP_KEY")
+      && b.env?.verdict === "switch_same" && b.testedDiff === 0
+      && c.env?.verdict === "unknown" && /確かめられない/.test(String(c.note))
+      && d.env?.verdict === "switch_same" && d.note === null && e.env?.verdict === "differ" && e.note === null
+      && !sheetMeasureOf(a.env, { off: "h", on: "h" }).stop && !!sheetMeasureOf(b.env, { off: "h", on: "h" }, null, b.testedDiff).stop && !sheetMeasureOf(c.env, { off: "h", on: "h" }).stop;
+  })());
+
 // ─── 台本の小さな関数 ───
+t("係の頼みの控えの名札: 時刻のあとの全部（- を含む名札も）・形の違うファイル名は null",
+  doneLabelOf("2026-12-29T02-56-16-295Z-cat1943e-on.json") === "cat1943e-on" && doneLabelOf("2026-12-30T03-00-00-000Z-nmk1890s-on-1230.json") === "nmk1890s-on-1230"
+  && doneLabelOf("cat1943e-on.json") === null && doneLabelOf("2026-12-29T02-56-16-295Z-x.json.claimed") === null);
 t("控えの置き場: 部分の名札 -m/-a/-g を外す", realmissNoteFileOf("R", "rt-on-1228-m").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json" && realmissNoteFileOf("R", "rt-on-1228").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json");
 t("控えの on の一覧: 全部 on の組で名札か部分の名札が合う時だけ・main の組・読めない・合わない名札は null",
   realmissOnOf(JSON.stringify({ label: "rt-on-1228", group: "on", on: ["A", "B"], parts: [{ label: "rt-on-1228-m" }] }), "rt-on-1228-m")?.join() === "A,B"

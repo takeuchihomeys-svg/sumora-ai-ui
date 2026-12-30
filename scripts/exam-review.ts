@@ -9,9 +9,12 @@
 //   --targets  効くはずの問題（無い時は「届かず」を拾わない）
 //   --write    <exam-cache>/exam-review/<on>.json に1枚を残す（数と問題の id だけ）
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { bundleNoteOf, envDiffNamesOf, examReviewOf, reviewLines, type ExamKeys, type ReviewRow } from "./lib/exam-review";
+import {
+  bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  type ExamKeys, type ReviewRow, type ReviewSheet,
+} from "./lib/exam-review";
 import { examStageKeys } from "./lib/exam-scope";
 import { envCheckOf, PRE_SECRET_NAME_RE } from "./lib/exam-pre-decision-same";
 import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, switchNamesOf } from "./exam-pre-decision-same";
@@ -64,56 +67,134 @@ function examKeysOf(repo: string, offHead: string | null, onHead: string | null,
   return { off: pick(offHead), on: pick(onHead), toolChanged };
 }
 
+type BuildIn = { onL: string; offL: string; results: string; problems: string; given: string[]; targets: string[]; cacheRoot: string };
+/** 1つの対の振り返りの1枚（答案・meta・控え・係の結果・git を読むだけ・書かない） */
+function buildSheet(i: BuildIn): ReviewSheet {
+  const { onL, offL, results, problems, given, targets, cacheRoot } = i;
+  // 答案が無い側も1枚は出す（#2079 の線「振り返りが出ない試験 0」・12/29 の晩の全部 on は通信の落ちで答案のファイルが無かった）
+  const side = (label: string) => {
+    const file = join(results, `${label}.jsonl`);
+    const text = readOr(file);
+    const metaText = readOr(metaFileOf(file));
+    return { label, ...(text === null ? { rows: [] as ReviewRow[], bad: 0 } : rowsOfJsonl(text)), missing: text === null, metaText, env: envSideOfTexts(metaText, readOr(matmissFileOf(file))), head: headOfMetaText(metaText) };
+  };
+  const off = side(offL), on = side(onL);
+  // 係の頼みの env（done/ の控え・rt は部分を外した名札）: 答案の写しに無い試すスイッチ（1本ずつの比べの組）の値はここで見る
+  const jobOf = (l: string) => pairSideOf(l)?.job ?? l;
+  const jobDiff = jobEnvDiffOf(doneEnvOf(cacheRoot, jobOf(offL)), doneEnvOf(cacheRoot, jobOf(onL)));
+  const jobSw = jobDiff?.switches ?? [];
+  // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → 係の頼みの env の違い → off と on の写しの env で値の違うスイッチ → meta.switches の違い の順（_STAGE も同じスイッチ）
+  const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
+  const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
+  const diffNames = envDiffNamesOf(off.env, on.env);
+  const actualSw = diffNames ? [...diffNames].filter((k) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)).sort() : null;
+  const tested = given.length ? withStage(given) : noteOn ? withStage(noteOn) : jobSw.length ? withStage(jobSw) : actualSw?.length ? actualSw : switchDiffOf(off.metaText, on.metaText);
+  const testedFrom = given.length ? "--switch" : noteOn ? "晩の組の控え" : jobSw.length ? "係の頼みの env の違い" : actualSw?.length ? "off と on の写しの env の違い" : "meta.switches の違い";
+  // 写しに試すスイッチの値が無い時だけ、頼みの env で off と on の違いを確かめる（12/30: 見えないのを「同じ」と読んで1枚が全部「物差しの誤り」になっていた）
+  const fixed = envWithJobOf(off.env && on.env ? envCheckOf(off.env, on.env, tested) : null, off.env, on.env, tested, jobDiff);
+  const env = fixed.env;
+  const testedDiff = fixed.testedDiff ?? (diffNames ? tested.filter((n) => diffNames.has(n)).length : null);
+  // 頼みのスイッチ（係の結果の switch）と実際の違いが合わない時は「束で比べた」の注（W1 の cat1943e・q003r の形）
+  const declaredOf = (label: string): string[] => { try { const t = readOr(join(cacheRoot, "exam-queue", "results", `${label}.json`)); return t ? switchNamesOf(String((JSON.parse(t) as { switch?: unknown }).switch ?? "").split(/[（(]/)[0]) : []; } catch { return []; } };
+  const declared = given.length ? given : declaredOf(onL).length ? declaredOf(onL) : declaredOf(offL);
+  const stageOf = (t: string | null) => { try { return String((t ? (JSON.parse(t) as { stage?: unknown }) : {}).stage ?? ""); } catch { return ""; } };
+  const stage = stageOf(on.metaText) === "brain" && stageOf(off.metaText) === "brain" ? "brain" : "draft";
+  // 答案の置き場（<repo>/scripts/brain-exam/results）の3つ上が、流した版の倉庫（git の読みはそこで）
+  const examKeys = examKeysOf(resolve(results, "../../.."), off.head, on.head, stage, join(cacheRoot, "exam-review", "stage-keys.json"));
+  const sheet = examReviewOf({
+    on: { label: onL, rows: on.rows }, off: { label: offL, rows: off.rows },
+    accept: acceptMapOf(readOr(problems)), switches: tested, targets,
+    env, heads: { off: off.head, on: on.head }, examKeys, testedDiff,
+  });
+  sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
+  for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
+  if (fixed.note) sheet.warnings.push(fixed.note);
+  const actualAll = [...new Set([...(actualSw ?? []), ...jobSw])].sort();
+  const bundle = !noteOn && actualAll.length ? bundleNoteOf(declared, actualAll) : null;
+  if (bundle) sheet.warnings.push(bundle);
+  if (jobDiff?.run.length) sheet.warnings.push(`係の頼みの回の設定が off と on で違う（${jobDiff.run.map(maskName).join("・")}）`);
+  if (on.bad || off.bad) sheet.warnings.push(`読めない行 on ${on.bad}・off ${off.bad}`);
+  if (!existsSync(problems)) sheet.warnings.push("問題集を読めない（正解の道が無い＝順番・土台の分けが弱い）");
+  return sheet;
+}
+/** 係の頼みの控えのファイル名 → 名札（<時刻>-<名札>.json の時刻のあとの全部・形が違えば null・純関数） */
+export const doneLabelOf = (f: string): string | null => { const m = /^\d{4}-\d\d-\d\dT[\d-]+Z-(.+)\.json$/.exec(f); return m ? m[1] : null; };
+let doneList: string[] | null = null;
+/** 係の頼みの控え（exam-queue/done/<時刻>-<名札>.json）の env（同じ名札は新しい方・控えが無い・読めない時は null） */
+function doneEnvOf(cacheRoot: string, job: string): Record<string, unknown> | null {
+  const d = join(cacheRoot, "exam-queue", "done");
+  try {
+    doneList ??= readdirSync(d).filter((f) => f.endsWith(".json")).sort();
+    const f = [...doneList].reverse().find((x) => doneLabelOf(x) === job);
+    if (!f) return null;
+    const j = JSON.parse(readFileSync(join(d, f), "utf8")) as { env?: unknown };
+    return j?.env && typeof j.env === "object" && !Array.isArray(j.env) ? (j.env as Record<string, unknown>) : {};
+  } catch { return null; }
+}
+const mtimeOf = (p: string): number => { try { return statSync(p).mtimeMs; } catch { return 0; } };
+/** 係が終えた頼みの名札（exam-queue/results/<label>.json・.underlay などの付きは外す） */
+const finishedJobsOf = (cacheRoot: string): Set<string> => { try { return new Set(readdirSync(join(cacheRoot, "exam-queue", "results")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((n) => !n.includes("."))); } catch { return new Set(); } };
+const shortList = (a: readonly string[], n = 6) => (a.length ? `（${a.slice(0, n).join("・")}${a.length > n ? ` ほか ${a.length - n}` : ""}）` : "");
+
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
   (async () => {
     const args = process.argv.slice(2);
     const opt = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
-    const onL = opt("on"), offL = opt("off");
-    if (!onL || !offL) { console.error("使い方: --on=<label> --off=<label>（scripts/exam-review.ts の頭を見る）"); process.exit(2); }
     const results = resolve(opt("results") || "scripts/brain-exam/results");
     const problems = opt("problems") || join(dirname(results), "problems.json");
-    // 答案が無い側も1枚は出す（#2079 の線「振り返りが出ない試験 0」・12/29 の晩の全部 on は通信の落ちで答案のファイルが無かった）
-    const side = (label: string) => {
-      const file = join(results, `${label}.jsonl`);
-      const text = readOr(file);
-      const metaText = readOr(metaFileOf(file));
-      return { label, ...(text === null ? { rows: [] as ReviewRow[], bad: 0 } : rowsOfJsonl(text)), missing: text === null, metaText, env: envSideOfTexts(metaText, readOr(matmissFileOf(file))), head: headOfMetaText(metaText) };
-    };
-    const off = side(offL), on = side(onL);
     const cacheRoot = (await import("./lib/llm-cassette")).examCacheRoot();
-    // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → off と on の env で値の違うスイッチ → meta.switches の違い の順（_STAGE も同じスイッチ）
-    const given = switchNamesOf(opt("switch"));
-    const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
-    const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
-    const diffNames = envDiffNamesOf(off.env, on.env);
-    const actualSw = diffNames ? [...diffNames].filter((k) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)).sort() : null;
-    const tested = given.length ? withStage(given) : noteOn ? withStage(noteOn) : actualSw?.length ? actualSw : switchDiffOf(off.metaText, on.metaText);
-    const testedFrom = given.length ? "--switch" : noteOn ? "晩の組の控え" : actualSw?.length ? "off と on の env の違い" : "meta.switches の違い";
-    const env = off.env && on.env ? envCheckOf(off.env, on.env, tested) : null;
-    const testedDiff = diffNames ? tested.filter((n) => diffNames.has(n)).length : null;
-    // 頼みのスイッチ（係の結果の switch）と実際の違いが合わない時は「束で比べた」の注（W1 の cat1943e・q003r の形）
-    const declaredOf = (label: string): string[] => { try { const t = readOr(join(cacheRoot, "exam-queue", "results", `${label}.json`)); return t ? switchNamesOf(String((JSON.parse(t) as { switch?: unknown }).switch ?? "").split(/[（(]/)[0]) : []; } catch { return []; } };
-    const declared = given.length ? given : declaredOf(onL).length ? declaredOf(onL) : declaredOf(offL);
-    const stageOf = (t: string | null) => { try { return String((t ? (JSON.parse(t) as { stage?: unknown }) : {}).stage ?? ""); } catch { return ""; } };
-    const stage = stageOf(on.metaText) === "brain" && stageOf(off.metaText) === "brain" ? "brain" : "draft";
-    // 答案の置き場（<repo>/scripts/brain-exam/results）の3つ上が、流した版の倉庫（git の読みはそこで）
-    const examKeys = examKeysOf(resolve(results, "../../.."), off.head, on.head, stage, join(cacheRoot, "exam-review", "stage-keys.json"));
-    const sheet = examReviewOf({
-      on: { label: onL, rows: on.rows }, off: { label: offL, rows: off.rows },
-      accept: acceptMapOf(readOr(problems)), switches: tested,
-      targets: opt("targets").split(",").map((s) => s.trim()).filter(Boolean),
-      env, heads: { off: off.head, on: on.head }, examKeys, testedDiff,
-    });
-    sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
-    for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
-    const bundle = !noteOn && actualSw ? bundleNoteOf(declared, actualSw) : null;
-    if (bundle) sheet.warnings.push(bundle);
-    if (on.bad || off.bad) sheet.warnings.push(`読めない行 on ${on.bad}・off ${off.bad}`);
-    if (!existsSync(problems)) sheet.warnings.push("問題集を読めない（正解の道が無い＝順番・土台の分けが弱い）");
+    const dir = join(cacheRoot, "exam-review");
+    const catchArg = args.find((a) => a === "--catch-up" || a.startsWith("--catch-up="));
+    if (catchArg) {
+      // 追いつき（#2079 の線「振り返りが出ない試験 0」）: 係が両方終えた対で、1枚が無いか答案より古い物だけ書く（読むだけ・LLM 0・DB 0）
+      const days = Math.max(1, Number(catchArg.split("=")[1] ?? 8) || 8);
+      const since = Date.now() - days * 86_400_000;
+      const answers = readdirSync(results).filter((f) => f.endsWith(".jsonl") && mtimeOf(join(results, f)) >= since).map((f) => f.slice(0, -".jsonl".length));
+      const { pairs, lone } = reviewPairsOf(answers, finishedJobsOf(cacheRoot));
+      const again = args.includes("--again");
+      mkdirSync(dir, { recursive: true });
+      const jobFile = (j: string) => join(cacheRoot, "exam-queue", "results", `${j}.json`);
+      const index: Array<Record<string, unknown>> = [];
+      const sheets: ReviewSheet[] = [];
+      const missingPairs: string[] = [], stoppedPairs: string[] = [];
+      let wrote = 0, kept = 0, running = 0;
+      for (const p of pairs) {
+        if (p.running) { running++; index.push({ on: p.on, off: p.off, state: "running" }); continue; }
+        const out = join(dir, `${p.on}.json`);
+        const newest = Math.max(mtimeOf(join(results, `${p.on}.jsonl`)), mtimeOf(join(results, `${p.off}.jsonl`)), mtimeOf(jobFile(p.onJob)), mtimeOf(jobFile(p.offJob)));
+        let sheet: ReviewSheet | null = null, state = "kept";
+        if (!again && mtimeOf(out) > newest) { try { sheet = JSON.parse(readFileSync(out, "utf8")) as ReviewSheet; kept++; } catch { sheet = null; } }
+        if (!sheet) {
+          sheet = buildSheet({ onL: p.on, offL: p.off, results, problems, given: [], targets: [], cacheRoot });
+          writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), ...sheet }, null, 1));
+          wrote++; state = "written";
+          console.log(reviewLines(sheet)[0]);
+        }
+        sheets.push(sheet);
+        // 答案の無い側はファイルで見る（注の字で数えると「⚠ 物差し」まで入った・12/30）
+        const missing = !existsSync(join(results, `${p.on}.jsonl`)) || !existsSync(join(results, `${p.off}.jsonl`));
+        const stopped = (sheet.warnings ?? []).some((w) => w.startsWith("⚠ 物差し"));
+        if (missing) missingPairs.push(p.on);
+        if (stopped) stoppedPairs.push(p.on);
+        index.push({ on: p.on, off: p.off, state, compared: sheet.problems?.compared ?? 0, picks: sheet.picks?.length ?? 0, byReason: sheet.byReason, missing, stopped });
+      }
+      const cross = crossTypesOf(sheets);
+      const sum = Object.fromEntries(REVIEW_REASONS.map((r) => [r, sheets.reduce((a, s) => a + (Number(s.byReason?.[r]) || 0), 0)])) as Record<string, number>;
+      const rep = cross.filter((c) => c.n >= 2);
+      console.log(`- 振り返りの追いつき（${days} 日・答案の名札 ${answers.length}）: 対 ${pairs.length}（今書いた ${wrote}・前から ${kept}・係が流れ中 ${running}）・相手の無い名札 ${lone.length}${shortList(lone)}`);
+      console.log(`  答案の無い側のある対 ${missingPairs.length}${shortList(missingPairs)}・物差しで止めた対 ${stoppedPairs.length}${shortList(stoppedPairs)}`);
+      console.log(`  訳の合計（拾った ${sheets.reduce((a, s) => a + (s.picks?.length ?? 0), 0)}）: ${REVIEW_REASONS.map((r) => `${r} ${sum[r]}`).join("・")}`);
+      console.log(`  ${days} 日の同じ型（2回以上・柱の子の行の候補）: ${rep.length ? rep.slice(0, 8).map((c) => `${c.type} ${c.n}（対 ${c.pairs}）`).join("／") : "なし"}`);
+      writeFileSync(join(dir, "_index.json"), JSON.stringify({ at: new Date().toISOString(), days, answers: answers.length, wrote, kept, running, pairs: index, lone, missingPairs, stoppedPairs, sum, cross }, null, 1));
+      console.log("  残した: exam-review/_index.json（対ごとの1枚は exam-review/<on>.json）");
+      return;
+    }
+    const onL = opt("on"), offL = opt("off");
+    if (!onL || !offL) { console.error("使い方: --on=<label> --off=<label>／--catch-up[=日数]（scripts/exam-review.ts の頭を見る）"); process.exit(2); }
+    const sheet = buildSheet({ onL, offL, results, problems, given: switchNamesOf(opt("switch")), targets: opt("targets").split(",").map((s) => s.trim()).filter(Boolean), cacheRoot });
     for (const l of reviewLines(sheet)) console.log(l);
     const body = JSON.stringify({ at: new Date().toISOString(), ...sheet }, null, 1);
     if (args.includes("--write")) {
-      const dir = join(cacheRoot, "exam-review");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `${onL}.json`), body);
       console.log(`  残した: exam-review/${onL}.json`);
