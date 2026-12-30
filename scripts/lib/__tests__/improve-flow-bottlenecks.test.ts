@@ -20,6 +20,8 @@ import { backdataFacts } from "../../check-improve-flow"; // 12/26 W2（#1764 �
 import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
+import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
+import { GATE_TESTS } from "../changed-tests"; // 12/30 統括役（#2113）
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
 import { CHAIN_RED_NIGHTS, type QualityChainFact, type ChainRedKind } from "../quality-chain-health"; // 12/25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { KB_DIGEST_STALE_DAYS } from "../kb-digest-plan"; // 12/25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
@@ -146,7 +148,7 @@ const green: FlowFacts = {
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
-  changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0 } }, // 12/25 W1（#1709 の記録）
+  changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: 5, gateNg: 0 } }, // 12/25 W1（#1709 の記録）・12/30 統括役（#2113）: 関所の欄
   qualityChain: { nights: Array.from({ length: 7 }, (_, i) => ({ night: new Date(Date.parse("2026-12-22T00:00:00Z") - i * 86_400_000).toISOString().slice(0, 10), items: [] })), maxNights: 7 }, // 12/25 W1（#1719）
   reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
@@ -1232,7 +1234,9 @@ t("輪の効き: 確かめた本数が候補の半分以上＝緑・半分未満
   assert.equal(st({ ...green, switchEffect: undefined }, "switch_effect_loop").state, "unknown");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
   // 2026-12-25 統括役（合流 W1 #1719 × W2 #1704）: 変えたファイルの試験の行 → 質の仕組みの晩の数えの2行（W1）→ 輪の効き（W2）→ 研究の型の行（配列の最後）
-  assert.equal(ids.indexOf("quality_chain_jobs_3nights"), ids.indexOf("changed_tests_main_head") + 1, "質の仕組みの晩の数えの行は変えたファイルの試験の行の後");
+  //   2026-12-30 統括役（#2113）: 変えたファイルの試験の行は2行（記録の行 changed_tests_main_head → 合流の前の関所 gate_tests_before_merge）
+  assert.equal(ids.indexOf("gate_tests_before_merge"), ids.indexOf("changed_tests_main_head") + 1, "合流の前の関所の行は記録の行の後");
+  assert.equal(ids.indexOf("quality_chain_jobs_3nights"), ids.indexOf("gate_tests_before_merge") + 1, "質の仕組みの晩の数えの行は変えたファイルの試験の2行の後");
   assert.equal(ids.indexOf("quality_chain_ledger_3nights"), ids.indexOf("quality_chain_jobs_3nights") + 1, "台帳の口の行は晩の数えの行の後");
   assert.equal(ids.indexOf("switch_effect_loop"), ids.indexOf("quality_chain_ledger_3nights") + 1, "輪の効きの行は質の仕組みの2行の後・研究の型の行（配列の最後）の前");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
@@ -1354,6 +1358,49 @@ t("changed-tests の回の記録: 無い＝赤・main の頭か祖先の記録�
   try { assert.equal(changedTestsFacts(dir), null); } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/changedTests: changedTestsFacts\(\)/.test(src), "collectFlowFacts の返す物に changedTests が無い");
+});
+// 2026-12-30 統括役（流れの点検 9:38・台帳 #2113）: 関所は GitHub で push の後にしか回らない＝合流の前の changed-tests の記録の関所の欄で見る
+t("#2113 合流の前の関所: 関所 5/5 緑＝緑・関所の赤＝赤（main_failing）・本数不足＝赤（owner_stalled）・欄なし・試験 0 本・祖先の後に変わった・記録なし＝未・行は changed_tests_main_head の後", () => {
+  const H = "a".repeat(40), Q = "q".repeat(40);
+  const base: ChangedTestsFact = { mainHead: H, records: 3, exact: true, sinceFiles: [], rec: { head: H, at: "2026-12-30T00:00:00Z", ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: 5, gateNg: 0 } };
+  const v = (f: ChangedTestsFact | null | undefined) => gateBeforeMergeVerdict(f);
+  assert.equal(GATE_TESTS.length, 5, "関所の本数（名簿が変わったらこの試験の数も直す）");
+  assert.deepEqual(v(base), { state: "ok", why: "main の頭の記録 aaaaaaaaa で関所 5/5 本とも緑（合流の前に回した）" });
+  // 12/30 の実物の形: W2 の (s?key) が regex-lost-backslash で落ちたまま main に入った
+  const ng = v({ ...base, rec: { ...base.rec!, gateNg: 1, ng: 1, ok: 79 } });
+  assert.equal(ng.state, "bad"); assert.equal(ng.stall, "main_failing"); assert.match(ng.why, /関所の赤 1\/5（NG・時間切れ・既知の赤/);
+  const few = v({ ...base, rec: { ...base.rec!, gate: 3 } });
+  assert.equal(few.state, "bad"); assert.equal(few.stall, "owner_stalled"); assert.match(few.why, /関所を 3\/5 本しか回していない/);
+  assert.equal(gateBeforeMergeVerdict({ ...base, rec: { ...base.rec!, gate: 3 } }, 3).state, "ok", "本数の線は名簿の長さ（引数で渡せる）");
+  // 未（赤にしない）の4つ
+  assert.equal(v(undefined).state, "unknown"); assert.equal(v(null).state, "unknown"); assert.equal(v({ ...base, rec: null }).state, "unknown");
+  const old = v({ ...base, rec: { ...base.rec!, gate: null } });
+  assert.equal(old.state, "unknown"); assert.ok(old.why.includes("関所の欄が無い"), old.why);
+  const { gate: _g, gateNg: _n, ...noField } = base.rec!; void _g; void _n;
+  assert.equal(v({ ...base, rec: noField }).state, "unknown", "欄そのものが無い（undefined）も未");
+  assert.equal(v({ ...base, rec: { ...base.rec!, ran: 0, ok: 0, gate: 0 } }).state, "unknown", "試験 0 本の回（変えたファイル 0）で関所を責めない");
+  const since = v({ ...base, exact: false, rec: { ...base.rec!, head: Q, gateNg: 1 }, sinceFiles: ["app/lib/a.ts"] });
+  assert.equal(since.state, "unknown", "祖先の記録の後に変わった＝changed_tests_main_head が赤で出す（同じ原因で赤を2つ出さない・古い関所の赤も出さない）");
+  assert.equal(v({ ...base, exact: false, rec: { ...base.rec!, head: Q }, sinceFiles: [] }).state, "ok", "祖先の記録の後が文書だけ＝その記録で見る");
+  // 読み手: 関所の欄を読む・欄の無い前の記録は null（0 と取らない）
+  const line = (extra: Record<string, unknown>) => JSON.stringify({ at: "2026-12-30T01:00:00Z", base: "b", head: H, dirty: false, label: "l", changed: 3, picks: 9, ran: 9, ok: 9, ng: 0, to: 0, knownRed: 0, skipped: 0, untested: 0, sec: 9, ...extra });
+  assert.deepEqual([changedTestsFactOf(line({ gate: 5, gateNg: 1 }), H, () => false, () => [])?.rec?.gate, changedTestsFactOf(line({ gate: 5, gateNg: 1 }), H, () => false, () => [])?.rec?.gateNg], [5, 1]);
+  assert.equal(changedTestsFactOf(line({}), H, () => false, () => [])?.rec?.gate, null, "12/30 より前の記録は欄なし＝null");
+  assert.equal(changedTestsFactOf(line({ gate: "5" }), H, () => false, () => [])?.rec?.gate, null, "数でない欄は null");
+  // 流れの点検の行: 緑の事実で緑・関所の赤で赤（型つき）・位置は changed_tests_main_head のすぐ後・持ち主と知見
+  assert.equal(st(green, "gate_tests_before_merge").state, "ok");
+  const red = st({ ...green, changedTests: { ...green.changedTests!, rec: { ...green.changedTests!.rec!, gateNg: 2 } } }, "gate_tests_before_merge");
+  assert.equal(red.state, "bad"); assert.equal(red.stall, "main_failing");
+  assert.equal(st({ ...green, changedTests: null }, "gate_tests_before_merge").state, "unknown", "記録なしの赤は changed_tests_main_head の物");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("gate_tests_before_merge"), ids.indexOf("changed_tests_main_head") + 1, "changed-tests の記録の行のすぐ後");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "gate_tests_before_merge");
+  assert.equal(row?.owner, "統括役"); assert.deepEqual(row?.kb, ["9e0ef8e5", "02bcc683"]); assert.ok(row?.must.includes(`関所 ${GATE_TESTS.length}本`), row?.must);
+  // 関所の試験の行（gate_tests_green）も判定が型を持つ（9:38 の「型なし 1」）
+  const g = st({ ...green, gateTests: { state: "ng", sha: H, mainSha: H, mainAt: "2026-12-30T00:00:00Z", lines: ["ng app/lib/__tests__/regex-lost-backslash.test.ts"] } }, "gate_tests_green");
+  assert.equal(g.state, "bad"); assert.equal(g.stall, "main_failing");
+  const stale = st({ ...green, gateTests: { ...green.gateTests!, sha: "b".repeat(40), mainAt: new Date(NOW - 2 * 3_600_000).toISOString() } }, "gate_tests_green");
+  assert.equal(stale.state, "bad"); assert.equal(stale.stall, "owner_stalled");
 });
 // 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「quality-chain-health の赤を流れの点検の行にする（3日続いたら台帳に1行・同じ題は1行）」）
 t("#1719: 質の仕組みの朝の点検の赤が3晩続いたら流れの点検の赤（晩の数え・台帳の2行に分ける）", () => {

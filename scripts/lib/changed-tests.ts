@@ -11,11 +11,41 @@
 //     残り 430本は名前でなく import でつながる＝import のたどり（間接も）が要る
 import { posix } from "node:path";
 
-export type Why = "self" | "pair" | "reader" | "import";
+export type Why = "gate" | "self" | "pair" | "reader" | "import";
 /** 選んだ試験（via＝一番強い訳の変えたファイル・vias＝この試験が見る変えたファイル全部・depth＝import の段（直接 1）・ほかは 0・reasons＝訳の数） */
 export type TestPick = { test: string; why: Why; via: string; vias: string[]; depth: number; reasons: number };
-export const WHY_RANK: Record<Why, number> = { self: 0, pair: 1, reader: 2, import: 3 };
-export const WHY_JA: Record<Why, string> = { self: "試験そのもの", pair: "対の試験", reader: "名前で読む", import: "import" };
+export const WHY_RANK: Record<Why, number> = { gate: -1, self: 0, pair: 1, reader: 2, import: 3 };
+export const WHY_JA: Record<Why, string> = { gate: "関所（毎回）", self: "試験そのもの", pair: "対の試験", reader: "名前で読む", import: "import" };
+
+/** 関所の試験（GitHub の .github/workflows/gate-tests.yml の for の名簿と同じ順・試験 changed-tests.test が yml と突き合わせて、ずれたら止める）。
+ *  2026-12-30 統括役（流れの点検 9:38 の赤 gate_tests_green・台帳 #2113・KB 9e0ef8e5「ボトルネックは見つけ次第埋める」）:
+ *    関所は木の全部を見る試験で、変えたファイルからは選ばれない。GitHub では main への push の後にしか回らない。
+ *    そのため 12/29 の W2 の試験ファイルの (s?key)（\s? の \ 抜けと同じ形）が、作業員の changed-tests・統括役の合流の前の changed-tests（80本 OK）を
+ *    すり抜け、今朝の束 e8f1521f8 で main に入ってから GitHub の regex-lost-backslash で落ちた。
+ *    形（決まり8 ①）: 合流の前の確かめ（順に行う手）の中で、変えたファイルの試験の前に関所を毎回回す（分かれ道は作らない）。
+ *    入れ物: 名簿はここだけ（yml は写し・試験が突き合わせる）。回の記録に関所の欄（gate・gateNg）を足し、流れの点検の行 gate_tests_before_merge が読む */
+export const GATE_TESTS: readonly string[] = [
+  "app/lib/__tests__/switch-stage.test.ts",
+  "scripts/lib/__tests__/stage-coverage.test.ts",
+  "scripts/lib/__tests__/switch-mark-coverage.test.ts",
+  "app/lib/__tests__/core-material-marks.test.ts",
+  "app/lib/__tests__/regex-lost-backslash.test.ts",
+];
+/** gate-tests.yml の「for t in <名簿>; do」の名簿を読む（無ければ空）。純関数 */
+export function gateTestsInWorkflow(yml: string): string[] {
+  const m = yml.match(/for t in ([^;\n]+); do/);
+  return m ? m[1].trim().split(/\s+/).filter(Boolean) : [];
+}
+/** 選んだ試験の頭に関所を足す（置き場にある物だけ・もう選んだ関所は訳を「関所」に替えて頭へ動かす・変えたファイルの vias は残す）。純関数 */
+export function withGateTests(picks: ReadonlyArray<TestPick>, idx: Pick<RepoIndex, "tests">, gate: readonly string[] = GATE_TESTS): TestPick[] {
+  const have = new Set(idx.tests);
+  const head = gate.filter((t) => have.has(t)).map((t): TestPick => {
+    const p = picks.find((x) => x.test === t);
+    return { test: t, why: "gate", via: p ? p.via : "gate-tests.yml と同じ名簿", vias: p ? [...p.vias] : [], depth: 0, reasons: p ? p.reasons : 1 };
+  });
+  const inHead = new Set(head.map((x) => x.test));
+  return [...head, ...picks.filter((p) => !inHead.has(p.test))];
+}
 
 const SRC_EXT_RE = /\.(tsx?|jsx?|mjs|cjs)$/;
 /** 試験のファイルか（__tests__/<名>.test.ts(x)・tests/ の下の <名>.test.js など） */
@@ -280,7 +310,7 @@ export function resultLine(p: TestPick, o: TestOutcome, sec: number, knownRed = 
 export function summaryLine(changed: number, picks: ReadonlyArray<TestPick>, ran: ReadonlyArray<{ mark: string }>, skipped: number, untested: number): string {
   const by = (w: Why) => picks.filter((p) => p.why === w).length;
   const n = (m: string) => ran.filter((r) => r.mark === m).length;
-  return `変えたファイル ${changed}・試験 ${picks.length}（試験そのもの ${by("self")}・対 ${by("pair")}・名前で読む ${by("reader")}・import ${by("import")}）・回した ${ran.length}：OK ${n("OK")}・NG ${n("NG")}・時間切れ ${n("TO")}・既知の赤 ${n("既知の赤")}`
+  return `変えたファイル ${changed}・試験 ${picks.length}（関所 ${by("gate")}・試験そのもの ${by("self")}・対 ${by("pair")}・名前で読む ${by("reader")}・import ${by("import")}）・回した ${ran.length}：OK ${n("OK")}・NG ${n("NG")}・時間切れ ${n("TO")}・既知の赤 ${n("既知の赤")}`
     + `${n("写し") ? `・写しの都合 ${n("写し")}（node_modules のある写しで回すと決まる）` : ""}`
     + `${skipped ? `・上限で回していない ${skipped}（--max=0 で全部）` : ""}${untested ? `・試験の無い変えたファイル ${untested}` : ""}`;
 }
@@ -294,15 +324,20 @@ export type ChangedTestsRecord = {
   changed: number; picks: number; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number; untested: number; sec: number;
   /** 写しの都合（node_modules の無い写しで、cwd の node_modules を直に見る試験が落ちた数・NG に入れない）。12/25 から・前の行には無い */
   copy: number;
+  /** 関所（GATE_TESTS）を回した数と、そのうち NG・時間切れ・既知の赤の数（GitHub の関所は既知の赤の名簿を知らず落ちる＝関所では赤に数える・写しの都合は数えない）。
+   *  2026-12-30 から・前の行には無い（流れの点検 gate_tests_before_merge は「欄が無い」と分ける） */
+  gate: number; gateNg: number;
 };
 export function changedTestsRecordOf(o: {
   at: string; base: string | null; head: string; dirty: boolean; label: string; changed: number; picks: number;
-  ran: ReadonlyArray<{ mark: string }>; skipped: number; untested: number; sec: number;
+  ran: ReadonlyArray<{ mark: string; gate?: boolean }>; skipped: number; untested: number; sec: number;
 }): ChangedTestsRecord {
   const n = (m: string) => o.ran.filter((r) => r.mark === m).length;
+  const gates = o.ran.filter((r) => r.gate === true);
   return {
     at: o.at, base: o.base, head: o.head, dirty: o.dirty, label: o.label, changed: o.changed, picks: o.picks,
     ran: o.ran.length, ok: n("OK"), ng: n("NG"), to: n("TO"), knownRed: n("既知の赤"), copy: n("写し"), skipped: o.skipped, untested: o.untested, sec: Math.round(o.sec),
+    gate: gates.length, gateNg: gates.filter((r) => r.mark === "NG" || r.mark === "TO" || r.mark === "既知の赤").length,
   };
 }
 /** 記録を書くか（CHANGED_TESTS_RECORD=off で止める）。純関数 */

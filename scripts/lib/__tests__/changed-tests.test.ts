@@ -12,6 +12,7 @@ import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
   selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick,
+  GATE_TESTS, gateTestsInWorkflow, withGateTests,
 } from "../changed-tests";
 
 let ok = 0;
@@ -170,7 +171,7 @@ t("結果の見分け: 終わりの番号・時間切れ・終わりの番号 0 
 t("回の記録（統括役 12/25 05:36）: 時刻・base・head・作業中か・回した数・OK・NG・時間切れ・既知の赤・上限で回していない数・止める CHANGED_TESTS_RECORD=off", () => {
   const r = changedTestsRecordOf({ at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7,
     ran: [{ mark: "OK" }, { mark: "OK" }, { mark: "NG" }, { mark: "TO" }, { mark: "既知の赤" }], skipped: 2, untested: 1, sec: 12.6 });
-  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, copy: 0, skipped: 2, untested: 1, sec: 13 });
+  assert.deepEqual(r, { at: "2026-12-25T06:00:00Z", base: "b".repeat(40), head: "h".repeat(40), dirty: false, label: "bbbbbbbbb..hhhhhhhhh", changed: 5, picks: 7, ran: 5, ok: 2, ng: 1, to: 1, knownRed: 1, copy: 0, skipped: 2, untested: 1, sec: 13, gate: 0, gateNg: 0 });
   assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: true, label: "--files", changed: 0, picks: 0, ran: [], skipped: 0, untested: 0, sec: 0 }).ran, 0, "変えたファイル 0 の回も1行");
   assert.equal(changedTestsRecordOn({}), true); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: " OFF " }), false); assert.equal(changedTestsRecordOn({ CHANGED_TESTS_RECORD: "on" }), true);
   assert.equal(CHANGED_TESTS_RUNS_FILE, "changed-tests/runs.jsonl", "流れの点検の読み手と同じ置き場");
@@ -226,7 +227,7 @@ t("1行の形とまとめ: 印・試験・訳（import は段）・変えたフ�
   assert.match(resultLine({ ...p, why: "pair", reasons: 3 }, { mark: "NG", last: "1 failed", why: "終わりの番号 1" }, 1), /^NG  .*（対の試験: app\/lib\/aix\.ts・ほか 2）1\.0秒｜1 failed（終わりの番号 1）$/);
   assert.match(resultLine(p, { mark: "NG", last: "x", why: "終わりの番号 1" }, 1, true), /^既知の赤 /);
   const s = summaryLine(3, [p, { ...p, why: "pair" }], [{ mark: "OK" }, { mark: "NG" }], 4, 1);
-  assert.equal(s, "変えたファイル 3・試験 2（試験そのもの 0・対 1・名前で読む 0・import 1）・回した 2：OK 1・NG 1・時間切れ 0・既知の赤 0・上限で回していない 4（--max=0 で全部）・試験の無い変えたファイル 1");
+  assert.equal(s, "変えたファイル 3・試験 2（関所 0・試験そのもの 0・対 1・名前で読む 0・import 1）・回した 2：OK 1・NG 1・時間切れ 0・既知の赤 0・上限で回していない 4（--max=0 で全部）・試験の無い変えたファイル 1");
 });
 
 t("写しの都合（統括役 12/25 7時40分・pdf-sheet-crop）: node_modules の無い写しで cwd の node_modules を見る落ちだけ分ける・NG に数えない・ある写しでは分けない", () => {
@@ -283,6 +284,50 @@ t("本物④（#1700）: 週の振り返りの route と -server → conductor-r
 t("本物⑤: この台本そのものの変え → この試験（scripts の上の台本 ↔ scripts/lib/__tests__）", () => {
   assert.equal(pickOf("scripts/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
   assert.equal(pickOf("scripts/lib/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
+});
+// ── 関所（統括役 12/30・台帳 #2113）: 木の全部を見る5本を毎回先に回す・名簿は GATE_TESTS だけ（yml は写し・ここで突き合わせる） ──
+t("関所の名簿（#2113）: GATE_TESTS は gate-tests.yml の for の名簿と同じ順で同じ5本・どれも置き場にある・for の無い yml は空", () => {
+  const yml = readFileSync(join(ROOT, ".github", "workflows", "gate-tests.yml"), "utf8");
+  assert.deepEqual(gateTestsInWorkflow(yml), [...GATE_TESTS], "gate-tests.yml の for と GATE_TESTS がずれた（片方だけ直した）＝両方を同じに");
+  assert.equal(GATE_TESTS.length, 5);
+  for (const g of GATE_TESTS) assert.ok(tracked.includes(g), `関所の試験が置き場に無い: ${g}`);
+  assert.deepEqual(gateTestsInWorkflow("jobs:\n  x:\n    steps: []\n"), [], "名簿を読めない時に同じと言わない");
+  assert.deepEqual(gateTestsInWorkflow("          for t in a.ts  b.ts; do\n"), ["a.ts", "b.ts"]);
+});
+t("関所を頭に足す（#2113）: 置き場にある物だけ・名簿の順・訳は関所・もう選んだ関所は頭へ動かし出所を残す・重ならない", () => {
+  const G = ["app/lib/__tests__/switch-stage.test.ts", "app/lib/__tests__/regex-lost-backslash.test.ts"];
+  const gidx = buildRepoIndex([...Object.keys(FILES), ...G], (p) => FILES[p] ?? "", []);
+  const plain = selectTests(["app/lib/aix.ts"], gidx);
+  const w = withGateTests(plain, gidx);
+  assert.deepEqual(w.slice(0, 2).map((p) => [p.test, p.why, p.via, p.depth]), [[G[0], "gate", "gate-tests.yml と同じ名簿", 0], [G[1], "gate", "gate-tests.yml と同じ名簿", 0]], "名簿の順で頭に（置き場に無い3本は外す）");
+  assert.deepEqual(w.slice(2), plain, "後ろは元の選びのまま");
+  assert.equal(new Set(w.map((p) => p.test)).size, w.length, "重ならない");
+  // 関所の試験そのものを変えた → 頭へ動かし訳は関所・出所（変えたファイル）は残す・1本だけ
+  const self = selectTests([G[1], "app/lib/aix.ts"], gidx);
+  assert.ok(self.some((p) => p.test === G[1] && p.why === "self"), "前提: 関所の試験そのものの変えは self で選ばれる");
+  const w2 = withGateTests(self, gidx);
+  const g1 = w2.filter((p) => p.test === G[1]);
+  assert.equal(g1.length, 1, "重ならない"); assert.equal(g1[0].why, "gate");
+  assert.equal(g1[0].via, self.find((p) => p.test === G[1])!.via, "出所を残す");
+  assert.deepEqual(w2.slice(0, 2).map((p) => p.test), G);
+  // 置き場に関所が1本も無い（偽の索引）→ 何も足さない
+  assert.deepEqual(withGateTests(selectTests(["app/lib/aix.ts"], idx), idx), selectTests(["app/lib/aix.ts"], idx));
+  assert.deepEqual(withGateTests([], gidx, [G[1]]).map((p) => p.test), [G[1]], "名簿は引数で渡せる");
+});
+t("関所の記録（#2113）: 回した関所の数・関所の赤（NG・時間切れ・既知の赤／写しの都合は入れない）・まとめと1行に関所", () => {
+  const r = changedTestsRecordOf({ at: "t", base: "b", head: "h", dirty: false, label: "x", changed: 2, picks: 6,
+    ran: [{ mark: "OK", gate: true }, { mark: "NG", gate: true }, { mark: "TO", gate: true }, { mark: "既知の赤", gate: true }, { mark: "写し", gate: true }, { mark: "NG" }], skipped: 0, untested: 0, sec: 1 });
+  assert.equal(r.gate, 5); assert.equal(r.gateNg, 3, "NG・時間切れ・既知の赤（GitHub の関所は既知の赤の名簿を知らない）");
+  assert.equal(r.ng, 2, "全体の NG は今まで通り"); assert.equal(r.knownRed, 1);
+  assert.equal(changedTestsRecordOf({ at: "t", base: null, head: "h", dirty: false, label: "x", changed: 0, picks: 0, ran: [], skipped: 0, untested: 0, sec: 0 }).gate, 0, "試験 0 本の回は 0（流れの点検は ran 0 を未と見る）");
+  const gp: TestPick = { test: GATE_TESTS[0], why: "gate", via: "gate-tests.yml と同じ名簿", vias: [], depth: 0, reasons: 1 };
+  const sp: TestPick = { test: "app/lib/__tests__/aix.test.ts", why: "pair", via: "app/lib/aix.ts", vias: ["app/lib/aix.ts"], depth: 0, reasons: 1 };
+  assert.ok(summaryLine(1, [gp, sp], [{ mark: "OK" }, { mark: "OK" }], 0, 0).includes("（関所 1・試験そのもの 0・対 1・"));
+  assert.equal(resultLine(gp, { mark: "OK", last: "ok 3", why: null }, 1), `OK  ${GATE_TESTS[0]}（関所（毎回）: gate-tests.yml と同じ名簿）1.0秒｜ok 3`);
+  // 台本の配線: --no-gate の時だけ外す・記録の ran に関所の印を渡す
+  const cli = readFileSync(join(ROOT, "scripts", "changed-tests.ts"), "utf8");
+  assert.ok(/has\("no-gate"\) \? selectTests\(changed, idx\) : withGateTests\(selectTests\(changed, idx\), idx\)/.test(cli), "台本が関所を足していない");
+  assert.ok(/gate: r\.pick\.why === "gate"/.test(cli), "台本が記録に関所の印を渡していない");
 });
 // ── 回の記録（本物の台本で・変えたファイル 0 の回＝試験を回さないので速い・置き場は一時の exam-cache） ──
 t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGED_TESTS_RECORD=off は書かない・head は今の HEAD（full の sha）・dirty は真偽", () => {

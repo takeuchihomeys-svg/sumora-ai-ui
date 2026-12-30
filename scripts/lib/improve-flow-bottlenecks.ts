@@ -57,6 +57,7 @@ import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括�
 import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
 import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
+import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -614,8 +615,24 @@ export function allTestsVerdict(f: AllTestsFact | null | undefined, nowMs: numbe
  */
 export type ChangedTestsFact = {
   mainHead: string | null; records: number; exact: boolean; sinceFiles: string[];
-  rec: { head: string; at: string; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number } | null;
+  /** gate＝回した関所の数（12/30 より前の記録は欄が無い＝null）・gateNg＝そのうち NG・時間切れ */
+  rec: { head: string; at: string; ran: number; ok: number; ng: number; to: number; knownRed: number; skipped: number; gate?: number | null; gateNg?: number } | null;
 };
+/** 合流の前に関所を回したか（main の頭の changed-tests の記録の関所の欄）。2026-12-30 統括役（台帳 #2113・KB 9e0ef8e5）:
+ *  GitHub の関所（gate-tests.yml）は main への push の後にしか回らない＝合流の前に見る所は changed-tests だけ（GATE_TESTS を毎回先に回す）。
+ *  記録が無い・main の頭の記録が無いは changed_tests_main_head が赤で出す（ここは「未」）。欄の無い記録（12/30 より前の版で回した）も「未」＝次の合流の記録から見る。
+ *  祖先の記録の後に main のコードが変わった（changed_tests_main_head が赤）と、試験 0 本の回（変えたファイル 0）も「未」＝同じ原因で赤を2つ出さない・何も回していない回で関所を責めない */
+export function gateBeforeMergeVerdict(f: ChangedTestsFact | null | undefined, gateCount: number = GATE_TESTS.length): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null || !f.rec) return { state: "unknown", why: "main の頭の changed-tests の記録が無い（changed_tests_main_head が赤で出す）" };
+  const r = f.rec, s9 = (x: string) => x.slice(0, 9);
+  if (!f.exact && f.sinceFiles.length) return { state: "unknown", why: `記録 ${s9(r.head)} の後に main のコードと試験が ${f.sinceFiles.length} ファイル変わった（changed_tests_main_head が赤で出す）＝回し直した記録で見る` };
+  if (r.gate == null) return { state: "unknown", why: `main の頭の記録 ${s9(r.head)} に関所の欄が無い（12/30 より前の changed-tests で回した記録）＝次の合流の記録から見る` };
+  if (r.ran === 0) return { state: "unknown", why: `main の頭の記録 ${s9(r.head)} は試験 0 本の回（変えたファイル 0）＝関所はこの回では見ていない` };
+  if (r.gateNg) return { state: "bad", why: `main の頭の記録 ${s9(r.head)} で関所の赤 ${r.gateNg}/${r.gate}（NG・時間切れ・既知の赤＝合流の前に見えていたのに main へ入った）`, stall: "main_failing" };
+  if (r.gate < gateCount) return { state: "bad", why: `main の頭の記録 ${s9(r.head)} で関所を ${r.gate}/${gateCount} 本しか回していない（--no-gate か関所の試験が置き場に無い）`, stall: "owner_stalled" };
+  return { state: "ok", why: `main の頭の記録 ${s9(r.head)} で関所 ${r.gate}/${gateCount} 本とも緑（合流の前に回した）` };
+}
 export function changedTestsVerdict(f: ChangedTestsFact | null | undefined): { state: FlowState; why: string } {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   if (f === null) return { state: "bad", why: "changed-tests の回の記録が無い（exam-cache/changed-tests/runs.jsonl）＝合流の後に回していない（または CHANGED_TESTS_RECORD=off）" };
@@ -635,7 +652,8 @@ export function changedTestsFactOf(text: string, mainHead: string | null, isAnce
     .filter((x): x is Record<string, unknown> => !!x && typeof x.head === "string" && typeof x.at === "string");
   if (!rows.length) return null;
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
-  const recOf = (x: Record<string, unknown>) => ({ head: String(x.head), at: String(x.at), ran: n(x.ran), ok: n(x.ok), ng: n(x.ng), to: n(x.to), knownRed: n(x.knownRed), skipped: n(x.skipped) });
+  const recOf = (x: Record<string, unknown>) => ({ head: String(x.head), at: String(x.at), ran: n(x.ran), ok: n(x.ok), ng: n(x.ng), to: n(x.to), knownRed: n(x.knownRed), skipped: n(x.skipped),
+    gate: typeof x.gate === "number" && Number.isFinite(x.gate) ? x.gate : null, gateNg: n(x.gateNg) }); // 2026-12-30 統括役（#2113）: 関所の欄（無い記録は null）
   const clean = rows.filter((x) => x.dirty !== true).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!mainHead) return { mainHead: null, records: rows.length, exact: false, sinceFiles: [], rec: null };
   const exact = clean.find((x) => x.head === mainHead);
@@ -1614,9 +1632,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const s9 = (x: string | null) => (x ?? "—").slice(0, 9);
       const same = !!g.sha && !!g.mainSha && g.sha === g.mainSha;
       const ngs = g.lines.filter((l) => /^ng\s/.test(l)).map((l) => l.replace(/^ng\s+/, "").replace(/^.*\//, "").replace(/\.test\.ts$/, ""));
-      if (g.state === "ng") return { state: "bad", why: `main ${s9(g.sha)} で落ちた: ${ngs.length ? head(ngs, 3) : head(g.lines, 2)}${same ? "" : `（今の main は ${s9(g.mainSha)}）`}` };
+      // 2026-12-30 統括役（流れの点検 9:38 の「型なし 1: gate_tests_green」）: 理由の文「main … で落ちた」は型の表の main_failing（「main で落ちている」）に当たらない＝判定が型を持つ
+      if (g.state === "ng") return { state: "bad", why: `main ${s9(g.sha)} で落ちた: ${ngs.length ? head(ngs, 3) : head(g.lines, 2)}${same ? "" : `（今の main は ${s9(g.mainSha)}）`}`, stall: "main_failing" };
       const old = !same && !!g.mainAt && f.nowMs - Date.parse(g.mainAt) > H;
-      if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）` };
+      if (old) return { state: "bad", why: `結果の版 ${s9(g.sha)} が今の main ${s9(g.mainSha)} より古いまま1時間を超えた（gate-tests が動いていない）`, stall: "owner_stalled" };
       return { state: "ok", why: same ? `今の main ${s9(g.mainSha)} で全部緑（${g.lines.filter((l) => /^ok\s/.test(l)).length}本）` : `前の main ${s9(g.sha)} で緑（今の main ${s9(g.mainSha)} は流れている途中）` };
     },
   },
@@ -1853,6 +1872,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["02bcc683"],
     ledgerItem: 1709,
     judge: (f) => changedTestsVerdict(f.changedTests),
+  },
+  {
+    // 2026-12-30 統括役（流れの点検 9:38・台帳 #2113・KB 9e0ef8e5「ボトルネックは見つけ次第埋める」）: 関所の5本（gate_tests_green）は GitHub で main への push の後にしか回らず、
+    //   changed-tests は木の全部を見る関所を選ばない。12/29 の W2 の試験ファイルの (s?key) が作業員と統括役の合流の前の changed-tests（80本 OK）をすり抜け、
+    //   今朝の束 e8f1521f8 で main に入ってから regex-lost-backslash で落ちた（直しは 3280e950b）。changed-tests が GATE_TESTS を毎回先に回し、記録に関所の欄を書く＝ここで見る
+    id: "gate_tests_before_merge",
+    label: "合流の前に関所の5本を回している（changed-tests が毎回関所を先に回し、main の頭の記録で関所 NG 0）",
+    must: `main の頭の changed-tests の記録に関所の欄があり、関所 ${GATE_TESTS.length}本（scripts/lib/changed-tests.ts の GATE_TESTS＝gate-tests.yml の for）を回して NG・時間切れ 0。GitHub の関所は push の後にしか回らない＝合流の前に見る所はここ`,
+    owner: "統括役",
+    next: "関所 NG: 合流の前に直す（落ちた試験を手元で流す・直してから changed-tests を回し直す）。本数が足りない: --no-gate を外して回し直す・関所の試験の置き場を見る。欄が無い: 12/30 より前の版の記録＝次の合流で今の版の changed-tests を回す。名簿が yml とずれた: GATE_TESTS と gate-tests.yml の for を揃える（changed-tests.test が止める）",
+    kb: ["9e0ef8e5", "02bcc683"],
+    judge: (f) => gateBeforeMergeVerdict(f.changedTests),
   },
   {
     // 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05・KB b8320f9a「作ったまま止まる形」）: 作業員D の 12/10 の晩の台本5本が晩の予定に無く、朝の quality-chain-health の
