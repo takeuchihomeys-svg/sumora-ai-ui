@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapCheckOf, mapMetricRows, mapCanonLinesOf, mapShapeIssuesOf, nextHitOf, MAP_CANON_THIN_LIST_MAX, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, MAP_PRIVACY_KIND, MAP_RULE_OUT_KINDS, MAP_LABEL_KINDS, MAP_SUB_LEVEL, MAP_CHECK_VERSION, goalFrontSideOf, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { chainHitOf, MAP_CHAIN_READ, mapCheckOf, mapMetricRows, mapCanonLinesOf, mapShapeIssuesOf, nextHitOf, MAP_CANON_THIN_LIST_MAX, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, MAP_PRIVACY_KIND, MAP_RULE_OUT_KINDS, MAP_LABEL_KINDS, MAP_SUB_LEVEL, MAP_CHECK_VERSION, goalFrontSideOf, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
 import { BACKDATA_COLS, DIRECTIONS, DIRECTION_AFTER_APPLY } from "../turn-backdata";
 import { shapeDailyOf, shapeFoldOf, shapeReadHitOf, SHAPE_DAILY_SEEDS, SHAPE_READ_LEVEL, SHAPE_SCENE, SHAPE_STATION, type ShapeSample } from "../map-shape-compare";
 import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_GROUP, MAP_RED_LEDGER, MAP_RED_LINE } from "../map-red";
@@ -903,6 +903,50 @@ t("配線（#1966 ③⑤）: 朝の点検の地図の1行は細い枝を枝の�
   const flow = readFileSync(join(__dirname, "..", "improve-flow-bottlenecks.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(flow.includes("読む段が駅でない手先は素朴な基準（駅だけ・同じく会話ごと除く）を下回らない・value の段（value_level）が読む段（read）と同じ"), "先読みの決まりの文");
   assert.ok(flow.includes('label: "地図の先読み（駅＋細かい状態からの次の駅の当たり）が素朴な基準（駅だけ）を上回っている"'), "題は台帳 #2052 の題の鍵＝変えない");
+});
+
+// #2065（2026-12-31 統括役）: 2手先を連鎖で読む当たり。構造を見る＝薄い駅で1手先の表を2回たどる・2つ目のたどりもその会話を除く・同じ重みは名の順・
+//   駅だけは朝の value と同じ戻し方・朝の next2 の行にだけ並べる（value・赤・版は替えない）。悪い入力（2手先の番が無い）は null
+const smp = (conv: string, node: string, y: string) => ({ conv, node, fine: null, y });
+t("2手先の連鎖（#2065）: 2手先の表が薄い駅は、1手先の表を2回たどると当たる（駅だけは全体へ戻して外れる）・駅だけは朝の value と同じ戻し方", () => {
+  const one = [...[1, 2, 3, 4, 5, 6].map((i) => smp(`a${i}`, "hearing", "pickup")), ...[1, 2, 3, 4, 5, 6].map((i) => smp(`b${i}`, "pickup", "proposing"))];
+  const two = [...[1, 2, 3, 4].map((i) => smp(`a${i}`, "hearing", "proposing")), ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => smp(`w${i}`, "estimate", "viewing_arrange"))];
+  const c = chainHitOf(one, two)!;
+  assert.deepEqual([c.n, c.convs, c.chain, c.station, c.used, c.onlyChain, c.onlyStation], [12, 12, 12, 8, 4, 4, 0]);
+  assert.deepEqual(c.byNode.hearing, { n: 4, station: 0, chain: 4 }, "hearing の2手先は4番（その会話を除くと3番＜5）＝駅だけは全体（viewing_arrange 8）へ戻して外れる");
+  assert.deepEqual(c.byNode.estimate, { n: 8, station: 8, chain: 8 }, "1手先の表に estimate が無い＝連鎖は使わず駅だけ");
+  const d = shapeDailyOf(two.map((x) => ({ conv: x.conv, node: x.node, y: x.y })), SHAPE_SCENE)!;
+  assert.equal(Math.round((1000 * c.station) / c.n) / 10, d.station, "駅だけは朝の value（shapeDailyOf の station）と同じ戻し方");
+});
+t("2手先の連鎖（#2065）: 2つ目のたどりもその会話を除く（自分の会話だけが持つ道で当てない）・2手先の番が無ければ null", () => {
+  const one = [...[1, 2, 3, 4, 5, 6].map((i) => smp(`a${i}`, "hearing", "pickup")), ...Array.from({ length: 6 }, () => smp("a1", "pickup", "proposing"))];
+  const two = [smp("a1", "hearing", "proposing"), ...[1, 2, 3, 4, 5, 6].map((i) => smp(`w${i}`, "estimate", "viewing_arrange"))];
+  const c = chainHitOf(one, two)!;
+  assert.deepEqual(c.byNode.hearing, { n: 1, station: 0, chain: 0 }, "pickup→proposing は a1 だけ＝除くと たどれない＝駅だけ（全体 viewing_arrange）へ戻して外れる");
+  assert.equal(c.used, 0);
+  assert.equal(chainHitOf(one, []), null);
+});
+t("2手先の連鎖（#2065）: 重みが同じ駅は名の順で先（毎朝同じ）・今の駅の1手先がその会話を除いて5番未満なら使わない", () => {
+  const one = [...[1, 2, 3, 4, 5, 6].map((i) => smp(`a${i}`, "hearing", "pickup")), ...[1, 2, 3].map((i) => smp(`b${i}`, "pickup", "proposing")), ...[4, 5, 6].map((i) => smp(`b${i}`, "pickup", "estimate"))];
+  const two = [smp("a1", "hearing", "estimate")];
+  const c = chainHitOf(one, two)!;
+  assert.deepEqual([c.chain, c.used], [1, 1], "estimate と proposing が同じ重み＝名の順で estimate（e < p）");
+  const thin = chainHitOf(one.filter((x) => x.node !== "hearing" || x.conv !== "a6"), two)!;
+  assert.equal(thin.used, 0, "hearing の1手先がその会話を除いて4番＜5＝連鎖は使わない");
+});
+t("2手先の連鎖（#2065）: 朝の next2 の行にだけ detail.chain（read＝連鎖・station＝value）・value・赤・版は替えない", () => {
+  const rows = [1, 2, 3, 4, 5, 6].map((i) => row({ source_key: `msg:${i}`, conversation_id: cv(i), turn_at: iso(T0 + i * H), route_node: "hearing", direction_detail: later("pickup", "proposing") }));
+  const m = mapCheckOf(rows, null)!;
+  assert.ok(m.nextChain && m.nextChain.n === 6, "mapCheckOf が数える");
+  const q = mapMetricRows(m);
+  const n2 = q.find((r) => r.metric === MAP_METRIC.next2)!, n1 = q.find((r) => r.metric === MAP_METRIC.next1)!;
+  const ch = n2.detail.chain as Record<string, unknown>;
+  assert.deepEqual([ch.read, ch.station, ch.value, ch.margin, ch.used], [MAP_CHAIN_READ, n2.value, 100, 0, 0], "1手先の駅（pickup）の1手先が無い＝たどれず駅だけ");
+  assert.ok(!("chain" in n1.detail), "1手先の行には足さない");
+  assert.equal(n2.detail.version, MAP_CHECK_VERSION, "値は替えない＝版は上げない");
+  const src = readFileSync(join(__dirname, "..", "map-check.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(src.includes("m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];\n  // #2065") && src.includes("m.nextChain = chainHitOf(samples[0], samples[1]);"), "連鎖は next と同じ見本で数える");
+  assert.ok(!/SHAPE_READ_LEVEL[^\n]*連鎖/.test(src), "読む段にはまだ入れない（並べて見張る）");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

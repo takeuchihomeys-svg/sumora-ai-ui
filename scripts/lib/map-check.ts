@@ -232,6 +232,8 @@ export type MapCheck = {
    *   ⓪-2 の比べ（map-shape-compare.shapeCompareOf）と同じ数え方・同じ番（next と同じ）。赤にしない（統括役 12/28「並べて見張る」・先読みの赤は #1964 の物差しの作り手）
    */
   nextShape: [ShapeDaily | null, ShapeDaily | null];
+  /** 2手先を連鎖で読む当たり（#2065・chainHitOf・並べて見張る＝value・赤・読む段は替えない）。2手先の番が無い日は null */
+  nextChain: ChainHit | null;
   /**
    * 枝の正本（#1966 ③・駅×場面＝⓪-2 の1つの段・場面なしは駅だけの枝）。表の対象の番（駅が正本の番＝thin と同じ番）の枝・細い枝・太い枝・場面なし。
    *   record＝竹内さんの全部の記録の対象の番（scope in・駅が正本）で数え直した物（記録が無い日・場面の欄の無い記録は null）: filled＝表の細い枝のうち記録では MAP_THIN_N 番以上の枝
@@ -315,6 +317,81 @@ export function nextHitOf(samples: ReadonlyArray<Sample>, step: 1 | 2): NextHit 
   return out;
 }
 
+/** 2手先の行の読みの名（#2065・連鎖＝1手先の表を2回たどる）。読む段（SHAPE_READ_LEVEL）にはまだ入れない＝detail.chain の read に書くだけ */
+export const MAP_CHAIN_READ = "連鎖";
+/**
+ * 2手先を連鎖で読む当たり（#2065・2026-12-31 統括役・純関数・LLM 0）。理解の書面は台帳 #2065:
+ *   1手先の表（今の駅 → 次の駅・その会話を除く）を2回たどり、P(1手先|今の駅) × P(その次|1手先) を足して一番大きい駅を当てる
+ *   （1手先を一番多い駅1つに決めずに、1手先の候補を全部重みで足す）。同じ数は名の順で先（mapDistTop と同じ＝毎朝同じ）。
+ *   今の駅の1手先の番が MAP_THIN_N 未満・たどれない時は 駅だけ に戻す（その会話を除く・MAP_THIN_N 未満は全体＝shapeCompareOf の 駅だけ と同じ戻し方）。
+ *   2手先の表を直に数えるより番が多い（1手先は、2手先がまだ無い新しい番からも教わる）＝番の薄い駅で答えが割れにくい。
+ *   12/31 の表（638番・142会話・$S の数え）: 連鎖 30.3% 対 駅だけ 29.2%（連鎖だけ当たり 9・駅だけ当たり 2・会話で引き直す幅 −0.2〜+2.4点・
+ *   時間で分けて +2番/192）。上がったのは 興味あり 0→5番・内覧の日が決まった 0→4番、見積は 29→27番。
+ *   1手先を一番多い駅1つに決めてたどる形（#2003 の then と同じ形）は 24.1%（幅 −8.0〜−2.0点＝駅だけより確かに低い）。
+ *   one＝1手先の見本（mapCheckOf の samples[0]）・two＝2手先の見本（samples[1]）。two が空なら null。
+ */
+export type ChainHit = {
+  n: number; convs: number;
+  /** 連鎖の当たり・駅だけの当たり（同じ番・その会話を除く） */
+  chain: number; station: number;
+  /** 連鎖で当てた番（残りは駅だけに戻した）・連鎖だけ当たった番・駅だけ当たった番 */
+  used: number; onlyChain: number; onlyStation: number;
+  byNode: Record<string, { n: number; station: number; chain: number }>;
+};
+export function chainHitOf(one: ReadonlyArray<Sample>, two: ReadonlyArray<Sample>): ChainHit | null {
+  if (!two.length) return null;
+  const t1 = new Map<string, Dist>(), c1 = new Map<string, Dist>();
+  for (const s of one) { addTo(t1, s.node, s.y); addTo(c1, `${s.conv}|${s.node}`, s.y); }
+  const t2 = { all: new Map<string, Dist>(), node: new Map<string, Dist>() }, c2 = { all: new Map<string, Dist>(), node: new Map<string, Dist>() };
+  for (const s of two) { addTo(t2.all, "*", s.y); addTo(c2.all, `${s.conv}|*`, s.y); addTo(t2.node, s.node, s.y); addTo(c2.node, `${s.conv}|${s.node}`, s.y); }
+  /** その駅の1手先の数え（その会話を除く・名の順・0 以下は入れない） */
+  const oneOf = (node: string, conv: string): Array<[string, number]> => {
+    const d = t1.get(node), mi = c1.get(`${conv}|${node}`);
+    if (!d) return [];
+    const out: Array<[string, number]> = [];
+    for (const k of [...d.keys()].sort()) { const v = (d.get(k) ?? 0) - (mi?.get(k) ?? 0); if (v > 0) out.push([k, v]); }
+    return out;
+  };
+  const out: ChainHit = { n: two.length, convs: new Set(two.map((s) => s.conv)).size, chain: 0, station: 0, used: 0, onlyChain: 0, onlyStation: 0, byNode: {} };
+  for (const s of two) {
+    const nd = topOf(t2.node.get(s.node), c2.node.get(`${s.conv}|${s.node}`));
+    const st = nd.n >= MAP_THIN_N ? nd.top : topOf(t2.all.get("*"), c2.all.get(`${s.conv}|*`)).top;
+    const p1 = oneOf(s.node, s.conv), n1 = p1.reduce((a, [, v]) => a + v, 0);
+    let ch: string | null = null;
+    if (n1 >= MAP_THIN_N) {
+      const score = new Map<string, number>();
+      for (const [y1, v1] of p1) {
+        const p2 = oneOf(y1, s.conv), n2 = p2.reduce((a, [, v]) => a + v, 0);
+        if (!n2) continue;
+        for (const [z, v2] of p2) score.set(z, (score.get(z) ?? 0) + (v1 / n1) * (v2 / n2));
+      }
+      let bv = 0;
+      for (const z of [...score.keys()].sort()) { const v = score.get(z) ?? 0; if (v > bv) { bv = v; ch = z; } }
+    }
+    if (ch !== null) out.used++;
+    const p = ch ?? st;
+    const hc = p === s.y, hs = st === s.y;
+    if (hc) out.chain++;
+    if (hs) out.station++;
+    if (hc && !hs) out.onlyChain++;
+    if (hs && !hc) out.onlyStation++;
+    const b = out.byNode[s.node] ?? (out.byNode[s.node] = { n: 0, station: 0, chain: 0 });
+    b.n++; if (hs) b.station++; if (hc) b.chain++;
+  }
+  return out;
+}
+/** 2手先の行の detail.chain（#2065）: 連鎖で読んだ当たりを、駅だけ（value と同じ戻し方）と並べる。value・赤・読む段は替えない */
+function chainDetailOf(c: ChainHit | null, value: number): Record<string, unknown> | null {
+  if (!c || !c.n) return null;
+  const v = pct(c.chain, c.n), st = pct(c.station, c.n);
+  const byNode = Object.fromEntries(Object.entries(c.byNode).sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1)).map(([k, x]) => [k, { n: x.n, station: x.station, chain: x.chain }]));
+  return {
+    read: MAP_CHAIN_READ, value: v, station: st, margin: r1(v - st), beats_station: c.chain > c.station, vs_value: r1(v - value),
+    used: c.used, only_chain: c.onlyChain, only_station: c.onlyStation, by_node: byNode,
+    note: "2手先を連鎖で読んだ当たり（#2065・1手先の表をその会話を除いて2回たどり、1手先の候補を全部重みで足す・1手先が5番未満の駅は駅だけへ戻す）。station＝同じ番・同じ戻し方の駅だけ（読む段が駅だけの日は value と同じ）。by_node は番の数（%でない）。value・赤・読む段は替えない（並べて見張る）",
+  };
+}
+
 /** 地図の物差しの数え（純関数）。表が空の日は null＝行を書かない。turns が null の日は記録の要る数を出さない。kindOf は記録の番の形（backdata-check.flowKindOf を渡す） */
 export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<MapTurn> | null, o: { kindOf?: (t: MapTurn) => string } = {}): MapCheck | null {
   if (!rows.length) return null;
@@ -328,7 +405,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {}, direction: {} },
     thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
-    next: [], nextShape: [null, null], nextShapeRecord: null,
+    next: [], nextShape: [null, null], nextChain: null, nextShapeRecord: null,
     canon: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0, noScene: 0, toStation: 0, toStationRows: 0, record: null },
     labelScene: { labeled: 0, agree: 0, noTurnScene: 0, none: 0, noneIds: {}, missing: 0, missingIds: {}, mismatch: 0, mismatchSame: 0 },
     reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
@@ -449,6 +526,8 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
   }
   for (const [k, n] of canonCount) if (n < MAP_THIN_N && canonScene.has(k)) { m.canon.toStation++; m.canon.toStationRows += n; }
   m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];
+  // #2065（2026-12-31 統括役）: 2手先を連鎖で読む当たりも同じ番で数える（並べて見張る・value と赤は替えない）
+  m.nextChain = chainHitOf(samples[0], samples[1]);
   // #1966 ④（2026-12-28 作業員W2・統括役 12/28 5時台「下がる駅（物件ピックアップ −1.4・内覧調整 −3.4）は外さない。代わりに毎朝の数に駅ごとの差
   //   （1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる（#1964 の材料）」）: ⓪-2 の決めの1つの段（駅×場面・場面は表の scene 列・other は場面なし）を、
   //   ⓪-2 と同じ数え方（shapeCompareOf を 駅だけ と 駅×場面 の2つで・seed 5つ）で毎朝数える。2手先は読むのが駅だけでも、同じ段を並べて見張る
@@ -607,6 +686,7 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
       sub: { level: MAP_SUB_LEVEL, value: subV, margin: r1(subV - naive), beats_naive: h.fine > h.naive },
       loo: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
       used: h.used, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[h.step - 1] ?? null, h.step), shape_record: shapeRecordDetailOf(m, h.step),
+      ...(h.step === 2 ? { chain: chainDetailOf(m.nextChain, value) } : {}),
       note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たりを、読む段（read＝${read}・#1966 ⑤ 12/29 の決め）で数えた value（value_level＝value の段・${MAP_THIN_N}番未満の枝は駅→全体へ戻す・${SHAPE_STATION}でない段は分けて測った one.split）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。赤は読む段が${SHAPE_STATION}でなく value が素朴な基準を下回る時と、value_level が read と食い違う時だけ（分母 ${L.nextMinN} 以上）。sub＝前の段（${MAP_SUB_LEVEL}＝表の札・細かい段→駅→全体・map-check@1 の value）。shape＝⓪-2 の1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ番で数えた駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線（組分けは表の会話 id を全部使う）・shape_record＝同じ数え方を竹内さんの全部の記録の番で（#1966 ③・後の駅は laterStationsOf・会話は表の id に引き直す＝conv_ids）（#1966 ④・この手先で読む段は ${read}）`,
     });
   }
