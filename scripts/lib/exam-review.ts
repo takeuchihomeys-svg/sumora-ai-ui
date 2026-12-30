@@ -650,8 +650,9 @@ export function crossTypesOf(sheets: ReadonlyArray<{ types?: readonly ReviewType
  *   ④ 言い直し＝「試験のたびに拾った同じ型が2回以上なら、台帳の行にして直す」を記憶に頼らず、行の無い型を赤にする
  */
 export type ReviewTypeLedgerRow = { id: number; stage: string | null; title: string | null; next_step?: string | null; done_at?: string | null; progress_at?: string | null };
-export type ReviewTypeSeen = CrossType & { lastAt?: string | null };
-export type ReviewTypeLink = { type: string; reason: ReviewReason; n: number; pairs: number; ids: string[]; lastAt: string | null; rows: number[] };
+export type ReviewTypeSeen = CrossType & { lastAt?: string | null; firstAt?: string | null };
+/** firstAt＝型が初めて出た対の時刻（線④の「次の試験」の基準・1枚を作り直しても動かない）。古い事実には無い */
+export type ReviewTypeLink = { type: string; reason: ReviewReason; n: number; pairs: number; ids: string[]; lastAt: string | null; firstAt?: string | null; rows: number[] };
 export type ReviewTypeLinks = { types: number; linked: ReviewTypeLink[]; decided: ReviewTypeLink[]; unlinked: ReviewTypeLink[] };
 /** 束ねる窓（日・1枚の「7日の同じ型」と同じ） */
 export const REVIEW_TYPE_DAYS = 7;
@@ -676,11 +677,16 @@ export function reviewTypeHit(text: string | null | undefined, type: string): bo
   }
   return reviewTypeFamiliesOf(s).some((h) => type.startsWith(`${h}:`));
 }
-/** 対ごとの1枚（at＝対の答案と頼みの結果の一番新しい時刻 ms）→ 束ねた型に最後に出た時刻を付ける（純関数） */
+/** 対ごとの1枚（at＝対の答案と頼みの結果の一番新しい時刻 ms）→ 束ねた型に最後に出た時刻と初めて出た時刻を付ける（純関数） */
 export function reviewTypesSeenOf(sheets: ReadonlyArray<{ at: number; sheet: { types?: readonly ReviewType[] | null } }>): ReviewTypeSeen[] {
-  const last = new Map<string, number>();
-  for (const x of sheets) for (const t of x?.sheet?.types ?? []) if (t?.type && Number.isFinite(x.at) && x.at > 0) last.set(t.type, Math.max(last.get(t.type) ?? 0, x.at));
-  return crossTypesOf(sheets.map((x) => x.sheet)).map((c) => { const ms = last.get(c.type); return { ...c, lastAt: ms ? new Date(ms).toISOString() : null }; });
+  const last = new Map<string, number>(), first = new Map<string, number>();
+  for (const x of sheets) for (const t of x?.sheet?.types ?? []) {
+    if (!t?.type || !Number.isFinite(x.at) || x.at <= 0) continue;
+    last.set(t.type, Math.max(last.get(t.type) ?? 0, x.at));
+    first.set(t.type, Math.min(first.get(t.type) ?? Infinity, x.at));
+  }
+  const iso = (ms: number | undefined) => (ms && Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+  return crossTypesOf(sheets.map((x) => x.sheet)).map((c) => ({ ...c, lastAt: iso(last.get(c.type)), firstAt: iso(first.get(c.type)) }));
 }
 /** 同じ型（minN 回以上）ごとに、覆う台帳の行・入れない決め・行の無い型に分ける（純関数・中身は上の理解の書面） */
 export function reviewTypeLinksOf(seen: readonly ReviewTypeSeen[], rows: readonly ReviewTypeLedgerRow[], o: { minN?: number; selfId?: number } = {}): ReviewTypeLinks {
@@ -702,7 +708,7 @@ export function reviewTypeLinksOf(seen: readonly ReviewTypeSeen[], rows: readonl
       const d = Date.parse(r.done_at ?? r.progress_at ?? "");
       return Number.isFinite(d) && Number.isFinite(lastMs) && d > lastMs;
     };
-    const base = { type: t.type, reason: t.reason, n: t.n, pairs: t.pairs, ids: [...(t.ids ?? [])], lastAt: t.lastAt ?? null };
+    const base = { type: t.type, reason: t.reason, n: t.n, pairs: t.pairs, ids: [...(t.ids ?? [])], lastAt: t.lastAt ?? null, firstAt: t.firstAt ?? null };
     const linkRows = texts.filter((x) => covers(x.r) && reviewTypeHit(x.link, t.type)).map((x) => x.r.id);
     if (linkRows.length) { out.linked.push({ ...base, rows: linkRows }); continue; }
     const decideRows = texts.filter((x) => x.decide.some((l) => reviewTypeHit(l, t.type))).map((x) => x.r.id);
@@ -710,4 +716,50 @@ export function reviewTypeLinksOf(seen: readonly ReviewTypeSeen[], rows: readonl
     out.unlinked.push({ ...base, rows: [] });
   }
   return out;
+}
+
+/**
+ * 2026-12-30 統括役（#2079 の線④「その行から既定 off の案が次の試験で比べられる（7日で1本以上）」・流れの点検 exam_review_types_tried の中身・純関数）
+ * 理解の書面（決まり8）
+ *   ① 形＝合流の後の確かめ（型 → 台帳の行（線③）→ 行かその子の行の案 → 係の試験）。分かれ道ではない。
+ *   ② 前提＝入口は線③で型を覆った行（linked の rows）と、その子の行（parent_id が型の行）・出口は行の exam_labels の名札の試験が窓の内に終わっている。
+ *      名札は係が試したスイッチの行に自分で付ける（exam-ledger-attach・結果でない回は付けない）か、人が work-items.ts --exam で付ける。
+ *      「次の」試験＝型が初めて出た対（firstAt）より後に終わった試験。基準は行の型の firstAt の一番早い物（子の行は親の型の物も）。
+ *        1枚を作った時刻（追いつきで後から書く・作り直す）ではなく、対の時刻にする＝作り直しても動かない。
+ *      例外: 結果でない回（tsc・合流＝名札の頭か係の runner）は数えない／型が出る前の試験（次の試験でない・12/30 の初回は #598 の 12/27 の名札で緑に見えた）は数えない／
+ *        終わった時刻の読めない名札・窓の外・先の時刻は数えない／型が初めて出た時刻の読めない行は数えない（甘くしない）／型の行が無い時は数えられない
+ *   ③ 入れ物＝流れの点検の1行（事実→判定・台帳 #2079 に結ぶ）。名札の終わりは係の済みの結果（exam-queue/results/<名札>.json）＝呼ぶ側が渡す
+ *   ④ 言い直し＝「振り返りで見つけた型を行にしたら、その行の案を次の試験で比べる」が 7日で1本も無ければ赤（行にしただけで止まっていないか）
+ */
+export type ReviewTriedRow = { id: number; parent_id?: number | null; exam_labels?: readonly string[] | null };
+export type ReviewTypeTried = { rows: number; tried: Array<{ id: number; label: string; at: string }> };
+export const REVIEW_TRIED_SKIP_RUNNERS: ReadonlySet<string> = new Set(["tsc", "tsc-gh", "tsc-remote", "merge"]);
+const REVIEW_TRIED_SKIP_LABEL_RE = /^(?:tsc|merge)(?:-|$)/i;
+export function reviewTypeTriedOf(links: Pick<ReviewTypeLinks, "linked">, rows: readonly ReviewTriedRow[], finished: (label: string) => { at: number; runner?: string | null } | null, nowMs: number, days = REVIEW_TYPE_DAYS): ReviewTypeTried {
+  const typeRows = new Set(links.linked.flatMap((x) => x.rows));
+  // 型の行ごとの「型が初めて出た時刻」の一番早い物（読めない型は基準にしない）
+  const firstOf = new Map<number, number>();
+  for (const x of links.linked) {
+    const ms = Date.parse(x.firstAt ?? "");
+    if (!Number.isFinite(ms)) continue;
+    for (const id of x.rows) firstOf.set(id, Math.min(firstOf.get(id) ?? Infinity, ms));
+  }
+  const fam = rows.filter((r) => typeRows.has(r.id) || (r.parent_id != null && typeRows.has(Number(r.parent_id))));
+  const since = nowMs - days * 86_400_000;
+  const tried: ReviewTypeTried["tried"] = [];
+  for (const r of fam) {
+    const after = Math.min(firstOf.get(r.id) ?? Infinity, r.parent_id != null ? firstOf.get(Number(r.parent_id)) ?? Infinity : Infinity);
+    if (!Number.isFinite(after)) continue; // 型が初めて出た時刻が読めない＝次の試験か分からない（数えない）
+    let best: { label: string; at: number } | null = null;
+    for (const l of r.exam_labels ?? []) {
+      const lab = String(l ?? "").trim();
+      if (!lab || REVIEW_TRIED_SKIP_LABEL_RE.test(lab)) continue;
+      const f = finished(lab);
+      if (!f || !Number.isFinite(f.at) || f.at < since || f.at > nowMs + 60_000 || f.at <= after) continue;
+      if (f.runner && REVIEW_TRIED_SKIP_RUNNERS.has(String(f.runner))) continue;
+      if (!best || f.at > best.at) best = { label: lab, at: f.at };
+    }
+    if (best) tried.push({ id: r.id, label: best.label, at: new Date(best.at).toISOString() });
+  }
+  return { rows: fam.length, tried: tried.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id - b.id)) };
 }

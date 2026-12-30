@@ -58,7 +58,7 @@ import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOU
 import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
 import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
-import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
+import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -902,7 +902,7 @@ export function examReviewGapsVerdict(f: ExamReviewGapsFact | null | undefined, 
 
 /** 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 理解の書面は scripts/lib/exam-review.ts の reviewTypeLinksOf の頭。
  *  赤＝行の無い型が1つでもある（数の多い順に名前と数）・1枚が7日に1枚も無い＝分からない（1枚の無い対は exam_review_every_pair が赤にする） */
-export type ReviewTypeLinksFact = ReviewTypeLinks & { at: string; days: number; pairs: number; sheets: number };
+export type ReviewTypeLinksFact = ReviewTypeLinks & { at: string; days: number; pairs: number; sheets: number; tried?: ReviewTypeTried | null };
 export function reviewTypeLinksVerdict(f: ReviewTypeLinksFact | null | undefined): { state: FlowState; why: string } {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   if (f === null) return { state: "bad", why: "振り返りの1枚の置き場か台帳を読めない（exam-cache/exam-review・work_items）" };
@@ -910,6 +910,17 @@ export function reviewTypeLinksVerdict(f: ReviewTypeLinksFact | null | undefined
   if (!f.sheets) return { state: "unknown", why: `${f.days}日の振り返りの1枚が無い（数えられない）${tail}` };
   if (f.unlinked.length) return { state: "bad", why: `行の無い同じ型 ${f.unlinked.length}（${head(f.unlinked.map((t) => `${t.type} ${t.n}`))}）＝線③が記憶頼み${tail}` };
   return { state: "ok", why: `${REVIEW_TYPE_MIN_N}回以上の型が全部、台帳の行か入れない決めにある${tail}` };
+}
+/** 2026-12-30 統括役（#2079 の線④「その行から既定 off の案が次の試験で比べられる（7日で1本以上）」）: 理解の書面は scripts/lib/exam-review.ts の reviewTypeTriedOf の頭。
+ *  赤＝型の行と子の行のどれにも、窓の内に終わった比べの試験の名札が無い・型の行が無い／1枚が無い＝分からない */
+export function reviewTypeTriedVerdict(f: ReviewTypeLinksFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null || f.tried === null) return { state: "bad", why: "振り返りの1枚の置き場か台帳か係の済みの結果を読めない（exam-cache/exam-review・work_items・exam-queue/results）" };
+  if (f.tried === undefined) return { state: "unknown", why: "試した案を数えていない（古い事実）" };
+  if (!f.sheets || !f.linked.length) return { state: "unknown", why: `型の行が無い（${f.days}日の1枚 ${f.sheets}・行のある型 ${f.linked.length}）＝数えられない` };
+  const tail = `｜${f.days}日・型の行と子の行 ${f.tried.rows}（行のある型 ${f.linked.length}）`;
+  if (!f.tried.tried.length) return { state: "bad", why: `${f.days}日で、型が初めて出た試験の後に比べられた案 0＝型を行にしただけで止まっている（行と子の行のどれにも、型が出た後・窓の内に終わった比べの試験の名札が無い）${tail}` };
+  return { state: "ok", why: `${f.days}日で、型が初めて出た試験の後に比べられた案 ${f.tried.tried.length}（${head(f.tried.tried.map((x) => `#${x.id} ${x.label}`))}）${tail}` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -2234,6 +2245,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["8c118a18"],
     ledgerItem: REVIEW_TYPE_SELF_ITEM,
     judge: (f) => reviewTypeLinksVerdict(f.reviewTypeLinks),
+  },
+  {
+    // 2026-12-30 統括役（#2079 の線④「その行から既定 off の案が次の試験で比べられる（7日で1本以上）」）: 中身は scripts/lib/exam-review.ts の reviewTypeTriedOf の頭。置き場所: 型の行の後
+    id: "exam_review_types_tried",
+    label: `振り返りの型の行から出た案が${REVIEW_TYPE_DAYS}日で1本以上、型が出た後の試験で比べられた（比べられた案 0 が赤）`,
+    must: `線③で型を覆った台帳の行と、その子の行（parent_id）の exam_labels に、${REVIEW_TYPE_DAYS}日の内で型が初めて出た対より後に係が終えた比べの試験（exam-queue/results/<名札>.json・tsc と合流は数えない・型が出る前の試験は次の試験でない）の名札が1本以上ある`,
+    owner: "統括役",
+    next: "赤: 型の行（流れの点検の exam_review_types_ledger の行あり）の案を既定 off で作って試験に積む（係が試したスイッチの行に名札を付ける）。積んだのに赤なら、案の行が型の行の子になっているか・行の exam_labels に名札があるか（無ければ work-items.ts --exam）を見る",
+    kb: ["8c118a18"],
+    ledgerItem: REVIEW_TYPE_SELF_ITEM,
+    judge: (f) => reviewTypeTriedVerdict(f.reviewTypeLinks),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

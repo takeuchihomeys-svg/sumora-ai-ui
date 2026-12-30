@@ -60,7 +60,7 @@ import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottleneck
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
 import { EXAM_REVIEW_GAP_DAYS, type ExamReviewGapsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚が出る
 import { reviewGapsOf, reviewSheetsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）・7日の対の1枚（#2079 の線③）
-import { reviewTypeLinksOf, reviewTypesSeenOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
+import { reviewTypeLinksOf, reviewTypesSeenOf, reviewTypeTriedOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow, type ReviewTriedRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
 import type { ReviewTypeLinksFact } from "./lib/improve-flow-bottlenecks";
 import { reviewAutoOn } from "./lib/exam-review-auto"; // 同上: 係の手を止める札（EXAM_REVIEW_AUTO=off）
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
@@ -318,7 +318,7 @@ export function examReviewGapsFacts(nowMs = Date.now(), dirs = brainExamResultDi
  *   1枚は上と同じ置き場（brainExamResultDirs の対・同じ名札は1回）・台帳の行は呼ぶ側の全部の読み（pillarLedgerFacts の1回の読みを使い回す＝DB を2回読まない）。
  *   置き場が1つも無い・読めない時は null（赤）
  */
-export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow>, nowMs = Date.now(), dirs = brainExamResultDirs()): ReviewTypeLinksFact | null {
+export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow & ReviewTriedRow>, nowMs = Date.now(), dirs = brainExamResultDirs()): ReviewTypeLinksFact | null {
   try {
     const got = dirs.filter((d) => existsSync(d)).map((d) => reviewSheetsOf(d, examCacheRoot(), REVIEW_TYPE_DAYS, nowMs));
     if (!got.length) return null;
@@ -326,7 +326,19 @@ export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow>, no
     const seenOn = new Set<string>();
     const sheets = got.flatMap((g) => g.sheets).filter((x) => (seenOn.has(x.on) ? false : (seenOn.add(x.on), true)));
     const links = reviewTypeLinksOf(reviewTypesSeenOf(sheets), rows);
-    return { at: new Date(nowMs).toISOString(), days: REVIEW_TYPE_DAYS, pairs: pairs.size, sheets: sheets.length, ...links };
+    // 線④: 型の行と子の行の名札の試験が窓の内に終わったか（係の済みの結果 exam-queue/results/<名札>.json の時刻と runner・読めなければ数えない）
+    const doneDir = join(examCacheRoot(), "exam-queue", "results");
+    const finished = (label: string): { at: number; runner: string | null } | null => {
+      if (!/^[\w.-]+$/.test(label)) return null; // 名札の形でない字は道にしない
+      const f = join(doneDir, `${label}.json`);
+      if (!existsSync(f)) return null;
+      let runner: string | null = null;
+      try { runner = String((JSON.parse(readFileSync(f, "utf8")) as { runner?: unknown })?.runner ?? "") || null; } catch { runner = null; }
+      return { at: statSync(f).mtimeMs, runner };
+    };
+    let tried: ReviewTypeLinksFact["tried"] = null;
+    try { tried = reviewTypeTriedOf(links, rows, finished, nowMs); } catch { tried = null; }
+    return { at: new Date(nowMs).toISOString(), days: REVIEW_TYPE_DAYS, pairs: pairs.size, sheets: sheets.length, ...links, tried };
   } catch { return null; }
 }
 /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: changed-tests の回の記録（<exam-cache>/changed-tests/runs.jsonl・scripts/changed-tests.ts が書く）と origin/main の頭。
@@ -545,7 +557,7 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
 export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null } | null> {
-  const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
+  const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step,exam_labels").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
   // 2026-12-30 統括役（#2093・KB e1b48e32）: 線の門。同じ台帳の読みを使い、数で読める線の物差しだけ quality_daily を14日読む（物差しの名前で絞る・線が無ければ読まない）

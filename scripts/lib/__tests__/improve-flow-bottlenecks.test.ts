@@ -21,7 +21,7 @@ import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottleneck
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
-import { reviewTypeLinksVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
+import { reviewTypeLinksVerdict, reviewTypeTriedVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線③④）: 振り返りの同じ型が台帳の行になったか・その行の案が比べられたか
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM } from "../exam-review";
 import { examReviewGapsVerdict, EXAM_REVIEW_GAP_GRACE_MIN } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚
 import { GATE_TESTS } from "../changed-tests"; // 12/30 統括役（#2113）
@@ -211,6 +211,8 @@ const green: FlowFacts = {
     linked: [{ type: "土台が足りない:判断", reason: "土台が足りない", n: 18, pairs: 8, ids: ["q701"], lastAt: new Date(NOW - 7_200_000).toISOString(), rows: [1649] }],
     decided: [{ type: "物差しの誤り:揺れ", reason: "物差しの誤り", n: 3, pairs: 2, ids: ["q580"], lastAt: new Date(NOW - 7_200_000).toISOString(), rows: [2079] }],
     unlinked: [],
+    // 線④: 型の行と子の行 3 のうち 1 本の案が 7日の内に比べられた形
+    tried: { rows: 3, tried: [{ id: 1649, label: "rt-on-1229", at: new Date(NOW - 20 * 3_600_000).toISOString() }] },
   },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
@@ -2235,4 +2237,29 @@ t("振り返りの同じ型: 全部が行か入れない決めにある＝緑・
   assert.ok(/reviewTypeLinks: pillarLedger \? pillarLedger\.reviewTypes : null/.test(src), "collectFlowFacts の返す物に reviewTypeLinks が無い");
   assert.ok(/reviewTypes: reviewTypeLinkFacts\(data, nowMs\)/.test(src), "台帳は柱の読みの1回（data）を使い回す");
   assert.ok(/reviewSheetsOf\(d, examCacheRoot\(\), REVIEW_TYPE_DAYS, nowMs\)/.test(src) && /reviewTypeLinksOf\(reviewTypesSeenOf\(sheets\), rows\)/.test(src), "1枚は追いつきと同じ組み方・束ね方で読む");
+});
+// 2026-12-30 統括役（#2079 の線④「その行から既定 off の案が次の試験で比べられる（7日で1本以上）」）
+t("振り返りの型の行から出た案: 1本以上比べられた＝緑（行と名札）・0＝赤・型の行が無い／1枚が無い＝分からない・数えていない古い事実＝分からない・読めない＝赤・置き場所と結び先", () => {
+  const K = "exam_review_types_tried";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.ok(g.why.includes("型が初めて出た試験の後に比べられた案 1") && g.why.includes("#1649 rt-on-1229") && g.why.includes("型の行と子の行 3"), g.why);
+  const base = green.reviewTypeLinks!;
+  const zero = st({ ...green, reviewTypeLinks: { ...base, tried: { rows: 3, tried: [] } } }, K);
+  assert.equal(zero.state, "bad"); assert.ok(zero.why.includes("比べられた案 0") && zero.why.includes("行にしただけで止まっている"), zero.why);
+  assert.equal(zero.ledgerItem, REVIEW_TYPE_SELF_ITEM, "赤は台帳 #2079 に結ぶ");
+  assert.equal(st({ ...green, reviewTypeLinks: { ...base, linked: [], tried: { rows: 0, tried: [] } } }, K).state, "unknown", "型の行が無い＝数えられない（行の無い型は exam_review_types_ledger の赤）");
+  assert.equal(st({ ...green, reviewTypeLinks: { ...base, sheets: 0 } }, K).state, "unknown", "1枚が無い");
+  assert.equal(st({ ...green, reviewTypeLinks: { ...base, tried: undefined } }, K).state, "unknown", "古い事実（数えていない）");
+  assert.equal(st({ ...green, reviewTypeLinks: { ...base, tried: null } }, K).state, "bad", "名札の終わりを読めない");
+  assert.equal(st({ ...green, reviewTypeLinks: null }, K).state, "bad");
+  assert.equal(st({ ...green, reviewTypeLinks: undefined }, K).state, "unknown");
+  assert.equal(reviewTypeTriedVerdict({ ...base, tried: { rows: 1, tried: [] } }).state, "bad", "判定だけでも同じ");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_review_types_ledger") + 1, "型の行の後");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.ok(row.kb?.includes("8c118a18") && row.owner === "統括役" && row.next.includes("work-items.ts --exam") && row.must.includes("parent_id") && row.must.includes("tsc") && row.must.includes("型が初めて出た対より後"), "決まりの元・持ち主・次の一手・数え方（次の試験＝型が出た後）");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/tried = reviewTypeTriedOf\(links, rows, finished, nowMs\)/.test(src) && /"exam-queue", "results"/.test(src), "名札の終わりは係の済みの結果で読む");
+  assert.ok(/measured_after,next_step,exam_labels"\)/.test(src), "台帳の全部の読みに exam_labels がある（無いと名札が読めず全部 0 の赤）");
 });

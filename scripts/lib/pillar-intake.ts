@@ -92,6 +92,8 @@ export function pickPillarBalanced(neighbors: Neighbor[], m = 3, minMargin = 0.0
 export type PillarLedgerRow = {
   id: number; parent_id: number | null; stage: string; origin: string | null; title: string | null; owner: string | null; created_at: string;
   done_at?: string | null; progress_at?: string | null; updated_at?: string | null; measured_at?: string | null; measured_after?: number | string | null; next_step?: string | null;
+  /** 2026-12-30 統括役（#2079 の線④）: 係か人が付けた試験の名札（流れの点検の exam_review_types_tried が読む・柱の読みでは使わない） */
+  exam_labels?: string[] | null;
 };
 export const isPillarTitle = (t: string | null | undefined) => (t ?? "").startsWith("【絶対・柱");
 const CLOSED_STAGES = new Set(["on", "done", "dropped"]);

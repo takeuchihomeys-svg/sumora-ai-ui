@@ -6,6 +6,7 @@ import {
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, reviewTypeFamiliesOf, reviewTypeHit, reviewTypeLinksOf, reviewTypesSeenOf } from "../exam-review"; // 2026-12-30 統括役（#2079 の線③）
+import { REVIEW_TRIED_SKIP_RUNNERS, reviewTypeTriedOf } from "../exam-review"; // 2026-12-30 統括役（#2079 の線④）
 import { acceptMapOf, doneLabelOf, goldMapOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, reviewSheetsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
 import { writerLabelHash } from "../exam-owner-standard";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -246,14 +247,15 @@ t("型の字（reviewTypeHit）: 字そのもの（終わり・後ろが型の�
   && reviewTypeHit("順番:上書き:rule:two_stage_promise(pickup_unless_ack) が探す約束", "順番:上書き:rule:two_stage_promise(pickup_unless_ack)")
   && reviewTypeHit("（届いていない:材料:*・31問）", "届いていない:材料:見積書") && !reviewTypeHit("（届いていない:材料:*・31問）", "届いていない:材料") && reviewTypeHit("届いていない:*", "届いていない:材料:見積書")
   && !reviewTypeHit("", "x") && !reviewTypeHit("x", "") && !reviewTypeHit(null, "x"));
-t("最後に出た時刻（reviewTypesSeenOf）: 型ごとに対の一番新しい時刻の最大・数は束ねと同じ・時刻の無い対は時刻に使わない",
+t("最後に出た時刻と初めて出た時刻（reviewTypesSeenOf）: 型ごとに対の一番新しい時刻の最大と最小・数は束ねと同じ・時刻の無い対は時刻に使わない",
   (() => {
     const T1 = Date.parse("2026-12-29T10:00:00Z"), T2 = Date.parse("2026-12-30T10:00:00Z");
     const ty = (type: string, n: number) => ({ type, reason: "順番" as const, n, ids: ["q1"] });
     const s = reviewTypesSeenOf([{ at: T1, sheet: { types: [ty("順番:統括", 2), ty("順番:a", 1)] } }, { at: T2, sheet: { types: [ty("順番:統括", 3)] } }, { at: 0, sheet: { types: [ty("順番:b", 4)] } }]);
     const by = (k: string) => s.find((x) => x.type === k);
     return by("順番:統括")?.n === 5 && by("順番:統括")?.pairs === 2 && by("順番:統括")?.lastAt === new Date(T2).toISOString()
-      && by("順番:a")?.lastAt === new Date(T1).toISOString() && by("順番:b")?.lastAt === null && by("順番:b")?.n === 4 && s[0].type === "順番:統括";
+      && by("順番:a")?.lastAt === new Date(T1).toISOString() && by("順番:b")?.lastAt === null && by("順番:b")?.n === 4 && s[0].type === "順番:統括"
+      && by("順番:統括")?.firstAt === new Date(T1).toISOString() && by("順番:a")?.firstAt === new Date(T1).toISOString() && by("順番:b")?.firstAt === null; // 初めて出た時刻＝型の出た対の一番早い時刻（線④の基準）
   })());
 t("覆う行（reviewTypeLinksOf）: 開いた行の字か家＝行あり・#2079 の字は覆わない・済み／on は閉じた時刻が最後に出た後だけ・dropped は覆わない・入れないの1行は数だけ（その1行は覆いに数えない）・線の下は数えない",
   (() => {
@@ -310,6 +312,48 @@ t("7日の対の1枚（reviewSheetsOf）: 係が両方終えた対の1枚だけ�
       return g.pairs.slice().sort().join() === "aa-on-1230,bb-on-1230,cc-on-1230,dd-on-1230" && g.sheets.length === 1 && g.sheets[0].on === "aa-on-1230"
         && g.sheets[0].at === NOW - 59 * 60_000 && g.sheets[0].sheet.types?.[0]?.type === "順番:統括";
     } finally { rmSync(root, { recursive: true, force: true }); }
+  })());
+// 2026-12-30 統括役（#2079 の線④「その行から既定 off の案が次の試験で比べられる（7日で1本以上）」）
+t("比べられた案（reviewTypeTriedOf）: 型の行と子の行（parent_id）の名札・型が初めて出た対より後の試験だけ（行の型の一番早い時刻・子は親の型も）・初めての時刻の読めない行は数えない・tsc／merge の名札と係の runner は数えない・窓の外と先の時刻と終わりの読めない名札は数えない・行ごとに一番新しい1つ・新しい順・型の行が無ければ 0",
+  (() => {
+    const NOW = Date.parse("2026-12-30T12:00:00Z"), H = 3_600_000, D = 86_400_000;
+    const done: Record<string, { at: number; runner?: string | null }> = {
+      "aa-on-1229": { at: NOW - 2 * D, runner: "cmd" }, "tsc-bundle-1230a": { at: NOW - 30 * 60_000 }, "merge-1230": { at: NOW - H }, // 係の runner が無くても、名札の頭が tsc・merge なら数えない
+      "bb-on-1230": { at: NOW - H, runner: "tsc-remote" }, // 名札の頭が普通でも、係の runner が型の点検なら数えない
+      "cc-on-1228": { at: NOW - 3 * D, runner: "cmd" }, "cc-on-1230": { at: NOW - H, runner: null },
+      "dd-on-1230": { at: NOW - H }, "ee-on-1230": { at: NOW - H },
+      "ff-old": { at: NOW - 8 * D }, "ff-future": { at: NOW + 2 * H }, "ff-nan": { at: Number.NaN },
+      "gg-skew": { at: NOW + 30_000, runner: "cmd" }, // 時計の揺れ（1分の内）は数える
+      "hh-on-1227": { at: NOW - 3 * D, runner: "cmd" }, "kk-eq": { at: NOW - 2.5 * D, runner: "cmd" }, // 型 A が初めて出た時刻より前と同じ時刻＝次の試験でない
+      "jj-on-1226": { at: NOW - 3.5 * D, runner: "cmd" }, // 型 B（行 11 の一番早い型）の後・型 A の前＝行 11 では数える
+      "ii-on-1230": { at: NOW - H, runner: "cmd" },
+    };
+    const finished = (l: string) => done[l] ?? null;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const ty = (type: string, rows: number[], firstAt: string | null) => ({ type, reason: "順番" as const, n: 2, pairs: 1, ids: ["q1"], lastAt: null, firstAt, rows });
+    const links = { linked: [ty("A", [10, 11], iso(NOW - 2.5 * D)), ty("B", [11], iso(NOW - 4 * D)), ty("C", [19], null)] };
+    const rows = [
+      { id: 10, exam_labels: ["aa-on-1229", "tsc-bundle-1230a"] },
+      { id: 11, exam_labels: ["merge-1230", "bb-on-1230", "jj-on-1226"] },
+      { id: 12, parent_id: 10, exam_labels: ["cc-on-1228", "cc-on-1230"] },
+      { id: 13, parent_id: 99, exam_labels: ["dd-on-1230"] }, // 型の行の子でない
+      { id: 14, exam_labels: ["ee-on-1230"] }, // 型の行でない
+      { id: 15, parent_id: 11, exam_labels: ["ff-old", "ff-future", "ff-nan", "ff-none", " "] },
+      { id: 16, parent_id: 11, exam_labels: ["gg-skew"] },
+      { id: 17, parent_id: 10, exam_labels: null },
+      { id: 18, parent_id: 10, exam_labels: ["hh-on-1227", "kk-eq"] },
+      { id: 19, exam_labels: ["ii-on-1230"] }, // 型 C は初めて出た時刻が読めない
+    ];
+    const r = reviewTypeTriedOf(links, rows, finished, NOW);
+    const d1 = reviewTypeTriedOf(links, rows, finished, NOW, 1);
+    const noFirst = reviewTypeTriedOf({ linked: links.linked.map((x) => ({ ...x, firstAt: undefined })) }, rows, finished, NOW);
+    return r.rows === 8 && r.tried.map((x) => `${x.id}:${x.label}`).join() === "16:gg-skew,12:cc-on-1230,10:aa-on-1229,11:jj-on-1226"
+      && r.tried[1].at === iso(NOW - H)
+      && d1.tried.map((x) => x.id).join() === "16,12" // 1日の窓なら 2日前の名札は外
+      && noFirst.rows === 8 && noFirst.tried.length === 0 // 初めての時刻の無い古い事実は甘くしない
+      && reviewTypeTriedOf({ linked: [] }, rows, finished, NOW).rows === 0 && reviewTypeTriedOf({ linked: [] }, rows, finished, NOW).tried.length === 0
+      && reviewTypeTriedOf(links, rows, () => null, NOW).tried.length === 0 && reviewTypeTriedOf(links, [], finished, NOW).rows === 0
+      && REVIEW_TRIED_SKIP_RUNNERS.has("tsc-remote") && REVIEW_TRIED_SKIP_RUNNERS.has("merge") && !REVIEW_TRIED_SKIP_RUNNERS.has("cmd");
   })());
 
 // ─── 追いつき: 名札→対・型の束ね ───
