@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -140,6 +140,17 @@ t("書き換えた手の名前: 決まりの名前はそのまま型に・LLM �
       && b.type === "順番:上書き:llm" && c.type === "順番:上書き:?" && d.type === "順番:上書き:aix→promise"
       && !JSON.stringify([a, b, c]).includes("返信で確かめる") && !JSON.stringify(c).includes("ほかの文")
       && overrideRuleOf({ id: "q", rep: 1, trace: { decision_source_no_aix: "brain:aix_follows_contract(reply)" } }) === "brain:aix_follows_contract(reply)";
+  })());
+
+t("比べに使えない問題: どちらかの回の網の止まり（ブレインの null より先）→ 物差しの誤り・語は残さない・材料より先・1枚の頭に「うち比べに使わない」",
+  (() => {
+    const nr = (id: string, o: { screenStop?: boolean; brainNull?: boolean }) => ({ id, pass: false, brainNull: !!o.brainNull, screenStop: !!o.screenStop, words: ["審査の語"], reason: null });
+    const m = measureDoubtOf([nr("q1", { screenStop: true }), nr("q2", { brainNull: true })], [nr("q1", { brainNull: true }), nr("q3", {}), nr("q4", { screenStop: true })]);
+    const p = classifyPick(ctx({ on: [fail("q1", "返信", { brain: { material_missing: ["空き"] } })], accept: ["AIX:x"], measureDoubt: m.get("q1") }));
+    const q = classifyPick(ctx({ on: [fail("q2", "返信")], accept: ["AIX:x"], measureDoubt: m.get("q2") }));
+    return m.get("q1") === "網の止まり" && m.get("q2") === "ブレインが null" && !m.has("q3") && m.get("q4") === "網の止まり" && measureDoubtOf(null, undefined).size === 0
+      && (() => { const sh = examReviewOf({ on: { label: "a", rows: [fail("q1", "返信")] }, off: { label: "b", rows: [row({ id: "q1" })] }, accept: new Map([["q1", ["AIX:x"]]]), switches: [], measureDoubt: m }); return sh.problems.doubt === 1 && /うち比べに使わない 1/.test(reviewLines(sh)[0]) && sh.picks[0]?.type === "物差しの誤り:網の止まり"; })()
+      && p.type === "物差しの誤り:網の止まり" && q.type === "物差しの誤り:ブレインが null" && !JSON.stringify([p, q]).includes("審査の語");
   })());
 
 // ─── 追いつき: 名札→対・型の束ね ───

@@ -12,9 +12,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf,
   type ExamKeys, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
+import { parseNullRows } from "./lib/exam-null-watch";
 import { examStageKeys } from "./lib/exam-scope";
 import { envCheckOf, PRE_SECRET_NAME_RE } from "./lib/exam-pre-decision-same";
 import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, switchNamesOf } from "./exam-pre-decision-same";
@@ -83,6 +84,11 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const jobOf = (l: string) => pairSideOf(l)?.job ?? l;
   const jobDiff = jobEnvDiffOf(doneEnvOf(cacheRoot, jobOf(offL)), doneEnvOf(cacheRoot, jobOf(onL)));
   const jobSw = jobDiff?.switches ?? [];
+  // 比べに使えない問題（網の止まり・ブレインが null）: 係の out.log（答案の置き場に無ければ係の置き場・W2 #2122 と同じ順）を W2 の parseNullRows で読む
+  const nullRowsOf = (l: string) => { const t = readOr(join(results, `${l}.out.log`)) ?? readOr(join(cacheRoot, "exam-queue", "results", `${jobOf(l)}.out.log`)); return t === null ? null : parseNullRows(t, undefined, { aux: 0 }); };
+  const onNull = nullRowsOf(onL), offNull = nullRowsOf(offL);
+  const pairIds = new Set([...on.rows, ...off.rows].map((r) => String(r?.id ?? "")));
+  const doubt = new Map([...measureDoubtOf(onNull, offNull)].filter(([id]) => pairIds.has(id)));
   // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → 係の頼みの env の違い → off と on の写しの env で値の違うスイッチ → meta.switches の違い の順（_STAGE も同じスイッチ）
   const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
   const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
@@ -104,9 +110,11 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const sheet = examReviewOf({
     on: { label: onL, rows: on.rows }, off: { label: offL, rows: off.rows },
     accept: acceptMapOf(readOr(problems)), switches: tested, targets,
-    env, heads: { off: off.head, on: on.head }, examKeys, testedDiff,
+    env, heads: { off: off.head, on: on.head }, examKeys, testedDiff, measureDoubt: doubt,
   });
   sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
+  if (doubt.size) { const net = [...doubt.values()].filter((v) => v === "網の止まり").length; sheet.warnings.push(`比べに使わない問題 ${doubt.size}（網の止まり ${net}・ブレインが null ${doubt.size - net}・比べた問題の中に ${sheet.problems.doubt ?? 0}・out.log から）`); }
+  else if (onNull === null || offNull === null) sheet.warnings.push(`out.log を読めない側がある（${[onNull === null ? "on" : "", offNull === null ? "off" : ""].filter(Boolean).join("・")}）＝網の止まりとブレインの null を見ていない`);
   for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
   if (fixed.note) sheet.warnings.push(fixed.note);
   const actualAll = [...new Set([...(actualSw ?? []), ...jobSw])].sort();

@@ -27,6 +27,7 @@ import { compareProblem, type Cmp, type RowLite } from "./exam-brain";
 import { missLayerOf, routeClassOf, type MissRow } from "./exam-miss-layer";
 import { rowMarksOf, targetMarkOf } from "./exam-snapshot-need";
 import { headsVerdictOf, PRE_SECRET_NAME_RE, type PreEnvCheck, type PreEnvSide, type PreHeads } from "./exam-pre-decision-same";
+import type { NullRow } from "./exam-null-watch";
 
 export const REVIEW_REASONS = ["届いていない", "順番", "組み合わせのぶつかり", "土台が足りない", "物差しの誤り", "分けられない"] as const;
 export type ReviewReason = (typeof REVIEW_REASONS)[number];
@@ -175,7 +176,21 @@ export type PickCtx = {
   id: string; kind: PickKind; on: readonly ReviewRow[]; off: readonly ReviewRow[]; accept: readonly string[];
   switches: readonly string[]; reached: readonly string[]; reachedMarks: readonly string[];
   sheetStop?: string | null; flaky?: boolean; goldDoubt?: boolean; markOf?: MarkOf;
+  /** どちらかの回で比べに使えない問題（"網の止まり"・"ブレインが null"・out.log の parseNullRows から・measureDoubtOf） */
+  measureDoubt?: string | null;
 };
+/**
+ * 係の out.log の行（W2 の exam-null-watch の parseNullRows）→ 比べに使えない問題（純関数）。
+ *   どちらかの回で網（[llm-alt] 本文に審査の事情）に止まった問題＝"網の止まり"、ブレインが null の問題＝"ブレインが null"（網が先）。
+ *   W2 の本物の外れの比べ（realmiss-table-run の netStopIdsOf）と同じ扱い。当たった語は1枚に残さない
+ */
+export function measureDoubtOf(onRows: readonly NullRow[] | null | undefined, offRows: readonly NullRow[] | null | undefined): Map<string, string> {
+  const m = new Map<string, string>();
+  const all = [...(onRows ?? []), ...(offRows ?? [])];
+  for (const r of all) if (r?.id && r.screenStop) m.set(r.id, "網の止まり");
+  for (const r of all) if (r?.id && r.brainNull && !m.has(r.id)) m.set(r.id, "ブレインが null");
+  return m;
+}
 /** 拾った1問を5つの訳のどれかに分ける（上から最初に当たった物・純関数） */
 export function classifyPick(c: PickCtx): ReviewPick {
   const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5).map(maskName) });
@@ -186,6 +201,7 @@ export function classifyPick(c: PickCtx): ReviewPick {
   if (pathMixed(c.off)) return out("物差しの誤り", "揺れ", `off の回の中で道が揺れる（${okCount(c.off)}）`);
   if (c.flaky) return out("物差しの誤り", "揺れ", "前の回で揺れた問題");
   if (c.goldDoubt) return out("物差しの誤り", "正解", "正解に疑いがある問題（決めと食い違う）");
+  if (c.measureDoubt) return out("物差しの誤り", c.measureDoubt, c.measureDoubt === "網の止まり" ? "どちらかの回で網（本文に審査の事情）に止まった問題＝比べに使えない" : "どちらかの回でブレインが null の問題＝比べに使えない");
   if (c.kind === "notReached") {
     const ms = [...new Set(c.switches.map(markOf).filter((x): x is string => !!x))];
     return out("届いていない", "印なし", `目当ての印（${ms.slice(0, 3).join("・") || "-"}）が on に出ない`);
@@ -243,13 +259,15 @@ export type ReviewInput = {
   /** 試すスイッチ（_STAGE を含む）のうち off と on で値が違う名前の数（env の写しから・読めない時は null） */
   testedDiff?: number | null;
   flaky?: ReadonlySet<string>;
+  /** 比べに使えない問題（measureDoubtOf・id → 訳） */
+  measureDoubt?: ReadonlyMap<string, string>;
   goldDoubt?: ReadonlySet<string>;
   markOf?: MarkOf;
 };
 export type ReviewType = { type: string; reason: ReviewReason; n: number; ids: string[] };
 export type ReviewSheet = {
   on: string; off: string;
-  problems: { on: number; off: number; compared: number; uncomparable: number };
+  problems: { on: number; off: number; compared: number; uncomparable: number; doubt?: number };
   cmp: Partial<Record<Cmp, number>>;
   better: string[]; uncomparable: string[];
   picks: ReviewPick[];
@@ -299,14 +317,14 @@ export function examReviewOf(i: ReviewInput): ReviewSheet {
     else if (reached.length && mostlyFailing(onRows)) kind = "stuck";
     else if (targets.has(id) && marked.length && !reached.length) kind = "notReached";
     if (!kind) continue;
-    picks.push(classifyPick({ id, kind, on: onRows, off: offRows, accept: i.accept.get(id) ?? [], switches, reached, reachedMarks, sheetStop: sm.stop, flaky: i.flaky?.has(id), goldDoubt: i.goldDoubt?.has(id), markOf }));
+    picks.push(classifyPick({ id, kind, on: onRows, off: offRows, accept: i.accept.get(id) ?? [], switches, reached, reachedMarks, sheetStop: sm.stop, flaky: i.flaky?.has(id), goldDoubt: i.goldDoubt?.has(id), measureDoubt: i.measureDoubt?.get(id) ?? null, markOf }));
   }
   const byKind = Object.fromEntries(PICK_KINDS.map((k) => [k, picks.filter((p) => p.kind === k).length])) as Record<PickKind, number>;
   const byReason = Object.fromEntries(REVIEW_REASONS.map((k) => [k, picks.filter((p) => p.reason === k).length])) as Record<ReviewReason, number>;
   const tm = new Map<string, ReviewType>();
   for (const p of picks) { const t = tm.get(p.type) ?? { type: p.type, reason: p.reason, n: 0, ids: [] }; t.n++; if (t.ids.length < 8) t.ids.push(p.id); tm.set(p.type, t); }
   const types = [...tm.values()].sort((a, b) => b.n - a.n || (a.type < b.type ? -1 : 1));
-  return { on: i.on.label, off: i.off.label, problems: { on: on.size, off: off.size, compared: ids.length - uncomparable.length, uncomparable: uncomparable.length }, cmp, better, uncomparable, picks, byKind, byReason, types, switches: { n: switches.length, marked: marked.length }, warnings };
+  return { on: i.on.label, off: i.off.label, problems: { on: on.size, off: off.size, compared: ids.length - uncomparable.length, uncomparable: uncomparable.length, doubt: ids.filter((id) => !uncomparable.includes(id) && !!i.measureDoubt?.has(id)).length }, cmp, better, uncomparable, picks, byKind, byReason, types, switches: { n: switches.length, marked: marked.length }, warnings };
 }
 
 /** 同じ型が2回以上（柱の子の行にする候補・純関数） */
@@ -316,7 +334,7 @@ export const repeatedTypes = (s: ReviewSheet, min = 2): ReviewType[] => s.types.
 export function reviewLines(s: ReviewSheet): string[] {
   const c = s.cmp;
   const lines = [
-    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
+    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
     `  拾った ${s.picks.length}（${PICK_KINDS.map((k) => `${PICK_KIND_JA[k]} ${s.byKind[k]}`).join("・")}）・試すスイッチ ${s.switches.n} 本（目当ての印あり ${s.switches.marked}）`,
     `  訳: ${REVIEW_REASONS.map((r) => `${r} ${s.byReason[r]}`).join("・")}`,
   ];
