@@ -27,7 +27,7 @@ import { compareRecords, DEFAULT_OPTS, type EvalRec } from "./lib/rag-map-compar
 import type { Milestones } from "./lib/turn-outcomes";
 import { aimOfAct } from "./lib/full-record-turns";
 import {
-  DEFAULT_NIGHT_STEPS, FIT_GRAINS, FIT_GRAIN_NOTE, FIT_LOOP_VERSION, FIT_STEPS, FIT_SYSTEM_VERSION, blocksOfStep, casesBlockOf, dictBlockOf, estimateRunUsd, fitNightKeyOf, fitNightOk,
+  DEFAULT_NIGHT_STEPS, FIT_GRAINS, FIT_GRAIN_NOTE, FIT_LOOP_VERSION, FIT_STEPS, FIT_SYSTEM_VERSION, blocksOfStep, casesBlockOf, dbStreakOf, dictBlockOf, estimateRunUsd, fitNightKeyOf, fitNightOk, readWithRetry,
   fitSetOf, flowTextOf, groupOfConv, mapBlockOf, materialsBlockOf, nowLineOf, parseFitAnswer, parseSteps, pickerValueOf, runLineOf, scoreFit, stationTableLinesOf, summarizeFit, systemPromptOf, turnKeyOf, userMessageOf,
   type FitRow, type FitSetEntry, type FitStep, type FitSummary, type FitTurnIn, type FitUsage, type FlowItem,
 } from "./lib/fit-loop";
@@ -415,13 +415,31 @@ async function main() {
     const byConv = new Map<string, FitSetEntry[]>();
     for (const e of tonight) { if (!byConv.has(e.conv)) byConv.set(e.conv, []); byConv.get(e.conv)!.push(e); }
     const queue = [...byConv.keys()];
+    // 2026-12-30 作業員W2（#1721 (3)・統括役 12/30 15時台の OK）: 12/29 の晩 -r1 は 120行の所で DB への道が切れ（conversations: TypeError: fetch failed）、
+    //   readConv が投げて作業の輪ごと落ちた（残りの会話を飛ばさず・晩の表と晩の1行を書かずに終わりの番号 1）。
+    //   会話の読みが投げたら5秒おいて1回だけ読み直す → だめならその会話の番を db で飛ばして次へ・3会話続けて読めなければ止める（stopWhy）。
+    //   ほかの投げ（伏せ・組み立て・書き込み）もその会話の残りの番を error で飛ばして次へ。飛ばしても止めても、晩の表と晩の1行は下で必ず書く
+    const dbStreak = dbStreakOf();
     const worker = async () => {
       while (queue.length && !stopWhy) {
         const c = queue.shift()!;
-        const cd = await readConv(sb, c);
-        if ("skip" in cd) { skip(cd.skip, byConv.get(c)!.length); continue; }
+        const es = byConv.get(c)!;
+        const got = await readWithRetry(() => readConv(sb, c));
+        if (!got.ok) {
+          skip("db", es.length);
+          console.log(`  ⚠ 会話の読みが2回とも落ちた（${got.err.slice(0, 80)}）・この会話の ${es.length}番を飛ばす（続けて ${dbStreak.count() + 1}会話）`);
+          const st = dbStreak.fail();
+          if (st && !stopWhy) stopWhy = st;
+          continue;
+        }
+        dbStreak.ok();
+        const cd = got.value;
+        if ("skip" in cd) { skip(cd.skip, es.length); continue; }
+        let at = 0;
+        try {
         const pp = prepareConv(cd);
-        for (const e of byConv.get(c)!) {
+        for (const e of es) {
+          at++;
           if (stopWhy) break;
           const t = turnOf(tb, e), rec = tb.recs.get(turnKeyOf(e));
           if (!t || !rec) { skip("table"); continue; }
@@ -463,16 +481,23 @@ async function main() {
             }
           }
         }
+        } catch (err) {
+          // その会話の今の番と残りの番を error で飛ばして次の会話へ（作業の輪ごと落とさない）
+          const n = Math.max(0, es.length - Math.max(0, at - 1));
+          skip("error", n);
+          console.log(`  ⚠ 会話の途中で投げた（${String(err instanceof Error ? err.message : err).slice(0, 80)}）・残りの ${n}番を飛ばす`);
+        }
         console.log(`  … ${calls}回 $${usd.toFixed(3)}（残りの会話 ${queue.length}）`);
       }
     };
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
-    const rows = readJsonl<FitRow>(rowsFile).filter((r) => r.model === model);
+    // 飛ばしても止めても、書いた行で晩の表と晩の1行を必ず書く（行が1つも無い晩は 0番の1行＝流れの点検が「数えた番が少ない」と止めた訳で赤にする）
+    const rows = existsSync(rowsFile) ? readJsonl<FitRow>(rowsFile).filter((r) => r.model === model) : [];
     const s = summarizeFit(rows, { night, at: new Date().toISOString() });
     if (existsSync(goldFile)) s.focusB = focusStatsOf(rows, goldMapOf(readJsonl<GoldRow>(goldFile)));
     writeFileSync(join(outDir, "summary.json"), JSON.stringify(s, null, 1));
-    appendFileSync(join(FL, "runs.jsonl"), JSON.stringify(runLineOf(s)) + "\n");
-    L.push(`\n今夜: ${calls}回 $${usd.toFixed(3)}${stopWhy ? `・止めた（${stopWhy}）` : ""}${GOLD_B ? `・(b) 正解の読み ${goldCalls}回 $${goldUsd.toFixed(3)}${goldStop ? `（止めた: ${goldStop}）` : ""}` : ""}・飛ばした番 ${[...skips.entries()].map(([k, v]) => `${k} ${v}`).join("・") || "0"}（pos＝番の通が見つからない・docs＝申込の書類の後・pii＝伏せた後も個人の値・id＝会話が引けない・gold_＊＝(b) の読みだけ飛ばした）`);
+    appendFileSync(join(FL, "runs.jsonl"), JSON.stringify(runLineOf(s, { stop: stopWhy, skip: Object.fromEntries(skips) })) + "\n");
+    L.push(`\n今夜: ${calls}回 $${usd.toFixed(3)}${stopWhy ? `・止めた（${stopWhy}）` : ""}${GOLD_B ? `・(b) 正解の読み ${goldCalls}回 $${goldUsd.toFixed(3)}${goldStop ? `（止めた: ${goldStop}）` : ""}` : ""}・飛ばした番 ${[...skips.entries()].map(([k, v]) => `${k} ${v}`).join("・") || "0"}（pos＝番の通が見つからない・docs＝申込の書類の後・pii＝伏せた後も個人の値・id＝会話が引けない・db＝会話の読みが DB で2回とも落ちた・error＝会話の途中で投げた・gold_＊＝(b) の読みだけ飛ばした）`);
     printSummary(s, L);
     L.push(`\n行: ${rowsFile}${GOLD_B ? `\n(b) 正解: ${goldFile}` : ""}\n表: ${join(outDir, "summary.json")}`);
     console.log(L.join("\n"));

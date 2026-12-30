@@ -637,8 +637,10 @@ export function stationTableLinesOf(t: StationTable | null | undefined, o: { max
   return L;
 }
 
-/** 晩ごとの1行（runs.jsonl・流れの点検が読む） */
-export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null; focus1?: number | null }>>; mapV?: string | null; st?: FitRunStation | null };
+/** 晩ごとの1行（runs.jsonl・流れの点検が読む）。
+ *  2026-12-30 作業員W2（#1721 (3)）: stop＝台本が止めた訳（上限の手前・夜の窓の終わり・DB が続けて読めない／止めなかった晩は null）・
+ *  skip＝飛ばした番の数（訳ごと: db・error・pos・docs・pii・id・table・gold_＊）。--run の晩だけ書く（--summarize の行と前の版の行には無い） */
+export type FitRunLine = { at: string; night: string; v: string; sys: string; model: string | null; steps: FitStep[]; turns: number; calls: number; usd: number; parseFail: number; head: Partial<Record<FitStep, { kind1: number | null; kind3: number | null; button1: number | null; bp1: number | null; path1: number | null; focus1?: number | null }>>; mapV?: string | null; st?: FitRunStation | null; stop?: string | null; skip?: Record<string, number> };
 /** 晩の1行の駅×一手の表（#2107・小さい形: 下げた駅と効いた駅は「駅|粒」・升は「駅|一手|粒」）。null＝P0 か P1 を回さない晩・欄が無い＝古い版のコードの晩 */
 export type FitRunStation = { v: string; a: FitStep; b: FitStep; pairs: number; stations: number; down: string[]; up: string[]; downCells: string[]; upCells: string[] };
 export function runStationOf(t: StationTable | null | undefined): FitRunStation | null {
@@ -646,7 +648,7 @@ export function runStationOf(t: StationTable | null | undefined): FitRunStation 
   const id = (m: StationMove) => (m.act ? `${m.station}|${m.act}|${m.grain}` : `${m.station}|${m.grain}`);
   return { v: t.v, a: t.a, b: t.b, pairs: t.pairs, stations: t.stations.length, down: t.down.map(id), up: t.up.map(id), downCells: t.downCells.map(id), upCells: t.upCells.map(id) };
 }
-export function runLineOf(s: FitSummary): FitRunLine {
+export function runLineOf(s: FitSummary, run?: { stop: string | null; skip: Record<string, number> }): FitRunLine {
   const fit = s.groups.fit;
   const head: FitRunLine["head"] = {};
   for (const st of s.steps) {
@@ -655,7 +657,8 @@ export function runLineOf(s: FitSummary): FitRunLine {
     if (x) head[st] = { kind1: x.hit.kind.at[0], kind3: x.hit.kind.at[2], button1: x.hit.button.at[0], bp1: x.hit.button_picker.at[0], path1: x.hit.path.at[0], ...(fb ? { focus1: fb.lead1 } : {}) };
   }
   const parseFail = Object.values(fit?.byStep ?? {}).reduce((t, x) => t + (x?.parseFail ?? 0), 0);
-  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null, st: runStationOf(s.stationTable) };
+  return { at: s.at, night: s.night, v: s.v, sys: s.sys, model: s.model, steps: s.steps, turns: fit?.turns ?? 0, calls: s.calls, usd: s.usd, parseFail, head, mapV: s.mapV ?? null, st: runStationOf(s.stationTable),
+    ...(run ? { stop: run.stop ?? null, skip: Object.fromEntries(Object.entries(run.skip ?? {}).filter(([, n]) => Number.isFinite(n) && n > 0)) } : {}) };
 }
 
 // 流れの点検の行（fit_loop_nightly）の判定は scripts/lib/fit-loop-files.ts（流れの点検がこの台本の部品を全部読み込まないように・型だけをここから読む）
@@ -682,4 +685,24 @@ export function fitNightOk(ms: number): boolean {
   const d = new Date(ms + 9 * H);
   const h = d.getUTCHours(), m = d.getUTCMinutes();
   return h >= 22 || h < 8 || (h === 8 && m < 30);
+}
+
+// ─── 会話の読み（DB）の受け（2026-12-30 作業員W2・#1721 (3)・統括役 12/30 15時台の OK）──────────────────────────────
+//   12/29 の晩 fit-p1-2026-12-29-oa-r1 は 120行の所で DB への道が切れ（conversations: TypeError: fetch failed）、会話を読む口が投げて作業の輪ごと落ちた
+//   ＝残りの会話を飛ばして続けず、晩の表と晩の1行を書かずに終わりの番号 1。形: 会話ごとの繰り返しの中の分かれ道（読めた→回す／読めない→飛ばして次へ／続けて読めない→止める）
+/** 読みが投げた時に待つ時間（ms）と、続けて読めない会話の数の線（ここに届いたら止める） */
+export const FIT_DB_RETRY_WAIT_MS = 5000;
+export const FIT_DB_STREAK_STOP = 3;
+const errText = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+/** 読みを1回して、投げたら waitMs おいて1回だけ読み直す（2回とも投げたら ok=false と2回目の訳）。sleep は試験で差し替える */
+export async function readWithRetry<T>(read: () => Promise<T>, o: { waitMs?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<{ ok: true; value: T; retried: boolean } | { ok: false; err: string }> {
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)));
+  try { return { ok: true, value: await read(), retried: false }; } catch { /* 下で1回だけ読み直す */ }
+  await sleep(o.waitMs ?? FIT_DB_RETRY_WAIT_MS);
+  try { return { ok: true, value: await read(), retried: true }; } catch (e) { return { ok: false, err: errText(e) }; }
+}
+/** 続けて読めない会話の数え（作業の輪の間で1つ）: 読めた会話で 0 に戻る・線に届いた fail() は止める訳を返す（届かない間は null） */
+export function dbStreakOf(stopAt = FIT_DB_STREAK_STOP): { ok: () => void; fail: () => string | null; count: () => number } {
+  let n = 0;
+  return { ok: () => { n = 0; }, fail: () => { n++; return n >= stopAt ? `DB が続けて読めない（${n}会話・線 ${stopAt}）` : null; }, count: () => n };
 }
