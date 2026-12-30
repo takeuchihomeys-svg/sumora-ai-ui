@@ -143,6 +143,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "act", // #1490
   AIX_DESK_PROMISE_RECHECK: "act", // #1500
   AIX_CHECK_DIRECT_NOW: "act", // #1188 資料に無い事はすぐ AIX【確認した】
+  BRAIN_CP_FLOOR_COLOR_READ: "act", // #2125 案1（12/30 W1）部品 brain-check-pattern の名簿: ブレインの細目 床の色について（mgmt_floor_color）を出口で捨てずに読む（入口の catalog は見せていた）
   BRAIN_CHECK_PROMISE_FLOW: "act", // #1168 確認の約束の後の流れ
   BRAIN_PICKUP_PROMISE_FLOW: "act", // #1171 ピックアップの約束の後の流れ
   HOLD_NEW_ARRIVAL_PIERCE: "act", // #1431 保留の番の新着
