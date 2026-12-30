@@ -14,6 +14,7 @@ import { STATE_SEARCH_ALIASES } from "../../../app/lib/line-reply-prompts";
 import { MSG_SEP } from "../../../app/lib/reply-context";
 import { isQualityDailyScope, qualityDailyRowProblems } from "../quality-daily-scope";
 import { DB_READS_HOUR_LINE } from "../db-reads-night";
+import { knowledgeFetchCountFor } from "../../../app/lib/brain-rag-state-filter";
 
 let n = 0;
 const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
@@ -304,7 +305,9 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   has(BC, 'const recentCustomerMsgs = typedMessages .filter(m => m.sender === "customer" && m.text) .slice(0, 3)', "最新3通の読み");
   has(BC, 'const lastCustomerMsg = typedMessages.find(m => m.sender === "customer" && Boolean(m.text))?.text ?? "";', "最後のお客様の文");
   has(BC, 'for (const m of typedMessages) { // 新しい順 if (m.sender === "staff") break; if (m.sender === "customer" && m.text) out.unshift(m.text); } return out.length ? out.join("\\n") : lastCustomerMsg;', "未返信の連投の読み");
-  has(BC, "match_count: brainRagStateFilterOn() ? (isFreshLayer ? 30 : 60) : (isFreshLayer ? 12 : 30),", "ナレッジの件数（今回の発言の層 12）");
+  has(BC, "match_count: knowledgeFetchCountOf(isFreshLayer),", "ナレッジの件数（表 knowledgeFetchCountOf）");
+  // 2026-12-31 7時台 W1（台帳 #2092 ②）: 表の今回の発言の層の数（引く数のスイッチ off）が写しの前提と同じ（絞り off 12＝上位12・絞り on 30＝写しの引く数 fetch）
+  ok(knowledgeFetchCountFor(true, false, false) === RAG_QUALITY_SPECS.knowledge.k && knowledgeFetchCountFor(true, true, false) === RAG_QUALITY_SPECS.knowledge.fetch, "ナレッジの件数（今回の発言の層 12・絞り on 30）");
   has(BC, "min_importance: 8, boost_state: tpoHint ?? null,", "ナレッジの重要度の線と段階の加点");
   ok(RAG_QUALITY_SPECS.knowledge.k === 12 && RAG_QUALITY_SPECS.knowledge.fetch === 30 && RAG_QUALITY_SPECS.knowledge.line === null, "写しの件数（ナレッジ・段階の絞りが on の時の 30本→12）");
   has(BC, "if (brainRagStateFilterOn()) ragKnowledgeRaw = filterKnowledgeByState(ragKnowledgeRaw, convStatus, isFreshLayer ? 12 : 30);", "ナレッジの段階の絞り");

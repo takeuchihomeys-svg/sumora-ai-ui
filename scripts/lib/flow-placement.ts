@@ -35,6 +35,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_PRIORITY_KB_SITUATION: "aixmeta_rag", // #1221 竹内さんの決め（P1）を状況で引く
   BRAIN_OWNER_BOOK_ONLY_BASE: "aixmeta_rag", // #307 竹内さんの考え方の本を場面で引く（近さに下限）
   BRAIN_RAG_EXAMPLES: "aixmeta_rag", // #1220 手本を状況で絞る
+  BRAIN_RAG_KNOWLEDGE_FETCH60: "aixmeta_rag", // #2092 ② ナレッジの引く数（段階の絞り on の今の発言の層 30→60・既定 off・2026-12-31 7時台 作業員W1）
   BRAIN_MATERIAL_PARALLEL: "aixmeta_rag", // #1831 近い番の意見を含む材料の読みを番の頭で先に走らせる（⓪ を一番早く）
   // ── ① 状況の読み（統括の入口・時間・約束・関係・カルテ）
   CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "situation", // #1174 入口の統括の重点をブレインへ広く渡す

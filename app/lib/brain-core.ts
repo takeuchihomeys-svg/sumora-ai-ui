@@ -36,7 +36,7 @@ import { brainMaterialSelfReportOn, MATERIAL_SELF_REPORT_INSTRUCTION, normalizeM
 import { withRelativeDatesRule, relativeDatesBrainNoteFor } from "@/app/lib/relative-dates"; // 2026-10-23 日付の距離（BRAIN_RELATIVE_DATES・既定 off）
 import { isTimeoutError } from "@/app/lib/line-watch-materials";
 import { generateEmbedding } from "@/app/lib/knowledge-utils";
-import { brainRagStateFilterOn, filterKnowledgeByState, brainRagExamplesOn, pickRagExamples, markRagExamplesInto } from "@/app/lib/brain-rag-state-filter";
+import { brainRagStateFilterOn, filterKnowledgeByState, knowledgeFetchCountOf, brainRagExamplesOn, pickRagExamples, markRagExamplesInto } from "@/app/lib/brain-rag-state-filter";
 // 2026-10-13 要約はブレインの戦略の層だけが書く（送信の後の customer-summary をやめた）。要約側の成約パターンの RAG も戦略へ
 import { saveBrainSummary } from "@/app/lib/brain-only-summary-save";
 import { fetchWinningPatterns } from "@/app/lib/summary-winning-patterns";
@@ -2507,7 +2507,8 @@ async function analyzeConversationCore(
                 query_embedding: qEmb,
                 // 2026-09-13 2層ブレイン: 今回の発言の層は上位12件（今回の発言と戦略の場面に近いものだけ）
                 // 2026-10-27 節約②（BRAIN_RAG_STATE_FILTER・既定 off）: 多めに取って段階の違う行を落とす（app/lib/brain-rag-state-filter.ts）
-                match_count: brainRagStateFilterOn() ? (isFreshLayer ? 30 : 60) : (isFreshLayer ? 12 : 30),
+                // 2026-12-31 7時台 W1（台帳 #2092 ②）: 引く数は表 knowledgeFetchCountOf に（off は前の式と同じ 絞り on 30／60・絞り off 12／30。BRAIN_RAG_KNOWLEDGE_FETCH60 の on は絞り on の今の発言の層だけ 60）
+                match_count: knowledgeFetchCountOf(isFreshLayer),
                 min_importance: 8,
                 boost_state: tpoHint ?? null,
               }),

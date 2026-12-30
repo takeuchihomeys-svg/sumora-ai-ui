@@ -25,6 +25,27 @@ export function filterKnowledgeByState<T extends { conversation_state?: string |
   return rows.filter(keep).slice(0, k);
 }
 
+// ── ナレッジの引く数（2026-12-31 7時台 作業員W1・台帳 #2092 ②・統括役 12/31 6時台の書面の OK）────────────────
+// 竹内さんの全部の番の数え（#2092 ①・決められた番 1,212・LLM 0・DB に書かない）: 段階の絞り on の今の発言の層は、頭30本から段の違う行を落として上位12。
+//   引く数を60にすると、正解の行が上位12に入る番 245→255（+10／−0）。増えた10番は、頭30本から段の違う行を落とすと上位12が埋まらなかった番
+//   （60本なら後ろの行で埋まる）。数えは90本を1回引いた頭で見た（本番の30本・60本の引きと並びが同じとは限らない＝試験の off と on で確かめる）。
+// 変えるのは引く数だけ: ブレインに渡すナレッジは上位12のまま（絞りと上位 12／30 は brain-core の絞りの行のまま）・LLM の字も同じ・RPC の行が30本増えるだけ。
+// スイッチ: BRAIN_RAG_KNOWLEDGE_FETCH60（段階で読む・既定 off＝前の式と同じ数）。on で変わるのは段階の絞り on の今の発言の層だけ（30→60）。
+//   段階の絞り off の番（今の発言 12・戦略 30）と、絞り on の戦略の層（60）は on でも同じ。
+export function brainRagKnowledgeFetch60On(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("BRAIN_RAG_KNOWLEDGE_FETCH60", env, STAGE_OFF);
+}
+/** ナレッジの RPC の引く数（match_count）の表。引く数のスイッチが off の4通りは、brain-core の前の式（絞り on: 今の発言 30・戦略 60／絞り off: 12・30）と同じ */
+export function knowledgeFetchCountFor(isFreshLayer: boolean, filterOn: boolean, fetch60On: boolean): number {
+  if (!filterOn) return isFreshLayer ? 12 : 30;
+  if (!isFreshLayer) return 60;
+  return fetch60On ? 60 : 30;
+}
+/** brain-core の match_reply_knowledge の引く数（段階の絞りと引く数のスイッチを段階で読む） */
+export function knowledgeFetchCountOf(isFreshLayer: boolean, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number {
+  return knowledgeFetchCountFor(isFreshLayer, brainRagStateFilterOn(env), brainRagKnowledgeFetch60On(env));
+}
+
 // ── お手本を同じ段階の RAG で（2026-10-27 節約②の2段目・作業場所 rag-deep の途中 df555d5b0 を 12/01 作業員L が今の main の上に作り直した・台帳 #888）────
 // 全体分析の層のお手本は「成功した会話の★・新しい順8件 → 同じ段階を先に上位3件」。本番の番50件で上位3件どうしを比べると、
 //   同じ段階の RAG（match_reply_examples・今の会話は除く）はスタッフの実際の文への近さ 0.498→0.569・字数 406→269（取れた番 40/50・取れない番は今まで通り）。

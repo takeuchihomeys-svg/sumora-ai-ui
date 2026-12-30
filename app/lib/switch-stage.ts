@@ -240,6 +240,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "PROMISE_DUE_SOON_TODO", defaultStage: { kind: "off" } }, // 2026-11-30 作業員L（#664 ⑤）期限が近い約束をやることリストに
   { name: "BRAIN_FRESH_STABLE_ORDER", defaultStage: { kind: "off" } },
   { name: "BRAIN_RAG_EXAMPLES", defaultStage: { kind: "off" } },
+  { name: "BRAIN_RAG_KNOWLEDGE_FETCH60", defaultStage: { kind: "off" } }, // 2026-12-31 7時台 W1（台帳 #2092 ②・統括役 12/31 6時台の書面の OK）: ブレインのナレッジの RAG の引く数を、段階の絞り on の今の発言の層だけ 30→60（渡すのは上位12のまま・brain-rag-state-filter の knowledgeFetchCountOf）
   { name: "BRAIN_PRIORITY_KB_SITUATION", defaultStage: { kind: "off" } }, // 2026-12-01 作業員L（#902）: 竹内さんの決め（P1）を状況で引く // 2026-12-01 作業員L（#888）: 全体分析の層のお手本を同じ段階の RAG（手打ちの返信だけ）で // 2026-12-01 作業員L: 今回の層の B（前回の全体分析）を最後へ（キャッシュ・並びが答えを動かしうる＝試験で比べてから）
   { name: "BRAIN_KB_SIT_CONTEXT", defaultStage: { kind: "off" } }, // 2026-12-23 作業員W1（台帳 #818・R2）: 状況の表の当て方の直し（一手を決める中身の決めも引く・前のこちらの通の条件 no_vacancy_result・前のこちらの通で確かめた決めを先に）＝BRAIN_PRIORITY_KB_SITUATION の時だけ効く
   { name: "BRAIN_KB_SIT_TURN_QUAL", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W2（統括役 案2）: 状況の表の番の側で作らない条件（出し切り・退去予定・古い資料・確認の結果）を作る（kb-sit-turn-qual.ts）＝BRAIN_PRIORITY_KB_SITUATION の時だけ効く
