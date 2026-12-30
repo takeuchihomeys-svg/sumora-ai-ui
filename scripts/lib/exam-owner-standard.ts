@@ -65,6 +65,25 @@ export function ownerStandardIndex(file: unknown, problems: ReadonlyArray<{ id: 
   };
 }
 
+/**
+ * 2026-12-30 W2（#1649 の子・統括役 12/30 18時台「st2 の作り直しの的は、答えの元が employee_send・unknown の 157問にそろえてください。竹内さんの決めが元の 52問は外します」）:
+ *   第2の竹内（scripts/st2-move-predict.ts）で一手を作り直す的は、ここの印の ref（正解の元＝従業員の送信・分からない）だけ。
+ *   竹内さんの決めが元の正解（owner・書き手が従業員でも）は竹内さんの基準に数える（c6366918・12/24 21:45）＝予想で上書きしない。
+ *   札が無い・印が違う・正解の元が無い（none）も作り直さない（どちらの元か分からない）。
+ *   金（書き手 takeuchi）は今まで通り先に分ける（物差しを動かさない・竹内さんの決めが元の 9問も金のまま）。
+ *   止める口は持たない: AUTO_STAGE_OWNER_STANDARD は夜の判定の数え方の口。off で的を書き手に戻すと、決めの正解を予想で上書きする
+ */
+export type RebuildRole = "gold" | "target" | "owner_decision" | "no_from";
+export const REBUILD_SKIP_JA: Readonly<Record<"owner_decision" | "no_from", string>> = {
+  owner_decision: "正解の元が竹内さんの決め（竹内さんの基準に数える・作り直さない）",
+  no_from: "正解の元が分からない（札なし・印が違う・正解の元なし＝作り直さない）",
+};
+export function rebuildRoleOf(writer: string, std: OwnerStd): RebuildRole {
+  if (writer === "takeuchi") return "gold";
+  if (std === "ref") return "target";
+  return std === "owner" ? "owner_decision" : "no_from";
+}
+
 /** AUTO_STAGE_OWNER_STANDARD（既定 on・off で今まで通り全部の問題を数える） */
 export function ownerStandardOn(env: Record<string, string | undefined> = process.env): boolean {
   return String(env.AUTO_STAGE_OWNER_STANDARD ?? "").trim().toLowerCase() !== "off";
