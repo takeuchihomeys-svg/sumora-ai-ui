@@ -12,6 +12,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { nightKeyOf } from "./exam-night-jobs";
+import type { QueueJobLite } from "./exam-cost-gate"; // 2026-12-31 W2（#1918 ①）: --add の関所が数える形（型だけ）
 // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json）と3つの状態（比べた 0＝赤・一部落ち＝黄・流れた＝緑）
 import { missCostText, readRealmissNight, realmissNightStateOf, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW, type RealmissNightRecord } from "./realmiss-night";
 
@@ -68,7 +69,12 @@ export type RealmissGateCounts = { total: number; net: number; material: number;
 export type RealmissAutoMark = {
   key: string; at: string; status: RealmissAutoStatus; why?: string; tries?: number;
   labels?: { main: string; on: string }; head?: string | null; gate?: RealmissGateCounts | null; added?: Array<{ label: string; code: number | null }>;
+  /** 2026-12-31 W2（#1918 ①）: 晩の残りに合わせた2組の上限（planned＝関所が書いた上限・main／on＝積んだ上限・scale＝同じ比・leftUsd＝積む前の晩の残り・前の版の印には無い） */
+  caps?: RealmissPairCaps | null;
+  /** 2026-12-31 W2（#1918 ①）: 全部 on が断られて列から戻した main のファイルの名（withdrawn/ の中・後ろに PAIR_UNDO_SUFFIX） */
+  undone?: string | null;
 };
+export type RealmissPairCaps = { planned: { main: number; on: number }; main: number; on: number; scale: number; leftUsd: number | null };
 /** 決まった印（同じ晩はもう試さない）。failed は回数と間を見てもう一度 */
 const FINAL: ReadonlySet<RealmissAutoStatus> = new Set(["stacked", "human", "held", "shadow"]);
 
@@ -91,7 +97,8 @@ export function realmissAutoDue(mark: RealmissAutoMark | null | undefined, nowMs
  */
 export function humanStackedLabels(names: readonly string[], mmdd: string): string[] {
   const re = new RegExp(`(?:^|-)(rt-(?:main|on)-${mmdd}[a-z]?)(?:\\.json|\\.out\\.log)`);
-  return [...new Set(names.map((n) => n.match(re)?.[1]).filter((x): x is string => !!x))].sort();
+  // 2026-12-31 W2（#1918 ①）: 係が列から戻した main（後ろに PAIR_UNDO_SUFFIX）は人が積んだ物でも積まれた組でもない＝その晩のうちに積み直せる
+  return [...new Set(names.filter((n) => !n.endsWith(PAIR_UNDO_SUFFIX)).map((n) => n.match(re)?.[1]).filter((x): x is string => !!x))].sort();
 }
 /**
  * 2026-12-26 統括役（#1707・竹内さんの決め a42e7458「試験の物差しは本物の外れの表1つ・毎晩」）: 晩の上限の取り分（純関数）。
@@ -117,6 +124,108 @@ export function realmissReserveUsd(x: { label: string; nightKey: string; nowMs: 
   const got = new Set(humanStackedLabels(x.names, lab.mmdd).map((l) => (l.startsWith("rt-main-") ? "main" : "on")));
   if (got.size >= 2) return { usd: 0, why: "その晩の表の2組は積まれた" };
   return got.size === 1 ? { usd: cap / 2, why: `その晩の表の ${got.has("main") ? "on" : "main"} の組がまだ` } : { usd: cap, why: "その晩の表がまだ積まれていない" };
+}
+
+// ─── 2026-12-31 作業員W2（台帳 #1918 ①②・統括役 12/31 03:42「表の2組は両方積むか両方積まない」「係が直接書く夜の基準も同じ関所」・KB 9e0ef8e5） ───
+//   12/29・12/30 の晩とも、22:05 に main を積んだ直後に全部 on が晩の上限で断られた（12/29 $9.70＋$3.50・12/30 $7.02＋$4.02 ＞ $10）＝main だけ流れて比べる相手が無く、
+//   main の額が無駄になった（印 realmiss-auto/<晩>.json の added の on が code 1）。--add の関所は1本ずつ数えるので、2組の合計が入るかは main を積む前に誰も見ていなかった。
+//   ① 係は main を積む前に晩の残り（--add と同じ数え）を見る: 2組の上限の合計が入ればそのまま・入らなければ2組とも同じ比で縮めて両方積む・
+//      縮めると2組で REALMISS_PAIR_MIN_USD に届かない晩は両方 held。数えた後に別の依頼が入って on が断られた時は main を列から戻す（印は failed＝間を空けて積み直す）
+//   ② 係が直接書く夜の基準（night-base-<日>・--add を通らない）も、表の取り分を先に引いた残りに収める（入らなければ上限を縮める・縮めても小さすぎれば積まない）
+/** 2組の上限の合計の最小（縮めてもこれに届かない晩は両方 held）。main の外れの1問 約 $0.03（晩の控えの mainMissPerProblemUsd）・全部 on は約 1.35倍
+ *  ＝1問の対 約 $0.07 で約14問（竹内さんの基準で比べる線 10問 REALMISS_STD_MIN を越える見込みの最小。それより小さい対は比べに足りないまま額だけ使う） */
+export const REALMISS_PAIR_MIN_USD = 1;
+/** 係が自分で積む依頼（夜の基準）を縮める時の最小（夜の基準の1問の数え＝4回×$0.03×0.35 約 $0.04 の約5問分） */
+export const REALMISS_AUTO_JOB_MIN_USD = 0.2;
+/** 列から戻した main のファイルの名の後ろ（人が積んだ印と表の取り分の数えに入れない＝同じ晩のうちに積み直せる） */
+export const PAIR_UNDO_SUFFIX = ".pair-undo";
+/** --add の関所は依頼を1本ずつ足して比べる（足す順が違うと小数の誤差で $0.000…1 越えて断られる）＝半セント未満しか余らない時は入らないとみなし、縮める時は1セント残す */
+const FIT_SLACK_USD = 0.005, FIT_HEADROOM_USD = 0.01;
+/** セント未満を切り捨てる（0.15−0.01＝0.1399…9 を $0.13 にしない程度の小さな足し・残す1セントよりずっと小さい） */
+const floorCents = (v: number) => Math.floor(v * 100 + 1e-9) / 100;
+const usdOk = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+const centsOf = (v: number) => Math.round(v * 100);
+
+export type PairCapsFit = { go: true; main: number; on: number; scale: number; why: string } | { go: false; why: string };
+/**
+ * 表の2組の上限を晩の残りに合わせる（純関数）。leftUsd＝晩の残り（上限−その晩に数えた依頼・null＝数える上限なし）。
+ *   入る＝そのまま（scale 1）・入らない＝2組とも同じ比で縮める（セント未満は切り捨て＝合計は残りより1セント以上小さい）・縮めて最小に届かない＝両方積まない
+ */
+export function realmissPairCapsOf(x: { mainUsd: number | null | undefined; onUsd: number | null | undefined; leftUsd: number | null; minUsd?: number }): PairCapsFit {
+  if (!usdOk(x.mainUsd) || !usdOk(x.onUsd)) return { go: false, why: `2組の上限が読めない（main ${x.mainUsd ?? "なし"}・全部 on ${x.onUsd ?? "なし"}）＝両方積まない` };
+  const sum = x.mainUsd + x.onUsd;
+  const plan = `2組の上限 $${sum.toFixed(2)}（main $${x.mainUsd.toFixed(2)}・全部 on $${x.onUsd.toFixed(2)}）`;
+  if (x.leftUsd == null) return { go: true, main: x.mainUsd, on: x.onUsd, scale: 1, why: `数える晩の上限なし・${plan}のまま` };
+  const left = Math.max(0, Number(x.leftUsd) || 0);
+  if (sum <= left - FIT_SLACK_USD) return { go: true, main: x.mainUsd, on: x.onUsd, scale: 1, why: `晩の残り $${left.toFixed(2)} に${plan}が入る` };
+  const min = usdOk(x.minUsd) ? x.minUsd : REALMISS_PAIR_MIN_USD;
+  const s = Math.max(0, left - FIT_HEADROOM_USD) / sum;
+  const main = floorCents(x.mainUsd * s), on = floorCents(x.onUsd * s);
+  if (main <= 0 || on <= 0 || centsOf(main) + centsOf(on) < centsOf(min)) return { go: false, why: `晩の残り $${left.toFixed(2)}＜${plan}・同じ比で縮めると2組で $${(main + on).toFixed(2)}＝最小 $${min.toFixed(2)} に届かない＝両方積まない` };
+  return { go: true, main, on, scale: Math.round(s * 1000) / 1000, why: `晩の残り $${left.toFixed(2)}＜${plan}＝同じ比 ${s.toFixed(3)} で縮めて両方積む（main $${main.toFixed(2)}・全部 on $${on.toFixed(2)}）` };
+}
+
+export type AutoJobFit = { go: true; capUsd: number | null; shrunk: boolean; why: string } | { go: false; why: string };
+/**
+ * 係が自分で積む依頼（夜の基準）を晩の残りに収める（純関数）。countUsd＝--add の関所が数える額（cmd は見込みと上限の小さい方）・capUsd＝依頼の上限・
+ *   leftUsd＝表の取り分を先に引いた上限−その晩に数えた依頼（null＝数える上限なし）。入る＝そのまま・入らない＝上限を残りに縮める（数える額も縮めた上限になる）・
+ *   縮めても最小に届かない＝積まない。$0 の依頼はいつもそのまま
+ */
+export function autoJobFitOf(x: { countUsd: number; capUsd: number | null | undefined; leftUsd: number | null; minUsd?: number }): AutoJobFit {
+  const count = Math.max(0, Number(x.countUsd) || 0);
+  const cap = usdOk(x.capUsd) ? x.capUsd : null;
+  if (count <= 0) return { go: true, capUsd: cap, shrunk: false, why: "この依頼は $0" };
+  if (x.leftUsd == null) return { go: true, capUsd: cap, shrunk: false, why: "数える晩の上限なし" };
+  const left = Math.max(0, Number(x.leftUsd) || 0);
+  if (count <= left - FIT_SLACK_USD) return { go: true, capUsd: cap, shrunk: false, why: `晩の残り $${left.toFixed(2)} にこの依頼 $${count.toFixed(2)} が入る` };
+  const min = usdOk(x.minUsd) ? x.minUsd : REALMISS_AUTO_JOB_MIN_USD;
+  const cut = floorCents(Math.max(0, left - FIT_HEADROOM_USD));
+  if (centsOf(cut) < centsOf(min)) return { go: false, why: `晩の残り $${left.toFixed(2)}＜この依頼 $${count.toFixed(2)}・縮めると $${cut.toFixed(2)}＝最小 $${min.toFixed(2)} に届かない＝積まない` };
+  const capUsd = cap != null ? Math.min(cap, cut) : cut;
+  return { go: true, capUsd, shrunk: true, why: `晩の残り $${left.toFixed(2)}＜この依頼 $${count.toFixed(2)}＝上限を $${capUsd.toFixed(2)} に縮めて積む` };
+}
+
+/** 関所が書いた --add の引数（exam-conductor.ts --add …）を、--add の晩の上限の関所が数える形にする（純関数・--env と --cmd は addJob と同じ読み方・--not-before は ISO の時だけ） */
+export function tableJobLiteOfArgv(argv: readonly string[], createdAt: string): QueueJobLite {
+  const get = (k: string) => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+  const env = Object.fromEntries((get("env") ?? "").split(",").filter(Boolean).map((kv) => { const i = kv.indexOf("="); return [kv.slice(0, i), kv.slice(i + 1)]; }));
+  const cap = Number(get("cap-usd") ?? "");
+  const nb = get("not-before");
+  return {
+    label: get("label") ?? "", createdAt, runner: get("runner") ?? null,
+    cmds: argv.filter((a) => a.startsWith("--cmd=")).map((a) => a.slice("--cmd=".length)),
+    capUsd: Number.isFinite(cap) && cap > 0 ? cap : null, env, readOnly: argv.includes("--read-only"), nightOnly: argv.includes("--night"),
+    notBefore: nb && Number.isFinite(Date.parse(nb)) ? nb : null,
+  };
+}
+/** --add の引数の --cap-usd を書き換える（無ければ足す・--cmd の中の --plan-cap-usd 等は触らない）（純関数） */
+export function withCapArgv(argv: readonly string[], usd: number): string[] {
+  const v = `--cap-usd=${usd.toFixed(2)}`;
+  return argv.some((a) => a.startsWith("--cap-usd=")) ? argv.map((a) => (a.startsWith("--cap-usd=") ? v : a)) : [...argv, v];
+}
+/** 列の名から、その名の依頼でまだ流れていないファイル（<作った時刻>-<名>.json・.claimed でない・新しい方）（純関数） */
+export function queuedFileOfLabel(names: readonly string[], label: string): string | null {
+  if (!label) return null;
+  const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^\\d{4}-\\d{2}-\\d{2}T[\\d-]+Z-${esc}\\.json$`);
+  const xs = names.filter((n) => re.test(n)).sort();
+  return xs.length ? xs[xs.length - 1] : null;
+}
+/** 晩の残りを数える上限1つ（名・上限・その晩に数えた依頼）。係が数える上限の無い時は null */
+export type RealmissLeftPart = { name: string; capUsd: number; usedUsd: number };
+/**
+ * 表の2組を積む前の晩の残り（純関数）: 数える上限ごとの「上限−その晩に数えた依頼」（負は 0）の小さい方・数える上限が1つも無ければ null（今まで通り）。
+ *   2組は同じ --env で積まれる（realmiss-table-run.tableAddArgv）＝両方とも同じ上限で数えられる（OpenAI の組は試験の OpenAI の晩・そうでなければ晩の上限）
+ */
+export function pairLeftOf(parts: ReadonlyArray<RealmissLeftPart | null>): { usd: number | null; why: string } {
+  let best: { usd: number | null; why: string } = { usd: null, why: "" };
+  for (const p of parts) {
+    if (!p || !Number.isFinite(p.capUsd)) continue;
+    const used = Number.isFinite(p.usedUsd) ? p.usedUsd : 0;
+    const usd = Math.max(0, p.capUsd - used);
+    if (best.usd == null || usd < best.usd) best = { usd, why: `${p.name} $${p.capUsd.toFixed(2)}−この晩に数えた依頼 $${used.toFixed(2)}` };
+  }
+  return best;
 }
 
 /** その晩の札（無い時だけ作る・wx）。回ごとに別の札＝同じ係の2回目は取れる・2つの係の同じ回はどちらか一方。札が無い以外の失敗は true（止めない） */
@@ -347,5 +456,7 @@ export function realmissNightFacts(cacheRoot: string, nowMs: number, n = REALMIS
   // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json・晩の数だけ・無い晩は今まで通り）
   const nights = new Map<string, RealmissNightRecord>();
   for (const k of keys) { const rec = readRealmissNight(cacheRoot, k); if (rec) nights.set(k, rec); }
-  return { since: REALMISS_SINCE_NIGHT, runs: nightRunsOf({ keys, marks, results, queueNames: [...names(q), ...names(join(q, "withdrawn")).map((x) => `${x.replace(/\.json.*$/, ".json")}.skipped-withdrawn`)], compare, nights }) };
+  // 2026-12-31 W2（#1918 ①）: 係が列から戻した main（PAIR_UNDO_SUFFIX）は取り下げに数えない＝その晩の状態は印（積めなかった・もう一度）で見る
+  const withdrawn = names(join(q, "withdrawn")).filter((x) => !x.endsWith(PAIR_UNDO_SUFFIX));
+  return { since: REALMISS_SINCE_NIGHT, runs: nightRunsOf({ keys, marks, results, queueNames: [...names(q), ...withdrawn.map((x) => `${x.replace(/\.json.*$/, ".json")}.skipped-withdrawn`)], compare, nights }) };
 }

@@ -110,7 +110,7 @@ import { worthGate, loadOffPass } from "./lib/exam-worth";
 import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
 import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
 import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs, nightResultsMorningSteps } from "./lib/exam-night-jobs";
-import type { RealmissAutoMark, RealmissGateCounts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
+import type { RealmissAutoMark, RealmissGateCounts, RealmissLeftPart } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）・12/31 #1918 ①
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
 import { dictSelect, examDictionaryMode } from "./lib/exam-dictionary";
@@ -460,6 +460,47 @@ async function realmissReserveFor(job: { label: string; createdAt: string; night
   } catch (e) { return { usd: 0, why: `数えられない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}）`, note: "" }; }
 }
 const capAfterReserve = (rr: { usd: number }): number | null => { const c = nightCapUsd(); return c == null ? null : Math.max(0, c - rr.usd); };
+/** 流す晩の時刻（gateNowMsOf と同じ・null の欄を持つ QueueJobLite のまま読む） */
+const liteNightMs = (j: QueueJobLite): number => { const t = nightAtMs(j); return Number.isFinite(t) ? t : Date.now(); };
+/**
+ * 2026-12-31 作業員W2（台帳 #1918 ①）: 表の2組を積む前に晩の残りを数える上限（--add の関所と同じ数え・表の依頼そのものは表の取り分 0）。
+ *   晩の上限（cmd を数える時・数える額のある組だけ）と、OpenAI を使う組なら試験の OpenAI の晩（#1953）。小さい方を選ぶのは realmiss-auto.pairLeftOf（数える上限が無ければ null＝今まで通り）
+ */
+function tablePairLeftParts(jobs: ReadonlyArray<QueueJobLite>): Array<RealmissLeftPart | null> {
+  const t = jobs.length ? liteNightMs(jobs[0]) : Date.now();
+  const cap = nightCapUsd(), oaCap = examOpenaiNightCapUsd();
+  const night = cap != null && nightCapCmdOn() && jobs.some((j) => cmdJobPlanUsd(j, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP }).usd > 0)
+    ? { name: "晩の上限", capUsd: cap, usedUsd: nightBudgetGate(nightJobsForBudget(), 0, t, cap).usedUsd } : null;
+  const oa = oaCap != null && jobs.some((j) => isOpenaiNightJob(j))
+    ? { name: "試験の OpenAI の晩", capUsd: oaCap, usedUsd: nightBudgetGate(openaiJobsForBudget(), 0, t, oaCap).usedUsd } : null;
+  return [night, oa];
+}
+/**
+ * 2026-12-31 作業員W2（台帳 #1918 ②・統括役 12/31 03:42「係が直接書く夜の基準も、同じ関所（表の取り分を先に引いた上限）を通す」）:
+ *   夜の基準（night-base-<日>・--add を通らない）を --add の cmd の関所と同じ数え（cmdJobPlanUsd・流す晩・表の取り分）で晩の残りに収める。
+ *   入る＝そのまま・入らない＝上限を残りに縮める・縮めても小さすぎる＝積まない（自動で積む物は越えて積まない＝#1953 の OpenAI の目と同じ）。
+ *   12/30 の晩は 21時の夜の基準 $1.64（上限 $12）が関所を通らずに入り、表の2組の残りを削った。数えられない時は今まで通り積む（止めない）
+ */
+async function nightBaseFitOf(job: Record<string, unknown>): Promise<{ go: boolean; job: Record<string, unknown>; why: string }> {
+  try {
+    if (!nightCapCmdOn()) return { go: true, job, why: "" };
+    const RA = await import("./lib/realmiss-auto");
+    const lite: QueueJobLite = {
+      label: String(job.label ?? ""), createdAt: createdAtIso(job.createdAt as unknown), runner: "cmd",
+      cmds: Array.isArray(job.cmds) ? (job.cmds as unknown[]).map(String) : [], capUsd: typeof job.capUsd === "number" ? job.capUsd : null,
+      env: (job.env ?? null) as Record<string, string> | null, readOnly: job.readOnly === true, nightOnly: job.nightOnly === true, notBefore: typeof job.notBefore === "string" ? job.notBefore : null,
+    };
+    const p = cmdJobPlanUsd(lite, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP });
+    if (!(p.usd > 0)) return { go: true, job, why: "" };
+    const rr = await realmissReserveFor({ label: lite.label, createdAt: lite.createdAt, ...(lite.nightOnly ? { nightOnly: true } : {}), ...(lite.notBefore ? { notBefore: lite.notBefore } : {}) });
+    const capR = capAfterReserve(rr);
+    const used = capR == null ? 0 : nightBudgetGate(nightJobsForBudget(), 0, liteNightMs(lite), capR).usedUsd;
+    const fit = RA.autoJobFitOf({ countUsd: p.usd, capUsd: lite.capUsd, leftUsd: capR == null ? null : capR - used });
+    const why = `夜の基準の晩の上限（#1918 ②）: ${fit.why}${capR != null ? `（上限 $${capR.toFixed(2)}${rr.usd > 0 ? `＝本物の外れの表の取り分 $${rr.usd.toFixed(2)} を先に引いた` : ""}−この晩に数えた依頼 $${used.toFixed(2)}）` : ""}`;
+    if (!fit.go) return { go: false, job, why };
+    return { go: true, job: fit.shrunk ? { ...job, capUsd: fit.capUsd } : job, why };
+  } catch (e) { return { go: true, job, why: `夜の基準の晩の上限を数えられない（${e instanceof Error ? e.message.slice(0, 60) : String(e)}・今まで通り積む）` }; }
+}
 /** 晩の上限を数える依頼: 列の待ち（.json・.claimed）と済み（done）。tsc は数えない。cmd は 2026-12-24 W2 から数える（exam-cost-gate.nightJobOf・止める EXAM_NIGHT_CAP_CMD=off）。
  *  2026-11-21 作業員H: 済んだ依頼は結果の実際の費用（results/<label>.json の usd）・流れている／待っている依頼は見込み（planUsd → cap → 問題×回×$0.03）。
  *  旧は cap の合計で数え、実際 約 $2 の晩が $19.80 と数えられた（exam-cost-gate.budgetUsdOf） */
@@ -1924,21 +1965,52 @@ async function realmissAutoHook(): Promise<void> {
       const why = `関所が読めない（終わりの番号 ${r.status}${r.error ? `・${r.error.message}` : ""}・${RA.addRefusalLineOf(String(r.stderr || r.stdout || ""))}）`;
       put({ status: "failed", why, tries: tryNo }); log(`  ⚠ 本物の外れの表（#1707）: ${why}${tryNo < RA.REALMISS_AUTO_MAX_TRIES ? `・${RA.REALMISS_AUTO_RETRY_MIN}分後にもう一度` : "・この晩は試さない"}`); return;
     }
-    if (RA.realmissAutoMode(process.env) === "shadow") { put({ status: "shadow", why: `積むはずだった（${g.line ?? ""}）${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo }); log(`本物の外れの表（#1707・shadow）: 積むはずだった（${sec}秒・${String(g.line ?? "").slice(0, 200)}）`); return; }
+    // 2026-12-31 作業員W2（台帳 #1918 ①・統括役 12/31 03:42「表の2組は両方積むか両方積まない」）: main を積む前に晩の残り（--add の関所と同じ数え）を見る。
+    //   2組の上限の合計が入ればそのまま・入らなければ2組とも同じ比で縮めて両方積む（--cap-usd を書き換える＝組の中の上限は EXAM_MAX_USD との小さい方）・
+    //   縮めても小さすぎる晩は両方 held。12/29・12/30 は main を積んだ後に全部 on だけ晩の上限で断られ、main の額が比べに使えなかった
+    const nowIso = new Date().toISOString();
+    const liteMain = RA.tableJobLiteOfArgv(g.add.main, nowIso), liteOn = RA.tableJobLiteOfArgv(g.add.on, nowIso);
+    const left = RA.pairLeftOf(tablePairLeftParts([liteMain, liteOn]));
+    const fit = RA.realmissPairCapsOf({ mainUsd: liteMain.capUsd, onUsd: liteOn.capUsd, leftUsd: left.usd });
+    const planned = { main: liteMain.capUsd ?? 0, on: liteOn.capUsd ?? 0 };
+    const fitWhy = `${fit.why}${left.why ? `（${left.why}）` : ""}（#1918 ①）`;
+    if (!fit.go) {
+      put({ status: "held", why: `${fitWhy}${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, caps: { planned, main: 0, on: 0, scale: 0, leftUsd: left.usd } });
+      log(`本物の外れの表（#1707）: 両方積まない（${sec}秒・${fitWhy}）`); return;
+    }
+    const caps = { planned, main: fit.main, on: fit.on, scale: fit.scale, leftUsd: left.usd };
+    const shrunk = fit.scale < 1;
+    const argvMain = shrunk ? RA.withCapArgv(g.add.main, fit.main) : g.add.main, argvOn = shrunk ? RA.withCapArgv(g.add.on, fit.on) : g.add.on;
+    const fitNote = shrunk ? `・${fitWhy}` : "";
+    if (shrunk) log(`  本物の外れの表（#1918 ①）: ${fitWhy}`);
+    if (RA.realmissAutoMode(process.env) === "shadow") { put({ status: "shadow", why: `積むはずだった（${g.line ?? ""}）${fitNote}${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, caps }); log(`本物の外れの表（#1707・shadow）: 積むはずだった（${sec}秒・${String(g.line ?? "").slice(0, 200)}${fitNote}）`); return; }
     const added: Array<{ label: string; code: number | null }> = [];
     let err = "";
-    for (const [label, argv] of [[lab.main, g.add.main], [lab.on, g.add.on]] as const) {
+    for (const [label, argv] of [[lab.main, argvMain], [lab.on, argvOn]] as const) {
       const ra = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...argv.map(q)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
       added.push({ label, code: ra.status });
       if (ra.status !== 0) { err = RA.addRefusalLineOf(String(ra.stderr || ra.stdout || "")); break; }
     }
     if (added[0]?.code === 0) {
-      const part = added.length === 2 && added[1].code === 0 ? "" : `・全部 on を積めなかった（${err}）`;
-      put({ status: "stacked", why: `${g.line ?? ""}${part}${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added });
-      log(`本物の外れの表を積んだ（#1707）: ${added.filter((x) => x.code === 0).map((x) => x.label).join("・")}（${sec}秒・${String(g.line ?? "").slice(0, 200)}${part}）`);
+      const onOk = added.length === 2 && added[1].code === 0;
+      if (!onOk) {
+        // 2026-12-31 W2（#1918 ①）: 両方積むか両方積まない＝数えた後に別の依頼が入る等で全部 on が断られた時は、まだ流れていない main を列から戻す
+        //   （withdrawn/<名>.pair-undo・人が積んだ印と表の取り分には数えない）。印は failed＝間を空けて関所からもう一度（3回まで）
+        const f = RA.queuedFileOfLabel(readdirSync(ROOT), lab.main);
+        let undone: string | null = null;
+        if (f) { try { mkdirSync(join(ROOT, "withdrawn"), { recursive: true }); renameSync(join(ROOT, f), join(ROOT, "withdrawn", `${f}${RA.PAIR_UNDO_SUFFIX}`)); undone = `${f}${RA.PAIR_UNDO_SUFFIX}`; } catch { /* 係がもう取った（.claimed）＝戻せない */ } }
+        if (undone) {
+          const why = `全部 on を積めなかった（${err}）＝main も列から戻した（両方積むか両方積まない・#1918 ①）${fitNote}${verNote}`;
+          put({ status: "failed", why, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added, caps, undone });
+          log(`  ⚠ 本物の外れの表（#1707）: ${why}${tryNo < RA.REALMISS_AUTO_MAX_TRIES ? `・${RA.REALMISS_AUTO_RETRY_MIN}分後にもう一度` : "・この晩は試さない"}`); return;
+        }
+      }
+      const part = onOk ? "" : `・全部 on を積めなかった（${err}）・main はもう流れ始めて列から戻せない`;
+      put({ status: "stacked", why: `${g.line ?? ""}${fitNote}${part}${verNote}`, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added, caps });
+      log(`本物の外れの表を積んだ（#1707）: ${added.filter((x) => x.code === 0).map((x) => x.label).join("・")}（${sec}秒・${String(g.line ?? "").slice(0, 200)}${fitNote}${part}）`);
     } else {
-      const why = `--add が断った（${err}）`;
-      put({ status: "failed", why, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added }); log(`  ⚠ 本物の外れの表（#1707）: ${why}`);
+      const why = `--add が断った（${err}）${fitNote}`;
+      put({ status: "failed", why, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added, caps }); log(`  ⚠ 本物の外れの表（#1707）: ${why}`);
     }
   } catch (e) { log(`本物の外れの表（#1707）を飛ばした: ${e instanceof Error ? e.message : String(e)}`); }
 }
@@ -2566,6 +2638,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
     cfg();
     const tscAlerted = new Set<string>();
     let emptyNoted = false; let nightSkipNoted = "";
+    // 2026-12-31 W2（#1918 ②）: 夜の基準を晩の残りが無くて積まなかった日と時刻・訳（数え直しは NB_FIT_RECHECK_MS ごと・同じ訳は1回だけ書く）
+    let nbFitHeld: { day: string; at: number; why: string } | null = null;
+    const NB_FIT_RECHECK_MS = 10 * 60_000;
     for (;;) {
       // 2026-12-27 統括役（#1888・流れの点検 exam_results_in_db の偽の赤）: 前の依頼の終わりの DB の書き込みを、この見回りの同期の長い仕事
       //   （晩の費用0の仕事・朝の回・朝の1枚）より前に待つ（最大60秒・scripts/lib/pending-writes.ts の注）
@@ -2666,9 +2741,24 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         if (nightSkip) { const k = `${new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)}:${nightSkip}`; if (nightSkipNoted !== k) { nightSkipNoted = k; log(`夜の基準は積まない（${nightSkip === "no-jobs" ? "流れる依頼が無い" : "控えの commit が今の main と同じで問題が全部ある"}・EXAM_NIGHT_BASE_SKIP=off で今まで通り）`); } }
         // 印が無くても、その日の依頼が列・済み・結果にあれば積まない（印を移した日の二重を防ぐ）
         const names = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
-        if (nb.due && nb.job && nightBaseAlready(nb.day, [...names(ROOT), ...names(DONE), ...names(RES), ...names(join(ROOT, "withdrawn"))])) {
+        const nbAlready = !!(nb.due && nb.job) && nightBaseAlready(nb.day, [...names(ROOT), ...names(DONE), ...names(RES), ...names(join(ROOT, "withdrawn"))]);
+        // 2026-12-31 作業員W2（台帳 #1918 ②・統括役 12/31 03:42）: 札を取る前に、--add の cmd の関所と同じ数え（表の取り分を先に引いた上限）で晩の残りに収める。
+        //   入らなければ上限を縮めて積む・縮めても小さすぎれば積まない（印も札も書かない＝依頼が済んで残りが空けば、その晩のうちに積む・数え直しは10分ごと）
+        let nbFit: { go: boolean; job: Record<string, unknown>; why: string } | null = null;
+        let nbFitWait = false;
+        if (nb.due && nb.job && !nbAlready) {
+          if (nbFitHeld && nbFitHeld.day === nb.day && Date.now() - nbFitHeld.at < NB_FIT_RECHECK_MS) nbFitWait = true;
+          else {
+            nbFit = await nightBaseFitOf(nb.job);
+            if (!nbFit.go) {
+              if (!nbFitHeld || nbFitHeld.day !== nb.day || nbFitHeld.why !== nbFit.why) log(`夜の基準は積まない: ${nbFit.why}（印も札も書かない＝残りが空けばこの晩のうちに積む・止める EXAM_NIGHT_CAP_CMD=off）`);
+              nbFitHeld = { day: nb.day, at: Date.now(), why: nbFit.why }; nbFitWait = true;
+            } else nbFitHeld = null;
+          }
+        }
+        if (nb.due && nb.job && nbAlready) {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString(), note: "already" }));
-        } else if (nb.due && nb.job && await (async () => {
+        } else if (nb.due && nb.job && !nbFitWait && await (async () => {
           // 2026-12-12 晩 作業員R4（統括役 (E) 優先2）: 係が2つ同じ秒に積んでいた（12/09・12/11・12/12 に2本ずつ・2回流れた晩あり）。その日の札を wx で取る。
           //   2026-12-27 夜 統括役（#1951）: 既定を on（札が取れない係は積まない）にした・=warn で記録だけ（今まで通り積む）・=off で札を見ない。scripts/lib/exam-night-base-claim.ts
           try {
@@ -2687,10 +2777,11 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           } catch { return true; }
         })()) {
           writeFileSync(nbFile, JSON.stringify({ day: nb.day, at: new Date().toISOString() }));
-          let nbJobOut: Record<string, unknown> = nb.job;
-          try { const C = await import("./lib/exam-night-base-claim"); if (C.nightBaseFirstOn(process.env)) { nbJobOut = C.nightBasePriority(nb.job, true); log("  夜の基準を先に流す（priority 0・EXAM_NIGHT_BASE_FIRST=on）"); } } catch { /* 読めなければ今のまま */ }
+          // 2026-12-31 W2（#1918 ②）: 晩の残りに合わせた依頼（上限を縮めた時はその額＝数える額と止める額が同じ1つ）
+          let nbJobOut: Record<string, unknown> = nbFit?.job ?? nb.job;
+          try { const C = await import("./lib/exam-night-base-claim"); if (C.nightBaseFirstOn(process.env)) { nbJobOut = C.nightBasePriority(nbJobOut, true); log("  夜の基準を先に流す（priority 0・EXAM_NIGHT_BASE_FIRST=on）"); } } catch { /* 読めなければ今のまま */ }
           writeFileSync(join(ROOT, `${String(nb.job.createdAt).replace(/[:.]/g, "-")}-${nb.job.label}.json`), JSON.stringify(nbJobOut, null, 1));
-          log(`夜の基準の依頼を積んだ: ${nb.job.label}（夜だけ流す）`);
+          log(`夜の基準の依頼を積んだ: ${nb.job.label}（夜だけ流す）${nbFit?.why ? `・${nbFit.why}` : ""}`);
           // 2026-12-10 作業員F（竹内さん 12/10「オープンAIのAPI月５００ドル」・統括役の決め (c)）: 同じ問題をブレインだけ OpenAI で1回流す2つ目の目（基準の控えは書かない・止める EXAM_NIGHT_OPENAI_EYE=off）
           try {
             const { nightOpenaiEyeJob } = await import("./lib/exam-night-openai-eye");
