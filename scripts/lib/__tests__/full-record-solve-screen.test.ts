@@ -1,4 +1,5 @@
 // scripts/lib/__tests__/full-record-solve-screen.test.ts — 全部の記録の物差しを作る時の審査の事情の外し（台帳 #1835 (i)）。作り物の問題だけ・LLM 0・DB 0
+//   2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 本の道は回全体が OpenAI の回だけ外さない（DeepSeek の回は外す）・写す比べの回は写す元によらず外す
 //   実行: npx tsx scripts/lib/__tests__/full-record-solve-screen.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -59,10 +60,16 @@ t("当たらなければそのまま（写しを変えない）", () => { const 
 console.log("外した数の1行（solveScreenLineOf）");
 t("どこごとに数える・ほかの訳は数えない", () => {
   const l = solveScreenLineOf(["申込の門", "審査の事情（場面・借金・滞納・信用）", "審査の事情（台帳・国籍・在留）", "審査の事情（場面・国籍・在留）", "伏せた後に個人の値が残る", "審査の事情の門"]);
-  assert.match(l, /^審査の事情で外した 3（場面 2・台帳 1）＝DeepSeek の回も OpenAI の回も同じ所で外す/);
+  assert.match(l, /^審査の事情で外した 3（場面 2・台帳 1）＝DeepSeek の回は作る所でも写す比べの回でも外す/);
   assert.match(l, /申込以降は作る所の門/);
 });
 t("0 の時も出す（黙って外さない）", () => assert.match(solveScreenLineOf(["申込の門"]), /^審査の事情で外した 0＝/));
+t("回全体が OpenAI の回は「作る所では外さない」と書く（#2097）・既定は DeepSeek の回・古い言い方（両方で外す）は残さない", () => {
+  const o = solveScreenLineOf(["審査の事情（場面・借金・滞納・信用）", "申込の門"], "openai");
+  assert.match(o, /^審査の事情で外した 1（場面 1）＝回全体が OpenAI の回は作る所では外さない（竹内さんの答え 2415b490・台帳 #2097・写す比べの回は写す元によらず外す）・申込以降は作る所の門/);
+  assert.equal(solveScreenLineOf(["申込の門"]), solveScreenLineOf(["申込の門"], "deepseek"));
+  for (const x of [o, solveScreenLineOf([]), solveScreenLineOf([], "openai")]) assert.ok(!/DeepSeek の回も OpenAI の回も同じ所で外す/.test(x), x);
+});
 
 console.log("作る台本の配線（scripts/full-record-solve-build.ts）");
 const SRC = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n");
@@ -78,20 +85,25 @@ function why(src: string): string | null {
   if (!src.slice(cF, els).includes("problems = sf.problems; items = sf.items; skipped.push(...sf.skipped);")) return "写す道の外しが問題・番の表・作れなかったの3つに届いていない";
   const loop = src.indexOf("for (let i = 0; i < picks.length; i++) {", els);
   const strCheck = src.indexOf(`if (typeof b === "string")`, loop);
-  const g = src.indexOf("const screen = solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial);", loop);
+  const gCall = "solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial);";
+  const g = src.indexOf("const screen = ", loop);
+  const gEnd = g < 0 ? -1 : src.indexOf("\n", g);
   const pii = src.indexOf("problemPiiLeft(b as never", loop);
   const push = src.indexOf("problems.push(b);", loop);
-  if (g < 0 || !(loop >= 0 && strCheck < g && g < pii && g < push)) return "本の道で作った後・個人の値の点検の前に外していない";
+  if (g < 0 || !src.slice(g, gEnd).includes(gCall) || !(loop >= 0 && strCheck < g && g < pii && g < push)) return "本の道で作った後・個人の値の点検の前に外していない";
   if (!src.slice(g, pii).includes("if (screen) { skipped.push(screen); continue; }")) return "本の道で外した問題を作れなかったに数えていない";
-  if (/provider/.test(src.slice(loop, push)) || /provider/.test(src.slice(cItems, src.indexOf("\n", cF)))) return "外しが送り先で分かれている（両方の回で外す）";
-  const line = src.indexOf("console.log(`  ${solveScreenLineOf(skipped)}`);");
+  // 2026-12-31 #2097（竹内さんの答え 2415b490）: 本の道は回全体が OpenAI の回だけ外さない（DeepSeek の回は今まで通り外す）・送り先で分けるのはこの1行だけ
+  if (!src.startsWith(`const screen = provider === "openai" ? null : ${gCall}`, g)) return "本の道の外しが「回全体が OpenAI の回だけ外さない（DeepSeek の回は外す）」形でない（#2097）";
+  if (/provider/.test(src.slice(loop, g) + src.slice(gEnd, push))) return "本の道で外しの1行のほかに送り先で分けている";
+  if (/provider/.test(src.slice(cItems, src.indexOf("\n", cF)))) return "写す比べの回の外しが送り先で分かれている（写す元によらず外す）";
+  const line = src.indexOf("console.log(`  ${solveScreenLineOf(skipped, provider)}`);");
   const wr = src.indexOf(`if (flag("write") && items.length) {`);
-  if (line < 0 || wr < 0 || line > wr) return "外した数の1行を書く前に出していない";
+  if (line < 0 || wr < 0 || line > wr) return "外した数の1行を送り先つきで書く前に出していない";
   return null;
 }
-t("配線の形（両方の道・作った後・個人の値の点検の前・送り先で分けない・数を出す）", () => assert.equal(why(SRC), null, String(why(SRC))));
+t("配線の形（両方の道・作った後・個人の値の点検の前・本の道は回全体が OpenAI の回だけ外さない・写す道は送り先で分けない・数を出す）", () => assert.equal(why(SRC), null, String(why(SRC))));
 t("自己点検: 悪い配線を止める", () => {
-  const g = "      const screen = solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial);";
+  const g = `      const screen = provider === "openai" ? null : solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial);`;
   const gl = SRC.split("\n").find((l) => l.startsWith(g)) ?? "";
   assert.ok(gl, "外しの行が見つからない");
   assert.match(String(why(SRC.replace(gl + "\n", ""))), /本の道で作った後/);
@@ -99,12 +111,17 @@ t("自己点検: 悪い配線を止める", () => {
   // 個人の値の点検の後へ動かす
   const moved = SRC.replace(gl + "\n      if (screen) { skipped.push(screen); continue; }\n", "").replace("      problems.push(b);\n", `${gl}\n      if (screen) { skipped.push(screen); continue; }\n      problems.push(b);\n`);
   assert.match(String(why(moved)), /個人の値の点検の前に外していない/);
-  assert.match(String(why(SRC.replace(gl + "\n", `      if (provider === "openai") { problems.push(b as never); continue; }\n${gl}\n`))), /送り先で分かれている/);
-  assert.match(String(why(SRC.replace("    const sf = solveScreenFilterOf(", `    if (provider === "openai") console.log("x");\n    const sf = solveScreenFilterOf(`))), /送り先で分かれている/);
+  // 回全体が OpenAI の回でも外す（12/30 の形に戻す）・逆に DeepSeek の回で外さない
+  assert.match(String(why(SRC.replace(gl, gl.replace(`provider === "openai" ? null : `, "")))), /回全体が OpenAI の回だけ外さない/);
+  assert.match(String(why(SRC.replace(gl, gl.replace(`provider === "openai" ? null : `, `provider !== "openai" ? null : `)))), /回全体が OpenAI の回だけ外さない/);
+  assert.match(String(why(SRC.replace(gl, gl.replace(`provider === "openai" ? null : `, `provider === "deepseek" ? null : `)))), /回全体が OpenAI の回だけ外さない/);
+  assert.match(String(why(SRC.replace(gl + "\n", `      if (provider === "openai") { problems.push(b as never); continue; }\n${gl}\n`))), /外しの1行のほかに送り先で分けている/);
+  assert.match(String(why(SRC.replace("    const sf = solveScreenFilterOf(", `    if (provider === "openai") console.log("x");\n    const sf = solveScreenFilterOf(`))), /写す比べの回の外しが送り先で分かれている/);
   assert.match(String(why(SRC.replace("problems = sf.problems; items = sf.items; skipped.push(...sf.skipped);", "problems = sf.problems; items = sf.items;"))), /3つに届いていない/);
   assert.match(String(why(SRC.replace("problems = sf.problems; items = sf.items; skipped.push(...sf.skipped);", "problems = sf.problems; skipped.push(...sf.skipped);"))), /3つに届いていない/);
   assert.match(String(why(SRC.replace("    const sf = solveScreenFilterOf(problems as SolveScreenIn[], items, screeningSignalOfMaterial);\n", ""))), /写す道で外していない/);
-  assert.match(String(why(SRC.replace("  console.log(`  ${solveScreenLineOf(skipped)}`);\n", ""))), /外した数の1行/);
+  assert.match(String(why(SRC.replace("  console.log(`  ${solveScreenLineOf(skipped, provider)}`);\n", ""))), /外した数の1行/);
+  assert.match(String(why(SRC.replace("solveScreenLineOf(skipped, provider)", "solveScreenLineOf(skipped)"))), /送り先つき/);
   assert.match(String(why(SRC.replace(`  const { screeningSignalOfMaterial } = await import("../app/lib/screening-static-texts");\n`, ""))), /網の口/);
 });
 

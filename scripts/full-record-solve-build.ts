@@ -10,6 +10,8 @@
 //     比べの回: --provider=openai --copy-from=deepseek --part=pair ＝ DeepSeek のその晩の番の表と問題をそのまま写す（同じ問題・DB を読まない）＝同じ番を2つの送り先で並べる
 //   2026-12-30 作業員W2（#1835 (i)・統括役 12/30 01時台）: 作った問題（写す問題も）のうち、ブレインと書き手に渡る材料が審査の事情の網に当たる物は送り先によらず外し、
 //     「作れなかった」に訳「審査の事情（どこ・区分）」で数える（scripts/lib/full-record-solve-screen.ts の書面・#2097 の答えまで両方の回で外す）
+//   2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 答えが出た＝回全体が OpenAI の回（--provider=openai）は作る所で外さない（出口が本番と同じ OpenAI のモデルへ回す）。
+//     DeepSeek の回は今まで通り外す・写す比べの回（--copy-from）は写す元によらず外す（scripts/lib/full-record-solve-screen.ts の 12/31 の注）
 // 実行:
 //   npx tsx --env-file=.env.local scripts/full-record-solve-build.ts [--night=YYYY-MM-DD] [--sample=3] [--write] [--cost-dir=<brain-exam の results>] [--provider=openai] [--copy-from=deepseek --part=pair] [--cap-usd=4]
 //   （--write で置き場と番の表を書く・無ければ数えるだけ。最後に出る係の順番待ちの1行は人が積む＝この台本は積まない・LLM を呼ばない。--cap-usd は出す1行の上限を書き換える）
@@ -148,7 +150,7 @@ async function main() {
       const id = solveProblemIdOf(night, idOffset + plan.picks.indexOf(p));
       const b = await buildProblem({ ...s, id } as never);
       if (typeof b === "string") { skipped.push(b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24)); continue; }
-      const screen = solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial); // 審査の事情の材料（伏せた後）＝送り先によらず外す・DB を読む前に
+      const screen = provider === "openai" ? null : solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial); // 審査の事情の材料（伏せた後）＝DeepSeek の回だけ外す（回全体が OpenAI の回は竹内さんの答え 2415b490 で外さない・#2097）・DB を読む前に
       if (screen) { skipped.push(screen); continue; }
       const { data: conv } = await sb.from("conversations").select("customer_name").eq("id", full).maybeSingle(); // 伏せの確かめだけ（出さない）
       const raw = String((conv as { customer_name?: string | null } | null)?.customer_name ?? "");
@@ -171,7 +173,7 @@ async function main() {
   const drafts = items.filter((x) => x.draft).length;
   console.log(`全部の記録の物差し 夜の回 ① 作る（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・版 ${ref}・送り先 ${SOLVE_PROVIDER_NOTE[provider]}${part ? `・回の分け ${part}` : ""}${copiedFrom ? `（${SOLVE_PROVIDER_NOTE[copiedFrom.provider]} の ${copiedFrom.label} の番と問題をそのまま写す）` : ""}・今夜の番 ${picksN}${sample != null ? `（試し ${items.length}）` : ""}`);
   console.log(`  作れた問題 ${items.length}（竹内さんが返信した番＝文を比べる ${drafts}・AIX の番 ${items.length - drafts}・取っておいた組 ${items.filter((x) => x.group === "hold").length}）・作れなかった ${skipped.length}（${count(skipped)}）`);
-  console.log(`  ${solveScreenLineOf(skipped)}`);
+  console.log(`  ${solveScreenLineOf(skipped, provider)}`);
   const capUsd = capOverride ?? est.capUsd ?? 0.5;
   console.log(`  費用の見込み（解く回）: ${est.usd == null ? `—（${SOLVE_PROVIDER_NOTE[provider]} のブレインの段の過去の実額が無い）` : `約 $${est.usd.toFixed(2)}（高め $${(est.hi ?? 0).toFixed(2)}）→ 係の上限の目安 ${est.capUsd}`}・ブレインの段 1番 ${brainCost.perTurn == null ? "—" : `$${brainCost.perTurn}`}（${brainCost.src}）＋下書きの段は返信の番だけ｜出す1行の上限 --cap-usd=${capUsd}${capOverride != null ? "（--cap-usd で書き換え）" : ""}`);
   console.log(`  夜の回の守り（${SOLVE_PROVIDER_NOTE[provider]}）: ${guard.ok ? "OK" : `断る（${guard.why.join("／")}）`}`);

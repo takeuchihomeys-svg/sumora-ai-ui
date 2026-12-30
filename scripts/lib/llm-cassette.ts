@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName, altStreamUsageOf, isExamConductorRouteName, examConductorModelOf } from "../../app/lib/llm-alt-provider";
+import { resolveRouteName, testDeepseekModelOverride, isBrainRouteName, isWriterRouteName, altStreamUsageOf, isExamConductorRouteName, examConductorModelOf, examScreenRouteOf, type ExamScreenPath } from "../../app/lib/llm-alt-provider";
 import { examEnvFingerprint, readDotenvLocal } from "./exam-env-fp";
 import { currentLane } from "./exam-lane";
 import { realNow } from "./exam-clock";
@@ -415,7 +415,9 @@ export type CallRef = { pk: string; key: string; sha: string; action: string | n
   respModel?: string | null; respId?: string | null;
   /** 2026-12-09 作業員L2代目（EXAM_PIN_TIME_TOLERANT）: main の答えを相対の時刻の小さなずれだけ違う要求に使った */ timeTolerant?: true;
   /** 2026-12-27 作業員W2（#1698 (a)・LLM_CASSETTE_EMBED_LIVE）: 下ごしらえで埋め込みだけ本当に呼んだ（record／fail の時）・その額。呼ばなかった訳（miss の時・cap＝1問の上限・unmasked＝伏せる関数を通っていない文） */
-  live?: "embed"; usd?: number; liveSkip?: EmbedLiveSkipKind };
+  live?: "embed"; usd?: number; liveSkip?: EmbedLiveSkipKind;
+  /** 2026-12-31 作業員W2（#2097）: 試験で回全体が OpenAI の時の新しい道（net＝網の4つの名札・scope＝審査の事情だけの blocked）の答え＝本当に呼んだが録っていない（record の時だけ） */
+  noRec?: ExamScreenPath };
 const callLog = new Map<string, CallRef[]>();
 const pinUsed = new Map<string, Set<number>>();
 let pins: Map<string, CallRef[]> | null = null;
@@ -692,8 +694,12 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
     const ct = res.headers.get("content-type") ?? "";
     // 録るのは成功した答えだけ（失敗を再生すると直った後も失敗が返る）
     if (res.status >= 200 && res.status < 300) {
+      // 2026-12-31 作業員W2（#2097・統括役 12/30 23時台「(1) で新しく OpenAI に回す呼び出しは、録音の鍵に送り先を足してください（または録らない）。
+      //   そうしないと、後の DeepSeek の replay／probe の回が OpenAI の答えを引きます」）: 新しい道（網・箱）の答えは録らない（数える・控えの行は noRec つきで残す）。
+      //   鍵に送り先を足すだけでは足りない＝probe の近い録音（nearestEntry）は鍵の印を見ずに同じ名札の録音を返す。録らなければ引く物が無い
+      const noRec = examScreenRouteOf(res);
       const clone = res.clone();
-      const ref = logCall({ pk, key, sha: "", action, src: "record", ...(embedLive ? { live: "embed" as const } : {}) });
+      const ref = logCall({ pk, key, sha: "", action, src: "record", ...(embedLive ? { live: "embed" as const } : {}), ...(noRec ? { noRec } : {}) });
       const done = clone.text().then(async (text) => {
         ref.sha = shaOfBody(text);
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
@@ -702,6 +708,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         const usd = await usdOfUsage(usage, priceAt).catch(() => 0);
         if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
+        if (noRec) return;
         const cur = readEntry(o.dir, key);
         let reqModel: string | null = null; try { reqModel = String((JSON.parse(body ?? "{}") as { model?: unknown }).model ?? "") || null; } catch { /* */ }
         const e: CassetteEntry = cur ?? { key, host: u!.host, path: u!.pathname, action, reqModel, tag: { ...tagNow() }, firstAt: at, normBody, responses: [] };
