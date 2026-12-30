@@ -150,6 +150,7 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   // 仕組みの印（線・約束・駅の読み方を変える／出口で物件の AIX を守る）
   application_line_docs_only: { mech: MECH_MAT }, estimate_keep_alt: { mech: MECH_MAT }, substate_also_at: { mech: MECH_MAT }, overdue_pickup_strict: { mech: MECH_MAT },
   overdue_check_strict: { mech: MECH_MAT }, our_parts_wide: { mech: MECH_MAT }, tiers_keep_pickup_aix: { mech: MECH_EXIT },
+  search_now_keep_aix: { mech: MECH_EXIT }, // 2026-12-30 作業員W1（#598 ③・ALL_REPLY_KEEP_SEARCH_NOW）: 探す今の番のブレインの物件の AIX を出口の all_reply から守る（tiers_keep_pickup_aix と同じ出口の型）
   // 2026-12-26 作業員W1（台帳 #1828・統括役 12/26「型が表に無い部品は柱3 の子 #1828 へ束ねて」）: 試験では持つのに本番の持つが 0 で型が表に無かった 21部品
   //   （exam-part-reach/latest.json の coverage.untyped のうち試験の持つ 1 以上）。型は brain-core の材料の作り（materialBlocks・applyRouteText・meta）と各部品の lib の注を読んで決めた
   // (a) 1行の中に次の一手の候補が入る（柔らかい次の一手・逆算の次の石・番で選び直した次の一手・持ち込みの確認の分かれ道）。見積の駅は次の一手を返信に替える＝勧めは返信

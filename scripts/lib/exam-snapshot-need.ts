@@ -137,6 +137,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   SECOND_PREF_CUSTOMER_ONLY: "condition_tiers", // 2026-12-27 統括役（言った第二希望だけ・推測の第二の段を作らない＝条件の段の第二が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
   CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
   BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
+  ALL_REPLY_KEEP_SEARCH_NOW: "search_now_keep_aix", // 2026-12-30 作業員W1（#598 ③）: 探す今の番で今までの守りが無い時に守る扱いにした番（12/31 の晩の off/on の届いたかの見張り）
   FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）
   COMPANY_FACT_CHECK_DIRECT: "company_fact:proxy_two_person_check", // 2026-12-02 作業員A（二人入居・ライフラインの事実が材料に出た番＝company_fact:<id> の印）
   COMPANY_FACT_BROKERAGE_FEE: "company_fact:brokerage_fee_sumora", // 2026-12-02 作業員A

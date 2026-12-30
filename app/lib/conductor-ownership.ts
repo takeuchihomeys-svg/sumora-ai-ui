@@ -149,6 +149,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "overdue_nudge_rule", name: "確認の約束の後の催促の番に竹内さんの決めの1行を渡した番（OVERDUE_NUDGE_RULE_LINE）", owner: "作業員A", mark: "overdue_nudge_rule" }, // 2026-12-02 #64
   { key: "condition_tiers", name: "物件出しの条件の段（第一・第二・エリアの駅・要確認）の1行をブレインに渡した番（PROPERTY_CONDITION_TIERS）", owner: "作業員A", mark: "condition_tiers" }, // 2026-12-02 竹内さん「今から優先」
   { key: "tiers_keep_pickup_aix", name: "条件の段で探せる条件が揃った了承だけの番にブレインの物件の AIX を守った番（BRAIN_TIERS_KEEP_PICKUP_AIX）", owner: "作業員A", mark: "tiers_keep_pickup_aix" }, // 2026-12-02 夕 q547・q549
+  { key: "search_now_keep_aix", name: "探す約束の後のお礼だけ・条件そろいと読んだ番（印 ack_pickup_search_now）で、今までの守りが無い時にブレインの物件の AIX を最後の all_reply の書き換えから守る扱いにした番（ALL_REPLY_KEEP_SEARCH_NOW）", owner: "作業員W1", mark: "search_now_keep_aix" }, // 2026-12-30 #598 ③（q089・q351・q706・q710・q782）
   { key: "first_contact_area_ask", name: "初回のエリアの指定なしで物件ピックアップの道を出さず聞き直しにした番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask" }, // 2026-12-02 夜 q481
   { key: "first_contact_area_ask_two_stage", name: "初回のエリアの指定なしでブレインの2段（ピックアップの約束）を外した番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask_two_stage" }, // 2026-12-03 q481（Claude で2段）
   { key: "fresh_volatile_last", name: "今回の層の材料を変わりにくい物と毎回変わる物に分けた番（BRAIN_FRESH_VOLATILE_LAST）", owner: "作業員A", mark: "fresh_volatile_last" }, // 2026-12-02 試験の費用の見直し
