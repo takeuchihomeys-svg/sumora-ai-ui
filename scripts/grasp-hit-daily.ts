@@ -4,7 +4,7 @@
 //   判断書（brain_decision_logs.digest.ar）に細かい状態が入る率を、駅ごと・書き手ごとに数える（数え方は scripts/lib/digest-substate-rate.ts・純関数・試験あり）。
 //   欄×駅の当たり（段・意図・買う合図・気持ち・考え方・駅・外れの4つの訳）は次の版で足す（12/29 夜の手元の数えを台本にする・統括役の OK の後）。
 // 使い方（npx tsx --env-file=.env.local の後ろ）:
-//   scripts/grasp-hit-daily.ts [--days=14] [--write]
+//   scripts/grasp-hit-daily.ts [--days=14] [--write] [--hit]
 //     既定は数えて <exam-cache>/grasp-hit/summary.json と <JST の日>.json に書くだけ（DB には書かない）。
 //     --write の時だけ quality_daily に grasp:substate（scope all・employee・takeuchi）と grasp:substate:out_of_map（all）を書く（day・metric・scope で上書き）（統括役 12/29 23時台の OK・朝の回は --write 付き）。
 //     書く前に scope の CHECK（quality_daily_scope_chk と同じ名簿 scripts/lib/quality-daily-scope.ts）と照らし、合わない時は投げる。
@@ -22,6 +22,11 @@
 //   grasp:substate:places_not_in_leaves（all・値は件数）にも書く（台帳 #2093 の門は value だけを読む）。
 // v5（2026-12-30・作業員W2・#2108 案3・統括役 OK）: 家が分かれ道の状態の合わない割合を --write の時に1行の物差し grasp:substate:home_branch_miss（all・値は %）に書く。
 //   強い分かれ道が先の数は線の数の外だが、朝の1行（line）と行の detail.stronger に必ず出す（統括役「見張りをごまかさないため」）。
+// v6（2026-12-31・作業員W2・台帳 #1965 ①・統括役 12/31 03:27「最初は LLM 0 の物差し ① grasp:hit:<欄> の形と、正解…を決める純関数と試験から」）:
+//   --hit の時だけ、把握の欄ごとの当たり（数え方は scripts/lib/grasp-hit.ts・純関数・試験あり）を竹内さんの本線の番の全部（conductor_turn_vectors の writer takeuchi・
+//   本線の行だけ＝turn-row-kind.splitTurnRows）で数え、朝の数行と <exam-cache>/grasp-hit/hit-<JST の日>.json に出す。quality_daily に grasp:hit:<辞書の鍵>（scope takeuchi）を書くのは
+//   --write と --hit の両方の時だけ（今の朝の鎖の --write の動きは1字も変えない・段の札→駅の表と意図・気持ち・考え方の表を統括役が見て OK した後に鎖へ --hit を足す）。
+//   読むのは表の札と駅と時刻と結末の列だけ（本文の列は読まない・会話の id は出さない）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,9 +38,12 @@ import { parseSwitchText } from "./lib/exam-prod-env";
 import { stageOn, type RolloutOverride } from "../app/lib/rollout";
 import { DIGEST_SUBSTATE_WINDOW_DAYS, SUBSTATE_PLACES_CHECK_IN, substateRateLineOf, substateRateOf, substateRateQualityRows, writerKindOf, type SubRateIn } from "./lib/digest-substate-rate";
 import { substatePlacesCheckOf, substatePlacesLineOf, substatePlacesSummaryOf } from "../app/lib/substate-places";
+import { splitTurnRows, TURN_ROW_SELECT } from "./lib/turn-row-kind";
+import { GRASP_HIT_TV_COLUMNS, GRASP_HIT_VERSION, graspHitLinesOf, graspHitQualityRows, graspHitTallyOf, graspTurnInOfRow, type GraspHitRow, type TurnVectorRowLite } from "./lib/grasp-hit";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
+const HIT = process.argv.includes("--hit");
 
 async function main() {
   const nowMs = Date.now();
@@ -88,14 +96,29 @@ async function main() {
   writeFileSync(join(dir, "summary.json"), JSON.stringify(out, null, 1));
   console.log(`書いた: ${join(dir, "summary.json")}`);
 
-  if (!WRITE) { console.log("quality_daily には書いていない（--write で grasp:substate を書く）"); return; }
-  const q = substateRateQualityRows(rate, day, days, { alsoAtStage, placesCheck: substatePlacesSummaryOf(placesCheck) });
+  // v6（#1965 ①）: 把握の欄ごとの当たり（--hit の時だけ・竹内さんの本線の番の全部）
+  let hitRows: GraspHitRow[] = [];
+  if (HIT) {
+    const tv = await fetchAllRows<TurnVectorRowLite>((a, b) =>
+      sb.from("conductor_turn_vectors").select(`${GRASP_HIT_TV_COLUMNS.join(", ")}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("turn_at", { ascending: true }).range(a, b), { label: "conductor_turn_vectors" });
+    const split = splitTurnRows(tv, (r) => r.turn);
+    const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);
+    for (const l of graspHitLinesOf(tally)) console.log(l);
+    const outside = split.followup.length + split.after_other.length + split.unknown.length;
+    console.log(`  本線の外の行（追客・ほかの後・鍵の読めない行）${outside} は数えない`);
+    hitRows = graspHitQualityRows(tally, day);
+    writeFileSync(join(dir, `hit-${day}.json`), JSON.stringify({ at: new Date(nowMs).toISOString(), day, version: GRASP_HIT_VERSION, rows_read: tv.length, outside_main: outside, tally, rows: hitRows }, null, 1));
+    console.log(`書いた: ${join(dir, `hit-${day}.json`)}（行の案 ${hitRows.length}: ${hitRows.map((r) => `${r.metric} ${r.value}`).join("・") || "-"}）`);
+  }
+
+  if (!WRITE) { console.log(`quality_daily には書いていない（--write で grasp:substate を書く${HIT ? "・grasp:hit は --write と --hit の両方の時" : ""}）`); return; }
+  const q = [...substateRateQualityRows(rate, day, days, { alsoAtStage, placesCheck: substatePlacesSummaryOf(placesCheck) }), ...(WRITE && HIT ? hitRows : [])];
   // 書く前の照らし（DB の CHECK quality_daily_scope_chk と同じ名簿・同じ鍵の2行）
   const bad = qualityDailyRowProblems(q);
   if (bad.badScope.length || bad.dupKeys.length) throw new Error(`quality_daily の行が CHECK に合わない: ${JSON.stringify(bad)}`);
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
-  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves と grasp:substate:home_branch_miss）`);
+  console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves と grasp:substate:home_branch_miss${HIT && hitRows.length ? `・${hitRows.map((r) => r.metric).join("・")}` : ""}）`);
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
