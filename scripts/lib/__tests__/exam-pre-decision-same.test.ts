@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DECISION_ACTIONS, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, headsVerdictOf, loadPreDecisionSaved, preDecisionCalls, preDecisionHeadsLine, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, probeLikeOf, type PreCall, type PreHeads, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
-import { headOfMetaText, metaFileOf, preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette } from "../../exam-pre-decision-same";
+import { DECISION_ACTIONS, PRE_META_RUN_FIELDS, PRE_RUN_FIELDS, PRE_SNAP_FIELD, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, envCheckOf, headsVerdictOf, loadPreDecisionSaved, preDecisionCalls, preDecisionEnvLine, preDecisionHeadsLine, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, preEnvSideOf, probeLikeOf, type PreCall, type PreEnvCheck, type PreEnvSide, type PreHeads, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
+import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette, snapDayOfMatmissText, switchNamesOf } from "../../exam-pre-decision-same";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -188,7 +188,9 @@ const NOW = Date.parse("2026-12-30T21:00:00.000Z"); // JST 12/31 06:00（朝の�
 const res = (o: Partial<PreResult> = {}): PreResult => ({ n: 0, same: [], time: [], differ: [], unusable: [], ok: false, ...o });
 /** 版は既定で同じ（#2114 の前の試験の形はそのまま・版の分かれ道は下の試験で見る）。heads=null で前の形（heads の欄なし） */
 const SAME_HEADS: PreHeads = { off: "abc1234de", on: "abc1234de" };
-const saved = (label: string, at: string, probe: boolean, r: PreResult, heads: PreHeads | null = SAME_HEADS): PreSaved => ({ label, at, off: "off.jsonl", on: "on.jsonl", probe, result: r, ...(heads ? { heads } : {}) });
+/** env も既定で同じ＝試すスイッチだけ違う（#2115・env の分かれ道は下の試験で見る）。env=null で前の形（env の欄なし） */
+const SAME_ENV: PreEnvCheck = { verdict: "same", tested: ["X_SW"], others: [], run: [], hidden: 0 };
+const saved = (label: string, at: string, probe: boolean, r: PreResult, heads: PreHeads | null = SAME_HEADS, env: PreEnvCheck | null = SAME_ENV): PreSaved => ({ label, at, off: "off.jsonl", on: "on.jsonl", probe, result: r, ...(heads ? { heads } : {}), ...(env ? { env } : {}) });
 const okRes = res({ n: 3, same: ["q1#1", "q2#1", "q3#1"], ok: true });
 
 t("毎朝の1行の隣: 置き場を読めない（null）は 未（置き場を読めない）・組が無い日（空・probe でない物だけ・24時間より前だけ・先の時刻）は 未（組なし）＝0 と書かない", () => {
@@ -206,13 +208,13 @@ t("毎朝の1行の隣: 置き場を読めない（null）は 未（置き場を
 t("毎朝の1行の隣の数: 一番新しい probe の組・同じ と 時刻の数だけ違う は足さずに別々・先を見ていない数・違うは問題×回と名札・言い切り方は3つ", () => {
   const mixed = res({ n: 5, same: ["q1#1", "q2#1"], time: [{ key: "q3#1", at: "brain_full", full: true }, { key: "q4#1", at: "brain_full", full: false }], unusable: [{ key: "q5#1", why: "失敗" }] });
   const s1 = preDecisionMorningPart([saved("older", "2026-12-30T13:00:00.000Z", true, okRes), saved("rsn2-1230", "2026-12-30T14:10:00.000Z", true, mixed)], NOW);
-  assert.equal(s1, `${HEAD}: 同じ 2・時刻の数だけ違う 2（先を見ていない 1）・違う 0・比べられない 1／5（rsn2-1230・12/30 23:10・版 abc1234de）＝言い切れない`);
+  assert.equal(s1, `${HEAD}: 同じ 2・時刻の数だけ違う 2（先を見ていない 1）・違う 0・比べられない 1／5（rsn2-1230・12/30 23:10・版 abc1234de・試す X_SW）＝言い切れない`);
   assert.doesNotMatch(s1, /同じ 4/, "同じ と 時刻の数だけ違う を足さない");
   const s2 = preDecisionMorningPart([saved("newest", "2026-12-30T15:00:00.000Z", true, okRes), saved("mid", "2026-12-30T14:00:00.000Z", true, mixed)], NOW);
-  assert.equal(s2, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（newest・12/31 00:00・版 abc1234de）＝同じ（凍結の外）`, "一番新しい組（並べの向き）・時刻が全部見えていれば（先を見ていない 0）括弧を出さない");
+  assert.equal(s2, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（newest・12/31 00:00・版 abc1234de・試す X_SW）＝同じ（凍結の外）`, "一番新しい組（並べの向き）・時刻が全部見えていれば（先を見ていない 0）括弧を出さない");
   const differ = res({ n: 6, same: ["q1#1"], differ: [1, 2, 3, 4, 5].map((i) => ({ key: `q${i}#2`, at: i === 1 ? "brain_full" : "brain_fresh" })) });
   const s3 = preDecisionMorningPart([saved("d", "2026-12-30T14:00:00.000Z", true, differ)], NOW);
-  assert.equal(s3, `${HEAD}: 同じ 1・時刻の数だけ違う 0・違う 5（q1#2: brain_full・q2#2: brain_fresh・q3#2: brain_fresh・q4#2: brain_fresh …）・比べられない 0／6（d・12/30 23:00・版 abc1234de）＝変わった（凍結に触れる）`);
+  assert.equal(s3, `${HEAD}: 同じ 1・時刻の数だけ違う 0・違う 5（q1#2: brain_full・q2#2: brain_fresh・q3#2: brain_fresh・q4#2: brain_fresh …）・比べられない 0／6（d・12/30 23:00・版 abc1234de・試す X_SW）＝変わった（凍結に触れる）`);
   assert.equal(preDecisionMorningPart([saved("p", "2026-12-30T14:00:00.000Z", true, mixed), saved("np", "2026-12-30T20:00:00.000Z", false, okRes)], NOW).includes("（p・"), true, "新しくても probe でない組は飛ばす");
 });
 
@@ -302,7 +304,7 @@ t("毎朝の1行の隣と版: 版が違う組は数を出さない（同じ・�
   assert.doesNotMatch(sd, /同じ \d|違う \d|凍結/, "版が違う組の数（同じ 3）を出さない");
   assert.equal(preDecisionMorningPart([saved("d3", "2026-12-30T14:00:00.000Z", true, differ, { off: "abc1234de", on: "def5678ab" })], NOW).includes("変わった"), false, "版が違う組の違うも 変わった と言わない");
   const sOld = preDecisionMorningPart([saved("old-shape", "2026-12-30T14:00:00.000Z", true, okRes, null)], NOW);
-  assert.equal(sOld, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（old-shape・12/30 23:00・版 読めない）＝言い切れない（版が読めない）`, "前の形（heads の欄なし）は 凍結の外 と言わない");
+  assert.equal(sOld, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（old-shape・12/30 23:00・版 読めない・試す X_SW）＝言い切れない（版が読めない）`, "前の形（heads の欄なし）は 凍結の外 と言わない");
   const sNull = preDecisionMorningPart([saved("half", "2026-12-30T14:00:00.000Z", true, differ, { off: "abc1234de", on: null })], NOW);
   assert.equal(sNull.endsWith("＝言い切れない（版が読めない）"), true, "片方読めない組の違うも言い切らない");
   assert.match(sNull, /違う 1（q2#1: brain_full）/, "数は出す");
@@ -344,13 +346,169 @@ t("CLI の版の読み: 答えの jsonl の隣の <label>.meta.json の head（�
   assert.equal(headOfMetaText(JSON.stringify({ head: " abc1234de " })), "abc1234de");
   for (const bad of [JSON.stringify({ head: "" }), JSON.stringify({ head: "  " }), JSON.stringify({ head: 1 }), JSON.stringify({}), "null", "{壊れ", "", null, undefined]) assert.equal(headOfMetaText(bad), null, String(bad));
   const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
-  assert.match(cli, /const heads: PreHeads = \{ off: readHead\(files\[0\]\), on: readHead\(files\[1\]\) \};/);
-  assert.match(cli, /headOfMetaText\(readFileSync\(metaFileOf\(f\), "utf8"\)\)/);
-  assert.match(cli, /preDecisionLine\(r, opt\("label"\), heads\)/);
+  assert.match(cli, /const metaTexts = files\.map\(\(f\) => readText\(metaFileOf\(f\)\)\);/);
+  assert.match(cli, /const heads: PreHeads = \{ off: headOfMetaText\(metaTexts\[0\]\), on: headOfMetaText\(metaTexts\[1\]\) \};/);
+  assert.match(cli, /preDecisionLine\(r, opt\("label"\), heads, env\)/);
   assert.match(cli, /console\.log\(preDecisionHeadsLine\(heads\)\)/);
-  assert.match(cli, /result: r, heads \}\)/, "--save に版を渡す");
-  assert.match(cli, /heads, headsVerdict: headsVerdictOf\(heads\)/, "--json に版");
-  assert.match(cli, /process\.exit\(r\.ok && headsVerdictOf\(heads\) === "same" \? 0 : 1\)/);
+  assert.match(cli, /result: r, heads, env \}\)/, "--save に版と env を渡す");
+  assert.match(cli, /heads, headsVerdict: headsVerdictOf\(heads\), env \}/, "--json に版と env");
+  assert.match(cli, /process\.exit\(r\.ok && headsVerdictOf\(heads\) === "same" && env\.verdict === "same" \? 0 : 1\)/);
+});
+
+// ── 組の env（#2115・統括役 12/30 12時台「違う名前の集まりが --switch の名前とちょうど同じ組だけを数える形で良いです。値を残さず、KEY・SECRET・TOKEN の形の名前は名前も残さない」）
+/** brain-exam の meta.json と同じ形（envFp.pairs は名前→値の表・switches はスイッチの形の名前→値・回の設定の欄） */
+const metaOf = (pairs: Record<string, string>, o: Record<string, unknown> = {}, switches: Record<string, string> = { BRAIN_A: "on", TURN_B: "off" }) => ({
+  layer1Same: true, providerProfiles: { brain: "openai-brain-v1", writer: null, unknown: [] }, envFp: { hash: "h-ignored", text: "t-ignored", pairs },
+  conv: "YUMA2,YUMA3", concurrency: 2, layer: "prod", ledger: true, draft: false, stage: "brain", cassette: "probe", exhaustedRule: true, model: "deepseek-all",
+  startedAt: "2026-12-30T13:00:00.000Z", head: "abc1234de", floorGaps: null, inject: null, basis: null, switches, ...o,
+});
+const sideOf = (pairs: Record<string, string>, o: Record<string, unknown> = {}, switches?: Record<string, string>, snap: string | null = "2026-12-29"): PreEnvSide => preEnvSideOf(metaOf(pairs, o, switches), snap);
+const SW = "ROUTE_SUBSTATE_NET_V2";
+
+t("env の写し: envFp.pairs は名前→値の表（meta.json の形）も [名前, 値] の並びも読む・形の違う並び・pairs の無い指紋・指紋が無い・meta が表でない物は読めない（null）", () => {
+  const s = preEnvSideOf(metaOf({ [SW]: "on", OTHER_X: "1" }), "2026-12-29");
+  assert.deepEqual(s.pairs, { [SW]: "on", OTHER_X: "1" });
+  assert.deepEqual(s.switches, { BRAIN_A: "on", TURN_B: "off" });
+  assert.equal(s.run?.cassette, "probe");
+  assert.equal(s.run?.providerProfiles, JSON.stringify({ brain: "openai-brain-v1", writer: null, unknown: [] }), "表の欄は JSON の字で比べる");
+  assert.equal(s.run?.[PRE_SNAP_FIELD], "2026-12-29", "DB の写しの日は呼ぶ側が渡す");
+  assert.equal(preEnvSideOf(metaOf({}), null).run?.[PRE_SNAP_FIELD], "", "写しの日が無い＝空の字（両方無ければ同じ）");
+  assert.deepEqual(Object.keys(s.run ?? {}).sort(), [...PRE_RUN_FIELDS].sort(), "回の設定の欄は決めた物だけ");
+  for (const f of ["startedAt", "head", "floorGaps", "envFp", "switches"]) assert.equal(PRE_RUN_FIELDS.includes(f), false, `${f} は回の設定に入れない（時刻・版は別・数え・env は別に比べる）`);
+  assert.deepEqual(PRE_RUN_FIELDS, [...PRE_META_RUN_FIELDS, PRE_SNAP_FIELD]);
+  assert.deepEqual(preEnvSideOf({ envFp: { pairs: [[SW, "on"], ["N", 2]] } }).pairs, { [SW]: "on", N: "2" }, "[名前, 値] の並び");
+  assert.equal(preEnvSideOf({ envFp: { pairs: [[SW, "on"], ["", "x"]] } }).pairs, null, "名前が空の並びは読めない");
+  assert.equal(preEnvSideOf({ envFp: { pairs: [[SW, "on"], "x"] } }).pairs, null, "形の違う並びは読めない");
+  assert.equal(preEnvSideOf({ envFp: { hash: "h", text: "t" } }).pairs, null, "pairs の無い指紋は読めない");
+  assert.equal(preEnvSideOf({ head: "x" }).pairs, null, "指紋が無い");
+  assert.equal(preEnvSideOf({ envFp: [1] }).pairs, null, "指紋が並び");
+  for (const bad of [null, undefined, "x", 1, [metaOf({})]]) assert.deepEqual(preEnvSideOf(bad), { pairs: null, switches: null, run: null }, JSON.stringify(bad));
+  assert.equal(preEnvSideOf({ envFp: { pairs: {} } }).switches, null, "switches の無い meta は switches だけ null（pairs と回の設定は読む）");
+});
+
+t("組の env の見比べ: 値の違う名前の集まりが --switch とちょうど同じ組だけ same・ほかの名前か回の設定も違う＝differ・試すスイッチが違わない＝switch_same・読めない／--switch なしで違いあり＝unknown", () => {
+  const off = sideOf({ OTHER_X: "1" }), on = sideOf({ OTHER_X: "1", [SW]: "on" });
+  assert.deepEqual(envCheckOf(off, on, [SW]), { verdict: "same", tested: [SW], others: [], run: [], hidden: 0 }, "off は .env.local のまま（pairs に無い）・on だけ値あり＝試すスイッチだけ違う");
+  assert.equal(envCheckOf(sideOf({ [SW]: "off" }), sideOf({ [SW]: "on" }), [SW]).verdict, "same", "両方に値");
+  assert.equal(envCheckOf(sideOf({ [SW]: "off" }), sideOf({ [SW]: "on" }), [` ${SW} `, SW]).verdict, "same", "名前の前後の空白と重なりは見ない");
+  const d1 = envCheckOf(sideOf({ [SW]: "off", ZED: "1", ALPHA: "1" }), sideOf({ [SW]: "on", ZED: "2" }), [SW]);
+  assert.deepEqual(d1, { verdict: "differ", tested: [SW], others: ["ALPHA", "ZED"], run: [], hidden: 0 }, "ほかの名前（片方だけの物も）は並べて出す");
+  const d2 = envCheckOf(sideOf({ [SW]: "off" }, { cassette: "record" }), sideOf({ [SW]: "on" }), [SW]);
+  assert.deepEqual(d2, { verdict: "differ", tested: [SW], others: [], run: ["cassette"], hidden: 0 }, "回の設定（録音の形）が違う");
+  assert.deepEqual(envCheckOf(sideOf({ [SW]: "off" }, {}, undefined, "2026-12-28"), sideOf({ [SW]: "on" }), [SW]).run, [PRE_SNAP_FIELD], "DB の写しの日が違う");
+  assert.deepEqual(envCheckOf(sideOf({ [SW]: "off" }, {}, undefined, null), sideOf({ [SW]: "on" }), [SW]).run, [PRE_SNAP_FIELD], "片方だけ写しの日がある");
+  assert.deepEqual(envCheckOf(sideOf({ [SW]: "off" }, {}, { BRAIN_A: "on" }), sideOf({ [SW]: "on" }, {}, { BRAIN_A: "off" }), [SW]).others, ["BRAIN_A"], "switches（.env.local から来る値も入る）の違いも数える");
+  assert.deepEqual(envCheckOf(sideOf({ [SW]: "off", EMPTY_X: "" }), sideOf({ [SW]: "on" }), [SW]).others, ["EMPTY_X"], "空の値に変えた名前も .env.local のままの側と違う");
+  const hid = envCheckOf(sideOf({ [SW]: "off", BRAIN_INPUT_KEY_STRICT: "on" }), sideOf({ [SW]: "on", BRAIN_INPUT_KEY_STRICT: "off", API_TOKEN_X: "v" }), [SW]);
+  assert.deepEqual(hid, { verdict: "differ", tested: [SW], others: [], run: [], hidden: 2 }, "鍵の形の名前は名前を出さず数だけ");
+  assert.equal(envCheckOf(sideOf({ [SW]: "on" }), sideOf({ [SW]: "on" }), [SW]).verdict, "switch_same", "試すスイッチが両方 on");
+  assert.equal(envCheckOf(sideOf({}), sideOf({}), [SW]).verdict, "switch_same", "どちらも .env.local のまま");
+  assert.equal(envCheckOf(sideOf({}), sideOf({}), []).verdict, "switch_same", "--switch なしで違いが1つも無い＝off と on が同じ組");
+  assert.equal(envCheckOf(sideOf({ A_SW: "off", B_SW: "off" }), sideOf({ A_SW: "on", B_SW: "off" }), ["A_SW", "B_SW"]).verdict, "switch_same", "2つ試すなら2つとも違う時だけ（ちょうど同じ集まり）");
+  assert.equal(envCheckOf(sideOf({ A_SW: "off", B_SW: "off" }), sideOf({ A_SW: "on", B_SW: "on" }), ["B_SW", "A_SW"]).verdict, "same");
+  const noSw = envCheckOf(sideOf({ [SW]: "off" }), sideOf({ [SW]: "on" }), []);
+  assert.deepEqual(noSw, { verdict: "unknown", tested: [], others: [SW], run: [], hidden: 0 }, "--switch なしで違いあり＝言い切らない");
+  assert.equal(envCheckOf(sideOf({ [SW]: "off" }, { cassette: "record" }), sideOf({ [SW]: "on" }), []).verdict, "differ", "回の設定の違いは --switch が無くても differ");
+  const readable = sideOf({ [SW]: "on" });
+  for (const [a, b] of [[null, readable], [readable, undefined], [{ ...readable, pairs: null }, readable], [readable, { ...readable, run: null }]] as Array<[PreEnvSide | null | undefined, PreEnvSide | null | undefined]>) assert.equal(envCheckOf(a, b, [SW]).verdict, "unknown");
+  assert.equal(envCheckOf({ ...sideOf({ [SW]: "off" }), switches: null }, sideOf({ [SW]: "on" }, {}, { BRAIN_A: "x" }), [SW]).verdict, "same", "片方の switches が無い時は switches を比べない（pairs と回の設定で決める）");
+  assert.deepEqual(envCheckOf(sideOf({}), sideOf({ SECRET_SW: "on" }), ["SECRET_SW"]), { verdict: "same", tested: [], others: [], run: [], hidden: 0 }, "鍵の形の試すスイッチも名前を残さない");
+  const vals = JSON.stringify([d1, d2, hid, noSw]);
+  assert.doesNotMatch(vals, /"on"|"off"|"record"|"probe"|2026-12-2/, "値を持たない（名前と欄の名前だけ）");
+});
+
+t("env の1行と判断の前の1行: ほかも違う・試すスイッチが同じ＝数を出さず比べられない・読めない＝数は出すが言い切らない・same と渡さない＝今までの1行と1字も同じ・版が違うが先", () => {
+  const r = res({ n: 3, same: ["q1#1", "q2#1", "q3#1"], ok: true });
+  const dEnv: PreEnvCheck = { verdict: "differ", tested: [SW], others: ["ALPHA", "ZED"], run: ["cassette"], hidden: 1 };
+  const lineD = preDecisionLine(r, "rsn2-1230", SAME_HEADS, dEnv);
+  assert.equal(lineD, "- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか（rsn2-1230）: 比べられない（env が違う 名前 ALPHA・ZED・鍵の形の名前 1・回の設定 cassette＝同じ・違うに数えない・3 組）");
+  assert.doesNotMatch(lineD, /同じ \d|違う \d|凍結の外/);
+  const lineS = preDecisionLine(r, "x", SAME_HEADS, { verdict: "switch_same", tested: [SW], others: [], run: [], hidden: 0 });
+  assert.equal(lineS, `- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか（x）: 比べられない（試すスイッチ ${SW} が off と on で同じ・3 組）`);
+  const lineU = preDecisionLine(r, "x", SAME_HEADS, { verdict: "unknown", tested: [], others: [SW], run: [], hidden: 0 });
+  assert.match(lineU, /同じ 3\/3/);
+  assert.match(lineU, /＝言い切れない（組の env が読めない）$/);
+  assert.equal(preDecisionLine(r, "x", SAME_HEADS, null).endsWith("＝言い切れない（組の env が読めない）"), true, "null も読めない");
+  assert.equal(preDecisionLine(r, "x", SAME_HEADS, SAME_ENV), preDecisionLine(r, "x"), "env が same＝今までの1行と1字も同じ");
+  assert.equal(preDecisionLine(r, "x", SAME_HEADS, SAME_ENV), preDecisionLine(r, "x", SAME_HEADS), "env を渡さない＝今までの形");
+  assert.match(preDecisionLine(r, "x", { off: "abc1234de", on: "def5678ab" }, dEnv), /比べられない（版が違う/, "版が違うが先");
+  assert.match(preDecisionLine(r, "x", { off: null, on: "abc1234de" }, { ...SAME_ENV, verdict: "unknown" }), /＝言い切れない（流した版が読めない）$/, "どちらも読めない時は版を先に言う");
+  assert.match(preDecisionLine(r, "x", { off: null, on: "abc1234de" }, dEnv), /比べられない（env が違う/, "版が読めなくても env が違えば比べられない");
+  assert.equal(preDecisionEnvLine(SAME_ENV), "  組の env: 試すスイッチ X_SW（ほかの名前と回の設定は同じ）");
+  assert.equal(preDecisionEnvLine(dEnv), `  組の env: 試すスイッチ ${SW}（ほかも違う＝比べられない・同じ・違うに数えない: 名前 ALPHA・ZED・鍵の形の名前 1・回の設定 cassette）`);
+  assert.equal(preDecisionEnvLine({ verdict: "switch_same", tested: [SW], others: [], run: [], hidden: 0 }), `  組の env: 試すスイッチ ${SW}（試すスイッチが off と on で同じ＝比べられない）`);
+  assert.equal(preDecisionEnvLine({ verdict: "unknown", tested: [], others: [SW], run: [], hidden: 0 }), `  組の env: 試すスイッチ （--switch なし）（読めない＝数は出すが言い切らない・名前 ${SW}）`);
+  assert.equal(preDecisionEnvLine({ verdict: "unknown", tested: [SW], others: [], run: [], hidden: 0 }), `  組の env: 試すスイッチ ${SW}（読めない＝数は出すが言い切らない）`);
+  const many: PreEnvCheck = { verdict: "differ", tested: [SW], others: ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"], run: [], hidden: 0 };
+  assert.match(preDecisionEnvLine(many), /名前 A1・A2・A3・A4・A5・A6 ほか 2）$/, "名前は6つまで");
+});
+
+t("毎朝の1行の隣と env: ほかも違う・試すスイッチが同じ組は数を出さない・env の無い組（前の形）は env 読めない＋言い切らない・版が違うが先・同じは試すスイッチの名前を並べる", () => {
+  const dEnv: PreEnvCheck = { verdict: "differ", tested: [SW], others: ["ALPHA"], run: [], hidden: 0 };
+  const sd = preDecisionMorningPart([saved("e1", "2026-12-30T14:00:00.000Z", true, okRes, SAME_HEADS, dEnv)], NOW);
+  assert.equal(sd, `${HEAD}: 比べられない（env が違う 名前 ALPHA＝同じ・違うに数えない・e1・12/30 23:00）`);
+  assert.doesNotMatch(sd, /同じ \d|違う \d|凍結/);
+  const ss = preDecisionMorningPart([saved("e2", "2026-12-30T14:00:00.000Z", true, okRes, SAME_HEADS, { verdict: "switch_same", tested: [SW], others: [], run: [], hidden: 0 })], NOW);
+  assert.equal(ss, `${HEAD}: 比べられない（試すスイッチ ${SW} が off と on で同じ・e2・12/30 23:00）`);
+  const sOld = preDecisionMorningPart([saved("old-env", "2026-12-30T14:00:00.000Z", true, okRes, SAME_HEADS, null)], NOW);
+  assert.equal(sOld, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（old-env・12/30 23:00・版 abc1234de・env 読めない）＝言い切れない（env が読めない）`, "#2115 の前の形は 凍結の外 と言わない");
+  const differ = res({ n: 2, same: ["q1#1"], differ: [{ key: "q2#1", at: "brain_full" }] });
+  const sU = preDecisionMorningPart([saved("u", "2026-12-30T14:00:00.000Z", true, differ, SAME_HEADS, { ...SAME_ENV, verdict: "unknown" })], NOW);
+  assert.match(sU, /違う 1（q2#1: brain_full）.*＝言い切れない（env が読めない）$/, "env の読めない組の違うも言い切らない（数は出す）");
+  assert.match(preDecisionMorningPart([saved("hv", "2026-12-30T14:00:00.000Z", true, okRes, { off: "abc1234de", on: "def5678ab" }, dEnv)], NOW), /比べられない（版が違う/, "版が違うが先");
+  assert.match(preDecisionMorningPart([saved("hu", "2026-12-30T14:00:00.000Z", true, okRes, null, null)], NOW), /・版 読めない・env 読めない）＝言い切れない（版が読めない）$/, "どちらも読めない時は版を先に言う");
+  assert.match(preDecisionMorningPart([saved("newer-env", "2026-12-30T15:00:00.000Z", true, okRes, SAME_HEADS, dEnv), saved("older-ok", "2026-12-30T14:00:00.000Z", true, okRes)], NOW), /比べられない（env が違う/, "一番新しい組の env が違えばそれを出す（古い組に逃げない）");
+});
+
+t("残す形と置き場の読みの env: 渡した env は名前だけ残る（値なし）・置き場の壊れた env は洗う（判定の外は unknown・鍵の形の名前と字でない物は落とす・欄の外の名前は落とす・数でない hidden は 0）・env の無い物は前の形のまま", () => {
+  const r = res({ n: 1, same: ["q1#1"], ok: true });
+  const rows = [row("q1", [c("brain_full", "b", "sb", "stub")])];
+  const o = { label: "e", atIso: "2026-12-30T14:10:00.000Z", offFile: "a.jsonl", onFile: "b.jsonl", offRows: rows, onRows: rows, result: r };
+  const env = envCheckOf(sideOf({ [SW]: "off", ALPHA: "v-1" }), sideOf({ [SW]: "on", ALPHA: "v-2" }), [SW]);
+  const s = preDecisionSavedOf({ ...o, env });
+  assert.deepEqual(s.env, { verdict: "differ", tested: [SW], others: ["ALPHA"], run: [], hidden: 0 });
+  assert.doesNotMatch(JSON.stringify(s), /v-1|v-2/, "値を残さない");
+  assert.equal("env" in preDecisionSavedOf(o), false, "渡さない時は欄を作らない");
+  assert.deepEqual(preDecisionSavedOf({ ...o, env: { verdict: "same", tested: [SW, "MY_API_KEY"], others: ["X_SECRET"], run: ["cassette", "nope"], hidden: 1 } }).env, { verdict: "same", tested: [SW], others: [], run: ["cassette"], hidden: 1 }, "書く前も洗う");
+  const base = mkdtempSync(join(tmpdir(), "w2-pre-decision-e-"));
+  try {
+    const dir = preDecisionSaveDir(base);
+    mkdirSync(dir, { recursive: true });
+    const withE = saved("with-e", "2026-12-30T14:10:00.000Z", true, okRes);
+    const noE = saved("no-e", "2026-12-30T14:10:00.000Z", true, okRes, SAME_HEADS, null);
+    writeFileSync(join(dir, "a.json"), JSON.stringify(withE));
+    writeFileSync(join(dir, "b.json"), JSON.stringify(noE));
+    writeFileSync(join(dir, "c.json"), JSON.stringify({ ...noE, label: "bad-e", env: { verdict: "maybe", tested: [SW, 1, "", "DB_PASSWORD"], others: "ALPHA", run: ["cassette", "head"], hidden: -2, values: { [SW]: "on" } } }));
+    writeFileSync(join(dir, "d.json"), JSON.stringify({ ...noE, label: "str-e", env: "same" }));
+    writeFileSync(join(dir, "e.json"), JSON.stringify({ ...noE, label: "frac-e", env: { verdict: "differ", tested: [], others: [], run: [], hidden: 1.5 } }));
+    const got = new Map(loadPreDecisionSaved(dir).map((x) => [x.label, x] as const));
+    assert.deepEqual(got.get("with-e"), withE);
+    assert.deepEqual(got.get("no-e"), noE);
+    assert.equal("env" in (got.get("no-e") ?? {}), false);
+    assert.deepEqual(got.get("bad-e")?.env, { verdict: "unknown", tested: [SW], others: [], run: ["cassette"], hidden: 0 }, "洗った形・知らない欄（values）は持たない");
+    assert.deepEqual(got.get("str-e")?.env, { verdict: "unknown", tested: [], others: [], run: [], hidden: 0 }, "字の env は読めない");
+    assert.equal(got.get("frac-e")?.env?.hidden, 0, "整数でない hidden は 0");
+    assert.equal(preDecisionMorningPart([got.get("bad-e")!], NOW).endsWith("＝言い切れない（env が読めない）"), true, "洗って unknown になった組は言い切らない");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+t("CLI の env の読み: jsonl の隣の matmiss（DB の写しの日）・meta の本文から env の写し（読めない meta は null）・--switch は env の名前の形だけ・CLI は env の1行を出す", () => {
+  assert.equal(matmissFileOf("C:/x/results/rsn2-probe-off-1230.jsonl"), "C:/x/results/rsn2-probe-off-1230.matmiss.json");
+  assert.equal(matmissFileOf("C:\\x\\a.JSONL"), "C:\\x\\a.matmiss.json");
+  assert.equal(matmissFileOf("a.jsonl.bak"), "a.jsonl.bak.matmiss.json");
+  assert.equal(snapDayOfMatmissText(JSON.stringify({ at: "x", day: " 2026-12-29 ", byProblem: {} })), "2026-12-29");
+  for (const bad of [JSON.stringify({ day: "" }), JSON.stringify({ day: 20261229 }), JSON.stringify({}), "{壊れ", "", null, undefined]) assert.equal(snapDayOfMatmissText(bad), null, String(bad));
+  const side = envSideOfTexts(JSON.stringify(metaOf({ [SW]: "on" })), JSON.stringify({ day: "2026-12-29" }));
+  assert.deepEqual(side?.pairs, { [SW]: "on" });
+  assert.equal(side?.run?.[PRE_SNAP_FIELD], "2026-12-29");
+  assert.equal(envSideOfTexts(JSON.stringify(metaOf({ [SW]: "on" })), null)?.run?.[PRE_SNAP_FIELD], "", "matmiss が無い");
+  for (const bad of [null, undefined, "{壊れ", "null", "[1]", "3"]) assert.equal(envSideOfTexts(bad, null), null, String(bad));
+  assert.deepEqual(switchNamesOf(`${SW}, TIME_MAP_LINE ,,${SW}`), [SW, "TIME_MAP_LINE"]);
+  assert.deepEqual(switchNamesOf(""), []);
+  assert.deepEqual(switchNamesOf("A=on,1BAD,ok_name,x y"), ["ok_name"], "名前の形でない物は落とす");
+  const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
+  assert.match(cli, /const env = envCheckOf\(envSideOfTexts\(metaTexts\[0\], readText\(matmissFileOf\(files\[0\]\)\)\), envSideOfTexts\(metaTexts\[1\], readText\(matmissFileOf\(files\[1\]\)\)\), switchNamesOf\(opt\("switch"\)\)\);/);
+  assert.match(cli, /console\.log\(preDecisionEnvLine\(env\)\)/);
 });
 
 console.log(`${n} tests ok`);

@@ -134,16 +134,106 @@ export function preDecisionHeadsLine(h: PreHeads): string {
   return `  流した版: off ${shortHead(h.off)}・on ${shortHead(h.on)}${v === "same" ? "（同じ）" : v === "differ" ? "（違う＝比べられない・同じ・違うに数えない）" : "（読めない＝数は出すが言い切らない）"}`;
 }
 
-/** 1行（問題×回と名札と数だけ・文は出さない）。heads を渡すと版の分かれ道を通す（版が違う＝数を出さず比べられない・読めない＝言い切らない・渡さない＝今までの形） */
-export function preDecisionLine(r: PreResult, label = "", heads?: PreHeads | null): string {
+// ── 組の env（2026-12-30 作業員W2・台帳 #2115・統括役 12/30 12時台「違う名前の集まりが --switch の名前とちょうど同じ組だけを数える形で良いです。
+//    値を残さず、KEY・SECRET・TOKEN の形の名前は名前も残さない所もそのままで」）:
+//    off と on は試すスイッチで env が違うのが当たり前＝指紋の hash（env 全体）は使わない。meta.json の envFp.pairs（.env.local と値の違う名前と値・
+//    試験の道具の名前と鍵の形の名前は brain-exam が先に外す）と switches（brain-exam が残すスイッチの形の名前と値）を off と on で比べ、
+//    値の違う名前の集まりが試すスイッチの名前とちょうど同じ組だけ数える。道具の env（LLM_CASSETTE・LLM_TEST_MODE・EXAM_DB_SNAPSHOT_DAY など）は envFp の外なので、
+//    meta.json の回の設定の欄（cassette・model など）と DB の写しの日（<label>.matmiss.json の day）も比べる。値は比べにだけ使い、残さない（残すのは違った名前と欄の名前だけ）。
+//    見ていない物（限り）: meta に残らない道具の env（EXAM_INPUT_DIFF など）と段の表（DB）の変わり＝同じ1つの積み方（--env の並び）で守る
+/** meta.json の回の設定の欄（off と on で同じでないと比べられない）。startedAt・head（版は別に比べる）・floorGaps（流した時の数え）は入れない */
+export const PRE_META_RUN_FIELDS = ["cassette", "stage", "layer", "conv", "model", "draft", "ledger", "concurrency", "providerProfiles", "problemsFile", "layer1Same", "exhaustedRule", "inject", "basis", "prefMapSeed"] as const;
+/** DB の写しの日の欄（meta.json の外・<label>.matmiss.json の day を呼ぶ側が渡す） */
+export const PRE_SNAP_FIELD = "dbSnapshotDay";
+/** 比べる回の設定の欄の全部 */
+export const PRE_RUN_FIELDS: readonly string[] = [...PRE_META_RUN_FIELDS, PRE_SNAP_FIELD];
+/** 名前も残さない鍵の形（統括役: KEY・SECRET・TOKEN の形の名前は名前も残さない） */
+export const PRE_SECRET_NAME_RE = /KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL/i;
+/** 1つの回の env の写し（値は比べにだけ使う・残さない）。読めない欄は null */
+export type PreEnvSide = { pairs: Record<string, string> | null; switches: Record<string, string> | null; run: Record<string, string> | null };
+/** 組の env の見比べ（残す形・名前だけ）: same＝試すスイッチだけ違う・differ＝ほかの名前か回の設定も違う・switch_same＝試すスイッチが違わない・unknown＝読めない／試すスイッチの名前が無い */
+export type PreEnvVerdict = "same" | "differ" | "switch_same" | "unknown";
+export type PreEnvCheck = { verdict: PreEnvVerdict; tested: string[]; others: string[]; run: string[]; hidden: number };
+const PRE_ENV_VERDICTS: readonly PreEnvVerdict[] = ["same", "differ", "switch_same", "unknown"];
+const valStr = (x: unknown): string => (x === null || x === undefined ? "" : typeof x === "object" ? JSON.stringify(x) : String(x));
+const strMap = (v: unknown): Record<string, string> | null => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k) out[k] = valStr(x);
+  return out;
+};
+/** envFp.pairs の読み: meta.json は名前→値の表（brain-exam が Object.fromEntries で書く）・[名前, 値] の並びも読む（形の違う並びは読めない＝null） */
+const pairsOf = (v: unknown): Record<string, string> | null => {
+  if (!Array.isArray(v)) return strMap(v);
+  const out: Record<string, string> = {};
+  for (const p of v) {
+    if (!Array.isArray(p) || typeof p[0] !== "string" || !p[0]) return null;
+    out[p[0]] = valStr(p[1]);
+  }
+  return out;
+};
+/** meta.json の中身から env の写し（純関数）。snapDay＝<label>.matmiss.json の day（無い・読めない時は呼ぶ側が null） */
+export function preEnvSideOf(meta: unknown, snapDay?: string | null): PreEnvSide {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return { pairs: null, switches: null, run: null };
+  const m = meta as Record<string, unknown>;
+  const fp = m.envFp && typeof m.envFp === "object" && !Array.isArray(m.envFp) ? (m.envFp as { pairs?: unknown }) : null;
+  const run: Record<string, string> = {};
+  for (const f of PRE_META_RUN_FIELDS) run[f] = valStr(m[f]);
+  run[PRE_SNAP_FIELD] = valStr(snapDay);
+  return { pairs: fp ? pairsOf(fp.pairs) : null, switches: strMap(m.switches), run };
+}
+const NOT_SET = "\u0000既定";
+const diffNames = (a: Record<string, string>, b: Record<string, string>): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => (a[k] ?? NOT_SET) !== (b[k] ?? NOT_SET));
+const notSecret = (k: string) => !PRE_SECRET_NAME_RE.test(k);
+/** 組の env の見比べ（純関数）。tested＝試すスイッチの名前（--switch・複数可） */
+export function envCheckOf(off: PreEnvSide | null | undefined, on: PreEnvSide | null | undefined, tested: readonly string[]): PreEnvCheck {
+  const t = [...new Set(tested.map((x) => x.trim()).filter(Boolean))].sort();
+  const base: PreEnvCheck = { verdict: "unknown", tested: t.filter(notSecret), others: [], run: [], hidden: 0 };
+  if (!off?.pairs || !on?.pairs || !off.run || !on.run) return base;
+  const offRun = off.run, onRun = on.run;
+  const run = PRE_RUN_FIELDS.filter((f) => (offRun[f] ?? "") !== (onRun[f] ?? ""));
+  const all = new Set(diffNames(off.pairs, on.pairs));
+  if (off.switches && on.switches) for (const k of diffNames(off.switches, on.switches)) all.add(k);
+  const othersRaw = [...all].filter((k) => !t.includes(k));
+  const others = othersRaw.filter(notSecret).sort();
+  const out: PreEnvCheck = { ...base, others, run: [...run], hidden: othersRaw.length - others.length };
+  if (run.length) return { ...out, verdict: "differ" };
+  if (!t.length) return { ...out, verdict: all.size ? "unknown" : "switch_same" };
+  if (othersRaw.length) return { ...out, verdict: "differ" };
+  if (!t.every((k) => all.has(k))) return { ...out, verdict: "switch_same" };
+  return { ...out, verdict: "same" };
+}
+const envWhy = (e: PreEnvCheck): string => [
+  e.others.length ? `名前 ${e.others.slice(0, 6).join("・")}${e.others.length > 6 ? ` ほか ${e.others.length - 6}` : ""}` : "",
+  e.hidden ? `鍵の形の名前 ${e.hidden}` : "",
+  e.run.length ? `回の設定 ${e.run.join("・")}` : "",
+].filter(Boolean).join("・");
+const testedOf = (e: PreEnvCheck | null | undefined): string => (e?.tested.length ? e.tested.join("・") : "?");
+/** env の1行（CLI が数えの前に出す・純関数） */
+export function preDecisionEnvLine(e: PreEnvCheck): string {
+  const sw = e.tested.length ? e.tested.join("・") : "（--switch なし）";
+  const tail = e.verdict === "same" ? "（ほかの名前と回の設定は同じ）"
+    : e.verdict === "differ" ? `（ほかも違う＝比べられない・同じ・違うに数えない: ${envWhy(e)}）`
+    : e.verdict === "switch_same" ? "（試すスイッチが off と on で同じ＝比べられない）"
+    : `（読めない＝数は出すが言い切らない${envWhy(e) ? `・${envWhy(e)}` : ""}）`;
+  return `  組の env: 試すスイッチ ${sw}${tail}`;
+}
+
+/** 1行（問題×回と名札と数だけ・文は出さない）。heads を渡すと版の分かれ道を通す（版が違う＝数を出さず比べられない・読めない＝言い切らない・渡さない＝今までの形）。
+ *  env を渡すと組の env の分かれ道も通す（ほかも違う・試すスイッチが同じ＝数を出さず比べられない・読めない＝言い切らない・渡さない＝今までの形） */
+export function preDecisionLine(r: PreResult, label = "", heads?: PreHeads | null, env?: PreEnvCheck | null): string {
   const title = `- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか${label ? `（${label}）` : ""}`;
   const hv = heads === undefined ? null : headsVerdictOf(heads);
   if (hv === "differ") return `${title}: 比べられない（版が違う off ${shortHead(heads?.off)}・on ${shortHead(heads?.on)}＝同じ・違うに数えない・${r.n} 組）`;
+  const ev: PreEnvVerdict | null = env === undefined ? null : env?.verdict ?? "unknown";
+  if (ev === "differ") return `${title}: 比べられない（env が違う ${envWhy(env!)}＝同じ・違うに数えない・${r.n} 組）`;
+  if (ev === "switch_same") return `${title}: 比べられない（試すスイッチ ${testedOf(env)} が off と on で同じ・${r.n} 組）`;
   const why = PRE_UNUSABLE_WHYS.map((w) => `${w} ${r.unusable.filter((u) => u.why === w).length}`).join("・");
   const diff = r.differ.length ? `（${r.differ.slice(0, 8).map((d) => `${d.key}: ${d.at} から`).join("・")}${r.differ.length > 8 ? " …" : ""}）` : "";
   const notFull = r.time.filter((x) => !x.full).length;
   const time = `・時刻の数だけ違う ${r.time.length}${r.time.length ? `（全部見た ${r.time.length - notFull}・その先は答えが別々で見ていない ${notFull}）` : ""}`;
   const verdict = hv === "unknown" ? "＝言い切れない（流した版が読めない）"
+    : ev === "unknown" ? "＝言い切れない（組の env が読めない）"
     : r.ok ? "＝判断の前の材料は off と on で同じ（凍結の外）"
     : r.differ.length ? "＝判断の前の材料が変わった（凍結に触れる・統括役の確かめが要る）"
     : notFull ? "＝時刻のずれの先を見ていない番がある（答えを分け合う組＝probe の off/on で確かめ直す）"
@@ -155,8 +245,8 @@ export function preDecisionLine(r: PreResult, label = "", heads?: PreHeads | nul
 //    ただし probe の組が無い日は 0 と書かず「未（組なし）」と出してください」「報告では「同じ」と「時刻の数だけ違う」を足さずに、分けて書いてください」）
 /** 段を上げる前の off/on の数えを残す置き場（試験の取り置きの根の下・倉庫に上げない）。根は呼ぶ側が渡す（llm-cassette.examCacheRoot） */
 export const preDecisionSaveDir = (examCacheRootDir: string): string => join(examCacheRootDir, "pre-decision-same");
-/** heads は 12/30 午後から（#2114）。無い物（前の形）は版が読めない扱い＝言い切らない */
-export type PreSaved = { label: string; at: string; off: string; on: string; probe: boolean; result: PreResult; heads?: PreHeads };
+/** heads は 12/30 午後から（#2114）。無い物（前の形）は版が読めない扱い＝言い切らない。env は 12/30 午後から（#2115・名前だけ）。無い物は env が読めない扱い＝言い切らない */
+export type PreSaved = { label: string; at: string; off: string; on: string; probe: boolean; result: PreResult; heads?: PreHeads; env?: PreEnvCheck };
 /** 答えを分け合う組（probe）か: 両方の窓の名札のある呼び出しに、本当に呼んで録った物（record）が1つも無い（純関数） */
 export function probeLikeOf(offRows: ReadonlyArray<PreRow>, onRows: ReadonlyArray<PreRow>): boolean {
   let calls = 0;
@@ -164,15 +254,25 @@ export function probeLikeOf(offRows: ReadonlyArray<PreRow>, onRows: ReadonlyArra
   return calls > 0;
 }
 /** 残す形（純関数・ファイルの名前は置き場の外の道を持たない＝名前だけ） */
-export function preDecisionSavedOf(o: { label: string; atIso: string; offFile: string; onFile: string; offRows: ReadonlyArray<PreRow>; onRows: ReadonlyArray<PreRow>; result: PreResult; heads?: PreHeads }): PreSaved {
+export function preDecisionSavedOf(o: { label: string; atIso: string; offFile: string; onFile: string; offRows: ReadonlyArray<PreRow>; onRows: ReadonlyArray<PreRow>; result: PreResult; heads?: PreHeads; env?: PreEnvCheck }): PreSaved {
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
-  return { label: o.label, at: o.atIso, off: base(o.offFile), on: base(o.onFile), probe: probeLikeOf(o.offRows, o.onRows), result: o.result, ...(o.heads ? { heads: { off: o.heads.off ?? null, on: o.heads.on ?? null } } : {}) };
+  const env = o.env ? envOfSaved(o.env) : undefined;
+  return { label: o.label, at: o.atIso, off: base(o.offFile), on: base(o.onFile), probe: probeLikeOf(o.offRows, o.onRows), result: o.result, ...(o.heads ? { heads: { off: o.heads.off ?? null, on: o.heads.on ?? null } } : {}), ...(env ? { env } : {}) };
 }
 /** 置き場の heads の読み（純関数）: 無い＝undefined（前の形）・欄が字でない側は null（読めない） */
 const headsOfSaved = (v: unknown): PreHeads | undefined => {
   if (v === undefined) return undefined;
   const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   return { off: typeof o.off === "string" ? o.off : null, on: typeof o.on === "string" ? o.on : null };
+};
+/** 置き場の env の読みと書きの前の洗い（純関数）: 無い＝undefined（前の形）・判定が4つの外は unknown・名前は字だけで鍵の形を落とす・欄は PRE_RUN_FIELDS だけ・値は持たない */
+const envOfSaved = (v: unknown): PreEnvCheck | undefined => {
+  if (v === undefined) return undefined;
+  const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const names = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s && notSecret(s)) : []);
+  const verdict = PRE_ENV_VERDICTS.find((x) => x === o.verdict) ?? "unknown";
+  const hidden = typeof o.hidden === "number" && Number.isInteger(o.hidden) && o.hidden > 0 ? o.hidden : 0;
+  return { verdict, tested: names(o.tested), others: names(o.others), run: names(o.run).filter((f) => PRE_RUN_FIELDS.includes(f)), hidden };
 };
 /** 置き場の *.json を読む（読めない物は飛ばす・形の合う物だけ） */
 export function loadPreDecisionSaved(dir: string): PreSaved[] {
@@ -184,9 +284,10 @@ export function loadPreDecisionSaved(dir: string): PreSaved[] {
       const j = JSON.parse(readFileSync(join(dir, f), "utf8")) as PreSaved;
       if (typeof j?.label === "string" && typeof j.at === "string" && j.result && typeof j.result.n === "number" && Array.isArray(j.result.same) && Array.isArray(j.result.time) && Array.isArray(j.result.differ) && Array.isArray(j.result.unusable)) {
         const heads = headsOfSaved((j as { heads?: unknown }).heads);
-        const { heads: _drop, ...rest } = j as PreSaved;
-        void _drop;
-        out.push(heads === undefined ? rest : { ...rest, heads });
+        const env = envOfSaved((j as { env?: unknown }).env);
+        const { heads: _drop, env: _dropEnv, ...rest } = j as PreSaved;
+        void _drop; void _dropEnv;
+        out.push({ ...rest, ...(heads === undefined ? {} : { heads }), ...(env === undefined ? {} : { env }) });
       }
     } catch { /* 飛ばす */ }
   }
@@ -204,9 +305,14 @@ export function preDecisionMorningPart(saved: ReadonlyArray<PreSaved> | null, no
   const hv = headsVerdictOf(hit.heads);
   const where = `${hit.label}・${jstShort(hit.at)}`;
   if (hv === "differ") return `${head}: 比べられない（版が違う off ${shortHead(hit.heads?.off)}・on ${shortHead(hit.heads?.on)}＝同じ・違うに数えない・${where}）`;
+  // env の分かれ道（#2115）: ほかの名前か回の設定も違う組・試すスイッチが違わない組は数を出さない・env の無い組（前の形を含む）は数を出すが言い切らない
+  const ev: PreEnvVerdict = hit.env?.verdict ?? "unknown";
+  if (ev === "differ") return `${head}: 比べられない（env が違う ${envWhy(hit.env!)}＝同じ・違うに数えない・${where}）`;
+  if (ev === "switch_same") return `${head}: 比べられない（試すスイッチ ${testedOf(hit.env)} が off と on で同じ・${where}）`;
   const r = hit.result;
   const notFull = r.time.filter((x) => !x.full).length;
   const ver = hv === "same" ? `・版 ${shortHead(hit.heads?.off)}` : "・版 読めない";
-  const verdict = hv === "unknown" ? "＝言い切れない（版が読めない）" : r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない";
-  return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${where}${ver}）${verdict}`;
+  const sw = ev === "same" ? `・試す ${testedOf(hit.env)}` : "・env 読めない";
+  const verdict = hv === "unknown" ? "＝言い切れない（版が読めない）" : ev === "unknown" ? "＝言い切れない（env が読めない）" : r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない";
+  return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${where}${ver}${sw}）${verdict}`;
 }
