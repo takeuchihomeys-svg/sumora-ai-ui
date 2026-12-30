@@ -851,7 +851,9 @@ export function examLoopVerdict(f: ExamLoopFact | null | undefined, nowMs: numbe
  *   red＝段が pct/all なのに印の置き場（app/lib/switch-mark-places.ts）のどれかが2日続けて0のスイッチの数・n＝表のスイッチの数・
  *   redNames＝赤のスイッチの名（detail.redNames）・noneN＝段が on なのに印の置き場も材料の印も無いスイッチの数（赤にしない・数だけ）
  */
-export type SwitchMarkPlaceFact = { day: string; red: number; n: number | null; redNames: string[]; noneN: number | null };
+export type SwitchMarkPlaceFact = { day: string; red: number; n: number | null; redNames: string[]; noneN: number | null;
+  /** 2026-12-31 統括役（#1677 ③ の続き）: 前提（app/lib/switch-mark-places.ts の SWITCH_MARK_PREMISES）が下限より少なく、印が0でも休みにしたスイッチの名（detail.restNames・ある時だけ） */
+  restNames?: string[] };
 export const SWITCH_MARK_PLACE_METRIC = "switch_mark_place_red";
 /** 行がこの日数より古ければ止まった＝赤（晩の鍵の日の0時 JST から数える）。day は晩の鍵（nightKeyOf＝夕方の日付）なので、鍵 D の行は D の 22時〜D+1 の朝に書かれ、
  *  次の鍵 D+1 は D+2 の朝までに書かれる。2日（decision_floating の線）だと、毎晩 0時から鎖がこの台本に届くまでの間に見回りが赤を出す。
@@ -864,13 +866,15 @@ export function switchMarkPlaceFactOf(row: unknown): SwitchMarkPlaceFact | null 
   const day = typeof r.day === "string" ? r.day.slice(0, 10) : "";
   const red = r.value == null || r.value === "" ? Number.NaN : Number(r.value);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(red)) return null;
-  const d = (r.detail && typeof r.detail === "object" ? r.detail : {}) as { redNames?: unknown; noPlace?: { noneN?: unknown } | null };
+  const d = (r.detail && typeof r.detail === "object" ? r.detail : {}) as { redNames?: unknown; restNames?: unknown; noPlace?: { noneN?: unknown } | null };
   const noneN = d.noPlace && typeof d.noPlace === "object" && d.noPlace.noneN != null && Number.isFinite(Number(d.noPlace.noneN)) ? Number(d.noPlace.noneN) : null;
+  const restNames = Array.isArray(d.restNames) ? d.restNames.filter((x): x is string => typeof x === "string") : [];
   return {
     day, red,
     n: r.n == null || !Number.isFinite(Number(r.n)) ? null : Number(r.n),
     redNames: Array.isArray(d.redNames) ? d.redNames.filter((x): x is string => typeof x === "string") : [],
     noneN,
+    ...(restNames.length ? { restNames } : {}),
   };
 }
 /** 判定（純関数）: 行がまだ無い＝？（晩の鎖に入る前・次の晩待ち）・古い＝赤（止まった）・赤のスイッチが1本でも＝赤・0＝緑 */
@@ -881,7 +885,8 @@ export function switchMarkPlaceVerdict(f: SwitchMarkPlaceFact | null | undefined
   const none = f.noneN != null ? `・段が on で印の置き場も材料の印も無い ${f.noneN}本は数だけ` : "";
   if (!(age <= SWITCH_MARK_PLACE_STALE_DAYS)) return { state: "bad", why: `印の置き場の見張りが ${f.day} の晩から止まっている（晩の鎖の audit-switch-mark-places --write）` };
   if (f.red > 0) return { state: "bad", why: `段が on なのに印が2日続けて0のスイッチ ${f.red}本（${f.redNames.length ? f.redNames.join("・") : "名前は detail に無い"}・表の ${f.n ?? "?"}本のうち・${f.day} の晩${none}）` };
-  return { state: "ok", why: `印の置き場の表のスイッチ ${f.n ?? "?"}本に、段が on なのに印が2日続けて0の物は無い（${f.day} の晩${none}）` };
+  const rest = f.restNames?.length ? `・休み（動く前提の呼び出しが少なく印が0でも赤にしない・#1677）: ${f.restNames.join("・")}` : "";
+  return { state: "ok", why: `印の置き場の表のスイッチ ${f.n ?? "?"}本に、段が on なのに印が2日続けて0の物は無い（${f.day} の晩${none}${rest}）` };
 }
 
 /**

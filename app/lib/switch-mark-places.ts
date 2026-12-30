@@ -8,9 +8,15 @@
 //   スイッチの印は誰も見ていなかった（なぜ今まで見つからなかったか）。
 //   ここは表と判定だけ（DB・node: を読まない・画面の束にも入れてよい形）。数えるのは scripts/audit-switch-mark-places.ts（夜・読むだけ）。
 // テスト: app/lib/__tests__/switch-mark-places.test.ts
+//
+// 2026-12-31 統括役（#1677 ③ の続き・KB 9e0ef8e5）: 前提の置き場（SWITCH_MARK_PREMISES）。12/27 10:15 に BRAIN_PROVIDER_OPENAI が all になってから、
+//   影の道（brain_full・brain_fresh・reply_generate・reply_generate_claude）は OpenAI に行き、影は Claude に行く呼び出しにだけ付く作り（llm-alt-provider の shadowToOpenAI）
+//   ＝12/28〜12/30 は前提の呼び出しが3日とも0で、影の印0は作りどおり（本番の止まりではない）なのに、流れの点検 switch_mark_place が赤を出し続けた。
+//   前提の2日の合計が下限より少ない時は「休み」（印が0でも赤にしない・行と detail に名を出す）。前提が下限以上なのに印が0なら今まで通り赤。
+//   前提の日が足りない時と、前提の表の無いスイッチは今まで通り（赤の側）。段は all のまま（本番を Claude に戻した時に影が戻る＝off にしない）。
 
-/** 印の置き場の絞り（数える台本が supabase-js の eq／like／gt に当てる） */
-export type MarkWhere = { col: string; op: "eq" | "like" | "gt"; v: string | number };
+/** 印の置き場の絞り（数える台本が supabase-js の eq／like／gt／in に当てる） */
+export type MarkWhere = { col: string; op: "eq" | "like" | "gt" | "in"; v: string | number | ReadonlyArray<string> };
 export type MarkPlace = {
   /** 置き場の名（行に出す） */
   id: string;
@@ -35,6 +41,22 @@ export const SWITCH_MARK_PLACES: Readonly<Record<string, ReadonlyArray<MarkPlace
   ],
 };
 
+/** 前提の置き場（そのスイッチが動く前提になる呼び出し・行）。前提の新しい MARK_ZERO_DAYS 日の合計が min より少なければ、印が0でも休み（赤にしない） */
+export type MarkPremise = { place: MarkPlace; min: number; why: string };
+
+/** 前提の置き場の表（スイッチの名 → 前提）。足す時は、前提の行が無い日にそのスイッチが動かないことを作りで確かめてから書く */
+export const SWITCH_MARK_PREMISES: Readonly<Record<string, MarkPremise>> = {
+  PROVIDER_SHADOW: {
+    place: {
+      id: "前提: Claude の影の道", table: "llm_usage_logs", dayColumn: "created_at",
+      where: [{ col: "env", op: "eq", v: "production" }, { col: "model", op: "like", v: "claude%" }, { col: "action", op: "in", v: ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"] }],
+      count: "rows", what: "本番で Claude に行った影の道（app/lib/provider-shadow.ts の SHADOW_ROUTES）の呼び出し。影はこの呼び出しにだけ付く（試験の呼び出しは env が production でない）",
+    },
+    min: 10,
+    why: "影は会話5つに1つ（PROVIDER_SHADOW_EVERY 既定5）＝2日で10回より少ないと影が偶然0でもおかしくない（0.8^10≈11%）",
+  },
+};
+
 /** 何日続けて0なら赤か（統括役の答え 7） */
 export const MARK_ZERO_DAYS = 2;
 /** 段が on（pct/all）か。stageText の形（off・yuma・pct:N・all）。pct:0 は off と同じ */
@@ -46,19 +68,26 @@ export function stageCountsOn(stage: string): boolean {
 }
 
 export type MarkDay = { day: string; n: number };
-export type MarkVerdict = { name: string; stage: string; on: boolean; red: boolean; zero: string[]; short: string[]; line: string };
+/** rest＝段が on で印が0の置き場があるが、前提が下限より少ないので赤にしなかった（休み）・premiseN＝前提の新しい MARK_ZERO_DAYS 日の合計（前提の表が無い・日が足りなければ null） */
+export type MarkVerdict = { name: string; stage: string; on: boolean; red: boolean; zero: string[]; short: string[]; line: string; rest: boolean; premiseN: number | null };
 /**
  * 1つのスイッチの判定。days は置き場ごとの JST の日の数（終わった日だけ・古い→新しい）。
  *   赤 = 段が on で、どれかの置き場の新しい MARK_ZERO_DAYS 日が全部0。日の数が MARK_ZERO_DAYS に足りない置き場は short（赤にしない・行に出す）
+ *   premise（前提の置き場の日の数と下限）がある時: 前提の新しい MARK_ZERO_DAYS 日の合計が下限より少なければ休み（赤にしない）。前提の日が足りなければ今まで通り
  */
-export function markPlaceVerdict(name: string, stage: string, places: ReadonlyArray<{ id: string; days: ReadonlyArray<MarkDay> }>): MarkVerdict {
+export function markPlaceVerdict(name: string, stage: string, places: ReadonlyArray<{ id: string; days: ReadonlyArray<MarkDay> }>, premise?: { id: string; days: ReadonlyArray<MarkDay>; min: number } | null): MarkVerdict {
   const on = stageCountsOn(stage);
   const short = places.filter((p) => p.days.length < MARK_ZERO_DAYS).map((p) => p.id);
   const zero = places.filter((p) => p.days.length >= MARK_ZERO_DAYS && p.days.slice(-MARK_ZERO_DAYS).every((d) => d.n === 0)).map((p) => p.id);
-  const red = on && zero.length > 0;
+  const premiseN = premise && premise.days.length >= MARK_ZERO_DAYS ? premise.days.slice(-MARK_ZERO_DAYS).reduce((a, d) => a + d.n, 0) : null;
+  const rest = on && zero.length > 0 && premise != null && premiseN != null && premiseN < premise.min;
+  const red = on && zero.length > 0 && !rest;
   const per = places.map((p) => `${p.id} ${p.days.slice(-MARK_ZERO_DAYS).map((d) => d.n).join("・") || "—"}`).join("／");
-  const line = `${red ? "🔴" : on ? "🟢" : "⚪"} ${name}（段 ${stage}）: ${per}${red ? `＝${zero.join("・")} が${MARK_ZERO_DAYS}日続けて0` : ""}${short.length ? `（日が足りない: ${short.join("・")}）` : ""}`;
-  return { name, stage, on, red, zero, short, line };
+  const pre = premise ? `／${premise.id} ${premise.days.slice(-MARK_ZERO_DAYS).map((d) => d.n).join("・") || "—"}` : "";
+  const restNote = rest ? `＝休み（前提 ${premiseN}回 < ${premise!.min}・印が0でも赤にしない）` : "";
+  const preShort = premise && premiseN == null ? `（前提の日が足りない: ${premise.id}）` : "";
+  const line = `${red ? "🔴" : rest ? "⏸" : on ? "🟢" : "⚪"} ${name}（段 ${stage}）: ${per}${pre}${red ? `＝${zero.join("・")} が${MARK_ZERO_DAYS}日続けて0` : ""}${restNote}${short.length ? `（日が足りない: ${short.join("・")}）` : ""}${preShort}`;
+  return { name, stage, on, red, zero, short, line, rest, premiseN };
 }
 
 export type NoPlaceSplit = { material: string[]; exempt: string[]; none: string[] };
@@ -74,9 +103,11 @@ export function splitNoPlace(onNames: ReadonlyArray<string>, o: { material: Read
 /** 朝の1行（流れの点検・朝の1枚に出すのは統括役＝ここは行を作るだけ） */
 export function markPlacesLine(vs: ReadonlyArray<MarkVerdict>, np: NoPlaceSplit, cap = 8): { key: "switch_mark_place"; red: number; line: string } {
   const red = vs.filter((v) => v.red);
+  const rest = vs.filter((v) => v.rest);
   const n = np.material.length + np.exempt.length + np.none.length;
   const head = (xs: string[]) => (xs.length ? `（${xs.slice(0, cap).join("・")}${xs.length > cap ? ` ほか ${xs.length - cap}` : ""}）` : "");
-  const line = `印の置き場（#1677 ③・段が pct/all で印が${MARK_ZERO_DAYS}日続けて0なら赤）: 表のスイッチ ${vs.length}（赤 ${red.length}${red.length ? `: ${red.map((v) => `${v.name} の ${v.zero.join("・")}`).join(" ")}` : ""}）`
+  const restText = rest.length ? `・休み ${rest.length}: ${rest.map((v) => `${v.name}（前提 ${v.premiseN}回）`).join(" ")}` : "";
+  const line = `印の置き場（#1677 ③・段が pct/all で印が${MARK_ZERO_DAYS}日続けて0なら赤）: 表のスイッチ ${vs.length}（赤 ${red.length}${red.length ? `: ${red.map((v) => `${v.name} の ${v.zero.join("・")}`).join(" ")}` : ""}${restText}）`
     + `・段が on なのに表に無い ${n}（材料の印あり ${np.material.length}・材料でない ${np.exempt.length}${head(np.exempt)}・どちらも無い ${np.none.length}${head(np.none)}）`;
   return { key: "switch_mark_place", red: red.length, line };
 }

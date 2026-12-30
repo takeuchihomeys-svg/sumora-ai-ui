@@ -14,7 +14,7 @@
 // テスト: app/lib/__tests__/switch-mark-places.test.ts（表と判定・この台本の形）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { SWITCH_MARK_PLACES, markPlaceVerdict, markPlacesLine, splitNoPlace, stageCountsOn, MARK_ZERO_DAYS, type MarkDay, type MarkPlace } from "../app/lib/switch-mark-places";
+import { SWITCH_MARK_PLACES, SWITCH_MARK_PREMISES, markPlaceVerdict, markPlacesLine, splitNoPlace, stageCountsOn, MARK_ZERO_DAYS, type MarkDay, type MarkPlace } from "../app/lib/switch-mark-places";
 import { stageOf, stageText, type RolloutOverride } from "../app/lib/rollout";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { coveredSwitches, MARK_EXEMPT } from "./audit-switch-marks";
@@ -58,13 +58,19 @@ async function main() {
   const countDay = async (p: MarkPlace, day: string): Promise<number> => {
     const from = jstDayStartIso(day), to = new Date(Date.parse(from) + DAY_MS).toISOString();
     let q = sb.from(p.table).select(p.dayColumn, { count: "exact", head: true }).gte(p.dayColumn, from).lt(p.dayColumn, to);
-    for (const w of p.where) q = w.op === "eq" ? q.eq(w.col, w.v) : w.op === "like" ? q.like(w.col, String(w.v)) : q.gt(w.col, w.v);
+    // 2026-12-31 統括役（#1677 ③ の続き）: in（前提の置き場の影の道4つ）。配列でない in は形の誤り＝止める
+    for (const w of p.where) {
+      if (w.op === "in") { if (!Array.isArray(w.v)) throw new Error(`${p.id}: in の値が配列でない`); q = q.in(w.col, [...(w.v as ReadonlyArray<string>)]); continue; }
+      if (Array.isArray(w.v)) throw new Error(`${p.id}: ${w.op} の値が配列`);
+      const v = w.v as string | number;
+      q = w.op === "eq" ? q.eq(w.col, v) : w.op === "like" ? q.like(w.col, String(v)) : q.gt(w.col, v);
+    }
     const { count, error } = await q;
     if (error) throw new Error(`${p.table}（${p.id}・${day}）: ${error.message}`);
     return count ?? 0;
   };
   const verdicts = [];
-  const detail: Record<string, { stage: string; places: Record<string, MarkDay[]> }> = {};
+  const detail: Record<string, { stage: string; places: Record<string, MarkDay[]>; premise?: { id: string; min: number; days: MarkDay[] } }> = {};
   for (const [name, places] of Object.entries(SWITCH_MARK_PLACES)) {
     const per: Array<{ id: string; days: MarkDay[] }> = [];
     for (const p of places) {
@@ -72,9 +78,17 @@ async function main() {
       for (const d of days) ds.push({ day: d, n: await countDay(p, d) }); // 1本ずつ（並べない）
       per.push({ id: p.id, days: ds });
     }
-    const v = markPlaceVerdict(name, stageOfName(name), per);
+    // 2026-12-31 統括役（#1677 ③ の続き）: 前提の置き場（前提が下限より少ない日は印が0でも休み＝赤にしない）
+    const pr = SWITCH_MARK_PREMISES[name];
+    let premise: { id: string; min: number; days: MarkDay[] } | null = null;
+    if (pr) {
+      const ds: MarkDay[] = [];
+      for (const d of days) ds.push({ day: d, n: await countDay(pr.place, d) });
+      premise = { id: pr.place.id, min: pr.min, days: ds };
+    }
+    const v = markPlaceVerdict(name, stageOfName(name), per, premise);
     verdicts.push(v);
-    detail[name] = { stage: v.stage, places: Object.fromEntries(per.map((p) => [p.id, p.days])) };
+    detail[name] = { stage: v.stage, places: Object.fromEntries(per.map((p) => [p.id, p.days])), ...(premise ? { premise } : {}) };
     console.log(`  ${v.line}`);
   }
   const onNames = names.filter((n) => stageCountsOn(stageOfName(n)));
@@ -82,14 +96,15 @@ async function main() {
   const L = markPlacesLine(verdicts, np);
   console.log(`段が on（pct/all）のスイッチ ${onNames.length}`);
   console.log(`朝の1行（${L.key}・${L.red ? "赤" : "緑"}）: ${L.line}`);
-  const out = { at: new Date().toISOString(), days, verdicts: verdicts.map((v) => ({ name: v.name, stage: v.stage, on: v.on, red: v.red, zero: v.zero, short: v.short })), detail, onCount: onNames.length, noPlace: { material: np.material.length, exempt: np.exempt, none: np.none }, line: L.line };
+  const out = { at: new Date().toISOString(), days, verdicts: verdicts.map((v) => ({ name: v.name, stage: v.stage, on: v.on, red: v.red, zero: v.zero, short: v.short, rest: v.rest, premiseN: v.premiseN })), detail, onCount: onNames.length, noPlace: { material: np.material.length, exempt: np.exempt, none: np.none }, line: L.line };
   const json = arg("json");
   if (json) { writeFileSync(json, JSON.stringify(out, null, 1)); console.log(`書いた: ${json}`); }
   if (has("write")) {
     const day = nightKeyOf(Date.now());
     const row = { day, metric: "switch_mark_place_red", scope: "all", value: L.red, n: verdicts.length, source: "scripts/audit-switch-mark-places.ts（#1677 ③）",
       // 2026-12-29 作業員W1（#1677 ③）: redNames＝赤のスイッチの名（流れの点検の switch_mark_place の行が赤の訳に出す・読むのは scripts/lib/switch-mark-place-facts.ts）
-      detail: { v: 1, days, detail, onCount: onNames.length, redNames: verdicts.filter((v) => v.red).map((v) => v.name), noPlace: { material: np.material.length, exempt: np.exempt.slice(0, 50), none: np.none.slice(0, 50), exemptN: np.exempt.length, noneN: np.none.length } } };
+      // 2026-12-31 統括役（#1677 ③ の続き）: restNames＝前提が下限より少なく休みにしたスイッチの名（流れの点検の緑の文に出す）
+      detail: { v: 1, days, detail, onCount: onNames.length, redNames: verdicts.filter((v) => v.red).map((v) => v.name), restNames: verdicts.filter((v) => v.rest).map((v) => v.name), noPlace: { material: np.material.length, exempt: np.exempt.slice(0, 50), none: np.none.slice(0, 50), exemptN: np.exempt.length, noneN: np.none.length } } };
     const { error } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
     if (error) throw new Error(`quality_daily: ${error.message}`);
     console.log(`quality_daily に1行（${day}・switch_mark_place_red・scope all・赤 ${L.red}）`);

@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/switch-mark-places.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SWITCH_MARK_PLACES, MARK_ZERO_DAYS, stageCountsOn, markPlaceVerdict, splitNoPlace, markPlacesLine } from "../switch-mark-places";
+import { SWITCH_MARK_PLACES, SWITCH_MARK_PREMISES, MARK_ZERO_DAYS, stageCountsOn, markPlaceVerdict, splitNoPlace, markPlacesLine } from "../switch-mark-places";
 import { doneJstDays, jstDayStartIso, switchEnvOf } from "../../../scripts/audit-switch-mark-places";
 
 let pass = 0, fail = 0;
@@ -59,6 +59,36 @@ const D = (...ns: number[]) => ns.map((n, i) => ({ day: `2026-12-${String(20 + i
   ok("自己点検: 表のスイッチが無く、無い物も無ければ赤 0・無い 0", markPlacesLine([], { material: [], exempt: [], none: [] }).red === 0);
 }
 
+// ── 前提の置き場（2026-12-31 統括役・#1677 ③ の続き）: 前提が下限より少なければ印が0でも休み（赤にしない） ──
+{
+  const pr = SWITCH_MARK_PREMISES.PROVIDER_SHADOW;
+  ok("前提の表: PROVIDER_SHADOW に前提がある・前提の表のスイッチは印の置き場の表にもある", !!pr && Object.keys(SWITCH_MARK_PREMISES).every((n) => n in SWITCH_MARK_PLACES));
+  const routesSrc = /export const SHADOW_ROUTES: ReadonlySet<string> = new Set\(\[([^\]]*)\]\);/.exec(src("app/lib/provider-shadow.ts"))?.[1] ?? "";
+  const routes = [...routesSrc.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  const inW = pr?.place.where.find((w) => w.op === "in");
+  ok("前提の表: 影の道の名は provider-shadow の SHADOW_ROUTES と同じ（片方だけ足すと止まる）", routes.length === 4 && Array.isArray(inW?.v) && eq([...(inW!.v as string[])].sort(), routes) && inW?.col === "action", { routes, v: inW?.v });
+  ok("前提の表: 本番の呼び出しだけ（env＝production・試験の呼び出しは数えない）・Claude だけ（model claude…）", eq(pr?.place.where.filter((w) => w.op !== "in"), [{ col: "env", op: "eq", v: "production" }, { col: "model", op: "like", v: "claude%" }]));
+  ok("前提の表: 下限は 2日で10回（影は会話5つに1つ）・訳がある・表と日の列と行の数", pr?.min === 10 && /会話5つに1つ/.test(pr.why) && pr.place.table === "llm_usage_logs" && pr.place.dayColumn === "created_at" && pr.place.count === "rows");
+  ok("前提の表: どの前提も in は配列・ほかは配列でない・置き場の名と重ならない", Object.entries(SWITCH_MARK_PREMISES).every(([n, p]) => p.place.where.every((w) => (w.op === "in") === Array.isArray(w.v)) && !(SWITCH_MARK_PLACES[n] ?? []).some((x) => x.id === p.place.id)));
+  const Z = [{ id: "影の回", days: D(3, 0, 0) }, { id: "影の名札", days: D(3, 0, 0) }];
+  const restV = markPlaceVerdict("PROVIDER_SHADOW", "all", Z, { id: "前提", days: D(7, 0, 0), min: 10 });
+  ok("休み: 段 all・印が2日0でも、前提の新しい2日が 0・0（12/28〜12/30 の本番の形）なら赤にしない", !restV.red && restV.rest && restV.premiseN === 0 && eq(restV.zero, ["影の回", "影の名札"]), restV);
+  ok("休みの行: ⏸・前提の2日の数・下限", restV.line === "⏸ PROVIDER_SHADOW（段 all）: 影の回 0・0／影の名札 0・0／前提 0・0＝休み（前提 0回 < 10・印が0でも赤にしない）", restV.line);
+  ok("休み: 前提が下限より少ない（4・5＝9回）も休み", markPlaceVerdict("X", "all", [{ id: "回", days: D(0, 0) }], { id: "前提", days: D(4, 5), min: 10 }).rest);
+  const redV = markPlaceVerdict("X", "all", [{ id: "回", days: D(0, 0) }], { id: "前提", days: D(4, 6), min: 10 });
+  ok("赤: 前提が下限ちょうど（4・6＝10回）なのに印が0＝今まで通り赤", redV.red && !redV.rest && redV.premiseN === 10 && redV.line === "🔴 X（段 all）: 回 0・0／前提 4・6＝回 が2日続けて0", redV.line);
+  const shortP = markPlaceVerdict("X", "all", [{ id: "回", days: D(0, 0) }], { id: "前提", days: D(0), min: 10 });
+  ok("前提の日が足りない＝今まで通り赤（休みにしない）・行に出す", shortP.red && !shortP.rest && shortP.premiseN === null && shortP.line.endsWith("（前提の日が足りない: 前提）"), shortP.line);
+  const greenP = markPlaceVerdict("X", "all", [{ id: "回", days: D(0, 2) }], { id: "前提", days: D(0, 0), min: 10 });
+  ok("緑: 印があれば前提が0でも休みにしない（休みは赤を止める時だけ）", !greenP.red && !greenP.rest && greenP.line.startsWith("🟢"), greenP.line);
+  const offP = markPlaceVerdict("X", "off", [{ id: "回", days: D(0, 0) }], { id: "前提", days: D(0, 0), min: 10 });
+  ok("段が off は休みにも赤にもしない（⚪）", !offP.red && !offP.rest && offP.line.startsWith("⚪"));
+  const noP = markPlaceVerdict("X", "all", [{ id: "回", days: D(0, 0) }]);
+  ok("前提の表の無いスイッチは今と1字も同じ（赤・前提の字なし）", noP.red && !noP.rest && noP.premiseN === null && noP.line === "🔴 X（段 all）: 回 0・0＝回 が2日続けて0", noP.line);
+  const L = markPlacesLine([restV, markPlaceVerdict("Y", "all", [{ id: "回", days: D(1, 1) }])], { material: [], exempt: [], none: [] });
+  ok("朝の1行: 休みは赤に数えず、名と前提の数を出す", L.red === 0 && L.line.includes("表のスイッチ 2（赤 0・休み 1: PROVIDER_SHADOW（前提 0回））"), L.line);
+}
+
 // ── 夜の台本の部品 ──
 {
   ok("日: JST の終わった日を古い順（今日は入れない）", eq(doneJstDays(Date.parse("2026-12-25T13:30:00Z"), 3), ["2026-12-22", "2026-12-23", "2026-12-24"]));
@@ -73,6 +103,9 @@ const D = (...ns: number[]) => ns.map((n, i) => ({ day: `2026-12-${String(20 + i
   ok("台本: DB に書くのは --write の quality_daily の upsert 1か所だけ", (s.match(/\.(?:insert|update|upsert|delete)\(/g) ?? []).length === 1 && /if \(has\("write"\)\)/.test(s) && /from\("quality_daily"\)\.upsert\(/.test(s));
   // 2026-12-29 作業員W1（#1677 ③）: 流れの点検の switch_mark_place の行（scripts/lib/switch-mark-place-facts.ts の読み）が赤の訳に名前を出す・晩の鎖の台本の終わり方
   ok("台本: --write の detail に赤のスイッチの名（redNames）と、無い置き場の数（noPlace.noneN）", /redNames: verdicts\.filter\(\(v\) => v\.red\)\.map\(\(v\) => v\.name\)/.test(s) && /noneN: np\.none\.length/.test(s));
+  ok("台本: in は配列だけ・in でない配列は止める（前提の置き場の影の道4つ）", s.includes(`if (w.op === "in") { if (!Array.isArray(w.v)) throw new Error(`) && s.includes("q = q.in(w.col, [...(w.v as ReadonlyArray<string>)]); continue; }") && s.includes("if (Array.isArray(w.v)) throw new Error("));
+  ok("台本: 前提は同じ数え方（countDay・同じ日）で数えて判定に渡す・detail に前提・--write の detail に休みの名（restNames）",
+    s.includes("const pr = SWITCH_MARK_PREMISES[name];") && s.includes("ds.push({ day: d, n: await countDay(pr.place, d) });") && s.includes("markPlaceVerdict(name, stageOfName(name), per, premise)") && s.includes("...(premise ? { premise } : {})") && /restNames: verdicts\.filter\(\(v\) => v\.rest\)\.map\(\(v\) => v\.name\)/.test(s));
   ok("台本: 終わりは process.exitCode（晩の鎖・書いた後に process.exit で終わらない）", /main\(\)\.catch\(\(e\) => \{[^}]*process\.exitCode = 1; \}\);\s*$/.test(s.replace(/\r\n/g, "\n")) && !/\.then\(\s*\(\)\s*=>\s*process\.exit/.test(s));
 }
 

@@ -1979,6 +1979,10 @@ t("印の置き場の見張り: 赤0＝緑・赤のスイッチ＝赤（名前�
   const edge = Date.parse(`${day}T00:00:00+09:00`) + SWITCH_MARK_PLACE_STALE_DAYS * 86_400_000;
   assert.equal(new Date(edge + 9 * 3_600_000).toISOString().slice(0, 16), "2026-12-22T12:00", "線＝鍵の2日後の12時 JST");
   assert.equal(switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0 }, edge).state, "ok", "線のちょうどは緑");
+  // 2026-12-31 統括役（#1677 ③ の続き）: 前提が少なく休みにしたスイッチは緑の文に名を出す（赤にはしない）・無ければ文に出さない
+  const restOk = switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0, restNames: ["PROVIDER_SHADOW"] }, edge);
+  assert.equal(restOk.state, "ok"); assert.ok(restOk.why.includes("休み") && restOk.why.includes("PROVIDER_SHADOW"), restOk.why);
+  assert.ok(!switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0 }, edge).why.includes("休み"));
   const stale = switchMarkPlaceVerdict({ day, red: 0, n: 1, redNames: [], noneN: 0 }, edge + 60_000);
   assert.equal(stale.state, "bad"); assert.ok(stale.why.includes("2026-12-20 の晩から止まっている"), stale.why);
   assert.equal(switchMarkPlaceVerdict({ day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 0 }, Date.parse("2026-12-24T03:00:00+09:00")).state, "ok", "12/23 の晩の鎖がまだ届かない 12/24 の 3時は緑");
@@ -1998,6 +2002,9 @@ t("印の置き場の見張りの1行の読み: 書く側（audit-switch-mark-pl
   const row = { day: "2026-12-29", value: 1, n: 2, detail: { v: 1, days: ["2026-12-26", "2026-12-27", "2026-12-28"], detail: {}, onCount: 40, redNames: ["PROVIDER_SHADOW"], noPlace: { material: 20, exempt: [], none: ["X"], exemptN: 12, noneN: 8 } } };
   assert.deepEqual(switchMarkPlaceFactOf(row), { day: "2026-12-29", red: 1, n: 2, redNames: ["PROVIDER_SHADOW"], noneN: 8 });
   assert.deepEqual(switchMarkPlaceFactOf({ day: "2026-12-29", value: "0", n: "2", detail: { v: 1 } }), { day: "2026-12-29", red: 0, n: 2, redNames: [], noneN: null }, "数が文字でも読む・redNames の無い行は []・noPlace の無い行は null");
+  assert.deepEqual(switchMarkPlaceFactOf({ ...row, value: 0, detail: { ...row.detail, redNames: [], restNames: ["PROVIDER_SHADOW", 3] } }), { day: "2026-12-29", red: 0, n: 2, redNames: [], noneN: 8, restNames: ["PROVIDER_SHADOW"] }, "休みの名（#1677 ③ の続き）は文字だけ・ある時だけ欄");
+  assert.equal("restNames" in (switchMarkPlaceFactOf({ ...row, detail: { ...row.detail, restNames: [] } }) ?? {}), false, "空の休みは欄を付けない");
+  assert.ok(readFileSync(join(__dirname, "..", "..", "..", "scripts/audit-switch-mark-places.ts"), "utf8").includes("restNames: verdicts.filter((v) => v.rest)"), "書く側が休みの名を detail.restNames に書く");
   for (const bad of [null, undefined, "x", 1, {}, { day: "2026-12-29" }, { day: "12/29", value: 0 }, { day: "2026-12-29", value: null }, { day: "2026-12-29", value: "x" }]) assert.equal(switchMarkPlaceFactOf(bad), null, JSON.stringify(bad));
   const root = join(__dirname, "..", "..", "..");
   const writer = readFileSync(join(root, "scripts/audit-switch-mark-places.ts"), "utf8");
