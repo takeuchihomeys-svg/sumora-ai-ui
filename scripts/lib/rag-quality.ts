@@ -27,6 +27,7 @@ import { safeSlice } from "../../app/lib/safe-slice";
 import { inferTpoHint } from "../../app/lib/tpo-hint";
 import { filterKnowledgeByState } from "../../app/lib/brain-rag-state-filter";
 import type { QualityDailyScope } from "./quality-daily-scope";
+import type { AltUsageInput } from "../../app/lib/llm-usage-recorder";
 
 export type RagName = "knowledge" | "reply_examples" | "aix_examples";
 export type RagGoldKind = "reply" | "aix";
@@ -669,4 +670,71 @@ export function ragTurnFileRowsOf(at: Readonly<Record<RagName, ReadonlyArray<Rag
     }
   }
   return [...rows.values()];
+}
+
+// ─── 晩の鎖（#1889・統括役 12/30 の決め）: 埋め込みの費用の記録・本番との重なりの下がり・終わりの1行（純関数・DB/LLM なし） ─────────────
+//   決め: 置き場は鎖の終わり（費用の記録の見張りと全部の試験の前）・費用の記録は recordAltUsageChecked で1回ごとに1行・終わりに「書けた N/M 回・$x」・
+//   止める RAG_QUALITY_NIGHT=off・空きメモリの線は同じ埋め込みの段（exam-problem-rag）と同じ 500MB・待ち10分（案A）・飛ばした晩は「飛ばした: メモリ」と見える形・
+//   段階の絞りは本番のスイッチの記録（brain_switch_versions）から同じ値を読む・本番との重なりは行の detail に毎晩残し、下がったら見える形。
+/** 埋め込みの記録の名札（llm_usage_logs の model・action・sys_head）。費用は model の単価（llm-price の text-embedding-3-small・0.02/M）で数える */
+export const RAG_EMBED_MODEL = "text-embedding-3-small";
+export const RAG_EMBED_ACTION = "audit_rag_quality_embed";
+export const RAG_EMBED_SYS_HEAD = "【RAG の効きの数の埋め込み】audit-rag-quality";
+/** 埋め込みの1回（embedTexts を1回呼んだ＝要求1本・やり直しの回も1本）→ llm_usage_logs の1行（recordAltUsageChecked に渡す形）。
+ *  durationMs はその1回の時間だけ（やり直しの前の待ちは入れない）。会話は持たない（null） */
+export function ragEmbedUsageOf(o: { tokens: number; status: number; errorType: string | null; durationMs: number }): AltUsageInput {
+  return {
+    model: RAG_EMBED_MODEL, action: RAG_EMBED_ACTION, conversationId: null,
+    usage: { input_tokens: Math.max(0, Math.round(Number(o.tokens) || 0)), output_tokens: 0, cache_read_input_tokens: 0 },
+    status: o.status, errorType: o.errorType, durationMs: Math.max(0, Math.round(Number(o.durationMs) || 0)),
+    sysHead: RAG_EMBED_SYS_HEAD, sysKeyFull: null, maxTokens: null,
+  };
+}
+/** embedTexts の戻りか例外 → 記録の status と訳。HTTP の失敗（"OpenAI embeddings HTTP 429: …"）はその番号・時間切れは 0 "timeout"・ほかの例外は 0 "error"・
+ *  返ったが埋め込みが1つも無い（鍵が無い時の空の戻り＝要求は出ていない）は 0 "no_vector"（conductor-lessons-server の埋め込みの記録と同じ訳） */
+export function ragEmbedStatusOf(r: { ok: true; vectors: ReadonlyArray<unknown> } | { ok: false; error: unknown }): { status: number; errorType: string | null } {
+  if (r.ok) return r.vectors.some((v) => v != null) ? { status: 200, errorType: null } : { status: 0, errorType: "no_vector" };
+  const e = r.error as { name?: unknown; message?: unknown } | null;
+  const msg = e && typeof e === "object" ? `${String(e.name ?? "")} ${String(e.message ?? "")}` : String(r.error);
+  const m = /\bHTTP (\d{3})\b/.exec(msg);
+  if (m) return { status: Number(m[1]), errorType: `http_${m[1]}` };
+  if (/timeout|timed out|aborted/i.test(msg)) return { status: 0, errorType: "timeout" };
+  return { status: 0, errorType: "error" };
+}
+/** 本番との重なりの見張りの線: 本番が材料に入れたナレッジのうち写しの上位12にある割合（detail.extra.mirror.rate・12/30 の手の回で 83%）。
+ *  線の下か、前の晩より dropPt 以上下がったら warn（写しの前提か本番の引き方が変わった恐れ＝物差しを本番の RAG にそろえ直す合図） */
+export const RAG_MIRROR_MIN_RATE = 0.75;
+export const RAG_MIRROR_DROP_PT = 0.05;
+export type RagMirrorWatch = { now: number | null; prev: number | null; prevDay: string | null; drop: number | null; warn: string | null };
+export function ragMirrorDropOf(now: number | null | undefined, prev: { day: string; rate: number } | null | undefined, o: { minRate?: number; dropPt?: number } = {}): RagMirrorWatch {
+  const minRate = o.minRate ?? RAG_MIRROR_MIN_RATE, dropPt = o.dropPt ?? RAG_MIRROR_DROP_PT;
+  const n = typeof now === "number" && Number.isFinite(now) ? now : null;
+  const p = prev && typeof prev.rate === "number" && Number.isFinite(prev.rate) ? prev.rate : null;
+  const prevDay = p !== null && prev ? prev.day : null;
+  const drop = n !== null && p !== null ? Math.round((p - n) * 1000) / 1000 : null;
+  const pc = (x: number) => `${Math.round(x * 100)}%`;
+  const why: string[] = [];
+  if (n !== null && n < minRate) why.push(`線 ${pc(minRate)} の下`);
+  if (drop !== null && p !== null && drop >= dropPt) why.push(`前の晩（${prevDay}）の ${pc(p)} から ${Math.round(drop * 100)}点下がった`);
+  return { now: n, prev: p, prevDay, drop, warn: n !== null && why.length ? `⚠ 本番との重なり ${pc(n)}: ${why.join("・")}（写しの前提か本番の引き方が変わった恐れ＝物差しを本番の RAG にそろえ直す）` : null };
+}
+/** 晩の鎖の記録に出る終わりの1行（係は stdout の最後の1行を 160字で切って出す）。大事な順: 書いたか → 費用の記録 → 重なり → 3つの率 */
+export const RAG_NIGHT_TAIL_MAX = 160;
+export function ragNightTailOf(o: {
+  day: string; write: boolean; wrote: number; why: string | null;
+  rates: Readonly<Partial<Record<RagName, number | null>>>;
+  mirror: Pick<RagMirrorWatch, "now" | "prev" | "warn">;
+  usage: { ok: number; calls: number; usd: number };
+}): string {
+  const pc = (x: number | null | undefined) => (typeof x === "number" && Number.isFinite(x) ? `${Math.round(x * 100)}%` : "-");
+  const head = !o.write ? "書かない（--write なし）" : o.why ? `書かない（${o.why.slice(0, 40)}）` : `書いた ${o.wrote}行`;
+  const s = `RAG の効きの数 ${o.day}: ${head}・費用の記録 書けた ${o.usage.ok}/${o.usage.calls} 回・$${(Number(o.usage.usd) || 0).toFixed(4)}` +
+    `・重なり ${pc(o.mirror.now)}（前の晩 ${pc(o.mirror.prev)}）${o.mirror.warn ? "⚠" : ""}` +
+    `・ナレッジ ${pc(o.rates.knowledge)}・返信の手本 ${pc(o.rates.reply_examples)}・AIX の手本 ${pc(o.rates.aix_examples)}`;
+  return s.length <= RAG_NIGHT_TAIL_MAX ? s : `${s.slice(0, RAG_NIGHT_TAIL_MAX - 1)}…`;
+}
+/** 空きメモリの関所で流さなかった晩の終わりの1行（晩の鎖の記録に「飛ばした: メモリ」と出す＝黙って書かない形にしない）。gateMessage は requireFreeMemMb の例外の文 */
+export function ragNightSkipLineOf(day: string, gateMessage: string, o: { minFree: number; waitMin: number }): string {
+  const m = /空き (\d+)MB/.exec(gateMessage);
+  return `飛ばした: メモリ（RAG の効きの数 ${day}・空き ${m ? m[1] : "?"}MB・線 ${o.minFree}MB・待ち ${o.waitMin}分＝quality_daily rag:* は書いていない）`;
 }

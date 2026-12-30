@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, nightSubdivideDirOf } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
@@ -48,7 +48,7 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
 //   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
 //   2026-12-26: 設計知見と考えを作戦の表の葉に結ぶ（#1763・作戦の表の読み出しの後・試験の輪の前）・近い番の意見の届き（#1832・段の組ごと）＝下の自分の試験で見る
-const W1_SIDE_STEPS = ["scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts", /* 2026-12-29 作業員W1（#1677 ③・逆の既定の数えのすぐ後・下の自分の試験で見る） */ "scripts/audit-switch-mark-places.ts", /* 2026-12-29 作業員W1（#1833・質の仕組みの数えのすぐ後・下の自分の試験で見る） */ "scripts/phrase-source-count.ts"];
+const W1_SIDE_STEPS = [/* 2026-12-30 作業員W1（#1889・RAG の効きの数・費用の記録の見張りのすぐ前・下の自分の試験で見る） */ "scripts/audit-rag-quality.ts", "scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts", /* 2026-12-29 作業員W1（#1677 ③・逆の既定の数えのすぐ後・下の自分の試験で見る） */ "scripts/audit-switch-mark-places.ts", /* 2026-12-29 作業員W1（#1833・質の仕組みの数えのすぐ後・下の自分の試験で見る） */ "scripts/phrase-source-count.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
@@ -389,6 +389,30 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const files = [...new Set([...jobsSrc.matchAll(/"(scripts\/[^"]+\.ts)"/g)].map((m) => m[1]))].filter((f) => existsSync(join(ROOT3, f)));
   const bad = files.filter((f) => hardExitAtEnd(readFileSync(join(ROOT3, f), "utf8")));
   t(`晩の鎖の台本 ${files.length}本は書いた後に process.exit(0) で終わらない（process.exitCode にする）`, files.length > 50 && bad.length === 0, bad);
+}
+
+{ // 2026-12-30 作業員W1（台帳 #1889・統括役 12/30 の決め「置き場は鎖の終わり（費用の記録の見張りと全部の試験の前）」・費用の記録・RAG_QUALITY_NIGHT=off・空きメモリの線 500MB 待ち10分）
+  const ROOT4 = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT4, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT4, p));
+  const E = "scripts/audit-rag-quality.ts";
+  const xs = nightZeroCostSteps("x.json", { env: {} });
+  const at = xs.findIndex((x) => x.args[0] === E), cw = xs.findIndex((x) => x.args[0] === "scripts/cost-record-watch.ts");
+  t("#1889: RAG の効きの数は毎晩1本・費用の記録の見張りのすぐ前（全部の試験の晩の回しはまだ一番後）", xs.filter((x) => x.args[0] === E).length === 1 && at >= 0 && at === cw - 1 && xs[xs.length - 1].args[0] === "scripts/all-tests-night.ts", { at, cw, n: xs.length });
+  t("#1889: 鎖の終わりの3本＝RAG の効きの数 → 費用の記録の見張り → 全部の試験（ほかの段の出力を遅らせない）", at === xs.length - 3);
+  t("#1889: 正本 RAG_QUALITY_NIGHT_STEP と同じ1行", at >= 0 && JSON.stringify(xs[at]) === JSON.stringify(RAG_QUALITY_NIGHT_STEP));
+  const a = RAG_QUALITY_NIGHT_STEP.args;
+  const cap = Number(a.find((x) => x.startsWith("--cap-usd="))?.slice(10));
+  t("#1889: --write・費用の上限（0 より大きく 0.1 以下）・空きメモリの待ち（--wait-min=10）・線は台本の既定（--min-free を渡さない＝500MB）", a.includes("--write") && cap > 0 && cap <= 0.1 && a.includes("--wait-min=10") && !a.some((x) => x.startsWith("--min-free=")), a);
+  t("#1889: 手の確かめの旗（--limit・--force・--state-filter=）を付けない（全部の番・本番の段で数える）", !a.some((x) => x.startsWith("--limit") || x === "--force" || x.startsWith("--state-filter=")), a);
+  t("#1889: 段の名に「費用あり」と上限・時間の上限は手の1回（47分）＋待ち10分より長い", /費用あり/.test(RAG_QUALITY_NIGHT_STEP.name) && RAG_QUALITY_NIGHT_STEP.name.includes("$0.1") && RAG_QUALITY_NIGHT_STEP.timeoutMin > 47 + 10);
+  { const off = nightZeroCostSteps("x.json", { env: { RAG_QUALITY_NIGHT: "off" } }); t("#1889: RAG_QUALITY_NIGHT=off でその1本だけ止まる（費用の記録の見張りと全部の試験は残る）", !off.some((x) => x.args[0] === E) && off.length === xs.length - 1 && off.some((x) => x.args[0] === "scripts/cost-record-watch.ts") && off[off.length - 1].args[0] === "scripts/all-tests-night.ts"); }
+  t("#1889: ragQualityNightSteps は既定で1本・=off（大文字・空白も）で空・ほかの値は1本", ragQualityNightSteps({}).length === 1 && ragQualityNightSteps({ RAG_QUALITY_NIGHT: " OFF " }).length === 0 && ragQualityNightSteps({ RAG_QUALITY_NIGHT: "on" }).length === 1);
+  { const off = nightZeroCostSteps("x.json", { env: { EXAM_NIGHT_RAG_INDEX: "off" } }); t("#1889: 埋め込みの2本を止める EXAM_NIGHT_RAG_INDEX=off では止まらない（別のスイッチ）", off.some((x) => x.args[0] === E)); }
+  const r = llmReachOf(E, read, has);
+  t("#1889: 費用あり＝import をたどると埋め込みの口（OpenAI）に届く（費用0の段の名にしない）", has(E) && r.hits.length > 0, r.hits.slice(0, 3));
+  const src = read(E) ?? "";
+  t("#1889: 台本は空きメモリの関所（requireFreeMemMb）と費用の記録（recordAltUsageChecked）を通す", /await requireFreeMemMb\(MIN_FREE_MB, \{ waitMin: WAIT_MIN/.test(src) && src.includes("recordAltUsageChecked(ragEmbedUsageOf("));
 }
 
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);

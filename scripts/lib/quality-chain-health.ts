@@ -58,6 +58,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-29 作業員W1（#1964 ②・統括役 12/29 12時台「on の前の2つ…② 流れの点検の晩の名簿（NIGHT_JOBS）」）: 駅の想定の表（scripts/station-expect-build.ts --write・
   //   晩の鎖 exam-night-jobs の nightZeroCostSteps・毎晩1行・STATION_EXPECT_LINE が on の時だけブレインが読む）。12/28 の晩から書いている（DB の 12/28 の行）＝12/28 の晩から数える
   { name: "駅の想定の表", owner: "W1", re: /^route:station_expect$/, from: "2026-12-28" },
+  // 2026-12-30 作業員W1（#1889・統括役 12/30「NIGHT_JOBS に足す案は OK・同じ枝で W1 が足す」）: RAG の効きの数（scripts/audit-rag-quality.ts --write・晩の鎖の終わり＝
+  //   nightZeroCostSteps の ragQualityNightSteps・毎晩3行 rag:*・scope takeuchi・空きメモリの関所で飛ばした晩は書かない＝ここで赤）。12/30 の晩が初回＝12/30 の晩から数える
+  { name: "RAG の効きの数", owner: "W1", re: /^rag:/, from: "2026-12-30" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -258,6 +261,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("switch_mark_place", (q) => q.eq("metric", "switch_mark_place_red"), recent),
     // 2026-12-29 作業員W1（#1964 ②）: 名簿に足した駅の想定の表も読む（⑨ の試験が見本で止める）
     lite("station_expect", (q) => q.eq("metric", "route:station_expect"), recent),
+    // 2026-12-30 作業員W1（#1889）: 名簿に足した RAG の効きの数も読む（scope takeuchi の3行・⑨ の試験が見本で止める）
+    lite("rag", (q) => q.like("metric", "rag:%").eq("scope", "takeuchi"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
