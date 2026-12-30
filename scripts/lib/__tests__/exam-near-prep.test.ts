@@ -597,7 +597,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       writeFileSync(join(rd, "rt-main-1230-prep-on.matmiss.json"), JSON.stringify({ byProblem: { q1: 3, q3: 0, "?": 2 } }));
       const ran = readPrepRan(rd, "rt-main-1230-prep-on");
       assert.deepEqual([...ran.ids].sort(), ["q1", "q3"], "形でない id は読まない"); assert.deepEqual(ran.keyedBy, { q1: 3 });
-      for (const id of prepRanIdsOf(d.unranBySide?.on ?? [], ran.ids)) assert.ok(markNearRan(dir, day, id, { label: "rt-main-1230-prep-on", keyedMiss: ran.keyedBy[id] ?? 0, head: H, envFp: "5a660071e1" }));
+      for (const id of prepRanIdsOf(d.unranBySide?.on ?? [], ran.ids)) assert.ok(markNearRan(dir, day, id, { label: "rt-main-1230-prep-on", keyedMiss: (ran.keyedBy as Record<string, number>)[id] ?? 0, head: H, envFp: "5a660071e1" }));
       const atOn2 = readNearRanAt(dir, day, ids, { head: H, envFp: "5a660071e1", envStrict: true });
       assert.deepEqual([...atOn2.ran].sort(), ["q1", "q3"]);
       const on = decideNearPrep({ ids, ran: new Set(ids), day, group: "on", env: {}, ranBySide: { on: atOn2.ran } });

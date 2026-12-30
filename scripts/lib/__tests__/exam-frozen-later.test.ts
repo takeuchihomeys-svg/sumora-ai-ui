@@ -101,7 +101,7 @@ async function main() {
     assert.equal(await (await fetch(rpcUrl, { method: "POST", body: rpcBody })).text(), rpcSnap, "包み: 近い番の RPC の控えは切らない（列の読みだけ）");
     const missUrl = `${base}?select=source_key,route_node,route_substate,situation,turn_at,later:direction_detail->later&source_key=in.(msg:z)`;
     const miss = await fetch(missUrl);
-    assert.ok(miss.status === 401 && net === 1, "包み: 控えの無い読みは今まで通り公開キーの答え（試験の中では 42501＝誤り＝入口の意見は later 無しで読み直す）");
+    assert.ok(miss.status === 401 && (net as number) === 1, "包み: 控えの無い読みは今まで通り公開キーの答え（試験の中では 42501＝誤り＝入口の意見は later 無しで読み直す）");
     assert.ok(existsSync(join(dir, day, "pending", `k-${keyedKey(missUrl, "GET", "", ids, pid)}.json`)), "包み: 控えの無い later つきの読みは頼みに残る（夜の解きが鍵で読んで控えを書く）");
   } finally {
     globalThis.fetch = orig; rmSync(dir, { recursive: true, force: true });

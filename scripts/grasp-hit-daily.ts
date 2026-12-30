@@ -106,7 +106,7 @@ async function main() {
   if (HIT) {
     try {
       const tv = await fetchAllRows<TurnVectorRowLite>((a, b) =>
-        sb.from("conductor_turn_vectors").select(`${GRASP_HIT_TV_COLUMNS.join(", ")}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("turn_at", { ascending: true }).range(a, b), { label: "conductor_turn_vectors" });
+        sb.from("conductor_turn_vectors").select(`${GRASP_HIT_TV_COLUMNS.join(", ")}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("turn_at", { ascending: true }).range(a, b).overrideTypes<TurnVectorRowLite[], { merge: false }>(), { label: "conductor_turn_vectors" }); // 2026-12-31 統括役（tsc）: 列の字が string のため型の読み手が読めない＝fill-turn-backdata と同じ受け方
       const split = splitTurnRows(tv, (r) => r.turn);
       const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);
       for (const l of graspHitLinesOf(tally)) console.log(l);

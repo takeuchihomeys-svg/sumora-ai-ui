@@ -253,7 +253,7 @@ async function main() {
     assert.deepEqual(recOn.res?.map, recOff.res?.map, "on: 地図の段の答え（行の駅・細かい状態・状況の文）は off と同じ");
     assert.equal(textPart(recOn.res), textPart(recOff.res), "on: 文の側の答えは off と同じ");
     // later つきの読みが誤りで落ちた・投げた番＝今の形で1回読み直す・置かない・目印（on でも off でも）
-    for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}]) {
+    for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}] as Array<Record<string, string>>) {
       for (const mode of ["error", "throw"] as const) {
         const r = await run({ NEAR_MAP_KEY_RECORD: "on", ...fit }, { later: mode });
         const tag = `${"BRAIN_ROUTE_FIT" in fit ? "on" : "off"}・later つきの読み ${mode}`;
@@ -283,8 +283,8 @@ async function main() {
       const OLD = "source_key, route_node, route_substate, situation"; // 68b6d3940 の前の列（字のまま・NEAR_MAP_COLS を通さない）
       const OFF = { NEAR_MAP_COLS_LATER_READ: "off" };
       assert.deepEqual([nearMapColsLaterReadOn({}), nearMapColsLaterReadOn({ NEAR_MAP_COLS_LATER_READ: "on" }), nearMapColsLaterReadOn(OFF), nearMapColsLaterReadOn({ NEAR_MAP_COLS_LATER_READ: " OFF " })], [true, true, false, false], "既定 on・=off で止まる");
-      for (const mapEnv of [{ NEAR_MAP_KEY_RECORD: "on" }, { NEAR_MAP_KEY: "on" }]) {
-        for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}]) {
+      for (const mapEnv of [{ NEAR_MAP_KEY_RECORD: "on" }, { NEAR_MAP_KEY: "on" }] as Array<Record<string, string>>) {
+        for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}] as Array<Record<string, string>>) {
           const tag = `${Object.keys(mapEnv)[0]}・BRAIN_ROUTE_FIT ${"BRAIN_ROUTE_FIT" in fit ? "on" : "off"}・戻す off`;
           const onArm = await run({ ...mapEnv, ...fit });
           const r = await run({ ...mapEnv, ...fit, ...OFF });

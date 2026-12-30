@@ -224,7 +224,8 @@ async function nearMapColsRead(sb: SupabaseClient, keys: ReadonlyArray<string>, 
     try {
       const { data, error } = await nearMapColsQuery(sb, keys, { later });
       if (error || !data) return null;
-      return nearMapColsOf(data as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null; later?: unknown }>, later);
+      // 2026-12-31 統括役（tsc-bundle-1231a）: select の字（later:direction_detail->later）は型の読み手が読めず ParserError の型になる＝unknown を挟んで受ける（型だけ・動きは同じ）
+      return nearMapColsOf(data as unknown as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null; later?: unknown }>, later);
     } catch { return null; }
   };
   if (o.later) {

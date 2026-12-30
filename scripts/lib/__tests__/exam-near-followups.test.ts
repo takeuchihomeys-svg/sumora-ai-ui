@@ -73,7 +73,7 @@ const rpc = Array.from({ length: 6 }, (_, i) => ({ source_key: `msg:m${i + 1}`, 
     ok("入口の意見: 状況の文の読みが控えに当たる（一番近い番だけ要約・中の fetch を呼ばない）", meta.length === 5 && meta[0].situation === "伏せた要約" && meta[1].situation === null && inner === 0, JSON.stringify(meta).slice(0, 200) + ` inner=${inner}`);
     // #1890: 地図の鍵の列の読みも控えに当たる（駅・細かい状態が残る・中の fetch を呼ばない）
     const { data: cols } = await nearMapColsQuery(sb as never, rows0.map((h) => h.source_key));
-    const cs = (cols ?? []) as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null }>;
+    const cs = (cols ?? []) as unknown as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null }>; // 2026-12-31 統括役（tsc）: select の字が ParserError の型になる＝unknown を挟む
     ok("地図の鍵: 列の読みが控えに当たる（6行・駅と細かい状態が残る・状況の文は一番近い番の要約だけ）", cs.length === 6 && cs[0].route_node === "pickup" && cs[0].route_substate === "pickup_waiting" && cs[3].route_node === "proposing" && cs[0].situation === "伏せた要約" && cs[1].situation === null && inner === 0, JSON.stringify(cs).slice(0, 300) + ` inner=${inner}`);
   } finally { globalThis.fetch = orig; delete process.env.EXAM_DB_SNAPSHOT_DAY; rmSync(dir, { recursive: true, force: true }); }
   console.log(`${pass} pass / ${fail} fail`);

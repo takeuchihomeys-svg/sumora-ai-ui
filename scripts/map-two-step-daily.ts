@@ -26,6 +26,8 @@ import { TWO_STEP_FROM, twoStepAggOf, twoStepLineOf, twoStepRowsOf, jstDayOf, ty
 const WRITE = process.argv.includes("--write");
 
 type WatchRow = { conversation_id: string; customer_turn_at: string; decision_id: string | null; writer: string | null; fm_kind: string | null; t0: string | null; staff_aix: unknown };
+/** 2026-12-31 統括役（tsc-bundle-1231a）: ② の後の番の読みは4列だけ取る＝その4列の型（WatchRow のまま受けると writer・fm_kind・t0 が無い型の食い違い・後で使うのも4列だけ） */
+type LaterRow = Pick<WatchRow, "conversation_id" | "customer_turn_at" | "decision_id" | "staff_aix">;
 type DecisionRow = { id: string; created_at: string; mt: string | null; node: string | null };
 
 /** 押した AIX から鍵と時刻だけ取る（ほかの欄は持たない） */
@@ -54,9 +56,9 @@ async function main() {
     .filter((r) => r.conversation_id !== YUMA_CONVERSATION_ID && !!r.decision_id);
   // ② 候補の会話の後の番（判定の有る無しによらず）
   const convs = [...new Set(cand.map((r) => r.conversation_id))];
-  const laterRows: WatchRow[] = [];
+  const laterRows: LaterRow[] = [];
   for (let i = 0; i < convs.length; i += 50) {
-    const part = await fetchAllRows<WatchRow>((a, b) =>
+    const part = await fetchAllRows<LaterRow>((a, b) =>
       sb.from("line_watch_turns").select("conversation_id, customer_turn_at, decision_id, staff_aix")
         .in("conversation_id", convs.slice(i, i + 50)).gte("customer_turn_at", since)
         .order("customer_turn_at", { ascending: true }).range(a, b), { label: "line_watch_turns（後の番）" });
@@ -70,7 +72,7 @@ async function main() {
     if (error) throw new Error(`brain_decision_logs: ${error.message}`);
     for (const d of (data ?? []) as DecisionRow[]) dec.set(String(d.id), d);
   }
-  const laterBy = new Map<string, WatchRow[]>();
+  const laterBy = new Map<string, LaterRow[]>();
   for (const r of laterRows) laterBy.set(r.conversation_id, [...(laterBy.get(r.conversation_id) ?? []), r]);
   const turns: TwoStepTurn[] = cand.map((r) => {
     const d = dec.get(String(r.decision_id)) ?? null;
