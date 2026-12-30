@@ -3,6 +3,7 @@
 import { linkBreaks, linkBreakLines, linkBreakBlock, linkPct, LINKS, type LbRow } from "../link-break-metrics";
 import { qualityChainNightSteps } from "../exam-night-jobs";
 import { chainQualityRows, CHAIN_QUALITY_VERSION, type ChainOut } from "../reply-miss-chain";
+import { AIX_ROOT_DEF } from "../aix-root-layer";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -48,12 +49,33 @@ const am = (day: string, scope: string, n: number, hit: number, b: number | null
   t("別の scope（employee）は竹内さん本人の数に混ぜない", linkBreaks([dl("2026-12-25", "employee", 100, 50, 10)], NOW)[0].cur === null);
   t("③: 形の版が違う行・最初に切れた番が外れの番より多い行は数にしない", linkBreaks([rc("2026-12-25", "takeuchi", 80, 12, 20, 2, 2)], NOW)[2].cur === null && linkBreaks([rc("2026-12-25", "takeuchi", 10, 12, 12, 0)], NOW)[2].cur === null);
 }
+{ // 2026-12-30 W1（台帳 #598 (1)・統括役「毎朝の1行に「物差しを見張りに揃えた（中身の改善ではない）」と v1・v2 の両方」）: ② の行の物差しの版
+  const v2r = (day: string, scope: string, n: number, hit: number, b: number, p: number, v1: Record<string, unknown> | null): LbRow => ({ day, metric: "aix_match:all", scope, value: Math.round((hit / n) * 1000) / 10, n, detail: { hit, picker_rate: 80, picker_n: 10, button_miss: b, picker_miss: p, def: "v2", ...(v1 ? { v1 } : {}) } });
+  const cur = v2r("2026-12-25", "takeuchi", 265, 149, 90, 26, { n: 273, value: 49.8, hit: 136, button_miss: 95, picker_miss: 42 });
+  const rows = [cur, v2r("2026-12-25", "all", 365, 199, 130, 36, { n: 377, value: 48.5, hit: 183, button_miss: 135, picker_miss: 59 }), am("2026-12-24", "takeuchi", 270, 132, 90, 48)];
+  const x = linkBreaks(rows, NOW)[1];
+  t("②: v2 の行に並ぶ v1（古い数え方）を読む・前の晩は v1・今の晩は v2", x.cur?.broken === 116 && x.curV1?.broken === 137 && x.curV1?.seen === 273 && x.allV1?.broken === 194 && x.prevV2 === false && x.curV2 === true, x);
+  t("②の行（v2 の最初の晩）: 数は v2・前の晩との差は v1 どうし（50.2% − 51.1% ＝ −0.9点・v2 との差 −7.3 は出さない）・v1 の数を並べる",
+    linkBreakLines(rows, NOW)[2] === "  - ② ブレイン→AIX（ボタン・ピッカーが竹内さんと違う）: 43.8%（116/265番・ボタン 90・ピッカー 26・前の晩（2026-12-24）51.1% から −0.9点（v1 どうし））〔スタッフ全体 45.5%（166/365番）〕〔物差しを見張りに揃えた v2（中身の改善ではない）・古い数え方 v1 では 50.2%（137/273番）・スタッフ全体 v1 51.5%（194/377番）〕", linkBreakLines(rows, NOW)[2]);
+  const rows2 = [cur, v2r("2026-12-24", "takeuchi", 266, 140, 96, 30, { n: 274, value: 48.9, hit: 134, button_miss: 100, picker_miss: 40 })];
+  t("②の行（前の晩も v2）: 差は v2 どうし（43.8% − 47.4% ＝ −3.6点）・「v1 どうし」は付けない・v1 の数は並べる",
+    linkBreakLines(rows2, NOW)[2] === "  - ② ブレイン→AIX（ボタン・ピッカーが竹内さんと違う）: 43.8%（116/265番・ボタン 90・ピッカー 26・前の晩（2026-12-24）47.4% から −3.6点）〔物差しを見張りに揃えた v2（中身の改善ではない）・古い数え方 v1 では 50.2%（137/273番）〕", linkBreakLines(rows2, NOW)[2]);
+  const am24 = am("2026-12-24", "takeuchi", 270, 132, 90, 48);
+  const cross = "  - ② ブレイン→AIX（ボタン・ピッカーが竹内さんと違う）: 43.8%（116/265番・ボタン 90・ピッカー 26・前の晩（2026-12-24）は古い数え方 v1（差は出さない））";
+  t("悪い入力: v2 の晩に v1 が並ばず前の晩が v1＝差を出さない（物差しをまたいで比べない）・注も出さない", linkBreakLines([v2r("2026-12-25", "takeuchi", 265, 149, 90, 26, null), am24], NOW)[2] === cross, linkBreakLines([v2r("2026-12-25", "takeuchi", 265, 149, 90, 26, null), am24], NOW)[2]);
+  t("悪い入力: v1 の hit が見た数より多い・数が文字の v1 は数にしない（差も出さない）", linkBreakLines([v2r("2026-12-25", "takeuchi", 265, 149, 90, 26, { n: 10, hit: 12 }), am24], NOW)[2] === cross && linkBreakLines([v2r("2026-12-25", "takeuchi", 265, 149, 90, 26, { n: "273", hit: "136" }), am24], NOW)[2] === cross);
+  const stray = am("2026-12-25", "takeuchi", 15, 5, 7, 3); stray.detail = { ...(stray.detail ?? {}), v1: { n: 20, hit: 1, button_miss: 10, picker_miss: 9 } };
+  t("悪い入力: def の無い行（12/30 より前）に v1 があっても読まない（今までと同じ行）", linkBreaks([stray], NOW)[1].curV1 === null && linkBreakLines([stray], NOW)[2] === "  - ② ブレイン→AIX（ボタン・ピッカーが竹内さんと違う）: 66.7%（10/15番・ボタン 7・ピッカー 3・前の晩の数えなし）", linkBreakLines([stray], NOW)[2]);
+  t("① と ③ のつなぎは物差しの版を持たない（v1 も v2 の印も無い）", [0, 2].every((i) => { const y = linkBreaks(rows, NOW)[i]; return y.curV1 === null && y.curV2 === false; }));
+}
 { // 書く側と読む側の名前が同じ（つなぎの数は晩の費用0の仕事が書く）
   const ROOT = join(__dirname, "..", "..", "..");
   const dSrc = readFileSync(join(ROOT, "scripts", "audit-brain-direction-loss.ts"), "utf8");
   const aSrc = readFileSync(join(ROOT, "scripts", "audit-aix-takeuchi-root.ts"), "utf8");
   t("書く側①: brain_dir_loss:all に竹内さん本人の行（scope takeuchi）と turns・gen_turns", /metric: "brain_dir_loss:all", scope: w, value: split\[w\]\.hands, n: split\[w\]\.seen, detail: \{ days, turns: split\[w\]\.turns, gen_turns: split\[w\]\.genTurns/.test(dSrc) && /\["takeuchi", "employee"\] as const/.test(dSrc));
   t("書く側②: aix_match:all の detail に hit・button_miss・picker_miss", /metric: "aix_match:all", scope: w, value: m\.rate, n: m\.n, detail: \{ hit: m\.hit, [^}]*button_miss: mm\.buttonMiss, picker_miss: mm\.pickerMiss/.test(aSrc));
+  t("書く側②（#598 (1)）: aix_match:all の detail に def（今の版＝読む側が見る \"v2\"）と v1 の n・hit・button_miss・picker_miss（② の読む名前）",
+    AIX_ROOT_DEF === "v2" && /picker_miss: mm\.pickerMiss, def: AIX_ROOT_DEF, \.\.\.v1\(\{ n: m1\.n, value: m1\.rate, hit: m1\.hit, button_miss: mm1\.buttonMiss, picker_miss: mm1\.pickerMiss \}\)/.test(aSrc));
   t("書く2本は晩の費用0の仕事にある（止まると ⚠ 昨夜の数えが無い）", ["scripts/audit-brain-direction-loss.ts", "scripts/audit-aix-takeuchi-root.ts"].every((f) => qualityChainNightSteps({}).some((s) => s.args[0] === f)));
   t("自己点検: つなぎの名簿は3本・metric は書く側の名前", LINKS.length === 3 && LINKS.map((l) => l.metric).join(",") === "brain_dir_loss:all,aix_match:all,root_chain:focus:28d");
   // ③ 書く側（reply-miss-chain の chainQualityRows）の行をそのまま読む側に渡す（名前・形の版・数の向きがそろっている）

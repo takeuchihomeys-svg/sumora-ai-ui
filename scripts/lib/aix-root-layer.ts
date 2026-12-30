@@ -17,6 +17,16 @@
 //   screen ⑤   画面・ピッカーの並び（ボタンは合ったがピッカーの値が違い、ブレインのおすすめが無かった＝画面の既定の並びで選ばせた）
 //   read ①     ブレインの読み違い（上のどれでもない）
 // 鍵は英数字と : _ - だけ（F の root_layer と揃える）。
+//
+// 2026-12-30 作業員W1（台帳 #598 (1)・統括役 12/30 13時台「物差しを見張りに揃える」）: 物差しの版 v2（AIX_ROOT_DEF）。
+//   v1 は見張りが「合う」「数えない」と言った2つの形を外れに数えていた（30日 11/29〜12/29・全部のスタッフ・分母 273 で 21番・③ の 76 のうち 17）:
+//   ・two_stage_fulfilled（見張りの v5・竹内さん 10/07「１それで大丈夫」: AI は2段の約束の返信、スタッフは同じまとまりでその約束を果たす AIX を直接押した
+//     ＝決まりどおり・aix_verdict same）13番: ブレインの答えは約束の返信なので check_pattern が無く、ピッカーを比べる相手が無いのに「ピッカー外れ」にしていた
+//     → v2 はピッカーを「分からない」（null）にする（ブレインに check_pattern がある番・ピッカーのおすすめの記録がある番は今まで通り比べる）
+//   ・promise_fulfilment_only（見張りの M8: スタッフは文を書かず前の約束の結果の AIX だけを送った＝お客様の番の答えではない・verdict na）8番:
+//     見張りは数えないのに外れに数えていた → v2 は分母の外（out_of_scope と同じ）
+//   揃えると一致は 136/273＝49.8% → 149/265＝56.2%（W1 の写しの数・晩の台本はピッカーの記録も読むので少し違う）。中身の改善ではない（物差しの直し）。
+//   古い数え方 v1 は judgeAixTurn(t, ctx, "v1") で同じ番から出せる。晩の台本は AIX_ROOT_V1_KEEP_UNTIL の晩まで quality_daily の同じ名前の detail.v1 に並べる
 import { aixBundle } from "../../app/lib/aix-turn-judgment";
 import { checkPatternTopic } from "../../app/lib/aix-pickers";
 import { ledgerOfDs, winnerSeg } from "./brain-override-ledger";
@@ -24,6 +34,11 @@ import { ledgerOfDs, winnerSeg } from "./brain-override-ledger";
 export type Writer = "takeuchi" | "employee" | "unknown";
 export type AixLayer = "staff_only" | "material" | "override" | "old_data" | "screen" | "read";
 export const AIX_LAYERS: readonly AixLayer[] = ["read", "material", "override", "old_data", "screen", "staff_only"];
+/** 物差しの版（2026-12-30 #598 (1)）。v2＝見張りの「合う」（two_stage_fulfilled）・「数えない」（promise_fulfilment_only）に揃えた */
+export type AixRootDef = "v1" | "v2";
+export const AIX_ROOT_DEF: AixRootDef = "v2";
+/** 古い数え方 v1 を quality_daily の detail.v1 に並べて書く最後の晩（晩の鍵 YYYY-MM-DD・統括役「少なくとも7日は隣に」→ 12/30 の晩から14晩） */
+export const AIX_ROOT_V1_KEEP_UNTIL = "2027-01-13";
 
 /** その番にブレインへ渡っていた判断の手本（pickJudgeExamples の当て直し） */
 export type PickedExample = { conv: string; at: string; writer: string; actual: string };
@@ -69,10 +84,10 @@ export function oldRefsOf(t: AixTurn, ctx: OldCtx): string[] {
   return out;
 }
 
-/** 1番の採点と根本の層（純関数） */
-export function judgeAixTurn(t: AixTurn, ctx: OldCtx): AixVerdict {
+/** 1番の採点と根本の層（純関数）。def＝物差しの版（既定 v2・v1 は 12/30 より前の数え方） */
+export function judgeAixTurn(t: AixTurn, ctx: OldCtx, def: AixRootDef = AIX_ROOT_DEF): AixVerdict {
   const none: AixVerdict = { inScope: false, match: null, pickerMatch: null, layer: null, key: null, old: [] };
-  if (t.reason === "out_of_scope" || t.reason === "duplicate_turn") return none;
+  if (t.reason === "out_of_scope" || t.reason === "duplicate_turn" || (def === "v2" && t.reason === "promise_fulfilment_only")) return none;
   if (t.reason === "staff_only_turn" || t.reason === "after_viewing_greeting" || t.staffRaw === "greeting_viewing" || (t.av === "unexpected" && t.ackLate)) {
     return { ...none, layer: "staff_only", key: `staff_only:${SAFE(t.staffRaw ?? "reply")}` };
   }
@@ -80,9 +95,11 @@ export function judgeAixTurn(t: AixTurn, ctx: OldCtx): AixVerdict {
   if (!via && !MATCH_AV.has(String(t.av)) && !MISS_AV.has(String(t.av))) return none;
   const match = via || MATCH_AV.has(String(t.av));
   // ピッカー（物件確認した だけ・押した時の値とブレインの check_pattern を話題で比べる）
+  //   v2（12/30）: 2段の約束を同じまとまりで果たした押し（two_stage_fulfilled）でブレインに check_pattern が無い番は、比べる相手が無い＝分からない（null）。
+  //   おすすめの記録（logged）がある番・ブレインに check_pattern がある番・ほかの理由の番は v1 と同じ
   const logged = (t.pickerLog ?? []).filter((x) => x.hit != null);
   const pickerMatch = !match ? null : logged.length ? logged.every((x) => x.hit === true)
-    : t.staffRaw === "property_check_result" && t.staffSub ? (t.brainCp ? checkPatternTopic(t.brainCp) === checkPatternTopic(t.staffSub) : false) : null;
+    : t.staffRaw === "property_check_result" && t.staffSub ? (t.brainCp ? checkPatternTopic(t.brainCp) === checkPatternTopic(t.staffSub) : def === "v2" && t.reason === "two_stage_fulfilled" ? null : false) : null;
   const old = oldRefsOf(t, ctx);
   if (match && pickerMatch !== false) return { inScope: true, match: true, pickerMatch, layer: null, key: null, old };
   const r = (layer: AixLayer, key: string): AixVerdict => ({ inScope: true, match, pickerMatch, layer, key, old });
