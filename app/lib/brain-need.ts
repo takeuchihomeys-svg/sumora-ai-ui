@@ -76,6 +76,10 @@ export const planAheadDigest = (p: PlanAhead | null | undefined) => (p ? `${p.go
 export const materialProvenanceOn = (env: Env = envOf()) => on(env.BRAIN_MATERIAL_PROVENANCE);
 export const MATERIAL_PROVENANCE_RULE = `【材料の古さ】まとめ（全体の分析・セーブポイント・要約）は最大72時間古い。今の会話・送った記録の新しい事実と食い違ったら、新しい事実・元の事実を正にする。【材料の食い違い】の行があれば、どちらを正にしたかを判断に反映する。`;
 
+// 2026-12-31 作業員W2（台帳 #1965・統括役 12/31 の答え）食い違いの注記: 地図の駅→段の点検 cp の語の正本は app/lib/route-record.ts の CP_NODES_OF（pickup は proposing）。
+//   下の STAGE_GROUP は入口が customer-state の段（駅より粗い）で、searching（hearing・pickup・proposing にまたがる）を hearing に置く＝pickup の駅で CP_NODES_OF と食い違う。
+//   段1つに語1つの入れ物なので「どの駅も1つの語にだけ入る」の試験の外（app/lib/__tests__/cp-nodes-of.test.ts は CP_NODES_OF にだけ当てる）。この行（#1965）では表を変えない。
+//   BRAIN_MATERIAL_PROVENANCE（既定 off）を on にする前に、駅の集まり（CP_NODES_OF・STAGE_NODES_OF）から導く形にそろえる（台帳 #2150）。
 /** customer-state の段階 → 全体の分析の段階（checkpoint_stage）の粗い対応 */
 const STAGE_GROUP: Record<string, string | null> = {
   first: "hearing", searching: "hearing", proposing: "proposing", interested: "proposing", estimate_sent: "proposing",

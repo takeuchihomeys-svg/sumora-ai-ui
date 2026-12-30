@@ -60,6 +60,35 @@ export function stationOf(i: { applyRouteNode?: string | null; status?: string |
   return { node: null, from: null };
 }
 
+/**
+ * 2026-12-31 作業員W2（台帳 #1965・統括役 12/31 の決め「cp は語ごとの駅の集まりで照らしてください（オススメの案どおり）」・pickup は proposing）:
+ *   段の点検（meta.checkpoint_stage・ブレインの LLM の5つの語）→ 地図の駅の集まり。cp の語は5つで地図の駅より粗い＝駅1つ（STATUS_TO_NODE・sameStation）でなく集まりで照らす
+ *   （12/31 05:00 の竹内さんの本線の番で 集まり 317/357・駅1つ 154/357）。駅がぴったり合った数は数えの側（scripts/lib/grasp-hit.ts の exact）に残す。
+ *   形: 地図の駅（ROUTE_NODES）はどれも、どれか1つの語の集まりにだけ入るか、外す名簿 CP_NODES_EXCLUDED（訳つき）に入る（試験 app/lib/__tests__/cp-nodes-of.test.ts）。
+ *   pickup は proposing（cp の説明 proposing＝物件提案中・analyze-closed-conversation・pickup は物件を選んで送る駅）。
+ *   食い違いの注記: app/lib/brain-need.ts の STAGE_GROUP（customer-state の段→cp の語の粗い対応・BRAIN_MATERIAL_PROVENANCE の材料の印・既定 off）は searching を hearing に置く。
+ *     searching は hearing・pickup・proposing にまたがり、あの表は段1つに語1つの入れ物＝駅の集まりを表せない。入口が段（駅より粗い）なので「どの駅も1つの語にだけ入る」の試験の外。
+ *     BRAIN_MATERIAL_PROVENANCE を on にする前に、駅の集まりから導く形にそろえる（台帳 #2150）。
+ *   本番の道は変えない（本番で呼ぶ所は無い・数えの物差し grasp-hit だけが読む）。
+ */
+export type CheckpointWord = "hearing" | "proposing" | "viewing" | "applying";
+export const CP_NODES_OF: Readonly<Record<CheckpointWord, readonly RouteNodeId[]>> = {
+  hearing: ["inquiry", "hearing"],
+  proposing: ["pickup", "proposing", "interested", "estimate"],
+  viewing: ["viewing_arrange", "viewing_scheduled", "viewed"],
+  applying: ["apply_prep", "applying"],
+};
+/** どの cp の語の集まりにも入れない地図の駅（訳つき） */
+export const CP_NODES_EXCLUDED: Readonly<Partial<Record<RouteNodeId, string>>> = {
+  won: "成約の駅（cp の語 contract）は申込より後＝今の改善の対象外（申込以降は対象外・2026-09-26 竹内さん）・地図の本線 MAIN_ROUTE の外",
+};
+/** 地図の駅と段の点検の語が同じ集まりか（駅が無い・語が空・集まりの無い語（contract・知らない語）は null） */
+export function sameCheckpointStation(node: string | null | undefined, cpWord: string | null | undefined): boolean | null {
+  const w = String(cpWord ?? "").trim();
+  if (!node || !w || !Object.prototype.hasOwnProperty.call(CP_NODES_OF, w)) return null;
+  return (CP_NODES_OF[w as CheckpointWord] as readonly string[]).includes(node);
+}
+
 // ── 地図 → 統括の指示書（ROUTE_TO_BRIEF・既定 off・2026-11-21 作業員M・台帳 #467 の (1)・竹内さん「統括がちゃんと使うことができるように」）──
 //   駅・駅の中の細かい状態・目的・中期・長期・仕込み・先読みの深さを、統括の指示書（conductor_brief.route と aim.mid・aim.keyPoint・next.plants の空いている所）に入れる。
 //   線（KB c5fd146d・11/12 の凍結 #6 の理由）: 状態の候補をブレインの材料・出力に置くと道が次の一手を進める側へ寄った（q065・q425）。
