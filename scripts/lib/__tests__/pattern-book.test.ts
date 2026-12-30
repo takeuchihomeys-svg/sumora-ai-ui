@@ -43,10 +43,19 @@ t("帳面が読む物差しは重ならない名前の一覧（流れの点検�
   assert.equal(ms.length, 17); // 12/28 #1970 で T5 × 返信（reply_match_28d:snapshot_gap）を足した
   assert.ok(ms.includes("backdata:missing_turns") && ms.includes("brain:material_timeout:near_opinion"));
 });
-t("当てた分野の無い型も行に残す（T7・T9・T14 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた・T14 は #2098 の数え直しの後に当てる）", () => {
+t("当てた分野の無い型も行に残す（T7・T9 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた・T14 は 12/31 に試験に当てた）", () => {
   const empty = PATTERN_BOOK.filter((p) => !p.domains.length).map((p) => p.key);
-  assert.deepEqual(empty, ["T7", "T9", "T14"]);
+  assert.deepEqual(empty, ["T7", "T9"]);
   for (const k of empty) assert.ok(PATTERN_BOOK.find((p) => p.key === k)!.next.length > 0, k);
+});
+// 2026-12-31 統括役（#1601）: T14 は試験に当てた（68b6d3940 の exam-frozen-later・ファイルがある時だけ生きている組）。次は地図（#2098）と試験の残りの材料
+t("T14 は試験に当てた: 試験のファイルがあり、当てた日は 12/31・次に地図と試験の残り", () => {
+  const t14 = PATTERN_BOOK.find((p) => p.key === "T14")!;
+  assert.deepEqual(t14.domains.map((d) => d.area), ["試験"]);
+  const d = t14.domains[0];
+  assert.ok(d.how.kind === "test" && existsSync(join(ROOT, d.how.path)), JSON.stringify(d.how));
+  assert.equal(d.since, "2026-12-31");
+  assert.deepEqual(t14.next.map((n) => n.area), ["地図", "試験"]);
 });
 
 // ② 壊した帳面を止める（悪い入力）
