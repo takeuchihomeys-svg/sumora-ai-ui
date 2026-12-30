@@ -135,7 +135,7 @@ const src = (p: string) => readFileSync(join(__dirname, "..", "..", "..", p), "u
   const iBudget = w.indexOf("const d = await budgetDecisionFor(sbBudget, routeName");
   const iOver = w.indexOf("ol.overLinePick({ routeName, on: true");
   const iScene = w.indexOf("const { sceneRouteToOpenAI } = await import(\"./provider-scene-route\")");
-  const iPost = w.indexOf("if (postApplyHere && !piiPassToOpenAI(\"申込以降\"))");
+  const iPost = w.indexOf("if (postApplyHere && !piiPassToOpenAI(\"申込以降\")"); // 2026-12-31 作業員W2（#2097）: 後ろに試験の (箱) の1つ（&& !examScreenPass）が付いても同じ行を見る
   t("包みの順: 自動返信の歯止め → 予算の表 → 線を越えた時 → 場面の表 → 申込以降の網", iAuto > 0 && iAuto < iBudget && iBudget < iOver && iOver < iScene && iScene < iPost);
   t("線を越えた時は試験の間は通らない・予算で決まっていない番だけ・段は会話で読む（既定 all）", /if \(!cfg\.testMode && !budgetTarget && !brainProviderTarget && \(process\.env\.LLM_BUDGET_ROUTE/.test(w) && w.includes(`stageOnNow(ol.OVER_LINE_SWITCH, convForGate, { kind: "all" })`));
   t("Claude に行く番（LLM_ALT_ACTIONS に無い名札）だけすぐ回す・失敗は Claude に戻す（budgetFallback = true）", w.includes("if (!shouldRouteAlt(cfg, routeName, sysHead)) { budgetTarget = overLineTarget; budgetFallback = true; }"));

@@ -23,6 +23,11 @@ export type DeepseekScope = {
    *   （中の呼び出し・Jev が同じ会話で DB を読み直さない）。screening-sensitive-server.screeningSensitiveForConversation が見る
    */
   screeningSensitive?: () => Promise<ScreeningSensitiveHit | null>;
+  /**
+   * 2026-12-31 作業員W2（台帳 #2097・竹内さんの答え 2415b490）: 返信の入口（generate-reply）が審査の事情だけを訳に blocked にした（申込以降ではない）。
+   *   箱に置くだけ＝本番では誰も読まない（出口 llm-alt-provider が、試験で回全体が OpenAI の時だけ読む・examScreenScopeTarget）
+   */
+  screeningOnlyBlocked?: boolean;
 };
 
 const KEY = "__sumoraDeepseekScope";

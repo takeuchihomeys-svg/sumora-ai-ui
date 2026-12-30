@@ -105,8 +105,10 @@ console.log("── ★ 申込以降は渡さない（竹内「申込までの�
   t("★ fetch の入口で申込以降なら Anthropic へ戻している",
     // 2026-10-01: Claude へ戻す所は toClaude（テストの間だけ止める・本番は original）を通す形にした
     // 2026-11-25 竹内さんの決め: 申込以降は Claude（線を超えて OpenAI に回る番だけ越える・DeepSeek には出さない）＝ postApplyHere && !piiPassToOpenAI(...) で toClaude
+    // 2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 試験で回全体が OpenAI の時だけ (箱) を通す1つ（&& !examScreenPass("…")）だけ許す
+    //   （本番は testMode が null＝通らない・形と変わらない事は llm-alt-provider-exam-screen*.test.ts が見る）
     (/isPostApplyCall\(headers\)\)\s*return (?:original|toClaude\()/.test(provider)
-      || (/const postApplyHere = isPostApplyCall\(headers\)/.test(provider) && /if \(postApplyHere && !piiPassToOpenAI\([^)]*\)\) return toClaude\(/.test(provider) && /budgetTarget\.provider !== "openai"\) return false/.test(provider)))
+      || (/const postApplyHere = isPostApplyCall\(headers\)/.test(provider) && /if \(postApplyHere && !piiPassToOpenAI\([^)]*\)(?: && !examScreenPass\("[^"]*"\))?\) return toClaude\(/.test(provider) && /budgetTarget\.provider !== "openai"\) return false/.test(provider)))
     && /const toClaude =[\s\S]{0,400}?return original\(input as RequestInfo, init\);/.test(provider),
     "この1行が消えると申込以降の会話が別クラウドに流れる");
   t("★ 申込以降には「開くスイッチ」を作っていない",

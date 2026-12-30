@@ -19,6 +19,12 @@
 //   網の数えは1つ: 場面の文・条件の欄は scripts/lib/exam-net-gate.materialNetHits（積む前の関所・係の関所と同じ数え）・台帳の行は同じ網の口で数える
 //   ledgerNetHits（materialNetHits には入れない＝関所の数えは変えない）。網の口は呼ぶ側が渡す（作る台本は screening-static-texts.screeningSignalOfMaterial）。
 //   前の回の止まり（exam-net-stops.json）は使わない＝問題の id は晩ごとに新しく、同じ晩の作り直しで別の番が同じ id になりうる
+//
+// 2026-12-31 作業員W2（台帳 #2097・竹内さんの答え 2415b490／KB 7149d0c6「回全体が OpenAI の試験では、審査の事情を含む材料も OpenAI に送ってよい」・
+//   統括役 12/30 23時台「#2097 は (1) で作ってください」）: (ii) が決まった。回全体が OpenAI の回（--provider=openai・env はブレインも書き手も OpenAI）の作る所は外さない
+//   （出口 app/lib/llm-alt-provider.ts の examScreen* が、網の4つの名札と返信の入口が審査の事情だけで付けた blocked の番を本番と同じ OpenAI のモデルへ回す）。
+//   DeepSeek の回は今まで通り作る所で外す。写す比べの回（--copy-from）は写す元によらず外す（同じ問題を2つの送り先で並べる＝DeepSeek が解けない問題は並べない・
+//   OpenAI の回から写す DeepSeek の比べの回も外れる）。申込以降は今まで通り作る所の門で送り先によらず外れる（統括役 12/30 01:07「申込以降は対象外」）
 import { ledgerNetHits, materialNetHits, type NetProblem } from "./exam-net-gate";
 import type { ScreeningSensitiveHit } from "../../app/lib/screening-sensitive";
 
@@ -52,9 +58,16 @@ export function solveScreenFilterOf<P extends SolveScreenIn, I extends { id: str
   return { problems: problems.filter((p) => !out.has(p.id)), items: items.filter((x) => !out.has(x.id)), skipped };
 }
 
-/** 外した数の1行（どこごと・区分ごと・0 の時も出す＝黙って外さない） */
-export function solveScreenLineOf(skipped: ReadonlyArray<string>): string {
+/**
+ * 外した数の1行（どこごと・区分ごと・0 の時も出す＝黙って外さない）。
+ * 2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 回全体が OpenAI の回（--provider=openai）は作る所では外さない＝その回の数は写す比べの回で外した分だけ。
+ *   DeepSeek の回は今まで通り作る所でも写す比べの回でも外す
+ */
+export function solveScreenLineOf(skipped: ReadonlyArray<string>, provider: "deepseek" | "openai" = "deepseek"): string {
   const mine = skipped.filter((s) => s.startsWith(`${SOLVE_SCREEN_REASON_HEAD}（`));
   const byWhere = (Object.keys(SOLVE_SCREEN_WHERE) as SolveScreenWhere[]).map((w) => [SOLVE_SCREEN_WHERE[w], mine.filter((s) => s.startsWith(`${SOLVE_SCREEN_REASON_HEAD}（${SOLVE_SCREEN_WHERE[w]}・`)).length] as const).filter(([, n]) => n > 0);
-  return `審査の事情で外した ${mine.length}${byWhere.length ? `（${byWhere.map(([w, n]) => `${w} ${n}`).join("・")}）` : ""}＝DeepSeek の回も OpenAI の回も同じ所で外す（台帳 #2097 の答えまで）・申込以降は作る所の門（申込の門・申込以降の番）で送り先によらず外れる`;
+  const how = provider === "openai"
+    ? "回全体が OpenAI の回は作る所では外さない（竹内さんの答え 2415b490・台帳 #2097・写す比べの回は写す元によらず外す）"
+    : "DeepSeek の回は作る所でも写す比べの回でも外す（回全体が OpenAI の回は作る所では外さない・台帳 #2097）";
+  return `審査の事情で外した ${mine.length}${byWhere.length ? `（${byWhere.map(([w, n]) => `${w} ${n}`).join("・")}）` : ""}＝${how}・申込以降は作る所の門（申込の門・申込以降の番）で送り先によらず外れる`;
 }

@@ -3653,6 +3653,7 @@ async function handleGenerateReply(req: NextRequest) {
     if (hit) {
       deepseekBlocked = true;
       deepseekCutActive = false;
+      if (!altPostApply) setDeepseekScope({ screeningOnlyBlocked: true }); // 2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 審査の事情だけで blocked にした印を箱に置くだけ（出口は試験で回全体が OpenAI の時だけ読む・本番では誰も読まない）
       console.log(JSON.stringify({ tag: "screening-sensitive:claude", conversationId, category: hit.category, in: windowHit ? "window" : "conversation" }));
     }
   }
