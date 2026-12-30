@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pickRagExamples, brainRagExamplesOn } from "../brain-rag-state-filter";
+import { pickRagExamples, brainRagExamplesOn, markRagExamplesInto } from "../brain-rag-state-filter";
 
 // 既定 off（段階で読む）
 assert.equal(brainRagExamplesOn({}), false);
@@ -32,5 +32,12 @@ const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
 assert.ok(bc.includes("if (!isFreshLayer && convStatus && brainRagExamplesOn()) {"));
 assert.ok(bc.includes(": [...stateMatched, ...stateOthers].slice(0, 3);"), "取れない番・off は今の並び");
 assert.ok(bc.includes('st === "__rag_example" ? "似た場面" : "申込到達"'), "off の時の見出しは今と同じ");
-assert.ok(bc.indexOf("const materialMarks: Record<string, number> = {};") < bc.indexOf("if (ragExamplesMark) materialMarks.rag_examples = ragExamplesMark;"), "印は materialMarks の後");
-console.log("brain-rag-examples ok 9");
+// 2026-12-30 統括役（#1770 (2)）: 印は契約の手本の塊が空でない番だけ（場面の材料が塊を落とした番は付けない）＝条件は brain-rag-state-filter の markRagExamplesInto（brain-core の大きな関数の分かれ道を増やさない）
+{ const at = bc.indexOf("markRagExamplesInto(materialMarks, ragExamplesMark, contractExamplesPhaseText);"); assert.ok(at > 0 && bc.indexOf("const materialMarks: Record<string, number> = {};") < at, "印は materialMarks の後・塊が空でない番だけ"); }
+{
+  const mk = (n: number, block: string) => { const m: Record<string, number> = {}; markRagExamplesInto(m, n, block); return m; };
+  assert.deepEqual(mk(2, "\n【成約した会話の実際の返信例】\n- x"), { rag_examples: 2 }, "塊が入った番は数を印に");
+  assert.deepEqual(mk(2, ""), {}, "場面の材料が塊を落とした番は付けない（鍵も作らない＝digest.mtk に出ない）");
+  assert.deepEqual(mk(0, "x"), {}, "差し替えなかった番は付けない");
+}
+console.log("brain-rag-examples ok 10");

@@ -46,3 +46,10 @@ export function pickRagExamples<T extends { id: string; sent_reply: string | nul
   const boost = (t: string | null) => { const w = writerFromText(t ?? "").writer; return w === "takeuchi" ? 0.12 : w === "employee" ? -0.12 : 0; };
   return kept.map((r, i) => ({ r, i, s: (r.similarity as number) + boost(r.sent_reply) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
 }
+
+/** 2026-12-30 統括役（台帳 #1770 (2)）: RAG のお手本の印（material_marks.rag_examples・差し替えたお手本の数）は、契約の手本の塊がブレインの材料に入った番だけ付ける。
+ *   場面の材料（brain-scene の BRAIN_SCENE_DROP・既定 on）は多くの場面で契約の手本の塊を空にする＝12/30 まではその番にも印が付き、届くが持つと同じに数えていた。
+ *   brain-core の大きな関数の分かれ道の上限（試験 brain-core-flow-budget）に掛からないよう、条件はここに置く（呼ぶ所は1行） */
+export function markRagExamplesInto(marks: Record<string, number>, n: number, contractBlockText: string): void {
+  if (n > 0 && contractBlockText) marks.rag_examples = n;
+}

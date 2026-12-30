@@ -153,7 +153,7 @@ t("(c) 決まり: 見出しが考えの文に出た＝使う・反映は番で�
 });
 t("仕組み・外へ渡す・型が決まらない部品: 型 null・理由が残る／持たない番は全部 null で理由なし", () => {
   const m = reachOf("fast_slow", { d: { mtk: "fast_slow" } });
-  assert.deepEqual([m.kind, m.used, m.reflected, m.delivered], [null, null, null, true]);
+  assert.deepEqual([m.kind, m.used, m.reflected, m.delivered], [null, null, null, null]); // 2026-12-30 統括役（#1770 (2)）: 仕組みの印は1行を渡さない＝届くも数えない（旧 true）
   assert.ok(m.why.some((w) => w.startsWith("型: 仕組みの印")));
   const v = reachOf("intake_estimate", { d: { mtk: "intake_estimate" } });
   assert.equal(v.delivered, null); assert.ok(v.why.includes("届く: 入口の統括へ渡す"));

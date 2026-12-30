@@ -6,6 +6,10 @@
 //   ① 持つ … その番の記録に部品の印があった（digest.mtk＝material_marks の鍵／判断書・近い番の意見は digest の欄・OwnRow.has）
 //   ② 届く … 判断するブレインの入力に入った。材料の印は1行をブレインの材料に足した時に付く＝持つと同じ。入口の統括・AIX の統括へ渡す部品と
 //            記録だけの判断書は「ブレインへの届きの印が無い」（null・数えない＝理由を why に残す）
+//            2026-12-30 統括役（#1770 (2)）: 印の後にブレインの入力から落ちる道を brain-core で全部読んだ（下の PART_DROP_BLOCK の注）。
+//            仕組みの印（mech・1行を渡さない）は届くを数えない（null・旧は true で届くの分母を膨らませていた）・ブレインを呼んだ後に付く印は
+//            via（exit＝出口で一手を決める／record）か mech を持つ（試験 part-reach-drop が brain-core の印の場所で止める）・
+//            速い道の易しい番で塊ごと渡さなかった部品は届く false（戻り道で全部を読み直した番は true）
 //   ③ 使う … (a) 一手を勧める＝最終の一手が勧めどおり（今の目印 USED_MARKERS・OwnRow.used があればそれ＝今の数と同じ・無ければ勧めの鍵と比べる）
 //            (b) 事実を渡す・(c) 決まりを渡す＝1行の目印（【】・「」・太字・数と単位・日付）がブレインの文（考え＋出した文）に出た
 //   ④ 反映 … (a) 勧めの一手が送られた（本番: 2時間の内の同じ会話の AIX・見張りの番は返信も）／(b) 事実の目印が出した文（本番は下書き）に出た／
@@ -17,13 +21,39 @@
 import { OWN_ROWS, BPN_AIX, decisionSuggestOf, todoAixCount, type OwnRow } from "./conductor-ownership";
 import { USED_MARKERS } from "./material-priority";
 import { nearOpinionMovesOfDigest } from "./conductor-near-opinion";
+import { FAST_DROP_MATERIALS } from "./brain-fast-slow";
 
 export type PartKind = "move" | "fact" | "rule";
 export const PART_KIND_JA: Readonly<Record<PartKind, string>> = { move: "(a) 一手を勧める", fact: "(b) 事実を渡す", rule: "(c) 決まりを渡す" };
 export type Stage = boolean | null;
 /** 2026-12-26 作業員W1（#1828）: writer＝書き手へ渡す（逆算の計画の meta.route_backplan・ブレインのプロンプトには入らない） */
-export type PartVia = "intake" | "desk" | "record" | "writer";
-export const PART_VIA_JA: Readonly<Record<PartVia, string>> = { intake: "入口の統括へ渡す", desk: "AIX の統括へ渡す", record: "記録だけ（ブレインへ渡さない）", writer: "書き手へ渡す（ブレインへは入らない）" };
+/** 2026-12-30 統括役（#1770 (2)）: exit＝出口で一手を決める（ブレインを呼んだ後に一手を書き換える・勧めの一手は数える・ブレインの入力には入らない） */
+export type PartVia = "intake" | "desk" | "record" | "writer" | "exit";
+export const PART_VIA_JA: Readonly<Record<PartVia, string>> = { intake: "入口の統括へ渡す", desk: "AIX の統括へ渡す", record: "記録だけ（ブレインへ渡さない）", writer: "書き手へ渡す（ブレインへは入らない）", exit: "出口で一手を決める（ブレインへは入らない）" };
+
+/**
+ * 2026-12-30 統括役（#1770 (2)）: 印の後にブレインの入力から落ちる塊に入る部品（部品の鍵 → 塊の名＝brain-core の buildCustomerSpecific の d("…") の名）。
+ *   brain-core で読んだ落ちる道（12/30 の本番 7日 206番で rag_examples・route_type_material の印は 0＝今は届く＝持つ・この表は道が動いた日に届くを false にする）:
+ *   ① 速い道の易しい番（BRAIN_FAST_SLOW=on かつ BRAIN_FAST_SLOW_FAST=on・本番 off）: brain-fast-slow の FAST_DROP_MATERIALS の塊を渡さない
+ *      → 記録は meta.fast_slow（lv・drop＝渡さなかった字数・up＝戻り道で全部を読み直した理由）。up があれば最後の判断は全部を読んでいる＝届く
+ *   ② 場面の材料（BRAIN_SCENE_MATERIALS 既定 on）: brain-scene の BRAIN_SCENE_DROP が場面で winning・contractExamples・ragKnowledge を渡さない。
+ *      ブレインの場面は判断の記録に残らない（brain:blocks のログだけ）＝数え側では読めない → 印の側で直した: rag_examples（RAG のお手本は
+ *      契約の手本の塊に入る）は塊が空でない番だけ付く（brain-core・12/30 まで場面で塊を落とした番にも付いていた）
+ *   ③ 今回の層（BRAIN_LAYER_MODE 既定 on・戦略がある番）: 契約の手本（contractExamples）と勝ちの型（winning）を渡さない・前回の判断は戦略の塊に替わる。
+ *      RAG のお手本は全体の層でだけ引く（brain-core の !isFreshLayer）＝今回の層では印が付かない・ほかの部品の印はこの2つの塊に無い
+ *      （顧客プロファイル・会話ストーリー・セーブデータは今回の層でも別の塊で渡る）
+ *   ④ D 案（BRAIN_D_PLAN=on・本番 off）: AIX の一覧（aixCatalog）だけを場面で縮める（ほかは NEVER_TRIM）＝aix_catalog_learned は場面の外の行が落ちうるが
+ *      判断の記録に縮めたかが残らない（brain:dplan のログだけ）＝数えられない。D 案を入れる時は digest に縮めた塊の名を残してからここに足す
+ *   材料の並べ替え（MATERIAL_PRIORITY）は前へ動かすだけ・名前の伏せは字を消さない・お客様の状態の塊（customerState）は両方の層に全部入る＝落ちない
+ */
+export const PART_DROP_BLOCK: Readonly<Record<string, string>> = { route_type_material: "routeType", rag_examples: "contractExamples" };
+/** この番に速い道で渡さなかった塊（digest.fs が速い道の記録の物の形・渡さなかった字数がある・戻り道なし）。流れの合図の文字列（同じ fs の欄・grasp-dictionary の clash）は数えない */
+export function fastDroppedBlocksOf(d: Record<string, unknown>): ReadonlySet<string> {
+  const fs = d.fs;
+  if (!fs || typeof fs !== "object" || Array.isArray(fs)) return new Set<string>();
+  const r = fs as { lv?: unknown; drop?: unknown; up?: unknown };
+  return r.lv === "easy" && typeof r.drop === "number" && r.drop > 0 && !r.up ? new Set<string>(FAST_DROP_MATERIALS) : new Set<string>();
+}
 
 /** 部品の型と勧め（表に書いた物が先・無い所は1行の目印から決める） */
 export type PartSpec = {
@@ -69,7 +99,8 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   mindset_station: { kind: "move", rec: (d) => { const m = s0(d.msm); return m ? (m.startsWith("a:") ? m.slice(2) || "aix:*" : "") : null; } },
   now_fulfillable: { kind: "move", rec: () => "aix:*" },
   deal_flow_pre_apply: { kind: "move", rec: () => "" },
-  conductor_todos: { kind: "move", rec: (d) => { const n = todoAixCount(d); return n == null ? null : n > 0 ? "aix:*" : ""; } },
+  // 2026-12-30 統括役（#1770 (2)）: やる事の一覧はブレインを呼んだ後に答えの asks から作る記録（conductor-todos「ブレインの入力には入らない」）＝record
+  conductor_todos: { kind: "move", rec: (d) => { const n = todoAixCount(d); return n == null ? null : n > 0 ? "aix:*" : ""; }, via: "record" },
   near_opinion: { kind: "move", rec: nearOpinionRecOf },
   decision_desk: { kind: "move", rec: cdvRec("d"), via: "record" },
   decision_map: { kind: "move", rec: cdvRec("m"), via: "record" },
@@ -77,8 +108,9 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   decision_pri: { kind: "move", rec: cdvRec("p"), via: "record" },
   // (a) 印が出た番は一手が決まっている（名前のとおり: 【物件ピックアップした】と読んだ・返信にした・聞き直しにした）
   ack_pickup_search_now: { kind: "move", rec: () => "property_send" },
-  first_contact_self_send: { kind: "move", rec: () => "" },
-  first_contact_area_ask: { kind: "move", rec: () => "" },
+  first_contact_self_send: { kind: "move", rec: () => "", via: "exit" }, // 2026-12-30 統括役（#1770 (2)）: ブレインを呼んだ後に初回の一手を返信にする出口＝届くは数えない・勧め（返信）は数える
+  first_contact_area_ask: { kind: "move", rec: () => "", via: "exit" }, // 2026-12-30 統括役（#1770 (2)）: ブレインを呼んだ後にピックアップの道を聞き直しに替える出口（first-contact-area-wire）
+  first_contact_area_ask_two_stage: { mech: MECH_EXIT }, // 2026-12-30 統括役（#1770 (2)）: ブレインを呼んだ後に2段（ピックアップの約束）を外す出口（first_contact_two_stage と同じ型）
   // (b) 事実を渡す（会社の事実の文は台本が company-facts から1行として渡す＝本番でも目印が作れる）
   brokerage_fee_sumora: { kind: "fact" }, brokerage_fee_ieyasu_giga: { kind: "fact" }, switch_from_other_agency: { kind: "fact" },
   company_fact_check_direct: { kind: "fact" }, where_agency: { kind: "fact" }, viewing_area: { kind: "fact" },
@@ -230,6 +262,7 @@ export function partReachOf(turn: ReachTurn, o: PartReachOpts = {}): PartReach[]
   const mtk = keysOf(d.mtk);
   const move = finalMoveOf(d);
   const brainText = turn.think == null && turn.out == null ? null : `${turn.think ?? ""}\n${turn.out ?? ""}`;
+  const dropped = fastDroppedBlocksOf(d);
   return rows.map((r): PartReach => {
     const sp = spec[r.key];
     const has = r.mark ? mtk.includes(r.mark) : r.has ? r.has(d) : false;
@@ -239,12 +272,16 @@ export function partReachOf(turn: ReachTurn, o: PartReachOpts = {}): PartReach[]
     const anchors: Anchor[] = [...anchorsOf(lineText, vocab), ...(sp?.fixed ?? []).map((s): Anchor => ({ t: "bold", s }))];
     const kind: PartKind | null = sp?.mech ? null : sp?.kind ?? kindOfAnchors(anchors);
     let delivered: Stage = null;
+    const dropBlock = PART_DROP_BLOCK[r.key];
     if (sp?.via) why.push(`届く: ${PART_VIA_JA[sp.via]}`);
+    // 落ちる塊に入る部品は、仕組みの印（RAG のお手本＝契約の手本の塊を差し替える）でも塊ごと渡さなかった番は届く false（lift の届かなかった側）
+    else if (r.mark && dropBlock && dropped.has(dropBlock)) { delivered = false; why.push(`届く: 速い道の易しい番で塊 ${dropBlock} を渡さなかった（戻り道なし）`); }
+    else if (sp?.mech) { /* 2026-12-30 統括役（#1770 (2)）: 仕組みの印は1行を渡さない＝届くは数えない（理由は下の「型: 仕組みの印」の1つ・届くの欠けにしない） */ }
     else if (r.mark) delivered = true;
     else why.push("届く: ブレインへの届きの印が無い");
     let used: Stage = null, reflected: Stage = null, rec: string | null = null;
     if (sp?.mech) {
-      why.push(`型: 仕組みの印（${sp.mech}）＝使うは数えない・反映は lift`);
+      why.push(`型: 仕組みの印（${sp.mech}）＝届く・使うは数えない・反映は lift`);
     } else if (kind === "move") {
       const recLine = anchors.filter((a) => a.t === "aix").map((a) => a.s).join("+");
       rec = sp?.rec ? sp.rec(d) : recLine || null;
