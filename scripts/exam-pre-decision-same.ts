@@ -4,9 +4,21 @@
 //   --save（--label が要る）: 数えを <試験の取り置きの根>/pre-decision-same/<名前>.json に残す＝毎朝の網の道の1行の隣が読む（probe の組かは行の録り方で決める）
 //   読むのは行の id・rep・error・llmCalls（pk・key・sha・action・src）だけ。会話・答案の文は読まない・出さない。
 //   --cassette-dir があれば、鍵の違う呼び出しの録音の本文（normBody）を読み、相対の時刻の数（N分・N時間・N日＋前/経過/後）だけの違いかを見る（本文は出さない）
+//   流した版（#2114・12/30 午後）: jsonl の隣の <label>.meta.json の head を off と on で読み、版が違う組は数えない（比べられない）・読めない組は言い切らない。
+//     終わりの値 0 は「版が同じ」かつ「凍結の外」の時だけ。--save と --json にも版を残す
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { comparePreDecision, preDecisionLine, preDecisionSaveDir, preDecisionSavedOf, type PreCall, type PreRow, type RelTimeOnly } from "./lib/exam-pre-decision-same";
+import { comparePreDecision, headsVerdictOf, preDecisionHeadsLine, preDecisionLine, preDecisionSaveDir, preDecisionSavedOf, type PreCall, type PreHeads, type PreRow, type RelTimeOnly } from "./lib/exam-pre-decision-same";
 import { join } from "node:path";
+
+/** 答えの jsonl の隣の meta（brain-exam は <label>.jsonl と <label>.meta.json を同じ置き場に書く）（純関数） */
+export function metaFileOf(jsonlPath: string): string {
+  return /\.jsonl$/i.test(jsonlPath) ? jsonlPath.replace(/\.jsonl$/i, ".meta.json") : `${jsonlPath}.meta.json`;
+}
+/** meta の本文から流した版（head）を読む（読めない・字でない・空は null）（純関数） */
+export function headOfMetaText(text: string | null | undefined): string | null {
+  if (typeof text !== "string") return null;
+  try { const j = JSON.parse(text) as { head?: unknown }; return typeof j?.head === "string" && j.head.trim() ? j.head.trim() : null; } catch { return null; }
+}
 
 /** jsonl の1行から比べに要る欄だけ（読めない行は数に出す） */
 export function preRowsOf(text: string): { rows: PreRow[]; bad: number } {
@@ -59,17 +71,20 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-pre-decision-sam
     const dir = opt("cassette-dir");
     const rel = dir ? relTimeOnlyFromCassette(dir, (await import("./lib/llm-cassette")).readEntry) : undefined;
     const r = comparePreDecision(off.rows, on.rows, rel);
-    console.log(preDecisionLine(r, opt("label")) + (dir ? "" : "（録音の本文を見ていない＝時刻のずれも 違う に数える・--cassette-dir で分ける）"));
+    const readHead = (f: string): string | null => { try { return headOfMetaText(readFileSync(metaFileOf(f), "utf8")); } catch { return null; } };
+    const heads: PreHeads = { off: readHead(files[0]), on: readHead(files[1]) };
+    console.log(preDecisionLine(r, opt("label"), heads) + (dir ? "" : "（録音の本文を見ていない＝時刻のずれも 違う に数える・--cassette-dir で分ける）"));
+    console.log(preDecisionHeadsLine(heads));
     if (off.bad || on.bad) console.log(`  読めない行: off ${off.bad}・on ${on.bad}`);
     const out = opt("json");
-    if (out) writeFileSync(out, JSON.stringify({ ...r, bad: { off: off.bad, on: on.bad } }, null, 1));
+    if (out) writeFileSync(out, JSON.stringify({ ...r, bad: { off: off.bad, on: on.bad }, heads, headsVerdict: headsVerdictOf(heads) }, null, 1));
     if (args.includes("--save")) {
       const saveDir = preDecisionSaveDir((await import("./lib/llm-cassette")).examCacheRoot());
       mkdirSync(saveDir, { recursive: true });
-      const saved = preDecisionSavedOf({ label: opt("label"), atIso: new Date().toISOString(), offFile: files[0], onFile: files[1], offRows: off.rows, onRows: on.rows, result: r });
+      const saved = preDecisionSavedOf({ label: opt("label"), atIso: new Date().toISOString(), offFile: files[0], onFile: files[1], offRows: off.rows, onRows: on.rows, result: r, heads });
       writeFileSync(join(saveDir, `${saved.label}.json`), JSON.stringify(saved, null, 1));
-      console.log(`  残した: pre-decision-same/${saved.label}.json（probe の組 ${saved.probe ? "はい" : "いいえ＝毎朝の1行には出さない"}）`);
+      console.log(`  残した: pre-decision-same/${saved.label}.json（probe の組 ${saved.probe ? "はい" : "いいえ＝毎朝の1行には出さない"}・版 ${headsVerdictOf(heads) === "same" ? "同じ" : headsVerdictOf(heads) === "differ" ? "違う＝朝の1行は比べられない" : "読めない＝朝の1行は言い切らない"}）`);
     }
-    process.exit(r.ok ? 0 : 1);
+    process.exit(r.ok && headsVerdictOf(heads) === "same" ? 0 : 1);
   })();
 }

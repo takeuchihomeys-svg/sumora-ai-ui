@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DECISION_ACTIONS, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, loadPreDecisionSaved, preDecisionCalls, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, probeLikeOf, type PreCall, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
-import { preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette } from "../../exam-pre-decision-same";
+import { DECISION_ACTIONS, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, headsVerdictOf, loadPreDecisionSaved, preDecisionCalls, preDecisionHeadsLine, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, probeLikeOf, type PreCall, type PreHeads, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
+import { headOfMetaText, metaFileOf, preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette } from "../../exam-pre-decision-same";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -186,7 +186,9 @@ t("CLI の読み: 比べに要る欄だけを持つ（文の欄は持たない�
 const HEAD = "段を上げる前の off/on（probe の組）の判断の前の材料";
 const NOW = Date.parse("2026-12-30T21:00:00.000Z"); // JST 12/31 06:00（朝の回）
 const res = (o: Partial<PreResult> = {}): PreResult => ({ n: 0, same: [], time: [], differ: [], unusable: [], ok: false, ...o });
-const saved = (label: string, at: string, probe: boolean, r: PreResult): PreSaved => ({ label, at, off: "off.jsonl", on: "on.jsonl", probe, result: r });
+/** 版は既定で同じ（#2114 の前の試験の形はそのまま・版の分かれ道は下の試験で見る）。heads=null で前の形（heads の欄なし） */
+const SAME_HEADS: PreHeads = { off: "abc1234de", on: "abc1234de" };
+const saved = (label: string, at: string, probe: boolean, r: PreResult, heads: PreHeads | null = SAME_HEADS): PreSaved => ({ label, at, off: "off.jsonl", on: "on.jsonl", probe, result: r, ...(heads ? { heads } : {}) });
 const okRes = res({ n: 3, same: ["q1#1", "q2#1", "q3#1"], ok: true });
 
 t("毎朝の1行の隣: 置き場を読めない（null）は 未（置き場を読めない）・組が無い日（空・probe でない物だけ・24時間より前だけ・先の時刻）は 未（組なし）＝0 と書かない", () => {
@@ -204,13 +206,13 @@ t("毎朝の1行の隣: 置き場を読めない（null）は 未（置き場を
 t("毎朝の1行の隣の数: 一番新しい probe の組・同じ と 時刻の数だけ違う は足さずに別々・先を見ていない数・違うは問題×回と名札・言い切り方は3つ", () => {
   const mixed = res({ n: 5, same: ["q1#1", "q2#1"], time: [{ key: "q3#1", at: "brain_full", full: true }, { key: "q4#1", at: "brain_full", full: false }], unusable: [{ key: "q5#1", why: "失敗" }] });
   const s1 = preDecisionMorningPart([saved("older", "2026-12-30T13:00:00.000Z", true, okRes), saved("rsn2-1230", "2026-12-30T14:10:00.000Z", true, mixed)], NOW);
-  assert.equal(s1, `${HEAD}: 同じ 2・時刻の数だけ違う 2（先を見ていない 1）・違う 0・比べられない 1／5（rsn2-1230・12/30 23:10）＝言い切れない`);
+  assert.equal(s1, `${HEAD}: 同じ 2・時刻の数だけ違う 2（先を見ていない 1）・違う 0・比べられない 1／5（rsn2-1230・12/30 23:10・版 abc1234de）＝言い切れない`);
   assert.doesNotMatch(s1, /同じ 4/, "同じ と 時刻の数だけ違う を足さない");
   const s2 = preDecisionMorningPart([saved("newest", "2026-12-30T15:00:00.000Z", true, okRes), saved("mid", "2026-12-30T14:00:00.000Z", true, mixed)], NOW);
-  assert.equal(s2, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（newest・12/31 00:00）＝同じ（凍結の外）`, "一番新しい組（並べの向き）・時刻が全部見えていれば（先を見ていない 0）括弧を出さない");
+  assert.equal(s2, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（newest・12/31 00:00・版 abc1234de）＝同じ（凍結の外）`, "一番新しい組（並べの向き）・時刻が全部見えていれば（先を見ていない 0）括弧を出さない");
   const differ = res({ n: 6, same: ["q1#1"], differ: [1, 2, 3, 4, 5].map((i) => ({ key: `q${i}#2`, at: i === 1 ? "brain_full" : "brain_fresh" })) });
   const s3 = preDecisionMorningPart([saved("d", "2026-12-30T14:00:00.000Z", true, differ)], NOW);
-  assert.equal(s3, `${HEAD}: 同じ 1・時刻の数だけ違う 0・違う 5（q1#2: brain_full・q2#2: brain_fresh・q3#2: brain_fresh・q4#2: brain_fresh …）・比べられない 0／6（d・12/30 23:00）＝変わった（凍結に触れる）`);
+  assert.equal(s3, `${HEAD}: 同じ 1・時刻の数だけ違う 0・違う 5（q1#2: brain_full・q2#2: brain_fresh・q3#2: brain_fresh・q4#2: brain_fresh …）・比べられない 0／6（d・12/30 23:00・版 abc1234de）＝変わった（凍結に触れる）`);
   assert.equal(preDecisionMorningPart([saved("p", "2026-12-30T14:00:00.000Z", true, mixed), saved("np", "2026-12-30T20:00:00.000Z", false, okRes)], NOW).includes("（p・"), true, "新しくても probe でない組は飛ばす");
 });
 
@@ -259,6 +261,96 @@ t("毎朝の回と CLI のつなぎ: check-linkage は置き場を取り置き�
   const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
   assert.match(cli, /args\.includes\("--save"\) && !\/\^\[A-Za-z0-9\._-\]\+\$\/\.test\(opt\("label"\)\)/);
   assert.match(cli, /preDecisionSaveDir\(\(await import\("\.\/lib\/llm-cassette"\)\)\.examCacheRoot\(\)\)/);
+});
+
+// ── 組を流した版（#2114・統括役 12/30 12時台「良い案です」: 版が違う組は「比べられない」として数えから外す）
+t("版の見比べ: 両方読めて同じ＝same（短い sha と長い sha は頭7字以上で合えば同じ）・違う＝differ・どちらか読めない＝unknown", () => {
+  assert.equal(headsVerdictOf({ off: "abc1234de", on: "abc1234de" }), "same");
+  assert.equal(headsVerdictOf({ off: " abc1234de ", on: "abc1234de" }), "same", "前後の空白は見ない");
+  assert.equal(headsVerdictOf({ off: "abc1234de", on: "abc1234de0123456789abcdef0123456789abcd" }), "same", "短い sha と長い sha");
+  assert.equal(headsVerdictOf({ off: "abc1234de", on: "def5678ab" }), "differ");
+  assert.equal(headsVerdictOf({ off: "abc1234de", on: "abc1234df" }), "differ", "最後の1字だけ違う");
+  assert.equal(headsVerdictOf({ off: "abc12", on: "abc1234de" }), "differ", "頭が7字より短い物は同じと言わない（数えない側に倒す）");
+  for (const h of [undefined, null, { off: null, on: "abc1234de" }, { off: "abc1234de", on: null }, { off: "", on: "abc1234de" }, { off: "  ", on: "  " }, { off: null, on: null }] as Array<PreHeads | null | undefined>) assert.equal(headsVerdictOf(h), "unknown", JSON.stringify(h));
+  assert.equal(headsVerdictOf({ off: 1, on: "abc1234de" } as unknown as PreHeads), "unknown", "字でない欄は読めない");
+});
+
+t("CLI の版の1行と判断の前の1行: 版が違う＝数を出さず比べられない（凍結の外と言わない）・読めない＝数は出すが言い切らない・同じ＝今までの1行のまま・渡さない＝今までの形", () => {
+  const r = res({ n: 3, same: ["q1#1", "q2#1", "q3#1"], ok: true });
+  const dif: PreHeads = { off: "abc1234de", on: "def5678ab" };
+  const lineDiff = preDecisionLine(r, "rsn2-1230", dif);
+  assert.equal(lineDiff, "- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか（rsn2-1230）: 比べられない（版が違う off abc1234de・on def5678ab＝同じ・違うに数えない・3 組）");
+  assert.doesNotMatch(lineDiff, /同じ \d|違う \d|凍結の外/);
+  const lineUnk = preDecisionLine(r, "x", { off: null, on: "abc1234de" });
+  assert.match(lineUnk, /同じ 3\/3/);
+  assert.match(lineUnk, /＝言い切れない（流した版が読めない）$/);
+  assert.doesNotMatch(lineUnk, /凍結の外/);
+  assert.equal(preDecisionLine(r, "x", null).endsWith("＝言い切れない（流した版が読めない）"), true, "null も読めない");
+  assert.equal(preDecisionLine(r, "x", SAME_HEADS), preDecisionLine(r, "x"), "版が同じ＝今までの1行と1字も同じ");
+  assert.match(preDecisionLine(r, "x"), /＝判断の前の材料は off と on で同じ（凍結の外）$/);
+  const dr = res({ n: 2, same: ["q1#1"], differ: [{ key: "q2#1", at: "brain_full" }] });
+  assert.match(preDecisionLine(dr, "x", { off: "abc1234de", on: null }), /違う 1（q2#1: brain_full から）.*＝言い切れない（流した版が読めない）$/, "読めない組は違うも言い切らない（数は出す）");
+  assert.equal(preDecisionHeadsLine(SAME_HEADS), "  流した版: off abc1234de・on abc1234de（同じ）");
+  assert.equal(preDecisionHeadsLine(dif), "  流した版: off abc1234de・on def5678ab（違う＝比べられない・同じ・違うに数えない）");
+  assert.equal(preDecisionHeadsLine({ off: null, on: "abc1234de0123" }), "  流した版: off ?・on abc1234de（読めない＝数は出すが言い切らない）", "長い sha は頭9字");
+});
+
+t("毎朝の1行の隣と版: 版が違う組は数を出さない（同じ・違うに数えない）・版の無い組（前の形）と読めない組は版 読めない＋言い切らない・版が同じは版を並べる", () => {
+  const differ = res({ n: 2, same: ["q1#1"], differ: [{ key: "q2#1", at: "brain_full" }] });
+  const sd = preDecisionMorningPart([saved("d2", "2026-12-30T14:00:00.000Z", true, okRes, { off: "abc1234de", on: "def5678ab" })], NOW);
+  assert.equal(sd, `${HEAD}: 比べられない（版が違う off abc1234de・on def5678ab＝同じ・違うに数えない・d2・12/30 23:00）`);
+  assert.doesNotMatch(sd, /同じ \d|違う \d|凍結/, "版が違う組の数（同じ 3）を出さない");
+  assert.equal(preDecisionMorningPart([saved("d3", "2026-12-30T14:00:00.000Z", true, differ, { off: "abc1234de", on: "def5678ab" })], NOW).includes("変わった"), false, "版が違う組の違うも 変わった と言わない");
+  const sOld = preDecisionMorningPart([saved("old-shape", "2026-12-30T14:00:00.000Z", true, okRes, null)], NOW);
+  assert.equal(sOld, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（old-shape・12/30 23:00・版 読めない）＝言い切れない（版が読めない）`, "前の形（heads の欄なし）は 凍結の外 と言わない");
+  const sNull = preDecisionMorningPart([saved("half", "2026-12-30T14:00:00.000Z", true, differ, { off: "abc1234de", on: null })], NOW);
+  assert.equal(sNull.endsWith("＝言い切れない（版が読めない）"), true, "片方読めない組の違うも言い切らない");
+  assert.match(sNull, /違う 1（q2#1: brain_full）/, "数は出す");
+  assert.equal(preDecisionMorningPart([saved("newer-diff", "2026-12-30T15:00:00.000Z", true, okRes, { off: "abc1234de", on: "def5678ab" }), saved("older-same", "2026-12-30T14:00:00.000Z", true, okRes)], NOW).includes("比べられない（版が違う"), true, "一番新しい組の版が違えばそれを出す（古い同じ版の組に逃げない）");
+});
+
+t("残す形と置き場の読みの版: 渡した版は heads に残る（読めない側は null）・置き場の heads の壊れた形は読めない扱い（欄の字だけ残す）・heads の無い物は前の形のまま", () => {
+  const r = res({ n: 1, same: ["q1#1"], ok: true });
+  const rows = [row("q1", [c("brain_full", "b", "sb", "stub")])];
+  assert.deepEqual(preDecisionSavedOf({ label: "h", atIso: "2026-12-30T14:10:00.000Z", offFile: "a.jsonl", onFile: "b.jsonl", offRows: rows, onRows: rows, result: r, heads: { off: "abc1234de", on: null } }).heads, { off: "abc1234de", on: null });
+  assert.equal("heads" in preDecisionSavedOf({ label: "h", atIso: "2026-12-30T14:10:00.000Z", offFile: "a.jsonl", onFile: "b.jsonl", offRows: rows, onRows: rows, result: r }), false, "渡さない時は欄を作らない");
+  const base = mkdtempSync(join(tmpdir(), "w2-pre-decision-h-"));
+  try {
+    const dir = preDecisionSaveDir(base);
+    mkdirSync(dir, { recursive: true });
+    const withH = saved("with-h", "2026-12-30T14:10:00.000Z", true, okRes);
+    const noH = saved("no-h", "2026-12-30T14:10:00.000Z", true, okRes, null);
+    writeFileSync(join(dir, "a-with-h.json"), JSON.stringify(withH));
+    writeFileSync(join(dir, "b-no-h.json"), JSON.stringify(noH));
+    writeFileSync(join(dir, "c-bad-h.json"), JSON.stringify({ ...noH, label: "bad-h", heads: "abc1234de" }));
+    writeFileSync(join(dir, "d-mixed-h.json"), JSON.stringify({ ...noH, label: "mixed-h", heads: { off: 1, on: "abc1234de", extra: "x" } }));
+    writeFileSync(join(dir, "e-null-h.json"), JSON.stringify({ ...noH, label: "null-h", heads: null }));
+    const got = new Map(loadPreDecisionSaved(dir).map((s) => [s.label, s] as const));
+    assert.deepEqual(got.get("with-h"), withH);
+    assert.deepEqual(got.get("no-h"), noH);
+    assert.equal("heads" in (got.get("no-h") ?? {}), false);
+    assert.deepEqual(got.get("bad-h")?.heads, { off: null, on: null }, "字の heads は読めない");
+    assert.deepEqual(got.get("mixed-h")?.heads, { off: null, on: "abc1234de" }, "字でない側は null・知らない欄は持たない");
+    assert.deepEqual(got.get("null-h")?.heads, { off: null, on: null });
+    for (const l of ["bad-h", "mixed-h", "null-h"]) assert.equal(headsVerdictOf(got.get(l)?.heads), "unknown", l);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+t("CLI の版の読み: 答えの jsonl の隣の <label>.meta.json の head（字で空でない物だけ）・CLI は版を1行・判断の前の1行・--json・--save に渡し、終わりの値 0 は版が同じ時だけ", () => {
+  assert.equal(metaFileOf("C:/x/results/rsn2-probe-off-1230.jsonl"), "C:/x/results/rsn2-probe-off-1230.meta.json");
+  assert.equal(metaFileOf("C:\\x\\results\\a.JSONL"), "C:\\x\\results\\a.meta.json");
+  assert.equal(metaFileOf("a.jsonl.bak"), "a.jsonl.bak.meta.json", "末尾が .jsonl でない物は名前の後ろに足す");
+  assert.equal(headOfMetaText(JSON.stringify({ head: "abc1234de", startedAt: "x" })), "abc1234de");
+  assert.equal(headOfMetaText(JSON.stringify({ head: " abc1234de " })), "abc1234de");
+  for (const bad of [JSON.stringify({ head: "" }), JSON.stringify({ head: "  " }), JSON.stringify({ head: 1 }), JSON.stringify({}), "null", "{壊れ", "", null, undefined]) assert.equal(headOfMetaText(bad), null, String(bad));
+  const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
+  assert.match(cli, /const heads: PreHeads = \{ off: readHead\(files\[0\]\), on: readHead\(files\[1\]\) \};/);
+  assert.match(cli, /headOfMetaText\(readFileSync\(metaFileOf\(f\), "utf8"\)\)/);
+  assert.match(cli, /preDecisionLine\(r, opt\("label"\), heads\)/);
+  assert.match(cli, /console\.log\(preDecisionHeadsLine\(heads\)\)/);
+  assert.match(cli, /result: r, heads \}\)/, "--save に版を渡す");
+  assert.match(cli, /heads, headsVerdict: headsVerdictOf\(heads\)/, "--json に版");
+  assert.match(cli, /process\.exit\(r\.ok && headsVerdictOf\(heads\) === "same" \? 0 : 1\)/);
 });
 
 console.log(`${n} tests ok`);

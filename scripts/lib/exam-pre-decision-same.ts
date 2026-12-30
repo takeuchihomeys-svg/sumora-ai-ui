@@ -115,24 +115,48 @@ export function comparePreDecision(offRows: ReadonlyArray<PreRow>, onRows: Reado
   return out;
 }
 
-/** 1行（問題×回と名札と数だけ・文は出さない） */
-export function preDecisionLine(r: PreResult, label = ""): string {
+// ── 組を流した版（2026-12-30 作業員W2・台帳 #2114・統括役 12/30 12時台「良い案です。#2108 の子の案として」）:
+//    別の版（コミット）で流した off と on は、ブレインへの要求の文が版のせいで変わる＝スイッチのせいか分からない。
+//    版が違う組は「同じ」「違う」のどちらにも数えない（比べられない・版が違う）。版が読めない組は数は出すが言い切らない（言い切れない・版が読めない）
+/** 組を流した版（brain-exam の <label>.meta.json の head・読めない側は null） */
+export type PreHeads = { off: string | null; on: string | null };
+/** 版の見比べ（純関数）: 両方読めて同じ（短い sha と長い sha は頭7字以上で頭が合えば同じ）＝same・両方読めて違う＝differ・どちらか読めない＝unknown */
+export function headsVerdictOf(h: PreHeads | null | undefined): "same" | "differ" | "unknown" {
+  const a = typeof h?.off === "string" ? h.off.trim() : "", b = typeof h?.on === "string" ? h.on.trim() : "";
+  if (!a || !b) return "unknown";
+  if (a === b) return "same";
+  return Math.min(a.length, b.length) >= 7 && (a.startsWith(b) || b.startsWith(a)) ? "same" : "differ";
+}
+const shortHead = (s: string | null | undefined): string => (typeof s === "string" && s.trim() ? s.trim().slice(0, 9) : "?");
+/** 版の1行（CLI が数えの前に出す・純関数） */
+export function preDecisionHeadsLine(h: PreHeads): string {
+  const v = headsVerdictOf(h);
+  return `  流した版: off ${shortHead(h.off)}・on ${shortHead(h.on)}${v === "same" ? "（同じ）" : v === "differ" ? "（違う＝比べられない・同じ・違うに数えない）" : "（読めない＝数は出すが言い切らない）"}`;
+}
+
+/** 1行（問題×回と名札と数だけ・文は出さない）。heads を渡すと版の分かれ道を通す（版が違う＝数を出さず比べられない・読めない＝言い切らない・渡さない＝今までの形） */
+export function preDecisionLine(r: PreResult, label = "", heads?: PreHeads | null): string {
+  const title = `- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか${label ? `（${label}）` : ""}`;
+  const hv = heads === undefined ? null : headsVerdictOf(heads);
+  if (hv === "differ") return `${title}: 比べられない（版が違う off ${shortHead(heads?.off)}・on ${shortHead(heads?.on)}＝同じ・違うに数えない・${r.n} 組）`;
   const why = PRE_UNUSABLE_WHYS.map((w) => `${w} ${r.unusable.filter((u) => u.why === w).length}`).join("・");
   const diff = r.differ.length ? `（${r.differ.slice(0, 8).map((d) => `${d.key}: ${d.at} から`).join("・")}${r.differ.length > 8 ? " …" : ""}）` : "";
   const notFull = r.time.filter((x) => !x.full).length;
   const time = `・時刻の数だけ違う ${r.time.length}${r.time.length ? `（全部見た ${r.time.length - notFull}・その先は答えが別々で見ていない ${notFull}）` : ""}`;
-  const verdict = r.ok ? "＝判断の前の材料は off と on で同じ（凍結の外）"
+  const verdict = hv === "unknown" ? "＝言い切れない（流した版が読めない）"
+    : r.ok ? "＝判断の前の材料は off と on で同じ（凍結の外）"
     : r.differ.length ? "＝判断の前の材料が変わった（凍結に触れる・統括役の確かめが要る）"
     : notFull ? "＝時刻のずれの先を見ていない番がある（答えを分け合う組＝probe の off/on で確かめ直す）"
     : "＝比べられた番が無い（数が出ていない）";
-  return `- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか${label ? `（${label}）` : ""}: 同じ ${r.same.length}/${r.n}${time}・違う ${r.differ.length}${diff}・比べられない ${r.unusable.length}（${why}）${verdict}`;
+  return `${title}: 同じ ${r.same.length}/${r.n}${time}・違う ${r.differ.length}${diff}・比べられない ${r.unusable.length}（${why}）${verdict}`;
 }
 
 // ── 毎朝の1行の隣（2026-12-30 作業員W2・統括役の決め 12/30 10時台「地図の案（毎朝の「判断の前に網を読む道」の1行の隣に数を出す）も OK です。
 //    ただし probe の組が無い日は 0 と書かず「未（組なし）」と出してください」「報告では「同じ」と「時刻の数だけ違う」を足さずに、分けて書いてください」）
 /** 段を上げる前の off/on の数えを残す置き場（試験の取り置きの根の下・倉庫に上げない）。根は呼ぶ側が渡す（llm-cassette.examCacheRoot） */
 export const preDecisionSaveDir = (examCacheRootDir: string): string => join(examCacheRootDir, "pre-decision-same");
-export type PreSaved = { label: string; at: string; off: string; on: string; probe: boolean; result: PreResult };
+/** heads は 12/30 午後から（#2114）。無い物（前の形）は版が読めない扱い＝言い切らない */
+export type PreSaved = { label: string; at: string; off: string; on: string; probe: boolean; result: PreResult; heads?: PreHeads };
 /** 答えを分け合う組（probe）か: 両方の窓の名札のある呼び出しに、本当に呼んで録った物（record）が1つも無い（純関数） */
 export function probeLikeOf(offRows: ReadonlyArray<PreRow>, onRows: ReadonlyArray<PreRow>): boolean {
   let calls = 0;
@@ -140,10 +164,16 @@ export function probeLikeOf(offRows: ReadonlyArray<PreRow>, onRows: ReadonlyArra
   return calls > 0;
 }
 /** 残す形（純関数・ファイルの名前は置き場の外の道を持たない＝名前だけ） */
-export function preDecisionSavedOf(o: { label: string; atIso: string; offFile: string; onFile: string; offRows: ReadonlyArray<PreRow>; onRows: ReadonlyArray<PreRow>; result: PreResult }): PreSaved {
+export function preDecisionSavedOf(o: { label: string; atIso: string; offFile: string; onFile: string; offRows: ReadonlyArray<PreRow>; onRows: ReadonlyArray<PreRow>; result: PreResult; heads?: PreHeads }): PreSaved {
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
-  return { label: o.label, at: o.atIso, off: base(o.offFile), on: base(o.onFile), probe: probeLikeOf(o.offRows, o.onRows), result: o.result };
+  return { label: o.label, at: o.atIso, off: base(o.offFile), on: base(o.onFile), probe: probeLikeOf(o.offRows, o.onRows), result: o.result, ...(o.heads ? { heads: { off: o.heads.off ?? null, on: o.heads.on ?? null } } : {}) };
 }
+/** 置き場の heads の読み（純関数）: 無い＝undefined（前の形）・欄が字でない側は null（読めない） */
+const headsOfSaved = (v: unknown): PreHeads | undefined => {
+  if (v === undefined) return undefined;
+  const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return { off: typeof o.off === "string" ? o.off : null, on: typeof o.on === "string" ? o.on : null };
+};
 /** 置き場の *.json を読む（読めない物は飛ばす・形の合う物だけ） */
 export function loadPreDecisionSaved(dir: string): PreSaved[] {
   if (!existsSync(dir)) return [];
@@ -152,7 +182,12 @@ export function loadPreDecisionSaved(dir: string): PreSaved[] {
     if (!f.endsWith(".json")) continue;
     try {
       const j = JSON.parse(readFileSync(join(dir, f), "utf8")) as PreSaved;
-      if (typeof j?.label === "string" && typeof j.at === "string" && j.result && typeof j.result.n === "number" && Array.isArray(j.result.same) && Array.isArray(j.result.time) && Array.isArray(j.result.differ) && Array.isArray(j.result.unusable)) out.push(j);
+      if (typeof j?.label === "string" && typeof j.at === "string" && j.result && typeof j.result.n === "number" && Array.isArray(j.result.same) && Array.isArray(j.result.time) && Array.isArray(j.result.differ) && Array.isArray(j.result.unusable)) {
+        const heads = headsOfSaved((j as { heads?: unknown }).heads);
+        const { heads: _drop, ...rest } = j as PreSaved;
+        void _drop;
+        out.push(heads === undefined ? rest : { ...rest, heads });
+      }
     } catch { /* 飛ばす */ }
   }
   return out;
@@ -165,7 +200,13 @@ export function preDecisionMorningPart(saved: ReadonlyArray<PreSaved> | null, no
   const probe = saved.filter((s) => s.probe && Number.isFinite(Date.parse(s.at))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const hit = probe.find((s) => nowMs - Date.parse(s.at) <= windowH * 3_600_000 && Date.parse(s.at) <= nowMs);
   if (!hit) return `${head}: 未（組なし${probe[0] ? `・最後の組 ${probe[0].label} ${jstShort(probe[0].at)}` : ""}）`;
+  // 版の分かれ道（#2114）: 版が違う組は数を出さない（同じ・違うに数えない）・版が読めない組（前の形を含む）は数を出すが言い切らない
+  const hv = headsVerdictOf(hit.heads);
+  const where = `${hit.label}・${jstShort(hit.at)}`;
+  if (hv === "differ") return `${head}: 比べられない（版が違う off ${shortHead(hit.heads?.off)}・on ${shortHead(hit.heads?.on)}＝同じ・違うに数えない・${where}）`;
   const r = hit.result;
   const notFull = r.time.filter((x) => !x.full).length;
-  return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${hit.label}・${jstShort(hit.at)}）${r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない"}`;
+  const ver = hv === "same" ? `・版 ${shortHead(hit.heads?.off)}` : "・版 読めない";
+  const verdict = hv === "unknown" ? "＝言い切れない（版が読めない）" : r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない";
+  return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${where}${ver}）${verdict}`;
 }
