@@ -82,18 +82,34 @@ export function precogUnitsOf(pointers: ReadonlyArray<PrecogPointer>): PrecogUni
 
 /** 選択肢への答え・案の了承（12/30 v1.1）: 「長さで分ける（おすすめ）」「この通り」は決めで、弱い所の指摘ではない＝分母に入れない */
 export const PRECOG_ANSWER_RE = /[（(](?:おすすめ|オススメ|推し|推奨)[）)]|この通り|案の通り/;
-/** 分母に入るか: 弱い型の種類が1つ以上・言葉が短すぎない・選択肢への答えでない */
-export function precogCounted(u: PrecogUnit): boolean {
-  return u.quote.length >= PRECOG_MIN_QUOTE && !PRECOG_ANSWER_RE.test(u.quote) && u.kinds.some((k) => PRECOG_WEAK_KINDS.has(k));
+/** 指摘の言葉（12/30 v1.2・#2094 の手①「分母を指摘に絞る」）: 弱い所・できていない所を指す言い方の物だけを分母にする。
+ *  v1.1 の当たりの多くが「ちゃんと…ようにして」だけの頼み（弱い所を名指ししていない）で、先に見つけていたかを問えなかった＝分母から外す。
+ *  頼みの言葉でも、なぜ・放置・できていない・弱い・抜け・足りない・忘れ・ボトルネック等の指す言葉があれば入れる。
+ *  「〜ていない／〜てない／〜てへん／〜ておらず」（出ていない・渡せていない・なっていない・足りておらず）は、まだ出来ていない所を指す形＝指摘に数える */
+export const PRECOG_POINTER_RE = /なぜ|なんで|何で|どうして|放置|弱い|弱かっ|抜け|漏れ|足り(?:ない|へん)|忘れ|ボトルネック|おかしい|おかしな|間違|ずれて|でき(?:ない|へん|ません)|て(?:い)?(?:ない|へん|なかった)|ておらず|気づ(?:か|け)(?:ない|へん)|言われ(?:ずに|る前に)/;
+export const precogIsPointer = (u: Pick<PrecogUnit, "quote">): boolean => PRECOG_POINTER_RE.test(u.quote);
+/** 分母に入るか: 弱い型の種類が1つ以上・言葉が短すぎない・選択肢への答えでない（v1.2 の pointerOnly で指摘の言葉の物だけ） */
+export function precogCounted(u: PrecogUnit, o: { pointerOnly?: boolean } = {}): boolean {
+  return u.quote.length >= PRECOG_MIN_QUOTE && !PRECOG_ANSWER_RE.test(u.quote) && u.kinds.some((k) => PRECOG_WEAK_KINDS.has(k)) && (!o.pointerOnly || precogIsPointer(u));
+}
+/** 埋め込みの近さ（12/30 v1.2・#2094 の手②「字の組でなく近さで」）。長さが違う・空は 0 */
+export function precogCosine(a: ReadonlyArray<number> | null | undefined, b: ReadonlyArray<number> | null | undefined): number {
+  if (!a || !b || !a.length || a.length !== b.length) return 0;
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 0;
 }
 
 const realAreas = (xs: ReadonlyArray<string>) => xs.filter((a) => a !== "other");
 
+/** 似ているかの物差しを差し替える口（v1.2: 埋め込みの近さ）。無ければ字の組の包含（v1・v1.1） */
+export type PrecogSimOf = (u: PrecogUnit, r: PrecogPrior) => number;
+
 /** 1つの指摘に、先に入っていた一番近い行（τ に届かなくても一番近い物を返す・届いたかは呼ぶ側） */
-export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number; idf?: ReadonlyMap<string, number> } = {}): PrecogBest {
+export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number; idf?: ReadonlyMap<string, number>; simOf?: PrecogSimOf } = {}): PrecogBest {
   const said = Date.parse(u.said_at);
   const from = said - (o.lookbackDays ?? PRECOG_LOOKBACK_DAYS) * 86_400_000, until = said - (o.minLeadMs ?? PRECOG_MIN_LEAD_MS);
-  const q = precogBigrams(u.quote);
+  const q = o.simOf ? null : precogBigrams(u.quote);
   const ua = realAreas(u.areas);
   let best: PrecogBest = null;
   for (const r of priors) {
@@ -102,18 +118,18 @@ export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, 
     if (r.src !== "weakness" && u.workItemIds.includes(r.id)) continue;
     const ra = realAreas(pointerAreasOf(r.text));
     if (ua.length && ra.length && !ua.some((a) => ra.includes(a))) continue;
-    const sim = precogContain(q, precogBigrams(r.text), o.idf);
+    const sim = o.simOf ? o.simOf(u, r) : precogContain(q!, precogBigrams(r.text), o.idf);
     if (!best || sim > best.sim || (sim === best.sim && r.id < best.id)) best = { src: r.src, id: r.id, sim };
   }
   return best;
 }
 
-export function precogRateOf(pointers: ReadonlyArray<PrecogPointer>, priors: ReadonlyArray<PrecogPrior>, o: { tau?: number; lookbackDays?: number; minLeadMs?: number; weighted?: boolean } = {}): PrecogRate {
+export function precogRateOf(pointers: ReadonlyArray<PrecogPointer>, priors: ReadonlyArray<PrecogPrior>, o: { tau?: number; lookbackDays?: number; minLeadMs?: number; weighted?: boolean; pointerOnly?: boolean; simOf?: PrecogSimOf } = {}): PrecogRate {
   const tau = o.tau ?? PRECOG_TAU;
   const units = precogUnitsOf(pointers);
-  const counted = units.filter(precogCounted);
+  const counted = units.filter((u) => precogCounted(u, { pointerOnly: o.pointerOnly }));
   // 重み（既定 on・v1.1）: 指摘の言葉と照らす行の文の全部で組の重みを作る
-  const idf = o.weighted === false ? undefined : precogIdfOf([...units.map((u) => u.quote), ...priors.map((p) => p.text)]);
+  const idf = o.weighted === false || o.simOf ? undefined : precogIdfOf([...units.map((u) => u.quote), ...priors.map((p) => p.text)]);
   const out: PrecogRate = { units: units.length, n: counted.length, hits: 0, pct: null, bySrc: { found_gap: 0, weakness: 0, flow_red: 0 }, hitList: [], missList: [], tau };
   for (const u of counted) {
     const best = precogBestOf(u, priors, { ...o, idf });

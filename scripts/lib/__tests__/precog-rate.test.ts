@@ -2,6 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/precog-rate.test.ts
 import assert from "node:assert/strict";
 import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogIdfOf, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
+import { precogCosine, precogIsPointer, type PrecogSimOf } from "../precog-rate"; // 12/30 統括役（v1.2・#2094 の手①②）
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`); } };
@@ -106,6 +107,39 @@ t("分母: 選択肢への答え・案の了承は入れない（v1 の見本の
   for (const u of us) assert.equal(precogCounted(u), false, u.quote);
 });
 t("分母 0 の時は率を出さない（null）", () => { assert.equal(precogRateOf([], []).pct, null); });
+// ── v1.2（12/30 統括役・#2094 の手①②） ──
+t("指摘の言葉: なぜ・放置・できていない・弱い・抜け・足りない・忘れ・ボトルネックは指摘／頼みだけ・ほめ・問いは指摘でない", () => {
+  for (const q of ["RAG との連携もなんでそんな弱いんかな", "こういうとこ放置せずに", "具体的にできることにできてへんから", "手つけてないこと多い・忘れてる",
+    "今多分ここがボトルネックになってると思う", "土台が足りておらずで精密になっていない", "俺に言われずにもできるように", "抜けを見つけたら正本へ"]) assert.equal(precogIsPointer({ quote: q }), true, q);
+  for (const q of ["これちゃんと強化するようにお願い", "このままいけば質はかなりあがるかな", "試験のたびの振り返りを作ってよいで", "どこまで質上がるか教えて"]) assert.equal(precogIsPointer({ quote: q }), false, q);
+});
+t("分母（v1.2 ①）: pointerOnly の時だけ指摘の言葉の物に絞る（既定は今まで通り）", () => {
+  const [ask, ptrU] = precogUnitsOf([ptr(1, "地図の駅ごとの数を毎朝出すようにして", ["no_measure"], ["route_map"]), ptr(2, "地図の駅ごとの数が毎朝出ていない", ["no_measure"], ["route_map"])]);
+  assert.equal(precogCounted(ask), true, "既定は頼みも数える（v1.1）");
+  assert.equal(precogCounted(ask, { pointerOnly: true }), false);
+  assert.equal(precogCounted(ptrU, { pointerOnly: true }), true);
+  const r = precogRateOf([ptr(1, "地図の駅ごとの数を毎朝出すようにして", ["no_measure"], ["route_map"]), ptr(2, "地図の駅ごとの数が毎朝出ていない", ["no_measure"], ["route_map"])], [], { pointerOnly: true });
+  assert.equal(r.units, 2); assert.equal(r.n, 1);
+});
+t("近さ（v1.2 ②）: 同じ向きは 1・直交は 0・長さ違いと空は 0", () => {
+  assert.equal(precogCosine([1, 2, 3], [2, 4, 6]).toFixed(6), "1.000000");
+  assert.equal(precogCosine([1, 0], [0, 1]), 0);
+  assert.equal(precogCosine([1, 0], [1, 0, 0]), 0);
+  assert.equal(precogCosine(null, [1]), 0);
+  assert.equal(precogCosine([0, 0], [1, 1]), 0);
+});
+t("似ているかの差し替え（v1.2 ②）: simOf を渡すと字の組を使わない・時間と分野と指摘から作った行の門は今まで通り", () => {
+  const vec: Record<string, number[]> = { [U.quote]: [1, 0], A: [0.9, 0.1], B: [0, 1] };
+  const simOf: PrecogSimOf = (u, r) => precogCosine(vec[u.quote], vec[r.text]);
+  const best = precogBestOf(U, [prior("found_gap", 40, "A", SAID - D), prior("found_gap", 41, "B", SAID - D)], { simOf });
+  assert.equal(best?.id, 40, "字の組では1つも重ならない文でも、近さで選ぶ");
+  assert.ok((best?.sim ?? 0) > 0.99);
+  assert.equal(precogBestOf(U, [prior("found_gap", 42, "A", SAID - 30 * 60_000)], { simOf }), null, "30分前は数えない（時間の門）");
+  assert.equal(precogBestOf(U, [prior("found_gap", 2092, "A", SAID - D)], { simOf }), null, "指摘から作った行は数えない");
+  const r = precogRateOf([ptr(1, U.quote, ["not_delivered"], ["aix1"], [2092])], [prior("weakness", 43, "A", SAID - D)], { tau: 0.9, simOf, pointerOnly: true });
+  assert.equal(r.n, 1, "「渡せていない」は指摘の言葉"); assert.equal(r.hits, 1); assert.deepEqual(r.bySrc, { found_gap: 0, weakness: 1, flow_red: 0 });
+  assert.equal(precogRateOf([ptr(1, U.quote, ["not_delivered"], ["aix1"], [2092])], [prior("weakness", 43, "A", SAID - D)], { tau: 0.995, simOf }).hits, 0, "τ を越えなければ外れ");
+});
 
 console.log(`precog-rate: ${pass} ok / ${fail} NG`);
 if (fail) process.exit(1);
