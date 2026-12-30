@@ -31,7 +31,7 @@ import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-nea
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
 import { decideNetGate, materialNetHits, mergeNetStops, netStopRecsOf, readNetStops, NET_STOPS_FILE, type NetProblem } from "./lib/exam-net-gate";
-import { parseNullRows, type NullRow } from "./lib/exam-null-watch";
+import { nullGroupsOf, nullGroupsSourceLine, type NullGroup, type NullRow } from "./lib/exam-null-watch";
 import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/exam-openai-spare";
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
@@ -590,15 +590,16 @@ function readMatMissKeyed(label: string): Record<string, number> {
   }
   return out;
 }
+/** 係の置き場（exam-cache/exam-queue/results・係が組の口 <label>.out.log を書く所）。道はここの1か所（queueLogOf と readNullGroups が同じ道を読む） */
+const queueResultsDir = () => join(examCacheRoot(), "exam-queue", "results");
 /**
  * 2026-12-25 作業員W2（#1669 ②）: 組の口（<label>.out.log・無ければ回ごとの label-m/-a/-g/-x）の行を exam-null-watch.parseNullRows で読む（網の止まり・区分だけ・語と本文は残さない）。
  *   係は組ごとに1つの口に書く（回ごとの口は無い）＝組の口があればそれだけ読む（重ねて数えない）
+ * 2026-12-30 作業員W2（台帳 #2122）: 置き場は結果の置き場（RESULTS_DIR）→係の置き場の順（exam-null-watch.nullGroupsOf）。係は口を係の置き場にだけ書くので、
+ *   結果の置き場だけを読んでいた比べは係で流した rt-* の 13脚（12/23〜12/29）で網の止まりを全部読めていなかった（読んだ置き場は比べの頭の1行に出す）
  */
-function readNullGroups(label: string): Array<{ label: string; rows: NullRow[] }> {
-  const read = (lb: string) => { const f = join(RESULTS_DIR, `${lb}.out.log`); if (!existsSync(f)) return null; try { return { label: lb, rows: parseNullRows(readFileSync(f, "utf8")) }; } catch { return null; } };
-  const whole = read(label);
-  if (whole) return [whole];
-  return (["m", "a", "g", "x"] as const).map((k) => read(`${label}-${k}`)).filter((x): x is { label: string; rows: NullRow[] } => !!x);
+function readNullGroups(label: string): NullGroup[] {
+  return nullGroupsOf(label, (dir, lb) => { const f = join(dir === "results" ? RESULTS_DIR : queueResultsDir(), `${lb}.out.log`); return existsSync(f) ? readFileSync(f, "utf8") : null; });
 }
 const netStopIdsOf = (gs: ReadonlyArray<{ rows: ReadonlyArray<NullRow> }>) => new Set(gs.flatMap((g) => g.rows.filter((r) => r.screenStop).map((r) => r.id)));
 /** 手元の problems.json から問題を読み、伏せの表を当てる（網の数え用・無い問題は数に出す）。係の関所と網の止まりの控えが同じ読み方をする */
@@ -612,7 +613,7 @@ function readNetProblems(ids: ReadonlySet<string>): { probs: NetProblem[]; error
 const nightRowsOfPairs = (pairs: ReadonlyArray<{ id: string; scene?: string; kind?: string; main?: unknown; on?: unknown; move?: string }>): NightRowIn[] =>
   pairs.map((p) => ({ id: p.id, scene: p.scene ?? "（場面なし）", kind: p.kind ?? "?", main: !!p.main, on: !!p.on, comparable: p.move !== "比べられない" }));
 /** 係の out.log（exam-cache/exam-queue/results/<label>.out.log・係で流した組だけある） */
-const queueLogOf = (label: string): string | null => { try { return readFileSync(join(examCacheRoot(), "exam-queue", "results", `${label}.out.log`), "utf8"); } catch { return null; } };
+const queueLogOf = (label: string): string | null => { try { return readFileSync(join(queueResultsDir(), `${label}.out.log`), "utf8"); } catch { return null; } };
 /** 片方の組に結果が無い時の比べの1問（今夜流した問題・その組の結果の行の有る無し・比べに使えない） */
 function rowsWithoutCompare(mn: RunNote | null, got: { main: ReadonlySet<string>; on: ReadonlySet<string> }): NightRowIn[] {
   const ran = new Set(mn?.ids ?? []);
@@ -690,6 +691,7 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   const spareIds = mn?.spare?.ids ?? [];
   if (mn?.spare) console.log(`  OpenAI の余りで測った問題（main と全部 on で同じ送り先）: ${spareIds.length}${spareIds.length ? `（${spareIds.slice(0, 20).join(",")}${spareIds.length > 20 ? " ほか" : ""}）` : ""}${mn.spare.skipped.length ? `・回数の外 ${mn.spare.skipped.length}（両方で網に当たれば止まる）` : ""}`);
   const nullMain = readNullGroups(mainLabel), nullOn = readNullGroups(onLabel);
+  console.log(nullGroupsSourceLine({ main: nullMain, on: nullOn }));
   const rep = compareGroups({ table, specs: specMap(), main, on, matMiss: { main: readMatMiss(mainLabel), on: readMatMiss(onLabel) }, netStop: { main: netStopIdsOf(nullMain), on: netStopIdsOf(nullOn) } });
   for (const l of reportLines(rep, { main: mainLabel, on: onLabel })) console.log(l);
   // 2026-12-25 作業員W2（#1669 ②）: 網の止まりの控え（exam-cache/${NET_STOPS_FILE}）を両方の組の口から書く＝次の晩の積む前の関所（brain-exam・係）が DB の文で止まる問題を前の回の止まりで数える。
