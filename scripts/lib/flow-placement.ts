@@ -27,10 +27,10 @@ export const DOWNSTREAM_LABEL: Readonly<Record<DownstreamId, string>> = {
   ops: "費用と運用",
 };
 
-/** 置く表（スイッチの名 → 手）。連携の地図の行に載っている名前は書かない（12/29 は5本: SITUATION_TIMELINE_WIDE・CUSTOMER_IMAGE_TASTE_WANTS・TURN_READ・LATENT_FIVE・SITUATION_WRITER_TIMELINE_PROMISES＝地図の行が正本） */
+/** 置く表（スイッチの名 → 手）。連携の地図の行に載っている名前は書かない（12/29 は5本: SITUATION_TIMELINE_WIDE・CUSTOMER_IMAGE_TASTE_WANTS・TURN_READ・LATENT_FIVE・SITUATION_WRITER_TIMELINE_PROMISES＝地図の行が正本・12/30 に2本 NEAR_MAP_KEY・SUBSTATE_FACT_LINE を地図の行へ移した＝作業員W2 #2108） */
 export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // ── ⓪ 番の頭の RAG（今の番の状況を鍵に、竹内さんの過去の番・決め・手本を引く）
-  NEAR_MAP_KEY: "aixmeta_rag", // #1890 近い番の鍵に駅と把握（AIX-META）を入れる
+  // NEAR_MAP_KEY（#1890）は 12/30 から連携の地図の行 read.substate_near が正本（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」・前の置き場 ⓪ aixmeta_rag）
   AIX_USAGE_CONTEXT_LINE: "aixmeta_rag", // #1198 今の番と同じ状況で竹内さんがどう動いたか（AIX の種類ごとの使い方の表）
   BRAIN_PRIORITY_KB_SITUATION: "aixmeta_rag", // #1221 竹内さんの決め（P1）を状況で引く
   BRAIN_OWNER_BOOK_ONLY_BASE: "aixmeta_rag", // #307 竹内さんの考え方の本を場面で引く（近さに下限）
@@ -93,7 +93,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   STATION_EXPECT_LINE: "map_pos", // #1964 駅ごとの想定（次の駅の割合・素朴な基準の門）
   PROPERTY_STAGE_LINE: "map_pos", // #1971 物件ごとの段と駅の食い違い
   INFO_FILL_MAP: "map_pos", // #439 今の駅で足りない情報
-  SUBSTATE_FACT_LINE: "map_pos", // #1195 駅の中の状態を事実の1行
+  // SUBSTATE_FACT_LINE（#1195）は 12/30 から連携の地図の行 read.substate_fact が正本（#2108・前の置き場 ③ map_pos）
   NEW_ARRIVAL_WAIT_STATE_LINE: "map_pos", // #1204 新着待ちの状態
   VIEWING_SCHEDULED_STATE_LINE: "map_pos", // #1293 内覧予定の駅の状態
   MOVE_IN_LATER_STATE_LINE: "map_pos", // #1294 入居まで約110日の線の内

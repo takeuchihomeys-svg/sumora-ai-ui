@@ -49,6 +49,36 @@ t("本番の値 → 既定 → 記録の外", () => {
 });
 const row = (o: Partial<LinkageRow>): LinkageRow => ({ id: "x.y", stage: "read", name: "n", producer: "p", key: "meta.k", readers: ["r"], switches: [], readerSwitches: [], fill: { src: "meta", path: "k" }, owner: "o", layer: "連携", next: "-", ...o });
 const sw = (vals: Record<string, string>) => (name: string) => switchStateOf(name, vals, {}, [""]);
+// 2026-12-30 作業員W2（#2108・入れ物の穴）: 段の表（rollout_overrides）で上げたスイッチを見張りがコードの既定（off）と読んでいた
+t("段の表: 段階で読む名前は表の段が一番強い・all と pct は on・off と yuma は off・段階で読まない名前と読めない段は今まで通り", () => {
+  const view = (table: Record<string, string>, staged: string[]) => ({ table, staged: new Set(staged) });
+  // 本番の env に無く既定 off・表で all（CHAIN_INSIGHT_LINE・PROMISE_READ_UNIFIED の形）
+  assert.deepEqual(switchStateOf("CHAIN_X", { BRAIN_A: "on" }, { CHAIN_X: "off" }, ["BRAIN_"], view({ CHAIN_X: "all" }, ["CHAIN_X"])), { name: "CHAIN_X", value: "all", from: "table", on: true });
+  assert.equal(switchStateOf("CHAIN_X", null, { CHAIN_X: "off" }, ["BRAIN_"], view({ CHAIN_X: "pct:10" }, ["CHAIN_X"])).on, true);
+  assert.equal(switchStateOf("CHAIN_X", null, { CHAIN_X: "off" }, ["BRAIN_"], view({ CHAIN_X: "pct:10" }, ["CHAIN_X"])).value, "pct:10");
+  // 表が env より強い（env on でも表 off なら off・IMAGE_READ_ROOMS の形）・yuma は試しの会話だけ＝本番の番では off
+  assert.deepEqual(switchStateOf("BRAIN_A", { BRAIN_A: "on" }, { BRAIN_A: "on" }, ["BRAIN_"], view({ BRAIN_A: "off" }, ["BRAIN_A"])), { name: "BRAIN_A", value: "off", from: "table", on: false });
+  assert.equal(switchStateOf("BRAIN_A", { BRAIN_A: "on" }, {}, ["BRAIN_"], view({ BRAIN_A: "yuma" }, ["BRAIN_A"])).on, false);
+  // 悪い入力: 段階で読まない名前（名簿に無い）は表の行があっても読まない（コードは env を読む）・読めない段の字は今まで通り・表に無い名前は今まで通り
+  assert.deepEqual(switchStateOf("BRAIN_A", { BRAIN_A: "on" }, {}, ["BRAIN_"], view({ BRAIN_A: "off" }, [])), switchStateOf("BRAIN_A", { BRAIN_A: "on" }, {}, ["BRAIN_"]));
+  assert.deepEqual(switchStateOf("BRAIN_A", { BRAIN_A: "on" }, {}, ["BRAIN_"], view({ BRAIN_A: "half" }, ["BRAIN_A"])), switchStateOf("BRAIN_A", { BRAIN_A: "on" }, {}, ["BRAIN_"]));
+  assert.deepEqual(switchStateOf("BRAIN_B", { BRAIN_A: "on" }, { BRAIN_B: "off" }, ["BRAIN_"], view({ BRAIN_A: "all" }, ["BRAIN_A", "BRAIN_B"])), switchStateOf("BRAIN_B", { BRAIN_A: "on" }, { BRAIN_B: "off" }, ["BRAIN_"]));
+  // 行の状態: 表で all の作る側は親が off にならない・onWhen の値の字で表の段を読まない（staff.promise_drop の onWhen の形）
+  const swT = (name: string) => switchStateOf(name, {}, { A: "off", P: "off" }, [""], view({ A: "all", P: "all" }, ["A", "P"]));
+  assert.notEqual(rowStatus(row({ switches: ["A"] }), swT, { "x.y": { rate: 1, n: 10 } }).status, "parent_off");
+  assert.equal(rowStatus(row({ switches: ["P"], onWhen: { P: ["on", "shadow", ""] } }), swT, { "x.y": { rate: 1, n: 10 } }).status, "connected");
+  const swOff = (name: string) => switchStateOf(name, { A: "on" }, {}, [""], view({ A: "off" }, ["A"]));
+  assert.equal(rowStatus(row({ switches: ["A"] }), swOff, { "x.y": { rate: 1, n: 10 } }).status, "parent_off");
+  // md に段の表から来たことを出す
+  const md = formatLinkageMd({ at: "t", results: [{ id: "x.y", status: "connected", why: "w", fill: 1, fillN: 10, offSwitches: [], offReaders: [] }], prevBroken: null, switches: { A: swT("A") } }, [row({ switches: ["A"] })]);
+  assert.match(md, /A=all（段の表）/);
+  // 見張りが表を読む所（名簿の名前だけ・ROLLOUT_OVERRIDES=off は読まない・switchStateOf に表を渡す）
+  const ws = readFileSync(join(__dirname, "../linkage-watch-server.ts"), "utf8");
+  assert.match(ws, /from\("rollout_overrides"\)\.select\("switch_name, stage"\)\.in\("switch_name", names\)/);
+  assert.match(ws, /mapSwitchNames\(\)\.filter\(\(n\) => staged\.has\(n\)\)/);
+  assert.match(ws, /ROLLOUT_OVERRIDES \?\? ""\)\.trim\(\)\.toLowerCase\(\) !== "off"/);
+  assert.equal((ws.match(/SWITCH_PREFIXES, stageView\)/g) ?? []).length, 2, "地図のスイッチと後から聞く名前の両方に表を渡す");
+});
 t("状態: 親が off・読む側が off・欄が全部空・空が多い・つながっている・onWhen", () => {
   assert.equal(rowStatus(row({ switches: ["A"] }), sw({ A: "off" }), {}).status, "parent_off");
   assert.equal(rowStatus(row({ readerSwitches: ["B"] }), sw({ B: "off" }), { "x.y": { rate: 1, n: 3 } }).status, "broken");
