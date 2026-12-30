@@ -39,6 +39,8 @@
 //      例外: 読む段を数えていない日（1つの段の数が無い・level が読む段と違う）は前の段の数を value に置き value_level で分かる（map-red が食い違いを赤にする）。
 //   ③ 入れ物: 行の名前・数は増やさない（value・n・detail の欄を替えて足すだけ・版 map-check@2）。読む側（map-red）は value_level・read・naive_level を読む（型だけの import のまま）。
 //   ④ 言い直し（私の要約）: 「朝の数と赤は、実際に読む段（1手先 駅×場面・2手先 駅）で数える。読む段が駅でない手先だけ素朴を下回ったら赤。読む段と赤の段がずれたら赤」。
+// 2026-12-30 作業員W2（台帳 #2116・統括役 12/30 12時台「良い案です」）: 数えた表の指紋（mapTableFpOf・地図が読む列だけ）と行の数を朝の行の detail.table に写す。
+//   前の朝と比べて「表が前の朝と同じ（動いていない）」の印を付けるのは scripts/lib/map-same.ts（書く前の朝の点検が足す・value と赤は変えない・版 @2 のまま）。
 import type { CheckRow, OwnerTurn } from "./backdata-check";
 import { turnKeyMs } from "./rag-vector-compare";
 import { DIRECTION_AFTER_APPLY, DIRECTIONS, tableTurnLinksOf, TURN_SEND_MAX_MS } from "./turn-backdata";
@@ -176,6 +178,22 @@ export function mapShapeIssuesOf(s: ShapeInput): string[] {
 // ─── 表の行の物差し ─────────────────
 export type MapRow = Pick<CheckRow, "source_key" | "conversation_id" | "turn_at" | "route_node" | "route_branch" | "route_substate" | "direction" | "direction_detail" | "outcome" | "outcome_stage" | "episode_no" | "scene">;
 export type MapTurn = Pick<OwnerTurn, "conv" | "at" | "scope" | "station" | "joined" | "writerSrc" | "flowMark" | "docsGate" | "writerLabel" | "convRow" | "windowOut" | "scene" | "branch">;
+/**
+ * 地図が読む表の列（MapRow の列＝この数えが読む全部・#2116）。指紋はこの列だけで作る（表のほかの列＝計画・把握などの埋め直しでは指紋は変わらない＝地図にとっては動いていない）
+ */
+export const MAP_TABLE_FP_COLS: ReadonlyArray<keyof MapRow> = ["source_key", "conversation_id", "turn_at", "route_node", "route_branch", "route_substate", "direction", "direction_detail", "outcome", "outcome_stage", "episode_no", "scene"];
+/**
+ * 地図が読む表の列の指紋（純関数・#2116・2026-12-30 作業員W2）: 表の行を source_key・turn_at の順に並べ、MAP_TABLE_FP_COLS の値（無い欄は null）を FNV-1a 32 で 8字に。
+ *   前の朝と同じ指紋＝地図が読む列が1字も同じ（表が動いていない）。行の並びが違っても同じ指紋。本文・会話の id は朝の行に写さない（指紋の 8字だけ・元には戻せない）
+ */
+export function mapTableFpOf(rows: ReadonlyArray<MapRow>): string {
+  const keyOf = (r: MapRow) => `${r.source_key}\u0000${r.turn_at}`;
+  const sorted = [...rows].sort((a, b) => { const ka = keyOf(a), kb = keyOf(b); return ka < kb ? -1 : ka > kb ? 1 : 0; });
+  let h = 0x811c9dc5;
+  const feed = (s: string) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } };
+  for (const r of sorted) { feed(JSON.stringify(MAP_TABLE_FP_COLS.map((k) => r[k] ?? null))); feed("\n"); }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 export type NextHit = {
   step: 1 | 2; n: number; convs: number;
   /** その会話を除いて数えた当たり（fine＝細かい段から戻す・naive＝駅だけ＝素朴な基準・overall＝全体だけ） */
@@ -191,6 +209,8 @@ export type NextHit = {
 };
 export type MapCheck = {
   rows: number; inScope: number; afterApply: number;
+  /** 数えた表（#2116）: rows＝表の行・fp＝地図が読む列の指紋（mapTableFpOf）。朝の行の detail.table に写し、前の朝と比べる（scripts/lib/map-same.ts） */
+  table: { rows: number; fp: string };
   noNode: { n: number; noNode: number; noDirection: number; recordHasStation: number | null };
   noSub: { n: number; noSub: number; byNode: Record<string, { rows: number; noSub: number }> };
   mismatch: { n: number; mismatch: number; bySub: Record<string, number>; atNode: { same: number; other: number; noNode: number } };
@@ -300,6 +320,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
   if (!rows.length) return null;
   const m: MapCheck = {
     rows: rows.length, inScope: 0, afterApply: 0,
+    table: { rows: rows.length, fp: mapTableFpOf(rows) },
     noNode: { n: 0, noNode: 0, noDirection: 0, recordHasStation: null },
     noSub: { n: 0, noSub: 0, byNode: {} },
     mismatch: { n: 0, mismatch: 0, bySub: {}, atNode: { same: 0, other: 0, noNode: 0 } },
@@ -552,7 +573,8 @@ export function mapCanonLinesOf(m: MapCheck): string[] {
 export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   const L = MAP_RED_LINE, v = MAP_CHECK_VERSION;
   const out: MapMetricOut[] = [];
-  const row = (metric: string, value: number, n: number, detail: Record<string, unknown>) => out.push({ metric, value, n, detail: { ...detail, version: v } });
+  // #2116（2026-12-30 作業員W2）: どの行にも数えた表（行の数と地図の列の指紋）を写す＝次の朝が「表が前の朝と同じ」を指紋で比べる（印は scripts/lib/map-same.ts が書く前に足す）
+  const row = (metric: string, value: number, n: number, detail: Record<string, unknown>) => out.push({ metric, value, n, detail: { ...detail, version: v, table: { rows: m.table.rows, fp: m.table.fp } } });
   row(MAP_METRIC.noNode, pct(m.noNode.noNode, m.noNode.n), m.noNode.n, { unit: "%", no_node: m.noNode.noNode, no_direction: m.noNode.noDirection, record_has_station: m.noNode.recordHasStation, after_apply_rows: m.afterApply, line: L.noNodePct, note: "対象（向きが申込以降でない）の番のうち駅の無い番。no_direction＝埋めた時に写しの番に結べなかった行・record_has_station＝今の記録の番には駅がある（写しを作り直せば入る）" });
   const byNode = Object.fromEntries(Object.entries(m.noSub.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, no_sub: x.noSub, pct: pct(x.noSub, x.rows) }]));
   row(MAP_METRIC.noSub, pct(m.noSub.noSub, m.noSub.n), m.noSub.n, { unit: "%", no_sub: m.noSub.noSub, by_node: byNode, line: L.noSubPct, note: "駅のある対象の番のうち細かい状態の無い番（駅ごと）" });

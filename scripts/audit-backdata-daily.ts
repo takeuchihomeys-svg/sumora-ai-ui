@@ -13,6 +13,8 @@
 //   #1963 A3（2026-12-28 作業員W2・統括役 12/28 18時台の OK）: 表の行は本線（お客様の発言への一手＝鍵 actual.turn の無い行）だけを今までの数え（backdataCheckOf）に渡す
 //     （正本 scripts/lib/turn-row-kind の splitTurnRows・A3 の行が入っても本線の backdata:* は1字も変わらない）。追客・ほかの後の行（A3）は backdata-check.a3CheckOf で別に数え、
 //     出力の1行と quality_daily backdata:a3:rows の1行に並べる（A3 の行が無い日は出力も行も今と1字も同じ）。
+//   #2116（2026-12-30 作業員W2）: 地図の行（backdata:map:*）に「表が前の朝と同じ（動いていない）」の印と ② の減りの読み（印のある朝を除く3朝）を書く前に足す
+//     （正本 scripts/lib/map-same.ts・前の7日の読みに n と detail の version・table.fp を足すだけ＝読む行は増えない・LLM 0）。
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +27,7 @@ import { backdataFlowVerdict } from "./lib/backdata-red";
 import { mapFlowVerdict } from "./lib/map-red";
 import { shapeDailyLineOf } from "./lib/map-shape-compare";
 import { mapCanonLinesOf } from "./lib/map-check";
+import { mapSameDetailOf, mapSameLineOf, mapSameMarkOf, type MapSamePrevRow } from "./lib/map-same";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const WRITE = process.argv.includes("--write");
@@ -120,9 +123,16 @@ async function main() {
   //   書く前の今の数（q）と quality_daily の前の7日の backdata:*（軽い読み・7日×30行ほど）を渡す。読めない時はそう書く（赤なしと書かない）
   const since7 = new Date(nowMs + 9 * 3_600_000 - 7 * 86_400_000).toISOString().slice(0, 10);
   // 2026-12-26 統括役（合流の門 supabase-limit-guard「1000ちょうど」）: .limit(1000) は黙って切れるので頁で読む（7日×30行ほど・読み方だけ変えた）
-  const pv = await fetchAllRowsResult<{ day: string; metric: string; value: number }>((a, b) => sb.from("quality_daily").select("day, metric, value").like("metric", "backdata:%").gte("day", since7).lt("day", day).order("day").order("metric").range(a, b), { label: "quality_daily backdata:*" });
+  // #2116（2026-12-30 作業員W2）: 同じ行の n と detail の version・table.fp（地図の列の指紋）も読む（JSON の道で2つだけ＝detail は全部読まない・行の数は同じ）。型は overrideTypes で付ける
+  type PvRow = { day: string; metric: string; value: number; n: number | null; ver: string | null; fp: string | null };
+  const pv = await fetchAllRowsResult<PvRow>((a, b) => sb.from("quality_daily").select("day, metric, value, n, ver:detail->>version, fp:detail->table->>fp").like("metric", "backdata:%").gte("day", since7).lt("day", day).order("day").order("metric").range(a, b).overrideTypes<PvRow[], { merge: false }>(), { label: "quality_daily backdata:*" });
   const vd = pv.error ? null : backdataFlowVerdict({ today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> });
   console.log(vd ? `流れの点検の判定（今の数・前の7日 ${(pv.data ?? []).length}行）: ${vd.state === "bad" ? `赤（${vd.why}）` : vd.state === "ok" ? "赤なし" : `？（${vd.why}）`}` : `流れの点検の判定: 前の7日を読めない（${pv.error?.message ?? "?"}）＝赤の有無は分からない`);
+  // #2116: 地図の行に「表が前の朝と同じ（動いていない）」の印（前の朝と地図の列の指紋で比べる・指紋の無い前の朝は表の行の数と駅なし・細かい状態なしの番の数と値で）と
+  //   ② の減りの読み（印のある朝を除く3朝）を、書く前の今の数（q）の detail に足す（dry でも1行に出す・前の7日を読めない朝は印を付けない）
+  const sm = pv.error ? null : mapSameMarkOf(q, (pv.data ?? []) as MapSamePrevRow[], day);
+  if (sm) for (const r of q) { const d = mapSameDetailOf(r.metric, sm); if (d) r.detail = { ...r.detail, ...d }; }
+  console.log(mapSameLineOf(sm, pv.error ? pv.error.message : null));
   // #1966 ⓪-0: 地図の枝とステータスの赤（流れの点検の map_branches＝作り→#1966・map_foresight＝先読み→#1964 と同じ判定・前の7日の読みは上と同じ）
   const mf = pv.error ? null : { today: day, latest: q, prev: (pv.data ?? []) as Array<{ day: string; metric: string; value: number }> };
   for (const [grp, ja] of [["build", "地図の作り（#1966）"], ["foresight", "地図の先読み（#1964）"]] as const) {
