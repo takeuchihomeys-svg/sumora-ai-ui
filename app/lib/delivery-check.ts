@@ -24,6 +24,11 @@ export type DeliveryField = {
   why: string;
   /** 2026-11-29 作業員L: 今のスイッチで変わる配線（静的の wiring の上に重ねる）。COMPOSE_DECIDED は 11/15 から既定 on なのに静的に d と書いていた＝届いた番を「スイッチ off」と数えていた */
   liveWiring?: () => Partial<Record<Exclude<Stage, "brain">, true | Why>>;
+  /** 下書き（や竹内さんの通）に入ったかを探す値。value と違う欄だけ持つ（無ければ value を探す・draftValueOf）。
+   *  2026-12-31 統括役（#907・柱3）: 事実の出所の value は出所の名前（会話・資料・会社の事実・一般）＝書き手の注記の［出所: …］に届いたかを見る値で、
+   *  下書きの語にはならない（writer_link:field:fact_source:in_draft が 12/23〜12/31 の9日ほぼ 0%＝入ったのは1番だけ・本番の実物4件は4件とも下書きが答えの中身を使っていた）。
+   *  下書きでは、その出所で答える依頼の答え（answer）の中身を探す */
+  draftValue?: (m: Record<string, unknown>) => string | null;
 };
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -31,6 +36,8 @@ const str = (v: unknown, n = 80): string | null => (typeof v === "string" && v.t
 const asks = (m: Record<string, unknown>) => arr(obj(m.turn_contract)?.asks).map(obj).filter((a): a is Record<string, unknown> => !!a && !!str(a.quote));
 const FACT_BASES = new Set(["conversation", "material", "company_fact", "general"]);
 const BASIS_JA: Record<string, string> = { conversation: "会話", material: "資料", company_fact: "会社の事実", general: "一般" };
+/** 事実を出所にして答える依頼（最初の1つ）。事実の出所の value（出所の名前）と draftValue（答えの中身）は同じ依頼から読む（#907） */
+const factAskOf = (m: Record<string, unknown>) => asks(m).find((x) => FACT_BASES.has(String(x.basis)) && str(x.answer));
 
 export const DELIVERY_FIELDS: readonly DeliveryField[] = [
   { key: "focus", label: "重点と理由", value: (m) => { const c = obj(m.conductor_focus); return str(c?.focus, 20) ? `${str(c!.focus, 20)}${str(c?.why, 40) ? `＝${str(c?.why, 40)}` : ""}` : null; },
@@ -41,7 +48,8 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
     wiring: { compose: true, writer: true, aix1: "b", aix2: "c" }, why: "本質の帯で書き手に届く。2通目は自前の約束の読み（openPromises）で、この番の約束の中身は使わない" },
   { key: "asks", label: "依頼ごとの道と答え", value: (m) => { const a = asks(m)[0]; return a ? str(a.quote, 30) : null; },
     wiring: { compose: true, writer: true, aix1: "b", aix2: true }, why: "本質の帯で書き手に届く・2通目はこの AIX で受ける依頼だけ（buildBrainBundleNote）" },
-  { key: "fact_source", label: "答えに使う事実の出所（会話・資料・会社の事実）", value: (m) => { const a = asks(m).find((x) => FACT_BASES.has(String(x.basis)) && str(x.answer)); return a ? BASIS_JA[String(a.basis)] : null; },
+  { key: "fact_source", label: "答えに使う事実の出所（会話・資料・会社の事実）", value: (m) => { const a = factAskOf(m); return a ? BASIS_JA[String(a.basis)] : null; },
+    draftValue: (m) => { const a = factAskOf(m); return a ? str(a.answer) : null; },
     liveWiring: () => (composeDecidedOn() ? { compose: true, writer: true } : {}),
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "d" }, why: "（2通目は AIX_SECOND_DECIDED=on の時だけ・11/21）答えの値は本質の帯に出る。出所（basis）は COMPOSE_DECIDED=on の時だけ帯の依頼の行の後ろに［出所: …］で付く（既定 off・11/21 の確かめで c→d に直した）" },
   { key: "our_side", label: "こちら側の状態（もう送った・約束した・確かめ済み）", value: (m) => { const t = str(m.our_side_note, 400); return t ? t.split("\n").map((x) => x.trim()).filter(Boolean)[0] ?? null : null; },
@@ -60,6 +68,11 @@ export const DELIVERY_FIELDS: readonly DeliveryField[] = [
     //   AIX の番は目的と中期が meta に残らない（TURN_AIMS_AFTER は返信の番だけ・AIX の番は AIMS_AFTER_AIX_TOO 既定 off）＝札の側で turnAimsForAixCard が作る。b（配線なし）→ d（スイッチが off）に直した
     wiring: { compose: "d", writer: "d", aix1: "b", aix2: "d" }, why: "BRAIN_TURN_AIMS・TURN_AIMS_AFTER が既定 off。on でも Handoff 経由で構成のブレイン（BRAIN_COMPOSE_BLUEPRINT 既定 off）にしか行かない。AIX の2通目へは AIX_BRAIN_READ_CARD=on の時だけ（#827・札の目的・次の2〜3番の狙い）" },
 ];
+
+/** 下書き（や竹内さんの通）に入ったかを探す値（欄が draftValue を持てばそれ・無ければ value）。使うのは audit-writer-linkage と audit-writer-field-takeuchi（#907） */
+export function draftValueOf(f: DeliveryField, m: Record<string, unknown>): string | null {
+  return f.draftValue ? f.draftValue(m) : f.value(m);
+}
 
 const squash = (s: string) => s.normalize("NFKC").replace(/[\s、。・「」（）()／/：:→＝]/g, "");
 /** 書き手に渡る注記（generate-reply の本質の帯＋設計図の注記と同じ関数で作る） */

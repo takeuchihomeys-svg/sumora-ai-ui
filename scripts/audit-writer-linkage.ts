@@ -13,7 +13,7 @@ import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { briefUptake } from "../app/lib/compose-brief-uptake";
 import { inDraftOf, metricRowsOf } from "./lib/writer-field-metrics";
-import { deliveryOfTurn, DELIVERY_FIELDS } from "../app/lib/delivery-check";
+import { deliveryOfTurn, draftValueOf, DELIVERY_FIELDS } from "../app/lib/delivery-check";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 import { feelingByReplySceneOf } from "./lib/feeling-by-reply-scene";
@@ -55,7 +55,9 @@ type Row = { id: string; ai_draft_shown: string | null; ai_draft_shown_at: strin
       const d = deliveryOfTurn(m)[f.key];
       if (d?.writer === "ok") writerOk++; else whyNo[String(d?.writer)] = (whyNo[String(d?.writer)] ?? 0) + 1;
       // ②下書きに入ったか（2026-11-23 作業員L #466: 欄ごとの見方は scripts/lib/writer-field-metrics.ts・数えない値は分母から外す）
-      const hit = inDraftOf(f.key, String(v), r.ai_draft_shown ?? "");
+      //   2026-12-31 統括役（#907）: 下書きで探す値は draftValueOf（事実の出所は出所の名前でなく答えの中身・無ければ数えない）
+      const dv = draftValueOf(f, m);
+      const hit = dv ? inDraftOf(f.key, String(dv), r.ai_draft_shown ?? "") : null;
       if (hit !== null) { inDraftN++; if (hit) inDraft++; }
 
     }
