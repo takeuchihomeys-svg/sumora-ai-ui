@@ -91,7 +91,7 @@ async function main() {
   const nbRows = nowButtonQualityRows(nbf, day, nowMs);
   q.push(...nbRows);
   const cov = c.coverage;
-  console.log(`表の行 ${c.rows}・埋めた ${c.filled}（古い版 ${c.oldVersion}）・最後に埋めてから ${c.freshDays ?? "-"}日・表の最後の番から ${c.tableLagDays ?? "-"}日`);
+  console.log(`表の行 ${c.rows}・埋めた ${c.filled}（古い版 ${c.oldVersion}）・空 ${c.rows - c.filled}（#1961: 朝の鎖の fill の後は 0 が線）・最後に埋めてから ${c.freshDays ?? "-"}日・表の最後の番から ${c.tableLagDays ?? "-"}日`);
   console.log(cov ? `竹内さんの番 ${cov.owner}（記録 ${cov.recordAt ?? "-"}）のうち表にある ${cov.inTable}（${((100 * cov.inTable) / Math.max(1, cov.owner)).toFixed(1)}%）・無い番: 表の最初より前 ${cov.before}・最後より後 ${cov.after}・間 ${cov.inside}` : "竹内さんの全部の記録の表が無い＝埋まりの分母は書かない");
   console.log(`列ごと: ${BACKDATA_CHECK_COLS.map((k) => `${k} ${c.fill[k]}`).join("・")}`);
   if (a3Row && a3Fill) {

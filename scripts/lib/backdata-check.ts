@@ -531,7 +531,9 @@ export function backdataQualityRows(c: BackdataCheck, day: string): QualityRow[]
   const row = (metric: string, value: number, n: number, detail: Record<string, unknown> = {}): QualityRow => ({ day, metric, scope: "all", value, n, source: BACKDATA_CHECK_SOURCE, detail });
   const out: QualityRow[] = [
     row("backdata:rows", c.rows, c.rows, { unit: "行" }),
-    row("backdata:filled", pct(c.filled, c.rows), c.rows, { unit: "%", filled: c.filled, old_version: c.oldVersion, version: BACKDATA_VERSION }),
+    // #1961（2026-12-31 作業員W2・統括役 12/31「この直しの線（毎朝 0）として同じ便に入れて OK…新しい物差しの族は作らず、backdata:* の行か detail に足す形」）:
+    //   empty＝表の本線の行のうちバックデータが空の行（backdata_at が無い・多くは Vercel の cron 01:50 の新しい番）。朝の鎖の3本目（fill-turn-backdata --apply）の後は 0 が線
+    row("backdata:filled", pct(c.filled, c.rows), c.rows, { unit: "%", filled: c.filled, old_version: c.oldVersion, version: BACKDATA_VERSION, empty: c.rows - c.filled }),
   ];
   for (const col of BACKDATA_CHECK_COLS) out.push(row(`backdata:fill:${col}`, pct(c.fill[col], c.rows), c.rows, { unit: "%", filled: c.fill[col] }));
   if (c.coverage) out.push(row("backdata:coverage", pct(c.coverage.inTable, c.coverage.owner), c.coverage.owner, { unit: "%", in_table: c.coverage.inTable, missing_before: c.coverage.before, missing_after: c.coverage.after, missing_inside: c.coverage.inside, record_at: c.coverage.recordAt }));

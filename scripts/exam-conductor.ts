@@ -2897,7 +2897,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             //   出力は night-out/<晩>/<台本>-morning.txt（晩の初めの出力を上書きしない）。落ちても次へ進む
             for (const st of nightResultsMorningSteps()) {
               const t1 = Date.now();
-              const r2 = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000 });
+              // 2026-12-31 作業員W2（#1961）: 段が env を持つ時だけ子の env に足す（BACKDATA_FILL_MORNING_STEP の BACKDATA_SUBSTATE_KEEP=on・持たない段は今まで通り係の env のまま）。
+              //   .env.local（--env-file）は前からある env を上書きしない＝段の env が勝つ
+              const r2 = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...st.args.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: st.timeoutMin * 60_000, ...(st.env ? { env: { ...process.env, ...st.env } } : {}) });
               saveNightOut(nightOutDirOf(examCacheRoot(), nr.key), `${nightOutNameOf(st.args, new Set())}-morning`, nightOutBodyOf({ name: `${st.name}（朝の回）`, args: st.args, status: r2.status, sec: Math.round((Date.now() - t1) / 1000), stdout: String(r2.stdout ?? ""), stderr: String(r2.stderr ?? ""), at: new Date().toISOString() }));
               const last2 = String(r2.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
               log(`${st.name}（朝の回・晩 ${nr.key}）: ${r2.status === 0 ? "済み" : `落ちた（終わりの番号 ${r2.status}${r2.error ? "・" + r2.error.message : ""}）`}・${Math.round((Date.now() - t1) / 1000)}秒${last2 ? `・${last2.slice(0, 160)}` : ""}`);
