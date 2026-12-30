@@ -61,6 +61,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     // 最小は env ごと: main 2問・全部 on 4問・最小 3 → 全部 on だけ流す（main の 2問は数に出す）
     const mn = decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_MIN: "3" }, ranBySide: { main: new Set(["q1", "q2", "q3"]), on: new Set(["q1"]) } });
     assert.equal(mn.run, true); assert.deepEqual(mn.sides, ["on"]); assert.deepEqual(mn.unranBySide, { main: ["q4", "q5"], on: ["q2", "q3", "q4", "q5"] });
+    assert.deepEqual(mn.unran, ["q2", "q3", "q4", "q5"], "unran は env ごとの和（main だけにしない）");
     const mn2 = decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_MIN: "3" }, ranBySide: { main: new Set(["q1", "q2", "q3"]), on: new Set(["q1", "q2", "q3"]) } });
     assert.equal(mn2.run, false); assert.match(mn2.line, /流さない（EXAM_NEAR_PREP_MIN=3/);
     // main だけ（EXAM_NEAR_PREP_SIDES=main）: 全部 on の env は数えない
@@ -69,6 +70,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     // 渡し忘れた env は ran（今まで通りの数え）で数える
     const miss = decideNearPrep({ ids, ran: new Set(["q1"]), day: "d", group: "main", env: {}, ranBySide: { main: new Set(ids) } });
     assert.deepEqual(miss.unranBySide, { main: [], on: ["q2", "q3", "q4", "q5"] }); assert.deepEqual(miss.sides, ["on"]);
+    assert.equal(miss.run, true, "main で全部流れていても全部 on の env の問題は流す"); assert.deepEqual(miss.unran, ["q2", "q3", "q4", "q5"]);
     assert.equal(decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP: "off" }, ranBySide: { main: new Set(), on: new Set() } }).run, false);
     assert.equal(decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP: "shadow" }, ranBySide: { main: new Set(), on: new Set() } }).run, false);
     assert.equal(nearPrepSideName("main"), "main の env"); assert.equal(nearPrepSideName("on"), "全部 on の env");
@@ -610,7 +612,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       assert.ok(rg.includes("const envStrict = nearPrepEnvStrict(process.env) && wantSides.every("), "係と同じスイッチで env を合わせる");
       assert.ok(rg.includes("prepSideFpOf(prepSideEnvOf({ group: o.group, side: s, cand: o.cand, childEnv, snapDay }))"), "指紋は下ごしらえの env と同じ作りから計る");
       assert.ok(rg.includes("envFp: fpBySide[s] ?? null, envStrict: true"), "印の指紋で数える");
-      assert.ok(rg.includes("ranBySide: Object.fromEntries(atBySide.map("), "env ごとの数えを決めに渡す");
+      assert.ok(rg.includes("...(envStrict ? { ranBySide: Object.fromEntries(atBySide.map("), "env ごとの数えを決めに渡す（env を合わせる時）");
       assert.ok(rg.includes("unranBySide: prepD.unranBySide, fpBySide, head: headNow"), "env ごとの問題と指紋を下ごしらえに渡す");
       const rp = table.slice(table.indexOf("async function runNearPrep("), table.indexOf("o.prep.resolve = resolveNearNow();"));
       assert.ok(rp.includes("const ids = o.unranBySide?.[side] ?? o.unran;"), "env ごとの問題だけ流す");
@@ -623,8 +625,8 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       const be = readFileSync("scripts/brain-exam.ts", "utf8");
       assert.ok(be.includes("const ENV_FP = examEnvFingerprintVsBase(process.env);"), "子の指紋の計り方（変わったら表の台本も見直す）");
       // 自己点検: env ごとの数えを外した形（12/30 の形）は見つける
-      const bad = rg.replace("ranBySide: Object.fromEntries(atBySide.map(", "ver2: Object.fromEntries(atBySide.map(");
-      assert.notEqual(bad, rg); assert.ok(!bad.includes("ranBySide: Object.fromEntries(atBySide.map("), "自己点検: env ごとの数えを外した形は見つける");
+      const bad = rg.replace("...(envStrict ? { ranBySide: Object.fromEntries(atBySide.map(", "...(false ? { ranBySide: Object.fromEntries(atBySide.map(");
+      assert.notEqual(bad, rg); assert.ok(!bad.includes("...(envStrict ? { ranBySide: Object.fromEntries(atBySide.map("), "自己点検: env ごとの数えを渡さない形は見つける");
     });
   } finally { rmSync(root, { recursive: true, force: true }); }
   console.log(`exam-near-prep ok ${n}`);
