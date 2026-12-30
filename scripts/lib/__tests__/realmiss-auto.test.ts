@@ -33,7 +33,11 @@ t("積む時か: 窓の内で印が無ければ積む・決まった印は同じ
   assert.equal(d0.due, true); assert.equal(d0.key, "2026-12-25");
   assert.equal(realmissAutoDue(null, jst("2026-12-26T01:00:00"), {}).key, "2026-12-25", "0時を過ぎても同じ晩");
   const m = (status: RealmissAutoMark["status"], o: Partial<RealmissAutoMark> = {}): RealmissAutoMark => ({ key: "2026-12-25", at: new Date(at - 10 * 60_000).toISOString(), status, ...o });
-  for (const s of ["stacked", "human", "held", "shadow"] as const) assert.equal(realmissAutoDue(m(s), at, {}).due, false, s);
+  for (const s of ["stacked", "human", "held", "shadow"] as const) {
+    assert.equal(realmissAutoDue(m(s), at, {}).due, false, s);
+    // 2026-12-30 W2（#1721 (3) の壊しの点検で見つけた同じ型）: 10分前の印だけだと「間を空ける」でも due=false になり、決まった印を見なくても通っていた
+    assert.deepEqual(realmissAutoDue(m(s, { at: new Date(at - 3 * 3_600_000).toISOString() }), at, {}), { due: false, key: "2026-12-25", why: `この晩は済み（${s}）` }, `${s}（3時間前）`);
+  }
   assert.equal(realmissAutoDue(m("failed", { tries: 1 }), at, {}).due, false, "間を空ける");
   assert.equal(realmissAutoDue(m("failed", { tries: 1 }), at + 11 * 60_000, {}).due, true, "20分たてばもう一度");
   assert.equal(realmissAutoDue(m("failed", { tries: REALMISS_AUTO_MAX_TRIES }), at + 60 * 60_000, {}).due, false, "3回で止める");

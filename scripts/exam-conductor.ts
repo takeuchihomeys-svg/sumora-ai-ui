@@ -1944,6 +1944,55 @@ async function realmissAutoHook(): Promise<void> {
 }
 
 /**
+ * 2026-12-30 作業員W2（台帳 #1721 (3)・P0「当てはめの輪」・竹内さんの決め KB 52a707ff「毎晩回して当たりの線を残す」・統括役 12/30 15時台の決め「毎晩の仕事に入れる」）:
+ *   人が積んだ晩だけ回っていた当てはめの輪を、係が晩の初め（本物の外れの表の次）に自分で積む（形と前提は scripts/lib/fit-loop-auto.ts の頭）。
+ *   順: その晩の印 → 名がもうある（人・係）→ 手の止め → 鍵 → 札 → お金の数え（試験の OpenAI の晩の残り＝--add の関所と同じ数え →
+ *   ①輪の最低の分 30番 → ②余りの道の取り分 → ③上乗せ）→ shadow → 人と同じ exam-conductor --add で積む（関所はそのまま・--force なし）。
+ *   止める: EXAM_FIT_LOOP_AUTO=off（shadow＝数えて印だけ）・その晩だけ <exam-cache>/fit-loop/auto/skip-<晩>。落ちても試験の列は止めない
+ */
+let fitAutoNoted = "";
+async function fitLoopAutoHook(): Promise<void> {
+  try {
+    const FA = await import("./lib/fit-loop-auto");
+    const cache = examCacheRoot();
+    const now = Date.now();
+    const { nightKeyOf } = await import("./lib/exam-night-jobs");
+    const mark = FA.readFitAutoMark(cache, nightKeyOf(now));
+    const due = FA.fitAutoDue(mark, now, process.env);
+    if (!due.due) return;
+    const label = FA.fitAutoLabelOf(due.key);
+    const put = (m: Omit<import("./lib/fit-loop-auto").FitAutoMark, "key" | "at" | "label">) => FA.writeFitAutoMark(cache, { key: due.key, at: new Date().toISOString(), label, ...m });
+    const names = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
+    const got = FA.fitNightLabels([...names(ROOT), ...names(DONE), ...names(RES), ...names(join(ROOT, "withdrawn"))], due.key);
+    if (got.length) { put({ status: got.some((l) => l !== label) ? "human" : "stacked", why: `その晩の当てはめの輪がもうある: ${got.join("・")}` }); log(`当てはめの輪（#1721）: 積まない（もうある ${got.join("・")}）`); return; }
+    const skip = FA.fitAutoSkipFile(cache, due.key);
+    if (existsSync(skip)) { put({ status: "held", why: `手で止めた（${skip}）` }); log(`当てはめの輪（#1721）: 積まない（手で止めた印 ${skip}）`); return; }
+    if (!jobEnvGate("当てはめの輪を積む（#1721）", due.key) || !serviceKeyPresentOrNotify(null)) return;
+    const tryNo = (mark?.key === due.key ? mark.tries ?? 0 : 0) + 1;
+    if (!FA.claimFitAuto(join(ROOT, "claim-locks"), due.key, tryNo, `pid ${process.pid}`)) {
+      const k = `${due.key}:${tryNo}`; if (fitAutoNoted !== k) { fitAutoNoted = k; log(`当てはめの輪（#1721）: 別の係が積む（札 ${due.key} の ${tryNo}回目は取られている）`); }
+      return;
+    }
+    // お金の順（統括役 12/30 15時台）: 試験の OpenAI の晩の残り（--add の関所 openaiAddGateOf と同じ一覧・同じ晩）→ ①輪の最低の分 → ②余りの道の取り分 → ③上乗せ
+    const { fitLoopFacts } = await import("./lib/fit-loop-files");
+    const tu = FA.fitTurnUsdOf(fitLoopFacts(cache)?.last ?? null);
+    const oaCap = examOpenaiNightCapUsd();
+    const leftUsd = oaCap == null ? null : Math.max(0, oaCap - nightBudgetGate(openaiJobsForBudget(), 0, now, oaCap).usedUsd);
+    const plan = FA.fitAutoPlanOf({ leftUsd, turnUsd: tu.usd, turnFrom: tu.from, env: process.env });
+    if (plan.hold) { put({ status: "held", why: plan.why, plan, tries: tryNo }); log(`当てはめの輪（#1721）: 積まない（${plan.why}）`); return; }
+    if (FA.fitAutoMode(process.env) === "shadow") { put({ status: "shadow", why: `積むはずだった（${plan.why}）`, plan, tries: tryNo }); log(`当てはめの輪（#1721・shadow）: 積むはずだった（${plan.why}）`); return; }
+    const argv = FA.fitAutoAddArgv({ label, cwd: process.cwd(), capUsd: plan.jobCapUsd, turns: plan.turns });
+    const q = (x: string) => (/\s/.test(x) ? `"${x}"` : x);
+    const ra = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...argv.map(q)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 5 * 60_000 });
+    if (ra.status === 0) { put({ status: "stacked", why: plan.why, plan, tries: tryNo, turns: plan.turns, capUsd: plan.jobCapUsd }); log(`当てはめの輪を積んだ（#1721）: ${label}（${plan.why}）`); return; }
+    const { addRefusalLineOf } = await import("./lib/realmiss-auto");
+    const why = `--add が断った（${addRefusalLineOf(String(ra.stderr || ra.stdout || ""))}）`;
+    put({ status: "failed", why, plan, tries: tryNo });
+    log(`  ⚠ 当てはめの輪（#1721）: ${why}${tryNo < FA.FIT_AUTO_MAX_TRIES ? `・${FA.FIT_AUTO_RETRY_MIN}分後にもう一度` : "・この晩は試さない"}`);
+  } catch (e) { log(`当てはめの輪（#1721）を飛ばした: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+/**
  * 2026-12-30 統括役（台帳 #2079・竹内さん 12/29「試験のたびの振り返りを作ってよいで」・KB 8c118a18）: 試験の頼みを1本流し終えるたびに、
  *   振り返りの追いつき（scripts/exam-review.ts --catch-up=2・読むだけ・LLM 0・DB 0・5秒ほど・scripts/lib/exam-review-auto.ts）を1回。
  *   答案は頼みの cwd の置き場から読み、台本は係の場所の物を使う。落ちても・時間切れ（3分）でも係は止めない。止める EXAM_REVIEW_AUTO=off
@@ -2681,6 +2730,8 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         }
         // 2026-12-25 作業員W2（台帳 #1707・KB dcf0dfa4 ④）: 毎晩の本物の外れの表を係が自分で積む（晩の費用0の仕事より先＝22時に列に入れる・流すのは列の順）
         await realmissAutoHook();
+        // 2026-12-30 作業員W2（台帳 #1721 (3)・統括役 12/30 15時台の決め）: 当てはめの輪も係が自分で積む（本物の外れの表の次・晩の費用0の仕事より先）
+        await fitLoopAutoHook();
         // 2026-11-25 作業員A（統括役の決め・新しい cron は足さない）: 晩の初めに1回、費用0の仕事（駅ごとの元の数・駅ごとの物差し・AIX の外れの数）を流す。
         //   順に流し、前が落ちても次は流す。失敗しても試験は止めない（scripts/lib/exam-night-jobs.ts・止める EXAM_NIGHT_ZERO_COST=off）
         const nzFile = join(MARKS, "night-zero-cost-last.json");

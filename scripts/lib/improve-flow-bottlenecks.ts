@@ -1990,7 +1990,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "当てはめの輪: 竹内さんの番に段ごとの部品を足して次の一手を当てる回が毎晩回り、晩ごとの1行が残る",
     must: `exam-cache/fit-loop/runs.jsonl の一番新しい行が ${FIT_LOOP_STALE_HOURS}時間以内・数えた番が ${FIT_LOOP_MIN_TURNS}番以上・読めない答えが ${Math.round(FIT_LOOP_PARSE_FAIL_LINE * 100)}% 以下・P0 と P1 を回した晩は駅×一手の表（#2107）が晩の1行にある`,
     owner: "作業員W2",
-    next: "古い: JST 22時すぎに LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/fit-loop.ts --run（OpenAI の余り・上限 $8・既定 120番×P0/P1/P2/P4）を回す（毎晩の仕事に入れるかは統括役の決め）。番が少ない: 止まった訳（上限の手前・夜の窓の終わり）と飛ばした番（pos・docs・pii・id）を --summarize の出力で見る。読めない答えが多い: rows.jsonl の err を数え、指示文の版（sys）と答えの読み（parseFitAnswer）の食い違いを直す",
+    // 2026-12-30 作業員W2（#1721 (3)・統括役 12/30 15時台の決め「毎晩の仕事に入れる」）: 係が晩の初めに自分で積む（scripts/lib/fit-loop-auto.ts）・赤の1行に係の印の訳
+    next: "古い: 係が晩の初めに自分で積む（#1721 (3)・既定 on・止める EXAM_FIT_LOOP_AUTO=off）＝1行の終わりの「係の印」（exam-cache/fit-loop/auto/<晩>.json）の訳を読む: held＝試験の OpenAI の晩の残りが最低の分（30番）に届かない（2晩続いたら統括役が昼の OpenAI の試験の積みを減らす）・failed＝--add の断り・human＝人が積んだ・印が無い＝係が窓（JST 22〜2時）に動いていない。番が少ない: 1行の「止めた」（上限の手前・夜の窓の終わり・DB が続けて読めない）と「飛ばした番」（db・error・pos・docs・pii・id）を見る。読めない答えが多い: rows.jsonl の err を数え、指示文の版（sys）と答えの読み（parseFitAnswer）の食い違いを直す",
     kb: ["52a707ff", "f5a47e76"],
     ledgerItem: 1721,
     judge: (f) => fitLoopVerdict(f.fitLoop, f.nowMs),

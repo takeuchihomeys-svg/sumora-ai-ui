@@ -9,6 +9,7 @@ import {
   fitSetOf, flowLinesOf, flowTextOf, groupOfConv, mapBlockOf, materialsBlockOf, nowLineOf, parseFitAnswer, parseSteps, pickerValueOf, pickerValuesOf, runLineOf, scoreFit, stepStatsOf, summarizeFit,
   systemPromptOf, turnKeyOf, userMessageOf,
   NO_STATION, STATION_TABLE_VERSION, runStationOf, stationActTableOf, stationTableLinesOf,
+  FIT_DB_RETRY_WAIT_MS, FIT_DB_STREAK_STOP, dbStreakOf, readWithRetry,
   type FitRow, type FitTruth, type FitTurnIn, type FlowItem,
 } from "../fit-loop";
 import { fitLoopFacts, fitLoopVerdict, FIT_LOOP_STALE_HOURS } from "../fit-loop-files";
@@ -378,5 +379,80 @@ t("台本の形: テストの入口の後に LLM の口を読む・使い方の�
   assert.ok(src.includes("Math.min(10,") && src.includes("h.finish()"), "上限は $10 まで・終わりに入口の数え");
 });
 
-console.log(`\nfit-loop: ${pass} ok / ${fail} ng`);
-if (fail) process.exitCode = 1;
+// 2026-12-30 作業員W2（台帳 #1721 (3)・統括役 12/30 15時台の OK）: 12/29 の晩 -r1 は DB の切れ（conversations: TypeError: fetch failed）で作業の輪ごと落ち、
+//   晩の表と晩の1行を書かずに終わりの番号 1。読み直し1回・読めない会話は飛ばす・3会話続けて止める・飛ばしても止めても晩の1行を書く
+t("#1721 (3) 台本の形（DB の切れ）: 会話の読みを readWithRetry で包む・読めない会話は db で飛ばす・3会話で止める・途中の投げは error で飛ばす・晩の表と晩の1行は必ず書く", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "fit-loop.ts"), "utf8").replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const w0 = src.indexOf("const worker = async () => {"), w1 = src.indexOf("await Promise.all(Array.from({ length: concurrency }, () => worker()));");
+  assert.ok(w0 > 0 && w1 > w0, "作業の輪");
+  const w = src.slice(w0, w1);
+  assert.ok(w.includes("await readWithRetry(() => readConv(sb, c))") && !/await readConv\(/.test(w), "作業の輪の中で会話を裸で読まない（投げると輪ごと落ちる）");
+  const iDb = w.indexOf("skip(\"db\", es.length)"), iF = w.indexOf("dbStreak.fail()"), iStop = w.indexOf("stopWhy = st"), iOk = w.indexOf("dbStreak.ok()"), iTry = w.indexOf("try {"), iCatch = w.indexOf("} catch (err) {"), iErr = w.indexOf("skip(\"error\"");
+  const idx = [iDb, iF, iStop, iOk, iTry, iCatch, iErr];
+  assert.ok(idx.every((i) => i > 0) && idx.every((i, k) => k === 0 || i > idx[k - 1]), `並び（飛ばす→数える→止める→読めたら 0→会話の中→投げを受ける→error で飛ばす）: ${idx.join(",")}`);
+  assert.ok(w.slice(iDb, iOk).includes("continue;"), "読めない会話は次の会話へ");
+  const after = src.slice(w1, src.indexOf("printSummary(s, L);", w1));
+  assert.ok(after.includes("existsSync(rowsFile) ? readJsonl<FitRow>(rowsFile)"), "行が1つも無い晩も投げずに 0番");
+  assert.ok(after.includes("writeFileSync(join(outDir, \"summary.json\")") && after.includes("runLineOf(s, { stop: stopWhy, skip: Object.fromEntries(skips) })"), "晩の表と晩の1行（止めた訳と飛ばした番つき）");
+  assert.ok(after.indexOf("summary.json") < after.indexOf("runs.jsonl"), "表の後に1行");
+});
+t("#1721 (3) 晩の1行の stop・skip: --run の晩だけ（前の版の行と run を渡さない行は欄なし）・0 と数でない訳は書かない・0番の晩も1行", () => {
+  const s = summarizeFit([], { night: "2026-12-30", at: "2026-12-30T15:00:00.000Z" });
+  const plain = runLineOf(s);
+  assert.ok(!("stop" in plain) && !("skip" in plain), "run を渡さない行は今までの形");
+  const run = runLineOf(s, { stop: "DB が続けて読めない（3会話・線 3）", skip: { db: 9, error: 0, pos: 2, x: Number.NaN } });
+  assert.equal(run.stop, "DB が続けて読めない（3会話・線 3）"); assert.deepEqual(run.skip, { db: 9, pos: 2 });
+  assert.equal(run.turns, 0, "1行も無い晩も 0番の1行");
+  assert.deepEqual(runLineOf(s, { stop: null, skip: {} }), { ...plain, stop: null, skip: {} });
+});
+t("#1721 (3) 流れの点検 fit_loop_nightly: 止めた訳・飛ばした番・係の印（赤は一番新しい晩の印を訳と・緑は1行より新しい晩の印だけ）", () => {
+  const NOW = Date.parse("2026-12-31T00:00:00Z"); // JST 12/31 9時
+  const last = { at: new Date(NOW - 3 * H).toISOString(), night: "2026-12-30", v: "fit-v1", sys: "sys-v1", model: "gpt-6.2-sol", steps: ["P0", "P4"] as FitRow["step"][], turns: 60, calls: 240, usd: 1.3, parseFail: 2, head: { P0: { kind1: 30, kind3: 60, button1: 50, bp1: 20, path1: 60 } } };
+  const base = fitLoopVerdict({ last, runs: 1 }, NOW);
+  assert.equal(base.state, "ok", base.why);
+  const stopped = fitLoopVerdict({ last: { ...last, stop: "上限 $0.84 の手前", skip: { db: 4, pos: 0 } }, runs: 1 }, NOW);
+  assert.equal(stopped.state, "ok"); assert.equal(stopped.why, `${base.why}・止めた（上限 $0.84 の手前）・飛ばした番 db 4`);
+  assert.equal(fitLoopVerdict({ last: { ...last, stop: null, skip: {} }, runs: 1 }, NOW).why, base.why, "止めず飛ばさない晩は今までの1行");
+  // DB が切れて 0番の晩（12/29 の -r1 の形を直した後）: 晩の1行はある・数えた番が少ない赤に止めた訳と飛ばした番
+  const zero = runLineOf(summarizeFit([], { night: "2026-12-30", at: new Date(NOW - 3 * H).toISOString() }), { stop: "DB が続けて読めない（3会話・線 3）", skip: { db: 23 } });
+  const z = fitLoopVerdict({ last: zero, runs: 1 }, NOW);
+  assert.equal(z.state, "bad"); assert.ok(z.why.startsWith("数えた番が少ない（0番") && z.why.includes("・止めた（DB が続けて読めない（3会話・線 3））・飛ばした番 db 23"), z.why);
+  const held = { key: "2026-12-31", at: "2026-12-31T13:00:00.000Z", status: "held" as const, why: "試験の OpenAI の晩の残り $0.20 が当てはめの輪の最低の分 $0.84 に届かない" };
+  const newer = fitLoopVerdict({ last, runs: 1, auto: held }, NOW);
+  assert.equal(newer.state, "ok"); assert.equal(newer.why, `${base.why}・係の印 2026-12-31 held（${held.why}）`, "1行より新しい晩の印（行の無い晩に積まなかった訳）");
+  assert.equal(fitLoopVerdict({ last, runs: 1, auto: { ...held, key: "2026-12-30", status: "stacked" } }, NOW).why, base.why, "同じ晩の印は緑の1行に出さない");
+  const stale = fitLoopVerdict({ last: { ...last, at: new Date(NOW - 40 * H).toISOString() }, runs: 1, auto: { ...held, key: "2026-12-29" } }, NOW);
+  assert.equal(stale.state, "bad"); assert.ok(stale.why.startsWith("当てはめの輪が 40時間 回っていない") && stale.why.endsWith(`・係の印 2026-12-29 held（${held.why}）`), stale.why);
+  assert.ok(fitLoopVerdict({ last, runs: 1, auto: { ...held, why: "あ".repeat(300) } }, NOW).why.endsWith(`（${"あ".repeat(200)}）`), "訳は200字まで");
+  assert.equal(fitLoopVerdict({ last, runs: 1, auto: "壊れた" as unknown as null }, NOW).why, base.why, "印の形が崩れていても投げない");
+  assert.equal(fitLoopVerdict({ last, runs: 1, auto: null }, NOW).why, base.why);
+});
+
+const ta = async (name: string, f: () => Promise<void>) => { try { await f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
+void (async () => {
+  await ta("#1721 (3) 会話の読み: 投げたら5秒おいて1回だけ読み直す・2回とも投げたら ok=false と2回目の訳・skip の値はそのまま", async () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => { waits.push(ms); };
+    let n = 0;
+    assert.deepEqual(await readWithRetry(async () => { n++; return 7; }, { sleep }), { ok: true, value: 7, retried: false });
+    assert.equal(n, 1); assert.deepEqual(waits, [], "読めた時は待たない");
+    n = 0;
+    const b = await readWithRetry(async () => { n++; if (n === 1) throw new Error("conversations: TypeError: fetch failed"); return "ok"; }, { sleep });
+    assert.deepEqual(b, { ok: true, value: "ok", retried: true }); assert.equal(n, 2); assert.deepEqual(waits, [FIT_DB_RETRY_WAIT_MS]); assert.equal(FIT_DB_RETRY_WAIT_MS, 5000);
+    n = 0; waits.length = 0;
+    const c = await readWithRetry(async () => { n++; throw new TypeError(n === 1 ? "first" : "fetch failed"); }, { sleep });
+    assert.deepEqual(c, { ok: false, err: "TypeError: fetch failed" }); assert.equal(n, 2, "読み直しは1回だけ"); assert.deepEqual(waits, [5000]);
+    assert.deepEqual(await readWithRetry(async () => { throw "文字の投げ"; }, { sleep, waitMs: 1 }), { ok: false, err: "文字の投げ" });
+    assert.deepEqual(await readWithRetry(async () => ({ skip: "id" }), { sleep }), { ok: true, value: { skip: "id" }, retried: false }, "会話が引けない等の skip は投げない＝値で返る");
+  });
+  await ta("#1721 (3) 続けて読めない会話の数え: 3会話続けて止める・読めた会話で 0 に戻る", async () => {
+    assert.equal(FIT_DB_STREAK_STOP, 3);
+    const s = dbStreakOf();
+    assert.equal(s.fail(), null); assert.equal(s.fail(), null); assert.equal(s.count(), 2);
+    s.ok(); assert.equal(s.count(), 0, "読めた会話で 0 に戻る");
+    assert.equal(s.fail(), null); assert.equal(s.fail(), null); assert.equal(s.fail(), "DB が続けて読めない（3会話・線 3）");
+    assert.equal(dbStreakOf(1).fail(), "DB が続けて読めない（1会話・線 1）");
+  });
+  console.log(`\nfit-loop: ${pass} ok / ${fail} ng`);
+  if (fail) process.exitCode = 1;
+})();

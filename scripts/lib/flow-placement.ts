@@ -235,6 +235,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   EXAM_SELECT_BY_MARK: "next", // #1659
   EXAM_PROBLEM_RAG: "next", // #1660
   CONDUCTOR_LESSONS_FROM_EXAM: "next", // #1661
+  EXAM_FIT_LOOP_AUTO: "next", // #1721 (3) 当てはめの輪を係が晩の初めに積む（12/30 W2・既定 on・止める off）
   // ── 下流: 物件出しと拡張
   STAR_SENT_LIKE: "tool", // #379
   MOVE_IN_SET_AT_HISTORY: "tool", // #1533
