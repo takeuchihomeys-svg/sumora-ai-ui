@@ -235,7 +235,12 @@ for (const s of SPECS) {
   // ⑦ keep-warm: 段の読みを入れ物の前に置く
   const kw = byName("keep-warm GET");
   const kwSrc = read(kw.file);
-  const kwBroken = kwSrc.replace("  enterSwitchStage(await loadSwitchStageCtx(null));\n", "").replace("  const nowMs = Date.now();\n  if (busyOn) {", "  enterSwitchStage(await loadSwitchStageCtx(null));\n  const nowMs = Date.now();\n  if (busyOn) {");
+  //   2026-12-30 統括役: 目印は「if (busyOn) {」の1行だけにした（12/29 #2086 で nowMs と if の間に記録の行が入り、前の目印が合わず
+  //   入れ物の行が消えるだけの壊しになって KEEP_WARM_BUSY の訳が出ず落ちていた）。壊しが本当に行を動かしたかも先に確かめる
+  const KW_ENTER = "  enterSwitchStage(await loadSwitchStageCtx(null));\n";
+  const kwBroken = kwSrc.replace(KW_ENTER, "").replace("  if (busyOn) {\n", `${KW_ENTER}  if (busyOn) {\n`);
+  const kwReadAt = kwBroken.indexOf('stagedOn("KEEP_WARM_BUSY"');
+  ok(kwBroken.split(KW_ENTER).length === 2 && kwReadAt >= 0 && kwBroken.indexOf(KW_ENTER) > kwReadAt, "壊す⑦の目印が keep-warm に見つかる（形が変わったら目印を直す）");
   ok(kwBroken !== kwSrc && checkEntry(kwBroken, kw).some((m) => m.includes("KEEP_WARM_BUSY")), "壊す⑦（keep-warm で段の読みが入れ物の前）で落ちる");
   // ⑧ 朝の挨拶の輪: 会話ごとに入る行を消す
   const mg = byName("viewing-morning-greeting（会話ごと）");
