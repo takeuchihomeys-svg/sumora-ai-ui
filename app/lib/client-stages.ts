@@ -12,7 +12,9 @@ type Env = Record<string, string | undefined>;
 /** 画面で段を揃える名前（増やす時は1行。画面で読まれる段のスイッチだけ） */
 export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "CHECK_RESULT_AIX_OFFER", "STAFF_RESULT_TYPED_NUDGE", "CHECK_RESULT_PICK_FROM_RESULT", "AIX_PICKER_MOVE_1219", "PICKER_SUGGEST_PROMISE"];
 /** 2026-12-30 統括役（台帳 #2112・KB d23853c4）: 名簿のうち、画面が会話なしに読む名（stagedOnGlobal）。画面の会話なしの段は yuma・pct が off＝
- *  段の表で yuma・pct にすると画面では全員 off（効きも害も無く、on と off の比べも同じ物どうし）。段は off と all だけ（段上げの関所 stageUpHold が断る）。
+ *  段の表で yuma・pct にすると画面では全員 off（画面の部品の on と off の比べも同じ物どうし）。段は off と all だけ（段上げの関所 stageUpHold が断る）。
+ *  ZERO_INITIAL_COST_COND はサーバーでも会話の段で読む（customer-wants・property-brain・pref-map-arbiter-paths）＝yuma・pct ではサーバーだけ会話で分かれ、
+ *  on の組は画面の要望の札（WantChips 等）とサーバーの条件が食い違う。
  *  会話つきの口（clientStagedOnFor）に移したらここから外す（試験 client-stages-read-kind が画面のコードの読み口とこの名簿を突き合わせる） */
 export const CLIENT_GLOBAL_ONLY_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "AIX_PICKER_MOVE_1219"];
 /** 段上げの関所の理由（会話なしに読む名だけ・それ以外は null） */
