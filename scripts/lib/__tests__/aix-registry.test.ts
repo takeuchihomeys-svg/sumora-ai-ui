@@ -236,16 +236,47 @@ t("兄弟との境目の形: 「〜＝こちら」が先・ほかの選び先が
   }
 });
 
-t("竹内さんが確かめた印: 鍵ごとの KB の id が決めの id に入る（既定は空＝まだ確かめていない）", () => {
-  assert.deepEqual(AIX_MEANING_CONFIRMED, {});
+t("竹内さんが確かめた印: 鍵ごとの KB の id が決めの id に入る（差し替えの口・空なら印なし）", () => {
   const rs = buildRegistryRows({ staff, owner, whys, nowMs, confirmed: { "estimate_sheet/single": { kb: "abcd1234", on: "2026-12-28" }, "property_recommendation/条件広げピックアップ": { kb: "abcd5678", on: "2026-12-28" } } });
+  const none = buildRegistryRows({ staff, owner, whys, nowMs, confirmed: {} });
+  const noneOf = (k: string) => { const r = none.find((x) => x.key === k); assert.ok(r, `行 ${k}`); return r; };
   const c1 = rs.find((r) => r.key === "estimate_sheet/single")!, c2 = rs.find((r) => r.key === "property_recommendation/条件広げピックアップ")!;
   assert.ok(c1.decision_ids.includes("abcd1234"));
   assert.ok(c1.meaning!.endsWith(`${MEANING_HEAD.confirmed}竹内さん 2026-12-28（abcd1234）`), "意味の欄に確かめた印（日と KB の id）");
-  assert.equal(rowOf("property_recommendation/条件広げピックアップ").needs_owner_gold, true, "前提: お手本が足りない鍵");
+  assert.equal(noneOf("property_recommendation/条件広げピックアップ").needs_owner_gold, true, "前提: お手本が足りない鍵");
   assert.equal(c2.needs_owner_gold, false, "確かめた鍵はお手本の不足を外す");
-  assert.ok(!rowOf("estimate_sheet/single").decision_ids.includes("abcd1234"));
-  assert.ok(!rowOf("estimate_sheet/single").meaning!.includes(MEANING_HEAD.confirmed));
+  assert.ok(!noneOf("estimate_sheet/single").decision_ids.includes("abcd1234"));
+  assert.ok(!noneOf("estimate_sheet/single").meaning!.includes(MEANING_HEAD.confirmed));
+});
+
+t("竹内さんが確かめた印（2026-12-30・#1771 ④）: 問い5本の答えが既定の表に入る・ボタンごとに答えは1つ・答えで直した境目", () => {
+  const keys = Object.keys(AIX_MEANING_CONFIRMED);
+  assert.equal(keys.length, 27, "問い5本の鍵 27（ボタンの頭の行 4・ピッカー 23）");
+  const rowKeys = new Set(rows.map((r) => r.key));
+  for (const k of keys) {
+    const c = AIX_MEANING_CONFIRMED[k];
+    assert.ok(rowKeys.has(k), `表の行に無い鍵 ${k}`);
+    assert.match(c.kb, /^[0-9a-f]{8}$/, `KB の id ${k}`);
+    assert.match(c.on, /^2026-12-2[78]$/, `答えの日 ${k}`);
+    const r = rowOf(k);
+    assert.ok(r.decision_ids.includes(c.kb), `決めの id に入る ${k}`);
+    assert.ok(r.meaning!.includes(`${MEANING_HEAD.confirmed}竹内さん ${c.on}（${c.kb}）`), `意味の欄に確かめた印 ${k}`);
+    assert.equal(r.needs_owner_gold, false, `お手本の不足を外す ${k}`);
+  }
+  // 物件確認した の頭の行は 確認した（条件・交渉）と同じ1行＝付けない（問い 9fb916c5 は 物件確認した（募集状況）だけ）・問いに無い鍵は印なし
+  assert.ok(!("property_check_result" in AIX_MEANING_CONFIRMED));
+  assert.ok(!rowOf("property_check_result/mgmt_pet").meaning!.includes(MEANING_HEAD.confirmed), "問いに無い鍵は印なし");
+  const byType = new Map<string, Set<string>>();
+  for (const k of keys) { const t0 = k.split("/")[0]; byType.set(t0, (byType.get(t0) ?? new Set<string>()).add(AIX_MEANING_CONFIRMED[k].kb)); }
+  assert.deepEqual([...byType.keys()].sort(), ["estimate_sheet", "property_check_result", "property_recommendation", "property_send", "viewing_invite"]);
+  for (const [t0, ids] of byType) assert.equal(ids.size, 1, `ボタンごとに答えは1つ ${t0}`);
+  // 答えで直した境目: 物件ピックアップした はお客様が自分で広げた後は 初回／新着（852ab37e）・物件確認した は満室と「他の部屋は？」の重なりで 別の部屋について確認した を使わない（3e5abad5）
+  const widen = rowOf("property_send/widen").boundary!;
+  assert.ok(widen.includes("お客様が自分で条件を広げた") && widen.includes("852ab37e"), "広げた時の分かれ目");
+  assert.ok(!/お客様が条件を広げた＝こちら/.test(widen), "お客様が広げた時を こちら にしない");
+  assert.ok(rowOf("property_send/normal").boundary!.includes("852ab37e"));
+  assert.ok(rowOf("property_check_result/other_room_check").boundary!.includes("この重なりではこちらを使わない 3e5abad5"));
+  assert.ok(rowOf("property_check_result/alternative").boundary!.includes("3e5abad5") && rowOf("property_check_result/unavailable").boundary!.includes("3e5abad5"));
 });
 
 t("ブレインの一覧（catalogBlockForBrain）は目的・変わる事・兄弟との境目を読まない（材料は1文字も変わらない）", () => {

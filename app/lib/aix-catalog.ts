@@ -302,11 +302,11 @@ const PICKER_MEANING: Readonly<Record<string, { effect: string; sibling: string 
   },
   "property_check_result/alternative": {
     effect: "聞かれたお部屋は満室と伝え、同じ建物で募集中の別の部屋を送る（同じ間取り／違う間取りは子のピッカー・残り1部屋のボタン・募集終了の部屋と代わりの部屋は自動で読み取る 33ceda3b・857788d6）。御見積書を同封する時もある（82027521）",
-    sibling: "聞かれたお部屋が満室で同じ建物に別の空きがある＝こちら。聞かれたお部屋が空いている＝物件あった／建物に空きが無い＝物件なかった／お客様が別の部屋・別の間取りの有無を聞いた＝別の部屋について確認した",
+    sibling: "聞かれたお部屋が満室で同じ建物に別の空きがある＝こちら（お客様が「他の部屋はありますか」とも聞いていた時もこちら・3e5abad5）。聞かれたお部屋が空いている＝物件あった／建物に空きが無い＝物件なかった／聞かれたお部屋の結果と重ならずに別の部屋・別の間取りの有無だけを聞かれた＝別の部屋について確認した",
   },
   "property_check_result/unavailable": {
     effect: "募集終了・満室という結果を送る（見積書を作ろうとして終わっていた時も）。続きは引き続き探す・代わりの物件（物件ピックアップした→代替物件送り／物件オススメ→代替）",
-    sibling: "聞かれたお部屋も同じ建物の別の部屋も空いていない＝こちら。同じ建物に別の空きがある＝別の部屋が募集してた／空いているが専任で紹介できない＝専任物件だった",
+    sibling: "聞かれたお部屋も同じ建物の別の部屋も空いていない＝こちら（「他の部屋は？」とも聞かれていて建物に空きが無い時もこちら・3e5abad5）。同じ建物に別の空きがある＝別の部屋が募集してた／空いているが専任で紹介できない＝専任物件だった",
   },
   "property_check_result/exclusive": {
     effect: "専任物件のため弊社からご紹介できないという結果を送る。続きは代わりの物件（afd42bea）",
@@ -322,20 +322,20 @@ const PICKER_MEANING: Readonly<Record<string, { effect: string; sibling: string 
   },
   "property_check_result/other_room_check": {
     effect: "同じ建物の別の部屋・別の間取りがあるか（ある／ない）の結果を送る",
-    sibling: "お客様が同じ建物の別の部屋・間取りの有無を聞いた＝こちら（空きの有無と同じ扱い・e2b9458c）。聞かれたお部屋が満室で代わりに別の部屋＝別の部屋が募集してた／建物の募集中の号室の一覧＝物件について（募集号室）",
+    sibling: "聞かれたお部屋の結果と重ならずに、お客様が同じ建物の別の部屋・間取りの有無を聞いた＝こちら（空きの有無と同じ扱い・e2b9458c）。聞かれたお部屋が満室で「他の部屋は？」とも聞かれていた＝別の部屋が募集してた（空きがあれば・この重なりではこちらを使わない 3e5abad5）／その重なりで建物に空きが無い＝物件なかった（3e5abad5）／建物の募集中の号室の一覧＝物件について（募集号室）",
   },
   // 物件ピックアップした: 束の送り方（aix/action の send_mode ごとの文の作り）
   "property_send/normal": {
     effect: "ご条件からピックアップした束を初めて送る文（「ご条件からピックアップさせて頂きました」の形＋内覧のご案内の1文）",
-    sibling: "まだ物件を送っていないお客様＝こちら。前に送った後に新しく出た物件＝新着まとめ／希望どおりが少なく条件を広げた＝条件広げまとめ／気にされた物件が満室・紹介不可の代わり＝代替物件送り",
+    sibling: "まだ物件を送っていないお客様＝こちら（お客様が自分で条件を広げた後も新しいご条件どおりとしてこちら・852ab37e）。前に送った後に新しく出た物件＝新着まとめ／希望どおりが少なくこちらが条件を広げて探した＝条件広げまとめ／気にされた物件が満室・紹介不可の代わり＝代替物件送り",
   },
   "property_send/new_arrival": {
     effect: "前に送った後に新しく募集に出た物件を知らせる文（「新着で〜お部屋が○件募集にでました」・エリアと間取りを必ず入れる・内覧のご案内は入れない・申込の1行は選んだ時だけ）",
-    sibling: "前に送った後の新着を2件以上まとめて＝こちら（初めて送る時は初回まとめ）。新着が1件で推す時＝物件オススメ→新着1件（1件ならオススメ・複数ならピックアップ ef5b7dbe・新着は1件が目安 4d91e2c8）",
+    sibling: "前に送った後の新着を2件以上まとめて＝こちら（初めて送る時は初回まとめ・お客様が自分で条件を広げた後の新着もこちら 852ab37e）。新着が1件で推す時＝物件オススメ→新着1件（1件ならオススメ・複数ならピックアップ ef5b7dbe・新着は1件が目安 4d91e2c8）",
   },
   "property_send/widen": {
     effect: "条件を広げて探した束を送る文（広げた条件ごとに具体的な数値・エリア名で1文ずつ説明・内覧のご案内は入れない）",
-    sibling: "希望どおりが少なく条件を広げて探した・お客様が条件を広げた＝こちら。広げずにご条件どおり＝初回まとめ／新着まとめ",
+    sibling: "希望どおりが少なく、こちらが条件を広げて探した＝こちら（広げた条件を1文ずつ説明）。お客様が自分で条件を広げた（家賃の上限を上げた等）後の束＝初回まとめ／新着まとめ（新しいご条件どおりとして・条件広げまとめにしない 852ab37e）／広げずにご条件どおり＝初回まとめ／新着まとめ",
   },
   "property_send/alternative": {
     effect: "気にされた物件が空いていなかった代わりの束を送る文（「先ほどの物件は空室がない状況でしたが…代替のお部屋」＋内覧のご案内）",
@@ -397,8 +397,49 @@ const PICKER_MEANING: Readonly<Record<string, { effect: string; sibling: string 
 /**
  * 竹内さんが意味を確かめたボタン・ピッカー（鍵 → 記録した設計知見の id・日）。#1771 ③ の問いの答えを ④ で設計知見に1本ずつ入れたら、ここに足す
  *   （表は毎朝コードから作り直す＝確かめた意味はコードと設計知見に残る・朝の作り直しで消えない）。答えに合わせて上の文も直す
+ *   2026-12-30 統括役（#1771 ④・竹内さん 12/30 昼「AIX のピッカーやボタンのところ、それぞれのデータベースをちゃんと整理して」KB 05036e16）:
+ *   12/27〜28 の問い5本の答えを入れた（答えから2日、この表は空のままだった＝決めたのに届いていない）。
+ *   確かめたのは竹内さんに見せた要約の粒（目的・ピッカーの分かれ目・隣との境目）だけ。2通目の言い回しなど細かい文は確かめていない（各 KB の本文の注）。
+ *   答えで直した文: 物件ピックアップした の3つ（お客様が自分で広げた後は新しいご条件どおり＝初回／新着・852ab37e）、
+ *   物件確認した の3つ（満室と「他の部屋は？」が重なった時は 別の部屋が募集してた／物件なかった・別の部屋について確認した は使わない・3e5abad5）。
+ *   ブレインが読む一覧の文（PICKER_KNOW の when・BUTTON_MAP）の同じ2か所はここでは直さない（変えるとブレインの材料が変わる＝試験が要る）。
+ *   直す所は AIX_CATALOG_DECIDED の表（#1943・作業員W1）に入れて off/on で比べる。
+ *   物件確認した の頭の行（鍵 property_check_result）は 確認した（条件・交渉）と同じ1行なので付けない（問い 9fb916c5 は 物件確認した（募集状況）だけ）。
  */
-export const AIX_MEANING_CONFIRMED: Readonly<Record<string, { kb: string; on: string }>> = {};
+export const AIX_MEANING_CONFIRMED: Readonly<Record<string, { kb: string; on: string }>> = {
+  // 内覧日調整（内覧へ！）: 問い 02758123「この通り」
+  viewing_invite: { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/通常": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/内覧日指定あり": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/退去予定物件": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/日程変更": { kb: "cea3926b", on: "2026-12-27" },
+  // 見積書送る: 問い 3c83305f「この通り」
+  estimate_sheet: { kb: "34f3ef9a", on: "2026-12-27" },
+  "estimate_sheet/single": { kb: "34f3ef9a", on: "2026-12-27" },
+  "estimate_sheet/multi": { kb: "34f3ef9a", on: "2026-12-27" },
+  // 物件オススメ（1件特にオススメ）: 問い 16118403「この通り」
+  property_recommendation: { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/継続ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/新着1件": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/新規ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/条件広げピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/代替ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/現状伝えて1件": { kb: "8cfec93c", on: "2026-12-27" },
+  // 物件ピックアップした: 問い f8910976「イ 新しいご条件どおり」
+  property_send: { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/normal": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/new_arrival": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/widen": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/alternative": { kb: "852ab37e", on: "2026-12-27" },
+  // 物件確認した（募集状況）: 問い 9fb916c5（12/28 0時台・満室と別の部屋の重なりの分かれ目）
+  "property_check_result/available": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/alternative": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/unavailable": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/exclusive": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/move_in_date": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/interior_photo": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/other_room_check": { kb: "3e5abad5", on: "2026-12-28" },
+};
 
 /** ボタンの意味（目的・送る情報・使う時・線）。一覧に無いボタンは null（表のボタンだけの行が読む） */
 export function buttonMeaningOf(aixType: string): { purpose: string; staffOnly: string; when: string; lines: string } | null {
