@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   GRASP_HIT_FIELDS, GRASP_HIT_VERSION, GRASP_HIT_SOURCE, HES_NONE, SIG_ORDER, graspHitMetricOf, graspLabelOf, graspMoveOf, moveKeyOf, graspTruthOf,
   stationVerdictOf, stationsOfLabel, orderEffectOf, sigMonotoneOf, graspHitTallyOf, graspHitQualityRows, graspHitLinesOf, mindsetPartsOf, graspTurnInOfRow, GRASP_HIT_TV_COLUMNS,
-  type GraspTurnIn, type OrderSample,
+  NOT_INDEPENDENT_NOTE, type GraspTurnIn, type OrderSample,
 } from "../grasp-hit";
 import { tableRowOutcomeOf } from "../grasp-reread";
 import { digestFieldOf } from "../../../app/lib/grasp-dictionary";
@@ -39,6 +39,8 @@ t("欄の一覧: 鍵は把握の辞書の把握に入る欄（grasp が out で�
   assert.equal(graspHitMetricOf("sg"), "grasp:hit:sg");
   for (const d of GRASP_HIT_FIELDS) assert.ok(!graspHitMetricOf(d.key).startsWith("grasp:substate"), "#2081 の物差しと名が重ならない");
   assert.deepEqual(SIG_ORDER, ["none", "soft", "strong", "peak"]);
+  assert.deepEqual(GRASP_HIT_FIELDS.filter((d) => d.how === "station").map((d) => [d.key, d.judge]), [["sg", "stage"], ["cp", "checkpoint"], ["ar", "stage"]], "cp だけ語の集まりで照らす（統括役 12/31）");
+  assert.deepEqual(GRASP_HIT_FIELDS.filter((d) => !d.independent).map((d) => d.key), ["ar"], "決まりが作る ar だけ独立した正解ではない");
 });
 
 t("札の読み: 辞書の name で読む・空と型の違いは null・ar は駅の id だけ・ms は状態だけ（決め手の残りの点は別に分ける）", () => {
@@ -118,6 +120,15 @@ t("段の照らし: 駅の正本 sameStation（searching は条件ヒアリン�
   assert.deepEqual(stationsOfLabel("viewing"), ["viewing_arrange"]);
   assert.deepEqual(stationsOfLabel("contract"), [], "成約の札は地図の駅に寄らない（地図の外）");
   assert.deepEqual(stationsOfLabel("なにか"), [], "知らない札はどの駅にも寄らない（いつも外れ＝札の表で見せる）");
+  // 段の点検 cp は語の集まり（route-record.CP_NODES_OF）で照らす（駅1つの照らしは上のまま）
+  assert.deepEqual(stationVerdictOf("proposing", at("pickup"), "checkpoint"), { ok: true, why: "" }, "pickup は proposing（統括役 12/31）");
+  assert.deepEqual(stationVerdictOf("proposing", at("estimate"), "checkpoint"), { ok: true, why: "" });
+  assert.deepEqual(stationVerdictOf("hearing", at("pickup"), "checkpoint"), { ok: false, why: "" });
+  assert.deepEqual(stationVerdictOf("viewing", at("viewing_scheduled"), "checkpoint"), { ok: true, why: "" }, "集まりでは内覧の3駅");
+  assert.deepEqual(stationVerdictOf("contract", at("proposing"), "checkpoint"), { ok: null, why: "駅に寄せられない" }, "contract は照らさない（対象外）");
+  assert.deepEqual(stationVerdictOf("proposing", at("pickup")), { ok: false, why: "" }, "照らし方を言わない時は駅1つ");
+  assert.deepEqual(stationsOfLabel("proposing", "checkpoint"), ["pickup", "proposing", "interested", "estimate"], "札→駅の表も同じ正本から");
+  assert.deepEqual(stationsOfLabel("viewing", "checkpoint"), ["viewing_arrange", "viewing_scheduled", "viewed"]);
 });
 
 t("札の並びの効き: 札ごとの割合・会話で前と後に分けて前の割合で後を当てた Brier と札の無い全体の割合の Brier・改善の割合・数の少ない札は全体の割合・並び", () => {
@@ -171,8 +182,14 @@ t("数え: 欄×駅・照らせない訳・読み無し・札×一手の重な�
   const sg = g.keys.sg, cp = g.keys.cp, ar = g.keys.ar;
   assert.deepEqual([sg.judged, sg.hit, sg.miss, sg.suspectReuse], [3, 3, 0, 0]);
   assert.deepEqual(sg.unjudged, { 駅が無い: 1, 地図の外の駅: 1, 札が空: 1 });
-  assert.deepEqual([cp.judged, cp.hit, cp.miss, cp.suspectReuse], [3, 1, 2, 1]);
-  assert.deepEqual(cp.byStation, { hearing: { n: 1, hit: 1, miss: 0, suspectReuse: 0 }, proposing: { n: 1, hit: 0, miss: 1, suspectReuse: 1 }, estimate: { n: 1, hit: 0, miss: 1, suspectReuse: 0 } });
+  // cp は語の集まりで照らす: proposing の札は見積の駅でも当たり（駅ぴったりでは外れ＝exact に残す）
+  assert.deepEqual([cp.judged, cp.hit, cp.miss, cp.suspectReuse], [3, 2, 1, 1]);
+  assert.deepEqual(cp.byStation, { hearing: { n: 1, hit: 1, miss: 0, suspectReuse: 0, exactHit: 1 }, proposing: { n: 1, hit: 0, miss: 1, suspectReuse: 1, exactHit: 0 }, estimate: { n: 1, hit: 1, miss: 0, suspectReuse: 0, exactHit: 0 } });
+  assert.deepEqual(cp.exact, { judged: 3, hit: 1 }, "駅がぴったり合った数（分母は集まりの当たりと同じ照らせた番）");
+  assert.deepEqual(cp.stationMap, { hearing: ["inquiry", "hearing"], proposing: ["pickup", "proposing", "interested", "estimate"] });
+  assert.equal(sg.exact, undefined, "駅1つで照らす欄に exact は無い");
+  assert.equal(sg.byStation.hearing?.exactHit, undefined);
+  assert.deepEqual([sg.independent, cp.independent, ar.independent], [true, true, false]);
   assert.deepEqual([ar.judged, ar.hit, ar.miss, ar.suspectReuse], [3, 2, 1, 1]);
   assert.deepEqual(cp.unjudged, { 札が空: 3 }, "札の無い番は駅が無くても札が空");
   const lone = graspHitTallyOf([turn({ conv: "e1", at: at0, routeNode: null, f: { stage_now: "proposing" } })], NOW);
@@ -186,8 +203,8 @@ t("数え: 欄×駅・照らせない訳・読み無し・札×一手の重な�
   assert.equal(g.order.sig.a30.rate.none.n, 1, "買う合図の札の無い番は並びに入れない（none に数えない）");
   assert.equal(g.order.hes.a30.rate[HES_NONE].n, 6, "迷いの無い番も並びの効きに入る");
   const same = graspHitTallyOf([
-    turn({ conv: "d1", at: at0, routeNode: "estimate", f: { checkpoint_stage: "proposing" } }),
-    turn({ conv: "d1", at: at0 + D, routeNode: "estimate", f: { checkpoint_stage: "proposing" } }),
+    turn({ conv: "d1", at: at0, routeNode: "estimate", f: { checkpoint_stage: "viewing" } }),
+    turn({ conv: "d1", at: at0 + D, routeNode: "estimate", f: { checkpoint_stage: "viewing" } }),
   ], NOW);
   assert.deepEqual([same.keys.cp.miss, same.keys.cp.suspectReuse], [2, 0], "同じ駅で同じ札の外れは使い回しの疑いにしない（駅が変わった時だけ）");
   const shuffled = graspHitTallyOf([xs[4], xs[1], xs[6], xs[0], xs[3], xs[2], xs[5]], NOW);
@@ -211,8 +228,30 @@ t("行: scope takeuchi・名は grasp:hit:<鍵>・段は当たりの割合・買
   assert.equal(rows[1].value, 100, "買う合図が申込を分ける時の改善");
   assert.deepEqual(qualityDailyRowProblems(rows), { badScope: [], dupKeys: [] });
   const lines = graspHitLinesOf(g);
-  assert.match(lines[0], /^把握の欄ごとの当たり（grasp-hit@1・竹内さんの本線の番 24・読みあり 24/);
-  assert.ok(lines.some((l) => l.startsWith("  段 sg: 照らせた 24・当たり 66.7%")));
+  assert.match(lines[0], /^把握の欄ごとの当たり（grasp-hit@2・竹内さんの本線の番 24・読みあり 24/);
+  assert.ok(lines.some((l) => l.startsWith("  段 sg: 当たり 16/24（66.7%）・使い回しの疑い 0")), "見出しの数は当たり/照らせた の形");
+  assert.equal(sg.detail.independent, true);
+  assert.equal(sg.detail.exact, undefined);
+  // cp（語の集まり）と ar（参考）の行
+  const ys: GraspTurnIn[] = [
+    turn({ conv: "p1", at: NOW - 50 * D, routeNode: "pickup", f: { checkpoint_stage: "proposing", route: "pickup|-|-" } }),
+    turn({ conv: "p2", at: NOW - 49 * D, routeNode: "estimate", f: { checkpoint_stage: "proposing", route: "estimate|-|-" } }),
+    turn({ conv: "p3", at: NOW - 48 * D, routeNode: "proposing", f: { checkpoint_stage: "proposing", route: "proposing|-|-" } }),
+  ];
+  const gy = graspHitTallyOf(ys, NOW);
+  const ry = graspHitQualityRows(gy, "2026-12-31");
+  const cpRow = ry.find((r) => r.metric === "grasp:hit:cp"), arRow = ry.find((r) => r.metric === "grasp:hit:ar");
+  assert.equal(cpRow?.value, 100, "見出しは語の集まりの当たり");
+  assert.deepEqual(cpRow?.detail.exact, { hit: 1, judged: 3, pct: 33.3, how: "駅がぴったり合った数（route-record.sameStation）" }, "駅ぴったりの数も detail に残す");
+  assert.equal(cpRow?.detail.independent, true);
+  assert.deepEqual((cpRow?.detail.by_station as Record<string, unknown>).pickup, { n: 1, hit: 1, miss: 0, suspectReuse: 0, exactHit: 0, hit_pct: 100, exact_pct: 0 });
+  assert.match(String(cpRow?.detail.how), /CP_NODES_OF/);
+  assert.equal(arRow?.detail.independent, false, "ar は独立した正解ではない印");
+  assert.equal(arRow?.detail.independent_note, NOT_INDEPENDENT_NOTE);
+  const ly = graspHitLinesOf(gy);
+  assert.ok(ly.some((l) => l.startsWith("  段 cp: 当たり 3/3（100%・語の集まりで照らす）・駅ぴったり 1/3（33.3%）")), ly.join("\n"));
+  const arLine = ly.find((l) => l.startsWith("  段 ar"));
+  assert.ok(arLine && arLine.startsWith("  段 ar（参考・") && arLine.includes("一致 3/3") && !arLine.includes("当たり 3/3"), "ar の行は参考で、当たりと書かない");
   assert.ok(lines.some((l) => l.startsWith("  意図 intent: 読み 24（question 24）・次の一手と合う表は OK 待ち")));
   assert.ok(!lines.join("\n").includes("c1"), "会話の id は行に出さない");
   assert.deepEqual(graspHitQualityRows(graspHitTallyOf([], NOW), "2026-12-31"), [], "番の無い朝は行なし（推測で 0 にしない）");
@@ -249,6 +288,7 @@ t("台本の配線: 朝の数え（grasp-hit-daily.ts）は --hit の時だけ�
   assert.ok(src.includes("if (HIT) {") && src.includes("graspHitTallyOf(") && src.includes("graspHitQualityRows("));
   assert.ok(src.includes("...(WRITE && HIT ? hitRows : [])") && src.indexOf("if (!WRITE) {") > src.indexOf("if (HIT) {"), "書くのは両方の時だけ（数えるのは書かない時も）");
   assert.ok(src.includes(".eq(\"writer\", \"takeuchi\")") && src.includes("splitTurnRows("), "竹内さんの本線の番だけ");
+  assert.ok(src.includes("const head = hitRows.filter((r) => r.detail.independent !== false), ref = hitRows.filter((r) => r.detail.independent === false);") && src.includes("参考（独立した正解ではない）"), "独立した正解でない欄（ar）は行の案の見出しに混ぜず参考に分ける");
 });
 
 console.log(`grasp-hit ok ${ok}`);

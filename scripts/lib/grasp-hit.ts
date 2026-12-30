@@ -9,14 +9,17 @@
 //      その後の結末（表の行の結末の正本 grasp-reread.tableRowOutcomeOf＝turnOutcomeOf の内覧14日・申込30日・止まった7日・窓が閉じていない番は null・写さない）。
 //      第2の竹内の答えは番ごとに残っていない＝null（口だけ置く）。
 //      例外: 読みの無い番（数えるだけ・読み直しは #1957 ⑥ A5）・札が空・駅の無い番・地図の外の駅（成約など MAIN_ROUTE の外）・時刻の読めない番。
-//   ③ 入れ物: 段 sg・cp・ar は駅の正本 app/lib/route-record.sameStation（STATUS_TO_NODE・searching は3駅）で表の駅と照らす。
+//   ③ 入れ物: 段 sg・ar は駅の正本 app/lib/route-record.sameStation（STATUS_TO_NODE・searching は3駅）で表の駅と照らす。
+//      段の点検 cp は語が5つで地図の駅より粗い＝駅の正本の語の集まり route-record.CP_NODES_OF（sameCheckpointStation）で照らし、見出しの数は集まりの当たり。
+//      駅がぴったり合った数（sameStation）は detail の exact に残す（粗い照らしで細かい外れが消えないように・統括役 12/31 の足し②）。
+//      ar は決まりが作る欄（表の駅と元が近い）＝独立した正解ではない＝detail に印（independent: false）を付け、見出しの当たりに混ぜない（足し④）。
 //      買う合図 sig と迷い hes は1番ずつの外れでなく札の並びの効き（札ごとの割合と Brier・会話で前と後に分ける＝meter-brier.convSplitOf）を値にする（統括役 12/29 の足し①）。
 //      意図 intent・気持ち emo・考え方 ms は「次の一手と合う」表がまだ無い＝札×一手の家の重なりだけ出して値は出さない（表は全部を見せて統括役の OK の後に足す・足し④と同じ）。
 //      同じ札のまま駅が変わった外れは「使い回しの疑い」として別に数える（外さない・足し②）。台帳の行は同じマスが2朝続けて外れ5番以上の時だけ（足し③・ここは数えるだけ）。
 //   ④ 言い直し: AIX-META の欄ごとの読みが、竹内さんが実際にした事とその後の結末に合っているかを、欄ごと・駅ごとに数える（外れの多い欄から直して同じ物差しで上がったかを見る）。
 // 重ねない: #2081 grasp:substate（判断書の細かい状態の入る率・scripts/lib/digest-substate-rate.ts）・#2092（RAG に AIX-META）・#1957 ⑥ A5（読みの無い番の読み直し）。
 // テスト: scripts/lib/__tests__/grasp-hit.test.ts
-import { sameStation } from "../../app/lib/route-record";
+import { sameStation, sameCheckpointStation } from "../../app/lib/route-record";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { aixFamilyOf } from "../../app/lib/aix-family";
@@ -25,23 +28,31 @@ import type { TurnOutcome } from "./turn-outcomes";
 import { tableRowOutcomeOf } from "./grasp-reread";
 import { convSplitOf } from "./meter-brier";
 
-export const GRASP_HIT_VERSION = "grasp-hit@1";
+export const GRASP_HIT_VERSION = "grasp-hit@2";
 export const GRASP_HIT_SOURCE = "grasp-hit-daily";
 
 export type GraspHitKey = "sg" | "cp" | "ar" | "intent" | "sig" | "hes" | "emo" | "ms";
 export type GraspHitHow = "station" | "order" | "table";
 export type GraspHitField = "段" | "意図" | "買う合図" | "気持ち" | "考え方";
-/** 物差しの欄（鍵は把握の辞書の key・読むのは辞書の name）。how: station＝表の駅と照らす・order＝札の並びの効き・table＝表の OK 待ち（重なりだけ） */
-export const GRASP_HIT_FIELDS: ReadonlyArray<{ key: GraspHitKey; field: GraspHitField; how: GraspHitHow }> = [
-  { key: "sg", field: "段", how: "station" },
-  { key: "cp", field: "段", how: "station" },
-  { key: "ar", field: "段", how: "station" },
-  { key: "intent", field: "意図", how: "table" },
-  { key: "sig", field: "買う合図", how: "order" },
-  { key: "hes", field: "買う合図", how: "order" },
-  { key: "emo", field: "気持ち", how: "table" },
-  { key: "ms", field: "考え方", how: "table" },
+/** 段の照らし方: stage＝駅の正本 sameStation（段の語・駅の id）・checkpoint＝段の点検の語の集まり sameCheckpointStation（CP_NODES_OF） */
+export type GraspHitJudge = "stage" | "checkpoint";
+export type GraspHitFieldDef = { key: GraspHitKey; field: GraspHitField; how: GraspHitHow; judge?: GraspHitJudge; independent: boolean };
+/**
+ * 物差しの欄（鍵は把握の辞書の key・読むのは辞書の name）。how: station＝表の駅と照らす・order＝札の並びの効き・table＝表の OK 待ち（重なりだけ）。
+ *   independent: 表の駅（正解）と別の元から作る札か。ar は決まりが作る欄で表の駅と元が近い＝false（detail に印・見出しの当たりに混ぜない）
+ */
+export const GRASP_HIT_FIELDS: ReadonlyArray<GraspHitFieldDef> = [
+  { key: "sg", field: "段", how: "station", judge: "stage", independent: true },
+  { key: "cp", field: "段", how: "station", judge: "checkpoint", independent: true },
+  { key: "ar", field: "段", how: "station", judge: "stage", independent: false },
+  { key: "intent", field: "意図", how: "table", independent: true },
+  { key: "sig", field: "買う合図", how: "order", independent: true },
+  { key: "hes", field: "買う合図", how: "order", independent: true },
+  { key: "emo", field: "気持ち", how: "table", independent: true },
+  { key: "ms", field: "考え方", how: "table", independent: true },
 ];
+/** 独立した正解でない欄の印の訳（detail と朝の行に出す） */
+export const NOT_INDEPENDENT_NOTE = "決まりが作る欄（表の駅と元が近い）＝独立した正解ではない・見出しの当たりに混ぜない";
 export const graspHitMetricOf = (k: GraspHitKey): string => `grasp:hit:${k}`;
 /** 買う合図の札の並び（弱い→強い）。割合が並びの通りに上がるかを見る */
 export const SIG_ORDER: readonly string[] = ["none", "soft", "strong", "peak"];
@@ -121,17 +132,20 @@ export function graspTruthOf(t: GraspTurnIn, nowMs: number): GraspTruth {
 }
 
 export type StationVerdict = { ok: boolean | null; why: string };
-/** 段の札（sg・cp・ar の駅）を表の駅と照らす（駅の正本 sameStation）。照らせない時は訳 */
-export function stationVerdictOf(label: string | null, truth: Pick<GraspTruth, "station" | "inMap">): StationVerdict {
+/** 照らし方ごとの駅の正本（写さない）: stage＝sameStation・checkpoint＝sameCheckpointStation（CP_NODES_OF） */
+const judgeOf = (judge: GraspHitJudge) => (judge === "checkpoint" ? sameCheckpointStation : sameStation);
+/** 段の札（sg・cp・ar の駅）を表の駅と照らす（駅の正本・cp は語の集まり）。照らせない時は訳 */
+export function stationVerdictOf(label: string | null, truth: Pick<GraspTruth, "station" | "inMap">, judge: GraspHitJudge = "stage"): StationVerdict {
   if (!label) return { ok: null, why: "札が空" };
   if (!truth.station) return { ok: null, why: "駅が無い" };
   if (!truth.inMap) return { ok: null, why: "地図の外の駅" };
-  const s = sameStation(truth.station, label);
+  const s = judgeOf(judge)(truth.station, label);
   return s === null ? { ok: null, why: "駅に寄せられない" } : { ok: s, why: "" };
 }
-/** 札→駅（正本 sameStation が同じと言う地図の駅の全部・札の表を全部見せる時に使う＝表を写さない） */
-export function stationsOfLabel(label: string): string[] {
-  return (MAIN_ROUTE as readonly string[]).filter((n) => sameStation(n, label) === true);
+/** 札→駅（正本が同じと言う地図の駅の全部・札の表を全部見せる時に使う＝表を写さない） */
+export function stationsOfLabel(label: string, judge: GraspHitJudge = "stage"): string[] {
+  const same = judgeOf(judge);
+  return (MAIN_ROUTE as readonly string[]).filter((n) => same(n, label) === true);
 }
 
 export type OrderSample = { conv: string; at: number; label: string; v14: boolean | null; a30: boolean | null; s7: boolean | null };
@@ -166,10 +180,13 @@ export function sigMonotoneOf(rate: OrderEffect["rate"], minN = ORDER_MIN_N): bo
   return xs.length >= 2 ? xs.every((v, i) => i === 0 || v >= xs[i - 1]) : null;
 }
 
-export type HitCell = { n: number; hit: number; miss: number; suspectReuse: number };
+/** exactHit は語の集まりで照らす欄（cp）だけ: 駅がぴったり合った番（sameStation） */
+export type HitCell = { n: number; hit: number; miss: number; suspectReuse: number; exactHit?: number };
 export type KeyTally = {
-  key: GraspHitKey; field: GraspHitField; how: GraspHitHow;
+  key: GraspHitKey; field: GraspHitField; how: GraspHitHow; judge?: GraspHitJudge; independent: boolean;
   read: number; judged: number; hit: number; miss: number; suspectReuse: number;
+  /** 語の集まりで照らす欄（cp）だけ: 照らせた番のうち駅がぴったり合った数（粗い照らしで細かい外れが消えないように） */
+  exact?: { judged: number; hit: number };
   unjudged: Record<string, number>; byStation: Record<string, HitCell>;
   labels: Record<string, number>;
   /** 札×一手の家（table の欄の表の案を作る元・station の欄にも出す） */
@@ -187,7 +204,12 @@ export type GraspHitTally = {
 /** 全部の番を数える（会話と時刻の順に並べ直す＝入力の並びに依らない・使い回しの疑いは同じ会話の前の番と比べる） */
 export function graspHitTallyOf(turns: readonly GraspTurnIn[], nowMs: number): GraspHitTally {
   const keys = {} as Record<GraspHitKey, KeyTally>;
-  for (const d of GRASP_HIT_FIELDS) keys[d.key] = { key: d.key, field: d.field, how: d.how, read: 0, judged: 0, hit: 0, miss: 0, suspectReuse: 0, unjudged: {}, byStation: {}, labels: {}, cross: {}, ...(d.how === "station" ? { stationMap: {}, stationCross: {} } : {}) };
+  for (const d of GRASP_HIT_FIELDS) {
+    keys[d.key] = {
+      key: d.key, field: d.field, how: d.how, independent: d.independent, read: 0, judged: 0, hit: 0, miss: 0, suspectReuse: 0, unjudged: {}, byStation: {}, labels: {}, cross: {},
+      ...(d.how === "station" ? { judge: d.judge ?? "stage", stationMap: {}, stationCross: {} } : {}), ...(d.judge === "checkpoint" ? { exact: { judged: 0, hit: 0 } } : {}),
+    };
+  }
   const cover = { turns: turns.length, withGrasp: 0, noGrasp: 0, noStation: 0, outOfMap: 0, badTime: 0 };
   const sig: OrderSample[] = [], hes: OrderSample[] = [];
   const sorted = [...turns].sort((a, b) => (a.conv < b.conv ? -1 : a.conv > b.conv ? 1 : 0) || (Date.parse(a.turnAt) || 0) - (Date.parse(b.turnAt) || 0));
@@ -208,13 +230,15 @@ export function graspHitTallyOf(turns: readonly GraspTurnIn[], nowMs: number): G
       labelsNow[d.key] = label;
       if (label) { k.read++; inc(k.labels, label); inc((k.cross[label] ??= {}), mk); }
       if (d.how !== "station") continue;
-      if (label && k.stationMap && !(label in k.stationMap)) k.stationMap[label] = stationsOfLabel(label);
+      if (label && k.stationMap && !(label in k.stationMap)) k.stationMap[label] = stationsOfLabel(label, k.judge);
       if (label && k.stationCross) inc((k.stationCross[label] ??= {}), truth.station ?? "駅なし");
-      const v = stationVerdictOf(label, truth);
+      const v = stationVerdictOf(label, truth, k.judge);
       if (v.ok === null) { inc(k.unjudged, v.why); continue; }
       const st = truth.station as string;
-      const b = (k.byStation[st] ??= { n: 0, hit: 0, miss: 0, suspectReuse: 0 });
+      const b = (k.byStation[st] ??= { n: 0, hit: 0, miss: 0, suspectReuse: 0, ...(k.exact ? { exactHit: 0 } : {}) });
       k.judged++; b.n++;
+      // 駅がぴったり合った数（語の集まりで照らす欄だけ・同じ照らせた番の中で数える＝分母は集まりの当たりと同じ）
+      if (k.exact) { k.exact.judged++; if (stationVerdictOf(label, truth, "stage").ok === true) { k.exact.hit++; b.exactHit = (b.exactHit ?? 0) + 1; } }
       if (v.ok) { k.hit++; b.hit++; continue; }
       k.miss++; b.miss++;
       // 使い回しの疑い（足し②）: 同じ会話の前の番と同じ札のまま、表の駅が変わった外れ（外さずに別に数える）
@@ -251,8 +275,13 @@ export function graspHitQualityRows(t: GraspHitTally, day: string): GraspHitRow[
       out.push({
         day, metric: graspHitMetricOf(d.key), scope: "takeuchi", value: v, n: k.judged, source: GRASP_HIT_SOURCE,
         detail: {
-          unit: "%", version: t.version, field: d.field, how: "表の駅と照らす（route-record.sameStation）", read: k.read, hit: k.hit, miss: k.miss, suspect_reuse: k.suspectReuse,
-          unjudged: k.unjudged, by_station: Object.fromEntries(Object.entries(k.byStation).sort((a, b) => b[1].miss - a[1].miss).map(([s, c]) => [s, { ...c, hit_pct: pct(c.hit, c.n) }])),
+          unit: "%", version: t.version, field: d.field,
+          how: k.judge === "checkpoint" ? "表の駅と段の点検の語の集まりで照らす（route-record.sameCheckpointStation・CP_NODES_OF）" : "表の駅と照らす（route-record.sameStation）",
+          independent: d.independent, ...(d.independent ? {} : { independent_note: NOT_INDEPENDENT_NOTE }),
+          read: k.read, hit: k.hit, miss: k.miss, suspect_reuse: k.suspectReuse,
+          ...(k.exact ? { exact: { hit: k.exact.hit, judged: k.exact.judged, pct: pct(k.exact.hit, k.exact.judged), how: "駅がぴったり合った数（route-record.sameStation）" } } : {}),
+          unjudged: k.unjudged,
+          by_station: Object.fromEntries(Object.entries(k.byStation).sort((a, b) => b[1].miss - a[1].miss).map(([s, c]) => [s, { ...c, hit_pct: pct(c.hit, c.n), ...(c.exactHit !== undefined ? { exact_pct: pct(c.exactHit, c.n) } : {}) }])),
           station_map: k.stationMap ?? {}, cover: t.cover,
         },
       });
@@ -279,7 +308,14 @@ export function graspHitLinesOf(t: GraspHitTally): string[] {
     const k = t.keys[d.key];
     if (d.how === "station") {
       const worst = Object.entries(k.byStation).sort((a, b) => b[1].miss - a[1].miss).slice(0, 3).map(([s, x]) => `${s} ${x.miss}/${x.n}`).join("・") || "-";
-      lines.push(`  ${d.field} ${d.key}: 照らせた ${k.judged}・当たり ${pct(k.hit, k.judged) ?? "-"}%・使い回しの疑い ${k.suspectReuse}・外れの多い駅 ${worst}・未 ${JSON.stringify(k.unjudged)}`);
+      const rest = `・使い回しの疑い ${k.suspectReuse}・外れの多い駅 ${worst}・未 ${JSON.stringify(k.unjudged)}`;
+      if (!d.independent) {
+        // 独立した正解でない欄（ar）は「当たり」と書かない＝見出しの当たりに混ぜない
+        lines.push(`  ${d.field} ${d.key}（参考・${NOT_INDEPENDENT_NOTE}）: 一致 ${k.hit}/${k.judged}（${pct(k.hit, k.judged) ?? "-"}%）${rest}`);
+      } else {
+        const exact = k.exact ? `・駅ぴったり ${k.exact.hit}/${k.exact.judged}（${pct(k.exact.hit, k.exact.judged) ?? "-"}%）` : "";
+        lines.push(`  ${d.field} ${d.key}: 当たり ${k.hit}/${k.judged}（${pct(k.hit, k.judged) ?? "-"}%${k.judge === "checkpoint" ? "・語の集まりで照らす" : ""}）${exact}${rest}`);
+      }
     } else if (d.how === "order") {
       const o = t.order[d.key as "sig" | "hes"];
       const r = Object.entries(o.a30.rate).map(([l, x]) => `${l} ${x.yes}/${x.closed}`).join("・") || "-";

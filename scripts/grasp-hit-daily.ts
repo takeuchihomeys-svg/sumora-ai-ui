@@ -27,6 +27,7 @@
 //   本線の行だけ＝turn-row-kind.splitTurnRows）で数え、朝の数行と <exam-cache>/grasp-hit/hit-<JST の日>.json に出す。quality_daily に grasp:hit:<辞書の鍵>（scope takeuchi）を書くのは
 //   --write と --hit の両方の時だけ（今の朝の鎖の --write の動きは1字も変えない・段の札→駅の表と意図・気持ち・考え方の表を統括役が見て OK した後に鎖へ --hit を足す）。
 //   読むのは表の札と駅と時刻と結末の列だけ（本文の列は読まない・会話の id は出さない）。
+//   v6 の続き（同日・統括役の答え）: cp は駅の正本の語の集まり（route-record.CP_NODES_OF）で照らす・駅ぴったりの数は detail の exact・ar は参考（独立した正解ではない）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -108,7 +109,9 @@ async function main() {
     console.log(`  本線の外の行（追客・ほかの後・鍵の読めない行）${outside} は数えない`);
     hitRows = graspHitQualityRows(tally, day);
     writeFileSync(join(dir, `hit-${day}.json`), JSON.stringify({ at: new Date(nowMs).toISOString(), day, version: GRASP_HIT_VERSION, rows_read: tv.length, outside_main: outside, tally, rows: hitRows }, null, 1));
-    console.log(`書いた: ${join(dir, `hit-${day}.json`)}（行の案 ${hitRows.length}: ${hitRows.map((r) => `${r.metric} ${r.value}`).join("・") || "-"}）`);
+    // 独立した正解でない欄（ar・detail.independent false）は見出しの当たりに混ぜず「参考」に分けて出す（#1965 統括役 12/31 の足し④）
+    const head = hitRows.filter((r) => r.detail.independent !== false), ref = hitRows.filter((r) => r.detail.independent === false);
+    console.log(`書いた: ${join(dir, `hit-${day}.json`)}（行の案 ${hitRows.length}: ${head.map((r) => `${r.metric} ${r.value}`).join("・") || "-"}${ref.length ? `／参考（独立した正解ではない）${ref.map((r) => `${r.metric} ${r.value}`).join("・")}` : ""}）`);
   }
 
   if (!WRITE) { console.log(`quality_daily には書いていない（--write で grasp:substate を書く${HIT ? "・grasp:hit は --write と --hit の両方の時" : ""}）`); return; }
