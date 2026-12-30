@@ -14,6 +14,10 @@ import { markNearOpinionEnd } from "@/app/lib/near-opinion-end";
 // 2026-12-28 作業員W2（#1890 A・B）: 地図の鍵（引く数 80・線 0.3・行の駅と細かい状態の列・受け取りで並べ替え）と、今の番の細かい状態の速い読み手（裏で・記録だけ）
 import { nearMapReadMode, nearTextHitsOf, NEAR_MAP_BAND, NEAR_MAP_FETCH, type NearMapHit, type NearMapMode, type NearMapPack } from "@/app/lib/near-map-key";
 import { nearSubReadOn } from "@/app/lib/near-sub-read";
+// 2026-12-30 作業員W1（#2003 L2 の3段目・BRAIN_ROUTE_FIT 既定 off・統括役 12/30 19時台の決め b1）: 地図の段の番だけ、同じ列の読みに次の駅の札（later）を足し、
+//   似た番の行を地図の文の材料の置き場へ（読みは1本のまま・later つきの読みが落ちた・空の時だけ今の形で読み直す＝地図の段の並べ替えを later の欄に頼らせない）
+import { brainRouteFitOn } from "@/app/lib/brain-route-fit";
+import { brainRouteSimilarRowsOf, putBrainRouteSimilar } from "@/app/lib/brain-route-similar-store";
 // 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
 export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
 // 2026-12-26 作業員W1（#1789・記録だけ）: 読みと時計の先に終えた側（trace.end）。brain-core の時計も同じ import の行で受け取って clock を書く（言葉は app/lib/near-opinion-end.ts）
@@ -74,7 +78,10 @@ async function nearOpinionForTurnBody(sb: SupabaseClient, o: Parameters<typeof n
     const tNow = Date.parse(o.turnAt);
     // #1890: 地図の段だけ、線 0.3 の行の駅・細かい状態・状況の文を1回で読み始める（下の読みと同時・待つのは返す直前の done）
     const mapRows0 = mapMode === "off" ? [] : nearOpinionRows(hitsAll, tNow);
-    const mapColsP = mapMode === "off" ? null : nearMapColsRead(sb, mapRows0.map((h) => h.source_key));
+    // #2003 L2 の3段目: 地図の段の番だけ later を足して読む（off の URL は今と同じ）。colsGot.later＝later つきで読めた（読み直した番は false＝置かない）
+    const fitSim = mapMode !== "off" && (() => { try { return brainRouteFitOn(); } catch { return false; } })();
+    const colsGot = { later: false };
+    const mapColsP = mapMode === "off" ? null : nearMapColsRead(sb, mapRows0.map((h) => h.source_key), { later: fitSim, got: colsGot });
     let textRows: NearTurnRow[] = [];
     let anatomyLine = "";
     let exemplarText: { key: string; text: string } | null = null;
@@ -84,6 +91,8 @@ async function nearOpinionForTurnBody(sb: SupabaseClient, o: Parameters<typeof n
       try {
         mark("map_wait");
         const cols = await mapColsP;
+        // #2003 L2 の3段目: later つきで読めた番だけ、似た番の行（駅・次の駅・札の時刻）を置き場へ（同じ処理の中・会話と番の時刻で引く・2分）。置けなくても意見はそのまま
+        if (fitSim && cols && colsGot.later) { try { putBrainRouteSimilar(o.conversationId, o.turnAt, brainRouteSimilarRowsOf(mapRows0, cols)); } catch { /* 地図の文は木の頭だけ */ } }
         mark("done");
         const focusOf = new Map(textRows.map((r) => [r.key, r.focus ?? null] as const));
         const sitOfText = new Map(textRows.map((r) => [r.key, r.situation ?? null] as const));
@@ -183,16 +192,34 @@ export function nearOpinionRows<T extends { turn_at?: string | null; actual: { r
 export function turnMetaQuery(sb: SupabaseClient, keys: ReadonlyArray<string>) {
   return sb.from("conductor_turn_vectors").select("source_key, situation").in("source_key", [...keys]);
 }
-/** #1890 地図の鍵の列の読み（線 0.3 の行の駅・細かい状態・状況の文・80件まで1回）。形は1か所（試験の写しの台本 exam-near-followups が同じ URL で先に控える） */
-export function nearMapColsQuery(sb: SupabaseClient, keys: ReadonlyArray<string>) {
-  return sb.from("conductor_turn_vectors").select("source_key, route_node, route_substate, situation").in("source_key", [...keys]);
+/** #1890 地図の鍵の列（今の形・off の URL） */
+export const NEAR_MAP_COLS = "source_key, route_node, route_substate, situation";
+/** #2003 L2 の3段目: 次の駅の札（direction_detail の later＝[{ n 駅, d 日 }]・木の作りと同じ道）を足した列（BRAIN_ROUTE_FIT が on で地図の段の番だけ） */
+export const NEAR_MAP_COLS_LATER = `${NEAR_MAP_COLS}, later:direction_detail->later`;
+/** #1890 地図の鍵の列の読み（線 0.3 の行の駅・細かい状態・状況の文・80件まで1回）。形は1か所（試験の写しの台本 exam-near-followups が同じ URL で先に控える）。
+ *  2026-12-30 #2003 L2: later＝次の駅の札も同じ読みで（読みは1本のまま・既定は今の URL） */
+export function nearMapColsQuery(sb: SupabaseClient, keys: ReadonlyArray<string>, o: { later?: boolean } = {}) {
+  return sb.from("conductor_turn_vectors").select(o.later ? NEAR_MAP_COLS_LATER : NEAR_MAP_COLS).in("source_key", [...keys]);
 }
-/** 列を鍵で（読めない・誤りは null＝受け取りは今の答えのまま・投げない） */
-async function nearMapColsRead(sb: SupabaseClient, keys: ReadonlyArray<string>): Promise<Map<string, { node: string | null; sub: string | null; situation: string | null }> | null> {
+/** 列の読みの行 → 鍵ごとの列（純関数・later は later つきで読んだ時だけ持つ） */
+export type NearMapCol = { node: string | null; sub: string | null; situation: string | null; later?: unknown };
+export function nearMapColsOf(data: ReadonlyArray<{ source_key: string; route_node?: string | null; route_substate?: string | null; situation?: string | null; later?: unknown }>, withLater: boolean): Map<string, NearMapCol> {
+  return new Map(data.map((r) => [r.source_key, withLater ? { node: r.route_node ?? null, sub: r.route_substate ?? null, situation: r.situation ?? null, later: r.later ?? null } : { node: r.route_node ?? null, sub: r.route_substate ?? null, situation: r.situation ?? null }]));
+}
+/** 列を鍵で（読めない・誤りは null＝受け取りは今の答えのまま・投げない）。
+ *  2026-12-30 #2003 L2: o.later の時は later つきで読み、読めない・空（鍵があるのに0行・試験の控えの無い番）の時だけ今の形で読み直す（o.got.later＝later つきで読めた） */
+async function nearMapColsRead(sb: SupabaseClient, keys: ReadonlyArray<string>, o: { later?: boolean; got?: { later: boolean } } = {}): Promise<Map<string, NearMapCol> | null> {
   if (!keys.length) return new Map();
-  try {
-    const { data, error } = await nearMapColsQuery(sb, keys);
-    if (error || !data) return null;
-    return new Map((data as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null }>).map((r) => [r.source_key, { node: r.route_node ?? null, sub: r.route_substate ?? null, situation: r.situation ?? null }]));
-  } catch { return null; }
+  const read = async (later: boolean): Promise<Map<string, NearMapCol> | null> => {
+    try {
+      const { data, error } = await nearMapColsQuery(sb, keys, { later });
+      if (error || !data) return null;
+      return nearMapColsOf(data as Array<{ source_key: string; route_node: string | null; route_substate: string | null; situation: string | null; later?: unknown }>, later);
+    } catch { return null; }
+  };
+  if (o.later) {
+    const m = await read(true);
+    if (m && m.size) { if (o.got) o.got.later = true; return m; }
+  }
+  return read(false);
 }

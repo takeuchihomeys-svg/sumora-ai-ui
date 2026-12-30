@@ -28,6 +28,8 @@ async function captureUrls(baseUrl: string, run: (sb: never) => Promise<unknown>
  *   同じ RPC は引数（件数・線）を変えて2回呼ばれる＝どちらの答えからも両方を作る（使われない控えが少し増えるだけ）
  *   ③ 2026-12-28 作業員W2（#1890 地図の鍵・NEAR_MAP_KEY／NEAR_MAP_KEY_RECORD）: 地図の段は 80件・線 0.3 で引き、文の側は線 0.2 の頭 40件の状況の文
  *      （②と同じ URL になる番が多い・違う時だけ足す）と、線 0.3 の行の駅・細かい状態の列（nearMapColsQuery・1回）を読む。どちらの答えからも作る（off の答えから作る控えは使われない）
+ *   ④ 2026-12-30 作業員W1（#2003 L2 の3段目・BRAIN_ROUTE_FIT）: 同じ列の読みに次の駅の札（later）を足した形（nearMapColsQuery の later・on の番だけ試験の道が出す）も
+ *      いつも控える（台本はスイッチを知らない・使われない控えが1つ増えるだけ）。控えの欄の絞り（exam-frozen-input の reduceKeyedBody）が later を残すかは別の決め
  */
 export async function followupUrls(baseUrl: string, name: string, rows: ReadonlyArray<Record<string, unknown>>, nowMs: number): Promise<Followup[]> {
   if (name !== "match_conductor_focus" || !rows.length) return [];
@@ -40,5 +42,6 @@ export async function followupUrls(baseUrl: string, name: string, rows: Readonly
   const textRows0 = nearOpinionRows(nearTextHitsOf(rows as unknown as Array<{ source_key: string; distance: number; turn_at?: string | null; actual: { route?: string } | null }>), nowMs);
   if (textRows0.length) for (const u of await captureUrls(baseUrl, (sb) => turnMetaQuery(sb as never, textRows0.slice(0, 5).map((h) => h.source_key)) as unknown as Promise<unknown>)) if (!out.some((x) => x.url === u)) out.push({ name: "conductor_turn_vectors", url: u });
   if (rows0.length) for (const u of await captureUrls(baseUrl, (sb) => nearMapColsQuery(sb as never, rows0.map((h) => h.source_key)) as unknown as Promise<unknown>)) if (!out.some((x) => x.url === u)) out.push({ name: "conductor_turn_vectors", url: u });
+  if (rows0.length) for (const u of await captureUrls(baseUrl, (sb) => nearMapColsQuery(sb as never, rows0.map((h) => h.source_key), { later: true }) as unknown as Promise<unknown>)) if (!out.some((x) => x.url === u)) out.push({ name: "conductor_turn_vectors", url: u });
   return out;
 }

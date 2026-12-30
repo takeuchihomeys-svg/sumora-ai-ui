@@ -39,6 +39,9 @@ import { stagedOn } from "./switch-stage";
 import { READ_INTAKE_SWITCH, READ_INTAKE_VERSION, READ_INTAKE_WAIT_MS, readIntakeOn, readStationListText } from "./read-intake";
 import type { StationExpectRead } from "./station-expect";
 import type { MapTreeReadResult } from "./map-tree-read";
+// 2026-12-30 作業員W1（#2003 L2 の3段目・BRAIN_ROUTE_FIT 既定 off）: ② の読みの駅の地図の行にも、同じ番の似た番の行（入口の意見の読みが置いた物）を値として渡す
+import type { BrainRouteSimilarSet } from "./brain-route-fit";
+import { brainRouteSimilarFor } from "./brain-route-similar-store";
 
 type Env = Record<string, string | undefined>;
 const procEnv = (): Env => (typeof process !== "undefined" ? process.env : {});
@@ -245,11 +248,12 @@ export function withoutRouteText<B extends Block>(blocks: ReadonlyArray<B>, rout
 const RULE_HEAD = "【申込までの地図（決定論の位置・材料）】";
 const READ_HEAD = "【申込までの地図（② の読みの駅で引いた位置・材料）】";
 export type ReadFirstReads = { stationExpect: StationExpectRead | null; mapTree: MapTreeReadResult | null };
-/** ② の読みの駅で引いた地図の行（今の地図の行の作りと同じ・駅の想定と木はそのスイッチが on の段だけ）。駅の名前の見出しだけ替える */
-export function altRouteTextOf(x: RouteNodeId, s: { customerText: string; nowMs: number; reads: ReadFirstReads }, env?: Env): string {
+/** ② の読みの駅で引いた地図の行（今の地図の行の作りと同じ・駅の想定と木はそのスイッチが on の段だけ）。駅の名前の見出しだけ替える。
+ *  routeFitSimilar＝#2003 L2 の似た番の行（判断する道・BRAIN_ROUTE_FIT が on の段だけ効く・無い番は木の頭だけ） */
+export function altRouteTextOf(x: RouteNodeId, s: { customerText: string; nowMs: number; reads: ReadFirstReads; routeFitSimilar?: BrainRouteSimilarSet | null }, env?: Env): string {
   const n = ROUTE_NODES[x];
   const loc0: ApplyRouteLocation = { node: x, branch: null, next: n.next, wayBack: null, aim: n.aim, evidence: ["② の読みの駅"] };
-  const loc = withRouteMapExtras(loc0, { customerTurnText: s.customerText, routeType: null, nowMs: s.nowMs, stationExpect: s.reads.stationExpect, mapTree: s.reads.mapTree }, env, { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf });
+  const loc = withRouteMapExtras(loc0, { customerTurnText: s.customerText, routeType: null, nowMs: s.nowMs, stationExpect: s.reads.stationExpect, mapTree: s.reads.mapTree, routeFitSimilar: s.routeFitSimilar ?? null }, env, { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf });
   return buildApplyRouteBrainText(loc).replace(RULE_HEAD, READ_HEAD);
 }
 async function defaultReads(): Promise<ReadFirstReads> {
@@ -277,6 +281,8 @@ export type ReadFirstTurn = {
   flow: Record<string, string | undefined>;
   /** 案1: 入口の統括の答え（brain-core の intakeP・入口が回らない番は null） */
   intake?: PromiseLike<IntakeRunLike | null> | null;
+  /** #2003 L2 の3段目: 今の番の最後の発言（brain-core の typedMessages[0]・時刻だけ読む＝似た番の行の置き場を会話と番の時刻で引く） */
+  turnMsg?: { created_at?: string | null } | null;
 };
 type Usage = Record<string, unknown>;
 export type BrainMessageLike = { content: ReadonlyArray<{ type: string }>; usage: unknown; stop_reason?: unknown };
@@ -332,7 +338,7 @@ async function altOf<B extends Block, M extends BrainMessageLike>(x: Leg<B, M>, 
   let alt: { name: string; text: string } | null = null;
   if (x.rec.diff && st) {
     const reads = await (x.deps.reads ?? defaultReads)().catch((): ReadFirstReads => ({ stationExpect: null, mapTree: null }));
-    const text = altRouteTextOf(st, { customerText: x.t.customerText, nowMs: x.now(), reads }, x.deps.env);
+    const text = altRouteTextOf(st, { customerText: x.t.customerText, nowMs: x.now(), reads, routeFitSimilar: brainRouteSimilarFor(x.t.conversationId, x.t.turnMsg) }, x.deps.env);
     if (text.trim()) alt = { name: ROUTE_NODES[st].name, text: x.t.mask(text) };
   }
   x.rec.alt = !!alt;

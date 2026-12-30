@@ -458,7 +458,7 @@ async function main() {
     }
   });
 
-  await ok("brain-core は callBrain の式だけを入れ物に替えた（送る文の形は今のまま・入口の答えは turn の中で渡すだけ）", () => {
+  await ok("brain-core は callBrain の式だけを入れ物に替えた（送る文の形は今のまま・入口の答えと今の番の発言（#2003 L2 の3段目 turnMsg）は turn の中で渡すだけ）", () => {
     const src = readFileSync(join(__dirname, "../brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
     const i = src.indexOf("    const callBrain = brainReadFirstCaller({\n");
     assert.ok(i > 0);
@@ -466,7 +466,7 @@ async function main() {
     assert.ok(body.includes("send: (content: typeof userContent, headers: Record<string, string>) => client.messages.create({\n        ...brainRequestBase(sys),\n        max_tokens: 4000,\n        messages: [{ role: \"user\", content }],\n      }, { headers }),"));
     assert.ok(body.includes("content: () => userContent,"));
     assert.ok(body.includes("headers: brainHeaders,"));
-    assert.ok(/turn: \(\) => \(\{ fresh: isFreshLayer, postApply: isPostApplyStatus\(convStatus\), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc\?\.node \?\? null,[^\n]*marks: materialMarks, flow: flowMarks, intake: intakeP \}\),/.test(body));
+    assert.ok(/turn: \(\) => \(\{ fresh: isFreshLayer, postApply: isPostApplyStatus\(convStatus\), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc\?\.node \?\? null,[^\n]*marks: materialMarks, flow: flowMarks, intake: intakeP, turnMsg: typedMessages\[0\] \}\),/.test(body));
     assert.ok(src.includes("...(Object.keys(flowMarks).length ? { flow_marks: flowMarks } : {}),"), "flowMarks は meta.flow_marks に入る（digest.rfs の元）");
     assert.ok(/^  const flowMarks: \{[^\n]*\} = \{\};/m.test(src), "flowMarks は大きな関数の頭の入れ物（同じ物を渡す）");
     assert.ok(/^  let intakeP: Promise</m.test(src), "intakeP は大きな関数の頭の入れ物（入口の統括の答え）");
