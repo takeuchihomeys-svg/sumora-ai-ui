@@ -11,6 +11,7 @@ import { turnSceneOf } from "../turn-situation";
 import { mapTreeOf, type MapTreeRead, type MapTreeReadResult } from "../map-tree-read";
 import { MAP_TREE_JOIN, MAP_TREE_REPLY_OPEN, MAP_TREE_V, mapSceneKeyOf, type MapTreeNode } from "../map-tree-key";
 import { classifyCustomerBurst, REACTION_JA } from "../customer-reaction-predict";
+import { BRAIN_ROUTE_ASK_HEAD, brainRouteAnswerFieldOf, withBrainRouteAsk } from "../brain-route-answer";
 
 const deps = { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf };
 const locAt = (node: ApplyRouteLocation["node"], branch: ApplyRouteLocation["branch"] = null): ApplyRouteLocation =>
@@ -646,19 +647,22 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   const BF = { BRAIN_ROUTE_FIT: "on" };
   const SEG = "／判断する道: ①物件の提案②見積";
   const BE = "判断する道:2:0:0:0";
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目）: 段が残った番は段の根拠の次に段の駅の id の並び（答えの欄の番号を駅に戻す元・印は変えない）。落とした番は足さない
+  const VE = "判断する道の駅:proposing,estimate";
   const simV = [{ station: "pickup", next: "viewing_arrange", nextAtMs: Date.parse("2026-12-28T12:00:00.000Z") }];
   const simAt = (iso: string) => ({ rows: simV, atMs: Date.parse(iso) });
   assert.equal(withRouteMapExtras(lp, sig, BF, deps), lp, "道の当てはめが off の番は同じ物（行も根拠も足さない）");
   assert.deepEqual(withRouteMapExtras(lp, sig, { ...MT, ...BF }, deps), on, "木の1行だけ on の番も同じ");
   assert.deepEqual(withRouteMapExtras(lp, { ...sig, routeFitSimilar: simAt("2026-12-28T14:00:00.000Z") }, { ...FT, BRAIN_ROUTE_FIT: "off" }, deps), fo, "off は似た番の行を渡しても道の当てはめだけと同じ");
   const bo = withRouteMapExtras(lp, sig, { ...FT, ...BF }, deps);
-  assert.deepEqual([bo.node, bo.extra, bo.evidence], ["pickup", [FL + SEG], [FE, BE, "木の節の読み:c:1"]], "道の当てはめの1行の後ろに段（当てはまりそうが2本＝詳しく書く道は同じ）");
-  const mk8: Record<string, number> = {}; routeEvidenceMarks(bo.evidence, mk8, {});
+  assert.deepEqual([bo.node, bo.extra, bo.evidence], ["pickup", [FL + SEG], [FE, BE, VE, "木の節の読み:c:1"]], "道の当てはめの1行の後ろに段（当てはまりそうが2本＝詳しく書く道は同じ）・段の根拠の次に駅の id");
+  const mk8: Record<string, number> = {}, fm8: { rfc?: string } = {}; routeEvidenceMarks(bo.evidence, mk8, fm8);
   assert.deepEqual(mk8, { map_tree_routes_fit: 2, brain_route_fit: 2 }, "印は見せた道の数");
+  assert.deepEqual([fm8.rfc, withBrainRouteAsk(bo).ask], ["proposing,estimate", brainRouteAnswerFieldOf(2)], "段の駅の id は flow_marks.rfc に・頼みは2本（木の節の読みの mtt は今のまま）");
   const bb = withRouteMapExtras(lp, sig, { ...MT, ...FT, ...BF }, deps);
-  assert.deepEqual([bb.extra, bb.evidence], [[lnNoNext, FL + SEG], ["木の節:3:t:2", FE, BE, "木の節の読み:c:1"]], "木の1行と両方 on も同じ並び");
+  assert.deepEqual([bb.extra, bb.evidence], [[lnNoNext, FL + SEG], ["木の節:3:t:2", FE, BE, VE, "木の節の読み:c:1"]], "木の1行と両方 on も同じ並び");
   const bs = withRouteMapExtras(lp, { ...sig, nowMs: Date.parse("2026-12-28T11:00:00.000Z"), routeFitSimilar: simAt("2026-12-28T14:00:00.000Z") }, { ...FT, ...BF }, deps);
-  assert.deepEqual([bs.extra, bs.evidence], [[FL + SEG + "③似た番:内覧の調整"], [FE, "判断する道:3:1:0:0", "木の節の読み:c:1"]], "似た番の頭1 は最後に");
+  assert.deepEqual([bs.extra, bs.evidence], [[FL + SEG + "③似た番:内覧の調整"], [FE, "判断する道:3:1:0:0", "判断する道の駅:proposing,estimate,viewing_arrange", "木の節の読み:c:1"]], "似た番の頭1 は最後に（駅の id も段の順）");
   const bLate = withRouteMapExtras(lp, { ...sig, nowMs: Date.parse("2026-12-28T14:00:00.000Z"), routeFitSimilar: simAt("2026-12-28T11:00:00.000Z") }, { ...FT, ...BF }, deps);
   assert.deepEqual(bLate, bo, "数える番（今の番の時刻）より後に分かった札は入れない（木の頭だけ・nowMs は見ない）");
   assert.deepEqual(withRouteMapExtras(lp, { ...sig, routeFitSimilar: { rows: [], atMs: Date.parse("2026-12-28T14:00:00.000Z") } }, { ...FT, ...BF }, deps), bo, "似た番の行が空は木の頭だけ");
@@ -673,7 +677,7 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.deepEqual(mk9, { map_tree_routes_fit_dropped: 2, brain_route_fit_dropped: 2 }, "落とした行の印は _dropped だけ");
   const room6 = APPLY_ROUTE_EXTRA_MAX - 1 - (FL + SEG).length;
   const bin = withRouteMapExtras({ ...lp, extra: ["前".repeat(room6)] }, sig, { ...FT, ...BF }, deps);
-  assert.deepEqual([bin.extra, bin.evidence], [["前".repeat(room6), FL + SEG], [FE, BE, "木の節の読み:c:1"]], "ちょうど入る時は落とさない");
+  assert.deepEqual([bin.extra, bin.evidence], [["前".repeat(room6), FL + SEG], [FE, BE, VE, "木の節の読み:c:1"]], "ちょうど入る時は落とさない");
   const bsw = withRouteMapExtras({ ...lp, extra: ["前".repeat(room4)] }, sig, { ...MT, ...FT, ...BF }, deps);
   assert.deepEqual([bsw.extra, bsw.evidence], [["前".repeat(room4), ln], ["木の節:3:t:2", ROUTE_EXTRA_DROPPED + FE, ROUTE_EXTRA_DROPPED + BE, "木の節の読み:c:1"]], "道の当てはめが落ちた番は木の1行に次の駅を戻す（今まで通り）");
   // ④ 1行の上限（350字）: 名前の長い木では段が入らない＝1行は道の当てはめのまま・段は落とした形
@@ -684,9 +688,17 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.deepEqual([bL.extra, bL.evidence], [fL.extra, [fL.evidence[0], ROUTE_EXTRA_DROPPED + BE, "木の節の読み:c:1"]], "段を落とし、1行は同じ");
   const mk10: Record<string, number> = {}; routeEvidenceMarks(bL.evidence, mk10, {});
   assert.deepEqual(mk10, { map_tree_routes_fit: 2, brain_route_fit_dropped: 2 }, "段を落とした番は brain_route_fit を付けない");
+  // 2026-12-31 4時台 4段目: 段か1行を落とした番は駅の id を足さない＝答えの欄も頼まない（同じ物を返す）
+  assert.ok([bdr, bsw, bL].every((x) => !x.evidence.some((e) => e.includes("判断する道の駅:")) && withBrainRouteAsk(x) === x), "落とした番は駅の id も頼みも無い");
   // 入口: on は道の当てはめの1行の後ろに段（見積の駅は木の頭1本）
   const ba = applyRouteBrainTextIfEnabled(s2, { ...FT, ...BF });
   assert.ok(ba.text.includes("｜今の駅（見積）の申込まで 2番 20%（10番）／判断する道: ①内覧の調整"), "見積の駅の判断する道");
+  // 2026-12-31 4時台 4段目: 入口は段を残した番だけ答えの欄の頼み（地図の文の最後の1行・上限で切った後）。頼みを外した形は3段目と1字も同じ
+  const ask1 = brainRouteAnswerFieldOf(1);
+  assert.deepEqual([ba.loc?.ask, ba.loc?.evidence.includes("判断する道の駅:viewing_arrange")], [ask1, true], "見積の駅は1本の頼み");
+  assert.ok(ba.text.endsWith(`\n${ask1}`) && ba.text.split(BRAIN_ROUTE_ASK_HEAD).length === 2, "頼みは地図の文の最後に1回");
+  assert.equal(buildApplyRouteBrainText({ ...ba.loc!, ask: undefined }), ba.text.slice(0, -(ask1.length + 1)), "頼みを外すと今の形");
   assert.equal(applyRouteBrainTextIfEnabled(s2, { ...FT, BRAIN_ROUTE_FIT: "off" }).text, fa.text, "入口の off は道の当てはめだけと同じ");
+  assert.ok(!fa.text.includes(BRAIN_ROUTE_ASK_HEAD) && fa.loc?.ask === undefined, "off は頼まない");
 }
 console.log("route-map-extras: ok");

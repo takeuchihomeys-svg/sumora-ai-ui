@@ -53,6 +53,9 @@
 //     竹内さんの似た番の次の駅の頭1・app/lib/brain-route-fit.ts）を足す。似た番の行は地図の文の材料の値 routeFitSimilar（行と数える番の時刻・無い番は木の頭だけ）。
 //     入らない時は L1 の縮め方で縮め、それでも入らなければ段を落とす。根拠「判断する道:」は行ではないので木の節の読みの前に足し、段か1行を落とした番は
 //     「足した行を落とした:判断する道:…」（印 brain_route_fit／brain_route_fit_dropped・interest-leaf）。候補が無い番と off の時は1字も変わらない。
+//     2026-12-31 4時台 4段目（統括役 12/30 21時台の決め）: 段が地図の文に残った番だけ、根拠「判断する道:」の後ろに駅の id の並び「判断する道の駅:」（段の丸数字の順・
+//     app/lib/brain-route-answer.ts）。地図の文の入口（apply-route-map.applyRouteBrainTextIfEnabled）がこの根拠のある番にだけ答えの欄 route_fit の頼みを付け、
+//     interest-leaf が flow_marks.rfc にする（答えの番号を駅に戻す）。段を落とした番・1行を落とした番・候補の無い番・off は今と1字も同じ（根拠も足さない）。
 // どれも事実と候補だけ（一手を決めない・2d1c4c74・P0 9eb6aa9c「判断はすべてブレイン基準」）。お客様の言葉・名前・金額は入れない。
 import type { ApplyRouteLocation, ApplyRouteSignals, RouteArm, RouteNodeId } from "./apply-route-map";
 import { leafFirstActs, leavesAt, REPLY_CLOSE_JA, STRATEGY_LEAVES, type ReplyClose, type StrategyLeaf } from "./strategy-table";
@@ -63,6 +66,7 @@ import { mapTreeEvidenceOf, mapTreeLineOf, mapTreeLineOn, mapTreeReadEvidenceOf 
 import { mapTreeRoutesAt, mapTreeRoutesEvidenceOf, mapTreeRoutesLineOf, mapTreeRoutesLineOn } from "./map-tree-routes";
 import { mapTreeRouteFitAt, mapTreeRouteFitEvidenceOf, mapTreeRouteFitLineOf, mapTreeRouteFitOn } from "./map-tree-route-fit";
 import { brainRouteCandsAt, brainRouteFitLineOf, brainRouteFitOn } from "./brain-route-fit";
+import { brainRouteFitViasEvidenceOf } from "./brain-route-answer";
 import { MAP_TREE_BOTH } from "./map-tree-key";
 import { classifyCustomerBurst, REACTION_JA, type ReactionCat } from "./customer-reaction-predict";
 import { ROUTE_RECORD, ROUTE_RECORD_META, type RouteRecordRow } from "./route-record-snapshot";
@@ -218,6 +222,7 @@ export function sceneTreeLine(key: string | null, rec: Readonly<Record<string, R
  *   上限で道の当てはめが落ちた番だけ木の1行を次の駅つきに戻す（入る時だけ・次の駅の割合を失わない）。読みの根拠は木の1行と同じ1つ
  * 2026-12-30 #2003 L2 の2段目: BRAIN_ROUTE_FIT が on で道の当てはめの1行が出る番は、その1行の後ろに判断する道の段（brain-route-fit）。根拠「判断する道:」は
  *   行の根拠の後・読みの根拠の前に1つ（段か1行を落とした番は「足した行を落とした:」を頭に）
+ * 2026-12-31 4時台 #2003 L2 の4段目: 段が残った番だけ、その根拠の後ろに「判断する道の駅:」（落とした番は足さない＝頼みも付かない）
  */
 export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSignals, "customerTurnText" | "routeType" | "nowMs" | "viewingHistoryRows" | "stageSentProps" | "stageAixLogs" | "stageEstimateLinks" | "stationExpect" | "mapTree" | "routeFitSimilar">, env: Env | undefined, deps: ArmDeps): ApplyRouteLocation {
   const e = env ?? procEnv();
@@ -246,7 +251,7 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
   }
   let mtShown = false;
   let swap: { at: number; fitAt: number; line: string; why: string } | null = null; // #2003 手5: 道の当てはめが上限で落ちた時に戻す木の1行（次の駅つき）
-  let bfr: { at: number; why: string; segDropped: boolean } | null = null; // #2003 L2: 判断する道の段（足した1行の番号・根拠・段を落としたか）
+  let bfr: { at: number; why: string; segDropped: boolean; vias: string[] } | null = null; // #2003 L2: 判断する道の段（足した1行の番号・根拠・段を落としたか・段の駅の id）
   if ((mt || rt || ft) && s.mapTree) {
     rd.push(mapTreeReadEvidenceOf(s.mapTree));
     const tr = s.mapTree.tree;
@@ -267,7 +272,7 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     if (fl) {
       const m1 = ml && tr && !sxShown ? mapTreeLineOf(tr, where, { ...treeOpts, withNext: true }) : null;
       if (m1 && m1.line !== ml?.line) swap = { at: mi, fitAt: lines.length, line: m1.line, why: mapTreeEvidenceOf(m1) };
-      if (bl) bfr = { at: lines.length, why: bl.why, segDropped: bl.segDropped };
+      if (bl) bfr = { at: lines.length, why: bl.why, segDropped: bl.segDropped, vias: bl.vias };
       put(bl ? bl.line : fl.line, mapTreeRouteFitEvidenceOf(fl));
     }
   }
@@ -294,8 +299,9 @@ export function withRouteMapExtras(loc: ApplyRouteLocation, s: Pick<ApplyRouteSi
     else { ev[swap.at] = swap.why; fit = f2; }
   }
   const gone = new Set(fit.dropped.map((i) => i - prev.length));
-  // #2003 L2: 判断する道の根拠（段を落とした番・1行を上限で落とした番は落とした形）
-  const bfe = bfr ? [bfr.segDropped || gone.has(bfr.at) ? `${ROUTE_EXTRA_DROPPED}${bfr.why}` : bfr.why] : [];
+  // #2003 L2: 判断する道の根拠（段を落とした番・1行を上限で落とした番は落とした形）。4段目: 段が残った番だけ駅の id の並び（答えの欄の頼みの元）
+  const bfGone = !!bfr && (bfr.segDropped || gone.has(bfr.at));
+  const bfe = bfr ? [bfGone ? `${ROUTE_EXTRA_DROPPED}${bfr.why}` : bfr.why, ...(bfGone ? [] : [brainRouteFitViasEvidenceOf(bfr.vias)])] : [];
   if (!fit.dropped.length) return { ...loc, extra: [...prev, ...lines], evidence: [...loc.evidence, ...ev, ...bfe, ...rd] };
   return { ...loc, extra: fit.kept.length ? fit.kept : undefined, evidence: [...loc.evidence, ...ev.map((x, j) => (gone.has(j) ? `${ROUTE_EXTRA_DROPPED}${x}` : x)), ...bfe, ...rd] };
 }

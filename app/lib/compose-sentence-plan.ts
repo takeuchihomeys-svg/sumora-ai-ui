@@ -876,6 +876,9 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   //   検索の形（search-mode-brain）・こだわりの地図（pref-map-brain・物件の判断）・AIX の欠け（aix-missing-brain）は記録と別の口が読む。
   //   言い直した項目は scope-add-repair（条件の保存の直し）が読む。書き手の「〜も含めて」は condition_change_type／scope から今どおり出る
   search_mode_brain: "none", search_mode: "none", pref_map_brain: "none", pref_map: "none", aix_missing: "none", condition_change_items: "none",
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・統括役 12/30 21時台の決め＝案1）: 判断する道ごとの答え（route_fit）は書き手に渡さない。夜の数えで向かう道と誘導先・実際の次の駅を比べ、
+  //   5段目で設計図に1行（plan）を足すかは統括役が決める（向かう道が誘導先より 5pt 以上当たり、誘導先との一致が8割未満の時）
+  route_fit: "none",
 };
 const nz = (t: string) => t.normalize("NFKC").replace(/\s+/g, "");
 /** ブレインに値があるのに設計図の注記に出ない欄（AIX の主の番・注記が空の番は数えない） */

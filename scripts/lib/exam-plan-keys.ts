@@ -48,7 +48,10 @@ export const PLAN_KEYS = ["current_property", "reply_mode", "action", "check_pat
   "conductor_decision",
   // 2026-12-29 作業員W1（#2064・統括役 12/29 17:56「試験の報告で ② の届く・使う・反映が案ごとに出るように」・18時台「案1 で入口の答えを待った秒（中央と95%）と上限の秒で合流した数」）:
   //   流れの印（meta.flow_marks・digest と同じ短い語）。② の3案の rfs（案|印|② の読みの駅|決まりの駅）・rft（② に足した ms）を答案から数える（scripts/audit-read-step.ts）。無い番は欄なし＝答案は今と同じ
-  "flow_marks"] as const;
+  "flow_marks",
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off）: 判断する道の答え（meta.route_fit・段を地図の文に残した番だけ）。夜の数え（向かう道と誘導先・実際の次の駅・札の割合）が答案から読む。
+  //   形が違う答え（null）は残らない＝頼んだ番は flow_marks.rfc で数える。無い番は欄なし＝答案は今と同じ
+  "route_fit"] as const;
 export function planOf(meta: Record<string, unknown> | null): Record<string, unknown> {
   if (!meta) return {};
   const out: Record<string, unknown> = {};

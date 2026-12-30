@@ -379,7 +379,7 @@ const segW = brainRouteFitSegOf(tW, cW);
   const l3 = mapTreeRouteFitLineOf(tW, fitW)!, l4 = mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL })!;
   assert.deepEqual([l3.detail, l4.detail], [4, 5], "前提: L1 の既定は3本＋申込・on は4本＋申込");
   const b = brainRouteFitLineOf(tW, fitW, cW)!;
-  assert.deepEqual(b, { fl: l4, line: `${l4.line}${segW}`, why: "判断する道:4:0:0:0", segDropped: false }, "L1 の1行（詳しく書く道4本）の後ろに段");
+  assert.deepEqual(b, { fl: l4, line: `${l4.line}${segW}`, why: "判断する道:4:0:0:0", segDropped: false, vias: ["viewing_arrange", "proposing", "hearing", "interested"] }, "L1 の1行（詳しく書く道4本）の後ろに段・段の丸数字の順の駅の id（4段目）");
   assert.ok(b.line.length <= MAP_TREE_ROUTE_FIT_LINE_MAX);
   // 入らない時: 上限−段の字で L1 を縮める（段は残す）
   const b2 = brainRouteFitLineOf(tW, fitW, cW, { maxLen: 208 })!;
@@ -389,7 +389,7 @@ const segW = brainRouteFitSegOf(tW, cW);
   // それでも入らなければ段を落とす（L1 は詳しく書く道4本のまま上限で縮める・根拠は同じ）
   const b3 = brainRouteFitLineOf(tW, fitW, cW, { maxLen: 194 })!;
   const l3b = mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, maxLen: 194 })!;
-  assert.deepEqual([b3.line, b3.fl, b3.why, b3.segDropped], [l3b.line, l3b, "判断する道:4:0:0:0", true]);
+  assert.deepEqual([b3.line, b3.fl, b3.why, b3.segDropped, b3.vias], [l3b.line, l3b, "判断する道:4:0:0:0", true, vias(cW.cands)]);
   assert.ok(!b3.line.includes(BRAIN_ROUTE_FIT_SEG_HEAD) && b3.line.length <= 194);
   assert.equal(mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, maxLen: 194 - segW.length }), null, "前提: この上限では段と並べられない");
   // L1 も入らなければ null（呼ぶ側は今の1行のまま）

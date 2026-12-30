@@ -212,14 +212,16 @@ export function brainRouteFitMarksOf(evidence: ReadonlyArray<string>, marks: Rec
  * on の番の L1 の1行（純関数・route-map-extras が呼ぶ）: 詳しく書く道を BRAIN_ROUTE_FIT_DETAIL 本にし、後ろに判断する道の段を足す。
  * 段が入るように L1 の縮め方で縮める（上限＝L1 の上限−段の字）。それでも入らなければ段を落とす（L1 の1行は詳しく書く道 4本のまま L1 の上限で縮める・segDropped）。
  * 候補が無い・当てはめが無い・L1 の1行が作れない番は null（呼ぶ側は今の1行のまま＝off と同じ）
+ * 2026-12-31 4時台 4段目: vias＝段の丸数字の順の駅の id（ブレインの答えの番号を駅に戻す元・route-map-extras が段を残した番だけ根拠「判断する道の駅:」にする）
  */
-export function brainRouteFitLineOf(t: MapTreeRead, fit: MapTreeRouteFit | null, c: BrainRouteCands | null, o: { names?: MapTreeNames; withShare?: boolean; maxLen?: number } = {}): { fl: MapTreeRouteFitLine; line: string; why: string; segDropped: boolean } | null {
+export function brainRouteFitLineOf(t: MapTreeRead, fit: MapTreeRouteFit | null, c: BrainRouteCands | null, o: { names?: MapTreeNames; withShare?: boolean; maxLen?: number } = {}): { fl: MapTreeRouteFitLine; line: string; why: string; segDropped: boolean; vias: string[] } | null {
   if (!c || !c.cands.length || !fit) return null;
+  const vias = c.cands.map((x) => x.via);
   const max = o.maxLen ?? MAP_TREE_ROUTE_FIT_LINE_MAX;
   const seg = brainRouteFitSegOf(t, c, { names: o.names });
   const base = { names: o.names, withShare: o.withShare, k: BRAIN_ROUTE_FIT_DETAIL };
   const withSeg = mapTreeRouteFitLineOf(t, fit, { ...base, maxLen: max - seg.length });
-  if (withSeg) return { fl: withSeg, line: `${withSeg.line}${seg}`, why: brainRouteFitEvidenceOf(c), segDropped: false };
+  if (withSeg) return { fl: withSeg, line: `${withSeg.line}${seg}`, why: brainRouteFitEvidenceOf(c), segDropped: false, vias };
   const alone = mapTreeRouteFitLineOf(t, fit, { ...base, maxLen: max });
-  return alone ? { fl: alone, line: alone.line, why: brainRouteFitEvidenceOf(c), segDropped: true } : null;
+  return alone ? { fl: alone, line: alone.line, why: brainRouteFitEvidenceOf(c), segDropped: true, vias } : null;
 }

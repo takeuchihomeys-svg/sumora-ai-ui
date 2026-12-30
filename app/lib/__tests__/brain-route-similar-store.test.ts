@@ -9,7 +9,7 @@
 //        地図の段が off の番は列を読まない・置かない（on でも）／on で地図の段（記録だけ・使う）の番は置く・地図の段の答え（map）と文の側の答えは off と同じ／
 //        今の番より後に変わった駅は似た番の値に入らない／later つきの読みが誤りで落ちた・投げた番だけ今の形で1回読み直す（map は同じ）・置かない・目印を置く／
 //        0行で返った番は読み直さない／両方落ちた番は colsOk false・置かない／近い番 0件は読まない・置かない
-//     ④ ② の読みの駅の地図の行（altRouteTextOf）: 渡した似た番の行が段の最後の「似た番:」になる・渡さない番と off は今と同じ
+//     ④ ② の読みの駅の地図の行（altRouteTextOf）: 渡した似た番の行が段の最後の「似た番:」になる・渡さない番と off は今と同じ・答えの欄の頼み（4段目）は付けない
 //     ⑤ ② の形（案2 の入れ物）: 今の番の最後の発言の時刻で置き場を引き、2回目の頼みの地図の行に似た番が出る・時刻が違う・無い番は木の頭だけ
 //     ⑥ brain-core は値を入れるだけ（地図の材料の routeFitSimilar＝brainRouteSimilarTake に materialMarks を渡す・② の入れ物の turnMsg の2か所・分かれ道の字を置かない）
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://supabase.test";
@@ -32,6 +32,7 @@ import { mapTreeOf, type MapTreeRead, type MapTreeReadResult } from "../map-tree
 import { MAP_TREE_JOIN, MAP_TREE_REPLY_OPEN, MAP_TREE_V, mapSceneKeyOf, type MapTreeNode } from "../map-tree-key";
 import { turnSceneOf } from "../turn-situation";
 import { classifyCustomerBurst } from "../customer-reaction-predict";
+import { BRAIN_ROUTE_ASK_HEAD } from "../brain-route-answer";
 
 // ─── 作り物の fetch（埋め込みだけ） ───
 globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -339,6 +340,7 @@ async function main() {
     const a1 = altRouteTextOf("pickup", { customerText: txt, nowMs, reads, routeFitSimilar: { rows: simRows, atMs: Date.parse(AT) } }, ENV);
     assert.ok(a0.includes(SEG) && !a0.includes("似た番:"), "似た番の行を渡さない番は木の頭だけ");
     assert.ok(a1.includes(SEG + SIM), "渡した似た番の行は段の最後の「似た番:」");
+    assert.ok(![a0, a1].some((x) => x.includes(BRAIN_ROUTE_ASK_HEAD)), "② の読みの駅の地図の行には答えの欄の頼みを付けない（頼みは決まりの駅の地図の文だけ・2026-12-31 4時台 4段目）");
     assert.equal(a1.replace(SIM, ""), a0, "違うのは段の似た番だけ");
     assert.equal(altRouteTextOf("pickup", { customerText: txt, nowMs, reads, routeFitSimilar: null }, ENV), a0, "null は渡さない番と同じ");
     const offEnv = { MAP_TREE_ROUTES_FIT: "on" };

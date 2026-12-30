@@ -610,6 +610,8 @@ export type SuggestedAixMeta = {
   condition_change_scope?: "permanent" | "temporary" | "none" | null;
   /** 2026-12-09 作業員E ④: 言い直した項目（足す／入れ替える／外す／ゆるめる）。BRAIN_COND_SCOPE_FIRST の時だけ（off は undefined） */
   condition_change_items?: CondScopeItem[] | null;
+  /** 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off＝undefined）: 判断する道ごとの答え（当てはまるか・訳の札・この番で向かう道）。形が違う答えは null・書き手には渡さない（記録と夜の数え） */
+  route_fit?: import("@/app/lib/brain-route-answer").BrainRouteAnswer | null;
   hesitancy_pattern?: "thinking" | "callback" | "waiting" | "undecided" | "timeline" | null;  // 決断保留パターン
   future_timeline?: string | null;       // 顧客が示した決断・申込タイムライン（会話に実際に出た表現のみ・30字）
   /** 2026-10-08 入居の時期が先（contact-promise・決定論）: 連絡の日の約束をする返信の番。generate-reply が実際の LINE の型で下書きを書く */
@@ -7956,6 +7958,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
       condition_change_items: condScopeItemsOf(parsed, conditionChangeType), // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off＝undefined）
+      route_fit: (await import("@/app/lib/brain-route-answer")).brainRouteAnswerOf(parsed, flowMarks, materialMarks), // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off＝undefined＝meta に出ない）: 判断する道の答えの欄（値を入れるだけ・形の確かめと印は brain-route-answer）
       hesitancy_pattern: hesitancyPattern,
       future_timeline: futureTimeline,
       checkpoint_stage: checkpointStage,
