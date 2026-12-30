@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLinkageWatch } from "../app/lib/linkage-watch-server";
 import { LINKAGE_MAP, substateNetReadLine } from "../app/lib/linkage-map";
+import { loadPreDecisionSaved, preDecisionMorningPart, preDecisionSaveDir, type PreSaved } from "./lib/exam-pre-decision-same";
 import { runTsx, appealViaToolNow } from "./lib/self-improve-growth";
 import { existsSync } from "node:fs";
 import { inOriginMain } from "./check-foundation";
@@ -90,7 +91,11 @@ export async function checkLinkage() {
     r.weak.sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
   }
   // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 判断の前に網を読む道の数と網の種類の混ざり（毎朝の1行・self-improve が出す）
-  return { ...r, netLine: substateNetReadLine(rep.results) };
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 10時台）: 網の道の1行の隣に、段を上げる前の probe の off/on の判断の前の材料の数
+  //   （scripts/exam-pre-decision-same.ts --save が残した組・直近24時間・無い日は 未（組なし）＝0 と書かない・同じ と 時刻の数だけ違う は足さない）
+  let preDecision: PreSaved[] | null = null;
+  try { const { examCacheRoot } = await import("./lib/llm-cassette"); preDecision = loadPreDecisionSaved(preDecisionSaveDir(examCacheRoot())); } catch { preDecision = null; }
+  return { ...r, netLine: `${substateNetReadLine(rep.results)}｜${preDecisionMorningPart(preDecision, Date.now())}` };
 }
 
 if (process.argv[1]?.endsWith("check-linkage.ts")) checkLinkage().then((r) => {

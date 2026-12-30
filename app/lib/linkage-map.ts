@@ -111,8 +111,14 @@ export const SUBSTATE_CHAIN_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
 };
 /** 事実の1行の分母: 記録の apply_route.substate がある番（この道と同じ env の網） */
 export const SUBSTATE_HAS_DENOM: NonNullable<LinkageRow["denomWhere"]> = { test: (m) => nonEmptyAt(m, "apply_route.substate"), why: "今の番に細かい状態がある番だけ（記録の apply_route.substate＝この道と同じ env の網）" };
-/** 近い番の行の分母: 近い番の意見が時間内に出た番（near_opinion が空でも timeout でもない）。今の番の網 v2 の状態は meta に残らない（ログ brain:near-map だけ）＝状態で分母を作れない */
-export const NEAR_RAN_DENOM: NonNullable<LinkageRow["denomWhere"]> = { test: (m) => typeof m.near_opinion === "string" && m.near_opinion.trim() !== "" && m.near_opinion !== "timeout", why: "近い番の意見が時間内に出た番だけ（今の番の網 v2 の状態は meta に残らない・印は1行が替わった番だけ＝つながっていても 100% にならない）" };
+/** 近い番の行の分母（2026-12-30 作業員W2・#1890 の次の手・統括役の決め 12/30 9時台「NEAR_MAP_KEY の分母を「状態を持つ番」に締める」）:
+ *  使う段で近い番の意見が時間内に来て、今の番に網 v2 の細かい状態があった番（持つの印 material_marks.near_map_sub＝near-map-key の NEAR_MAP_SUB_MARK が書く）。
+ *  前の分母（近い番の意見が時間内に出た番＝near_opinion）は細かい状態の無い番（駅の重みだけ）も入れていた＝細かい状態の道が届きようのない番を「届いていない」に数えた。
+ *  印の名はここに字で持つ（near-map-key を読み込まない＝この表を軽く保つ・同じ名かは linkage-substate-net の試験が見る） */
+export const NEAR_SUB_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
+  test: (m) => { const mm = m.material_marks; const v = mm && typeof mm === "object" ? (mm as Record<string, unknown>).near_map_sub : undefined; return typeof v === "number" && v > 0; },
+  why: "使う段で今の番に網 v2 の細かい状態があった番だけ（持つの印 near_map_sub・列が読めない番も入る・印は1行が替わった番だけ＝つながっていても 100% にならない）",
+};
 
 // ── 番の中で共有する待ち（時計）──────────────────────────────────────────
 // 2026-12-26 作業員W1（#1830 ②・統括役「4505・5018 が共有の時計 intakeDoneGet（4430）を最初に呼ぶ形のまま on にされたら止まる、構造の試験を足す。
@@ -271,7 +277,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」）: 判断の前に網を読む道ごとに 持つ（分母）→届く（material_marks の印）。brain-core は直さない（印は今ある物）
   { id: "read.substate_chain", stage: "read", name: "連鎖の見立ての1行に今の番の細かい状態が届く（駅＋状態の型: hearing＋予算超え・hearing＋審査の心配）", producer: "chain-patterns.chainInsightLine（brain-core・CHAIN_INSIGHT_LINE・本番は段の表で all）", key: "材料: 連鎖の見立ての1行（状態:<id>）", readers: ["read.brain"], switches: ["CHAIN_INSIGHT_LINE"], readerSwitches: [], fill: M("material_marks.chain_insight") /* 印は見立ての1行の字数（brain-core）・分母の番は必ず状態入りの1行 */, denomWhere: SUBSTATE_CHAIN_DENOM, subNet: ["v1固定"] /* SUBSTATE_CONTEXT=on の時だけ前提つき（env の網） */, owner: "作業員W2", layer: "連携", next: "網 v2 の off／on の試験の後に網をそろえるか決める（今の番の網 v1 固定・記録の状態は env の網）" },
   { id: "read.substate_fact", stage: "read", name: "駅の中の細かい状態を事実の1行だけ（目的・狙いは書かない・凍結の候補の一覧と同じ番には出さない）", producer: "substate-fact.substateFactLine（brain-core・SUBSTATE_FACT_LINE）", key: "材料: 細かい状態の事実の1行", readers: ["read.brain"], switches: ["SUBSTATE_FACT_LINE"], readerSwitches: [], fill: M("material_marks.substate_fact") /* 印は1行の字数 */, denomWhere: SUBSTATE_HAS_DENOM, subNet: ["env"], owner: "作業員W2", layer: "連携", next: "off のまま（凍結に触れる・統括役の確かめが要る＝段上げの候補にしない・#2108 12/30）" },
-  { id: "read.substate_near", stage: "read", name: "入口の意見の近い番を今の番の駅と細かい状態の重みで並べ直す（材料の1行が替わった番だけ印）", producer: "near-map-key.nearOpinionAtTake（brain-core の受け取り・NEAR_MAP_KEY）", key: "材料: 入口の意見の近い番の1行（並べ直し）", readers: ["read.brain"], switches: ["CONDUCTOR_NEAR_OPINION", "NEAR_MAP_KEY"], readerSwitches: [], fill: M("material_marks.near_map_key") /* 印は1行が替わった番だけ 1 */, denomWhere: NEAR_RAN_DENOM, subNet: ["v2固定", "llm"] /* 今の番は網 v2 固定（12/30 から）・表の行は LLM の札＋網 v2 */, owner: "作業員W2", layer: "連携", next: "試験の off／on（nmk1890s）の後に段で上げる（#1890）" },
+  { id: "read.substate_near", stage: "read", name: "入口の意見の近い番を今の番の駅と細かい状態の重みで並べ直す（材料の1行が替わった番だけ印）", producer: "near-map-key.nearOpinionAtTake（brain-core の受け取り・NEAR_MAP_KEY）", key: "材料: 入口の意見の近い番の1行（並べ直し）", readers: ["read.brain"], switches: ["CONDUCTOR_NEAR_OPINION", "NEAR_MAP_KEY"], readerSwitches: [], fill: M("material_marks.near_map_key") /* 印は1行が替わった番だけ 1・分母は持つの印 near_map_sub（#1890 の次の手 12/30） */, denomWhere: NEAR_SUB_DENOM, subNet: ["v2固定", "llm"] /* 今の番は網 v2 固定（12/30 から）・表の行は LLM の札＋網 v2 */, owner: "作業員W2", layer: "連携", next: "試験の off／on（nmk1890s）の後に段で上げる（#1890）" },
   { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
   { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state_checked") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on）
       2026-12-25 作業員W2（#992・統括役の決め）: 旧の印 topic_state は「古い所があって1行を足した番」だけ＝本番 7日で 3/43（届いていないのではなく古い所が少ない）。

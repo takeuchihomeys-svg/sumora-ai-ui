@@ -19,7 +19,10 @@
 //     どちらも off の番も、先読みの時間（trace.tookMs）だけはログの1行（brain:near-map）に出す＝on と off の時間の中央と最大を同じ1行で比べる。
 //   試験の届きの門の印（統括役の決め 12/28 午後）: 使う段で材料の1行が今の1行と替わった番だけ material_marks.near_map_key＝1（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）。
 //     brain-core は受け取りの1行で materialMarks を渡すだけ（印の1行を足すと文が1つ増え flow-budget の上限を越える＝tsc の TS2563）。trace.mark にも同じ印（nearMapMarksOf で読む）。
-//     off・記録だけ・時間切れ・列が読めない・1行が同じ番は何も書かない。
+//     off・記録だけ・時間切れ・列が読めない・1行が同じ番は届きの印を書かない（下の持つの印は別）。
+//   持つの印（2026-12-30 作業員W2・#1890 の次の手・統括役の決め 12/30 9時台「NEAR_MAP_KEY の分母を「状態を持つ番」に締める」・段上げの前に）:
+//     使う段で近い番の意見が時間内に来て、今の番に網 v2 の細かい状態がある番だけ material_marks.near_map_sub＝1（1行が替わったかに依らない＝連携の地図 read.substate_near の分母）。
+//     列が読めない番・並べ替えの途中で投げた番にも付く（届かない番として分母に見える）。off・記録だけ・時間切れ・map 無し・細かい状態の無い番（駅だけ）は書かない。
 //   分からない所（残す）: 線 0.2〜0.3 の返信の番は約束の文の読み（isPromiseText）をしない＝重点は表の focus のまま（返信の種類の多数だけに効く・道と AIX の種類には効かない）。
 //     竹内さんの実際の文は、並べ替えた意見の手本が今の意見の手本と同じ番の時だけ添える（先読みの時に今の番の駅が無い＝並べ替えた手本の文を先に読めない）。
 // 2026-12-30 作業員W2（台帳 #1890・統括役 12/30 8時台の決め「nearMapQueryOf を v2 固定（{ ROUTE_SUBSTATE_NET_V2: "on" }）に替えて OK です。表（LLM 806・v2 772・v1 0）に一番近いのが v2 なので、そろえます」）:
@@ -51,6 +54,8 @@ export const NEAR_MAP_BURST_MAX = 12;
 export const NEAR_MAP_LOG_TAG = "brain:near-map";
 /** 試験の届きの門の印（material_marks の欄の名・scripts/lib/exam-snapshot-need の SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ）。使う段で材料の1行が替わった番だけ 1 */
 export const NEAR_MAP_MARK = "near_map_key";
+/** 持つの印（material_marks の欄の名・連携の地図 read.substate_near の分母 NEAR_SUB_DENOM が読む字と同じ）。使う段で今の番に網 v2 の細かい状態がある番だけ 1 */
+export const NEAR_MAP_SUB_MARK = "near_map_sub";
 
 export type NearMapMode = "off" | "record" | "use";
 /** 使う（並べ替えた意見を材料に）。既定 off */
@@ -158,6 +163,7 @@ const numOrNull = (x: unknown): number | null => (typeof x === "number" && Numbe
  *   off（答えに map が無い・時間切れ・空）: r をそのまま（同じ物）返す。ログは先読みの時間の1行だけ（数と id だけ）。
  *   record: r をそのまま返し、並べ替えた意見の符号（was／now）をログに。
  *   use: 並べ替えた意見の1行を材料に（trace.read も同じ意見の読む側の1行に・意見が無ければ消す）。列が読めない時と例外の時は r のまま。
+ *   use で今の番に細かい状態がある番は、列の読みと並べ替えの前に持つの印（NEAR_MAP_SUB_MARK）を marks に書く（届いたかは届きの印 NEAR_MAP_MARK）。
  */
 export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: NearMapCtx, trace?: NearMapTrace | null, o: { log?: (line: string) => void; marks?: Record<string, number> | null } = {}): R | null {
   const log = o.log ?? ((s: string) => console.log(s));
@@ -169,6 +175,7 @@ export function nearOpinionAtTake<R extends NearTakeResult>(r: R | null, ctx: Ne
   }
   try {
     const q = nearMapQueryOf(ctx);
+    if (pack.mode === "use" && q.sub && o.marks) o.marks[NEAR_MAP_SUB_MARK] = 1; // 持つの印（分母）: 列の読み・並べ替えより前に書く＝届かない番も分母に見える
     const was = nearOpinionDigest(r.op);
     if (!pack.colsOk) {
       log(JSON.stringify({ ...base, mode: pack.mode, timeout: false, why: "cols", hits: pack.hits.length, node: q.node, sub: q.sub, was }));

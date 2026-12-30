@@ -9,6 +9,8 @@
 //     ⑥ 受け取り: off／時間切れ／記録だけは同じ物をそのまま返す（1字も変わらない）・使うは1行と読む側の1行と inBand を替える・列が読めない時と例外は今のまま・ログは数と id だけ
 //     ⑦ サーバー（作り物の sb）: off は RPC 40／0.2・列の読み無し・map 無し（今と同じ）。記録だけ・使うは 80／0.3・列の読み1回・文の側の答えは off と同じ・時間（tookMs）
 //     ⑥b 試験の届きの門の印（統括役の決め 12/28 午後）: off・時間切れ・記録だけ・列が読めない・1行が今と同じ番は印なし（渡した material_marks は1字も変わらない）・使う段で1行が替わった番だけ near_map_key＝1（他の欄は触らない）
+//     ⑥c 持つの印（#1890 の次の手・統括役の決め 12/30 9時台）: 使う段で今の番に細かい状態がある番だけ near_map_sub＝1（1行が替わったかに依らない・列が読めない・壊れた map も付く）・
+//        細かい状態の無い番・記録だけ・off・時間切れ・map 無しは書かない・名は連携の地図の分母の字と同じ
 //     ⑧ 画面（.tsx）から新しい部品に届かない（12/18 の失敗の型）
 //     ⑨ brain-core の受け取りは今ある try の中の1行だけ（if・try を足さない・その1行にも ?. ?? 三項 && || を置かない＝flow-budget・印は materialMarks を渡す・前の行は nearTrace・後ろの r の使い方は今のまま・使う名の宣言はこの行より前・地図の部品の名はこの1行だけ）＋悪い作り10を止める自己点検
 //   悪い入力: 列の読みの誤り・0行・行の駅が他の駅・駅の無い番（重み 0）・時間切れ（null）・壊れた map
@@ -27,7 +29,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   NEAR_MAP_BAND, NEAR_MAP_FETCH, NEAR_MAP_TOP, NEAR_MAP_W_NODE, NEAR_MAP_W_SUB, NEAR_TEXT_FETCH, NEAR_MAP_LOG_TAG,
   nearMapReadMode, nearMapKeyOn, nearMapKeyRecordOn, nearTextHitsOf, nearMapBurstOf, nearMapQueryOf, nearMapScore, nearMapRank,
-  nearSameGroup, nearMapOpinion, nearOpinionAtTake, NEAR_MAP_MARK, nearMapMarksOf, type NearMapHit, type NearMapCtx, type NearTakeResult, type NearMapTrace,
+  nearSameGroup, nearMapOpinion, nearOpinionAtTake, NEAR_MAP_MARK, NEAR_MAP_SUB_MARK, nearMapMarksOf, type NearMapHit, type NearMapCtx, type NearTakeResult, type NearMapTrace,
 } from "../near-map-key";
 import { SWITCH_TARGET_MARK } from "../../../scripts/lib/exam-snapshot-need";
 import { NEAR_REACH_SWITCHES } from "../../../scripts/lib/near-opinion-reach";
@@ -320,10 +322,10 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       }
       const mmUse: Record<string, number> = { ...mm0 };
       nearOpinionAtTake({ ...useR }, ctx, { mapMode: "use" }, { log: () => undefined, marks: mmUse });
-      t("印: 使う段で1行が替わった番は渡した materialMarks に near_map_key＝1（他の欄はそのまま）", E(mmUse) === E({ ...mm0, near_map_key: 1 }), mmUse);
+      t("印: 使う段で1行が替わった番は渡した materialMarks に near_map_key＝1・今の番に細かい状態があるので持つの印 near_map_sub＝1（他の欄はそのまま）", E(mmUse) === E({ ...mm0, near_map_sub: 1, near_map_key: 1 }), mmUse);
       const mmNoTr: Record<string, number> = {};
       nearOpinionAtTake({ ...useR }, ctx, null, { log: () => undefined, marks: mmNoTr });
-      t("印: trace が無くても materialMarks には書く", mmNoTr.near_map_key === 1);
+      t("印: trace が無くても materialMarks には書く", mmNoTr.near_map_key === 1 && mmNoTr.near_map_sub === 1);
       t("印: 使う段で材料の1行が替わった番は near_map_key＝1（SWITCH_TARGET_MARK.NEAR_MAP_KEY と同じ名）",
         gotUse.line !== useR.line && useTrace.mark === 1 && E(nearMapMarksOf(useTrace)) === E({ near_map_key: 1 }) && NEAR_MAP_MARK === "near_map_key" && SWITCH_TARGET_MARK.NEAR_MAP_KEY === NEAR_MAP_MARK, useTrace);
       const sameLine = nearOpinionLine(want, null);
@@ -331,16 +333,29 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
       const sameTrace: NearMapTrace = { stage: "done", ms: {}, end: "ok", mapMode: "use", mark: 1 };
       const mmSame: Record<string, number> = { ...mm0 };
       const gotSame = nearOpinionAtTake(sameR, ctx, sameTrace, { log: () => undefined, marks: mmSame })!;
-      t("印: 使う段でも材料の1行が今と同じ番は印なし（残っていた印も消す・materialMarks も今のまま）", gotSame !== sameR && gotSame.line === sameLine && sameLine.length > 0 && sameTrace.mark === undefined && E(nearMapMarksOf(sameTrace)) === "{}" && E(mmSame) === mmJson, sameTrace);
+      t("印: 使う段でも材料の1行が今と同じ番は届きの印なし（残っていた印も消す・materialMarks は持つの印 near_map_sub だけ足す）", gotSame !== sameR && gotSame.line === sameLine && sameLine.length > 0 && sameTrace.mark === undefined && E(nearMapMarksOf(sameTrace)) === "{}" && E(mmSame) === E({ ...mm0, near_map_sub: 1 }), { sameTrace, mmSame });
       const thinT: NearMapTrace = { stage: "done", ms: {}, mapMode: "use" };
       nearOpinionAtTake({ ...thin }, ctx, thinT, { log: () => undefined });
       t("印: 並べ替えで意見が無くなり1行が空に替わった番も印＝1（材料が替わった）", thinT.mark === 1);
       const cbT: NearMapTrace = { mapMode: "use" }, brT: NearMapTrace = { mapMode: "use" }, nkT: NearMapTrace = { mapMode: "use" };
-      const mmBad: Record<string, number> = { ...mm0 };
-      nearOpinionAtTake(colsBad, ctx, cbT, { log: () => undefined, marks: mmBad });
-      nearOpinionAtTake(broken, ctx, brT, { log: () => undefined, marks: mmBad });
-      nearOpinionAtTake({ op: null, line: "", inBand: 0 }, ctx, nkT, { log: () => undefined, marks: mmBad });
-      t("印: 列が読めない・壊れた map・map の無い答えは印なし（materialMarks も今のまま）", cbT.mark === undefined && brT.mark === undefined && nkT.mark === undefined && E(mmBad) === mmJson);
+      const mmCols: Record<string, number> = { ...mm0 }, mmBroken: Record<string, number> = { ...mm0 }, mmNoMap: Record<string, number> = { ...mm0 };
+      nearOpinionAtTake(colsBad, ctx, cbT, { log: () => undefined, marks: mmCols });
+      nearOpinionAtTake(broken, ctx, brT, { log: () => undefined, marks: mmBroken });
+      nearOpinionAtTake({ op: null, line: "", inBand: 0 }, ctx, nkT, { log: () => undefined, marks: mmNoMap });
+      t("印: 列が読めない・壊れた map・map の無い答えは届きの印なし（near_map_key も trace.mark も無い）・持つの印は列が読めない番と壊れた map の番に付く（届かない番として分母に見える）・map の無い答えは何も書かない",
+        cbT.mark === undefined && brT.mark === undefined && nkT.mark === undefined && E(mmCols) === E({ ...mm0, near_map_sub: 1 }) && E(mmBroken) === E({ ...mm0, near_map_sub: 1 }) && E(mmNoMap) === mmJson, { mmCols, mmBroken, mmNoMap });
+      // ⑥c 持つの印（2026-12-30 作業員W2・#1890 の次の手・統括役の決め 12/30 9時台「NEAR_MAP_KEY の分母を「状態を持つ番」に締める」）
+      {
+        const ctxNode: NearMapCtx = { ...ctx, messages: [{ sender: "customer", text: "作り物の秘密の語 ZZQX" }] };
+        const qn = nearMapQueryOf(ctxNode), qs = nearMapQueryOf(ctx);
+        const mmNode: Record<string, number> = { ...mm0 }, mmNone: Record<string, number> = { ...mm0 }, mmRec2: Record<string, number> = { ...mm0 };
+        nearOpinionAtTake({ ...useR }, ctxNode, { mapMode: "use" }, { log: () => undefined, marks: mmNode });
+        nearOpinionAtTake({ ...useR }, ctxNone, { mapMode: "use" }, { log: () => undefined, marks: mmNone });
+        t("持つの印: 今の番に細かい状態の無い番（駅だけ・何も無い）は使う段でも near_map_sub を書かない", qn.node !== null && qn.sub === null && mmNode.near_map_sub === undefined && mmNone.near_map_sub === undefined, { qn, mmNode, mmNone });
+        nearOpinionAtTake(recR, ctx, { ...recTrace }, { log: () => undefined, marks: mmRec2 });
+        t("持つの印: 記録だけの段は今の番に細かい状態があっても書かない（材料も meta も1字も変わらない）", qs.sub !== null && E(mmRec2) === mmJson, mmRec2);
+        t("持つの印の名は near_map_sub（連携の地図の分母が読む字と同じ・届きの印とは別の名）", NEAR_MAP_SUB_MARK === "near_map_sub" && NEAR_MAP_SUB_MARK !== NEAR_MAP_MARK);
+      }
       const badMarks: Array<NearMapTrace | null | undefined> = [null, undefined, {}, { mark: 0 }, { mark: -1 }, { mark: Number.NaN }, { mark: Number.POSITIVE_INFINITY }, { mark: "1" as never }];
       t("印の読み: 悪い入力（無い・0・負・NaN・無限・字）は空の物", badMarks.every((x) => E(nearMapMarksOf(x)) === "{}"));
       t("W1 の届きの数えの名簿に NEAR_MAP_KEY がある（統括役の OK・日ごとの段の組）", (NEAR_REACH_SWITCHES as readonly string[]).includes("NEAR_MAP_KEY"));
@@ -457,7 +472,8 @@ const weightPool = (sit?: { rep?: string; map?: string }): NearMapHit[] => [
     const wantOp = nearMapOpinion(nearMapRank(useRes!.map!.hits, nearMapQueryOf(ctx)), { minShare: 0.8 });
     t("使う: 受け取りは並べ替えた意見の1行・読む側の1行", taken.op?.move === "AIX" && nearOpinionDigest(taken.op) === nearOpinionDigest(wantOp) && taken.line === nearOpinionLine(wantOp, null) && useTr.read === nearOpinionReadLine(wantOp) && taken.inBand === 40, { d: nearOpinionDigest(taken.op), line: taken.line.slice(0, 80) });
     t("使う: 手本の要約（状況の文）は列の読みから付く", !!taken.op?.exemplar.situation && taken.line.includes("作り物"));
-    t("使う: 材料の1行が替わった番に印 near_map_key＝1（渡した materialMarks にも）", taken.line !== useRes!.line && useTr.mark === 1 && JSON.stringify(nearMapMarksOf(useTr)) === JSON.stringify({ [NEAR_MAP_MARK]: 1 }) && JSON.stringify(mmU) === JSON.stringify({ a: 1, [NEAR_MAP_MARK]: 1 }));
+    const subNow = nearMapQueryOf(ctx).sub !== null; // 今の番に網 v2 の細かい状態があれば持つの印 near_map_sub が先に付く（#1890 の次の手 12/30）
+    t("使う: 材料の1行が替わった番に印 near_map_key＝1（渡した materialMarks にも・今の番に細かい状態があれば持つの印 near_map_sub も先に）", taken.line !== useRes!.line && useTr.mark === 1 && JSON.stringify(nearMapMarksOf(useTr)) === JSON.stringify({ [NEAR_MAP_MARK]: 1 }) && JSON.stringify(mmU) === JSON.stringify({ a: 1, ...(subNow ? { [NEAR_MAP_SUB_MARK]: 1 } : {}), [NEAR_MAP_MARK]: 1 }), { subNow, mmU });
     for (const mode of ["error", "empty", "throw"] as const) {
       const bad = mk({ cols: mode });
       const tr = newTrace();
