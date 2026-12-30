@@ -31,7 +31,8 @@ import { scanStageReach, overrideEnvOnly, overrideEnvOnlyLines } from "./lib/sta
 import { maskNames } from "./lib/decisions-reflected";
 import { subdivideMorningLine, subdivideDoneWeekOf, SUBDIVIDE_TITLE_HEAD } from "./lib/subdivide-leaves"; // 2026-12-07 作業員L 2代目（細かくできる葉の朝の1行）
 import { checkWindows, isNightJst } from "./check-windows";
-import { isWindowGap } from "./lib/read-windows";
+import { isWindowGap, windowGapLedgerItem } from "./lib/read-windows";
+import { ledgerAreaFromTitle } from "../app/lib/ledger-area-dict"; // 2026-12-31 統括役（#1886）: 自動で作る行の分野を題から推す（推せない時の分野は呼ぶ所で決める）
 import { checkCountVerified } from "./check-count-verified";
 import { UNVERIFIED_JA, countGapsForLedger } from "./lib/count-verified";
 import { checkOffPath, isOffPathGap } from "./check-off-path";
@@ -629,7 +630,7 @@ async function main() {
       if (cw) {
         coreRows.push({ metric: "core:window_miss", value: cw.gaps.length, n: cw.misses.length }, ...cw.misses.map((m) => ({ metric: `core:window_miss:${m.id}`, value: m.rate, n: m.n })));
         lines.push(`### 芯: 読む窓が狭くて届かない（会話 ${cw.n}・窓 ${cw.misses.length}・穴 ${cw.gaps.length}・線 5% 以上かつ2会話）`, ...[...cw.misses].sort((a, b) => (b.rate ?? 0) - (a.rate ?? 0)).slice(0, 6).map((m) => `- ${isWindowGap(m) ? "穴" : "　"}｜${m.label}（${m.limit}）｜窓の外 ${m.outside}/${m.n}＝${m.rate ?? "—"}%`));
-        for (const m of cw.gaps) { coreFix.push(`読む窓が狭くて届かない: ${m.label}（${m.rate}%）→ ${currentOwnerOf(m.stage)}`); ledger.push({ title: `読む窓が狭くて届かない: ${m.label}（${m.limit}）`, owner: m.stage, next: `check-windows（穴の型③）: 窓の外 ${m.outside}/${m.n}（${m.rate}%）・${m.why}・場所 ${m.where}・会話 ${m.convs.slice(0, 5).join(",")}・窓を広げるか別読み・要約で補い、試験で悪化0を確かめる（台帳 #505）` }); }
+        for (const m of cw.gaps) { coreFix.push(`読む窓が狭くて届かない: ${m.label}（${m.rate}%）→ ${currentOwnerOf(m.stage)}`); ledger.push(windowGapLedgerItem(m)); } // 2026-12-31 統括役（#1886）: 行の形は read-windows の正本（分野つき）
       }
     } else lines.push("### 芯: 読む窓が狭くて届かない（昼は回さない・夜の回で書く）");
     // 穴の型④「数え方の誤りで低く見える」（check-count-verified）: 数えの台本ごとに実物1件で照らした日の記録（quality_daily count_verified）
@@ -647,7 +648,7 @@ async function main() {
       const og = op.filter(isOffPathGap);
       coreRows.push({ metric: "core:off_path", value: og.length, n: op.length }, ...op.map((o) => ({ metric: `core:off_path:${o.id}`, value: o.rate, n: o.n })));
       lines.push(`### 芯: 主な道の外から来る物（分野 ${op.length}・穴 ${og.length}・線 10% 以上かつ3件）`, ...op.map((o) => `- ${isOffPathGap(o) ? "穴" : "　"}｜${o.label}｜${o.off}/${o.n}＝${o.rate ?? "—"}%｜${o.owner}`));
-      for (const o of og) { coreFix.push(`主な道の外から来る: ${o.label}（${o.rate}%）→ ${currentOwnerOf(o.owner)}`); ledger.push({ title: `主な道の外から来る: ${o.label}`, owner: o.owner, next: `check-off-path（穴の型⑤）: ${o.off}/${o.n}（${o.rate}%）・${o.why}${o.note ? `・${o.note}` : ""}・会話 ${o.convs.slice(0, 5).join(",")}・なぜ主な道を通らないかを実物で確かめる（台帳 #505）` }); }
+      for (const o of og) { coreFix.push(`主な道の外から来る: ${o.label}（${o.rate}%）→ ${currentOwnerOf(o.owner)}`); ledger.push({ title: `主な道の外から来る: ${o.label}`, owner: o.owner, area: ledgerAreaFromTitle(`主な道の外から来る: ${o.label}`) ?? "改善の流れ", next: `check-off-path（穴の型⑤）: ${o.off}/${o.n}（${o.rate}%）・${o.why}${o.note ? `・${o.note}` : ""}・会話 ${o.convs.slice(0, 5).join(",")}・なぜ主な道を通らないかを実物で確かめる（台帳 #505）` }); }
     }
     // 2026-12-06 作業員C（竹内さん 12/06 夜「打ち合わせしたけど反映されていない土台がもっとあるはず…仕組み化する」）: 決めたのに入っていない
     //   （check-decisions-reflected・決まった計算・LLM なし・記録だけ＝台帳は書かない）。設計知見を全部読むので夜（JST 22〜9時）の回だけ

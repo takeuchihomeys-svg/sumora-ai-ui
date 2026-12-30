@@ -7,7 +7,7 @@
 //   重い読み（発言の本文 ×40会話）なので夜（JST 22〜9時）だけ回す。昼は --force が無ければ何もしない
 // 実行: npx tsx --env-file=.env.local scripts/check-windows.ts [--hours=72] [--max=40] [--json] [--write] [--force]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { READ_WINDOWS, windowMissOf, isWindowGap, type WinCase, type WindowMiss } from "./lib/read-windows";
+import { READ_WINDOWS, windowMissOf, isWindowGap, windowGapLedgerItem, type WinCase, type WindowMiss } from "./lib/read-windows";
 import { brainMsgWindow } from "../app/lib/brain-msg-window";
 import { situationTimelineWideOn } from "../app/lib/situation-timeline";
 import { sentPropsFullOn, SENT_PROPS_FULL_LIMIT } from "../app/lib/sent-props-text";
@@ -73,10 +73,7 @@ if (process.argv[1]?.endsWith("check-windows.ts")) (async () => {
   console.log(`読む窓が狭くて届かない（会話 ${r.n}・窓 ${READ_WINDOWS.length}・ブレインの窓 ${r.brainWindow}通・時系列の帳面 WIDE ${r.timelineWide ? "on" : "off"}・穴 ${r.gaps.length}）`);
   for (const m of [...r.misses].sort((a, b) => (b.rate ?? 0) - (a.rate ?? 0))) console.log(`- ${isWindowGap(m) ? "穴" : "  "}｜${m.label}（${m.limit}）｜窓の外 ${m.outside}/${m.n}＝${m.rate ?? "—"}%｜会話 ${m.convs.slice(0, 6).join(",") || "—"}`);
   if (process.argv.includes("--write")) {
-    const added = await addFoundGaps(sb, r.gaps.map((m) => ({
-      title: `読む窓が狭くて届かない: ${m.label}（${m.limit}）`, owner: m.stage, priority: 20,
-      next: `check-windows（穴の型③）: 窓の外 ${m.outside}/${m.n}（${m.rate}%）・${m.why}・場所 ${m.where}・会話 ${m.convs.slice(0, 5).join(",")}・窓を広げるか別読み・要約で補い、試験で悪化0を確かめる（台帳 #505）`,
-    })), "check-windows");
+    const added = await addFoundGaps(sb, r.gaps.map((m) => windowGapLedgerItem(m)), "check-windows"); // 2026-12-31 統括役（#1886）: 行の形は read-windows の正本（分野つき）
     console.log(`台帳に足した ${added.length}行${added.length ? `（#${added.join("・#")}）` : ""}`);
   }
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
