@@ -209,5 +209,45 @@ ok("LINE の1行: 資料→物件について・出所で選ぶ", /出所で選�
   ok("自己点検: 言い換える前の語（名義貸し・滞納・出所）は当たる", hitsOf("名義貸しなど審査面で怪しい話の番").length > 0 && hitsOf("自分の事情（職業・滞納など）").length > 0 && hitsOf("① 出所で分かれる").length > 0);
 }
 
+// ── ⑧ 12/30 統括役の頼み1（#1943・#1771 ④ の答え 852ab37e・3e5abad5）: 条件広げまとめ の使う時・別の部屋について確認した の重なり ──
+{
+  const lineOf = (t: string, v: string) => t.split("\n").find((l) => l.includes(`（${v}）: `)) ?? "";
+  const whenOf = (l: string) => (l.includes("）: ") ? l.slice(l.indexOf("）: ") + 3).split("｜")[0] : "");
+  const OLD_WIDEN = "希望どおりが無く条件を広げて探した・お客様が条件を広げた";
+  const OLD_OTHER = "同じ建物の別の部屋・別の間取りを聞かれた（ある／ない）";
+  let seenW = 0, seenO = 0;
+  for (const s of SCENES) for (const unc of [false, true]) {
+    const on = catalogBlockForBrain(s as never, { env: ON, sceneUncertain: unc }), off = catalogBlockForBrain(s as never, { env: {}, sceneUncertain: unc });
+    const wOn = lineOf(on, "widen"), wOff = lineOf(off, "widen"), oOn = lineOf(on, "other_room_check"), oOff = lineOf(off, "other_room_check");
+    ok(`⑧ on と off で2つの行の出る場面は同じ（${s}/${unc}）`, !!wOn === !!wOff && !!oOn === !!oOff);
+    if (wOff) {
+      seenW++;
+      ok(`⑧ off: 条件広げまとめ の使う時は今のまま（${s}/${unc}）`, whenOf(wOff) === OLD_WIDEN, wOff.slice(0, 120));
+      ok(`⑧ on: 条件広げまとめ の使う時から「お客様が条件を広げた」を外し、自分で広げた後は 初回／新着（${s}/${unc}）`,
+        !whenOf(wOn).includes("・お客様が条件を広げた") && whenOf(wOn).startsWith("希望どおりが無く、こちらが条件を広げて探した束。") && whenOf(wOn).includes("お客様が自分で条件を広げた")
+        && whenOf(wOn).includes("初回まとめ／新着まとめ") && whenOf(wOn).includes("条件広げまとめにしない") && whenOf(wOn).includes("852ab37e"), wOn.slice(0, 160));
+      ok(`⑧ on: 名指した 初回まとめ・新着まとめ は同じ一覧のピッカー（${s}/${unc}）`, /・初回まとめ[^（\n]*（normal）: /.test(on) && /・新着まとめ（new_arrival）: /.test(on));
+    }
+    if (oOff) {
+      seenO++;
+      ok(`⑧ off: 別の部屋について確認した の使う時は今のまま（${s}/${unc}）`, whenOf(oOff) === OLD_OTHER, oOff.slice(0, 120));
+      const w = whenOf(oOn), iNo = w.indexOf("重ならずに"), iOver = w.indexOf("満室"), iUse = w.indexOf("こちらを使わず");
+      ok(`⑧ on: 別の部屋について確認した は重ならない時だけ・満室と重なれば結果のピッカー（${s}/${unc}）`,
+        iNo >= 0 && iOver > iNo && iUse > iOver && w.includes("別の部屋が募集してた") && w.includes("物件なかった") && w.includes("3e5abad5") && w.includes("e2b9458c"), oOn.slice(0, 160));
+      ok(`⑧ on: 名指した 別の部屋が募集してた・物件なかった は同じ一覧の結果のピッカー（${s}/${unc}）`, /結果のピッカー（[^）\n]*別の部屋が募集してた[^）\n]*物件なかった[^）\n]*）/.test(on));
+    }
+  }
+  ok(`⑧ 2つの行が出る場面がある（空振りしない・条件広げまとめ ${seenW}・別の部屋 ${seenO}）`, seenW >= 2 && seenO >= 2);
+  // 悪い入力: 表から2行を抜くと古い文に戻る（点検が拾う）
+  const T = CATALOG_DECIDED as Record<string, DecidedRow>;
+  const sw = T["property_send/widen"], so = T["property_check_result/other_room_check"];
+  delete T["property_send/widen"]; delete T["property_check_result/other_room_check"];
+  try {
+    const m = catalogBlockForBrain(null, { env: ON });
+    ok("⑧ mutant: 2行を抜くと古い文に戻り、点検が拾う", whenOf(lineOf(m, "widen")) === OLD_WIDEN && whenOf(lineOf(m, "other_room_check")) === OLD_OTHER);
+  } finally { T["property_send/widen"] = sw; T["property_check_result/other_room_check"] = so; }
+  ok("⑧ mutant の後は戻る", whenOf(lineOf(catalogBlockForBrain(null, { env: ON }), "widen")) !== OLD_WIDEN && whenOf(lineOf(catalogBlockForBrain(null, { env: ON }), "other_room_check")) !== OLD_OTHER);
+}
+
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);
