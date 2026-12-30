@@ -107,7 +107,7 @@ t("対: 同じ問題・同じ回で off と対にする・on にだけ出た印�
   const prompts: Record<string, string> = { "q1#0#on": `共通\n${L}\n共通2`, "q1#0#off": "共通\n共通2" };
   const promptOf = (r: ExamRow) => prompts[`${examRowKey(r)}#${r === on[0] ? "on" : "off"}`] ?? null;
   const { turns, pairs, stats } = examPairsOf(on, off, promptOf);
-  assert.deepEqual(stats, { onRows: 2, offRows: 1, pairs: 1, withPrompt: 1, newMarks: 2, attributed: 1 });
+  assert.deepEqual(stats, { onRows: 2, offRows: 1, pairs: 1, withPrompt: 1, newMarks: 2, attributed: 1, headAttributed: 0, headSplit: 0 });
   assert.equal(turns.length, 2); assert.equal(pairs.length, 1);
   assert.deepEqual(turns[0].lines, { d1103_n20: [L] });
   assert.deepEqual(turns[1].lines, {});

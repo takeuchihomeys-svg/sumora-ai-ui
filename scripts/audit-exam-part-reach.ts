@@ -53,7 +53,7 @@ const promptOf = (row: ExamRow): string | null => {
   return v;
 };
 const turns: ReachTurn[] = [], pairs: ReachPair[] = [];
-const stats: ExamPairStats = { onRows: 0, offRows: 0, pairs: 0, withPrompt: 0, newMarks: 0, attributed: 0 };
+const stats: ExamPairStats = { onRows: 0, offRows: 0, pairs: 0, withPrompt: 0, newMarks: 0, attributed: 0, headAttributed: 0, headSplit: 0 };
 on.forEach((lb, i) => {
   const r = examPairsOf(rowsOf(lb), off[i] ? rowsOf(off[i]) : [], promptOf);
   turns.push(...r.turns); pairs.push(...r.pairs);
@@ -71,7 +71,7 @@ console.log(partPlaceLines(byPlace, `試験 ${label}`, places).join("\n"));
 const lineKeys = new Set(turns.flatMap((t) => Object.keys(t.lines ?? {})));
 const cov = partMarkerCoverage(rows, undefined, lineKeys);
 console.log(`- 表の目印: 部品 ${cov.parts}・使うの目印 ${cov.usedMarker}・反映を番で数える ${cov.reflectTarget}（lift だけ ${cov.liftOnly}）・仕組み ${cov.mech}・外へ渡す ${cov.via}・型が表に無い ${cov.untyped.length}`);
-console.log(`- 対: on ${stats.onRows}行・off ${stats.offRows}行・対 ${stats.pairs}・新しく出た印 ${stats.newMarks}（プロンプトの読めた対 ${stats.withPrompt}・1行が見つかった印 ${stats.attributed}）`);
+console.log(`- 対: on ${stats.onRows}行・off ${stats.offRows}行・対 ${stats.pairs}・新しく出た印 ${stats.newMarks}（プロンプトの読めた対 ${stats.withPrompt}・1行が見つかった印 ${stats.attributed}・見出しで当てた両脚 on の部品の1行 ${stats.headAttributed}・見出しの中身が呼び出しで違って当てなかった ${stats.headSplit}）`);
 let target = "";
 if (write) {
   // 数だけ（部品の鍵・名・持ち主・数・欠けの理由＝コードの決まった文）。本文・目印の中身・勧めの一手は書かない
