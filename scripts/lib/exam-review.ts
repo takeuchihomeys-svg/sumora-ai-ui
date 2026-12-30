@@ -210,6 +210,36 @@ export function matMissDoubtOf(onMM: unknown, offMM: unknown): Map<string, strin
   for (const id of new Set([...Object.keys(on), ...Object.keys(off)])) if (id && n(on[id]) !== n(off[id])) m.set(id, "片方だけ材料の欠け");
   return m;
 }
+/**
+ * 材料の不足の文 → 決まった種類の名前（純関数・12/30 16時台・#2079）。ブレインの書く材料の不足は自由な文で物件名も混ざる（例: 「〇〇号室の御見積書」）＝
+ *   1枚には文を残さず、この表の名前だけを残す（当たらない文は "その他"・同じ名前は1回・出た順）。表は 12/30 の8日の答案 926件の多い書き方から。
+ *   上から最初に当たった物（駐車場の空き＝駐車場・初期費用の見積書＝見積書・持ち込み物件の募集状況＝募集状況・空き）
+ */
+export const MATERIAL_KINDS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["駐車場", /駐車場|駐輪/],
+  ["見積書", /見積|初期費用|費用の明細|明細|クリーニング/],
+  ["募集状況・空き", /募集状況|空き|空室|退去予定|入居可能日|申込状況|申込み状況/],
+  ["送れる物件の候補", /送れる物件|物件の?候補|候補の物件/],
+  ["内覧の日時", /内覧/],
+  ["交渉の結果", /減額|フリーレント|交渉|値下げ|値引/],
+  ["審査", /審査|保証会社|保証人/],
+  ["確認の結果", /確認結果|確認の結果|回答|現況/],
+  ["お客様の条件", /希望|家賃|予算|入居時期|条件|エリア|間取り|駅/],
+  ["物件の資料", /資料|図面|詳細|写真|設備|床|フローリング|広さ|色/],
+  ["物件の特定", /物件名|号室|対象物件|物件の指定|部屋の特定|物件の特定|URL/],
+  ["周辺の情報", /治安|周辺|環境|学区/],
+];
+export function materialKindsOf(missing: unknown): string[] {
+  if (!Array.isArray(missing)) return [];
+  const out: string[] = [];
+  for (const x of missing) {
+    const s = (typeof x === "string" ? x : x && typeof x === "object" ? JSON.stringify(x) : String(x ?? "")).trim();
+    if (!s) continue;
+    const k = MATERIAL_KINDS.find(([, re]) => re.test(s))?.[0] ?? "その他";
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
 /** 比べに使えない問題の訳 → 1枚の訳の文（measureDoubt の3つ） */
 const MEASURE_DOUBT_WHY: Readonly<Record<string, string>> = {
   網の止まり: "どちらかの回で網（本文に審査の事情）に止まった問題＝比べに使えない",
@@ -247,9 +277,14 @@ export function classifyPick(c: PickCtx): ReviewPick {
   if (finCls && want.has(finCls) && fr.path?.ok === false) return out("土台が足りない", "種類", `道の種類（${finCls}）は合う・AIX か約束の種類が違う`);
   const missing = Array.isArray(fr.brain?.material_missing) ? (fr.brain!.material_missing as unknown[]).filter((x) => String(x ?? "").trim()).length : 0;
   if (missing) {
+    // 12/30 16時台（#2079 の線「同じ型が2回以上の物は柱の子の行」）: 型に材料の種類（決まった名前だけ・下の materialKindsOf）を足す＝束ねが「どの材料が何問で届かないか」になる。
+    //   1枚に残すのは種類の名前と件数だけ（材料の不足の文・物件名は残さない）
+    const kinds = materialKindsOf(fr.brain?.material_missing);
+    const kindTail = `（${missing} 件${kinds.length ? `: ${kinds.join("・")}` : ""}）`;
+    const kind = kinds.find((k) => k !== "その他") ?? "その他"; // 型は「その他」でない最初の種類（先頭が表に無い書き方でも後ろの種類で束ねる）
     // 人だけが知る事（空き・募集状況・確認の結果 等）は AIX か確認の約束で送る（P0 ca55d42b）＝正解が人に頼む道で、ブレインが返信にした番は届きでなく判断
-    if (rawRouteClassOf(fr.raw) === "reply" && (want.has("aix") || want.has("promise"))) return out("土台が足りない", "不足→人へ", `ブレインが材料の不足を書いた（${missing} 件）のに返信にした・正解は人に頼む道（AIX か確認の約束）`);
-    return out("届いていない", "材料", `ブレインが材料の不足を書いた（${missing} 件）`);
+    if (rawRouteClassOf(fr.raw) === "reply" && (want.has("aix") || want.has("promise"))) return out("土台が足りない", `不足→人へ:${kind}`, `ブレインが材料の不足を書いた${kindTail}のに返信にした・正解は人に頼む道（AIX か確認の約束）`);
+    return out("届いていない", `材料:${kind}`, `ブレインが材料の不足を書いた${kindTail}`);
   }
   if (ml?.layer === "conductor") return out("順番", "統括", ml.why);
   if (c.kind === "worse" && c.reachedMarks.length >= 2) {

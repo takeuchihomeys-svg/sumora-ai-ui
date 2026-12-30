@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -72,9 +72,9 @@ t("順番: 後の手が正しい生の答えを書き換えた番は、材料の
   && R({ kind: "stuck", on: [fail("q1", "2段:check", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["退去予定日"] } })], accept: ["返信"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "順番:上書き:reply→promise");
 t("土台:種類: 道の種類は合う・AIX の種類が違う（材料の不足より先）", R({ on: [fail("q1", "AIX:meeting_place", { raw: { reply_mode: "aix" }, brain: { material_missing: ["14時の案内可否"] } })], accept: ["AIX:viewing_invite"] }).type === "土台が足りない:種類");
 t("土台:不足→人へ: 材料の不足を書いたのに返信・正解は AIX か確認の約束（人だけが知る事は AIX・P0）",
-  R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["クリーニング代の明細"] } })], accept: ["AIX:property_check_result"] }).type === "土台が足りない:不足→人へ"
-  && R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["募集状況"] } })], accept: ["2段:check"] }).type === "土台が足りない:不足→人へ");
-t("届いていない:材料: 材料の不足を書き、人に頼む道が正解でない（または生が返信でない）", R({ kind: "stuck", on: [fail("q1", "AIX:condition_hearing", { raw: { reply_mode: "aix" }, brain: { material_missing: ["エリア", "家賃"] } })], accept: ["返信", "2段:pickup"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "届いていない:材料");
+  R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["クリーニング代の明細"] } })], accept: ["AIX:property_check_result"] }).type === "土台が足りない:不足→人へ:見積書"
+  && R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["募集状況"] } })], accept: ["2段:check"] }).type === "土台が足りない:不足→人へ:募集状況・空き");
+t("届いていない:材料: 材料の不足を書き、人に頼む道が正解でない（または生が返信でない）", R({ kind: "stuck", on: [fail("q1", "AIX:condition_hearing", { raw: { reply_mode: "aix" }, brain: { material_missing: ["エリア", "家賃"] } })], accept: ["返信", "2段:pickup"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "届いていない:材料:お客様の条件");
 t("順番:統括: 統括の重点が外れの道を指した", R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" }, brain: { conductor_focus: { focus: "propose" } } })], accept: ["返信"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "順番:統括");
 t("組み合わせ: 悪くなった問題で印 2〜3 種 → ぶつかり（名前）・4 種以上 → 分けられない:絞れない",
   R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["SW_A", "SW_B"], reachedMarks: ["mark_a", "mark_b"] }).type === "組み合わせのぶつかり:SW_A+SW_B"
@@ -105,11 +105,23 @@ t("1枚: 比べた・比べられない（片方だけの q6）・良くなっ�
 t("1枚: 拾いは 悪くなった 1・効くはずで変わらない 2・届かず 1（同じ外れで印の無い q8・合格の q5 は拾わない）",
   sheet.byKind.worse === 1 && sheet.byKind.stuck === 2 && sheet.byKind.notReached === 1 && !sheet.picks.some((p) => p.id === "q8" || p.id === "q5"));
 const ty = new Map(sheet.picks.map((p) => [p.id, p.type]));
-t("1枚: 訳は q1 順番:上書き・q2 土台:判断・q3 届いていない:印なし・q7 届いていない:材料",
-  ty.get("q1") === "順番:上書き:aix→promise" && ty.get("q2") === "土台が足りない:判断" && ty.get("q3") === "届いていない:印なし" && ty.get("q7") === "届いていない:材料");
+t("1枚: 訳は q1 順番:上書き・q2 土台:判断・q3 届いていない:印なし・q7 届いていない:材料:募集状況・空き（材料の種類の名前だけ）",
+  ty.get("q1") === "順番:上書き:aix→promise" && ty.get("q2") === "土台が足りない:判断" && ty.get("q3") === "届いていない:印なし" && ty.get("q7") === "届いていない:材料:募集状況・空き");
 t("構造: どの拾いも訳は5つ＋分けられないのどれか1つ・訳の数の合計＝拾いの数", sheet.picks.every((p) => (REVIEW_REASONS as readonly string[]).includes(p.reason)) && Object.values(sheet.byReason).reduce((a, b) => a + b, 0) === sheet.picks.length);
 t("構造: 型は多い順・同じ型2回以上だけが柱の子の候補", sheet.types.every((x, i, a) => i === 0 || a[i - 1].n >= x.n) && repeatedTypes(sheet).every((x) => x.n >= 2) && repeatedTypes(sheet).length === sheet.types.filter((x) => x.n >= 2).length);
 t("伏せ: 材料の不足の文（物件名など）は1枚に残さない（件数だけ）", !JSON.stringify(sheet).includes("秘密の物件名"));
+t("材料の種類（materialKindsOf）: 8日の答案の多い書き方が決まった名前に分かれる・出た順・同じ名前は1回・当たらない文は その他・配列でない／空は数えない・名前は表の物だけ",
+  (() => {
+    const got = materialKindsOf(["送れる物件の候補", "御見積書", "持ち込み物件の募集状況", "希望エリア", "内覧候補日時", "家賃上限", "初期費用の見積書", "管理費減額の可否", "駐車場の空き状況", "〇〇号室の御見積書", "保証会社の審査結果", "なにか別の事", "", "  ", { k: "退去予定日" }]);
+    const names = new Set(MATERIAL_KINDS.map(([k]) => k));
+    return got.join("|") === "送れる物件の候補|見積書|募集状況・空き|お客様の条件|内覧の日時|交渉の結果|駐車場|審査|その他"
+      && materialKindsOf("見積書").length === 0 && materialKindsOf(null).length === 0 && materialKindsOf([]).length === 0
+      && materialKindsOf(["クリーニング代の明細"]).join() === "見積書" && materialKindsOf(["フリーレントの可否"]).join() === "交渉の結果"
+      && materialKindsOf(["入居可能日", "入居時期"]).join("|") === "募集状況・空き|お客様の条件"
+      && materialKindsOf(["402号室の床色", "物件名と号室", "管理会社の回答", "西成区の治安"]).join("|") === "物件の資料|物件の特定|確認の結果|周辺の情報"
+      && R({ kind: "stuck", on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" }, brain: { material_missing: ["なにか別の事", "御見積書"] } })], accept: ["返信"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "届いていない:材料:見積書"
+      && got.every((k) => names.has(k) || k === "その他");
+  })());
 t("試すスイッチ: _STAGE を本体にそろえて数える・印ありの数", sheet.switches.n === 2 && sheet.switches.marked === 2);
 const lines = reviewLines(sheet).join("\n");
 t("短い形: 数・訳・同じ型の行が出る", /比べた 7 問/.test(lines) && /訳: 届いていない 2・順番 1/.test(lines) && /同じ型2回以上/.test(lines));
