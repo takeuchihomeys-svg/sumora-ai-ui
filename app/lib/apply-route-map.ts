@@ -28,9 +28,11 @@ import { applyRoutePathLineOn, routePathBrainLine, routePathOf } from "./route-p
 import { applyCheckFirstOn, applyCheckFirstSignalOf, isApplyIntentForCheck } from "./apply-check-first";
 import { moveInLaterBranch110On, moveInLaterBeyondLine } from "./move-in-later-branch-110";
 import { fitRouteExtraLines, withRouteMapExtras } from "./route-map-extras";
+import { withBrainRouteAsk } from "./brain-route-answer"; // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目）: 判断する道の答えの欄の頼み（段を残した番だけ・地図の文の入口だけ）
 import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 import type { StationExpectRead } from "./station-expect";
 import type { MapTreeReadResult } from "./map-tree-read";
+import type { BrainRouteSimilarSet } from "./brain-route-fit";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -485,6 +487,8 @@ export type ApplyRouteSignals = {
   stationExpect?: StationExpectRead | null;
   /** 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木の読み（map-tree-server.mapTreeNow・off は null＝読まない）。route-map-extras が木の節の1行と根拠の印（届いたか・時間切れ）にする */
   mapTree?: MapTreeReadResult | null;
+  /** 2026-12-30 作業員W1（#2003 L2・BRAIN_ROUTE_FIT 既定 off）: 竹内さんの似た番の行と数える番の時刻（入口の意見の地図の段の読みから・駅と次の駅と次の駅の時刻だけ・無い番は null＝木の頭だけ）。route-map-extras が判断する道の候補の頭1 にする */
+  routeFitSimilar?: BrainRouteSimilarSet | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;
@@ -505,6 +509,9 @@ export type ApplyRouteLocation = {
   /** 2026-12-27 作業員W1（#1759 柱4）: 包み route-map-extras が足した行（作戦の表の候補・駅の中の腕・大きな地図の木。どれも既定 off のスイッチの時だけ）。
    *  材料の文は ※の行の前に出す。後の段が位置を作り直しても（{ ...loc }）残る */
   extra?: readonly string[];
+  /** 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off）: 判断する道の答えの欄 route_fit の頼み（brain-route-answer.withBrainRouteAsk・段を地図の文に残した番だけ・
+   *  地図の文の入口 applyRouteBrainTextIfEnabled だけが付ける＝② の読みの駅の地図の行には付かない）。材料の文の最後（上限で切った後）に出す。後の段が位置を作り直しても残る */
+  ask?: string;
 };
 
 const STAGE_TO_NODE: Record<CustomerStage, RouteNodeId | null> = {
@@ -617,7 +624,8 @@ export function buildApplyRouteBrainText(loc: ApplyRouteLocation): string {
   let text = parts.join("\n");
   const max = APPLY_ROUTE_TEXT_MAX + (extraText ? extraText.length + 1 : 0);
   if (text.length > max) text = text.slice(0, max - 1) + "…";
-  return text;
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目）: 答えの欄の頼み（loc.ask）は上限で切った後の最後の1行（頼みを途中で切らない・無い番は今までと1バイトも同じ）
+  return loc.ask ? `${text}\n${loc.ask}` : text;
 }
 
 /** 2026-11-23 作業員R（#621）: 内覧が流れた（実施の記録なし）の分かれ道を開いた位置（VIEWING_LAPSED_BRANCH=on・開く線は apply-route-next.lapsedViewingOpens・off はそのまま返す） */
@@ -654,6 +662,7 @@ export function applyRouteBrainTextIfEnabled(s: ApplyRouteSignals, env?: Record<
   // 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・a8af7479・APPLY_ROUTE_INTEREST_LEAF・既定 off）: 提案中・気に入ったの駅の次の一手を葉（関心の示し方・費用の気配・申込の意思・内覧できるか）で選ぶ（interest-leaf.ts）
   const locI = withInterestLeaf(locR, { turnText: s.customerTurnText ?? null, routeType: s.routeType ?? null, farMoveIn: s.farMoveIn ?? null, holdReason: s.holdReason ?? null }, env);
   // 2026-12-27 作業員W1（#1759 柱4・STRATEGY_TABLE_LINE／ROUTE_ARMS_LINE／SCENE_TREE_LINE 既定 off）: 作戦の表の候補・駅の中の腕・大きな地図の木の1行（off は同じ物を返す・腕の関数はここから渡す）
-  const loc = withRouteMapExtras(withApplyCheckFirst(locI, s, env), s, env, { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf });
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off）: 判断する道の段を地図の文に残した番だけ、答えの欄 route_fit の頼みを付ける（ここだけ）
+  const loc = withBrainRouteAsk(withRouteMapExtras(withApplyCheckFirst(locI, s, env), s, env, { armOf: routeArmOf, timedArmsOf: routeTimedArmsOf }));
   return { text: buildApplyRouteBrainText(loc), loc };
 }

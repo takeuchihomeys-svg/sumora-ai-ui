@@ -129,6 +129,44 @@ export function keyedKeyCandidates(url: string, method: string, body: string, ex
   if (hiddenBody.includes("<x>")) for (const id of ids) out.push(snapshotKey(hide(url), method, hiddenBody.split("<x>").join(id)));
   return [...new Set(out)];
 }
+/**
+ * 2026-12-30 作業員W1（台帳 #2003 L2 の3段目・統括役 12/30 20時台の答え「later を残してよいです」の条件 1）: 近い番の次の駅の札の控えの形（純関数）。
+ *   [{ n, d }] だけ・3つまで（turn-backplan の laterStationsOf の max と同じ）。n は駅の id か end:id（/^(end:)?[a-z_]{1,40}$/）・d は有限で 0 以上の数・br などほかの欄は残さない。
+ *   形に合わない札が出たらそこで止める（後ろの札を前に詰めない＝1つ目の札がずれて別の駅が頭にならない）
+ */
+export const KEYED_LATER_MAX = 3;
+const KEYED_LATER_N = /^(end:)?[a-z_]{1,40}$/;
+export function keyedLaterOf(v: unknown): Array<{ n: string; d: number }> {
+  if (!Array.isArray(v)) return [];
+  const out: Array<{ n: string; d: number }> = [];
+  for (const e of v) {
+    if (out.length >= KEYED_LATER_MAX) break;
+    const x = (e ?? {}) as Record<string, unknown>;
+    if (typeof x.n !== "string" || !KEYED_LATER_N.test(x.n) || typeof x.d !== "number" || !Number.isFinite(x.d) || x.d < 0) break;
+    out.push({ n: x.n, d: x.d });
+  }
+  return out;
+}
+/**
+ * 2026-12-30 作業員W1（同じ答えの条件 3・型 T14＝試験で後から分かった答えを混ぜない）: 近い番の列の控えを返す時、次の駅の札のうち
+ *   今の問題の元の番の時刻（problemTurn の at＝本番の今の番のお客様の発言の時刻）より後に分かった物を切る（純関数）。札の時刻＝その行の turn_at＋d 日。
+ *   試験は時計と会話の時刻を7日の倍数だけ進める（frozenSceneNow）ので、入口の意見の数える番の時刻（進めた時刻）では切れない（近い番の時刻は元のまま）
+ *   ＝ここで元の番の時刻で切る＝本番のその時点と同じ見え方。later の無い控えは1字も変えない（同じ文字列を返す）。
+ *   時刻の読めない行・元の番の分からない問題は札を全部切る（混ぜない側に倒す）。札は時刻の順なので、切った札より後ろも切る
+ */
+export function keyedLaterCutBody(body: string, beforeIso: string | null | undefined): string {
+  let rows: unknown; try { rows = JSON.parse(body); } catch { return body; }
+  const hasLater = (r: unknown): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r) && "later" in (r as object);
+  if (!Array.isArray(rows) || !rows.some(hasLater)) return body;
+  const before = typeof beforeIso === "string" ? Date.parse(beforeIso) : Number.NaN;
+  return JSON.stringify(rows.map((r) => {
+    if (!hasLater(r)) return r;
+    const at = typeof r.turn_at === "string" ? Date.parse(r.turn_at) : Number.NaN;
+    const kept: Array<{ n: string; d: number }> = [];
+    for (const e of keyedLaterOf(r.later)) { if (!(Number.isFinite(at) && Number.isFinite(before) && at + e.d * DAY < before)) break; kept.push(e); }
+    return { ...r, later: kept };
+  }));
+}
 /** 控えに残す欄だけにする（純関数）。分からない形は空の配列（本文を残さない側に倒す） */
 /**
  * situations: 2026-11-07 統括役の決め（作業員4・KB e786394e）: 一番近い番だけ、要約（situation の「お客様:」の部分・伏せた60字）を残してよい。
@@ -144,8 +182,9 @@ export function reduceKeyedBody(name: string, text: string, situations: Readonly
     if (name === "match_conductor_focus" || name === "match_conductor_turns") return { source_key: r.source_key ?? null, scene: r.scene ?? null, focus: r.focus ?? null, distance: r.distance ?? null, turn_at: r.turn_at ?? null, actual: act };
     if (name === "takeuchi_compose_examples") return { message_id: r.message_id ?? null, keep: r.keep === true ? true : r.keep === false ? false : null };
     // 2026-12-28 作業員W2（#1890 地図の鍵）: 駅・細かい状態（route_node・route_substate）は決まった id だけ残す（本文ではない）。読みに無い欄は足さない＝今の控えは1字も変わらない
+    // 2026-12-30 作業員W1（#2003 L2 の3段目・統括役 20時台の答えの条件 2）: 次の駅の札（later）も同じ扱い＝読みの行に later がある時だけ keyedLaterOf の形で足す
     const idOf = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,40}$/.test(v) ? v : null);
-    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), ...("route_node" in r ? { route_node: idOf(r.route_node) } : {}), ...("route_substate" in r ? { route_substate: idOf(r.route_substate) } : {}), situation: k && situations[k] ? situations[k] : null }; }
+    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), ...("route_node" in r ? { route_node: idOf(r.route_node) } : {}), ...("route_substate" in r ? { route_substate: idOf(r.route_substate) } : {}), ...("later" in r ? { later: keyedLaterOf(r.later) } : {}), situation: k && situations[k] ? situations[k] : null }; }
     return {};
   };
   return JSON.stringify(rows.map((r) => pick((r ?? {}) as Record<string, unknown>)));
@@ -240,7 +279,7 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
       for (const kk of kcands) {
         const kfile = join(opts.dir, kday, `k-${kk}.json`);
         if (!existsSync(kfile)) continue;
-        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(s.body, { status: 200, headers: h }); } catch { /* 読み直す */ }
+        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(keyed === "conductor_turn_vectors" ? keyedLaterCutBody(s.body, pturn?.at ?? null) : s.body, { status: 200, headers: h }); } catch { /* 読み直す */ } // #2003 L2: 近い番の列の控えは元の番より後に分かった札を切って返す（later の無い控えはそのまま）
       }
       try {
         const pdir = join(opts.dir, kday, "pending"); mkdirSync(pdir, { recursive: true });

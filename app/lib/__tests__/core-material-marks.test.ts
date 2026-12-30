@@ -23,6 +23,8 @@ const MARK_WRITERS: ReadonlyArray<{ fn: string; file: string; ref: string; call:
   { fn: "markDemotedFamilies", file: "../override-demote.ts", ref: "marks", call: /markDemotedFamilies\($/ },
   // 2026-12-29 作業員W1（#2064 案2・BRAIN_READ_FIRST）: callBrain の入れ物は番の材料の turn に materialMarks を入れ、read_first を書くだけ（読んで判断に使わない）
   { fn: "brainReadFirstCaller", file: "../brain-read-first.ts", ref: "t.marks", call: /turn: \(\) => \(\{[^;]*marks: $/ },
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off）: meta の欄 route_fit の値の1行は、to が当てはまらない道を指した番に brain_route_fit_clash を書くだけ（読まない）
+  { fn: "brainRouteAnswerOf", file: "../brain-route-answer.ts", ref: "marks", call: /brainRouteAnswerOf\([^;]*$/ },
 ];
 /** 関数の本体（export function <fn> から列の頭の } まで）で、印の入れ物を書く以外に使っていないか（読みの断片を返す・無ければ空） */
 function markReadsIn(body: string, ref: string): string[] {

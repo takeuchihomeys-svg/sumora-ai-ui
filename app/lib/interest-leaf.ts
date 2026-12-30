@@ -26,6 +26,8 @@ import { STATION_EXPECT_EVIDENCE, STATION_EXPECT_READ_EVIDENCE, stationExpectMar
 import { MAP_TREE_EVIDENCE, MAP_TREE_READ_EVIDENCE, mapTreeMarkOf, mapTreeReadOf } from "./map-tree-read";
 import { MAP_TREE_ROUTES_EVIDENCE, mapTreeRoutesCountOf } from "./map-tree-routes";
 import { MAP_TREE_ROUTE_FIT_EVIDENCE, mapTreeRouteFitCountOf } from "./map-tree-route-fit";
+import { brainRouteFitMarksOf } from "./brain-route-fit";
+import { brainRouteFitViasOf } from "./brain-route-answer";
 
 type Env = Record<string, string | undefined>;
 
@@ -133,7 +135,7 @@ export const ROUTE_EXTRA_DROPPED = "足した行を落とした:";
 const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "property_stage", "station_expect", "map_tree", "map_tree_routes", "map_tree_routes_fit"] as const;
 
 /** brain-core の印（文を増やさないため外に置く）: 次の一手を番で選び直した＝materialMarks.route_next_by_turn・関心の葉＝flowMarks.il・駅の想定の読みの時間＝flowMarks.sxt・木の節の読みの時間＝flowMarks.mtt */
-export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string; sxt?: string; mtt?: string }): void {
+export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string; sxt?: string; mtt?: string; rfc?: string }): void {
   const ev = evidence ?? [];
   if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
   // 2026-12-15 作業員W3（#617・APPLY_ROUTE_NEXT_SHADOW_MARK 既定 off）: off の番で選び直しが当たる番の影の印（記録だけ・材料は変えない）
@@ -174,6 +176,11 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   // 2026-12-29 作業員W1（#2003 手5・MAP_TREE_ROUTES_FIT 既定 off）: 道の当てはめの1行を足した番の印（map_tree_routes_fit＝並べた道の数＝当てはまりそう・少ない・数で外せる の計 1〜）
   const ftl = ev.find((e) => e.startsWith(MAP_TREE_ROUTE_FIT_EVIDENCE));
   if (ftl && mapTreeRouteFitCountOf(ftl)) materialMarks.map_tree_routes_fit = mapTreeRouteFitCountOf(ftl);
+  // 2026-12-30 作業員W1（#2003 L2・BRAIN_ROUTE_FIT 既定 off）: 判断する道の段の印（brain_route_fit＝見せた道の数 1〜5・段か1行を落とした番は brain_route_fit_dropped だけ）
+  brainRouteFitMarksOf(ev, materialMarks, ROUTE_EXTRA_DROPPED);
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目）: 段を地図の文に残した番の判断する道の駅（段の丸数字の順）→ flow_marks.rfc（ブレインの答えの番号を駅に戻す元・brain-route-answer）
+  const rfc = brainRouteFitViasOf(ev);
+  if (rfc) flowMarks.rfc = rfc;
   // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
   const dr = ev.filter((e) => e.startsWith(ROUTE_EXTRA_DROPPED)).map((e) => e.slice(ROUTE_EXTRA_DROPPED.length));
   if (dr.length) { const dm: Record<string, number> = {}; routeEvidenceMarks(dr, dm, {}); for (const k of ROUTE_EXTRA_MARKS) if (k in dm) materialMarks[`${k}_dropped`] = dm[k]; }

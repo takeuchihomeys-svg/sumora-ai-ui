@@ -610,6 +610,8 @@ export type SuggestedAixMeta = {
   condition_change_scope?: "permanent" | "temporary" | "none" | null;
   /** 2026-12-09 作業員E ④: 言い直した項目（足す／入れ替える／外す／ゆるめる）。BRAIN_COND_SCOPE_FIRST の時だけ（off は undefined） */
   condition_change_items?: CondScopeItem[] | null;
+  /** 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off＝undefined）: 判断する道ごとの答え（当てはまるか・訳の札・この番で向かう道）。形が違う答えは null・書き手には渡さない（記録と夜の数え） */
+  route_fit?: import("@/app/lib/brain-route-answer").BrainRouteAnswer | null;
   hesitancy_pattern?: "thinking" | "callback" | "waiting" | "undecided" | "timeline" | null;  // 決断保留パターン
   future_timeline?: string | null;       // 顧客が示した決断・申込タイムライン（会話に実際に出た表現のみ・30字）
   /** 2026-10-08 入居の時期が先（contact-promise・決定論）: 連絡の日の約束をする返信の番。generate-reply が実際の LINE の型で下書きを書く */
@@ -4838,6 +4840,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
         stageEstimateLinks: await (await import("@/app/lib/route-property-stages-server")).stageEstimateLinksOf(conversationId), // 2026-12-28 作業員W1（#1971・統括役 8時台）: 見積の記録のつながり（on の時だけ読む・off は空＝読まない）
         stationExpect: await (await import("@/app/lib/station-expect-server")).stationExpectNow(), // 2026-12-28 作業員W1（#1964・STATION_EXPECT_LINE 既定 off）: 駅の想定の表（off は null＝読まない・読みは材料の先読みで始めてここは待つだけ・1.5秒まで・値を入れるだけ＝文も分かれ道も足さない）
         mapTree: await (await import("@/app/lib/map-tree-server")).mapTreeNow(), // 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木（off は null＝読まない・読みは材料の先読みで始めてここは待つだけ・1.5秒まで・値を入れるだけ＝文も分かれ道も足さない・届いたかは根拠「木の節の読み:」→ digest.mtt と map_tree_timeout）
+        routeFitSimilar: (await import("@/app/lib/brain-route-similar-store")).brainRouteSimilarTake(conversationId, lastMsgAR, materialMarks), // 2026-12-30 作業員W1（#2003 L2 の3段目・BRAIN_ROUTE_FIT 既定 off・統括役 12/30 19時台の決め b1・20時台の答え）: 入口の意見の地図の段の列の読みが置いた似た番の行と数える番の時刻（BRAIN_ROUTE_FIT が on で地図の段が on の番だけ置かれる・無い番は null＝木の頭だけ）。列の読みを読み直した番は材料の印 near_map_cols_reread を書くだけ（値を入れるだけ＝文も分かれ道も足さない）
       });
       // 2026-11-30 作業員A（#657・統括役の決め・BROUGHT_CHECK_PENDING_BRANCH・既定 off・段階で読む）: 持ち込みの物件の確認を約束して結果がまだの番は 分かれ道「他社物件の持ち込み」（q452・q453）。印 brought_check_pending
       const ar0 = await (async () => { try { const bc = await import("@/app/lib/route-brought-check"); const on = bc.broughtCheckPendingBranchOn(); if (!on) return ar0raw; const r = bc.withBroughtCheckPending(ar0raw, { on, pending: bc.broughtCheckPendingOf(typedMessages, aixLogs) }); if (r.changed) materialMarks.brought_check_pending = 1; return { text: r.text, loc: r.loc }; } catch { return ar0raw; } })();
@@ -5366,7 +5369,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       }, { headers }),
       content: () => userContent,
       headers: brainHeaders,
-      turn: () => ({ fresh: isFreshLayer, postApply: isPostApplyStatus(convStatus), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc?.node ?? null, customerText: unrepliedTurn.text ?? "", conversationId: conversationId ?? null, marks: materialMarks, flow: flowMarks, intake: intakeP }),
+      turn: () => ({ fresh: isFreshLayer, postApply: isPostApplyStatus(convStatus), route: applyRouteText, mask: maskBrain, ruleNode: shadowLoc?.node ?? null, customerText: unrepliedTurn.text ?? "", conversationId: conversationId ?? null, marks: materialMarks, flow: flowMarks, intake: intakeP, turnMsg: typedMessages[0] }), // 2026-12-30 作業員W1（#2003 L2 の3段目）: turnMsg＝今の番の最後の発言（② の読みの駅の地図の行が似た番の行を同じ鍵で引く・値を入れるだけ）
     });
     // 2026-11-13 作業員5（BRAIN_DEPTH_V2=on・浅い番だけ・記録）: 浅い番を軽くしたら呼び出しの字数がどれだけ減るか（前＝今・後＝今の番の塊だけ）
     if (depthRec?.v2 && depthRec.depth === "light") {
@@ -7955,6 +7958,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       condition_change_type: conditionChangeType,
       condition_change_scope: conditionChangeType ? normalizeBrainScope(parsed.condition_change_scope) : null,
       condition_change_items: condScopeItemsOf(parsed, conditionChangeType), // 2026-12-09 作業員E ④（BRAIN_COND_SCOPE_FIRST 既定 off＝undefined）
+      route_fit: (await import("@/app/lib/brain-route-answer")).brainRouteAnswerOf(parsed, flowMarks, materialMarks), // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off＝undefined＝meta に出ない）: 判断する道の答えの欄（値を入れるだけ・形の確かめと印は brain-route-answer）
       hesitancy_pattern: hesitancyPattern,
       future_timeline: futureTimeline,
       checkpoint_stage: checkpointStage,

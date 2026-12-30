@@ -252,6 +252,8 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "map_tree_routes", name: "逆算の道（竹内さん本人の番の木から今の駅→1手先→申込への道を k 通り・MAP_TREE_ROUTES_LINE）", owner: "作業員W1", mark: "map_tree_routes" },
   // 2026-12-29 作業員W1（#2003 手5）: 道の当てはめの1行（今の駅の次の駅の全部を今の節の数で 当てはまりそう／少ない／数で外せる に分ける・竹内さん本人の番の数だけ・どれが当てはまるかはブレインが決める・道筋＝route.path の下）
   { key: "map_tree_routes_fit", name: "道の当てはめ（竹内さん本人の番の木の今の駅の次の駅の全部を数で 当てはまりそう／少ない／数で外せる に分ける・MAP_TREE_ROUTES_FIT）", owner: "作業員W1", mark: "map_tree_routes_fit" },
+  // 2026-12-30 作業員W1（#2003 L2 の2段目）: 道の当てはめの1行の後ろにブレインが道ごとに判断する道（木の頭 最大4本＋似た番の次の駅の頭1・最大5本）の名前を足す
+  { key: "brain_route_fit", name: "判断する道（道の当てはめの1行の後ろにブレインが道ごとに判断する道の名前・最大5本・BRAIN_ROUTE_FIT）", owner: "作業員W1", mark: "brain_route_fit" },
 ];
 export type OwnDecision = { digest: Record<string, unknown>; conv: string; at: string };
 export type OwnAix = { conv: string; at: string; type: string };

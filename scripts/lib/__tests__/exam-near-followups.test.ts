@@ -21,8 +21,13 @@ const rpc = Array.from({ length: 6 }, (_, i) => ({ source_key: `msg:m${i + 1}`, 
   const now = Date.parse("2026-11-07T03:00:00Z");
   const fus = await followupUrls(BASE, "match_conductor_focus", rpc, now);
   // 2026-12-28 作業員W2（#1890）: 番のベクトルの表は2つ（状況の文の頭5件・地図の鍵の列＝線 0.3 の行全部）。線 0.2 の頭5件が同じ URL の時は重ねない
-  ok("後ろの読みを3つ作る（keep の表・番のベクトルの表の状況の文・地図の鍵の列）", fus.length === 3 && fus.some((f) => f.name === "takeuchi_compose_examples") && fus.filter((f) => f.name === "conductor_turn_vectors").length === 2
-    && fus.filter((f) => decodeURIComponent(f.url).includes("route_node,route_substate")).length === 1 && new Set(fus.map((f) => f.url)).size === fus.length, JSON.stringify(fus));
+  // 2026-12-30 作業員W1（#2003 L2 の3段目）: 地図の鍵の列は2つの形（今の形・次の駅の札 later を足した形＝BRAIN_ROUTE_FIT が on の番の試験の道）をいつも控える
+  const colsOf = (later: boolean) => fus.filter((f) => decodeURIComponent(f.url).includes("route_node,route_substate") && decodeURIComponent(f.url).includes("later:direction_detail->later") === later);
+  ok("後ろの読みを4つ作る（keep の表・番のベクトルの表の状況の文・地図の鍵の列の2つの形）", fus.length === 4 && fus.some((f) => f.name === "takeuchi_compose_examples") && fus.filter((f) => f.name === "conductor_turn_vectors").length === 3
+    && colsOf(false).length === 1 && colsOf(true).length === 1 && new Set(fus.map((f) => f.url)).size === fus.length, JSON.stringify(fus));
+  ok("地図の鍵の列の今の形は試験の道の off の URL と同じ・later の形は on の URL と同じ（同じ関数で作る）",
+    decodeURIComponent(colsOf(false)[0]?.url ?? "").endsWith("select=source_key,route_node,route_substate,situation&source_key=in.(msg:m1,msg:m2,msg:m3,msg:m4,msg:m5,msg:m6)")
+    && decodeURIComponent(colsOf(true)[0]?.url ?? "").endsWith("select=source_key,route_node,route_substate,situation,turn_at,later:direction_detail->later&source_key=in.(msg:m1,msg:m2,msg:m3,msg:m4,msg:m5,msg:m6)"), JSON.stringify(fus.map((f) => decodeURIComponent(f.url))));
   {
     // 線 0.2 の外（0.25）の行が頭5件に入る答え: 文の側の頭5件（線 0.2 の内だけ）は別の URL ＝足す
     const far = [{ ...rpc[0], source_key: "msg:far", distance: 0.25 }, ...rpc.slice(0, 4)].sort((a, b) => a.distance - b.distance);
