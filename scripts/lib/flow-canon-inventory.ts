@@ -115,3 +115,40 @@ export function formatFlowCanonMd(inv: FlowCanonInventory, o: { at: string; watc
   for (const f of inv.unplacedFamilies) L.push(`| ${f.family} | ${f.n} | ${f.untested} | ${f.ids.map((i) => `#${i}`).join(" ")} | ${f.names.join("・")} |`);
   return L.join("\n");
 }
+
+/** 正本が2つの物の帳面（台帳 #2066 の【線】「正本が2つの物 0」の数の元・純・LLM 0・DB 0）。
+ *  2026-12-30 統括役: 同じ物（状態の読み・名簿・置き場の決まり）を2か所で決めていると、片方だけ直してずれる
+ *    （12/30 の関所の名簿 GATE_TESTS と gate-tests.yml・細かい状態の網 v1 と v2）。
+ *  機械では見つけ切れない＝見つけた人が、直す台帳の行と一緒にここへ1行足す。
+ *  open＝まだ2つ（直す台帳の行がある）／one＝1つにした（残した正本と、写しのずれを止める試験を how に書く）。
+ *  棚卸し（scripts/audit-flow-canon.ts）が open の数を出す＝#2066 の線はこの数が 0 */
+export type DualCanon = { id: string; what: string; a: string; b: string; ledger: number; state: "open" | "one"; how?: string };
+export const DUAL_CANONS: readonly DualCanon[] = [
+  { id: "substate_net", what: "細かい状態の網（番ごとの状態の読み）", a: "網 v1（本番のブレインと朝の数え）", b: "LLM＋網 v2（裏の表 conductor_turn_vectors・12/27 から）", ledger: 2108, state: "open" },
+  { id: "gate_tests", what: "関所の試験の名簿", a: "scripts/lib/changed-tests.ts の GATE_TESTS", b: ".github/workflows/gate-tests.yml の for", ledger: 2113, state: "one", how: "正本は GATE_TESTS・yml は写し（changed-tests.test が突き合わせてずれたら止める）" },
+  { id: "switch_place", what: "スイッチを流れのどの手に置くか", a: "連携の地図の行（app/lib/linkage-map.ts）", b: "置く表（scripts/lib/flow-placement.ts）", ledger: 2066, state: "one", how: "地図の行に載っている名前は表に書かない（flow-placement.test の placementProblems が二重を止める）" },
+];
+/** 帳面の点検（名前の形・重なり・空・2つの場所が同じ・台帳の行・1つにした時の書き方）。純関数 */
+export function dualCanonProblems(list: ReadonlyArray<DualCanon>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const x of list) {
+    if (!/^[a-z][a-z0-9_]*$/.test(x.id)) out.push(`${x.id}: 名前の形でない（英小文字と _）`);
+    if (seen.has(x.id)) out.push(`${x.id}: 重なり`);
+    seen.add(x.id);
+    if (!x.what.trim() || !x.a.trim() || !x.b.trim()) out.push(`${x.id}: 何か・2つの場所が空`);
+    if (x.a.trim() === x.b.trim()) out.push(`${x.id}: 2つの場所が同じ`);
+    if (!(Number.isInteger(x.ledger) && x.ledger > 0)) out.push(`${x.id}: 台帳の行が無い`);
+    if (x.state === "one" && !(x.how ?? "").trim()) out.push(`${x.id}: 1つにしたのに、残した正本と止める試験が書いていない`);
+  }
+  return out;
+}
+/** 人が読む形（まだ2つの物が先） */
+export function formatDualCanonMd(list: ReadonlyArray<DualCanon>): string {
+  const open = list.filter((x) => x.state === "open");
+  const one = list.filter((x) => x.state === "one");
+  const L = [`## ⑤ 正本が2つの物（帳面 DUAL_CANONS・#2066 の線）: まだ2つ ${open.length}・1つにした ${one.length}`];
+  if (!list.length) L.push("（帳面が空）");
+  for (const x of [...open, ...one]) L.push(`- ${x.state === "open" ? "🔴 まだ2つ" : "✅ 1つにした"} ${x.what}（#${x.ledger}）: ${x.a} ／ ${x.b}${x.how ? `｜${x.how}` : ""}`);
+  return L.join("\n");
+}

@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { ENTRY_ORDER, entryOrderProblems, formatEntryOrderMd, LINKAGE_MAP, STAGES } from "../app/lib/linkage-map";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { flowCanonInventoryOf, formatFlowCanonMd, type LedgerSwitchRow, type WatchLite } from "./lib/flow-canon-inventory";
+import { DUAL_CANONS, dualCanonProblems, flowCanonInventoryOf, formatDualCanonMd, formatFlowCanonMd, type LedgerSwitchRow, type WatchLite } from "./lib/flow-canon-inventory";
 import { FLOW_PLACEMENT, formatPlacementMd, placementProblems, placementTallyOf } from "./lib/flow-placement";
 
 const arg = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? "").split("=").slice(1).join("=");
@@ -75,9 +75,13 @@ async function main(): Promise<void> {
   const plBad = placementProblems(FLOW_PLACEMENT, { stepIds: ENTRY_ORDER.map((s) => s.id), mapSwitches });
   const placement = placementTallyOf(ledger, { table: FLOW_PLACEMENT, mapSwitches });
   const placementMd = formatPlacementMd(placement, ENTRY_ORDER.map((s) => ({ id: s.id, no: s.no, label: s.label })));
-  const md = [formatFlowCanonMd(inv, { at, watchNote }), "", ...(eoBad.length ? [`⚠ 入口の配列の点検: ${eoBad.join(" / ")}`, ""] : []), formatEntryOrderMd(), "", ...(plBad.length ? [`⚠ 置く表の点検: ${plBad.join(" / ")}`, ""] : []), placementMd].join("\n");
+  // 2026-12-30 統括役（#2066 の【線】「正本が2つの物 0」）: 帳面 DUAL_CANONS のまだ2つの数を最後に出す（帳面の点検に問題があればその前に ⚠）
+  const dcBad = dualCanonProblems(DUAL_CANONS);
+  const dualOpen = DUAL_CANONS.filter((x) => x.state === "open").length;
+  const md = [formatFlowCanonMd(inv, { at, watchNote }), "", ...(eoBad.length ? [`⚠ 入口の配列の点検: ${eoBad.join(" / ")}`, ""] : []), formatEntryOrderMd(), "", ...(plBad.length ? [`⚠ 置く表の点検: ${plBad.join(" / ")}`, ""] : []), placementMd,
+    "", ...(dcBad.length ? [`⚠ 正本が2つの帳面の点検: ${dcBad.join(" / ")}`, ""] : []), formatDualCanonMd(DUAL_CANONS)].join("\n");
   if (arg("md")) writeFileSync(arg("md"), md);
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, inv, placement }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at, inv, placement, dualOpen, unplaced: placement.unplaced.length }, null, 1));
   console.log(md);
 }
 

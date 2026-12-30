@@ -2,6 +2,7 @@
 //   実行: npx tsx scripts/lib/__tests__/flow-canon-inventory.test.ts
 import assert from "node:assert/strict";
 import { flowCanonInventoryOf, familyOfFile, untestedOf, formatFlowCanonMd, type LedgerSwitchRow } from "../flow-canon-inventory";
+import { DUAL_CANONS, dualCanonProblems, formatDualCanonMd, type DualCanon } from "../flow-canon-inventory"; // 12/30 統括役（#2066 の線「正本が2つの物 0」）
 import { LINKAGE_MAP, STAGES } from "../../../app/lib/linkage-map";
 
 let n = 0;
@@ -66,5 +67,24 @@ t("off の理由の棚卸しがあれば not_tested で数える（束の試験�
   const inv = flowCanonInventoryOf({ stages, mapRows, watch: null, ledger: [withReason(1, "not_tested"), withReason(2, "forgot"), withReason(3, "material")], codeFiles: new Map() });
   assert.equal(inv.ledger.unplacedUntested, 1); assert.equal(inv.ledger.unplacedForgot, 1); assert.equal(inv.ledger.reasonSource, "off-inventory");
   assert.equal(flowCanonInventoryOf({ stages, mapRows, watch: null, ledger: [L(9, "X")], codeFiles: new Map() }).ledger.reasonSource, "exam_result");
+});
+// 2026-12-30 統括役（#2066 の【線】「正本が2つの物 0」）: 見つけた人が1行ずつ足す帳面・棚卸しが「まだ2つ」の数を出す
+t("正本が2つの物の帳面: 本物の帳面に問題が無い・網 v1 と v2 はまだ2つ・人が読む形（まだ2つが先）・悪い行を止める", () => {
+  assert.deepEqual(dualCanonProblems(DUAL_CANONS), []);
+  assert.ok(DUAL_CANONS.some((x) => x.id === "substate_net" && x.state === "open" && x.ledger === 2108), "12/30 の網 v1 と v2 はまだ2つ（W2 #2108 の数えの後に直す）");
+  assert.ok(DUAL_CANONS.some((x) => x.id === "gate_tests" && x.state === "one"), "関所の名簿は 12/30 に1つにした（GATE_TESTS が正本・yml は写し）");
+  const md = formatDualCanonMd(DUAL_CANONS);
+  const open = DUAL_CANONS.filter((x) => x.state === "open").length;
+  assert.ok(md.startsWith(`## ⑤ 正本が2つの物（帳面 DUAL_CANONS・#2066 の線）: まだ2つ ${open}・1つにした ${DUAL_CANONS.length - open}`), md.split("\n")[0]);
+  assert.ok(md.indexOf("🔴 まだ2つ") < md.indexOf("✅ 1つにした"), "まだ2つの物が先");
+  assert.ok(formatDualCanonMd([]).includes("（帳面が空）"));
+  const bad: DualCanon[] = [
+    { id: "Bad-Id", what: "", a: "x", b: "x", ledger: 0, state: "one" },
+    { id: "dup", what: "w", a: "a", b: "b", ledger: 1, state: "open" },
+    { id: "dup", what: "w", a: "a", b: "c", ledger: 1, state: "open" },
+  ];
+  const p = dualCanonProblems(bad);
+  for (const s of ["Bad-Id: 名前の形でない", "Bad-Id: 何か・2つの場所が空", "Bad-Id: 2つの場所が同じ", "Bad-Id: 台帳の行が無い", "Bad-Id: 1つにしたのに", "dup: 重なり"]) assert.ok(p.some((x) => x.startsWith(s)), `${s} を止めない: ${p.join(" / ")}`);
+  assert.equal(p.filter((x) => x.startsWith("dup:")).length, 1, "良い行は止めない（重なりの1つだけ）");
 });
 console.log(`flow-canon-inventory ok ${n}`);
