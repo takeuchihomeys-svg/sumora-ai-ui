@@ -17,8 +17,9 @@ import { nearSubReadOn } from "@/app/lib/near-sub-read";
 // 2026-12-30 作業員W1（#2003 L2 の3段目・BRAIN_ROUTE_FIT 既定 off・統括役 12/30 19時台の決め b1・20時台の答え）: 地図の段の番は、同じ列の読みに時刻と次の駅の札
 //   （turn_at・later）を足す（BRAIN_ROUTE_FIT の on と off で同じ読み＝試験も同じ控え・off は later を使わないだけ）。on の番は似た番の行を地図の文の材料の置き場へ。
 //   読みは1本のまま。later つきの読みが誤りで落ちた時だけ今の形で読み直し、その番に目印を置く（材料の印 near_map_cols_reread・地図の段の並べ替えを later に頼らせない）
+//   2026-12-31 2時台（統括役の頼み）: 戻すスイッチ NEAR_MAP_COLS_LATER_READ（既定 on）。off の番は前の URL で読み、置き場に置かない（brain-route-similar-store）
 import { brainRouteFitOn } from "@/app/lib/brain-route-fit";
-import { brainRouteSimilarRowsOf, markBrainRouteSimilarReread, putBrainRouteSimilar } from "@/app/lib/brain-route-similar-store";
+import { brainRouteSimilarRowsOf, markBrainRouteSimilarReread, nearMapColsLaterReadOn, putBrainRouteSimilar } from "@/app/lib/brain-route-similar-store";
 // 2026-12-26 作業員W1（#1765）: 待ちの秒（NEAR_OPINION_WAIT・段で読む・既定 off＝2秒）。brain-core はこの読みと同じ import の行で受け取る（上位2つ NEAR_OPINION_TOP2 は nearOpinion／nearOpinionLine の中だけ）
 export { nearOpinionWaitMs } from "@/app/lib/conductor-near-opinion";
 // 2026-12-26 作業員W1（#1789・記録だけ）: 読みと時計の先に終えた側（trace.end）。brain-core の時計も同じ import の行で受け取って clock を書く（言葉は app/lib/near-opinion-end.ts）
@@ -82,8 +83,11 @@ async function nearOpinionForTurnBody(sb: SupabaseClient, o: Parameters<typeof n
     // #2003 L2 の3段目: 地図の段の番は turn_at と later を足して読む（BRAIN_ROUTE_FIT の on と off で同じ URL＝試験も同じ控え）。fitSim は置くかだけを決める。
     //   colsGot.later＝later つきで読めた・colsGot.reread＝later つきの読みが誤りで落ちて今の形で読み直した（置かない・目印を置く）
     const fitSim = mapMode !== "off" && (() => { try { return brainRouteFitOn(); } catch { return false; } })();
+    //   戻すスイッチ NEAR_MAP_COLS_LATER_READ（既定 on）: off の番は前の URL（later・turn_at なし）で読む＝colsGot.later が立たない＝置き場に置かない
+    //   （BRAIN_ROUTE_FIT が on でも置かない・読み直しも目印も無い）。読めない時は既定の on
+    const laterRead = mapMode !== "off" && (() => { try { return nearMapColsLaterReadOn(); } catch { return true; } })();
     const colsGot = { later: false, reread: false };
-    const mapColsP = mapMode === "off" ? null : nearMapColsRead(sb, mapRows0.map((h) => h.source_key), { later: true, got: colsGot });
+    const mapColsP = mapMode === "off" ? null : nearMapColsRead(sb, mapRows0.map((h) => h.source_key), { later: laterRead, got: colsGot });
     let textRows: NearTurnRow[] = [];
     let anatomyLine = "";
     let exemplarText: { key: string; text: string } | null = null;

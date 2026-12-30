@@ -205,6 +205,7 @@ async function main() {
       return { sb: sb as unknown as SupabaseClient, calls };
     };
     const { nearOpinionForTurn, NEAR_MAP_COLS, NEAR_MAP_COLS_LATER } = await import("../conductor-near-opinion-server");
+    const { nearMapColsLaterReadOn } = await import("../brain-route-similar-store");
     assert.equal(NEAR_MAP_COLS, "source_key, route_node, route_substate, situation", "今の形の列（読み直す時の形）は今のまま");
     assert.equal(NEAR_MAP_COLS_LATER, `${NEAR_MAP_COLS}, turn_at, later:direction_detail->later`, "地図の段の読みは行の時刻と later（木の作りと同じ道）を足した形");
     const turnArgs = { conversationId: CONV, propertyCustomerId: null, turnAt: tNow, scene: "question", customerTurn: "分割で払えますか（作り物）" };
@@ -218,15 +219,15 @@ async function main() {
     assert.ok(rawRows[iLate].nextAtMs! > atNow && rawRows[iEq].nextAtMs === atNow, "作り物の前提: 札の時刻が今の番より後の番と、ちょうどの番がある");
     const run = async (env: Record<string, string>, o: Parameters<typeof mk>[0] = {}) => {
       S.clear();
-      for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT"]) delete process.env[k];
+      for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT", "NEAR_MAP_COLS_LATER_READ"]) delete process.env[k];
       Object.assign(process.env, env);
       const m = mk(o);
       const res = await nearOpinionForTurn(m.sb, turnArgs);
       const marks: Record<string, number> = {};
       const put = brainRouteSimilarTake(CONV, { created_at: tNow }, marks);
       const size = S.size(), reread = S.rereadSize();
-      for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT"]) delete process.env[k];
-      return { res, cols: colsCalls(m.calls), put, size, reread, marks };
+      for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT", "NEAR_MAP_COLS_LATER_READ"]) delete process.env[k];
+      return { res, cols: colsCalls(m.calls), colsFull: m.calls.filter((c) => c.table === "conductor_turn_vectors" && c.cols.includes("route_node")), put, size, reread, marks };
     };
     const RR = { [NEAR_MAP_COLS_REREAD_MARK]: 1 };
     const base = await run({});
@@ -276,6 +277,30 @@ async function main() {
     // 近い番 0件
     const zero = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" }, { rpcEmpty: true });
     assert.ok(zero.cols.length === 0 && zero.size === 0 && zero.reread === 0 && zero.res?.inBand === 0, "近い番 0件: 読まない・置かない");
+    // 2026-12-31 2時台 戻すスイッチ NEAR_MAP_COLS_LATER_READ（既定 on＝ここまでの形）: off は前の URL（68b6d3940 の前の列の字のまま）で1回読み、置き場に置かない
+    {
+      const OLD = "source_key, route_node, route_substate, situation"; // 68b6d3940 の前の列（字のまま・NEAR_MAP_COLS を通さない）
+      const OFF = { NEAR_MAP_COLS_LATER_READ: "off" };
+      assert.deepEqual([nearMapColsLaterReadOn({}), nearMapColsLaterReadOn({ NEAR_MAP_COLS_LATER_READ: "on" }), nearMapColsLaterReadOn(OFF), nearMapColsLaterReadOn({ NEAR_MAP_COLS_LATER_READ: " OFF " })], [true, true, false, false], "既定 on・=off で止まる");
+      for (const mapEnv of [{ NEAR_MAP_KEY_RECORD: "on" }, { NEAR_MAP_KEY: "on" }]) {
+        for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}]) {
+          const tag = `${Object.keys(mapEnv)[0]}・BRAIN_ROUTE_FIT ${"BRAIN_ROUTE_FIT" in fit ? "on" : "off"}・戻す off`;
+          const onArm = await run({ ...mapEnv, ...fit });
+          const r = await run({ ...mapEnv, ...fit, ...OFF });
+          assert.deepEqual(r.cols, [OLD], `${tag}: 前の URL の列で1回だけ読む`);
+          assert.deepEqual(r.colsFull.map((c) => [c.table, c.cols, c.inArgs]), onArm.colsFull.map((c) => [c.table, OLD, c.inArgs]), `${tag}: 表・列・鍵（in）の全部が前と1字も同じ（違うのは列の字だけで、それも前の字）`);
+          assert.deepEqual([r.size, r.reread, r.marks, r.put], [0, 0, {}, null], `${tag}: 置き場に置かない・目印も印も無い`);
+          assert.deepEqual(r.res?.map, onArm.res?.map, `${tag}: 地図の段の答え（行の駅・細かい状態・状況の文）は on と同じ`);
+          assert.equal(textPart(r.res), textPart(onArm.res), `${tag}: 文の側の答えも同じ`);
+        }
+      }
+      const offErr = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on", ...OFF }, { plain: "error" });
+      assert.deepEqual([offErr.cols, offErr.res?.map?.colsOk, offErr.size, offErr.reread, offErr.marks], [[OLD], false, 0, 0, {}], "戻す off で前の URL の読みが誤り: 読み直さない・列が読めない扱い（前と同じ）・目印なし");
+      const offLaterErr = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on", ...OFF }, { later: "error" });
+      assert.deepEqual([offLaterErr.cols, offLaterErr.size, offLaterErr.reread], [[OLD], 0, 0], "戻す off は later つきを読まない（later の誤りは起きない）");
+      const offBase = await run({ ...OFF });
+      assert.ok(offBase.cols.length === 0 && offBase.size === 0, "地図の段が off の番は戻す off でも読まない");
+    }
     S.clear();
   }
 

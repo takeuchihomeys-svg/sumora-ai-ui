@@ -15,8 +15,13 @@
 //   - 札は数える番の時刻より前に分かった物だけ置く（後から分かった次の駅は置く時に消す＝似た番の値に入らない・頭の数え方は今と同じ・型 T14）
 //   - 列の読みを今の形で読み直した番（later つきの読みが誤りで落ちた番）の目印も同じ鍵で置き、brain-core が地図の材料を引く時に
 //     材料の印 near_map_cols_reread＝1 を書く（今夜の数えで何番に起きたかを出す・読み直しの有無で答えは変えない）
+// 2026-12-31 2時台 作業員W1（統括役 12/30 20時台の頼み・名前は 21時台の決め「off でも URL が変わる所に、戻すスイッチを1つ…既定は on（今の 68b6d3940 の形）。off の時は、
+//   前の URL（later・turn_at なし）で読む。その時は BRAIN_ROUTE_FIT が on でも置き場に置かない」）: NEAR_MAP_COLS_LATER_READ（段で読む・既定 on）。
+//   off の番は入口の意見の地図の段の列を前の URL（NEAR_MAP_COLS）で読み、later つきで読めた事にならない＝置かない・読み直しも目印も無い（68b6d3940 の前と同じ）。
+//   on（既定）は今の形のまま。名前は呼び出しに直書き（関所 stage-coverage が数える）。brain-core は変えない
 // テスト: app/lib/__tests__/brain-route-similar-store.test.ts
 import { brainRouteSimilarRowOf, type BrainRouteSimilarRow, type BrainRouteSimilarSet } from "./brain-route-fit";
+import { stagedOnGlobal } from "./staged-global";
 
 /** 置いてから読める時間（同じ番の地図の文は数秒で読む・brain-read-first の2回目の読みも入る長さ） */
 export const BRAIN_ROUTE_SIMILAR_TTL_MS = 120_000;
@@ -24,6 +29,9 @@ export const BRAIN_ROUTE_SIMILAR_TTL_MS = 120_000;
 export const BRAIN_ROUTE_SIMILAR_MAX = 200;
 /** 列の読みを今の形で読み直した番の材料の印（記録だけ） */
 export const NEAR_MAP_COLS_REREAD_MARK = "near_map_cols_reread";
+/** 戻すスイッチ（段で読む・既定 on＝地図の段の番の列は turn_at・later つきで読む。off は前の URL で読み、置き場に置かない） */
+export const nearMapColsLaterReadOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("NEAR_MAP_COLS_LATER_READ", env, { kind: "all" });
 
 type Entry = { putAt: number; set: BrainRouteSimilarSet };
 const store = new Map<string, Entry>();
