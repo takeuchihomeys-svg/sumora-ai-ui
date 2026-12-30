@@ -13,17 +13,24 @@
 //   ③ 入れ物: ここは候補と候補の外の分けだけを返す（行・答えの欄・meta・digest は後の段）。上限は BRAIN_ROUTE_FIT_MAX の1つ
 //      （問い c3cdbbce の答えで変わるのはこの値だけ・木の頭はその −1 本）。
 //   ④ 言い直し（私の要約）: 道は細分化して何通りも持ち、1本を選ばない。今のお客様に当てはまるかを道ごとに訳と一緒に判断し、手6・手7 につなぐ。
-//      全部の道が当てはまるわけではない。ブレインが道ごとに判断するのは候補の最大5本まで・残りは数の類だけ（ここを c3cdbbce で聞いている）。
+//      全部の道が当てはまるわけではない。ブレインが道ごとに判断するのは候補の最大5本まで・残りは数の類だけ（c3cdbbce の竹内さんの答え 12/30 19時台＝最大5本まででよい）。
 //   数（12/30 01:26 の数え・941番・時刻をそろえた木・札の時刻も前の物だけ・LLM 0）: 候補に実際の1手先が入る 81.3%（765）・平均 3.77本・最大5・
 //     似た番の頭1 を足した番 3.6%・候補の外で数で外した道に実際の1手先があった 0.9%（平均 0.38本）。
 //     ただし 01:26 の数えは、木の無い早い番（42）でも似た番の頭1 だけを候補にしていた。ここは書面 ② の通り木の無い番は null（晩の数えで差を出す）。
-// テスト: app/lib/__tests__/brain-route-fit.test.ts
-import { MAP_TREE_END } from "./map-tree-key";
-import type { MapTreeRead, MapTreeWhere } from "./map-tree-read";
+// 2026-12-30 夜 作業員W1（統括役 19時台の OK「(A) OK・印 brain_route_fit は付けてください・入らない時の縮め方・_dropped も案のとおり」）: 2段目＝入る側の1行（スイッチ BRAIN_ROUTE_FIT・段で読む・既定 off）。
+//   L1 の1行（MAP_TREE_ROUTES_FIT が on で1行が出る番だけ）の詳しく書く道を BRAIN_ROUTE_FIT_DETAIL 本にし、後ろに「／判断する道: ①…⑤似た番:…」（駅の名前だけ・候補の順）を足す。
+//   訳: 候補（木の頭＝逆算の道の並び）と L1 の詳しく書く道（当てはまりそうを今の節の番の順）は並びも中身も違う＝名前で出さないとブレインにどれを判断するかが見えない。
+//   入らない時は L1 の縮め方で縮める（上限＝L1 の上限−段の字）。それでも入らなければ段を落とす（根拠は落とした形＝印 brain_route_fit_dropped）。
+//   根拠「判断する道:<本数>:<似た番を足した 0/1>:<木の頭の out を残した数>:<候補の外の out の数>」・印 brain_route_fit（interest-leaf が brainRouteFitMarksOf で読む）。
+//   似た番の行は地図の文の材料の値 routeFitSimilar（行と数える番の時刻・BrainRouteSimilarSet・3段目で入口の意見の地図の段の読みから渡す・無い番は木の頭だけ）。
+// テスト: app/lib/__tests__/brain-route-fit.test.ts（地図の文の包みは app/lib/__tests__/route-map-extras.test.ts）
+import { stagedOnGlobal } from "./staged-global";
+import { MAP_TREE_END, MAP_TREE_END_JA } from "./map-tree-key";
+import type { MapTreeNames, MapTreeRead, MapTreeWhere } from "./map-tree-read";
 import { MAP_TREE_ROUTES_K_MAX, mapTreeRoutesAt, type MapTreeRoutes } from "./map-tree-routes";
-import { mapTreeRouteFitAt, type MapTreeFitClass, type MapTreeRouteFit } from "./map-tree-route-fit";
+import { MAP_TREE_ROUTE_FIT_LINE_MAX, mapTreeRouteFitAt, mapTreeRouteFitLineOf, type MapTreeFitClass, type MapTreeRouteFit, type MapTreeRouteFitLine } from "./map-tree-route-fit";
 
-/** 候補の上限（木の頭＋似た番の頭1・竹内さんへの問い c3cdbbce の答えで変わるのはこの値だけ） */
+/** 候補の上限（木の頭＋似た番の頭1・竹内さんへの問い c3cdbbce の答え 12/30＝最大5本まででよい・変える時はこの値だけ） */
 export const BRAIN_ROUTE_FIT_MAX = 5;
 const DAY_MS = 86_400_000;
 
@@ -76,6 +83,11 @@ export function brainRouteSimilarRowOf(r: { route_node?: string | null; turn_at?
 
 /** 似た番の頭1（via＝次の駅・n＝そこへ行った似た番・of＝札が分かった同じ駅の似た番） */
 export type BrainRouteSimilarHead = { via: string; n: number; of: number };
+/**
+ * 2段目: 地図の文の材料の値 routeFitSimilar（似た番の行と数える番の時刻＝今の番のお客様の発言の時刻）。札はこの時刻より前に分かった物だけ数える
+ * （試験で過去の番を回しても先の札を入れない・本番は今とほぼ同じ）。3段目で入口の意見の地図の段の読みから作る（無い番は木の頭だけ）
+ */
+export type BrainRouteSimilarSet = { rows: readonly BrainRouteSimilarRow[]; atMs: number };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * 似た番の頭1（純関数）: 今の駅と同じ駅の似た番のうち、札が beforeMs より前に分かった物の次の駅を数え、番の多い順（同じ番は駅の id の順）の1つ目。
@@ -152,4 +164,62 @@ export function brainRouteCandsAt(t: MapTreeRead, at: MapTreeWhere, similarRows:
   const routes = mapTreeRoutesAt(t, at, { k: brainRouteFitTreeKOf(max), apply: false, then: false });
   if (!routes) return null;
   return brainRouteCandsOf(routes, mapTreeRouteFitAt(t, at, { then: false }), brainRouteSimilarHeadOf(similarRows, at.station, beforeMs), { max });
+}
+
+// ─── 2段目: 入る側の1行（BRAIN_ROUTE_FIT・段で読む・既定 off） ─────────────────────────────
+type Env = Record<string, string | undefined>;
+/** スイッチ（段で読む・既定 off・名前は呼び出しに直書き＝関所 stage-coverage が数える）。on でも効くのは L1 の1行（MAP_TREE_ROUTES_FIT）が出る番だけ */
+export const brainRouteFitOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean => stagedOnGlobal("BRAIN_ROUTE_FIT", env);
+/** 材料の印（ブレインに見せた判断する道の本数 1〜）。段を落とした番は brain_route_fit_dropped */
+export const BRAIN_ROUTE_FIT_MARK = "brain_route_fit";
+/** 根拠の頭（判断する道:<本数>:<似た番を足した 0/1>:<木の頭の out を残した数>:<候補の外の out の数>） */
+export const BRAIN_ROUTE_FIT_EVIDENCE = "判断する道:";
+/** L1 の1行の後ろに足す段の頭 */
+export const BRAIN_ROUTE_FIT_SEG_HEAD = "／判断する道: ";
+/** on の番の L1 の詳しく書く道（書面 v3・L1 の既定 MAP_TREE_ROUTE_FIT_DETAIL＝3 は変えない） */
+export const BRAIN_ROUTE_FIT_DETAIL = 4;
+const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥"];
+
+/** 判断する道の段（純関数・駅の名前だけ・候補の順・似た番の頭1 は「似た番:」を付ける）。名前は L1 の1行と同じ読み方 */
+export function brainRouteFitSegOf(t: MapTreeRead, c: Pick<BrainRouteCands, "cands">, o: { names?: MapTreeNames } = {}): string {
+  const nm = (id: string) => MAP_TREE_END_JA[id] ?? (o.names?.station ? o.names.station(id) : Object.prototype.hasOwnProperty.call(t.names, id) ? t.names[id] : id);
+  return `${BRAIN_ROUTE_FIT_SEG_HEAD}${c.cands.map((x, i) => `${CIRCLED[i] ?? `${i + 1}.`}${x.src === "similar" ? "似た番:" : ""}${nm(x.via)}`).join("")}`;
+}
+/** 根拠（判断する道:<本数>:<似た番を足した 0/1>:<木の頭の out を残した数>:<候補の外の out の数>） */
+export const brainRouteFitEvidenceOf = (c: BrainRouteCands): string =>
+  `${BRAIN_ROUTE_FIT_EVIDENCE}${c.cands.length}:${c.cands.some((x) => x.src === "similar") ? 1 : 0}:${c.keptOut}:${c.out.length}`;
+/** 根拠 → 判断する道の本数（1 以上・読めない時は 0＝印にしない） */
+export function brainRouteFitCountOf(evidence: string): number {
+  if (!evidence.startsWith(BRAIN_ROUTE_FIT_EVIDENCE)) return 0;
+  const p = evidence.slice(BRAIN_ROUTE_FIT_EVIDENCE.length).split(":").map(Number);
+  if (p.length < 4 || p.slice(0, 4).some((x) => !Number.isInteger(x) || x < 0)) return 0;
+  return p[0] >= 1 ? p[0] : 0;
+}
+/**
+ * 材料の印（interest-leaf.routeEvidenceMarks から1行で呼ぶ）: brain_route_fit＝ブレインに見せた判断する道の本数・
+ * 段を落とした番（1行の上限・地図の文の上限）は brain_route_fit_dropped（記録だけ・見ていない段を見た事にしない）。droppedPrefix は interest-leaf の ROUTE_EXTRA_DROPPED
+ */
+export function brainRouteFitMarksOf(evidence: ReadonlyArray<string>, marks: Record<string, number>, droppedPrefix: string): void {
+  const a = evidence.find((e) => e.startsWith(BRAIN_ROUTE_FIT_EVIDENCE));
+  const n = a ? brainRouteFitCountOf(a) : 0;
+  if (n) marks[BRAIN_ROUTE_FIT_MARK] = n;
+  const d = droppedPrefix ? evidence.find((e) => e.startsWith(`${droppedPrefix}${BRAIN_ROUTE_FIT_EVIDENCE}`)) : undefined;
+  const nd = d ? brainRouteFitCountOf(d.slice(droppedPrefix.length)) : 0;
+  if (nd) marks[`${BRAIN_ROUTE_FIT_MARK}_dropped`] = nd;
+}
+
+/**
+ * on の番の L1 の1行（純関数・route-map-extras が呼ぶ）: 詳しく書く道を BRAIN_ROUTE_FIT_DETAIL 本にし、後ろに判断する道の段を足す。
+ * 段が入るように L1 の縮め方で縮める（上限＝L1 の上限−段の字）。それでも入らなければ段を落とす（L1 の1行は詳しく書く道 4本のまま L1 の上限で縮める・segDropped）。
+ * 候補が無い・当てはめが無い・L1 の1行が作れない番は null（呼ぶ側は今の1行のまま＝off と同じ）
+ */
+export function brainRouteFitLineOf(t: MapTreeRead, fit: MapTreeRouteFit | null, c: BrainRouteCands | null, o: { names?: MapTreeNames; withShare?: boolean; maxLen?: number } = {}): { fl: MapTreeRouteFitLine; line: string; why: string; segDropped: boolean } | null {
+  if (!c || !c.cands.length || !fit) return null;
+  const max = o.maxLen ?? MAP_TREE_ROUTE_FIT_LINE_MAX;
+  const seg = brainRouteFitSegOf(t, c, { names: o.names });
+  const base = { names: o.names, withShare: o.withShare, k: BRAIN_ROUTE_FIT_DETAIL };
+  const withSeg = mapTreeRouteFitLineOf(t, fit, { ...base, maxLen: max - seg.length });
+  if (withSeg) return { fl: withSeg, line: `${withSeg.line}${seg}`, why: brainRouteFitEvidenceOf(c), segDropped: false };
+  const alone = mapTreeRouteFitLineOf(t, fit, { ...base, maxLen: max });
+  return alone ? { fl: alone, line: alone.line, why: brainRouteFitEvidenceOf(c), segDropped: true } : null;
 }

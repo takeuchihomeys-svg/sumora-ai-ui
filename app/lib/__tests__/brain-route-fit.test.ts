@@ -5,18 +5,27 @@
 //   候補と 外す・数だけ は重ならず、L1 の道は全部どれか1つに入る／木の道が無い番は null（off と同じ）／
 //   札の時刻（行の時刻＋d 日が数える番より前の物だけ・d の無い札は分かっていない）／01:26 の数え（B＝木の頭4＋頭1）と同じ候補／
 //   悪い形（木の頭の out を外す・似た番を先に置く・候補を外す側にも入れる）を点検が止める／会話 id は出ない・入力は変えない
+// 2026-12-30 夜 2段目（統括役 19時台の OK）: スイッチ（既定 off）と名簿・判断する道の段（名前・候補の順・似た番の印）・根拠と数の読み・材料の印（落とした形）・
+//   入る側の1行（L1 の詳しく書く道4本＋段・入らない時は L1 の縮め方→段を落とす→null）。地図の文の包みの試験は route-map-extras.test.ts
 import assert from "node:assert/strict";
 import { buildMapTree, mapTreeQualityRow, type MapTreeRow } from "../../../scripts/lib/map-tree";
 import { MAP_TREE_APPLY } from "../map-tree-key";
 import { mapTreeOf, type MapTreeRead, type MapTreeWhere } from "../map-tree-read";
 import { MAP_TREE_ROUTES_K_MAX, mapTreeRoutesAt } from "../map-tree-routes";
-import { mapTreeRouteFitAt } from "../map-tree-route-fit";
+import { MAP_TREE_ROUTE_FIT_LINE_MAX, mapTreeRouteFitAt, mapTreeRouteFitLineOf } from "../map-tree-route-fit";
 import {
   BRAIN_ROUTE_FIT_MAX, brainRouteCandsAt, brainRouteCandsOf, brainRouteFitTreeKOf, brainRouteKnownLaterOf, brainRouteLabelAtOf,
   brainRouteSimilarHeadOf, brainRouteSimilarRowOf, type BrainRouteCands, type BrainRouteSimilarRow,
+  BRAIN_ROUTE_FIT_DETAIL, BRAIN_ROUTE_FIT_EVIDENCE, BRAIN_ROUTE_FIT_MARK, BRAIN_ROUTE_FIT_SEG_HEAD, brainRouteFitCountOf, brainRouteFitEvidenceOf,
+  brainRouteFitLineOf, brainRouteFitMarksOf, brainRouteFitOn, brainRouteFitSegOf,
 } from "../brain-route-fit";
 import { stationExpectMapFpOf } from "../station-expect";
 import { MAIN_ROUTE, ROUTE_NODES } from "../apply-route-map";
+import { ROUTE_EXTRA_DROPPED } from "../interest-leaf";
+import { SWITCH_TARGET_MARK } from "../../../scripts/lib/exam-snapshot-need";
+import { FLOW_PLACEMENT } from "../../../scripts/lib/flow-placement";
+import { MAP_STATION_MARKS } from "../../../scripts/lib/map-axis-table";
+import { PART_SPEC } from "../part-reach";
 
 const DAY = 86_400_000;
 const T0 = Date.parse("2026-12-01T00:00:00.000Z");
@@ -293,6 +302,114 @@ const shapeOf = (max: number) => ({ max, treeVias: vias(routes4?.routes), fitPat
   const r4copy = JSON.parse(JSON.stringify(routes4));
   brainRouteCandsOf(routes4, fitA, { via: "viewing_arrange", n: 1, of: 1 });
   assert.deepEqual(JSON.parse(JSON.stringify(routes4)), r4copy, "木の道を変えない");
+}
+
+// ─── 2段目: 入る側の1行（BRAIN_ROUTE_FIT・既定 off） ───
+// スイッチ（既定 off・段で読む）と名簿（試験の脚の印・流れの手・地図の軸・届きの種類）。段の表に載るかは関所 stage-coverage が見る（switch-stage を import すると本番の段の表を読みに行くので、ここでは読まない）
+{
+  assert.equal(brainRouteFitOn({}), false, "既定 off");
+  assert.equal(brainRouteFitOn({ BRAIN_ROUTE_FIT: "on" }), true);
+  assert.equal(brainRouteFitOn({ BRAIN_ROUTE_FIT: "off" }), false);
+  assert.equal(brainRouteFitOn({ MAP_TREE_ROUTES_FIT: "on" }), false, "道の当てはめのスイッチでは on にならない");
+  assert.deepEqual([BRAIN_ROUTE_FIT_MARK, BRAIN_ROUTE_FIT_EVIDENCE, BRAIN_ROUTE_FIT_SEG_HEAD, BRAIN_ROUTE_FIT_DETAIL], ["brain_route_fit", "判断する道:", "／判断する道: ", 4]);
+  assert.equal(SWITCH_TARGET_MARK.BRAIN_ROUTE_FIT, BRAIN_ROUTE_FIT_MARK, "試験の脚で on にした時に数える印");
+  assert.equal(FLOW_PLACEMENT.BRAIN_ROUTE_FIT, "tree", "流れの手（道の当てはめと同じ ④）");
+  assert.ok(MAP_STATION_MARKS.includes(BRAIN_ROUTE_FIT_MARK), "地図の軸（駅で引く行）の印");
+  assert.deepEqual(PART_SPEC[BRAIN_ROUTE_FIT_MARK], { kind: "fact" }, "届きの種類＝事実の1行");
+}
+
+// 判断する道の段（駅の名前だけ・候補の順・似た番の頭1 は「似た番:」・申込と終わりは決まった名前・名前の無い駅は id）
+const cTree = brainRouteCandsOf(routes4, fitA, null)!;
+const cSim = brainRouteCandsOf(routes4, fitA, { via: "viewing_arrange", n: 3, of: 5 })!;
+const cNew = brainRouteCandsOf(routes4, fitA, { via: "apply_prep", n: 2, of: 2 })!;
+{
+  assert.equal(brainRouteFitSegOf(t, cTree), "／判断する道: ①物件の提案（反応待ち）②見積③条件ヒアリング④申込");
+  assert.equal(brainRouteFitSegOf(t, cSim), "／判断する道: ①物件の提案（反応待ち）②見積③条件ヒアリング④申込⑤似た番:内覧調整");
+  assert.equal(brainRouteFitSegOf(t, cNew), "／判断する道: ①物件の提案（反応待ち）②見積③条件ヒアリング④申込⑤似た番:apply_prep", "木に名前の無い駅は id のまま");
+  assert.equal(brainRouteFitSegOf(t, cTree, { names: { station: (id) => `<${id}>` } }), "／判断する道: ①<proposing>②<estimate>③<hearing>④申込", "名前は呼ぶ側が渡せる（申込は決まった名前）");
+  assert.equal(brainRouteFitSegOf(t, { cands: [] }), BRAIN_ROUTE_FIT_SEG_HEAD);
+  assert.ok(!brainRouteFitSegOf(t, cSim).includes("%"), "数は書かない（数は L1 の1行）");
+}
+
+// 根拠（判断する道:<本数>:<似た番を足した 0/1>:<木の頭の out を残した数>:<候補の外の out の数>）と数の読み
+{
+  assert.equal(brainRouteFitEvidenceOf(cTree), "判断する道:4:0:1:0");
+  assert.equal(brainRouteFitEvidenceOf(cSim), "判断する道:5:1:1:0");
+  const r1 = mapTreeRoutesAt(t, A, { k: 1, apply: false, then: false });
+  assert.equal(brainRouteFitEvidenceOf(brainRouteCandsOf(r1, fitA, null, { max: 2 })!), "判断する道:1:0:0:1");
+  assert.equal(brainRouteFitCountOf("判断する道:5:1:1:0"), 5);
+  assert.equal(brainRouteFitCountOf("判断する道:1:0:0:1"), 1);
+  for (const bad of ["判断する道:0:0:0:0", "判断する道:3:0:0", "判断する道:3:x:0:0", "判断する道:-1:0:0:0", "判断する道:2.5:0:0:0", "道の当てはめ:2:0:0:3:2:1", "", `${ROUTE_EXTRA_DROPPED}判断する道:4:0:1:0`]) {
+    assert.equal(brainRouteFitCountOf(bad), 0, `読めない根拠は 0（${bad}）`);
+  }
+}
+
+// 材料の印（見せた道の数・落とした形は _dropped だけ・ほかの印は触らない）
+{
+  const m1: Record<string, number> = { other: 7 };
+  brainRouteFitMarksOf(["道の当てはめ:2:0:0:3:2:1", "判断する道:4:0:1:0", "木の節の読み:c:1"], m1, ROUTE_EXTRA_DROPPED);
+  assert.deepEqual(m1, { other: 7, brain_route_fit: 4 });
+  const m2: Record<string, number> = {};
+  brainRouteFitMarksOf([`${ROUTE_EXTRA_DROPPED}判断する道:5:1:1:0`], m2, ROUTE_EXTRA_DROPPED);
+  assert.deepEqual(m2, { brain_route_fit_dropped: 5 }, "落とした段は見ていない＝brain_route_fit を付けない");
+  const m3: Record<string, number> = {};
+  brainRouteFitMarksOf([`${ROUTE_EXTRA_DROPPED}判断する道:5:1:1:0`], m3, "");
+  assert.deepEqual(m3, {}, "頭の無い呼び方では落とした形を読まない");
+  const m4: Record<string, number> = {};
+  brainRouteFitMarksOf(["判断する道:0:0:0:0", "道の当てはめ:2:0:0:3:2:1"], m4, ROUTE_EXTRA_DROPPED);
+  assert.deepEqual(m4, {}, "読めない根拠・ほかの根拠は印にしない");
+  const m5: Record<string, number> = {};
+  brainRouteFitMarksOf([`${ROUTE_EXTRA_DROPPED}判断する道:5:1:1:0`, "判断する道:4:0:1:0"], m5, ROUTE_EXTRA_DROPPED);
+  assert.deepEqual(m5, { brain_route_fit: 4, brain_route_fit_dropped: 5 }, "見せた形と落とした形は別々に読む（落とした形が先でも見せた形を読む）");
+}
+
+// 入る側の1行（作り物の広い木: 今の節の次の駅が5本とも当てはまりそう＝詳しく書く道が L1 の3本と4本で違う）
+const nxW = (i: number) => (i < 8 ? "viewing_arrange" : i < 15 ? "proposing" : i < 21 ? "hearing" : i < 26 ? "interested" : MAP_TREE_APPLY);
+const rowsW = rep(30, (i) => R({ conv: `cv-w${i}`, station: "estimate", later: [nxW(i)], stage: nxW(i) === MAP_TREE_APPLY ? "applied" : "open" }));
+const tW: MapTreeRead = mapTreeOf(mapTreeQualityRow(buildMapTree(rowsW, { mapFp: FP }), "2026-12-29", BUILT).detail, { nowMs: NOW, mapFp: FP })!;
+const WA: MapTreeWhere = { station: "estimate", scene: "cost", ck: "question" };
+const fitW = mapTreeRouteFitAt(tW, WA)!;
+const cW = brainRouteCandsAt(tW, WA, [], NOW)!;
+const segW = brainRouteFitSegOf(tW, cW);
+{
+  assert.deepEqual(fitW.paths.map((p) => [p.via, p.cls]), [["viewing_arrange", "fit"], ["proposing", "fit"], ["hearing", "fit"], ["interested", "fit"], [MAP_TREE_APPLY, "fit"]], "前提: 5本とも当てはまりそう");
+  assert.deepEqual(vias(cW.cands), ["viewing_arrange", "proposing", "hearing", "interested"]);
+  assert.deepEqual([cW.rest, cW.out], [[MAP_TREE_APPLY], []]);
+  assert.equal(segW, "／判断する道: ①内覧調整②物件の提案（反応待ち）③条件ヒアリング④気に入った物件あり");
+  const l3 = mapTreeRouteFitLineOf(tW, fitW)!, l4 = mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL })!;
+  assert.deepEqual([l3.detail, l4.detail], [4, 5], "前提: L1 の既定は3本＋申込・on は4本＋申込");
+  const b = brainRouteFitLineOf(tW, fitW, cW)!;
+  assert.deepEqual(b, { fl: l4, line: `${l4.line}${segW}`, why: "判断する道:4:0:0:0", segDropped: false }, "L1 の1行（詳しく書く道4本）の後ろに段");
+  assert.ok(b.line.length <= MAP_TREE_ROUTE_FIT_LINE_MAX);
+  // 入らない時: 上限−段の字で L1 を縮める（段は残す）
+  const b2 = brainRouteFitLineOf(tW, fitW, cW, { maxLen: 208 })!;
+  const l2 = mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, maxLen: 208 - segW.length })!;
+  assert.deepEqual([b2.line, b2.fl, b2.segDropped], [`${l2.line}${segW}`, l2, false]);
+  assert.ok(b2.line.length <= 208 && b2.fl.detail < 5, "縮めて入れた");
+  // それでも入らなければ段を落とす（L1 は詳しく書く道4本のまま上限で縮める・根拠は同じ）
+  const b3 = brainRouteFitLineOf(tW, fitW, cW, { maxLen: 194 })!;
+  const l3b = mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, maxLen: 194 })!;
+  assert.deepEqual([b3.line, b3.fl, b3.why, b3.segDropped], [l3b.line, l3b, "判断する道:4:0:0:0", true]);
+  assert.ok(!b3.line.includes(BRAIN_ROUTE_FIT_SEG_HEAD) && b3.line.length <= 194);
+  assert.equal(mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, maxLen: 194 - segW.length }), null, "前提: この上限では段と並べられない");
+  // L1 も入らなければ null（呼ぶ側は今の1行のまま）
+  assert.equal(brainRouteFitLineOf(tW, fitW, cW, { maxLen: 151 }), null);
+  assert.equal(mapTreeRouteFitLineOf(tW, fitW, { maxLen: 151 }), null, "前提: L1 の既定の1行も入らない");
+  // 割合を外す（駅の想定が出た番）・名前は L1 と段の両方へ渡す
+  const b4 = brainRouteFitLineOf(tW, fitW, cW, { withShare: false })!;
+  assert.equal(b4.line, `${mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, withShare: false })!.line}${segW}`);
+  const nm = { station: (id: string) => `<${id}>` };
+  const b5 = brainRouteFitLineOf(tW, fitW, cW, { names: nm })!;
+  assert.equal(b5.line, `${mapTreeRouteFitLineOf(tW, fitW, { k: BRAIN_ROUTE_FIT_DETAIL, names: nm, maxLen: MAP_TREE_ROUTE_FIT_LINE_MAX - brainRouteFitSegOf(tW, cW, { names: nm }).length })!.line}${brainRouteFitSegOf(tW, cW, { names: nm })}`);
+  // 作らない番: 候補が無い・候補が空・当てはめが無い
+  assert.equal(brainRouteFitLineOf(tW, fitW, null), null);
+  assert.equal(brainRouteFitLineOf(tW, fitW, { ...cW, cands: [] }), null);
+  assert.equal(brainRouteFitLineOf(tW, null, cW), null);
+  // 細かい駅（A）: 当てはまりそうが2本＝詳しく書く道は L1 と同じ・段は候補4本
+  const bA = brainRouteFitLineOf(t, fitA, cTree)!;
+  assert.equal(bA.line, `${mapTreeRouteFitLineOf(t, fitA)!.line}${brainRouteFitSegOf(t, cTree)}`);
+  assert.equal(bA.why, "判断する道:4:0:1:0");
+  assert.ok(!JSON.stringify([b, b2, b3, bA]).includes("cv-"), "会話 id が出ない");
 }
 
 console.log("brain-route-fit: ok");

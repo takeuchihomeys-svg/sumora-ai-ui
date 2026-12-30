@@ -639,5 +639,54 @@ assert.equal(actJa("both:estimate_sheet"), "返信＋AIX estimate_sheet", "2026-
   assert.ok(fa.text.indexOf("道の当てはめ（") < fa.text.indexOf("※位置は網"), "※の行の前");
   assert.equal(fa.loc?.node, a.loc?.node, "入口でも駅は同じ");
   assert.ok(fa.text.includes("①内覧の調整へ（60%・申込まで 2番 33%）｜今の駅（見積）の申込まで 2番 20%（10番）"), "見積の駅の道の当てはめ");
+  // 2026-12-30 作業員W1（#2003 L2 の2段目・BRAIN_ROUTE_FIT 既定 off）: 判断する道の段（同じ作り物の木・同じ読みの値・この包みは DB を読まない）
+  //   ① off・道の当てはめが off の番・候補の無い番は同じ物 ② on は道の当てはめの1行の後ろに段・根拠は行の根拠の後で読みの根拠の前に1つ
+  //   ③ 似た番の頭1（木の頭に無い道・数える番より前に分かった札だけ）は最後に「似た番:」 ④ 1行の上限で段が入らない番は段を落とす（印は _dropped）
+  //   ⑤ 地図の文の上限で1行ごと落ちる番は両方 _dropped・木の1行を次の駅つきに戻すのは今まで通り
+  const BF = { BRAIN_ROUTE_FIT: "on" };
+  const SEG = "／判断する道: ①物件の提案②見積";
+  const BE = "判断する道:2:0:0:0";
+  const simV = [{ station: "pickup", next: "viewing_arrange", nextAtMs: Date.parse("2026-12-28T12:00:00.000Z") }];
+  const simAt = (iso: string) => ({ rows: simV, atMs: Date.parse(iso) });
+  assert.equal(withRouteMapExtras(lp, sig, BF, deps), lp, "道の当てはめが off の番は同じ物（行も根拠も足さない）");
+  assert.deepEqual(withRouteMapExtras(lp, sig, { ...MT, ...BF }, deps), on, "木の1行だけ on の番も同じ");
+  assert.deepEqual(withRouteMapExtras(lp, { ...sig, routeFitSimilar: simAt("2026-12-28T14:00:00.000Z") }, { ...FT, BRAIN_ROUTE_FIT: "off" }, deps), fo, "off は似た番の行を渡しても道の当てはめだけと同じ");
+  const bo = withRouteMapExtras(lp, sig, { ...FT, ...BF }, deps);
+  assert.deepEqual([bo.node, bo.extra, bo.evidence], ["pickup", [FL + SEG], [FE, BE, "木の節の読み:c:1"]], "道の当てはめの1行の後ろに段（当てはまりそうが2本＝詳しく書く道は同じ）");
+  const mk8: Record<string, number> = {}; routeEvidenceMarks(bo.evidence, mk8, {});
+  assert.deepEqual(mk8, { map_tree_routes_fit: 2, brain_route_fit: 2 }, "印は見せた道の数");
+  const bb = withRouteMapExtras(lp, sig, { ...MT, ...FT, ...BF }, deps);
+  assert.deepEqual([bb.extra, bb.evidence], [[lnNoNext, FL + SEG], ["木の節:3:t:2", FE, BE, "木の節の読み:c:1"]], "木の1行と両方 on も同じ並び");
+  const bs = withRouteMapExtras(lp, { ...sig, nowMs: Date.parse("2026-12-28T11:00:00.000Z"), routeFitSimilar: simAt("2026-12-28T14:00:00.000Z") }, { ...FT, ...BF }, deps);
+  assert.deepEqual([bs.extra, bs.evidence], [[FL + SEG + "③似た番:内覧の調整"], [FE, "判断する道:3:1:0:0", "木の節の読み:c:1"]], "似た番の頭1 は最後に");
+  const bLate = withRouteMapExtras(lp, { ...sig, nowMs: Date.parse("2026-12-28T14:00:00.000Z"), routeFitSimilar: simAt("2026-12-28T11:00:00.000Z") }, { ...FT, ...BF }, deps);
+  assert.deepEqual(bLate, bo, "数える番（今の番の時刻）より後に分かった札は入れない（木の頭だけ・nowMs は見ない）");
+  assert.deepEqual(withRouteMapExtras(lp, { ...sig, routeFitSimilar: { rows: [], atMs: Date.parse("2026-12-28T14:00:00.000Z") } }, { ...FT, ...BF }, deps), bo, "似た番の行が空は木の頭だけ");
+  const bsx = withRouteMapExtras(lp, { ...sig, stationExpect: { table: tb, ms: 0, ok: true, timeout: false, cached: true } }, { ...FT, ...BF, STATION_EXPECT_LINE: "on" }, deps);
+  assert.deepEqual(bsx.extra, [fsx.extra![0], fsx.extra![1] + SEG], "駅の想定が出た番は割合を外した1行の後ろに段");
+  assert.deepEqual(withRouteMapExtras(lh, sig, { ...FT, ...BF }, deps), fh, "木に節の無い駅（候補が無い番）は同じ");
+  assert.equal(withRouteMapExtras(lp, { customerTurnText: txt, mapTree: null }, { ...FT, ...BF }, deps), lp, "読みの値が無い: 同じ物");
+  // ⑤ 地図の文の上限: 1行ごと落ちる番は両方落とした形・ちょうど入る番は今まで通り・木の1行の戻し
+  const bdr = withRouteMapExtras({ ...lp, extra: ["前".repeat(room3)] }, sig, { ...FT, ...BF }, deps);
+  assert.deepEqual([bdr.extra, bdr.evidence], [["前".repeat(room3)], [ROUTE_EXTRA_DROPPED + FE, ROUTE_EXTRA_DROPPED + BE, "木の節の読み:c:1"]], "段の分だけ長い1行は落ちる");
+  const mk9: Record<string, number> = {}; routeEvidenceMarks(bdr.evidence, mk9, {});
+  assert.deepEqual(mk9, { map_tree_routes_fit_dropped: 2, brain_route_fit_dropped: 2 }, "落とした行の印は _dropped だけ");
+  const room6 = APPLY_ROUTE_EXTRA_MAX - 1 - (FL + SEG).length;
+  const bin = withRouteMapExtras({ ...lp, extra: ["前".repeat(room6)] }, sig, { ...FT, ...BF }, deps);
+  assert.deepEqual([bin.extra, bin.evidence], [["前".repeat(room6), FL + SEG], [FE, BE, "木の節の読み:c:1"]], "ちょうど入る時は落とさない");
+  const bsw = withRouteMapExtras({ ...lp, extra: ["前".repeat(room4)] }, sig, { ...MT, ...FT, ...BF }, deps);
+  assert.deepEqual([bsw.extra, bsw.evidence], [["前".repeat(room4), ln], ["木の節:3:t:2", ROUTE_EXTRA_DROPPED + FE, ROUTE_EXTRA_DROPPED + BE, "木の節の読み:c:1"]], "道の当てはめが落ちた番は木の1行に次の駅を戻す（今まで通り）");
+  // ④ 1行の上限（350字）: 名前の長い木では段が入らない＝1行は道の当てはめのまま・段は落とした形
+  const treeL = mapTreeOf({ ...detail, names: { ...detail.names, proposing: `物件の提案${"ー".repeat(150)}` } }, { nowMs: Date.parse("2026-12-28T14:00:00.000Z"), mapFp: "fx" })!;
+  const sigL = { customerTurnText: txt, mapTree: read(treeL) };
+  const fL = withRouteMapExtras(lp, sigL, FT, deps), bL = withRouteMapExtras(lp, sigL, { ...FT, ...BF }, deps);
+  assert.ok(fL.extra![0].length > 300 && fL.extra![0].length <= 350, `前提: 道の当てはめの1行が上限の近く（${fL.extra![0].length}字）`);
+  assert.deepEqual([bL.extra, bL.evidence], [fL.extra, [fL.evidence[0], ROUTE_EXTRA_DROPPED + BE, "木の節の読み:c:1"]], "段を落とし、1行は同じ");
+  const mk10: Record<string, number> = {}; routeEvidenceMarks(bL.evidence, mk10, {});
+  assert.deepEqual(mk10, { map_tree_routes_fit: 2, brain_route_fit_dropped: 2 }, "段を落とした番は brain_route_fit を付けない");
+  // 入口: on は道の当てはめの1行の後ろに段（見積の駅は木の頭1本）
+  const ba = applyRouteBrainTextIfEnabled(s2, { ...FT, ...BF });
+  assert.ok(ba.text.includes("｜今の駅（見積）の申込まで 2番 20%（10番）／判断する道: ①内覧の調整"), "見積の駅の判断する道");
+  assert.equal(applyRouteBrainTextIfEnabled(s2, { ...FT, BRAIN_ROUTE_FIT: "off" }).text, fa.text, "入口の off は道の当てはめだけと同じ");
 }
 console.log("route-map-extras: ok");

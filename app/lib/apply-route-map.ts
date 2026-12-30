@@ -31,6 +31,7 @@ import { fitRouteExtraLines, withRouteMapExtras } from "./route-map-extras";
 import type { LiveAixRow, LiveEstimateLink, LiveSentRow, LiveViewingRow } from "./route-property-stages";
 import type { StationExpectRead } from "./station-expect";
 import type { MapTreeReadResult } from "./map-tree-read";
+import type { BrainRouteSimilarSet } from "./brain-route-fit";
 
 const N = (s: string | null | undefined) => String(s ?? "").normalize("NFKC");
 
@@ -485,6 +486,8 @@ export type ApplyRouteSignals = {
   stationExpect?: StationExpectRead | null;
   /** 2026-12-28 作業員W1（#2004 ④・MAP_TREE_LINE 既定 off）: 地図の木の読み（map-tree-server.mapTreeNow・off は null＝読まない）。route-map-extras が木の節の1行と根拠の印（届いたか・時間切れ）にする */
   mapTree?: MapTreeReadResult | null;
+  /** 2026-12-30 作業員W1（#2003 L2・BRAIN_ROUTE_FIT 既定 off）: 竹内さんの似た番の行と数える番の時刻（入口の意見の地図の段の読みから・駅と次の駅と次の駅の時刻だけ・無い番は null＝木の頭だけ）。route-map-extras が判断する道の候補の頭1 にする */
+  routeFitSimilar?: BrainRouteSimilarSet | null;
   nowMs?: number;
   /** 2026-12-13 作業員W3: 最後に物件を送った時刻（sent_properties）。APPLY_INTENT_CHECK_FIRST の日数の線（未定＝env で入れた時だけ）に使う。渡さなければ使わない */
   lastPropertySentAt?: string | null;

@@ -26,6 +26,7 @@ import { STATION_EXPECT_EVIDENCE, STATION_EXPECT_READ_EVIDENCE, stationExpectMar
 import { MAP_TREE_EVIDENCE, MAP_TREE_READ_EVIDENCE, mapTreeMarkOf, mapTreeReadOf } from "./map-tree-read";
 import { MAP_TREE_ROUTES_EVIDENCE, mapTreeRoutesCountOf } from "./map-tree-routes";
 import { MAP_TREE_ROUTE_FIT_EVIDENCE, mapTreeRouteFitCountOf } from "./map-tree-route-fit";
+import { brainRouteFitMarksOf } from "./brain-route-fit";
 
 type Env = Record<string, string | undefined>;
 
@@ -174,6 +175,8 @@ export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | unde
   // 2026-12-29 作業員W1（#2003 手5・MAP_TREE_ROUTES_FIT 既定 off）: 道の当てはめの1行を足した番の印（map_tree_routes_fit＝並べた道の数＝当てはまりそう・少ない・数で外せる の計 1〜）
   const ftl = ev.find((e) => e.startsWith(MAP_TREE_ROUTE_FIT_EVIDENCE));
   if (ftl && mapTreeRouteFitCountOf(ftl)) materialMarks.map_tree_routes_fit = mapTreeRouteFitCountOf(ftl);
+  // 2026-12-30 作業員W1（#2003 L2・BRAIN_ROUTE_FIT 既定 off）: 判断する道の段の印（brain_route_fit＝見せた道の数 1〜5・段か1行を落とした番は brain_route_fit_dropped だけ）
+  brainRouteFitMarksOf(ev, materialMarks, ROUTE_EXTRA_DROPPED);
   // 2026-12-28 作業員W1（#1994）: 上限で丸ごと落とした行は、残した時と同じ読み方の値を <印>_dropped に（記録だけ）。落とした行の材料の印は付けない＝ブレインが見ていない行を見た事にしない
   const dr = ev.filter((e) => e.startsWith(ROUTE_EXTRA_DROPPED)).map((e) => e.slice(ROUTE_EXTRA_DROPPED.length));
   if (dr.length) { const dm: Record<string, number> = {}; routeEvidenceMarks(dr, dm, {}); for (const k of ROUTE_EXTRA_MARKS) if (k in dm) materialMarks[`${k}_dropped`] = dm[k]; }

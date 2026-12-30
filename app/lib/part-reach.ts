@@ -143,6 +143,8 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   map_tree_routes: { kind: "fact" },
   // 2026-12-29 作業員W1（#2003 手5）: 道の当てはめの1行も駅の名と数だけ（当てはまるかはブレインが会話と把握を読んで決める）＝事実の1行
   map_tree_routes_fit: { kind: "fact" },
+  // 2026-12-30 作業員W1（#2003 L2 の2段目）: ブレインが道ごとに判断する道の名前（駅の名前だけ・どれが当てはまるかはブレインが決める）＝事実の1行
+  brain_route_fit: { kind: "fact" },
   // (c) 決まりの1行（確かめの順の案内・了承の形 ack_form の選び方）
   check_order_guide: { kind: "rule" }, ack_confirm: { kind: "rule" },
   // 外へ渡す（関係の数は入口の統括の材料＝relation-wire の conductor.focus／our_side・ブレインへは直に入らない）

@@ -38,6 +38,8 @@ export const MAP_STATION_MARKS: readonly string[] = [
   "map_tree_routes",
   // 2026-12-29 作業員W1（#2003 手5）: 道の当てはめの1行（今の駅の次の駅の全部を数で 当てはまりそう／少ない／数で外せる に分ける・MAP_TREE_ROUTES_FIT 既定 off）
   "map_tree_routes_fit",
+  // 2026-12-30 作業員W1（#2003 L2 の2段目）: 道の当てはめの1行の後ろのブレインが道ごとに判断する道（BRAIN_ROUTE_FIT 既定 off）
+  "brain_route_fit",
 ];
 
 /** 入口の統括へ渡す行の印（ブレインの材料そのものではない）。連携は「ブレインの材料だけ」の割合も別に出し、穴はそちらで見る */
