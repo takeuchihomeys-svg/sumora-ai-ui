@@ -534,6 +534,17 @@ export function resolveRouteNode(s: Pick<ApplyRouteSignals, "stage" | "searching
   }
   return { node: STAGE_TO_NODE[s.stage], why: `段階:${s.stage}` };
 }
+/**
+ * 2026-12-31 作業員W2（台帳 #2095・地図の案 12/30 を統括役が採った）: 段ごとに resolveRouteNode が出しうる駅の集まり（段→駅は1対多）。
+ *   駅の照らしの正本 route-record.sameStation はこの表を読む（段が first で地図が hearing＝初回で条件の答えの番を「違う」と数えない・12/29 の写しで外れ 15）。
+ *   resolveRouteNode に場合分けを足したら、この表も同じに直す（app/lib/__tests__/stage-nodes-of.test.ts が全部の段×型×探す印×台帳で回して食い違いを止める）。
+ *   読むのは照らしだけ＝本番の道・材料は変えない（resolveRouteNode と STAGE_TO_NODE はこの表を読まない）。
+ */
+export const STAGE_NODES_OF: Readonly<Record<CustomerStage, readonly RouteNodeId[]>> = {
+  first: ["inquiry", "hearing"], searching: ["hearing", "pickup", "proposing"], proposing: ["proposing"], interested: ["interested"],
+  estimate_sent: ["estimate"], viewing_arranging: ["viewing_arrange"], viewing_scheduled: ["viewing_scheduled"], viewed: ["viewed"],
+  apply_prep: ["apply_prep"], applying: ["applying"], won: ["won"], dropped: [],
+};
 
 /** 開いている分かれ道（強い順に1つ） */
 export function resolveRouteBranch(s: ApplyRouteSignals): { branch: RouteBranchId | null; why: string | null } {

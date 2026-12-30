@@ -189,7 +189,7 @@ export const MAP_ROOTS: MapRootDef[] = [
   { metric: "route:substate_mismatch_v2", label: "申込までの地図 › 駅の中の状態と地図の駅の食い違い（2版の網・60日・0 に向かう）", writerSelect: "all", windowDays: 60, dims: [], builder: null,
     source: "scripts/audit-route-progress-takeuchi.ts の json に route-record.ts の表を当てた数（作業員M・#619）", owner: "作業員M", qdScope: "takeuchi" },
   { metric: "route:sg_match", label: "申込までの地図 › 地図の駅と判断の記録の段（digest.sg）の一致（sg の時代＝11/03 05:41Z 以降だけ）", writerSelect: "all", windowDays: 60, dims: [], builder: null,
-    source: "作業員R・M の突き合わせ（sameStation で駅の id に寄せて比べる・#620）", owner: "作業員M", qdScope: "takeuchi" },
+    source: "作業員R・M の突き合わせ（#620）。毎日の数は flex-daily の sameRouteStation（判断の記録の段の駅を段の語に戻し、正本 route-record.sameStation＝表 apply-route-map.STAGE_NODES_OF で照らす・#2136）", owner: "作業員M", qdScope: "takeuchi" },
   // 2026-11-23 作業員K2（台帳 #442）: 返信の文 › 約束 › 言い直し › AI だけ（30日 338番中 12番・0〜2 に向かう・PROMISE_RESTATE_MARK）。毎日の数はまだ（K2 が夜に作る候補の名前）
   { metric: "growth:restate:AIだけ", label: "返信の文 › 約束 › 言い直し › AI だけがした番（30日・0 に向かう）", writerSelect: "all", windowDays: 30, dims: [], builder: null,
     source: "scripts/audit-promise-restate.ts の「AI だけ restate」（作業員K2）", owner: "作業員K2", qdScope: "all" },
