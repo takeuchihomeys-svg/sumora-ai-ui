@@ -1429,7 +1429,9 @@ async function main() {
   //   「月末の見込み $219」と出した・区切りの終わり 1/10 の見込みは約 $355）。12/12・12/22・12/23 の1枚はこの節が無かった（読めずに黙って飛ばした）
   const spendRows: Array<{ metric: string; value: number; n: number | null }> = [];
   const dayCostRows: Array<{ day: string; metric: string; scope: string; value: number; n: number | null; detail: Record<string, unknown> }> = [];
-  let healthSpendLs: Array<{ provider: string; spendUsd: number | string; forecastUsd: number | string; creditUsd?: number | string | null; overCredit?: boolean }> = []; // #817 ブレインの健康の費用（下の欄で使う）
+  let healthSpendLs: Array<{ provider: string; spendUsd: number | string; forecastUsd: number | string; creditUsd?: number | string | null; overCredit?: boolean; paceForecastUsd?: number | null; paceUsd?: number | null; paceDays?: number | null; localDefault?: readonly string[] }> = []; // #817 ブレインの健康の費用（下の欄で使う）
+  // 2026-12-31 作業員W2（#1625 ①）: ブレインの健康の「試験の費用」に渡す控えの差の試験の窓（実の払いと OpenAI の余りを分ける）。控えが読めなければ null＝回の記録の和で決める
+  let examCostSplit: import("../app/lib/spend-daily").ExamCostWindow[] | null = null;
   try {
     const [{ BUDGET_SNAPSHOT_METRIC, addRow }, { readBudgetConfig, spendWindowStart, claudeMonthSpendUsd }, sd] = await Promise.all([import("../app/lib/llm-budget-route-server"), import("../app/lib/llm-budget-route"), import("../app/lib/spend-daily")]);
     // 2026-11-25 18:43 の 1枚で「LLM_BUDGET_ROUTE=off・Claude 142.29」と出た（手元の env で読んだ）→ 使用額と切り替えの名前は本番のスイッチの組（prod-env.json）で読む
@@ -1443,8 +1445,12 @@ async function main() {
     const latest = snaps[snaps.length - 1];
     if (!latest?.detail) throw new Error("控え（budget:month_sums）が10日分無い（ops-anomaly の毎時の控えが止まっていないか）");
     const y = jstDay(now - 86_400_000);
-    const past = sd.dailySpendOf(snaps, { claudeFactor: bc.factor }).filter((x) => x.day <= y);
+    const allDays = sd.dailySpendOf(snaps, { claudeFactor: bc.factor });
+    const past = allDays.filter((x) => x.day <= y);
     const yd = past.find((x) => x.day === y) ?? null;
+    // 2026-12-31 作業員W2（#1625 ①）: 昨日の控えから今朝の控えまでの差（今夜の試験の大半・22〜23時の分は昨日の窓）。同じ控えの行で数える（DB は読み足さない）
+    const todayPart = allDays.find((x) => x.day > y) ?? null;
+    examCostSplit = sd.examWindowsOf([yd, todayPart]);
     let tools: { usd: number; n: number } | null = null, examUse: import("../app/lib/spend-daily").ExamDayUse | null = null;
     if (!only && yd?.fromMs && yd.toMs) {
       // 手元の道具（env が local・route が script: でない）＝控えの prod に入る分。前の日の窓だけ（12/23 は 108回・12/24 は朝6時までに 156回）
@@ -1467,12 +1473,16 @@ async function main() {
     const ageH = Number.isFinite(Number(d.at)) ? (now - Number(d.at)) / 3_600_000 : null;
     const useBase = spendWindowStart(bc, now).useBase;
     const claudeNow = claudeMonthSpendUsd(bc, { useBase, sinceUsd: Number(d.claudeUsd ?? 0) });
+    // 2026-12-31 作業員W2（#1625 ②③）: 勢いは控えの差の直近 PACE_DAYS 日（7日では本番を OpenAI に回した後も Claude の勢いが残った）・
+    //   OpenAI の枠と区切りは控えの行（本番が毎時書く openaiAllowanceUsd・key の OpenAI の始め）を正に・行に無い物だけ手元の既定（字で出す・悪いと決めない）
+    const pace = (p: "claude" | "openai" | "deepseek") => sd.avgDaily(past, p, sd.PACE_DAYS);
+    const oaAl = sd.openaiAllowanceOf(d, { creditUsd: bc.openaiCreditUsd, resetDay: bc.openaiResetDay });
     const credits = [
-      sd.creditStateOf({ provider: "Claude", spentUsd: claudeNow, creditUsd: bc.claudeCreditUsd, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "claude") }),
-      sd.creditStateOf({ provider: "OpenAI", spentUsd: Number(d.openaiUsd ?? 0), creditUsd: bc.openaiCreditUsd, resetDay: bc.openaiResetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "openai") }),
-      sd.creditStateOf({ provider: "DeepSeek", spentUsd: Number(d.deepseekUsd ?? 0), creditUsd: 0, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: sd.avgDaily(past, "deepseek") }),
+      sd.creditStateOf({ provider: "Claude", spentUsd: claudeNow, creditUsd: bc.claudeCreditUsd, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("claude"), paceDays: sd.PACE_DAYS }),
+      sd.creditStateOf({ provider: "OpenAI", spentUsd: Number(d.openaiUsd ?? 0), creditUsd: oaAl.creditUsd, resetDay: oaAl.resetDay, nowMs: now, avgDailyUsd: pace("openai"), paceDays: sd.PACE_DAYS, localDefault: oaAl.localDefault }),
+      sd.creditStateOf({ provider: "DeepSeek", spentUsd: Number(d.deepseekUsd ?? 0), creditUsd: 0, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("deepseek"), paceDays: sd.PACE_DAYS }),
     ];
-    healthSpendLs = credits.map((c) => ({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, overCredit: c.creditUsd > 0 && (c.over || c.forecastUsd > c.creditUsd) }));
+    healthSpendLs = credits.map((c) => ({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, overCredit: sd.creditOverOf(c), paceForecastUsd: c.paceForecastUsd, paceUsd: c.avgDailyUsd, paceDays: c.paceDays, localDefault: c.localDefault }));
     const prodC = Number(d.prod?.claudeUsd ?? 0) * bc.factor, prodO = Number(d.prod?.openaiUsd ?? 0), prodD = Number(d.prod?.deepseekUsd ?? 0);
     const atJst = ageH == null ? "書いた時刻が無い" : `${new Date(Number(d.at) + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ")} JST の行`;
     if (!only || doCandidates) lines.push(`### API の費用（控え quality_daily の budget:month_sums・${atJst}${ageH != null && ageH > 3 ? `・⚠ 控えが ${Math.round(ageH)}時間古い（ops-anomaly の毎時の控えが止まっていないか）` : ""}・Console と合わない分は CLAUDE_COST_FACTOR）`,
@@ -1485,7 +1495,8 @@ async function main() {
       const { stagedOn, STAGE_OFF } = await import("../app/lib/switch-stage");
       if (stagedOn("BUDGET_FORECAST_ADVICE", be.env, STAGE_OFF) && (!only || doCandidates)) {
         const { budgetForecastAdvice } = await import("./lib/budget-forecast-advice");
-        const c = credits[0]; const adv = budgetForecastAdvice({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, lineUsd: bc.switchAtUsd ?? null });
+        // 2026-12-31 W2（#1625 ②）: 案も悪いの判定と同じ見込み（直近の勢いのまま・勢いが無ければ区切りの平均）で
+        const c = credits[0]; const adv = budgetForecastAdvice({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.paceForecastUsd ?? c.forecastUsd, creditUsd: c.creditUsd, lineUsd: bc.switchAtUsd ?? null });
         if (adv.line) lines.push(adv.line);
       }
     } catch { /* 案は出さないだけ */ }
@@ -1493,9 +1504,10 @@ async function main() {
     // 2026-12-25 統括役（合流）: W2 #1625 の控え（budget:month_sums）の形に合わせ、OpenAI の額は credits の OpenAI の行から読む（W1 の版は monthSums の ms.openaiUsd）
     try {
       const [{ loadShadowCostEstimate, shadowCostLine }, { openaiWindowStart }, { altPriceOf }] = await Promise.all([import("./lib/shadow-cost-estimate"), import("../app/lib/llm-budget-route"), import("../app/lib/llm-price")]);
-      const est = await loadShadowCostEstimate(sb as never, openaiWindowStart(bc, now), altPriceOf(process.env.PROVIDER_SHADOW_MODEL_FOR_ESTIMATE ?? "gpt-6.2-sol"));
+      // 2026-12-31 W2（#1625 ③）: 影の見積もりの窓と枠も控えの行の区切りと枠（前は手元の既定＝12/01 からの窓・枠 $100 で「枠の 284%〜422%」と出た）
+      const est = await loadShadowCostEstimate(sb as never, openaiWindowStart({ openaiResetDay: oaAl.resetDay }, now), altPriceOf(process.env.PROVIDER_SHADOW_MODEL_FOR_ESTIMATE ?? "gpt-6.2-sol"));
       const openaiNow = credits.find((c) => c.provider === "OpenAI")?.spentUsd ?? 0;
-      if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: openaiNow, allowanceUsd: bc.openaiAllowanceUsd }));
+      if (est && (!only || doCandidates)) lines.push(shadowCostLine(est, { openaiUsd: openaiNow, allowanceUsd: oaAl.creditUsd }));
     } catch (e) { console.warn("[self-improve] 影の費用の見積もりを作れない:", e instanceof Error ? e.message : String(e)); }
     // 2026-12-25 W1（#1679・統括役 12/24 夜「回った後の場面ごとの一致を、朝の報告に出す1行」）: Claude の線を越えた後に OpenAI で動いた回数と、
     //   場面ごとの一致（見張りの verdict・番のブレインの相手で分ける・同じ場面の Claude と並べる）。段は本番のスイッチの組と表で読む。LLM なし
@@ -1506,6 +1518,8 @@ async function main() {
       const r = await loadOverLineMorning(sb as never, { nowMs: now, days: 7, on, claudeSpendUsd: credits.find((c) => c.provider === "Claude")?.spentUsd ?? 0, lineUsd: ol.overLineUsdOf(be.env, bc.claudeCreditUsd) });
       if (r && (!only || doCandidates)) lines.push(r.line);
     } catch (e) { console.warn("[self-improve] 線を越えた後の OpenAI の行を作れない:", e instanceof Error ? e.message : String(e)); }
+    // 2026-12-31 W2（#1625 ②）: cost:*_month_forecast_usd は今まで通り区切りの平均の見込み（分野「費用」の弱さ＝completeness・domain-close の物差しの元）。
+    //   直近の勢いの見込みに替えるかは統括役の決め待ち（替えると値の意味が日の途中で変わり、domain-close の前後7晩の比べが割れる）
     for (const c of credits) spendRows.push({ metric: `cost:${c.provider.toLowerCase()}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${c.provider.toLowerCase()}_month_forecast_usd`, value: c.forecastUsd, n: null });
     if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
   } catch (e) { sectionFail("API の使用額", e); }
@@ -1564,7 +1578,7 @@ async function main() {
           { const mf = await import("./lib/exam-material-effect"); const why = mf.matMarkDisagreeWhy(mf.matMarkDisagreements(dict.switches)); if (why) items.push({ area: "届き", label: "材料の目録と印の推定の食い違い", status: "unknown", owner: "作業員A", why }); }
         } else items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: "試験の辞書が無い（build-exam-dictionary を先に）" });
       } catch (e) { items.push({ area: "届き", label: "辞書の届きの関所", status: "unknown", owner: "作業員L", why: `読めない（${e instanceof Error ? e.message.slice(0, 60) : e}）` }); }
-      items.push(...bh.examCostItems({ runs: runs.length, costUsd: cost, worseLabels: worse.map((r) => r.label), capacityLine: nightCapLine }), ...bh.spendItems(healthSpendLs));
+      items.push(...bh.examCostItems({ runs: runs.length, costUsd: cost, worseLabels: worse.map((r) => r.label), capacityLine: nightCapLine, split: examCostSplit }), ...bh.spendItems(healthSpendLs));
       // 2026-11-27 作業員A（#687）: 地図の木の毎晩の数え直し（scripts/nightly-scene-tree.ts --write が書く quality_daily の tree:*）の今の晩と前の晩
       try {
         const { data: tq } = await sb.from("quality_daily").select("day, metric, value, n, detail").in("metric", ["tree:dead_end_nogoal", "tree:agree"]).eq("scope", "takeuchi").order("day", { ascending: false }).limit(8);
