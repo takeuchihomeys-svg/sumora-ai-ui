@@ -24,7 +24,10 @@ t("本物の表: 指標の手（③ 地図・④ 木・⑤ ゴール）に竹内
   assert.equal(FLOW_PLACEMENT.MAP_TREE_LINE, "tree");
   assert.equal(FLOW_PLACEMENT.MAP_TREE_ROUTES_LINE, "tree");
   assert.equal(FLOW_PLACEMENT.APPLY_ROUTE_BACKPLAN, "goal");
-  assert.equal(FLOW_PLACEMENT.NEAR_MAP_KEY, "aixmeta_rag", "近い番の鍵は ⓪");
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」）: 近い番の鍵（NEAR_MAP_KEY）と状態の事実の1行（SUBSTATE_FACT_LINE）は連携の地図の行（read.substate_near・read.substate_fact）が正本＝表に書かない（前の置き場 ⓪・③ は表のコメントに残した）
+  assert.equal(FLOW_PLACEMENT.NEAR_MAP_KEY, undefined, "近い番の鍵は連携の地図の行（read.substate_near）が正本＝表に書かない");
+  assert.equal(FLOW_PLACEMENT.SUBSTATE_FACT_LINE, undefined, "状態の事実の1行は連携の地図の行（read.substate_fact）が正本＝表に書かない");
+  assert.ok(LINKAGE_MAP.some((r) => r.id === "read.substate_near" && r.switches.includes("NEAR_MAP_KEY")) && LINKAGE_MAP.some((r) => r.id === "read.substate_fact" && r.switches.includes("SUBSTATE_FACT_LINE")), "移した先の地図の行がある");
   assert.equal(FLOW_PLACEMENT.TURN_READ, undefined, "一通の読みは連携の地図の行（read.turn_read）が正本＝表に書かない");
 });
 

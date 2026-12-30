@@ -9,6 +9,8 @@
 //   app/lib/linkage-switch-defaults.ts（scripts/linkage-switch-defaults.ts がソースから読んで作る）を使う。本番の値は brain_switch_versions の最新の行。
 //   見張り（毎朝）: linkage-watch-server.runLinkageWatchAndLog を作業員H の朝の1本の cron から呼ぶ（費用0・LLM なし・cron は足さない）。名前は作業員I（統括の判断の表）・H（RAG の選び）・K（物件出し）と揃える（decided・ragPick・toolItem）。
 import { APPLY_HOT_WHERE } from "./apply-readiness"; // 2026-12-09 作業員D（#678）: read.apply_readiness の分母を hot の番だけに（APPLY_READINESS_LEVEL_MARK 既定 off）
+import { CHAIN_PATTERNS } from "./chain-patterns"; // 2026-12-30 作業員W2（#2108）: 連鎖の行の分母（状態で決まる型）は本物の型の表から作る（写しを持たない）
+import { CHAIN_PATTERNS_REPLY } from "./chain-patterns-reply";
 import { parseStage, stageText } from "./rollout"; // 2026-12-30 作業員W2（#2108・入れ物の穴）: 段の表の段の字の読み（rollout.stageOf と同じ読み）
 import { ENTRY_INDICATORS, ENTRY_ORDER, type EntryStageId, type EntryStep, type EntryStepId } from "./entry-order"; // 2026-12-29 作業員W1（#2064）: 入口の手の配列は entry-order.ts（下の「入口の手の配列」の所で同じ名前で出し直す）
 
@@ -82,7 +84,35 @@ export type LinkageRow = {
   denomWhere?: { path?: string; eq?: string; /** 2026-11-30: 道と値で書けない条件（作る側のコードの条件と同じ式） */ test?: (meta: Record<string, unknown>) => boolean; why: string };
   /** 2026-12-26 作業員W1（#1830 ②）: 作った物を読む側が番の中で共有する待ち（時計）。下の SharedClock・sharedClockProblems */
   clock?: SharedClock;
+  /** 2026-12-30 作業員W2（#2108）: 判断の前に網（駅の中の細かい状態の読み）を読む道の網の種類（下の SubNetKind）。無い行は網を読まない。毎朝の1行 substateNetReadLine が数える */
+  subNet?: SubNetKind[];
 };
+
+// ── 判断の前に網を読む道（2026-12-30 作業員W2・#2108・統括役の決め 12/30 8時台）──────────────────────────
+//   統括役「今の read.route_substate は作る側が凍結の APPLY_ROUTE_SUBSTATE（off）だけなので、いつまでも parent_off と出て、本番 on の連鎖の見立てで状態が届いている事実（2/584）が数に出ません。
+//   行を分ければ、道ごとに 持つ→届く が material_marks の印で数えられ、本当の姿が出ます」「毎朝の『判断の前に網を読む道の数』の1行…v1 固定・env を読む・LLM の3種類が混ざっていないかも、その行で数えてください」。
+//   形（決まり8 ①）: 3本の並びの道がブレインの1回の呼び出しの材料に合流する（順の手でも分かれ道でもない）。道ごとに網が違う＝行ごとに subNet を持つ。
+/** 網の種類: v1固定＝matchSubstateOf(…, {})（env を見ない網 v1）・v2固定＝{ ROUTE_SUBSTATE_NET_V2: "on" }（env を見ない網 v2）・
+ *  env＝process.env の ROUTE_SUBSTATE_NET_V2 を読む（本番の値で v1 か v2）・llm＝表（conductor_turn_vectors.route_substate）の LLM の札 */
+export type SubNetKind = "v1固定" | "v2固定" | "env" | "llm";
+export const SUB_NET_KINDS: readonly SubNetKind[] = ["v1固定", "v2固定", "env", "llm"];
+const SUB_NET_JA: Record<SubNetKind, string> = { v1固定: "v1 固定", v2固定: "v2 固定", env: "env を読む", llm: "LLM" };
+/** 連鎖の型（本物の表 CHAIN_PATTERNS・CHAIN_PATTERNS_REPLY）のうち 駅＋状態 の2つだけで決まる組（駅は node か「分:<分かれ道>」）。
+ *   状態のある番の組の鍵は必ず 状態 を含む（chain-patterns.comboKeysOf）＝この組に当たる番は必ず状態入りの見立ての1行になる＝分母にしてよい。
+ *   状態＋印（送った AIX の時刻など）の組は印が meta に無く分母を作れない＝ここに入れない（その組ができたら試験が止める） */
+export const SUBSTATE_CHAIN_PARTS: ReadonlyArray<{ station: string; sub: string }> = [...CHAIN_PATTERNS, ...CHAIN_PATTERNS_REPLY]
+  .filter((p) => p.parts.length === 2 && p.parts[1].startsWith("状態:"))
+  .map((p) => ({ station: p.parts[0], sub: p.parts[1].slice("状態:".length) }));
+const routeRecOf = (m: Record<string, unknown>): { node?: unknown; branch?: unknown; substate?: unknown } | null => (m.apply_route && typeof m.apply_route === "object" ? (m.apply_route as { node?: unknown; branch?: unknown; substate?: unknown }) : null);
+/** 連鎖の行の分母: 記録の apply_route の駅（分かれ道なら「分:<id>」）と状態が SUBSTATE_CHAIN_PARTS のどれか */
+export const SUBSTATE_CHAIN_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
+  test: (m) => { const ar = routeRecOf(m); if (!ar || typeof ar.substate !== "string" || !ar.substate) return false; const st = typeof ar.branch === "string" && ar.branch ? `分:${ar.branch}` : String(ar.node ?? "other"); return SUBSTATE_CHAIN_PARTS.some((p) => p.station === st && p.sub === ar.substate); },
+  why: "連鎖の型のうち駅＋状態だけで決まる組（今は hearing＋予算超え・hearing＋審査の心配）に当たる番だけ（駅と状態は記録の apply_route＝本番の env の網・連鎖は網 v1 固定＝NET_V2 を上げると割合に出る）",
+};
+/** 事実の1行の分母: 記録の apply_route.substate がある番（この道と同じ env の網） */
+export const SUBSTATE_HAS_DENOM: NonNullable<LinkageRow["denomWhere"]> = { test: (m) => nonEmptyAt(m, "apply_route.substate"), why: "今の番に細かい状態がある番だけ（記録の apply_route.substate＝この道と同じ env の網）" };
+/** 近い番の行の分母: 近い番の意見が時間内に出た番（near_opinion が空でも timeout でもない）。今の番の網 v2 の状態は meta に残らない（ログ brain:near-map だけ）＝状態で分母を作れない */
+export const NEAR_RAN_DENOM: NonNullable<LinkageRow["denomWhere"]> = { test: (m) => typeof m.near_opinion === "string" && m.near_opinion.trim() !== "" && m.near_opinion !== "timeout", why: "近い番の意見が時間内に出た番だけ（今の番の網 v2 の状態は meta に残らない・印は1行が替わった番だけ＝つながっていても 100% にならない）" };
 
 // ── 番の中で共有する待ち（時計）──────────────────────────────────────────
 // 2026-12-26 作業員W1（#1830 ②・統括役「4505・5018 が共有の時計 intakeDoneGet（4430）を最初に呼ぶ形のまま on にされたら止まる、構造の試験を足す。
@@ -235,7 +265,13 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "read.judge_basis", stage: "read", name: "判断の根拠のメモ（深さ・重点・優先・順番・目的）", producer: "brain（BRAIN_JUDGE_BASIS）", key: "meta.judge_basis_rec", readers: ["next.measure", "conductor.brief"] /* #674: on の時の meta.judge_basis は aim が前から読む・shadow の rec は BRIEF_READ_EXTRA=on で extra.basis */, switches: ["BRAIN_JUDGE_BASIS"], readerSwitches: [], fill: M("judge_basis_rec"), owner: "作業員L", layer: "細かさ", next: "--majority で悪化0を確かめてから shadow（11/15 試験で本質の道 7→4）" },
 
   { id: "read.route_map", stage: "read", name: "申込までの地図の駅（決定論の位置）", producer: "apply-route-map（APPLY_ROUTE_MAP）", key: "材料: 申込までの地図", readers: ["read.brain"], switches: ["APPLY_ROUTE_MAP"], readerSwitches: [], fill: M("apply_route.node") /* 11/21 L #481: 作業員M の APPLY_ROUTE_RECORD（既定 on）が meta に駅を残す */, owner: "作業員7", layer: "土台", next: "地図の駅を状況の記録の欄に" },
-  { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態 */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
+  { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態
+      2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 凍結（11/12）・off のまま・道は下の3行（read.substate_chain・read.substate_fact・read.substate_near）。
+      この行の作る側は網を読まない（駅の候補の一覧を出すだけ＝subNet なし）。fill は記録の apply_route.substate（材料に入った印は material_marks.route_substate） */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」）: 判断の前に網を読む道ごとに 持つ（分母）→届く（material_marks の印）。brain-core は直さない（印は今ある物）
+  { id: "read.substate_chain", stage: "read", name: "連鎖の見立ての1行に今の番の細かい状態が届く（駅＋状態の型: hearing＋予算超え・hearing＋審査の心配）", producer: "chain-patterns.chainInsightLine（brain-core・CHAIN_INSIGHT_LINE・本番は段の表で all）", key: "材料: 連鎖の見立ての1行（状態:<id>）", readers: ["read.brain"], switches: ["CHAIN_INSIGHT_LINE"], readerSwitches: [], fill: M("material_marks.chain_insight") /* 印は見立ての1行の字数（brain-core）・分母の番は必ず状態入りの1行 */, denomWhere: SUBSTATE_CHAIN_DENOM, subNet: ["v1固定"] /* SUBSTATE_CONTEXT=on の時だけ前提つき（env の網） */, owner: "作業員W2", layer: "連携", next: "網 v2 の off／on の試験の後に網をそろえるか決める（今の番の網 v1 固定・記録の状態は env の網）" },
+  { id: "read.substate_fact", stage: "read", name: "駅の中の細かい状態を事実の1行だけ（目的・狙いは書かない・凍結の候補の一覧と同じ番には出さない）", producer: "substate-fact.substateFactLine（brain-core・SUBSTATE_FACT_LINE）", key: "材料: 細かい状態の事実の1行", readers: ["read.brain"], switches: ["SUBSTATE_FACT_LINE"], readerSwitches: [], fill: M("material_marks.substate_fact") /* 印は1行の字数 */, denomWhere: SUBSTATE_HAS_DENOM, subNet: ["env"], owner: "作業員W2", layer: "連携", next: "off のまま（凍結に触れる・統括役の確かめが要る＝段上げの候補にしない・#2108 12/30）" },
+  { id: "read.substate_near", stage: "read", name: "入口の意見の近い番を今の番の駅と細かい状態の重みで並べ直す（材料の1行が替わった番だけ印）", producer: "near-map-key.nearOpinionAtTake（brain-core の受け取り・NEAR_MAP_KEY）", key: "材料: 入口の意見の近い番の1行（並べ直し）", readers: ["read.brain"], switches: ["CONDUCTOR_NEAR_OPINION", "NEAR_MAP_KEY"], readerSwitches: [], fill: M("material_marks.near_map_key") /* 印は1行が替わった番だけ 1 */, denomWhere: NEAR_RAN_DENOM, subNet: ["v2固定", "llm"] /* 今の番は網 v2 固定（12/30 から）・表の行は LLM の札＋網 v2 */, owner: "作業員W2", layer: "連携", next: "試験の off／on（nmk1890s）の後に段で上げる（#1890）" },
   { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
   { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state_checked") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on）
       2026-12-25 作業員W2（#992・統括役の決め）: 旧の印 topic_state は「古い所があって1行を足した番」だけ＝本番 7日で 3/43（届いていないのではなく古い所が少ない）。
@@ -446,6 +482,22 @@ export function metaFills(metas: ReadonlyArray<unknown>, rows: ReadonlyArray<Lin
     out[r.id] = { rate: n ? hit / n : 0, n };
   }
   return out;
+}
+
+/**
+ * 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 毎朝の「判断の前に網を読む道の数」の1行（純関数）。
+ *   本番 on＝見張りの行の状態が親が off でない（作る側のスイッチが本番で on）。混ざり＝本番 on の道の網の種類が2つ以上
+ *   （同じ番の材料に別々の網の状態が入りうる・v1 固定・v2 固定・env を読む・LLM）。結果の無い行は「測れない」に数える
+ */
+export function substateNetReadLine(results: ReadonlyArray<Pick<RowResult, "id" | "status">>, rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): string {
+  const net = rows.filter((r) => (r.subNet ?? []).length > 0);
+  const st = new Map(results.map((x) => [x.id, x.status]));
+  const on = net.filter((r) => { const s = st.get(r.id); return s != null && s !== "parent_off"; });
+  const unk = net.filter((r) => !st.has(r.id));
+  const kinds = (rs: ReadonlyArray<LinkageRow>) => SUB_NET_KINDS.filter((k) => rs.some((r) => (r.subNet ?? []).includes(k)));
+  const onKinds = kinds(on);
+  const per = SUB_NET_KINDS.map((k) => `${SUB_NET_JA[k]} ${net.filter((r) => (r.subNet ?? []).includes(k)).length}`).join("・");
+  return `- 判断の前に網を読む道 ${net.length}（本番 on ${on.length}: ${on.map((r) => r.id).join("・") || "なし"}${unk.length ? `・測れない ${unk.length}` : ""}）: 網の種類 ${per}｜本番 on の道の網: ${onKinds.map((k) => SUB_NET_JA[k]).join("・") || "なし"}＝混ざり ${onKinds.length > 1 ? "あり" : "なし"}`;
 }
 
 // ── 人が読む形 ──────────────────────────────────────────────

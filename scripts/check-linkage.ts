@@ -14,7 +14,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLinkageWatch } from "../app/lib/linkage-watch-server";
-import { LINKAGE_MAP } from "../app/lib/linkage-map";
+import { LINKAGE_MAP, substateNetReadLine } from "../app/lib/linkage-map";
 import { runTsx, appealViaToolNow } from "./lib/self-improve-growth";
 import { existsSync } from "node:fs";
 import { inOriginMain } from "./check-foundation";
@@ -89,7 +89,8 @@ export async function checkLinkage() {
     r.weak.push({ kind: "not_delivered", id: "appeal.via_tool", label: "物件オススメ→売上サポ（AIX ツール）", rate: av.rate, owner: "作業員K2", why: `オススメの物件のうち売上サポに同じ建物の行がある ${av.matched}/${av.n}（7日）・台帳 #479` });
     r.weak.sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
   }
-  return r;
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 判断の前に網を読む道の数と網の種類の混ざり（毎朝の1行・self-improve が出す）
+  return { ...r, netLine: substateNetReadLine(rep.results) };
 }
 
 if (process.argv[1]?.endsWith("check-linkage.ts")) checkLinkage().then((r) => {
@@ -97,6 +98,7 @@ if (process.argv[1]?.endsWith("check-linkage.ts")) checkLinkage().then((r) => {
   console.log(`連携が弱い（地図のつながり ${r.score ?? "—"}%＝${r.connected}/${r.measured}・弱い所 ${r.weak.length}・低い順）`);
   console.log(`分母が無い（穴の型②・地図の行 ${r.noDenominator.length}）: ${r.noDenominator.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
   console.log(`on 待ち（作る側のスイッチが off・つながり % の分母の外・#858）${r.onWait.length}: ${r.onWait.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
+  console.log(r.netLine);
   console.log(`数が少ない（分母が少なく切れと言えない・つながり % の分母の外・#992）${r.few.length}: ${r.few.map((x) => `${x.id}（${x.owner}）`).join("・") || "なし"}`);
   if (process.argv.includes("--write")) void (async () => {
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");

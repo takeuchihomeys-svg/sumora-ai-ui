@@ -16,6 +16,9 @@ export const COUNT_CHANGE_MARKS: ReadonlyArray<CountChangeMark> = [
   { day: "2026-12-26", what: "連携の地図の見張りが読む判断の記録を last_brain_meta に（3日の分母 5〜8→24〜28 件・分母 6 番未満の空は「数が少ない」・read.topic_state は確かめの印で数える）", switches: ["LINKAGE_META_FROM_LAST"] },
   // 2026-12-25 作業員W2（台帳 #1695 ③・重点の型の台帳）: 指摘の型の点検の数え方（印の日は push の後の朝）。スイッチではなく数の名前を並べる
   { day: "2026-12-26", what: "指摘の型の点検: 数える点検の無い型（連携が切れている ほか）の check_gaps を 0 でなく空に・物差しが無い の check_gaps_rows をスイッチの数に（1→約233）・重点の型の数 pointer_kind:* を毎朝", switches: ["check_gaps:link_broken", "check_gaps_rows:no_measure", "pointer_kind:*"] },
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「分母が変わる事（連携の数 72/84 の母数が増える）は、変わり目の朝の1行に必ず書いてください」）:
+  //   連携の地図に判断の前に網を読む道ごとの3行・見張りが段の表（rollout_overrides）を読む（read.promise_read は本番 all なのに on 待ちだった）。印の日は push の後の朝（合流が遅れたら日を直す）
+  { day: "2026-12-31", what: "連携の地図に判断の前に網を読む道の3行（read.substate_chain・read.substate_fact・read.substate_near）と、見張りが段の表を読む直し（read.promise_read が on 待ち→測る行）＝core:linkage と core:on_wait の母数が変わる", switches: ["CHAIN_INSIGHT_LINE", "SUBSTATE_FACT_LINE", "NEAR_MAP_KEY", "PROMISE_READ_UNIFIED"] },
 ];
 /** 朝の1枚の1行（今日から days 日前までの印・無ければ null） */
 export function countChangeMorningLine(today: string, marks: ReadonlyArray<CountChangeMark> = COUNT_CHANGE_MARKS, days = 3): string | null {
