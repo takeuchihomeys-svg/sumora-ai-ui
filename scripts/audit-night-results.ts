@@ -13,7 +13,11 @@ import { spawnSync } from "node:child_process";
 import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, type NightGroup, type ProbRow } from "./lib/night-results";
+import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
+import { readProdEnvCache } from "./lib/exam-prod-env"; // 12/31 #2059 (a) の守り: 今の段（本番の env の控え）
+// 2026-12-31 統括役（台帳 #2059 (a)）: 作業員の対の試験（runner=cmd の X-off と X-on）を1つの組に束ねて読む
+import { cmdPairsOf, pairVerdictOf, cmdPairsOn, cmdPairSkipCounts, pairKeyOf, CMD_PAIRS_SWITCH, type CmdPairJob } from "./lib/night-cmd-pairs";
+import type { RowLite } from "./lib/exam-conductor-core";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { switchDutyOf, dutyGateMode, dutyGateDecision, loadDutyBaseline, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
@@ -78,8 +82,15 @@ type ExamResultLite = { label: string; switches: string[]; at: string; verdict: 
 const lessonsOut: ExamResultLite[] = [];
 /** 本文（「…」の引用）を伏せる・長さを切る（学びの入口に本文・名前を渡さない） */
 const noBody = (s: string | undefined, n = 240) => (s == null ? s : s.replace(/「[^」]*」/g, "「…」").slice(0, n));
-type Job = { label: string; env?: Record<string, string>; only?: string; cwd?: string; runner?: string };
+type Job = { label: string; env?: Record<string, string>; only?: string; cwd?: string; runner?: string; cmds?: string[]; switch?: string };
 const readJson = <T>(p: string): T | null => { try { return JSON.parse(readFileSync(p, "utf8")) as T; } catch { return null; } };
+/** 答えの行を係と同じ形（RowLite）で読む（対の判定の文を係の部品で作る・exam-conductor の readRows と同じ読み） */
+const readLiteRows = (p: string): RowLite[] => {
+  if (!existsSync(p)) return [];
+  const out: RowLite[] = [];
+  for (const line of readFileSync(p, "utf8").split(/\r?\n/)) { if (!line.trim()) continue; try { out.push(JSON.parse(line) as RowLite); } catch { /* 書きかけ */ } }
+  return out;
+};
 const readRows = (p: string): ProbRow[] => {
   if (!existsSync(p)) return [];
   const out: ProbRow[] = [];
@@ -99,8 +110,10 @@ const readRows = (p: string): ProbRow[] => {
     .map((f) => readJson<ResultJson>(join(RES, f))).filter((r): r is ResultJson => !!r && !!r.label && !!r.verdict && !!r.at && Date.parse(r.at) >= since);
   const groups: Array<NightGroup & { only: string[] }> = [];
   const skipped: string[] = [];
+  const cmdJobs: CmdPairJob[] = [];
   for (const r of results) {
     const job = jobOf(r.label!);
+    if (job && job.runner === "cmd" && cmdPairsOn()) { cmdJobs.push({ label: r.label!, runner: "cmd", cwd: job.cwd, cmds: job.cmds, env: job.env, switch: r.switch || job.switch || undefined, at: r.at! }); continue; }
     if (!job || job.runner !== "brain-exam" || !job.cwd) { skipped.push(`${r.label}（${job ? `runner=${job.runner ?? "?"}` : "依頼の控えが無い"}）`); continue; }
     const only = String(job.only ?? "").split(",").filter(Boolean);
     const nowRows = readRows(join(job.cwd, "scripts", "brain-exam", "results", `${r.label}.jsonl`));
@@ -123,8 +136,32 @@ const readRows = (p: string): ProbRow[] => {
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
       missStages: (r.missStages ?? []).map((m) => ({ id: m.id, stage: m.stage, line: noBody(m.line), perRep: m.perRep?.map((x) => noBody(x)!), essence: m.essence, scene: (m.markers ?? []).find((k) => k.startsWith("scene_net:"))?.slice(10), guardFail: g.guardsFail.includes(m.id) || undefined })) });
   }
+  // 2026-12-31 統括役（台帳 #2059 (a)・竹内さんの決め 11/29 は変えない）: 作業員が自分で積む対（X-off と X-on の cmd の依頼）は今まで「読まない組」で、
+  //   12/21〜12/30 の10日で対 18・main の写しでスイッチの差が1つの対 9 が自動の段上げの関所に1度も届かなかった（12/25〜12/30 の毎晩の読みは 0組）。
+  //   束ねて1つの組にする（前＝off の行・今＝on の行・判定の文は係と同じ部品と文の頭）。束ね方と読まない訳は scripts/lib/night-cmd-pairs.ts。
+  //   main の写し（この台本の作業ツリー＝係の作業ツリー）で回した対だけ読む（未合流のコードの効きで本番の段を上げない）。統括の学び（lessonsOut）には足さない（外れの段の記録が無い）。
+  //   見張り: 読んだ対と読まない対の訳の数を auto_stage_refusals の detail.cmdPairs に（毎晩）。止める: NIGHT_RESULTS_CMD_PAIRS=off（今まで通り読まない）
+  const cmdPairStat = cmdPairsOn() ? { read: 0, names: [] as string[], skipped: {} as Record<string, number> } : null;
+  if (cmdPairStat && cmdJobs.length) {
+    const cp = cmdPairsOf(cmdJobs, { root: process.cwd(), sinceMs: since });
+    const paired = new Set(cp.pairs.flatMap((p) => [p.off.job, p.on.job]));
+    const inPairs = new Set(cp.skipped.map((s) => s.base));
+    for (const p of cp.pairs) {
+      const dir = join(p.cwd, "scripts", "brain-exam", "results");
+      const onF = join(dir, `${p.on.rowsLabel}.jsonl`), offF = join(dir, `${p.off.rowsLabel}.jsonl`);
+      const flaky = flakyOn() ? new Set(p.only.filter(isFlaky)) : new Set<string>();
+      const v = pairVerdictOf(p.only, readLiteRows(onF), readLiteRows(offF), flaky);
+      const g = readGroup({ label: `${p.base}-pair`, switch: p.switch, env: p.env, at: p.on.at, verdict: v.verdict, worseSure: v.worseSure, only: p.only, nowRows: readRows(onF), baseRows: readRows(offF), flaky,
+        ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}), ...(OWNER_IX?.readable ? { ownerOf: (id: string) => OWNER_IX!.of(id) } : {}) });
+      groups.push({ ...g, only: p.only });
+      cmdPairStat.read++; if (cmdPairStat.names.length < 30) cmdPairStat.names.push(p.base);
+    }
+    for (const s of cp.skipped) skipped.push(`${s.base}（runner=cmd の対・${s.why}）`);
+    for (const j of cmdJobs) { const b = pairKeyOf(j.label)?.key; if (!paired.has(j.label) && !(b && inPairs.has(b))) skipped.push(`${j.label}（runner=cmd${b ? `・対 ${b} の古い方` : ""}）`); }
+    cmdPairStat.skipped = cmdPairSkipCounts(cp.skipped);
+  }
   groups.sort((a, b) => a.at.localeCompare(b.at));
-  console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ）`);
+  console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ${cmdPairStat ? `・うち作業員の対 ${cmdPairStat.read}組` : `・作業員の対は読まない（${CMD_PAIRS_SWITCH}=off）`}）`);
   for (const g of groups) console.log(`${g.guardWorse?.length ? "  ⚠ 守りが悪くなった " + g.guardWorse.join(",") + "（次の行の組）\n" : ""}- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
   if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
   // 2026-12-24 #1640（KB 2cea51db）: 竹内さんの基準の1行と、参考に回した問題（組ごと・id だけ）
@@ -200,14 +237,18 @@ const readRows = (p: string): ProbRow[] => {
   if (process.argv.includes("--apply")) {
     const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
     const autoOn = String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() === "on";
-    const applied: string[] = [], applySkip: { have: string[]; hold: string[]; error: string[] } = { have: [], hold: [], error: [] };
+    const applied: string[] = [], applySkip: { have: string[]; already: string[]; hold: string[]; error: string[] } = { have: [], already: [], hold: [], error: [] };
     if (!autoOn) console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
     else {
       const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
       const { data: ex } = await sb.from("rollout_overrides").select("switch_name");
       const have = new Set(((ex ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
+      // 2026-12-31 統括役（#2059 (a) の守り・決めは scripts/lib/night-results.ts の autoOnWriteBlock）: 今の段（本番の env → コードの既定）が最初の段と同じか上なら書かない（下げない）
+      const prodEnv = readProdEnvCache(join(Q, "prod-env.json"))?.env ?? null;
+      const defOf = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage]));
       for (const d of decisions.filter((x) => x.ok)) {
         if (have.has(d.switch)) { applySkip.have.push(d.switch); console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
+        { const why = autoOnWriteBlock(d.switch, { first, defaultStage: defOf.get(d.switch), prodEnv }); if (why) { applySkip.already.push(d.switch); console.log(`  ${d.switch}: ${why}`); continue; } }
         // 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 最初の段（pct・yuma）が効かない名（入れ物の外だけで読む等＝settings_reach の赤・要確認）は書かない＝効き目の比べにならない
         { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { applySkip.hold.push(d.switch); console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
         const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
@@ -261,7 +302,7 @@ const readRows = (p: string): ProbRow[] => {
     // 2026-12-24 作業員W2（台帳 #1640 ③・統括役「断った訳を毎晩 quality_daily に数で」）: 段上げの on/off と別に、判定の訳の数を毎晩1行（記録だけ・止める AUTO_STAGE_REFUSALS=off）。
     //   14日で判定61本・上がった0本の時に、どこで止まっているか（束だけ・効いた問題0・Claude の確かめがまだ…）を朝の流れの点検（試験の PDCA の A の段）が同じ行で出す
     if (String(process.env.AUTO_STAGE_REFUSALS ?? "").trim().toLowerCase() !== "off") {
-      const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip });
+      const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip, ...(cmdPairStat ? { cmdPairs: cmdPairStat } : {}) }); // 12/31 #2059 (a): 読んだ対と読まない訳の数
       const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
       console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
     }
@@ -288,7 +329,7 @@ const readRows = (p: string): ProbRow[] => {
       }
     }
   }
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped, switchEffect: effectAgg ? { line: switchEffectLine(effectAgg), counts: effectAgg.counts, nights: effectAgg.nights, groups: effectGroups.map((g) => g.switch) } : null }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped, cmdPairs: cmdPairStat, switchEffect: effectAgg ? { line: switchEffectLine(effectAgg), counts: effectAgg.counts, nights: effectAgg.nights, groups: effectGroups.map((g) => g.switch) } : null }, null, 1));
   // L の学びの入口（--from）が読む形: { v: 1, night, results: ExamResultLite[] }（--lessons-out=<ファイル>）
   if (arg("lessons-out")) { writeFileSync(arg("lessons-out"), JSON.stringify({ v: 1, night: new Date(Date.now() + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10), results: lessonsOut }, null, 1)); console.log(`学びの入口へ: ${arg("lessons-out")}（${lessonsOut.length}組）`); }
   process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）

@@ -1,7 +1,7 @@
 // scripts/lib/night-results.ts（前の晩の結果の組ごとの読み・自動で on の条件）
 // 実行: npx tsx scripts/lib/__tests__/night-results.test.ts
 import assert from "node:assert/strict";
-import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalCounts, refusalRowOf, REFUSAL_METRIC, AUTO_ON_CODES, AUTO_ON_CODE_JA, isSingleGroup, type NightGroup } from "../night-results";
+import { kindOfVerdict, readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalCounts, refusalRowOf, REFUSAL_METRIC, AUTO_ON_CODES, AUTO_ON_CODE_JA, isSingleGroup, autoOnWriteBlock, type NightGroup } from "../night-results";
 
 assert.equal(kindOfVerdict("確かな悪化0（比べた 5/5問）"), "悪化0");
 assert.equal(kindOfVerdict("確かな悪化 1（q065 合格 前 4/4 → 今 1/4）"), "悪化");
@@ -105,6 +105,32 @@ console.log("night-results: PASS");
   assert.equal(row.detail.top, "束の組だけ 2・効いた問題0 1・Claude の確かめがまだ 1・Claude の確かめが束だけ 1");
   assert.equal(refusalRowOf("d", [], { hours: 24, groups: 0, autoOn: false, applied: [], applySkip: {} }).detail.top, "判定の組が無い");
   assert.equal(refusalRowOf("d", [one], { hours: 24, groups: 2, autoOn: true, applied: ["ROUTE_MOVE_IN_LATER_SPLIT"], applySkip: {} }).detail.top, "断った物なし");
+  // 2026-12-31 #2059 (a): 作業員の対の読みの数は渡した時だけ detail.cmdPairs に（渡さなければ今まで通り無い）
+  assert.equal("cmdPairs" in row.detail, false);
+  const cpIn = { read: 2, names: ["nfe1227", "nmk1890"], skipped: { "片方だけ": 1, "main の写しでない作業ツリー＝未合流のコードの効きで本番の段を上げない": 3 } };
+  const rowCp = refusalRowOf("d", [one], { hours: 24, groups: 2, autoOn: false, applied: [], applySkip: {}, cmdPairs: cpIn });
+  assert.deepEqual((rowCp.detail as { cmdPairs?: unknown }).cmdPairs, cpIn);
+  cpIn.names.push("x"); assert.equal(((rowCp.detail as { cmdPairs?: { names: string[] } }).cmdPairs)!.names.length, 2, "写しで持つ（後で渡した物を変えても行は変わらない）");
+  { const { readFileSync } = require("node:fs") as typeof import("node:fs"); const src = readFileSync("scripts/audit-night-results.ts", "utf8");
+    assert.match(src, /cmdPairsOf\(cmdJobs, \{ root: process\.cwd\(\), sinceMs: since \}\)/, "対は main の写し（台本の作業ツリー）で回した物だけ");
+    assert.match(src, /cmdPairs: cmdPairStat/, "毎晩の1行に対の数");
+    assert.match(src, /job\.runner === "cmd" && cmdPairsOn\(\)/, "止めれば今まで通り cmd は読まない組"); }
+  // 2026-12-31 #2059 (a) の守り: 今の段（本番の env → コードの既定）が最初の段と同じか上なら書かない（下げない）
+  const B = (o: Parameters<typeof autoOnWriteBlock>[1]) => autoOnWriteBlock("X_SW", o);
+  assert.equal(B({ first: "pct:10", defaultStage: { kind: "all" }, prodEnv: {} }), "今の段がもう all（コードの既定）＝pct:10 を書くと下がる＝書かない", "既定 all（ESTIMATE_PROMISE_FIRST の形）");
+  assert.equal(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: {} }), null, "既定 off・本番の env に無い＝書く");
+  assert.equal(B({ first: "pct:10", defaultStage: undefined, prodEnv: {} }), null);
+  assert.match(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: { X_SW: "on" } })!, /^今の段がもう all（本番の env）＝pct:10 を書くと下がる/);
+  assert.match(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: { X_SW_STAGE: "pct:10" } })!, /同じ＝書かない$/);
+  assert.equal(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: { X_SW_STAGE: "pct:5" } }), null, "今より上げる時は書く");
+  assert.equal(B({ first: "pct:10", defaultStage: { kind: "yuma" }, prodEnv: {} }), null, "YUMA だけ→一部は上げ");
+  assert.equal(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: { X_SW: "off" } }), null);
+  assert.match(B({ first: "pct:10", defaultStage: { kind: "off" }, prodEnv: null })!, /^本番の env の控えが読めない/, "今の段が分からない＝書かない");
+  assert.match(B({ first: "half", defaultStage: { kind: "off" }, prodEnv: {} })!, /^最初の段（half）が読めない/);
+  { const { readFileSync } = require("node:fs") as typeof import("node:fs"); const src = readFileSync("scripts/audit-night-results.ts", "utf8");
+    assert.match(src, /autoOnWriteBlock\(d\.switch, \{ first, defaultStage: defOf\.get\(d\.switch\), prodEnv \}\)/, "--apply が書く前に今の段を見る");
+    assert.match(src, /readProdEnvCache\(join\(Q, "prod-env\.json"\)\)/);
+    assert.ok(src.indexOf("autoOnWriteBlock(d.switch") < src.indexOf("from(\"rollout_overrides\").upsert("), "書く前に見る"); }
   console.log("night-results single-first (#1640): PASS");
 }
 

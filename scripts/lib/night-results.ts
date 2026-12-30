@@ -8,6 +8,7 @@
 import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { GUARD_KIND_JA, type GuardKind, type GuardGateMode } from "./exam-guard-kinds";
 import type { OwnerStd } from "./exam-owner-standard";
+import { parseStage, stageOf, stageText, type Stage } from "../../app/lib/rollout";
 
 export type Kind = "悪化0" | "悪化" | "少ない" | "基準なし" | "届かず" | "その他";
 /** err＝その回はブレインが答えを出さなかった（ブレインが null・失敗）。守りの比べ（guardWorse・guardKindsSeen）では数えない（splitWorse と同じ） */
@@ -166,6 +167,25 @@ export function autoOnCandidates(groups: readonly NightGroup[], o: { staged: Rea
   return out;
 }
 
+/**
+ * 2026-12-31 統括役（台帳 #2059 (a) の守り）: 自動で on の最初の段（AUTO_STAGE_ON_FIRST・既定 pct:10）を表に書く前に、表に行が無い時の今の段
+ *   （本番の env → コードの既定・rollout.stageOf と同じ順）を見る。今の段が最初の段と同じか上なら書かない＝表の行は env と既定より強いので、書くと下がる。
+ *   見つけた抜け（12/31 の試運転）: 作業員の対で試したスイッチのうち ESTIMATE_PROMISE_FIRST・NEAR_OPINION_LINE_TO_COMPOSE はその後コードの既定が all（12/27 作業員W1）
+ *   ＝3つがそろうと表に pct:10 を書き、お客様の 100% → 10% に下げていた（毎晩の --apply は AUTO_STAGE_ON_FROM_EXAM=on で書く設定）。係の組でも同じ形で起き得た。
+ *   本番の env の控え（exam-queue/prod-env.json）が読めない時は今の段が分からない＝書かない（下げる恐れを残さない・訳は applySkip.already に出る）。純関数
+ */
+export function autoOnWriteBlock(name: string, o: { first: string; defaultStage: Stage | null | undefined; prodEnv: Readonly<Record<string, string>> | null | undefined }): string | null {
+  const f = parseStage(o.first);
+  if (!f) return `最初の段（${o.first}）が読めない＝書かない`;
+  if (!o.prodEnv) return "本番の env の控えが読めない（今の段が分からない）＝書かない（下げる恐れ）";
+  const rank = (x: Stage) => (x.kind === "off" ? 0 : x.kind === "yuma" ? 1 : x.kind === "pct" ? 1 + x.pct : 101);
+  const env = o.prodEnv as Record<string, string | undefined>;
+  const cur = stageOf(name, env, [], o.defaultStage ?? { kind: "off" });
+  if (rank(cur) < rank(f)) return null;
+  const from = env[`${name}_STAGE`] != null || env[name] != null ? "本番の env" : "コードの既定";
+  return `今の段がもう ${stageText(cur)}（${from}）＝${o.first} を書くと${rank(cur) > rank(f) ? "下がる" : "同じ"}＝書かない`;
+}
+
 /** 毎晩の断った訳の数（#1640 ③・純）: 訳ごとの数とスイッチの名（訳ごとに30本まで）。書くのは audit-night-results の --apply の時（quality_daily auto_stage_refusals） */
 export function refusalCounts(ds: readonly AutoOnDecision[]): { total: number; refused: number; byCode: Record<AutoOnCode, number>; names: Partial<Record<AutoOnCode, string[]>> } {
   const byCode = Object.fromEntries(AUTO_ON_CODES.map((c) => [c, 0])) as Record<AutoOnCode, number>;
@@ -175,12 +195,13 @@ export function refusalCounts(ds: readonly AutoOnDecision[]): { total: number; r
 }
 export const REFUSAL_METRIC = "auto_stage_refusals";
 /** quality_daily に書く1行（純）。top＝断った訳の上位5つの1行（朝の流れの点検 試験の PDCA の A の段が同じ行で出す） */
-export function refusalRowOf(day: string, ds: readonly AutoOnDecision[], ctx: { hours: number; groups: number; autoOn: boolean; applied: readonly string[]; applySkip: Readonly<Record<string, readonly string[]>> }) {
+/** 2026-12-31 統括役（台帳 #2059 (a)）: cmdPairs＝作業員の対の読み（読んだ対の数・名・読まない訳ごとの数・scripts/lib/night-cmd-pairs.ts）。渡さなければ detail に出さない（今まで通り） */
+export function refusalRowOf(day: string, ds: readonly AutoOnDecision[], ctx: { hours: number; groups: number; autoOn: boolean; applied: readonly string[]; applySkip: Readonly<Record<string, readonly string[]>>; cmdPairs?: { read: number; names: readonly string[]; skipped: Readonly<Record<string, number>> } }) {
   const rc = refusalCounts(ds);
   const top = (Object.entries(rc.byCode) as Array<[AutoOnCode, number]>).filter(([c, n]) => c !== "ok" && n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => `${AUTO_ON_CODE_JA[c]} ${n}`).join("・");
   return {
     day, metric: REFUSAL_METRIC, scope: "all", value: rc.refused, n: rc.total,
-    detail: { hours: ctx.hours, groups: ctx.groups, byCode: rc.byCode, names: rc.names, top: top || (rc.total ? "断った物なし" : "判定の組が無い"), autoOn: ctx.autoOn, applied: [...ctx.applied], applySkip: ctx.applySkip },
+    detail: { hours: ctx.hours, groups: ctx.groups, byCode: rc.byCode, names: rc.names, top: top || (rc.total ? "断った物なし" : "判定の組が無い"), autoOn: ctx.autoOn, applied: [...ctx.applied], applySkip: ctx.applySkip, ...(ctx.cmdPairs ? { cmdPairs: { read: ctx.cmdPairs.read, names: [...ctx.cmdPairs.names], skipped: { ...ctx.cmdPairs.skipped } } } : {}) },
     source: "scripts/audit-night-results.ts（作業員W2・#1640 ③）",
   };
 }
