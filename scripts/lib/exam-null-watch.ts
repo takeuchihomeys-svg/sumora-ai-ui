@@ -13,7 +13,7 @@
 //     回ごとの「写した通」の行（scripts/lib/exam-copy-line・brain-exam が書く）があれば、通が0の止まりを写す側／読む側・線のずれに分ける（copyReasonOf）。
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { parseRowMark, screenRouteOf } from "./exam-preflight";
+import { auxSectionOf, parseRowMark, screenRouteOf } from "./exam-preflight";
 import { nightKeyOf } from "./exam-night-jobs";
 import { parseExamCopyLine, type ParsedCopyLine } from "./exam-copy-line";
 
@@ -107,16 +107,21 @@ export function nullRowMarkOf(line: string): { id: string; pass: boolean; brainN
  * 口の全文を読み、回ごとに null・網の止まり・語・理由を付ける（純関数）。
  *   レーンは「レーン（…）: … YUMA2（d040f80a・…」の行で会話の頭8文字と名を結ぶ（レーン1本の口は名なしの1本）。「=== テスト「」で組み直す。
  *   網でない理由: ブレインの呼び出し失敗の行（会話 id 付き）はそのレーンに結ぶ。⛔ の行はレーンが書かれないので、どのレーンでも次に出た null の回に付ける（近似・名前を見るため）。
+ *   2026-12-30 W2（#1918 (a)・統括役 12/30 13時台「null と取り違えの数えは下ごしらえを外して m・a・g だけ」）: 比べる脚でない回（下ごしらえ・入力の下見＝わざと LLM を呼ばない回）の
+ *   行は数えない（exam-preflight.auxSectionOf・parseRowMarksText と同じ）。数えなかった行の数は stats.aux に足す（黙って外さない）
  */
-export function parseNullRows(text: string, routes?: readonly string[]): NullRow[] {
+export function parseNullRows(text: string, routes?: readonly string[], stats?: { aux: number }): NullRow[] {
   const laneOf = new Map<string, string>();
   const screen = new Map<string, string[]>(); // レーン → 当たった語
   const screenCats = new Map<string, string[]>(); // レーン → 当たった区分（語は残さない）
   const laneFail = new Map<string, string>(); // レーン → ブレインの呼び出し失敗の理由
   let laneFresh = false;
   let other: string | null = null;
+  let aux = false;
   const out: NullRow[] = [];
   for (const l of text.split(/\r?\n/)) {
+    const ax = auxSectionOf(l);
+    if (ax !== null) aux = ax;
     // 「レーン（…）」の行は「=== テスト「」の行より前に出る（実物の口）＝区切りでは名の表を消さず、待ちの語と理由だけ消す。名の表は「レーン（」の行ごとに作り直す
     //   レーンの行の無い区切り（1本の口）では前の名の表を消す（exam-preflight.parseRowMarksText と同じ形）
     if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; screen.clear(); screenCats.clear(); laneFail.clear(); other = null; continue; }
@@ -142,6 +147,7 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
     if (why && !/本文に審査の事情/.test(l)) { other = why; continue; }
     const r = nullRowMarkOf(l);
     if (!r) continue;
+    if (aux) { if (stats) stats.aux++; continue; } // 比べる脚でない回の行（名の表・待ちの語と理由は回の頭で組み直す）
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     const words = screen.get(lane) ?? [];
     const screenStop = r.brainNull && words.length > 0;
@@ -154,8 +160,9 @@ export function parseNullRows(text: string, routes?: readonly string[]): NullRow
   return out;
 }
 
-export type NullLabelSum = { label: string; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number> };
-export type NullNightSum = { night: string; labels: NullLabelSum[]; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number> };
+/** aux（2026-12-30 W2・#1918 (a)）: 比べる脚でない回（下ごしらえ・入力の下見）の行＝数えなかった行の数（無ければ付けない） */
+export type NullLabelSum = { label: string; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number>; aux?: number };
+export type NullNightSum = { night: string; labels: NullLabelSum[]; rows: number; nulls: number; screen: number; words: Record<string, number>; reasons: Record<string, number>; aux?: number };
 
 const add = (m: Record<string, number>, k: string, n = 1) => { m[k] = (m[k] ?? 0) + n; };
 export function summarizeNullRows(label: string, rows: ReadonlyArray<NullRow>): NullLabelSum {
@@ -171,6 +178,7 @@ export function summarizeNight(night: string, labels: ReadonlyArray<NullLabelSum
   const t: NullNightSum = { night, labels: [...labels], rows: 0, nulls: 0, screen: 0, words: {}, reasons: {} };
   for (const l of labels) {
     t.rows += l.rows; t.nulls += l.nulls; t.screen += l.screen;
+    if (l.aux) t.aux = (t.aux ?? 0) + l.aux;
     for (const [k, v] of Object.entries(l.words)) add(t.words, k, v);
     for (const [k, v] of Object.entries(l.reasons)) add(t.reasons, k, v);
   }
@@ -180,7 +188,9 @@ const top = (m: Record<string, number>, n: number) => Object.entries(m).sort((a,
 
 /** 毎朝の1行（2割を超えたら 🔴・null の多い組を上位3つ） */
 export function nullWatchLine(s: NullNightSum): string {
-  if (!s.rows) return `- 試験の null（${s.night} の晩）: 回した回なし`;
+  // 2026-12-30 W2（#1918 (a)）: 数えなかった回（下ごしらえ・入力の下見）の行がある時だけ数を出す（無い晩は前の字のまま）
+  const auxNote = s.aux ? `｜数えない回（下ごしらえ・入力の下見）の行 ${s.aux}` : "";
+  if (!s.rows) return `- 試験の null（${s.night} の晩）: 回した回なし${auxNote}`;
   const pct = Math.round((s.nulls / s.rows) * 1000) / 10;
   const red = s.nulls / s.rows > EXAM_NULL_RED_RATIO;
   const words = top(s.words, 3);
@@ -188,7 +198,7 @@ export function nullWatchLine(s: NullNightSum): string {
   const worst = s.labels.filter((l) => l.nulls > 0).sort((a, b) => b.nulls / b.rows - a.nulls / a.rows || b.nulls - a.nulls).slice(0, 3)
     .map((l) => `${l.label} ${l.nulls}/${l.rows}${l.screen ? `（網 ${l.screen}）` : ""}`);
   return `- ${red ? "🔴 " : ""}試験の null ${s.nulls}回／${s.rows}回（${pct}%・${s.night} の晩）（うち網の止まり ${s.screen}${words.length ? `・語: ${words.join("・")}` : ""}）`
-    + `${reasons.length ? `｜網でない理由: ${reasons.join("・")}` : ""}${worst.length ? `｜多い組: ${worst.join("・")}` : ""}${red ? `（2割超え・比べた問題が少ない で流さない）` : ""}`;
+    + `${reasons.length ? `｜網でない理由: ${reasons.join("・")}` : ""}${worst.length ? `｜多い組: ${worst.join("・")}` : ""}${red ? `（2割超え・比べた問題が少ない で流さない）` : ""}${auxNote}`;
 }
 
 /** 晩の結果を読む（results/<label>.json の at がその晩・tsc と依頼者採点でない brain-exam の口だけ）→ 1行。
@@ -204,8 +214,9 @@ export function runExamNullWatch(resultsDir: string, night: string, opts: { minM
     if (/^tsc/.test(String(j.verdict ?? "")) || /^tsc/.test(String(j.runner ?? ""))) continue;
     const log = join(resultsDir, `${j.label}.out.log`);
     if (!existsSync(log)) continue;
-    const rows = parseNullRows(readFileSync(log, "utf8"));
-    if (rows.length) labels.push(summarizeNullRows(j.label, rows));
+    const st = { aux: 0 };
+    const rows = parseNullRows(readFileSync(log, "utf8"), undefined, st);
+    if (rows.length || st.aux) labels.push({ ...summarizeNullRows(j.label, rows), ...(st.aux ? { aux: st.aux } : {}) });
   }
   const sum = summarizeNight(night, labels);
   return { sum, line: nullWatchLine(sum) };

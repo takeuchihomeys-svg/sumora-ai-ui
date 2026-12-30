@@ -10,6 +10,7 @@
 //   止める: EXAM_ADD_PREFLIGHT=off（今まで通り積む）／1本だけ通す: --force
 // テスト: scripts/lib/__tests__/exam-preflight.test.ts
 import { underUsable } from "./exam-queue-usable"; // 2026-12-24 作業員W2（#1588）: 積む前の「判断に使える形」の傘
+import { isAuxLegLabel } from "./exam-matmiss-legs"; // 2026-12-30 W2（#1918 (a)）: 比べる脚でない回（下ごしらえ・入力の下見）の名の決め方は1か所
 
 export type PreflightInput = {
   runner: string;
@@ -147,20 +148,37 @@ export function screenRouteOf(line: string, routes: readonly string[] = screenRo
   const r = line.match(/"route":"([^"]+)"/)?.[1] ?? "";
   return routes.includes(r) ? r : null;
 }
-export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
+/**
+ * 2026-12-30 W2（#1918 (a)・統括役 12/30 13時台「(a) strict のまま・null と取り違えの数えは下ごしらえを外して m・a・g だけ → OK です」）:
+ *   口の行が回の頭なら、その回が比べる脚でない回（下ごしらえ -prep・-prep-main/on・入力の下見 -probe-off/on＝わざと LLM を呼ばない回・null は仕組みどおり）かを返す（純関数）。
+ *   回の頭は「=== テスト「brain-exam-<名>」」（名は exam-matmiss-legs.isAuxLegLabel で見る）。係の頭（=== <時刻> …）は回の外＝false。回の頭でない行は null（今の回のまま）。
+ *   12/28 の晩の口: 全部 on のブレインが null 97 のうち 94・main の 193 のうち 188 が下ごしらえの回の行だった（r1918 の突き合わせ）
+ */
+export function auxSectionOf(line: string): boolean | null {
+  if (line.startsWith("=== テスト「")) { const m = line.match(/^=== テスト「brain-exam-([^」]+)」/); return !!m && isAuxLegLabel(m[1]); }
+  if (/^=== \d{4}-\d{2}-\d{2}T/.test(line)) return false;
+  return null;
+}
+/** stats（2026-12-30 W2・#1918 (a)）: 比べる脚でない回の行（数えなかった行）の数を足す＝黙って外さない */
+export function parseRowMarksText(text: string, stats?: { aux: number }): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
   const laneOf = new Map<string, string>();
   const pending = new Set<string>();
   // 2026-12-12 作業員R3（統括役の頼み）: 実物の口では「レーン（…）」の行が「=== テスト「」の行より前に出る。
   //   前は区切りで名の表を消していたので、名の表が空のまま全部のレーンを1本（""）として扱い、別のレーンの網の行で null を網の止まりと付け違えていた。
   //   区切りでは、区切りの前に「レーン（」の行が出ていない時だけ名の表を消す（レーン1本の口・名の無い区切り）。待ちの網は区切りで消す
   let laneFresh = false;
+  let aux = false;
   const out: Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> = [];
   for (const l of text.split(/\r?\n/)) {
+    const ax = auxSectionOf(l);
+    if (ax !== null) aux = ax;
     if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; pending.clear(); continue; }
     if (l.startsWith("レーン（")) { laneOf.clear(); pending.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l)) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
     const r = parseRowMark(l);
     if (!r) continue;
+    // 比べる脚でない回（下ごしらえ・入力の下見）の行は数えない（レーンの名の表と待ちの網は回の頭で組み直すので、ここで捨てても次の回に残らない）
+    if (aux) { if (stats) stats.aux++; continue; }
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     out.push({ ...r, screenStop: r.brainNull && pending.has(lane) });
     pending.delete(lane);

@@ -159,5 +159,36 @@ t("fr の null に名前（接続の失敗・線のずれ）", fr[0].reason === 
 t("fr の形の写した通の行も読む", parseExamCopyLine("[YUMA2] 写した通: fr-261227-009#1 30通（前半 29・後半 1）・ブレインに渡した会話 d040f80a・線 なし")?.id === "fr-261227-009");
 t("回の行でない fr の字は読まない", parseNullRows("fr-261227-009#1 は null").length === 0);
 
+// 2026-12-30 W2（#1918 (a)・統括役「null と取り違えの数えは下ごしらえを外して m・a・g だけ」）: 12/28 の rt-on-1228.out.log の形（係の頭→下ごしらえの回→次の回のレーンの行→外れの回）
+console.log("下ごしらえの回は数えない（本物の外れの表の口の形）");
+const rt = [
+  "=== 2026-12-28T18:00:49.048Z npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --group=on --label=rt-on-1228 ===",
+  "=== テスト「brain-exam-rt-on-1228-prep-on」 試行錯誤（全部 DeepSeek・Claude は止める） ===",
+  NULL("YUMA2", "q001"), NULL("YUMA3", "q002"), SCREEN_Y3,
+  "=== llm_usage_logs（route=script:brain-exam-rt-on-1228-prep-on・この回）: 196行 ===",
+  LANES,
+  "=== テスト「brain-exam-rt-on-1228-m」 試行錯誤（全部 DeepSeek・Claude は止める） ===",
+  NULL("YUMA2", "q553"), OK("YUMA3", "q554"), SCREEN_Y3, NULL("YUMA3", "q555"),
+  "=== テスト「brain-exam-x-prep2」 ===", NULL("YUMA2", "q9"),
+  "=== 2026-12-28T20:00:00.000Z npx tsx scripts/brain-exam.ts --label=x ===", NULL("YUMA2", "q10"),
+].join("\n");
+const stAux = { aux: 0 };
+const rtRows = parseNullRows(rt, undefined, stAux);
+t("下ごしらえの回（-prep-on・依頼の -prep2）の行は数えない・外した数は stats に（3）", rtRows.map((x) => x.id).join(",") === "q553,q554,q555,q10" && stAux.aux === 3, JSON.stringify({ ids: rtRows.map((x) => x.id), aux: stAux.aux }));
+t("下ごしらえの回の網の行は次の回に残らない・次の回のレーンの行（下ごしらえの回の後ろ）は効く", rtRows[0].screenStop === false && rtRows[2].screenStop === true && rtRows[2].words.includes("出所"), JSON.stringify(rtRows.map((x) => [x.id, x.screenStop])));
+t("係の頭で下ごしらえの回が終わる（その後の行は数える）", rtRows[3].id === "q10" && rtRows[3].brainNull);
+t("stats を渡さなくても同じ行", parseNullRows(rt).length === 4);
+const auxSum = summarizeNight("2026-12-28", [{ ...summarizeNullRows("rt-on-1228", rtRows), aux: 3 }, summarizeNullRows("y", [])]);
+t("晩のまとめに外した数（組の aux の和）", auxSum.aux === 3 && auxSum.nulls === 3, JSON.stringify({ aux: auxSum.aux, nulls: auxSum.nulls }));
+t("1行に数えない回の行の数を出す（無い晩は前の字のまま）", nullWatchLine(auxSum).endsWith("｜数えない回（下ごしらえ・入力の下見）の行 3") && !nullWatchLine(night).includes("数えない回"), nullWatchLine(auxSum));
+t("下ごしらえだけの晩は回した回なし＋外した数", nullWatchLine(summarizeNight("2026-12-28", [{ ...summarizeNullRows("p", []), aux: 2 }])) === "- 試験の null（2026-12-28 の晩）: 回した回なし｜数えない回（下ごしらえ・入力の下見）の行 2");
+const dir2 = mkdtempSync(join(tmpdir(), "exam-null-watch-aux-"));
+writeFileSync(join(dir2, "rt-on-1228.json"), JSON.stringify({ label: "rt-on-1228", at: "2026-12-28T19:16:54.041Z", verdict: "失敗あり（終わりの番号 1）" }));
+writeFileSync(join(dir2, "rt-on-1228.out.log"), rt);
+writeFileSync(join(dir2, "p-only.json"), JSON.stringify({ label: "p-only", at: "2026-12-28T19:00:00.000Z", verdict: "悪化0" }));
+writeFileSync(join(dir2, "p-only.out.log"), ["=== テスト「brain-exam-p-only-prep」 ===", NULL("YUMA2", "q1")].join("\n"));
+const r2 = runExamNullWatch(dir2, "2026-12-28");
+t("晩の結果を読む: 組ごとの外した数・下ごしらえだけの組も数に出す", r2.sum.aux === 4 && r2.sum.nulls === 3 && r2.sum.labels.find((l) => l.label === "p-only")?.rows === 0 && r2.line.endsWith("の行 4"), JSON.stringify({ aux: r2.sum.aux, nulls: r2.sum.nulls, labels: r2.sum.labels.map((l) => [l.label, l.rows, l.aux]) }));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
