@@ -160,6 +160,8 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   VIEWING_MEETING_AGREED_WIDE: "act", // #1524 内覧の待ち合わせ
   ACK_HEAD_ADDON_ASK: "act", // #1339 言い足しを受けて聞く返信
   BRAIN_DIR_FULL: "act", // #1352 ブレインの方向を切らずに書き手へ
+  // 2026-12-30 統括役（#2066・棚卸しの「置けない物 2」）: 12/30 に on→testing へ開き直した行は閉じていない行に戻る＝表に無いと置けない物に入る
+  CHECK_PARTIAL_ACK_CLOSE: "act", // #1999 竹内さんの決め 216ef0bb・357b2fb6 の締め（都度確認＋引き続きピックアップ）の1行をブレインの材料に（書き手の側 unavailableAckClose も同じスイッチ）
   // ── 下流: 返信の書き手
   COMPOSE_PHRASE_CATALOG: "writer", // #195
   COMPOSE_PHRASE_CATALOG_V2: "writer", // #171
@@ -241,6 +243,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // ── 下流: スタッフの画面
   STAFF_TODO_FORMAT_V2: "staff", // #1526
   PICKER_SUGGEST_PROMISE: "staff", // #1664
+  STAFF_TODO_OLD_PROMISES: "staff", // #667 やることリストの末尾に14営業日を過ぎた約束（12/30 on→testing で開き直した行）
   // ── 下流: 費用と運用
   BRAIN_BUDGET_AUTO_OPENAI: "ops", // #1144
   LEARN_DB_RETENTION_MODE: "ops", // #1420
