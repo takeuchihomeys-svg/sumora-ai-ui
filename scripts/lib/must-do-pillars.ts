@@ -19,6 +19,14 @@
 //   今と違う行の作り中は、柱の今が置いて行かれた段（未着手・作った・off・試験通過）の時だけ赤（試験中・竹内さん待ち・詰まった の今は、待つ間に次を作るのが正しい）。
 //   数える人＝柱の持ち主と柱の今の持ち主（今いない作業員W3 等の古い作りかけは整理の点検 tidy の「今いない持ち主」が見る＝ここでは数えない）。
 //   作り中の数は building だけ（試験中は試験の順番待ち＝hook の [1人1つの守り] と同じ）。
+//
+// 2026-12-31 統括役（台帳 #2083・柱8・KB 9e0ef8e5「ボトルネックは見つけ次第埋める」・ec8cb2ad「止まりを見逃さない」）:
+//   進みの線は進んだ時刻だけで見るので、夜の試験や朝の数を待つ試験中の今が見回りのたびに赤になり、本当の止まりと見分けにくかった
+//   （12/29〜12/31 の見回りで 柱2 #1832・柱4 #1966 を毎回読み直した）。今やる1つの blocker の頭に「待ち: MM/DD HH:MM 何の数」（JST）があれば、
+//   その時刻＋MUST_DO_WAIT_GRACE_HOURS までは待ちと出す（赤にしない・判定の文に出す）。過ぎたら赤に戻る＝持ち主が数を読んで進めるか次の時刻を書き直す。
+//   時刻の無い待ち（「12/30 朝」）・崩れた書式（13/40・25:00）・MUST_DO_WAIT_MAX_AHEAD_HOURS より先の時刻は赤のまま（見逃さない側・赤の文に訳を足す）。
+//   待ちは進みの線（stale_active・stale_made）だけに効く。手が空いている・1人1つ・柱の下に無い・今と違う行の作り中は変えない。
+//   hook（~/.claude/hooks/sync-sumora-memory.js の printMustDoPillars）も同じ決まりの写しを持つ（変える時は両方）。
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** 柱の行の題の頭（hook と同じ「【絶対・柱*」） */
@@ -33,9 +41,16 @@ export const MUST_DO_READ_LIMIT = 900;
 export const MUST_DO_MAX_DEPTH = 6;
 /** 柱に着かない親を読み足す回数（1回で1段上がる） */
 export const MUST_DO_ANCESTOR_ROUNDS = 4;
+/** 待ちの時刻を過ぎてもまだ赤にしない幅（時間・朝の数が少し遅れる・見る人が起きる前の分・#2083） */
+export const MUST_DO_WAIT_GRACE_HOURS = 6;
+/** 待ちの時刻として受け取る先の上限（時間・これより先は長すぎる待ち＝赤のまま・次の区切りの時刻を書く・#2083） */
+export const MUST_DO_WAIT_MAX_AHEAD_HOURS = 72;
+/** 待ちの書き方の頭（blocker の最初・#1966 の形「待ち: 12/31 06:40 地図の朝の数…」） */
+export const MUST_DO_WAIT_PREFIX_RE = /^待ち[:：]\s*/;
 
 export type PillarRow = { id: number; title: string; owner: string | null };
-export type PillarKid = { id: number; title: string; stage: string; owner: string | null; created_at: string; progress_at: string | null; parent_id: number | null; pillar_order: number | null };
+/** blocker＝詰まり・待ちの欄（「待ち: MM/DD HH:MM 何の数」なら時刻まで待ち・#2083）。古い読みの事実には無いことがある */
+export type PillarKid = { id: number; title: string; stage: string; owner: string | null; created_at: string; progress_at: string | null; parent_id: number | null; pillar_order: number | null; blocker?: string | null };
 export type WipRow = { id: number; title: string; stage: string; owner: string | null; parent_id: number | null; created_at?: string | null; progress_at?: string | null };
 /** 作りかけから柱までの途中の親のうち、kids・wip に無い行（済みの子・柱でない親など）。親をたどるためだけに使う */
 export type AncestorRow = { id: number; parent_id: number | null; title?: string | null; stage?: string | null };
@@ -44,8 +59,56 @@ export type MustDoFact = { pillars: PillarRow[]; kids: PillarKid[]; wip: WipRow[
 
 export type MustDoKind = "stale_active" | "stale_made" | "idle" | "over_building" | "off_list" | "now_mismatch";
 export type MustDoFinding = { kind: MustDoKind; pillar: string | null; id: number | null; owner: string; hours?: number; ids?: number[]; text: string };
+/** 進みの線を越えたが、予定の時刻のある数待ちで赤にしなかった今（判定の文に出す） */
+export type MustDoWaitItem = { pillar: string; id: number; owner: string; label: string; hours: number };
+/** blocker の待ちの読み。none＝待ちの書き方でない／no_time＝「待ち:」はあるが時刻が無い／bad＝崩れ・先すぎる／at＝読めた（atMs＝UTC の ms・label＝"MM/DD HH:MM"） */
+export type MustDoWaitRead =
+  | { kind: "none" }
+  | { kind: "no_time"; text: string }
+  | { kind: "bad"; text: string; why: string }
+  | { kind: "at"; atMs: number; label: string; text: string };
 
 const H = 3_600_000;
+const JST_MS = 9 * H;
+const pad2 = (x: number) => String(x).padStart(2, "0");
+
+/** blocker の「待ち: MM/DD HH:MM 何の数」を読む（純関数・JST・年は今に一番近い年＝12/31 に 01/01 は来年）。時刻が2つ以上あれば最初の1つ */
+export function mustDoWaitOf(blocker: string | null | undefined, nowMs: number): MustDoWaitRead {
+  const s = String(blocker ?? "").trim();
+  const head = s.match(MUST_DO_WAIT_PREFIX_RE);
+  if (!head) return { kind: "none" };
+  const rest = s.slice(head[0].length);
+  const text = rest.slice(0, 60);
+  const m = rest.match(/^(\d{1,2})\/(\d{1,2})\s+(\d{1,2})[:：](\d{2})(?!\d)/);
+  if (!m) return { kind: "no_time", text };
+  const [mo, d, hh, mi] = m.slice(1, 5).map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59) return { kind: "bad", text, why: `月日か時刻が読めない（${m[0]}）` };
+  const y0 = new Date(nowMs + JST_MS).getUTCFullYear();
+  let best: number | null = null;
+  for (const y of [y0 - 1, y0, y0 + 1]) {
+    const local = Date.UTC(y, mo - 1, d, hh, mi);
+    const back = new Date(local);
+    if (back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) continue; // 2/30・閏年でない 2/29
+    const at = local - JST_MS;
+    if (best == null || Math.abs(at - nowMs) < Math.abs(best - nowMs)) best = at;
+  }
+  if (best == null) return { kind: "bad", text, why: `無い日付（${m[0]}）` };
+  const label = `${pad2(mo)}/${pad2(d)} ${pad2(hh)}:${pad2(mi)}`;
+  if (best - nowMs > MUST_DO_WAIT_MAX_AHEAD_HOURS * H) return { kind: "bad", text, why: `待ちの時刻 ${label} が ${MUST_DO_WAIT_MAX_AHEAD_HOURS}時間より先（長い待ちは赤のまま・次の区切りの時刻を書く）` };
+  return { kind: "at", atMs: best, label, text };
+}
+
+/** 待ちの時刻＋幅の前か（この間は進みの線を越えても赤にしない） */
+export const mustDoWaitHolds = (w: MustDoWaitRead, nowMs: number): w is Extract<MustDoWaitRead, { kind: "at" }> =>
+  w.kind === "at" && nowMs < w.atMs + MUST_DO_WAIT_GRACE_HOURS * H;
+
+/** 赤にした今の文に足す待ちの訳（待ちの書き方でない時は何も足さない） */
+function waitNoteOf(w: MustDoWaitRead, nowMs: number): string {
+  if (w.kind === "no_time") return "（待ちに時刻が無い＝「待ち: MM/DD HH:MM 何の数」と書けば時刻まで待ちと出る）";
+  if (w.kind === "bad") return `（待ちの書き方が読めない: ${w.why}）`;
+  if (w.kind === "at") return `（待ち ${w.label} を${Math.floor((nowMs - w.atMs) / H)}時間過ぎた＝数を読んで進めるか次の時刻を書く）`;
+  return "";
+}
 const CLOSED: ReadonlySet<string> = new Set(["done", "dropped", "on"]);
 const ACTIVE: ReadonlySet<string> = new Set(["building", "testing"]);
 const MADE: ReadonlySet<string> = new Set(["built_off", "passed"]);
@@ -95,7 +158,17 @@ export function pillarPathOf(id: number, f: MustDoFact): { pillar: number; via: 
 
 /** 絶対リストの止まりを全部（純関数）。並び: 柱ごとの今（進まない・手が空いている）→ 1人1つ → 柱の下に無い作りかけ → 今と違う行の作り中 */
 export function mustDoStalls(f: MustDoFact, nowMs: number): MustDoFinding[] {
+  return scanMustDo(f, nowMs).out;
+}
+
+/** 進みの線を越えたが、blocker の待ちの時刻＋幅の前なので赤にしなかった今（純関数・#2083） */
+export function mustDoWaits(f: MustDoFact, nowMs: number): MustDoWaitItem[] {
+  return scanMustDo(f, nowMs).waits;
+}
+
+function scanMustDo(f: MustDoFact, nowMs: number): { out: MustDoFinding[]; waits: MustDoWaitItem[] } {
   const out: MustDoFinding[] = [];
+  const waits: MustDoWaitItem[] = [];
   const pillarById = new Map(f.pillars.map((p) => [Number(p.id), p] as const));
   const wip = f.wip.filter((w) => !isPillarTitle(w.title) && ACTIVE.has(w.stage));
   const busy = new Set(wip.map((w) => who(w.owner)));
@@ -126,10 +199,14 @@ export function mustDoStalls(f: MustDoFact, nowMs: number): MustDoFinding[] {
     const last = Math.max(own, below ?? 0);
     const h = Math.floor((nowMs - last) / H);
     const belowNote = below != null && below > own ? `（下の作りかけの進みで数えた）` : "";
-    if (ACTIVE.has(c.stage) && h >= MUST_DO_ACTIVE_STALE_HOURS) {
-      out.push({ kind: "stale_active", pillar: name, id: c.id, owner, hours: h, text: `${name} の今 #${c.id}（${stageJa(c.stage)}・${owner}）が ${h}時間進んでいない${belowNote}` });
-    } else if (MADE.has(c.stage) && h >= MUST_DO_MADE_STALE_HOURS) {
-      out.push({ kind: "stale_made", pillar: name, id: c.id, owner, hours: h, text: `${name} の今 #${c.id}（${stageJa(c.stage)}・${owner}）が ${h}時間 試験にも on にも進んでいない${belowNote}` });
+    const activeStale = ACTIVE.has(c.stage) && h >= MUST_DO_ACTIVE_STALE_HOURS;
+    const madeStale = MADE.has(c.stage) && h >= MUST_DO_MADE_STALE_HOURS;
+    if (activeStale || madeStale) {
+      const w = mustDoWaitOf(c.blocker, nowMs);
+      if (mustDoWaitHolds(w, nowMs)) { waits.push({ pillar: name, id: c.id, owner, label: w.label, hours: h }); continue; }
+      const note = `${belowNote}${waitNoteOf(w, nowMs)}`;
+      if (activeStale) out.push({ kind: "stale_active", pillar: name, id: c.id, owner, hours: h, text: `${name} の今 #${c.id}（${stageJa(c.stage)}・${owner}）が ${h}時間進んでいない${note}` });
+      else out.push({ kind: "stale_made", pillar: name, id: c.id, owner, hours: h, text: `${name} の今 #${c.id}（${stageJa(c.stage)}・${owner}）が ${h}時間 試験にも on にも進んでいない${note}` });
     } else if (c.stage === "todo" && (owner === NO_OWNER || !busy.has(owner))) {
       out.push({ kind: "idle", pillar: name, id: c.id, owner, text: owner === NO_OWNER ? `${name} の今 #${c.id}（未着手）に持ち主が無い` : `${name} の今 #${c.id} は未着手で、${owner} に作り中・試験中が1本も無い（手が空いている）` });
     }
@@ -160,7 +237,7 @@ export function mustDoStalls(f: MustDoFact, nowMs: number): MustDoFinding[] {
     const under = pp.via === w.id ? "" : `（柱の子 #${pp.via} の下）`;
     out.push({ kind: "now_mismatch", pillar: name, id: w.id, owner: o, text: `${o} は #${w.id}${under} を作っているのに、${name} の今は並びの一番前の #${c.id}（${stageJa(c.stage)}）＝絶対リストの今が本当の今と違う` });
   }
-  return out;
+  return { out, waits };
 }
 
 const headList = (xs: string[], n: number) => (xs.length > n ? `${xs.slice(0, n).join("／")} ほか${xs.length - n}` : xs.join("／"));
@@ -174,8 +251,9 @@ export function mustDoPillarVerdict(f: MustDoFact | null | undefined, nowMs: num
     const c = currentKid(f.kids, p.id);
     return `${pillarName(p.title)} ${c ? `#${c.id}（${stageJa(c.stage)}）` : "子なし"}`;
   });
-  const base = `柱 ${f.pillars.length}本の今: ${nowText.join("・")}／柱でない作りかけ ${f.wip.filter((w) => !isPillarTitle(w.title)).length}本`;
-  const found = mustDoStalls(f, nowMs);
+  const { out: found, waits } = scanMustDo(f, nowMs);
+  const waitText = waits.length ? `／待ち ${waits.length}（${headList(waits.map((w) => `${w.pillar} #${w.id} は ${w.label} の数の待ち・進み ${w.hours}時間前`), 4)}・時刻＋${MUST_DO_WAIT_GRACE_HOURS}時間まで赤にしない）` : "";
+  const base = `柱 ${f.pillars.length}本の今: ${nowText.join("・")}／柱でない作りかけ ${f.wip.filter((w) => !isPillarTitle(w.title)).length}本${waitText}`;
   if (found.length) return { state: "bad", why: `絶対リストの止まり ${found.length}（${headList(found.map((x) => x.text), 6)}）／${base}` };
   return { state: "ok", why: base };
 }
@@ -186,7 +264,7 @@ export async function mustDoPillarFacts(sb: SupabaseClient): Promise<MustDoFact 
   if (pq.error || !pq.data) return null;
   const pillars = pq.data as PillarRow[];
   if (!pillars.length) return { pillars: [], kids: [], wip: [], ancestors: [] };
-  const kq = await sb.from("work_items").select("id,title,stage,owner,created_at,progress_at,parent_id,pillar_order").in("parent_id", pillars.map((p) => p.id)).not("stage", "in", "(done,dropped,on)").order("id", { ascending: true }).limit(MUST_DO_READ_LIMIT);
+  const kq = await sb.from("work_items").select("id,title,stage,owner,created_at,progress_at,parent_id,pillar_order,blocker").in("parent_id", pillars.map((p) => p.id)).not("stage", "in", "(done,dropped,on)").order("id", { ascending: true }).limit(MUST_DO_READ_LIMIT);
   if (kq.error || !kq.data || kq.data.length >= MUST_DO_READ_LIMIT) return null;
   const wq = await sb.from("work_items").select("id,title,stage,owner,parent_id,created_at,progress_at").in("stage", ["building", "testing"]).not("title", "like", `${PILLAR_TITLE_PREFIX}%`).order("id", { ascending: true }).limit(MUST_DO_READ_LIMIT);
   if (wq.error || !wq.data || wq.data.length >= MUST_DO_READ_LIMIT) return null;

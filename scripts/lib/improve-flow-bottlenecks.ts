@@ -54,7 +54,7 @@ import { problemFieldsVerdict, PROBLEM_FIELDS_FILE, PROBLEM_FIELDS_STALE_H, type
 import { ownerWindowAheadVerdict, WINDOW_SPAN_DAYS, WINDOW_MIN_N, WINDOW_AHEAD_DAYS, SOLVE_FRESH_H, SOLVE_NIGHT_GAP_DAYS, type OwnerWindowFact } from "./owner-window-ahead"; // 2026-12-26 W2（#1835 ③・KB 2c377b1d）: 窓が細る前に全部の記録の物差し
 import { examFromAllRecordsVerdict, EXAM_ALL_RECORDS_MIN_N } from "./exam-all-records-flow"; // 2026-12-26 W2（#1835・部品⑤・統括役 21時台）: 全部の記録の物差しが新しく番の数も足りる
 import type { GapFourPointsFacts } from "./pattern-book"; // 2026-12-28 統括役（#1601 ②・KB c172733e）: 見つけた穴を閉じる時の4点の門
-import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
+import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOURS, MUST_DO_WAIT_GRACE_HOURS, MUST_DO_WAIT_MAX_AHEAD_HOURS, type MustDoFact } from "./must-do-pillars"; // 2026-12-27 統括役（#1949・柱8・KB 8a553342）: 絶対リストの止まり
 import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
 import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
@@ -2108,9 +2108,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   12/27 19時の見回りで手で見つけた: 柱6 の今と違う行の作り中（W1 #1943・柱6 の今は並びの一番前の #1491 作った・off）／柱の子でない試験中（#1944・#1931）／柱8 の今 #1880 の段の書き漏れ
     id: "must_do_pillar_stall",
     label: "絶対リスト（台帳の【絶対・柱N】）の今やる1つが進み、作りかけが全部どれかの柱の子にある",
-    must: `柱ごとの今やる1つ（済みでない子のうち pillar_order が一番前）が、作り中・試験中なら ${MUST_DO_ACTIVE_STALE_HOURS}時間以内・作った・off／試験通過なら ${MUST_DO_MADE_STALE_HOURS}時間以内に進んでいる（progress_at・無ければ作った時刻）／未着手の今の持ち主に作り中か試験中が1本ある／柱の持ち主と今の持ち主の作り中（building）が1人1本／その人たちの作りかけ（building・testing）が全部どれかの柱の子／作り中の行と同じ柱の今が置いて行かれていない（未着手・作った・off・試験通過のまま別の子を作る＝並びか段がずれている）`,
+    must: `柱ごとの今やる1つ（済みでない子のうち pillar_order が一番前）が、作り中・試験中なら ${MUST_DO_ACTIVE_STALE_HOURS}時間以内・作った・off／試験通過なら ${MUST_DO_MADE_STALE_HOURS}時間以内に進んでいる（progress_at・無ければ作った時刻。今の blocker の頭に「待ち: MM/DD HH:MM 何の数」（JST）があれば、その時刻＋${MUST_DO_WAIT_GRACE_HOURS}時間までは待ち＝赤にしない・時刻なし／崩れ／${MUST_DO_WAIT_MAX_AHEAD_HOURS}時間より先は赤のまま・#2083）／未着手の今の持ち主に作り中か試験中が1本ある／柱の持ち主と今の持ち主の作り中（building）が1人1本／その人たちの作りかけ（building・testing）が全部どれかの柱の子／作り中の行と同じ柱の今が置いて行かれていない（未着手・作った・off・試験通過のまま別の子を作る＝並びか段がずれている）`,
     owner: "統括役",
-    next: "進まない今: 持ち主に何で止まっているかを聞き、試験に積むか、竹内さん待ち・詰まったに段を直して理由を書く。手が空いている: その人の今やる1つを渡す。1人1つを越えた: 今やる1つ以外に「ここまで済み・続きはここから」を書いて todo に戻す。柱の子でない作りかけ: parent_id と pillar_order を付けて柱の子にする（新しい頼みは柱の子に）。今と違う行の作り中: 置いて行かれた今を試験に積むか段を直す・作っている方が先なら pillar_order を前にする",
+    next: "進まない今: 持ち主に何で止まっているかを聞き、試験に積むか、竹内さん待ち・詰まったに段を直して理由を書く。予定の時刻のある数待ちなら blocker の頭に「待ち: MM/DD HH:MM 何の数」と書く（その時刻＋6時間まで待ちと出る・過ぎたら数を読んで進めるか次の時刻を書き直す）。手が空いている: その人の今やる1つを渡す。1人1つを越えた: 今やる1つ以外に「ここまで済み・続きはここから」を書いて todo に戻す。柱の子でない作りかけ: parent_id と pillar_order を付けて柱の子にする（新しい頼みは柱の子に）。今と違う行の作り中: 置いて行かれた今を試験に積むか段を直す・作っている方が先なら pillar_order を前にする",
     kb: ["8a553342", "9e0ef8e5"],
     judge: (f) => mustDoPillarVerdict(f.mustDo, f.nowMs),
   },
