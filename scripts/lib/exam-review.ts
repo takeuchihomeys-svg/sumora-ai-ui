@@ -1,0 +1,282 @@
+// scripts/lib/exam-review.ts — 試験のたびの振り返りの1枚（#2079・統括役 12/30・純関数・LLM 0・DB 0）
+//
+// 竹内さん 12/29「試験のたびの振り返りを作ってよいで」（KB 8c118a18）・台帳 #2079 の【線】:
+//   毎晩の本物の外れの組と off/on の比べの組の全部で、終わるたびに振り返りの1枚が出る・拾ったおかしい所が5つの訳のどれかに分かれる（分けられない 0）・
+//   同じ型2回以上は柱の子の行・7日で1本以上の案が比べられる。
+// 理解の書面:
+//   ① 形＝順に行う手（② 拾う → ③ 分ける → 1枚に書く）。③ は分かれ道（上から最初に当たった訳を1つだけ）。
+//   ② 前提＝入口は同じ回の off（main）と on の答案（scripts/brain-exam/results/<label>.jsonl）と meta。出口は数と問題の id だけ（文は残さない）。
+//      例外: 片方に答案が無い問題は「比べられない」に数えて分けない（W2 #1918 (c) の一部落ちと同じ物）・対の env がスイッチの外で違う・版が違う。
+//   ③ 入れ物＝この純関数と台本 scripts/exam-review.ts。訳は5つ＋分けられない（分けられない物も捨てずに数える＝④ 第2の竹内へ）。
+//   ④ 言い直し＝試験のたびに「どこがおかしかったか」を拾い、「なぜか」を5つの訳に分け、同じ型が2回以上なら柱の子の行にする。
+// ② 拾う（PickKind）:
+//   worse      悪くなった（exam-brain の compareProblem が worse）
+//   stuck      効くはずで変わらない（on で不合格のまま・試すスイッチの目当ての印が on で新しく出た＝直しは届いたのに外れ）
+//   notReached 届かず（効くはずの問題 targets なのに、試すスイッチの目当ての印が on に1つも出ない）
+// ③ 分ける（ReviewReason・上から最初に当たった物）:
+//   物差しの誤り        対の env がスイッチの外で違う・版が違う・試すスイッチが off と on で同じ／片方の答案が失敗だけ／off の回の中で揺れる・前の回で揺れた問題／
+//                       正解に疑いがある問題／試すスイッチが1本でその印が出ていないのに悪くなった（揺れか印の抜け）
+//   届いていない        届かず（印が on に無い）／on の答案でブレインが材料の不足を書いた（exam-miss-layer の linkage）
+//   組み合わせのぶつかり 悪くなった問題で、違うスイッチ2本以上の目当ての印（別々の印）が on で新しく出た
+//   順番                後の手がブレインの正しい答え（生の答えの種類が正解）を外れに書き換えた／統括の重点が外れの道を指した（exam-miss-layer の conductor）
+//   土台が足りない      届いていて上書きも無いのに外れ（exam-miss-layer の brain＝判断・writer＝文）
+//   分けられない        どれにも当たらない（悪くなった問題で印のある試すスイッチが1本も届いていない 等）
+// 最初の見つけ（12/30）: 晩の組の答案に統括の重点（conductor_focus）が 0＝候補の表が CONDUCTOR_FOCUS を両方の組で =off にしていた（a720297b9 で直した）。
+//   この振り返りの「順番:統括」は、その直しの後の晩から数えられる。
+import { compareProblem, type Cmp, type RowLite } from "./exam-brain";
+import { missLayerOf, routeClassOf, type MissRow } from "./exam-miss-layer";
+import { rowMarksOf, targetMarkOf } from "./exam-snapshot-need";
+import { headsVerdictOf, type PreEnvCheck, type PreEnvSide, type PreHeads } from "./exam-pre-decision-same";
+
+export const REVIEW_REASONS = ["届いていない", "順番", "組み合わせのぶつかり", "土台が足りない", "物差しの誤り", "分けられない"] as const;
+export type ReviewReason = (typeof REVIEW_REASONS)[number];
+export const PICK_KINDS = ["worse", "stuck", "notReached"] as const;
+export type PickKind = (typeof PICK_KINDS)[number];
+export const PICK_KIND_JA: Record<PickKind, string> = { worse: "悪くなった", stuck: "効くはずで変わらない", notReached: "届かず" };
+
+type RouteClass = NonNullable<ReturnType<typeof routeClassOf>>;
+/** 答案の1行（brain-exam の結果の行のうち、振り返りが読む欄だけ） */
+export type ReviewRow = {
+  id: string; rep: number; error?: string;
+  path?: { code?: string; ok?: boolean };
+  score?: { pass?: boolean; path?: boolean };
+  raw?: { reply_mode?: string | null; two_stage?: unknown } | null;
+  brain?: { turn_contract?: unknown; material_missing?: unknown; conductor_focus?: { focus?: string | null } | null; check_order_type?: string | null; material_marks?: Record<string, unknown> | null } | null;
+  draft?: { code?: string; pass?: boolean; ok?: boolean; marks?: Record<string, unknown> | null } | null;
+  writerMarks?: Record<string, unknown> | null;
+};
+const asRowLite = (r: ReviewRow): RowLite => r;
+const asMissRow = (r: ReviewRow): MissRow => r;
+
+const valid = (rs: readonly ReviewRow[]) => rs.filter((r) => !r.error);
+const okCount = (rs: readonly ReviewRow[]) => { const v = valid(rs); return `道 ○${v.filter((r) => !!r.path?.ok).length}/${v.length}`; };
+/** 回ごとに道の合否が揺れる（2回以上で ○ と ✕ が混ざる） */
+export const pathMixed = (rs: readonly ReviewRow[]): boolean => { const v = valid(rs); return v.length > 1 && new Set(v.map((r) => !!r.path?.ok)).size > 1; };
+/** 過半数が不合格 */
+export const mostlyFailing = (rs: readonly ReviewRow[]): boolean => { const v = valid(rs); return v.length > 0 && v.filter((r) => r.score?.pass === false).length * 2 > v.length; };
+
+/** ブレインの生の答えの種類（raw.reply_mode・raw.two_stage・純関数）。読めない時は null */
+export function rawRouteClassOf(raw: ReviewRow["raw"]): RouteClass | null {
+  if (!raw) return null;
+  const ts = raw.two_stage;
+  if (ts === true || (typeof ts === "string" && ts.trim() && ts.trim() !== "null") || (!!ts && typeof ts === "object" && Object.keys(ts as object).length > 0)) return "promise";
+  const m = String(raw.reply_mode ?? "").trim();
+  if (m === "aix") return "aix";
+  if (m === "auto_reply" || m === "reply") return "reply";
+  return null;
+}
+/** 後の手の上書き（純関数）: ブレインの生の答えの種類と最後の道の種類が違う。harm＝生が正解の種類・最後が正解の外（後の手が外れに書き換えた） */
+export function overrideOf(r: ReviewRow, accept: readonly string[]): { raw: RouteClass | null; final: RouteClass | null; overridden: boolean; harm: boolean } {
+  const raw = rawRouteClassOf(r.raw), fin = routeClassOf(r.path?.code);
+  const want = new Set(accept.map(routeClassOf).filter((x): x is RouteClass => !!x));
+  const overridden = !!raw && !!fin && raw !== fin;
+  return { raw, final: fin, overridden, harm: overridden && want.has(raw as RouteClass) && !want.has(fin as RouteClass) };
+}
+/** on の回で新しく出た印（on のどれかの回で >0・off のどの回でも出ていない・失敗の行は見ない・純関数） */
+export function newMarksOf(onRows: readonly ReviewRow[], offRows: readonly ReviewRow[]): Set<string> {
+  const lit = (rs: readonly ReviewRow[]) => { const s = new Set<string>(); for (const r of valid(rs)) for (const [k, v] of Object.entries(rowMarksOf(r) ?? {})) if (Number(v ?? 0) > 0) s.add(k); return s; };
+  const off = lit(offRows);
+  return new Set([...lit(onRows)].filter((k) => !off.has(k)));
+}
+/** スイッチの名前（_STAGE は本体の名前に・重ねない・並べる） */
+export function switchBaseNames(names: readonly string[]): string[] { return [...new Set(names.map((n) => String(n ?? "").trim().replace(/_STAGE$/, "")).filter(Boolean))].sort(); }
+export type MarkOf = (sw: string) => string | null;
+/** 2つの回の env の写しで値の違う名前（envFp.pairs と switches の両方・純関数・W2 の envCheckOf と同じ集め方）。読めない時は null */
+export function envDiffNamesOf(off: PreEnvSide | null | undefined, on: PreEnvSide | null | undefined): Set<string> | null {
+  if (!off?.pairs || !on?.pairs) return null;
+  const NOT = "\u0000";
+  const d = (a: Record<string, string>, b: Record<string, string>) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => (a[k] ?? NOT) !== (b[k] ?? NOT));
+  const all = new Set(d(off.pairs, on.pairs));
+  if (off.switches && on.switches) for (const k of d(off.switches, on.switches)) all.add(k);
+  return all;
+}
+/** 目当ての印が on で新しく出た試すスイッチ（純関数） */
+export function reachedSwitches(switches: readonly string[], newMarks: ReadonlySet<string>, markOf: MarkOf = targetMarkOf): string[] {
+  return switches.filter((sw) => { const m = markOf(sw); return !!m && newMarks.has(m); });
+}
+
+/** 試験が読むファイルの中身の鍵（exam-scope の examStageKeys の段の鍵・版ごと）。読めない側は null。
+ *  toolChanged＝2つの版の間で変わった試験の道具（scripts/brain-exam*・scripts/lib の試験でない物）の数（鍵は道具を見ないので別に数える・読めない時は null） */
+export type ExamKeys = { off: string | null; on: string | null; toolChanged?: number | null };
+/**
+ * 対の全体で物差しが違うか（純関数）: 止める訳（あれば全部の拾いが物差しの誤り）と注意。
+ * 版（meta.head）が違っても、試験が読むファイルの中身の鍵（examKeys）が同じなら止めない（注だけ）。
+ *   12/28 の晩は main と全部 on の間に拡張のコミット 1本（c2d220905）が入り版が違ったが、変わったのは拡張と手順の表だけ＝ブレインの試験の中身は同じ。
+ *   鍵が違う・読めない時は今まで通り止める（安全側）
+ */
+export function sheetMeasureOf(env: PreEnvCheck | null | undefined, heads: PreHeads | null | undefined, examKeys?: ExamKeys | null, testedDiff?: number | null): { stop: string | null; warn: string[] } {
+  const warn: string[] = [];
+  let stop: string | null = null;
+  if (heads !== undefined) {
+    const hv = headsVerdictOf(heads);
+    const hs = `off ${String(heads?.off ?? "").slice(0, 9)}・on ${String(heads?.on ?? "").slice(0, 9)}`;
+    if (hv === "differ") {
+      const k = examKeys ?? null;
+      const toolOk = k?.toolChanged === 0;
+      if (k?.off && k.on && k.off === k.on && toolOk) warn.push(`版は違う（${hs}）が、試験が読むファイルの中身と試験の道具は同じ（鍵 ${k.off.slice(0, 10)}）`);
+      else stop = `版が違う（${hs}）${!k?.off || !k.on ? "・試験が読む中身を確かめられない" : k.off !== k.on ? "・試験が読むファイルの中身も違う" : typeof k.toolChanged === "number" ? `・試験の道具が ${k.toolChanged} 本変わった` : "・試験の道具の変わりを確かめられない"}`;
+    } else if (hv === "unknown") warn.push("版を読めない（言い切らない）");
+  } else warn.push("版を見ていない");
+  if (env === undefined) warn.push("env を見ていない");
+  else if (!env || env.verdict === "unknown") warn.push("env を読めない（言い切らない）");
+  else if (env.verdict === "differ" && !stop) {
+    const parts = [env.others.length ? `名前 ${env.others.slice(0, 4).join("・")}${env.others.length > 4 ? ` ほか ${env.others.length - 4}` : ""}` : "", env.hidden ? `鍵の形の名前 ${env.hidden}` : "", env.run.length ? `回の設定 ${env.run.join("・")}` : ""].filter(Boolean);
+    stop = `対の env がスイッチの外で違う（${parts.join("・") || "?"}）`;
+  } else if (env.verdict === "switch_same" && !stop) {
+    // W2 の envCheckOf の switch_same は「試すスイッチが全部は違わない」（1〜2本の比べ向け）。全部 on の組（330 本）は _STAGE の無い名前でも当たるので、
+    //   違う名前の数（testedDiff）が分かる時は 0 本の時だけ止め、一部だけ同じなら注にする（読めない時は今まで通り止める）
+    if (typeof testedDiff === "number" && testedDiff > 0) warn.push(`試すスイッチのうち off と on で違う名前は ${testedDiff}（残りは両方で同じ値か両方に無い）`);
+    else stop = "試すスイッチが off と on で同じ";
+  }
+  return { stop, warn };
+}
+
+export type ReviewPick = { id: string; kind: PickKind; reason: ReviewReason; type: string; why: string; switches: string[] };
+export type PickCtx = {
+  id: string; kind: PickKind; on: readonly ReviewRow[]; off: readonly ReviewRow[]; accept: readonly string[];
+  switches: readonly string[]; reached: readonly string[]; reachedMarks: readonly string[];
+  sheetStop?: string | null; flaky?: boolean; goldDoubt?: boolean; markOf?: MarkOf;
+};
+/** 拾った1問を5つの訳のどれかに分ける（上から最初に当たった物・純関数） */
+export function classifyPick(c: PickCtx): ReviewPick {
+  const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5) });
+  const markOf = c.markOf ?? targetMarkOf;
+  if (c.sheetStop) return out("物差しの誤り", "対", c.sheetStop);
+  if (!valid(c.on).length || !valid(c.off).length) return out("物差しの誤り", "答案なし", "片方の答案が失敗だけ");
+  if (pathMixed(c.off)) return out("物差しの誤り", "揺れ", `off の回の中で道が揺れる（${okCount(c.off)}）`);
+  if (c.flaky) return out("物差しの誤り", "揺れ", "前の回で揺れた問題");
+  if (c.goldDoubt) return out("物差しの誤り", "正解", "正解に疑いがある問題（決めと食い違う）");
+  if (c.kind === "notReached") {
+    const ms = [...new Set(c.switches.map(markOf).filter((x): x is string => !!x))];
+    return out("届いていない", "印なし", `目当ての印（${ms.slice(0, 3).join("・") || "-"}）が on に出ない`);
+  }
+  // 12/30 の目読み（rt-on-1228-m 対 rt-main-1228-m）で決めた順: 答案の1行で言える訳（上書き→種類→材料の不足→統括）を先に、印から推す訳（組み合わせ）を後に。
+  //   材料の不足を先にすると、ブレインの生の答えは正解なのに後の手が書き換えた番（q554・q662・q682・q796）まで「届いていない」に入っていた
+  const fr = valid(c.on).find((r) => r.score?.pass === false) ?? valid(c.on)[0];
+  const ml = missLayerOf(asMissRow(fr), c.accept);
+  const want = new Set(c.accept.map(routeClassOf).filter((x): x is RouteClass => !!x));
+  const ov = overrideOf(fr, c.accept);
+  if (ov.harm) return out("順番", `上書き:${ov.raw}→${ov.final}`, `ブレインの生の答え（${ov.raw}）は正解の種類・後の手が ${ov.final} に書き換えた`);
+  const finCls = routeClassOf(fr.path?.code);
+  if (finCls && want.has(finCls) && fr.path?.ok === false) return out("土台が足りない", "種類", `道の種類（${finCls}）は合う・AIX か約束の種類が違う`);
+  const missing = Array.isArray(fr.brain?.material_missing) ? (fr.brain!.material_missing as unknown[]).filter((x) => String(x ?? "").trim()).length : 0;
+  if (missing) {
+    // 人だけが知る事（空き・募集状況・確認の結果 等）は AIX か確認の約束で送る（P0 ca55d42b）＝正解が人に頼む道で、ブレインが返信にした番は届きでなく判断
+    if (rawRouteClassOf(fr.raw) === "reply" && (want.has("aix") || want.has("promise"))) return out("土台が足りない", "不足→人へ", `ブレインが材料の不足を書いた（${missing} 件）のに返信にした・正解は人に頼む道（AIX か確認の約束）`);
+    return out("届いていない", "材料", `ブレインが材料の不足を書いた（${missing} 件）`);
+  }
+  if (ml?.layer === "conductor") return out("順番", "統括", ml.why);
+  if (c.kind === "worse" && c.reachedMarks.length >= 2) {
+    // 印が 2〜3 種なら名前を挙げて「ぶつかり」。それより多い（全部 on の組で 20〜34 種）と1本に絞れない＝半分ずつ on で分ける（realmiss-table-run --bisect）
+    if (c.reachedMarks.length <= 3) return out("組み合わせのぶつかり", c.reached.slice(0, 2).join("+"), `違うスイッチ ${c.reached.length} 本の印（${c.reachedMarks.length} 種）が on で新しく出た（${c.reached.slice(0, 3).join("・")}）`);
+    return out("分けられない", "絞れない", `on で新しく出た印が ${c.reachedMarks.length} 種（スイッチ ${c.reached.length} 本）＝1本に絞れない（半分ずつ on で分ける）`);
+  }
+  if (c.kind === "worse" && !c.reached.length) {
+    if (c.switches.length === 1 && markOf(c.switches[0])) return out("物差しの誤り", "印の抜け", `試すスイッチ ${c.switches[0]} の印が出ていないのに悪くなった（揺れか印の抜け）`);
+    return out("分けられない", "印なし", `印のある試すスイッチが1本も届いていない（試すスイッチ ${c.switches.length} 本・印の無いスイッチの差か揺れ）`);
+  }
+  if (ml?.layer === "brain") return out("土台が足りない", "判断", ml.why);
+  if (ml?.layer === "writer") return out("土台が足りない", "文", ml.why);
+  return out("分けられない", "?", ml ? ml.why : "外れの層が読めない（不合格の行が無い・答案の欄が無い）");
+}
+
+export type ReviewInput = {
+  on: { label: string; rows: readonly ReviewRow[] };
+  off: { label: string; rows: readonly ReviewRow[] };
+  /** 問題 → 正解の道（problems.json の accept） */
+  accept: ReadonlyMap<string, readonly string[]>;
+  /** on で試すスイッチ（--switch・全部 on の組は off と on で値の違う名前。_STAGE は本体の名前にそろえる） */
+  switches: readonly string[];
+  /** 効くはずの問題（--only の問題・無ければ「届かず」は拾わない） */
+  targets?: readonly string[];
+  /** 対の env（W2 の envCheckOf）・undefined＝見ていない */
+  env?: PreEnvCheck | null;
+  /** 版（meta.head）・undefined＝見ていない */
+  heads?: PreHeads | null;
+  /** 版が違う時の、試験が読むファイルの中身の鍵（同じなら止めない） */
+  examKeys?: ExamKeys | null;
+  /** 試すスイッチ（_STAGE を含む）のうち off と on で値が違う名前の数（env の写しから・読めない時は null） */
+  testedDiff?: number | null;
+  flaky?: ReadonlySet<string>;
+  goldDoubt?: ReadonlySet<string>;
+  markOf?: MarkOf;
+};
+export type ReviewType = { type: string; reason: ReviewReason; n: number; ids: string[] };
+export type ReviewSheet = {
+  on: string; off: string;
+  problems: { on: number; off: number; compared: number; uncomparable: number };
+  cmp: Partial<Record<Cmp, number>>;
+  better: string[]; uncomparable: string[];
+  picks: ReviewPick[];
+  byKind: Record<PickKind, number>;
+  byReason: Record<ReviewReason, number>;
+  types: ReviewType[];
+  switches: { n: number; marked: number };
+  warnings: string[];
+};
+const groupById = (rows: readonly ReviewRow[]) => { const m = new Map<string, ReviewRow[]>(); for (const r of rows) { const id = String(r?.id ?? "").trim(); if (!id) continue; const a = m.get(id) ?? []; a.push(r); m.set(id, a); } return m; };
+const dupCount = (rows: readonly ReviewRow[]) => { const s = new Set<string>(); let d = 0; for (const r of rows) { const k = `${r?.id}|${r?.rep}`; if (s.has(k)) d++; s.add(k); } return d; };
+
+/** 振り返りの1枚（純関数） */
+export function examReviewOf(i: ReviewInput): ReviewSheet {
+  const markOf = i.markOf ?? targetMarkOf;
+  const switches = switchBaseNames(i.switches);
+  const marked = switches.filter((sw) => !!markOf(sw));
+  const warnings: string[] = [];
+  if (i.on.label && i.on.label === i.off.label) warnings.push(`on と off が同じ名札（${i.on.label}）`);
+  for (const [side, rows] of [["on", i.on.rows], ["off", i.off.rows]] as const) {
+    const noId = rows.filter((r) => !String(r?.id ?? "").trim()).length;
+    if (noId) warnings.push(`${side} に問題の id の無い行 ${noId}（読まない）`);
+    const d = dupCount(rows);
+    if (d) warnings.push(`${side} に同じ問題と回の行が重なる ${d}`);
+  }
+  if (!switches.length) warnings.push("試すスイッチが無い（印で届きを数えられない）");
+  else if (!marked.length) warnings.push(`試すスイッチ ${switches.length} 本に目当ての印が1つも無い（届き・効くはずで変わらないを数えられない）`);
+  const sm = sheetMeasureOf(i.env, i.heads, i.examKeys, i.testedDiff);
+  warnings.push(...sm.warn);
+  if (sm.stop) warnings.push(`⚠ 物差し: ${sm.stop}＝拾った物は全部「物差しの誤り」`);
+  const on = groupById(i.on.rows), off = groupById(i.off.rows);
+  const targets = new Set((i.targets ?? []).map((x) => String(x).trim()).filter(Boolean));
+  const ids = [...new Set([...on.keys(), ...off.keys()])].sort();
+  const cmp: Partial<Record<Cmp, number>> = {};
+  const better: string[] = [], uncomparable: string[] = [], picks: ReviewPick[] = [];
+  for (const id of ids) {
+    const onRows = on.get(id) ?? [], offRows = off.get(id) ?? [];
+    const c = compareProblem(onRows.map(asRowLite), offRows.map(asRowLite)).cmp;
+    cmp[c] = (cmp[c] ?? 0) + 1;
+    if (c === "nocur" || c === "nobase") { uncomparable.push(id); continue; }
+    if (c === "better") { better.push(id); continue; }
+    const nm = newMarksOf(onRows, offRows);
+    const reached = reachedSwitches(switches, nm, markOf);
+    const reachedMarks = [...new Set(reached.map(markOf).filter((x): x is string => !!x))];
+    let kind: PickKind | null = null;
+    if (c === "worse") kind = "worse";
+    else if (reached.length && mostlyFailing(onRows)) kind = "stuck";
+    else if (targets.has(id) && marked.length && !reached.length) kind = "notReached";
+    if (!kind) continue;
+    picks.push(classifyPick({ id, kind, on: onRows, off: offRows, accept: i.accept.get(id) ?? [], switches, reached, reachedMarks, sheetStop: sm.stop, flaky: i.flaky?.has(id), goldDoubt: i.goldDoubt?.has(id), markOf }));
+  }
+  const byKind = Object.fromEntries(PICK_KINDS.map((k) => [k, picks.filter((p) => p.kind === k).length])) as Record<PickKind, number>;
+  const byReason = Object.fromEntries(REVIEW_REASONS.map((k) => [k, picks.filter((p) => p.reason === k).length])) as Record<ReviewReason, number>;
+  const tm = new Map<string, ReviewType>();
+  for (const p of picks) { const t = tm.get(p.type) ?? { type: p.type, reason: p.reason, n: 0, ids: [] }; t.n++; if (t.ids.length < 8) t.ids.push(p.id); tm.set(p.type, t); }
+  const types = [...tm.values()].sort((a, b) => b.n - a.n || (a.type < b.type ? -1 : 1));
+  return { on: i.on.label, off: i.off.label, problems: { on: on.size, off: off.size, compared: ids.length - uncomparable.length, uncomparable: uncomparable.length }, cmp, better, uncomparable, picks, byKind, byReason, types, switches: { n: switches.length, marked: marked.length }, warnings };
+}
+
+/** 同じ型が2回以上（柱の子の行にする候補・純関数） */
+export const repeatedTypes = (s: ReviewSheet, min = 2): ReviewType[] => s.types.filter((t) => t.n >= min);
+
+/** 振り返りの1枚の短い形（数と問題の id だけ・純関数） */
+export function reviewLines(s: ReviewSheet): string[] {
+  const c = s.cmp;
+  const lines = [
+    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
+    `  拾った ${s.picks.length}（${PICK_KINDS.map((k) => `${PICK_KIND_JA[k]} ${s.byKind[k]}`).join("・")}）・試すスイッチ ${s.switches.n} 本（目当ての印あり ${s.switches.marked}）`,
+    `  訳: ${REVIEW_REASONS.map((r) => `${r} ${s.byReason[r]}`).join("・")}`,
+  ];
+  const rep = repeatedTypes(s);
+  lines.push(rep.length ? `  同じ型2回以上（柱の子の行の候補）: ${rep.slice(0, 6).map((t) => `${t.type} ${t.n}（${t.ids.slice(0, 4).join("・")}${t.n > 4 ? "…" : ""}）`).join("／")}` : "  同じ型2回以上: なし");
+  for (const w of s.warnings) lines.push(`  注: ${w}`);
+  return lines;
+}

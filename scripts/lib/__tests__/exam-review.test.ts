@@ -1,0 +1,134 @@
+// 2026-12-30 統括役（#2079・竹内さん 12/29「試験のたびの振り返りを作ってよいで」KB 8c118a18）: 振り返りの1枚の拾い・5つの訳・決める順・悪い入力
+// 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
+import assert from "node:assert/strict";
+import {
+  classifyPick, envDiffNamesOf, examReviewOf, newMarksOf, overrideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines,
+  sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
+} from "../exam-review";
+import { acceptMapOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+
+let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
+const MARKS: Record<string, string> = { SW_A: "mark_a", SW_B: "mark_b", SW_C: "mark_c", SW_D: "mark_d", SW_E: "mark_e" };
+const markOf = (sw: string) => MARKS[sw] ?? null;
+const row = (o: Partial<ReviewRow> & { id: string }): ReviewRow => ({ rep: 1, path: { code: "返信", ok: true }, score: { pass: true }, raw: { reply_mode: "auto_reply" }, brain: {}, ...o });
+const fail = (id: string, code: string, o: Partial<ReviewRow> = {}): ReviewRow => row({ id, path: { code, ok: false }, score: { pass: false }, ...o });
+
+// ─── 生の答えの種類・上書き ───
+t("生の答え: aix → aix・auto_reply → reply・two_stage があれば promise・読めない → null",
+  rawRouteClassOf({ reply_mode: "aix" }) === "aix" && rawRouteClassOf({ reply_mode: "auto_reply" }) === "reply" && rawRouteClassOf({ reply_mode: "aix", two_stage: { kind: "check" } }) === "promise"
+  && rawRouteClassOf({ reply_mode: "auto_reply", two_stage: "null" }) === "reply" && rawRouteClassOf(null) === null && rawRouteClassOf({}) === null);
+t("上書き: 生が正解の種類で最後が外れ → harm・正解が最後の種類なら harm でない・生が読めなければ上書きでない",
+  overrideOf(fail("q1", "2段:check", { raw: { reply_mode: "aix" } }), ["AIX:物件確認した"]).harm
+  && !overrideOf(fail("q1", "2段:check", { raw: { reply_mode: "aix" } }), ["2段:check"]).harm
+  && overrideOf(fail("q1", "2段:check", { raw: { reply_mode: "aix" } }), ["2段:check"]).overridden
+  && !overrideOf(fail("q1", "2段:check", { raw: null }), ["AIX:x"]).overridden);
+
+// ─── 印 ───
+t("新しく出た印: on で >0 かつ off のどの回にも無い・失敗の行と数でない値は見ない",
+  [...newMarksOf([row({ id: "q", brain: { material_marks: { mark_a: 1, mark_b: 1, mark_x: "文字" } } }), row({ id: "q", error: "x", brain: { material_marks: { mark_c: 1 } } })], [row({ id: "q", brain: { material_marks: { mark_b: 2 } } })])].join() === "mark_a");
+t("新しく出た印: 書き手の印（draft.marks・writerMarks）も合わせる", newMarksOf([row({ id: "q", draft: { marks: { mark_d: 1 } }, writerMarks: { mark_e: 1 } })], [row({ id: "q" })]).size === 2);
+t("スイッチの名前: _STAGE は本体へ・重ねない・並べる", switchBaseNames(["SW_B_STAGE", "SW_A", "SW_B", " ", "SW_A_STAGE"]).join() === "SW_A,SW_B");
+t("届いた試すスイッチ: 目当ての印が新しく出た物だけ（印の無いスイッチは数えない）", reachedSwitches(["SW_A", "SW_B", "NO_MARK"], new Set(["mark_a"]), markOf).join() === "SW_A");
+t("道の揺れ: 2回以上で ○ と ✕ が混ざる時だけ（失敗の行は見ない）", pathMixed([row({ id: "q" }), fail("q", "返信")]) && !pathMixed([row({ id: "q" })]) && !pathMixed([row({ id: "q" }), fail("q", "返信", { error: "x" })]));
+
+// ─── 対の全体の物差し ───
+const envSame = { verdict: "same" as const, tested: ["SW_A"], others: [], run: [], hidden: 0 };
+t("版が違っても試験が読む中身と道具が同じなら止めない（注だけ）", (() => { const m = sheetMeasureOf(envSame, { off: "aaa", on: "bbb" }, { off: "k1", on: "k1", toolChanged: 0 }); return m.stop === null && m.warn.some((w) => /中身と試験の道具は同じ/.test(w)); })());
+t("版が違い中身の鍵も違う → 止める・道具が変わった → 止める・鍵を読めない → 止める（安全側）",
+  /中身も違う/.test(sheetMeasureOf(envSame, { off: "a", on: "b" }, { off: "k1", on: "k2", toolChanged: 0 }).stop ?? "")
+  && /道具が 2 本/.test(sheetMeasureOf(envSame, { off: "a", on: "b" }, { off: "k1", on: "k1", toolChanged: 2 }).stop ?? "")
+  && /確かめられない/.test(sheetMeasureOf(envSame, { off: "a", on: "b" }, null).stop ?? "")
+  && /道具の変わりを確かめられない/.test(sheetMeasureOf(envSame, { off: "a", on: "b" }, { off: "k1", on: "k1", toolChanged: null }).stop ?? ""));
+t("env がスイッチの外で違う → 止める（名前だけ）・鍵の形の名前は数だけ",
+  (() => { const s = sheetMeasureOf({ verdict: "differ", tested: ["SW_A"], others: ["MODEL_X"], run: ["model"], hidden: 1 }, { off: "a", on: "a" }).stop ?? ""; return /MODEL_X/.test(s) && /鍵の形の名前 1/.test(s) && /回の設定 model/.test(s); })());
+t("試すスイッチが同じ: 違う名前が 0 本なら止める・一部だけ違うなら注・数が読めなければ止める",
+  sheetMeasureOf({ ...envSame, verdict: "switch_same" }, { off: "a", on: "a" }, null, 0).stop !== null
+  && sheetMeasureOf({ ...envSame, verdict: "switch_same" }, { off: "a", on: "a" }, null, 449).stop === null
+  && sheetMeasureOf({ ...envSame, verdict: "switch_same" }, { off: "a", on: "a" }).stop !== null);
+t("見ていない・読めない は注だけ（止めない）", (() => { const a = sheetMeasureOf(undefined, undefined), b = sheetMeasureOf(null, { off: null, on: null }); return a.stop === null && a.warn.includes("env を見ていない") && a.warn.includes("版を見ていない") && b.stop === null && b.warn.some((w) => /読めない/.test(w)); })());
+t("env の違う名前: envFp.pairs と switches の両方・読めない時は null",
+  [...(envDiffNamesOf({ pairs: { A: "on", B: "off" }, switches: { C: "on" }, run: {} }, { pairs: { A: "off", B: "off" }, switches: { C: "off", D: "on" }, run: {} }) ?? [])].sort().join() === "A,C,D"
+  && envDiffNamesOf({ pairs: null, switches: null, run: null }, { pairs: {}, switches: {}, run: {} }) === null);
+
+// ─── 1問を分ける（決める順） ───
+const ctx = (o: Partial<PickCtx>): PickCtx => ({ id: "q1", kind: "worse", on: [fail("q1", "返信")], off: [row({ id: "q1" })], accept: ["返信"], switches: ["SW_A", "SW_B"], reached: [], reachedMarks: [], markOf, ...o });
+const R = (o: Partial<PickCtx>) => classifyPick(ctx(o));
+t("物差し: 対で止める訳があれば、ほかの訳より先", R({ sheetStop: "版が違う", on: [fail("q1", "2段:x", { raw: { reply_mode: "aix" } })], accept: ["AIX:x"] }).type === "物差しの誤り:対");
+t("物差し: 片方の答案が失敗だけ・off が揺れる・前に揺れた・正解に疑い",
+  R({ on: [fail("q1", "返信", { error: "boom" })] }).type === "物差しの誤り:答案なし"
+  && R({ off: [row({ id: "q1" }), fail("q1", "返信")] }).type === "物差しの誤り:揺れ"
+  && R({ flaky: true }).type === "物差しの誤り:揺れ" && R({ goldDoubt: true }).type === "物差しの誤り:正解");
+t("届かず: 目当ての印が on に出ない → 届いていない:印なし（印の名前を出す）", (() => { const p = R({ kind: "notReached", on: [row({ id: "q1" })] }); return p.type === "届いていない:印なし" && /mark_a/.test(p.why); })());
+t("順番: 後の手が正しい生の答えを書き換えた番は、材料の不足を書いていても順番（12/30 の q554・q662 の形）",
+  R({ on: [fail("q1", "2段:check", { raw: { reply_mode: "aix" }, brain: { material_missing: ["空き状況"] } })], accept: ["AIX:property_check_result"] }).type === "順番:上書き:aix→promise"
+  && R({ kind: "stuck", on: [fail("q1", "2段:check", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["退去予定日"] } })], accept: ["返信"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "順番:上書き:reply→promise");
+t("土台:種類: 道の種類は合う・AIX の種類が違う（材料の不足より先）", R({ on: [fail("q1", "AIX:meeting_place", { raw: { reply_mode: "aix" }, brain: { material_missing: ["14時の案内可否"] } })], accept: ["AIX:viewing_invite"] }).type === "土台が足りない:種類");
+t("土台:不足→人へ: 材料の不足を書いたのに返信・正解は AIX か確認の約束（人だけが知る事は AIX・P0）",
+  R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["クリーニング代の明細"] } })], accept: ["AIX:property_check_result"] }).type === "土台が足りない:不足→人へ"
+  && R({ on: [fail("q1", "返信", { raw: { reply_mode: "auto_reply" }, brain: { material_missing: ["募集状況"] } })], accept: ["2段:check"] }).type === "土台が足りない:不足→人へ");
+t("届いていない:材料: 材料の不足を書き、人に頼む道が正解でない（または生が返信でない）", R({ kind: "stuck", on: [fail("q1", "AIX:condition_hearing", { raw: { reply_mode: "aix" }, brain: { material_missing: ["エリア", "家賃"] } })], accept: ["返信", "2段:pickup"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "届いていない:材料");
+t("順番:統括: 統括の重点が外れの道を指した", R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" }, brain: { conductor_focus: { focus: "propose" } } })], accept: ["返信"], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "順番:統括");
+t("組み合わせ: 悪くなった問題で印 2〜3 種 → ぶつかり（名前）・4 種以上 → 分けられない:絞れない",
+  R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["SW_A", "SW_B"], reachedMarks: ["mark_a", "mark_b"] }).type === "組み合わせのぶつかり:SW_A+SW_B"
+  && R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["SW_A", "SW_B", "SW_C", "SW_D"], reachedMarks: ["mark_a", "mark_b", "mark_c", "mark_d"] }).type === "分けられない:絞れない");
+t("同じ印を2本が持つ時は1種と数える（ぶつかりにしない）", R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["SW_A", "SW_A2"], reachedMarks: ["mark_a"] }).type === "土台が足りない:判断");
+t("悪くなったのに印が届いていない: 試すスイッチ1本で印あり → 物差し:印の抜け・2本以上 → 分けられない:印なし",
+  R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], switches: ["SW_A"] }).type === "物差しの誤り:印の抜け"
+  && R({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })] }).type === "分けられない:印なし");
+t("土台:判断・文: 届いていて上書きも無いのに外れ（道の外れ＝判断・道は合う＝文）",
+  R({ kind: "stuck", on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "土台が足りない:判断"
+  && R({ kind: "stuck", on: [row({ id: "q1", path: { code: "返信", ok: true }, score: { pass: false, path: true } })], reached: ["SW_A"], reachedMarks: ["mark_a"] }).type === "土台が足りない:文");
+t("分けられない:?: 不合格の行が無い・層が読めない", R({ kind: "stuck", on: [row({ id: "q1", brain: null })], reached: ["SW_A"], reachedMarks: ["mark_a"] }).reason === "分けられない");
+
+// ─── 1枚 ───
+const on: ReviewRow[] = [
+  fail("q1", "2段:check", { raw: { reply_mode: "aix" }, brain: { material_marks: { mark_a: 1 } } }),                 // 悪くなった・上書き
+  fail("q2", "AIX:x", { raw: { reply_mode: "aix" }, brain: { material_marks: { mark_a: 1 } } }),                     // 効くはずで変わらない・判断
+  row({ id: "q3" }),                                                                                                  // 届かず（targets）
+  row({ id: "q4" }),                                                                                                  // 良くなった
+  row({ id: "q5", brain: { material_marks: { mark_a: 1 } } }),                                                        // 同じ・合格（拾わない）
+  fail("q7", "AIX:y", { raw: { reply_mode: "aix" }, brain: { material_marks: { mark_b: 1 }, material_missing: ["秘密の物件名の空き"] } }), // 効くはずで変わらない・材料
+  fail("q8", "AIX:x", { raw: { reply_mode: "aix" } }),                                                               // 同じ外れ・印なし（拾わない）
+];
+const off: ReviewRow[] = [row({ id: "q1" }), fail("q2", "AIX:x", { raw: { reply_mode: "aix" } }), row({ id: "q3" }), fail("q4", "返信"), row({ id: "q5" }), row({ id: "q6" }), fail("q7", "AIX:y", { raw: { reply_mode: "aix" } }), fail("q8", "AIX:x", { raw: { reply_mode: "aix" } })];
+const accept = new Map<string, string[]>([["q1", ["AIX:z"]], ["q2", ["返信"]], ["q3", ["返信"]], ["q4", ["返信"]], ["q5", ["返信"]], ["q7", ["返信"]], ["q8", ["返信"]]]);
+const sheet = examReviewOf({ on: { label: "x-on", rows: on }, off: { label: "x-off", rows: off }, accept, switches: ["SW_A", "SW_A_STAGE", "SW_B"], targets: ["q3"], env: envSame, heads: { off: "h", on: "h" }, markOf });
+t("1枚: 比べた・比べられない（片方だけの q6）・良くなった", sheet.problems.compared === 7 && sheet.problems.uncomparable === 1 && sheet.uncomparable.join() === "q6" && sheet.better.join() === "q4");
+t("1枚: 拾いは 悪くなった 1・効くはずで変わらない 2・届かず 1（同じ外れで印の無い q8・合格の q5 は拾わない）",
+  sheet.byKind.worse === 1 && sheet.byKind.stuck === 2 && sheet.byKind.notReached === 1 && !sheet.picks.some((p) => p.id === "q8" || p.id === "q5"));
+const ty = new Map(sheet.picks.map((p) => [p.id, p.type]));
+t("1枚: 訳は q1 順番:上書き・q2 土台:判断・q3 届いていない:印なし・q7 届いていない:材料",
+  ty.get("q1") === "順番:上書き:aix→promise" && ty.get("q2") === "土台が足りない:判断" && ty.get("q3") === "届いていない:印なし" && ty.get("q7") === "届いていない:材料");
+t("構造: どの拾いも訳は5つ＋分けられないのどれか1つ・訳の数の合計＝拾いの数", sheet.picks.every((p) => (REVIEW_REASONS as readonly string[]).includes(p.reason)) && Object.values(sheet.byReason).reduce((a, b) => a + b, 0) === sheet.picks.length);
+t("構造: 型は多い順・同じ型2回以上だけが柱の子の候補", sheet.types.every((x, i, a) => i === 0 || a[i - 1].n >= x.n) && repeatedTypes(sheet).every((x) => x.n >= 2) && repeatedTypes(sheet).length === sheet.types.filter((x) => x.n >= 2).length);
+t("伏せ: 材料の不足の文（物件名など）は1枚に残さない（件数だけ）", !JSON.stringify(sheet).includes("秘密の物件名"));
+t("試すスイッチ: _STAGE を本体にそろえて数える・印ありの数", sheet.switches.n === 2 && sheet.switches.marked === 2);
+const lines = reviewLines(sheet).join("\n");
+t("短い形: 数・訳・同じ型の行が出る", /比べた 7 問/.test(lines) && /訳: 届いていない 2・順番 1/.test(lines) && /同じ型2回以上/.test(lines));
+
+// ─── 悪い入力 ───
+const bad = examReviewOf({ on: { label: "same", rows: [row({ id: "q1" }), row({ id: "q1" }), { ...row({ id: "" }) }] }, off: { label: "same", rows: [row({ id: "q1" })] }, accept: new Map(), switches: [], markOf });
+t("悪い入力: 同じ名札・重なる行・id の無い行・試すスイッチが無い を注に出す",
+  bad.warnings.some((w) => /同じ名札/.test(w)) && bad.warnings.some((w) => /重なる 1/.test(w)) && bad.warnings.some((w) => /id の無い行 1/.test(w)) && bad.warnings.some((w) => /試すスイッチが無い/.test(w)));
+const noMark = examReviewOf({ on: { label: "a", rows: [row({ id: "q3" })] }, off: { label: "b", rows: [row({ id: "q3" })] }, accept: new Map(), switches: ["NO_MARK"], targets: ["q3"], markOf });
+t("悪い入力: 試すスイッチに目当ての印が無い時は「届かず」を拾わない（全部が届かずになるのを止める）・注に出す", noMark.byKind.notReached === 0 && noMark.warnings.some((w) => /目当ての印が1つも無い/.test(w)));
+const stopped = examReviewOf({ on: { label: "a", rows: on }, off: { label: "b", rows: off }, accept, switches: ["SW_A"], env: { verdict: "differ", tested: ["SW_A"], others: ["SNAP"], run: [], hidden: 0 }, heads: { off: "h", on: "h" }, markOf });
+t("悪い入力: 対の env が違う時は拾いが全部 物差しの誤り:対", stopped.picks.length > 0 && stopped.picks.every((p) => p.type === "物差しの誤り:対"));
+
+// ─── 台本の小さな関数 ───
+t("控えの置き場: 部分の名札 -m/-a/-g を外す", realmissNoteFileOf("R", "rt-on-1228-m").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json" && realmissNoteFileOf("R", "rt-on-1228").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json");
+t("控えの on の一覧: 全部 on の組で名札か部分の名札が合う時だけ・main の組・読めない・合わない名札は null",
+  realmissOnOf(JSON.stringify({ label: "rt-on-1228", group: "on", on: ["A", "B"], parts: [{ label: "rt-on-1228-m" }] }), "rt-on-1228-m")?.join() === "A,B"
+  && realmissOnOf(JSON.stringify({ label: "rt-main-1228", group: "main", on: [], parts: [{ label: "rt-main-1228-m" }] }), "rt-main-1228-m") === null
+  && realmissOnOf("{壊れ", "x") === null && realmissOnOf(JSON.stringify({ label: "rt-on-1227", group: "on", on: ["A"] }), "rt-on-1228-m") === null);
+t("meta.switches の違い: 値の違う名前だけ・片方だけの名前も・鍵の形の名前は入れない",
+  switchDiffOf(JSON.stringify({ switches: { A: "on", B: "off", API_KEY_X: "1" } }), JSON.stringify({ switches: { A: "off", B: "off", C: "on", API_KEY_X: "2" } })).join() === "A,C"
+  && switchDiffOf(null, "{壊れ").length === 0);
+t("jsonl: 読めない行と配列の行は数える・空行は飛ばす", (() => { const r = rowsOfJsonl('{"id":"q1","rep":1}\n\n{壊れ\n[1]\r\n{"id":"q2","rep":1}'); return r.rows.length === 2 && r.bad === 2; })());
+t("問題集: 並びの形と { problems } の形・id と accept だけ・読めない時は空",
+  acceptMapOf(JSON.stringify([{ id: "q1", accept: ["返信"], context: "伏せた会話" }])).get("q1")?.join() === "返信" && acceptMapOf(JSON.stringify({ problems: [{ id: "q2", accept: ["AIX:x"] }] })).get("q2")?.join() === "AIX:x" && acceptMapOf("{壊れ").size === 0 && acceptMapOf(null).size === 0);
+t("試験の道具のファイル: scripts/brain-exam*.ts・scripts/lib の .ts・正解の表は道具・試験と app は道具でない",
+  isExamToolFile("scripts/brain-exam.ts") && isExamToolFile("scripts/lib/exam-review.ts") && isExamToolFile("scripts/brain-exam/spec.json")
+  && !isExamToolFile("scripts/lib/__tests__/exam-review.test.ts") && !isExamToolFile("app/lib/brain-core.ts") && !isExamToolFile("scripts/exam-review.ts"));
+
+console.log(`exam-review ok ${n}`);
