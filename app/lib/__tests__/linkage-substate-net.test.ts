@@ -170,7 +170,7 @@ t("毎朝の1行: 道の数・本番 on の道・網の種類の数・混ざり�
 
 t("朝の報告につながる（check-linkage が1行を返し self-improve が連携の段の下に出す）・数え方の変わり目の印", () => {
   const cl = src("scripts/check-linkage.ts");
-  assert.match(cl, /return \{ \.\.\.r, netLine: `\$\{substateNetReadLine\(rep\.results\)\}｜\$\{preDecisionMorningPart\(preDecision, Date\.now\(\)\)\}` \};/, "網の道の1行の隣に段を上げる前の probe の組の数（#2108 統括役 12/30 10時台）");
+  assert.match(cl, /const preNow = Date\.now\(\);\n  return \{ \.\.\.r, netLine: `\$\{substateNetReadLine\(rep\.results\)\}｜\$\{preDecisionMorningPart\(preDecision, preNow\)\}\$\{preDecisionWeekPart\(preDecision, preNow\)\}` \};/, "網の道の1行の隣に段を上げる前の probe の組の数（#2108 統括役 12/30 10時台）と、その後ろに7日の訳の数（#2117・同じ時刻で数える）");
   assert.match(cl, /preDecision = loadPreDecisionSaved\(preDecisionSaveDir\(examCacheRoot\(\)\)\); \} catch \{ preDecision = null; \}/, "読めない時は null＝未（置き場を読めない）");
   assert.match(cl, /console\.log\(r\.netLine\);/);
   const si = src("scripts/self-improve.ts");

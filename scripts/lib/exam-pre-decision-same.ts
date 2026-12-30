@@ -316,3 +316,51 @@ export function preDecisionMorningPart(saved: ReadonlyArray<PreSaved> | null, no
   const verdict = hv === "unknown" ? "＝言い切れない（版が読めない）" : ev === "unknown" ? "＝言い切れない（env が読めない）" : r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない";
   return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${where}${ver}${sw}）${verdict}`;
 }
+
+// ── 7日の訳の数（2026-12-30 作業員W2・台帳 #2117・#2114 の子・統括役 12/30 12時台「良い案です。#2114 の子として台帳に todo で1行にしてください。作るのは #2116 の後です」）
+//   理解の書面: ①形＝順に行う手（7日の probe の組を数える）。組ごとの訳は毎朝の1行の隣（preDecisionMorningPart）と同じ分かれ道の順で1つ
+//     （版が違う → env が違う（回の設定が違う／env の名前が違う） → 試すスイッチが同じ → 版が読めない → env が読めない → 比べられた）。
+//   ②前提＝前: 置き場の組（loadPreDecisionSaved・probe の印のある組だけ＝毎朝の1行と同じ）。後: 毎朝の網の道の1行の隣（check-linkage の netLine の一番新しい組の字の後ろ）。
+//     例外: 7日に組が無い＝「未（組なし）」（0 と書かない）・置き場を読めない＝「読めない」・時刻の読めない組と今より先の組は数えない
+//   ③入れ物: 1行の字だけ（数と訳の名だけ・値と文は持たない）。比べられたはいつも出し、ほかの訳は多い順に3つまで（朝の1行を長くしない・残りは「ほか」）。
+//     比べられた組が 0 で2組以上＝⚠（毎晩同じ訳で比べられないままの型）
+//   ④私の要約: 朝の1行は一番新しい1組の訳しか出さないので、7日の訳の数を隣に足し、比べられないままの型を早く見つける
+export type PreKind = "比べられた" | "版が違う" | "回の設定が違う" | "env の名前が違う" | "試すスイッチが同じ" | "版が読めない" | "env が読めない";
+export const PRE_KINDS: readonly PreKind[] = ["比べられた", "版が違う", "回の設定が違う", "env の名前が違う", "試すスイッチが同じ", "版が読めない", "env が読めない"];
+export const PRE_WEEK_DAYS = 7;
+export const PRE_WEEK_TOP = 3;
+/** 組の訳（純関数・毎朝の1行の隣と同じ分かれ道の順）。env が違う組は回の設定が違えば回の設定（envCheckOf も回の設定を先に見る）・違わなければ名前（鍵の形の名前を含む） */
+export function preKindOf(s: Pick<PreSaved, "heads" | "env">): PreKind {
+  const hv = headsVerdictOf(s.heads);
+  if (hv === "differ") return "版が違う";
+  const ev: PreEnvVerdict = s.env?.verdict ?? "unknown";
+  if (ev === "differ") return s.env?.run.length ? "回の設定が違う" : "env の名前が違う";
+  if (ev === "switch_same") return "試すスイッチが同じ";
+  if (hv === "unknown") return "版が読めない";
+  if (ev === "unknown") return "env が読めない";
+  return "比べられた";
+}
+/** 7日の probe の組の訳ごとの数（純関数・今より先と時刻の読めない組は数えない・ちょうど7日は入る） */
+export function preKindCountsOf(saved: ReadonlyArray<PreSaved>, nowMs: number, days = PRE_WEEK_DAYS): { n: number; by: Record<PreKind, number> } {
+  const by = Object.fromEntries(PRE_KINDS.map((k) => [k, 0])) as Record<PreKind, number>;
+  let n = 0;
+  for (const s of saved) {
+    if (!s.probe) continue;
+    const at = Date.parse(s.at);
+    if (!Number.isFinite(at) || at > nowMs || nowMs - at > days * 86_400_000) continue;
+    by[preKindOf(s)]++;
+    n++;
+  }
+  return { n, by };
+}
+/** 毎朝の1行の隣の、7日の訳の数（純関数・preDecisionMorningPart の後ろに付ける字・「／」で始まる） */
+export function preDecisionWeekPart(saved: ReadonlyArray<PreSaved> | null, nowMs: number, days = PRE_WEEK_DAYS): string {
+  const head = `${days}日の probe の組`;
+  if (!saved) return `／${head}: 読めない`;
+  const c = preKindCountsOf(saved, nowMs, days);
+  if (!c.n) return `／${head}: 未（組なし）`;
+  const others = PRE_KINDS.filter((k) => k !== "比べられた" && c.by[k] > 0).sort((a, b) => c.by[b] - c.by[a] || PRE_KINDS.indexOf(a) - PRE_KINDS.indexOf(b));
+  const rest = others.slice(PRE_WEEK_TOP).reduce((s, k) => s + c.by[k], 0);
+  const warn = c.by["比べられた"] === 0 && c.n >= 2;
+  return `／${warn ? "⚠ " : ""}${head} ${c.n}: 比べられた ${c.by["比べられた"]}${others.slice(0, PRE_WEEK_TOP).map((k) => `・${k} ${c.by[k]}`).join("")}${rest ? `・ほか ${rest}` : ""}${warn ? "（比べられないまま）" : ""}`;
+}
