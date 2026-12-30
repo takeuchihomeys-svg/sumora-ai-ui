@@ -14,6 +14,9 @@
 //   condition_hearing/form_only（分かる）だけ足した。残りの 12 は付けない（仮説 9・分からない 3＝竹内さんへの問いの案は台帳 #1771）:
 //   property_check_result/mgmt_floor_color・property_check_result/owner_other・property_search・condition_hearing/generate・
 //   cost_explain/no_fee・greeting_viewing/after:{apply,apply_guide,confirm_estimate,confirm_freeword,search_new,search_expand,search_change}
+// 2026-12-30 夜 #2125 案4（統括役 16:50 の OK）: 表の行だけに足した【物件について】の2つ（aix-registry の REGISTRY_ONLY_CATALOG・入居日について／設備について）に、
+//   本文まで読んだ決め（2331d3a4・b2bcbbe4・379f3ca0・7aef7138・cd550b96・どれも P1 の現行）を付けた。隣の 確認した→入居日について（mgmt_move_in）・
+//   確認した→設備について（mgmt_equipment）には、書面の後でなければ付けない（今日は付けていない）
 // 各行の注は私の要約（竹内さんの言葉そのものではない）。
 
 export type RegistryDecisionFound = { kb: readonly string[]; on: string };
@@ -43,6 +46,14 @@ export const AIX_REGISTRY_DECISIONS: Readonly<Record<string, RegistryDecisionFou
   "property_check_result/mgmt_rent_negotiation": { kb: ["c2f49d5c", "365e5ccd", "8891263c"], on: D },
   // e2b9458c ④・8ede0717 ②: 近くの月極駐車場は【物件について】側へ移す。b87bfd8c: その並び替え（AIX_PICKER_MOVE_1219）を全員の画面にする
   "property_check_result/nearby_parking": { kb: ["e2b9458c", "8ede0717", "b87bfd8c"], on: D },
+
+  // ─── 物件について（#2125 案4・表の行だけの2つ） ───
+  // 2331d3a4: 資料に空室など入居日が分かる記載がある時は【物件について】の入居日・退去予定／清掃中／即入居の記載なしは管理会社に交渉して【確認した】→管理会社に確認した
+  //   （聞かれた番は確認の約束の返信が先）。b2bcbbe4: このピッカーから送る文の型（受けの一言＋物件名・号室・時期での入居可能＋申込へつなぐ1行）
+  "property_check_result/about_move_in": { kb: ["2331d3a4", "b2bcbbe4"], on: D },
+  // 379f3ca0: 【物件について】に設備のピッカーを作る（送った物件から設備のある物件を選ぶ・資料に記載なしは 確認した→設備について・全部なしは探し直す約束）。
+  //   7aef7138・cd550b96: 設備の問いはいつも【物件について→設備について】（資料に書いてあっても）
+  "property_check_result/sent_equipment": { kb: ["379f3ca0", "7aef7138", "cd550b96"], on: D },
   // 7aef7138: 退去予定日も入居日と同じ考え（資料の事実は【物件について】・管理会社に聞く事は【確認した】→管理会社に確認した）
   "property_check_result/vacate_date": { kb: ["7aef7138"], on: D },
 

@@ -5,9 +5,10 @@ import { AIX_CATALOG, AIX_MEANING_CONFIRMED, buttonMeaningOf, catalogBlockForBra
 import { AIX_PICKERS } from "../../../app/lib/aix-pickers";
 import { AIX_NAME_IN_TEXT } from "../../../app/lib/aix-dict-card";
 import { PROPERTY_INFO_BUTTON } from "../../../app/lib/aix-new-pickers";
+import { ABOUT_MAIN_CHOICES } from "../../../app/lib/aix-check-about";
 import {
-  AIX_META_KEYS, AIX_REGISTRY_LINES, AIX_REGISTRY_METRIC, AIX_REGISTRY_UPSERT, AIX_REGISTRY_V, RED_CODES, RED_JA,
-  MEANING_HEAD, NO_STAFF_INFO, aixMetaOf, aixRegistryWindowOk, brainKeyOf, buildPressWhys, buildRegistryRows, buttonMeaningCols, decisionForTurn, decisionIdsIn, pickerMeaningCols, redCounts, registryQualityRow, writeAixRegistry,
+  AIX_META_KEYS, AIX_REGISTRY_CATALOG, AIX_REGISTRY_LINES, AIX_REGISTRY_METRIC, AIX_REGISTRY_UPSERT, AIX_REGISTRY_V, REGISTRY_ONLY_CATALOG, RED_CODES, RED_JA,
+  MEANING_HEAD, NO_STAFF_INFO, aixMetaOf, aixRegistryWindowOk, brainKeyOf, buildPressWhys, buildRegistryRows, buttonMeaningCols, decisionForTurn, decisionIdsIn, pickerMeaningCols, redCounts, registryQualityRow, withRegistryOnly, writeAixRegistry,
   type BrainDecision, type OwnerTurn, type PressWhy, type RegistryWriteClient, type StaffPress,
 } from "../aix-registry";
 import { AIX_REGISTRY_DECISIONS, registryDecisionIdsOf, unknownRegistryDecisionKeys } from "../aix-registry-decisions";
@@ -129,6 +130,76 @@ t("ボタン×ピッカーの行: 一覧の全部の鍵＋ピッカーのある�
   assert.equal(rowOf("foo_button").row_kind, "extra");
   assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, "鍵は1つずつ");
   assert.ok(!rows.some((r) => r.key === ""), "種類の無い押した記録は行にしない");
+  for (const e of REGISTRY_ONLY_CATALOG) assert.equal(rowOf(e.key).row_kind, "catalog", `表の行だけの一覧の鍵 ${e.key}`);
+});
+
+// ─── #2125 案4 表の行だけの2つ（物件について の 入居日について・設備について・2026-12-30） ─────────────────
+t("表の行だけの2つ: 画面の【物件について】のピッカーと同じ値・名札・一覧（ブレインの材料）には足さない・一覧に同じ鍵が入ったら一覧の行だけ", () => {
+  const keys = REGISTRY_ONLY_CATALOG.map((e) => e.key);
+  assert.deepEqual(keys, ["property_check_result/about_move_in", "property_check_result/sent_equipment"]);
+  for (const k of keys) assert.ok(!AIX_CATALOG.some((e) => e.key === k), `一覧には無いまま ${k}`);
+  assert.equal(AIX_REGISTRY_CATALOG.length, AIX_CATALOG.length + keys.length);
+  assert.deepEqual(AIX_REGISTRY_CATALOG.slice(0, AIX_CATALOG.length).map((e) => e.key), AIX_CATALOG.map((e) => e.key), "一覧の行が先・並びは同じ");
+  for (const e of REGISTRY_ONLY_CATALOG) {
+    assert.equal(e.button, PROPERTY_INFO_BUTTON, `ボタン ${e.key}`);
+    assert.equal(e.aixType, "property_check_result");
+    const ch = ABOUT_MAIN_CHOICES.find((c) => c.key === e.picker?.value);
+    assert.ok(ch && ch.label === e.picker?.label && e.picker?.field === "check_pattern", `画面のピッカーと同じ値・名札 ${e.key}`);
+    assert.ok(e.staffOnly && e.when && e.lines && !e.effect && !e.sibling, `送る情報・使う時・線だけ ${e.key}`);
+    assert.deepEqual(decisionIdsIn(e.staffOnly, e.when, e.lines), [], `決めの id は文に書かない（対応表だけ） ${e.key}`);
+  }
+  // 一覧に同じ鍵があれば一覧の行を使う（上書きしない・2つ目は足さない）
+  const dup = { ...REGISTRY_ONLY_CATALOG[0], staffOnly: "作り物の一覧の意味" };
+  const merged = withRegistryOnly([...AIX_CATALOG, dup]);
+  assert.equal(merged.filter((e) => e.key === keys[0]).length, 1, "同じ鍵は1つ");
+  assert.equal(merged.find((e) => e.key === keys[0])!.staffOnly, "作り物の一覧の意味", "一覧の行が勝つ");
+  assert.ok(merged.some((e) => e.key === keys[1]), "もう1つは足す");
+  assert.equal(merged.length, AIX_CATALOG.length + 2);
+  const rd = buildRegistryRows({ staff, owner, whys, nowMs, catalog: merged });
+  assert.equal(rd.filter((r) => r.key === keys[0]).length, 1);
+  assert.equal(rd.find((r) => r.key === keys[0])!.meaning, "作り物の一覧の意味");
+  assert.deepEqual(withRegistryOnly(AIX_CATALOG).map((e) => e.key), AIX_REGISTRY_CATALOG.map((e) => e.key), "既定は withRegistryOnly(AIX_CATALOG)");
+});
+
+t("表の行だけの2つの行: 押した記録は extra（画面に無い鍵）でなく一覧の行・意味と決めの id を持つ・兄弟との境目はまだ（赤 no_sibling）", () => {
+  const keys = REGISTRY_ONLY_CATALOG.map((e) => e.key);
+  const presses = [
+    sp("property_check_result", null, at("2026-12-20", 11), "c1", { check_pattern: "about_move_in" }),
+    sp("property_check_result", null, at("2026-12-21", 11), "c2", { check_pattern: "sent_equipment" }),
+    sp("property_check_result", null, at("2026-12-21", 12), "c-test", { check_pattern: "sent_equipment" }),
+  ];
+  const rs = buildRegistryRows({ staff: [...staff, ...presses], owner, whys, nowMs, isTest: (c) => c === "c-test" });
+  for (const k of keys) {
+    const r = rs.find((x) => x.key === k);
+    assert.ok(r, `行 ${k}`);
+    assert.equal(r.row_kind, "catalog");
+    assert.equal(r.staff_n, 1, `押した数（試験の会話は外す） ${k}`);
+    assert.equal(r.button, PROPERTY_INFO_BUTTON);
+    assert.ok(r.meaning && r.when_use && r.boundary, `意味 ${k}`);
+    for (const c of ["not_on_screen", "never_pressed", "no_meaning", "no_boundary", "no_decision_id"] as const) assert.ok(!r.red.includes(c), `赤 ${c} が無い ${k}`);
+    assert.ok(r.red.includes("no_sibling"), `兄弟との境目はまだ書いていない ${k}`);
+    assert.equal(r.brain_selectable, true);
+  }
+  assert.deepEqual(rs.find((x) => x.key === keys[0])!.decision_ids, ["2331d3a4", "b2bcbbe4"]);
+  assert.deepEqual(rs.find((x) => x.key === keys[1])!.decision_ids, ["379f3ca0", "7aef7138", "cd550b96"]);
+  // 前の既定（コードの一覧だけ）なら、同じ押した記録は extra（画面に無い鍵）で意味も決めの id も空だった
+  const old = buildRegistryRows({ staff: [...staff, ...presses], owner, whys, nowMs, isTest: (c) => c === "c-test", catalog: AIX_CATALOG });
+  for (const k of keys) {
+    const r = old.find((x) => x.key === k)!;
+    assert.deepEqual([r.row_kind, r.meaning, r.decision_ids.length, r.red.includes("not_on_screen")], ["extra", null, 0, true], `前は extra ${k}`);
+  }
+  // ほかの行は1つも変わらない（2つを足しただけ）
+  for (const r of old.filter((x) => !keys.includes(x.key))) assert.deepEqual(rs.find((x) => x.key === r.key), r, `ほかの行は同じ ${r.key}`);
+  assert.equal(rs.length, old.length, "extra だった2行が一覧の行になっただけ（行の数は同じ）");
+});
+
+t("表の行だけの2つの意味はブレインの一覧（catalogBlockForBrain）に出ない（ブレインの材料は1文字も変わらない）", () => {
+  for (const sc of [null, "question", "property_share", "cost", "viewing"] as const) {
+    for (const env of [{}, { BRAIN_CATALOG_ALL_BUTTONS: "off" }, { AIX_MOVEIN_ABOUT_PICKER: "on", AIX_NEW_PICKERS_1020: "on" }] as Array<Record<string, string>>) {
+      const b = catalogBlockForBrain(sc as never, { env, includeAll: sc === null });
+      for (const e of REGISTRY_ONLY_CATALOG) for (const x of [e.staffOnly, e.when, e.lines ?? ""]) assert.ok(!b.includes(x), `一覧に出た ${e.key}`);
+    }
+  }
 });
 
 t("数: 竹内さんの番と全スタッフ（試験の会話は外す）・30日・初めて押した日", () => {
@@ -211,7 +282,7 @@ t("ピッカーの意味: 5つのボタンの主のピッカーは 変わる事�
     assert.ok(!r.red.includes("no_sibling"), `赤なし ${r.key}`);
   }
   for (const r of rest) {
-    const e = AIX_CATALOG.find((x) => x.key === r.key)!;
+    const e = AIX_REGISTRY_CATALOG.find((x) => x.key === r.key)!;
     assert.equal(r.meaning, e.staffOnly.trim() || null, `今まで通り ${r.key}`);
     assert.ok(r.red.includes("no_sibling"), `境目の無いピッカーは赤 ${r.key}`);
   }
