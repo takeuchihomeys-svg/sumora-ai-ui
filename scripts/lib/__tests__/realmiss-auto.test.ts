@@ -7,8 +7,11 @@ import { join } from "node:path";
 import {
   addRefusalLineOf, claimRealmissAuto, realmissReserveUsd, humanStackedLabels, inRealmissWindow, judgedNight, nightLabelsOf, nightRunState, nightRunsOf, partialNightsOf, readRealmissMark, realmissAutoDue, realmissAutoMode,
   realmissAutoWindow, realmissFlowVerdict, realmissMorningLine, realmissNightFacts, realmissTally, writeRealmissMark, REALMISS_AUTO_MAX_TRIES, REALMISS_SINCE_NIGHT,
+  realmissPairCapsOf, autoJobFitOf, tableJobLiteOfArgv, withCapArgv, queuedFileOfLabel, pairLeftOf, PAIR_UNDO_SUFFIX, REALMISS_PAIR_MIN_USD, REALMISS_AUTO_JOB_MIN_USD,
   type GroupRun, type NightRun, type RealmissAutoMark, type RealmissNightsFact,
 } from "../realmiss-auto";
+import { cmdJobPlanUsd, isOpenaiNightJob, nightBudgetGate, type NightJob } from "../exam-cost-gate";
+import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "../exam-plan";
 import { morningCacheLines } from "../morning-cache-lines";
 import { UNCOMPARABLE_FILE } from "../realmiss-compare";
 import { realmissNightRecordOf, writeRealmissNight, REALMISS_PARTIAL_RED, type NightRowIn, type PartRunLite, type RealmissNightRecord } from "../realmiss-night";
@@ -366,6 +369,210 @@ t("置き場からの読み: 晩の控え（realmiss-night/<晩>.json）を晩�
     assert.equal(f.runs[0].compare?.compared, 2);
     assert.equal(nightRunState(f.runs[0], jst("2026-12-29T07:00:00")).state, "partial");
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// ─── 2026-12-31 作業員W2（台帳 #1918 ①②）: 表の2組は両方積むか両方積まない・係が直接書く夜の基準も晩の残りに収める ───
+const UNIT = { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP };
+/** 12/30 の関所が書いた --add の引数（実物の形・作業ツリーの道だけ短くした） */
+const argv1230 = (group: "main" | "on", cap: string, env = "EXAM_CONCURRENCY=2"): string[] => ["scripts/exam-conductor.ts", "--add", "--runner=cmd", "--owner=係", "--notify=main", "--night", "--cwd=C:\\w\\exam-night", `--cap-usd=${cap}`, `--env=${env}`, `--label=rt-${group}-1230`,
+  `--cmd=scripts/realmiss-table-run.ts --group=${group} --label=rt-${group}-1230${group === "on" ? " --main=rt-main-1230" : ""} --plan-cap-usd=7 --groups=2 --repeat-miss=1 --repeat-added=1 --repeat-guard=1`];
+const AT1230 = "2026-12-30T13:05:29.578Z"; // 12/30 22:05 JST（係が表を積んだ時刻）
+const other = (label: string, usd: number): NightJob => ({ label, createdAt: "2026-12-30T05:00:00.000Z", usd, state: "queued", kind: "cmd" });
+/** --add の晩の上限の関所（cmd の枝）を main → on の順に1本ずつ通す（addJob と同じ: この依頼を cmdJobPlanUsd で数え、通れば次の数えに入る） */
+const addBoth = (others: NightJob[], mainArgv: string[], onArgv: string[], cap: number, at = AT1230): boolean[] => {
+  const jobs = [...others]; const res: boolean[] = [];
+  for (const a of [mainArgv, onArgv]) {
+    const lite = tableJobLiteOfArgv(a, at);
+    const p = cmdJobPlanUsd(lite, UNIT);
+    const g = nightBudgetGate(jobs, p.usd, Date.parse(at), cap);
+    res.push(g.go);
+    if (!g.go) break;
+    jobs.push({ label: lite.label, createdAt: at, usd: p.usd, state: "queued", kind: "cmd" });
+  }
+  return res;
+};
+
+t("#1918 ① 2組の上限: 入ればそのまま・入らなければ同じ比で縮めて両方積む（12/29・12/30 の晩の数）・縮めて最小に届かなければ両方積まない", () => {
+  const a = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 7.5 });
+  assert.ok(a.go && a.scale === 1 && a.main === 2.98 && a.on === 4.02);
+  assert.equal(a.why, "晩の残り $7.50 に2組の上限 $7.00（main $2.98・全部 on $4.02）が入る");
+  // 12/30: main を積む前に数えた依頼 $4.04（$7.02−main $2.98）＝残り $5.96
+  const b = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 10 - 4.04 });
+  assert.ok(b.go);
+  if (b.go) {
+    assert.deepEqual([b.main, b.on, b.scale], [2.53, 3.41, 0.85]);
+    assert.equal(b.why, "晩の残り $5.96＜2組の上限 $7.00（main $2.98・全部 on $4.02）＝同じ比 0.850 で縮めて両方積む（main $2.53・全部 on $3.41）");
+    assert.deepEqual(addBoth([other("w", 4.04)], argv1230("main", "2.98"), argv1230("on", "4.02"), 10), [true, false], "今まで: main だけ通って全部 on が断られる（12/30 の印 added の on が code 1）");
+    assert.deepEqual(addBoth([other("w", 4.04)], withCapArgv(argv1230("main", "2.98"), b.main), withCapArgv(argv1230("on", "4.02"), b.on), 10), [true, true], "縮めた2組は両方通る");
+  }
+  // 12/29: main $3.50 を積む前に数えた依頼 $6.20（$9.70−$3.50）＝残り $3.80
+  const c = realmissPairCapsOf({ mainUsd: 3.5, onUsd: 3.5, leftUsd: 10 - 6.2 });
+  assert.ok(c.go);
+  if (c.go) { assert.deepEqual([c.main, c.on], [1.89, 1.89]); assert.deepEqual(addBoth([other("w", 6.2)], withCapArgv(argv1230("main", "3.5"), c.main), withCapArgv(argv1230("on", "3.5"), c.on), 10), [true, true]); }
+  // 縮めると2組で $0.98＜最小 $1 → 両方積まない・$1.01 なら積む
+  const d = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 1 });
+  assert.equal(d.go, false); assert.equal(d.why, "晩の残り $1.00＜2組の上限 $7.00（main $2.98・全部 on $4.02）・同じ比で縮めると2組で $0.98＝最小 $1.00 に届かない＝両方積まない");
+  const e = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 1.03 });
+  assert.ok(e.go && e.main === 0.43 && e.on === 0.58 && REALMISS_PAIR_MIN_USD === 1);
+});
+
+t("#1918 ① 境目と悪い入力: 半セント未満しか余らない晩は縮める・残り 0 と負は両方積まない・上限なしはそのまま・上限の読めない組は両方積まない・最小の上書き", () => {
+  const a = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 7.004 });
+  assert.ok(a.go && a.scale < 1 && a.main === 2.97 && a.on === 4.01, "残り $7.004 は半セント未満の余り＝縮める（1セント残す）");
+  const f7006 = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 7.006 });
+  assert.ok(f7006.go && f7006.scale === 1, "半セント以上余ればそのまま");
+  for (const left of [0, -1, -0.1]) assert.equal(realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: left }).go, false, `残り ${left}`);
+  assert.match(realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: -1 }).why, /^晩の残り \$0\.00＜/, "負の残りは $0 と読む");
+  const edge = realmissPairCapsOf({ mainUsd: 3.5, onUsd: 3.5, leftUsd: 1.01 });
+  assert.ok(edge.go && edge.main === 0.5 && edge.on === 0.5, "縮めた2組がちょうど最小 $1 なら積む");
+  const zero = realmissPairCapsOf({ mainUsd: 0.01, onUsd: 5, leftUsd: 2 });
+  assert.equal(zero.go, false, "片方が $0 に縮む組は積まない（--add が上限なしで断る）");
+  const n = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: null });
+  assert.ok(n.go && n.scale === 1 && n.main === 2.98 && n.why === "数える晩の上限なし・2組の上限 $7.00（main $2.98・全部 on $4.02）のまま");
+  for (const [m, o] of [[null, 4], [0, 4], [Number.NaN, 4], [3, undefined], [3, -1]] as Array<[number | null | undefined, number | null | undefined]>) {
+    const r = realmissPairCapsOf({ mainUsd: m, onUsd: o, leftUsd: 100 });
+    assert.equal(r.go, false); assert.match(r.why, /^2組の上限が読めない（/);
+  }
+  const m = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 0.6, minUsd: 0.5 });
+  assert.ok(m.go && m.main === 0.25 && m.on === 0.33, "最小を $0.5 に下げた時");
+  assert.equal(realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: 0.6 }).go, false, "既定の最小 $1 なら積まない");
+});
+
+t("#1918 ① 決まり（作った2組・晩の残りの組み合わせ 400通り）: 積む時は --add の関所を main と on が両方通る・縮めた額は元を越えず同じ比から1セント未満・積まない時は縮めても最小に届かない", () => {
+  let seed = 1918; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  let shrunk = 0, held = 0, asIs = 0;
+  for (let i = 0; i < 400; i++) {
+    const main = Math.round((0.3 + rnd() * 5) * 100) / 100, on = Math.round(main * (0.8 + rnd() * 0.8) * 100) / 100;
+    const used = Math.round(rnd() * 11 * 100) / 100, cap = 10;
+    const others = [other("w1", Math.round(used * 0.4 * 100) / 100), other("w2", Math.round((used - Math.round(used * 0.4 * 100) / 100) * 100) / 100)];
+    const usedSum = others.reduce((s, j) => s + j.usd, 0);
+    const f = realmissPairCapsOf({ mainUsd: main, onUsd: on, leftUsd: Math.max(0, cap - usedSum) });
+    if (!f.go) { held++; const s = Math.max(0, cap - usedSum - 0.01) / (main + on); assert.ok(Math.floor(main * s * 100 + 1e-9) + Math.floor(on * s * 100 + 1e-9) < 100 || Math.floor(main * s * 100 + 1e-9) <= 0 || Math.floor(on * s * 100 + 1e-9) <= 0, `積まない時は縮めても $1 に届かない（${main}・${on}・残り ${cap - usedSum}）`); continue; }
+    assert.deepEqual(addBoth(others, withCapArgv(argv1230("main", String(main)), f.main), withCapArgv(argv1230("on", String(on)), f.on), cap), [true, true], `2組とも通る（${main}・${on}・数えた ${usedSum}・→ ${f.main}・${f.on}）`);
+    if (f.scale === 1) { asIs++; assert.ok(f.main === main && f.on === on); continue; }
+    shrunk++;
+    const s = Math.max(0, cap - usedSum - 0.01) / (main + on);
+    assert.ok(f.main <= main && f.on <= on && main * s - f.main < 0.01 + 1e-9 && on * s - f.on < 0.01 + 1e-9 && f.main <= main * s + 1e-9 && f.on <= on * s + 1e-9, `同じ比（${main}・${on}・比 ${s} → ${f.main}・${f.on}）`);
+  }
+  assert.ok(shrunk > 50 && held > 20 && asIs > 50, `3つの分かれ道を全部通った（縮めた ${shrunk}・積まない ${held}・そのまま ${asIs}）`);
+});
+
+t("#1918 ② 係が自分で積む依頼（夜の基準）: 入ればそのまま・入らなければ上限を残りに縮める（数える額も縮み --add の関所を通る）・小さすぎれば積まない・$0 と上限なしはそのまま", () => {
+  const ids = Array.from({ length: 39 }, (_, i) => `q${i + 1}`).join(",");
+  const nbJob = { label: "night-base-2026-12-30", createdAt: "2026-12-30T12:01:00.000Z", runner: "cmd", capUsd: 12, cmds: [`scripts/brain-exam.ts --label=night-base-2026-12-30 --conv=auto --baseline=main --baseline-only --stage=brain --repeat=4 --only=${ids}`] };
+  const count = cmdJobPlanUsd(nbJob, UNIT).usd;
+  assert.equal(count, 1.638, "39問×4回×$0.03×夜の基準の倍 0.35（12/30 の晩の $1.64）");
+  const a = autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: 3 });
+  assert.ok(a.go && !a.shrunk && a.capUsd === 12); assert.equal(a.why, "晩の残り $3.00 にこの依頼 $1.64 が入る");
+  const b = autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: 1 });
+  assert.ok(b.go && b.shrunk && b.capUsd === 0.99); assert.equal(b.why, "晩の残り $1.00＜この依頼 $1.64＝上限を $0.99 に縮めて積む");
+  if (b.go) {
+    const recount = cmdJobPlanUsd({ ...nbJob, capUsd: b.capUsd }, UNIT).usd;
+    assert.equal(recount, 0.99, "数える額も縮めた上限（見込みと上限の小さい方）");
+    // 表の取り分 $7 を引いた上限 $3・数えた依頼 $2 → 残り $1
+    assert.equal(nightBudgetGate([other("w", 2)], recount, Date.parse("2026-12-30T12:01:00.000Z"), 3).go, true);
+    assert.equal(nightBudgetGate([other("w", 2)], count, Date.parse("2026-12-30T12:01:00.000Z"), 3).go, false, "縮める前は --add の関所なら断られる額");
+  }
+  const c = autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: 0.15 });
+  assert.equal(c.go, false); assert.equal(c.why, "晩の残り $0.15＜この依頼 $1.64・縮めると $0.14＝最小 $0.20 に届かない＝積まない");
+  const d = autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: 3 - 3.1 }); // 12/30: 表の取り分を引いた $3.00 に作業員の6本 $3.10
+  assert.equal(d.go, false); assert.match(d.why, /^晩の残り \$0\.00＜この依頼 \$1\.64・縮めると \$0\.00＝最小 \$0\.20 に届かない＝積まない$/);
+  assert.ok(REALMISS_AUTO_JOB_MIN_USD === 0.2 && autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: 0.21 }).go, "残り $0.21 → $0.20 に縮めて積む");
+  assert.deepEqual(autoJobFitOf({ countUsd: 0, capUsd: 12, leftUsd: 0 }), { go: true, capUsd: 12, shrunk: false, why: "この依頼は $0" });
+  assert.deepEqual(autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: null }), { go: true, capUsd: 12, shrunk: false, why: "数える晩の上限なし" });
+  const e = autoJobFitOf({ countUsd: 2, capUsd: null, leftUsd: 1.5 });
+  assert.ok(e.go && e.shrunk && e.capUsd === 1.49, "上限の無い依頼は残りの額を上限にする");
+  const low = autoJobFitOf({ countUsd: 5, capUsd: 0.5, leftUsd: 1 });
+  assert.ok(low.go && low.capUsd === 0.5, "縮めた上限は元の上限を越えない");
+  const half = autoJobFitOf({ countUsd: count, capUsd: 12, leftUsd: count + 0.004 });
+  assert.ok(half.go && half.shrunk, "半セント未満の余りは縮める");
+});
+
+t("#1918 ① 引数の読み: 関所が書いた --add の引数を --add の関所と同じ数えの形に（cmd は上限で数える・OpenAI の組は OpenAI の晩）・--cap-usd だけ書き換える", () => {
+  const lite = tableJobLiteOfArgv(argv1230("main", "2.98"), AT1230);
+  assert.deepEqual({ ...lite, cmds: lite.cmds?.length }, { label: "rt-main-1230", createdAt: AT1230, runner: "cmd", cmds: 1, capUsd: 2.98, env: { EXAM_CONCURRENCY: "2" }, readOnly: false, nightOnly: true, notBefore: null });
+  assert.deepEqual(cmdJobPlanUsd(lite, UNIT), { usd: 2.98, how: "cap" }, "表の cmd の行は見込みを出せない＝依頼の上限で数える");
+  assert.equal(isOpenaiNightJob(lite), false);
+  const oa = tableJobLiteOfArgv(argv1230("on", "4.02", "EXAM_BRAIN_PROVIDER=openai,EXAM_CONCURRENCY=2"), AT1230);
+  assert.ok(isOpenaiNightJob(oa) && cmdJobPlanUsd(oa, UNIT).usd === 0, "OpenAI の組は晩の上限に $0・OpenAI の晩で数える");
+  assert.equal(tableJobLiteOfArgv([...argv1230("main", "x"), "--not-before=2026-12-31T13:00:00.000Z", "--read-only"], AT1230).capUsd, null, "読めない上限は null");
+  assert.equal(tableJobLiteOfArgv([...argv1230("main", "1"), "--not-before=2026-12-31T13:00:00.000Z"], AT1230).notBefore, "2026-12-31T13:00:00.000Z");
+  assert.equal(tableJobLiteOfArgv([...argv1230("main", "1"), "--not-before=あした"], AT1230).notBefore, null);
+  assert.equal(tableJobLiteOfArgv([...argv1230("main", "1"), "--read-only"], AT1230).readOnly, true);
+  assert.equal(tableJobLiteOfArgv(argv1230("main", "0"), AT1230).capUsd, null, "上限 0 は上限なし（addJob と同じ）");
+  assert.equal(tableJobLiteOfArgv(["--add", "--label=x"], AT1230).capUsd, null, "--cap-usd の無い引数は上限なし");
+  assert.deepEqual(tableJobLiteOfArgv(["--add", "--label=x", "--env=A=b=c,EXAM_CONCURRENCY=2"], AT1230).env, { A: "b=c", EXAM_CONCURRENCY: "2" }, "--env は最初の = で分ける（addJob と同じ）");
+  const src = argv1230("main", "2.98"); const before = JSON.stringify(src);
+  const w = withCapArgv(src, 2.5);
+  assert.equal(JSON.stringify(src), before, "元の引数は変えない");
+  assert.equal(w.length, src.length); assert.ok(w.includes("--cap-usd=2.50") && !w.includes("--cap-usd=2.98"));
+  assert.ok(w.some((x) => x.includes("--plan-cap-usd=7")), "組み方の上限（--cmd の中）は変えない");
+  const inner = withCapArgv(["--add", "--cap-usd=3", "--cmd=scripts/x.ts --cap-usd=5"], 1.234);
+  assert.deepEqual(inner, ["--add", "--cap-usd=1.23", "--cmd=scripts/x.ts --cap-usd=5"], "--cmd の中の --cap-usd は触らない");
+  assert.deepEqual(withCapArgv(["--add", "--label=x"], 1), ["--add", "--label=x", "--cap-usd=1.00"], "無ければ足す");
+});
+
+t("#1918 ① 列から戻す: まだ流れていない main のファイルを名で選ぶ・戻した main（.pair-undo）は人が積んだ印にも表の取り分にも取り下げにも数えない", () => {
+  const f1 = "2026-12-31T13-05-40-123Z-rt-main-1231.json", f2 = "2026-12-31T13-35-02-001Z-rt-main-1231.json";
+  assert.equal(queuedFileOfLabel([f1, "x.json", `${f2}.claimed`], "rt-main-1231"), f1, ".claimed は流れ始めた＝選ばない");
+  assert.equal(queuedFileOfLabel([f2, f1], "rt-main-1231"), f2, "新しい方");
+  assert.equal(queuedFileOfLabel(["2026-12-31T13-05-40-123Z-rt-main-1231r.json", "2026-12-31T13-05-40-123Z-foo-rt-main-1231.json", `${f1}${PAIR_UNDO_SUFFIX}`, "rt-main-1231.json"], "rt-main-1231"), null, "別の名・戻した物・時刻の無い名は選ばない");
+  assert.equal(queuedFileOfLabel([f1, "2026-12-31T13-05-40-123Z-.json"], ""), null, "名の無い依頼は選ばない");
+  assert.equal(queuedFileOfLabel(["2026-12-31T13-05-40-123Z-rtXmain.json"], "rt.main"), null, "名の . は字のまま（正規表現にしない）");
+  assert.equal(queuedFileOfLabel(["2026-12-31T13-05-40-123Z-rt.main.json"], "rt.main"), "2026-12-31T13-05-40-123Z-rt.main.json");
+  assert.deepEqual(humanStackedLabels([`${f1}${PAIR_UNDO_SUFFIX}`], "1231"), [], "係が戻した main は人が積んだ物でない");
+  assert.deepEqual(humanStackedLabels([`${f1}${PAIR_UNDO_SUFFIX}`, "2026-12-31T13-06-00-000Z-rt-on-1231.json"], "1231"), ["rt-on-1231"]);
+  const mark: RealmissAutoMark = { key: "2026-12-31", at: "2026-12-31T13:10:00.000Z", status: "failed", tries: 1 };
+  assert.deepEqual(realmissReserveUsd({ label: "w-1231", nightKey: "2026-12-31", nowMs: jst("2026-12-31T22:12:00"), env: {}, names: [`${f1}${PAIR_UNDO_SUFFIX}`], mark }), { usd: 7, why: "その晩の表がまだ積まれていない" }, "戻した後は表の取り分を丸ごと取っておく");
+  const root = mkdtempSync(join(tmpdir(), "ra-undo-"));
+  try {
+    const q = join(root, "exam-queue"); mkdirSync(join(q, "withdrawn"), { recursive: true }); mkdirSync(join(q, "results"), { recursive: true });
+    writeFileSync(join(q, "withdrawn", `${f1}${PAIR_UNDO_SUFFIX}`), "{}");
+    writeRealmissMark(root, { ...mark, why: "全部 on を積めなかった（…）＝main も列から戻した（両方積むか両方積まない・#1918 ①）", undone: `${f1}${PAIR_UNDO_SUFFIX}` });
+    const f = realmissNightFacts(root, jst("2026-12-31T22:20:00"), 1)!;
+    assert.deepEqual(f.runs[0].held, [], "戻した main は取り下げに数えない");
+    const s = nightRunState(f.runs[0], jst("2026-12-31T22:20:00"));
+    assert.equal(s.state, "waiting"); assert.match(s.why, /^積めなかった・もう一度試す（全部 on を積めなかった/);
+    writeFileSync(join(q, "withdrawn", "2026-12-31T13-05-40-123Z-rt-on-1231.json"), "{}");
+    assert.equal(nightRunState(realmissNightFacts(root, jst("2026-12-31T22:20:00"), 1)!.runs[0], jst("2026-12-31T22:20:00")).state, "not_stacked", "人が取り下げた組は今まで通り「列から外された」");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+t("#1918 ① 晩の残り: 数える上限ごとの残り（負は 0）の小さい方・数える上限が無ければ null・読めない上限は数えない", () => {
+  assert.deepEqual(pairLeftOf([null, null]), { usd: null, why: "" }, "数える上限が無い＝今まで通り");
+  assert.deepEqual(pairLeftOf([]), { usd: null, why: "" });
+  assert.deepEqual(pairLeftOf([{ name: "晩の上限", capUsd: 10, usedUsd: 4.04 }, null]), { usd: 5.96, why: "晩の上限 $10.00−この晩に数えた依頼 $4.04" }, "12/30 の晩（main の前に $4.04）");
+  const two = pairLeftOf([{ name: "晩の上限", capUsd: 10, usedUsd: 2 }, { name: "試験の OpenAI の晩", capUsd: 5, usedUsd: 1.5 }]);
+  assert.deepEqual(two, { usd: 3.5, why: "試験の OpenAI の晩 $5.00−この晩に数えた依頼 $1.50" }, "小さい方（後ろでも）");
+  assert.equal(pairLeftOf([{ name: "a", capUsd: 3, usedUsd: 1 }, { name: "b", capUsd: 9, usedUsd: 1 }]).usd, 2, "小さい方（前でも）");
+  assert.equal(pairLeftOf([{ name: "a", capUsd: 3, usedUsd: 1 }, { name: "b", capUsd: 3, usedUsd: 1 }]).why.startsWith("a "), true, "同じ額は前の方");
+  assert.deepEqual(pairLeftOf([{ name: "晩の上限", capUsd: 10, usedUsd: 12.5 }]), { usd: 0, why: "晩の上限 $10.00−この晩に数えた依頼 $12.50" }, "越えた晩は 0（負にしない）");
+  assert.equal(pairLeftOf([{ name: "x", capUsd: Number.NaN, usedUsd: 0 }, { name: "y", capUsd: 4, usedUsd: 1 }]).usd, 3, "読めない上限は数えない");
+  assert.equal(pairLeftOf([{ name: "y", capUsd: 4, usedUsd: Number.NaN }]).usd, 4, "読めない数えは 0");
+  const f = realmissPairCapsOf({ mainUsd: 2.98, onUsd: 4.02, leftUsd: pairLeftOf([{ name: "晩の上限", capUsd: 10, usedUsd: 4.04 }, null]).usd });
+  assert.ok(f.go && f.main === 2.53 && f.on === 3.41, "12/30 の晩は同じ比で縮めて両方積む");
+});
+
+t("#1918 配線: 係の表の手は main を積む前に晩の残りで2組の上限を決めて縮めた引数で積み、全部 on が断られたら main を戻す・夜の基準は札の前に同じ数え", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  const hook = src.slice(src.indexOf("async function realmissAutoHook"), src.indexOf("async function fitLoopAutoHook"));
+  const at = (s: string) => { const i = hook.indexOf(s); assert.ok(i >= 0, `表の手に無い: ${s}`); return i; };
+  assert.ok(at("const left = RA.pairLeftOf(tablePairLeftParts([liteMain, liteOn]));") < at("RA.realmissPairCapsOf({ mainUsd: liteMain.capUsd, onUsd: liteOn.capUsd, leftUsd: left.usd })"));
+  assert.ok(at("RA.realmissPairCapsOf(") < at("if (!fit.go) {") && at("if (!fit.go) {") < at('RA.realmissAutoMode(process.env) === "shadow"'), "2組の上限を決めてから shadow と積む手");
+  assert.ok(at('RA.realmissAutoMode(process.env) === "shadow"') < at("for (const [label, argv] of [[lab.main, argvMain], [lab.on, argvOn]] as const)"));
+  at("RA.withCapArgv(g.add.main, fit.main)"); at("RA.withCapArgv(g.add.on, fit.on)");
+  assert.ok(!hook.includes("[[lab.main, g.add.main], [lab.on, g.add.on]]"), "関所の引数のまま積まない");
+  assert.ok(at("RA.queuedFileOfLabel(readdirSync(ROOT), lab.main)") < at("renameSync(join(ROOT, f), join(ROOT, \"withdrawn\", `${f}${RA.PAIR_UNDO_SUFFIX}`))"));
+  at('put({ status: "failed", why, gate: g.counts ?? null, head: g.head ?? null, tries: tryNo, added, caps, undone });');
+  const left = src.slice(src.indexOf("function tablePairLeftParts"), src.indexOf("async function nightBaseFitOf"));
+  assert.ok(left.length > 0 && src.indexOf("function tablePairLeftParts") >= 0, "残りの数えの手がある");
+  for (const s of ["cap != null && nightCapCmdOn() && jobs.some((j) => cmdJobPlanUsd(j, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP }).usd > 0)", "{ name: \"晩の上限\", capUsd: cap, usedUsd: nightBudgetGate(nightJobsForBudget(), 0, t, cap).usedUsd }", "oaCap != null && jobs.some((j) => isOpenaiNightJob(j))", "{ name: \"試験の OpenAI の晩\", capUsd: oaCap, usedUsd: nightBudgetGate(openaiJobsForBudget(), 0, t, oaCap).usedUsd }", "return [night, oa];"]) assert.ok(left.includes(s), `残りの数えに無い: ${s}`);
+  const fitFn = src.slice(src.indexOf("async function nightBaseFitOf"), src.indexOf("/** 晩の上限を数える依頼"));
+  for (const s of ["cmdJobPlanUsd(lite, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP })", "await realmissReserveFor(", "capAfterReserve(rr)", "RA.autoJobFitOf({ countUsd: p.usd, capUsd: lite.capUsd, leftUsd: capR == null ? null : capR - used })"]) assert.ok(fitFn.includes(s), `夜の基準の数えに無い: ${s}`);
+  const nb = src.slice(src.indexOf("const nbAlready ="), src.indexOf("夜の基準の依頼を積んだ:"));
+  assert.ok(nb.indexOf("nbFit = await nightBaseFitOf(nb.job);") > 0 && nb.indexOf("nbFit = await nightBaseFitOf(nb.job);") < nb.indexOf("C.claimNightBase("), "札を取る前に数える（積まない時に札を残さない）");
+  assert.ok(nb.includes("} else if (nb.due && nb.job && !nbFitWait && await (async () => {"));
+  assert.ok(nb.includes("let nbJobOut: Record<string, unknown> = nbFit?.job ?? nb.job;") && nb.includes("C.nightBasePriority(nbJobOut, true)"), "縮めた依頼を書く");
 });
 
 console.log(`realmiss-auto ok ${ok}`);
