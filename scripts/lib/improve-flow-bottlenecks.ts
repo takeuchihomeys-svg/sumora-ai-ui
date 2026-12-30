@@ -58,6 +58,7 @@ import { mustDoPillarVerdict, MUST_DO_ACTIVE_STALE_HOURS, MUST_DO_MADE_STALE_HOU
 import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null を赤に
 import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
+import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -224,6 +225,8 @@ export type FlowFacts = {
   matMissLegs?: MatMissLegsFact | null;
   /** 2026-12-30 統括役（#2079 の線）: 係が終えた対のうち振り返りの1枚が無い・答案より古い対（scripts/exam-review.ts の reviewGapsOf・答案の置き場は今いる場所の scripts/brain-exam/results）。読めなければ null・読んでいなければ undefined */
   examReviewGaps?: ExamReviewGapsFact | null;
+  /** 2026-12-30 統括役（#2079 の線③）: 7日の振り返りの同じ型（2回以上）ごとに、型の字のある台帳の行（scripts/lib/exam-review.ts の reviewTypeLinksOf・台帳は柱の読みと同じ全部の読み）。読めなければ null・読んでいなければ undefined */
+  reviewTypeLinks?: ReviewTypeLinksFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -895,6 +898,18 @@ export function examReviewGapsVerdict(f: ExamReviewGapsFact | null | undefined, 
   const tail = `｜${f.days}日の対 ${f.pairs}（流れ中 ${f.running}${fresh ? `・終わって${EXAM_REVIEW_GAP_GRACE_MIN}分の内 ${fresh}` : ""}・相手の無い名札 ${f.lone} は数だけ）`;
   if (late.length) return { state: "bad", why: `1枚の無い対 ${late.length}（${head(late.map((g) => `${g.on}${g.sheetAt ? "（古い1枚）" : ""}`))}）＝試験の後の振り返りの手が動いていない${off}${tail}` };
   return { state: "ok", why: `終わった対の1枚が全部ある${off}${tail}` };
+}
+
+/** 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 理解の書面は scripts/lib/exam-review.ts の reviewTypeLinksOf の頭。
+ *  赤＝行の無い型が1つでもある（数の多い順に名前と数）・1枚が7日に1枚も無い＝分からない（1枚の無い対は exam_review_every_pair が赤にする） */
+export type ReviewTypeLinksFact = ReviewTypeLinks & { at: string; days: number; pairs: number; sheets: number };
+export function reviewTypeLinksVerdict(f: ReviewTypeLinksFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "振り返りの1枚の置き場か台帳を読めない（exam-cache/exam-review・work_items）" };
+  const tail = `｜${f.days}日の対 ${f.pairs}・1枚 ${f.sheets}・${REVIEW_TYPE_MIN_N}回以上の型 ${f.types}（行あり ${f.linked.length}・入れない ${f.decided.length}）`;
+  if (!f.sheets) return { state: "unknown", why: `${f.days}日の振り返りの1枚が無い（数えられない）${tail}` };
+  if (f.unlinked.length) return { state: "bad", why: `行の無い同じ型 ${f.unlinked.length}（${head(f.unlinked.map((t) => `${t.type} ${t.n}`))}）＝線③が記憶頼み${tail}` };
+  return { state: "ok", why: `${REVIEW_TYPE_MIN_N}回以上の型が全部、台帳の行か入れない決めにある${tail}` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -2208,6 +2223,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["8c118a18"],
     ledgerItem: 2079,
     judge: (f) => examReviewGapsVerdict(f.examReviewGaps, f.nowMs),
+  },
+  {
+    // 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 中身は scripts/lib/exam-review.ts の reviewTypeLinksOf の頭（理解の書面）。置き場所: 1枚の行の後
+    id: "exam_review_types_ledger",
+    label: `振り返りの同じ型（${REVIEW_TYPE_DAYS}日で${REVIEW_TYPE_MIN_N}回以上）が台帳の行になっている（行の無い型 0）`,
+    must: `${REVIEW_TYPE_DAYS}日の対の振り返りの1枚（exam-cache/exam-review/<on>.json）の型を追いつきと同じ crossTypesOf で束ね、${REVIEW_TYPE_MIN_N}回以上の型ごとに、#${REVIEW_TYPE_SELF_ITEM} の外の開いた台帳の行（閉じた行は型が最後に出た後に閉じた物だけ）の題か next_step に型の字（家で書くなら「届いていない:材料:*」の形）がある。直さない型は「振り返りの型: <型> は入れない（訳）」の1行で数だけ`,
+    owner: "統括役",
+    next: `赤の型ごとに、近い柱の子の行の next_step に「振り返りの型: <型>（数・問題の id）」の1行を足す。同じ型の行が無ければ題の頭「振り返りの1枚の同じ型（${REVIEW_TYPE_DAYS}日）:」で新しい行（origin found_gap・題の終わりに「（#${REVIEW_TYPE_SELF_ITEM} の子）」）。直さない型は「振り返りの型: <型> は入れない（訳）」と書く。閉じた行の型がまた出た＝直しが効いていない（行を開け直すか新しい行）`,
+    kb: ["8c118a18"],
+    ledgerItem: REVIEW_TYPE_SELF_ITEM,
+    judge: (f) => reviewTypeLinksVerdict(f.reviewTypeLinks),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

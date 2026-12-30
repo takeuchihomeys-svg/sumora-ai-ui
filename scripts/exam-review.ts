@@ -239,6 +239,19 @@ export function reviewGapsOf(results: string, cacheRoot: string, days: number, n
   }
   return { at: new Date(nowMs).toISOString(), days, pairs: s.pairs.length, running, lone: s.lone.length, gaps };
 }
+/** 流れの点検の事実（#2079 の線③「同じ型が2回以上の物は柱の子の行」・読むだけ・書かない）: N 日の対のうち係が両方終えた対の1枚と、
+ *  対の答案と頼みの結果の一番新しい時刻（型が最後に出た時刻に使う・閉じた行がその後かを見る）。1枚の無い対は数えない（無い対は exam_review_every_pair が赤にする） */
+export function reviewSheetsOf(results: string, cacheRoot: string, days: number, nowMs = Date.now()): { pairs: string[]; sheets: Array<{ on: string; at: number; sheet: ReviewSheet }> } {
+  const s = scanReviewPairs(results, cacheRoot, days, nowMs);
+  const sheets: Array<{ on: string; at: number; sheet: ReviewSheet }> = [];
+  for (const p of s.pairs) {
+    if (p.running) continue;
+    const t = readOr(s.sheetFile(p.on));
+    if (!t) continue;
+    try { sheets.push({ on: p.on, at: s.newestOf(p), sheet: JSON.parse(t) as ReviewSheet }); } catch { /* 読めない1枚は数えない */ }
+  }
+  return { pairs: s.pairs.map((p) => p.on), sheets };
+}
 
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
   (async () => {

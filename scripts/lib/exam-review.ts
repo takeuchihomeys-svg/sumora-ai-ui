@@ -635,3 +635,79 @@ export function crossTypesOf(sheets: ReadonlyArray<{ types?: readonly ReviewType
   }
   return [...m.values()].sort((a, b) => b.n - a.n || b.pairs - a.pairs || (a.type < b.type ? -1 : 1));
 }
+
+/**
+ * 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」・流れの点検 exam_review_types_ledger の中身・純関数）
+ *   12/30 23時台に数えた: 8日の同じ型（2回以上）18 のうち、#2079 の外の行に型の字が無い型 10（材料の種類4・上書きの決まり3・揺れ・正解が変わった・見積書の不足→人へ）
+ *   ＝線③が統括役の記憶頼みだった（1枚は「柱の子の行の候補」を字で出すだけで、行になったかは誰も見ていなかった）。
+ * 理解の書面（決まり8）
+ *   ① 形＝合流（対ごとの1枚 → 7日の同じ型を束ねる → 台帳の行）。分かれ道ではない。
+ *   ② 前提＝入口は 7日の対の1枚の types を crossTypesOf で束ねた型（2回以上）・出口は台帳の行に型の字がある。
+ *      例外: 型の家（最後を「:*」にした字・例「届いていない:材料:*」）で書いた行はその家の型を全部覆う／#2079 自身の行は覆わない（1枚の作り手の覚え書き＝子の行ではない）／
+ *      閉じた行（done・on）は、閉じた時刻が型の最後に出た時刻より後の時だけ覆う（直したのにまた出る型は赤に戻る）・dropped と withdrawn は覆わない／
+ *      入れない決め（「振り返りの型」の字と型と 入れない・見送り・取り下げ が同じ1行・どの行でも・#2079 でも可）は数だけ
+ *   ③ 入れ物＝流れの点検の1行（事実→判定・台帳 #2079 に結ぶ）。束ね方は追いつきと同じ crossTypesOf（2つ目を作らない）
+ *   ④ 言い直し＝「試験のたびに拾った同じ型が2回以上なら、台帳の行にして直す」を記憶に頼らず、行の無い型を赤にする
+ */
+export type ReviewTypeLedgerRow = { id: number; stage: string | null; title: string | null; next_step?: string | null; done_at?: string | null; progress_at?: string | null };
+export type ReviewTypeSeen = CrossType & { lastAt?: string | null };
+export type ReviewTypeLink = { type: string; reason: ReviewReason; n: number; pairs: number; ids: string[]; lastAt: string | null; rows: number[] };
+export type ReviewTypeLinks = { types: number; linked: ReviewTypeLink[]; decided: ReviewTypeLink[]; unlinked: ReviewTypeLink[] };
+/** 束ねる窓（日・1枚の「7日の同じ型」と同じ） */
+export const REVIEW_TYPE_DAYS = 7;
+/** 台帳の行にする線（7日の拾いの数の合計） */
+export const REVIEW_TYPE_MIN_N = 2;
+/** 振り返りの1枚の作り手の行（覆う行に数えない） */
+export const REVIEW_TYPE_SELF_ITEM = 2079;
+const REVIEW_TYPE_DECIDE_RE = /入れない|見送り|取り下げ/;
+const REVIEW_TYPE_CONT_RE = /[:(A-Za-z0-9_]/;
+const REVIEW_TYPE_CLOSED = new Set(["dropped", "withdrawn"]);
+/** 字にある型の家（「<頭>:*」の頭・区切りは空白・句読点・括弧・＝・・） */
+export function reviewTypeFamiliesOf(text: string | null | undefined): string[] {
+  return [...String(text ?? "").matchAll(/([^\s、。，,（）()「」【】＝・]+):\*/g)].map((m) => m[1]).filter(Boolean);
+}
+/** 字が型を名指すか: 型の字そのもの（後ろが型の続き「:」「(」英数でない）か、型の家（「<頭>:*」） */
+export function reviewTypeHit(text: string | null | undefined, type: string): boolean {
+  const s = String(text ?? "");
+  if (!type || !s) return false;
+  for (let i = s.indexOf(type); i >= 0; i = s.indexOf(type, i + 1)) {
+    const nx = s.charAt(i + type.length);
+    if (!nx || !REVIEW_TYPE_CONT_RE.test(nx)) return true;
+  }
+  return reviewTypeFamiliesOf(s).some((h) => type.startsWith(`${h}:`));
+}
+/** 対ごとの1枚（at＝対の答案と頼みの結果の一番新しい時刻 ms）→ 束ねた型に最後に出た時刻を付ける（純関数） */
+export function reviewTypesSeenOf(sheets: ReadonlyArray<{ at: number; sheet: { types?: readonly ReviewType[] | null } }>): ReviewTypeSeen[] {
+  const last = new Map<string, number>();
+  for (const x of sheets) for (const t of x?.sheet?.types ?? []) if (t?.type && Number.isFinite(x.at) && x.at > 0) last.set(t.type, Math.max(last.get(t.type) ?? 0, x.at));
+  return crossTypesOf(sheets.map((x) => x.sheet)).map((c) => { const ms = last.get(c.type); return { ...c, lastAt: ms ? new Date(ms).toISOString() : null }; });
+}
+/** 同じ型（minN 回以上）ごとに、覆う台帳の行・入れない決め・行の無い型に分ける（純関数・中身は上の理解の書面） */
+export function reviewTypeLinksOf(seen: readonly ReviewTypeSeen[], rows: readonly ReviewTypeLedgerRow[], o: { minN?: number; selfId?: number } = {}): ReviewTypeLinks {
+  const minN = o.minN ?? REVIEW_TYPE_MIN_N, self = o.selfId ?? REVIEW_TYPE_SELF_ITEM;
+  const isDecideLine = (l: string) => l.includes("振り返りの型") && REVIEW_TYPE_DECIDE_RE.test(l);
+  const texts = rows.map((r) => {
+    const lines = `${r.title ?? ""}\n${r.next_step ?? ""}`.split(/\r?\n/);
+    return { r, link: lines.filter((l) => !isDecideLine(l)).join("\n"), decide: lines.filter(isDecideLine) };
+  });
+  const out: ReviewTypeLinks = { types: 0, linked: [], decided: [], unlinked: [] };
+  for (const t of seen) {
+    if ((Number(t.n) || 0) < minN) continue;
+    out.types++;
+    const lastMs = t.lastAt ? Date.parse(t.lastAt) : NaN;
+    const covers = (r: ReviewTypeLedgerRow) => {
+      if (r.id === self || REVIEW_TYPE_CLOSED.has(String(r.stage ?? ""))) return false;
+      if (r.stage !== "done" && r.stage !== "on") return true;
+      // 済み・本番で on（柱の読みと同じく閉じた扱い）: 閉じた時刻（done_at・無ければ段の動いた progress_at）が型の最後に出た時刻より後の時だけ覆う＝閉じた後にまた出た型は覆わない
+      const d = Date.parse(r.done_at ?? r.progress_at ?? "");
+      return Number.isFinite(d) && Number.isFinite(lastMs) && d > lastMs;
+    };
+    const base = { type: t.type, reason: t.reason, n: t.n, pairs: t.pairs, ids: [...(t.ids ?? [])], lastAt: t.lastAt ?? null };
+    const linkRows = texts.filter((x) => covers(x.r) && reviewTypeHit(x.link, t.type)).map((x) => x.r.id);
+    if (linkRows.length) { out.linked.push({ ...base, rows: linkRows }); continue; }
+    const decideRows = texts.filter((x) => x.decide.some((l) => reviewTypeHit(l, t.type))).map((x) => x.r.id);
+    if (decideRows.length) { out.decided.push({ ...base, rows: decideRows }); continue; }
+    out.unlinked.push({ ...base, rows: [] });
+  }
+  return out;
+}

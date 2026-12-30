@@ -21,6 +21,8 @@ import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottleneck
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
+import { reviewTypeLinksVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
+import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM } from "../exam-review";
 import { examReviewGapsVerdict, EXAM_REVIEW_GAP_GRACE_MIN } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚
 import { GATE_TESTS } from "../changed-tests"; // 12/30 統括役（#2113）
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
@@ -203,6 +205,13 @@ const green: FlowFacts = {
   nightBaseOnce: { nights: [{ day: "2026-12-26", baseQueued: 1, oaQueued: 1, baseRan: 1, oaRan: 1 }], days: 3 },
   // 12/30 統括役（#2079 の線）: 2日の対 12 の1枚が全部ある形（12/30 15時台の追いつきの後の本物）
   examReviewGaps: { at: new Date(NOW - 3_600_000).toISOString(), days: 2, pairs: 12, running: 0, lone: 0, gaps: [], autoOff: false },
+  // 12/30 統括役（#2079 の線③）: 7日の2回以上の型が全部、台帳の行か入れない決めにある形
+  reviewTypeLinks: {
+    at: new Date(NOW - 3_600_000).toISOString(), days: 7, pairs: 12, sheets: 12, types: 2,
+    linked: [{ type: "土台が足りない:判断", reason: "土台が足りない", n: 18, pairs: 8, ids: ["q701"], lastAt: new Date(NOW - 7_200_000).toISOString(), rows: [1649] }],
+    decided: [{ type: "物差しの誤り:揺れ", reason: "物差しの誤り", n: 3, pairs: 2, ids: ["q580"], lastAt: new Date(NOW - 7_200_000).toISOString(), rows: [2079] }],
+    unlinked: [],
+  },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2201,4 +2210,29 @@ t("振り返りの1枚: 終わった対の1枚が全部＝緑・終わって線�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/examReviewGaps: examReviewGapsFacts\(nowMs\)/.test(src), "collectFlowFacts の返す物に examReviewGaps が無い");
   assert.ok(/reviewGapsOf\(d, examCacheRoot\(\), EXAM_REVIEW_GAP_DAYS, nowMs\)/.test(src) && /dirs = brainExamResultDirs\(\)/.test(src), "読み手は追いつきと同じ組み方（reviewGapsOf）で全部の答案の置き場を読む");
+});
+// 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 行の無い型の行（書く人＝統括役が台帳に・読む人＝この行）
+t("振り返りの同じ型: 全部が行か入れない決めにある＝緑・行の無い型が1つでも＝赤（型と数）・1枚が無い＝分からない・読めない＝赤・読んでいない＝分からない・置き場所と結び先", () => {
+  const K = "exam_review_types_ledger";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.ok(g.why.includes(`${REVIEW_TYPE_MIN_N}回以上の型が全部`) && g.why.includes("7日の対 12・1枚 12") && g.why.includes("行あり 1・入れない 1"), g.why);
+  const base = green.reviewTypeLinks!;
+  const un = (type: string, n: number) => ({ type, reason: "順番" as const, n, pairs: 2, ids: ["q592"], lastAt: null, rows: [] });
+  const bad = st({ ...green, reviewTypeLinks: { ...base, types: 4, unlinked: [un("順番:上書き:rule:two_stage_promise(pickup_unless_ack)", 5), un("順番:統括", 5)] } }, K);
+  assert.equal(bad.state, "bad");
+  assert.ok(bad.why.includes("行の無い同じ型 2") && bad.why.includes("順番:上書き:rule:two_stage_promise(pickup_unless_ack) 5") && bad.why.includes("順番:統括 5") && bad.why.includes("記憶頼み"), bad.why);
+  assert.equal(bad.ledgerItem, REVIEW_TYPE_SELF_ITEM, "赤は台帳 #2079 に結ぶ");
+  assert.equal(st({ ...green, reviewTypeLinks: { ...base, sheets: 0 } }, K).state, "unknown", "1枚が無い＝数えられない（1枚の無い対は exam_review_every_pair の赤）");
+  assert.equal(st({ ...green, reviewTypeLinks: null }, K).state, "bad");
+  assert.equal(st({ ...green, reviewTypeLinks: undefined }, K).state, "unknown");
+  assert.equal(reviewTypeLinksVerdict({ ...base, unlinked: [un("x:y", 2)] }).state, "bad", "判定だけでも同じ");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("exam_review_every_pair") + 1, "1枚の行の後");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.ok(row.kb?.includes("8c118a18") && row.owner === "統括役" && row.next.includes("振り返りの型:") && row.next.includes("入れない") && row.must.includes("crossTypesOf") && row.label.includes(`${REVIEW_TYPE_DAYS}日で${REVIEW_TYPE_MIN_N}回以上`), "決まりの元・持ち主・次の一手・束ね方");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/reviewTypeLinks: pillarLedger \? pillarLedger\.reviewTypes : null/.test(src), "collectFlowFacts の返す物に reviewTypeLinks が無い");
+  assert.ok(/reviewTypes: reviewTypeLinkFacts\(data, nowMs\)/.test(src), "台帳は柱の読みの1回（data）を使い回す");
+  assert.ok(/reviewSheetsOf\(d, examCacheRoot\(\), REVIEW_TYPE_DAYS, nowMs\)/.test(src) && /reviewTypeLinksOf\(reviewTypesSeenOf\(sheets\), rows\)/.test(src), "1枚は追いつきと同じ組み方・束ね方で読む");
 });

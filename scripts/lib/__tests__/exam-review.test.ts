@@ -5,7 +5,8 @@ import {
   baselineLabelOf, bundleNoteOf, classifyPick, codesOfPathLabel, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, goldDriftOf, jobEnvDiffOf, kindOverrideOf, maskName, MATERIAL_KINDS, materialKindsOf, matGapMismatchOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawAixCodeOf, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
-import { acceptMapOf, doneLabelOf, goldMapOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, reviewTypeFamiliesOf, reviewTypeHit, reviewTypeLinksOf, reviewTypesSeenOf } from "../exam-review"; // 2026-12-30 統括役（#2079 の線③）
+import { acceptMapOf, doneLabelOf, goldMapOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, reviewSheetsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
 import { writerLabelHash } from "../exam-owner-standard";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -230,6 +231,84 @@ t("1枚の無い対（reviewGapsOf）: 係が両方終えた対で1枚が無い�
         && by("aa-on-1230")?.sheetAt === new Date(NOW - 120 * 60_000).toISOString() && by("aa-on-1230")?.newestAt === new Date(NOW - 59 * 60_000).toISOString()
         && by("dd-on-1230")?.sheetAt === null && by("dd-on-1230")?.newestAt === new Date(NOW - 29 * 60_000).toISOString()
         && reviewGapsOf(res, cache, 4, NOW).pairs === 5;
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  })());
+
+// ─── 流れの点検の事実（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 型の字と家・最後に出た時刻・覆う行 ───
+t("型の家（reviewTypeFamiliesOf）: 「<頭>:*」の頭だけ・前の句読点と・で切る・家の無い字と空は空",
+  reviewTypeFamiliesOf("（届いていない:材料:*・31問）").join() === "届いていない:材料"
+  && reviewTypeFamiliesOf("振り返りの型: 土台が足りない:不足→人へ:*（20問）").join() === "土台が足りない:不足→人へ"
+  && reviewTypeFamiliesOf("31問・届いていない:材料:* と 順番:* の2つ").join("|") === "届いていない:材料|順番"
+  && reviewTypeFamiliesOf("土台が足りない:判断 18").length === 0 && reviewTypeFamiliesOf(null).length === 0 && reviewTypeFamiliesOf("").length === 0);
+t("型の字（reviewTypeHit）: 字そのもの（終わり・後ろが型の続きでない）か家・長い型の頭だけ（後ろが「:」「(」）は名指さない・空は外れ",
+  reviewTypeHit("振り返りの型: 土台が足りない:判断 18（q701）", "土台が足りない:判断") && reviewTypeHit("物差しの誤り:揺れ", "物差しの誤り:揺れ")
+  && !reviewTypeHit("順番:上書き:rule:two_stage_promise(x)", "順番:上書き") && !reviewTypeHit("順番:上書き:rule:two_stage_promise(pickup_unless_ack)", "順番:上書き:rule:two_stage_promise")
+  && reviewTypeHit("順番:上書き:rule:two_stage_promise(pickup_unless_ack) が探す約束", "順番:上書き:rule:two_stage_promise(pickup_unless_ack)")
+  && reviewTypeHit("（届いていない:材料:*・31問）", "届いていない:材料:見積書") && !reviewTypeHit("（届いていない:材料:*・31問）", "届いていない:材料") && reviewTypeHit("届いていない:*", "届いていない:材料:見積書")
+  && !reviewTypeHit("", "x") && !reviewTypeHit("x", "") && !reviewTypeHit(null, "x"));
+t("最後に出た時刻（reviewTypesSeenOf）: 型ごとに対の一番新しい時刻の最大・数は束ねと同じ・時刻の無い対は時刻に使わない",
+  (() => {
+    const T1 = Date.parse("2026-12-29T10:00:00Z"), T2 = Date.parse("2026-12-30T10:00:00Z");
+    const ty = (type: string, n: number) => ({ type, reason: "順番" as const, n, ids: ["q1"] });
+    const s = reviewTypesSeenOf([{ at: T1, sheet: { types: [ty("順番:統括", 2), ty("順番:a", 1)] } }, { at: T2, sheet: { types: [ty("順番:統括", 3)] } }, { at: 0, sheet: { types: [ty("順番:b", 4)] } }]);
+    const by = (k: string) => s.find((x) => x.type === k);
+    return by("順番:統括")?.n === 5 && by("順番:統括")?.pairs === 2 && by("順番:統括")?.lastAt === new Date(T2).toISOString()
+      && by("順番:a")?.lastAt === new Date(T1).toISOString() && by("順番:b")?.lastAt === null && by("順番:b")?.n === 4 && s[0].type === "順番:統括";
+  })());
+t("覆う行（reviewTypeLinksOf）: 開いた行の字か家＝行あり・#2079 の字は覆わない・済み／on は閉じた時刻が最後に出た後だけ・dropped は覆わない・入れないの1行は数だけ（その1行は覆いに数えない）・線の下は数えない",
+  (() => {
+    const LAST = "2026-12-30T10:00:00.000Z", BEFORE = "2026-12-29T10:00:00.000Z", AFTER = "2026-12-30T12:00:00.000Z";
+    const s = (type: string, n: number, lastAt: string | null = LAST) => ({ type, reason: "順番" as const, n, pairs: 2, ids: ["q1"], lastAt });
+    const seen = [
+      s("土台が足りない:判断", 18), s("届いていない:材料:見積書", 2), s("順番:統括", 5), s("物差しの誤り:揺れ", 3), s("物差しの誤り:正解が変わった", 2),
+      s("順番:上書き:brain:aix_follows_contract(reply)", 5), s("分けられない:絞れない", 8), s("土台が足りない:文", 1), s("土台が足りない:不足→人へ:見積書", 2), s("順番:上書き:rule:x", 2),
+    ];
+    const rows = [
+      { id: 1649, stage: "testing", title: "書き手の札", next_step: "振り返りの型: 土台が足りない:判断 18（q701）" },
+      { id: 2124, stage: "todo", title: "振り返りの1枚の同じ型（8日）: （届いていない:材料:*・31問）", next_step: null },
+      { id: 2079, stage: "building", title: "振り返り", next_step: "順番:統括 5\n振り返りの型: 物差しの誤り:揺れ は入れない（揺れは --reps で見る）\n土台が足りない:文 1" },
+      { id: 900, stage: "done", title: "正解の照らし直し", next_step: "物差しの誤り:正解が変わった", done_at: AFTER },
+      { id: 901, stage: "done", title: "aix_follows_contract", next_step: "順番:上書き:brain:aix_follows_contract(reply) を直した", done_at: BEFORE },
+      { id: 902, stage: "dropped", title: "分けられない:絞れない の二分", next_step: null },
+      { id: 903, stage: "todo", title: "内覧の材料", next_step: "振り返りの型: 土台が足りない:不足→人へ:見積書 は見送り（会話に無い）" },
+      { id: 904, stage: "on", title: "上書きの決まり", next_step: "順番:上書き:rule:x", done_at: null, progress_at: AFTER },
+    ];
+    const r = reviewTypeLinksOf(seen, rows);
+    const names = (xs: Array<{ type: string }>) => xs.map((x) => x.type).sort().join("|");
+    const rowsOf = (k: string) => [...r.linked, ...r.decided].find((x) => x.type === k)?.rows.join();
+    return r.types === 9
+      && names(r.linked) === ["土台が足りない:判断", "届いていない:材料:見積書", "物差しの誤り:正解が変わった", "順番:上書き:rule:x"].sort().join("|")
+      && names(r.decided) === ["物差しの誤り:揺れ", "土台が足りない:不足→人へ:見積書"].sort().join("|")
+      && names(r.unlinked) === ["順番:統括", "順番:上書き:brain:aix_follows_contract(reply)", "分けられない:絞れない"].sort().join("|")
+      && rowsOf("土台が足りない:判断") === "1649" && rowsOf("届いていない:材料:見積書") === "2124" && rowsOf("物差しの誤り:揺れ") === "2079" && rowsOf("土台が足りない:不足→人へ:見積書") === "903"
+      && r.unlinked.every((x) => x.rows.length === 0) && r.linked.find((x) => x.type === "土台が足りない:判断")?.lastAt === LAST
+      && reviewTypeLinksOf(seen, rows, { minN: 1 }).types === 10 && reviewTypeLinksOf(seen, rows, { selfId: 0 }).linked.some((x) => x.type === "順番:統括")
+      && reviewTypeLinksOf([s("順番:上書き:brain:aix_follows_contract(reply)", 5, null)], rows).unlinked.length === 1 // 最後に出た時刻が読めない型は、済みの行で覆わない
+      && reviewTypeLinksOf([], rows).types === 0 && reviewTypeLinksOf(seen, []).unlinked.length === 9
+      && REVIEW_TYPE_MIN_N === 2 && REVIEW_TYPE_SELF_ITEM === 2079 && REVIEW_TYPE_DAYS === 7;
+  })());
+t("7日の対の1枚（reviewSheetsOf）: 係が両方終えた対の1枚だけ・時刻は対の答案と頼みの一番新しい物・1枚の無い対と流れ中は入れない・読めない1枚は数えない・名札は全部の対",
+  (() => {
+    const root = mkdtempSync(join(tmpdir(), "exam-review-sheets-"));
+    try {
+      const res = join(root, "results"), cache = join(root, "cache"), q = join(cache, "exam-queue", "results"), rv = join(cache, "exam-review");
+      for (const d of [res, q, rv]) mkdirSync(d, { recursive: true });
+      const NOW = Date.parse("2026-12-30T12:00:00Z");
+      const put = (f: string, minsAgo: number, body = "{}\n") => { writeFileSync(f, body); const x = (NOW - minsAgo * 60_000) / 1000; utimesSync(f, x, x); };
+      const sheet = (types: Array<{ type: string; n: number }>) => JSON.stringify({ on: "x", off: "y", types: types.map((t) => ({ ...t, reason: "順番", ids: ["q1"] })) });
+      const pair = (x: string, on: number, off: number, jobOn: number | null, jobOff: number | null, body: string | null) => {
+        put(join(res, `${x}-on-1230.jsonl`), on); put(join(res, `${x}-off-1230.jsonl`), off);
+        if (jobOn !== null) put(join(q, `${x}-on-1230.json`), jobOn);
+        if (jobOff !== null) put(join(q, `${x}-off-1230.json`), jobOff);
+        if (body !== null) put(join(rv, `${x}-on-1230.json`), 1, body);
+      };
+      pair("aa", 60, 90, 59, 89, sheet([{ type: "順番:統括", n: 2 }])); // 1枚あり
+      pair("bb", 30, 40, 29, 39, null); // 1枚が無い＝入れない
+      pair("cc", 60, 5, 59, null, sheet([{ type: "順番:統括", n: 9 }])); // off の頼みが流れ中＝入れない
+      pair("dd", 20, 25, 19, 24, "{壊れ"); // 読めない1枚＝数えない
+      const g = reviewSheetsOf(res, cache, 7, NOW);
+      return g.pairs.slice().sort().join() === "aa-on-1230,bb-on-1230,cc-on-1230,dd-on-1230" && g.sheets.length === 1 && g.sheets[0].on === "aa-on-1230"
+        && g.sheets[0].at === NOW - 59 * 60_000 && g.sheets[0].sheet.types?.[0]?.type === "順番:統括";
     } finally { rmSync(root, { recursive: true, force: true }); }
   })());
 

@@ -59,7 +59,9 @@ import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-f
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
 import { EXAM_REVIEW_GAP_DAYS, type ExamReviewGapsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚が出る
-import { reviewGapsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）
+import { reviewGapsOf, reviewSheetsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）・7日の対の1枚（#2079 の線③）
+import { reviewTypeLinksOf, reviewTypesSeenOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
+import type { ReviewTypeLinksFact } from "./lib/improve-flow-bottlenecks";
 import { reviewAutoOn } from "./lib/exam-review-auto"; // 同上: 係の手を止める札（EXAM_REVIEW_AUTO=off）
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
@@ -311,6 +313,22 @@ export function examReviewGapsFacts(nowMs = Date.now(), dirs = brainExamResultDi
     return { at: new Date(nowMs).toISOString(), days: EXAM_REVIEW_GAP_DAYS, pairs: sum("pairs"), running: sum("running"), lone: sum("lone"), gaps, autoOff: !reviewAutoOn(process.env) };
   } catch { return null; }
 }
+/**
+ * 2026-12-30 統括役（#2079 の線③「同じ型が2回以上の物は柱の子の台帳の行になる」）: 7日の対の1枚の型を束ね、型ごとに覆う台帳の行を探す（読むだけ・LLM 0）。
+ *   1枚は上と同じ置き場（brainExamResultDirs の対・同じ名札は1回）・台帳の行は呼ぶ側の全部の読み（pillarLedgerFacts の1回の読みを使い回す＝DB を2回読まない）。
+ *   置き場が1つも無い・読めない時は null（赤）
+ */
+export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow>, nowMs = Date.now(), dirs = brainExamResultDirs()): ReviewTypeLinksFact | null {
+  try {
+    const got = dirs.filter((d) => existsSync(d)).map((d) => reviewSheetsOf(d, examCacheRoot(), REVIEW_TYPE_DAYS, nowMs));
+    if (!got.length) return null;
+    const pairs = new Set(got.flatMap((g) => g.pairs));
+    const seenOn = new Set<string>();
+    const sheets = got.flatMap((g) => g.sheets).filter((x) => (seenOn.has(x.on) ? false : (seenOn.add(x.on), true)));
+    const links = reviewTypeLinksOf(reviewTypesSeenOf(sheets), rows);
+    return { at: new Date(nowMs).toISOString(), days: REVIEW_TYPE_DAYS, pairs: pairs.size, sheets: sheets.length, ...links };
+  } catch { return null; }
+}
 /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: changed-tests の回の記録（<exam-cache>/changed-tests/runs.jsonl・scripts/changed-tests.ts が書く）と origin/main の頭。
  *  記録が無ければ null（git は読まない）。祖先かは git merge-base --is-ancestor・その後に変わったのはコードと試験のファイルだけ（文書は数えない）。DB を使わない */
 export function changedTestsFacts(dir = examCacheRoot(), cwd = process.cwd()): ChangedTestsFact | null {
@@ -526,14 +544,14 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
   // 2026-12-30 統括役（#2093・KB e1b48e32）: 線の門。同じ台帳の読みを使い、数で読める線の物差しだけ quality_daily を14日読む（物差しの名前で絞る・線が無ければ読まない）
   const lines = await fetchLineLatest(sb, data.filter(lineTarget).flatMap((r) => parseLine(r.next_step).terms), nowMs).catch(() => null);
   const closeLine = lines && !lines.error ? closeLineFacts(data, lines.latest, nowMs) : null;
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine };
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine, reviewTypes: reviewTypeLinkFacts(data, nowMs) };
 }
 
 /** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
@@ -1271,6 +1289,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,
     gapFourPoints: pillarLedger?.gapFourPoints ?? null, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点
     closeLine: pillarLedger?.closeLine ?? null, // 2026-12-30 統括役（#2093）: 線に届くまで閉じない門
+    reviewTypeLinks: pillarLedger ? pillarLedger.reviewTypes : null, // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
     threads,
     workers,
     metrics,
