@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { envDiffNamesOf, examReviewOf, reviewLines, type ExamKeys, type ReviewRow } from "./lib/exam-review";
+import { bundleNoteOf, envDiffNamesOf, examReviewOf, reviewLines, type ExamKeys, type ReviewRow } from "./lib/exam-review";
 import { examStageKeys } from "./lib/exam-scope";
 import { envCheckOf, PRE_SECRET_NAME_RE } from "./lib/exam-pre-decision-same";
 import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, switchNamesOf } from "./exam-pre-decision-same";
@@ -72,24 +72,28 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
     if (!onL || !offL) { console.error("使い方: --on=<label> --off=<label>（scripts/exam-review.ts の頭を見る）"); process.exit(2); }
     const results = resolve(opt("results") || "scripts/brain-exam/results");
     const problems = opt("problems") || join(dirname(results), "problems.json");
+    // 答案が無い側も1枚は出す（#2079 の線「振り返りが出ない試験 0」・12/29 の晩の全部 on は通信の落ちで答案のファイルが無かった）
     const side = (label: string) => {
       const file = join(results, `${label}.jsonl`);
       const text = readOr(file);
-      if (text === null) { console.error(`答案が無い: ${file}`); process.exit(2); }
       const metaText = readOr(metaFileOf(file));
-      return { label, ...rowsOfJsonl(text), metaText, env: envSideOfTexts(metaText, readOr(matmissFileOf(file))), head: headOfMetaText(metaText) };
+      return { label, ...(text === null ? { rows: [] as ReviewRow[], bad: 0 } : rowsOfJsonl(text)), missing: text === null, metaText, env: envSideOfTexts(metaText, readOr(matmissFileOf(file))), head: headOfMetaText(metaText) };
     };
     const off = side(offL), on = side(onL);
-    // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → meta.switches の違い の順（_STAGE も同じスイッチ）
+    const cacheRoot = (await import("./lib/llm-cassette")).examCacheRoot();
+    // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → off と on の env で値の違うスイッチ → meta.switches の違い の順（_STAGE も同じスイッチ）
     const given = switchNamesOf(opt("switch"));
     const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
     const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
-    const tested = given.length ? withStage(given) : noteOn ? withStage(noteOn) : switchDiffOf(off.metaText, on.metaText);
-    const testedFrom = given.length ? "--switch" : noteOn ? "晩の組の控え" : "meta.switches の違い";
-    const env = off.env && on.env ? envCheckOf(off.env, on.env, tested) : null;
     const diffNames = envDiffNamesOf(off.env, on.env);
+    const actualSw = diffNames ? [...diffNames].filter((k) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)).sort() : null;
+    const tested = given.length ? withStage(given) : noteOn ? withStage(noteOn) : actualSw?.length ? actualSw : switchDiffOf(off.metaText, on.metaText);
+    const testedFrom = given.length ? "--switch" : noteOn ? "晩の組の控え" : actualSw?.length ? "off と on の env の違い" : "meta.switches の違い";
+    const env = off.env && on.env ? envCheckOf(off.env, on.env, tested) : null;
     const testedDiff = diffNames ? tested.filter((n) => diffNames.has(n)).length : null;
-    const cacheRoot = (await import("./lib/llm-cassette")).examCacheRoot();
+    // 頼みのスイッチ（係の結果の switch）と実際の違いが合わない時は「束で比べた」の注（W1 の cat1943e・q003r の形）
+    const declaredOf = (label: string): string[] => { try { const t = readOr(join(cacheRoot, "exam-queue", "results", `${label}.json`)); return t ? switchNamesOf(String((JSON.parse(t) as { switch?: unknown }).switch ?? "").split(/[（(]/)[0]) : []; } catch { return []; } };
+    const declared = given.length ? given : declaredOf(onL).length ? declaredOf(onL) : declaredOf(offL);
     const stageOf = (t: string | null) => { try { return String((t ? (JSON.parse(t) as { stage?: unknown }) : {}).stage ?? ""); } catch { return ""; } };
     const stage = stageOf(on.metaText) === "brain" && stageOf(off.metaText) === "brain" ? "brain" : "draft";
     // 答案の置き場（<repo>/scripts/brain-exam/results）の3つ上が、流した版の倉庫（git の読みはそこで）
@@ -101,6 +105,9 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
       env, heads: { off: off.head, on: on.head }, examKeys, testedDiff,
     });
     sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
+    for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
+    const bundle = !noteOn && actualSw ? bundleNoteOf(declared, actualSw) : null;
+    if (bundle) sheet.warnings.push(bundle);
     if (on.bad || off.bad) sheet.warnings.push(`読めない行 on ${on.bad}・off ${off.bad}`);
     if (!existsSync(problems)) sheet.warnings.push("問題集を読めない（正解の道が無い＝順番・土台の分けが弱い）");
     for (const l of reviewLines(sheet)) console.log(l);

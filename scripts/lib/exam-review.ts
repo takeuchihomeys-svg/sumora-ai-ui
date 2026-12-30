@@ -26,7 +26,7 @@
 import { compareProblem, type Cmp, type RowLite } from "./exam-brain";
 import { missLayerOf, routeClassOf, type MissRow } from "./exam-miss-layer";
 import { rowMarksOf, targetMarkOf } from "./exam-snapshot-need";
-import { headsVerdictOf, type PreEnvCheck, type PreEnvSide, type PreHeads } from "./exam-pre-decision-same";
+import { headsVerdictOf, PRE_SECRET_NAME_RE, type PreEnvCheck, type PreEnvSide, type PreHeads } from "./exam-pre-decision-same";
 
 export const REVIEW_REASONS = ["届いていない", "順番", "組み合わせのぶつかり", "土台が足りない", "物差しの誤り", "分けられない"] as const;
 export type ReviewReason = (typeof REVIEW_REASONS)[number];
@@ -78,8 +78,35 @@ export function newMarksOf(onRows: readonly ReviewRow[], offRows: readonly Revie
   const off = lit(offRows);
   return new Set([...lit(onRows)].filter((k) => !off.has(k)));
 }
-/** スイッチの名前（_STAGE は本体の名前に・重ねない・並べる） */
-export function switchBaseNames(names: readonly string[]): string[] { return [...new Set(names.map((n) => String(n ?? "").trim().replace(/_STAGE$/, "")).filter(Boolean))].sort(); }
+/** 1枚に出す名前（鍵の形の名前は伏せる・W2 の PRE_SECRET_NAME_RE と同じ線。NEAR_MAP_KEY のようなスイッチも伏せる＝安全側） */
+export const maskName = (n: string): string => (PRE_SECRET_NAME_RE.test(n) ? "（鍵の形の名前）" : n);
+/**
+ * 頼みのスイッチ（--switch・宣言）より、off と on で実際に値の違うスイッチが多い時の注（純関数）。束で比べた＝1本の効きとは言えない。
+ *   12/30: W1 の cat1943e・q003r は頼みが AIX_CATALOG_DECIDED だけで、on の組の env に DOC_FACT_AIX=on・CHECK_SOURCE_AXIS=on も入っていた（off は3本とも既定）
+ */
+export function bundleNoteOf(declared: readonly string[], actual: readonly string[]): string | null {
+  const d = new Set(switchBaseNames(declared)), a = switchBaseNames(actual);
+  const extra = a.filter((x) => !d.has(x));
+  if (!d.size || !extra.length) return null;
+  return `頼みのスイッチは ${[...d].map(maskName).join("・")} だけ・off と on で値の違うスイッチは ${a.length} 本（ほかに ${extra.slice(0, 4).map(maskName).join("・")}${extra.length > 4 ? ` ほか ${extra.length - 4}` : ""}）＝束で比べた（1本の効きとは言えない）`;
+}
+/**
+ * スイッチの名前（_STAGE は本体の名前に・重ねない・並べる・純関数）。
+ *   12/30: 名前そのものが _STAGE で終わる本物（ESTIMATE_NEXT_BY_STAGE・FIRST_CONTACT_READY_TWO_STAGE）は外さない。
+ *   台本は本体と段を並べて渡す（X と X_STAGE）ので、X_STAGE_STAGE が並ぶ名前は本物と分かる。並びが無い時は isReal（印の名簿）で見る。
+ *   外し過ぎると、無い名前（ESTIMATE_NEXT_BY）が1本増え、1本の比べが2本に見えて「印の抜け」を拾えなかった（12/28 の組で 330→332）。
+ */
+export function switchBaseNames(names: readonly string[], isReal?: (n: string) => boolean): string[] {
+  const all = new Set(names.map((n) => String(n ?? "").trim()).filter(Boolean));
+  const baseOf = (n: string): string => {
+    const b = n.replace(/_STAGE$/, "");
+    if (b === n || all.has(b)) return b; // 本体の名前・本体と並ぶ段の名前
+    if (all.has(`${n}_STAGE`)) return n; // 本体と段が並ぶ本物（名前そのものが _STAGE で終わる）
+    if (isReal?.(n) && !isReal(b)) return n; // 印の名簿で本物と分かる
+    return b; // 段の名前だけが違う（本体は同じ値か無い）
+  };
+  return [...new Set([...all].map(baseOf))].sort();
+}
 export type MarkOf = (sw: string) => string | null;
 /** 2つの回の env の写しで値の違う名前（envFp.pairs と switches の両方・純関数・W2 の envCheckOf と同じ集め方）。読めない時は null */
 export function envDiffNamesOf(off: PreEnvSide | null | undefined, on: PreEnvSide | null | undefined): Set<string> | null {
@@ -125,7 +152,7 @@ export function sheetMeasureOf(env: PreEnvCheck | null | undefined, heads: PreHe
   } else if (env.verdict === "switch_same" && !stop) {
     // W2 の envCheckOf の switch_same は「試すスイッチが全部は違わない」（1〜2本の比べ向け）。全部 on の組（330 本）は _STAGE の無い名前でも当たるので、
     //   違う名前の数（testedDiff）が分かる時は 0 本の時だけ止め、一部だけ同じなら注にする（読めない時は今まで通り止める）
-    if (typeof testedDiff === "number" && testedDiff > 0) warn.push(`試すスイッチのうち off と on で違う名前は ${testedDiff}（残りは両方で同じ値か両方に無い）`);
+    if (typeof testedDiff === "number" && testedDiff > 0) warn.push(`試すスイッチの名前（_STAGE を含む）のうち off と on で値の違う物は ${testedDiff}（残りは両方で同じ値か両方に無い）`);
     else stop = "試すスイッチが off と on で同じ";
   }
   return { stop, warn };
@@ -139,7 +166,8 @@ export type PickCtx = {
 };
 /** 拾った1問を5つの訳のどれかに分ける（上から最初に当たった物・純関数） */
 export function classifyPick(c: PickCtx): ReviewPick {
-  const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5) });
+  const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5).map(maskName) });
+  const shown = c.reached.map(maskName);
   const markOf = c.markOf ?? targetMarkOf;
   if (c.sheetStop) return out("物差しの誤り", "対", c.sheetStop);
   if (!valid(c.on).length || !valid(c.off).length) return out("物差しの誤り", "答案なし", "片方の答案が失敗だけ");
@@ -168,11 +196,11 @@ export function classifyPick(c: PickCtx): ReviewPick {
   if (ml?.layer === "conductor") return out("順番", "統括", ml.why);
   if (c.kind === "worse" && c.reachedMarks.length >= 2) {
     // 印が 2〜3 種なら名前を挙げて「ぶつかり」。それより多い（全部 on の組で 20〜34 種）と1本に絞れない＝半分ずつ on で分ける（realmiss-table-run --bisect）
-    if (c.reachedMarks.length <= 3) return out("組み合わせのぶつかり", c.reached.slice(0, 2).join("+"), `違うスイッチ ${c.reached.length} 本の印（${c.reachedMarks.length} 種）が on で新しく出た（${c.reached.slice(0, 3).join("・")}）`);
+    if (c.reachedMarks.length <= 3) return out("組み合わせのぶつかり", shown.slice(0, 2).join("+"), `違うスイッチ ${c.reached.length} 本の印（${c.reachedMarks.length} 種）が on で新しく出た（${shown.slice(0, 3).join("・")}）`);
     return out("分けられない", "絞れない", `on で新しく出た印が ${c.reachedMarks.length} 種（スイッチ ${c.reached.length} 本）＝1本に絞れない（半分ずつ on で分ける）`);
   }
   if (c.kind === "worse" && !c.reached.length) {
-    if (c.switches.length === 1 && markOf(c.switches[0])) return out("物差しの誤り", "印の抜け", `試すスイッチ ${c.switches[0]} の印が出ていないのに悪くなった（揺れか印の抜け）`);
+    if (c.switches.length === 1 && markOf(c.switches[0])) return out("物差しの誤り", "印の抜け", `試すスイッチ ${maskName(c.switches[0])} の印が出ていないのに悪くなった（揺れか印の抜け）`);
     return out("分けられない", "印なし", `印のある試すスイッチが1本も届いていない（試すスイッチ ${c.switches.length} 本・印の無いスイッチの差か揺れ）`);
   }
   if (ml?.layer === "brain") return out("土台が足りない", "判断", ml.why);
@@ -220,7 +248,7 @@ const dupCount = (rows: readonly ReviewRow[]) => { const s = new Set<string>(); 
 /** 振り返りの1枚（純関数） */
 export function examReviewOf(i: ReviewInput): ReviewSheet {
   const markOf = i.markOf ?? targetMarkOf;
-  const switches = switchBaseNames(i.switches);
+  const switches = switchBaseNames(i.switches, (n) => !!markOf(n));
   const marked = switches.filter((sw) => !!markOf(sw));
   const warnings: string[] = [];
   if (i.on.label && i.on.label === i.off.label) warnings.push(`on と off が同じ名札（${i.on.label}）`);

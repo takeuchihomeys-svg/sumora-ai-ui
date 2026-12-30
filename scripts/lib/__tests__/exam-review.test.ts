@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  classifyPick, envDiffNamesOf, examReviewOf, newMarksOf, overrideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines,
+  bundleNoteOf, classifyPick, envDiffNamesOf, examReviewOf, maskName, newMarksOf, overrideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -28,6 +28,11 @@ t("新しく出た印: on で >0 かつ off のどの回にも無い・失敗の
   [...newMarksOf([row({ id: "q", brain: { material_marks: { mark_a: 1, mark_b: 1, mark_x: "文字" } } }), row({ id: "q", error: "x", brain: { material_marks: { mark_c: 1 } } })], [row({ id: "q", brain: { material_marks: { mark_b: 2 } } })])].join() === "mark_a");
 t("新しく出た印: 書き手の印（draft.marks・writerMarks）も合わせる", newMarksOf([row({ id: "q", draft: { marks: { mark_d: 1 } }, writerMarks: { mark_e: 1 } })], [row({ id: "q" })]).size === 2);
 t("スイッチの名前: _STAGE は本体へ・重ねない・並べる", switchBaseNames(["SW_B_STAGE", "SW_A", "SW_B", " ", "SW_A_STAGE"]).join() === "SW_A,SW_B");
+t("スイッチの名前: 名前そのものが _STAGE で終わる本物は外さない（並びで・印の名簿で）・段だけ違う時は本体（12/28 の 330→332 の形）",
+  switchBaseNames(["E_NEXT_BY_STAGE", "E_NEXT_BY_STAGE_STAGE", "SW_A", "SW_A_STAGE"]).join() === "E_NEXT_BY_STAGE,SW_A"
+  && switchBaseNames(["F_TWO_STAGE"], (n) => n === "F_TWO_STAGE").join() === "F_TWO_STAGE"
+  && switchBaseNames(["G_STAGE"]).join() === "G" && switchBaseNames(["G_STAGE"], () => false).join() === "G"
+  && examReviewOf({ on: { label: "a", rows: [] }, off: { label: "b", rows: [] }, accept: new Map(), switches: ["E_NEXT_BY_STAGE", "E_NEXT_BY_STAGE_STAGE"] }).switches.n === 1);
 t("届いた試すスイッチ: 目当ての印が新しく出た物だけ（印の無いスイッチは数えない）", reachedSwitches(["SW_A", "SW_B", "NO_MARK"], new Set(["mark_a"]), markOf).join() === "SW_A");
 t("道の揺れ: 2回以上で ○ と ✕ が混ざる時だけ（失敗の行は見ない）", pathMixed([row({ id: "q" }), fail("q", "返信")]) && !pathMixed([row({ id: "q" })]) && !pathMixed([row({ id: "q" }), fail("q", "返信", { error: "x" })]));
 
@@ -114,6 +119,16 @@ const noMark = examReviewOf({ on: { label: "a", rows: [row({ id: "q3" })] }, off
 t("悪い入力: 試すスイッチに目当ての印が無い時は「届かず」を拾わない（全部が届かずになるのを止める）・注に出す", noMark.byKind.notReached === 0 && noMark.warnings.some((w) => /目当ての印が1つも無い/.test(w)));
 const stopped = examReviewOf({ on: { label: "a", rows: on }, off: { label: "b", rows: off }, accept, switches: ["SW_A"], env: { verdict: "differ", tested: ["SW_A"], others: ["SNAP"], run: [], hidden: 0 }, heads: { off: "h", on: "h" }, markOf });
 t("悪い入力: 対の env が違う時は拾いが全部 物差しの誤り:対", stopped.picks.length > 0 && stopped.picks.every((p) => p.type === "物差しの誤り:対"));
+
+// ─── 束の注・伏せ ───
+t("束の注: 頼みが1本で実際は3本違う → 注（ほかの名前）・同じなら null・頼みが無ければ null",
+  /束で比べた/.test(bundleNoteOf(["AIX_CATALOG_DECIDED"], ["AIX_CATALOG_DECIDED", "CHECK_SOURCE_AXIS", "DOC_FACT_AIX", "AIX_CATALOG_DECIDED_STAGE"]) ?? "")
+  && /3 本/.test(bundleNoteOf(["AIX_CATALOG_DECIDED"], ["AIX_CATALOG_DECIDED", "CHECK_SOURCE_AXIS", "DOC_FACT_AIX"]) ?? "")
+  && bundleNoteOf(["SW_A"], ["SW_A", "SW_A_STAGE"]) === null && bundleNoteOf([], ["SW_A", "SW_B"]) === null);
+t("伏せ: 鍵の形の名前は1枚に出さない（拾いのスイッチ・ぶつかりの名前・束の注）",
+  maskName("NEAR_MAP_KEY") === "（鍵の形の名前）" && maskName("SW_A") === "SW_A"
+  && (() => { const p = classifyPick(ctx({ on: [fail("q1", "AIX:x", { raw: { reply_mode: "aix" } })], reached: ["NEAR_MAP_KEY", "SW_B"], reachedMarks: ["mark_k", "mark_b"] })); return !JSON.stringify(p).includes("NEAR_MAP_KEY") && p.reason === "組み合わせのぶつかり"; })()
+  && !(bundleNoteOf(["SW_A"], ["SW_A", "OTHER_TOKEN_X"]) ?? "").includes("OTHER_TOKEN_X"));
 
 // ─── 台本の小さな関数 ───
 t("控えの置き場: 部分の名札 -m/-a/-g を外す", realmissNoteFileOf("R", "rt-on-1228-m").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json" && realmissNoteFileOf("R", "rt-on-1228").replace(/\\/g, "/") === "R/rt-on-1228.realmiss.json");
