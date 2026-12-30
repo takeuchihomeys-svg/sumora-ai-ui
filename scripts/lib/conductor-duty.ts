@@ -98,8 +98,12 @@ export const PART_KEYS_1228: Readonly<Record<string, readonly string[]>> = {
   "route.now": ["property_stage", "map_tree"],
   "route.path": ["station_expect", "map_tree_routes", "map_tree_routes_fit"],
 };
+/** 2026-12-30 作業員W1（台帳 #598 ③・ALL_REPLY_KEEP_SEARCH_NOW）: 探す今の番の守りの印（app/lib/conductor-ownership の search_now_keep_aix）を、同じ出口の守り tiers_keep_pickup_aix と同じ道筋（route.path）の土台の下へ（ほかの表は触らない） */
+export const PART_KEYS_1230: Readonly<Record<string, readonly string[]>> = {
+  "route.path": ["search_now_keep_aix"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? []), ...(PART_KEYS_1230[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 

@@ -302,6 +302,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "IMAGE_LEDGER_ROOM_JO", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（案A の土台）: 台帳の書き起こしに間取り図の部屋の名前と帖を字のまま1行で写す（読めない・字の無い部屋は写さない）
   { name: "AIX_REC_JO_FROM_LEDGER_ONLY", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（竹内さん決め 案A）: 物件オススメの1通目の帖数は資料（台帳の書き起こし・売上サポの資料）に字で有る時だけ（=shadow でログだけ・台帳が無い時は外さない）
   { name: "BRAIN_TIERS_KEEP_PICKUP_AIX", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q547・q549）: 条件の段で探せる条件が揃い・探す約束への了承だけの番は、ブレインの物件の AIX を最後の書き換え（all_reply）から守る（送れる候補の記録が無くても守る＝竹内さんの決め 12/02 19時台）
+  { name: "ALL_REPLY_KEEP_SEARCH_NOW", defaultStage: { kind: "off" } }, // 2026-12-30 作業員W1（台帳 #598 ③・統括役 12/30 の OK の書面）: 探す約束の後のお礼だけ・条件そろいで【物件ピックアップした】と読んだ番（印 ack_pickup_search_now）は、ブレインの物件の AIX を最後の書き換え（aix_follows_contract の all_reply）から守る（守るのはブレイン自身の aix が物件の AIX の時だけ・今までの守り2つを先に見る・印 search_now_keep_aix・brain-pickup-tiers.ts・1f03674d・9eb6aa9c）
   { name: "TIERS_READY_INITIAL_COST_NO_RENT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（竹内さんの決め 12/10「エリアと間取りと初期費用で揃っている扱い・家賃が無いことは止める理由にしない」・516631e4）: BRAIN_TIERS_KEEP_PICKUP_AIX の「探せる」に、家賃が無くてもエリア・間取り・初期費用の条件が揃えば数える（tiers-ready-initial-cost.ts・tiersSearchReady 自体は変えない）
   { name: "PICKUP_AREA_UNSPECIFIED", defaultStage: { kind: "off" } }, // 2026-12-02 夕 作業員A（q481・決め⑨）: 「駅チカであれば問わない」等のエリアの指定なしを、物件ピックアップの条件のエリアありと数えない
   { name: "FIRST_CONTACT_AREA_ASK", defaultStage: { kind: "off" } }, // 2026-12-02 夜 作業員A（q481・D の firstContactAreaAsk）: 初回にフォームが来てもエリアの指定なしなら物件ピックアップの道を出さず、エリアを聞き直す返信に
