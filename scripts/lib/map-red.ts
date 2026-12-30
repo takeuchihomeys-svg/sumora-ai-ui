@@ -19,6 +19,8 @@
 //      （流れの点検は「前の版の行」と出す・次の朝の行から比べる）。分母 50 未満・素朴な基準の無い行は今まで通り比べない。
 //   ③ 入れ物: 読む段は行の read（書く時の SHAPE_READ_LEVEL）を読む＝ここは型だけの import のまま（流れの点検が軽く読む）。
 //   ④ 言い直し（私の要約）: 「赤は実際に読む段の数で当てる。読む段が駅なら素朴な基準と同じ物なので比べない。読む段と赤を当てる段がずれたら、それを赤にする」。
+// 2026-12-30 作業員W2（台帳 #2116）: 朝の行の印 same_as_prev が true の朝は、組ごとの1行（赤でも緑でも）の後に「表が前の朝と同じ＝動いていない」の注を出す
+//   （mapSameNoteOf・印を付けるのは scripts/lib/map-same.ts・赤と緑は変えない・印の無い行は今の字のまま）。
 import type { BackdataFlowFact, BackdataMetricRow } from "./backdata-red";
 
 /** 物差しの名（quality_daily の metric）。数え方 map-check.mapMetricRows と赤の線（ここ）が同じ名を使う */
@@ -124,6 +126,21 @@ export function mapRedOf(latest: ReadonlyArray<BackdataMetricRow>, prev: Readonl
   return { red: reasons.length > 0, reasons, rows: mine.length, byGroup };
 }
 
+/**
+ * 「表が前の朝と同じ」の注（台帳 #2116・2026-12-30 作業員W2）: 朝の点検が書く前に足す印（scripts/lib/map-same.ts の same_as_prev・prev）を読む。
+ *   印が true の朝だけ字を出す（false＝動いた・null＝比べられない・印の無い前の版の行は ""＝今の字のまま）。値が変わった行は表が同じなので数え方か記録の違い（名だけ・3つまで）。
+ *   ここは字を出すだけ（赤と緑は変えない・import は型だけのまま）
+ */
+export function mapSameNoteOf(latest: ReadonlyArray<BackdataMetricRow>): string {
+  const mine = latest.filter((r) => r.metric.startsWith(MAP_METRIC_PREFIX));
+  const marked = mine.find((r) => typeof r.detail?.same_as_prev === "boolean");
+  if (!marked || marked.detail?.same_as_prev !== true) return "";
+  const p = recOf(marked.detail?.prev), by = strOrNull(p?.by);
+  const changed = mine.filter((r) => { const v = numOrNull(recOf(r.detail?.prev)?.value); return v !== null && v !== r.value; }).map((r) => r.metric.slice(MAP_METRIC_PREFIX.length));
+  const how = by === "fp" ? "地図の列の指紋" : by === "count" ? "表の行の数と駅なし・細かい状態なしの番の数と値" : "-";
+  return `（表が前の朝 ${strOrNull(p?.day) ?? "-"} と同じ＝動いていない・${how}で比べた${changed.length ? `・値が変わった行 ${changed.slice(0, 3).join("・")}${changed.length > 3 ? ` ほか${changed.length - 3}` : ""}（数え方か記録の違い）` : ""}）`;
+}
+
 /** 流れの点検の1行の判定（組ごと・集めていない＝undefined・読めない＝null・map の行が無い日は「？」）。
  *  build（map_branches・#1966）: 地図の作りの赤。foresight（map_foresight・#1964）: 読む段が駅でない手先の次の駅の当たりが素朴な基準を下回る赤と、value の段が読む段と
  *  食い違う赤（#1966 ⑤ 12/29 の決め・比べられる行が無い日・前の版の行だけの日は ？） */
@@ -133,7 +150,9 @@ export function mapFlowVerdict(f: BackdataFlowFact | null | undefined, group: Ma
   const r = mapRedOf(f.latest, f.prev);
   if (!r.rows) return { state: "unknown", why: "backdata:map:* が無い（#1966 ⓪-0 の版の毎朝の点検がまだ回っていない）" };
   const mine = r.byGroup[group];
-  if (mine.length) return { state: "bad", why: mine.join("／") };
+  // #2116: 表が前の朝と同じ朝は、赤でも緑でも字の後に注（同じ写しを数えた＝直しはまだ数に入っていない）
+  const same = mapSameNoteOf(f.latest);
+  if (mine.length) return { state: "bad", why: mine.join("／") + same };
   const g = (k: string) => f.latest.find((x) => x.metric === k);
   const day = lastDayOf(f.latest) ?? "-";
   if (group === "build") {
@@ -141,7 +160,7 @@ export function mapFlowVerdict(f: BackdataFlowFact | null | undefined, group: Ma
     // #1966 ③（12/29 の決め「朝の 1行に「駅へ束ねた N・記録で埋まる N」を足す」）: map-check@2 の thin の行（to_station がある）だけ足す
     const th = g(MAP_METRIC.thin), ts = recOf(th?.detail?.to_station), rf = recOf(th?.detail?.record_fill);
     const thin = th && ts ? `・細い枝にいる番 ${numOrNull(th.detail?.thin_rows_pct) ?? "-"}%（${strOrNull(th.detail?.value_level) ?? "-"}・駅へ束ねた ${num(ts.branches)}・記録で埋まる ${rf ? num(rf.branches) : "-"}）` : "";
-    return { state: "ok", why: `${day}: 駅なし ${v(MAP_METRIC.noNode, "%")}・細かい状態なし ${v(MAP_METRIC.noSub, "%")}・置けない状態 ${v(MAP_METRIC.subMismatch, "%")}・状態の無い駅 ${v(MAP_METRIC.nodesNoSub, "")}${thin}・記録に当たらない行 ${v(MAP_METRIC.unmatched, "")}` };
+    return { state: "ok", why: `${day}: 駅なし ${v(MAP_METRIC.noNode, "%")}・細かい状態なし ${v(MAP_METRIC.noSub, "%")}・置けない状態 ${v(MAP_METRIC.subMismatch, "%")}・状態の無い駅 ${v(MAP_METRIC.nodesNoSub, "")}${thin}・記録に当たらない行 ${v(MAP_METRIC.unmatched, "")}${same}` };
   }
   const nx1 = g(MAP_METRIC.next1), nx2 = g(MAP_METRIC.next2);
   const comparable = [nx1, nx2].filter(nextComparable);
@@ -151,5 +170,5 @@ export function mapFlowVerdict(f: BackdataFlowFact | null | undefined, group: Ma
   }
   const nx = (x: BackdataMetricRow | undefined, s: number) => (!x ? `${s}手先 -` : nextOld(x) ? `${s}手先 前の版の行（比べない）` : `${s}手先 ${x.value}%（${strOrNull(x.detail?.read) ?? "-"}・素朴 ${numOrNull(x.detail?.naive) ?? "-"}%・${x.n}番）`);
   const rc = g(MAP_METRIC.reach);
-  return { state: "ok", why: `${day}: ${nx(nx1, 1)}・${nx(nx2, 2)}${rc ? `・申込に届いた ${rc.value}%（数だけ・赤の線なし）` : ""}` };
+  return { state: "ok", why: `${day}: ${nx(nx1, 1)}・${nx(nx2, 2)}${rc ? `・申込に届いた ${rc.value}%（数だけ・赤の線なし）` : ""}${same}` };
 }
