@@ -93,7 +93,7 @@ t("連鎖の分母の組は本物の型の表の 駅＋状態 の組と同じ・
   assert.deepEqual(SUBSTATE_CHAIN_PARTS, [{ station: "hearing", sub: "cost_over_budget" }, { station: "hearing", sub: "apply_screening_worry" }], "12/30 の表");
   const at = "2026-12-30T00:00:00.000Z";
   for (const p of SUBSTATE_CHAIN_PARTS) {
-    for (const sentBefore of [{}, { estimate_sheet: "2026-12-29T23:00:00.000Z", property_send: "2026-12-20T00:00:00.000Z" }]) {
+    for (const sentBefore of [{}, { estimate_sheet: "2026-12-29T23:00:00.000Z", property_send: "2026-12-20T00:00:00.000Z" }] as Array<Record<string, string>>) {
       const line = chainInsightLine(featuresOf({ node: p.station, branch: null, sub1: p.sub, sentBefore, at }));
       assert.ok(line.includes(`状態:${p.sub}`), `${p.station}＋${p.sub}: 状態入りの1行`);
     }

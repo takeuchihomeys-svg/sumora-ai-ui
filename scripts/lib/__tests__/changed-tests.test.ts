@@ -12,7 +12,7 @@ import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
   selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick,
-  GATE_TESTS, gateTestsInWorkflow, withGateTests,
+  GATE_TESTS, gateTestsInWorkflow, withGateTests, WHY_RANK,
 } from "../changed-tests";
 
 let ok = 0;
@@ -137,7 +137,7 @@ t("選ぶ: 訳の強い順（試験そのもの → 対 → 名前で読む → 
   assert.equal(row("app/lib/__tests__/aix.test.ts")?.reasons, 2);
   assert.equal(row("scripts/lib/__tests__/cron-wrap-reach.test.ts")?.why, "reader");
   assert.equal(row("app/lib/__tests__/aix-picker.test.ts")?.why, "import"); assert.equal(row("app/lib/__tests__/aix-picker.test.ts")?.depth, 2);
-  const ranks = picks.map((p) => ({ self: 0, pair: 1, reader: 2, import: 3 })[p.why] * 100 + p.depth);
+  const ranks = picks.map((p) => WHY_RANK[p.why] * 100 + p.depth); // 2026-12-30 統括役（#2113）: 訳に gate（関所）を足したので並びの表は lib の WHY_RANK を読む（手で写した表は gate を知らない＝型の誤り）
   assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "並びは訳 → 段");
   assert.deepEqual(picks.filter((p) => p.why === "import").map((p) => `${p.depth} ${p.test}`),
     ["2 app/lib/__tests__/aix-picker.test.ts", "3 app/lib/__tests__/a-deep.test.ts", "3 app/lib/__tests__/uses-hub-deep.test.ts"], "import は段の浅い順（名の順でない）");
