@@ -58,6 +58,7 @@ import {
   ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided, ragWatchBucketOf, ragWatchKnOf, writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
   ragLeakFree, ragMatchLines, ragMatchSplitOf, ragMissKindOf, ragMissLines, ragMissSplitOf, ragPoolFilterDropOf, ragShapeKindOf, ragTopOracleOf, ragTurnFileRowsOf, ragWatchMatchOf,
   RAG_MIRROR_DROP_PT, RAG_MIRROR_MIN_RATE, ragEmbedStatusOf, ragEmbedUsageOf, ragMirrorDropOf, ragNightSkipLineOf, ragNightTailOf,
+  ragFetch60LineOf, ragFetch60SrcOf, ragKnowledgeMirrorFetchOf, ragStateFilterDetailOf, ragWatchRowsOf,
   type RagAgg, type RagConvMsg, type RagDecision, type RagFilterDrop, type RagItem, type RagMissKind, type RagName, type RagShapeKind, type RagTurnScore,
 } from "./lib/rag-quality";
 
@@ -92,6 +93,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const EMBED_PRICE_PER_M = 0.02; // text-embedding-3-small（design-knowledge-rag-server と同じ）
 const STATE_FILTER_SWITCH = "BRAIN_RAG_STATE_FILTER";
 const STATE_FILTER_DEFAULT: Stage = { kind: "all" }; // brain-rag-state-filter の stagedOn の既定（源の試験で止める）
+// 2026-12-31 7時台 W1（台帳 #2092 ②）: ナレッジの引く数のスイッチ（brain-rag-state-filter の stagedOn の既定 off・源の試験で止める）。on の会話の絞り on の番だけ写しも頭60本から絞る
+const FETCH60_SWITCH = "BRAIN_RAG_KNOWLEDGE_FETCH60";
+const FETCH60_DEFAULT: Stage = { kind: "off" };
 const t0Run = Date.now();
 const msOf = (s: string | null | undefined): number | null => { const v = s ? Date.parse(s) : Number.NaN; return Number.isFinite(v) ? v : null; };
 
@@ -203,6 +207,7 @@ type TurnRow = {
 type WatchRow = { customer_turn_at: string; kn: unknown; rn: unknown; ly: string | null; cs: string | null; vd: string | null; sw: string | null };
 type Job = {
   at: string; sendAtMs: number; meta: boolean; conv: string; stateKnown: boolean; filterOn: boolean; brainStatus: string;
+  /** 引く数のスイッチ（会話ごと・#2092 ②・効くのは絞り on の番だけ） */ fetch60: boolean;
   watchIds: string[] | null; watchN: number | null; watchLayer: string | null;
   /** 送信より後の最初のお客様の番の段（見張りの conv_status・後の番が無い＝undefined）と竹内さんの一手（段階の絞りで落ちた正解の分け・12/29） */
   nextStatus: string | null | undefined; actKind: string | null; aixType: string | null;
@@ -220,7 +225,7 @@ const itemsAlt: Kept[] = [];
 const side = {
   turnsRead: 0, testSkipped: 0, noSend: 0, convs: 0, stateAssumed: 0, prevMeta: 0, tpoActionMatters: 0, convReadErr: 0, oracleStateFiltered: 0,
   poolNoEmbed: { reply_examples: 0, aix_examples: 0 } as Record<"reply_examples" | "aix_examples", number>,
-  filterOnTurns: 0, filterOffTurns: 0, knLinked: 0, knRows: 0,
+  filterOnTurns: 0, filterOffTurns: 0, fetch60Turns: 0, knLinked: 0, knRows: 0,
   applicable: { knowledge: 0, reply_examples: 0, aix_examples: 0 } as Record<RagName, number>,
   watch: { turns: 0, withIds: 0, used: 0, overlap: 0, n12: 0, n30: 0, nOther: 0, filterDiff: 0, recentTurns: 0, recentFilterDiff: 0 },
   /** 見張りで読んだ本番の引き方の組ごと（fresh-off・fresh-on・combined-off・combined-on・unknown）: 番・写せた番・本番が入れた本数・写しの中にある本数 */
@@ -261,7 +266,8 @@ async function runBatch(jobs: Job[]): Promise<void> {
     if (j.kn) {
       const q = V(ix.kq), g = V(ix.kg);
       if (q && g) {
-        p.kp = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(q), match_count: spK.fetch, min_importance: 8, boost_state: j.kn.boost });
+        // 引く数は本番の今の発言の層と同じ（#2092 ②・引く数のスイッチ off の間は 30 のまま＝RPC は番ごとに同じ1回）
+        p.kp = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(q), match_count: ragKnowledgeMirrorFetchOf(spK.fetch, j.filterOn, j.fetch60), min_importance: 8, boost_state: j.kn.boost });
         p.kg = await rpc<KnRow>(spK.rpc, { query_embedding: Array.from(g), match_count: spK.goldFetch, min_importance: 8, boost_state: null });
       }
     }
@@ -355,14 +361,14 @@ async function runBatch(jobs: Job[]): Promise<void> {
           if (m) {
             side.watch.withIds++; side.watch.used += m.used; side.watch.overlap += m.overlap;
             // 見張りの材料（層・RPC の行数）で本番のその番の引き方を読み、同じ引き方の写しで重なりを数え直す（段階の絞りが写しの前提と違う番も数える）
-            const wk = ragWatchKnOf(j.watchLayer, j.watchN, spK.fetch);
+            const wk = ragWatchKnOf(j.watchLayer, j.watchN, ragKnowledgeMirrorFetchOf(spK.fetch, j.filterOn, j.fetch60));
             const key = ragWatchBucketOf(wk);
             const b = side.watchBy[key] ?? (side.watchBy[key] = { turns: 0, recent: 0, mirrored: 0, used: 0, overlap: 0 });
             const recent = j.sendAtMs >= t0Run - 7 * 86_400_000;
             b.turns++; if (recent) { b.recent++; side.watch.recentTurns++; }
             if (wk && wk.filterOn !== j.filterOn) { side.watch.filterDiff++; if (recent) side.watch.recentFilterDiff++; }
             if (wk && wk.mirrorable) {
-              const l2 = ragKnowledgeListsOf({ prodRows: ragAtTimeOf(kp, j.sendAtMs), goldRows: [], convStatus: j.brainStatus, filterOn: wk.filterOn });
+              const l2 = ragKnowledgeListsOf({ prodRows: ragWatchRowsOf(ragAtTimeOf(kp, j.sendAtMs), j.watchN), goldRows: [], convStatus: j.brainStatus, filterOn: wk.filterOn });
               const m2 = ragMirrorOverlapOf(l2.prod.map((r) => r.id), j.watchIds, wk.keep);
               if (m2) { b.mirrored++; b.used += m2.used; b.overlap += m2.overlap; }
             }
@@ -384,7 +390,7 @@ async function runBatch(jobs: Job[]): Promise<void> {
 }
 
 /** 1つの会話の番を作る（会話の通・判断の記録・見張りの材料を読む＝メモリの中だけ） */
-async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: string) => boolean): Promise<Job[]> {
+async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: string) => boolean, fetch60Of: (conv: string) => boolean): Promise<Job[]> {
   let msgs: RagConvMsg[];
   try {
     const rows = await fetchAllRows<{ id: string | number; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null }>(
@@ -417,7 +423,7 @@ async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: str
       .filter((w) => Number.isFinite(w.atMs)).sort((x, y) => x.atMs - y.atMs);
   } catch { /* 見張りの材料が読めない会話は写しの当たりを数えない */ }
   const out: Job[] = [];
-  const filterOn = filterOnOf(conv);
+  const filterOn = filterOnOf(conv), fetch60 = fetch60Of(conv);
   for (const t of turns) {
     const inp = ragTurnInputsOf({ msgs, srcId: t.source_key.slice(4), actKind: t.act_kind });
     if (!inp) { side.noSend++; continue; }
@@ -450,14 +456,14 @@ async function jobsOfConv(conv: string, turns: TurnRow[], filterOnOf: (conv: str
       else side.verdict.empty++;
     }
     const j: Job = {
-      at: t.turn_at, sendAtMs: inp.sendAtMs, meta: !!t.gid, conv, stateKnown: known, filterOn, brainStatus, watchIds: w?.ids ?? null, watchN: w?.n ?? null, watchLayer: w?.layer ?? null,
+      at: t.turn_at, sendAtMs: inp.sendAtMs, meta: !!t.gid, conv, stateKnown: known, filterOn, fetch60, brainStatus, watchIds: w?.ids ?? null, watchN: w?.n ?? null, watchLayer: w?.layer ?? null,
       nextStatus: ragNextStatusOf(watch, inp.sendAtMs), actKind: t.act_kind, aixType: t.aix_type,
       key: t.source_key, scene: t.scene ?? null, station: !!(t.route_node ?? "").trim(), match,
       kn: null, knWhy: null, re: null, reWhy: null, ax: null, axWhy: null,
     };
     if (replyApplies) {
       side.applicable.knowledge++; side.applicable.reply_examples++;
-      if (filterOn) side.filterOnTurns++; else side.filterOffTurns++;
+      if (filterOn) { side.filterOnTurns++; if (fetch60) side.fetch60Turns++; } else side.filterOffTurns++;
       if (!inp.replyGold) { j.knWhy = ragUndecided("no_gold"); j.reWhy = ragUndecided("no_gold"); }
       else {
         j.kn = { query: brainKnowledgeQueryOf({ tpoHint: tpo.hint, convStatus: brainStatus, msgsDesc: inp.msgsDesc }), gold: inp.replyGold, boost: tpo.hint ?? null };
@@ -489,9 +495,11 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
   let overrides: RolloutOverride[] = [];
   let filterSrc = STATE_FILTER_ARG === "auto" ? "コードの既定 all" : `--state-filter=${STATE_FILTER_ARG}`;
   if (STATE_FILTER_ARG === "auto") {
-    const { data, error } = await sb.from("rollout_overrides").select("switch_name, stage, bucket_key, updated_at").eq("switch_name", STATE_FILTER_SWITCH).limit(5);
+    // 2026-12-31 7時台 W1（#2092 ②）: 引く数のスイッチの行も同じ1回で読む（読む本数は1本のまま・表の主キーは switch_name＝名ごとに1行）。絞りの訳は絞りの行だけで作る（引く数の行が無い間は今と1字も同じ）
+    const { data, error } = await sb.from("rollout_overrides").select("switch_name, stage, bucket_key, updated_at").in("switch_name", [STATE_FILTER_SWITCH, FETCH60_SWITCH]).limit(10);
+    const sf = ((data ?? []) as RolloutOverride[]).filter((o) => o.switch_name === STATE_FILTER_SWITCH);
     if (error) filterSrc = `表が読めない（${error.message.slice(0, 60)}）→コードの既定 all`;
-    else if (data && data.length) { overrides = data as RolloutOverride[]; filterSrc = `表の段 ${overrides.map((o) => o.stage).join("・")}`; }
+    else if (data && data.length) { overrides = data as RolloutOverride[]; if (sf.length) filterSrc = `表の段 ${sf.map((o) => o.stage).join("・")}`; }
   }
   // #1889（統括役 12/30）: 段階の絞りは本番のスイッチの記録（brain_switch_versions の最新の行）の値で決める（Vercel の env は読まない・表の行が先）
   const prodSw: Record<string, string> = {};
@@ -502,13 +510,17 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     else {
       const sw = parseSwitchText(String(row.switches ?? ""));
       for (const k of [STATE_FILTER_SWITCH, `${STATE_FILTER_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k];
+      for (const k of [FETCH60_SWITCH, `${FETCH60_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k]; // #2092 ②: 引く数のスイッチの2つの名だけ足す（同じ1行の記録から）
       const stv = prodSw[`${STATE_FILTER_SWITCH}_STAGE`], v = prodSw[STATE_FILTER_SWITCH];
-      const eff = overrides.length ? null : stv ? `本番の ${STATE_FILTER_SWITCH}_STAGE=${stv}` : v ? `本番の ${STATE_FILTER_SWITCH}=${v}` : null;
+      const eff = overrides.some((o) => o.switch_name === STATE_FILTER_SWITCH) ? null : stv ? `本番の ${STATE_FILTER_SWITCH}_STAGE=${stv}` : v ? `本番の ${STATE_FILTER_SWITCH}=${v}` : null;
       const seen = Date.parse(String(row.last_seen_at ?? "")), ageH = Number.isFinite(seen) ? Math.round((Date.now() - seen) / 3_600_000) : null;
       filterSrc = `${eff ?? filterSrc}（本番のスイッチの記録 ${String(row.hash ?? "").slice(0, 8)}・最後に見た ${Number.isFinite(seen) ? new Date(seen + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ") : "-"} JST${ageH !== null && ageH > 6 ? `・⚠ ${ageH}時間前＝記録が古い` : ""}）`;
     }
   }
   const filterOnOf = (conv: string) => (STATE_FILTER_ARG === "on" ? true : STATE_FILTER_ARG === "off" ? false : stageOn(STATE_FILTER_SWITCH, conv, prodSw, overrides, STATE_FILTER_DEFAULT));
+  // #2092 ②: 引く数のスイッチも本番と同じ順（表の行 → 本番のスイッチの記録 → コードの既定 off）。--state-filter=on|off の手の数えは表も記録も読まない＝off（今と同じ）
+  const fetch60Of = (conv: string) => STATE_FILTER_ARG === "auto" && stageOn(FETCH60_SWITCH, conv, prodSw, overrides, FETCH60_DEFAULT);
+  const fetch60Src = ragFetch60SrcOf(overrides.filter((o) => o.switch_name === FETCH60_SWITCH).map((o) => o.stage), prodSw[`${FETCH60_SWITCH}_STAGE`], prodSw[FETCH60_SWITCH]);
   // #1963 A3（番の型の正本 turn-row-kind・12/29 W1）: 本線（お客様の発言への一手）の行だけを数える。追客・ほかの後の行は数だけ頭の行に出す（無ければ今と1字も同じ）
   const read = await fetchAllRows<TurnRow & { turn?: unknown }>(
     (a, b) => sb.from("conductor_turn_vectors").select(`source_key, conversation_id, turn_at, stage, act_kind, aix_type, scene, route_node, gid:grasp->>id, gat:grasp->>at, ${TURN_ROW_SELECT}`)
@@ -530,7 +542,7 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
   let done = 0, stopped: string | null = null;
   try {
     for (const [conv, ts] of byConv) {
-      queue.push(...(await jobsOfConv(conv, ts, filterOnOf)));
+      queue.push(...(await jobsOfConv(conv, ts, filterOnOf, fetch60Of)));
       while (queue.length >= BATCH) {
         await runBatch(queue.splice(0, BATCH));
         done += BATCH;
@@ -558,7 +570,7 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     if (name === "knowledge") {
       const alt = ragAggOf(itemsAlt);
       Object.assign(extra, {
-        state_filter: { src: filterSrc, on_turns: side.filterOnTurns, off_turns: side.filterOffTurns, oracle_filtered: side.oracleStateFiltered, flipped: { decided: alt.decided, hit: alt.hit, rate: rate3(alt) }, drops: ragFilterDropSplitOf(side.drops) },
+        state_filter: ragStateFilterDetailOf({ src: filterSrc, onTurns: side.filterOnTurns, offTurns: side.filterOffTurns, oracleFiltered: side.oracleStateFiltered, flipped: { decided: alt.decided, hit: alt.hit, rate: rate3(alt) }, drops: ragFilterDropSplitOf(side.drops), fetch60: { turns: side.fetch60Turns, src: fetch60Src } }),
         tpo_action_matters: side.tpoActionMatters, prev_meta_turns: side.prevMeta, leak_linked_rows: side.knRows ? Math.round((side.knLinked / side.knRows) * 1000) / 1000 : null,
         mirror: { watch_turns: side.watch.turns, with_ids: side.watch.withIds, used: side.watch.used, overlap: side.watch.overlap, rate: side.watch.used ? Math.round((side.watch.overlap / side.watch.used) * 1000) / 1000 : null, n12: side.watch.n12, n30: side.watch.n30, n_other: side.watch.nOther,
           filter_diff: side.watch.filterDiff, recent7d: { turns: side.watch.recentTurns, filter_diff: side.watch.recentFilterDiff },
@@ -572,6 +584,7 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     if (name === "knowledge") {
       const alt = ragAggOf(itemsAlt);
       console.log(`  段階の絞り: 主 on ${side.filterOnTurns}番・off ${side.filterOffTurns}番・逆にした時 ${alt.hit}/${alt.decided}（${pcOf(alt)}）・正解が絞りで落ちた番 ${side.oracleStateFiltered}・漏れの守りで元の手本に結べた行 ${side.knLinked}/${side.knRows}`);
+      const f60 = ragFetch60LineOf(side.fetch60Turns, fetch60Src); if (f60) console.log(f60);
       for (const l of ragFilterDropLines(ragFilterDropSplitOf(side.drops), RAG_QUALITY_SPECS.knowledge.k)) console.log(l);
       const w = side.watch;
       console.log(`  本番の写しの当たり（見張りの番 ${w.turns}・id の記録あり ${w.withIds}・写しの前提の段・その時にあった行）: 本番が入れたナレッジ ${w.used}本のうち写しの上位12にある ${w.overlap}本（${w.used ? Math.round((w.overlap / w.used) * 100) : "-"}%）・本番の RPC の行数 12本 ${w.n12}・30本 ${w.n30}・ほか ${w.nOther}`);

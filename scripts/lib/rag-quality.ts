@@ -25,7 +25,7 @@
 //   引く段（RPC の並び）だけを測る＝下の RAG_QUALITY_SPECS の note に書いた。
 import { safeSlice } from "../../app/lib/safe-slice";
 import { inferTpoHint } from "../../app/lib/tpo-hint";
-import { filterKnowledgeByState } from "../../app/lib/brain-rag-state-filter";
+import { filterKnowledgeByState, knowledgeFetchCountFor } from "../../app/lib/brain-rag-state-filter";
 import type { QualityDailyScope } from "./quality-daily-scope";
 import type { AltUsageInput } from "../../app/lib/llm-usage-recorder";
 
@@ -297,7 +297,7 @@ export function ragMirrorOverlapOf(mirrorIds: ReadonlyArray<string>, usedIds: Re
   return { used: used.length, overlap: used.filter((x) => top.has(x)).length };
 }
 /** 見張りの番の材料から、本番がその番でナレッジをどう引いたかを読む（2026-12-28 夜 W1・統括役「重なりが低い時は env で切られていないか」の手前の切り分け）。
- *  brain-core: 層（brain:blocks の layer）fresh は 12本（段階の絞り on は 30本を引いて落としてから12）・combined は 30本（on は 60本を引いて30）。
+ *  brain-core: 層（brain:blocks の layer）fresh は 12本（段階の絞り on は 30本を引いて落としてから12・引く数のスイッチ BRAIN_RAG_KNOWLEDGE_FETCH60 も on の番は 60本から12）・combined は 30本（on は 60本を引いて30）。
  *  n は RPC が返した行の数（brain:rag の knowledge.n・絞りの前）。層が無い古い行は n が 12 なら fresh・60 なら combined と読み、30 は分けられない＝null。
  *  mirrorable＝写しの引く数（fetch）で本番の引いた数を覆える（combined の on は 60本＝写せない）。読めない時は null */
 export type RagWatchKn = { layer: "fresh" | "combined"; filterOn: boolean; keep: number; mirrorable: boolean };
@@ -307,6 +307,8 @@ export function ragWatchKnOf(layer: string | null | undefined, n: number | null 
   if (ly === "fresh" || (ly === null && n === 12)) {
     if (n === 12) return { layer: "fresh", filterOn: false, keep: 12, mirrorable: 12 <= fetch };
     if (n === 30) return { layer: "fresh", filterOn: true, keep: 12, mirrorable: 30 <= fetch };
+    // 2026-12-31 7時台 W1（台帳 #2092 ②）: 引く数のスイッチ on の番（60本から落として12）。off の間の本番の今の発言の層は 60本を引かない＝前の読みと同じ（試験で前の読みと全部の組を比べる）
+    if (n === 60) return { layer: "fresh", filterOn: true, keep: 12, mirrorable: 60 <= fetch };
     return null;
   }
   if (ly === "combined" || (ly === null && n === 60)) {
@@ -318,6 +320,32 @@ export function ragWatchKnOf(layer: string | null | undefined, n: number | null 
 }
 /** 見張りで読んだ本番の引き方の組の名（出力と detail の鍵） */
 export const ragWatchBucketOf = (w: RagWatchKn | null): string => (w ? `${w.layer}-${w.filterOn ? "on" : "off"}` : "unknown");
+/** 晩の数えの写しの引く数（2026-12-31 7時台 W1・台帳 #2092 ②）: 写しの引く数 fetch（30）と、本番の今の発言の層の数（表 knowledgeFetchCountFor）の大きい方。
+ *  引く数のスイッチ off の間は 30 のまま（今の発言の層は絞り off 12・on 30＝今と同じ）・on の会話の絞り on の番だけ 60（本番と同じ頭60本から絞る） */
+export const ragKnowledgeMirrorFetchOf = (fetch: number, filterOn: boolean, fetch60On: boolean): number => Math.max(fetch, knowledgeFetchCountFor(true, filterOn, fetch60On));
+/** 見張りの番の写しの行は、本番がその番で引いた数（見張りの RPC の行数 n）まで: その時にあった行だけにした後で頭 n 本（n が無い・行が n 本以下はそのまま）。
+ *  off の間は写しの行が 30本以下＝n が 30 の番は同じ並び・n が 12 の番は絞り off で頭12本しか見ない＝重なりは今と同じ（試験で止める） */
+export const ragWatchRowsOf = <T>(rows: ReadonlyArray<T>, n: number | null | undefined): T[] =>
+  (typeof n === "number" && Number.isFinite(n) && n >= 0 && rows.length > n ? rows.slice(0, n) : rows.slice());
+/** 引く数のスイッチの出どころの訳（audit の段階の絞りの訳と同じ順: 表の行 → 本番のスイッチの記録 → コードの既定 off・値は段の語だけ） */
+export function ragFetch60SrcOf(tableStages: ReadonlyArray<string>, prodStage: string | undefined, prodValue: string | undefined): string {
+  if (tableStages.length) return `表の段 ${tableStages.join("・")}`;
+  if (prodStage) return `本番の BRAIN_RAG_KNOWLEDGE_FETCH60_STAGE=${prodStage}`;
+  if (prodValue) return `本番の BRAIN_RAG_KNOWLEDGE_FETCH60=${prodValue}`;
+  return "コードの既定 off";
+}
+/** 晩の記録の detail.extra.state_filter（鍵と字は 12/31 の晩の記録と同じ・並びは前のコードの順）。引く数 60 の番が 1番以上の晩だけ最後に fetch60 を足す＝off の間は1字も同じ */
+export function ragStateFilterDetailOf(o: {
+  src: string; onTurns: number; offTurns: number; oracleFiltered: number; flipped: unknown; drops: unknown; fetch60: { turns: number; src: string };
+}): Record<string, unknown> {
+  return {
+    src: o.src, on_turns: o.onTurns, off_turns: o.offTurns, oracle_filtered: o.oracleFiltered, flipped: o.flipped, drops: o.drops,
+    ...(o.fetch60.turns > 0 ? { fetch60: { turns: o.fetch60.turns, src: o.fetch60.src } } : {}),
+  };
+}
+/** 引く数 60 の番の1行（0番の晩は出さない＝off の間は出力が同じ） */
+export const ragFetch60LineOf = (turns: number, src: string): string | null =>
+  (turns > 0 ? `  ナレッジの引く数 60（BRAIN_RAG_KNOWLEDGE_FETCH60・${src}）: 段階の絞り on の番のうち ${turns}番（写しも頭60本から絞る・見張りの番は本番がその番で引いた数まで）` : null);
 
 /** 段階の絞りで落ちた正解の1位（id・竹内さんの文への近さ・行の段） */
 export type RagKnDropped = { id: string; sim: number; state: string | null };
