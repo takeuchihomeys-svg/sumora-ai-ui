@@ -24,6 +24,11 @@
 //      ピッカーの行で兄弟との境目が無い物は赤 no_sibling（まず押した数の多い5つのボタンだけ書いた）
 //   ④言い直し: 「ボタンとピッカーの意味を整理して表に入れ、そこから竹内さんに確かめていけば質が上がる」→ 意味をばらばらの5か所から1行に集め、
 //      出所（決めの id）を残し、確かめた物は確かめた印（KB の id）で守る
+//
+// 2026-12-30 #1771【線】①（統括役の OK の書面・LLM なし）: 決めの id の出所に対応表 aix-registry-decisions.ts（鍵→設計知見の P0/P1 の id8・
+//   本文まで読んで付けた物だけ）を1つ足す。decision_ids と赤 no_decision_id だけが変わる（意味の欄・ブレインの一覧・判断は変えない・
+//   ブレインはこの列を読まない）。押した記録だけの鍵（extra）には付けない
+import { AIX_REGISTRY_DECISIONS, registryDecisionIdsOf, type RegistryDecisionFound } from "./aix-registry-decisions";
 import { AIX_CATALOG, AIX_MEANING_CONFIRMED, MAIN_PICKER_FIELD, buttonMeaningOf, catalogKeyOfPress, topicKey, type CatalogEntry } from "../../app/lib/aix-catalog";
 import { AIX_CATALOG_BOUNDARY_NOTES } from "../../app/lib/aix-catalog-boundary-notes";
 import { BUTTON_MAP, SUB_ROWS, type ButtonMapRow } from "../../app/lib/aix-catalog-map";
@@ -274,6 +279,8 @@ export type RegistryInput = {
   catalog?: ReadonlyArray<CatalogEntry>;
   /** 竹内さんが意味を確かめた鍵（既定はコードの AIX_MEANING_CONFIRMED・試験で差し替える） */
   confirmed?: Readonly<Record<string, { kb: string; on: string }>>;
+  /** 鍵ごとの竹内さんの決めの id（既定はコードの AIX_REGISTRY_DECISIONS・試験で差し替える・#1771 ①） */
+  decisions?: Readonly<Record<string, RegistryDecisionFound>>;
   mapRows?: ReadonlyArray<AixMapRow>;
 };
 
@@ -281,6 +288,7 @@ export type RegistryInput = {
 export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
   const catalog = input.catalog ?? AIX_CATALOG;
   const confirmedMap = input.confirmed ?? AIX_MEANING_CONFIRMED;
+  const decisionsMap = input.decisions ?? AIX_REGISTRY_DECISIONS;
   const mapRows = input.mapRows ?? aixMapRows();
   const notIn: ReadonlySet<string> = new Set(aixMapGaps(mapRows).notInMaterial);
   const d30 = input.nowMs - AIX_REGISTRY_LINES.recentDays * 86_400_000;
@@ -344,7 +352,7 @@ export function buildRegistryRows(input: RegistryInput): RegistryRow[] {
       born_on: ex.from, born_by: ex.by, first_press_on: firsts[0] ?? null,
       meaning, when_use: whenUse, boundary, brain_selectable: e ? e.brainSelectable : null, scenes: e ? [...e.scenes] : [],
       has_learned: !!learned, needs_owner_gold: confirmed ? false : learned ? learned.needsOwnerGold : null,
-      decision_ids: [...new Set([...mc.ids, ...(learned?.kb ?? []), ...(confirmed ? [confirmed.kb] : [])].filter((x) => /^[0-9a-f]{8}$/.test(x)))].sort(),
+      decision_ids: [...new Set([...mc.ids, ...(learned?.kb ?? []), ...(confirmed ? [confirmed.kb] : []), ...(kind === "extra" ? [] : registryDecisionIdsOf(key, decisionsMap))].filter((x) => /^[0-9a-f]{8}$/.test(x)))].sort(),
       owner_n: oc?.n ?? 0, owner_n30: oc?.n30 ?? 0, staff_n: sc?.n ?? 0, staff_n30: sc?.n30 ?? 0,
       brain_knows: mi.knows, brain_recommend: mi.recommend,
       brain_n: bc?.n ?? 0, brain_type_hit: bc?.typeHit ?? 0, brain_picker_n: bc?.pickerN ?? 0, brain_picker_hit: bc?.pickerHit ?? 0,

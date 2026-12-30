@@ -10,6 +10,7 @@ import {
   MEANING_HEAD, NO_STAFF_INFO, aixMetaOf, aixRegistryWindowOk, brainKeyOf, buildPressWhys, buildRegistryRows, buttonMeaningCols, decisionForTurn, decisionIdsIn, pickerMeaningCols, redCounts, registryQualityRow, writeAixRegistry,
   type BrainDecision, type OwnerTurn, type PressWhy, type RegistryWriteClient, type StaffPress,
 } from "../aix-registry";
+import { AIX_REGISTRY_DECISIONS, registryDecisionIdsOf, unknownRegistryDecisionKeys } from "../aix-registry-decisions";
 
 let ok = 0;
 const t = (name: string, f: () => void) => { f(); ok++; void name; };
@@ -277,6 +278,58 @@ t("竹内さんが確かめた印（2026-12-30・#1771 ④）: 問い5本の答�
   assert.ok(rowOf("property_send/normal").boundary!.includes("852ab37e"));
   assert.ok(rowOf("property_check_result/other_room_check").boundary!.includes("この重なりではこちらを使わない 3e5abad5"));
   assert.ok(rowOf("property_check_result/alternative").boundary!.includes("3e5abad5") && rowOf("property_check_result/unavailable").boundary!.includes("3e5abad5"));
+});
+
+// ─── #1771 ① 竹内さんの決めの対応表（aix-registry-decisions・2026-12-30・決めの id を「持つ」まで） ─────────────────
+t("決めの対応表: 表の id がその行の決めの id に入る・差し替えの口・ほかの行と押した記録だけの鍵（extra）には付けない", () => {
+  const rs = buildRegistryRows({ staff, owner, whys, nowMs, decisions: { "condition_hearing/generate": { kb: ["abcd1234"], on: "2026-12-30" }, foo_button: { kb: ["abcd5678"], on: "2026-12-30" } } });
+  const none = buildRegistryRows({ staff, owner, whys, nowMs, decisions: {} });
+  const of = (xs: ReadonlyArray<(typeof rows)[number]>, k: string) => { const r = xs.find((x) => x.key === k); assert.ok(r, `行 ${k}`); return r; };
+  assert.ok(of(rs, "condition_hearing/generate").decision_ids.includes("abcd1234"));
+  assert.ok(!rs.some((r) => r.key !== "condition_hearing/generate" && r.decision_ids.includes("abcd1234")), "ほかの行には入らない");
+  assert.equal(of(rs, "foo_button").row_kind, "extra");
+  assert.ok(!of(rs, "foo_button").decision_ids.includes("abcd5678"), "押した記録だけの鍵には付けない");
+  assert.ok(!of(none, "condition_hearing/generate").decision_ids.includes("abcd1234"), "表が空なら入らない");
+  // 既定の表: 全部の鍵の id がその行に入り、その行の赤 no_decision_id が外れる
+  for (const [k, f] of Object.entries(AIX_REGISTRY_DECISIONS)) {
+    const r = rowOf(k);
+    for (const id of f.kb) assert.ok(r.decision_ids.includes(id), `決めの id に入る ${k} ${id}`);
+    assert.ok(!r.red.includes("no_decision_id"), `赤が外れる ${k}`);
+  }
+});
+
+t("決めの対応表の id の形: 8字の16進でない物は落とす・表に無い鍵と Object の名前の鍵は空", () => {
+  const bad = { k: { kb: ["abcd123", "ABCD1234", "abcd12345", "zzzz1234", "", "0f0f0f0f"], on: "2026-12-30" } };
+  assert.deepEqual(registryDecisionIdsOf("k", bad), ["0f0f0f0f"]);
+  assert.deepEqual(registryDecisionIdsOf("no_such_key", bad), []);
+  assert.deepEqual(registryDecisionIdsOf("toString", bad), [], "Object の名前の鍵で落ちない");
+  const ids = buildRegistryRows({ staff, owner, whys, nowMs, decisions: { "condition_hearing/generate": bad.k } }).find((r) => r.key === "condition_hearing/generate")!.decision_ids;
+  assert.ok(ids.includes("0f0f0f0f") && ids.every((x) => /^[0-9a-f]{8}$/.test(x)), "表の行にも形の悪い id は入らない");
+  for (const [k, f] of Object.entries(AIX_REGISTRY_DECISIONS)) {
+    assert.ok(f.kb.length >= 1, `空の並び ${k}`);
+    for (const id of f.kb) assert.match(id, /^[0-9a-f]{8}$/, `id の形 ${k}`);
+    assert.equal(new Set(f.kb).size, f.kb.length, `同じ id を2回書かない ${k}`);
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(f.on) && !Number.isNaN(Date.parse(f.on)), `見つけた日 ${k}`);
+  }
+});
+
+t("決めの対応表の鍵: 一覧の鍵とボタンだけの行の鍵だけ（打ち間違い・消えたピッカーを止める）", () => {
+  const real = rows.filter((r) => r.row_kind !== "extra").map((r) => r.key);
+  assert.deepEqual(unknownRegistryDecisionKeys(real), []);
+  assert.deepEqual(unknownRegistryDecisionKeys(real, { ...AIX_REGISTRY_DECISIONS, "nope/x": { kb: ["abcd1234"], on: "2026-12-30" } }), ["nope/x"]);
+  assert.deepEqual(unknownRegistryDecisionKeys(real.filter((k) => k !== "phone_followup")), ["phone_followup"], "行が消えた鍵も止める");
+});
+
+t("決めの対応表で変わるのは決めの id と赤 no_decision_id だけ（意味の欄・数・ほかの赤は同じ＝判断は変えない）", () => {
+  const none = buildRegistryRows({ staff, owner, whys, nowMs, isTest: (c) => c === "c-test", decisions: {} });
+  assert.equal(none.length, rows.length);
+  const strip = (x: (typeof rows)[number]) => ({ ...x, decision_ids: [], red: x.red.filter((c) => c !== "no_decision_id") });
+  for (const r of rows) {
+    const n = none.find((x) => x.key === r.key);
+    assert.ok(n, `行 ${r.key}`);
+    assert.deepEqual(strip(r), strip(n), `変わってはいけない欄 ${r.key}`);
+  }
+  assert.ok(Object.keys(AIX_REGISTRY_DECISIONS).some((k) => none.find((x) => x.key === k)!.red.includes("no_decision_id")), "表が無いと赤の行がある（表が効いている）");
 });
 
 t("ブレインの一覧（catalogBlockForBrain）は目的・変わる事・兄弟との境目を読まない（材料は1文字も変わらない）", () => {
