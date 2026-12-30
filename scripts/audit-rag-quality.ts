@@ -23,8 +23,15 @@
 //       （db-reads-night の DB_READS_HOUR_LINE＝22,000本）と並べて出す。
 //   写しきれない所（数だけ出す）: 段階が表に無い番（line_watch_turns より前）は本番の未知の守りと同じ段階で読む（stateAssumed）・
 //     前回の一手（meta.action）は判断の記録に無い（ragTpoOf の actionMatters）・書き手の並べ直しの加点と AIX のスタッフの言葉は写さない（RAG_QUALITY_SPECS の note）・
-//     本番の Vercel の env は読まない（段階の絞りは表 rollout_overrides とコードの既定で決める・--state-filter=on|off で決め打ち）。
+//     本番の Vercel の env は読まない（段階の絞りは表 rollout_overrides → 本番のスイッチの記録 brain_switch_versions の最新の行 → コードの既定 all の順で決める・
+//     --state-filter=on|off で決め打ち）。
+//   12/30 W1（統括役 12/30 の決め・晩の鎖 scripts/lib/exam-night-jobs.ts の ragQualityNightSteps・止める RAG_QUALITY_NIGHT=off）: 鎖の終わり（費用の記録の見張りと
+//     全部の試験の前）で --write。埋め込みの1回ごと（やり直しの回も）に llm_usage_logs へ1行（recordAltUsageChecked・route script:audit-rag-quality）・終わりに
+//     「書けた N/M 回・$x」（書けない回があれば書いたうえで終わりの番号 1）。空きメモリの関所（線 --min-free＝既定 500MB・--wait-min の分だけ待つ＝同じ埋め込みの段
+//     exam-problem-rag と同じ・案A）で流さない晩は終わりの1行「飛ばした: メモリ…」・終わりの番号 3。本番との重なり（detail.extra.mirror.rate）は前の晩と比べ、
+//     線 75% の下か 5点以上の下がりで ⚠（detail.extra.mirror_watch）。stdout の最後の1行は ragNightTailOf（係が晩の鎖の記録に 160字で出す）。
 // 実行: node --env-file=<鍵のある env> <tsx> scripts/audit-rag-quality.ts [--limit=40] [--cap-usd=0.3] [--batch=16] [--state-filter=auto|on|off] [--write] [--day=YYYY-MM-DD] [--force]
+//        [--min-free=500] [--wait-min=0]
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,12 +48,16 @@ import { MSG_SEP } from "../app/lib/reply-context";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { stageOn, type RolloutOverride, type Stage } from "../app/lib/rollout";
 import { TURN_ROW_SELECT, a3CountsOf, a3NoteOf, splitTurnRows, withoutTurn } from "./lib/turn-row-kind";
+import { recordAltUsageChecked, setScriptRouteLabel } from "../app/lib/llm-usage-recorder";
+import { requireFreeMemMb } from "./lib/free-mem-guard";
+import { parseSwitchText } from "./lib/exam-prod-env";
 import {
   RAG_NAMES, RAG_QUALITY_SPECS, aixExamplesQueryOf, brainKnowledgeQueryOf, lastStaffTextOfDesc, ragAggLine, ragAggOf, ragAtTimeOf, ragCallsHourOf, ragDot,
   ragFallLinesOf, ragFilterDropLines, ragFilterDropOf, ragFilterDropSplitOf, ragKnowledgeListsOf, ragMetaSplitOf, ragMirrorOverlapOf, ragNextStatusOf, ragPoolGoldOf,
   ragPrevDecisionOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf,
   ragTpoOf, ragTurnInputsOf, ragTurnScoreOf, ragUndecided, ragWatchBucketOf, ragWatchKnOf, writerCustomerMessageOfDesc, writerExamplesQueryOf, writerSearchStateOf,
   ragLeakFree, ragMatchLines, ragMatchSplitOf, ragMissKindOf, ragMissLines, ragMissSplitOf, ragPoolFilterDropOf, ragShapeKindOf, ragTopOracleOf, ragTurnFileRowsOf, ragWatchMatchOf,
+  RAG_MIRROR_DROP_PT, RAG_MIRROR_MIN_RATE, ragEmbedStatusOf, ragEmbedUsageOf, ragMirrorDropOf, ragNightSkipLineOf, ragNightTailOf,
   type RagAgg, type RagConvMsg, type RagDecision, type RagFilterDrop, type RagItem, type RagMissKind, type RagName, type RagShapeKind, type RagTurnScore,
 } from "./lib/rag-quality";
 
@@ -58,6 +69,9 @@ const LIMIT = Math.max(0, Math.floor(Number(arg("limit", "0")) || 0));
 const CAP_USD = Math.max(0, Number(arg("cap-usd", "0.3")) || 0);
 const BATCH = Math.min(64, Math.max(1, Math.floor(Number(arg("batch", "16")) || 16)));
 const STATE_FILTER_ARG = arg("state-filter", "auto");
+// #1889（統括役 12/30 の決め・案A）: 空きメモリの線と待ち（線は同じ埋め込みの段 exam-problem-rag と同じ 500MB・晩の一覧の引数だけで変える）
+const MIN_FREE_MB = Math.max(0, Number(arg("min-free", "")) || 500);
+const WAIT_MIN = Math.max(0, Number(arg("wait-min", "0")) || 0);
 const jstNow = () => new Date(Date.now() + 9 * 3_600_000);
 const DAY = arg("day", jstNow().toISOString().slice(0, 10));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(DAY)) { console.error(`--day は YYYY-MM-DD（${DAY}）`); process.exit(1); }
@@ -73,6 +87,7 @@ const THR = installDbThrottle({
   label: "audit-rag-quality",
 });
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
+setScriptRouteLabel("script:audit-rag-quality"); // 費用の記録（llm_usage_logs）の route
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const EMBED_PRICE_PER_M = 0.02; // text-embedding-3-small（design-knowledge-rag-server と同じ）
 const STATE_FILTER_SWITCH = "BRAIN_RAG_STATE_FILTER";
@@ -82,6 +97,13 @@ const msOf = (s: string | null | undefined): number | null => { const v = s ? Da
 
 // ─── 埋め込み（伏せ字→2000字＝knowledge-utils.generateEmbedding と同じ入力・控えはメモリの中だけ） ─────────────
 const emb = { calls: 0, texts: 0, tokens: 0, failed: 0, maskTwice: 0 };
+// 費用の記録（#1889・統括役 12/30 の決め: 埋め込みの1回ごとに llm_usage_logs へ1行・終わりに「書けた N/M 回・$x」）。書けたかは recordAltUsageChecked が返す
+//   （15秒で待ちを切る＝最初の1回は記録の口を作る分だけ遅い・切れた後に入った回は書けない回に数える＝少なめに出る側）
+const usageRec = { calls: 0, ok: 0, okTokens: 0 };
+async function recordEmbed(tokens: number, st: { status: number; errorType: string | null }, durationMs: number): Promise<void> {
+  usageRec.calls++;
+  if (await recordAltUsageChecked(ragEmbedUsageOf({ tokens, ...st, durationMs }), 15_000)) { usageRec.ok++; usageRec.okTokens += Math.max(0, Math.round(tokens || 0)); }
+}
 const costUsd = () => (emb.tokens * EMBED_PRICE_PER_M) / 1_000_000;
 class CapReached extends Error {}
 /** 本番の問いの埋め込みの入力（generateEmbedding: maskForEmbedding(text).slice(0, 2000)）。embedTexts はもう1回伏せる＝変わる文を数える */
@@ -96,7 +118,12 @@ async function embedMany(texts: ReadonlyArray<string>): Promise<Array<Float32Arr
     const chunk = keys.slice(i, i + 64);
     let res: { vectors: Array<number[] | null>; tokens: number } | null = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
-      try { res = await embedTexts(chunk); } catch (e) { if (attempt === 0) await sleep(5000); else console.warn(`[埋め込み] 失敗: ${e instanceof Error ? e.message.slice(0, 120) : String(e).slice(0, 120)}`); }
+      const ta = Date.now();
+      let err: unknown = null;
+      try { res = await embedTexts(chunk); } catch (e) { err = e; }
+      // #1889: 1回ごとに1行（やり直しの回も・待ちの5秒は入れない）
+      await recordEmbed(res ? res.tokens : 0, ragEmbedStatusOf(res ? { ok: true, vectors: res.vectors } : { ok: false, error: err }), Date.now() - ta);
+      if (!res) { if (attempt === 0) await sleep(5000); else console.warn(`[埋め込み] 失敗: ${err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)}`); }
     }
     emb.calls++;
     if (!res) { emb.failed += chunk.length; continue; }
@@ -453,9 +480,12 @@ const pcOf = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); r
 const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); return r === null ? null : Math.round(r * 1000) / 1000; };
 
 (async () => {
+  // #1889（統括役 12/30 の決め・案A）: 空きメモリの関所。流さない晩は終わりの1行「飛ばした: メモリ…」・終わりの番号 3（黙って書かない形にしない）
+  try { await requireFreeMemMb(MIN_FREE_MB, { waitMin: WAIT_MIN, label: "#1889 RAG の効きの数" }); }
+  catch (e) { console.log(ragNightSkipLineOf(DAY, e instanceof Error ? e.message : String(e), { minFree: MIN_FREE_MB, waitMin: WAIT_MIN })); process.exitCode = 3; return; }
   const t0 = Date.now();
   await THR?.pace();
-  // ナレッジの段階の絞り（本番の段）: 表 rollout_overrides の行とコードの既定 all（Vercel の env は読まない）
+  // ナレッジの段階の絞り（本番の段）: 表 rollout_overrides の行 → 本番のスイッチの記録（brain_switch_versions）→ コードの既定 all（Vercel の env は読まない）
   let overrides: RolloutOverride[] = [];
   let filterSrc = STATE_FILTER_ARG === "auto" ? "コードの既定 all" : `--state-filter=${STATE_FILTER_ARG}`;
   if (STATE_FILTER_ARG === "auto") {
@@ -463,7 +493,22 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     if (error) filterSrc = `表が読めない（${error.message.slice(0, 60)}）→コードの既定 all`;
     else if (data && data.length) { overrides = data as RolloutOverride[]; filterSrc = `表の段 ${overrides.map((o) => o.stage).join("・")}`; }
   }
-  const filterOnOf = (conv: string) => (STATE_FILTER_ARG === "on" ? true : STATE_FILTER_ARG === "off" ? false : stageOn(STATE_FILTER_SWITCH, conv, {}, overrides, STATE_FILTER_DEFAULT));
+  // #1889（統括役 12/30）: 段階の絞りは本番のスイッチの記録（brain_switch_versions の最新の行）の値で決める（Vercel の env は読まない・表の行が先）
+  const prodSw: Record<string, string> = {};
+  if (STATE_FILTER_ARG === "auto") {
+    const { data: bsv, error: eb } = await sb.from("brain_switch_versions").select("hash, switches, last_seen_at").order("last_seen_at", { ascending: false }).limit(1);
+    const row = (bsv ?? [])[0] as { hash?: string | null; switches?: string | null; last_seen_at?: string | null } | undefined;
+    if (eb || !row) filterSrc = `${filterSrc}・本番のスイッチの記録が読めない${eb ? `（${eb.message.slice(0, 60)}）` : ""}`;
+    else {
+      const sw = parseSwitchText(String(row.switches ?? ""));
+      for (const k of [STATE_FILTER_SWITCH, `${STATE_FILTER_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k];
+      const stv = prodSw[`${STATE_FILTER_SWITCH}_STAGE`], v = prodSw[STATE_FILTER_SWITCH];
+      const eff = overrides.length ? null : stv ? `本番の ${STATE_FILTER_SWITCH}_STAGE=${stv}` : v ? `本番の ${STATE_FILTER_SWITCH}=${v}` : null;
+      const seen = Date.parse(String(row.last_seen_at ?? "")), ageH = Number.isFinite(seen) ? Math.round((Date.now() - seen) / 3_600_000) : null;
+      filterSrc = `${eff ?? filterSrc}（本番のスイッチの記録 ${String(row.hash ?? "").slice(0, 8)}・最後に見た ${Number.isFinite(seen) ? new Date(seen + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ") : "-"} JST${ageH !== null && ageH > 6 ? `・⚠ ${ageH}時間前＝記録が古い` : ""}）`;
+    }
+  }
+  const filterOnOf = (conv: string) => (STATE_FILTER_ARG === "on" ? true : STATE_FILTER_ARG === "off" ? false : stageOn(STATE_FILTER_SWITCH, conv, prodSw, overrides, STATE_FILTER_DEFAULT));
   // #1963 A3（番の型の正本 turn-row-kind・12/29 W1）: 本線（お客様の発言への一手）の行だけを数える。追客・ほかの後の行は数だけ頭の行に出す（無ければ今と1字も同じ）
   const read = await fetchAllRows<TurnRow & { turn?: unknown }>(
     (a, b) => sb.from("conductor_turn_vectors").select(`source_key, conversation_id, turn_at, stage, act_kind, aix_type, scene, route_node, gid:grasp->>id, gat:grasp->>at, ${TURN_ROW_SELECT}`)
@@ -569,23 +614,39 @@ const rate3 = (a: Pick<RagAgg, "decided" | "hit">) => { const r = ragRateOf(a); 
     console.log(`1時間あたりの DB の要求（この台本・夜の読みの線 ${DB_READS_HOUR_LINE}）: 一番多い ${h.maxHour ? h.maxHour.replace("T", " ") + "時台" : "-"} ${h.maxN}本${h.over ? "（線を超えた）" : ""}`);
     for (const l of h.lines) console.log(l);
   } else console.log("DB の要求: 数えなし（EXAM_DB_THROTTLE=off か Supabase の URL が無い）");
+  // 前の晩の値（台帳の行の案の下がり・本番との重なりの下がり）: 行を作る前に読む（重なりの見張りを行の detail に入れるため）
+  const metrics = RAG_NAMES.map(ragQualityMetricOf);
+  const prev = new Map<string, number>();
+  let prevMirror: { day: string; rate: number } | null = null;
+  {
+    const { data } = await sb.from("quality_daily").select("day, metric, value, mr:detail->extra->mirror->>rate").in("metric", metrics).eq("scope", "takeuchi").lt("day", DAY).order("day", { ascending: false }).limit(60);
+    for (const r of (data ?? []) as Array<{ day: string; metric: string; value: number | string | null; mr: string | number | null }>) {
+      if (!prev.has(r.metric) && r.value !== null) prev.set(r.metric, Number(r.value));
+      if (!prevMirror && r.metric === ragQualityMetricOf("knowledge") && r.mr !== null && Number.isFinite(Number(r.mr))) prevMirror = { day: r.day, rate: Number(r.mr) };
+    }
+  }
+  // #1889（統括役 12/30）: 本番との重なりは行の detail に毎晩残し、下がったら見える形（線 75% の下か前の晩より 5点以上の下がりで ⚠）
+  const md = ragMirrorDropOf(side.watch.used ? Math.round((side.watch.overlap / side.watch.used) * 1000) / 1000 : null, prevMirror);
+  { const kn = per.find((p) => p.name === "knowledge"); if (kn) kn.extra.mirror_watch = { prev: md.prev, prev_day: md.prevDay, drop: md.drop, min_rate: RAG_MIRROR_MIN_RATE, drop_pt: RAG_MIRROR_DROP_PT, warn: md.warn !== null }; }
+  console.log(md.warn ?? `  本番との重なりの見張り: ${md.now !== null ? `${Math.round(md.now * 100)}%` : "-"}（前の晩 ${md.prev !== null ? `${md.prevDay} ${Math.round(md.prev * 100)}%` : "なし"}・線 ${Math.round(RAG_MIRROR_MIN_RATE * 100)}%・下がり ${Math.round(RAG_MIRROR_DROP_PT * 100)}点で ⚠）`);
   // quality_daily の行（㋑ value の分母は決められた番だけ）・scope の照らしは毎回
   const rows = ragQualityRowsOf(DAY, per);
   const pr = qualityDailyRowProblems(rows);
   console.log(`quality_daily の行（${WRITE ? "書く" : "書かない"}）: ${rows.map((r) => `${r.metric}=${r.value}（n ${r.n}）`).join("・") || "なし"}`);
   console.log(`  scope の照らし: 外れた scope ${pr.badScope.length}${pr.badScope.length ? `（${pr.badScope.join("・")}）` : ""}・鍵の重なり ${pr.dupKeys.length}`);
-  const metrics = RAG_NAMES.map(ragQualityMetricOf);
-  const prev = new Map<string, number>();
-  {
-    const { data } = await sb.from("quality_daily").select("day, metric, value").in("metric", metrics).eq("scope", "takeuchi").lt("day", DAY).order("day", { ascending: false }).limit(60);
-    for (const r of (data ?? []) as Array<{ metric: string; value: number | string | null }>) if (!prev.has(r.metric) && r.value !== null) prev.set(r.metric, Number(r.value));
-  }
   for (const l of ragFallLinesOf(rows, prev)) console.log(l);
+  // 書く（#1889 晩の鎖: 書かない訳も終わりの1行に出す・終わりは process.exitCode＝通信の口が閉じてから自然に終わる）
+  let why: string | null = null, wrote = 0;
   if (WRITE) {
-    if (pr.badScope.length || pr.dupKeys.length) { console.error("scope の照らしで止めた（書かない）"); process.exit(1); }
-    if (stopped) { console.error("費用の上限で途中までの数＝書かない"); process.exit(1); }
-    if (LIMIT) { console.error("--limit の数は書かない（全部の番の時だけ）"); process.exit(1); }
-    if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) { console.error(`quality_daily: ${error.message}`); process.exit(1); } }
-    console.log(`quality_daily に ${rows.length}行 書いた`);
+    if (pr.badScope.length || pr.dupKeys.length) why = "scope の照らしで止めた";
+    else if (stopped) why = "費用の上限で途中までの数";
+    else if (LIMIT) why = "--limit の数は書かない";
+    else if (rows.length) { const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" }); if (error) why = `quality_daily: ${error.message}`; else wrote = rows.length; }
+    if (why) console.error(`${why}（書かない）`);
+    else console.log(`quality_daily に ${rows.length}行 書いた`);
   }
+  const usd = (usageRec.okTokens * EMBED_PRICE_PER_M) / 1_000_000;
+  console.log(`費用の記録 llm_usage_logs: 書けた ${usageRec.ok}/${usageRec.calls} 回・$${usd.toFixed(4)}（この回の埋め込み ${emb.calls}回・$${costUsd().toFixed(4)}・route script:audit-rag-quality）`);
+  console.log(ragNightTailOf({ day: DAY, write: WRITE, wrote, why, rates: Object.fromEntries(per.map((p) => [p.name, ragRateOf(p.all)])), mirror: md, usage: { ok: usageRec.ok, calls: usageRec.calls, usd } }));
+  process.exitCode = why || usageRec.ok < usageRec.calls ? 1 : 0;
 })().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });

@@ -125,6 +125,16 @@ export function qualityChainNightSteps(env: Record<string, string | undefined> =
     { name: "AIX の順番の行き過ぎの見張り（quality_daily aix_flip:*・#1729 A・記録だけ）", args: ["scripts/aix-miss-layers.ts", "--write"], timeoutMin: 10 },
   ];
 }
+/** 2026-12-30 作業員W1（台帳 #1889・柱2・統括役 12/30 の決め）: RAG の効きの数（ナレッジ・返信の手本・AIX の文の手本が、竹内さんが実際に使った材料を本番の問いで
+ *  上位に引けたか）を quality_daily rag:* に毎晩1回書く（scripts/audit-rag-quality.ts --write）。費用あり＝問いと正解の文の埋め込み（12/30 の手の1回で 278回・$0.0375・
+ *  上限 --cap-usd=0.1）・1回ごとに llm_usage_logs へ1行（route script:audit-rag-quality）。約47分・DB の要求 約7,100本（db-throttle の待ち込み）＝置き場は鎖の終わり
+ *  （費用の記録の見張りと全部の試験の前）＝ほかの段の出力を遅らせない・朝の1枚（06:3x）までに終わる。空きメモリの線は同じ埋め込みの段（exam-problem-rag）と同じ
+ *  500MB・待ち10分（案A・今夜の最大の RSS が 400MB を超えたら 1,000MB に上げる案を朝に返す）・飛ばした晩は終わりの1行が「飛ばした: メモリ…」（終わりの番号 3）。
+ *  段の時間の上限＝手の1回（47分）＋待ち10分＋余り。止める RAG_QUALITY_NIGHT=off */
+export const RAG_QUALITY_NIGHT_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "RAG の効きの数（quality_daily rag:*・#1889・費用あり: 埋め込み 約 $0.04／晩・上限 $0.1）", args: ["scripts/audit-rag-quality.ts", "--write", "--cap-usd=0.1", "--wait-min=10"], timeoutMin: 75 };
+export function ragQualityNightSteps(env: Record<string, string | undefined> = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
+  return (env.RAG_QUALITY_NIGHT ?? "").trim().toLowerCase() === "off" ? [] : [RAG_QUALITY_NIGHT_STEP];
+}
 /** 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回しの上限（分）。段の時間の上限はこれ＋8分（回しきれない分は次の晩・state は20本ごとと終わりに書く） */
 export const ALL_TESTS_NIGHT_BUDGET_MIN = 40;
 export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
@@ -427,6 +437,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },
+    // 2026-12-30 作業員W1（台帳 #1889・統括役 12/30「置き場は鎖の終わり（費用の記録の見張りと全部の試験の前）」）: RAG の効きの数（ragQualityNightSteps の注・費用あり・約47分）
+    ...ragQualityNightSteps(env),
     // 2026-12-29 作業員W2（台帳 #2037）: 費用の記録の見張り（朝の回と同じ1行 COST_RECORD_WATCH_STEP・晩の初めの控え＝昼の窓を閉じる・朝の回＝晩の窓を閉じる）。全部の試験の晩の回しの前（一番後はそちら）
     COST_RECORD_WATCH_STEP,
     // 2026-12-25 作業員W1（台帳 #1709 ②・統括役 12/25 05:05「晩の費用0の仕事で全部の試験を1回（LLM 0・1本ずつ・メモリを食わない順に・時間の上限つき）」）:
