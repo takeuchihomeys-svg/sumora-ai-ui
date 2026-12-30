@@ -214,7 +214,8 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   //   quality_daily grasp:substate は統括役 12/29 23時台の OK（枝に --write を足す・DDL 無し・scope の CHECK と照らす試験）＝ --write 付き
   const gh = ms[5];
   t("#2081 (a): 朝の回の6本目は AIX-META の朝の数え（正本 GRASP_HIT_MORNING_STEP・晩の初めには入れない）", JSON.stringify(gh) === JSON.stringify(GRASP_HIT_MORNING_STEP) && i("scripts/grasp-hit-daily.ts") < 0);
-  t("#2081 (a): 引数は --write だけ（窓の日数を変えない）・上限 5分以下", !!gh && gh.args[0] === "scripts/grasp-hit-daily.ts" && gh.args.slice(1).join(" ") === "--write" && gh.timeoutMin > 0 && gh.timeoutMin <= 5, gh?.args);
+  // 2026-12-31 作業員W2（台帳 #1965 ①・統括役 12/31 06時台「朝の鎖の --hit は頼みます」）: --hit を足した＝把握の欄ごとの当たり grasp:hit:<欄> も毎朝書く（書くのは --write と --hit の両方の時だけ）
+  t("#2081 (a)・#1965: 引数は --write と --hit だけ（窓の日数を変えない）・上限 5分以下", !!gh && gh.args[0] === "scripts/grasp-hit-daily.ts" && gh.args.slice(1).join(" ") === "--write --hit" && gh.timeoutMin > 0 && gh.timeoutMin <= 5, gh?.args);
   const ghSrc = (read("scripts/grasp-hit-daily.ts") ?? "").replace(/\r\n/g, "\n");
   t("#2081 (a): 台本の中の門（JST 9〜22時は終わりの番号 1）・--write の時だけ書く・1日1行の上書き（day・metric・scope）・消さない",
     /if \(!writeHourOk\(nowMs\)\) \{[^\n]*process\.exit\(1\)/.test(ghSrc) && /const WRITE = process\.argv\.includes\("--write"\)/.test(ghSrc) && /if \(!WRITE\)/.test(ghSrc) && /onConflict: "day,metric,scope"/.test(ghSrc) && !/\.delete\(/.test(ghSrc));

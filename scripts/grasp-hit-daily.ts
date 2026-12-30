@@ -28,6 +28,9 @@
 //   --write と --hit の両方の時だけ（今の朝の鎖の --write の動きは1字も変えない・段の札→駅の表と意図・気持ち・考え方の表を統括役が見て OK した後に鎖へ --hit を足す）。
 //   読むのは表の札と駅と時刻と結末の列だけ（本文の列は読まない・会話の id は出さない）。
 //   v6 の続き（同日・統括役の答え）: cp は駅の正本の語の集まり（route-record.CP_NODES_OF）で照らす・駅ぴったりの数は detail の exact・ar は参考（独立した正解ではない）。
+// v7（2026-12-31・作業員W2・台帳 #1965 ①・統括役 12/31 06時台「朝の鎖の --hit は頼みます」）: 朝の鎖（exam-night-jobs の GRASP_HIT_MORNING_STEP）に --hit を足した＝
+//   quality_daily に grasp:hit:<欄>（scope takeuchi）も毎朝書く。当たりの数え（表 conductor_turn_vectors の竹内さんの行の全部の読み）が落ちても、今までの grasp:substate の行は書く
+//   （道連れにしない・grasp:hit の行は書かない＝推測で 0 にしない）。落ちた朝は書いた後に終わりの番号 1（朝の鎖の落ちに出る）。
 import { createClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -99,22 +102,30 @@ async function main() {
 
   // v6（#1965 ①）: 把握の欄ごとの当たり（--hit の時だけ・竹内さんの本線の番の全部）
   let hitRows: GraspHitRow[] = [];
+  let hitFailed: string | null = null;
   if (HIT) {
-    const tv = await fetchAllRows<TurnVectorRowLite>((a, b) =>
-      sb.from("conductor_turn_vectors").select(`${GRASP_HIT_TV_COLUMNS.join(", ")}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("turn_at", { ascending: true }).range(a, b), { label: "conductor_turn_vectors" });
-    const split = splitTurnRows(tv, (r) => r.turn);
-    const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);
-    for (const l of graspHitLinesOf(tally)) console.log(l);
-    const outside = split.followup.length + split.after_other.length + split.unknown.length;
-    console.log(`  本線の外の行（追客・ほかの後・鍵の読めない行）${outside} は数えない`);
-    hitRows = graspHitQualityRows(tally, day);
-    writeFileSync(join(dir, `hit-${day}.json`), JSON.stringify({ at: new Date(nowMs).toISOString(), day, version: GRASP_HIT_VERSION, rows_read: tv.length, outside_main: outside, tally, rows: hitRows }, null, 1));
-    // 独立した正解でない欄（ar・detail.independent false）は見出しの当たりに混ぜず「参考」に分けて出す（#1965 統括役 12/31 の足し④）
-    const head = hitRows.filter((r) => r.detail.independent !== false), ref = hitRows.filter((r) => r.detail.independent === false);
-    console.log(`書いた: ${join(dir, `hit-${day}.json`)}（行の案 ${hitRows.length}: ${head.map((r) => `${r.metric} ${r.value}`).join("・") || "-"}${ref.length ? `／参考（独立した正解ではない）${ref.map((r) => `${r.metric} ${r.value}`).join("・")}` : ""}）`);
+    try {
+      const tv = await fetchAllRows<TurnVectorRowLite>((a, b) =>
+        sb.from("conductor_turn_vectors").select(`${GRASP_HIT_TV_COLUMNS.join(", ")}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("turn_at", { ascending: true }).range(a, b), { label: "conductor_turn_vectors" });
+      const split = splitTurnRows(tv, (r) => r.turn);
+      const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);
+      for (const l of graspHitLinesOf(tally)) console.log(l);
+      const outside = split.followup.length + split.after_other.length + split.unknown.length;
+      console.log(`  本線の外の行（追客・ほかの後・鍵の読めない行）${outside} は数えない`);
+      hitRows = graspHitQualityRows(tally, day);
+      writeFileSync(join(dir, `hit-${day}.json`), JSON.stringify({ at: new Date(nowMs).toISOString(), day, version: GRASP_HIT_VERSION, rows_read: tv.length, outside_main: outside, tally, rows: hitRows }, null, 1));
+      // 独立した正解でない欄（ar・detail.independent false）は見出しの当たりに混ぜず「参考」に分けて出す（#1965 統括役 12/31 の足し④）
+      const head = hitRows.filter((r) => r.detail.independent !== false), ref = hitRows.filter((r) => r.detail.independent === false);
+      console.log(`書いた: ${join(dir, `hit-${day}.json`)}（行の案 ${hitRows.length}: ${head.map((r) => `${r.metric} ${r.value}`).join("・") || "-"}${ref.length ? `／参考（独立した正解ではない）${ref.map((r) => `${r.metric} ${r.value}`).join("・")}` : ""}）`);
+    } catch (e) {
+      // v7（#1965・朝の鎖に --hit）: 当たりの数えが落ちても grasp:substate は書く（道連れにしない）。grasp:hit の行は書かない・終わりの番号 1 は書いた後
+      hitFailed = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+      hitRows = [];
+      console.log(`把握の欄ごとの当たりは数えられなかった（${hitFailed}）＝grasp:hit は書かない・grasp:substate は書く`);
+    }
   }
 
-  if (!WRITE) { console.log(`quality_daily には書いていない（--write で grasp:substate を書く${HIT ? "・grasp:hit は --write と --hit の両方の時" : ""}）`); return; }
+  if (!WRITE) { console.log(`quality_daily には書いていない（--write で grasp:substate を書く${HIT ? "・grasp:hit は --write と --hit の両方の時" : ""}）`); if (hitFailed) process.exit(1); return; }
   const q = [...substateRateQualityRows(rate, day, days, { alsoAtStage, placesCheck: substatePlacesSummaryOf(placesCheck) }), ...(WRITE && HIT ? hitRows : [])];
   // 書く前の照らし（DB の CHECK quality_daily_scope_chk と同じ名簿・同じ鍵の2行）
   const bad = qualityDailyRowProblems(q);
@@ -122,6 +133,8 @@ async function main() {
   const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
   console.log(`quality_daily に書いた: ${q.length}行（${day}・grasp:substate と grasp:substate:out_of_map と grasp:substate:places_not_in_leaves と grasp:substate:home_branch_miss${HIT && hitRows.length ? `・${hitRows.map((r) => r.metric).join("・")}` : ""}）`);
+  // v7: 当たりの数えが落ちた朝は、grasp:substate を書いた後に終わりの番号 1（朝の鎖の落ちに出る・grasp:hit の行は無い）
+  if (hitFailed) process.exit(1);
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });

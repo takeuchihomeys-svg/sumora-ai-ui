@@ -291,4 +291,16 @@ t("台本の配線: 朝の数え（grasp-hit-daily.ts）は --hit の時だけ�
   assert.ok(src.includes("const head = hitRows.filter((r) => r.detail.independent !== false), ref = hitRows.filter((r) => r.detail.independent === false);") && src.includes("参考（独立した正解ではない）"), "独立した正解でない欄（ar）は行の案の見出しに混ぜず参考に分ける");
 });
 
+t("台本の配線 v7（#1965・朝の鎖に --hit）: 当たりの数えが落ちても grasp:substate は書く・落ちた朝は書いた後に終わりの番号 1", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "grasp-hit-daily.ts"), "utf8").replace(/\r\n/g, "\n");
+  const hitAt = src.indexOf("  if (HIT) {\n    try {"), catchAt = src.indexOf("    } catch (e) {", hitAt), noWrite = src.indexOf("  if (!WRITE) {"), up = src.indexOf('sb.from("quality_daily").upsert(q');
+  assert.ok(src.includes("let hitFailed: string | null = null;"), "落ちた訳の置き場");
+  assert.ok(hitAt > 0 && catchAt > hitAt && noWrite > catchAt && up > noWrite, "数えは try の中・catch は書く前・書くのは後");
+  const catchBody = src.slice(catchAt, noWrite);
+  assert.ok(catchBody.includes("hitFailed = ") && catchBody.includes("hitRows = [];"), "落ちた時は grasp:hit の行を書かない（推測で 0 にしない）");
+  assert.ok(!/process\.exit|throw /.test(catchBody), "catch の中で止めない＝grasp:substate は書く");
+  assert.ok(/if \(!WRITE\) \{[^\n]*if \(hitFailed\) process\.exit\(1\); return; \}/.test(src), "書かない回も落ちた事は終わりの番号 1");
+  assert.ok(/\n  if \(hitFailed\) process\.exit\(1\);\n\}/.test(src.slice(up)), "書いた後に終わりの番号 1");
+});
+
 console.log(`grasp-hit ok ${ok}`);

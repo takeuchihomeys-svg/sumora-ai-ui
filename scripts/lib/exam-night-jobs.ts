@@ -90,8 +90,11 @@ export const COST_RECORD_WATCH_STEP: { name: string; args: string[]; timeoutMin:
  *  LLM 0・DB は窓の読み（判断の id・会話 id・digest->>ar 約600行・見張りの番の decision_id と書き手 約700行・本番のスイッチの組 1行と段の表）と quality_daily の4行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）
  *  v2（12/29 23時台・作業員W2・統括役の決め ①）: 申込の後（地図の外）は分母から外し別の行 grasp:substate:out_of_map（all）に書く・隣の駅は本番の段（ROUTE_SUBSTATE_ALSO_AT を本番と同じ stageOn で）で合う側に数える（スイッチの組か段の表が読めない時は止める）
  *  v4（12/30・作業員W2・#2081 ③・統括役 OK）: 葉に無い合うの置き場の数の行 grasp:substate:places_not_in_leaves（all・値は件数・0 が線）を足した＝quality_daily に書くのは5行
- *  v5（12/30・作業員W2・#2108 案3・統括役 OK）: 家が分かれ道の状態の合わない割合の行 grasp:substate:home_branch_miss（all・値は %・強い分かれ道が先は detail.stronger と朝の1行）を足した＝6行 */
-export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write"], timeoutMin: 3 };
+ *  v5（12/30・作業員W2・#2108 案3・統括役 OK）: 家が分かれ道の状態の合わない割合の行 grasp:substate:home_branch_miss（all・値は %・強い分かれ道が先は detail.stronger と朝の1行）を足した＝6行
+ *  v6（12/31・作業員W2・#1965 ①・統括役 12/31 06時台「朝の鎖の --hit は頼みます」）: --hit を足した＝把握の欄ごとの当たり quality_daily grasp:hit:<欄>（scope takeuchi・
+ *  段 sg・cp（語の集まり route-record.CP_NODES_OF・駅ぴったりは detail.exact）・買う合図 sig と迷い hes・ar は参考＝detail.independent false）も毎朝書く。
+ *  当たりの数えが落ちても grasp:substate は書く（落ちた朝は書いた後に終わりの番号 1）。読むのは表の札と駅と時刻と結末の列だけ（本文は読まない） */
+export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "AIX-META の朝の数え（判断書の細かい状態が入る率・quality_daily grasp:substate・#2081 (a)・#2002）", args: ["scripts/grasp-hit-daily.ts", "--write", "--hit"], timeoutMin: 3 };
 /** 2026-12-31 作業員W2（台帳 #2068・統括役 12/29 13:38「新しい物差しを別に作らず、地図の2段の一手で分けた行を足す」・12/31 の答え (a)）:
  *  地図の2段の一手（判断書の sg.mt）の後の2段目の AIX の朝の数え（scripts/map-two-step-daily.ts --write・数え方は scripts/lib/map-two-step.ts）。
  *  quality_daily map:promise:kept_true:two_step（scope takeuchi＝物差し・all＝参考・1日2行の上書き・根 promise:kept_true は動かさない）と <exam-cache>/map-two-step/summary.json の1行。
