@@ -36,12 +36,13 @@ import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/exam-openai-spare";
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
-import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, reportLines, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
+import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
+import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
 import { groupCapOfPlan, lastIncludedOf, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
-import { hasCompareLine, nightKeyOfLabel, partMarksOfLog, planNightOf, realmissNightLine, realmissNightRecordOf, writeRealmissNight, type NightRowIn, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)）
+import { hasCompareLine, nightKeyOfLabel, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -627,7 +628,7 @@ function rowsWithoutCompare(mn: RunNote | null, got: { main: ReadonlySet<string>
  * 2026-12-30 W2（#1918 (c)・統括役 12/30 13時台）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json）を書く。表の全部を比べた時だけ（--only の一部・半分ずつは書かない）。
  *   晩は main の控えの組み方のファイルの名前・無ければ組の名前の月日。比べたは両脚がそろい比べに使えた問題だけ（realmiss-night.realmissNightRecordOf）。書けなくても比べは止めない
  */
-function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[], mn: RunNote | null, on2: RunNote | null, from: "run" | "compare" = "run"): RealmissNightRecord | null {
+function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[], mn: RunNote | null, on2: RunNote | null, from: "run" | "compare" = "run", std: NightStd | null = null): RealmissNightRecord | null {
   try {
     const key = planNightOf(mn?.plan) ?? nightKeyOfLabel(mainLabel, nightDay());
     if (!key) { console.log(`  （晩の控えを書けない: 晩が分からない ${mainLabel}）`); return null; }
@@ -636,11 +637,42 @@ function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[]
       key, at: new Date().toISOString(), from, labels: { main: mainLabel, on: onLabel }, rows,
       parts: { main: mn?.parts ?? [], on: on2?.parts ?? [] },
       marksOf: (g, label) => { const t = logs[g]; return t ? partMarksOfLog(t, label) : null; },
-      doneOf: (label) => partDoneCount(label), unitBrainUsd: PLAN_UNIT.brain,
+      doneOf: (label) => partDoneCount(label), unitBrainUsd: PLAN_UNIT.brain, std,
     });
     console.log(`  晩の控え（#1918）: ${realmissNightLine(rec)} → ${writeRealmissNight(examCacheRoot(), rec)}`);
     return rec;
   } catch (e) { console.log(`  （晩の控えを書けない: ${String(e).slice(0, 120)}）`); return null; }
+}
+/**
+ * 2026-12-30 W2（#1649・統括役 12/30 16時台「同じ守りで参考の悪化が3晩続いたら、作り直しの先頭に上げる」）: 今の晩とその前の晩の控えから作り直しの先頭を決めて
+ *   exam-cache/realmiss-night/rebuild-first.json に書く（晩ごとに上書き・空でも書く）。竹内さんの基準で数えた晩だけ（止めた・札が読めない晩は書かない）。書けなくても比べは止めない
+ */
+function rebuildFirstAfter(rec: RealmissNightRecord): { ids: string[]; nights: string[]; why: string | null } | null {
+  if (!stdCounted(rec.std)) return null;
+  try {
+    const keys = [rec.key];
+    for (let i = 1; i < REALMISS_REBUILD_NIGHTS; i++) { const t = Date.parse(`${keys[i - 1]}T00:00:00Z`) - 86_400_000; keys.push(new Date(t).toISOString().slice(0, 10)); }
+    const r = rebuildFirstOf([rec, ...keys.slice(1).map((k) => readRealmissNight(examCacheRoot(), k))]);
+    console.log(`  ${rebuildFirstLine(r)} → ${writeRebuildFirst(examCacheRoot(), r, new Date().toISOString())}`);
+    return r;
+  } catch (e) { console.log(`  （作り直しの先頭を書けない: ${String(e).slice(0, 120)}）`); return null; }
+}
+/**
+ * 2026-12-30 W2（#1649）: 竹内さんの基準の読み口（W1 の札の表 writer-labels.json と今の problems.json を1回だけ読む・段上げの門 audit-night-results と同じ ownerStandardIndex）。
+ *   止めた（AUTO_STAGE_OWNER_STANDARD=off）・表が無い・読めない時は ix なし＝全部の問題で判定する（比べの頭の1行に訳）
+ */
+let ownerIxMemo: { on: boolean; readable: boolean; builtAt: string | null; ix: OwnerStdIndex | null } | null = null;
+function ownerIx(): { on: boolean; readable: boolean; builtAt: string | null; ix: OwnerStdIndex | null } {
+  if (ownerIxMemo) return ownerIxMemo;
+  const on = ownerStandardOn();
+  if (!on) return (ownerIxMemo = { on, readable: false, builtAt: null, ix: null });
+  try {
+    const lf = join("scripts", "brain-exam", "writer-labels.json");
+    const labels: unknown = existsSync(lf) ? JSON.parse(readFileSync(lf, "utf8")) : null;
+    const probs = labels ? (JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as Array<{ id: string } & Record<string, unknown>>) : [];
+    const ix = ownerStandardIndex(labels, probs);
+    return (ownerIxMemo = { on, readable: ix.readable, builtAt: ix.builtAt, ix: ix.readable ? ix : null });
+  } catch { return (ownerIxMemo = { on, readable: false, builtAt: null, ix: null }); }
 }
 /**
  * 2026-12-30 W2（#1918 (c)）: 前の晩の控えを作る（--night-backfill=MMDD,…・既定は書かない＝--write で書く・LLM 0・DB 0）。
@@ -692,7 +724,11 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   if (mn?.spare) console.log(`  OpenAI の余りで測った問題（main と全部 on で同じ送り先）: ${spareIds.length}${spareIds.length ? `（${spareIds.slice(0, 20).join(",")}${spareIds.length > 20 ? " ほか" : ""}）` : ""}${mn.spare.skipped.length ? `・回数の外 ${mn.spare.skipped.length}（両方で網に当たれば止まる）` : ""}`);
   const nullMain = readNullGroups(mainLabel), nullOn = readNullGroups(onLabel);
   console.log(nullGroupsSourceLine({ main: nullMain, on: nullOn }));
-  const rep = compareGroups({ table, specs: specMap(), main, on, matMiss: { main: readMatMiss(mainLabel), on: readMatMiss(onLabel) }, netStop: { main: netStopIdsOf(nullMain), on: netStopIdsOf(nullOn) } });
+  // 2026-12-30 W2（#1649・竹内さんの決め c6366918・統括役 12/30 16時台の OK）: 判定は竹内さんの基準（参考＝従業員の送信・分からない問題は判定に入れない・全部の問題は7晩並べる）
+  const os = ownerIx();
+  console.log(stdStatusLine({ on: os.on, readable: os.readable, builtAt: os.builtAt, stale: os.ix?.counts.stale, noLabel: os.ix?.counts.noLabel }));
+  const rep = compareGroups({ table, specs: specMap(), main, on, matMiss: { main: readMatMiss(mainLabel), on: readMatMiss(onLabel) }, netStop: { main: netStopIdsOf(nullMain), on: netStopIdsOf(nullOn) }, ownerOf: os.ix ? os.ix.of : null });
+  const nstd = nightStdOf(rep, { on: os.on, readable: os.readable, labelsAt: os.builtAt });
   for (const l of reportLines(rep, { main: mainLabel, on: onLabel })) console.log(l);
   // 2026-12-25 作業員W2（#1669 ②）: 網の止まりの控え（exam-cache/${NET_STOPS_FILE}）を両方の組の口から書く＝次の晩の積む前の関所（brain-exam・係）が DB の文で止まる問題を前の回の止まりで数える。
   //   今の材料の欄（場面の文・条件の欄・伏せた後）で当たる問題は field 付き＝前の回の止まりでは数えない（伏せの表に足せば外れる）。表の全部を比べた時だけ。
@@ -720,12 +756,14 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
   // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（比べの1問ごとに両脚の結果の行の有る無し・比べに使えたか）
-  if (opts.morning) writeNightRecord(mainLabel, onLabel, nightRowsOfPairs(rep.pairs), mn, on2, opts.recordFrom);
+  // 2026-12-30 W2（#1649）: 控えに竹内さんの基準の数（std）・同じ守りで参考の悪化が3晩続いた問題を作り直しの先頭へ
+  const nightRec = opts.morning ? writeNightRecord(mainLabel, onLabel, nightRowsOfPairs(rep.pairs), mn, on2, opts.recordFrom, nstd) : null;
+  const rebuildFirst = nightRec ? rebuildFirstAfter(nightRec) : null;
   if (opts.morning) {
     try {
       const u = uncomparableOf(rep);
       const keyed = { main: readMatMissKeyed(mainLabel), on: readMatMissKeyed(onLabel) };
-      const morning = uncomparableLine(u, { main: mainLabel, on: onLabel, keyed, prep: mn?.prep ?? null, spare: mn?.spare ? { n: spareIds.length, skipped: mn.spare.skipped.length } : null });
+      const morning = uncomparableLine(u, { main: mainLabel, on: onLabel, keyed, prep: mn?.prep ?? null, spare: mn?.spare ? { n: spareIds.length, skipped: mn.spare.skipped.length } : null, std: nstd, rebuildFirst: rebuildFirst?.ids.length ?? null });
       console.log(morning);
       writeFileSync(join(examCacheRoot(), UNCOMPARABLE_FILE), JSON.stringify({ at: new Date().toISOString(), main: mainLabel, on: onLabel, ...u, keyed, prep: mn?.prep ?? null, morning }, null, 1));
     } catch (e) { console.log(`  （朝の1行を書けない: ${String(e).slice(0, 120)}）`); }
@@ -736,7 +774,8 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
     try { const r = buildNightFromResults(RESULTS_DIR, onLabel); console.log("skip" in r ? `  スイッチごとの効きの晩の控え（#1704）: 作れない（${r.skip}）` : `  スイッチごとの効きの晩の控え（#1704）: ${nightEffectLine(r.ne)} → ${writeNightEffect(examCacheRoot(), r.ne)}`); }
     catch (e) { console.log(`  （スイッチごとの効きの晩の控えを書けない: ${String(e).slice(0, 120)}）`); }
   }
-  const worse = [...new Set([...rep.guard.worse, ...rep.added.worse, ...rep.all.sureWorse])];
+  // 2026-12-30 W2（#1649）: 半分ずつの合図は判定の悪化（竹内さんの基準・参考の問題は入れない）だけ
+  const worse = judgeWorseOf(rep);
   if (worse.length) console.log(`\n  半分ずつ（1行）: npx tsx --env-file=.env.local scripts/realmiss-table-run.ts --bisect=${onLabel}`);
   return rep;
 }
@@ -746,9 +785,10 @@ async function bisect(onLabel: string, levels: number) {
   let label = onLabel;
   for (let lv = 0; lv < levels; lv++) {
     const note = readJson<RunNote>(noteFile(label));
-    const cmp = readJson<{ main: string; guard: { worse: string[] }; added?: { worse: string[] }; all: { sureWorse: string[] } }>(compareFile(label));
+    const cmp = readJson<{ main: string; guard: { worse: string[] }; added?: { worse: string[] }; all: { sureWorse: string[] }; std?: { guard?: { worse?: string[] }; added?: { worse?: string[] }; all?: { sureWorse?: string[] } } | null }>(compareFile(label));
     if (!note || !cmp) throw new Error(`${label} の控え（${noteFile(label)}）か比べ（${compareFile(label)}）が無い`);
-    const worse = [...new Set([...(cmp.guard?.worse ?? []), ...(cmp.added?.worse ?? []), ...(cmp.all?.sureWorse ?? [])])];
+    // 2026-12-30 W2（#1649）: 絞るのは判定の悪化（竹内さんの基準がある比べはそちら・この版の前の比べは今まで通り全部）
+    const worse = judgeWorseOf(cmp);
     if (!worse.length) { console.log(`${label}: 悪くなった問題が無い＝絞る物なし`); return; }
     const cand = readJson<CandFile>(note.candidates);
     if (!cand) throw new Error(`候補のファイルが無い: ${note.candidates}`);
@@ -763,7 +803,7 @@ async function bisect(onLabel: string, levels: number) {
       const code = await runGroup({ group: "on", label: lb, root: note.root, half, parts: [{ key: "x", ids: worse }], draftIds, repsOf, capUsd: Number(arg("cap-usd", "5")) || 5, mainLabel: cmp.main, cand, candPath: note.candidates, planPath: note.plan });
       if (code !== 0 && !flag("dry")) console.log(`  ${lb}: brain-exam が ${code} で終わった`);
       const rep = flag("dry") ? null : compareAndPrint(cmp.main, lb, new Set(worse));
-      results.push({ half, label: lb, worse: rep ? [...new Set([...rep.guard.worse, ...rep.added.worse, ...rep.all.sureWorse])] : [], on: readJson<RunNote>(noteFile(lb))?.on ?? [] });
+      results.push({ half, label: lb, worse: rep ? judgeWorseOf(rep) : [], on: readJson<RunNote>(noteFile(lb))?.on ?? [] });
     }
     if (flag("dry")) { console.log("（--dry: 半分の組の控えだけ書いた）"); return; }
     const hit = results.filter((r) => r.worse.length);
