@@ -132,6 +132,9 @@ export type FlowFacts = {
   decisionFloating?: { value: number; n: number | null; day: string } | null;
   /** 2026-12-31 統括役（#1608 ①）: 宙に浮いたスイッチ（作ったまま off・誰の開いた行にもつながっていない）の数（quality_daily core:switch_off_orphan の一番新しい日・n＝名簿の既定 off で段の表に行の無い数）。読めなければ null */
   switchOrphan?: { value: number; n: number | null; day: string } | null;
+  /** 2026-12-31 統括役（#1608 の部品の2つ目）: 宙に浮いた物差し（書かれるのに書き手の外のコードが読まず、開いた台帳の行にも出ない族）の数（quality_daily core:metric_floating の一番新しい日・
+   *  n＝直近7日に書かれた族の数）。読めなければ null */
+  metricFloating?: { value: number; n: number | null; day: string } | null;
   /** 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張りの一番新しい1行（quality_daily switch_mark_place_red・晩の鎖の scripts/audit-switch-mark-places.ts --write・
    *  読みは scripts/lib/switch-mark-place-facts.ts）。行が無い・読めなければ null・読んでいなければ undefined */
   switchMarkPlace?: SwitchMarkPlaceFact | null;
@@ -1494,6 +1497,27 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (age > 2) return { state: "bad", why: `夜の数えが ${d.day} から止まっている（宙に浮いたスイッチ ${d.value}本のまま）` };
       if (d.value <= 0) return { state: "ok", why: `作ったまま off のスイッチはどれも開いた行につながっている（表に行なし ${d.n ?? "?"}本・${d.day}）` };
       return { state: "bad", why: `宙に浮いたスイッチ ${d.value}本（表に行なし ${d.n ?? "?"}本のうち・${d.day}）＝作ったまま誰の列にも無い` };
+    },
+  },
+  {
+    // 2026-12-31 統括役（台帳 #1608 の部品の2つ目・#1603・竹内さん 12/26 0時「手つけてないこと多い・忘れてる」・12/24 17時「他の部分とかも土台とかちゃんと整えて」・KB 5b0ed51c・d746ec63）:
+    //   実物: 12/31 05時台の読むだけの数え（45日の121族）で、書き手の外のコードが読まず開いた台帳の行にも名前が出ない族が 14（名前の表の読みの取り違えを直した後も 8 前後）。
+    //   書くのに誰も読まない物差しは、止まっても外れても誰も気づかない（#1603 の exam:usable の型）。朝の self-improve の夜の回が族ごとの読み手を数え（scripts/lib/metric-orphans.ts）、
+    //   core:metric_floating に書く。ここはその数を見る。族の名はここの訳に書かない（台帳の行の文に族の名が出ると、数えがつながりと読んで赤が揺れる）
+    id: "metric_floating",
+    label: "書かれる物差しの族はどれも、読むコードか開いた台帳の行か外しの名簿の訳がある（宙に浮いた物差し 0）",
+    must: "quality_daily に直近7日に書かれた族はどれも、書き手の外のコードが読む・開いた台帳の行に名前が出る・外しの名簿（scripts/lib/metric-orphans.ts の METRIC_ORPHAN_EXEMPT・訳つき）のどれか。数は2日以内に書かれている",
+    owner: "統括役（#1608）・柱3 の持ち主",
+    next: "朝の1枚の「宙に浮いた物差し」の新しい順に: 読む所が要る→柱の子に行（族の名と使い道）／朝の1枚に数が出る→外しの名簿に sheet（出る字）／要らない→書くのを止める（退いた族に理由と日付）",
+    kb: ["5b0ed51c", "9e0ef8e5", "d746ec63"],
+    ledgerItem: 1608,
+    judge: (f) => {
+      const d = f.metricFloating;
+      if (!d) return { state: "unknown", why: "夜の数え（core:metric_floating）がまだ無い・読めない" };
+      const age = (f.nowMs - Date.parse(`${d.day}T00:00:00+09:00`)) / 86_400_000;
+      if (age > 2) return { state: "bad", why: `夜の数えが ${d.day} から止まっている（宙に浮いた物差し ${d.value}族のまま）` };
+      if (d.value <= 0) return { state: "ok", why: `書かれる物差しの族はどれも読む所か開いた行か外しの訳がある（直近7日の族 ${d.n ?? "?"}・${d.day}）` };
+      return { state: "bad", why: `宙に浮いた物差し ${d.value}族（直近7日に書かれた ${d.n ?? "?"}族のうち・${d.day}）＝書くのに誰も読まない` };
     },
   },
   {

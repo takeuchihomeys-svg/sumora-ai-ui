@@ -690,6 +690,17 @@ async function main() {
           if (so.orphans.length) coreFix.push(`宙に浮いたスイッチ ${so.orphans.length}本（新しい順の先頭 ${so.orphans[0].name}）→ 統括役が柱の子の行につなぐ（#1608）`);
         } else lines.push("- 宙に浮いたスイッチ（#1608 ①）: 段の表・本番の env の記録・台帳のどれかが読めない（数えない）");
       } catch (e) { lines.push(`- 宙に浮いたスイッチ（#1608 ①）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+      // 2026-12-31 統括役（台帳 #1608 の部品の2つ目・#1603・竹内さん 12/26 0時「手つけてないこと多い・忘れてる」・KB 5b0ed51c・d746ec63）: 宙に浮いた物差し
+      //   （quality_daily に書かれるのに、書き手の外のコードが読まず、開いた台帳の行にも名前が出ない族）。読むだけ・LLM 0（scripts/lib/metric-orphans.ts）。
+      //   数は core:metric_floating（流れの点検 metric_floating が毎朝見る）・n＝直近7日に書かれた族の数
+      try {
+        const mo = await (await import("./lib/metric-orphans-run")).metricOrphansNow(sb as never);
+        if (mo) {
+          lines.push(...(await import("./lib/metric-orphans")).metricOrphanLines(mo, 10));
+          coreRows.push({ metric: "core:metric_floating", value: mo.floating.length, n: mo.written });
+          if (mo.floating.length) coreFix.push(`宙に浮いた物差し ${mo.floating.length}族（新しい順の先頭 ${mo.floating[0].family}）→ 統括役が読む所か柱の子の行につなぐ・要らなければ書くのを止める（#1608）`);
+        } else lines.push("- 宙に浮いた物差し（#1608 の2つ目）: quality_daily・台帳・コードのどれかが読めない（数えない）");
+      } catch (e) { lines.push(`- 宙に浮いた物差し（#1608 の2つ目）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
     } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
     // 2026-12-11 作業員D（統括役の頼み・静かな網）: 段の表（rollout_overrides）にあるのに、コードが env だけで読む・空の表で読む＝表の段が本番に届かない名前。
     //   12/11 朝の台帳 on・本番 off の照らしで6本（表は all・本番は off）。読むのは表の名前と段・コード（app/lib・app/api）だけ（軽い）

@@ -107,6 +107,7 @@ const green: FlowFacts = {
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
   decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
   switchOrphan: { value: 0, n: 266, day: "2026-12-23" }, // 2026-12-31 統括役（#1608 ①）
+  metricFloating: { value: 0, n: 112, day: "2026-12-23" }, // 2026-12-31 統括役（#1608 の部品の2つ目）
   switchMarkPlace: { day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 163 }, // 12/29 W1（#1677 ③）: 昨夜（鍵 12/22）の印の置き場の見張りで赤 0
   headRules: { heads: 9, missing: [] }, // 2026-12-26 統括役（#1881 ③）
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
@@ -2327,6 +2328,27 @@ t("宙に浮いたスイッチ: 0＝緑・1以上＝赤（数と表に行なし�
   assert.ok(/switchOrphan: await switchOrphanFacts\(sb\)/.test(src) && /eq\("metric", "core:switch_off_orphan"\)/.test(src), "点検が quality_daily の数を読んで事実へ渡す");
   const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
   assert.ok(/metric: "core:switch_off_orphan", value: so\.orphans\.length, n: so\.offNoTable/.test(si), "朝の self-improve が同じ名前で書く");
+});
+
+// 2026-12-31 統括役（台帳 #1608 の部品の2つ目）: 宙に浮いた物差し（書かれるのに書き手の外のコードが読まず、開いた台帳の行にも出ない族）の数
+t("宙に浮いた物差し: 0＝緑・1以上＝赤（族の数と直近7日の族の数）・3日前の数＝止まっている＝赤・数が無い＝分からない・#1608 に結ぶ・訳に族の名を書かない", () => {
+  const R = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === "metric_floating")!;
+  assert.ok(R && R.ledgerItem === 1608 && R.kb?.includes("d746ec63") && R.kb?.includes("5b0ed51c"), "行と結び先");
+  assert.equal(IMPROVE_FLOW_BOTTLENECKS.findIndex((x) => x.id === "metric_floating"), IMPROVE_FLOW_BOTTLENECKS.findIndex((x) => x.id === "switch_off_orphan") + 1, "宙に浮いたスイッチの次（#1608 の部品の順）");
+  assert.equal(R.judge(green).state, "ok");
+  const bad = R.judge({ ...green, metricFloating: { value: 8, n: 112, day: "2026-12-23" } });
+  assert.ok(bad.state === "bad" && /8族/.test(bad.why) && /112/.test(bad.why), bad.why);
+  const stale = R.judge({ ...green, metricFloating: { value: 0, n: 112, day: "2026-12-19" } });
+  assert.ok(stale.state === "bad" && /止まっている/.test(stale.why), stale.why);
+  assert.equal(R.judge({ ...green, metricFloating: null }).state, "unknown");
+  assert.equal(R.judge({ ...green, metricFloating: undefined }).state, "unknown");
+  // 訳・must・next に族の名を書かない＝台帳の自動の行の文が数えのつながり（「族:」・「族」の語）になって赤が揺れない
+  for (const s of [bad.why, stale.why, R.judge(green).why, R.must, R.next, R.label]) assert.ok(!/(?<![A-Za-z0-9_])[a-z][a-z0-9_]*:[a-z*]/.test(s), s);
+  for (const s of [bad.why, stale.why, R.judge(green).why]) assert.ok(!/(?<![A-Za-z0-9_])[a-z][a-z0-9]*_[a-z0-9_]+/.test(s), s);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/metricFloating: await metricFloatingFacts\(sb\)/.test(src) && /eq\("metric", "core:metric_floating"\)/.test(src), "点検が quality_daily の数を読んで事実へ渡す");
+  const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
+  assert.ok(/metric: "core:metric_floating", value: mo\.floating\.length, n: mo\.written/.test(si), "朝の self-improve が同じ名前で書く");
 });
 // 2026-12-31 作業員W2（#2061・統括役 12/31「日付だけは5つ目の形として数え、赤に入れてください」・KB e6d3fb79）
 t("決めを引く形: どの持ち方にも当たらない問題 0＝緑・当たらない形がある＝赤（形の名前と問題の数・作っていない）・記録が無い／古い／読めない／時刻が無い＝赤（持ち主の止まり）・前の版＝？・読んでいない＝？・置き場所・結び先・読み", () => {
