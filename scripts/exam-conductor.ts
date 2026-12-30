@@ -1943,6 +1943,21 @@ async function realmissAutoHook(): Promise<void> {
   } catch (e) { log(`本物の外れの表（#1707）を飛ばした: ${e instanceof Error ? e.message : String(e)}`); }
 }
 
+/**
+ * 2026-12-30 統括役（台帳 #2079・竹内さん 12/29「試験のたびの振り返りを作ってよいで」・KB 8c118a18）: 試験の頼みを1本流し終えるたびに、
+ *   振り返りの追いつき（scripts/exam-review.ts --catch-up=2・読むだけ・LLM 0・DB 0・5秒ほど・scripts/lib/exam-review-auto.ts）を1回。
+ *   答案は頼みの cwd の置き場から読み、台本は係の場所の物を使う。落ちても・時間切れ（3分）でも係は止めない。止める EXAM_REVIEW_AUTO=off
+ */
+async function reviewAfterExam(j: ExamJob & { file: string }): Promise<void> {
+  try {
+    const ra = await import("./lib/exam-review-auto");
+    if (!ra.reviewAutoOn(process.env)) return;
+    const t0 = Date.now();
+    const r = spawnSyncBeat("npx", ra.reviewAutoArgv(resultsDirOf(j.cwd), ra.reviewAutoDays(process.env)), { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: ra.REVIEW_AUTO_TIMEOUT_MS });
+    log(`  ${ra.reviewAutoLineOf({ status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), sec: Math.round((Date.now() - t0) / 1000), error: r.error?.message ?? null })}`);
+  } catch (e) { log(`  振り返りの1枚: 流せなかった（${e instanceof Error ? e.message : String(e)}）・係は続ける`); }
+}
+
 async function runJob(j: ExamJob & { file: string }): Promise<void> {
   if (j.runner === "tsc" && process.env.EXAM_TSC_LOCAL === "on") return runTscJob(j);
   if (j.runner === "tsc-remote" || j.runner === "tsc") { // 古い依頼の tsc も手元でなくリモートで（EXAM_TSC_LOCAL=on の時だけ手元） // 2026-12-08 作業員C: 2つのレーンが同じ作業ツリーを同時に上げない（.vercelignore を置いて消すので重なると壊れる）
@@ -2800,6 +2815,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       pathCheckHook(picked);
       await runJob(picked);
       nearResolveHook(picked, "after");
+      if (!REMOTE_ONLY && isExamJob(picked)) await reviewAfterExam(picked); // 2026-12-30 統括役（#2079）: 試験の後に振り返りの1枚（読むだけ・止める EXAM_REVIEW_AUTO=off）
       if (flag("once")) return;
     }
   }
