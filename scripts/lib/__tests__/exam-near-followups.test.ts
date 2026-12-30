@@ -27,7 +27,7 @@ const rpc = Array.from({ length: 6 }, (_, i) => ({ source_key: `msg:m${i + 1}`, 
     && colsOf(false).length === 1 && colsOf(true).length === 1 && new Set(fus.map((f) => f.url)).size === fus.length, JSON.stringify(fus));
   ok("地図の鍵の列の今の形は試験の道の off の URL と同じ・later の形は on の URL と同じ（同じ関数で作る）",
     decodeURIComponent(colsOf(false)[0]?.url ?? "").endsWith("select=source_key,route_node,route_substate,situation&source_key=in.(msg:m1,msg:m2,msg:m3,msg:m4,msg:m5,msg:m6)")
-    && decodeURIComponent(colsOf(true)[0]?.url ?? "").endsWith("select=source_key,route_node,route_substate,situation,later:direction_detail->later&source_key=in.(msg:m1,msg:m2,msg:m3,msg:m4,msg:m5,msg:m6)"), JSON.stringify(fus.map((f) => decodeURIComponent(f.url))));
+    && decodeURIComponent(colsOf(true)[0]?.url ?? "").endsWith("select=source_key,route_node,route_substate,situation,turn_at,later:direction_detail->later&source_key=in.(msg:m1,msg:m2,msg:m3,msg:m4,msg:m5,msg:m6)"), JSON.stringify(fus.map((f) => decodeURIComponent(f.url))));
   {
     // 線 0.2 の外（0.25）の行が頭5件に入る答え: 文の側の頭5件（線 0.2 の内だけ）は別の URL ＝足す
     const far = [{ ...rpc[0], source_key: "msg:far", distance: 0.25 }, ...rpc.slice(0, 4)].sort((a, b) => a.distance - b.distance);

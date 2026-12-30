@@ -2,14 +2,16 @@
 // 2026-12-30 夜 作業員W1（台帳 #2003 L2 の3段目・統括役 12/30 19時台の決め b1・BRAIN_ROUTE_FIT 既定 off）: 判断する道の似た番の行の置き場と、その運び
 //   （作り物の sb と fetch・作り文だけ・DB と LLM には繋がない・会話 id は作り物）
 //   構造を見る:
-//     ① 置き場: 会話と番の時刻で引く・2分（ちょうどは入る）・200 まで古い物から・置き直しは後ろへ・写して持つ・会話や時刻の読めない番は置かない／引かない
+//     ① 置き場: 会話と番の時刻で引く・2分（ちょうどは入る）・200 まで古い物から・置き直しは後ろへ・写して持つ・会話や時刻の読めない番は置かない／引かない・
+//        数える番の時刻より後に分かった札（ちょうども）は置く時に消す（型 T14）・読み直しの目印は印 near_map_cols_reread を書くだけ（2分・答えは変えない）
 //     ② 行の形: 列の読み（駅・次の駅の札）と RPC の時刻から brainRouteSimilarRowOf と同じ行（列の無い行は駅なし）
-//     ③ 入口の意見の読み（作り物の sb）: BRAIN_ROUTE_FIT が off は列の読みの URL が今と同じ・置かない／地図の段が off の番は列を読まない・置かない（on でも）／
-//        on で地図の段（記録だけ・使う）の番は later つきの1回の読み・置く・地図の段の答え（map）と文の側の答えは off と同じ／
-//        later つきの読みが落ちた・空・投げた番は今の形で1回読み直す（map は同じ）・置かない／両方落ちた番は colsOk false・置かない／近い番 0件は読まない・置かない
+//     ③ 入口の意見の読み（作り物の sb）: 地図の段の番は BRAIN_ROUTE_FIT の on と off で同じ1回の読み（turn_at と later つき＝試験も同じ控え）・off は置かない／
+//        地図の段が off の番は列を読まない・置かない（on でも）／on で地図の段（記録だけ・使う）の番は置く・地図の段の答え（map）と文の側の答えは off と同じ／
+//        今の番より後に変わった駅は似た番の値に入らない／later つきの読みが誤りで落ちた・投げた番だけ今の形で1回読み直す（map は同じ）・置かない・目印を置く／
+//        0行で返った番は読み直さない／両方落ちた番は colsOk false・置かない／近い番 0件は読まない・置かない
 //     ④ ② の読みの駅の地図の行（altRouteTextOf）: 渡した似た番の行が段の最後の「似た番:」になる・渡さない番と off は今と同じ
 //     ⑤ ② の形（案2 の入れ物）: 今の番の最後の発言の時刻で置き場を引き、2回目の頼みの地図の行に似た番が出る・時刻が違う・無い番は木の頭だけ
-//     ⑥ brain-core は値を入れるだけ（地図の材料の routeFitSimilar・② の入れ物の turnMsg の2か所・分かれ道の字を置かない）
+//     ⑥ brain-core は値を入れるだけ（地図の材料の routeFitSimilar＝brainRouteSimilarTake に materialMarks を渡す・② の入れ物の turnMsg の2か所・分かれ道の字を置かない）
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://supabase.test";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon";
 delete process.env.REPLAY_FLOOR_FILE;
@@ -21,7 +23,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  BRAIN_ROUTE_SIMILAR_MAX, BRAIN_ROUTE_SIMILAR_TTL_MS, brainRouteSimilarFor, brainRouteSimilarRowsOf, brainRouteSimilarStoreForTest, putBrainRouteSimilar,
+  BRAIN_ROUTE_SIMILAR_MAX, BRAIN_ROUTE_SIMILAR_TTL_MS, NEAR_MAP_COLS_REREAD_MARK, brainRouteSimilarFor, brainRouteSimilarRowsOf, brainRouteSimilarStoreForTest, brainRouteSimilarTake,
+  markBrainRouteSimilarReread, putBrainRouteSimilar,
 } from "../brain-route-similar-store";
 import { brainRouteSimilarRowOf, type BrainRouteSimilarRow, type BrainRouteSimilarSet } from "../brain-route-fit";
 import { altRouteTextOf, brainReadFirstCaller, readPlanOf, type ReadFirstReads } from "../brain-read-first";
@@ -71,6 +74,39 @@ async function main() {
     putBrainRouteSimilar(CONV, at, rows, 0);
     putBrainRouteSimilar(CONV, "2026-12-20T10:05:00.000Z", rows, BRAIN_ROUTE_SIMILAR_TTL_MS + 1);
     assert.equal(S.size(), 1, "置く時に2分を過ぎた物は消す");
+    // 型 T14: 数える番の時刻より後に分かった札は置く時に消す（ちょうども消す・時刻の分からない札も消す・駅は残す）
+    S.clear();
+    const atMs = Date.parse(at);
+    putBrainRouteSimilar(CONV, at, [row("pickup", "estimate", atMs - 1), row("pickup", "applying", atMs), row("pickup", "proposing", atMs + 1), row("pickup", "viewing_arrange", null), row(null, null, null)], 0);
+    assert.deepEqual(brainRouteSimilarFor(CONV, { created_at: at }, 0)?.rows, [row("pickup", "estimate", atMs - 1), row("pickup", null, null), row("pickup", null, null), row("pickup", null, null), row(null, null, null)], "今の番より後（ちょうども）に分かった次の駅は似た番の値に入らない");
+    // 読み直しの目印: 印を書くだけ（答えは brainRouteSimilarFor と同じ）
+    S.clear();
+    const mk0: Record<string, number> = { a: 1 };
+    assert.equal(brainRouteSimilarTake(CONV, { created_at: at }, mk0, 0), null, "目印も行も無い番は null");
+    assert.deepEqual(mk0, { a: 1 }, "目印の無い番は印を書かない");
+    markBrainRouteSimilarReread(CONV, at, 0);
+    const mk1: Record<string, number> = { a: 1 };
+    assert.equal(brainRouteSimilarTake(CONV, { created_at: at }, mk1, BRAIN_ROUTE_SIMILAR_TTL_MS), null, "読み直した番は行を置かない＝値は null（木の頭だけ）");
+    assert.deepEqual(mk1, { a: 1, [NEAR_MAP_COLS_REREAD_MARK]: 1 }, "読み直した番は印 near_map_cols_reread＝1（2分ちょうどは入る）");
+    assert.equal(NEAR_MAP_COLS_REREAD_MARK, "near_map_cols_reread", "印の名（統括役の今夜の数えが読む名・変えない）");
+    const mk2: Record<string, number> = {};
+    brainRouteSimilarTake(CONV, { created_at: at }, mk2, BRAIN_ROUTE_SIMILAR_TTL_MS + 1);
+    assert.deepEqual(mk2, {}, "2分を過ぎた目印は印にしない");
+    const mk3: Record<string, number> = {};
+    brainRouteSimilarTake(CONV, { created_at: "2026-12-20T10:00:01.000Z" }, mk3, 0);
+    brainRouteSimilarTake("00000000-0000-4000-8000-000000009999", { created_at: at }, mk3, 0);
+    brainRouteSimilarTake(CONV, null, mk3, 0);
+    assert.deepEqual(mk3, {}, "番の時刻・会話が違う番・発言の無い番は印にしない");
+    assert.doesNotThrow(() => brainRouteSimilarTake(CONV, { created_at: at }, null, 0), "印の入れ物が無くても投げない");
+    putBrainRouteSimilar(CONV, at, rows, 0);
+    const mk4: Record<string, number> = {};
+    assert.deepEqual(brainRouteSimilarTake(CONV, { created_at: at }, mk4, 0), brainRouteSimilarFor(CONV, { created_at: at }, 0), "値は brainRouteSimilarFor と同じ");
+    assert.equal(mk4[NEAR_MAP_COLS_REREAD_MARK], 1, "行と目印が両方ある番も印を書く");
+    S.clear();
+    markBrainRouteSimilarReread(null, at, 0); markBrainRouteSimilarReread(CONV, null, 0); markBrainRouteSimilarReread(CONV, "時刻でない", 0);
+    assert.equal(S.rereadSize(), 0, "会話か番の時刻が読めない番は目印を置かない");
+    for (let i = 0; i <= BRAIN_ROUTE_SIMILAR_MAX; i++) markBrainRouteSimilarReread(CONV, new Date(Date.parse("2026-12-20T00:00:00.000Z") + i * 1_000).toISOString(), 10);
+    assert.equal(S.rereadSize(), BRAIN_ROUTE_SIMILAR_MAX, "目印も 200 まで（古い物から消す）");
     // 数の上限: 古い物から・置き直しは後ろへ
     S.clear();
     const atI = (i: number) => new Date(Date.parse("2026-12-20T00:00:00.000Z") + i * 1_000).toISOString();
@@ -112,6 +148,7 @@ async function main() {
     const OK_EMPTY: Res = { data: [], error: null };
     type Call = { table: string; cols: string; inArgs: unknown[] };
     const tNow = "2026-12-20T10:00:00.000Z";
+    const atNow = Date.parse(tNow);
     type Row = { source_key: string; distance: number; turn_at: string | null; actual: { route?: string; aix?: string | null } | null; node: string | null; sub: string | null; later: unknown };
     const K = (i: number) => `msg:00000000-0000-4000-9000-${String(i).padStart(12, "0")}`;
     const P: Row[] = [
@@ -124,6 +161,8 @@ async function main() {
       { source_key: K(7), distance: 0.19, turn_at: "2026-12-06T00:00:00.000Z", actual: null, node: "pickup", sub: null, later: [{ n: "applying", d: 1 }] }, // 一手の無い番
       { source_key: K(8), distance: 0.28, turn_at: "2026-12-07T00:00:00.000Z", actual: { route: "none" }, node: "pickup", sub: null, later: [{ n: "applying", d: 1 }] },
       { source_key: K(9), distance: 0.35, turn_at: "2026-12-08T00:00:00.000Z", actual: { route: "aix", aix: "aix_a" }, node: "pickup", sub: null, later: [{ n: "applying", d: 1 }] }, // 線 0.3 の外
+      { source_key: K(10), distance: 0.13, turn_at: "2026-12-15T00:00:00.000Z", actual: { route: "reply" }, node: "pickup", sub: null, later: [{ n: "applying", d: 10 }] }, // 次の駅に変わったのは今の番より後（12/25）
+      { source_key: K(11), distance: 0.14, turn_at: "2026-12-19T10:00:00.000Z", actual: { route: "aix", aix: "aix_a" }, node: "pickup", sub: null, later: [{ n: "estimate", d: 1 }] }, // 変わったのは今の番ちょうど
     ].sort((a, b) => a.distance - b.distance);
     const sitOf = (key: string) => `場面: question\nお客様: 作り物 ${key.slice(-3)}`;
     type Mode = "ok" | "error" | "empty" | "throw";
@@ -135,13 +174,13 @@ async function main() {
           calls.push(c);
           const settle = (): Promise<Res> => {
             if (table === "conductor_turn_vectors" && c.cols.includes("route_node")) {
-              const withLater = c.cols.includes("later:direction_detail->later");
+              const withLater = c.cols.includes("later:direction_detail->later"), withAt = c.cols.includes("turn_at");
               const mode = (withLater ? o.later : o.plain) ?? "ok";
               if (mode === "throw") return Promise.reject(new Error("cols failed (test)"));
               if (mode === "error") return Promise.resolve({ data: null, error: { message: "x" } });
               if (mode === "empty") return Promise.resolve(OK_EMPTY);
               const keys = new Set((c.inArgs[1] as string[]) ?? []);
-              const data = P.filter((p) => keys.has(p.source_key)).map((p) => ({ source_key: p.source_key, route_node: p.node, route_substate: p.sub, situation: sitOf(p.source_key), ...(withLater ? { later: p.later } : {}) }));
+              const data = P.filter((p) => keys.has(p.source_key)).map((p) => ({ source_key: p.source_key, route_node: p.node, route_substate: p.sub, situation: sitOf(p.source_key), ...(withAt ? { turn_at: p.turn_at } : {}), ...(withLater ? { later: p.later } : {}) }));
               return Promise.resolve({ data, error: null });
             }
             if (table === "conductor_turn_vectors" && c.cols === "source_key, situation") {
@@ -166,62 +205,77 @@ async function main() {
       return { sb: sb as unknown as SupabaseClient, calls };
     };
     const { nearOpinionForTurn, NEAR_MAP_COLS, NEAR_MAP_COLS_LATER } = await import("../conductor-near-opinion-server");
-    assert.equal(NEAR_MAP_COLS, "source_key, route_node, route_substate, situation", "off の列は今の形のまま");
-    assert.equal(NEAR_MAP_COLS_LATER, `${NEAR_MAP_COLS}, later:direction_detail->later`, "later は木の作りと同じ道（direction_detail の later）");
+    assert.equal(NEAR_MAP_COLS, "source_key, route_node, route_substate, situation", "今の形の列（読み直す時の形）は今のまま");
+    assert.equal(NEAR_MAP_COLS_LATER, `${NEAR_MAP_COLS}, turn_at, later:direction_detail->later`, "地図の段の読みは行の時刻と later（木の作りと同じ道）を足した形");
     const turnArgs = { conversationId: CONV, propertyCustomerId: null, turnAt: tNow, scene: "question", customerTurn: "分割で払えますか（作り物）" };
     const colsCalls = (calls: Call[]) => calls.filter((c) => c.table === "conductor_turn_vectors" && c.cols.includes("route_node")).map((c) => c.cols);
     const textPart = (r: { op: unknown; line: string; inBand: number } | null) => JSON.stringify(r ? { op: r.op, line: r.line, inBand: r.inBand } : null);
-    const want = P.filter((p) => p.distance <= 0.3).filter((p) => (p.actual?.route === "aix" || p.actual?.route === "reply") && (!p.turn_at || Date.parse(p.turn_at) < Date.parse(tNow)));
-    const wantRows = want.map((p) => brainRouteSimilarRowOf({ route_node: p.node, turn_at: p.turn_at, later: p.later }));
-    assert.equal(want.length, 5, "作り物の前提: 線 0.3 の内で今より前の返信と AIX の番は 5");
+    const want = P.filter((p) => p.distance <= 0.3).filter((p) => (p.actual?.route === "aix" || p.actual?.route === "reply") && (!p.turn_at || Date.parse(p.turn_at) < atNow));
+    const rawRows = want.map((p) => brainRouteSimilarRowOf({ route_node: p.node, turn_at: p.turn_at, later: p.later }));
+    const wantRows = rawRows.map((r) => (r.next !== null && r.nextAtMs !== null && r.nextAtMs < atNow ? r : { ...r, next: null, nextAtMs: null }));
+    assert.equal(want.length, 7, "作り物の前提: 線 0.3 の内で今より前の返信と AIX の番は 7");
+    const iLate = want.findIndex((p) => p.source_key === K(10)), iEq = want.findIndex((p) => p.source_key === K(11));
+    assert.ok(rawRows[iLate].nextAtMs! > atNow && rawRows[iEq].nextAtMs === atNow, "作り物の前提: 札の時刻が今の番より後の番と、ちょうどの番がある");
     const run = async (env: Record<string, string>, o: Parameters<typeof mk>[0] = {}) => {
       S.clear();
       for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT"]) delete process.env[k];
       Object.assign(process.env, env);
       const m = mk(o);
       const res = await nearOpinionForTurn(m.sb, turnArgs);
-      const put = brainRouteSimilarFor(CONV, { created_at: tNow });
-      const size = S.size();
+      const marks: Record<string, number> = {};
+      const put = brainRouteSimilarTake(CONV, { created_at: tNow }, marks);
+      const size = S.size(), reread = S.rereadSize();
       for (const k of ["NEAR_MAP_KEY", "NEAR_MAP_KEY_RECORD", "BRAIN_ROUTE_FIT"]) delete process.env[k];
-      return { res, cols: colsCalls(m.calls), put, size };
+      return { res, cols: colsCalls(m.calls), put, size, reread, marks };
     };
+    const RR = { [NEAR_MAP_COLS_REREAD_MARK]: 1 };
     const base = await run({});
-    assert.ok(base.res && base.cols.length === 0 && base.size === 0, "全部 off: 列を読まない・置かない");
-    // BRAIN_ROUTE_FIT が off（地図の段は記録だけ）＝今と同じ
+    assert.ok(base.res && base.cols.length === 0 && base.size === 0 && base.reread === 0, "全部 off: 列を読まない・置かない");
+    // 地図の段（記録だけ）で BRAIN_ROUTE_FIT が off＝同じ1回の読み・置かない
     const recOff = await run({ NEAR_MAP_KEY_RECORD: "on" });
-    assert.deepEqual(recOff.cols, [NEAR_MAP_COLS], "off: 列の読みは1回・URL は今と同じ");
+    assert.deepEqual(recOff.cols, [NEAR_MAP_COLS_LATER], "off: 列の読みは1回・on と同じ URL（試験も同じ控え・off は later を使わないだけ）");
     assert.ok(recOff.res?.map && recOff.res.map.colsOk === true && recOff.res.map.hits.length === want.length, "off: 地図の段の答えは今まで通り");
-    assert.equal(recOff.size, 0, "off: 置かない");
+    assert.deepEqual([recOff.size, recOff.reread, recOff.marks], [0, 0, {}], "off: 置かない・目印も印も無い");
     // 地図の段が off の番には効かせない
     const fitOnly = await run({ BRAIN_ROUTE_FIT: "on" });
     assert.ok(fitOnly.cols.length === 0 && fitOnly.size === 0 && fitOnly.res && !("map" in fitOnly.res), "地図の段が off の番は on でも列を読まない・置かない（引きを増やさない）");
     assert.equal(textPart(fitOnly.res), textPart(base.res), "地図の段が off の番の答えは今と同じ");
     // on・記録だけ
     const recOn = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" });
-    assert.deepEqual(recOn.cols, [NEAR_MAP_COLS_LATER], "on: later つきの1回の読み（読みを2本にしない）");
-    assert.deepEqual(recOn.put, { rows: wantRows, atMs: Date.parse(tNow) } satisfies BrainRouteSimilarSet, "on: 線 0.3 の内の今より前の返信と AIX の番の行を、数える番の時刻（今の番）と置く");
+    assert.deepEqual(recOn.cols, [NEAR_MAP_COLS_LATER], "on: off と同じ1回の読み（読みを2本にしない）");
+    assert.deepEqual(recOn.put, { rows: wantRows, atMs: atNow } satisfies BrainRouteSimilarSet, "on: 線 0.3 の内の今より前の返信と AIX の番の行を、数える番の時刻（今の番）と置く");
     assert.deepEqual(recOn.put?.rows[0], row("pickup", "viewing_arrange", Date.parse("2026-12-01T00:00:00.000Z") + 2 * DAY), "一番近い番の行（札の頭・時刻＝行の時刻＋d 日）");
-    assert.equal(recOn.size, 1, "on: 置くのは今の番の1つ");
+    assert.deepEqual([recOn.put?.rows[iLate], recOn.put?.rows[iEq]], [row("pickup", null, null), row("pickup", null, null)], "型 T14: 今の番より後（ちょうども）に変わった駅は似た番の値に入らない");
+    assert.ok(!JSON.stringify(recOn.put).includes("applying"), "型 T14: 後から分かった申込の札が値のどこにも無い");
+    assert.deepEqual([recOn.size, recOn.reread, recOn.marks], [1, 0, {}], "on: 置くのは今の番の1つ・読み直していない番は印なし");
     assert.deepEqual(recOn.res?.map, recOff.res?.map, "on: 地図の段の答え（行の駅・細かい状態・状況の文）は off と同じ");
     assert.equal(textPart(recOn.res), textPart(recOff.res), "on: 文の側の答えは off と同じ");
-    // later つきの読みが落ちた・空・投げた番＝今の形で1回読み直す・置かない
-    for (const mode of ["error", "empty", "throw"] as const) {
-      const r = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" }, { later: mode });
-      assert.deepEqual(r.cols, [NEAR_MAP_COLS_LATER, NEAR_MAP_COLS], `later つきの読み ${mode}: 今の形で1回読み直す`);
-      assert.deepEqual(r.res?.map, recOff.res?.map, `later つきの読み ${mode}: 地図の段の答えは off と同じ（並べ替えを later に頼らせない）`);
-      assert.equal(r.size, 0, `later つきの読み ${mode}: 置かない（木の頭だけ）`);
+    // later つきの読みが誤りで落ちた・投げた番＝今の形で1回読み直す・置かない・目印（on でも off でも）
+    for (const fit of [{ BRAIN_ROUTE_FIT: "on" }, {}]) {
+      for (const mode of ["error", "throw"] as const) {
+        const r = await run({ NEAR_MAP_KEY_RECORD: "on", ...fit }, { later: mode });
+        const tag = `${"BRAIN_ROUTE_FIT" in fit ? "on" : "off"}・later つきの読み ${mode}`;
+        assert.deepEqual(r.cols, [NEAR_MAP_COLS_LATER, NEAR_MAP_COLS], `${tag}: 今の形で1回読み直す`);
+        assert.deepEqual(r.res?.map, recOff.res?.map, `${tag}: 地図の段の答えは同じ（並べ替えを later に頼らせない）`);
+        assert.deepEqual([r.size, r.reread, r.marks, r.put], [0, 1, RR, null], `${tag}: 置かない（木の頭だけ）・目印を置き、材料の印 near_map_cols_reread＝1`);
+      }
     }
+    // 0行で返った番は読み直さない（今の形でも同じ0行）
+    const empty = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" }, { later: "empty" });
+    assert.deepEqual(empty.cols, [NEAR_MAP_COLS_LATER], "later つきの読みが0行: 読み直さない");
+    assert.ok(empty.res?.map?.colsOk === false && empty.reread === 0 && JSON.stringify(empty.marks) === "{}", "0行: 地図の段は列が読めない扱い（今のまま）・目印なし");
+    assert.ok(!!empty.put && empty.put.rows.length === want.length && empty.put.rows.every((x) => x.station === null && x.next === null), "0行: 似た番の行は駅なし（頭にならない）");
     const both = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" }, { later: "error", plain: "error" });
-    assert.ok(both.cols.length === 2 && both.res?.map?.colsOk === false && both.size === 0, "両方落ちた番: colsOk false・置かない");
+    assert.ok(both.cols.length === 2 && both.res?.map?.colsOk === false && both.size === 0 && both.reread === 1, "両方落ちた番: colsOk false・置かない・目印は置く");
     assert.equal(textPart(both.res), textPart(recOff.res), "両方落ちた番も文の側の答えは同じ");
     // 使う段
     const useOff = await run({ NEAR_MAP_KEY: "on" });
     const useOn = await run({ NEAR_MAP_KEY: "on", BRAIN_ROUTE_FIT: "on" });
-    assert.deepEqual([useOn.cols, useOn.put?.rows], [[NEAR_MAP_COLS_LATER], wantRows], "使う段も later つきの1回の読み・置く");
+    assert.deepEqual([useOff.cols, useOn.cols, useOff.size, useOn.put?.rows], [[NEAR_MAP_COLS_LATER], [NEAR_MAP_COLS_LATER], 0, wantRows], "使う段も on と off で同じ1回の読み・on だけ置く");
     assert.deepEqual([useOn.res?.map, textPart(useOn.res)], [useOff.res?.map, textPart(useOff.res)], "使う段の答えも off と同じ");
     // 近い番 0件
     const zero = await run({ NEAR_MAP_KEY_RECORD: "on", BRAIN_ROUTE_FIT: "on" }, { rpcEmpty: true });
-    assert.ok(zero.cols.length === 0 && zero.size === 0 && zero.res?.inBand === 0, "近い番 0件: 読まない・置かない");
+    assert.ok(zero.cols.length === 0 && zero.size === 0 && zero.reread === 0 && zero.res?.inBand === 0, "近い番 0件: 読まない・置かない");
     S.clear();
   }
 
@@ -305,9 +359,13 @@ async function main() {
   {
     const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").split(/\r?\n/);
     const codeOf = (l: string) => l.split(" // ")[0].trim();
-    const sim = core.filter((l) => l.includes("brainRouteSimilarFor("));
+    const sim = core.filter((l) => l.includes("brainRouteSimilarTake("));
     assert.equal(sim.length, 1, "brain-core で置き場を引くのは地図の材料の1か所");
-    assert.equal(codeOf(sim[0]), 'routeFitSimilar: (await import("@/app/lib/brain-route-similar-store")).brainRouteSimilarFor(conversationId, lastMsgAR),', "地図の材料の欄に値を入れるだけ（分かれ道の字を置かない）");
+    assert.equal(core.filter((l) => l.includes("brainRouteSimilarFor(")).length, 0, "brain-core は印も書く brainRouteSimilarTake だけを使う");
+    assert.equal(codeOf(sim[0]), 'routeFitSimilar: (await import("@/app/lib/brain-route-similar-store")).brainRouteSimilarTake(conversationId, lastMsgAR, materialMarks),', "地図の材料の欄に値を入れるだけ（分かれ道の字を置かない・印の入れ物は渡すだけ）");
+    const iCore = core.findIndex((l) => l.includes("const core: Record<string, string> = { core_sent_props"));
+    const iSim = core.findIndex((l) => l.includes("brainRouteSimilarTake("));
+    assert.ok(iCore > 0 && iSim > 0 && iSim < iCore, "印を書くのは中心の材料の印（core-material-marks の見張る所）より前");
     const tm = core.filter((l) => l.includes("turnMsg:"));
     assert.equal(tm.length, 1, "② の入れ物に今の番の発言を渡すのは1か所");
     assert.equal(tm[0].split("turnMsg: typedMessages[0] })").length, 2, "turn() の欄に値を入れるだけ");
