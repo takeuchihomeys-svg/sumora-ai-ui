@@ -9,9 +9,16 @@
 //   12/24 に llm_usage_logs から数えた値と合った（Claude の全体: 12/21 11.38・12/22 14.43・12/23 11.87）。
 //   なぜ要るか: 朝の報告の「今月の API の使用額」は月の全部の行を読む作り（monthSums・maxPages 500）で、12/05 からの12日のうち3日しか書けていなかった
 //   （quality_daily の cost:*_month_usd は 12/11 が最後）。試験の費用の物差しは3つ（exam_cost_usd・exam_cost:*・test:efficiency:*）あり、どれも正の数え（実際の呼び出し）でなかった。
+//
+// 2026-12-31 作業員W2（台帳 #1625 の続き・統括役 12/31 朝「朝の1枚の費用の悪い3つは数え方の割れ」・型 T5／T7）:
+//   ① 試験の費用は控えの差で実の払い（DeepSeek＋Claude）と OpenAI の余りに分ける窓（examWindowsOf）
+//   ② 月の見込みの悪いは直近 PACE_DAYS 日の勢いのまま（paceForecastUsd・creditOverOf）・区切りの平均（forecastUsd）は並べて出すだけ
+//   ③ OpenAI の枠と区切りは控えの行（openaiAllowanceUsd・key）を正に・行に無い時だけ手元の既定（字で出す・openaiAllowanceOf）
 
 export type Prov = { claude: number; openai: number; deepseek: number };
-export type SnapDetail = { key?: string | null; claudeUsd?: number | null; openaiUsd?: number | null; deepseekUsd?: number | null; prod?: { claudeUsd?: number | null; openaiUsd?: number | null; deepseekUsd?: number | null } | null; at?: number | null };
+export type SnapDetail = { key?: string | null; claudeUsd?: number | null; openaiUsd?: number | null; deepseekUsd?: number | null; prod?: { claudeUsd?: number | null; openaiUsd?: number | null; deepseekUsd?: number | null } | null; at?: number | null;
+  /** 2026-12-25 から本番が書く（llm-budget-route-server の writeBudgetSnapshot・本番の readBudgetConfig の値）: OpenAI の枠・止める割合。since＝Claude の窓の始め（基準の時刻のこともある） */
+  openaiAllowanceUsd?: number | null; openaiStopShare?: number | null; since?: string | null };
 export type SnapRow = { day: string; detail: SnapDetail | null };
 export type DaySpend = {
   day: string;
@@ -75,7 +82,14 @@ export function dailySpendOf(rows: ReadonlyArray<SnapRow>, o: { claudeFactor?: n
 }
 
 /** 月の枠の1行の元（純関数）: 区切り（resetDay 日の JST 0時）から今までの額・枠・残り・区切りの終わりの見込み・直近の1日の平均の勢いで枠に届く日 */
-export type CreditState = { provider: string; spentUsd: number; creditUsd: number; leftUsd: number; periodEndMs: number; daysLeft: number; forecastUsd: number; avgDailyUsd: number | null; reachMs: number | null; over: boolean };
+export type CreditState = { provider: string; spentUsd: number; creditUsd: number; leftUsd: number; periodEndMs: number; daysLeft: number;
+  /** 区切りの平均の勢い（今までの額÷区切りの過ぎた割合）の区切りの終わりの見込み。2026-12-31 から並べて出すだけ（悪いの判定は paceForecastUsd・creditOverOf） */
+  forecastUsd: number;
+  avgDailyUsd: number | null; reachMs: number | null; over: boolean;
+  /** 2026-12-31 作業員W2（#1625 ②）: 勢い（avgDailyUsd）を数えた控えの差の日の数・その勢いのままの区切りの終わりの見込み（勢いが無ければどちらも null） */
+  paceDays: number | null; paceForecastUsd: number | null;
+  /** 控えの行に無く手元の既定に落ちた物（「枠」「区切り」・openaiAllowanceOf）。行の値なら空 */
+  localDefault: string[] };
 const J = 9 * 3_600_000;
 export function periodBoundsMs(resetDay: number, nowMs: number): { startMs: number; endMs: number } {
   const j = new Date(nowMs + J);
@@ -85,19 +99,51 @@ export function periodBoundsMs(resetDay: number, nowMs: number): { startMs: numb
   const end = Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, resetDay) - J;
   return { startMs: start, endMs: end };
 }
-export function creditStateOf(o: { provider: string; spentUsd: number; creditUsd: number; resetDay: number; nowMs: number; avgDailyUsd?: number | null }): CreditState {
+export function creditStateOf(o: { provider: string; spentUsd: number; creditUsd: number; resetDay: number; nowMs: number; avgDailyUsd?: number | null; paceDays?: number | null; localDefault?: readonly string[] }): CreditState {
   const { startMs, endMs } = periodBoundsMs(o.resetDay, o.nowMs);
   const frac = Math.min(Math.max((o.nowMs - startMs) / (endMs - startMs), 1e-6), 1);
   const left = o.creditUsd - o.spentUsd;
-  const avg = o.avgDailyUsd != null && Number.isFinite(o.avgDailyUsd) && o.avgDailyUsd > 0 ? o.avgDailyUsd : null;
-  // 届く日: 残り÷1日の平均（直近の日の差）。もう越えていれば今・区切りの終わりより後なら届かない（null）
+  // 2026-12-31 W2（#1625 ②）: 勢い 0（その会社を使わない日が続いた＝本番を OpenAI に回した後の Claude 等）も勢いとして持つ（前は 0 を「勢いが無い」にしていた）
+  const avg = o.avgDailyUsd != null && Number.isFinite(o.avgDailyUsd) && o.avgDailyUsd >= 0 ? o.avgDailyUsd : null;
+  // 届く日: 残り÷1日の平均（直近の日の差）。もう越えていれば今・区切りの終わりより後なら届かない（null）・勢い 0 は届かない
   const reach = left <= 0 ? o.nowMs : avg ? o.nowMs + (left / avg) * 86_400_000 : null;
   return {
     provider: o.provider, spentUsd: r2(o.spentUsd), creditUsd: o.creditUsd, leftUsd: r2(left), periodEndMs: endMs,
     daysLeft: Math.max(0, Math.round(((endMs - o.nowMs) / 86_400_000) * 10) / 10),
     forecastUsd: r2(o.spentUsd / frac), avgDailyUsd: avg == null ? null : r2(avg),
     reachMs: reach != null && reach < endMs ? reach : null, over: left <= 0,
+    paceDays: avg == null ? null : o.paceDays ?? null,
+    paceForecastUsd: avg == null ? null : r2(o.spentUsd + avg * Math.max(0, (endMs - o.nowMs) / 86_400_000)),
+    localDefault: [...(o.localDefault ?? [])],
   };
+}
+/**
+ * 2026-12-31 作業員W2（#1625 ②・統括役 12/31「月の見込みの悪いは直近の勢い（控えの差の直近3日など）で決める。区切りの平均は並べて出すだけにする」）:
+ *   特典を越えた・直近の勢いのままなら区切りの終わりに越える＝悪い（純関数）。勢いが無い（控えの差が1日も無い）時だけ区切りの平均で決める。特典の無い会社は悪くしない。
+ *   12/31 朝の1枚は区切りの平均（$191.08÷区切りの 68.7%）で Claude を $278.39・悪いとした。本番は 12/27 から OpenAI で、控えの差の直近3日は 1日 $0.34（12/30→12/31 の朝は +$0.0085）
+ */
+export function creditOverOf(c: Pick<CreditState, "creditUsd" | "over" | "forecastUsd" | "paceForecastUsd">): boolean {
+  if (!(c.creditUsd > 0)) return false;
+  return c.over || (c.paceForecastUsd ?? c.forecastUsd) > c.creditUsd;
+}
+/** 勢いを数える控えの差の日の数（直近の日・#1625 ②）。7日では 12/27 に本番を OpenAI に回した後も Claude の勢いが 1日 $4.23 と出た（直近3日は $0.34） */
+export const PACE_DAYS = 3;
+/**
+ * 2026-12-31 作業員W2（#1625 ③・型 T7「手元の env の既定に頼らない」・統括役 12/31「枠と区切りは控えの行の openaiAllowanceUsd・since を正にする。
+ *   行に無い時だけ手元の env に落ち、その時は「手元の既定」と字で出す」）: OpenAI の枠と区切りの日（純関数）。
+ *   枠＝控えの行の openaiAllowanceUsd（本番が毎時 readBudgetConfig で書く・12/25 から 500）・区切りの日＝控えの key の OpenAI の始めの JST の日
+ *   （llm-budget-route-server の examBudgetOf と同じ読み）。行の since は Claude の窓の始め（基準の時刻のこともある）なので OpenAI の区切りには使わない。
+ *   12/31 朝の1枚: 手元の env に OPENAI_ALLOWANCE_FROM が無く既定の $100・暦の月初に落ち「OpenAI の枠 $100・区切り 1/1・もう越えた」と出た（行は 500・key は 12/10 から）
+ */
+export function openaiAllowanceOf(d: SnapDetail | null | undefined, local: { creditUsd: number; resetDay: number }): { creditUsd: number; resetDay: number; localDefault: string[] } {
+  const localDefault: string[] = [];
+  const a = Number(d?.openaiAllowanceUsd ?? NaN);
+  const aOk = Number.isFinite(a) && a > 0;
+  if (!aOk) localDefault.push("枠");
+  const s = sinceOfKey(d?.key, "openai");
+  const sMs = s ? Date.parse(s) : NaN;
+  if (!Number.isFinite(sMs)) localDefault.push("区切り");
+  return { creditUsd: aOk ? a : local.creditUsd, resetDay: Number.isFinite(sMs) ? Math.min(28, Math.max(1, new Date(sMs + J).getUTCDate())) : local.resetDay, localDefault };
 }
 const md = (ms: number) => { const d = new Date(ms + J); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
 const $ = (n: number) => `$${n.toFixed(2)}`;
@@ -107,6 +153,21 @@ export function avgDaily(days: ReadonlyArray<DaySpend>, p: keyof Prov, n = 7): n
   const xs = days.slice(-n);
   if (!xs.length) return null;
   return r2(xs.reduce((a, d) => a + d.total[p], 0) / xs.length);
+}
+
+/** 2026-12-31 作業員W2（#1625 ①）: 朝の1枚の「試験の費用」の判定の窓（ブレインの健康 examCostItems の split）。会社ごとの試験の額・控えが抜けた日を含む差か */
+export type ExamCostWindow = { label: string; deepseekUsd: number; claudeUsd: number; openaiUsd: number; gap?: boolean };
+/**
+ * 控えの差の試験の分（全体−本番＝route が script: の行）を会社ごとに、窓の終わりの時刻の札で（純関数）。実の払い（DeepSeek＋Claude）と OpenAI の余りを
+ *   呼ぶ側が別々に1日の上限と比べる（竹内さんの決め 061d883d→a92080dd「実の支払いが増えないので試験の上限とは別に数え、報告では分けて出す」）。
+ *   朝の1枚は 昨日（前の日の控えとの差＝23時の控えどうし）と 昨日の控えから今朝の控えまで（今夜の試験の大半）の2つを渡す。
+ *   窓の端は 23時（試験の晩は 12時で切る＝前の晩の 22〜23時の分は前の窓に入る・exam-budget-canon の「1日」とは1時間ずれる）
+ */
+export function examWindowsOf(ds: ReadonlyArray<DaySpend | null | undefined>): ExamCostWindow[] {
+  return ds.filter((d): d is DaySpend => !!d).map((d) => ({
+    label: d.toMs != null ? `〜${md(d.toMs)} ${new Date(d.toMs + J).toISOString().slice(11, 16)}` : `${d.day.slice(5)} の差`,
+    deepseekUsd: d.exam.deepseek, claudeUsd: d.exam.claude, openaiUsd: d.exam.openai, gap: d.gapFrom != null,
+  }));
 }
 
 export type ExamDayUse = { runs: number; usable: number; unusableUsd: number; usdAll: number };
@@ -132,9 +193,14 @@ export function spendMorningLines(d: DaySpend | null, o: { tools?: { usd: number
     } else out.push(`- 試験の費用（昨日・実際）: ${$(examUsd)}（回の記録を読めない＝判断に使えた回は出せない）`);
   }
   for (const c of o.credits ?? []) {
-    if (!(c.creditUsd > 0)) { out.push(`- ${c.provider}: 区切りから ${$(c.spentUsd)}（枠なし・${c.avgDailyUsd ? `1日 ${$(c.avgDailyUsd)}・` : ""}区切り ${md(c.periodEndMs)} まで ${c.daysLeft}日・区切りの終わりの見込み ${$(c.forecastUsd)}）`); continue; }
-    const reach = c.over ? "もう越えた" : c.reachMs ? `1日 ${$(c.avgDailyUsd ?? 0)} の勢いなら ${md(c.reachMs)} ごろ届く` : c.avgDailyUsd ? `1日 ${$(c.avgDailyUsd)} の勢いなら区切りまで届かない` : "勢いは出せない";
-    out.push(`- ${c.provider} の枠: ${$(c.creditUsd)} のうち ${$(c.spentUsd)}（残り ${$(c.leftUsd)}・区切り ${md(c.periodEndMs)} まで ${c.daysLeft}日・${reach}・区切りの終わりの見込み ${$(c.forecastUsd)}）${c.over || c.reachMs ? " ⚠" : ""}`);
+    // 2026-12-31 W2（#1625 ②③）: 勢いは直近 PACE_DAYS 日の控えの差（日の数を字に）・見込みは「その勢いのまま」と「区切りの平均の勢い」を並べる（悪いの判定は前者）・
+    //   手元の既定に落ちた枠や区切りは字で出す（12/31 朝は手元の既定の「枠 $100・区切り 1/1」を出した）
+    const pace = c.avgDailyUsd == null ? null : `1日 ${$(c.avgDailyUsd)}${c.paceDays ? `（直近${c.paceDays}日）` : ""}`;
+    const fc = c.paceForecastUsd == null ? `区切りの終わりの見込み ${$(c.forecastUsd)}` : `その勢いの区切りの終わりの見込み ${$(c.paceForecastUsd)}・区切りの平均の勢いなら ${$(c.forecastUsd)}`;
+    const loc = (c.localDefault ?? []).length ? `・⚠ ${c.localDefault.join("と")}は手元の既定（控えの行に無い）` : "";
+    if (!(c.creditUsd > 0)) { out.push(`- ${c.provider}: 区切りから ${$(c.spentUsd)}（枠なし・${pace ? `${pace}・` : ""}区切り ${md(c.periodEndMs)} まで ${c.daysLeft}日・${fc}）`); continue; }
+    const reach = c.over ? "もう越えた" : c.reachMs ? `${pace ?? "1日 ?"} の勢いなら ${md(c.reachMs)} ごろ届く` : pace ? `${pace} の勢いなら区切りまで届かない` : "勢いは出せない";
+    out.push(`- ${c.provider} の枠: ${$(c.creditUsd)} のうち ${$(c.spentUsd)}（残り ${$(c.leftUsd)}・区切り ${md(c.periodEndMs)} まで ${c.daysLeft}日・${reach}・${fc}${loc}）${c.over || c.reachMs ? " ⚠" : ""}`);
   }
   return out;
 }

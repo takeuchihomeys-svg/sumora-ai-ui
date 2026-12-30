@@ -1,6 +1,10 @@
 // scripts/lib/__tests__/brain-health.test.ts — 朝の1枚の「ブレインの健康」（#817・2026-11-27 作業員A）
 //   実行: npx tsx scripts/lib/__tests__/brain-health.test.ts
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { reachItems, shareItem, regressItems, rolloutItems, examCostItems, spendItems, countItem, brainHealthLines, brainHealthLedger, brainHealthLedgerOn, type HealthItem } from "../brain-health";
+import { EXAM_DEEPSEEK_DAILY_CAP_USD, EXAM_OPENAI_DAILY_CAP_USD } from "../exam-budget-canon";
+import type { ExamCostWindow } from "../../../app/lib/spend-daily";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -25,8 +29,48 @@ t("効き: 夜の見張りが戻した＝悪い・数が足りない＝分から
 
 // ③ 費用
 t("費用: 上限の内＝変わらない・悪化のあった本＝悪い", (() => { const c = examCostItems({ runs: 12, costUsd: 4.2, worseLabels: ["a-pick"] }); return c[0].status === "ok" && c[1].status === "bad" && /a-pick/.test(c[1].why); })());
-t("費用: 上限を超えた＝悪い・試験が無い＝分からない", examCostItems({ runs: 30, costUsd: 12.5, worseLabels: [] })[0].status === "bad" && examCostItems({ runs: 0, costUsd: 0, worseLabels: [] })[0].status === "unknown");
+t("費用（控えの差が無い時＝回の記録の和しか無い）: 2つの上限の和を超えた＝悪い・上限 $10 は超えたが OpenAI の余りを含む和＝分からない・試験が無い＝分からない", examCostItems({ runs: 30, costUsd: 25, worseLabels: [] })[0].status === "bad" && examCostItems({ runs: 30, costUsd: 12.5, worseLabels: [] })[0].status === "unknown" && examCostItems({ runs: 30, costUsd: 20, worseLabels: [] })[0].status === "unknown" && examCostItems({ runs: 30, costUsd: 10, worseLabels: [] })[0].status === "ok" && examCostItems({ runs: 0, costUsd: 0, worseLabels: [] })[0].status === "unknown");
 t("費用: 特典を超える見込み＝悪い・特典の無い物は出さない", (() => { const s = spendItems([{ provider: "Claude", spendUsd: 150, forecastUsd: 230, creditUsd: 200, overCredit: true }, { provider: "DeepSeek", spendUsd: 3, forecastUsd: 5, creditUsd: 0 }]); return s.length === 1 && s[0].status === "bad"; })());
+
+// ③ 費用 2026-12-31 作業員W2（#1625 ①②③・統括役 12/31 朝「朝の1枚の費用の悪い3つは数え方の割れ」）: 今朝の1枚の本物の数
+//   回の記録（exam_runs の前の24時間）14本 $18.85＝昼の OpenAI の余りの試験（nmk1890s の組 $2.74・frs-oa $4.70）を含む。
+//   控えの差は 〜12/30 23:00 DeepSeek $5.52・OpenAI $9.81・Claude $0／〜12/31 07:00 DeepSeek $8.68・OpenAI $2.77・Claude $0
+const W31: ExamCostWindow[] = [
+  { label: "〜12/30 23:00", deepseekUsd: 5.52, claudeUsd: 0, openaiUsd: 9.81, gap: false },
+  { label: "〜12/31 07:00", deepseekUsd: 8.68, claudeUsd: 0, openaiUsd: 2.77, gap: false },
+];
+const ec31 = examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [], split: W31 });
+t("費用 12/31 朝の本物: 実の払い（DeepSeek＋Claude）$5.52・$8.68 も OpenAI の余り $9.81・$2.77 も1日の上限 $10 の内＝2行とも変わらない（前は回の記録 $18.85 で悪い）", ec31.length === 2 && ec31.map((x) => `${x.label}:${x.status}`).join() === "試験の費用:ok,試験の OpenAI の余り:ok"
+  && /^実の払い（DeepSeek＋Claude・控えの差） 〜12\/30 23:00 \$5\.52・〜12\/31 07:00 \$8\.68・1日の上限 \$10／回の記録 14本 \$18\.85 は OpenAI の余りを含む照らし$/.test(ec31[0].why)
+  && /^OpenAI の余り（控えの差・実の払いとは別に数える KB a92080dd） 〜12\/30 23:00 \$9\.81・〜12\/31 07:00 \$2\.77・1日の上限 \$10$/.test(ec31[1].why)
+  && examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [] })[0].status === "unknown");
+t("費用: 上限は正本（exam-budget-canon の DeepSeek $10・OpenAI $10）・空き枠の行は実の払いの行に付く・上限を渡せば上限で決める", EXAM_DEEPSEEK_DAILY_CAP_USD === 10 && EXAM_OPENAI_DAILY_CAP_USD === 10
+  && examCostItems({ runs: 3, costUsd: 1, worseLabels: [], split: W31, capacityLine: "- 今夜の空き枠 $4.2" })[0].why.endsWith("・今夜の空き枠 $4.2")
+  && examCostItems({ runs: 3, costUsd: 1, worseLabels: [], split: W31, capUsd: 5 })[0].status === "bad"
+  && examCostItems({ runs: 3, costUsd: 1, worseLabels: [], split: W31, openaiCapUsd: 9 })[1].status === "bad");
+// 壊す試し（悪い入力・境の値）
+const one = (w: Partial<ExamCostWindow>) => examCostItems({ runs: 5, costUsd: 3, worseLabels: [], split: [{ label: "〜1/1 23:00", deepseekUsd: 0, claudeUsd: 0, openaiUsd: 0, gap: false, ...w }] });
+t("費用 壊す試し: 実の払いが $10 を超えた＝悪い（Claude も実の払いに入る）・ちょうど $10 は内", one({ deepseekUsd: 9.5, claudeUsd: 0.6 })[0].status === "bad" && /1日の上限 \$10 を超えた（KB d2c52b34）/.test(one({ deepseekUsd: 9.5, claudeUsd: 0.6 })[0].why) && one({ deepseekUsd: 9.5, claudeUsd: 0.6 })[1].status === "ok"
+  && one({ deepseekUsd: 10 })[0].status === "ok" && one({ deepseekUsd: 10.01 })[0].status === "bad");
+t("費用 壊す試し: OpenAI の余りが $10 を超えた＝余りの行だけ悪い（実の払いの行は変わらない・12/29 の控えの差 $12.28 の形）", (() => { const x = one({ deepseekUsd: 6.55, openaiUsd: 12.28 }); return x[0].status === "ok" && x[1].status === "bad" && x[1].label === "試験の OpenAI の余り" && /EXAM_OPENAI_NIGHT_CAP_USD/.test(x[1].next ?? ""); })());
+t("費用 壊す試し: 控えが抜けた日を含む差で超えた＝1日分か分からない（抜けの無い窓が超えたら悪い）", one({ deepseekUsd: 12, gap: true })[0].status === "unknown" && /控えが抜けた日を含む差＝1日分か分からない/.test(one({ deepseekUsd: 12, gap: true })[0].why)
+  && examCostItems({ runs: 5, costUsd: 3, worseLabels: [], split: [{ label: "a", deepseekUsd: 12, claudeUsd: 0, openaiUsd: 0, gap: true }, { label: "b", deepseekUsd: 10.5, claudeUsd: 0, openaiUsd: 0, gap: false }] })[0].status === "bad");
+t("費用 壊す試し: 読めない窓（NaN・字）は使わない＝回の記録の和で決める・空の split も同じ・確かな悪化の行は split があっても足す", examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [], split: [{ label: "x", deepseekUsd: Number.NaN, claudeUsd: 0, openaiUsd: 0 }] }).map((x) => x.status).join() === "unknown"
+  && examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [], split: [{ label: "y", deepseekUsd: "5" as unknown as number, claudeUsd: 0, openaiUsd: 0 }] }).length === 1
+  && examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [], split: [] }).length === 1 && examCostItems({ runs: 14, costUsd: 18.85, worseLabels: [], split: null })[0].status === "unknown"
+  && examCostItems({ runs: 14, costUsd: 18.85, worseLabels: ["a-pick"], split: W31 }).map((x) => x.status).join() === "ok,ok,bad");
+t("費用 12/31 朝の本物: Claude の月は直近3日の勢いの見込み $194.39（特典 $200 の内）で変わらない・区切りの平均の $278.39 は並べるだけ", (() => { const s = spendItems([{ provider: "Claude", spendUsd: 191.08, forecastUsd: 278.39, creditUsd: 200, overCredit: false, paceForecastUsd: 194.39, paceUsd: 0.34, paceDays: 3, localDefault: [] }]); return s.length === 1 && s[0].status === "ok" && s[0].why === "今月 191.08・直近3日の勢い（1日 0.34）なら区切りの終わり 194.39・区切りの平均の勢いなら 278.39（特典 200）"; })());
+t("費用 壊す試し: 枠か区切りが手元の既定＝悪いと決めない（分からない・字で出す）・勢いが無い時は区切りの平均と書く", (() => {
+  const loc = spendItems([{ provider: "OpenAI", spendUsd: 198.86, forecastUsd: 289.73, creditUsd: 100, overCredit: true, localDefault: ["枠", "区切り"] }]);
+  const noPace = spendItems([{ provider: "Claude", spendUsd: 150, forecastUsd: 422.73, creditUsd: 200, overCredit: true, paceForecastUsd: null }]);
+  return loc[0].status === "unknown" && /枠と区切りが手元の既定（控えの行に無い・特典 100）＝この枠では決めない/.test(loc[0].why) && loc[0].next == null
+    && noPace[0].status === "bad" && /区切りの終わりの見込み 422\.73（区切りの平均の勢い・直近の勢いが無い）/.test(noPace[0].why);
+})());
+// 配線（2026-12-31 W2 #1625）: 朝の1枚（scripts/self-improve.ts）が控えの差の窓・直近の勢い・控えの行の枠を渡している（手で前の形に戻すと止まる・行の頭が // の注記は見ない）
+const siCode = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8").split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join("\n");
+t("配線: 試験の費用に控えの差の窓（昨日と今朝の2つ）を渡す", siCode.includes("examCostSplit = sd.examWindowsOf([yd, todayPart])") && siCode.includes("capacityLine: nightCapLine, split: examCostSplit"));
+t("配線: 月の悪いは creditOverOf（直近 PACE_DAYS 日の勢い）・案（BUDGET_FORECAST_ADVICE）も同じ見込み", siCode.includes("overCredit: sd.creditOverOf(c)") && siCode.includes("sd.avgDaily(past, p, sd.PACE_DAYS)") && siCode.includes("forecastUsd: c.paceForecastUsd ?? c.forecastUsd") && !siCode.includes("c.over || c.forecastUsd > c.creditUsd"));
+t("配線: OpenAI の枠と区切りは控えの行（openaiAllowanceOf）・影の見積もりの窓と枠も同じ・手元の既定（bc.openaiAllowanceUsd・openaiWindowStart(bc）を読まない", siCode.includes("sd.openaiAllowanceOf(d, { creditUsd: bc.openaiCreditUsd, resetDay: bc.openaiResetDay })") && siCode.includes("creditUsd: oaAl.creditUsd, resetDay: oaAl.resetDay") && siCode.includes("openaiWindowStart({ openaiResetDay: oaAl.resetDay }, now)") && siCode.includes("allowanceUsd: oaAl.creditUsd") && !siCode.includes("bc.openaiAllowanceUsd") && !siCode.includes("openaiWindowStart(bc, now)"));
 
 // ④⑤ 記録が無い間は分からない
 const de = countItem({ area: "行き止まり", label: "地図の行き止まりの節", now: null, noRecordWhy: "本番の記録が無い（#804 は手元の json）" });

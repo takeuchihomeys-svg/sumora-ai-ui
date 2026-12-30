@@ -3,13 +3,15 @@
 // 今ある物差しを1つの欄に束ねる（数え直さない・渡された結果を並べるだけ）:
 //   ① 届き … 部品が届いた割合（試験の辞書の届きの関所 dictReachGate の答え・core:* の割合）
 //   ② 効き … on の部品の本番の効き・悪化の兆し（switch-regress-watch・rollout-watch の決定）
-//   ③ 費用 … 試験と本番の費用（前の24時間の試験の費用と確かな悪化・night-capacity の空き枠）
+//   ③ 費用 … 試験と本番の費用（試験の実の払いと OpenAI の余りを分けた控えの差・確かな悪化・night-capacity の空き枠・本番の月の見込みは直近の勢いで）
 //   ④ 行き止まり … 地図の行き止まりの節（#804・本番の記録に載ってから）
 //   ⑤ 答え漏れ … まだ答えていない事（#814・UNANSWERED_ASKS_LINE を on にした後の material_marks.unanswered）
 // 並べ方: 悪い所（持ち主つき）→ 変わらない所 → 分からない所（番が少ない・記録が無い）。
 // 台帳: 悪い所だけを work_items（origin=found_gap）に積む候補にする。積むのは BRAIN_HEALTH_LEDGER=on の時だけ（既定 off・記録だけから・題で重ねない）。
 
 import { titleHeadOf, headMergeable } from "./ledger-dedup";
+import { EXAM_DEEPSEEK_DAILY_CAP_USD, EXAM_OPENAI_DAILY_CAP_USD } from "./exam-budget-canon";
+import type { ExamCostWindow } from "../../app/lib/spend-daily";
 
 export type HealthArea = "届き" | "効き" | "費用" | "行き止まり" | "答え漏れ";
 export type HealthStatus = "bad" | "ok" | "unknown";
@@ -54,19 +56,54 @@ export function rolloutItems(ds: ReadonlyArray<{ name: string; action: "down" | 
 }
 
 // ── ③ 費用 ──────────────────────────────────────────────
-/** 前の24時間の試験: 上限（竹内さんの決まり 1日 $5〜10 の $10）を超えた・確かな悪化のあった本がある＝悪い */
-export function examCostItems(o: { runs: number; costUsd: number; worseLabels: readonly string[]; capUsd?: number; capacityLine?: string | null }): HealthItem[] {
-  const cap = o.capUsd ?? 10, out: HealthItem[] = [];
-  if (!o.runs) out.push({ area: "費用", label: "試験の費用", status: "unknown", owner: DEFAULT_OWNER, why: "前の24時間に試験が無い" });
-  else out.push(o.costUsd > cap ? { area: "費用", label: "試験の費用", status: "bad", owner: DEFAULT_OWNER, why: `$${o.costUsd}（${o.runs}本・上限 $${cap} を超えた）`, next: "組の数を空き枠（night-capacity）の内に戻す" } : { area: "費用", label: "試験の費用", status: "ok", owner: DEFAULT_OWNER, why: `$${o.costUsd}（${o.runs}本・上限 $${cap}）${o.capacityLine ? `・${o.capacityLine.replace(/^- /, "")}` : ""}` });
+const r2 = (n: number) => Math.round(n * 100) / 100;
+/**
+ * 試験の費用: 1日の上限を超えた・確かな悪化のあった本がある＝悪い。
+ *   2026-12-31 作業員W2（#1625 ①・型 T5「数え方の割れ」・統括役 12/31「試験の費用の判定は実の払い（DeepSeek＋Claude）を $10 と比べ、OpenAI の余りは別の1行にする」）:
+ *   前は exam_runs の前の24時間（回の記録の額＝DeepSeek と OpenAI の和・Claude は入らない）を $10 と比べ、12/31 朝は昼の OpenAI の余りの試験
+ *   （nmk1890s の組 $2.74・frs-oa $4.70）を含む 14本 $18.85 で「上限を超えた」と出た（控えの差の実の払いは DeepSeek $5.52・Claude $0＝上限の内）。
+ *   竹内さんの決め 061d883d→a92080dd「この分は実の支払いが増えないので、1日 $5〜10 の試験の上限（Claude と DeepSeek の実の費用）とは別に数え、報告では分けて出す」・
+ *   d2c52b34「試験のopenai１日１０ドルまで　deepsheekも１日１０ドルまで」（正本 exam-budget-canon）。
+ *   split＝控えの差（budget:month_sums＝llm_usage_logs の数え）の試験の分の窓（spend-daily の examWindowsOf）: 実の払いと OpenAI の余りを別々に1日の上限と比べる。
+ *   控えが抜けた日を含む差（2日分以上）で超えた窓は1日分か分からない＝分からない。
+ *   控えの差が無い（費用の節が落ちた）時は回の記録の和しか無く分けられない: 2つの上限の和を超えた時だけ悪い（どちらかが確かに超えた）・上限の内は変わらない・間は分からない
+ */
+export function examCostItems(o: { runs: number; costUsd: number; worseLabels: readonly string[]; capUsd?: number; openaiCapUsd?: number; capacityLine?: string | null; split?: ReadonlyArray<ExamCostWindow> | null }): HealthItem[] {
+  const cap = o.capUsd ?? EXAM_DEEPSEEK_DAILY_CAP_USD, capOa = o.openaiCapUsd ?? EXAM_OPENAI_DAILY_CAP_USD, out: HealthItem[] = [];
+  const cl = o.capacityLine ? `・${o.capacityLine.replace(/^- /, "")}` : "";
+  const ws = (o.split ?? []).filter((w) => [w.deepseekUsd, w.claudeUsd, w.openaiUsd].every((x) => typeof x === "number" && Number.isFinite(x)));
+  if (ws.length) {
+    const judge = (label: string, usdOf: (w: ExamCostWindow) => number, capX: number, head: string, next: string, okTail: string): HealthItem => {
+      const xs = ws.map((w) => ({ w, usd: r2(usdOf(w)) }));
+      const txt = xs.map((x) => `${x.w.label} $${x.usd.toFixed(2)}${x.w.gap ? "（控えが抜けた日を含む差）" : ""}`).join("・");
+      const over = xs.filter((x) => x.usd > capX);
+      if (over.some((x) => !x.w.gap)) return { area: "費用", label, status: "bad", owner: DEFAULT_OWNER, why: `${head} ${txt}・1日の上限 $${capX} を超えた（KB d2c52b34）`, next };
+      if (over.length) return { area: "費用", label, status: "unknown", owner: DEFAULT_OWNER, why: `${head} ${txt}・上限 $${capX} を超えたのは控えが抜けた日を含む差＝1日分か分からない` };
+      return { area: "費用", label, status: "ok", owner: DEFAULT_OWNER, why: `${head} ${txt}・1日の上限 $${capX}${okTail}` };
+    };
+    out.push(judge("試験の費用", (w) => w.deepseekUsd + w.claudeUsd, cap, "実の払い（DeepSeek＋Claude・控えの差）", "組の数を空き枠（night-capacity）の内に戻す", `／回の記録 ${o.runs}本 $${o.costUsd} は OpenAI の余りを含む照らし${cl}`));
+    out.push(judge("試験の OpenAI の余り", (w) => w.openaiUsd, capOa, "OpenAI の余り（控えの差・実の払いとは別に数える KB a92080dd）", "OpenAI の試験の組を1晩の上限（EXAM_OPENAI_NIGHT_CAP_USD・余りの関所）の内に戻す", ""));
+  } else if (!o.runs) out.push({ area: "費用", label: "試験の費用", status: "unknown", owner: DEFAULT_OWNER, why: "前の24時間に試験が無い" });
+  else if (o.costUsd <= cap) out.push({ area: "費用", label: "試験の費用", status: "ok", owner: DEFAULT_OWNER, why: `$${o.costUsd}（${o.runs}本・上限 $${cap}・控えの差が無く回の記録の和）${cl}` });
+  else if (o.costUsd > cap + capOa) out.push({ area: "費用", label: "試験の費用", status: "bad", owner: DEFAULT_OWNER, why: `$${o.costUsd}（${o.runs}本・回の記録の和＝DeepSeek と OpenAI）が2つの上限の和 $${cap + capOa} を超えた＝どちらかが上限を超えた（控えの差が無く分けられない）`, next: "組の数を空き枠（night-capacity）の内に戻す" });
+  else out.push({ area: "費用", label: "試験の費用", status: "unknown", owner: DEFAULT_OWNER, why: `$${o.costUsd}（${o.runs}本）は上限 $${cap} を超えたが OpenAI の余りを含む回の記録の和（控えの差が無く分けられない・2つの上限の和 $${cap + capOa} の内）` });
   if (o.worseLabels.length) out.push({ area: "費用", label: "試験の確かな悪化", status: "bad", owner: DEFAULT_OWNER, why: `${o.worseLabels.length}本（${o.worseLabels.slice(0, 4).join("・")}）`, next: "悪化した問題を重点的に調べ、原因を3つで分けて直す（KB c2ffff73）" });
   return out;
 }
-/** 本番の月の見込み: 特典を超える見込み＝悪い */
-export function spendItems(ls: ReadonlyArray<{ provider: string; spendUsd: number | string; forecastUsd: number | string; creditUsd?: number | string | null; overCredit?: boolean }>): HealthItem[] {
-  return ls.filter((l) => Number(l.creditUsd ?? 0) > 0).map((l) => l.overCredit
-    ? { area: "費用", label: `${l.provider} の月`, status: "bad", owner: DEFAULT_OWNER, why: `今月 ${l.spendUsd}・月末の見込み ${l.forecastUsd}（特典 ${l.creditUsd} を超える見込み）`, next: "振り分け（LLM_BUDGET_ROUTE）の線を見直す" }
-    : { area: "費用", label: `${l.provider} の月`, status: "ok", owner: DEFAULT_OWNER, why: `今月 ${l.spendUsd}・見込み ${l.forecastUsd}（特典 ${l.creditUsd}）` });
+/**
+ * 本番の月の見込み: 特典を越えた・越える見込み＝悪い（overCredit は呼ぶ側が spend-daily の creditOverOf で決める＝直近の勢いのままの見込み）。
+ *   2026-12-31 作業員W2（#1625 ②③）: 見込みは「直近の勢いのまま」と「区切りの平均の勢い」を並べる（悪いの判定は前者・後者は並べるだけ）。
+ *   枠か区切りが手元の既定（控えの行に無い）の時は、その枠で悪いと決めない＝分からない（12/28 の台帳 #1984「OpenAI の月」は手元の既定の枠 $100 で積まれた行）
+ */
+export function spendItems(ls: ReadonlyArray<{ provider: string; spendUsd: number | string; forecastUsd: number | string; creditUsd?: number | string | null; overCredit?: boolean; paceForecastUsd?: number | null; paceUsd?: number | null; paceDays?: number | null; localDefault?: readonly string[] | null }>): HealthItem[] {
+  return ls.filter((l) => Number(l.creditUsd ?? 0) > 0).map((l): HealthItem => {
+    const fc = l.paceForecastUsd != null ? `直近${l.paceDays ?? "?"}日の勢い（1日 ${l.paceUsd ?? "?"}）なら区切りの終わり ${l.paceForecastUsd}・区切りの平均の勢いなら ${l.forecastUsd}` : `区切りの終わりの見込み ${l.forecastUsd}（区切りの平均の勢い・直近の勢いが無い）`;
+    const label = `${l.provider} の月`;
+    if (l.localDefault?.length) return { area: "費用", label, status: "unknown", owner: DEFAULT_OWNER, why: `今月 ${l.spendUsd}・${fc}・${l.localDefault.join("と")}が手元の既定（控えの行に無い・特典 ${l.creditUsd}）＝この枠では決めない` };
+    return l.overCredit
+      ? { area: "費用", label, status: "bad", owner: DEFAULT_OWNER, why: `今月 ${l.spendUsd}・${fc}（特典 ${l.creditUsd} を超える見込み）`, next: "振り分け（LLM_BUDGET_ROUTE）の線を見直す" }
+      : { area: "費用", label, status: "ok", owner: DEFAULT_OWNER, why: `今月 ${l.spendUsd}・${fc}（特典 ${l.creditUsd}）` };
+  });
 }
 
 // ── ④ 行き止まり・⑤ 答え漏れ ─────────────────────────────

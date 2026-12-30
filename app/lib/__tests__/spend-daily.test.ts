@@ -1,7 +1,7 @@
 // app/lib/__tests__/spend-daily.test.ts — 1日の費用を毎時の控えの差で出す（#1625・決め e7fc620c）。数は 12/24 に DB の控えから写した実物
 //   実行: npx tsx app/lib/__tests__/spend-daily.test.ts
 import assert from "node:assert/strict";
-import { daySpendOf, dailySpendOf, sinceOfKey, creditStateOf, periodBoundsMs, avgDaily, spendMorningLines, dayCostRow, sumProv, isTscRun, examRunsInWindow, type SnapRow } from "../spend-daily";
+import { daySpendOf, dailySpendOf, sinceOfKey, creditStateOf, periodBoundsMs, avgDaily, spendMorningLines, dayCostRow, sumProv, isTscRun, examRunsInWindow, examWindowsOf, creditOverOf, openaiAllowanceOf, PACE_DAYS, type SnapRow } from "../spend-daily";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
@@ -163,6 +163,117 @@ t("exam_runs は走った時刻で数える（12/23 の $29.05＝追いつき 70
   assert.equal(w.tsc, 1);
   assert.deepEqual(w.backfill, { n: 4, usd: 21.28 });
   assert.equal(r(w.usd + w.backfill.usd), 29.05);
+});
+
+// ─── 2026-12-31 作業員W2（#1625 の続き・統括役 12/31 朝「朝の1枚の費用の悪い3つは数え方の割れ」）: 今朝の本物の控えの行（12/31 に quality_daily の budget:month_sums から写した 23時の行と今朝 07:00 の行）───
+//   朝の1枚（12/31 06:40 に始めた self-improve・API の節は 07:00 の行を読んだ）の悪い3つ: 「試験の費用 $18.85」「Claude の月 見込み 278.39」「OpenAI の枠 $100・区切り 1/1・もう越えた」
+const K31 = "2026-12-09T15:00:00.000Z|2026-12-09T15:00:00.000Z";
+const snapA = (day: string, c: number, o: number, d: number, pc: number, po: number, pd: number, atMs: number, allow: number | null): SnapRow =>
+  ({ day, detail: { key: K31, claudeUsd: c, openaiUsd: o, deepseekUsd: d, prod: { claudeUsd: pc, openaiUsd: po, deepseekUsd: pd }, at: atMs, openaiAllowanceUsd: allow, openaiStopShare: allow == null ? null : 0.95, since: "2026-12-09T15:00:00.000Z" } });
+const REAL31: SnapRow[] = [
+  snapA("2026-12-23", 161.45043649999968, 50.617430930000076, 76.79163635099987, 157.72332009999985, 27.06495746000007, 32.4633006980001, 1798034420106, null),
+  snapA("2026-12-24", 170.08795059999943, 53.67396088000004, 85.66369967599961, 166.3608341999996, 29.699338010000083, 34.24044226700007, 1798120820527, null),
+  snapA("2026-12-25", 177.86060299999934, 63.62835336000014, 95.68439921199963, 174.13348659999951, 36.94127066000014, 34.89316041300001, 1798207219870, 500),
+  snapA("2026-12-26", 187.71510669999913, 70.05492545000006, 105.45430009799945, 183.35101729999928, 43.34904955000014, 35.57447736299993, 1798293619484, 500),
+  snapA("2026-12-27", 190.05962649999915, 146.25424923000045, 116.21851564799923, 185.6955370999993, 46.97111606000013, 37.11745754499993, 1798380020001, 500),
+  snapA("2026-12-28", 190.8689730999991, 161.8263687700009, 126.69115870799938, 186.50488369999925, 55.078131210000116, 41.0250426969999, 1798466420453, 500),
+  snapA("2026-12-29", 191.00441589999906, 180.04734590000118, 134.74468058799943, 186.64032649999922, 61.01474896000008, 42.52615039499983, 1798552819879, 500),
+  snapA("2026-12-30", 191.07423069999905, 196.085403210002, 142.51699015599914, 186.7101412999992, 67.23805018000003, 44.78230980899978, 1798639219978, 500),
+  snapA("2026-12-31", 191.08270369999906, 198.8597420000023, 151.6044194379997, 186.71861429999922, 67.24329288000004, 45.18638180499977, 1798668020153, 500),
+];
+const NOW31 = at("2026-12-30T21:40:00Z"); // 12/31 06:40 JST（朝の1枚の now）
+const ALL31 = dailySpendOf(REAL31);
+const PAST31 = ALL31.filter((x) => x.day <= "2026-12-30");
+const YD31 = PAST31.find((x) => x.day === "2026-12-30") ?? null;
+const TODAY31 = ALL31.find((x) => x.day > "2026-12-30") ?? null;
+t("今朝の控え: 昨日（12/30）の試験は $15.33＝DeepSeek $5.52・OpenAI $9.81・Claude $0（統括役の 12/31 07:30 の数と同じ）・昨日の控えから今朝まで DeepSeek $8.68・OpenAI $2.77", () => {
+  assert.deepEqual(YD31?.exam, { claude: 0, openai: 9.81, deepseek: 5.52 });
+  assert.equal(sumProv(YD31!.exam), 15.33);
+  assert.equal(TODAY31?.day, "2026-12-31");
+  assert.deepEqual(TODAY31?.exam, { claude: 0, openai: 2.77, deepseek: 8.68 });
+  assert.equal(TODAY31?.total.claude, 0.01, "12/30→12/31 朝の Claude は +$0.0085（本番は 12/27 から OpenAI）");
+});
+t("試験の窓（examWindowsOf）: 窓の終わりの時刻の札・会社ごとの試験の額・抜けた日の印・空の窓は落とす", () => {
+  const ws = examWindowsOf([YD31, null, TODAY31, undefined]);
+  assert.deepEqual(ws, [
+    { label: "〜12/30 23:00", deepseekUsd: 5.52, claudeUsd: 0, openaiUsd: 9.81, gap: false },
+    { label: "〜12/31 07:00", deepseekUsd: 8.68, claudeUsd: 0, openaiUsd: 2.77, gap: false },
+  ]);
+  const g = examWindowsOf([daySpendOf(REAL31[0], REAL31[2])]); // 12/24 の行が抜けた＝12/23→12/25 の2日分の差
+  assert.equal(g[0].gap, true);
+  assert.equal(g[0].label, "〜12/25 23:00");
+  assert.deepEqual(examWindowsOf([]), []);
+  const noAt = examWindowsOf([{ ...YD31!, toMs: null }]);
+  assert.equal(noAt[0].label, "12-30 の差");
+});
+t("勢いは直近3日（PACE_DAYS）: 今朝の Claude は 1日 $0.34（7日だと本番を OpenAI に回す前の日が入って $4.23＝朝の1枚の「1/2 ごろ届く」の元）", () => {
+  assert.equal(PACE_DAYS, 3);
+  assert.equal(avgDaily(PAST31, "claude", PACE_DAYS), 0.34);
+  assert.equal(avgDaily(PAST31, "claude", 7), 4.23);
+  assert.equal(avgDaily(PAST31, "openai", PACE_DAYS), 16.61);
+});
+t("Claude の月: 区切りの平均の見込みは $278.39（朝の1枚と同じ）・直近3日の勢いのままは $194.39＝特典 $200 の内＝悪くない（前の判定は悪い）", () => {
+  const c = creditStateOf({ provider: "Claude", spentUsd: 191.08270369999906, creditUsd: 200, resetDay: 10, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "claude", PACE_DAYS), paceDays: PACE_DAYS });
+  assert.equal(c.forecastUsd, 278.39);
+  assert.equal(c.paceDays, 3);
+  assert.equal(c.paceForecastUsd, r(191.08270369999906 + 0.34 * ((c.periodEndMs - NOW31) / 86_400_000)));
+  assert.ok(c.paceForecastUsd! > 194 && c.paceForecastUsd! < 195, String(c.paceForecastUsd));
+  assert.equal(c.reachMs, null, "直近3日の勢いなら区切りまで届かない");
+  assert.equal(creditOverOf(c), false);
+  const old = creditStateOf({ provider: "Claude", spentUsd: 191.08270369999906, creditUsd: 200, resetDay: 10, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "claude", 7) });
+  assert.ok(old.reachMs != null && old.forecastUsd > old.creditUsd, "前の判定（区切りの平均・7日の勢い）は越える・1/2 ごろ届く");
+  const ls = spendMorningLines(YD31, { credits: [c] });
+  assert.match(ls[2], /^- Claude の枠: \$200\.00 のうち \$191\.08（残り \$8\.92・区切り 1\/10 まで [0-9.]+日・1日 \$0\.34（直近3日） の勢いなら区切りまで届かない・その勢いの区切りの終わりの見込み \$194\.[0-9]{2}・区切りの平均の勢いなら \$278\.39）$/);
+});
+t("悪いの判定（creditOverOf）は直近の勢いの見込み: 区切りの平均が内でも勢いのままなら越える時は悪い・勢いが無い時だけ区切りの平均・特典の無い会社は悪くしない", () => {
+  const n = at("2027-01-06T15:00:00Z"); // 1/7 JST＝区切りの 90%（28日/31日）
+  const spike = creditStateOf({ provider: "Claude", spentUsd: 150, creditUsd: 200, resetDay: 10, nowMs: n, avgDailyUsd: 20 });
+  assert.ok(spike.forecastUsd < 200 && spike.paceForecastUsd! > 200, `${spike.forecastUsd} ${spike.paceForecastUsd}`);
+  assert.equal(creditOverOf(spike), true);
+  const calm = creditStateOf({ provider: "Claude", spentUsd: 150, creditUsd: 200, resetDay: 10, nowMs: at("2026-12-20T15:00:00Z"), avgDailyUsd: 0.5 });
+  assert.ok(calm.forecastUsd > 200 && calm.paceForecastUsd! < 200);
+  assert.equal(creditOverOf(calm), false);
+  const noPace = creditStateOf({ provider: "Claude", spentUsd: 150, creditUsd: 200, resetDay: 10, nowMs: at("2026-12-20T15:00:00Z"), avgDailyUsd: null });
+  assert.equal(noPace.paceForecastUsd, null);
+  assert.equal(noPace.paceDays, null);
+  assert.equal(creditOverOf(noPace), true, "勢いが無い時は区切りの平均（$422.73）で決める");
+  const over = creditStateOf({ provider: "Claude", spentUsd: 201, creditUsd: 200, resetDay: 10, nowMs: n, avgDailyUsd: 0 });
+  assert.equal(creditOverOf(over), true, "もう越えた");
+  assert.equal(creditOverOf(creditStateOf({ provider: "DeepSeek", spentUsd: 151.6, creditUsd: 0, resetDay: 10, nowMs: NOW31, avgDailyUsd: 8.76 })), false);
+  assert.equal(creditOverOf({ creditUsd: 200, over: false, forecastUsd: 250, paceForecastUsd: 200 }), false, "ちょうど特典は越えていない");
+});
+t("勢い 0（使っていない日が続いた）も勢い: 見込み＝今の額・届かない・字は 1日 $0.00（前は「勢いは出せない」）", () => {
+  const c = creditStateOf({ provider: "Claude", spentUsd: 191.08, creditUsd: 200, resetDay: 10, nowMs: NOW31, avgDailyUsd: 0, paceDays: 3 });
+  assert.equal(c.avgDailyUsd, 0);
+  assert.equal(c.paceForecastUsd, 191.08);
+  assert.equal(c.reachMs, null);
+  assert.match(spendMorningLines(null, { credits: [c] })[1], /1日 \$0\.00（直近3日） の勢いなら区切りまで届かない/);
+  assert.equal(creditStateOf({ provider: "Claude", spentUsd: 1, creditUsd: 200, resetDay: 10, nowMs: NOW31, avgDailyUsd: -1 }).paceForecastUsd, null, "負の勢いは読めない値");
+});
+t("OpenAI の枠と区切りは控えの行（openaiAllowanceOf）: 今朝の行は 500・key の OpenAI の始め 12/10＝区切り 10日・手元の既定は使わない", () => {
+  const al = openaiAllowanceOf(REAL31[8].detail, { creditUsd: 100, resetDay: 1 });
+  assert.deepEqual(al, { creditUsd: 500, resetDay: 10, localDefault: [] });
+  const c = creditStateOf({ provider: "OpenAI", spentUsd: 198.8597420000023, creditUsd: al.creditUsd, resetDay: al.resetDay, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "openai", PACE_DAYS), paceDays: PACE_DAYS, localDefault: al.localDefault });
+  assert.equal(c.over, false);
+  assert.equal(creditOverOf(c), false);
+  assert.equal(new Date(c.periodEndMs).toISOString(), "2027-01-09T15:00:00.000Z");
+  const ls = spendMorningLines(null, { credits: [c] });
+  assert.match(ls[1], /^- OpenAI の枠: \$500\.00 のうち \$198\.86（残り \$301\.14・区切り 1\/10 まで/);
+  assert.doesNotMatch(ls[1], /手元の既定|もう越えた|⚠/);
+  const old = creditStateOf({ provider: "OpenAI", spentUsd: 198.8597420000023, creditUsd: 100, resetDay: 1, nowMs: NOW31, avgDailyUsd: 16.61 });
+  assert.ok(old.over && new Date(old.periodEndMs + 9 * 3_600_000).toISOString().startsWith("2027-01-01"), "前は手元の既定の $100・区切り 1/1 で「もう越えた」");
+});
+t("枠と区切りが行に無い時だけ手元の既定（字で出す）・読めない値は手元へ", () => {
+  assert.deepEqual(openaiAllowanceOf(REAL31[0].detail, { creditUsd: 100, resetDay: 1 }), { creditUsd: 100, resetDay: 10, localDefault: ["枠"] }, "12/25 より前の行（枠が無い）");
+  assert.deepEqual(openaiAllowanceOf({ key: null, openaiAllowanceUsd: 500 }, { creditUsd: 100, resetDay: 1 }), { creditUsd: 500, resetDay: 1, localDefault: ["区切り"] });
+  assert.deepEqual(openaiAllowanceOf(null, { creditUsd: 100, resetDay: 1 }), { creditUsd: 100, resetDay: 1, localDefault: ["枠", "区切り"] });
+  assert.deepEqual(openaiAllowanceOf({ key: "x|not-a-date", openaiAllowanceUsd: 0 }, { creditUsd: 100, resetDay: 1 }).localDefault, ["枠", "区切り"]);
+  assert.equal(openaiAllowanceOf({ key: K31, openaiAllowanceUsd: "500" as unknown as number }, { creditUsd: 100, resetDay: 1 }).creditUsd, 500, "DB の数が字で来ても読む");
+  assert.equal(openaiAllowanceOf({ key: "2026-11-24T01:19:00.000Z|2026-12-31T15:00:00.000Z", openaiAllowanceUsd: 500 }, { creditUsd: 100, resetDay: 10 }).resetDay, 1, "OpenAI の始め（2つ目）の JST の日・Claude の始め（1つ目）は見ない");
+  const c = creditStateOf({ provider: "OpenAI", spentUsd: 50, creditUsd: 100, resetDay: 1, nowMs: NOW31, avgDailyUsd: 2, localDefault: ["枠"] });
+  assert.deepEqual(c.localDefault, ["枠"]);
+  assert.match(spendMorningLines(null, { credits: [c] })[1], /・⚠ 枠は手元の既定（控えの行に無い））/);
+  assert.match(spendMorningLines(null, { credits: [{ ...c, localDefault: ["枠", "区切り"] }] })[1], /⚠ 枠と区切りは手元の既定/);
 });
 
 function r(n: number) { return Math.round(n * 100) / 100; }
