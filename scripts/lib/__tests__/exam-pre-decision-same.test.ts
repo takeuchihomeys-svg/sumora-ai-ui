@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DECISION_ACTIONS, PRE_META_RUN_FIELDS, PRE_RUN_FIELDS, PRE_SNAP_FIELD, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, envCheckOf, headsVerdictOf, loadPreDecisionSaved, preDecisionCalls, preDecisionEnvLine, preDecisionHeadsLine, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, preEnvSideOf, probeLikeOf, type PreCall, type PreEnvCheck, type PreEnvSide, type PreHeads, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
 import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette, snapDayOfMatmissText, switchNamesOf } from "../../exam-pre-decision-same";
+import { PRE_KINDS, PRE_WEEK_DAYS, PRE_WEEK_TOP, preDecisionWeekPart, preKindCountsOf, preKindOf, type PreKind } from "../exam-pre-decision-same";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -259,7 +260,8 @@ t("置き場の読み: 無い置き場は空・.json だけ・壊れた物と形
 t("毎朝の回と CLI のつなぎ: check-linkage は置き場を取り置きの根から読み、読めない時は null（未（置き場を読めない））・CLI の --save は --label が要り同じ置き場へ", () => {
   const cl = readFileSync(join(root, "scripts/check-linkage.ts"), "utf8");
   assert.match(cl, /preDecision = loadPreDecisionSaved\(preDecisionSaveDir\(examCacheRoot\(\)\)\); \} catch \{ preDecision = null; \}/);
-  assert.match(cl, /preDecisionMorningPart\(preDecision, Date\.now\(\)\)/);
+  assert.match(cl, /const preNow = Date\.now\(\);/);
+  assert.match(cl, /preDecisionMorningPart\(preDecision, preNow\)\}\$\{preDecisionWeekPart\(preDecision, preNow\)\}/, "7日の訳の数（#2117）は一番新しい組の字のすぐ後ろ・同じ時刻で数える");
   const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
   assert.match(cli, /args\.includes\("--save"\) && !\/\^\[A-Za-z0-9\._-\]\+\$\/\.test\(opt\("label"\)\)/);
   assert.match(cli, /preDecisionSaveDir\(\(await import\("\.\/lib\/llm-cassette"\)\)\.examCacheRoot\(\)\)/);
@@ -509,6 +511,60 @@ t("CLI の env の読み: jsonl の隣の matmiss（DB の写しの日）・meta
   const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
   assert.match(cli, /const env = envCheckOf\(envSideOfTexts\(metaTexts\[0\], readText\(matmissFileOf\(files\[0\]\)\)\), envSideOfTexts\(metaTexts\[1\], readText\(matmissFileOf\(files\[1\]\)\)\), switchNamesOf\(opt\("switch"\)\)\);/);
   assert.match(cli, /console\.log\(preDecisionEnvLine\(env\)\)/);
+});
+
+// ── 7日の訳の数（#2117・統括役 12/30 12時台「良い案です」）: 組ごとの訳は毎朝の1行の隣と同じ分かれ道の順・7日の窓・朝の1行の隣の字
+const envOf = (o: Partial<PreEnvCheck>): PreEnvCheck => ({ ...SAME_ENV, ...o });
+const DIFF_HEADS: PreHeads = { off: "abc1234de", on: "fff0000aa" };
+/** 訳ごとの見本（heads・env）と、その組1つの毎朝の1行の隣に出る字（同じ分かれ道を通っている印） */
+const KIND_CASES: Array<{ kind: PreKind; heads: PreHeads | null; env: PreEnvCheck | null; morning: RegExp }> = [
+  { kind: "版が違う", heads: DIFF_HEADS, env: envOf({ verdict: "differ", run: ["cassette"] }), morning: /比べられない（版が違う/ },
+  { kind: "回の設定が違う", heads: SAME_HEADS, env: envOf({ verdict: "differ", run: ["cassette"], others: ["ALPHA"] }), morning: /比べられない（env が違う 名前 ALPHA・回の設定 cassette/ },
+  { kind: "env の名前が違う", heads: SAME_HEADS, env: envOf({ verdict: "differ", others: ["ALPHA"] }), morning: /比べられない（env が違う 名前 ALPHA＝/ },
+  { kind: "env の名前が違う", heads: SAME_HEADS, env: envOf({ verdict: "differ", hidden: 1 }), morning: /比べられない（env が違う 鍵の形の名前 1/ },
+  { kind: "試すスイッチが同じ", heads: null, env: envOf({ verdict: "switch_same" }), morning: /比べられない（試すスイッチ X_SW が off と on で同じ/ },
+  { kind: "版が読めない", heads: null, env: SAME_ENV, morning: /＝言い切れない（版が読めない）/ },
+  { kind: "版が読めない", heads: { off: null, on: "abc1234de" }, env: null, morning: /＝言い切れない（版が読めない）/ },
+  { kind: "env が読めない", heads: SAME_HEADS, env: null, morning: /＝言い切れない（env が読めない）/ },
+  { kind: "env が読めない", heads: SAME_HEADS, env: envOf({ verdict: "unknown" }), morning: /＝言い切れない（env が読めない）/ },
+  { kind: "比べられた", heads: SAME_HEADS, env: SAME_ENV, morning: /＝同じ（凍結の外）/ },
+];
+t("7日の訳（#2117）: 組ごとの訳は毎朝の1行の隣と同じ分かれ道の順（版が違う → env が違う（回の設定が先） → 試すスイッチが同じ → 版が読めない → env が読めない → 比べられた）", () => {
+  for (const k of KIND_CASES) {
+    const s = saved(`k-${k.kind}`, "2026-12-30T20:00:00.000Z", true, okRes, k.heads, k.env);
+    assert.equal(preKindOf(s), k.kind, `${k.kind}（${JSON.stringify({ h: k.heads, e: k.env?.verdict })}）`);
+    assert.match(preDecisionMorningPart([s], NOW), k.morning, `${k.kind} の組は毎朝の1行の隣でも同じ訳`);
+  }
+  assert.deepEqual([...new Set(KIND_CASES.map((k) => k.kind))].sort(), [...PRE_KINDS].sort(), "見本は訳の全部");
+});
+t("7日の窓: probe の組だけ・ちょうど7日は入る・7日と1秒前は入らない・今より先と時刻の読めない組は数えない", () => {
+  const at7 = new Date(NOW - PRE_WEEK_DAYS * 86_400_000).toISOString(), at7s = new Date(NOW - PRE_WEEK_DAYS * 86_400_000 - 1000).toISOString();
+  const xs = [saved("edge7", at7, true, okRes), saved("old", at7s, true, okRes), saved("rec", "2026-12-30T20:00:00.000Z", false, okRes), saved("future", "2026-12-31T01:00:00.000Z", true, okRes), saved("bad", "いつか", true, okRes), saved("now", "2026-12-30T21:00:00.000Z", true, okRes, DIFF_HEADS)];
+  const c = preKindCountsOf(xs, NOW);
+  assert.deepEqual([c.n, c.by["比べられた"], c.by["版が違う"]], [2, 1, 1]);
+  assert.equal(PRE_KINDS.reduce((s, k) => s + c.by[k], 0), c.n, "訳の和＝組の数（1組1つ）");
+});
+t("朝の1行の隣の字: 比べられたはいつも出す・ほかは多い順に3つまで（同じ数は訳の順）・残りはほか・比べられた 0 で2組以上は ⚠・1組だけは ⚠ にしない", () => {
+  const mk = (kind: PreKind, i: number) => { const k = KIND_CASES.find((x) => x.kind === kind)!; return saved(`${kind}-${i}`, `2026-12-2${4 + (i % 5)}T20:00:00.000Z`, true, okRes, k.heads, k.env); };
+  const six = [mk("版が違う", 0), mk("版が違う", 1), mk("env が読めない", 2), mk("回の設定が違う", 3), mk("試すスイッチが同じ", 4), mk("版が読めない", 0)];
+  assert.equal(PRE_WEEK_TOP, 3);
+  assert.equal(preDecisionWeekPart(six, NOW), "／⚠ 7日の probe の組 6: 比べられた 0・版が違う 2・回の設定が違う 1・試すスイッチが同じ 1・ほか 2（比べられないまま）", "同じ 1 の訳は PRE_KINDS の順・残り2つ（版が読めない・env が読めない）はほか");
+  assert.equal(preDecisionWeekPart([mk("版が違う", 0)], NOW), "／7日の probe の組 1: 比べられた 0・版が違う 1", "1組だけは ⚠ にしない");
+  assert.equal(preDecisionWeekPart([mk("比べられた", 0), mk("版が違う", 1), mk("版が違う", 2)], NOW), "／7日の probe の組 3: 比べられた 1・版が違う 2", "比べられた組がある7日は ⚠ にしない");
+  assert.equal(preDecisionWeekPart([mk("比べられた", 0), mk("比べられた", 1)], NOW), "／7日の probe の組 2: 比べられた 2", "全部比べられた7日はほかの訳を出さない");
+  const withName = saved("sw", "2026-12-30T20:00:00.000Z", true, okRes, SAME_HEADS, envOf({ verdict: "differ", tested: ["ROUTE_SUBSTATE_NET_V2"], others: ["ALPHA_FLAG"], run: ["cassette"] }));
+  assert.doesNotMatch(preDecisionWeekPart([withName, withName], NOW), /ROUTE_SUBSTATE_NET_V2|ALPHA_FLAG|cassette/, "名前と欄の名は出さない（数と訳だけ）");
+});
+t("組の無い7日は 未（組なし）（0 と書かない）・置き場を読めない＝読めない・record の組だけの7日も 未", () => {
+  assert.equal(preDecisionWeekPart([], NOW), "／7日の probe の組: 未（組なし）");
+  assert.equal(preDecisionWeekPart([saved("rec", "2026-12-30T20:00:00.000Z", false, okRes)], NOW), "／7日の probe の組: 未（組なし）");
+  assert.equal(preDecisionWeekPart(null, NOW), "／7日の probe の組: 読めない");
+  for (const s of [preDecisionWeekPart([], NOW), preDecisionWeekPart(null, NOW)]) assert.doesNotMatch(s, / 0[：:・]| 0$/);
+});
+t("本番の形（#2114・#2115 の後の probe の3晩）: 版が違う2晩と env の名前が違う1晩＝比べられないままの型が朝の1行の隣に ⚠ で出る", () => {
+  const nights = [saved("rsn2-1228", "2026-12-28T14:10:00.000Z", true, okRes, DIFF_HEADS), saved("rsn2-1229", "2026-12-29T14:10:00.000Z", true, okRes, DIFF_HEADS), saved("rsn2-1230", "2026-12-30T14:10:00.000Z", true, okRes, SAME_HEADS, envOf({ verdict: "differ", others: ["EXAM_INPUT_DIFF"] }))];
+  const line = `${preDecisionMorningPart(nights, NOW)}${preDecisionWeekPart(nights, NOW)}`;
+  assert.match(line, /^段を上げる前の off\/on（probe の組）の判断の前の材料: 比べられない（env が違う 名前 EXAM_INPUT_DIFF＝同じ・違うに数えない・rsn2-1230・12\/30 23:10）／⚠ 7日の probe の組 3: 比べられた 0・版が違う 2・env の名前が違う 1（比べられないまま）$/);
 });
 
 console.log(`${n} tests ok`);
