@@ -59,6 +59,7 @@ import { examNullNamedVerdict, type ExamNullNamedFact } from "./exam-null-named"
 import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./next-work"; // 2026-12-29 統括役（#2063・KB 303df21a）: 割り込みの後に戻り先へ戻ったか
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
+import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -227,6 +228,8 @@ export type FlowFacts = {
   examReviewGaps?: ExamReviewGapsFact | null;
   /** 2026-12-30 統括役（#2079 の線③）: 7日の振り返りの同じ型（2回以上）ごとに、型の字のある台帳の行（scripts/lib/exam-review.ts の reviewTypeLinksOf・台帳は柱の読みと同じ全部の読み）。読めなければ null・読んでいなければ undefined */
   reviewTypeLinks?: ReviewTypeLinksFact | null;
+  /** 2026-12-30 統括役（#2006 の ⑤・竹内さん 12/28 KB 44dcf315）: #2006 の浮いた地図の案（null＝#2006 の行が読めない）と柱4 の直の子の済み・7日動かない（scripts/lib/map-pillar-watch.ts）。台帳が読めなければ null */
+  mapPillar?: MapPillarFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -921,6 +924,33 @@ export function reviewTypeTriedVerdict(f: ReviewTypeLinksFact | null | undefined
   const tail = `｜${f.days}日・型の行と子の行 ${f.tried.rows}（行のある型 ${f.linked.length}）`;
   if (!f.tried.tried.length) return { state: "bad", why: `${f.days}日で、型が初めて出た試験の後に比べられた案 0＝型を行にしただけで止まっている（行と子の行のどれにも、型が出た後・窓の内に終わった比べの試験の名札が無い）${tail}` };
   return { state: "ok", why: `${f.days}日で、型が初めて出た試験の後に比べられた案 ${f.tried.tried.length}（${head(f.tried.tried.map((x) => `#${x.id} ${x.label}`))}）${tail}` };
+}
+
+/** 2026-12-30 統括役（#2006 の ⑤）: 柱4 の見張りの事実（理解の書面は scripts/lib/map-pillar-watch.ts の頭） */
+export type MapPillarFact = { ideas: MapIdeaFloat | null; children: MapChildren };
+/** ⑤ の1つ目「地図の案が台帳に無い」: #2006 の一番上の束ねの行より上に、作業員の地図の案の行が残っていれば赤 */
+export function mapIdeasFloatingVerdict(f: MapPillarFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "台帳（work_items）を読めない" };
+  if (!f.ideas) return { state: "bad", why: `#${MAP_IDEAS_ITEM} の行が台帳に無い（入口の行が消えた・読めない）` };
+  const tail = `｜#${MAP_IDEAS_ITEM} の案の行 ${f.ideas.ideas}・束ねの行 ${f.ideas.bundles}`;
+  if (f.ideas.floating.length) {
+    return { state: "bad", why: `#${MAP_IDEAS_ITEM} に束ねていない地図の案 ${f.ideas.floating.length}（${head(f.ideas.floating.map((l) => l.slice(0, 40)), 3)}）＝受けた日に柱4 の子の行へ${tail}` };
+  }
+  return { state: "ok", why: `浮いた案 0（一番新しい束ねの行より新しい案の行が無い）${tail}` };
+}
+/** ⑤ の2つ目「柱4 の子が7日動かない」: 直の子の開いた行（竹内さん待ちを除く）の最後の動きが7日より前なら赤 */
+export function mapChildrenStaleVerdict(f: MapPillarFact | null | undefined): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "台帳（work_items）を読めない" };
+  const c = f.children;
+  const tail = `｜開いた子 ${c.open}（竹内さん待ち ${c.waitingOwner}）・済み ${c.closed}/${c.all}`;
+  if (!c.all) return { state: "unknown", why: `柱4（#${MAP_PILLAR_ROOT}）の子が台帳に無い＝数えられない` };
+  if (c.stale.length) {
+    const who = head(c.stale.map((s) => `#${s.id}${s.owner ? ` ${s.owner}` : ""}${s.days != null ? ` ${s.days}日` : " 時刻なし"}`), 5);
+    return { state: "bad", why: `${MAP_CHILD_STALE_DAYS}日動かない柱4 の子 ${c.stale.length}（${who}）${tail}` };
+  }
+  return { state: "ok", why: `${MAP_CHILD_STALE_DAYS}日動かない柱4 の子 0${tail}` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -2256,6 +2286,29 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["8c118a18"],
     ledgerItem: REVIEW_TYPE_SELF_ITEM,
     judge: (f) => reviewTypeTriedVerdict(f.reviewTypeLinks),
+  },
+  // 2026-12-30 統括役（台帳 #2006 の ⑤・竹内さん 12/28 12時台「浮いた案と止まった子を流れの点検で赤にしてやり切る」KB 44dcf315）:
+  //   12/30 の昼から統括役が作業員に「#2006 へ」と言い、案を #2006 に積むだけで子の行にしていなかった（7つ・22:57 に束ねた）＝見張りが無く赤にならなかった。
+  //   赤は #2006 に結ぶ（#2006 は流れの点検の題の行でないので、緑になっても閉じない＝竹内さんの頼みの行は竹内さんの確認で閉じる）
+  {
+    id: "map_ideas_floating",
+    label: `地図の案が台帳に浮いていない（#${MAP_IDEAS_ITEM} に、一番新しい束ねの行より新しい作業員の地図の案の行が無い）`,
+    must: `#${MAP_IDEAS_ITEM} の next_step で、統括役の束ねの行（頭に「統括役」・字に「束ね」）の一番上より上に、作業員の「地図の案」の行が無い（新しい行は【線】のすぐ下に入る＝上ほど新しい）`,
+    owner: "統括役",
+    next: `赤: 浮いた案を、受けた日に柱4 の子の行へ束ねる（同じ型が無ければ題の頭「地図の案:」・origin found_gap）。束ねたら #${MAP_IDEAS_ITEM} に「[時刻 統括役] 地図の案の束ね: …→#行」の1行。作業員の報告の最後の「地図の案:」の1行も同じ日に束ねる（#${MAP_IDEAS_ITEM} には書かせない）`,
+    kb: ["44dcf315"],
+    ledgerItem: MAP_IDEAS_ITEM,
+    judge: (f) => mapIdeasFloatingVerdict(f.mapPillar),
+  },
+  {
+    id: "map_children_stale",
+    label: `柱4（地図の土台）の子が${MAP_CHILD_STALE_DAYS}日動かないまま残っていない`,
+    must: `parent_id＝${MAP_PILLAR_ROOT} の開いた子（済み・on・取り下げの外・竹内さん待ちは数だけ別）の最後の動き（progress_at＝段・sha・試験・本番の数で動く・無ければ作った時刻）が${MAP_CHILD_STALE_DAYS}日以内`,
+    owner: "統括役（持ち主ごとの次は scripts/next-work.ts）",
+    next: "赤: 動かない子ごとに、同じ型は束ねる（#2006 ④・束ねた側は理由を書いて dropped）・要らない物は理由を書いて withdrawn（竹内さんの頼みは竹内さんに確かめてから）・残す物は持ち主の今やる1つの後に pillar_order で並べ、手を付けた日に段を動かす",
+    kb: ["44dcf315"],
+    ledgerItem: MAP_IDEAS_ITEM,
+    judge: (f) => mapChildrenStaleVerdict(f.mapPillar),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

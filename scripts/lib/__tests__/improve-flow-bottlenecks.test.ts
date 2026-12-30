@@ -21,7 +21,7 @@ import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottleneck
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
-import { reviewTypeLinksVerdict, reviewTypeTriedVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線③④）: 振り返りの同じ型が台帳の行になったか・その行の案が比べられたか
+import { mapChildrenStaleVerdict, mapIdeasFloatingVerdict, reviewTypeLinksVerdict, reviewTypeTriedVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線③④）: 振り返りの同じ型が台帳の行になったか・その行の案が比べられたか
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM } from "../exam-review";
 import { examReviewGapsVerdict, EXAM_REVIEW_GAP_GRACE_MIN } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚
 import { GATE_TESTS } from "../changed-tests"; // 12/30 統括役（#2113）
@@ -214,6 +214,8 @@ const green: FlowFacts = {
     // 線④: 型の行と子の行 3 のうち 1 本の案が 7日の内に比べられた形
     tried: { rows: 3, tried: [{ id: 1649, label: "rt-on-1229", at: new Date(NOW - 20 * 3_600_000).toISOString() }] },
   },
+  // 12/30 統括役（#2006 の ⑤）: 浮いた地図の案 0・柱4 の子で7日動かない子 0 の形
+  mapPillar: { ideas: { floating: [], ideas: 2, bundles: 3 }, children: { all: 59, closed: 5, done: 4, open: 54, waitingOwner: 0, stale: [] } },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2262,4 +2264,37 @@ t("振り返りの型の行から出た案: 1本以上比べられた＝緑（�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/tried = reviewTypeTriedOf\(links, rows, finished, nowMs\)/.test(src) && /"exam-queue", "results"/.test(src), "名札の終わりは係の済みの結果で読む");
   assert.ok(/measured_after,next_step,exam_labels"\)/.test(src), "台帳の全部の読みに exam_labels がある（無いと名札が読めず全部 0 の赤）");
+});
+// 2026-12-30 統括役（#2006 の ⑤・竹内さん 12/28 KB 44dcf315「浮いた案と止まった子を流れの点検で赤にしてやり切る」）
+t("地図の案と柱4 の子: 浮いた案 0・7日動かない子 0＝緑・浮いた案と止まった子＝赤（#2006 に結ぶ）・#2006 が無い＝赤・子が無い＝分からない・読めない＝赤・置き場所と結び先", () => {
+  const I = "map_ideas_floating", C = "map_children_stale";
+  const gi = st(green, I), gc = st(green, C);
+  assert.equal(gi.state, "ok", gi.why); assert.equal(gc.state, "ok", gc.why);
+  assert.ok(gi.why.includes("浮いた案 0") && gi.why.includes("束ねの行 3"), gi.why);
+  assert.ok(gc.why.includes("7日動かない柱4 の子 0") && gc.why.includes("済み 5/59"), gc.why);
+  const base = green.mapPillar!;
+  const fl = st({ ...green, mapPillar: { ...base, ideas: { floating: ["[12/31 01:10 作業員W1] 地図の案: 駅ごとの当たりを木の節に付ける"], ideas: 3, bundles: 3 } } }, I);
+  assert.equal(fl.state, "bad"); assert.ok(fl.why.includes("束ねていない地図の案 1") && fl.why.includes("作業員W1"), fl.why);
+  assert.equal(fl.ledgerItem, 2006, "赤は #2006 に結ぶ（新しい行を作らない）");
+  assert.equal(st({ ...green, mapPillar: { ...base, ideas: null } }, I).state, "bad", "#2006 の行が無い");
+  const stale = { ...base.children, stale: [{ id: 658, owner: "作業員W2", stage: "todo", days: 40 }, { id: 1762, owner: null, stage: "todo", days: null }] };
+  const sc = st({ ...green, mapPillar: { ...base, children: stale } }, C);
+  assert.equal(sc.state, "bad"); assert.ok(sc.why.includes("7日動かない柱4 の子 2") && sc.why.includes("#658 作業員W2 40日") && sc.why.includes("#1762 時刻なし"), sc.why);
+  assert.equal(sc.ledgerItem, 2006);
+  assert.equal(st({ ...green, mapPillar: { ...base, children: { ...base.children, all: 0, open: 0, closed: 0, done: 0 } } }, C).state, "unknown", "子が無い");
+  for (const k of [I, C]) {
+    assert.equal(st({ ...green, mapPillar: null }, k).state, "bad", `${k}: 台帳が読めない`);
+    assert.equal(st({ ...green, mapPillar: undefined }, k).state, "unknown", `${k}: 読んでいない`);
+  }
+  assert.equal(mapIdeasFloatingVerdict(undefined).state, "unknown"); assert.equal(mapChildrenStaleVerdict(null).state, "bad");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(I), ids.indexOf("exam_review_types_tried") + 1, "線④の後"); assert.equal(ids.indexOf(C), ids.indexOf(I) + 1);
+  for (const k of [I, C]) {
+    const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === k)!;
+    assert.ok(row.kb?.includes("44dcf315") && row.owner.startsWith("統括役") && row.ledgerItem === 2006, `${k}: 決まりの元・持ち主・結び先`);
+  }
+  assert.ok(IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === C)!.must.includes("progress_at") && IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === I)!.must.includes("束ねの行"), "数え方");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/mapPillar: mapPillarFacts\(data, nowMs\)/.test(src) && /mapPillar: pillarLedger \? pillarLedger\.mapPillar : null/.test(src), "柱の読みの1回（data）を使い回して事実へ渡す");
+  assert.ok(/upsert\(mapPillarDailyRows\(mp\.children, day\) as never, \{ onConflict: "day,metric,scope" \}\)/.test(src) && /process\.argv\.includes\("--dry"\)\) console\.log\(`- 柱4 の子の数/.test(src), "⑥: --ledger の回で毎日2行・--dry で書かない");
 });

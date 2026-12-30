@@ -61,7 +61,8 @@ import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottleneck
 import { EXAM_REVIEW_GAP_DAYS, type ExamReviewGapsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚が出る
 import { reviewGapsOf, reviewSheetsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）・7日の対の1枚（#2079 の線③）
 import { reviewTypeLinksOf, reviewTypesSeenOf, reviewTypeTriedOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow, type ReviewTriedRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
-import type { ReviewTypeLinksFact } from "./lib/improve-flow-bottlenecks";
+import type { MapPillarFact, ReviewTypeLinksFact } from "./lib/improve-flow-bottlenecks";
+import { floatingMapIdeasOf, mapChildrenOf, mapPillarDailyRows, MAP_IDEAS_ITEM } from "./lib/map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤⑥）: 柱4 の子の止まり・浮いた地図の案・毎日の数
 import { reviewAutoOn } from "./lib/exam-review-auto"; // 同上: 係の手を止める札（EXAM_REVIEW_AUTO=off）
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
@@ -318,6 +319,12 @@ export function examReviewGapsFacts(nowMs = Date.now(), dirs = brainExamResultDi
  *   1枚は上と同じ置き場（brainExamResultDirs の対・同じ名札は1回）・台帳の行は呼ぶ側の全部の読み（pillarLedgerFacts の1回の読みを使い回す＝DB を2回読まない）。
  *   置き場が1つも無い・読めない時は null（赤）
  */
+/** 2026-12-30 統括役（#2006 の ⑤）: 柱の読みの台帳の1回（data）から、#2006 の浮いた地図の案と柱4 の直の子の数（純・DB は呼ぶ側の1回だけ） */
+export function mapPillarFacts(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number): MapPillarFact {
+  const item = rows.find((r) => r.id === MAP_IDEAS_ITEM);
+  return { ideas: item ? floatingMapIdeasOf(item.next_step) : null, children: mapChildrenOf(rows, nowMs) };
+}
+
 export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow & ReviewTriedRow>, nowMs = Date.now(), dirs = brainExamResultDirs()): ReviewTypeLinksFact | null {
   try {
     const got = dirs.filter((d) => existsSync(d)).map((d) => reviewSheetsOf(d, examCacheRoot(), REVIEW_TYPE_DAYS, nowMs));
@@ -556,14 +563,14 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null; mapPillar: MapPillarFact } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step,exam_labels").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
   // 2026-12-30 統括役（#2093・KB e1b48e32）: 線の門。同じ台帳の読みを使い、数で読める線の物差しだけ quality_daily を14日読む（物差しの名前で絞る・線が無ければ読まない）
   const lines = await fetchLineLatest(sb, data.filter(lineTarget).flatMap((r) => parseLine(r.next_step).terms), nowMs).catch(() => null);
   const closeLine = lines && !lines.error ? closeLineFacts(data, lines.latest, nowMs) : null;
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine, reviewTypes: reviewTypeLinkFacts(data, nowMs) };
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine, reviewTypes: reviewTypeLinkFacts(data, nowMs), mapPillar: mapPillarFacts(data, nowMs) };
 }
 
 /** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
@@ -1302,6 +1309,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     gapFourPoints: pillarLedger?.gapFourPoints ?? null, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点
     closeLine: pillarLedger?.closeLine ?? null, // 2026-12-30 統括役（#2093）: 線に届くまで閉じない門
     reviewTypeLinks: pillarLedger ? pillarLedger.reviewTypes : null, // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
+    mapPillar: pillarLedger ? pillarLedger.mapPillar : null, // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
     threads,
     workers,
     metrics,
@@ -1428,6 +1436,16 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {
       const r = await syncFlowLedger(sb, results);
+      // 2026-12-30 統括役（#2006 の ⑥・竹内さん 12/28 KB 44dcf315）: 柱4 の子の済みの数と7日動かない数を毎日 quality_daily に2行
+      //   （Windows の予定の3時間ごとの --ledger の回が同じ日の行を上書き＝毎朝の数になる・--dry で書かない・detail は id だけ）
+      const mp = facts.mapPillar;
+      if (!mp) console.log("- 柱4 の子の数（quality_daily）: 台帳を読めなかったので書いていない");
+      else if (process.argv.includes("--dry")) console.log(`- 柱4 の子の数（quality_daily）: --dry なので書いていない（済み ${mp.children.closed}/${mp.children.all}・7日動かない ${mp.children.stale.length}）`);
+      else {
+        const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+        const { error: qe } = await sb.from("quality_daily").upsert(mapPillarDailyRows(mp.children, day) as never, { onConflict: "day,metric,scope" });
+        console.log(qe ? `- 柱4 の子の数（quality_daily）: 書けなかった（${qe.message.slice(0, 120)}）` : `- 柱4 の子の数（quality_daily）: 書いた 2行（${day}・済み ${mp.children.closed}/${mp.children.all}・7日動かない ${mp.children.stale.length}）`);
+      }
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
       else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
