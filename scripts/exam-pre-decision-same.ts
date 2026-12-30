@@ -1,10 +1,12 @@
 // scripts/exam-pre-decision-same.ts — off と on の答案の jsonl を読み、判断の前の材料（判断の呼び出しまでの要求の鍵）が1字も同じかの1行を出す（読むだけ・LLM 0・DB 0）
 // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）。中身は scripts/lib/exam-pre-decision-same.ts（純関数）
-// 実行: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>]
+// 実行: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>] [--save]
+//   --save（--label が要る）: 数えを <試験の取り置きの根>/pre-decision-same/<名前>.json に残す＝毎朝の網の道の1行の隣が読む（probe の組かは行の録り方で決める）
 //   読むのは行の id・rep・error・llmCalls（pk・key・sha・action・src）だけ。会話・答案の文は読まない・出さない。
 //   --cassette-dir があれば、鍵の違う呼び出しの録音の本文（normBody）を読み、相対の時刻の数（N分・N時間・N日＋前/経過/後）だけの違いかを見る（本文は出さない）
-import { readFileSync, writeFileSync } from "node:fs";
-import { comparePreDecision, preDecisionLine, type PreCall, type PreRow, type RelTimeOnly } from "./lib/exam-pre-decision-same";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { comparePreDecision, preDecisionLine, preDecisionSaveDir, preDecisionSavedOf, type PreCall, type PreRow, type RelTimeOnly } from "./lib/exam-pre-decision-same";
+import { join } from "node:path";
 
 /** jsonl の1行から比べに要る欄だけ（読めない行は数に出す） */
 export function preRowsOf(text: string): { rows: PreRow[]; bad: number } {
@@ -51,7 +53,8 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-pre-decision-sam
     const args = process.argv.slice(2);
     const files = args.filter((a) => !a.startsWith("--"));
     const opt = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
-    if (files.length !== 2) { console.error("使い方: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>]"); process.exit(2); }
+    if (files.length !== 2) { console.error("使い方: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>] [--save]"); process.exit(2); }
+    if (args.includes("--save") && !/^[A-Za-z0-9._-]+$/.test(opt("label"))) { console.error("--save には --label=<英数字・. _ -> が要る"); process.exit(2); }
     const [off, on] = files.map((f) => preRowsOf(readFileSync(f, "utf8")));
     const dir = opt("cassette-dir");
     const rel = dir ? relTimeOnlyFromCassette(dir, (await import("./lib/llm-cassette")).readEntry) : undefined;
@@ -60,6 +63,13 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-pre-decision-sam
     if (off.bad || on.bad) console.log(`  読めない行: off ${off.bad}・on ${on.bad}`);
     const out = opt("json");
     if (out) writeFileSync(out, JSON.stringify({ ...r, bad: { off: off.bad, on: on.bad } }, null, 1));
+    if (args.includes("--save")) {
+      const saveDir = preDecisionSaveDir((await import("./lib/llm-cassette")).examCacheRoot());
+      mkdirSync(saveDir, { recursive: true });
+      const saved = preDecisionSavedOf({ label: opt("label"), atIso: new Date().toISOString(), offFile: files[0], onFile: files[1], offRows: off.rows, onRows: on.rows, result: r });
+      writeFileSync(join(saveDir, `${saved.label}.json`), JSON.stringify(saved, null, 1));
+      console.log(`  残した: pre-decision-same/${saved.label}.json（probe の組 ${saved.probe ? "はい" : "いいえ＝毎朝の1行には出さない"}）`);
+    }
     process.exit(r.ok ? 0 : 1);
   })();
 }

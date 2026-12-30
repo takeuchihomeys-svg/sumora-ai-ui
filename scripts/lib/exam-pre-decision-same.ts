@@ -23,7 +23,9 @@
 //   比べられない … 行が無い・失敗（行の error・窓の中の録音で止まった miss・呼び出しの失敗 fail）・判断の呼び出しが無い・
 //                  鍵が違う所より前に、鍵は同じで答えが違う呼び出しがある（別々に呼んだ答えの揺れ）
 //   凍結の外と言えるのは「違う 0・時刻の先を見ていない行 0・同じ 1以上」の時だけ（比べられない行は数に出す・同じに数えない）。
-// 実行: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>]（読むだけ・凍結の外と言えない時は exit 1）
+// 実行: npx tsx scripts/exam-pre-decision-same.ts <off.jsonl> <on.jsonl> [--cassette-dir=<録音の置き場>] [--label=<名前>] [--json=<出す先>] [--save]（読むだけ・--save は数えを置き場に残す・凍結の外と言えない時は exit 1）
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** 判断の呼び出しの名札（brain-core の LLM_ACTION_HEADER に付ける字・試験が brain-core の中に実在を見る）。
  *  ルーティングの isBrainRouteName（brain・brain_*）は使わない: brain_checkpoint（セーブデータ作り）・brain_strategy なども含み、判断の後ろの呼び出しまで窓に入るため。
@@ -124,4 +126,46 @@ export function preDecisionLine(r: PreResult, label = ""): string {
     : notFull ? "＝時刻のずれの先を見ていない番がある（答えを分け合う組＝probe の off/on で確かめ直す）"
     : "＝比べられた番が無い（数が出ていない）";
   return `- 判断の前の材料（判断の呼び出しまでの要求の鍵）が off と on で1字も同じか${label ? `（${label}）` : ""}: 同じ ${r.same.length}/${r.n}${time}・違う ${r.differ.length}${diff}・比べられない ${r.unusable.length}（${why}）${verdict}`;
+}
+
+// ── 毎朝の1行の隣（2026-12-30 作業員W2・統括役の決め 12/30 10時台「地図の案（毎朝の「判断の前に網を読む道」の1行の隣に数を出す）も OK です。
+//    ただし probe の組が無い日は 0 と書かず「未（組なし）」と出してください」「報告では「同じ」と「時刻の数だけ違う」を足さずに、分けて書いてください」）
+/** 段を上げる前の off/on の数えを残す置き場（試験の取り置きの根の下・倉庫に上げない）。根は呼ぶ側が渡す（llm-cassette.examCacheRoot） */
+export const preDecisionSaveDir = (examCacheRootDir: string): string => join(examCacheRootDir, "pre-decision-same");
+export type PreSaved = { label: string; at: string; off: string; on: string; probe: boolean; result: PreResult };
+/** 答えを分け合う組（probe）か: 両方の窓の名札のある呼び出しに、本当に呼んで録った物（record）が1つも無い（純関数） */
+export function probeLikeOf(offRows: ReadonlyArray<PreRow>, onRows: ReadonlyArray<PreRow>): boolean {
+  let calls = 0;
+  for (const r of [...offRows, ...onRows]) for (const c of (preDecisionCalls(r.llmCalls) ?? []).filter((x) => !!x.action)) { calls++; if (c.src === "record") return false; }
+  return calls > 0;
+}
+/** 残す形（純関数・ファイルの名前は置き場の外の道を持たない＝名前だけ） */
+export function preDecisionSavedOf(o: { label: string; atIso: string; offFile: string; onFile: string; offRows: ReadonlyArray<PreRow>; onRows: ReadonlyArray<PreRow>; result: PreResult }): PreSaved {
+  const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  return { label: o.label, at: o.atIso, off: base(o.offFile), on: base(o.onFile), probe: probeLikeOf(o.offRows, o.onRows), result: o.result };
+}
+/** 置き場の *.json を読む（読めない物は飛ばす・形の合う物だけ） */
+export function loadPreDecisionSaved(dir: string): PreSaved[] {
+  if (!existsSync(dir)) return [];
+  const out: PreSaved[] = [];
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const j = JSON.parse(readFileSync(join(dir, f), "utf8")) as PreSaved;
+      if (typeof j?.label === "string" && typeof j.at === "string" && j.result && typeof j.result.n === "number" && Array.isArray(j.result.same) && Array.isArray(j.result.time) && Array.isArray(j.result.differ) && Array.isArray(j.result.unusable)) out.push(j);
+    } catch { /* 飛ばす */ }
+  }
+  return out;
+}
+const jstShort = (iso: string) => { const d = new Date(Date.parse(iso) + 9 * 3_600_000).toISOString(); return `${d.slice(5, 7)}/${d.slice(8, 10)} ${d.slice(11, 16)}`; };
+/** 毎朝の1行の隣の字（純関数）。直近 windowH 時間の probe の組のうち一番新しい物。無ければ「未（組なし）」（0 と書かない）・読めない時は null を渡す */
+export function preDecisionMorningPart(saved: ReadonlyArray<PreSaved> | null, nowMs: number, windowH = 24): string {
+  const head = "段を上げる前の off/on（probe の組）の判断の前の材料";
+  if (!saved) return `${head}: 未（置き場を読めない）`;
+  const probe = saved.filter((s) => s.probe && Number.isFinite(Date.parse(s.at))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const hit = probe.find((s) => nowMs - Date.parse(s.at) <= windowH * 3_600_000 && Date.parse(s.at) <= nowMs);
+  if (!hit) return `${head}: 未（組なし${probe[0] ? `・最後の組 ${probe[0].label} ${jstShort(probe[0].at)}` : ""}）`;
+  const r = hit.result;
+  const notFull = r.time.filter((x) => !x.full).length;
+  return `${head}: 同じ ${r.same.length}・時刻の数だけ違う ${r.time.length}${notFull ? `（先を見ていない ${notFull}）` : ""}・違う ${r.differ.length}${r.differ.length ? `（${r.differ.slice(0, 4).map((d) => `${d.key}: ${d.at}`).join("・")}${r.differ.length > 4 ? " …" : ""}）` : ""}・比べられない ${r.unusable.length}／${r.n}（${hit.label}・${jstShort(hit.at)}）${r.ok ? "＝同じ（凍結の外）" : r.differ.length ? "＝変わった（凍結に触れる）" : "＝言い切れない"}`;
 }

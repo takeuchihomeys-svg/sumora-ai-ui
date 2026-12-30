@@ -4,9 +4,10 @@
 //   構造を見る: 窓（最後の判断の呼び出しまで）・並びだけ違う・判断の後ろの違い・時刻の数だけの違い（答えを分け合う／分け合わない）・前の段の答えの揺れ・
 //   失敗の場所・名札の正本（brain-core の中の字）・CLI が文の欄を持たない事。
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DECISION_ACTIONS, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, preDecisionCalls, preDecisionLine, type PreCall, type PreRow, type RelTimeOnly } from "../exam-pre-decision-same";
+import { DECISION_ACTIONS, PRE_UNUSABLE_WHYS, comparePreDecision, comparePreDecisionPair, loadPreDecisionSaved, preDecisionCalls, preDecisionLine, preDecisionMorningPart, preDecisionSaveDir, preDecisionSavedOf, probeLikeOf, type PreCall, type PreResult, type PreRow, type PreSaved, type RelTimeOnly } from "../exam-pre-decision-same";
 import { preRowsOf, relTimeOnlyBodies, relTimeOnlyFromCassette } from "../../exam-pre-decision-same";
 
 let n = 0;
@@ -179,6 +180,85 @@ t("CLI の読み: 比べに要る欄だけを持つ（文の欄は持たない�
     { id: "q1", rep: 2, error: undefined, llmCalls: [{ pk: "p", key: "k", sha: "s", action: "brain_full", src: "pin" }] },
     { id: "q2", rep: 1, error: "error", llmCalls: null },
   ]);
+});
+
+// ── 毎朝の網の道の1行の隣（統括役の決め 12/30 10時台: probe の組が無い日は 0 と書かず「未（組なし）」・「同じ」と「時刻の数だけ違う」は足さずに分ける）
+const HEAD = "段を上げる前の off/on（probe の組）の判断の前の材料";
+const NOW = Date.parse("2026-12-30T21:00:00.000Z"); // JST 12/31 06:00（朝の回）
+const res = (o: Partial<PreResult> = {}): PreResult => ({ n: 0, same: [], time: [], differ: [], unusable: [], ok: false, ...o });
+const saved = (label: string, at: string, probe: boolean, r: PreResult): PreSaved => ({ label, at, off: "off.jsonl", on: "on.jsonl", probe, result: r });
+const okRes = res({ n: 3, same: ["q1#1", "q2#1", "q3#1"], ok: true });
+
+t("毎朝の1行の隣: 置き場を読めない（null）は 未（置き場を読めない）・組が無い日（空・probe でない物だけ・24時間より前だけ・先の時刻）は 未（組なし）＝0 と書かない", () => {
+  assert.equal(preDecisionMorningPart(null, NOW), `${HEAD}: 未（置き場を読めない）`);
+  assert.equal(preDecisionMorningPart([], NOW), `${HEAD}: 未（組なし）`);
+  assert.equal(preDecisionMorningPart([saved("rec-pair", "2026-12-30T14:00:00.000Z", false, okRes)], NOW), `${HEAD}: 未（組なし）`, "record の組（答えが別々）は毎朝の数に出さない");
+  assert.equal(preDecisionMorningPart([saved("old", "2026-12-29T13:30:00.000Z", true, okRes)], NOW), `${HEAD}: 未（組なし・最後の組 old 12/29 22:30）`, "24時間より前＝最後の組の名前と時刻（JST）だけ");
+  assert.equal(preDecisionMorningPart([saved("future", "2026-12-31T01:00:00.000Z", true, okRes)], NOW).startsWith(`${HEAD}: 未（組なし`), true, "今より先の時刻の組は使わない");
+  assert.equal(preDecisionMorningPart([saved("bad-at", "いつか", true, okRes)], NOW), `${HEAD}: 未（組なし）`, "時刻の読めない組は使わない");
+  for (const s of [preDecisionMorningPart(null, NOW), preDecisionMorningPart([], NOW)]) assert.doesNotMatch(s, /同じ 0|違う 0/);
+  assert.equal(preDecisionMorningPart([saved("edge", "2026-12-29T21:00:00.000Z", true, okRes)], NOW).includes("同じ 3"), true, "ちょうど24時間は入る");
+  assert.equal(preDecisionMorningPart([saved("edge2", "2026-12-29T20:59:59.000Z", true, okRes)], NOW).includes("未（組なし"), true, "24時間と1秒前は入らない");
+});
+
+t("毎朝の1行の隣の数: 一番新しい probe の組・同じ と 時刻の数だけ違う は足さずに別々・先を見ていない数・違うは問題×回と名札・言い切り方は3つ", () => {
+  const mixed = res({ n: 5, same: ["q1#1", "q2#1"], time: [{ key: "q3#1", at: "brain_full", full: true }, { key: "q4#1", at: "brain_full", full: false }], unusable: [{ key: "q5#1", why: "失敗" }] });
+  const s1 = preDecisionMorningPart([saved("older", "2026-12-30T13:00:00.000Z", true, okRes), saved("rsn2-1230", "2026-12-30T14:10:00.000Z", true, mixed)], NOW);
+  assert.equal(s1, `${HEAD}: 同じ 2・時刻の数だけ違う 2（先を見ていない 1）・違う 0・比べられない 1／5（rsn2-1230・12/30 23:10）＝言い切れない`);
+  assert.doesNotMatch(s1, /同じ 4/, "同じ と 時刻の数だけ違う を足さない");
+  const s2 = preDecisionMorningPart([saved("newest", "2026-12-30T15:00:00.000Z", true, okRes), saved("mid", "2026-12-30T14:00:00.000Z", true, mixed)], NOW);
+  assert.equal(s2, `${HEAD}: 同じ 3・時刻の数だけ違う 0・違う 0・比べられない 0／3（newest・12/31 00:00）＝同じ（凍結の外）`, "一番新しい組（並べの向き）・時刻が全部見えていれば（先を見ていない 0）括弧を出さない");
+  const differ = res({ n: 6, same: ["q1#1"], differ: [1, 2, 3, 4, 5].map((i) => ({ key: `q${i}#2`, at: i === 1 ? "brain_full" : "brain_fresh" })) });
+  const s3 = preDecisionMorningPart([saved("d", "2026-12-30T14:00:00.000Z", true, differ)], NOW);
+  assert.equal(s3, `${HEAD}: 同じ 1・時刻の数だけ違う 0・違う 5（q1#2: brain_full・q2#2: brain_fresh・q3#2: brain_fresh・q4#2: brain_fresh …）・比べられない 0／6（d・12/30 23:00）＝変わった（凍結に触れる）`);
+  assert.equal(preDecisionMorningPart([saved("p", "2026-12-30T14:00:00.000Z", true, mixed), saved("np", "2026-12-30T20:00:00.000Z", false, okRes)], NOW).includes("（p・"), true, "新しくても probe でない組は飛ばす");
+});
+
+t("probe の組の見分け: 窓の名札のある呼び出しに record（本当に呼んで録った）が1つでもあれば いいえ・判断の後ろと名札の無い呼び出しは見ない・呼び出しが無ければ いいえ", () => {
+  const p = (src: string, extra: PreCall[] = []) => [row("q1", [c("conductor_intake", "a", "sa", "replay"), c("brain_full", "b", "sb", src), ...extra])];
+  assert.equal(probeLikeOf(p("stub"), p("replay")), true);
+  assert.equal(probeLikeOf(p("record"), p("replay")), false, "off の窓に record");
+  assert.equal(probeLikeOf(p("replay"), p("record")), false, "on の窓に record");
+  assert.equal(probeLikeOf(p("stub", [c("reply_generate", "w", "sw", "record")]), p("stub")), true, "判断の後ろ（書き手）の record は見ない");
+  assert.equal(probeLikeOf([row("q1", [c(null, "e", "se", "record"), c("brain_full", "b", "sb", "stub")])], p("stub")), true, "名札の無い呼び出し（埋め込み）は窓の比べの外");
+  assert.equal(probeLikeOf([], []), false);
+  assert.equal(probeLikeOf([row("q1", null)], [row("q1", [c("reply_generate", "w")])]), false, "判断の呼び出しが無い＝比べた物が無い");
+});
+
+t("残す形: ファイルは名前だけ（道を持たない＝利用者の名前の入ったパスを残さない）・probe の印・結果はそのまま・置き場は取り置きの根の下の pre-decision-same", () => {
+  const r = res({ n: 1, same: ["q1#1"], ok: true });
+  const rows = [row("q1", [c("brain_full", "b", "sb", "stub")])];
+  const s = preDecisionSavedOf({ label: "rsn2-1230", atIso: "2026-12-30T14:10:00.000Z", offFile: "C:\\Users\\someone\\x\\rsn2-probe-off.jsonl", onFile: "/c/Users/someone/x/rsn2-probe-on.jsonl", offRows: rows, onRows: rows, result: r });
+  assert.deepEqual(s, { label: "rsn2-1230", at: "2026-12-30T14:10:00.000Z", off: "rsn2-probe-off.jsonl", on: "rsn2-probe-on.jsonl", probe: true, result: r });
+  assert.doesNotMatch(JSON.stringify(s), /Users|someone/);
+  assert.equal(preDecisionSavedOf({ label: "x", atIso: "2026-12-30T14:10:00.000Z", offFile: "a.jsonl", onFile: "b.jsonl", offRows: [row("q1", [c("brain_full", "b", "sb", "record")])], onRows: rows, result: r }).probe, false);
+  assert.equal(preDecisionSaveDir("R"), join("R", "pre-decision-same"));
+});
+
+t("置き場の読み: 無い置き場は空・.json だけ・壊れた物と形の違う物は飛ばす（毎朝の1行は読めた物だけで決める）", () => {
+  const base = mkdtempSync(join(tmpdir(), "w2-pre-decision-"));
+  try {
+    const dir = preDecisionSaveDir(base);
+    assert.deepEqual(loadPreDecisionSaved(dir), [], "まだ置き場が無い");
+    mkdirSync(dir, { recursive: true });
+    const good = saved("good", "2026-12-30T14:10:00.000Z", true, okRes);
+    writeFileSync(join(dir, "good.json"), JSON.stringify(good));
+    writeFileSync(join(dir, "broken.json"), "{壊れた");
+    writeFileSync(join(dir, "shape.json"), JSON.stringify({ label: "shape", at: "2026-12-30T14:10:00.000Z", probe: true, result: { n: 3, same: 3, time: [], differ: [], unusable: [] } }));
+    writeFileSync(join(dir, "nocount.json"), JSON.stringify({ ...good, label: "nocount", result: { ...okRes, n: "3" } }));
+    writeFileSync(join(dir, "nolabel.json"), JSON.stringify({ ...good, label: 1 }));
+    writeFileSync(join(dir, "note.txt"), JSON.stringify(good));
+    assert.deepEqual(loadPreDecisionSaved(dir), [good]);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+t("毎朝の回と CLI のつなぎ: check-linkage は置き場を取り置きの根から読み、読めない時は null（未（置き場を読めない））・CLI の --save は --label が要り同じ置き場へ", () => {
+  const cl = readFileSync(join(root, "scripts/check-linkage.ts"), "utf8");
+  assert.match(cl, /preDecision = loadPreDecisionSaved\(preDecisionSaveDir\(examCacheRoot\(\)\)\); \} catch \{ preDecision = null; \}/);
+  assert.match(cl, /preDecisionMorningPart\(preDecision, Date\.now\(\)\)/);
+  const cli = readFileSync(join(root, "scripts/exam-pre-decision-same.ts"), "utf8");
+  assert.match(cli, /args\.includes\("--save"\) && !\/\^\[A-Za-z0-9\._-\]\+\$\/\.test\(opt\("label"\)\)/);
+  assert.match(cli, /preDecisionSaveDir\(\(await import\("\.\/lib\/llm-cassette"\)\)\.examCacheRoot\(\)\)/);
 });
 
 console.log(`${n} tests ok`);
