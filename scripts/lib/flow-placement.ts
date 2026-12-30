@@ -115,6 +115,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   VIEWING_NO_VIEW_ONE_PROPERTY_APPLY: "goal", // #1350 内覧なしで1物件の申込の狙い
   AIX_BRAIN_AIM_NUDGE: "goal", // #1311 AIX の狙いの一押し
   APPLY_READINESS_WIDE: "goal", // #1024 申込の近さを7日の通で測る
+  AIX_FLOW_OLD_MAP_DROP: "goal", // #1727 案④ (0) 古い表【成約実績・次打ちマップ】を外す（on で分析と戦略の層の2か所から消える＝次の一手の候補の材料）
   // ── ⑥ 確かめの順（先に確かめる）
   APPLY_INTENT_CHECK_FIRST: "check_order", // #1388 申込の意思の番は先に確かめる
   ESTIMATE_CHECK_FIRST_WIDE: "check_order", // #1523 確認＋見積の約束は物件確認を先に
@@ -331,6 +332,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_MESSAGE_PLAN: "act", // 部品 message_plan
   COMPANY_FACT_CHECK_DIRECT: "act", // 部品 company_fact_check_direct
   BRAIN_TIERS_KEEP_PICKUP_AIX: "act", // 部品 tiers_keep_pickup_aix
+  ALL_REPLY_KEEP_SEARCH_NOW: "act", // 部品 search_now_keep_aix（#598 ③・12/30 W1・出口の all_reply から探す今の番の物件の AIX を守る＝tiers_keep_pickup_aix と同じ手）
   AIX_CATALOG_LEARNED: "act", // 部品 aix_catalog_learned
   AIX_DESK_REVIEW_REPLY: "act", // 部品 aix_desk_review
   VIEWING_CONFIRMED_ACK_WAIT: "act", // 部品 viewing_confirmed_ack
