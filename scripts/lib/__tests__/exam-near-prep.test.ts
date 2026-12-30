@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   countsText, decideNearPrep, markNearRan, movePrepResults, NEAR_PREP_RESULTS_SUBDIR, NEAR_PREP_SAFETY_USD, NEAR_RAN_DIR, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, nearPrepMin, nearPrepMode,
-  nearPrepSides, pendingByName, prepLabelOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, snapDayOf,
+  nearPrepSides, nearPrepSideName, pendingByName, prepLabelOf, prepRanIdsOf, prepSideLine, ranFromNotes, readNearRan, readPrepOutcome, readPrepRan, snapDayOf,
   decideJobNearPrep, JOB_PREP_CARRY_ARGS, jobExamCallsOf, jobNearPrepArgv, jobNearPrepEnv, jobNearPrepMode, jobPrepLabelOf, jobPrepLine, minutesToJst9, NIGHT_PREP_MIN_LEFT, readTableNotesIn,
   headOf, mergeNearRan, NEAR_RAN_RUNS_MAX, nearPrepEnvStrict, nearRanClassOf, nearRanCountsOf, nearRanRunsOf, nearRanVerText, readNearRanAt, sameHead, withNotesRan,
 } from "../exam-near-prep";
@@ -40,6 +40,45 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     assert.equal(sh.run, false); assert.equal(sh.unran.length, 3, "影でも数える");
     assert.equal(decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_MIN: "4" } }).run, false);
     assert.deepEqual(decideNearPrep({ ids: ["q1", "q1"], ran: new Set(), day: "d", group: "main", env: {} }).unran, ["q1"], "同じ問題は1つ");
+  });
+  await t("決め（env ごと・#1698 12/31）: ranBySide を渡すと env の指紋の合う回だけ流れた扱い・env ごとの問題・最小は env ごと・渡さない時は今まで通り", () => {
+    const ids = ["q1", "q2", "q3", "q4", "q5"];
+    // 12/30 の晩の形: q1・q2 は同じ日に別の env（rf1771 の off／on）でだけ流れた＝版だけなら「流れた」・env ごとなら両方の env で流れていない
+    const old = decideNearPrep({ ids, ran: new Set(["q1", "q2"]), day: "2026-12-30", group: "main", env: {} });
+    assert.deepEqual(old.unran, ["q3", "q4", "q5"]); assert.equal(old.unranBySide, undefined, "渡さない時は今まで通り");
+    assert.ok(old.line.endsWith("（main の env→全部 on の env・$0）"), "渡さない時の1行も今まで通り");
+    const d = decideNearPrep({ ids, ran: new Set(["q1", "q2"]), day: "2026-12-30", group: "main", env: {}, ranBySide: { main: new Set(), on: new Set() } });
+    assert.equal(d.run, true); assert.deepEqual(d.sides, ["main", "on"]); assert.deepEqual(d.unran, ids);
+    assert.deepEqual(d.unranBySide, { main: ids, on: ids });
+    assert.ok(d.line.includes("一度も流れていない問題 5/5（main の env 5・全部 on の env 5）"), d.line);
+    assert.ok(d.line.endsWith("（main の env 5問→全部 on の env 5問・$0）"), d.line);
+    // 全部 on の組: main の組の下ごしらえ（全部 on の env）が印を置いた問題は流れた・別の env でだけ流れた問題は流す（12/30 は版だけで 0/80 要らない）
+    const on = decideNearPrep({ ids, ran: new Set(ids), day: "d", group: "on", env: {}, ranBySide: { on: new Set(["q3", "q4", "q5"]) } });
+    assert.equal(on.run, true); assert.deepEqual(on.sides, ["on"]); assert.deepEqual(on.unranBySide, { on: ["q1", "q2"] }); assert.deepEqual(on.unran, ["q1", "q2"]);
+    assert.ok(on.line.includes("（全部 on の env 2問・$0）"), on.line);
+    const onAll = decideNearPrep({ ids, ran: new Set(), day: "d", group: "on", env: {}, ranBySide: { on: new Set(ids) } });
+    assert.equal(onAll.run, false); assert.match(onAll.line, /0\/5（全部 on の env 0） → 要らない/);
+    // 最小は env ごと: main 2問・全部 on 4問・最小 3 → 全部 on だけ流す（main の 2問は数に出す）
+    const mn = decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_MIN: "3" }, ranBySide: { main: new Set(["q1", "q2", "q3"]), on: new Set(["q1"]) } });
+    assert.equal(mn.run, true); assert.deepEqual(mn.sides, ["on"]); assert.deepEqual(mn.unranBySide, { main: ["q4", "q5"], on: ["q2", "q3", "q4", "q5"] });
+    const mn2 = decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_MIN: "3" }, ranBySide: { main: new Set(["q1", "q2", "q3"]), on: new Set(["q1", "q2", "q3"]) } });
+    assert.equal(mn2.run, false); assert.match(mn2.line, /流さない（EXAM_NEAR_PREP_MIN=3/);
+    // main だけ（EXAM_NEAR_PREP_SIDES=main）: 全部 on の env は数えない
+    const mo = decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP_SIDES: "main" }, ranBySide: { main: new Set(ids), on: new Set() } });
+    assert.equal(mo.run, false); assert.deepEqual(mo.unranBySide, { main: [] });
+    // 渡し忘れた env は ran（今まで通りの数え）で数える
+    const miss = decideNearPrep({ ids, ran: new Set(["q1"]), day: "d", group: "main", env: {}, ranBySide: { main: new Set(ids) } });
+    assert.deepEqual(miss.unranBySide, { main: [], on: ["q2", "q3", "q4", "q5"] }); assert.deepEqual(miss.sides, ["on"]);
+    assert.equal(decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP: "off" }, ranBySide: { main: new Set(), on: new Set() } }).run, false);
+    assert.equal(decideNearPrep({ ids, ran: new Set(), day: "d", group: "main", env: { EXAM_NEAR_PREP: "shadow" }, ranBySide: { main: new Set(), on: new Set() } }).run, false);
+    assert.equal(nearPrepSideName("main"), "main の env"); assert.equal(nearPrepSideName("on"), "全部 on の env");
+    // 自己点検: 版だけの数え（12/30 の表の形）は別の env でだけ流れた 2問を落とす
+    assert.notDeepEqual(old.unran, d.unran, "自己点検: 版だけの数えでは 12/30 の形の問題が落ちる");
+  });
+  await t("下ごしらえで流れた問題（印を置く問題・#1698 12/31）: 頼んだ問題のうち結果の行がある物だけ・頼んだ順・重なりは1つ", () => {
+    assert.deepEqual(prepRanIdsOf(["q1", "q2", "q3", "q2"], ["q3", "q2", "qx"]), ["q2", "q3"]);
+    assert.deepEqual(prepRanIdsOf(["q1"], undefined), []);
+    assert.deepEqual(prepRanIdsOf([], ["q1"]), []);
   });
   await t("表の控え: その日の流れ切った回だけ（止まった回・飛ばした回・別の日は数えない・前の版の控えは終わりの番号 0）", () => {
     const got = ranFromNotes([
@@ -198,7 +237,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
     assert.ok(fn.includes("const recDir = join(RES, NEAR_PREP_RESULTS_SUBDIR);") && !/join\(RES, `\$\{j\.label\}/.test(fn) && !fn.includes(".out.log"), "記録と子の口は results の直下に置かない（<label>.json を結果として読む所・.out.log を読む所に混ぜない）");
     assert.ok(fn.includes("nightOnly: !!j.nightOnly"), "夜だけの依頼は9時の後へ押さない");
     const table = readFileSync("scripts/realmiss-table-run.ts", "utf8");
-    assert.ok(table.includes("nearPrepMaxMin(process.env, o.unran.length) * 60_000"), "表の下ごしらえも長さを問題の数に合わせる");
+    assert.ok(table.includes("nearPrepMaxMin(process.env, ids.length) * 60_000") && table.includes("const ids = o.unranBySide?.[side] ?? o.unran;"), "表の下ごしらえも長さを問題の数に合わせる（2026-12-31 統括役 #1698: env ごとの問題の数）");
   });
 
   const root = mkdtempSync(join(tmpdir(), "near-prep-"));
@@ -535,6 +574,57 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       assert.equal(notes.length, 1);
       assert.deepEqual([...ranFromNotes(notes, "2026-12-27")], ["q1"]);
       assert.deepEqual(readTableNotesIn(join(root, "無い")), []);
+    });
+    await t("env ごとの数えの道（#1698 12/31・12/30 の晩の形）: 別の env の印は流れていない側・下ごしらえの結果の行から印を置くと全部 on の組は行の無い問題だけ流す", () => {
+      const dir = join(root, "snap-env-1231"), day = "2026-12-30", H = "cead28b90";
+      for (const id of ["q1", "q2"]) {
+        assert.ok(markNearRan(dir, day, id, { label: "rf1771-off-1230", keyedMiss: 0, head: H, envFp: "c3bc65700c" }));
+        assert.ok(markNearRan(dir, day, id, { label: "rf1771-on-1230", keyedMiss: 0, head: H, envFp: "6e6c9ee4bd" }));
+      }
+      const ids = ["q1", "q2", "q3"];
+      const headOnly = readNearRanAt(dir, day, ids, { head: H });
+      assert.deepEqual([...headOnly.ran].sort(), ["q1", "q2"], "版だけなら流れた（12/30 の表の数え）");
+      const atMain = readNearRanAt(dir, day, ids, { head: H, envFp: "26c197be1b", envStrict: true });
+      const atOn = readNearRanAt(dir, day, ids, { head: H, envFp: "5a660071e1", envStrict: true });
+      assert.deepEqual([...atMain.ran], []); assert.deepEqual(atMain.envDiff, ["q1", "q2"]);
+      const d = decideNearPrep({ ids, ran: headOnly.ran, day, group: "main", env: {}, ranBySide: { main: atMain.ran, on: atOn.ran } });
+      assert.deepEqual(d.unranBySide, { main: ids, on: ids });
+      // 下ごしらえ（全部 on の env）の結果の行: q1・q3 は行がある（失敗の行でも流れた）・q2 は長さの上限で行が無い
+      const rd = join(root, "prep-res-1231"); mkdirSync(rd, { recursive: true });
+      writeFileSync(join(rd, "rt-main-1230-prep-on.jsonl"), [JSON.stringify({ id: "q1", error: "stub" }), JSON.stringify({ id: "q3", error: "stub" }), JSON.stringify({ id: "../x" }), "{途中"].join("\n"));
+      writeFileSync(join(rd, "rt-main-1230-prep-on.matmiss.json"), JSON.stringify({ byProblem: { q1: 3, q3: 0, "?": 2 } }));
+      const ran = readPrepRan(rd, "rt-main-1230-prep-on");
+      assert.deepEqual([...ran.ids].sort(), ["q1", "q3"], "形でない id は読まない"); assert.deepEqual(ran.keyedBy, { q1: 3 });
+      for (const id of prepRanIdsOf(d.unranBySide?.on ?? [], ran.ids)) assert.ok(markNearRan(dir, day, id, { label: "rt-main-1230-prep-on", keyedMiss: ran.keyedBy[id] ?? 0, head: H, envFp: "5a660071e1" }));
+      const atOn2 = readNearRanAt(dir, day, ids, { head: H, envFp: "5a660071e1", envStrict: true });
+      assert.deepEqual([...atOn2.ran].sort(), ["q1", "q3"]);
+      const on = decideNearPrep({ ids, ran: new Set(ids), day, group: "on", env: {}, ranBySide: { on: atOn2.ran } });
+      assert.deepEqual(on.unranBySide, { on: ["q2"] }, "全部 on の組は行の無かった q2 だけ流す（12/30 は版だけで 0/80 要らない）");
+      assert.ok(readNearRanAt(dir, day, ["q1"], { head: H, envFp: "c3bc65700c", envStrict: true }).ran.has("q1"), "前の回の印は残る（runs）");
+      assert.deepEqual(readPrepRan(join(root, "無い"), "x"), { ids: [], keyedBy: {} });
+    });
+    await t("配線（#1698 12/31）: 表の台本は env ごとに数え（指紋＝子と同じ計り方）、env ごとの問題だけ流し、流れた問題に印を置く", () => {
+      const table = readFileSync("scripts/realmiss-table-run.ts", "utf8").replace(/\r\n/g, "\n");
+      const rg = table.slice(table.indexOf("async function runGroup("), table.indexOf("let spent = 0, worst: number | null = 0;"));
+      assert.ok(rg.length > 100, "runGroup の頭が読める");
+      assert.ok(rg.includes("const envStrict = nearPrepEnvStrict(process.env) && wantSides.every("), "係と同じスイッチで env を合わせる");
+      assert.ok(rg.includes("prepSideFpOf(prepSideEnvOf({ group: o.group, side: s, cand: o.cand, childEnv, snapDay }))"), "指紋は下ごしらえの env と同じ作りから計る");
+      assert.ok(rg.includes("envFp: fpBySide[s] ?? null, envStrict: true"), "印の指紋で数える");
+      assert.ok(rg.includes("ranBySide: Object.fromEntries(atBySide.map("), "env ごとの数えを決めに渡す");
+      assert.ok(rg.includes("unranBySide: prepD.unranBySide, fpBySide, head: headNow"), "env ごとの問題と指紋を下ごしらえに渡す");
+      const rp = table.slice(table.indexOf("async function runNearPrep("), table.indexOf("o.prep.resolve = resolveNearNow();"));
+      assert.ok(rp.includes("const ids = o.unranBySide?.[side] ?? o.unran;"), "env ごとの問題だけ流す");
+      assert.ok(rp.includes("nearPrepArgv({ label, ids, draftIds: ids.filter("), "流すのはその env の問題");
+      assert.ok(rp.includes("markPrepRan(o.snapRoot, o.snapDay, prepRanIdsOf(ids, ran.ids)"), "流れた問題に印を置く");
+      const iRan = rp.indexOf("readPrepRan(RESULTS_DIR, label)"), iMv = rp.indexOf("movePrepResults(RESULTS_DIR, label");
+      assert.ok(iRan > 0 && iMv > iRan, "結果のファイルを移す前に読む");
+      assert.ok(rp.includes("prepSideEnvOf({ group: o.group, side, cand: o.cand, childEnv: o.childEnv, snapDay: o.snapDay })"), "流す env と数える env は同じ関数");
+      assert.ok(table.includes("examEnvFingerprintVsBase(env as Record<string, string | undefined>).hash"), "指紋は brain-exam の ENV_FP と同じ関数");
+      const be = readFileSync("scripts/brain-exam.ts", "utf8");
+      assert.ok(be.includes("const ENV_FP = examEnvFingerprintVsBase(process.env);"), "子の指紋の計り方（変わったら表の台本も見直す）");
+      // 自己点検: env ごとの数えを外した形（12/30 の形）は見つける
+      const bad = rg.replace("ranBySide: Object.fromEntries(atBySide.map(", "ver2: Object.fromEntries(atBySide.map(");
+      assert.notEqual(bad, rg); assert.ok(!bad.includes("ranBySide: Object.fromEntries(atBySide.map("), "自己点検: env ごとの数えを外した形は見つける");
     });
   } finally { rmSync(root, { recursive: true, force: true }); }
   console.log(`exam-near-prep ok ${n}`);

@@ -26,7 +26,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { snapshotDay } from "./lib/exam-frozen-input";
-import { countsText, decideNearPrep, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepMaxMin, pendingByName, prepLabelOf, prepSideLine, nearRanVerText, ranFromNotes, readNearRanAt, readPrepOutcome, withNotesRan, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
+import { countsText, decideNearPrep, markNearRan, movePrepResults, nearPrepArgv, nearPrepEnv, nearPrepEnvStrict, nearPrepMaxMin, nearPrepSideName, nearPrepSides, pendingByName, prepLabelOf, prepRanIdsOf, prepSideLine, nearRanVerText, ranFromNotes, readNearRanAt, readPrepOutcome, readPrepRan, withNotesRan, type NearPrepSide, type PrepOutcome, type TableNoteLite } from "./lib/exam-near-prep";
+import { examEnvFingerprintVsBase } from "./lib/exam-env-fp"; // 2026-12-31 統括役（#1698）: 表の下ごしらえの env の指紋（子の brain-exam の ENV_FP と同じ関数）
 import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
 import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
@@ -324,7 +325,7 @@ type RunNote = { label: string; root: string; group: "main" | "on"; half: string
 /** 2026-12-25 W2（#1698）: 下ごしらえの控え（env ごとの回・解き・解いた後に残った頼み）。朝の1行（realmiss-uncomparable.json）にも出す */
 /** 2026-12-25 W2（#1680 ③）: OpenAI の余りの送り先の名簿（問題ごと・main の組の頭で1回決め、全部 on の組は main の控えの名簿をそのまま使う） */
 type SpareNote = { ids: string[]; skipped: string[]; netN: number; estCalls: number; maxCalls: number; groups: number; line: string; gate: string | null; at: string; from: "main" | "main の控え" | "無し" };
-type PrepNote = { day: string; mode: string; total: number; unran: number; run: boolean; sides: Array<{ side: NearPrepSide; label: string; asked: number; secs: number; code: number | null; timedOut: boolean } & PrepOutcome>; resolve?: string; leftover?: Record<string, number>; stopped?: string };
+type PrepNote = { day: string; mode: string; total: number; unran: number; run: boolean; sides: Array<{ side: NearPrepSide; label: string; asked: number; secs: number; code: number | null; timedOut: boolean; envFp?: string; marked?: number } & PrepOutcome>; envStrict?: boolean; unranBySide?: Partial<Record<NearPrepSide, number>>; resolve?: string; leftover?: Record<string, number>; stopped?: string };
 const noteFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss.json`);
 const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-compare.json`);
 const PART_NAME: Record<PartKey, string> = { m: "外れ", a: "足した問題", g: "守り", x: "選んだ問題" };
@@ -365,31 +366,53 @@ async function spawnPrep(argv: string[], env: NodeJS.ProcessEnv, capMs: number):
   try { return { code: await spawnTsx(argv, nearPrepEnv(env, { stopFile }) as NodeJS.ProcessEnv), timedOut, outerStop }; }
   finally { clearInterval(tick); try { unlinkSync(stopFile); } catch { /* 作っていない */ } }
 }
+/** 下ごしらえの1つの env（組の env と同じ作り＝groupEnv＋段の固定＋写しの日）。side が組と同じなら組の子の env の写し。2026-12-31 統括役（#1698）: 指紋もこれで計る（流す env と数える env を1つに） */
+function prepSideEnvOf(o: { group: "main" | "on"; side: NearPrepSide; cand: CandFile; childEnv: NodeJS.ProcessEnv; snapDay: string }): NodeJS.ProcessEnv {
+  if (o.side === o.group) return { ...o.childEnv };
+  const g = groupEnv({ group: o.side, set: o.cand });
+  const env: NodeJS.ProcessEnv = { ...process.env, ...g.env };
+  pinStageEnv(env as Record<string, string | undefined>, g.on, g.off);
+  env.EXAM_DB_SNAPSHOT_DAY = o.snapDay;
+  return env;
+}
+/**
+ * 2026-12-31 統括役（#1698）: env の指紋。子の brain-exam が印に書く ENV_FP と同じ関数（examEnvFingerprintVsBase・試験の道具 EXAM_*／LLM_* は指紋に入らない＝下ごしらえの回と本番の脚で同じ）。
+ *   12/30 の候補（20261230.json）と下敷きで組み直すと main 26c197be1b・全部 on 5a660071e1 で、脚と下ごしらえの meta の指紋と同じだった。計れない時は null（版だけで数える今まで通り）
+ */
+function prepSideFpOf(env: NodeJS.ProcessEnv): string | null {
+  try { return examEnvFingerprintVsBase(env as Record<string, string | undefined>).hash; } catch { return null; }
+}
+/** 2026-12-31 統括役（#1698）: 下ごしらえで流れた問題に、その env の指紋と版で印を置く（brain-exam の印と同じ形・書けなかった問題は数えない）。置けた数 */
+function markPrepRan(snapRoot: string, day: string, ids: readonly string[], m: { label: string; head: string | null; envFp: string; keyedBy?: Readonly<Record<string, number>> }): number {
+  let n = 0;
+  for (const id of ids) if (markNearRan(snapRoot, day, id, { label: m.label, keyedMiss: Math.max(0, Number(m.keyedBy?.[id]) || 0), head: m.head, envFp: m.envFp })) n++;
+  return n;
+}
 /**
  * 2026-12-25 作業員W2（#1698 ①・KB c0d680dc）: 近い番の頼みの下ごしらえ。env ごとに LLM を呼ばない回（brain-exam・probe・録らない）で、その日に流れていない問題を流して頼みを作り、
  *   結果のファイルを results/near-prep/ へ移し（results/*.jsonl を全部読む監査に stub の答えを混ぜない）、最後に1回解く。
  *   main の組は main の env → 全部 on の env（全部 on の候補が足す読みもある・2つの組と同じ groupEnv）。全部 on の組（main の後でも流れていない問題がある時だけ）は自分の env。
  *   漏れの番人が立ったら組を止める（係と同じ）。返り: 止めた訳（無ければ null）
+ *   2026-12-31 統括役（#1698）: env ごとに数えた時（unranBySide）はその env で流れていない問題だけ流し、結果の行がある問題に env の指紋で印を置く（fpBySide・下ごしらえの行は失敗の行＝brain-exam は印を置かない）
  */
-async function runNearPrep(o: { group: "main" | "on"; label: string; cand: CandFile; childEnv: NodeJS.ProcessEnv; snapDay: string; snapRoot: string; unran: string[]; sides: NearPrepSide[]; draftIds: ReadonlySet<string>; prep: PrepNote; save: () => void }): Promise<string | null> {
+async function runNearPrep(o: { group: "main" | "on"; label: string; cand: CandFile; childEnv: NodeJS.ProcessEnv; snapDay: string; snapRoot: string; unran: string[]; sides: NearPrepSide[]; draftIds: ReadonlySet<string>; prep: PrepNote; save: () => void; unranBySide?: Partial<Record<NearPrepSide, string[]>>; fpBySide?: Partial<Record<NearPrepSide, string>>; head?: string | null }): Promise<string | null> {
   o.prep.run = true;
-  const envOf = (side: NearPrepSide): NodeJS.ProcessEnv => {
-    if (side === o.group) return { ...o.childEnv };
-    const g = groupEnv({ group: side, set: o.cand });
-    const env: NodeJS.ProcessEnv = { ...process.env, ...g.env };
-    pinStageEnv(env as Record<string, string | undefined>, g.on, g.off);
-    env.EXAM_DB_SNAPSHOT_DAY = o.snapDay;
-    return env;
-  };
+  const envOf = (side: NearPrepSide): NodeJS.ProcessEnv => prepSideEnvOf({ group: o.group, side, cand: o.cand, childEnv: o.childEnv, snapDay: o.snapDay });
   for (const side of o.sides) {
+    const ids = o.unranBySide?.[side] ?? o.unran; // 2026-12-31 統括役（#1698）: env ごとに数えた時はその env で流れていない問題だけ
+    if (!ids.length) continue;
     const label = prepLabelOf(o.label, side);
     const t0 = Date.now();
-    const r = await spawnPrep(nearPrepArgv({ label, ids: o.unran, draftIds: o.unran.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env, o.unran.length) * 60_000); // 2026-12-27 W2（#1698 頼み3）: 長さの上限を問題の数に合わせる（12/25・12/26 は 93問を 45分で切られ main の env で 53・57問だけ）
+    const r = await spawnPrep(nearPrepArgv({ label, ids, draftIds: ids.filter((id) => o.draftIds.has(id)) }), envOf(side), nearPrepMaxMin(process.env, ids.length) * 60_000); // 2026-12-27 W2（#1698 頼み3）: 長さの上限を問題の数に合わせる（12/25・12/26 は 93問を 45分で切られ main の env で 53・57問だけ）
     const secs = Math.round((Date.now() - t0) / 1000);
     const out = readPrepOutcome(RESULTS_DIR, label);
+    // 2026-12-31 統括役（#1698）: 結果の行がある問題に印（この env の指紋・版）。結果のファイルを移す前に読む
+    const fp = o.fpBySide?.[side];
+    const ran = typeof fp === "string" ? readPrepRan(RESULTS_DIR, label) : null;
+    const marked = ran && typeof fp === "string" ? markPrepRan(o.snapRoot, o.snapDay, prepRanIdsOf(ids, ran.ids), { label, head: o.head ?? null, envFp: fp, keyedBy: ran.keyedBy }) : null;
     const mv = movePrepResults(RESULTS_DIR, label, { keepCost: (out.realUsd ?? 0) > 0 });
-    console.log(`  ${prepSideLine(side, out, { secs, code: r.code, timedOut: r.timedOut, asked: o.unran.length })}${mv.moved.length ? `・結果のファイル ${mv.moved.length}本を results/near-prep/ へ` : ""}${mv.kept.length ? `・results に残した ${mv.kept.join(",")}` : ""}`);
-    o.prep.sides.push({ side, label, asked: o.unran.length, secs, code: r.code, timedOut: r.timedOut, ...out });
+    console.log(`  ${prepSideLine(side, out, { secs, code: r.code, timedOut: r.timedOut, asked: ids.length })}${mv.moved.length ? `・結果のファイル ${mv.moved.length}本を results/near-prep/ へ` : ""}${mv.kept.length ? `・results に残した ${mv.kept.join(",")}` : ""}${marked !== null ? `・流れた印 ${marked}問（env の指紋 ${fp || "なし"}）` : ""}`);
+    o.prep.sides.push({ side, label, asked: ids.length, secs, code: r.code, timedOut: r.timedOut, ...out, ...(typeof fp === "string" ? { envFp: fp } : {}), ...(marked !== null ? { marked } : {}) });
     o.save();
     if (r.outerStop) { o.prep.stopped = "止めるファイル"; o.save(); return "係の止めるファイル（EXAM_STOP_FILE）"; }
   }
@@ -476,17 +499,26 @@ async function runGroup(o: { group: "main" | "on"; label: string; root?: string;
   const snapRoot = join(examCacheRoot(), "db-snapshot");
   const headNow = head(); // #1698 の2つ目（12/27）: 今の版で流れた回だけ数える（前の版の印・控えで下ごしらえを飛ばさない・版が読めない時は今まで通り）
   const nearAt = withNotesRan(readNearRanAt(snapRoot, snapDay, ids, { head: headNow }), ranFromNotes(readTableNotes(), snapDay, headNow));
-  const prepD = decideNearPrep({ ids, ran: nearAt.ran, day: snapDay, group: o.group, env: process.env, ver: nearRanVerText(nearAt, ids) });
+  // 2026-12-31 統括役（#1698・#1983・流れの点検 exam_matmiss_one_leg 12/30 の晩 27問）: env ごとに数える（係の依頼の下ごしらえと同じ nearPrepEnvStrict・既定 合わせる）。
+  //   印の env の指紋が合う回だけ「流れた」（表の控えは env を持たないので数えない）。指紋が計れない env がある時と EXAM_NEAR_PREP_ENV=off の時は今まで通り（版だけ・表の控えも）。
+  //   12/30 の晩: 同じ日に rf1771 の off／on で流れた 15問を版だけで「流れた」とし、表の env の鍵が要る読みが欠けた（rt-main-1230-m 2問・rt-on-1230-m 14問・-a 1問）
+  const wantSides: NearPrepSide[] = o.group === "main" ? nearPrepSides(process.env) : ["on"];
+  const fpBySide: Partial<Record<NearPrepSide, string>> = {};
+  for (const s of wantSides) { const v = prepSideFpOf(prepSideEnvOf({ group: o.group, side: s, cand: o.cand, childEnv, snapDay })); if (v !== null) fpBySide[s] = v; }
+  const envStrict = nearPrepEnvStrict(process.env) && wantSides.every((s) => typeof fpBySide[s] === "string");
+  const atBySide = envStrict ? wantSides.map((s) => ({ s, at: readNearRanAt(snapRoot, snapDay, ids, { head: headNow, envFp: fpBySide[s] ?? null, envStrict: true }) })) : [];
+  const prepVer = envStrict ? atBySide.map((x) => `${nearPrepSideName(x.s)}: ${nearRanVerText(x.at, ids)}`).join("／") : nearRanVerText(nearAt, ids);
+  const prepD = decideNearPrep({ ids, ran: nearAt.ran, day: snapDay, group: o.group, env: process.env, ver: prepVer, ...(envStrict ? { ranBySide: Object.fromEntries(atBySide.map((x) => [x.s, x.at.ran])) as Partial<Record<NearPrepSide, ReadonlySet<string>>> } : {}) });
   console.log(`  ${prepD.line}`);
   const note: RunNote = { snapDay, label: o.label, root: o.root ?? o.label, group: o.group, half: o.half ?? null, main: o.mainLabel, ids, on, offN: off.length, dropFp: fp, stageOverridden, candidates: o.candPath, plan: o.planPath, parts: [], head: head(), at: new Date().toISOString(), repeat: Math.max(1, ...ids.map(repOf)), ...(o.planNote ? { planNote: o.planNote } : {}), ...(spare ? { spare } : {}) };
-  const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [] };
+  const prepNote: PrepNote = { day: snapDay, mode: prepD.mode, total: prepD.total, unran: prepD.unran.length, run: false, sides: [], envStrict, ...(prepD.unranBySide ? { unranBySide: Object.fromEntries(Object.entries(prepD.unranBySide).map(([k, xs]) => [k, (xs ?? []).length])) as Partial<Record<NearPrepSide, number>> } : {}) };
   note.prep = prepNote; // 同じ物（runNearPrep が足した分も控えに書かれる）
   mkdirSync(RESULTS_DIR, { recursive: true });
   const save = (extra: Partial<RunNote> = {}) => writeFileSync(noteFile(o.label), JSON.stringify({ ...note, ...extra }, null, 1));
   save();
   if (flag("dry")) { console.log("  （--dry: 流さない）"); return 0; }
   if (prepD.run) {
-    const stop = await runNearPrep({ group: o.group, label: o.label, cand: o.cand, childEnv, snapDay, snapRoot, unran: prepD.unran, sides: prepD.sides, draftIds: o.draftIds, prep: prepNote, save });
+    const stop = await runNearPrep({ group: o.group, label: o.label, cand: o.cand, childEnv, snapDay, snapRoot, unran: prepD.unran, sides: prepD.sides, draftIds: o.draftIds, prep: prepNote, save, unranBySide: prepD.unranBySide, fpBySide, head: headNow });
     if (stop) { save({ endedAt: new Date().toISOString(), exit: 5, completed: false }); console.log(`  この組は流さない（${stop}）`); return 5; }
   }
   let spent = 0, worst: number | null = 0;

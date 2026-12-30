@@ -222,24 +222,36 @@ export function ranFromNotes(notes: ReadonlyArray<TableNoteLite | null | undefin
   return out;
 }
 
-export type NearPrepDecision = { run: boolean; mode: NearPrepMode; day: string; total: number; unran: string[]; sides: NearPrepSide[]; line: string };
+export type NearPrepDecision = { run: boolean; mode: NearPrepMode; day: string; total: number; unran: string[]; sides: NearPrepSide[]; line: string; unranBySide?: Partial<Record<NearPrepSide, string[]>> };
+/** env の呼び名（決めの1行と下ごしらえの1行で同じ字） */
+export const nearPrepSideName = (side: NearPrepSide): string => (side === "main" ? "main の env" : "全部 on の env");
 /**
  * 下ごしらえをするか（純関数）。表の問題のうち、その写しの日に一度も流れていない問題を数え、EXAM_NEAR_PREP_MIN 問以上なら流す。
  *   main の組: main の env と全部 on の env の両方で作る（nearPrepSides）。全部 on の組: main の組が流れていれば 0 問＝流さない。0 でなければ自分の env で作る
+ *   2026-12-31 統括役（#1698・#1983・流れの点検 exam_matmiss_one_leg）: ranBySide を渡すと env ごとに数える（印の env の指紋が合う回だけ「流れた」）。
+ *     流れていない問題が EXAM_NEAR_PREP_MIN 問以上の env だけ流し、env ごとの問題を unranBySide に返す（unran は和）。渡さない時は今まで通り（ran を全部の env に使う）。
+ *     なぜ: 表の下ごしらえは版だけで数えていた＝12/30 の晩、同じ日に別のスイッチの組（rf1771 の off／on）で流れた 15問を「流れた」として飛ばし、
+ *     表の env の鍵が要る読みが欠けた（rt-main-1230-m 2問・rt-on-1230-m 14問・rt-on-1230-a 1問＝片方の脚だけ欠けた 27問のうち 15）。
+ *     係の依頼の下ごしらえは 12/29 から env も合わせている（#2072 の B・nearPrepEnvStrict）＝表の台本だけ取り残されていた
  */
-export function decideNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; group: "main" | "on"; env?: Env; ver?: string }): NearPrepDecision {
+export function decideNearPrep(o: { ids: readonly string[]; ran: ReadonlySet<string>; day: string; group: "main" | "on"; env?: Env; ver?: string; ranBySide?: Partial<Record<NearPrepSide, ReadonlySet<string>>> }): NearPrepDecision {
   const env = o.env ?? {};
   const mode = nearPrepMode(env), min = nearPrepMin(env);
   const ids = [...new Set(o.ids)];
-  const unran = ids.filter((id) => !o.ran.has(id));
-  const sides: NearPrepSide[] = o.group === "main" ? nearPrepSides(env) : ["on"];
-  const head = `近い番の頼みの下ごしらえ（#1698）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}${o.ver ? `（${o.ver}）` : ""}`;
-  const base = { mode, day: o.day, total: ids.length, unran, sides };
+  const want: NearPrepSide[] = o.group === "main" ? nearPrepSides(env) : ["on"];
+  // env ごと（ranBySide を渡した時）: env ごとに流れていない問題を数え、unran はその和（渡し忘れた env は ran で数える）
+  const by: Partial<Record<NearPrepSide, string[]>> | null = o.ranBySide ? (Object.fromEntries(want.map((sd) => [sd, ids.filter((id) => !(o.ranBySide?.[sd] ?? o.ran).has(id))])) as Partial<Record<NearPrepSide, string[]>>) : null;
+  const unran = by ? ids.filter((id) => want.some((sd) => (by?.[sd] ?? []).includes(id))) : ids.filter((id) => !o.ran.has(id));
+  // env ごとの時は、流れていない問題が EXAM_NEAR_PREP_MIN 問以上の env だけ流す
+  const sides: NearPrepSide[] = by ? want.filter((sd) => (by?.[sd]?.length ?? 0) >= min) : want;
+  const per = by ? `（${want.map((sd) => `${nearPrepSideName(sd)} ${(by?.[sd] ?? []).length}`).join("・")}）` : "";
+  const head = `近い番の頼みの下ごしらえ（#1698）: 写しの日 ${o.day} に一度も流れていない問題 ${unran.length}/${ids.length}${per}${o.ver ? `（${o.ver}）` : ""}`;
+  const base = { mode, day: o.day, total: ids.length, unran, sides, ...(by ? { unranBySide: by } : {}) };
   if (mode === "off") return { ...base, run: false, line: `${head} → 下ごしらえしない（EXAM_NEAR_PREP=off）` };
   if (!unran.length) return { ...base, run: false, line: `${head} → 要らない（全部の問題がこの日に流れて頼みが出来ている）` };
-  if (unran.length < min) return { ...base, run: false, line: `${head} → 流さない（EXAM_NEAR_PREP_MIN=${min} 問より少ない）` };
+  if (by ? !sides.length : unran.length < min) return { ...base, run: false, line: `${head} → 流さない（EXAM_NEAR_PREP_MIN=${min} 問より少ない）` };
   if (mode === "shadow") return { ...base, run: false, line: `${head} → 数えるだけ（EXAM_NEAR_PREP=shadow）` };
-  const what = sides.map((s) => (s === "main" ? "main の env" : "全部 on の env")).join("→");
+  const what = sides.map((sd) => (by ? `${nearPrepSideName(sd)} ${(by[sd] ?? []).length}問` : nearPrepSideName(sd))).join("→");
   return { ...base, run: true, line: `${head} → 先に LLM を呼ばない回で頼みを作って解く（${what}・$0）` };
 }
 
@@ -301,6 +313,30 @@ export function readPrepOutcome(resultsDir: string, label: string): PrepOutcome 
     out.realUsd = Number(c.total?.realUsd) || 0;
   } catch { /* 費用の控えが無い */ }
   return out;
+}
+/**
+ * 2026-12-31 統括役（#1698）: 下ごしらえの回で結果の行があった問題と、問題ごとの頼みの数（鍵が要る読みの控えが無かった回・matmiss の byProblem）。読めない物は空。
+ *   下ごしらえの行は LLM を呼ばない回なので失敗の行になり、brain-exam は印（near-ran）を置かない＝表の台本がこの問題に env の指紋で印を置く（置かないと全部 on の組が同じ問題をもう一度下ごしらえする）
+ */
+export function readPrepRan(resultsDir: string, label: string): { ids: string[]; keyedBy: Record<string, number> } {
+  const ids = new Set<string>();
+  try {
+    for (const l of readFileSync(join(resultsDir, `${label}.jsonl`), "utf8").split(/\r?\n/)) {
+      if (!l.trim()) continue;
+      try { const r = JSON.parse(l) as { id?: unknown }; if (typeof r.id === "string" && PID_RE.test(r.id)) ids.add(r.id); } catch { /* 途中の行 */ }
+    }
+  } catch { /* 結果が無い */ }
+  const keyedBy: Record<string, number> = {};
+  try {
+    const j = JSON.parse(readFileSync(join(resultsDir, `${label}.matmiss.json`), "utf8")) as { byProblem?: Record<string, unknown> };
+    for (const [id, v] of Object.entries(j.byProblem ?? {})) { const k = Number(v); if (id !== "?" && PID_RE.test(id) && Number.isFinite(k) && k > 0) keyedBy[id] = k; }
+  } catch { /* 写しを使わない回 */ }
+  return { ids: [...ids], keyedBy };
+}
+/** 2026-12-31 統括役（#1698）: 下ごしらえで流れた問題＝頼んだ問題のうち結果の行がある物（純関数・頼んだ順・重なりは1つ）。この問題にだけ env の指紋で印を置く */
+export function prepRanIdsOf(asked: readonly string[], ranIds: readonly string[] | undefined): string[] {
+  const r = new Set(ranIds ?? []);
+  return [...new Set(asked)].filter((id) => r.has(id));
 }
 /**
  * 下ごしらえの回の結果のファイル（<label>.*）を results/near-prep/ へ移す（消さない）。
