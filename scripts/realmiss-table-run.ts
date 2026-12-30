@@ -41,6 +41,7 @@ import { groupCapOfPlan, lastIncludedOf, onCostRatioOf, PLAN_UNIT, planHeadLine,
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
+import { hasCompareLine, nightKeyOfLabel, partMarksOfLog, planNightOf, realmissNightLine, realmissNightRecordOf, writeRealmissNight, type NightRowIn, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -607,9 +608,76 @@ function readNetProblems(ids: ReadonlySet<string>): { probs: NetProblem[]; error
     return { probs: all.filter((p) => ids.has(p.id)).map((p) => maskProblemScreening(p)), error: null };
   } catch (e) { return { probs: [], error: e instanceof Error ? e.message : String(e) }; }
 }
-function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null, opts: { morning?: boolean } = {}) {
+/** 比べの1問（比べの結果の pairs・比べのファイルの pairs）から晩の控えの1問 */
+const nightRowsOfPairs = (pairs: ReadonlyArray<{ id: string; scene?: string; kind?: string; main?: unknown; on?: unknown; move?: string }>): NightRowIn[] =>
+  pairs.map((p) => ({ id: p.id, scene: p.scene ?? "（場面なし）", kind: p.kind ?? "?", main: !!p.main, on: !!p.on, comparable: p.move !== "比べられない" }));
+/** 係の out.log（exam-cache/exam-queue/results/<label>.out.log・係で流した組だけある） */
+const queueLogOf = (label: string): string | null => { try { return readFileSync(join(examCacheRoot(), "exam-queue", "results", `${label}.out.log`), "utf8"); } catch { return null; } };
+/** 片方の組に結果が無い時の比べの1問（今夜流した問題・その組の結果の行の有る無し・比べに使えない） */
+function rowsWithoutCompare(mn: RunNote | null, got: { main: ReadonlySet<string>; on: ReadonlySet<string> }): NightRowIn[] {
+  const ran = new Set(mn?.ids ?? []);
+  let table: TableRowLite[] = [];
+  try { table = [...tableRows(), ...addedRows()]; } catch { /* 表が読めない＝場面なし */ }
+  const byId = new Map(table.map((t) => [t.id, t]));
+  const ids = ran.size ? [...ran] : table.map((t) => t.id);
+  return ids.map((id) => ({ id, scene: byId.get(id)?.scene ?? "（場面なし）", kind: byId.get(id)?.kind ?? "?", main: got.main.has(id), on: got.on.has(id), comparable: false }));
+}
+/**
+ * 2026-12-30 W2（#1918 (c)・統括役 12/30 13時台）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json）を書く。表の全部を比べた時だけ（--only の一部・半分ずつは書かない）。
+ *   晩は main の控えの組み方のファイルの名前・無ければ組の名前の月日。比べたは両脚がそろい比べに使えた問題だけ（realmiss-night.realmissNightRecordOf）。書けなくても比べは止めない
+ */
+function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[], mn: RunNote | null, on2: RunNote | null, from: "run" | "compare" = "run"): RealmissNightRecord | null {
+  try {
+    const key = planNightOf(mn?.plan) ?? nightKeyOfLabel(mainLabel, nightDay());
+    if (!key) { console.log(`  （晩の控えを書けない: 晩が分からない ${mainLabel}）`); return null; }
+    const logs = { main: queueLogOf(mainLabel), on: queueLogOf(onLabel) };
+    const rec = realmissNightRecordOf({
+      key, at: new Date().toISOString(), from, labels: { main: mainLabel, on: onLabel }, rows,
+      parts: { main: mn?.parts ?? [], on: on2?.parts ?? [] },
+      marksOf: (g, label) => { const t = logs[g]; return t ? partMarksOfLog(t, label) : null; },
+      doneOf: (label) => partDoneCount(label), unitBrainUsd: PLAN_UNIT.brain,
+    });
+    console.log(`  晩の控え（#1918）: ${realmissNightLine(rec)} → ${writeRealmissNight(examCacheRoot(), rec)}`);
+    return rec;
+  } catch (e) { console.log(`  （晩の控えを書けない: ${String(e).slice(0, 120)}）`); return null; }
+}
+/**
+ * 2026-12-30 W2（#1918 (c)）: 前の晩の控えを作る（--night-backfill=MMDD,…・既定は書かない＝--write で書く・LLM 0・DB 0）。
+ *   その晩の全部 on の組の out.log に比べの行が無い晩（比べを別の時に回した）は読めない（12/23 は 15427行目に比べの行がある＝緑）。比べのファイルがあればその pairs・
+ *   片方の組に結果が無い晩（12/29）は結果の行から。--results=<dir> で控えと結果の置き場（既定 scripts/brain-exam/results）
+ */
+function nightBackfill(list: string, write: boolean) {
+  const dir = arg("results") || RESULTS_DIR;
+  const rd = <T,>(f: string) => readJson<T>(join(dir, f));
+  const idsOf = (label: string) => { const s = new Set<string>(); for (const lb of [label, ...["m", "a", "g", "x"].map((k) => `${label}-${k}`)]) for (const id of partDoneIds(lb, dir) ?? []) s.add(id); return s; };
+  for (const d of list.split(",").map((x) => x.trim()).filter(Boolean)) {
+    const mainLabel = `rt-main-${d}`, onLabel = `rt-on-${d}`;
+    const mn = rd<RunNote>(`${mainLabel}.realmiss.json`), on2 = rd<RunNote>(`${onLabel}.realmiss.json`);
+    const key = planNightOf(mn?.plan) ?? nightKeyOfLabel(mainLabel, nightDay());
+    if (!key) { console.log(`${d}: 晩が分からない`); continue; }
+    const onLog = queueLogOf(onLabel), mainLog = queueLogOf(mainLabel);
+    const cmp = rd<{ pairs?: Array<{ id: string; scene?: string; kind?: string; main?: unknown; on?: unknown; move?: string }>; at?: string }>(`${onLabel}.realmiss-compare.json`);
+    const unreadable = !mn || !on2 ? `控え（${!mn ? mainLabel : onLabel}.realmiss.json）が無い`
+      : !onLog ? `${onLabel}.out.log が無い（係で流していない）`
+      : !hasCompareLine(onLog) ? `比べの行が ${onLabel}.out.log に無い（比べは別の時に回した＝その晩の流れの数ではない）` : null;
+    const rows = unreadable ? [] : cmp?.pairs?.length ? nightRowsOfPairs(cmp.pairs) : rowsWithoutCompare(mn, { main: idsOf(mainLabel), on: idsOf(onLabel) });
+    const rec = realmissNightRecordOf({
+      key, at: cmp?.at ?? on2?.endedAt ?? on2?.at ?? new Date().toISOString(), from: "backfill", labels: { main: mainLabel, on: onLabel }, rows,
+      parts: { main: mn?.parts ?? [], on: on2?.parts ?? [] },
+      marksOf: (g, label) => { const t = g === "main" ? mainLog : onLog; return t ? partMarksOfLog(t, label) : null; },
+      doneOf: (label) => partDoneCount(label, dir), unitBrainUsd: PLAN_UNIT.brain, unreadable,
+    });
+    console.log(`${realmissNightLine(rec)}${write ? ` → ${writeRealmissNight(examCacheRoot(), rec)}` : "（--write が無い＝書かない）"}`);
+  }
+}
+function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> | null, opts: { morning?: boolean; recordFrom?: "run" | "compare" } = {}) {
   const main = readResults(mainLabel), on = readResults(onLabel);
-  if (!main.length || !on.length) { console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`); return null; }
+  if (!main.length || !on.length) {
+    console.log(`比べられない（結果が無い: main ${main.length}行・on ${on.length}行）`);
+    // 2026-12-30 W2（#1918 (c)）: 片方の組に結果が無い晩（12/29 の全部 on 0行）も控えを書く＝比べた 0（赤）
+    if (opts.morning) { const mn0 = readJson<RunNote>(noteFile(mainLabel)); writeNightRecord(mainLabel, onLabel, rowsWithoutCompare(mn0, { main: new Set(main.map((r) => r.id)), on: new Set(on.map((r) => r.id)) }), mn0, readJson<RunNote>(noteFile(onLabel)), opts.recordFrom); }
+    return null;
+  }
   const mn = readJson<RunNote>(noteFile(mainLabel)), on2 = readJson<RunNote>(noteFile(onLabel));
   // 2026-12-27 W2（#1707）: 組み方のファイルの引数が積んだ引数と違った組（main は作り直した・全部 on はファイルに従った）を比べの頭に出す
   for (const [g, n] of [["main", mn], ["全部 on", on2]] as const) if (n?.planNote) console.log(`  ${g} の組: ${n.planNote}`);
@@ -649,6 +717,8 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], planNotes: { main: mn?.planNote ?? null, on: on2?.planNote ?? null }, spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
   // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
+  // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（比べの1問ごとに両脚の結果の行の有る無し・比べに使えたか）
+  if (opts.morning) writeNightRecord(mainLabel, onLabel, nightRowsOfPairs(rep.pairs), mn, on2, opts.recordFrom);
   if (opts.morning) {
     try {
       const u = uncomparableOf(rep);
@@ -785,7 +855,8 @@ async function main() {
   if (flag("list")) { const c = flag("fresh") || flag("write") || !existsSync(candFile()) ? await gatherCandidates(flag("write")) : (readJson<CandFile>(candFile()) as CandFile); printCandidates(c); if (!flag("write")) console.log("\n（--list は今夜の候補のファイルに書かない・--write で書く）"); return; }
   // --plan は今夜の組み方を見せる（--write で今夜の物として書く＝統括役が見てから積む物と夜に流す物を同じにする）
   if (flag("plan")) { const { plan, path, made, note } = loadPlan(flag("write")); if (note) console.log(note); printPlan(plan, path, flag("write") || !made); return; }
-  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds() }); return; }
+  if (flag("compare")) { const m = arg("main"), o = arg("on"); if (!m || !o) throw new Error("--compare は --main= と --on= が要る"); compareAndPrint(m, o, onlyIds(), { morning: !onlyIds(), recordFrom: "compare" }); return; }
+  if (arg("night-backfill")) { nightBackfill(arg("night-backfill"), flag("write")); return; }
   if (arg("bisect")) { await bisect(arg("bisect"), Math.max(1, Number(arg("levels", "1")) || 1)); return; }
   if (flag("add-lines")) {
     const a = planArgs();
