@@ -24,6 +24,8 @@ export type DecisionGold = {
 /** 試験の符号（brain-exam-score の先頭と同じ） */
 export const MOVE_RE = /^(?:返信|なし|2段(?::[a-z_]+)?|AIX(?::(?:物件|左右|[a-z_]+(?:\/[a-z_]+)?))?|右:全力)$/;
 export const KB8_RE = /^[0-9a-f]{8}$/;
+/** 文の中の頭8字（前後が英数字でない8字の16進）。explicitKbIdsOf と決めを引く形の数え（citePlacesOf・#2061）が同じ物を使う */
+const KB8_IN_TEXT_RE = /(?<![0-9a-zA-Z])([0-9a-f]{8})(?![0-9a-zA-Z])/g;
 export const QUOTE_MAX = 160;
 /** 足す入口の門（既定 on・止める EXAM_ADD_DECISIONS=off） */
 export function decisionsGateOn(env: Record<string, string | undefined> = process.env): boolean {
@@ -94,7 +96,7 @@ export function explicitKbIdsOf(p: DecisionGold): string[] {
   const out = new Set<string>();
   for (const k of p.kb ?? []) if (KB8_RE.test(String(k).slice(0, 8).toLowerCase())) out.add(String(k).slice(0, 8).toLowerCase());
   for (const t of p.tags ?? []) { const m = /^決め[:：]([0-9a-f]{8})/.exec(String(t)); if (m) out.add(m[1]); }
-  for (const t of goldTextsOf(p)) for (const m of t.matchAll(/(?<![0-9a-zA-Z])([0-9a-f]{8})(?![0-9a-zA-Z])/g)) out.add(m[1]);
+  for (const t of goldTextsOf(p)) for (const m of t.matchAll(KB8_IN_TEXT_RE)) out.add(m[1]);
   return [...out];
 }
 
@@ -302,6 +304,15 @@ const DATE_IN_TEXT_RE = /(?<!\d)(\d{1,2})(?:\/|月)(\d{1,2})(?!\d)/g;
 const QUOTE_IN_TEXT_RE = /[『「]([^『「』」]{1,160})[』」]/g;
 const normPhrase = (s: string) => s.normalize("NFKC").replace(/\s+/g, "");
 const mdOf = (m: string, d: string): string | null => { const M = Number(m), D = Number(d); return M >= 1 && M <= 12 && D >= 1 && D <= 31 ? `${M}/${D}` : null; };
+// 2026-12-31 W2（#2061）: 日付と言葉の読み（下の3つ）は日付と言葉の持ち方（retiredDatedQuotes）と決めを引く形の数え（citePlacesOf）が同じ物を使う＝写しを作らない
+/** 文の中の日付の所（月/日・月日・形の正しい日付だけ） */
+const datesInText = (t: string): Array<{ md: string; s: number; e: number }> =>
+  [...t.matchAll(DATE_IN_TEXT_RE)].flatMap((m) => { const md = mdOf(m[1], m[2]); return md ? [{ md, s: m.index ?? 0, e: (m.index ?? 0) + m[0].length }] : []; });
+/** 文の中の『』「」の言葉の所（空白を除いて minLen 字以上） */
+const quotesInText = (t: string, minLen: number): Array<{ s: number; e: number; q: string }> =>
+  [...t.matchAll(QUOTE_IN_TEXT_RE)].map((m) => ({ s: m.index ?? 0, e: (m.index ?? 0) + m[0].length, q: normPhrase(m[1]) })).filter((x) => x.q.length >= minLen);
+/** 言葉が日付の後か前の w 字の内（言葉の中の日付・重なる物は入れない） */
+const quoteNearDate = (q: { s: number; e: number }, d: { s: number; e: number }, w: number): boolean => (q.s >= d.e && q.s - d.e <= w) || (q.e <= d.s && d.s - q.e <= w);
 /** 退役した決めを「日付＋言葉」で引いた問題（純関数・#2060）。退役した行の日付＝作った日（JST）と題に書いた日付・言葉＝題の『』「」の中（DATED_MIN_LEN 字以上）。
  *  問題の文（goldTextsOf）の日付の前後 DATED_WINDOW 字に『』「」の言葉があり、その日付の退役した行の題が言葉を含む（か題の言葉を言葉が含む）組だけ。
  *  日付だけ・言葉だけでは組にしない（同じ日の決めは何本もある・お客様の言葉は他の問題にも出る＝見直し待ちを溢れさせない） */
@@ -323,18 +334,132 @@ export function retiredDatedQuotes(rows: ReadonlyArray<RetiredTitleRow>, problem
   if (!byMd.size) return out;
   for (const p of problems) for (const text of goldTextsOf(p)) {
     const t = text.normalize("NFKC");
-    const quotes = [...t.matchAll(QUOTE_IN_TEXT_RE)].map((m) => ({ s: m.index ?? 0, e: (m.index ?? 0) + m[0].length, q: normPhrase(m[1]) })).filter((x) => x.q.length >= L);
+    const quotes = quotesInText(t, L);
     if (!quotes.length) continue;
-    for (const d of t.matchAll(DATE_IN_TEXT_RE)) {
-      const md = mdOf(d[1], d[2]); const cands = md ? byMd.get(md) : undefined; if (!cands) continue;
-      const ds = d.index ?? 0, de = ds + d[0].length;
+    for (const d of datesInText(t)) {
+      const cands = byMd.get(d.md); if (!cands) continue;
       for (const q of quotes) {
-        if (!((q.s >= de && q.s - de <= W) || (q.e <= ds && ds - q.e <= W))) continue;
+        if (!quoteNearDate(q, d, W)) continue;
         for (const c of cands) if (c.title.includes(q.q) || c.phrases.some((x) => q.q.includes(x))) { const k = `${c.kb}|${p.id}`; if (!seen.has(k)) { seen.add(k); out.push({ kb: c.kb, problem: p.id }); } }
       }
     }
   }
   return out;
+}
+
+// 2026-12-31 W2（台帳 #2061・#2060 の型「持ち方の抜け」を数で先に見つける・KB e6d3fb79 ⑤ 見つかった事を他に応用する）:
+//   問題の文（goldTextsOf と同じ欄）が決めを引く所を形に分け、形ごとの問題の数と、退役の見張りのどの持ち方にも当たらない問題を数える
+//   （数えるだけ・見直し待ちの組と台帳の行は変えない）。日付と言葉の読みは日付と言葉の持ち方と同じ（datesInText・quotesInText・quoteNearDate・DATED_WINDOW・DATED_MIN_LEN）。
+//   形: id＝設計知見の頭8字（explicitKbIdsOf と同じ欄・札・kb）／日付＋言葉＝決めの印のある日付の後か前 DATED_WINDOW 字に DATED_MIN_LEN 字以上の『』「」／
+//   日付＋段＝日付の直後の P0〜P3（10/20 P1）で言葉が無い／日付だけ＝決めの印のある日付で id・言葉・段が無い／
+//   言葉だけ＝決めの印の近くの『』「」で、近くに日付も id も無い。日付と言葉の近く（CITE_ID_WINDOW 字）に頭8字があれば id の所に入れる（id で引ける）。
+//   決めの印に「竹内さん」は入れない（12/31 の spec で、竹内さんだけが印の日付 59か所は決めの語が無く、26か所が「番」の語＝竹内さんの通を引く所・決めではない）。
+//   段の語（P0〜P3）は日付の直後の段だけを印にする（12/31 の目の読み 10問: 決めを引く 6・取り違え 4。うち3つは W1 の 12/20 の照らしの注（同じ場面に新しい段の
+//   食い違いが無い）の P1 を印にした＝照らしの日付で決めではない。同じ型の6問は全部この注。印の幅を 15字に狭めても同じ6問は消えるが、日付＋言葉 2問も消える＝幅でなく段の読み方を直した）。
+//   12/31 の数え（669問・8字の16進を全部 id とした下見）: 決めを引く 196問・日付だけ 64・日付＋言葉 28・言葉だけ 3・日付＋段 0（10/20 P1 の3問は言葉が近い）・
+//   欄の無い問題で読まない形を持つ 48問（日付だけ 46・言葉だけ 2）。晩は設計知見の頭8字だけを id にする（会話の頭8字は id にしない）
+export type CiteForm = "id" | "日付＋言葉" | "日付＋段" | "日付だけ" | "言葉だけ";
+export const CITE_FORMS: readonly CiteForm[] = ["id", "日付＋言葉", "日付＋段", "日付だけ", "言葉だけ"];
+/** 形ごとに、その形を読む退役の見張りの持ち方（空＝読む持ち方が無い）。欄・結んだつなぎ・決めが名指しは問題の文を読まない（問題ごとに otherHeld で数える） */
+export const CITE_FORM_READERS: Readonly<Record<CiteForm, readonly RetiredVia[]>> = { id: ["文の id"], "日付＋言葉": ["日付と言葉"], "日付＋段": [], "日付だけ": [], "言葉だけ": [] };
+/** 日付・言葉の前後で決めの印を探す幅（字） */
+export const CITE_MARK_WINDOW = 20;
+/** 日付・言葉の前後で決めの頭8字を探す幅（字） */
+export const CITE_ID_WINDOW = 60;
+/** 決めの印（決め・決定・承認・指示・訂正）。竹内さんは入れない・段 P0〜P3 は日付の直後だけ（CITE_TIER_AFTER_RE・上の注） */
+export const CITE_MARK_RE = /決め|決定|承認|指示|訂正/;
+/** 日付の直後の段（10/20 P1・10月20日のP0）。これだけで印にもなる */
+const CITE_TIER_AFTER_RE = /^日?\s*(?:の\s*)?P[0-3](?![0-9])/;
+type Span = { s: number; e: number };
+/** 2つの所が w 字の内（重なりも入れる） */
+const spanWithin = (a: Span, b: Span, w: number): boolean => a.s <= b.e + w && b.s <= a.e + w;
+/** 1問の決めを引く所の形（純関数・所ごとに1つ・並びは id → 欄ごとに日付 → 言葉）。isKb＝設計知見の頭8字か（渡さなければ8字の16進は全部 id） */
+export function citePlacesOf(p: DecisionGold, o: { isKb?: (id8: string) => boolean } = {}): CiteForm[] {
+  const isKb = o.isKb ?? (() => true);
+  const out: CiteForm[] = explicitKbIdsOf(p).filter((k) => isKb(k)).map((): CiteForm => "id");
+  for (const raw of goldTextsOf(p)) {
+    const t = raw.normalize("NFKC");
+    const ids: Span[] = [...t.matchAll(KB8_IN_TEXT_RE)].filter((m) => isKb(m[1])).map((m) => ({ s: m.index ?? 0, e: (m.index ?? 0) + m[0].length }));
+    const quotes = quotesInText(t, DATED_MIN_LEN), dates = datesInText(t);
+    const idNear = (x: Span) => ids.some((i) => spanWithin(i, x, CITE_ID_WINDOW));
+    const marked = (x: Span) => CITE_MARK_RE.test(t.slice(Math.max(0, x.s - CITE_MARK_WINDOW), x.e + CITE_MARK_WINDOW));
+    for (const d of dates) {
+      const tier = CITE_TIER_AFTER_RE.test(t.slice(d.e, d.e + 6));
+      if (!(tier || marked(d)) || idNear(d)) continue;
+      if (quotes.some((q) => quoteNearDate(q, d, DATED_WINDOW))) out.push("日付＋言葉");
+      else if (tier) out.push("日付＋段");
+      else out.push("日付だけ");
+    }
+    for (const q of quotes) if (marked(q) && !idNear(q) && !dates.some((d) => spanWithin(q, d, DATED_WINDOW))) out.push("言葉だけ");
+  }
+  return out;
+}
+/** 形の数え（毎晩の退役の見張りの記録 citeForms・流れの点検 gold_cite_forms_held の元） */
+export type CiteFormCount = {
+  /** 見た問題・決めを引く所のある問題・所の数 */
+  problems: number; citing: number; places: number;
+  /** 形ごとの問題の数（1問が2つの形を持てば両方に数える） */
+  byForm: Record<CiteForm, number>;
+  /** 形ごとの、どの持ち方にも当たらない問題の数（読む持ち方の無い形の所を持ち、試す決めの欄・otherHeld も無い問題）。読む形は 0 */
+  unheldByForm: Record<CiteForm, number>;
+  /** どの持ち方にも当たらない問題（id の順） */
+  unheld: string[];
+  /** 当たらない問題が1つでもある形（CITE_FORMS の順・流れの点検の赤の元） */
+  unreadForms: CiteForm[];
+};
+/** 形の数え（純関数）。otherHeld＝問題の文を読まない持ち方（結んだつなぎ・決めが名指し）が持つ問題 id。試す決めの欄（decisions）はここで見る */
+export function citeFormCounts(problems: ReadonlyArray<DecisionGold & { id: string }>, o: { isKb?: (id8: string) => boolean; otherHeld?: ReadonlySet<string> } = {}): CiteFormCount {
+  const zero = () => Object.fromEntries(CITE_FORMS.map((f) => [f, 0])) as Record<CiteForm, number>;
+  const byForm = zero(), unheldByForm = zero(), unheld: string[] = [];
+  let citing = 0, places = 0;
+  for (const p of problems) {
+    const ps = citePlacesOf(p, { isKb: o.isKb });
+    if (!ps.length) continue;
+    citing++; places += ps.length;
+    const forms = new Set(ps);
+    for (const f of forms) byForm[f]++;
+    const unread = CITE_FORMS.filter((f) => forms.has(f) && !CITE_FORM_READERS[f].length);
+    const held = (Array.isArray(p.decisions) && p.decisions.length > 0) || !!o.otherHeld?.has(p.id);
+    if (!unread.length || held) continue;
+    unheld.push(p.id);
+    for (const f of unread) unheldByForm[f]++;
+  }
+  unheld.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  return { problems: problems.length, citing, places, byForm, unheldByForm, unheld, unreadForms: CITE_FORMS.filter((f) => unheldByForm[f] > 0) };
+}
+/** 毎晩の1行（退役の見張りの記録 citeLine・標準出力） */
+export function citeFormsLine(c: CiteFormCount): string {
+  const head = `- 試験の正解の訳が決めを引く形（#2061・問題 ${c.problems}・引く所のある ${c.citing}問 ${c.places}か所）: ${CITE_FORMS.map((f) => `${f} ${c.byForm[f]}`).join("・")}`;
+  if (!c.unheld.length) return `${head}｜どの持ち方にも当たらない 0問`;
+  const by = c.unreadForms.map((f) => `${f} ${c.unheldByForm[f]}`).join("・");
+  return `${head}｜どの持ち方にも当たらない ${c.unheld.length}問（${by}・${c.unheld.slice(0, 8).join(",")}${c.unheld.length > 8 ? " ほか" : ""}）→ 問題に決めの頭8字（札「決め:<頭8字>」か試す決めの欄）を足す`;
+}
+/** 流れの点検の行 gold_cite_forms_held の事実（problem-decisions-retired.json の at と citeForms）。error＝読めない */
+export type CiteFormsFact = { at: string | null; citeForms: CiteFormCount | null; error: string | null };
+/** 記録が古いとみなす時間（晩の仕事は毎晩1回） */
+export const CITE_FORMS_STALE_H = 36;
+/** 記録の読み（readCacheJson の json と missing）→ 事実。ファイルが無い＝null */
+export function citeFormsFactOf(json: unknown, missing: string | null): CiteFormsFact | null {
+  if (missing) return /が無い$/.test(missing) ? null : { at: null, citeForms: null, error: missing };
+  const j = json as { at?: unknown; citeForms?: unknown } | null;
+  if (!j || typeof j !== "object") return { at: null, citeForms: null, error: "記録の形が違う（中身が読めない）" };
+  const c = j.citeForms as Partial<CiteFormCount> | null | undefined;
+  const okShape = !!c && typeof c === "object" && Array.isArray(c.unheld) && Array.isArray(c.unreadForms) && !!c.byForm && !!c.unheldByForm && typeof c.problems === "number";
+  return { at: typeof j.at === "string" ? j.at : null, citeForms: okShape ? (c as CiteFormCount) : null, error: null };
+}
+/** 流れの点検の判定（純関数）。読んでいない＝？・記録が無い・読めない・古い＝赤（持ち主の止まり owner_stalled）・前の版の記録（citeForms なし）＝？（次の晩待ち）・
+ *  当たらない形がある＝赤（持ち方か問題の頭8字をまだ作っていない not_built）。止まりの型は判定が付ける（id の表 STALL_TYPE_BY_ID には入れない＝赤の訳で型が2つに分かれる） */
+export function citeFormsVerdict(f: CiteFormsFact | null | undefined, nowMs: number): { state: "ok" | "bad" | "unknown"; why: string; stall?: "owner_stalled" | "not_built" } {
+  if (f === undefined) return { state: "unknown", why: "退役の見張りの記録を読んでいない（check-improve-flow の goldCiteForms）" };
+  if (f === null) return { state: "bad", why: "退役の見張りの記録（exam-cache/problem-decisions-retired.json）が無い＝晩の「試験の正解の見直し待ち」の手が動いていない", stall: "owner_stalled" };
+  if (f.error) return { state: "bad", why: `退役の見張りの記録が読めない（${f.error}）`, stall: "owner_stalled" };
+  const atMs = f.at ? Date.parse(f.at) : NaN;
+  if (!Number.isFinite(atMs)) return { state: "bad", why: "退役の見張りの記録に書いた時刻が無い", stall: "owner_stalled" };
+  const ageH = Math.round(((nowMs - atMs) / 3_600_000) * 10) / 10;
+  if (ageH > CITE_FORMS_STALE_H) return { state: "bad", why: `退役の見張りの記録が ${ageH}時間前（${CITE_FORMS_STALE_H}時間を超えた＝晩の手が止まっている）`, stall: "owner_stalled" };
+  if (!f.citeForms) return { state: "unknown", why: "前の版の記録（決めを引く形の数え citeForms が無い）＝この版の晩の手が流れるのを待つ" };
+  const line = citeFormsLine(f.citeForms).replace(/^- /, "");
+  return f.citeForms.unreadForms.length ? { state: "bad", why: `${line}（${ageH}時間前の晩）`, stall: "not_built" } : { state: "ok", why: `${line}（${ageH}時間前の晩）` };
 }
 /** 見直した組の印（問題の欄 retiredReviewed: [{ kb, at, note }]）→ 問題 id → 決めの頭8字（純関数）。頭8字でない・理由（note）の無い印は使わない */
 export function reviewedPairsOf(problems: ReadonlyArray<{ id: string; retiredReviewed?: unknown }>): Map<string, Set<string>> {

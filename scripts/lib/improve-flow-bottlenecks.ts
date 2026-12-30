@@ -60,6 +60,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -232,6 +233,8 @@ export type FlowFacts = {
   reviewTypeLinks?: ReviewTypeLinksFact | null;
   /** 2026-12-30 統括役（#2006 の ⑤・竹内さん 12/28 KB 44dcf315）: #2006 の浮いた地図の案（null＝#2006 の行が読めない）と柱4 の直の子の済み・7日動かない（scripts/lib/map-pillar-watch.ts）。台帳が読めなければ null */
   mapPillar?: MapPillarFact | null;
+  /** 2026-12-31 作業員W2（#2061）: 退役の見張りの記録（exam-cache/problem-decisions-retired.json）の at と決めを引く形の数え citeForms（scripts/lib/exam-problem-decisions.ts の citeFormsFactOf）。ファイルが無ければ null・読んでいなければ undefined */
+  goldCiteForms?: CiteFormsFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -2331,6 +2334,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["44dcf315"],
     ledgerItem: MAP_IDEAS_ITEM,
     judge: (f) => mapChildrenStaleVerdict(f.mapPillar),
+  },
+  {
+    // 2026-12-31 作業員W2（台帳 #2061・#2060 の型「持ち方の抜け」を数で先に見つける・KB e6d3fb79 ⑤）: 中身は scripts/lib/exam-problem-decisions.ts の citeFormCounts の頭。
+    //   q195 は退役した決めを日付と言葉で引くのに4つの持ち方のどれにも当たらなかった（#2060 で5つ目を足した）＝同じ抜けを、起きる前に形ごとの数で見る。
+    //   赤は #2061 に結ぶ。置き場所: 柱4 の子の行の後・研究の型の行（配列の最後）の前
+    id: "gold_cite_forms_held",
+    label: "試験の正解の訳が決めを引く形のうち、退役の見張りのどの持ち方にも当たらない形が無い（当たらない問題 0）",
+    must: `退役の見張り（exam-problem-decisions.ts --retired-watch の晩の記録 exam-cache/problem-decisions-retired.json の citeForms）が${CITE_FORMS_STALE_H}時間以内で、決めを引く所（${CITE_FORMS.join("・")}）のうち読む持ち方の無い形（${CITE_FORMS.filter((x) => !CITE_FORM_READERS[x].length).join("・")}）を持ち、試す決めの欄・結んだつなぎ・決めの名指しも無い問題が 0`,
+    owner: "作業員W2",
+    next: "赤の形の問題に決めの頭8字を足す（札「決め:<頭8字>」か exam-problem-decisions.ts --apply で試す決めの欄）。同じ形が多ければ、その形を読む持ち方を退役の見張りに足す（#2060 の日付と言葉と同じく、数えて見せてから見直し待ちに入れる）。止まり: 晩の鎖の「試験の正解の見直し待ち」の手の出力（night-out）を見る",
+    kb: ["e6d3fb79"],
+    ledgerItem: 2061,
+    judge: (f) => citeFormsVerdict(f.goldCiteForms, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

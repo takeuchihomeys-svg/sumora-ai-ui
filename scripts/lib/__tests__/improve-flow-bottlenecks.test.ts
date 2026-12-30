@@ -50,6 +50,8 @@ import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, 
 // 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
 import { RESEARCH_CHECKS, researchFlowId } from "../research-checks-canon"; // 12/24 W2（#1648）
+import { CITE_FORMS, CITE_FORMS_STALE_H, citeFormsVerdict } from "../exam-problem-decisions"; // 12/31 W2（#2061）: 決めを引く形の数え
+import { goldCiteFormsFacts } from "../../check-improve-flow"; // 12/31 W2（#2061）: 退役の見張りの記録の読み
 function greenExamThinking(nowMs: number): ExamThinkingFacts {
   const at = new Date(nowMs - 3 * 3_600_000).toISOString();
   const out: ExamThinkingFacts = {};
@@ -217,6 +219,9 @@ const green: FlowFacts = {
   },
   // 12/30 統括役（#2006 の ⑤）: 浮いた地図の案 0・柱4 の子で7日動かない子 0 の形
   mapPillar: { ideas: { floating: [], ideas: 2, bundles: 3 }, children: { all: 59, closed: 5, done: 4, open: 54, waitingOwner: 0, stale: [] } },
+  // 12/31 W2（#2061）: 決めを引く形の数えで、どの持ち方にも当たらない問題 0 の形（1時間前の晩・日付だけの 64問は全部ほかの持ち方が持つ）
+  goldCiteForms: { at: new Date(NOW - 3_600_000).toISOString(), error: null, citeForms: { problems: 669, citing: 196, places: 349,
+    byForm: { id: 135, "日付＋言葉": 28, "日付＋段": 0, "日付だけ": 64, "言葉だけ": 3 }, unheldByForm: { id: 0, "日付＋言葉": 0, "日付＋段": 0, "日付だけ": 0, "言葉だけ": 0 }, unheld: [], unreadForms: [] } },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2315,4 +2320,59 @@ t("宙に浮いたスイッチ: 0＝緑・1以上＝赤（数と表に行なし�
   assert.ok(/switchOrphan: await switchOrphanFacts\(sb\)/.test(src) && /eq\("metric", "core:switch_off_orphan"\)/.test(src), "点検が quality_daily の数を読んで事実へ渡す");
   const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
   assert.ok(/metric: "core:switch_off_orphan", value: so\.orphans\.length, n: so\.offNoTable/.test(si), "朝の self-improve が同じ名前で書く");
+});
+// 2026-12-31 作業員W2（#2061・統括役 12/31「日付だけは5つ目の形として数え、赤に入れてください」・KB e6d3fb79）
+t("決めを引く形: どの持ち方にも当たらない問題 0＝緑・当たらない形がある＝赤（形の名前と問題の数・作っていない）・記録が無い／古い／読めない／時刻が無い＝赤（持ち主の止まり）・前の版＝？・読んでいない＝？・置き場所・結び先・読み", () => {
+  const K = "gold_cite_forms_held";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why);
+  assert.ok(g.why.includes("どの持ち方にも当たらない 0問") && g.why.includes("id 135・日付＋言葉 28・日付＋段 0・日付だけ 64・言葉だけ 3") && g.why.includes("1時間前の晩"), g.why);
+  const base = green.goldCiteForms!, cf = base.citeForms!;
+  const unheld = Array.from({ length: 48 }, (_, i) => `q${String(i + 1).padStart(3, "0")}`);
+  const red = st({ ...green, goldCiteForms: { ...base, citeForms: { ...cf, unheldByForm: { ...cf.unheldByForm, "日付だけ": 46, "言葉だけ": 2 }, unheld, unreadForms: ["日付だけ", "言葉だけ"] } } }, K);
+  assert.equal(red.state, "bad");
+  assert.ok(red.why.includes("どの持ち方にも当たらない 48問（日付だけ 46・言葉だけ 2・q001,q002,q003,q004,q005,q006,q007,q008 ほか）") && red.why.includes("決めの頭8字"), red.why);
+  assert.equal(red.ledgerItem, 2061, "赤は #2061 に結ぶ（新しい行を作らない）");
+  assert.equal(stallTypeOf(red), "not_built", "当たらない形＝持ち方か頭8字をまだ作っていない");
+  // 日付だけが1問でも当たらなければ赤（読む持ち方の無い形は数で隠さない）
+  const one = st({ ...green, goldCiteForms: { ...base, citeForms: { ...cf, unheldByForm: { ...cf.unheldByForm, "日付だけ": 1 }, unheld: ["q900"], unreadForms: ["日付だけ"] } } }, K);
+  assert.equal(one.state, "bad"); assert.ok(one.why.includes("どの持ち方にも当たらない 1問（日付だけ 1・q900）"), one.why);
+  // 止まり（記録が無い・古い・読めない・時刻が無い）＝持ち主の止まり
+  const stops: Array<[string, FlowFacts["goldCiteForms"], string]> = [
+    ["記録が無い", null, "problem-decisions-retired.json"],
+    ["古い", { ...base, at: new Date(NOW - 37 * 3_600_000).toISOString() }, "37時間前"],
+    ["読めない", { at: null, citeForms: null, error: "problem-decisions-retired.json を読めない（壊れた）" }, "読めない"],
+    ["時刻が無い", { ...base, at: null }, "時刻が無い"],
+  ];
+  for (const [name, fact, word] of stops) {
+    const r = st({ ...green, goldCiteForms: fact }, K);
+    assert.equal(r.state, "bad", name); assert.ok(r.why.includes(word), `${name}: ${r.why}`); assert.equal(stallTypeOf(r), "owner_stalled", name);
+  }
+  assert.equal(st({ ...green, goldCiteForms: { ...base, at: new Date(NOW - CITE_FORMS_STALE_H * 3_600_000).toISOString() } }, K).state, "ok", "ちょうど36時間は緑（越えたら赤）");
+  assert.equal(st({ ...green, goldCiteForms: { ...base, citeForms: null } }, K).state, "unknown", "前の版の記録（citeForms なし）＝次の晩待ち");
+  assert.equal(st({ ...green, goldCiteForms: undefined }, K).state, "unknown", "読んでいない");
+  assert.equal(citeFormsVerdict(undefined, NOW).stall, undefined, "？に型を付けない");
+  // 置き場所・結び先・決まりの元・数え方
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("map_children_stale") + 1, "柱4 の子の後");
+  assert.ok(ids.indexOf(K) < ids.indexOf(researchFlowId(RESEARCH_CHECKS[0])), "研究の型の行の前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.ok(row.kb?.includes("e6d3fb79") && row.owner === "作業員W2" && row.ledgerItem === 2061, "決まりの元・持ち主・結び先");
+  for (const f of CITE_FORMS) assert.ok(row.must.includes(f), `must に形 ${f}`);
+  assert.ok(row.must.includes(`${CITE_FORMS_STALE_H}時間`) && row.must.includes("problem-decisions-retired.json"), row.must);
+  // 読み: ファイル1つ（無い＝null・壊れた＝error・中身＝at と citeForms）
+  const dir = mkdtempSync(join(tmpdir(), "gold-cite-"));
+  try {
+    assert.equal(goldCiteFormsFacts(dir), null, "無い");
+    writeFileSync(join(dir, "problem-decisions-retired.json"), "{壊れた");
+    const broken = goldCiteFormsFacts(dir);
+    assert.ok(broken && broken.error && broken.error.includes("読めない") && broken.citeForms === null, JSON.stringify(broken));
+    writeFileSync(join(dir, "problem-decisions-retired.json"), JSON.stringify({ at: base.at, counts: {}, morning: "", reviews: [], datedCandidates: [], citeForms: cf, citeLine: "" }));
+    const okFact = goldCiteFormsFacts(dir);
+    assert.ok(okFact && okFact.at === base.at && okFact.error === null && okFact.citeForms?.citing === 196, JSON.stringify(okFact));
+    writeFileSync(join(dir, "problem-decisions-retired.json"), JSON.stringify({ at: base.at, counts: {}, reviews: [] }));
+    assert.equal(goldCiteFormsFacts(dir)?.citeForms, null, "前の版の記録は citeForms なし");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/goldCiteForms: goldCiteFormsFacts\(\)/.test(src) && /readCacheJson\(cache, "problem-decisions-retired\.json"\)/.test(src), "collectFlowFacts で読む（ファイル1つ）");
 });

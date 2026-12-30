@@ -8,6 +8,7 @@ import {
   retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, retiredLedgerTitle, RETIRED_LEDGER_PREFIX,
   retiredCitations, reviewedPairsOf, reviewedRetiredCount,
   retiredDatedQuotes, goldTextsOf, DATED_WINDOW, DATED_MIN_LEN,
+  citePlacesOf, citeFormCounts, citeFormsLine, citeFormsFactOf, citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_MARK_WINDOW, CITE_ID_WINDOW, CITE_FORMS_STALE_H, type CiteFormCount,
 } from "../exam-problem-decisions";
 import { polarityAt, type KbDecision } from "../decision-exam-align";
 import { problemHash } from "../brain-exam-baseline";
@@ -297,6 +298,93 @@ t("足す入口3つが門を通す・表は門を通さず数だけ出す・数�
   const spec = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as Array<{ id: string; accept: string[]; why?: string; retiredReviewed?: unknown }>;
   const got = retiredDatedQuotes([{ kb: "359c8c60", title: "【決定】物件資料への『初期費用お願いします』", createdAt: "2026-10-20T00:42:35Z" }], spec, new Set());
   t("q195: 5つ目の持ち方が退役した 359c8c60 を拾う（見直した印があれば外れてよい）", () => got.some((x) => x.kb === "359c8c60" && x.problem === "q195") || !!reviewedPairsOf(spec).get("q195")?.has("359c8c60"));
+}
+// ── 2026-12-31 W2（#2061）: 試験の正解の訳が決めを引く形の数え（どの持ち方にも当たらない形を赤に・統括役 12/31「日付だけは5つ目の形として数え、赤に入れてください」）。
+//   文はすべて作った物（実物の問題の文・会話・設計知見の本文は使わない）
+{
+  const P = (why: string, more: Partial<DecisionGold> = {}): DecisionGold => ({ why, ...more });
+  const eq = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  // 5つの形
+  t("形: 欄 kb・札・文の頭8字は id（設計知見でない頭8字は id にしない）", () => eq(citePlacesOf({ kb: ["abcdef12"], tags: ["決め:1234abcd"] }), ["id", "id"])
+    && eq(citePlacesOf({ kb: ["abcdef12"] }, { isKb: () => false }), []) && eq(citePlacesOf(P("決め 9876fedc の通り")), ["id"]));
+  t("形: 決めの印のある日付の後の『』＝日付＋言葉（言葉は別に数えない）", () => eq(citePlacesOf(P("12/03 の決め『物件の資料を先に送る』で返信")), ["日付＋言葉"]));
+  t("形: 日付の直後の段（10/20 P1・10月20日のP0）で言葉が無い＝日付＋段", () => eq(citePlacesOf(P("10/20 P1 の決まりで返信")), ["日付＋段"]) && eq(citePlacesOf(P("10月20日のP0どおり")), ["日付＋段"])
+    && eq(citePlacesOf(P("10/20 P12 の決めで返信")), ["日付だけ"]));
+  t("形: 決めの印のある日付で id・言葉・段が無い＝日付だけ", () => eq(citePlacesOf(P("12/05 の決めどおり AIX で送る")), ["日付だけ"]) && eq(citePlacesOf(P("12月5日に承認した形")), ["日付だけ"]));
+  t("形: 決めの印の近くの『』で日付も id も近くに無い＝言葉だけ", () => eq(citePlacesOf(P("決め『内覧の前に資料を送る』に従う")), ["言葉だけ"]));
+  t("印: 竹内さんは決めの印にしない（竹内さんの通を引く日付は決めではない）・印の無い日付と言葉は数えない", () => eq(citePlacesOf(P("竹内さん 12/09 の番で AIX")), [])
+    && eq(citePlacesOf(P("お客様は 12/09 に『内覧したいです』と言った")), []));
+  // 12/31 の目の読み: 照らしの日付の近くの「新しい P1 の食い違いなし」を決めの印にした取り違え（同じ型 6問）＝段の語は日付の直後だけ
+  t("印: 段の語（P0〜P3）は日付の直後の段だけ（離れた P1・言葉の近くの P1 は印にしない）", () => eq(citePlacesOf(P("現行（12/20 の照らしで新しい P1 の食い違いは無い）")), [])
+    && eq(citePlacesOf(P("P1『内覧の前に資料を送る』")), []) && eq(citePlacesOf(P("12/20 P1")), ["日付＋段"]) && eq(citePlacesOf(P("12/20 P1『内覧の前に資料を送る』")), ["日付＋言葉"]));
+  t("印の近さ: 日付の後 CITE_MARK_WINDOW 字の内に印が入り切れば印あり・1字でも外なら無し", () => CITE_MARK_WINDOW === 20
+    && eq(citePlacesOf(P(`12/05${"あ".repeat(18)}決め`)), ["日付だけ"]) && eq(citePlacesOf(P(`12/05${"あ".repeat(19)}決め`)), []));
+  t("印の近さ: 日付の前の印も見る（前 CITE_MARK_WINDOW 字）", () => eq(citePlacesOf(P(`決め${"あ".repeat(18)}12/05`)), ["日付だけ"]) && eq(citePlacesOf(P(`決め${"あ".repeat(19)}12/05`)), []));
+  t("id の近さ: 日付の CITE_ID_WINDOW 字の内に設計知見の頭8字があれば id の所だけ（日付は数えない）・外なら日付も数える", () => CITE_ID_WINDOW === 60
+    && eq(citePlacesOf(P(`12/05の決め${"あ".repeat(57)}abcdef12`)), ["id"]) && eq(citePlacesOf(P(`12/05の決め${"あ".repeat(58)}abcdef12`)), ["id", "日付だけ"]));
+  t("id の近さ: 頭8字の近くの言葉は id の所だけ（言葉だけにしない）", () => eq(citePlacesOf(P("決め abcdef12『内覧の前に資料を送る』")), ["id"]));
+  t("id の近さ: 設計知見でない頭8字（会話の頭8字）は近くても日付を消さない", () => eq(citePlacesOf(P("12/05 の決め abcdef12 で AIX"), { isKb: (k) => k !== "abcdef12" }), ["日付だけ"])
+    && eq(citePlacesOf(P("12/05 の決め abcdef12 で AIX")), ["id"]));
+  t("言葉の近さ: 日付の後 DATED_WINDOW 字の内に言葉が始まれば日付＋言葉・外なら日付だけ（持ち方 retiredDatedQuotes と同じ幅）", () => DATED_WINDOW === 40
+    && eq(citePlacesOf(P(`12/05の決め${"あ".repeat(37)}『物件の資料を先に送る』`)), ["日付＋言葉"]) && eq(citePlacesOf(P(`12/05の決め${"あ".repeat(38)}『物件の資料を先に送る』`)), ["日付だけ"]));
+  t("言葉の短さ: DATED_MIN_LEN 字に足りない『』は言葉にしない", () => DATED_MIN_LEN === 5 && eq(citePlacesOf(P("12/05 の決め『資料先』")), ["日付だけ"]) && eq(citePlacesOf(P("12/05 の決め『資料を先に』")), ["日付＋言葉"]));
+  t("言葉の中の日付は日付＋言葉にしない（持ち方も組にしない）・所は1つだけ", () => eq(citePlacesOf(P("決め『12/05 に内覧する』")), ["日付だけ"]));
+  t("全角（NFKC）も読む・形の正しくない日付は日付にしない", () => eq(citePlacesOf(P("１２／０５の決め『物件の資料を先に送る』")), ["日付＋言葉"]) && eq(citePlacesOf(P("13/40 の決め")), []));
+  t("読む欄: 正解の訳・書き手の注・kbCheck・acceptWhen の注・言ってはいけない・要点（並びは goldTextsOf の欄の順）", () => eq(citePlacesOf({ ng: ["12/05 の決めに反する"], asks: [{ point: "決め『資料を先に送る形』" }] }), ["日付だけ", "言葉だけ"])
+    && eq(citePlacesOf({ writerNote: "12/05 の決め", kbCheck: "12/06 の決め", acceptWhen: { note: "12/07 の決め" } }), ["日付だけ", "日付だけ", "日付だけ"]) && eq(citePlacesOf({ accept: ["12/05 の決め"] }), []));
+  // 形を読む持ち方
+  const VIA = new Set(["文の id", "欄", "結んだつなぎ", "決めが名指し", "日付と言葉"]);
+  t("読む持ち方の表: 形は5つ・持ち方は退役の見張りの5つの中・読むのは id と日付＋言葉だけ（日付だけ・言葉だけ・日付＋段は読まない＝赤の元）", () => eq(Object.keys(CITE_FORM_READERS), CITE_FORMS)
+    && eq(CITE_FORMS, ["id", "日付＋言葉", "日付＋段", "日付だけ", "言葉だけ"]) && Object.values(CITE_FORM_READERS).every((vs) => vs.every((v) => VIA.has(v)))
+    && eq(CITE_FORMS.filter((f) => CITE_FORM_READERS[f].length > 0), ["id", "日付＋言葉"]));
+  // 数え
+  const probs: Array<DecisionGold & { id: string }> = [
+    { id: "q10", why: "12/05 の決めどおり" },                                   // 日付だけ・当たらない
+    { id: "q9", why: "決め『内覧の前に資料を送る』に従う" },                      // 言葉だけ・当たらない
+    { id: "q11", why: "12/05 の決めどおり", decisions: [{ kb: "abcdef12", move: "返信", polarity: "allow", quote: "作った決めの言葉" }] }, // 試す決めの欄で持つ
+    { id: "q12", why: "12/05 の決めどおり" },                                   // otherHeld で持つ
+    { id: "q13", why: "12/03 の決め『物件の資料を先に送る』", kb: ["1234abcd"] }, // 読む形だけ
+    { id: "q14", why: "ふつうの訳" },                                          // 引く所なし
+    { id: "q2", why: "12/05 の決めどおり", kb: ["1234abcd"] },                  // id があっても日付だけの所は当たらない
+  ];
+  const c = citeFormCounts(probs, { otherHeld: new Set(["q12"]) });
+  t("数え: 問題・引く所のある問題・所・形ごとの問題の数（1問2形は両方）", () => c.problems === 7 && c.citing === 6 && c.places === 8
+    && c.byForm.id === 2 && c.byForm["日付＋言葉"] === 1 && c.byForm["日付だけ"] === 4 && c.byForm["言葉だけ"] === 1 && c.byForm["日付＋段"] === 0);
+  t("数え: 当たらない問題は id の数の順（q2・q9・q10）・試す決めの欄と otherHeld は持つ・読む形だけの問題は当たる", () => eq(c.unheld, ["q2", "q9", "q10"])
+    && c.unheldByForm["日付だけ"] === 2 && c.unheldByForm["言葉だけ"] === 1 && c.unheldByForm.id === 0 && c.unheldByForm["日付＋言葉"] === 0 && eq(c.unreadForms, ["日付だけ", "言葉だけ"]));
+  t("数え: 1問に同じ形の所が2つでも形の問題の数は1（所の数は2）", () => { const one = citeFormCounts([{ id: "q1", why: "12/05 の決め・12/06 の決め" }]); return one.byForm["日付だけ"] === 1 && one.places === 2 && one.unheldByForm["日付だけ"] === 1; });
+  t("頭8字: 前後が英数字の16進は頭8字にしない（長い16進・語の中）", () => explicitKbIdsOf(P("x1234abcd の形")).length === 0 && explicitKbIdsOf(P("1234abcdx の形")).length === 0 && explicitKbIdsOf(P("（1234abcd）")).join() === "1234abcd");
+  t("数え: 空の試す決めの欄は持たない・otherHeld が無くても動く", () => eq(citeFormCounts([{ id: "q1", why: "12/05 の決め", decisions: [] }]).unheld, ["q1"]) && citeFormCounts([]).citing === 0);
+  // 1行
+  const zero: CiteFormCount = { ...c, unheld: [], unreadForms: [], unheldByForm: { id: 0, "日付＋言葉": 0, "日付＋段": 0, "日付だけ": 0, "言葉だけ": 0 } };
+  t("1行: 5つの形の数と、当たらない 0問", () => citeFormsLine(zero) === "- 試験の正解の訳が決めを引く形（#2061・問題 7・引く所のある 6問 8か所）: id 2・日付＋言葉 1・日付＋段 0・日付だけ 4・言葉だけ 1｜どの持ち方にも当たらない 0問");
+  t("1行: 当たらない時は形ごとの数と問題（8つまで＋ほか）と直し方", () => citeFormsLine(c).endsWith("｜どの持ち方にも当たらない 3問（日付だけ 2・言葉だけ 1・q2,q9,q10）→ 問題に決めの頭8字（札「決め:<頭8字>」か試す決めの欄）を足す")
+    && citeFormsLine({ ...c, unheld: Array.from({ length: 9 }, (_, i) => `q${i + 1}`) }).includes("q1,q2,q3,q4,q5,q6,q7,q8 ほか）"));
+  // 記録の読みと判定
+  const NOWV = Date.parse("2026-12-31T00:00:00Z"), at = new Date(NOWV - 2 * 3_600_000).toISOString();
+  t("記録の読み: 無い＝null・読めない＝error・形が違う＝error・citeForms の形が違う＝null（前の版と同じ扱い）・at が文字でない＝null", () => citeFormsFactOf(null, "problem-decisions-retired.json が無い") === null
+    && citeFormsFactOf(null, "problem-decisions-retired.json を読めない（x）")?.error === "problem-decisions-retired.json を読めない（x）"
+    && !!citeFormsFactOf(null, null)?.error && citeFormsFactOf({ at, citeForms: { ...c, unheld: "q1" } }, null)?.citeForms === null
+    && citeFormsFactOf({ at: 5, citeForms: c }, null)?.at === null && citeFormsFactOf({ at, citeForms: c }, null)?.citeForms?.places === 8
+    && citeFormsFactOf({ at, citeForms: { ...c, problems: "7" } }, null)?.citeForms === null && citeFormsFactOf({ at, citeForms: { ...c, byForm: null } }, null)?.citeForms === null);
+  const V = (f: Parameters<typeof citeFormsVerdict>[0]) => citeFormsVerdict(f, NOWV);
+  t("判定: 当たらない形＝赤（作っていない）・0＝緑・前の版＝？・読んでいない＝？", () => V({ at, citeForms: c, error: null }).state === "bad" && V({ at, citeForms: c, error: null }).stall === "not_built"
+    && V({ at, citeForms: c, error: null }).why.includes("2時間前の晩") && V({ at, citeForms: zero, error: null }).state === "ok" && V({ at, citeForms: zero, error: null }).stall === undefined
+    && V({ at, citeForms: null, error: null }).state === "unknown" && V(undefined).state === "unknown");
+  t("判定: 無い・読めない・時刻が無い・古い（CITE_FORMS_STALE_H 時間を越えた）＝赤（持ち主の止まり）・ちょうどは緑", () => CITE_FORMS_STALE_H === 36
+    && [V(null), V({ at: null, citeForms: zero, error: "x" }), V({ at: null, citeForms: zero, error: null }), V({ at: new Date(NOWV - 36.2 * 3_600_000).toISOString(), citeForms: zero, error: null })].every((v) => v.state === "bad" && v.stall === "owner_stalled")
+    && V({ at: new Date(NOWV - 36 * 3_600_000).toISOString(), citeForms: zero, error: null }).state === "ok");
+  // 晩の見張りの線: 毎晩数えて記録に残し、1行を出す（設計知見の頭8字だけを id にする・問題の文を読まない持ち方が持つ問題は当たる）
+  const cli = rd("exam-problem-decisions.ts");
+  t("晩の見張り: 設計知見の頭8字（今・今でない・退役）だけを id にし、結んだつなぎ・名指し・決めが名指しの問題を持つ物にして数え、記録と標準出力に1行", () =>
+    cli.includes("const isKb = (k: string) => kb.current.has(k) || kb.otherCurrent.has(k) || kb.retired.has(k);")
+    && cli.includes('ls.some((l) => l.kind === "fixed")') && cli.includes("...named.keys()") && cli.includes("...cite.pairs.map((x) => x.problem)")
+    && cli.includes("const citeForms = citeFormCounts(spec, { isKb, otherHeld });") && cli.includes("datedCandidates: dated, citeForms, citeLine }") && cli.includes("console.log(citeLine);"));
+  // 本物の問題集で形だけ確かめる（数は決めない）
+  const spec = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as Array<DecisionGold & { id: string }>;
+  const real = citeFormCounts(spec), ids = new Set(spec.map((p) => p.id));
+  t("本物の問題集: 形5つの数が出る・所 ≧ 問題・当たらない問題は問題集の id・1行に5つの形", () => real.problems === spec.length && real.citing > 0 && real.places >= real.citing
+    && CITE_FORMS.every((f) => Number.isInteger(real.byForm[f]) && real.unheldByForm[f] <= real.byForm[f]) && real.unheld.every((id) => ids.has(id)) && CITE_FORMS.every((f) => citeFormsLine(real).includes(`${f} ${real.byForm[f]}`)));
 }
 
 console.log(`exam-problem-decisions: ${ok} OK / ${ng} NG`);

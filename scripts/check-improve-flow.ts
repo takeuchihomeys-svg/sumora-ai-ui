@@ -55,6 +55,7 @@ import { IMPROVE_FLOW_BOTTLENECKS } from "./lib/improve-flow-bottlenecks";
 import type { ReturnRow } from "./lib/next-work";
 import { landedAtByTarget } from "./lib/next-work-read"; // 2026-12-29 統括役（#2063）
 import { examNullNamedFactOf } from "./lib/exam-null-named"; // 2026-12-29 作業員W2（#2036 ③）: 名前の無い試験の null の事実（exam-queue/results の口を読むだけ）
+import { citeFormsFactOf } from "./lib/exam-problem-decisions"; // 2026-12-31 作業員W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形（退役の見張りの記録を読むだけ）
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
@@ -275,6 +276,13 @@ export function problemFieldFacts(dirs = brainExamResultDirs().map((d) => dirnam
     catch (e) { return { dir, file: null, error: (e instanceof Error ? e.message : String(e)).slice(0, 120), problemsMtimeMs: mt }; }
   }
   return null;
+}
+
+/** 2026-12-31 作業員W2（#2061）: 退役の見張りの記録（exam-cache/problem-decisions-retired.json・晩の「試験の正解の見直し待ち」の手が書く）の決めを引く形の数え。
+ *  ファイル1つを読むだけ（原則3 の gold_current と同じ記録）。無ければ null・読めなければ error 付き */
+export function goldCiteFormsFacts(cache = examCacheRoot()): FlowFacts["goldCiteForms"] {
+  const r = readCacheJson(cache, "problem-decisions-retired.json");
+  return citeFormsFactOf(r.json, r.missing);
 }
 
 /** 直近48時間の試験の回ごとの、全部の回でブレインが null の問題（2026-12-24 W1・12/23 晩 main の組だけ null 48問に誰も気づかなかった）。
@@ -1346,6 +1354,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     brainClocks, // 2026-12-26 作業員W2（#1834）: ブレインの道の時計の時間切れ（brain_clock_timeout）
     ownerWindow, // 2026-12-26 作業員W2（#1835 ③）: 窓が細る前に全部の記録の物差し（owner_window_ahead）
     problemFields: problemFieldFacts(), // 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（problem_fields_reach・ファイル1つ）
+    goldCiteForms: goldCiteFormsFacts(), // 2026-12-31 作業員W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形（gold_cite_forms_held・ファイル1つ）
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
