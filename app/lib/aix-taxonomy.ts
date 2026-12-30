@@ -16,6 +16,7 @@ import { screeningButtonEnabled, SCREENING_BUTTON } from "./aix-owner-answers-10
 import { aixOccupantPickerEnabled, OCCUPANT_COND_RE, OCCUPANT_TOPIC } from "./aix-occupant-picker";
 import { aixNewPickers1020Enabled, screeningPickerForBrain, NEW_CHECK_PATTERNS_1020, APPLICATION_STATUS_Q_RE, CONTRACT_TERMS_RE, RENT_NEGOTIATION_RE, ROOM_VACANCIES_Q_RE, SCREENING_CONSULT_RE, SURROUNDINGS_RE, BIKE_PARKING_RE, PROPERTY_INFO_BUTTON, PROPERTY_INFO_PICKER_LABELS } from "./aix-new-pickers";
 import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219"; // 2026-12-19 作業員W1（staged-global の口だけ）
+import { FLOOR_CHECK_PATTERN } from "./aix-hold-floor-picker"; // 2026-12-30 作業員W1（台帳 #2125 案1・import の無い純な部品）
 
 export const AIX_BUTTON_TAXONOMY = {
   property_check_result: {
@@ -312,6 +313,13 @@ export function propertyCheckKindFor(pattern: string | null | undefined): Proper
   const avail = pattern ? AVAILABILITY_CHECK_KINDS[pattern] : undefined;
   if (avail) {
     return { check_pattern: pattern as string, ui_button: "物件確認した（募集状況）", topic: avail.topic, note: avail.note };
+  }
+  // 2026-12-30 作業員W1（台帳 #2125 案1・統括役 12/30 16:50 の OK・竹内さんの決め cd550b96 の要約＝資料に無い事実は 確認した→管理会社に確認した）: 床の色について。
+  //   決まりの検出（CHECK_PATTERN_DETECTORS）には足さない＝決まりの答え（detectPropertyCheckPattern）は変わらない。
+  //   この値がブレインから届くのは BRAIN_CP_FLOOR_COLOR_READ の時だけ（brain-check-pattern.ts の名簿・既定 off）＝off の時は誰もこの値を渡さない
+  //   （場面の信号・約束の要件名 checkPatternForConfirmTopic・場面の証拠は床の色を出さない）。画面は段を持たずに名前だけ揃う（AIX 確認した（条件・交渉））
+  if (pattern === FLOOR_CHECK_PATTERN) {
+    return { check_pattern: FLOOR_CHECK_PATTERN, ui_button: "確認した（条件・交渉）", topic: "床の色", note: `AIX【確認した（条件・交渉）】を押してください: 床の色の確認結果を顧客への報告文に変換する場面です（サブパターン: ${FLOOR_CHECK_PATTERN}。結果報告の手打ちはNG）` };
   }
   const d = CHECK_PATTERN_DETECTORS.find((x) => x.pattern === pattern);
   if (!d) return null;

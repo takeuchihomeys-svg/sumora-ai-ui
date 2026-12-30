@@ -18,10 +18,23 @@ import { aixMoveInAboutOn, keepMoveInAboutOverBrain, MOVEIN_ABOUT_CHECK_PATTERN 
 import { checkSourceAxisOn, checkSourceSchemaNote, sourceAxisDecision, docFactAixOn, aboutKindFor, DOC_FACT_AIX_MARK } from "./check-source";
 export { docFactAixOn };
 import { AVAILABILITY_EXPLICIT_RE } from "./aix-scene-evidence";
+import { FLOOR_CHECK_PATTERN, holdFloorPickerForBrain } from "./aix-hold-floor-picker";
+import { stagedOnGlobal } from "./staged-global";
 
 type Env = Record<string, string | undefined>;
 export function brainCheckPatternEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.BRAIN_CHECK_PATTERN ?? "").trim().toLowerCase() !== "off";
+}
+/**
+ * 2026-12-30 作業員W1（台帳 #2125 案1・統括役 12/30 16:50 の OK・竹内さんの決め cd550b96 の要約＝資料に無い事実は 確認した→管理会社に確認した）:
+ *   入口の catalog（aix-catalog・AIX_HOLD_FLOOR_PICKER 既定 on）はブレインに「床の色について（mgmt_floor_color）」を見せているのに、
+ *   出口の名簿（BRAIN_CHECK_PATTERN_VALUES）に無く normalizeBrainCheckPattern が null にしていた＝ブレインの正しい値が捨てられ決まりの網に落ちる
+ *   （全部の結果の答え 7,692 のうち mgmt_floor_color 6／6 が全部捨てられ道は ×・全部 q682）。段で読む（既定 off＝今まで通り捨てる）。
+ *   名簿の定数とプロンプトの欄の文には足さない＝off でも on でもプロンプトは1文字も変わらない（値は入口の catalog が伝えている）。
+ *   お部屋止め（mgmt_room_hold）は読まない（決め ffd6a7c2 の要約＝部屋を押さえられるかの問いは返信で手続き・q425 の 8答えは返信が正しい）
+ */
+export function brainCpFloorColorReadOn(env?: Env): boolean {
+  return stagedOnGlobal("BRAIN_CP_FLOOR_COLOR_READ", env);
 }
 
 /** ブレインが出せる値（availability＝物件確認した（募集状況）・他は aix-taxonomy の細目） */
@@ -35,7 +48,7 @@ export const BRAIN_CHECK_PATTERN_VALUES = [
 ] as const;
 export type BrainCheckPattern = typeof BRAIN_CHECK_PATTERN_VALUES[number];
 
-export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | typeof MOVEIN_ABOUT_CHECK_PATTERN | null {
+export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | typeof SENT_EQUIPMENT_CHECK_PATTERN | typeof MOVEIN_ABOUT_CHECK_PATTERN | typeof FLOOR_CHECK_PATTERN | null {
   const s = typeof v === "string" ? v.trim() : "";
   if (!s || s === "null") return null;
   if (s === "募集状況" || s === "available" || s === "unavailable" || s === "alternative") return "availability";
@@ -49,6 +62,8 @@ export function normalizeBrainCheckPattern(v: unknown): BrainCheckPattern | type
   if (s === SENT_EQUIPMENT_CHECK_PATTERN) return sentScopeEquipmentAixOn() ? SENT_EQUIPMENT_CHECK_PATTERN : null;
   // 2026-12-11 竹内さん（58ae93f3）: 物件について→入居日について は AIX_MOVEIN_ABOUT_PICKER の時だけ読む（出力の欄の文には足さない＝off はプロンプトが同じ・値は場面の証拠の1文が伝える）
   if (s === MOVEIN_ABOUT_CHECK_PATTERN) return aixMoveInAboutOn() ? MOVEIN_ABOUT_CHECK_PATTERN : null;
+  // 2026-12-30 作業員W1（台帳 #2125 案1）: 床の色について は BRAIN_CP_FLOOR_COLOR_READ の時だけ読む（入口の catalog が見せている時＝AIX_HOLD_FLOOR_PICKER が off でない時だけ）
+  if (s === FLOOR_CHECK_PATTERN) return brainCpFloorColorReadOn() && holdFloorPickerForBrain() ? FLOOR_CHECK_PATTERN : null;
   return (BRAIN_CHECK_PATTERN_VALUES as readonly string[]).includes(s) ? (s as BrainCheckPattern) : null;
 }
 
