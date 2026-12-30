@@ -9,6 +9,8 @@ import { createClient } from "@supabase/supabase-js";
 import { ownershipTable, ownershipLines, type OwnDecision, type OwnAix } from "../app/lib/conductor-ownership";
 import { partMarkerCoverage, partReachLines, partReachSummary, partReachTable, PART_ROWS } from "../app/lib/part-reach";
 import { aixVocab, prodReachTurns, staffAixTypesOf, staticPartLines, type ProdDecision, type ProdWatch } from "./lib/part-reach-inputs";
+// 2026-12-30 統括役（#1770・#2066）: 部品を流れの手に置き、手ごとの4つを出す（試験の報告 audit-exam-part-reach と同じ関数・own:_reach:summary の detail.byPlace）
+import { partPlaceDetail, partPlaceLines, partPlacesOf, partReachByPlace } from "./lib/part-place";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 (async () => {
@@ -54,6 +56,9 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
   const pr = partReachTable(prodReachTurns(pd, wt, ax, lines), { vocab: aixVocab() });
   const sum = partReachSummary(pr);
   console.log(partReachLines(pr, `本番 ${days}日・判断 ${pd.length}番・見張りの番 ${wt.length}`).join("\n"));
+  const places = partPlacesOf(PART_ROWS);
+  const byPlace = partReachByPlace(pr, places);
+  console.log(partPlaceLines(byPlace, `本番 ${days}日`, places).join("\n"));
   const cov = partMarkerCoverage(PART_ROWS, undefined, new Set(Object.keys(lines)));
   const oldUsed = cs.filter((c) => c.gaps.some((g) => g.startsWith("②"))).length, oldRefl = cs.filter((c) => c.gaps.some((g) => g.startsWith("③"))).length;
   console.log(`- 表の目印（番によらない）: 使うの目印が無い 前 ${oldUsed}/${cs.length} → 今 ${cov.parts - cov.usedMarker}/${cov.parts}・反映の目当てが無い 前 ${oldRefl}/${cs.length} → 番で数える目当てが無い ${cov.liftOnly}/${cov.parts}（全部の部品が lift を持つ）・仕組み ${cov.mech}・外へ渡す ${cov.via}・型が表に無い ${cov.untyped.length}`);
@@ -71,7 +76,7 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       qd.push({ day: jd, metric: `own:${c.key}:delivered`, scope: "all", value: pct(c.delivered.ok, c.delivered.of), n: c.delivered.of, detail: { hold: c.hold, kind: c.kind, via: c.via, mech: c.mech, used: c.used, reflected: c.reflected, gaps: c.gaps }, source: src2 });
       qd.push({ day: jd, metric: `own:${c.key}:lift`, scope: "all", value: c.lift.pts, n: c.lift.judgedOn, detail: { closeOn: c.lift.closeOn, judgedOn: c.lift.judgedOn, closeOff: c.lift.closeOff, judgedOff: c.lift.judgedOff, verdict: c.lift.verdict }, source: src2 });
     }
-    qd.push({ day: jd, metric: "own:_reach:summary", scope: "all", value: sum.usedCounted, n: sum.held, detail: { ...sum, coverage: { parts: cov.parts, usedMarker: cov.usedMarker, reflectTarget: cov.reflectTarget, liftOnly: cov.liftOnly, mech: cov.mech, via: cov.via, untyped: cov.untyped.length }, old: { usedGap: oldUsed, reflectGap: oldRefl, parts: cs.length } }, source: src2 });
+    qd.push({ day: jd, metric: "own:_reach:summary", scope: "all", value: sum.usedCounted, n: sum.held, detail: { ...sum, coverage: { parts: cov.parts, usedMarker: cov.usedMarker, reflectTarget: cov.reflectTarget, liftOnly: cov.liftOnly, mech: cov.mech, via: cov.via, untyped: cov.untyped.length }, old: { usedGap: oldUsed, reflectGap: oldRefl, parts: cs.length }, byPlace: partPlaceDetail(byPlace) }, source: src2 });
     const { error } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" });
     if (error) throw new Error(error.message);
     console.log(`書いた: quality_daily ${qd.length}行（${jd}）`);

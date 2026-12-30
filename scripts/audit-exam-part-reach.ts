@@ -15,6 +15,8 @@ import { DEFAULT_CASSETTE_DIR, examCacheRoot, readEntry } from "./lib/llm-casset
 import { brainCallKeysOf, examPairsOf, promptTextOfBody, realmissLabelsOf, type ExamPairStats, type ExamRow } from "./lib/exam-part-reach";
 import { aixVocab } from "./lib/part-reach-inputs";
 import { PART_ROWS, partMarkerCoverage, partReachLines, partReachSummary, partReachTable, type ReachPair, type ReachTurn } from "../app/lib/part-reach";
+// 2026-12-30 統括役（#1770・#2066）: 手ごとの4つ（毎朝の own:_reach:summary の detail.byPlace と同じ関数）
+import { partPlaceDetail, partPlaceLines, partPlacesOf, partReachByPlace } from "./lib/part-place";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const list = (s: string): string[] => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -63,6 +65,9 @@ const cs = partReachTable(turns, { rows, vocab, pairs });
 const label = night ? `実際の外れ ${night}（${on.map((x) => x.split("-").pop()).join(",")}）` : `${on.join(",")}${off.length ? ` 対 ${off.join(",")}` : ""}`;
 const lines = partReachLines(cs, `試験 ${label}`);
 console.log(lines.join("\n"));
+const places = partPlacesOf(rows);
+const byPlace = partReachByPlace(cs, places);
+console.log(partPlaceLines(byPlace, `試験 ${label}`, places).join("\n"));
 const lineKeys = new Set(turns.flatMap((t) => Object.keys(t.lines ?? {})));
 const cov = partMarkerCoverage(rows, undefined, lineKeys);
 console.log(`- 表の目印: 部品 ${cov.parts}・使うの目印 ${cov.usedMarker}・反映を番で数える ${cov.reflectTarget}（lift だけ ${cov.liftOnly}）・仕組み ${cov.mech}・外へ渡す ${cov.via}・型が表に無い ${cov.untyped.length}`);
@@ -72,7 +77,7 @@ if (write) {
   // 数だけ（部品の鍵・名・持ち主・数・欠けの理由＝コードの決まった文）。本文・目印の中身・勧めの一手は書かない
   target = write === "auto" ? join(examCacheRoot(), "exam-part-reach", `${night ? `rt-${night}` : on[0]}.json`) : write;
   const s = partReachSummary(cs);
-  const body = { at: new Date().toISOString(), night, on, off, keys: only, summary: s, coverage: cov, stats, rows: cs, morning: lines[0].replace(/^#+\s*/, "") };
+  const body = { at: new Date().toISOString(), night, on, off, keys: only, summary: s, coverage: cov, stats, rows: cs, byPlace: partPlaceDetail(byPlace), morning: lines[0].replace(/^#+\s*/, "") };
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, JSON.stringify(body, null, 1));
   // latest.json は実際の外れの晩の組だけ（手で流した別のラベルが試験の輪の「今の数」を上書きしない）

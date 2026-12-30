@@ -69,13 +69,15 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
   {
     id: "situation", no: "①", label: "状況の読み（統括の入口）", stage: "conductor", reads: ["aixmeta_rag"],
     key: "統括の入口の読み（conductor-intake）と統括メタ（conductor-meta）が ⓪ の近い番（その時竹内さんがどうしたか）を見て、今の状況・ステータス・お客様の型を読む",
-    files: ["app/lib/conductor-intake.ts", "app/lib/conductor-meta.ts"], rows: ["conductor.intake"],
+    // 2026-12-30 統括役（#1770・#2066「今ある部品を全部どこかの手に置き」）: ブレインの材料の部品（part-reach の PART_ROWS）が読む地図の行で、どの手の rows にも無かった物を置いた
+    //   （時系列の窓・前に送った文の照らし合わせ・話題の済み開き・今果たせる約束＝① の時間・約束・関係）。部品の手は scripts/lib/part-place.ts がこの rows から引く
+    files: ["app/lib/conductor-intake.ts", "app/lib/conductor-meta.ts"], rows: ["conductor.intake", "read.timeline_wide", "read.exchange", "read.topic_state", "read.now_fulfillable"],
     gap: "入口は ⓪ の答えを読まない・入口の答えは材料を組み終えた所より中央 3.6秒遅れ（#2064 本番 785番）・入口の答えが締めに間に合った番 0/189（作業員W1 12/29）",
   },
   {
     id: "brain_read", no: "②", label: "ブレインの読み（今の番の AIX-META・地図と木より先）", stage: "read", reads: ["aixmeta_rag", "situation"],
     key: "ブレインがまず今の番を読む（今の番の AIX-META＝段階・お客様が求めている事・気持ち・温度感・押し引き・人物の型）・⓪ の近い番と ① の状況を読む・ここではまだ一手を決めない（253a706b）",
-    files: ["app/lib/brain-core.ts", "app/lib/brain-layers.ts"], rows: ["read.brain"],
+    files: ["app/lib/brain-core.ts", "app/lib/brain-layers.ts"], rows: ["read.brain", "read.seven"], // 2026-12-30 統括役（#1770）: 竹内さんの7つの欄と潜在の4欄（read.seven）は今の番の読み
     gap: "今の本番ではブレインは1回の呼び出しで、前の番の AIX-META と地図・木の行を同時に材料として読む＝地図の駅は決まり（apply-route-map）でブレインの読みより前に決まり、ブレインの読みを地図と木の鍵にする口が無い・地図の次の AIX が探す約束の返信を物件を送るへ引っぱった（#2055・当てはめの輪 12/28 探す約束の30番で道 P0 28→P1 13）",
   },
   {
@@ -122,7 +124,7 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
   {
     id: "act", no: "一手", label: "一手（ブレインに戻す・返信か AIX か・組と順番）", stage: "combo", reads: ["aixmeta_rag", "situation", "brain_read", "map_pos", "tree", "goal", "check_order"],
     key: "ブレインに戻す: ② の読みと ③〜⑤ の数（指標）と ⑥ の順で、ブレインが返信か AIX か・AIX の種類とピッカー・返信と AIX の組と順番を決める（P0 9eb6aa9c）",
-    files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo"],
+    files: ["app/lib/brain-core.ts"], rows: ["read.brain", "conductor.combo", "read.ack_confirm", "conductor.aix_desk"], // 2026-12-30 統括役（#1770）: 了承の番の約束を果たす AIX の道・AIX の統括（どのボタン×ピッカー・差し戻し）は一手
     gap: "今の本番は ② の読みと一手が同じ1回の呼び出し（読んでから数を見て決める形になっていない）・⓪ の近い番の竹内さんの一手が届く口は入口の意見の1行（conductor.near）だけ・表と match_conductor_focus は組の型（actual.shape・1,563/1,578行）を持つが、読む側の NearTurnRow（conductor-near-opinion.ts）が route・aix・picker だけを取る＝⓪ から返信と AIX の組は届かない（作業員W1・W2 12/29）",
   },
   {

@@ -248,6 +248,106 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_BUDGET_AUTO_OPENAI: "ops", // #1144
   LEARN_DB_RETENTION_MODE: "ops", // #1420
   BRAIN_FRESH_VOLATILE_LAST: "ops", // #1182 入力の並び（キャッシュ）
+  // ══ 2026-12-30 統括役（台帳 #1770・#2066「今ある部品を全部どこかの手に置き」）: ブレインの材料の部品（app/lib/part-reach.ts の PART_ROWS）の名前のスイッチで、
+  //   連携の地図にもこの表にも無かった 87本（台帳の行の無いスイッチ・12/29 の棚卸しは台帳の行だけを数えていた＝部品 161 のうち手に置けたのは 56）。
+  //   置き方の線は上と同じ（名前と段の名簿 switch-stage.ts の注を読んで統括役が決めた）。部品の手は scripts/lib/part-place.ts がこの表と地図の行から引く
+  // ─ ⓪ 番の頭の RAG
+  BRAIN_OWNER_BOOK: "aixmeta_rag", // 部品 owner_book_cards
+  // ─ ① 状況（入口の統括へ渡す物・約束の帳面・時間）
+  CONDUCTOR_INTAKE_ROUTE: "situation", // 部品 intake_route
+  CONDUCTOR_INTAKE_ESTIMATE: "situation", // 部品 intake_estimate
+  CONDUCTOR_DEAL_FLOW_LINE: "situation", // 部品 deal_flow_intake
+  CONDUCTOR_INTAKE_STAFF_REFRESH: "situation", // 部品 intake_staff_refresh
+  CONDUCTOR_FOCUS_GUARD: "situation", // 部品 focus_guard
+  CONDUCTOR_EXCHANGE_LEDGER: "situation", // 部品 exchange_intake
+  CONDUCTOR_TODOS: "situation", // 部品 conductor_todos
+  PROMISE_CALL_VIEW_FULFIL: "situation", // 部品 overdue_call_view
+  PROMISE_CHECK_NO_SENT_CLOSE: "situation", // 部品 overdue_check_strict
+  PROMISE_PICKUP_NO_CHECK_CLOSE: "situation", // 部品 overdue_pickup_strict
+  PROMISE_ESTIMATE_KEEP_ALT: "situation", // 部品 estimate_keep_alt
+  OUR_PARTS_PROMISE_WIDE: "situation", // 部品 our_parts_wide
+  LEDGER_ESTIMATE_DECL_WIDE: "situation", // 部品 estimate_decl_wide
+  BRAIN_RULE6_OPEN_PROMISE: "situation", // 部品 rule6_open・rule6_open_turn
+  SENT_CONFIRMED_NOTE: "situation", // 部品 sent_confirmed
+  UNANSWERED_ASKS_LINE: "situation", // 部品 unanswered
+  MOVE_IN_LINE: "situation", // 部品 move_in_line
+  BRAIN_FULFIL_TURN: "situation", // 部品 fulfil_turn
+  CHECK_RESULT_STATE: "situation", // 部品 check_result_state
+  APPLICATION_LINE_DOCS_ONLY: "situation", // 部品 application_line_docs_only
+  BRIEF_READ_EXTRA: "situation", // 部品 brief_read_extra
+  // ─ ② 今の番の読み（物件の話・反応・設備・材料の読み）
+  PICKUP_WHY_TO_BRAIN: "brain_read", // 部品 pickup_why
+  PICKUP_WHY_PENDING_MATCH: "brain_read", // 部品 pickup_why_pending
+  SIP_JUDGE: "brain_read", // 部品 pickup_why_sip
+  BRAIN_ESTIMATE_REACTION: "brain_read", // 部品 estimate_reaction
+  REACTION_PASS_WIDE: "brain_read", // 部品 pass_wide
+  EQUIPMENT_WISH_LOOKUP: "brain_read", // 部品 equip_wish
+  EQUIP_INSTALL_ONLY_SPLIT: "brain_read", // 部品 equip_install_only
+  EQUIP_TEXT_LOOSE: "brain_read", // 部品 equip_text_loose
+  CURRENT_PROPERTY_NAME_REPAIR: "brain_read", // 部品 current_property_name_repair
+  ESTIMATE_MULTI_PROPS: "brain_read", // 部品 estimate_multi_props
+  MOVE_IN_GENERAL_QUESTION_LINE: "brain_read", // 部品 move_in_general
+  BRAIN_MATERIAL_MISS_NOTE: "brain_read", // 部品 material_miss_note
+  BRAIN_MATERIAL_FETCH: "brain_read", // 部品 material_fetch_got
+  BRAIN_ROUTE_TYPE_MATERIAL: "brain_read", // 部品 route_type_material
+  BRAIN_FAST_SLOW: "brain_read", // 部品 fast_slow
+  PROPERTY_CONDITION_TIERS: "brain_read", // 部品 condition_tiers
+  CONDITION_MAP_LINE: "brain_read", // 部品 condition_map
+  // ─ ③ 地図の位置（駅の状態・分かれ道・細かい状態）
+  STATION_STATE_LINE: "map_pos", // 部品 station_state
+  ROUTE_MINDSET_LINE: "map_pos", // 部品 mindset_station
+  STATION_OURS_SPLIT_LINE: "map_pos", // 部品 station_ours_split
+  BRANCH_SPLIT_LINE: "map_pos", // 部品 branch_split
+  VIEWED_STATE_LINE: "map_pos", // 部品 viewed_state
+  VIEWING_LAPSED_BRANCH: "map_pos", // 部品 route_lapsed_viewing
+  ROUTE_SUBSTATE_ALSO_AT: "map_pos", // 部品 substate_also_at
+  SUBSTATE_CONTEXT: "map_pos", // 部品 substate_context
+  SUBSTATE_MULTI_STATION: "map_pos", // 部品 substate_multi_station
+  ROUTE_ARMS_LINE: "map_pos", // 部品 route_arm
+  // ─ ④ 木
+  SCENE_TREE_LINE: "tree", // 部品 scene_tree
+  // ─ ⑤ その先とゴール（次の一手の候補・逆算）
+  ROUTE_NEXT_STONE_LINE: "goal", // 部品 next_stone
+  BACKPLAN_NEXT_STONE: "goal", // 部品 backplan_next_stone
+  STRATEGY_TABLE_LINE: "goal", // 部品 route_strategy
+  DEAL_FLOW_PRE_APPLY_LINE: "goal", // 部品 deal_flow_pre_apply
+  ACK_SOFT_NEXT: "goal", // 部品 ack_soft_next
+  VACATE_VIEWING_HOLD_FIRST: "goal", // 部品 vacate_viewing_hold
+  APPLY_ROUTE_PATH_LINE: "goal", // 部品 route_path_line
+  ROUTE_MOVE_IN_LATER_SPLIT: "goal", // 部品 route_move_in_later_split
+  // ─ ⑥ 確かめの順
+  CHECK_ORDER_GUIDE: "check_order", // 部品 check_order_guide
+  CHECK_NOW_POSSIBLE_LINE: "check_order", // 部品 check_now_possible
+  // ─ 一手（返信か AIX か・AIX の道・決め打ちの下げ）
+  AIX_DICTIONARY_LINE: "act", // 部品 aix_dictionary
+  AIX_STATE_CARD: "act", // 部品 aix_state_card
+  ACK_PICKUP_AIX_PATH: "act", // 部品 ack_pickup_path
+  ACK_PICKUP_SEARCH_NOW: "act", // 部品 ack_pickup_search_now
+  ACK_FORM_COUNT_WITH_AIX: "act", // 部品 ack_form_count_aix
+  BRAIN_DEMOTE_ANSWERABLE_DIRECT: "act", // 部品 answerable_direct_fired・demote_answerable_direct
+  SEARCH_CHOICE_TWO_MODE_SPLIT: "act", // 部品 search_choice_two_mode
+  SEND_COMBO_TABLE: "act", // 部品 send_combo
+  FIRST_CONTACT_AREA_ASK: "act", // 部品 first_contact_area_ask・first_contact_area_ask_two_stage
+  BRAIN_MESSAGE_PLAN: "act", // 部品 message_plan
+  COMPANY_FACT_CHECK_DIRECT: "act", // 部品 company_fact_check_direct
+  BRAIN_TIERS_KEEP_PICKUP_AIX: "act", // 部品 tiers_keep_pickup_aix
+  AIX_CATALOG_LEARNED: "act", // 部品 aix_catalog_learned
+  AIX_DESK_REVIEW_REPLY: "act", // 部品 aix_desk_review
+  VIEWING_CONFIRMED_ACK_WAIT: "act", // 部品 viewing_confirmed_ack
+  COND_PICKUP_SENT_FIRST: "act", // 部品 cond_pickup_sent_first
+  // ─ 下流: 返信の書き手（会社の事実・契約条件の網・書き出し）
+  PRORATED_RENT_LINE: "writer", // 部品 prorated_rent_line
+  COMPANY_FACT_BROKERAGE_FEE: "writer", // 部品 brokerage_fee_sumora・brokerage_fee_ieyasu_giga
+  COMPANY_FACT_SWITCH_AGENCY: "writer", // 部品 switch_from_other_agency
+  COMPANY_FACT_RESIDENTIAL_ONLY: "writer", // 部品 residential_only
+  COMPANY_FACT_WHERE_AGENCY: "writer", // 部品 where_agency
+  COMPANY_FACT_VIEWING_AREA: "writer", // 部品 viewing_area
+  COMPANY_FACT_PAYMENT_TRANSFER_FIRST: "writer", // 部品 payment_transfer_first
+  CONTRACT_TERMS_PET_CLEANING: "writer", // 部品 contract_pet_cleaning
+  BRAIN_OPENER_SCHEMA: "writer", // 部品 opener_schema
+  BACKPLAN_TO_WRITER: "writer", // 部品 backplan_to_writer
+  // ─ 下流: 費用と運用
+  BRAIN_FRESH_STABLE_ORDER: "ops", // 部品 fresh_stable_order
 };
 
 /** 表の点検（純）: 知らない手の id・地図の行と二重に置いた名前 */
