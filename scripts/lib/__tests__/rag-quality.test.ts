@@ -8,6 +8,7 @@ import {
   ragCallsHourOf, ragFallLinesOf, ragGoldTextOf, ragLeakFree, ragMedian, ragMetaSplitOf, ragQualityMetricOf, ragQualityRowsOf, ragRateOf, ragTurnScoreOf, ragUndecided,
   writerExamplesQueryOf, ragKnowledgeListsOf, ragAtTimeOf, ragMirrorOverlapOf, ragWatchKnOf, ragWatchBucketOf, ragPoolGoldOf, ragPoolMarkOf, ragDot, writerCustomerMessageOfDesc, writerSearchStateOf, WRITER_ALLOWED_STATES, ragTurnInputsOf, ragPrevDecisionOf, ragTpoOf,
   ragFilterDropOf, ragFilterDropSplitOf, ragFilterDropLines, ragNextStatusOf, RAG_DROP_CLOSE_LINE,
+  ragFetch60LineOf, ragFetch60SrcOf, ragKnowledgeMirrorFetchOf, ragStateFilterDetailOf, ragWatchRowsOf,
   type RagConvMsg, type RagDecision, type RagItem, type RagMsg, type RagTurnScore,
 } from "../rag-quality";
 import { STATE_SEARCH_ALIASES } from "../../../app/lib/line-reply-prompts";
@@ -254,6 +255,67 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   ok(!!o1 && o1.layer === "fresh" && !o1.filterOn && !!o2 && o2.layer === "combined" && o2.filterOn, "層の無い古い行は 12＝fresh・60＝combined");
   ok(ragWatchKnOf(null, 30, F) === null && ragWatchKnOf("fresh", null, F) === null && ragWatchKnOf("fresh", 7, F) === null && ragWatchKnOf("combined", 12, F) === null && ragWatchKnOf("x", 30, F) === null, "分けられない・読めない番は null");
   ok(ragWatchBucketOf(null) === "unknown" && ragWatchKnOf("fresh", 30, 24)?.mirrorable === false, "読めない組の名・写しの引く数が足りない時は写せない");
+  // 2026-12-31 7時台 W1（台帳 #2092 ②）: 引く数のスイッチ on の今の発言の層（60本から落として12）・写しの引く数（off の間は 30 のまま）・off の間は前の読みと1字も同じ
+  const w5 = ragWatchKnOf("fresh", 60, 60), w6 = ragWatchKnOf("fresh", 60, F);
+  ok(!!w5 && w5.layer === "fresh" && w5.filterOn && w5.keep === 12 && w5.mirrorable && ragWatchBucketOf(w5) === "fresh-on" && !!w6 && !w6.mirrorable, "fresh・60本＝絞り on（引く数のスイッチ on・60本から落として12）・写しが30本なら写せない");
+  ok(ragWatchKnOf(null, 60, 60)?.layer === "combined" && ragWatchKnOf(undefined, 60, 60)?.keep === 30, "層の無い古い行の 60 は今まで通り combined（引く数のスイッチより前の行）");
+  // 前の読み（9787e5a19 の ragWatchKnOf をそのまま写した物）と、層・行の数・写しの引く数の全部の組で同じ（違うのは fresh の 60 だけ＝off の間の本番に出ない）
+  const prevWatch = (layer: string | null | undefined, nn: number | null | undefined, fetch: number) => {
+    if (typeof nn !== "number" || !Number.isFinite(nn)) return null;
+    const ly = layer === "fresh" || layer === "combined" ? layer : null;
+    if (ly === "fresh" || (ly === null && nn === 12)) {
+      if (nn === 12) return { layer: "fresh", filterOn: false, keep: 12, mirrorable: 12 <= fetch };
+      if (nn === 30) return { layer: "fresh", filterOn: true, keep: 12, mirrorable: 30 <= fetch };
+      return null;
+    }
+    if (ly === "combined" || (ly === null && nn === 60)) {
+      if (nn === 30) return { layer: "combined", filterOn: false, keep: 30, mirrorable: 30 <= fetch };
+      if (nn === 60) return { layer: "combined", filterOn: true, keep: 30, mirrorable: 60 <= fetch };
+      return null;
+    }
+    return null;
+  };
+  const diffs: string[] = [];
+  for (const ly of ["fresh", "combined", null, undefined, "x"]) for (const nn of [null, undefined, Number.NaN, 0, 7, 12, 29, 30, 31, 59, 60, 61, 90]) for (const fe of [12, 24, 30, 59, 60, 90]) {
+    if (ly === "fresh" && nn === 60) continue;
+    if (JSON.stringify(ragWatchKnOf(ly, nn, fe)) !== JSON.stringify(prevWatch(ly, nn, fe))) diffs.push(`${ly}/${nn}/${fe}`);
+  }
+  ok(diffs.length === 0 && prevWatch("fresh", 60, 60) === null, `前の読みと同じ（fresh の 60 のほか全部の組・違い ${diffs.slice(0, 5).join(",")}）`);
+  ok(ragKnowledgeMirrorFetchOf(F, false, false) === F && ragKnowledgeMirrorFetchOf(F, true, false) === F && ragKnowledgeMirrorFetchOf(F, false, true) === F && ragKnowledgeMirrorFetchOf(F, true, true) === 60,
+    "写しの引く数: off の間は 30（絞り off・on とも）・引く数のスイッチ on は絞り on の番だけ 60");
+  // 見張りの番の写しの行は本番がその番で引いた数まで（その時にあった行だけにした後で頭 n 本）
+  const T0 = 1_000;
+  const r60 = Array.from({ length: 60 }, (_, i) => ({
+    id: `kn${String(i).padStart(2, "0")}`, sim: 1 - i / 100, atMs: i === 3 || i === 5 ? T0 + 1 : T0 - 1, conv: null as string | null,
+    conversation_state: i < 30 ? (i % 6 === 0 ? "hearing" : "proposing") : "hearing",
+  }));
+  const r30 = r60.slice(0, 30);
+  ok(ragWatchRowsOf(r30, 30).length === 30 && ragWatchRowsOf(r30, null).length === 30 && ragWatchRowsOf(r30, undefined).length === 30 && ragWatchRowsOf(r30, 60).length === 30
+    && ragWatchRowsOf(r30, 12).map((r) => r.id).join() === r30.slice(0, 12).map((r) => r.id).join() && ragWatchRowsOf(r30, 30) !== r30, "行が n 本以下ならそのまま（写し）・多い時は頭 n 本");
+  const used = ["kn00", "kn02", "kn11", "kn13", "kn14", "kn24"];
+  const mirrorOf = (rows: typeof r60, nn: number, filterOn: boolean, keep: number, cut: boolean) => {
+    const at = ragAtTimeOf(rows, T0);
+    const l = ragKnowledgeListsOf({ prodRows: cut ? ragWatchRowsOf(at, nn) : at, goldRows: [], convStatus: "hearing", filterOn });
+    return JSON.stringify(ragMirrorOverlapOf(l.prod.map((r) => r.id), used, keep));
+  };
+  // off の間（写しは30本以下）: 12本の番（絞り off・上位12）・30本の番（絞り on・上位12／絞り off・上位30）は前の写し（頭 n 本に切らない）と同じ重なり
+  ok(mirrorOf(r30, 12, false, 12, true) === mirrorOf(r30, 12, false, 12, false) && mirrorOf(r30, 30, true, 12, true) === mirrorOf(r30, 30, true, 12, false)
+    && mirrorOf(r30, 30, false, 30, true) === mirrorOf(r30, 30, false, 30, false) && mirrorOf(r30, 12, false, 12, true) !== "null", "off の間の見張りの重なりは前と同じ（12本・30本の番）");
+  ok(ragWatchRowsOf(ragAtTimeOf(r30, T0), 12).length === 12 && ragAtTimeOf(ragWatchRowsOf(r30, 12), T0).length === 10, "送信より後の行を外してから頭 n 本（外す前に切ると12本に足りない）");
+  // on の会話（写しは60本）: 本番が30本を引いた番は頭30本から絞る（60本から絞ると本番に無かった行が入る）・60本の番は60本から
+  const kept = (nn: number) => ragKnowledgeListsOf({ prodRows: ragWatchRowsOf(ragAtTimeOf(r60, T0), nn), goldRows: [], convStatus: "hearing", filterOn: true }).prod.length;
+  ok(kept(30) === 7 && kept(60) === 35, `本番が30本の番は30本から（${kept(30)}）・60本の番は60本から（${kept(60)}）`);
+  // 晩の記録の detail.extra.state_filter: on の番が 0 の晩は前の字と1字も同じ・鍵の組は 12/31 の晩の記録（quality_daily rag:knowledge:top・day 2026-12-31）と同じ
+  const fl = { decided: 3, hit: 1, rate: 0.333 }, dr = { n: 2, by_now: { hearing: 1 } };
+  const base = { src: "コードの既定 all（本番のスイッチの記録 0000abcd・最後に見た 2026-12-31 01:50 JST）", onTurns: 5, offTurns: 2, oracleFiltered: 1, flipped: fl, drops: dr };
+  const d0 = ragStateFilterDetailOf({ ...base, fetch60: { turns: 0, src: "コードの既定 off" } });
+  ok(JSON.stringify(d0) === JSON.stringify({ src: base.src, on_turns: 5, off_turns: 2, oracle_filtered: 1, flipped: fl, drops: dr }), "引く数 60 の番が 0 の晩の state_filter は前の字（9787e5a19 の audit の形）と同じ");
+  ok(Object.keys(d0).sort().join(",") === ["drops", "flipped", "off_turns", "on_turns", "oracle_filtered", "src"].join(","), "鍵の組は 12/31 の晩の記録と同じ");
+  const d1 = ragStateFilterDetailOf({ ...base, fetch60: { turns: 4, src: "表の段 pct:10" } });
+  ok(Object.keys(d1).join(",") === "src,on_turns,off_turns,oracle_filtered,flipped,drops,fetch60" && JSON.stringify(d1.fetch60) === JSON.stringify({ turns: 4, src: "表の段 pct:10" }), "on の番がある晩だけ最後に fetch60（番の数と出どころ）");
+  ok(ragFetch60LineOf(0, "表の段 all") === null && (ragFetch60LineOf(3, "表の段 all") ?? "").includes("3番") && (ragFetch60LineOf(3, "表の段 all") ?? "").includes("表の段 all"), "on の番が 0 の晩は1行も足さない");
+  ok(ragFetch60SrcOf(["pct:10"], "all", "on") === "表の段 pct:10" && ragFetch60SrcOf([], "pct:50", "on") === "本番の BRAIN_RAG_KNOWLEDGE_FETCH60_STAGE=pct:50"
+    && ragFetch60SrcOf([], undefined, "on") === "本番の BRAIN_RAG_KNOWLEDGE_FETCH60=on" && ragFetch60SrcOf([], undefined, undefined) === "コードの既定 off", "引く数のスイッチの出どころ（表の行 → 本番の記録 → コードの既定 off）");
 }
 // ⑪ 晩の台本の入力の作り（書き手の今回の文・段階・番の入力・前の判断・TPO）
 {
@@ -312,6 +374,7 @@ const S = (text: string | null): RagMsg => ({ sender: "staff", text });
   ok(RAG_QUALITY_SPECS.knowledge.k === 12 && RAG_QUALITY_SPECS.knowledge.fetch === 30 && RAG_QUALITY_SPECS.knowledge.line === null, "写しの件数（ナレッジ・段階の絞りが on の時の 30本→12）");
   has(BC, "if (brainRagStateFilterOn()) ragKnowledgeRaw = filterKnowledgeByState(ragKnowledgeRaw, convStatus, isFreshLayer ? 12 : 30);", "ナレッジの段階の絞り");
   has("app/lib/brain-rag-state-filter.ts", 'return stagedOn("BRAIN_RAG_STATE_FILTER", env, STAGE_ALL);', "段階の絞りのコードの既定は all");
+  has("app/lib/brain-rag-state-filter.ts", 'return stagedOn("BRAIN_RAG_KNOWLEDGE_FETCH60", env, STAGE_OFF);', "引く数のスイッチのコードの既定は off（晩の数えの FETCH60_DEFAULT と同じ・#2092 ②）");
   has("app/lib/brain-rag-state-filter.ts", "const keep = (r: T) => !st || !r.conversation_state || !STATUS_VOCAB.has(r.conversation_state) || r.conversation_state === st;", "段階の絞りの決まり（写しは同じ関数を使う）");
   // 書き手の返信の手本
   has(GR, 'const lastStaffPart = lastStaffMessage ? `[前返信]${safeSlice(lastStaffMessage, 100)} ` : "";', "前の返信の部分");

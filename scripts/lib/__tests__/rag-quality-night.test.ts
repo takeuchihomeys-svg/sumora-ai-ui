@@ -103,8 +103,22 @@ void (async () => {
   ok(iGate > 0 && iRead > iGate, "関所は DB を読む前");
   ok(src.includes('sb.from("brain_switch_versions").select("hash, switches, last_seen_at").order("last_seen_at", { ascending: false }).limit(1)'), "本番のスイッチの記録は最新の1行だけ読む");
   ok((src.match(/\.switches\b/g) ?? []).length === 1 && src.includes("parseSwitchText(String(row.switches"), "スイッチの記録の文は parseSwitchText に渡すだけ（出力しない）");
-  ok(src.includes("for (const k of [STATE_FILTER_SWITCH, `${STATE_FILTER_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k];"), "取るのは段階の絞りの2つの名だけ");
+  ok(src.includes("for (const k of [STATE_FILTER_SWITCH, `${STATE_FILTER_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k];"), "取るのは段階の絞りの2つの名（引く数のスイッチの2つの名は下の行・ほかの名は取らない）");
   ok(src.includes("stageOn(STATE_FILTER_SWITCH, conv, prodSw, overrides, STATE_FILTER_DEFAULT)"), "段は本番と同じ順（表の行 → 記録の値 → コードの既定）");
+  // 2026-12-31 7時台 W1（台帳 #2092 ②）: 引く数のスイッチ（表の行と本番の記録は今ある1回ずつの読みに足すだけ・番ごとの読みは増やさない・off の間は今と1字も同じ）
+  ok((src.match(/sb\.from\("rollout_overrides"\)/g) ?? []).length === 1 && src.includes('.in("switch_name", [STATE_FILTER_SWITCH, FETCH60_SWITCH]).limit(10);')
+    && (src.match(/sb\.from\("brain_switch_versions"\)/g) ?? []).length === 1, "表と本番の記録の読みは1回ずつのまま（引く数の名は同じ読みに足す）");
+  ok(src.includes("for (const k of [FETCH60_SWITCH, `${FETCH60_SWITCH}_STAGE`]) if (sw[k] !== undefined) prodSw[k] = sw[k];") && (src.match(/prodSw\[k\] = sw\[k\]/g) ?? []).length === 2, "記録から取るのは絞りと引く数の2つずつの名だけ");
+  ok(src.includes('const FETCH60_SWITCH = "BRAIN_RAG_KNOWLEDGE_FETCH60";') && src.includes('const FETCH60_DEFAULT: Stage = { kind: "off" };')
+    && readFileSync(join(ROOT, "app/lib/brain-rag-state-filter.ts"), "utf8").includes('return stagedOn("BRAIN_RAG_KNOWLEDGE_FETCH60", env, STAGE_OFF);'), "引く数のスイッチの名と既定 off（本番の stagedOn と同じ）");
+  ok(src.includes('const fetch60Of = (conv: string) => STATE_FILTER_ARG === "auto" && stageOn(FETCH60_SWITCH, conv, prodSw, overrides, FETCH60_DEFAULT);'), "引く数の段も本番と同じ順・手の数え（--state-filter=on|off）は off");
+  ok(src.includes("const sf = ((data ?? []) as RolloutOverride[]).filter((o) => o.switch_name === STATE_FILTER_SWITCH);") && src.includes("if (sf.length) filterSrc = `表の段 ${sf.map((o) => o.stage).join(\"・\")}`;")
+    && src.includes("const eff = overrides.some((o) => o.switch_name === STATE_FILTER_SWITCH) ? null"), "絞りの訳は絞りの行だけで作る（引く数の行が無い間は今と同じ字）");
+  ok(src.includes("match_count: ragKnowledgeMirrorFetchOf(spK.fetch, j.filterOn, j.fetch60),") && src.includes("ragWatchKnOf(j.watchLayer, j.watchN, ragKnowledgeMirrorFetchOf(spK.fetch, j.filterOn, j.fetch60))")
+    && src.includes("prodRows: ragWatchRowsOf(ragAtTimeOf(kp, j.sendAtMs), j.watchN),") && !src.includes("match_count: spK.fetch,"), "RPC と見張りの写しは同じ引く数（見張りの番は本番がその番で引いた数まで）");
+  ok((src.match(/await rpc<KnRow>\(/g) ?? []).length === 2, "ナレッジの RPC は番ごとに2回のまま（本番の問い・正解の文）");
+  ok(src.includes("state_filter: ragStateFilterDetailOf({") && src.includes("const f60 = ragFetch60LineOf(side.fetch60Turns, fetch60Src); if (f60) console.log(f60);")
+    && src.includes("if (filterOn) { side.filterOnTurns++; if (fetch60) side.fetch60Turns++; } else side.filterOffTurns++;"), "on の番が 0 の晩は detail も出力も前と同じ（数えるのは絞り on の番だけ）");
   const iWatch = src.indexOf("kn.extra.mirror_watch = {"), iRows = src.indexOf("const rows = ragQualityRowsOf(DAY, per);");
   ok(iWatch > 0 && iRows > iWatch && src.includes('select("day, metric, value, mr:detail->extra->mirror->>rate")'), "重なりの見張りは行を作る前に detail へ（前の晩の重なりを読む）");
   const iTail = src.indexOf("console.log(ragNightTailOf("), iEnd = src.lastIndexOf("})().catch(");
