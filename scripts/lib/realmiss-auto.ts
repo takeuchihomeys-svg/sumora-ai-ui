@@ -155,8 +155,9 @@ export type NightRun = {
   night?: RealmissNightRecord | null;
 };
 export type RealmissNightsFact = { since: string; runs: NightRun[] };
-/** 2026-12-30 W2（#1918 (c)）: partial＝一部落ち（両脚がそろわない問題がある・黄）・unreadable＝読めない（比べの行が out.log に無い晩） */
-export type NightState = "ok" | "not_stacked" | "broken" | "running" | "waiting" | "partial" | "unreadable";
+/** 2026-12-30 W2（#1918 (c)）: partial＝一部落ち（両脚がそろわない問題がある・黄）・unreadable＝読めない（比べの行が out.log に無い晩）／
+ *  2026-12-30 W2（#1649）: thin＝数える問題が少ない（竹内さんの基準で比べた問題が線 REALMISS_STD_MIN より少ない・黄・一部落ちの7晩の数えには入れない） */
+export type NightState = "ok" | "not_stacked" | "broken" | "running" | "waiting" | "partial" | "thin" | "unreadable";
 
 const groupKind = (label: string): "main" | "on" | null => (/^rt-main-\d{4}[a-z]?$/.test(label) ? "main" : /^rt-on-\d{4}[a-z]?$/.test(label) ? "on" : null);
 const mmddOf = (label: string) => label.match(/^rt-(?:main|on)-(\d{4})/)?.[1] ?? null;
@@ -220,6 +221,7 @@ export function nightRunState(r: NightRun, nowMs: number): { state: NightState; 
     const lb = `main ${r.main.label}・全部 on ${r.on.label}`;
     if (s.state === "zero") return { state: "broken", why: `${lb}・${s.why}` };
     if (s.state === "partial") return { state: "partial", why: `${lb}・${s.why}` };
+    if (s.state === "thin") return { state: "thin", why: `${lb}・${s.why}` };
     if (s.state === "unreadable") return { state: "unreadable", why: `${lb}・${s.why}` };
     return { state: "ok", why: `${lb}・${s.why}` };
   }
@@ -234,15 +236,15 @@ export function nightRunState(r: NightRun, nowMs: number): { state: NightState; 
   return { state: "ok", why: `main ${r.main.label}・全部 on ${r.on.label}${r.compare ? `・比べた ${r.compare.compared}/${r.compare.total}` : ""}` };
 }
 
-export type RealmissTally = { nights: number; ok: number; notStacked: number; broken: number; open: number; /** 2026-12-30 W2（#1918 (c)） */ partial: number; unreadable: number };
+export type RealmissTally = { nights: number; ok: number; notStacked: number; broken: number; open: number; /** 2026-12-30 W2（#1918 (c)） */ partial: number; unreadable: number; /** 2026-12-30 W2（#1649） */ thin: number };
 /** 数える晩（since 以後・新しい方から n 晩）の状態の数（純関数） */
 export function realmissTally(f: RealmissNightsFact, nowMs: number, n = REALMISS_TALLY_NIGHTS): RealmissTally {
-  const t: RealmissTally = { nights: 0, ok: 0, notStacked: 0, broken: 0, open: 0, partial: 0, unreadable: 0 };
+  const t: RealmissTally = { nights: 0, ok: 0, notStacked: 0, broken: 0, open: 0, partial: 0, unreadable: 0, thin: 0 };
   for (const r of [...f.runs].filter((x) => x.key >= f.since).sort((a, b) => b.key.localeCompare(a.key)).slice(0, n)) {
     const s = nightRunState(r, nowMs).state;
     if (s === "waiting" && nowMs < nightStartMs(r.key)) continue; // まだ始まっていない晩は数えない
     t.nights++;
-    if (s === "ok") t.ok++; else if (s === "partial") t.partial++; else if (s === "unreadable") t.unreadable++; else if (s === "not_stacked") t.notStacked++; else if (s === "broken") t.broken++; else t.open++;
+    if (s === "ok") t.ok++; else if (s === "partial") t.partial++; else if (s === "thin") t.thin++; else if (s === "unreadable") t.unreadable++; else if (s === "not_stacked") t.notStacked++; else if (s === "broken") t.broken++; else t.open++;
   }
   return t;
 }
@@ -251,7 +253,7 @@ export function partialNightsOf(f: RealmissNightsFact, nowMs: number, key: strin
   return [...f.runs].filter((x) => x.key >= f.since && x.key <= key).sort((a, b) => b.key.localeCompare(a.key)).slice(0, n).filter((r) => nightRunState(r, nowMs).state === "partial").length;
 }
 // 一部落ち・読めないは数がある時だけ（前の字の形のまま）
-const tallyText = (t: RealmissTally) => `直近${t.nights}晩: 流れた ${t.ok}${t.partial ? `・一部落ち ${t.partial}` : ""}・積まれなかった ${t.notStacked}・壊れた ${t.broken}${t.unreadable ? `・読めない ${t.unreadable}` : ""}${t.open ? `・途中 ${t.open}` : ""}`;
+const tallyText = (t: RealmissTally) => `直近${t.nights}晩: 流れた ${t.ok}${t.partial ? `・一部落ち ${t.partial}` : ""}${t.thin ? `・数える問題が少ない ${t.thin}` : ""}・積まれなかった ${t.notStacked}・壊れた ${t.broken}${t.unreadable ? `・読めない ${t.unreadable}` : ""}${t.open ? `・途中 ${t.open}` : ""}`;
 /** 2026-12-30 W2（#1918 (c)・統括役「見込みと実の額のずれを晩ごとに並べる」）: 晩の控えの main の外れの1問の額（控えのある晩だけ・無ければ空） */
 /** 朝の1行に並べる main の外れの1問の額の晩の数（毎朝の1行を長くしない・流れの点検は7晩） */
 const MORNING_COST_NIGHTS = 3;
@@ -285,6 +287,8 @@ export function realmissMorningLine(f: RealmissNightsFact | null | undefined, no
   if (s.state === "broken") return `- ⚠ 昨晩（${mmddJa(key)}）の本物の外れの表が壊れた（${s.why}）・${t}${costTail(f, key, MORNING_COST_NIGHTS)}（#1707）`;
   // 2026-12-30 W2（#1918 (c)・統括役「一部落ちの晩に、落ちた問題の場面ごとの数を朝の1行の隣に出す」）: 一部落ちは黄（7晩で3回以上は ⚠）・場面ごとの数は why の中
   if (s.state === "partial") { const k = partialNightsOf(f, nowMs, key); return `- ${k >= REALMISS_PARTIAL_RED ? "⚠ " : ""}昨晩（${mmddJa(key)}）の本物の外れの表は一部落ち（${s.why}）・7晩で一部落ち ${k}回（${REALMISS_PARTIAL_RED}回で赤）・${t}${costTail(f, key, MORNING_COST_NIGHTS)}（#1918）`; }
+  // 2026-12-30 W2（#1649・統括役 12/30 16時台「数える問題が10問未満の晩は黄にする」）: 竹内さんの基準で比べた問題が少ない晩は黄の1行（一部落ちの7晩の数えには入れない）
+  if (s.state === "thin") return `- 昨晩（${mmddJa(key)}）の本物の外れの表は黄・数える問題が少ない（${s.why}）・${t}（#1649）`;
   if (s.state === "unreadable") return `- 昨晩（${mmddJa(key)}）の本物の外れの表は読めない（${s.why}）・${t}（#1918）`;
   if (s.state === "running" && jstHour(nowMs) >= 5 && jstHour(nowMs) < 12) return `- 昨晩（${mmddJa(key)}）の本物の外れの表はまだ終わっていない（${s.why}）・${t}（#1707）`;
   return null;
@@ -308,6 +312,8 @@ export function realmissFlowVerdict(f: RealmissNightsFact | null | undefined, no
       ? { state: "bad", why: `${head}一部落ちが7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤・${j.why}）${nw(j)}・${t}${cost}` }
       : { state: "ok", why: `${head}黄・一部落ち（${j.why}）・7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤）${nw(j)}・${t}${cost}` };
   }
+  // 2026-12-30 W2（#1649）: 数える問題が少ない晩は黄（流れてはいる＝赤にしない・数を出す）
+  if (j.state === "thin") return { state: "ok", why: `${head}黄・数える問題が少ない（${j.why}）${nw(j)}・${t}${cost}` };
   if (j.state === "unreadable") return { state: "unknown", why: `${head}読めない（${j.why}）${nw(j)}・${t}` };
   return { state: "bad", why: `${head}${j.state === "broken" ? "壊れた" : "積まれなかった"}（${j.why}）${nw(j)}・${t}${j.state === "broken" ? cost : ""}` };
 }

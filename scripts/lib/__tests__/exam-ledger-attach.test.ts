@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   runAttachOf, ledgerPatchOf, attachBucketOf, attachRunToDb, bundleLineOf, isBundleLine, isRealmissOnCmd, LEDGER_LINE_HEAD, LEDGER_LABELS_KEEP, ledgerAttachOn,
-  type RunAttach, type LedgerRowLite, type AttachDb,
+  type RunAttach, type LedgerRowLite, type AttachDb, type RealmissCompareLite,
 } from "../exam-ledger-attach";
 import { foldRow } from "../../exam-ledger-backfill";
 import { classifyOff } from "../off-reason";
@@ -38,6 +38,47 @@ t("全部 on の組（realmiss の --group=on）: 控えの on を試したス�
   assert.ok(!C_RE.test(a.line!) && isBundleLine(a.line), a.line!);
   assert.equal(runAttachOf({ job, result: { verdict: "x" }, note: null }).line, null); // 控えが無ければ結ばない
   assert.ok(bundleLineOf(3, null).includes("比べの控えが無い"));
+});
+
+// ①b 2026-12-30 W2（#1649・統括役 12/30 17時台「bundleLineOf は「並べる」にしてください（全部の数と竹内さんの基準の数を1行に並べる・判定の字は付けない）」）
+type OldCmp = { groupsOk?: boolean; all?: { n?: number; compared?: number; sureWorse?: string[]; sureBetter?: string[] }; guard?: { sureWorse?: string[] }; added?: { sureWorse?: string[] } };
+/** 2f79b3248 までの bundleLineOf の写し（竹内さんの基準の無い控えは、この1行と1字も同じでなければならない） */
+const oldBundleLineOf = (n: number, cmp: OldCmp | null | undefined): string => {
+  const u = (xs: string[]) => [...new Set(xs.map((x) => String(x).trim()).filter(Boolean))];
+  if (!cmp?.all) return `束 ${n}本で試した（個別の判定でない）: 比べの控えが無い（main の結果が無い・途中で止まった）`;
+  const down = u([...(cmp.all.sureWorse ?? []), ...(cmp.guard?.sureWorse ?? []), ...(cmp.added?.sureWorse ?? [])]).length;
+  const up = u(cmp.all.sureBetter ?? []).length;
+  const guardDown = (cmp.guard?.sureWorse ?? []).length;
+  return `束 ${n}本で試した（個別の判定でない・半分ずつで狭める）: 確かに下がった ${down}（守り ${guardDown}）・確かに上がった ${up}・比べた ${cmp.all.compared ?? "?"}/${cmp.all.n ?? "?"}${cmp.groupsOk === false ? "・組がそろっていない" : ""}`;
+};
+const CMP_OLD: OldCmp = { groupsOk: false, all: { n: 132, compared: 82, sureWorse: ["q1", "q2"], sureBetter: ["q3"] }, guard: { sureWorse: ["q2", "q9"] }, added: { sureWorse: [] } };
+const STD = { n: { owner: 50, ref: 32, none: 18 }, all: { n: 100, compared: 60, sureWorse: ["q2"], sureBetter: ["q3"] }, guard: { sureWorse: ["q2"] }, added: { sureWorse: [] as string[] } };
+t("竹内さんの基準の無い控え（止めた・札の表が読めない・前の版）と std.all の無い壊れた控えは、今までの1行と1字も同じ（付け直しが前の回の1行を書き換えない）", () => {
+  const bases: OldCmp[] = [CMP_OLD, { ...CMP_OLD, groupsOk: true }, { ...CMP_OLD, added: { sureWorse: ["q8"] } }, { all: {} }, { all: { n: 5, compared: 3, sureWorse: ["q1", " q1 ", ""], sureBetter: ["q2"] }, guard: { sureWorse: ["q1"] } }, {}];
+  const bads: Array<RealmissCompareLite["std"]> = [undefined, null, {}, { n: { ref: 3 } }, { all: undefined, guard: { sureWorse: ["q7"] } }];
+  for (const b of bases) for (const s of bads) assert.equal(bundleLineOf(4, { ...b, std: s }), oldBundleLineOf(4, b), JSON.stringify({ b, s }));
+  assert.equal(bundleLineOf(4, null), oldBundleLineOf(4, null)); assert.equal(bundleLineOf(4, undefined), oldBundleLineOf(4, undefined));
+});
+t("竹内さんの基準のある控え: 全部と竹内さんの基準を同じ物差し・同じ順で1行に並べ、参考の問題の数も並べる・組がそろっていないは最後に1つ", () => {
+  const line = bundleLineOf(2, { ...CMP_OLD, std: STD });
+  assert.equal(line, "束 2本で試した（個別の判定でない・半分ずつで狭める）: 全部 確かに下がった 3（守り 2）・確かに上がった 1・比べた 82/132｜竹内さんの基準 確かに下がった 1（守り 1）・確かに上がった 1・比べた 60/100・参考 32問・組がそろっていない");
+  const [whole, std] = line.split("｜");
+  assert.ok(whole.endsWith(oldBundleLineOf(2, { ...CMP_OLD, groupsOk: true }).split(": ")[1]), "全部の数は今までの数のまま");
+  assert.equal(std.split("・").filter((x) => x === "組がそろっていない").length, 1);
+  assert.equal(line.split("確かに下がった").length - 1, 2, "同じ物差しが2つだけ（全部・竹内さんの基準）");
+  assert.equal(bundleLineOf(2, { ...CMP_OLD, groupsOk: true, std: STD }).endsWith("・参考 32問"), true);
+  assert.ok(bundleLineOf(2, { ...CMP_OLD, std: { ...STD, n: null } }).includes("・参考 ?問"), "参考の数が無い控えは ? と出す（0 と書かない）");
+  assert.ok(bundleLineOf(2, { ...CMP_OLD, std: { all: { n: 7 } } }).includes("｜竹内さんの基準 確かに下がった 0（守り 0）・確かに上がった 0・比べた ?/7・参考 ?問"));
+});
+t("並べた1行: 判定の字（判定はここ・色・⚠）と「悪化」の字が無い・束の行と見分けられる（off-reason は束だけ (d)）・長い名と半分の札でも 400字で切れない", () => {
+  const job = { label: "rt-on-2026-12-30-oa-half-a-1-2-owner-standard", switch: "REALMISS", runner: "cmd", cmds: ["scripts/realmiss-table-run.ts --group=on --label=rt-on-2026-12-30-oa-half-a-1-2-owner-standard"], cwd: "C:/x" };
+  const sws = Array.from({ length: 310 }, (_, i) => `SW_${i}`);
+  const a = runAttachOf({ job, result: { verdict: "失敗あり（終わりの番号 1）", at: AT }, note: { group: "on", half: "a-1-2", on: sws }, compare: { ...CMP_OLD, std: STD } });
+  assert.ok(a.bundle && isBundleLine(a.line) && !C_RE.test(a.line!), a.line!);
+  assert.ok(!/判定|⚠|黄|緑|赤/.test(a.line!.replace("個別の判定でない", "")), a.line!);
+  assert.ok(a.line!.length < 400 && a.line!.endsWith("・参考 32問・組がそろっていない"), a.line!);
+  const v = classifyOff({ id: 9, title: "t", owner: "W2", switch_name: "SW_1", next_step: null, blocker: null, exam_labels: [job.label], exam_result: a.line }, { map: [] });
+  assert.equal(v.reason, "d"); assert.ok(v.why.includes("束"), v.why);
 });
 t("結果でない回は結ばない: tsc・立ち上がりの失敗・影で流さない・固まり・関所で回さなかった・結果のファイルが無い・試したスイッチが無い・判定の文が無い", () => {
   const j = { label: "x", switch: "SW_A" };

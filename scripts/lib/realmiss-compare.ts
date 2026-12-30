@@ -11,9 +11,20 @@
 //   札ごと（型M・頼まれていない約束（入口で外れ）・言ってはいけない:スタッフに無い約束・まとまりで道が動いた）と外れ／守り・場面で分けて出す
 // 2026-12-24 W1（統括役の頼み）: 片方の組の返信の回が全部「ブレイン（下書きなし）」で、もう片方が全部「下書きの文」の問題は段が違う＝悪化・直りに数えず「比べられない（段が違う）」
 //   （rt-on-1223: main の下書きが審査の網で止まり q777・q673・q674 が main はブレインの返信 ○・on は下書きの文の約束 ✕＝偽の悪化）。AIX・2択の回は段に関わらず比べる
+// 2026-12-30 W2（台帳 #1649・竹内さんの決め c6366918・KB 2cea51db・統括役 12/30 16時台の OK）: 竹内さんの基準で判定する（compareGroups に ownerOf を渡した時）。
+//   理解の書面 ① 形＝分かれ道（判定の「数える」手の中で正解の元により3つ: 数える＝竹内さんの送信・竹内さんの決め／参考＝従業員の送信・分からない／今まで通り＝札なし・印が違う）。
+//      新しい手・新しい札付けは足さない。分ける関数は scripts/lib/exam-owner-standard.ts の ownerStandardIndex の1つ（段上げの門 audit-night-results と同じ）
+//   ② 前提: 札は W1 の毎晩の表 writer-labels.json（晩の費用0の仕事で試験の前に出来る）。表が無い・読めない・止めた（AUTO_STAGE_OWNER_STANDARD=off）晩は今まで通り全部で判定し、その訳を1行に出す。
+//      作り直した問題（第2の竹内の一手）は正解の元が変わる＝W1 の表で数える側に入る
+//   ③ 入れ物: 表の欄は足りている（DB の列は足さない）。足すのは読む口だけ＝std（数える問題の和・参考の和）と judgeWorseOf（判定の悪化＝半分ずつの合図）・晩の控えの std
+//   ④ 言い直し（私の要約）: 従業員の番の問題は第2の竹内の一手に作り直すまで判定の良くなった・悪くなったに数えず参考に並べる。数えるのは竹内さんの送信と決めの問題だけ。札は W1 の表1つだけを読む。
+//   統括役の OK: 7晩は全部と並べる・判定は1晩目から竹内さんの基準・守りは作り直すまで参考・同じ守りで参考の悪化が3晩続いたら作り直しの先頭（realmiss-night.rebuildFirstOf）・
+//   数える問題が10問未満の晩は黄（realmiss-night の thin）。採点の要約（brain-exam.ts）は変えない（朝の行 C の exam-owner-pass で出す・試験の道具の鍵を変えない）
 import { staffActsOf } from "../../app/lib/customer-sim-shadow";
 import { brainPathCode, judgePath, type PathCode } from "./brain-exam-score";
 import { FIXED_TAG, MUSTNOT_PROMISE_TAG, replyCodesOf } from "./realmiss-table";
+import type { OwnerStd } from "./exam-owner-standard";
+import { REALMISS_STD_MIN, stdCounted, stdText, type NightStd } from "./realmiss-night";
 
 export type ExamRowLite = {
   id: string; rep: number;
@@ -112,7 +123,9 @@ export function stageDiffOf(main: ProblemTally | null, on: ProblemTally | null):
 
 export type PairRow = { id: string; kind: "miss" | "guard" | "added"; watch: number; scene: string; tags: string[]; main: ProblemTally | null; on: ProblemTally | null; move: "良くなった" | "悪くなった" | "同じ" | "比べられない"; sure: "確かな悪化" | "確かな直り" | null; /** 2026-12-24 W1: 比べられない訳（段が違う） */ why?: string; /** 2026-12-25 W2（#1698 ⑤）: 材料が欠けた組 */ matSide?: "main" | "on" | "both"; /** 2026-12-25 W2（#1669 ②）: 審査の事情の網で止まり数えられる回が無かった組 */ netSide?: "main" | "on" | "both" };
 export type GroupSum = { n: number; compared: number; mainPass: number; onPass: number; mainReps: number; onReps: number; better: string[]; worse: string[]; sureWorse: string[]; sureBetter: string[]; /** 2026-12-24 W1: 段が違って比べなかった問題 */ stageDiff: string[]; /** 2026-12-24 W2（#1669）: 片方の組だけ鍵が要る読みが欠けて比べなかった問題 */ matMiss: string[]; /** 2026-12-25 W2（#1669 ②）: 審査の事情の網で止まり比べなかった問題 */ netStop: string[]; /** 2026-12-25 W2（#1669 ②）: 両方で測れた（比べた）問題だけの合格の回（main と全部 on の母数をそろえた数） */ cmpMainPass: number; cmpMainReps: number; cmpOnPass: number; cmpOnReps: number };
-export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> } };
+/** 2026-12-30 W2（#1649）: 竹内さんの基準の和（ownerOf を渡した時だけ）。all〜added＝数える問題（owner と none）だけ・refAll／refGuard＝参考の問題だけ・n＝表の問題の数え方ごとの数・refIds＝参考の問題 */
+export type StdReport = { n: Record<OwnerStd, number>; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; refAll: GroupSum; refGuard: GroupSum; refIds: string[] };
+export type CompareReport = { pairs: PairRow[]; all: GroupSum; miss: GroupSum; guard: GroupSum; added: GroupSum; byTag: Record<string, GroupSum>; byScene: Record<string, GroupSum>; notRun: { main: string[]; on: string[] }; skips: { main: Record<string, number>; on: Record<string, number> }; std?: StdReport };
 
 function emptySum(): GroupSum { return { n: 0, compared: 0, mainPass: 0, onPass: 0, mainReps: 0, onReps: 0, better: [], worse: [], sureWorse: [], sureBetter: [], stageDiff: [], matMiss: [], netStop: [], cmpMainPass: 0, cmpMainReps: 0, cmpOnPass: 0, cmpOnReps: 0 }; }
 function addTo(s: GroupSum, p: PairRow) {
@@ -129,7 +142,7 @@ function addTo(s: GroupSum, p: PairRow) {
   if (p.sure === "確かな直り") s.sureBetter.push(p.id);
 }
 /** 2つの組を比べる（純関数）。表の行の順に並べる */
-export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite>; /** 2026-12-24 W2: 組ごとの鍵が要る読みが欠けた問題（<label>.matmiss.json） */ matMiss?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null; /** 2026-12-25 W2（#1669 ②）: 組ごとに網の止まりがあった問題（<label>.out.log） */ netStop?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null }): CompareReport {
+export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: ReadonlyMap<string, SpecLite>; main: ReadonlyArray<ExamRowLite>; on: ReadonlyArray<ExamRowLite>; /** 2026-12-24 W2: 組ごとの鍵が要る読みが欠けた問題（<label>.matmiss.json） */ matMiss?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null; /** 2026-12-25 W2（#1669 ②）: 組ごとに網の止まりがあった問題（<label>.out.log） */ netStop?: { main: ReadonlySet<string>; on: ReadonlySet<string> } | null; /** 2026-12-30 W2（#1649）: 問題ごとの数え方（exam-owner-standard.ownerStandardIndex の of）。渡すと std を足す（判定は std・全部は今まで通り並べる） */ ownerOf?: ((id: string) => OwnerStd) | null }): CompareReport {
   const tm = tallyRows(o.main, o.specs), to = tallyRows(o.on, o.specs);
   const pairs: PairRow[] = o.table.map((t) => {
     const main = tm.get(t.id) ?? null, on = to.get(t.id) ?? null;
@@ -151,11 +164,49 @@ export function compareGroups(o: { table: ReadonlyArray<TableRowLite>; specs: Re
     addTo((byScene[p.scene] ??= emptySum()), p);
   }
   const skipTally = (m: Map<string, ProblemTally>) => { const s: Record<string, number> = {}; for (const t of m.values()) for (const k of t.skips) s[k] = (s[k] ?? 0) + 1; return s; };
+  const std = o.ownerOf ? stdOf(pairs, o.ownerOf) : null;
   return {
     pairs, all, miss, guard, added, byTag, byScene,
     notRun: { main: o.table.filter((t) => !tm.has(t.id)).map((t) => t.id), on: o.table.filter((t) => !to.has(t.id)).map((t) => t.id) },
     skips: { main: skipTally(tm), on: skipTally(to) },
+    ...(std ? { std } : {}),
   };
+}
+/** 2026-12-30 W2（#1649）: 竹内さんの基準の和（純関数）。ref は参考の和だけに入れる・owner と none（札なし・印が違う＝今まで通り）は数える。知らない値は none（安全側＝数える） */
+function stdOf(pairs: ReadonlyArray<PairRow>, ownerOf: (id: string) => OwnerStd): StdReport {
+  const s: StdReport = { n: { owner: 0, ref: 0, none: 0 }, all: emptySum(), miss: emptySum(), guard: emptySum(), added: emptySum(), refAll: emptySum(), refGuard: emptySum(), refIds: [] };
+  for (const p of pairs) {
+    const v0 = ownerOf(p.id);
+    const v: OwnerStd = v0 === "owner" || v0 === "ref" ? v0 : "none";
+    s.n[v]++;
+    if (v === "ref") { s.refIds.push(p.id); addTo(s.refAll, p); if (p.kind === "guard") addTo(s.refGuard, p); continue; }
+    addTo(s.all, p); addTo(p.kind === "miss" ? s.miss : p.kind === "added" ? s.added : s.guard, p);
+  }
+  return s;
+}
+type WorseLite = { worse?: ReadonlyArray<string>; sureWorse?: ReadonlyArray<string> } | null | undefined;
+/**
+ * 2026-12-30 W2（#1649・統括役 12/30 16時台「判定は1晩目から竹内さんの基準で見る」）: 判定の悪化（半分ずつの合図に使う id・純関数）。
+ *   竹内さんの基準があればそちら（参考の問題は入れない）・無ければ今まで通り全部（悪くなった守り・足した問題の悪化・確かな悪化）。比べのファイル（JSON）にも同じ形で当たる
+ */
+export function judgeWorseOf(r: { guard?: WorseLite; added?: WorseLite; all?: WorseLite; std?: { guard?: WorseLite; added?: WorseLite; all?: WorseLite } | null } | null | undefined): string[] {
+  const s = r?.std ?? r;
+  return [...new Set([...(s?.guard?.worse ?? []), ...(s?.added?.worse ?? []), ...(s?.all?.sureWorse ?? [])])];
+}
+/** 2026-12-30 W2（#1649）: 晩の控えに書く竹内さんの基準の数（純関数）。止めた・札の表が読めない晩は on／readable と 0 だけ（全部で数えた印） */
+export function nightStdOf(r: Pick<CompareReport, "guard" | "added" | "all" | "std">, o: { on: boolean; readable: boolean; labelsAt: string | null }): NightStd {
+  const s = r.std;
+  if (!o.on || !o.readable || !s) return { on: o.on, readable: o.readable && !!s, labelsAt: o.labelsAt, owner: 0, ref: 0, none: 0, compared: 0, judgeWorse: [], refWorse: [], refGuardWorse: [], refInJudge: 0 };
+  const jw = judgeWorseOf(r);
+  const ref = new Set(s.refIds);
+  return { on: true, readable: true, labelsAt: o.labelsAt, owner: s.n.owner, ref: s.n.ref, none: s.n.none, compared: s.all.compared, judgeWorse: jw, refWorse: [...s.refAll.worse], refGuardWorse: [...s.refGuard.worse], refInJudge: jw.filter((id) => ref.has(id)).length };
+}
+/** 2026-12-30 W2（#1649）: 比べの頭に出す竹内さんの基準の状態の1行（id は KB の頭8字・問題は数だけ） */
+export function stdStatusLine(o: { on: boolean; readable: boolean; builtAt: string | null; stale?: number; noLabel?: number }): string {
+  const head = "  竹内さんの基準（c6366918・2cea51db・AUTO_STAGE_OWNER_STANDARD";
+  if (!o.on) return `${head}=off）: 止めている＝全部の問題で判定する`;
+  if (!o.readable) return `${head}=on）: 書き手の札 writer-labels.json が無い・読めない＝全部の問題で判定する（W1 の毎晩の札が出来た晩から効く）`;
+  return `${head}=on）: 判定は竹内さんの基準・全部の問題は並べるだけ｜札 ${o.builtAt ? o.builtAt.slice(0, 16) : "時刻なし"}${o.stale || o.noLabel ? `｜今まで通り数える 印が違う ${o.stale ?? 0}・札なし ${o.noLabel ?? 0}` : ""}`;
 }
 
 const pct = (p: number, n: number) => (n ? `${Math.round((p / n) * 100)}%` : "-");
@@ -193,10 +244,27 @@ export function groupMismatchNotes(main: GroupNoteLite | null, on: GroupNoteLite
   return { ok, notes };
 }
 
+/** 2026-12-30 W2（#1649）: 竹内さんの基準の段（判定はここ・下の全部の問題は7晩は並べる＝今までの行のまま）。std が無ければ空＝今までの行だけ */
+export function stdLines(r: Pick<CompareReport, "guard" | "added" | "all" | "std">): string[] {
+  const s = r.std;
+  if (!s) return [];
+  return [
+    `  竹内さんの基準（判定はここ）: 数える ${s.n.owner + s.n.none}問（竹内さんの送信・決め ${s.n.owner}・札なし・印が違う ${s.n.none}）・参考 ${s.n.ref}問（従業員・分からない＝作り直すまで判定に入れない）`,
+    `    ${sumLine("全部", s.all)}`,
+    `    ${sumLine("外れ", s.miss)}`,
+    `    ${sumLine("守り", s.guard)}`,
+    ...(s.added.n ? [`    ${sumLine("足した問題", s.added)}`] : []),
+    `    判定の悪化（半分ずつの合図）: ${ids(judgeWorseOf(r), 30)}`,
+    `    参考の悪化（判定に入れない）: ${ids(s.refAll.worse, 30)}（うち守り ${s.refGuard.worse.length}）`,
+    `    数える問題で比べた ${s.all.compared}${s.all.compared < REALMISS_STD_MIN ? `（⚠ 線 ${REALMISS_STD_MIN} より少ない＝黄）` : ""}`,
+    "  全部の問題（7晩は並べる・判定には使わない）:",
+  ];
+}
 /** 読む行（純関数）。悪くなった守りの id を先に出す（半分ずつの絞りに使う） */
 export function reportLines(r: CompareReport, labels: { main: string; on: string }): string[] {
   const out = [
     `■ 本物の外れの表: main（${labels.main}）× 全部 on（${labels.on}）`,
+    ...stdLines(r),
     `  ${sumLine("全部", r.all)}`,
     `  ${sumLine("外れ", r.miss)}`,
     `  ${sumLine("守り", r.guard)}`,
@@ -257,7 +325,7 @@ const countsOf = (m: Readonly<Record<string, number>> | null | undefined) => {
   return xs.length ? xs.map(([k, n]) => `${k} ${n}`).join("・") : "0";
 };
 /** 朝の1枚の1行（純関数）。比べられない問題があれば ⚠ で始める。下ごしらえ（#1698 ①）の数えと解いた後に残った頼みも付ける */
-export function uncomparableLine(u: Uncomparable, o: { main: string; on: string; keyed?: { main: Readonly<Record<string, number>>; on: Readonly<Record<string, number>> } | null; prep?: { run?: boolean; unran?: number; total?: number; leftover?: Readonly<Record<string, number>> | null; stopped?: string } | null; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りで測った問題の数（名簿）・回数の外 */ spare?: { n: number; skipped: number } | null }): string {
+export function uncomparableLine(u: Uncomparable, o: { main: string; on: string; keyed?: { main: Readonly<Record<string, number>>; on: Readonly<Record<string, number>> } | null; prep?: { run?: boolean; unran?: number; total?: number; leftover?: Readonly<Record<string, number>> | null; stopped?: string } | null; /** 2026-12-25 W2（#1680 ③）: OpenAI の余りで測った問題の数（名簿）・回数の外 */ spare?: { n: number; skipped: number } | null; /** 2026-12-30 W2（#1649）: 竹内さんの基準の数（7晩は全部と並べる）と作り直しの先頭の数 */ std?: NightStd | null; rebuildFirst?: number | null }): string {
   const why: string[] = [];
   const m = u.mat.main + u.mat.on + u.mat.both;
   if (m) why.push(`材料が欠けた ${m}（${[u.mat.main ? `main だけ ${u.mat.main}` : "", u.mat.on ? `全部 on だけ ${u.mat.on}` : "", u.mat.both ? `両方 ${u.mat.both}` : ""].filter(Boolean).join("・")}）`);
@@ -270,5 +338,6 @@ export function uncomparableLine(u: Uncomparable, o: { main: string; on: string;
   const p = o.prep;
   const prep = p ? `・下ごしらえ ${p.run ? "した" : "しない"}（その日に流れていなかった ${p.unran ?? "?"}/${p.total ?? "?"}${p.leftover ? `・解いた後に残った頼み ${countsOf(p.leftover)}` : ""}${p.stopped ? `・止めた: ${p.stopped}` : ""}）` : "";
   const spare = o.spare ? `・OpenAI の余りで測った ${o.spare.n}（main と全部 on で同じ送り先${o.spare.skipped ? `・回数の外 ${o.spare.skipped}` : ""}）` : "";
-  return `- ${u.uncomparable ? "⚠ " : ""}夜の比べ（本物の外れの表 ${o.on}／${o.main}）: 比べられない ${u.uncomparable}/${u.total}${why.length ? `（${why.join("／")}）` : ""}・比べた ${u.compared}${spare}${keyed}${prep}`;
+  const sd = o.std ? `${stdText(o.std)}${stdCounted(o.std) && o.std.compared < REALMISS_STD_MIN ? `（⚠ 数える問題が少ない・線 ${REALMISS_STD_MIN}）` : ""}${o.rebuildFirst ? `・作り直しの先頭 ${o.rebuildFirst}問` : ""}` : "";
+  return `- ${u.uncomparable ? "⚠ " : ""}夜の比べ（本物の外れの表 ${o.on}／${o.main}）: 比べられない ${u.uncomparable}/${u.total}${why.length ? `（${why.join("／")}）` : ""}・比べた ${u.compared}${sd}${spare}${keyed}${prep}`;
 }

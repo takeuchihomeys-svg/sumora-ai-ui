@@ -190,7 +190,8 @@ t("表の台本のつなぎ（文言でなく置き所）: 比べの2つの口�
   assert.ok(early.includes("if (!main.length || !on.length)"), "片方の組が空の早い戻り");
   assert.match(early, /if \(opts\.morning\) \{ const mn0 = [^\n]*writeNightRecord\(mainLabel, onLabel, rowsWithoutCompare\(mn0, /, "早い戻りの前に控えを書く（12/29 の全部 on 0行＝比べた 0）");
   const late = cap.slice(cap.indexOf("const rep = compareGroups("));
-  assert.match(late, /if \(opts\.morning\) writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom\);/, "比べの後に比べの1問ごとで書く");
+  // 2026-12-30 W2（#1649）: 比べの後の口は竹内さんの基準の数（nstd）も渡す
+  assert.match(late, /const nightRec = opts\.morning \? writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd\) : null;/, "比べの後に比べの1問ごとで書く");
   assert.equal((cap.match(/writeNightRecord\(/g) ?? []).length, 2, "比べの口は2つだけ");
   assert.equal((src.match(/writeNightRecord\(/g) ?? []).length, 3, "定義と2つの口だけ（ほかで書かない）");
   assert.match(src, /compareAndPrint\(m, o, onlyIds\(\), \{ morning: !onlyIds\(\), recordFrom: "compare" \}\)/, "--compare の比べは compare の印・一部の比べは書かない");
