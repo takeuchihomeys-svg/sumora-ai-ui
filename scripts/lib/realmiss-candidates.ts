@@ -193,7 +193,10 @@ export function candidatesOf(ins: ReadonlyArray<CandIn>, f: CandFacts, o: CandOp
   const rows = ins.map((i) => classifyCandidate(i, f, o)).filter((x): x is CandRow => !!x).sort((a, b) => (a.sw < b.sw ? -1 : a.sw > b.sw ? 1 : 0));
   const on = rows.filter((r) => r.include).map((r) => r.sw);
   // 試験の道具（EXAM_・LLM_）は env で off にしない（試験の係の設定を壊さない）。記録だけ（本番 shadow）も触らない（main を本番のままにする）
-  const keepOff = rows.filter((r) => !r.include && r.cls !== "試験の道具" && r.cls !== "記録だけ").map((r) => r.sw);
+  // 2026-12-30 統括役（#2079 の物差しの誤り）: 記録だけは分け方（cls）でなく本番の段（state）で見る。分け方は「AIX の文」「竹内さん待ち」が先に当たるので、
+  //   本番で shadow の CONDUCTOR_FOCUS（竹内さん待ち）と APPEAL_RECORD（AIX の文）が keepOff に入り、12/28・12/29 の晩は両方の組で =off だった
+  //   （main が本番と違う・統括の重点が深い読み直しの材料から消える・全部 on の CONDUCTOR_FOCUS_TO_BRAIN_WIDE=on が効かない・答案に conductor_focus が 0）
+  const keepOff = rows.filter((r) => !r.include && r.cls !== "試験の道具" && r.state !== "記録だけ").map((r) => r.sw);
   return { rows, on, keepOff };
 }
 

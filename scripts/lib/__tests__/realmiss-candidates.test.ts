@@ -48,6 +48,19 @@ t("on・退役・凍結・戻し口は一覧に出さない", ["on", "退役", "
 const set = candidatesOf([ci({}), ci({ sw: "AIX_TEXT_ONLY" }), ci({ sw: "SHADOWY", state: "記録だけ" }), ci({ sw: "LLM_TEST_ALLOW_INTAKE_OPENAI" }), ci({ sw: "STAGED_Y", state: "段階", staged: "yuma", code: "staged" }), ci({ sw: "ZZ_ON", state: "on" })], facts());
 t("候補の組: on は候補だけ・外した物は keepOff（記録だけ・試験の道具は env を触らない）",
   set.on.join() === "BRAIN_X,STAGED_Y" && set.keepOff.join() === "AIX_TEXT_ONLY" && set.rows.length === 5);
+// 2026-12-30 統括役（#2079）: 本番で記録だけの名前は、分け方が「竹内さん待ち」「AIX の文」でも keepOff に入れない（12/28・12/29 の晩に CONDUCTOR_FOCUS と APPEAL_RECORD が両方の組で =off だった）
+{
+  const fx = facts({ readFiles: new Map([["SHADOW_WAIT", ["app/lib/brain-core.ts"]], ["SHADOW_AIX", ["app/api/aix/action/route.ts"]], ["OFF_WAIT", ["app/lib/brain-core.ts"]]]), ownerAsks: new Map([["SHADOW_WAIT", "50d09933（台帳の棚卸し）"], ["OFF_WAIT", "abcd1234"]]) });
+  const s = candidatesOf([ci({ sw: "SHADOW_WAIT", state: "記録だけ" }), ci({ sw: "SHADOW_AIX", state: "記録だけ" }), ci({ sw: "OFF_WAIT" })], fx);
+  const cls = new Map(s.rows.map((r) => [r.sw, r.cls]));
+  t("記録だけで竹内さん待ち・AIX の文の分け方の物は行に残る（分け方は今まで通り）", cls.get("SHADOW_WAIT") === "竹内さん待ち" && cls.get("SHADOW_AIX") === "AIX の文");
+  t("記録だけの名前は keepOff にも on にも入らない＝両方の組で本番の値のまま（main が本番と同じ）",
+    !s.keepOff.includes("SHADOW_WAIT") && !s.keepOff.includes("SHADOW_AIX") && !s.on.includes("SHADOW_WAIT") && !s.on.includes("SHADOW_AIX"));
+  t("off の竹内さん待ちは今まで通り keepOff（両方の組で =off）", s.keepOff.join() === "OFF_WAIT" && s.on.length === 0);
+  const ge2 = groupEnv({ group: "main", set: s }), go2 = groupEnv({ group: "on", set: s });
+  t("組の env に記録だけの名前が出ない（DROP にも無い）・off の名前は両方 =off",
+    [ge2, go2].every((g) => !("SHADOW_WAIT" in g.env) && !("SHADOW_AIX" in g.env) && g.env.OFF_WAIT === "off" && !g.env.EXAM_STAGE_TABLE_DROP.split(",").includes("SHADOW_WAIT")));
+}
 t("一覧の数", (() => { const x = candTally(set.rows); return x["入れる（測れる）"] === 2 && x["外す: AIX の文"] === 1 && x["外す: 記録だけ"] === 1; })());
 t("読む形: env.NAME・\"NAME\"・env[\"NAME\"] は読む・コメントの名前だけは読まない",
   readsName("const on = process.env.BRAIN_X === 'on';", "BRAIN_X") && readsName("stageOn(\"BRAIN_X\", cid, env)", "BRAIN_X") && readsName("env[\"BRAIN_X\"]", "BRAIN_X")
