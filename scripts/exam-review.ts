@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import {
   baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, mergeDoubts, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
-  type ExamKeys, type PairPlan, type ReviewRow, type ReviewSheet,
+  type ExamKeys, type Gold, type PairPlan, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
 import { OWNER_STANDARD_KB, ownerStandardIndex, ownerStandardOn } from "./lib/exam-owner-standard";
@@ -55,6 +55,25 @@ export function acceptMapOf(text: string | null): Map<string, string[]> {
     const j = JSON.parse(text) as unknown;
     const a = Array.isArray(j) ? j : Array.isArray((j as { problems?: unknown })?.problems) ? ((j as { problems: unknown[] }).problems) : [];
     for (const p of a as Array<{ id?: unknown; accept?: unknown }>) if (typeof p?.id === "string" && Array.isArray(p.accept)) m.set(p.id, p.accept.map(String));
+  } catch { /* 読めない＝空 */ }
+  return m;
+}
+/**
+ * problems.json → 問題の id と今の正解（accept・mustNot・出し切りの acceptWhen.searchExhausted＝brain-exam の acceptOf が使う方）（純関数・#2079 (C)(F)・12/30）。
+ *   accept の無い問題は入れない（照らさない）・読めない＝空
+ */
+export function goldMapOf(text: string | null): Map<string, Gold> {
+  const m = new Map<string, Gold>();
+  if (!text) return m;
+  const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter((s) => s.trim()) : []);
+  try {
+    const j = JSON.parse(text) as unknown;
+    const a = Array.isArray(j) ? j : Array.isArray((j as { problems?: unknown })?.problems) ? ((j as { problems: unknown[] }).problems) : [];
+    for (const p of a as Array<{ id?: unknown; accept?: unknown; mustNot?: unknown; acceptWhen?: { searchExhausted?: unknown } }>) {
+      if (typeof p?.id !== "string" || !strs(p.accept).length) continue;
+      const alt = strs(p.acceptWhen?.searchExhausted);
+      m.set(p.id, { accept: strs(p.accept), mustNot: strs(p.mustNot), alt: alt.length ? alt : null });
+    }
   } catch { /* 読めない＝空 */ }
   return m;
 }
@@ -142,7 +161,7 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const examKeys = examKeysOf(resolve(results, "../../.."), off.head, on.head, stage, join(cacheRoot, "exam-review", "stage-keys.json"));
   const sheet = examReviewOf({
     on: { label: onL, rows: on.rows }, off: { label: offL, rows: off.rows },
-    accept: acceptMapOf(probText), switches: tested, targets,
+    accept: acceptMapOf(probText), gold: goldMapOf(probText), switches: tested, targets,
     env, heads: { off: off.head, on: on.head }, examKeys, testedDiff, measureDoubt: doubt,
   });
   sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);

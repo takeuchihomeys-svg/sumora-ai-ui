@@ -15,14 +15,17 @@
 //   notReached 届かず（効くはずの問題 targets なのに、試すスイッチの目当ての印が on に1つも出ない）
 // ③ 分ける（ReviewReason・上から最初に当たった物）:
 //   物差しの誤り        対の env がスイッチの外で違う・版が違う・試すスイッチが off と on で同じ／片方の答案が失敗だけ／off の回の中で揺れる・前の回で揺れた問題／
-//                       正解に疑いがある問題／試すスイッチが1本でその印が出ていないのに悪くなった（揺れか印の抜け）
+//                       正解に疑いがある問題／採点の後に正解が変わった問題（今の正解で照らし直すと合否が変わる行がある・(F)）／
+//                       試すスイッチが1本でその印が出ていないのに悪くなった（揺れか印の抜け）
 //   届いていない        届かず（印が on に無い）／on の答案でブレインが材料の不足を書いた（exam-miss-layer の linkage）
 //   組み合わせのぶつかり 悪くなった問題で、違うスイッチ2本以上の目当ての印（別々の印）が on で新しく出た
-//   順番                後の手がブレインの正しい答え（生の答えの種類が正解）を外れに書き換えた／統括の重点が外れの道を指した（exam-miss-layer の conductor）
+//   順番                後の手がブレインの正しい答え（生の答えの種類が正解）を外れに書き換えた／道は AIX のまま後の手が AIX の種類かピッカーだけを変えた（(C)）／
+//                       統括の重点が外れの道を指した（exam-miss-layer の conductor）
 //   土台が足りない      届いていて上書きも無いのに外れ（exam-miss-layer の brain＝判断・writer＝文）
 //   分けられない        どれにも当たらない（悪くなった問題で印のある試すスイッチが1本も届いていない 等）
 // 最初の見つけ（12/30）: 晩の組の答案に統括の重点（conductor_focus）が 0＝候補の表が CONDUCTOR_FOCUS を両方の組で =off にしていた（a720297b9 で直した）。
 //   この振り返りの「順番:統括」は、その直しの後の晩から数えられる。
+import { brainPathCode, judgePath, type BrainExamOutput, type PathCode } from "./brain-exam-score";
 import { compareProblem, type Cmp, type RowLite } from "./exam-brain";
 import { missLayerOf, routeClassOf, type MissRow } from "./exam-miss-layer";
 import { rowMarksOf, targetMarkOf } from "./exam-snapshot-need";
@@ -41,7 +44,7 @@ export type ReviewRow = {
   id: string; rep: number; error?: string;
   path?: { code?: string; ok?: boolean };
   score?: { pass?: boolean; path?: boolean };
-  raw?: { reply_mode?: string | null; two_stage?: unknown } | null;
+  raw?: { reply_mode?: string | null; two_stage?: unknown; aix?: string | null; check_pattern?: string | null } | null;
   trace?: { decision_source_no_aix?: unknown } | null;
   brain?: { turn_contract?: unknown; material_missing?: unknown; conductor_focus?: { focus?: string | null } | null; check_order_type?: string | null; material_marks?: Record<string, unknown> | null } | null;
   draft?: { code?: string; pass?: boolean; ok?: boolean; marks?: Record<string, unknown> | null } | null;
@@ -84,6 +87,72 @@ export function overrideOf(r: ReviewRow, accept: readonly string[]): { raw: Rout
   const want = new Set(accept.map(routeClassOf).filter((x): x is RouteClass => !!x));
   const overridden = !!raw && !!fin && raw !== fin;
   return { raw, final: fin, overridden, harm: overridden && want.has(raw as RouteClass) && !want.has(fin as RouteClass) };
+}
+/** 決まった鍵の形（英小文字と _ だけ）。ブレインの生の答えの自由な文は照らさない・1枚に残さない */
+const KEY_RE = /^[a-z][a-z0-9_]*$/;
+/**
+ * ブレインの生の答えの AIX の道の符号（#2079 (C)・純関数）: raw.reply_mode=aix の番だけ、raw.aix（AIX の種類）と raw.check_pattern（ピッカー）を
+ *   採点と同じ brainPathCode に通す（生の答えでは AIX の種類は aix の欄・action は自由文＝brain-exam の RAW_KEYS の注）。鍵の形でない・AIX でない時は null
+ */
+export function rawAixCodeOf(raw: ReviewRow["raw"]): PathCode | null {
+  if (!raw || String(raw.reply_mode ?? "").trim() !== "aix") return null;
+  const a = String(raw.aix ?? "").trim();
+  if (!KEY_RE.test(a)) return null;
+  const cp = String(raw.check_pattern ?? "").trim();
+  const b: BrainExamOutput = { reply_mode: "aix", action: a, check_pattern: KEY_RE.test(cp) ? cp : null };
+  return brainPathCode(b);
+}
+/** 道の符号の名前を1枚に残す形に（AIX: と末尾の全角の注を落とし、鍵の形の字 [A-Za-z0-9_/:] だけ・それ以外の字は ? ＝自由な文を残さない） */
+const codeKeyOf = (label: string): string => label.replace(/（[^）]*）$/, "").trim().replace(/^AIX:/, "").replace(/[^A-Za-z0-9_/:]/g, "?").slice(0, 60) || "?";
+/**
+ * AIX の種類の上書き（#2079 (C)・12/30 W1 #2125 (C)・純関数）: overrideOf は道の種類（返信・AIX・約束）しか比べない＝
+ *   ブレインの生の答えも最後の道も AIX で、後の手が AIX の種類かピッカーだけを変えた番（例: 出口の名簿に無いピッカーが消える・q682 の床の色）は
+ *   「土台が足りない:種類」に入っていた。生の答えの符号が今の正解に当たり、最後の道（AIX）が不合格の時に { 生・最後 } を返す。ほかは null
+ */
+export function kindOverrideOf(r: ReviewRow, accept: readonly string[], mustNot: readonly string[] = []): { raw: string; final: string } | null {
+  if (r.path?.ok !== false || routeClassOf(r.path?.code) !== "aix" || !accept.length) return null;
+  const code = rawAixCodeOf(r.raw);
+  if (!code || !judgePath(code, accept, mustNot).ok) return null;
+  return { raw: codeKeyOf(code.label), final: codeKeyOf(String(r.path?.code ?? "")) };
+}
+/** 問題の正解（problems.json の accept・mustNot・出し切りの時の acceptWhen.searchExhausted＝brain-exam の acceptOf が使う方） */
+export type Gold = { accept: readonly string[]; mustNot?: readonly string[]; alt?: readonly string[] | null };
+/**
+ * 答案の道の名前（path.code）→ 採点の符号（純関数）。AIX の名前（AIX:<種類>/<ピッカー>）は採点と同じ brainPathCode に通し直す
+ *   （名前のピッカーは物件確認した 以外では符号に入らない・物件確認した は topicKey にそろえる＝名前をそのまま符号にすると採点と違う）。
+ *   名前から戻せない形は null: 2択（両方の側の符号）・返信（分からない事は確認の約束）（2段の符号も持つ）・2段:photo（2段:check も持つ）・
+ *   （左右）と全力サポート（AIX:左右 の有無が env の分けた採点で変わる）・ブレインが null
+ */
+export function codesOfPathLabel(label: unknown): string[] | null {
+  const s = String(label ?? "").trim();
+  if (!s || s.startsWith("2択") || s.startsWith("返信（") || s.includes("（左右）") || s === "2段:photo" || s === "ブレインが null" || s.startsWith("(なし")) return null;
+  const k = s.replace(/（[^）]*）$/, "").trim();
+  if (k.startsWith("AIX:")) {
+    const [a, cp] = k.slice(4).split("/");
+    if (!a || a === "zenryoku_support") return null;
+    return brainPathCode({ reply_mode: "aix", action: a, check_pattern: cp ?? null }).codes;
+  }
+  if (k.startsWith("2段")) return [...new Set([k, "2段"])];
+  return [k];
+}
+/**
+ * 採点の時の正解が今の正解と違う答案の行の数（#2079 (F)・12/30 W1 #2125 (F)・純関数）: 答案の道の名前を今の正解で照らし直し、残っている合否と食い違う行を数える。
+ *   12/30: q638 は正解に後から「2段:check」が足され、それより前の答案 3行（2段:check）は ✕ のまま＝比べの元が古い正解だった。
+ *   戻せない名前と失敗の行は数えない。正解の候補（accept と出し切りの acceptWhen）のどれで照らしても食い違う時だけ数える（どちらで採点したか分からない＝安全側）
+ */
+export function goldDriftOf(rows: readonly ReviewRow[], g: Gold | null | undefined): number {
+  if (!g || !g.accept.length) return 0;
+  const sets = [g.accept, ...(g.alt?.length ? [g.alt] : [])];
+  let n = 0;
+  for (const r of valid(rows)) {
+    const ok = r.path?.ok;
+    if (typeof ok !== "boolean") continue;
+    const codes = codesOfPathLabel(r.path?.code);
+    if (!codes) continue;
+    const code: PathCode = { codes, hard: codes, label: String(r.path?.code) };
+    if (sets.every((acc) => judgePath(code, acc, g.mustNot ?? []).ok !== ok)) n++;
+  }
+  return n;
 }
 /** on の回で新しく出た印（on のどれかの回で >0・off のどの回でも出ていない・失敗の行は見ない・純関数） */
 export function newMarksOf(onRows: readonly ReviewRow[], offRows: readonly ReviewRow[]): Set<string> {
@@ -178,6 +247,10 @@ export type PickCtx = {
   sheetStop?: string | null; flaky?: boolean; goldDoubt?: boolean; markOf?: MarkOf;
   /** どちらかの回で比べに使えない問題（"網の止まり"・"ブレインが null"・out.log の parseNullRows から・measureDoubtOf／"片方だけ材料の欠け"・matmiss から／"参考の問題"・竹内さんの基準の札から） */
   measureDoubt?: string | null;
+  /** 今の正解の言ってはいけない道（problems.json の mustNot・(C) の生の答えの照らしに使う） */
+  mustNot?: readonly string[];
+  /** 採点の時の正解が今の正解と違う答案の行の数（on と off の両方・goldDriftOf・(F)） */
+  goldDrift?: number;
 };
 /**
  * 係の out.log の行（W2 の exam-null-watch の parseNullRows）→ 比べに使えない問題（純関数）。
@@ -267,6 +340,8 @@ export function classifyPick(c: PickCtx): ReviewPick {
   if (pathMixed(c.off)) return out("物差しの誤り", "揺れ", `off の回の中で道が揺れる（${okCount(c.off)}）`);
   if (c.flaky) return out("物差しの誤り", "揺れ", "前の回で揺れた問題");
   if (c.goldDoubt) return out("物差しの誤り", "正解", "正解に疑いがある問題（決めと食い違う）");
+  // (F) 12/30 W1 #2125 (F): 採点の後に正解を直した問題（q638 は 2段:check を後から足した）＝残っている合否は古い正解の物
+  if (c.goldDrift) return out("物差しの誤り", "正解が変わった", `採点の時の正解が今の正解と違う答案 ${c.goldDrift} 行（今の正解で照らし直すと合否が変わる＝正解を直す前の採点）`);
   if (c.measureDoubt) return out("物差しの誤り", c.measureDoubt, MEASURE_DOUBT_WHY[c.measureDoubt] ?? `比べに使えない問題（${c.measureDoubt}）`);
   if (c.kind === "notReached") {
     const ms = [...new Set(c.switches.map(markOf).filter((x): x is string => !!x))];
@@ -284,6 +359,10 @@ export function classifyPick(c: PickCtx): ReviewPick {
     const rule = overrideRuleOf(fr);
     return out("順番", rule ? `上書き:${rule}` : `上書き:${ov.raw}→${ov.final}`, `ブレインの生の答え（${ov.raw}）は正解の種類・後の手${rule ? `（${rule}）` : ""}が ${ov.final} に書き換えた`);
   }
+  // (C) 12/30 W1 #2125 (C): 道の種類は同じ AIX のまま、後の手が AIX の種類かピッカーを変えた（生の答えは今の正解に当たる）＝「土台が足りない:種類」より先。
+  //   型は 生→最後 の鍵（直す相手＝どのピッカー・種類が出口で消えるか・変わるかが7日の束ねにそのまま出る）
+  const ko = kindOverrideOf(fr, c.accept, c.mustNot ?? []);
+  if (ko) return out("順番", `上書き:種類:${ko.raw}→${ko.final}`, `ブレインの生の答え（${ko.raw}）は正解の種類・最後の道（${ko.final}）で AIX の種類かピッカーが変わった`);
   const finCls = routeClassOf(fr.path?.code);
   if (finCls && want.has(finCls) && fr.path?.ok === false) return out("土台が足りない", "種類", `道の種類（${finCls}）は合う・AIX か約束の種類が違う`);
   const missing = Array.isArray(fr.brain?.material_missing) ? (fr.brain!.material_missing as unknown[]).filter((x) => String(x ?? "").trim()).length : 0;
@@ -332,6 +411,8 @@ export type ReviewInput = {
   flaky?: ReadonlySet<string>;
   /** 比べに使えない問題（measureDoubtOf・id → 訳） */
   measureDoubt?: ReadonlyMap<string, string>;
+  /** 問題 → 今の正解（accept・mustNot・出し切りの acceptWhen）。(C) の mustNot と (F) の照らし直しに使う・無い問題は照らさない */
+  gold?: ReadonlyMap<string, Gold>;
   goldDoubt?: ReadonlySet<string>;
   markOf?: MarkOf;
 };
@@ -374,11 +455,15 @@ export function examReviewOf(i: ReviewInput): ReviewSheet {
   const ids = [...new Set([...on.keys(), ...off.keys()])].sort();
   const cmp: Partial<Record<Cmp, number>> = {};
   const better: string[] = [], uncomparable: string[] = [], picks: ReviewPick[] = [];
+  const drifted = new Set<string>();
   for (const id of ids) {
     const onRows = on.get(id) ?? [], offRows = off.get(id) ?? [];
     const c = compareProblem(onRows.map(asRowLite), offRows.map(asRowLite)).cmp;
     cmp[c] = (cmp[c] ?? 0) + 1;
     if (c === "nocur" || c === "nobase") { uncomparable.push(id); continue; }
+    const g = i.gold?.get(id);
+    const goldDrift = goldDriftOf([...onRows, ...offRows], g);
+    if (goldDrift) drifted.add(id);
     if (c === "better") { better.push(id); continue; }
     const nm = newMarksOf(onRows, offRows);
     const reached = reachedSwitches(switches, nm, markOf);
@@ -388,14 +473,15 @@ export function examReviewOf(i: ReviewInput): ReviewSheet {
     else if (reached.length && mostlyFailing(onRows)) kind = "stuck";
     else if (targets.has(id) && marked.length && !reached.length) kind = "notReached";
     if (!kind) continue;
-    picks.push(classifyPick({ id, kind, on: onRows, off: offRows, accept: i.accept.get(id) ?? [], switches, reached, reachedMarks, sheetStop: sm.stop, flaky: i.flaky?.has(id), goldDoubt: i.goldDoubt?.has(id), measureDoubt: i.measureDoubt?.get(id) ?? null, markOf }));
+    picks.push(classifyPick({ id, kind, on: onRows, off: offRows, accept: i.accept.get(id) ?? [], switches, reached, reachedMarks, sheetStop: sm.stop, flaky: i.flaky?.has(id), goldDoubt: i.goldDoubt?.has(id), measureDoubt: i.measureDoubt?.get(id) ?? null, mustNot: g?.mustNot ?? [], goldDrift, markOf }));
   }
   const byKind = Object.fromEntries(PICK_KINDS.map((k) => [k, picks.filter((p) => p.kind === k).length])) as Record<PickKind, number>;
   const byReason = Object.fromEntries(REVIEW_REASONS.map((k) => [k, picks.filter((p) => p.reason === k).length])) as Record<ReviewReason, number>;
   const tm = new Map<string, ReviewType>();
   for (const p of picks) { const t = tm.get(p.type) ?? { type: p.type, reason: p.reason, n: 0, ids: [] }; t.n++; if (t.ids.length < 8) t.ids.push(p.id); tm.set(p.type, t); }
   const types = [...tm.values()].sort((a, b) => b.n - a.n || (a.type < b.type ? -1 : 1));
-  return { on: i.on.label, off: i.off.label, problems: { on: on.size, off: off.size, compared: ids.length - uncomparable.length, uncomparable: uncomparable.length, doubt: ids.filter((id) => !uncomparable.includes(id) && !!i.measureDoubt?.has(id)).length }, cmp, better, uncomparable, picks, byKind, byReason, types, switches: { n: switches.length, marked: marked.length }, warnings };
+  if (drifted.size) warnings.push(`採点の時の正解が今の正解と違う問題 ${drifted.size}（${[...drifted].slice(0, 8).join("・")}）＝拾った時は「物差しの誤り:正解が変わった」`);
+  return { on: i.on.label, off: i.off.label, problems: { on: on.size, off: off.size, compared: ids.length - uncomparable.length, uncomparable: uncomparable.length, doubt: ids.filter((id) => !uncomparable.includes(id) && (!!i.measureDoubt?.has(id) || drifted.has(id))).length }, cmp, better, uncomparable, picks, byKind, byReason, types, switches: { n: switches.length, marked: marked.length }, warnings };
 }
 
 /** 同じ型が2回以上（柱の子の行にする候補・純関数） */
@@ -405,7 +491,7 @@ export const repeatedTypes = (s: ReviewSheet, min = 2): ReviewType[] => s.types.
 export function reviewLines(s: ReviewSheet): string[] {
   const c = s.cmp;
   const lines = [
-    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null・片方だけ材料の欠け・参考の問題）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
+    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null・片方だけ材料の欠け・参考の問題・正解が変わった）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
     `  拾った ${s.picks.length}（${PICK_KINDS.map((k) => `${PICK_KIND_JA[k]} ${s.byKind[k]}`).join("・")}）・試すスイッチ ${s.switches.n} 本（目当ての印あり ${s.switches.marked}）`,
     `  訳: ${REVIEW_REASONS.map((r) => `${r} ${s.byReason[r]}`).join("・")}`,
   ];

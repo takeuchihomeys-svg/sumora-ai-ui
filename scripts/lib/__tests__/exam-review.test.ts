@@ -2,10 +2,10 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, codesOfPathLabel, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, goldDriftOf, jobEnvDiffOf, kindOverrideOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawAixCodeOf, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
-import { acceptMapOf, doneLabelOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { acceptMapOf, doneLabelOf, goldMapOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
 import { writerLabelHash } from "../exam-owner-standard";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -332,6 +332,52 @@ t("参考の問題の1枚: 物差しの誤り:参考の問題・訳に c6366918�
     return p.type === "物差しの誤り:参考の問題" && /c6366918/.test(p.why) && sh.problems.doubt === 1 && /参考の問題/.test(reviewLines(sh)[0]) && sh.picks[0]?.type === "物差しの誤り:参考の問題";
   })());
 
+// ─── (C) AIX の種類の上書き・(F) 採点の後に正解が変わった（12/30 夕・W1 #2125 の (C)(F)） ───
+const rawAix = (aix: unknown, cp: unknown = null) => ({ reply_mode: "aix", aix, check_pattern: cp } as ReviewRow["raw"]);
+t("(C) 生の答えの AIX の符号: aix の欄の鍵とピッカーを採点と同じ形に・鍵の形でない文・AIX でない番は照らさない・ピッカーが文なら種類だけ",
+  rawAixCodeOf(rawAix("property_check_result", "floor_color"))?.label === "AIX:property_check_result/floor_color"
+  && rawAixCodeOf(rawAix("viewing_invite"))?.label === "AIX:viewing_invite"
+  && rawAixCodeOf(rawAix("物件の確認をお願いします")) === null && rawAixCodeOf(rawAix("")) === null && rawAixCodeOf({ reply_mode: "auto_reply", aix: "viewing_invite" }) === null && rawAixCodeOf(null) === null
+  && rawAixCodeOf(rawAix("property_check_result", "床の色"))?.label === "AIX:property_check_result");
+t("(C) 種類の上書き: 生は今の正解に当たり・最後は AIX で ✕ の時だけ {生・最後}（最後が ○・最後が AIX でない・生が AIX でない・言ってはいけない道・正解が空は null）",
+  (() => {
+    const acc = ["AIX:property_check_result/availability"];
+    const r = fail("q1", "AIX:property_check_result", { raw: rawAix("property_check_result", "availability") });
+    const k = kindOverrideOf(r, acc);
+    return k?.raw === "property_check_result/availability" && k.final === "property_check_result"
+      && kindOverrideOf({ ...r, path: { code: "AIX:property_check_result", ok: true } }, acc) === null
+      && kindOverrideOf(fail("q1", "2段:check", { raw: rawAix("property_check_result", "availability") }), acc) === null
+      && kindOverrideOf(fail("q1", "AIX:property_check_result", { raw: { reply_mode: "auto_reply" } }), acc) === null
+      && kindOverrideOf(r, acc, ["AIX:property_check_result"]) === null && kindOverrideOf(r, []) === null
+      && kindOverrideOf(fail("q1", "AIX:viewing_invite", { raw: rawAix("meeting_place") }), ["AIX:viewing_invite"]) === null;
+  })());
+t("(C) 1問を分ける: 道は AIX のまま後の手が種類かピッカーを変えた → 順番:上書き:種類:生→最後（材料の不足・土台:種類より先）・生のピッカーが文なら今まで通り 土台:種類",
+  R({ on: [fail("q1", "AIX:property_check_result", { raw: rawAix("property_check_result", "availability"), brain: { material_missing: ["募集状況"] } })], accept: ["AIX:property_check_result/availability"] }).type === "順番:上書き:種類:property_check_result/availability→property_check_result"
+  && R({ on: [fail("q1", "AIX:viewing_invite", { raw: rawAix("meeting_place") })], accept: ["AIX:meeting_place"] }).type === "順番:上書き:種類:meeting_place→viewing_invite"
+  && R({ on: [fail("q1", "AIX:property_check_result", { raw: rawAix("property_check_result", "床の色") })], accept: ["AIX:property_check_result/availability"] }).type === "土台が足りない:種類");
+t("(F) 道の名前 → 採点の符号: 2段・返信・初回はそのまま・AIX は採点と同じ（物件確認した 以外のピッカーは符号に入らない）・戻せない名前は null",
+  codesOfPathLabel("2段:check")?.join() === "2段:check,2段" && codesOfPathLabel("返信")?.join() === "返信" && codesOfPathLabel("2段:pickup（初回）")?.join() === "2段:pickup,2段"
+  && !!codesOfPathLabel("AIX:property_send（左だけ）")?.includes("AIX:property_send") && !codesOfPathLabel("AIX:estimate_sheet/single")?.includes("AIX:estimate_sheet/single") && !!codesOfPathLabel("AIX:estimate_sheet/single")?.includes("AIX:estimate_sheet")
+  && [ "2択（AIX:x｜返信）", "2択の先の側（返信）", "返信（分からない事は確認の約束）", "2段:photo", "AIX:zenryoku_support", "AIX:property_send（左右）", "ブレインが null", "", null ].every((x) => codesOfPathLabel(x) === null));
+t("(F) 正解が変わった行: q638 の形（後から 2段:check を足した＝✕ のままの 2段:check 3行）・○ を作った正解が消えた行・どの正解の候補でも食い違う時だけ・失敗の行と戻せない名前と正解なしは数えない",
+  (() => {
+    const g = { accept: ["返信", "2段:check"], mustNot: ["2段:pickup", "AIX:application_push"] };
+    const rows = [fail("q638", "2段:check"), fail("q638", "2段:check"), fail("q638", "2段:check"), row({ id: "q638" }), fail("q638", "AIX:application_push"), fail("q638", "2段:check", { error: "boom" }), fail("q638", "返信（分からない事は確認の約束）")];
+    return goldDriftOf(rows, g) === 3
+      && goldDriftOf([row({ id: "q9", path: { code: "2段:estimate", ok: true } })], { accept: ["2段:check"] }) === 1
+      && goldDriftOf([fail("q638", "2段:check")], { ...g, alt: ["返信"] }) === 0
+      && goldDriftOf(rows, null) === 0 && goldDriftOf(rows, { accept: [] }) === 0;
+  })());
+t("(F) 1問を分ける: 正解に疑い → 正解が変わった → 比べに使えない の順・1枚では比べに使わない数と注と頭の字に入る（良くなった問題も数える）",
+  (() => {
+    const a = R({ goldDrift: 3 }), b = R({ goldDrift: 2, measureDoubt: "参考の問題" }), c = R({ goldDoubt: true, goldDrift: 1 });
+    const gold = new Map([["q638", { accept: ["返信", "2段:check"], mustNot: ["2段:pickup"] }], ["q2", { accept: ["返信", "2段:check"] }]]);
+    const sh = examReviewOf({ on: { label: "x-on", rows: [fail("q638", "2段:check"), row({ id: "q2" })] }, off: { label: "x-off", rows: [row({ id: "q638" }), fail("q2", "2段:check")] }, accept: new Map([["q638", ["返信", "2段:check"]], ["q2", ["返信", "2段:check"]]]), gold, switches: ["SW_A"], markOf });
+    return a.type === "物差しの誤り:正解が変わった" && /3 行/.test(a.why) && b.type === "物差しの誤り:正解が変わった" && c.type === "物差しの誤り:正解"
+      && sh.picks.length === 1 && sh.picks[0].type === "物差しの誤り:正解が変わった" && sh.better.join() === "q2" && sh.problems.doubt === 2
+      && sh.warnings.some((w) => /正解が今の正解と違う問題 2（q2・q638）/.test(w)) && /正解が変わった/.test(reviewLines(sh)[0]);
+  })());
+
 // ─── 台本の小さな関数 ───
 t("係の頼みの控えの名札: 時刻のあとの全部（- を含む名札も）・形の違うファイル名は null",
   doneLabelOf("2026-12-29T02-56-16-295Z-cat1943e-on.json") === "cat1943e-on" && doneLabelOf("2026-12-30T03-00-00-000Z-nmk1890s-on-1230.json") === "nmk1890s-on-1230"
@@ -347,6 +393,14 @@ t("meta.switches の違い: 値の違う名前だけ・片方だけの名前も�
 t("jsonl: 読めない行と配列の行は数える・空行は飛ばす", (() => { const r = rowsOfJsonl('{"id":"q1","rep":1}\n\n{壊れ\n[1]\r\n{"id":"q2","rep":1}'); return r.rows.length === 2 && r.bad === 2; })());
 t("問題集: 並びの形と { problems } の形・id と accept だけ・読めない時は空",
   acceptMapOf(JSON.stringify([{ id: "q1", accept: ["返信"], context: "伏せた会話" }])).get("q1")?.join() === "返信" && acceptMapOf(JSON.stringify({ problems: [{ id: "q2", accept: ["AIX:x"] }] })).get("q2")?.join() === "AIX:x" && acceptMapOf("{壊れ").size === 0 && acceptMapOf(null).size === 0);
+t("問題集の正解: accept・mustNot・出し切りの acceptWhen・accept の無い問題は入れない・並びと { problems } の形・読めない時は空",
+  (() => {
+    const m = goldMapOf(JSON.stringify([{ id: "q1", accept: ["返信"], mustNot: ["AIX:x"], acceptWhen: { searchExhausted: ["AIX:zenryoku_support"] }, context: "伏せた会話" }, { id: "q2", accept: [] }, { id: "q3" }, { id: "q4", accept: ["2段:check"] }]));
+    const g1 = m.get("q1"), g4 = m.get("q4");
+    return g1?.accept.join() === "返信" && g1.mustNot?.join() === "AIX:x" && g1.alt?.join() === "AIX:zenryoku_support" && !m.has("q2") && !m.has("q3")
+      && g4?.alt === null && g4.mustNot?.length === 0
+      && goldMapOf(JSON.stringify({ problems: [{ id: "q5", accept: ["返信"] }] })).has("q5") && goldMapOf("{壊れ").size === 0 && goldMapOf(null).size === 0;
+  })());
 t("試験の道具のファイル: scripts/brain-exam*.ts・scripts/lib の .ts・正解の表は道具・試験と app は道具でない",
   isExamToolFile("scripts/brain-exam.ts") && isExamToolFile("scripts/lib/exam-review.ts") && isExamToolFile("scripts/brain-exam/spec.json")
   && !isExamToolFile("scripts/lib/__tests__/exam-review.test.ts") && !isExamToolFile("app/lib/brain-core.ts") && !isExamToolFile("scripts/exam-review.ts"));
