@@ -129,6 +129,8 @@ export type FlowFacts = {
   headRules?: { heads: number; missing: Array<{ pillar: number; id: number }> } | null;
   /** 夜の決めの数えの、台帳の行の無い決めの数（quality_daily core:decision_floating の一番新しい日・#1881 ②④）。読めなければ null */
   decisionFloating?: { value: number; n: number | null; day: string } | null;
+  /** 2026-12-31 統括役（#1608 ①）: 宙に浮いたスイッチ（作ったまま off・誰の開いた行にもつながっていない）の数（quality_daily core:switch_off_orphan の一番新しい日・n＝名簿の既定 off で段の表に行の無い数）。読めなければ null */
+  switchOrphan?: { value: number; n: number | null; day: string } | null;
   /** 2026-12-29 作業員W1（#1677 ③）: 印の置き場の見張りの一番新しい1行（quality_daily switch_mark_place_red・晩の鎖の scripts/audit-switch-mark-places.ts --write・
    *  読みは scripts/lib/switch-mark-place-facts.ts）。行が無い・読めなければ null・読んでいなければ undefined */
   switchMarkPlace?: SwitchMarkPlaceFact | null;
@@ -1464,6 +1466,26 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (age > 2) return { state: "bad", why: `夜の決めの数えが ${d.day} から止まっている（宙に浮いた決め ${d.value}本のまま）` };
       if (d.value <= 0) return { state: "ok", why: `本番に入っていない決めにはどれも台帳の行がある（決め ${d.n ?? "?"}本・${d.day}）` };
       return { state: "bad", why: `台帳の行の無い決め ${d.value}本（決め ${d.n ?? "?"}本のうち・${d.day}）＝段が高くても誰の列にも無い` };
+    },
+  },
+  {
+    // 2026-12-31 統括役（台帳 #1608 ①・竹内さん 12/26 0時「手つけてないこと多い・忘れてる」・KB 5b0ed51c・67bee165）:
+    //   実物: 段の名簿の既定 off 542 のうち、段の表に行が無く本番の env でも off で、done でない台帳の行のどれにもつながっていない物が 31（12/31 夜・全部 12月作）。
+    //   今までの棚卸しは台帳の名前の行から始まるので見えなかった。朝の self-improve の夜の回が名簿の側から数え（scripts/lib/switch-orphans.ts）、core:switch_off_orphan に書く。ここはその数を見る
+    id: "switch_off_orphan",
+    label: "作ったまま off のスイッチがどれも誰かの開いた行につながっている（宙に浮いたスイッチ 0）",
+    must: "段の名簿の既定 off で、段の表に行が無く本番の env でも off の物には、どれも done でない台帳の行がある（switch_name・文の名前・注記の #番号・注記の設計知見の id のどれか）。数は2日以内に書かれている",
+    owner: "統括役（#1608）・柱3 の持ち主",
+    next: "朝の1枚の「宙に浮いたスイッチ」の新しい順に: 作る物がある→柱の子に行（switch_name・竹内さんの決めを先に）／要らない→外す行（コードを消す）／やらないと決めた→ dropped の行に名前を書く",
+    kb: ["5b0ed51c", "9e0ef8e5", "67bee165"],
+    ledgerItem: 1608,
+    judge: (f) => {
+      const d = f.switchOrphan;
+      if (!d) return { state: "unknown", why: "夜の数え（core:switch_off_orphan）がまだ無い・読めない" };
+      const age = (f.nowMs - Date.parse(`${d.day}T00:00:00+09:00`)) / 86_400_000;
+      if (age > 2) return { state: "bad", why: `夜の数えが ${d.day} から止まっている（宙に浮いたスイッチ ${d.value}本のまま）` };
+      if (d.value <= 0) return { state: "ok", why: `作ったまま off のスイッチはどれも開いた行につながっている（表に行なし ${d.n ?? "?"}本・${d.day}）` };
+      return { state: "bad", why: `宙に浮いたスイッチ ${d.value}本（表に行なし ${d.n ?? "?"}本のうち・${d.day}）＝作ったまま誰の列にも無い` };
     },
   },
   {

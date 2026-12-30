@@ -680,6 +680,16 @@ async function main() {
         for (const x of dr.notBuilt.slice(0, 3)) coreFix.push(`決めたのに入っていない: ${maskNames(x.d.title).slice(0, 50)} → 統括役が割り振る`);
         coreFix.push(...offFixTop(dr, 3));
       }
+      // 2026-12-31 統括役（台帳 #1608 ①・竹内さん 12/26 0時「手つけてないこと多い・忘れてる」・KB 67bee165）: 宙に浮いたスイッチ（作ったまま off・誰の開いた行にもつながっていない）。
+      //   名簿の側から数える（読むだけ・LLM 0・scripts/lib/switch-orphans.ts）。数は core:switch_off_orphan（流れの点検 switch_off_orphan が毎朝見る）・n＝名簿の既定 off で段の表に行の無い数。12/31 夜の数え 31本（表に行なし 266）
+      try {
+        const so = await (await import("./lib/switch-orphans-run")).switchOrphansNow(sb as never);
+        if (so) {
+          lines.push(...(await import("./lib/switch-orphans")).switchOrphanLines(so, 10));
+          coreRows.push({ metric: "core:switch_off_orphan", value: so.orphans.length, n: so.offNoTable });
+          if (so.orphans.length) coreFix.push(`宙に浮いたスイッチ ${so.orphans.length}本（新しい順の先頭 ${so.orphans[0].name}）→ 統括役が柱の子の行につなぐ（#1608）`);
+        } else lines.push("- 宙に浮いたスイッチ（#1608 ①）: 段の表・本番の env の記録・台帳のどれかが読めない（数えない）");
+      } catch (e) { lines.push(`- 宙に浮いたスイッチ（#1608 ①）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
     } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
     // 2026-12-11 作業員D（統括役の頼み・静かな網）: 段の表（rollout_overrides）にあるのに、コードが env だけで読む・空の表で読む＝表の段が本番に届かない名前。
     //   12/11 朝の台帳 on・本番 off の照らしで6本（表は all・本番は off）。読むのは表の名前と段・コード（app/lib・app/api）だけ（軽い）

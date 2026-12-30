@@ -592,6 +592,15 @@ export async function decisionFloatingFacts(sb: SupabaseClient): Promise<NonNull
   return { value: Number(r.value), n: r.n ?? null, day: String(r.day).slice(0, 10) };
 }
 
+/** 2026-12-31 統括役（#1608 ①）: 夜の数えが書いた「宙に浮いたスイッチ」の数（quality_daily core:switch_off_orphan の一番新しい日の1行） */
+export async function switchOrphanFacts(sb: SupabaseClient): Promise<NonNullable<FlowFacts["switchOrphan"]> | null> {
+  const { data, error } = await sb.from("quality_daily").select("day,value,n").eq("metric", "core:switch_off_orphan").order("day", { ascending: false }).range(0, 0);
+  if (error) return null;
+  const r = (data ?? [])[0] as { day: string; value: number | string | null; n: number | null } | undefined;
+  if (!r || r.value == null) return null;
+  return { value: Number(r.value), n: r.n ?? null, day: String(r.day).slice(0, 10) };
+}
+
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
 export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise<ThreadLast[] | null> {
   const rows: Array<{ task: string; status: string; created_at: string; actor: string | null }> = [];
@@ -1303,6 +1312,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     weakLink,
     pillarRank,
     decisionFloating,
+    switchOrphan: await switchOrphanFacts(sb).catch(() => null), // 2026-12-31 統括役（#1608 ①）: quality_daily の1行
     switchMarkPlace: await switchMarkPlaceFacts(sb).catch(() => null), // 2026-12-29 作業員W1（#1677 ③）: 段が on なのに印が2日続けて0のスイッチの数（晩の鎖が書く）
     headRules,
     closedBeforeLine: pillarLedger?.closedBeforeLine ?? null,

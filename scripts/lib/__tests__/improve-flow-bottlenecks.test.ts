@@ -104,6 +104,7 @@ const green: FlowFacts = {
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
   pillarRank: { candidates: [], unsorted: 0, decisionBehind: 0 }, // 2026-12-26 統括役（#1837 ④・#1881 ①）
   decisionFloating: { value: 0, n: 1850, day: "2026-12-23" }, // 2026-12-26 統括役（#1881 ②④）
+  switchOrphan: { value: 0, n: 266, day: "2026-12-23" }, // 2026-12-31 統括役（#1608 ①）
   switchMarkPlace: { day: "2026-12-22", red: 0, n: 1, redNames: [], noneN: 163 }, // 12/29 W1（#1677 ③）: 昨夜（鍵 12/22）の印の置き場の見張りで赤 0
   headRules: { heads: 9, missing: [] }, // 2026-12-26 統括役（#1881 ③）
   threads: [{ task: "動いている作業", status: "progress", at: "2026-12-22T10:00:00Z", actor: "W2" }, { task: "終えた作業", status: "done", at: "2026-11-01T00:00:00Z", actor: "W2" }],
@@ -2297,4 +2298,21 @@ t("地図の案と柱4 の子: 浮いた案 0・7日動かない子 0＝緑・�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/mapPillar: mapPillarFacts\(data, nowMs\)/.test(src) && /mapPillar: pillarLedger \? pillarLedger\.mapPillar : null/.test(src), "柱の読みの1回（data）を使い回して事実へ渡す");
   assert.ok(/upsert\(mapPillarDailyRows\(mp\.children, day\) as never, \{ onConflict: "day,metric,scope" \}\)/.test(src) && /process\.argv\.includes\("--dry"\)\) console\.log\(`- 柱4 の子の数/.test(src), "⑥: --ledger の回で毎日2行・--dry で書かない");
+});
+
+// 2026-12-31 統括役（台帳 #1608 ①）: 宙に浮いたスイッチ（作ったまま off・誰の開いた行にもつながっていない）の数
+t("宙に浮いたスイッチ: 0＝緑・1以上＝赤（数と表に行なしの数）・3日前の数＝止まっている＝赤・数が無い＝分からない・#1608 に結ぶ", () => {
+  const R = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === "switch_off_orphan")!;
+  assert.ok(R && R.ledgerItem === 1608 && R.kb?.includes("67bee165"), "行と結び先");
+  assert.equal(R.judge(green).state, "ok");
+  const bad = R.judge({ ...green, switchOrphan: { value: 31, n: 266, day: "2026-12-23" } });
+  assert.ok(bad.state === "bad" && /31本/.test(bad.why) && /266/.test(bad.why), bad.why);
+  const stale = R.judge({ ...green, switchOrphan: { value: 0, n: 266, day: "2026-12-19" } });
+  assert.ok(stale.state === "bad" && /止まっている/.test(stale.why), stale.why);
+  assert.equal(R.judge({ ...green, switchOrphan: null }).state, "unknown");
+  assert.equal(R.judge({ ...green, switchOrphan: undefined }).state, "unknown");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/switchOrphan: await switchOrphanFacts\(sb\)/.test(src) && /eq\("metric", "core:switch_off_orphan"\)/.test(src), "点検が quality_daily の数を読んで事実へ渡す");
+  const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
+  assert.ok(/metric: "core:switch_off_orphan", value: so\.orphans\.length, n: so\.offNoTable/.test(si), "朝の self-improve が同じ名前で書く");
 });
