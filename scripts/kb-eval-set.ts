@@ -1170,4 +1170,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "第2の竹内の土台をどう強化するか", gold: ["74acc18d"], from: "decision-1230" },
   { q: "第2の竹内が RAG の弱さを自分で見つけるには", gold: ["74acc18d", "36f1b051"], from: "decision-1230" },
   { q: "第2の竹内が改善されていく輪", gold: ["74acc18d"], ho: true, from: "decision-1230" },
+  // 2026-12-30 昼 統括役: 竹内さん「AIX のピッカーやボタンのところ、それぞれのデータベースをちゃんと整理して」→「オススメの案でそのまますすめていって」→ 05036e16（台帳 #1771）
+  { q: "AIX の一致が低いのはブレインの判断の部品が少ないからか DB が弱いからか", gold: ["05036e16"], from: "decision-1230" },
+  { q: "ボタンは合っているのにピッカーが外れるのをどう直すか", gold: ["05036e16"], from: "decision-1230" },
+  { q: "AIX の知識がいくつもの表に分かれているのを1つにまとめる", gold: ["05036e16", "f79e159e"], ho: true, from: "decision-1230" },
 ];
