@@ -75,6 +75,22 @@ export function ledgerIdsInNote(note: string): number[] {
   return [...new Set([...String(note ?? "").matchAll(/#(\d{2,5})(?!\d)/g)].map((m) => Number(m[1])))];
 }
 
+/**
+ * 2026-12-31 統括役（#1608 ②）: 名簿に既定 off の行を足す時の関所の始まりの日。注記の日付がこの日以後の行に台帳の番号を求める
+ *   （12/29・12/30 に足した既定 off の行は全部番号を持っていた＝今の決まりのまま止められる日）
+ */
+export const REGISTRY_LEDGER_FROM = "2026-12-29";
+/** 台帳の行を持たないと決めた印（注記に「台帳なし（訳）」・訳の無い「台帳なし」は印にしない）。注記は NFKC で読む＝全角の括弧も半角になる */
+export const NO_LEDGER_RE = /台帳なし[（(][^）)]+[）)]/;
+/**
+ * 2026-12-31 統括役（#1608 ②）: 名簿に新しく足した既定 off の行（注記の日付が from 以後）で、注記に台帳の番号（#NNNN）も
+ *   「台帳なし（訳）」も無い物。作ったまま off は誰かの開いた行で段上げまで見られる＝作った時に行の番号を書く（宙に浮いたスイッチを入口で止める）。
+ *   日付の無い注記は数えない（古い形の行・① の朝の数え core:switch_off_orphan が見る）＝新しい行は注記に日付と番号を書く
+ */
+export function registryOffMissingLedger(entries: ReadonlyArray<RegistryOff>, from: string = REGISTRY_LEDGER_FROM): RegistryOff[] {
+  return entries.filter((e) => !!e.date && e.date >= from && ledgerIdsInNote(e.note).length === 0 && !NO_LEDGER_RE.test(e.note));
+}
+
 export function switchOrphans(input: { registryOff: RegistryOff[]; tableNames: ReadonlySet<string>; env: ReadonlyMap<string, string>; ledger: LedgerLite[] }): SwitchOrphanResult {
   const cand = input.registryOff.filter((s) => !input.tableNames.has(s.name));
   const envVal = (n: string) => input.env.get(n) ?? input.env.get(`${n}_STAGE`) ?? "";

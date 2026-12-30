@@ -1,6 +1,6 @@
 // 宙に浮いたスイッチ（作ったまま off で誰の開いた行にもつながっていない）の数え（台帳 #1608 ①・2026-12-31 統括役）
 import { readFileSync } from "node:fs";
-import { registryOffEntries, envRecordOf, kbIdsInNote, ledgerIdsInNote, switchOrphans, switchOrphanLines, type LedgerLite } from "../switch-orphans";
+import { registryOffEntries, envRecordOf, kbIdsInNote, ledgerIdsInNote, switchOrphans, switchOrphanLines, registryOffMissingLedger, REGISTRY_LEDGER_FROM, type LedgerLite } from "../switch-orphans";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`✗ ${name}`, info === undefined ? "" : JSON.stringify(info).slice(0, 400)); } };
@@ -65,6 +65,31 @@ t("空の時も見出し1行", switchOrphanLines(switchOrphans({ registryOff: []
   t("本物の名簿: name の行が全部1行の形（12/31 は 583行）", nameLines.length > 400 && formed.length === nameLines.length, { all: nameLines.length, formed: formed.length });
   const offs = registryOffEntries(real);
   t("本物の名簿: 既定 off の行が読める（12/31 は 542行）", offs.length > 400 && offs.every((o) => /^[A-Z][A-Z0-9_]+$/.test(o.name)), offs.length);
+  // #1608 ② の関所: 名簿に新しく足す既定 off の行（注記の日付が REGISTRY_LEDGER_FROM 以後）は、注記に台帳の番号 #NNNN か「台帳なし（訳）」を書く
+  const missing = registryOffMissingLedger(offs);
+  t(`名簿の関所（#1608 ②）: ${REGISTRY_LEDGER_FROM} 以後に足した既定 off の行は注記に台帳の番号 #NNNN（行が無いと決めた物は「台帳なし（訳）」）を書く`, missing.length === 0,
+    missing.map((m) => `${m.date} ${m.name}`));
+  t("名簿の関所: 始まりの日より前の行は数えない（古い行に番号の無い物はある＝日付で切れている事の確かめ）", offs.some((o) => !!o.date && o.date < REGISTRY_LEDGER_FROM && ledgerIdsInNote(o.note).length === 0));
+}
+
+// #1608 ② の関所の純関数（悪い入力を止める）
+{
+  const mk = (lines: string[]) => registryOffEntries(lines.join("\n"));
+  const reg = mk([
+    `  { name: "NEW_WITH_ID_X", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W2（台帳 #2061）: 番号あり`,
+    `  { name: "NEW_NO_ID_X", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W2（決め KB 1a2b3c4d）: 番号なし・KB の id だけ`,
+    `  { name: "NEW_NO_LEDGER_OK_X", defaultStage: { kind: "off" } }, // 2026-12-31 統括役: 台帳なし（試験の口だけ・本番で読まない）`,
+    `  { name: "NEW_NO_LEDGER_BARE_X", defaultStage: { kind: "off" } }, // 2026-12-31 統括役: 台帳なし`,
+    `  { name: "NEW_ONE_DIGIT_X", defaultStage: { kind: "off" } }, // 2026-12-31 統括役: 手順 #1 だけ`,
+    `  { name: "FROM_DAY_X", defaultStage: { kind: "off" } }, // ${REGISTRY_LEDGER_FROM} その日・番号なし`,
+    `  { name: "OLD_NO_ID_X", defaultStage: { kind: "off" } }, // 2026-12-28 前の日・番号なし`,
+    `  { name: "NO_DATE_X", defaultStage: { kind: "off" } }, // 日付の無い注記・番号なし`,
+    `  { name: "NEW_ON_X", defaultStage: { kind: "all" } }, // 2026-12-31 既定 on は数えない`,
+  ]);
+  const got = registryOffMissingLedger(reg).map((e) => e.name);
+  t("名簿の関所: 番号なし（KB の id だけ）・訳の無い「台帳なし」・1字の番号・始まりの日ちょうどは止める", got.join() === "NEW_NO_ID_X,NEW_NO_LEDGER_BARE_X,NEW_ONE_DIGIT_X,FROM_DAY_X", got);
+  t("名簿の関所: 番号あり・「台帳なし（訳）」（全角の括弧も NFKC の後で読む）・前の日・日付なし・既定 on は通す", !got.includes("NEW_WITH_ID_X") && !got.includes("NEW_NO_LEDGER_OK_X") && !got.includes("OLD_NO_ID_X") && !got.includes("NO_DATE_X") && !got.includes("NEW_ON_X"), got);
+  t("名簿の関所: 始まりの日を渡せる（後の日にすれば前の行は通る）", registryOffMissingLedger(reg, "2027-01-01").length === 0);
 }
 
 console.log(`\nswitch-orphans: ${pass} OK / ${fail} NG`);
