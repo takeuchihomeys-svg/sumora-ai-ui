@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
   type ExamKeys, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
@@ -89,20 +89,19 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const onNull = nullRowsOf(onL), offNull = nullRowsOf(offL);
   const pairIds = new Set([...on.rows, ...off.rows].map((r) => String(r?.id ?? "")));
   const doubt = new Map([...measureDoubtOf(onNull, offNull)].filter(([id]) => pairIds.has(id)));
-  // 試すスイッチ: --switch → 本物の外れの晩の組の控えの on の一覧 → 係の頼みの env の違い → off と on の写しの env で値の違うスイッチ → meta.switches の違い の順（_STAGE も同じスイッチ）
+  // 試すスイッチ: 決める順は lib の testedSwitchesOf（--switch → 晩の組の控え → 係の頼みの env の違い → 写しの env の違い → 片方の写しが無い時の係の頼みの switch → meta.switches の違い）
   const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
-  const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
   const diffNames = envDiffNamesOf(off.env, on.env);
   const actualSw = diffNames ? [...diffNames].filter((k) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(k)).sort() : null;
-  const tested = given.length ? withStage(given) : noteOn ? withStage(noteOn) : jobSw.length ? withStage(jobSw) : actualSw?.length ? actualSw : switchDiffOf(off.metaText, on.metaText);
-  const testedFrom = given.length ? "--switch" : noteOn ? "晩の組の控え" : jobSw.length ? "係の頼みの env の違い" : actualSw?.length ? "off と on の写しの env の違い" : "meta.switches の違い";
+  // 頼みのスイッチ（係の結果の switch）: 片方の写しが無い時の試すスイッチと、実際の違いが合わない時の「束で比べた」の注（W1 の cat1943e・q003r の形）に使う
+  const declaredOf = (label: string): string[] => { try { const t = readOr(join(cacheRoot, "exam-queue", "results", `${label}.json`)); return t ? switchNamesOf(String((JSON.parse(t) as { switch?: unknown }).switch ?? "").split(/[（(]/)[0]) : []; } catch { return []; } };
+  const declared = given.length ? given : declaredOf(onL).length ? declaredOf(onL) : declaredOf(offL);
+  const pick = testedSwitchesOf({ given, noteOn, jobSw, actualSw, declared, metaMissing: !off.metaText || !on.metaText, metaDiff: () => switchDiffOf(off.metaText, on.metaText) });
+  const tested = pick.tested, testedFrom = pick.from;
   // 写しに試すスイッチの値が無い時だけ、頼みの env で off と on の違いを確かめる（12/30: 見えないのを「同じ」と読んで1枚が全部「物差しの誤り」になっていた）
   const fixed = envWithJobOf(off.env && on.env ? envCheckOf(off.env, on.env, tested) : null, off.env, on.env, tested, jobDiff);
   const env = fixed.env;
   const testedDiff = fixed.testedDiff ?? (diffNames ? tested.filter((n) => diffNames.has(n)).length : null);
-  // 頼みのスイッチ（係の結果の switch）と実際の違いが合わない時は「束で比べた」の注（W1 の cat1943e・q003r の形）
-  const declaredOf = (label: string): string[] => { try { const t = readOr(join(cacheRoot, "exam-queue", "results", `${label}.json`)); return t ? switchNamesOf(String((JSON.parse(t) as { switch?: unknown }).switch ?? "").split(/[（(]/)[0]) : []; } catch { return []; } };
-  const declared = given.length ? given : declaredOf(onL).length ? declaredOf(onL) : declaredOf(offL);
   const stageOf = (t: string | null) => { try { return String((t ? (JSON.parse(t) as { stage?: unknown }) : {}).stage ?? ""); } catch { return ""; } };
   const stage = stageOf(on.metaText) === "brain" && stageOf(off.metaText) === "brain" ? "brain" : "draft";
   // 答案の置き場（<repo>/scripts/brain-exam/results）の3つ上が、流した版の倉庫（git の読みはそこで）
@@ -157,8 +156,17 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
       // 追いつき（#2079 の線「振り返りが出ない試験 0」）: 係が両方終えた対で、1枚が無いか答案より古い物だけ書く（読むだけ・LLM 0・DB 0）
       const days = Math.max(1, Number(catchArg.split("=")[1] ?? 8) || 8);
       const since = Date.now() - days * 86_400_000;
-      const answers = readdirSync(results).filter((f) => f.endsWith(".jsonl") && mtimeOf(join(results, f)) >= since).map((f) => f.slice(0, -".jsonl".length));
-      const { pairs, lone } = reviewPairsOf(answers, finishedJobsOf(cacheRoot));
+      // 「.」の入った名札（.base-snap などの控え）は答案の名札ではない（12/30 15時台・8日で2つが相手の無い名札に入っていた）
+      const answers = readdirSync(results).filter((f) => f.endsWith(".jsonl") && mtimeOf(join(results, f)) >= since).map((f) => f.slice(0, -".jsonl".length)).filter((l) => !l.includes("."));
+      // 名前の相手（-off）の無い on は、係の比べの元と組む（12/30 15時台・srdc-on-1223b・voa-on-1223b）。main-<版>-<設定> は後の回が上書きするので、
+      //   係がその時に使った元（<名札>.base-merged → <名札>.base-snap）を先に・無ければ <名札>.baseline.json の main-<版>-<設定>（どれも答案のある物だけ）
+      const baseOf = (l: string): string | null => {
+        let main: string | null = null;
+        try { const t = readOr(join(results, `${l}.baseline.json`)); main = t ? baselineLabelOf(JSON.parse(t)) : null; } catch { main = null; }
+        if (!main) return null; // 係の比べの元が無い名札（名前の相手の無い off/on）は組まない
+        return [`${l}.base-merged`, `${l}.base-snap`, main].find((c) => existsSync(join(results, `${c}.jsonl`))) ?? null;
+      };
+      const { pairs, lone } = reviewPairsOf(answers, finishedJobsOf(cacheRoot), baseOf);
       const again = args.includes("--again");
       mkdirSync(dir, { recursive: true });
       const jobFile = (j: string) => join(cacheRoot, "exam-queue", "results", `${j}.json`);
@@ -189,7 +197,7 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
       const cross = crossTypesOf(sheets);
       const sum = Object.fromEntries(REVIEW_REASONS.map((r) => [r, sheets.reduce((a, s) => a + (Number(s.byReason?.[r]) || 0), 0)])) as Record<string, number>;
       const rep = cross.filter((c) => c.n >= 2);
-      console.log(`- 振り返りの追いつき（${days} 日・答案の名札 ${answers.length}）: 対 ${pairs.length}（今書いた ${wrote}・前から ${kept}・係が流れ中 ${running}）・相手の無い名札 ${lone.length}${shortList(lone)}`);
+      console.log(`- 振り返りの追いつき（${days} 日・答案の名札 ${answers.length}）: 対 ${pairs.length}（今書いた ${wrote}・前から ${kept}・係が流れ中 ${running}）・相手の無い名札（片方だけ流れた） ${lone.length}${shortList(lone)}`);
       console.log(`  答案の無い側のある対 ${missingPairs.length}${shortList(missingPairs)}・物差しで止めた対 ${stoppedPairs.length}${shortList(stoppedPairs)}`);
       console.log(`  訳の合計（拾った ${sheets.reduce((a, s) => a + (s.picks?.length ?? 0), 0)}）: ${REVIEW_REASONS.map((r) => `${r} ${sum[r]}`).join("・")}`);
       console.log(`  ${days} 日の同じ型（2回以上・柱の子の行の候補）: ${rep.length ? rep.slice(0, 8).map((c) => `${c.type} ${c.n}（対 ${c.pairs}）`).join("／") : "なし"}`);

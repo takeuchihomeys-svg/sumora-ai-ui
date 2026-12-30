@@ -370,15 +370,45 @@ export function pairSideOf(label: string): { side: "on" | "off"; partner: string
   return { side, partner, job: label, partnerJob: partner };
 }
 export type PairPlan = { on: string; off: string; onJob: string; offJob: string; running: boolean };
-/** 答案の名札（と係が終えた頼みの名札）→ off/on の対。running＝どちらかの係がまだ終えていない（飛ばして次の回に）。lone＝相手の無い名札（純関数） */
-export function reviewPairsOf(answers: readonly string[], finished: ReadonlySet<string>): { pairs: PairPlan[]; lone: string[] } {
-  const have = new Set(answers.map((s) => String(s ?? "").trim()).filter(Boolean));
+/**
+ * 試すスイッチの決める順（純関数）: --switch → 本物の外れの晩の組の控えの on → 係の頼みの env の違い → off と on の写しの env の違い →
+ *   （どちらかの写しが無い時だけ）係の頼みの switch → meta.switches の違い。_STAGE も同じスイッチとして足す（写しの env の違いは足さない＝そのまま）。
+ *   12/30 15時台: 係の比べの元の写し（<名札>.base-snap）と組んだ対は off の写しも env も無く、meta.switches の違いが on の全部（17本）になっていた
+ */
+export function testedSwitchesOf(i: { given: readonly string[]; noteOn: readonly string[] | null; jobSw: readonly string[]; actualSw: readonly string[] | null; declared: readonly string[]; metaMissing: boolean; metaDiff: () => string[] }): { tested: string[]; from: string } {
+  const withStage = (ns: readonly string[]) => [...new Set(ns.flatMap((n) => [n, `${n}_STAGE`]))];
+  if (i.given.length) return { tested: withStage(i.given), from: "--switch" };
+  if (i.noteOn) return { tested: withStage(i.noteOn), from: "晩の組の控え" };
+  if (i.jobSw.length) return { tested: withStage(i.jobSw), from: "係の頼みの env の違い" };
+  if (i.actualSw?.length) return { tested: [...i.actualSw], from: "off と on の写しの env の違い" };
+  if (i.metaMissing && i.declared.length) return { tested: withStage(i.declared), from: "係の頼みの switch（片方の写しが無い）" };
+  return { tested: i.metaDiff(), from: "meta.switches の違い" };
+}
+/** 係の比べの元の名札（<名札>.baseline.json の {commit, cfg} → main-<版の7字>-<設定>・exam-conductor の baseLabelOf と同じ式・読めなければ null・純関数） */
+export function baselineLabelOf(j: unknown): string | null {
+  if (!j || typeof j !== "object") return null;
+  const { commit, cfg } = j as { commit?: unknown; cfg?: unknown };
+  return typeof commit === "string" && typeof cfg === "string" && commit.trim() && cfg.trim() ? `main-${commit.trim().slice(0, 7)}-${cfg.trim()}` : null;
+}
+/**
+ * 答案の名札（と係が終えた頼みの名札）→ off/on の対。running＝どちらかの係がまだ終えていない（飛ばして次の回に）。lone＝相手の無い名札（純関数）
+ *   12/30 15時台（#2079 の線「出ない試験 0」）: 名前の相手（-off）が無い on の名札は、係の比べの元（baseOf＝答案のある元の名札・無ければ null）を
+ *   off にして組む（係の判定と同じ相手・srdc-on-1223b・voa-on-1223b）。元は main-<版>-<設定> が後の回で上書きされるので、呼ぶ側が
+ *   <名札>.base-merged → <名札>.base-snap（係がその時に使った元の写し）→ main-<版>-<設定> の順で答案のある物を返す（exam-base-snap の注）。
+ *   名前の相手がある時は名前の相手を使う。off の名札は元と組まない（元は on の比べの相手）。「.」の入った名札（控え）は答案の名札として数えない
+ */
+export function reviewPairsOf(answers: readonly string[], finished: ReadonlySet<string>, baseOf?: (label: string) => string | null): { pairs: PairPlan[]; lone: string[] } {
+  const have = new Set(answers.map((s) => String(s ?? "").trim()).filter((s) => !!s && !s.includes(".")));
   const m = new Map<string, PairPlan>();
   const lone: string[] = [];
   for (const l of [...have].sort()) {
     const s = pairSideOf(l);
     if (!s) continue;
-    if (!have.has(s.partner) && !finished.has(s.partnerJob)) { lone.push(l); continue; }
+    if (!have.has(s.partner) && !finished.has(s.partnerJob)) {
+      const base = s.side === "on" ? baseOf?.(l) ?? null : null;
+      if (base && base !== l) { if (!m.has(l)) m.set(l, { on: l, off: base, onJob: l, offJob: base, running: !finished.has(l) }); continue; }
+      lone.push(l); continue;
+    }
     const on = s.side === "on" ? l : s.partner, off = s.side === "on" ? s.partner : l;
     const onJob = s.side === "on" ? s.job : s.partnerJob, offJob = s.side === "on" ? s.partnerJob : s.job;
     if (!m.has(on)) m.set(on, { on, off, onJob, offJob, running: !finished.has(onJob) || !finished.has(offJob) });

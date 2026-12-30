@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  bundleNoteOf, classifyPick, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -171,6 +171,46 @@ t("対: 係が両方終えた対だけ流れ済み・片方の答案が無くて
 t("対: 係がまだ終えていない片側（待ち）は running・相手の答案も係の結果も無ければ lone・悪い名札（空・null）は無視",
   (() => { const r = reviewPairsOf(["a-on", "b-off", "", null as unknown as string], new Set(["a-on"])); return r.pairs.length === 0 && r.lone.join() === "a-on,b-off"; })()
   && reviewPairsOf(["a-on", "a-off"], new Set(["a-on"])).pairs[0]?.running === true);
+t("比べの元の名札: {commit, cfg} → main-<版の7字>-<設定>（係の baseLabelOf と同じ）・欠け・空・字でない物は null",
+  baselineLabelOf({ commit: "bb2c6b5f00d1", cfg: "ec948c3dad" }) === "main-bb2c6b5-ec948c3dad"
+  && baselineLabelOf({ commit: "bb2c6b5" }) === null && baselineLabelOf({ commit: " ", cfg: "x" }) === null
+  && baselineLabelOf({ commit: 12, cfg: "x" }) === null && baselineLabelOf(null) === null && baselineLabelOf("main-x") === null);
+t("対: 名前の相手の無い on は係の比べの元（呼ぶ側が答案のある元を返す・写しが先）と組む・元が無ければ lone・off は元と組まない・名前の相手が先・元は何本の on とも組める",
+  (() => {
+    // 呼ぶ側の baseOf は答案のある元だけを返す（x-on は元の答案が無い＝null）
+    const base: Record<string, string> = { "srdc-on-1223b": "srdc-on-1223b.base-snap", "voa-on-1223b": "main-bb2c6b5-ec948c3dad", "tml-off-1227b": "main-bb2c6b5-ec948c3dad", "cat-on": "main-bb2c6b5-ec948c3dad" };
+    const baseOf = (l: string) => base[l] ?? null;
+    const r = reviewPairsOf(["srdc-on-1223b", "voa-on-1223b", "main-bb2c6b5-ec948c3dad", "x-on", "tml-off-1227b", "cat-on", "cat-off"], new Set(["srdc-on-1223b", "cat-on", "cat-off"]), baseOf);
+    const by = new Map(r.pairs.map((p) => [p.on, p]));
+    return by.get("srdc-on-1223b")?.off === "srdc-on-1223b.base-snap" && by.get("srdc-on-1223b")?.running === false
+      && by.get("voa-on-1223b")?.off === "main-bb2c6b5-ec948c3dad" && by.get("voa-on-1223b")?.running === true
+      && by.get("cat-on")?.off === "cat-off" && r.pairs.length === 3
+      && r.lone.join() === "tml-off-1227b,x-on";
+  })());
+t("試すスイッチの決める順: --switch → 晩の組の控え → 頼みの env の違い → 写しの env の違い → 片方の写しが無い時だけ頼みの switch → meta の違い",
+  (() => {
+    const base = { given: [] as string[], noteOn: null as string[] | null, jobSw: [] as string[], actualSw: null as string[] | null, declared: ["SW_A"], metaMissing: false, metaDiff: () => ["M1", "M2"] };
+    const a = testedSwitchesOf({ ...base, given: ["SW_G"] }), b = testedSwitchesOf({ ...base, noteOn: ["SW_N"] }), c = testedSwitchesOf({ ...base, jobSw: ["SW_J"] });
+    const d = testedSwitchesOf({ ...base, actualSw: ["SW_X"] }), e = testedSwitchesOf({ ...base, metaMissing: true }), f = testedSwitchesOf(base), g = testedSwitchesOf({ ...base, metaMissing: true, declared: [] });
+    return a.from === "--switch" && a.tested.join() === "SW_G,SW_G_STAGE" && b.from === "晩の組の控え" && b.tested.join() === "SW_N,SW_N_STAGE"
+      && c.from === "係の頼みの env の違い" && c.tested.join() === "SW_J,SW_J_STAGE" && d.from === "off と on の写しの env の違い" && d.tested.join() === "SW_X"
+      && e.from.startsWith("係の頼みの switch") && e.tested.join() === "SW_A,SW_A_STAGE"
+      && f.from === "meta.switches の違い" && f.tested.join() === "M1,M2" && g.from === "meta.switches の違い";
+  })());
+t("試すスイッチの決める順: 晩の組の控えが空の一覧でも控えを使う（今までと同じ）・先の段があれば meta の違いは読まない",
+  (() => { let read = 0; const r = testedSwitchesOf({ given: [], noteOn: [], jobSw: ["SW_J"], actualSw: null, declared: [], metaMissing: true, metaDiff: () => { read++; return []; } }); return r.from === "晩の組の控え" && r.tested.length === 0 && read === 0; })());
+t("試すスイッチの決める順: 全部の段がある時は上の段が勝つ（1段ずつ外すと次の段に下りる）",
+  (() => {
+    const all = { given: ["G"], noteOn: ["N"] as string[] | null, jobSw: ["J"], actualSw: ["X"] as string[] | null, declared: ["D"], metaMissing: true, metaDiff: () => ["M"] };
+    const seq = [
+      testedSwitchesOf(all).tested[0], testedSwitchesOf({ ...all, given: [] }).tested[0], testedSwitchesOf({ ...all, given: [], noteOn: null }).tested[0],
+      testedSwitchesOf({ ...all, given: [], noteOn: null, jobSw: [] }).tested[0], testedSwitchesOf({ ...all, given: [], noteOn: null, jobSw: [], actualSw: null }).tested[0],
+      testedSwitchesOf({ ...all, given: [], noteOn: null, jobSw: [], actualSw: [], declared: [] }).tested[0],
+    ];
+    return seq.join() === "G,N,J,X,D,M";
+  })());
+t("対: 「.」の入った名札（.base-snap などの控え）は数えない・元と同じ名札の on は組まない",
+  (() => { const r = reviewPairsOf(["srdc-on-1223b.base-snap", "a-on"], new Set(["a-on"]), () => "a-on"); return r.pairs.length === 0 && r.lone.join() === "a-on"; })());
 t("型の束ね: 対をまたいで同じ型の数と対の数を足す・id は重ねず8つまで・多い順・型の無い1枚と壊れた型は飛ばす",
   (() => {
     const c = crossTypesOf([
