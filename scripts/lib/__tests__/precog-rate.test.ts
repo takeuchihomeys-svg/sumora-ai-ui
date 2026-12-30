@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogIdfOf, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
 import { precogCosine, precogIsPointer, type PrecogSimOf } from "../precog-rate"; // 12/30 統括役（v1.2・#2094 の手①②）
+import { PRECOG_JUDGE_SYSTEM, PRECOG_JUDGE_TEXT_CHARS, parsePrecogJudge, precogCandidatesOf, precogJudgeUser, precogJudgedRateOf } from "../precog-rate"; // 12/30 統括役（v1.3）
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`); } };
@@ -139,6 +140,65 @@ t("似ているかの差し替え（v1.2 ②）: simOf を渡すと字の組を�
   const r = precogRateOf([ptr(1, U.quote, ["not_delivered"], ["aix1"], [2092])], [prior("weakness", 43, "A", SAID - D)], { tau: 0.9, simOf, pointerOnly: true });
   assert.equal(r.n, 1, "「渡せていない」は指摘の言葉"); assert.equal(r.hits, 1); assert.deepEqual(r.bySrc, { found_gap: 0, weakness: 1, flow_red: 0 });
   assert.equal(precogRateOf([ptr(1, U.quote, ["not_delivered"], ["aix1"], [2092])], [prior("weakness", 43, "A", SAID - D)], { tau: 0.995, simOf }).hits, 0, "τ を越えなければ外れ");
+});
+
+// ── v1.3（12/30 統括役・#2094）: 近さで候補を絞り、同じ弱い所かを判定に任せる ──
+t("候補（v1.3）: 門を通った行の近い順に k 本・floor より下は渡さない・同じ近さは id の小さい方", () => {
+  const vec: Record<string, number[]> = { [U.quote]: [1, 0], A: [0.95, 0.05], B: [0.8, 0.2], C: [0.8, 0.2], D: [0.6, 0.4], E: [0.1, 0.9] };
+  const simOf: PrecogSimOf = (u, r) => precogCosine(vec[u.quote], vec[r.text]);
+  const ps = [prior("found_gap", 52, "C", SAID - D), prior("weakness", 51, "B", SAID - D), prior("found_gap", 50, "A", SAID - D), prior("flow_red", 53, "D", SAID - D), prior("found_gap", 54, "E", SAID - D), prior("found_gap", 55, "A", SAID - 30 * 60_000), prior("found_gap", 2092, "A", SAID - D)];
+  const c = precogCandidatesOf(U, ps, { simOf });
+  assert.deepEqual(c.map((x) => x.id), [50, 51, 52], "近い順・同じ近さは id の小さい方・3本まで");
+  assert.equal(c[0].text, "A", "判定に渡す題を持つ");
+  assert.deepEqual(precogCandidatesOf(U, ps, { simOf, k: 10 }).map((x) => x.id), [50, 51, 52, 53], "E は floor 0.4 の下・55 は時間の門・2092 は指摘から作った行");
+  assert.deepEqual(precogCandidatesOf(U, ps, { simOf, floor: 0.999 }), [], "floor を上げれば候補なし（A の近さは 0.9986）");
+});
+t("判定の問い（v1.3）: system は固定・名前を入れない・広い指摘の答え（broad）を持つ／user は指摘と番号付きの候補（長い題は切る・改行は1つの空白）", () => {
+  assert.ok(PRECOG_JUDGE_SYSTEM.includes("JSON だけ") && !/\$\{/.test(PRECOG_JUDGE_SYSTEM));
+  assert.ok(PRECOG_JUDGE_SYSTEM.includes("\"broad\"") && PRECOG_JUDGE_SYSTEM.includes("\"same\""));
+  assert.ok(!/竹内|社長/.test(PRECOG_JUDGE_SYSTEM), "外に出す問いに名前・肩書きを入れない");
+  const long = "あ".repeat(PRECOG_JUDGE_TEXT_CHARS + 10);
+  const s = precogJudgeUser("RAG に\n渡せていない", [{ text: "一つ目の行" }, { text: long }]);
+  const lines = s.split("\n");
+  assert.equal(lines[0], "指摘: 「RAG に 渡せていない」");
+  assert.equal(lines[1], "候補:");
+  assert.equal(lines[2], "1. 一つ目の行");
+  assert.equal([...lines[3]].length, 3 + PRECOG_JUDGE_TEXT_CHARS + 1, "番号＋切った題＋…");
+  assert.ok(lines[3].endsWith("…"));
+  assert.equal(lines.length, 4);
+});
+t("答えの読み（v1.3）: 番号・null・文字の番号は読む・broad が true なら same は null／範囲の外・小数・JSON でない物は読めない（undefined）", () => {
+  assert.deepEqual(parsePrecogJudge('{"broad": false, "same": 2, "why": "同じ欠け"}', 3), { same: 2, broad: false, why: "同じ欠け" });
+  assert.deepEqual(parsePrecogJudge('前置き {"same": null, "why": "話題だけ同じ"} 後ろ', 3), { same: null, broad: false, why: "話題だけ同じ" });
+  assert.deepEqual(parsePrecogJudge('{"same": "1"}', 3), { same: 1, broad: false, why: "" });
+  assert.deepEqual(parsePrecogJudge('{"broad": true, "same": null, "why": "名指しなし"}', 3), { same: null, broad: true, why: "名指しなし" });
+  assert.deepEqual(parsePrecogJudge('{"broad": true, "same": 2}', 3), { same: null, broad: true, why: "" }, "広いと言ったら番号は使わない（控えめに）");
+  assert.deepEqual(parsePrecogJudge('{"broad": "true", "same": 1}', 3), { same: 1, broad: false, why: "" }, "true の字は広いと読まない");
+  assert.equal(parsePrecogJudge('{"same": 4}', 3), undefined, "候補の数より大きい");
+  assert.equal(parsePrecogJudge('{"same": 0}', 3), undefined);
+  assert.equal(parsePrecogJudge('{"same": 1.5}', 3), undefined);
+  assert.equal(parsePrecogJudge('{"same": true}', 3), undefined);
+  assert.equal(parsePrecogJudge("同じです", 3), undefined);
+  assert.equal(parsePrecogJudge('{"same": 1,', 3), undefined, "壊れた JSON");
+  assert.equal(parsePrecogJudge(null, 3), undefined);
+  assert.equal(parsePrecogJudge('{"same": 1, "why": "' + "あ".repeat(60) + '"}', 3)?.why.length, 40, "訳は40字まで");
+});
+t("判定の率（v1.3）: 当たりは候補の出どころで数える・読めない答えと広い指摘は分母から外す・候補なしは外れ", () => {
+  const cand = (src: PrecogPrior["src"], id: number) => ({ src, id, sim: 0.6, text: "x" });
+  const rows = [
+    { ids: [1], said_at: at(SAID), kinds: ["no_measure"], cands: [cand("found_gap", 1), cand("weakness", 2)], same: 2, why: "" },
+    { ids: [2], said_at: at(SAID), kinds: ["no_measure"], cands: [cand("flow_red", 3)], same: 1, why: "" },
+    { ids: [3], said_at: at(SAID), kinds: ["no_measure"], cands: [cand("found_gap", 4)], same: null, why: "" },
+    { ids: [4], said_at: at(SAID), kinds: ["no_measure"], cands: [cand("found_gap", 5)], same: undefined, why: "" },
+    { ids: [5], said_at: at(SAID), kinds: ["no_measure"], cands: [], same: undefined, why: "" },
+    { ids: [6], said_at: at(SAID), kinds: ["no_measure"], cands: [cand("found_gap", 6)], same: null, broad: true, why: "" },
+  ];
+  const r = precogJudgedRateOf(rows);
+  assert.equal(r.n, 4, "読めない1つと広い1つを外す（候補なしは外れで分母に残す）");
+  assert.equal(r.hits, 2); assert.equal(r.unread, 1); assert.equal(r.noCand, 1); assert.equal(r.broad, 1);
+  assert.equal(r.pct, 50);
+  assert.deepEqual(r.bySrc, { found_gap: 0, weakness: 1, flow_red: 1 });
+  assert.equal(precogJudgedRateOf([]).pct, null);
 });
 
 console.log(`precog-rate: ${pass} ok / ${fail} NG`);

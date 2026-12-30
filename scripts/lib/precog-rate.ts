@@ -105,23 +105,86 @@ const realAreas = (xs: ReadonlyArray<string>) => xs.filter((a) => a !== "other")
 /** 似ているかの物差しを差し替える口（v1.2: 埋め込みの近さ）。無ければ字の組の包含（v1・v1.1） */
 export type PrecogSimOf = (u: PrecogUnit, r: PrecogPrior) => number;
 
-/** 1つの指摘に、先に入っていた一番近い行（τ に届かなくても一番近い物を返す・届いたかは呼ぶ側） */
-export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number; idf?: ReadonlyMap<string, number>; simOf?: PrecogSimOf } = {}): PrecogBest {
+/** 照らしてよい行か（時間の門: 指摘の minLeadMs より前・lookbackDays 日の内／指摘から作った台帳の行は外す／分野: 両方とも other でなければ重なりが要る） */
+function precogEligible(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number }): PrecogPrior[] {
   const said = Date.parse(u.said_at);
   const from = said - (o.lookbackDays ?? PRECOG_LOOKBACK_DAYS) * 86_400_000, until = said - (o.minLeadMs ?? PRECOG_MIN_LEAD_MS);
-  const q = o.simOf ? null : precogBigrams(u.quote);
   const ua = realAreas(u.areas);
-  let best: PrecogBest = null;
-  for (const r of priors) {
+  return priors.filter((r) => {
     const at = Date.parse(r.at);
-    if (!(at >= from && at < until)) continue;
-    if (r.src !== "weakness" && u.workItemIds.includes(r.id)) continue;
+    if (!(at >= from && at < until)) return false;
+    if (r.src !== "weakness" && u.workItemIds.includes(r.id)) return false;
     const ra = realAreas(pointerAreasOf(r.text));
-    if (ua.length && ra.length && !ua.some((a) => ra.includes(a))) continue;
+    return !(ua.length && ra.length && !ua.some((a) => ra.includes(a)));
+  });
+}
+
+/** 1つの指摘に、先に入っていた一番近い行（τ に届かなくても一番近い物を返す・届いたかは呼ぶ側） */
+export function precogBestOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { lookbackDays?: number; minLeadMs?: number; idf?: ReadonlyMap<string, number>; simOf?: PrecogSimOf } = {}): PrecogBest {
+  const q = o.simOf ? null : precogBigrams(u.quote);
+  let best: PrecogBest = null;
+  for (const r of precogEligible(u, priors, o)) {
     const sim = o.simOf ? o.simOf(u, r) : precogContain(q!, precogBigrams(r.text), o.idf);
     if (!best || sim > best.sim || (sim === best.sim && r.id < best.id)) best = { src: r.src, id: r.id, sim };
   }
   return best;
+}
+
+// ── v1.3（12/30 統括役・#2094）: 近さで候補を絞り、同じ弱い所かを LLM に判定させる ──
+//   v1.2 の見本で、近さの線1本では同じ型かを分けられなかった（線の上に別の型・線の下に同じ型）。
+//   近さは候補を絞る所だけに使い（上位 k 本・floor より下は渡さない）、同じかは判定に任せる。判定に渡すのは指摘の言葉と行の題だけ（個人の値の網は呼ぶ側）。
+//   名指しの無い広い指摘（「連携が弱い」「土台を整えて」だけ）は先に見つけていたかを問えない＝判定が broad と言った物は分母の外（数は別に出す）。
+//   候補が1つも無い指摘は外れのまま分母に残す（広いかは聞いていない・12/30 の dry で 10/105）
+export const PRECOG_JUDGE_K = 3;
+export const PRECOG_JUDGE_FLOOR = 0.4;
+export const PRECOG_JUDGE_QUOTE_CHARS = 220;
+export const PRECOG_JUDGE_TEXT_CHARS = 140;
+export type PrecogCandidate = { src: PrecogPrior["src"]; id: number; sim: number; text: string };
+/** 判定に渡す候補（門を通った行の近い順 k 本・floor より下は外す・同じ近さは id の小さい方） */
+export function precogCandidatesOf(u: PrecogUnit, priors: ReadonlyArray<PrecogPrior>, o: { simOf: PrecogSimOf; k?: number; floor?: number; lookbackDays?: number; minLeadMs?: number }): PrecogCandidate[] {
+  const k = o.k ?? PRECOG_JUDGE_K, floor = o.floor ?? PRECOG_JUDGE_FLOOR;
+  return precogEligible(u, priors, o).map((r) => ({ src: r.src, id: r.id, sim: o.simOf(u, r), text: r.text }))
+    .filter((c) => c.sim >= floor).sort((a, b) => b.sim - a.sim || a.id - b.id).slice(0, k);
+}
+const clip = (s: string, n: number) => { const t = [...String(s ?? "").replace(/\s+/g, " ").trim()]; return t.length > n ? t.slice(0, n).join("") + "…" : t.join(""); };
+/** 判定の問い（system は固定＝前置きのキャッシュが効く・user に指摘と候補）。
+ *  広い指摘（どの欠けかを名指ししていない）は先に見つけていたかを問えない＝broad で分母の外へ（v1.2 の見本の線の下の外れの多くがこの形）。
+ *  名前は入れない（責任者・候補の行とだけ書く） */
+export const PRECOG_JUDGE_SYSTEM = [
+  "あなたは改善の記録を読む係です。責任者の指摘1つと、それより前に書かれていた改善の行（候補）を読みます。",
+  "1. 指摘が、どの機能・仕組みの何の欠けかを名指ししているかを見る。名指しの無い広い話（「弱い所を強化して」「土台を整えて」「連携が弱い」だけ）なら broad を true にする。",
+  "2. 名指しがあれば、同じ欠けを先に書いていた候補の番号を same に入れる。同じ＝同じ機能・同じ仕組みの同じ欠け（言い方が違ってもよい）。同じ話題でも欠けが違えば違う。無ければ null。",
+  "答えは JSON だけ: {\"broad\": true か false, \"same\": 候補の番号（1から）か null, \"why\": \"20字まで\"}",
+].join("\n");
+export function precogJudgeUser(quote: string, cands: ReadonlyArray<Pick<PrecogCandidate, "text">>): string {
+  return [`指摘: 「${clip(quote, PRECOG_JUDGE_QUOTE_CHARS)}」`, "候補:", ...cands.map((c, i) => `${i + 1}. ${clip(c.text, PRECOG_JUDGE_TEXT_CHARS)}`)].join("\n");
+}
+/** 判定の答えを読む（broad が true なら same は null・same が 1..k の整数なら番号・null・読めない時は undefined） */
+export function parsePrecogJudge(text: string | null | undefined, k: number): { same: number | null; broad: boolean; why: string } | undefined {
+  const m = String(text ?? "").match(/\{[\s\S]*\}/);
+  if (!m) return undefined;
+  try {
+    const j = JSON.parse(m[0]) as { same?: unknown; broad?: unknown; why?: unknown };
+    const why = typeof j.why === "string" ? j.why.slice(0, 40) : "";
+    if (j.broad === true) return { same: null, broad: true, why };
+    if (j.same === null) return { same: null, broad: false, why };
+    const n = typeof j.same === "number" ? j.same : typeof j.same === "string" && /^\d+$/.test(j.same.trim()) ? Number(j.same.trim()) : NaN;
+    return Number.isInteger(n) && n >= 1 && n <= k ? { same: n, broad: false, why } : undefined;
+  } catch { return undefined; }
+}
+export type PrecogJudged = { ids: number[]; said_at: string; kinds: string[]; cands: PrecogCandidate[]; same: number | null | undefined; broad?: boolean; why: string };
+/** 判定の結果から率（読めなかった答え・広い指摘は分母から外して数を別に出す・候補が無い指摘は外れ） */
+export function precogJudgedRateOf(rows: ReadonlyArray<PrecogJudged>): { n: number; hits: number; unread: number; broad: number; noCand: number; pct: number | null; bySrc: Record<PrecogPrior["src"], number> } {
+  const bySrc: Record<PrecogPrior["src"], number> = { found_gap: 0, weakness: 0, flow_red: 0 };
+  let hits = 0, unread = 0, broad = 0, noCand = 0;
+  for (const r of rows) {
+    if (!r.cands.length) { noCand++; continue; }
+    if (r.same === undefined) { unread++; continue; }
+    if (r.broad) { broad++; continue; }
+    if (r.same !== null) { hits++; bySrc[r.cands[r.same - 1].src]++; }
+  }
+  const n = rows.length - unread - broad;
+  return { n, hits, unread, broad, noCand, pct: n ? Math.round((hits / n) * 1000) / 10 : null, bySrc };
 }
 
 export function precogRateOf(pointers: ReadonlyArray<PrecogPointer>, priors: ReadonlyArray<PrecogPrior>, o: { tau?: number; lookbackDays?: number; minLeadMs?: number; weighted?: boolean; pointerOnly?: boolean; simOf?: PrecogSimOf } = {}): PrecogRate {
