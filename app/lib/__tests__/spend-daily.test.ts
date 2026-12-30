@@ -1,7 +1,9 @@
 // app/lib/__tests__/spend-daily.test.ts — 1日の費用を毎時の控えの差で出す（#1625・決め e7fc620c）。数は 12/24 に DB の控えから写した実物
 //   実行: npx tsx app/lib/__tests__/spend-daily.test.ts
 import assert from "node:assert/strict";
-import { daySpendOf, dailySpendOf, sinceOfKey, creditStateOf, periodBoundsMs, avgDaily, spendMorningLines, dayCostRow, sumProv, isTscRun, examRunsInWindow, examWindowsOf, creditOverOf, openaiAllowanceOf, PACE_DAYS, type SnapRow } from "../spend-daily";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { daySpendOf, dailySpendOf, sinceOfKey, creditStateOf, periodBoundsMs, avgDaily, spendMorningLines, dayCostRow, sumProv, isTscRun, examRunsInWindow, examWindowsOf, creditOverOf, openaiAllowanceOf, PACE_DAYS, monthSpendRows, monthPaceForecastMetric, type SnapRow } from "../spend-daily";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
@@ -274,6 +276,35 @@ t("枠と区切りが行に無い時だけ手元の既定（字で出す）・�
   assert.deepEqual(c.localDefault, ["枠"]);
   assert.match(spendMorningLines(null, { credits: [c] })[1], /・⚠ 枠は手元の既定（控えの行に無い））/);
   assert.match(spendMorningLines(null, { credits: [{ ...c, localDefault: ["枠", "区切り"] }] })[1], /⚠ 枠と区切りは手元の既定/);
+});
+
+// ─── 2026-12-31 作業員W2（#1625 ②・統括役の決め B2）: 月の物差しの行（前の2つの名前は今まで通り・直近の勢いのままの見込みは新しい名前）───
+t("月の物差しの行（monthSpendRows）: 今朝の本物で Claude は3行＝区切りからの額 191.08・区切りの平均の見込み 278.39（前の名前のまま）・直近3日の勢いの見込み 194.39（新しい名前・n＝3）", () => {
+  const c = creditStateOf({ provider: "Claude", spentUsd: 191.08270369999906, creditUsd: 200, resetDay: 10, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "claude", PACE_DAYS), paceDays: PACE_DAYS });
+  assert.deepEqual(monthSpendRows(c), [
+    { metric: "cost:claude_month_usd", value: 191.08, n: null },
+    { metric: "cost:claude_month_forecast_usd", value: 278.39, n: null },
+    { metric: "cost:claude_month_pace_forecast_usd", value: 194.39, n: 3 },
+  ]);
+  assert.equal(monthPaceForecastMetric("Claude"), "cost:claude_month_pace_forecast_usd");
+  const ds = creditStateOf({ provider: "DeepSeek", spentUsd: 151.6044194379997, creditUsd: 0, resetDay: 10, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "deepseek", PACE_DAYS), paceDays: PACE_DAYS });
+  assert.equal(ds.avgDailyUsd, 8.76);
+  assert.deepEqual(monthSpendRows(ds).map((x) => x.metric), ["cost:deepseek_month_usd", "cost:deepseek_month_forecast_usd", "cost:deepseek_month_pace_forecast_usd"], "枠の無い会社も同じ形");
+  const oa = creditStateOf({ provider: "OpenAI", spentUsd: 198.8597420000023, creditUsd: 500, resetDay: 10, nowMs: NOW31, avgDailyUsd: avgDaily(PAST31, "openai", PACE_DAYS), paceDays: PACE_DAYS });
+  assert.equal(monthSpendRows(oa)[2].metric, "cost:openai_month_pace_forecast_usd");
+  assert.ok(monthSpendRows(oa)[2].value > monthSpendRows(oa)[1].value, "OpenAI は直近の勢い（1日 16.61）が区切りの平均より速い＝新しい名前の方が大きい（向きは会社と日で変わる）");
+});
+t("月の物差しの行 壊す試し: 勢いが無い日は新しい名前を書かない（前の2つは書く）・読めない見込みも書かない・見込み 0 は値", () => {
+  const noPace = creditStateOf({ provider: "OpenAI", spentUsd: 50, creditUsd: 500, resetDay: 10, nowMs: NOW31, avgDailyUsd: null });
+  assert.deepEqual(monthSpendRows(noPace).map((x) => x.metric), ["cost:openai_month_usd", "cost:openai_month_forecast_usd"]);
+  assert.equal(monthSpendRows({ provider: "Claude", spentUsd: 1, forecastUsd: 2, paceForecastUsd: Number.NaN, paceDays: 3 }).length, 2);
+  assert.deepEqual(monthSpendRows({ provider: "Claude", spentUsd: 1, forecastUsd: 2, paceForecastUsd: 0, paceDays: 2 })[2], { metric: "cost:claude_month_pace_forecast_usd", value: 0, n: 2 });
+});
+// 配線（2026-12-31 W2 #1625 ③ と同じ型 T7）: ブレインを OpenAI にした時の見込みの台本も、今の枠を控えの行で読む（行の頭が // の注記は見ない）
+t("配線: audit-brain-openai-forecast の今の枠（allowanceNowUsd）は控えの行（openaiAllowanceOf）・手元の既定に落ちた時は字で残す", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "..", "scripts", "audit-brain-openai-forecast.ts"), "utf8").split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.ok(src.includes("openaiAllowanceOf(") && src.includes(".eq(\"metric\", BUDGET_SNAPSHOT_METRIC)") && src.includes("allowanceUsd, allowanceNowUsd, allowanceNowFrom,"));
+  assert.ok(!src.includes("const allowanceNowUsd = readBudgetConfig(process.env).openaiAllowanceUsd"), "前の形（手元の env の既定だけ）");
 });
 
 function r(n: number) { return Math.round(n * 100) / 100; }

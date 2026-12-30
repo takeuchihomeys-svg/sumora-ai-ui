@@ -20,7 +20,7 @@ export const DOMAIN_TARGETS_PROVISIONAL: Readonly<Record<string, { goal: number;
   連鎖: { goal: 0.7, better: "up" },
   書き手: { goal: 0.7, better: "up" },
   関係の地図: { goal: 0.9, better: "up" },
-  費用: { goal: 200, better: "down" },
+  費用: { goal: 200, better: "down" }, // 2026-12-31 作業員W2（#1625 ②・統括役の決め B2）: 値は cost:claude_month_pace_forecast_usd（直近の勢いのままの見込み・domain-close）・線は特典 $200 のまま
 };
 /** 率を 0〜1 にそろえる（1 を超える値は % とみなす） */
 export const rate01 = (v: number) => (v > 1 ? v / 100 : v);

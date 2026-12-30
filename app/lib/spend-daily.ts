@@ -129,6 +129,21 @@ export function creditOverOf(c: Pick<CreditState, "creditUsd" | "over" | "foreca
 /** 勢いを数える控えの差の日の数（直近の日・#1625 ②）。7日では 12/27 に本番を OpenAI に回した後も Claude の勢いが 1日 $4.23 と出た（直近3日は $0.34） */
 export const PACE_DAYS = 3;
 /**
+ * 2026-12-31 作業員W2（#1625 ②・統括役の決め B2「同じ名前のまま途中で意味を替えると、domain-close の前後7晩の比べと履歴の読みが割れる」）:
+ *   月の物差しの行（純関数・朝の self-improve が quality_daily に scope all で書く）。前の2つの名前は今まで通り書く（消さない・止めない）:
+ *   cost:<会社>_month_usd＝区切りからの額／cost:<会社>_month_forecast_usd＝区切りの平均の勢いの見込み（区切りの初めほど大きく出る・12/31 の Claude は $278.39）。
+ *   足す名前 cost:<会社>_month_pace_forecast_usd＝直近の勢いのままの見込み（悪いの判定 creditOverOf と同じ値・12/31 の Claude は $194.39・n＝勢いを数えた日の数）。
+ *   勢いが無い日（控えの差が1日も無い）は足す名前を書かない（区切りの平均で埋めると名前の意味が日によって変わる）。
+ *   分野「費用」の物差し（scripts/lib/domain-close.ts の DOMAIN_CLOSE_METRICS・completeness の目標の線 $200）は monthPaceForecastMetric("Claude") を読む。
+ */
+export const monthPaceForecastMetric = (provider: string) => `cost:${provider.toLowerCase()}_month_pace_forecast_usd`;
+export function monthSpendRows(c: Pick<CreditState, "provider" | "spentUsd" | "forecastUsd" | "paceForecastUsd" | "paceDays">): Array<{ metric: string; value: number; n: number | null }> {
+  const p = c.provider.toLowerCase();
+  const rows: Array<{ metric: string; value: number; n: number | null }> = [{ metric: `cost:${p}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${p}_month_forecast_usd`, value: c.forecastUsd, n: null }];
+  if (c.paceForecastUsd != null && Number.isFinite(c.paceForecastUsd)) rows.push({ metric: monthPaceForecastMetric(c.provider), value: c.paceForecastUsd, n: c.paceDays });
+  return rows;
+}
+/**
  * 2026-12-31 作業員W2（#1625 ③・型 T7「手元の env の既定に頼らない」・統括役 12/31「枠と区切りは控えの行の openaiAllowanceUsd・since を正にする。
  *   行に無い時だけ手元の env に落ち、その時は「手元の既定」と字で出す」）: OpenAI の枠と区切りの日（純関数）。
  *   枠＝控えの行の openaiAllowanceUsd（本番が毎時 readBudgetConfig で書く・12/25 から 500）・区切りの日＝控えの key の OpenAI の始めの JST の日

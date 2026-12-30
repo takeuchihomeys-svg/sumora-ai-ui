@@ -1475,11 +1475,12 @@ async function main() {
     // 2026-12-31 作業員W2（#1625 ②③）: 勢いは控えの差の直近 PACE_DAYS 日（7日では本番を OpenAI に回した後も Claude の勢いが残った）・
     //   OpenAI の枠と区切りは控えの行（本番が毎時書く openaiAllowanceUsd・key の OpenAI の始め）を正に・行に無い物だけ手元の既定（字で出す・悪いと決めない）
     const pace = (p: "claude" | "openai" | "deepseek") => sd.avgDaily(past, p, sd.PACE_DAYS);
+    const paceN = Math.min(sd.PACE_DAYS, past.length); // 勢いを数えた日の数（控えの差が3日より少ない時はその数・朝の行の「直近N日」と物差しの n）
     const oaAl = sd.openaiAllowanceOf(d, { creditUsd: bc.openaiCreditUsd, resetDay: bc.openaiResetDay });
     const credits = [
-      sd.creditStateOf({ provider: "Claude", spentUsd: claudeNow, creditUsd: bc.claudeCreditUsd, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("claude"), paceDays: sd.PACE_DAYS }),
-      sd.creditStateOf({ provider: "OpenAI", spentUsd: Number(d.openaiUsd ?? 0), creditUsd: oaAl.creditUsd, resetDay: oaAl.resetDay, nowMs: now, avgDailyUsd: pace("openai"), paceDays: sd.PACE_DAYS, localDefault: oaAl.localDefault }),
-      sd.creditStateOf({ provider: "DeepSeek", spentUsd: Number(d.deepseekUsd ?? 0), creditUsd: 0, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("deepseek"), paceDays: sd.PACE_DAYS }),
+      sd.creditStateOf({ provider: "Claude", spentUsd: claudeNow, creditUsd: bc.claudeCreditUsd, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("claude"), paceDays: paceN }),
+      sd.creditStateOf({ provider: "OpenAI", spentUsd: Number(d.openaiUsd ?? 0), creditUsd: oaAl.creditUsd, resetDay: oaAl.resetDay, nowMs: now, avgDailyUsd: pace("openai"), paceDays: paceN, localDefault: oaAl.localDefault }),
+      sd.creditStateOf({ provider: "DeepSeek", spentUsd: Number(d.deepseekUsd ?? 0), creditUsd: 0, resetDay: bc.resetDay, nowMs: now, avgDailyUsd: pace("deepseek"), paceDays: paceN }),
     ];
     healthSpendLs = credits.map((c) => ({ provider: c.provider, spendUsd: c.spentUsd, forecastUsd: c.forecastUsd, creditUsd: c.creditUsd, overCredit: sd.creditOverOf(c), paceForecastUsd: c.paceForecastUsd, paceUsd: c.avgDailyUsd, paceDays: c.paceDays, localDefault: c.localDefault }));
     const prodC = Number(d.prod?.claudeUsd ?? 0) * bc.factor, prodO = Number(d.prod?.openaiUsd ?? 0), prodD = Number(d.prod?.deepseekUsd ?? 0);
@@ -1517,9 +1518,9 @@ async function main() {
       const r = await loadOverLineMorning(sb as never, { nowMs: now, days: 7, on, claudeSpendUsd: credits.find((c) => c.provider === "Claude")?.spentUsd ?? 0, lineUsd: ol.overLineUsdOf(be.env, bc.claudeCreditUsd) });
       if (r && (!only || doCandidates)) lines.push(r.line);
     } catch (e) { console.warn("[self-improve] 線を越えた後の OpenAI の行を作れない:", e instanceof Error ? e.message : String(e)); }
-    // 2026-12-31 W2（#1625 ②）: cost:*_month_forecast_usd は今まで通り区切りの平均の見込み（分野「費用」の弱さ＝completeness・domain-close の物差しの元）。
-    //   直近の勢いの見込みに替えるかは統括役の決め待ち（替えると値の意味が日の途中で変わり、domain-close の前後7晩の比べが割れる）
-    for (const c of credits) spendRows.push({ metric: `cost:${c.provider.toLowerCase()}_month_usd`, value: c.spentUsd, n: null }, { metric: `cost:${c.provider.toLowerCase()}_month_forecast_usd`, value: c.forecastUsd, n: null });
+    // 2026-12-31 W2（#1625 ②・統括役の決め B2）: 前の2つの名前（区切りからの額・区切りの平均の見込み）は今まで通り書き、直近の勢いのままの見込みを
+    //   新しい名前 cost:*_month_pace_forecast_usd で足す（spend-daily の monthSpendRows・分野「費用」の物差しは domain-close と completeness がこちらを読む）
+    for (const c of credits) spendRows.push(...sd.monthSpendRows(c));
     if (yd && !only) dayCostRows.push(sd.dayCostRow(yd, { tools, exam: examUse }));
   } catch (e) { sectionFail("API の使用額", e); }
 
