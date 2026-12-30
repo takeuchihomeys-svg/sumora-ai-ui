@@ -29,6 +29,8 @@ export type Ctx = {
   termsInCode?: (terms: string[]) => string | null;
   /** 題の語が switch-stage.ts の登録の行の説明にそろうスイッチ（決めの本文がスイッチ名を書いていない時の道・12/06 夜 PROMISE_ESTIMATE_KEEP_ALT） */
   switchesByTerms?: (terms: string[]) => string[];
+  /** 2026-12-31 統括役（台帳 #1923）: 段の名簿 switch-stage.ts の注記がこの決めの id（頭8字）を引くスイッチ（上書きされた側の id は除く・switchesCitingKbOf） */
+  switchesCitingKb?: (id8: string) => string[];
   /** 段の言い方（pct:50 等・一部だけの理由に出す） */
   stageLabel?: (name: string) => string;
   /** 名簿の外（env だけ）のスイッチの分け（classifyEnvSwitch・B＝決めが off 側） */
@@ -62,12 +64,24 @@ export function filesIn(text: string): string[] {
   return [...new Set(String(text ?? "").match(FILE_RE) ?? [])];
 }
 
-export function classifyDecision(d: Decision, ctx: Ctx): Verdict {
+export function classifyDecision(d: Decision, ctx: Ctx, opts: { noRegistry?: boolean } = {}): Verdict {
   const all = `${d.title}\n${d.text}\n${d.appliedTo ?? ""}`;
-  const switches = switchesIn(all).filter((s) => ctx.switchState(s) !== "absent");
+  // 2026-12-31 統括役（台帳 #1923）: 本文にスイッチ名が無くても、名簿の注記がこの決めの id を引くスイッチは本文のスイッチと同じに扱う。
+  //   前は「コードが設計知見の id を引いている」で入っているに数え、名簿の注記（既定 off のスイッチ）も引用に入るので、
+  //   作ったまま off の決めが 16本「入っている」に隠れていた（12/31 の夜の数え・例 REPLY_BREAKS_BY_LENGTH ad98546a）。
+  //   注記のつなぎは本文の名指しより弱い証拠なので、次の時は使わない（同じ夜に直す前と後で分けが変わった28件を目で読んで足した）:
+  //   ① P0・絶対の考え方＝多くのスイッチが拠り所として引くだけ（9eb6aa9c を3本が引き、off なだけで止めたままに落ちた）
+  //   ② 作らない・入れないの決め＝注記で引くスイッチが決めを実らせる側か止める側か分からない
+  //      （0a30aab7「内覧のお誘いを必ずには入れない」を実らせる APPEAL_POSITIVE_VIEWING_OPTIONAL の off を「決めどおり」と逆に読んだ・05e032a2 も同じ）
+  //   ③ 下の「全部 off」の手前: 注記のスイッチが全部 off でも、この決め自身の台帳の行が on（本番に入った）＝別の形で入っている→注記を外して分け直す
+  //      （9e0ef8e5 は毎朝の点検 #1435 が on・注記で引く REPLY_MATCH_BURST_ROUTE は off）。
+  //      done は入れない（試験の正解の見直しの行もある・c51dda3e は #1750 done でも直しの VIEWING_ADD_SENT_DIRECT が off＝止めたままが正しい）
+  const negative = NEGATIVE_DECISION_RE.test(d.title);
+  const absolute = d.priority === 0 || (d.tags ?? []).includes("絶対・最優先");
+  const regSw = (d.kbId && !opts.noRegistry && !absolute && !negative ? (ctx.switchesCitingKb?.(d.kbId.slice(0, 8)) ?? []) : []).filter((s) => ctx.switchState(s) !== "absent");
+  const switches = [...new Set([...switchesIn(all), ...regSw])].filter((s) => ctx.switchState(s) !== "absent");
   const rows = ctx.ledgerOf(d, switches);
   const v = (status: Status, why: string): Verdict => ({ key: d.key, status, why, switches, ledger: rows.map((r) => r.id) });
-  const negative = NEGATIVE_DECISION_RE.test(d.title);
   const on = switches.filter((s) => ctx.switchState(s) === "on");
   const part = switches.filter((s) => ctx.switchState(s) === "partial");
   const lab = (s: string) => ctx.stageLabel?.(s) ?? "pct";
@@ -76,6 +90,7 @@ export function classifyDecision(d: Decision, ctx: Ctx): Verdict {
   if (on.length) return v("in", `スイッチ on: ${on.slice(0, 3).join("・")}`);
   if (part.length) return { ...v("partial", `一部だけ（${part.slice(0, 3).map((s) => `${s}=${lab(s)}`).join("・")}）`), partialOk: partialOkHint(all) };
   const done = rows.filter((r) => r.stage === "on" || r.stage === "done");
+  if (regSw.length && ctx.ledgerOf(d, []).some((r) => r.stage === "on")) return classifyDecision(d, ctx, { noRegistry: true });
   if (switches.length) return { ...v("built_off", `スイッチが全部 off: ${switches.slice(0, 3).join("・")}${done.length ? `（台帳 #${done[0].id} は ${done[0].stage}＝台帳とスイッチが食い違う）` : ""}`), offHint: offSideOf(all, switches, ctx) };
   if (done.length) return v("in", `台帳 #${done[0].id} が ${done[0].stage}`);
   const off = rows.filter((r) => ["built_off", "testing", "passed"].includes(r.stage));
@@ -255,6 +270,24 @@ export function switchesByComment(terms: string[], entries: Array<{ name: string
   return entries.filter((e) => terms.filter((w) => e.comment.includes(w)).length >= need).map((e) => e.name);
 }
 /** switch-stage.ts の本文から登録の行を読む（{ name: "X", ... }, // 説明） */
+/** 2026-12-31 統括役（台帳 #1923）: 「<id> を上書き」等、注記の id のすぐ後ろが上書き・退役の言葉なら、その id はそのスイッチが入れる決めでない（上書きされる側） */
+export const KB_SUPERSEDED_AFTER_RE = /^[^0-9a-f（）]{0,6}(?:を上書き|の上書き|を退役|を改め|を置き換)/;
+/** 名簿の注記がその決めの id（頭8字）を引くスイッチ（純関数・名簿の並び）。前後が16進の字なら別の id の一部なので外す */
+export function switchesCitingKbOf(entries: ReadonlyArray<{ name: string; comment: string }>, id8: string): string[] {
+  const id = String(id8 ?? "").slice(0, 8).toLowerCase();
+  if (!/^[0-9a-f]{8}$/.test(id)) return [];
+  const out: string[] = [];
+  for (const e of entries) {
+    const c = String(e.comment ?? "").toLowerCase();
+    for (let i = c.indexOf(id); i >= 0; i = c.indexOf(id, i + 1)) {
+      const after = c.slice(i + 8);
+      if ((i > 0 && /[0-9a-f]/.test(c[i - 1])) || /^[0-9a-f]/.test(after) || KB_SUPERSEDED_AFTER_RE.test(after)) continue;
+      if (!out.includes(e.name)) out.push(e.name);
+      break;
+    }
+  }
+  return out;
+}
 export function switchStageEntries(src: string): Array<{ name: string; comment: string }> {
   const out: Array<{ name: string; comment: string }> = [];
   for (const line of String(src ?? "").split(/\r?\n/)) { const m = line.match(/name:\s*"([A-Z0-9_]+)".*?\/\/\s*(.+)$/); if (m) out.push({ name: m[1], comment: m[2].normalize("NFKC") }); }

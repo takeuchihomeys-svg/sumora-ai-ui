@@ -1,6 +1,6 @@
 // 竹内さんの決めが本番に入っているかの分け方（2026-12-06 作業員C）
 // 実行: npx tsx scripts/lib/__tests__/decisions-reflected.test.ts
-import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries, daysSince, partialOkHint, classifyEnvSwitch, isDecisionRow, switchesNear, type SwitchState } from "../decisions-reflected";
+import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries, switchesCitingKbOf, KB_SUPERSEDED_AFTER_RE, daysSince, partialOkHint, classifyEnvSwitch, isDecisionRow, switchesNear, type SwitchState, type LedgerRow } from "../decisions-reflected";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 const base = (over: Partial<Ctx> = {}): Ctx => ({ switchState: () => "absent", ledgerOf: () => [], kbIdCitedInCode: () => false, fileExists: () => false, phraseInCode: () => false, ...over });
@@ -62,6 +62,47 @@ t("既定 on の形（三項で off だけ止める）", defaultOnInCode("CHECK_
   t("名簿の外の分け: 既定 off＋戻す注記 → B／注記なし → C／既定 on → A", classifyEnvSwitch("FOO_ONE_X", ['if (process.env.FOO_ONE_X === "on") {', "// 戻す: FOO_ONE_X=on"]) === "B" && classifyEnvSwitch("FOO_ONE_X", ['if (process.env.FOO_ONE_X === "on") {']) === "C" && classifyEnvSwitch("FOO_ONE_X", ['(process.env.FOO_ONE_X ?? "") !== "off"']) === "A");
   t("決めの行: 【決定】・竹内さんの承認", isDecisionRow({ title: "【決定】x" }) && isDecisionRow({ title: "x", insight: "竹内さんが承認" }) && !isDecisionRow({ title: "x", insight: "実装の知見" }));
   t("近くの★は同じ文の中だけ", (() => { const r = switchesNear("FOO_ONE_X を足した。別の物は止めると決めた"); return r.length === 1 && r[0].offHint === false; })());
+}
+// 2026-12-31 統括役（台帳 #1923）: 名簿の注記が決めの id を引くスイッチを本文のスイッチと同じに扱う（前は「コードが id を引く」で入っているに数えた）
+{
+  // 実物の形（app/lib/switch-stage.ts の2行・12/31）。2行目は「4ea97ead を上書き」＝上書きされる側の id
+  const src = `  { name: "REPLY_BREAKS_BY_LENGTH", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB ad98546a）: 返信の段落の空行を通の長さで整える\n  { name: "GREETING_OVERNIGHT_CONTINUATION", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・4ea97ead を上書き）: 続きの番でも一晩空いて返す時は\n  { name: "HEX_NEIGHBOR_X", defaultStage: { kind: "off" } }, // 1ad98546a2 の様な長い16進の一部は別の id`;
+  const ent = switchStageEntries(src);
+  t("名簿の注記がその id を引くスイッチ", switchesCitingKbOf(ent, "ad98546a").join() === "REPLY_BREAKS_BY_LENGTH", switchesCitingKbOf(ent, "ad98546a"));
+  t("頭8字だけで引く（36字の id でも）", switchesCitingKbOf(ent, "c6b63c7d-0000-0000-0000-000000000000").join() === "GREETING_OVERNIGHT_CONTINUATION");
+  t("「<id> を上書き」の id はつながない", switchesCitingKbOf(ent, "4ea97ead").length === 0 && KB_SUPERSEDED_AFTER_RE.test(" を上書き）") && !KB_SUPERSEDED_AFTER_RE.test("）: 返信の"));
+  t("前後が16進の字なら別の id の一部", switchesCitingKbOf(ent, "ad98546a").includes("HEX_NEIGHBOR_X") === false && switchesCitingKbOf(ent, "zz").length === 0 && switchesCitingKbOf(ent, "kb").length === 0 && switchesCitingKbOf(ent, "").length === 0);
+  t("8字の16進でない id はつながない（w1・kb・空）", switchesCitingKbOf(ent, "w1").length === 0 && switchesCitingKbOf(ent, "kb").length === 0 && switchesCitingKbOf(ent, "").length === 0);
+  t("注記の大文字の id も引く", switchesCitingKbOf(switchStageEntries("  { name: \"UPPER_X\", defaultStage: { kind: \"off\" } }, // KB 9E0EF8E5 の決め"), "9e0ef8e5").join() === "UPPER_X");
+  const st = (m: Record<string, "on" | "off" | "partial" | "absent">) => (n: string) => m[n] ?? "absent";
+  const kbD = d({ title: "【決定】返信の段落の空行は通の長さで", kbId: "ad98546a-1111-2222-3333-444444444444" });
+  const reg = (id8: string) => switchesCitingKbOf(ent, id8);
+  // 前の答え（名簿のつながりの口が無い＝今までの数え）は「コードが id を引く」で入っている
+  t("前: 口が無いと KB の引用で入っている（12/31 に 16本がこれで隠れていた）", classifyDecision(kbD, base({ kbIdCitedInCode: () => true, switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }) })).status === "in");
+  const off = classifyDecision(kbD, base({ kbIdCitedInCode: () => true, switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg }));
+  t("名簿の注記のスイッチが全部 off → 止めたまま（KB の引用より先）", off.status === "built_off" && off.switches.join() === "REPLY_BREAKS_BY_LENGTH" && /REPLY_BREAKS_BY_LENGTH/.test(off.why), off);
+  t("名簿の注記のスイッチが on → 入っている", classifyDecision(kbD, base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "on" }), switchesCitingKb: reg })).status === "in");
+  t("名簿の注記のスイッチが pct → 一部だけ", classifyDecision(kbD, base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "partial" }), switchesCitingKb: reg })).status === "partial");
+  t("名簿のスイッチがコードに無い（absent）なら つながない＝今までどおり", classifyDecision(kbD, base({ kbIdCitedInCode: () => true, switchState: () => "absent", switchesCitingKb: reg })).status === "in");
+  t("本文のスイッチが on なら名簿の off が増えても入っている", classifyDecision({ ...kbD, text: "TSUNAGI_ONE_PLACE で" }, base({ switchState: st({ TSUNAGI_ONE_PLACE: "on", REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg })).status === "in");
+  const over = classifyDecision(d({ title: "【決定】続きの番の挨拶（古い決め）", kbId: "4ea97ead-0000-0000-0000-000000000000" }), base({ kbIdCitedInCode: () => true, switchState: st({ GREETING_OVERNIGHT_CONTINUATION: "off" }), switchesCitingKb: reg }));
+  t("上書きされる側の決めは、上書きするスイッチが off でも止めたままにしない（今の本番は古い決めのまま）", over.status === "in" && over.switches.length === 0, over);
+  t("台本が名簿の口を ctx に渡し、決めごとの訳も json に出す", (() => { const src = require("node:fs").readFileSync("scripts/check-decisions-reflected.ts", "utf8"); return /switchesCitingKb:\s*\(id8: string\) => switchesCitingKbOf\(stageEntries, id8\)/.test(src) && /status: v\.status, why: v\.why/.test(src); })());
+  t("名簿が off のスイッチの台帳の行も引く（ledgerOf に名簿のスイッチが渡る）", (() => { const calls: string[] = []; classifyDecision(kbD, base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: (_x, sw) => { calls.push(sw.join()); return []; } })); return calls.includes("REPLY_BREAKS_BY_LENGTH"); })());
+  // 12/31 同じ夜: 直す前と後で分けが変わった28件を目で読み、注記のつなぎを使わない時を3つ足した（P0・作らない／入れない・決め自身の台帳の on）
+  const row = (id: number, stage: string): LedgerRow => ({ id, title: "", stage, switch_name: null, kb_ids: null });
+  const p0 = classifyDecision(d({ title: "絶対ルール: 判断はすべてブレイン基準", kbId: "ad98546a-1111-2222-3333-444444444444", priority: 0 }), base({ kbIdCitedInCode: () => true, switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg }));
+  t("P0 は注記のスイッチが off でも止めたままにしない（拠り所として引かれるだけ・9eb6aa9c）", p0.status === "in" && p0.switches.length === 0, p0);
+  t("札「絶対・最優先」も同じ", classifyDecision(d({ title: "判断はブレイン基準", kbId: "ad98546a-1111-2222-3333-444444444444", tags: ["絶対・最優先"] }), base({ kbIdCitedInCode: () => true, switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg })).status === "in");
+  const neg = classifyDecision(d({ title: "【決定】前向きな返事の返信に内覧のお誘いを必ずには入れない", kbId: "ad98546a-1111-2222-3333-444444444444" }), base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: () => [row(2008, "testing")] }));
+  t("作らない・入れないの決めは注記の off を「決めどおり」と読まない（0a30aab7＝実らせるスイッチが off）", neg.status === "built_off" && /#2008 が testing/.test(neg.why) && neg.switches.length === 0, neg);
+  const onRow = classifyDecision(kbD, base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: () => [row(1435, "on")] }));
+  t("注記のスイッチが全部 off でも決めの台帳の行が on なら入っている（9e0ef8e5＝毎朝の点検 #1435）", onRow.status === "in" && /#1435 が on/.test(onRow.why) && onRow.switches.length === 0, onRow);
+  const doneRow = classifyDecision(kbD, base({ switchState: st({ REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: () => [row(1750, "done")] }));
+  t("台帳の行が done だけなら止めたまま（試験の正解の見直しの行もある・c51dda3e）", doneRow.status === "built_off" && /#1750 は done/.test(doneRow.why), doneRow);
+  const bodyOff = classifyDecision({ ...kbD, text: "TSUNAGI_ONE_PLACE で" }, base({ switchState: st({ TSUNAGI_ONE_PLACE: "off", REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: () => [row(1435, "on")] }));
+  t("本文のスイッチが off なら台帳が on でも今までどおり止めたまま（食い違いを出す）", bodyOff.status === "built_off" && /TSUNAGI_ONE_PLACE/.test(bodyOff.why) && /食い違う/.test(bodyOff.why), bodyOff);
+  t("本文の off＋注記の on なら入っている（d6391352＝KEEP_WARM は off・KEEP_WARM_BUSY が on）", classifyDecision({ ...kbD, text: "TSUNAGI_ONE_PLACE で" }, base({ switchState: st({ TSUNAGI_ONE_PLACE: "off", REPLY_BREAKS_BY_LENGTH: "on" }), switchesCitingKb: reg })).status === "in");
 }
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
