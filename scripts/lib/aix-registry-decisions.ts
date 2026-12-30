@@ -10,9 +10,10 @@
 //      AIX_MEANING_CONFIRMED（竹内さんが意味を確かめた印・お手本の不足を外す）とは別の物
 //   ④言い直し: どのボタン・ピッカーからも竹内さんの決めの出所をたどれるように、見つけた id を表で持つ
 //
-// 2026-12-30 に見つからなかった鍵 13（付けない・第2の竹内で答えられるかの分け方は台帳 #1771 の行）:
+// 2026-12-30 に見つからなかった鍵 13 は第2の竹内で答えられるかで分けた（台帳 #1771 の行）。統括役 12/30 15時台「分かる 1 だけ表に入れてください」で
+//   condition_hearing/form_only（分かる）だけ足した。残りの 12 は付けない（仮説 9・分からない 3＝竹内さんへの問いの案は台帳 #1771）:
 //   property_check_result/mgmt_floor_color・property_check_result/owner_other・property_search・condition_hearing/generate・
-//   condition_hearing/form_only・cost_explain/no_fee・greeting_viewing/after:{apply,apply_guide,confirm_estimate,confirm_freeword,search_new,search_expand,search_change}
+//   cost_explain/no_fee・greeting_viewing/after:{apply,apply_guide,confirm_estimate,confirm_freeword,search_new,search_expand,search_change}
 // 各行の注は私の要約（竹内さんの言葉そのものではない）。
 
 export type RegistryDecisionFound = { kb: readonly string[]; on: string };
@@ -64,6 +65,11 @@ export const AIX_REGISTRY_DECISIONS: Readonly<Record<string, RegistryDecisionFou
   // ─── 確認します ───
   // 5d9e56b5・1ceffebb: 募集状況の確認は弊社の営業時間中ならいつでも（管理会社の時間外・休みの日でも「今すぐ確かめます」）
   "acknowledge_check/kanri_boshu": { kb: ["5d9e56b5", "1ceffebb"], on: D },
+
+  // ─── 条件ヒアリング ───
+  // 分かる（第2の竹内）: decd2a84 条件がまだ無い初回は【条件ヒアリング】が正解・その根拠に「竹内さんの正解は条件ヒアリングのフォーム」。
+  // ピッカーの記録がある竹内さんの番 7 は全部この「フォームのみ送る」（AIX生成・会話を合わせる は 0）。本文はピッカーを名指ししない＝統括役の OK で足した
+  "condition_hearing/form_only": { kb: ["decd2a84"], on: D },
 
   // ─── 初期費用を説明 ───
   // ac8af1c6 ②: 「なぜ安い」だけを聞かれた番は、安い仕組み（広告料の還元）とこの物件の具体額を説明する
