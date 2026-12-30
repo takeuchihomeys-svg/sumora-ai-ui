@@ -190,6 +190,10 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-26 作業員W2（#1887）: 考えの欄（#1835）と spec の問題の中身でない欄（試す決め・作戦の欄）を1本で写す＝50MB の問題集を1回だけ読み書き・欄ごとの数を problems.json の隣の problem-fields.json に（流れの点検 problem_fields_reach）
     { name: "問題集の欄（spec の試す決め・作戦の欄と表の考えの欄を problems.json に写す・#1835 #1887）", args: ["scripts/exam-problem-fields.ts"], timeoutMin: 5 },
     { name: "試験の問題の書き手の札（writer-labels.json）", args: ["scripts/exam-writer-labels.ts", "--write"], timeoutMin: 10 },
+    // 2026-12-31 作業員W2（台帳 #2076・統括役 12/31 01:4x「#2076 の書面4点を受け取りました。その順で作ってください」）: 訴求の段（appeal-timing の must・suggest・avoid を
+    //   問題の会話で回し直す・APPEAL_POSITIVE_VIEWING_OPTIONAL の off と on）×竹内さん本人のその番の一手（spec の nextMoves）の食い違いを作戦の表の葉ごとに数えて晩の初めの1行
+    //   （問題集を1問ずつ流して読む・LLM 0・DB 0・本番に書かない・係の置き場の appeal-move-gap/summary.json に問題の番号と数だけ・試験 scripts/lib/__tests__/appeal-move-gap.test.ts）
+    { name: "訴求の段×竹内さんの一手の食い違い（葉ごと・off と on・#2076・LLM 0）", args: ["scripts/appeal-move-gap.ts"], timeoutMin: 3 },
     // 2026-11-25 作業員A（#745 ③）: 逆算の計画の この先 の当たり（同じ照らしの json・DB は書くだけ）
     { name: "地図の先読みの当たり（quality_daily）", args: ["scripts/audit-route-backplan-hit.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-26 作業員A（#745 の直し④）: 竹内さんの先読みとの一致（主の物差し・竹内さん本人の文を軽く読む）
