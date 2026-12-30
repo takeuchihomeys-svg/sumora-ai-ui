@@ -47,7 +47,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-29 作業員W1（#1964 ②）: 駅の想定の表（晩の鎖）を足して15本（W1 6）・書く最初の晩のある物に 12/28 の1本
   // 2026-12-30 作業員W1（#1889）: RAG の効きの数（晩の鎖）を足して16本（W1 7）・書く最初の晩のある物に 12/30 の1本
   // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎ（晩の鎖）を足して17本（統括役 2）・書く最初の晩のある物に 12/31 の1本
-  ok("①: 名簿は17本（F 1・D 5・W1 7・統括役 2・W2 2）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数と 12/31 の返信の外れの最初に切れたつなぎ", NIGHT_JOBS.length === 17 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 2 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30,2026-12-31");
+  // 2026-12-31 統括役（#1965 ①・#2068・作業員W2 の気づき）: 朝の鎖の6本目の2つ（grasp:substate・grasp:hit:*）と7本目（two_step）を足して20本（W2 5）・書く最初の晩のある物に 12/30 の1本と 12/31 の2本
+  ok("①: 名簿は20本（F 1・D 5・W1 7・統括役 2・W2 5）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数と 12/31 の返信の外れの最初に切れたつなぎと 12/30 の AIX-META の朝の数えと 12/31 の把握の欄ごとの当たりと 12/31 の地図の2段の一手", NIGHT_JOBS.length === 20 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30,2026-12-31,2026-12-30,2026-12-31,2026-12-31");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -102,6 +103,10 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
 {
   const rag = NIGHT_JOBS.find((j) => j.name === "RAG の効きの数");
   ok("①d: 名簿に RAG の効きの数（W1・12/30 の晩から・rag:* だけ）", !!rag && rag.owner === "W1" && rag.from === "2026-12-30" && ["rag:knowledge:top", "rag:reply_examples:top_in50", "rag:aix_examples:top_in50"].every((m) => rag.re.test(m)) && !rag.re.test("grasp:substate") && !rag.re.test("brag:x"));
+  // 2026-12-31 統括役（#1965 ①・#2068・作業員W2 の気づき 12/31 07時台）: 朝の鎖の6本目と7本目は名簿にあり、その metric だけに当たる・鎖の段はその metric を書く引数
+  const gs = NIGHT_JOBS.find((j) => j.name === "AIX-META の朝の数え（細かい状態の入る率）"), gh = NIGHT_JOBS.find((j) => j.name === "把握の欄ごとの当たり"), ts2 = NIGHT_JOBS.find((j) => j.name === "地図の2段の一手の後の2段目の AIX");
+  ok("①e: 名簿に朝の鎖の6本目（grasp:substate は 12/30 の晩から・grasp:hit:* は 12/31 の晩から）と7本目（two_step は 12/31 の晩から）・W2・ほかの metric に当たらない", !!gs && !!gh && !!ts2 && [gs, gh, ts2].every((j) => j!.owner === "W2") && gs!.from === "2026-12-30" && gh!.from === "2026-12-31" && ts2!.from === "2026-12-31" && gs!.re.test("grasp:substate") && !gs!.re.test("grasp:substate:out_of_map") && !gs!.re.test("grasp:hit:sg") && gh!.re.test("grasp:hit:sg") && gh!.re.test("grasp:hit:cp") && !gh!.re.test("grasp:substate") && ts2!.re.test("map:promise:kept_true:two_step") && !ts2!.re.test("map:promise:kept_true"));
+  ok("①e: 朝の鎖の6本目は --write と --hit・7本目は --write（名簿の行が書かれる引数）", nightResultsMorningSteps().some((s) => s.args[0] === "scripts/grasp-hit-daily.ts" && s.args.includes("--write") && s.args.includes("--hit")) && nightResultsMorningSteps().some((s) => s.args[0] === "scripts/map-two-step-daily.ts" && s.args.includes("--write")));
   const ragRed = (h: ReturnType<typeof chainHealth>) => h.items.some((x) => x.kind === "job" && x.text.includes("RAG の効きの数"));
   for (const s of ["2026-12-30T08:30:00", "2026-12-30T15:00:00", "2026-12-30T23:59:00"]) ok(`①d: 初回の前（${s}・昨夜＝12/29）は書いていなくても赤にしない`, !ragRed(chainHealth([], [], [], jst(s))));
   const morning = jst("2026-12-31T06:30:00");
@@ -312,6 +317,9 @@ void (async () => {
       "駅の想定の表": { metric: "route:station_expect" }, // 2026-12-29 W1（#1964 ②）
       "RAG の効きの数": { metric: "rag:knowledge:top", scope: "takeuchi" }, // 2026-12-30 W1（#1889）
       "返信の外れの最初に切れたつなぎ": { metric: "root_chain:all", scope: "takeuchi" }, // 2026-12-31 統括役（#2045）
+      "AIX-META の朝の数え（細かい状態の入る率）": { metric: "grasp:substate", nextDay: true }, // 2026-12-31 統括役（#1965 ①・朝に書く＝晩の鍵の翌日の日付）
+      "把握の欄ごとの当たり": { metric: "grasp:hit:sg", scope: "takeuchi", nextDay: true }, // 2026-12-31 統括役（#1965 ①・朝に書く）
+      "地図の2段の一手の後の2段目の AIX": { metric: "map:promise:kept_true:two_step", scope: "takeuchi", nextDay: true }, // 2026-12-31 統括役（#2068・朝に書く）
     };
     const night9 = "2026-12-31", now9 = jst("2027-01-01T08:30:00"); // 昨夜＝12/31（名簿の全部の行の書く最初の晩より後・2026-12-31 統括役 #2045: 12/31 の晩から数える行を足したので1晩後ろへ）
     const next9 = new Date(Date.parse(`${night9}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);

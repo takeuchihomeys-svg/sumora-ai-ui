@@ -65,6 +65,15 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   毎晩20行 root_chain:*・scope takeuchi・朝の切れ目の物差し ③ 統括→ブレイン が root_chain:focus:28d を読む）。書いたかの印は root_chain:all（scope takeuchi・毎回必ず1行）。
   //   12/25 に手で1回書いて止まっていた＝入るのは 12/31 昼の束（係の起動し直し）の後＝12/31 の晩から数える
   { name: "返信の外れの最初に切れたつなぎ", owner: "統括役", re: /^root_chain:all$/, from: "2026-12-31" },
+  // 2026-12-31 統括役（#1965 ①・#2081・作業員W2 の気づき 12/31 07時台「NIGHT_JOBS は grasp:substate も grasp:hit も見ていない」）: AIX-META の朝の数え
+  //   （scripts/grasp-hit-daily.ts --write --hit・朝の鎖 exam-night-jobs の GRASP_HIT_MORNING_STEP）。朝に書く＝day は朝の日付（晩の鍵の翌日＝okDays に入る）。
+  //   grasp:substate は --write の回に毎回必ず書く（scope all・employee・takeuchi）＝書いたかの印。DB の最初の行は 12/31 の朝（晩の鍵 12/30）＝12/30 の晩から数える。
+  //   grasp:hit:<欄>（scope takeuchi）は --hit が入る 12/31 昼の束の後＝12/31 の晩から数える（当たりの数えが落ちた朝は grasp:substate だけ書く＝ここで grasp:hit だけ赤）
+  { name: "AIX-META の朝の数え（細かい状態の入る率）", owner: "W2", re: /^grasp:substate$/, from: "2026-12-30" },
+  { name: "把握の欄ごとの当たり", owner: "W2", re: /^grasp:hit:/, from: "2026-12-31" },
+  // 2026-12-31 統括役（#2068・同じ気づきの型＝朝の鎖の7本目も名簿に無かった）: 地図の2段の一手の後の2段目の AIX（scripts/map-two-step-daily.ts --write・
+  //   朝の鎖の MAP_TWO_STEP_MORNING_STEP・毎回2行 scope takeuchi と all）。入るのは 12/31 昼の束の後＝12/31 の晩から数える
+  { name: "地図の2段の一手の後の2段目の AIX", owner: "W2", re: /^map:promise:kept_true:two_step$/, from: "2026-12-31" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -269,6 +278,10 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("rag", (q) => q.like("metric", "rag:%").eq("scope", "takeuchi"), recent),
     // 2026-12-31 統括役（#2045）: 名簿に足した返信の外れの最初に切れたつなぎも読む（書いたかの印 root_chain:all・scope takeuchi の1行だけ・⑨ の試験が見本で止める）
     lite("root_chain", (q) => q.eq("metric", "root_chain:all").eq("scope", "takeuchi"), recent),
+    // 2026-12-31 統括役（#1965 ①・#2068）: 名簿に足した朝の鎖の6本目（grasp:substate・grasp:hit:*）と7本目（map:promise:kept_true:two_step）も読む（⑨ の試験が見本で止める）
+    lite("grasp_substate", (q) => q.eq("metric", "grasp:substate"), recent),
+    lite("grasp_hit", (q) => q.like("metric", "grasp:hit:%").eq("scope", "takeuchi"), recent),
+    lite("map_two_step", (q) => q.eq("metric", "map:promise:kept_true:two_step"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
