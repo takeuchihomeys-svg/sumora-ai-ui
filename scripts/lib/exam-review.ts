@@ -176,7 +176,7 @@ export type PickCtx = {
   id: string; kind: PickKind; on: readonly ReviewRow[]; off: readonly ReviewRow[]; accept: readonly string[];
   switches: readonly string[]; reached: readonly string[]; reachedMarks: readonly string[];
   sheetStop?: string | null; flaky?: boolean; goldDoubt?: boolean; markOf?: MarkOf;
-  /** どちらかの回で比べに使えない問題（"網の止まり"・"ブレインが null"・out.log の parseNullRows から・measureDoubtOf） */
+  /** どちらかの回で比べに使えない問題（"網の止まり"・"ブレインが null"・out.log の parseNullRows から・measureDoubtOf／"片方だけ材料の欠け"・matmiss から／"参考の問題"・竹内さんの基準の札から） */
   measureDoubt?: string | null;
 };
 /**
@@ -240,12 +240,23 @@ export function materialKindsOf(missing: unknown): string[] {
   }
   return out;
 }
-/** 比べに使えない問題の訳 → 1枚の訳の文（measureDoubt の3つ） */
+/** 比べに使えない問題の訳 → 1枚の訳の文（measureDoubt の4つ） */
 const MEASURE_DOUBT_WHY: Readonly<Record<string, string>> = {
   網の止まり: "どちらかの回で網（本文に審査の事情）に止まった問題＝比べに使えない",
   "ブレインが null": "どちらかの回でブレインが null の問題＝比べに使えない",
   片方だけ材料の欠け: "鍵が要る読みの欠けが off と on で違う問題（片方の脚だけ材料が無い）＝スイッチの効きと比べられない",
+  参考の問題: "正解の元が従業員の送信か分からない問題＝竹内さんの基準では参考（c6366918・2cea51db: 第2の竹内の一手に作り直すまで良くなった・悪くなったに数えない）",
 };
+/**
+ * 比べに使わない問題の訳を1つにまとめる（純関数・12/30 16時台・#2079）。先に渡した物が勝つ（同じ問題に2つの訳がある時は前の訳）。
+ *   並べ方は呼ぶ側で: 答案そのものの壊れ（網の止まり・ブレインが null）→ 正解の元（参考の問題・回によらない問題の性質）→ 片方だけ材料の欠け（その回の形）。
+ *   12/30: 8日の拾った 241 のうち、正解の元が参考の問題を「土台が足りない:判断」に数えていた（判断 56 のうち 36 が書き手:従業員の札＝私の物差しの誤り）
+ */
+export function mergeDoubts(...maps: ReadonlyArray<ReadonlyMap<string, string>>): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const x of maps) for (const [id, v] of x) if (id && v && !m.has(id)) m.set(id, v);
+  return m;
+}
 /** 拾った1問を5つの訳のどれかに分ける（上から最初に当たった物・純関数） */
 export function classifyPick(c: PickCtx): ReviewPick {
   const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5).map(maskName) });
@@ -394,7 +405,7 @@ export const repeatedTypes = (s: ReviewSheet, min = 2): ReviewType[] => s.types.
 export function reviewLines(s: ReviewSheet): string[] {
   const c = s.cmp;
   const lines = [
-    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null・片方だけ材料の欠け）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
+    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null・片方だけ材料の欠け・参考の問題）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
     `  拾った ${s.picks.length}（${PICK_KINDS.map((k) => `${PICK_KIND_JA[k]} ${s.byKind[k]}`).join("・")}）・試すスイッチ ${s.switches.n} 本（目当ての印あり ${s.switches.marked}）`,
     `  訳: ${REVIEW_REASONS.map((r) => `${r} ${s.byReason[r]}`).join("・")}`,
   ];

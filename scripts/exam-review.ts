@@ -5,6 +5,7 @@
 //   npx tsx scripts/exam-review.ts --on=<label> --off=<label> [--results=<dir>] [--problems=<file>] [--switch=A,B] [--targets=q1,q2] [--write] [--json=<file>]
 //   --results  既定 scripts/brain-exam/results（今いる場所から）
 //   --problems 既定 <results>/../problems.json（問題の id と accept だけ読む・伏せた会話の写しは読まない・出さない）
+//              竹内さんの基準の札は同じ置き場の writer-labels.json（W1 の毎晩の表・段上げの門と同じ ownerStandardIndex で読む・AUTO_STAGE_OWNER_STANDARD=off で止まる）
 //   --switch   試すスイッチ（無い時＝off と on の meta.switches で値の違う名前・_STAGE は本体の名前にそろえる）
 //   --targets  効くはずの問題（無い時は「届かず」を拾わない）
 //   --write    <exam-cache>/exam-review/<on>.json に1枚を残す（数と問題の id だけ）
@@ -12,10 +13,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
+  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, mergeDoubts, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
   type ExamKeys, type PairPlan, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
+import { OWNER_STANDARD_KB, ownerStandardIndex, ownerStandardOn } from "./lib/exam-owner-standard";
 import { examStageKeys } from "./lib/exam-scope";
 import { envCheckOf, PRE_SECRET_NAME_RE } from "./lib/exam-pre-decision-same";
 import { envSideOfTexts, headOfMetaText, matmissFileOf, metaFileOf, switchNamesOf } from "./exam-pre-decision-same";
@@ -56,6 +58,30 @@ export function acceptMapOf(text: string | null): Map<string, string[]> {
   } catch { /* 読めない＝空 */ }
   return m;
 }
+/**
+ * 竹内さんの基準で参考に回す問題（純関数・12/30 16時台・#2079）。段上げの門（audit-night-results・#1640）と同じ読み口 ownerStandardIndex を使う＝札の正本は W1 の
+ *   writer-labels.json の1つだけ（problems.json の tags「書き手:」は realmiss の表の札で、従業員と分からないが混ざる＝ここでは読まない）。
+ *   ref（正解の元が従業員の送信・分からない）＝"参考の問題"。owner（竹内さんの送信・竹内さんの決め）と none（札なし・印が違う・正解の元なし＝今まで通り）は入れない。
+ *   AUTO_STAGE_OWNER_STANDARD=off・札が無い／読めない時は空（今まで通り数える）で、その訳を note に出す（静かに0にしない）
+ */
+export function ownerRefDoubtOf(problemsText: string | null, labelsText: string | null, env: Record<string, string | undefined>): { ref: Map<string, string>; note: string } {
+  const ref = new Map<string, string>();
+  const head = `竹内さんの基準（${OWNER_STANDARD_KB}・c6366918・札 writer-labels.json）`;
+  if (!ownerStandardOn(env)) return { ref, note: `${head}: AUTO_STAGE_OWNER_STANDARD=off＝参考の問題も今まで通り数える` };
+  let probs: Array<{ id: string } & Record<string, unknown>> = [];
+  try {
+    const j = problemsText ? (JSON.parse(problemsText) as unknown) : null;
+    const a = Array.isArray(j) ? j : Array.isArray((j as { problems?: unknown })?.problems) ? ((j as { problems: unknown[] }).problems) : [];
+    probs = (a as Array<Record<string, unknown>>).filter((p): p is { id: string } & Record<string, unknown> => !!p && typeof p.id === "string" && !!(p.id as string).trim());
+  } catch { probs = []; }
+  let labels: unknown = null;
+  try { labels = labelsText ? (JSON.parse(labelsText) as unknown) : null; } catch { labels = null; }
+  const ix = ownerStandardIndex(labels, probs);
+  if (!ix.readable) return { ref, note: `${head}: 札の表が無い・読めない＝参考の問題も今まで通り数える` };
+  for (const p of probs) if (ix.of(p.id) === "ref") ref.set(p.id, "参考の問題");
+  const c = ix.counts;
+  return { ref, note: `${head}: 数える ${c.owner}・参考 ${c.ref}・今まで通り ${c.none}（札なし ${c.noLabel}・印が違う ${c.stale}・正解の元なし ${c.noFrom}）${ix.builtAt ? `｜札 ${ix.builtAt.slice(0, 16)}` : ""}` };
+}
 const readOr = (p: string): string | null => (existsSync(p) ? readFileSync(p, "utf8") : null);
 /** 試験の道具のファイル（鍵 examStageKeys が見ない物・試験は除く・純関数） */
 export const isExamToolFile = (f: string): boolean => /^scripts\/(?:brain-exam[^/]*\.ts|brain-exam\/(?:spec|stage-by-type)\.json|lib\/.+\.ts)$/.test(f) && !/(?:^|\/)__tests__\/|\.test\.[cm]?[jt]sx?$/.test(f);
@@ -91,8 +117,11 @@ function buildSheet(i: BuildIn): ReviewSheet {
   // 片方の脚だけ鍵が要る読みが欠けた問題（<名札>.matmiss.json・12/30 15時台: 12/29 の nmk1890 は拾った 12問が全部これだった）。網の止まり・null が先
   const matMissOf = (l: string): unknown => { try { const t = readOr(join(results, `${l}.matmiss.json`)); return t ? JSON.parse(t) : null; } catch { return null; } };
   const onMM = matMissOf(onL), offMM = matMissOf(offL);
-  const doubtAll = measureDoubtOf(onNull, offNull);
-  for (const [id, v] of matMissDoubtOf(onMM, offMM)) if (!doubtAll.has(id)) doubtAll.set(id, v);
+  // 竹内さんの基準（12/30 16時台・#2079）: 正解の元が従業員の送信・分からない問題は参考（c6366918・段上げの門と同じ ownerStandardIndex・札は同じ置き場の writer-labels.json）
+  const probText = readOr(problems);
+  const owner = ownerRefDoubtOf(probText, readOr(join(dirname(problems), "writer-labels.json")), process.env);
+  // 並べ方: 答案そのものの壊れ（網の止まり・null）→ 正解の元（回によらない問題の性質）→ 片方だけ材料の欠け（その回の形）。先に渡した訳が勝つ
+  const doubtAll = mergeDoubts(measureDoubtOf(onNull, offNull), owner.ref, matMissDoubtOf(onMM, offMM));
   const doubt = new Map([...doubtAll].filter(([id]) => pairIds.has(id)));
   // 試すスイッチ: 決める順は lib の testedSwitchesOf（--switch → 晩の組の控え → 係の頼みの env の違い → 写しの env の違い → 片方の写しが無い時の係の頼みの switch → meta.switches の違い）
   const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
@@ -113,11 +142,12 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const examKeys = examKeysOf(resolve(results, "../../.."), off.head, on.head, stage, join(cacheRoot, "exam-review", "stage-keys.json"));
   const sheet = examReviewOf({
     on: { label: onL, rows: on.rows }, off: { label: offL, rows: off.rows },
-    accept: acceptMapOf(readOr(problems)), switches: tested, targets,
+    accept: acceptMapOf(probText), switches: tested, targets,
     env, heads: { off: off.head, on: on.head }, examKeys, testedDiff, measureDoubt: doubt,
   });
   sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
-  if (doubt.size) { const k = (v: string) => [...doubt.values()].filter((x) => x === v).length; sheet.warnings.push(`比べに使わない問題 ${doubt.size}（網の止まり ${k("網の止まり")}・ブレインが null ${k("ブレインが null")}・片方だけ材料の欠け ${k("片方だけ材料の欠け")}・比べた問題の中に ${sheet.problems.doubt ?? 0}・out.log と matmiss から）`); }
+  if (doubt.size) { const k = (v: string) => [...doubt.values()].filter((x) => x === v).length; sheet.warnings.push(`比べに使わない問題 ${doubt.size}（網の止まり ${k("網の止まり")}・ブレインが null ${k("ブレインが null")}・参考の問題 ${k("参考の問題")}・片方だけ材料の欠け ${k("片方だけ材料の欠け")}・比べた問題の中に ${sheet.problems.doubt ?? 0}・out.log と書き手の札と matmiss から）`); }
+  sheet.warnings.push(owner.note);
   if (onNull === null || offNull === null) sheet.warnings.push(`out.log を読めない側がある（${[onNull === null ? "on" : "", offNull === null ? "off" : ""].filter(Boolean).join("・")}）＝網の止まりとブレインの null を見ていない`);
   if (onMM === null || offMM === null) sheet.warnings.push(`材料の欠けの控え（matmiss）を読めない側がある（${[onMM === null ? "on" : "", offMM === null ? "off" : ""].filter(Boolean).join("・")}）＝片方だけの材料の欠けを見ていない`);
   for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);

@@ -2,10 +2,11 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, MATERIAL_KINDS, materialKindsOf, matMissDoubtOf, measureDoubtOf, mergeDoubts, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
-import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { acceptMapOf, doneLabelOf, isExamToolFile, ownerRefDoubtOf, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { writerLabelHash } from "../exam-owner-standard";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -302,6 +303,33 @@ t("写しに無いスイッチ: 頼みの env で違う → same（止めない�
       && c.env?.verdict === "unknown" && /確かめられない/.test(String(c.note))
       && d.env?.verdict === "switch_same" && d.note === null && e.env?.verdict === "differ" && e.note === null
       && !sheetMeasureOf(a.env, { off: "h", on: "h" }).stop && !!sheetMeasureOf(b.env, { off: "h", on: "h" }, null, b.testedDiff).stop && !sheetMeasureOf(c.env, { off: "h", on: "h" }).stop;
+  })());
+
+// ─── 竹内さんの基準（参考の問題・12/30 16時台: 8日の「土台が足りない:判断」56 のうち 36 が正解の元の参考の問題だった） ───
+t("疑いのまとめ: 先に渡した訳が勝つ・空の id と空の訳は入れない",
+  (() => {
+    const m = mergeDoubts(new Map([["q1", "網の止まり"]]), new Map([["q1", "参考の問題"], ["q2", "参考の問題"], ["", "参考の問題"]]), new Map([["q2", "片方だけ材料の欠け"], ["q3", "片方だけ材料の欠け"], ["q4", ""]]));
+    return m.get("q1") === "網の止まり" && m.get("q2") === "参考の問題" && m.get("q3") === "片方だけ材料の欠け" && !m.has("") && !m.has("q4") && m.size === 3;
+  })());
+t("竹内さんの基準: 正解の元が従業員の送信・分からない＝参考・竹内さんの送信と決め・札なし・印違い・正解の元なしは入れない・off と表の読めない時は空で訳を出す",
+  (() => {
+    const P = ["q1", "q2", "q3", "q4", "q5", "q6", "q7"].map((id) => ({ id, accept: ["返信"] }));
+    const L = (p: { id: string }, answerFrom: string | null, hash = writerLabelHash(p)) => ({ hash, how: "staff_writer", writer: "x", ...(answerFrom ? { answerFrom } : {}) });
+    const labels = { version: 2, builtAt: "2026-12-29T13:27:00Z", labels: { q1: L(P[0], "employee_send"), q2: L(P[1], "unknown"), q3: L(P[2], "takeuchi_send"), q4: L(P[3], "owner_decision"), q5: L(P[4], "employee_send", "deadbeef0000"), q7: L(P[6], null) } };
+    const r = ownerRefDoubtOf(JSON.stringify(P), JSON.stringify(labels), {});
+    const off = ownerRefDoubtOf(JSON.stringify(P), JSON.stringify(labels), { AUTO_STAGE_OWNER_STANDARD: "off" });
+    const broken = ownerRefDoubtOf(JSON.stringify(P), "{壊れ", {});
+    const wrap = ownerRefDoubtOf(JSON.stringify({ problems: P }), JSON.stringify(labels), {});
+    return r.ref.get("q1") === "参考の問題" && r.ref.get("q2") === "参考の問題" && !r.ref.has("q3") && !r.ref.has("q4") && !r.ref.has("q5") && !r.ref.has("q6") && !r.ref.has("q7") && r.ref.size === 2
+      && /数える 2・参考 2・今まで通り 3（札なし 1・印が違う 1・正解の元なし 1）/.test(r.note) && /札 2026-12-29T13:27/.test(r.note)
+      && off.ref.size === 0 && /AUTO_STAGE_OWNER_STANDARD=off/.test(off.note) && broken.ref.size === 0 && /読めない/.test(broken.note) && wrap.ref.size === 2
+      && ownerRefDoubtOf(null, JSON.stringify(labels), {}).ref.size === 0 && ownerRefDoubtOf("{壊れ", JSON.stringify(labels), {}).ref.size === 0;
+  })());
+t("参考の問題の1枚: 物差しの誤り:参考の問題・訳に c6366918・比べに使わない数と頭の字に入る",
+  (() => {
+    const p = classifyPick({ id: "q1", kind: "stuck", on: [fail("q1", "返信")], off: [fail("q1", "返信")], accept: ["AIX:x"], switches: ["SW_A"], reached: ["SW_A"], reachedMarks: ["mark_a"], measureDoubt: "参考の問題", markOf });
+    const sh = examReviewOf({ on: { label: "a-on", rows: [fail("q1", "AIX:x")] }, off: { label: "a-off", rows: [row({ id: "q1" })] }, accept: new Map([["q1", ["返信"]]]), switches: ["SW_A"], measureDoubt: new Map([["q1", "参考の問題"]]), markOf });
+    return p.type === "物差しの誤り:参考の問題" && /c6366918/.test(p.why) && sh.problems.doubt === 1 && /参考の問題/.test(reviewLines(sh)[0]) && sh.picks[0]?.type === "物差しの誤り:参考の問題";
   })());
 
 // ─── 台本の小さな関数 ───
