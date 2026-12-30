@@ -69,6 +69,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
   BRAIN_AIX_REGISTRY_FACTS: "aix_registry_facts", // 2026-12-27 作業員W1（#1771・表の事実の行がブレインの AIX の一覧に届いた番・aix-registry-facts.registryFactsMarkInto）
   AIX_CATALOG_DECIDED: "aix_catalog_decided", // 2026-12-27 作業員W1（#1943・竹内さんの今の決めの文と分かれ道が AIX の一覧に届いた番・aix-catalog-decided.catalogDecidedMarkInto）
+  AIX_FLOW_OLD_MAP_DROP: "core_aix_history", // 2026-12-30 作業員W1（#1727 案④ (0)）: 外す部品なので「足した番」の印は無い。流れの注そのものの印（core_aix_history＝注の字数・中心の材料の印）を目当てにする＝注がある番（直近の AIX がある）だけを比べる。外れたかは off と on の字数の差で見る（直近の AIX の種類が古い表に無い番は差 0）
   BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
   // 2026-11-27 作業員A（統括役の頼み・L の switch-mark-coverage で止まった2本と、今朝「印なし」だった2本）
   SUBSTATE_CONTEXT: "substate_context", // 細かい状態を前提つきで読んだ番（外した番は substate_context_dropped も）

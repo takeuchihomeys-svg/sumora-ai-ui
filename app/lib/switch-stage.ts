@@ -613,6 +613,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "BRAIN_READ_INTAKE", defaultStage: { kind: "off" } }, // 2026-12-29 W1（台帳 #2064 案1・統括役 12/29 17:56 の頼みの変更「② の形を3案で比べる」・竹内さん 2bd2b56a・KB 5e4aef1e）: 入口の統括の LLM が ② の読み（今の駅・訳・読みの1行）も書き、ブレインの1回の最後に読みの駅で引いた ③〜⑤（app/lib/read-intake.ts・brain-read-first.ts）。off は入口とブレインの送る文が今と1字も同じ
   { name: "BRAIN_READ_ORDER", defaultStage: { kind: "off" } }, // 2026-12-29 W1（台帳 #2064 案3・同上）: ブレインは1回のまま、地図の行を最後のブロックへ移し、答えの欄の順を 読み→駅→一手 に頼む（app/lib/brain-read-first.ts）。off は今と1字も同じ
   { name: "SCENE_TREE_LINE", defaultStage: { kind: "off" } }, // 2026-12-27 W1（同上）: 大きな地図の木（竹内さんの全部の記録の駅ごとの内覧・申込の割合と申込まで行った番の一手・scripts/build-route-record-snapshot.ts の写し route-record-snapshot・印 scene_tree＝読んだ節の深さ）を同じ所に。off は今と1字も同じ
+  { name: "AIX_FLOW_OLD_MAP_DROP", defaultStage: { kind: "off" } }, // 2026-12-30 作業員W1（台帳 #1727 案④ (0)・竹内さん 05036e16・統括役 12/30 13時台）: 流れの注（aix-flow-note）の【成約実績・次打ちマップ】（aix_transition_stats＝成約会話の次の AIX の累計・全スタッフ・期間なし）をブレインに渡さない。on で buildAixTransitionMap が空＝毎回の分析と戦略の層の2か所とも消える（brain-core は触らない）
   { name: "EXT_SNAP_POLL_ABORT", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W2（竹内さん「シンガポールにしてたやつ…エラー起きてるはず」・KB 14097f34）: 拡張の心拍 GET /api/extension-snapshots?poll=1 の DB の3本を1つの締め切り 6秒で切り 200＋error（12/23 夜の60秒の時間切れ6回は Supabase 全体の詰まり・拡張は 8秒で切っている＝見える事は同じ・返信の材料に触らない＝既定 all・=off で今の形・extension-snapshots.snapPollAbortOn・入れ物の外で読む）
 ];
 
