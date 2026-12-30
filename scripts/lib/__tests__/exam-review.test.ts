@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exam-review.test.ts
 import assert from "node:assert/strict";
 import {
-  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
+  baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
 import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
@@ -151,6 +151,20 @@ t("比べに使えない問題: どちらかの回の網の止まり（ブレイ
     return m.get("q1") === "網の止まり" && m.get("q2") === "ブレインが null" && !m.has("q3") && m.get("q4") === "網の止まり" && measureDoubtOf(null, undefined).size === 0
       && (() => { const sh = examReviewOf({ on: { label: "a", rows: [fail("q1", "返信")] }, off: { label: "b", rows: [row({ id: "q1" })] }, accept: new Map([["q1", ["AIX:x"]]]), switches: [], measureDoubt: m }); return sh.problems.doubt === 1 && /うち比べに使わない 1/.test(reviewLines(sh)[0]) && sh.picks[0]?.type === "物差しの誤り:網の止まり"; })()
       && p.type === "物差しの誤り:網の止まり" && q.type === "物差しの誤り:ブレインが null" && !JSON.stringify([p, q]).includes("審査の語");
+  })());
+
+t("片方だけ材料の欠け（matmiss）: 欠けの数が off と on で違う問題だけ・同じ数は入れない・0 と無いは同じ・控えが片方でも無い／byProblem が無い・配列・数でない値は空・型は 物差しの誤り:片方だけ材料の欠け（材料より先）",
+  (() => {
+    const mm = (bp: unknown) => ({ at: "x", day: "2026-12-29", skip: 0, keyed: { match_conductor_focus: 3 }, byProblem: bp });
+    const m = matMissDoubtOf(mm({ q1: 2, q2: 1, q3: 0, q5: "x" }), mm({ q2: 1, q4: 3, q6: 0 }));
+    const p = classifyPick(ctx({ on: [fail("q1", "返信", { brain: { material_missing: ["空き"] } })], accept: ["AIX:x"], measureDoubt: m.get("q1") }));
+    const sh = examReviewOf({ on: { label: "a", rows: [fail("q1", "返信")] }, off: { label: "b", rows: [row({ id: "q1" })] }, accept: new Map([["q1", ["AIX:x"]]]), switches: [], measureDoubt: m });
+    return m.get("q1") === "片方だけ材料の欠け" && !m.has("q2") && !m.has("q3") && m.get("q4") === "片方だけ材料の欠け" && !m.has("q5") && !m.has("q6") && m.size === 2
+      && matMissDoubtOf(mm({ q1: 2 }), null).size === 0 && matMissDoubtOf(undefined, mm({ q1: 2 })).size === 0
+      && matMissDoubtOf({ at: "x" }, mm({ q1: 2 })).size === 0 && matMissDoubtOf(mm([1, 2]), mm({ q1: 2 })).size === 0
+      && matMissDoubtOf(mm({ q1: 2 }), mm({ q1: 2 })).size === 0 && matMissDoubtOf(mm({ "": 2 }), mm({})).size === 0
+      && p.type === "物差しの誤り:片方だけ材料の欠け" && /片方の脚だけ材料が無い/.test(p.why)
+      && sh.problems.doubt === 1 && sh.picks[0]?.type === "物差しの誤り:片方だけ材料の欠け";
   })());
 
 // ─── 追いつき: 名札→対・型の束ね ───

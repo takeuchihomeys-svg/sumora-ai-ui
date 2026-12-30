@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
-  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
+  baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
   type ExamKeys, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
@@ -88,7 +88,12 @@ function buildSheet(i: BuildIn): ReviewSheet {
   const nullRowsOf = (l: string) => { const t = readOr(join(results, `${l}.out.log`)) ?? readOr(join(cacheRoot, "exam-queue", "results", `${jobOf(l)}.out.log`)); return t === null ? null : parseNullRows(t, undefined, { aux: 0 }); };
   const onNull = nullRowsOf(onL), offNull = nullRowsOf(offL);
   const pairIds = new Set([...on.rows, ...off.rows].map((r) => String(r?.id ?? "")));
-  const doubt = new Map([...measureDoubtOf(onNull, offNull)].filter(([id]) => pairIds.has(id)));
+  // 片方の脚だけ鍵が要る読みが欠けた問題（<名札>.matmiss.json・12/30 15時台: 12/29 の nmk1890 は拾った 12問が全部これだった）。網の止まり・null が先
+  const matMissOf = (l: string): unknown => { try { const t = readOr(join(results, `${l}.matmiss.json`)); return t ? JSON.parse(t) : null; } catch { return null; } };
+  const onMM = matMissOf(onL), offMM = matMissOf(offL);
+  const doubtAll = measureDoubtOf(onNull, offNull);
+  for (const [id, v] of matMissDoubtOf(onMM, offMM)) if (!doubtAll.has(id)) doubtAll.set(id, v);
+  const doubt = new Map([...doubtAll].filter(([id]) => pairIds.has(id)));
   // 試すスイッチ: 決める順は lib の testedSwitchesOf（--switch → 晩の組の控え → 係の頼みの env の違い → 写しの env の違い → 片方の写しが無い時の係の頼みの switch → meta.switches の違い）
   const noteOn = given.length ? null : realmissOnOf(readOr(realmissNoteFileOf(results, onL)), onL);
   const diffNames = envDiffNamesOf(off.env, on.env);
@@ -112,8 +117,9 @@ function buildSheet(i: BuildIn): ReviewSheet {
     env, heads: { off: off.head, on: on.head }, examKeys, testedDiff, measureDoubt: doubt,
   });
   sheet.warnings.unshift(`試すスイッチは ${testedFrom} から`);
-  if (doubt.size) { const net = [...doubt.values()].filter((v) => v === "網の止まり").length; sheet.warnings.push(`比べに使わない問題 ${doubt.size}（網の止まり ${net}・ブレインが null ${doubt.size - net}・比べた問題の中に ${sheet.problems.doubt ?? 0}・out.log から）`); }
-  else if (onNull === null || offNull === null) sheet.warnings.push(`out.log を読めない側がある（${[onNull === null ? "on" : "", offNull === null ? "off" : ""].filter(Boolean).join("・")}）＝網の止まりとブレインの null を見ていない`);
+  if (doubt.size) { const k = (v: string) => [...doubt.values()].filter((x) => x === v).length; sheet.warnings.push(`比べに使わない問題 ${doubt.size}（網の止まり ${k("網の止まり")}・ブレインが null ${k("ブレインが null")}・片方だけ材料の欠け ${k("片方だけ材料の欠け")}・比べた問題の中に ${sheet.problems.doubt ?? 0}・out.log と matmiss から）`); }
+  if (onNull === null || offNull === null) sheet.warnings.push(`out.log を読めない側がある（${[onNull === null ? "on" : "", offNull === null ? "off" : ""].filter(Boolean).join("・")}）＝網の止まりとブレインの null を見ていない`);
+  if (onMM === null || offMM === null) sheet.warnings.push(`材料の欠けの控え（matmiss）を読めない側がある（${[onMM === null ? "on" : "", offMM === null ? "off" : ""].filter(Boolean).join("・")}）＝片方だけの材料の欠けを見ていない`);
   for (const s of [on, off]) if (s.missing) sheet.warnings.unshift(`⚠ ${s === on ? "on" : "off"}（${s.label}）の答案が無い（流れていない・失敗）＝その側の問題は全部「比べられない」`);
   if (fixed.note) sheet.warnings.push(fixed.note);
   const actualAll = [...new Set([...(actualSw ?? []), ...jobSw])].sort();

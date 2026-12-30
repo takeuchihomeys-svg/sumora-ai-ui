@@ -191,6 +191,31 @@ export function measureDoubtOf(onRows: readonly NullRow[] | null | undefined, of
   for (const r of all) if (r?.id && r.brainNull && !m.has(r.id)) m.set(r.id, "ブレインが null");
   return m;
 }
+/**
+ * 答案の鍵が要る読みの欠け（<名札>.matmiss.json の byProblem・係が脚ごとに書く・W2 #1698 頼み5）→ 片方の脚だけ材料が欠けた問題（純関数）。
+ *   12/30 15時台: 12/29 の nmk1890 は on の脚だけ 25問で鍵が要る読み（match_conductor_focus・conductor_turn_vectors）が欠け（off は 0）、
+ *   拾った 12問が全部その問題だった（届いていない 6・順番 4・土台 2 と読んでいた）＝スイッチの効きでなく比べの形の誤り（流れの点検の赤と同じ物）。
+ *   欠けの数が off と on で違う問題＝"片方だけ材料の欠け"（両方で同じ数だけ欠けた問題は比べの形としては揃っている）。
+ *   どちらかの控えが無い・読めない時は何も言わない（空・呼ぶ側が注を出す）
+ */
+export function matMissDoubtOf(onMM: unknown, offMM: unknown): Map<string, string> {
+  const bp = (x: unknown): Record<string, unknown> | null => {
+    const b = x && typeof x === "object" ? (x as { byProblem?: unknown }).byProblem : null;
+    return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : null;
+  };
+  const on = bp(onMM), off = bp(offMM);
+  const m = new Map<string, string>();
+  if (!on || !off) return m;
+  const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; };
+  for (const id of new Set([...Object.keys(on), ...Object.keys(off)])) if (id && n(on[id]) !== n(off[id])) m.set(id, "片方だけ材料の欠け");
+  return m;
+}
+/** 比べに使えない問題の訳 → 1枚の訳の文（measureDoubt の3つ） */
+const MEASURE_DOUBT_WHY: Readonly<Record<string, string>> = {
+  網の止まり: "どちらかの回で網（本文に審査の事情）に止まった問題＝比べに使えない",
+  "ブレインが null": "どちらかの回でブレインが null の問題＝比べに使えない",
+  片方だけ材料の欠け: "鍵が要る読みの欠けが off と on で違う問題（片方の脚だけ材料が無い）＝スイッチの効きと比べられない",
+};
 /** 拾った1問を5つの訳のどれかに分ける（上から最初に当たった物・純関数） */
 export function classifyPick(c: PickCtx): ReviewPick {
   const out = (reason: ReviewReason, sub: string, why: string): ReviewPick => ({ id: c.id, kind: c.kind, reason, type: `${reason}:${sub}`, why: why.slice(0, 160), switches: [...c.reached].slice(0, 5).map(maskName) });
@@ -201,7 +226,7 @@ export function classifyPick(c: PickCtx): ReviewPick {
   if (pathMixed(c.off)) return out("物差しの誤り", "揺れ", `off の回の中で道が揺れる（${okCount(c.off)}）`);
   if (c.flaky) return out("物差しの誤り", "揺れ", "前の回で揺れた問題");
   if (c.goldDoubt) return out("物差しの誤り", "正解", "正解に疑いがある問題（決めと食い違う）");
-  if (c.measureDoubt) return out("物差しの誤り", c.measureDoubt, c.measureDoubt === "網の止まり" ? "どちらかの回で網（本文に審査の事情）に止まった問題＝比べに使えない" : "どちらかの回でブレインが null の問題＝比べに使えない");
+  if (c.measureDoubt) return out("物差しの誤り", c.measureDoubt, MEASURE_DOUBT_WHY[c.measureDoubt] ?? `比べに使えない問題（${c.measureDoubt}）`);
   if (c.kind === "notReached") {
     const ms = [...new Set(c.switches.map(markOf).filter((x): x is string => !!x))];
     return out("届いていない", "印なし", `目当ての印（${ms.slice(0, 3).join("・") || "-"}）が on に出ない`);
@@ -334,7 +359,7 @@ export const repeatedTypes = (s: ReviewSheet, min = 2): ReviewType[] => s.types.
 export function reviewLines(s: ReviewSheet): string[] {
   const c = s.cmp;
   const lines = [
-    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
+    `- 振り返り（on ${s.on} 対 off ${s.off}）: 比べた ${s.problems.compared} 問${s.problems.doubt ? `（うち比べに使わない ${s.problems.doubt}＝網の止まり・ブレインの null・片方だけ材料の欠け）` : ""}（悪くなった ${c.worse ?? 0}・良くなった ${c.better ?? 0}・同じ ${c.same ?? 0}・判断だけ変わった ${(c.changed ?? 0) + (c.shape ?? 0)}）・比べられない ${s.problems.uncomparable}（片方に答案が無い）`,
     `  拾った ${s.picks.length}（${PICK_KINDS.map((k) => `${PICK_KIND_JA[k]} ${s.byKind[k]}`).join("・")}）・試すスイッチ ${s.switches.n} 本（目当ての印あり ${s.switches.marked}）`,
     `  訳: ${REVIEW_REASONS.map((r) => `${r} ${s.byReason[r]}`).join("・")}`,
   ];
