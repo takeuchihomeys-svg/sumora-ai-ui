@@ -211,3 +211,67 @@ export function zeroReachByAge(zeroMarks: ReadonlyArray<string>, markToSwitches:
   }
   return rows.sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.mark.localeCompare(b.mark));
 }
+
+// ── 朝の止め線（2026-12-30 統括役・台帳 #2111 ①②・KB d23853c4・竹内さんの決め 31314d83「悪化の印なしなら1日1段」・6b1270d8）──
+//   12/27〜29 の朝は「on が off を下回った」を訳に pct:50 の8本・pct:10 の4本を止めていた＝コイン投げ
+//   （12/30 の pct:50 の窓で効きの無い偽 1,985本の 50.4% が on＜off・9pt 以上 25.1%）。
+//   止める（上げずに待つ）訳は、同じ窓・同じ pct・同じ分け方の偽のスイッチの on−off の q 点（既定 10%）以下の時だけ＝効きの無い物では 1割しか起きない下げ。
+//   戻す（1段下げる）は今まで通り夜の見張りの線（SE の線・2晩続けて）だけ。止め線は「止める訳」の数だけで、戻す訳にはしない
+export const MORNING_HOLD_Q = 0.1;
+/** on−off の差（pt・小数1桁・on が低いと負）。どちらかが ROLLOUT_MIN_N 番より少ないと null */
+export function onMinusOffPt(on: GroupRate, off: GroupRate): number | null {
+  if (on.n < ROLLOUT_MIN_N || off.n < ROLLOUT_MIN_N) return null;
+  return Math.round(((100 * on.match) / on.n - (100 * off.match) / off.n) * 10) / 10;
+}
+/** 偽のスイッチの on−off（同じ番・同じ pct・数が足りない偽は外す・小さい順） */
+export function placeboDiffsOf(rows: ReadonlyArray<EffTurn>, names: ReadonlyArray<string>, pct: number): { tried: number; diffs: number[] } {
+  const diffs: number[] = [];
+  for (const name of names) {
+    const d = onMinusOffPt(tally(rows.filter((t) => bucketOf(t.conversationId, name) < pct)), tally(rows.filter((t) => bucketOf(t.conversationId, name) >= pct)));
+    if (d !== null) diffs.push(d);
+  }
+  return { tried: names.length, diffs: diffs.sort((a, b) => a - b) };
+}
+/** 小さい方から q の点（x 以下が q になる一番小さい値・空は null） */
+export function lowerQuantile(sorted: ReadonlyArray<number>, q: number): number | null {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))];
+}
+/** x 以下の偽の割合（%・小数1桁・空は null）＝「偽で y%」 */
+export function tailShareLE(sorted: ReadonlyArray<number>, x: number): number | null {
+  if (!sorted.length) return null;
+  return pct1(sorted.filter((d) => d <= x).length, sorted.length);
+}
+export type MorningHoldRow = {
+  name: string; from: string; on: GroupRate; off: GroupRate; diffPt: number | null;
+  placebo: { tried: number; judged: number; linePt: number | null; p50: number | null };
+  tailPct: number | null; hold: boolean | null; why: string;
+};
+/** 1本の朝の止め線（純）。hold: true＝止める訳になる・false＝ならない・null＝数が足りない（止める訳にしない） */
+export function morningHoldOf(name: string, from: string, on: GroupRate, off: GroupRate, placebo: { tried: number; diffs: ReadonlyArray<number> }, q = MORNING_HOLD_Q): MorningHoldRow {
+  const diffPt = onMinusOffPt(on, off);
+  const linePt = lowerQuantile(placebo.diffs, q), p50 = lowerQuantile(placebo.diffs, 0.5);
+  const tailPct = diffPt === null ? null : tailShareLE(placebo.diffs, diffPt);
+  const base = { name, from, on, off, diffPt, placebo: { tried: placebo.tried, judged: placebo.diffs.length, linePt, p50 }, tailPct };
+  const qp = Math.round(q * 100);
+  if (diffPt === null) return { ...base, hold: null, why: `数が足りない（on ${on.n}番・off ${off.n}番・各 ${ROLLOUT_MIN_N} 番から）＝止める訳にしない` };
+  if (linePt === null) return { ...base, hold: null, why: `on−off ${diffPt}pt・偽が判断できない（同じ窓の番が足りない）＝止める訳にしない` };
+  return diffPt <= linePt
+    ? { ...base, hold: true, why: `on−off ${diffPt}pt ≦ 偽の ${qp}% 点 ${linePt}pt（偽で ${tailPct}%）＝止める訳になる` }
+    : { ...base, hold: false, why: `on−off ${diffPt}pt（偽で ${tailPct}%・偽の ${qp}% 点 ${linePt}pt）＝止める訳にならない` };
+}
+/** 朝の止め線の行（pct の段の物だけ・夜のなぞりと同じ窓＝段を変えた時から最大7日・同じ分け方＝bucket_key） */
+export function morningHoldRows(turns: ReadonlyArray<EffTurn>, overrides: ReadonlyArray<RolloutOverride>, nightMs: number, names: ReadonlyArray<string>, q = MORNING_HOLD_Q): MorningHoldRow[] {
+  const seen = turns.filter((t) => atMs(t) < nightMs);
+  const out: MorningHoldRow[] = [];
+  for (const o of overrides) {
+    const since = o.updated_at ? Date.parse(o.updated_at) : NaN;
+    const stage = parseStage(o.stage);
+    if (!Number.isFinite(since) || since > nightMs || !stage || stage.kind !== "pct") continue;
+    const week = seen.filter((t) => atMs(t) >= Math.max(since, nightMs - WATCH_DAYS * DAY_MS));
+    const key = bucketKeyOf(o.switch_name, o.bucket_key);
+    const on = week.filter((t) => bucketOf(t.conversationId, key) < stage.pct), off = week.filter((t) => bucketOf(t.conversationId, key) >= stage.pct);
+    out.push(morningHoldOf(o.switch_name, o.stage, tally(on), tally(off), placeboDiffsOf(week, names, stage.pct), q));
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}

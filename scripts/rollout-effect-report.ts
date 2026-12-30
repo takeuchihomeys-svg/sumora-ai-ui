@@ -6,6 +6,8 @@
 //   なぞりの限り: 段の表は今の段と変えた時刻しか持たない＝今の段になった後の晩だけなぞる（env の段・前の段の晩はなぞれない）。
 //     判定はなぞる時点の物（その晩には未判定だった番も入る＝その晩の見張りより番が少し多い）
 // 実行: npx tsx --env-file=.env.local scripts/rollout-effect-report.ts [--since=2026-11-16] [--nights=8] [--last=2026-12-24] [--placebo=300] [--json=<出力>]
+// 2026-12-30 統括役（台帳 #2111 ①②・KB d23853c4）: ③b 朝の止め線＝最後の晩の pct の段の物ごとに、同じ窓・同じ pct・同じ分け方の偽の on−off の 10% 点と「偽で y%」。
+//   朝の段上げはこの欄で止める訳を決める（on＜off だけでは止めない・戻すのは夜の見張りの線だけ）
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { isJudgedVerdict, marksOfMtk, ROLLOUT_MIN_N, SHADOW_MARKED_MIN_N, type ShadowRow } from "../app/lib/rollout-watch";
@@ -14,6 +16,7 @@ import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { CLUSTER_MIN_CONV, DAY_MS, ZERO_REACH_FRESH_DAYS, ZERO_REACH_LONG_DAYS, zeroReachByAge, anyMarkBound, markReach, nightSummary, nPerWeekToSee, placeboAllChange, placeboFalseDown, replayNight, weeklyRates, type EffTurn, type NightSummary } from "./lib/rollout-effect";
+import { MORNING_HOLD_Q, morningHoldRows } from "./lib/rollout-effect"; // 12/30 統括役（#2111 朝の止め線）
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -100,6 +103,15 @@ async function main() {
   console.log(`  (c) 会話でまとめた SE の線: 判断できた ${allP.tried - allP.clThin}（thin ${allP.clThin}）・下げ ${allP.clDown}（${allP.clRate ?? "—"}%）・会話でまとめた SE 平均 ${allP.meanClSePt ?? "—"}pt`);
   placebo.allChange = allP;
   out.placebo = placebo;
+
+  // ③b 朝の止め線（2026-12-30 統括役・#2111 ①②）: 最後の晩の pct の段の物ごとに、同じ窓・同じ pct・同じ分け方の偽の on−off の 10% 点と「偽で y%」
+  const lastNight = nightsMs[nightsMs.length - 1];
+  const hold = morningHoldRows(turns, overrides, lastNight, names);
+  console.log(`\n## ③b 朝の止め線（${jstDay(lastNight)} 3:40 の窓・pct の段の物 ${hold.length}本・偽 ${nPlacebo}本・止める訳は偽の ${Math.round(MORNING_HOLD_Q * 100)}% 点以下だけ）`);
+  console.log("  （「on が off を下回った」だけでは止めない＝効きの無い物でも半分は下回る。戻すのは夜の見張りの線だけ。段上げの理由の文に「偽で y%」を書く）");
+  for (const r of hold) console.log(`- ${r.name}（${r.from}）: on ${r.on.n ? ((100 * r.on.match) / r.on.n).toFixed(1) : "—"}%（${r.on.match}/${r.on.n}）・off ${r.off.n ? ((100 * r.off.match) / r.off.n).toFixed(1) : "—"}%（${r.off.match}/${r.off.n}）｜${r.why}${r.placebo.p50 !== null ? `（偽の真ん中 ${r.placebo.p50}pt・判断できた偽 ${r.placebo.judged}/${r.placebo.tried}）` : ""}`);
+  console.log(`  計: 止める訳になる ${hold.filter((r) => r.hold === true).length}・ならない ${hold.filter((r) => r.hold === false).length}・数が足りない ${hold.filter((r) => r.hold === null).length}`);
+  out.morningHold = { night: jstDay(lastNight), q: MORNING_HOLD_Q, rows: hold };
 
   // ④ 週ごとの一致率と揺れ
   const sinceMs = Date.parse(`${since}T00:00:00+09:00`);

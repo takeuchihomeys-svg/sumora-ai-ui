@@ -4,6 +4,7 @@ import {
   DAY_MS, CLUSTER_MIN_CONV, clusterVar, clusterDiffSePt, judgeCluster, placeboFalseDown, placeboAllChange,
   weeklyRates, markReach, anyMarkBound, nPerWeekToSee, zeroReachByAge, ZERO_REACH_FRESH_DAYS, ZERO_REACH_LONG_DAYS, type EffTurn,
 } from "../rollout-effect";
+import { MORNING_HOLD_Q, lowerQuantile, morningHoldOf, morningHoldRows, onMinusOffPt, placeboDiffsOf, tailShareLE } from "../rollout-effect"; // 12/30 統括役（#2111）
 
 let n = 0;
 const t = (name: string, ok: boolean, info?: unknown) => { n++; if (!ok) { console.error("NG:", name, info ?? ""); process.exitCode = 1; } };
@@ -78,5 +79,46 @@ const band = Object.fromEntries(zr.map((r) => [r.mark, r.band]));
 t("on にしたばかり＝fresh・長い＝long（複数なら一番早い物）・その間＝watch・off だけ＝unknown",
   band.mA === "fresh" && band.mB === "long" && band.mC === "watch" && band.mD === "unknown" && ZERO_REACH_FRESH_DAYS === 3 && ZERO_REACH_LONG_DAYS === 10, zr);
 t("並びは日数の長い順", zr[0].mark === "mB" && zr[zr.length - 1].mark === "mD");
+
+// --- 朝の止め線（12/30 統括役・#2111 ①②）---
+t("on−off: on が低いと負・小数1桁・どちらかが20番より少ないと null",
+  onMinusOffPt({ n: 20, match: 9 }, { n: 30, match: 18 }) === -15 && onMinusOffPt({ n: 19, match: 9 }, { n: 30, match: 18 }) === null && onMinusOffPt({ n: 30, match: 20 }, { n: 30, match: 10 }) === 33.3);
+t("下からの q 点: x 以下が q になる一番小さい値・空は null",
+  lowerQuantile([-10, -5, 0, 5, 10], 0.1) === -10 && lowerQuantile([-10, -5, 0, 5, 10], 0.5) === 0 && lowerQuantile([-10, -5, 0, 5, 10], 0.4) === -5 && lowerQuantile([], 0.1) === null);
+t("偽で y%: x 以下の割合", tailShareLE([-10, -5, 0, 5, 10], -5) === 40 && tailShareLE([-10, -5, 0, 5, 10], -11) === 0 && tailShareLE([], 0) === null);
+{
+  const pl = { tried: 10, diffs: [-20, -15, -12, -8, -5, -2, 0, 3, 6, 9] };
+  const down = morningHoldOf("SW", "pct:50", { n: 20, match: 6 }, { n: 20, match: 10 }, pl);
+  const mild = morningHoldOf("SW", "pct:50", { n: 20, match: 9 }, { n: 20, match: 10 }, pl);
+  const thinH = morningHoldOf("SW", "pct:50", { n: 12, match: 2 }, { n: 40, match: 30 }, pl);
+  const noPl = morningHoldOf("SW", "pct:50", { n: 20, match: 6 }, { n: 20, match: 10 }, { tried: 10, diffs: [] });
+  t("偽の 10% 点（−20pt）より下だけ止める訳: −20pt は止める・−5pt（on＜off だけ）は止めない", down.diffPt === -20 && down.hold === true && down.placebo.linePt === -20 && down.tailPct === 10 && mild.diffPt === -5 && mild.hold === false && mild.tailPct === 50, { down, mild });
+  t("数が足りない・偽が判断できない時は止める訳にしない（null）", thinH.hold === null && thinH.diffPt === null && /数が足りない/.test(thinH.why) && noPl.hold === null && /偽が判断できない/.test(noPl.why), { thinH, noPl });
+  t("理由の文に「偽で y%」と線を書く", /偽で 10%/.test(down.why) && /偽の 10% 点 -20pt/.test(down.why) && /偽で 50%/.test(mild.why), [down.why, mild.why]);
+}
+{
+  // 偽の分かれ方の当てはめ: 効きの無い作り番（会話ごとに一致・外れが混ざる）で、偽の 10% 点以下は偽の 1割ほど
+  const conv = Array.from({ length: 160 }, (_, i) => [turn(5000 + i, i % 3 === 0 ? "differ" : "same"), turn(5000 + i, i % 5 === 0 ? "differ" : "same")]).flat();
+  const pd = placeboDiffsOf(conv, Array.from({ length: 300 }, (_, i) => `PLACEBO_T_${i}`), 50);
+  const line = lowerQuantile(pd.diffs, MORNING_HOLD_Q)!;
+  const share = tailShareLE(pd.diffs, line)!;
+  t("偽の差は小さい順・数の足りない偽は外す・10% 点以下は偽の 10〜20%", pd.tried === 300 && pd.diffs.length > 250 && pd.diffs.every((d, i) => i === 0 || pd.diffs[i - 1] <= d) && line < 0 && share >= 10 && share < 20, { judged: pd.diffs.length, line, share });
+  const pd10 = placeboDiffsOf(conv, Array.from({ length: 50 }, (_, i) => `PLACEBO_T_${i}`), 10);
+  t("pct:10 は on の組が20番に届かない偽を外す（320番で on 約32番）", pd10.diffs.length <= 50, pd10.diffs.length);
+}
+{
+  const night = Date.parse("2026-12-30T03:40:00+09:00");
+  const rows = Array.from({ length: 200 }, (_, i) => turn(7000 + i, i % 2 ? "same" : "differ", { at: new Date(night - (1 + (i % 6)) * DAY_MS).toISOString() }));
+  const ov = [
+    { switch_name: "SW_P50", stage: "pct:50", updated_at: new Date(night - 3.5 * DAY_MS).toISOString() },
+    { switch_name: "SW_ALL", stage: "all", updated_at: new Date(night - 2 * DAY_MS).toISOString() },
+    { switch_name: "SW_YUMA", stage: "yuma", updated_at: new Date(night - 2 * DAY_MS).toISOString() },
+    { switch_name: "SW_LATER", stage: "pct:50", updated_at: new Date(night + DAY_MS).toISOString() },
+  ];
+  const mh = morningHoldRows(rows, ov, night, Array.from({ length: 40 }, (_, i) => `PLACEBO_T_${i}`));
+  const inWin = rows.filter((r) => Date.parse(r.at) >= night - 3.5 * DAY_MS && Date.parse(r.at) < night).length;
+  t("朝の止め線の行: pct の段で晩より前に変えた物だけ・窓は段を変えた時から・on と off で窓の番を分け切る",
+    mh.length === 1 && mh[0].name === "SW_P50" && mh[0].from === "pct:50" && mh[0].on.n + mh[0].off.n === inWin && mh[0].placebo.tried === 40, { mh, inWin });
+}
 
 console.log(process.exitCode ? `NG（${n}件中に失敗あり）` : `ok ${n}件`);
