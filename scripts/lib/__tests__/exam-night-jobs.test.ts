@@ -229,7 +229,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1960: 台本は --write の時だけ書く・1日1行の上書き（day・metric・scope）・消さない", /const WRITE = process\.argv\.includes\("--write"\)/.test(bdSrc) && /if \(!WRITE\)/.test(bdSrc) && /onConflict: "day,metric,scope"/.test(bdSrc) && !/\.delete\(/.test(bdSrc));
   const arSrc = (read("scripts/aix-registry-build.ts") ?? "").replace(/\r\n/g, "\n"), arLib = (read("scripts/lib/aix-registry.ts") ?? "").replace(/\r\n/g, "\n");
   t("#1771: 台本の中の門（JST 9〜22時は書かずに終わりの番号 1）・1日1行の上書き（day・metric・scope）・古い行は is_current=false（消さない）", /if \(!aixRegistryWindowOk\(nowMs\)\) \{[^\n]*process\.exit\(1\)/.test(arSrc) && /quality_daily: "day,metric,scope"/.test(arLib) && /update\(\{ is_current: false \}\)/.test(arLib) && !/\.delete\(/.test(arLib) && !/\.delete\(/.test(arSrc));
-  // 2026-12-29 作業員W2（台帳 #2037・統括役 12/29 17時台「毎朝の『残高の減り ÷ 記録の額』…#2037 の閉じる時の見張りの1行として」）: 5本目＝費用の記録の見張り。
+  // 2026-12-29 作業員W2（台帳 #2037・統括役 12/29 17時台「毎朝の『残高の減り ÷ 記録の額』…#2037 の閉じる時の見張りの1行として」）: 6本目＝費用の記録の見張り（12/31 の #1961 で3本目に fill が入り 5→6本目）。
   //   晩の初め（全部の試験の晩の回しのすぐ前）と朝の回の2回＝昼の窓と晩の窓を閉じる。同じ正本の1行（引数がずれない）。LLM 0 は上の「朝の回の台本はどれも LLM 0」が見る
   const cw = ms[5], cwAt = i("scripts/cost-record-watch.ts");
   t("#2037: 朝の回の6本目は費用の記録の見張り（正本 COST_RECORD_WATCH_STEP）", JSON.stringify(cw) === JSON.stringify(COST_RECORD_WATCH_STEP));
@@ -237,7 +237,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#2037: 引数は台本の名だけ（--no-balance・--hours を付けない＝残高を毎回読む・窓は前の控えから）・上限 5分以下", !!cw && cw.args.length === 1 && cw.args[0] === "scripts/cost-record-watch.ts" && cw.timeoutMin > 0 && cw.timeoutMin <= 5, cw?.args);
   { const off = nightZeroCostSteps("x.json", { env: { ALL_TESTS_NIGHT: "off" } }); t("#2037: ALL_TESTS_NIGHT=off の晩は見張りが一番後（全部の試験を止めても見張りは抜けない）", off[off.length - 1].args[0] === "scripts/cost-record-watch.ts"); }
   // 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)・統括役 12/29 22時台「判断書 digest.ar の substate が入る率を、駅ごとに朝の数え（#2081 の (a)）に足してください」）:
-  //   6本目＝AIX-META の朝の数え。晩の初めには入れない（判断の窓は朝に閉じる）。
+  //   7本目＝AIX-META の朝の数え（12/31 の #1961 で3本目に fill が入り 6→7本目）。晩の初めには入れない（判断の窓は朝に閉じる）。
   //   quality_daily grasp:substate は統括役 12/29 23時台の OK（枝に --write を足す・DDL 無し・scope の CHECK と照らす試験）＝ --write 付き
   const gh = ms[6];
   t("#2081 (a): 朝の回の7本目は AIX-META の朝の数え（正本 GRASP_HIT_MORNING_STEP・晩の初めには入れない）", JSON.stringify(gh) === JSON.stringify(GRASP_HIT_MORNING_STEP) && i("scripts/grasp-hit-daily.ts") < 0);
@@ -252,7 +252,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
     t("#2081 (a): quality_daily に書く前に scope の CHECK と照らす（照らし→upsert の順・合わない時は投げる）", chk > 0 && up > chk && /if \(bad\.badScope\.length \|\| bad\.dupKeys\.length\) throw/.test(ghSrc), [chk, up]);
   }
   // 2026-12-31 作業員W2（台帳 #2068・統括役 12/31 の答え (a)「map:promise:kept_true:two_step・scope takeuchi と all・線は n が 20 を超えてから値を読む」）:
-  //   7本目＝地図の2段の一手の後の2段目の AIX の朝の数え。晩の初めには入れない（同じ日に2回書かない）。書き方の門は 6本目と同じ形
+  //   8本目＝地図の2段の一手の後の2段目の AIX の朝の数え（#1961 で 7→8本目）。晩の初めには入れない（同じ日に2回書かない）。書き方の門は 7本目と同じ形
   const t2 = ms[7];
   t("#2068: 朝の回の8本目は地図の2段の一手の後の2段目の数え（正本 MAP_TWO_STEP_MORNING_STEP・晩の初めには入れない）", JSON.stringify(t2) === JSON.stringify(MAP_TWO_STEP_MORNING_STEP) && i("scripts/map-two-step-daily.ts") < 0);
   t("#2068: 引数は --write だけ・上限 5分以下", !!t2 && t2.args[0] === "scripts/map-two-step-daily.ts" && t2.args.slice(1).join(" ") === "--write" && t2.timeoutMin > 0 && t2.timeoutMin <= 5, t2?.args);

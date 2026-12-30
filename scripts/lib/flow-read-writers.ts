@@ -75,7 +75,7 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   //   朝の1枚の切れ目の物差し ③ 統括→ブレイン は root_chain:focus:28d を読む）。12/25 に手で1回書いて止まっていた
   { head: "root_chain", writer: "scripts/reply-miss-chain.ts", chain: "night", note: "root_chain:*（#1722 ②・#2045・nightZeroCostSteps の replyMissChainNightSteps・止める REPLY_MISS_CHAIN_NIGHT=off）" },
   // 2026-12-31 統括役（#1965 ①・#2068・作業員W2 の気づき「NIGHT_JOBS は grasp:substate も grasp:hit も見ていない」・一番下に足す・並べ替えない）:
-  //   quality-chain-health の読み口 readChainInputs が朝の鎖の6本目（grasp:substate・grasp:hit:*）と7本目（map:promise:kept_true:two_step）を読む＝NIGHT_JOBS の名簿
+  //   quality-chain-health の読み口 readChainInputs が朝の鎖の GRASP_HIT_MORNING_STEP（grasp:substate・grasp:hit:*）と MAP_TWO_STEP_MORNING_STEP（map:promise:kept_true:two_step）を読む＝NIGHT_JOBS の名簿
   { head: "grasp", writer: "scripts/grasp-hit-daily.ts", chain: "morning", note: "grasp:substate・grasp:hit:*（#2081・#1965 ①・nightResultsMorningSteps の GRASP_HIT_MORNING_STEP・--write --hit）" },
   { head: "map", writer: "scripts/map-two-step-daily.ts", chain: "morning", note: "map:promise:kept_true:two_step（#2068・nightResultsMorningSteps の MAP_TWO_STEP_MORNING_STEP・--write）" },
 ];

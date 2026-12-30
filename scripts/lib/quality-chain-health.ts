@@ -71,7 +71,7 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   grasp:hit:<欄>（scope takeuchi）は --hit が入る 12/31 昼の束の後＝12/31 の晩から数える（当たりの数えが落ちた朝は grasp:substate だけ書く＝ここで grasp:hit だけ赤）
   { name: "AIX-META の朝の数え（細かい状態の入る率）", owner: "W2", re: /^grasp:substate$/, from: "2026-12-30" },
   { name: "把握の欄ごとの当たり", owner: "W2", re: /^grasp:hit:/, from: "2026-12-31" },
-  // 2026-12-31 統括役（#2068・同じ気づきの型＝朝の鎖の7本目も名簿に無かった）: 地図の2段の一手の後の2段目の AIX（scripts/map-two-step-daily.ts --write・
+  // 2026-12-31 統括役（#2068・同じ気づきの型＝朝の鎖の2段目の段 MAP_TWO_STEP_MORNING_STEP も名簿に無かった）: 地図の2段の一手の後の2段目の AIX（scripts/map-two-step-daily.ts --write・
   //   朝の鎖の MAP_TWO_STEP_MORNING_STEP・毎回2行 scope takeuchi と all）。入るのは 12/31 昼の束の後＝12/31 の晩から数える
   { name: "地図の2段の一手の後の2段目の AIX", owner: "W2", re: /^map:promise:kept_true:two_step$/, from: "2026-12-31" },
 ];
@@ -278,7 +278,7 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("rag", (q) => q.like("metric", "rag:%").eq("scope", "takeuchi"), recent),
     // 2026-12-31 統括役（#2045）: 名簿に足した返信の外れの最初に切れたつなぎも読む（書いたかの印 root_chain:all・scope takeuchi の1行だけ・⑨ の試験が見本で止める）
     lite("root_chain", (q) => q.eq("metric", "root_chain:all").eq("scope", "takeuchi"), recent),
-    // 2026-12-31 統括役（#1965 ①・#2068）: 名簿に足した朝の鎖の6本目（grasp:substate・grasp:hit:*）と7本目（map:promise:kept_true:two_step）も読む（⑨ の試験が見本で止める）
+    // 2026-12-31 統括役（#1965 ①・#2068）: 名簿に足した朝の鎖の GRASP_HIT_MORNING_STEP（grasp:substate・grasp:hit:*）と MAP_TWO_STEP_MORNING_STEP（map:promise:kept_true:two_step）も読む（⑨ の試験が見本で止める・12/31 の #1961 で3本目に fill が入り番がずれたので何本目でなく段の名で書く）
     lite("grasp_substate", (q) => q.eq("metric", "grasp:substate"), recent),
     lite("grasp_hit", (q) => q.like("metric", "grasp:hit:%").eq("scope", "takeuchi"), recent),
     lite("map_two_step", (q) => q.eq("metric", "map:promise:kept_true:two_step"), recent),
