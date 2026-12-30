@@ -39,7 +39,9 @@ export type JobLite = { label: string; switch?: string | null; env?: Record<stri
 export type RealmissNoteLite = { label?: string; group?: string; half?: string | null; main?: string | null; on?: string[]; at?: string };
 /** 全部 on の組と main の比べ（realmiss-compare の CompareReport の一部） */
 type GroupSumLite = { n?: number; compared?: number; sureWorse?: string[]; sureBetter?: string[]; worse?: string[]; better?: string[] };
-export type RealmissCompareLite = { main?: string; on?: string; groupsOk?: boolean; all?: GroupSumLite; guard?: GroupSumLite; added?: GroupSumLite };
+/** 2026-12-30 W2（#1649）: 竹内さんの基準の和（realmiss-compare の StdReport の一部・比べの控えの std。参考の問題は all・guard・added に入っていない） */
+type StdSumLite = { n?: { owner?: number; ref?: number; none?: number } | null; all?: GroupSumLite; guard?: GroupSumLite; added?: GroupSumLite };
+export type RealmissCompareLite = { main?: string; on?: string; groupsOk?: boolean; all?: GroupSumLite; guard?: GroupSumLite; added?: GroupSumLite; std?: StdSumLite | null };
 export type RunAttach = { label: string; at: string | null; switches: string[]; bundle: boolean; line: string | null; why: string };
 
 /** 全部 on の組の cmd（realmiss-table-run.ts --group=on）か */
@@ -51,13 +53,32 @@ export const realmissComparePath = (cwd: string, label: string) => join(cwd, "sc
 const md = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}` : "日付なし");
 const uniq = (xs: ReadonlyArray<string>) => [...new Set(xs.map((x) => String(x).trim()).filter(Boolean))];
 
-/** 束の回の1行（「悪化」の字を使わない・個別の判定でないと書く） */
+/** 束の数（確かに下がった（守り）・確かに上がった・比べた）。全部と竹内さんの基準で同じ物差し・同じ順に並べる */
+function bundleNumsOf(s: { all?: GroupSumLite; guard?: GroupSumLite; added?: GroupSumLite }): string {
+  const all = s.all ?? {};
+  const down = uniq([...(all.sureWorse ?? []), ...(s.guard?.sureWorse ?? []), ...(s.added?.sureWorse ?? [])]).length;
+  const up = uniq(all.sureBetter ?? []).length;
+  const guardDown = (s.guard?.sureWorse ?? []).length;
+  return `確かに下がった ${down}（守り ${guardDown}）・確かに上がった ${up}・比べた ${all.compared ?? "?"}/${all.n ?? "?"}`;
+}
+
+/**
+ * 束の回の1行（「悪化」の字を使わない・個別の判定でないと書く）
+ * 2026-12-30 W2（#1649・統括役 12/30 17時台「bundleLineOf は「並べる」にしてください（全部の数と竹内さんの基準の数を1行に並べる・判定の字は付けない）」）:
+ *   理解の書面（私の読み）: ①形＝係の finish → 台帳の1行の、文の形だけ（手・分かれ道・合流は変えない）
+ *   ②前提＝入口は比べの控え（realmiss-table-run が ...rep で書く・std が入るのは 2f79b3248 の後の晩だけ）・出口は work_items.exam_result（束の行は isBundleLine で見分け、off-reason は束の行を C_RE に掛けない）
+ *   ③入れ物＝1行 400字で切る・頭「係: 」と「・束 N本で試した」は残す・「悪化」の字を入れない → 並べても 200字ほど
+ *   ④言い直し＝同じ物差しを「全部」と「竹内さんの基準」に同じ順で並べ、参考の問題（作り直すまで数えない）の数も並べる。どちらが判定かの字（判定はここ・黄・⚠）は付けない。
+ *   std が無い控え（AUTO_STAGE_OWNER_STANDARD=off・札の表が読めない・前の版の控え）と std.all の無い壊れた控えは今までの1行と1字も同じ
+ *   （付け直し exam-ledger-backfill が前の回の結果の1行を書き換えない）。7晩の後に1行へ縮めるかは統括役が決める（台帳 #1649）
+ */
 export function bundleLineOf(n: number, cmp: RealmissCompareLite | null | undefined): string {
   if (!cmp?.all) return `束 ${n}本で試した（個別の判定でない）: 比べの控えが無い（main の結果が無い・途中で止まった）`;
-  const down = uniq([...(cmp.all.sureWorse ?? []), ...(cmp.guard?.sureWorse ?? []), ...(cmp.added?.sureWorse ?? [])]).length;
-  const up = uniq(cmp.all.sureBetter ?? []).length;
-  const guardDown = (cmp.guard?.sureWorse ?? []).length;
-  return `束 ${n}本で試した（個別の判定でない・半分ずつで狭める）: 確かに下がった ${down}（守り ${guardDown}）・確かに上がった ${up}・比べた ${cmp.all.compared ?? "?"}/${cmp.all.n ?? "?"}${cmp.groupsOk === false ? "・組がそろっていない" : ""}`;
+  const head = `束 ${n}本で試した（個別の判定でない・半分ずつで狭める）: `;
+  const tail = cmp.groupsOk === false ? "・組がそろっていない" : "";
+  const std = cmp.std?.all ? cmp.std : null;
+  if (!std) return `${head}${bundleNumsOf(cmp)}${tail}`;
+  return `${head}全部 ${bundleNumsOf(cmp)}｜竹内さんの基準 ${bundleNumsOf(std)}・参考 ${std.n?.ref ?? "?"}問${tail}`;
 }
 
 /**

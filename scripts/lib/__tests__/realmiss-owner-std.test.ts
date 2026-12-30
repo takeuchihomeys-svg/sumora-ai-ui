@@ -15,6 +15,7 @@ import {
   REALMISS_REBUILD_FIRST_FILE, REALMISS_REBUILD_NIGHTS, REALMISS_STD_MIN, type NightRowIn, type NightStd, type RealmissNightRecord,
 } from "../realmiss-night";
 import { nightRunState, nightRunsOf, partialNightsOf, realmissFlowVerdict, realmissMorningLine, realmissTally, type GroupRun, type RealmissNightsFact } from "../realmiss-auto";
+import { bundleLineOf, realmissComparePath, type RealmissCompareLite } from "../exam-ledger-attach";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
@@ -209,6 +210,21 @@ t("比べられない数の1行: 竹内さんの基準の数を並べる・少�
   assert.equal(withStd, "- 夜の比べ（本物の外れの表 rt-on-1230／rt-main-1230）: 比べられない 0/6・比べた 6・竹内さんの基準 比べた 4（参考 2・参考の悪化 2）（⚠ 数える問題が少ない・線 10）・作り直しの先頭 2問");
   const offLine = uncomparableLine(u, { main: "rt-main-1230", on: "rt-on-1230", std: nightStdOf(rep0, { on: false, readable: false, labelsAt: null }), rebuildFirst: null });
   assert.match(offLine, /・比べた 6・竹内さんの基準 止めている（AUTO_STAGE_OWNER_STANDARD=off＝全部で数えた）$/);
+});
+
+// ── 台帳の束の1行（exam-ledger-attach の bundleLineOf・統括役 12/30 17時台「並べる」）: 比べの控え（JSON）→ 係の finish → 台帳 ──
+t("台帳の束の1行: 比べの控え（JSON）から全部と竹内さんの基準を並べる・参考の守り（q2 の確かな下がり）は竹内さんの基準の数に入らない・std の無い控えは前の1行のまま・控えは std ごと書き係が同じ所を読む", () => {
+  const head = { main: "rt-main-1230", on: "rt-on-1230", groupsOk: true };
+  const j = JSON.parse(JSON.stringify({ ...head, ...rep })) as RealmissCompareLite;
+  const j0 = JSON.parse(JSON.stringify({ ...head, ...rep0 })) as RealmissCompareLite;
+  assert.equal(bundleLineOf(3, j0), "束 3本で試した（個別の判定でない・半分ずつで狭める）: 確かに下がった 2（守り 2）・確かに上がった 1・比べた 6/6");
+  assert.equal(bundleLineOf(3, j), "束 3本で試した（個別の判定でない・半分ずつで狭める）: 全部 確かに下がった 2（守り 2）・確かに上がった 1・比べた 6/6｜竹内さんの基準 確かに下がった 1（守り 1）・確かに上がった 1・比べた 4/4・参考 2問");
+  const src = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /writeFileSync\(compareFile\(onLabel\), JSON\.stringify\(\{ main: mainLabel, on: onLabel, [^\n]*, \.\.\.rep \}, null, 1\)\);/, "比べの控えは rep ごと（std も）書く");
+  assert.ok(src.includes('const RESULTS_DIR = join("scripts", "brain-exam", "results");') && src.includes("const compareFile = (label: string) => join(RESULTS_DIR, `${label}.realmiss-compare.json`);"));
+  assert.equal(realmissComparePath("C:/x", "rt-on-1230"), join("C:/x", "scripts", "brain-exam", "results", "rt-on-1230.realmiss-compare.json"), "係は台本と同じ置き場を読む");
+  const ec = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  assert.ok(ec.includes("compare: on ? rj(la.realmissComparePath(j.cwd!, j.label)) : null"), "係の finish は比べの控えをそのまま渡す（欄を選び直さない）");
 });
 
 // ── 表の台本のつなぎ（文言でなく置き所）: 判定は judgeWorseOf の1か所・札は ownerStandardIndex の1つ・brain-exam.ts は変えない ──
