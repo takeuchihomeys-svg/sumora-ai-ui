@@ -6,7 +6,8 @@
 //   → APPLY_ROUTE_RECORD=on の時だけ meta.apply_route（駅・分かれ道・次の一手）に残し、段の語は地図の駅の id に寄せる（stationOf）。
 // スイッチ APPLY_ROUTE_RECORD（既定 on・2026-11-21 統括役の了承・=off で止める）。記録だけ＝プロンプトと道は変えない。
 // テスト: app/lib/__tests__/route-record.test.ts
-import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId } from "./apply-route-map";
+import { ROUTE_NODES, ROUTE_BRANCHES, STAGE_NODES_OF, type RouteNodeId } from "./apply-route-map";
+import type { CustomerStage } from "./customer-state";
 import { routePathToBriefOn, routePathOf, routePathCheck, type RoutePath, type PathVerdict } from "./route-path";
 import { SUBSTATES, DEPTH_JA, type Substate, type Plant } from "./apply-route-substate";
 import type { PlantFact } from "./next-move-detail";
@@ -36,12 +37,16 @@ const STATUS_TO_NODE: Record<string, RouteNodeId> = {
  * 2026-11-23 作業員M（台帳 #620・作業員R の数え 104/192＝54%）: 地図の駅と「段の語」が同じ所を指すか。語の系統が違う（digest.sg は customer-state の語・地図は駅の id）ので、
  *   生の文字列で比べると searching・viewing_arranging・estimate_sent・first が全部「違う」に数えられる。ここで寄せてから比べる。
  *   searching（物件検索中）は地図が台帳で 条件ヒアリング／ピックアップ／提案中 に分ける（apply-route-map.resolveRouteNode）＝この3つはどれでも同じ駅と数える。
+ * 2026-12-31 作業員W2（台帳 #2095・地図の案 12/30 を統括役が採った）: customer-state の段の語は、地図の決まりがその段から出しうる駅の集まり
+ *   （apply-route-map.STAGE_NODES_OF・resolveRouteNode の隣の1つの表）で照らす。今まで first は inquiry だけと照らし、初回で条件の答えの番（地図は hearing）を
+ *   「違う」と数えていた（12/29 の写しで sg×表の駅 148 のうち 15）。段の語でない状態の語（new・screening 等）と知らない語は今まで通り。
+ *   駅1つに寄せる stationOf（customer-plan が本番で使う）と STATUS_TO_NODE は変えない。試験: app/lib/__tests__/stage-nodes-of.test.ts
  */
-export const SEARCHING_NODES: readonly RouteNodeId[] = ["hearing", "pickup", "proposing"];
+export const SEARCHING_NODES: readonly RouteNodeId[] = STAGE_NODES_OF.searching;
 export function sameStation(node: string | null | undefined, stageWord: string | null | undefined): boolean | null {
   const w = String(stageWord ?? "").trim();
   if (!node || !w) return null;
-  if (w === "searching") return (SEARCHING_NODES as readonly string[]).includes(node);
+  if (Object.prototype.hasOwnProperty.call(STAGE_NODES_OF, w)) return (STAGE_NODES_OF[w as CustomerStage] as readonly string[]).includes(node);
   const n = STATUS_TO_NODE[w];
   return n ? n === node : node === w;
 }
