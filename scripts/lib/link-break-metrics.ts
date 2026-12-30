@@ -17,7 +17,8 @@ import { nightKeyOf } from "./quality-chain-health";
 export type LbRow = { day: string; metric: string; scope: string; value: number | null; n: number | null; detail: Record<string, unknown> | null };
 export type LinkCount = { broken: number; seen: number; parts: Array<[string, number]> };
 /** partsSum＝内訳を足すと切れた数になる（合わなければ ⚠ を付ける） */
-export type LinkDef = { id: string; label: string; metric: string; unit: string; partsSum: boolean; of: (r: LbRow) => LinkCount | null };
+export type LinkDef = { id: string; label: string; metric: string; unit: string; partsSum: boolean; of: (r: LbRow) => LinkCount | null;
+  /** 2026-12-30 W1（#598 (1)）: 物差しの版 v2 の行に並ぶ古い数え方 v1 の数（無い行・v2 でない行は null） */ v1?: (r: LbRow) => LinkCount | null };
 
 const D_MS = 86_400_000, H_MS = 3_600_000;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -41,6 +42,14 @@ export const LINKS: ReadonlyArray<LinkDef> = [
       const b = num(r.detail?.button_miss), p = num(r.detail?.picker_miss);
       return { broken: seen - hit, seen, parts: b != null && p != null ? [["ボタン", b], ["ピッカー", p]] : [] };
     },
+    // 2026-12-30 W1（台帳 #598 (1)・統括役「物差しを見張りに揃えた（中身の改善ではない）と v1・v2 の両方」）: 晩の台本が detail.def＝"v2" と detail.v1（古い数え方）を並べる間
+    v1: (r) => {
+      const o = r.detail?.def === "v2" ? (r.detail?.v1 as Record<string, unknown> | undefined) : undefined;
+      const seen = num(o?.n), hit = num(o?.hit);
+      if (!o || seen == null || hit == null || hit > seen) return null;
+      const b = num(o.button_miss), p = num(o.picker_miss);
+      return { broken: seen - hit, seen, parts: b != null && p != null ? [["ボタン", b], ["ピッカー", p]] : [] };
+    },
   },
   {
     id: "conductor_brain", label: "③ 統括→ブレイン（返信の外れのうち、最初に統括の重点で切れた番）", metric: "root_chain:focus:28d", unit: "番", partsSum: false,
@@ -53,7 +62,8 @@ export const LINKS: ReadonlyArray<LinkDef> = [
   },
 ];
 
-export type LinkBreak = { id: string; label: string; unit: string; day: string | null; fresh: boolean; cur: LinkCount | null; prev: { day: string; c: LinkCount } | null; all: LinkCount | null; lastDay: string | null; partsOk: boolean };
+export type LinkBreak = { id: string; label: string; unit: string; day: string | null; fresh: boolean; cur: LinkCount | null; prev: { day: string; c: LinkCount } | null; all: LinkCount | null; lastDay: string | null; partsOk: boolean;
+  /** 2026-12-30 W1（#598 (1)）: 今の晩の行の古い数え方 v1（v2 の行で並ぶ時だけ）・全体の v1・前の晩の行が v2 か（前の晩が無い時は null）・今の晩の行が v2 か */ curV1?: LinkCount | null; allV1?: LinkCount | null; prevV2?: boolean | null; curV2?: boolean };
 
 /** 切れた割合（%・小数1桁）。見た数が0なら null */
 export const linkPct = (c: LinkCount): number | null => (c.seen ? Math.round((c.broken / c.seen) * 1000) / 10 : null);
@@ -72,7 +82,8 @@ export function linkBreaks(rows: ReadonlyArray<LbRow>, nowMs: number, links: Rea
     const prev = head ? usable.find((x) => x.r.day < head.r.day) ?? null : null;
     const allRow = head ? ofMetric.find((r) => r.scope === "all" && r.day === head.r.day) ?? null : null;
     const partsOk = !head || !l.partsSum || !head.c.parts.length || head.c.parts.reduce((a, [, n]) => a + n, 0) === head.c.broken;
-    return { id: l.id, label: l.label, unit: l.unit, day: head?.r.day ?? null, fresh: !!head && okDays.has(head.r.day), cur: head?.c ?? null, prev: prev ? { day: prev.r.day, c: prev.c } : null, all: allRow ? l.of(allRow) : null, lastDay, partsOk };
+    return { id: l.id, label: l.label, unit: l.unit, day: head?.r.day ?? null, fresh: !!head && okDays.has(head.r.day), cur: head?.c ?? null, prev: prev ? { day: prev.r.day, c: prev.c } : null, all: allRow ? l.of(allRow) : null, lastDay, partsOk,
+      curV1: head && l.v1 ? l.v1(head.r) : null, allV1: allRow && l.v1 ? l.v1(allRow) : null, prevV2: prev ? prev.r.detail?.def === "v2" : null, curV2: !!head && head.r.detail?.def === "v2" };
   });
 }
 
@@ -88,10 +99,16 @@ export function linkBreakLines(rows: ReadonlyArray<LbRow>, nowMs: number, links:
     const p = linkPct(x.cur);
     const parts = x.cur.parts.length ? `・${x.cur.parts.map(([k, n]) => `${k} ${n}`).join("・")}${x.partsOk ? "" : "（⚠ 内訳の和が合わない）"}` : "";
     const q = x.prev ? linkPct(x.prev.c) : null;
-    const d = x.prev ? (q != null && p != null ? `・前の晩（${x.prev.day}）${q}% から ${fmtDelta(p - q)}` : "") : "・前の晩の数えなし";
+    // 2026-12-30 W1（#598 (1)）: 今の晩が v2（v1 が並ぶ）で前の晩が v1 なら、差は v1 どうし（物差しの直しの分を中身の改善に見せない）
+    const p1 = x.curV1 ? linkPct(x.curV1) : null;
+    const sameRuler = !!x.curV1 && x.prevV2 === false && p1 != null;
+    const cross = !!x.curV2 && x.prevV2 === false && !sameRuler; // v2 の晩に v1 が並ばず前の晩が v1＝差は出さない（物差しをまたいで比べない）
+    const d = x.prev ? (cross ? `・前の晩（${x.prev.day}）は古い数え方 v1（差は出さない）` : q != null && p != null ? `・前の晩（${x.prev.day}）${q}% から ${fmtDelta((sameRuler ? p1! : p) - q)}${sameRuler ? "（v1 どうし）" : ""}` : "") : "・前の晩の数えなし";
     const a = x.all ? linkPct(x.all) : null;
     const all = x.all && a != null ? `〔スタッフ全体 ${a}%（${x.all.broken}/${x.all.seen}${x.unit}）〕` : "";
-    out.push(`  - ${x.label}: ${p ?? "—"}%（${x.cur.broken}/${x.cur.seen}${x.unit}${parts}${d}）${all}${x.fresh ? "" : `（⚠ 昨夜の数えが無い・最後 ${x.day}）`}`);
+    const a1 = x.allV1 ? linkPct(x.allV1) : null;
+    const ruler = x.curV1 ? `〔物差しを見張りに揃えた v2（中身の改善ではない）・古い数え方 v1 では ${p1 ?? "—"}%（${x.curV1.broken}/${x.curV1.seen}${x.unit}）${x.allV1 && a1 != null ? `・スタッフ全体 v1 ${a1}%（${x.allV1.broken}/${x.allV1.seen}${x.unit}）` : ""}〕` : "";
+    out.push(`  - ${x.label}: ${p ?? "—"}%（${x.cur.broken}/${x.cur.seen}${x.unit}${parts}${d}）${all}${ruler}${x.fresh ? "" : `（⚠ 昨夜の数えが無い・最後 ${x.day}）`}`);
   }
   return out;
 }

@@ -19,6 +19,13 @@
 //   ・控えの置き場は exam-cache の根（examCacheRoot・今までは cwd から ../../ で、作業ツリーの外から流すと倉庫の外に書いた）
 // 2026-12-25 作業員W1（#1727・統括役「aix-miss-layer と aix-root-layer を1つにする」）: --json=<path> で番ごとの層の印を1行ずつ（見張りの行 id・会話の頭8字・時刻・書き手・採点・
 //   分母の内か・合うか・ピッカー・層・鍵だけ・本文なし）。scripts/aix-layer-cross.ts が aix-miss-layers.ts --json の H の網と行 id で突き合わせる。書く物（quality_daily・台帳）は変えない
+// 2026-12-30 作業員W1（台帳 #598 (1)・統括役 12/30 13時台「物差しを見張りに揃える」）: 判定は scripts/lib/aix-root-layer.ts の物差しの版 v2（AIX_ROOT_DEF）。
+//   見張りが「合う」と言った2段を果たした押し（two_stage_fulfilled・ブレインに check_pattern が無い）と「数えない」と言った前の約束を果たすだけの押し
+//   （promise_fulfilment_only）を外れに数えない。物差しの意味が変わるので、古い数え方 v1 を同じ名前の行の detail.v1 に並べる
+//   （aix_match:all は {n, value, hit, button_miss, picker_miss}・aix_root:<層> と aix_root:<層>:<鍵> は {n, value}・detail.def＝"v2"・名前は増やさない）。
+//   並べるのは AIX_ROOT_V1_KEEP_UNTIL の晩まで（少なくとも7日）。v2 で数が 0 になった鍵も、v1 の上位40に入る間は value 0 の行で書く（v1 の数を残す）。
+//   朝の行（scripts/lib/aix-root-block.ts・scripts/lib/link-break-metrics.ts）は「物差しを見張りに揃えた（中身の改善ではない）」と v1・v2 の両方を出し、前日比は同じ物差しどうし。
+//   遡りの全期間の数（aix_root:progress の totals）は v2 で足す（v2_from に v2 で足し始めた時刻）
 // 実行（22時以降）: npx tsx --env-file=.env.local scripts/audit-aix-takeuchi-root.ts [--days=30] [--write] [--backfill] [--ledger [--ledger-max=5] [--ledger-owner=統括役]] [--list] [--self-test]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -27,7 +34,7 @@ import { isTestConversation } from "../app/lib/test-conversations";
 import { JUDGE_EXAMPLES, JUDGE_EXAMPLES_BUILT_AT } from "../app/lib/brain-judge-examples-data";
 import { pickJudgeExamples, judgeExamplesEnabled } from "../app/lib/brain-judge-examples";
 import {
-  judgeAixTurn, retireCandidates, matchRate, matchMisses, groupsOf, reconnectCandidates, btn, AIX_LAYERS,
+  judgeAixTurn, retireCandidates, matchRate, matchMisses, groupsOf, reconnectCandidates, btn, AIX_LAYERS, AIX_ROOT_DEF, AIX_ROOT_V1_KEEP_UNTIL,
   type AixTurn, type AixVerdict, type OldCtx, type FeedbackRow, type Writer,
 } from "./lib/aix-root-layer";
 import { OVERRIDE_LEDGER } from "./lib/brain-override-ledger";
@@ -46,7 +53,7 @@ type WRow = {
   staff_aix: Array<{ at: string; aix_type: string; burst?: boolean; by?: string; sub?: string | null }> | null;
   decision_id: string | null; verdict_detail: Record<string, unknown> | null; scene_evidence: { scene?: string } | null;
 };
-type Cursor = { oldest: string; newest: string; done: boolean; windows: number; totals: Record<string, number> };
+type Cursor = { oldest: string; newest: string; done: boolean; windows: number; totals: Record<string, number>; v2_from?: string };
 
 async function paged<T>(q: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>, max = 60): Promise<T[]> {
   const out: T[] = [];
@@ -63,7 +70,7 @@ async function paged<T>(q: (from: number, to: number) => PromiseLike<{ data: unk
 const chunks = <T,>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 /** 窓 [from, to) の番を読んで採点（重い読み・夜だけ） */
-async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, ctx: OldCtx): Promise<Array<{ t: AixTurn; v: AixVerdict }>> {
+async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, ctx: OldCtx): Promise<Array<{ t: AixTurn; v: AixVerdict; v1: AixVerdict }>> {
   const rows = (await paged<WRow>((a, b) => sb.from("line_watch_turns")
     .select("id, conversation_id, customer_turn_at, customer_last_at, brain_action, brain_check_pattern, brain_reply_mode, brain_at, brain_analyzed_msg_ts, staff_aix, decision_id, verdict_detail, scene_evidence")
     .gte("customer_turn_at", fromIso).lt("customer_turn_at", toIso).order("id").range(a, b))).filter((r) => !isTestConversation(r.conversation_id));
@@ -90,7 +97,7 @@ async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, c
   }
   const jeOn = judgeExamplesEnabled();
   const jeFrom = Date.parse(JUDGE_EXAMPLES_BUILT_AT);
-  const out: Array<{ t: AixTurn; v: AixVerdict }> = [];
+  const out: Array<{ t: AixTurn; v: AixVerdict; v1: AixVerdict }> = [];
   for (const r of rows) {
     const vd = r.verdict_detail ?? {};
     const press = (r.staff_aix ?? []).find((x) => x.burst) ?? null;
@@ -116,7 +123,7 @@ async function judgeWindow(sb: SupabaseClient, fromIso: string, toIso: string, c
       read: !!r.brain_reply_mode && read, ds: d?.ds ?? null, mx: d?.mx ?? [],
       ackLate: ACK_ONLY.test(turnText.trim() || "x") && lagMin >= 20, prevAix: prev, scene: r.scene_evidence?.scene ?? null, picked, pickerLog,
     };
-    out.push({ t, v: judgeAixTurn(t, ctx) });
+    out.push({ t, v: judgeAixTurn(t, ctx), v1: judgeAixTurn(t, ctx, "v1") }); // v＝今の物差し（v2）・v1＝12/30 より前の数え方（同じ番）
   }
   return out;
 }
@@ -169,6 +176,12 @@ function selfTest() {
   ok(pl.pickerMatch === false && pl.key === "read:picker:viewing", `おすすめの記録があれば hit を優先（${pl.key}）`);
   ok(j({ av: "same", reason: "aix_same", staffRaw: "estimate_sheet", brainRaw: "estimate_sheet", pickerLog: [{ picker: "estimate", key: "single", chosen: "single", hit: true }] }).pickerMatch === true, "hit=true はピッカーも合う");
   ok(OVERRIDE_LEDGER.some((x) => x.id === "B07"), "F の台帳を読める");
+  // 2026-12-30 #598 (1): 物差しの版 v2（見張りの「合う」「数えない」に揃えた）・v1 は今までの数え方
+  const tsf: Partial<AixTurn> = { av: "same", reason: "two_stage_fulfilled", brainRaw: null, brainCp: null, staffRaw: "property_check_result", staffSub: "available", ds: "no_aix:rule:two_stage_promise(brought_both)" };
+  ok(j(tsf).inScope && j(tsf).match === true && j(tsf).pickerMatch === null && j(tsf).layer === null, "v2: 2段を同じまとまりで果たした押しでブレインに check_pattern が無い＝ピッカーは分からない・合う");
+  ok(judgeAixTurn({ ...base, ...tsf }, { feedback: [], transTop: new Map() }, "v1").layer === "override", "v1: 同じ番を ③ 台帳 B21（ピッカー外れ）に数えていた");
+  ok(!j({ av: "unexpected", reason: "promise_fulfilment_only", brainRaw: null }).inScope && judgeAixTurn({ ...base, av: "unexpected", reason: "promise_fulfilment_only", brainRaw: null }, { feedback: [], transTop: new Map() }, "v1").inScope, "v2: 前の約束を果たすだけの押しは分母の外（v1 は数えていた）");
+  ok(AIX_ROOT_DEF === "v2" && AIX_ROOT_V1_KEEP_UNTIL >= "2027-01-06", `v1 を並べるのは少なくとも7日（${AIX_ROOT_V1_KEEP_UNTIL} の晩まで）`);
   console.log(bad ? `✗ ${bad}件` : "✓ 全部");
   if (bad) process.exit(1);
 }
@@ -196,6 +209,8 @@ async function main() {
   const ctx: OldCtx = { feedback: (fb ?? []) as FeedbackRow[], transTop };
 
   const rows = await judgeWindow(sb, new Date(nowMs - days * DAY_MS).toISOString(), nowIso, ctx);
+  const rows1 = rows.map((x) => ({ t: x.t, v: x.v1 })); // 2026-12-30 #598 (1): 古い数え方 v1（同じ番）
+  const keepV1 = day <= AIX_ROOT_V1_KEEP_UNTIL;
   const jsonOut = arg("json");
   if (jsonOut) {
     writeFileSync(jsonOut, rows.map(({ t, v }) => JSON.stringify({ id: t.id, conv: t.conv.slice(0, 8), at: t.at, writer: t.writer, av: t.av, inScope: v.inScope, match: v.match, pickerMatch: v.pickerMatch, layer: v.layer, key: v.key })).join("\n") + (rows.length ? "\n" : ""));
@@ -204,9 +219,9 @@ async function main() {
   const W: Array<Writer | "all"> = ["takeuchi", "employee", "all"];
   console.log(`=== AIX のボタン・ピッカー: 押した物 vs ブレインの予測（直近 ${days}日・見張りの番 ${rows.length}・分母 ${rows.filter((x) => x.v.inScope).length}）===`);
   for (const w of W) {
-    const m = matchRate(rows, w);
+    const m = matchRate(rows, w), m1 = matchRate(rows1, w);
     const so = rows.filter((x) => x.v.layer === "staff_only" && (w === "all" || x.t.writer === w)).length;
-    console.log(`${w.padEnd(9)} 一致 ${m.rate ?? "—"}%（${m.hit}/${m.n}）・ピッカー ${m.pickerRate ?? "—"}%（${m.pickerN}）・スタッフだけが知る番 ${so}`);
+    console.log(`${w.padEnd(9)} 一致 ${m.rate ?? "—"}%（${m.hit}/${m.n}）・ピッカー ${m.pickerRate ?? "—"}%（${m.pickerN}）・スタッフだけが知る番 ${so}〔物差し ${AIX_ROOT_DEF}・古い数え方 v1 は 一致 ${m1.rate ?? "—"}%（${m1.hit}/${m1.n}）〕`);
   }
   const gT = groupsOf(rows, "takeuchi"), gE = groupsOf(rows, "employee"), gA = groupsOf(rows, "all");
   const layerSum = (g: typeof gT) => AIX_LAYERS.map((l) => `${l} ${g.filter((x) => x.layer === l).reduce((a, b) => a + b.n, 0)}`).join("・");
@@ -233,10 +248,10 @@ async function main() {
     const { data: cq, error: cqE } = await sb.from("quality_daily").select("detail").eq("metric", "aix_root:progress").eq("scope", "all").order("day", { ascending: false }).limit(1);
     const prev = ((cq ?? [])[0]?.detail ?? null) as Cursor | null;
     if (cqE) { console.log(`\n⚠ 遡りの印を読めない（${cqE.message}）＝遡りは進めない・印は書かない`); process.exitCode = 1; }
-    else if (!prev) { cursor = { oldest: new Date(nowMs - days * DAY_MS).toISOString(), newest: nowIso, done: false, windows: 1, totals: {} }; cursor.totals = addTotals(cursor, rows); console.log("\n遡り: 初めての夜＝直近の窓を始まりにした"); }
+    else if (!prev) { cursor = { oldest: new Date(nowMs - days * DAY_MS).toISOString(), newest: nowIso, done: false, windows: 1, totals: {}, v2_from: nowIso }; cursor.totals = addTotals(cursor, rows); console.log("\n遡り: 初めての夜＝直近の窓を始まりにした"); }
     else {
       const fwd = await judgeWindow(sb, prev.newest, nowIso, ctx);
-      cursor = { ...prev, newest: nowIso, totals: addTotals(prev, fwd) };
+      cursor = { ...prev, newest: nowIso, totals: addTotals(prev, fwd), v2_from: prev.v2_from ?? nowIso }; // v2_from＝全期間の数を v2 で足し始めた時刻（前は v1）
       if (!prev.done) {
         const older = new Date(Date.parse(prev.oldest) - days * DAY_MS).toISOString();
         const back = await judgeWindow(sb, older, prev.oldest, ctx);
@@ -252,9 +267,14 @@ async function main() {
       const g = w === "takeuchi" ? gT : w === "employee" ? gE : gA;
       const m = matchRate(rows, w);
       const mm = matchMisses(rows, w);
-      q.push({ metric: "aix_match:all", scope: w, value: m.rate, n: m.n, detail: { hit: m.hit, picker_rate: m.pickerRate, picker_n: m.pickerN, button_miss: mm.buttonMiss, picker_miss: mm.pickerMiss } });
-      for (const l of AIX_LAYERS) q.push({ metric: `aix_root:${l}`, scope: w, value: g.filter((x) => x.layer === l).reduce((a, b) => a + b.n, 0), n: m.n, detail: { days } });
-      for (const x of g.slice(0, 40)) q.push({ metric: `aix_root:${x.layer}:${x.key}`.slice(0, 120), scope: w, value: x.n, n: m.n, detail: { layer: x.layer, key: x.key, examples: x.examples, ledger: x.layer === "override" ? x.key : null, total: w === "takeuchi" && cursor ? cursor.totals[`${x.layer}:${x.key}`] ?? null : null } });
+      // 2026-12-30 #598 (1): 古い数え方 v1 を同じ名前の detail.v1 に並べる（AIX_ROOT_V1_KEEP_UNTIL の晩まで・名前は増やさない）
+      const g1 = groupsOf(rows1, w), m1 = matchRate(rows1, w), mm1 = matchMisses(rows1, w);
+      const v1 = (o: Record<string, unknown>) => (keepV1 ? { v1: o } : {});
+      q.push({ metric: "aix_match:all", scope: w, value: m.rate, n: m.n, detail: { hit: m.hit, picker_rate: m.pickerRate, picker_n: m.pickerN, button_miss: mm.buttonMiss, picker_miss: mm.pickerMiss, def: AIX_ROOT_DEF, ...v1({ n: m1.n, value: m1.rate, hit: m1.hit, button_miss: mm1.buttonMiss, picker_miss: mm1.pickerMiss }) } });
+      for (const l of AIX_LAYERS) q.push({ metric: `aix_root:${l}`, scope: w, value: g.filter((x) => x.layer === l).reduce((a, b) => a + b.n, 0), n: m.n, detail: { days, def: AIX_ROOT_DEF, ...v1({ n: m1.n, value: g1.filter((x) => x.layer === l).reduce((a, b) => a + b.n, 0) }) } });
+      // v2 で数が 0 になった鍵も、v1 の上位40に入る間は value 0 の行で書く（v1 の数を残す）
+      const keys = [...g.slice(0, 40), ...(keepV1 ? g1.slice(0, 40).filter((x) => !g.some((y) => y.layer === x.layer && y.key === x.key)).map((x) => ({ ...x, n: 0, examples: "" })) : [])];
+      for (const x of keys) q.push({ metric: `aix_root:${x.layer}:${x.key}`.slice(0, 120), scope: w, value: x.n, n: m.n, detail: { layer: x.layer, key: x.key, examples: x.examples, ledger: x.layer === "override" ? x.key : null, total: w === "takeuchi" && cursor ? cursor.totals[`${x.layer}:${x.key}`] ?? null : null, def: AIX_ROOT_DEF, ...v1({ n: m1.n, value: g1.find((y) => y.layer === x.layer && y.key === x.key)?.n ?? 0 }) } });
     }
     q.push({ metric: "aix_retire:count", scope: "all", value: retire.length, n: rows.filter((x) => x.t.writer === "takeuchi" && x.v.inScope).length, detail: { list: retire.slice(0, 30) } });
     if (cursor) q.push({ metric: "aix_root:progress", scope: "all", value: Math.round((nowMs - Date.parse(cursor.oldest)) / DAY_MS), n: cursor.windows, detail: cursor });

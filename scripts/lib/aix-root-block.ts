@@ -8,6 +8,14 @@ export type AixQd = { day: string; metric: string; scope: string; value: number 
 const TYPE_RE = /^aix_root:([a-z_]+):(.+)$/;
 const fmt = (v: number | null | undefined) => (v == null ? "—" : `${v}%`);
 const dpt = (a: number | null | undefined, b: number | null | undefined) => (a == null || b == null ? "" : `（前日比 ${a - b >= 0 ? "+" : ""}${Math.round((a - b) * 10) / 10}pt）`);
+// 2026-12-30 作業員W1（台帳 #598 (1)・統括役 12/30 13時台「毎朝の1行に「物差しを見張りに揃えた（中身の改善ではない）」と v1・v2 の両方」）:
+//   夜の数えの物差しの版（detail.def＝"v2"）と、並べて書く古い数え方（detail.v1＝{n, value}・scripts/lib/aix-root-layer.ts AIX_ROOT_V1_KEEP_UNTIL の晩まで）。
+//   前の晩が v1・今の晩が v2 の時の前日比は同じ物差しどうし（今の晩の detail.v1 と前の晩の値）＝物差しの直しで上がった分を中身の改善に見せない
+const isV2 = (r: AixQd | undefined) => r?.detail?.def === "v2";
+const v1Of = (r: AixQd | undefined): { n: number | null; value: number | null } | null => {
+  const x = r?.detail?.v1 as { n?: unknown; value?: unknown } | undefined;
+  return x && typeof x === "object" ? { n: typeof x.n === "number" ? x.n : null, value: typeof x.value === "number" ? x.value : null } : null;
+};
 
 /** 朝の行（純関数） */
 export function aixRootLines(rows: ReadonlyArray<AixQd>, top = 5): string[] {
@@ -15,19 +23,29 @@ export function aixRootLines(rows: ReadonlyArray<AixQd>, top = 5): string[] {
   const [d, p] = [days[0] ?? null, days[1] ?? null];
   if (!d) return ["- AIX のボタン・ピッカー（竹内さんの押した物 vs ブレインの予測・audit-aix-takeuchi-root）: まだ夜の数えが無い"];
   const get = (day: string | null, metric: string, scope: string) => (day ? rows.find((r) => r.day === day && r.metric === metric && r.scope === scope) : undefined);
-  const tk = get(d, "aix_match:all", "takeuchi"), tkP = get(p, "aix_match:all", "takeuchi"), em = get(d, "aix_match:all", "employee");
+  const tk = get(d, "aix_match:all", "takeuchi"), tkP = get(p, "aix_match:all", "takeuchi"), em = get(d, "aix_match:all", "employee"), al = get(d, "aix_match:all", "all");
+  // その晩の物差し（aix_match:all のどれかの行の def）・前の晩が v1 で今の晩が v2 なら前日比は今の晩の v1 で（v1 が並ばない行は前日比を出さない＝物差しをまたいで比べない）
+  const dayV2 = isV2(tk ?? em ?? al), prevRow = tkP ?? get(p, "aix_match:all", "employee") ?? get(p, "aix_match:all", "all");
+  const mixed = dayV2 && !!prevRow && !isV2(prevRow);
+  const cur = (r: AixQd | undefined) => (mixed ? v1Of(r)?.value ?? null : r?.value ?? null);
   const out: string[] = [];
   const pk = (r: AixQd | undefined) => (r?.detail?.picker_rate != null ? `・ピッカー ${fmt(r.detail.picker_rate as number)}（${r.detail.picker_n ?? 0}）` : "");
-  out.push(`- AIX のボタン・ピッカー（${d}・直近30日・お手本は竹内さん）: 一致 ${fmt(tk?.value)}（${tk?.n ?? 0}番）${dpt(tk?.value, tkP?.value)}${pk(tk)}／他のスタッフ（参考）${fmt(em?.value)}（${em?.n ?? 0}番）`);
+  const v1n = (r: AixQd | undefined) => `${fmt(v1Of(r)?.value)}（${v1Of(r)?.n ?? 0}番）`;
+  const ruler = dayV2 && [tk, em, al].some((r) => v1Of(r))
+    ? `［物差しを見張りに揃えた v2（中身の改善ではない）: v2 竹内さん ${fmt(tk?.value)}（${tk?.n ?? 0}番）・他のスタッフ ${fmt(em?.value)}（${em?.n ?? 0}番）・全体 ${fmt(al?.value)}（${al?.n ?? 0}番）／古い数え方 v1 竹内さん ${v1n(tk)}・他のスタッフ ${v1n(em)}・全体 ${v1n(al)}${mixed ? "・前日比は v1 どうし" : ""}］`
+    : "";
+  out.push(`- AIX のボタン・ピッカー（${d}・直近30日・お手本は竹内さん）: 一致 ${fmt(tk?.value)}（${tk?.n ?? 0}番）${dpt(cur(tk), tkP?.value)}${pk(tk)}／他のスタッフ（参考）${fmt(em?.value)}（${em?.n ?? 0}番）${ruler}`);
   const layers = rows.filter((r) => r.day === d && r.scope === "takeuchi" && /^aix_root:[a-z_]+$/.test(r.metric) && r.metric !== "aix_root:progress" && (r.value ?? 0) > 0)
-    .map((r) => `${r.metric.slice(9)} ${r.value}${dpt(r.value, get(p, r.metric, "takeuchi")?.value ?? (p ? 0 : null)).replace("pt", "")}`);
+    .map((r) => `${r.metric.slice(9)} ${r.value}${dpt(cur(r), get(p, r.metric, "takeuchi")?.value ?? (p ? 0 : null)).replace("pt", "")}`);
   if (layers.length) out.push(`  - 層（竹内さんの番）: ${layers.join("・")}`);
-  const types = rows.filter((r) => r.day === d && r.scope === "takeuchi" && TYPE_RE.test(r.metric) && !r.metric.startsWith("aix_root:staff_only:"))
+  // v2 で 0 になった鍵の行（v1 の数を残すための value 0）は上位に出さない
+  const types = rows.filter((r) => r.day === d && r.scope === "takeuchi" && TYPE_RE.test(r.metric) && !r.metric.startsWith("aix_root:staff_only:") && (r.value ?? 0) > 0)
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, top);
   for (const r of types) {
     const m = TYPE_RE.exec(r.metric)!;
     const prev = get(p, r.metric, "takeuchi")?.value ?? (p ? 0 : null);
-    out.push(`  - ${m[1]} ${m[2]}  ${r.value}${prev == null ? "" : `（前日比 ${(r.value ?? 0) - prev >= 0 ? "+" : ""}${(r.value ?? 0) - prev}）`}・全期間 ${r.detail?.total ?? "—"}・例 ${r.detail?.examples ?? "—"}`);
+    const c = cur(r);
+    out.push(`  - ${m[1]} ${m[2]}  ${r.value}${prev == null || c == null ? "" : `（前日比 ${c - prev >= 0 ? "+" : ""}${c - prev}）`}・全期間 ${r.detail?.total ?? "—"}・例 ${r.detail?.examples ?? "—"}`);
   }
   const rt = get(d, "aix_retire:count", "all");
   if (rt) out.push(`  - 退役の案（昔のデータ・消さない・竹内さんの判断の後）: ${rt.value ?? 0}件${Array.isArray(rt.detail?.list) && (rt.detail!.list as unknown[]).length ? `（${(rt.detail!.list as Array<{ ref: string; miss: number; agree: number }>).slice(0, 3).map((x) => `${x.ref} 外れ${x.miss}/合${x.agree}`).join("・")}）` : ""}`);
