@@ -3,6 +3,7 @@
 //   ① 金で測る: 竹内さん本人の問題（書き手の札 writer-labels.json の takeuchi）で一手を当て、場面ごとの当たりを出す。
 //      見せる手本は前の日付・別の会話の物だけ。
 //   ② --rebuild の時だけ: 従業員・分からない問題の一手も予想し、銀の表（scripts/brain-exam/st2-silver.json）に置く（--write の時だけ）。
+//      的は正解の元が従業員の送信・分からない問題だけ（scripts/lib/exam-owner-standard.ts の ref・2026-12-30 W2 #1649 の子）。竹内さんの決めが元の正解は作り直さない。
 //      use＝①で線を超え、0円の物差し2つより当たった場面だけ。試験が銀を読む口は W2 が足す（統括役 12/24）。
 //   読む物はファイルだけ（problems.json・writer-labels.json）で、DB は読まない。
 //   LLM は DeepSeek だけで、夜だけ回す（memory/test_protocol_brain.md・LLM_TEST_MODE=deepseek-all・scripts/lib/llm-test-harness.ts を最初に通す）。
@@ -15,6 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { problemHash, validLabelOf, writerFromMaterials, type ExamWriter, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
+import { ownerStandardIndex, rebuildRoleOf, REBUILD_SKIP_JA } from "./lib/exam-owner-standard";
 import {
   baselineOf, moveSystemPrompt, moveUserPrompt, parseMoveAnswer, pickExamples, sceneOfSub, scoreMove, silverRowOf, st2SceneLine, summarizeEval,
   ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
@@ -67,12 +69,22 @@ async function main() {
   const skipped: Record<string, number> = {};
   const bump = (k: string) => { skipped[k] = (skipped[k] ?? 0) + 1; };
   const gold: Prob[] = [], targets: Prob[] = [];
+  // 2026-12-30 W2（#1649 の子・統括役 12/30 18時台）: 作り直しの的は正解の元で決める（scripts/lib/exam-owner-standard.ts の印の ref だけ＝振り返りの1枚・段上げの門・本物の外れの比べと同じ1つの正本）。
+  //   理解の書面（私の読み）: ①形＝問題を 金／的／外す に分ける1か所の分かれ道に1つ足す（書き手が takeuchi でない問題を正解の元で 的／外す に分ける）・金の道は変えない
+  //   ②前提＝入口は problems.json と W1 の札の表（版2 の answerFrom）・出口は呼ぶ問題（金の当て＋作り直し）と --dry の見込み・銀の表（--write の時）
+  //     例外＝札の表が無い（材料の印だけ: 金は今まで通り・的は 0）・印が違う・正解の元が無い（版1）は的にしない
+  //   ③入れ物＝「外した」の数え（skipped）に訳を2つ足す＝今の1行で見える（新しい欄・スイッチなし）
+  //   ④言い直し＝作り直すのは正解が従業員の送信か分からない物だけ（12/29 の札で 157）。竹内さんの決めで直した正解（52）は竹内さんの基準なので予想で上書きしない。金はそのまま
+  const std = ownerStandardIndex(labels, problems);
   for (const p of problems) {
     const w = writerOf(p, labels, fromMaterials);
     if (!w) { bump("札なし"); continue; }
     if (piiReason(p)) { bump("申込の書類の印"); continue; }
     if (!(p.accept ?? []).length) { bump("正解なし"); continue; }
-    (w === "takeuchi" ? gold : targets).push(p);
+    const role = rebuildRoleOf(w, std.of(p.id));
+    if (role === "gold") gold.push(p);
+    else if (role === "target") targets.push(p);
+    else bump(REBUILD_SKIP_JA[role]);
   }
   const sys = moveSystemPrompt();
   const jobs: Array<{ p: Prob; kind: "eval" | "rebuild"; ex: Prob[] }> = [
