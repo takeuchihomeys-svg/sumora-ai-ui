@@ -11,6 +11,7 @@
 //     brain-core が null を返す前に出す「analyzeConversation abort: …」の3つの形に名前を付けた（brainAbortOf）。旧は名前が無く、
 //     14日で 7回・53回・14問の null が「理由の行なし」に沈んでいた（訳は app/lib/test-replay-floor の線の控えの古さ・0767edbe6）。
 //     回ごとの「写した通」の行（scripts/lib/exam-copy-line・brain-exam が書く）があれば、通が0の止まりを写す側／読む側・線のずれに分ける（copyReasonOf）。
+//   2026-12-30 作業員W2（台帳 #2122）: 組の口の置き場（nullGroupsOf）＝結果の置き場→係の置き場の順で読む（比べが係で流した組の口を読めず網の止まりが空だった）
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { auxSectionOf, parseRowMark, screenRouteOf } from "./exam-preflight";
@@ -158,6 +159,48 @@ export function parseNullRows(text: string, routes?: readonly string[], stats?: 
     if (r.brainNull && !screenStop) other = null;
   }
   return out;
+}
+
+/**
+ * 組の口（<label>.out.log）の置き場（2026-12-30 作業員W2・台帳 #2122・#1918 の子・統括役 12/30 14時台「RESULTS_DIR を先に読み、無ければ係の置き場・両方と、どちらにも無い時を試験で止める」）。
+ *   ①形: 置き場を順に見る手（結果の置き場→係の置き場）＋どこに口があるかの分かれ道（結果の置き場／係の置き場／どちらにも無い）。置き場の中は組の口→回ごとの -m・-a・-g・-x の順
+ *   ②前提: 係（exam-conductor）は口を係の置き場（exam-cache/exam-queue/results）に書き、答案（.jsonl 等）は試験の結果の置き場（<cwd>/scripts/brain-exam/results）に書く。
+ *     比べ（realmiss-table-run の compareAndPrint）は結果の置き場の口だけを読んでいた＝係で流した rt-* の 13脚（12/23〜12/29）が全部読めず、網の止まり（netStop）が空のまま比べ、
+ *     網の止まりの控え（exam-net-stops.json）も 0問で書かれていた。手で流した組（係を通さない）は結果の置き場に口がある事がある＝結果の置き場が先（先に見つかった置き場だけ読む＝重ねて数えない）。
+ *     例外: 空の口（0字）と読めない口は無い扱い（次の置き場へ）・どちらにも無い組は []（網の止まりを数えない＝比べの頭の1行に ⚠）
+ *   ③入れ物: 組の口の行（NullRow の配列）に読んだ置き場の名（from）を足すだけ（列・ファイルは足さない）
+ *   ④私の要約: 結果の置き場を先に読み、無い時だけ係の置き場を読む。どちらにも無い時は数えない事を1行で見せ、試験で止める
+ */
+export type NullLogDir = "results" | "queue";
+export const NULL_LOG_DIRS: readonly NullLogDir[] = ["results", "queue"];
+export const NULL_LOG_DIR_NAME: Readonly<Record<NullLogDir, string>> = { results: "結果の置き場", queue: "係の置き場" };
+export type NullGroup = { label: string; rows: NullRow[]; from: NullLogDir };
+const NULL_LOG_PARTS = ["m", "a", "g", "x"] as const;
+/** 組の口を読む（純関数・読み手を差し込む＝readLog は置き場と口の名から全文・無ければ null）。先に口が見つかった置き場だけ（組の口があればそれだけ・無ければ回ごとの口）。どちらにも無い＝[] */
+export function nullGroupsOf(label: string, readLog: (dir: NullLogDir, lb: string) => string | null): NullGroup[] {
+  for (const dir of NULL_LOG_DIRS) {
+    const read = (lb: string): NullGroup | null => {
+      let text: string | null;
+      try { text = readLog(dir, lb); } catch { return null; }
+      if (!text) return null;
+      try { return { label: lb, rows: parseNullRows(text), from: dir }; } catch { return null; }
+    };
+    const whole = read(label);
+    if (whole) return [whole];
+    const parts = NULL_LOG_PARTS.map((k) => read(`${label}-${k}`)).filter((x): x is NullGroup => !!x);
+    if (parts.length) return parts;
+  }
+  return [];
+}
+/** 比べの頭の1行（#2122）: 組ごとに読んだ置き場の名・口の数・網の止まりの問題の数。どちらの置き場にも無い組は ⚠（網の止まりを数えない） */
+export function nullGroupsSourceLine(gs: { main: ReadonlyArray<NullGroup>; on: ReadonlyArray<NullGroup> }): string {
+  const one = (name: string, g: ReadonlyArray<NullGroup>) => {
+    if (!g.length) return `${name} ⚠ 口がどちらの置き場にも無い（網の止まりを数えない）`;
+    const dirs = [...new Set(g.map((x) => NULL_LOG_DIR_NAME[x.from]))].join("・");
+    const net = new Set(g.flatMap((x) => x.rows.filter((r) => r.screenStop).map((r) => r.id))).size;
+    return `${name} ${dirs}（口 ${g.length}・網の止まり ${net}問）`;
+  };
+  return `  網の止まりの口（#2122）: ${one("main", gs.main)}／${one("全部 on", gs.on)}`;
 }
 
 /** aux（2026-12-30 W2・#1918 (a)）: 比べる脚でない回（下ごしらえ・入力の下見）の行＝数えなかった行の数（無ければ付けない） */
