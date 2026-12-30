@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
 import { readFileSync, existsSync } from "node:fs";
@@ -178,7 +178,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   // 朝の鎖（exam-conductor の朝の回・前の晩の結果の読みの後）: 連携の4つの1行（晩の初めと同じ物・引数がずれない）→ 駅の学びの確かな物だけ当てる1行
   //   2026-12-26 W2: 2本目を足した（統括役 12/26 #1445「毎朝の鎖に1行入れる」・KB b7a0c71e）。連携の4つの1行の決まり（DB の読み書きなし）は今のまま、駅の学びの1行は確かな物だけ書く（下で絞る）
   const ms = nightResultsMorningSteps();
-  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 6 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
+  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 7 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
   t("#1786: 連携の4つの1行に DB の読み書きを入れない（数だけの --write=auto の1本）", !ms[0].args.includes("--db") && !ms[0].args.includes("--write"));
   t("朝の回の台本はどれも LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", ms.every((s) => has(s.args[0]) && llmReachOf(s.args[0], read, has, safe).hits.length === 0), ms.map((s) => [s.args[0], llmReachOf(s.args[0], read, has, safe).hits]));
   const sl = ms[1];
@@ -217,6 +217,18 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
     // 書く前に scope の CHECK（quality_daily_scope_chk と同じ名簿）と照らす＝照らしが upsert より前にあり、合わない時は投げる
     const chk = ghSrc.indexOf("qualityDailyRowProblems(q)"), up = ghSrc.indexOf('sb.from("quality_daily").upsert(q');
     t("#2081 (a): quality_daily に書く前に scope の CHECK と照らす（照らし→upsert の順・合わない時は投げる）", chk > 0 && up > chk && /if \(bad\.badScope\.length \|\| bad\.dupKeys\.length\) throw/.test(ghSrc), [chk, up]);
+  }
+  // 2026-12-31 作業員W2（台帳 #2068・統括役 12/31 の答え (a)「map:promise:kept_true:two_step・scope takeuchi と all・線は n が 20 を超えてから値を読む」）:
+  //   7本目＝地図の2段の一手の後の2段目の AIX の朝の数え。晩の初めには入れない（同じ日に2回書かない）。書き方の門は 6本目と同じ形
+  const t2 = ms[6];
+  t("#2068: 朝の回の7本目は地図の2段の一手の後の2段目の数え（正本 MAP_TWO_STEP_MORNING_STEP・晩の初めには入れない）", JSON.stringify(t2) === JSON.stringify(MAP_TWO_STEP_MORNING_STEP) && i("scripts/map-two-step-daily.ts") < 0);
+  t("#2068: 引数は --write だけ・上限 5分以下", !!t2 && t2.args[0] === "scripts/map-two-step-daily.ts" && t2.args.slice(1).join(" ") === "--write" && t2.timeoutMin > 0 && t2.timeoutMin <= 5, t2?.args);
+  const t2Src = (read("scripts/map-two-step-daily.ts") ?? "").replace(/\r\n/g, "\n");
+  t("#2068: 台本の中の門（JST 9〜22時は終わりの番号 1）・--write の時だけ書く・1日1行の上書き（day・metric・scope）・消さない",
+    /if \(!writeHourOk\(nowMs\)\) \{[^\n]*process\.exit\(1\)/.test(t2Src) && /const WRITE = process\.argv\.includes\("--write"\)/.test(t2Src) && /if \(!WRITE\)/.test(t2Src) && /onConflict: "day,metric,scope"/.test(t2Src) && !/\.delete\(/.test(t2Src));
+  {
+    const chk = t2Src.indexOf("qualityDailyRowProblems(q)"), up = t2Src.indexOf('sb.from("quality_daily").upsert(q'), wr = t2Src.indexOf("if (!WRITE)");
+    t("#2068: quality_daily に書く前に scope の CHECK と照らす（--write の門→照らし→upsert の順・合わない時は投げる）", wr > 0 && chk > wr && up > chk && /if \(bad\.badScope\.length \|\| bad\.dupKeys\.length\) throw/.test(t2Src), [wr, chk, up]);
   }
   const cond = (read("scripts/exam-conductor.ts") ?? "").replace(/\r\n/g, "\n");
   const a = cond.indexOf("const nrArgs = nightResultsMorningArgs("), b = cond.indexOf("for (const st of nightResultsMorningSteps())"), c = cond.indexOf('if (si.due && jobEnvGate("毎朝の1枚（self-improve --write）"');
