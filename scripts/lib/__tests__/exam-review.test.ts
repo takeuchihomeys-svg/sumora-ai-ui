@@ -5,7 +5,10 @@ import {
   baselineLabelOf, bundleNoteOf, classifyPick, crossTypesOf, testedSwitchesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, newMarksOf, overrideOf, overrideRuleOf, pairSideOf, pathMixed, rawRouteClassOf, reachedSwitches, repeatedTypes, REVIEW_REASONS, reviewLines, reviewPairsOf,
   sheetMeasureOf, switchBaseNames, type PickCtx, type ReviewRow,
 } from "../exam-review";
-import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { acceptMapOf, doneLabelOf, isExamToolFile, realmissNoteFileOf, realmissOnOf, reviewGapsOf, rowsOfJsonl, switchDiffOf } from "../../exam-review";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const MARKS: Record<string, string> = { SW_A: "mark_a", SW_B: "mark_b", SW_C: "mark_c", SW_D: "mark_d", SW_E: "mark_e" };
@@ -165,6 +168,38 @@ t("片方だけ材料の欠け（matmiss）: 欠けの数が off と on で違�
       && matMissDoubtOf(mm({ q1: 2 }), mm({ q1: 2 })).size === 0 && matMissDoubtOf(mm({ "": 2 }), mm({})).size === 0
       && p.type === "物差しの誤り:片方だけ材料の欠け" && /片方の脚だけ材料が無い/.test(p.why)
       && sh.problems.doubt === 1 && sh.picks[0]?.type === "物差しの誤り:片方だけ材料の欠け";
+  })());
+
+// ─── 流れの点検の事実（#2079 の線「試験が終わるたびに1枚が出る」）: 追いつきと同じ組み方で、1枚が無い・答案より古い対だけ ───
+t("1枚の無い対（reviewGapsOf）: 係が両方終えた対で1枚が無い・答案より古い対だけ・新しい1枚は数えない・流れ中と相手の無い名札は数だけ・日の外と「.」の控えは見ない",
+  (() => {
+    const root = mkdtempSync(join(tmpdir(), "exam-review-gaps-"));
+    try {
+      const res = join(root, "results"), cache = join(root, "cache"), q = join(cache, "exam-queue", "results"), rv = join(cache, "exam-review");
+      for (const d of [res, q, rv]) mkdirSync(d, { recursive: true });
+      const NOW = Date.parse("2026-12-30T12:00:00Z");
+      const put = (f: string, minsAgo: number) => { writeFileSync(f, "{}\n"); const s = (NOW - minsAgo * 60_000) / 1000; utimesSync(f, s, s); };
+      const pair = (x: string, on: number, off: number, jobOn: number | null, jobOff: number | null, sheet: number | null) => {
+        put(join(res, `${x}-on-1230.jsonl`), on); put(join(res, `${x}-off-1230.jsonl`), off);
+        if (jobOn !== null) put(join(q, `${x}-on-1230.json`), jobOn);
+        if (jobOff !== null) put(join(q, `${x}-off-1230.json`), jobOff);
+        if (sheet !== null) put(join(rv, `${x}-on-1230.json`), sheet);
+      };
+      pair("aa", 60, 90, 59, 89, 120); // 1枚が答案より古い＝無いに数える（古い）
+      pair("bb", 60, 90, 59, 89, 10); // 1枚が新しい＝数えない
+      pair("cc", 60, 5, 59, null, null); // off の頼みが流れ中＝数だけ
+      pair("dd", 30, 40, 29, 39, null); // 1枚が無い
+      put(join(res, "ee-off-1230.jsonl"), 30); // 相手の無い名札＝数だけ
+      put(join(res, "aa-on-1230.base-snap.jsonl"), 1); // 控えの名札は答案でない
+      for (const s of ["on", "off"]) { put(join(res, `ff-${s}-1227.jsonl`), 3 * 1440); put(join(q, `ff-${s}-1227.json`), 3 * 1440); } // 2日の外
+      const g = reviewGapsOf(res, cache, 2, NOW);
+      const by = (on: string) => g.gaps.find((x) => x.on === on);
+      return g.pairs === 4 && g.running === 1 && g.lone === 1 && g.days === 2 && g.at === new Date(NOW).toISOString()
+        && g.gaps.map((x) => x.on).sort().join() === "aa-on-1230,dd-on-1230"
+        && by("aa-on-1230")?.sheetAt === new Date(NOW - 120 * 60_000).toISOString() && by("aa-on-1230")?.newestAt === new Date(NOW - 59 * 60_000).toISOString()
+        && by("dd-on-1230")?.sheetAt === null && by("dd-on-1230")?.newestAt === new Date(NOW - 29 * 60_000).toISOString()
+        && reviewGapsOf(res, cache, 4, NOW).pairs === 5;
+    } finally { rmSync(root, { recursive: true, force: true }); }
   })());
 
 // ─── 追いつき: 名札→対・型の束ね ───

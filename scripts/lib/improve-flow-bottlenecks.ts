@@ -222,6 +222,8 @@ export type FlowFacts = {
   problemFields?: ProblemFieldsFact | null;
   /** 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg・判定する晩とその前の3晩・係が依頼の終わりに書く・scripts/lib/exam-matmiss-legs.matMissLegFacts）。読めなければ null・読んでいなければ undefined */
   matMissLegs?: MatMissLegsFact | null;
+  /** 2026-12-30 統括役（#2079 の線）: 係が終えた対のうち振り返りの1枚が無い・答案より古い対（scripts/exam-review.ts の reviewGapsOf・答案の置き場は今いる場所の scripts/brain-exam/results）。読めなければ null・読んでいなければ undefined */
+  examReviewGaps?: ExamReviewGapsFact | null;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -869,6 +871,30 @@ export function switchMarkPlaceVerdict(f: SwitchMarkPlaceFact | null | undefined
   if (!(age <= SWITCH_MARK_PLACE_STALE_DAYS)) return { state: "bad", why: `印の置き場の見張りが ${f.day} の晩から止まっている（晩の鎖の audit-switch-mark-places --write）` };
   if (f.red > 0) return { state: "bad", why: `段が on なのに印が2日続けて0のスイッチ ${f.red}本（${f.redNames.length ? f.redNames.join("・") : "名前は detail に無い"}・表の ${f.n ?? "?"}本のうち・${f.day} の晩${none}）` };
   return { state: "ok", why: `印の置き場の表のスイッチ ${f.n ?? "?"}本に、段が on なのに印が2日続けて0の物は無い（${f.day} の晩${none}）` };
+}
+
+/**
+ * 2026-12-30 統括役（#2079 の線・竹内さん 12/29「試験のたびの振り返りを作ってよいで」KB 8c118a18）: 試験が終わるたびに振り返りの1枚が出る（出ない試験 0）。
+ *   理解の書面4点: ①形＝順に行う手（係が試験を終える→係が振り返りの追いつきを流す・exam-conductor の reviewAfterExam）の後の確かめ（分かれ道ではない）
+ *   ②前提＝入口は係が対の両方の頼みを終えた（exam-queue/results/<頼み>.json）答案・出口は exam-review/<on>.json が答案と頼みの結果より新しい。
+ *     例外: 流れ中の対と相手の無い名札は数だけ・終わって EXAM_REVIEW_GAP_GRACE_MIN 分の内は係の手の途中（数えない）・EXAM_REVIEW_AUTO=off は赤のまま訳を出す・
+ *     EXAM_REVIEW_GAP_DAYS 日より前の対は見ない（係の手の --catch-up=2 と同じ窓）・時刻の読めない対は古いと読む（赤）
+ *   ③入れ物＝この1行（事実→判定・台帳 #2079 に結ぶ）。対の組み方は振り返りの追いつきと同じ関数（scripts/exam-review.ts の scanReviewPairs）＝2つ目の組み方を作らない
+ *   ④竹内さんの言葉の言い直し＝終わった対のうち、1枚が無い・答案より古い対が 0
+ */
+export type ExamReviewGapsFact = { at: string; days: number; pairs: number; running: number; lone: number; gaps: Array<{ on: string; newestAt: string | null; sheetAt: string | null }>; autoOff: boolean };
+export const EXAM_REVIEW_GAP_DAYS = 2;
+export const EXAM_REVIEW_GAP_GRACE_MIN = 30;
+export function examReviewGapsVerdict(f: ExamReviewGapsFact | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  if (f === null) return { state: "bad", why: "答案の置き場か振り返りの置き場を読めない（scripts/brain-exam/results・exam-cache/exam-review）" };
+  const graceMs = EXAM_REVIEW_GAP_GRACE_MIN * 60_000;
+  const late = f.gaps.filter((g) => { const t = g.newestAt ? Date.parse(g.newestAt) : NaN; return !Number.isFinite(t) || nowMs - t > graceMs; });
+  const fresh = f.gaps.length - late.length;
+  const off = f.autoOff ? "（EXAM_REVIEW_AUTO=off）" : "";
+  const tail = `｜${f.days}日の対 ${f.pairs}（流れ中 ${f.running}${fresh ? `・終わって${EXAM_REVIEW_GAP_GRACE_MIN}分の内 ${fresh}` : ""}・相手の無い名札 ${f.lone} は数だけ）`;
+  if (late.length) return { state: "bad", why: `1枚の無い対 ${late.length}（${head(late.map((g) => `${g.on}${g.sheetAt ? "（古い1枚）" : ""}`))}）＝試験の後の振り返りの手が動いていない${off}${tail}` };
+  return { state: "ok", why: `終わった対の1枚が全部ある${off}${tail}` };
 }
 
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
@@ -2170,6 +2196,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 1677,
     judge: (f) => switchMarkPlaceVerdict(f.switchMarkPlace, f.nowMs),
+  },
+  {
+    // 2026-12-30 統括役（#2079 の線「試験が終わるたびに1枚が出る（出ない試験 0）」）: 上の examReviewGapsVerdict の注。置き場所: 印の置き場の行の後・研究の型の行（配列の最後）の前
+    id: "exam_review_every_pair",
+    label: "試験が終わるたびに振り返りの1枚が出る（係が両方の頼みを終えた対で、1枚が無い・答案より古い対が 0）",
+    must: `scripts/brain-exam/results の答案（${EXAM_REVIEW_GAP_DAYS}日の内）を振り返りの追いつきと同じ組み方で対にし、係が両方の頼みを終えた対の exam-cache/exam-review/<on>.json が答案と頼みの結果より新しい（終わって${EXAM_REVIEW_GAP_GRACE_MIN}分の内は数えない・流れ中と相手の無い名札は数だけ）`,
+    owner: "統括役",
+    next: "赤: 係の記録（exam-cache/exam-queue/conductor.log）に「振り返りの1枚（試験の後の追いつき）」の行があるかを見る。無い＝係が古い版（束が main に入っていない・exam-night を早送りしていない・係を起動し直していない）か EXAM_REVIEW_AUTO=off。「落ちた」の行がある＝その訳（時間切れ・読めない答案）を直す。手で埋める時は exam-night で npx tsx scripts/exam-review.ts --catch-up=2（読むだけ・LLM 0・DB 0）",
+    kb: ["8c118a18"],
+    ledgerItem: 2079,
+    judge: (f) => examReviewGapsVerdict(f.examReviewGaps, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),

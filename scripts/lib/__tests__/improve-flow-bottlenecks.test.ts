@@ -21,6 +21,7 @@ import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottleneck
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
+import { examReviewGapsVerdict, EXAM_REVIEW_GAP_GRACE_MIN } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚
 import { GATE_TESTS } from "../changed-tests"; // 12/30 統括役（#2113）
 import { changedTestsFacts } from "../../check-improve-flow"; // 12/25 W1（#1709 の記録）
 import { CHAIN_RED_NIGHTS, type QualityChainFact, type ChainRedKind } from "../quality-chain-health"; // 12/25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
@@ -200,6 +201,8 @@ const green: FlowFacts = {
     wip: [{ id: 1888, title: "子", stage: "testing", owner: "統括役", parent_id: 1783 }] },
   // 12/27 夜 統括役（#1951）: 夜の基準と2つ目の目が1晩1本ずつ積まれて流れた形
   nightBaseOnce: { nights: [{ day: "2026-12-26", baseQueued: 1, oaQueued: 1, baseRan: 1, oaRan: 1 }], days: 3 },
+  // 12/30 統括役（#2079 の線）: 2日の対 12 の1枚が全部ある形（12/30 15時台の追いつきの後の本物）
+  examReviewGaps: { at: new Date(NOW - 3_600_000).toISOString(), days: 2, pairs: 12, running: 0, lone: 0, gaps: [], autoOff: false },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2168,4 +2171,34 @@ t("#2063: 戻り先の付いた行が済んで12時間を越えても戻り先�
   assert.equal(landedLate.state, "bad"); assert.ok(landedLate.why.includes("結果が来て26時間") && landedLate.why.includes("うち試験の結果が来た 1"), landedLate.why);
   assert.equal(st({ ...green, nowMs, returnRows: [S("building", "2026-12-29T10:00:00Z", { ...P("testing", "2026-12-30T20:00:00Z"), labelsLandedAt: "2026-12-30T20:00:00Z" } as never)] }, "return_to_returned").state, "ok", "結果が来て猶予の内");
   assert.ok(r.must.includes("割り込みの途中でも"), r.must);
+});
+// 2026-12-30 統括役（#2079 の線「試験が終わるたびに1枚が出る（出ない試験 0）」）: 振り返りの1枚の無い対の行（書く人＝係の reviewAfterExam・読む人＝この行）
+t("振り返りの1枚: 終わった対の1枚が全部＝緑・終わって線を越えて1枚が無い／古い対＝赤（名札と古い1枚）・線の内は数だけ・時刻の読めない対は赤・置き場を読めない＝赤・読んでいない＝？・止める札は訳に出す・置き場は印の置き場の行の後", () => {
+  const K = "exam_review_every_pair";
+  const g = st(green, K);
+  assert.equal(g.state, "ok", g.why); assert.ok(g.why.includes("2日の対 12") && g.why.includes("相手の無い名札 0 は数だけ"), g.why);
+  const gap = (on: string, minsAgo: number | null, sheetAt: string | null = null) => ({ on, newestAt: minsAgo === null ? null : new Date(NOW - minsAgo * 60_000).toISOString(), sheetAt });
+  const base = green.examReviewGaps!;
+  const late = st({ ...green, examReviewGaps: { ...base, gaps: [gap("rt-on-1230-m", EXAM_REVIEW_GAP_GRACE_MIN + 1), gap("nmk1890s-on-1230", 120, new Date(NOW - 200 * 60_000).toISOString())] } }, K);
+  assert.equal(late.state, "bad"); assert.ok(late.why.includes("1枚の無い対 2") && late.why.includes("rt-on-1230-m") && late.why.includes("nmk1890s-on-1230（古い1枚）"), late.why);
+  assert.equal(late.ledgerItem, 2079, "赤は台帳 #2079 に結ぶ");
+  assert.equal(stallTypeOf({ id: late.id, state: late.state, why: late.why }), "not_shipped", "作った係の手が係に届いていない");
+  const fresh = st({ ...green, examReviewGaps: { ...base, gaps: [gap("rt-on-1230-m", EXAM_REVIEW_GAP_GRACE_MIN - 1)] } }, K);
+  assert.equal(fresh.state, "ok", fresh.why); assert.ok(fresh.why.includes(`終わって${EXAM_REVIEW_GAP_GRACE_MIN}分の内 1`), fresh.why);
+  assert.equal(examReviewGapsVerdict({ ...base, gaps: [gap("x-on-1230", EXAM_REVIEW_GAP_GRACE_MIN)] }, NOW).state, "ok", "線のちょうどは数えない（越えたら赤）");
+  assert.equal(st({ ...green, examReviewGaps: { ...base, gaps: [gap("x-on-1230", null)] } }, K).state, "bad", "時刻の読めない対は古いと読む");
+  const off = st({ ...green, examReviewGaps: { ...base, autoOff: true, gaps: [gap("x-on-1230", 90)] } }, K);
+  assert.equal(off.state, "bad"); assert.ok(off.why.includes("EXAM_REVIEW_AUTO=off"), off.why);
+  assert.ok(st({ ...green, examReviewGaps: { ...base, autoOff: true } }, K).why.includes("EXAM_REVIEW_AUTO=off"), "止める札は緑でも出す");
+  assert.equal(st({ ...green, examReviewGaps: null }, K).state, "bad");
+  assert.equal(st({ ...green, examReviewGaps: undefined }, K).state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((x) => x.id);
+  assert.equal(ids.indexOf(K), ids.indexOf("switch_mark_place") + 1, "印の置き場の行の後");
+  const researchIdx = ids.findIndex((id) => RESEARCH_CHECKS.some((c) => researchFlowId(c) === id));
+  assert.ok(researchIdx < 0 || ids.indexOf(K) < researchIdx, "研究の型の行より前");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === K)!;
+  assert.ok(row.kb?.includes("8c118a18") && row.owner === "統括役" && row.next.includes("conductor.log") && row.next.includes("EXAM_REVIEW_AUTO=off"), "決まりの元・持ち主・次の一手");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/examReviewGaps: examReviewGapsFacts\(nowMs\)/.test(src), "collectFlowFacts の返す物に examReviewGaps が無い");
+  assert.ok(/reviewGapsOf\(d, examCacheRoot\(\), EXAM_REVIEW_GAP_DAYS, nowMs\)/.test(src) && /dirs = brainExamResultDirs\(\)/.test(src), "読み手は追いつきと同じ組み方（reviewGapsOf）で全部の答案の置き場を読む");
 });

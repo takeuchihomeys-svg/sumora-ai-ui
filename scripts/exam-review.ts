@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import {
   baselineLabelOf, bundleNoteOf, crossTypesOf, envDiffNamesOf, envWithJobOf, examReviewOf, jobEnvDiffOf, maskName, matMissDoubtOf, measureDoubtOf, pairSideOf, REVIEW_REASONS, reviewLines, reviewPairsOf, testedSwitchesOf,
-  type ExamKeys, type ReviewRow, type ReviewSheet,
+  type ExamKeys, type PairPlan, type ReviewRow, type ReviewSheet,
 } from "./lib/exam-review";
 import { parseNullRows } from "./lib/exam-null-watch";
 import { examStageKeys } from "./lib/exam-scope";
@@ -149,6 +149,43 @@ const mtimeOf = (p: string): number => { try { return statSync(p).mtimeMs; } cat
 const finishedJobsOf = (cacheRoot: string): Set<string> => { try { return new Set(readdirSync(join(cacheRoot, "exam-queue", "results")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((n) => !n.includes("."))); } catch { return new Set(); } };
 const shortList = (a: readonly string[], n = 6) => (a.length ? `（${a.slice(0, n).join("・")}${a.length > n ? ` ほか ${a.length - n}` : ""}）` : "");
 
+/**
+ * 追いつき（--catch-up）と流れの点検（#2079 の線・improve-flow-bottlenecks の exam_review_every_pair）が同じ組み方で読む対（読むだけ）。
+ *   答案＝<results>/<名札>.jsonl で mtime が days 日の内・「.」の入った名札（.base-snap などの控え）は答案の名札ではない（12/30 15時台・8日で2つが相手の無い名札に入っていた）。
+ *   名前の相手（-off）の無い on は、係の比べの元と組む（12/30 15時台・srdc-on-1223b・voa-on-1223b）。main-<版>-<設定> は後の回が上書きするので、
+ *   係がその時に使った元（<名札>.base-merged → <名札>.base-snap）を先に・無ければ <名札>.baseline.json の main-<版>-<設定>（どれも答案のある物だけ）。
+ *   newestOf＝その対の答案2つと頼みの結果2つの一番新しい mtime（1枚がこれより新しければ書き直さない・流れの点検は古い1枚を「無い」に数える）
+ */
+export function scanReviewPairs(results: string, cacheRoot: string, days: number, nowMs = Date.now()): { answers: string[]; pairs: PairPlan[]; lone: string[]; newestOf: (p: PairPlan) => number; sheetFile: (on: string) => string } {
+  const since = nowMs - days * 86_400_000;
+  const answers = readdirSync(results).filter((f) => f.endsWith(".jsonl") && mtimeOf(join(results, f)) >= since).map((f) => f.slice(0, -".jsonl".length)).filter((l) => !l.includes("."));
+  const baseOf = (l: string): string | null => {
+    let main: string | null = null;
+    try { const t = readOr(join(results, `${l}.baseline.json`)); main = t ? baselineLabelOf(JSON.parse(t)) : null; } catch { main = null; }
+    if (!main) return null; // 係の比べの元が無い名札（名前の相手の無い off/on）は組まない
+    return [`${l}.base-merged`, `${l}.base-snap`, main].find((c) => existsSync(join(results, `${c}.jsonl`))) ?? null;
+  };
+  const { pairs, lone } = reviewPairsOf(answers, finishedJobsOf(cacheRoot), baseOf);
+  const jobFile = (j: string) => join(cacheRoot, "exam-queue", "results", `${j}.json`);
+  const newestOf = (p: PairPlan) => Math.max(mtimeOf(join(results, `${p.on}.jsonl`)), mtimeOf(join(results, `${p.off}.jsonl`)), mtimeOf(jobFile(p.onJob)), mtimeOf(jobFile(p.offJob)));
+  return { answers, pairs, lone, newestOf, sheetFile: (on: string) => join(cacheRoot, "exam-review", `${on}.json`) };
+}
+/** 流れの点検の事実（#2079 の線「試験が終わるたびに1枚が出る」・読むだけ・書かない）: 係が両方の頼みを終えた対のうち、1枚が無いか答案より古い対（流れ中の対と相手の無い名札は数だけ） */
+export type ReviewGaps = { at: string; days: number; pairs: number; running: number; lone: number; gaps: Array<{ on: string; newestAt: string | null; sheetAt: string | null }> };
+export function reviewGapsOf(results: string, cacheRoot: string, days: number, nowMs = Date.now()): ReviewGaps {
+  const s = scanReviewPairs(results, cacheRoot, days, nowMs);
+  const iso = (ms: number) => (ms > 0 ? new Date(ms).toISOString() : null);
+  const gaps: ReviewGaps["gaps"] = [];
+  let running = 0;
+  for (const p of s.pairs) {
+    if (p.running) { running++; continue; }
+    const newest = s.newestOf(p), sheet = mtimeOf(s.sheetFile(p.on));
+    if (sheet > newest) continue;
+    gaps.push({ on: p.on, newestAt: iso(newest), sheetAt: iso(sheet) });
+  }
+  return { at: new Date(nowMs).toISOString(), days, pairs: s.pairs.length, running, lone: s.lone.length, gaps };
+}
+
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
   (async () => {
     const args = process.argv.slice(2);
@@ -161,29 +198,19 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/exam-review.ts")) {
     if (catchArg) {
       // 追いつき（#2079 の線「振り返りが出ない試験 0」）: 係が両方終えた対で、1枚が無いか答案より古い物だけ書く（読むだけ・LLM 0・DB 0）
       const days = Math.max(1, Number(catchArg.split("=")[1] ?? 8) || 8);
-      const since = Date.now() - days * 86_400_000;
-      // 「.」の入った名札（.base-snap などの控え）は答案の名札ではない（12/30 15時台・8日で2つが相手の無い名札に入っていた）
-      const answers = readdirSync(results).filter((f) => f.endsWith(".jsonl") && mtimeOf(join(results, f)) >= since).map((f) => f.slice(0, -".jsonl".length)).filter((l) => !l.includes("."));
-      // 名前の相手（-off）の無い on は、係の比べの元と組む（12/30 15時台・srdc-on-1223b・voa-on-1223b）。main-<版>-<設定> は後の回が上書きするので、
-      //   係がその時に使った元（<名札>.base-merged → <名札>.base-snap）を先に・無ければ <名札>.baseline.json の main-<版>-<設定>（どれも答案のある物だけ）
-      const baseOf = (l: string): string | null => {
-        let main: string | null = null;
-        try { const t = readOr(join(results, `${l}.baseline.json`)); main = t ? baselineLabelOf(JSON.parse(t)) : null; } catch { main = null; }
-        if (!main) return null; // 係の比べの元が無い名札（名前の相手の無い off/on）は組まない
-        return [`${l}.base-merged`, `${l}.base-snap`, main].find((c) => existsSync(join(results, `${c}.jsonl`))) ?? null;
-      };
-      const { pairs, lone } = reviewPairsOf(answers, finishedJobsOf(cacheRoot), baseOf);
+      // 組み方は流れの点検（1枚の無い対の数え）と同じ1つの関数（上の scanReviewPairs の注）
+      const scan = scanReviewPairs(results, cacheRoot, days);
+      const { answers, pairs, lone } = scan;
       const again = args.includes("--again");
       mkdirSync(dir, { recursive: true });
-      const jobFile = (j: string) => join(cacheRoot, "exam-queue", "results", `${j}.json`);
       const index: Array<Record<string, unknown>> = [];
       const sheets: ReviewSheet[] = [];
       const missingPairs: string[] = [], stoppedPairs: string[] = [];
       let wrote = 0, kept = 0, running = 0;
       for (const p of pairs) {
         if (p.running) { running++; index.push({ on: p.on, off: p.off, state: "running" }); continue; }
-        const out = join(dir, `${p.on}.json`);
-        const newest = Math.max(mtimeOf(join(results, `${p.on}.jsonl`)), mtimeOf(join(results, `${p.off}.jsonl`)), mtimeOf(jobFile(p.onJob)), mtimeOf(jobFile(p.offJob)));
+        const out = scan.sheetFile(p.on);
+        const newest = scan.newestOf(p);
         let sheet: ReviewSheet | null = null, state = "kept";
         if (!again && mtimeOf(out) > newest) { try { sheet = JSON.parse(readFileSync(out, "utf8")) as ReviewSheet; kept++; } catch { sheet = null; } }
         if (!sheet) {

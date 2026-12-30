@@ -85,6 +85,9 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   decision_floating: "not_built",
   //   重い行が手で決めた軽い行の後ろに残る＝並べる持ち主（統括役・pillar-intake --rank）の手が止まっている
   pillar_next_ranked: "owner_stalled",
+  // 12/30 統括役（#2079 の線）: 試験が終わったのに振り返りの1枚が無い＝作った係の手（exam-conductor の reviewAfterExam）が係に届いていない
+  //   （束が main に入っていない・exam-night を早送りしていない・係を起動し直していない・EXAM_REVIEW_AUTO=off）。理由の文の「動いていない」で持ち主の止まりに当てない
+  exam_review_every_pair: "not_shipped",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };

@@ -58,6 +58,9 @@ import { examNullNamedFactOf } from "./lib/exam-null-named"; // 2026-12-29 作�
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
+import { EXAM_REVIEW_GAP_DAYS, type ExamReviewGapsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚が出る
+import { reviewGapsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）
+import { reviewAutoOn } from "./lib/exam-review-auto"; // 同上: 係の手を止める札（EXAM_REVIEW_AUTO=off）
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
 import { CHANGED_TESTS_RUNS_FILE } from "./lib/changed-tests";
@@ -292,6 +295,21 @@ export function examLoopFacts(dir = join(examCacheRoot(), "exam-fix-loop")): Exa
 /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（scripts/all-tests-night.ts が書く exam-cache/all-tests-night.json）。無い・読めない時は null */
 export function allTestsFacts(dir = examCacheRoot()): AllTestsFact | null {
   try { return allTestsFactOf(JSON.parse(readFileSync(join(dir, ALL_TESTS_SUMMARY_FILE), "utf8"))); } catch { return null; }
+}
+/**
+ * 2026-12-30 統括役（#2079 の線）: 係が両方の頼みを終えた対のうち振り返りの1枚が無い・答案より古い対（scripts/exam-review.ts の reviewGapsOf・読むだけ）。
+ *   答案の置き場は brainExamResultDirs（係の作業ツリー → 今の作業ツリー）のある物を全部・1枚の置き場は <exam-cache>/exam-review の1つ。同じ名札は1回だけ数える。
+ *   置き場が1つも無い・読めない時は null（赤）
+ */
+export function examReviewGapsFacts(nowMs = Date.now(), dirs = brainExamResultDirs()): ExamReviewGapsFact | null {
+  try {
+    const got = dirs.filter((d) => existsSync(d)).map((d) => reviewGapsOf(d, examCacheRoot(), EXAM_REVIEW_GAP_DAYS, nowMs));
+    if (!got.length) return null;
+    const seen = new Set<string>();
+    const gaps = got.flatMap((g) => g.gaps).filter((g) => (seen.has(g.on) ? false : (seen.add(g.on), true)));
+    const sum = (k: "pairs" | "running" | "lone") => got.reduce((a, g) => a + g[k], 0);
+    return { at: new Date(nowMs).toISOString(), days: EXAM_REVIEW_GAP_DAYS, pairs: sum("pairs"), running: sum("running"), lone: sum("lone"), gaps, autoOff: !reviewAutoOn(process.env) };
+  } catch { return null; }
 }
 /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: changed-tests の回の記録（<exam-cache>/changed-tests/runs.jsonl・scripts/changed-tests.ts が書く）と origin/main の頭。
  *  記録が無ければ null（git は読まない）。祖先かは git merge-base --is-ancestor・その後に変わったのはコードと試験のファイルだけ（文書は数えない）。DB を使わない */
@@ -1303,6 +1321,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examGuards,
     ruleVsBrain,
     matMissLegs, // 2026-12-27 作業員W2（#1698 頼み5）: 前の晩の組の試験で片方の脚だけ欠けた問題（exam_matmiss_one_leg）
+    examReviewGaps: examReviewGapsFacts(nowMs), // 2026-12-30 統括役（#2079 の線）: 係が終えた対で振り返りの1枚が無い対（exam_review_every_pair）
     examWorktreeMoves: localExamWorktreeMoveFacts(), // 2026-12-27 統括役（#1939）: 試験の最中に exam-night が動いた回
     nightBaseOnce: localNightBaseOnceFacts(), // 2026-12-27 統括役（#1951）: 夜の基準と2つ目の目の二重
     tscDaily: localTscDailyFacts(),
