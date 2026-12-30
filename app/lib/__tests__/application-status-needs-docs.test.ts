@@ -237,6 +237,14 @@ async function main() {
       eq(s.includes("if (!par && !beforeDocs) { logSkip(\"status\""), true, "無ければ止める");
       eq(s.includes("parallelState = beforeDocs ?? effectiveStatusForParallel(conv.status as string, true);"), true, "status を渡す");
     });
+    await it("bg-async: 下書きが残っている時のブレインの回し直し（already_has_draft）も、押下の前の会話は申込前と同じく回す（#1516）", () => {
+      const s = src("app/api/generate-draft-bg-async/route.ts");
+      const a = s.indexOf("if (conv.ai_draft && conv.ai_draft !== \"[AIX誘導中]\""), b = s.indexOf("return NextResponse.json({ ok: true, skipped: \"already_has_draft\" });");
+      const c = s.indexOf("&& (!BG_ASYNC_SKIP_STATUSES.has(conv.status as string) || !!(await statusBeforeDocsForDraft(db, convId, conv.status as string)));");
+      eq(a > 0 && c > a && c < b, true, "下書きが残っている時の道の中");
+      eq(c < s.indexOf("logSkip(\"already_has_draft\""), true, "記録より前に決める");
+      eq(s.slice(a, b).includes("&& !BG_ASYNC_SKIP_STATUSES.has(conv.status as string);"), false, "前の形（申込中は回さない）が残っていない");
+    });
     await it("ブレインの関所: 書類だけの線の読みの直後に当たれば関所に入れない", () => {
       const s = src("app/lib/post-apply-brain-gate-server.ts");
       const i = s.indexOf("if (inGate && docsOnly) {"), j = s.indexOf("if (statusAixApplyBeforeDocs(pf)) return null;");

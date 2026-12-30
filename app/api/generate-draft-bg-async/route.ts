@@ -395,8 +395,11 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.warn("[bg-async] already_has_draft の読み取り失敗:", e instanceof Error ? e.message : String(e));
     }
+    // 2026-12-30 統括役（#1516・KB 701730c4・d4a60edf）: 【申込へ】の押下だけで書類がまだ無い会話（APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）は、
+    //   受け口（line-webhook-text.ts・Cursor が直す）がブレインを直接回さずここへ渡すので、申込前の会話と同じくここで回す。
+    //   status が申込中／審査中でない時・スイッチ off の時は DB を読まない（statusBeforeDocsForDraft）＝今まで通り
     const catchUp = source === "direct" && brainMissed === true && (process.env.BG_ASYNC_DRAFT_PRESENT_BRAIN ?? "").trim().toLowerCase() !== "off"
-      && !BG_ASYNC_SKIP_STATUSES.has(conv.status as string);
+      && (!BG_ASYNC_SKIP_STATUSES.has(conv.status as string) || !!(await statusBeforeDocsForDraft(db, convId, conv.status as string)));
     logSkip("already_has_draft", { draftLen: String(conv.ai_draft).length, draftIsShown: conv.ai_draft === "__SHOWN__", draftAttemptedAgoSec, brainMissed, brainCatchUp: catchUp });
     if (catchUp) {
       // 申込以降・夜の見送りはブレイン本体の関所が止める（origin を渡す）
