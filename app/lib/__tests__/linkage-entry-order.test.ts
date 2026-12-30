@@ -126,4 +126,16 @@ t("人が読む md: 手ごとに1行・⓪ は前の番の ⑦ を読む・指�
   assert.ok(md.includes(`届いていない手 ${open}/${ENTRY_ORDER.length}`));
 });
 
+// 2026-12-30 作業員W2（#2108・統括役の答え 12/30 9時台）: 判断の前に網を読む道（網の種類を持つ行）は ③。⓪ は前の番の書き戻しだけを読む手（今の番の駅と細かい状態で並べ直す物を置かない）
+t("判断の前に網を読む道（網の種類を持つ行）は全部 ③ 地図の位置の行・ほかの手には置かない・凍結の read.route_substate も ③ に残す", () => {
+  const mp = ENTRY_ORDER.find((s) => s.id === "map_pos");
+  assert.ok(mp, "③ が無い");
+  const net = LINKAGE_MAP.filter((r) => (r.subNet ?? []).length > 0).map((r) => r.id);
+  assert.deepEqual(net, ["read.substate_chain", "read.substate_fact", "read.substate_near"], "網を読む道は3行（12/30）");
+  for (const id of [...net, "read.route_substate"]) {
+    assert.ok(mp.rows.includes(id), `③ に ${id} が無い`);
+    for (const s of ENTRY_ORDER) if (s.id !== "map_pos") assert.ok(!s.rows.includes(id), `${s.no} に ${id}（③ の行）`);
+  }
+});
+
 console.log(`${n} tests ok`);

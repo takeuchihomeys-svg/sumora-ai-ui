@@ -81,7 +81,9 @@ export const ENTRY_ORDER: readonly EntryStep[] = [
   {
     id: "map_pos", no: "③", label: "地図の位置（駅・分かれ道・細かい状態）", stage: "conductor", reads: ["aixmeta_rag", "situation", "brain_read"],
     key: "① の状況と ② のブレインの読み（今の番の AIX-META）を鍵に今の駅を決める・⓪ の近い番の駅も並べる（食い違えば両方を見せる）",
-    files: ["app/lib/apply-route-map.ts", "app/lib/near-map-key.ts"], rows: ["read.route_map", "read.route_substate"],
+    // 2026-12-30 作業員W2（#2108・統括役の答え 12/30 9時台）: 判断の前に網を読む道の3行（連鎖・事実・近い番）も ③。⓪ は前の番の書き戻しだけを読む手で、
+    //   今の番の駅と細かい状態（③ でできる物）で ⓪ の近い番を並べ直す NEAR_MAP_KEY を ⓪ に置くと「前の手だけを読む」が崩れる。read.route_substate は凍結（11/12）・off のまま残す
+    files: ["app/lib/apply-route-map.ts", "app/lib/near-map-key.ts"], rows: ["read.route_map", "read.route_substate", "read.substate_chain", "read.substate_fact", "read.substate_near"],
     gap: "今の駅は決まり（apply-route-map）で決まり、ブレインの読みを鍵にしない・近い番の駅は並べ替えにだけ使う（NEAR_MAP_KEY 試験中）・駅の想定の1行は本番 off（STATION_EXPECT_LINE）",
     indicator: {
       serves: "今の駅・次の駅の割合（竹内さん本人の記録・数だけ・どの一手もブレインが決める）",
