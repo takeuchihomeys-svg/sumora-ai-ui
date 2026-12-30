@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { PRECOG_TAU, precogBestOf, precogBigrams, precogContain, precogCounted, precogIdfOf, precogNorm, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior } from "../precog-rate";
 import { precogCosine, precogIsPointer, type PrecogSimOf } from "../precog-rate"; // 12/30 統括役（v1.2・#2094 の手①②）
-import { PRECOG_JUDGE_SYSTEM, PRECOG_JUDGE_TEXT_CHARS, parsePrecogJudge, precogCandidatesOf, precogJudgeUser, precogJudgedRateOf } from "../precog-rate"; // 12/30 統括役（v1.3）
+import { PRECOG_JUDGE_SYSTEM, PRECOG_JUDGE_TEXT_CHARS, PRECOG_JUDGE_VERSION, parsePrecogJudge, precogCandidatesOf, precogJudgeUser, precogJudgedRateOf } from "../precog-rate"; // 12/30 統括役（v1.3）
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`); } };
@@ -157,6 +157,12 @@ t("判定の問い（v1.3）: system は固定・名前を入れない・広い�
   assert.ok(PRECOG_JUDGE_SYSTEM.includes("JSON だけ") && !/\$\{/.test(PRECOG_JUDGE_SYSTEM));
   assert.ok(PRECOG_JUDGE_SYSTEM.includes("\"broad\"") && PRECOG_JUDGE_SYSTEM.includes("\"same\""));
   assert.ok(!/竹内|社長/.test(PRECOG_JUDGE_SYSTEM), "外に出す問いに名前・肩書きを入れない");
+  // v1.4（12/30 夜の1回を目で読んだ偏り2つ）: 広い＝名が1つも無い時だけ・同じ＝主な欠けを覆う時だけ（細い欠け・同じ分野の別の欠けは違う）
+  assert.equal(PRECOG_JUDGE_VERSION, 1.4);
+  assert.ok(/名が1つも無い広い話/.test(PRECOG_JUDGE_SYSTEM) && /名が1つでもあれば[^\n]*broad にしない/.test(PRECOG_JUDGE_SYSTEM), "広いは名が1つも無い時だけ");
+  assert.ok(/主な欠けを覆っている/.test(PRECOG_JUDGE_SYSTEM) && /同じ分野の別の欠けや、指摘の一部だけの細い欠けは違う/.test(PRECOG_JUDGE_SYSTEM), "同じは主な欠けを覆う時だけ");
+  // 例は目で読んだ組の部品から取らない（問いを見本に合わせると一致が見かけだけ上がる）
+  for (const w of ["最終チェック", "影の比べ", "日付の把握", "AIX のボタン", "地図"]) assert.ok(!PRECOG_JUDGE_SYSTEM.includes(w), `例に目の組の部品 ${w} を使わない`);
   const long = "あ".repeat(PRECOG_JUDGE_TEXT_CHARS + 10);
   const s = precogJudgeUser("RAG に\n渡せていない", [{ text: "一つ目の行" }, { text: long }]);
   const lines = s.split("\n");

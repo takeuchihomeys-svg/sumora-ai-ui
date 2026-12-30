@@ -18,7 +18,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { PRECOG_LOOKBACK_DAYS, PRECOG_METRIC, PRECOG_TAU, precogCosine, precogRateOf, precogUnitsOf, type PrecogPointer, type PrecogPrior, type PrecogRate, type PrecogSimOf } from "./lib/precog-rate";
-import { PRECOG_JUDGE_FLOOR, PRECOG_JUDGE_K, PRECOG_JUDGE_SYSTEM, parsePrecogJudge, precogCandidatesOf, precogCounted, precogJudgeUser, precogJudgedRateOf, type PrecogJudged, type PrecogUnit } from "./lib/precog-rate";
+import { PRECOG_JUDGE_FLOOR, PRECOG_JUDGE_K, PRECOG_JUDGE_SYSTEM, PRECOG_JUDGE_VERSION, parsePrecogJudge, precogCandidatesOf, precogCounted, precogJudgeUser, precogJudgedRateOf, type PrecogJudged, type PrecogUnit } from "./lib/precog-rate";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -205,7 +205,7 @@ async function main() {
     const rate = precogJudgedRateOf(j.rows);
     const withCand = j.rows.filter((x) => x.cands.length).length;
     const avgCand = withCand ? (j.rows.reduce((s, x) => s + x.cands.length, 0) / withCand).toFixed(1) : "0";
-    console.log(`\n■ v1.3 判定（候補 ${k} 本まで・近さ ${floor} 以上・分母は ${pick.label} の門・${target.length}/${counted.length} 本）${dry ? "＝dry（DeepSeek を呼ばない）" : ""}`);
+    console.log(`\n■ v1.3 判定（問いの版 v${PRECOG_JUDGE_VERSION}・候補 ${k} 本まで・近さ ${floor} 以上・分母は ${pick.label} の門・${target.length}/${counted.length} 本）${dry ? "＝dry（DeepSeek を呼ばない）" : ""}`);
     console.log(`  候補のある指摘 ${withCand}/${target.length}（平均 ${avgCand} 本）・候補なし ${rate.noCand}・網で止めた ${j.stopped}`);
     if (dry) {
       for (const p of j.prompts) console.log(`\n  ── 問いの見本 ──\n${p.split("\n").map((s) => `  ${s}`).join("\n")}`);
@@ -236,7 +236,7 @@ async function main() {
     if (v13.rate.pct === null) { console.log("v1.3 の分母 0＝書かない"); return; }
     const row13 = {
       day: jstDay(nowMs), metric: PRECOG_METRIC, scope: "all", value: v13.rate.pct, n: v13.rate.n, source: "scripts/precog-rate.ts",
-      detail: { v: 1.3, variant: "v13", base: pick.key, k: v13.k, floor: v13.floor, days, hits: v13.rate.hits, broad: v13.rate.broad, unread: v13.rate.unread, stopped: v13.stopped, noCand: v13.rate.noCand, bySrc: v13.rate.bySrc, labels: v13.labels,
+      detail: { v: 1.3, judgeV: PRECOG_JUDGE_VERSION, variant: "v13", base: pick.key, k: v13.k, floor: v13.floor, days, hits: v13.rate.hits, broad: v13.rate.broad, unread: v13.rate.unread, stopped: v13.stopped, noCand: v13.rate.noCand, bySrc: v13.rate.bySrc, labels: v13.labels,
         hitIds: v13.rows.filter((x) => x.same).slice(0, 40).map((x) => x.ids[0]) },
     };
     const { error } = await sb.from("quality_daily").upsert(row13, { onConflict: "day,metric,scope" });
