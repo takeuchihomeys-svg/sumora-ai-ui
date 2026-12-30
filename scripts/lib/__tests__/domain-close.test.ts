@@ -43,4 +43,28 @@ import { domainMetricsOf, metricSeriesOf } from "../domain-close";
   assert.deepEqual(rr.map((r) => [r.metric, r.verdict]), [["growth:trust:promise_kept", "closed"], ["relation:path_match_held−relation:path_match_not_held", "not_fixed"]], "1本目は閉じた・2本目（差）は動かない");
   assert.deepEqual(domainCloseGaps(rr, "2026-11-30").map((g) => g.what), ["直しの後も関係を保った番の道の一致（保てなかった番との差）が上がらない（#9）"]);
 }
-console.log("domain-close ok 9");
+// 2026-12-31 作業員W2（#1625 ②・統括役の決め B2）: 分野「費用」の物差しは新しい名前（直近の勢いのままの見込み）・書き手（spend-daily の monthSpendRows を self-improve が毎朝書く）と同じ名前
+import { monthPaceForecastMetric, monthSpendRows } from "../../../app/lib/spend-daily";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DOMAIN_TARGETS_PROVISIONAL, domainReached } from "../completeness";
+{
+  assert.equal(DOMAIN_CLOSE_METRICS.費用.metric, "cost:claude_month_pace_forecast_usd");
+  assert.equal(DOMAIN_CLOSE_METRICS.費用.metric, monthPaceForecastMetric("Claude"), "読み手（分野の物差し）と書き手の名前が同じ");
+  assert.equal(DOMAIN_CLOSE_METRICS.費用.better, "down");
+  const rows31 = monthSpendRows({ provider: "Claude", spentUsd: 191.08, forecastUsd: 278.39, paceForecastUsd: 194.39, paceDays: 3 });
+  assert.deepEqual(rows31.filter((r) => r.metric === DOMAIN_CLOSE_METRICS.費用.metric).map((r) => r.value), [194.39], "今朝の本物（直近3日の勢いのまま）");
+  assert.ok(rows31.some((r) => r.metric === "cost:claude_month_forecast_usd" && r.value === 278.39), "前の名前は書き続ける（区切りの平均）");
+  // 完成度の目標の線（$200）: 今朝の本物は区切りの平均 278.39 なら届かない（前の読み＝弱さの上位3を埋めた）・直近の勢いのまま 194.39 なら届く
+  assert.equal(DOMAIN_TARGETS_PROVISIONAL.費用.goal, 200);
+  assert.deepEqual(domainReached({ 費用: 194.39 }).reached, ["費用"]);
+  assert.equal(domainReached({ 費用: 278.39 }).notReached[0]?.domain, "費用");
+  // 新しい名前の最初の晩: 前の7晩が無い＝閉じるは「待つ」（前の名前の値を混ぜない）
+  const fresh = new Map([[DOMAIN_CLOSE_METRICS.費用.metric, days(18, 7, () => 190)]]);
+  assert.deepEqual(domainCloseOf([{ itemId: 7, at: "2026-11-17T10:00:00Z", area: "費用", switchName: null }], fresh).map((r) => r.verdict), ["wait"]);
+  // 配線: 朝の1枚（scripts/self-improve.ts）が monthSpendRows で書く・勢いの日の数を n に（行の頭が // の注記は見ない）
+  const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8").split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.ok(si.includes("for (const c of credits) spendRows.push(...sd.monthSpendRows(c));"), "朝の1枚が新しい名前を書く");
+  assert.ok(si.includes("const paceN = Math.min(sd.PACE_DAYS, past.length);") && (si.match(/paceDays: paceN/g) ?? []).length === 3, "勢いを数えた日の数＝3つの会社とも");
+}
+console.log("domain-close ok 10");

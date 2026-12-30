@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { brainOpenaiForecastLine, BRAIN_OPENAI_MODEL_DEFAULT, claudeLineMorning, openaiPaceMorning, brainBudgetLineUsd } from "../app/lib/brain-provider-switch";
 import { altUsageUsd, ALT_PRICES } from "../app/lib/llm-price";
 import { readBudgetConfig, creditPeriodStartMs, claudeMonthSpendUsd, spendWindowStart } from "../app/lib/llm-budget-route";
-import { monthSums } from "../app/lib/llm-budget-route-server";
+import { monthSums, BUDGET_SNAPSHOT_METRIC } from "../app/lib/llm-budget-route-server";
+import { openaiAllowanceOf, type SnapDetail } from "../app/lib/spend-daily";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=")[1];
@@ -54,7 +55,15 @@ type Row = { id: number; model: string | null; action: string | null; created_at
   const price = ALT_PRICES.find((p) => p.re.test(model))?.price ?? { in: 2, read: 0.1, out: 10 };
   // 2026-12-02 竹内さんの決め「12/4 から $200」: 本番の env（OPENAI_ALLOWANCE_FROM=2026-12-04）は手元の .env.local に無い＝手元の今の読みは $100。
   //   見込みは月の枠に収まるかを見る物なので、決まった月の枠（--allowance・無ければ OPENAI_ALLOWANCE_FROM_USD・既定 200）と比べる。今の読みの枠は allowanceNowUsd に残す
-  const allowanceNowUsd = readBudgetConfig(process.env).openaiAllowanceUsd;
+  // 2026-12-31 作業員W2（#1625 ③ と同じ型 T7「手元の env の既定に頼らない」・統括役 12/31）: 今の枠は控えの行（本番が毎時書く budget:month_sums の openaiAllowanceUsd）で読む
+  //   （app/lib/spend-daily.ts の openaiAllowanceOf・朝の1枚と同じ読み・1行だけ）。行が読めない・枠が無い時だけ手元の既定（前の読み）に落ち、allowanceNowFrom に「手元の既定」と残す（表示だけ）
+  const localCfg = readBudgetConfig(process.env);
+  let allowanceNowUsd = localCfg.openaiAllowanceUsd, allowanceNowFrom = "手元の既定";
+  try {
+    const { data: snapRows } = await sb.from("quality_daily").select("detail").eq("scope", "all").eq("metric", BUDGET_SNAPSHOT_METRIC).order("day", { ascending: false }).limit(1);
+    const al = openaiAllowanceOf(((snapRows ?? [])[0] as { detail?: SnapDetail | null } | undefined)?.detail ?? null, { creditUsd: localCfg.openaiAllowanceUsd, resetDay: localCfg.openaiResetDay });
+    allowanceNowUsd = al.creditUsd; allowanceNowFrom = al.localDefault.includes("枠") ? "手元の既定" : "控えの行";
+  } catch { /* 読めなければ手元の既定のまま（表示だけ） */ }
   const allowanceUsd = Number(arg("allowance")) > 0 ? Number(arg("allowance")) : Number(process.env.OPENAI_ALLOWANCE_FROM_USD) > 0 ? Number(process.env.OPENAI_ALLOWANCE_FROM_USD) : 500; // 2026-12-10 竹内さんの決め（OpenAI の枠 $500・区切り 10日）
   const f = brainOpenaiForecastLine({ brainCallsPerDay: n / DAYS, avgIn, avgCacheRead, avgOut, price, otherOpenaiMonthUsd, allowanceUsd });
   const morning0 = `${f.line}（直近${DAYS}日の本番から・${model}・読み直しの割合は今の Claude と同じと仮定）`;
@@ -78,7 +87,7 @@ type Row = { id: number; model: string | null; action: string | null; created_at
   const morning = lines.join("\n");
   const out = { at: new Date().toISOString(), days: DAYS, model, brainCalls: n, brainCallsPerDay: Math.round(n / DAYS * 10) / 10, avgIn: Math.round(avgIn), avgCacheRead: Math.round(avgCacheRead), avgOut: Math.round(avgOut), price,
     openaiUsdDays: Math.round(openaiUsdDays * 100) / 100, otherOpenaiMonthUsd, openaiByAction: Object.fromEntries([...byAction].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => [k, Math.round(v * 100) / 100])),
-    allowanceUsd, allowanceNowUsd, ...f, claudeLine, openaiLine, morning };
+    allowanceUsd, allowanceNowUsd, allowanceNowFrom, ...f, claudeLine, openaiLine, morning };
   console.log(JSON.stringify(out, null, 2));
   if (WRITE) {
     const dir = examCacheRoot();
