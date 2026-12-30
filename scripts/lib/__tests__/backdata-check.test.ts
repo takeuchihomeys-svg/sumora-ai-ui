@@ -109,6 +109,19 @@ t("quality_daily の行: backdata:* の名前・割合は 0〜100・数は数・
   assert.ok(q.every((r) => r.metric.startsWith("backdata:") && r.scope === "all" && r.source === "audit-backdata-daily" && r.day === "2026-12-26"));
   assert.ok(q.some((r) => r.metric === "backdata:fill:grasp"));
 });
+// 2026-12-31 作業員W2（#1961・統括役 12/31「表の新しい番のうちバックデータが空の番の数は、この直しの線（毎朝 0）…新しい物差しの族は作らず、backdata:* の行か detail に足す形」）
+t("#1961: 埋まりの行（backdata:filled）の detail に空の行の数＝表の本線の行のうち backdata_at が無い行（埋めた行と足すと分母）・全部埋まれば 0・新しい名前の行は作らない", () => {
+  const rows = [row({ source_key: "msg:1", turn_at: iso(T0) }), row({ source_key: "msg:2", turn_at: iso(T0), backdata_at: null }), row({ source_key: "msg:3", turn_at: iso(T0 + H), backdata_at: null, backdata_src: null })];
+  const q = backdataQualityRows(backdataCheckOf({ rows, ownerTurns: null, deals: new Map(), nowMs: T0 + D }), "2026-12-31");
+  const f = q.find((r) => r.metric === "backdata:filled");
+  assert.equal(f?.detail.empty, 2);
+  assert.equal(f?.detail.filled, 1);
+  assert.equal(Number(f?.detail.empty) + Number(f?.detail.filled), f?.n);
+  const one = backdataQualityRows(backdataCheckOf({ rows: [row({ source_key: "msg:1", turn_at: iso(T0) })], ownerTurns: null, deals: new Map(), nowMs: T0 + D }), "2026-12-31");
+  assert.equal(one.find((r) => r.metric === "backdata:filled")?.detail.empty, 0);
+  assert.ok(!q.some((r) => /empty/.test(r.metric)), "空の行の数は detail だけ（backdata:* に新しい名前を足さない）");
+  assert.deepEqual(q.map((r) => r.metric), one.map((r) => r.metric), "行の名前の並びは空の行があっても同じ");
+});
 t("quality_daily の行は名前が1つずつ（同じ名前が2行だと upsert が落ちる）・把握は digest が入り始めた後の番だけが分母", () => {
   const rows = [
     row({ source_key: "msg:1", turn_at: "2026-09-01T00:00:00.000Z" }), // digest の前＝分母に入れない

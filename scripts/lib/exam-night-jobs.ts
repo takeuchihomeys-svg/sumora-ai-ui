@@ -62,6 +62,20 @@ export const EXAM_FIX_LOOP_STEP: { name: string; args: string[]; timeoutMin: num
  *  LLM 0・DB は軽い読み（原因の行 約260・station_map 約820・30日の回 約200）と確かな物の書き込みだけ（1回 20 を超える案は1つも当てない・当てる前に控え・戻す道 --revert）。
  *  止める: STATION_LEARN_APPLY=off（案だけ）。点検は流れの点検 station_learn_closing（要約 exam-cache/station-learn/summary.json の新しさ・戻した数） */
 export const STATION_LEARN_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "駅の学び（確かな物だけ当てる・#1445・KB b7a0c71e）", args: ["scripts/station-miss-learn.ts", "--apply-sure"], timeoutMin: 3 };
+/** 朝の鎖の段の形（2026-12-31 作業員W2・#1961）: env は、その段の子にだけ足す env（無い段は係の env のまま＝今まで通り）。鍵・秘密の名は入れない（試験が止める） */
+export type MorningStep = { name: string; args: string[]; timeoutMin: number; env?: Readonly<Record<string, string>> };
+/** 2026-12-31 作業員W2（台帳 #1961・#1966・統括役 12/31 07時台「fill-turn-backdata --apply を朝の鎖の4本目（バックデータの点検）の前に足す: OK です」・置き場は「案A（3本目の AIX の表の前）で OK」）:
+ *  表の新しい番（Vercel の cron 01:50 が作る行・バックデータの列は空）と、結末の決まっていない番の20時間の埋め直しを、表を読む段（AIX の表・バックデータの点検・grasp）より前に埋める
+ *  （scripts/fill-turn-backdata.ts --apply）。12/31 の朝は 01:50 の4行が空のまま数えられた（駅なし 7行のうち4行・map_version 99.7）＝埋める台本がどの鎖にも無かった（手の --apply だけ）。
+ *  AIX の表（aix-registry-build）も act_kind・aix_pickers・route_node などの埋めた列を読む＝その前に置く（バックデータの点検の直前だと AIX の表が1日遅れ）。
+ *  env は 12/30 06:49 の手の --apply と同じ BACKDATA_SUBSTATE_KEEP=on（12/27 の決めのまま: 台本の既定は off・on で llm の札を残し、ほかは網 v2）。
+ *  決まり（同じ版は飛ばす・結末の決まっていない番は20時間で埋め直す・上限 1500・夜だけ JST 22〜9時）は台本のまま＝引数は --apply だけ。
+ *  止める所（llm の札の行があるのに off・on なのに列が無い・写しが無い・9時の後）は台本が投げて終わりの番号 1＝朝の鎖の落ち（係の記録と night-out の -morning）に出る。
+ *  上限の分: 12/31 07:05 に数えるだけ（--apply なし）で 36秒・埋める行 382（版が違う・まだ 95＝新しい番 4・今の記録の版が替わった 91／20時間の埋め直し 287）。
+ *  DB の要求（統括役 12/31「読みの本数も」・台帳 #2158）: 07:33 に db-throttle で包んだ数えるだけの1回で 34秒・読み 124本・書き 0。--apply は書き 382本が足されて約 506本、
+ *  版が替わる朝は約 1,800本（読み 約290＋書き 1,500）＝06時台の係の朝の回（15,261本）に足しても線 20,000本の下。
+ *  書く分（4行ずつ）を足して約70秒、写しの版が替わる朝（表の全部が版違い＝上限 1500行）は約4分の見込み＝10分。LLM 0・DB は夜の読み（表・会話の通・台帳）と表の列の書き込みだけ */
+export const BACKDATA_FILL_MORNING_STEP: MorningStep = { name: "バックデータを埋める（表の新しい番と結末の埋め直し・fill-turn-backdata --apply・#1961）", args: ["scripts/fill-turn-backdata.ts", "--apply"], timeoutMin: 10, env: { BACKDATA_SUBSTATE_KEEP: "on" } };
 /** 2026-12-27 作業員W1（台帳 #1771・柱6・竹内さん d9c1b1f7・統括役 12/27 6時台「鎖の段は枝に用意しておいて OK です（合流は答えの後）」）:
  *  AIX をデータベースで管理する表（aix_registry＝ボタン×ピッカーに1行・aix_press_whys＝竹内さんの押した番に1行）を作り直し、quality_daily aix_registry:red に1日1行（上書き）。
  *  朝に回す＝竹内さんの番の表（conductor_turn_vectors・Vercel の cron 01:50）の後。LLM 0・DB は軽い読み（.range の頁・本番 12/27 で約7秒）と2つの表の上書き
@@ -101,9 +115,10 @@ export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin:
  *  朝に回す＝見張りの判定（line-watch-eval・JST 20:40）の後。晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は軽い読み（見張りの番は 12/28 からの累計＝12/31 に 36行・1日に十数行ずつ増える・その会話の後の番・
  *  判断書は id の行だけ）と quality_daily の2行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。値は n が 20 を超えてから読む（統括役 12/31） */
 export const MAP_TWO_STEP_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "地図の2段の一手の後の2段目の AIX（quality_daily map:promise:kept_true:two_step・#2068）", args: ["scripts/map-two-step-daily.ts", "--write"], timeoutMin: 3 };
-/** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す） */
-export function nightResultsMorningSteps(): Array<{ name: string; args: string[]; timeoutMin: number }> {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP];
+/** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す）。
+ *  #1961（12/31）: 3本目はバックデータを埋める段＝表（conductor_turn_vectors）を読む段（AIX の表・バックデータの点検・grasp）より前（順の形は試験が止める） */
+export function nightResultsMorningSteps(): MorningStep[] {
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
