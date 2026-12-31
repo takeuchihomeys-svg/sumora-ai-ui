@@ -25,6 +25,18 @@ t("つながりの割合は測れた行だけ（親が off は分母から外す
 t("親が off の行は on 待ちの欄へ（#858）", wl.onWait.length === 1 && wl.onWait[0].id === "r2" && !wl.weak.some((w) => w.id === "r2"));
 t("届いていない欄と使われていない欄", wl.weak.some((w) => w.id === "writer.f1" && w.kind === "not_delivered") && wl.weak.some((w) => w.id === "writer.f2" && w.kind === "delivered_unused"));
 t("値の無い欄は出さない", !wl.weak.some((w) => w.id === "writer.f3"));
+t("inDraftN の無い古い形は今まで通り届いた番で割る（1/9）", wl.weak.some((w) => w.id === "writer.f2" && w.why.includes("1/9")));
+// 2026-12-31 統括役（台帳 #907 ②・型 T5＝分母の食い違い）: 下書きに入ったかの分母は下書きで数えた番 inDraftN（12/28〜12/30 の朝の1枚で near が3日続けて「入らない 0%」に出ていた）
+const wl2 = weakLinksOf([], [
+  { key: "near", val: 14, writerOk: 14, inDraft: 0, inDraftN: 0 },
+  { key: "focus_sub", val: 10, writerOk: 10, inDraft: 4, inDraftN: 6 },
+  { key: "asks", val: 10, writerOk: 9, inDraft: 1, inDraftN: 6 },
+  { key: "late", val: 10, writerOk: 3, inDraft: 0, inDraftN: 0 },
+], () => "作業員L");
+t("下書きで数えない欄（inDraftN 0）は「使われていない」に出さない（#907 ②）", !wl2.weak.some((w) => w.id === "writer.near"));
+t("数えた番の分母で見る（4/6＝66.7% は弱くない・前の届いた番の分母なら 4/10＝40% で出ていた）", !wl2.weak.some((w) => w.id === "writer.focus_sub"));
+t("数えた番の分母でも弱い欄は出す・率と理由の分母も数えた番（1/6＝16.7%）", wl2.weak.some((w) => w.id === "writer.asks" && w.kind === "delivered_unused" && w.rate === 16.7 && w.why.includes("1/6")));
+t("inDraftN 0 でも届いていない欄は今まで通り「届いていない」に出す", wl2.weak.some((w) => w.id === "writer.late" && w.kind === "not_delivered"));
 
 t("ブレイン返信・竹内さん AIX＝AIX の番を返信", missOf("different", "auto_reply", null, { staff_aix: ["property_check_result"] })?.cause === "aix_turn_as_reply");
 t("ブレイン AIX・竹内さん返信＝読み違い", missOf("different", "aix", "estimate_sheet", { staff_aix: [] })?.type === "aix_not_reply");

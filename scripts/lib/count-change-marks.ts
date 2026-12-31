@@ -19,6 +19,9 @@ export const COUNT_CHANGE_MARKS: ReadonlyArray<CountChangeMark> = [
   // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「分母が変わる事（連携の数 72/84 の母数が増える）は、変わり目の朝の1行に必ず書いてください」）:
   //   連携の地図に判断の前に網を読む道ごとの3行・見張りが段の表（rollout_overrides）を読む（read.promise_read は本番 all なのに on 待ちだった）。印の日は push の後の朝（合流が遅れたら日を直す）
   { day: "2026-12-31", what: "連携の地図に判断の前に網を読む道の3行（read.substate_chain・read.substate_fact・read.substate_near）と、見張りが段の表を読む直し（read.promise_read が on 待ち→測る行）＝core:linkage と core:on_wait の母数が変わる・近い番の行の分母は使う段で今の番に細かい状態があった番（持つの印 near_map_sub・#1890）", switches: ["CHAIN_INSIGHT_LINE", "SUBSTATE_FACT_LINE", "NEAR_MAP_KEY", "PROMISE_READ_UNIFIED"] },
+  // 2026-12-31 統括役（台帳 #907・型 T5＝分母の食い違い）: 決めた事の欄が下書きに入った割合の数え方が3つ変わる（印の日は夕方の束の push の後の朝・合流が遅れたら日を直す。
+  //   事実の出所の直し 29ce81bb5 は 12/31 09:00 の main で入ったが、その後の最初の朝の1枚も 1/1）
+  { day: "2027-01-01", what: "決めた事の欄が下書きに入った割合の数え方（事実の出所は答えの中身で読む 29ce81bb5・focus_sub は正本の札で読み near は数えない 891a16831・分母は値のある番でなく下書きで数えた番 inDraftN #907 ②）＝率の段差・連携の点検の「届いたのに下書きに入らない」から near が消える", switches: ["growth:writer_link:in_draft", "writer_link:field:*:in_draft"] },
 ];
 /** 朝の1枚の1行（今日から days 日前までの印・無ければ null） */
 export function countChangeMorningLine(today: string, marks: ReadonlyArray<CountChangeMark> = COUNT_CHANGE_MARKS, days = 3): string | null {

@@ -26,7 +26,7 @@ export type LinkWeak = { kind: "not_delivered" | "delivered_unused"; id: string;
 /** 地図の行の結果と書き手の欄から、弱い所を低い順に（純関数） */
 export function weakLinksOf(
   rows: ReadonlyArray<{ id: string; status: string; why: string; fill: number | null }>,
-  fields: ReadonlyArray<{ key: string; label?: string; val: number; writerOk: number; inDraft: number }>,
+  fields: ReadonlyArray<{ key: string; label?: string; val: number; writerOk: number; inDraft: number; inDraftN?: number }>,
   ownerOf: (id: string) => string,
 ): { score: number | null; measured: number; connected: number; weak: LinkWeak[]; noDenominator: Array<{ id: string; owner: string; why: string }>; onWait: Array<{ id: string; owner: string; why: string }>; few: Array<{ id: string; owner: string; why: string }> } {
   // 2026-11-28 作業員L（台帳 #858・統括役の決め）: 作る側のスイッチが off（parent_off）の行は届く道の切れではなく on 待ち＝「on 待ち」の欄に分け、つながり % の分母から外す
@@ -39,9 +39,13 @@ export function weakLinksOf(
   for (const r of measured) if (r.status !== "connected") weak.push({ kind: "not_delivered", id: r.id, label: r.id, rate: r.fill == null ? null : Math.round(r.fill * 1000) / 10, owner: ownerOf(r.id), why: r.why });
   for (const f of fields) {
     if (!f.val) continue;
-    const delivered = f.writerOk / f.val, used = f.writerOk ? f.inDraft / f.writerOk : 0;
+    // 2026-12-31 統括役（台帳 #907 ②・型 T5＝分母の食い違い）: 下書きに入ったかの分母は「下書きで数えた番」inDraftN（audit-writer-linkage・writer-field-metrics の欄ごとの率と同じ）。
+    //   前は届いた番 writerOk で割っていた＝下書きで数えない欄（near は inDraftN 0・891a16831）が毎朝「届いたのに下書きに入らない 0%」に出ていた（12/28〜12/30 の朝の1枚に3日続けて）。
+    //   inDraftN 0 の欄は使われたかを測れない＝「使われていない」に出さない（届いたかは今まで通り見る）。inDraftN の無い古い形は今まで通り writerOk で割る
+    const counted = typeof f.inDraftN === "number", usedDen = counted ? (f.inDraftN as number) : f.writerOk;
+    const delivered = f.writerOk / f.val, used = usedDen ? f.inDraft / usedDen : counted ? null : 0;
     if (delivered < 0.5) weak.push({ kind: "not_delivered", id: `writer.${f.key}`, label: f.label ?? f.key, rate: Math.round(delivered * 1000) / 10, owner: "作業員L", why: `書き手の注記に届いた ${f.writerOk}/${f.val}` });
-    else if (used < 0.5) weak.push({ kind: "delivered_unused", id: `writer.${f.key}`, label: f.label ?? f.key, rate: Math.round(used * 1000) / 10, owner: "作業員L", why: `届いたのに下書きに入らない（入った ${f.inDraft}/${f.writerOk}）` });
+    else if (used !== null && used < 0.5) weak.push({ kind: "delivered_unused", id: `writer.${f.key}`, label: f.label ?? f.key, rate: Math.round(used * 1000) / 10, owner: "作業員L", why: counted ? `届いたのに下書きに入らない（入った ${f.inDraft}/${usedDen}・下書きで数えた番）` : `届いたのに下書きに入らない（入った ${f.inDraft}/${f.writerOk}）` });
   }
   weak.sort((a, b) => (a.rate ?? -1) - (b.rate ?? -1));
   // 穴の型②「記録に残らない（分母が無い）」（統括役 11/21）: 地図の行のうち、値のある番の数（分母）が取れない行＝status unknown（記録の欄が無い・見張りにつないでいない・読めない）
@@ -74,7 +78,7 @@ export function linkWeakLedgerItems(
 export async function checkLinkage() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const rep = await runLinkageWatch(sb);
-  let fields: Array<{ key: string; label?: string; val: number; writerOk: number; inDraft: number }> = [];
+  let fields: Array<{ key: string; label?: string; val: number; writerOk: number; inDraft: number; inDraftN?: number }> = [];
   const out = join(tmpdir(), `writer-linkage-cl-${process.pid}.json`);
   try { runTsx(["scripts/audit-writer-linkage.ts", "--hours=24", "--max=60", `--json=${out}`], 180_000); fields = (JSON.parse(readFileSync(out, "utf8")).fields ?? []); } catch { /* 読めなければ地図だけ */ } finally { try { rmSync(out); } catch { /* 無し */ } }
   const owners = new Map(LINKAGE_MAP.map((r) => [r.id, r.owner ?? "-"]));

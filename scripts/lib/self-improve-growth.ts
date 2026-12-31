@@ -62,18 +62,30 @@ export function notBuiltField(f: { writerOk: number; whyNo?: Record<string, numb
   const ks = Object.keys(f.whyNo ?? {});
   return f.writerOk === 0 && ks.length > 0 && ks.every((k) => k === "a" || k === "d");
 }
+/** audit-writer-linkage の --json の形（欄ごと: val＝値のある番・writerOk＝書き手の注記に届いた・inDraft＝下書きに入った・inDraftN＝下書きで数えた番） */
+export type WriterLinkageJson = { n: number; brief: Record<string, { n: number; used: number }>; fields: Array<{ key?: string; whyNo?: Record<string, number>; val: number; writerOk: number; inDraft: number; inDraftN?: number; aix2: string }> };
+/**
+ * 2026-12-31 統括役（台帳 #907 ②・型 T5＝分母の食い違い）: 下書きに入った割合の分母は「下書きで数えた番」inDraftN（audit-writer-linkage が欄ごとに出す・
+ *   欄ごとの物差し writer-field-metrics の writer_link:field:<欄>:in_draft と同じ分母）。前は値のある番 val で割っていた＝下書きで数えない欄（near は inDraftN 0・891a16831）と
+ *   数えない番（事実の出所の答えが無い番・29ce81bb5）が「入らなかった」に数わり、率が見せかけで下がる。
+ *   理解の書面（決まり8）: ①形＝分母の選び方の分かれ道に1つ足す（順と合流は変えない）②前提＝入口は audit-writer-linkage の --json（毎回その場で作る）・
+ *   inDraftN の無い古い形は val のまま ③入れ物＝fields の型に inDraftN? を足すだけ（新しい札は作らない）④言い直し＝891a16831 の④「数えられない物を 0% と出さない」を残りの読み手にも当てる
+ */
+export function writerLinkageRatesOf(j0: WriterLinkageJson): { n: number; briefRate: number | null; deliverRate: number | null; inDraftRate: number | null; aix2Wired: string; notBuilt: string[] } {
+  const notBuilt = (j0.fields ?? []).filter((f) => notBuiltField(f)).map((f) => String(f.key ?? "?"));
+  const fields = (j0.fields ?? []).filter((f) => !notBuiltField(f));
+  const bn = Object.values(j0.brief ?? {}).reduce((a, c) => a + c.n, 0), bu = Object.values(j0.brief ?? {}).reduce((a, c) => a + c.used, 0);
+  const fv = fields.reduce((a, f) => a + f.val, 0), fo = fields.reduce((a, f) => a + f.writerOk, 0), fd = fields.reduce((a, f) => a + f.inDraft, 0);
+  const fdn = fields.reduce((a, f) => a + (typeof f.inDraftN === "number" ? f.inDraftN : f.val), 0);
+  const wired = fields.filter((f) => f.aix2 === "届く").length;
+  const r = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
+  return { n: j0.n, briefRate: r(bu, bn), deliverRate: r(fo, fv), inDraftRate: r(fd, fdn), aix2Wired: `${wired}/${fields.length}`, notBuilt };
+}
 export function writerLinkageNow(): { n: number; briefRate: number | null; deliverRate: number | null; inDraftRate: number | null; aix2Wired: string; notBuilt?: string[] } | null {
   const out = join(tmpdir(), `writer-linkage-${process.pid}.json`);
   try {
     runTsx(["scripts/audit-writer-linkage.ts", "--hours=24", "--max=60", `--json=${out}`], 180_000);
-    const j0 = JSON.parse(readFileSync(out, "utf8")) as { n: number; brief: Record<string, { n: number; used: number }>; fields: Array<{ key?: string; whyNo?: Record<string, number>; val: number; writerOk: number; inDraft: number; aix2: string }> };
-    const notBuilt = (j0.fields ?? []).filter((f) => notBuiltField(f)).map((f) => String(f.key ?? "?"));
-    const j = { ...j0, fields: (j0.fields ?? []).filter((f) => !notBuiltField(f)) };
-    const bn = Object.values(j.brief ?? {}).reduce((a, c) => a + c.n, 0), bu = Object.values(j.brief ?? {}).reduce((a, c) => a + c.used, 0);
-    const fv = (j.fields ?? []).reduce((a, f) => a + f.val, 0), fo = (j.fields ?? []).reduce((a, f) => a + f.writerOk, 0), fd = (j.fields ?? []).reduce((a, f) => a + f.inDraft, 0);
-    const wired = (j.fields ?? []).filter((f) => f.aix2 === "届く").length;
-    const r = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
-    return { n: j.n, briefRate: r(bu, bn), deliverRate: r(fo, fv), inDraftRate: r(fd, fv), aix2Wired: `${wired}/${(j.fields ?? []).length}`, notBuilt };
+    return writerLinkageRatesOf(JSON.parse(readFileSync(out, "utf8")) as WriterLinkageJson);
   } catch { return null; } finally { try { rmSync(out); } catch { /* 無ければよい */ } }
 }
 
