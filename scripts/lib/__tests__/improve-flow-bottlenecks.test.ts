@@ -235,6 +235,8 @@ const green: FlowFacts = {
   conductorOkWait: [],
   // 2027-01-01 作業員W2（#2196）: 直近3日の対 1（続けて同じ版）・「追い越し:」の行 0・長く待つ依頼 0 の形
   queueHeadOrder: { days: 3, overtakeLines: [], longWaits: [], cases: [{ first: "rt-main-1230", second: "rt-on-1230", cwd: "C:/w/exam-night", firstRunAt: new Date(NOW - 20 * 3_600_000).toISOString(), firstDoneAt: new Date(NOW - 19 * 3_600_000).toISOString(), secondRunAt: new Date(NOW - 19 * 3_600_000 + 60_000).toISOString(), by: [], ffBetween: [], warned: false, versionLost: false, gone: false, reason: null, pending: false }] },
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高 $20（1時間前の係の読み）≥ 線 $10 の形
+  dsBalance: { usd: 20, at: new Date(NOW - 3_600_000).toISOString(), lineUsd: 10, source: "ds-balance-last.json", ask: null },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 

@@ -22,6 +22,7 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 import { CONDUCTOR_WAIT_HOURS, type ConductorWait } from "./stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit, CRON_NEAR_LIMIT_PCT, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { QUEUE_WAIT_RED_HOURS, type QueuePairCase, type QueueLongWait } from "./stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し
+import { COST_WATCH_STALE_HOURS } from "./cost-record-watch"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の控えの古さ（費用の見張りの朝の1行と同じ線）
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
@@ -210,6 +211,9 @@ export type FlowFacts = {
   nightBaseOnce?: { nights: NightBaseOnceNight[]; days: number } | null;
   /** 2027-01-01 作業員W2（#2196）: 列の頭の追い越し（係の conductor.log の直近 days 日の対＝stall-detectors の queueHeadOrderOf・列の長く待つ依頼＝queueLongWaitsOf）。読めなければ null */
   queueHeadOrder?: { cases: QueuePairCase[]; overtakeLines: string[]; longWaits: QueueLongWait[]; days: number } | null;
+  /** 2027-01-01 作業員W2（#2199）: DeepSeek の残高の一番新しい読み（<exam-cache>/cost-watch の ds-balance-last.json〔係の関所・10分に1回まで〕と ds-balance.jsonl〔費用の見張り〕の新しい方）・
+   *  残高の線（COST_WATCH_BALANCE_LOW_USD・既定 $10）・その日の竹内さんへの確認事項の答え（cost-watch の summary.json の ask）。読めなければ null */
+  dsBalance?: { usd: number | null; at: string | null; lineUsd: number; source: string; ask: string | null } | null;
   /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
    *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
@@ -795,19 +799,36 @@ export function nightBaseOnceVerdict(f: FlowFacts["nightBaseOnce"]): { state: Fl
  *  対の後ろが版を失った（間に exam-night の早送りか ⚠）・tries 0 のまま時刻の関所が開いて QUEUE_WAIT_RED_HOURS を越えた依頼。「追い越し:」の行は理由に出すだけ */
 export function queueHeadOrderVerdict(f: FlowFacts["queueHeadOrder"]): { state: FlowState; why: string } {
   if (!f) return { state: "unknown", why: "係の conductor.log か exam-queue の列を読めなかった（このPCでない？）" };
-  const over = f.cases.filter((c) => c.by.length > 0);
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高切れで待つ後ろの組の前に OpenAI だけの依頼が流れた（統括役「OpenAI だけの依頼は流す」）は、版が同じなら赤にしない
+  const dsWait = (c: QueuePairCase) => c.by.length > 0 && c.reason === "ds" && !c.versionLost;
+  const over = f.cases.filter((c) => c.by.length > 0 && !dsWait(c));
+  const dsN = f.cases.filter(dsWait).length;
   const lost = f.cases.filter((c) => c.versionLost && !c.by.length);
   const same = f.cases.filter((c) => !c.pending && !c.by.length && !c.versionLost).length;
   const pend = f.cases.filter((c) => c.pending).length;
   const ffs = (c: QueuePairCase) => c.ffBetween.map((x) => `${x.path}${x.label ? `（${x.label}）` : ""}→${x.to.slice(0, 9)}`).join("・") || (c.warned ? "⚠ の行" : "");
-  const why = (c: QueuePairCase) => (c.reason === "pc" ? "PC 全体の理由" : c.reason === "job" ? "依頼だけの理由" : "理由の行なし");
+  const why = (c: QueuePairCase) => (c.reason === "pc" ? "PC 全体の理由" : c.reason === "ds" ? "DeepSeek の残高切れで待つ" : c.reason === "job" ? "依頼だけの理由" : "理由の行なし");
   const parts: string[] = [];
   if (over.length) parts.push(`追い越された対の後ろ ${over.length}（${over.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・先に流れた ${c.by.slice(0, 3).join("・")}${c.by.length > 3 ? ` ほか${c.by.length - 3}` : ""}・${why(c)}${c.versionLost ? `・版を失った ${ffs(c)}` : ""}${c.gone ? "・列から消えた" : ""}）`).join("／")}）`);
   if (lost.length) parts.push(`版を失った対の後ろ ${lost.length}（${lost.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・${ffs(c)}）`).join("／")}）`);
   if (f.longWaits.length) parts.push(`tries 0 のまま時刻の関所が開いて ${QUEUE_WAIT_RED_HOURS}時間を越えた依頼 ${f.longWaits.length}（${f.longWaits.slice(0, 3).map((w) => `${w.label} ${w.openHours}時間`).join("・")}）`);
-  const info = `直近${f.days}日の対 ${f.cases.length}（続けて同じ版 ${same}・まだ待つ ${pend}）${f.overtakeLines.length ? `・「追い越し:」の行 ${f.overtakeLines.length}` : ""}`;
+  const info = `直近${f.days}日の対 ${f.cases.length}（続けて同じ版 ${same}・まだ待つ ${pend}）${f.overtakeLines.length ? `・「追い越し:」の行 ${f.overtakeLines.length}` : ""}${dsN ? `・残高切れで待つ間に OpenAI だけの依頼が先に流れた対の後ろ ${dsN}（版は同じ・赤にしない）` : ""}`;
   if (parts.length) return { state: "bad", why: `${parts.join("・")}／${info}` };
   return { state: "ok", why: `${info}・長く待つ依頼 0` };
+}
+
+/**
+ * 判定（純・2027-01-01 作業員W2・#2199）: DeepSeek の残高が線の下なら赤（入金が要る＝持ち主の手・費用の見張りがその日に竹内さんへの確認事項へ1行）。
+ *   読めた控えが無い・COST_WATCH_STALE_HOURS より古い＝？（晩の鎖の cost-record-watch が流れていない・係の env に鍵が無い）
+ */
+export function dsBalanceVerdict(f: FlowFacts["dsBalance"], nowMs: number): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "cost-watch の残高の控え（ds-balance-last.json・ds-balance.jsonl）を読めなかった（このPCでない？）" };
+  const jst = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ");
+  if (f.usd == null || !f.at || !Number.isFinite(Date.parse(f.at))) return { state: "unknown", why: `残高の読めた控えが無い（${f.source}）` };
+  const ageH = (nowMs - Date.parse(f.at)) / H;
+  if (ageH > COST_WATCH_STALE_HOURS) return { state: "unknown", why: `残高の控えが古い（${jst(f.at)}・${Math.floor(ageH)}時間前・${f.source}）＝晩の鎖の cost-record-watch が流れたか・係の env に DEEPSEEK_API_KEY があるか` };
+  if (f.usd < f.lineUsd) return { state: "bad", why: `DeepSeek の残高 $${f.usd.toFixed(2)} ＜ 線 $${f.lineUsd}（${jst(f.at)} の読み・${f.source}）＝入金が要る。係は DeepSeek を使う依頼を 残高 ＜ max($1, 上限) で止める（OpenAI だけの依頼は流す）${f.ask ? `・竹内さんへの確認事項: ${f.ask}` : ""}` };
+  return { state: "ok", why: `DeepSeek の残高 $${f.usd.toFixed(2)} ≥ 線 $${f.lineUsd}（${jst(f.at)} の読み・${f.source}）` };
 }
 
 /** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
@@ -2037,6 +2058,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 2196,
     judge: (f) => queueHeadOrderVerdict(f.queueHeadOrder),
+  },
+  {
+    // 2027-01-01 作業員W2（台帳 #2199・統括役 01/01 7時台「残高の線（既定 $10）の🔴は、cost-record-watch と流れの点検に出す」「🔴 が出た日に、竹内さんへの確認事項
+    //   （owner_questions）に「DeepSeek の入金」の1行を作る。1日1行まで・残高と1日の減りを付ける。見張りの赤を持ち主の手につなぐ所までを、1つの型にする」）:
+    //   12/31 00:28 の費用の見張りの🔴（減り ÷ 記録 8.93）は誰の手にもつながらず、01/01 06:21 JST に残高が尽きて rt-on-1231 が32分すべて失敗した（null 27/29）。
+    //   読みは係の関所（10分に1回まで）と費用の見張り（晩の初めと朝の回）の新しい方。線の下は赤（持ち主＝竹内さんの入金・型は scripts/lib/red-owner-ask.ts）
+    id: "deepseek_balance",
+    label: "DeepSeek の残高が線（COST_WATCH_BALANCE_LOW_USD・既定 $10）の上にある",
+    must: "<exam-cache>/cost-watch の一番新しい残高の読み（係の ds-balance-last.json・費用の見張りの ds-balance.jsonl の新しい方）が線以上で、30時間より新しい",
+    owner: "統括役",
+    next: "竹内さんへの確認事項の「DeepSeek の入金」の1行（費用の見張り cost-record-watch がその日に1行・dedupe_key ds-topup-<JST の日付>）を竹内さんに見せる。入金の後は係の残高の口の次の読み（10分まで）で DeepSeek を使う依頼が流れる（止めた依頼は列に残る＝積み直さない）。読みが古い・無い: 晩の鎖の cost-record-watch が流れたか・係の env に DEEPSEEK_API_KEY があるか",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 2199,
+    judge: (f) => dsBalanceVerdict(f.dsBalance, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),

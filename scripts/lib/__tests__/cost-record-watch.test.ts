@@ -237,16 +237,28 @@ const C = (o: Partial<ExamLogCost>): ExamLogCost => ({ toolUsd: 0, toolCalls: 0,
   t("頁の1行: ちょうど30時間は古くない", !costWatchSummaryLineOf({ at: "2026-12-28T16:10:00Z", line: "- x" }, Date.parse("2026-12-29T22:10:00Z")).includes("古い"));
   t("頁の1行: 形が違う（line・at が無い・時刻でない・null）はそう出す", [null, {}, { line: "- x" }, { at: "2026-12-29T00:00:00Z" }, { at: "きのう", line: "- x" }, "x"].every((j) => costWatchSummaryLineOf(j, now).includes("形が違う")));
 }
-{ // 台本（scripts/cost-record-watch.ts）: 書くのは cost-watch/ の2つだけ・DB は読むだけ・鍵は env からで画面に出さない・残高の口は GET
+{ // 台本（scripts/cost-record-watch.ts）: 書くのは cost-watch/ の2つだけ・DB は読むだけ（線の下の日の確認事項の1行だけ書く・#2199）・鍵は env からで画面に出さない・残高の口は GET（lib の1つ）
   const src = readFileSync(join(__dirname, "..", "..", "cost-record-watch.ts"), "utf8").replace(/\r\n/g, "\n");
   const code = src.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
-  t("台本: DB に書かない（insert・upsert・update・delete・rpc が無い）", !/\.(insert|upsert|update|delete|rpc)\s*\(/.test(code));
+  t("台本: DB に直に書かない（insert・upsert・update・delete・rpc が無い）", !/\.(insert|upsert|update|delete|rpc)\s*\(/.test(code));
+  // 2027-01-01 作業員W2（#2199・統括役 01/01 7時台「🔴 が出た日に、竹内さんへの確認事項（owner_questions）に「DeepSeek の入金」の1行を作る。1日1行まで」）:
+  //   DB に書くのはその1行だけ（型は scripts/lib/red-owner-ask.ts の writeRedOwnerAsk・前の日の行が開いている間は足さない・--no-ask で書かない）
+  t("台本: DB に書くのは線の下の日の確認事項の1行だけ（writeRedOwnerAsk の1か所・見張り ds-topup・--no-ask で書かない）", (code.match(/writeRedOwnerAsk\(/g) ?? []).length === 1
+    && /const row = NO_ASK \? null : dsTopupAskOf\(low, nowMs\);/.test(code) && /writeRedOwnerAsk\(sb as unknown as RedOwnerAskDb, row, DS_TOPUP_WATCH\)/.test(code));
   const writes = [...code.matchAll(/\b(writeFileSync|appendFileSync|renameSync|unlinkSync|rmSync|copyFileSync)\s*\(\s*([A-Za-z_]+)/g)].map((m) => `${m[1]}(${m[2]}`);
   t("台本: 書くのは控え（balP へ足す）と要約（sumP へ上書き）の2つだけ", JSON.stringify(writes.sort()) === JSON.stringify(["appendFileSync(balP", "writeFileSync(sumP"]), writes);
   t("台本: 置き場は <exam-cache>/cost-watch/ の2つのファイル", /const DIR = join\(examCacheRoot\(\), COST_WATCH_DIR\)/.test(code) && /balP = join\(DIR, COST_WATCH_BALANCE_FILE\), sumP = join\(DIR, COST_WATCH_SUMMARY_FILE\)/.test(code));
-  t("台本: 鍵は env の DEEPSEEK_API_KEY だけ・画面に出す行に鍵の名が無い", (code.match(/DEEPSEEK_API_KEY/g) ?? []).length === 1 && /process\.env\.DEEPSEEK_API_KEY/.test(code) && !code.split("\n").some((l) => /console\.(log|warn|error)/.test(l) && /\b(skey|key|Authorization|Bearer)\b/.test(l)));
+  // 2027-01-01 作業員W2（#2199・統括役 01/01 7時台「残高の口を読む作りは lib に1つだけ置き、係と cost-record-watch の両方がそれを使う」）: 鍵と口の点検は lib（ds-balance-read.ts）を見る
+  const dsr = readFileSync(join(__dirname, "..", "ds-balance-read.ts"), "utf8").replace(/\r\n/g, "\n");
+  const dsrCode = dsr.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  t("台本: 鍵は env の DEEPSEEK_API_KEY だけ（lib の口が読む・台本は env を渡すだけ）・画面に出す行に鍵の名が無い", !/DEEPSEEK_API_KEY/.test(code) && /readDsBalance\(\{ dir: DIR, env: process\.env \}\)/.test(code)
+    && (dsrCode.match(/DEEPSEEK_API_KEY/g) ?? []).length === 1 && /\(o\.env \?\? process\.env\)\.DEEPSEEK_API_KEY/.test(dsrCode)
+    && ![code, dsrCode].some((c) => c.split("\n").some((l) => /console\.(log|warn|error)/.test(l) && /\b(skey|key|Authorization|Bearer)\b/.test(l))));
   // 2026-12-30 統括役: 前の (s?key) を同じ意味の (skey|key) に（関所 regex-lost-backslash が s? を \s? の抜けと見て main e8f1521f8 で落ちた・意味は1字も変えない）
-  t("台本: 残高の口は GET（method を書かない）・15秒で切る", /fetch\("https:\/\/api\.deepseek\.com\/user\/balance", \{ headers:/.test(code) && !/method\s*:/.test(code) && /setTimeout\(\(\) => ac\.abort\(\), 15_000\)/.test(code));
+  t("台本: 残高の口は GET（method を書かない）・15秒で切る（lib の口・台本は fetch を持たない）", !/\bfetch\s*\(/.test(code)
+    && /const res = await fetchImpl\(DS_BALANCE_URL, \{ headers: \{ Authorization: `Bearer \$\{key\}`, Accept: "application\/json" \}, signal: ac\.signal \}\);/.test(dsrCode)
+    && /export const DS_BALANCE_URL = "https:\/\/api\.deepseek\.com\/user\/balance";/.test(dsrCode) && !/method\s*:/.test(dsrCode)
+    && /export const DS_BALANCE_TIMEOUT_MS = 15_000;/.test(dsrCode) && /setTimeout\(\(\) => ac\.abort\(\), timeoutMs\)/.test(dsrCode));
   t("台本: 記録の窓は DeepSeek の行（model が deepseek で始まる）・混雑2倍の値段（altUsageUsd・記録の時刻）・判定の額を足さない", /\.ilike\("model", "deepseek%"\)/.test(code) && /recordUsd = rows\.reduce\(\(s, x\) => s \+ altUsageUsd\(x\), 0\)/.test(code) && /created_at, model,/.test(code) && /balanceWindowOf\(prev, now, recordUsd\)/.test(code));
   t("台本: 回の記録は route の4つで引き、Claude の行は Claude の値段", /\.in\("route", examRoutesOf\(r\.label\)\)/.test(code) && /claudePriceOf\(r\.model\) \? claudeUsageUsd\(r\) : altUsageUsd\(r\)/.test(code));
   t("台本: 頁は fetchAllRows で読む（1,000行で切れない・回・残高の窓・関所の名札の3つ）", (code.match(/fetchAllRows<UsageRow>\(/g) ?? []).length === 3);
@@ -256,7 +268,8 @@ const C = (o: Partial<ExamLogCost>): ExamLogCost => ({ toolUsd: 0, toolCalls: 0,
   t("台本: 関所の行は SPARE_DIR の provider-auto.jsonl・--hours の内・下ごしらえと下見の名札（isAuxLegLabel）は外す",
     /const paP = join\(SPARE_DIR\(\), "provider-auto\.jsonl"\)/.test(code) && /Date\.parse\(x\.at\) >= sinceMs && !isAuxLegLabel\(x\.label\)/.test(code));
   t("台本: 関所の名札の記録は結果のある回（数えの行がある回）の記録を使い、無い名札だけ route で引く", /verdicts\.filter\(\(v\) => v\.state !== "no_tool"\)\.map\(\(v\) => \[v\.label, v\.recordUsd\]\)/.test(code) && /if \(rec === undefined\) \{/.test(code));
-  t("台本: 要約に止める線と関所の数えを書き、1行にも渡す", /costWatchLineOf\(\{ at, balance, prevBalance, runs: verdicts, stopLine, providerAuto \}\)/.test(code) && /JSON\.stringify\(\{ at, line, balance, prevBalance, windows, runs: verdicts, stopLine, providerAuto \}/.test(code));
+  t("台本: 要約に止める線と関所の数えと残高の線（low・ask・#2199）を書き、1行にも渡す", /costWatchLineOf\(\{ at, balance, prevBalance, runs: verdicts, stopLine, providerAuto, low, ask \}\)/.test(code)
+    && /JSON\.stringify\(\{ at, line, balance, prevBalance, windows, runs: verdicts, stopLine, providerAuto, low: low \?\? null, ask \}/.test(code));
   t("台本: 終わりは process.exitCode（process.exit を呼ばない）", !/process\.exit\(/.test(code) && /process\.exitCode = 1/.test(code));
   t("台本: 会話・本文の列を読まない（llm_usage_logs の数の列だけ）", /const USAGE_COLS = "created_at, model, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id"/.test(code) && !/select\("\*"\)/.test(code));
 }

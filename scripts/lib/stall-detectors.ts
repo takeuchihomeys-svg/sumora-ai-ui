@@ -631,6 +631,8 @@ export function conductorWaits(rows: ReadonlyArray<{ id: number; stage: string; 
 //   - 版を失った＝前の組の「流す:」から後ろの組の「流す:」までの、その作業ツリーの早送り（依頼の前・毎朝の1枚・表の関所）か「⚠ 対の前の組」の行。
 //   - 列から消えた（gone）＝後ろの組が流れず、前の組の済みの後に120秒の係の「順番待ちは空」が出た（60秒の係＝tsc と読むだけの空の行は数えない）。
 //   - 長く待つ＝tries 0 のまま、時刻の関所（保留・notBefore・夜だけ・昼・混雑）が開いていた時間が QUEUE_WAIT_RED_HOURS を越えた依頼（埋め草の priority 6 以上は外す）。
+//   - 2027-01-01 #2199: 取りの輪の「残高切れで待つ前の依頼」＝理由 ds（DeepSeek の残高切れで DeepSeek を使う後ろの組が待つ間に、OpenAI だけの依頼が流れた＝統括役
+//     「OpenAI だけの依頼は流す」の形）。版が同じなら赤にしない（判定 queueHeadOrderVerdict）。版を失ったら赤のまま。
 export const QUEUE_WAIT_RED_HOURS = 6;
 /** exam-night の早送りの1回（path＝依頼の前〔runJob〕・毎朝の1枚・表の関所〔本物の外れの表を積む前〕・label/cwd＝依頼の前ならその後の「流す:」の名と場所） */
 export type QueueFf = { atMs: number; path: "依頼の前" | "毎朝の1枚" | "表の関所"; label: string; cwd: string; to: string };
@@ -639,8 +641,8 @@ export type QueuePairCase = {
   /** 後ろの組より先に流れた試験の名（前の組の済み・後ろの組を足した時の遅い方から） */
   by: string[];
   ffBetween: QueueFf[]; warned: boolean; versionLost: boolean; gone: boolean;
-  /** 越えた訳（取りの輪の「追い越し:」＝pc・「飛ばした前の依頼」＝job・行が無い＝unknown・越えられていない＝null） */
-  reason: "pc" | "job" | "unknown" | null;
+  /** 越えた訳（取りの輪の「追い越し:」＝pc・「残高切れで待つ前の依頼」＝ds〔#2199〕・「飛ばした前の依頼」＝job・行が無い＝unknown・越えられていない＝null） */
+  reason: "pc" | "ds" | "job" | "unknown" | null;
   /** まだ決まらない（前の組が流れている・後ろの組が待つ間に何も流れていない） */
   pending: boolean;
 };
@@ -654,7 +656,7 @@ export function queueHeadOrderOf(lines: ReadonlyArray<string>, nowMs: number, da
   const runs: Run[] = [];
   const ffs: QueueFf[] = [];
   const warns: Array<{ atMs: number; first: string }> = [];
-  const notes: Array<{ atMs: number; kind: "pc" | "job"; text: string }> = [];
+  const notes: Array<{ atMs: number; kind: "pc" | "ds" | "job"; text: string }> = [];
   const overtakes: Array<{ atMs: number; text: string }> = [];
   const emptyMain: number[] = [];
   let waitingFf: QueueFf[] = [];
@@ -691,6 +693,7 @@ export function queueHeadOrderOf(lines: ReadonlyArray<string>, nowMs: number, da
     if (wn) { warns.push({ atMs: ts, first: wn[1] }); continue; }
     if (/^\S+\s+追い越し: /.test(l)) { notes.push({ atMs: ts, kind: "pc", text: l }); overtakes.push({ atMs: ts, text: l }); continue; }
     if (/^\S+\s+飛ばした前の依頼（依頼だけの理由/.test(l)) { notes.push({ atMs: ts, kind: "job", text: l }); continue; }
+    if (/^\S+\s+残高切れで待つ前の依頼（/.test(l)) { notes.push({ atMs: ts, kind: "ds", text: l }); continue; } // 2027-01-01 W2（#2199）
     if (/順番待ちは空 → 待ち続ける（120秒ごとに見る）/.test(l)) emptyMain.push(ts); // 60秒の係（tsc と読むだけ）の空の行は数えない
   }
   const seen = new Set<string>([...added.keys(), ...firstRun.keys()]);
@@ -718,7 +721,7 @@ export function queueHeadOrderOf(lines: ReadonlyArray<string>, nowMs: number, da
       let gone = false;
       if (!r2 && d1 != null) { const after = Math.max(d1, a2 ?? -Infinity); gone = emptyMain.some((x) => x > after); }
       const hit = notes.filter((x) => x.atMs >= start && x.atMs <= end && x.text.includes(`${second}: `));
-      const reason: QueuePairCase["reason"] = !by.length ? null : hit.some((x) => x.kind === "pc") ? "pc" : hit.some((x) => x.kind === "job") ? "job" : "unknown";
+      const reason: QueuePairCase["reason"] = !by.length ? null : hit.some((x) => x.kind === "pc") ? "pc" : hit.some((x) => x.kind === "ds") ? "ds" : hit.some((x) => x.kind === "job") ? "job" : "unknown";
       cases.push({
         first, second, cwd: r1.cwd, firstRunAt: new Date(r1.atMs).toISOString(), firstDoneAt: d1 == null ? null : new Date(d1).toISOString(), secondRunAt: r2 ? new Date(r2.atMs).toISOString() : null,
         by, ffBetween, warned, versionLost, gone, reason, pending: !r2 && !by.length && !versionLost && !gone,

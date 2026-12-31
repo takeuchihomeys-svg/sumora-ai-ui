@@ -21,7 +21,13 @@
 //   ⑤ 関所の数え（統括役 12/29 12時台「provider-auto の countUsd・capUsd を回ごとに記録の額と並べ、名指しの回で残りの内なのに止めた行を赤にする」）:
 //      回の頭の1行（<exam-cache>/openai-spare/provider-auto.jsonl）の数えた額（見込みと回の上限の小さい方）・回の上限・今夜の残りを記録の額と並べる。
 //      止めた行のうち、数えた額が残りの内の行は赤（関所の止め・関所が回さない・同じ label の続きの送り先・使い方の表の版で止めた行は別の訳＝赤にしない）
+//   ⑥ 残高の線（2027-01-01 作業員W2・台帳 #2199・統括役 01/01 7時台「残高の線（既定 $10）の🔴は、cost-record-watch と流れの点検に出す」「🔴 が出た日に、
+//      竹内さんへの確認事項（owner_questions）に「DeepSeek の入金」の1行を作る。1日1行まで・残高と1日の減りを付ける」）: 控えは 12/30 15:06Z $18.56 → 21:39Z $9.52 →
+//      12/31 15:28Z $4.02 → 21:43Z $0。12/31 00:28 JST の🔴は窓の比（8.93）だけで残高そのものの線が無く、誰の手にもつながらなかった。
+//      今の読み（残高の口は scripts/lib/ds-balance-read の1つだけ・10分に1回まで）が線（COST_WATCH_BALANCE_LOW_USD・既定 $10）より下＝🔴・その日に確認事項へ1行
+//      （型は scripts/lib/red-owner-ask・watch＝ds-topup）。1日の減りは12時間以上前の読めた控えから日割り（入金の窓は出さない）
 //   読む・呼ぶのは scripts/cost-record-watch.ts。この中は文字と数だけ（会話・本文・名前は扱わない）
+import { redOwnerAskRowOf, type RedOwnerAskRow } from "./red-owner-ask";
 
 /** 残高の窓の線（統括役 12/29 17時台「0.9〜1.1 の外を赤」） */
 export const BALANCE_RATIO_LOW = 0.9;
@@ -198,6 +204,61 @@ export function providerAutoVerdictOf(r: ProviderAutoRow, recordUsd: number | nu
   };
 }
 
+// ─── ⑥ 残高の線（#2199） ───
+
+/** 残高の線の既定（統括役 01/01「残高の線（既定 $10）」） */
+export const BALANCE_LOW_USD_DEFAULT = 10;
+/** 残高の線（env COST_WATCH_BALANCE_LOW_USD・数でない・0 以下は既定） */
+export function balanceLowLineUsd(env: Record<string, string | undefined> = {}): number {
+  const raw = String(env.COST_WATCH_BALANCE_LOW_USD ?? "").trim();
+  const v = Number(raw);
+  return raw !== "" && Number.isFinite(v) && v > 0 ? v : BALANCE_LOW_USD_DEFAULT;
+}
+/** 1日の減りに使う前の控えの古さの下限（晩の初めと朝の回の2つの窓＝12時間あれば日割りが揺れない） */
+export const DAY_DROP_MIN_HOURS = 12;
+export type DayDrop = { perDayUsd: number; from: { at: string; usd: number }; to: { at: string; usd: number } };
+/** 1日の減り（今の読みと、DAY_DROP_MIN_HOURS 以上前の読めた控えのうち一番新しい物から日割り）。入金があった窓（増えた）・前が無い時は null */
+export function dayDropOf(readings: ReadonlyArray<BalanceReading>, now: BalanceReading | null, minHours: number = DAY_DROP_MIN_HOURS): DayDrop | null {
+  if (!now || now.usd == null) return null;
+  const t = Date.parse(now.at);
+  let best: BalanceReading | null = null;
+  for (const r of readings) {
+    if (r.usd == null) continue;
+    const x = Date.parse(r.at);
+    if (!Number.isFinite(x) || t - x < minHours * 3_600_000) continue;
+    if (!best || x > Date.parse(best.at)) best = r;
+  }
+  if (!best || best.usd == null) return null;
+  const drop = best.usd - now.usd;
+  if (drop < 0) return null;
+  return { perDayUsd: r2(drop / ((t - Date.parse(best.at)) / 86_400_000)), from: { at: best.at, usd: best.usd }, to: { at: now.at, usd: now.usd } };
+}
+export type BalanceLow = { lineUsd: number; usd: number | null; at: string | null; below: boolean; dayDrop: DayDrop | null; daysLeft: number | null };
+/** 今の読み（読めた一番新しい控え）と線。below＝線より下（ちょうどは上） */
+export function balanceLowOf(now: BalanceReading | null, lineUsd: number, readings: ReadonlyArray<BalanceReading> = []): BalanceLow {
+  const usd = now && now.usd != null ? now.usd : null;
+  const dd = dayDropOf(readings, now);
+  const daysLeft = usd != null && dd && dd.perDayUsd > 0 ? Math.round((usd / dd.perDayUsd) * 10) / 10 : null;
+  return { lineUsd, usd, at: usd != null && now ? now.at : null, below: usd != null && usd < lineUsd, dayDrop: dd, daysLeft };
+}
+/** 確認事項の見張りの名（red-owner-ask の dedupe_key の頭） */
+export const DS_TOPUP_WATCH = "ds-topup";
+/** 残高の線の下の日の竹内さんへの確認事項の1行（red-owner-ask の型・1日1行まで）。線の上・読めない時は null */
+export function dsTopupAskOf(low: BalanceLow, nowMs: number): RedOwnerAskRow | null {
+  if (!low.below || low.usd == null || !low.at) return null;
+  const dd = low.dayDrop;
+  const drop = dd ? `・1日の減り 約 $${dd.perDayUsd}（${jst(dd.from.at)} $${dd.from.usd} → ${jst(dd.to.at)} $${dd.to.usd}）${low.daysLeft != null ? `・このままだと約 ${low.daysLeft}日で尽きる` : ""}` : "・1日の減りは前の控えが無く出せない";
+  return redOwnerAskRowOf({
+    watch: DS_TOPUP_WATCH, nowMs, topic: "費用（DeepSeek の入金）",
+    question: `DeepSeek の残高が線を下回りました（残高 $${low.usd}・${jst(low.at)} の読み・線 $${low.lineUsd}${drop}）。DeepSeek を使う試験の依頼は、残高が依頼ごとの線（max($1, 依頼の上限)）を下回ると係が流しません（OpenAI だけの依頼は流れます）。入金しますか。`,
+    options: ["入金する（オススメ）: 入金の後の残高の口の初めの読みで、係が DeepSeek を使う依頼を流し直す（積み直しは要らない）", "今は入金しない: DeepSeek を使う試験は止まったまま（OpenAI だけの依頼は流れる）"],
+    recommendedIndex: 0,
+    why: `費用の記録の見張り（scripts/cost-record-watch.ts・台帳 #2199）の残高の線（COST_WATCH_BALANCE_LOW_USD・既定 $${BALANCE_LOW_USD_DEFAULT}）を下回った日の1行（1日1行まで・前の日の行が開いている間は足さない）`,
+    predict: { index: 0, axis: "残高が線の下で DeepSeek を使う試験が止まる・入金で直る（仕組みと作業の問い＝オススメを付ける）" },
+    ledger: 2199, priority: 1,
+  });
+}
+
 // ─── 朝の1行 ───
 
 const jst = (iso: string | null) => (iso && Number.isFinite(Date.parse(iso)) ? new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ") : "?");
@@ -206,7 +267,8 @@ const BALANCE_STATE_JA: Record<Exclude<BalanceState, "ok" | "red">, string> = {
 };
 
 /** stopLine・providerAuto は無い（undefined）時は出さない（④⑤ を読まない回）・null は読めなかった */
-export type CostWatchSummary = { at: string; balance: BalanceWindow | null; prevBalance?: BalanceWindow | null; runs: RunVerdict[]; stopLine?: StopLineState | null; providerAuto?: ProviderAutoVerdict[] };
+export type CostWatchSummary = { at: string; balance: BalanceWindow | null; prevBalance?: BalanceWindow | null; runs: RunVerdict[]; stopLine?: StopLineState | null; providerAuto?: ProviderAutoVerdict[];
+  /** 2027-01-01 #2199: 残高の線（無い＝読まない回は字を出さない）・その日の確認事項の答え（足した・今日の分はある 等） */ low?: BalanceLow | null; ask?: string | null };
 
 /** 朝の1行（自己改善の朝の頁に出す）。赤が1つでもあれば頭に 🔴 */
 export function costWatchLineOf(s: CostWatchSummary): string {
@@ -233,8 +295,13 @@ export function costWatchLineOf(s: CostWatchSummary): string {
   const shown = [...(pa ?? [])].sort((a, b) => Number(b.manual) - Number(a.manual)).slice(0, 3);
   const paTxt = pa === undefined ? "" : `｜関所の数え ${pa.length}: 数えた額／回の上限／記録${shown.length ? `（${shown.map((v) => `${v.label}${v.manual ? "〈名指し〉" : ""} ${usd(v.countUsd)}／${v.capUsd == null ? "なし" : `$${v.capUsd}`}／${usd(v.recordUsd)}`).join("・")}${pa.length > 3 ? " ほか" : ""}）` : ""}`
     + `・残りの内なのに止めた ${held.length}${held.length ? ` 🔴（${held.slice(0, 3).map((v) => `${v.label}${v.mode === "shadow" ? "（数えるだけ）" : ""} 数えた $${v.countUsd} ≤ 残り $${v.leftUsd}`).join("・")}）` : ""}${oldForm ? `・前の形（回の上限が行に無い）${oldForm}` : ""}`;
-  const red = b?.state === "red" || out.length > 0 || early.length > 0 || slRed || held.length > 0;
-  return `- ${red ? "🔴 " : ""}費用の記録（#2037）: ${bal}${pb}｜${runs}${stop}${paTxt}`;
+  // ⑥ 残高の線（#2199・読まない回〔undefined〕は字を出さない）
+  const lw = s.low;
+  const lowTxt = lw === undefined ? "" : !lw || lw.usd == null ? "｜残高の線: 読めた残高が無い"
+    : lw.below ? `｜🔴 DeepSeek の残高 $${lw.usd} ＜ 線 $${lw.lineUsd}（${jst(lw.at)}・入金が要る${lw.dayDrop ? `・1日の減り 約 $${lw.dayDrop.perDayUsd}` : ""}${lw.daysLeft != null ? `・このままだと約 ${lw.daysLeft}日` : ""}${s.ask ? `・確認事項 ${s.ask}` : ""}）`
+      : `｜残高 $${lw.usd} ≥ 線 $${lw.lineUsd}`;
+  const red = b?.state === "red" || out.length > 0 || early.length > 0 || slRed || held.length > 0 || !!lw?.below;
+  return `- ${red ? "🔴 " : ""}費用の記録（#2037）: ${bal}${pb}${lowTxt}｜${runs}${stop}${paTxt}`;
 }
 
 /** 朝の頁が読む1行（summary.json の中身から・古い・形が違う時はそう出す） */

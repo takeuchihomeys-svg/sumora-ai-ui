@@ -32,6 +32,9 @@ import { rmdirSync, unlinkSync, existsSync, mkdirSync, readdirSync, readFileSync
 import { join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { pickJob, pickLogLines, onePassMeasure, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
+import { usesDeepSeekJob, dsBalanceGateOn, dsStateOf, dsBalanceHoldWhy, dsStateLine, type DsRow, type DsRun, type DsState } from "./lib/exam-queue-flow"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高切れ
+import { readDsBalance } from "./lib/ds-balance-read"; // 2027-01-01 作業員W2（#2199）: 残高の口は lib の1つだけ（10分に1回まで・係の本体に口の宛先を書かない）
+import { COST_WATCH_DIR } from "./lib/cost-record-watch";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf, hourCapOf as dbHourCapOf, expectedReadsOf, paceWhyOf, type PaceResult } from "./lib/db-throttle.cjs";
@@ -285,6 +288,47 @@ async function prodHealthy(): Promise<{ ok: boolean; why: string }> {
     return prodHealthVerdict(nl, nc, max);
   } catch (e) { return { ok: false, why: `本番の調子を読めない: ${String(e).slice(0, 80)}` }; }
 }
+// 2027-01-01 作業員W2（台帳 #2199・統括役 01/01 7時台「#2199 の印の出所は「ウ」」）: DeepSeek の残高の印（一番新しい印で決める・決め方は exam-queue-flow の dsStateOf）。
+//   残高の口は lib（scripts/lib/ds-balance-read）だけが持つ（10分に1回まで・費用の見張りと同じ控え）＝係の本体に口の宛先を書かない。
+//   llm_usage_logs の DeepSeek の 200／402 の一番新しい1行（6時間の窓・created_at と status だけ・status 0 の失敗は印にしない）は2分覚える。読めない時は印なし（止めない）
+let dsRowMemo: { at: number; row: DsRow | null } | null = null;
+let dsStateMemo: { at: number; p: Promise<DsState> } | null = null;
+/** 係が流した DeepSeek を使う依頼の回（残高の読みに入っていない分の上限を次の関所で引く・係の中だけ・20本まで） */
+const dsRuns: DsRun[] = [];
+let dsOutNoted = false;
+async function dsLastRowCached(nowMs = Date.now()): Promise<DsRow | null> {
+  if (dsRowMemo && nowMs - dsRowMemo.at < 2 * 60_000) return dsRowMemo.row;
+  let row: DsRow | null = null;
+  try {
+    const r = await healthDb().from("llm_usage_logs").select("created_at, status").ilike("model", "deepseek%").in("status", [200, 402])
+      .gte("created_at", new Date(nowMs - 6 * 3_600_000).toISOString()).order("created_at", { ascending: false }).limit(1);
+    const d = r.error ? undefined : ((r.data ?? [])[0] as { created_at?: unknown; status?: unknown } | undefined);
+    row = d && typeof d.created_at === "string" ? { at: d.created_at, status: Number(d.status) } : null;
+  } catch { row = null; }
+  dsRowMemo = { at: nowMs, row };
+  return row;
+}
+/** 1回りの中は同じ印（60秒覚える＝同じ回りの DeepSeek の依頼は同じ答え・残高の口は lib が10分に1回まで） */
+function dsStateNow(nowMs = Date.now()): Promise<DsState> {
+  if (dsStateMemo && nowMs - dsStateMemo.at < 60_000) return dsStateMemo.p;
+  const p = (async () => {
+    const [b, row] = await Promise.all([readDsBalance({ dir: join(examCacheRoot(), COST_WATCH_DIR), env: process.env }).catch(() => null), dsLastRowCached(nowMs)]);
+    return dsStateOf(b?.readable ?? null, row);
+  })();
+  dsStateMemo = { at: nowMs, p };
+  return p;
+}
+/** 係の関所の DeepSeek の残高切れ（止めない時 null）。初めて止めた時に1行と統括役への知らせ・開いた時に1行 */
+async function dsBalanceHoldWhyNow(j: ExamJob): Promise<string | null> {
+  const s = await dsStateNow();
+  const why = dsBalanceHoldWhy(j, s, { runs: dsRuns, env: process.env });
+  if (why && !dsOutNoted) {
+    dsOutNoted = true;
+    log(`  ⚠ ${why}`);
+    try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `係の関所: ${why}` }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
+  } else if (!why && dsOutNoted && s.kind !== "none") { dsOutNoted = false; log(`  DeepSeek の残高の印が開いた（${dsStateLine(s)}）＝DeepSeek を使う依頼を流す`); }
+  return why;
+}
 /** tsc の依頼の関所: 試験と同時に流さない・tsc は1本ずつ・空きメモリが十分（既定 4500MB・EXAM_TSC_MIN_FREE_MB・11/03 指揮役: heap 8192 で流すため）。安い時間・本番の調子は見ない（LLM を呼ばない） */
 function gateTsc(): { ok: boolean; why: string } {
   const pc = pcState();
@@ -405,6 +449,10 @@ async function gate(j?: ExamJob, m?: GatePassMeasure): Promise<{ ok: boolean; wh
   }
   // 2026-11-06 作業員8（統括役の了承）: 急ぎの依頼（--urgent）だけ混雑の時間でも流す（倍の時間の費用は 11/05 に $23・試験の 30%）
   if (!cheapNow() && !(j as { urgent?: boolean } | null)?.urgent) return { ok: false, why: "DeepSeek の混雑の時間（平日 10〜13・15〜19・急ぎなら --urgent）" };
+  // 2027-01-01 作業員W2（台帳 #2199・統括役 01/01 7時台「402（残高切れ）は PC 全体の理由の1つにする（DeepSeek を使う依頼は止め、OpenAI だけの依頼は流す）」）:
+  //   DeepSeek を使う依頼は 残高 ＜ max($1, この依頼の上限) なら流さない（途中で切れる回を始めない・01/01 06:28 JST の rt-on-1231 は32分すべて失敗）。PC の測りより先に見る。
+  //   理由の頭は「DeepSeek の残高切れ」＝取りの輪の dsBlocked が後ろの DeepSeek の依頼を止める（OpenAI だけの依頼・tsc・読むだけは流す）。止める EXAM_DS_BALANCE_GATE=off
+  if (j && dsBalanceGateOn(process.env) && usesDeepSeekJob(j)) { const dw = await dsBalanceHoldWhyNow(j); if (dw) return { ok: false, why: dw }; }
   const pc = m ? m.pc() : pcState(); // 2027-01-01 作業員W2（#2196 ②）: 同じ回りの依頼は同じ値で決める（12/31 16:09Z の「待つ」は 972／937／923MB を1回りで別々に読んだ）
   if (pc.tsc) return { ok: false, why: "tsc が動いている" };
   if (pc.exams >= maxExamsNow()) return { ok: false, why: `試験が ${pc.exams}本（上限 ${maxExamsNow()}）` };
@@ -3000,7 +3048,11 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       const nearBefore = nearResolveHook(picked, "before");
       if (materialSkipAtRun(picked, prePending, nearBefore)) continue;
       pathCheckHook(picked);
+      // 2027-01-01 作業員W2（#2199）: DeepSeek を使う依頼の回を覚える（残高の読みに入っていない分の上限を次の関所で引く＝10分の古さと反映の遅れの間に続けて切れない）
+      const dsRun: DsRun | null = usesDeepSeekJob(picked) ? { label: picked.label, startMs: Date.now(), endMs: null, capUsd: typeof picked.capUsd === "number" ? picked.capUsd : null } : null;
+      if (dsRun) { dsRuns.push(dsRun); if (dsRuns.length > 20) dsRuns.shift(); }
       await runJob(picked);
+      if (dsRun) dsRun.endMs = Date.now();
       nearResolveHook(picked, "after");
       if (!REMOTE_ONLY && isExamJob(picked)) await reviewAfterExam(picked); // 2026-12-30 統括役（#2079）: 試験の後に振り返りの1枚（読むだけ・止める EXAM_REVIEW_AUTO=off）
       if (flag("once")) return;

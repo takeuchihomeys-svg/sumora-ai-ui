@@ -66,11 +66,13 @@ const CASSETTE = 'import { routeName } from "../../app/lib/provider";\nexport fu
   t("本物: 呼び出しの実装（llm-alt-provider）に印がある", p.hits.includes("app/lib/llm-alt-provider.ts"), p.hits);
   t("本物: 録音の層は名簿のとおり置き場にある", has("scripts/lib/llm-cassette.ts") && /export function examCacheRoot\(/.test(read("scripts/lib/llm-cassette.ts") ?? ""));
   // 2026-12-29 作業員W2（#2037）: 費用の記録の見張りは残高の口を呼ぶが LLM 0。口を /chat に替えると印が出る（外しが目隠しになっていない）
-  const W = "scripts/cost-record-watch.ts", wsrc = read(W) ?? "";
+  // 2027-01-01 作業員W2（#2199）: 残高の口は lib（scripts/lib/ds-balance-read.ts）の1か所に移した（係の関所と見張りの両方が使う）。
+  //   見張りは口の字を持たず lib を import する→たどって lib の口に届き、印は 0。lib の口を /chat に替えると、見張りからたどって lib に印が出る
+  const W = "scripts/cost-record-watch.ts", L = "scripts/lib/ds-balance-read.ts", wsrc = read(W) ?? "", lsrc = read(L) ?? "";
   const w = llmReachOf(W, read, has);
-  t("#2037 本物: 費用の記録の見張りは残高の口を持つが、たどって LLM の印 0", has(W) && /api\.deepseek\.com\/user\/balance/.test(wsrc) && w.files > 3 && w.hits.length === 0, w.hits);
-  const swapped = (p: string) => (p === W ? wsrc.replace("https://api.deepseek.com/user/balance", "https://api.deepseek.com/chat/completions") : read(p));
-  t("#2037 自己点検: 見張りの口を /chat に替えると印が出る", llmReachOf(W, swapped, has).hits.includes(W));
+  t("#2037 本物: 費用の記録の見張りは残高の口を持つが、たどって LLM の印 0", has(W) && has(L) && /from "\.\/lib\/ds-balance-read"/.test(wsrc) && !/api\.deepseek\.com/.test(wsrc) && /api\.deepseek\.com\/user\/balance/.test(lsrc) && w.files > 3 && w.hits.length === 0, w.hits);
+  const swapped = (p: string) => (p === L ? lsrc.replace("https://api.deepseek.com/user/balance", "https://api.deepseek.com/chat/completions") : read(p));
+  t("#2037 自己点検: 見張りの口を /chat に替えると印が出る", llmReachOf(W, swapped, has).hits.includes(L));
 }
 console.log(`llm-reach: ${passed} OK / ${failed} NG`);
 if (failed) process.exit(1);
