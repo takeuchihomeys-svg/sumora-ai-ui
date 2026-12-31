@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   GRASP_HIT_FIELDS, GRASP_HIT_VERSION, GRASP_HIT_SOURCE, HES_NONE, SIG_ORDER, graspHitMetricOf, graspLabelOf, graspMoveOf, moveKeyOf, graspTruthOf,
   stationVerdictOf, stationsOfLabel, orderEffectOf, sigMonotoneOf, graspHitTallyOf, graspHitQualityRows, graspHitLinesOf, mindsetPartsOf, graspTurnInOfRow, GRASP_HIT_TV_COLUMNS,
-  NOT_INDEPENDENT_NOTE, dictSetOf, type GraspTurnIn, type OrderSample,
+  NOT_INDEPENDENT_NOTE, OFF_DICT_RECENT_DAYS, dictClassOf, dictSetOf, offDictTextOf, type GraspTurnIn, type OrderSample,
 } from "../grasp-hit";
 import { tableRowOutcomeOf } from "../grasp-reread";
 import { digestFieldOf } from "../../../app/lib/grasp-dictionary";
@@ -305,32 +305,80 @@ t("台本の配線 v7（#1965・朝の鎖に --hit）: 当たりの数えが落�
 
 // 2026-12-31 作業員W2（台帳 #2148 案B）: 辞書に無い札。辞書の値の組（set・#2148 案A）がある欄だけ数え、組の無い欄（値の例だけ）は数えない
 t("辞書に無い札（#2148 案B）: 組のある欄だけ数える・組の中の札（consultation も）は数えない・組の外の札と数・組の無い欄は持たない・行（quality_daily）は変えない・朝の行に出す", () => {
-  assert.deepEqual(GRASP_HIT_FIELDS.filter((d) => dictSetOf(d.key)).map((d) => d.key), ["intent"], "今は意図だけ組がある（気持ちは #2147 の後）");
+  assert.deepEqual(GRASP_HIT_FIELDS.filter((d) => dictSetOf(d.key)).map((d) => d.key), ["intent", "emo"], "組があるのは意図と気持ち（#2147）");
   assert.ok(dictSetOf("intent")!.includes("consultation"));
-  assert.equal(dictSetOf("emo"), null, "値の例（values）は組ではない");
+  assert.equal(dictSetOf("ms"), null, "組の無い欄（値の例 values は組ではない）");
   const at0 = Date.parse("2026-11-01T01:00:00.000Z");
   const xs = ["question", "consultation", "desire", "other_intent", "other_intent", "chat"].map((l, i) => turn({ conv: `k${i % 2}`, at: at0 + i * D, routeNode: "proposing", f: { customer_intent: l, emotion: "前向き", stage_now: "proposing" } }));
   const g = graspHitTallyOf(xs, NOW);
-  assert.deepEqual(g.keys.intent.offDict, { n: 2, labels: { other_intent: 2 } });
+  assert.deepEqual(g.keys.intent.offDict, { n: 2, recent: 0, labels: { other_intent: 2 } }, "意図は切れも旧の札も持たない・11月の番は直近の外");
   assert.equal(g.keys.intent.read, 6, "読みの数は今まで通り");
-  assert.equal(g.keys.emo.offDict, undefined, "組の無い欄は数えない");
+  assert.equal(g.keys.ms.offDict, undefined, "組の無い欄は数えない");
   assert.equal(g.keys.sg.offDict, undefined);
   // 本番の形: consultation は組の中＝0（案A の前は辞書の値の例に無かった）
   const prod = graspHitTallyOf([turn({ conv: "p", at: at0, f: { customer_intent: "consultation" } })], NOW);
-  assert.deepEqual(prod.keys.intent.offDict, { n: 0, labels: {} });
+  assert.deepEqual(prod.keys.intent.offDict, { n: 0, recent: 0, labels: {} });
   // 行は変えない（組の数えは quality_daily に入れない＝新しい名前を作らない・意図は表の欄で行を出さない）
   const rows = graspHitQualityRows(g, "2026-12-31");
   assert.ok(rows.every((r) => !JSON.stringify(r.detail).includes("offDict") && !JSON.stringify(r.detail).includes("辞書に無い")));
   assert.ok(!rows.some((r) => r.metric === graspHitMetricOf("intent")));
   // 朝の行: 組のある欄は 0 も出す・組の無い欄には出さない
   const lines = graspHitLinesOf(g);
-  assert.ok(lines.some((l) => l.startsWith("  意図 intent: 読み 6（") && l.endsWith("・辞書に無い札 2（other_intent 2）")), lines.join("\n"));
+  assert.ok(lines.some((l) => l.startsWith("  意図 intent: 読み 6（") && l.endsWith("・辞書に無い札 2（other_intent 2）・うち直近14日 0")), lines.join("\n"));
   assert.ok(graspHitLinesOf(prod).some((l) => l.startsWith("  意図 intent: 読み 1（consultation 1）") && l.endsWith("・辞書に無い札 0")));
-  assert.ok(lines.filter((l) => l.includes("辞書に無い札")).length === 1, "組の無い欄の行には出さない");
+  assert.deepEqual(lines.filter((l) => l.includes("辞書に無い札")).map((l) => l.trim().split(" ")[1].replace(/:$/, "")), ["intent", "emo"], "組の無い欄の行には出さない");
   // 悪い入力: 札が空・数・物の番は読み無しのまま数えない
   const bad = graspHitTallyOf([turn({ conv: "b", at: at0, f: { customer_intent: "" } }), turn({ conv: "b", at: at0 + D, f: { customer_intent: 3 } }), turn({ conv: "b", at: at0 + 2 * D, f: { customer_intent: { x: 1 } } })], NOW);
-  assert.deepEqual(bad.keys.intent.offDict, { n: 0, labels: {} });
+  assert.deepEqual(bad.keys.intent.offDict, { n: 0, recent: 0, labels: {} });
   assert.equal(bad.keys.intent.read, 0);
+});
+
+// 2026-12-31 作業員W2（台帳 #2147・統括役 12/31 14時台の OK）: 気持ちの札の分け。切れは組の札に寄せ、旧の札は辞書に無い札に入れず分け、揺れは辞書に無い札。直近14日も並べる
+t("気持ちの札の分け（#2147）: 組の中・切れ（組の札に寄せる）・旧の札・辞書に無い札・直近14日の境目・朝の行は全部の期間と直近を並べる・意図の行は今のまま・行（quality_daily）は変えない", () => {
+  assert.equal(OFF_DICT_RECENT_DAYS, 14);
+  const fe = digestFieldOf("emo")!;
+  assert.deepEqual(dictClassOf(fe, "審査の不安(前向き)"), { kind: "in", label: "審査の不安(前向き)" });
+  assert.deepEqual(dictClassOf(fe, "迷い"), { kind: "in", label: "迷い" });
+  assert.deepEqual(dictClassOf(fe, "先に取られる不安(前"), { kind: "cut", label: "先に取られる不安(前向き)" });
+  assert.deepEqual(dictClassOf(fe, "前向き"), { kind: "old", label: "前向き" });
+  assert.deepEqual(dictClassOf(fe, "冷めかけ"), { kind: "old", label: "冷めかけ" });
+  assert.deepEqual(dictClassOf(fe, "刺さってる"), { kind: "off", label: "刺さってる" });
+  assert.deepEqual(dictClassOf(fe, "先に取られる"), { kind: "off", label: "先に取られる" }, "字数より短い頭は切れでない");
+  assert.deepEqual(dictClassOf(digestFieldOf("intent"), "consultation"), { kind: "in", label: "consultation" });
+  assert.equal(dictClassOf(digestFieldOf("ms"), "迷い"), null, "組の無い欄は分けない");
+  assert.equal(dictClassOf(null, "迷い"), null);
+  // 悪い入力: 組の札2つが同じ頭（切れの元が1つに決まらない）・字数 0・小数は切れにしない
+  assert.deepEqual(dictClassOf({ set: ["あいうえおかきくけこさ", "あいうえおかきくけこし"], setCap: 10 }, "あいうえおかきくけこ"), { kind: "off", label: "あいうえおかきくけこ" });
+  assert.deepEqual(dictClassOf({ set: ["あいうえおかきくけこさ"], setCap: 0 }, "あいうえおかきくけこ"), { kind: "off", label: "あいうえおかきくけこ" });
+  assert.deepEqual(dictClassOf({ set: ["あいうえおかきくけこさ"], setCap: 9.5 }, "あいうえおかきくけこ"), { kind: "off", label: "あいうえおかきくけこ" });
+  assert.deepEqual(dictClassOf({ set: ["あいうえおかきくけこさ"], setCap: 10 }, "あいうえおかきくけこ"), { kind: "cut", label: "あいうえおかきくけこさ" });
+  // 数え: 10月の番（直近の外）と今の番（直近14日の中）
+  const old0 = Date.parse("2026-10-01T01:00:00.000Z"), new0 = NOW - 5 * D;
+  const emos: Array<[string, number]> = [
+    ["前向き", old0], ["普通", old0 + D], ["刺さってる", old0 + 2 * D], ["先に取られる不安(前", old0 + 3 * D],
+    ["先に取られる不安(前", new0], ["審査の不安(前向き)", new0 + D], ["迷い", new0 + 2 * D], ["前向き", new0 + 3 * D], ["刺さってる", new0 + 4 * D],
+  ];
+  const xs = emos.map(([e, at], i) => turn({ conv: `e${i % 3}`, at, routeNode: "proposing", f: { emotion: e, customer_intent: "question", stage_now: "proposing" } }));
+  const g = graspHitTallyOf(xs, NOW);
+  assert.deepEqual(g.keys.emo.offDict, { n: 2, recent: 1, labels: { 刺さってる: 2 }, cut: { n: 2, recent: 1, labels: { "先に取られる不安(前": 2 } }, old: { n: 3, recent: 1 } });
+  assert.equal(g.keys.emo.read, 9, "読みの数は分けても同じ");
+  assert.equal(g.keys.emo.labels["先に取られる不安(前向き)"], 2, "切れは組の札に寄せて数える");
+  assert.equal(g.keys.emo.labels["先に取られる不安(前"], undefined);
+  assert.ok(!!g.keys.emo.cross["先に取られる不安(前向き)"] && !g.keys.emo.cross["先に取られる不安(前"], "札×一手も寄せた札で数える");
+  assert.deepEqual(g.keys.intent.offDict, { n: 0, recent: 0, labels: {} }, "意図は切れも旧の札も持たない");
+  // 直近14日の境目: 13日前は中・15日前は外・時刻の読めない番は外
+  const edge = graspHitTallyOf([turn({ conv: "x", at: NOW - 13 * D, f: { emotion: "刺さってる" } }), turn({ conv: "x", at: NOW - 15 * D, f: { emotion: "刺さってる" } }), { ...turn({ conv: "y", at: NOW, f: { emotion: "刺さってる" } }), turnAt: "x" }], NOW);
+  assert.deepEqual([edge.keys.emo.offDict!.n, edge.keys.emo.offDict!.recent], [3, 1]);
+  // 朝の行: 全部の期間の数と直近14日を並べる（窓は本番の見張りだけ・12/24 の決め）・意図の行の字は今のまま
+  const lines = graspHitLinesOf(g);
+  const emoLine = lines.find((l) => l.startsWith("  気持ち emo: 読み 9（")) ?? "";
+  assert.ok(emoLine.endsWith("・辞書に無い札 2（刺さってる 2）・うち直近14日 1・切れ 2（組の札に寄せた: 先に取られる不安(前 2・うち直近14日 1）・旧の札 3（うち直近14日 1）"), emoLine);
+  assert.ok(lines.some((l) => l.startsWith("  意図 intent: 読み 9（question 9）") && l.endsWith("・辞書に無い札 0")), "意図の行の字は今のまま");
+  assert.equal(offDictTextOf({ n: 0, recent: 0, labels: {}, cut: { n: 0, recent: 0, labels: {} }, old: { n: 0, recent: 0 } }), "・辞書に無い札 0", "切れと旧の札は1つ以上の時だけ出す");
+  // 行（quality_daily）は変えない（気持ちも意図も表の欄で行を出さない）
+  const rows = graspHitQualityRows(g, "2026-12-31");
+  assert.ok(rows.every((r) => !/offDict|辞書に無い札|旧の札|組の札に寄せた/.test(JSON.stringify(r.detail))));
+  assert.ok(!rows.some((r) => r.metric === graspHitMetricOf("emo") || r.metric === graspHitMetricOf("intent")));
 });
 
 console.log(`grasp-hit ok ${ok}`);

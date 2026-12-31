@@ -21,12 +21,16 @@
 // 2026-12-31 作業員W2（台帳 #2148 案B・統括役 12/31 13時台の OK）: 把握の辞書の値の組（set・#2148 案A）がある欄だけ、読んだ札のうち組の外の数と札を
 //   数える（KeyTally.offDict・朝の行の「辞書に無い札」・hit の json の tally）。組の無い欄（値の例 values だけ）は数えない。quality_daily の行は変えない
 //   （新しい名前を作らない・今の数の値も同じ＝版 GRASP_HIT_VERSION は上げない）。#2148 の線＝意図の辞書に無い札 0 の朝が2朝続く
+// 2026-12-31 作業員W2（台帳 #2147・統括役 12/31 14時台の OK）: 組のある欄の札を4つに分ける（dictClassOf）＝組の中・切れ（作る所が字数 setCap で切った組の札
+//   ＝その札に寄せて数える・読みの札と札×一手も）・旧の札（setOld・辞書に無い札に入れない）・辞書に無い札（揺れ）。朝の行は全部の期間の数に直近 14日の数を並べる
+//   （窓は本番の見張りだけ・12/24 の決め）。気持ちの組・旧の札・字数は把握の辞書（#2147）。quality_daily の行・名前・版は同じ（気持ちと意図は表の欄で行が無い）。
+//   #2147 の線＝気持ちの行で辞書に無い札の直近14日が 0（切れは組の札に寄せて別に出す）の朝が2朝続く。切れを 0 にする作る所の直しは #2167
 // テスト: scripts/lib/__tests__/grasp-hit.test.ts
 import { sameStation, sameCheckpointStation } from "../../app/lib/route-record";
 import { MAIN_ROUTE } from "../../app/lib/apply-route-map";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { aixFamilyOf } from "../../app/lib/aix-family";
-import { digestFieldOf } from "../../app/lib/grasp-dictionary";
+import { digestFieldOf, type DigestField } from "../../app/lib/grasp-dictionary";
 import type { TurnOutcome } from "./turn-outcomes";
 import { tableRowOutcomeOf } from "./grasp-reread";
 import { convSplitOf } from "./meter-brier";
@@ -59,6 +63,38 @@ export const NOT_INDEPENDENT_NOTE = "決まりが作る欄（表の駅と元が�
 export const graspHitMetricOf = (k: GraspHitKey): string => `grasp:hit:${k}`;
 /** 2026-12-31 #2148 案B: 把握の辞書の値の組（set・#2148 案A）。組の無い欄は null（値の例 values は組ではない＝数えない） */
 export const dictSetOf = (k: GraspHitKey): readonly string[] | null => digestFieldOf(k)?.set ?? null;
+/** 2026-12-31 #2147: 辞書に無い札・切れ・旧の札の「直近」の日数（窓は本番の見張りだけ・12/24 の決め＝朝の行は全部の期間の数と並べて出す） */
+export const OFF_DICT_RECENT_DAYS = 14;
+/** 2026-12-31 #2147: 組のある欄の札の分け。in＝組の中・cut＝作る所が字数（setCap）で切った組の札（頭が組の札1つだけに当たる＝label はその組の札）・old＝旧の札・off＝辞書に無い札 */
+export type DictClass = { kind: "in" | "cut" | "old" | "off"; label: string };
+/** 組のある欄の札を分ける（純関数・組の無い欄は null） */
+export function dictClassOf(f: Pick<DigestField, "set" | "setOld" | "setCap"> | null | undefined, label: string): DictClass | null {
+  const set = f?.set;
+  if (!set || !set.length) return null;
+  if (set.includes(label)) return { kind: "in", label };
+  if (f?.setOld?.includes(label)) return { kind: "old", label };
+  const cap = f?.setCap;
+  if (typeof cap === "number" && Number.isInteger(cap) && cap > 0) {
+    const from = set.filter((c) => { const cs = Array.from(c); return cs.length > cap && cs.slice(0, cap).join("") === label; });
+    if (from.length === 1) return { kind: "cut", label: from[0] };
+  }
+  return { kind: "off", label };
+}
+/** 2026-12-31 #2148 案B・#2147: 組のある欄の数え。n・labels＝辞書に無い札・recent＝そのうち直近 OFF_DICT_RECENT_DAYS 日の番・cut＝切れ（字数のある欄だけ・labels は切れた字）・old＝旧の札（旧の札のある欄だけ） */
+export type DictTally = { n: number; recent: number; labels: Record<string, number>; cut?: { n: number; recent: number; labels: Record<string, number> }; old?: { n: number; recent: number } };
+const dictTallyInitOf = (f: DigestField | null | undefined): DictTally => ({
+  n: 0, recent: 0, labels: {},
+  ...(typeof f?.setCap === "number" ? { cut: { n: 0, recent: 0, labels: {} } } : {}),
+  ...(f?.setOld?.length ? { old: { n: 0, recent: 0 } } : {}),
+});
+/** 朝の行の「辞書に無い札」の字（全部の期間の数・1つ以上の時だけ札と直近の数・切れと旧の札は1つ以上の欄だけ） */
+export function offDictTextOf(o: DictTally): string {
+  const top = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([l, n]) => `${l} ${n}`).join("・");
+  const d = OFF_DICT_RECENT_DAYS;
+  return `・辞書に無い札 ${o.n}${o.n ? `（${top(o.labels)}）・うち直近${d}日 ${o.recent}` : ""}`
+    + (o.cut && o.cut.n ? `・切れ ${o.cut.n}（組の札に寄せた: ${top(o.cut.labels)}・うち直近${d}日 ${o.cut.recent}）` : "")
+    + (o.old && o.old.n ? `・旧の札 ${o.old.n}（うち直近${d}日 ${o.old.recent}）` : "");
+}
 /** 買う合図の札の並び（弱い→強い）。割合が並びの通りに上がるかを見る */
 export const SIG_ORDER: readonly string[] = ["none", "soft", "strong", "peak"];
 /** 迷いの札が無い番の札（迷いなしも並びの効きに入れる） */
@@ -198,8 +234,8 @@ export type KeyTally = {
   cross: Record<string, Record<string, number>>;
   /** station の欄だけ: 札→正本が同じと言う駅・札×表の駅の重なり（足し④＝札の表を全部見せる） */
   stationMap?: Record<string, string[]>; stationCross?: Record<string, Record<string, number>>;
-  /** 2026-12-31 #2148 案B: 辞書の組（set）がある欄だけ＝読んだ札のうち組の外の数と札（組の無い欄は持たない） */
-  offDict?: { n: number; labels: Record<string, number> };
+  /** 2026-12-31 #2148 案B・#2147: 辞書の組（set）がある欄だけ＝読んだ札の分けの数（辞書に無い札・直近・切れ・旧の札＝DictTally・組の無い欄は持たない） */
+  offDict?: DictTally;
 };
 export type GraspHitTally = {
   version: string;
@@ -215,7 +251,7 @@ export function graspHitTallyOf(turns: readonly GraspTurnIn[], nowMs: number): G
     keys[d.key] = {
       key: d.key, field: d.field, how: d.how, independent: d.independent, read: 0, judged: 0, hit: 0, miss: 0, suspectReuse: 0, unjudged: {}, byStation: {}, labels: {}, cross: {},
       ...(d.how === "station" ? { judge: d.judge ?? "stage", stationMap: {}, stationCross: {} } : {}), ...(d.judge === "checkpoint" ? { exact: { judged: 0, hit: 0 } } : {}),
-      ...(dictSetOf(d.key) ? { offDict: { n: 0, labels: {} } } : {}),
+      ...(dictSetOf(d.key) ? { offDict: dictTallyInitOf(digestFieldOf(d.key)) } : {}),
     };
   }
   const cover = { turns: turns.length, withGrasp: 0, noGrasp: 0, noStation: 0, outOfMap: 0, badTime: 0 };
@@ -232,15 +268,22 @@ export function graspHitTallyOf(turns: readonly GraspTurnIn[], nowMs: number): G
     const mk = moveKeyOf(truth.move);
     const before = prev.get(t.conv);
     const labelsNow: Partial<Record<GraspHitKey, string | null>> = {};
+    // #2147: 辞書に無い札・切れ・旧の札の直近の数（時刻の読めない番は直近に数えない）
+    const atMs = Date.parse(t.turnAt);
+    const recent = Number.isFinite(atMs) && atMs >= nowMs - OFF_DICT_RECENT_DAYS * 86_400_000;
     for (const d of GRASP_HIT_FIELDS) {
       const k = keys[d.key];
-      const label = graspLabelOf(f, d.key);
+      const raw = graspLabelOf(f, d.key);
+      // #2148 案B・#2147: 組がある欄だけ札を分ける（組の中・切れ・旧の札・辞書に無い札）。切れは組の札に寄せる（読みの札・札×一手もその札で数える）
+      const dc = raw && k.offDict ? dictClassOf(digestFieldOf(d.key), raw) : null;
+      const label = dc && dc.kind === "cut" ? dc.label : raw;
       labelsNow[d.key] = label;
       if (label) {
         k.read++; inc(k.labels, label); inc((k.cross[label] ??= {}), mk);
-        // #2148 案B: 組がある欄だけ、組の外の札を数える
-        const set = k.offDict ? dictSetOf(d.key) : null;
-        if (k.offDict && set && !set.includes(label)) { k.offDict.n++; inc(k.offDict.labels, label); }
+        const o = k.offDict;
+        if (o && dc && dc.kind === "off") { o.n++; inc(o.labels, dc.label); if (recent) o.recent++; }
+        if (o && o.cut && dc && dc.kind === "cut" && raw) { o.cut.n++; inc(o.cut.labels, raw); if (recent) o.cut.recent++; }
+        if (o && o.old && dc && dc.kind === "old") { o.old.n++; if (recent) o.old.recent++; }
       }
       if (d.how !== "station") continue;
       if (label && k.stationMap && !(label in k.stationMap)) k.stationMap[label] = stationsOfLabel(label, k.judge);
@@ -319,8 +362,8 @@ export function graspHitLinesOf(t: GraspHitTally): string[] {
   const lines = [`把握の欄ごとの当たり（${t.version}・竹内さんの本線の番 ${c.turns}・読みあり ${c.withGrasp}・読み無し ${c.noGrasp}・駅なし ${c.noStation}・地図の外 ${c.outOfMap}）`];
   for (const d of GRASP_HIT_FIELDS) {
     const k = t.keys[d.key];
-    // #2148 案B: 組がある欄だけ「辞書に無い札」（0 も出す＝数えた事が見える・組の無い欄は出さない）
-    const off = k.offDict ? `・辞書に無い札 ${k.offDict.n}${k.offDict.n ? `（${Object.entries(k.offDict.labels).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([l, n]) => `${l} ${n}`).join("・")}）` : ""}` : "";
+    // #2148 案B・#2147: 組がある欄だけ「辞書に無い札」（0 も出す＝数えた事が見える・組の無い欄は出さない）。全部の期間の数に直近の数・切れ・旧の札を並べる
+    const off = k.offDict ? offDictTextOf(k.offDict) : "";
     if (d.how === "station") {
       const worst = Object.entries(k.byStation).sort((a, b) => b[1].miss - a[1].miss).slice(0, 3).map(([s, x]) => `${s} ${x.miss}/${x.n}`).join("・") || "-";
       const rest = `・使い回しの疑い ${k.suspectReuse}・外れの多い駅 ${worst}・未 ${JSON.stringify(k.unjudged)}`;
