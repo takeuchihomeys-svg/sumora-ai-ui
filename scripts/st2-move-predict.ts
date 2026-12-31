@@ -13,6 +13,8 @@
 //     OpenAI 行きは審査の事情を外さない（竹内さんの答え 2415b490）。
 //   ③ OpenAI の道（2027-01-01 W2）: --model=gpt-6-luna 等。使い方は表の係 conductor（名札 conductor_st2）・llm_usage_logs に1回ずつ・
 //     上限の額 --max-usd（既定 $1・3 まで）に届いたら呼ばない（それまでの答えは残る）。--dry の見込みは考えの字（出力に数える）の上の端も出す
+//   ③b（2027-01-01 W2・統括役 01/01 4時台）: 上限は --max-usd と係が渡す EXAM_MAX_USD（依頼の --cap-usd）の小さい方。DeepSeek の道も同じ上限 ST2_BUDGET で数える。
+//     本当に呼ぶ回（--dry でない回）は手で回さず試験の列（exam-conductor の cmd の係・--cap-usd つき・--cwd は統括役の決める作業ツリー）に積む
 //   個人情報:
 //     - 問題は buildProblem が伏せて、申込の書類の手前で切った物。
 //     - さらに maskPII を通す。申込の書類の印が1通でもある問題は外す。
@@ -28,7 +30,7 @@ import {
   assertPriorOnly, ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
 } from "./lib/st2-move-predict";
 import { ST2_LINE_DRAFT } from "./lib/st2-move-baseline";
-import { st2Plan, st2Send, ST2_OPENAI_BUDGET, ST2_OPENAI_MAX_USD, ST2_REAL_TRANSPORTS } from "./lib/st2-llm";
+import { st2CapUsdOf, st2Plan, st2Send, ST2_BUDGET, ST2_REAL_TRANSPORTS } from "./lib/st2-llm";
 import { st2GateLine, st2GateTally, st2PoolFor, st2ProviderOf, st2WhyHeadCounts, ST2_GATE_VERSION } from "./lib/st2-send-gate";
 import { applicationMaterialReason } from "../app/lib/test-pii-guard";
 import { maskPII } from "../app/lib/pii-mask";
@@ -43,7 +45,7 @@ const model = (arg("model") ?? "deepseek-flash").trim();
 const conc = Math.max(1, Math.min(8, Number(arg("conc") ?? 4) || 4));
 const maxCalls = Math.max(0, Number(arg("max") ?? 0) || 0);
 /** OpenAI の回の上限の額（$・3 まで）。DeepSeek の回には効かない */
-const maxUsd = Math.min(3, Math.max(0.05, Number(arg("max-usd") ?? ST2_OPENAI_MAX_USD) || ST2_OPENAI_MAX_USD));
+const maxUsd = st2CapUsdOf(arg("max-usd"), process.env.EXAM_MAX_USD); // ③b: --max-usd と係の EXAM_MAX_USD（依頼の --cap-usd）の小さい方
 const dry = has("dry"), rebuild = has("rebuild"), write = has("write");
 /** 続けて読めない・呼べない回がこの数になったら止める（API の止まり・形の崩れ） */
 const STOP_AFTER_FAILS = 5;
@@ -147,7 +149,7 @@ async function main() {
   try {
     // 2027-01-01 W2（#1639・統括役 01/01 02:4x）: 呼ぶのは共通の口 st2Send だけ（送り先ごとの関所・先を見ない門・送る文の関所を通る）。
     //   関所で止まった番は呼ばない・数えない（読めないとも数えない）。手本は関所を通った物（plans と同じ）で0円の物差しも数える
-    ST2_OPENAI_BUDGET.maxUsd = maxUsd; // OpenAI の回の上限の額（共通の口の OpenAI の道が呼ぶ前に見る）
+    ST2_BUDGET.maxUsd = maxUsd; // この回の上限の額（送り先によらず1つ・共通の口の道が呼ぶ前に見る・③b）
     let fails = 0, stopped = false, calls = 0;
     const outs = await pool(run, conc, async (j) => {
       if (stopped) return null;
@@ -160,7 +162,7 @@ async function main() {
     const answers = outs.map((o) => (o && o.status === "sent" ? o.value : null));
     const gate = st2GateTally(outs, exPool.dropped);
     console.log(st2GateLine(to, gate));
-    if (to === "openai") console.log(`OpenAI の費用（手元の数え・llm_usage_logs にも1回ずつ）: $${ST2_OPENAI_BUDGET.spentUsd.toFixed(3)}（呼んだ ${ST2_OPENAI_BUDGET.calls}・上限 $${maxUsd}・上限で呼ばなかった ${ST2_OPENAI_BUDGET.over}）`);
+    console.log(`この回の費用（手元の数え・${to === "openai" ? "llm_usage_logs にも1回ずつ" : "DeepSeek の読みの記録（llm_usage_logs）と同じ式"}）: $${ST2_BUDGET.spentUsd.toFixed(3)}（呼んだ ${ST2_BUDGET.calls}・上限 $${maxUsd}${process.env.EXAM_MAX_USD ? "（係の上限 EXAM_MAX_USD と比べた小さい方）" : ""}・上限で呼ばなかった ${ST2_BUDGET.over}）`);
     const evalRows: St2EvalRow[] = [], silver: St2SilverRow[] = [];
     run.forEach((j, i) => { const pl = plans[i]; if (j.kind === "eval" && pl.status === "ready") evalRows.push(baseRow(j.p, pl.ex, answers[i])); });
     const s = summarizeEval(evalRows);

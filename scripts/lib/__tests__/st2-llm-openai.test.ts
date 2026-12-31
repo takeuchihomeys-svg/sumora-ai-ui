@@ -4,9 +4,10 @@
 //   見る物: ①使い方の表（係 conductor）どおりの要求 ②llm_usage_logs の1行（1回ずつ・action は台本の名札）
 //   ③読み直し（つながらない・429・5xx・空・読めない答えは1回・ほかの 4xx は読み直さない）④上限の額 ⑤呼ぶ前に止める（鍵・表・単価）
 //   ⑥共通の口 st2Send を通る（OpenAI 行きは審査の事情を外さない・個人の値は止まる）⑦部品と台本の形
+//   ③b（統括役 01/01 4時台）: ⑧この回の上限＝--max-usd と係の EXAM_MAX_USD の小さい方 ⑨DeepSeek の道も同じ上限で数える（attempts の使用量・記録の行と同じ式）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { st2OpenaiCall, st2Send, ST2_OPENAI_BUDGET, ST2_OPENAI_MAX_USD, ST2_OPENAI_ROUTE, ST2_REAL_TRANSPORTS, type St2Budget, type St2OpenaiDeps, type St2SendReq } from "../st2-llm";
+import { st2CapUsdOf, st2DeepseekCall, st2OpenaiCall, st2Send, ST2_BUDGET, ST2_MAX_USD, ST2_OPENAI_ROUTE, ST2_REAL_TRANSPORTS, type St2Budget, type St2DeepseekDeps, type St2OpenaiDeps, type St2SendReq } from "../st2-llm";
 import { ST2_GATE_WHY } from "../st2-send-gate";
 import { moveSystemPrompt, moveUserPrompt, parseMoveAnswer, type St2Answer, type St2Problem } from "../st2-move-predict";
 import { openaiRequestOf, profileFor } from "../../../app/lib/provider-profile";
@@ -135,11 +136,11 @@ async function main() {
 
   console.log("⑦ 部品と台本の形");
   t("本物の道は DeepSeek と OpenAI の2つ（どちらも呼ぶ時まで読み込まない関数）", typeof ST2_REAL_TRANSPORTS.openai === "function" && typeof ST2_REAL_TRANSPORTS.deepseek === "function");
-  t("本物の上限は既定 $1 のまま（台本が決める前）", ST2_OPENAI_MAX_USD === 1 && ST2_OPENAI_BUDGET.maxUsd === ST2_OPENAI_MAX_USD && ST2_OPENAI_BUDGET.spentUsd === 0);
+  t("本物の上限は既定 $1 のまま（台本が決める前・送り先によらず1つ）", ST2_MAX_USD === 1 && ST2_BUDGET.maxUsd === ST2_MAX_USD && ST2_BUDGET.spentUsd === 0 && ST2_BUDGET.calls === 0 && ST2_BUDGET.over === 0);
   const root = join(__dirname, "..", "..");
   const llm = readFileSync(join(root, "lib", "st2-llm.ts"), "utf8");
   // 行ごとでなく文ごとに見る（「import type …; import { … } from …」と1行に2つ並べても、複数行の import でも見逃さない・壊す試しで1度すり抜けた）
-  const HEAVY = /llm-alt-provider|provider-profile|llm-usage-recorder|llm-price/;
+  const HEAVY = /llm-alt-provider|provider-profile|llm-usage-recorder|llm-price|vision-alt-provider/;
   const code = llm.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   const staticHeavy: string[] = [];
   const reFrom = /(?:^|;)\s*(import|export)\s+(type\s+)?([^;]*?)\sfrom\s*["']([^"']+)["']/gm;
@@ -148,13 +149,59 @@ async function main() {
   for (let m = reBare.exec(code); m; m = reBare.exec(code)) if (HEAVY.test(m[1])) staticHeavy.push(`import ${m[1]}`);
   const reReq = /require\(\s*["']([^"']+)["']/g;
   for (let m = reReq.exec(code); m; m = reReq.exec(code)) if (HEAVY.test(m[1])) staticHeavy.push(`require ${m[1]}`);
-  t("重い部品は頭で読まない（型だけ・呼ぶ時に読み込む）", staticHeavy.length === 0 && llm.includes('await import("../../app/lib/llm-alt-provider")') && llm.includes('await import("../../app/lib/llm-usage-recorder")'), staticHeavy.join(" "));
+  t("重い部品は頭で読まない（型だけ・呼ぶ時に読み込む）", staticHeavy.length === 0 && llm.includes('await import("../../app/lib/llm-alt-provider")') && llm.includes('await import("../../app/lib/llm-usage-recorder")') && llm.includes('await import("../../app/lib/vision-alt-provider")') && llm.includes('await import("../../app/lib/llm-price")'), staticHeavy.join(" "));
   const probe = (s: string) => { const hits: string[] = []; const r = /(?:^|;)\s*(import|export)\s+(type\s+)?([^;]*?)\sfrom\s*["']([^"']+)["']/gm; for (let m = r.exec(s); m; m = r.exec(s)) if (!m[2] && HEAVY.test(m[4])) hits.push(m[4]); return hits.length; };
   t("見張りの自己点検: 1行に2つ・複数行・型だけの3つを正しく分ける", probe('import type { A } from "../../app/lib/llm-usage-recorder"; import { b } from "../../app/lib/llm-price";') === 1 && probe('import {\n  a,\n  b,\n} from "../../app/lib/provider-profile";') === 1 && probe('import type { A } from "../../app/lib/provider-profile";\nimport type { B } from "../../app/lib/llm-usage-recorder";') === 0);
   t("行き先は readProviderTarget・使い方は表の名札（字で書いた行き先なし）", llm.includes('readProviderTarget(process.env, "openai")') && llm.includes('profileFor("openai", ST2_OPENAI_ROUTE)') && !llm.includes("api.openai.com"));
-  t("本物の OpenAI の道は共通の上限を使う", llm.includes("st2OpenaiCall(r, await st2OpenaiRealDeps(), ST2_OPENAI_BUDGET)"));
+  t("DeepSeek の本物の額は今の時刻で数える（混雑の時間は2倍＝記録の行と同じ）・値段は llm-price の altUsageUsd", /usdOf: \(m, x\) => altUsageUsd\(\{ model: m, input_uncached: x\.inUncached, cache_read: x\.cached, output_tokens: x\.out, created_at: new Date\(\)\.toISOString\(\) \}\)/.test(llm));
+  t("本物の道は2つとも共通の上限 ST2_BUDGET を使う（③b）", llm.includes("st2OpenaiCall(r, await st2OpenaiRealDeps(), ST2_BUDGET)") && llm.includes("st2DeepseekCall(r, await st2DeepseekRealDeps(), ST2_BUDGET)"));
   const runner = readFileSync(join(root, "st2-move-predict.ts"), "utf8");
-  t("台本は呼ぶ前に上限を決め（--max-usd・3 まで）、OpenAI の回は費用の1行を出す", runner.includes("ST2_OPENAI_BUDGET.maxUsd = maxUsd;") && runner.indexOf("ST2_OPENAI_BUDGET.maxUsd = maxUsd;") < runner.indexOf("await st2Send(") && runner.includes("const maxUsd = Math.min(3,") && runner.includes("if (to === \"openai\") console.log(`OpenAI の費用"));
+  t("台本は呼ぶ前に上限を決め（--max-usd と係の EXAM_MAX_USD の小さい方）、送り先によらず費用の1行を出す", runner.includes("ST2_BUDGET.maxUsd = maxUsd;") && runner.indexOf("ST2_BUDGET.maxUsd = maxUsd;") < runner.indexOf("await st2Send(") && runner.includes('const maxUsd = st2CapUsdOf(arg("max-usd"), process.env.EXAM_MAX_USD);') && runner.includes("console.log(`この回の費用（手元の数え・") && !/if \(to === "openai"\) console\.log\(`この回の費用/.test(runner) && runner.indexOf("console.log(`この回の費用") > runner.indexOf("await st2Send("));
+
+  console.log("⑧ この回の上限（--max-usd と係の EXAM_MAX_USD の小さい方・③b）");
+  t("何も無ければ既定 $1", st2CapUsdOf(undefined, undefined) === 1);
+  t("--max-usd の読みは前と同じ（0.5・3 で抑える・0.05 で抑える・数でない＝既定・0＝既定・負＝0.05）", st2CapUsdOf("0.5", undefined) === 0.5 && st2CapUsdOf("5", undefined) === 3 && st2CapUsdOf("0.01", undefined) === 0.05 && st2CapUsdOf("abc", undefined) === 1 && st2CapUsdOf("0", undefined) === 1 && st2CapUsdOf("-1", undefined) === 0.05);
+  t("係の上限が小さければ係の上限（数える額＝止める額）", st2CapUsdOf("1", "0.4") === 0.4 && st2CapUsdOf(undefined, "0.5") === 0.5 && st2CapUsdOf("1", "0.01") === 0.01);
+  t("--max-usd が小さければ --max-usd（二重の守り）", st2CapUsdOf("0.3", "0.5") === 0.3);
+  t("係の上限は上げない（3 と --max-usd を越えない）", st2CapUsdOf(undefined, "2") === 1 && st2CapUsdOf("10", "5") === 3);
+  t("係の上限が空・空白・0・負・数でない時は見ない", ["", " ", "0", "-2", "x"].every((e) => st2CapUsdOf("1", e) === 1));
+
+  console.log("⑨ DeepSeek の道も同じ上限で数える（③b）");
+  type DsAttempt = { res: { usage: { input: number; output: number; cacheHit: number; cacheMiss: number }; model: string } | null };
+  const dsHarness = (attempts: DsAttempt[], value: unknown, budget: St2Budget = { maxUsd: 1, spentUsd: 0, calls: 0, over: 0 }) => {
+    const reads: Array<{ system: string; user: string; o: Record<string, unknown> }> = [], priced: Array<{ m: string; inUncached: number; cached: number; out: number }> = [];
+    const deps: St2DeepseekDeps = {
+      read: async (system, user, o, parse) => { reads.push({ system, user, o: { ...o } }); return { value: value === "parse" ? parse(ANSWER) : value, attempts }; },
+      usdOf: (m, u) => { priced.push({ m, ...u }); return 0.001; },
+    };
+    return { deps, reads, priced, budget };
+  };
+  const dsReq: St2SendReq<St2Answer> = { system: "S", user: "U", model: "deepseek-flash", maxTokens: 200, timeoutMs: 45_000, action: "script:st2-move-predict", parse: parseMoveAnswer };
+  const use1 = { input: 1000, output: 50, cacheHit: 600, cacheMiss: 400 };
+  const d1 = dsHarness([{ res: { usage: use1, model: "deepseek-flash" } }], "parse");
+  const dsv1 = await st2DeepseekCall(dsReq, d1.deps, d1.budget);
+  t("読めた値を返し、1回を数える", !!dsv1 && dsv1.code === "返信" && d1.budget.calls === 1 && d1.reads.length === 1);
+  t("送るのは関所を通った system と user・設定は台本の物", d1.reads[0]?.system === "S" && d1.reads[0]?.user === "U" && d1.reads[0]?.o.model === "deepseek-flash" && d1.reads[0]?.o.maxTokens === 200 && d1.reads[0]?.o.timeoutMs === 45_000 && d1.reads[0]?.o.action === "script:st2-move-predict");
+  t("額は記録の行と同じ式（不一致＝cacheMiss・一致＝cacheHit・出力）", d1.priced.length === 1 && d1.priced[0].m === "deepseek-flash" && d1.priced[0].inUncached === 400 && d1.priced[0].cached === 600 && d1.priced[0].out === 50 && Math.abs(d1.budget.spentUsd - 0.001) < 1e-12);
+  const d2 = dsHarness([{ res: { usage: { input: 1000, output: 10, cacheHit: 300, cacheMiss: 0 }, model: "" } }], null);
+  const dsv2 = await st2DeepseekCall(dsReq, d2.deps, d2.budget);
+  t("cacheMiss が 0 の時は input−cacheHit・答えのモデルが空なら台本のモデル・読めなくても額は数える", dsv2 === null && d2.priced[0]?.inUncached === 700 && d2.priced[0]?.cached === 300 && d2.priced[0]?.m === "deepseek-flash" && d2.budget.calls === 1 && d2.budget.spentUsd > 0);
+  const d3 = dsHarness([{ res: null }, { res: { usage: use1, model: "deepseek-v4-pro" } }], "parse");
+  await st2DeepseekCall(dsReq, d3.deps, d3.budget);
+  t("読み直しも1回と数え、答えの無い回（つながらない）は額 0・答えのモデルで値段を引く", d3.budget.calls === 2 && d3.priced.length === 1 && d3.priced[0].m === "deepseek-v4-pro");
+  const d4 = dsHarness([{ res: { usage: use1, model: "deepseek-flash" } }], "parse", { maxUsd: 0.5, spentUsd: 0.5, calls: 3, over: 0 });
+  const dsv4 = await st2DeepseekCall(dsReq, d4.deps, d4.budget);
+  t("上限に届いていたら呼ばない（null・呼ばなかった数を数える・額は増えない）", dsv4 === null && d4.reads.length === 0 && d4.budget.over === 1 && d4.budget.calls === 3 && d4.budget.spentUsd === 0.5);
+  const d5 = dsHarness([{ res: { usage: use1, model: "deepseek-flash" } }], "parse", { maxUsd: 0.0015, spentUsd: 0, calls: 0, over: 0 });
+  const dsa5 = await st2DeepseekCall(dsReq, d5.deps, d5.budget), dsb5 = await st2DeepseekCall(dsReq, d5.deps, d5.budget), dsc5 = await st2DeepseekCall(dsReq, d5.deps, d5.budget);
+  t("額が上限を越えた後の番は呼ばない（2つ呼んで $0.002 ≥ $0.0015 → 3つ目は呼ばない）", !!dsa5 && !!dsb5 && dsc5 === null && d5.reads.length === 2 && d5.budget.over === 1);
+  const dsTarget = P("q-ds", "2026-12-20T05:00:00.000Z", "来週の土曜に内覧できますか");
+  const d6 = dsHarness([{ res: { usage: use1, model: "deepseek-flash" } }], "parse");
+  const dsTr = { deepseek: <T,>(r: St2SendReq<T>) => st2DeepseekCall(r, d6.deps, d6.budget) };
+  const o6 = await st2Send({ p: dsTarget, ex: [exClean, exScreen] }, { ...base, model: "deepseek-flash" }, dsTr);
+  t("共通の口を通ると DeepSeek 行きは審査の事情の手本を外して送る（関所の後でだけ呼ぶ）", o6.status === "sent" && d6.reads.length === 1 && d6.reads[0].user === moveUserPrompt(dsTarget, [exClean], [], mask) && d6.budget.calls === 1);
+  const o7 = await st2Send({ p: P("q-ds2", "2026-12-20T05:00:00.000Z", "1995年3月4日生まれです"), ex: [exClean] }, { ...base, model: "deepseek-flash" }, dsTr);
+  t("個人の値の番は DeepSeek でも呼ばない（数えない）", o7.status === "blocked" && d6.reads.length === 1 && d6.budget.calls === 1);
 
   console.log(`\n${pass} pass / ${fail} fail`);
   if (fail) process.exit(1);

@@ -9,7 +9,7 @@
 //     3. 先を見ない門（st2-move-predict.assertPriorOnly: 手本はこの番より前の記録だけ・#1639 ア の条件1）
 //     4. 文を組む（台本の render に、関所を通った手本だけを渡す）
 //     5. 送る文の関所（st2-send-gate.st2TextBlockReason: system と user そのものをもう一度見る。render が関所の前の手本を使っても、ここで止まる）
-//     6. 送る（送り先の道。DeepSeek＝callDeepSeekRead・OpenAI＝st2OpenaiCall（③）・道が無い送り先＝止める）
+//     6. 送る（送り先の道。DeepSeek＝st2DeepseekCall（callDeepSeekRead）・OpenAI＝st2OpenaiCall（③）・どちらも上限の額は1つ ST2_BUDGET（③b）・道が無い送り先＝止める）
 //   --dry の見込みは st2Plan（1〜5 だけ）を使う＝見込みと本番で同じ物を数える
 import { assertPriorOnly } from "./st2-move-predict";
 import { gateSt2Job, st2ProviderOf, st2TextBlockReason, type St2GateDrop, type St2GateMask, type St2GateTurn, type St2Provider } from "./st2-send-gate";
@@ -29,11 +29,20 @@ export type St2Transports = Partial<Record<St2Provider, St2Transport>>;
 //   鍵・表・単価の誤りは呼ぶ前に投げる（黙って送らない）
 /** OpenAI の道の名札（使い方の表の係 conductor・前置きのキャッシュの鍵は sumora-conductor_st2） */
 export const ST2_OPENAI_ROUTE = "conductor_st2";
-/** OpenAI の回の上限の額の既定（$）。台本の --max-usd で替える（3 まで） */
-export const ST2_OPENAI_MAX_USD = 1;
+/** この回の上限の額の既定（$）。台本の --max-usd で替える（0.05〜3）。係が渡す EXAM_MAX_USD があれば小さい方（st2CapUsdOf・③b） */
+export const ST2_MAX_USD = 1;
 export type St2Budget = { maxUsd: number; spentUsd: number; calls: number; over: number };
-/** 本物の道の上限と数え（台本が呼ぶ前に maxUsd を決め、終わりに spentUsd を出す） */
-export const ST2_OPENAI_BUDGET: St2Budget = { maxUsd: ST2_OPENAI_MAX_USD, spentUsd: 0, calls: 0, over: 0 };
+/** 本物の道の上限と数え（送り先によらず1つ・台本が呼ぶ前に maxUsd を決め、終わりに spentUsd を出す） */
+export const ST2_BUDGET: St2Budget = { maxUsd: ST2_MAX_USD, spentUsd: 0, calls: 0, over: 0 };
+// ③b（2027-01-01 作業員W2・統括役 01/01 4時台「③b の2つの穴の直し（--cap-usd と --max-usd の小さい方・DeepSeek の道も同じ上限 ST2_BUDGET で数える）も、そのまま作ってください」）:
+//   係（exam-conductor の cmd）は依頼の --cap-usd を EXAM_MAX_USD として台本に渡す（晩の上限に数える額）。台本が --max-usd しか見ないと、数える額と止める額が別になる
+//   ＝小さい方で止める（scripts/lib/grasp-reread.ts の rereadCapOf と同じ形）。--max-usd の読みは前と1字も同じ（数でない・0 は既定・0.05〜3 に抑える）
+/** この回の上限の額: --max-usd（前と同じ読み）と EXAM_MAX_USD（数で 0 より大きい時だけ）の小さい方 */
+export function st2CapUsdOf(argRaw: string | undefined, envRaw: string | undefined): number {
+  const cap = Math.min(3, Math.max(0.05, Number(argRaw ?? ST2_MAX_USD) || ST2_MAX_USD));
+  const e = Number(envRaw); // 無い・数でない（NaN）・空や空白（0）・0 以下は見ない（NaN > 0 は偽・Infinity は cap のまま）
+  return e > 0 ? Math.min(cap, e) : cap;
+}
 type St2FetchRes = { ok: boolean; status: number; json: () => Promise<unknown> };
 /** OpenAI の道の部品（試験は差し替える・本物は st2OpenaiRealDeps） */
 export type St2OpenaiDeps = {
@@ -123,15 +132,50 @@ function st2OpenaiRealDeps(): Promise<St2OpenaiDeps> {
   return st2OpenaiDepsOnce;
 }
 
-/** 本物の道。呼ぶ時に読み込む（--dry と試験では読まない）。OpenAI の道の上限の額は ST2_OPENAI_BUDGET（台本が決める） */
+/** 本物の道。呼ぶ時に読み込む（--dry と試験では読まない）。上限の額は送り先によらず ST2_BUDGET（台本が決める・③b） */
 export const ST2_REAL_TRANSPORTS: St2Transports = {
-  deepseek: async <T>(r: St2SendReq<T>): Promise<T | null> => {
-    const { callDeepSeekRead } = await import("../../app/lib/vision-alt-provider");
-    const out = await callDeepSeekRead(r.system, r.user, { model: r.model, maxTokens: r.maxTokens, timeoutMs: r.timeoutMs, action: r.action }, r.parse);
-    return out.value;
-  },
-  openai: async <T>(r: St2SendReq<T>): Promise<T | null> => st2OpenaiCall(r, await st2OpenaiRealDeps(), ST2_OPENAI_BUDGET),
+  deepseek: async <T>(r: St2SendReq<T>): Promise<T | null> => st2DeepseekCall(r, await st2DeepseekRealDeps(), ST2_BUDGET),
+  openai: async <T>(r: St2SendReq<T>): Promise<T | null> => st2OpenaiCall(r, await st2OpenaiRealDeps(), ST2_BUDGET),
 };
+
+// ③b DeepSeek の道も同じ上限の額で数える（前は呼ぶ数で上が決まるだけ＝係の EXAM_MAX_USD を数えるだけで止めなかった）。
+//   額は callDeepSeekRead が返す attempts（1回目と読み直し・中で llm_usage_logs に1行ずつ）の使用量から、記録の行と同じ式（不一致＝cacheMiss か input−cacheHit）で数える。
+//   上限は呼ぶ前に見る（読み直しは callDeepSeekRead の中＝上限を越えるのは多くて読み直しの1回分）。app のコード（vision-alt-provider）は触らない。
+//   本物の部品はこの下（本物の道の後・st2Plan の前）に置く＝試験 st2-send-gate の「DeepSeek を呼ぶのは本物の道の1か所だけ」の場所の決まりのまま
+type St2DeepseekAttempt = { res: { usage: { input: number; output: number; cacheHit: number; cacheMiss: number }; model: string } | null };
+type St2DeepseekReadOpts = { model: string; maxTokens: number; timeoutMs: number; action: string };
+/** DeepSeek の道の部品（試験は差し替える・本物は st2DeepseekRealDeps）。read の値は台本の parse の値（呼ぶ側で T に戻す） */
+export type St2DeepseekDeps = {
+  read: (system: string, user: string, o: St2DeepseekReadOpts, parse: (text: string) => unknown) => Promise<{ value: unknown; attempts: ReadonlyArray<St2DeepseekAttempt> }>;
+  usdOf: (model: string, u: { inUncached: number; cached: number; out: number }) => number;
+};
+/** DeepSeek に1つの番を送る（関所を通った system と user だけを受け取る・st2Send の中から呼ぶ） */
+export async function st2DeepseekCall<T>(r: St2SendReq<T>, d: St2DeepseekDeps, budget: St2Budget): Promise<T | null> {
+  if (budget.spentUsd >= budget.maxUsd) { budget.over++; return null; }
+  const out = await d.read(r.system, r.user, { model: r.model, maxTokens: r.maxTokens, timeoutMs: r.timeoutMs, action: r.action }, r.parse);
+  for (const a of out.attempts) {
+    budget.calls++;
+    const u = a.res?.usage;
+    if (u) budget.spentUsd += d.usdOf(a.res?.model || r.model, { inUncached: u.cacheMiss || Math.max(0, u.input - u.cacheHit), cached: u.cacheHit, out: u.output });
+  }
+  return (out.value ?? null) as T | null;
+}
+let st2DeepseekDepsOnce: Promise<St2DeepseekDeps> | null = null;
+/** 本物の部品（呼ぶ時に1回だけ読み込む＝--dry と試験では読まない） */
+function st2DeepseekRealDeps(): Promise<St2DeepseekDeps> {
+  if (!st2DeepseekDepsOnce) {
+    st2DeepseekDepsOnce = (async (): Promise<St2DeepseekDeps> => {
+      const { callDeepSeekRead } = await import("../../app/lib/vision-alt-provider");
+      const { altUsageUsd } = await import("../../app/lib/llm-price");
+      return {
+        read: (system, user, o, parse) => callDeepSeekRead(system, user, o, parse),
+        // 額は記録の行と同じ今の時刻で数える（DeepSeek は混雑の時間は2倍・llm-price.isDeepseekPeakAt）
+        usdOf: (m, x) => altUsageUsd({ model: m, input_uncached: x.inUncached, cache_read: x.cached, output_tokens: x.out, created_at: new Date().toISOString() }),
+      };
+    })();
+  }
+  return st2DeepseekDepsOnce;
+}
 
 export type St2PlanIn<P> = { model: string; system: string; render: (p: P, ex: ReadonlyArray<P>) => string; mask: St2GateMask };
 export type St2Plan<P> =
