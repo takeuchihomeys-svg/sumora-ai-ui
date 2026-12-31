@@ -7,14 +7,18 @@
 //     分かれ道2つ（会話ごと別か試験の会話の中か＝印 strict／作れない訳を数える）＋合流1つ（第2の竹内の当ての1つの表・金と同じ形 St2Problem）
 //   ②前提＝入口は conductor_turn_vectors（竹内さん本人・送信の番・AIX の始まり 7/11 から）と試験の spec.json（問題の会話と時刻）。出口は exam-cache の別ファイル（試験に足さない）。
 //     前と後＝近さの表の turn_at はお客様のまとまりの最初の通。問題の時刻 at は竹内さんの最初の送信の前の最後のお客様の通（試験の spec.at と同じ意味・作る台本が読む）。
-//     例外＝試験の問題の番の前後24時間（同じ会話）・テストの会話・AIX の種類が分からない番・申込の門・審査の事情・伏せた後に個人の値が残る番・竹内さんの送信が写しに無い番
+//     例外＝試験の問題の番の前後24時間（同じ会話）・テストの会話・AIX の種類が分からない番・申込の門・伏せた後に個人の値が残る番・竹内さんの送信が写しに無い番
+//     （審査の事情の番は外さない＝数えるだけ・版 @2・統括役 01/01 3時台 イ。DeepSeek 行きは送る時の関所で外す）
 //   ③入れ物＝St2Problem の形（第2の竹内の台本がそのまま読む）＋印 holdout（strict＝会話ごと別・cell＝地図のマス「駅|細かい状態」・thin16＝#2002 の薄い16マス）
 //   ④言い直し＝試験に使っていない竹内さん本人の番を、試験と同じ作りで問題の形にして別に置き、ここで当たりを測る。手本・RAG はその番より前の記録だけ（st2-move-predict.assertPriorOnly）
 import { staffActsOf } from "../../app/lib/customer-sim-shadow";
 import { aixCodeOf, fulfilCodeOf, replyCodesOf } from "./realmiss-table";
 import { sceneOfSub, type St2LedgerRow, type St2Msg, type St2Problem } from "./st2-move-predict";
+import { ST2_PROVIDERS, ST2_PROVIDER_JA, st2TurnBlockReason, st2WhyHeadCounts, type St2GateMask, type St2Provider } from "./st2-send-gate";
 
-export const ST2_HOLDOUT_VERSION = "st2-holdout@1";
+/** 置き場の版。@2（2027-01-01 統括役 01/01 3時台の答え イ）＝審査の事情は作る所では外さず数えるだけ（DeepSeek 行きは送る時の関所 st2-send-gate で外す）。
+ *  @1＝作る所で外していた（書いた置き場は無い）。版の違う置き場は読まない（holdoutFileVersionReason・前の置き場と混ぜない） */
+export const ST2_HOLDOUT_VERSION = "st2-holdout@2";
 /** AIX の始まり（7/11）。それより前の番は AIX という一手が無かった＝外す */
 export const ST2_HOLDOUT_SINCE = "2026-07-11T00:00:00+09:00";
 /** 試験の問題の番の前後（同じ会話）。この内の竹内さんの番は取っておかない（統括役 01/01 1時台 ア） */
@@ -59,7 +63,7 @@ export const HOLDOUT_DROP = {
   aixUnknown: "AIX の種類が分からない",
   nearExam: "試験の問題の番の前後24時間",
 } as const;
-/** 問題に作る所で外す訳（作る台本 scripts/st2-holdout-build.ts が数える・buildProblem の訳と審査の事情の訳はそのまま） */
+/** 問題に作る所で外す訳（作る台本 scripts/st2-holdout-build.ts が数える・buildProblem の訳はそのまま。審査の事情は @2 から作る所では外さない＝送る時の関所で外す） */
 export const HOLDOUT_SKIP = {
   noSend: "送信の通が読めない",
   convMismatch: "送信の会話が近さの表と違う",
@@ -286,9 +290,29 @@ export function holdoutCountLine(c: HoldoutCount): string {
 
 export type HoldoutFile = {
   version: string; builtAt: string; since: string; nearMs: number;
-  counts: { vecRows: number; cands: number; built: number; strict: number; thin16: number };
+  /** vecRows は本線の行の数。a3＝本線の外の行（追客・ほかの後・型の読めない行）の数（有る時だけ・2027-01-01 統括役 03:0x） */
+  counts: { vecRows: number; cands: number; built: number; strict: number; thin16: number; a3?: { followup: number; after_other: number; unknown: number } };
   dropped: Record<string, number>; skipped: Record<string, number>;
   /** 試験の問題 id → 地図のマス（金の回で #2002 ② を数える） */
   examCells: Record<string, { key: string; cell: string | null }>;
+  /** 送る時の関所で外れる見込み（作る所では外さない・訳の頭ごと・@2 から・統括役 01/01 3時台 イ） */
+  gate: Record<St2Provider, Array<[string, number]>>;
   problems: HoldoutProblem[];
 };
+/** 置き場を読む時の版の確かめ（今の版でない・版の無い置き場は読まない＝前の置き場と混ぜない）。読んでよい＝null */
+export function holdoutFileVersionReason(f: { version?: unknown } | null | undefined): string | null {
+  const v = typeof f?.version === "string" ? f.version : "";
+  return v === ST2_HOLDOUT_VERSION ? null : `置き場の版が違う（${v || "版なし"}・今は ${ST2_HOLDOUT_VERSION}）＝読まない`;
+}
+/** 送る時の関所で外れる見込み（作る所では外さない＝数えるだけ・@2・統括役 01/01 3時台 イ）。送り先ごとに訳の頭で束ねた数（問題は減らさない）。
+ *  関所は送る時と同じ st2-send-gate.st2TurnBlockReason・伏せは台本と同じ物を渡す（作る台本は st2-move-predict の mask と同じ形） */
+export function holdoutGateOf(problems: ReadonlyArray<HoldoutProblem>, mask: St2GateMask): HoldoutFile["gate"] {
+  const gate = {} as HoldoutFile["gate"];
+  for (const to of ST2_PROVIDERS) gate[to] = st2WhyHeadCounts(problems.flatMap((p) => { const w = st2TurnBlockReason(p, to, mask); return w ? [w] : []; }));
+  return gate;
+}
+/** 見込みの1行（送り先ごと・0 の時も出す＝黙って外さない） */
+export function holdoutGateLine(gate: HoldoutFile["gate"]): string {
+  const txt = (xs: ReadonlyArray<[string, number]>) => `${xs.reduce((a, [, v]) => a + v, 0)}${xs.length ? `（${xs.map(([k, v]) => `${k} ${v}`).join("・")}）` : ""}`;
+  return `送る時の関所で外れる見込み（作る所では外さない・数えるだけ）: ${ST2_PROVIDERS.map((to) => `${ST2_PROVIDER_JA[to]} 行き ${txt(gate[to] ?? [])}`).join("｜")}`;
+}

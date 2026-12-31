@@ -189,7 +189,7 @@ t("pickExamples の手本は全部この関所を通る（前の日付・別の�
 const runnerSrc = readFileSync(join(__dirname, "..", "..", "st2-move-predict.ts"), "utf8");
 const iAssert = runnerSrc.indexOf("for (const j of jobs) assertPriorOnly(j.p, j.ex");
 t("台本: 全部の番（jobs）の手本を関所に通す", iAssert > 0);
-t("台本: 関所は呼ぶ所（callDeepSeekRead）と --dry より前", iAssert > 0 && iAssert < runnerSrc.indexOf("callDeepSeekRead(") && iAssert < runnerSrc.indexOf("if (dry)"));
+t("台本: 関所は呼ぶ所（共通の口 st2Send）と --dry より前", iAssert > 0 && iAssert < runnerSrc.indexOf("st2Send(") && iAssert < runnerSrc.indexOf("if (dry)"));
 t("台本: 関所は jobs を作った直後（run に切る前）", iAssert > runnerSrc.indexOf("].filter((j) => j.ex.length > 0);") && iAssert < runnerSrc.indexOf("const run = maxCalls"));
 
 console.log(`\n${pass} pass / ${fail} fail`);

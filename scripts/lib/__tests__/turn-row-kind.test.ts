@@ -295,6 +295,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/route-fit-night.ts": { why: "#2003 4段目の答えの晩の数え（元の番の近い行は本線だけ・A3 と読めない型は外す・書くのは手元のファイルだけ）", marks: ["${TURN_ROW_SELECT}", "return routeFitTurnOf(data as unknown as RouteFitTurnRow[], t);"] },
   // 2026-12-30 作業員W2（#1965 ① grasp:hit 575579349・be60f0b58・この名簿に落ちた・名簿は統括役の物なので 12/31 に統括役が足した）: 把握の欄ごとの当たり（--hit の時だけ・本線だけ・本線の外は数だけ）
   "scripts/grasp-hit-daily.ts": { why: "把握の欄ごとの当たり（--hit の時だけ・竹内さんの本線の番だけ・本線の外の行は数だけ出す）", marks: ["${TURN_ROW_SELECT}", "const split = splitTurnRows(tv, (r) => r.turn);", "const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);"] },
+  // 2027-01-01 作業員W2（#1639 ②・統括役 01/01 03:0x「ほかの読み手と同じ形にしてください…名簿の SPLIT の1行（why と marks）も同じコミットに」）: 取っておく竹内さんの番の選び
+  "scripts/st2-holdout-build.ts": { why: "第2の竹内の取っておく番の選び（夜だけ・本線の行だけ・試験の問題のマスの当ても本線の行で・A3 は数だけ出力と置き場の counts.a3 に）", marks: ["select(`${VEC_COLS}, ${TURN_ROW_SELECT}`)", "const vecSplit = splitTurnRows(read, (r) => r.turn);"] },
 };
 // 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
 const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;
