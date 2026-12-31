@@ -26,6 +26,7 @@ import { currentLane } from "./exam-lane";
 import { realNow } from "./exam-clock";
 import { pinTimeTolerantOn, sameExceptRelTime } from "./exam-pin-time-tolerant";
 import { maskForEmbedding } from "../../app/lib/pii-mask";
+import { usageRequestIdOf } from "../../app/lib/llm-batch-mark"; // 2027-01-01 作業員W2（#2202）: バッチの答えの頭→記録と同じ request_id（半額の印）
 
 /** 2026-10-18: LLM_TEST_DS_MODEL_BY_ACTION で替えた名札のモデル（無ければ null）。名札の無い返信生成は system の先頭で見分ける（llm-alt と同じ） */
 function actionModelOverride(env: Record<string, string | undefined>, action: string | null, body: string | null): string | null {
@@ -253,10 +254,17 @@ export function withAltStreamUsage(u: CassetteUsage, alt: { input_tokens?: unkno
     output_tokens: Math.max(u.output_tokens, n0(alt.output_tokens)),
   };
 }
-/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037） */
-export async function usdOfUsage(u: CassetteUsage, at: string): Promise<number> {
+/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037）。
+ *  2027-01-01 作業員W2（台帳 #2202）: Claude は記録と同じ request_id（usageRequestIdOf＝"batch:<id>" はバッチ・#1790）で数える＝バッチは半額。
+ *  12/31 の最後の確かめの回（予約の回・夜はバッチ）の Claude は、記録（llm_usage_logs）が半額・道具の数えが普通の単価で、道具がいつも多く見えた
+ *  （fin-mindset-gap-near-only-1231: brain_full 2回 道具 $0.1104 対 記録 $0.0552＝道具÷記録 1.204 の差 $0.0552 がちょうどこの半分）。request_id が無い時は今まで通り */
+export async function usdOfUsage(u: CassetteUsage, at: string, requestId: string | null = null): Promise<number> {
   const { claudeUsageUsd, altUsageUsd } = await import("../../app/lib/llm-price");
-  return /claude/.test(u.model ?? "") ? claudeUsageUsd(u) : altUsageUsd({ ...u, created_at: at });
+  return /claude/.test(u.model ?? "") ? claudeUsageUsd({ ...u, request_id: requestId }) : altUsageUsd({ ...u, created_at: at });
+}
+/** #2202: 録音の額にバッチの半額を当てるか（止める: EXAM_CASSETTE_BATCH_PRICE=off＝前の数え・Claude はいつも普通の単価） */
+export function cassetteBatchPriceOn(env: Record<string, string | undefined>): boolean {
+  return String(env.EXAM_CASSETTE_BATCH_PRICE ?? "").trim().toLowerCase() !== "off";
 }
 
 // ─── 置き場 ────────────────────────────────────────────────────────────
@@ -705,7 +713,8 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
         // #2037 (B): 別クラウドの1文字ずつの形は SSE に入力が出ない＝alt の読み口で足す（clone を読み切った後＝読めた分は全部入っている）
         const usage = withAltStreamUsage(usageOfResponse(text, ct), altStreamUsageOf(res));
-        const usd = await usdOfUsage(usage, priceAt).catch(() => 0);
+        // #2202: バッチの答え（llm-claude-batch が付ける x-claude-batch の頭）は記録と同じく半額（記録の係と同じ usageRequestIdOf で読む）
+        const usd = await usdOfUsage(usage, priceAt, cassetteBatchPriceOn(env) ? usageRequestIdOf(res.headers) : null).catch(() => 0);
         if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
         if (noRec) return;
