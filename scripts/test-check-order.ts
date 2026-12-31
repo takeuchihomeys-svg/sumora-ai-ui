@@ -72,12 +72,14 @@ t("重なりの取り方は全部に理由と証拠", () => {
   for (const b of TIE_BREAKS) assert.ok(b.why && b.evidence, b.when);
 });
 
-t("既定 off", () => {
+// 2026-12-31 #2159: 既定は 11/18 に on にした（app/lib/check-order.ts・k1118-bundle-b 悪化0）。ここが既定 off の確かめのままで、11/18 からこの台本は最後の確かめで止まっていた
+t("既定 on（shadow で記録だけ・off で止める）", () => {
   const prev = process.env.CHECK_ORDER_TABLE;
   delete process.env.CHECK_ORDER_TABLE;
-  assert.equal(checkOrderMode(), "off");
+  assert.equal(checkOrderMode(), "on");
   process.env.CHECK_ORDER_TABLE = "shadow"; assert.equal(checkOrderMode(), "shadow");
   process.env.CHECK_ORDER_TABLE = "ON"; assert.equal(checkOrderMode(), "on");
+  process.env.CHECK_ORDER_TABLE = " Off "; assert.equal(checkOrderMode(), "off");
   if (prev === undefined) delete process.env.CHECK_ORDER_TABLE; else process.env.CHECK_ORDER_TABLE = prev;
 });
 

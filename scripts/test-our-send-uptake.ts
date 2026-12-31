@@ -1,4 +1,4 @@
-// scripts/test-our-send-uptake.ts — こちらの直前の送信の受け取られ方・刺さり（app/lib/our-send-uptake.ts・BRAIN_OUR_SEND_UPTAKE 既定 off）のテスト（LLM/DB なし・費用0）
+// scripts/test-our-send-uptake.ts — こちらの直前の送信の受け取られ方・刺さり（app/lib/our-send-uptake.ts・BRAIN_OUR_SEND_UPTAKE 既定 on・11/18 から）のテスト（LLM/DB なし・費用0）
 // 実行: npx tsx scripts/test-our-send-uptake.ts
 // 実物: 竹内さんの198通の番の形（名前は YUMA に伏せた・文は短く切った）
 import assert from "node:assert/strict";
@@ -9,8 +9,10 @@ import { NEXT_DEST } from "../app/lib/next-move-types";
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 
-t("既定 off", () => {
-  assert.equal(ourSendUptakeOn({}), false);
+// 2026-12-31 #2159: 既定は 11/18 に on にした（app/lib/our-send-uptake.ts・k1115-uptake-p1〜p3 悪化0）。ここが既定 off の確かめのままで、11/18 からこの台本は最初の確かめで止まっていた
+t("既定 on（off で止める）", () => {
+  assert.equal(ourSendUptakeOn({}), true);
+  assert.equal(ourSendUptakeOn({ BRAIN_OUR_SEND_UPTAKE: " OFF " }), false);
   assert.equal(ourSendUptakeOn({ BRAIN_OUR_SEND_UPTAKE: "on" }), true);
 });
 

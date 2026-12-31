@@ -9,9 +9,12 @@ import { ANXIETY_TARGETS } from "../app/lib/customer-mindset";
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 
-t("既定 off", () => {
+// 2026-12-31 #2159: 下の種類（LATENT_SUBKINDS）は 11/18 に既定 on にした（app/lib/latent-subkinds.ts・記録だけ・k1118-latsub-p1〜p3 悪化0）。5段（LATENT_FIVE）は既定 off のまま。
+//   ここが両方 off の確かめのままで、11/18 からこの台本は最初の確かめで止まっていた
+t("既定: 5段は off・下の種類は on（off で止める）", () => {
   assert.equal(latentFiveOn({}), false);
-  assert.equal(latentSubkindsOn({}), false);
+  assert.equal(latentSubkindsOn({}), true);
+  assert.equal(latentSubkindsOn({ LATENT_SUBKINDS: " OFF " }), false);
   assert.equal(latentFiveOn({ LATENT_FIVE: "on" }), true);
 });
 
@@ -144,8 +147,9 @@ console.log(`全部 ${n} 件 ok`);
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require("node:path") as typeof import("node:path");
   const src = fs.readFileSync(path.join(__dirname, "..", "app", "lib", "brain-core.ts"), "utf8");
-  // 欄は JSON の最後（判断の後の振り返り・q022 で道が動いた教訓）
-  assert.ok(src.includes('${BRAIN_LATENT_FIVE_ON ? ", " + LATENT_FIVE_FIELD : ""}}'));
+  // 欄は判断（action）より後ろ（判断の後の振り返り・q022 で道が動いた教訓）。
+  // 2026-12-31 #2159: 12/08 に検索の形の欄（searchModeSchemaField・6dc600a90）がこの後ろに足され、「JSON の最後」の確かめは古くなった。守る芯は action より後ろの方（次の行）
+  assert.ok(src.includes('${BRAIN_LATENT_FIVE_ON ? ", " + LATENT_FIVE_FIELD : ""}'));
   assert.ok(src.indexOf('BRAIN_LATENT_FIVE_ON ? ", " + LATENT_FIVE_FIELD') > src.indexOf('"action": "スタッフが次にすべき'));
   assert.equal(C.BRAIN_FIELD_ROUTE.latent_five, "plan");
   assert.equal(C.BRAIN_FIELD_ROUTE.latent_five_sub, "plan");
