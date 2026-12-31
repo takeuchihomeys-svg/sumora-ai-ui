@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CONCERN_TOPICS, DIGEST_FIELDS, DIGEST_SINCE, DIGEST_WRITERS, GRASP_DICT_VERSION, GRASP_FIELDS, digestDictSummary, digestFieldOf, digestFromSelected,
+  CONCERN_TOPICS, CUSTOMER_INTENT_SET, DIGEST_FIELDS, DIGEST_SINCE, DIGEST_WRITERS, GRASP_DICT_VERSION, GRASP_FIELDS, digestDictSummary, digestFieldOf, digestFromSelected,
   digestKeysInSource, digestWriterRegion, graspFieldsOf, graspOfTurn, graspSelectOf, undocumentedKeys, type GraspDecision,
 } from "../grasp-dictionary";
 import { GRASP_LEAF_JA } from "../grasp-linkage";
@@ -208,6 +208,40 @@ t("読む所: select は grasp に入れる欄だけ（out の文の欄は取ら
   assert.ok("aix" in d && d.aix === null);
   assert.equal(graspFieldsOf(d).brain_move, "reply");
   assert.equal(Object.keys(d).length, GRASP_FIELDS.length);
+});
+
+// 2026-12-31 作業員W2（台帳 #2148・統括役 12/31 13時台の OK「案A」）: 値の組（set・任意の欄）。値の例（values）は今まで通りで、組の中にあればよい。
+//   意図の組は brain-core の enum の門（CUSTOMER_INTENTS）と出力の型（customer_intent の字・2か所）と同じ7つ（brain-core は読むだけ・1字も変えない）。
+//   写し（grasp-reread の INTENT_LABELS・save-reply-example の CUSTOMER_INTENTS）も同じ組か止める＝どこかが札を足したら辞書の組も足す
+const wordsOf = (s: string): string[] => [...s.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+const sorted = (xs: readonly string[]): string[] => [...xs].sort();
+t("値の組（#2148）: 組は札1つの欄だけ・空でなく重なりなし・正本の場所つき・値の例は組の中・意図の組は brain-core の門と型と写しの7つと同じ", () => {
+  const withSet = DIGEST_FIELDS.filter((f) => f.set !== undefined);
+  assert.ok(withSet.some((f) => f.key === "intent"), "意図の欄に組が無い");
+  for (const f of withSet) {
+    assert.equal(f.kind, "label", `${f.key}: 組は札1つの欄だけ`);
+    assert.ok(f.set!.length > 0 && new Set(f.set).size === f.set!.length, `${f.key}: 組が空か重なっている`);
+    assert.ok(!!f.setFrom && f.setFrom.trim().length > 0, `${f.key}: 組の正本の場所が無い`);
+    for (const v of (f.values ?? "").split("・").filter(Boolean)) assert.ok(f.set!.includes(v), `${f.key}: 値の例 ${v} が組に無い`);
+  }
+  assert.equal(digestFieldOf("intent")!.set, CUSTOMER_INTENT_SET);
+  assert.equal(CUSTOMER_INTENT_SET.length, 7);
+  const core = readFileSync(join(ROOT, "app/lib/brain-core.ts"), "utf8");
+  const gate = /const CUSTOMER_INTENTS = new Set\(\[([^\]]*)\]\)/.exec(core);
+  assert.ok(gate, "brain-core の CUSTOMER_INTENTS が見つからない（字が動いた＝この試験の読みを直す）");
+  assert.deepEqual(sorted(wordsOf(gate![1])), sorted(CUSTOMER_INTENT_SET), "brain-core の門と辞書の組が違う");
+  const types = [...core.matchAll(/customer_intent\?: ((?:"[a-z_]+" \| )+)null;/g)].map((m) => sorted(wordsOf(m[1])));
+  assert.ok(types.length >= 1, "brain-core の customer_intent の型が見つからない");
+  for (const ty of types) assert.deepEqual(ty, sorted(CUSTOMER_INTENT_SET), "brain-core の出力の型と辞書の組が違う");
+  const reread = /export const INTENT_LABELS = \[([^\]]*)\] as const;/.exec(readFileSync(join(ROOT, "scripts/lib/grasp-reread.ts"), "utf8"));
+  assert.ok(reread, "grasp-reread の INTENT_LABELS が見つからない");
+  assert.deepEqual(sorted(wordsOf(reread![1])), sorted(CUSTOMER_INTENT_SET), "grasp-reread の写しと辞書の組が違う");
+  const sre = /const CUSTOMER_INTENTS = new Set\(\[([^\]]*)\]\)/.exec(readFileSync(join(ROOT, "app/api/save-reply-example/route.ts"), "utf8"));
+  assert.ok(sre, "save-reply-example の CUSTOMER_INTENTS が見つからない");
+  assert.deepEqual(sorted(wordsOf(sre![1])), sorted(CUSTOMER_INTENT_SET), "save-reply-example の写しと辞書の組が違う");
+  // 悪い入力: 1つ欠けた組・1つ多い組は正本と違うと分かる（突き合わせ自体が効く）
+  assert.notDeepEqual(sorted(wordsOf(gate![1]).filter((w) => w !== "consultation")), sorted(CUSTOMER_INTENT_SET));
+  assert.notDeepEqual(sorted([...wordsOf(gate![1]), "other"]), sorted(CUSTOMER_INTENT_SET));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

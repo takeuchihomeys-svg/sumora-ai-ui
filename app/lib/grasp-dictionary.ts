@@ -36,6 +36,8 @@ export type DigestField = {
   /** 把握の葉（grasp-linkage の12の葉・当たる物だけ） */ leaf?: GraspLeaf;
   /** 何を表すか（形の説明も） */ meaning: string;
   /** 値の例（札だけ・本文や名前は書かない） */ values?: string;
+  /** 2026-12-31 #2148: 値の全部（組・任意の欄）。values（値の例）とは別に、作る所に決まった組がある札1つの欄だけが持つ。組の外の札＝辞書に無い札 */ set?: readonly string[];
+  /** 2026-12-31 #2148: 組の正本の場所（ファイルと名前・試験がその字と突き合わせる） */ setFrom?: string;
   /** 出どころ（meta の欄・作る関数） */ from: string;
   /** 本番で最初に出た日（UTC・コードだけの欄は「コード」） */ since: string;
   /** 本番で値があった判断の数（12/26 01時・0＝本番に出ていない） */ seen: number;
@@ -81,6 +83,13 @@ const labelsOfObj = (v: unknown, keys: readonly string[], max = 60): Record<stri
 };
 /** customer_concern.topic の12の話題（brain-core の出力の決まり） */
 export const CONCERN_TOPICS: readonly string[] = ["階数", "築年数", "費用", "駅距離", "広さ", "日当たり", "審査", "騒音治安", "家族構成", "設備", "ペット駐車場", "時期"];
+/**
+ * 2026-12-31 作業員W2（台帳 #2148・統括役 12/31 13時台の OK「案A」）: お客様の意図の組（7つ）＝ブレインが出す customer_intent の全部。
+ *   正本は app/lib/brain-core.ts の enum の門（CUSTOMER_INTENTS）と出力の型（SuggestedAixMeta の customer_intent）。values（値の例・6つ）は今まで通り（例に consultation が無いだけ）。
+ *   組と正本・写し（scripts/lib/grasp-reread.ts の INTENT_LABELS・app/api/save-reply-example の CUSTOMER_INTENTS）の字の突き合わせは app/lib/__tests__/grasp-dictionary.test.ts。
+ *   読む所は無い（辞書の関数は set を読まない＝grasp・select・数えの出す物は1字も変わらない・版 GRASP_DICT_VERSION も同じ）。毎朝の「辞書に無い札」の数えは #2148 の案B
+ */
+export const CUSTOMER_INTENT_SET: readonly string[] = ["question", "consultation", "desire", "decision", "positive", "negative", "chat"];
 
 // ─── 辞書（108の欄・書く所ごと） ─────────────────────────────────
 // 書く所: A＝app/lib/brain-layers.ts toFreshDigest／B＝app/lib/brain-core.ts の保存（cw・emoF・emoSrc）／C＝app/lib/brain-decision-ledger.ts brainDecisionDigestExtra／
@@ -88,7 +97,7 @@ export const CONCERN_TOPICS: readonly string[] = ["階数", "築年数", "費用
 export const DIGEST_FIELDS: readonly DigestField[] = [
   // ── A: 判断の要点（毎回） ──
   { key: "ts", name: "msg_at", ja: "読んだ通の時刻", kind: "time", grasp: "out", meaning: "判断が読んだ最後のお客様の通の時刻", from: "A meta.analyzed_msg_ts", since: "2026-09-13", seen: 6317, reads: "見張り・本番・監査・台本・朝の点検", files: "action-ledger-digest・api:cron/design-knowledge", why: "grasp では欄の外の msg_at に入れる（列 analyzed_msg_ts と同じ）" },
-  { key: "intent", name: "customer_intent", ja: "お客様の意図", kind: "label", grasp: "in", leaf: "substate", meaning: "この番のお客様の意図（20字）", values: "question・desire・chat・decision・positive・negative", from: "A meta.customer_intent", since: "2026-09-13", seen: 6155, reads: "本番・監査", files: "automation-readiness・line-watch-turn・s:audit-aix-item-cleanup" },
+  { key: "intent", name: "customer_intent", ja: "お客様の意図", kind: "label", grasp: "in", leaf: "substate", meaning: "この番のお客様の意図（20字）", values: "question・desire・chat・decision・positive・negative", from: "A meta.customer_intent", since: "2026-09-13", seen: 6155, reads: "本番・監査", files: "automation-readiness・line-watch-turn・s:audit-aix-item-cleanup", set: CUSTOMER_INTENT_SET, setFrom: "app/lib/brain-core.ts の CUSTOMER_INTENTS（customer_intent の enum の門）と出力の型" },
   { key: "q", name: "questions_n", ja: "お客様の質問の数", kind: "text", grasp: "part", leaf: "substate", meaning: "お客様の質問（頭2つ・40字ずつ）", from: "A meta.customer_questions", since: "2026-09-13", seen: 6330, reads: "監査・台本", files: "s:audit-first-move・s:audit-hidden-subject・s:audit-image-turn-reach", why: "本文＝数だけ入れる", pick: (v) => (Array.isArray(v) ? v.length : null) },
   { key: "concern", name: "concern_topic", ja: "懸念の話題", kind: "text", grasp: "part", leaf: "temp_doubt", meaning: "提案物件・見積・条件への懸念（topic:object・40字）。topic は12の決まった話題・object はお客様の語", values: "審査・費用・設備・時期・ペット駐車場・駅距離・広さ", from: "A meta.customer_concern", since: "2026-09-13", seen: 1301, reads: "台本", files: "s:anatomy-aix-second-pairs", why: "object はお客様の語＝12の話題の札だけ入れる", pick: (v) => { const t = strOf(v, 60); const topic = t ? t.split(":")[0] : ""; return CONCERN_TOPICS.includes(topic) ? topic : null; } },
   { key: "cond", name: "condition_change", ja: "条件の変わり方", kind: "label", grasp: "in", leaf: "substate", meaning: "条件の変わり方の型", values: "pickup_request・area_change・equip_add・multi・rent_change・condition_relax", from: "A meta.condition_change_type", since: "2026-09-13", seen: 1009, reads: "監査", files: "s:audit-first-move・s:audit-no-unasked-promise・s:audit-rent-raise-restate" },
