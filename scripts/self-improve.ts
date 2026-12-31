@@ -798,7 +798,7 @@ async function main() {
         //   （done は「点検で線の下に戻った（」＝4点の門 #1601 の点検が自分で閉じた印・dropped は「閉じた理由:」）。止める MAP_HOLE_LEDGER_CLOSE=off
         if (flag("write") && mapHoleCloseOn()) {
           try {
-            const { data: openMh } = await sb.from("work_items").select("id, title, stage, origin, created_at, forecast_leaf, next_step").eq("origin", "found_gap").like("title", `${HOLE_TITLE_HEAD}%`).not("stage", "in", "(done,dropped)").limit(2000);
+            const { data: openMh } = await sb.from("work_items").select("id, title, stage, origin, created_at, forecast_leaf, next_step").eq("origin", "found_gap").like("title", `${HOLE_TITLE_HEAD}%`).not("stage", "in", "(done,dropped)").order("id").limit(500); // 開いた地図の穴は 12/31 に 34本（1,000行の静かな切れの外・limit-guard）
             const mhRows = (openMh ?? []) as Array<HoleOpenRow & { next_step: string | null }>;
             const at = new Date(), stamp = new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
             let closedMh = 0;
