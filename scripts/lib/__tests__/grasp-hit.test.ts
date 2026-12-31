@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   GRASP_HIT_FIELDS, GRASP_HIT_VERSION, GRASP_HIT_SOURCE, HES_NONE, SIG_ORDER, graspHitMetricOf, graspLabelOf, graspMoveOf, moveKeyOf, graspTruthOf,
   stationVerdictOf, stationsOfLabel, orderEffectOf, sigMonotoneOf, graspHitTallyOf, graspHitQualityRows, graspHitLinesOf, mindsetPartsOf, graspTurnInOfRow, GRASP_HIT_TV_COLUMNS,
-  NOT_INDEPENDENT_NOTE, type GraspTurnIn, type OrderSample,
+  NOT_INDEPENDENT_NOTE, dictSetOf, type GraspTurnIn, type OrderSample,
 } from "../grasp-hit";
 import { tableRowOutcomeOf } from "../grasp-reread";
 import { digestFieldOf } from "../../../app/lib/grasp-dictionary";
@@ -301,6 +301,36 @@ t("台本の配線 v7（#1965・朝の鎖に --hit）: 当たりの数えが落�
   assert.ok(!/process\.exit|throw /.test(catchBody), "catch の中で止めない＝grasp:substate は書く");
   assert.ok(/if \(!WRITE\) \{[^\n]*if \(hitFailed\) process\.exit\(1\); return; \}/.test(src), "書かない回も落ちた事は終わりの番号 1");
   assert.ok(/\n  if \(hitFailed\) process\.exit\(1\);\n\}/.test(src.slice(up)), "書いた後に終わりの番号 1");
+});
+
+// 2026-12-31 作業員W2（台帳 #2148 案B）: 辞書に無い札。辞書の値の組（set・#2148 案A）がある欄だけ数え、組の無い欄（値の例だけ）は数えない
+t("辞書に無い札（#2148 案B）: 組のある欄だけ数える・組の中の札（consultation も）は数えない・組の外の札と数・組の無い欄は持たない・行（quality_daily）は変えない・朝の行に出す", () => {
+  assert.deepEqual(GRASP_HIT_FIELDS.filter((d) => dictSetOf(d.key)).map((d) => d.key), ["intent"], "今は意図だけ組がある（気持ちは #2147 の後）");
+  assert.ok(dictSetOf("intent")!.includes("consultation"));
+  assert.equal(dictSetOf("emo"), null, "値の例（values）は組ではない");
+  const at0 = Date.parse("2026-11-01T01:00:00.000Z");
+  const xs = ["question", "consultation", "desire", "other_intent", "other_intent", "chat"].map((l, i) => turn({ conv: `k${i % 2}`, at: at0 + i * D, routeNode: "proposing", f: { customer_intent: l, emotion: "前向き", stage_now: "proposing" } }));
+  const g = graspHitTallyOf(xs, NOW);
+  assert.deepEqual(g.keys.intent.offDict, { n: 2, labels: { other_intent: 2 } });
+  assert.equal(g.keys.intent.read, 6, "読みの数は今まで通り");
+  assert.equal(g.keys.emo.offDict, undefined, "組の無い欄は数えない");
+  assert.equal(g.keys.sg.offDict, undefined);
+  // 本番の形: consultation は組の中＝0（案A の前は辞書の値の例に無かった）
+  const prod = graspHitTallyOf([turn({ conv: "p", at: at0, f: { customer_intent: "consultation" } })], NOW);
+  assert.deepEqual(prod.keys.intent.offDict, { n: 0, labels: {} });
+  // 行は変えない（組の数えは quality_daily に入れない＝新しい名前を作らない・意図は表の欄で行を出さない）
+  const rows = graspHitQualityRows(g, "2026-12-31");
+  assert.ok(rows.every((r) => !JSON.stringify(r.detail).includes("offDict") && !JSON.stringify(r.detail).includes("辞書に無い")));
+  assert.ok(!rows.some((r) => r.metric === graspHitMetricOf("intent")));
+  // 朝の行: 組のある欄は 0 も出す・組の無い欄には出さない
+  const lines = graspHitLinesOf(g);
+  assert.ok(lines.some((l) => l.startsWith("  意図 intent: 読み 6（") && l.endsWith("・辞書に無い札 2（other_intent 2）")), lines.join("\n"));
+  assert.ok(graspHitLinesOf(prod).some((l) => l.startsWith("  意図 intent: 読み 1（consultation 1）") && l.endsWith("・辞書に無い札 0")));
+  assert.ok(lines.filter((l) => l.includes("辞書に無い札")).length === 1, "組の無い欄の行には出さない");
+  // 悪い入力: 札が空・数・物の番は読み無しのまま数えない
+  const bad = graspHitTallyOf([turn({ conv: "b", at: at0, f: { customer_intent: "" } }), turn({ conv: "b", at: at0 + D, f: { customer_intent: 3 } }), turn({ conv: "b", at: at0 + 2 * D, f: { customer_intent: { x: 1 } } })], NOW);
+  assert.deepEqual(bad.keys.intent.offDict, { n: 0, labels: {} });
+  assert.equal(bad.keys.intent.read, 0);
 });
 
 console.log(`grasp-hit ok ${ok}`);
