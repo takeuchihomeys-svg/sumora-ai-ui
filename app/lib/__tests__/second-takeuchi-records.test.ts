@@ -176,6 +176,16 @@ console.log("③予想（問いの予想）");
   t("任せた＋オススメの無い問い→採点待ちにしない（verdict_by で分かる）", delegNoRec.verdict === null && delegNoRec.verdict_by === "owner_verdict" && delegNoRec.predicted_by === "oq.ai_verdict" && delegNoRec.note === DELEGATED_NOTE);
   t("任せたでない問いの注は空のまま", pend.note === null && rule.note === null && miss.note === null);
   t("任せたの字は owner-model-metrics と同じ", OWNER_DELEGATED === "任せた");
+  // 同じ型の守り（#2177）: 流れの点検の印の名前（check-improve-flow の VERDICT_NAMES）は全部、取り込みで採点済み（verdict_by owner_verdict）になる
+  //   ＝点検に印を足したのに取り込みを直し忘れると、ここで止まる（12/28 の「任せた」は点検と owner-model-metrics にだけ入り、取り込みに入らなかった）
+  {
+    const src = readFileSync(join(__dirname, "..", "..", "..", "scripts", "check-improve-flow.ts"), "utf8");
+    const m = src.match(/const VERDICT_NAMES = '\(([^)]*)\)'/);
+    const names = m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+    t("点検の印の名前を読めた（5つ以上）", names.length >= 5, JSON.stringify(names));
+    const unmapped = names.filter((nm) => questionPrediction({ ...q, recommended: null, ai_verdict: "予想: A｜軸: 段（stage）｜原則: 次へ（move_next_step）｜自信: 中", answer: "Bで", owner_verdict: nm }, { axes, principles, names: NAMES })?.verdict_by !== "owner_verdict");
+    t("点検の印の名前は全部、取り込みで採点済みになる（写らない名前 0）", unmapped.length === 0, JSON.stringify(unmapped));
+  }
   const open = questionPrediction({ ...q, status: "open", answered_at: null, answer: null, recommended: "A" }, { axes, principles, names: NAMES })!;
   t("答え待ちの問い: 答え無し・made_before", open.resolved_at === null && open.actual === null && open.made_before);
   t("おすすめも予想も無い問いは作らない", questionPrediction({ ...q, recommended: null, ai_verdict: null }, { axes, principles, names: NAMES }) === null);
