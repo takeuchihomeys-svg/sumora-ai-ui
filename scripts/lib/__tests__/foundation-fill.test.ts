@@ -73,5 +73,8 @@ if (fail) process.exit(1);
   if (bad.length) throw new Error(`土台の表の決まりの id が id8 でない: ${bad.join(",")}`);
   const deal = FOUNDATION_N.find((r) => r.id === "l.dealflow");
   if (!deal || deal.rules.length < 4) throw new Error(`l.dealflow の決まりが ${deal ? deal.rules.length : "行なし"} 本（4本つないだ・#769）`);
+  // 2026-12-31 #773・#776・#779（統括役）: 決まりが空だった残りの3つ（統括の入口・書き手への届き・統括の学び）にも今の P1 をつないだ＝どの土台も決まりを1本以上持つ（空に戻さない）
+  const empty = FOUNDATION_N.filter((r) => r.rules.length === 0).map((r) => r.id);
+  if (empty.length) throw new Error(`決まりが空の土台: ${empty.join(",")}（今の決まりを kb.ts --max-p=1 で引いて本文を読んでつなぐ）`);
   console.log("土台の表の決まりの id ok");
 }
