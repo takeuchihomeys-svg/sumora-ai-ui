@@ -6,9 +6,12 @@ import { join } from "node:path";
 import {
   cellOf, inThin16, THIN16_CELLS_1229, convKeyOf, examIndexOf, nearExamOf, holdoutCandidatesOf, firstPartMatchesRoute, goldCodesOf, holdoutWindowOf, slimHoldoutProblem,
   examCellsOf, holdoutSceneCounts, holdoutCellCounts, holdoutCountLine, HOLDOUT_DROP, ST2_HOLDOUT_NEAR_MS, ST2_HOLDOUT_CTX, STAFF_TEXT_JOIN,
+  ST2_HOLDOUT_VERSION, holdoutFileVersionReason, holdoutGateOf, holdoutGateLine,
   type HoldoutVecRow, type ExamTurnLite, type HoldoutProblem, type HoldoutCand,
 } from "../st2-holdout";
 import { moveUserPrompt, inputOfProblem, stateOf, type St2Problem } from "../st2-move-predict";
+import { gateSt2Job, ST2_GATE_WHY, type St2Provider } from "../st2-send-gate";
+import { maskPII } from "../../../app/lib/pii-mask";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -129,7 +132,7 @@ const ex = { id: "q7", conv: C, at: "2026-11-20T00:00:00.000Z", sub: "question:�
 t("この番としての問いは元と1字も同じ", moveUserPrompt(slim, [ex]) === moveUserPrompt(full, [ex]));
 const tgt2 = { ...ex, id: "q8", at: "2026-12-20T00:00:00.000Z" } as St2Problem;
 t("手本としての問いも元（正解を同じにした物）と1字も同じ", moveUserPrompt(tgt2, [slim]) === moveUserPrompt(tgt2, [{ ...full, accept: gold.codes, mustNot: [] }]));
-t("印: 会話ごと別・マス・薄い16マス・道・送信の時刻・版", slim.holdout.strict && slim.holdout.cell === "pickup|cost_over_budget" && slim.holdout.thin16 && slim.holdout.route === "reply" && slim.holdout.sendAt === "2026-12-01T00:05:00.000Z" && slim.holdout.version === "st2-holdout@1" && slim.holdout.key === "msg:s1");
+t("印: 会話ごと別・マス・薄い16マス・道・送信の時刻・版", slim.holdout.strict && slim.holdout.cell === "pickup|cost_over_budget" && slim.holdout.thin16 && slim.holdout.route === "reply" && slim.holdout.sendAt === "2026-12-01T00:05:00.000Z" && slim.holdout.version === "st2-holdout@2" && slim.holdout.key === "msg:s1");
 t("薄い16マスでないマスは thin16=false", !slimHoldoutProblem(full, { ...cand, cell: "pickup|pickup_waiting" }, gold, "2026-12-01T00:05:00.000Z").holdout.thin16);
 
 console.log("\n試験の問題の地図のマス（#2002 ② を金の回でも数える）");
@@ -166,7 +169,7 @@ t("試験の問題のマスの当ても頭8字と全部の id で同じ（試験
 console.log("\n数え（場面×会話ごと別・マス）");
 const mk = (id: string, sub: string, strict: boolean, route: "reply" | "aix", cell: string | null, burst = false): HoldoutProblem => ({
   id, conv: A, at: "2026-12-01T00:00:00.000Z", sub, accept: ["返信"], mustNot: [],
-  holdout: { key: `msg:${id}`, strict, node: null, substate: null, cell, thin16: inThin16(cell), vecScene: "-", route, aix: null, picker: null, burstAix: burst, sendAt: "2026-12-01T00:01:00.000Z", version: "st2-holdout@1" },
+  holdout: { key: `msg:${id}`, strict, node: null, substate: null, cell, thin16: inThin16(cell), vecScene: "-", route, aix: null, picker: null, burstAix: burst, sendAt: "2026-12-01T00:01:00.000Z", version: "st2-holdout@2" },
 });
 const ps = [mk("a", "cost:x", true, "reply", "pickup|cost_over_budget"), mk("b", "cost:y", false, "aix", null), mk("c", "ack:z", true, "reply", "pickup|cost_over_budget", true), mk("d", "", false, "reply", null)];
 const sc = holdoutSceneCounts(ps);
@@ -175,6 +178,25 @@ const cost = sc.find((c) => c.key === "cost");
 t("会話ごと別・返信・AIX の数", !!cost && cost.strict === 1 && cost.reply === 1 && cost.aix === 1 && cost.burstAix === 0);
 const cc = holdoutCellCounts(ps);
 t("マスごと（マスの無い番は「マスなし」）", JSON.stringify(cc.map((c) => [c.key, c.all])) === JSON.stringify([["pickup|cost_over_budget", 2], ["マスなし", 2]]));
+
+// 2027-01-01 W2（統括役 01/01 3時台 イ「作る所では数えるだけにして、DeepSeek 行きは送る時の関所で外してください」）: 作る所の見込みは送る時の関所と同じ数（合成の文）
+console.log("\n送る時の関所で外れる見込み（作る所では外さない・数えるだけ）");
+const gateMask = (s: string) => maskPII(s, [], { keepDates: true });
+const withText = (p: HoldoutProblem, text: string): HoldoutProblem => ({ ...p, customer: text, context: [{ s: "staff", t: "お問い合わせありがとうございます" }, { s: "customer", t: text }] });
+const gps = [
+  withText(mk("g1", "question:x", true, "reply", null), "駅から近い1Kを探しています"),
+  withText(mk("g2", "question:x", true, "reply", null), "実は借金があって審査が通るか心配です"),
+  withText(mk("g3", "question:x", false, "aix", null), "1995年3月4日生まれです"),
+];
+const gate = holdoutGateOf(gps, gateMask);
+t("DeepSeek 行き＝審査の事情 1・個人の値 1（出た順）", JSON.stringify(gate.deepseek) === JSON.stringify([[ST2_GATE_WHY.screen, 1], [ST2_GATE_WHY.pii, 1]]), JSON.stringify(gate.deepseek));
+t("OpenAI 行き＝個人の値 1 だけ（審査の事情は外さない・竹内さんの答え 2415b490）", JSON.stringify(gate.openai) === JSON.stringify([[ST2_GATE_WHY.pii, 1]]), JSON.stringify(gate.openai));
+t("数えるだけ（問題は減らさない・審査の事情の番も置き場に残る）", gps.length === 3 && gps[1].customer === "実は借金があって審査が通るか心配です");
+const sendBlocked = (to: St2Provider) => gps.filter((p) => !gateSt2Job({ p, ex: [] }, to, gateMask).send).length;
+const sumOf = (xs: Array<[string, number]>) => xs.reduce((a, [, v]) => a + v, 0);
+t("見込みは送る時の関所（gateSt2Job）が止める数と同じ（送り先ごと）", sumOf(gate.deepseek) === sendBlocked("deepseek") && sumOf(gate.openai) === sendBlocked("openai") && sendBlocked("deepseek") === 2 && sendBlocked("openai") === 1);
+t("1行は送り先ごと・訳の頭ごと", holdoutGateLine(gate) === "送る時の関所で外れる見込み（作る所では外さない・数えるだけ）: DeepSeek 行き 2（審査の事情 1・個人の値 1）｜OpenAI 行き 1（個人の値 1）", holdoutGateLine(gate));
+t("0 の時も出す（黙って外さない）", holdoutGateLine(holdoutGateOf([gps[0]], gateMask)) === "送る時の関所で外れる見込み（作る所では外さない・数えるだけ）: DeepSeek 行き 0｜OpenAI 行き 0");
 t("1行は数と名前だけ（混ざった印は有る時だけ）", holdoutCountLine(cc[0]) === "- pickup|cost_over_budget: 2（会話ごと別 2・返信 2・AIX 0・返信の番に AIX も混ざった 1）" && holdoutCountLine(cc[1]) === "- マスなし: 2（会話ごと別 0・返信 1・AIX 1）", holdoutCountLine(cc[0]));
 
 console.log("\n作る台本の守り（scripts/st2-holdout-build.ts）");
@@ -186,7 +208,11 @@ t("近さの表は本線の行だけ（A3 は数だけ1行目に出す）", code
 t("夜だけ: 時刻の門は DB に触る前", code.indexOf("nightOk(new Date())") > 0 && code.indexOf("nightOk(new Date())") < code.indexOf("createClient(url"));
 t("問題は試験と同じ作り（brain-exam-add の buildProblem）", /await import\("\.\/brain-exam-add"\)/.test(code) && code.includes("await buildProblem("));
 const iSlim = code.indexOf("return slimHoldoutProblem(");
-t("審査の事情・個人の値・最初の通の形・正解の符号の確かめは軽い形にする前", iSlim > 0 && [code.indexOf("solveScreeningSkipOf(b"), code.indexOf("problemPiiLeft(b"), code.indexOf("firstPartMatchesRoute(c.route"), code.indexOf("if (!gold.codes.length)")].every((i) => i > 0 && i < iSlim));
+t("個人の値・最初の通の形・正解の符号の確かめは軽い形にする前", iSlim > 0 && [code.indexOf("problemPiiLeft(b"), code.indexOf("firstPartMatchesRoute(c.route"), code.indexOf("if (!gold.codes.length)")].every((i) => i > 0 && i < iSlim));
+// 2027-01-01 W2（統括役 01/01 3時台 イ）: 審査の事情は作る所では外さず数えるだけ（DeepSeek 行きは送る時の関所で外す）・版を上げて前の置き場と混ぜない
+const runnerSrc = readFileSync(join(__dirname, "..", "..", "st2-move-predict.ts"), "utf8");
+t("審査の事情は作る所で外さない（送る時と同じ関所・同じ伏せで見込みを数えて置き場の gate に書く）", !/solveScreeningSkipOf|screeningSignalOfMaterial|st2TurnBlockReason|gateSt2Job|st2PoolFor/.test(code) && code.includes("const gate = holdoutGateOf(built, gateMask);") && code.includes("console.log(`  ${holdoutGateLine(gate)}`);") && code.includes("const gateMask = (s: string) => maskPII(s, [], { keepDates: true });") && runnerSrc.includes("const mask = (s: string) => maskPII(s, [], { keepDates: true });") && code.includes("dropped, skipped, gate, examCells, problems: built,"));
+t("置き場の版は @2・前の版と版の無い置き場は読まない", ST2_HOLDOUT_VERSION === "st2-holdout@2" && holdoutFileVersionReason({ version: ST2_HOLDOUT_VERSION }) === null && !!holdoutFileVersionReason({ version: "st2-holdout@1" }) && !!holdoutFileVersionReason(null) && !!holdoutFileVersionReason({}));
 t("試験の問題の前後24時間はお客様の最後の通の時刻でも確かめ直す", code.indexOf("nearExamOf(idx, c.conv, Date.parse(custIso)") > 0);
 t("LLM を呼ばない・書くのは1か所だけ・--max の試しは --out と一緒", !/callDeepSeek|openai|anthropic|setupLlmTest/i.test(code) && (code.match(/writeFileSync\(/g) ?? []).length === 1 && code.includes("if (max && write && !outArg) throw"));
 

@@ -3,7 +3,9 @@
 //   読む物: 試験の spec.json（問題の会話と時刻だけ）・conductor_turn_vectors（下の VEC_COLS だけ＝状況の文・的の文は読まない）・送信の通の時刻・お客様の最後の通と次の通の時刻・
 //     窓の中の AIX の押しの種類・buildProblem（試験と同じ作り: 申込の門・申込の書類の手前で切る・伏せる・条件と台帳をその番の時点に巻き戻す）・伏せの確かめの表示名（出さない）。
 //     buildProblem は当時のブレインの記録と竹内さんの文も読むが、軽い形には入れない（prodBrain・staffText は捨てる・正解の符号だけ残す）。
-//   外す: 審査の事情の網に当たる問題（full-record-solve-screen と同じ口・DeepSeek に渡さない決め #2097）・伏せた後に個人の値が残る問題（realmiss と同じ problemPiiLeft）。
+//   外す: 伏せた後に個人の値が残る問題（realmiss と同じ problemPiiLeft・名前も見る）。
+//   審査の事情の網に当たる問題は、作る所では外さない＝数えるだけ（統括役 01/01 3時台の答え イ・#2097・KB 7149d0c6・置き場の版 @2）。
+//     DeepSeek 行きは送る時の関所（scripts/lib/st2-send-gate.ts・共通の口 st2-llm.st2Send）で外す。見込みの数を送り先ごとに出して置き場の gate に書く
 //   本線だけ（2027-01-01 統括役 03:0x・scripts/lib/turn-row-kind.ts の分け）: 近さの表の A3 の行（追客・ほかの後・型の読めない行）は、
 //     候補にも試験の問題のマスの当てにも使わない。数だけ出す（1行目の後ろと置き場の counts.a3）
 //   出す: 数と場面・マスの名前だけ（会話の文・名前・会話 id は出さない）。--write の時だけ <exam-cache>/st2-holdout/holdout.json（伏せた問題・試験には足さない）
@@ -17,9 +19,10 @@ import { fetchAllRows } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, TURN_ROW_SELECT, withoutTurn } from "./lib/turn-row-kind";
+import { maskPII } from "../app/lib/pii-mask";
 import {
   HOLDOUT_DROP, HOLDOUT_SKIP, ST2_HOLDOUT_DIR, ST2_HOLDOUT_FILE, ST2_HOLDOUT_NEAR_MS, ST2_HOLDOUT_SINCE, ST2_HOLDOUT_VERSION,
-  examCellsOf, examIndexOf, firstPartMatchesRoute, goldCodesOf, holdoutCandidatesOf, holdoutCellCounts, holdoutCountLine, holdoutSceneCounts, holdoutWindowOf, inThin16, nearExamOf, slimHoldoutProblem,
+  examCellsOf, examIndexOf, firstPartMatchesRoute, goldCodesOf, holdoutGateLine, holdoutGateOf, holdoutCandidatesOf, holdoutCellCounts, holdoutCountLine, holdoutSceneCounts, holdoutWindowOf, inThin16, nearExamOf, slimHoldoutProblem,
   type ExamTurnLite, type HoldoutCand, type HoldoutFile, type HoldoutProblem, type HoldoutVecRow,
 } from "./lib/st2-holdout";
 import type { St2Problem } from "./lib/st2-move-predict";
@@ -90,8 +93,7 @@ async function main() {
 
   const { buildProblem } = await import("./brain-exam-add"); // 台本の入口（require.main）は走らない＝問題を作る部品だけ
   const { problemPiiLeft } = await import("./lib/realmiss-table");
-  const { solveScreeningSkipOf } = await import("./lib/full-record-solve-screen");
-  const { screeningSignalOfMaterial } = await import("../app/lib/screening-static-texts");
+  // 審査の事情は作る所では外さない（@2・下の「送る時の関所で外れる見込み」で数えるだけ）
   const idx = examIndexOf(exam);
   let errors = 0;
 
@@ -117,8 +119,7 @@ async function main() {
     if (al.error) throw new Error(al.error.message);
     const b = await buildProblem({ id: `h-${c.sendId}`, type: "st2-holdout", source: "st2-holdout", conv: c.conv, at: custIso, accept: [], why: "取っておいた竹内さんの番（#1639 ②・試験に足さない）" } as never);
     if (typeof b === "string") return b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24);
-    const screen = solveScreeningSkipOf(b as never, screeningSignalOfMaterial); // 審査の事情の材料（伏せた後）＝DeepSeek に渡さない（#2097 の DeepSeek の回と同じ）
-    if (screen) return screen;
+    // 審査の事情はここでは外さない（統括役 01/01 3時台 イ）＝DeepSeek 行きは送る時の関所で外す
     const cv = await sb.from("conversations").select("customer_name").eq("id", c.conv).maybeSingle(); // 伏せの確かめだけ（出さない）
     const raw = String((cv.data as { customer_name?: string | null } | null)?.customer_name ?? "");
     if (problemPiiLeft(b as never, [raw, ...raw.split(/[\s　]+/)])) return HOLDOUT_SKIP.pii;
@@ -149,7 +150,12 @@ async function main() {
   const built = results.filter((r): r is HoldoutProblem => typeof r !== "string");
   const skipped = tally(results.filter((r): r is string => typeof r === "string"));
   const thin = built.filter((p) => p.holdout.thin16);
+  // 2027-01-01 W2（統括役 01/01 3時台 イ「作る所では数えるだけにして、DeepSeek 行きは送る時の関所で外してください」）:
+  //   送る時と同じ関所・同じ伏せ（台本 st2-move-predict の mask と同じ）で、外れる見込みを送り先ごとに数える（作る所では外さない）
+  const gateMask = (s: string) => maskPII(s, [], { keepDates: true });
+  const gate = holdoutGateOf(built, gateMask);
   console.log(`  作れた ${built.length}/${todo.length}（会話ごと別 ${built.filter((p) => p.holdout.strict).length}・薄い16マス ${thin.length}・返信の番に AIX も混ざった ${built.filter((p) => p.holdout.burstAix).length}・${Math.round((Date.now() - t0) / 1000)}秒）・作れなかった ${line(skipped)}`);
+  console.log(`  ${holdoutGateLine(gate)}`);
   console.log("  場面ごと（試験の sub の頭）:");
   for (const c of holdoutSceneCounts(built)) console.log(`  ${holdoutCountLine(c)}`);
   console.log("  薄い16マス（#2002 ②）:");
@@ -163,7 +169,7 @@ async function main() {
   const file: HoldoutFile = {
     version: ST2_HOLDOUT_VERSION, builtAt: new Date().toISOString(), since: ST2_HOLDOUT_SINCE, nearMs: ST2_HOLDOUT_NEAR_MS,
     counts: { vecRows: rows.length, cands: cands.length, built: built.length, strict: built.filter((p) => p.holdout.strict).length, thin16: thin.length, ...(a3TotalOf(a3) ? { a3 } : {}) },
-    dropped, skipped, examCells, problems: built,
+    dropped, skipped, gate, examCells, problems: built,
   };
   writeFileSync(out, JSON.stringify(file));
   console.log(`  書いた: ${outArg ? out : `<exam-cache>/${ST2_HOLDOUT_DIR}/${ST2_HOLDOUT_FILE}`}（伏せた問題 ${built.length}・試験には足さない）`);

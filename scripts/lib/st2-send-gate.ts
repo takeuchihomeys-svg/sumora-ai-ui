@@ -34,6 +34,8 @@ export const ST2_GATE_VERSION = "st2-send-gate@1";
 export type St2Provider = "deepseek" | "openai";
 /** 送り先の名前（画面の1行に出す） */
 export const ST2_PROVIDER_JA: Readonly<Record<St2Provider, string>> = { deepseek: "DeepSeek", openai: "OpenAI" };
+/** 送り先の全部（見込みを送り先ごとに並べる時の順） */
+export const ST2_PROVIDERS: readonly St2Provider[] = ["deepseek", "openai"];
 
 /** モデルの名前から送り先を決める（分からない名前＝null＝送らない） */
 export function st2ProviderOf(model: string | null | undefined): St2Provider | null {
