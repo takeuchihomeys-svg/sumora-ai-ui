@@ -20,7 +20,7 @@ type Section = ReturnType<typeof routeBriefSection>;
 
 // 足す行（合うの列の外）＝正本の足すの列から（決め打ちしない）
 const ADD_PAIRS = [...new Set(Object.entries(SUBSTATE_ALSO_AT_ADD).flatMap(([id, xs]) => xs.filter((x) => !(SUBSTATE_ALSO_AT[id] ?? []).includes(x)).map((x) => `${id}@${x}`)))].sort();
-ok("足す行は 6 つ（正本の足すの列）", ADD_PAIRS.length === 6, ADD_PAIRS);
+ok("足す行は 5 つ（正本の足すの列・01/01 イで網 v2 の札だけの 審査の不安@ピックアップ を外した）", ADD_PAIRS.length === 5 && !ADD_PAIRS.includes("apply_screening_worry@pickup"), ADD_PAIRS);
 ok("足す行の札はどれも許しの名簿（v1・v2）の外", ADD_PAIRS.every((p) => { const id = p.split("@")[0]; return !SUBSTATE_ALLOW_DEFAULT.includes(id) && !SUBSTATE_ALLOW_DEFAULT_V2.includes(id); }), ADD_PAIRS);
 
 const ROLES = Object.keys(ROLE_TO_PROD_EL) as SubRole[];
@@ -51,7 +51,7 @@ function compare(base: Env) {
 // ① 本番と同じ形（隣の駅 on・網 v1 の許しの名簿）
 const prod = compare({ ROUTE_SUBSTATE_ALSO_AT: "on" });
 ok(`本番の形: 書き手に渡る欄と字は全通りで同じ（${prod.combos} 通り・欄の差 0・字の差 0）`, prod.sectionDiff === 0 && prod.writerDiff === 0, prod.bad);
-ok("本番の形: 変わるのは at_match だけで、足す行の 札@駅 の6つちょうど（空の試験でない）", prod.atDiff > 0 && JSON.stringify(prod.atPairs) === JSON.stringify(ADD_PAIRS), prod.atPairs);
+ok("本番の形: 変わるのは at_match だけで、足す行の 札@駅 の5つちょうど（空の試験でない）", prod.atDiff > 0 && JSON.stringify(prod.atPairs) === JSON.stringify(ADD_PAIRS), prod.atPairs);
 ok("本番の形: 使える状態（usable）は on でも出る（書き手に渡る欄そのものは作られている＝比べが空でない）", prod.usableAny > 0, prod.usableAny);
 // ② 網 v2 の許しの名簿（ROUTE_SUBSTATE_NET_V2=on）・少ない状態も使う（ROUTE_SUBSTATE_FEW=on）でも同じ
 for (const extra of [{ ROUTE_SUBSTATE_NET_V2: "on" }, { ROUTE_SUBSTATE_FEW: "on" }, { ROUTE_SUBSTATE_NET_V2: "on", ROUTE_SUBSTATE_FEW: "on" }] as Env[]) {

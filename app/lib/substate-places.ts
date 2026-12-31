@@ -32,13 +32,17 @@
 //      判断書の「合う」に足す行（列 matchAdd）を、スイッチ SUBSTATE_MATCH_ADD（既定 off・段で読む・ROUTE_SUBSTATE_ALSO_AT の入れ子）の時だけ足す。今の match・material・either の列は1字も変えない。
 //      線（11/27 #804 と同じ）: 竹内さん本人の番で、全部の記録（conductor_turn_vectors の writer takeuchi・7/11〜・札は表の正本＝LLM の札と網 v2）に2番以上。
 //        従業員の番と判断書の網の札（12/31 朝の数えの置き場の外 33）だけでは足さない（地図は竹内さんの地図・KB b1c37024・P0 2e164f41）。行ごとの数は full。
-//      12/31 の数え（全部の記録）: 足す 6＝apply_screening_worry@hearing 2番2会話・@inquiry 2・2・proposing_liked_one@pickup 3・3（この3つは #804 の材料の行）・
-//        cost_over_budget@pickup 4・4・apply_screening_worry@pickup 5・5（札は網 v2 だけ）・proposing_liked_one@viewing_arrange 7・7。
-//        足さない 3: apply_screening_worry@interested（全部の記録で 1番＝線に届かない・材料の行は #804 のまま）・viewing_dates@interested 3・3 と proposing_considering@pickup 2・2
-//        （線には届くが書き手に届く札＝許しの名簿 v2・v1 → 書き手の字が変わる＝対の試験が要る・問題の候補は台帳 #2175）。
+//      12/31 の数え（全部の記録）: 足す 5＝apply_screening_worry@hearing 2番2会話・@inquiry 2・2・proposing_liked_one@pickup 3・3（この3つは #804 の材料の行）・
+//        cost_over_budget@pickup 4・4・proposing_liked_one@viewing_arrange 7・7。
+//        足さない 4: apply_screening_worry@interested（全部の記録で 1番＝線に届かない・材料の行は #804 のまま）・viewing_dates@interested 3・3 と proposing_considering@pickup 2・2
+//        （線には届くが書き手に届く札＝許しの名簿 v2・v1 → 書き手の字が変わる＝対の試験が要る・問題の候補は台帳 #2175）・
+//        apply_screening_worry@pickup 5・5（札が網 v2 だけ＝LLM の札 0）。01/01 0時台 統括役「イ です。網 v2 の札だけの行（審査の不安@ピックアップ 0／5）を外して5行に」
+//        「「網が自分で付けた札だけで置き場を足さない」の狙いは、網が自分の札で自分の置き場を増やす輪を作らない事です。LLM の札が1つでもある行（審査の不安@ヒアリング 1／1）は
+//        網だけではないので残します」＝線に LLM の札 1つ以上（SUBSTATE_MATCH_ADD_MIN_LLM）を足し、自己点検 (c) で止める。
 //      書き手に届く欄（turn_aim・mid_aim・plants・phrasing・routeAimNoteForWriter・compose-brief-roles の route）は usable（許しの名簿）だけで決まる＝足す行の札は名簿の外
 //        （自己点検 (c) が止める・試験 substate-match-add.test.ts が全通りで止める）。ROUTE_SUBSTATE_ALLOW=all にすると足す行も書き手に届く（その時は対の試験）。
-//      葉: 足す行のうち 5 は葉（作戦の表・本番 off）に無い。段が on の時は (b) に数えて赤（葉と合うの食い違いを隠さない）＝on の前か後に葉の側の行が要る。
+//      葉: 足す行のうち 4 は葉（作戦の表・本番 off）に無い。段が on の時は (b) に数えて赤（葉と合うの食い違いを隠さない）＝on の前か後に葉の側の行が要る
+//        （01/01 0時台 統括役: 朝の段上げで on にしない・葉の側の行は統括役が昼に候補を読んで決める）。
 //      理解の書面（決まり8 の4点）: ① 形＝順の手でも分かれ道でもない・1つの事実の表に行を足すだけ（状態は駅の中の分かれ道で駅の次の一手か申込に合流＝今のまま）
 //        ② 前提＝入口は判断書の札と地図の駅・出口は判断書の at_match（記録）・brain-core の印 substate_also_at（記録）・朝の数え（覆い）。例外: 隣の駅 off は足さない（入れ子）・申込の後は地図の外
 //        ③ 入れ物＝この表に列 matchAdd と数 full を足す（今の列ではスイッチで足す置き場を表せない）④ 言い直し（私の言い直し）＝「竹内さん本人の番で全部の記録に2番以上出た置き場だけを、
@@ -102,7 +106,7 @@ export const SUBSTATE_PLACES: readonly SubstatePlaceRow[] = Object.freeze([
   { id: "proposing_liked_one", place: "pickup", match: false, material: true, n: 2, why: `${W804}: 1件に好意がピックアップ 2・${W2175}: 3番 3会話`, matchAdd: true, full: { turns: 3, convs: 3, llm: 2, net: 1 } },
   // 足す行だけ（#2175 ③-3 (a)・判断書の合うにスイッチで足す・材料の候補には出さない）。足さない 2（viewing_dates@interested・proposing_considering@pickup）は書き手に届く札＝対の試験の後
   { id: "cost_over_budget", place: "pickup", match: false, material: false, n: 4, why: `${W2175}: 4番 4会話（札は LLM 4）`, matchAdd: true, full: { turns: 4, convs: 4, llm: 4, net: 0 } },
-  { id: "apply_screening_worry", place: "pickup", match: false, material: false, n: 5, why: `${W2175}: 5番 5会話（札は網 v2 だけ・7/11 より前の 1番は数えない）`, matchAdd: true, full: { turns: 5, convs: 5, llm: 0, net: 5 } },
+  // #2175 イ（01/01 0時台 統括役）: apply_screening_worry@pickup は全部の記録で 5番 5会話だが札は網 v2 だけ（LLM 0・net 5）＝網が自分の札で自分の置き場を増やす輪を作らない＝足す行にしない
   { id: "proposing_liked_one", place: "viewing_arrange", match: false, material: false, n: 7, why: `${W2175}: 7番 7会話（札は LLM 7）`, matchAdd: true, full: { turns: 7, convs: 7, llm: 7, net: 0 } },
 ].map((r) => Object.freeze(r.full ? { ...r, full: Object.freeze({ ...r.full }) } : r)));
 
@@ -129,6 +133,9 @@ export const SUBSTATE_PLACEABLE_ALSO_AT: Readonly<Record<string, readonly string
 export const SUBSTATE_MATCH_ADD_ALSO_AT: Readonly<Record<string, readonly string[]>> = substateAlsoAtOf("match_add");
 /** 2026-12-31 #2175: 足す行の線（11/27 #804 と同じ＝竹内さん本人の番で2番以上・1番だけの物は足さない＝揺れを置き場にしない） */
 export const SUBSTATE_MATCH_ADD_MIN_TURNS = 2;
+/** 2027-01-01 #2175 イ（統括役 01/01 0時台「網が自分で付けた札だけで置き場を足さない」の狙いは、網が自分の札で自分の置き場を増やす輪を作らない事）:
+ *  足す行の札のうち LLM の付け直しの札が1つ以上（網 v2 の札だけの行は足さない・LLM の札が1つでもあれば網だけではない） */
+export const SUBSTATE_MATCH_ADD_MIN_LLM = 1;
 
 // ─── 自己点検（純関数・表は呼ぶ側が渡す）─────────────────────────────
 export type SubstatePlacesLeaf = { id: string; stations: readonly string[]; branches?: readonly string[] };
@@ -206,10 +213,11 @@ export function substatePlacesCheckOf(i: SubstatePlacesCheckIn): SubstatePlacesC
     if (!i.mapPlaces.has(r.place)) badRows.push(`${k}: 地図に無い置き場`);
     if (!r.match && !r.material && r.matchAdd !== true) badRows.push(`${k}: どの読み手の列も無い`);
     if (r.material && i.tableOnly.has(r.id)) badRows.push(`${k}: 表の札だけの状態に材料の列`);
-    // 2026-12-31 #2175: 足す行の形（合うと両方・線に届かない・書き手に届く札・表の札だけの状態）
+    // 2026-12-31 #2175: 足す行の形（合うと両方・線に届かない・書き手に届く札・表の札だけの状態・01/01 イ: 札が網 v2 だけ）
     if (r.matchAdd === true) {
       if (r.match) badRows.push(`${k}: 合うと足すの両方`);
       if (!(r.full && Number.isInteger(r.full.turns) && r.full.turns >= SUBSTATE_MATCH_ADD_MIN_TURNS)) badRows.push(`${k}: 足す行が全部の記録で${SUBSTATE_MATCH_ADD_MIN_TURNS}番に届かない`);
+      if (r.full && !(Number.isInteger(r.full.llm) && r.full.llm >= SUBSTATE_MATCH_ADD_MIN_LLM)) badRows.push(`${k}: 足す行の札が網 v2 だけ（LLM の札が${SUBSTATE_MATCH_ADD_MIN_LLM}つに届かない＝網が自分の札で置き場を増やす輪）`);
       if (i.writerAllow?.has(r.id)) badRows.push(`${k}: 足す行の札が書き手に届く（許しの名簿）`);
       if (i.tableOnly.has(r.id)) badRows.push(`${k}: 表の札だけの状態に足す行`);
     }
