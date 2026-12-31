@@ -1223,4 +1223,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "line-webhook-text.ts に除外を入れる直しは誰に頼むか", gold: ["d4a60edf"], from: "decision-1230" },
   { q: "申込の後の下書きの扉を LINE の受け口でも効かせるには", gold: ["d4a60edf"], from: "decision-1230" },
   { q: "Claude が触らないファイルの直しが要る時の頼み方", gold: ["d4a60edf"], ho: true, from: "decision-1230" },
+  // ef2faeff（01/01 0時台 竹内さん・試験が質を上げる形か・土台・仕組みをかなり強化）
+  { q: "試験で悪化0なのに本番の影の比べで当たりが減るスイッチはどう扱うか", gold: ["ef2faeff"], from: "decision-0101" },
+  { q: "段上げの前に本番の影の当たり（off_hit と on_hit）を見るのはなぜか", gold: ["ef2faeff"], from: "decision-0101" },
+  { q: "試験はちゃんと質が上がるように試験されているのか", gold: ["ef2faeff"], ho: true, from: "decision-0101" },
 ];
