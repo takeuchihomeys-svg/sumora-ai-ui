@@ -1227,4 +1227,11 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "試験で悪化0なのに本番の影の比べで当たりが減るスイッチはどう扱うか", gold: ["ef2faeff"], from: "decision-0101" },
   { q: "段上げの前に本番の影の当たり（off_hit と on_hit）を見るのはなぜか", gold: ["ef2faeff"], from: "decision-0101" },
   { q: "試験はちゃんと質が上がるように試験されているのか", gold: ["ef2faeff"], ho: true, from: "decision-0101" },
+  // 4dd44b52（01/01 0時台 竹内さん・試験は質を上げる物でもあり試験する物でもある・絶対的）
+  { q: "試験は悪くならないかを見るだけでよいのか、質を上げる物なのか", gold: ["4dd44b52"], from: "decision-0101" },
+  { q: "試験の足りない部分が見つかった時に強化・作成できる仕組みと第2の竹内との連携", gold: ["4dd44b52"], from: "decision-0101" },
+  { q: "なぜ今まで試験で質を上げる形にしなかったのか", gold: ["4dd44b52"], ho: true, from: "decision-0101" },
+  // 1986c79e（01/01 0時台 竹内さん・影は段上げの候補だけ本番と同じ OpenAI で・1日 $2）
+  { q: "影の比べを OpenAI で回すのはどのスイッチか・1日の上限はいくらか", gold: ["1986c79e"], from: "decision-0101" },
+  { q: "BRAIN_SHADOW_PROVIDER は DeepSeek のままでよいか", gold: ["1986c79e"], ho: true, from: "decision-0101" },
 ];
