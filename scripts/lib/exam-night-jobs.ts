@@ -506,6 +506,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },
+    // 2026-12-31 統括役（台帳 #1922）: 影の比べで割れた番→試験の問題の取り込みを見るだけで回す（DB にも spec.json にも書かない・LLM 0・影の行と見張りの番だけ読む）。
+    //   書くのは回の記録（exam-cache/shadow-intake/runs.jsonl・数だけ）と迷う物の一覧だけ。足す（--apply＝spec.json と question_id）のは朝の段上げの手順5
+    //   （正解は人が決める・exam-night の作業ツリーを晩に汚さない）。12/10 の手の .sh だけで 12/11〜12/26 の割れた番 113 が問題にならなかった。
+    //   流れの点検の行 shadow_split_to_exam が回の記録を読む（記録が無い・古い・失敗・足す番が残ったまま、で赤）
+    { name: "影の比べで割れた番→試験の問題（見るだけ・shadow-intake/runs.jsonl・#1922）", args: ["scripts/shadow-exam-intake.ts", "--days=7"], timeoutMin: 5 },
     // 2026-11-29 作業員L: 最後に置く（作業員A の audit-night-results --lessons-out の後＝その晩の json を読む）
     // 2026-11-29 作業員L: 作業員A の audit-night-results --lessons-out（同じ印の頭の -exam-lessons.json）も読む（無ければ今まで通り・A の仕事はこの前に置く）
     { name: "試験の外れ→統括の学びの下書き", args: ["scripts/exam-lessons-shadow.ts", "--days=7", "--write", `--from=${jsonPath.replace(/\.json$/, "-exam-lessons.json")}`], timeoutMin: 5 },

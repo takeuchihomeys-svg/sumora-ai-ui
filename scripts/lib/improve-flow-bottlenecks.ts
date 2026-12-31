@@ -23,6 +23,7 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner,
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
+import type { IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
 import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
@@ -248,6 +249,8 @@ export type FlowFacts = {
   reflection?: ReflectionFlowFact | null;
   /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（exam-cache/all-tests-night.json）。無ければ null・読んでいなければ undefined */
   allTests?: AllTestsFact | null;
+  /** 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（scripts/shadow-exam-intake.ts が書く exam-cache/shadow-intake/runs.jsonl）。読めない時は null */
+  shadowIntake?: IntakeFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
   /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
@@ -966,6 +969,25 @@ export function mapChildrenStaleVerdict(f: MapPillarFact | null | undefined): { 
   return { state: "ok", why: `${MAP_CHILD_STALE_DAYS}日動かない柱4 の子 0${tail}` };
 }
 
+/** 2026-12-31 統括役（台帳 #1922）: 影で割れた番→試験の問題の取り込みの判断（決まりは scripts/lib/shadow-exam-intake.ts の「回の記録」）。
+ *  回の記録が無い＝晩の鎖の手が回っていない（12/10 の手の .sh だけだった型）・最後の回が古い＝鎖が止まった・最後の回の失敗（12/31 朝の --apply の ENOENT の型）・
+ *  足す番が残ったまま（朝の段上げの手順5の --apply が無い）で赤。時間の線は SHADOW_INTAKE_STALE_HOURS（48時間＝晩の回の間＋朝の段上げの余り） */
+export const SHADOW_INTAKE_STALE_HOURS = 48;
+export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: number): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "読んでいない" };
+  const hm = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+  const ago = (iso: string) => Math.round((nowMs - Date.parse(iso)) / H);
+  if (f === null || !f.runs || !f.last) return { state: "bad", why: "影の取り込みの回の記録が無い（exam-cache/shadow-intake/runs.jsonl）＝晩の鎖の手（影で割れた番→試験の問題）が回っていない", stall: "not_shipped" };
+  const L = f.last;
+  if (ago(L.at) > SHADOW_INTAKE_STALE_HOURS) return { state: "bad", why: `影の取り込みの最後の回が ${hm(L.at)}（${ago(L.at)}時間前）＝晩の鎖の手が止まった`, stall: "owner_stalled" };
+  if (L.error) return { state: "bad", why: `影の取り込みの最後の回（${L.mode === "apply" ? "足す" : "見る"}・${hm(L.at)}）が失敗: ${L.error.slice(0, 80)}`, stall: "owner_stalled" };
+  const tail = `｜最後の回 ${hm(L.at)}（${L.mode === "apply" ? "足す" : "見る"}）・違った番 ${L.groups}・足す ${L.add}・もう問題がある ${L.have}・迷う ${L.doubt}・落とす ${L.drop}${f.lastApplyAt ? `・最後に足した ${hm(f.lastApplyAt)}` : "・まだ足した回が無い"}`;
+  if (f.pendingSince && ago(f.pendingSince) > SHADOW_INTAKE_STALE_HOURS) {
+    return { state: "bad", why: `足す番 ${f.pendingAdd} が ${hm(f.pendingSince)} から ${ago(f.pendingSince)}時間 試験の問題になっていない（朝の段上げの手順5の --apply が無い）${tail}`, stall: "owner_stalled" };
+  }
+  return { state: "ok", why: `${f.pendingSince ? `足す番 ${f.pendingAdd} は ${ago(f.pendingSince)}時間（${SHADOW_INTAKE_STALE_HOURS}時間まで待つ）` : "足す番は残っていない"}${tail}` };
+}
+
 export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "watch_running",
@@ -981,6 +1003,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (f.tablePct > 0 && !f.watch.names) return { state: "bad", why: `表に pct が ${f.tablePct}本あるのに見張った本数が0` };
       return { state: "ok", why: `${f.watch.day}・${f.watch.mode}・見た ${f.watch.names ?? 0}本・判断できた ${f.watch.judged ?? 0}本` };
     },
+  },
+  {
+    // 2026-12-31 統括役（台帳 #1922・流れの点検の新しい形の詰まり）: 影の比べで割れた番を試験の問題にする入口が 12/10 から回っておらず、12/11〜12/26 の割れた番 113 の
+    //   question_id が 0・12/31 朝の --apply は道の空白で ENOENT（5d3908052）。誰も回していない事が見えなかった＝回の記録とこの行で見える所にする（上の shadowIntakeVerdict の注）
+    id: "shadow_split_to_exam",
+    label: "影の比べで割れた番が2日以内に試験の問題になる（晩の鎖が見て記録・朝の段上げで足す）",
+    must: `exam-cache/shadow-intake/runs.jsonl の最後の回が ${SHADOW_INTAKE_STALE_HOURS}時間以内・失敗なし・足す番が残ったまま ${SHADOW_INTAKE_STALE_HOURS}時間を越えない`,
+    owner: "統括役",
+    next: "足す番が残る: exam-night で npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --days=7 --apply（spec.json の変更は次の束でコミット）。記録が無い・古い: 晩の鎖の手（exam-night-jobs の影の取り込み）と係の記録を見る。失敗: 記録の error と brain-exam-add の飛ばした理由を見る",
+    kb: ["8b3214af", "d314089a"],
+    ledgerItem: 1922,
+    judge: (f) => shadowIntakeVerdict(f.shadowIntake, f.nowMs),
   },
   {
     id: "exam_results_in_db",

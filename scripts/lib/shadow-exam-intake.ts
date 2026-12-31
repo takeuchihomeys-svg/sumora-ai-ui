@@ -105,3 +105,44 @@ export function existingQuestionOf(spec: ReadonlyArray<{ id: string; conv: strin
   const t = ms(at);
   return spec.find((s) => s.conv === conv && Math.abs(ms(s.at) - t) < 60_000)?.id ?? null;
 }
+
+// ── 回の記録（2026-12-31 統括役・台帳 #1922）──────────────────────────────
+// 影で割れた番を試験の問題にする入口は 12/10 の手の .sh だけで、12/11〜12/26 の割れた番 113 の question_id が 0 だった（誰も回していないのが見えなかった）。
+// 形（決まり8 ①）: 順に行う手＝晩の鎖が見るだけで回し（見る＝DB にも spec.json にも書かない）→ 朝の段上げの手順5が --apply で足す（正解は人が決める・
+//   exam-night の作業ツリーを晩に汚さない）。どちらの回も1行の記録を残し、流れの点検の行 shadow_split_to_exam がその記録を読む（記録が無い・古い・
+//   失敗・足す番が残ったまま、で赤）。記録は数だけ（会話の id も本文も入れない）
+/** 取り込みの1回の記録（<exam-cache>/shadow-intake/runs.jsonl に1行） */
+export type IntakeRun = { at: string; mode: "see" | "apply"; days: number; groups: number; add: number; have: number; doubt: number; drop: number; wrote: number | null; error: string | null };
+export const INTAKE_RUNS_FILE = "shadow-intake/runs.jsonl";
+const num0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** 記録の文を読む（壊れた行・形の違う行は飛ばす・時刻の古い順） */
+export function parseIntakeRuns(text: string): IntakeRun[] {
+  const out: IntakeRun[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const j = JSON.parse(line) as Partial<IntakeRun>;
+      if (typeof j.at !== "string" || !Number.isFinite(Date.parse(j.at)) || (j.mode !== "see" && j.mode !== "apply")) continue;
+      out.push({ at: j.at, mode: j.mode, days: num0(j.days), groups: num0(j.groups), add: num0(j.add), have: num0(j.have), doubt: num0(j.doubt), drop: num0(j.drop),
+        wrote: typeof j.wrote === "number" ? j.wrote : null, error: typeof j.error === "string" && j.error ? j.error : null });
+    } catch { /* 壊れた行は飛ばす */ }
+  }
+  return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+/** 流れの点検の事実: 回の数・最後の回・最後に足した（--apply が通った）時刻・足す番が残り始めた時刻（最後の --apply の後で、足す番が続いている最初の回）・最後の回の失敗 */
+export type IntakeFact = { runs: number; last: IntakeRun | null; lastApplyAt: string | null; pendingSince: string | null; pendingAdd: number };
+export function intakeFactOf(runs: ReadonlyArray<IntakeRun>): IntakeFact {
+  const rs = [...runs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const last = rs.length ? rs[rs.length - 1] : null;
+  let lastApplyAt: string | null = null;
+  for (const r of rs) if (r.mode === "apply" && !r.error) lastApplyAt = r.at;
+  // 足す番が残り始めた時刻: 最後から遡り、足す番が 0 でない回が続く所の一番前（最後の --apply より後だけ）
+  let pendingSince: string | null = null;
+  for (let i = rs.length - 1; i >= 0; i--) {
+    const r = rs[i];
+    if (lastApplyAt && Date.parse(r.at) <= Date.parse(lastApplyAt)) break;
+    if (r.error || r.add <= 0) break;
+    pendingSince = r.at;
+  }
+  return { runs: rs.length, last, lastApplyAt, pendingSince, pendingAdd: last && !last.error ? last.add : 0 };
+}

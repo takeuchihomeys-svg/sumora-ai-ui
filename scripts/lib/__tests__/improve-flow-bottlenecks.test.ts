@@ -18,6 +18,8 @@ import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)
 import { coreRowFacts } from "../../check-improve-flow"; // 12/25 W2（#473）: 芯の物差しの行の読み
 import { backdataFacts } from "../../check-improve-flow"; // 12/26 W2（#1764 ②）: バックデータの毎朝の点検の行の読み
 import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
+import { shadowIntakeVerdict, SHADOW_INTAKE_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/31 統括役（#1922）: 影で割れた番→試験の問題
+import { intakeFactOf, type IntakeRun } from "../shadow-exam-intake";
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
 import { gateBeforeMergeVerdict } from "../improve-flow-bottlenecks"; // 12/30 統括役（#2113）: 合流の前に関所を回したか
@@ -223,6 +225,8 @@ const green: FlowFacts = {
   // 12/31 W2（#2061）: 決めを引く形の数えで、どの持ち方にも当たらない問題 0 の形（1時間前の晩・日付だけの 64問は全部ほかの持ち方が持つ）
   goldCiteForms: { at: new Date(NOW - 3_600_000).toISOString(), error: null, citeForms: { problems: 669, citing: 196, places: 349,
     byForm: { id: 135, "日付＋言葉": 28, "日付＋段": 0, "日付だけ": 64, "言葉だけ": 3 }, unheldByForm: { id: 0, "日付＋言葉": 0, "日付＋段": 0, "日付だけ": 0, "言葉だけ": 0 }, unheld: [], unreadForms: [] } },
+  // 12/31 統括役（#1922）: 影の取り込みの晩の回（見るだけ）が1時間前・足す番は残っていない形
+  shadowIntake: { runs: 1, last: { at: new Date(NOW - 3_600_000).toISOString(), mode: "see", days: 7, groups: 5, add: 0, have: 1, doubt: 1, drop: 3, wrote: null, error: null }, lastApplyAt: null, pendingSince: null, pendingAdd: 0 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2404,4 +2408,32 @@ t("決めを引く形: どの持ち方にも当たらない問題 0＝緑・当�
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/goldCiteForms: goldCiteFormsFacts\(\)/.test(src) && /readCacheJson\(cache, "problem-decisions-retired\.json"\)/.test(src), "collectFlowFacts で読む（ファイル1つ）");
+});
+
+// ── 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題（shadow_split_to_exam） ──
+t("影の取り込み: 記録が無い＝赤（出せていない）・古い／失敗／足す番が48時間残る＝赤（止まっている）・それ以外は緑で数を出す", () => {
+  const NOWI = Date.parse("2026-12-31T03:00:00.000Z"); // JST 12/31 12:00
+  const run = (at: string, o: Partial<IntakeRun> = {}): IntakeRun => ({ at, mode: "see", days: 7, groups: 15, add: 1, have: 2, doubt: 1, drop: 11, wrote: null, error: null, ...o });
+  assert.equal(shadowIntakeVerdict(undefined, NOWI).state, "unknown");
+  const none = shadowIntakeVerdict(null, NOWI);
+  assert.equal(none.state, "bad"); assert.equal(none.stall, "not_shipped"); assert.ok(/回の記録が無い/.test(none.why));
+  assert.equal(shadowIntakeVerdict(intakeFactOf([]), NOWI).state, "bad", "空の記録も赤");
+  const old = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 0 })]), NOWI);
+  assert.equal(old.state, "bad"); assert.equal(old.stall, "owner_stalled"); assert.ok(/止まった/.test(old.why), old.why);
+  const err = shadowIntakeVerdict(intakeFactOf([run("2026-12-31T00:10:00.000Z", { mode: "apply", error: "brain-exam-add --add-batch が失敗（1）" })]), NOWI);
+  assert.equal(err.state, "bad"); assert.ok(/失敗/.test(err.why) && /足す/.test(err.why), err.why);
+  // 足す番が 12/28 22:30 から続く（足す回なし）＝赤・12/30 22:30 からなら待つ（緑）
+  const pend = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z"), run("2026-12-29T13:30:00.000Z"), run("2026-12-30T13:30:00.000Z", { add: 3 })]), NOWI);
+  assert.equal(pend.state, "bad"); assert.ok(/足す番 3/.test(pend.why) && /--apply が無い/.test(pend.why), pend.why);
+  const wait = shadowIntakeVerdict(intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 0 }), run("2026-12-30T13:30:00.000Z", { add: 1 })]), NOWI);
+  assert.equal(wait.state, "ok"); assert.ok(/48時間まで待つ/.test(wait.why) && /違った番 15・足す 1・もう問題がある 2・迷う 1・落とす 11/.test(wait.why), wait.why);
+  // 朝に足した後は残りなし（緑）
+  const done = shadowIntakeVerdict(intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 2 }), run("2026-12-30T00:10:00.000Z", { mode: "apply", add: 2, wrote: 2 }), run("2026-12-30T13:30:00.000Z", { add: 0 })]), NOWI);
+  assert.equal(done.state, "ok"); assert.ok(/足す番は残っていない/.test(done.why) && /最後に足した 12\/30 09:10/.test(done.why), done.why);
+  assert.equal(SHADOW_INTAKE_STALE_HOURS, 48);
+  // 行が名簿にあり、台帳の #1922 に結ぶ・台本が事実を集める
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_split_to_exam");
+  assert.ok(row && row.ledgerItem === 1922 && row.owner === "統括役");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/shadowIntake: shadowIntakeFacts\(\)/.test(src) && /readFileSync\(join\(dir, INTAKE_RUNS_FILE\), "utf8"\)/.test(src), "collectFlowFacts で回の記録を読む");
 });

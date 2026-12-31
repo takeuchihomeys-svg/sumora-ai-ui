@@ -59,6 +59,7 @@ import { citeFormsFactOf } from "./lib/exam-problem-decisions"; // 2026-12-31 �
 import { strategyReadoutFactOf, type StrategyReadoutFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
 import { examLoopFactOf, type ExamLoopFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪の計画の新しさと点検
 import { allTestsFactOf, type AllTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し
+import { intakeFactOf, parseIntakeRuns, INTAKE_RUNS_FILE, type IntakeFact } from "./lib/shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の回の記録
 import { EXAM_REVIEW_GAP_DAYS, type ExamReviewGapsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-30 統括役（#2079 の線）: 試験が終わるたびに振り返りの1枚が出る
 import { reviewGapsOf, reviewSheetsOf } from "./exam-review"; // 同上: 追いつきと同じ組み方で1枚の無い対を数える（読むだけ）・7日の対の1枚（#2079 の線③）
 import { reviewTypeLinksOf, reviewTypesSeenOf, reviewTypeTriedOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow, type ReviewTriedRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
@@ -306,6 +307,11 @@ export function examLoopFacts(dir = join(examCacheRoot(), "exam-fix-loop")): Exa
 /** 2026-12-25 作業員W1（#1709 ②・統括役 12/25 05:05）: 全部の試験の晩の回しの要約（scripts/all-tests-night.ts が書く exam-cache/all-tests-night.json）。無い・読めない時は null */
 export function allTestsFacts(dir = examCacheRoot()): AllTestsFact | null {
   try { return allTestsFactOf(JSON.parse(readFileSync(join(dir, ALL_TESTS_SUMMARY_FILE), "utf8"))); } catch { return null; }
+}
+/** 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（scripts/shadow-exam-intake.ts が書く exam-cache/shadow-intake/runs.jsonl）。
+ *  ファイルが無い＝一度も回っていない（判断は赤）・読めない時も null */
+export function shadowIntakeFacts(dir = examCacheRoot()): IntakeFact | null {
+  try { return intakeFactOf(parseIntakeRuns(readFileSync(join(dir, INTAKE_RUNS_FILE), "utf8"))); } catch { return null; }
 }
 /**
  * 2026-12-30 統括役（#2079 の線）: 係が両方の頼みを終えた対のうち振り返りの1枚が無い・答案より古い対（scripts/exam-review.ts の reviewGapsOf・読むだけ）。
@@ -1370,6 +1376,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行
     reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
+    shadowIntake: shadowIntakeFacts(), // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題（回の記録）
     examLoop: examLoopFacts(), // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪（見つけたのに柱へ入らない・反映が出ないのに済み）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
     qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
