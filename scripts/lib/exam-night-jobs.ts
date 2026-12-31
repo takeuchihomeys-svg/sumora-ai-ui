@@ -115,10 +115,17 @@ export const GRASP_HIT_MORNING_STEP: { name: string; args: string[]; timeoutMin:
  *  朝に回す＝見張りの判定（line-watch-eval・JST 20:40）の後。晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は軽い読み（見張りの番は 12/28 からの累計＝12/31 に 36行・1日に十数行ずつ増える・その会話の後の番・
  *  判断書は id の行だけ）と quality_daily の2行だけ。台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。値は n が 20 を超えてから読む（統括役 12/31） */
 export const MAP_TWO_STEP_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "地図の2段の一手の後の2段目の AIX（quality_daily map:promise:kept_true:two_step・#2068）", args: ["scripts/map-two-step-daily.ts", "--write"], timeoutMin: 3 };
+/** 2027-01-01 作業員W2（台帳 #2184・柱3 #1778 の子・統括役 01/01 0時台「③ 毎朝 quality_daily に1行（名前の案 exam_shadow_agree・detail に食い違うスイッチの名簿）。
+ *  どこで毎朝回すかは今の朝の鎖を読んで決める」・竹内さん 01/01 0時台 KB ef2faeff）:
+ *  試験の判定と本番の影の向きが合う率（scripts/exam-shadow-agree.ts --write・数え方は scripts/lib/exam-shadow-agree.ts）。quality_daily exam_shadow_agree（scope all の1行・上書き）。
+ *  朝に回す＝前の晩の結果の読みの朝の回（audit-night-results・その朝の晩の結果の表と全部 on の組の判定の控え switch-effect-verdict.json を書く）の後＝その朝の試験の判定を読む。
+ *  晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は軽い読み（影の行 30日＝12/31 に 256行・その会話の見張りの番の時刻と verdict だけ）と quality_daily の1行だけ。
+ *  台本の中の門で JST 9〜22時は回さない（終わりの番号 1）。線の数は出た数を見てから統括役と決める（ここでは決めない） */
+export const EXAM_SHADOW_AGREE_MORNING_STEP: { name: string; args: string[]; timeoutMin: number } = { name: "試験の判定と本番の影の向きが合う率（quality_daily exam_shadow_agree・#2184）", args: ["scripts/exam-shadow-agree.ts", "--write"], timeoutMin: 3 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す）。
  *  #1961（12/31）: 3本目はバックデータを埋める段＝表（conductor_turn_vectors）を読む段（AIX の表・バックデータの点検・grasp）より前（順の形は試験が止める） */
 export function nightResultsMorningSteps(): MorningStep[] {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
