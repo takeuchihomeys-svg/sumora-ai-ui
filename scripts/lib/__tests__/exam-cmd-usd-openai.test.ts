@@ -3,9 +3,10 @@
 //   実行: npx tsx scripts/lib/__tests__/exam-cmd-usd-openai.test.ts（全 PASS で exit 0）
 //   材料＝12/30 の晩の cmd の結果の実物の形: results/<label>.json の欄と out.log の llm-test-harness の行（額・回数・名札は実物のまま・会話の文は無い・
 //   費用の行の間の行は省いた＝「途中の行」の1行が印）。12/30 の晩の cmd 14本の usd の計 $18.851 は exam_runs の cost_usd の計と同じ。依頼の env・作った時刻・上限も実物
+//   2つ目のコミット: OpenAI の目の cmd も、分けの欄がある済みの結果は実の払い（判定の DeepSeek 等）を晩の上限に数える（nightJobOf の realSplit・resultHasOpenaiSplit）
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { examOutUsdOf, nightJobOf, openaiNightJobOf, nightBudgetGate, nightStartMs, type NightJob, type QueueJobLite } from "../exam-cost-gate";
+import { examOutUsdOf, resultHasOpenaiSplit, nightJobOf, openaiNightJobOf, nightBudgetGate, nightStartMs, type NightJob, type QueueJobLite } from "../exam-cost-gate";
 import { realPartUsd } from "../exam-openai-spare";
 
 let pass = 0, fail = 0;
@@ -137,7 +138,7 @@ const countOf = (fresh: boolean) => {
   for (const j of JOBS) {
     const res = resultOf(j.label, fresh);
     const realRes = realPartUsd(res.usd, res.usdOpenai);
-    const a = nightJobOf(j, "done", realRes, ON); if (a) night.push(a);
+    const a = nightJobOf(j, "done", realRes, { ...ON, realSplit: resultHasOpenaiSplit(res) }); if (a) night.push(a);
     const b = openaiNightJobOf(j, "done", res); if (b) oa.push(b);
   }
   const one = (xs: NightJob[], label: string) => xs.find((x) => x.label === label)?.usd ?? null;
@@ -156,14 +157,20 @@ const countOf = (fresh: boolean) => {
   ok("新しい結果: frs-oa は OpenAI の晩に OpenAI の分 $4.301（usd でない）", near(after.one(after.oa, "frs-oa-2026-12-29"), 4.301));
   ok("新しい結果: fit（全部 OpenAI）は前と同じ（晩の上限 0・OpenAI の晩 $1.452）", after.one(after.night, "fit-2026-12-30-oa") === 0 && near(after.one(after.oa, "fit-2026-12-30-oa"), 1.452));
   ok("新しい結果: OpenAI を使っていない依頼（usdOpenai が null）は前と同じ", ["night-base-2026-12-30", "vo2008-on-1230", "rf1771-off-1230", "q003r-on-1230"].every((l) => after.one(after.night, l) === before.one(before.night, l) && after.one(after.oa, l) === null && before.one(before.oa, l) === null));
-  ok("新しい結果: 晩の上限の計 $8.69（余りの道の OpenAI $0.67 を抜く）・OpenAI の晩の計 $9.571（rt の $0.67 を足し、OpenAI の目の判定の分 $0.59 を抜く）", near(after.nightUsd, 8.69) && near(after.oaUsd, 9.571), `${after.nightUsd} ${after.oaUsd}`);
+  ok("新しい結果: OpenAI の目は判定の DeepSeek 等の実の払いを晩の上限に（frs-oa $0.395・nmk1890s-on $0.089・off $0.106・全部 OpenAI の fit は 0）",
+    near(after.one(after.night, "frs-oa-2026-12-29"), 0.395) && near(after.one(after.night, "nmk1890s-on-1230"), 0.089) && near(after.one(after.night, "nmk1890s-off-1230"), 0.106)
+    && after.one(after.night, "fit-2026-12-30-oa") === 0 && after.one(after.night, "fit-p1-2026-12-30-oa-r2") === 0);
+  ok("新しい結果: 晩の上限の計 $9.28（余りの道の OpenAI $0.67 を抜き、OpenAI の目の判定の分 $0.59 を足す）・OpenAI の晩の計 $9.571（rt の $0.67 を足し、OpenAI の目の判定の分 $0.59 を抜く）", near(after.nightUsd, 9.28) && near(after.oaUsd, 9.571), `${after.nightUsd} ${after.oaUsd}`);
+  const sumUsd = Object.values(REAL).reduce((a, r) => a + Number(r.usd.slice(1)), 0);
+  ok("新しい結果: どちらの上限にも入らない額も2回数える額も無い（晩の上限＋OpenAI の晩＝usd の計 $18.851）", near(after.nightUsd + after.oaUsd, sumUsd) && near(sumUsd, 18.851), `${after.nightUsd + after.oaUsd}`);
+  ok("前の結果も計は同じ（分け方だけが違う＝rt の OpenAI が晩の上限に・OpenAI の目の判定の分が OpenAI の晩に入っていた）", near(before.nightUsd + before.oaUsd, sumUsd), `${before.nightUsd + before.oaUsd}`);
 }
 {
   // 前の結果（usdOpenai の欄が無い 12/30 までの cmd の結果）は今と同じ扱い: 1本ずつ決まった額で止める
   for (const j of JOBS) {
     const usd = Number(REAL[j.label].usd.slice(1)), isOa = j.env?.EXAM_BRAIN_PROVIDER === "openai";
     const r = resultOf(j.label, false);
-    const a = nightJobOf(j, "done", realPartUsd(r.usd, r.usdOpenai), ON)?.usd ?? null, b = openaiNightJobOf(j, "done", r)?.usd ?? null;
+    const a = nightJobOf(j, "done", realPartUsd(r.usd, r.usdOpenai), { ...ON, realSplit: resultHasOpenaiSplit(r) })?.usd ?? null, b = openaiNightJobOf(j, "done", r)?.usd ?? null;
     ok(`前の結果 ${j.label}: 今と同じ扱い（OpenAI の目は晩の上限 0・OpenAI の晩に usd の全部／ほかは晩の上限に usd の全部・OpenAI の晩に入らない）`, isOa ? a === 0 && near(b, usd) : near(a, usd) && b === null, `${a} ${b}`);
   }
   const start = nightStartMs(NOW);
@@ -172,6 +179,28 @@ const countOf = (fresh: boolean) => {
   ok("結果のファイルが無い済みの OpenAI の依頼は上限（$1.5）・晩の上限は 0", openaiNightJobOf(fit, "done", {})!.usd === 1.5 && nightJobOf(fit, "done", realPartUsd(undefined, undefined), ON)!.usd === 0);
   const rt = JOBS.find((j) => j.label === "rt-on-1230")!;
   ok("結果のファイルが無い済みの DeepSeek の依頼は見込み（依頼の上限 $3.5）・OpenAI の晩に入らない", nightJobOf(rt, "done", realPartUsd(undefined, undefined), ON)!.usd === 3.5 && openaiNightJobOf(rt, "done", {}) === null);
+}
+// ─── 3b. 分けの欄と、晩の上限の分かれ道（2つ目のコミット・OpenAI の目の cmd の済み: 分けあり＝実の払い／なし＝0）───
+{
+  ok("分けの欄: 12/30 の実物（欄なし）は false", resultHasOpenaiSplit(JSON.parse(RES_FIT_REAL)) === false);
+  ok("分けの欄: null（OpenAI を使っていない）も額も true・{}（結果のファイルが無い）・null・undefined は false",
+    resultHasOpenaiSplit(JSON.parse('{"usd":"$1.391","usdOpenai":null}')) && resultHasOpenaiSplit({ usd: "$3.515", usdOpenai: "$0.358" })
+    && !resultHasOpenaiSplit({}) && !resultHasOpenaiSplit(null) && !resultHasOpenaiSplit(undefined));
+  const frs = JOBS.find((j) => j.label === "frs-oa-2026-12-29")!, rt = JOBS.find((j) => j.label === "rt-on-1230")!;
+  const S = { ...ON, realSplit: true };
+  ok("分かれ道: OpenAI の目の済み＋分けあり＝実の払い・分けなし（印なし／false）＝0（今まで通り）",
+    near(nightJobOf(frs, "done", 0.395, S)!.usd, 0.395) && nightJobOf(frs, "done", 0.395, ON)!.usd === 0 && nightJobOf(frs, "done", 0.395, { ...ON, realSplit: false })!.usd === 0);
+  ok("分かれ道: まだ・流れている OpenAI の目は分けの印があっても 0（見込みは OpenAI の晩が上限で数える）", nightJobOf(frs, "queued", null, S)!.usd === 0 && nightJobOf(frs, "running", null, S)!.usd === 0);
+  ok("分かれ道: 済みでも額の無い OpenAI の目は 0", nightJobOf(frs, "done", null, S)!.usd === 0 && nightJobOf(frs, "done", "", S)!.usd === 0);
+  ok("分かれ道: --read-only は分けの印があっても 0", nightJobOf({ ...frs, readOnly: true }, "done", 0.395, S)!.usd === 0);
+  ok("分かれ道: OpenAI を名指ししない cmd は分けの印で変わらない",
+    JSON.stringify(nightJobOf(rt, "done", 3.157, S)) === JSON.stringify(nightJobOf(rt, "done", 3.157, ON)) && JSON.stringify(nightJobOf(rt, "queued", null, S)) === JSON.stringify(nightJobOf(rt, "queued", null, ON)));
+  const be: QueueJobLite = { label: "b", createdAt: "2026-12-30T13:00:00Z", only: "q1,q2", repeat: 2, planUsd: 0.54 };
+  const beOa: QueueJobLite = { ...be, env: { EXAM_BRAIN_PROVIDER: "openai" }, stage: "brain" };
+  const sts: Array<"done" | "queued"> = ["done", "queued"];
+  ok("分かれ道: brain-exam の依頼は分けの印で変わらない（brain-exam の数えは触らない・係がすべて OpenAI の物は 0 のまま）",
+    [be, beOa].every((j) => sts.every((st) => JSON.stringify(nightJobOf(j, st, st === "done" ? "$1.20" : null, S)) === JSON.stringify(nightJobOf(j, st, st === "done" ? "$1.20" : null, ON))))
+    && nightJobOf(beOa, "done", "$1.20", S)!.usd === 0 && near(nightJobOf(be, "done", "$1.20", S)!.usd, 1.2));
 }
 
 // ─── 4. 配線（exam-conductor.ts の文）───
@@ -190,6 +219,8 @@ const countOf = (fresh: boolean) => {
     && cmd.indexOf("const s = summarize(") < cmd.indexOf("usdOpenai: s.usdOpenai"));
   ok("配線: brain-exam の係の結果は今まで通り summarize の全部を広げる（...s）", src.includes("code, early, ...s, worseSure: sw?.sure ?? null,"));
   ok("配線: 晩の上限は済んだ結果の usd から usdOpenai を引いて数える（realPartUsd）", src.includes("const realRes = done ? realPartUsd(res.usd, res.usdOpenai) : null;"));
+  ok("配線: 晩の上限は済んだ結果に分けの欄がある時だけ OpenAI の目の実の払いを数える（realSplit）",
+    src.includes("cmdOn, realSplit: done && resultHasOpenaiSplit(res) });") && /import \{ examRefusalOf, examOutUsdOf, resultHasOpenaiSplit, [^\n]*\} from "\.\/lib\/exam-cost-gate";/.test(src));
   ok("配線: OpenAI の晩は済んだ結果（usd・usdOpenai）をそのまま渡す", src.includes("const res = done ? readJson<{ usd?: string | number; usdOpenai?: string | number | null }>(join(RES, `${j.label}.json`), {}) : null;")
     && src.includes("const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res);"));
 }

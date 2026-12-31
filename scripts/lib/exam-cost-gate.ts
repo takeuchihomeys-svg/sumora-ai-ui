@@ -397,7 +397,7 @@ export function brainExamAllOpenai(j: { env?: Record<string, string> | null; sta
   return is("EXAM_BRAIN_PROVIDER") && (String(j.stage ?? "brain").trim().toLowerCase() !== "draft" || is("EXAM_WRITER_PROVIDER"));
 }
 /** 列のファイル1つを晩の上限の数えの1行に（純関数）。brain-exam は今まで通り（budgetUsdOf）・cmd は cmdOn の時だけ・tsc 等は null */
-export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", resultUsd: string | number | null | undefined, o: { unitUsd: number; draftUnitUsd: number; cmdOn: boolean; defaultLineUsd?: number }): NightJob | null {
+export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", resultUsd: string | number | null | undefined, o: { unitUsd: number; draftUnitUsd: number; cmdOn: boolean; defaultLineUsd?: number; realSplit?: boolean }): NightJob | null {
   const runner = j.runner || "brain-exam";
   const act = state === "done" ? (typeof resultUsd === "number" ? resultUsd : Number(String(resultUsd ?? "").replace(/[^0-9.]/g, ""))) : NaN;
   const hasAct = state === "done" && String(resultUsd ?? "").trim() !== "" && Number.isFinite(act);
@@ -410,7 +410,11 @@ export function nightJobOf(j: QueueJobLite, state: "done" | "running" | "queued"
   }
   if (runner !== "cmd" || !o.cmdOn) return null;
   const p = cmdJobPlanUsd(j, o);
-  const usd = p.how === "openai" || p.how === "read_only" ? 0 : hasAct ? Math.max(0, act) : p.usd; // OpenAI の目は済んでも数えない（別に数える）
+  // 2026-12-31 作業員W2（台帳 #2037）: OpenAI の目でも、済んで結果に OpenAI の分の欄（usdOpenai）がある物（realSplit＝係が resultUsd に usd−OpenAI を渡す）は
+  //   実の払い（判定の DeepSeek 等）を数える＝OpenAI の晩（openaiNightJobOf）が OpenAI の分だけを数えるのと合わせて、どちらの上限にも入らない額を作らない。
+  //   欄の無い前の結果・まだの依頼は今まで通り 0（usd が OpenAI か DeepSeek か分からない・OpenAI の晩が usd の全部を多めの側で数える）
+  const oaReal = p.how === "openai" && o.realSplit === true && hasAct;
+  const usd = p.how === "read_only" ? 0 : p.how === "openai" ? (oaReal ? Math.max(0, act) : 0) : hasAct ? Math.max(0, act) : p.usd; // OpenAI の目は済んでも数えない（別に数える）・#2037 の分けがある時は実の払いだけ
   return { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j), usd, state, planUsd: null, actualUsd: null, kind: "cmd" };
 }
 
@@ -442,6 +446,10 @@ export function examOutUsdOf(out: string): { usd: string | null; usdOpenai: stri
   const usd = [...out.matchAll(/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
   const oa = [...out.matchAll(/うち OpenAI \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
   return { usd: usd ? `$${usd.toFixed(3)}` : null, usdOpenai: oa ? `$${oa.toFixed(3)}` : null };
+}
+/** 2026-12-31 作業員W2（台帳 #2037）: 済んだ結果の json に OpenAI の分の欄（usdOpenai＝null か額）があるか。cmd の係は 12/31 から書く・欄の無い前の結果は false（分けが分からない） */
+export function resultHasOpenaiSplit(res: { usdOpenai?: unknown } | null | undefined): boolean {
+  return res != null && res.usdOpenai !== undefined;
 }
 const usdNum = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9.]/g, ""));
