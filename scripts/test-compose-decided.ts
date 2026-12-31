@@ -12,7 +12,9 @@ const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); 
 const withEnv = (v: string | undefined, f: () => void) => { const p = process.env.COMPOSE_DECIDED; if (v === undefined) delete process.env.COMPOSE_DECIDED; else process.env.COMPOSE_DECIDED = v; try { f(); } finally { if (p === undefined) delete process.env.COMPOSE_DECIDED; else process.env.COMPOSE_DECIDED = p; } };
 
 // 主の行が作れない番（問いも依頼も無い・気持ちと重点と近い番だけ）
-const emptyPlanMeta = { conductor_focus: { focus: "relation", why: "お礼だけ" }, customer_mindset: { state: "迷い", anxiety: { target: "費用", direction: "前向き" } }, near_opinion: "似た番で竹内さんは新着の約束を添えた" };
+// 2026-12-31 #2159: 12/27 から近い番の意見は meta.near_opinion_line を読む（NEAR_OPINION_LINE_TO_COMPOSE 既定 all・e044521ae）。
+//   前の形の near_opinion だけの材料では近い番の行が出ず、この台本は 12/27 から「on ①」で止まっていた
+const emptyPlanMeta = { conductor_focus: { focus: "relation", why: "お礼だけ" }, customer_mindset: { state: "迷い", anxiety: { target: "費用", direction: "前向き" } }, near_opinion: "似た番で竹内さんは新着の約束を添えた", near_opinion_line: "似た番で竹内さんは新着の約束を添えた" };
 const factMeta = { turn_contract: { asks: [{ quote: "初期費用はいくら", kind: "question", route: "reply", basis: "company_fact", answer: "仲介手数料0円です" }] } };
 
 // 11/15 既定 on（=off で戻る）

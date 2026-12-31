@@ -117,7 +117,11 @@ const BAD = /迷ったら|次の一手|押す |押す。|申込へ進|背中|気
 
   await t("brain-core の AIX_CAPABILITY_MAP の文は触っていない（作業員19 の applyPromptRules1112 と文が重ならない）", () => {
     const src = readFileSync(join(__dirname, "..", "app", "lib", "brain-core.ts"), "utf8");
-    assert.ok(!src.includes("aix-catalog-map"));
+    // 2026-12-31 #2159: 12/09（#614・077d58e0d）から brain-core は表が一覧に届いた番の印（catalogMapMarkInto）だけを読む。
+    //   「aix-catalog-map の字が無い」の確かめは古くなり、この台本は 12/09 から最後の確かめで止まっていた。守る芯＝表の文を brain-core に入れない
+    const uses = src.split(/\r?\n/).filter((l) => l.includes("aix-catalog-map"));
+    assert.ok(uses.length >= 1 && uses.every((l) => l.includes("catalogMapMarkInto")), uses.join("\n"));
+    assert.ok(!/\b(catalogMapIntro|mapRowFor|BUTTON_MAP|SUB_ROWS)\b/.test(src));
   });
 
   console.log(`\n${n} 件 OK`);
