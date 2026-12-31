@@ -144,7 +144,10 @@ async function main() {
   if (!(jstHour >= 22 || jstHour < 8) && !has("force-day")) { console.error(`昼（JST ${jstHour}時）は LLM を回さない（22〜8時・--force-day は統括役の許しがある時だけ）`); process.exit(2); }
   if (!ST2_REAL_TRANSPORTS[to]) { console.error(`${to} の道が無い`); process.exit(1); }
   const { setupLlmTest } = await import("./lib/llm-test-harness");
-  const h = await setupLlmTest("st2-move-predict");
+  // ③c（2027-01-01 W2）: 名前に送り先を足す＝llm_usage_logs の route が送り先ごとに分かれる（script:st2-move-predict-openai／-deepseek）。
+  //   harness は終わりの行の額を「この route・この回の開始から」で数える＝晩に係が2本を同時に流しても、片方の行を他方の額に数えない
+  //   （係はその行の「DeepSeek・Jev 等」「うち OpenAI」を晩の上限と OpenAI の晩の関所に数える）。action は今のまま script:st2-move-predict
+  const h = await setupLlmTest(`st2-move-predict-${to}`);
   const t0 = Date.now();
   try {
     // 2027-01-01 W2（#1639・統括役 01/01 02:4x）: 呼ぶのは共通の口 st2Send だけ（送り先ごとの関所・先を見ない門・送る文の関所を通る）。

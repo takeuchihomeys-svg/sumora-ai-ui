@@ -158,6 +158,8 @@ async function main() {
   const runner = readFileSync(join(root, "st2-move-predict.ts"), "utf8");
   t("台本は呼ぶ前に上限を決め（--max-usd と係の EXAM_MAX_USD の小さい方）、送り先によらず費用の1行を出す", runner.includes("ST2_BUDGET.maxUsd = maxUsd;") && runner.indexOf("ST2_BUDGET.maxUsd = maxUsd;") < runner.indexOf("await st2Send(") && runner.includes('const maxUsd = st2CapUsdOf(arg("max-usd"), process.env.EXAM_MAX_USD);') && runner.includes("console.log(`この回の費用（手元の数え・") && !/if \(to === "openai"\) console\.log\(`この回の費用/.test(runner) && runner.indexOf("console.log(`この回の費用") > runner.indexOf("await st2Send("));
 
+  t("台本の記録の route は送り先ごと（晩に2本を同時に流しても額が混ざらない・③c）", runner.includes("const h = await setupLlmTest(`st2-move-predict-${to}`);") && !runner.includes('setupLlmTest("st2-move-predict")') && runner.indexOf("setupLlmTest(`st2-move-predict-${to}`)") > runner.indexOf("if (!ST2_REAL_TRANSPORTS[to])"));
+
   console.log("⑧ この回の上限（--max-usd と係の EXAM_MAX_USD の小さい方・③b）");
   t("何も無ければ既定 $1", st2CapUsdOf(undefined, undefined) === 1);
   t("--max-usd の読みは前と同じ（0.5・3 で抑える・0.05 で抑える・数でない＝既定・0＝既定・負＝0.05）", st2CapUsdOf("0.5", undefined) === 0.5 && st2CapUsdOf("5", undefined) === 3 && st2CapUsdOf("0.01", undefined) === 0.05 && st2CapUsdOf("abc", undefined) === 1 && st2CapUsdOf("0", undefined) === 1 && st2CapUsdOf("-1", undefined) === 0.05);
