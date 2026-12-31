@@ -8216,8 +8216,19 @@ async function _manualBulkRun(o) {
             var _prevOkFill = false;
             try { if (_prevT0 && _prevT0.id != null) _prevOkFill = await _thisCidResetOk(String(_prevT0.id)); } catch (_) { _prevOkFill = false; }
             if (_prevOkFill) {
-              _skipPreFill = "前客のリセットが空と確かめ済み（そのまま入れる）";
-              _skipPreFillResetOk = true;
+              // ★ 2.8.397 竹内さん「リセット押したら全部消える。リセット押したこと把握できて大丈夫」:
+              //   前客のリセット済みだけでは見送れない。最後のリセットより後に条件を入れた（検索した）印があれば、
+              //   その条件がフォームに残っている（＝リセットを押していない）ので見送らず、リセットを押して空にする。
+              var _lastResetAt397 = 0, _lastSearchAt397 = 0;
+              try { if (self._axlxLastPsReset) _lastResetAt397 = Number(self._axlxLastPsReset.at || 0); } catch (_) {}
+              try { if (self._axlxLastSearchDone) _lastSearchAt397 = Number(self._axlxLastSearchDone.at || 0); } catch (_) {}
+              if (_lastSearchAt397 > _lastResetAt397) {
+                _skipPreFill = "";
+                try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "reset_before_fill", "リセット後に検索した印→見送らずリセットで空にする"); } catch (_) {}
+              } else {
+                _skipPreFill = "前客のリセットが空と確かめ済み（そのまま入れる）";
+                _skipPreFillResetOk = true;
+              }
             }
           }
           if (!_skipPreFill && _bc && _bc.id != null) {
@@ -8449,9 +8460,15 @@ async function _manualBulkRun(o) {
           if (_myGen !== _manualBulkGen) { try { if (_bulkAudit) _auditStep(_bulkAudit.runId, "stale_done_skip", "引き継がれた古いループの完了書き込みを捨てた（位置を戻さない）"); } catch (_) {} return; }
           _bulkQueueSave({ index: _bi, cid: String(_bc.id), stage: "done", sentCids: _bulkSentCidsWith(String(_bc.id)), handledCids: _bulkHandledCidsWith(String(_bc.id)) });
           _bulkPhaseSet("publish_done", 15000, {});
-          /** ★ 2.8.222: 完了直後にパネル把握を「次は外す」へ更新（次客 autofill 前） */
+          /** ★ 2.8.395: 完了直後にパネル把握を更新。リセット済みなら次客を「いま」へ昇格（API読み直し最中）、まだなら「次は外す」 */
           try {
-            await _withTimeout(_publishBulkGrasp({
+            var _psResetOkD = false;
+            try {
+              var _lpD = self._axlxLastPsReset;
+              _psResetOkD = !!(_lpD && _lpD.ok && String(_lpD.cid) === String(_bc.id) && Date.now() - _lpD.at < 180000);
+            } catch (_) { _psResetOkD = false; }
+            var _doneTierD = (_startRank === 2 || (_tierMeta && Number(_tierMeta.rank) === 2)) ? "第2希望" : "第1希望";
+            var _gD = {
               total: _bulkTargets.length,
               index: _bi + 1,
               currentName: _bc.customer_name || "",
@@ -8460,12 +8477,26 @@ async function _manualBulkRun(o) {
               nextId: _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "",
               names: _bulkNames,
               nextIsTier2: false,
-              doneTier: (_startRank === 2 || (_tierMeta && Number(_tierMeta.rank) === 2)) ? "第2希望" : "第1希望",
+              doneTier: _doneTierD,
               doneCount: _bulkPropN,
-              lastDone: ((_startRank === 2 || (_tierMeta && Number(_tierMeta.rank) === 2)) ? "第2希望" : "第1希望") + "が完了",
+              lastDone: _doneTierD + "が完了",
               nextMove: _bulkNextNm ? "リセットで空にして次のお客さんへ" : "一括完了",
               waitingFor: _bulkNextNm ? "次客へ渡す" : "一括完了",
-            }), 8000, "publish_done");
+            };
+            // ★ 2.8.395 竹内さん「リセットしたら次のお客さんの名前をちゃんと入れる」:
+            //   この客のリセットが空と確かめ済みなら、完了は把握のまま次客を「いま」へ昇格してAPI読み直しへ直結。
+            //   旧はここで currentName=完了客 に巻き戻し、次客を「リセットで空にして次のお客さんへ」と古い段に見せていた（連携が弱い正体）。
+            if (_psResetOkD && _bulkNextNm) {
+              _gD.index = _bi + 2;
+              _gD.currentName = _bulkNextNm;
+              _gD.currentId = _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "";
+              _gD.nextName = _bulkNames[_bi + 2] || "";
+              _gD.nextId = _bulkTargets[_bi + 2] && _bulkTargets[_bi + 2].id != null ? String(_bulkTargets[_bi + 2].id) : "";
+              _gD.currentAction = "条件をAPIから読み直している最中";
+              _gD.nextMove = "条件を1つずつ入れる";
+              _gD.waitingFor = "API読み直し";
+            }
+            await _withTimeout(_publishBulkGrasp(_gD), 8000, "publish_done");
           } catch (_) {}
           /**
            * 2026-11-11 竹内さん「ちゃんと自動検索のときのように人間の動き徹底されるか確認おねがい」→「（資料を見る間も）いれる」:
@@ -14995,7 +15026,15 @@ function _gapBeforeNext(customerId, auditRunId, waitId, ms) {
       if (_rid) _auditStep(_rid, waitId, "完了から" + Math.round(ms / 1000) + "秒あけて次へ");
     } catch (_) {}
     try { _bulkWaitShow(waitId, ms); } catch (_) {}
+    // ★ 2.8.395: 待ちの間も裏（service worker）を止めさせない。
+    //   旧は 20秒ごとの見回り（getPlatformInfo）だけに頼っていたが、getPlatformInfo は SW のアイドル時間を確実に延ばさず、
+    //   タブ通信が無い api_reload_gap（2人目以降の条件読み直し後の 20秒）で SW が死に、次客の投入が約3分止まっていた（#1812→#1813 sw_restart）。
+    //   storage.session の読み（確実に SW を生かす）を短い間隔で叩き、待ちの最中に死なせない。
+    var _kaGap = setInterval(function () {
+      try { chrome.storage.session.get("axlx_bulk_keepalive").catch(function () {}); } catch (_) {}
+    }, 10000);
     setTimeout(function () {
+      try { clearInterval(_kaGap); } catch (_) {}
       // ★ 2.8.336: 待ち秒が終わったら枠の⏳を消し、done_gap なら「いま」を次（API／一括完了）へ進める
       try { _bulkWaitShow(waitId, 0); } catch (_) {}
       resolve();

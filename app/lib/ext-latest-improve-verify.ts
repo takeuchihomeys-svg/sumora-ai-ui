@@ -235,6 +235,18 @@ export const LATEST_IMPROVE_GATES: readonly LatestImproveGate[] = [
     path: "tests/chrome-extension/reset-skip-stale-building-v28395.test.js",
   },
   {
+    id: "reset_grasp_promote_next_v28396",
+    why: "リセットしたら次のお客さんを「いま」へ昇格し、api_reload_gap の間も SW を生かして次客の条件を入れる（2.8.396）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-grasp-promote-next-v28396.test.js",
+  },
+  {
+    id: "reset_seen_search_guard_v28397",
+    why: "リセットを押したら全部消える。見送るのは「最後のリセットより後に検索していない」時だけ（2.8.397）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-seen-search-guard-v28397.test.js",
+  },
+  {
     id: "api_gap_merge",
     why: "空確認後の20秒と読み直し後の20秒を1つにまとめる（タブの読み直し後・最初の客・90秒過ぎは20秒・2.8.377）",
     kind: "node",

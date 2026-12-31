@@ -6,6 +6,22 @@
 
 ---
 
+## 2026-12-31 拡張 2.8.397（リセット見送りの把握＝最後のリセットより後の検索・一括全員完了表示）
+- **症状**: 竹内さん「なんかリセット押してるから、リセット押したら全部リセットされてる。そういう構造やから、そこもちゃんと把握しとったら別に大丈夫。リセットさえ押してたらもう全部残ってないってことになってるから。リセット押したってこと把握できて大丈夫」。実機の一括テストで、2人目のお客さんの時に「前の駅が残ってる」と誤報が出たが、実際はリセット済みでフォームは空だった（＝できていた）。あわせて「全部のお客さんが完了したら、ちゃんと完了したと分かるように」。
+- **根本原因**: 入力前の見送り判定が「前客のリセット済み（`_thisCidResetOk`）」だけを見ていた。リセットの後に（何らかの理由で）検索が走ると、その条件がフォームに残っているのに「リセット済み」と見送ってしまい、前の駅が残る。正しくは「最後のリセットより後に検索した印があれば、条件はまだ残っている（＝リセットを押していない）」ので見送らない。
+- **直し**: `reset_before_fill` で `_axlxLastSearchDone.at` と `_axlxLastPsReset.at` を比べ、検索が後なら見送らずリセットで空にする（`_skipPreFill=""`）。検索がリセットより前（＝押した把握）なら見送る（`_skipPreFillResetOk=true`）。あわせて `bulk-panel-grasp`（TS/JS）で、最終客の全希望が完了したら「一括N人 全員完了／つぎ＝完了」を出す。
+- **試験**: `tests/chrome-extension/reset-seen-search-guard-v28397.test.js`（全緑）。`ext-reflect-bottlenecks.ts` に `reset_seen_search_guard`（must＋auditBad）、`layer-upstream-sweep.ts` の `BOTTLENECK_LAYER` に `handoff_next`、`deep-cause-checklist.ts` に取りこぼし型、`ext-latest-improve-verify.ts` に登録。`npx tsc --noEmit` 0エラー。テストの赤基準を19本に更新（今回と無関係の既存の赤17本を記録）。
+- **版**: 5か所とも 2.8.397 に統一。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「2人目以降も前の駅が残る誤報が出ない／全員完了で「一括N人 全員完了」が出る」を確かめる）。
+
+## 2026-12-31 拡張 2.8.396（リセット後の完了書き込みが完了客へ巻き戻さず、次客の条件投入を止めない）
+- **症状**: 竹内さん「優しい海さんでリセットした後、次のお客さん（まさや）の条件が拡張に入ってない／止まってる。リセットしたら次のお客さんの名前をちゃんと入れる。把握の部分と連携をちゃんと繋ぐ」。本番 #1812→#1813 で、1人目（優海）送付後リセット・空確認は済んでいるのに、`publish_done` が `currentName=優海＋「リセットで空にして次のお客さんへ」` に巻き戻し、次客（まさや）の「いま」が出なかった。さらに `api_reload_gap`（2人目以降の条件読み直し後の20秒）の間タブ通信が無く SW が死に、次客の投入が約3分半止まった（watchdog の `sw_restart` で復旧）。
+- **根本原因**: ① `_scrapeAndSendRealpro` はリセット後に「いま=まさや・条件をAPIから読み直している最中」へ正しく昇格していたのに、直後の `publish_done` が `self._axlxLastPsReset`（前客リセット成功印）を読まず完了客名で上書き＝連携が弱い正体。② MV3 の SW は ~30秒の無通信で死ぬが、`api_reload_gap` は `getPlatformInfo` 頼みでアイドル時間を確実に延ばせず死んでいた。
+- **直し**: ① `publish_done` が `_psResetOkD`（`self._axlxLastPsReset` がこの客で成功・180秒以内）を読む。リセット済みなら次客を「いま」へ昇格（`currentName=_bulkNextNm`・`currentAction=条件をAPIから読み直している最中`・`nextMove=条件を1つずつ入れる`・`index=+2`）。未リセットなら従来の「リセットで空にして次のお客さんへ」を残す。② `_gapBeforeNext` に `setInterval` で `chrome.storage.session.get("axlx_bulk_keepalive")` を10秒ごとに叩き、待ちの間 SW を生かす（終わったら `clearInterval`）。
+- **試験**: `tests/chrome-extension/reset-grasp-promote-next-v28396.test.js`（全緑・16検証）。`ext-reflect-bottlenecks.ts` に `reset_grasp_promote_next`（must＋auditBad）、`layer-upstream-sweep.ts` の `BOTTLENECK_LAYER` に `handoff_next`、`deep-cause-checklist.ts` に取りこぼし型2行、`ext-latest-improve-verify.ts` に登録。`npx tsc --noEmit` 0エラー。既存関連（api-gap-merge-v28377・reset-grasp-authoritative-v28392・reset-press-grasp-to-next-v28332・bulk-handoff-reset-repeat-v28385・bulk-tier-done-grasp-v28388・layer-upstream-sweep・deep-cause-checklist）緑。
+- **版**: 5か所とも 2.8.396 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「次客に移ってもリセット確認できてないが出ない／次客の条件が入る」を確かめる）。
+
 ## 2026-12-31 拡張 2.8.395（リセット後も残る display=building で前客リセット済みの見送りを取消さない）
 - **症状**: 松原（masaya）送付後リセットで空確認済みなのに、次客（優海）の開始時にまたリセットが押され「無駄にリセット2回」。竹内さん「1回リセット押したって把握してるんやから、そのまま次のお客さんの条件を入れる。2人目以降はリセットをもう1回押す必要ない。把握と次の連携を深く直す」。
 - **根本原因**: 本番DB（#1810）で確認。`_prevResetOk`（前客リセット空確認済み）は正しく「見送り（そのまま入れる）」と判断していたのに、URL に `display=building` が残っているため「見送り取消=建物詳細のまま→リセット必須」が発動してリセットを押していた。**`display=building` はリセットで空にした後も URL に残る stale な値**なのに、見送り取消が「押した把握（前客リセット済み）」まで取消していた（2.8.392 で `method=estate` は読むよう直したが、`display=building` は従来どおり取消す、が誤りだった）。

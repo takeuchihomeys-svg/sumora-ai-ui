@@ -122,6 +122,15 @@
     // ★ 2.8.335: 落ち着き／空確認の「いま」もリセット中（つぎ＝条件読み直し）として扱う
     var resetting = /外して/.test(act) || /外す/.test(act) || /外:/.test(act) || /間取外/.test(act) || /リセットを押/.test(act) || /リセット後/.test(act) || /空確認後/.test(act);
     var nextIsTier2 = !!g.nextIsTier2;
+    var doneTier = String(g.doneTier || "").trim().slice(0, 8);
+    var doneKnown = doneTier === "第1希望" || doneTier === "第2希望";
+    // 送付完了の合図が裏に届く前に、頁だけが「いま＝リセット」と書く。希望の完了が無いリセットは、次客の読み直しにしない
+    var resetPhaseAwait = /リセットを押/.test(act) || /リセット後/.test(act) || /空確認後/.test(act);
+    var resetAwaitingDone = resetPhaseAwait && !doneKnown && !nextIsTier2 && g.resetPos !== "pre_fill";
+    if (resetAwaitingDone) {
+      act = "送付完了の合図を待っている";
+      if (index > 0) now = (cur ? cur + "／" : "") + (tier ? tier + "／" : "") + act + "（" + index + "/" + total + "）";
+    }
     var afterName = resetAfterName(cur, nxt, g.resetPos, nextIsTier2);
     var next = "";
     if (nextIsTier2) {
@@ -132,6 +141,8 @@
       } else if (move) {
         next += "／次の動き:" + fillAfter(move, afterName);
       }
+    } else if (resetAwaitingDone) {
+      next = "送付完了の合図のあと、第2希望か次へ進むかを判断する";
     } else if (resetting && g.resetPos === "pre_fill") {
       next = "次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName) + (nxt ? "／その次の客は " + nxt : "");
     } else {
@@ -148,17 +159,22 @@
       }
     }
     // ★ 2.8.388: 完了した希望を、つぎの行動の前に言う
-    var doneTier = String(g.doneTier || "").trim().slice(0, 8);
     if (doneTier === "第1希望" || doneTier === "第2希望") {
       var doneBit = doneTier + "が完了" + (g.doneCount != null && isFinite(Number(g.doneCount)) ? "・" + Math.max(0, Math.floor(Number(g.doneCount))) + "件" : "");
       next = doneBit + (next ? "／" + next : "");
     }
     // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
     var prevLine = lastSearchLine(g.lastSearch);
-    var whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
+    var whySame = (resetting && !resetAwaitingDone) ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
     if (whySame) next += (next ? "／" : "") + whySame;
     if (prevLine) next += (next ? "／" : "") + prevLine;
-    else if (resetting) next += (next ? "／" : "") + "直前の検索:未把握";
+    else if (resetting && !resetAwaitingDone) next += (next ? "／" : "") + "直前の検索:未把握";
+    // ★ 2.8.397 竹内さん「全部のお客さん完了したらちゃんと完了したってことを分かるように」:
+    //   最終客で、つぎが第2希望でない（＝全希望が完了）なら「いま／つぎ」を完了にする。
+    if (index >= total && index > 0 && (doneTier === "第1希望" || doneTier === "第2希望") && !nextIsTier2) {
+      now = "一括" + total + "人 全員完了";
+      next = "完了";
+    }
     var lsName = g.lastSearch && typeof g.lastSearch === "object" ? nm(g.lastSearch.name) : "";
     var lsTier = g.lastSearch && typeof g.lastSearch === "object" ? String(g.lastSearch.tier || "").trim().slice(0, 8) : "";
     var grasp =

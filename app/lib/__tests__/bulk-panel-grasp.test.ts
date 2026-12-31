@@ -36,8 +36,8 @@ console.log("■ 決定表");
     total: 2, index: 2, currentName: "やまだ", nextName: "",
     nextMove: "リセットで空にして次のお客さんへ", currentAction: "外している最中",
   });
-  assert(!!clearing && clearing.now.includes(PANEL_PHASE_WORDS.reset.now) && !/外している最中/.test(clearing.now), "外す中→手順書の言葉 now=" + clearing?.now);
-  assert(!!clearing && clearing.next.includes(fillAfter(PANEL_PHASE_WORDS.reset.next, "次のお客さん")), "外す中 next=" + clearing?.next);
+  assert(!!clearing && /送付完了の合図を待っている/.test(clearing.now) && !/外している最中/.test(clearing.now), "外す中・完了なし now=" + clearing?.now);
+  assert(!!clearing && /送付完了の合図のあと/.test(clearing.next) && !/条件をAPIから読み直して入れる/.test(clearing.next), "外す中・完了なし next=" + clearing?.next);
 
   const taskClear = formatBulkPanelGrasp({
     total: 2, index: 1, currentName: "てん", nextName: "やまだ",
@@ -59,9 +59,12 @@ console.log("■ リセットの位置で つぎ の名前が変わる");
   assert(!!pre && pre.next.startsWith("次の動き:たなかさんの条件"), "入れる前＝いまの客 next=" + pre?.next);
   assert(!!pre && /その次の客は すずきさん/.test(pre.next) && !/^次は /.test(pre.next), "入れる前は「次は 次の客」と言わない next=" + pre?.next);
   const post = formatBulkPanelGrasp({ ...base, resetPos: "post_send" });
-  assert(!!post && /^次は すずきさん／次の動き:すずきさんの条件/.test(post.next), "送付のあと＝次の客 next=" + post?.next);
+  assert(!!post && /送付完了の合図を待っている/.test(post.now) && /送付完了の合図のあと/.test(post.next), "送付のあと・完了なしは合図待ち next=" + post?.next);
+  assert(!!post && !/条件をAPIから読み直して入れる/.test(post.next), "送付のあと・完了なしは次客読み直しにしない next=" + post?.next);
+  const postDone = formatBulkPanelGrasp({ ...base, resetPos: "post_send", doneTier: "第1希望", doneCount: 5 });
+  assert(!!postDone && /^第1希望が完了・5件／次は すずきさん／次の動き:すずきさんの条件/.test(postDone.next), "送付のあと・完了あり＝次の客 next=" + postDone?.next);
   const unknown = formatBulkPanelGrasp({ ...base });
-  assert(!!unknown && /次の動き:すずきさんの条件/.test(unknown.next), "位置不明は次の客 next=" + unknown?.next);
+  assert(!!unknown && /送付完了の合図のあと/.test(unknown.next) && !/条件をAPIから読み直して入れる/.test(unknown.next), "位置不明・完了なしは合図待ち next=" + unknown?.next);
   for (const r of [pre, post, unknown]) assert(!!r && !/\{after\}/.test(r.now + r.next + r.grasp), "{after} が残らない");
   console.log("  ✓ 位置OK");
 }
@@ -117,7 +120,13 @@ console.log("■ つぎが第2希望");
     currentAction: "リセットを押す最中", resetPos: "post_send",
     nextIsTier2: false, tierLabel: "第2希望",
   });
-  assert(!!after && /^次は すずきさん/.test(after.next), "第2希望のあとは次のお客さん next=" + after?.next);
+  assert(!!after && /送付完了の合図のあと/.test(after.next) && !/^次は すずきさん/.test(after.next), "第2希望のあと・完了なしは合図待ち next=" + after?.next);
+  const afterDone = formatBulkPanelGrasp({
+    total: 4, index: 1, currentName: "たなか", nextName: "すずき",
+    currentAction: "リセットを押す最中", resetPos: "post_send",
+    nextIsTier2: false, tierLabel: "第2希望", doneTier: "第2希望", doneCount: 3,
+  });
+  assert(!!afterDone && /第2希望が完了/.test(afterDone.next) && /次は すずきさん/.test(afterDone.next), "第2希望の完了のあとは次のお客さん next=" + afterDone?.next);
   console.log("  ✓ 第2希望のつぎOK");
 }
 
@@ -142,10 +151,15 @@ console.log("■ JS の写しが同じ文");
   const cases = [
     { total: 3, index: 2, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "pre_fill" },
     { total: 3, index: 2, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send" },
+    { total: 3, index: 2, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", doneTier: "第1希望", doneCount: 5 },
+    { total: 1, index: 1, currentName: "合成客B", currentAction: "リセットを押す最中", nextMove: "空を確かめてから次へ", waitingFor: "リセット" },
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", nextMove: "条件を1つずつ入れる" },
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", currentAction: "handoff" },
     { total: 5, index: 1, currentName: "はるか", nextName: "いんにー", currentAction: "リセット後に空を確かめている最中", resetPos: "pre_fill", tierLabel: "第2希望", lastSearch: { name: "はるか", tier: "第1希望", summary: "広げて・1K", count: 24 } },
     { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: true, nextMove: "空を確かめてから第2希望へ" },
+    { total: 2, index: 1, currentName: "てん", nextName: "やまだ", nextMove: "次の間取を外す", taskNow: "間取外:2LDK" },
+    { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: false, tierLabel: "第2希望" },
+    { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: false, tierLabel: "第2希望", doneTier: "第2希望", doneCount: 3 },
   ];
   for (const c of cases) {
     const a = JSON.stringify(formatBulkPanelGrasp(c));

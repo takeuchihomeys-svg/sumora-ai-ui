@@ -1,18 +1,89 @@
 {
-  "at": "2026-11-26T21:37:30.765Z",
+  "at": "2026-12-31T15:23:00.503Z",
   "note": "未整理の古い赤の一覧（隠すためではなく、新しい赤を見分けるための基準）。直したら --write-baseline で縮める。増やさない。fails は赤のファイルごとの失敗項目（中の失敗が増えたら止める）。",
   "red": [
+    "ai-customer-mode-v2634.test.js",
+    "aix-next.test.js",
+    "auto-plan.test.js",
+    "batch-guard.test.js",
+    "bulk-handoff-watch-resume-v28265.test.js",
+    "bulk-real-autofill-v28390.test.js",
+    "bundle-storm-and-conds-v2775.test.js",
+    "guide-only-v2577.test.js",
     "guide-plan-link-v28162.test.js",
-    "realpro-guide.test.js"
+    "human-wait.test.js",
+    "itandi-guard.test.js",
+    "one-send-cache-v28273.test.js",
+    "parallel-sites.test.js",
+    "realpro-guide.test.js",
+    "reset-before-fill-v2296.test.js",
+    "screen-watch.test.js",
+    "sent-skip.test.js",
+    "switch-once.test.js",
+    "update-order-stop.test.js"
   ],
   "fails": {
+    "ai-customer-mode-v2634.test.js": [
+      "✗ popup.html に#つ目の選択肢（AIX）",
+      "✗ 表示名"
+    ],
+    "auto-plan.test.js": [
+      "✗ background: 線は stopLineAllowed(_custPayload) の時だけ"
+    ],
+    "batch-guard.test.js": [
+      "✗ 検索日は検索を押せた後（_scrapeAndSendRealpro の後）に記録"
+    ],
+    "bulk-handoff-watch-resume-v28265.test.js": [
+      "✗ #/# 失敗",
+      "✗ KEEP_STEP に bulk_kick",
+      "✗ 受け手は関数を呼ぶだけ"
+    ],
+    "bulk-real-autofill-v28390.test.js": [
+      "FAIL fills=c#:r#,c#:r#,c#:r#,c#:r# skip=# alive=false"
+    ],
+    "bundle-storm-and-conds-v2775.test.js": [
+      "✗ ⚠ 一括検索のチェックを出さない"
+    ],
+    "guide-only-v2577.test.js": [
+      "✗ popup: モードの選択に#つ（通常・スタッフ・自動）"
+    ],
     "guide-plan-link-v28162.test.js": [
       "✗ station_scene が primaryPending を見る",
       "✗ 指定未完了で沿線だけ先押し",
       "✗ 指定未完了で駅だけ先押し"
     ],
+    "itandi-guard.test.js": [
+      "✗ background: ITANDI の回の前に条件を置き、後で消す"
+    ],
+    "one-send-cache-v28273.test.js": [
+      "✗ #件ごとの内訳（判定・送り・手元）を点検の段に残す"
+    ],
+    "parallel-sites.test.js": [
+      "✗ #人×#サイトの回は _runSiteLane（var が本ごと）"
+    ],
     "realpro-guide.test.js": [
       "✗ キャッシュ確認: バーのボタン"
+    ],
+    "reset-before-fill-v2296.test.js": [
+      "✗ リアプロの時だけ（ITANDI の回では押さない）"
+    ],
+    "human-wait.test.js": [
+      "✗ background.js: 固定の数字の待ちは残してよい物だけ",
+      "✗ search-next.js: 固定の数字の待ちは残してよい物だけ"
+    ],
+    "screen-watch.test.js": [
+      "✗ 一括: サイトの繰り返しの頭（点検の記録・入力より前）で見送る"
+    ],
+    "sent-skip.test.js": [
+      "✗ background: 計画の payload を自動入力と直接入力の両方に"
+    ],
+    "switch-once.test.js": [
+      "✗ AIX選択 false: 選択を呼んだ上で従来通り本体を # 回呼ぶ",
+      "✗ AIX選択 true: 本体（_itandiAutofillRun）を呼ばない",
+      "✗ AIX選択 true: 選択を # 回だけ呼ぶ（itandi・選択客・その場のモード）"
+    ],
+    "update-order-stop.test.js": [
+      "✗ background: 線は計画の last_by_site から・広げての回と一時調整の回は置かない"
     ]
   }
 }

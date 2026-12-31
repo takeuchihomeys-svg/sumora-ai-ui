@@ -107,6 +107,10 @@ export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> =
   bulk_tier_link_individual: "handoff_next",
   batch_timeout_count_unknown: "handoff_next",
   bulk_handoff_reset_repeat: "handoff_next",
+  // ★ 2.8.396: リセット後に publish_done が完了客へ巻き戻し、次客の「いま」が出ないのは次客への橋
+  reset_grasp_promote_next: "handoff_next",
+  // ★ 2.8.397: リセット後に検索した印を見ず、前客リセット済みだけで見送って前回の駅が残るのは次客への橋
+  reset_seen_search_guard: "handoff_next",
 };
 
 /** LOOP_WAITS → 層（待ちがどの層の時計か） */

@@ -169,7 +169,7 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
   // 2.8.333: settle＋empty_check のつぎ文が40字を超える（切りすぎると地図の言葉が出ず試験が赤）
   const move = playbookMove(String(g.nextMove || "").trim().slice(0, 80)).slice(0, 80);
   const taskNow = playbookAction(String(g.taskNow || "").trim().slice(0, 28)).slice(0, 28);
-  const act =
+  let act =
     taskNow ||
     playbookAction(String(g.currentAction || "").trim().slice(0, 28)).slice(0, 28) ||
     actionFromMove(move) ||
@@ -196,6 +196,17 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     /リセット後/.test(act) ||
     /空確認後/.test(act);
   const nextIsTier2 = !!g.nextIsTier2;
+  const doneTier = String(g.doneTier || "").trim().slice(0, 8);
+  const doneKnown = doneTier === "第1希望" || doneTier === "第2希望";
+  // 送付完了の合図が裏に届く前に、頁だけが「いま＝リセット」と書く。希望の完了が無いリセットは、次客の読み直しにしない
+  // 間取外などの外す作業は、送付完了待ちにしない（入れる途中の表示を残す）
+  // つぎ＝第2希望の印がある時は、2.8.386 のまま第2希望を出す
+  const resetPhaseAwait = /リセットを押/.test(act) || /リセット後/.test(act) || /空確認後/.test(act);
+  const resetAwaitingDone = resetPhaseAwait && !doneKnown && !nextIsTier2 && g.resetPos !== "pre_fill";
+  if (resetAwaitingDone) {
+    act = "送付完了の合図を待っている";
+    if (index > 0) now = (cur ? cur + "／" : "") + (tier ? tier + "／" : "") + act + "（" + index + "/" + total + "）";
+  }
   const afterName = resetAfterName(cur, nxt, g.resetPos, nextIsTier2);
   let next = "";
   if (nextIsTier2) {
@@ -207,6 +218,8 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     } else if (move) {
       next += "／次の動き:" + fillAfter(move, afterName);
     }
+  } else if (resetAwaitingDone) {
+    next = "送付完了の合図のあと、第2希望か次へ進むかを判断する";
   } else if (resetting && g.resetPos === "pre_fill") {
     // 入れる前のリセット: 次に入れるのはいまの客。列の次の客は「その次」として言う（「次は 次の客」と言わない）
     next = "次の動き:" + fillAfter(PANEL_PHASE_WORDS.reset.next, afterName) + (nxt ? "／その次の客は " + nxt : "");
@@ -225,17 +238,23 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
     }
   }
   // ★ 2.8.388: 完了した希望を、つぎの行動の前に言う
-  const doneTier = String(g.doneTier || "").trim().slice(0, 8);
   if (doneTier === "第1希望" || doneTier === "第2希望") {
     const doneBit = doneTier + "が完了" + (g.doneCount != null && Number.isFinite(Number(g.doneCount)) ? "・" + Math.max(0, Math.floor(Number(g.doneCount))) + "件" : "");
     next = doneBit + (next ? "／" + next : "");
   }
   // ★ 2.8.372: つかみに直前の検索と、同じ客が続く理由（第2希望／入れ直し）を残す
   const prevLine = lastSearchLine(g.lastSearch);
-  const whySame = resetting ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
+  const whySame = (resetting && !resetAwaitingDone) ? sameCustomerWhy(cur, tier, g.resetPos, g.lastSearch) : "";
   if (whySame) next += (next ? "／" : "") + whySame;
   if (prevLine) next += (next ? "／" : "") + prevLine;
-  else if (resetting) next += (next ? "／" : "") + "直前の検索:未把握";
+  else if (resetting && !resetAwaitingDone) next += (next ? "／" : "") + "直前の検索:未把握";
+
+  // ★ 2.8.397 竹内さん「全部のお客さん完了したらちゃんと完了したってことを分かるように」:
+  //   最終客で、つぎが第2希望でない（＝全希望が完了）なら「いま／つぎ」を完了にする。
+  if (index >= total && index > 0 && doneKnown && !nextIsTier2) {
+    now = "一括" + total + "人 全員完了";
+    next = "完了";
+  }
 
   const lsName = g.lastSearch && typeof g.lastSearch === "object" ? nm(g.lastSearch.name) : "";
   const lsTier = g.lastSearch && typeof g.lastSearch === "object" ? String(g.lastSearch.tier || "").trim().slice(0, 8) : "";
