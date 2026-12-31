@@ -230,7 +230,11 @@ export async function readTableRetryOnFetchFailed(
   const once = async (): Promise<{ rows: RolloutOverride[] | null; err: unknown; thrown: boolean }> => {
     try {
       const { data, error } = await read();
-      return error ? { rows: null, err: error, thrown: false } : { rows: (data ?? []) as RolloutOverride[], err: null, thrown: false };
+      if (error) return { rows: null, err: error, thrown: false };
+      // 2027-01-01 統括役（#2197 ②・試験 llm-cassette-alt-stream-usage の「overrides.find is not a function」）: 返りが配列でない時（偽の fetch が別の答えを返した・壊れた中継）は
+      //   読めない扱い（読み直さない・前に読めた行を使う＝12/08 の決まり）。前は配列でない物をそのまま表として覚え、stageOf の .find で落ちていた
+      if (data != null && !Array.isArray(data)) return { rows: null, err: new Error(`rollout_overrides の返りが配列でない（${typeof data}）`), thrown: false };
+      return { rows: (data ?? []) as RolloutOverride[], err: null, thrown: false };
     } catch (e) { return { rows: null, err: e, thrown: true }; }
   };
   const msgOf = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message?: unknown }).message ?? "") : String(e ?? ""));

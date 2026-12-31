@@ -114,6 +114,20 @@ const noSleep = () => { const waits: number[] = []; return { sleep: async (ms: n
     delete process.env.ROLLOUT_STALE_OK;
   }
 
+  {
+    // 2027-01-01 統括役（#2197 ②）: 返りが配列でない（試験の偽の fetch が LLM の答えを返した・壊れた中継）時は読めない扱い。読み直さず、前に読めた行を使う
+    const r = reader([{ data: { choices: [] } }]); const s = noSleep();
+    const got = await readTableRetryOnFetchFailed(r.read, FETCH_FAILED_RETRY_MS, s.sleep);
+    t("②b 返りが配列でない → 読めない扱い（rows null・読み直さない）", got.rows === null && !got.retried && r.calls() === 1 && s.waits.length === 0, { got, calls: r.calls() });
+  }
+  {
+    __setRolloutCacheForTest(null);
+    const r = reader([{ data: { choices: [] } }]); __setRolloutTableReadForTest(r.read);
+    const rows = await loadRolloutOverrides();
+    const known = lastKnownOverrides();
+    t("②b 冷えた実体で配列でない返り → 表は空の配列（覚えた物も配列か null＝stageOf の .find で落ちない）", Array.isArray(rows) && rows.length === 0 && (known === null || Array.isArray(known)) && stageOn("X_TABLE_ALL", null, {}, known ?? []) === false, { rows, known });
+  }
+
   __setRolloutTableReadForTest(null);
   __setRolloutCacheForTest(null);
   console.log(`rollout-fetch-retry: ${pass} OK / ${fail} NG`);
