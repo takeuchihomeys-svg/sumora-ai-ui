@@ -19,7 +19,7 @@ import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)
 import { coreRowFacts } from "../../check-improve-flow"; // 12/25 W2（#473）: 芯の物差しの行の読み
 import { backdataFacts } from "../../check-improve-flow"; // 12/26 W2（#1764 ②）: バックデータの毎朝の点検の行の読み
 import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
-import { shadowIntakeVerdict, SHADOW_INTAKE_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/31 統括役（#1922）: 影で割れた番→試験の問題
+import { shadowIntakeVerdict, SHADOW_INTAKE_STALE_HOURS, shadowGateVerdict } from "../improve-flow-bottlenecks"; // 12/31 統括役（#1922）: 影で割れた番→試験の問題
 import { intakeFactOf, type IntakeRun } from "../shadow-exam-intake";
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
@@ -229,6 +229,8 @@ const green: FlowFacts = {
     byForm: { id: 135, "日付＋言葉": 28, "日付＋段": 0, "日付だけ": 64, "言葉だけ": 3 }, unheldByForm: { id: 0, "日付＋言葉": 0, "日付＋段": 0, "日付だけ": 0, "言葉だけ": 0 }, unheld: [], unreadForms: [] } },
   // 12/31 統括役（#1922）: 影の取り込みの晩の回（見るだけ）が1時間前・足す番は残っていない形
   shadowIntake: { runs: 1, last: { at: new Date(NOW - 3_600_000).toISOString(), mode: "see", days: 7, groups: 5, add: 0, have: 1, doubt: 1, drop: 3, wrote: null, error: null }, lastApplyAt: null, pendingSince: null, pendingAdd: 0 },
+  // 2027-01-01 統括役（#2183）: 採点済みの影の行 160・on のまま負け 0（段上げで上げない 3本）の形
+  shadowGate: { rows: 160, onLost: [], blocked: 3 },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2526,4 +2528,28 @@ t("影の取り込み: 記録が無い＝赤（出せていない）・古い／
   assert.ok(row && row.ledgerItem === 1922 && row.owner === "統括役");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/shadowIntake: shadowIntakeFacts\(\)/.test(src) && /readFileSync\(join\(dir, INTAKE_RUNS_FILE\), "utf8"\)/.test(src), "collectFlowFacts で回の記録を読む");
+});
+
+// ── 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on（shadow_lost_but_on） ──
+t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・負け気味だけ＝緑で名前を出す・自動の on も止める", () => {
+  const tally = (lost: number, gained: number, n: number) => ({ n, gained, lost, offHits: lost, onHits: gained, firstAt: null, lastAt: null });
+  assert.equal(shadowGateVerdict(undefined).state, "unknown");
+  assert.equal(shadowGateVerdict(null).state, "unknown");
+  assert.equal(shadowGateVerdict({ rows: 0, onLost: [], blocked: 0 }).state, "unknown", "影の行が0は関所が働かない＝不明（緑にしない）");
+  const bad = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [
+    { name: "CONDITION_TIERS_BARE_UNITS", stage: "all", state: "block", tally: tally(2, 0, 6), why: "" },
+    { name: "PREF_MAP_BRAIN", stage: "pct:50", state: "block", tally: tally(2, 0, 13), why: "" },
+    { name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" },
+  ] });
+  assert.equal(bad.state, "bad"); assert.ok(/on のまま本番の影で負け 2本/.test(bad.why) && /PREF_MAP_BRAIN（pct:50・減 2・増 0）/.test(bad.why) && /負け気味 1本/.test(bad.why), bad.why);
+  const ok = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [{ name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" }] });
+  assert.equal(ok.state, "ok"); assert.ok(/on のまま負け 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_lost_but_on");
+  assert.ok(row && row.ledgerItem === 2183 && row.owner === "統括役" && (row.kb ?? []).includes("ef2faeff"));
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/shadowGate: await/.test(src) && /loadShadowHitRows\(sb\)/.test(src), "collectFlowFacts で影の行を読む");
+  const night = readFileSync(join(__dirname, "..", "..", "audit-night-results.ts"), "utf8");
+  assert.ok(/shadowBlocks\.get\(d\.switch\)/.test(night) && /applySkip\.shadow\.push/.test(night), "試験からの自動の on も影で負けた名を書かない");
+  const load = readFileSync(join(__dirname, "..", "stage-up-candidates-load.ts"), "utf8");
+  assert.ok(/stageUpCandidates\(rows, nowMs, rb, stageUpHold\(rows, process\.cwd\(\), nowMs\), gate\.blocks\)/.test(load) && /out\.shadowOnLost = gate\.onLost/.test(load), "段上げの候補に影の関所を渡す");
 });

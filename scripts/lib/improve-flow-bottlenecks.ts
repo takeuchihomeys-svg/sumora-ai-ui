@@ -23,6 +23,7 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
+import { SHADOW_GATE_MIN_LOST, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
 import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
@@ -253,6 +254,8 @@ export type FlowFacts = {
   allTests?: AllTestsFact | null;
   /** 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（scripts/shadow-exam-intake.ts が書く exam-cache/shadow-intake/runs.jsonl）。読めない時は null */
   shadowIntake?: IntakeFact | null;
+  /** 2027-01-01 統括役（#2183）: 本番の影の比べの関所（採点済みの行の数・on のまま負け・段上げで上げない本数）。null＝読めない */
+  shadowGate?: ShadowGateFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
   /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
@@ -975,6 +978,22 @@ export function mapChildrenStaleVerdict(f: MapPillarFact | null | undefined): { 
  *  回の記録が無い＝晩の鎖の手が回っていない（12/10 の手の .sh だけだった型）・最後の回が古い＝鎖が止まった・最後の回の失敗（12/31 朝の --apply の ENOENT の型）・
  *  足す番が残ったまま（朝の段上げの手順5の --apply が無い）で赤。時間の線は SHADOW_INTAKE_STALE_HOURS（48時間＝晩の回の間＋朝の段上げの余り） */
 export const SHADOW_INTAKE_STALE_HOURS = 48;
+/** 2027-01-01 統括役（#2183・KB ef2faeff）: 影の関所の材料（scripts/check-improve-flow.ts collectFlowFacts が scripts/lib/stage-up-candidates-load.ts shadowGateOf で作る） */
+export type ShadowGateFact = { rows: number; onLost: ReadonlyArray<ShadowOnLost>; blocked: number };
+/**
+ * on のまま本番の影で負けているスイッチ（減 ≧ SHADOW_GATE_MIN_LOST かつ 減 > 増・全期間）が1本でもあれば赤。
+ *   全期間にする訳: 影は「この会話で段が off」の対象だけ回す＝全部 on の物は新しい行が出ない（30日で区切ると見せかけの0）
+ */
+export function shadowGateVerdict(f: ShadowGateFact | null | undefined): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "影の関所の材料を集めていない（collectFlowFacts の shadowGate）" };
+  if (f === null) return { state: "unknown", why: "本番の影の比べの行（shadow_brain_runs の off_hit・on_hit）が読めない" };
+  if (f.rows === 0) return { state: "unknown", why: "採点済みの影の行が0（影が回っていない・関所が働かない）" };
+  const block = f.onLost.filter((x) => x.state === "block"), watch = f.onLost.filter((x) => x.state === "watch");
+  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
+  if (block.length) return { state: "bad", why: `on のまま本番の影で負け ${block.length}本: ${names(block)}${watch.length ? `｜負け気味 ${watch.length}本` : ""}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増）` };
+  return { state: "ok", why: `on のまま負け 0${watch.length ? `（負け気味 ${watch.length}本: ${names(watch)}）` : ""}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
+}
+
 export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: number): FlowJudgement {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   const hm = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
@@ -1020,6 +1039,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["8b3214af", "d314089a"],
     ledgerItem: 1922,
     judge: (f) => shadowIntakeVerdict(f.shadowIntake, f.nowMs),
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2183・#2182 の子・KB ef2faeff）: 竹内さん 01/01 0時台「試験はちゃんと質上がるように試験されているのか」。
+    //   影の比べ（12/08〜12/29・160番）で on の当たりが 増 1・減 29 なのに、段上げと自動の on は試験の悪化0だけで上げ、影で負けた4本が本番で on だった。
+    //   段上げ・自動の on の前の関所は app/lib/shadow-stage-gate.ts（stage-up-candidates・audit-night-results --apply）。この行は on のまま負けを見張る
+    id: "shadow_lost_but_on",
+    label: "本番の影の比べで負けたスイッチを on のままにしない（段上げ・自動の on の前に影の当たりを見る）",
+    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間）のスイッチが本番の段（表 → コードの既定）で off 以外に無い`,
+    owner: "統括役",
+    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、戻す（rollout_overrides を off に＝影が回り直す）か、本番と同じ物で測り直す（#2182 の竹内さんの選択）かを決めて台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く",
+    kb: ["ef2faeff"],
+    ledgerItem: 2183,
+    judge: (f) => shadowGateVerdict(f.shadowGate),
   },
   {
     id: "exam_results_in_db",

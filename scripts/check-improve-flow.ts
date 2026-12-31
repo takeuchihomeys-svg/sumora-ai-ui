@@ -100,6 +100,7 @@ import { openaiByNightOf } from "./lib/exam-cost-daily"; // 12/26 統括役（a9
 import { altUsageUsd } from "../app/lib/llm-price"; // 同上（audit-exam-cost-daily と同じ額の出し方）
 import { builtOffMatches, builtOffUnassigned, STRATEGY_BUILT_OFF, STRATEGY_BUILT_OFF_EXCLUDED, type BuiltOffRow } from "../app/lib/strategy-table"; // 2026-12-25 統括役（#1681 段1・W1 の頼み）: 作ったまま off の割り当て
 import { brainClockMetrics, brainClockGates, type ClockMeterRow } from "../app/lib/brain-clocks"; // 2026-12-26 作業員W2（#1834・KB 194847ce）: ブレインの道の時計の物差しの名（12/29 W1 #1964 ①: gate の名）
+import { loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
 import { brainClockGateLive } from "./lib/brain-clock-gates"; // 2026-12-29 作業員W1（#1964 ①）: 物差しの gate のスイッチの本番の段（段の表＋名簿の既定）
 
 const H = 3_600_000, D = 24 * H;
@@ -1406,6 +1407,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     reflection, // 2026-12-25 作業員W1（#1700）: 週の振り返りの竹内さんへの問いの届き
     allTests: allTestsFacts(), // 2026-12-25 作業員W1（#1709 ②）: 全部の試験の晩の回し（main で落ちている数）
     shadowIntake: shadowIntakeFacts(), // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題（回の記録）
+    // 2027-01-01 統括役（#2183）: 影の関所（採点済みの影の行は全期間で数百行・頁で読む）。読めない時は null＝「不明」に出す
+    shadowGate: await (async () => { const hits = await loadShadowHitRows(sb).catch(() => null); if (!hits) return null; const g = shadowGateOf(over, hits, nowMs); return { rows: hits.length, onLost: g.onLost, blocked: g.blocks.size }; })(),
     examLoop: examLoopFacts(), // 2026-12-26 作業員W1（#1786 ⑤）: 試験の輪（見つけたのに柱へ入らない・反映が出ないのに済み）
     changedTests: changedTestsFacts(), // 2026-12-25 作業員W1（#1709 の記録）: main の頭に changed-tests の記録があり NG 0
     qualityChain, // 2026-12-25 作業員W1（#1719）: 質の仕組みの晩の数えと台帳の赤が3晩続いたか
