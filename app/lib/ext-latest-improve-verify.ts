@@ -211,6 +211,42 @@ export const LATEST_IMPROVE_GATES: readonly LatestImproveGate[] = [
     path: "tests/chrome-extension/bulk-tier-link-v28389.test.js",
   },
   {
+    id: "bulk_real_autofill",
+    why: "本物の入れ本体で合成3人・第2希望・読み直し・20秒・停止・合図欠落を隔離する",
+    kind: "node",
+    path: "tests/chrome-extension/bulk-real-autofill-v28390.test.js",
+  },
+  {
+    id: "search_next_server_v28391",
+    why: "次の検索をサーバーへ照会（対象・モード・点検の印を検証・2.8.391）",
+    kind: "node",
+    path: "tests/chrome-extension/aix-next.test.js",
+  },
+  {
+    id: "reset_grasp_authoritative_v28392",
+    why: "リセットの押した把握を正本にし、空フォームを URL だけでまたリセットしない（2.8.392）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-grasp-authoritative-v28392.test.js",
+  },
+  {
+    id: "reset_skip_stale_building_v28395",
+    why: "リセットで空にした後も残る display=building（stale）で、前客リセット済みの見送りを取消さない（2.8.395）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-skip-stale-building-v28395.test.js",
+  },
+  {
+    id: "reset_grasp_promote_next_v28396",
+    why: "リセットしたら次のお客さんを「いま」へ昇格し、api_reload_gap の間も SW を生かして次客の条件を入れる（2.8.396）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-grasp-promote-next-v28396.test.js",
+  },
+  {
+    id: "reset_seen_search_guard_v28397",
+    why: "リセットを押したら全部消える。見送るのは「最後のリセットより後に検索していない」時だけ（2.8.397）",
+    kind: "node",
+    path: "tests/chrome-extension/reset-seen-search-guard-v28397.test.js",
+  },
+  {
     id: "api_gap_merge",
     why: "空確認後の20秒と読み直し後の20秒を1つにまとめる（タブの読み直し後・最初の客・90秒過ぎは20秒・2.8.377）",
     kind: "node",
@@ -373,6 +409,11 @@ export const LATEST_IMPROVE_SUITE_EXTRA: ReadonlyArray<{ id: string; path: strin
     id: "deep_cause_checklist",
     path: "app/lib/__tests__/deep-cause-checklist.test.ts",
     why: "深く考える Q1〜Q9",
+  },
+  {
+    id: "search_next_server_v28391",
+    path: "tests/chrome-extension/aix-next.test.js",
+    why: "2.8.391 次の検索をサーバーへ照会",
   },
 ];
 

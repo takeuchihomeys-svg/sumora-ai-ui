@@ -36,7 +36,7 @@ ok("コード settle 30〜34秒", /RESET_SETTLE_MIN_MS = 30000/.test(bg) && /RES
 ok("コード empty_check 20〜30秒", /_verifyMs = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/.test(bg));
 ok("コード gaps 20秒", /_gapBeforeNext\([^)]*"reset_gap", 20000\)/.test(bg) && /_gapBeforeNext\([^)]*"reset_done_gap", 20000\)/.test(bg) && /_gapBeforeNext\([^)]*"api_reload_gap", 20000\)/.test(bg));
 ok("押す待ちを枠に出す", /_bulkWaitShow\("reset_press_wait", RESET_PRESS_HARD_MS_BG\)/.test(bg));
-ok("入れる前リセットは空判定より先に前面化", /建物・物件ページのまま→空とみなさずリセットを押す/.test(bg));
+ok("入れる前リセットは空判定より先に前面化", /建物詳細のまま→空とみなさずリセットを押す/.test(bg));
 ok("ページは見えない間をタイムアウトに入れない", /reset_press_hidden/.test(fs.readFileSync(path.join(ROOT, "chrome-extension/page-script.js"), "utf8")));
 ok("reset-facts に empty_check 正本", /RESET_EMPTY_CHECK_RANGE = "20〜30秒"/.test(facts) && /RESET_AFTER_PRESS_CHAIN/.test(facts));
 ok("決まりに empty_check（reset_between）", /id: "reset_between_customers"[\s\S]*?reset_empty_check/.test(rules));
