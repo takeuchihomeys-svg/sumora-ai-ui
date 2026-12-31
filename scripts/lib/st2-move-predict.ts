@@ -37,7 +37,36 @@ export type St2Problem = {
 export type Mask = (s: string) => string;
 const noMask: Mask = (s) => s;
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+/**
+ * 2027-01-01 作業員W2（台帳 #1639 ①・統括役 01/01 1時台「①は字の切れ目で切る純関数＋試験（切れ目に絵文字の組がある時）＋壊す試し」）:
+ *   12/24 の HTTP 400（unexpected end of hex escape・2問）の訳（私の読み）: 前の切り方 s.slice(0, n) は UTF-16 の数で切るので、絵文字などの組（サロゲートの組）の間で切ると
+ *   前半（0xD800〜0xDBFF）だけが残る。JSON.stringify はそれを \ud83c と書き、後ろに \u が続かないので、API の JSON の読みがそこで止まる。
+ *   直し＝切る所が組の前半の直後なら、組ごと外して（その前で）切る。組の間で切らない文と n 以下の文は前と1字も変わらない（問いの版 st2-move-v1 のまま）
+ */
+export function clipText(s: string, n: number): string {
+  if (s.length <= n) return s;
+  let end = n;
+  if (end > 0 && isHighSurrogate(s.charCodeAt(end - 1))) end--;
+  return `${s.slice(0, end)}…`;
+}
+/** 組になっていないサロゲート（前半だけ・後半だけ）を外す（元の文に壊れた字が入っていた時の歯止め）。組の字と他の字は変えない・壊れた字が無い文はそのまま返す */
+export function dropLoneSurrogates(s: string): string {
+  if (!/[\ud800-\udfff]/.test(s)) return s;
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (isHighSurrogate(c)) {
+      if (i + 1 < s.length && isLowSurrogate(s.charCodeAt(i + 1))) { out += s.slice(i, i + 2); i++; }
+      continue; // 組の無い前半は外す
+    }
+    if (isLowSurrogate(c)) continue; // 組の無い後半は外す
+    out += s[i];
+  }
+  return out;
+}
+const clip = clipText;
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ⏎ ").replace(/\s+/g, " ").trim();
 const jstDay = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t + 9 * 3600_000).toISOString().slice(0, 10) : ""; };
 
@@ -245,7 +274,8 @@ function exampleBlock(p: St2Problem, i: number, mask: Mask): string {
 /** user の中身（手本 → 決め → この番）。正解・ブレインの答え・種類と札は入れない */
 export function moveUserPrompt(target: St2Problem, examples: ReadonlyArray<St2Problem>, decisions: ReadonlyArray<St2Decision> = [], mask: Mask = noMask): string {
   const x = inputOfProblem(target, mask);
-  return [
+  // 2027-01-01 W2（#1639 ①）: 元の文に壊れた字（組になっていないサロゲート）があっても API の JSON の読みで止まらないように、最後にも外す（壊れた字の無い問いは1字も変わらない）
+  return dropLoneSurrogates([
     `【手本】（竹内さん本人の番・${examples.length}件）`,
     ...(examples.length ? examples.map((p, i) => exampleBlock(p, i, mask)) : ["（無し）"]),
     ...(decisions.length ? ["【決め】", ...decisions.slice(0, 5).map((d) => `- ${d.id8} ${clip(oneLine(d.title), 80)}`)] : []),
@@ -256,7 +286,7 @@ export function moveUserPrompt(target: St2Problem, examples: ReadonlyArray<St2Pr
     `会話（古い順・最後の${x.tail.length}通）:`,
     ...x.tail.map((l) => `  ${l}`),
     `この番のお客様の発言: ${x.customer || "（無し）"}`,
-  ].join("\n");
+  ].join("\n"));
 }
 
 // ─── 採点と場面の線 ──────────────────────────────────────────────────────────
