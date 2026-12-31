@@ -11,7 +11,7 @@
 //      持ち主は土台の受け持ち表（CONDUCTOR_DUTY）から付ける（weakLeafOwnerOf）。書き込みは夜の仕事（self-improve --write）だけ。
 // 止める: MAP_WEAK_LEAF_LEDGER=off（③だけ止まる・①は行の欄を足すだけ）
 import { CONDUCTOR_DUTY } from "./conductor-duty";
-import { covers, materialRowsOfLeaf, ownerOfLeaf } from "../../app/lib/metric-map";
+import { covers, materialRowsOfLeaf, ownerOfLeaf, MIN_N, HOLE_MISSES } from "../../app/lib/metric-map";
 
 export const WEAK_LEAF_TITLE_HEAD = "弱い葉: ";
 export const HOLE_TITLE_HEAD = "地図の穴: ";
@@ -110,4 +110,51 @@ export function weakLeafRowsOf(cands: readonly WeakLeafCand[], open: readonly Op
 /** 朝の1枚の1行 */
 export function weakLeafMorningLine(added: readonly WeakLeafRow[], skippedCovered: number): string {
   return `- 弱い葉の台帳: 今回足す ${added.length}${added.length ? `（${added.slice(0, 4).map((r) => `${r.leaf.split("/").slice(1).join("/") || r.leaf}→${r.owner}`).join("・")}${added.length > 4 ? " ほか" : ""}）` : ""}・開いた行が既にある葉 ${skippedCovered}`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ④ 2026-12-31 統括役（台帳 #2162・柱9）: 地図の穴の行を、作った点検（朝の自己改善の mapDaily）が自分で閉じる
+//   理解の書面（決まり8）:
+//   ① 形: 朝の一本の流れ「点検が穴を見つける → 台帳に行（地図の穴: <鍵>・forecast_leaf）→ 地図の順位がその行を葉の作業として指す → 葉が直る → 閉じる」の
+//      最後の手が無かった（足すだけ）。足すのは分かれ道（今朝の木でこの穴は まだ穴／葉が無い／番が少ない／線の下／線の上だが穴にしない）で、どの枝も「残す」か「閉じる」に合流する。
+//   ② 前提: 入口＝self-improve --write の朝（木は夜に作る・今日の木だけで判断）。出口＝行の stage（done／dropped）と next_step の上に1行（前の行は消さない）。
+//      例外: 今日の木が無い根は判断しない・段が todo でない行（人が持つ）は触らない・題も forecast_leaf も鍵の形でない古い行は触らない・7日より新しい行は触らない・
+//      外れが線の上なのに今朝の点検が穴にしない行（別の作業が葉を持つ・穴の鍵が上の段に移った等）は閉じない（人が見る）。
+//   ③ 入れ物: 作る側と同じ線（app/lib/metric-map の MIN_N・HOLE_MISSES と、mapDaily が地図の穴の行を除いた作業で holesOf を数えた holeKeys・弱い駅）を使う＝写しを作らない。
+//      done の文は「点検で線の下に戻った（」＝4点の門（pattern-book の AUTO_GAP_CLOSE_RE）が点検の閉じと分かる印・dropped は「閉じた理由:」（stall-detectors の DROP_REASON_RE）。
+//   ④ 竹内さんの言葉（柱9 12/26「整理を仕組みにする」・退役は消さない・毎朝数える）の言い直し: 穴の行は作った点検が毎朝見直し、直った物と意味の無くなった物は理由を付けて閉じる（消さない）。
+//   12/31 の朝の木で: 開いた地図の穴 34本のうち閉じる 14（葉が無い 2・番が5未満 9・線の下 3）・まだ穴 18・ほかの形 2（段 on の #641・鍵の無い #1737）。
+//   止める: MAP_HOLE_LEDGER_CLOSE=off
+export type HoleOpenRow = { id: number; title: string; stage: string; origin?: string | null; created_at: string | null; forecast_leaf?: string | null };
+/** 今朝の根の木（mapDaily の holeTrees）。holeKeys＝地図の穴の行が無いとして今朝の点検が穴にする鍵（弱い駅を含む）・fresh＝今日作った木か今日の木を読んだ */
+export type HoleTree = { root: string; day: string | null; fresh: boolean; nodes: ReadonlyArray<{ key: string; n: number; misses: number }>; holeKeys: readonly string[] };
+export type HoleClose = { id: number; title: string; stage: "done" | "dropped"; why: string };
+export const MAP_HOLE_CLOSE_MIN_AGE_DAYS = 7;
+/** 1朝に閉じる上限（id の小さい順） */
+export const MAP_HOLE_CLOSE_MAX = 40;
+export const mapHoleCloseOn = (env: Record<string, string | undefined> = process.env) => (env.MAP_HOLE_LEDGER_CLOSE ?? "on").trim().toLowerCase() !== "off";
+/** 閉じる行（純関数）: 今朝の点検なら作らない行だけ。葉が無い→dropped・番が MIN_N 未満→dropped・外れが HOLE_MISSES 未満→done・ほかは残す */
+export function mapHoleLedgerClose(open: readonly HoleOpenRow[], trees: readonly HoleTree[], nowMs: number, o: { minN?: number; holeMisses?: number; minAgeDays?: number; max?: number } = {}): HoleClose[] {
+  const minN = o.minN ?? MIN_N, line = o.holeMisses ?? HOLE_MISSES, minAge = o.minAgeDays ?? MAP_HOLE_CLOSE_MIN_AGE_DAYS, max = o.max ?? MAP_HOLE_CLOSE_MAX;
+  const out: HoleClose[] = [];
+  for (const r of [...open].sort((a, b) => a.id - b.id)) {
+    if (out.length >= max) break;
+    if ((r.origin ?? WEAK_LEAF_ORIGIN) !== WEAK_LEAF_ORIGIN || r.stage !== "todo" || !r.title.startsWith(HOLE_TITLE_HEAD)) continue;
+    const key = leafKeyOfTitle(r.title) ?? (r.forecast_leaf && isLeafKey(r.forecast_leaf) ? r.forecast_leaf.trim() : null);
+    if (!key) continue;
+    const created = r.created_at ? Date.parse(r.created_at) : NaN;
+    if (!Number.isFinite(created)) continue;
+    const age = Math.floor((nowMs - created) / 86_400_000);
+    if (age < minAge) continue;
+    const root = key.split("/")[0];
+    const ts = trees.filter((t) => t.root === root && t.fresh);
+    if (!ts.length) continue; // 今日の木が無い根は判断しない
+    if (ts.some((t) => t.holeKeys.includes(key))) continue; // 今朝の点検も穴にする＝残す
+    const x = ts.map((t) => t.nodes.find((y) => y.key === key)).find(Boolean);
+    if (!x) { out.push({ id: r.id, title: r.title, stage: "dropped", why: `今朝の地図の木（${root}・${ts[0].day ?? "—"}）に葉が無い・${age}日前の行（60日の窓に番が無いか葉の鍵が変わった＝また外れが線を越えれば新しい行が立つ）` }); continue; }
+    if (x.n < minN) { out.push({ id: r.id, title: r.title, stage: "dropped", why: `今朝の地図で番 ${x.n}（${minN} 未満＝判断保留・穴の線の外）・外れ ${x.misses}・${age}日前の行（番が戻って外れが線を越えれば新しい行が立つ）` }); continue; }
+    if (x.misses < line) { out.push({ id: r.id, title: r.title, stage: "done", why: `今朝の地図で外れ ${x.misses}/${x.n}（穴の線 ${line} の下）・${age}日前の行` }); continue; }
+    // 外れが線の上で今朝の点検が穴にしない（別の作業が葉を持つ・穴の鍵が上の段に移った等）＝閉じない（人が見る）
+  }
+  return out;
 }

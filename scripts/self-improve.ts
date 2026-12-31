@@ -37,7 +37,7 @@ import { checkCountVerified } from "./check-count-verified";
 import { UNVERIFIED_JA, countGapsForLedger } from "./lib/count-verified";
 import { checkOffPath, isOffPathGap } from "./check-off-path";
 import { addFoundGaps, type FoundGap } from "./lib/found-gap-ledger";
-import { weakLeafRowsOf, weakLeafMorningLine, leafCoveredByOpen, WEAK_LEAF_MIN_MISSES, HOLE_TITLE_HEAD, WEAK_LEAF_TITLE_HEAD, type OpenItem } from "./lib/weak-leaf-ledger";
+import { weakLeafRowsOf, weakLeafMorningLine, leafCoveredByOpen, WEAK_LEAF_MIN_MISSES, HOLE_TITLE_HEAD, WEAK_LEAF_TITLE_HEAD, mapHoleLedgerClose, mapHoleCloseOn, MAP_HOLE_CLOSE_MIN_AGE_DAYS, type OpenItem, type HoleOpenRow } from "./lib/weak-leaf-ledger";
 import { currentOwnerOf } from "./lib/live-owner";
 import { superviseProLine, type QdRow } from "./lib/supervise-pro-line";
 import { flexMetricsOf, trustMetricsOf, routeSgMatchRowsOf, tsunagiRowsOf, type OffPatternJson, type PromiseKeptRow, type RouteProgressRow, type TsunagiCensusJson } from "./lib/flex-daily";
@@ -793,6 +793,23 @@ async function main() {
         lines.push("### 芯: 数ごとの地図と見込みの突き合わせ（#610）", ...afLines, ...mp.lines, ...(reachOut?.lines ?? []));
         coreFix.push(...mp.fix.slice(0, 8));
         mapQd.push(...mp.qd);
+        // 2026-12-31 統括役（台帳 #2162・柱9）: 地図の穴の行を作った点検が自分で閉じてから足す（足すだけで閉じる手が無く、12/31 の朝に開いた34本のうち14本が今朝の点検なら作らない行のまま残っていた）。
+        //   決まりは weak-leaf-ledger.mapHoleLedgerClose（純関数・作る側と同じ線＝mapDaily の holeTrees）。todo の行だけ・前の next_step は消さずに上に1行
+        //   （done は「点検で線の下に戻った（」＝4点の門 #1601 の点検が自分で閉じた印・dropped は「閉じた理由:」）。止める MAP_HOLE_LEDGER_CLOSE=off
+        if (flag("write") && mapHoleCloseOn()) {
+          try {
+            const { data: openMh } = await sb.from("work_items").select("id, title, stage, origin, created_at, forecast_leaf, next_step").eq("origin", "found_gap").like("title", `${HOLE_TITLE_HEAD}%`).not("stage", "in", "(done,dropped)").limit(2000);
+            const mhRows = (openMh ?? []) as Array<HoleOpenRow & { next_step: string | null }>;
+            const at = new Date(), stamp = new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+            let closedMh = 0;
+            for (const c of mapHoleLedgerClose(mhRows, mp.holeTrees, at.getTime())) {
+              const prev = mhRows.find((r) => r.id === c.id)?.next_step ?? "";
+              const { data: up, error: ce } = await sb.from("work_items").update({ stage: c.stage, done_at: at.toISOString(), progress_at: at.toISOString(), next_step: `${c.stage === "done" ? `点検で線の下に戻った（${stamp}・朝の自己改善・#2162）: ${c.why}` : `[${stamp} 朝の自己改善] 閉じた理由: ${c.why}（#2162・作った点検が自分で閉じる）`}\n${prev}`.slice(0, 4000) }).eq("id", c.id).eq("stage", "todo").select("id");
+              if (!ce && (up ?? []).length) closedMh++;
+            }
+            lines.push(`- 地図の穴の行を閉じた ${closedMh}（今朝の木で葉が無い・番が少ない（判断保留）・外れが穴の線の下＝今朝の点検なら作らない行・${MAP_HOLE_CLOSE_MIN_AGE_DAYS}日以上前の todo の行だけ・#2162）`);
+          } catch (e) { lines.push(`- 地図の穴の行を閉じる: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+        }
         // 2026-11-23 統括役: 1回に新しく足す地図の穴は上限まで（外れの多い順・初めての夜は5行・翌晩から残り＝holesMaxNew）。題で重ねる物は先に外して数える
         const maxNew = holesMaxNew(now);
         const { data: openHoles } = await sb.from("work_items").select("title").eq("origin", "found_gap").like("title", "地図の穴:%").not("stage", "in", "(done,dropped)").limit(2000);

@@ -11,9 +11,10 @@ import { join as joinMM } from "node:path";
 import { tmpdir as tmpdirMM } from "node:os";
 import { runTsx as runTsxMM } from "./self-improve-growth";
 import { weakStationHolesOf } from "./hole-reach-weekly";
+import { HOLE_TITLE_HEAD, type HoleTree } from "./weak-leaf-ledger";
 import {
   MAP_ROOTS, rootOf, covers, buildTree, sumMismatches, rankLeaves, leavesOf, forecastVerdictOf, dueChecksOf, gapCauseHintOf, sceneOfWatchKey, relatedFoundationOf, ownerOfLeaf,
-  itemsForRoot, rebaseKey, deviceTurnsOf, routeTurnsOf, holesOf, decidedTurnIdsOf, decidedRouteIdxOf, routeProgressTurnsOf, closingTurnsOf, promiseMapTurnsOf, jsonTurnsOf, conductorReachOf, type LinkageStatus, sideOf, deviceMoveRowOf, type SideMark, leafJa, missBreakdownOf, BROUGHT_SHAPE_RE, fixedSinceOf, ackPlusCheckPromiseOf, type DeviceTurnRow, type RouteTurnRow,
+  itemsForRoot, rebaseKey, deviceTurnsOf, routeTurnsOf, holesOf, HOLE_MISSES, decidedTurnIdsOf, decidedRouteIdxOf, routeProgressTurnsOf, closingTurnsOf, promiseMapTurnsOf, jsonTurnsOf, conductorReachOf, type LinkageStatus, sideOf, deviceMoveRowOf, type SideMark, leafJa, missBreakdownOf, BROUGHT_SHAPE_RE, fixedSinceOf, ackPlusCheckPromiseOf, type DeviceTurnRow, type RouteTurnRow,
   MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, countVersionOf, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause, type ForecastVerdict,
 } from "../../app/lib/metric-map";
 // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差しを見張りの番に・細い見込みを pending から外す（純な計算は forecast-watch-turns）
@@ -373,7 +374,9 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
   const now = o.now ?? Date.now(), day = jstDay(now), night = o.night ?? isNightJst(now);
   const lines: string[] = [], fix: string[] = [], qd: QdOut[] = [], holes: Array<{ title: string; owner: string; next: string; reach: "未確認" | "届いている" | "届いていない"; misses: number; leaf?: string }> = [],
     // 2026-12-07 作業員L 2代目（竹内さんの決定 12/07・統括役の決め ③）: 朝の1枚で「持ち主を決める」と出た葉（作業の無い・穴の葉）＝弱い葉の台帳の候補（self-improve が weak-leaf-ledger で行にする）
-    weakLeaves: Array<{ key: string; n: number; misses: number; rootOwner: string }> = [];
+    weakLeaves: Array<{ key: string; n: number; misses: number; rootOwner: string }> = [],
+    // 2026-12-31 統括役（#2162）: 地図の穴の行を閉じる手の材料（根ごとの今朝の木と、穴の行が無いとして穴にする鍵）
+    holeTrees: HoleTree[] = [];
   // 2026-11-23 作業員N2（KB 0f38f47f）: 統括の学びの葉の印（現行の conductor_lessons.leaf_keys・軽い読み）＝穴が統括に届いているかの元
   //   2026-11-23 作業員P の holeReachOf（学びの葉の印・葉の材料の行が連携の地図の見張りでつながっているか＝2つの道）。読みは cache に1回だけ
   const reachCache: { lessons?: string[]; linkage?: LinkageStatus | null } = {};
@@ -461,6 +464,14 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       ...weak,
       ...(def.compare && !def.primary ? [] : holesAll ? hs.filter((x) => x.misses >= 3) : hs.slice(0, 3)).filter((h) => !weak.some((w) => h.key === w.key || h.key.startsWith(`${w.key}/`))),
     ];
+    // 2026-12-31 統括役（台帳 #2162・柱9）: 地図の穴の行を閉じる手の材料（weak-leaf-ledger.mapHoleLedgerClose）＝地図の穴の行が無いとして今朝の点検が穴にする鍵
+    //   （作る側と同じ rankLeaves・holesOf・HOLE_MISSES・弱い駅）と今朝の木の葉。並べて見る用の版（穴を足さない）は入れない
+    if (!(def.compare && !def.primary)) {
+      const noHoleRows = its.filter((it) => !String((it as { title?: string | null }).title ?? "").startsWith(HOLE_TITLE_HEAD));
+      const r0 = noHoleRows.length === its.length ? ranked : rankLeaves(nodes, noHoleRows, { examByLeaf, writerSelect: def.writerSelect });
+      const keys0 = holesOf(r0, nodes).filter((h) => !h.hold && h.misses >= HOLE_MISSES).map((h) => h.key);
+      holeTrees.push({ root: def.metric, day: built ? day : prev.day, fresh: built || prev.day === day, nodes: nodes.map((x) => ({ key: x.key, n: x.n, misses: x.misses })), holeKeys: [...new Set([...keys0, ...weak.map((w) => w.key)])] });
+    }
     for (const h of holeList) {
       const own = holesAll ? ownerOfLeaf(h.key, def.owner) : { owner: def.owner, why: "根の持ち主" };
       const rr = await holeReachOf(sb, h.key, reachCache).catch(() => ({ reach: "未確認" as const, via: null, cutRows: [] as string[] }));
@@ -515,7 +526,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     { day, metric: "forecast:in_band", scope: "all", value: fc.checked ? Math.round((fc.inBand / fc.checked) * 1000) / 10 : null, n: fc.checked },
     { day, metric: "forecast:thin", scope: "all", value: fc.thin, n: withF.length, detail: { swept_today: fc.swept, watch_on: fc.watchOn } },
     { day, metric: "forecast:no_forecast_p01", scope: "all", value: no.length, n: no.length, detail: { ids: no.map((x) => x.id).slice(0, 50) } });
-  return { lines, fix, qd, holes, weakLeaves };
+  return { lines, fix, qd, holes, weakLeaves, holeTrees };
 }
 
 export { MAP_ROOTS, rootOf, rankLeaves, sumMismatches, leavesOf, holesOf, covers };
