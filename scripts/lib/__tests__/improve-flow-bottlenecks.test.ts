@@ -233,6 +233,8 @@ const green: FlowFacts = {
   shadowGate: { rows: 160, onLost: [], blocked: 3 },
   // 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ちで12時間を越えた行は無い形
   conductorOkWait: [],
+  // 2027-01-01 作業員W2（#2196）: 直近3日の対 1（続けて同じ版）・「追い越し:」の行 0・長く待つ依頼 0 の形
+  queueHeadOrder: { days: 3, overtakeLines: [], longWaits: [], cases: [{ first: "rt-main-1230", second: "rt-on-1230", cwd: "C:/w/exam-night", firstRunAt: new Date(NOW - 20 * 3_600_000).toISOString(), firstDoneAt: new Date(NOW - 19 * 3_600_000).toISOString(), secondRunAt: new Date(NOW - 19 * 3_600_000 + 60_000).toISOString(), by: [], ffBetween: [], warned: false, versionLost: false, gone: false, reason: null, pending: false }] },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 

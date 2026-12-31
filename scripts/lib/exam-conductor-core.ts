@@ -65,6 +65,22 @@ export function examDayHoldWhy(j: { runner?: string; readOnly?: boolean; dayOk?:
 }
 /** 本数の上限（JST 9〜22 は1本・それ以外は2本） */
 export function maxExamsNow(d = new Date()): number { const { h } = jstHM(d); return h >= 9 && h < 22 ? 1 : 2; }
+/**
+ * 2027-01-01 作業員W2（台帳 #2196・#2117 の子・統括役 01/01 5時台「notBefore を過ぎて 6時間 tries 0 のまま」を流れの点検で赤に）: 依頼の時刻の関所が d に開いているか（純）。
+ *   係の gate の時刻の関所と同じ順（保留・notBefore・tsc・読むだけ・夜だけ JST 22〜9・昼の DeepSeek・混雑の時間〔--urgent は通る〕）。PC の測り・本番の調子・上限の額は見ない
+ *   （「長く待つ」が数えるのは、時刻の上では流れてよかった時間だけ）。gate の時刻の関所を変えたらここも直す（試験 queue-head-order が gate の字を見る）
+ */
+export function timeGatesOpenAt(j: { hold?: unknown; notBefore?: string; nightOnly?: boolean; runner?: string; readOnly?: boolean; dayOk?: boolean; urgent?: boolean; env?: Record<string, string> }, d: Date, env: Record<string, string | undefined> = {}): boolean {
+  if (j.hold) return false;
+  if (j.notBefore && d.getTime() < Date.parse(j.notBefore)) return false;
+  if (j.runner === "tsc" || j.runner === "tsc-remote") return true;
+  const { h } = jstHM(d);
+  const night = h >= 22 || h < 9;
+  if (j.runner === "cmd" && j.readOnly) return !j.nightOnly || night;
+  if (j.nightOnly && !night) return false;
+  if (examDayHoldWhy(j, d, env)) return false;
+  return cheapNow(d) || !!j.urgent;
+}
 
 // ─── 本番の調子（2026-11-14 作業員F: 数えを軽く） ────────────────────────────
 //   11/13 昼の DB 固まりの調べ: prodHealthy の count exact が cron_run_logs（21万行）を2分ごとに頭から読んでいた。

@@ -31,7 +31,7 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { rmdirSync, unlinkSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, appendFileSync, openSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { jobSpecificWhy, noHeadBlockOn, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
+import { pickJob, pickLogLines, onePassMeasure, finalClaudeDayHoldOn, finalClaudeDayHoldWhy, smokeStoppedByClaudeCap, smokeEnvOf } from "./lib/exam-queue-flow";
 import { finalClaudeDailyMax, jstDayStartIso } from "../app/lib/llm-test-mode";
 import { examCacheRoot, layer1NoteOf } from "./lib/llm-cassette";
 import { preloadEnvOf, paceMachine, rpsOf as dbRpsOf, hourCapOf as dbHourCapOf, expectedReadsOf, paceWhyOf, type PaceResult } from "./lib/db-throttle.cjs";
@@ -91,7 +91,7 @@ import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-proble
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
-import { syncExamWorktree, followMainAllowed, decidePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, followMainAllowed, decidePairPin, queuePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import * as tg from "./lib/tsc-gh"; // 2026-12-11 作業員G: 型の点検を GitHub Actions へ（Vercel の組み立て代 $337/月の止め）・1日の上限
 import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
@@ -375,7 +375,9 @@ async function finalClaudeUsedTodayCached(): Promise<number | null> {
   fcUsed = { day, at: Date.now(), n };
   return n;
 }
-async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
+/** 2027-01-01 作業員W2（台帳 #2196・#2117 の子）: 1回りの PC の測り（取りの輪が onePassMeasure で作って渡す・渡さなければ前の形の依頼ごとの測り） */
+type GatePassMeasure = { pc: () => ReturnType<typeof pcState>; prod: () => Promise<{ ok: boolean; why: string }> };
+async function gate(j?: ExamJob, m?: GatePassMeasure): Promise<{ ok: boolean; why: string }> {
   if (j?.hold) return { ok: false, why: `保留（${j.hold}）` };
   if (j?.notBefore && Date.now() < Date.parse(j.notBefore)) return { ok: false, why: `${j.notBefore} から` };
   if (j?.runner === "tsc" && process.env.EXAM_TSC_LOCAL === "on") return gateTsc();
@@ -403,14 +405,14 @@ async function gate(j?: ExamJob): Promise<{ ok: boolean; why: string }> {
   }
   // 2026-11-06 作業員8（統括役の了承）: 急ぎの依頼（--urgent）だけ混雑の時間でも流す（倍の時間の費用は 11/05 に $23・試験の 30%）
   if (!cheapNow() && !(j as { urgent?: boolean } | null)?.urgent) return { ok: false, why: "DeepSeek の混雑の時間（平日 10〜13・15〜19・急ぎなら --urgent）" };
-  const pc = pcState();
+  const pc = m ? m.pc() : pcState(); // 2027-01-01 作業員W2（#2196 ②）: 同じ回りの依頼は同じ値で決める（12/31 16:09Z の「待つ」は 972／937／923MB を1回りで別々に読んだ）
   if (pc.tsc) return { ok: false, why: "tsc が動いている" };
   if (pc.exams >= maxExamsNow()) return { ok: false, why: `試験が ${pc.exams}本（上限 ${maxExamsNow()}）` };
   const minFree = Number(process.env.EXAM_MIN_FREE_MB ?? "1000");
   if (pc.free < minFree) return { ok: false, why: `空きメモリ ${pc.free}MB（${minFree} 未満）` };
   // 2026-12-24 作業員W2（#1625・統括役「1晩 $10 の上限は、その日の実際の呼び出しの合計で見る」）: 流す前に晩の実際の額＋この依頼の見込み（既定 off＝記録だけ）
   if (j && (!j.runner || j.runner === "brain-exam")) { const na = await nightActualHoldWhy(j); if (na) return { ok: false, why: na }; }
-  const h = await prodHealthy();
+  const h = await (m ? m.prod() : prodHealthy());
   return h.ok ? { ok: true, why: `${h.why}・空き ${pc.free}MB` } : h;
 }
 
@@ -1502,6 +1504,11 @@ function pairPartnerRunsOf(label: string): PairPartnerRun[] {
   }
   return out;
 }
+/** 2027-01-01 作業員W2（台帳 #2196・統括役 01/01 5時台「穴ア」）: 依頼でない早送り（毎朝の1枚・本物の外れの表の関所の前）の守り。並びに対の後ろが待っていて、
+ *  相手が流れた版が今の HEAD と同じなら早送りしない（exam-worktree-sync.ts の queuePairPin＝decidePairPin と同じ判定・止める EXAM_PAIR_PIN=off） */
+function queuePairPinNow(): { pin: boolean; line: string } {
+  return queuePairPin({ waiting: readJobs(), cwd: process.cwd(), partnersOf: pairPartnerRunsOf, head: headOfCwd(process.cwd()), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
+}
 function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, line: string, status: string): void {
   const runHead = runHeadOf.get(j.label);
   runHeadOf.delete(j.label);
@@ -1975,7 +1982,8 @@ async function realmissAutoHook(): Promise<void> {
     const q = (x: string) => (/\s/.test(x) ? `"${x}"` : x);
     // 2026-12-26 統括役: 理由の1行は RA.addRefusalLineOf（前の「終わりの2行」だと at … と Node.js v… になり、12/26 の晩に晩の上限で断られたのが印に出なかった）
     log(`本物の外れの表（#1707）: ${due.key} の晩の関所を流す（${tryNo}回目・2組の上限 $${capUsd}）`);
-    const sy = syncExamWorktree(process.cwd(), process.env, false);
+    const qp = queuePairPinNow(); if (qp.line) log(`  ${qp.line}`); // 2027-01-01 作業員W2（#2196・穴ア と同じ型）: 対の後ろが並びで待つ間は関所の前でも早送りしない
+    const sy = syncExamWorktree(process.cwd(), process.env, false, qp.pin);
     if (sy.line) log(`  ${sy.line}`);
     const verNote = sy.ok ? "" : `・版を合わせられない（${sy.line.slice(0, 120)}）`;
     const t0 = Date.now();
@@ -2941,7 +2949,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           writeFileSync(siFile, JSON.stringify(siTry));
           // 2026-11-23 作業員N2（統括役の確かめ）: 毎朝の1枚も試験の依頼と同じく、流す前に係の作業ツリーを origin/main に合わせる（今までは試験の依頼の前だけ＝
           //   夜の SumoraExamNight の checkout の後に main へ入った台本は、次の夜まで毎朝の1枚に届かなかった）。合わせられなくても毎朝の1枚は今のまま流す（止めない）
-          { const sy = syncExamWorktree(process.cwd()); if (sy.line) log(`  毎朝の1枚の前: ${sy.line}`); }
+          // 2027-01-01 作業員W2（台帳 #2196・統括役 01/01 5時台「穴ア」）: 並びに対の後ろが待っていて相手の版が今の HEAD と同じなら早送りしない
+          //   （rt-main の後・rt-on の前に毎朝の1枚が入ると、対の守りを見ずに早送りしていた＝依頼の前の decidePairPin と同じ判定を queuePairPin で使う・止める EXAM_PAIR_PIN=off）
+          { const qp = queuePairPinNow(); if (qp.line) log(`  毎朝の1枚の前: ${qp.line}`); const sy = syncExamWorktree(process.cwd(), process.env, false, qp.pin); if (sy.line) log(`  毎朝の1枚の前: ${sy.line}`); }
           const t0 = Date.now();
           // 2026-12-28 統括役（台帳 #1985・竹内さん「時間切れならじかんぎれにならないようにする」）: 長さが 1,202→1,335秒（12/24〜12/27）と伸び、12/28 の1回目が
           //   25分で切られた（出力は途中まで）→ 上限 40分。段ごとの秒を出して遅い段を削るのは #1985 の続き（上限を延ばすだけで終わらせない）
@@ -2972,13 +2982,17 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       }
       if (emptyNoted) { log(`列に依頼が来た（${jobs.length}本）`); emptyNoted = false; }
       // 先頭から順に関所を見て、通った最初の依頼を流す（試験が安い時間を待つ間も tsc は先に流せる）
-      let picked: (typeof jobs)[number] | null = null; const whys: string[] = [];
-      let examBlocked = false;
-      for (const j of jobs) { if (j.runner !== "tsc" && j.runner !== "tsc-remote" && examBlocked) continue; const g = await gate(j); if (g.ok) { picked = j; break; } whys.push(`${j.label}: ${g.why}`); if (j.runner !== "tsc" && j.runner !== "tsc-remote" && !j.nightOnly && !j.hold && !j.notBefore && !(noHeadBlockOn(process.env) && jobSpecificWhy(g.why))) examBlocked = true; } // 2026-12-06 作業員D: 依頼だけの理由で待つ依頼は後ろを止めない（EXAM_NO_HEAD_BLOCK=off で今まで通り）
+      // 2027-01-01 作業員W2（台帳 #2196・#2117 の子・統括役 01/01 5時台の決め）: 取りの輪は scripts/lib/exam-queue-flow.ts の pickJob（正本）。
+      //   01/01 04:28 に並びの頭の rsn2-probe-on-1231（夜だけ・notBefore）が PC 全体の理由で落ち、印の形のせいで後ろを止めず、測り直した値で rt-main-1231 が越えた。
+      //   ① 後ろを止めるかは落ちた理由で決める ② PC の測りは1回りに1回 ③ 飛ばした依頼の理由を捨てない（流す時に1行）。止める EXAM_HEAD_BLOCK_BY_REASON=off・EXAM_GATE_ONE_MEASURE=off
+      const passMeasure = onePassMeasure(pcState, prodHealthy, process.env);
+      const pk = await pickJob(jobs, (x) => gate(x, passMeasure), process.env);
+      const picked = pk.picked; const whys = pk.whys;
       // tsc の順番待ちが長い（既定 60分・EXAM_TSC_WAIT_ALERT_MIN）時は指揮役に知らせる（依頼ごとに1回）
       for (const j of jobs.filter((x) => x.runner === "tsc" && !tscAlerted.has(x.id))) { const min = (Date.now() - Date.parse(j.createdAt)) / 60_000; if (min >= Number(process.env.EXAM_TSC_WAIT_ALERT_MIN ?? "60")) { tscAlerted.add(j.id); const why = whys.find((w) => w.startsWith(j.label + ":")) ?? ""; appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: "main", owner: j.owner, label: j.label, msg: `tsc の順番待ちが ${Math.round(min)}分（${why}）` }) + "\n"); log(`  📣 知らせる: to=main tsc の順番待ちが ${Math.round(min)}分（${j.label}・${j.owner}・${why}）`); } }
       if (!picked) { log(`待つ: ${whys.slice(0, 3).join("／")}（${jobs.length}本待ち）`); if (flag("once")) return; await new Promise((r) => setTimeout(r, (jobs.some((x) => x.runner === "tsc" || x.runner === "tsc-remote") ? 1 : 5) * 60_000)); continue; }
       if (!claimJob(picked)) continue; // もう一方の流す役が先に取った
+      if (!REMOTE_ONLY) for (const l of pickLogLines(picked, pk.skipped)) log(`  ${l}`); // 2027-01-01 作業員W2（#2196 ③）: 前に並んで落ちた試験の依頼の名と理由を捨てない（120秒の係だけ）
       beatLock();
       if (await shadowSkipAtRun(picked)) continue; // 2026-12-07 作業員D: 流す直前の影の関所（鍵のある係の中で見直す）
       // 2026-11-10 作業員8（統括役の頼み）: 試験の前と後に「鍵が要る読み」の頼みを解く（scripts/lib/exam-near-hook.ts・EXAM_NEAR_RESOLVE_HOOK=off で止める）

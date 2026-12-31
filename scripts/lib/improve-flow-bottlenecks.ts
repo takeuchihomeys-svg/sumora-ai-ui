@@ -21,6 +21,7 @@ import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1
 
 import { CONDUCTOR_WAIT_HOURS, type ConductorWait } from "./stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit, CRON_NEAR_LIMIT_PCT, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
+import { QUEUE_WAIT_RED_HOURS, type QueuePairCase, type QueueLongWait } from "./stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
@@ -207,6 +208,8 @@ export type FlowFacts = {
   examWorktreeMoves?: { moves: Array<{ atMs: number; what: string; label: string }>; spans: number; days: number } | null;
   /** 2026-12-27 統括役（#1951）: 直近 days 晩の夜の基準と2つ目の目（OpenAI）の「積んだ」「流す:」の回数（係の conductor.log・stall-detectors の nightBaseOnceOf）。読めなければ null */
   nightBaseOnce?: { nights: NightBaseOnceNight[]; days: number } | null;
+  /** 2027-01-01 作業員W2（#2196）: 列の頭の追い越し（係の conductor.log の直近 days 日の対＝stall-detectors の queueHeadOrderOf・列の長く待つ依頼＝queueLongWaitsOf）。読めなければ null */
+  queueHeadOrder?: { cases: QueuePairCase[]; overtakeLines: string[]; longWaits: QueueLongWait[]; days: number } | null;
   /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
    *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
@@ -786,6 +789,25 @@ export function nightBaseOnceVerdict(f: FlowFacts["nightBaseOnce"]): { state: Fl
   const bad = f.nights.filter((n) => n.baseQueued > 1 || n.oaQueued > 1 || n.baseRan > 1 || n.oaRan > 1);
   if (!bad.length) return { state: "ok", why: `直近${f.days}晩: 夜の基準と2つ目の目は1晩1本（${f.nights.length ? f.nights.map((n) => `${md(n.day)} 積んだ ${n.baseQueued}・${n.oaQueued}`).join("／") : "積んだ晩なし"}）` };
   return { state: "bad", why: `直近${f.days}晩で2本ずつの晩 ${bad.length}（${bad.map((n) => `${md(n.day)} 夜の基準 積んだ ${n.baseQueued}・流れた ${n.baseRan}／2つ目の目 積んだ ${n.oaQueued}・流れた ${n.oaRan}`).join("・")}）＝同じ試験に2回費用がかかる` };
+}
+
+/** 2027-01-01 作業員W2（台帳 #2196＝#2117 の子・統括役 01/01 5時台「列の頭の追い越し」）: 赤は3つ＝対の後ろが追い越された（前の組の後に別の試験が先に流れた）・
+ *  対の後ろが版を失った（間に exam-night の早送りか ⚠）・tries 0 のまま時刻の関所が開いて QUEUE_WAIT_RED_HOURS を越えた依頼。「追い越し:」の行は理由に出すだけ */
+export function queueHeadOrderVerdict(f: FlowFacts["queueHeadOrder"]): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "係の conductor.log か exam-queue の列を読めなかった（このPCでない？）" };
+  const over = f.cases.filter((c) => c.by.length > 0);
+  const lost = f.cases.filter((c) => c.versionLost && !c.by.length);
+  const same = f.cases.filter((c) => !c.pending && !c.by.length && !c.versionLost).length;
+  const pend = f.cases.filter((c) => c.pending).length;
+  const ffs = (c: QueuePairCase) => c.ffBetween.map((x) => `${x.path}${x.label ? `（${x.label}）` : ""}→${x.to.slice(0, 9)}`).join("・") || (c.warned ? "⚠ の行" : "");
+  const why = (c: QueuePairCase) => (c.reason === "pc" ? "PC 全体の理由" : c.reason === "job" ? "依頼だけの理由" : "理由の行なし");
+  const parts: string[] = [];
+  if (over.length) parts.push(`追い越された対の後ろ ${over.length}（${over.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・先に流れた ${c.by.slice(0, 3).join("・")}${c.by.length > 3 ? ` ほか${c.by.length - 3}` : ""}・${why(c)}${c.versionLost ? `・版を失った ${ffs(c)}` : ""}${c.gone ? "・列から消えた" : ""}）`).join("／")}）`);
+  if (lost.length) parts.push(`版を失った対の後ろ ${lost.length}（${lost.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・${ffs(c)}）`).join("／")}）`);
+  if (f.longWaits.length) parts.push(`tries 0 のまま時刻の関所が開いて ${QUEUE_WAIT_RED_HOURS}時間を越えた依頼 ${f.longWaits.length}（${f.longWaits.slice(0, 3).map((w) => `${w.label} ${w.openHours}時間`).join("・")}）`);
+  const info = `直近${f.days}日の対 ${f.cases.length}（続けて同じ版 ${same}・まだ待つ ${pend}）${f.overtakeLines.length ? `・「追い越し:」の行 ${f.overtakeLines.length}` : ""}`;
+  if (parts.length) return { state: "bad", why: `${parts.join("・")}／${info}` };
+  return { state: "ok", why: `${info}・長く待つ依頼 0` };
 }
 
 /** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
@@ -2000,6 +2022,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 1951,
     judge: (f) => nightBaseOnceVerdict(f.nightBaseOnce),
+  },
+  {
+    // 2027-01-01 作業員W2（台帳 #2196＝#2117 の子・統括役 01/01 5時台の決め「列の頭の追い越し（夜だけの印で頭が守られない・対の後ろが版を失う）」の型）:
+    //   01/01 04:28 に並びの頭の rsn2-probe-on-1231（夜だけ・notBefore）が PC 全体の理由で1回落ち、印の形のせいで後ろを止めず、測り直した値で rt-main-1231 が越えた
+    //   （流す前の早送りで probe の組は版を失った）。直し: 取りの輪は落ちた理由で後ろを止め・PC の測りは1回りに1回（exam-queue-flow.ts の pickJob）、
+    //   依頼でない早送りも対の守り（exam-worktree-sync.ts の queuePairPin）。12/28〜01/01 の実物の log で対 16（続けて同じ版 13・追い越し 1・版を失った 1・待つ 1）
+    //   同じ型の別の道（統括役 01/01 06:25）: 空きメモリの線の前で頭が待つ間に、測りが割れて線を越えた後ろが先に流れる（06:23 の rt-on-1231 の前の形・同じ数え方で赤）
+    id: "queue_head_order",
+    label: "列の頭の依頼が後ろに追い越されず、対の後ろの組が前の組と同じ版で続けて流れる",
+    must: "直近3日、係の conductor.log で対（on と off／main）の後ろの組より先に別の試験が流れていない・間に exam-night の早送りが無い。列で tries 0 のまま時刻の関所が開いて6時間を越えた依頼が無い",
+    owner: "統括役",
+    next: "追い越し: log の「追い越し:」「飛ばした前の依頼」の行で前の依頼の落ちた理由を見る（直した後は「追い越し:」は出ない＝出たら EXAM_HEAD_BLOCK_BY_REASON・EXAM_GATE_ONE_MEASURE が off か #2196 が係に届いていない＝束を main に入れ exam-night を早送りし係を起動し直す）。版を失った: どの早送り（依頼の前・毎朝の1枚・表の関所）かを見て、毎朝の1枚・表の関所なら「対の後ろ … が並びで待つ」の行が出ているか。長く待つ: その依頼の「待つ:」の理由を見て、要らなければ exam-queue/withdrawn へ移す（消さない）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 2196,
+    judge: (f) => queueHeadOrderVerdict(f.queueHeadOrder),
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),
