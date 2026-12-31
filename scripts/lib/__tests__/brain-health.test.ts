@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { reachItems, shareItem, regressItems, rolloutItems, examCostItems, spendItems, countItem, brainHealthLines, brainHealthLedger, brainHealthLedgerOn, brainHealthLedgerClose, brainHealthCloseOn, HEALTH_CLOSE_MAX, type HealthItem } from "../brain-health";
 import { EXAM_DEEPSEEK_DAILY_CAP_USD, EXAM_OPENAI_DAILY_CAP_USD } from "../exam-budget-canon";
+import { AUTO_GAP_CLOSE_RE } from "../pattern-book"; // 2026-12-31 統括役（#2162）: done の文が4点の門の「点検が自分で閉じた印」に当たる
+import { DROP_REASON_RE } from "../stall-detectors";
 import type { ExamCostWindow } from "../../../app/lib/spend-daily";
 
 let pass = 0, fail = 0;
@@ -130,6 +132,9 @@ t("台帳に積むのは既定 on（11/29 統括役の決め）・=off で止ま
   t("配線: 閉じる→足すの順・閉じた行を外して足す", ci > 0 && ai > ci);
   t("配線: 「閉じた理由:」の1行を前の next_step の上に足す・開いた行だけを書き換える", src.includes("閉じた理由: ${c.why}") && src.includes("\\n${prev}") && src.includes('.eq("id", c.id).not("stage", "in", "(done,dropped)")'));
   t("配線: 閉じた数を健康の欄の終わりに入れる", src.includes("lines.splice(healthBlank, 0,"));
+  // 4点の門（#1601）: 人が4点なしで閉じた行に数えない＝done の文は点検が自分で閉じた印。dropped の文は理由の無い dropped の点検に当たらない
+  t("配線: done の文は「点検で緑に戻った（」＝4点の門の点検が自分で閉じた印", src.includes("点検で緑に戻った（${stamp}・朝の自己改善・#2162）: ${c.why}") && AUTO_GAP_CLOSE_RE.test("点検で緑に戻った（12/31 07:03・朝の自己改善・#2162）: 今朝の点検で悪くない（x）"));
+  t("配線: dropped の文は理由の無い dropped の点検に当たらない（理由の字）", DROP_REASON_RE.test(`[12/31 07:03 朝の自己改善] 閉じた理由: ${by.get(913)?.why ?? ""}（#2162・作った点検が自分で閉じる）`) && !AUTO_GAP_CLOSE_RE.test(`閉じた理由: ${by.get(913)?.why ?? ""}`));
 }
 console.log(`brain-health: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

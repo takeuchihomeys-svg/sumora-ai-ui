@@ -149,7 +149,8 @@ export function brainHealthLedger(items: ReadonlyArray<HealthItem>, openTitles: 
 //      今朝の点検に出ない（HEALTH_CLOSE_MIN_AGE_DAYS 日以上前の行）→dropped／分からない・新しい行→そのまま。閉じてから足す（同じ朝に悪ければ新しい行が立つ）
 //   ② 前提: 入口＝その朝の items と開いた「ブレインの健康: %」の行。例外: 項目が HEALTH_CLOSE_MIN_ITEMS より少ない朝（読みの失敗）は閉じない・
 //      found_gap でない行（竹内さんの頼み等）は閉じない（KB e5927f92）・1朝に HEALTH_CLOSE_MAX まで
-//   ③ 入れ物: 台帳の stage（done／dropped）・done_at・next_step の頭に1行（前の行は消さない・「閉じた理由:」の頭＝理由の無い dropped の点検に当たらない）
+//   ③ 入れ物: 台帳の stage（done／dropped）・done_at・next_step の頭に1行（前の行は消さない）。done は「点検で緑に戻った（」の頭＝4点の門（#1601・pattern-book.AUTO_GAP_CLOSE_RE）が
+//      点検の台本が自分で閉じた行として外す・dropped は「閉じた理由:」の頭＝理由の無い dropped の点検（stall-detectors.DROP_REASON_RE）に当たらない
 //   ④ 言い直し: 点検が出さなくなった自分の行は、作った点検が毎朝自分で閉じ、訳を残す
 //   止める: BRAIN_HEALTH_LEDGER_CLOSE=off（既定 on・記録だけの台帳の片付け）
 export type HealthOpenRow = { id: number; title: string; created_at: string | null; origin?: string | null };
