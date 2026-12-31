@@ -44,15 +44,22 @@
 //   物差しの行 grasp:substate:home_branch_miss（all・値は合わないの割合 %・n は家が分かれ道の状態の判断・判断が0の日は行を出さない）。
 //   強い分かれ道が先の数は朝の1行（substateRateLineOf）と行の detail.stronger に必ず出す。
 //   12/15 19:43Z〜12/29 19:44Z の14日（手元の組の表）: 64＝合う 44・強い分かれ道が先 6・合わない 14（21.9%）。
+// 2026-12-31 v6（作業員W2・台帳 #2175 ③-3 (a)・統括役 12/31 23時台「on にした日の朝の数に「#2175 ③-3 (a) の置き場で覆いが増えた分」と分かる印を残す形にしてください」
+//   「地図の案（見張りの葉の列に書き手を入れる）は OK」）:
+//   ① 足す行（正本 substate-places の足すの列・route-record.SUBSTATE_ALSO_AT_ADD）: addAt＝家でも隣の駅でもなく足す行の置き場に当たる判断・addCounted＝そのうち
+//      本番の段で隣の駅と足す行の両方が on の行（行の addOn・入れ子＝本番の substateAtMatch と同じ）で合う側に数えた数＝「#2175 ③-3 (a) の置き場で覆いが増えた分」。
+//      段が off の日は addCounted 0・値も n も v5 と同じ（足す行の置き場の判断は合わない側のまま・addAt で数だけ見える）。detail に match_add_stage（台本が読んだ本番の段の字）。
+//   ② 見張りの葉 offStationAt: 置き場の外（札が入ったが合わない判断）を 札@駅 で並べ、書き手（竹内さん・従業員・書き手なし・見張りの外）と足す行の置き場の数（addAt）を付ける
+//      （駅の無い分かれ道だけの判断は 札@-）。足すかの線は竹内さん本人の番（全部の記録）＝この葉は効き目の見張りで、足す線には使わない（統括役「従業員の番と網が自分で付けた札だけで、置き場を足さない」）。
 import { SUBSTATES, SUBSTATE_TABLE_ONLY, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT } from "../../app/lib/apply-route-substate";
-import { substateAtMatch, SUBSTATE_ALSO_AT as ROUTE_RECORD_ALSO_AT } from "../../app/lib/route-record";
-import { SUBSTATE_MATCH_ALSO_AT as ROUTE_SUBSTATE_ALSO_AT, substateLeafPlacesOf, type SubstatePlacesCheckIn } from "../../app/lib/substate-places";
+import { substateAtMatch, SUBSTATE_ALSO_AT as ROUTE_RECORD_ALSO_AT, SUBSTATE_ALSO_AT_ADD as ROUTE_RECORD_ALSO_AT_ADD, SUBSTATE_ALLOW_DEFAULT, SUBSTATE_ALLOW_DEFAULT_V2 } from "../../app/lib/route-record";
+import { SUBSTATE_MATCH_ALSO_AT as ROUTE_SUBSTATE_ALSO_AT, SUBSTATE_MATCH_ADD_ALSO_AT, substateLeafPlacesOf, type SubstatePlacesCheckIn } from "../../app/lib/substate-places";
 import { STRATEGY_LEAVES, STRATEGY_SUBSTATE_LEAF } from "../../app/lib/strategy-table";
 import { ROUTE_NODES, ROUTE_BRANCHES, type RouteBranchId } from "../../app/lib/apply-route-map";
 import { parseAr } from "../../app/lib/route-misread-move";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "./map-check";
 
-export const DIGEST_SUBSTATE_VERSION = "digest-substate@5";
+export const DIGEST_SUBSTATE_VERSION = "digest-substate@6";
 /** 申込の後（地図の外）の別の行の metric（統括役 12/29 23時台の決め ①） */
 export const DIGEST_SUBSTATE_OUT_OF_MAP_METRIC = "grasp:substate:out_of_map";
 /** v4: 葉に無い合うの置き場の数（自己点検 (b)・all・値は件数＝0 が線） */
@@ -102,6 +109,8 @@ export const DIGEST_SUB_SHAPE: ShapeIn = {
 export const SUBSTATE_PLACES_CHECK_IN: SubstatePlacesCheckIn = {
   substates: SUBSTATES, tableOnly: SUBSTATE_TABLE_ONLY, matchTable: ROUTE_RECORD_ALSO_AT, materialTable: MATERIAL_ALSO_AT,
   leafTable: STRATEGY_SUBSTATE_LEAF, leaves: STRATEGY_LEAVES, mapPlaces: new Set([...Object.keys(ROUTE_NODES), ...Object.keys(ROUTE_BRANCHES)]),
+  // v6（#2175）: 足すの表の差と、足す行の札が書き手に届かない事（本番の段は台本 grasp-hit-daily が matchAddOn で渡す）
+  matchAddTable: ROUTE_RECORD_ALSO_AT_ADD, writerAllow: new Set([...SUBSTATE_ALLOW_DEFAULT, ...SUBSTATE_ALLOW_DEFAULT_V2]),
 };
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -114,10 +123,14 @@ export function stationSubHomeOf(node: string, shape: ShapeIn = DIGEST_SUB_SHAPE
   return "none";
 }
 
-/** alsoOn: 本番の段で隣の駅を合うと数えるか（台本が会話ごとに本番と同じ読み方で付ける）。無い＝false（隣の駅は合わない側） */
-export type SubRateIn = { ar: string | null | undefined; writer: WriterKind; alsoOn?: boolean };
+/** alsoOn: 本番の段で隣の駅を合うと数えるか（台本が会話ごとに本番と同じ読み方で付ける）。無い＝false（隣の駅は合わない側）
+ *  addOn（v6・#2175）: 本番の段で足す行（SUBSTATE_MATCH_ADD）を合うと数えるか。alsoOn と両方 true の時だけ合う側（入れ子）。無い＝false */
+export type SubRateIn = { ar: string | null | undefined; writer: WriterKind; alsoOn?: boolean; addOn?: boolean };
 /** atMatch は合う数（alsoOn の行は隣の駅も含む）・alsoAt は隣の駅の数・alsoCounted はそのうち合う側に数えた数・leafOnly は合わないうち葉の入る所にはある数（v3 (d)） */
-export type SubRateCell = { n: number; withSub: number; atMatch: number; alsoAt: number; alsoCounted: number; leafOnly: number; unknownSub: number; subPct: number | null; atMatchPct: number | null };
+export type SubRateCell = { n: number; withSub: number; atMatch: number; alsoAt: number; alsoCounted: number; leafOnly: number; unknownSub: number; subPct: number | null; atMatchPct: number | null;
+  /** v6（#2175 ③-3 (a)）: 足す行の置き場に当たる判断・そのうち本番の段で合う側に数えた数（＝足す行で覆いが増えた分） */ addAt: number; addCounted: number };
+/** v6（#2175）: 見張りの葉の1つ（札@駅）: 判断の数・書き手ごとの数・足す行の置き場の数 */
+export type OffAtCell = { n: number; takeuchi: number; employee: number; none: number; unwatched: number; addAt: number };
 export type SubRateStation = SubRateCell & { home: SubHomeKind; byWriter: Record<WriterKind, SubRateCell> };
 /** v5: 家が分かれ道の状態の判断の数（n＝判断・match＝合う・stronger＝強い分かれ道が先・miss＝合わない＝線の数・3つの和は n） */
 export type HomeBranchCell = { n: number; match: number; stronger: number; miss: number };
@@ -131,13 +144,15 @@ export type SubRate = {
   byStation: Record<string, SubRateStation>;
   /** 駅と合わない状態の id ごとの数（網の作りを直す時の入口・多い順） */
   offStation: Record<string, number>;
+  /** v6（#2175）: 見張りの葉＝駅と合わない状態を 札@駅（駅の無い分かれ道だけは 札@-）で・書き手ごと・足す行の置き場の数（多い順） */
+  offStationAt: Record<string, OffAtCell>;
   /** 申込の後（地図の外＝MAP_NO_SUB_OK の駅）の判断（分母の外・byNode は駅ごとの判断の数） */
   outOfMap: SubRateCell & { byNode: Record<string, number> };
   /** v5: 家が分かれ道の状態の判断（地図の中）の 合う・強い分かれ道が先・合わない（#2108 案3） */
   homeBranch: HomeBranchRate;
 };
 const pct = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
-const cell = (): SubRateCell => ({ n: 0, withSub: 0, atMatch: 0, alsoAt: 0, alsoCounted: 0, leafOnly: 0, unknownSub: 0, subPct: null, atMatchPct: null });
+const cell = (): SubRateCell => ({ n: 0, withSub: 0, atMatch: 0, alsoAt: 0, alsoCounted: 0, leafOnly: 0, unknownSub: 0, subPct: null, atMatchPct: null, addAt: 0, addCounted: 0 });
 const byW = (): Record<WriterKind, SubRateCell> => ({ takeuchi: cell(), employee: cell(), none: cell(), unwatched: cell() });
 const fin = (c: SubRateCell): SubRateCell => ({ ...c, subPct: pct(c.withSub, c.n), atMatchPct: pct(c.atMatch, c.n) });
 const finW = (w: Record<WriterKind, SubRateCell>): Record<WriterKind, SubRateCell> => ({ takeuchi: fin(w.takeuchi), employee: fin(w.employee), none: fin(w.none), unwatched: fin(w.unwatched) });
@@ -148,6 +163,7 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
   const oomBy: Record<string, number> = {};
   const st: Record<string, { c: SubRateCell; w: Record<WriterKind, SubRateCell> }> = {};
   const off: Record<string, number> = {};
+  const offAt: Record<string, OffAtCell> = {};
   let noAr = 0, branchOnly = 0;
   const subById = new Map(shape.substates.map((s) => [s.id, s] as const));
   const order = shape.branchOrder ?? ROUTE_BRANCH_ORDER;
@@ -163,11 +179,14 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
     const exact = !!sub && substateAtMatch(sub as Parameters<typeof substateAtMatch>[0], p.node, p.branch, {});
     const also = !!sub && !exact && !!p.node && (ROUTE_SUBSTATE_ALSO_AT[sub.id] ?? []).includes(p.node);
     const counted = also && r.alsoOn === true;
-    const match = exact || counted;
+    // v6（#2175 ③-3 (a)）: 足す行（正本の足すの列・家でも隣の駅でもない所）。本番の段で隣の駅と足す行の両方が on の行だけ合う側（入れ子・本番の substateAtMatch と同じ）
+    const add = !!sub && !exact && !also && !!p.node && (SUBSTATE_MATCH_ADD_ALSO_AT[sub.id] ?? []).includes(p.node);
+    const addCounted = add && r.alsoOn === true && r.addOn === true;
+    const match = exact || counted || addCounted;
     // v3 (d): 合わない判断で、駅か分かれ道がその状態の葉の入る所にある（合うの置き場を足す候補の入口・合う数には入れない）
     const lp = sub && !match ? shape.leafPlaces?.get(sub.id) : undefined;
     const leafHit = !!lp && ((!!p.node && lp.has(p.node)) || (!!p.branch && lp.has(p.branch)));
-    const bump = (c: SubRateCell) => { c.n++; if (has) c.withSub++; if (match) c.atMatch++; if (also) c.alsoAt++; if (counted) c.alsoCounted++; if (leafHit) c.leafOnly++; if (unknown) c.unknownSub++; };
+    const bump = (c: SubRateCell) => { c.n++; if (has) c.withSub++; if (match) c.atMatch++; if (also) c.alsoAt++; if (counted) c.alsoCounted++; if (leafHit) c.leafOnly++; if (unknown) c.unknownSub++; if (add) c.addAt++; if (addCounted) c.addCounted++; };
     // 申込の後（地図の外）は分母の外の別の数え（竹内さんの決め「申込以降は対象外」・統括役 12/29 23時台の決め ①）
     if (p.node && own(shape.noSubOk, p.node)) { bump(oom); oomBy[p.node] = (oomBy[p.node] ?? 0) + 1; continue; }
     bump(total); bump(w[kind]);
@@ -178,7 +197,12 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
       const c = (hbBy[sub.id] ??= { n: 0, match: 0, stronger: 0, miss: 0 });
       for (const x of [hb, c]) { x.n++; if (match) x.match++; else if (stronger) x.stronger++; else x.miss++; }
     }
-    if (has && !match) off[p.substate!] = (off[p.substate!] ?? 0) + 1;
+    if (has && !match) {
+      off[p.substate!] = (off[p.substate!] ?? 0) + 1;
+      // v6（#2175）: 見張りの葉（札@駅・書き手ごと・足す行の置き場の数）
+      const e = (offAt[`${p.substate}@${p.node ?? "-"}`] ??= { n: 0, takeuchi: 0, employee: 0, none: 0, unwatched: 0, addAt: 0 });
+      e.n++; e[kind]++; if (add) e.addAt++;
+    }
     if (!p.node) { branchOnly++; continue; }
     const s = (st[p.node] ??= { c: cell(), w: byW() });
     bump(s.c); bump(s.w[kind]);
@@ -188,9 +212,10 @@ export function substateRateOf(rows: ReadonlyArray<SubRateIn>, shape: ShapeIn = 
     byStation[k] = { ...fin(v.c), home: stationSubHomeOf(k, shape), byWriter: finW(v.w) };
   }
   const offStation = Object.fromEntries(Object.entries(off).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+  const offStationAt = Object.fromEntries(Object.entries(offAt).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])));
   const byNode = Object.fromEntries(Object.entries(oomBy).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
   const homeBranch: HomeBranchRate = { ...hb, missPct: pct(hb.miss, hb.n), strongerPct: pct(hb.stronger, hb.n), bySub: Object.fromEntries(Object.entries(hbBy).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))) };
-  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation, outOfMap: { ...fin(oom), byNode }, homeBranch };
+  return { version: DIGEST_SUBSTATE_VERSION, noAr, branchOnly, total: fin(total), byWriter: finW(w), byStation, offStation, offStationAt, outOfMap: { ...fin(oom), byNode }, homeBranch };
 }
 
 /** 朝の頁・係の1行（数と駅の id だけ） */
@@ -201,8 +226,11 @@ export function substateRateLineOf(r: SubRate, windowDays = DIGEST_SUBSTATE_WIND
   const netN = net.reduce((a, [, s]) => a + s.n, 0), netM = net.reduce((a, [, s]) => a + s.atMatch, 0);
   const tbl = homes("table_only"), none = homes("none"), todo = homes("todo");
   const o = r.outOfMap;
+  const offTop = Object.entries(r.offStationAt ?? {}).slice(0, 3).map(([k, e]) => `${k} ${e.n}（竹内さん ${e.takeuchi}・従業員 ${e.employee}）`).join("・");
   return [
-    `判断書の細かい状態（${windowDays}日・判断 ${t.n}）: 入る ${t.withSub}（${t.subPct ?? "-"}%）・駅か分かれ道と合う ${t.atMatch}（${t.atMatchPct ?? "-"}%）・隣の駅 ${t.alsoAt}（うち本番の段で合う側 ${t.alsoCounted}）・合わないうち葉の入る所にはある ${t.leafOnly}`,
+    `判断書の細かい状態（${windowDays}日・判断 ${t.n}）: 入る ${t.withSub}（${t.subPct ?? "-"}%）・駅か分かれ道と合う ${t.atMatch}（${t.atMatchPct ?? "-"}%）・隣の駅 ${t.alsoAt}（うち本番の段で合う側 ${t.alsoCounted}）・合わないうち葉の入る所にはある ${t.leafOnly}・足す置き場（#2175 ③-3 (a)）${t.addAt}（うち本番の段で合う側 ${t.addCounted}＝覆いが増えた分）`,
+    // v6（#2175）: 見張りの葉の上位3つ（札@駅・竹内さんと従業員の数）
+    offTop ? `置き場の外の上位 ${offTop}` : "",
     `従業員 ${e.atMatch}/${e.n}（${e.atMatchPct ?? "-"}%）・竹内さん ${k.atMatch}/${k.n}（${k.atMatchPct ?? "-"}%）`,
     `網で出る置き場のある駅で合う ${netM}/${netN}（${pct(netM, netN) ?? "-"}%）`,
     // v5（#2108 案3）: 強い分かれ道が先は線の数の外だが、毎朝必ず別の数で出す（統括役「見張りをごまかさないため」）
@@ -223,16 +251,16 @@ export type SubRateQualityRow = { day: string; metric: string; scope: string; va
  *  v4: placesCheck（substate-places.substatePlacesSummaryOf の形）を渡した時だけ、葉に無い合うの置き場の数の行 grasp:substate:places_not_in_leaves（all・値は件数・n は合うの置き場の行）。
  *  v5: 家が分かれ道の状態の合わない割合の行 grasp:substate:home_branch_miss（all・値は %・n は判断・強い分かれ道が先は detail.stronger・判断が0の日は出さない）。
  *  数が読めない（数でない）時は行を出さない（推測で 0 にしない） */
-export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS, opts: { alsoAtStage?: string | null; placesCheck?: Record<string, unknown> | null } = {}): SubRateQualityRow[] {
+export function substateRateQualityRows(r: SubRate, day: string, windowDays = DIGEST_SUBSTATE_WINDOW_DAYS, opts: { alsoAtStage?: string | null; placesCheck?: Record<string, unknown> | null; matchAddStage?: string | null } = {}): SubRateQualityRow[] {
   const detail = (c: SubRateCell, extra: Record<string, unknown> = {}) => ({
     unit: "%", version: r.version, window_days: windowDays, with_sub: c.withSub, sub_pct: c.subPct, at_match: c.atMatch, also_at: c.alsoAt, also_counted: c.alsoCounted, leaf_only: c.leafOnly, unknown_sub: c.unknownSub,
-    also_at_stage: opts.alsoAtStage ?? null, out_of_map_n: r.outOfMap.n, ...extra,
+    also_at_stage: opts.alsoAtStage ?? null, out_of_map_n: r.outOfMap.n, add_at: c.addAt, add_counted: c.addCounted, match_add_stage: opts.matchAddStage ?? null, ...extra,
   });
   const station = Object.fromEntries(Object.entries(r.byStation).map(([k, s]) => [k, {
-    n: s.n, with_sub: s.withSub, at_match: s.atMatch, also_at: s.alsoAt, also_counted: s.alsoCounted, leaf_only: s.leafOnly, home: s.home, emp_n: s.byWriter.employee.n, emp_match: s.byWriter.employee.atMatch,
+    n: s.n, with_sub: s.withSub, at_match: s.atMatch, also_at: s.alsoAt, also_counted: s.alsoCounted, leaf_only: s.leafOnly, home: s.home, emp_n: s.byWriter.employee.n, emp_match: s.byWriter.employee.atMatch, add_at: s.addAt, add_counted: s.addCounted,
   }]));
   const out: SubRateQualityRow[] = [
-    { day, metric: "grasp:substate", scope: "all", value: r.total.atMatchPct, n: r.total.n, source: DIGEST_SUBSTATE_SOURCE, detail: detail(r.total, { no_ar: r.noAr, branch_only: r.branchOnly, by_station: station, off_station: r.offStation, places_check: opts.placesCheck ?? null, note: "判断書 digest.ar の細かい状態が駅か分かれ道と合う率（入る率は sub_pct・合うは本番の段どおり隣の駅を含む＝also_counted・申込の後は分母の外＝out_of_map_n）" }) },
+    { day, metric: "grasp:substate", scope: "all", value: r.total.atMatchPct, n: r.total.n, source: DIGEST_SUBSTATE_SOURCE, detail: detail(r.total, { no_ar: r.noAr, branch_only: r.branchOnly, by_station: station, off_station: r.offStation, off_station_at: r.offStationAt, places_check: opts.placesCheck ?? null, note: "判断書 digest.ar の細かい状態が駅か分かれ道と合う率（入る率は sub_pct・合うは本番の段どおり隣の駅を含む＝also_counted・申込の後は分母の外＝out_of_map_n・#2175 ③-3 (a) の足す行の置き場で覆いが増えた分＝add_counted（段は match_add_stage）・見張りの葉＝off_station_at（札@駅・書き手ごと））" }) },
   ];
   for (const k of ["employee", "takeuchi"] as const) {
     const c = r.byWriter[k];

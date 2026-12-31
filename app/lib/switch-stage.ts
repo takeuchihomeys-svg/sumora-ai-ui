@@ -371,6 +371,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_BIKE_MINUTES_FIRST", defaultStage: { kind: "all" } }, // 2026-12-11 作業員C: 「X駅まで N分で自転車」「自転車で X駅まで N分」を自転車の距離で読む（area-phrases.areaBikeMinutesFirstOn・竹内さんの決め 12/11・既定 all・止める =off）
   { name: "COMMUTE_MODE_GUARD", defaultStage: { kind: "all" } }, // 2026-12-11 作業員C: 通勤の欄に自転車・徒歩の分を入れない出口（commute-mode-guard・竹内さんの決め 12/11・既定 all・止める =off）
   { name: "AIX_EXAMPLE_BRAIN_SNAPSHOT", defaultStage: { kind: "all" } }, // 2026-12-10 作業員F（記録だけ）: 送った例の控えに送った時点のブレインの判断（tpo-debug-fallback.aixExampleBrainSnapshotEnabled・既定 all・止める =off）
+  { name: "SUBSTATE_MATCH_ADD", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W2（#2175 ③-3 (a)）: 判断書の合うに足す行（竹内さん本人の番・全部の記録で2番以上）を足す（route-record.substateMatchAddOn・ROUTE_SUBSTATE_ALSO_AT の入れ子・記録だけ）
   { name: "ROUTE_SUBSTATE_ALSO_AT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（#1019）: 駅の中の状態を隣の駅でも合うと数える（route-record.substateAlsoAtOn・今までは env だけ＝表の all が届かなかった）
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_LAPSED_FROM_HISTORY", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 分かれ道「内覧が流れた」に渡す「実施は未確認」を viewing_history でも確かめる（その日に done の行があれば内覧した＝開かない・viewing-lapsed-signal.ts）。VIEWING_LAPSED_BRANCH と一緒に上げる
