@@ -12,7 +12,10 @@ import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 
 const reviewRank = (k: string) => ({ conflict: 0, decision: 1, similar: 2, priority: 3, tags: 4, mojibake: 5 } as Record<string, number>)[k] ?? 9;
 
-export const maxDuration = 300;
+// 2026-12-31 統括役（#2161）: 300 → 800。cron_run_logs で 11/30〜12/21 の4回は 157〜261秒、12/28 04:40 の回は終わりの記録が無い
+//   （finished・ok が空＝300秒で切れたと見る・私の見立て）。行が毎週増え（12/21 に 3,211 行・DeepSeek 114回）、切れると分野の今の決まりの
+//   まとめ（design_rules_digest）が作り直されず、流れの点検 kb_digest_fresh が赤になる。Pro は route に 800 まで書ける（超える時だけ関数ごとの設定）
+export const maxDuration = 800;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {

@@ -1,6 +1,8 @@
 // npx tsx app/lib/__tests__/cron-time-budget.test.ts
 // 2026-11-22 作業員N2（台帳 #591・#592）: cron の時間の残り・一括更新の小分け
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { updateKnowledgeBudgetOn, canStartWithin, UPDATE_KNOWLEDGE_BUDGET, autoStarBulkChunk, chunksOf, updateKnowledgeUnusedMarkOn } from "../cron-time-budget";
 
 assert.equal(updateKnowledgeBudgetOn({}), true, "11/29 竹内さん【6】既定 on"); assert.equal(updateKnowledgeBudgetOn({ UPDATE_KNOWLEDGE_TIME_BUDGET: "off" }), false);
@@ -19,4 +21,9 @@ assert.deepEqual(chunksOf(ids, null).map((c) => c.length), [46], "off は今ま�
 assert.deepEqual(chunksOf([], 10), []);
 assert.equal(updateKnowledgeUnusedMarkOn({}), true, "印も既定 on（11/29 竹内さん【6】）"); assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "off" }), false);
 assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "on" }), true);
+// 2026-12-31 #2161: 週の整理（/api/cron/design-knowledge）の上限は、成功した回の一番長い 261秒（11/30）の2倍より長く、Pro で route に書ける 800 以下
+{ const src = readFileSync(join(__dirname, "..", "..", "api", "cron", "design-knowledge", "route.ts"), "utf8");
+  const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
+  assert.ok(sec >= 261 * 2, `週の整理の上限 ${sec} 秒は成功した回の一番長い 261秒の2倍より短い（12/28 は 300 で切れた）`);
+  assert.ok(sec <= 800, `週の整理の上限 ${sec} 秒は route に書ける 800 を超える（関数ごとの設定が要る）`); }
 console.log("cron-time-budget: ok");
