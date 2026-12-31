@@ -53,7 +53,7 @@ import { examCacheRoot as examCacheRootTm } from "./lib/llm-cassette";
 import { buildSwitchLinks } from "./build-switch-links";
 import { comboDaily } from "./lib/combo-daily";
 import { foundationFill } from "./foundation-fill";
-import { fillNotShrinking } from "./lib/foundation-fill";
+import { fillNotShrinking, foundationLedgerClose, foundationCloseOn, FOUND_CLOSE_MIN_AGE_DAYS, type FoundOpenRow } from "./lib/foundation-fill";
 import { groupOf, FIRST_MOVE_GROUPS, aixEditOfDay, writerLinkageNow, needsFix, GROWTH_OWNERS, pointersOfItems, pickupUnderstandingNow, runTsx, appealViaToolNow, estimateDoneUnsentNow, lastJsonLine, writerMetricRowsForQd } from "./lib/self-improve-growth";
 import { existsSync as existsSyncPU } from "node:fs";
 import { inOriginMain } from "./check-foundation";
@@ -1230,6 +1230,22 @@ async function main() {
       noMeasure: ff.fill.filter((f) => f.cells.some((c) => c.col === "measures" && !c.filled)).map(own),
       notFull: ff.fill.filter((f) => f.cells.some((c) => !c.filled)).map(own),
     })) growthFix.push(`土台の埋まり: ${x}・表 memory/foundation_fill.md`);
+    // 2026-12-31 統括役（台帳 #2162・3つ目の作り手「土台」）: 土台の埋まりの表が作った開いた行を、同じ表が今朝「埋まった」と言ったら閉じる（決まりは lib/foundation-fill.foundationLedgerClose・
+    //   todo の行だけ・前の next_step は消さずに上に1行）。12/31 の見込み: done 14・dropped 4（場面で分けない土台の場面の行）・残す 2。止める: FOUNDATION_LEDGER_CLOSE=off
+    if (flag("write") && foundationCloseOn()) {
+      try {
+        const { data: openFd } = await sb.from("work_items").select("id, title, stage, origin, created_at, next_step").eq("origin", "found_gap").like("title", "土台「%").not("stage", "in", "(done,dropped)").order("id").limit(200); // 開いた土台の行は 12/31 に 26本
+        const fdRows = (openFd ?? []) as Array<FoundOpenRow & { next_step: string | null }>;
+        const at = new Date(), stamp = new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+        let closedFd = 0;
+        for (const c of foundationLedgerClose(fdRows, ff.fill, at.getTime())) {
+          const prev = fdRows.find((r) => r.id === c.id)?.next_step ?? "";
+          const { data: up, error: ce } = await sb.from("work_items").update({ stage: c.stage, done_at: at.toISOString(), progress_at: at.toISOString(), next_step: `${c.stage === "done" ? `点検で緑に戻った（${stamp}・朝の自己改善・#2162）: ${c.why}` : `[${stamp} 朝の自己改善] 閉じた理由: ${c.why}（#2162・作った点検が自分で閉じる）`}\n${prev}`.slice(0, 4000) }).eq("id", c.id).eq("stage", "todo").select("id");
+          if (!ce && (up ?? []).length) closedFd++;
+        }
+        lines.push(`- 土台の行を閉じた ${closedFd}（今朝の土台の埋まりの表で欄が埋まった・場面で分けない土台の場面の行・表に無い土台＝今朝の点検なら作らない行・${FOUND_CLOSE_MIN_AGE_DAYS}日以上前の todo の行だけ・#2162）`);
+      } catch (e) { lines.push(`- 土台の行を閉じる: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+    }
   }
   if (only === "metrics" && growthFix.length) lines.push("### 直しの候補（伸びしろが下がった・上がらない）", ...growthFix.map((x) => `- ${x}`));
   if (Object.keys(ed.features).length) lines.push(`- ピックアップの直しの中身（竹内さん）: ${Object.entries(ed.features).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
