@@ -728,6 +728,10 @@ export function willRouteAlt(
 function shadowDsNote(): { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null {
   try { return (globalThis as { __brainShadowDeepseek?: () => { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] } | null }).__brainShadowDeepseek?.() ?? null; } catch { return null; }
 }
+/** 2027-01-01 作業員W1（#2185）: 影の OpenAI の対で見送りが決まった時の理由（switch-stage.brainShadowOpenaiNow・globalThis 越し）。影でない時・見送りでない時は null */
+function shadowOaSkipNow(): string | null {
+  try { return (globalThis as { __brainShadowOpenai?: () => { claudeSkip: string | null } | null }).__brainShadowOpenai?.()?.claudeSkip ?? null; } catch { return null; }
+}
 /** 包みが入っているか（影の DeepSeek を回す前に見る＝包みが無いと Claude に行くので回さない）。束が分かれても見えるよう globalThis に置く */
 export const ALT_INSTALLED_KEY = "__sumoraAltInstalled";
 export function altProviderInstalledAnywhere(): boolean { return (globalThis as unknown as Record<string, unknown>)[ALT_INSTALLED_KEY] === true; }
@@ -1490,6 +1494,11 @@ export function installAltProvider(env: EnvLike = process.env): boolean {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     if (!url || !url.startsWith(ANTHROPIC_MESSAGES_URL)) return original(input as RequestInfo, init);
+    // 2027-01-01 作業員W1（#2185・統括役 01/01 1時台「本番の振り分けが Claude に回す番では、影は Claude を呼ばない・その番は OpenAI の対を回さずに見送り」）:
+    //   影の OpenAI の対の流れで Claude に出ようとした後（記録の出口 llm-usage-recorder が止めて claudeSkip を残した後）は、残りの呼び出しも送らない（見送りの対で OpenAI を払わない）。
+    //   影でない時・見送りでない時は null＝素通り（同期・DB の読みも待ちも無い）
+    const oaSkip = shadowOaSkipNow();
+    if (oaSkip) throw new Error(`[brain-shadow] OpenAI の影は見送り（${oaSkip}）・残りの呼び出しは送らない`);
 
     let body: AnthropicBody | null = null;
     try { body = typeof init?.body === "string" ? JSON.parse(init.body) as AnthropicBody : null; } catch { body = null; }

@@ -200,6 +200,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
   { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
   { name: "SHADOW_MASK_APPLY_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・竹内さんの決め 414dc9d4）: 影の比べの申込の書類の門で会話ごと止めず、本番の DeepSeek の道と同じ伏せ方（maskAltBody＋影の網）で伏せてから回す・伏せきれない番は回さない（Claude にもしない）・印 gate:apply_docs_masked／error ds_mask_stop:
+  { name: "BRAIN_SHADOW_OPENAI_STAGE_UP", defaultStage: { kind: "off" } }, // 2027-01-01 作業員W1（台帳 #2185・竹内さんの決め 1986c79e「段上げの候補のスイッチだけ本番と同じ OpenAI で影を回す（1日 $2 まで）」）: DeepSeek の下見で印の出た候補のうち、本番の段が一部 on（yuma・pct:N）の1本だけ off と on の両方を本番と同じ振り分け（OpenAI）で作る（provider=openai の行・上限 BRAIN_SHADOW_OPENAI_DAILY_USD 既定 2・本番の振り分けが Claude に回す番は Claude を呼ばずに見送り）。ほかの候補は今まで通り DeepSeek
   { name: "SHADOW_MASK_KEEP_DATES", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み）: 影の比べの出口の伏せ（brain-shadow-pii.shadowDsMaskBody）で、名前のある番も日付の日を残す（名前の伏せ maskPIIForAlt が「12月14日」→「12月中」に丸めていた・名前の無い番は前から残す）。名前・電話・申込の値の伏せと網は変えない
   { name: "ALT_BIRTHDATE_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 別クラウド（Anthropic・OpenAI 以外）に出る本文の年つきの生年月日を fetch の包み（llm-request-sanitize）で伏せる＝入口の丸め（1996年5月中）・斜線・見出しの無い形のすり抜けと直の口 callDeepSeek を全部塞ぐ。既定 on・止めるのは表の off
   { name: "CONDUCTOR_INTAKE_DS_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（同）: 入口の統括の5番に1番の DeepSeek の比べ（記録だけ）に、素の文でなく maskPIIForAlt で名前・電話を伏せた写しを渡す（日付は残す）。Sonnet の読みは変えない。既定 on・止めるのは表の off
@@ -753,7 +754,10 @@ export const STAGE_OFF: Stage = { kind: "off" };
 //   provider: "deepseek" の流れは、fetch の包み（llm-alt-provider）が Claude 宛ての呼び出しを全部 DeepSeek に回す（伏せてから・Claude には戻さない）。
 //     ds は包みが数える: routed＝DeepSeek に回した数・usd＝その費用（混雑時は2倍・llm-price.altUsageUsd）・stops＝個人の値で止めた理由・errors＝DeepSeek の失敗
 export type BrainShadowDsNote = { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] };
-export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[]; provider?: "deepseek" | null; ds?: BrainShadowDsNote; names?: string[] };
+// 2027-01-01 作業員W1（台帳 #2185・BRAIN_SHADOW_OPENAI_STAGE_UP 既定 off）: provider "openai" の流れは振り分けを変えない（本番と同じ道・包みの DeepSeek の道は通らない）。
+//   oa は使用量の記録の出口（llm-usage-recorder）が数える: usd＝この対の額（名札は ":bshadow"）・calls＝記録の数・claudeSkip＝Claude に出ようとした最初の名札（送らずに止めた＝この対は見送り）
+export type BrainShadowOaNote = { usd: number; calls: number; claudeSkip: string | null };
+export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[]; provider?: "deepseek" | "openai" | null; ds?: BrainShadowDsNote; names?: string[]; oa?: BrainShadowOaNote };
 export class BrainShadowPreflightStop extends Error { constructor(public readonly marks: string[]) { super("[brain-shadow] preflight stop"); } }
 export function brainShadowNow(): BrainShadowCtx | null { return (als.getStore() as (SwitchStageCtx & { shadow?: BrainShadowCtx }) | undefined)?.shadow ?? null; }
 /** brain-core の材料の印の所で1行: 影の下見の回しなら印を持って止める（本番・試験では何もしない） */
@@ -782,3 +786,10 @@ export function brainShadowDeepseekNow(): BrainShadowDsNote | null {
   return (s.ds ??= { routed: 0, usd: 0, stops: [], errors: [], names: s.names ?? [] });
 }
 (globalThis as { __brainShadowDeepseek?: typeof brainShadowDeepseekNow }).__brainShadowDeepseek = brainShadowDeepseekNow;
+/** 2027-01-01 作業員W1（#2185）: 影の OpenAI の対の流れか（使用量の記録の出口・fetch の包みが globalThis.__brainShadowOpenai で読む）。本番・試験・DeepSeek の影は null */
+export function brainShadowOpenaiNow(): BrainShadowOaNote | null {
+  const s = brainShadowNow();
+  if (!s || s.provider !== "openai") return null;
+  return (s.oa ??= { usd: 0, calls: 0, claudeSkip: null });
+}
+(globalThis as { __brainShadowOpenai?: typeof brainShadowOpenaiNow }).__brainShadowOpenai = brainShadowOpenaiNow;

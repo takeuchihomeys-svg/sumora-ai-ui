@@ -34,7 +34,8 @@ function oneSwitch(sw: string, vs: ReadonlyArray<ShadowVerdict>, finalClaude: bo
   if (stop) return { sw, decided: "stop", why: `${sw}: 影で悪化がはっきり＝重ねて試験しない（${desc}）` };
   if (promote) {
     // DeepSeek の影だけの promote は Claude の確かめ待ち → Claude の確かめの依頼は通す・DeepSeek の試験は重ねない
-    const claudePromote = mine.some((v) => v.verdict === "promote" && v.provider === "claude");
+    // 2027-01-01 作業員W1（台帳 #2185・統括役 01/01 1時台 OK）: openai の影（本番と同じ OpenAI で off と on・BRAIN_SHADOW_OPENAI_STAGE_UP）の promote も claude と同じ扱い＝本番のモデルで出た効き
+    const claudePromote = mine.some((v) => v.verdict === "promote" && (v.provider === "claude" || v.provider === "openai"));
     if (!claudePromote && finalClaude) return { sw, decided: null, why: `${sw}: 影（DeepSeek）で段上げの候補＝Claude の確かめは通す（${desc}）` };
     return { sw, decided: "promote", why: `${sw}: 影で効きがはっきり＝重ねて試験しない${claudePromote ? "" : "（段上げの前の確かめは LLM_TEST_FINAL_CLAUDE=1 で）"}（${desc}）` };
   }

@@ -39,7 +39,8 @@ const sv = readFileSync(new URL("../brain-shadow-server.ts", import.meta.url), "
 ok(STAGED_SWITCHES.some((s) => s.name === "BRAIN_SHADOW_FLIP_GUARD" && s.defaultStage.kind === "off"), "名簿に既定 off");
 ok(/stagedOn\("BRAIN_SHADOW_FLIP_GUARD"/.test(sv) && /const flipGuard = ds && /.test(sv), "DeepSeek の影の時だけ");
 ok(/run\(offC2, "off"\)/.test(sv), "off の2回目は off の入れ物");
-ok(!/\.differs = actionCodeOf/.test(sv) && (sv.match(/shadowDiffersOf\(/g) ?? []).length === 2, "differs は shadowDiffersOf で（本の行と足した対象の行）");
+// 2027-01-01 作業員W1（#2185）: OpenAI の対の行（runOaPair）も shadowDiffersOf で付ける＝3か所
+ok(!/\.differs = actionCodeOf/.test(sv) && (sv.match(/shadowDiffersOf\(/g) ?? []).length === 3, "differs は shadowDiffersOf で（本の行と足した対象の行と OpenAI の対の行）");
 ok(/shadowRunsPerTurn\(extras\.length, flipGuard\)/.test(sv), "1日の上限の見積もりに2回ずつを入れる");
 // 集計が on_marks を読む
 const sc = readFileSync(new URL("../brain-shadow-score-server.ts", import.meta.url), "utf8");

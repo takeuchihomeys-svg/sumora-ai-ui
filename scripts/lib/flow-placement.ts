@@ -231,6 +231,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   LINE_WATCH_MONEY_SAME: "next", // #1575
   REPLY_MATCH_BURST_ROUTE: "next", // #1436
   SHADOW_SCORE_REPLY_ON: "next", // #1592
+  BRAIN_SHADOW_OPENAI_STAGE_UP: "next", // #2185 竹内さんの決め 1986c79e: 段上げの候補だけ影の比べを本番と同じ OpenAI で off と on（影の送り先だけ・本番の答え・材料は変えない・2027-01-01 作業員W1）
   EXAM_STAGE_FROM_PROBLEM: "next", // #1520
   EXAM_QUEUE_USABLE: "next", // #1588
   EXAM_ADD_SKIP_BRAIN_NULL: "next", // #1618
