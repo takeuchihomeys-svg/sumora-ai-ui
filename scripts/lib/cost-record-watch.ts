@@ -139,14 +139,48 @@ export function examRoutesOf(label: string): string[] {
   return ["brain-exam-", "brain-exam-sel-", "brain-exam-jc-", "brain-exam-jcal-"].map((p) => `script:${`${p}${label}`.slice(0, 60)}`);
 }
 
+/** 2027-01-01 作業員W2（台帳 #2202・統括役 01/01「fin-aims-after-aix-too-1231 が 7.14 に見えたのは、examRoutesOf(名札) が前を作る子の route
+ *  （script:brain-exam-main-<版>-<構成>-<札>）を数えていないためでした」）: out.log に出た「組」の route。
+ *  組＝llm-test-harness の終わりの「新しく呼んだ N回 $X」（道具の数え・examLogCostOf が全部足す）と、その後の「=== llm_usage_logs（route=<route>・この回）」の行。
+ *  前を作る子（main-…-p…／-r…）・台本の子（rt-…-m／-a・-prep-…）も、自分の終わりに同じ2行を親の out.log に出す＝道具の数えに入る子は、記録も同じ route で数える（同じ物どうし）。
+ *  12/30〜12/31 の本物: night-base-2026-12-30（子 5本だけ・名札の記録 $0）・rt-on-1230／rt-main-1231／rt-on-1231（-m／-a の子）・fin-aims-after-aix-too-1231（前の子）が、
+ *  組の route を足すと 1.000・1.000・1.000・1.000・1.617（残りはバッチの半額の差＝録音の側の直し）。
+ *  足さない物: 後ろに route の行が無い「新しく呼んだ」（記録の側を探せない＝赤のまま）／前に「新しく呼んだ」が無い route の行（録音の層が無い・切られた子＝道具の側にも無い） */
+export function examLogRoutesOf(text: string): string[] {
+  const out: string[] = [];
+  let pend = false;
+  for (const l of String(text ?? "").split(/\r?\n/)) {
+    if (/新しく呼んだ\s+[\d,]+回\s*\$[\d,.]+/.test(l)) { pend = true; continue; }
+    const m = /=== llm_usage_logs（route=(script:.+?)・この回）/.exec(l);
+    if (!m) continue;
+    if (pend && !out.includes(m[1])) out.push(m[1]);
+    pend = false;
+  }
+  return out;
+}
+
+/** 回の記録の route（名札の route が先・out.log の組の route を重ねずに後ろへ） */
+export function examRunRoutesOf(label: string, log: string): string[] {
+  const own = examRoutesOf(label);
+  return [...own, ...examLogRoutesOf(log).filter((r) => !own.includes(r))];
+}
+
+/** 記録を1回に読む route の数（多い晩の基準の回は子が何十本にもなる＝読みの URL を長くしない） */
+export const RUN_ROUTES_PER_READ = 40;
+
 export type RunState = "ok" | "red" | "small" | "no_tool";
-export type RunVerdict = { label: string; at: string | null; toolUsd: number; recordUsd: number; ratio: number | null; state: RunState; earlyStop: boolean; capUsd: number | null; noCapCheck: boolean };
+export type RunVerdict = {
+  label: string; at: string | null; toolUsd: number; recordUsd: number; ratio: number | null; state: RunState; earlyStop: boolean; capUsd: number | null; noCapCheck: boolean;
+  /** #2202: 記録に足した組の子の route の数と、その記録の額（recordUsd の内数・子が無い回は出さない） */
+  kidRoutes?: number; kidRecordUsd?: number;
+};
 
 /** 回ごとの判定。ratio＝道具 ÷ 記録（線の上と下ちょうどは内）。早く止まった＝上限で止めた所があり、記録が上限の和の9割より少ない */
-export function runVerdictOf(label: string, at: string | null, cost: ExamLogCost, recordUsd: number): RunVerdict {
+export function runVerdictOf(label: string, at: string | null, cost: ExamLogCost, recordUsd: number, kids: { routes: number; recordUsd: number } | null = null): RunVerdict {
   const capUsd = cost.capStops.length ? r3(cost.capStops.reduce((a, c) => a + c.capUsd, 0)) : null;
   const earlyStop = capUsd != null && recordUsd < CAP_STOP_FLOOR * capUsd;
-  const base = { label, at, toolUsd: cost.toolUsd, recordUsd: r3(recordUsd), capUsd, earlyStop, noCapCheck: cost.noCapCheck };
+  const base = { label, at, toolUsd: cost.toolUsd, recordUsd: r3(recordUsd), capUsd, earlyStop, noCapCheck: cost.noCapCheck,
+    ...(kids && kids.routes > 0 ? { kidRoutes: kids.routes, kidRecordUsd: r3(kids.recordUsd) } : {}) };
   if (cost.sessions === 0) return { ...base, ratio: null, state: "no_tool" };
   if (cost.toolUsd < RUN_MIN_USD && recordUsd < RUN_MIN_USD) return { ...base, ratio: null, state: "small" };
   const ratio = recordUsd > 0 ? r3(cost.toolUsd / recordUsd) : null;

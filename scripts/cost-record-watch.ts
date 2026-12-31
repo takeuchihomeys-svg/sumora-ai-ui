@@ -29,6 +29,7 @@ import { examBudgetNow } from "../app/lib/llm-budget-route-server";
 import { openaiStopAtUsdFor } from "../app/lib/budget-over-line";
 import {
   balanceReadingOfLine, balanceWindowOf, costWatchLineOf, examLogCostOf, examRoutesOf, prevReadingOf, providerAutoRowOfLine, providerAutoVerdictOf, recordWindowOf, runVerdictOf, stopLineStateOf,
+  examRunRoutesOf, RUN_ROUTES_PER_READ,
   balanceLowLineUsd, balanceLowOf, dsTopupAskOf, DS_TOPUP_WATCH,
   COST_WATCH_BALANCE_FILE, COST_WATCH_DIR, COST_WATCH_SUMMARY_FILE, type BalanceLow, type BalanceReading, type BalanceWindow, type ProviderAutoRow, type ProviderAutoVerdict, type RunVerdict, type StopLineState,
 } from "./lib/cost-record-watch";
@@ -88,13 +89,22 @@ async function main() {
   for (const r of runs) {
     const cost = examLogCostOf(r.log);
     let recordUsd = 0;
+    let kids: { routes: number; recordUsd: number } | null = null;
     if (cost.sessions > 0) {
       const end = r.at && Number.isFinite(Date.parse(r.at)) ? Date.parse(r.at) : nowMs;
-      const rows = await fetchAllRows<UsageRow>((a, b) => sb.from("llm_usage_logs").select(USAGE_COLS).in("route", examRoutesOf(r.label))
-        .gte("created_at", new Date(end - 48 * 3_600_000).toISOString()).lte("created_at", new Date(end + 3_600_000).toISOString()).order("created_at").range(a, b), { label: `記録 ${r.label}` });
+      // 2027-01-01 作業員W2（#2202）: 名札の route に out.log の組の route（前を作る子・台本の子）を足す＝道具の数えと同じ物どうしで比べる。多い時は分けて読む
+      const own = examRoutesOf(r.label), routes = examRunRoutesOf(r.label, r.log);
+      const rows: Array<UsageRow & { route: string | null }> = [];
+      for (let i = 0; i < routes.length; i += RUN_ROUTES_PER_READ) {
+        const part = routes.slice(i, i + RUN_ROUTES_PER_READ);
+        const got = await fetchAllRows<UsageRow & { route: string | null }>((a, b) => sb.from("llm_usage_logs").select(`${USAGE_COLS}, route`).in("route", part)
+          .gte("created_at", new Date(end - 48 * 3_600_000).toISOString()).lte("created_at", new Date(end + 3_600_000).toISOString()).order("created_at").range(a, b), { label: `記録 ${r.label}` });
+        rows.push(...got);
+      }
       recordUsd = rows.reduce((s, x) => s + usdOf(x), 0);
+      kids = { routes: routes.length - own.length, recordUsd: rows.filter((x) => !own.includes(String(x.route ?? ""))).reduce((s, x) => s + usdOf(x), 0) };
     }
-    verdicts.push(runVerdictOf(r.label, r.at, cost, recordUsd));
+    verdicts.push(runVerdictOf(r.label, r.at, cost, recordUsd, kids));
   }
 
   // ④ 試験の OpenAI の止める線（試験と同じ控えの1行・待ちは長め＝読みの遅れを「決まらない」に数えない）。読めない時も試験と同じく決まらない
@@ -161,7 +171,7 @@ async function main() {
   const line = costWatchLineOf({ at, balance, prevBalance, runs: verdicts, stopLine, providerAuto, low, ask });
   writeFileSync(sumP, JSON.stringify({ at, line, balance, prevBalance, windows, runs: verdicts, stopLine, providerAuto, low: low ?? null, ask }, null, 1));
   console.log(line);
-  for (const v of verdicts.filter((x) => x.state !== "no_tool")) console.log(`  ${v.label}: 道具 $${v.toolUsd}・記録 $${v.recordUsd}・比 ${v.ratio ?? "-"}${v.capUsd != null ? `・上限 $${v.capUsd}${v.earlyStop ? "（早く止まった）" : ""}` : ""}${v.noCapCheck ? "・上限を見ない" : ""}`);
+  for (const v of verdicts.filter((x) => x.state !== "no_tool")) console.log(`  ${v.label}: 道具 $${v.toolUsd}・記録 $${v.recordUsd}${v.kidRoutes ? `（うち子の route ${v.kidRoutes}本 $${v.kidRecordUsd}）` : ""}・比 ${v.ratio ?? "-"}${v.capUsd != null ? `・上限 $${v.capUsd}${v.earlyStop ? "（早く止まった）" : ""}` : ""}${v.noCapCheck ? "・上限を見ない" : ""}`);
   for (const v of providerAuto) console.log(`  関所 ${v.label}: ${v.action}${v.mode === "shadow" ? "（数えるだけ）" : ""}${v.manual ? "・名指し" : ""}・数えた $${v.countUsd}${v.oldForm ? "（前の形＝見込み）" : ""}・回の上限 ${v.capUsd == null ? "なし" : `$${v.capUsd}`}・今夜の残り $${v.leftUsd}・記録 ${v.recordUsd == null ? "-" : `$${v.recordUsd}`}${v.heldInBudget ? "・残りの内なのに止めた" : ""}`);
   console.log(`置き場: ${sumP}`);
 }

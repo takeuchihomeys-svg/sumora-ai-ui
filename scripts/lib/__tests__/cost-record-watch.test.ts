@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   balanceReadingOf, balanceReadingOfLine, prevReadingOf, recordWindowOf, balanceWindowOf, examLogCostOf, examRoutesOf, runVerdictOf, costWatchLineOf, costWatchSummaryLineOf,
+  examLogRoutesOf, examRunRoutesOf, RUN_ROUTES_PER_READ,
   stopLineStateOf, providerAutoRowOfLine, providerAutoVerdictOf, isOtherReasonHold, STOP_LINE_NULL_RED_RUNS,
   BALANCE_RATIO_LOW, BALANCE_RATIO_HIGH, BALANCE_MIN_DROP_USD, BALANCE_LAG_MIN, RUN_RATIO_LOW, RUN_RATIO_HIGH, RUN_MIN_USD, CAP_STOP_FLOOR, COST_WATCH_STALE_HOURS,
   COST_WATCH_DIR, COST_WATCH_BALANCE_FILE, COST_WATCH_SUMMARY_FILE, type BalanceReading, type ExamLogCost, type ProviderAutoRow,
@@ -106,6 +107,41 @@ const C = (o: Partial<ExamLogCost>): ExamLogCost => ({ toolUsd: 0, toolCalls: 0,
   t("自己点検: out.log の字（道具の数え・上限で止める・上限を見ない）が今の出力の文と合う", /新しく呼んだ   \$\{t\.real\}回 \$\$\{t\.realUsd\.toFixed\(4\)\}/.test(readFileSync(join(__dirname, "..", "llm-cassette.ts"), "utf8"))
     && src.includes("⏹ 費用の上限 $${MAX_USD.toFixed(2)} に届いた（使った額 約 $${spentUsdNow().toFixed(3)}）") && /＝上限を見ない/.test(readFileSync(join(__dirname, "..", "exam-openai-spare.ts"), "utf8")));
   t("自己点検: 判定は llm_usage_logs に1行ずつ書く（exam_judge・既定 on）＝記録の中（書かなくなったら足し方を考え直す）", /recordAltUsageChecked\(\{ model, action: sys\.includes\("下書きを採点"\) \? "exam_judge_draft" : "exam_judge"/.test(src) && /dbOn: \(process\.env\.EXAM_JUDGE_USAGE_LOG \?\? ""\)\.trim\(\)\.toLowerCase\(\) !== "off"/.test(src));
+}
+{ // 2027-01-01 作業員W2（#2202）: out.log の組の route（前を作る子・台本の子）も回の記録に数える
+  // 12/31 の fin-aims-after-aix-too-1231 の out.log の形（字は作り物・route と数だけ）: 前の子の下見（0回）→ 前の子の実行（30回）→ 本番（10回）
+  const head = (route: string) => `=== テスト「${route.slice(7)}」 最後の確かめ（本番と同じ組み合わせ・Claude を使う） ===\n  env=local:final-claude route=${route} 開始=2026-12-31T17:52:56.520Z`;
+  const end = (route: string, calls: number, usd: string, rows: number) => `=== この回の API（試験の道具の数え・record）===\n  新しく呼んだ   ${calls}回 $${usd}\n  再生で済んだ   0回（呼んでいたら $0.0000）\n\n=== llm_usage_logs（route=${route}・この回）: ${rows}行 ===`;
+  const P = "script:brain-exam-main-164b99a-ed35abd5f0-pmybv2x8m", K = "script:brain-exam-main-164b99a-ed35abd5f0-rmybv6akb", M = "script:brain-exam-fin-aims-after-aix-too-1231";
+  const log = [head(P), end(P, 0, "0.0000", 0), "  main の作業ツリー … で「前」を回す: npx tsx … --label=main-164b99a-ed35abd5f0-rmybv6akb", head(K), end(K, 30, "0.5547", 26), head(M), end(M, 10, "0.1221", 13),
+    `  前（main）を作る子 ${K}: Claude 11回 $0.2308（許した 0・漏れ 0）／DeepSeek 等 15回 $0.0931`].join("\n");
+  t("組の route: 前の子の下見・前の子の実行・本番の3つ（出た順・重ねない）", JSON.stringify(examLogRoutesOf(log)) === JSON.stringify([P, K, M]), examLogRoutesOf(log));
+  const rr = examRunRoutesOf("fin-aims-after-aix-too-1231", log);
+  t("回の route: 名札の4つが先・組の子の2つを後ろに（本番の route は名札の側にあるので重ねない）", JSON.stringify(rr) === JSON.stringify([...examRoutesOf("fin-aims-after-aix-too-1231"), P, K]), rr);
+  t("回の route: 道具の数え（新しく呼んだの和）は組の3つの和のまま", examLogCostOf(log).toolUsd === 0.677 && examLogCostOf(log).sessions === 3);
+  t("組でない: 後ろに route の行が無い「新しく呼んだ」（落ちた）は足さない", JSON.stringify(examLogRoutesOf(`  新しく呼んだ   3回 $0.1000\n…\n${end(M, 1, "0.0100", 1)}`)) === JSON.stringify([M]));
+  t("組でない: 前に「新しく呼んだ」が無い route の行（録音の層が無い・切られた子）は足さない（前にも後ろにも）",
+    examLogRoutesOf(`${head(K)}\n=== llm_usage_logs（route=${K}・この回）: 26行 ===\n${end(M, 1, "0.0100", 1)}`).join() === M
+    && examLogRoutesOf(`${end(M, 1, "0.0100", 1)}\n${head(K)}\n=== llm_usage_logs（route=${K}・この回）: 26行 ===`).join() === M);
+  t("組でない: 「新しく呼んだ」が2つ続いて route の行が1つなら後ろの1つだけ（前の1つは組にならない）", examLogRoutesOf(`  新しく呼んだ   3回 $0.1000\n${end(K, 30, "0.5547", 26)}`).join() === K);
+  t("組: 読めない回の route の行（数は分からない）も route は組にする", examLogRoutesOf(`  新しく呼んだ   3回 $0.1000\n=== llm_usage_logs（route=${K}・この回）: 読めない（x）＝数は分からない ===`).join() === K);
+  t("組でない: 子の報告の1行（前（main）を作る子 script:…）は組に数えない（route の行だけ）", !examLogRoutesOf(`  新しく呼んだ   3回 $0.1000\n  前（main）を作る子 ${K}: Claude 11回`).length);
+  t("組: 空・null は空", examLogRoutesOf("").length === 0 && examLogRoutesOf(null as unknown as string).length === 0);
+  // 12/30〜12/31 の本物の数（道具の数え・記録は 01/01 朝に llm_usage_logs を route ごとに読んだ額・数だけ）
+  const night = examRunRoutesOf("night-base-2026-12-30", [0, 1, 2, 3, 4].map((i) => `  新しく呼んだ   ${i}回 $0.1000\n=== llm_usage_logs（route=script:brain-exam-main-cead28b-f9ac86032e-r${i}・この回）: 1行 ===`).join("\n"));
+  t("晩の基準（子だけの回）: 子の5本が全部入る（名札の記録は $0 だった）", night.length === 9 && night.slice(4).every((r) => r.startsWith("script:brain-exam-main-cead28b-")), night);
+  const v1 = runVerdictOf("night-base-2026-12-30", "t", C({ toolUsd: 1.392, toolCalls: 503, sessions: 5 }), 1.391, { routes: 5, recordUsd: 1.391 });
+  t("晩の基準: 子の記録を足すと 1.001 で ok・子の数と額を出す（記録の内数）", v1.state === "ok" && v1.ratio === 1.001 && v1.kidRoutes === 5 && v1.kidRecordUsd === 1.391, v1);
+  const v0 = runVerdictOf("night-base-2026-12-30", "t", C({ toolUsd: 1.392, toolCalls: 503, sessions: 5 }), 0);
+  t("晩の基準（前の数え）: 名札の記録だけだと $0 で比の出ない赤＝今朝の形", v0.state === "red" && v0.ratio === null && v0.kidRoutes === undefined, v0);
+  const vk = runVerdictOf("fin-aims-after-aix-too-1231", "t", C({ toolUsd: 0.677, toolCalls: 40, sessions: 3 }), 0.419, { routes: 2, recordUsd: 0.324 });
+  t("fin-aims: 子を足すと 7.141 → 1.616（まだ赤＝残りはバッチの半額の差・録音の側で直す）", vk.state === "red" && vk.ratio === 1.616 && vk.kidRoutes === 2, vk);
+  t("子の無い回は子の欄を出さない（routes 0 も出さない）", runVerdictOf("a", null, C({ toolUsd: 1 }), 1, { routes: 0, recordUsd: 0 }).kidRoutes === undefined && runVerdictOf("a", null, C({ toolUsd: 1 }), 1).kidRecordUsd === undefined);
+  // 台本: 記録は組の route で読む（名札の route だけで読まない）・多い時は分けて読む
+  const code = readFileSync(join(__dirname, "..", "..", "cost-record-watch.ts"), "utf8");
+  t("台本: ③ の記録は examRunRoutesOf(r.label, r.log) の route を RUN_ROUTES_PER_READ ずつ読む", /routes = examRunRoutesOf\(r\.label, r\.log\)/.test(code) && /i \+= RUN_ROUTES_PER_READ/.test(code) && /\.in\("route", part\)/.test(code) && RUN_ROUTES_PER_READ === 40);
+  t("台本: 子の数は名札の route の外の行で数え、回の判定に渡す", /kids = \{ routes: routes\.length - own\.length, recordUsd: rows\.filter\(\(x\) => !own\.includes\(String\(x\.route \?\? ""\)\)\)/.test(code) && /runVerdictOf\(r\.label, r\.at, cost, recordUsd, kids\)/.test(code));
+  t("自己点検: 組の2行の字が今の出力の文と合う（llm-test-harness の usageHeadOf）", /=== llm_usage_logs（route=\$\{route\}・この回）/.test(readFileSync(join(__dirname, "..", "llm-test-harness.ts"), "utf8")));
 }
 { // ②③ 回ごとの判定
   const v = runVerdictOf("nmk1890-off", "2026-12-29T04:50:51.825Z", C({ toolUsd: 1.649, toolCalls: 141 }), 1.649);
@@ -261,7 +297,8 @@ const C = (o: Partial<ExamLogCost>): ExamLogCost => ({ toolUsd: 0, toolCalls: 0,
     && /export const DS_BALANCE_TIMEOUT_MS = 15_000;/.test(dsrCode) && /setTimeout\(\(\) => ac\.abort\(\), timeoutMs\)/.test(dsrCode));
   t("台本: 記録の窓は DeepSeek の行（model が deepseek で始まる）・混雑2倍の値段（altUsageUsd・記録の時刻）・判定の額を足さない", /\.ilike\("model", "deepseek%"\)/.test(code) && /recordUsd = rows\.reduce\(\(s, x\) => s \+ altUsageUsd\(x\), 0\)/.test(code) && /created_at, model,/.test(code) && /balanceWindowOf\(prev, now, recordUsd\)/.test(code));
   t("台本: 回の記録は route の4つで引き、Claude の行は Claude の値段", /\.in\("route", examRoutesOf\(r\.label\)\)/.test(code) && /claudePriceOf\(r\.model\) \? claudeUsageUsd\(r\) : altUsageUsd\(r\)/.test(code));
-  t("台本: 頁は fetchAllRows で読む（1,000行で切れない・回・残高の窓・関所の名札の3つ）", (code.match(/fetchAllRows<UsageRow>\(/g) ?? []).length === 3);
+  // 2027-01-01（#2202）: 回の記録は route の列も読む（子の分を数える）＝型は UsageRow & { route }。数は今まで通り3つ
+  t("台本: 頁は fetchAllRows で読む（1,000行で切れない・回・残高の窓・関所の名札の3つ）", (code.match(/fetchAllRows<UsageRow(?: & \{ route: string \| null \})?>\(/g) ?? []).length === 3);
   t("台本: 止める線は試験と同じ控えの1行（examBudgetNow・待ちは長め 15秒）と openaiStopAtUsdFor(\"exam\")・前の null の続きを要約から読む",
     /const eb = await examBudgetNow\(sb, nowMs, 15_000\)/.test(code) && /openaiStopAtUsdFor\("exam", \{ allowanceUsd: eb\.allowanceUsd, stopShare: eb\.stopShare \}, process\.env\)/.test(code)
     && /const prevNullRun = Number\(old\.stopLine\?\.nullRun \?\? 0\) \|\| 0;/.test(code) && /stopLineStateOf\(null, null, prevNullRun\)/.test(code));
