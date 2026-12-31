@@ -133,8 +133,10 @@ function main() {
   console.log("── ⑤ 係（exam-conductor の summarize）が足す形を作らない（子の行は子の process が自分で出す＝親の足した行まで足すと2回数える）");
   {
     const conductor = readFileSync("scripts/exam-conductor.ts", "utf8");
+    // 2026-12-31 作業員W2（#2037）: 費用の2つ（usd・usdOpenai）の読みは exam-cost-gate.examOutUsdOf へ移した（summarize がそれを呼ぶ＝係が読む形は同じ5つ）
+    const gate = readFileSync("scripts/lib/exam-cost-gate.ts", "utf8");
     const RES = [/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/, /うち OpenAI \d+回 \$([0-9.]+)/, /悪くなった (\d+)/, /良くなった (\d+)/, /合格 前 (\d+) → 今 (\d+)/];
-    t("係が読む形は今もこの5つ（変わったらこの試験を直す）", ["/DeepSeek・Jev 等 \\d+回 \\$([0-9.]+)/g", "/うち OpenAI \\d+回 \\$([0-9.]+)/g", "/悪くなった (\\d+)/g", "/良くなった (\\d+)/g", "/合格 前 (\\d+) → 今 (\\d+)/g"].every((s) => conductor.includes(s)));
+    t("係が読む形は今もこの5つ（変わったらこの試験を直す）", ["/DeepSeek・Jev 等 \\d+回 \\$([0-9.]+)/g", "/うち OpenAI \\d+回 \\$([0-9.]+)/g"].every((s) => gate.includes(s)) && conductor.includes("const cost = examOutUsdOf(out);") && ["/悪くなった (\\d+)/g", "/良くなった (\\d+)/g", "/合格 前 (\\d+) → 今 (\\d+)/g"].every((s) => conductor.includes(s)));
     const lines = [...L, ...familyReportLines(own2, [kid]), ...familyReportLines(own3, [kid]), ...familyReportLines(own, [oldKid], 1), sideLine(kid), sideLine(own)];
     t("足した行はどれも係の形に当たらない", lines.length > 10 && lines.every((l) => RES.every((re) => !re.test(l))), lines.filter((l) => RES.some((re) => re.test(l))).join(" | "));
     t("自己点検: 係の形の行（今の1行）なら当たる", RES[0].test("  Claude 0回 $0.0000／DeepSeek・Jev 等 1回 $0.0020／止めた 0回") && RES[1].test("  うち OpenAI 1回 $0.0011（OpenAI の余りの内）"));
