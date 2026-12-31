@@ -112,6 +112,20 @@ t("YUMA3 の null は網（出所）", real[1].screenStop && real[1].words.join(
 const single = parseNullRows([LANES, "=== テスト「a」", OK("YUMA2", "q30"), "=== テスト「b」", SCREEN_Y2_NOWORD, "✕ q31#1 [x] ブレイン=- 正解=y 失敗: ブレインが null"].join("\n"));
 t("レーンの行の無い区切り（1本の口）では前の名の表を消す", single[1].screenStop, JSON.stringify(single[1]));
 
+console.log("答えが返った番は網でない（01/01 統括役 #2194・se1964-on の q353 の形）");
+// 実物の順: 同じレーン（YUMA2）に brain_full の審査の語の行 → 答えが読めない abort が2つ（送り直しの後も同じ答え）→ null の行
+const SCREEN_Y2_FULL = SCREEN_Y3.replace('"route":"brain_fresh"', '"route":"brain_full"').replace("f7deb105-f908-41ad-95e7-f13aafdfa032", "d040f80a-4fae-4fd0-abca-66eb2630906f");
+const AB_JSON_END = AB_JSON.replace("max_tokens", "end_turn");
+const ans = parseNullRows([LANES, "=== テスト「se」", SCREEN_Y2_FULL, AB_JSON_END, AB_JSON_END, NULL("YUMA2", "q353"), SCREEN_Y3, NULL("YUMA3", "q401"), SCREEN_Y3, FAIL_402, NULL("YUMA3", "q402")].join("\n"));
+t("審査の語の行があっても答えが読めない番は網でない・名前は答えが読めない", ans[0].brainNull && !ans[0].screenStop && ans[0].reason === "ブレインの答えが読めない（stop_reason end_turn）" && ans[0].words.length === 0, JSON.stringify(ans[0]));
+t("答えの abort の無い網の番は今まで通り網（q401・語 出所）", ans[1].screenStop && ans[1].words.join() === "出所" && ans[1].reason === null, JSON.stringify(ans[1]));
+t("402 の止まりと網の語が両方ある番は今まで通り網を先に（見分けがつかない止まり）", ans[2].screenStop, JSON.stringify(ans[2]));
+const laneErr = parseNullRows([LANES, "=== テスト「e」", SCREEN_Y3, AB_ERR, NULL("YUMA3", "q7")].join("\n"));
+t("レーンに結ぶ止まりでも答えの返らない物（通が読めない）は今まで通り網を先に（答えが読めない時だけ網でない）", laneErr[0].screenStop && laneErr[0].reason === null, JSON.stringify(laneErr[0]));
+const cross = parseNullRows([LANES, "=== テスト「x」", AB_JSON_END, SCREEN_Y3, NULL("YUMA3", "q5"), NULL("YUMA2", "q6")].join("\n"));
+t("答えの abort は会話 id でレーンに結ぶ（別のレーンの網の番を網でなくしない）", cross[0].screenStop && !cross[1].screenStop && cross[1].reason === "ブレインの答えが読めない（stop_reason end_turn）", JSON.stringify(cross));
+t("まとめ: 答えが読めない null は網の数に入らず、名前の数に入る", (() => { const s = summarizeNullRows("se-on", ans); return JSON.stringify(s).includes("ブレインの答えが読めない（stop_reason end_turn）"); })(), JSON.stringify(summarizeNullRows("se-on", ans)));
+
 console.log("まとめと1行");
 const s1 = summarizeNullRows("r3-a", rows);
 t("組の数: 回6・null 3・網 1", s1.rows === 6 && s1.nulls === 3 && s1.screen === 1, JSON.stringify(s1));

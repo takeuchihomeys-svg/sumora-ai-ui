@@ -63,6 +63,8 @@ export function brainCallFailOf(line: string): { conv: string; reason: string } 
 export const NULL_REASON_NONE = "理由の行なし";
 /** brain-core の読みが通ったのに通が0行（誤り none）＝12/27〜28 の 53回の形 */
 export const BRAIN_MSGS_EMPTY = "ブレインの通が0（誤り none）";
+/** 「Claude returned no parsable JSON」の abort の名前の頭＝ブレインが呼ばれて答えが返ったのに読めない（網で止まった番ではない・01/01 統括役 #2194） */
+export const BRAIN_ANSWER_UNREADABLE = "ブレインの答えが読めない";
 /**
  * 「[brain-core] analyzeConversation abort: <種類> <会話 id> …」の行（brain-core が null を返す前の3つ）→ { conv8, 理由の名前 }。合わない行は null
  *   msgs fetch failed or empty … error: none → ブレインの通が0（誤り none）／error: <誤り> → ブレインの通が読めない（誤りの頭 30字）
@@ -77,7 +79,7 @@ export function brainAbortOf(line: string): { conv: string; reason: string } | n
     return { conv: m[2], reason: !err || err === "none" ? BRAIN_MSGS_EMPTY : `ブレインの通が読めない（${err.slice(0, 30)}）` };
   }
   if (kind === "all messages have no text") return { conv: m[2], reason: "ブレインの通に文が無い（画像だけ）" };
-  if (kind === "Claude returned no parsable JSON") return { conv: m[2], reason: `ブレインの答えが読めない（stop_reason ${rest.match(/stop_reason:\s*(\S+)/)?.[1] ?? "不明"}）` };
+  if (kind === "Claude returned no parsable JSON") return { conv: m[2], reason: `${BRAIN_ANSWER_UNREADABLE}（stop_reason ${rest.match(/stop_reason:\s*(\S+)/)?.[1] ?? "不明"}）` };
   return { conv: m[2], reason: `ブレインの止まり（${kind.slice(0, 30)}）` };
 }
 /**
@@ -151,7 +153,11 @@ export function parseNullRows(text: string, routes?: readonly string[], stats?: 
     if (aux) { if (stats) stats.aux++; continue; } // 比べる脚でない回の行（名の表・待ちの語と理由は回の頭で組み直す）
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     const words = screen.get(lane) ?? [];
-    const screenStop = r.brainNull && words.length > 0;
+    // 01/01 統括役（#2194）: 同じレーンに審査の語の行があっても、ブレインが呼ばれて答えが返った（答えが読めない abort の）番は網の止まりでない。
+    //   se1964-on の q353 は審査の語 1・読めない 2・送り直し 2 で、off では同じ語の行があっても答えが読めた＝網でなく JSON の崩れ（#2191・#2193）。
+    //   網が先だと JSON の崩れの null が「網」に沈み、名前の無い null の見張りにも出ない。ほかの止まり（402・写しの外れ 等）は網と見分けがつかないので今まで通り網を先にする
+    const answered = (laneFail.get(lane) ?? "").startsWith(BRAIN_ANSWER_UNREADABLE);
+    const screenStop = r.brainNull && words.length > 0 && !answered;
     out.push({ ...r, screenStop, words: screenStop ? [...new Set(words)] : [], reason: r.brainNull && !screenStop ? (laneFail.get(lane) ?? other ?? NULL_REASON_NONE) : null, cats: screenStop ? [...new Set(screenCats.get(lane) ?? [])] : [] });
     screen.delete(lane);
     screenCats.delete(lane);

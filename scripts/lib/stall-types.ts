@@ -101,6 +101,10 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   switch_mark_place: "not_shipped",
   //   柱4 の子が7日動かない＝子の持ち主の手が止まっている（abandoned_work_items と同じ型・#2006 ④ で束ねるか動かす）
   map_children_stale: "owner_stalled",
+  // 01/01 03:48 の流れの点検で「型なし」に出た1つ（統括役 #2195・朝の1行の「型の表に足す」から）
+  //   竹内さんの決めを設計知見に入れて12時間を超えても台帳の行（kb_ids）にも札「決まりだけ」にも無い＝決めを記録した持ち主（統括役）の手が止まっている。
+  //   作る物の無い決めは札「決まりだけ」・作る物のある決めは行の kb_ids に id を足す（作った行があるのに欄に id が無いだけの時も同じ赤になる）
+  decision_ledger_row: "owner_stalled",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };
