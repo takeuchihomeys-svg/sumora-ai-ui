@@ -1,6 +1,6 @@
 // 2026-09-13: 会話のセーブデータ（checkpoint）の出力の読み取り — 途中で切れた出力は保存しない・軽い崩れは直して読む
 // 実行: npx tsx app/lib/__tests__/checkpoint-format.test.ts（自己完結ハーネス。全 PASS で exit 0）
-import { parseCheckpointOutput, escapeControlCharsInStrings, clipSummary, CHECKPOINT_FACTS_MAX } from "../checkpoint-format";
+import { parseCheckpointOutput, escapeControlCharsInStrings, clipSummary, CHECKPOINT_FACTS_MAX, parseBrainJsonText } from "../checkpoint-format";
 
 let passed = 0, failed = 0; const failures: string[] = [];
 function it(name: string, fn: () => void) {
@@ -51,6 +51,17 @@ it("key_facts は種類の決まった物だけ・最大10件・各80字まで",
 it("エスケープ済みの \\\" や \\n は壊さない", () => {
   const s = `{"summary":"a\\"b\\nc"}`;
   expect(escapeControlCharsInStrings(s)).toBe(s);
+});
+// 2027-01-01 作業員W1（#2193 案1）: ブレインの答えの読みの正本（brain-core の tryParseBrainJson・試験の録音の「1番目に固定」の読めるか・brain-read-first が同じ物を使う）
+it("ブレインの答えの読み（parseBrainJsonText）: 前後の文は外して最初の { 〜 最後の } を読む・文字列の中の生の改行は直して読む", () => {
+  expect(JSON.stringify(parseBrainJsonText('前置き {"a": 1, "b": "x"} 後ろ'))).toBe('{"a":1,"b":"x"}');
+  expect(JSON.stringify(parseBrainJsonText('{"a": "改\n行"}'))).toBe('{"a":"改\\n行"}');
+});
+it("ブレインの答えの読み: 読めない形は null（波かっこ無し・閉じていない・JSON が2つ・空）", () => {
+  expect(parseBrainJsonText("波かっこ無し")).toBe(null);
+  expect(parseBrainJsonText('{"a": {"b": 1}')).toBe(null);
+  expect(parseBrainJsonText('{"a":1}{"b":2}')).toBe(null);
+  expect(parseBrainJsonText("")).toBe(null);
 });
 it("長すぎる summary は行の途中で切らない", () => {
   const long = Array.from({ length: 40 }, (_, i) => `行${i}: ${"事実".repeat(30)}`).join("\n");
