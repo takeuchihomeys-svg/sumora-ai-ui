@@ -6799,6 +6799,7 @@ async function runMigration(req: Request, force: boolean) {
       const { data } = await supabase.from("cron_run_logs")
         .select("started_at, result_json")
         .eq("cron_name", "migrate-schema").eq("ok", true)
+        .is("result_json->>skipped", null) // 2027-01-01 統括役（#2190 ③）: 飛ばした回の行は外す＝前の全部の回の指紋と時刻で決める（飛ばしの行で3日の窓を延ばさない）
         .order("started_at", { ascending: false }).limit(1).maybeSingle();
       const rj = (data?.result_json ?? null) as { fingerprint?: unknown; completed?: unknown } | null;
       // 毎朝の見張り（schema-objects-check・morning-report）が「要る関数・トリガーが無い」と言った後は、指紋が同じでも流す（直すのを3日待たない）
@@ -6806,6 +6807,10 @@ async function runMigration(req: Request, force: boolean) {
         .select("ok").eq("cron_name", "schema-objects-check")
         .order("started_at", { ascending: false }).limit(1).maybeSingle();
       if (chk?.ok !== false && shouldSkipUnchanged(rj ? { ...rj, started_at: data?.started_at ?? null } : null, fingerprint, Date.now(), fullEveryDays)) {
+        // 2027-01-01 統括役（#2190 ③・#2188 の偽の赤）: 飛ばした回も cron_run_logs に1行残す。前は記録を書かずに返したので、全部を流す回の間（3日）は
+        //   流れの点検（cronCadence）に「回っていない」と見え、12/31・01/01 の 00:10 は回っていたのに 12/30 から止まったと赤になった
+        const skipLog = await startCronLog("migrate-schema");
+        await finishCronLog(skipLog, true, { skipped: "unchanged", fingerprint, lastFullAt: data?.started_at ?? null });
         return NextResponse.json({ ok: true, skipped: "unchanged", fingerprint, lastFullAt: data?.started_at ?? null });
       }
     } catch { /* 読めなければ流す（安全側） */ }

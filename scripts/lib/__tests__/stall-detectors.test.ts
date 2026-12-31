@@ -516,6 +516,12 @@ t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・�
   t("書く物が無い日は書かない族: 待つ日数を超えたら赤", () => {
     assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-27")[0].state, "ok");
     assert.equal(familyStalls({ pro_search_miss: DAYS.pro_search_miss }, "2026-12-28")[0].state, "stalled");
+    // 2027-01-01 統括役（#2190 ③・#2187）: 拡張の速さ（ext:*）は送信の秒のある日だけ書く＝12/31 の朝の「12/28 から3日」は止まりでない・7日を越えたら止まり
+    const EXT = ["2026-12-23", "2026-12-27", "2026-12-28"];
+    assert.equal(familyStalls({ ext: EXT }, "2026-12-31", { conditional: {} })[0].state, "stalled", "表に無ければ前の赤（3日）");
+    assert.equal(familyStalls({ ext: EXT }, "2026-12-31")[0].state, "ok");
+    assert.equal(familyStalls({ ext: EXT }, "2027-01-04")[0].state, "ok", "7日まで待つ");
+    assert.equal(familyStalls({ ext: EXT }, "2027-01-05")[0].state, "stalled", "8日で止まり");
   });
   // 2026-12-27 統括役（#1888・朝の1枚の「estimate 最後 12-23」）: 見積の族は竹内さんが物件を押した見積書の AIX が14日の窓に無いと書かない＝14日まで待つ。
   //   DB の実物: 12/10・11・12・23 の4行（全部 100%）＝別の AIX に取り違えがあった日だけ書かれていた → audit-property-map が取り違え0の日も prodMixups を書く形に直した

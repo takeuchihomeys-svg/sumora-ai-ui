@@ -124,6 +124,10 @@ export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: 
   // 2026-12-27 統括役（#1888）: scripts/audit-domain-close-metrics.ts（晩の一覧）の estimate:property_match は、audit-property-map --prod の窓（14日）に
   //   竹内さんが物件を押した見積書の AIX が無いと書かない（12/26 の晩は押した物件の AIX が 2つ・見積 0）。合っている日が抜けていた方は audit-property-map で直した
   estimate: { maxGapDays: 14, why: "竹内さんが物件を押した見積書の AIX が14日の窓に0なら書かない（audit-property-map --prod → audit-domain-close-metrics）" },
+  // 2027-01-01 統括役（#2190 ③・#2187 の偽の赤）: scripts/audit-ext-speed-daily.ts（毎朝の自己改善）の ext:judge_srv_ms・_p90 は、その日（JST）の search_audits の steps に
+  //   拡張の送信の秒（dl:one_send_ms）が無いと書かない（extSpeedRows の judge.n > 0）。本番の数（12/20〜12/31・送信の秒のある検索の回）: 12/20 3・12/23 3・12/26 0・12/27 2・
+  //   12/28 1・12/29 検索0・12/30 0・12/31 1＝行は 12/23・12/27・12/28 だけで、12/31 の朝に「12/28 から3日止まった」と赤になった（書き手は毎朝動いていた）
+  ext: { maxGapDays: 7, why: "その日に拡張の送信の秒（search_audits の dl:one_send_ms）が0なら書かない（audit-ext-speed-daily・毎朝の自己改善）" },
 };
 
 const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / D);
