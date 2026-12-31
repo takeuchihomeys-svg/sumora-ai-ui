@@ -174,6 +174,41 @@ export function pickExamples<T extends St2Problem>(target: St2Problem, pool: Rea
   }
   return out;
 }
+// ─── 手本・RAG はその番より前の記録だけ（台帳 #1639 ② ア の条件1） ─────────────────────────
+// 2027-01-01 作業員W2（統括役 01/01 1時台「第2の竹内が取っておいた番に答える時、RAG で引くのはその番より前の記録だけにする（その番と、それより後の番は引かない＝
+//   答えの写し取りを防ぐ）。これを試験で止める（後の番が混ざったら落ちる形）」）: 手本（pickExamples）と、後で足す RAG の行（近さの表 conductor_turn_vectors）は、
+//   呼ぶ前に必ず assertPriorOnly を通す。比べる時刻は「その記録の番の時刻」と「答えが出た時刻」の2つ。手本の問題は at（その番のお客様の最後の通）で比べ、
+//   近さの表の行は turn_at（お客様のまとまりの最初の通）が答え（竹内さんの送信）より前なので、送信の時刻を knownAt に入れる（knownAt の無い近さの表の行 msg: は止める）
+/** 番の名の頭（取っておいた番 h-・近さの表 msg:）を外す＝同じ送信の番を名の形によらず見分ける */
+export function turnKeyOf(id: string | null | undefined): string {
+  const s = String(id ?? "").trim();
+  return s.startsWith("h-") ? s.slice(2) : s.startsWith("msg:") ? s.slice(4) : s;
+}
+export type PriorRec = { at: string; id?: string | null; knownAt?: string | null };
+/** その番の手本・RAG に使ってよくない訳（使ってよければ null） */
+export function notPriorReason(target: { at: string; id?: string | null }, r: PriorRec): string | null {
+  const t = Date.parse(target.at);
+  if (!Number.isFinite(t)) return "その番の時刻が読めない";
+  const x = Date.parse(r.at);
+  if (!Number.isFinite(x)) return "時刻が読めない";
+  if (target.id && r.id && turnKeyOf(r.id) === turnKeyOf(target.id)) return "その番そのもの";
+  if (x >= t) return "その番か後の番";
+  if (r.knownAt != null) {
+    const k = Date.parse(r.knownAt);
+    if (!Number.isFinite(k) || k >= t) return "答えがその番より後";
+  } else if (String(r.id ?? "").startsWith("msg:")) return "近さの表の行に答えの時刻が無い";
+  return null;
+}
+/** その番より前の記録だけを残す */
+export function priorOnly<T extends PriorRec>(target: { at: string; id?: string | null }, rows: ReadonlyArray<T>): T[] {
+  return rows.filter((r) => !notPriorReason(target, r));
+}
+/** 手本・RAG に、その番か後の番が1つでも混ざっていたら止める（呼ぶ前に必ず通す・落ちる形） */
+export function assertPriorOnly(target: { at: string; id?: string | null }, used: ReadonlyArray<PriorRec>): void {
+  const bad: string[] = [];
+  for (const r of used) { const why = notPriorReason(target, r); if (why) bad.push(`${r.id ?? "?"}=${why}`); }
+  if (bad.length) throw new Error(`手本・RAG に その番か後の番が混ざった（${target.id ?? "?"}: ${bad.slice(0, 3).join("・")}${bad.length > 3 ? ` ほか${bad.length - 3}` : ""}）`);
+}
 /** 0円の物差し2つ（同じ手本から）: 手本の同じ場面の多い一手（同数は新しい方・字の順）／一番近い手本（同じ場面の中の1つ目）の一手。同じ場面の手本が無ければ null */
 export function baselineOf(target: St2Problem, examples: ReadonlyArray<St2Problem>): { majority: string | null; nearest: string | null } {
   const scene = sceneOfSub(target.sub);

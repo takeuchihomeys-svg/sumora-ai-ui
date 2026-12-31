@@ -19,7 +19,7 @@ import { problemHash, validLabelOf, writerFromMaterials, type ExamWriter, type E
 import { ownerStandardIndex, rebuildRoleOf, REBUILD_SKIP_JA } from "./lib/exam-owner-standard";
 import {
   baselineOf, moveSystemPrompt, moveUserPrompt, parseMoveAnswer, pickExamples, sceneOfSub, scoreMove, silverRowOf, st2SceneLine, summarizeEval,
-  ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
+  assertPriorOnly, ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
 } from "./lib/st2-move-predict";
 import { ST2_LINE_DRAFT } from "./lib/st2-move-baseline";
 import { applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -91,6 +91,8 @@ async function main() {
     ...gold.map((p) => ({ p, kind: "eval" as const, ex: pickExamples(p, gold) })),
     ...(rebuild ? targets.map((p) => ({ p, kind: "rebuild" as const, ex: pickExamples(p, gold) })) : []),
   ].filter((j) => j.ex.length > 0);
+  // 2027-01-01 W2（#1639 ② ア の条件1）: 手本はその番より前の記録だけ。混ざったら呼ぶ前に止める（--dry でも・試験 st2-move-predict.test.ts が置き場所を見る）
+  for (const j of jobs) assertPriorOnly(j.p, j.ex.map((e) => ({ at: e.at, id: e.id })));
   const noEx = gold.length + (rebuild ? targets.length : 0) - jobs.length;
   const run = maxCalls ? jobs.slice(0, maxCalls) : jobs;
   console.log(`問題 ${problems.length}｜竹内さん ${gold.length}（金）・作り直し待ち ${targets.length}｜外した ${Object.entries(skipped).map(([k, v]) => `${k} ${v}`).join("・") || "0"}｜手本0 ${noEx}｜呼ぶ ${run.length}（${rebuild ? "金＋作り直し" : "金だけ"}）${labels ? "" : "｜札は材料の印だけ"}`);
