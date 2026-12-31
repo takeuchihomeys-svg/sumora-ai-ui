@@ -5,11 +5,13 @@
 //      それ以外の出どころで勧めた数＝外れ（ack_check_other）。
 //   ② 届き方: スタッフが押した AIX のうち、押した時にブレインの判断が最後のお客様の発言を見た物（analyzed_msg_ts が最後のお客様の発言より後・5秒の幅）の割合＝
 //      AIX の文にブレインの本質（aix-brain-contract.buildAixContractNote）が届ける前提が満たされた割合（fresh）。種類ごと・書き手ごと。
-//   --json= で { days, ack: { total, daihyo, other }, fresh: { <系統>: { n, fresh } } } を書く（毎日の数の元）。
+//   --json= で { days, ack: { total, daihyo, other }, fresh: { <系統>: { n, fresh } }, familyGap } を書く（毎日の数の元）。
+//   2026-12-31 作業員W1（台帳 #2149・案 甲・同じ読み）: ③ 家の穴＝押した AIX のうち家にも名簿にも無い種類の数（aix-family.aixFamilyGapOf・毎朝 growth:aix_family_gap）。
+//     系統の行は家の版 f2（内覧挨拶は内覧に入る・数え方の変わり）。f2 で家に移した種類は種類の行も数える（growth:aix_fresh:greeting_viewing を切らない）
 // 実行: npx tsx --env-file=.env.local scripts/audit-aix-ack-and-fresh.ts [--days=7] [--json=<道>]
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
-import { aixFamilyOf } from "../app/lib/aix-family";
+import { aixFreshKeysOf, aixFamilyGapOf } from "../app/lib/aix-family";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 
 const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -40,14 +42,17 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       const lastCust = [...cust].reverse().find((t) => t < at) ?? null;
       const d = [...decs].reverse().find((x) => Date.parse(x.created_at) <= at);
       const ok = !!d?.analyzed_msg_ts && (lastCust == null || Date.parse(d.analyzed_msg_ts) >= lastCust - 5000);
-      const fam = aixFamilyOf(p.aix_type);
-      const c2 = (fresh[fam] ??= { n: 0, fresh: 0, no_decision: 0 }); c2.n++; if (ok) c2.fresh++;
-      // 判断の行が1つも無い番（お客様の発言も無い会話で押した等）は「古い」と分けて数える（40f0db25 の形）
-      if (!d) c2.no_decision = (c2.no_decision ?? 0) + 1;
+      for (const fam of aixFreshKeysOf(p.aix_type)) {
+        const c2 = (fresh[fam] ??= { n: 0, fresh: 0, no_decision: 0 }); c2.n++; if (ok) c2.fresh++;
+        // 判断の行が1つも無い番（お客様の発言も無い会話で押した等）は「古い」と分けて数える（40f0db25 の形）
+        if (!d) c2.no_decision = (c2.no_decision ?? 0) + 1;
+      }
     }
   }
+  const familyGap = aixFamilyGapOf(presses.map((p) => p.aix_type));
   console.log(`① AIX【確認します】をブレインが勧めた（${days}日）: ${ackRows.length}・代表確認の決まり ${daihyo}・それ以外（外れ） ${ackRows.length - daihyo}`);
   console.log(`② 押した時にブレインの判断が最後のお客様の発言を見ていた割合（${days}日）:`);
   for (const [k, v] of Object.entries(fresh).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${k.padEnd(18)} ${v.fresh}/${v.n}（${v.n ? Math.round((100 * v.fresh) / v.n) : 0}%）`);
-  if (arg("json", "")) writeFileSync(arg("json", ""), JSON.stringify({ days, ack: { total: ackRows.length, daihyo, other: ackRows.length - daihyo }, fresh }, null, 2));
+  console.log(`③ 家の穴（押した AIX・${days}日・家の版 ${familyGap.v}）: 穴 ${familyGap.gap}／名簿 ${familyGap.listed}／家 ${familyGap.family}／種類が空 ${familyGap.empty}（全 ${familyGap.n}）${familyGap.gap ? `・穴の種類 ${Object.entries(familyGap.gapKinds).map(([k, v]) => `${k} ${v}`).join("・")}` : ""}`);
+  if (arg("json", "")) writeFileSync(arg("json", ""), JSON.stringify({ days, ack: { total: ackRows.length, daihyo, other: ackRows.length - daihyo }, fresh, familyGap }, null, 2));
 })().catch((e) => { console.error(e); process.exit(1); });

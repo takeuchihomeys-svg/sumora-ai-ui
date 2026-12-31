@@ -33,6 +33,7 @@ export const METRIC_SCRIPT: Record<string, { script: string; owner: string }> = 
   "growth:pickup_ready": { script: "scripts/audit-pickup-ready-daily.ts", owner: "作業員K2" },
   "growth:aix_fresh": { script: "scripts/audit-aix-ack-and-fresh.ts", owner: "作業員K2" },
   "growth:aix_ack": { script: "scripts/audit-aix-ack-and-fresh.ts", owner: "作業員K2" },
+  "growth:aix_family_gap": { script: "scripts/audit-aix-ack-and-fresh.ts", owner: "作業員K2" }, // 2026-12-31 作業員W1（#2149）: 同じ台本の ③ 家の穴（単位は台本1本のまま）
   "growth:pickup_select": { script: "scripts/audit-pickup-select-link.ts", owner: "作業員K2" },
   "growth:check_name": { script: "scripts/audit-check-name-fill.ts", owner: "作業員K2" },
   "growth:event_write": { script: "scripts/audit-event-write-gaps.ts", owner: "作業員K2" },
