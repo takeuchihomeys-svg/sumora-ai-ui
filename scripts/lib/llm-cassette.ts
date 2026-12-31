@@ -202,6 +202,12 @@ export function brainAnswerReadable(body: string | null | undefined, read: Brain
   if (text === null) return null;
   return read(text) !== null;
 }
+// ─── 2027-01-01 作業員W1（#2193 ②・統括役 01/01「同じ型（読めない答えを使い回す）が別の道に残っているので、型ごと閉じます」）───
+//   probe の近い録音（stub）も、ブレインの名札では読める答えだけを選ぶ（下の makeCassetteFetch の stub の filter の1行）。
+//   元: 近い録音の1番目が読めない答えだと、on の側は同じ読めない答えを2回受け取り（送り直しも同じ stub）null（30日で 3回・q013 q092）。
+//   名札は brain-core が tryParseBrainJson（＝parseBrainJsonText）で読む物だけ（brain_fresh／brain_full＝callBrain の名札・brain_fresh_claude＝取り直し）。
+//   ほかの名札（書く役など）の答えは文のまま＝この読みでは「読めない」になる＝今まで通り選ぶ。読めるかが分からない形（null）も今まで通り。
+export const BRAIN_JSON_ACTIONS: ReadonlySet<string> = new Set(["brain_fresh", "brain_full", "brain_fresh_claude"]);
 export function cassetteSalt(env: Record<string, string | undefined>, host: string, actionModel: string | null = null): string {
   if (/deepseek/.test(host)) return "";
   if (String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim()) return "\n#provider=claude";
@@ -708,7 +714,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
-      const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300)[0] ?? null;
+      const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300 && !(BRAIN_JSON_ACTIONS.has(action ?? "") && brainAnswerReadable(r.body) === false))[0] ?? null; // #2193 ②: ブレインの読めない答えは選ばない（上の BRAIN_JSON_ACTIONS）
       if (stub) {
         bump(action, (t) => t.missed++);
         logCall({ pk, key: near!.key, sha: shaOfBody(stub.body), action, src: "stub" });

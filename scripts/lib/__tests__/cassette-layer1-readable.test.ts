@@ -1,14 +1,16 @@
 // 2027-01-01 作業員W1（#2193 案1・統括役 01/01「読めない答えは使える答えではない・1回だけ呼び直す・固定の目的は読める1番目の共有で保つ」）:
 //   1番目に固定（EXAM_LAYER1_SAME_ANSWER・戦略の層 brain_full）は、brain-core と同じ読み（checkpoint-format の parseBrainJsonText）で読める答えだけ。
 //   分かれ道: l1 があり読める→固定／l1 があり読めない→使わない（layer1Skip）→ふつうの n 番目の道（本当に呼ぶ）／l1 が無い→呼んで、読めた時だけ l1 に残す。
+//   ⑤（#2193 ②・統括役 01/01「型ごと閉じます」）: probe の近い録音（stub）も、ブレインの名札は読める答えだけを選ぶ（無ければ止める）。
 // 実行: npx tsx scripts/lib/__tests__/cassette-layer1-readable.test.ts（LLM も DB も使わない・tmp の録音の置き場と差し替えた fetch・答えは作り文）
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   makeCassetteFetch, setCassetteTag, flushCassette, readEntry, entryFile, layer1KeyOf, cassetteSalt, normalizeBody,
-  brainAnswerReadable, brainJsonReaderOf, layer1NoteOf, type CassetteStats, type CassetteMode,
+  brainAnswerReadable, brainJsonReaderOf, layer1NoteOf, BRAIN_JSON_ACTIONS, type CassetteStats, type CassetteMode,
 } from "../llm-cassette";
 import { parseBrainJsonText } from "../../../app/lib/checkpoint-format";
 
@@ -164,12 +166,53 @@ const ok = (c: boolean, name: string) => { if (c) pass++; else { fail++; console
   await flushCassette();
   ok(l1Text("戦略の材料6", {}) === OK_D, "off の回の読める答えは1番目に残す（on の回が使える・今まで通り）");
 
+  // ─── ⑤ #2193 ②（統括役 01/01「同じ型（読めない答えを使い回す）が別の道に残っているので、型ごと閉じます」）: probe の近い録音（stub）───
+  //   ブレインの名札（BRAIN_JSON_ACTIONS）は、近い録音の答えのうち読める物だけを stub に選ぶ。読める物が無ければ strict と同じに止める（読めない答えを返さない）。
+  //   ほかの名札（文の答え）と読めるかが分からない形は今まで通り。別の置き場（dir2）＝上の録音と混ぜない
+  ok([...BRAIN_JSON_ACTIONS].sort().join(",") === "brain_fresh,brain_fresh_claude,brain_full", "ブレインの名札は3つ（brain-core が tryParseBrainJson で読む物）");
+  const dir2 = mkdtempSync(join(tmpdir(), "cassette-l1r-stub-"));
+  const plantNear = (problem: string, action: string, bodies: string[]) => {
+    const key = createHash("sha256").update(`近い録音 ${problem} ${action}`).digest("hex");
+    mkdirSync(join(dir2, key.slice(0, 2)), { recursive: true });
+    writeFileSync(entryFile(dir2, key), JSON.stringify({
+      key, host: HOST, path: PATH, action, reqModel: "claude-sonnet-5", tag: { problem, rep: "1" }, firstAt: "2026-12-20T00:00:00.000Z",
+      normBody: normalizeBody(req(`録ってある近い材料 ${problem}`, action).body, {}),
+      responses: bodies.map((body) => ({ at: "2026-12-20T00:00:00.000Z", status: 200, contentType: body.startsWith("event:") ? "text/event-stream" : "application/json", body, usage: { model: "deepseek-v4-pro", input_uncached: 100, cache_read: 0, cache_write: 0, cache_write_5m: 0, cache_write_1h: 0, output_tokens: 10 }, usd: 0.01 })),
+    }));
+  };
+  plantNear("q910", "brain_full", [answerBody(BROKEN), answerBody(OK_A)]);
+  plantNear("q911", "brain_full", [answerBody(BROKEN)]);
+  plantNear("q912", "brain_fresh_claude", [answerBody(BROKEN), answerBody(OK_C)]);
+  plantNear("q913", "brain_fresh", [answerBody(BROKEN), answerBody(OK_B)]);
+  plantNear("q914", "reply_writer", [answerBody("ただの文の答え（録ってある）")]);
+  plantNear("q915", "brain_full", ["event: message_start\ndata: {}\n\n"]);
+  const s8: CassetteStats = { ...stats("probe"), dir: dir2 };
+  const f8 = makeCassetteFetch(inner, { mode: "probe", dir: dir2, stats: s8, env: {}, log: quiet, envFp: "fpOn", transportFp: "" });
+  const callsBefore8 = calls;
+  const probe = (problem: string, action: string) => { setCassetteTag({ problem, rep: "1" }); return f8(URL_A, req(`今の材料 ${problem}`, action)); };
+  const r910 = await probe("q910", "brain_full");
+  ok(r910.headers.get("x-llm-cassette-stub") === "1" && await textOf(r910) === OK_A, "brain_full の近い録音: 読めない1番目は選ばず、読める2番目を stub に");
+  ok(await textOf(await probe("q910", "brain_full")) === OK_A, "送り直し（同じ要求）も同じ読める stub（off と on で同じ物を引く）");
+  const r911 = await probe("q911", "brain_full");
+  ok(r911.status === 400 && r911.headers.get("x-llm-cassette-stub") === null && r911.headers.get("x-llm-cassette") === "miss", "読める答えが無い近い録音は stub にしない＝strict と同じに止める（読めない答えを返さない）");
+  const r912 = await probe("q912", "brain_fresh_claude");
+  ok(r912.headers.get("x-llm-cassette-stub") === "1" && await textOf(r912) === OK_C, "brain_fresh_claude（取り直し）も読める答えを stub に");
+  const r913 = await probe("q913", "brain_fresh");
+  ok(r913.headers.get("x-llm-cassette-stub") === "1" && await textOf(r913) === OK_B, "brain_fresh（今回の層）も読める答えを stub に");
+  const r914 = await probe("q914", "reply_writer");
+  ok(r914.headers.get("x-llm-cassette-stub") === "1" && await textOf(r914) === "ただの文の答え（録ってある）", "ほかの名札（書く役の文の答え＝この読みでは読めない）は今まで通り stub に選ぶ");
+  const r915 = await probe("q915", "brain_full");
+  ok(r915.headers.get("x-llm-cassette-stub") === "1" && (await r915.text()).includes("message_start"), "読めるかが分からない形（JSON でない）は今まで通り stub に選ぶ");
+  ok(calls === callsBefore8 && s8.total.missed === 7 && s8.total.real === 0, "probe は本当に呼ばない・stub と止めた1回は今まで通り missed に数える");
+  rmSync(dir2, { recursive: true, force: true });
+
   // ─── 読みの正本の置き場（循環しない・brain-core は名前だけ・写しが無い）───
   const root = join(__dirname, "..", "..", "..");
   const read = (p: string) => readFileSync(join(root, p), "utf8");
   const core = read("app/lib/brain-core.ts"), cas = read("scripts/lib/llm-cassette.ts"), cpf = read("app/lib/checkpoint-format.ts"), brf = read("app/lib/brain-read-first.ts");
   ok(core.includes("const tryParseBrainJson = parseBrainJsonText;") && !core.includes("const tryParseBrainJson = (text"), "brain-core の読みは正本の名前だけ");
   ok(/import \{[^}]*\bparseBrainJsonText\b[^}]*\} from "@\/app\/lib\/checkpoint-format";/.test(core), "brain-core は正本を import");
+  ok(core.includes('[LLM_ACTION_HEADER]: isFreshLayer ? "brain_fresh" : "brain_full"') && core.includes('[LLM_ACTION_HEADER]: "brain_fresh_claude"'), "BRAIN_JSON_ACTIONS＝brain-core の callBrain の名札（brain_fresh／brain_full）と取り直しの名札（brain_fresh_claude）");
   ok(cas.includes('import * as checkpointFormat from "../../app/lib/checkpoint-format";') && !/escapeControlCharsInStrings|repairJsonLoose|lastIndexOf\("\}"\)/.test(cas), "録音の側に読みの写しが無い（正本を入れ物ごと読む）");
   ok(!/^import /m.test(cpf), "checkpoint-format は import が無い＝録音と brain-core から読んでも循環しない");
   ok(/export function parseBrainJsonObject\(text: string\): Record<string, unknown> \| null \{\s*return parseBrainJsonText\(text\);\s*\}/.test(brf), "brain-read-first の写しも正本そのもの");
