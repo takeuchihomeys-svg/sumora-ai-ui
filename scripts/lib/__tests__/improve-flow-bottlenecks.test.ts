@@ -2512,6 +2512,15 @@ t("影の取り込み: 記録が無い＝赤（出せていない）・古い／
   const done = shadowIntakeVerdict(intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 2 }), run("2026-12-30T00:10:00.000Z", { mode: "apply", add: 2, wrote: 2 }), run("2026-12-30T13:30:00.000Z", { add: 0 })]), NOWI);
   assert.equal(done.state, "ok"); assert.ok(/足す番は残っていない/.test(done.why) && /最後に足した 12\/30 09:10/.test(done.why), done.why);
   assert.equal(SHADOW_INTAKE_STALE_HOURS, 48);
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門で止まる番は 足す 0 でも残る＝48時間で赤・次の一手は --decision
+  const gated = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 0, gate: 1 }), run("2026-12-30T13:30:00.000Z", { add: 0, gate: 1 })]), NOWI);
+  assert.equal(gated.state, "bad"); assert.ok(/足す番 1/.test(gated.why) && /試す決めの欄の門で止まる番 1/.test(gated.why) && /--decision=/.test(gated.why) && /門で止まる 1/.test(gated.why), gated.why);
+  // 12/31 夕の型: 欄の無い古い足す回で 足す 1・書き戻し 0＝足した事にしない（前の見る回から数えて48時間で赤・足せなかった番 1）
+  const zero = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 1 }), run("2026-12-31T00:10:00.000Z", { mode: "apply", add: 1, wrote: 0 })]), NOWI);
+  assert.equal(zero.state, "bad"); assert.ok(/足せなかった番 1/.test(zero.why) && /まだ足した回が無い/.test(zero.why), zero.why);
+  // 門で止まる番が48時間以内なら待つ（緑）が、数は出す
+  const gwait = shadowIntakeVerdict(intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 0, gate: 2 })]), NOWI);
+  assert.equal(gwait.state, "ok"); assert.ok(/足す番 2 は/.test(gwait.why) && /門で止まる 2/.test(gwait.why), gwait.why);
   // 行が名簿にあり、台帳の #1922 に結ぶ・台本が事実を集める
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_split_to_exam");
   assert.ok(row && row.ledgerItem === 1922 && row.owner === "統括役");

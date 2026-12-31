@@ -15,6 +15,9 @@
 //   読みは軽い（影の行と、その会話の見張りの番だけ）。迷う物の一覧: <exam-cache>/shadow-intake/doubt-<日付>.json（会話の id と理由だけ・本文なし）
 //   回の記録（2026-12-31 統括役・#1922）: 見る回も足す回も <exam-cache>/shadow-intake/runs.jsonl に1行（数だけ・失敗も）。晩の鎖は見るだけで回し、
 //     足すのは朝の段上げの手順5（--apply）。流れの点検の行 shadow_split_to_exam が読む（決まりは scripts/lib/shadow-exam-intake.ts の「回の記録」）
+//   試す決めの欄（2026-12-31 統括役・#1922）: 足す番には試す決めの欄が要る（brain-exam-add の門 #1622・12/24 から）。見る回も足す回も同じ門を先に当て、
+//     断られる番は「門で止まる: <番の鍵>」に出して足す数に入れない（回の記録の gate）。決めを本文で確かめてから、その鍵で
+//     --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> を付けて回す（何本でも・会話に足す番が1つだけなら鍵は会話の頭8字でもよい）
 import { createClient } from "@supabase/supabase-js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,7 +25,9 @@ import { serviceKeyFrom } from "./lib/exam-conductor-core";
 import { spawnSync } from "node:child_process";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { groupByTurn, intakeOf, existingQuestionOf, turnKeyOf, matchWatch, INTAKE_RUNS_FILE, type ShadowRunRow, type WatchRow, type IntakeSpec, type IntakeRun } from "./lib/shadow-exam-intake";
+import { groupByTurn, intakeOf, existingQuestionOf, turnKeyOf, turnShortKeyOf, decisionArgsOf, matchWatch, INTAKE_RUNS_FILE, type ShadowRunRow, type WatchRow, type IntakeSpec, type IntakeRun } from "./lib/shadow-exam-intake";
+import { deriveDecisions, type ProblemDecision } from "./lib/exam-problem-decisions";
+import { decisionGateRefusal, kbSetsForIds } from "./lib/exam-problem-decisions-server";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -30,7 +35,7 @@ const SPEC_FILE = "scripts/brain-exam/spec.json";
 const readSpec = () => (existsSync(SPEC_FILE) ? JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<{ id: string; conv: string; at: string }> : []);
 const id8 = (s: string) => s.slice(0, 8);
 // 回の記録（数だけ）。main の中で数が出るたびに埋め、終わりか失敗の時に1行書く
-const RUN: IntakeRun = { at: new Date().toISOString(), mode: process.argv.includes("--apply") ? "apply" : "see", days: 0, groups: 0, add: 0, have: 0, doubt: 0, drop: 0, wrote: null, error: null };
+const RUN: IntakeRun = { at: new Date().toISOString(), mode: process.argv.includes("--apply") ? "apply" : "see", days: 0, groups: 0, add: 0, have: 0, doubt: 0, drop: 0, wrote: null, error: null, gate: 0, skip: 0 };
 function writeRun(): void {
   try {
     const f = join(examCacheRoot(), INTAKE_RUNS_FILE); mkdirSync(dirname(f), { recursive: true });
@@ -76,9 +81,29 @@ async function main() {
     else if (res.kind === "doubt") doubts.push({ conv: res.conv, at: res.at, why: res.why, rowIds: res.rowIds });
     else drops.set(res.why, (drops.get(res.why) ?? 0) + 1);
   }
-  Object.assign(RUN, { groups: groups.length, add: adds.length, have: reuse.length, doubt: doubts.length, drop: [...drops.values()].reduce((s, n) => s + n, 0) });
-  console.log(`影で違った番 ${groups.length}（直近 ${days}日）: 足す ${adds.length}・もう問題がある ${reuse.length}・迷う（C へ） ${doubts.length}・落とす ${[...drops.values()].reduce((s, n) => s + n, 0)}`);
-  for (const a of adds) console.log(`  足す: ${id8(a.spec.conv)} ${a.spec.at.slice(0, 16)} 正解=${a.spec.accept.join("|")}（${a.spec.tags.slice(1).join("・")}）`);
+  // 2026-12-31 統括役（#1922）: 試す決めの欄（#1622・12/24 から brain-exam-add の門）を足す前に付けて同じ門を当てる。欄＝--decision=<番の鍵>=…（手で・決めは本文で確かめる）
+  //   ＋札「決め:<頭8字>」の決めの本文の一手（正解に当たった物だけ・realmiss-add-watch と同じ）。断られる番は「門で止まる」に分け、足す数に入れない（見る回も足す回も同じ）
+  const decArgs = decisionArgsOf(process.argv, adds.map((a) => a.spec));
+  const tagKb = (t: string) => /^決め[:：]([0-9a-f]{8})/.exec(t)?.[1] ?? null;
+  const tagKbs = [...new Set(adds.flatMap((a) => a.spec.tags.map(tagKb).filter((x): x is string => !!x)))];
+  const kbs = tagKbs.length ? await kbSetsForIds(sb, tagKbs) : null;
+  const gated: Array<{ key: string; spec: IntakeSpec; why: string }> = [];
+  for (const a of [...adds]) {
+    const key = turnShortKeyOf(a.spec.conv, a.spec.at);
+    const ds: ProblemDecision[] = [...(decArgs.get(key) ?? [])];
+    for (const t of a.spec.tags) {
+      const k = tagKb(t), d = k ? kbs?.byId8.get(k) : undefined;
+      if (d) for (const e of deriveDecisions(a.spec, d).entries) if (!ds.some((x) => x.kb === e.kb && x.move === e.move && x.polarity === e.polarity)) ds.push(e);
+    }
+    if (ds.length) a.spec.decisions = ds;
+    const refusal = await decisionGateRefusal(sb, a.spec);
+    if (refusal) { gated.push({ key, spec: a.spec, why: refusal }); adds.splice(adds.indexOf(a), 1); }
+  }
+  Object.assign(RUN, { groups: groups.length, add: adds.length, have: reuse.length, doubt: doubts.length, drop: [...drops.values()].reduce((s, n) => s + n, 0), gate: gated.length });
+  console.log(`影で違った番 ${groups.length}（直近 ${days}日）: 足す ${adds.length}・門で止まる ${gated.length}・もう問題がある ${reuse.length}・迷う（C へ） ${doubts.length}・落とす ${[...drops.values()].reduce((s, n) => s + n, 0)}`);
+  for (const a of adds) console.log(`  足す: ${turnShortKeyOf(a.spec.conv, a.spec.at)} 正解=${a.spec.accept.join("|")}（${a.spec.tags.slice(1).join("・")}）${a.spec.decisions?.length ? `・決め ${a.spec.decisions.map((d) => `${d.kb}|${d.move}|${d.polarity}`).join("・")}` : ""}`);
+  for (const g of gated) console.log(`  門で止まる: ${g.key} 正解=${g.spec.accept.join("|")}（${g.spec.tags.slice(1).join("・")}）: ${g.why.slice(0, 200)}`);
+  if (gated.length) console.log(`  → 決めを本文で確かめて --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉（決めの本文から・160字まで）> を付けて回す（番の鍵は上の「門で止まる:」の次の字）`);
   for (const r of reuse) console.log(`  もう問題がある: ${r.qid}（行 ${r.rowIds.join(",")}）`);
   for (const d of doubts) console.log(`  迷う: ${id8(d.conv)} ${d.at.slice(0, 16)} ${d.why}`);
   for (const [why, n] of drops) console.log(`  落とす: ${why} ${n}`);
@@ -112,6 +137,8 @@ async function main() {
   }
   RUN.wrote = writes.length;
   const missed = adds.length - writes.length + reuse.length;
-  console.log(`書き戻した: 問題 ${writes.length}・行 ${n}${missed > 0 ? `（問題にできなかった番 ${missed}＝brain-exam-add の飛ばした理由を見る）` : ""}`);
+  // 2026-12-31 統括役（#1922）: 門を通ったのに問題にならなかった番（brain-exam-add の別の門など）を skip に＝足した事にしない（流れの点検が読む）
+  RUN.skip = Math.max(0, missed);
+  console.log(`書き戻した: 問題 ${writes.length}・行 ${n}${missed > 0 ? `（問題にできなかった番 ${missed}＝brain-exam-add の飛ばした理由を見る）` : ""}${gated.length ? `・門で止まった番 ${gated.length}（--decision が要る＝足していない）` : ""}`);
 }
 main().then(writeRun, (e) => { RUN.error = String(e instanceof Error ? e.message : e).slice(0, 200); writeRun(); console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

@@ -10,6 +10,7 @@
 import { staffActionsOf } from "../../app/lib/brain-shadow";
 import { isPromiseText } from "../../app/lib/conductor-near-opinion";
 import { promiseKindOf } from "../../app/lib/conductor-our-side";
+import { parseDecisionArg, type ProblemDecision } from "./exam-problem-decisions";
 
 export type ShadowRunRow = {
   id: number; created_at: string; conversation_id: string; analyzed_msg_ts: string | null; switch_name: string; provider: string | null;
@@ -19,7 +20,8 @@ export type WatchRow = {
   conversation_id: string; customer_turn_at: string; customer_last_at: string | null; brain_analyzed_msg_ts: string | null;
   staff_aix: unknown; staff_texts: unknown; verdict_detail: Record<string, unknown> | null;
 };
-export type IntakeSpec = { type: string; tags: string[]; source: string; conv: string; at: string; accept: string[]; why: string; addedBy: string };
+/** decisions＝試す決めの欄（#1622・brain-exam-add の門が要る・2026-12-31 統括役 #1922 で足した） */
+export type IntakeSpec = { type: string; tags: string[]; source: string; conv: string; at: string; accept: string[]; why: string; addedBy: string; decisions?: ProblemDecision[] };
 export type IntakeResult =
   | { kind: "add"; turnKey: string; spec: IntakeSpec; rowIds: number[] }
   | { kind: "doubt"; turnKey: string; why: string; rowIds: number[]; conv: string; at: string }
@@ -28,6 +30,34 @@ export type IntakeResult =
 const ms = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
 /** 番の鍵（会話＋お客様の最後の通の秒）。同じ番の別の直しの行を1問にまとめる */
 export const turnKeyOf = (conv: string, at: string | null) => `${conv}|${at ? new Date(ms(at)).toISOString().slice(0, 19) : "?"}`;
+
+// ─── 試す決めの欄（2026-12-31 統括役・台帳 #1922）───
+// なぜ: 12/24 から brain-exam-add の足す入口に「試す決めの欄の門」（#1622・欄の無い・正解と食い違う問題は足さない）がある。影の取り込み（12/07）は
+//   欄を渡さず、12/24 から足す番は全部門で断られていた（12/31 夕の --apply は「足した 0・飛ばした 1」）。見る回は門を見ずに「足す 1」と出し、
+//   足す回は失敗の印なしで終わる＝流れの点検（shadow_split_to_exam）は「足した」と読む＝静かに壊れていた。
+// 置き方（realmiss-add-watch と同じ形）: 番の短い鍵 turnShortKeyOf（見る回の「足す:」の行が出す）で --decision=<鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>
+//   を名指す（会話に足す番が1つだけなら会話の頭8字でもよい）。台本は札「決め:<頭8字>」の導き（deriveDecisions）も足し、見る回も足す回も同じ門
+//   （decisionGateRefusal）を先に当てて、断られる番を「門で止まる」に分けて数える（回の記録の gate）。
+/** 番の短い鍵（会話の頭8字＋@＋時刻の頭16字＝UTC の分まで）。見る回が出し、--decision=<鍵>=… で名指す */
+export const turnShortKeyOf = (conv: string, at: string) => `${String(conv ?? "").slice(0, 8)}@${String(at ?? "").slice(0, 16)}`;
+/** --decision=<番の鍵>=<決めの値> を番ごとに読む（純関数）。形が違う・鍵がどの足す番にも当たらない・2つ以上に当たる時は投げる（黙って捨てない） */
+export function decisionArgsOf(args: ReadonlyArray<string>, adds: ReadonlyArray<{ conv: string; at: string }>): Map<string, ProblemDecision[]> {
+  const out = new Map<string, ProblemDecision[]>();
+  const keys = adds.map((a) => turnShortKeyOf(a.conv, a.at));
+  for (const a of args) {
+    if (!String(a).startsWith("--decision=")) continue;
+    const v = String(a).slice("--decision=".length), i = v.indexOf("=");
+    if (i < 0) throw new Error(`--decision は <番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉>（${v.slice(0, 40)}）`);
+    const k0 = v.slice(0, i).trim(), r = parseDecisionArg(v.slice(i + 1));
+    if (typeof r === "string") throw new Error(`--decision の形が違う（${k0}）: ${r}`);
+    const hit = keys.includes(k0) ? [k0] : keys.filter((k) => k.startsWith(`${k0}@`));
+    if (hit.length !== 1) throw new Error(hit.length ? `--decision の鍵 ${k0} が足す番の2つ以上に当たる（会話の頭8字@時刻で名指す）` : `--decision の鍵 ${k0} がどの足す番にも当たらない（見る回の「足す:」の鍵を写す）`);
+    const cur = out.get(hit[0]) ?? [];
+    if (!cur.some((x) => x.kb === r.kb && x.move === r.move && x.polarity === r.polarity)) cur.push(r);
+    out.set(hit[0], cur);
+  }
+  return out;
+}
 
 /** 入口に使ってよい行か（error なし・marked・differs・まだ問題が付いていない） */
 export function usableRow(r: ShadowRunRow): boolean {
@@ -112,7 +142,10 @@ export function existingQuestionOf(spec: ReadonlyArray<{ id: string; conv: strin
 //   exam-night の作業ツリーを晩に汚さない）。どちらの回も1行の記録を残し、流れの点検の行 shadow_split_to_exam がその記録を読む（記録が無い・古い・
 //   失敗・足す番が残ったまま、で赤）。記録は数だけ（会話の id も本文も入れない）
 /** 取り込みの1回の記録（<exam-cache>/shadow-intake/runs.jsonl に1行） */
-export type IntakeRun = { at: string; mode: "see" | "apply"; days: number; groups: number; add: number; have: number; doubt: number; drop: number; wrote: number | null; error: string | null };
+//   2026-12-31 統括役（#1922）: gate＝試す決めの欄の門で断られる足す番（見る回も足す回も先に当てる・add はその門を通る番だけ）・
+//   skip＝足す回で門を通ったのに問題にならなかった番（brain-exam-add の別の門・書き戻せない）。どちらも「まだ足す番」に数える（足した事にしない）。
+//   この欄の無い古い足す回は skip＝足す−書き戻した（12/31 夕の「足した 0・書き戻し 0」を足した事にしない・もう問題がある番は数えない）
+export type IntakeRun = { at: string; mode: "see" | "apply"; days: number; groups: number; add: number; have: number; doubt: number; drop: number; wrote: number | null; error: string | null; gate?: number; skip?: number };
 export const INTAKE_RUNS_FILE = "shadow-intake/runs.jsonl";
 const num0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 /** 記録の文を読む（壊れた行・形の違う行は飛ばす・時刻の古い順） */
@@ -124,25 +157,33 @@ export function parseIntakeRuns(text: string): IntakeRun[] {
       const j = JSON.parse(line) as Partial<IntakeRun>;
       if (typeof j.at !== "string" || !Number.isFinite(Date.parse(j.at)) || (j.mode !== "see" && j.mode !== "apply")) continue;
       out.push({ at: j.at, mode: j.mode, days: num0(j.days), groups: num0(j.groups), add: num0(j.add), have: num0(j.have), doubt: num0(j.doubt), drop: num0(j.drop),
-        wrote: typeof j.wrote === "number" ? j.wrote : null, error: typeof j.error === "string" && j.error ? j.error : null });
+        wrote: typeof j.wrote === "number" ? j.wrote : null, error: typeof j.error === "string" && j.error ? j.error : null,
+        ...(typeof j.gate === "number" ? { gate: num0(j.gate) } : {}), ...(typeof j.skip === "number" ? { skip: num0(j.skip) } : {}) });
     } catch { /* 壊れた行は飛ばす */ }
   }
   return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 /** 流れの点検の事実: 回の数・最後の回・最後に足した（--apply が通った）時刻・足す番が残り始めた時刻（最後の --apply の後で、足す番が続いている最初の回）・最後の回の失敗 */
-export type IntakeFact = { runs: number; last: IntakeRun | null; lastApplyAt: string | null; pendingSince: string | null; pendingAdd: number };
+/** pendingGate＝最後の回で試す決めの欄の門に止まる足す番（--decision を付ける番・pendingAdd の内数） */
+export type IntakeFact = { runs: number; last: IntakeRun | null; lastApplyAt: string | null; pendingSince: string | null; pendingAdd: number; pendingGate?: number };
+/** 足す回で足せなかった番（skip の欄・無い古い回は 足す−書き戻した） */
+export const intakeSkipOf = (r: IntakeRun): number => (typeof r.skip === "number" ? r.skip : r.mode === "apply" && typeof r.wrote === "number" ? Math.max(0, r.add - r.wrote) : 0);
+/** その回の後に残る足す番: 見る回＝足す＋門で止まる・足す回＝門で止まる＋足せなかった（足せた番は残らない） */
+export const intakePendingOf = (r: IntakeRun): number => (r.gate ?? 0) + (r.mode === "apply" ? intakeSkipOf(r) : r.add);
 export function intakeFactOf(runs: ReadonlyArray<IntakeRun>): IntakeFact {
   const rs = [...runs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const last = rs.length ? rs[rs.length - 1] : null;
   let lastApplyAt: string | null = null;
-  for (const r of rs) if (r.mode === "apply" && !r.error) lastApplyAt = r.at;
-  // 足す番が残り始めた時刻: 最後から遡り、足す番が 0 でない回が続く所の一番前（最後の --apply より後だけ）
+  // 足した回＝失敗なしで、門で止まる番も足せなかった番も無い回（2026-12-31 #1922: 「足した 0」の足す回を足した事にしない）
+  for (const r of rs) if (r.mode === "apply" && !r.error && intakePendingOf(r) === 0) lastApplyAt = r.at;
+  // 足す番が残り始めた時刻: 最後から遡り、残る足す番が 0 でない回が続く所の一番前（最後に足した回より後だけ）
   let pendingSince: string | null = null;
   for (let i = rs.length - 1; i >= 0; i--) {
     const r = rs[i];
     if (lastApplyAt && Date.parse(r.at) <= Date.parse(lastApplyAt)) break;
-    if (r.error || r.add <= 0) break;
+    if (r.error || intakePendingOf(r) <= 0) break;
     pendingSince = r.at;
   }
-  return { runs: rs.length, last, lastApplyAt, pendingSince, pendingAdd: last && !last.error ? last.add : 0 };
+  const ok = !!last && !last.error;
+  return { runs: rs.length, last, lastApplyAt, pendingSince, pendingAdd: ok && last ? intakePendingOf(last) : 0, pendingGate: ok && last ? (last.gate ?? 0) : 0 };
 }

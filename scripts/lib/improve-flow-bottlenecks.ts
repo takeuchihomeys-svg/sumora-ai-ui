@@ -23,7 +23,7 @@ import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
-import type { IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録
+import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
 import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
@@ -983,9 +983,12 @@ export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: num
   const L = f.last;
   if (ago(L.at) > SHADOW_INTAKE_STALE_HOURS) return { state: "bad", why: `影の取り込みの最後の回が ${hm(L.at)}（${ago(L.at)}時間前）＝晩の鎖の手が止まった`, stall: "owner_stalled" };
   if (L.error) return { state: "bad", why: `影の取り込みの最後の回（${L.mode === "apply" ? "足す" : "見る"}・${hm(L.at)}）が失敗: ${L.error.slice(0, 80)}`, stall: "owner_stalled" };
-  const tail = `｜最後の回 ${hm(L.at)}（${L.mode === "apply" ? "足す" : "見る"}）・違った番 ${L.groups}・足す ${L.add}・もう問題がある ${L.have}・迷う ${L.doubt}・落とす ${L.drop}${f.lastApplyAt ? `・最後に足した ${hm(f.lastApplyAt)}` : "・まだ足した回が無い"}`;
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門で止まる番（gate）と、足す回で足せなかった番（skip）も出す＝「足した 0」の足す回を足した事にしない
+  const gate = L.gate ?? 0, skip = L.mode === "apply" ? intakeSkipOf(L) : 0;
+  const tail = `｜最後の回 ${hm(L.at)}（${L.mode === "apply" ? "足す" : "見る"}）・違った番 ${L.groups}・足す ${L.add}・もう問題がある ${L.have}・迷う ${L.doubt}・落とす ${L.drop}${gate ? `・門で止まる ${gate}` : ""}${skip ? `・足せなかった ${skip}` : ""}${f.lastApplyAt ? `・最後に足した ${hm(f.lastApplyAt)}` : "・まだ足した回が無い"}`;
   if (f.pendingSince && ago(f.pendingSince) > SHADOW_INTAKE_STALE_HOURS) {
-    return { state: "bad", why: `足す番 ${f.pendingAdd} が ${hm(f.pendingSince)} から ${ago(f.pendingSince)}時間 試験の問題になっていない（朝の段上げの手順5の --apply が無い）${tail}`, stall: "owner_stalled" };
+    const why = gate ? `試す決めの欄の門で止まる番 ${gate}＝決めを本文で確かめて --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> を付けて --apply` : skip ? `足す回で足せなかった番 ${skip}＝brain-exam-add の飛ばした理由を見る` : "朝の段上げの手順5の --apply が無い";
+    return { state: "bad", why: `足す番 ${f.pendingAdd} が ${hm(f.pendingSince)} から ${ago(f.pendingSince)}時間 試験の問題になっていない（${why}）${tail}`, stall: "owner_stalled" };
   }
   return { state: "ok", why: `${f.pendingSince ? `足す番 ${f.pendingAdd} は ${ago(f.pendingSince)}時間（${SHADOW_INTAKE_STALE_HOURS}時間まで待つ）` : "足す番は残っていない"}${tail}` };
 }
@@ -1013,7 +1016,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "影の比べで割れた番が2日以内に試験の問題になる（晩の鎖が見て記録・朝の段上げで足す）",
     must: `exam-cache/shadow-intake/runs.jsonl の最後の回が ${SHADOW_INTAKE_STALE_HOURS}時間以内・失敗なし・足す番が残ったまま ${SHADOW_INTAKE_STALE_HOURS}時間を越えない`,
     owner: "統括役",
-    next: "足す番が残る: exam-night で npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --days=7 --apply（spec.json の変更は次の束でコミット）。記録が無い・古い: 晩の鎖の手（exam-night-jobs の影の取り込み）と係の記録を見る。失敗: 記録の error と brain-exam-add の飛ばした理由を見る",
+    next: "足す番が残る: exam-night で npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --days=7 --apply（spec.json の変更は次の束でコミット）。門で止まる番（試す決めの欄が無い・#1622）は、見る回の「門で止まる:」の鍵に --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> を付けて足す（決めは本文で確かめる・12/31 #1922）。記録が無い・古い: 晩の鎖の手（exam-night-jobs の影の取り込み）と係の記録を見る。失敗: 記録の error と brain-exam-add の飛ばした理由を見る",
     kb: ["8b3214af", "d314089a"],
     ledgerItem: 1922,
     judge: (f) => shadowIntakeVerdict(f.shadowIntake, f.nowMs),
