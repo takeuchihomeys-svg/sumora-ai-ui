@@ -12,7 +12,7 @@ import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
   selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick,
-  GATE_TESTS, gateTestsInWorkflow, withGateTests, WHY_RANK,
+  GATE_TESTS, gateTestsInWorkflow, withGateTests, WHY_RANK, SCRIPT_TEST_TOOLS, isScriptTestPath,
 } from "../changed-tests";
 
 let ok = 0;
@@ -21,6 +21,11 @@ const t = (name: string, fn: () => void) => { try { fn(); ok++; console.log(`  O
 t("試験のファイルの見分け: __tests__/<名>.test.ts(x)・tests/ の下の .test.js は試験・置き場の外や .test の無い物は試験でない", () => {
   for (const p of ["app/lib/__tests__/x.test.ts", "scripts/lib/__tests__/x.test.ts", "scripts/__tests__/y.test.tsx", "tests/chrome-extension/a-v1.test.js"]) assert.equal(isTestPath(p), true, p);
   for (const p of ["app/lib/x.ts", "app/lib/__tests__/helpers.ts", "app/lib/x.test.ts", "tests/chrome-extension/lib/bg-load.js"]) assert.equal(isTestPath(p), false, p);
+});
+t("台本の試験（#2159）: scripts/test-<名>.ts は試験・道具の名簿の物と置き場の違う物・test- で始まらない物は試験でない", () => {
+  for (const p of ["scripts/test-check-order.ts", "scripts/test-latent-five.ts"]) { assert.equal(isTestPath(p), true, p); assert.equal(isScriptTestPath(p), true, p); }
+  for (const p of [...SCRIPT_TEST_TOOLS, "scripts/lib/test-x.ts", "scripts/testx.ts", "scripts/x-test.ts", "scripts/test-x.js", "app/lib/test-x.ts", "scripts/sub/test-x.ts"]) assert.equal(isTestPath(p), false, p);
+  assert.equal(isTestPath("scripts/lib/__tests__/test-x.test.ts"), true, "__tests__ の形は今まで通り");
 });
 
 t("呼び名と置き場: route.ts は置き場の名・-server は元の名も・scripts の上の台本は scripts/lib/__tests__ も・app の route は app/lib/__tests__ も", () => {
@@ -284,6 +289,27 @@ t("本物④（#1700）: 週の振り返りの route と -server → conductor-r
 t("本物⑤: この台本そのものの変え → この試験（scripts の上の台本 ↔ scripts/lib/__tests__）", () => {
   assert.equal(pickOf("scripts/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
   assert.equal(pickOf("scripts/lib/changed-tests.ts", "scripts/lib/__tests__/changed-tests.test.ts")?.why, "pair");
+});
+t("本物⑥（#2159）: 台本の試験も選ばれる（import・名前で読む）・道具は選ばれない・名簿の外の台本の試験に本番の DB の口が無い", () => {
+  // 既定を on にしたのに試験を直さなかった型（11/13〜11/18 の6本）: 元の部品を変えたら台本の試験が import で選ばれる
+  assert.equal(pickOf("app/lib/brain-now-later.ts", "scripts/test-brain-now-later.ts")?.why, "import");
+  assert.equal(pickOf("app/lib/our-send-uptake.ts", "scripts/test-our-send-uptake.ts")?.why, "import");
+  // 材料の形を変えたのに直さなかった型（12/27 の2本）: 読み口の部品を変えたら間接の import でも選ばれる
+  assert.ok(pickOf("app/lib/near-opinion-line.ts", "scripts/test-compose-decided.ts"), "近い番の意見の読み口 → test-compose-decided");
+  // brain-core の文を読む台本の試験（12/08 の検索の形の欄・12/09 の目録の地図の印）は brain-core の変えで選ばれる
+  assert.ok(pickOf("app/lib/brain-core.ts", "scripts/test-latent-five.ts"), "brain-core → test-latent-five");
+  assert.ok(pickOf("app/lib/brain-core.ts", "scripts/test-aix-catalog-map.ts"), "brain-core → test-aix-catalog-map");
+  // 道具は試験の一覧に入らない・名簿の道具は置き場にある（消したら名簿からも外す）
+  for (const x of SCRIPT_TEST_TOOLS) { assert.ok(tracked.includes(x), `道具の名簿の物が置き場に無い: ${x}`); assert.ok(!real.tests.includes(x), x); }
+  const scriptTests = tracked.filter((p) => /^scripts\/test-[^/]+\.ts$/.test(p));
+  assert.ok(scriptTests.length >= 29, `台本の試験が少なすぎる（${scriptTests.length}）`);
+  // 名簿の外の台本の試験は本番の DB と LLM の口を直に持たない（持つ物は道具＝名簿に足す・晩の全部の試験と changed-tests が回すから）
+  const DIRECT = /--env-file|@supabase\/supabase-js|supabase-server|setupLlmTest/;
+  for (const p of scriptTests.filter((x) => !SCRIPT_TEST_TOOLS.has(x))) {
+    assert.ok(real.tests.includes(p), `台本の試験が試験の一覧に無い: ${p}`);
+    const src = readFileSync(join(ROOT, p), "utf8");
+    assert.ok(!DIRECT.test(src), `本番の DB・LLM の口を直に持つ台本（道具なら SCRIPT_TEST_TOOLS に足す）: ${p}`);
+  }
 });
 // ── 関所（統括役 12/30・台帳 #2113）: 木の全部を見る5本を毎回先に回す・名簿は GATE_TESTS だけ（yml は写し・ここで突き合わせる） ──
 t("関所の名簿（#2113）: GATE_TESTS は gate-tests.yml の for の名簿と同じ順で同じ5本・どれも置き場にある・for の無い yml は空", () => {

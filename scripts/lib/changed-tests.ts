@@ -48,8 +48,21 @@ export function withGateTests(picks: ReadonlyArray<TestPick>, idx: Pick<RepoInde
 }
 
 const SRC_EXT_RE = /\.(tsx?|jsx?|mjs|cjs)$/;
-/** 試験のファイルか（__tests__/<名>.test.ts(x)・tests/ の下の <名>.test.js など） */
-export const isTestPath = (p: string): boolean => /(^|\/)__tests__\/[^/]+\.test\.(tsx?|jsx?|mjs|cjs)$/.test(p) || /^tests\/.+\.test\.(tsx?|jsx?|mjs|cjs)$/.test(p);
+/** 2026-12-31 統括役（台帳 #2159・柱8）: scripts/test-<名>.ts の台本の試験（LLM 0・DB 0 の確かめ・31本）は __tests__ の形でないため、
+ *  変えたファイルの試験にも晩の全部の試験にも選ばれず、既定を on にした時・材料の形を変えた時に直されないまま 9本が 11/13〜12/27 から
+ *  最初の方の確かめで止まっていた（後ろの確かめも回っていなかった・fbea7dea0・50ab223b0 で直した）。
+ *  形（決まり8 ①）: 試験の入れ物に台本の試験の形を1つ足す（分かれ道は作らない）。名前が test- で始まるだけの道具（--env-file で本番の DB を
+ *  読み書きする）は下の名簿で外す。回し方は __tests__ と同じ（node で1本ずつ・落ちたら終わりの番号が 0 でない）。対の名前の決まりは無く、
+ *  import と名前で読む（brain-core.ts を readFileSync する等）で選ばれる。新しい道具を scripts/test-<名>.ts に置く時はここに足す
+ *  （試験 changed-tests.test の本物⑥が、名簿の外の台本の試験に --env-file・本番の DB の口が無い事を確かめる） */
+export const SCRIPT_TEST_TOOLS: ReadonlySet<string> = new Set([
+  "scripts/test-llm-usage.ts", // 道具: 試験の LLM の使い方を llm_usage_logs で数える報告（--env-file・DB を読む）
+  "scripts/test-pickup-sent-yuma.ts", // 道具: YUMA の範囲で本番の DB に行を書いて片付ける確かめ（--env-file・DB に書く）
+]);
+/** 台本の試験か（scripts/test-<名>.ts・道具の名簿の物は外す） */
+export const isScriptTestPath = (p: string): boolean => /^scripts\/test-[^/]+\.ts$/.test(p) && !SCRIPT_TEST_TOOLS.has(p);
+/** 試験のファイルか（__tests__/<名>.test.ts(x)・tests/ の下の <名>.test.js・scripts/test-<名>.ts の台本の試験） */
+export const isTestPath = (p: string): boolean => /(^|\/)__tests__\/[^/]+\.test\.(tsx?|jsx?|mjs|cjs)$/.test(p) || /^tests\/.+\.test\.(tsx?|jsx?|mjs|cjs)$/.test(p) || isScriptTestPath(p);
 /** 決まった名前のファイル（置き場の名前で呼ぶ物）。route.ts などは名前だけでは何の試験か分からない */
 export const GENERIC_NAMES: ReadonlySet<string> = new Set(["route", "page", "layout", "index", "loading", "error", "not-found", "template", "default"]);
 const baseOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
