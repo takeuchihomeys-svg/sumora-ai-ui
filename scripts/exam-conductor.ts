@@ -99,7 +99,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, examEnvFingerprintVsBase, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, examOutUsdOf, resultHasOpenaiSplit, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob, isOpenaiNightJob, openaiNightJobOf, openaiCapMissing, examOpenaiNightCapUsd, type QueueJobLite } from "./lib/exam-cost-gate";
+import { examRefusalOf, examOutUsdOf, resultHasOpenaiSplit, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob, isOpenaiNightJob, openaiNightJobOf, openaiCapMissing, examOpenaiNightCapUsd, type QueueJobLite, doneZeroReadFor, zeroReadNightJob } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -520,11 +520,19 @@ function nightJobsForBudget(): NightJob[] {
       const st = done ? "done" as const : f.endsWith(".claimed") ? "running" as const : "queued" as const;
       // 2026-12-31 作業員W2（#2037）: 結果に OpenAI の分の欄がある（cmd は 12/31 から書く）時だけ、OpenAI の目の cmd も実の払いを数える（realSplit）。欄の無い前の結果は今まで通り
       const nj = nightJobOf({ ...j, createdAt: createdAtIso(j.createdAt as unknown) }, st, realRes, { unitUsd: BRAIN_USD_PER_REP, draftUnitUsd: DRAFT_USD_PER_REP, cmdOn, realSplit: done && resultHasOpenaiSplit(res) });
-      if (nj) out.push(nj);
+      // 2027-01-01 作業員W1（台帳 #2192）: 済んで額が読めない依頼は、係の out.log で 0 と読めた時だけ 0（読めない時は今まで通り見込み・上限）
+      const njz = zeroReadNightJob(nj, done && realRes == null && doneZeroReadAt(j.label, res, j));
+      if (njz) out.push(njz);
     }
   };
   read(ROOT, false); read(DONE, true);
   return out;
+}
+/** 2027-01-01 作業員W1（台帳 #2192・統括役 01/01 03:4x）: 済んだ依頼が「0 と読めた」か（exam-cost-gate.doneZeroReadFor）。
+ *  係の out.log（results/<label>.out.log）を読むのは、結果の json の額が両方読めず・終わりの番号が全部 0・流す晩が前の晩の始まり以降の物だけ。読めない時は false */
+function doneZeroReadAt(label: string, res: { usd?: unknown; usdOpenai?: unknown; codes?: unknown; code?: unknown } | null, job: { createdAt: unknown; notBefore?: string; nightOnly?: boolean }): boolean {
+  const nightAt = nightAtMs({ createdAt: createdAtIso(job.createdAt), notBefore: job.notBefore ?? null, nightOnly: job.nightOnly ?? null });
+  return doneZeroReadFor(res, nightAt, Date.now(), () => { try { return readFileSync(join(RES, `${label}.out.log`), "utf8"); } catch { return null; } });
 }
 /**
  * 2026-12-28 統括役（台帳 #1953・竹内さんの決め d2c52b34「試験のopenai１日１０ドルまで」・正本 exam-budget-canon）:
@@ -541,7 +549,8 @@ function openaiJobsForBudget(): NightJob[] {
       if (!j || (j.runner && j.runner !== "brain-exam" && j.runner !== "cmd")) continue;
       const res = done ? readJson<{ usd?: string | number; usdOpenai?: string | number | null }>(join(RES, `${j.label}.json`), {}) : null;
       const st = done ? "done" as const : f.endsWith(".claimed") ? "running" as const : "queued" as const;
-      const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res);
+      // 2027-01-01 作業員W1（台帳 #2192）: 済んで結果の json の額が両方読めない依頼は、係の out.log で 0 と読めた時だけ 0（読めない時は今まで通り上限）
+      const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res, done && doneZeroReadAt(j.label, res, j));
       if (nj) out.push(nj);
     }
   };
