@@ -42,7 +42,7 @@ async function main() {
   }));
   const def = MAP_ROOTS.find((x) => x.metric === "reply_match_28d");
   if (!def) throw new Error("MAP_ROOTS に reply_match_28d が無い");
-  const nodes = buildTree(replyMatchTurnsOf(rows), { ...def, windowDays: days });
+  const nodes = buildTree(replyMatchTurnsOf(rows), def); // 窓（days）は上の読みの絞りで当てた（buildTree は窓を読まない）
   const top = nodes[0];
   console.log(`返信の一致の木（${fromDay}〜${mainDay}・竹内さん本人の番）: ${top?.value ?? "—"}%（${top?.n ?? 0}番中 ${top?.ok ?? 0}番が一致・外れ ${top?.misses ?? 0}）・試しの会話を外した ${raw.length - rows.length}番`);
   for (const x of nodes.filter((y) => y.depth === 1 && y.misses > 0).sort((a, b) => b.misses - a.misses || a.key.localeCompare(b.key))) {
