@@ -167,6 +167,9 @@ t("書く時の分野（#1886 ②）: 言い換えは正式に・種類の名前
   assert.equal(ledgerAreaForWrite("土台", "決めが本番に入っていない: 作っていない（決め 17本）"), "改善の流れ");
   assert.equal(ledgerAreaForWrite("土台", "何の語も無い題"), null);
   assert.equal(ledgerAreaForWrite(undefined, "地図の弱い節: hearing"), "地図");
+  // 2027-01-01（#2209・#2210）: 数えの点検（countGapsForLedger）の2つの題の形はどちらも物差し（頭の表を外すと null に戻って落ちる）
+  assert.equal(ledgerAreaForWrite("土台", "数え方を実物で照らしていない: scripts/check-windows.ts"), "物差し");
+  assert.equal(ledgerAreaForWrite("土台", "数え方を実物で照らしていない: 統括役 の数えの台本"), "物差し");
   assert.equal(ledgerAreaForWrite("新しい分野", "AIX の何か"), "新しい分野", "辞書に無い名前は残す（点検が拾う）");
   assert.equal(ledgerAreaForWrite("", ""), null);
 });

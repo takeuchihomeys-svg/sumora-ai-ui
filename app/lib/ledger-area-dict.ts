@@ -69,6 +69,9 @@ export const LEDGER_AREA_TITLE_HEADS: ReadonlyArray<readonly [RegExp, string]> =
   [/^作業場所の途中/, "改善の流れ"],
   [/^束\s*[:：]/, "DB"],
   [/^地図の弱い節/, "地図"],
+  // 2027-01-01 統括役（#1886 ②・朝の数 tidy:ledger_area_empty7 が 1→6）: check-count-verified（count-verified.ts の countGapsForLedger）が
+  //   毎朝 addFoundGaps で足す行。中身の語（数え・台本）では推せず空で入っていた（#2209・#2210）。分野は型の帳面（pattern-book・core:count_unverified）と同じ「物差し」
+  [/^数え方を実物で照らしていない/, "物差し"],
 ];
 /** 中身の語（並びは同じ場所で当たった時の順）。「初期費用」はお客様の費用＝API の費用に入れない */
 export const LEDGER_AREA_TITLE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
