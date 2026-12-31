@@ -501,13 +501,28 @@ RETURNS void LANGUAGE sql AS $$
   ON CONFLICT (knowledge_id) DO UPDATE
     SET used_delta = knowledge_usage.used_delta + 1, last_used_at = now(), updated_at = now();
 $$;
--- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。戻した行の数を返す。消えたナレッジの分は捨てる
-CREATE OR REPLACE FUNCTION fold_knowledge_usage()
+-- 書き戻し: 足した分を消しながら（同じ1文で）ai_reply_knowledge に足す。消えたナレッジの分は捨てる
+-- 2026-12-24 統括役（竹内さんの決め KB b072a32c・owner_questions 5780f8a0「はい」・12/24 22:50 に本番へ入れた）:
+--   12/23・12/24 に statement timeout。ai_reply_knowledge の更新は HOT が 9% で毎回 HNSW を含む索引に書く（100行で約5秒）。
+--   1回に回す件数（p_limit・既定 100・残りは次の回へ）と FOR UPDATE SKIP LOCKED（ロックで待たない）。返り値はこの回に畳んだ行の数。
+--   呼ぶ側（app/lib/knowledge-usage.ts foldKnowledgeUsage）は、返り値が p_limit より小さくなるまで、回数と時間の中で繰り返す。
+--   引数なしの古い版は消す（同じ名前が2つあると引数なしの呼び出しが「どちらか決まらない」で落ちる）。
+--   2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる → USING と WHERE で消す
+DROP FUNCTION IF EXISTS fold_knowledge_usage();
+CREATE OR REPLACE FUNCTION fold_knowledge_usage(p_limit integer DEFAULT 100)
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE n integer;
 BEGIN
-  -- 2026-11-22 作業員N2（台帳 #593）: WHERE の無い DELETE は Supabase の safeupdate で止まる（毎晩「DELETE requires a WHERE clause」）＝ WHERE true を付ける
-  WITH d AS (DELETE FROM knowledge_usage WHERE true RETURNING knowledge_id, used_delta, last_used_at),
+  WITH pick AS (
+    SELECT knowledge_id FROM knowledge_usage
+    ORDER BY last_used_at
+    LIMIT GREATEST(COALESCE(p_limit, 100), 1)
+    FOR UPDATE SKIP LOCKED
+  ),
+  d AS (
+    DELETE FROM knowledge_usage ku USING pick WHERE ku.knowledge_id = pick.knowledge_id
+    RETURNING ku.knowledge_id, ku.used_delta, ku.last_used_at
+  ),
   u AS (
     UPDATE ai_reply_knowledge k
     SET used_count = COALESCE(k.used_count, 0) + d.used_delta,
@@ -515,7 +530,7 @@ BEGIN
     FROM d WHERE k.id = d.knowledge_id AND d.used_delta > 0
     RETURNING k.id
   )
-  SELECT count(*) INTO n FROM u;
+  SELECT count(*) INTO n FROM d;
   RETURN n;
 END $$;
 
@@ -3914,6 +3929,45 @@ CREATE TABLE IF NOT EXISTS search_audit_causes (
 );
 CREATE INDEX IF NOT EXISTS idx_search_audit_causes_last_seen ON search_audit_causes(last_seen DESC);
 
+-- ── 2026-12-28 作業員W2（台帳 #2022・竹内さん 12/28 14時台の答え「作る（オススメ）」・KB d58ff188 の決め「押せなかった駅を、スタッフが手で押した記録や
+--     サイトの札から学んで貯める表 site_station_aliases を作る（今はコードに手で書いている読み替えを表に移す）。拡張は起動の時に表を読むだけにする」・
+--     統括役 12/28 14時台の頼み・当てるのは統括役 束の後）──
+-- site_station_aliases: サイトの駅の札の読み替え（サイト×札 → 正しい駅＝サーバーの駅の表 osaka-geo の名）。1行＝サイト×札（一意）。
+--   出どころ src: code_seed＝コードに手で書いた読み替えの種（下の INSERT・8組）／staff_press＝スタッフが手で押した札／site_label＝その回の画面の札。
+--   書くのは scripts/station-miss-learn.ts の --apply-sure だけ（スイッチ SITE_STATION_ALIAS_LEARN・既定 off）。確かな物だけ（2回以上・駅の表の名・同じ札に別の駅が無い）。
+--   退役は is_current=false（消さない・学びで生き返らせない）。配るのは GET /api/station-map の返りの aliases（[{site, name, label, line}]・拡張は起動の時に読む）。
+--   字と数だけ（お客様の名前・本文・会話 id は入れない）。サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。
+CREATE TABLE IF NOT EXISTS site_station_aliases (
+  id BIGSERIAL PRIMARY KEY,
+  site TEXT NOT NULL CHECK (site IN ('realpro', 'itandi', 'reins')),
+  label TEXT NOT NULL CHECK (char_length(label) BETWEEN 1 AND 30),
+  station TEXT NOT NULL CHECK (char_length(station) BETWEEN 1 AND 30),
+  line TEXT CHECK (line IS NULL OR char_length(line) BETWEEN 1 AND 40),
+  src TEXT NOT NULL CHECK (src IN ('code_seed', 'staff_press', 'site_label')),
+  n INTEGER NOT NULL DEFAULT 0 CHECK (n >= 0),
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  note TEXT,
+  UNIQUE (site, label),
+  CHECK (label <> station)
+);
+ALTER TABLE site_station_aliases ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON site_station_aliases FROM anon, authenticated;
+-- 種: コードに手で書いた読み替え（2026-12-28 の拡張 realpro-guide-plan.js STATION_NAME_ALIASES の6組・itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP の2組。
+--   拡張の表は両向き＝駅はサーバーの駅の表の名・札はもう片方。app/lib/site-station-aliases.ts CODE_SEED_ALIASES と同じ並び・試験が拡張の表と組を比べる）。
+--   ON CONFLICT DO NOTHING＝毎晩流しても増えない・退役させた行は戻さない
+INSERT INTO site_station_aliases (site, label, station, src, n, note) VALUES
+  ('realpro', 'あびこ', '我孫子', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '石橋', '石橋阪大前', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '難波', 'なんば', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '阿部野橋', '大阪阿部野橋', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '三宮', '三ノ宮', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('realpro', '恵比須町', '恵美須町', 'code_seed', 0, 'realpro-guide-plan.js STATION_NAME_ALIASES'),
+  ('itandi', '難波', 'なんば', 'code_seed', 0, 'itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP'),
+  ('itandi', '大阪北浜', '北浜', 'code_seed', 0, 'itandi-guide-plan.js ITANDI_STATION_ALIAS_MAP')
+ON CONFLICT (site, label) DO NOTHING;
+
 -- ── 人の動きの学習（2026-11-11 竹内さん「普通モードでのマウスの動かし方やボタンのどこ押すかもちゃんとたまるんかな。画面のうごかしかたも」
 --     「データベース等にはいっているのか」→ 承認「新しい表を作る」）──
 -- human_motion_learn: 通常モード・スタッフモードで**人が実際にどう動いたか**を1回分ずつ残す。
@@ -4876,6 +4930,10 @@ ALTER TABLE property_customers ADD COLUMN IF NOT EXISTS parent_customer_id UUID;
 CREATE INDEX IF NOT EXISTS idx_property_customers_parent ON property_customers(parent_customer_id) WHERE parent_customer_id IS NOT NULL;
 COMMENT ON COLUMN property_customers.profile_label IS '2つ目の探し物の種類（物置・店舗・事務所・セカンドハウス・家族用・仕事用）。住まい（主）は NULL';
 COMMENT ON COLUMN property_customers.parent_customer_id IS '2つ目の探し物の行の親（同じお客様の住まいの行）。会話・LINE の紐付けは親を使う';
+-- 2026-12-28 作業員W1（台帳 #2023）: 竹内さん 12/28 14時台の答え「足す（オススメ）」（問い c29277a0・KB 5e44b01f）と「第三希望の行も作る」（問い dbdf3942・KB b85c5702）
+--   → 段ごとに1つは統括役の当てはめ。第二希望・第三希望の子の行（second-pref-child-server が作る）は、1人の第一希望の行に段ごとに1つだけ。列は足さない（親の id と profile_label の部分の索引）。
+--   足す前に本番の重なりを数えた（12/28 15時・第二希望・第三希望の子の行 0件＝重なり 0・子の行は物置の1件だけ＝この索引の外）。当てるのは統括役の束（push の後の 00:10 の定期・push の前に統括役が重なりをもう一度数える）
+CREATE UNIQUE INDEX IF NOT EXISTS uq_property_customers_pref_child ON property_customers (parent_customer_id, profile_label) WHERE parent_customer_id IS NOT NULL AND profile_label IN ('第二希望', '第三希望');
 
 -- 2026-10-06 ⑫ 竹内（ゆいと 10月後半入居）「10月入居っていう希望が今回の場合は絶対となるので、そこも読みとれるように」:
 --   要望ごとの強さ（絶対 must／強い希望 strong／できれば nice）。webhook が LINE の発言から書き、物件検索ブレインの判定・送付文・拡張が同じ値を読む（requirement-strength.ts）
@@ -5287,6 +5345,9 @@ CREATE INDEX IF NOT EXISTS idx_exam_runs_created ON exam_runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_exam_runs_ran ON exam_runs(ran_at DESC);
 ALTER TABLE exam_runs ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE exam_runs IS '試験の統括（exam-conductor）の1回分の結果。計画・点・不合格の内訳・費用。手元のファイルから同期する。2026-11-13 竹内さん承認';
+-- 2026-12-24 作業員W2（台帳 #1589 p0・統括役の DDL）: 回ごとに試したスイッチの名（単独は1本・束は on にした全部）。係の finish が書く（scripts/lib/exam-ledger-attach.ts）・
+--   無かった間（12/09〜12/24）は台帳の exam_labels が手でしか付かず、作ったまま off の 184行の名が30日の exam_runs に1本も出なかった。付け直しは scripts/exam-ledger-backfill.ts
+ALTER TABLE exam_runs ADD COLUMN IF NOT EXISTS switch_names TEXT[];
 
 -- 2026-10-24 竹内さん「会話大切な部分データベースにいれているのか」→「それでおねがい」:
 --   work_log … 作業の途中経過（何の作業が・どこまで・どの枝とコミット・次にやる事・待っている事）。始めた時・区切り・止まる前に1行ずつ足す（上書きしない）。
@@ -5501,6 +5562,12 @@ CREATE TABLE IF NOT EXISTS rollout_overrides (
 );
 ALTER TABLE rollout_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON rollout_overrides FROM anon, authenticated;
+-- 2026-12-26 作業員W2（台帳 #1640 ③・竹内さんの答え 333879a3「たしてよい」・統括役が本番に流した: rollout_overrides_bucket_key）:
+--   bucket_key … 振り分けの名（束で上げたスイッチを同じ会話の組で on にする鍵・束の名 BUNDLE_<本数>_<指紋>・app/lib/rollout-bundle.ts の bucketKeyOf）。
+--   null＝今と同じ振り分け（"名前:会話"）。形の違う値は読む側（rollout.ts の bucketNameOf）が名前に戻す。既定値なし・今ある行は書き換えない（流した時 280行・入った行 0）。
+--   段の文字（stage の off|yuma|pct:N|all）の形は変えない。書く口（audit-night-results --apply）は off のまま（試験と push の後）。
+--   戻す: ALTER TABLE rollout_overrides DROP COLUMN IF EXISTS bucket_key（注釈の行は文の終わりの記号で終えない＝sql-split が注釈だけの文を作らない）
+ALTER TABLE rollout_overrides ADD COLUMN IF NOT EXISTS bucket_key TEXT;
 
 -- 2026-11-03 ⑦ スタッフの理由のワンタップ（app/lib/staff-reason.ts・NEXT_PUBLIC_STAFF_REASON_TAP=on の時だけ画面に出る）: staff_only|material|scene|wording
 ALTER TABLE brain_decision_logs ADD COLUMN IF NOT EXISTS staff_reason TEXT;
@@ -5661,6 +5728,53 @@ REVOKE ALL ON FUNCTION match_conductor_focus(vector, TIMESTAMPTZ, TEXT, UUID, IN
 GRANT EXECUTE ON FUNCTION match_conductor_focus(vector, TIMESTAMPTZ, TEXT, UUID, INT, FLOAT, TEXT) TO service_role;
 -- 戻す時: DROP FUNCTION IF EXISTS match_conductor_focus(vector, TIMESTAMPTZ, TEXT, UUID, INT, FLOAT, TEXT); DROP INDEX IF EXISTS conductor_turn_vectors_emb_v2_idx;
 --   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS situation_v2, DROP COLUMN IF EXISTS embedding_v2, DROP COLUMN IF EXISTS focus;
+
+-- 2026-12-26 統括役（竹内さんの OK 12/26 0時「列を足していい。その形で進めて」・KB 4c9a9e9a バックデータの DB が最重要・台帳 #1764・本番に流した: conductor_turn_vectors_backdata_columns_1226）:
+--   近い過去の番の表を「地図の上の事例」（バックデータ）にする列。竹内さんの全部の番（7/11〜）を、地図の位置・その番の手元の印・竹内さんの一手（返信／AIX のボタンとピッカー）・
+--   次に起きた事・結末つきで持つ。埋めるのは夜の台本（LLM 0・#1764 W2）。全部 NULL 可＝今の読み（match_conductor_turns・match_conductor_focus）は変えない。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS map_version TEXT;          -- 地図の版（scripts/lib/route-map-version）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_node TEXT;           -- 申込までの地図の駅（RouteNodeId）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_branch TEXT;         -- 分かれ道（RouteBranchId・無ければ NULL）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_substate TEXT;       -- 細かい状態（apply-route-substate）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS customer_kind TEXT;        -- お客様の通の種類（大きな地図の木の深さ3）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aims TEXT[];               -- その番の意図（turn-aims）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS staff_at_hand TEXT[];      -- その番の時点のスタッフの手元の印（物件ピックアップの完了・見積の記録・物件確認の結果・電話の結果 など）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS act_kind TEXT;             -- 竹内さんの一手の道（reply｜aix｜both）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aix_type TEXT;             -- 押した AIX の型（ボタン）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS aix_pickers JSONB;         -- 選んだピッカー（aix_usage_logs.picker_choices・#1736）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_customer_kind TEXT;   -- お客様の次の通の種類
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_act JSONB;            -- 竹内さんの次の一手（{kind, aix_type, pickers, at}）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS next_at TIMESTAMPTZ;       -- お客様の次の通の時刻
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS episode_no INT;            -- deal_outcomes の何回目の相談か
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS outcome_stage TEXT;        -- この番の後の結末（viewing_set｜viewed｜applied｜won｜lost｜stalled｜open）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS outcome JSONB;             -- 結末の時刻と日数（scripts/lib/turn-outcomes の Milestones の形）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS backdata_at TIMESTAMPTZ;   -- 上の列を埋めた時刻
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS backdata_src TEXT;         -- 埋めた台本と版
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_route_idx ON conductor_turn_vectors (route_node, route_branch, turn_at DESC);
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_aix_idx ON conductor_turn_vectors (aix_type, turn_at DESC);
+COMMENT ON COLUMN conductor_turn_vectors.route_node IS '申込までの地図の駅（RouteNodeId）・バックデータ（#1764）';
+COMMENT ON COLUMN conductor_turn_vectors.staff_at_hand IS 'その番の時点のスタッフの手元の印（物件ピックアップの完了・見積の記録・物件確認の結果・電話の結果 など）';
+COMMENT ON COLUMN conductor_turn_vectors.outcome_stage IS 'この番の後の結末（viewing_set|viewed|applied|won|lost|stalled|open）';
+-- 2026-12-26 統括役（竹内さん 12/26 0時「状況把握…次の手を読まへんと…中長期的にどういった方向に向かっているのかっていうのを把握する能力っていうのを上げるためにも、必要な土台…欠けてる部分…強化する」・#1764・本番に流した: conductor_turn_vectors_backdata_grasp_direction_1226）:
+--   バックデータの番に「その時の把握」と「中長期の向き」を持たせる列。全部 NULL 可。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS grasp JSONB;             -- その番の時点の把握（brain_decision_logs.digest を読める名前にした物＋その時に分かっていた事実）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS direction TEXT;          -- 中長期の向き（前進｜足踏み｜後退｜止まりそう｜再開 など）
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS direction_detail JSONB;  -- 向きの中身（直近の番の進みの変わり方・申込までの残り・入居の期限までの日数・その時の行き先の見込み）
+CREATE INDEX IF NOT EXISTS conductor_turn_vectors_direction_idx ON conductor_turn_vectors (direction, turn_at DESC);
+COMMENT ON COLUMN conductor_turn_vectors.grasp IS 'その番の時点の把握（brain_decision_logs.digest を読める名前にした物＋事実）・バックデータ（#1764）';
+COMMENT ON COLUMN conductor_turn_vectors.direction IS '中長期の向き（前進|足踏み|後退|止まりそう|再開 など）・バックデータ（#1764）';
+-- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_direction_idx; ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS grasp, DROP COLUMN IF EXISTS direction, DROP COLUMN IF EXISTS direction_detail;
+-- 2026-12-27 作業員W2（台帳 #1941 (b)・統括役 12/27 23時台「札の出どころ（llm／v2）の正本は…表の中に置いてください」・DDL は竹内さんの OK の後）:
+--   細かい状態の札（route_substate）の出どころ。書くのは scripts/fill-turn-backdata.ts だけ（BACKDATA_SUBSTATE_KEEP=on の時）。NULL＝今までの fill（網 v1）の行。
+--   llm:<回> の行は fill が網で上書きしない（LLM で付けた札を残す）。net_v2／net_v1＝網で付けた札。backdata_src（版の正本）には混ぜない（埋め直しの条件が丸ごとの一致のため）。
+ALTER TABLE conductor_turn_vectors ADD COLUMN IF NOT EXISTS route_substate_src TEXT;   -- 細かい状態の札の出どころ（llm:<回>｜net_v2｜net_v1・NULL＝今までの fill＝網 v1 扱い）
+COMMENT ON COLUMN conductor_turn_vectors.route_substate_src IS '細かい状態の札の出どころ（llm:<回>|net_v2|net_v1・NULL＝今までの fill の網 v1）・#1941';
+-- 戻す時: ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS route_substate_src;
+-- 戻す時: DROP INDEX IF EXISTS conductor_turn_vectors_route_idx; DROP INDEX IF EXISTS conductor_turn_vectors_aix_idx;
+--   ALTER TABLE conductor_turn_vectors DROP COLUMN IF EXISTS map_version, DROP COLUMN IF EXISTS route_node, DROP COLUMN IF EXISTS route_branch, DROP COLUMN IF EXISTS route_substate,
+--     DROP COLUMN IF EXISTS customer_kind, DROP COLUMN IF EXISTS aims, DROP COLUMN IF EXISTS staff_at_hand, DROP COLUMN IF EXISTS act_kind, DROP COLUMN IF EXISTS aix_type,
+--     DROP COLUMN IF EXISTS aix_pickers, DROP COLUMN IF EXISTS next_customer_kind, DROP COLUMN IF EXISTS next_act, DROP COLUMN IF EXISTS next_at, DROP COLUMN IF EXISTS episode_no,
+--     DROP COLUMN IF EXISTS outcome_stage, DROP COLUMN IF EXISTS outcome, DROP COLUMN IF EXISTS backdata_at, DROP COLUMN IF EXISTS backdata_src;
 
 -- 戻す時（了承の後に流して、取りやめる場合）:
 -- DROP FUNCTION IF EXISTS match_conductor_turns(vector, TEXT, UUID, INT, FLOAT, TEXT);
@@ -6057,9 +6171,12 @@ CREATE TABLE IF NOT EXISTS owner_pointers (
   CONSTRAINT owner_pointers_state_chk CHECK (state IN ('received', 'checked', 'fixing', 'exam_passed', 'on', 'ready', 'closed')),
   CONSTRAINT owner_pointers_kinds_chk CHECK (kinds <@ ARRAY['no_foundation', 'not_delivered', 'unread', 'link_broken', 'not_subdivided', 'no_measure', 'no_rule', 'left_off', 'no_grasp', 'exam', 'process', 'outage', 'other']::TEXT[]),
   CONSTRAINT owner_pointers_areas_chk CHECK (areas <@ ARRAY['reply', 'aix1', 'aix2', 'property_pick', 'image', 'route_map', 'foundation', 'exam', 'promise', 'conductor', 'search', 'other']::TEXT[]),
-  CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting'))
+  CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting', 'kb'))
 );
 CREATE INDEX IF NOT EXISTS idx_owner_pointers_state ON owner_pointers(state, said_at DESC);
+-- 2026-12-23 作業員W1（竹内さんの決め 6b99087e・統括役の頼み）: 設計知見の口（kb-insert が竹内さんの決定を入れた時・帳面の掃き）の行は source=kb。もう作った表は CHECK を作り直す
+ALTER TABLE owner_pointers DROP CONSTRAINT IF EXISTS owner_pointers_source_chk;
+ALTER TABLE owner_pointers ADD CONSTRAINT owner_pointers_source_chk CHECK (source IS NULL OR source IN ('work_item', 'chat', 'screenshot', 'meeting', 'kb'));
 -- 2026-11-21 作業員N（作業員G の頼み・統括役の決め）: 分野に search（物件検索・拡張・統括Pro）を足す。もう作った表は CHECK を作り直す
 ALTER TABLE owner_pointers DROP CONSTRAINT IF EXISTS owner_pointers_areas_chk;
 ALTER TABLE owner_pointers ADD CONSTRAINT owner_pointers_areas_chk CHECK (areas <@ ARRAY['reply', 'aix1', 'aix2', 'property_pick', 'image', 'route_map', 'foundation', 'exam', 'promise', 'conductor', 'search', 'other']::TEXT[]);
@@ -6164,6 +6281,54 @@ DO $$ BEGIN
     ALTER TABLE work_items ADD CONSTRAINT work_items_conductor_reach_chk CHECK (conductor_reach IS NULL OR conductor_reach IN ('未確認', '届いている', '届いていない'));
   END IF;
 END $$;
+-- 2026-12-26 統括役（竹内さん 12/26 1時「足して良い」・問い b318d2e7・柱8 #1783・KB f539dace・本番に流した: work_items_pillar_progress_1226）:
+--   絶対リスト（【絶対・柱N】の行・KB 8a553342）の「今やる1つ」と「24時間進まない」を、題の文字でなく列で数える。
+--   parent_id … この行がどの柱の子か（柱の行の id）。pillar_order … 柱の中の順（小さいほど前・今やる1つ＝済みでない子のうち一番前）。
+--   progress_at … 本当に進んだ時刻。下のトリガーが、段が前に進んだ時（building・built_off・testing・passed・on・done へ）・commits・exam_labels・exam_result・
+--     done_at・measured_after が変わった時だけ now() を入れる。next_step の注記・持ち主・順の変更・todo への戻しでは動かない（12/25 08:27 の一斉の注記で
+--     更新の時刻が新しくなり、72時間の止まりが 0 に見えた）。呼ぶ側が progress_at を明示して入れた時はそのまま。読む所: ~/.claude/hooks/sync-sumora-memory.js（始めの表示の柱と赤）。
+--   流した後に、既存の行は work_item_events の段の出来事（前へ進んだ物）の最後の時刻で progress_at を埋め、柱の子 42本に parent_id と pillar_order を付けた。
+--   戻す: DROP TRIGGER IF EXISTS trg_work_items_progress_at ON work_items; DROP FUNCTION IF EXISTS public.work_items_set_progress_at();
+--     DROP INDEX IF EXISTS idx_work_items_parent; ALTER TABLE work_items DROP COLUMN IF EXISTS parent_id, DROP COLUMN IF EXISTS pillar_order, DROP COLUMN IF EXISTS progress_at;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES work_items(id) ON DELETE SET NULL;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS pillar_order INT;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS progress_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_work_items_parent ON work_items(parent_id, pillar_order) WHERE parent_id IS NOT NULL;
+COMMENT ON COLUMN work_items.parent_id IS '柱の親: この行がどの【絶対・柱N】の行の子か（柱の行の id）。NULL＝柱の子でない（竹内さん 12/26「足して良い」・b318d2e7）';
+COMMENT ON COLUMN work_items.pillar_order IS '柱の中の順: 小さいほど前。今やる1つ＝済みでない子のうち一番前';
+COMMENT ON COLUMN work_items.progress_at IS '本当に進んだ時刻: 段が前に進んだ時（building・built_off・testing・passed・on・done へ）・commits・exam_labels・exam_result・done_at・measured_after が変わった時だけトリガーが付ける（注記・持ち主・順の変更・todo への戻しでは動かない）';
+CREATE OR REPLACE FUNCTION public.work_items_set_progress_at() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $func$
+BEGIN
+  IF NEW.progress_at IS DISTINCT FROM OLD.progress_at THEN
+    RETURN NEW;
+  END IF;
+  IF (NEW.stage IS DISTINCT FROM OLD.stage AND NEW.stage IN ('building','built_off','testing','passed','on','done'))
+     OR NEW.commits IS DISTINCT FROM OLD.commits
+     OR NEW.exam_labels IS DISTINCT FROM OLD.exam_labels
+     OR NEW.exam_result IS DISTINCT FROM OLD.exam_result
+     OR NEW.done_at IS DISTINCT FROM OLD.done_at
+     OR NEW.measured_after IS DISTINCT FROM OLD.measured_after THEN
+    NEW.progress_at := now();
+  END IF;
+  RETURN NEW;
+END
+$func$;
+-- 本体の引用符は func の形のドル引用（app/lib/sql-split.ts が中のセミコロンで分けないのは、ドル2つと func の形の2つだけ。この注釈にドルの字を書くと数え方が狂う）。トリガーは DROP せず CREATE OR REPLACE（間で止まって消えない）
+CREATE OR REPLACE TRIGGER trg_work_items_progress_at BEFORE UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION public.work_items_set_progress_at();
+-- 2026-12-29 統括役（竹内さん 12/29 12時台「たしてよい」・問い 042cebf9・柱8 #2063・KB 303df21a・ba65b366・本番に流した: work_items_return_to_1229）:
+--   return_to … 割り込みで別の仕事に移った時の戻り先。この行（割り込みの仕事 S）が済む・夜待ちになったら戻る優先の仕事 P の id。
+--   入れ子（S の途中で S2）は S2.return_to=S・S.return_to=P と積む。進みの印ではない（上の progress_at のトリガーは見ない）。
+--   読む所: 手が空いた時の次を出す台本・始めの表示（~/.claude/hooks/sync-sumora-memory.js）・改善の流れの点検（#2063）。
+--   戻す: DROP INDEX IF EXISTS idx_work_items_return_to; ALTER TABLE work_items DROP CONSTRAINT IF EXISTS work_items_return_to_not_self_chk; ALTER TABLE work_items DROP COLUMN IF EXISTS return_to;
+ALTER TABLE work_items ADD COLUMN IF NOT EXISTS return_to BIGINT REFERENCES work_items(id) ON DELETE SET NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'work_items_return_to_not_self_chk') THEN
+    ALTER TABLE work_items ADD CONSTRAINT work_items_return_to_not_self_chk CHECK (return_to IS NULL OR return_to <> id);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_work_items_return_to ON work_items(return_to) WHERE return_to IS NOT NULL;
+COMMENT ON COLUMN work_items.return_to IS '戻り先: 割り込みで別の仕事に移った時、この行（割り込みの仕事）が済んだら戻る優先の仕事の id。NULL＝割り込みでない。入れ子は積む（S2.return_to=S・S.return_to=P）。進みの印ではない（竹内さん 12/29「たしてよい」・問い 042cebf9・#2063・KB 303df21a）';
 -- metric_map_nodes … 数ごとの地図（木）の1日分。根（数の名前）× 書き手の選び方 × 葉の鍵（<根>/<段>=<値>/…）で1行。
 --   葉には伸びしろ・順位・動かす作業（work_items の id）・次の一手・止まっている理由・判断保留（n が小さい）・穴（作業の無い大きな葉）を持つ。数だけ（お客様の文・名前は入れない）。
 --   戻す: DROP TABLE IF EXISTS metric_map_nodes;
@@ -6355,6 +6520,254 @@ ALTER TABLE shadow_brain_runs ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DE
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check TEXT;
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_at TIMESTAMPTZ;
 ALTER TABLE shadow_targets ADD COLUMN IF NOT EXISTS claude_check_note TEXT;
+-- 2026-12-24 作業員W1（竹内さんの決め KB 20a19fea「第2の竹内」・台帳 #1613・統括役の確かめ）: 竹内さんの言葉と行動を1か所に持つ表3つ。
+--   takeuchi_records … ①記録。言葉（決め・指示・訂正・問いの答え・打ち合わせ・スクショへの指摘・記憶の注）と行動（送った LINE・押した AIX・直した下書き・手本）。
+--     文は伏せ字済み（お客様の名前・連絡先・住所・申込の書類の値）。元が退役しても消さない（retired_at）。origin_ref（kb:・op:・oq:・mem:・msg:・aix:・turn:・tx:・st2:）で二重を防ぐ
+--   takeuchi_thoughts … ②考え（軸・原則・順番・重点・書き方）。id は ax:｜pr:｜or:｜em:｜st: ＋英小文字（試験の問題の thoughts 欄と同じ形）。根拠の記録が1つも無い行は入らない（CHECK）
+--   takeuchi_predictions … ③予想と当たり。竹内さんが答える・送る前の材料だけで予想し、当たり／外れ／はみ出しと外れた層（軸・原則・順番・重点・書き方・材料）を残す
+--   書くのはサーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。4つ目の takeuchi_thought_problems（考え⇔試験の問題）は下（竹内さん 12/24 15:45「4つにする」）
+CREATE TABLE IF NOT EXISTS takeuchi_records (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  origin_ref TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('decision','instruction','correction','answer','meeting','pointer','memory_note','sent_line','pressed_aix','edited_draft','exemplar')),
+  said_at TIMESTAMPTZ NOT NULL,
+  scene TEXT,
+  scene_raw TEXT,
+  source_table TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  also_in TEXT[] NOT NULL DEFAULT '{}',
+  quote TEXT NOT NULL,
+  context TEXT,
+  verbatim BOOLEAN NOT NULL DEFAULT false,
+  axis_values JSONB NOT NULL DEFAULT '{}'::jsonb,
+  axis_values_by TEXT,
+  conversation_id TEXT,
+  turn_id BIGINT,
+  kb_ids UUID[] NOT NULL DEFAULT '{}',
+  mask_version TEXT NOT NULL,
+  retired_at TIMESTAMPTZ,
+  retired_reason TEXT,
+  ingested_by TEXT NOT NULL,
+  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_kind ON takeuchi_records(kind, said_at DESC);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_scene ON takeuchi_records(scene, said_at DESC);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_records_kb ON takeuchi_records USING GIN (kb_ids);
+ALTER TABLE takeuchi_records ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_records FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS takeuchi_thoughts (
+  id TEXT PRIMARY KEY CHECK (id ~ '^(ax|pr|or|em|st):[a-z][a-z0-9_]{1,39}$'),
+  kind TEXT NOT NULL CHECK (kind IN ('axis','principle','order','emphasis','style')),
+  name TEXT NOT NULL,
+  statement TEXT NOT NULL,
+  when_yes TEXT,
+  when_no TEXT,
+  axis_values JSONB,
+  rank SMALLINT,
+  scenes TEXT[] NOT NULL DEFAULT '{}',
+  readers TEXT[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'hypothesis' CHECK (status IN ('hypothesis','confirmed','retired')),
+  confirmed_by TEXT,
+  confirmed_at TIMESTAMPTZ,
+  evidence_record_ids BIGINT[] NOT NULL CHECK (cardinality(evidence_record_ids) >= 1),
+  counter_record_ids BIGINT[] NOT NULL DEFAULT '{}',
+  kb_ids UUID[] NOT NULL DEFAULT '{}',
+  hit_n INTEGER NOT NULL DEFAULT 0,
+  miss_n INTEGER NOT NULL DEFAULT 0,
+  outside_n INTEGER NOT NULL DEFAULT 0,
+  last_scored_at TIMESTAMPTZ,
+  version INTEGER NOT NULL DEFAULT 1,
+  supersedes TEXT,
+  retired_by TEXT,
+  retired_reason TEXT,
+  embedding vector(1536),
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thoughts_kind ON takeuchi_thoughts(kind, status);
+ALTER TABLE takeuchi_thoughts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_thoughts FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS takeuchi_predictions (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  target_kind TEXT NOT NULL CHECK (target_kind IN ('owner_question','send','decision')),
+  target_ref TEXT NOT NULL,
+  basis_at TIMESTAMPTZ NOT NULL,
+  predicted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  made_before BOOLEAN NOT NULL,
+  predicted TEXT NOT NULL,
+  predicted_option TEXT,
+  confidence TEXT CHECK (confidence IN ('高','中','低')),
+  elements JSONB,
+  thought_ids TEXT[] NOT NULL DEFAULT '{}',
+  thought_versions JSONB,
+  predicted_by TEXT NOT NULL,
+  model TEXT,
+  cost_usd NUMERIC NOT NULL DEFAULT 0,
+  actual TEXT,
+  actual_record_id BIGINT REFERENCES takeuchi_records(id),
+  resolved_at TIMESTAMPTZ,
+  verdict TEXT CHECK (verdict IN ('当たり','外れ','はみ出し')),
+  miss_layer TEXT CHECK (miss_layer IN ('axis','principle','order','emphasis','style','material')),
+  miss_thought_id TEXT REFERENCES takeuchi_thoughts(id),
+  new_axis TEXT,
+  verdict_by TEXT,
+  verdict_at TIMESTAMPTZ,
+  note TEXT,
+  UNIQUE (target_kind, target_ref, predicted_by)
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_open ON takeuchi_predictions(predicted_at) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_takeuchi_predictions_verdict ON takeuchi_predictions(verdict, verdict_at DESC);
+ALTER TABLE takeuchi_predictions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_predictions FROM anon, authenticated;
+-- 2026-12-24 作業員W1（竹内さんの決め KB 4d192a1b・台帳 #1624 (a)・竹内さんの答え owner_questions 95dac0f2「4つにする」12/24 15:45）: takeuchi_thought_problems … ②考え⇔試験の問題（両方向に引く）。
+--   problem_id は q### か作る前の種 'seed:<n>'。正解の出どころ（gold_source）は竹内さんの送った文・決めの文・竹内さんの答えだけ（スタッフの番は正解にしない・CHECK）。
+--   決めが退役したら kb_id で引いた問題をまとめて正解の見直しに回す。problems.json の thoughts 欄はこの表の写し（W2 の夜の作り直しが書く）
+CREATE TABLE IF NOT EXISTS takeuchi_thought_problems (
+  thought_id TEXT NOT NULL REFERENCES takeuchi_thoughts(id),
+  problem_id TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('yes','no','guard')),
+  value TEXT,
+  kb_id UUID,
+  move TEXT,
+  polarity TEXT CHECK (polarity IN ('must','must_not')),
+  gold_source TEXT NOT NULL CHECK (gold_source IN ('owner_send','decision_text','owner_answer')),
+  gold_record_id BIGINT REFERENCES takeuchi_records(id),
+  origin TEXT NOT NULL CHECK (origin IN ('new_decision','miss_seed','backfill','manual')),
+  prediction_id BIGINT REFERENCES takeuchi_predictions(id),
+  status TEXT NOT NULL DEFAULT 'seed' CHECK (status IN ('seed','built','in_exam','retired')),
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  built_at TIMESTAMPTZ,
+  retired_at TIMESTAMPTZ,
+  PRIMARY KEY (thought_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_problem ON takeuchi_thought_problems(problem_id);
+CREATE INDEX IF NOT EXISTS idx_takeuchi_thought_problems_kb ON takeuchi_thought_problems(kb_id);
+ALTER TABLE takeuchi_thought_problems ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON takeuchi_thought_problems FROM anon, authenticated;
+-- 2026-12-27 作業員W1（台帳 #1771・柱6・竹内さん d9c1b1f7「つくってよい（基本竹内で）」・KB f79e159e）: AIX をデータベースで管理する表。
+--   aix_registry＝画面のボタン×ピッカーに1行（名前・形・生まれた日／意味・使う時・境目・決めの id／竹内さんと全スタッフの押した数／ブレインの知り方・おすすめ・当たり／
+--   送った後の記録・次・結末／赤の理由）。aix_press_whys＝竹内さんの押した番に1行（その時の地図の駅・分かれ道・下の段・ブレインの読み AIX-META・押した後）。
+--   aix_press_whys は source_key で conductor_turn_vectors とつなぐ（状況の文は写さない）。書くのは scripts/aix-registry-build.ts だけ（毎回上書き・今回書かなかった古い行は is_current=false＝消さない）。
+--   正本はコード（aix-catalog・aix-map・now-button）と元の表（aix_usage_logs・conductor_turn_vectors・brain_decision_logs）。サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）
+CREATE TABLE IF NOT EXISTS aix_registry (
+  key TEXT PRIMARY KEY,
+  aix_type TEXT NOT NULL,
+  button TEXT NOT NULL,
+  picker_field TEXT,
+  picker_value TEXT,
+  picker_label TEXT,
+  row_kind TEXT NOT NULL CHECK (row_kind IN ('catalog','button_only','extra')),
+  born_on DATE,
+  born_by TEXT,
+  first_press_on DATE,
+  meaning TEXT,
+  when_use TEXT,
+  boundary TEXT,
+  brain_selectable BOOLEAN,
+  scenes TEXT[] NOT NULL DEFAULT '{}',
+  has_learned BOOLEAN NOT NULL DEFAULT FALSE,
+  needs_owner_gold BOOLEAN,
+  decision_ids TEXT[] NOT NULL DEFAULT '{}',
+  owner_n INTEGER NOT NULL DEFAULT 0,
+  owner_n30 INTEGER NOT NULL DEFAULT 0,
+  staff_n INTEGER NOT NULL DEFAULT 0,
+  staff_n30 INTEGER NOT NULL DEFAULT 0,
+  brain_knows TEXT,
+  brain_recommend TEXT,
+  brain_n INTEGER NOT NULL DEFAULT 0,
+  brain_type_hit INTEGER NOT NULL DEFAULT 0,
+  brain_picker_n INTEGER NOT NULL DEFAULT 0,
+  brain_picker_hit INTEGER NOT NULL DEFAULT 0,
+  miss_brain_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  miss_source_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result_ledger TEXT,
+  result_records TEXT[] NOT NULL DEFAULT '{}',
+  result_material TEXT,
+  result_in_material BOOLEAN,
+  sub_not_in_material TEXT[] NOT NULL DEFAULT '{}',
+  next_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  outcome_top JSONB NOT NULL DEFAULT '{}'::jsonb,
+  red TEXT[] NOT NULL DEFAULT '{}',
+  v TEXT NOT NULL,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_aix_registry_type ON aix_registry(aix_type) WHERE is_current;
+ALTER TABLE aix_registry ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON aix_registry FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS aix_press_whys (
+  source_key TEXT PRIMARY KEY,
+  key TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  turn_at TIMESTAMPTZ NOT NULL,
+  station TEXT,
+  branch TEXT,
+  substate TEXT,
+  existed BOOLEAN,
+  decision_id UUID,
+  decided_at TIMESTAMPTZ,
+  decision_source TEXT,
+  aix_meta JSONB,
+  brain_key TEXT,
+  brain_type_hit BOOLEAN,
+  brain_picker_hit BOOLEAN,
+  next_kind TEXT,
+  next_at TIMESTAMPTZ,
+  outcome_stage TEXT,
+  v TEXT NOT NULL,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_aix_press_whys_key ON aix_press_whys(key, turn_at DESC);
+CREATE INDEX IF NOT EXISTS idx_aix_press_whys_conv ON aix_press_whys(conversation_id, turn_at DESC);
+ALTER TABLE aix_press_whys ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON aix_press_whys FROM anon, authenticated;
+-- 2026-12-28 作業員W1（台帳 #2004 ⑦・柱4・竹内さん 12/28 13時台「作ってよい（オススメ）」・当てるのは統括役 今夜22時以降）: 地図の木の1節1行。
+--   竹内さん本人の全部の記録から毎晩作る 駅 > 場面 > お客様の通 > 一手 の木（scripts/lib/map-tree.ts・節の型は app/lib/map-tree-key.ts の MapTreeNode）。
+--   数だけ（お客様の名前・本文・会話 id は入れない）。日ごとに1組（day＝作った晩の JST の日）＝節ごとの数と履歴が残る（AIX の表 #1771 とつなぐ）。
+--   一番新しい組が is_current（前の組は false にするだけ＝消さない）。thick＝番も会話も足りる節（ブレインが読むのは quality_daily route:map_tree の厚い節・#2004 ④）。
+--   枝 branch: reply＝お客様の通に答える番（本線）・followup＝お客様が黙った時の追客の枝（W2 #2002 (a)・2段目の場面が「（黙った時）」・W2 の晩の json を同じ書き手が入れる）。
+--   書くのは scripts/map-tree-build.ts の writeMapTree だけ（JST 22〜8時・表が無い晩は晩の json と quality_daily の1行だけ）。
+--   サーバーの鍵だけ（RLS 有効・ポリシーなし・anon と authenticated から REVOKE）。
+CREATE TABLE IF NOT EXISTS map_tree_nodes (
+  day DATE NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('takeuchi','polished_staff')),
+  key TEXT NOT NULL,
+  branch TEXT NOT NULL CHECK (branch IN ('reply','followup')),
+  depth SMALLINT NOT NULL CHECK (depth BETWEEN 1 AND 4),
+  station TEXT NOT NULL,
+  scene TEXT,
+  ck TEXT,
+  act TEXT,
+  parent TEXT,
+  read_key TEXT NOT NULL,
+  thick BOOLEAN NOT NULL,
+  n INTEGER NOT NULL,
+  convs INTEGER NOT NULL,
+  advanced INTEGER NOT NULL,
+  reached INTEGER NOT NULL,
+  finished INTEGER NOT NULL,
+  ap30 INTEGER NOT NULL,
+  ap30_n INTEGER NOT NULL,
+  next_stations JSONB NOT NULL DEFAULT '{}'::jsonb,
+  next_reply JSONB NOT NULL DEFAULT '{}'::jsonb,
+  goal_act TEXT,
+  v TEXT NOT NULL,
+  map_fp TEXT,
+  is_current BOOLEAN NOT NULL DEFAULT TRUE,
+  built_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (day, origin, key)
+);
+CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_current ON map_tree_nodes(station, depth) WHERE is_current;
+CREATE INDEX IF NOT EXISTS idx_map_tree_nodes_key_day ON map_tree_nodes(key, day DESC);
+ALTER TABLE map_tree_nodes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON map_tree_nodes FROM anon, authenticated;
+-- 2026-12-28 作業員W1（台帳 #2003・柱5・竹内さんの OK 問い 5a11a98c「足す（オススメ）」・KB 008d55cd・当てるのは統括役）: 会話で数えた申込（逆算の道の「申込まで N会話」）。
+--   形は {"reached": 節の会話のうち申込まで行った会話, "next": {次の駅: その枝を通って申込まで行った会話}}（scripts/lib/map-tree.ts の MapTreeByConv・数だけ）。
+--   NULL＝会話で数えていない節（追客の枝・列を足す前の晩）。書き手は writeMapTreeNodes の1か所（列が無い晩は外して書く）・読み手は app/lib/map-tree-server.ts。
+ALTER TABLE map_tree_nodes ADD COLUMN IF NOT EXISTS by_conv JSONB;
 -- スキーマキャッシュ再読込（新カラム追加後に必須・末尾で再実行）
 SELECT pg_notify('pgrst', 'reload schema');
 

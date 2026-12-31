@@ -107,4 +107,22 @@ assert.ok(CONDITION_FIELDS.some((f) => f.name === "search_mode"));
   assert.ok(m.cues.some((c) => c.kind === "walk_from_station"), "手掛かりとしては並べる");
 }
 
+// 2026-12-26 W2（竹内さんの決め 12/26・KB bd51a29b・問い d596a38e）: 柏里・野里・花川は所在地（西淀川区）で探す
+{
+  const m = readSearchModeMaterial({ desired_area: "柏里・野里・花川" });
+  assert.deepEqual(m.cues.map((c) => c.kind), ["town_ward", "town_ward", "town_ward"], "所在地と決まった町の語");
+  assert.equal(m.place, "location");
+  assert.equal(m.certainty, "high");
+  assert.deepEqual(m.unknown_tokens, [], "読めない語にしない（今までは3つとも読めなかった）");
+  assert.equal(readSearchModeMaterial({ desired_area: "柏里周辺" }).cues[0].kind, "town_ward", "周辺が付いても駅（around）にしない");
+  // 12/08 の決め（町の語は近くの駅）は今のまま・決まりには広げない
+  assert.equal(readSearchModeMaterial({ desired_area: "堀江周辺" }).place, "station");
+  assert.equal(readSearchModeMaterial({ desired_area: "歌島・姫里" }).cues.some((c) => c.kind === "town_ward"), false, "表に無い同じ区の町は所在地の語にしない");
+  // 駅と混ざる時は混ざり（要確認・ブレインが会話で決める）
+  const mix = readSearchModeMaterial({ desired_area: "柏里・塚本駅" });
+  assert.equal(mix.place, null);
+  assert.equal(mix.needs_check, true);
+  assert.equal(searchModeCueLeafKey("town_ward"), "condition:match/field=search_mode/stage=words/cue=town_ward");
+}
+
 console.log("search-mode: ok");

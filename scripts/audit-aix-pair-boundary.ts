@@ -2,9 +2,9 @@
 //   ファイルだけ読む（DB を読まない・LLM なし・記録だけ）。元: --from=<今夜の audit-route-progress-takeuchi の json>（60日・6/1 以降・重ねない）か --exam（試験の写しの正解）。
 //   組ごとに gap-subdivide（軸 駅・前の通 v4・お客様の通の種類・駅の中の状態・直前の AIX）で 7割以上で決まる組＝境目の案（aix-boundary の表に足す候補・入れるのは試験で悪化0を見てから）。
 //   決まらない組は --questions に質問の下書き（設計知見には書かない）
-// 実行: npx tsx scripts/audit-aix-pair-boundary.ts --from=<json>[,<json>] | --exam [--cwd=<exam-night>] [--json=<file>] [--questions=<file>]
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+// 実行: npx tsx scripts/audit-aix-pair-boundary.ts --from=<json>[,<json>] [--device-only] | --exam [--cwd=<exam-night>] [--json=<file>] [--questions=<file>]
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { subdivideGap, AXIS_JA, type GapTurn, type SplitAxis } from "./lib/gap-subdivide";
 import { AIX_PAIRS, pairTurns } from "./lib/aix-pair-boundary";
@@ -32,10 +32,13 @@ if (require.main === module) {
     const files = arg("from").split(",").filter(Boolean); const seen = new Set<string>();
     for (const f of files) {
       if (!existsSync(f)) { console.log(`無い: ${f}`); continue; }
-      for (const r of JSON.parse(readFileSync(f, "utf8")) as RpRow[]) { const k = `${r.conv}|${r.at}`; if (seen.has(k)) continue; seen.add(k); const t = gapTurnOfRow(r); all.push({ ...t, axes: { ...t.axes, station: r.branch ? `分:${r.branch}` : r.node } }); }
+      // 2026-12-28 統括役（#2005 (4)）: --device-only を他の2つ（audit-closing-when・audit-branch-wide）と同じ読みで（12/02 の決め・行の writerSrc が device・group_speaker の番だけ）
+      for (const r of JSON.parse(readFileSync(f, "utf8")) as RpRow[]) { if (process.argv.includes("--device-only") && !["device", "group_speaker"].includes(String(r.writerSrc ?? ""))) continue; const k = `${r.conv}|${r.at}`; if (seen.has(k)) continue; seen.add(k); const t = gapTurnOfRow(r); all.push({ ...t, axes: { ...t.axes, station: r.branch ? `分:${r.branch}` : r.node } }); }
     }
     src = `本番の照らし（${files.length}本・重ねない）`;
   }
+  // 2026-12-28 統括役（#2005 (4)・毎晩の鎖に入れた）: 照らしの番が0（json が無い・落ちた晩）は書かない＝空の置き場で前の晩の数を消さない（問いの口が置き場の古さを出す）
+  if (!all.length) { console.log(`#688 隣り合う AIX の境目: 照らしの番が0＝書かない（元 ${src}）`); process.exit(0); }
   const now = new Date().toISOString(); const out: unknown[] = []; const qs: string[] = [];
   console.log(`#688 隣り合う AIX の境目（${src}・番 ${all.length}）`);
   for (const p of AIX_PAIRS) {
@@ -49,6 +52,6 @@ if (require.main === module) {
     if (plan.needsOwner) qs.push(`## ${p.aJa}⇄${p.bJa}（${ts.length}番）\n竹内さんは ${p.aJa} を ${nA}番・${p.bJa} を ${ts.length - nA}番押しています。駅・こちらの前の通・お客様の通の種類・駅の中の状態・直前の AIX のどれで分けても7割で分かれません。どちらを押すかの分かれ目は何ですか？`);
     out.push({ pair: p.id, n: ts.length, nA, plan });
   }
-  const json = arg("json"); if (json) { writeFileSync(json, JSON.stringify({ builtAt: now, src, pairs: out })); console.log(`書いた: ${json}`); }
-  const qf = arg("questions"); if (qf) { writeFileSync(qf, `# 竹内さんへの確認の下書き（#688 隣り合う AIX の境目・作業員A・${now.slice(0, 10)}・統括役が出すか決める）\n元: ${src}\n\n${qs.join("\n\n") || "（決めが要る組は無い）"}\n`); console.log(`書いた: ${qf}`); }
+  const json = arg("json"); if (json) { mkdirSync(dirname(json), { recursive: true }); writeFileSync(json, JSON.stringify({ builtAt: now, src, pairs: out })); console.log(`書いた: ${json}`); }
+  const qf = arg("questions"); if (qf) { mkdirSync(dirname(qf), { recursive: true }); writeFileSync(qf, `# 竹内さんへの確認の下書き（#688 隣り合う AIX の境目・作業員A・${now.slice(0, 10)}・統括役が出すか決める）\n元: ${src}\n\n${qs.join("\n\n") || "（決めが要る組は無い）"}\n`); console.log(`書いた: ${qf}`); }
 }

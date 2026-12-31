@@ -37,7 +37,7 @@ const PET_NOT_RE = /動物園|動物病院|ペットショップ|ペット用品
 
 function clauses(text: string): string[] {
   // 「敷金・礼金」「トイレ・バス」の中黒は節の区切りにしない（先に詰める）
-  const t = text.normalize("NFKC").replace(/(敷金|敷)[・･]s*(礼金|礼)/g, "$1$2").replace(/(トイレ)[・･]s*(お?風呂|バス)/g, "$1$2").replace(/(お?風呂|バス)[・･]s*(トイレ)/g, "$1$2");
+  const t = text.normalize("NFKC").replace(/(敷金|敷)[・･]\s*(礼金|礼)/g, "$1$2").replace(/(トイレ)[・･]\s*(お?風呂|バス)/g, "$1$2").replace(/(お?風呂|バス)[・･]\s*(トイレ)/g, "$1$2");
   return t.split(/[・、,，。\n/／|｜]|\s{2,}/).map((x) => x.trim()).filter(Boolean);
 }
 /** 当たった節（否定・「できれば」の節は外す）。matchNeg: 当たった語そのものが「なし・無し」を含む物（敷礼）は、その語を除いて否定を見る */

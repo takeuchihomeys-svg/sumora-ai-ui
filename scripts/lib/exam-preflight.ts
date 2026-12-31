@@ -9,6 +9,8 @@
 //   → --add の時に全部確かめ、落ちる物は積まずに理由と直し方の案を出す。守りが無いのは積むが知らせる。
 //   止める: EXAM_ADD_PREFLIGHT=off（今まで通り積む）／1本だけ通す: --force
 // テスト: scripts/lib/__tests__/exam-preflight.test.ts
+import { underUsable } from "./exam-queue-usable"; // 2026-12-24 作業員W2（#1588）: 積む前の「判断に使える形」の傘
+import { isAuxLegLabel } from "./exam-matmiss-legs"; // 2026-12-30 W2（#1918 (a)）: 比べる脚でない回（下ごしらえ・入力の下見）の名の決め方は1か所
 
 export type PreflightInput = {
   runner: string;
@@ -102,19 +104,55 @@ export function unsolvableFromObs(obs: ReadonlyArray<{ sig: string; at?: string 
  *   EXAM_ADD_SKIP_BRAIN_NULL=on（既定 off）で積む前に外す（前も今も解けない問題と同じ扱い・--force で越える）
  */
 export function skipBrainNullOn(env: Record<string, string | undefined> = process.env): boolean {
+  // 2026-12-24 作業員W2（#1606 の空振り・30日 324本）: 当たった 7問×回が全部その回で比べられていた（効き0・害7）＝既定 off のまま（傘にも入れない）
   return String(env.EXAM_ADD_SKIP_BRAIN_NULL ?? "").trim().toLowerCase() === "on";
 }
 /**
  * 2026-12-09 作業員L2代目（統括役 14:27「比べた問題が少ない」の根の細分化）: 昼の6本のうち3本（on3d-p2b・movein-p2・areaunread-p1）で、
  *   自動で足した守りの q187 が「正解が従業員の番（spec の writer:employee）」＝brain-exam が回さない問題だった。一度も回らず、両方で解いた数の分母にだけ入る
- *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE=on（既定 off）で、守りの候補と狙いから外す（積む前の関所）
+ *   （areaunread-p1 は q187 を除けば 4/4＝全部比べられていた）。EXAM_ADD_SKIP_EMPLOYEE（12/24 から既定 on・=off で止める）で、守りの候補と狙いから外す（積む前の関所）
  */
 export function skipEmployeeOn(env: Record<string, string | undefined> = process.env): boolean {
-  return String(env.EXAM_ADD_SKIP_EMPLOYEE ?? "").trim().toLowerCase() === "on";
+  // 2026-12-24 作業員W2（#1606 の空振り・30日 324本）: 外す 28問×回が全部「両方なし」＝害0・使えない 198→186 ⇒ 既定 on（=off か傘 EXAM_QUEUE_USABLE=off で止める）
+  return underUsable("EXAM_ADD_SKIP_EMPLOYEE", env);
 }
 /** spec の中で正解が従業員の番の問題（brain-exam が --include-employee 無しでは回さない物・純関数） */
 export function employeeIdsOf(spec: ReadonlyArray<{ id: string; writer?: string | null }>): Set<string> {
   return new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
+}
+/**
+ * 2026-12-31 統括役（台帳 #2173・KB be7569b1）: 係の cmd の依頼（--runner=cmd --cmd="scripts/brain-exam.ts --only=…"）は、積む前の関所
+ *   （正解が従業員の番の問題を外す・job.runner === "brain-exam" の時だけ）を通らなかった。12/31 の shd1231-off/bp/bare/img の4本は
+ *   --only の問題が全部従業員の番＝brain-exam が1問も回さず（口に「回す前の確かめ: 0問・」）、係の判定は「流し終えた（採点は依頼者）」になった
+ *   （直近14日の口 468本のうち 0問はこの4本だけ・費用 0）。cmd の brain-exam の --only を同じ名簿で見る（純関数）。
+ *   all＝全部が従業員の番（積まない）・hit＝当たった問題（一部なら知らせだけ）。--include-employee があれば見ない
+ */
+export function cmdEmployeeSkipOf(args: ReadonlyArray<string>, ids: ReadonlyArray<string>, employee: ReadonlySet<string>): { hit: string[]; all: boolean } {
+  if (args.includes("--include-employee")) return { hit: [], all: false };
+  const hit = ids.filter((id) => employee.has(id));
+  return { hit, all: ids.length > 0 && hit.length === ids.length };
+}
+/**
+ * cmd の字の --only=<ids> を ids に置き換える（純関数・#2173 の「一部なら外して積む」）。依頼の字に回らない問題を残すと、
+ *   後で依頼を読む所が「試した問題」に数える。引用符つき・2か所以上・残りが空の時は null（置き換えない＝知らせだけ）
+ */
+export function cmdWithOnly(cmd: string, ids: ReadonlyArray<string>): string | null {
+  const s = String(cmd ?? "");
+  if (!ids.length || [...s.matchAll(/(^|\s)--only=/g)].length !== 1) return null;
+  const re = /(^|\s)--only=([^\s"']+)(?=\s|$)/;
+  if (!re.test(s)) return null;
+  return s.replace(re, (_m, pre: string) => `${pre}--only=${ids.join(",")}`);
+}
+/** 係の cmd の口（今回の分）の brain-exam の「回す前の確かめ: N問・」を数える（純関数）。zero＝0問の回・runs＝確かめの行のある回 */
+export function cmdZeroProblemRuns(text: string): { zero: number; runs: number } {
+  const all = [...String(text ?? "").matchAll(/回す前の確かめ: (\d+)問・/g)];
+  return { zero: all.filter((m) => m[1] === "0").length, runs: all.length };
+}
+/** 0問の回があれば係の判定の文に出す（純関数）。全部が0問なら「0問（…）」＝使えない試験（exam-unusable の no_result）・一部なら後ろに数を足す */
+export function cmdVerdictWithZero(verdict: string, z: { zero: number; runs: number }): string {
+  if (!z.zero) return verdict;
+  if (z.zero === z.runs) return "0問（brain-exam が1問も回さなかった＝問題が全部外れた・採点なし）";
+  return `${verdict}・うち brain-exam の 0問の回 ${z.zero}/${z.runs}本`;
 }
 export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
 /** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
@@ -144,20 +182,37 @@ export function screenRouteOf(line: string, routes: readonly string[] = screenRo
   const r = line.match(/"route":"([^"]+)"/)?.[1] ?? "";
   return routes.includes(r) ? r : null;
 }
-export function parseRowMarksText(text: string): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
+/**
+ * 2026-12-30 W2（#1918 (a)・統括役 12/30 13時台「(a) strict のまま・null と取り違えの数えは下ごしらえを外して m・a・g だけ → OK です」）:
+ *   口の行が回の頭なら、その回が比べる脚でない回（下ごしらえ -prep・-prep-main/on・入力の下見 -probe-off/on＝わざと LLM を呼ばない回・null は仕組みどおり）かを返す（純関数）。
+ *   回の頭は「=== テスト「brain-exam-<名>」」（名は exam-matmiss-legs.isAuxLegLabel で見る）。係の頭（=== <時刻> …）は回の外＝false。回の頭でない行は null（今の回のまま）。
+ *   12/28 の晩の口: 全部 on のブレインが null 97 のうち 94・main の 193 のうち 188 が下ごしらえの回の行だった（r1918 の突き合わせ）
+ */
+export function auxSectionOf(line: string): boolean | null {
+  if (line.startsWith("=== テスト「")) { const m = line.match(/^=== テスト「brain-exam-([^」]+)」/); return !!m && isAuxLegLabel(m[1]); }
+  if (/^=== \d{4}-\d{2}-\d{2}T/.test(line)) return false;
+  return null;
+}
+/** stats（2026-12-30 W2・#1918 (a)）: 比べる脚でない回の行（数えなかった行）の数を足す＝黙って外さない */
+export function parseRowMarksText(text: string, stats?: { aux: number }): Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> {
   const laneOf = new Map<string, string>();
   const pending = new Set<string>();
   // 2026-12-12 作業員R3（統括役の頼み）: 実物の口では「レーン（…）」の行が「=== テスト「」の行より前に出る。
   //   前は区切りで名の表を消していたので、名の表が空のまま全部のレーンを1本（""）として扱い、別のレーンの網の行で null を網の止まりと付け違えていた。
   //   区切りでは、区切りの前に「レーン（」の行が出ていない時だけ名の表を消す（レーン1本の口・名の無い区切り）。待ちの網は区切りで消す
   let laneFresh = false;
+  let aux = false;
   const out: Array<{ id: string; pass: boolean; brainNull: boolean; screenStop: boolean }> = [];
   for (const l of text.split(/\r?\n/)) {
+    const ax = auxSectionOf(l);
+    if (ax !== null) aux = ax;
     if (l.startsWith("=== テスト「")) { if (!laneFresh) laneOf.clear(); laneFresh = false; pending.clear(); continue; }
     if (l.startsWith("レーン（")) { laneOf.clear(); pending.clear(); laneFresh = true; for (const m of l.matchAll(/(YUMA\d*)（([0-9a-f]{8})/g)) laneOf.set(m[2], m[1]); continue; }
     if (l.includes("本文に審査の事情") && screenRouteOf(l)) { const c = l.match(/"conversationId":"([0-9a-f]{8})/)?.[1] ?? ""; pending.add(laneOf.size ? (laneOf.get(c) ?? "") : ""); continue; }
     const r = parseRowMark(l);
     if (!r) continue;
+    // 比べる脚でない回（下ごしらえ・入力の下見）の行は数えない（レーンの名の表と待ちの網は回の頭で組み直すので、ここで捨てても次の回に残らない）
+    if (aux) { if (stats) stats.aux++; continue; }
     const lane = laneOf.size ? (l.match(/^\[([^\]]{1,20})\] /)?.[1] ?? "") : "";
     out.push({ ...r, screenStop: r.brainNull && pending.has(lane) });
     pending.delete(lane);

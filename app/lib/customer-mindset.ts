@@ -387,7 +387,7 @@ export function mindsetFreshOutputItem(env?: Record<string, string | undefined>)
 
 export type CustomerMindset = { state: MindsetState; anxiety: Anxiety | null; hesitation: HesitationKind | null; decideGap: Omit<DecideGap, "conditional" | "forward" | "at"> | null; gapLeaf?: string };
 
-// 2026-12-10 作業員L2代目（KB 944f1baa・統括役「心の読みの葉」・MINDSET_GAP_NEAR_ONLY・段で読む・既定 off）:
+// 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・統括役「心の読みの葉」・MINDSET_GAP_NEAR_ONLY・段で読む・既定 off）:
 //   effba46a 12:14: 前日のヒアリングの一覧の答え「（家賃は）安ければ安いほど助かる」から、送り返し＋気になるの番の決め手の残りを「初期費用」と読み、見積書に寄せた。
 //   葉: 出所（now 今の番の言葉／sheet 資料の字／far 前の番・ヒアリングの一覧）× 強さ（firm 言い切り／wish 希望／aside ついで）。on は now だけを決め手の候補に残す（他は null・葉は印に残す）
 export function mindsetGapNearOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {

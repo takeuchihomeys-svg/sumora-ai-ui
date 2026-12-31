@@ -18,13 +18,21 @@
 // 台帳: --ledger で、直近30日で5件以上の型に work_items「材料に下げる: <型の鍵>」を todo で足す（統括役 12/10 了承・同じ題は足さない）
 //   直った型＝台帳の行の段が on／done（段上げ済み）は印を付けて上位から外す（self-improve も同じ線）
 // 費用: LLM・DeepSeek は使わない（$0）。本文は --list の時だけ画面に出す（外へ渡さない）
+// 2026-12-25 作業員W1（台帳 #1719・統括役 12/25 08:05「作ったまま止まる形」KB b8320f9a）: 晩の費用0の仕事に入れた（scripts/lib/exam-night-jobs.ts qualityChainNightSteps）。足した物:
+//   ・読みが途中で落ちた窓は書かない・印を進めない（12/10 の形は読めた所までで印を進め、後ろの窓が1頁目で落ちると done になり遡りが二度と進まなかった・印の読みが落ちると「初めての夜」で全期間を消した）
+//   ・竹内さん本人の番（scope takeuchi）と他のスタッフ（employee）の brain_dir_loss:all（書き手は送信の記録 messages.staff_writer・app/lib/example-writer-recorded と同じ決まり）＝切れ目の物差し（scripts/lib/link-break-metrics.ts）
+//   ・台帳の口: 1晩 --ledger-max 行まで（既定 QUALITY_CHAIN_LEDGER_MAX・件数の多い順・残りは次の晩）・W 行（W14）の行は往復の型つきの鍵（W14:CR_ANY）も受け持つ・
+//     持ち主は --ledger-owner（既定 統括役・作業員D はもういない）・台帳を読めない晩は足さない（同じ題を2行にしない）
 // 実行（夜 22〜8時 JST・--force で外す）:
-//   npx tsx --env-file=.env.local scripts/audit-brain-direction-loss.ts [--days=30] [--list] [--json=<外のパス>] [--write] [--backfill] [--ledger [--ledger-min=5]]
+//   npx tsx --env-file=.env.local scripts/audit-brain-direction-loss.ts [--days=30] [--list] [--json=<外のパス>] [--write] [--backfill] [--ledger [--ledger-min=5] [--ledger-max=5] [--ledger-owner=統括役]]
 //   npx tsx scripts/audit-brain-direction-loss.ts --self-test
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { PAIR_MATRIX } from "../app/lib/reply-context";
-import { WEAKENERS, lostHands, textHas, handPosInDirection, directionWinner, lengthMax, ONE_ONLY_RE, dirHands, type Hand } from "./lib/brain-direction-weakeners";
+import { nearestRecordedWriter } from "../app/lib/example-writer-recorded";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { planLedgerAdds, ledgerMaxArg, QUALITY_CHAIN_LEDGER_OWNER } from "./lib/quality-chain-health";
+import { WEAKENERS, lostHands, textHas, handPosInDirection, directionWinner, lengthMax, ONE_ONLY_RE, dirHands, ex3, addToCursor, nextCursorOf, writerSplitOf, type Hand, type LossItem, type Cursor } from "./lib/brain-direction-weakeners";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}`).split("=").slice(1).join("=");
@@ -34,7 +42,7 @@ const DAY_MS = 86400_000;
 export const HAND_JA: Record<Hand, string> = { viewing: "内覧", estimate: "見積", pickup: "探す", check: "確認の約束", apply: "申込", phone: "電話", accept: "受け止め" };
 const MUSTNOT_HAND: Partial<Record<Hand, RegExp>> = { viewing: /内覧|内見/, apply: /申込/, pickup: /別物件|物件追加|ピックアップ|再ピックアップ/, check: /確認宣言|再確認/, estimate: /見積|割引/ };
 
-export type LossItem = { exId: string; conv: string; at: string; hand: Hand; stage: "gen" | "exit" | "unknown"; keys: string[]; winner: string; rule: string | null; exit: string | null };
+export type { LossItem, Cursor } from "./lib/brain-direction-weakeners";
 
 /** 1つの送った例 → 消えた手ごとの当て（純関数） */
 export function lossOfRow(r: Row): LossItem[] {
@@ -79,16 +87,8 @@ export function genGroupsOf(items: ReadonlyArray<LossItem>): Array<[string, Loss
   for (const x of items) if (x.stage === "gen") for (const k of x.keys) m.set(k, [...(m.get(k) ?? []), x]);
   return [...m].sort((a, b) => b[1].length - a[1].length);
 }
-export const ex3 = (xs: ReadonlyArray<LossItem>) => [...new Map(xs.map((x) => [x.conv, x])).values()].slice(0, 3).map((x) => `${x.conv}/${x.exId}`).join("・");
-
-// ─── 遡りの印（純関数）──────────────────────────────────────────
-export type Cursor = { oldest: string; newest: string; done: boolean; windows: number; totals: Record<string, number>; examples: Record<string, string> };
-/** 読んだ窓の数を印に足す（totals は足し算・examples は無い鍵だけ埋める） */
-export function addToCursor(c: Cursor, groups: ReadonlyArray<[string, ReadonlyArray<LossItem>]>, win: { oldest?: string; newest?: string; done?: boolean }): Cursor {
-  const totals = { ...c.totals }; const examples = { ...c.examples };
-  for (const [k, xs] of groups) { totals[k] = (totals[k] ?? 0) + xs.length; if (!examples[k] && xs.length) examples[k] = ex3(xs); }
-  return { oldest: win.oldest ?? c.oldest, newest: win.newest ?? c.newest, done: win.done ?? c.done, windows: c.windows + 1, totals, examples };
-}
+// 遡りの印（Cursor・addToCursor・nextCursorOf）と ex3 は scripts/lib/brain-direction-weakeners.ts（2026-12-25 W1 #1719 で移した・試験から読める）
+export { ex3, addToCursor, nextCursorOf } from "./lib/brain-direction-weakeners";
 
 // ─── 台帳の足し（純関数）──────────────────────────────────────────
 export { LEDGER_MIN, LEDGER_TITLE_HEAD, ledgerCandidates, keyOfLedgerTitle, stateOfStage } from "./lib/brain-direction-weakeners";
@@ -126,25 +126,45 @@ function selfTest() {
   ok(WEAKENERS.length >= 30 && new Set(WEAKENERS.map((w) => w.id)).size === WEAKENERS.length, `台帳の行 ${WEAKENERS.length}・id は重ならない`);
 }
 
-/** 窓 [from, to) の送った例を読んで消えた手を返す（重い読み・夜だけ） */
-async function countWindow(sb: SupabaseClient, fromIso: string, toIso: string, keepRows = false): Promise<{ items: LossItem[]; scanned: number; withDir: number; rows: Map<string, Row> }> {
-  const items: LossItem[] = []; const rows = new Map<string, Row>();
-  let scanned = 0, withDir = 0;
+/** 窓 [from, to) の送った例を読んで消えた手を返す（重い読み・夜だけ）。failed＝読み切れなかった（読みが落ちた・80頁を超えた）＝書かない・印を進めない */
+async function countWindow(sb: SupabaseClient, fromIso: string, toIso: string, keepRows = false): Promise<{ items: LossItem[]; scanned: number; withDir: number; rows: Map<string, Row>; dirRows: Array<{ exId: string; conv: string; at: string }>; failed: boolean }> {
+  const items: LossItem[] = []; const rows = new Map<string, Row>(); const dirRows: Array<{ exId: string; conv: string; at: string }> = [];
+  let scanned = 0, withDir = 0, failed = false;
   for (let p = 0; p < 80; p++) {
     const { data, error } = await sb.from("ai_reply_examples")
-      .select("id, created_at, conversation_id, sent_reply, ai_draft, snap:reply_context_snapshot")
-      .gte("created_at", fromIso).lt("created_at", toIso).order("created_at").range(p * 250, p * 250 + 249);
-    if (error) { console.log(`⚠ ${error.message}`); break; }
+      .select("id, created_at, sent_at, conversation_id, sent_reply, ai_draft, snap:reply_context_snapshot")
+      .gte("created_at", fromIso).lt("created_at", toIso).order("created_at").order("id").range(p * 250, p * 250 + 249);
+    if (error) { console.log(`⚠ ${error.message}`); failed = true; break; }
     for (const r of (data ?? []) as Row[]) {
       if (TEST_IDS.has(r.conversation_id)) continue;
       scanned++;
-      if (r.snap?.brainReplyDirection) withDir++;
+      if (r.snap?.brainReplyDirection) { withDir++; dirRows.push({ exId: String(r.id).slice(0, 8), conv: String(r.conversation_id ?? ""), at: String(r.sent_at ?? r.created_at ?? "") }); }
       const L = lossOfRow(r);
       if (L.length) { items.push(...L); if (keepRows) rows.set(String(r.id).slice(0, 8), r); }
     }
     if ((data ?? []).length < 250) break;
+    if (p === 79) { failed = true; console.log("⚠ 80頁（2万行）で読み切れなかった"); }
   }
-  return { items, scanned, withDir, rows };
+  return { items, scanned, withDir, rows, dirRows, failed };
+}
+
+/** 送った例の書き手（送信の記録 messages.staff_writer の確かな物・送った時刻の前後5分・app/lib/example-writer-recorded と同じ決まり）。読めない会話の例は分からないのまま */
+async function writersOf(sb: SupabaseClient, dirRows: ReadonlyArray<{ exId: string; conv: string; at: string }>, fromIso: string, toIso: string): Promise<{ map: Map<string, "takeuchi" | "employee">; failed: boolean }> {
+  type Msg = { conversation_id: string; created_at: string; staff_writer: string | null; staff_writer_confidence: string | null; is_aix_generated: boolean | null };
+  const map = new Map<string, "takeuchi" | "employee">(); let failed = false;
+  const byConv = new Map<string, Array<{ exId: string; at: string }>>();
+  for (const r of dirRows) if (r.conv) byConv.set(r.conv, [...(byConv.get(r.conv) ?? []), r]);
+  const convs = [...byConv.keys()];
+  const lo = new Date(Date.parse(fromIso) - 10 * 60_000).toISOString(), hi = new Date(Date.parse(toIso) + 10 * 60_000).toISOString();
+  for (let i = 0; i < convs.length; i += 40) {
+    const chunk = convs.slice(i, i + 40);
+    const { data, error } = await fetchAllRowsResult<Msg>((a, b) => sb.from("messages").select("id, conversation_id, created_at, staff_writer, staff_writer_confidence, is_aix_generated").in("conversation_id", chunk).eq("sender", "staff").gte("created_at", lo).lt("created_at", hi).order("id").range(a, b), { label: "brain-dir-loss の書き手", enabled: true });
+    if (error) { console.log(`⚠ 書き手の読み: ${error.message}`); failed = true; continue; }
+    const byC = new Map<string, Msg[]>();
+    for (const m of data ?? []) byC.set(m.conversation_id, [...(byC.get(m.conversation_id) ?? []), m]);
+    for (const c of chunk) for (const r of byConv.get(c) ?? []) { const w = nearestRecordedWriter(r.at, byC.get(c) ?? []); if (w) map.set(r.exId, w); }
+  }
+  return { map, failed };
 }
 
 async function main() {
@@ -158,14 +178,16 @@ async function main() {
   const day = new Date(nowMs + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10);
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 
-  // 直った型（台帳の行の段が on／done）
-  const { data: led } = await sb.from("work_items").select("title,stage").like("title", `${LEDGER_TITLE_HEAD}%`).limit(500);
+  // 直った型（台帳の行の段が on／done）。読めない晩は台帳に足さない（空の台帳と取り違えると同じ題を2行にする）
+  const { data: led, error: ledE } = await sb.from("work_items").select("title,stage").like("title", `${LEDGER_TITLE_HEAD}%`).limit(500);
   const ledStage = new Map<string, string>();
   for (const r of (led ?? []) as Array<{ title: string; stage: string }>) { const k = keyOfLedgerTitle(r.title); if (k) ledStage.set(k, r.stage); }
   const fixed = new Set([...ledStage].filter(([, s]) => stateOfStage(s) === "段上げ済み").map(([k]) => k));
 
   // ① 直近30日
-  const recent = await countWindow(sb, new Date(nowMs - days * DAY_MS).toISOString(), nowIso, flag("list"));
+  const fromIso = new Date(nowMs - days * DAY_MS).toISOString();
+  const recent = await countWindow(sb, fromIso, nowIso, flag("list"));
+  if (recent.failed) { console.log("⚠ 直近の窓を読み切れなかった＝書かない・台帳に足さない・遡りも進めない（半端な数を残さない）"); process.exitCode = 1; return; }
   const items = recent.items;
   const hands = new Map<string, number>(); for (const x of items) hands.set(HAND_JA[x.hand], (hands.get(HAND_JA[x.hand]) ?? 0) + 1);
   const st = { gen: items.filter((x) => x.stage === "gen").length, exit: items.filter((x) => x.stage === "exit").length, unknown: items.filter((x) => x.stage === "unknown").length };
@@ -175,6 +197,10 @@ async function main() {
   console.log(`送った例 ${recent.scanned}・ブレインの方向あり ${recent.withDir}・消えた手 ${items.length}（送った例 ${new Set(items.map((x) => x.exId)).size}・会話 ${new Set(items.map((x) => x.conv)).size}）`);
   console.log(`手ごと: ${[...hands].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}`);
   console.log(`どこで: 生成で消えた ${st.gen}（D が数える）・出口／最終チェックで消えた ${st.exit}（F の ⑦・root-cause-diff が数える＝参考）・素の文の控え無し ${st.unknown}`);
+  // 書き手（竹内さん本人の番＝お手本・切れ目の物差しが竹内さんの番どうしで AIX のボタン比べと並べる）
+  const wr = await writersOf(sb, recent.dirRows, fromIso, nowIso);
+  const split = writerSplitOf(recent.dirRows, items, wr.map);
+  console.log(`書き手（送信の記録・前後5分）: 竹内さん 方向あり ${split.takeuchi.seen}・手が消えた ${split.takeuchi.turns}（手 ${split.takeuchi.hands}）／他のスタッフ ${split.employee.seen}・${split.employee.turns}（手 ${split.employee.hands}）／分からない ${split.unknown}${wr.failed ? "（読めない会話あり＝書き手の行は書かない）" : ""}`);
   console.log("\n--- 生成で消えた: 型の鍵ごと（方向の勝ち手 W01〜W17＋往復の型／当たった縛り W18〜W25・重なりあり）---");
   for (const [k, xs] of groups) console.log(`  ${k.padEnd(20)} ${String(xs.length).padStart(4)}  ${fixed.has(k) ? "［直った］" : ""}${stateOfStage(ledStage.get(k))}  ${wName(k)}  例 ${ex3(xs)}`);
   const exitBy = new Map<string, number>(); for (const x of items) if (x.stage === "exit") exitBy.set(x.exit ?? "?", (exitBy.get(x.exit ?? "?") ?? 0) + 1);
@@ -195,27 +221,29 @@ async function main() {
   // ② 遡り（前の印の newest から今まで＝前へ／oldest の前の30日＝後ろへ・読んだ所は二重に数えない）
   let cursor: Cursor | null = null;
   if (flag("backfill")) {
-    const { data: cq } = await sb.from("quality_daily").select("day,detail").eq("metric", "brain_dir_loss:cursor").eq("scope", "all").order("day", { ascending: false }).limit(1);
+    const { data: cq, error: cqE } = await sb.from("quality_daily").select("day,detail").eq("metric", "brain_dir_loss:cursor").eq("scope", "all").order("day", { ascending: false }).limit(1);
     const prev = ((cq ?? [])[0]?.detail ?? null) as Cursor | null;
-    if (!prev) {
+    if (cqE) { console.log(`\n⚠ 遡りの印を読めない（${cqE.message}）＝遡りは進めない・印は書かない（「初めての夜」と取り違えて全期間を消さない）`); process.exitCode = 1; }
+    else if (!prev) {
       cursor = addToCursor({ oldest: new Date(nowMs - days * DAY_MS).toISOString(), newest: nowIso, done: false, windows: 0, totals: {}, examples: {} }, groups, {});
       console.log(`\n遡り: 初めての夜＝直近 ${days}日を全期間の始まりにした`);
     } else {
       const fwd = await countWindow(sb, prev.newest, nowIso);
-      cursor = addToCursor(prev, genGroupsOf(fwd.items), { newest: nowIso });
-      if (!prev.done) {
-        const olderIso = new Date(Date.parse(prev.oldest) - days * DAY_MS).toISOString();
-        const back = await countWindow(sb, olderIso, prev.oldest);
-        cursor = addToCursor(cursor, genGroupsOf(back.items), { oldest: olderIso, done: back.withDir === 0 });
-        console.log(`\n遡り: 前へ ${prev.newest.slice(0, 10)}〜今（送った例 ${fwd.scanned}）・後ろへ ${olderIso.slice(0, 10)}〜${prev.oldest.slice(0, 10)}（送った例 ${back.scanned}・方向あり ${back.withDir}${back.withDir === 0 ? "＝ここで終わり" : ""}）`);
-      } else console.log(`\n遡り: 済み（${prev.oldest.slice(0, 10)} まで）・前へ ${prev.newest.slice(0, 10)}〜今だけ足した`);
+      const olderIso = new Date(Date.parse(prev.oldest) - days * DAY_MS).toISOString();
+      const back = prev.done ? null : await countWindow(sb, olderIso, prev.oldest);
+      cursor = nextCursorOf(prev, { groups: genGroupsOf(fwd.items), failed: fwd.failed }, back ? { groups: genGroupsOf(back.items), failed: back.failed, withDir: back.withDir, olderIso } : null, nowIso);
+      if (fwd.failed || back?.failed) process.exitCode = 1;
+      if (back) console.log(`\n遡り: 前へ ${prev.newest.slice(0, 10)}〜今（送った例 ${fwd.scanned}${fwd.failed ? "・読み切れない＝印を進めない" : ""}）・後ろへ ${olderIso.slice(0, 10)}〜${prev.oldest.slice(0, 10)}（送った例 ${back.scanned}・方向あり ${back.withDir}${back.failed ? "・読み切れない＝印を進めない" : back.withDir === 0 ? "＝ここで終わり" : ""}）`);
+      else console.log(`\n遡り: 済み（${prev.oldest.slice(0, 10)} まで）・前へ ${prev.newest.slice(0, 10)}〜今だけ足した${fwd.failed ? "（読み切れない＝印を進めない）" : ""}`);
     }
-    console.log(`全期間（${cursor.oldest.slice(0, 10)}〜）の上位: ${Object.entries(cursor.totals).filter(([k]) => !fixed.has(k)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join("・")}`);
+    if (cursor) console.log(`全期間（${cursor.oldest.slice(0, 10)}〜）の上位: ${Object.entries(cursor.totals).filter(([k]) => !fixed.has(k)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join("・")}`);
   }
 
   if (flag("write")) {
     const q = [
-      { metric: "brain_dir_loss:all", scope: "all", value: items.length, n: recent.withDir, detail: { days, stage: st, hands: Object.fromEntries(hands), gen_keys: groups.length } },
+      { metric: "brain_dir_loss:all", scope: "all", value: items.length, n: recent.withDir, detail: { days, stage: st, hands: Object.fromEntries(hands), gen_keys: groups.length, turns: new Set(items.map((x) => x.exId)).size, gen_turns: new Set(items.filter((x) => x.stage === "gen").map((x) => x.exId)).size, writer_unknown: split.unknown } },
+      // 2026-12-25 W1（#1719）: 竹内さん本人の番と他のスタッフ（value＝消えた手・n＝方向のある送った例・detail.turns＝手が消えた送った例）。書き手の読みが落ちた晩は書かない
+      ...(wr.failed ? [] : (["takeuchi", "employee"] as const).map((w) => ({ metric: "brain_dir_loss:all", scope: w, value: split[w].hands, n: split[w].seen, detail: { days, turns: split[w].turns, gen_turns: split[w].genTurns, writer_from: "messages.staff_writer（sure・前後5分）" } }))),
       ...groups.slice(0, 40).map(([k, xs]) => ({ metric: `brain_dir_loss:by:${k}`.slice(0, 120), scope: "all", value: xs.length, n: st.gen, detail: { key: k, examples: ex3(xs), ledger: k.split(":")[0], hands: [...new Set(xs.map((x) => HAND_JA[x.hand]))], fixed: fixed.has(k) } })),
       ...(cursor ? [{ metric: "brain_dir_loss:cursor", scope: "all", value: Object.values(cursor.totals).reduce((a, b) => a + b, 0), n: cursor.windows, detail: cursor }] : []),
     ].map((r) => ({ day, source: "scripts/audit-brain-direction-loss.ts", ...r }));
@@ -224,18 +252,24 @@ async function main() {
   }
 
   // ③ 件数の多い型に「材料に下げる直し」の台帳の行を足す（直近30日で5件以上・同じ題があれば足さない・直った型は除く）
+  //   2026-12-25 W1（#1719）: 1晩 --ledger-max 行まで（件数の多い順・残りは次の晩）・W 行の行は往復の型つきの鍵も受け持つ・持ち主 --ledger-owner・台帳を読めない晩は足さない
   if (flag("ledger")) {
-    const min = Number(arg("ledger-min", String(LEDGER_MIN))) || LEDGER_MIN;
-    const want = ledgerCandidates(groups.map(([k, xs]) => ({ key: k, n: xs.length, examples: ex3(xs) })), min, fixed);
-    let added = 0;
-    for (const c of want) {
-      if (ledStage.has(c.key)) continue;
-      const { data, error } = await sb.from("work_items").insert({ title: c.title, area: "返信", origin: "found_gap", stage: "todo", owner: "作業員D", next_step: c.next, requested_at: new Date().toISOString() }).select("id").single();
-      if (error) { console.log(`台帳 ${c.key}: ${error.message}`); continue; }
-      await sb.from("work_item_events").insert({ item_id: data.id, from_stage: null, to_stage: "todo", actor: "作業員D", note: `audit-brain-direction-loss の自動の足し（${days}日 ${c.n}件・例 ${c.examples}）` });
-      added++;
+    if (ledE) { console.log(`台帳を読めない（${ledE.message}）＝足さない（同じ題を2行にしない）`); process.exitCode = 1; }
+    else {
+      const min = Number(arg("ledger-min", String(LEDGER_MIN))) || LEDGER_MIN;
+      const max = ledgerMaxArg(arg("ledger-max", ""));
+      const owner = arg("ledger-owner", "").trim() || QUALITY_CHAIN_LEDGER_OWNER;
+      const want = ledgerCandidates(groups.map(([k, xs]) => ({ key: k, n: xs.length, examples: ex3(xs) })), min, fixed);
+      const plan = planLedgerAdds(want, new Set(ledStage.keys()), max);
+      let added = 0;
+      for (const c of plan.add) {
+        const { data, error } = await sb.from("work_items").insert({ title: c.title, area: "返信", origin: "found_gap", stage: "todo", owner, next_step: c.next, requested_at: new Date().toISOString() }).select("id").single();
+        if (error) { console.log(`台帳 ${c.key}: ${error.message}`); continue; }
+        await sb.from("work_item_events").insert({ item_id: data.id, from_stage: null, to_stage: "todo", actor: "晩の仕事（audit-brain-direction-loss）", note: `audit-brain-direction-loss の自動の足し（${days}日 ${c.n}件・例 ${c.examples}・持ち主 ${owner}）` });
+        added++;
+      }
+      console.log(`台帳の足し: 候補 ${want.length}・足した ${added}・行がある型 ${plan.covered.length}・次の晩へ ${plan.deferred.length}${plan.deferred.length ? `（${plan.deferred.map((c) => `${c.key} ${c.n}`).join("・")}）` : ""}（${min}件以上・1晩 ${max}行まで・持ち主 ${owner}・W 行の行は往復の型つきの鍵も受け持つ・直った型は除く）`);
     }
-    console.log(`台帳の足し: 候補 ${want.length}・足した ${added}（${min}件以上・同じ鍵は足さない・直った型は除く）`);
   }
 }
 main().catch((e) => { console.error(e); process.exit(1); });

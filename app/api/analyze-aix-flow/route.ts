@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sumoraLlmMarks } from "@/app/lib/llm-usage-recorder";
 // 2026-09-27 竹内: テスト用の会話（YUMA）は学習に入れない（一覧は test-conversations.ts の1か所）
 import { excludeTestConversations } from "@/app/lib/test-conversations";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 export const maxDuration = 60;
 
@@ -345,7 +346,7 @@ AIXを選ぶ → 生成を確認 → 送信`,
 
 // GET /api/analyze-aix-flow
 // Vercel CronはGETでリクエストするため、認証チェック後POSTへ委譲
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
   if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
@@ -353,3 +354,7 @@ export async function GET(req: NextRequest) {
   }
   return POST(req);
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）
+export const GET = withCronLog("analyze-aix-flow", handleCronGET);

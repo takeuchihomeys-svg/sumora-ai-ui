@@ -106,7 +106,15 @@ const FORM_OR_OCR_LINE_RE =/[:：⇒]|【|^\s*(?:[①-⑳・\-*#]|\[画像\])/;
  *   opts.screeningGuarantor の時だけ（呼ぶ側が CONTRACT_TERMS_SCREENING_GUARANTOR を段階で読む・既定 off）
  */
 export const SCREENING_AT_PROPERTY_RE = /(?:ここ|こちら|こっち|そこ|そちら|この(?:物件|お部屋|部屋|マンション)|その(?:物件|お部屋|部屋|マンション))[^。\n]{0,14}審査[^。\n]{0,12}(?:厳し|きつ|キツ|難し|通りやす|通りにく|通る|通れ|緩|ゆる|甘|大丈夫|落ち)|審査[^。\n]{0,12}(?:厳し|きつ|キツ|難し|通りやす|通りにく|緩|ゆる|甘)[^。\n]{0,10}(?:ここ|こちら|この(?:物件|お部屋|部屋))/;
-export function detectContractTermTopics(text: string | null | undefined, opts: { screeningGuarantor?: boolean } = {}): ContractTermTopic[] {
+/**
+ * 2026-12-21 W1（q662・af78236a 12/11「〇〇で、駐車場ひとつ借りたいです」）: 送った物件で駐車場を借りたいと頼む文は聞く形（？・ですか）が無く、
+ *   駐車場の網（「あり・空き・いくら」）にも当たらない＝資料の「駐車場: 空き1台／3,850円」が「本文で資料のとおりに答える」の行にならず、
+ *   ブレインは管理会社への確認の約束（2段:check）にした。スタッフの実送信は資料のとおり「空き1台・月額3,850円で備わっております」。
+ *   頼む形（借りたい・使いたい・契約したい・できたら）の文も parking に入れる。探す・希望・条件・近く（NOT_MATERIAL_RE）は今まで通り外す。
+ *   opts.parkingRequest の時だけ（呼ぶ側が CONTRACT_TERMS_PARKING_REQUEST を段階で読む・既定 off）
+ */
+export const PARKING_REQUEST_RE = /(?:駐車場|駐輪場|バイク置き?場)[^。\n？?]{0,8}(?:借り|使い|使わせ|契約し?|利用し|申し?込み?し?)(?:たい|たく|たかっ|出来たら|できたら|させて)/;
+export function detectContractTermTopics(text: string | null | undefined, opts: { screeningGuarantor?: boolean; parkingRequest?: boolean } = {}): ContractTermTopic[] {
   const t = String(text ?? "").normalize("NFKC");
   if (!t.trim()) return [];
   const sentences = t.split(/(?<=[。！!？?\n])/)
@@ -118,6 +126,11 @@ export function detectContractTermTopics(text: string | null | undefined, opts: 
     if (sentences.some((s) => re.test(s) && !(topic === "two_person" && TWO_PERSON_SEARCH_RE.test(s)) && !(topic === "cleaning_fee" && CLEANING_ESTIMATE_RE.test(s)))) out.push(topic);
   }
   if (opts.screeningGuarantor && !out.includes("guarantor_company") && sentences.some((s) => SCREENING_AT_PROPERTY_RE.test(s))) out.push("guarantor_company");
+  if (opts.parkingRequest && !out.includes("parking")) {
+    // 頼む文は聞く形が無いので、聞く形の篩（QUESTION_FORM_RE）を通さず、URL・書き起こし・探す／希望／条件の文だけ外す
+    const reqSentences = t.split(/(?<=[。！!？?\n])/).filter((s) => !/https?:\/\//.test(s) && !FORM_OR_OCR_LINE_RE.test(s) && !NOT_MATERIAL_RE.test(s));
+    if (reqSentences.some((s) => PARKING_REQUEST_RE.test(s))) out.push("parking");
+  }
   return out;
 }
 

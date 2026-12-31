@@ -1,7 +1,11 @@
 // scripts/lib/__tests__/shadow-exam-intake.test.ts — 影の比べの入口と積む前の影の関所（作業員D・2026-12-07）
-import { acceptOfStaff, intakeOf, groupByTurn, matchWatch, usableRow, existingQuestionOf, type ShadowRunRow, type WatchRow } from "../shadow-exam-intake";
+import { acceptOfStaff, intakeOf, groupByTurn, matchWatch, usableRow, existingQuestionOf, parseIntakeRuns, intakeFactOf, INTAKE_RUNS_FILE, type ShadowRunRow, type WatchRow, type IntakeRun } from "../shadow-exam-intake";
 import { shadowGate, jobSwitchesOf, shadowGateOn } from "../exam-shadow-gate";
 import type { ShadowVerdict } from "../../../app/lib/brain-shadow";
+import { readFileSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -66,6 +70,54 @@ t("関所: few＝積む", !shadowGate({ switches: ["SW_A"], verdicts: [v({ verdi
 t("関所: claude と deepseek が食い違う＝積む", !shadowGate({ switches: ["SW_A"], verdicts: [v({ verdict: "promote" }), v({ provider: "deepseek", verdict: "stop" })], finalClaude: false }).block);
 t("関所: 2本のうち1本だけ決まった＝積む", !shadowGate({ switches: ["SW_A", "SW_B"], verdicts: [v({ verdict: "stop" })], finalClaude: false }).block);
 t("関所: 別の直しの判定は見ない", !shadowGate({ switches: ["SW_A"], verdicts: [v({ switch_name: "SW_X", verdict: "stop" })], finalClaude: false }).block);
+
+// ─── 道の引用符（2026-12-31 #1592）: shell: true の呼び出しで空白のある道が1つの引数で届く ───
+{ const root = join(__dirname, "..", "..", "..");
+  const intake = readFileSync(join(root, "scripts", "shadow-exam-intake.ts"), "utf8"), chain = readFileSync(join(root, "scripts", "shadow-night-chain.ts"), "utf8");
+  t("引用符: intake は --add-batch の道を包む", /`"--add-batch=\$\{batch\}"`/.test(intake) && !/`--add-batch=\$\{/.test(intake));
+  t("引用符: 鎖は --env-file の道を包む（2か所）", (chain.match(/`"--env-file=\$\{envFile\}"`/g) ?? []).length === 2 && !/`--env-file=\$\{/.test(chain));
+  const dir = join(tmpdir(), `sp ace-${process.pid}`); mkdirSync(dir, { recursive: true });
+  try {
+    const js = join(dir, "argv.js"); writeFileSync(js, "process.stdout.write(JSON.stringify(process.argv.slice(2)))");
+    const val = join(dir, "batch-1.json");
+    const run = (a: string) => { const r = spawnSync(`"${process.execPath}"`, [`"${js}"`, a], { shell: true, encoding: "utf8" }); try { return JSON.parse(String(r.stdout || "[]")) as string[]; } catch { return [] as string[]; } };
+    const ok = run(`"--add-batch=${val}"`), bad = run(`--add-batch=${val}`);
+    t("引用符: 包めば空白のある道が1つで届く", ok.length === 1 && ok[0] === `--add-batch=${val}`, ok);
+    t("引用符: 包まないと2つに切れる（直す前の型）", bad.length === 2, bad);
+  } finally { rmSync(dir, { recursive: true, force: true }); } }
+
+// ── 回の記録（2026-12-31 統括役・#1922）: 晩の鎖は見るだけ・朝の段上げが足す・どちらも1行。流れの点検の shadow_split_to_exam が読む ──
+{
+  const run = (at: string, o: Partial<IntakeRun> = {}): IntakeRun => ({ at, mode: "see", days: 7, groups: 3, add: 1, have: 1, doubt: 0, drop: 1, wrote: null, error: null, ...o });
+  const lines = [
+    JSON.stringify(run("2026-12-30T13:30:00.000Z", { add: 2 })),
+    "{壊れた行",
+    JSON.stringify({ at: "x", mode: "see" }),
+    JSON.stringify({ at: "2026-12-30T00:00:00.000Z", mode: "other" }),
+    "",
+    JSON.stringify(run("2026-12-29T13:30:00.000Z", { add: 0 })),
+  ].join("\r\n");
+  const rs = parseIntakeRuns(lines);
+  t("回の記録の読み: 壊れた行・時刻の無い行・形の違う行は飛ばし、古い順（CRLF でも）", rs.length === 2 && rs[0].at < rs[1].at && rs[1].add === 2, rs);
+  t("回の記録の置き場は exam-cache の shadow-intake/runs.jsonl", INTAKE_RUNS_FILE === "shadow-intake/runs.jsonl");
+  // 足す番が残り始めた時刻: 最後の足す回の後で、足す番の続く最初の回
+  const f1 = intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 0 }), run("2026-12-29T13:30:00.000Z", { add: 1 }), run("2026-12-30T13:30:00.000Z", { add: 2 })]);
+  t("事実: 足す回が無ければ、足す番の続く最初の回から数える・数は最後の回の数", f1.runs === 3 && f1.lastApplyAt === null && f1.pendingSince === "2026-12-29T13:30:00.000Z" && f1.pendingAdd === 2, f1);
+  const f2 = intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 2 }), run("2026-12-30T00:10:00.000Z", { mode: "apply", add: 2, wrote: 2 }), run("2026-12-30T13:30:00.000Z", { add: 0 })]);
+  t("事実: 朝に足した後の晩が 0 なら残りなし", f2.lastApplyAt === "2026-12-30T00:10:00.000Z" && f2.pendingSince === null && f2.pendingAdd === 0, f2);
+  const f3 = intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 2 }), run("2026-12-30T00:10:00.000Z", { mode: "apply", add: 2, error: "brain-exam-add --add-batch が失敗（1）＝書き戻さない" }), run("2026-12-30T13:30:00.000Z", { add: 2 })]);
+  t("事実: 失敗した足す回は足した事にしない（12/31 朝の ENOENT の型）＝最後の失敗の後の回から数える", f3.lastApplyAt === null && f3.pendingSince === "2026-12-30T13:30:00.000Z" && f3.pendingAdd === 2, f3);
+  const f4 = intakeFactOf([]);
+  t("事実: 記録が無い時は回 0・最後なし", f4.runs === 0 && f4.last === null && f4.pendingSince === null);
+  // 台本の配線: 見る回も足す回も、終わりと失敗の時に1行書く・晩の鎖は見るだけ（--apply を付けない）
+  const src = readFileSync(join(__dirname, "..", "..", "shadow-exam-intake.ts"), "utf8");
+  t("台本: 終わりと失敗の両方で回の記録を書く（main().then(writeRun, 失敗も writeRun)）", /main\(\)\.then\(writeRun, \(e\) => \{ RUN\.error = [^\n]*writeRun\(\);/.test(src) && /appendFileSync\(f, JSON\.stringify\(RUN\) \+ "\\n"\)/.test(src));
+  t("台本: 数を記録に入れる（違った番・足す・もう問題がある・迷う・落とす・書き戻した問題）", /Object\.assign\(RUN, \{ groups: groups\.length, add: adds\.length, have: reuse\.length, doubt: doubts\.length, drop:/.test(src) && /RUN\.wrote = writes\.length;/.test(src));
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { nightZeroCostSteps } = require("../exam-night-jobs") as typeof import("../exam-night-jobs");
+  const steps = nightZeroCostSteps("x.json").filter((s) => s.args[0] === "scripts/shadow-exam-intake.ts");
+  t("晩の鎖: 影の取り込みを1手だけ・見るだけ（--apply なし＝spec.json と DB に晩は書かない）", steps.length === 1 && !steps[0].args.includes("--apply") && steps[0].args.includes("--days=7"), steps);
+}
 
 console.log(`shadow-exam-intake: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

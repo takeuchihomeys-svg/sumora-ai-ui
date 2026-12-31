@@ -7,8 +7,14 @@ import { loadRagRows } from "@/app/lib/design-knowledge-rag-server";
 import { hybridRank, rowInScene, sceneQuery, KB_SCENES, type KbScene, type RagRow } from "@/app/lib/design-knowledge-rag";
 import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
 // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
-import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
+import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
 import kbSituationsJson from "@/app/lib/kb-situations.json";
+// 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
+import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
+/** brain-core が pullPriorityKb と同じ取り寄せ（同じ import の行）で受け取る＝brain-core に import の行を足さない */
+export { lastStaffOf } from "@/app/lib/kb-situation-context";
+// 2026-12-24 作業員W2（統括役 案2・BRAIN_KB_SIT_TURN_QUAL 既定 off）: 番の側で作らない条件（出し切り・退去予定・古い資料・確認の結果）を作る・決めの側の札を番の意味に合わせる
+import { kbSitTurnQualOn, refineForTurnQual } from "@/app/lib/kb-sit-turn-qual";
 /** 決定の状況（app/lib/kb-situations.json・scripts/kb-situation.ts --structure）。id → 状況 */
 const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJson as { items?: KbSituation[] }).items ?? []).map((s) => [s.id, s]));
 /** 状況で引く P1 の上限（状況が同じ決定だけ・少なく） */
@@ -32,12 +38,23 @@ async function loadP0Rows(sb: SupabaseClient): Promise<RagRow[]> {
   if (error) throw new Error(`system_design_thinking(P0): ${error.message}`);
   return (data ?? []) as unknown as RagRow[];
 }
+/**
+ * 2026-12-23 W2（統括役の頼み・状況の表の作り直し）: 表が 172行 → 1000行を超えると、id を1回の .in() に全部入れると URL が長すぎて落ち、
+ *   .limit(500) で黙って切れていた（落ちると pullPriorityKb が [] を返し、P0 の2行まで材料から消える）。id を100ずつに分けて読む（1回の行は上限 1000 の内）
+ */
+export const SIT_ID_CHUNK = 100;
+export function chunkIds(ids: readonly string[], size = SIT_ID_CHUNK): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
 /** 2026-12-01（#902）: 状況で引く時は、P0 に加えて状況の付いた P1 の行だけを id で読む（全行は読まない＝速さの決め BRAIN_PRIORITY_KB_P0_ONLY を崩さない） */
 async function loadSitRows(sb: SupabaseClient): Promise<RagRow[]> {
   const ids = [...KB_SITUATIONS.keys()];
-  const { data, error } = ids.length ? await sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", ids).limit(500) : { data: [], error: null };
-  if (error) throw new Error(`system_design_thinking(状況): ${error.message}`);
-  return (data ?? []) as unknown as RagRow[];
+  const parts = await Promise.all(chunkIds(ids).map((part) => sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", part)));
+  const bad = parts.find((p) => p.error);
+  if (bad?.error) throw new Error(`system_design_thinking(状況): ${bad.error.message}`);
+  return parts.flatMap((p) => (p.data ?? []) as unknown as RagRow[]);
 }
 async function rowsOf(sb: SupabaseClient, sit = false): Promise<RagRow[]> {
   const p0Only = priorityKbP0OnlyRead({ p1On: priorityKbP1On() });
@@ -67,7 +84,7 @@ export const PULL_P0_MAX = 4;
 export const PULL_P1_K = 5;
 
 /** 純: 行の一覧 → 引く行（P0 は先頭・場面の P1 の決定を上位 k）。テストできるように DB と分けた */
-export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation> } = {}): PulledKbRow[] {
+export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null; turnQual?: { on: boolean } | null } = {}): PulledKbRow[] {
   const cur = rows.filter((r) => r.is_current);
   const p0 = cur.filter(isReplyP0).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, PULL_P0_MAX);
   const brief0 = (r: RagRow): PulledKbRow => ({ id: r.id, title: r.title, insight: String(r.insight ?? "").replace(/\s+/g, " ").trim().slice(0, 160), priority: r.priority ?? null });
@@ -76,8 +93,18 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
     const sits = opts.sits ?? KB_SITUATIONS;
     const cand = cur.filter(isReplyP1Decision).filter((r) => sits.has(r.id)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
     const byId = new Map(cand.map((r) => [r.id, r]));
-    const hits = matchKbSituations(cand.map((r) => ({ ...refineKbSituation(sits.get(r.id)!, r.title), topics: factTopicsOf(r.title) })), opts.situation, PULL_P1_SIT_K);
-    return [...p0.map(brief0), ...hits.map((m) => ({ ...brief0(byId.get(m.id)!), sit: m.why }))];
+    // 2026-12-23 作業員W1（#818・R2・BRAIN_KB_SIT_CONTEXT=on の時だけ）: (a) 一手を決める中身の決めも引く (b) 前のこちらの通の条件 (c) 前のこちらの通で確かめた決めを先に（kb-situation-context の注）
+    const ctxOn = !!opts.context?.on;
+    const situation: TurnSituation = ctxOn ? { ...opts.situation, qualifiers: [...new Set([...(opts.situation.qualifiers ?? []), ...contextQualifiersOf(opts.context?.lastStaff)])] } : opts.situation;
+    // 2026-12-24 W2（案2・BRAIN_KB_SIT_TURN_QUAL=on の時だけ）: 番の側の4つの条件の意味に合わない札（結果を送る前の決め・題の列挙や否定で付いた退去予定）は今まで通り引かない（kb-sit-turn-qual の注）
+    const tqOn = !!opts.turnQual?.on;
+    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); const s1 = ctxOn ? refineForContext(s0, r.title) : s0; return { ...(tqOn ? refineForTurnQual(s1, sits.get(r.id), r.title, situation) : s1), topics: factTopicsOf(r.title) }; });
+    const refinedById = new Map(refined.map((s) => [s.id, s]));
+    const hits = ctxOn
+      ? preferContextMatches(matchKbSituations(refined, situation, refined.length), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
+      : matchKbSituations(refined, situation, PULL_P1_SIT_K);
+    // 2026-12-24 W2: 子の行の本文から親の題を外す（childBodyOf・⚠ 本文は描かないので今は材料に効かない備え）
+    return [...p0.map(brief0), ...hits.map((m) => { const r = byId.get(m.id)!; return { ...brief0(r), insight: childBodyOf(r.insight).slice(0, 160), sit: m.why }; })];
   }
   // 2026-10-23 P1 の決定は既定で引かない（brain-priority.priorityKbP1On の注・試験 q047 q106）
   if (!(opts.p1 ?? priorityKbP1On())) return p0.map(brief0);
@@ -98,7 +125,11 @@ export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, t
     // 2026-12-01（#902）: 状況で引く時だけ番の状況（きっかけ・台帳の事実）を作る。off は今と同じ読み・同じ行
     const situation = facts && priorityKbSituationOn() ? turnSituationOf({ ...facts, text: turnText }) : undefined;
     const rows = await rowsOf(sb, !!situation);
-    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
+    // 2026-12-23 作業員W1（#818・R2）: BRAIN_KB_SIT_CONTEXT=on の時だけ前のこちらの通（facts.lastStaff）を当て方に渡す（off は今と同じ）
+    const context = situation && kbSitContextOn() ? { on: true, lastStaff: facts?.lastStaff ?? null } : null;
+    // 2026-12-24 W2（案2）: BRAIN_KB_SIT_TURN_QUAL=on の時だけ決めの側の札を番の意味に合わせる（番の側の条件は facts.turnQualifiers＝off は facts に無い）
+    const turnQual = situation && kbSitTurnQualOn() ? { on: true } : null;
+    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context, turnQual }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
   } catch (e) {
     return { rows: [], ms: Date.now() - t0, err: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
   }

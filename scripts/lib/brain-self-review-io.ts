@@ -18,21 +18,28 @@ export const LOCAL_SPEND_FILE = join(examCacheRoot(), "local-llm-spend.jsonl");
 export const jstDate = (ms = Date.now()) => new Date(ms + 9 * 3600_000).toISOString().slice(0, 10);
 
 // ─── その日の費用（DB に書かない LLM の分） ───────────────────────────────
-export type LocalSpend = { at: string; tool: string; usd: number; calls: number; model?: string; cacheHit?: number; cacheMiss?: number; out?: number; label?: string };
+// 2026-12-27 作業員W2（#600）: reqId＝1回の印（DB の llm_usage_logs.request_id と同じ値・試験の判定が DB に書けなかった時だけ手元に足す行に付く）
+export type LocalSpend = { at: string; tool: string; usd: number; calls: number; model?: string; cacheHit?: number; cacheMiss?: number; out?: number; label?: string; reqId?: string };
 export function appendLocalSpend(s: LocalSpend, file = LOCAL_SPEND_FILE): void {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify(s) + "\n");
 }
-/** 今日（JST）の DB の外の LLM の費用（tool ごとの和も） */
-export function readLocalSpendToday(now = new Date(), file = LOCAL_SPEND_FILE): { usd: number; byTool: Record<string, number> } {
-  if (!existsSync(file)) return { usd: 0, byTool: {} };
+/** 今日（JST）の DB の外の LLM の費用（tool ごとの和も）。o.skip が true の行は数えない（DB にも同じ呼び出しがある行・skipped に回数と額） */
+export function readLocalSpendToday(now = new Date(), file = LOCAL_SPEND_FILE, o: { skip?: (s: LocalSpend) => boolean } = {}): { usd: number; byTool: Record<string, number>; skipped: { n: number; usd: number } } {
+  const skipped = { n: 0, usd: 0 };
+  if (!existsSync(file)) return { usd: 0, byTool: {}, skipped };
   const since = jstDayStart(now).getTime();
   let usd = 0; const byTool: Record<string, number> = {};
   for (const l of readFileSync(file, "utf8").split("\n")) {
     if (!l.trim()) continue;
-    try { const s = JSON.parse(l) as LocalSpend; if (Date.parse(s.at) >= since && Number.isFinite(s.usd)) { usd += s.usd; byTool[s.tool] = (byTool[s.tool] ?? 0) + s.usd; } } catch { /* 壊れた行は飛ばす */ }
+    try {
+      const s = JSON.parse(l) as LocalSpend;
+      if (!(Date.parse(s.at) >= since && Number.isFinite(s.usd))) continue;
+      if (o.skip?.(s)) { skipped.n++; skipped.usd += s.usd; continue; }
+      usd += s.usd; byTool[s.tool] = (byTool[s.tool] ?? 0) + s.usd;
+    } catch { /* 壊れた行は飛ばす */ }
   }
-  return { usd, byTool };
+  return { usd, byTool, skipped };
 }
 
 // ─── 録音の索引（問題・回・名札・時刻） ─────────────────────────────────

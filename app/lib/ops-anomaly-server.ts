@@ -84,9 +84,12 @@ export async function runOpsAnomalyWatch(db: SupabaseClient, o: { dry?: boolean;
   return { stats, anomalies, inserted: plan.insert.length, updated: plan.update.length, resolved: plan.resolve.length };
 }
 
-/** 画面の上の印に出す開いた行（個人情報は持たない: 種類・件数・時刻だけ） */
+/**
+ * 画面の上の印に出す開いた行（個人情報は持たない: 種類・件数・時刻だけ）。
+ * 2026-12-24 作業員W1（台帳 #1630・竹内さんの決め 22c3d6c9「スタッフの報告は増やさない」）: 手元の仕事の止まり（kind=local_stall）は竹内さんの LINE だけ＝スタッフの画面に出さない
+ */
 export async function openAnomalies(db: SupabaseClient): Promise<Array<{ kind: string; label: string; severity: string; why: string; first_seen_at: string; last_seen_at: string }>> {
-  const { data, error } = await db.from("ops_anomalies").select("kind, label, severity, why, first_seen_at, last_seen_at").is("resolved_at", null).order("first_seen_at", { ascending: false }).limit(10);
+  const { data, error } = await db.from("ops_anomalies").select("kind, label, severity, why, first_seen_at, last_seen_at").is("resolved_at", null).neq("kind", "local_stall").order("first_seen_at", { ascending: false }).limit(10);
   if (error) throw new Error(error.message);
   return (data ?? []) as Array<{ kind: string; label: string; severity: string; why: string; first_seen_at: string; last_seen_at: string }>;
 }

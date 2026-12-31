@@ -6,16 +6,23 @@ import { supabase } from "@/app/lib/supabase-server";
 import { shadowTurnPostApply } from "@/app/lib/brain-shadow-scope";
 import { loadPostApplyTimelines } from "@/app/lib/line-watch-eval-server";
 import type { PostApplyTimeline } from "@/app/lib/line-watch-scope";
-import { staffActionsOf, outcomeOf, actionCodeOf, shadowVerdictOf, shadowMorningLine, type ShadowVerdict } from "@/app/lib/brain-shadow";
+import { staffActionsOf, shadowScoreOf, shadowVerdictOf, shadowMorningLine, type ShadowVerdict } from "@/app/lib/brain-shadow";
+import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage } from "@/app/lib/switch-stage";
 
 type RunRow = { id: number; created_at: string; conversation_id: string; analyzed_msg_ts: string | null; switch_name: string; marked: boolean; differs: boolean | null;
   off_action: string | null; off_reply_mode: string | null; off_check_pattern: string | null; on_action: string | null; on_reply_mode: string | null; on_check_pattern: string | null };
 type TurnRow = { conversation_id: string; brain_analyzed_msg_ts: string | null; customer_last_at: string | null; staff_aix: unknown; staff_texts: unknown; verdict: string | null; evaluated_at: string | null; conv_status: string | null };
 
-export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = {}): Promise<{ scored: number; waiting: number; verdicts: ShadowVerdict[]; lines: string[] }> {
+// 2026-12-25 作業員W1（台帳 #1592）: SHADOW_SCORE_REPLY_ON（既定 off）＝on が返信の行（on_action が空・on_reply_mode はある）も採点の列に入れる（error の行は入れない）。
+//   off は今と同じ列（on_action がある行だけ＝on＝返信 の違った行は採点されない・近づいた向きが数えに出ない）。前と後の数は scripts/audit-shadow-split.ts
+export const shadowScoreReplyOn = () => stagedOn("SHADOW_SCORE_REPLY_ON", process.env, STAGE_OFF);
+
+export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number; replyOn?: boolean } = {}): Promise<{ scored: number; waiting: number; verdicts: ShadowVerdict[]; lines: string[] }> {
   const nowMs = opt.nowMs ?? Date.now();
-  const { data: runs } = await supabase.from("shadow_brain_runs").select("id, created_at, conversation_id, analyzed_msg_ts, switch_name, marked, differs, off_action, off_reply_mode, off_check_pattern, on_action, on_reply_mode, on_check_pattern")
-    .is("scored_at", null).eq("marked", true).not("on_action", "is", null).order("created_at", { ascending: true }).limit(opt.limit ?? 300);
+  const replyOn = opt.replyOn ?? runWithSwitchStage(await loadSwitchStageCtx(null), () => shadowScoreReplyOn());
+  const q0 = supabase.from("shadow_brain_runs").select("id, created_at, conversation_id, analyzed_msg_ts, switch_name, marked, differs, off_action, off_reply_mode, off_check_pattern, on_action, on_reply_mode, on_check_pattern")
+    .is("scored_at", null).eq("marked", true);
+  const { data: runs } = await (replyOn ? q0.is("error", null).or("on_action.not.is.null,on_reply_mode.not.is.null") : q0.not("on_action", "is", null)).order("created_at", { ascending: true }).limit(opt.limit ?? 300);
   const rs = (runs ?? []) as RunRow[];
   let scored = 0, waiting = 0;
   // 2026-12-11 作業員D（統括役の頼み）: verdict が na の申込以降の番も外す。会話ごとの申込の記録（押下・本人確認書類・戻し）は見張りと同じ読み（読めなければ out_of_scope の印だけ）
@@ -27,13 +34,10 @@ export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number } = 
         .eq("conversation_id", r.conversation_id).or(`brain_analyzed_msg_ts.eq.${r.analyzed_msg_ts},customer_last_at.eq.${r.analyzed_msg_ts}`).limit(1);
       turn = ((data ?? []) as TurnRow[])[0] ?? null;
     }
-    const old = nowMs - Date.parse(r.created_at) > 3 * 86_400_000;
-    if (!turn?.evaluated_at && !old) { waiting++; continue; }
-    const staff = turn ? staffActionsOf(turn.staff_aix, turn.staff_texts) : [];
-    const off = actionCodeOf({ action: r.off_action, reply_mode: r.off_reply_mode, check_pattern: r.off_check_pattern });
-    const on = actionCodeOf({ action: r.on_action, reply_mode: r.on_reply_mode, check_pattern: r.on_check_pattern });
-    const o = outcomeOf(off, on, staff, { postApply: shadowTurnPostApply(turn, timelines.get(r.conversation_id) ?? null) });
-    await supabase.from("shadow_brain_runs").update({ staff_actions: staff, off_hit: o.offHit, on_hit: o.onHit, outcome: o.outcome, scored_at: new Date(nowMs).toISOString() }).eq("id", r.id);
+    // 2026-12-25 作業員W1（#1592）: 採点1行の決まりは brain-shadow.ts の shadowScoreOf（3日・窓・申込以降・符号・当たりは前と同じ）
+    const o = shadowScoreOf(r, turn ? { evaluated: !!turn.evaluated_at, staff: staffActionsOf(turn.staff_aix, turn.staff_texts), postApply: shadowTurnPostApply(turn, timelines.get(r.conversation_id) ?? null) } : null, nowMs);
+    if (!o) { waiting++; continue; }
+    await supabase.from("shadow_brain_runs").update({ staff_actions: o.staff, off_hit: o.offHit, on_hit: o.onHit, outcome: o.outcome, scored_at: new Date(nowMs).toISOString() }).eq("id", r.id);
     scored++;
   }
   const since = new Date(nowMs - 7 * 86_400_000).toISOString();

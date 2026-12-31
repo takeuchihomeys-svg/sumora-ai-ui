@@ -1,4 +1,4 @@
-// 2026-12-10 作業員L2代目（KB 944f1baa・統括役の直しの3）: 待ち合わせの開始時刻を、直前に出した同じ日の枠から読む（meet-start-from-offer.ts）
+// 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・統括役の直しの3）: 待ち合わせの開始時刻を、直前に出した同じ日の枠から読む（meet-start-from-offer.ts）
 // 12:28 の番は時刻の言い方と枠だけを使う（お名前・物件名は入れない）
 // 実行: npx tsx app/lib/__tests__/meet-start-from-offer.test.ts
 import { parseOfferedSlots, readMeetStart, meetStartFromTurn, meetStartMark, explicitStartsOf, timeWordsOf } from "../meet-start-from-offer";

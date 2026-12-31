@@ -244,6 +244,9 @@ console.log(`\n${failed === 0 ? "✅ 全 PASS" : "❌ 失敗あり"}  ${passed} 
 if (failed) { failures.forEach((f) => console.log(`  - ${f}`)); process.exit(1); }
 
 console.log("\n── ★ 本番14パターンで出た2通目の欠陥（実送信365日で全部0通）──");
+// 2026-12-27 統括役: この節の例（2回転目 d6486e5e0）は、3回転目（692f75591）の受け入れ条件「見積の語が無い2通目は送らない」より前に書いた物で、
+//   見積の語が無いため 9/20 から「空」になって落ちていた（夜の全部の試験が 12/26 から見つけた・コードは 9/20 から変わっていない）。
+//   確かめたい事（見出し・名前・名乗り・短すぎ）は同じまま、本文に見積書の1文を足して今の決まりの上で確かめる。
 
 it("★【お客様に送る文】の見出しを外して本文は残す（本番 F）", () => {
   const { text, removed } = sanitizeCoverLetter("【お客様に送る文】\nYUMAさんお世話になっております！！\n最大限割引しました初期費用御見積書をお送りさせて頂きました😊！！", "YUMAさん");
@@ -252,43 +255,44 @@ it("★【お客様に送る文】の見出しを外して本文は残す（本�
 });
 
 it("★ 同じ行に本文が続く見出しは、見出しだけ外す（本番 H）", () => {
-  const { text } = sanitizeCoverLetter("【お客様の現在の状況（状態）】お申込み情報を受け取りました", "YUMAさん");
-  expect(text).toBe("お申込み情報を受け取りました");
+  const { text } = sanitizeCoverLetter("【お客様の現在の状況（状態）】お申込み情報を受け取りました\n初期費用御見積書をお送りさせて頂きました！！", "YUMAさん");
+  expect(text).toBe("お申込み情報を受け取りました\n初期費用御見積書をお送りさせて頂きました！！");
 });
 
 it("★【お客様名】さん は名前に置き換える（外すと文が壊れる・本番 N）", () => {
-  const { text } = sanitizeCoverLetter("【お客様名】さんお世話になっております！！", "YUMAさん");
-  expect(text).toBe("YUMAさんお世話になっております！！");
+  const { text } = sanitizeCoverLetter("【お客様名】さんお世話になっております！！\n初期費用御見積書をお送りさせて頂きました！！", "YUMAさん");
+  expect(text).toBe("YUMAさんお世話になっております！！\n初期費用御見積書をお送りさせて頂きました！！");
 });
 
 it("★ 会社名の名乗りだけ落として挨拶は残す（本番 L）", () => {
-  expect(sanitizeCoverLetter("お世話になっております。ギガ賃貸です。", "YUMAさん").text).toBe("お世話になっております。");
-  expect(sanitizeCoverLetter("スモラでございます😊\nご連絡ありがとうございます！！", "YUMAさん").text).toContain("ご連絡ありがとうございます！！");
+  expect(sanitizeCoverLetter("お世話になっております。ギガ賃貸です。\n初期費用御見積書をお送りします。", "YUMAさん").text).toBe("お世話になっております。\n初期費用御見積書をお送りします。");
+  expect(sanitizeCoverLetter("スモラでございます😊\nご連絡ありがとうございます！！\n初期費用御見積書をお送りします！！", "YUMAさん").text).toContain("ご連絡ありがとうございます！！");
 });
 
 it("★ 先頭がスタッフ名なら顧客名に直す（本番 J・K／実送信0通）", () => {
-  const { text, fixed } = sanitizeCoverLetter("鈴木さんお世話になっております😊\nお申込み情報受け取りました！", "YUMAさん");
+  const { text, fixed } = sanitizeCoverLetter("鈴木さんお世話になっております😊\nお申込み情報受け取りました！\n初期費用御見積書をお送りします！", "YUMAさん");
   expect(text).toContain("YUMAさんお世話になっております");
   expect(text).notToContain("鈴木さん");
   expect(fixed.length).toBe(1);
 });
 
 it("顧客名と同じなら触らない", () => {
-  expect(sanitizeCoverLetter("YUMAさんお世話になっております😊", "YUMAさん").fixed.length).toBe(0);
-  expect(sanitizeCoverLetter("前田様お世話になっております", "前田さん").text).toBe("前田様お世話になっております");
+  expect(sanitizeCoverLetter("YUMAさんお世話になっております😊\n初期費用御見積書をお送りします", "YUMAさん").fixed.length).toBe(0);
+  expect(sanitizeCoverLetter("前田様お世話になっております\n初期費用御見積書をお送りします", "前田さん").text).toBe("前田様お世話になっております\n初期費用御見積書をお送りします");
 });
 
 it("★「皆さん」「奥様」のような一般語は名前として扱わない", () => {
-  expect(sanitizeCoverLetter("皆さんお揃いでのご内覧も可能です！！", "YUMAさん").fixed.length).toBe(0);
-  expect(sanitizeCoverLetter("お客様お世話になっております", "YUMAさん").fixed.length).toBe(0);
+  expect(sanitizeCoverLetter("皆さんお揃いでのご内覧も可能です！！\n初期費用御見積書をお送りします", "YUMAさん").fixed.length).toBe(0);
+  expect(sanitizeCoverLetter("お客様お世話になっております\n初期費用御見積書をお送りします", "YUMAさん").fixed.length).toBe(0);
 });
 
 it("★ 短すぎる壊れた出力は2通目を送らない（本番 D の「〈」）", () => {
   expect(sanitizeCoverLetter("〈", "YUMAさん").text).toBe("");
   expect(sanitizeCoverLetter("。", "YUMAさん").text).toBe("");
   expect(sanitizeCoverLetter("", "YUMAさん").text).toBe("");
-  // 4文字以上は残す
-  expect(sanitizeCoverLetter("承知致しました", "YUMAさん").text).toBe("承知致しました");
+  // 4文字以上で見積書の話をしている文は残す（3回転目から、見積の語が無い「承知致しました」は送らない）
+  expect(sanitizeCoverLetter("御見積書です", "YUMAさん").text).toBe("御見積書です");
+  expect(sanitizeCoverLetter("承知致しました", "YUMAさん").text).toBe("");
 });
 
 it("★ 本物のカバーレター（実送信の形）は1文字も変えない", () => {
@@ -374,3 +378,7 @@ it("★ 実送信に本当にある【…】は1つも落とさない（387種�
     if (r.removed.length) throw new Error(`落としてしまった: ${r.removed.join(" / ")}`);
   }
 });
+
+// 2026-12-27 統括役: 244行の判定は前半の節だけを数えていた（後半の節が落ちても exit 0＝9/20 からの落ちを3か月見逃した）。全部の節の後にもう一度判定する
+console.log(`\n${failed === 0 ? "✅ 全 PASS（全部の節）" : "❌ 失敗あり（全部の節）"}  ${passed} passed / ${failed} failed`);
+if (failed) { failures.forEach((f) => console.log(`  - ${f}`)); process.exit(1); }

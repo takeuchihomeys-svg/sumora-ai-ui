@@ -1966,7 +1966,7 @@ export async function POST(req: NextRequest) {
       if (conversationId) {
         // 内覧の段階: 見積書のお部屋（建物名）で AIX【待ち合わせ場所】（内覧の確定）か内覧前後の挨拶を送っていれば「内覧の後」（feedback_viewing_flow_stages）。
         //   会話全体で見ると別のお部屋の内覧（YUMA: レオパレス天満）で「内覧の後」になってしまう（10/01 のローカル生成で 8/8 が内覧の後だった）→ 建物名で結ぶ
-        const buildings = estimateProps.map((p) => p.replace(/[s　]*[0-9０-９A-Za-z-]{1,6}(?:号室)?$/, "").trim()).filter((b) => b.length >= 2);
+        const buildings = estimateProps.map((p) => p.replace(/[\s　]*[0-9０-９A-Za-z-]{1,6}(?:号室)?$/, "").trim()).filter((b) => b.length >= 2);
         const { data } = await supabase.from("aix_usage_logs").select("generated_text, property_names").eq("conversation_id", conversationId)
           .in("aix_type", ["meeting_place", "greeting_viewing"]).not("sent_at", "is", null).order("created_at", { ascending: false }).limit(20);
         viewed = buildings.length > 0 && ((data ?? []) as Array<{ generated_text: string | null; property_names: string[] | null }>)

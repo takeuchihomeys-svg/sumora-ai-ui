@@ -11,6 +11,8 @@ import { spawnSync } from "node:child_process";
 
 export type RunnerLock = { pid?: number; at?: string; startedAt?: string; beatAt?: string; blockingUntil?: string; lane?: string };
 export type HolderState = "alive" | "none" | "dead" | "reused" | "stale";
+/** 鼓動がこれより古い鍵は pid の生き死にに関わらず dead（2026-12-23 統括役・Windows の EPERM で止まったレーン2の再発防止） */
+export const HARD_DEAD_MS = 24 * 3_600_000;
 
 export const START_TOLERANCE_MS = 10_000;
 export function staleMs(env: Record<string, string | undefined> = process.env): number {
@@ -47,6 +49,12 @@ export function pidAlive(pid: number): boolean {
  */
 export function holderState(lock: RunnerLock | null, o: { nowMs: number; isAlive: (pid: number) => boolean; startOf: (pid: number) => number | null; staleMs: number }): HolderState {
   if (!lock?.pid) return "none";
+  // 2026-12-23 統括役（KB 9e0ef8e5 改善の流れの詰まり・runners_alive）: 鼓動が24時間より古い鍵は、pid が「生きている」と出ても持ち主ではない＝dead。
+  //   実物: 12/16 に止まったレーン2の鍵（pid 19988・鼓動 9123分前）が、Windows でいない pid にも process.kill(pid,0) が EPERM を返すため「生きている」と読まれ、
+  //   12/23 に2回起動しても引き継げず、レーン2が1週間止まっていた。係は1分ごとに鼓動を書く（長い待ちは blockingUntil）ので、24時間の止まりは落ちている
+  const beat0 = Date.parse(lock.beatAt ?? lock.at ?? "");
+  const blocking0 = Date.parse(lock.blockingUntil ?? "");
+  if (Number.isFinite(beat0) && o.nowMs - beat0 > HARD_DEAD_MS && !(Number.isFinite(blocking0) && o.nowMs <= blocking0)) return "dead";
   if (!o.isAlive(lock.pid)) return "dead";
   const st = o.startOf(lock.pid);
   if (st != null) {
@@ -80,7 +88,7 @@ export function stateWhy(name: string, state: HolderState, lock: RunnerLock | nu
   const who = lock?.pid ? `pid ${lock.pid}` : "";
   const beatMin = lock ? Math.round((nowMs - Date.parse(lock.beatAt ?? lock.at ?? "")) / 60_000) : NaN;
   if (state === "none") return `係がいない（${name} が無い）`;
-  if (state === "dead") return `係が落ちている（${name}・${who} がいない）`;
+  if (state === "dead") return Number.isFinite(beatMin) && beatMin * 60_000 > HARD_DEAD_MS ? `係が落ちている（${name}・${who} の鼓動が ${Math.round(beatMin / 60)}時間止まっている＝引き継ぐ）` : `係が落ちている（${name}・${who} がいない）`;
   if (state === "reused") return `係が落ちている（${name}・${who} は別のプロセスに使い回されている＝鍵だけ残っている）`;
   if (state === "stale") return `係が ${Number.isFinite(beatMin) ? beatMin : "?"}分動いていない（${name}・${who} は生きているが鼓動が止まっている）`;
   return `動いている（${name}・${who}）`;

@@ -133,6 +133,18 @@ export const COUNT_VERSION: Record<string, string> = {
   "route:closing_early": "v3 12/10 添えの締めの一文・申込の手順の文・同じ書き手の AIX の後10分以内の手打ちは決めに行くに数えない／v2 12/09 手打ちの決めに行く文に「お申込しお部屋抑え」を入れる",
   "aix_turn:match_60d_device": "v2 11/25 分けて外す型に 2段の約束・スタッフだけが知る結果・確認の約束の流れの決め",
 };
+/**
+ * 2026-12-25 作業員W2（台帳 #1682・統括役の決め1「guideTurnsOf を fullTurnsOf に揃える」）: 申込までの地図の2つの根は、番の数え方の切り替え
+ *   （ROUTE_PROGRESS_FULL_TURNS・scripts/lib/route-full-turns.ts）が on の日から v7 を前に足す（off の日は今の版のまま＝毎朝の「数え方の版が変わった」は on にした日に1回だけ出る）。
+ *   この部品は純のまま（スイッチは呼ぶ側が読んで routeFullTurns に渡す＝画面からも読まれる lib に switch-stage を入れない）
+ */
+export const ROUTE_FULL_TURNS_VERSION = "v7 12/28〜（ROUTE_PROGRESS_FULL_TURNS を on にした日から）番を全部の記録の番に揃えた（最初の通が AIX・従業員の後に竹内さんが続けた・追客の番も数える・turn-segments の正本）";
+export const ROUTE_FULL_TURNS_METRICS: readonly string[] = ["route:next_match_60d", "route:progress_60d"];
+export function countVersionOf(metric: string, o: { routeFullTurns?: boolean } = {}): string | null {
+  const base = COUNT_VERSION[metric] ?? null;
+  if (!o.routeFullTurns || !ROUTE_FULL_TURNS_METRICS.includes(metric)) return base;
+  return base ? `${ROUTE_FULL_TURNS_VERSION}／${base}` : ROUTE_FULL_TURNS_VERSION;
+}
 /** 前の日の版と今の版から、毎朝の1枚の1行（変わっていない・前の版が分からない時は ""） */
 export function countVersionLine(prev: string | null | undefined, cur: string | null | undefined, hasPrevDay: boolean): string {
   if (!hasPrevDay || (prev ?? null) === (cur ?? null)) return "";
@@ -177,7 +189,7 @@ export const MAP_ROOTS: MapRootDef[] = [
   { metric: "route:substate_mismatch_v2", label: "申込までの地図 › 駅の中の状態と地図の駅の食い違い（2版の網・60日・0 に向かう）", writerSelect: "all", windowDays: 60, dims: [], builder: null,
     source: "scripts/audit-route-progress-takeuchi.ts の json に route-record.ts の表を当てた数（作業員M・#619）", owner: "作業員M", qdScope: "takeuchi" },
   { metric: "route:sg_match", label: "申込までの地図 › 地図の駅と判断の記録の段（digest.sg）の一致（sg の時代＝11/03 05:41Z 以降だけ）", writerSelect: "all", windowDays: 60, dims: [], builder: null,
-    source: "作業員R・M の突き合わせ（sameStation で駅の id に寄せて比べる・#620）", owner: "作業員M", qdScope: "takeuchi" },
+    source: "作業員R・M の突き合わせ（#620）。毎日の数は flex-daily の sameRouteStation（判断の記録の段の駅を段の語に戻し、正本 route-record.sameStation＝表 apply-route-map.STAGE_NODES_OF で照らす・#2136）", owner: "作業員M", qdScope: "takeuchi" },
   // 2026-11-23 作業員K2（台帳 #442）: 返信の文 › 約束 › 言い直し › AI だけ（30日 338番中 12番・0〜2 に向かう・PROMISE_RESTATE_MARK）。毎日の数はまだ（K2 が夜に作る候補の名前）
   { metric: "growth:restate:AIだけ", label: "返信の文 › 約束 › 言い直し › AI だけがした番（30日・0 に向かう）", writerSelect: "all", windowDays: 30, dims: [], builder: null,
     source: "scripts/audit-promise-restate.ts の「AI だけ restate」（作業員K2）", owner: "作業員K2", qdScope: "all" },

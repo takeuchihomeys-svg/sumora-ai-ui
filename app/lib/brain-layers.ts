@@ -34,6 +34,7 @@ import { deliveryDigest } from "./delivery-check";
 import { onHandDigest } from "./material-on-hand";
 import { stripRentNegotiation, stripRentNegotiationFromList } from "./rent-negotiation-guard";
 import { mindsetDigest, type CustomerMindset } from "./customer-mindset";
+import { brainRouteAnswerDigestOf } from "./brain-route-answer"; // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目）: digest の rfa（判断する道の答え）
 
 export type BrainStrategy = {
   closing_strategy?: string | null;
@@ -158,6 +159,8 @@ export type FreshDigest = {
   rl?: string;
   /** 2026-11-03 読み直しの回数/上限:最後の理由（brain-recheck.ts・shadow は s が前） */
   rk?: string;
+  /** 2026-12-24 作業員W2: AIX の机の差し戻し promise の読み直し（aix-desk-promise-recheck・due:<回さない理由>／ran:reply|other|same|fail・AIX_DESK_PROMISE_RECHECK） */
+  dpr?: string;
   /** 2026-11-12 番ごとの部品の配分（"T4/d:judge>fetch>…"・conductor-allocation.ts・CONDUCTOR_ALLOCATION=shadow|on の時だけ） */
   al?: string;
   /** 2026-11-12 判断の順番の型の候補（"T4>T2|property_share"・check-order-wire.ts・CHECK_ORDER_TABLE=shadow|on の時だけ） */
@@ -227,6 +230,7 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
     ...(str(meta.recheck_digest, 40) ? { rk: str(meta.recheck_digest, 40)! } : {}),
     // 2026-11-05 作業員4: 複雑な番だけ深く読み直した番（BRAIN_DEEP_RECHECK・brain-depth.deepRecheckDigest＝理由:最初→最後）
     ...(str(meta.deep_recheck_digest, 60) ? { dr: str(meta.deep_recheck_digest, 60)! } : {}),
+    ...(str(meta.desk_promise_recheck, 20) ? { dpr: str(meta.desk_promise_recheck, 20)! } : {}), // 2026-12-24 作業員W2（出た due:／効いた ran:reply|other）
     // 深さの判定（記録・10/29 から brain:depth のログだけだった＝本番の当たりと突き合わせられなかった）
     ...((() => { const d = meta.brain_depth as { depth?: string; reason?: string } | undefined; return d?.depth ? { dp: `${d.depth[0]}:${String(d.reason ?? "").slice(0, 12)}` } : {}; })()),
     ...(str(meta.conductor_roles, 30) ? { rl: str(meta.conductor_roles, 30)! } : {}),
@@ -243,7 +247,7 @@ export function toFreshDigest(meta: Record<string, unknown>, shift: string | nul
     // 2026-11-26 作業員L（台帳 #747 MATERIAL_PRIORITY）: 版|mode|入口が間に合ったか|選んだキー|動かしたキー（毎朝の1枚の物差し①②の材料）
     // 2026-11-26 作業員L（#749）: 入口を始めた秒|材料を組み終えた秒|その時に答えがあったか（記録だけ）
     // 2026-11-26 作業員A（#747 の使った目印）: L の塊（itm・mpr）に cpf・ppf・bpn を足した（欄を増やすと union の型が大きすぎて tsc が落ちる）
-    ...(((): Record<string, string> => { const o: Record<string, string> = {}; const t = meta.intake_timing as { start?: number | null; matEnd?: number; ready?: boolean } | undefined; if (t && typeof t.matEnd === "number") o.itm = `${t.start == null ? "-" : (t.start / 1000).toFixed(1)}|${(t.matEnd / 1000).toFixed(1)}|${t.ready ? 1 : 0}`; const mpr = materialPriorityDigest(meta.material_priority as Parameters<typeof materialPriorityDigest>[0]); if (mpr) o.mpr = mpr; const fm = meta.flow_marks as { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string } | null | undefined; if (fm?.cpf) o.cpf = fm.cpf; if (fm?.ppf) o.ppf = fm.ppf; if (fm?.bpn) o.bpn = fm.bpn; if (fm?.abd) o.abd = fm.abd; if (fm?.dct) o.dct = fm.dct; if (fm?.msm) o.msm = fm.msm; /* 2026-11-26 作業員L #795 */ const mkk = Object.keys((meta.material_marks as Record<string, number> | null | undefined) ?? {}); if (mkk.length && (process.env.DIGEST_MATERIAL_KEYS ?? "on").trim().toLowerCase() !== "off") o.mtk = mkk.slice(0, 30).join(","); /* 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードの id（記録だけ） */ const obc = meta.owner_book_cards; if (Array.isArray(obc) && obc.length) o.obc = obc.slice(0, 5).map((x) => String(x).slice(0, 8)).join(","); /* mk は材料の自己申告の鍵（brain-decision-ledger）＝別の欄 */ /* 2026-11-26 作業員A（#662 統括の受け持ち表の①持つ・記録だけ・既定 on） */ return o; })()),
+    ...(((): Record<string, string> => { const o: Record<string, string> = {}; const t = meta.intake_timing as { start?: number | null; matEnd?: number; ready?: boolean } | undefined; if (t && typeof t.matEnd === "number") o.itm = `${t.start == null ? "-" : (t.start / 1000).toFixed(1)}|${(t.matEnd / 1000).toFixed(1)}|${t.ready ? 1 : 0}`; const mpr = materialPriorityDigest(meta.material_priority as Parameters<typeof materialPriorityDigest>[0]); if (mpr) o.mpr = mpr; const fm = meta.flow_marks as { cpf?: string; ppf?: string; bpn?: string; abd?: string; dct?: string; msm?: string; sxt?: string; mtt?: string; rfs?: string; rft?: string; rfc?: string } | null | undefined; if (fm?.cpf) o.cpf = fm.cpf; if (fm?.ppf) o.ppf = fm.ppf; if (fm?.bpn) o.bpn = fm.bpn; if (fm?.abd) o.abd = fm.abd; if (fm?.dct) o.dct = fm.dct; if (fm?.msm) o.msm = fm.msm; /* 2026-12-28 作業員W1 #1964: 駅の想定の読みの ms|ok（STATION_EXPECT_LINE が on の番だけ） */ if (fm?.sxt) o.sxt = fm.sxt; /* 2026-12-28 作業員W1 #2004 ④: 木の節の読みの ms|ok（MAP_TREE_LINE が on の番だけ・届いたかを番ごとに数える） */ if (fm?.mtt) o.mtt = fm.mtt; /* 2026-12-29 作業員W1（#2064・統括役 12/29 17時台「② の読みの駅を判断の記録に・on の脚だけ」・18時台 3案）: 案|印|② の読みの駅|決まりの駅（brain-read-first.readFirstDigestOf・BRAIN_READ_INTAKE／FIRST／ORDER が on の番だけ・#2077 の元）・rft＝② に足した ms（案1 入口を待った・案2 1回目） */ if (fm?.rfs) o.rfs = fm.rfs; if (fm?.rft) o.rft = fm.rft; /* 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・BRAIN_ROUTE_FIT 既定 off）: 判断する道の答え（当てはまる本数/見せた本数:向かう道・頼んだ番だけ＝rfc がある番） */ const rfa = brainRouteAnswerDigestOf(meta.route_fit, fm?.rfc); if (rfa) o.rfa = rfa; /* 2026-11-26 作業員L #795 */ const mkk = Object.keys((meta.material_marks as Record<string, number> | null | undefined) ?? {}); if (mkk.length && (process.env.DIGEST_MATERIAL_KEYS ?? "on").trim().toLowerCase() !== "off") o.mtk = mkk.slice(0, 30).join(","); /* 2026-12-01 作業員A（D の見つけ）: 考え方の本で引いたカードの id（記録だけ） */ const obc = meta.owner_book_cards; if (Array.isArray(obc) && obc.length) o.obc = obc.slice(0, 5).map((x) => String(x).slice(0, 8)).join(","); /* mk は材料の自己申告の鍵（brain-decision-ledger）＝別の欄 */ /* 2026-11-26 作業員A（#662 統括の受け持ち表の①持つ・記録だけ・既定 on） */ /* 2026-12-29 作業員W1（#2064 F・統括役 12/29 14時台「記録だけなら #2064 の枝で OK」）: お客様の型（meta.human_type_label＝winning_patterns の RAG の当たりの札・2層の時は戦略の層の値で、当たりが無ければ前の戦略から引き継ぐ）。digest に無かった＝次の番の ⓪ が前の番の型を読めなかった。30字まで・記録だけ */ const htl = typeof meta.human_type_label === "string" ? meta.human_type_label.trim() : ""; if (htl && Array.from(htl).length <= 30) o.ht = htl; return o; })()),
     // 2026-11-12 作業員22: 統括の指示書（conductor-brief.conductorBriefDigest・meta.conductor_brief がある番だけ）
     ...((() => { const cb = conductorBriefDigest(meta.conductor_brief); return cb ? { cb } : {}; })()),
     // 2026-11-15 作業員I: 気持ち・状況の表の当たった行と判断（FEELING_CONDUCTOR_TABLE=shadow|on の時だけ）

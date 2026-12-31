@@ -16,7 +16,9 @@ YUMA でブレイン・返信・AIX を試す時は、**毎回この順番**で�
 2. **起動の印を必ず付ける**: 試行錯誤は `LLM_TEST_MODE=deepseek-all`、最後の Claude は `LLM_TEST_FINAL_CLAUDE=1`。どちらも無いとスクリプトは止まる。`.env.local` には書かない。
 3. **スクリプトは共通の入口** `scripts/lib/llm-test-harness.ts` の `setupLlmTest()` を最初に呼ぶ。LLM を呼ぶモジュール（brain-core 等）はその**後に** dynamic import。終わりは `finally` で `h.finish()`。
 4. **試行錯誤は全部 DeepSeek**（ブレインも返信も判定も最終チェックも）。Claude に行こうとした呼び出しは**止まる**（黙って払わない）。
+   **2026-12-26 から（竹内さんの決め KB a92080dd）: OpenAI の余りがある夜は、試験のブレインと書き手を OpenAI で先に**（`EXAM_BRAIN_PROVIDER=openai`・`EXAM_WRITER_PROVIDER=openai`・off と on を同じ送り先に・積む前の関所 `scripts/lib/exam-openai-spare.ts` の1晩の上限の内）。余りが無い夜・上限を使い切った後は今まで通り DeepSeek。OpenAI の $500 は月の枠で実の支払いが増えない＝先に使う。今は統括役が関所の上限を見て手で積む（自動で送り先を決めるのは台帳 #1680 の続き）。
 5. **最後の Claude は場面ごとに1〜2回**だけ（`LLM_TEST_FINAL_CLAUDE=1`）。方向が決まってから。
+   本番のブレインが OpenAI に回っている間（Claude の区切りの使用が線 $190 を越えた後・`BRAIN_BUDGET_AUTO_OPENAI`／**2026-12-27 10:15 から竹内さんの頼みで `BRAIN_PROVIDER_OPENAI=all`**＝どちらの道でも）は、最後の確かめも OpenAI（本番と同じ物で確かめる・線を越えた Claude を使わない・KB a92080dd）。本番の送り先は試験の前に rollout_overrides と llm_usage_logs の直近の model で確かめる。
 6. **他の実行と混ぜない**: 場面は未来の時刻に置き、流す前に他の実行の行（未来の時刻の行も）が無いか見る。混ざった回は数えない。
 7. **個人情報を材料に入れない**: 本番の会話から作る場面・再生は、申込の書類・本人確認書類・収入の書類・個人の値（携帯番号・生年月日・メール・年収）の**手前で切り**、名前・番号を伏せる。申込以降の会話は対象外。
 8. **片付けは自分が作った物だけ・名前を並べて消す**。共有のフォルダでワイルドカード削除（`rm scripts/tmp-*.ts` 等）をしない。消す前に `git status` を見る。報告には必ず **model・回数・費用** を書く。
@@ -57,7 +59,19 @@ LLM_TEST_MODE=deepseek-all LINE_STAFF_GROUP_ID=invalid … npx next dev --webpac
 - **Claude に行こうとした呼び出しは例外で止まる**（日本語で名札・理由・直し方がログに出る・llm_usage_logs に `error_type=test_blocked` の行・費用0）。止まる理由:
   画像つき（DeepSeek は文字だけ。例 `extract_estimate`）／申込以降の会話／他の会話／時刻の線の印が blocked／個人の値／DeepSeek の包みが無い。
   - 画像の読み取りなどどうしても Claude で回す名札だけ `LLM_TEST_ALLOW_CLAUDE=extract_estimate` のように名前ごとに通す（`*` は不可・費用は報告に書く）。
+    2026-12-26 から（#1800）: 許しで通した行は env が `local:deepseek-all:allow`＝漏れと分かれる（終わりの報告・`scripts/test-llm-usage.ts` の ②・朝の `test:efficiency:claude_leak`／`claude_allowed` が同じ関数で数える）。
+    許しがあっても印の無い Claude は漏れ（失敗で終わる）。**brain-exam の前（main）を作る子にも同じ許しが渡る**＝子の Claude も親の報告の「子の呼び出し」「この依頼の LLM（今＋子）」に出る（12/20 の q653 は親 $0.002・子の Claude $0.27）。
   - 入口の読みだけ、審査の事情に当たる番は本番と同じく OpenAI（竹内さんの決め 11/25・11/27）。DeepSeek には出さない（`LLM_TEST_ALLOW_INTAKE_OPENAI=on`・名札 `conductor_intake` だけ・試験の係が夜だけ on・ログの印 `llm-test:intake-screening`）。
+  - **OpenAI の余り（2026-12-25・竹内さんの決め 12/24 KB 061d883d → 12/26 a92080dd に改めた・台帳 #1680）**: 12/26 から余りがある夜は試験のブレインと書き手を OpenAI で先に（0. の4）。止める順は 裏の比べ→試験→本番（本番は最後まで残す）。
+    今の使用の数えの穴: 12/10〜24 の裏の比べ 1,028回は費用の記録が無い（#1677・12/25 から記録あり）＝関所は高い方の見積もりで数える。竹内さんの管理画面の額が分かれば係の env に `EXAM_OPENAI_SPARE_USED_USD`／`EXAM_OPENAI_SPARE_USED_AT`。
+    ほかの名札でも審査の事情に当たって止まる番は、`EXAM_OPENAI_SPARE=on` の時だけ OpenAI の余りの内で答える（DeepSeek には出さない・Claude に戻さない・ログの印 `llm-test:spare-screening`）。
+    回数は積む前の関所（`scripts/lib/exam-openai-spare.ts`・brain-exam が流す前に数える）が決めて `EXAM_OPENAI_SPARE_MAX_CALLS` に入れる＝余りの見込み（枠×0.95−今の使用（記録の無い影の見積もりを含む）−区切りの終わりまでの本番と影の見込み）÷残りの晩、1晩 $20 まで。
+    今の使用が試験の線（`app/lib/budget-over-line.ts` の `openaiStopAtUsdFor("exam")`・既定 $450）に届いた・昼（JST 9〜22時）・枠が分からない（係の env に `EXAM_OPENAI_SPARE_ALLOWANCE_USD`・`EXAM_OPENAI_SPARE_RESET_DAY`）時は 0＝今まで通り止まる。関所の形は `EXAM_OPENAI_SPARE_GATE`（off／shadow／既定 on）。
+    1回ごとの記録は `exam-cache/openai-spare/runs.jsonl`（止まった数・OpenAI の回数と額・余りの道の回数）・関所は `gate.jsonl`。流れの点検の行 `exam_openai_spare` が読む。
+    **送り先は問題ごと（2026-12-25 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）**: 関所の回数は呼び出しの数えに使わず、網に当たる問題（積む前の関所と同じ `materialNetHits`・前の晩の止まりの控えを含む）の名簿 `EXAM_OPENAI_SPARE_PROBLEMS` にする（問題の順に・見込み＝回×1回の答え（ブレイン 5・下書き 11 回）×組 が回数に収まる問題だけ・収まらない問題は飛ばして「回数の外」）。
+    名簿の問題の回は、網に当たらない呼び出しも含めて DeepSeek 行きを全部 OpenAI の余りで答える（回の印 `EXAM_OPENAI_SPARE_NOW`・1回の答えの上限 `EXAM_OPENAI_SPARE_PER_REP_MAX` 既定 30・ログの印 `llm-test:spare-problem`）。名簿の外の問題は今まで通り網に当たれば止まる（main と on で同じ）。最後の Claude の回は名簿を使わない。
+    本物の外れの表（`scripts/realmiss-table-run.ts`）は main の組の頭で1回だけ関所を通して名簿を決めて控え（note.spare）に書き、全部 on の組は同じ名簿を使う（比べの前の点検で名簿が違えば ⚠・朝の1行に「OpenAI の余りで測った N」）。前（main）との比べの回（`--baseline=main` の親と前を作る子）は使わない（名簿 `-`＝取り置きの鍵に送り先が入らない）。名簿の読みは `app/lib/exam-spare-problem.ts` の1か所。
+    見張り（流れの点検の `exam_openai_spare`）: 名簿の回で「名簿の問題なのに網で止まった」が 1回でもあれば赤（1回の答えの上限か道の抜け）。名簿の外で止まった数は緑のまま「回数の外」として数える。
   - 呼び出し側が失敗を飲み込む（fail-open）所でも、止めた事はログと終わりの集計（`h.finish()`）に必ず出て、終了コードが 1 になる。
 - スクリプトは deepseek-all の間 `ANTHROPIC_API_KEY` を偽の値にする → 入口を通らずに作った SDK（静的 import 等）は 401 で必ず落ちる。
 - 開発サーバは Next の HMR で fetch の包みが外れる（resetFetch）→ 2026-10-01 から instrumentation の見張りがその場で包み直す。それでも**印を付け外ししたら必ず再起動**。
@@ -73,9 +87,10 @@ LLM_TEST_FINAL_CLAUDE=1 npx next dev --webpack -p 3463     # 開発サーバも�
 - **本番と同じ組み合わせ**（返信の本文は DeepSeek＝.env.local の `LLM_ALT_ACTIONS=reply_generate`、ブレイン・判定・最終チェックは Claude）。
   Sonnet は本番と同じ 5.5 に自動でそろう（`.env.local` に CLAUDE_SONNET_* が無い時だけ `claude-sonnet-5-5`・`*` を入れる）。
 - **回数: 場面ごとに1〜2回まで**。方向が deepseek-all で決まってから。全場面を何周も回さない（9/23 午後のテスト1回が本番8日分＝$22）。
+  前（main）と今の両方で Claude が走ると**1場面で2回**と数える（2026-12-26 #1800・包みの終わりの「場面ごとの Claude の回し」・3回以上は ⚠）。
 - 費用の目安（10/01 実測）: ブレイン1回 $0.04（キャッシュが温まっている時）／手元のコードが本番と違う・その日最初の1回は前置きの書き込みで $0.20。
 - 両方の印を同時に付けると止まる。`LLM_TEST_FINAL_CLAUDE=1` の間も YUMA 以外は断る・個人の値は送らない。
-- 記録の env 列は `local:final-claude`（試行錯誤は `local:deepseek-all`・印なしは `local`）。
+- 記録の env 列は `local:final-claude`（試行錯誤は `local:deepseek-all`・その中で許しで通した Claude は `local:deepseek-all:allow`・印なしは `local`）。
 
 ## 5. 共通の入口（スクリプトは必ずこれ）
 
@@ -142,6 +157,7 @@ WHERE created_at >= '<開始>' AND env LIKE 'local:%' AND conversation_id IS NOT
 テストの費用（llm_usage_logs・<開始>〜<終わり>）
 - 試行錯誤（local:deepseek-all）: DeepSeek N回 $x.xx ／ Claude 0回（漏れ 0・止めた N回: 理由）
 - 最後の確かめ（local:final-claude）: Claude N回 $x.xx（ブレイン n・判定 n・最終チェック n）＋ DeepSeek N回 $x.xx
+- OpenAI（試験の中の分）: N回 $x.xx（OpenAI の余りの内・1日 $5〜10 の試験の上限（Claude と DeepSeek の実の払い）とは別に数える・KB 061d883d。h.finish() の「うち OpenAI」の行。名簿の回は「問題ごとの名簿 N問（使った回・1回の答えの上限で断った・名簿の問題なのに網で止めた）」も書く）
 - YUMA 以外の会話: 0 ／ 混ざり: N回（除外）／ 片付け: YUMA の行 N件を消した（id を控えて）
 ```
 - Claude が 0 でない試行錯誤・記録の無い回・YUMA 以外の行があれば、隠さずに先頭に書く。
@@ -198,6 +214,7 @@ WHERE created_at >= '<開始>' AND env LIKE 'local:%' AND conversation_id IS NOT
 - **DeepSeek の揺れ**: 1回の ✕ が直した所の効果か揺れかを分けるため、悪くなった問題は `--only=<id> --repeat=3` で回し直す（過半数で合否）。方向が決まったら最後の Claude で型ごとに1問。
 - **揺れを測る回し直しは `--replay` を外す**（2026-10-29 作業員2）: `--replay` は同じ要求を録音から返すので、同じ問題を何度回しても前と同じ答えになり揺れが見えない（msgplan-recheck は新しい呼び出し0回で前回と同じ結果だった）。揺れか悪化かを分ける時は `--replay` 無し（record）で、main 側も新しく呼ぶ。
 - **問題を足す**: 本番の見張りで新しい読み違いを見つけたら `npx tsx --env-file=.env.local scripts/brain-exam-add.ts --suggest --days=14`（竹内さんの番でブレインと違った番の候補・足すコマンドの雛形つき）→ 会話を読んで正解が決まる番だけ `--add --conv= --at= --type= --accept= --must-not= --ask="言葉|reply|要点" --ng= --why=`。型の名前は今ある物にそろえる（`spec.json` の type）。
+- **新しく足す問題・スイッチや第2の竹内の考えを試す問題（2026-12-26 竹内さん KB 2c377b1d・台帳 #1835 ②）**: 手で作らず、竹内さんの全部の番から場面・近さで選ぶ `npx tsx --env-file=.env.local scripts/exam-pick-turns.ts --scene=<場面> | --near=<q番号|msg:送信の id> --n=20 --tag=<名前> [--decision="<頭8字>|<決めの言葉>"]`（LLM 0・正解＝竹内さんがした一手・取っておいた組 hold と申込以降は入れない・足す入口と同じ門を書かずに通して通る物だけ書く）→ `scripts/brain-exam-add.ts --add-batch=<書いたファイル>` で足す。札は「表から:<名前>」・型は「竹内さんの一手（表から）」・回す所は brain。
 - **出し切りの正解の切り替え（10/08 竹内さん）**: search-exhausted（出し切ったら AIX 全力サポート）が入るまでは「新着待ちの返信 or 全力サポート」の両方、入ったら全力サポートだけ（spec の acceptWhen.searchExhausted）。入ったか＝brain-core が search-exhausted を読んでいて SEARCH_EXHAUSTED_ZENRYOKU が off でない（自動）・`--exhausted-rule=on|off` で上書き。保存した答案は `--report` の時に今の正解で採点し直す。出し切った後に条件を足した番も実送信どおり新着待ち＝出し切り。
 - **10/09 試験の穴を直した（竹内さん「テストの際ブレインの判断を邪魔している部分も調査」）**:
   ① 台帳: 問題に、その番の時点の aix_usage_logs・sent_properties・property_pickups・estimate_records・viewings・viewing_history・sent_facts を写してある（`brain-exam-add --rebuild`）。試験の時に YUMA へ場面の時刻で入れ、問題ごとに id で消す（内覧は告知済みの印・scheduled_messages／line_tasks／calendar_events は写さない）。`--no-ledger` で止める。

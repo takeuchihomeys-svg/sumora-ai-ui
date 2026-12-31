@@ -6,6 +6,7 @@
 // 実行: npx tsx --env-file=.env.local scripts/audit-unfinished.ts [--drift=<json>] [--life=<json>] [--top=20] [--json=<file>] [--ledger]
 import { requireFreeMemMb } from "./lib/free-mem-guard";
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -30,9 +31,10 @@ async function main() {
     kb.push(...((data ?? []) as KbDecision[])); if (!data || data.length < 1000) break;
   }
   // ② 台帳と最後の動き
-  const { data: wi, error: we } = await sb.from("work_items").select("id, title, stage, owner, switch_name, kb_ids, next_step, requested_at, created_at, priority").limit(5000);
+  // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（12/24 は台帳 1,404行・動き 3,011行のうち 1,000行ずつだけ＝台帳に無い・動いていないの数が切れた台帳で出ていた）
+  const { data: wi, error: we } = await fetchAllRowsResult((a, b) => sb.from("work_items").select("id, title, stage, owner, switch_name, kb_ids, next_step, requested_at, created_at, priority").order("id").range(a, b), { label: "audit-unfinished work_items", enabled: true });
   if (we) throw new Error(`台帳: ${we.message}`);
-  const { data: ev } = await sb.from("work_item_events").select("item_id, at").order("at", { ascending: false }).limit(20000);
+  const { data: ev } = await fetchAllRowsResult<{ item_id: number; at: string }>((a, b) => sb.from("work_item_events").select("item_id, at").order("at", { ascending: false }).order("id", { ascending: false }).range(a, b), { label: "audit-unfinished work_item_events", enabled: true });
   const last = new Map<number, string>(); for (const e of (ev ?? []) as Array<{ item_id: number; at: string }>) if (!last.has(e.item_id)) last.set(e.item_id, e.at);
   const ledger: LedgerRow[] = ((wi ?? []) as Array<LedgerRow & { created_at: string }>).map((r) => ({ ...r, lastAt: last.get(r.id) ?? r.created_at }));
   const out: Unfinished[] = [];

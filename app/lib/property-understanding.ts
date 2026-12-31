@@ -57,8 +57,9 @@ export type PropertyUnderstanding = {
 export type UnderstandRow = PickupMaterialRow & { property_name?: string | null; summary_text?: string | null; image_lines?: readonly string[] | null; reason_codes?: readonly string[] | null };
 
 const RANK: Record<FitVerdict, number> = { ok: 4, wide: 3, soft_ng: 2, ng: 1, unread: 0 };
-const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", ng: "NG", unsure: "要確認" };
-const STRENGTH_ORDER: Record<string, number> = { must: 0, ng: 1, first: 2, unsure: 3, second: 4, none: 5 };
+const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", third: "第三", ng: "NG", unsure: "要確認" };
+// 2026-12-28 統括役（#2024 ③）: third は second の次（無いと ord が NaN で並びが崩れる）。今ある段どうしの前後は変わらない
+const STRENGTH_ORDER: Record<string, number> = { must: 0, ng: 1, first: 2, unsure: 3, second: 4, third: 5, none: 6 };
 
 /** 札を項目ごとに: 家ごとに一番良い合い方（summarizeFit と同じ）→ 同じ項目の家どうしは一番悪い合い方（広さ ○ でも帖数 × なら ×）。読めないだけの家は読めた家があれば数えない */
 export function verdictsByKey(codes: readonly string[], equipWords: readonly string[] = []): Map<PrefKey, { v: FitVerdict; by: string[] }> {

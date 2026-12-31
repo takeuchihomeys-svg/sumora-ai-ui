@@ -4,6 +4,7 @@
 //   当たりの低い場面を brain_weaknesses（key=reflect:<週>:<場面>）に、竹内さんに決めてもらう事を owner_questions（dedupe_key=reflect:<週>:<場面>）に推奨付きで足す。
 //   決めるのはブレインと竹内さん（ここは数えて並べるだけ）。KB P0 8805bd74（強化できる所はその場で表に）・P1 ea2a9405③（分からない時は人に正直に渡す）
 import { aixLabelOf } from "./two-message-plan";
+import type { OwnerQuestionKind } from "./owner-questions"; // 2026-12-25 作業員W1（#1700）: 確認事項の kind を制約と同じ型で縛る
 type Env = Record<string, string | undefined>;
 // 11/07 統括役: 既定 on（書かない形で1回流し、出る行を目で読んで重複・対象外の混ざり無しを確かめた）。止める CONDUCTOR_REFLECTION=off
 export const conductorReflectionOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.CONDUCTOR_REFLECTION ?? "").trim().toLowerCase() !== "off";
@@ -58,18 +59,51 @@ export function sceneLabel(scene: string): string {
   if (scene.startsWith("返信:")) { const r = scene.slice(3).replace(/^意図:/, ""); return `返信（${({ chat: "雑談" } as Record<string, string>)[r] ?? r}）`; }
   return scene;
 }
-/** owner_questions の1行（推奨付き・竹内さんが読む短い文）。推奨は今週のスタッフの実際の一手に合わせる（決めるのは竹内さん） */
-export function questionRow(week: string, s: SceneStat) {
+/** 確認事項の出所の印（owner_questions.source_kind・流れの点検 reflection_questions_week がこの印で読む）。kind（制約で3つ）とは別の欄 */
+export const REFLECTION_SOURCE_KIND = "conductor_reflection";
+/** owner_questions に書く1行の形（kind は制約と同じ型＝制約の外の値は tsc で止まる・#1700） */
+export type ReflectionQuestionRow = {
+  kind: OwnerQuestionKind; topic: string; question: string; options: string[]; recommended: string; why: string;
+  source_kind: typeof REFLECTION_SOURCE_KIND; source_ref: string; status: "open"; priority: number; dedupe_key: string;
+};
+/** owner_questions の1行（推奨付き・竹内さんが読む短い文）。推奨は今週のスタッフの実際の一手に合わせる（決めるのは竹内さん）
+ *  2026-12-25 作業員W1（#1700・統括役 12/25 4時）: kind を "question" に（元 "conductor_reflection"＝制約 owner_questions_kind_chk の外で毎週の upsert が落ちていた）。
+ *    出所は source_kind に今まで通り残す（制約は変えない）。並べ方（app/lib/owner-questions.ts groupOpenQuestions）は kind=question の未回答を話題ごとに出す＝竹内さんの確認事項に並ぶ */
+export function questionRow(week: string, s: SceneStat): ReflectionQuestionRow {
   const aixHeavy = s.brainAixStaffReply >= s.brainReplyStaffAix;
   const label = sceneLabel(s.scene), staff = aixHeavy ? "返信" : "AIX", brain = aixHeavy ? "AIX" : "返信";
   return {
-    kind: "conductor_reflection", topic: `${label}の番`,
+    kind: "question", topic: `${label}の番`,
     question: `ブレインが${label}にした番（今週 ${s.n}番）で、スタッフは${staff}で送った番が ${s.n - s.hit}番ありました。この番は${staff}で良いですか？`,
     options: [`はい、${staff}で良い`, `いいえ、${brain}で良い`, "番による"],
     // 外れが3分の2以上の時だけ「はい」を推す（半々の時は番による＝例を見て決める）
     recommended: (s.n - s.hit) / s.n >= 0.66 ? `はい、${staff}で良い` : "番による",
     why: `今週のスタッフの実際の一手（${s.n - s.hit}/${s.n}番）に合わせています`,
-    source_kind: "conductor_reflection", source_ref: `reflect:${week}:${s.scene}`, status: "open", priority: 3, dedupe_key: `reflect:${week}:${s.scene}`,
+    source_kind: REFLECTION_SOURCE_KIND, source_ref: `reflect:${week}:${s.scene}`, status: "open", priority: 3, dedupe_key: `reflect:${week}:${s.scene}`,
+  };
+}
+
+// ── 1回の書きの成否（#1700・2026-12-25 作業員W1・統括役 12/25 4時・KB 8b4e8c53「書いた件数0のまま ok」）──
+//   11/09〜12/21 の7回、owner_questions の upsert が制約で落ちても route は ok:true（status 200）＝cron_run_logs は毎週 ok のまま、問い 16行が1行も届かなかった。
+//   書く回（write）で弱い場面があるのに、確認事項か弱い所の台帳のどちらかに書けなければ失敗（route は status 500＝cron_run_logs の ok=false）。
+//   失敗にしない: 書かない回（?dry=1・CONDUCTOR_REFLECTION=off）・弱い場面0の週・同じ週の2回目（重なりは足さない＝エラーでない）・
+//   文の質の比べ（rqError・振り返りの添え＝今まで通り rqError に出すだけ）
+export type ReflectionWrite = { write: boolean; weak: number; wrote: number; asked: number; qError: string | null; wError: string | null };
+export function reflectionWriteOk(o: ReflectionWrite): boolean {
+  if (!o.write || o.weak === 0) return true;
+  return !o.qError && !o.wError && o.asked > 0 && o.wrote > 0;
+}
+/** cron_run_logs.result_json に残す数（withCronLog の summarize）。本文は入れない＝場面の札と数とエラーの文だけ。読めない形は null */
+export function reflectionCronSummary(body: unknown): Record<string, unknown> | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  const weak = Array.isArray(b.weak) ? (b.weak as unknown[]).map(String) : null;
+  return {
+    write: typeof b.write === "boolean" ? b.write : null, week: typeof b.week === "string" ? b.week : null, turns: typeof b.turns === "number" ? b.turns : null,
+    weak: weak ? weak.length : null, weakScenes: weak ? weak.slice(0, 5) : null,
+    wrote: typeof b.wrote === "number" ? b.wrote : null, asked: typeof b.asked === "number" ? b.asked : null,
+    qError: typeof b.qError === "string" ? b.qError : null, wError: typeof b.wError === "string" ? b.wError : null, rqError: typeof b.rqError === "string" ? b.rqError : null,
+    skipped: typeof b.skipped === "string" ? b.skipped : null, error: typeof b.error === "string" ? b.error : null,
   };
 }
 

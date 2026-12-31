@@ -15,7 +15,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
-import { daysSince, classifyEnvSwitch, type EnvClass, defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
+import { daysSince, classifyEnvSwitch, type EnvClass, defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, switchesCitingKbOf, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -77,6 +77,8 @@ export type DecisionsReflected = {
   envClasses: Record<string, number>;
   conflicts: Array<{ a: string; b: string; ta: string; tb: string; cos: number; llm?: string }>;
   usage: { calls: number; usd: number };
+  /** 2026-12-24 作業員W1（台帳 #1636 ③）: 決めごとの分け（設計知見の id と分けだけ）。朝の1枚で決めの木の親6本ごとに数える（app/lib/kb-tree-attach.ts） */
+  verdicts?: Array<{ kbId: string | null; status: Status; why?: string }>;
 };
 
 export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts?: boolean; llm?: boolean; capUsd?: number } = {}): Promise<DecisionsReflected> {
@@ -135,7 +137,7 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const normCode = code.normalize("NFKC");
   const codeFiles = normCode.split("␞");
   const stageEntries = existsSync("app/lib/switch-stage.ts") ? switchStageEntries(readFileSync("app/lib/switch-stage.ts", "utf8")) : [];
-  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles), switchesByTerms: (t: string[]) => switchesByComment(t, stageEntries), stageLabel: (n: string) => labelOf.get(n) ?? "pct", envClass: (n: string) => (envOnly.has(n) ? envClassOf(n) : "?") };
+  const ctx = { switchState, ledgerOf, kbIdCitedInCode: (id8: string) => ids.has(id8), fileExists: (p: string) => existsSync(p), phraseInCode: (ph: string) => ph.length >= 8 && normCode.includes(ph), termsInCode: (t: string[]) => termsCoOccur(t, codeFiles), switchesByTerms: (t: string[]) => switchesByComment(t, stageEntries), switchesCitingKb: (id8: string) => switchesCitingKbOf(stageEntries, id8), stageLabel: (n: string) => labelOf.get(n) ?? "pct", envClass: (n: string) => (envOnly.has(n) ? envClassOf(n) : "?") };
 
   const res = decisions.map((d) => ({ d, v: classifyDecision(d, ctx) }));
   const usage = { calls: 0, usd: 0 };
@@ -213,7 +215,8 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   const envClasses: Record<string, number> = {};
   for (const n of envOnly) envClasses[envClassOf(n)] = (envClasses[envClassOf(n)] ?? 0) + 1;
   return { n: res.length, byStatus, bySrc, notBuilt: pick("not_built"), builtOff: pick("built_off"), unsure: pick("unsure"), partial: aged("partial"), offByAge,
-    offDaysGt3: offByAge.filter((x) => !x.v.offHint && (x.days ?? 0) > 3).length, envClasses, conflicts, usage };
+    offDaysGt3: offByAge.filter((x) => !x.v.offHint && (x.days ?? 0) > 3).length, envClasses, conflicts, usage,
+    verdicts: res.map(({ d, v }) => ({ kbId: d.kbId ?? null, status: v.status, why: v.why })) };
 }
 
 /** 毎朝の1枚の見出しと上位（名前は伏せる） */

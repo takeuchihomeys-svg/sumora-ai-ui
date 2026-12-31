@@ -31,6 +31,13 @@ export async function GET(req: NextRequest) {
         const q = await import("@/app/lib/quality-daily-server");
         if (q.qualityDailyFromEvalOn()) console.log(JSON.stringify({ tag: "cron:line-watch-eval:quality-daily", rows: await q.refreshReplyMatchDays(supabase, 3) }));
       } catch (e) { console.warn("[line-watch-eval] quality_daily skipped:", e instanceof Error ? e.message : String(e)); }
+      // 2026-12-25 作業員W2（台帳 #1720 完了の条件 ③ の手の一致）: 同じ時・同じ日に、判断書（digest.cdv）の候補と選んだ手がスタッフの最初の一手と合うかを
+      //   quality_daily conductor_decision:hand_cands／hand_pick に（記録だけ・軽い読み・止める QUALITY_DAILY_FROM_EVAL=off か CONDUCTOR_DECISION_RECORD=off・失敗しても見張りは止めない）
+      try {
+        const q = await import("@/app/lib/quality-daily-server");
+        const cd = await import("@/app/lib/conductor-decision");
+        if (q.qualityDailyFromEvalOn() && cd.conductorDecisionRecordOn()) console.log(JSON.stringify({ tag: "cron:line-watch-eval:decision-hand", rows: await q.refreshDecisionHandDays(supabase, 3) }));
+      } catch (e) { console.warn("[line-watch-eval] decision hand skipped:", e instanceof Error ? e.message : String(e)); }
     }
     await finishCronLog(logId, r.ok, r as unknown as Record<string, unknown>, r.errors[0]);
     return NextResponse.json(r, { status: r.ok ? 200 : 500 });

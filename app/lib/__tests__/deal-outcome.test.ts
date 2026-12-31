@@ -155,9 +155,10 @@ it("物件の鍵・号室・場面・版", () => {
   eq(brainDecisionLedgerCols({}, "", {}).building_key, null);
 });
 // 2026-11-06 作業員4（弱い所 306）で2択の印は tc → tw に変わった（コード側 brain-decision-ledger.ts のコメント）。試験を合わせる
+// 2026-12-30 統括役: env を明示する（既定の process.env だと .env.local のスイッチで版の記録 ver.sw が付き、--env-file で回すと落ちた。版の記録は別の試験＝ここは off）
 it("digest の短い項目（tw・pp・cp・cs）・無い物は入れない", () => {
-  eq(brainDecisionDigestExtra({ two_choice_mode: true, pending_pickup: true, checkpoint_stage: "viewing", closing_strategy: "x".repeat(80) }), { tw: true, pp: true, cp: "viewing", cs: "x".repeat(60) } as never);
-  eq(brainDecisionDigestExtra({ two_choice_mode: false }), {});
+  eq(brainDecisionDigestExtra({ two_choice_mode: true, pending_pickup: true, checkpoint_stage: "viewing", closing_strategy: "x".repeat(80) }, { BRAIN_DIGEST_VER: "off" }), { tw: true, pp: true, cp: "viewing", cs: "x".repeat(60) } as never);
+  eq(brainDecisionDigestExtra({ two_choice_mode: false }, { BRAIN_DIGEST_VER: "off" }), {});
 });
 it("digest の st（ブレインの今の状況）は既定 on（2026-11-15）・BRAIN_DIGEST_SITUATION=off で戻す・80字（版の記録 ver は別の試験＝ここは off）", () => {
   const m = { turn_contract: { situation: "あ".repeat(100) } };

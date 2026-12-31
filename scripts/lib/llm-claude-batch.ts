@@ -10,7 +10,11 @@
 //   on … いつでも（Claude に行く物は全部）／off … 入れない
 // 置く場所: 共通の入口（llm-test-harness）の一番内側（別クラウド・使用量の記録・録音より内）＝録音・使用量の記録は今までどおり答えを見る。
 //   使用量の記録は普通の単価で数える（バッチは実際はその半額）。
+//   2026-12-26 作業員W1（#1790）: ↑を直した。バッチの答えの頭 x-claude-batch（バッチの id）を記録の係が読み、request_id を "batch:<id>" にする＝
+//   費用は llm-price の claudeUsageUsd が半額で数える。バッチに出して直に戻った答えには x-claude-batch-fallback を付け、"batchfb:<request-id>"（普通の単価・
+//   秒にバッチの待ちが入る）。秒は直とバッチを混ぜずに数える（app/lib/llm-batch-mark.ts の llmSecondsByRoute）
 // 設定: EXAM_CLAUDE_BATCH_WINDOW_MS（まとめる窓・1500）／EXAM_CLAUDE_BATCH_POLL_MS（見に行く間・15000）／EXAM_CLAUDE_BATCH_TIMEOUT_MIN（待ちの上限・20）
+import { CLAUDE_BATCH_HEADER, CLAUDE_BATCH_FALLBACK_HEADER } from "../../app/lib/llm-batch-mark";
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export type BatchMode = "auto" | "on" | "off";
@@ -119,8 +123,8 @@ export function makeClaudeBatchFetch(inner: FetchLike, o: { env?: Record<string,
         if (res?.type !== "succeeded" || !res.message) { stats.fallback++; log(`[claude-batch] ${it.id}: ${res?.type ?? "結果なし"} → 直に呼ぶ`); it.resolve(null); continue; }
         stats.ok++;
         it.resolve(it.stream
-          ? new Response(messageToSse(res.message), { status: 200, headers: { "content-type": "text/event-stream", "x-claude-batch": id } })
-          : new Response(JSON.stringify(res.message), { status: 200, headers: { "content-type": "application/json", "x-claude-batch": id } }));
+          ? new Response(messageToSse(res.message), { status: 200, headers: { "content-type": "text/event-stream", [CLAUDE_BATCH_HEADER]: id } })
+          : new Response(JSON.stringify(res.message), { status: 200, headers: { "content-type": "application/json", [CLAUDE_BATCH_HEADER]: id } }));
       }
     } catch (e) { fail(`失敗 ${e instanceof Error ? e.message : String(e)}`.slice(0, 160)); }
   };
@@ -137,8 +141,18 @@ export function makeClaudeBatchFetch(inner: FetchLike, o: { env?: Record<string,
       queue.push({ id: `r${++seq}`, params, stream: !!stream, headers, resolve });
       if (!timer) timer = sleep(windowMs).then(flush);
     });
-    return got ?? inner(input, init);
+    return got ?? markBatchFallback(await inner(input, init)); // #1790: 直に戻った答え（バッチの待ちの後）に印
   };
+}
+
+/** バッチに出して直に戻った答えに x-claude-batch-fallback を付ける（中身・状態・ほかの頭はそのまま・組み直せない時は元の答え）。
+ *  記録の係が request_id を "batchfb:<request-id>" にする＝普通の単価・秒はバッチの待ちを含むので直と混ぜない（#1790） */
+export function markBatchFallback(r: Response): Response {
+  try {
+    const h = new Headers(r.headers);
+    h.set(CLAUDE_BATCH_FALLBACK_HEADER, "1");
+    return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+  } catch { return r; }
 }
 
 /** 共通の入口が一番内側に入れる（入らない回は何もしない）。入れたら数えを返す */

@@ -1,6 +1,6 @@
 // 台本の申込の門（scripts/lib/script-deepseek-gate.ts）と見張り (o) の許可の一覧の単体テスト（DB も LLM も使わない）
 // 実行: npx tsx scripts/lib/__tests__/script-deepseek-gate.test.ts（全 PASS で exit 0）
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { imagesInBody, gateVerdict, urlVerdictOf, type UrlVerdict } from "../script-deepseek-gate";
 import { deepseekWithoutCutoff, DS_GATE_ALLOW } from "../hazard-audit-core";
@@ -29,12 +29,15 @@ ok("base64 は既定で止める・許可で通す", !gateVerdict(b64, vs, false
 const anth = JSON.stringify({ messages: [{ role: "user", content: [{ type: "image", source: { type: "url", url: during } }] }] });
 ok("Anthropic の形（source.url）も拾う", !gateVerdict(anth, vs, false).ok);
 
-// 見張り (o): 21本 → 門を import した16本と許可の5本で 0 本
+// 見張り (o): 門を import した台本と許可の一覧（理由つき・12/25 で7本）で 0 本
 const flagged: string[] = [];
 const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) { if (!/node_modules|__tests__/.test(f)) walk(p); } else if (/\.ts$/.test(f)) { const rel = p.replace(/\\/g, "/"); if (deepseekWithoutCutoff(readFileSync(p, "utf8"), rel)) flagged.push(rel); } } };
 walk("scripts");
 ok("見張り (o): 門を通さない台本 0", flagged.length === 0, flagged.join(", "));
 ok("許可の一覧は理由つき", Object.values(DS_GATE_ALLOW).every((r) => r.length >= 10));
+// 2026-12-25 W1: 許可の一覧も古くなる（台本を消したのに許可が残る）＝一覧の台本は全部ある
+ok("許可の一覧の台本は全部ある", Object.keys(DS_GATE_ALLOW).every((f) => existsSync(f)), Object.keys(DS_GATE_ALLOW).filter((f) => !existsSync(f)).join(", "));
+ok("スタブの fetch でも URL があれば見つける（許可に無い台本）", deepseekWithoutCutoff('const u = "https://api.deepseek.com/v1/chat/completions"; await stub(u, {});', "scripts/new-stub.ts"));
 ok("門の import が無い会話の画像の台本は今まで通り見つける", deepseekWithoutCutoff('import { readPropertyImage } from "../app/lib/property-image-read";\nawait readPropertyImage(u);', "scripts/new-one.ts"));
 
 console.log(`${pass} pass / ${fail} fail`);

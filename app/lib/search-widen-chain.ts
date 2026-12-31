@@ -77,7 +77,7 @@ export type AuditLite = {
   is_wide: boolean | null;
   pass?: string | null;
   command_id?: string | null;
-  result?: { sent_count?: number | null; read_rows?: number | null; property_count?: number | null } | null;
+  result?: { sent_count?: number | null; read_rows?: number | null; property_count?: number | null; count_number?: number | null; batch_timed_out?: unknown } | null;
   customer_snapshot?: Record<string, unknown> | null;
   /** 入れようとした条件（rp_update_days＝その回の更新日） */
   intended?: Record<string, unknown> | null;
@@ -96,10 +96,19 @@ export type AuditLite = {
 export function runDidNotSearch(a: AuditLite, nowMs: number): boolean {
   const r = a.result;
   const noCounts = r == null || (r.sent_count == null && r.read_rows == null && r.property_count == null);
-  if (!noCounts) return false;
-  if (a.error || a.error_kind) return true;
-  const at = Date.parse(String(a.created_at ?? ""));
-  return a.status === "started" && Number.isFinite(at) && nowMs - at >= IN_PROGRESS_MS;
+  if (noCounts) {
+    if (a.error || a.error_kind) return true;
+    const at = Date.parse(String(a.created_at ?? ""));
+    return a.status === "started" && Number.isFinite(at) && nowMs - at >= IN_PROGRESS_MS;
+  }
+  // 2026-12-27 統括役（静かに壊れていた所）: 12/09 から拡張（search-audit.js ensureResultCounts）は止まった回・失敗の回にも 0 の数を書く
+  //   （数が「無い」でなく「0」になった）。本番 12/16〜12/26 の error の付いた 20回は全部 sent 0・rows 0（止めるボタン・idle_close・loop_lost・stop_reset。
+  //   一覧の件数 41・135・16415 が見えていた回もある）＝「検索して0件」ではない。上の「数が無い」だけでは失敗を拾えず、0件として広げていた。
+  //   error が付き、読んだ・送ったがどちらも 0 の回は検索できていない。ただし一覧の件数が 0 と読めた回（本当に0件）と5分の待ち切れ（batch_timed_out）は検索した回のまま
+  if (!(a.error || a.error_kind)) return false;
+  if (r.batch_timed_out) return false;
+  if (r.count_number != null && Number(r.count_number) === 0) return false;
+  return !(Number(r.read_rows ?? 0) > 0) && !(Number(r.sent_count ?? 0) > 0);
 }
 
 /**
@@ -244,7 +253,20 @@ export type DecideInput = {
    *   audits・rows・commands は CUMULATIVE_LOOKBACK_DAYS 日分を渡す。SEARCH_WIDEN_CUMULATIVE=off で今までの1回ごと
    */
   cumulative?: boolean;
+  /**
+   * 2026-12-27 統括役（SEARCH_NEXT_STEP・竹内さんの決め e21c3fdc）: 印（search_audits.intended.next_step）の付いた回の広げてを決めてよい呼び手か。
+   *   false＝決めない（今までの3つの呼び手＝まとめ・点検の finished・Cron は、スイッチが on の間 false。別の命令の広げてを積むと別の PC が拾い、
+   *   第一希望の広げて → 第二希望 → 次のお客さん の順が崩れる＝印の付いた回は、拡張が次の検索を決める所に聞いて同じ PC で続けて回す）。
+   *   undefined・true＝今まで通り（印を見ない）。次の検索を決める所（search-next-step.ts）は true
+   */
+  mayDecideOwnedRuns?: boolean;
 };
+
+/** 2026-12-27 統括役: 拡張が次の検索を決める所に従った回の印（search_audits.intended.next_step） */
+export function runOwnedByNextStep(a: AuditLite): boolean {
+  const v = a.intended && typeof a.intended === "object" ? (a.intended as Record<string, unknown>).next_step : null;
+  return typeof v === "string" && v.length > 0;
+}
 
 // ── 送った後の累計の線（2026-09-30 v2.5.44 竹内さんの決定） ────────────────────────────
 // 送った後の回は「前回の検索以降だけ」なので新着が0件なのは正常。1回ごとの「0件なら広げる」をやめ、
@@ -293,6 +315,8 @@ export function decideWiden(input: DecideInput): WidenDecision {
   if (!latest.trigger || latest.trigger === "scrape_compare") return { action: "skip", reason: "trigger" };
   if (runs.some((r) => r.trigger === "single" && !versionAtLeast(r.ext_version, SINGLE_IS_WIDE_FIXED_VERSION))) return { action: "skip", reason: "old_ext_single" };
   if (runs.some(hasOverride)) return { action: "skip", reason: "override" };
+  // 2026-12-27 統括役（SEARCH_NEXT_STEP）: 次の検索を決める所に従った回は、同じ PC が順に広げる（別の命令を積むと別の PC が拾い、第二希望や次のお客さんと順が入れ替わる）
+  if (input.mayDecideOwnedRuns === false && runs.some(runOwnedByNextStep)) return { action: "skip", reason: "next_step_owned" };
   // 午後の便（計画の widen_chain=false）から続く広げては積まない
   if (input.originWidenChain === false) return { action: "skip", reason: "plan_no_chain" };
   // 見張りが「条件が入り切っていない検索」と見た回は、足りない理由が検索の失敗かもしれない＝広げて上塗りしない（人が見る）

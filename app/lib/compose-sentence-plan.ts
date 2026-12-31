@@ -21,6 +21,7 @@ import { toNextDest, type NextDest } from "./next-move-types";
 import type { SentenceRole } from "./takeuchi-anatomy-roles";
 import { ROLE_LABEL } from "./takeuchi-anatomy-roles";
 import { composeDecidedOn, latentKindLine } from "./compose-decided";
+import { nearOpinionTextOf, NEAR_OPINION_PLAN_ROW } from "./near-opinion-line"; // 2026-12-26 作業員W1（#1793）: 近い番の意見を読む口（NEAR_OPINION_LINE_TO_COMPOSE 既定 off＝meta.near_opinion のまま）・行の頭（書き手の印が同じ頭で探す）
 import { ABOUT_VALUES, ABOUT_JA, type RequestAbout } from "./request-ledger";
 import { takeuchiHowFor } from "./compose-how-table";
 import { orderTypeOf } from "./compose-order-table";
@@ -320,7 +321,7 @@ export function readComposeContext(meta: unknown, extra: { nextIntent?: string |
     dirLead: (() => { if (composeDestFromBrainOn()) return null; const d = leadFromDirection(m.reply_direction); return d && d !== "none" ? LEAD_TO_JA[d] : null; })(),
     mindset: (() => { const cm = obj(m.customer_mindset); if (!cm || typeof cm.state !== "string") return null; const ax = obj(cm.anxiety); return join([cm.state, ax ? join([str(ax.target, 20), str(ax.direction, 6)], "・") : null, str(cm.hesitation, 20)], "／"); })(),
     ...(composeDecidedOn() ? {
-      near: str(m.near_opinion, 120),
+      near: str(nearOpinionTextOf(m), 120), // #1793: on＝意見の番だけの読む側の1行（off は今の meta.near_opinion＝符号のまま）
       latentKind: latentKindLine(latent4?.feeling ? latentKindOf(latent4.feeling) : latentKindOf(str(obj(m.three_layer)?.worry, 60) ?? str(obj(obj(m.customer_mindset)?.anxiety)?.target, 20) ?? "")),
       latentFive: (() => { const l = obj(m.latent_five); if (!l) return null; return join([str(obj(l.concern)?.text, 40) ? `気がかり ${str(obj(l.concern)?.text, 40)}` : null, str(obj(l.reason)?.text, 40) ? `なぜ ${str(obj(l.reason)?.text, 40)}` : null, str(obj(l.expect)?.text, 40) ? `この依頼での想定 ${str(obj(l.expect)?.text, 40)}` : null, str(obj(l.feeling)?.kind, 6) ? `気持ち ${str(obj(l.feeling)?.kind, 6)}${str(obj(l.feeling)?.strength, 6) ? `・${str(obj(l.feeling)?.strength, 6)}` : ""}` : null], "／"); })(),
     } : {}),
@@ -347,7 +348,7 @@ export function composeContextLines(c: ComposeContext): string[] {
   // 2026-11-13 作業員22（COMPOSE_DECIDED）: 潜在の下の種類・5段・近い番の意見（値がある時だけ）
   if (c.latentKind) L.push(`- 潜在の下の種類（ブレインの読み）: ${c.latentKind}`);
   if (c.latentFive) L.push(`- 潜在の5段（作業員16）: ${c.latentFive}`);
-  if (c.near) L.push(`- 近い番の意見（竹内さんの似た番）: ${c.near}`);
+  if (c.near) L.push(`${NEAR_OPINION_PLAN_ROW}${c.near}`); // 12/26 W1（#1793）: 頭は near-opinion-line の1つ（字は今と同じ「- 近い番の意見（竹内さんの似た番）: 」）
   if (c.judgeNext) L.push(`- 次の行き先（ブレイン・道の後）: ${c.judgeNext}`);
   if (c.held) L.push(`- 答えられるのに確かめる約束にしかけた問い（材料で答える）: ${c.held}`);
   if (c.lead) L.push(`- 直前のこちらの誘導（${c.lead.kind}）への答え: ${c.lead.answer}${c.lead.answer === "応じた" ? "＝同じ誘導を繰り返さず一段進める" : ""}`);
@@ -799,7 +800,7 @@ export const HANDOFF_FIELDS: readonly HandoffField[] = [
   { key: "reply_direction(誘導先)", label: "方向の文の誘導先", carried: "plan", values: (m) => { const d = leadFromDirection(m.reply_direction); return d && d !== "none" ? [LEAD_TO_JA[d]] : []; } },
   { key: "compose.intent.next", label: "次にしてほしい事（構成の意図）", carried: "plan", values: () => [] },
   // 2026-11-13 作業員22（COMPOSE_DECIDED=on の時だけ注記に出る＝off の時は値を出さない）
-  { key: "near_opinion", label: "近い番の意見", carried: "plan", values: (m) => (composeDecidedOn() ? sv(m.near_opinion, 120) : []) },
+  { key: "near_opinion", label: "近い番の意見", carried: "plan", values: (m) => (composeDecidedOn() ? sv(nearOpinionTextOf(m), 120) : []) }, // #1793: 設計図の near と同じ口
   // 2026-11-12 作業員22（BRAIN_JUDGE_BASIS_NEXT・既定 off）: 判断の根拠のメモの次の行き先・答えられるのに約束にしかけた問い
   { key: "judge_next", label: "ブレインの次の行き先・答えられるのに約束にしかけた問い", carried: "plan", values: (m) => { const j = obj(m.judge_next); if (!j) return []; const d = typeof j.dest === "string" ? JUDGE_DEST_JA[j.dest] : null; return [...(d ? [d] : []), ...(j.held === true ? sv(j.quote, 30) : [])]; } },
   { key: "turn_aims", label: "この番の目的・次の2〜3番の狙い・入れる仕込み", carried: "other", by: "受け渡し（conductor-handoff の handoffNote・TURN_AIMS_AFTER）", values: () => [] },
@@ -823,6 +824,10 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   judge_next: "plan",
   // 2026-11-13 作業員22: 近い番の意見（CONDUCTOR_NEAR_OPINION 既定 on）を設計図の読みの行へ（COMPOSE_DECIDED=on の時だけ出る）
   near_opinion: "plan",
+  // 2026-12-26 作業員W1（#1789）: 近い番の意見の読みが空の番の、先に終えた側（時計か空の理由か・記録だけ＝digest.noe）は文に渡さない
+  near_opinion_end: "none",
+  // 2026-12-26 作業員W1（#1793）: 意見の番だけの読む側の1行は、この設計図の near_opinion の行が運ぶ（読む口 near-opinion-line.nearOpinionTextOf・NEAR_OPINION_LINE_TO_COMPOSE=on の時）
+  near_opinion_line: "other",
   // 2026-11-12 作業員22: 作業員16 の今と後・読みの候補・受け取られ方（どれも既定 off・道の前の事実の欄＝判断のブレインが読む）と、
   //   判断の順番の型の記録（CHECK_ORDER_TABLE・配分が読む）は記録の欄＝文の統括には渡さない（作業員10 の文の型の表が型の id を読む時に plan にする）
   now_vs_later: "other", read_candidates: "other", read_handoff: "other", our_send_uptake: "other",
@@ -837,6 +842,8 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   owner_book_cards: "none",
   // 2026-11-13 作業員22: 届いたかの確かめ（DELIVERY_CHECK・記録だけ）
   delivery_check: "none",
+  // 2026-12-25 作業員W2（統括役の決め (a)）: 統括の判断書 v1（CONDUCTOR_DECISION_RECORD・記録だけ）＝文の統括には渡さない（段2 で読む側を決める時に plan にする）
+  conductor_decision: "none",
   // 2026-11-15 作業員L: 判断の根拠のメモの記録だけの形（BRAIN_JUDGE_BASIS=shadow）と、材料どうしの食い違いの見張り（BRAIN_MATERIAL_CLASH=shadow）＝どちらも記録だけ・文に渡さない
   judge_basis_rec: "none", material_clash: "none", cancel_wide_shadow: "none", material_marks: "none", apply_route: "none", turn_aims_after: "none", conductor_lessons: "none", // 2026-11-21 作業員L: 作業員M（#467）の記録の欄が受け口に無く、テストが落ちていた＝記録だけの欄として none conductor_lessons: "none",
   // 2026-11-15 作業員L: 今の状況の記録（BRAIN_SITUATION_TIMELINE）＝まず記録の欄。書き手への渡し方は試験の後に決める
@@ -869,6 +876,9 @@ export const BRAIN_FIELD_ROUTE: Readonly<Record<string, "plan" | "other" | "none
   //   検索の形（search-mode-brain）・こだわりの地図（pref-map-brain・物件の判断）・AIX の欠け（aix-missing-brain）は記録と別の口が読む。
   //   言い直した項目は scope-add-repair（条件の保存の直し）が読む。書き手の「〜も含めて」は condition_change_type／scope から今どおり出る
   search_mode_brain: "none", search_mode: "none", pref_map_brain: "none", pref_map: "none", aix_missing: "none", condition_change_items: "none",
+  // 2026-12-31 4時台 作業員W1（#2003 L2 の4段目・統括役 12/30 21時台の決め＝案1）: 判断する道ごとの答え（route_fit）は書き手に渡さない。夜の数えで向かう道と誘導先・実際の次の駅を比べ、
+  //   5段目で設計図に1行（plan）を足すかは統括役が決める（向かう道が誘導先より 5pt 以上当たり、誘導先との一致が8割未満の時）
+  route_fit: "none",
 };
 const nz = (t: string) => t.normalize("NFKC").replace(/\s+/g, "");
 /** ブレインに値があるのに設計図の注記に出ない欄（AIX の主の番・注記が空の番は数えない） */

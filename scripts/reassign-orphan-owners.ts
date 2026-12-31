@@ -4,6 +4,7 @@
 //   既定は見るだけ（--dry）。--write で書き換える（前の持ち主は next_step の頭に「（前の持ち主 X）」で残す）。閉じた行（done・dropped）は触らない
 // 実行: npx tsx --env-file=.env.local scripts/reassign-orphan-owners.ts [--write]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 
 export const AREA_OWNER: Readonly<Record<string, "作業員A" | "作業員L">> = {
   "ブレイン": "作業員A", "AIX": "作業員A", "2通": "作業員A", "2通目": "作業員A", "物件出し": "作業員A", "画像": "作業員A", "image": "作業員A", "道": "作業員A",
@@ -26,7 +27,8 @@ export const isLiveOwner = (o: string | null) => !o || /^統括役$/.test(o) || 
 if (require.main === module) (async () => {
   const write = process.argv.includes("--write");
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-  const { data, error } = await sb.from("work_items").select("id, title, area, owner, next_step, stage").not("stage", "in", "(done,dropped)").limit(3000);
+  // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む
+  const { data, error } = await fetchAllRowsResult<{ id: number; title: string; area: string | null; owner: string | null; next_step: string | null; stage: string }>((a, b) => sb.from("work_items").select("id, title, area, owner, next_step, stage").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "reassign-orphan-owners work_items", enabled: true });
   if (error) throw new Error(error.message);
   const rows = ((data ?? []) as Array<{ id: number; title: string; area: string | null; owner: string | null; next_step: string | null; stage: string }>).filter((r) => !isLiveOwner(r.owner));
   const plan = rows.map((r) => ({ ...r, to: ownerFor(r.area, r.title) }));

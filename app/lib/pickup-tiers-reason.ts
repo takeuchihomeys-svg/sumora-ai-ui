@@ -140,7 +140,7 @@ export function areaExtraNote(t: ConditionTiers | null | undefined, wards: Reado
  *   D の tierFitOf（物件が第何の段に合うか）を、AIX の文の材料の事実の1行にする。帖数・㎡の読んだ数字は出さない（竹内さんの答え 12/02 午後）
  */
 export function tierFitSummary(t: ConditionTiers | null | undefined, layouts: ReadonlyArray<string | null | undefined>): string {
-  if (!t || !Array.isArray(t.tiers) || t.tiers.length < 2) return ""; // 段が1つなら「第一に合う」だけで材料にならない
+  if (!t || !Array.isArray(t.tiers) || t.tiers.filter((x) => x.rank !== 3).length < 2) return ""; // 段が1つなら「第一に合う」だけで材料にならない（2026-12-28 #2024 ③: 段3＝第三希望は第三希望の行の材料・数えない）
   const counts = new Map<TierFitCode, number>();
   for (const l of layouts) {
     if (!l) continue;
@@ -220,7 +220,7 @@ export async function pickupTiersReasonFor(
     const t = await load(sb, String(o.customerId));
     // 間取りの出所を足すのは、段が2つある時だけ（第二の段の理由が出うる時だけ読む＝無駄に読まない）
     const extraLayouts: string[] = [];
-    const twoTiers = !!t && Array.isArray(t.tiers) && t.tiers.length >= 2;
+    const twoTiers = !!t && Array.isArray(t.tiers) && t.tiers.filter((x) => x.rank !== 3).length >= 2;
     if (twoTiers && !o.layouts.some(Boolean) && tiersIntendedLayoutsOn()) {
       const rows = await (deps?.audits ?? (async (s: SupabaseClient, id: string) => {
         const { data } = await s.from("search_audits").select("filled, intended, status").eq("property_customer_id", id)

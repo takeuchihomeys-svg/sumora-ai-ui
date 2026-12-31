@@ -80,7 +80,7 @@ console.log("■ 3. 失敗の道（リセットが押せない・読み直せな
   ok("リセットの失敗の道は5本（見えるまで待つ／見えないまま止める／返事が遅れた／保険（確かめ→押し直し1回）／止まる）", resetBr === "b_reset_hidden_stop,b_reset_hidden_wait,b_reset_insure,b_reset_late,b_reset_stop", resetBr);
   ok("見えるまで待つ道は、見えたらリセット（親の手）へ戻る＝押す", flowNode("b_reset_hidden_wait")!.next.join() === "reset");
   ok("10分見えない道は止まり（次のお客さんへ進まない）", flowNode("b_reset_hidden_stop")!.kind === "stop" && flowNode("b_reset_hidden_stop")!.next.length === 0);
-  ok("読み直しの分かれ道は2本（飛ばす／第2希望でもう1回）", branchesOf("api_reload").map((b) => b.id).sort().join() === "b_api_skip,b_tier2");
+  ok("読み直しの分かれ道は8本（飛ばす／第2希望／次の手を聞く／広げて／第二／第三／待つ／選択の入口）", branchesOf("api_reload").map((b) => b.id).sort().join() === "b_api_skip,b_next_ask,b_next_second,b_next_third,b_next_wait,b_next_widen,b_select_check,b_tier2");
   ok("第2希望の道は次客と同じ読み直しへ戻る（新しい手を作らない）", flowNode("b_tier2")!.next.join() === "api_reload" && flowNode("b_tier2")!.parent === "api_reload");
   ok("第2希望の文は「次のお客さんへ移る時と同じ流れ」と言う", /次のお客さんへ移る時と全く同じ流れ/.test(flowNode("b_tier2")!.playbook || ""));
   ok("第2希望は送れた件数が5未満の時で、終わったら次のお客さんへ", /retry\.minResults（既定5）未満/.test(flowNode("b_tier2")!.when || "") && /そのあとは次のお客さんへ移る/.test(flowNode("b_tier2")!.playbook || ""));
@@ -92,6 +92,19 @@ console.log("■ 3. 失敗の道（リセットが押せない・読み直せな
   }));
   ok("読めなかった客は飛ばす（古い条件で検索しない）と文に書いてある", /古い条件では検索せず/.test(flowNode("b_api_skip")!.playbook || ""));
   ok("押した跡があれば、もう1回押さずに先へ進むと文に書いてある", /もう1回押さない/.test(flowNode("b_reset_late")!.playbook || ""));
+}
+
+console.log("■ 3b. サーバーの次の手（property-search-next・AIX 選択／自動）");
+{
+  // b_next_ask の行き先は 広げて／第二／第三／待つ／次のお客さん（done・hold）
+  ok("b_next_ask の行き先は 広げて／第二／第三／待つ／読み直し", ["b_next_widen", "b_next_second", "b_next_third", "b_next_wait", "api_reload"].every((x) => flowNode("b_next_ask")!.next.includes(x)) && flowNode("b_next_ask")!.next.length === 5);
+  ok("b_next_wait は待ってから聞き直す（b_next_ask へ戻る）", flowNode("b_next_wait")!.next.join() === "b_next_ask" && /最大10分/.test(flowNode("b_next_wait")!.when || ""));
+  ok("広げて／第二／第三は 次のお客さんの読み直し（api_reload）へ戻る（新しい手を作らない）", ["b_next_widen", "b_next_second", "b_next_third"].every((id) => flowNode(id)!.next.join() === "api_reload" && flowNode(id)!.parent === "api_reload"));
+  ok("AIX（選択）の入口は 選ばれていれば検索（fill）・無ければ次のお客さん（api_reload）", ["fill", "api_reload"].every((x) => flowNode("b_select_check")!.next.includes(x)) && /同じ人の中の第2の段/.test(flowNode("b_select_check")!.when || ""));
+  ok("b_tier2 の when に3つの条件（enabled:true でない・AIX（自動）だけ・子の行が無い）がある",
+    /enabled:true でない時だけ/.test(flowNode("b_tier2")!.when || "") && /AIX（自動）の回の時だけ/.test(flowNode("b_tier2")!.when || "") && /子の行が無い時だけ/.test(flowNode("b_tier2")!.when || ""));
+  ok("客完了の文に「API が enabled:true の時はサーバーに次の手を聞く（b_next_ask）」がある", /API が enabled:true の時は、この判断をせずサーバーに次の手を聞く（b_next_ask）/.test(flowNode("customer_done")!.playbook || ""));
+  ok("新しい分かれ道は全部 客完了 → リセット に合流する", ["b_next_ask", "b_next_widen", "b_next_second", "b_next_third", "b_next_wait", "b_select_check"].every((id) => canReach(id, "customer_done")));
 }
 
 console.log("■ 4. 割り込み（どの段でも起きうる回復）");

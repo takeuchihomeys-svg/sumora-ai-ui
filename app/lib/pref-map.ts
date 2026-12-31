@@ -26,7 +26,7 @@ export const PREF_KEY_JA: Record<PrefKey, string> = {
   equipment: "設備", move_in: "入居時期", initial_cost: "初期費用", commute: "通勤", pet: "ペット", other: "その他",
 };
 const STRENGTHS: ReadonlyArray<Strength> = ["must", "first", "second", "ng", "unsure"];
-const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", ng: "NG", unsure: "要確認" };
+const STRENGTH_JA: Record<Strength, string> = { must: "必須", first: "第一", second: "第二", third: "第三", ng: "NG", unsure: "要確認" };
 
 export type PrefItem = {
   item: PrefKey;
@@ -131,7 +131,8 @@ export function samePrefMap(a: PrefMap | null | undefined, b: PrefMap | null | u
 /** 決定論の読み（condition-tiers の parts）を、項目ごとの強さにまとめる（材料の1行と食い違いの比べに使う）。
  *  同じ項目に強さが2つ以上ある時は、強い方（ng > must > unsure > first > second）を代表にし、全部を texts に残す */
 export type RuleItem = { item: PrefKey; strength: Strength; texts: string[] };
-const RANK: Record<Strength, number> = { ng: 5, must: 4, unsure: 3, first: 2, second: 1 };
+// 2026-12-28 統括役（#2024 ③ の型の追いつき）: third（お客様が「第三希望」と書いた段）は第二より弱い＝一番下。third の部品は SECOND_PREF_CUSTOMER_ONLY の時だけ作られる（off は今まで通り）
+const RANK: Record<Strength, number> = { ng: 5, must: 4, unsure: 3, first: 2, second: 1, third: 0 };
 export function prefMapRuleItems(parts: ReadonlyArray<Pick<CondPart, "item" | "strength" | "text">> | null | undefined): RuleItem[] {
   const by = new Map<PrefKey, RuleItem>();
   for (const p of parts ?? []) {
@@ -208,5 +209,7 @@ export function keepExtrasOf(ct: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (o.search_mode && typeof o.search_mode === "object") out.search_mode = o.search_mode;
   if (o.pref_map && typeof o.pref_map === "object") out.pref_map = o.pref_map;
+  // 2026-12-27 統括役（SECOND_PREF_CHILD）: 第二希望の行の印（項目ごとの状態と根拠・second-pref-child.ts）も段の作り直しで消さない
+  if (o.second_pref && typeof o.second_pref === "object") out.second_pref = o.second_pref;
   return out;
 }

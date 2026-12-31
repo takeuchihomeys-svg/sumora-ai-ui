@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/design-knowledge-curation.test.ts（自己完結・env 不要。全 OK で exit 0）
 import {
   findDuplicates, findDecisionConflicts, decisionRow, similarPairs, parseSimilar, maskForLlm, looksMojibake, mojibakeFields, isDraftKbRow, buildDigest, areasOf, pickKeeper,
-  DECISIONS, type KbRow,
+  DECISIONS, isCrossRule, CROSS_HEADING, digestLine, DIGEST_RULE, type KbRow,
 } from "../design-knowledge-curation";
 
 let passed = 0, failed = 0;
@@ -85,6 +85,37 @@ console.log("── ④ 分野ごとのまとめ");
   t("他の分野の行は入れない", !d.markdown.includes("見積書の割引") && d.ids.length === 1);
   t("竹内さんの決定の一覧を先頭に出す", /## 竹内さんの決定/.test(d.markdown) && d.markdown.includes("待ち合わせ場所＝内覧日が決まった時点で1件目"));
   t("分野は札と題の語で決まる", areasOf(row({ title: "初期費用の分割はカード払い", tags: [] })).includes("費用") && areasOf(row({ title: "x", tags: ["Chrome拡張"] })).includes("拡張"));
+}
+
+console.log("── ⑤ 横断の決まり（どの分野にも当たらない P1・2026-12-25 作業員W1 台帳 #1701 (i)・統括役 12/25 10:07）");
+{
+  const NOW = "2026-12-25T00:00:00Z";
+  const P0_HEAD = "## ★ 絶対・最優先（P0・全部の分野で先に守る）", P1_HEAD = "## 今の決まり（P1・新しい順）";
+  const p0 = row({ title: "【絶対・最優先】作り物の一番上の決まり", tags: ["絶対・最優先"], priority: 0, created_at: "2026-12-20T00:00:00Z" });
+  const crNew = row({ title: "【決定】統括の作り物の決め（新しい）", tags: ["統括"], priority: 1, created_at: "2026-12-24T00:00:00Z" });
+  const crOld = row({ title: "【決定】試験の作り物の決め（古い）", tags: ["試験"], priority: 1, created_at: "2026-12-10T00:00:00Z" });
+  const est = row({ title: "【決定】見積書の作り物の決め", tags: ["見積書"], priority: 1, created_at: "2026-12-22T00:00:00Z" });
+  const p2 = row({ title: "作り物の型（分野なし・P2）", tags: ["汎用"], priority: 2, created_at: "2026-12-23T00:00:00Z" });
+  const ret = row({ title: "【決定】退役した作り物（分野なし）", tags: ["統括"], priority: 1, is_current: false, created_at: "2026-12-23T00:00:00Z" });
+  const rows = [p0, crOld, est, p2, ret, crNew];
+  t("自己点検: 作り物の横断の行は本当にどの分野にも当たらない（前の buildDigest＝分野に当たる行だけ、ではどのまとめにも入らない）", areasOf(crNew).length === 0 && areasOf(crOld).length === 0 && areasOf(est).includes("見積書"));
+  t("isCrossRule: 分野なしの現行 P1 だけ（P0・分野あり・P2・退役は違う）", isCrossRule(crNew) && isCrossRule(crOld) && !isCrossRule(p0) && !isCrossRule(est) && !isCrossRule(p2) && !isCrossRule(ret));
+  for (const area of ["見積書", "内覧", "AIX"]) {
+    const d = buildDigest(rows, area, NOW);
+    const L = d.markdown.split("\n");
+    const c = L.indexOf(CROSS_HEADING), h0 = L.indexOf(P0_HEAD);
+    t(`${area}: 横断の節は ★P0 の節の次・新しい順・退役と P2 は出ない`, h0 > 0 && c > h0 && L[c + 1] === digestLine(crNew) && L[c + 2] === digestLine(crOld) && L[c + 3] === "" && !d.markdown.includes(ret.title) && !d.markdown.includes(p2.title), L.slice(0, 14));
+    t(`${area}: ids は ★P0 → 横断 の順で始まる`, JSON.stringify(d.ids.slice(0, 3)) === JSON.stringify([p0.id, crNew.id, crOld.id]), d.ids);
+  }
+  const Le = buildDigest(rows, "見積書", NOW).markdown.split("\n");
+  t("見積書: 分野の P1 は横断の後の P1 の節（横断の節には入れない）", Le.indexOf(P1_HEAD) > Le.indexOf(CROSS_HEADING) && Le[Le.indexOf(P1_HEAD) + 1] === digestLine(est) && Le.filter((x) => x === digestLine(est)).length === 1, Le);
+  t("内覧: 分野の P1 が無くても横断は出る・見積書の行は出ない", buildDigest(rows, "内覧", NOW).markdown.includes(digestLine(crNew)) && !buildDigest(rows, "内覧", NOW).markdown.includes(est.title));
+  const many = Array.from({ length: DIGEST_RULE.decisions + 1 }, (_, i) => row({ title: `【決定】横断の作り物 ${i}`, tags: ["統括"], priority: 1, created_at: new Date(Date.parse("2026-12-24T00:00:00Z") - i * 3_600_000).toISOString() }));
+  const dm = buildDigest([...many].reverse(), "内覧", NOW);
+  const Lm = dm.markdown.split("\n"), cm = Lm.indexOf(CROSS_HEADING);
+  t(`多い時は新しい ${DIGEST_RULE.decisions}本・残りは数だけ（kb.ts で引く）`, Lm[cm + 1] === digestLine(many[0]) && Lm[cm + DIGEST_RULE.decisions] === digestLine(many[DIGEST_RULE.decisions - 1]) && Lm[cm + DIGEST_RULE.decisions + 1] === "- （ほか 1本・古い方は `scripts/kb.ts --max-p=1` で引く）" && !dm.markdown.includes(digestLine(many[DIGEST_RULE.decisions])), Lm.slice(cm, cm + 3));
+  t("多い時: ids に出した行だけ（数だけの行は入れない）", many.slice(0, DIGEST_RULE.decisions).every((r) => dm.ids.includes(r.id)) && !dm.ids.includes(many[DIGEST_RULE.decisions].id));
+  t("横断の行が無ければ節を出さない", !buildDigest([p0, est, p2, ret], "見積書", NOW).markdown.includes(CROSS_HEADING));
 }
 
 console.log("── 自動の案は現行で入れない（2026-11-23 穴 220c82f2・3670be9d）");

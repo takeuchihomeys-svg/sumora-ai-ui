@@ -18,9 +18,13 @@ export const INBOX_PREFIX = "line-webhook-inbox/pending/";
 /** 入れ直しの印（受け口がこの見出しを見たら、時刻を LINE の event.timestamp にし、ついでの入れ直しはしない） */
 export const REPLAY_HEADER = "x-line-inbox-replay";
 
-/** 置き場の鍵（private の置き場の LINE_INBOX_BLOB_TOKEN が先・無ければ今の BLOB_READ_WRITE_TOKEN） */
+/**
+ * 置き場の鍵（private の置き場の LINE_INBOX_BLOB_TOKEN が先・次に LINE_INBOX_READ_WRITE_TOKEN・無ければ今の BLOB_READ_WRITE_TOKEN）。
+ * 12/23: private の置き場 store_kkTLhuMUmFueEiir（sumora-line-inbox-private・hnd1）を Vercel の画面でプロジェクトにつなぐ時、
+ *   名前の頭を LINE_INBOX にすると Vercel が LINE_INBOX_READ_WRITE_TOKEN を作る（竹内さんの決め 513d8544）。手で入れた LINE_INBOX_BLOB_TOKEN が先
+ */
 export function inboxBlobToken(env: Env = envOf()): string {
-  return (env.LINE_INBOX_BLOB_TOKEN ?? "").trim() || (env.BLOB_READ_WRITE_TOKEN ?? "").trim();
+  return (env.LINE_INBOX_BLOB_TOKEN ?? "").trim() || (env.LINE_INBOX_READ_WRITE_TOKEN ?? "").trim() || (env.BLOB_READ_WRITE_TOKEN ?? "").trim();
 }
 export function lineInboxOn(env: Env = envOf()): boolean {
   return (env.LINE_WEBHOOK_INBOX ?? "").trim().toLowerCase() !== "off" && !!inboxBlobToken(env);

@@ -14,11 +14,12 @@ process.env.CLAUDE_SWITCH_AT_USD = "300";
 let spendTokens = 200_000_000; // Claude の行（2つの枠の決めでは Claude の線は見ない）
 let openaiTokens = 0; // 2026-11-25 2つの枠: OpenAI の使用額（gpt-6.2-sol 入力 $2/M）
 const calls = { openai: 0, deepseek: 0, anthropic: 0 };
+let openaiFail = false; // 2026-12-25 W1（#1679）: OpenAI の失敗で Claude に戻るかを見る
 const bodies: string[] = [];
 const stub = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
   const okJson = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
-  if (url.includes("api.openai.com")) { calls.openai++; bodies.push(String(init?.body ?? "")); return okJson({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
+  if (url.includes("api.openai.com")) { calls.openai++; bodies.push(String(init?.body ?? "")); if (openaiFail) return new Response("busy", { status: 500 }); return okJson({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
   if (url.includes("api.deepseek.com")) { calls.deepseek++; return okJson({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
   if (url.includes("/rest/v1/llm_usage_logs")) return okJson([
     { id: 1, model: "claude-sonnet-5-5", input_uncached: spendTokens, cache_read: 0, cache_write: 0, cache_write_5m: 0, cache_write_1h: 0, output_tokens: 0, created_at: new Date().toISOString(), status: 200 },
@@ -87,8 +88,11 @@ async function main() {
   assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "★ 時刻の線 blocked の書き手 → OpenAI");
   reset(); await send("reply_generate", { ...CONV, [recorder.LLM_CUTOFF_HEADER]: "all" });
   assert.deepEqual(calls, { openai: 0, deepseek: 1, anthropic: 0 }, "歯止めの無い書き手は今まで通り DeepSeek");
+  // 2026-12-25 W1（#1679）: 本番のブレインを回さないのは Claude の線の手前（またはスイッチ off）の時だけ。この試験の Claude の使用は線の上＝スイッチを止めて今まで通りを見る
+  process.env.BUDGET_OVER_LINE_OPENAI = "off";
   reset(); await send("brain_fresh", POST);
   assert.equal(calls.openai + calls.deepseek, 0, "本番のブレインは回さない（Claude）");
+  delete process.env.BUDGET_OVER_LINE_OPENAI;
 
   // ── =off: 歯止めの番は今まで通り Claude（DeepSeek にも OpenAI にも出ない）
   process.env.LLM_BUDGET_PII_TO_OPENAI = "off";
@@ -100,6 +104,34 @@ async function main() {
   assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "=off: 審査の事情 → Claude（前の直し）");
   delete process.env.LLM_BUDGET_PII_TO_OPENAI;
 
+  // ── 2026-12-25 W1（#1679・竹内さん 12/24「クロード超えそうならオープン AI でお願い」）: Claude の使用（この試験は $600）が線（$190）の上＝Claude に行く番を OpenAI へ
+  reset(); await send("brain_fresh", CONV);
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "★ 線の上: 本番のブレイン → OpenAI");
+  reset(); await send("brain_fresh", POST);
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "★ 線の上: 申込以降のブレイン → OpenAI（11/25 の決め）");
+  reset(); await send("aix_template", CONV);
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "★ 線の上: AIX の文 → OpenAI");
+  reset(); await send("reply_generate", { ...CONV, [recorder.LLM_CUTOFF_HEADER]: "all" });
+  assert.deepEqual(calls, { openai: 0, deepseek: 1, anthropic: 0 }, "★ 線の上でも DeepSeek に回る書き手は DeepSeek のまま（替えるのは Claude に行く番だけ）");
+  reset(); await send("reply_generate", { ...CONV, [recorder.LLM_CUTOFF_HEADER]: "all" }, SCREEN);
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 0 }, "★ 線の上: 審査の事情で Claude に戻る書き手 → OpenAI（DeepSeek には出さない）");
+  assert.ok(/"reasoning_effort":"medium"/.test(bodies[0] ?? ""), "線の上の書き手も Sol medium（v2-note-med）");
+  reset(); await send("resolve_area", CONV);
+  assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "線の上でもスタッフが画面で待つ係は Claude");
+  reset(); await globalThis.fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "content-type": "application/json", [recorder.LLM_ACTION_HEADER]: "brain_fresh", ...CONV },
+    body: JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 50, system: "テスト", messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } }, { type: "text", text: "写真です" }] }] }) });
+  assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "線の上でも画像つきは Claude");
+  openaiFail = true; reset(); await send("brain_fresh", CONV); openaiFail = false;
+  assert.deepEqual(calls, { openai: 1, deepseek: 0, anthropic: 1 }, "★ 線の上: OpenAI の失敗は Claude に戻す");
+  process.env.LLM_BUDGET_PII_TO_OPENAI = "off";
+  reset(); await send("brain_fresh", POST);
+  assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "線の上でも LLM_BUDGET_PII_TO_OPENAI=off なら申込以降は Claude");
+  delete process.env.LLM_BUDGET_PII_TO_OPENAI;
+  process.env.BUDGET_OVER_LINE_OPENAI = "off";
+  reset(); await send("aix_template", CONV);
+  assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "BUDGET_OVER_LINE_OPENAI=off で止まる");
+  delete process.env.BUDGET_OVER_LINE_OPENAI;
+
   // ── 2026-11-25 2つの枠: OpenAI の枠いっぱい（$100 の 95% 以上）＝OpenAI に回らない＝歯止めの番は Claude・DeepSeek には決して出ない
   openaiTokens = 50_000_000; resetBudgetCache(); await monthSums(sbTest as never); // gpt-6.2-sol 5千万トークン×$2/M＝$100
   reset(); await send("conductor_intake");
@@ -110,6 +142,8 @@ async function main() {
   assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "★ OpenAI の枠いっぱいの時刻の線 → Claude");
   reset(); await send("reply_generate", { ...CONV, [recorder.LLM_CUTOFF_HEADER]: "all" }, SCREEN);
   assert.equal(calls.deepseek, 0, "★ 審査の事情は DeepSeek に出さない");
+  reset(); await send("brain_fresh", CONV);
+  assert.deepEqual(calls, { openai: 0, deepseek: 0, anthropic: 1 }, "★ OpenAI の枠いっぱい: 線の上でもブレインは Claude に戻る（本番の線で止める）");
   console.log("llm-budget-on-privacy: ok");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

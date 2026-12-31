@@ -51,6 +51,13 @@ export function stagedOnNamesInCode(code: string): string[] {
   if (/\bstagedOn\(\s*[A-Za-z_][\w.]*\[/.test(code) && !code.includes("export const STAGED_SWITCHES")) {
     for (const m of code.matchAll(/\bname\s*:\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) out.add(m[1]);
   }
+  // 2026-12-23 統括役（main で赤のままだった点検の直し）: 名前を同じファイルの定数に置いて読む形
+  //   （const X_SWITCH = "NAME"; stagedOnGlobal(X_SWITCH, env)・W1 の AIX_PICKER_MOVE_1219）も段階で読む物に数える。
+  //   引数の変数（stagedOn(name, env) の name）は定数が無いので数えない
+  for (const m of code.matchAll(/\b(?:stagedOn(?:Global)?|clientStagedOnFor)\(\s*([A-Za-z_]\w*)\s*[,)]/g)) {
+    const c = code.match(new RegExp(`\\bconst\\s+${m[1]}\\s*(?::\\s*[\\w.]+\\s*)?=\\s*["'\`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'\`]`));
+    if (c) out.add(c[1]);
+  }
   return [...out].sort();
 }
 export function scanStagedOnNames(dir: string): string[] {

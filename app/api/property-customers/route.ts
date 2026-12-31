@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadConditionTiers, switchStageCtxForCustomer } from "@/app/lib/condition-tiers-server";
-import { enterSwitchStage, stagedOn } from "@/app/lib/switch-stage";
+import { enterSwitchStage, loadSwitchStageCtx, stagedOn } from "@/app/lib/switch-stage";
 import { ngPointsForSearch, type NgRow } from "@/app/lib/ng-points-grounding-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
@@ -11,7 +11,9 @@ import { CLEAR_MANUAL_UPDATE_DAYS } from "@/app/lib/search-update-days";
 import { lastSearchConditionChanges } from "@/app/lib/search-update-days-server";
 import { FOCUS_TTL_MS } from "@/app/lib/search-focus";
 import { areaModeForApi } from "@/app/lib/area-note-fresh";
-import { parseListPage, convLatestMap, orderIdsByActivity, slicePage, lastActivityMs, parentConvIdsToFetch, type ActivityRow } from "@/app/lib/customer-list-page";
+import { listStoredTiersOf } from "@/app/lib/condition-tiers-store";
+import { secondPrefCustomerOnlyOn } from "@/app/lib/condition-tiers";
+import { parseListPage, lastActivityMs, parentConvIdsToFetch, loadListPage, type ActivityRow } from "@/app/lib/customer-list-page";
 import { storeDesiredAreaStationsFor, desiredAreaStationsOnFor, storeFloorPlanColumnFor } from "@/app/lib/desired-area-stations-server";
 
 // 条件変更履歴の追跡対象フィールド（condition-history.ts の TRACKED と同一）
@@ -146,6 +148,8 @@ function toListRow(c: PcRow, convMap: Map<string, ConvRow>, focusMap: ReturnType
   o.list_view = true; // 一覧の軽い形の印（拡張はお客様を開く時に ?id= で全部を取り直す）
   // 2026-12-05 作業員L 2代目（FORM_AREA_NOTE）: 範囲を書いた後に desired_area が変わった行は area_mode を返さない（拡張の自動の補正に任せる・area-note-fresh）
   if ("area_mode" in o) o.area_mode = areaModeForApi(c as never);
+  // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・既定 off）: 保存した段が古い作り方（推測の第二を含みうる）の時は一覧でも第二の段を見せない（?id= と同じ考え・listStoredTiersOf）
+  if (o.condition_tiers) o.condition_tiers = listStoredTiersOf(o.condition_tiers, secondPrefCustomerOnlyOn());
   return o;
 }
 /**
@@ -160,6 +164,16 @@ async function withConditionChangedAt<T extends object>(rows: T[], ids: string[]
     for (const r of rows) (r as Record<string, unknown>).condition_changed_at = m.get(String((r as { id?: unknown }).id ?? "")) ?? null;
   } catch (e) { console.warn("[property-customers] condition_changed_at skipped:", e instanceof Error ? e.message : String(e)); }
   return rows;
+}
+
+/**
+ * 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off・竹内さん 12/27「○○さん（第一希望）　○○さん（第二希望）のように」KB 05e032a2）:
+ *   一覧と1人の行に第一希望・第二希望の印（pref_label・display_name・second_pref_child_id・second_pref_parent_id・second_pref_hold・second_pref_parent_status）。
+ *   第二希望の行の status は第一希望の行が止まっている状態（申込中・検討中 等）ならその状態。off は行をそのまま返す（second-pref-child-server）
+ */
+async function withSecondPref<T extends object>(rows: T[]): Promise<T[]> {
+  const sp = await import("@/app/lib/second-pref-child-server");
+  return (await sp.withSecondPrefFieldsFor(supabase as unknown as SupabaseClient, rows as never)) as unknown as T[];
 }
 
 // ?view=list&limit=N: 最新 N 人（updated_at 順）＋会話から物件検索の印の人（N 人の外でも）。各行に list_head=true（拡張は全員が届くまでの仮の表示に使う）
@@ -187,38 +201,52 @@ async function listHead(n: number) {
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   const focusMap = toFocusMap(focusRows);
-  const out = await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), list_head: true })), rows.map((r) => r.id));
+  const out = await withSecondPref(await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), list_head: true })), rows.map((r) => r.id)));
   return NextResponse.json(out, { headers: { "Cache-Control": "no-store, must-revalidate" } });
 }
 
 // 2026-12-20 作業員W2: ?view=list&limit=50&offset=N — 最後に動きのあった順の N〜N+limit 人だけ（行の形は今の一覧と同じ toListRow）。
 //   並べるために読むのは id・updated_at・parent_customer_id と会話の property_customer_id・updated_at だけ（軽い）。重い列はそのページの人だけ読む
 async function listPage(page: { limit: number; offset: number }) {
-  const focusRows = await loadFocusRows(null);
-  const [{ data: idx, error }, { data: convIdx }] = await Promise.all([
-    supabase.from("property_customers").select("id, updated_at, parent_customer_id").or("status.is.null,status.neq.merged"),
-    supabase.from("conversations").select("property_customer_id, updated_at").not("property_customer_id", "is", null),
-  ]);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  const convAt = convLatestMap((convIdx ?? []) as Array<{ property_customer_id?: string | null; updated_at?: string | null }>);
-  const focusAt = new Map(focusRows.map((f) => [f.property_customer_id, f.requested_at] as const));
-  const ordered = orderIdsByActivity((idx ?? []) as unknown as ActivityRow[], convAt, focusAt);
-  const cut = slicePage(ordered, page);
-  let rows: PcRow[] = [];
-  if (cut.ids.length) {
-    const { data: full, error: e2 } = await supabase.from("property_customers").select(await listColumns()).in("id", cut.ids);
-    if (e2) return NextResponse.json({ error: e2.message }, { status: 500 });
-    const byId = new Map(((full ?? []) as unknown as PcRow[]).map((r) => [r.id, r]));
-    rows = cut.ids.map((id) => byId.get(id)).filter((r): r is PcRow => !!r);
-  }
-  const convIds = [...new Set(rows.flatMap((r) => [r.id, r.parent_customer_id].filter((x): x is string => !!x)))];
-  const { data: convData } = convIds.length
-    ? await supabase.from("conversations").select(LIST_CONV_COLS).in("property_customer_id", convIds)
-    : { data: [] as unknown[] };
-  const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
-  const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
-  const focusMap = toFocusMap(focusRows);
-  const out = await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() })), rows.map((r) => r.id));
+  // 2026-12-23 作業員W2（台帳 #1481・LIST_PAGE_PARALLEL 既定 off）: 読みの並べ方だけを customer-list-page.loadListPage に移した（off＝今までと同じ順番の5回・on＝同時に2回）。返す中身は変えない
+  const t0 = Date.now();
+  // 2026-12-23 作業員W2（台帳 #1481・統括役「入れ物の外で読んでいる」・station-map bdeab349c と同じ型）: 入れ物の外の stagedOn は、その実体が5分以内に
+  //   段の表を読めていた時だけ表の段が効く（冷えた実体・間の空いた実体は env だけ＝off）。表で all にした LIST_PAGE_PARALLEL と、
+  //   この番で読む名前（本番ログ 12/23 21:44 で入れ物の外: COND_CHANGE_UPDATE_14・AREA_MODE_DIST_MORE ほか）が、どの実体でも暖かい実体と同じ答えになるよう、表を読んで入れ物に入ってから段を読む。
+  //   会話 id は渡さない（null）＝入れ物の外の表の読み（SWITCH_NO_CTX_TABLE・all）と同じ答え。pct・yuma の段は今と同じく効かない（新しい状態を作らない）。
+  //   待ちを増やさない: 一番目の読み（物件検索の印）を先に始めてから表を待つ（off は最初の1回・on は同時の4本の1本＝順も中身も同じ）。
+  //   loadFocusRows は失敗を [] で返す（reject しない）ので、待つ間に落ちる事は無い
+  const focusP = loadFocusRows(null);
+  enterSwitchStage(await loadSwitchStageCtx(null));
+  const parallel = stagedOn("LIST_PAGE_PARALLEL");
+  const loaded = await loadListPage<PcRow, ConvRow, FocusRow>({
+    focus: () => focusP,
+    index: async () => {
+      const { data, error } = await supabase.from("property_customers").select("id, updated_at, parent_customer_id").or("status.is.null,status.neq.merged");
+      return { data: (data ?? null) as unknown as ActivityRow[] | null, error };
+    },
+    convIndex: async () => {
+      const { data } = await supabase.from("conversations").select("property_customer_id, updated_at").not("property_customer_id", "is", null);
+      return { data: (data ?? null) as unknown as Array<{ property_customer_id?: string | null; updated_at?: string | null }> | null };
+    },
+    columns: () => listColumns(),
+    full: async (cols, ids) => {
+      const { data, error } = await supabase.from("property_customers").select(cols).in("id", ids);
+      return { data: (data ?? null) as unknown as PcRow[] | null, error };
+    },
+    conv: async (customerIds) => {
+      const { data } = await supabase.from("conversations").select(LIST_CONV_COLS).in("property_customer_id", customerIds);
+      return { data: (data ?? null) as unknown as ConvRow[] | null };
+    },
+  }, page, parallel);
+  if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: 500 });
+  const { rows, convData, convAt, focusAt, cut } = loaded;
+  const convMap = new Map(convData.map((c) => [c.property_customer_id, c]));
+  const acctMap = toAccountsMap(convData);
+  const focusMap = toFocusMap(loaded.focusRows);
+  const condRound = rows.length && stagedOn("COND_CHANGE_UPDATE_14") ? 1 : 0;
+  const out = await withSecondPref(await withConditionChangedAt(rows.map((c) => ({ ...toListRow(c, convMap, focusMap, acctMap), last_activity_at: new Date(lastActivityMs(c as unknown as ActivityRow, convAt, focusAt) || 0).toISOString() })), rows.map((r) => r.id)));
+  try { console.log(JSON.stringify({ tag: "property-customers:list-page", ms: Date.now() - t0, rounds: loaded.rounds + condRound, parallel, rows: rows.length, reread: loaded.reread })); } catch { /* 記録だけ */ }
   return NextResponse.json({
     rows: out, total: cut.total, offset: page.offset, limit: page.limit,
     next_offset: cut.next_offset, has_more: cut.has_more, order: "last_activity",
@@ -268,7 +296,7 @@ export async function GET(req: NextRequest) {
   const convMap = new Map(((convData ?? []) as unknown as ConvRow[]).map((c) => [c.property_customer_id, c]));
   const acctMap = toAccountsMap((convData ?? []) as unknown as ConvRow[]);
   if (listView) {
-    const rows = await withConditionChangedAt(data.map((c) => toListRow(c, convMap, focusMap, acctMap)), null);
+    const rows = await withSecondPref(await withConditionChangedAt(data.map((c) => toListRow(c, convMap, focusMap, acctMap)), null));
     return NextResponse.json(rows, { headers: { "Cache-Control": "no-store, must-revalidate" } });
   }
   const result = data.map((c) => ({
@@ -302,14 +330,23 @@ export async function GET(req: NextRequest) {
     const liveTiers = ct ? await (await import("@/app/lib/condition-tiers-sites")).withTiersSites(supabase as unknown as SupabaseClient, ct) : null;
     // 2026-12-08 作業員L 2代目: 保存した段があれば tiers・retry はそれ（条件を書いた後に作った段＝読みの1か所）。無い・off の時は今まで通りその場の段
     const cst = await import("@/app/lib/condition-tiers-store");
-    const outTiers0 = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn());
+    // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・既定 off）: on の時、古い作り方で保存した段（推測の第二を含みうる）は重ねない（condition-tiers-store.tiersForResponse）
+    const outTiers0 = cst.tiersForResponse(liveTiers as unknown as Record<string, unknown> | null, storedTiers, cst.conditionTiersStoreOn(), { customerOnly: (await import("@/app/lib/condition-tiers")).secondPrefCustomerOnlyOn() });
     // 2026-12-08 夜 作業員D（竹内さんの決め 12/08 夕・AREA_SECOND_TIER・既定 off）: 返す段（保存した段を重ねた後）に段ごとのエリア（tiers[].area）を付ける
     const outTiers = outTiers0 ? await (await import("@/app/lib/area-second-tier")).withAreaSecondTier(supabase as unknown as SupabaseClient, outTiers0 as unknown as import("@/app/lib/condition-tiers").ConditionTiers) : null;
     // 2026-12-09 作業員D（PREF_MAP_TIERS・PREF_MAP_RELAX_ORDER・既定 off）: こだわりの地図（保存した condition_tiers.pref_map）で第二の段を決め、ゆるめる順を付ける。地図なし・off は今のまま
     const outTiersPref = outTiers ? (await import("@/app/lib/pref-map-tiers")).withPrefMapTiers(outTiers as unknown as import("@/app/lib/condition-tiers").ConditionTiers, storedTiers) : null;
     // 2026-12-09 作業員E ⑨（PREF_MAP_AREA_UNREAD・既定 off）: エリアの読めない語の「要確認」の行に地図の強さ（地図なし・off は今のまま）
     const outTiersUnread = outTiersPref ? (await import("@/app/lib/pref-map-area-unread")).withAreaUnreadPrefMap(outTiersPref, storedTiers) : null;
-    if (outTiersUnread) (result[0] as Record<string, unknown>).condition_tiers = outTiersUnread;
+    // 2026-12-27 統括役（SECOND_PREF_CHILD・SECOND_PREF_CUSTOMER_ONLY 既定 off）: 第二希望の行がある第一希望の行は第二の段を外す（同じ人の中で第二へ進まない）・
+    //   第二希望の行は第二の段なし（second_state self）・項目ごとの状態と根拠（second_pref）。off は今まで通り
+    const spSrv = await import("@/app/lib/second-pref-child-server");
+    const outTiersSp = outTiersUnread ? await spSrv.secondPrefTiersForApi(supabase as unknown as SupabaseClient, result[0] as never, outTiersUnread as unknown as Record<string, unknown>) : null;
+    if (outTiersSp) (result[0] as Record<string, unknown>).condition_tiers = outTiersSp;
+    if ((await import("@/app/lib/second-pref-child")).secondPrefChildOn()) {
+      const spm = spSrv.secondPrefForApi(storedTiers);
+      if (spm) (result[0] as Record<string, unknown>).second_pref = spm;
+    }
     // 2026-12-08 作業員L 2代目（竹内さん 12/08 検索の形）: ブレインが決めた検索の形（所在地／駅／段分け・根拠・確かさ・要確認）を保存がある時だけ返す
     const searchMode = cst.storedSearchModeOf(storedTiers);
     if (searchMode) (result[0] as Record<string, unknown>).search_mode = searchMode;
@@ -338,7 +375,7 @@ export async function GET(req: NextRequest) {
       } catch (e) { console.warn("[property-customers] move_in_range skipped:", e instanceof Error ? e.message : String(e)); }
     }
   }
-  return NextResponse.json(result, {
+  return NextResponse.json(await withSecondPref(result), {
     headers: { "Cache-Control": "no-store, must-revalidate" },
   });
 }

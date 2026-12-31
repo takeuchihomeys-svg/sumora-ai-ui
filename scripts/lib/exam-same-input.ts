@@ -16,6 +16,7 @@ export const SWITCH_EFFECT_MARKS: Readonly<Record<string, readonly string[]>> = 
   SEARCH_RESULT_PREF_LINE: ["search_result_pref_line"], // app/lib/pref-map-use-server.ts
   PREF_MAP_BRAIN: ["pref_map_material"], // app/lib/pref-map-brain.ts
   BRAIN_AIX_CATALOG_MAP: ["aix_catalog_map"], // app/lib/aix-catalog-map.ts（#614）
+  BRAIN_AIX_REGISTRY_FACTS: ["aix_registry_facts"], // app/lib/aix-registry-facts.ts（2026-12-27 作業員W1・#1771）
   BRAIN_AIX_PICKER_MAP: ["aix_picker_map"], // app/lib/aix-picker-map-brain.ts（2026-12-11 作業員G）
 };
 

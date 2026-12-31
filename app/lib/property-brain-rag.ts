@@ -115,6 +115,11 @@ export async function buildPropertyBrainContext(
   customerId: string
 ): Promise<PropertyBrainContext | null> {
 
+  // 2026-12-27 統括役（SECOND_PREF_CHILD・既定 off・KB 05e032a2）: 第一希望と第二希望は同じ人・同じ会話＝送付履歴（検索の除外）は両方の行で見る（送り直さない）。
+  //   off・第二希望の無い人・物置の行は自分の行だけ（今まで通り・second-pref-child-server.secondPrefSentIdsFor）
+  let sentIds: string[] = [customerId];
+  try { sentIds = await (await import("@/app/lib/second-pref-child-server")).secondPrefSentIdsFor(supabase, customerId); } catch { sentIds = [customerId]; }
+
   // ── Step 1: 顧客条件 / 送付履歴 / 学習パターンを並列取得 ──
   const [
     { data: pc },
@@ -135,13 +140,21 @@ export async function buildPropertyBrainContext(
       .eq("id", customerId)
       .single(),
 
-    supabase
-      .from("sent_properties")
-      .select(
-        "property_name, room_no, sent_at, rent, " +
-        "customer_reaction, recruitment_status, applicant_rank, property_url"
-      )
-      .eq("property_customer_id", customerId)
+    (sentIds.length > 1
+      ? supabase
+          .from("sent_properties")
+          .select(
+            "property_name, room_no, sent_at, rent, " +
+            "customer_reaction, recruitment_status, applicant_rank, property_url"
+          )
+          .in("property_customer_id", sentIds)
+      : supabase
+          .from("sent_properties")
+          .select(
+            "property_name, room_no, sent_at, rent, " +
+            "customer_reaction, recruitment_status, applicant_rank, property_url"
+          )
+          .eq("property_customer_id", customerId))
       .order("sent_at", { ascending: false })
       .limit(30),
 

@@ -24,6 +24,11 @@ ok("時刻で送る物（竹内さんの最初の AIX が当日のご挨拶）�
 ok("当日のご挨拶でも一致の番はそのまま一致", comboNetOf([T({ matched: true, firstAixKind: "greeting_viewing" })]).same === 1);
 ok("逆向きの2段（ブレインは返信だけ・竹内さんは2段）は一致にしない", comboNetOf([T({ matched: false, brain: "reply_only", takeuchi: "promise_then_aix_later" })]).real.length === 1);
 ok("空は rate null", comboNetOf([]).rate === null);
+// 2026-12-24 作業員W1（#1600）: 分母に入れた番ごとの当たり（文の判定と番で突き合わせる元）
+ok("judged は分母の番だけ（2段の一致は当たり・外した番は入れない）", r.judged?.length === r.n && r.judged.filter((x) => x.hit).length === r.same
+  && r.judged.some((x) => x.conv === "6c9dd6b7" && x.hit) && r.judged.some((x) => x.conv === "615499ba" && !x.hit) && !r.judged.some((x) => x.conv === "2d7548d5" || x.conv === "0330a81a"), r.judged);
+ok("judged は番の時刻をそのまま持つ", comboNetOf([T({ at: "2026-12-20T01:02:03.456+00:00" })]).judged?.[0]?.at === "2026-12-20T01:02:03.456+00:00");
+ok("端末でない番・時刻で送る物は judged に入れない", (comboNetOf([T({ device: false }), T({ matched: false, brain: "reply_only", takeuchi: "aix_only", firstAixKind: "greeting_viewing" })]).judged ?? [1]).length === 0);
 // 印の当て方
 const spec = [{ conv: "0330a81a-6aa0", at: "2026-11-09T10:28:56.000Z", why: "11/21 竹内さんの決定（統括役が q439 を見せた）" }, { conv: "aaaaaaaa-1", at: "2026-11-09T10:28:56.000Z", why: "実送信" }];
 ok("決定で改めた番（±2分）", comboNetMarkOf({ conv: "0330a81a", at: "2026-11-09T10:29:30Z" }, spec) === "decided");

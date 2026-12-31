@@ -34,6 +34,7 @@ import { jstParts } from "./jst-date";
 import { findStaffViewingDeclaration } from "./viewing-premature";
 import { CUSTOMER_VIEWING_WISH_RE, STAFF_VIEWING_DONE_RE, STAFF_VIEWING_PROPOSAL_RE, MEDIA_RE } from "./viewing-thread";
 import { isOtherAgentViewingApplyQuestion } from "./other-agent-viewing";
+import { stagedOnGlobal } from "./staged-global";
 
 export type ViewingFlowStage = "none" | "wished" | "proposing" | "date_agreed" | "confirmed" | "done";
 /** 候補日を出した後（または内覧の希望と一緒）のお客様の日にちの返事の形 */
@@ -246,6 +247,11 @@ export type DateReplyCtx = {
 };
 export type DateReplyVerdict = { kind: CustomerDateReply; day: string | null; time: string | null };
 
+/** こちらの枠を指して受ける返事（「その時間帯でお願いいたします」「その日でお願いします」「そちらの日時で大丈夫です」） */
+const REF_ACCEPT_RE = /(?:その|そちらの|この|こちらの)(?:時間帯?|お時間|日(?:にち)?|お日にち|日時|日程|枠)(?:で|にて|なら|でしたら)?[^。\n]{0,8}(?:お願い|おねがい|大丈夫|可能|伺い|行け|いけ)/;
+export const viewingRefAcceptOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
+  stagedOnGlobal("VIEWING_REF_ACCEPT", env);
+
 /** 候補日を出した後のお客様の1通を読む（純関数）。日にちの返事でなければ none＝段階を進めない */
 export function classifyCustomerDateReply(text: string | null | undefined, ctx: DateReplyCtx): DateReplyVerdict {
   const t = nfkc(text).replace(/\[スタンプ\]/g, "").trim();
@@ -300,6 +306,13 @@ export function classifyCustomerDateReply(text: string | null | undefined, ctx: 
   if (!NON_VIEWING_DATE_RE.test(scope) && ((vague && (QUESTION_RE.test(scope) || accept)) || ALT_DAY_Q_RE.test(scope))) return { kind: "day_only", day: null, time: null };
   const core = t.replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "").trim();
   if (core.length <= 30 && core.split("\n").every((l) => SHORT_ACK_RE.test(l.trim()))) return { kind: "ack", day: singleDay, time: singleDay ? ctx.offeredStart?.[singleDay] ?? null : null };
+  // 2026-12-21 W1\uff08\u578bD \u5185\u89a7\u8abf\u6574\u2194\u5f85\u3061\u5408\u308f\u305b\u5834\u6240\uff09: \u300c\u305d\u306e\u6642\u9593\u5e2f\u3067\u304a\u9858\u3044\u3044\u305f\u3057\u307e\u3059\u300d\u300c\u305d\u306e\u65e5\u3067\u304a\u9858\u3044\u3057\u307e\u3059\uff01\u300d\u306f\u3001\u3053\u3061\u3089\u304c\u51fa\u3057\u305f\u67a0\u3092\u6307\u3057\u3066\u53d7\u3051\u305f\u8fd4\u4e8b\u3002
+  //   \u65e5\u306e\u8a9e\u3082\u6642\u523b\u3082\u7121\u3044\u306e\u3067 none \u306b\u306a\u308a\u3001\u6bb5\u968e\u304c\u300c\u5019\u88dc\u3092\u51fa\u3057\u305f\u300d\u306e\u307e\u307e\u30fb\u6750\u6599\u304c\u300c\u65e5\u306b\u3061\u306e\u8fd4\u4e8b\u3067\u306f\u306a\u3044\u300d\u3068\u8a00\u3063\u3066\u3001\u4eba\u304c\u62bc\u3057\u305f\u3010\u5f85\u3061\u5408\u308f\u305b\u5834\u6240\u3011\u3092 AI \u306f\u3010\u5185\u89a7\u8abf\u6574\u3011\u306b\u3057\u305f\uff0836bb96d9 12/02\u30fb12/17 \u307b\u304b\uff09\u3002
+  //   \u5019\u88dc\u306e\u65e5\u304c1\u3064\uff08\u307e\u305f\u306f\u524d\u306e\u5f80\u5fa9\u3067\u8a00\u3063\u305f\u65e5\uff09\u306e\u6642\u3060\u3051\u3001\u305d\u306e\u65e5\u3092\u9078\u3093\u3060\u8fd4\u4e8b\u306b\u8aad\u3080\u3002\u6253\u3061\u6d88\u3057\u30fb\u4fdd\u7559\u30fb\u554f\u3044\u306f\u8aad\u307e\u306a\u3044\u3002VIEWING_REF_ACCEPT=on \u306e\u6642\u3060\u3051\uff08\u65e2\u5b9a off\uff09
+  if (ctx.inFlow && viewingRefAcceptOn() && REF_ACCEPT_RE.test(core) && !neg && !hold && !QUESTION_RE.test(core) && core.length <= 40) {
+    const d = singleDay ?? ctx.knownDay ?? null;
+    if (d) return { kind: "day_pick", day: d, time: ctx.offeredStart?.[d] ?? null };
+  }
   return no;
 }
 

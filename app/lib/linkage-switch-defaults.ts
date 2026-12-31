@@ -18,6 +18,7 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   BRAIN_SITUATION_NOW: "shadow",
   BRAIN_SITUATION_TIMELINE: "on",
   BRAIN_STAFF_HAND: "on",
+  CHAIN_INSIGHT_LINE: "off",
   CHECK_ORDER_TABLE: "on",
   COMPOSE_BRIEF_ROLES: "on",
   COMPOSE_DECIDED: "on",
@@ -49,6 +50,7 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   LATENT_FIVE: "off",
   MATERIAL_INDEX_GAP: "shadow",
   MATERIAL_ON_HAND: "shadow",
+  NEAR_MAP_KEY: "off",
   OUR_SIDE_TO_COMPOSE: "on",
   OWN_PROPERTY_PORTAL_TITLE: "on",
   PROMISE_CLOSE_LINK: "on",
@@ -62,7 +64,8 @@ export const LINKAGE_SWITCH_DEFAULTS: Readonly<Record<string, string>> = {
   SITUATION_TIMELINE_WIDE: "off",
   SITUATION_WRITER_NOTE: "on",
   SITUATION_WRITER_TIMELINE_PROMISES: "off",
+  SUBSTATE_FACT_LINE: "off",
   TASK_RESULT_FROM_AIX: "on",
   TURN_AIMS_AFTER: "on",
-  TURN_READ: "log",
+  TURN_READ: "log", // 読み方が割れている
 };

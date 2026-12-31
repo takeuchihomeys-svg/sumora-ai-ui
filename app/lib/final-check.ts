@@ -121,6 +121,7 @@ import { shouldDropEmptyEvidence } from "./final-check-empty-evidence";
 import { timeWordsLedgerOn } from "./time-words-ledger";
 import { issueHead } from "./final-check-brain-keep";
 import { fcRevisionNowOn } from "./entry-misread-fix"; // 2026-12-10 作業員C（aya ae321772・FC_REVISION_NOW 既定 off）
+import { issuesAfterVerify } from "./fc-verify-keep-others"; // 2026-12-24 W1（q800・FC_VERIFY_KEEP_OTHERS 既定 off）: 照合の後に FABRICATED_* でない指摘を残す
 import { ruleCitesOf, type RuleCite } from "./fc-rule-cite"; // 2026-12-12 作業員C2（竹内さん 12/12 ③・FC_RULE_CITE_RECORD 既定 on・記録だけ）
 
 export type CheckPass = "rule_check" | "anomaly_scan" | "context_check" | "meta";
@@ -3981,7 +3982,7 @@ async function runFinalCheckWithRevisionCore(
   if (fabricatedIssues.length > 0 && budgetMs - (Date.now() - started) > 8000 + REVISION_MS + RECHECK_MS) {
     const { confirmed, clearedFacts } = await verifyFabricatedIssues(fabricatedIssues, ctx, 7000);
     // issuesを「確認済みハルシネーション」のみに絞り込む
-    check1.issues = confirmed;
+    check1.issues = issuesAfterVerify(check1.issues, fabricatedIssues, confirmed); // 2026-12-24 W1（q800）: off は confirmed だけ（今と同じ）・on は照合の対象でない指摘を残す
     if (clearedFacts.length > 0) {
       ctxForRecheck = { ...ctx, clearedFacts };
       console.log("[final-check] clearedFacts:", clearedFacts);

@@ -12,8 +12,12 @@ import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 const POST = new Set(["applying", "application", "screening", "approved", "contract", "closed_won"]);
 // 2026-12-15 作業員W1（台帳 #747・統括役の頼み）: 竹内さん本人の番だけでは n が足りない（11/27 の晩は決められた番 0）。
 //   --writer=all（既定は今と同じ takeuchi）で、最初のこちらの通がスタッフの誰でも当てる。書く時は scope を all_staff に分ける（今の mp:shadow_hit・scope all は変えない）
+//   2026-12-28 統括役（#1997・流れの点検 night_zero_cost_jobs）: scope all_staff は CHECK quality_daily_scope_chk（takeuchi・all・draft・employee だけ）に
+//   12/15 から毎晩弾かれ、1行も書けていなかった（読む所も無し）。→ スタッフ全体は metric を分け（mp:shadow_hit:staff）、scope は許される all にする（mpRowKeyOf）
 export type MpWriter = "takeuchi" | "all";
 export function mpWriterOf(argv: readonly string[]): MpWriter { return argv.some((a) => a === "--writer=all") ? "all" : "takeuchi"; }
+/** quality_daily に書く行の鍵（純関数）。竹内さん本人＝mp:shadow_hit・スタッフ全体＝mp:shadow_hit:staff。scope はどちらも all（CHECK quality_daily_scope_chk が許す値） */
+export function mpRowKeyOf(writer: MpWriter): { metric: string; scope: "all" } { return { metric: writer === "all" ? "mp:shadow_hit:staff" : "mp:shadow_hit", scope: "all" }; }
 /** 最初のこちらの通がこの物差しの番か（takeuchi＝竹内さん本人だけ・all＝スタッフの誰でも。書き手の分からない通も all では数える） */
 export function mpCountsWriter(staffWriter: string | null, writer: MpWriter): boolean { return writer === "all" ? true : staffWriter === "takeuchi"; }
 /** その番の後 24時間の内の最初のこちらの通が竹内さん本人（writer=all はスタッフの誰でも）なら一手（AIX の種類・返信は ""）・違えば null */
@@ -47,8 +51,8 @@ if (require.main === module) (async () => {
   console.log(`目印ごと: ${Object.entries(r.byKey).map(([k, v]) => `${k} ${v.hit}/${v.of}`).join("・") || "なし"}`);
   if (process.argv.includes("--write")) {
     const day = new Date(until.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
-    const { error } = await sb.from("quality_daily").upsert([{ day, metric: "mp:shadow_hit", scope: writer === "all" ? "all_staff" : "all", value: r.rate, n: r.hit + r.miss, detail: { turns: r.turns, hit: r.hit, miss: r.miss, undecided: r.undecided, withMpr: r.withMpr, byKey: r.byKey, hits: r.hits.slice(0, 200) } }], { onConflict: "day,metric,scope" });
+    const { error } = await sb.from("quality_daily").upsert([{ day, ...mpRowKeyOf(writer), value: r.rate, n: r.hit + r.miss, detail: { turns: r.turns, hit: r.hit, miss: r.miss, undecided: r.undecided, withMpr: r.withMpr, byKey: r.byKey, hits: r.hits.slice(0, 200) } }], { onConflict: "day,metric,scope" });
     if (error) throw new Error(error.message);
-    console.log(`quality_daily に書いた: mp:shadow_hit（${day}・scope ${writer === "all" ? "all_staff" : "all"}）`);
+    console.log(`quality_daily に書いた: ${mpRowKeyOf(writer).metric}（${day}・scope ${mpRowKeyOf(writer).scope}）`);
   }
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

@@ -2,13 +2,14 @@
 //   元は scripts/audit-writer-linkage.ts（作業員L）と同じ: 下書きを画面に出した会話（ai_draft_shown_at が窓の中）の今のブレインの答え（last_brain_meta）と出した下書き。
 //   ブレインの答えが下書きより新しい会話（同じ番でない）・テストの会話は外す。場面ごとに 潜在の気持ち（latent_feeling）・種類（latent_kind）の値のある番と、下書きに入った割合。
 //   場面は今の会話の meta.apply_route（番の時点の駅）。純関数 scripts/lib/feeling-by-scene.ts・試験 scripts/lib/__tests__/feeling-by-scene.test.ts
-//   --write: quality_daily の writer_link:latent_kind:in_draft:scene:<場面>（scope reply・value＝入った割合・n＝数えた番・detail に latent_feeling）
+//   --write: quality_daily の writer_link:latent_kind:in_draft:scene:<場面>（scope draft＝全体の物差し writer_link:field:* と同じ・value＝入った割合・n＝数えた番・detail に latent_feeling）
 //   実行: npx tsx --env-file=.env.local scripts/audit-feeling-by-scene.ts [--hours=168] [--max=400] [--min=3] [--write]
 import { createClient } from "@supabase/supabase-js";
 import { feelingByScene, type FeelingTurn } from "./lib/feeling-by-scene";
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 import { FOUNDATION_N, foundationOnWait } from "./lib/foundation-table";
+import { qualityDailyRowProblems } from "./lib/quality-daily-scope";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
@@ -38,11 +39,19 @@ type Row = { id: string; ai_draft_shown: string | null; ai_draft_shown_at: strin
     const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
     // 値が数えられた場面は割合を書く。親が off で値の無い場面は value=null・detail.on_wait（弱いと読まない）。親が on で値の無い場面は書かない（数が無い）
     const qd = out.filter((x) => x.turns >= min && (x.counted.latent_kind > 0 || (parentsOff.length && x.val.latent_kind === 0))).map((s) => ({
-      day, metric: `writer_link:latent_kind:in_draft:scene:${s.scene}`, scope: "reply", value: s.counted.latent_kind > 0 ? pct(s.inDraft.latent_kind, s.counted.latent_kind) : null, n: s.counted.latent_kind,
+      day, metric: `writer_link:latent_kind:in_draft:scene:${s.scene}`, scope: "draft", value: s.counted.latent_kind > 0 ? pct(s.inDraft.latent_kind, s.counted.latent_kind) : null, n: s.counted.latent_kind,
       detail: { hours, turns: s.turns, latent_kind_val: s.val.latent_kind, latent_feeling: { val: s.val.latent_feeling, counted: s.counted.latent_feeling, in_draft: s.inDraft.latent_feeling }, ...(s.counted.latent_kind === 0 && parentsOff.length ? { on_wait: true, parents_off: parentsOff } : {}) },
       source: "scripts/audit-feeling-by-scene.ts（作業員A・#753）",
     }));
-    if (qd.length) { const { error: we } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" }); console.log(we ? `quality_daily: ${we.message}` : `書いた: quality_daily ${qd.length}行（${day}）`); }
+    // 2026-12-26 統括役（#753）: 旧は scope "reply" で、CHECK quality_daily_scope_chk（takeuchi・all・draft・employee）に 11/29 から毎晩弾かれ1行も書けていなかった。
+    //   エラーを画面に出すだけで exit 0 だったので、係の晩の鎖は「済み」と出していた（静かに壊れる）。書く前に照らし（quality-daily-scope.ts・#1832 ① と同じ）、書けない時は落ちとして返す
+    if (qd.length) {
+      const bad = qualityDailyRowProblems(qd);
+      if (bad.badScope.length || bad.dupKeys.length) { console.error(`quality_daily に書かない: scope の外 ${bad.badScope.join("・") || "なし"}／同じ鍵 ${bad.dupKeys.join("・") || "なし"}`); process.exitCode = 1; return; }
+      const { error: we } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" });
+      if (we) { console.error(`quality_daily: ${we.message}`); process.exitCode = 1; return; }
+      console.log(`書いた: quality_daily ${qd.length}行（${day}）`);
+    }
     else console.log("書く行なし（数えた番のある場面が無い）");
   }
   process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）

@@ -13,6 +13,7 @@ import { computeStanceLite } from "@/app/lib/reply-context";
 import { isUsableExampleText, isUsableAiDraft, isGenerationFailureText } from "@/app/lib/example-hygiene";
 // 2026-09-27 竹内: テスト用の会話（YUMA）は手本・学習に入れない（一覧は test-conversations.ts の1か所）
 import { isTestConversation } from "@/app/lib/test-conversations";
+import { loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 import { sanitizeExampleFields } from "@/app/lib/example-pii-guard";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { clipChars, exampleDbGuardOn } from "@/app/lib/example-db-guard";
@@ -749,14 +750,18 @@ export async function PATCH(req: NextRequest) {
   }
   if (!id) return NextResponse.json({ ok: false, error: "id required" }, { status: 400 });
 
-  // 既存レコードを取得
-  const { data: existing } = await supabase
-    .from("ai_reply_examples")
-    .select("id, conversation_state, customer_message, sent_reply, ai_draft, was_ai_used, was_ai_modified, entry_source, conversation_id")
-    .eq("id", id)
-    .maybeSingle();
+  // 既存レコードを取得（2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）: 段の表をこの最初の読みと並べて読み、行の会話 id つきで入れ物に入る＝待ちは増えない）
+  const [stage0, { data: existing }] = await Promise.all([
+    loadSwitchStageCtx(null),
+    supabase
+      .from("ai_reply_examples")
+      .select("id, conversation_state, customer_message, sent_reply, ai_draft, was_ai_used, was_ai_modified, entry_source, conversation_id")
+      .eq("id", id)
+      .maybeSingle(),
+  ]);
 
   if (!existing) return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
+  enterSwitchStage({ ...stage0, conversationId: (existing as { conversation_id?: string | null }).conversation_id ?? null });
   // 2026-09-27: テスト用の会話（YUMA）の行は☆・差分学習の対象にしない
   if (isTestConversation((existing as { conversation_id?: string | null }).conversation_id)) return NextResponse.json({ ok: true, skipped: true, reason: "test_conversation" });
 
@@ -1210,6 +1215,8 @@ export async function POST(req: NextRequest) {
   if (isTestConversation(conversationId)) {
     return NextResponse.json({ ok: true, skipped: true, reason: "test_conversation" });
   }
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）: 保存の後の学び（after の中・IMAGE_READ_NOT_FORM ほか）が入れ物の外だった（本番ログ 12/23: 5回 env だけ）。会話 id つきで入れ物に入る（after は呼んだ時の入れ物を持って行く）
+  enterSwitchStage(await loadSwitchStageCtx(conversationId ?? null));
   const templateId = typeof body.template_id === "string" ? body.template_id : null;
   let replyAngle = typeof body.replyAngle === "string" ? body.replyAngle : null;
 

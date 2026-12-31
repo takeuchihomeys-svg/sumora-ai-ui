@@ -6,11 +6,13 @@
 //   → APPLY_ROUTE_RECORD=on の時だけ meta.apply_route（駅・分かれ道・次の一手）に残し、段の語は地図の駅の id に寄せる（stationOf）。
 // スイッチ APPLY_ROUTE_RECORD（既定 on・2026-11-21 統括役の了承・=off で止める）。記録だけ＝プロンプトと道は変えない。
 // テスト: app/lib/__tests__/route-record.test.ts
-import { ROUTE_NODES, ROUTE_BRANCHES, type RouteNodeId } from "./apply-route-map";
+import { ROUTE_NODES, ROUTE_BRANCHES, STAGE_NODES_OF, type RouteNodeId } from "./apply-route-map";
+import type { CustomerStage } from "./customer-state";
 import { routePathToBriefOn, routePathOf, routePathCheck, type RoutePath, type PathVerdict } from "./route-path";
 import { SUBSTATES, DEPTH_JA, type Substate, type Plant } from "./apply-route-substate";
 import type { PlantFact } from "./next-move-detail";
 import { SUBSTATE_PHRASING, type SubstatePhrasing } from "./route-substate-phrasing";
+import { SUBSTATE_MATCH_ALSO_AT } from "./substate-places";
 
 type Env = Record<string, string | undefined>;
 export function applyRouteRecordOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -35,12 +37,16 @@ const STATUS_TO_NODE: Record<string, RouteNodeId> = {
  * 2026-11-23 作業員M（台帳 #620・作業員R の数え 104/192＝54%）: 地図の駅と「段の語」が同じ所を指すか。語の系統が違う（digest.sg は customer-state の語・地図は駅の id）ので、
  *   生の文字列で比べると searching・viewing_arranging・estimate_sent・first が全部「違う」に数えられる。ここで寄せてから比べる。
  *   searching（物件検索中）は地図が台帳で 条件ヒアリング／ピックアップ／提案中 に分ける（apply-route-map.resolveRouteNode）＝この3つはどれでも同じ駅と数える。
+ * 2026-12-31 作業員W2（台帳 #2095・地図の案 12/30 を統括役が採った）: customer-state の段の語は、地図の決まりがその段から出しうる駅の集まり
+ *   （apply-route-map.STAGE_NODES_OF・resolveRouteNode の隣の1つの表）で照らす。今まで first は inquiry だけと照らし、初回で条件の答えの番（地図は hearing）を
+ *   「違う」と数えていた（12/29 の写しで sg×表の駅 148 のうち 15）。段の語でない状態の語（new・screening 等）と知らない語は今まで通り。
+ *   駅1つに寄せる stationOf（customer-plan が本番で使う）と STATUS_TO_NODE は変えない。試験: app/lib/__tests__/stage-nodes-of.test.ts
  */
-export const SEARCHING_NODES: readonly RouteNodeId[] = ["hearing", "pickup", "proposing"];
+export const SEARCHING_NODES: readonly RouteNodeId[] = STAGE_NODES_OF.searching;
 export function sameStation(node: string | null | undefined, stageWord: string | null | undefined): boolean | null {
   const w = String(stageWord ?? "").trim();
   if (!node || !w) return null;
-  if (w === "searching") return (SEARCHING_NODES as readonly string[]).includes(node);
+  if (Object.prototype.hasOwnProperty.call(STAGE_NODES_OF, w)) return (STAGE_NODES_OF[w as CustomerStage] as readonly string[]).includes(node);
   const n = STATUS_TO_NODE[w];
   return n ? n === node : node === w;
 }
@@ -52,6 +58,35 @@ export function stationOf(i: { applyRouteNode?: string | null; status?: string |
   const cs = String(i.checkpointStage ?? "").trim();
   if (STATUS_TO_NODE[cs] && isNode(STATUS_TO_NODE[cs])) return { node: STATUS_TO_NODE[cs], from: "checkpoint_stage" };
   return { node: null, from: null };
+}
+
+/**
+ * 2026-12-31 作業員W2（台帳 #1965・統括役 12/31 の決め「cp は語ごとの駅の集まりで照らしてください（オススメの案どおり）」・pickup は proposing）:
+ *   段の点検（meta.checkpoint_stage・ブレインの LLM の5つの語）→ 地図の駅の集まり。cp の語は5つで地図の駅より粗い＝駅1つ（STATUS_TO_NODE・sameStation）でなく集まりで照らす
+ *   （12/31 05:00 の竹内さんの本線の番で 集まり 317/357・駅1つ 154/357）。駅がぴったり合った数は数えの側（scripts/lib/grasp-hit.ts の exact）に残す。
+ *   形: 地図の駅（ROUTE_NODES）はどれも、どれか1つの語の集まりにだけ入るか、外す名簿 CP_NODES_EXCLUDED（訳つき）に入る（試験 app/lib/__tests__/cp-nodes-of.test.ts）。
+ *   pickup は proposing（cp の説明 proposing＝物件提案中・analyze-closed-conversation・pickup は物件を選んで送る駅）。
+ *   食い違いの注記: app/lib/brain-need.ts の STAGE_GROUP（customer-state の段→cp の語の粗い対応・BRAIN_MATERIAL_PROVENANCE の材料の印・既定 off）は searching を hearing に置く。
+ *     searching は hearing・pickup・proposing にまたがり、あの表は段1つに語1つの入れ物＝駅の集まりを表せない。入口が段（駅より粗い）なので「どの駅も1つの語にだけ入る」の試験の外。
+ *     BRAIN_MATERIAL_PROVENANCE を on にする前に、駅の集まりから導く形にそろえる（台帳 #2150）。
+ *   本番の道は変えない（本番で呼ぶ所は無い・数えの物差し grasp-hit だけが読む）。
+ */
+export type CheckpointWord = "hearing" | "proposing" | "viewing" | "applying";
+export const CP_NODES_OF: Readonly<Record<CheckpointWord, readonly RouteNodeId[]>> = {
+  hearing: ["inquiry", "hearing"],
+  proposing: ["pickup", "proposing", "interested", "estimate"],
+  viewing: ["viewing_arrange", "viewing_scheduled", "viewed"],
+  applying: ["apply_prep", "applying"],
+};
+/** どの cp の語の集まりにも入れない地図の駅（訳つき） */
+export const CP_NODES_EXCLUDED: Readonly<Partial<Record<RouteNodeId, string>>> = {
+  won: "成約の駅（cp の語 contract）は申込より後＝今の改善の対象外（申込以降は対象外・2026-09-26 竹内さん）・地図の本線 MAIN_ROUTE の外",
+};
+/** 地図の駅と段の点検の語が同じ集まりか（駅が無い・語が空・集まりの無い語（contract・知らない語）は null） */
+export function sameCheckpointStation(node: string | null | undefined, cpWord: string | null | undefined): boolean | null {
+  const w = String(cpWord ?? "").trim();
+  if (!node || !w || !Object.prototype.hasOwnProperty.call(CP_NODES_OF, w)) return null;
+  return (CP_NODES_OF[w as CheckpointWord] as readonly string[]).includes(node);
 }
 
 // ── 地図 → 統括の指示書（ROUTE_TO_BRIEF・既定 off・2026-11-21 作業員M・台帳 #467 の (1)・竹内さん「統括がちゃんと使うことができるように」）──
@@ -102,18 +137,10 @@ export function substateUsable(s: Pick<Substate, "id" | "few">, env: Env = typeo
  *   状態の at は1つの駅か分かれ道だけで、同じ状態が隣の駅でも出る（検討します＝提案中・気に入った・見積の後／条件が多い＝問い合わせ・ピックアップ）。
  *   分かれ道が開いていない番は地図が親の駅に居る＝at が分かれ道の状態は、その分かれ道が開く駅でも合うと数える。
  *   R の json（r-route60f）に当てると食い違い 2版 34→14・1版 48→37（同じ番で決めた表＝甘く出る・夜に別の番で測り直す）。ROUTE_SUBSTATE_ALSO_AT=on の時だけ（既定 off）
+ *   2026-12-30 作業員W2（台帳 #2081 ■3 の決め ②・#2090）: 中身は正本 app/lib/substate-places.ts の match の列から作る（ここの手書きの表は無くした）。
+ *   今までの 17 か所と1字も同じ事・並びも同じ事は試験 app/lib/__tests__/substate-places.test.ts が止める。材料の候補の同じ名の表（apply-route-substate）とは列で分ける。
  */
-export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = {
-  hearing_many_conditions: ["inquiry", "pickup"],
-  proposing_considering: ["proposing", "interested", "estimate"],
-  proposing_liked_one: ["proposing"],
-  proposing_mismatch: ["proposing", "pickup"],
-  brought_vacancy: ["pickup", "proposing"],
-  viewing_dates: ["viewing_scheduled"],
-  proposing_detail_question: ["estimate", "interested"],
-  cost_over_budget: ["proposing", "interested"],
-  cost_installment: ["proposing", "interested"],
-};
+export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = SUBSTATE_MATCH_ALSO_AT;
 export function substateAlsoAtOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-12-10 作業員L2（台帳 #1019・#619）: 表（rollout_overrides）は 12/09 に all にしたのに、env だけで読んでいて段が届かなかった（本番 7日 381番で印 substate_also_at が0回）。
   //   サーバーでは段の表でも読む。口が無い所（試験・台本）は今まで通り env の =on だけ（apply-route-next.lapsedViewingBranchOn と同じ形）

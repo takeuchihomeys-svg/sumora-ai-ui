@@ -4,6 +4,7 @@ import { generateEmbedding } from "@/app/lib/knowledge-utils";
 import { loadDeepseekCutoff, NO_CUTOFF, type DeepseekCutoff } from "@/app/lib/post-apply";
 import { keepIfMadeAfter, keepBrainMeta } from "@/app/lib/deepseek-cut";
 import { loadApplyPeriodNote } from "@/app/lib/apply-period-summary-server";
+import { recordAltUsage } from "@/app/lib/llm-usage-recorder";
 
 export const maxDuration = 25;
 
@@ -492,6 +493,8 @@ ${contextParts.join("\n\n")}
 
 `;
 
+      const dsSystem = "あなたは不動産仲介スタッフのAIアシスタントです。与えられたお客さんの条件・物件情報・スコアリングノウハウをもとに、この物件をこのお客さんに推薦する総合スコア（0〜100点）と理由をJSONで返してください。出力形式: {\"score\": 数値, \"reason\": \"30字以内の理由\", \"ng_flags\": [\"問題点（あれば）\"]}";
+      const dsT0 = Date.now();
       const dsRes = await fetch("https://api.deepseek.com/v1/chat/completions", {
         method: "POST",
         headers: { "Authorization": `Bearer ${deepseekKey}`, "Content-Type": "application/json" },
@@ -501,14 +504,18 @@ ${contextParts.join("\n\n")}
           response_format: { type: "json_object" },
           // systemに静的指示を分離 → DeepSeekの自動プレフィックスキャッシュが効く（キャッシュヒット時74%割引）
           messages: [
-            { role: "system", content: "あなたは不動産仲介スタッフのAIアシスタントです。与えられたお客さんの条件・物件情報・スコアリングノウハウをもとに、この物件をこのお客さんに推薦する総合スコア（0〜100点）と理由をJSONで返してください。出力形式: {\"score\": 数値, \"reason\": \"30字以内の理由\", \"ng_flags\": [\"問題点（あれば）\"]}" },
+            { role: "system", content: dsSystem },
             { role: "user", content: prompt },
           ],
         }),
         signal: AbortSignal.timeout(8_000),
       });
       if (dsRes.ok) {
-        const dsData = await dsRes.json() as { choices?: Array<{ message?: { content?: string } }> };
+        const dsData = await dsRes.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
+        // 2026-12-27 作業員W2（台帳 #600・柱1 の費用の記録の穴）: この DeepSeek（直の fetch）は llm_usage_logs に1行も残らなかった
+        //   （拡張の点数の重ね score-overlay から物件ごとに呼ばれる）。今ある記録の口（recordAltUsage・新しい列なし）で、答えが返った回だけ1行残す。
+        //   失敗の回は書かない（status 0・5xx の行は試験の係の「本番の調子」の関所が数える＝記録を足すことで係を止めない）
+        recordAltUsage({ model: "deepseek-chat", action: "evaluate_property", conversationId: null, usage: { input_tokens: dsData.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: dsData.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: dsData.usage?.completion_tokens ?? 0 }, status: dsRes.status, errorType: null, durationMs: Date.now() - dsT0, sysHead: dsSystem.slice(0, 80), sysKeyFull: null, maxTokens: 200 });
         const dsText = dsData.choices?.[0]?.message?.content;
         if (dsText) {
           const parsed = JSON.parse(dsText) as { score?: number; reason?: string; ng_flags?: string[] };

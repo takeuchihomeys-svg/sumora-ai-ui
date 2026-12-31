@@ -9,7 +9,11 @@ import { supabase } from "@/app/lib/supabase-server";
 import { runKnowledgeCycle } from "@/app/lib/property-search-knowledge-server";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 
-export const maxDuration = 300;
+// 2026-12-31 統括役（流れの点検で見つけた同じ型「上限の手前で走る cron」・台帳 #2165 の続き）: 300 → 600。
+//   週の推移（成功した回）: 11/16 225.8秒 → 11/23 225.6 → 11/30 226.9 → 12/07 235.7 → 12/14 264.2 → 12/21 275.8 → 12/28 287.5（上限の 96%）。
+//   時間の枠は部品の中にも無い（runKnowledgeCycle）＝毎週伸びて 1/4 か 1/11 に 300 秒の壁に当たる見込み
+//   月曜の朝の週の仕事（04:20〜05:40）は 12/28 に design-knowledge・kb-eval の2つが止められた。上限は成功した一番長い回の2倍以上・800 以下（試験 cron-time-budget）
+export const maxDuration = 600;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {

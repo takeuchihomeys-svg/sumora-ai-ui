@@ -71,6 +71,9 @@ t("スイッチの行の状態だけ置き換える", u.changed && u.md.includes
 t("改行の形（CRLF）を保つ", u.md.split("\r\n").length === md.split("\r\n").length);
 t("スイッチが複数（,）ならどれかの名の行", updateReleaseOrder(md, "X_ONE,AIX_DESK_COMMAND", "y").md.includes("| 2 | AIX_DESK_COMMAND=shadow | 作業員1 | y |"));
 t("行が無ければ変えない", !updateReleaseOrder(md, "NO_SUCH", "x").changed);
+// 2026-12-24 作業員W2（正規表現の \ の抜け・前は /[,s]+/）: 空白で区切った名も1つずつ・小文字の s で名を割らない
+t("スイッチが空白で区切られていてもどれかの名の行", updateReleaseOrder(md, "X_ONE AIX_DESK_COMMAND", "y").md.includes("| 2 | AIX_DESK_COMMAND=shadow | 作業員1 | y |"));
+t("小文字の s で名を割らない（前は NO_SUCH_shadow が「hadow」に割れて =shadow の行に当たった）", !updateReleaseOrder(md, "NO_SUCH_shadow", "y").changed);
 
 { // 2026-11-04 混ざりの回は悪化とも合格とも数えない
   const base = [{ id: "qa", rep: 1, score: { pass: true } }, { id: "qa", rep: 2, score: { pass: true } }];

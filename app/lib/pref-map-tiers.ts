@@ -33,13 +33,18 @@ const firmOf = (map: PrefMap, item: PrefKey) => {
 export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | undefined): ConditionTiers {
   if (!map || !map.items.length || !t.tiers.length) return t;
   const t1 = t.tiers[0];
-  let t2: ConditionTier | null = t.tiers[1] ? { ...t.tiers[1], changed: [...t.tiers[1].changed] } : null;
+  // 2026-12-28 作業員W1（#2024 ③）: 第二の段は rank で引く（第三希望だけの人の tiers[1] は段3）・段3は地図で替えずにそのまま後ろへ残す
+  const sec = t.tiers.find((x) => x.rank === 2) ?? null;
+  const rest3 = t.tiers.filter((x) => x.rank === 3);
+  let t2: ConditionTier | null = sec ? { ...sec, changed: [...sec.changed] } : null;
   const notes: string[] = [];
   let touched = false;
   // 必須・NG の項目は第二で替えない
   if (t2) {
     for (const c of [...t2.changed]) {
       if (!firmOf(map, c)) continue;
+      // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・KB a4fa6861）: お客様が「第二希望」と書いた項目は、地図の必須・NG の読みで第一に戻さない（お客様の言葉の方が細かい）
+      if (t.second_rule === "customer_only" && (t2.said ?? []).some((x) => x.item === c)) continue;
       const q = prefItemOf(map, c)?.quote;
       if (c === "floor_plan") t2.floor_plans = [...t1.floor_plans];
       else if (c === "floor_area") { t2.room_jo_min = t1.room_jo_min; t2.floor_area_min = t1.floor_area_min; }
@@ -53,7 +58,8 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
   }
   // 一番先にゆるめてよい項目が家賃なら、第二の家賃＝第一＋1万
   const firstRelax = relaxOrderOf(map)[0];
-  if (firstRelax === "rent" && t1.rent_max != null && t1.rent_max <= RENT_SECOND_MAX_FIRST_YEN && !(t2?.changed.includes("rent"))) {
+  // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY・竹内さん 12/27 01時台「家賃も　そういったのは広げて検索したら大丈夫」）: 段の印 customer_only の時は作らない（推測の第二）
+  if (t.second_rule !== "customer_only" && firstRelax === "rent" && t1.rent_max != null && t1.rent_max <= RENT_SECOND_MAX_FIRST_YEN && !(t2?.changed.includes("rent"))) {
     if (!t2) t2 = { ...t1, rank: 2, changed: [], line: "" };
     t2.rent_max = t1.rent_max + RENT_SECOND_STEP_YEN;
     t2.changed.push("rent");
@@ -68,6 +74,7 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
   } else if (notes.length) {
     tiers[0] = { ...t1, pref: [...notes, "第二の段で替える物が無いので第二は作らない"] };
   }
+  tiers.push(...rest3);
   return { ...t, tiers };
 }
 
@@ -75,7 +82,7 @@ export function applyPrefMapToTiers(t: ConditionTiers, map: PrefMap | null | und
 export function relaxStepsOf(t: ConditionTiers, map: PrefMap | null | undefined): RelaxStep[] {
   const order = relaxOrderOf(map);
   if (!order.length || !t.tiers.length) return [];
-  const t1 = t.tiers[0], t2 = t.tiers[1] ?? null;
+  const t1 = t.tiers[0], t2 = t.tiers.find((x) => x.rank === 2) ?? null;
   const partNum = (item: CondItem, k: "minutes" | "years") => { const v = t.parts.filter((p) => p.item === item && (p.strength === "first" || p.strength === "must")).map((p) => p.norm?.[k]).filter((x): x is number => typeof x === "number"); return v.length ? Math.max(...v) : null; };
   const out: RelaxStep[] = [];
   for (const k of order) {

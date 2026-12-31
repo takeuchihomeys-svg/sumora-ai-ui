@@ -3,6 +3,11 @@
 最終更新: 2026-10-15
 
 > **決まり（12/06 夜 統括役）: 竹内さんの決めを実装したら、そのコードかスイッチの登録の行のコメントに設計知見の id 頭8字を書く。** `scripts/check-decisions-reflected.ts` が id の引用で「入っている」と数え、毎朝の1枚（self-improve の「芯: 決めたのに入っていない」）の迷うが減る。
+## 🪪 アリバイ会社の問いは返信で答えず AIX【確認した】（12/23 作業員W1・台帳 #1461・竹内さんの決め 730c727e・ブランチ w1-alibi-1223）
+- **下げ（BRAIN_DEMOTE_WORK_SUPPORT・既定 off・段階の名簿）**: two-stage の rule:two_stage_promise(work_support)（ブレインが 物件確認した／確認します／保証会社について を選んだ番を「お仕事面は弊社でサポートさせて頂きます」の返信に書き換える・10/02 e41b04d0＝12/23 退役）を当てず、ブレインの AIX のまま（ログ brain:override-demoted）。WORK_SUPPORT_ASK_RE そのものは off の時の今の動きのため変えない。
+- **決めを届ける（状況の表）**: brain-kb-situation に きっかけ work_verification（アリバイ・在籍確認の代行・勤務先の用意／知っているのはスタッフ／「在籍確認はありますか」だけは入れない／「アリバイ会社を紹介して」は conditions にしない）＋ kb-situations.json に 730c727e（AIX・確認した（条件・交渉））を手で足した。引かれるのは BRAIN_PRIORITY_KB_SITUATION の時だけ（既定 off）＝2本を一緒に on にして夜の本物の外れの表で比べる。
+- 試験 app/lib/__tests__/work-support-demote.test.ts（30）。完了の条件: 同じ型の番が AIX【確認した】になり、返信に『アリバイ』『お仕事面サポート』を書かない。
+
 ## 🤝 約束の強化 ①③（11/05 作業員3・ブランチ feat/promise-1105・KB a5a2f6f8）
 - **① 開いている約束の帳面（FACT_LEDGER_OPEN_PROMISE・既定 on・戻す =off）**: customer-fact-ledger の約束の行を種類ごとに書く（ピックアップ・見積書＝次の一手で果たす番／確認＝結果待ち／果たした／14日より古い＝流れた）。送った事の行の言い方は変えない（変えると q209 で費用の質問を読み飛ばしてお礼だけと読んだ）。試験は main 比 悪化0（op2-on 15問・op2-r3 ×3）。8873（q204）は竹内さんの「今のまま」（お礼でない番は2段）で、正解に 2段:pickup を足した
 - **③ 二度言いの出口（DRAFT_SELF_REPEAT_DROP・既定 on・戻す =off）**: generate-reply の仕上げの束で、同じ下書きの中の同じ約束の2つ目を外す（地の文の約束・条件と日時が同じ物だけ・箇条書き／札／金額の行で区切る）。監査 `scripts/audit-self-repeat.ts`（竹内さんの手打ち 1,316通・AIX の文 1,919通・スタッフ全員の実送信 2,664通、どれも当たり0・下書きは 145c2664 の1通）
@@ -9688,3 +9693,28 @@ AI下書き 6,940件で落ちるのは2件で、2件ともスタッフは別の�
 ## 2026-12-10 作業員F: 条件の答えから行を作る（AUTO_CUSTOMER_FROM_ANSWER）・1K/1R の敷礼0の加点（ZERO_ZERO_SINGLE_ROOM）（どちらも既定 off）
 - 見出しの無い条件の答えが届き会話に property_customers の行が無い時、generate-draft-bg-async の入口で行を作る（customer-from-answer.ts・condition-answer-read.ts・90日で誤って作る0）。行が無いと条件の脳（runConditionBrain）も物件の採点も動かないので、返信・AIX の材料が届かない穴（材料が AI に届いていない）
 - 1K/1R だけの方の敷礼0を +14（zero-zero-single-room.ts）。詳しくは memory/dept_property_tool.md 12/10
+
+### 2026-12-23 W2: 検討中の4型でブレインの方向の約束の一手を主に（HOLD_BRAIN_MOVE_FIRST・既定 off・外れの型G 13番・KB 246945a7・台帳 #1460）
+- 根本③: 検討中の型（PS/APPLY/VI/ES_THINKING・after_wait）は effectiveReplyDirection の after_wait の行で型の方向が先に返り、ブレインの方向は末尾の「参考」だけ。20732（2件の見積の約束）・25700（新着の続き＝竹内さんの実送信と同じ）で書き手が一手を落とした。PAIR_BRAIN_FIRST（CR_ANY）・PAIR_BRAIN_FIRST_WIDE（override_wait の6型）は検討中の4型を入れていなかった。
+- 直し（入口だけ）: app/lib/hold-brain-move-first.ts。方向の文の句から打ち消しの無い約束の一手（no-unasked-promise の種類）を読み、ある番だけ PAIR_BRAIN_FIRST と同じ形（buildPairDirection の brainFirst・mark:false／buildTurnPairNote）。型の禁止の一手とぶつかる所（APPLY_THINKING「別物件の提案」等）は方向・往復文脈・避ける話題から外す（書け・書くなを並べない）。
+- 入れない番: ブレインの避ける話題がその一手を避けている／刺さっている保留で新着だけ（W1 の readHoldPierce・470df100）／お客様が選んだら・望んだらの扉の句（試験 q109「気になるお部屋があれば…見積を作成する姿勢で待つ」＝実送信は内覧の扉）／isThinkingMsg 等で検討中の決まりが先に返る番（W1 の持ち場）。
+- 13番の当て: 入る2（20732・25700＝本番の名指しの当て scripts/audit-hold-brain-move-first.ts で2とも効く）・一手なし1（25635）・型の外10。試験の問題473の検討中の4型14問で門に入るのは0。印 hold_brain_move_first（書き手の印の表）。
+- 出口の注意: APPLY_THINKING の番の新着の一文は、お客様の文が定型だけ（isPureBoilerplate）だと final-check の UNPROMPTED_PROPOSAL が書き直しで消しうる（25700 は残りがあり当たらない）。消えた時は FC_REVISION_KEEP_BRAIN_KEY（別のスイッチ）の持ち場。
+- テスト: app/lib/__tests__/hold-brain-move-first.test.ts（実物 20732・25700・25635 ほか13番の方向の文）。
+
+### 2026-12-23 作業員W1: 状況の表の当て方の直し R2（BRAIN_KB_SIT_CONTEXT・既定 off・台帳 #818）
+- 何: 竹内さんの決めが状況の表（kb-situations.json）に入っているのに当て方で当たらない番（本物の外れ70番のうち8番・一覧 .claude/exam-cache/decision-not-reached-1202-1219.json）の直し。BRAIN_PRIORITY_KB_SITUATION が on の時だけ効く。
+- (a) 一手を決める中身の決め（about=content で題に 都度確認・引き続き新着・毎日確認・約束にしない・知識で答える・次の一手・と誘う）も引く。2通目・テンプレート・書き出し・帖数・【業界の知識】【基本の知識】は今まで通り引かない（34問で c2a70b6e が見積の確かめの番に引かれたので外した）。
+- (b) 前のこちらの通の条件 no_vacancy_result（直前のこちらの通が「募集終了・のみ募集中」）。題に「募集なし…と返した後」がある決め（216ef0bb・357b2fb6）はこの条件付き＝前のこちらの通が渡らない時は引かない。
+- (c) 前のこちらの通で確かめた決めがある時、同じきっかけで一手の違う決め（21626 の d9dbb756＝約束を果たす AIX）は外す。
+- 測り（LLM なし）: 34問の比べ off 74件・当たり8（精度11%・拾い率8%）→ on 78件・当たり9（12%・9%）。正解の札は 10/23 の写しで付けた物＝後から足した決め（470df100 12/22・2b1c1804 12/15）は当たりに数えられない。本物の外れ70番で引く決めが変わった番 7（21626 は 216ef0bb・357b2fb6 に変わり d9dbb756 が外れた＝狙いの通り）。
+- 配線（12/23 夕・統括役の訂正: 元の決まりは設計知見 ac338e01＝brain-core に if・try の塊を足さない・呼び出しの1行だけ）: brain-core:5236 の facts に `lastStaff: lastStaffOf(typedMessages)` を1つ（lastStaffOf は kb-situation-context の純関数・:5252 の考え方の本の lastStaffForBook と同じ答えを試験で確かめる・brain-priority-server から同じ import の行で受け取る＝brain-core の行の数は変わらない・DB の読みは増えない）。使うのは BRAIN_KB_SIT_CONTEXT=on の時だけ＝off の答えは変わらない。lastStaff が無い時の on は (a) だけ（70番で変わる番 6・21626 の狙いは lastStaff が要る）、ありの時は 7
+- 残り（直していない）: 20123（了承の番で、前のこちらの通の入居時期の話をきっかけにする道が無い）・22221（言い切りの「1月から入居しようと思います」は W2 の決めで move_in_date にしない）・23580（2番手の申込が会話の段に出ない）・19713（18時以降の明日確認は mgmt-hours-split の道）・22654（「また追加の物件を送ってもいいですか」のきっかけが無い）。
+- テスト: app/lib/__tests__/kb-situation-context.test.ts（実物 21626 の前のこちらの通とお客様の文）。
+
+### 2026-12-23 W2: 送った報告だけの塊を見積の約束と読まない（ESTIMATE_REPORT_NOT_PROMISE・既定 off・AIX と返信の分けの誤り #744・KB 246945a7・台帳 #1474）
+- 根本②（場面の読み違い）: 出口の門（redeclare-gate の estimateRedeclareArmed）は、直前のこちらの塊が旧の見積の語の網 STAFF_ESTIMATE_PROMISE_RE に当たると「スタッフが見積を約束済み（staff_promised）」で旗を立てる。この網は物件オススメのカードの締め「🌟最大限割引しました初期費用の御見積書同封させて頂きました！」（送った報告）にも当たる。20732 では別の2件への初めての見積の約束を「見積作成宣言の繰り返し」として消していた（ブレインは estimate_sheet→turn guard で返信＝約束の返信が正しい番）。
+- 直し（入口の読みだけ・本文は書き換えない）: app/lib/estimate-report-read.ts。塊の中で旧の網に当たる文が全部「送った報告」（staffEstimateDelivered かつ STAFF_ESTIMATE_DECL_RE に当たらない）の時だけ、staff_promised の旗を下ろし、報告の物件（文の中の号室か、上の🌟カードの見出し）の見積の記録として estimateRedeclareArmed にだけ渡す。同じ物件への言い直し・物件が読めない時は今まで通り消す。送った物件／送った名前の免除（estimateSentSameProperty・estimateSentNames）は本物の記録のまま（作った記録を入れると sentenceNamesOtherProperty の緩い当たりで残しすぎる）。
+- 当て: 試験の問題 667 のうち旧の網に当たる塊 137・送った報告だけ 84（物件名が読めた 56）。台帳の網（本当の約束）・確かめられない形（確認出来次第…ご連絡 等）は報告と読まない。門が立つ組は（新）⊆（旧）＝新しく消える文は 0（試験の 896 組）。
+- 試験: app/lib/__tests__/estimate-report-read.test.ts（実物 20732 の塊を伏せた物・23855 の本物の約束・確かめられない形・2枚のカード・名前の無い報告・門の入出力・route の配線）13本。印 estimate_report_not_promise（writer-marks-table・台帳 1474）。q571（20732）は HOLD_BRAIN_MOVE_FIRST と両方 on で初めて約束の文が残る＝試験は HBM+ERNP の組で見る。
+- 記録の穴（別の行）: aix/action の property_recommendation で御見積書を同封した時は aix_usage_logs.estimate_sent が書かれない（check の結果の道だけ書く）。記録があれば門は旧の網に頼らずに済む。

@@ -18,8 +18,10 @@ import { pendingApplySummaryConversations, ensureApplyPeriodSummary } from "@/ap
 // 2026-09-29 竹内「クロードの部分、キャッシュを営業時間中温める」: 最終チェック4段・お客様の要約・次の一手の前置きもここ（対象0件の分岐）で温める
 import { tryPrefixWarms, compactPrefixWarmResults, PREFIX_WARM_QUIET_REASONS, type PrefixWarmResult } from "@/app/lib/prefix-warm-server";
 import { tryConvWarms } from "@/app/lib/cache-warm-switch-server";
+import { overLineWarmSkipNow } from "@/app/lib/llm-budget-route-server"; // 2026-12-25 作業員W1（#1679）
 import { brainSweepQueueDraftOn, shouldQueueDraftAfterSweep, type BrainDraftMeta } from "@/app/lib/brain-draft-skip";
 import { loadPostApplyBrainGate } from "@/app/lib/post-apply-brain-gate-server";
+import { loadSwitchStageCtx, enterSwitchStage, runWithSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 
 // ── brain-sweep: 脳分析バックストップ（5分毎）─────────────────────────────
 // FIX(Fable5 #2): 分析の主経路は line-webhook のイベント駆動（顧客メッセージ受信 =
@@ -87,6 +89,9 @@ async function tryBrainWarm(nowMs: number): Promise<BrainWarmResult> {
   const altRouted = enabled ? willRouteAlt("brain_fresh") : false;
   const pre = decideBrainWarm({ nowMs, lastRealCallMs: null, lastWarmedMs: null, retiredMs: null, warmedTodayCount: 0, hoursJst, enabled, altRouted });
   if (!pre.warm && pre.reason !== "no_prior_call") return { warmed: false, reason: pre.reason };
+  // 2026-12-25 作業員W1（台帳 #1679）: Claude の線を越えて本物のブレインが OpenAI に回っている間は Claude の前置きを温めない（読まれない）
+  const ol = await overLineWarmSkipNow(supabase, nowMs).catch(() => ({ skip: false, why: "error" }));
+  if (ol.skip) return { warmed: false, reason: "over_line_openai" };
 
   const sys = buildBrainSystemBlocks(await loadBrainSystemInputs());
   const key = brainSysKeyFull(sys);
@@ -220,7 +225,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const runLogId = await startCronLog("brain-sweep");
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）: 段の表を記録の1行と並べて読み、入れ物に入ってから段を読む（入れ物の外だと冷えた実体・5分空いた実体は env だけ＝表の all が off）。
+  //   会話を選ぶ輪（直列）は会話ごとに入り直し、ブレインを回す所（3本同時）は runWithSwitchStage で会話ごとに包む
+  const [runLogId, stage0] = await Promise.all([startCronLog("brain-sweep"), loadSwitchStageCtx(null)]);
+  enterSwitchStage(stage0);
 
   // 2026-09-13 RAG 監査: embedding_cache（検索の問いの平文＋埋め込み）に期限が無く、7日で約3,700行ずつ増え続けていた。
   //   キャッシュなので30日より古い行は消す（5分毎の sweep のうち毎時0〜4分の1回だけ）
@@ -315,6 +323,7 @@ export async function GET(req: NextRequest) {
     for (const c of (conversations ?? []) as unknown as Array<{ id: string; status: string | null }>) {
       if (rows.length >= MAX_SWEEP_PER_RUN) break;
       if (postApplyPick) {
+        enterSwitchStage({ ...stage0, conversationId: c.id });
         const gate = await loadPostApplyBrainGate(c.id, c.status ?? null).catch((e) => {
           console.warn("[brain-sweep] post-apply gate read failed (run as before):", c.id, e instanceof Error ? e.message : e);
           return null;
@@ -327,6 +336,7 @@ export async function GET(req: NextRequest) {
       }
       rows.push(c);
     }
+    enterSwitchStage(stage0);
     if (gateStopped.length) console.log(JSON.stringify({ tag: "brain-sweep:post-apply-skip", stopped: gateStopped.map((g) => ({ id: g.id.slice(0, 8), reason: g.reason })) }));
     // 2026-11-03 統括⑥ お客様をまたいだ優先（conductor-priority.ts・CROSS_CUSTOMER_PRIORITY=on でも並びは変えない＝記録だけ）:
     //   段階（status）×計画の期限×待たせている時間で点を付け、「点の順なら選んだ会話」と今の選びの違いを1行に残す（追加の DB の読みなし）
@@ -346,7 +356,7 @@ export async function GET(req: NextRequest) {
       // 2026-09-24: 分析が0件の時だけ前置きを温める（分析が走った回はそれ自体が温め。llm_usage_logs の非同期遅れで直後に二重に温めるのも防ぐ）。
       //   失敗しても sweep を壊さない。too_soon は5分毎に出るので console ではなく cron_run_logs の result だけに残す
       const warm = await tryBrainWarm(Date.now()).catch((e): BrainWarmResult => ({ warmed: false, reason: "error:" + (e instanceof Error ? e.message : String(e)).slice(0, 200) }));
-      if (!warm.warmed && warm.reason !== "too_soon" && !warm.reason.startsWith("outside_hours_jst") && warm.reason !== "disabled") {
+      if (!warm.warmed && warm.reason !== "too_soon" && !warm.reason.startsWith("outside_hours_jst") && warm.reason !== "disabled" && warm.reason !== "over_line_openai") {
         console.log(JSON.stringify({ tag: "brain-warm:skip", reason: warm.reason, gapMinutes: warm.gapMinutes ?? null, key: warm.key ?? null }));
       }
       // 2026-09-29: 最終チェック4段・お客様の要約・次の一手の前置き（prefix-warm-server）。ブレインの温めと同じ窓（50〜58分・JST 9〜22）。
@@ -384,7 +394,7 @@ export async function GET(req: NextRequest) {
     const lastRealAt = lastRealRes?.data?.created_at ? Date.parse(String(lastRealRes.data.created_at)) - Math.max(0, Number(lastRealRes.data.duration_ms) || 0) : null;
     const firstAlone = sweepRunFirstAlone({ count: rows.length, nowMs: Date.now(), lastRealCallMs: lastRealRes?.error ? Date.now() : lastRealAt, enabled: !isOffSwitch(process.env.BRAIN_SWEEP_FIRST_ALONE) });
     if (firstAlone) console.log(JSON.stringify({ tag: "brain-sweep:first-alone", total: rows.length, lastRealAt: lastRealAt ? new Date(lastRealAt).toISOString() : null }));
-    const sweepOne = async (conv: (typeof rows)[number]) => {
+    const sweepOneInner = async (conv: (typeof rows)[number]) => {
       // 2026-09-24: origin: sweep（夜は上の先頭で止まるが、brain-core の保険にも名札を渡す）。
       //   msgText（未返信のお客様の通）も渡す＝条件ブレインが cron / bg-async と同じく動く（loadUnrepliedCustomerText のコメント）
       const msgText = await loadUnrepliedCustomerText(conv.id).catch(() => undefined);
@@ -414,6 +424,7 @@ export async function GET(req: NextRequest) {
         }
       }
     };
+    const sweepOne = (conv: (typeof rows)[number]) => runWithSwitchStage({ ...stage0, conversationId: conv.id }, () => sweepOneInner(conv));
     if (firstAlone) { await sweepOne(rows[0]); await withConcurrency(rows.slice(1), 3, sweepOne); }
     else await withConcurrency(rows, 3, sweepOne);
 

@@ -123,7 +123,7 @@ console.log("\n■ background.js の順番（静的に確かめる）");
   // v2.5.40: 1回の検索の見張り（_passGuard.race）で包んだ形も読む
   const iAuto = rb.search(/await (?:_passGuard\.race\()?_batchAutofill\(effectiveCustomer/);
   const iScrape = iAuto < 0 ? -1 : iAuto + rb.slice(iAuto).search(/_passCount = await (?:_passGuard\.race\()?_scrapeAndSendRealpro\(/);
-  const iRec = rb.indexOf("_recordBulkSearch(customer, batchSite, batchIsWide)");
+  const iRec = rb.indexOf("_recordBulkSearch(customer, batchSite, _laneWide)");
   ok("検索日は検索を押せた後（_scrapeAndSendRealpro の後）に記録", iAuto > 0 && iScrape > iAuto && iRec > iScrape, { iAuto, iScrape, iRec });
   // 2026-09-29 見張り: 見張りが止めたサイト（ログイン切れ等）の失敗は1人ずつ知らせない（サーバーの1通だけ）＝ && !_watchStopped を足した
   ok("失敗した1パスの回はピックアップ用グループに1回知らせる（2パスは集計が知らせる）", /if \(!_isMultiPass && self\.AxlxBatchGuard(?: && !_watchStopped)?(?: && _bd !== "retry")?\) \{[\s\S]{0,300}failureNotice\([\s\S]{0,800}group_key: "pickup_group_id"/.test(rb));

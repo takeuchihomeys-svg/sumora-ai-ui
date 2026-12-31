@@ -7,6 +7,8 @@
 //   5 週1回（月曜）: 仕組みの直し（題の頭「仕組み:」で済んだ行）の前後で、流れの日数・判断に使えた試験の割合・効いた割合を並べ、良くならなかった直しは戻す候補に
 //   数は quality_daily の system:* に毎朝書く（週の比べはこの行を読む）。止める SELF_IMPROVE_SYSTEM_CHECK=off
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllRowsResult } from "./fetch-all-rows";
+import { headMergeable } from "./ledger-dedup";
 
 export const WAIT_STAGES = ["todo", "building", "built_off", "testing", "blocked", "waiting_owner"] as const;
 export type FlowRow = { stage: string; n: number; medDays: number };
@@ -43,6 +45,23 @@ export function qualityOf(o: { verdicts: ReadonlyArray<string | null>; onCount: 
 
 /** 4 台帳の行の候補（純関数）: 鍵＝「仕組み:」から「（」の前まで。同じ鍵の開いた行があれば足さない */
 export const ledgerKeyOf = (title: string) => title.split("（")[0].trim();
+/**
+ * 二重の台帳の行（開いた行の余りの数）: 鍵は ledgerKeyOf（「（」の前・空白と大小は寄せる）。
+ * 2026-12-24 作業員W1（統括役の頼み）: 前は題の全文が同じ物だけを数えていた＝「仕組み: 無駄 比べた問題が少ない（昨夜 5本）」#1020 と
+ *   「（昨夜 7本）」#1356 のような、（）の中の数だけ違う二重を 0 と出していた。
+ *   ただし頭が12字より短い時（「記録に残らない（分母が無い）: 連携の地図 writer.situation」と「… check.final」のように（）の後ろで
+ *   中身が分かれる行）は題の全文で比べる＝足す時の重ね防止 ledger-dedup の HEAD_MIN_CHARS（統括役 12/10）と同じ線。
+ *   12/24 の本番: 頭だけで寄せると5組・余り10（うち4組は別の行）／この線で1組・余り1（#1020・#1356）。
+ */
+export function ledgerDupExtraOf(titles: ReadonlyArray<string>): number {
+  const c = new Map<string, number>();
+  for (const t of titles) {
+    const head = ledgerKeyOf(String(t ?? "")).replace(/\s+/g, " ");
+    const k = (headMergeable(head) ? head : String(t ?? "")).replace(/\s/g, "").toLowerCase();
+    if (k) c.set(k, (c.get(k) ?? 0) + 1);
+  }
+  return [...c.values()].filter((n) => n > 1).reduce((a, n) => a + n - 1, 0);
+}
 export function ledgerCandidatesOf(o: { bottleneck: FlowRow | null; waste: ReadonlyArray<{ kind: Exclude<ExamWasteKind, "usable">; labels: string[] }>; openTitles: ReadonlyArray<string> }): Array<{ title: string; owner: string; next_step: string }> {
   const open = new Set(o.openTitles.filter((t) => t.startsWith("仕組み:")).map(ledgerKeyOf));
   const out: Array<{ title: string; owner: string; next_step: string }> = [];
@@ -69,13 +88,14 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
   const now = o.now ?? Date.now();
   const lines: string[] = ["### 芯: 仕組みの点検（流れ・無駄・質・2026-12-07）"], fix: string[] = [];
   // 1 流れ
-  const { data: wi } = await sb.from("work_items").select("id,stage,title,created_at,forecast_verdict,done_at,forecast_metric,forecast_before,forecast_gap_cause").limit(5000);
+  // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（12/24 は台帳 1,404行のうち 1,000行だけ＝流れ・二重の行・質の on の数が切れた台帳で出ていた）
+  const { data: wi } = await fetchAllRowsResult<Record<string, unknown>>((a, b) => sb.from("work_items").select("id,stage,title,created_at,forecast_verdict,done_at,forecast_metric,forecast_before,forecast_gap_cause").order("id").range(a, b), { label: "system-check work_items", enabled: true });
   const items = (wi ?? []) as Array<{ id: number; stage: string; title: string; created_at: string; forecast_verdict: string | null; done_at: string | null; forecast_metric: string | null; forecast_before: number | null }>;
   const open = items.filter((x) => x.stage !== "done" && x.stage !== "dropped");
   const ent = new Map<number, number>();
   for (let i = 0; i < open.length; i += 200) {
     const ids = open.slice(i, i + 200).map((x) => x.id);
-    const { data: ev } = await sb.from("work_item_events").select("item_id,to_stage,at").in("item_id", ids).not("to_stage", "is", null).limit(10000);
+    const { data: ev } = await fetchAllRowsResult<{ item_id: number; to_stage: string; at: string }>((a, b) => sb.from("work_item_events").select("item_id,to_stage,at").in("item_id", ids).not("to_stage", "is", null).order("id").range(a, b), { label: "system-check work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(10000)→.range
     for (const e of (ev ?? []) as Array<{ item_id: number; to_stage: string; at: string }>) {
       const it = open.find((x) => x.id === e.item_id);
       if (it && e.to_stage === it.stage) ent.set(e.item_id, Math.max(ent.get(e.item_id) ?? 0, Date.parse(e.at)));
@@ -91,13 +111,13 @@ export async function systemCheck(sb: SupabaseClient, o: { now?: number; write?:
   const kinds = ((er ?? []) as Array<{ label: string; cost_usd: number | string | null; summary: string | null }>).map((r) => ({ label: r.label, k: examWasteKindOf(r) })).filter((x) => x.k);
   const waste = (["few", "failed", "no_cost"] as const).map((kind) => ({ kind, labels: kinds.filter((x) => x.k === kind).map((x) => x.label) }));
   const usable = kinds.filter((x) => x.k === "usable").length;
-  const dupKeys = (() => { const c = new Map<string, number>(); for (const x of open) { const k = x.title.replace(/\s/g, "").toLowerCase(); c.set(k, (c.get(k) ?? 0) + 1); } return [...c.values()].filter((n) => n > 1).reduce((a, n) => a + n - 1, 0); })();
+  const dupKeys = ledgerDupExtraOf(open.map((x) => x.title));
   const counting = items.filter((x) => (x as { forecast_gap_cause?: string }).forecast_gap_cause === "counting").length;
   lines.push(`- 無駄: 昨夜（前の日 20時から）の試験 ${kinds.length}本のうち判断に使えた ${usable}（${waste.map((w) => `${WASTE_JA[w.kind]} ${w.labels.length}`).join("・")}）・二重の台帳の行 ${dupKeys}${counting ? `・数え方の外れ ${counting}` : ""}`);
   // 3 質
   const onItems = items.filter((x) => x.stage === "on");
   const since30 = new Date(now - 30 * 86_400_000).toISOString();
-  const { data: rb } = await sb.from("work_item_events").select("item_id").eq("from_stage", "on").in("to_stage", ["built_off", "dropped", "testing", "blocked"]).gte("at", since30).limit(1000);
+  const { data: rb } = await fetchAllRowsResult<{ item_id: number }>((a, b) => sb.from("work_item_events").select("item_id").eq("from_stage", "on").in("to_stage", ["built_off", "dropped", "testing", "blocked"]).gte("at", since30).order("id").range(a, b), { label: "system-check rollback", enabled: true }); // 2026-12-24 作業員W1: .limit(1000)→.range
   const q = qualityOf({ verdicts: onItems.map((x) => x.forecast_verdict), onCount: onItems.length, rolledBack: new Set(((rb ?? []) as Array<{ item_id: number }>).map((x) => x.item_id)).size });
   lines.push(`- 質: on ${onItems.length}件のうち7日後の突き合わせ済み ${q.checked}・効いた ${q.effectivePct ?? "—"}%・30日で戻した ${q.rolledBackPct ?? "—"}%`);
   if (o.reach) lines.push(`- ブレインへの届き: 届いた割合 ${o.reach.reachPct ?? "—"}%（数えられる直し ${o.reach.closed}件中 ${o.reach.reached}）・印が無くて数えられない材料の直し ${o.reach.noMark ?? "—"}件（減っていくのを毎朝見る）`);

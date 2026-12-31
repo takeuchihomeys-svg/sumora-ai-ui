@@ -17,6 +17,7 @@ import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
 import { writeHourOk } from "./auto-forecast";
 import { REACH_PLACES, WHERE_JA } from "./reach-place-table";
 import { findOpenDuplicate, mergeNextStep, titleHeadOf, type OpenRow } from "./ledger-dedup";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 
 export const REACH_WINDOW_DAYS = 7;
 const D = 86_400_000;
@@ -74,13 +75,51 @@ export function reachLineOf(id: number, sw: string, r: ReachOut): string {
   return `  - #${id} ${sw}: ${r.verdict}｜持つ ${r.hold}/${r.turns}番・使う ${r.usedMarker || r.used ? `${r.used}/${r.hold}` : "目印なし"}・反映 ${r.reflect}（印あり ${pct(r.closeOn, r.judgedOn)} ${r.judgedOn}番 ／ 印なし ${pct(r.closeOff, r.judgedOff)} ${r.judgedOff}番）`;
 }
 
+/**
+ * 2026-12-31 統括役（台帳 #2162・4つ目の作り手「連携」）: 「印が無い」「印が DB に残らない」の持ち主ごとの行で、今朝の組にその持ち主がもう無い行を閉じる（作った点検が自分で閉じる）。
+ *   前は addRow が足すか書き直すだけで、持ち主の分が 0 になった行は開いたまま（12/31: 開いた 22本のうち 3本＝印の要らない名簿に入った 1・持ち主が変わった 2）。
+ *   理解の書面（決まり8）: ①形＝閉じる手の分かれ道（行に書いた直しが今朝どの組にも無い→done／ほかの持ち主の組にある→dropped（その行に入っている）／今朝の組に持ち主がある→残す）。
+ *     作る手（addRow）と閉じる手は同じ朝の組 noMarkBy・noDbBy を読む（合流）
+ *   ②前提＝入口は brainReach が毎朝作る組（台帳と段の表が読めた朝・書ける時間だけ）・行は題の頭「連携: 印が無い 持ち主」「連携: 印が DB に残らない 持ち主」・stage todo だけ（人が持っている行は触らない）。
+ *     書いた直しは next_step の頭（「／前:」より前＝最後に書き直した中身）に今朝の組の直しの名が出るかで見る（名は英大文字の区切りで当てる・カンマでつないだ名は1つずつ）
+ *   ③入れ物＝題の頭と next_step の頭で表せる（新しい札は作らない） ④言い直し＝「作った点検が今は出さない行は、その点検が閉じる」（#2162）を4つ目の作り手に当てる
+ */
+export type ReachOpenRow = { id: number; title: string; stage: string; next_step?: string | null };
+export type ReachClose = { id: number; title: string; stage: "done" | "dropped"; why: string };
+export const reachCloseOn = (env: Record<string, string | undefined> = process.env) => (env.REACH_LEDGER_CLOSE ?? "on").trim().toLowerCase() !== "off";
+const swNamesOfLabel = (label: string) => label.replace(/^#\d+\s+/, "").split("（")[0].split(",").map((x) => x.trim()).filter(Boolean);
+export function reachLedgerClose(open: ReadonlyArray<ReachOpenRow>, now: { noMark: ReadonlyMap<string, readonly string[]>; noDb: ReadonlyMap<string, readonly string[]> }): ReachClose[] {
+  const NO_MARK = titleHeadOf(noMarkTitleOf("")), NO_DB = titleHeadOf(noDbTitleOf(""));
+  const where = new Map<string, Set<string>>(); // 直しの名 → 今朝その名がある行（「印が無い 持ち主」）
+  for (const [head, m] of [[NO_MARK, now.noMark], [NO_DB, now.noDb]] as const) for (const [ow, labels] of m) for (const l of labels) for (const sw of swNamesOfLabel(l)) {
+    if (!where.has(sw)) where.set(sw, new Set());
+    where.get(sw)!.add(`${head.replace(/^連携: /, "")} ${ow}`);
+  }
+  const out: ReachClose[] = [];
+  for (const r of [...open].sort((a, b) => a.id - b.id)) {
+    if (r.stage !== "todo") continue;
+    const head = titleHeadOf(r.title);
+    const kind = head.startsWith(`${NO_MARK} `) ? "noMark" : head.startsWith(`${NO_DB} `) ? "noDb" : null;
+    if (!kind) continue;
+    const owner = head.slice((kind === "noMark" ? NO_MARK : NO_DB).length).trim();
+    if (!owner || (kind === "noMark" ? now.noMark : now.noDb).has(owner)) continue;
+    const latest = String(r.next_step ?? "").split("／前:")[0];
+    const moved = [...where].filter(([sw]) => new RegExp(`(^|[^A-Z0-9_])${sw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Z0-9_]|$)`).test(latest));
+    const what = kind === "noMark" ? "印が無い直し" : "印が DB に残らない直し";
+    if (moved.length) out.push({ id: r.id, title: r.title, stage: "dropped", why: `今朝のブレインへの届きの点検で「${owner}」の${what}は 0・書いた直しは今朝「${[...new Set(moved.flatMap(([, s]) => [...s]))].join("」「")}」の行に入っている（${moved.slice(0, 4).map(([sw]) => sw).join("・")}${moved.length > 4 ? ` ほか ${moved.length - 4}` : ""}・持ち主が変わった）` });
+    else out.push({ id: r.id, title: r.title, stage: "done", why: `今朝のブレインへの届きの点検で「${owner}」の${what}は 0（書いた直しに印が付いた・印の要らない名簿に入った・on でなくなった＝今朝の点検なら作らない行）` });
+  }
+  return out;
+}
+
 export type BrainReachOut = { lines: string[]; closed: number; reached: number; reachPct: number | null; noMark: number; added: number };
 /** on にした直しの届き（毎朝の self-improve・軽い読み: 45日の判断の記録と見張りの番）。write でない時は数えるだけ */
 export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: boolean; exempt: Readonly<Record<string, string>> }): Promise<BrainReachOut> {
   const now = o.now ?? Date.now();
   const out: BrainReachOut = { lines: [], closed: 0, reached: 0, reachPct: null, noMark: 0, added: 0 };
-  const [{ data: wi, error }, { data: ro }] = await Promise.all([
-    sb.from("work_items").select("id,stage,title,owner,switch_name").not("switch_name", "is", null).limit(5000),
+  const [{ data: wi, error }, { data: ro, error: roErr }] = await Promise.all([
+    // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み「見張りが読む所を先に」）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む
+    fetchAllRowsResult<{ id: number; stage: string; title: string; owner: string | null; switch_name: string }>((a, b) => sb.from("work_items").select("id,stage,title,owner,switch_name").not("switch_name", "is", null).order("id").range(a, b), { label: "brain-reach work_items", enabled: true }),
     sb.from("rollout_overrides").select("switch_name,stage,updated_at").limit(1000),
   ]);
   if (error) { out.lines.push(`- ブレインへの届き: 台帳を読めない（${error.message}）`); return out; }
@@ -97,7 +136,7 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   const started: Array<{ it: (typeof targets)[number]; startMs: number }> = [];
   for (let i = 0; i < markTargets.length; i += 200) {
     const ids = markTargets.slice(i, i + 200).map((x) => x.id);
-    const { data: ev } = await sb.from("work_item_events").select("item_id,at").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).limit(5000);
+    const { data: ev } = await fetchAllRowsResult<{ item_id: number; at: string }>((a, b) => sb.from("work_item_events").select("item_id,at").in("item_id", ids).eq("to_stage", "on").order("at", { ascending: true }).order("id").range(a, b), { label: "brain-reach work_item_events", enabled: true }); // 2026-12-24 作業員W1: .limit(5000)→.range
     const first = new Map<number, number>();
     for (const e of (ev ?? []) as Array<{ item_id: number; at: string }>) if (!first.has(e.item_id)) first.set(e.item_id, Date.parse(e.at));
     for (const it of markTargets.slice(i, i + 200)) {
@@ -107,7 +146,7 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
   }
   // 2026-12-10 作業員F（統括役の頼み・二重の台帳の行の根本）: 開いた行は switch_name の有無に関わらず読む（足す行には switch_name が無いので、
   //   前は次の朝の重ね防止に入らず毎朝もう1行足していた）。題の頭か switch_name が同じ開いた行があれば足さずに next_step を更新（scripts/lib/ledger-dedup）
-  const { data: openAll } = await sb.from("work_items").select("id,title,stage,switch_name,next_step").not("stage", "in", "(done,dropped)").limit(5000);
+  const { data: openAll } = await fetchAllRowsResult<OpenRow>((a, b) => sb.from("work_items").select("id,title,stage,switch_name,next_step").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "brain-reach open", enabled: true }); // 2026-12-24 作業員W1: .limit(5000)→.range（開いた行が 1,000 を超えると重ね防止から漏れる）
   const openRows: OpenRow[] = ((openAll ?? []) as OpenRow[]).slice();
   const canWrite = !!o.write && writeHourOk(now);
   const rows: string[] = [];
@@ -155,6 +194,20 @@ export async function brainReach(sb: SupabaseClient, o: { now?: number; write?: 
     noMarkLines.push(`  - 印が DB に残らない（${ow}）${xs.length}件: ${short(xs, 8)}`);
     await addRow(noDbTitleOf(ow), `${noDbTitleOf(ow)}（AIX・出口 ${xs.length}件の印がログだけ・または出所を分けられない）`, ow,
       `${xs.map((x) => `${x.label} → ${x.add}`).join("／")}（ログの印を aix_usage_logs の meta か conditions_snapshot に写す・記録だけ・試験なしで翌晩の束）`, "AIX・出口への届き（印が DB に残らない・持ち主ごと）");
+  }
+  // 2026-12-31 統括役（台帳 #2162・4つ目の作り手「連携」）: 今朝の組に持ち主がもう無い「印が無い」「印が DB に残らない」の行を閉じる（決まりは reachLedgerClose・todo の行だけ・書ける時間だけ・
+  //   段の表が読めた朝だけ・前の next_step は消さずに上に1行）。12/31 の見込み: done 1・dropped 2。止める: REACH_LEDGER_CLOSE=off
+  if (canWrite && !roErr && reachCloseOn()) {
+    const noMarkNow = new Map([...noMarkBy].map(([k, g]) => [k, [...g.brain, ...g.aix].map((x) => x.label)] as const));
+    const noDbNow = new Map([...noDbBy].map(([k, xs]) => [k, xs.map((x) => x.label)] as const));
+    const at = new Date(now).toISOString(), stamp = new Date(now + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+    let closedR = 0;
+    for (const c of reachLedgerClose(openRows.filter((r) => r.id > 0), { noMark: noMarkNow, noDb: noDbNow })) {
+      const prev = openRows.find((r) => r.id === c.id)?.next_step ?? "";
+      const { data: up, error: ce } = await sb.from("work_items").update({ stage: c.stage, done_at: at, progress_at: at, next_step: `${c.stage === "done" ? `点検で緑に戻った（${stamp}・朝の自己改善・#2162）: ${c.why}` : `[${stamp} 朝の自己改善] 閉じた理由: ${c.why}（#2162・作った点検が自分で閉じる）`}\n${prev}`.slice(0, 4000) }).eq("id", c.id).eq("stage", "todo").select("id");
+      if (!ce && (up ?? []).length) closedR++;
+    }
+    noMarkLines.push(`  - 持ち主の組が今朝は無い行を閉じた ${closedR}（印が付いた・印の要らない名簿に入った・持ち主が変わった＝今朝の点検なら作らない行・todo の行だけ・#2162）`);
   }
   const tail = () => { out.reachPct = out.closed ? Math.round((out.reached / out.closed) * 1000) / 10 : null;
     out.lines.push(`- ブレインへの届き: 届いた割合 ${out.reachPct ?? "—"}%（数えられる直し ${out.closed}件中 ${out.reached}・7日の窓が閉じた物）｜印が無くて数えられない材料の直し ${out.noMark}件${canWrite ? `・台帳に足した ${out.added}` : o.write ? "・JST 9〜22時なので台帳に書かない" : ""}`, ...rows, ...noMarkLines); };

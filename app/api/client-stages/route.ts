@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireInternalAuth } from "@/app/lib/api-auth";
 import { loadSwitchStageCtx, runWithSwitchStage, stagedOn, STAGED_SWITCHES } from "@/app/lib/switch-stage";
-import { CLIENT_STAGE_SWITCHES, clientStageLevels } from "@/app/lib/client-stages";
+import { CLIENT_STAGE_SWITCHES, clientStageBuckets, clientStageLevels } from "@/app/lib/client-stages";
 
 export const maxDuration = 10;
 
@@ -16,14 +16,16 @@ export async function GET(req: NextRequest) {
   try {
     const ctx = await loadSwitchStageCtx(null);
     const out = runWithSwitchStage(ctx, () => {
-      if (!stagedOn("CLIENT_STAGE_MIRROR")) return { stages: {} as Record<string, boolean>, levels: {} as Record<string, string> };
+      if (!stagedOn("CLIENT_STAGE_MIRROR")) return { stages: {} as Record<string, boolean>, levels: {} as Record<string, string>, buckets: {} as Record<string, string> };
       return {
         stages: Object.fromEntries(CLIENT_STAGE_SWITCHES.map((n) => [n, stagedOn(n)])) as Record<string, boolean>,
         levels: clientStageLevels(CLIENT_STAGE_SWITCHES, process.env, ctx.overrides ?? [], (n) => STAGED_SWITCHES.find((s) => s.name === n)?.defaultStage),
+        // 2026-12-26 作業員W2（#1640 ③）: 振り分けの名（束で上げた名だけ・名前と違う鍵の物）。画面の clientStagedOnFor がサーバーと同じ会話の組で読む
+        buckets: clientStageBuckets(CLIENT_STAGE_SWITCHES, process.env, ctx.overrides ?? []),
       };
     });
     return NextResponse.json({ ok: true, ...out }, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return NextResponse.json({ ok: true, stages: {}, levels: {} }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ok: true, stages: {}, levels: {}, buckets: {} }, { headers: { "Cache-Control": "no-store" } });
   }
 }

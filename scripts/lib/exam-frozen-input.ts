@@ -26,8 +26,12 @@ export function frozenSceneNow(atMs: number, realNowMs: number): { nowMs: number
 }
 
 export const frozenClockOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK ?? "").trim().toLowerCase() !== "off";
-/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（既定 off・比べてから決める） */
-export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() === "on";
+/** 2026-11-30 作業員L（q353・昼と夜で答えが変わる揺れの元）: 写しの使い回しと YUMA のレーンでも時計を固定する（旧は既定 off・比べてから決める）
+ *  2026-12-27 統括役（台帳 #1944・#886・KB b98346b5）: 既定 on（=off で止まる）。12/09 に上書きの表（rollout_overrides）で all にしたが、この名前は
+ *   スイッチの名簿に無く、ここは env しか読まない＝決めが試験に一度も届いていなかった。写しの使い回し（EXAM_REUSE_FIXTURE）が既定 on なので、
+ *   既定の試験は時計を固定せず「回した時刻の今」を見ていた（例 q732: 元の番は水曜 16:43 なのに「今は営業時間外・次に開くのは（月）」を見せ、
+ *   28分あけた2回で「約16時間後→15時間後」とずれて録音の答えが当たらなかった）。表の 282行のうち届いていなかったのはこの1行だけ（12/27 の数え）。 */
+export const frozenClockAllOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_FROZEN_CLOCK_ALL ?? "").trim().toLowerCase() !== "off";
 /** 2026-11-25 作業員A（#683）: ブレインを呼ぶ直前に時計を「仮の今＋3分」に合わせ直す（既定 on・=off で止まる）。最後の通は仮の今＋2分まで */
 export const examClockAnchorOn = (env: Record<string, string | undefined> = process.env) => String(env.EXAM_CLOCK_ANCHOR ?? "").trim().toLowerCase() !== "off";
 export const CLOCK_ANCHOR_LAG_MS = 3 * 60_000;
@@ -101,9 +105,13 @@ export function keyedKey(url: string, method: string, body: string, excludeIds: 
  *   上の問題 id の鍵は body を伏せない＝p_exclude_pc（借りたレーンの条件の行 id）が鍵に入り、同じ問題でもレーンごとに別の鍵になっていた
  *   （probe は q097 を YUMA4・本番の前は YUMA2 で解く→probe の後の解き直しで書いた控えに当たらない。手元で控えの名前を逆算して確かめた: q097 は YUMA2/YUMA4 の2つ・q150 は 3つ）。
  *   EXAM_KEYED_LANE_FREE=on（既定 off）: 問題の鍵でも伏せる（レーンに依らない鍵）。今までの控え（レーンごとの鍵）は候補の後ろに並べて読む（作り直さない）
+ * 2026-12-25 作業員W2（台帳 #1698 ②・KB c0d680dc・統括役 12/25 03時の頼みの私の要約: 近い番の鍵はレーンに依らない形を既定に・解きも読みも今までのレーンごとの名前を読めること）:
+ *   rt-main-1224 をやり直す時、問題は空いたレーンが取るので、前と別のレーンに乗った問題は前の控えに当たらなかった（統括役が頼みごとにもう片方のレーン YUMA2⇔YUMA3 の頼みを 75本足して救った）。
+ *   → 既定 on（止める EXAM_KEYED_LANE_FREE=off）。読みは候補 [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…] の順＝今までのレーンごとの控えも当たる（捨てない）。
+ *   頼みの名前は先頭（レーンに依らない鍵）＝解き（exam-near-resolve）は頼みの名前のまま控えを書く＝次はどのレーンでも当たる。今までの名前の頼みはその名前で解く＝候補で読める
  */
 export function keyedLaneFreeOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() === "on";
+  return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() !== "off";
 }
 /** 読む鍵の候補（純関数）: [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…]。頼みのファイル名は先頭（問題が無い時は今まで通りの1つ） */
 export function keyedKeyCandidates(url: string, method: string, body: string, excludeIds: readonly string[], hint?: string | null): string[] {
@@ -121,6 +129,44 @@ export function keyedKeyCandidates(url: string, method: string, body: string, ex
   if (hiddenBody.includes("<x>")) for (const id of ids) out.push(snapshotKey(hide(url), method, hiddenBody.split("<x>").join(id)));
   return [...new Set(out)];
 }
+/**
+ * 2026-12-30 作業員W1（台帳 #2003 L2 の3段目・統括役 12/30 20時台の答え「later を残してよいです」の条件 1）: 近い番の次の駅の札の控えの形（純関数）。
+ *   [{ n, d }] だけ・3つまで（turn-backplan の laterStationsOf の max と同じ）。n は駅の id か end:id（/^(end:)?[a-z_]{1,40}$/）・d は有限で 0 以上の数・br などほかの欄は残さない。
+ *   形に合わない札が出たらそこで止める（後ろの札を前に詰めない＝1つ目の札がずれて別の駅が頭にならない）
+ */
+export const KEYED_LATER_MAX = 3;
+const KEYED_LATER_N = /^(end:)?[a-z_]{1,40}$/;
+export function keyedLaterOf(v: unknown): Array<{ n: string; d: number }> {
+  if (!Array.isArray(v)) return [];
+  const out: Array<{ n: string; d: number }> = [];
+  for (const e of v) {
+    if (out.length >= KEYED_LATER_MAX) break;
+    const x = (e ?? {}) as Record<string, unknown>;
+    if (typeof x.n !== "string" || !KEYED_LATER_N.test(x.n) || typeof x.d !== "number" || !Number.isFinite(x.d) || x.d < 0) break;
+    out.push({ n: x.n, d: x.d });
+  }
+  return out;
+}
+/**
+ * 2026-12-30 作業員W1（同じ答えの条件 3・型 T14＝試験で後から分かった答えを混ぜない）: 近い番の列の控えを返す時、次の駅の札のうち
+ *   今の問題の元の番の時刻（problemTurn の at＝本番の今の番のお客様の発言の時刻）より後に分かった物を切る（純関数）。札の時刻＝その行の turn_at＋d 日。
+ *   試験は時計と会話の時刻を7日の倍数だけ進める（frozenSceneNow）ので、入口の意見の数える番の時刻（進めた時刻）では切れない（近い番の時刻は元のまま）
+ *   ＝ここで元の番の時刻で切る＝本番のその時点と同じ見え方。later の無い控えは1字も変えない（同じ文字列を返す）。
+ *   時刻の読めない行・元の番の分からない問題は札を全部切る（混ぜない側に倒す）。札は時刻の順なので、切った札より後ろも切る
+ */
+export function keyedLaterCutBody(body: string, beforeIso: string | null | undefined): string {
+  let rows: unknown; try { rows = JSON.parse(body); } catch { return body; }
+  const hasLater = (r: unknown): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r) && "later" in (r as object);
+  if (!Array.isArray(rows) || !rows.some(hasLater)) return body;
+  const before = typeof beforeIso === "string" ? Date.parse(beforeIso) : Number.NaN;
+  return JSON.stringify(rows.map((r) => {
+    if (!hasLater(r)) return r;
+    const at = typeof r.turn_at === "string" ? Date.parse(r.turn_at) : Number.NaN;
+    const kept: Array<{ n: string; d: number }> = [];
+    for (const e of keyedLaterOf(r.later)) { if (!(Number.isFinite(at) && Number.isFinite(before) && at + e.d * DAY < before)) break; kept.push(e); }
+    return { ...r, later: kept };
+  }));
+}
 /** 控えに残す欄だけにする（純関数）。分からない形は空の配列（本文を残さない側に倒す） */
 /**
  * situations: 2026-11-07 統括役の決め（作業員4・KB e786394e）: 一番近い番だけ、要約（situation の「お客様:」の部分・伏せた60字）を残してよい。
@@ -135,7 +181,10 @@ export function reduceKeyedBody(name: string, text: string, situations: Readonly
     const act = a ? { aix: a.aix ?? null, route: a.route ?? null, shape: a.shape ?? null, picker: typeof a.picker === "string" && /^[a-z_]{1,40}$/.test(a.picker) ? a.picker : null } : null;
     if (name === "match_conductor_focus" || name === "match_conductor_turns") return { source_key: r.source_key ?? null, scene: r.scene ?? null, focus: r.focus ?? null, distance: r.distance ?? null, turn_at: r.turn_at ?? null, actual: act };
     if (name === "takeuchi_compose_examples") return { message_id: r.message_id ?? null, keep: r.keep === true ? true : r.keep === false ? false : null };
-    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), situation: k && situations[k] ? situations[k] : null }; }
+    // 2026-12-28 作業員W2（#1890 地図の鍵）: 駅・細かい状態（route_node・route_substate）は決まった id だけ残す（本文ではない）。読みに無い欄は足さない＝今の控えは1字も変わらない
+    // 2026-12-30 作業員W1（#2003 L2 の3段目・統括役 20時台の答えの条件 2）: 次の駅の札（later）も同じ扱い＝読みの行に later がある時だけ keyedLaterOf の形で足す
+    const idOf = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,40}$/.test(v) ? v : null);
+    if (name === "conductor_turn_vectors") { const k = String(r.source_key ?? ""); return { source_key: r.source_key ?? null, turn_at: r.turn_at ?? null, ...(act ? { actual: act } : {}), ...("route_node" in r ? { route_node: idOf(r.route_node) } : {}), ...("route_substate" in r ? { route_substate: idOf(r.route_substate) } : {}), ...("later" in r ? { later: keyedLaterOf(r.later) } : {}), situation: k && situations[k] ? situations[k] : null }; }
     return {};
   };
   return JSON.stringify(rows.map((r) => pick((r ?? {}) as Record<string, unknown>)));
@@ -188,7 +237,16 @@ export function snapshotKey(url: string, method: string, body: string): string {
 
 type Snap = { status: number; contentType: string | null; contentRange: string | null; body: string; at: string; table: string };
 /** 2026-12-02 作業員L 2代目（C の調べ「控えなかった（失敗）42回」）: skip の中身を分ける＝keyed（鍵が要る読みで控えがまだ無い・公開キーの答えのまま＝材料が欠ける）と http（表の読みが 2xx でない・状態と表ごと） */
-export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number> };
+export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number>; /** 2026-12-27 W2（#1698 頼み5）: 問題ごとの欠けた読みの名（id→名→回・下ごしらえで作れない書き方の例を分ける） */ skipKeyedByProblemName?: Record<string, Record<string, number>> };
+/** 2026-12-27 統括役（W1 の見つけ・q474 の録音を分けた時）: その問題の鍵が要る読みの欠けの数（純関数）。
+ *  brain-exam は EXAM_CONCURRENCY（既定4）で問題を並べて流すので、全体の数（skipKeyed の合計）の前後の差には、同じ時に流れた別の問題の欠けが混ざる
+ *  （12/27 の off 6本で、行に印がある39問のうち18問は本当は欠けていなかった＝悪化を「材料の差」へ逃がしていた）。
+ *  数えはレーンごとの今の問題（keyHint＝S().currentProblemId）で付いた skipKeyedByProblem を読む。同じ問題の別の回が同時に流れた時はその回の欠けも入る（同じ問題どうしなので見分けは変わらない）。
+ *  試験 scripts/lib/__tests__/exam-matgap-per-problem.test.ts */
+export function keyedMissOf(s: Pick<SnapshotStats, "skipKeyedByProblem"> | null | undefined, problemId: string): number {
+  const v = Number(s?.skipKeyedByProblem?.[problemId] ?? 0);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
 /** 分けた数の1行（純関数）: 鍵が要る読み n（名前ごと）・読みの失敗 n（状態:表ごと） */
 export function snapshotSkipLine(s: SnapshotStats): string {
   const fmt = (m: Record<string, number> | undefined) => Object.entries(m ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${k} ${n}`).join("・");
@@ -202,7 +260,7 @@ export function snapshotSkipLine(s: SnapshotStats): string {
  *   dir＝<置き場>/db-snapshot・excludeIds＝今の会話・条件の行の id（呼ぶたびに読む）
  */
 export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[]; nowMs?: () => number; /** 今の問題 id（鍵の要る近い番の読みの鍵・11/07） */ keyHint?: () => string | null; /** 今の問題の元の番（会話・時刻）＝近い番の読みから答えの番を外す（11/10・leakSafeKeyedBody） */ problemTurn?: () => ProblemTurn | null }): SnapshotStats {
-  const stats: SnapshotStats = { hit: 0, miss: 0, skip: 0, skipKeyed: {}, skipHttp: {}, skipKeyedByProblem: {} };
+  const stats: SnapshotStats = { hit: 0, miss: 0, skip: 0, skipKeyed: {}, skipHttp: {}, skipKeyedByProblem: {}, skipKeyedByProblemName: {} };
   const inner = globalThis.fetch;
   const now = opts.nowMs ?? (() => Date.now());
   const wrapped: typeof fetch = async (input, init) => {
@@ -221,7 +279,7 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
       for (const kk of kcands) {
         const kfile = join(opts.dir, kday, `k-${kk}.json`);
         if (!existsSync(kfile)) continue;
-        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(s.body, { status: 200, headers: h }); } catch { /* 読み直す */ }
+        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(keyed === "conductor_turn_vectors" ? keyedLaterCutBody(s.body, pturn?.at ?? null) : s.body, { status: 200, headers: h }); } catch { /* 読み直す */ } // #2003 L2: 近い番の列の控えは元の番より後に分かった札を切って返す（later の無い控えはそのまま）
       }
       try {
         const pdir = join(opts.dir, kday, "pending"); mkdirSync(pdir, { recursive: true });
@@ -230,7 +288,7 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
         // 2026-11-13 作業員8b（弱い所 517）: 元の番（会話・時刻）と問題 id も残す＝夜の台本が元の番の状況の文の埋め込みで引き直せる（EXAM_NEAR_ORIGIN_VECTOR）。本文は残さない
         if (!existsSync(pf)) writeFileSync(pf, JSON.stringify({ name: keyed, url, method, body: kbody, at: new Date().toISOString(), ls: pturn?.conv && pturn.at ? 1 : 0, pid: opts.keyHint?.() ?? null, oconv: pturn?.conv ?? null, oat: pturn?.at ?? null }));
       } catch { /* 頼みを残せなくても試験は続ける */ }
-      stats.skip++; stats.skipKeyed![keyed] = (stats.skipKeyed![keyed] ?? 0) + 1; { const pid = opts.keyHint?.() ?? "?"; stats.skipKeyedByProblem![pid] = (stats.skipKeyedByProblem![pid] ?? 0) + 1; }
+      stats.skip++; stats.skipKeyed![keyed] = (stats.skipKeyed![keyed] ?? 0) + 1; { const pid = opts.keyHint?.() ?? "?"; stats.skipKeyedByProblem![pid] = (stats.skipKeyedByProblem![pid] ?? 0) + 1; const pn = stats.skipKeyedByProblemName![pid] ?? (stats.skipKeyedByProblemName![pid] = {}); pn[keyed] = (pn[keyed] ?? 0) + 1; }
       return inner(input, init);
     }
     const table = snapshotTarget(url, method, body, opts.excludeIds());

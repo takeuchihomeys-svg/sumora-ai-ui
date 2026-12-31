@@ -35,12 +35,26 @@ export type ShadowBudget = { todayUsd: number; monthOpenaiUsd: number; periodEnd
  */
 export const SHADOW_AUTO_CAP_MAX_USD = 20;
 export const SHADOW_AUTO_CAP_DAYS = 5;
+/**
+ * 2026-12-25 W1（#1677 ②・統括役 12/24 夜「OpenAI が線に近づいた時に止める順は、裏の比べ→試験→本番（本番は最後まで残す）」）:
+ *   本番の OpenAI は 枠×止める割合（既定 0.95＝枠 $500 で $475）で Claude に戻る。前の影は「余地が $20 を切ったら」（$480）で止まり、本番より後まで残っていた。
+ *   影は本番の線から SHADOW_STOP_GAP_SHARE（既定 0.10＝$50）手前で止める（$425）。試験の線はその間（#1679 の設計・OPENAI_STOP_ORDER_GAPS）。
+ *   変える: env PROVIDER_SHADOW_STOP_GAP（0〜0.5 の割合）。枠を持たない古い返し（allowanceUsd なし）は今まで通り month_left だけ
+ */
+export const SHADOW_STOP_GAP_SHARE = 0.10;
+export function shadowOpenaiStopAtUsd(budget: Pick<ShadowBudget, "allowanceUsd" | "stopShare">, env: Env = typeof process !== "undefined" ? process.env : {}): number | null {
+  if (!budget.allowanceUsd || !(budget.allowanceUsd > 0)) return null;
+  const raw = (env.PROVIDER_SHADOW_STOP_GAP ?? "").trim();
+  const g = raw && Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 0.5 ? Number(raw) : SHADOW_STOP_GAP_SHARE;
+  return budget.allowanceUsd * Math.max(0, (budget.stopShare ?? 0.95) - g);
+}
 export function shadowDailyCap(budget: ShadowBudget, env: Env, nowMs: number): number {
   const base = Number(env.PROVIDER_SHADOW_DAILY_USD ?? "") || 3;
   if (!budget.autoCapOn || !budget.periodEndMs || !budget.allowanceUsd) return base;
   const daysLeft = (budget.periodEndMs - nowMs) / 86_400_000;
   if (!(daysLeft > 0) || daysLeft > SHADOW_AUTO_CAP_DAYS) return base;
-  const left = budget.allowanceUsd * (budget.stopShare ?? 0.95) - budget.monthOpenaiUsd;
+  // 2026-12-25 W1（#1677 ②）: 寄せる額は影の止まる線まで（本番の線まで使う計画にしない＝止める順を守る）
+  const left = (shadowOpenaiStopAtUsd(budget, env) ?? budget.allowanceUsd * (budget.stopShare ?? 0.95)) - budget.monthOpenaiUsd;
   return Math.min(SHADOW_AUTO_CAP_MAX_USD, Math.max(base, left / Math.max(daysLeft, 1)));
 }
 /** 投げてよいか（純関数）。理由が返れば投げない */
@@ -52,10 +66,31 @@ export function shadowStopWhy(o: { routeName: string | null; conversationId: str
   if (!budget) return "budget_unknown";
   const cap = shadowDailyCap(budget, env, nowMs);
   if (budget.todayUsd >= cap) return "daily_cap";
+  const stopAt = shadowOpenaiStopAtUsd(budget, env);
+  if (stopAt != null && budget.monthOpenaiUsd >= stopAt) return "openai_line"; // 2026-12-25 W1: 本番より先に止める（止める順 裏の比べ→試験→本番）
   const credit = budget.allowanceUsd ?? (Number(env.OPENAI_MONTH_CREDIT_USD ?? "") || 100);
   const minLeft = Number(env.PROVIDER_SHADOW_MIN_LEFT_USD ?? "") || 20;
   if (credit - budget.monthOpenaiUsd < minLeft) return "month_left";
   return null;
+}
+/**
+ * 2026-12-25 W1（台帳 #1677 ②・統括役 12/24 夜）: 影の1回の usage と $（純関数）。
+ *   影は読み切りの形（stream:false）で OpenAI に投げるが、callOpenAICompatible は onUsage を1文字ずつの形の時だけ呼ぶ。
+ *   12/10〜24 は影 1,028回（provider_shadow_logs）の費用が1行も残らず（llm_usage_logs の :shadow 0・usd 全部 0）、
+ *   1日の上限（daily_cap＝provider_shadow_logs.usd の合計）と今月の OpenAI の数えが影を1円も数えていなかった。影の道はここで応答の usage を読む
+ *   j＝fromOpenAIResponse の形（Anthropic の形: input_tokens＝キャッシュに当たらない入力・cache_read_input_tokens＝当たった入力・output_tokens）
+ */
+export type ShadowUsage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number };
+export const SHADOW_ZERO_USAGE: ShadowUsage = Object.freeze({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
+export function shadowUsageOf(j: unknown): ShadowUsage {
+  const u = (j && typeof j === "object" ? (j as { usage?: unknown }).usage : null) as Record<string, unknown> | null | undefined;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+  return { input_tokens: n(u?.input_tokens), output_tokens: n(u?.output_tokens), cache_read_input_tokens: n(u?.cache_read_input_tokens) };
+}
+/** 影の1回の $。単価（llm-price.altPriceOf の答え）を受け取る＝純関数のまま。単価が無い型は 0 */
+export function shadowUsdOf(u: ShadowUsage, price: { in: number; read: number; out: number } | null | undefined): number {
+  if (!price) return 0;
+  return (u.input_tokens * price.in + u.cache_read_input_tokens * price.read + u.output_tokens * price.out) / 1e6;
 }
 /** 影の名札（llm_usage_logs の action）＝元の名札＋":shadow" */
 export const shadowActionOf = (routeName: string) => `${routeName}:shadow`;

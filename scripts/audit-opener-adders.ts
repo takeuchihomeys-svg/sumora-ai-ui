@@ -47,14 +47,15 @@ function selfTest() {
   if (fail) process.exit(1);
 }
 
+// 2026-12-25 作業員W1（台帳 #1719・同じ型の数え）: 12/10 から晩の予定に無く止まっていた＝晩の費用0の仕事に入れた。読みが途中で落ちた窓は書かない（failed・半端な数を残さない）
 async function countWindow(sb: SupabaseClient, fromIso: string, toIso: string) {
   const items: Item[] = []; const rows = new Map<string, Row>();
-  let scanned = 0, kashikoDraft = 0; const answerItems: Item[] = [];
+  let scanned = 0, kashikoDraft = 0, failed = false; const answerItems: Item[] = [];
   for (let p = 0; p < 80; p++) {
     const { data, error } = await sb.from("ai_reply_examples")
       .select("id, created_at, conversation_id, sent_reply, ai_draft, snap:reply_context_snapshot")
-      .gte("created_at", fromIso).lt("created_at", toIso).order("created_at").range(p * 250, p * 250 + 249);
-    if (error) { console.log(`⚠ ${error.message}`); break; }
+      .gte("created_at", fromIso).lt("created_at", toIso).order("created_at").order("id").range(p * 250, p * 250 + 249);
+    if (error) { console.log(`⚠ ${error.message}`); failed = true; break; }
     for (const r of (data ?? []) as Row[]) {
       if (TEST_IDS.has(r.conversation_id) || !r.ai_draft || !r.sent_reply) continue;
       scanned++;
@@ -66,8 +67,9 @@ async function countWindow(sb: SupabaseClient, fromIso: string, toIso: string) {
       items.push(it); rows.set(it.exId, r);
     }
     if ((data ?? []).length < 250) break;
+    if (p === 79) { failed = true; console.log("⚠ 80頁（2万行）で読み切れなかった"); }
   }
-  return { items, rows, scanned, kashikoDraft, answerItems };
+  return { items, rows, scanned, kashikoDraft, answerItems, failed };
 }
 
 const ex3 = (xs: Item[]) => xs.slice(-3).map((x) => `${x.conv}/${x.exId}`).join(" ");
@@ -81,6 +83,7 @@ async function main() {
   const day = new Date(nowMs + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10); // 晩の鍵（F の nightKeyOf と同じ）
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
   const w = await countWindow(sb, new Date(nowMs - days * DAY_MS).toISOString(), new Date(nowMs).toISOString());
+  if (w.failed) { console.log("⚠ 窓を読み切れなかった＝書かない"); process.exitCode = 1; return; }
   const byKey = new Map<string, Item[]>(); const byConf = new Map<string, Item[]>();
   for (const x of w.items) {
     for (const k of x.keys) byKey.set(k, [...(byKey.get(k) ?? []), x]);

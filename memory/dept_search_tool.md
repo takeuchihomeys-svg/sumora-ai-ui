@@ -106,6 +106,61 @@
 - 試験 `tests/chrome-extension/bulk-panel-await-done.test.js` と `app/lib/__tests__/bulk-panel-grasp.test.ts`。
 - 実機の停滞原因の修正とは断定しない。反映済みとは言わない。版は上げていない。
 
+## 2026-12-28 **拡張 2.8.391: 第二・第三希望の独立・AIX（選択／自動）の次の手・駅名の読み替え（Cursor）**
+- 指示書第6版 memory/cursor_handoff_1228_v6.md に沿った拡張側の実装（配線を完成させてから反映・竹内さん「配線を完成させてから反映する」）。
+- **第二・第三希望を独立した項目に**: 子の行（第二希望・第三希望）を独立のチェックで扱う。AIX（選択）は選んだ項目だけ進む（チェックしてない項目は進まない・第二の段へ進まない・竹内さん「選択してなかったら進まないってことね。その通り」）。
+- **AIX（自動）の次の手**: /api/property-search-next が enabled:true の時、_runBatchSearch が _runNextStepLoop で返った手（narrow/widen/wait/done/hold）を1つずつ回す（最大80回・2時間・同じ手の連続は止める）。enabled:false・404・失敗の時は今の 2.8.390 の動きのまま。
+- **AIX（選択）の cycle チェック**: _manualBulkRun が AxlxSearchNext.makeSelectCycleId() の cycle で mode=select を聞き、done/hold なら飛ばす（印 next_select_check）。
+- **駅名の読み替え**: station-map の aliases を _getLearnedMapsCached で読んで重ねる（同じサイト×札は表の方）。組み込みの表の誤り2つ（小路→千日前線・公園東口→彩都線）を popup-maps.js・resolution-core.js・seed-maps で直す。
+- 新ファイル: chrome-extension/search-next.js（AxlxSearchNext・makeSelectCycleId）。site-split-rules.json に site-station-aliases.ts を共有ファイルとして登録（サーバー側が main に入れた表）。
+- 試験: ext-test-all 421本（青419／赤2＝基準の古い赤のみ・新しい赤ゼロ）・second-third-pref-next-step-v28391.test.js 全合格（S-a〜S-j）。版5か所 2.8.391 に。
+
+## 2026-12-28 **サーバー: 第三希望の段・沿線の駅の第二（customer_only）・次の手の名前・駅名の読み替えの表**（統括役・台帳 #2024・#2022・#2023・#2026・拡張は触っていない）
+- 竹内さんの決め 12/28: b85c5702（第三希望の行も作る）／c5783a7b（サーバー側至急）／d58ff188（駅名の読み替えの表）／d95ead4e（第三へ進むのは第一＋第二の送れる物件が5件未満の時だけ）／3ead658a（第二が要確認の時は第三へ進まず次のお客さんへ）
+- **main に入った（071fc2196・12/28 16:57・Vercel READY・実行時の誤り 0）**: #2024 第二・第三希望の行のサーバー側（5e12f2d48 ほか）・#2023 一意の索引・#2026 候補の判断・#2022 駅名の読み替えの表 site_station_aliases（DDL を当てた・種8行・RLS on）
+- **本番で今動く所（統括役の訂正・KB b61156ba）**: SECOND_PREF_CUSTOMER_ONLY は 12/27 07:38 から all ＝①沿線の駅の第二（駅と沿線を両方書いた人・origin customer）③第三希望の段（rank 3・strength third）は push から本番で作られる。本番と同じ版で数えた（読むだけ）: 沿線と書いた12人で沿線の駅の第二 0・段3 0・条件の欄に「第三希望」0。拡張 2.8.390 は段1・2しか読まない（condition-tiers-ext.js の tierByRank・labelOf）＝検索は変わらない
+- **駅の表の API**: GET /api/station-map の返りに aliases（行がある時だけ・最大500）と aliases_held_back が付く。STATION_MAP_SERVE_STATIONS_ONLY（all）の守りを aliases にも当てる。拡張 2.8.390 は stations の欄だけ読む＝変わらない
+- **次の手（SEARCH_NEXT_STEP・既定 off）**: 第三へ進む順＝third_hold／third_inactive → first_count_missing → second_count_missing → second_enough（第一＋第二で同じ部屋は1つ・5件以上）→ second_count_unknown。第二が止めている（second_hold）時は次のお客さんへ（needs_check に second_hold:<理由>）
+- **拡張側（Cursor）**: まだ。指示書は第6版 memory/cursor_handoff_1228_v6.md（12/28 夕方に ■5・■10・■17・■23 を追記・main に入った）。順: Cursor の直し → 竹内さんの再読込と自動2客（#1481）→ 第二希望の行（11人分・第三1人）→ スイッチ on
+- **今日2回目の束**: 駅の学びの台本に --since=YYYY-MM-DD（a49c389b7・読むだけ・夜だけ・#2022 ⑦ の数え直し）
+
+## 2026-12-27 **サーバー: 第二希望はお客様が書いた時だけ・独立した行「○○（第二希望）」に（スイッチ2つ・既定 off）**（統括役・台帳 #1899・枝 second-pref-1227・拡張は触っていない）
+- 竹内さんの決め 12/27: a4fa6861（第二希望はちゃんとある時だけ・前後1駅と家賃の上げは広げて検索）／05e032a2（拡張では独立した項目）／493462d9（第一と同じ項目を全部埋める）／0d3f4fd4（AIX（選択）と AIX（自動））／2f6fa4bb（5件未満で第二へは AIX（自動）だけ）
+- **元（本番の読みだけの数え・405人・LLM 0）**: 本番の段の表で RENT_SECOND_TIER・AREA_SECOND_TIER・PREF_MAP_TIERS ほかが all ＝拡張が受け取る段で第二の段がある 370人は全部推測（+1万・前後1駅・沿線・こだわりの地図）、お客様が言った物 0。竹内さんの「第二希望ない人でも第二希望探す」の元。on にすると 359人の推測の第二が消え、推測の残りは 0人（直した後の数え・489秒）。残る 11人のうち 2人は「第二希望」と書いた人（行を作る）・9人は「〜も検討可」のお客様の言葉（同じ人の中の第二の段のまま）
+- **スイッチ SECOND_PREF_CUSTOMER_ONLY**: 第二の段はお客様の言葉だけ（印 second_rule customer_only）。推測の +1万・前後1駅・沿線の駅（駅と沿線を書いただけ）・こだわりの地図の+1万を作らない。「〜線が繋がってれば他の駅でも」（12/12 の決め）と「〜も検討可」のお客様の言葉は残る（幅の言葉を第二にするかは竹内さんに聞く）
+- **12/27 07:38 本番 on（統括役）**: SECOND_PREF_CUSTOMER_ONLY を rollout_overrides で all。公平な比べ spco-on-1227 対 spco-off-1227b（同じ写しの日・両方の脚とも材料の欠け 0・7問×2回）で悪くなった 0（合格 7→7・道 14/14・依頼 12/12・答え方 7→7）＝竹内さん「本番にいれてよい」「前倒しで入れて」（a0a73d92）の条件どおり。拡張が受け取る段: 第二の段はお客様の言葉がある人だけ・古い作り方で保存した段は第二を外して返す（stored_stale second_rule・second_state unknown）＝第二希望の無い人で第二の段を探さない。SECOND_PREF_CHILD は off のまま（独立した第二希望の行はまだ作らない・竹内さんの答え 1f69abb0・c29277a0 待ち）。戻す時は rollout_overrides の stage を off に。確かめ: 11時の自動の検索の後に search_audits で第二の段の出どころを数える
+- **スイッチ SECOND_PREF_CHILD**: お客様が「第二希望」とはっきり書いた時だけ、条件を書いた後の1か所で別の行を作る（profile_label 第二希望・parent_customer_id・全部の欄を埋める・欄ごとの印 condition_tiers.second_pref の stated／same_as_first／unknown＋hold）。作る候補 12人のうち書いた人は 2人（382d4296 間取り・397c60bc エリア）＝幅の言葉の 10人には作らない（「新大阪に行くのも便利なら尚いい」のようなエリアでない言葉も混ざっていた）
+- API: 一覧・?id=・search-params に pref_label・display_name・second_pref_child_id／parent_id／hold／parent_status、第二希望の行の status は実効（第一が申込中ならその状態）、子がある第一の段は rank 2 を外す（拡張の hasRetry が false＝同じ人の中で第二へ進まない）。送付済みは第一と第二の両方の id で除外。自動便（/api/cron/auto-property-search）は第二希望の行を単独で積まない
+- 画面 /customers: 第二希望の行を第一のすぐ後ろ・display_name・「第二希望 要確認」の印
+- 試験: second-pref-child 80/0・second-pref-child-server 47/0・second-pref-view 22/0・second-pref-read 33/0・condition-tiers-second-pref 31/0・area-second-tier-customer-only 16/0・pref-map-tiers-customer-only 6/0。数え: `scripts/audit-second-pref.ts`（読むだけ・夜だけ・--ids と --trace で段ごとの中身）
+- **拡張側（Cursor）への頼み**: `memory/cursor_handoff_second_pref_1227.md`（第5版）。重複の印から第二希望の行を外す・独立のチェック・AIX（選択）は選んだ項目だけ（5件で飛ばさない）・AIX（自動）は第一が5件未満の時だけ第一のすぐ後に第二希望の行・地図 loop-flow-map を先に
+- **見つけた食い違い（12/27 未明・拡張を読むだけ・main 7b7d6d116・2.8.390）**: 今の拡張は選択の回でも、第一が5件未満だと同じ人の第2の段（b_tier2）へ進む。チェックの一括は `_decBulk`（background.js 8180 付近）、お客さんを選んだ時の自動の検索（`aix_customer`）は個別の第2の段（9120〜9160 付近）。竹内さんの決め 2f6fa4bb（5件の決まりは AIX（自動）だけ）と食い違うので、指示書 3.3 の 7 で止めるよう頼んだ。AIX（自動）の `_runBatchSearch`→`_runSiteLane` の `_ranksQueue`（11776）はそのまま
+- on の順: CUSTOMER_ONLY（拡張の変更不要・返信への効き目の試験の後）→ 拡張の対応を出す → CHILD → 既にいる人の行（本番の書き込み・竹内さんの OK）。同時の書き込みで子が2つできる恐れ＝一意の索引は DDL で竹内さんの OK 待ち
+
+## 2026-12-26 **サーバー: 押せなかった駅・言葉の学びの「確かな物だけ当てる」道と、柏里・野里・花川を所在地 西淀川区に**（作業員W2・台帳 #1445・拡張は触っていない）
+- 竹内さん 12/26（問い 7d1452f0）「はい、聞かずに入れる（おすすめ）」KB b7a0c71e／（問い d596a38e）柏里・野里・花川（西淀川区の町）は駅でなく所在地「西淀川区」で探す KB bd51a29b（12/08 の「町は近くの駅」とは別の答え・決まりには広げない）
+- 道: `scripts/station-miss-learn.ts --apply-sure`（案と控えは `app/lib/station-learn-apply.ts`）。① 路線図と合う路線の直し ② コードの表の誤字の印 ③ 後で押せた行を閉じる ④ 配る表 region_map に町→所在地（印 owner:<KB>・priority 100）⑤ station_map の町の印 town:<区> ③' その語の原因の行を決めで閉じる。当てる前に控え（exam-cache/station-learn/apply-<id>.json）・戻す道は `--revert=<id> --yes`・1回 20 超えは当てない・STATION_LEARN_APPLY=off で案だけ。毎朝の鎖（exam-night-jobs の STATION_LEARN_MORNING_STEP）と流れの点検 station_learn_closing（閉じた・直した・戻した・再発）
+- 拡張に効く所: 拡張の仕分けは学んだ地域の表（/api/region-map → LEARNED_WARD_MAP・priority 100 は LEARNED_OVERRIDE_MAP で何より先に「地域」）→ region_map に1行で 柏里→大阪市西淀川区 の所在地検索になる（拡張のコードの NEIGHBORHOOD_WARD_MAP は変えない・学んだ表は最大30分の覚えの後に効く）
+- サーバーの読み: 町→所在地の表 `app/lib/area-town-words.ts` AREA_TOWN_WARDS（決め待ちの AREA_TOWN_WORDS・近くの駅の AREA_TOWN_STATIONS には入れない）。検索の形の材料は手掛かり town_ward（所在地）・希望エリアの読みは「全部区・市（大阪市西淀川区）」＋決めの1行
+- 拡張の組み込みの表が古い2駅（小路＝今里筋線・公園東口＝大阪モノレール本線）は DB では 12/23 に直してある。area_plan の無い回に効かないのはコードの表＝カーソルへの頼み（AUTO_MODE_HANDOFF.md 14章⑥・12/23）のまま
+- 同じ区の町が並ぶ型（12/26 に数えた・search_audits 9/26〜 1,561回）: 押せなかった町が同じ区に2つ以上は 1人だけ（西淀川区）。希望に同じ区の町が並ぶ人は4人（西区2・西淀川区1・中央区1＝西区と中央区は 12/08・12/09 の決めで近くの駅）
+- **⑥ 大阪の外は外す（12/26 昼の足し）**: 竹内さん（問い 461b7e11）「はい、学ばない（おすすめ）」KB a56c86d6 → 大阪の外の駅・区（京都の円町・二条・丹波口・京都市内、神戸の新神戸・東灘区・灘区・名古屋の区。これから新しく出た物も）の押せなかった原因の行は status ignored（外れに数えない・学ばない・画面の「無視」と同じ形）。三ノ宮・尼崎は内覧できるので外さない
+  - 読み `station-learn-apply.outsideOsakaOf`: 府県と主な市の字は会社の事実の正本（company-facts の KANSAI_OUTSIDE_OSAKA_SRC・FAR_AREA_SRC・VIEWING_OK_OUTSIDE_RE）＋神戸と京都だけの区＋問いの駅（円町・二条・丹波口だけ・推測で足さない）＋名古屋の区（OUT_OF_AREA_RE）。「線」を含む語（JR神戸線）・向きの言葉（神戸方面）・空港・西宮原（淀川区）は外さない
+  - 名前だけでは大阪の外と分からない駅（西院・元町 等の字だけの駅）は今まで通り迷う物（推測で外さない）
+  - 竹内さんの答え待ちの語（PENDING_OWNER_TOKENS）はどの種類も当てない。昭和区（問い 72a522ea）は 12/26 昼に答えが来て表から消した（下の ⑦）
+- **⑦ AI が駅として学んだ行が駅でない語の時は印を付けて残す（12/26 昼の足し）**: 竹内さん（問い 72a522ea）「駅でない印を付けて残す（おすすめ）」KB ef2dd425 → station_map の昭和区（名古屋市の区・11/04 に source ai・確かさ 80 で御堂筋線の駅として入っていた）は消さず source not_station・確かさ 0（12/08 の茨城・長田区・大阪府と同じ形・路線の列は元のまま＝戻せる）。配る口の守り STATION_MAP_SERVE_STATIONS_ONLY（本番 on・held_back 113）で拡張に配らない。原因の行 area_unresolved:realpro:昭和区 は ⑥ で外す
+  - 当てるのは竹内さんが決めた語（`station-learn-apply.OWNER_NOT_STATION`）の AI の学びの行だけ（手直し・コードの表・ほかの印は止める）。同じ型（根が大阪の外・場所でない言葉の語の AI の学びの駅の行）は ⑦' で当てずに「統括役へ」として止めた物に出す（朝の1行に「うち統括役へ 駅でない印の案 N」）。12/26 の数え: 大阪の外の語 13 のうち AI の学びの駅の行は昭和区だけ（ほか 12 は unknown）
+  - **穴（柱の子の候補・この直しでは変えていない）**: 印を読むのは配る口だけ。token-resolve（popup の未知の語）と resolve-search-conditions（一括の検索の未解決の語）は source が unknown でない行を駅として返す＝路線の列が残る not_station・typo: の行（茨城・長田区・大阪府・香花園・鴨野・昭和区の 6行）は API に聞き直されると駅のまま
+
+## 2026-12-25 **サーバー: 物件を送った回を「0件」にしない（点検の札・見張りの0件の疑い・毎日の外れの数え）**（作業員W2・台帳 #474・拡張は触っていない）
+- **事実（本番 search_audits を読んだ）**: 12/09 の拡張 2.8.341（「pages・read_rows・sent_count・property_count を必ず数に」）から、リアプロの read_rows は送った回でも 0（2.8.354〜2.8.388 の自動の回 33回で read_rows が 1以上の回は 0）。読んだ行の数え `state.readCount` は bulk-dl.js の `_doSend` でしか増えず、今の送り方では増えていない。
+- **起きていた事**: サーバーの点検（`search-audit-check.ts` の結果の所）は `read_rows === 0` を0件とみなす → 12/13〜12/23 の自動の回で、送った 1〜25件の9回が全部「0件（検索できていたか確かめられない）」（bad）。見張り（`screen-watch.ts`）はそのうち6回を「⚠ 0件の疑い」にして**自動の広げてを止め**（block_widen）、★物件出し★に⚠の1行を出していた。毎日の外れの数え（pro_search_miss）は0件 19回のうち本当の0件（件数表示も0）が5回だけで、統括Pro の根拠（PRO_SEARCH_MISS_CAUSE=all）に毎日「検索の結果が0件・ゆるめる手が打たれていない」が入っていた。
+- **直し（サーバーだけ）**: 1件でも送った回（sent_count が1以上）は0件にしない。①点検の札 ②見張りの zeroRows・zeroCheck（材料に sent_count を足した）③毎日の外れの isZeroRun（DB に残った前の札を信じない）。送っていない回（件数表示が5なのに読んだ行0 など）は今まで通り「確かめられない0件」のまま（本当の失敗を隠さない）。
+- **同じ型（失敗で終わった回）**: 毎日の外れの isZeroRun は札の無い回を property_count 0 で0件にしていた（2.8.341 から数えていない数も 0）→ 失敗で終わった回（error_kind・batch_timed_out・ERROR_*／LOOP_LOST の札）は0件にしない。点検の札の結果の所は失敗の回の0件を見ない決まり（`!kind`・loop_lost は zero: false）なので、それに揃えた。11/25〜12/24 の失敗で終わった回（人が止めたを除く）2回のうち1回（12/17 の idle_close・件数表示が読めないまま property_count 0）が0件に数えられていた。見張りは2回とも0件の疑いにしていない（det_label normal）。
+- **数（本番の回に当てた・12/13〜12/24・cron と同じ読み）**: 判定 20回・0件 19 → 9（送った回の9回と、失敗で終わった回の1回を外した）。残る9回＝件数表示も0の5回＋人が動かした回（human_・送った 0）4回。12/17 は一番弱い所が「なし」になる。
+- 試験 `app/lib/__tests__/search-zero-sent.test.ts` 27通り（わざと壊して9つとも落ちる）。
+- **拡張側の頼み（Cursor）**: read_rows（読んだ行）を今の送り方で数える（または数えられない時は数にしない）。サーバーはもう送った数を先に見るので急がない。
+- **残る問い（統括役へ）**: 人が動かした回（run が human_ の回・12/09〜12/24 に5回・送った 0・件数表示は読めない2回／3／26／16,572・全部「0件の疑い」で block_widen）を0件の判定に入れるか。
 ## 2026-12-24 **拡張 2.8.390 自動の回の外でも API の失敗を残し、心拍の失敗をまとめる**
 - 指示（12/24 統括役）: 12/23 夜の物件検索の口のエラーはサーバー側。拡張側は、手で使っている時の API 失敗がどこにも残らないこと、心拍が失敗するたびに console.warn を出すこと、を直す。サーバー側（app/api・vercel.json）は触らない。
 - **形**: お客さんの流れの地図は変えていない。記録と心拍の間隔だけ。

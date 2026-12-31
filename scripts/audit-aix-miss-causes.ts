@@ -180,4 +180,4 @@ JSON: ${JSON_OUT}（外れ ${out.length}・当たり ${hits.length}）`);
   return metrics;
 }
 // コマンドで流した時だけ（self-improve から import した時は流さない）
-if (process.argv[1] && /audit-aix-miss-causes\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) runAixMissCauses({ write: process.argv.includes("--write") }).then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && /audit-aix-miss-causes\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) runAixMissCauses({ write: process.argv.includes("--write") }).then(() => { process.exitCode = 0; }).catch((e) => { console.error(e); process.exitCode = 1; }); // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）

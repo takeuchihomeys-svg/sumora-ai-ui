@@ -27,6 +27,8 @@ import { aixOccupantPickerEnabled, OCCUPANT_CHECK_PATTERN } from "./aix-occupant
 import { holdFloorPickerForBrain, HOLD_CHECK_PATTERN, FLOOR_CHECK_PATTERN } from "./aix-hold-floor-picker";
 import { learnedLine, meaningfulWriteContains, type LearnedMeaning } from "./aix-meaning-learn";
 import { aixCatalogMapEnabled, catalogMapIntro, mapRowFor, mapHeadLine } from "./aix-catalog-map"; // 2026-11-12 作業員21: BRAIN_AIX_CATALOG_MAP=on の時だけ各ボタンの頭の行を表から作る（既定 off）
+import { catalogDecidedOn, CATALOG_DECIDED, RESULT_ROW_KEY, SOURCE_BRANCH_LINE, decisionOrderDecided, DECIDED_WHO_HIDE } from "./aix-catalog-decided"; // 2026-12-27 作業員W1（#1943・AIX_CATALOG_DECIDED 既定 off）: on の時だけ一覧の古い線を竹内さんの今の決めの文で差し替える
+import { withAboutSiblings, aboutSiblingLine, aboutButtonInfoTail } from "./aix-catalog-about-siblings"; // 2026-12-31 作業員W1（#2125 案5・AIX_CATALOG_ABOUT_SIBLINGS 既定 off）: on かつ出口が読む時だけ【物件について→設備について】の行と境目の線を出す
 
 export type CatalogEntry = {
   /** 一覧の鍵: "ボタン" か "ボタン/ピッカーの値"（例 property_check_result/unavailable） */
@@ -46,9 +48,21 @@ export type CatalogEntry = {
   brainSelectable: boolean;
   /** 関係する場面（reply-scene）。ブレインに渡す時に場面で絞る。空＝どの場面でも渡す */
   scenes: readonly ReplyScene[];
+  /**
+   * 2026-12-27 作業員W1（台帳 #1771 ②・竹内さん 12/27「AIXボタンそれぞれのボタンの意味とそれぞれのピッカーの意味ちゃんとデータベースにいれておく」・KB 955ec904）:
+   *   下の3つは表 aix_registry（scripts/lib/aix-registry.ts が毎朝この一覧から作る）に写す「意味」。ブレインの一覧（catalogBlockForBrain）・2通目の意味
+   *   （aixMeaningForGenerator）・辞書の札（aix-dict-card）は読まない＝ブレインの材料は1文字も変わらない（届けるのは #1771 ⑤ BRAIN_AIX_REGISTRY_FACTS・既定 off）。
+   *   竹内さんに確かめる前の下書き（出所はコードの一覧・画面の実物・aix/action の文の作り・竹内さんの決めの id）。確かめた物は AIX_MEANING_CONFIRMED に KB の id を足す
+   */
+  /** ボタンの目的（なぜこのボタンがあるか・ボタン単位） */
+  purpose?: string;
+  /** そのピッカーで何が変わるか（送る文・中身の違い・ピッカー単位） */
+  effect?: string;
+  /** 兄弟のピッカーとの境目（いつこちらを選ぶか・ピッカー単位） */
+  sibling?: string;
 };
 
-type Know = Omit<CatalogEntry, "key" | "aixType" | "button" | "picker">;
+type Know = Omit<CatalogEntry, "key" | "aixType" | "button" | "picker" | "effect" | "sibling">;
 
 /** ボタンの主のピッカー（正解の表の粒度・ブレインに見せる粒度）。他の子のピッカー（物件数・誘導の有無 等）は一覧に出さない */
 export const MAIN_PICKER_FIELD: Record<string, string> = {
@@ -71,6 +85,7 @@ const S = (...s: ReplyScene[]) => s;
 /** ボタンごとの知識（ピッカーの値ごとに上書きする時は PICKER_KNOW） */
 const BUTTON_KNOW: Record<string, Know> = {
   property_check_result: {
+    purpose: "確認の約束を果たす: 管理会社・代表・オーナーに確かめた結果（募集状況・入居日・室内写真・条件や交渉の結果）を届け、次の一手（見積・内覧・代わりの物件）につなぐ",
     staffOnly: "管理会社・代表・オーナーに確認して分かった結果（募集中か・募集終了・別の部屋・入居可能日・設備・費用の交渉の結果 等）",
     when: "確認の約束をした後、確認の結果が出た時（お客様の持ち込みの物件・聞かれた条件）",
     lines: "結果がまだ無い時は確認の約束の返信（2段）。資料・会話・会社の事実で答えられる質問（礼金・保証会社・駐車場・管理会社が資料にある）は返信",
@@ -78,6 +93,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("property_share", "question", "cost", "viewing", "ack", "other"),
   },
   property_send: {
+    purpose: "ご条件に合う物件を束で届けて選んで頂く（探す約束を果たす・内覧や見積へ進む入口）",
     staffOnly: "スタッフが検索して選んだ物件（資料）",
     when: "条件がそろっていて、スタッフが選んだ物件がある時（売上サポに今送れる物件がある）",
     lines: "送れる物件がまだ無い時は「ピックアップしてお送りさせて頂きます」の約束の返信（2段）。1件に絞って推す時は物件オススメ",
@@ -85,6 +101,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("conditions", "considering", "ack", "other", "question"),
   },
   property_recommendation: {
+    purpose: "1件に絞って推しどころを伝え、内覧・申込へ気持ちを進める（お客様の発言への答えより、スタッフが自分から出す物）",
     staffOnly: "スタッフが選んだ1件（資料の画像）とその推しどころ",
     // 2026-10-08 竹内: ピッカーは画面の6種（初回・新着・送った中から・条件広げ・代替・現状伝えて）が正
     when: "物件ピックアップした で複数送った直後に続けて1件を推す（送った中から）／新着が1件出た（追客・竹内さんの6割）／募集終了の代わり・条件を広げた・現状を伝えてから1件",
@@ -93,6 +110,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("conditions", "considering", "ack", "other"),
   },
   estimate_sheet: {
+    purpose: "お部屋の初期費用を最大限割引した御見積書で示し、費用の不安をなくして内覧・申込へ進める",
     staffOnly: "管理会社の資料から作った御見積書の金額（最大限割引）",
     when: "御見積書が作れた時（見積の依頼に約束した後・物件確認の後の費用の質問）",
     lines: "見積る物件がまだ無い・作る前は「御見積書を作成しお送りさせて頂きます」の約束の返信（2段）。初期費用の中身の質問は初期費用について、安さを不審に思われたら初期費用を説明",
@@ -100,6 +118,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("cost", "property_share", "question", "ack", "considering"),
   },
   viewing_invite: {
+    purpose: "内覧の候補日を出して（退去予定のお部屋は内覧開始日を伝えて）内覧の日時を決める",
     staffOnly: "スタッフの空いている日時（内覧の候補日）・退去予定の部屋の内覧開始日",
     when: "内覧の希望（今見られる部屋）・初めての日時の指定・別の日程の問い",
     lines: "退去予定（入居中）の部屋は先に内覧開始日の確認の約束（2段）。日時が決まった後は待ち合わせ",
@@ -107,6 +126,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("viewing", "considering", "ack", "question"),
   },
   meeting_place: {
+    purpose: "決まった内覧の日時と待ち合わせの場所を確定して伝える",
     staffOnly: "内覧の確定（日時）と待ち合わせの場所・住所（番地まで）",
     when: "内覧の候補日を出した後、お客様が日時を選んだ・了承した",
     lines: "候補日を出す前の日時の指定は内覧日調整（内覧日指定あり）",
@@ -114,6 +134,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("viewing", "ack"),
   },
   application_push: {
+    purpose: "申込の意思を受けて（まだ決めていない方は後押しして）申込書・必要書類の手続きへ進める",
     staffOnly: "申込の手続き（申込書の様式・必要書類の案内）",
     when: "お客様が申込の意思を示した（「申込します」「ここで大丈夫です」）",
     lines: "見積書の後の前向きな反応だけでは内覧のご案内が先",
@@ -121,6 +142,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("apply", "considering", "ack"),
   },
   greeting_viewing: {
+    purpose: "内覧の当日にお客様が忘れずに来られるよう確かめる（内覧前）／内覧の後にお礼と次の一手を送る（内覧後）",
     staffOnly: "内覧の日時（内覧前）／内覧に行ったスタッフが分かった事（内覧後）",
     when: "確定した内覧の当日（内覧の前）＝お客様が内覧を忘れない・確実に来てもらうための確認（10/08 竹内さん「忘れないため」）／内覧の後のお礼（内覧後）",
     lines: "内覧当日のお客様の連絡（遅れる・向かう）は返信「かしこまりました！！お気をつけてお越しください😌！！」。今日もう当日の挨拶を送っていれば出さない",
@@ -128,6 +150,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("viewing", "ack"),
   },
   condition_hearing: {
+    purpose: "お部屋を探すのに要るご条件（エリア・家賃 等）をフォームでそろえて頂く",
     staffOnly: "",
     when: "初回でまだ物件を送っておらず、エリアと家賃の両方がそろっていない",
     lines: "エリアと家賃が分かっていれば物件ピックアップ（2段）",
@@ -135,6 +158,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("other", "conditions"),
   },
   acknowledge_check: {
+    purpose: "御見積書の後の「更に安くならないか」に、弊社代表に更なる割引を確かめる約束を送る",
     staffOnly: "",
     when: "御見積書を送った後にお客様が「更に安くならないか」と聞いた（初期費用を更に割引できるか）→ 代表確認（初期費用）の約束を AIX で送る（10/08 竹内さん）。結果は 確認した→代表に確認した",
     lines: "御見積書の前の「安くなりますか」は見積書送る。物件の募集状況の確認の約束は返信（2段）",
@@ -142,24 +166,28 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("cost", "question", "considering", "other", "apply"),
   },
   followup_revive: {
+    purpose: "お返事が止まったお客様（3日以上・申込の書類が届かない）にもう一度お声がけして話を戻す（物件に関わる追客は物件の側のボタン・7ea3753e）",
     staffOnly: "",
     when: "お客様の返信が止まった（3日以上）・申込の書類が届かない",
     brainSelectable: true,
     scenes: ALL,
   },
   cost_explain: {
+    purpose: "安さを不審に思われた時に、安くできる仕組みと貸主からの報酬・還元額を説明して信頼して頂く",
     staffOnly: "貸主からの報酬（AD）と還元額",
     when: "費用の安さを不審に思われた・安い理由を聞かれた",
     brainSelectable: true,
     scenes: S("cost", "question"),
   },
   cost_breakdown: {
+    purpose: "送った御見積書の内訳（何が含まれるか・家賃だけで入居できるか）を説明する",
     staffOnly: "送った御見積書の内訳（項目と金額）",
     when: "御見積書の後に初期費用の中身（何が含まれるか・家賃だけで入居できるか）を聞かれた",
     brainSelectable: true,
     scenes: S("cost", "question"),
   },
   guarantor_info: {
+    purpose: "物件ごとの保証会社の名前と種類を伝える（資料に無い時・複数の物件の時）",
     staffOnly: "物件ごとの保証会社名・種類（管理会社に確認した物）",
     when: "保証会社そのもの（どこか・種類・通りやすさ）を聞かれた・複数の物件の保証会社を伝える",
     lines: "資料に保証会社が書いてある物件1件の質問は返信（8巡目・10/08 竹内さんの決定）。資料に無い時・種類を聞かれたが分類表で確かでない時・複数の物件の一覧だけ AIX",
@@ -167,18 +195,21 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("question", "apply"),
   },
   phone_call: {
+    purpose: "電話で話したいお客様に、電話をかけるボタンを送る",
     staffOnly: "",
     when: "お客様が電話で話したい（電話の依頼）",
     brainSelectable: true,
     scenes: ALL,
   },
   phone_followup: {
+    purpose: "電話で話した内容をまとめて送る（スタッフが押す）",
     staffOnly: "電話で話した内容",
     when: "電話の後のまとめ（スタッフが押す）",
     brainSelectable: false,
     scenes: ALL,
   },
   zenryoku_support: {
+    purpose: "探したが今はご条件に合うお部屋が無い事を伝え、新着が出次第お送りすると約束する",
     staffOnly: "スタッフが探した結果（条件に合うお部屋が今は無い）",
     when: "条件で探したが送れる物件が無かった時（新着が出次第送る約束）（10/08 竹内さん「進めて良い」）",
     lines: "送れる物件がある時は物件ピックアップした",
@@ -186,6 +217,7 @@ const BUTTON_KNOW: Record<string, Know> = {
     scenes: S("conditions", "ack", "considering"),
   },
   property_search: {
+    purpose: "（文は送らない）拡張ツールで物件を探す操作",
     staffOnly: "",
     when: "（文は送らない）拡張ツールで探す操作。お客様への最初の一手は約束の返信（2段）",
     brainSelectable: false,
@@ -253,6 +285,169 @@ const PICKER_KNOW: Record<string, Partial<Know>> = {
   "followup_revive/search_continue": { when: "物件を送った後に返信が3日以上止まった（お部屋探しを続けているか）" },
 };
 
+/**
+ * ピッカーの意味（何が変わるか・兄弟との境目＝いつこちらを選ぶか）。2026-12-27 作業員W1（台帳 #1771 ②・竹内さんに確かめる前の下書き・LLM なし）。
+ *   まず竹内さんの押した数の多い5つのボタン（物件確認した（募集状況）・物件ピックアップした・見積書送る・物件オススメ・内覧日調整）の主のピッカーだけ。
+ *   出所: 画面の実物（aix-pickers の when・textType）・aix/action の send_mode ごとの文の作り（新着＝内覧のご案内なし／代替・初回＝あり 等）・
+ *   PICKER_KNOW の when と線・竹内さんの決めの id（文の中の8字）。ブレインの一覧は読まない（CatalogEntry の effect／sibling の注）。
+ *   無いピッカーは表で赤 no_sibling（兄弟との境目が無い）として数える。
+ *   12/27 夕（③）: 竹内さんへの問い（owner_questions 9fb916c5・f8910976・3c83305f・16118403・02758123）に出した文に合わせ、
+ *   決め済みの分かれ目を入れた（afd42bea・82027521・e40ae512・e2dfed6d・adc4d260・6bdfb441・ef5b7dbe・f44ca5c3・f9df2089・6e51c279）。
+ *   ブレインの一覧（PICKER_KNOW・BUTTON_MAP）の古い線（内覧日指定あり の「初めて」・継続ピックアップ の「1時間」）は #1943 で直す（ここでは触らない）。
+ */
+const PICKER_MEANING: Readonly<Record<string, { effect: string; sibling: string }>> = {
+  // 物件確認した（募集状況）: 結果のピッカー（スタッフが確かめてから選ぶ）
+  "property_check_result/available": {
+    effect: "聞かれたお部屋が募集中という結果を送る。最大限割引の御見積書を同封し、入居日・設備の質問もこの報告に添える（固定の文が中心）",
+    sibling: "聞かれたお部屋そのものが募集中＝こちら。聞かれたお部屋は満室で同じ建物の別の部屋が空いている＝別の部屋が募集してた／募集が終わっていた＝物件なかった／専任で紹介できない＝専任物件だった",
+  },
+  "property_check_result/alternative": {
+    effect: "聞かれたお部屋は満室と伝え、同じ建物で募集中の別の部屋を送る（同じ間取り／違う間取りは子のピッカー・残り1部屋のボタン・募集終了の部屋と代わりの部屋は自動で読み取る 33ceda3b・857788d6）。御見積書を同封する時もある（82027521）",
+    sibling: "聞かれたお部屋が満室で同じ建物に別の空きがある＝こちら（お客様が「他の部屋はありますか」とも聞いていた時もこちら・3e5abad5）。聞かれたお部屋が空いている＝物件あった／建物に空きが無い＝物件なかった／聞かれたお部屋の結果と重ならずに別の部屋・別の間取りの有無だけを聞かれた＝別の部屋について確認した",
+  },
+  "property_check_result/unavailable": {
+    effect: "募集終了・満室という結果を送る（見積書を作ろうとして終わっていた時も）。続きは引き続き探す・代わりの物件（物件ピックアップした→代替物件送り／物件オススメ→代替）",
+    sibling: "聞かれたお部屋も同じ建物の別の部屋も空いていない＝こちら（「他の部屋は？」とも聞かれていて建物に空きが無い時もこちら・3e5abad5）。同じ建物に別の空きがある＝別の部屋が募集してた／空いているが専任で紹介できない＝専任物件だった",
+  },
+  "property_check_result/exclusive": {
+    effect: "専任物件のため弊社からご紹介できないという結果を送る。続きは代わりの物件（afd42bea）",
+    sibling: "お部屋は空いているが専任で紹介できない＝こちら。募集が終わっていた＝物件なかった",
+  },
+  "property_check_result/move_in_date": {
+    effect: "募集状況の結果ではなく、退去日から計算した入居可能日を物件資料の画像で送る",
+    sibling: "資料の退去日から入居可能日を計算して送る＝こちら。管理会社に入居日を聞いた答え＝確認した→入居日について／資料に入居時期・退去予定日が書いてある＝返信",
+  },
+  "property_check_result/interior_photo": {
+    effect: "手元の室内写真・室内イメージの URL を物件名と一緒に固定の文で送る（AI は使わない）",
+    sibling: "頼まれた物件の室内の写真が手元にある＝こちら。手元に無い（持ち込み・建築中）＝「撮影出来次第お送り」の約束の返信／別の部屋・間取りの有無＝別の部屋について確認した",
+  },
+  "property_check_result/other_room_check": {
+    effect: "同じ建物の別の部屋・別の間取りがあるか（ある／ない）の結果を送る",
+    sibling: "聞かれたお部屋の結果と重ならずに、お客様が同じ建物の別の部屋・間取りの有無を聞いた＝こちら（空きの有無と同じ扱い・e2b9458c）。聞かれたお部屋が満室で「他の部屋は？」とも聞かれていた＝別の部屋が募集してた（空きがあれば・この重なりではこちらを使わない 3e5abad5）／その重なりで建物に空きが無い＝物件なかった（3e5abad5）／建物の募集中の号室の一覧＝物件について（募集号室）",
+  },
+  // 物件ピックアップした: 束の送り方（aix/action の send_mode ごとの文の作り）
+  "property_send/normal": {
+    effect: "ご条件からピックアップした束を初めて送る文（「ご条件からピックアップさせて頂きました」の形＋内覧のご案内の1文）",
+    sibling: "まだ物件を送っていないお客様＝こちら（お客様が自分で条件を広げた後も新しいご条件どおりとしてこちら・852ab37e）。前に送った後に新しく出た物件＝新着まとめ／希望どおりが少なくこちらが条件を広げて探した＝条件広げまとめ／気にされた物件が満室・紹介不可の代わり＝代替物件送り",
+  },
+  "property_send/new_arrival": {
+    effect: "前に送った後に新しく募集に出た物件を知らせる文（「新着で〜お部屋が○件募集にでました」・エリアと間取りを必ず入れる・内覧のご案内は入れない・申込の1行は選んだ時だけ）",
+    sibling: "前に送った後の新着を2件以上まとめて＝こちら（初めて送る時は初回まとめ・お客様が自分で条件を広げた後の新着もこちら 852ab37e）。新着が1件で推す時＝物件オススメ→新着1件（1件ならオススメ・複数ならピックアップ ef5b7dbe・新着は1件が目安 4d91e2c8）",
+  },
+  "property_send/widen": {
+    effect: "条件を広げて探した束を送る文（広げた条件ごとに具体的な数値・エリア名で1文ずつ説明・内覧のご案内は入れない）",
+    sibling: "希望どおりが少なく、こちらが条件を広げて探した＝こちら（広げた条件を1文ずつ説明）。お客様が自分で条件を広げた（家賃の上限を上げた等）後の束＝初回まとめ／新着まとめ（新しいご条件どおりとして・条件広げまとめにしない 852ab37e）／広げずにご条件どおり＝初回まとめ／新着まとめ",
+  },
+  "property_send/alternative": {
+    effect: "気にされた物件が空いていなかった代わりの束を送る文（「先ほどの物件は空室がない状況でしたが…代替のお部屋」＋内覧のご案内）",
+    sibling: "物件確認した→物件なかった（満室・紹介不可）の後の代わり＝こちら。満室をまだ伝えていない＝物件確認した→物件なかった が先／代わりを1件に絞って推す＝物件オススメ→代替",
+  },
+  // 見積書送る: 御見積書の数
+  "estimate_sheet/single": {
+    effect: "お部屋1件の御見積書（最大限割引）と送り状を送る",
+    sibling: "見積るお部屋が1件＝こちら。2〜3件を一度に＝複数件",
+  },
+  "estimate_sheet/multi": {
+    effect: "2〜3件の御見積書を一度に送る（2通目の文は2件分について書く・12adf1bd）",
+    sibling: "見積るお部屋が2件以上＝こちら。1件＝1件",
+  },
+  // 物件オススメ（1件特にオススメ）: 何の1件を推すか（画面の6種が正・450965aa）
+  "property_recommendation/新規ピックアップ": {
+    effect: "まだ物件を送っていないお客様に、最初から1件だけに絞って推す文",
+    sibling: "初回で1件だけ推す＝こちら（まれ・竹内さん 4%）。初回に何件か送る＝物件ピックアップした→初回まとめ／束を送った後にその中から推す＝送った中から",
+  },
+  "property_recommendation/新着1件": {
+    effect: "前に物件を送った後に新しく募集に出た1件を推す文（追客・2通目は「新着で〜かなりオススメ出来るお部屋が募集に出ました」で始める 6bdfb441）",
+    sibling: "送った後に新しく募集に出た1件＝こちら（竹内さん 60%）。新着が2件以上＝物件ピックアップした→新着まとめ（ef5b7dbe）／前に送った部屋を改めて推す＝送った中から",
+  },
+  "property_recommendation/継続ピックアップ": {
+    effect: "物件ピックアップした で何件か送った後に、その中から1件を推す文（何件か送った時は「お送りさせて頂きましたお部屋の中でも」の形・1件だけの時は比べる形にしない e40ae512）",
+    sibling: "何件か送った後にその中から1件＝こちら（時間が空いても・前に送った部屋を改めて推す時も e2dfed6d・6a5413e5・adc4d260・450965aa・竹内さん 23%）。1件しか送っていない時は比べる形（中でも）にしない（e40ae512）／条件を広げた束の後＝条件広げ／新しく出た1件＝新着1件",
+  },
+  "property_recommendation/条件広げピックアップ": {
+    effect: "条件を広げた束（物件ピックアップした→条件広げまとめ）の中から1件を推す文",
+    sibling: "条件を広げた束を送った後にその中から1件＝こちら（竹内さん 6%）。ご条件どおりの束の後＝送った中から",
+  },
+  "property_recommendation/代替ピックアップ": {
+    effect: "気にされた物件が募集終了・紹介不可だった代わりの1件を推す文",
+    sibling: "物件確認した→物件なかった の後の代わりを1件＝こちら（竹内さん 6%）。代わりを何件か束で＝物件ピックアップした→代替物件送り／満室をまだ伝えていない＝物件確認した→物件なかった が先",
+  },
+  "property_recommendation/現状伝えて1件": {
+    effect: "ご条件どおりの空室が無い・ご希望エリアに無い現状を先に1文で伝えてから、退去予定・周辺の1件を推す文（現状の種類は子のピッカー）",
+    sibling: "ご条件どおりが今は無い現状を伝えてから1件＝こちら（まれ）。合うお部屋が全く無い＝全力サポート／条件を広げた束＝物件ピックアップした→条件広げまとめ",
+  },
+  // 内覧日調整（内覧へ！）: 日時の決め方（内覧日指定あり・退去予定物件は画面の固定の文／通常は aix/action）
+  "viewing_invite/通常": {
+    effect: "スタッフの空いている日時から内覧の候補日を出す文（カレンダーを付けられる・会話に合わせる時は AI が書く）",
+    sibling: "今見られるお部屋の内覧の希望で日時がまだ＝こちら。お客様が日にち・時間帯を言った（候補日を出した後でも）＝内覧日指定あり（f44ca5c3）／退去予定のお部屋＝退去予定物件／決まった日時・時間を変える＝日程変更（f9df2089）／日と時刻が決まった後＝待ち合わせ",
+  },
+  "viewing_invite/退去予定物件": {
+    effect: "退去予定のお部屋の内覧開始日（管理会社に確認した物）を伝える固定の文",
+    sibling: "退去予定（入居中）のお部屋で内覧開始日が分かった＝こちら。開始日がまだ分からない＝先に確認の約束の返信（c91fa3f9）／今見られるお部屋＝通常",
+  },
+  "viewing_invite/内覧日指定あり": {
+    effect: "お客様が言った日にち・時間帯に応える固定の文（候補日を出した後でも・確認の約束にしない f44ca5c3）",
+    sibling: "お客様が日にち・時間帯を言った＝こちら（候補日を出した後でも f44ca5c3）。日時の指定がまだ＝通常／一度決まった日時・時間を変える＝日程変更（f9df2089）／日と時刻が決まった後＝待ち合わせ／他の方の申込が入っている部屋＝先に内覧できるかを確かめる約束の返信（6e51c279）",
+  },
+  "viewing_invite/日程変更": {
+    effect: "決まった内覧の日時・時間を変える文（返信だけで済ませない f9df2089）",
+    sibling: "一度決まった内覧の日時・時間を変える＝こちら（f9df2089）。まだ決まっていない内覧の日にち・時間帯の指定＝内覧日指定あり／候補日を出した後の「別の日程は？」＝内覧日調整（31dda200）",
+  },
+};
+
+/**
+ * 竹内さんが意味を確かめたボタン・ピッカー（鍵 → 記録した設計知見の id・日）。#1771 ③ の問いの答えを ④ で設計知見に1本ずつ入れたら、ここに足す
+ *   （表は毎朝コードから作り直す＝確かめた意味はコードと設計知見に残る・朝の作り直しで消えない）。答えに合わせて上の文も直す
+ *   2026-12-30 統括役（#1771 ④・竹内さん 12/30 昼「AIX のピッカーやボタンのところ、それぞれのデータベースをちゃんと整理して」KB 05036e16）:
+ *   12/27〜28 の問い5本の答えを入れた（答えから2日、この表は空のままだった＝決めたのに届いていない）。
+ *   確かめたのは竹内さんに見せた要約の粒（目的・ピッカーの分かれ目・隣との境目）だけ。2通目の言い回しなど細かい文は確かめていない（各 KB の本文の注）。
+ *   答えで直した文: 物件ピックアップした の3つ（お客様が自分で広げた後は新しいご条件どおり＝初回／新着・852ab37e）、
+ *   物件確認した の3つ（満室と「他の部屋は？」が重なった時は 別の部屋が募集してた／物件なかった・別の部屋について確認した は使わない・3e5abad5）。
+ *   ブレインが読む一覧の文（PICKER_KNOW の when・BUTTON_MAP）の同じ2か所はここでは直さない（変えるとブレインの材料が変わる＝試験が要る）。
+ *   直す所は AIX_CATALOG_DECIDED の表（#1943・作業員W1）に入れて off/on で比べる。
+ *   物件確認した の頭の行（鍵 property_check_result）は 確認した（条件・交渉）と同じ1行なので付けない（問い 9fb916c5 は 物件確認した（募集状況）だけ）。
+ */
+export const AIX_MEANING_CONFIRMED: Readonly<Record<string, { kb: string; on: string }>> = {
+  // 内覧日調整（内覧へ！）: 問い 02758123「この通り」
+  viewing_invite: { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/通常": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/内覧日指定あり": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/退去予定物件": { kb: "cea3926b", on: "2026-12-27" },
+  "viewing_invite/日程変更": { kb: "cea3926b", on: "2026-12-27" },
+  // 見積書送る: 問い 3c83305f「この通り」
+  estimate_sheet: { kb: "34f3ef9a", on: "2026-12-27" },
+  "estimate_sheet/single": { kb: "34f3ef9a", on: "2026-12-27" },
+  "estimate_sheet/multi": { kb: "34f3ef9a", on: "2026-12-27" },
+  // 物件オススメ（1件特にオススメ）: 問い 16118403「この通り」
+  property_recommendation: { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/継続ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/新着1件": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/新規ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/条件広げピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/代替ピックアップ": { kb: "8cfec93c", on: "2026-12-27" },
+  "property_recommendation/現状伝えて1件": { kb: "8cfec93c", on: "2026-12-27" },
+  // 物件ピックアップした: 問い f8910976「イ 新しいご条件どおり」
+  property_send: { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/normal": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/new_arrival": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/widen": { kb: "852ab37e", on: "2026-12-27" },
+  "property_send/alternative": { kb: "852ab37e", on: "2026-12-27" },
+  // 物件確認した（募集状況）: 問い 9fb916c5（12/28 0時台・満室と別の部屋の重なりの分かれ目）
+  "property_check_result/available": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/alternative": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/unavailable": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/exclusive": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/move_in_date": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/interior_photo": { kb: "3e5abad5", on: "2026-12-28" },
+  "property_check_result/other_room_check": { kb: "3e5abad5", on: "2026-12-28" },
+};
+
+/** ボタンの意味（目的・送る情報・使う時・線）。一覧に無いボタンは null（表のボタンだけの行が読む） */
+export function buttonMeaningOf(aixType: string): { purpose: string; staffOnly: string; when: string; lines: string } | null {
+  const k = BUTTON_KNOW[aixType];
+  return k ? { purpose: k.purpose ?? "", staffOnly: k.staffOnly, when: k.when, lines: k.lines ?? "" } : null;
+}
+
 function optionsOf(aixType: string): PickerOption[] {
   const field = MAIN_PICKER_FIELD[aixType];
   const spec = AIX_PICKERS[aixType];
@@ -284,7 +479,7 @@ export function buildAixCatalog(): CatalogEntry[] {
       const k = `${t}/${o.value}`;
       const over = PICKER_KNOW[k] ?? {};
       const btn = t === "property_check_result" ? (isPropertyInfoCheckPattern(o.value) ? PROPERTY_INFO_BUTTON : isConditionCheckPattern(o.value) ? "確認した（条件・交渉）" : "物件確認した（募集状況）") : base.button;
-      out.push({ key: k, aixType: t, button: btn, picker: { field: field ?? "", value: o.value, label: o.label }, ...know, when: over.when ?? (o.when || know.when), ...over });
+      out.push({ key: k, aixType: t, button: btn, picker: { field: field ?? "", value: o.value, label: o.label }, ...know, when: over.when ?? (o.when || know.when), ...over, ...(PICKER_MEANING[k] ?? {}) });
     }
   }
   return out;
@@ -469,21 +664,27 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
   //   mgmt_screening をブレインが選べるのは AIX_NEW_PICKERS_1020=on か AIX_SCREENING_BUTTON=brain の時だけ（既定は今まで通り見せない）
   const scrOn = screeningButtonEnabled(envNow);
   const scrBrain = screeningBrainEnabled(envNow);
-  const rows = AIX_CATALOG
+  // 2026-12-27 作業員W1（台帳 #1943・統括役 12/27 18:57）: on の時だけ竹内さんの今の決め（12/16 ebf25577「資料の事実は全部 AIX」ほか）の文で差し替える表。off＝null＝一覧は1字も変わらない
+  const D = catalogDecidedOn(envNow) ? CATALOG_DECIDED : null;
+  // 2026-12-31 作業員W1（#2125 案5）: withAboutSiblings は off・出口が読まない時は受け取った配列をそのまま返す（on かつ SENT_SCOPE_EQUIPMENT_AIX の時だけ 募集号室について の直後に 設備について（sent_equipment）を足す）
+  const rows = withAboutSiblings(AIX_CATALOG
     .filter((e) => e.brainSelectable && (allButtons || inScene(e)) && !(newOff && e.picker && (NEW_CHECK_PATTERNS_1020 as readonly string[]).includes(e.picker.value) && !(scrBrain && e.picker.value === "mgmt_screening"))
       // 2026-10-22 新しいピッカーを既定 on にしても、審査について（ご相談）は明示の on か brain の時だけ
       && !(e.picker?.value === "mgmt_screening" && !screeningPickerForBrain(envNow))
       // 2026-10-23 入居者の条件について は AIX_OCCUPANT_PICKER=on の時だけ
       && !(e.picker?.value === OCCUPANT_CHECK_PATTERN && !aixOccupantPickerEnabled(envNow))
       // 2026-10-28 お部屋止めについて・床の色について は AIX_HOLD_FLOOR_PICKER=on の時だけ（画面のピッカーは押した時だけ動く）
-      && !((e.picker?.value === HOLD_CHECK_PATTERN || e.picker?.value === FLOOR_CHECK_PATTERN) && !holdFloorPickerForBrain(envNow)))
-    .map((e) => (scrOn && isScreeningButtonAction(e.aixType, e.picker?.value ?? null) ? { ...e, button: e.aixType === "guarantor_info" ? `${SCREENING_BUTTON}→保証会社について` : SCREENING_BUTTON } : e));
+      && !((e.picker?.value === HOLD_CHECK_PATTERN || e.picker?.value === FLOOR_CHECK_PATTERN) && !holdFloorPickerForBrain(envNow))
+      // 2026-12-27 作業員W1（#1943）: 竹内さんの決めで使わないピッカー（入居日確認した 2331d3a4・確認した→募集状況 e2b9458c）は on の時だけ外す
+      && !(D && D[e.key]?.hide))
+    .map((e) => (scrOn && isScreeningButtonAction(e.aixType, e.picker?.value ?? null) ? { ...e, button: e.aixType === "guarantor_info" ? `${SCREENING_BUTTON}→保証会社について` : SCREENING_BUTTON } : e)), envNow);
   const byBtn = new Map<string, CatalogEntry[]>();
   for (const e of rows) { const k = `${e.aixType}|${e.button}`; if (!byBtn.has(k)) byBtn.set(k, []); byBtn.get(k)!.push(e); }
-  const lines: string[] = [AIX_DECISION_ORDER, `【AIX のボタン×ピッカー（${scene && !fullForUncertain ? `場面「${scene}」に関係する物` : fullForUncertain ? "場面の読みが弱いので全部" : "全部"}）＝aix の値はボタンのキー・check_pattern はピッカーの値】`];
+  const lines: string[] = [D ? decisionOrderDecided(AIX_DECISION_ORDER) : AIX_DECISION_ORDER, `【AIX のボタン×ピッカー（${scene && !fullForUncertain ? `場面「${scene}」に関係する物` : fullForUncertain ? "場面の読みが弱いので全部" : "全部"}）＝aix の値はボタンのキー・check_pattern はピッカーの値】`];
   const mapOn = aixCatalogMapEnabled(envNow);
   if (mapOn) lines.push(catalogMapIntro());
   if (learnedOn) lines.push("（各行の「竹内さんの文の中身」「次」は竹内さんの送信から学んだ意味。従業員の押下は基準にしない。お手本が少ない物は定義で判断）");
+  if (D) lines.push(SOURCE_BRANCH_LINE); // 2026-12-27 作業員W1（#1943）: 確かめた結果・物件の事実の分かれ道（出所→約束を挟むか→合流）
   const outside: string[] = [];
   for (const [k, es0] of byBtn) {
     const [t, btn] = k.split("|");
@@ -494,13 +695,17 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
     if (allButtons && !es0.some(inScene)) { outside.push(`${t}【${btn}】${bk?.staffOnly ? `＝${Array.from(bk.staffOnly).slice(0, 24).join("")}` : ""}`); continue; }
     const es = allButtons ? es0.filter(inScene) : es0;
     // 2026-10-20 新しいボタン「物件について」は送る情報が別（募集一覧で見た号室・間取り・家賃）
-    const btnInfo = btn === PROPERTY_INFO_BUTTON ? "募集一覧で見た建物の募集中の号室・間取り・家賃（AI なしで一覧）" : bk?.staffOnly;
+    //   2026-12-31 作業員W1（#2125 案5）: 組に 設備について（sent_equipment）が出る時だけ送る情報に資料の設備を足す（off・出ない時は空＝1字も変わらない）
+    const btnInfo = btn === PROPERTY_INFO_BUTTON ? `募集一覧で見た建物の募集中の号室・間取り・家賃（AI なしで一覧）${aboutButtonInfoTail(es.map((e) => e.key), envNow)}` : bk?.staffOnly;
     const mr = mapOn && btn !== PROPERTY_INFO_BUTTON ? mapRowFor(t, btn) : null;
     const mh = mr ? mapHeadLine(mr) : null;
-    if (mh) lines.push(`- ${t}【${btn}】 送る情報: ${mh.info}｜${mh.line}${!es[0].picker ? `｜使う時: ${es[0].when}` : ""}`);
+    const dB = D?.[t]; // 2026-12-27 作業員W1（#1943）: ピッカーの無いボタン（待ち合わせ・保証会社について・電話をかける）の線・使う時・押されない注
+    if (mh) lines.push(`- ${t}【${btn}】 送る情報: ${mh.info}｜${mh.line}${!es[0].picker ? `｜使う時: ${dB?.when ?? es[0].when}` : ""}`);
     else
-    lines.push(`- ${t}【${btn}】 送る情報: ${btnInfo || "（定型の文・フォーム。スタッフだけが知る情報なし）"}${bk?.lines && !es[0].picker ? `｜線: ${bk.lines}` : ""}${!es[0].picker ? `｜使う時: ${es[0].when}` : ""}`);
-    const low = lowPressNote(t);
+    lines.push(`- ${t}【${btn}】 送る情報: ${btnInfo || "（定型の文・フォーム。スタッフだけが知る情報なし）"}${(dB?.lines ?? bk?.lines) && !es[0].picker ? `｜線: ${dB?.lines ?? bk?.lines}` : ""}${!es[0].picker ? `｜使う時: ${dB?.when ?? es[0].when}` : ""}`);
+    const low0 = lowPressNote(t);
+    const dLow = dB?.low;
+    const low = low0 && dLow ? dLow : low0;
     if (low) lines.push(`    ・${low}`);
     // 2026-12-12 作業員R1（#688・AIX_CATALOG_BOUNDARY_NOTES 既定 off）: 隣の AIX との境目の1行（物件確認した は結果のピッカーの行の下）
     const bnote = t === "property_check_result" ? "" : boundaryNoteFor(t, envNow);
@@ -508,20 +713,23 @@ export function catalogBlockForBrain(scene: ReplyScene | null | undefined, o: { 
     if (!es[0].picker) { const ll = learnedOn ? learnedLine(AIX_LEARNED[t]) : ""; if (ll) lines.push(`    ・${ll}`); continue; }
     if (t === "property_check_result" && btn.startsWith("物件確認した")) {
       const res = es.filter((e) => RESULT_PICKERS.has(e.picker!.value)).map((e) => e.picker!.label);
-      if (res.length) lines.push(`    ・結果のピッカー（${res.join("／")}）: 確認の約束の後、スタッフが確認してから選ぶ（ブレインは check_pattern を空にする）。${bk?.lines ?? ""}`);
+      if (res.length) lines.push(`    ・結果のピッカー（${res.join("／")}）: ${D?.[RESULT_ROW_KEY]?.result ?? `確認の約束の後、スタッフが確認してから選ぶ（ブレインは check_pattern を空にする）。${bk?.lines ?? ""}`}`);
       const rnote = res.length ? boundaryNoteFor(t, envNow) : "";
       if (rnote) lines.push(`    ・境目: ${rnote}`);
     }
     if (t === "property_check_result" && btn.startsWith("確認した")) {
       // 誰に確認したか（画面の check_who の実物から作る・ブレインが代表／オーナーを知らなかった穴）
-      const who = AIX_PICKERS.property_check_result.pickers.find((p) => p.key === "check_who")?.options ?? [];
+      //   2026-12-27 作業員W1（#1943）: on の時は 近隣の月極駐車場 を外す（画面の HIDDEN_KOSHO_WHO と同じ・物件について へ移った e2b9458c・8ede0717）
+      const who = (AIX_PICKERS.property_check_result.pickers.find((p) => p.key === "check_who")?.options ?? []).filter((o) => !(D && DECIDED_WHO_HIDE.has(o.value)));
       if (who.length) lines.push(`    ・誰に確認したか: ${who.map((o) => `${o.label}（${o.when}）`).join("／")}`);
     }
     for (const e of es) {
       if (t === "property_check_result" && RESULT_PICKERS.has(e.picker!.value)) continue;
-      const own = PICKER_KNOW[e.key]?.lines;
+      const dP = D?.[e.key]; // 2026-12-27 作業員W1（#1943）: on の時だけピッカーの線・使う時を竹内さんの今の決めの文に
+      // 2026-12-31 作業員W1（#2125 案5）: 設備の兄弟の2行（sent_equipment・mgmt_equipment）は on かつ出口が読む時だけ境目の線（決めの表 D より先・off は null＝今の線）
+      const own = aboutSiblingLine(e.key, envNow) ?? dP?.lines ?? PICKER_KNOW[e.key]?.lines;
       // 2026-10-20: 切替 off の時は 駐車場について の説明を今まで通りに（バイク置き場の言葉をブレインに出さない）
-      const when = newOff && e.picker!.value === "mgmt_parking" ? e.when.replace("駐車場・バイク置き場の有無・料金・空き（中で駐車場／バイク置き場を選ぶ）", "駐車場の有無・料金・空き") : e.when;
+      const when = dP?.when ?? (newOff && e.picker!.value === "mgmt_parking" ? e.when.replace("駐車場・バイク置き場の有無・料金・空き（中で駐車場／バイク置き場を選ぶ）", "駐車場の有無・料金・空き") : e.when);
       const ll = learnedOn ? learnedLine(AIX_LEARNED[e.key]) : "";
       lines.push(`    ・${e.picker!.label}（${e.picker!.value}）: ${when}${own ? `｜${own}` : ""}${ll ? `｜${ll}` : ""}`);
     }

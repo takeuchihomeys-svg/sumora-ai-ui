@@ -10,8 +10,19 @@
 type Env = Record<string, string | undefined>;
 
 /** 画面で段を揃える名前（増やす時は1行。画面で読まれる段のスイッチだけ） */
-export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "CHECK_RESULT_AIX_OFFER", "STAFF_RESULT_TYPED_NUDGE", "CHECK_RESULT_PICK_FROM_RESULT", "AIX_PICKER_MOVE_1219"];
-import { stageOn, stageOf, stageText, parseStage, type RolloutOverride, type Stage } from "./rollout";
+export const CLIENT_STAGE_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "CHECK_RESULT_AIX_OFFER", "STAFF_RESULT_TYPED_NUDGE", "CHECK_RESULT_PICK_FROM_RESULT", "AIX_PICKER_MOVE_1219", "PICKER_SUGGEST_PROMISE"];
+/** 2026-12-30 統括役（台帳 #2112・KB d23853c4）: 名簿のうち、画面が会話なしに読む名（stagedOnGlobal）。画面の会話なしの段は yuma・pct が off＝
+ *  段の表で yuma・pct にすると画面では全員 off（画面の部品の on と off の比べも同じ物どうし）。段は off と all だけ（段上げの関所 stageUpHold が断る）。
+ *  ZERO_INITIAL_COST_COND はサーバーでも会話の段で読む（customer-wants・property-brain・pref-map-arbiter-paths）＝yuma・pct ではサーバーだけ会話で分かれ、
+ *  on の組は画面の要望の札（WantChips 等）とサーバーの条件が食い違う。
+ *  会話つきの口（clientStagedOnFor）に移したらここから外す（試験 client-stages-read-kind が画面のコードの読み口とこの名簿を突き合わせる） */
+export const CLIENT_GLOBAL_ONLY_SWITCHES: ReadonlyArray<string> = ["ZERO_INITIAL_COST_COND", "AIX_CHOICE_SENDBACK_MARK", "AIX_CHOICE_SENDBACK_PRESELECT", "AIX_PICKER_MOVE_1219"];
+/** 段上げの関所の理由（会話なしに読む名だけ・それ以外は null） */
+export function clientGlobalOnlyStageRefusal(name: string): string | null {
+  return CLIENT_GLOBAL_ONLY_SWITCHES.includes(name) ? "画面が会話なしに読む（stagedOnGlobal）＝yuma・pct は画面で全員 off（段は off と all だけ・上げるなら all へ）" : null;
+}
+import { stageOn, stageOf, stageText, parseStage, bucketNameOf, type RolloutOverride, type Stage } from "./rollout";
+import { validBucketKey } from "./rollout-bundle";
 import { stagedOnGlobal } from "./staged-global";
 
 type StagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
@@ -35,8 +46,9 @@ export function loadClientStagesOnce(fetchFn: typeof fetch = (typeof fetch !== "
   if (!loading) {
     loading = fetchFn("/api/client-stages", { headers: { Authorization: `Bearer ${process.env.NEXT_PUBLIC_INTERNAL_API_SECRET ?? ""}` }, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { stages?: Record<string, boolean>; levels?: Record<string, string> } | null) => {
+      .then((j: { stages?: Record<string, boolean>; levels?: Record<string, string>; buckets?: Record<string, string> } | null) => {
         installClientStageLevels(j?.levels ?? {});
+        installClientStageBuckets(j?.buckets ?? {});
         return installClientStages(j?.stages ?? {});
       })
       .catch(() => false);
@@ -66,9 +78,30 @@ export function clientStageLevels(names: ReadonlyArray<string>, env: Env, overri
   return Object.fromEntries(names.map((n) => [n, stageText(stageOf(n, env, overrides, defaultOf(n) ?? { kind: "off" }))]));
 }
 
-/** 画面で会話つきに段を読む。控えた段の文字があればサーバーと同じ stageOn（yuma＝YUMA 等だけ）、無ければ今まで通り stagedOnGlobal */
-export function clientStagedOnFor(name: string, conversationId: string | null | undefined, env?: Env, g: LevelsG = globalThis as never): boolean {
+// 2026-12-26 作業員W2（台帳 #1640 ③・竹内さんの決め 7baf1335「まとめて上げる」・列の答え 333879a3）: 束で上げた名は振り分けの名（rollout_overrides.bucket_key）で
+//   会話の組を決める（同じ会話で束の中が全部 on）。画面も同じ組にするため、/api/client-stages は名前の鍵と違う名だけ buckets で返し、ここに控える。
+//   控えが無い名・形の違う値は名前のまま（今と同じ）。import は rollout と rollout-bundle だけ（switch-stage・node: を入れない＝画面の束ね）。
+type BucketsG = { __clientStageBuckets?: Record<string, string> };
+
+/** サーバー（/api/client-stages）が返す振り分けの名（名簿の名で、名前と違う鍵の物だけ）。順と行の選び方は stageOn と同じ（bucketNameOf） */
+export function clientStageBuckets(names: ReadonlyArray<string>, env: Env, overrides: ReadonlyArray<RolloutOverride>): Record<string, string> {
+  return Object.fromEntries(names.map((n) => [n, bucketNameOf(n, env, overrides)] as const).filter(([n, k]) => k !== n));
+}
+
+/** 受け取った振り分けの名（名簿の名・形の合う鍵だけ）を控える。置いたら true。サーバーの本物の口がある所では置かない（installClientStageLevels と同じ） */
+export function installClientStageBuckets(buckets: Readonly<Record<string, string>>, g: BucketsG & { __switchStagedOn?: StagedFn; __clientStages?: Record<string, boolean> } = globalThis as never): boolean {
+  if (g.__switchStagedOn && !g.__clientStages) return false;
+  const names = Object.keys(buckets).filter((k) => CLIENT_STAGE_SWITCHES.includes(k) && typeof buckets[k] === "string" && validBucketKey(buckets[k]));
+  if (names.length === 0) return false;
+  const store: Record<string, string> = { ...(g.__clientStageBuckets ?? {}) };
+  for (const k of names) store[k] = buckets[k];
+  g.__clientStageBuckets = store;
+  return true;
+}
+
+/** 画面で会話つきに段を読む。控えた段の文字があればサーバーと同じ stageOn（yuma＝YUMA 等だけ・振り分けの名も同じ）、無ければ今まで通り stagedOnGlobal */
+export function clientStagedOnFor(name: string, conversationId: string | null | undefined, env?: Env, g: LevelsG & BucketsG = globalThis as never): boolean {
   const lv = g.__clientStageLevels?.[name];
-  if (lv && parseStage(lv)) return stageOn(name, conversationId ?? null, {}, [{ switch_name: name, stage: lv }], { kind: "off" });
+  if (lv && parseStage(lv)) return stageOn(name, conversationId ?? null, {}, [{ switch_name: name, stage: lv, bucket_key: g.__clientStageBuckets?.[name] ?? null }], { kind: "off" });
   return stagedOnGlobal(name, env);
 }

@@ -1,10 +1,11 @@
 // 型の点検の係 tsc-gh（scripts/lib/tsc-gh.ts）の純な部品の試験（LLM も DB も git の push も使わない）
 // 実行: npx tsx scripts/lib/__tests__/tsc-gh.test.ts（全 PASS で exit 0）
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
   tscRunnerChoice, ghWaitMinutes, tscDailyCap, tscKeyOf, tscRefsOf, parseTscResult, tscGhVerdict, dirtyFromPorcelain,
-  tscErrorKey, tscErrorLines, newTscErrors, tscBaselineVerdict, listOfResult,
+  tscErrorKey, tscErrorLines, newTscErrors, tscBaselineVerdict, listOfResult, rememberCheckedList, readBaseList,
   patchVercelJsonForTsc, vercelJsonBlocksTsc, vercelJsonMainOnly, tscCapCheck, tscCapBump, jstDayOf, nextJstMidnightIso, TSC_WORKFLOW_YML, TSC_WORKFLOW_PATH,
 } from "../tsc-gh";
 
@@ -75,6 +76,22 @@ ok("結果から一覧: ok は空・type は errors.txt・読めない時は nul
   && listOfResult({ ok: true, text: "ng\n" + base[0], errorsText: null, subject: "", why: "" }) === null
   && listOfResult({ ok: true, text: "ng\nFATAL ERROR: heap out of memory", errorsText: "", subject: "", why: "" }) === null
   && listOfResult(null) === null);
+
+// ── 2026-12-24 統括役: 点検した物の一覧をその sha の一覧として覚える（main に上げた後の点検で main 側を点検し直さない） ──
+{
+  const dir = mkdtempSync(join(tmpdir(), "tsc-gh-test-"));
+  try {
+    const sha = "6644ead257f7790b654900196b4167f5e85c2c80";
+    const typeRes = { ok: true, text: "ng\n" + base[0], errorsText: base.join("\n"), subject: "", why: "" };
+    ok("覚える: 型エラーの一覧が読めた時はその sha の一覧になる", rememberCheckedList(dir, sha, typeRes) === true && readBaseList(dir, sha)!.length === 3);
+    ok("覚える: 前に覚えた一覧は上書きしない", rememberCheckedList(dir, sha, { ok: true, text: "ok\n", errorsText: "", subject: "", why: "" }) === false && readBaseList(dir, sha)!.length === 3);
+    const sha2 = "a29174c89bf8ef738bfe9760178c4a0cae9ef5c3";
+    ok("覚える: ok（型エラー 0）は空の一覧", rememberCheckedList(dir, sha2, { ok: true, text: "ok\n", errorsText: "", subject: "", why: "" }) === true && readBaseList(dir, sha2)!.length === 0);
+    const sha3 = "2850f35a8481e406769a2648d57bcfe9696b018c";
+    ok("覚えない: 落ちた・読めない結果（heap out of memory）", rememberCheckedList(dir, sha3, { ok: true, text: "ng\nFATAL ERROR: heap out of memory", errorsText: "", subject: "", why: "" }) === false && readBaseList(dir, sha3) === null);
+    ok("覚えない: 結果が無い・sha が40字でない", rememberCheckedList(dir, sha3, null) === false && rememberCheckedList(dir, "2850f35a8", typeRes) === false && rememberCheckedList(dir, null, typeRes) === false && readBaseList(dir, "2850f35a8") === null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
 ok("workflow は errors.txt（全部の行）も結果に入れる", TSC_WORKFLOW_YML.includes("git add result.txt errors.txt vercel.json") && TSC_WORKFLOW_YML.includes(`grep -E 'error TS[0-9]+' "$RUNNER_TEMP/tsc.out" > "$D/errors.txt"`));
 
 // ── 未コミットの変更 ──

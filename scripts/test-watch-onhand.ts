@@ -8,9 +8,11 @@ import { PLAN_KEYS } from "./lib/exam-plan-keys";
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 
-t("既定（WATCH_COMPOSE_PLAN は 11/21 から on・MATERIAL_ON_HAND は off）", () => {
+// 2026-12-25 作業員W2: MATERIAL_ON_HAND は 11/29 f30f7b76a（統括役の決め「記録だけを既定 on」）から既定 shadow・=off で止まる。
+//   この試験は changed-tests の網（__tests__/<名>.test.ts）の外で、その日から落ちたままだった（古い期待を今の決めに合わせた）
+t("既定（WATCH_COMPOSE_PLAN は 11/21 から on・MATERIAL_ON_HAND は 11/29 から shadow）", () => {
   assert.equal(watchComposePlanOn({}), true); assert.equal(watchComposePlanOn({ WATCH_COMPOSE_PLAN: "off" }), false);
-  assert.equal(materialOnHandMode({}), "off"); assert.equal(materialOnHandMode({ MATERIAL_ON_HAND: "shadow" }), "shadow");
+  assert.equal(materialOnHandMode({}), "shadow"); assert.equal(materialOnHandMode({ MATERIAL_ON_HAND: "off" }), "off");
 });
 
 t("設計図の控え: 行ごとの役目・何を（40字まで）・注記の指紋と先頭200字・漏れの数・届いた数・下の欄の名前", () => {

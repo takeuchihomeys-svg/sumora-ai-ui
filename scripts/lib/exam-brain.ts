@@ -8,6 +8,7 @@
 //   ここは決め方だけ（ファイル・DB・git は scripts/exam-brain.ts と exam-brain-io.ts）。単体テスト scripts/lib/__tests__/exam-brain.test.ts
 import { createHash } from "node:crypto";
 import { isDeepseekPeakAt } from "../../app/lib/llm-price";
+import { EXAM_DEEPSEEK_DAILY_CAP_USD } from "./exam-budget-canon";
 
 export type PlanProblem = { id: string; type: string; tags?: string[]; accept?: string[]; acceptWhen?: { searchExhausted?: string[] }; stage?: string; addedAt?: string };
 export type Pick = { id: string; why: string[]; must: boolean };
@@ -383,7 +384,8 @@ export function decidePhase(o: { explicit?: string; gate?: boolean; pickCount: n
 }
 
 // ─── 10/17 ② 1日の上限（試験 env の DeepSeek＋Claude・JST の日） ─────────────────────
-export const DAILY_CAP_DEFAULT_USD = 10;
+// 2026-12-28 統括役（#1953）: 既定は正本（exam-budget-canon・竹内さんの決め d2c52b34「deepsheekも１日１０ドルまで」）
+export const DAILY_CAP_DEFAULT_USD = EXAM_DEEPSEEK_DAILY_CAP_USD;
 /** EXAM_DAILY_CAP_USD（既定 10・off/0 で無し）。本番（VERCEL_ENV=production）には付けない＝null */
 export function dailyCapUsd(env: Record<string, string | undefined>): number | null {
   if (env.VERCEL_ENV === "production") return null;

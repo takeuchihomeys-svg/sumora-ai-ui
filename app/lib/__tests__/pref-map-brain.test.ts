@@ -33,7 +33,8 @@ async function main() {
   const s1 = pmb.prefMapCondSuffix(pc, msgs, ON);
   t("on・地図なし: 全部の項目を頼む", s1.includes("全部の項目") && s1.includes('"pref_map"') && s1.includes("まだ無い"));
   t("on: 決め打ちの読みの1行", s1.includes("強さの決め打ちの読み"));
-  t("on: 列（検索の形が off の時）", pmb.prefMapExtraColumns(ON) === ", condition_tiers");
+  t("on: 列（検索の形が off の時）", pmb.prefMapExtraColumns({ ...ON, SEARCH_MODE_BRAIN: "off" }) === ", condition_tiers"); // 2026-12-23 作業員W1（統括役の決め C）: 検索の形の既定が all になった＝off は env で明示
+  t("on・検索の形は既定 all（env 無し）: 列は重ねない", pmb.prefMapExtraColumns(ON) === "");
   t("on・検索の形も on: 列は重ねない", pmb.prefMapExtraColumns({ ...ON, SEARCH_MODE_BRAIN: "on" }) === "");
   const withMap = { ...pc, condition_tiers: { pref_map: { v: 1, at: "2026-12-08T00:00:00Z", conv: "dd34f5b0", items: [{ item: "floor_plan", strength: "first", emphasis: false, relax_rank: 2, quote: "1dkあれば嬉しい", src: "form", at: "2026-12-08T00:00:00Z" }], disagree: [] } } };
   t("on・地図あり・お礼だけ: 頼まない", pmb.prefMapCondSuffix(withMap, msgs, ON) === "");

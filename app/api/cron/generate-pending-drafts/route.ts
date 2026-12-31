@@ -16,9 +16,13 @@ import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip } from "@/app/
 import { MSG_SEP } from "@/app/lib/reply-context";
 import { staleDayDraftClearEnabled, isStaleRelativeDayDraft } from "@/app/lib/stale-day-draft";
 import { viewingCloseExpireOn, isExpiredViewingCloseDraft } from "@/app/lib/viewing-ack-date-close"; // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）
-import { loadOverridesSafe, runWithSwitchStage } from "@/app/lib/switch-stage";
+import { runWithSwitchStage, loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage";
 import type { RolloutOverride } from "@/app/lib/rollout";
 import { jstDayStartMs } from "@/app/lib/jst-date";
+// 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d・GREETING_OVERNIGHT_CONTINUATION 既定 off）: 一晩空いた続きの番の下書きに送る前の時刻で挨拶を足す
+import { greetingOvernightContinuationOn, overnightContinuation, overnightGreetingFixup } from "@/app/lib/greeting";
+import { isDraftSentinel } from "@/app/lib/draft-text";
+import { resolveAddressNameForConversation } from "@/app/lib/address-name-server";
 
 function getDb() {
   return createClient(
@@ -127,6 +131,44 @@ async function clearExpiredViewingCloseDrafts(db: ReturnType<typeof getDb>, stag
   }
   return n;
 }
+/**
+ * 2026-12-24 作業員W1（竹内さんの決め KB c6b63c7d「前の晩に作った下書きを翌朝送る時は、作った時刻ではなく送る時刻で決める」・GREETING_OVERNIGHT_CONTINUATION 既定 off）:
+ *   前の晩・朝早くに作った挨拶の無い下書きが、今の時刻で一晩空いた続きの番になっていれば「〇〇さんお世話になっております！！」を足す（greeting.overnightGreetingFixup・足すだけ）。
+ *   竹内さんの実送信: 前の日に続いていた会話へ翌朝返した12通のうち7通は、下書きが前の晩に作られたまま（作った時刻では挨拶なしが正しかった）。
+ *   10分に1回・未返信の下書きのうち頭に挨拶の無い物だけ会話を読む。スタッフが画面で開いて15分以内の下書きは触らない。ai_draft が読んだ時のままの時だけ書く。
+ *   夜（22時〜9時）はこの cron 自体が止まる＝9時前に送る番は、送る時の点検（check-reply が送る時刻で resolveGreeting を作り直す）の知らせだけ
+ */
+async function fixOvernightGreetingDrafts(db: ReturnType<typeof getDb>, stage?: { overrides: RolloutOverride[] }): Promise<number> {
+  const now = Date.now();
+  if (new Date(now).getUTCMinutes() % 10 !== 0) return 0;
+  const { data, error } = await db.from("conversations")
+    .select("id, ai_draft, ai_draft_shown_at, customer_name")
+    .eq("last_sender", "customer")
+    .not("ai_draft", "is", null)
+    .gte("updated_at", new Date(now - 3 * 86_400_000).toISOString())
+    .not("status", "in", `(${[...DRAFT_SKIP_STATUSES].join(",")})`)
+    .or("is_post_apply.is.null,is_post_apply.eq.false")
+    .limit(100);
+  if (error) { console.warn("[generate-pending-drafts] overnight-greeting query:", error.message); return 0; }
+  let n = 0;
+  for (const c of (data ?? []) as Array<{ id: string; ai_draft: string | null; ai_draft_shown_at: string | null; customer_name: string | null }>) {
+    const draft = String(c.ai_draft ?? "");
+    if (!draft.trim() || isDraftSentinel(draft) || /お世話になっております|ご連絡遅くなり|はじめまして|初めまして/.test(draft.split("\n").slice(0, 3).join("\n"))) continue;
+    if (c.ai_draft_shown_at && now - Date.parse(c.ai_draft_shown_at) < 15 * 60_000) continue;
+    if (stage && !runWithSwitchStage({ conversationId: c.id, overrides: stage.overrides, loadedAt: 0, fellBack: false }, () => greetingOvernightContinuationOn())) continue;
+    const { data: ms, error: mErr } = await db.from("messages").select("sender, text, created_at").eq("conversation_id", c.id).order("created_at", { ascending: false }).limit(30);
+    if (mErr || !ms?.length) continue;
+    const msgs = (ms as Array<{ sender: string; text: string | null; created_at: string }>).reverse().map((m) => ({ sender: m.sender === "customer" ? "customer" : "staff", text: m.text ?? "", createdAt: m.created_at }));
+    if (!overnightContinuation(msgs, now)) continue;
+    const addr = await resolveAddressNameForConversation(c.id, msgs, c.customer_name).catch(() => null);
+    const r = overnightGreetingFixup(draft, msgs, now, addr?.name ? `${addr.name}さん` : "");
+    if (!r.added) continue;
+    const { error: uErr, count } = await db.from("conversations").update({ ai_draft: r.text }, { count: "exact" }).eq("id", c.id).eq("ai_draft", draft);
+    if (uErr) { console.warn("[generate-pending-drafts] overnight-greeting update:", c.id, uErr.message); continue; }
+    if (count) { n++; console.log(JSON.stringify({ tag: "overnight-greeting-fixup", conversationId: c.id, why: r.why })); }
+  }
+  return n;
+}
 // 60秒デバウンス経過済みの会話に対してまとめ下書き生成（毎分Cronから呼ばれる）
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
@@ -151,13 +193,19 @@ async function run() {
   // 2026-10-28 竹内さん #4（愛実）: 前の日に作った「明日24日」「本日」の下書きは日が変わると意味が変わる → 消して、下の取りこぼし救済（②）で今日の日付で作り直す。
   //   何を送るか（当日の挨拶の AIX 等）は作り直しの時のブレインが決める（P0）。ここは古い下書きを出さないだけ。STALE_DAY_DRAFT_CLEAR=on（既定 off）
   // 2026-12-06 作業員D: 段階で読む（表に STALE_DAY_DRAFT_CLEAR の段がある時は会話ごとに読む・env の =on は今と同じ全部）
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き）: 段の表はここで1回だけ読み（読みは増やさない）、会話の輪で会話ごとに入れ物に入る（下の loopStage）
+  const loopStage = await loadSwitchStageCtx(null);
+  enterSwitchStage(loopStage);
   {
-    const ov = (await loadOverridesSafe()).rows;
+    const ov = loopStage.overrides;
     const staged = ov.some((o) => o.switch_name === "STALE_DAY_DRAFT_CLEAR");
     if (staleDayDraftClearEnabled() || staged) await clearStaleDayDrafts(db, staged ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] stale-day-draft:", String(e)));
     // 2026-12-15 作業員W1（VIEWING_CLOSE_EXPIRE・既定 off）: 締めの効く時刻を過ぎた内覧の日付の締めの下書きを消す（同じ段階の読み方）
     const stagedVce = ov.some((o) => o.switch_name === "VIEWING_CLOSE_EXPIRE");
     if (viewingCloseExpireOn() || stagedVce) await clearExpiredViewingCloseDrafts(db, stagedVce ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] viewing-close-expire:", String(e)));
+    // 2026-12-24 作業員W1（GREETING_OVERNIGHT_CONTINUATION・既定 off）: 一晩空いた続きの番の下書きに送る前の時刻で挨拶を足す（同じ段階の読み方）
+    const stagedOg = ov.some((o) => o.switch_name === "GREETING_OVERNIGHT_CONTINUATION");
+    if (greetingOvernightContinuationOn() || stagedOg) await fixOvernightGreetingDrafts(db, stagedOg ? { overrides: ov } : undefined).catch((e) => console.warn("[generate-pending-drafts] overnight-greeting:", String(e)));
   }
   const threshold = new Date(Date.now() - 60 * 1000).toISOString();
   // 10分以上前のpendingは対象外（処理失敗した会話が毎分再処理され続けるのを防ぐ上限）
@@ -248,6 +296,7 @@ async function run() {
 
   const batchStart = Date.now();
   let isFirst = true;
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）: 会話ごとに入れ物に入ってから段を読む（APPLICATION_LINE_DOCS_ONLY ほか・直列の輪なので enterWith で足りる）。表は上で1回読んだ loopStage
   for (const conv of combined) {
     // 残り時間が少ない場合は残りを次回Cronに委ねる
     if (Date.now() - batchStart > TIME_BUDGET_MS) {
@@ -256,6 +305,7 @@ async function run() {
     }
 
     const convId = conv.id as string;
+    enterSwitchStage({ ...loopStage, conversationId: convId });
     const convStatus = conv.status as string;
     const pcId = conv.property_customer_id as string | null;
 

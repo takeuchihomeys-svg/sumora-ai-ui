@@ -112,3 +112,56 @@ export function foundationLeavesOf(fill: ReadonlyArray<FillRow>, scenes: Readonl
   }
   return out;
 }
+
+// ⑤ 2026-12-31 統括役（台帳 #2162・3つ目の作り手「土台」・柱9）: 土台の埋まりの表が作った開いた行（scripts/foundation-fill.ts の addFillGaps・foundation-scene-grid --write＝11/21〜11/26 に流した）を、
+//   同じ表が今朝「埋まった」と言ったら閉じる。前は閉じる手が無く、表が埋まっても行が開いたまま（12/31 の今朝の表と開いた 26本: 埋まった欄の todo 14・場面で分けない土台の場面の行 4・空き 2・人が持つ 6）。
+//   理解の書面（決まり8）: ①形＝閉じる手の分かれ道（見る欄が全部埋まって誤りでない→done／表に土台が無い・場面で分けない土台の場面の行→dropped／空き・誤り・読めない題→残す）。
+//     作る手（addFillGaps の headOf）と閉じる手は同じ表 foundationFillOf を読む（合流）
+//   ②前提＝入口は朝の自己改善が毎朝作る ff.fill（doMetrics の時）・行は origin found_gap・stage todo・題の頭「土台「名」の」だけ（testing・on は人が持っている＝触らない）・7日以上前の行だけ。
+//     例外: 「物差しが無い」は measures と scene_measure の両方の頭（headOf）＝表にある欄の両方が埋まった時だけ。土台×場面の表が読めなかった朝（どの土台にも場面の欄が無い）は場面の行を判断しない。
+//     表が欠けた朝（土台 8 未満）は何もしない
+//   ③入れ物＝題の頭と FILL_COL_JA で欄が読める（新しい札は作らない） ④言い直し＝「作った点検が今は出さない行は、その点検が閉じる」（#2162）を3つ目の作り手に当てる
+export type FoundOpenRow = { id: number; title: string; stage: string; origin?: string | null; created_at: string | null };
+export type FoundClose = { id: number; title: string; stage: "done" | "dropped"; why: string };
+export const FOUND_CLOSE_MIN_AGE_DAYS = 7;
+export const FOUND_CLOSE_MAX = 40;
+export const foundationCloseOn = (env: Record<string, string | undefined> = process.env) => (env.FOUNDATION_LEDGER_CLOSE ?? "on").trim().toLowerCase() !== "off";
+const FOUND_TITLE_RE = /^土台「(.+?)」の(.+)$/;
+const SCENE_COLS: ReadonlySet<FillCol> = new Set<FillCol>(["scene_rules", "scene_measure"]);
+/** 題の「土台「名」の」より後 → 見る欄（addFillGaps の headOf と foundation-scene-grid の題の逆）。読めない形は null */
+export function foundationColsOfTitle(rest: string): FillCol[] | null {
+  if (rest.startsWith("場面ごとの決まりが無い")) return ["scene_rules"];
+  if (rest.startsWith("物差しが場面で分かれていない")) return ["scene_measure"];
+  if (rest.startsWith("物差しが無い")) return ["measures", "scene_measure"];
+  if (rest.startsWith("決まりが無い")) return ["rules"];
+  if (rest.startsWith("本番の数字が無い")) return ["metric"];
+  if (rest.startsWith("担当の部品が無い")) return ["parts"];
+  return null;
+}
+export function foundationLedgerClose(open: ReadonlyArray<FoundOpenRow>, fill: ReadonlyArray<FillRow>, nowMs: number, o: { minAgeDays?: number; max?: number } = {}): FoundClose[] {
+  if (fill.length < 8) return [];
+  const minAge = (o.minAgeDays ?? FOUND_CLOSE_MIN_AGE_DAYS) * 86_400_000, max = o.max ?? FOUND_CLOSE_MAX;
+  const gridRead = fill.some((f) => f.cells.some((c) => SCENE_COLS.has(c.col)));
+  const byName = new Map(fill.map((f) => [f.name, f]));
+  const out: FoundClose[] = [];
+  for (const r of [...open].sort((a, b) => a.id - b.id)) {
+    if (out.length >= max) break;
+    if (r.stage !== "todo" || (r.origin != null && r.origin !== "found_gap")) continue;
+    const m = FOUND_TITLE_RE.exec(r.title ?? "");
+    const cols = m ? foundationColsOfTitle(m[2]) : null;
+    if (!m || !cols) continue;
+    const t = r.created_at ? Date.parse(r.created_at) : NaN;
+    if (!Number.isFinite(t) || nowMs - t < minAge) continue;
+    const days = Math.floor((nowMs - t) / 86_400_000);
+    const f = byName.get(m[1]);
+    if (!f) { out.push({ id: r.id, title: r.title, stage: "dropped", why: `今朝の土台の埋まりの表に「${m[1]}」が無い（名が変わったか土台が無くなった＝空きが残っていれば新しい題で行が立つ）・${days}日前の行` }); continue; }
+    if (!gridRead && cols.some((c) => SCENE_COLS.has(c))) continue; // 土台×場面の表が読めなかった朝は場面の行を判断しない
+    const cells = cols.map((c) => f.cells.find((x) => x.col === c)).filter((x): x is FillCell => !!x);
+    if (!cells.length) {
+      if (!f.cells.some((c) => SCENE_COLS.has(c.col))) out.push({ id: r.id, title: r.title, stage: "dropped", why: `今朝の土台の表で「${f.name}」は場面で分けない土台（場面の欄が無い・foundation-scene-grid の SCENE_NOT_APPLICABLE・11/29 be65f68f3）＝今の点検は場面の行を作らない・${days}日前の行` });
+      continue;
+    }
+    if (cells.every((c) => c.filled && c.correct !== false)) out.push({ id: r.id, title: r.title, stage: "done", why: `今朝の土台の埋まりの表で「${f.name}」の${cells.map((c) => `${FILL_COL_JA[c.col]}（${c.detail.slice(0, 40)}）`).join("・")}の欄が埋まった・${days}日前の行` });
+  }
+  return out;
+}

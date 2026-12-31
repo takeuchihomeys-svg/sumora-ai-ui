@@ -45,6 +45,9 @@ import { examplePiiReason } from "./example-pii-guard";
 import { altPiiSignal, altReapplyGateEnabled } from "./alt-pii-gate";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { isGuarantorContactFilled } from "./guarantor-contact-filled";
+import { isIdDocument } from "./id-document-guard";
+import { isPersonalDocument } from "./personal-document-guard";
+import { applicationMaterialReason } from "./test-pii-guard";
 import { resolveParallelSecond, staffParallelChoiceOf, staffParallelChoiceAt, parallelSecondEnabled, parallelSecondDeepseekEnabled, PARALLEL_STATUSES, PARALLEL_WINDOW_BEFORE_MS, PARALLEL_LOOKBACK_MS, PARALLEL_BACK_GRACE_MS, type ParallelState, type ParallelInput } from "./parallel-second";
 
 export type PostApplyFacts = {
@@ -87,6 +90,15 @@ export type PostApplyFacts = {
   parallel2nd?: boolean;
   /** 2番手で申込中になった時刻（スタッフの文・ピッカー・スタッフの選択。ISO・無ければ null）。DeepSeek の線に使う */
   parallel2ndAt?: string | null;
+  /**
+   * 2026-12-24 作業員W2（統括役の決め・KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）: status を最後に変えた記録（conversation_stage_history の新しい1行）。
+   *   スイッチ on・status が申込中／審査中・書類だけの線が効いている時だけ loadPostApplyFacts が読む（読めない時は入れない＝今まで通り止める）
+   */
+  statusSource?: { trigger: string | null; from: string | null; to: string | null; at: string | null } | null;
+  /** 上と同じ時だけ: お客様の申込の書類の印の通（isCustomerApplicationDocMark）の最後の時刻。無ければ null */
+  customerDocMarkAt?: string | null;
+  /** 上の書類の印が読めた（読めない・上限に当たって見つからない時は false＝今まで通り止める） */
+  customerDocMarkRead?: boolean;
 };
 
 /**
@@ -172,9 +184,113 @@ export function badgeMovedBackCore(f: PostApplyFacts): boolean {
   return backAt > latest;
 }
 
-/** 下書きを止めるか（個人情報の線とは別）: 申込以降でも、印だけ残って戻した会話は止めない（Claude で作る） */
+/** 下書きを止めるか（個人情報の線とは別）: 申込以降でも、印だけ残って戻した会話は止めない（Claude で作る）。
+ *  2026-12-24: status を付けたのが【申込へ】の押下だけでお客様の書類がまだ無い会話も止めない（statusAixApplyBeforeDocs・スイッチ off の時は事実が無い＝今まで通り） */
 export function postApplyDraftSkip(f: PostApplyFacts, env: Record<string, string | undefined> = process.env): boolean {
-  return resolvePostApply(f).postApply && !badgeOnlyMovedBack(f, env) && !parallelSecondActive(f, env);
+  return resolvePostApply(f).postApply && !badgeOnlyMovedBack(f, env) && !parallelSecondActive(f, env) && !statusAixApplyBeforeDocs(f);
+}
+
+// ═══ status が【申込へ】の押下だけで申込中になった会話（2026-12-24 作業員W2・統括役の決め・KB 701730c4）═══════════════
+// 10/28 竹内さん #13「AIX で申込へを押したら、ここ（ステータス）を自動的に申込・審査中に変更する形とする」（page.tsx・trigger aix_apply）は残す。
+// 11/29 竹内さんの決め（701730c4）「スタッフが AIX【申込へ】を送っただけの会話は、まだ対象の内（申込を促す番）」は APPLICATION_LINE_DOCS_ONLY で
+//   押下の事実（aix_usage_logs）には届いたが、押下で付いた status（resolvePostApply の ①）には届いていなかった＝決めたのに届いていない形。
+//   実物（12/24 の読み）: 書式の押下で applying になり、内覧の前でお客様の書類が1つも無いのに自動の下書きが止まった番（cc5c9d1e #23551）・
+//   ブレインが止まった番（43e1cbb5 #17885）。
+// 当てる所は自動の下書き（postApplyDraftSkip・bg-async の status の止め）とブレイン（関所・ブレインに渡す status）だけ。
+//   DeepSeek に渡さない側（resolvePostApply・deepseekPostApply・resolveDeepseekEntrance）は変えない＝Claude のまま（安全側）。
+//   screening の同期（sync_screening）・手で変えた status・書類がある会話は今まで通り。読めない・迷う時は今まで通り止める。
+//   戻す: APPLICATION_LINE_STATUS_NEEDS_DOCS=off（既定 off・段階で読む）
+
+/** この判定を当てる status（申込中・審査中） */
+export const STATUS_NEEDS_DOCS_STATUSES: ReadonlySet<string> = new Set(["applying", "screening"]);
+export function applicationStatusNeedsDocsOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOn("APPLICATION_LINE_STATUS_NEEDS_DOCS", env, STAGE_OFF);
+}
+
+/**
+ * お客様の1通が申込の書類の印か（本人確認・収入／身元の書類〔分類か中身〕・記入済みフォーム・緊急連絡先／保証人の値・申込フォームの欄・年収・生年月日の値）。
+ *   電話番号・メールだけの通は数えない（内覧の連絡でも出る）。試験の側の書類の印（scripts/lib/exam-application-gate-server.isDocMark）より電話・メールの分だけ狭い
+ */
+export function isCustomerApplicationDocMark(m: { text?: string | null; image_type?: string | null }): boolean {
+  if (isIdDocument(m.image_type, m.text) || isPersonalDocument(m.image_type, m.text)) return true;
+  if (isFilledApplicationForm(m.text) || isGuarantorContactFilled(m.text)) return true;
+  const r = applicationMaterialReason(m.text);
+  return r !== null && r !== "携帯電話の番号" && r !== "メールアドレス";
+}
+
+/**
+ * status が申込中／審査中でも、その status を付けたのが AIX【申込へ】の押下（trigger aix_apply）で、お客様の申込の書類がまだ無い会話か（純関数）。
+ *   true の時: 自動の下書きとブレインは申込前として扱う。false の時は今まで通り（status で止める）。
+ *   条件（どれか1つでも欠ければ false）:
+ *   ・status が STATUS_NEEDS_DOCS_STATUSES で、status を最後に変えた記録が aix_apply・その行の行き先が今の status と同じ（記録が抜けて別の手で変わった会話は外す）
+ *   ・書類だけの線が効いている（applicationLineDocsOnly＝フォームの記録が読めた）・書類の印の読みが読めた
+ *   ・status を外した記録の線（書類だけ）で申込以降でない＝印（is_post_apply）なし・本人確認／収入の書類・記入済みフォームが無いか、最後の戻しより前
+ *   ・書類の印の通が無いか、最後の戻しより前（同時刻は申込以降の側）
+ */
+export function statusAixApplyBeforeDocs(f: PostApplyFacts): boolean {
+  const s = (f.status ?? "").trim();
+  if (!STATUS_NEEDS_DOCS_STATUSES.has(s)) return false;
+  const src = f.statusSource;
+  if (!src || (src.trigger ?? "").trim() !== "aix_apply" || (src.to ?? "").trim() !== s) return false;
+  if (f.applicationLineDocsOnly !== true || f.customerDocMarkRead !== true) return false;
+  if (resolvePostApply({ ...f, status: null }).postApply) return false;
+  const doc = ms(f.customerDocMarkAt);
+  if (doc !== null) {
+    const backs = [ms(f.statusManualBackAt), ms(f.deepseekCutoffAt)].filter((x): x is number => x !== null);
+    if (!backs.length || doc >= Math.max(...backs)) return false;
+  }
+  return true;
+}
+/** 申込前として扱う時の status（押下の前の status。無い・申込以降・終わりの status なら proposing） */
+export function preApplyStatusOf(f: PostApplyFacts): string {
+  const from = (f.statusSource?.from ?? "").trim();
+  return from && !DRAFT_SKIP_STATUSES.has(from) && !PARALLEL_TERMINAL.has(from) && !STATUS_NEEDS_DOCS_STATUSES.has(from) ? from : "proposing";
+}
+/** 自動の下書き・ブレインで使う status（申込前として扱う会話は押下の前の status・それ以外は null＝今まで通り） */
+export function statusBeforeDocsOf(f: PostApplyFacts): string | null {
+  return statusAixApplyBeforeDocs(f) ? preApplyStatusOf(f) : null;
+}
+
+/** 書類の印を読む通の上限（新しい方から・当たらず上限に達したら読めない扱い） */
+export const STATUS_DOC_MARK_CAP = 200;
+/** 書類の印の通を DB で先に絞る語（フォームの語＋画像・書類の語＋書類の分類） */
+export const STATUS_DOC_PREFILTER = [
+  APPLICATION_FORM_PREFILTER,
+  ...["[画像]%", "%本人確認%", "%収入%", "%給与%", "%源泉%", "%住民票%", "%年収%", "%保険証%", "%免許証%"].map((v) => `text.ilike.${v}`),
+  "image_type.in.(id_document,income_document)",
+].join(",");
+
+/** status の出所と書類の印を読む（読めなければ null＝事実に入れない＝今まで通り止める） */
+export async function loadStatusNeedsDocsFacts(sb: Sb, conversationId: string): Promise<Pick<PostApplyFacts, "statusSource" | "customerDocMarkAt" | "customerDocMarkRead"> | null> {
+  const [h, m] = (await Promise.all([
+    sb.from("conversation_stage_history").select("from_status, to_status, trigger, changed_at").eq("conversation_id", conversationId).order("changed_at", { ascending: false }).limit(1),
+    sb.from("messages").select("created_at, text, image_type").eq("conversation_id", conversationId).eq("sender", "customer")
+      .or(STATUS_DOC_PREFILTER).order("created_at", { ascending: false }).limit(STATUS_DOC_MARK_CAP),
+  ])) as [Res, Res];
+  if (h.error) return null;
+  const row = (((h.data ?? []) as Array<{ from_status?: string | null; to_status?: string | null; trigger?: string | null; changed_at?: string | null }>)[0]) ?? null;
+  const rows = m.error ? null : ((m.data ?? []) as Array<{ created_at?: string | null; text?: string | null; image_type?: string | null }>);
+  const mark = rows ? rows.find((x) => isCustomerApplicationDocMark(x)) ?? null : null;
+  return {
+    statusSource: row ? { trigger: row.trigger ?? null, from: row.from_status ?? null, to: row.to_status ?? null, at: row.changed_at ?? null } : null,
+    customerDocMarkAt: mark?.created_at ?? null,
+    customerDocMarkRead: !!rows && (mark !== null || rows.length < STATUS_DOC_MARK_CAP),
+  };
+}
+
+/**
+ * 自動の下書きの入口（bg-async の status の止め）から: 申込前として扱う時の status。それ以外・スイッチ off・読めない時は null（今まで通り止める）。
+ *   status が申込中／審査中でない時・スイッチ off の時は DB を読まない
+ */
+export async function statusBeforeDocsForDraft(sb: Sb, conversationId: string, status: string | null): Promise<string | null> {
+  if (!STATUS_NEEDS_DOCS_STATUSES.has((status ?? "").trim()) || !applicationStatusNeedsDocsOn()) return null;
+  try { return statusBeforeDocsOf(await loadPostApplyFacts(sb, conversationId)); } catch { return null; }
+}
+/** ブレインに渡す status（brain-core の呼び出し1行から）。申込前として扱う時だけ押下の前の status・それ以外はそのまま（読めない時も） */
+export async function brainStatusBeforeDocs(sb: Sb, conversationId: string, status: string | null): Promise<string | null> {
+  const pre = await statusBeforeDocsForDraft(sb, conversationId, status);
+  if (pre) console.log(JSON.stringify({ tag: "brain:status-needs-docs", conversationId, status, as: pre }));
+  return pre ?? status;
 }
 
 // ═══ 2番手で申込中（並行で探す）（2026-10-21 竹内さんの決定 ec4d5990）═══════════════════════════════
@@ -315,6 +431,11 @@ export async function loadPostApplyFacts(sb: Sb, conversationId: string): Promis
   };
   // 2026-11-30 作業員A（#882）: 申込の線を書類だけに（段階で読む・既定 off）。フォームの記録が読めた時だけ（読めない・フォームの線が off なら今まで通り押下も線）
   const facts: PostApplyFacts = applicationLineDocsOnlyOn() ? toDocsOnlyLine(raw, formOn && !form.error) : raw;
+  // 2026-12-24 作業員W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）: 申込中／審査中で書類だけの線が効いている時だけ、status の出所と書類の印を読む（読めなければ入れない＝今まで通り）
+  if (facts.applicationLineDocsOnly === true && STATUS_NEEDS_DOCS_STATUSES.has((facts.status ?? "").trim()) && applicationStatusNeedsDocsOn()) {
+    const ex = await loadStatusNeedsDocsFacts(sb, conversationId).catch(() => null);
+    if (ex) Object.assign(facts, ex);
+  }
   // 2026-10-21（ec4d5990）今も申込中の会話だけ「2番手で並行して探しているか」を読む（申込前・契約以降は読まない＝余計なクエリなし）。読めなければ false（今まで通り）
   if (parallelSecondEnabled() && parallelEligible(facts)) {
     const st = await loadParallelSecondState(sb, conversationId, facts).catch(() => null);

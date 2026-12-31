@@ -28,6 +28,8 @@ import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
 import { moveInAboutDirect } from "./aix-movein-about";
 import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
+import { viewingOtherApplicationDirection } from "./viewing-other-application"; // 2026-12-23 作業員W1（#1432・b474e476）
+import { estimatePromiseFirstOn } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）
 /** 2026-11-13 作業員7b: ブレインの約束の about が search_condition の時は、AIX の欄が物件確認したでもピックアップの約束にする（既定 off） */
 export function twoStageKindFromAboutOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TWO_STAGE_KIND_FROM_ABOUT ?? "").trim().toLowerCase() === "on";
@@ -54,6 +56,8 @@ export type TwoStageInput = {
   ackRightAfterPromise?: boolean;
   /** 2026-11-05: 開いているピックアップの約束がある（brain-core の promiseAix.kind==="pickup"） */
   openPickupPromise?: boolean;
+  /** 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST・q497）: 見積の約束がもう開いている（台帳 estimatePromisedUnfulfilled＝約束済み・未送付）。果たす番なので見積の AIX 直接の止め（answerableDirectAix）を掛けない */
+  estimatePromiseOpen?: boolean;
   /** 今回のお客様の発言がお礼・了承だけか（10巡目 10/08）。false の時だけ物件の AIX を約束の返信にする（undefined＝今まで通り） */
   ackOnly?: boolean;
   /** こちらが今日（JST）すでにした約束の種類（promiseKindsToday）。同じ日の同じ件の2通目からは約束を挟まず AIX（10巡目 10/08） */
@@ -68,6 +72,8 @@ export type TwoStageInput = {
   viewingCheckFirst?: boolean;
   /** 6巡目: 内覧を希望されたお部屋が退去予定か（viewingRoomVacating）。false（VIEWING_CHECK_VACATING_ONLY=off で今見られる部屋に確認を挟む時）は 5巡目の文 */
   viewingCheckVacating?: boolean;
+  /** 2026-12-23 作業員W1（#1432・竹内さんの決め b474e476・VIEWING_CHECK_OTHER_APPLICATION 既定 off）: 内覧を頼まれたお部屋に他の方の申込がすでに入っている（viewing-other-application.viewingOtherApplicationFor）。あれば退去予定の門・日時の門の前に確認の約束 */
+  viewingOtherApplication?: { phrase: string; dateAsked?: boolean } | null; // dateAsked: 日時を言った依頼（12/23 20:10 竹内さんの決め 6e51c279）
   /** 2026-10-15 軸: ブレインの turn_contract の先に答える依頼の「何について」（about）。あれば確認の約束の文はこれで決める（語の網は使わない・TWO_STAGE_AXIS=off で前の形） */
   askAbout?: string | null;
   /** 2026-10-18 竹内さん 10/16: 見積もる物件の資料が届いて（こちらが送った・お客様が送った・最後に募集状況を確かめた）からの日数。7日以上なら先に最新の募集状況を確認する旨を伝える */
@@ -119,6 +125,8 @@ export function twoStageAxisEnabled(env: Record<string, string | undefined> = ty
 // 2026-10-02 ⑫ 最後の確かめ（Claude）: 夜職のアリバイ会社の質問で、確認の約束の方向から「アリバイ会社の利用可否を管理会社に確認させて頂きます」と書いた（2回）。
 //   実送信（お客様がアリバイ・勤務先の用意を聞いた 9番）: スタッフは「お仕事面こちらでサポートさせて頂きます😊！！」「お仕事先こちらでご用意させて頂きます」と答え、
 //   線（お客様の発言で当たる 11通を目で読んだ）: 「在籍確認」は管理会社・保証会社の名前を聞く質問（確認が要る）だったので外した。「アリバイ」の語を書いた送信は全期間で 2通・「管理会社に確認」は 0 ＝ 確認の約束にしない。お仕事面のサポートを伝える返信（自動では送らない＝約束が無いので関所 ⑥-4 が人に残す）
+// 2026-12-23 竹内さんの決め 730c727e（e41b04d0 は退役）: アリバイ会社（在籍確認の代行）を聞かれた番は返信で答えず AIX【確認した】。下の work_support の返信の書き換えは
+//   BRAIN_DEMOTE_WORK_SUPPORT（override-demote・既定 off・台帳 #1461）で下げる＝ブレインの AIX のまま。この語の網そのものは off の時の今の動きのために変えない
 export const WORK_SUPPORT_ASK_RE = /アリバイ|勤務先[^\n。]{0,12}(?:用意|工作|空欄)|お仕事(?:先|面)[^\n。]{0,8}(?:用意|サポート)/;
 export type TwoStageVerdict = { kind: TwoStageKind; direction: string; keyTopic: string; source: string; /** 同じ返信でまとめて足した約束（TWO_STAGE_MULTI_PROMISE・10/09。10/13 からは2通目の約束だけ） */ extraPromises?: string[]; /** この返信では約束せず後に回した依頼（10/13 竹内さん・TWO_STAGE_PROMISE_SEQUENCE） */ laterPromises?: string[] };
 
@@ -202,7 +210,7 @@ export function broughtPromiseEnabled(env?: Record<string, string | undefined>):
   return ((env ?? (typeof process !== "undefined" ? process.env : {})).TWO_STAGE_BROUGHT_PROMISE ?? "").trim().toLowerCase() !== "off"; // 11/05 既定 on（No.42 (c)・止める TWO_STAGE_BROUGHT_PROMISE=off）
 }
 /** 2段の判定（core）が確認・見積の約束を出した番を、AIX 直接にする時の AIX のキー（しない時 null） */
-export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageInput, "decisionSource" | "firstContact" | "asksCost"> & { customerText?: string | null; hourJst?: number }, env?: Record<string, string | undefined>): string | null {
+export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageInput, "decisionSource" | "firstContact" | "asksCost" | "estimatePromiseOpen"> & { customerText?: string | null; hourJst?: number }, env?: Record<string, string | undefined>): string | null {
   if (!v || !answerableDirectEnabled(env)) return null;
   if (i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? "")) return null;
   // 2026-11-06 作業員9（弱い所 345・350・統括役の決め・KB P1 9fd703f4）: 夜（18時以降）に管理会社にしか答えられない事（礼金・駐車場 等）を聞かれた番は、
@@ -217,6 +225,11 @@ export function answerableDirectAix(v: TwoStageVerdict | null, i: Pick<TwoStageI
     if (/check_question/.test(v.source)) return null;
     if (/\(check\)$/.test(v.source) && /ack_to_check/.test(i.decisionSource ?? "") && !i.asksCost) return null;
   }
+  // 2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】・ESTIMATE_PROMISE_FIRST 既定 off）:
+  //   見積の2段の約束（こちらが送った物件）は AIX【見積書送る】の直接にしない（約束の返信のまま）。持ち込み（brought_estimate）は上の線の持ち物なので触らない
+  // 2026-12-27 作業員W1（#1491・統括役 12/27 15時台の OK・q497）: 止めるのは見積の約束がまだ開いていない番だけ。もう約束した番（台帳の見積の約束が開いている）は
+  //   果たす番＝AIX【見積書送る】の直接のまま（on で q497 が 3/3 AIX:estimate_sheet→3/3 2段:estimate＝約束し直しになっていた）。off は1字も変わらない
+  if (v.kind === "estimate" && !/\(brought_/.test(v.source) && estimatePromiseFirstOn(env) && !i.estimatePromiseOpen) return null;
   return v.kind === "estimate" ? "estimate_sheet" : "property_check_result";
 }
 /** brain-core が使う形: 2段の約束の返信（verdict）か、AIX 直接（direct＝AIX のキー・coreSource＝元の2段の出所）か */
@@ -506,6 +519,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   //   6巡目（10/07 竹内さん「１退去予定ではない場合は内覧誘導する」）: 確認を挟むのは退去予定（入居中）のお部屋だけ（viewing-check-first.viewingRoomVacating）。
   //   今見られるお部屋は AIX【内覧調整】で候補日を出す＝内覧誘導（ここでは null）。文は退去予定の実送信の形（「退去予定のお部屋となり…内覧可能日確認し」「管理会社に内覧開始日確認させていただきます」）
   if (a === "viewing_invite") {
+    // 2026-12-23 作業員W1（#1432・b474e476）: 他の方の申込が入っている部屋は、すぐ案内せずまず内覧できるか確認（出所の字は今と同じ viewing_check）
+    if (i.viewingOtherApplication) return { kind: "check", direction: viewingOtherApplicationDirection(i.viewingOtherApplication), keyTopic: "ご内覧可能か確認する約束", source: "rule:two_stage_promise(viewing_check)" };
     if (!i.viewingCheckFirst) return null;
     return {
       kind: "check",
@@ -576,6 +591,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   }
   if (a === "property_check_result" || a === "acknowledge_check" || (a === "guarantor_info" && WORK_SUPPORT_ASK_RE.test(i.customerText ?? ""))) {
     if (WORK_SUPPORT_ASK_RE.test(i.customerText ?? "")) {
+      // 2026-12-23 作業員W1（台帳 #1461・竹内さんの決め 730c727e）: 下げる時は「お仕事面サポート」の返信にしない＝ブレインの AIX のまま（決めは状況の表 kb-situations で届く）
+      if (overrideDemoted("work_support")) { console.log(JSON.stringify({ tag: "brain:override-demoted", src: "rule:two_stage_promise(work_support)", aix: a })); return null; }
       return {
         kind: "check",
         direction: "お仕事面は弊社でサポートさせて頂く事を伝える返信にする（実際の送信の形「お仕事面こちらでサポートさせて頂きます😊！！」）。『アリバイ』の語・管理会社に確認・審査の見込みは書かない",

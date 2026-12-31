@@ -1,6 +1,6 @@
 // scripts/audit-night-cost.ts — 1晩の試験の費用と、削り方ごとの効き（読むだけ・LLM なし・DB は日付と route で絞った読みだけ）
 // 2026-11-24 作業員L（統括役の頼み・竹内さん「試験にお金がもったいない」）: 朝の報告を1本で出す。
-//   費用: DeepSeek（試験＝llm_usage_logs の route=script:brain-exam-*・判定＝手元の local-llm-spend.jsonl の brain-exam-*）・OpenAI（gpt-*）・Claude（claude-*）
+//   費用: DeepSeek（試験＝llm_usage_logs の route=script:brain-exam-*・判定＝同じ表の名札 exam_judge*＋手元の local-llm-spend.jsonl の brain-exam-*（DB の行と1対1の対がある判定は外す・#600））・OpenAI（gpt-*）・Claude（claude-*）
 //     ＝今夜と前の7晩の1晩平均を並べる。DeepSeek・OpenAI は app/lib/llm-price の表の単価（DeepSeek の倍の時間は2倍）、Claude は claudeUsageUsd
 //   削り方の効き（今日入れた物）: 判定の段（tier）で pro を呼ばなかった答案・守りの問題の数・a（最初の1回が前と同じで回さなかった回）・
 //     c（使い回した基準）・入力が同じで呼ばなかった回（pins）・積む前の関所／問題の絞りで外した問題・積まなかった組
@@ -11,6 +11,9 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { altUsageUsd, claudeUsageUsd } from "../app/lib/llm-price";
+import { splitTestClaudeUsage } from "../app/lib/llm-test-mode";
+import { fetchAllRows } from "./lib/fetch-all-rows";
+import { JUDGE_ACTION_RE, judgePairer, type JudgeDbRow } from "./lib/script-usage-record";
 import { execFileSync } from "node:child_process";
 import { classifyJob, effMetrics, worseNight, proposalFor, REASON_JA, type EffJob, type EffMetrics } from "./lib/exam-efficiency";
 
@@ -66,13 +69,18 @@ function resultDirs(): string[] {
   // 1) DB: 試験の呼び出し（route=script:brain-exam-*・日付で絞る・1000行ずつ）
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   let dbRows = 0;
+  // 2026-12-27 作業員W2（台帳 #600・統括役 12/27 の③）: 判定（名札 exam_judge*）の DB の行は「判定」の列（dsJudge）へ。晩ごとに判定の DB の行を覚え、
+  //   2) の手元の判定の行は、その晩の DB の行に1対1の対がある時だけ数えない（11/29 から両方に書かれ、ds＋dsJudge が判定を2回数えていた・
+  //   30日 7,896回 $15.22・一番多い晩 12/09 1,374回 $3.07）。対の見つけ方は script-usage-record.judgePairer（印 request_id か、印の無い古い行は鍵の数まで・時刻の近さは使わない）
+  const judgeRows = nights.map(() => [] as JudgeDbRow[]);
+  let judgeDupSkipped = 0, judgeDupUsd = 0;
   for (const [i, [a, b]] of wins.entries()) {
     let lastId = 0;
     for (let page = 0; page < 200; page++) {
-      const { data, error } = await sb.from("llm_usage_logs").select("id, model, created_at, status, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens")
+      const { data, error } = await sb.from("llm_usage_logs").select("id, model, created_at, status, route, action, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id") // #1790: request_id が batch:<id> の Claude は半額（llm-price）
         .gte("created_at", new Date(a).toISOString()).lt("created_at", new Date(b).toISOString()).like("route", win === "gate" ? "script:%" : "script:brain-exam%").gt("id", lastId).order("id", { ascending: true }).limit(1000);
       if (error) throw new Error(error.message);
-      const rs = (data ?? []) as Array<{ id: number; model: string | null; status: number | null; created_at: string }>;
+      const rs = (data ?? []) as Array<{ id: number; model: string | null; status: number | null; created_at: string; route: string | null; action: string | null; input_uncached: number | null; cache_read: number | null; output_tokens: number | null; request_id: string | null }>;
       for (const r of rs) {
         lastId = Math.max(lastId, Number(r.id)); dbRows++;
         if (!(r.status != null && r.status >= 1 && r.status < 400)) continue;
@@ -80,9 +88,28 @@ function resultDirs(): string[] {
         cost[i].calls++;
         if (/^claude/.test(m)) cost[i].cl += claudeUsageUsd(r as never);
         else if (/^gpt-/.test(m)) cost[i].oa += altUsageUsd(r as never);
+        else if (JUDGE_ACTION_RE.test(String(r.action ?? ""))) { cost[i].dsJudge += altUsageUsd(r as never); judgeRows[i].push(r); }
         else cost[i].ds += altUsageUsd(r as never);
       }
       if (rs.length < 1000) break;
+    }
+  }
+  const judgePairs = judgeRows.map((rs) => judgePairer(rs));
+  // 1b) 2026-12-26 作業員W1（台帳 #1800）: テストの Claude を 漏れ・許した（LLM_TEST_ALLOW_CLAUDE・env の :allow）・最後の確かめ に分ける。
+  //   数え方は test-llm-usage の ② と1つ（app/lib/llm-test-mode の splitTestClaudeUsage）・テストの env（local:*）の Claude の行だけ読む（全部の route＝開発サーバ /api/* も）
+  //   関所（--gate・積む前に毎回流す）では読まない（費用の数えだけ）
+  const claudeKinds = nights.map(() => ({ leak: 0, allowed: 0, allowedUsd: 0, final: 0 }));
+  if (!arg("gate")) {
+    // 1,000行切れの関所（supabase-limit-guard）: .limit(1000) の頁送りでなく fetchAllRows（.order("id").range）で読む
+    type ClaudeRow = { id: number; model: string | null; created_at: string; status: number | null; error_type: string | null; env: string | null };
+    const rs = await fetchAllRows<ClaudeRow>((from, to) => sb.from("llm_usage_logs").select("id, model, created_at, status, error_type, env, input_uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, output_tokens, request_id")
+      .gte("created_at", new Date(wins[0][0]).toISOString()).lt("created_at", new Date(wins[wins.length - 1][1]).toISOString()).like("env", "local:%").ilike("model", "claude%").order("id", { ascending: true }).range(from, to), { max: 50_000, label: "audit-night-cost テストの Claude" });
+    const byNight = new Map<number, ClaudeRow[]>();
+    for (const r of rs) { const i = nightOf(Date.parse(r.created_at)); if (i < 0) continue; const l = byNight.get(i); if (l) l.push(r); else byNight.set(i, [r]); }
+    for (const [i, list] of byNight) {
+      const sp = splitTestClaudeUsage(list);
+      claudeKinds[i].leak += sp.leak.length; claudeKinds[i].allowed += sp.allowed.length; claudeKinds[i].final += sp.final.length;
+      claudeKinds[i].allowedUsd += sp.allowed.reduce((a, r) => a + claudeUsageUsd(r as never), 0);
     }
   }
   // 2) 手元: 判定（brain-exam-* の道具・DB に残らない）
@@ -90,9 +117,10 @@ function resultDirs(): string[] {
     for (const l of readFileSync(join(CACHE, "local-llm-spend.jsonl"), "utf8").split("\n")) {
       if (!l) continue;
       try {
-        const x = JSON.parse(l) as { at?: string; tool?: string; usd?: number; model?: string };
+        const x = JSON.parse(l) as { at?: string; tool?: string; usd?: number; model?: string; label?: string; cacheHit?: number; cacheMiss?: number; out?: number; reqId?: string };
         if (!String(x.tool ?? "").startsWith("brain-exam")) continue;
         const i = nightOf(Date.parse(x.at ?? "")); if (i < 0) continue;
+        if (judgePairs[i].skip({ tool: String(x.tool), label: x.label, model: x.model, cacheHit: x.cacheHit, cacheMiss: x.cacheMiss, out: x.out, reqId: x.reqId })) { if (i === days) { judgeDupSkipped++; judgeDupUsd += x.usd ?? 0; } continue; } // その晩の DB の判定の行に1対1の対がある（#600）
         if (/^gpt-/.test(String(x.model ?? ""))) cost[i].oa += x.usd ?? 0; else cost[i].dsJudge += x.usd ?? 0;
       } catch { /* */ }
     }
@@ -183,7 +211,8 @@ function resultDirs(): string[] {
   const pl = lev.slice(0, days), ln = lev[days];
   const lavg = (k: keyof Lever) => pl.reduce((a, x) => a + x[k], 0) / days;
   const $ = (n: number) => `$${n.toFixed(2)}`;
-  if (argv.includes("--json")) { console.log(JSON.stringify({ night, window: win, nights, cost, lev, eff, dbRows }, null, 1)); return; }
+  if (argv.includes("--json")) { console.log(JSON.stringify({ night, window: win, nights, cost, lev, eff, dbRows, judgeDup: { n: judgeDupSkipped, usd: Math.round(judgeDupUsd * 10000) / 10000 } }, null, 1)); return; }
+  const dupNote = judgeDupSkipped ? `・判定の二重（DB と手元の両方にあった判定）を外した ${judgeDupSkipped}回 $${judgeDupUsd.toFixed(2)}` : "";
   // 2026-11-25 作業員L（統括役の頼み・昨夜 DeepSeek $10.35 で晩の $10 を超えた＝係を通さない流れが関所の外）: 夜の流れの前の関所。
   //   今夜のここまでの DeepSeek（試験の呼び出し＋判定＋手元の流れ）に次の見込みを足して上限を超えるなら exit 3（流す側が止める）。
   //   使い方: npx tsx --env-file=.env.local scripts/audit-night-cost.ts --days=1 --gate=<次の見込み $> [--cap=10] [--openai-cap=5 --gate-openai=<見込み>]
@@ -192,18 +221,21 @@ function resultDirs(): string[] {
     const ds = now.ds + now.dsJudge;
     const expOa = Number(arg("gate-openai", "0")) || 0, capOa = Number(arg("openai-cap", "5")) || 5;
     const over = ds + exp > cap || (expOa > 0 && now.oa + expOa > capOa);
-    console.log(`関所（${night} の晩）: DeepSeek ここまで $${ds.toFixed(2)}＋見込み $${exp.toFixed(2)}（上限 $${cap}）・OpenAI ここまで $${now.oa.toFixed(2)}＋見込み $${expOa.toFixed(2)}（上限 $${capOa}）→ ${over ? "流さない" : "流してよい"}`);
+    console.log(`関所（${night} の晩）: DeepSeek ここまで $${ds.toFixed(2)}＋見込み $${exp.toFixed(2)}（上限 $${cap}）・OpenAI ここまで $${now.oa.toFixed(2)}＋見込み $${expOa.toFixed(2)}（上限 $${capOa}）→ ${over ? "流さない" : "流してよい"}${dupNote}`);
     process.exit(over ? 3 : 0);
   }
 
   console.log(`# 試験の費用（${night} の晩・${win === "day" ? "12時〜翌12時" : win === "gate" ? "8時〜翌8時" : "22時〜翌8時"} JST）と前の${days}晩`);
-  console.log(`（DB の試験の呼び出し ${dbRows}行・判定は手元の記録・読むだけ）\n`);
+  console.log(`（DB の試験の呼び出し ${dbRows}行・判定は DB の名札 exam_judge と手元の記録${dupNote}・読むだけ）\n`);
   console.log("| 晩 | DeepSeek 試験 | DeepSeek 判定 | OpenAI | Claude | 合計 |");
   console.log("|---|---|---|---|---|---|");
   nights.forEach((d, i) => { const c = cost[i]; console.log(`| ${d.slice(5)}${i === days ? "（今夜）" : ""} | ${$(c.ds)} | ${$(c.dsJudge)} | ${$(c.oa)} | ${$(c.cl)} | ${$(total(c))} |`); });
   console.log(`| 前の${days}晩の平均 | ${$(avg((c) => c.ds))} | ${$(avg((c) => c.dsJudge))} | ${$(avg((c) => c.oa))} | ${$(avg((c) => c.cl))} | ${$(avg(total))} |`);
   const ran = prev.filter((c) => total(c) > 0.01), ravg = (f: (c: Cost) => number) => (ran.length ? ran.reduce((a, c) => a + f(c), 0) / ran.length : 0);
   console.log(`| 試験のあった晩（${ran.length}晩）の平均 | ${$(ravg((c) => c.ds))} | ${$(ravg((c) => c.dsJudge))} | ${$(ravg((c) => c.oa))} | ${$(ravg((c) => c.cl))} | ${$(ravg(total))} |`);
+  // 2026-12-26 作業員W1（#1800）: テストの Claude の分け（test-llm-usage の ② と同じ関数）。漏れは 0 のはず・許した物は費用を出す
+  const ck = claudeKinds[days], ckPrev = claudeKinds.slice(0, days).reduce((a, x) => ({ leak: a.leak + x.leak, allowed: a.allowed + x.allowed }), { leak: 0, allowed: 0 });
+  console.log(`\nテストの Claude（env=local:*・全部の route）: 漏れ ${ck.leak}回${ck.leak ? " ⛔" : ""}・許した ${ck.allowed}回 $${ck.allowedUsd.toFixed(2)}・最後の確かめ ${ck.final}回（前の${days}晩の合計: 漏れ ${ckPrev.leak}・許した ${ckPrev.allowed}・12/26 より前の行は印が無い＝許した物も漏れに出る）`);
 
   console.log(`\n## 削り方ごとの効き（今夜／前の${days}晩の1晩平均）`);
   const row = (name: string, k: keyof Lever, unit: string, extra = "") => console.log(`- ${name}: ${ln[k]}${unit}／${lavg(k).toFixed(1)}${unit}${extra}`);
@@ -241,6 +273,8 @@ function resultDirs(): string[] {
     const kv: Array<[string, number | null]> = [
       ["usd", e.totalUsd], ["fixes_on", e.fixesOn], ["sure_worse", e.sure], ["better", e.better], ["usd_per_fix", e.usdPerFix], ["nodiff_share", e.noDiffShare], ["stopped_usd", e.stoppedUsd],
       ["usd_deepseek", now.ds + now.dsJudge], ["usd_openai", now.oa], ["usd_claude", now.cl], ["worse_night", wn.worse ? 1 : 0],
+      // 2026-12-26 作業員W1（#1800）: テストの Claude の漏れ（0 のはず）と許した回・額（test-llm-usage の ② と同じ関数 splitTestClaudeUsage）
+      ["claude_leak", claudeKinds[days].leak], ["claude_allowed", claudeKinds[days].allowed], ["claude_allowed_usd", Math.round(claudeKinds[days].allowedUsd * 10000) / 10000],
     ];
     const rows = kv.filter(([, v]) => v != null).map(([k, v]) => ({ day, metric: `test:efficiency:${k}`, scope: "all", value: Number(v), n: e.jobs, source: "audit-night-cost", detail: k === "worse_night" ? { why: wn.why, reason: wn.reason, night } : { night } }));
     const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });

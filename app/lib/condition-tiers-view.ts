@@ -7,7 +7,8 @@
 //   画面の切替は NEXT_PUBLIC_CONDITION_TIERS_UI（既定 off）。本番の判断は変えない。
 import type { ConditionTiers, ConditionTier, CondPart } from "./condition-tiers";
 
-export type TierRowView = { label: "第一希望" | "第二希望"; plans: string | null; size: string | null; rent: string | null; areaAdd: string | null; relax: boolean; changed: string[] };
+// 2026-12-28 作業員W1（#2024 ③・KB b85c5702）: 段3＝「第三希望」（お客様が第三希望と書いた人だけ）
+export type TierRowView = { label: "第一希望" | "第二希望" | "第三希望"; plans: string | null; size: string | null; rent: string | null; areaAdd: string | null; relax: boolean; changed: string[] };
 export type TiersView = { tiers: TierRowView[]; areaBase: string | null; areaAdded: string[]; unsure: string[] };
 
 const ITEM_JA: Record<string, string> = { floor_plan: "間取り", floor_area: "広さ", area: "エリア", rent: "家賃", building_age: "築年数", floor_level: "階", equipment: "設備", move_in: "入居時期", walk: "徒歩", initial_cost: "初期費用" };
@@ -16,7 +17,7 @@ const man = (yen: number) => `${(yen / 10000).toFixed(1).replace(/\.0$/, "")}万
 function rowOf(t: ConditionTier): TierRowView {
   const size = [t.room_jo_min != null ? `洋室${t.room_jo_min}帖以上` : null, t.floor_area_min != null ? `${t.floor_area_min}㎡以上` : null].filter(Boolean).join("・") || null;
   return {
-    label: t.rank === 1 ? "第一希望" : "第二希望",
+    label: t.rank === 1 ? "第一希望" : t.rank === 3 ? "第三希望" : "第二希望",
     plans: t.floor_plans.length ? t.floor_plans.join("・") : null,
     size,
     rent: t.rent_max != null ? `${man(t.rent_max)}まで` : null,

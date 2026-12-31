@@ -211,6 +211,46 @@ export function usageEnvLabel(env: EnvLike): string {
   return run ? `${base}:${run}` : base;
 }
 
+// ── 2026-12-26 作業員W1（台帳 #1800）: 許して通した Claude と本当の漏れを行で分ける（1つの数え方）────────────────────────────
+//   12/20 22:42 の llm_usage_logs 318844（brain_full・claude-sonnet-5・入力 6.6万）は、依頼 w1-fcp-q653-1 の env の LLM_TEST_ALLOW_CLAUDE（brain_full）が
+//   前（main）を作る子に渡り、許しどおり Claude に通った物（漏れではない）。行の env は漏れと同じ local:deepseek-all で、test-llm-usage の ② は漏れと数え、
+//   包みの終わり（llm-test-harness）は許しが1つでもあると漏れを数えなかった＝許した物と漏れを行で見分けられなかった。
+//   → 記録の包み（llm-usage-recorder）が許しで通した行だけ env に ":allow" を付ける（local:deepseek-all:allow）。本番・普段の手元・最後の確かめは付かない。
+//   数えはこの3つ（testClaudeAllowedBy・usageEnvAllowLabel・testClaudeKindOf / splitTestClaudeUsage）だけを使う（② と包みの終わりと開発サーバの見張りと朝の点検）。
+//   ⚠ 12/26 より前の行は印が無い＝許した物も漏れに出る（12/10 の10本・12/20 の1本）
+export const TEST_ALLOW_ENV_SUFFIX = ":allow";
+/** その呼び出しが許し（LLM_TEST_ALLOW_CLAUDE の名札）で Claude に通る番か。deepseek-all の時だけ true（本番は readTestRun が null＝必ず false） */
+export function testClaudeAllowedBy(env: EnvLike, action: string | null): boolean {
+  if (readTestRun(env) !== "deepseek-all") return false;
+  return readAllowClaude(env).has((action ?? "").trim() || "(名札なし)");
+}
+/** 行の env（usageEnvLabel の値）に許しの印を付ける。deepseek-all の印の時だけ付け、他（production・local・final-claude）はそのまま */
+export function usageEnvAllowLabel(label: string | null): string | null {
+  return label && label.endsWith(":deepseek-all") ? `${label}${TEST_ALLOW_ENV_SUFFIX}` : label;
+}
+/**
+ * テストの env の Claude の行の種類。leak＝deepseek-all で印の無い Claude（漏れ）／allowed＝許しで通した（:allow）／final＝最後の確かめ。
+ *   数える行: model に claude・止めた行（test_blocked）を除く・status が 400 未満（0＝通信の失敗も「出口を越えた」に数える）。テストの env でない行は null
+ */
+export type TestClaudeKind = "leak" | "allowed" | "final";
+export type TestClaudeUsageRow = { model?: string | null; status?: number | null; env?: string | null; error_type?: string | null };
+export function testClaudeKindOf(r: TestClaudeUsageRow): TestClaudeKind | null {
+  if (!/claude/i.test(r.model ?? "")) return null;
+  if (r.error_type === "test_blocked") return null;
+  const st = Number(r.status ?? 0);
+  if (!Number.isFinite(st) || st < 0 || st >= 400) return null;
+  const e = String(r.env ?? "");
+  if (e.endsWith(`:deepseek-all${TEST_ALLOW_ENV_SUFFIX}`)) return "allowed";
+  if (e.endsWith(":deepseek-all")) return "leak";
+  if (e.endsWith(":final-claude")) return "final";
+  return null;
+}
+export function splitTestClaudeUsage<T extends TestClaudeUsageRow>(rows: readonly T[]): { leak: T[]; allowed: T[]; final: T[] } {
+  const out = { leak: [] as T[], allowed: [] as T[], final: [] as T[] };
+  for (const r of rows) { const k = testClaudeKindOf(r); if (k) out[k].push(r); }
+  return out;
+}
+
 // ── 2026-10-15 試験の API の節約（竹内「テストの時 API 使いすぎてる。もっと質高く重点的に API も節約してテストを回す」）────────────
 // 本番（Vercel・NODE_ENV=production）では readTestRun が null・isScriptProcess が false ＝下は全部「何もしない」。
 

@@ -4,11 +4,20 @@
 //   値打ち＝その中身がスタッフの手打ちの通（60日・2240通・AIX を除く・10字超）に入っていた割合（語の網の粗い数・11/26 昼）。AIX の2通目の欄は竹内さん本人の AIX の文（194通）を分母にした割合。
 //   毎朝の1枚に 値打ちの高い切れ目 上位3つ（off か none の升だけ・未確認は持ち主が確かめるまで並べない）→ 上から1つずつ 既定 off でつなぐ → 試験 → on
 // 2026-11-26: 作業員L の頼みで書き手を「文の設計図（compose）」と「下書き（writer＝書き手の注記）」に分けた・ブレインの土台どうしの組み合わせ（combo＝連鎖の見立て）を足した
-export type Sink = "intake" | "brain" | "compose" | "writer" | "aix2" | "final" | "combo";
-export const SINK_JA: Record<Sink, string> = { intake: "統括の入口", brain: "ブレインの判断", compose: "文の設計図", writer: "下書き（書き手の注記）", aix2: "AIX の2通目", final: "最後の確かめ", combo: "土台どうしの組み合わせ（連鎖の見立て）" };
+// 2026-12-25 作業員W2（台帳 #1695 ①・統括役 12/25 02:06 の名前「今の7つ＋足す6つ（aix_button・aix_picker・handoff・shadow・exam・second_takeuchi）＋strategy」）:
+//   受け取る側を14に。新しい7つの升と正本の印は linkage-reader-cells.ts（読み手のコードの場所と印の点検は linkage-readers.ts・試験 linkage-readers.test.ts）。
+//   毎朝の1枚・自動の台帳（rankGaps・gapTopLines・gapLedgerItems）は今までの7つ（LEGACY_SINKS）だけを並べる＝新しい読み手の抜けは #1695 ③ の台帳の口（check-improve-flow --ledger）から入れる
+export const LEGACY_SINKS = ["intake", "brain", "compose", "writer", "aix2", "final", "combo"] as const;
+export type Sink = (typeof LEGACY_SINKS)[number] | NewSink;
+export const SINKS: readonly Sink[] = [...LEGACY_SINKS, ...NEW_SINKS];
+export const SINK_JA: Record<Sink, string> = { intake: "統括の入口", brain: "ブレインの判断", compose: "文の設計図", writer: "下書き（書き手の注記）", aix2: "AIX の2通目", final: "最後の確かめ", combo: "土台どうしの組み合わせ（連鎖の見立て）",
+  aix_button: "AIX のボタンの選び", aix_picker: "ピッカー", handoff: "スタッフへの引き継ぎ・やること", shadow: "影の比べ", exam: "試験", second_takeuchi: "第2の竹内", strategy: "作戦の表の葉" };
+const isLegacySink = (k: string): boolean => (LEGACY_SINKS as readonly string[]).includes(k);
 import { LINKAGE_GAP_REPLY_ROWS } from "./linkage-gap-reply-rows";
+import { NEW_SINKS, KB_RULES_SOURCE, withReaderCells, type NewSink } from "./linkage-reader-cells";
 export type CellState = "on" | "off" | "none" | "unknown";
-export type GapCell = { state: CellState; switch?: string; item?: number; note?: string };
+/** via＝読むコードの場所（ファイル・db:表）・viaMark＝そのファイルで当たった正本の印（#1695 ①・試験が実在を確かめる） */
+export type GapCell = { state: CellState; switch?: string; item?: number; note?: string; via?: string; viaMark?: string };
 export type GapSource = { id: string; name: string; owner: string; value: number | null; valueBase: string; cells: Partial<Record<Sink, GapCell>> };
 const HAND = "手打ちの通 2240（60日）";
 /** 2026-11-26 作業員A（竹内さん「AIX だけではなく返信の土台やブレインの部分で連携させていく」）: ブレインの土台は今ばらばらの1行ずつ＝組み合わせ（combo）はつないでいない。
@@ -20,7 +29,7 @@ const BRAIN_FOUNDATIONS: readonly GapSource[] = [
   FOUNDATION("f_card", "AIX の札", "AIX_STATE_CARD"), FOUNDATION("f_aims_after", "判断の後の欄（turn-aims-after）", "TURN_AIMS_AFTER"), FOUNDATION("f_focus", "入口の重点（conductor focus）", "CONDUCTOR_FOCUS"),
   { id: "brain_combo", name: "ブレインの土台どうしの組み合わせ（駅＋状態＋送った物 → 竹内さんの一手）", owner: "作業員A", value: 7.7, valueBase: "連鎖の型が当てはまった番のブレインの一致の差 +7.7pt（111番）", cells: { combo: { state: "off", switch: "CHAIN_INSIGHT_LINE", note: "12型・見立ての1行（控えの行 chain_insight）" } } },
 ];
-export const LINKAGE_GAP_SOURCES: readonly GapSource[] = [
+const BASE_SOURCES: readonly GapSource[] = [
   ...BRAIN_FOUNDATIONS,
   ...LINKAGE_GAP_REPLY_ROWS,
   { id: "pickup_select", name: "物件検索・選定のブレイン（選んだ理由・合う点・合わない点）", owner: "作業員A", value: 12.4, valueBase: HAND,
@@ -60,10 +69,12 @@ export const LINKAGE_GAP_SOURCES: readonly GapSource[] = [
   { id: "deal_data", name: "成約データ（太い道・申込の直前の一手）", owner: "作業員L", value: null, valueBase: "会社の中の数（文に出ない）", cells: { intake: { state: "off", switch: "CONDUCTOR_DEAL_FLOW_LINE", item: 728 }, brain: { state: "off", switch: "DEAL_FLOW_PRE_APPLY_LINE", item: 728 }, writer: { state: "none" }, aix2: { state: "none" }, final: { state: "none" } } },
   { id: "lessons", name: "統括の学び", owner: "作業員L", value: null, valueBase: "会社の中の数", cells: { intake: { state: "off", switch: "CONDUCTOR_LESSONS", note: "shadow＝読んで記録だけ" }, brain: { state: "none" }, writer: { state: "none" }, aix2: { state: "none" }, final: { state: "none" } } },
 ];
+/** 正本ごとの読み手の表（今までの升＋新しい7つの読み手の升・#1695 ①）。12/25 に正本「設計知見の決まり」（kb_rules）を足した */
+export const LINKAGE_GAP_SOURCES: readonly GapSource[] = [...BASE_SOURCES, KB_RULES_SOURCE].map(withReaderCells);
 export type GapRank = { source: string; name: string; owner: string; sink: Sink; state: CellState; value: number; valueBase: string; switch?: string; item?: number; note?: string };
 /** 値打ちの高い切れ目（off か none の升だけ・値打ちの無い出す側は外す・純関数） */
-export function rankGaps(srcs: readonly GapSource[] = LINKAGE_GAP_SOURCES): GapRank[] {
-  return srcs.flatMap((s) => (Object.entries(s.cells) as Array<[Sink, GapCell]>).filter(([, c]) => c.state === "off" || c.state === "none").filter(() => s.value != null)
+export function rankGaps(srcs: readonly GapSource[] = LINKAGE_GAP_SOURCES, sinks: readonly Sink[] = LEGACY_SINKS): GapRank[] {
+  return srcs.flatMap((s) => (Object.entries(s.cells) as Array<[Sink, GapCell]>).filter(([k, c]) => sinks.includes(k) && (c.state === "off" || c.state === "none")).filter(() => s.value != null)
     .map(([sink, c]) => ({ source: s.id, name: s.name, owner: s.owner, sink, state: c.state, value: s.value as number, valueBase: s.valueBase, switch: c.switch, item: c.item, note: c.note })))
     .sort((a, b) => b.value - a.value || (a.state === "off" ? -1 : 1));
 }
@@ -81,7 +92,7 @@ export function gapBundleCandidates(srcs: readonly GapSource[] = LINKAGE_GAP_SOU
 /** 毎朝の1枚の行 */
 export function gapTopLines(srcs: readonly GapSource[] = LINKAGE_GAP_SOURCES, k = 3): string[] {
   const r = rankGaps(srcs);
-  const unk = srcs.reduce((a, s) => a + Object.values(s.cells).filter((c) => c?.state === "unknown").length, 0);
+  const unk = srcs.reduce((a, s) => a + (Object.entries(s.cells) as Array<[string, GapCell | undefined]>).filter(([k, c]) => isLegacySink(k) && c?.state === "unknown").length, 0);
   return [`- 連携の切れ目（値打ちの高い順・上位${k}・作業員A の一覧 linkage-gap-matrix）: 切れ目 ${r.length}・未確認の升 ${unk}`,
     ...r.slice(0, k).map((g, i) => `  ${i + 1}. ${g.name} → ${SINK_JA[g.sink]}（${g.state === "off" ? `作ったが off${g.switch ? `・${g.switch}` : ""}` : "つないでいない"}・値打ち ${g.value}%＝${g.valueBase}${g.item ? `・#${g.item}` : ""}・${g.owner}）`)];
 }

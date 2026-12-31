@@ -13,6 +13,7 @@
 //   (a)(b) は「統括の欠けた部品」（連携の地図の行）ごとにまとめ、1つの土台を直すと on の候補（試験に進められる行）が何行増えるかの順に並べる。
 //   設計図（conductor.compose_plan）を読む行は、作る側が新しい判断の番（brainLocalFresh）にしか作られない守りでまとめて止まっている（KB 89672025・7日 128 中 9）＝別の土台として数える
 import type { LinkageRow } from "../../app/lib/linkage-map";
+import { LEDGER_LINE_HEAD, isBundleLine, attachBucketOf, ATTACH_BUCKET_JA } from "./exam-ledger-attach";
 import type { DutyRow } from "./conductor-duty";
 
 export type OffReason = "a" | "b" | "c" | "d" | "e";
@@ -71,7 +72,8 @@ export type OffCtx = {
 };
 
 export function classifyOff(it: OffItem, ctx: OffCtx): OffVerdict {
-  const text = [it.title, it.next_step, it.blocker, it.exam_result].filter(Boolean).join(" ");
+  // 2026-12-24 作業員W2（#1589）: 係が書いた束の回の1行（何百本を一緒に on にした結果）は、その行の判定でない＝(e)(c)(d) の文の印に数えない（束の文の「揺れの内」等で全部の行を (c) と読み違えない）
+  const text = [it.title, it.next_step, it.blocker, isBundleLine(it.exam_result) ? null : it.exam_result].filter(Boolean).join(" ");
   const sws = switchNamesOf(it);
   const own = it.switch_name ? [it.switch_name, ...(ctx.extra?.get(it.id) ?? [])] : sws;
   const v = (reason: OffReason, why: string, parts: string[] = []): OffVerdict => ({ id: it.id, reason, why, switches: own, parts, reach: REACH_OF[reason], title: it.title });
@@ -90,6 +92,12 @@ export function classifyOff(it: OffItem, ctx: OffCtx): OffVerdict {
   if (pb.length) return v("b", `材料を使う側（${[...new Set(pb.map((r) => r.id))].join("・")}）が off`, [...new Set(pb.map((r) => r.id))]);
   if (it.switch_name && ctx.readInCode && own.every((s) => !ctx.readInCode!.has(s))) return v("a", "コードのどこからも読まれていない（配線が無い）", ["配線なし"]);
   if (/試験の道(?:が)?(?:無|な)い|問題(?:が)?(?:無|な)い|材料0|材料が0/.test(text)) return v("d", "試験の道・問題が無い");
+  // 2026-12-24 作業員W2（#1589）: 係が書いた結果の1行（頭「係: 」・scripts/lib/exam-ledger-attach.ts）がある行は、試し方で分ける（束だけ／単独で悪化0／単独で判断に使えない）
+  const res = String(it.exam_result ?? "");
+  if (res.startsWith(LEDGER_LINE_HEAD)) {
+    if (isBundleLine(res)) return v("d", ATTACH_BUCKET_JA.bundle_only);
+    return v("d", ATTACH_BUCKET_JA[attachBucketOf([{ label: "", at: null, switches: own, bundle: false, line: res, why: "" }])]);
+  }
   return v("d", tested ? "試験の記録はあるが結果の印が無い" : "まだ測っていない");
 }
 

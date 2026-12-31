@@ -4,8 +4,11 @@
 import {
   noUnaskedPromiseOn, customerAskedKinds, promiseKindsOfTopic, answerOnlyTurn, dropUnaskedPromiseTopics,
   applyNoUnaskedPromise, demoteUnaskedPromiseAsks, noUnaskedPromiseForWriter, noUnaskedPromiseNote,
-  noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter,
+  noUnaskedDirectionOn, stripUnaskedPromiseClauses, stepsForWriter, directionForWriter, customerSaidSearching,
+  noUnaskedGapsOn, noUnaskedMustIncludeOn, isPickupDeclElement, answerOnlyConditionCell, answerOnlyVerdictWithRestate, ANSWER_ONLY_CONDITION_DIRECTION,
 } from "../no-unasked-promise";
+import { PAIR_MATRIX } from "../reply-context";
+import { readFileSync } from "node:fs";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -81,6 +84,36 @@ t("入居が先（far_move_in）は当てない", answerOnlyTurn({ customerText:
 t("申込以降は当てない", answerOnlyTurn({ customerText: "審査はいつ頃でますか？", postApply: true }).why === "post_apply");
 t("問いでない発言は当てない", answerOnlyTurn({ customerText: "ありがとうございます。\nゆっくり見てみます。" }).why === "not_question");
 
+// 2026-12-23 W1（竹内さんの決め 12/23「探している事を本人が言った番は、相場などの答えに探す約束も付ける」・q564）
+console.log("探している事を本人が言った番（頼まれた側・何も外さない）");
+{
+  // d65c387a 12/04 06:48（q564）: 実物そのまま。スタッフは相場だけ答えたが、竹内さんの決めは探す約束も付ける
+  const Q564 = "お世話になっております！\nお久しぶりです。\n今のリヴェントを2年更新で出ようかと思ってるのですが、2LDKを探してましておすすめの場所や安いところはありますでしょうか？💦\nよろしくお願いします。";
+  const v = answerOnlyTurn({ customerText: Q564 });
+  t("q564 実物: 答えるだけの番にしない（searching_said）", !v.answerOnly && v.why === "searching_said" && v.asked.has("pickup"), JSON.stringify({ ...v, asked: [...v.asked] }));
+  const r = applyNoUnaskedPromise({ on: true, topics: ["エリアごとの家賃帯の答え", TWO_STAGE_TOPIC], direction: "家賃帯の高いエリアと落ち着いたエリアを答え、2LDKで安いお部屋をピックアップしてお送りする", input: { customerText: Q564 } });
+  t("q564 実物: 話題も方針もそのまま（但し書きなし）", !r.applied && r.topics.length === 2 && r.direction === "家賃帯の高いエリアと落ち着いたエリアを答え、2LDKで安いお部屋をピックアップしてお送りする", JSON.stringify(r));
+  t("q564 実物: 方向の文の約束の句を外さない", directionForWriter({ on: true, direction: "相場を答え、2LDKで安いお部屋をピックアップしてお送りする", input: { customerText: Q564 } }) === "相場を答え、2LDKで安いお部屋をピックアップしてお送りする");
+  const tc = { asks: [{ quote: "安いところはありますでしょうか", topic: "other", kind: "question", route: "promise", answer: "2LDKで安いお部屋をピックアップしてお送り", basis: null, aixKey: null }] } as unknown as { asks: import("../turn-contract").ContractAsk[] };
+  const w = noUnaskedPromiseForWriter({ on: true, topics: [TWO_STAGE_TOPIC], turnContract: tc, input: { customerText: Q564, conditionChangeType: "layout_change" } });
+  t("q564 実物: 本質の約束の依頼を答えに戻さない", w.note === null && w.asked === null && tc.asks[0].route === "promise" && w.topics.length === 1, JSON.stringify(w));
+  // 今までの網（「探して」）で拾えなかった言い方（拾えず、ピックアップの約束を外していた）
+  for (const s of ["部屋探し中なんですが、淀川区の相場はどれくらいですか？", "1LDKで探そうと思っているのですが、家賃相場は高いですか？", "お部屋探しをしていて、北区は家賃高いですか？",
+    "物件探しを始めたのですが、相場ってどれくらいですか？", "引っ越し先を探す予定なのですが、天王寺は家賃高いですか？", "自分でも探しても見つからなくて、相場ってこんなに高いんですか？",
+    "色々探したんですけど高くて、相場ってどれくらいですか？"]) {
+    t(`探している事を言った: ${s.slice(0, 18)}…`, answerOnlyTurn({ customerText: s }).why === "searching_said");
+  }
+}
+// 守り: 探している事を言っていない番は今まで通り答えるだけ（q629・q630・q631 の実物）
+t("守り: 「結構古くないですか？」は答えるだけのまま", answerOnlyTurn({ customerText: "結構古くないですか？😭😭" }).answerOnly);
+t("守り: 「エクセルエルは？」は答えるだけのまま", answerOnlyTurn({ customerText: "エクセルエルは？" }).answerOnly);
+t("守り: こちらが探した結果を聞く「探していただいた物件」は入れない", !answerOnlyTurn({ customerText: "探していただいた物件はまだ空いてますか？" }).why.startsWith("searching"));
+t("守り: 打ち消し「まだ探していません」は入れない", answerOnlyTurn({ customerText: "まだ探していませんが、相場はどれくらいですか？" }).why === "question");
+t("守り: 名詞の「家探しの相談」（#18627 の線）は入れない", answerOnlyTurn({ customerText: "東京での家探しの相談もできますか？" }).why !== "searching_said");
+t("守り: お部屋でない物（内覧の日・駐車場）を探すのは入れない（q534 の実物）", !customerSaidSearching("かしこまりました！\n現場次第なのですが、18時に間に合う日を探してみます！") && !customerSaidSearching("駐車場を探していますが近くにありますか？"));
+t("最初の問い合わせのフォームの見出し「お部屋お探し中」は探している側（今まで通り答えるだけにならない）", customerSaidSearching("▶︎【お部屋お探し中！】\n（ご希望のお部屋探しご条件）"));
+t("守り: 「探してもらえますか」（依頼）は今まで通り探す依頼（searching_said ではない）", (() => { const v = answerOnlyTurn({ customerText: "古いですね、もっと新しいの探してもらえますか？" }); return v.asked.has("pickup") && v.why !== "searching_said"; })());
+
 console.log("話題・本質の約束の種類");
 t("二段の固定の話題はピックアップ", promiseKindsOfTopic(TWO_STAGE_TOPIC).has("pickup"));
 t("「2件の募集状況と御見積書をお送りする約束」は見積", promiseKindsOfTopic("2件の募集状況と御見積書をお送りする約束").has("estimate"));
@@ -147,5 +180,105 @@ console.log("方向の文・予定ステップ");
   t("書き手の口: applied の番は asked を返す（予定ステップの絞りに使う）", Array.isArray(r.asked) && r.asked.length === 0 && r.note !== null);
   t("書き手の口: off は asked=null", noUnaskedPromiseForWriter({ on: false, topics: [], turnContract: null, input: IN }).asked === null);
 }
+// ─── 2026-12-23 W2（台帳 #1488・本物の外れ「探す約束を足す」19番・REPLY_NO_UNASKED_PROMISE_GAPS 既定 off）───
+console.log("入口の抜け: 送った・持ち込みの「他の物件」の状況を聞く問い（GAPS）");
+{
+  t("GAPS: 既定 off", noUnaskedGapsOn({}) === false);
+  t("GAPS: =on で on", noUnaskedGapsOn({ REPLY_NO_UNASKED_PROMISE_GAPS: "on" }) === true);
+  // 36bb96d9 12/18（#25122）: 7件の募集を伝えた後「他の物件は募集してなかったですか？」→ 下書きが「新着でオススメ…募集に出次第お送り」を足した／実送信は「確認できたお部屋は7件のみ」だけ
+  const Q1 = "他の物件は募集してなかったですか？";
+  // 36bb96d9 12/22（#26548）: 「他の物件はどのような感じですか？」→ 実送信は送った2件の「即日ご案内可能」だけ
+  const Q2 = "他の物件はどのような感じですか？";
+  t("off は今のまま（「他の物件」を探す依頼と読む）", customerAskedKinds(Q1, false).has("pickup") && customerAskedKinds(Q2, false).has("pickup"));
+  t("既定（env なし）も今のまま", customerAskedKinds(Q1).has("pickup"));
+  t("on: 状況を聞く問いは探す依頼に数えない（#25122）", !customerAskedKinds(Q1, true).has("pickup"));
+  t("on: 「どのような感じですか」も（#26548）", !customerAskedKinds(Q2, true).has("pickup"));
+  const v = answerOnlyTurn({ customerText: Q1, gaps: true });
+  t("on: 答えるだけの番に数える・頼まれた種類なし", v.answerOnly && v.asked.size === 0, JSON.stringify({ ...v, asked: [...v.asked] }));
+  t("off: 答えるだけでも pickup は頼まれた側（今のまま）", answerOnlyTurn({ customerText: Q1, gaps: false }).asked.has("pickup"));
+  const r = applyNoUnaskedPromise({ on: true, topics: [TWO_STAGE_TOPIC], direction: null, input: { customerText: Q1, gaps: true } });
+  t("on: 往復の型の探す約束の話題を外す", r.applied && r.dropped[0] === TWO_STAGE_TOPIC && r.topics.length === 0, JSON.stringify(r));
+  t("on でも台帳の約束が開いている番は外さない（今の線のまま）", answerOnlyTurn({ customerText: Q1, gaps: true, openPickupPromise: true }).asked.has("pickup"));
+  // 守り（on でも探す依頼のまま）: 実送信がピックアップの約束・物件の送付だった言い方と、同じ句に依頼の語がある言い方
+  for (const s of [
+    "他にもありますか？", // 3623ee42 12/01 #19063
+    "他の物件はありますか？",
+    "他の物件もありますか？",
+    "他の物件は募集ありますか？",
+    "ほかのお部屋は空いてないですか？",
+    "他の物件はどんな感じか送ってください",
+    "他の物件も探してほしいです",
+    "他の物件は募集してなかったですか？他にもあれば送ってほしいです",
+    "1K以外はありませんでしょうか？💦", // 9faff2ec 12/09 #21801
+    "大国町の1DKで白基調のお部屋他にあったりしませんか？", // 5f455f99 12/15 #23891
+  ]) t(`守り（on でも頼まれた側）: ${s}`, customerAskedKinds(s, true).has("pickup"));
+  t("見積の読みは変えない", customerAskedKinds("他の物件はどのような感じですか？初期費用はいくらですか？", true).has("estimate"));
+}
+
+// ── 2026-12-24 作業員W2（型A の入口・q797・REPLY_NO_UNASKED_MUST_INCLUDE 既定 off）: 条件の型のセルを答えの形に差し替える ──
+//   文は作り物か、上の既存の試験と同じ文（名前・物件名は入れない）
+{
+  console.log("条件の型のセル（答えるだけの番）");
+  const cell = (id: string) => { const r = PAIR_MATRIX.find((x) => x.id === id); if (!r) throw new Error(`no cell ${id}`); return r; };
+  t("スイッチ既定 off", noUnaskedMustIncludeOn({}) === false && noUnaskedMustIncludeOn({ REPLY_NO_UNASKED_MUST_INCLUDE: "on" }) === true);
+  t("ピックアップ宣言の必須だけをピックアップに読む", ["CA_CONDITION", "PD_CONDITION_CHANGE", "ANY_CONDITION_CHANGE", "PS_CONDITION_CHANGE"].every((id) => cell(id).mustInclude.filter((m) => isPickupDeclElement(m.label)).length === 1));
+  t("復唱・費用を抑える宣言・結果報告はピックアップに読まない", !isPickupDeclElement("新条件の復唱") && !isPickupDeclElement("前回条件の復唱（エリア／家賃／間取りのいずれか）") && !isPickupDeclElement("結果報告（過去形）")
+    && cell("ANY_CONDITION_CHANGE").mustInclude.some((m) => m.label.startsWith("初期費用を抑える宣言") && !isPickupDeclElement(m.label)));
+  t("見積の宣言を兼ねる必須は外さない", !isPickupDeclElement("ピックアップ宣言と御見積書作成の宣言"));
+  const ask = answerOnlyTurn({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false });
+  t("前提: 相場の問いは答えるだけの番", ask.answerOnly && !ask.asked.has("pickup"), ask.why);
+  const any0 = cell("ANY_CONDITION_CHANGE"); const any0Json = JSON.stringify(any0.mustInclude.map((m) => m.label)) + any0.direction + any0.example + any0.closer;
+  const r1 = answerOnlyConditionCell(any0, ask);
+  t("ANY_CONDITION_CHANGE: ピックアップ宣言の必須を外す", r1.dropped.length === 1 && !!r1.rule && !r1.rule.mustInclude.some((m) => isPickupDeclElement(m.label)), JSON.stringify(r1.dropped));
+  t("ANY_CONDITION_CHANGE: 費用を抑える宣言は残す", !!r1.rule && r1.rule.mustInclude.some((m) => m.label.startsWith("初期費用を抑える宣言")));
+  t("方向の文は問いに答える形（ピックアップ宣言を書けと言わない）", r1.rule?.direction === ANSWER_ONLY_CONDITION_DIRECTION && !/ピックアップ宣言1文|ピックアップさせて頂きます/.test(r1.rule?.direction ?? ""));
+  t("手本を出さない・締めは none", r1.rule?.example === "" && r1.rule?.exampleBySent === undefined && r1.rule?.exampleRequires === undefined && r1.rule?.exampleFallback === undefined && r1.rule?.closer === "none");
+  t("id・tpoLabel・mustNot・precedence は変えない", r1.rule?.id === any0.id && r1.rule?.tpoLabel === any0.tpoLabel && JSON.stringify(r1.rule?.mustNot) === JSON.stringify(any0.mustNot) && r1.rule?.precedence === any0.precedence);
+  t("元のセル（表）は書き換えない", JSON.stringify(any0.mustInclude.map((m) => m.label)) + any0.direction + any0.example + any0.closer === any0Json);
+  const r2 = answerOnlyConditionCell(cell("PS_CONDITION_CHANGE"), ask);
+  t("PS_CONDITION_CHANGE: ピックアップ宣言だけ外し、条件の復唱は残す", r2.dropped.length === 1 && !!r2.rule && r2.rule.mustInclude.some((m) => m.label === "新条件の復唱") && r2.rule.closer === "none");
+  // 守る線（そのまま返す＝同じ物）
+  const seek = answerOnlyTurn({ customerText: "淀川区でも探してもらえますか？", conditionChangeType: "area_change", gaps: false });
+  t("探す依頼の番は差し替えない", answerOnlyConditionCell(any0, seek).rule === any0 && answerOnlyConditionCell(any0, seek).dropped.length === 0, seek.why);
+  const open = answerOnlyTurn({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", openPickupPromise: true, openPickupKind: "pickup", gaps: false });
+  t("ピックアップの約束が台帳で開いている番は差し替えない", answerOnlyConditionCell(any0, open).rule === any0);
+  const rest = answerOnlyVerdictWithRestate({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false }, ["前回の約束済みのピックアップ"]);
+  t("話題に約束済みの言い直しがある番は差し替えない（書き手の入口と同じ見分け）", rest.asked.has("pickup") && answerOnlyConditionCell(any0, rest).rule === any0);
+  t("約束済みの言い直しが無ければ書き手の入口と同じ答え", JSON.stringify([...answerOnlyVerdictWithRestate({ customerText: "淀川区は家賃相場高いですか？", conditionChangeType: "area_change", gaps: false }, ["x", null]).asked]) === JSON.stringify([...ask.asked]));
+  t("条件の型でないセル（懸念の型）は差し替えない", answerOnlyConditionCell(cell("PS_CONCERN"), ask).rule === cell("PS_CONCERN") && answerOnlyConditionCell(cell("ANY_QUESTION"), ask).rule === cell("ANY_QUESTION"));
+  t("ピックアップ宣言の必須が無い条件の型（結果報告）は差し替えない", answerOnlyConditionCell(cell("PS_CONDITION_CHANGE_SEARCHED"), ask).rule === cell("PS_CONDITION_CHANGE_SEARCHED"));
+  t("セルが無い番は null のまま", answerOnlyConditionCell(null, ask).rule === null);
+  const notQ = answerOnlyTurn({ customerText: "淀川区も希望エリアに追加します", conditionChangeType: "area_change", gaps: false });
+  t("問いでない条件の言い直しは差し替えない", !notQ.answerOnly && answerOnlyConditionCell(any0, notQ).rule === any0, notQ.why);
+  // 配線（generate-reply）: 往復文脈の方向を作る前に1回だけ差し替える・2つのスイッチの両方・書き手の入口と同じ入力
+  const route = readFileSync("app/api/generate-reply/route.ts", "utf8");
+  const iAck = route.indexOf("pairContext.rule = ackFormCell(pairContext.rule, turnContract.ackForm);");
+  const iCell = route.indexOf("const cell = answerOnlyConditionCell(pairContext.rule, v);");
+  const iDir = route.indexOf("const pairDirection = buildPairDirection(pairContext, {");
+  t("配線: ackFormCell の後・往復文脈の方向の前で差し替える", iAck > 0 && iAck < iCell && iCell < iDir, `${iAck} ${iCell} ${iDir}`);
+  t("配線: 2つのスイッチの両方が on の時だけ・条件の型だけ", /if \(noUnaskedMustIncludeOn\(\) && noUnaskedPromiseOn\(\) && !isFollowUp && !isTemplateOptimize && pairContext\.rule\?\.customer === "condition_change"\)/.test(route));
+  t("配線: 差し替えた番だけ印とログ", /if \(cell\.dropped\.length\) \{\s*pairContext\.rule = cell\.rule;\s*noteWriterMark\("no_unasked_must_include"\);/.test(route));
+  t("配線: 書き手の入口・方向の文の入口と同じ入力（noUnaskedInput）", route.split("input: noUnaskedInput, conversationId });").length - 1 === 2 && /answerOnlyVerdictWithRestate\(noUnaskedInput,/.test(route));
+}
+
+// 2026-12-24 W1（統括役の頼み・30日の当ての本当の悪化 #23971 ed7695c5 12/15 の形・文は作った例＝本番の文は写さない）:
+//   問いの中で新しい条件を「〇〇の物件／お部屋」の形で言った番は、その条件で探す約束を頼まれた側（実送信は答え＋その条件でピックアップ）
+console.log("問いの中の新しい条件（#23971 の形）");
+{
+  const Q = "検討してみます！\nお世話になっております。\n関西は都市ガスの物件って少ないのでしょうか？";
+  const v = answerOnlyTurn({ customerText: Q });
+  t("都市ガスの物件は少ないか → ピックアップは頼まれた側", v.asked.has("pickup"), JSON.stringify({ ...v, asked: [...v.asked] }));
+  const r = applyNoUnaskedPromise({ on: true, topics: [TWO_STAGE_TOPIC, "都市ガスのお部屋もピックアップしてお送りする旨"], direction: null, input: { customerText: Q } });
+  t("その条件で探す話題を外さない", r.dropped.length === 0 && r.topics.length === 2, JSON.stringify(r));
+  t("但し書きは見積だけ・新着の一言を付けないとは言わない", !!r.direction && r.direction.includes("御見積書") && !r.direction.includes("ピックアップ・新着") && !r.direction.includes("a8a116e1"), String(r.direction));
+  for (const s of ["オートロック付きの物件は家賃が上がりますか？", "ペット可のお部屋って少ないですかね？", "2人入居可の部屋はどのくらいありそうでしょうか？", "駐車場付きのマンションは高くなりますか？"])
+    t(`頼まれた側: ${s}`, customerAskedKinds(s, false).has("pickup"));
+  // 守り: 指した物件の設備の問い・相場の問いは今まで通り答えるだけ
+  for (const s of ["この部屋は都市ガスですか？", "こちらは都市ガスの物件ですか？", "302号室は都市ガスの部屋でしょうか？", "先ほどのお部屋はペット可の部屋ですか？", "2件目は駐車場付きの物件でしょうか？", "淀川区は家賃相場高いですか？", "ここってなんでそんなに初期費用安いんですかね？"])
+    t(`守り（答えるだけのまま）: ${s}`, answerOnlyTurn({ customerText: s }).answerOnly && !answerOnlyTurn({ customerText: s }).asked.has("pickup"));
+  t("守り: 問いでない条件の言い直しは触らない（今の線）", answerOnlyTurn({ customerText: "都市ガスの物件がいいです" }).why !== "question");
+  t("守り: 頼まれていない時の但し書きは今まで通り新着の一言も付けない", (noUnaskedPromiseNote({ answerOnly: true, asked: new Set(), why: "question" }) ?? "").includes("a8a116e1"));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

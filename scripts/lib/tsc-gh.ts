@@ -348,6 +348,20 @@ export function readBaseList(dir: string, sha: string): string[] | null {
 export function writeBaseList(dir: string, sha: string, lines: readonly string[]): void {
   mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${sha}.txt`), lines.join("\n") + (lines.length ? "\n" : ""));
 }
+/**
+ * 2026-12-24 統括役（型の点検の1日の上限 50回を JST 07:40 に使い切った・KB 9e0ef8e5）: 点検した物（rev）の一覧を、その sha の一覧として覚える。
+ *   統括役は点検した sha をそのまま main に上げる（早送り・merge のコミットも点検した物を push）ので、次の点検の merge-base はその sha になる。
+ *   今までは main の一覧が無い＝main 側も同じ時に点検し直し、上限を2回ずつ使っていた。
+ *   点検用のコミット（makeTscCheckCommit）は vercel.json と点検の手順の yml しか変えない＝型エラーの一覧は rev と同じ。
+ *   覚えるのは結果が読めた時（ok は 0件・type は一覧）だけ。前に覚えた一覧は上書きしない。書いたら true
+ */
+export function rememberCheckedList(dir: string, sha: string | null | undefined, res: GhCheck["res"]): boolean {
+  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) return false;
+  const l = listOfResult(res);
+  if (!l || readBaseList(dir, sha)) return false;
+  writeBaseList(dir, sha, l);
+  return true;
+}
 export function revSha(cwd: string, rev: string): string | null {
   const r = gitTry(cwd, ["rev-parse", `${rev}^{commit}`]);
   const s = r.out.trim().split("\n")[0];

@@ -23,14 +23,14 @@ export const AUTO_CUSTOMER_FREETEXT_SOURCE = "auto_customer_from_freetext";
 export const FREETEXT_LOOK_BACK_MSGS = 20;
 
 /** 「浪速区、天王寺区エリア」の並び（区・市・駅を2つ以上）。読みは最後の1つ（天王寺区エリア）だけを取るので、並びに読みの語が含まれる時だけ並びに直す（純関数） */
-const AREA_LIST_RE = /((?:[一-龠ァ-ヶー]{1,6}(?:区|市|駅)s*[、・,，/／と]s*)+[一-龠ァ-ヶー]{1,6}(?:区|市|駅))s*(?:エリア|周辺|付近|近辺|あたり|辺り)?/;
+const AREA_LIST_RE = /((?:[一-龠ァ-ヶー]{1,6}(?:区|市|駅)\s*[、・,，/／と]\s*)+[一-龠ァ-ヶー]{1,6}(?:区|市|駅))\s*(?:エリア|周辺|付近|近辺|あたり|辺り)?/;
 export function areaListOf(customerTexts: ReadonlyArray<string | null | undefined>, read: string): string | null {
   const base = read.replace(/(?:駅)?(?:周辺|付近|近辺|エリア|あたり|辺り|沿線|市内)$/, "");
   if (!base) return null;
   for (const t of [...customerTexts].reverse()) {
     const m = AREA_LIST_RE.exec(String(t ?? "").normalize("NFKC"));
     if (!m) continue;
-    const parts = m[1].split(/s*[、・,，/／と]s*/).filter(Boolean);
+    const parts = m[1].split(/\s*[、・,，/／と]\s*/).filter(Boolean);
     if (parts.length >= 2 && parts.includes(base)) return parts.join("・");
   }
   return null;

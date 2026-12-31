@@ -104,6 +104,13 @@ describe("自分で物件を送る申し出（FIRST_CONTACT_SELF_SEND_REPLY）",
   it("q021 ブラックの審査 → 当てない", () => eq(customerOffersToSendProperties(["ブラックなど審査は通らないですか（ ;  ; ）"]), false));
   it("こちらに送ってほしい（送ってくださると嬉しい・送ってもらえますか）→ 当てない", () => eq(customerOffersToSendProperties(["ピックアップして送ってくださると嬉しいです", "物件送ってもらえますか", "お送りいただけますか"]), false));
   it("スイッチは既定 off・on で入る", () => { eq(firstContactSelfSendReplyOn({}), false); eq(firstContactSelfSendReplyOn({ FIRST_CONTACT_SELF_SEND_REPLY: "on" }), true); });
+  // 2026-12-24 作業員W2（統括役）: 段階で読む（名簿 STAGED_SWITCHES・既定 off）。=off は off・段の env（_STAGE）でも入る
+  it("段階で読む: =off は off・_STAGE=all で入る・名簿に既定 off で載っている", () => {
+    eq(firstContactSelfSendReplyOn({ FIRST_CONTACT_SELF_SEND_REPLY: "off" }), false);
+    eq(firstContactSelfSendReplyOn({ FIRST_CONTACT_SELF_SEND_REPLY_STAGE: "all" }), true);
+    const { STAGED_SWITCHES } = require("../switch-stage") as typeof import("../switch-stage");
+    eq(STAGED_SWITCHES.find((s) => s.name === "FIRST_CONTACT_SELF_SEND_REPLY")?.defaultStage.kind ?? null, "off");
+  });
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

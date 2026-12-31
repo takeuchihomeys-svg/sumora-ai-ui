@@ -28,12 +28,16 @@ const FINAL = { LLM_TEST_FINAL_CLAUDE: "1" };
 const Y2 = NO_LINE_TEST_CONVERSATIONS[0];
 
 console.log("── ① 一覧");
-t("テスト専用の会話は4本・id は重ならない", NO_LINE_TEST_CONVERSATIONS.length === 4 && new Set([...NO_LINE_TEST_CONVERSATION_IDS, YUMA_CONVERSATION_ID]).size === 5);
-t("条件の行の id も重ならない", new Set(NO_LINE_TEST_CONVERSATIONS.map((c) => c.propertyCustomerId)).size === 4);
+// 2026-12-26 統括役（全部の試験の晩・main で落ちていた）: 11/04 の dea91a491 で YUMA6・YUMA7 を足して6本になった後も、数は4本のままだった。
+//   今の一覧を名前で書く（足す・減らす時はここも直す＝気づかずに増減しない）。数は一覧から決める
+const NO_LINE_NAMES = "YUMA2,YUMA3,YUMA4,YUMA5,YUMA6,YUMA7";
+const NL = NO_LINE_TEST_CONVERSATIONS.length;
+t("テスト専用の会話は YUMA2〜YUMA7 の6本・id は重ならない", NO_LINE_TEST_CONVERSATIONS.map((c) => c.name).join(",") === NO_LINE_NAMES && new Set([...NO_LINE_TEST_CONVERSATION_IDS, YUMA_CONVERSATION_ID]).size === NL + 1);
+t("条件の行の id も重ならない", new Set(NO_LINE_TEST_CONVERSATIONS.map((c) => c.propertyCustomerId)).size === NL);
 t("学習・見張りから外す一覧（TEST_CONVERSATION_IDS）に全部入る", NO_LINE_TEST_CONVERSATION_IDS.every((id) => TEST_CONVERSATION_IDS.includes(id) && isTestConversation(id)));
 t("…YUMA・スタッフ同士の会話もそのまま", isTestConversation(YUMA_CONVERSATION_ID) && STAFF_INTERNAL_CONVERSATION_IDS.every(isTestConversation));
 t("Supabase の in の形にも入る", NO_LINE_TEST_CONVERSATION_IDS.every((id) => TEST_CONVERSATIONS_IN.includes(id)));
-t("LLM のテストを回してよい会話＝YUMA＋テスト専用（スタッフ同士は入れない）", TEST_ONLY_CONVERSATION_IDS.length === 5 && STAFF_INTERNAL_CONVERSATION_IDS.every((id) => !isTestOnlyConversation(id)));
+t("LLM のテストを回してよい会話＝YUMA＋テスト専用（スタッフ同士は入れない）", TEST_ONLY_CONVERSATION_IDS.length === NL + 1 && STAFF_INTERNAL_CONVERSATION_IDS.every((id) => !isTestOnlyConversation(id)));
 t("本物のお客様の会話は どれでもない", !isTestConversation(OTHER) && !isTestOnlyConversation(OTHER) && !isNoLineTestConversation(OTHER));
 t("YUMA は LINE につながっている（no-line ではない）", !isNoLineTestConversation(YUMA_CONVERSATION_ID) && isTestOnlyConversation(YUMA_CONVERSATION_ID));
 t("名前・小文字・id で引ける", resolveTestOnlyConversation("YUMA3")?.id === NO_LINE_TEST_CONVERSATIONS[1].id && resolveTestOnlyConversation("yuma2")?.id === Y2.id && resolveTestOnlyConversation(Y2.id)?.name === "YUMA2" && resolveTestOnlyConversation("yuma")?.id === YUMA_CONVERSATION_ID);
@@ -91,6 +95,9 @@ console.log("── ③ 鍵");
     t("死んだ実行の鍵は取り直せる", tryLock(lockFileOf("YUMA4", dir), "D", { pid: 444, alive: (p) => p === 444 }) && readLock(lockFileOf("YUMA4", dir))?.owner === "D");
     writeFileSync(lockFileOf("YUMA5", dir), "");
     t("空の鍵のファイルは取り直せる", tryLock(lockFileOf("YUMA5", dir), "E", { pid: 555, alive: () => false }));
+    // 2026-12-26 統括役: 6本になった後（11/04）は YUMA6・YUMA7 が空いていて「全部使われていたら」にならなかった → 一覧の残りにも生きた鍵を置く
+    //   （鍵のある会話は生きている持ち主＝alive が常に true なので取り直さない・無い会話だけ鍵ができる）
+    for (const c of NO_LINE_TEST_CONVERSATIONS) tryLock(lockFileOf(c.name, dir), "Z", { pid: 777, alive: () => true });
     let all = "";
     try { acquireTestConversation("auto", "F", { dir, pid: 666, alive: () => true, exitHook: false }); } catch (e) { all = String(e); }
     t("全部使われていたら auto は止まる", all.includes("空いていません"));

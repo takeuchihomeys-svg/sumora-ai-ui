@@ -11,6 +11,8 @@ export const SNAPSHOT_NEED: Record<string, SnapshotNeed[]> = {
   SIP_JUDGE: [{ table: "sent_image_properties", min: 1 }],
   AIX_STATE_CARD: [{ table: "aix_usage_logs", min: 1 }],
   BRAIN_CHECK_PROMISE_FLOW: [{ table: "aix_usage_logs", min: 0 }],
+  // 2026-12-27 作業員W1（#1759 柱4）: 条件の地図の1行は前回の検索の記録（search_audits）が要る。試験の写し（brain-exam-add の LEDGER_TABLES）に search_audits は無い＝今は試験できない（写しに入れて、試験の回の読み止め condition-map-brain.conditionMapExamRun を外すのが先）
+  CONDITION_MAP_LINE: [{ table: "search_audits", min: 1 }],
 };
 /** 写しに要る行が有るか（純関数・min 0 の行は表が写っていれば良い） */
 export function snapshotHas(needs: readonly SnapshotNeed[], ledger: Record<string, unknown> | null | undefined): boolean {
@@ -51,6 +53,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_DEEP_RECHECK: "deep_recheck_due",
   BRAIN_DEEP_RECHECK_MULTI_ASK: "deep_recheck_due", // 2026-12-05 作業員A（読み直しの理由がある番・BRAIN_DEEP_RECHECK と同じ印） // 2026-11-29 作業員L（印を足す順）: 読み直す理由がある番（off の時も付く）
   REACTION_PASS_WIDE: "pass_wide", LEDGER_ESTIMATE_DECL_WIDE: "estimate_decl_wide", // 2026-11-30 作業員L（#878 ② の照らし・台帳の読みが今までと違った番だけ）
+  LEDGER_SAGASU_PROMISE: "sagasu_promise", // 2026-12-23 作業員W2（fb9b0e79・台帳が網に当たらない「探させて頂きます」を探す約束と読む通がある番だけ）
   FURTHER_DISCOUNT_THANKS_SKIP: "further_discount_thanks", // 2026-12-10 作業員C（割引へのお礼だけの番＝off でも付く）
   PROCEDURE_MATERIAL_FRESH: "procedure_material_stale", // 2026-12-10 作業員C（資料の入居時期が古い番＝off でも付く）
   FC_NG_EXCLUDE_ASKED: "fc_ng_asked", // 2026-12-10 作業員C（書き手の側の印・聞かれた物件を名簿から外せる番＝off でも付く）
@@ -64,6 +67,10 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   ACK_PICKUP_AIX_PATH: "ack_pickup_path", BRAIN_RULE6_OPEN_PROMISE: "rule6_open_turn", APPLY_ROUTE_NEXT_BY_TURN: "route_next_by_turn", APPLY_ROUTE_NEXT_SHADOW_MARK: "route_next_by_turn_shadow" /* 2026-12-15 作業員W3（#617・off の番で選び直しが当たる番の影の印） */,
   MINDSET_GAP_NEAR_ONLY: "mindset_gap_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の心の読みの葉・葉を作った番だけ・customer-mindset.normalizeMindset の ctx.marks）
   APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
+  BRAIN_AIX_REGISTRY_FACTS: "aix_registry_facts", // 2026-12-27 作業員W1（#1771・表の事実の行がブレインの AIX の一覧に届いた番・aix-registry-facts.registryFactsMarkInto）
+  AIX_CATALOG_DECIDED: "aix_catalog_decided", // 2026-12-27 作業員W1（#1943・竹内さんの今の決めの文と分かれ道が AIX の一覧に届いた番・aix-catalog-decided.catalogDecidedMarkInto）
+  AIX_CATALOG_ABOUT_SIBLINGS: "aix_catalog_about_siblings", // 2026-12-31 作業員W1（#2125 案5・設備について（sent_equipment）の行か境目の線が AIX の一覧に届いた番・aix-catalog-about-siblings.aboutSiblingsMarkInto）
+  AIX_FLOW_OLD_MAP_DROP: "core_aix_history", // 2026-12-30 作業員W1（#1727 案④ (0)）: 外す部品なので「足した番」の印は無い。流れの注そのものの印（core_aix_history＝注の字数・中心の材料の印）を目当てにする＝注がある番（直近の AIX がある）だけを比べる。外れたかは off と on の字数の差で見る（直近の AIX の種類が古い表に無い番は差 0）
   BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
   // 2026-11-27 作業員A（統括役の頼み・L の switch-mark-coverage で止まった2本と、今朝「印なし」だった2本）
   SUBSTATE_CONTEXT: "substate_context", // 細かい状態を前提つきで読んだ番（外した番は substate_context_dropped も）
@@ -110,6 +117,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
   AIX_CATALOG_LEARNED: "aix_catalog_learned", // 2026-12-01 作業員A（#367・ブレインの一覧のピッカーの行に学んだ1行を添えた番）
   AIX_DESK_COMMAND: "aix_desk_recheck", // 2026-12-01 作業員A（#332・AIX の統括が on で読み直しの口へ回した番）
+  AIX_DESK_PROMISE_RECHECK: "desk_promise_recheck_due", // 2026-12-24 作業員W2（机の差し戻し promise の番・off の時も付く）
   STATION_OURS_SPLIT_LINE: "station_ours_split", // 2026-12-01 作業員A（駅×前の通の種類の記録の1行を足した番）
   AIX_DESK_REVIEW_REPLY: "aix_desk_review", // 2026-12-01 作業員A（AIX の連携の地図の土台①）
   CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "focus_brain_wide", // 2026-12-01 作業員A（統括→ブレインの受け渡し 案1）
@@ -120,14 +128,18 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   CURRENT_PROPERTY_NAME_REPAIR: "current_property_name_repair", // 2026-12-02 作業員A（C の見積書の取り違え B 型）
   AIX_DICTIONARY_FULL: "aix_dictionary", // 2026-12-04 作業員A（#688 の続き・辞書の1行が出た番・AIX_DICTIONARY_LINE と同じ印）
   AIX_BOUNDARY_PREVAIX: "aix_boundary", // 2026-12-02 作業員A（境目の1行が出た番・AIX_BOUNDARY_LINE と同じ印）
+  PREVAIX_BOUNDARY_V2: "aix_boundary", // 2026-12-23 統括役（switch-mark-coverage が main で赤のままだった直し）: W1 12/13 の境目の1行の V2 の3行＝AIX_BOUNDARY_LINE の中で効く・同じ印
+  PREVAIX_ESTIMATE_NARROW: "aix_boundary", // 2026-12-23 統括役（同上）: W1 12/13 の境目の1行の見積の語の読みの前の剥がし＝AIX_BOUNDARY_LINE の中で効く・同じ印
   BRANCH_SPLIT_PREVAIX: "branch_split", // 2026-12-02 作業員A（分かれ道の分けの1行が出た番・BRANCH_SPLIT_LINE と同じ印）
   AIX_LINK_TO_INTAKE: "aix_link_intake", // 2026-12-02 作業員A（AIX の連携の地図の⑤-1）
   BRAIN_FRESH_VOLATILE_LAST: "fresh_volatile_last", // 2026-12-02 作業員A（今回の層の材料を分けた番）
   OVERDUE_NUDGE_RULE_LINE: "overdue_nudge_rule", // 2026-12-02 作業員A（#64）
   PROPERTY_CONDITION_TIERS: "condition_tiers", // 2026-12-02 作業員A（ブレインに条件の段の1行を渡した番・brain-pickup-tiers）
   RENT_SECOND_TIER: "condition_tiers", // 2026-12-08 夜 作業員D（第二希望の家賃・条件の段の第二の段の家賃が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
+  SECOND_PREF_CUSTOMER_ONLY: "condition_tiers", // 2026-12-27 統括役（言った第二希望だけ・推測の第二の段を作らない＝条件の段の第二が変わる＝ブレインに条件の段の1行を渡した番と同じ印）
   CUSTOMER_KARTE_TIERS: "customer_karte", // 2026-12-02 夜 作業員L 2代目（カルテの欄を段から作った番も customer_karte の印・本文の「（第一）」で見分ける）
   BRAIN_TIERS_KEEP_PICKUP_AIX: "tiers_keep_pickup_aix", // 2026-12-02 夕 作業員A（q547・q549）
+  ALL_REPLY_KEEP_SEARCH_NOW: "search_now_keep_aix", // 2026-12-30 作業員W1（#598 ③）: 探す今の番で今までの守りが無い時に守る扱いにした番（12/31 の晩の off/on の届いたかの見張り）
   FIRST_CONTACT_AREA_ASK: "first_contact_area_ask", // 2026-12-02 夜 作業員A（q481）
   COMPANY_FACT_CHECK_DIRECT: "company_fact:proxy_two_person_check", // 2026-12-02 作業員A（二人入居・ライフラインの事実が材料に出た番＝company_fact:<id> の印）
   COMPANY_FACT_BROKERAGE_FEE: "company_fact:brokerage_fee_sumora", // 2026-12-02 作業員A
@@ -158,9 +170,32 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FRESH_STABLE_ORDER: "fresh_stable_order",
   BRAIN_RAG_EXAMPLES: "rag_examples",
   BRAIN_PRIORITY_KB_SITUATION: "kb_situation", // 2026-12-01 作業員L（#902）: 状況で引いた竹内さんの決め（P1）の数 // 2026-12-01 作業員L（#888）: お手本を RAG の行に差し替えた番（数） // 2026-12-01 作業員L: 今回の層の並べ替えをした番（今回の層の全部の番＝効き目は答えの比べ）
+  HOLD_NEW_ARRIVAL_PIERCE: "hold_new_arrival", // 2026-12-23 作業員W1（470df100）: 保留の番の新着の一言の読みを材料に足した番（decided-turn-close ③・字数）。書き手の側も同じ名の writer mark
+  // 2026-12-24 作業員W1（統括役の決め）: decided-turn-close が本番の digest.mtk に書いている印なのに表に無く、届きを測れなかった3つ（見張りの影 (a)・試験の reachGate が使う）
+  CHECK_PARTIAL_ACK_CLOSE: "check_partial_ack_close", // 募集なしの報告の後のお礼だけの番の締め（216ef0bb・357b2fb6・①）
+  SECOND_RANK_WAIT_CLOSE: "second_rank_wait_close", // 2番手で申込中の「検討します」の番の締め（fa3c2889・5e6912d4・②）
+  SECOND_RANK_DECLINE_CONTINUE: "second_rank_decline_continue", // 2番手で申込中に持ち込みを見送って「引き続き」の番の締め（46571924・④）
   BRAIN_MSG_WINDOW_UNITS: "msg_window_units", // 束ねた画像の行＋いつもの窓より多く読めた通の数（0＝off と同じ材料）
   // 2026-12-01 作業員D（#878・relation-wire.ts・入口の統括に関係の数の欄を渡した番＝欄の字数）
   RELATION_PROMISE_LINE: "relation_promise", RELATION_REPLY_SPEED_LINE: "relation_reply_speed", RELATION_DEEP_LINE: "relation_deep", RELATION_EFFECT_LINE: "relation_effect",
+  BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "follows_promise_only", // 2026-12-24 作業員W2（aix-follows-contract ④・見積書／物件確認した の AIX を依頼の約束に揃えた番だけ）
+  APPEAL_POSITIVE_GUARD: "appeal_positive_guard", // 2026-12-27 作業員W2（#1903・前向きの語があったが訴求の読みで前向きと読まなかった番だけ・appeal-timing.appraisalGuardOf）
+  APPEAL_POSITIVE_VIEWING_OPTIONAL: "appeal_viewing_optional", // 2026-12-29 作業員W2（#2008・物件を送った後の前向き×今ご案内できる部屋で、必須だった内覧の1文を材料にした番だけ・appeal-timing.VIEWING_OPTIONAL_SCENES）
+  // 2026-12-27 作業員W1（#1759 柱4・統括役 12/27 2時台の 5)・既定 off・on の番だけ付く）: 呼ばれていなかった地図3つと条件の地図の1行の印
+  CONDITION_MAP_LINE: "condition_map", // 条件の地図の1行を物件出しの条件の段の後ろに足した番（食い違いの欄の数・condition-map-brain）
+  STRATEGY_TABLE_LINE: "route_strategy", // 作戦の表の候補を地図の文に足した番（候補の数・route-map-extras → interest-leaf.routeEvidenceMarks）
+  ROUTE_ARMS_LINE: "route_arm", // 駅の中の腕の1行を足した番（1）
+  SCENE_TREE_LINE: "scene_tree", // 大きな地図の木の1行を足した番（読んだ節の深さ）
+  PROPERTY_STAGE_LINE: "property_stage", // 2026-12-28 作業員W1（#1971 ③）: 物件ごとの段の1行を地図の文に足した番（一番上の段 2〜5・route-map-extras → interest-leaf.routeEvidenceMarks）
+  STATION_EXPECT_LINE: "station_expect", // 2026-12-28 作業員W1（#1964）: 駅の想定の1行を地図の文に足した番（元 1 竹内さん本人・2 磨いた従業員・3 上の段へ戻した・route-map-extras → interest-leaf.routeEvidenceMarks）
+  MAP_TREE_LINE: "map_tree", // 2026-12-28 作業員W1（#2004 ④）: 木の節の1行を地図の文に足した番（読んだ段 1 駅・2 駅:場面・3 お客様の通・route-map-extras → interest-leaf.routeEvidenceMarks）
+  MAP_TREE_ROUTES_LINE: "map_tree_routes", // 2026-12-28 作業員W1（#2003）: 逆算の道の1行を地図の文に足した番（並べた道の数 1〜5・route-map-extras → interest-leaf.routeEvidenceMarks）
+  MAP_TREE_ROUTES_FIT: "map_tree_routes_fit", // 2026-12-29 作業員W1（#2003 手5）: 道の当てはめの1行を地図の文に足した番（並べた道の数＝当てはまりそう・少ない・数で外せる の計 1〜・route-map-extras → interest-leaf.routeEvidenceMarks）
+  BRAIN_ROUTE_FIT: "brain_route_fit", // 2026-12-30 作業員W1（#2003 L2 の2段目）: 道の当てはめの1行の後ろにブレインが道ごとに判断する道の名前を足した番（見せた道の数 1〜5・段を落とした番は brain_route_fit_dropped）
+  NEAR_MAP_KEY: "near_map_key", // 2026-12-28 作業員W2（#1890 A・統括役の決め）: on で入口の意見を地図の重みで並べ直し、材料の1行が今の1行と替わった番だけ（near-map-key.nearMapMarksOf・brain-core の受け取りの次の1行）
+  BRAIN_READ_FIRST: "read_first", // 2026-12-29 作業員W1（#2064 案2）: ブレインを2回呼んだ番（1 2回で決めた・3 2回で決めて ② の読みの駅が決まりの駅と違い両方を見せた・2 今の1回に合流）
+  BRAIN_READ_INTAKE: "read_intake", // 2026-12-29 作業員W1（#2064 案1）: 入口の統括の ② の読みでブレインが決めた番（1 駅＝決まりの駅・3 駅が食い違った・2 今の1回に合流）
+  BRAIN_READ_ORDER: "read_order", // 2026-12-29 作業員W1（#2064 案3）: 1回のまま答えの順（読み→駅→一手）で決めた番（1・3・2 は案1・案2 と同じ書き方）
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */

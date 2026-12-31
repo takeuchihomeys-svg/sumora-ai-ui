@@ -5,7 +5,7 @@
 //   ① 竹内さんの一手（AIX の種類／返信の締めの型）が、地図のどの駅へ向かう一手か（actTarget）
 //   ② その一手が、地図の今の駅から見て 前へ（申込へ近づく）／同じ駅／後ろへ／動かない（答え・待ち）のどれか（actDirection）
 //   ③ 地図の「申込へ向けた次の一手の候補」と竹内さんの一手が合うか（routeAgreement）
-import { MAIN_ROUTE, type ApplyRouteLocation, type RouteNodeId } from "../../app/lib/apply-route-map";
+import { MAIN_ROUTE, PROMISE_FULFIL_AIX, type ApplyRouteLocation, type RouteNodeId } from "../../app/lib/apply-route-map";
 
 /** 竹内さんの一手 → 向かう駅（null＝駅を動かす一手ではない: 答え・問い・待ち・電話 など） */
 export const ACT_TARGET: Readonly<Record<string, RouteNodeId | "promise" | null>> = {
@@ -40,8 +40,8 @@ export function actDirection(node: RouteNodeId | null, act: string, handInvite?:
   return d > 0 ? "forward" : d === 0 ? "same" : "back";
 }
 
-/** 約束の返信が果たす AIX（2段の1段目） */
-const PROMISE_FULFILS = ["property_send", "property_recommendation", "property_check_result", "estimate_sheet"];
+/** 約束の返信が果たす AIX（2段の1段目）。2026-12-29 作業員W2（#2055）: 正本は地図（apply-route-map の PROMISE_FULFIL_AIX・前はここに同じ4つを別に持っていた） */
+const PROMISE_FULFILS = PROMISE_FULFIL_AIX;
 export type Agreement = "aix_match" | "promise_match" | "reply_match" | "reply_invite" | "push_missed" | "pushed_off_map" | "other_aix" | "no_next";
 /**
  * 地図の次の一手の候補 vs 竹内さんの一手

@@ -16,7 +16,7 @@
 //   ⚠ .env.local の LLM_TEST_MODE を見るのはこのスクリプトの環境。開発サーバを別の env で起動した時は、
 //     下の「env 列」（local:deepseek-all ＝切り替えありの回）で判断する
 import { createClient } from "@supabase/supabase-js";
-import { readTestMode, testModeBlockedReason, isBrainCall } from "../app/lib/llm-test-mode";
+import { readTestMode, testModeBlockedReason, isBrainCall, testClaudeKindOf, TEST_ALLOW_ENV_SUFFIX } from "../app/lib/llm-test-mode";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 const YUMA = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7";
@@ -63,7 +63,10 @@ async function main() {
   console.log(`   直近${minutes}分の手元（env=local*）の呼び出し ${loc.length}回（env 列 / 相手 / route）`);
   for (const [k, n] of [...groups].sort((a, b) => b[1] - a[1])) console.log(`     ${k.padEnd(70)} ${n}`);
   const testRows = loc.filter((r) => (r.env ?? "").includes(":deepseek-all"));
-  const leaked = testRows.filter((r) => isClaude(r.model) && !isBrainCall(r.action, r.sys_head));
+  // 2026-12-26 作業員W1（#1800）: 許しで通した Claude（env=…:deepseek-all:allow・LLM_TEST_ALLOW_CLAUDE）は経路の外れに数えない（test-llm-usage の ② と同じ分け方）
+  const allowedN = testRows.filter((r) => testClaudeKindOf(r) === "allowed").length;
+  const leaked = testRows.filter((r) => isClaude(r.model) && !isBrainCall(r.action, r.sys_head) && !(r.env ?? "").endsWith(TEST_ALLOW_ENV_SUFFIX));
+  if (allowedN) console.log(`   許しで通した Claude（LLM_TEST_ALLOW_CLAUDE・env=…:allow）${allowedN}回は外れに数えない`);
   const altFailed = testRows.filter((r) => r.error_type === "alt_failed").length;
   if (testRows.length === 0) console.log("   切り替えありの回（env=local:deepseek-all）の記録なし");
   else if (leaked.length === 0) console.log(`   ✅ 切り替えありの回: ブレイン以外の Claude 0回（DeepSeek 失敗 ${altFailed}回）`);

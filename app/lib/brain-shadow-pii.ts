@@ -16,6 +16,13 @@ import { maskAltBody, altPiiSignal } from "./alt-pii-gate";
 import { piiValueSignal, cutBeforeApplicationMaterial } from "./test-pii-guard";
 import { screeningSensitiveSignal } from "./screening-sensitive";
 import { stripScreeningStaticTexts } from "./screening-static-texts";
+import { stagedOnGlobal } from "./staged-global";
+
+/** 2026-12-24 作業員W1（統括役の頼み）: 名前のある番の名前の伏せでも日付の日を残すか（SHADOW_MASK_KEEP_DATES・既定 off・段の表と env で上げる） */
+export const SHADOW_MASK_KEEP_DATES = "SHADOW_MASK_KEEP_DATES";
+export function shadowMaskKeepDatesOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return stagedOnGlobal("SHADOW_MASK_KEEP_DATES", env, { kind: "off" });
+}
 
 type Block = { type?: string; text?: string;[k: string]: unknown };
 export type ShadowDsBody = { system?: string | Block[]; messages?: Array<{ role?: string; content?: string | Block[] }>;[k: string]: unknown };
@@ -36,17 +43,22 @@ export function shadowDsBodyText(b: ShadowDsBody): string {
 /**
  * DeepSeek に送る本文を伏せる（②）。stop が null の時だけ body を送ってよい。
  *   伏せる順: messages に maskPII（日付は残す＝内覧・入居の日が比べに要る）→ system と messages に maskAltBody → 網（③）
+ *   opts.keepDates（無ければ SHADOW_MASK_KEEP_DATES）: 名前のある番の名前の伏せ（maskPIIForAlt）でも日付の日を残す（下の byName の注）
  */
-export function shadowDsMaskBody<B extends ShadowDsBody>(body: B, names: ReadonlyArray<string | null | undefined> = []): { body: B; stop: string | null; changed: boolean } {
+export function shadowDsMaskBody<B extends ShadowDsBody>(body: B, names: ReadonlyArray<string | null | undefined> = [], opts: { keepDates?: boolean } = {}): { body: B; stop: string | null; changed: boolean } {
   // 当事者の名前（表示名・呼び名）: brain-core の DeepSeek の伏せ（maskPIIForAlt）と同じ束で、system と messages の両方に当てる（出口の二重の鍵）
   const nm = buildAltNameMask([], names);
   // 2026-12-06 統括役の決め（40会話の当て直しで、ひらがな4字の表示名が漢字の後ろに付いて残った1件）: 当事者の名前は前後の字に関係なく伏せる（裸の置き換え）。
   //   駅名・物件名と完全に同じ名前は呼ぶ側（shadowPartyNames）が外してから渡す。2字に満たない名前は呼ぶ側が会話ごと止める
   const bare = partyNameParts(names);
+  // 2026-12-24 作業員W1（統括役の頼み・SHADOW_MASK_KEEP_DATES 既定 off）: 名前のある番だけ、名前の伏せ（maskPIIForAlt→maskPII）が日付の日を月に丸めていた
+  //   （「12月14日」→「12月中」）。名前の無い番は system も messages も日付を残す（上の「日付は残す＝内覧・入居の日が比べに要る」）＝名前の有無で影の材料が割れていた。
+  //   on: 名前の伏せでも日付の日を残す（名前の無い番と同じ）。名前・電話・メール・申込の値の伏せと網（③）は変えない。off は今まで通り1字も変えない
+  const keepDates = opts.keepDates ?? shadowMaskKeepDatesOn();
   const byName = (t: string) => {
     let r = t;
     for (const n of bare) r = r.split(n).join("お客様");
-    return nm.names.length || nm.shortNames.length ? maskPIIForAlt(r, { ...nm, base: [] }) : r;
+    return nm.names.length || nm.shortNames.length ? (keepDates ? maskPIIForAlt(r, { ...nm, base: [] }, { keepDates: true }) : maskPIIForAlt(r, { ...nm, base: [] })) : r;
   };
   const step1 = { ...body, ...(body.system !== undefined ? { system: mapText(body.system, byName) } : {}), ...(body.messages ? { messages: body.messages.map((m) => ({ ...m, content: mapText(m.content, (t) => maskPII(byName(t), [], { keepDates: true })) })) } : {}) } as B;
   const mk = maskAltBody(step1 as Parameters<typeof maskAltBody>[0]);
@@ -98,4 +110,32 @@ export function shadowConversationStopWhy(messages: ReadonlyArray<{ text?: strin
   const cut = cutBeforeApplicationMaterial(messages);
   if (cut.cutAt != null) return `申込の書類・個人の値の通がある（${cut.reason}）`;
   return null;
+}
+
+// ─── 2026-12-24 作業員W1（統括役の頼み・SHADOW_MASK_APPLY_DOCS 既定 off）: 申込の書類の門を竹内さんの決め 414dc9d4 に揃える ───────────
+//   414dc9d4「申込中の所の情報は伏せてから DeepSeek に渡す — 網に当たったら Claude に戻すのではなく、まず値を伏せて渡し、伏せきれない時だけ Claude」。
+//   off（今まで）: 会話に申込の書類・個人の値の通が1通でもあれば（shadowConversationStopWhy）その会話は影で回さない（14日 309番・16会話）。
+//   on: 会話の門では止めず、出口（llm-alt-provider の影の道＝shadowDsMaskBody）で伏せてから渡す。伏せ方は新しく作らない＝
+//     本番の DeepSeek の道（414dc9d4 の REAPPLY_MASK_INSTEAD）と同じ maskAltBody（申込フォームの束・欄の値・生年月日・年収・勤務先・書類の読み取り・携帯・メール）に、
+//     影が前から当てている maskPII・当事者の名前の伏せと網（伏せきれない値・名前の残り・個人の値・審査の事情）を重ねる。
+//     伏せきれない番は影では回さない（Claude にも回さない＝費用を増やさない）。どちらの番にも印を付ける:
+//       回した番: on_marks に SHADOW_APPLY_DOCS_MASKED_MARK ／ 伏せきれず止めた番: error を SHADOW_MASK_STOP_PREFIX＋止めた理由（pii_stop を言い直す）
+//   名前が2字に満たない番（shadowPartyNames の stop）は今まで通り回さない（伏せると本文を壊す＝伏せきれない）
+export const SHADOW_APPLY_DOCS_MASKED_MARK = "gate:apply_docs_masked";
+export const SHADOW_MASK_STOP_PREFIX = "ds_mask_stop: ";
+/** 申込の書類の門: why（shadowConversationStopWhy の理由）と SHADOW_MASK_APPLY_DOCS から、回さない理由（skip）か、伏せて回すか（masked）を決める */
+export function shadowApplyDocsGate(why: string | null, maskOn: boolean): { skip: string | null; masked: boolean } {
+  if (!why) return { skip: null, masked: false };
+  return maskOn ? { skip: null, masked: true } : { skip: why, masked: false };
+}
+/** 伏せて回した番の行の印（error と on_marks）。masked でない番・行は1字も変えない */
+export function shadowApplyDocsRowMark<R extends { error?: unknown; on_marks?: unknown }>(row: R, masked: boolean): R {
+  if (!masked) return row;
+  const err = typeof row.error === "string" ? row.error : null;
+  if (err) {
+    const m = err.match(/pii_stop:\s*(.*)$/);
+    return m ? { ...row, error: `${SHADOW_MASK_STOP_PREFIX}${m[1]}`.slice(0, 200) } : row;
+  }
+  const marks = Array.isArray(row.on_marks) ? (row.on_marks as unknown[]).map(String) : [];
+  return marks.includes(SHADOW_APPLY_DOCS_MASKED_MARK) ? row : { ...row, on_marks: [...marks, SHADOW_APPLY_DOCS_MASKED_MARK] };
 }

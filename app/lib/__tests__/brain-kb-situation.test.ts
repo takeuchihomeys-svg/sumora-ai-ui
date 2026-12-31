@@ -1,11 +1,11 @@
 // 2026-10-23 竹内さんの決定を状況で引く（brain-kb-situation.ts・優先順位の段の P1 の取り寄せ）
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
-  priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf,
-  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, type KbSituation, type TurnSituation,
+  priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
+  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, imageCountsAsPropertyShare, stageOfStatus, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows } from "../brain-priority-server";
-import { renderPulledBlock } from "../brain-priority";
+import { renderPulledBlock, sitTitleOf, SIT_TITLE_MAX } from "../brain-priority";
 import type { RagRow } from "../design-knowledge-rag";
 import sitsJson from "../kb-situations.json";
 
@@ -111,5 +111,157 @@ ok("状況のファイルがある", items.length >= 150, String(items.length));
 const bad = items.filter((s) => s.triggers.some((x) => !TRIGGER_KEYS.includes(x)) || (s.qualifiers ?? []).some((x) => !QUALIFIER_KEYS.includes(x)) || [...s.requires, ...s.excludes].some((x) => !SENT_KEYS.includes(x)) || s.stages.some((x) => !(STAGES as readonly string[]).includes(x)));
 ok("語彙の外が無い", bad.length === 0, bad.map((s) => s.id).join(","));
 
+// 2026-12-23 W2（統括役の頼み・BRAIN_PRIORITY_KB_SITUATION の試験の16問で other だった番の見直し）: 実物の文をそのまま入れる
+{
+const T = (t: string, f: { estimateSent?: boolean; hasImage?: boolean } = {}) => triggersOf(t, f);
+const J = (x: unknown) => JSON.stringify(x);
+ok("q666 内覧の時間の変更", has(T("14時のご案内に変更できますか？"), "viewing_time"), J(T("14時のご案内に変更できますか？")));
+ok("出した時間帯の承諾（36bb96d9 12/02・12/17）", has(T("その時間帯でお願いいたします(おねがいいたします)"), "viewing_time"));
+ok("入居日の変更は内覧の日時にしない", !T("入居日を12/30に変更できますか？").includes("viewing_time"));
+ok("その日でお願いします（入居日の返事にもなる）は内覧の日時にしない", !T("その日でお願いします").includes("viewing_time"));
+const q669 = "申し訳ございません。\n残業続きで返信を失念しておりました。\n\n一点質問なのですが、こちらの物件に決めたとして、12/30に入居することは可能でしょうか？";
+ok("q669 日付＋入居の可否の問い", has(T(q669), "move_in_date") && !T(q669).includes("other"), J(T(q669)));
+ok("12月末の入居って今からでも行けますか（65c2df5b）", has(T("12月末の入居って今からでも行けますか？"), "move_in_date"));
+ok("1月末入居って出来ますか（58ae93f3）", has(T("ありがとうございます、1月末入居って出来ますか？？ 遅いですかね"), "move_in_date"));
+ok("12月下旬までに入居できるお部屋（3d2b1f6a）", has(T("また、プレサンスなんばラフィーネで12月下旬までに入居できるお部屋はございますでしょうか。"), "move_in_date"));
+ok("希望の言い切りは入居日の問いにしない（5f455f99 12/15）", !T("1月中旬くらいには入居できたら助かります。").includes("move_in_date") && !T("8月に引越し予定です。").includes("move_in_date"));
+const q672 = "お返事できてなくてすみません！\n彼女とも一緒に見てみて、\nまた他の物件もサイトで見た中で気になるものがあれば随時連携させていただきます🙇";
+ok("q672 一緒に見てみて・随時連携＝保留", has(T(q672), "considering"), J(T(q672)));
+ok("q576 後ほど確認致します＝保留", J(T("ありがとうございます。\n後ほど確認致します。")) === J(["considering"]), J(T("ありがとうございます。\n後ほど確認致します。")));
+ok("相方と話してみます（f2967621）", has(T("ありがとうございます！\n相方と話してみますm(_ _)m"), "considering"));
+ok("親に確認を取ります（af78236a）", has(T("初期費用出してくれる親に確認を取りますので、もう少しお待ちください"), "considering"));
+ok("相談した結果は保留にしない（7404aa41 12/18）", !T("お世話になっております。\n妻と相談した結果、レジディア都島Ⅱが1番気になります。\n急ですが明日は内見可能でしょうか？").includes("considering"));
+ok("こちらへの相談の頼みは保留にしない", !T("審査について相談させてください").includes("considering"));
+const q553 = "クリーニング代は記載がないように思えたのですが、別途かかることはありますか？\n仕事に戻らないと行けないので、後ほどご連絡させていただきます。";
+ok("q553 送った資料の費用の確かめ＋後で連絡", has(T(q553, { estimateSent: true }), "cost_confirm_sent", "considering"), J(T(q553, { estimateSent: true })));
+ok("q637 絵文字つきのお礼", J(T("ありがとうございます😭")) === J(["ack_thanks"]));
+ok("q667 はーい", J(T("はーい")) === J(["ack_thanks"]));
+for (const a of ["宜しくお願いいたします(Brown bow)", "よろしくお願いします🙇🏻‍♀️⸒⸒", "有難う御座います。", "とっても助かります！！\nこちらこそ引き続き\n宜しくお願い致します(よろしく)", "かしこまりました🫡 ありがとうございます！", "(emoji)"]) ok("了承だけ: " + a, J(T(a)) === J(["ack_thanks"]), J(T(a)));
+ok("ackForm は絵文字・LINE の絵文字の名前・顔文字を外す", ackForm("お願いします🙇🏻‍♀️ m(_ _)m (Brown bow)") === "お願いします", ackForm("お願いします🙇🏻‍♀️ m(_ _)m (Brown bow)"));
+ok("q664 他にあったりしませんか＝条件", has(T("ありがとうございます。\n大国町の1DKで白基調のお部屋他にあったりしませんか？"), "conditions"));
+ok("他にもありますか（3623ee42）", has(T("他にもありますか？"), "conditions"));
+ok("他に何か必要な書類は＝条件にしない", !T("他に何か必要な書類はありますか？").includes("conditions"));
+ok("q554 いつあきますか＝空き", has(T("ハイラインっていつあきますか？？\n8日って厳しいですか？"), "availability", "viewing_time"));
+ok("何人待ち＝空き・申込の番手（KB ec545624）", has(T("13階は何人待ちですか？"), "availability"));
+ok("q670 候補からは外れます＝見送り", has(T("サンコーポラスに関しては立地があまり良くないイメージなのと礼金があるので候補からは外れます。"), "decline"));
+ok("2件はパスします（7d5c6008）", has(T("こちらの2件はパスします。"), "decline"));
+// 他の方の申込を、お客様自身の申込・申込の段と読んでいた行を手で直した（b474e476・ec545624）
+const b474 = items.find((x) => x.id.startsWith("b474e476"));
+ok("b474e476 はお客様の申込を前提にしない", !!b474 && !b474.requires.includes("applied") && !b474.stages.includes("applying") && b474.excludes.includes("applied"), J(b474));
+const q671Sit = turnSituationOf({ text: "ありがとうございます！\n内覧も可能でしょうか？", estimateSent: true, propertiesSent: 2, status: "hearing" });
+ok("q671 内覧の頼みに b474e476 が当たる", !!b474 && !!matchOne(b474, q671Sit), J(q671Sit.triggers));
+ok("申込の後の番には b474e476 を当てない", !!b474 && !matchOne(b474, turnSituationOf({ text: "内覧も可能でしょうか？", status: "applying" })));
+const ec54 = items.find((x) => x.id.startsWith("ec545624"));
+ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 && ec54.triggers.includes("availability") && !ec54.stages.includes("applying"), J(ec54));
+}
+
+// ── 2026-12-24 作業員W2（#21114 KB ffd6a7c2・根本①「決めたのに届いていない」）: 押さえの頼み・申込の頼みの話し言葉・札の段 ──
+{
+  const TR = (t: string, f: Parameters<typeof triggersOf>[1] = {}) => triggersOf(t, f);
+  // 押さえ（hold_ask）: 30日の実物の言い方を作った文で（物件名は作り物）
+  for (const t of ["テストハイツ押さえといて欲しいです！", "次出てきたらすぐに押さえといて欲しいです。", "こちらで一度仮押さえなど出来ますでしょうか？", "キャンセルするかもしれないのですが、おさえてもよいですか？",
+    "302号室抑えておいていただいてもよろしいでしょうか？", "この部屋押さえられますか？", "このお部屋押さえることってできるんですか", "こちら抑えてもらうことできますか？", "押さえていただくとしたらどれくらいの期間となりますか？"])
+    ok(`押さえの頼み・問い「${t}」＝hold_ask`, TR(t).includes("hold_ask"), JSON.stringify(TR(t)));
+  for (const t of ["初期費用はこれ以上抑えられないですか？", "家賃抑えて、築年をもう少し古めでもって感じでいけますかね？", "初期費用25万以内には抑えたいのでほかの物件探します", "もうちょい都心から離れたら家賃抑えられますかね？",
+    "⑦初期費用ご予算\n極力抑えたいです。", "⑦【初期費用の予算】\n現時点では未定です。\nできるだけ抑えたいと考えています。", "家賃なるべくおさえたくて、管理費込みで8.5万以内", "ここなら礼金なしですし、初期費用抑えれたりしませんか？"])
+    ok(`費用を抑える言い方は押さえにしない「${t.replace(/\n/g, "／")}」`, !TR(t).includes("hold_ask") && !TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  ok("holdAsk: 漢字の抑えは前の文の費用を見る", !holdAsk("できるだけ抑えてもらえると助かります", "⑦初期費用ご予算") && holdAsk("できるだけ抑えてもらえると助かります", "ありがとうございます！") && holdAsk("302号室抑えておいていただけますか", "ありがとうございます！"));
+  ok("holdAsk: ひらがな・押さえは前の文の費用を見ない（部屋の確保の言い方）", holdAsk("おさえてもよいですか？", "初期費用も教えてください"));
+  ok("holdAsk: 願いの形（抑えたい）は部屋を指す語がある時だけ", !holdAsk("なるべく抑えたいです") && holdAsk("この部屋押さえたいです"));
+  // 申込の頼み（apply_intent）: 話し言葉を足し、前の頼み・他の人の申込は入れない
+  for (const t of ["テストハイツの入居申し込みお願いできますでしょうか。", "念の為テスト北も2番手で申し込みお願いしてもよろしいでしょうか？", "こちらの物件で申し込み進めていただきたいです！", "空室に変わることがあれば、すぐ申し込みしたいです",
+    "テスト南2番手で申し込みだけお願いしたいです", "一旦テスト東の申し込みお願いいたします！", "そちら申し込みお願いしたいです！", "では先に契約進めたいと思います！", "こちらにしたいのですが、審査できますか？", "そちら申し込みたいです！"])
+    ok(`申込の頼み「${t}」＝apply_intent`, TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  for (const t of ["テストハイツの入居申し込みもお願いしておりましたが、こちらの進捗はいかがでしょうか。", "101も前回一番手の申し込み入ってると伺ってたのですが、空室なのでしょうか？", "管理会社様からの講座申し込みのメールが届きました",
+    "707号室にお申し込みしましたが、708号室も空き部屋と記載がございます。", "申し込みのご連絡ありがとうございました", "1番手でお申し込みして頂きましたが、日にちが空いてしまっているので", "火災保険について申し込みの案内が届いております"])
+    ok(`申込の意思でない「${t}」`, !TR(t).includes("apply_intent"), JSON.stringify(TR(t)));
+  ok("押さえは申込の意思（apply_intent）に入れない（申込したいの決めを押さえの番に当てない）", !TR("テストハイツ押さえといて欲しいです！").includes("apply_intent"));
+  ok("内覧の語がある申込の言い方は今まで通り申込にしない", !TR("2番手の申し込みでも良ければ内見に行きたいです").includes("apply_intent"));
+  // 札 ffd6a7c2: きっかけ hold_ask・段は申込の前（#21114 は proposing の番の「押さえといて欲しい」）
+  const cards = ((sitsJson as { items?: KbSituation[] }).items ?? []);
+  const ffd = cards.find((x) => x.id.startsWith("ffd6a7c2"));
+  ok("ffd6a7c2 のきっかけは hold_ask・段は hearing／proposing／viewing", !!ffd && JSON.stringify(ffd.triggers) === '["hold_ask"]' && JSON.stringify(ffd.stages) === '["hearing","proposing","viewing"]', JSON.stringify(ffd));
+  const t21114 = turnSituationOf({ text: "テストハイツ押さえといて欲しいです！", estimateSent: true, propertiesSent: 1, status: "proposing" });
+  ok("#21114 の形（proposing の押さえの頼み）に ffd6a7c2 が当たる", !!ffd && !!matchOne(ffd, t21114) && matchKbSituations(cards.filter((x) => !x.general), t21114, 3).some((m) => m.id === ffd.id), JSON.stringify(t21114.triggers));
+  ok("ffd6a7c2 は申込の頼み（押さえでない）には当てない", !!ffd && !matchOne(ffd, turnSituationOf({ text: "そちら申し込みお願いしたいです！", status: "proposing" })));
+  ok("ffd6a7c2 は申込の後の段には当てない", !!ffd && !matchOne(ffd, turnSituationOf({ text: "この部屋押さえられますか？", status: "applying" })));
+  // 他の札に hold_ask を足す時は 30日の当て（引かれる番・誤って引く物）を見てからここも直す（--structure の付け直しで知らずに増えるのを止める）
+  ok("hold_ask を持つ札は ffd6a7c2 だけ（他の札は今まで通り）", cards.filter((x) => x.triggers.includes("hold_ask" as never)).map((x) => x.id.slice(0, 8)).join() === "ffd6a7c2");
+  // 段の前進（forwardStageOk・既定 off）
+  const apCard: KbSituation = { id: "ap", general: false, about: "handling", match: "any", triggers: ["apply_intent"], qualifiers: [], stages: ["applying"], requires: [], excludes: [], knower: "any", action: "reply", aix: null, summary: "" };
+  const apTurn = turnSituationOf({ text: "そちら申し込みお願いしたいです！", status: "proposing" });
+  ok("段の前進は既定で使わない（旧の厳しさのまま）", !matchOne(apCard, apTurn) && !!matchOne(apCard, apTurn, { forwardStage: true }));
+  ok("段の前進: 札が同じきっかけを持つ時だけ", !forwardStageOk({ ...apCard, triggers: ["screening_concern"] }, apTurn) && forwardStageOk(apCard, apTurn));
+  ok("段の前進: 前の段へ戻さない（契約の段の番に申込の段の札）", !forwardStageOk(apCard, { stage: "contract", triggers: ["apply_intent"] }) && !forwardStageOk({ ...apCard, stages: ["proposing"] }, { stage: "applying", triggers: ["apply_intent"] }));
+  ok("段の前進は申込の意思だけ（内覧は 34問の比べで外した）", JSON.stringify(FORWARD_STAGE) === '{"apply_intent":"applying"}');
+  ok("hold_ask は語彙にある（Haiku の札付けと番の読みが同じ語彙）", TRIGGER_KEYS.includes("hold_ask" as never));
+}
+
+// 2026-12-24 W2（統括役 12/24）: 状況で引いた P1 の題は切らずに 160 字まで・P0 と sit の無い枠は今まで通り
+{
+  const longRule = "【決定】会社の事実を4つ足す: 他社で内覧した物件も弊社で申込できる・学生名義は可 — 聞かれた時だけ";
+  ok("sitTitleOf: 「 — 」の後ろ（決まりの後ろ半分）も残す", sitTitleOf(longRule) === longRule);
+  ok("sitTitleOf: 空白はまとめる", sitTitleOf("【決定】A\n  B — C") === "【決定】A B — C");
+  const t200 = "あ".repeat(200);
+  ok("sitTitleOf: 160 字を超える題は 159 字＋…", sitTitleOf(t200).length === SIT_TITLE_MAX && sitTitleOf(t200).endsWith("…") && SIT_TITLE_MAX === 160);
+  ok("sitTitleOf: 160 字ちょうどは切らない", sitTitleOf("い".repeat(160)) === "い".repeat(160));
+  const mk = (id: string, title: string, priority: number, sit?: string) => ({ id, title, insight: "本文", priority, ...(sit ? { sit } : {}) });
+  const b = renderPulledBlock("question", [mk("p0", "原則の題 — 後ろ", 0), mk("s1", longRule, 1, "question"), mk("w1", "【決定】見積の依頼の番は約束の返信 — 後で AIX", 1)], null);
+  ok("状況の枠: 題を切らずに出す（当たりつき）", b.includes(`- ${longRule}（当たり: question）`), b);
+  ok("sit の無い枠は今まで通り「 — 」の前だけ", /^- 【決定】見積の依頼の番は約束の返信$/m.test(b), b);
+  ok("P0 は今まで通り題 150 字（「 — 」も残る）", b.includes("- ★原則の題 — 後ろ"), b);
+  ok("本文は描かない（状況の枠も）", !b.includes("本文"), b);
+}
+// 2026-12-24 W2: 子の行の本文から親の題を外す（⚠ 本文は描かないので今は材料に効かない備え）
+{
+  const kid = "他社で契約決定はお礼で終える（親 2845c395「【決定】他社との比べの返し方: 他社の見積が安い→AIX【初期費用について】から送る／『なぜ安い』の説明も AIX【初期」の決まりの1つ。竹内さんの言葉と理由は親の本文）";
+  ok("childBodyOf: 親の題を外して子の本文だけ", childBodyOf(kid) === "他社で契約決定はお礼で終える");
+  const kid2 = "竹内さんの決定（10/08）:7階以上の部屋は虫が出にくい（基本的に）（親 79cf95c8「竹内さんの決定（10/08）: 会社の事実」の決まりの1つ。竹内さんの言葉と理由は親の本文）";
+  ok("childBodyOf: 子の本文の中の（）は残す・親の「」の中の（）で止まらない", childBodyOf(kid2) === "竹内さんの決定（10/08）:7階以上の部屋は虫が出にくい（基本的に）", childBodyOf(kid2));
+  ok("childBodyOf: 親の無い本文はそのまま・null は空", childBodyOf("決まりの本文（例: 他社）") === "決まりの本文（例: 他社）" && childBodyOf(null) === "");
+  ok("childBodyOf: 札の中の「親 xxxxxxxx」（「」の無い書き方）は外さない", childBodyOf("札「竹内さんの決定」＋場面の札・P1・親 2e164f41）。続き") === "札「竹内さんの決定」＋場面の札・P1・親 2e164f41）。続き");
+  ok("PARENT_REF_RE は g（全部外す）", PARENT_REF_RE.flags.includes("g"));
+  const prow = (id: string, title: string, insight: string, priority: number, created_at: string): RagRow => ({ id, title, insight, tags: priority === 0 ? ["AIX", "判断"] : ["竹内さんの決定"], is_current: true, created_at, priority } as unknown as RagRow);
+  const rs: RagRow[] = [prow("p0x", "★原則", "原則の本文（親 aaaaaaaa「親の題」の決まりの1つ）", 0, "2026-10-01"), prow("kid", "【決定】他社で契約決定はお礼で終える", kid, 1, "2026-10-21")];
+  const sm = new Map<string, KbSituation>([["kid", { ...base, id: "kid", triggers: ["cost_confirm_sent"], requires: ["estimate_sent"], knower: "materials", action: "reply" }]]);
+  const got = pickPulledRows(rs, "cost", "x", "2026-12-24T00:00:00Z", { situation: turn47, sits: sm });
+  const k = got.find((r) => r.id === "kid");
+  ok("状況の枠の行: 本文は子の本文だけ（親の題を運ばない）", !!k && k.insight === "他社で契約決定はお礼で終える" && !!k.sit, JSON.stringify(got));
+  ok("P0 の行の本文は今まで通り（外さない）", got.find((r) => r.id === "p0x")?.insight.includes("（親 aaaaaaaa") === true, JSON.stringify(got));
+}
+// ── 2026-12-24 作業員W2（統括役の頼み・BRAIN_PRIORITY_KB_SITUATION の下だけ）: 申込の後の段の画像は、文が物件を指す時だけ物件の持ち込み ──
+//   30日の実物: 申込の後の画像の番 235 は 書類・支払い・審査の問いが多く、aa2c50ef（送った物件を送り返した）・fd38ad9a（送った物件は物件確認した）が場面違いに当たっていた。
+//   文は作り物（お客様の文は入れない）
+{
+  const TR = (t: string, f: Parameters<typeof triggersOf>[1] = {}) => triggersOf(t, f);
+  const PS = "property_share";
+  ok("申込の後（審査中）: 書類の文＋画像は持ち込みにしない", !TR("在籍証明書を送ります。これで大丈夫でしょうか？", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後（申込中・契約）も同じ", !TR("支払いの明細です", { hasImage: true, status: "applying" }).includes(PS as never) && !TR("支払いの明細です", { hasImage: true, status: "contract" }).includes(PS as never) && !TR("支払いの明細です", { hasImage: true, status: "applied" }).includes(PS as never));
+  ok("申込の後でも、文が物件を指せば持ち込み（部屋・間取り）", TR("この部屋の間取りの寸法を教えてください", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも、内覧の話の画像は持ち込み", TR("明日の内覧ですがこちらで合ってますか？", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも「上記2件」（件の数）は持ち込み", TR("上記2件はペット不可でした", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の後でも URL は持ち込み（文の型は段で変えない）", TR("https://example.com/room/1", { status: "screening" }).includes(PS as never));
+  ok("申込の後・画像だけ（文なし）は持ち込みにしない", !TR("", { hasImage: true, status: "screening" }).includes(PS as never));
+  ok("申込の前の段は今まで通り: 画像だけでも持ち込み", TR("", { hasImage: true, status: "proposing" }).includes(PS as never) && TR("", { hasImage: true, status: "hearing" }).includes(PS as never) && TR("", { hasImage: true }).includes(PS as never));
+  ok("申込の前の段は今まで通り: 書類の語があっても画像は持ち込み", TR("在籍証明書を送ります", { hasImage: true, status: "viewing" }).includes(PS as never));
+  ok("段の分からない番（status なし）は今まで通り", TR("支払いの明細です", { hasImage: true }).includes(PS as never) && TR("支払いの明細です", { hasImage: true, status: null }).includes(PS as never));
+  ok("文の中の [画像] も同じ扱い（書類）", !TR("[画像]\n在籍証明書を送ります", { status: "screening" }).includes(PS as never));
+  ok("文の中の [画像] の読みに物件の語があれば持ち込み", TR("[画像] 【物件情報画面】\n家賃7.5万円\nこちらの初期費用いくらですか？", { status: "screening" }).includes(PS as never));
+  ok("imageCountsAsPropertyShare: 段の境目", imageCountsAsPropertyShare("", "proposing") && imageCountsAsPropertyShare("", "viewed") && !imageCountsAsPropertyShare("", "screening") && !imageCountsAsPropertyShare("", "closed") && imageCountsAsPropertyShare("", "unknown_status"));
+  ok("stageOfStatus の後の段（申込中・審査中・契約）", ["applying", "applied", "screening"].every((x) => stageOfStatus(x) === "applying") && ["contract", "contracted", "closed"].every((x) => stageOfStatus(x) === "contract"));
+  // 番の状況（turnSituationOf）が段を triggersOf に渡す
+  const docTurn = turnSituationOf({ text: "在籍証明書を送ります。これで大丈夫でしょうか？", hasImage: true, propertiesSent: 3, status: "screening" });
+  ok("turnSituationOf: 審査中の書類の番に property_share が無い", !docTurn.triggers.includes(PS as never), JSON.stringify(docTurn.triggers));
+  const shareTurn = turnSituationOf({ text: "", hasImage: true, propertiesSent: 3, status: "proposing" });
+  ok("turnSituationOf: 提案中の画像だけの番は property_share", shareTurn.triggers.includes(PS as never), JSON.stringify(shareTurn.triggers));
+  // 実際の札で: 送った物件を送り返した（aa2c50ef）・物件確認した（fd38ad9a）
+  const cards = ((sitsJson as { items?: KbSituation[] }).items ?? []);
+  for (const id of ["aa2c50ef", "fd38ad9a"]) {
+    const c = cards.find((x) => x.id.startsWith(id));
+    ok(`${id}: 提案中の画像の番には当たる`, !!c && !!matchOne(c, shareTurn), JSON.stringify(c?.triggers));
+    ok(`${id}: 審査中の書類の画像の番には当てない`, !!c && !matchOne(c, docTurn));
+    ok(`${id}: 審査中でも部屋を指す画像の番には当たる`, !!c && !!matchOne(c, turnSituationOf({ text: "この部屋の間取りの寸法を教えてください", hasImage: true, propertiesSent: 3, status: "screening" })));
+  }
+}
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }

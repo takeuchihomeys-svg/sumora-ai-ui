@@ -15,11 +15,33 @@ import { materialClashDigest } from "./material-clash";
 import { situationNowDigest } from "./situation-now";
 import { routeDigestOn, routeDigestOf } from "./apply-route-next";
 import { parseActionLedgerDigest } from "./action-ledger-digest";
+import { conductorDecisionDigest } from "./conductor-decision"; // 2026-12-25 作業員W2（統括の判断書 v1 の短い形 cdv）
 import { checkTagDigestStr } from "./check-tag";
+import { ds0FromMarks } from "./first-contact-ds0"; // 2026-12-24 作業員W2（統括役・#1496）: 初回の守りが上書きする前の出所
 
 /** 2026-11-11 作業員1（A1 ③）: 自己申告の鍵の印を digest に残すか（記録だけ・既定 off） */
 export function materialSideShadowOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.BRAIN_MATERIAL_SIDE_SHADOW ?? "").trim().toLowerCase() !== "off"; // 2026-11-11 既定 on（記録だけ・判断は変えない・統括役の OK・止める =off）
+}
+
+/**
+ * 2026-12-28 作業員W2（台帳 #2025 ③・統括役 12/28 16時台「send_combo も同じ型なら、同じ1行に入れて束ねてください（1つの鍵で済まない時は、次の手に分けてください）」）:
+ *   組の表の選び（meta.send_combo・app/lib/send-combo-table.sendComboRecord）を digest の1語に。「組|型の頭|手がかりの字#行」（例 rq|T11|fh#0・24字まで・本文ではない）。
+ *   組と型の頭は send_combo.digest（sendComboDigest の形）のまま。手がかりは true の物だけ1字ずつ（並びはこの表の順・無ければ -）。行は表 SEND_COMBO_ROWS の並びの番号。
+ *   順の文・間・なぜは行から引ける（同じ表）・aixKind は判断の AIX の種類から読める＝写さない。形が違えば null（落とさない・書かない）
+ */
+export const SEND_COMBO_CUE_LETTERS: ReadonlyArray<readonly [string, string]> = [
+  ["firstContact", "f"], ["hearing", "h"], ["resultReady", "r"], ["badNews", "b"], ["openPromise", "o"], ["twoOpenPromises", "w"], ["multiTopics", "m"], ["broughtUnchecked", "u"],
+];
+export function sendComboDigestWordOf(v: unknown): string | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const d = typeof o.digest === "string" ? o.digest.trim() : "";
+  if (!/^[a-z0-9]{1,3}\|[A-Za-z0-9*-]{1,8}$/.test(d)) return null;
+  const cues = o.cues && typeof o.cues === "object" && !Array.isArray(o.cues) ? (o.cues as Record<string, unknown>) : {};
+  const letters = SEND_COMBO_CUE_LETTERS.filter(([k]) => cues[k] === true).map(([, c]) => c).join("");
+  const row = typeof o.row === "number" && Number.isInteger(o.row) && o.row >= 0 && o.row < 100 ? `#${o.row}` : "";
+  return `${d}|${letters || "-"}${row}`.slice(0, 24);
 }
 
 export type BrainDecisionLedgerCols = { building_key: string | null; room_no: string | null; scene_key: string | null; brain_version: string | null };
@@ -78,10 +100,25 @@ export function brainDecisionDigestExtra(meta: Record<string, unknown>, env: Rec
   // 2026-11-06 作業員4（弱い所 306）: 2択の印は tw（旧は tc=true で、turn_contract の道の数え digest.tc「n:rXpYaZnW」を上書きしていた）。読む側は tw か旧の tc===true
   // 2026-11-11 作業員4（CONDUCTOR_NEAR_OPINION 既定 on の1週間の見張り）: 入口の意見の1語（"返信/promise_make:30:0.93" / "-"・束の数）。毎朝、意見が出た番の割合とスタッフの一手との当たりを数える
   if (typeof meta.near_opinion === "string" && meta.near_opinion) (out as Record<string, unknown>).nop = meta.near_opinion.slice(0, 60);
+  // 2026-12-26 作業員W1（#1789・記録だけ）: nop が "timeout" の番の先に終えた側（noe＝clock 時計／cut・sit・emb・rpc・err 読みが空で返した理由／unk）。nop は変えない＝今の時間切れの数は同じ
+  if (typeof meta.near_opinion_end === "string" && meta.near_opinion_end) (out as Record<string, unknown>).noe = meta.near_opinion_end.slice(0, 8);
   if (meta.two_choice_mode === true) (out as Record<string, unknown>).tw = true;
   if (meta.pending_pickup === true) out.pp = true;
+  // 2026-12-25 作業員W2（統括役の決め (a)・統括の判断書 v1）: 判断書の短い形（選んだ手・順位・候補・地図／AIX の統括と合うか・駅・場面・開いている約束・本文なし）。毎朝の1行（conductor-decision-load）が読む・記録だけ
+  { const cdv = conductorDecisionDigest(meta.conductor_decision); if (cdv) (out as Record<string, unknown>).cdv = cdv; }
+  // 2026-12-24 作業員W2（統括役・#1496 の件数の直し）: 初回の守り（guard:first_contact）が ds を上書きする前の出所（印 ds0:<出所> から・記録だけ・ds の形は変えない）。
+  //   ds だけで決め打ちを数えると初回の番が隠れた（90日 2番）。数え方は scripts/audit-guard-hidden-source.ts（sourceBeforeGuard）
+  { const d0 = ds0FromMarks(meta.material_marks); if (d0) (out as Record<string, unknown>).ds0 = d0; }
   if (typeof meta.checkpoint_stage === "string" && meta.checkpoint_stage.trim()) out.cp = meta.checkpoint_stage.trim().slice(0, 20);
   if (typeof meta.closing_strategy === "string" && meta.closing_strategy.trim()) out.cs = meta.closing_strategy.trim().slice(0, 60);
+  // 2026-12-28 作業員W2（台帳 #2025 ②・統括役 12/28 16時台「② の案（digest.aat）: 作ってください」）: AIX を送った直後に続けて送るテンプレの名前（meta.after_aix_template・
+  //   40字まで・本文ではない）を aat に。返信＋AIX の当たりの数え（scripts/map-tree-both-hit.ts）が digest->>aat で読む。記録だけ・off は digest が1字も変わらない
+  // 2026-12-29 作業員W2（#2025 の済みの線「既定 on」）: 既定 all（名簿と同じ値・本番は表で 12/28 19時台から all）。止める: =off／_STAGE=off／表の off。
+  //   名前が入るのは、ほぼ物件を送る AIX の番だけ（試験の録音 12/09〜12/29: OpenAI は property_send 16/18・ほかの AIX の種類 1/52（条件ヒアリング 1）＝null が多いのは正しい形）
+  if (typeof meta.after_aix_template === "string" && meta.after_aix_template.trim() && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL)) (out as Record<string, unknown>).aat = meta.after_aix_template.trim().slice(0, 40);
+  // 2026-12-28 作業員W2（台帳 #2025 ③）: 組の表の選び（meta.send_combo・SEND_COMBO_TABLE 既定 shadow）も meta にしか無く次の番で消える＝aat と同じ型。aat の鍵には入らないので
+  //   次の手の鍵 cmb（sendComboDigestWordOf・24字まで）に分け、スイッチは aat と同じ（束ねる）。返信＋AIX の当たりの数えが digest->>cmb で読む。記録だけ・off は digest が1字も変わらない（既定 all は aat と同じ 12/29）
+  if (meta.send_combo && stagedOn("BRAIN_DIGEST_AFTER_AIX_TEMPLATE", env, STAGE_ALL)) { const cmb = sendComboDigestWordOf(meta.send_combo); if (cmb) (out as Record<string, unknown>).cmb = cmb; }
   // 2026-10-28 作業員5: ブレインの今の状況（turn_contract.situation）は記録に残っていなかった＝AIX の文の試験（exam-aix-text --snap）で
   //   その番の状況を写せず、AIX_CONTRACT_SITUATION を測れなかった。80字だけ残す（記録だけ・判断は変えない）。入れる BRAIN_DIGEST_SITUATION=on（既定 off）
   if (brainDigestSituationOn(env)) {

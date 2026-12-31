@@ -8,7 +8,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyOff, hasName, recordOnlyLine, shadowStageLine, nightProposal, offHeadline, proposalToNightPlan, worthOrderOff, OFF_KIND_JA, type OffKind, type OffRow, type OffVerdict, type NightProposal } from "./lib/off-backlog";
+import { classifyOff, hasName, recordOnlyFor, shadowStageLine, nightProposal, offHeadline, proposalToNightPlan, worthOrderOff, rollingStageOf, OFF_KIND_JA, type OffKind, type OffRow, type OffVerdict, type NightProposal } from "./lib/off-backlog";
 import { loadOffPass } from "./lib/exam-worth";
 import { BASELINE_DIR } from "./lib/brain-exam-baseline";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -57,11 +57,14 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const isOn = (sw: string) => {
     const st = ovMap.get(sw);
     if (st != null) return /^(?:all|on)$/i.test(st);
-    if (staged.has(sw)) return staged.get(sw) !== "off" || defaultOn(sw, code);
+    if (staged.has(sw)) return (staged.get(sw) !== "off" && staged.get(sw) !== "pct") || defaultOn(sw, code);
     return defaultOn(sw, code);
   };
+  // 2026-12-24 W1（統括役の頼み）: 段の表の pct:N（本番で段上げの途中）は off 残りに数えない＝別の分け rolling（名簿の既定が pct の時も）
+  const rollingOf = (sw: string) => { const st = ovMap.get(sw); if (st != null) return rollingStageOf(st); return staged.get(sw) === "pct" ? "pct（名簿の既定）" : null; };
   const lines = files.flatMap((f) => f.split(/\r?\n/));
-  const recordOnlyInCode = (sw: string) => lines.some((l) => l.includes(sw) && hasName(l, sw) && recordOnlyLine(l));
+  // 2026-12-24 W1（統括役 12/24）: 名前と「記録だけ」が同じ行にあるだけで数えない＝その「記録だけ」がこのスイッチの効き目の事か（印の注・別のスイッチの事は除く・lib/off-backlog.recordOnlyFor）
+  const recordOnlyInCode = (sw: string) => lines.some((l) => l.includes(sw) && recordOnlyFor(l, sw));
   const shadowStageInCode = (sw: string) => lines.some((l) => l.includes(sw) && hasName(l, sw) && shadowStageLine(l));
   const root = examCacheRoot();
   const qdir = join(root, "exam-queue");
@@ -106,8 +109,8 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const inTable = (sw: string) => { const mk = targetMarkOf(sw); return OWN_ROWS.some((r) => hasName(r.name, sw) || (!!mk && r.mark === mk)) || CONDUCTOR_DUTY.some((d) => ((d as { parts?: readonly string[] }).parts ?? []).includes(sw)); };
   const off = loadOffPass(BASELINE_DIR, now);
   const verified = (() => { try { const j = JSON.parse(readFileSync("scripts/lib/off-backlog-verified.json", "utf8")) as Record<string, unknown>; delete j._note; return j as Record<string, { kind: "record_only" | "shadow"; why: string }>; } catch { return {}; } })();
-  const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, recordOnlyInCode, shadowStageInCode, verified, markOf: targetMarkOf, effOf, off, spec, leavesOf, leafMiss, inTable })).sort(worthOrderOff);
-  const counts = { stop: 0, record_only: 0, shadow: 0, needs_exam: 0, already_on: 0, no_switch: 0 } as Record<OffKind, number>;
+  const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, rollingOf, recordOnlyInCode, shadowStageInCode, verified, markOf: targetMarkOf, effOf, off, spec, leavesOf, leafMiss, inTable })).sort(worthOrderOff);
+  const counts = { stop: 0, record_only: 0, shadow: 0, needs_exam: 0, already_on: 0, no_switch: 0, rolling: 0 } as Record<OffKind, number>;
   for (const v of verdicts) counts[v.kind]++;
   const day = jstDay(now);
   const proposal = nightProposal(verdicts, { capUsd: o.capUsd, maxExams: o.maxExams, day });
@@ -139,15 +142,15 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
       } catch { /* 読めない */ }
     }
   }
-  return { verdicts, counts, proposal, day, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
+  return { verdicts, counts, proposal, day, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length - counts.rolling, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
 }
 
 export function offBacklogLines(r: OffBacklog, top = 10): string[] {
   const c = r.counts;
   const out = [
-    `### 芯: 作り終えて off のまま（台帳 built_off ${r.verdicts.length}・${(["record_only", "shadow", "needs_exam", "stop"] as OffKind[]).map((k) => `${OFF_KIND_JA[k]} ${c[k]}`).join("・")}・${OFF_KIND_JA.already_on} ${c.already_on}・${OFF_KIND_JA.no_switch} ${c.no_switch}）`,
+    `### 芯: 作り終えて off のまま（台帳 built_off ${r.verdicts.length}・${(["record_only", "shadow", "needs_exam", "stop"] as OffKind[]).map((k) => `${OFF_KIND_JA[k]} ${c[k]}`).join("・")}・${OFF_KIND_JA.already_on} ${c.already_on}・${OFF_KIND_JA.no_switch} ${c.no_switch}・${OFF_KIND_JA.rolling} ${c.rolling}）`,
   ];
-  for (const k of ["record_only", "shadow", "needs_exam", "stop", "already_on"] as OffKind[]) {
+  for (const k of ["record_only", "shadow", "needs_exam", "stop", "already_on", "rolling"] as OffKind[]) {
     const vs = r.verdicts.filter((v) => v.kind === k).slice(0, top);
     if (!vs.length) continue;
     out.push(`- ${OFF_KIND_JA[k]}（上位 ${vs.length}）: ${vs.map((v) => `#${v.row.id} ${v.row.switch_name}${v.prodMiss || v.room ? `（${v.prodMiss ? `本番の外れ ${v.prodMiss}・` : ""}余地 ${v.room}）` : ""}${v.inTable ? "" : "［表に無い］"}`).join("・")}`);

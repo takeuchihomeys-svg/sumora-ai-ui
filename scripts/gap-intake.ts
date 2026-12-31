@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { asksGapsForIntake } from "./lib/asks-gap-subdivide";
 import { gapsFromExamLessons, gapsFromChain, gapsFromSceneTree, gapsFromAixAsReply, gapsFromConductorCheck, gapsFromFoundGapRows, gapsFromPromiseLife, gapsFromSceneGrid, gapsFromDutyCoverage, intakeOf, appendHistory, intakeMorningLine, type LedgerRowLite, type GapHistory } from "./lib/gap-intake";
 import type { Gap } from "./lib/gap-types";
@@ -61,7 +62,8 @@ const latest = (re: RegExp) => { try { return readdirSync(M).filter((f) => re.te
   if (process.argv.includes("--db")) {
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-    const { data } = await sb.from("work_items").select("id, title, stage, switch_name, origin").in("stage", ["todo", "building", "built_off", "testing", "passed", "on", "blocked", "waiting_owner"]).limit(2000);
+    // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（開いた行 890＝もうすぐ 1,000 を超える）
+    const { data } = await fetchAllRowsResult<LedgerRowLite & { origin?: string | null }>((a, b) => sb.from("work_items").select("id, title, stage, switch_name, origin").in("stage", ["todo", "building", "built_off", "testing", "passed", "on", "blocked", "waiting_owner"]).order("id").range(a, b), { label: "gap-intake work_items", enabled: true });
     ledger = (data ?? []) as LedgerRowLite[];
     // 2026-11-30 残りの口（夜だけ）: ①self-improve が足した found_gap の台帳の行 ②約束の一生の段の数 ③土台×場面の表で決まりが0の欄 ④受け持ち表の抜け（A の関数がある時だけ）
     parts.push(...gapsFromFoundGapRows(((data ?? []) as Array<LedgerRowLite & { origin?: string | null }>).filter((r) => r.origin === "found_gap"), day));

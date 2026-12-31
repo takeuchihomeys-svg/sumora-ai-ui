@@ -121,8 +121,9 @@ ok("鍵の要る読みの対象", keyedTarget(base + "rpc/match_conductor_focus"
       const pend = JSON.parse(readFileSync(join(pdir, files[0]), "utf8")) as { body: string };
       const pb = JSON.parse(pend.body) as Record<string, unknown>;
       ok("配線: 頼みは元の会話を外し元の番より前で残る（夜の台本はこの形で読む）", files.length === 1 && pb.p_exclude_conv === turn.conv && pb.p_before === turn.at);
-      const k1 = keyedKey("https://x.supabase.co/rest/v1/rpc/match_conductor_focus", "POST", leakSafeKeyedBody("match_conductor_focus", fb, turn), ["yuma3", "pc-yuma"], "q371");
-      ok("配線: 頼みのファイル名は外した形の鍵（外す前の古い控えには当たらない）", files[0] === `k-${k1}.json` && k1 !== keyedKey("https://x.supabase.co/rest/v1/rpc/match_conductor_focus", "POST", fb, ["yuma3", "pc-yuma"], "q371"));
+      // 2026-12-25 作業員W2（#1698 ②）: 既定はレーンに依らない鍵（候補の先頭）。外した形の鍵であること（外す前の古い控えには当たらない）は同じ
+      const k1 = keyedKeyCandidates("https://x.supabase.co/rest/v1/rpc/match_conductor_focus", "POST", leakSafeKeyedBody("match_conductor_focus", fb, turn), ["yuma3", "pc-yuma"], "q371")[0];
+      ok("配線: 頼みのファイル名は外した形の鍵（外す前の古い控えには当たらない）", files[0] === `k-${k1}.json` && k1 !== keyedKeyCandidates("https://x.supabase.co/rest/v1/rpc/match_conductor_focus", "POST", fb, ["yuma3", "pc-yuma"], "q371")[0] && k1 !== keyedKey("https://x.supabase.co/rest/v1/rpc/match_conductor_focus", "POST", fb, ["yuma3", "pc-yuma"], "q371"));
     } finally { globalThis.fetch = orig2; rmSync(dir2, { recursive: true, force: true }); }
   }
   // 2026-11-27 前の包みの印を写す（写さないと別クラウドの包みが一番外に包み直し、録音の名札が付かなくなる）
@@ -152,14 +153,15 @@ ok("鍵の要る読みの対象", keyedTarget(base + "rpc/match_conductor_focus"
     ok("レーン: 問題が違えば先頭の鍵も違う", c2[0] !== keyedKeyCandidates(u, "POST", bodyOf("pc2"), ids, "q098")[0]);
     ok("レーン: 問題が分からない時は今まで通りの1つだけ", JSON.stringify(keyedKeyCandidates(u, "POST", bodyOf("pc2"), ids, null)) === JSON.stringify([keyedKey(u, "POST", bodyOf("pc2"), ids, null)]));
     ok("レーン: 条件の行が無い（null）時は伏せる物が無く候補は2つ以内", keyedKeyCandidates(u, "POST", bodyOf(null), ids, "q097").length <= 2);
-    ok("レーン: スイッチは既定 off", !keyedLaneFreeOn({}) && keyedLaneFreeOn({ EXAM_KEYED_LANE_FREE: "on" }));
+    // 2026-12-25 作業員W2（#1698 ②）: 既定 on（止める =off）
+    ok("レーン: スイッチは既定 on・=off で止まる", keyedLaneFreeOn({}) && keyedLaneFreeOn({ EXAM_KEYED_LANE_FREE: "on" }) && !keyedLaneFreeOn({ EXAM_KEYED_LANE_FREE: "off" }) && !keyedLaneFreeOn({ EXAM_KEYED_LANE_FREE: " OFF " }));
     // 配線: on の時、別のレーンで書いた今までの控えに当たり、頼みは残さない。無い時の頼みの名前はレーンに依らない鍵
     const dir4 = mkdtempSync(join(tmpdir(), "exam-snap4-"));
     const orig4 = globalThis.fetch; const prevEnv = process.env.EXAM_KEYED_LANE_FREE;
     let net = 0;
     globalThis.fetch = (async () => { net++; return new Response("[]", { status: 401 }); }) as typeof fetch;
     try {
-      process.env.EXAM_KEYED_LANE_FREE = "on";
+      delete process.env.EXAM_KEYED_LANE_FREE; // 2026-12-25 作業員W2（#1698 ②）: 既定（env なし）で別のレーンの控えに当たる
       const now = Date.parse("2026-11-10T12:00:00Z"); const day = snapshotDay(now);
       mkdirSync(join(dir4, day), { recursive: true });
       writeFileSync(join(dir4, day, `k-${keyedKey(u, "POST", bodyOf("pc4"), ids, "q097")}.json`), JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: "[{\"source_key\":\"msg:a\"}]", at: "x", table: "match_conductor_focus" }));
@@ -167,12 +169,17 @@ ok("鍵の要る読みの対象", keyedTarget(base + "rpc/match_conductor_focus"
       installDbSnapshot({ dir: dir4, excludeIds: () => ids, nowMs: () => now, keyHint: () => pid });
       const r = await fetch(u, { method: "POST", body: bodyOf("pc2") });
       const t = await r.text();
-      ok("配線（on）: 別のレーンの控えに当たる・網に出ない", t.includes("msg:a") && net === 0 && !existsSync(join(dir4, day, "pending")));
+      ok("配線（既定）: 別のレーンの控えに当たる・網に出ない", t.includes("msg:a") && net === 0 && !existsSync(join(dir4, day, "pending")));
       pid = "q150";
       await fetch(u, { method: "POST", body: bodyOf("pc2") });
       const pf = readdirSync(join(dir4, day, "pending"));
-      ok("配線（on）: 無い時の頼みの名前はレーンに依らない鍵", pf.length === 1 && pf[0] === `k-${keyedKeyCandidates(u, "POST", bodyOf("pc4"), ids, "q150")[0]}.json`);
-      process.env.EXAM_KEYED_LANE_FREE = "";
+      ok("配線（既定）: 無い時の頼みの名前はレーンに依らない鍵", pf.length === 1 && pf[0] === `k-${keyedKeyCandidates(u, "POST", bodyOf("pc4"), ids, "q150")[0]}.json`);
+      // 2026-12-25 作業員W2（#1698 ④）: 頼みの名前（レーンに依らない鍵）で書いた控えには、別のレーン（pc4）でも当たる＝解きが頼みの名前のまま書けば次はどのレーンでも当たる
+      writeFileSync(join(dir4, day, pf[0]), JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: "[{\"source_key\":\"msg:b\"}]", at: "x", table: "match_conductor_focus" }));
+      net = 0;
+      const t2 = await (await fetch(u, { method: "POST", body: bodyOf("pc4") })).text();
+      ok("配線（既定）: 頼みの名前で解いた控えに別のレーンでも当たる", t2.includes("msg:b") && net === 0);
+      process.env.EXAM_KEYED_LANE_FREE = "off";
       pid = "q097"; net = 0;
       await fetch(u, { method: "POST", body: bodyOf("pc2") });
       ok("配線（off）: 今まで通り別のレーンの控えには当たらない", net === 1);

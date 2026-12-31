@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import Anthropic from "@anthropic-ai/sdk";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 export const maxDuration = 60;
 
@@ -320,7 +321,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   const auth = req.headers.get("authorization") ?? "";
   const secret = process.env.CRON_SECRET ?? "";
   if (!secret || auth !== `Bearer ${secret}`) {
@@ -328,3 +329,7 @@ export async function GET(req: NextRequest) {
   }
   return POST(req);
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）
+export const GET = withCronLog("analyze-template-modifications", handleCronGET);

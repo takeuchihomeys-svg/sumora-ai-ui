@@ -4,6 +4,7 @@ import { supabase } from "@/app/lib/supabase-server";
 import { sumoraLlmMarks } from "@/app/lib/llm-usage-recorder";
 import { canInsertAiQuestion, buildRuleConflictQuestion } from "@/app/lib/ai-feedback-guard";
 import { loadBlockedItems, recordAttemptFailure } from "@/app/lib/llm-job-attempts";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
 export const maxDuration = 300; // Vercel Pro: 5分まで延長
 const JUDGE_JOB = "bulk-judge-knowledge";
@@ -11,7 +12,7 @@ const JUDGE_JOB = "bulk-judge-knowledge";
 const BATCH_SIZE = 10; // parallel Haiku calls per batch
 const MAX_AI_QUESTIONS = 100; // AI質問登録の上限
 
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   // Auth check: Authorization: Bearer（Vercel cron が自動付与）/ x-cron-secret ヘッダー / ?secret= の3方式対応
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
@@ -293,5 +294,9 @@ ${reason}
 
 // POST: 週次 Vercel cron 用（GET と同じ処理に委譲。認証は GET 側で実施）
 export async function POST(req: NextRequest) {
-  return GET(req);
+  return handleCronGET(req);
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）
+export const GET = withCronLog("bulk-judge-knowledge", handleCronGET);

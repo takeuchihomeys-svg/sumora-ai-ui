@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { safeOf, removeSteps, storageMorningLine, fullRunDue, VIDEO_TEMP_RE, queueCwdNames, healthBroken, NODE_MODULES_SENTINELS, type WorktreeInfo, type NodeModulesHealth } from "./lib/storage-watch";
 
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -63,7 +64,8 @@ function sizeOf(p: string, filter?: (name: string, st: { mtimeMs: number }) => b
     if (!flag("no-db") && !ledgerRead) {
       // 12/20 統括役: service_role が無い時は anon で読む（題と次の一手だけ）。読めなければ --apply は断る
       const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } });
-      const { data, error } = await sb.from("work_items").select("title, next_step").not("stage", "in", "(done,dropped)").limit(3000);
+      // 2026-12-24 作業員W1（KB 4dfe36db・統括役の頼み）: .limit(N>1000) は1回 1,000行で静かに切れる＝.range で全部読む（開いた行が 1,000 を超えると後ろの行の作業場所を「台帳に無い」と見る）
+      const { data, error } = await fetchAllRowsResult<{ title: string | null; next_step: string | null }>((a, b) => sb.from("work_items").select("title, next_step").not("stage", "in", "(done,dropped)").order("id").range(a, b), { label: "storage-watch work_items", enabled: true });
       if (!error && data) { ledgerRead = true; openText = (data as Array<{ title: string | null; next_step: string | null }>).map((r) => `${r.title ?? ""} ${r.next_step ?? ""}`).join("\n"); }
     }
     const names = existsSync(wtRoot) ? readdirSync(wtRoot).filter((n) => { try { return statSync(join(wtRoot, n)).isDirectory() && existsSync(join(wtRoot, n, ".git")); } catch { return false; } }) : [];

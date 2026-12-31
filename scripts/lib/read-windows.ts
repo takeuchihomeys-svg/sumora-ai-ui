@@ -5,6 +5,7 @@
 //   材料を読む所ごとに「その会話で、材料が窓の外にあるか」を決める。窓の外にある会話の割合が高い窓＝広げるか、要約・別読みで補う候補。
 //   一覧（where はコードの場所・limit は今の読む上限）。窓を変えたらこの一覧も変える（点検が古い窓で数えないように）。
 import { buildTimeline } from "../../app/lib/situation-timeline";
+import { ledgerAreaFromTitle } from "../../app/lib/ledger-area-dict";
 
 export type WinMsg = { sender: string; text: string | null; atMs: number };
 /** 会話1つ・判断1回の材料の数（新しい順の発言・その他は数だけ） */
@@ -111,3 +112,14 @@ export function windowMissOf(cases: ReadonlyArray<WinCase>, o: WinOpts, windows:
 /** 穴にする線: 割合 5% 以上かつ2会話以上 */
 export const WINDOW_MISS_LINE = { rate: 5, convs: 2 };
 export const isWindowGap = (m: WindowMiss) => m.rate != null && m.rate >= WINDOW_MISS_LINE.rate && m.outside >= WINDOW_MISS_LINE.convs;
+
+/** 読む窓の穴の行の分野（題の語で推せない時）: 読む窓はブレインの材料の窓＝ブレイン（辞書の正式の名前・試験が止める） */
+export const WINDOW_GAP_AREA_FALLBACK = "ブレイン";
+/** 読む窓の穴を台帳の行にする形の正本（2026-12-31 統括役・#1886 柱9）。
+ *  前は self-improve と check-windows の2か所に同じ題と次の一手が書かれ、どちらも分野を付けていなかった＝分野は既定の「土台」（種類の語）から題で推すだけで、
+ *  題の語で推せない窓（12/31 07:03 の #2157「送ったピックアップの入居時期（審査の部屋）」）は分野が空のまま入り、毎朝の整理の点検（分野が空の行）に数えられた。
+ *  分野は題の語で推せればその分野（例: 時系列→把握）、推せなければブレイン。2か所の作り手はこの1つを呼ぶ（試験が止める） */
+export function windowGapLedgerItem(m: WindowMiss): { title: string; owner: string; priority: number; area: string; next: string } {
+  const title = `読む窓が狭くて届かない: ${m.label}（${m.limit}）`;
+  return { title, owner: m.stage, priority: 20, area: ledgerAreaFromTitle(title) ?? WINDOW_GAP_AREA_FALLBACK, next: `check-windows（穴の型③）: 窓の外 ${m.outside}/${m.n}（${m.rate}%）・${m.why}・場所 ${m.where}・会話 ${m.convs.slice(0, 5).join(",")}・窓を広げるか別読み・要約で補い、試験で悪化0を確かめる（台帳 #505）` };
+}

@@ -16,6 +16,9 @@ const meta: Record<string, unknown> = {
   turn_contract: { asks: [{ quote: "何時まで内覧できますか", kind: "question", route: "reply", basis: "company_fact", answer: "18時まで" }, { quote: "駐車場の空き", kind: "question", route: "promise", answer: "駐車場の空きを確認させて頂きます" }] },
   latent_read: { part: { property: null, point: "仕事終わりに見たい" }, feeling: { what: "時間が合うか不安", strength: "mid" }, want: "平日の夜に内覧", fact: "電話は19時まで" },
   near_opinion: "似た番で竹内さんは時刻を先に答えた",
+  // 2026-12-31 #2159: 12/27 から近い番の意見は meta.near_opinion_line を読む（NEAR_OPINION_LINE_TO_COMPOSE 既定 all・e044521ae）。
+  //   前の形の near_opinion だけの材料では near が値なしになり、この台本は 12/27 から止まっていた
+  near_opinion_line: "似た番で竹内さんは時刻を先に答えた",
   our_side_note: "前に駐車場の確認を約束していない",
   appeal_timing: { kind: "viewing", level: "suggest", reason: "内覧の話の最中" },
 };

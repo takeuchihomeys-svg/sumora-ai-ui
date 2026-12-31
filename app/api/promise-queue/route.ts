@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireInternalAuth } from "@/app/lib/api-auth";
 import { promiseQueueEnabled } from "@/app/lib/promise-queue";
+import { loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 
 export const maxDuration = 20;
 const ID_RE = /^[0-9a-f-]{36}$/i;
@@ -15,7 +16,11 @@ export async function GET(req: NextRequest) {
   if (!ID_RE.test(conversationId)) return NextResponse.json({ ok: false, error: "conversation_id required" }, { status: 400 });
   if (!promiseQueueEnabled()) return NextResponse.json({ ok: true, next: null, rest: [], done: [] });
   try {
-    const { promiseQueueView } = await import("@/app/lib/promise-queue-server");
+    // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）:
+    //   約束の続きの中で読む段（LEDGER_AWAIT_CUSTOMER_PROMISE・LEDGER_ESTIMATE_DECL_WIDE ほか）が入れ物の外だった（本番ログ 12/23: 35・40回 env だけ）。
+    //   中身のモジュールの読み込みと並べて会話 id つきの表を読み、入れ物に入ってから読む（待ちは増えない・pct・yuma も効く）
+    const [stageCtx, { promiseQueueView }] = await Promise.all([loadSwitchStageCtx(conversationId), import("@/app/lib/promise-queue-server")]);
+    enterSwitchStage(stageCtx);
     const v = await promiseQueueView(conversationId);
     return NextResponse.json({ ok: true, next: v.next, rest: v.rest, done: v.done.slice(-4) });
   } catch (e) {

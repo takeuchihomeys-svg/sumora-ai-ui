@@ -3,8 +3,8 @@
 //   元: --from=<audit-route-progress-takeuchi の json>（今夜の 60日・6/1 以降の照らし・竹内さん本人の番・申込以降とテストは除く）か、
 //       --exam（手元の試験の写し・正解の一手）。決めの空きは --questions=<file> に質問の下書き（設計知見には書かない）
 // 実行: npx tsx scripts/audit-closing-when.ts --from=<json>[,<json>] | --exam [--cwd=<exam-night>] [--min=8] [--json=<file>] [--questions=<file>]
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { gapKeyOf, type Gap } from "./lib/gap-types";
 import { subdivideGap, handoffDraftOf, type GapTurn, type SplitAxis } from "./lib/gap-subdivide";
 import { toClosingTurns, CLOSING_TITLE } from "./lib/closing-when";
@@ -37,6 +37,8 @@ if (require.main === module) {
     }
     src = `本番の照らし（${files.length}本・重ねない）`;
   }
+  // 2026-12-28 統括役（#2005 (4)・毎晩の鎖に入れた）: 照らしの番が0（json が無い・落ちた晩）は書かない＝空の置き場で前の晩の数を消さない（問いの口が置き場の古さを出す）
+  if (!byStation.size) { console.log(`#658 ${CLOSING_TITLE}: 照らしの番が0＝書かない（元 ${src}）`); process.exit(0); }
   const now = new Date().toISOString(); const out: unknown[] = []; const qs: string[] = [];
   console.log(`#658 ${CLOSING_TITLE}・元 ${src}`);
   for (const [st, ts0] of [...byStation].sort((a, b) => b[1].length - a[1].length)) {
@@ -57,6 +59,6 @@ if (require.main === module) {
     if (asked) qs.push(`## ${st}（${ts.length}番・決めに行った ${closed}）\n竹内さんは この駅で ${Math.round((closed / ts.length) * 100)}% の番で決めに行っています（申込へ・内覧の誘い・申込のご案内）。こちらの前の通・お客様の通の種類・駅の中の状態で分けても、決めに行く番と行かない番が7割で分かれません。この駅で「決めに行く」のはどんな時ですか？（例: お客様が費用を聞いた時・内覧の後のお礼・物件を気に入った一言）`);
     out.push({ station: st, n: ts.length, closed, goGroups, asked, plan });
   }
-  const json = arg("json"); if (json) { writeFileSync(json, JSON.stringify({ builtAt: now, src, title: CLOSING_TITLE, stations: out })); console.log(`書いた: ${json}`); }
-  const qf = arg("questions"); if (qf) { writeFileSync(qf, `# 竹内さんへの確認の下書き（#658 決めに行く時・作業員A・${now.slice(0, 10)}・統括役が出すか決める）\n元: ${src}\n\n${qs.join("\n\n") || "（決めが要る駅は無い）"}\n`); console.log(`書いた: ${qf}`); }
+  const json = arg("json"); if (json) { mkdirSync(dirname(json), { recursive: true }); writeFileSync(json, JSON.stringify({ builtAt: now, src, title: CLOSING_TITLE, stations: out })); console.log(`書いた: ${json}`); }
+  const qf = arg("questions"); if (qf) { mkdirSync(dirname(qf), { recursive: true }); writeFileSync(qf, `# 竹内さんへの確認の下書き（#658 決めに行く時・作業員A・${now.slice(0, 10)}・統括役が出すか決める）\n元: ${src}\n\n${qs.join("\n\n") || "（決めが要る駅は無い）"}\n`); console.log(`書いた: ${qf}`); }
 }

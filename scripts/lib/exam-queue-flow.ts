@@ -21,7 +21,8 @@ export function jobSpecificWhy(why: string): boolean {
     || /^\d{4}-\d{2}-\d{2}T[\d:.]+Z? から$/.test(w)
     || /^夜だけの依頼/.test(w)
     || /^最後の Claude の1日の上限/.test(w)
-    || /^昼（JST/.test(w);
+    || /^昼（JST/.test(w)
+    || /^晩の実際の額/.test(w); // 2026-12-24 作業員W2（#1625・EXAM_NIGHT_CAP_ACTUAL）: 晩の実際の呼び出し＋この依頼の見込みが上限を越える＝この依頼だけ後ろへ（見込みの小さい依頼は流れる）
 }
 
 /** JST の次の日の 0時（ISO） */

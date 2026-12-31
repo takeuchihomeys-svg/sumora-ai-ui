@@ -14,6 +14,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { nightKeyOf } from "./lib/exam-night-jobs";
 import { classifyRun, parseUsd, type RunLite } from "./lib/exam-unusable";
+import { cmdFactsOf, realmissOnOf } from "./lib/exam-cmd-result";
 import { summarizeQuality, repeatedBad, qualityMorningLine, qualityDailyRows, compareAround, conductorLogFacts, QUALITY_JA, QUALITY_LIMITS, type QRun, type QRow, type NightQuality } from "./lib/exam-quality";
 import { SWITCH_TARGET_MARK, rowMarksOf } from "./lib/exam-snapshot-need";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
@@ -41,13 +42,26 @@ export function collectQualityRuns(night: string): { runs: QRun[]; refusedUsd: n
   const logFile = join(q, "conductor.log");
   const facts = existsSync(logFile) ? conductorLogFacts(readFileSync(logFile, "utf8").split("\n").filter((l) => l.startsWith(d0) || l.startsWith(d1))) : new Map();
   const runs: QRun[] = [];
+  // 2026-12-24 作業員W2（#1669 追記）: 先にその晩の結果を全部読む（本物の外れの表の main の組は、対の全部 on の組の比べで使えたかを決める）
+  const resAll: Array<Record<string, unknown>> = [];
   for (const f of existsSync(join(q, "results")) ? readdirSync(join(q, "results")).filter((x) => x.endsWith(".json")) : []) {
     let j: Record<string, unknown>;
     try { j = JSON.parse(readFileSync(join(q, "results", f), "utf8")); } catch { continue; }
     const at = String(j.at ?? ""), label = String(j.label ?? "");
     if (!label || !at || nightKeyOf(Date.parse(at)) !== night) continue;
+    resAll.push(j);
+  }
+  const onOf = realmissOnOf(resAll);
+  for (const j of resAll) {
+    const at = String(j.at ?? ""), label = String(j.label ?? "");
     const req = (reqOf.get(label) ?? null) as (RunLite["req"] & { guards?: string[] | null }) | null;
-    if (req?.runner && req.runner !== "brain-exam") continue; // tsc・cmd は試験の判断ではない
+    // 2026-12-24 作業員W2（#1669 追記・統括役「結果の付かない回の費用を無駄として数えて」）: 係の cmd の試験（rt-main/rt-on 等）も数える（12/23 は $6.79 が数えられず使えなかった額 $0）。tsc・読むだけの cmd は払わないので数えない
+    const runner = String(req?.runner ?? j.runner ?? "");
+    if (runner === "tsc" || runner === "tsc-remote") continue;
+    const isCmd = runner === "cmd";
+    if (runner && runner !== "brain-exam" && (!isCmd || req?.readOnly)) continue;
+    const cf = isCmd ? cmdFactsOf(j, req?.cwd ?? null, onOf) : null;
+    if (isCmd && !cf!.realmiss && !(parseUsd(j.usd) > 0)) continue; // 払っていない cmd（本物の外れの表でない）は使えた回の割合に入れない
     if (/^tsc /.test(String(j.verdict ?? ""))) continue;
     const mark = req?.switch ? SWITCH_TARGET_MARK[req.switch] : undefined;
     const jl = req?.cwd ? join(String(req.cwd), "scripts", "brain-exam", "results", `${label}.jsonl`) : null;
@@ -60,7 +74,7 @@ export function collectQualityRuns(night: string): { runs: QRun[]; refusedUsd: n
       const sc = (r.score ?? {}) as Record<string, unknown>;
       return { id: String(r.id ?? ""), pass: typeof sc.pass === "boolean" ? sc.pass : null, ms: ms != null && ms > 0 ? ms : null };
     }).filter((r) => r.id);
-    const lite: RunLite = { label, verdict: String(j.verdict ?? ""), usd: parseUsd(j.usd), at, req, replanCmd: null, reachMarked, reachRows: raw.length || null };
+    const lite: RunLite = { label, verdict: String(j.verdict ?? ""), usd: parseUsd(j.usd), at, req: req ?? (isCmd ? { runner: "cmd" } : null), replanCmd: null, reachMarked, reachRows: raw.length || null, cmd: cf };
     const usable = classifyRun(lite) == null;
     const sw = req?.switch ?? null;
     const onRun = !!sw && (envOn(req?.env, sw) || (reachMarked ?? 0) > 0);

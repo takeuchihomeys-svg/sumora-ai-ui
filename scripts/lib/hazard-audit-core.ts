@@ -2,7 +2,6 @@
 // テスト: scripts/lib/__tests__/hazard-audit-core.test.ts
 export type SrcFile = { file: string; text: string };
 export type OffSwitch = { name: string; where: string; decided: boolean; why: string };
-export type UnpagedRead = { file: string; line: number; table: string; why: string; snippet: string };
 
 const DECISION_RE = /KB\s*[0-9a-f]{8}|竹内さんの決定|竹内さん[^\n]{0,20}(?:承認|指示|了承)|竹内（[^）]{0,20}）/;
 const ON_COMPARE_RE = /===\s*["'](?:on|1|true)["']/;
@@ -29,29 +28,8 @@ export function findOffSwitches(files: ReadonlyArray<SrcFile>): OffSwitch[] {
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** (b) 大きな表を頁なし・1000行を超える limit で読む所（PostgREST は1回 1000行で黙って切る） */
-export const BIG_TABLES = ["messages", "ai_reply_examples", "aix_usage_logs", "llm_usage_logs", "conversations", "deal_outcomes", "property_customers", "system_design_thinking", "line_watch_turns", "brain_judgments"];
-export function findUnpagedReads(files: ReadonlyArray<SrcFile>, tables: ReadonlyArray<string> = BIG_TABLES): UnpagedRead[] {
-  const out: UnpagedRead[] = [];
-  const re = new RegExp(`\\.from\\(\\s*["'\`](${tables.join("|")})["'\`]\\s*\\)`, "g");
-  for (const f of files) {
-    if (/__tests__/.test(f.file)) continue;
-    for (const m of f.text.matchAll(re)) {
-      const at = m.index ?? 0;
-      const rest = f.text.slice(at, at + 700);
-      const end = rest.search(/;\s*\n|\)\s*;\s*$/m);
-      const chunk = end > 0 ? rest.slice(0, end + 1) : rest;
-      if (!/\.select\(/.test(chunk) || /\.(?:insert|update|upsert|delete)\(/.test(chunk)) continue;
-      const line = f.text.slice(0, at).split("\n").length;
-      const snippet = chunk.replace(/\s+/g, " ").slice(0, 90);
-      const lim = [...chunk.matchAll(/\.limit\(\s*([0-9_]+)\s*\)/g)].map((x) => Number(x[1].replace(/_/g, "")));
-      if (lim.some((n) => n > 1000)) { out.push({ file: f.file, line, table: m[1], why: `limit ${Math.max(...lim)}（1回 1000行で切れる）`, snippet }); continue; }
-      const bounded = /\.range\(|\.limit\(|\.single\(|\.maybeSingle\(|head:\s*true|\.eq\(\s*["'](?:id|message_id|conversation_id|src)["']|\.in\(\s*["'](?:id|message_id|conversation_id)["']/.test(chunk);
-      if (!bounded) out.push({ file: f.file, line, table: m[1], why: "頁なし（range・limit 無し）", snippet });
-    }
-  }
-  return out;
-}
+// (b) 1,000行切れの読み: 12/24 から数え方と1行は関所（scripts/lib/supabase-limit-scan.ts の limitGuardCheck）。ここには置かない
+//   （この部品は Vercel の cron hazard-audit-db も読むので、git や node:fs を使う関所を混ぜない）
 
 /** (e) LP の「◯月実績」: HTML の控えの月と、配っている lp-evidence.js が今描く月が今月か（日本時間） */
 export function lpMonthOk(html: string, js: string, now: Date): { ok: boolean; why: string } {
@@ -118,7 +96,7 @@ export function conductorLogHazards(logText: string, sinceIso: string): { stopKi
     const at = l.slice(0, 24);
     if (!/^\d{4}-\d\d-\d\dT/.test(at) || at < sinceIso) continue;
     const m1 = l.match(/止める印から \d+分で止まらない → 止める（([^）]+)）/); if (m1) stopKilled.push(m1[1]);
-    const m2 = /⚠ 古い brain-exam/.test(l) ? l.match(/（([^（・）]+)・[^（）]*）s*$/) : null; if (m2) oldWorktree.push(m2[1]);
+    const m2 = /⚠ 古い brain-exam/.test(l) ? l.match(/（([^（・）]+)・[^（）]*）\s*$/) : null; if (m2) oldWorktree.push(m2[1]);
   }
   return { stopKilled: [...new Set(stopKilled)], oldWorktree: [...new Set(oldWorktree)] };
 }
@@ -172,6 +150,11 @@ export const DS_GATE_ALLOW: Readonly<Record<string, string>> = {
   "scripts/verify-sheet-vacancy-read.ts": "手元の物件の資料の画像 12枚だけ（DB を読まない・個人情報なし）",
   "scripts/weak-scene-learn.ts": "リアプロの検索画面（拡張の通常録画の写真）の欄の種類・位置だけ読む・お客様の会話の画像と個人情報は送らない（2026-11-19 統合で追加）",
   "scripts/outcome-loss-reason.ts": "conversations.deepseek_cutoff_at の線より前のお客様の発言だけを maskPII して送る（台本の中で線を見ている）",
+  // 2026-12-25 W1（統括役の頼み・main で落ちていた）: DeepSeek の URL はスタブの fetch に渡すだけ（本番の fetch の包みが宛先に届ける本文を写して見る）。
+  //   setupLlmTest は本物の LLM を呼ぶ試験の入口なので当てない（呼んでいないのに試験の印が付く）
+  "scripts/audit-alt-birthdate.ts": "作り物の値だけ・fetch はスタブで宛先に出ない・DB を読まない（ALT_BIRTHDATE_MASK の伏せの監査・2026-12-24 W1）",
+  // 2026-12-29 作業員W2（台帳 #2037）: 宛先は残高の口（GET https://api.deepseek.com/user/balance）だけ＝LLM の呼び出しでない。会話・個人情報は送らない
+  "scripts/cost-record-watch.ts": "DeepSeek の残高の口（GET /user/balance）だけ読む・トークンも会話の材料も送らない・DB は読むだけ（#2037 費用の記録の見張り・2026-12-29 W2）",
 };
 export function deepseekWithoutCutoff(src: string, file?: string): boolean {
   if (file && DS_GATE_ALLOW[file.replace(/\\/g, "/")]) return false;
@@ -183,6 +166,14 @@ export function deepseekWithoutCutoff(src: string, file?: string): boolean {
  * (p) 2026-11-05 作業員1（案A・相場の観測に試験の会話を入れない歯止め）: DB の is_exam_conversation（YUMA＋印 test_no_line／TEST-NOLINE-）が
  *   app/lib/test-conversations.ts の一覧（YUMA＋NO_LINE_TEST_CONVERSATIONS）と同じ会話を指すか。食い違えば試験の行が相場に入る・本番の行が落ちる。
  */
+/** 2026-12-24 W1（KB 4dfe36db）: exec_sql は RETURNS void（EXECUTE するだけ）で select の行を返さない＝data はいつも null。
+ *  配列でない時は「読めていない」の null（(d) が「0表」で緑・(p) が TS の全部と食い違いで × を出していた）。呼ぶ側は null を「不明」にする。
+ *  行を返す読み専用の関数を作るのは DDL（竹内さんの OK が要る）なので作らない */
+export function execSqlRows<T>(data: unknown): T[] | null {
+  return Array.isArray(data) ? (data as T[]) : null;
+}
+export const EXEC_SQL_VOID_NOTE = "exec_sql は行を返さない（RETURNS void）";
+
 export function examConvMismatch(tsIds: ReadonlyArray<string>, dbIds: ReadonlyArray<string>): { missingInDb: string[]; extraInDb: string[] } {
   const t = new Set(tsIds), d = new Set(dbIds);
   return { missingInDb: [...t].filter((x) => !d.has(x)), extraInDb: [...d].filter((x) => !t.has(x)) };

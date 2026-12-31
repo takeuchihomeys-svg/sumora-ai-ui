@@ -6,6 +6,9 @@
 //   「新しいモデルの話は手元の知識でなく公式の料金表・モデル一覧を先に引く」）。スクリプトごとに表を持つとまたずれるので、ここを正にする。
 //   キャッシュ: 5分書き＝入力×1.25・1h書き＝入力×2・読み＝入力×0.1（Opus 5.5 だけ読み $0.20＝0.05倍）。
 //   DeepSeek・Qwen はピーク時間で倍になる等の決まりが別なので、ここには置かない（null を返す）。
+// 2026-12-26 作業員W1（#1790）: バッチ（Message Batches）の行は半額。印は request_id の "batch:<id>"（app/lib/llm-batch-mark.ts）。
+//   行に request_id が無い読み（select に無い）は今まで通り普通の単価＝本番の数え（月の使用額・振り分け）は変わらない
+import { isBatchRequestId, CLAUDE_BATCH_PRICE_FACTOR } from "./llm-batch-mark";
 
 export type LlmPrice = { in: number; write5m: number; write1h: number; read: number; out: number };
 
@@ -40,6 +43,8 @@ export type UsageLike = {
   /** 5分／1h の内訳が無い古い行の書き込み合計（内訳を引いた残りを 5分書きとして数える） */
   cache_write?: number | null;
   output_tokens?: number | null;
+  /** llm_usage_logs.request_id。"batch:<id>" はバッチ＝Claude の費用を半額に（#1790・無い・他の値は普通の単価） */
+  request_id?: string | null;
 };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? 0) || 0);
@@ -49,7 +54,8 @@ export function claudeUsageUsd(r: UsageLike, price: LlmPrice | null = claudePric
   if (!price) return 0;
   const w5 = num(r.cache_write_5m), w1 = num(r.cache_write_1h);
   const wRest = Math.max(num(r.cache_write) - w5 - w1, 0);
-  return (num(r.input_uncached) * price.in + (w5 + wRest) * price.write5m + w1 * price.write1h + num(r.cache_read) * price.read + num(r.output_tokens) * price.out) / 1e6;
+  const usd = (num(r.input_uncached) * price.in + (w5 + wRest) * price.write5m + w1 * price.write1h + num(r.cache_read) * price.read + num(r.output_tokens) * price.out) / 1e6;
+  return isBatchRequestId(r.request_id) ? usd * CLAUDE_BATCH_PRICE_FACTOR : usd; // #1790: バッチの行は半額
 }
 
 /** Anthropic の応答の usage（input_tokens・cache_creation.ephemeral_*）→ UsageLike */

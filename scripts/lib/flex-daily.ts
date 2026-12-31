@@ -4,6 +4,11 @@
 //   growth:flex:off_rate  … 型外の番（場面の網に当たらない・場面が空・その他・語とブレインの場面の食い違い）÷ 竹内さん本人の番（%）
 //   growth:flex:off_match … 型外の番の下書きとスタッフの一致（%）。普段の番の一致（growth:flex:normal_match）と比べて低いほど、決まりに無理に当てている
 // 台本は DB を読む（30日・見張りの番＋その時刻の送信）ので、毎朝の1枚の夜の回（JST 22〜9時）だけ流す
+import { STAGE_NODES_OF } from "../../app/lib/apply-route-map";
+import type { CustomerStage } from "../../app/lib/customer-state";
+import { sameStation } from "../../app/lib/route-record";
+import { nodeOfStage } from "./guide-measure";
+
 export type OffGroup = { n: number; match: number };
 export type OffPatternJson = { days: number; n: number; groups: Record<string, OffGroup> };
 
@@ -42,13 +47,22 @@ export type RouteProgressRow = { at: string; node: string | null; digestNode: st
 /**
  * 2026-11-25 作業員A（#687・竹内さん 18時台「地図の部分かなり重要・細分化して強化」・一番弱い駅 hearing 35.7%）: 同じに数える決め。
  *   hearing の外れは、お客様の初めての通に条件まで書いてある番（こちらはまだ1通も送っていない）＝判断の記録の段は first（問い合わせ）・地図は hearing（条件の返し）。
- *   60日の照らし 5番とも初回（スタッフの通 0）で、竹内さんの一手は探すの約束の返信＝どちらの駅でも次の一手は同じ＝数え方。止める ROUTE_SG_FIRST_HEARING=off
+ *   60日の照らし 5番とも初回（スタッフの通 0）で、竹内さんの一手は探すの約束の返信＝どちらの駅でも次の一手は同じ＝数え方。
+ * 2026-12-31 作業員W2（台帳 #2136・統括役 12/31 00:55 の行・#2095 の「同じ型」）: 上の2つの写し（pickup の3つ・inquiry≈hearing）を無くし、
+ *   駅の照らしの正本 route-record.sameStation（地図の決まり resolveRouteNode の隣の表 apply-route-map.STAGE_NODES_OF を読む）で照らす。
+ *   digestNode は guide-measure の nodeOfStage（段の語→駅1つ・searching は pickup）で作った駅＝段の語に戻してから渡す（DIGEST_NODE_STAGE）。
+ *   表の searching（hearing・pickup・proposing）と first（inquiry・hearing）が今までの2つと同じ意味＝12/30 の60日の照らしの json（sg の時代 164番）で
+ *   直す前と後の数は同じ（98.2%）。ROUTE_SG_FIRST_HEARING（env だけ・既定 on・.env.local に名前なし・段の表に行なし）は表の first と同じ意味なので読まない。
+ *   段の語に戻せない駅（古い checkpoint の hearing など）は今まで通り同じ駅だけ。
  */
-export function sameRouteStation(node: string | null | undefined, digestNode: string | null | undefined, env: Record<string, string | undefined> = process.env): boolean {
+/** 判断の記録の段の駅 → 段の語（nodeOfStage の逆・鍵は STAGE_NODES_OF の段の語だけ・駅のない段は入れない・1つの駅に段は1つ＝試験で見る） */
+export const DIGEST_NODE_STAGE: ReadonlyMap<string, CustomerStage> = new Map(
+  (Object.keys(STAGE_NODES_OF) as CustomerStage[]).flatMap((s): Array<[string, CustomerStage]> => { const n = nodeOfStage(s); return n ? [[n, s]] : []; }),
+);
+export function sameRouteStation(node: string | null | undefined, digestNode: string | null | undefined): boolean {
   if (node === digestNode) return true;
-  if (digestNode === "pickup" && ["hearing", "pickup", "proposing"].includes(node ?? "")) return true;
-  if ((env.ROUTE_SG_FIRST_HEARING ?? "").trim().toLowerCase() !== "off" && digestNode === "inquiry" && node === "hearing") return true;
-  return false;
+  const st = digestNode ? DIGEST_NODE_STAGE.get(digestNode) : undefined;
+  return !!st && sameStation(node, st) === true;
 }
 export function routeSgMatchRowsOf(rows: ReadonlyArray<RouteProgressRow>): Array<{ metric: string; value: number | null; n: number }> {
   const same = (x: RouteProgressRow) => sameRouteStation(x.node, x.digestNode);

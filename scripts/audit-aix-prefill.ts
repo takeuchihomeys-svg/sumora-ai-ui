@@ -4,6 +4,7 @@
 //   数える: 当たり（建物名が同じ）／外れ（別の物件を入れる＝取り違え）／空（決まらない＝今まで通り候補ボタン）
 // 実行: npx tsx --env-file=.env.local scripts/audit-aix-prefill.ts   （DAYS=180・SHOW=10）
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { propertyNamePrefill, propertyBaseName, customerTurnOf } from "../app/lib/aix-prefill";
 import { customerSharedPropertyNames } from "../app/lib/customer-property-names";
 import { extractPropertyLabels } from "../app/lib/action-ledger";
@@ -15,9 +16,9 @@ const SHOW = Number(process.env.SHOW ?? 10);
 
 async function main() {
   const since = new Date(Date.now() - DAYS * 86400e3).toISOString();
-  const { data: logs, error } = await sb.from("aix_usage_logs").select("id, conversation_id, created_at, check_pattern, property_names")
-    .gte("created_at", since).not("property_names", "is", null).neq("conversation_id", YUMA).order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 180日で 1,727行・1回の select は 1,000 で切れていた → 全部読む（読めない時は fetchAllRows が投げる）
+  const logs = await fetchAllRows<{ conversation_id: string; created_at: string; check_pattern: string | null; property_names: string[] }>((a, b) => sb.from("aix_usage_logs").select("id, conversation_id, created_at, check_pattern, property_names")
+    .gte("created_at", since).not("property_names", "is", null).neq("conversation_id", YUMA).order("created_at", { ascending: true }).order("id").range(a, b), { label: "aix_usage_logs" });
   const tally: Record<string, number> = { hit: 0, wrong: 0, empty: 0 };
   const bySrc: Record<string, { hit: number; wrong: number }> = {};
   const ex: string[] = [];

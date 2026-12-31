@@ -1,4 +1,4 @@
-// scripts/test-brain-now-later.ts — 今の番と後の番を分ける欄（app/lib/brain-now-later.ts・BRAIN_NOW_LATER_FIRST 既定 off）のテスト（LLM/DB なし・費用0）
+// scripts/test-brain-now-later.ts — 今の番と後の番を分ける欄（app/lib/brain-now-later.ts・BRAIN_NOW_LATER_FIRST 既定 on・11/13 から）のテスト（LLM/DB なし・費用0）
 // 実行: npx tsx scripts/test-brain-now-later.ts
 // 実物: 本番の物差しの番（line_watch_turns 11154・11264・11447・12189・11408・12240・12306 の竹内さんの送信の形・名前は伏せた）と、
 //       試験の実際の答案（compose-1105 の w10-seven-on3.jsonl の q022＝欄が無い答案）の形で確かめる。
@@ -10,9 +10,11 @@ import { nowLaterFirstOn, normalizeNowVsLater, aixNowOf, nowLaterConflicts, nowL
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 
-t("既定 off（on だけで有効）", () => {
-  assert.equal(nowLaterFirstOn({}), false);
-  assert.equal(nowLaterFirstOn({ BRAIN_NOW_LATER_FIRST: "shadow" }), false);
+// 2026-12-31 #2159: 既定は 11/13 に on にした（app/lib/brain-now-later.ts・作業員A の 11/13 束で悪化0）。ここが既定 off の確かめのままで、11/13 からこの台本は最初の確かめで止まっていた
+t("既定 on（off だけで止める・off 以外は on）", () => {
+  assert.equal(nowLaterFirstOn({}), true);
+  assert.equal(nowLaterFirstOn({ BRAIN_NOW_LATER_FIRST: " OFF " }), false);
+  assert.equal(nowLaterFirstOn({ BRAIN_NOW_LATER_FIRST: "shadow" }), true);
   assert.equal(nowLaterFirstOn({ BRAIN_NOW_LATER_FIRST: " ON " }), true);
 });
 

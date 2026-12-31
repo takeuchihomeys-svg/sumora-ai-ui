@@ -80,8 +80,31 @@ export const PART_KEYS_1207: Readonly<Record<string, readonly string[]>> = {
   "n.feeling": ["pass_wide"],
   "route.now": ["seven_fields", "viewing_confirmed_ack"],
 };
+/** 2026-12-25 作業員W2（統括役 12/25 (c)）: 判断書の出所ごとの勧めの行（app/lib/conductor-ownership の decision_*）を土台の下へ（土台の行・ほかの表は触らない）。
+ *   AIX の統括の選び→訴求（使う conductor.aix_desk）・地図の次の手→道筋・気持ちの表の次→気持ち・優先の AIX→要件 */
+export const PART_KEYS_1225: Readonly<Record<string, readonly string[]>> = {
+  "n.appeal": ["decision_desk"], "route.path": ["decision_map"], "n.feeling": ["decision_feel"], "n.asks": ["decision_pri"],
+};
+/** 2026-12-27 作業員W1（台帳 #1759 柱4・統括役 12/27 2時台の 5)）: 包みにつないだ地図の部品（app/lib/conductor-ownership の condition_map・route_strategy・route_arm・scene_tree）を道筋の土台の下へ（ほかの表は触らない） */
+export const PART_KEYS_1227: Readonly<Record<string, readonly string[]>> = {
+  "route.path": ["condition_map", "route_strategy", "route_arm", "scene_tree"],
+};
+/** 2026-12-28 作業員W1（台帳 #1971 ③）: 物件ごとの段の1行（app/lib/conductor-ownership の property_stage）を今どこ（route.now）の土台の下へ（ほかの表は触らない）。
+ *  同日 #1964: 駅の想定の1行（station_expect・次の駅と申込の見込み）を道筋（route.path）の土台の下へ。
+ *  同日 #2004 ④: 木の節の1行（map_tree・今の節〔駅→駅:場面→お客様の通〕とその節の本人の一手）を今どこ（route.now）の土台の下へ。
+ *  同日 #2003: 逆算の道の1行（map_tree_routes・今の駅から1手先の駅を k 通り・その先は申込まで）を道筋（route.path）の土台の下へ。
+ *  12/29 #2003 手5: 道の当てはめの1行（map_tree_routes_fit・今の駅の次の駅の全部を数で分ける）も道筋（route.path）の土台の下へ */
+export const PART_KEYS_1228: Readonly<Record<string, readonly string[]>> = {
+  "route.now": ["property_stage", "map_tree"],
+  "route.path": ["station_expect", "map_tree_routes", "map_tree_routes_fit"],
+};
+/** 2026-12-30 作業員W1（台帳 #598 ③・ALL_REPLY_KEEP_SEARCH_NOW）: 探す今の番の守りの印（app/lib/conductor-ownership の search_now_keep_aix）を、同じ出口の守り tiers_keep_pickup_aix と同じ道筋（route.path）の土台の下へ（ほかの表は触らない） */
+export const PART_KEYS_1230: Readonly<Record<string, readonly string[]>> = {
+  // 同日 作業員W1（#2003 L2 の2段目・BRAIN_ROUTE_FIT）: ブレインが道ごとに判断する道の名前（app/lib/conductor-ownership の brain_route_fit）も道筋（route.path）の土台の下へ
+  "route.path": ["search_now_keep_aix", "brain_route_fit"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? []), ...(PART_KEYS_1230[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 
@@ -139,7 +162,7 @@ export function dutyCoverageGaps(o: { foundations: readonly string[]; duty: read
     noDuty: [...new Set(o.foundations)].filter((f) => !dutyIds.has(f)).sort(),
     orphanParts: o.ownRows.map((r) => r.key).filter((k) => !partKeys.has(k)).sort(),
     // 部品の印の脇の印（版ずれ・食い違い・外した数）は部品ではない
-    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped)$/.test(m)).sort(),
+    unlistedMarks: [...new Set(o.marks)].filter((m) => !ownMarks.has(m) && !/_(?:skew|mismatch|dropped|checked)$/.test(m)).sort(), // 2026-12-25 作業員W2（#992）: _checked＝確かめが動いた番の印（部品の印ではない）
     undefinedParts: [...partKeys].filter((k) => !ownKeys.has(k)).sort(),
   };
 }

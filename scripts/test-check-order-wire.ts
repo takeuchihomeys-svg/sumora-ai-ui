@@ -10,11 +10,13 @@ let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 const sent = { action_ledger: { summary: "", facts: { propertiesSentCount: 3, estimateSent: false, pickupPromisedUnfulfilled: false, lastStaffEntry: { kind: "aix", status: "sent" } } } };
 
-t("既定は off（CHECK_ORDER_TABLE 未設定）", () => {
+// 2026-12-31 #2159: 既定は 11/18 に on にした（app/lib/check-order.ts・k1118-bundle-b 悪化0）。ここが既定 off の確かめのままで、11/18 からこの台本は最初の確かめで止まっていた
+t("既定は on（CHECK_ORDER_TABLE 未設定）・shadow で記録だけ・off で止める", () => {
   const prev = process.env.CHECK_ORDER_TABLE;
   delete process.env.CHECK_ORDER_TABLE;
-  assert.equal(checkOrderMode(), "off");
+  assert.equal(checkOrderMode(), "on");
   process.env.CHECK_ORDER_TABLE = "shadow"; assert.equal(checkOrderMode(), "shadow");
+  process.env.CHECK_ORDER_TABLE = " OFF "; assert.equal(checkOrderMode(), "off");
   if (prev === undefined) delete process.env.CHECK_ORDER_TABLE; else process.env.CHECK_ORDER_TABLE = prev;
 });
 

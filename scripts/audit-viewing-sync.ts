@@ -15,7 +15,8 @@ export function nightOk(nowMs = Date.now()): boolean { const h = new Date(nowMs 
 
 async function main() {
   if (!nightOk()) { console.log("昼（JST 9〜22時）は流さない: 22時以降に流す"); return; }
-  await requireFreeMemMb(undefined, { label: "#883 内覧の記録の shadow" });
+  // 2026-12-28 統括役（#1997・12/27 の晩に空き 825MB で待たずに落ちた）: --wait-min の分だけ空きの memory を待つ（無ければ今まで通り待たない）
+  await requireFreeMemMb(undefined, { waitMin: Number(arg("wait-min", "0")) || 0, label: "#883 内覧の記録の shadow" });
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
   const days = Number(arg("days", "21")) || 21;
   const since = new Date(Date.now() - days * 86400e3).toISOString();

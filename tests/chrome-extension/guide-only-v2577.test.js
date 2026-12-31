@@ -54,7 +54,7 @@ ok("background: 一括検索のコマンドが届いても動かさない（止�
 ok("background: Realtime の検索コマンドも動かさない", /if \(_guideOnly\(\)\) \{ console\.log\("\[SB-RT\] 光って選択するモードのため scrape_command を無視/.test(bg));
 ok("background: 更新・起動のたびに古い値を書き直す", /chrome\.runtime\.onInstalled\.addListener\(_migrateGuideOnly\);/.test(bg) && /chrome\.runtime\.onStartup\.addListener\(_migrateGuideOnly\);/.test(bg));
 const pp = read("popup.js"), html = read("popup.html");
-ok("popup: モードの選択に3つ（通常・スタッフ・自動）", /<option value="aix">自動<\/option>/.test(html) && /<option value="staff">スタッフ[^<]*<\/option>/.test(html) && /<option value="normal">通常<\/option>/.test(html));
+ok("popup: モードの選択に3つ（通常・スタッフ・自動）", /<option value="aix">AIX（自動）<\/option>/.test(html) && /<option value="staff">スタッフ[^<]*<\/option>/.test(html) && /<option value="normal">通常<\/option>/.test(html));
 ok("popup: 自動モードを通常に落とさない（GUIDE_ONLY でも選べる）", !/if \(core && core\.GUIDE_ONLY && mode === "aix"\) mode = "normal";/.test(pp));
 // 2026-11-11 竹内さん「もともとのAIXのようにチェックしたお客さんをリアプロとitandiで一括検索できる機能はあるかな？」→
 //   ある（もともとのAIX）。v2.5.77 から隠していたのを、**自動・AIXモードの時だけ出す**に変えた（通常・スタッフでは今まで通り隠す）

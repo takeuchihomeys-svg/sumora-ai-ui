@@ -4,7 +4,15 @@ import { familyOfExample, usableNeighbors, majorityFamily, scoreHeldOut, tallyRa
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
 
-t("道: line_reply は返信・aix_action は系統", familyOfExample("line_reply", null) === "返信" && familyOfExample("aix_action", "viewing_invite") === "内覧" && familyOfExample("aix_action", "estimate_sheet") === "見積" && familyOfExample("aix_property", "property_send") === "物件");
+// 2026-12-25 W1（統括役の頼み・main で落ちていた）: 11/29 2bd125724 で AIX_FAMILY_ONE が既定 on＝系統の名前は見張りと同じ1か所（app/lib/aix-family.ts）・見積は「費用」。
+//   試験は前の名前「見積」のままで、11/29 から落ちていた。既定（on）と =off（前の名前）の両方を見る
+t("道: line_reply は返信・aix_action は系統（既定は見張りと同じ名前＝見積は費用）", familyOfExample("line_reply", null) === "返信" && familyOfExample("aix_action", "viewing_invite") === "内覧" && familyOfExample("aix_action", "estimate_sheet") === "費用" && familyOfExample("aix_property", "property_send") === "物件");
+{
+  const prev = process.env.AIX_FAMILY_ONE;
+  process.env.AIX_FAMILY_ONE = "off";
+  try { t("道: AIX_FAMILY_ONE=off は前の名前（見積）", familyOfExample("aix_action", "estimate_sheet") === "見積" && familyOfExample("line_reply", "estimate_sheet") === "返信"); }
+  finally { if (prev === undefined) delete process.env.AIX_FAMILY_ONE; else process.env.AIX_FAMILY_ONE = prev; }
+}
 // 実物の形（q428 の竹内さんの1通目）
 const h: HeldOut = { key: "12496", scene: "返信:物件への反応", conversationId: "c1", at: "2026-11-08T08:37:34Z", truthFamily: "返信",
   takeuchiTexts: ["ご確認頂きありがとうございます😊！！ 周辺ですと現在こちらのお部屋のみになります！！ お気に召されましたら一度ご案内させて頂きます！！ 並行して新着で条件に合うお部屋が出次第お送りさせて頂きます！！"] };

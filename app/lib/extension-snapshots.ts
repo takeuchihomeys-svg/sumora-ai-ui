@@ -12,6 +12,7 @@
 // ⚠ 写真・ページの文字・帯の文は DeepSeek（検索の点検の見立て runDiagnosis）に渡さない（お客様の名前が帯に入るため）
 
 import { siteKeyOf } from "./site-key";
+import { stagedOnGlobal } from "./staged-global";
 
 export const SNAPSHOT_MAX_IMAGES = 3;
 export const IMAGE_MAX_BYTES = 1200 * 1024;          // 拡張の snapshot-core IMAGE_MAX_BYTES と同じ
@@ -58,6 +59,32 @@ export function isMissingColumnError(e: { code?: string | null; message?: string
   if (!e) return false;
   if (e.code === "42703" || e.code === "PGRST204") return true;
   return /column .* does not exist|Could not find the .* column/i.test(e.message ?? "");
+}
+
+// 2026-12-24 作業員W2（竹内さん「シンガポールにしてたやつ…エラー起きてるはず」・統括役の頼み・KB 14097f34）:
+//   12/23 23:13〜23:57 JST の GET ?poll=1 の時間切れ6回（60秒）は、移した事ではなく Supabase 全体の詰まり（14:10〜14:14・14:50〜14:58 UTC。
+//   SIN・IAD・KIX どの口からも 90〜190秒・PostgREST の 504/522・realtime の作り直し）で、心拍の upsert が返らないまま関数を60秒掴んでいた。
+//   拡張は 8秒で fetch を切る（background.js _snapPollTick の AbortSignal.timeout(8000)）＝8秒より後の答えは誰も受け取らない。
+//   EXT_SNAP_POLL_ABORT（段の名簿・既定 all）: 心拍の DB の読み書き3本を1つの締め切り（SNAP_POLL_DB_BUDGET_MS＝6秒・拡張の 8秒より前）で切り、
+//   今の作り通り 200 と error を返す。off は今と同じ（締め切りなし）。既定 all の根拠: 6秒を越えた時だけ動きが変わり、その答えは今も拡張に届いていない（8秒で切られる）＝
+//   拡張から見える事は同じ（失敗の1回・次の1分でまた来る）で、返信・AIX・ブレインの材料に触らない。
+export const SNAP_POLL_DB_BUDGET_MS = 6000;
+/** 心拍の締め切りを使うか（段の名簿 EXT_SNAP_POLL_ABORT・既定 all・=off で今の形） */
+export const snapPollAbortOn = (env?: Record<string, string | undefined>): boolean =>
+  stagedOnGlobal("EXT_SNAP_POLL_ABORT", env ?? (typeof process !== "undefined" ? process.env : {}), { kind: "all" });
+/** 心拍の DB の締め切り（ms）。off は null（締め切りなし＝今と同じ） */
+export function snapPollBudgetMs(on: boolean, budgetMs: number = SNAP_POLL_DB_BUDGET_MS): number | null {
+  return on && Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : null;
+}
+/** supabase-js が締め切りで切った時の error か（AbortSignal.timeout は TimeoutError・abort() は AbortError・postgrest-js は status 0 で返す） */
+export function isAbortLikeError(e: { message?: string | null; hint?: string | null } | null | undefined): boolean {
+  if (!e) return false;
+  return /^(AbortError|TimeoutError)\b/.test(e.message ?? "") || /aborted/i.test(e.hint ?? "");
+}
+/** 心拍の error の文（締め切りで切った時は「時間切れ（N秒）」・それ以外は今と同じ「段: message」） */
+export function snapPollErrorText(step: "心拍" | "頼まれ" | "答え", e: { message?: string | null; hint?: string | null }, budgetMs: number | null): string {
+  if (budgetMs != null && isAbortLikeError(e)) return `${step}: 時間切れ（${Math.round(budgetMs / 100) / 10}秒・DB が混んでいる）`;
+  return `${step}: ${e.message ?? ""}`;
 }
 
 /** a が b 以上か（2.5.40 ≥ 2.5.38）。読めない時は false */

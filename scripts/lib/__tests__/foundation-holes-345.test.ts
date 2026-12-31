@@ -40,7 +40,7 @@ assert.equal(unitOf("reply_match", "scripts/self-improve.ts")!.key, "scripts/sel
 assert.equal(unitOf("reply_match", "line-watch-eval")!.key, "app/api/cron/line-watch-eval/route.ts");
 assert.equal(unitOf("found:scene_rule_gap", "scripts/self-improve.ts")!.key, "scripts/foundation-fill.ts");
 assert.equal(unitOf("check_gaps:unread", "scripts/self-improve.ts")!.key, "scripts/owner-feedback-check.ts");
-assert.equal(unitOf("image_fill:sent:check:rent", "scripts/image-field-fill-daily.ts")!.owner, "作業員L"); // 2026-11-23 読む時に今の作業員へ（G→L）
+assert.equal(unitOf("image_fill:sent:check:rent", "scripts/image-field-fill-daily.ts")!.owner, "統括役"); // 2026-11-23 読む時に今の作業員へ（G→L）／2026-12-25 作業員W2: G も L ももういない＝統括役（表は W1・W2）
 const units = unitsOf([{ metric: "image_fill:a", source: "scripts/image-field-fill-daily.ts" }, { metric: "image_fill:b", source: "scripts/image-field-fill-daily.ts" }, { metric: "reply_match", source: "scripts/self-improve.ts" }, { metric: "count_verified", source: "x" }], [{ script: "scripts/audit-x.ts", owner: "作業員L", metric: "x:y" }]);
 assert.equal(units.length, 3, "count_verified の行は単位にしない");
 assert.equal(units.find((u) => u.key === "scripts/image-field-fill-daily.ts")!.metrics.length, 2);
@@ -55,7 +55,7 @@ assert.equal(unverifiedOf(units, [{ scope: "scripts/audit-x.ts", day: "2026-11-0
 assert.equal(unverifiedOf(units, [], lc, "2026-11-21").every((u) => u.kind === "never"), true);
 
 const lg = countGapsForLedger([...unverifiedOf(units, [], lc, "2026-11-21"), ...uv]);
-assert.equal(lg.filter((x) => x.title.endsWith("の数えの台本")).length, 1, "一度も照らしていない物は持ち主ごとに1行（G→L・N→L・L＝L の1行・2026-11-24 2人体制）");
+assert.equal(lg.filter((x) => x.title.endsWith("の数えの台本")).length, 1, "一度も照らしていない物は持ち主ごとに1行（G・N・L はもういない＝統括役の1行・2026-12-25 表は W1・W2）");
 assert.equal(lg.find((x) => x.title.endsWith("scripts/audit-x.ts"))!.priority, 10, "ズレは先に");
 
 // ⑤ 主な道の外
@@ -70,9 +70,11 @@ assert.equal(isConfirmedViewingEvent({ all_day: true, title: "山田 内覧調�
 assert.equal(isConfirmedViewingEvent({ all_day: false, title: "【確保】内覧", notes: "【時間確保】\n候補: 明日 15:30" }), false);
 assert.equal(isConfirmedViewingEvent({ all_day: false, title: "山田 内覧 物件A", notes: "住所: x" }), true);
 
-// 持ち主
-assert.equal(liveOwnerOf("read"), "作業員L");
-assert.equal(liveOwnerOf("tool_rank"), "作業員A"); // 2026-11-24 2人体制（K2→P→A）
-assert.equal(liveOwnerOf("作業員K・作業員L"), "作業員A");
+// 持ち主（2026-12-25 作業員W2: 表は今いる作業員W1・W2・もういない名前と段の持ち場は統括役＝段の持ち場は統括役の決め待ち）
+assert.equal(liveOwnerOf("read"), "統括役");
+assert.equal(liveOwnerOf("tool_rank"), "統括役"); // 2026-11-24 2人体制（K2→P→A）→ 12/25 A ももういない
+assert.equal(liveOwnerOf("作業員K・作業員L"), "統括役");
+assert.equal(liveOwnerOf("作業員L・作業員W2"), "作業員W2", "もういない名前の後の今いる作業員");
+assert.equal(liveOwnerOf("作業員W1"), "作業員W1");
 assert.equal(liveOwnerOf("作業員Z"), "統括役");
 console.log("foundation-holes-345: ok");

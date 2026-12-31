@@ -12,7 +12,7 @@ import { unansweredAsks, askStateOf, ASK_TOPIC_JA, type AskTopic } from "../app/
 const path = process.argv.find((a) => a.endsWith("problems.json")) ?? "scripts/brain-exam/problems.json";
 const show = process.argv.includes("--show");
 const showAnswered = process.argv.includes("--show-answered");
-const mask = (t: string) => t.replace(/s+/g, " ").replace(/[一-龠ァ-ヶa-zA-Zー]+(?:さん|様)/g, "◯さん");
+const mask = (t: string) => t.replace(/\s+/g, " ").replace(/[一-龠ァ-ヶa-zA-Zー]+(?:さん|様)/g, "◯さん");
 const answeredSamples: string[] = [];
 const allWriters = process.argv.includes("--writers=all");
 const writers = JSON.parse(readFileSync(join(__dirname, "..", "..", "..", "..", ".claude", "exam-cache", "problem-writers.json"), "utf8")) as Record<string, string>;

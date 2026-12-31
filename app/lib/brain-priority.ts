@@ -173,6 +173,17 @@ export function renderPrioritiesNote(items: ReadonlyArray<PriorityItem> | null |
 // ── ⑤ 取り寄せた材料のブロック（user 側・会話のキャッシュの後ろ） ────────────────────
 export type PulledKbRow = { id: string; title: string; insight: string; priority: number | null; /** 2026-12-01（#902・BRAIN_PRIORITY_KB_SITUATION）: 状況で引いた時の当たり（きっかけ・前提） */ sit?: string };
 export type PulledSituation = { promise: boolean; sentProps: number; customerMemory: boolean; examples: number; judgeExamples: number; timing: boolean; applyRoute: boolean };
+/**
+ * 2026-12-24 作業員W2（統括役 12/24・BRAIN_PRIORITY_KB_SITUATION の下だけ）: 状況で引いた P1（sit のある行）の題は「 — 」で切らず 160 字まで出す。
+ *   決まりが題にしか無い行が多く（本文の頭が「竹内さん 10/21 C2…」の事例の書き出し）、「 — 」の前と110字で切ると決まりの後ろ半分が落ちていた
+ *   （表の P1 701 行のうち「 — 」のある題 146・「 — 」の前が110字を超える題 42。例 127ac4b8 は「…学生名義は」で切れて「聞かれた時だけ」が落ちる）。
+ *   P0（題 150 字）と sit の無い枠（「 — 」の前・110 字）は1字も変えない
+ */
+export const SIT_TITLE_MAX = 160;
+export function sitTitleOf(title: string, max = SIT_TITLE_MAX): string {
+  const t = String(title ?? "").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
 export function renderPulledBlock(scene: string | null, rows: ReadonlyArray<PulledKbRow>, sit: PulledSituation | null): string {
   if (!rows.length && !sit) return "";
   const L: string[] = [`【この番に引いた判断の材料（優先順位を決める根拠・場面: ${scene ?? "不明"}）】`];
@@ -187,7 +198,7 @@ export function renderPulledBlock(scene: string | null, rows: ReadonlyArray<Pull
   const p1s = p1.filter((r) => r.sit), p1w = p1.filter((r) => !r.sit);
   if (p1s.length) {
     L.push("今の番と状況（お客様が言った事・もう送った事・答えを知っている人）が同じ竹内さんの過去の決定（応用の根拠。中身が今の番と食い違えば使わず原則で決める）:");
-    for (const r of p1s) L.push(`- ${r.title.split(/\s+—\s+/)[0].slice(0, 110)}（当たり: ${r.sit}）`);
+    for (const r of p1s) L.push(`- ${sitTitleOf(r.title)}（当たり: ${r.sit}）`);
   }
   if (p1w.length) {
     L.push("似た場面の竹内さんの過去の決定（参考。今の番と状況が同じ時だけ当てる・違えば使わず原則で決める）:");

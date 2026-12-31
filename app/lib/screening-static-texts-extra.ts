@@ -6,7 +6,22 @@
 //   今の表（screening-static-texts.ts の SCREENING_STATIC_TEXTS・既定で効く）には足さない: 本番で効かせると呼び先が Claude→DeepSeek に変わり答えが変わる。
 //   スイッチ SCREENING_STATIC_TEXTS_EXTRA（既定 off・試験の係の examEnv で on → 試験で悪化0を見てから上げる）。
 //   画面からも読まれ得る＝switch-stage を読まず、サーバーで置かれる globalThis.__switchStagedOn を使う（reply-context と同じ）
+// ── DB の文の例外（統括役 12/25 の決め）────────────────────────────────────────────────
+//   決まりは「お客様の値・他の会話の事情（RAG・Brain戦略・DB のナレッジの文）は入れない」。次の5本だけは例外として残す
+//   （統括役の挙げた DB の5本のうち4本＋物件の資料の【条件】1本・2026-12-25 W1 が1本ずつ本文を読んで確かめた。本文はここに写さない）。
+//   残す訳＝決まりの文・型の文で、お客様を特定できる事・そのお客様だけの事情（実際の会話から写した文）を含まない。
+//     ・ai_reply_knowledge c4c9a0f3（「参照すべき重要ルール」の行・審査に不安があるお客様への返し方の決まり。お客様の文の写しは無い）
+//     ・system_design_thinking 72b25e63 の題の頭（担当の札の竹内さんの決定の行）。12/14・12/21 の札の作り直しの後はどの札にも無い＝今は効いていない（次の見直しで外してよい）
+//     ・aix_desk_cards property_check_result/mgmt_screening の入力欄の行（aix-pickers.ts の screening_topic の選択肢の名前をつないだ物）
+//     ・system_design_thinking 2cefbfef の題の一節（mgmt_screening・mgmt_guarantor の札の竹内さんの決定の行）
+//     ・物件の資料の【条件】の札の並び（物件の事実だけ・個人の情報は無い）
+//   外した1本: ai_reply_knowledge f73752d8 の後ろの半分（その行はお客様が送った条件の文の写しを持ち、外していた半分もそのお客様の事情＝例外に当たらない）。
+//   見直しの時: DB の本文が変わると一字どおりの取り除きは黙って効かなくなる（網に当たる側に戻るだけ＝お客様の事情は漏れない）。
+//     試験のログの「本文に審査の事情」の当たりが増えたら、この5本の本文がまだ同じかを確かめる。札は作り直しの時に desk-card-screening-watch.ts が数える。
 import { ANSWER_SOURCE_JA, STAFF_WHO_JA } from "./answer-source";
+// 2026-12-28 作業員W1（台帳 #1972）: 決まった文を写しでなく元の定義から取る（どちらも import の無い定義だけのファイル＝輪にならない・switch-stage も node: も読まない）
+import { GUARANTOR_TYPE_SCREENING_NOTE } from "./guarantor-companies";
+import { AIX_PICKERS } from "./aix-pickers";
 type StagedFn = (name: string, env: Record<string, string | undefined>, d: { kind: "off" }) => boolean;
 // 2026-12-15 作業員W4（統括役の頼み・w4-nup-on1 で reply_generate が Claude の道に入り試験の歯止めで止まった穴）:
 //   ① 前（main）の回は「指紋の名前を .env.local の値に戻して」回す（brain-exam の EXAM_ENV_FP）ので、係の examEnv の =on が前の回だけ消え、
@@ -53,6 +68,28 @@ for (const [k, ja] of Object.entries(ANSWER_SOURCE_JA)) {
 //   「- 答えの書き方（出所 K9 資料）: …」の「出所」が前科の語に当たり、reply_generate が試験の歯止めで4回止まった。
 //   出所の名前（ANSWER_SOURCE_FORM の kind）は7種類で変わり得る＝前の決まった頭だけを外す（後ろの「K9 資料）」に網の語は無い）。
 EXTRA_RAW.push("答えの書き方（出所 ");
+// 2026-12-24 W1（統括役の頼み・12/23 rt-main-1223.out.log の「本文に審査の事情」205件のうち、今の表と足し分で取り除けず残った物から、こちらの決まりの文・物件の資料の字だけ）:
+//   app/lib/template-echo-note.ts:43 のフォームの貼り返しの注（文の設計図の行）。reply_generate が「夜職」で当たる（14回）
+EXTRA_RAW.push("審査に触れる実送信はお客様が夜職等と書いた時だけ");
+//   ナレッジ ai_reply_knowledge c4c9a0f3（こちらの学びの決まりの文・お客様の値は無い）。reply_generate が「夜職」で当たる（番号つきで 16回）
+EXTRA_RAW.push("夜職・給与明細なしなど審査に不安があるお客様には、審査の具体的な");
+//   （ナレッジ ai_reply_knowledge f73752d8 の後ろの半分は 12/25 に外した＝頭の「DB の文の例外」の外した1本）
+//   物件の資料の【条件】の札の並び（ログに出た所まで一字違わず・お客様の文に出ない長さ）。brain_full が「外国人」で当たる（6回）
+EXTRA_RAW.push("【条件】ペット相談・外国人受け付け可能・業務利用可能・2人入居可能・保証人不要・高齢者");
+// 2026-12-28 作業員W1（台帳 #1972・統括役 12/28 の決め 案A）: 写しでなく元の定義から取る（どちらの定義も変えない・網の RULES は緩めない・本番の文は1字も変えない）。
+//   元が変われば足し分も同じ字になる。札の行の形や元の字とずれたら試験（screening-static-texts-extra.test の #1972 の塊）が落ちる。
+//   ① guarantor-companies.ts の信用系の種類の説明（GUARANTOR_TYPE_SCREENING_NOTE.shinyou・竹内さんの定義の言葉）。竹内さんの実送信に入る1文で、
+//      AIX の担当の札（guarantor_info の竹内さんの番）と会話の送った文から、担当の札の呼び出しが「過去の家賃滞納」で当たる（12/22〜12/27 の試験の出力で 51回）。
+//      末の「！！」は外す（札の竹内さんの番は長さで切れ・送った文は記号が揺れる）。契約条件の返信の型（contract-terms-question.ts HOW.guarantor_company）の同じ1文もこれで外れる
+//   ② aix-pickers.ts の【審査について（ご相談）】の国籍の欄（screening_nationality）を、札の入力欄の行の形（aix-desk-cards-build.ts の deskInputLabel）でつないだ物。
+//      property_check_result/mgmt_screening の札の入力欄の行が「外国籍」で当たる（12/28 05:12 の札で確かめた・試験の出力にはまだ出ていない・12/15 の「保証人について／外国籍について」と同じ型）
+//   LICC系の1文（mgmt_guarantor の札の竹内さんの番・「信用情報」で当たる・12/22〜12/27 で 4回）は元のコードに無い＝足さない
+//     （札を作る側 aix-desk-cards-build.ts が、決まった文を外しても網に当たる番を札に載せない）
+EXTRA_RAW.push(GUARANTOR_TYPE_SCREENING_NOTE.shinyou.replace(/[！!]+$/u, ""));
+{
+  const p = Object.values(AIX_PICKERS).flatMap((s) => s.pickers).find((x) => x.key === "screening_nationality");
+  if (p?.options?.length) EXTRA_RAW.push(`${p.label}（${[...new Set(p.options.map((x) => x.label))].slice(0, 5).join("／")}）`);
+}
 export const SCREENING_STATIC_TEXTS_EXTRA: readonly string[] = EXTRA_RAW.filter((s) => typeof s === "string" && s.length >= 8);
 
 export function stripScreeningStaticExtra(text: string, on: boolean = screeningStaticExtraOn()): string {

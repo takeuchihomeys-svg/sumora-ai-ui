@@ -37,6 +37,7 @@
 import { readSheetVacancy, sheetVacancyFieldsEnabled, vacateMonthDay } from "./sheet-vacancy";
 import { unifyScreeningDays } from "./screening-days";
 import { moveInEstimateFromVacate, MOVE_IN_ESTIMATE_HOW } from "./vacate-move-in-estimate";
+import { decidedTopicMaterial, DECIDED_TOPIC_MATERIAL_WHY, decidedConfirmTopicHeadAdd, decidedConfirmTopicLine } from "./aix-catalog-decided"; // 2026-12-28 作業員W1（#1943・AIX_CATALOG_DECIDED 既定 off）: ペット・駐車場の資料の値の読みと行の文（off は1字も変えない）
 export type ProcedureKind = "screening_period" | "move_in_lead" | "flow" | "docs" | "id_doc";
 export type ProcedureQuestion = {
   kinds: ProcedureKind[];
@@ -248,6 +249,7 @@ export function routeConfirmTopic(topic: ConfirmTopic, lines: readonly (string |
     if (!hit.length) return { topic, route: "confirm", lines: [], why: "資料にペットの記載なし" };
     // 言い切れるのは「不可」だけ。「可」「相談」は種類・頭数・敷金の条件が物件ごとに違う（確認が要る）
     if (/不可|禁止|NG/i.test(v) && !VAGUE_VALUE_RE.test(v)) return { topic, route: "material", lines: hit, why: "資料にペット不可の記載" };
+    if (decidedTopicMaterial(v)) return { topic, route: "material", lines: hit, why: DECIDED_TOPIC_MATERIAL_WHY }; // 2026-12-28 作業員W1（#1943・竹内さん 0a644df5）: on＋DOC_FACT_AIX の時は「可」「相談」も資料の答え（値が答えでない 要確認・未定 等は下の確認）
     return { topic, route: "confirm", lines: hit, why: "ペットは可・相談（種類・頭数・条件は確認が要る）" };
   }
   const hit = linesOf(lines, /^駐車場\s*[:：]/).filter((l) => !/^[ーｰ\-－—]?$/.test(valueOf(l)));
@@ -255,6 +257,7 @@ export function routeConfirmTopic(topic: ConfirmTopic, lines: readonly (string |
   if (!hit.length) return { topic, route: "confirm", lines: [], why: "資料に駐車場の記載なし" };
   // 言い切れるのは「無し」だけ。有る時も空きがあるかは確認が要る
   if (/^(?:無|なし|無し|不可)/.test(v) && !VAGUE_VALUE_RE.test(v)) return { topic, route: "material", lines: hit, why: "資料に駐車場なしの記載" };
+  if (decidedTopicMaterial(v)) return { topic, route: "material", lines: hit, why: DECIDED_TOPIC_MATERIAL_WHY }; // 2026-12-28 作業員W1（#1943・竹内さん 0a644df5）: on＋DOC_FACT_AIX の時は「有」「空きあり」も資料の答え
   return { topic, route: "confirm", lines: hit, why: "駐車場は空きの確認が要る" };
 }
 
@@ -404,13 +407,13 @@ export function confirmTopicsAllInMaterial(routes: readonly ConfirmRoute[]): boo
 }
 
 /** ブレイン・返信生成に渡す1ブロック（項目が無ければ空） */
-export function buildConfirmTopicNote(target: ProcedureTarget, routes: readonly ConfirmRoute[]): string {
+export function buildConfirmTopicNote(target: ProcedureTarget, routes: readonly ConfirmRoute[], nowMs: number = Date.now()): string { // 2026-12-28 作業員W1（#1943）: nowMs は管理会社の営業時間の線（AIX_CATALOG_DECIDED が on の時だけ使う・試験で時計を渡す）
   if (!target || routes.length === 0) return "";
-  const out: string[] = [`【🔎 お客様が聞いた入居・ペット・駐車場（対象: ${targetLabel(target)}）— 資料に記載あり→資料で答える／無し→AIX【確認した】】`];
+  const out: string[] = [`【🔎 お客様が聞いた入居・ペット・駐車場（対象: ${targetLabel(target)}）— 資料に記載あり→資料で答える／無し→AIX【確認した】】${decidedConfirmTopicHeadAdd(routes) ?? ""}`];
   for (const r of routes) {
-    out.push(r.route === "material"
+    out.push(decidedConfirmTopicLine(r, CONFIRM_TOPIC_LABEL[r.topic], nowMs) ?? (r.route === "material"
       ? `- ${CONFIRM_TOPIC_LABEL[r.topic]}: 資料に記載あり（文字のまま）「${r.lines.join("／")}」→ **本文で資料のとおりに答える**（日付・可否は資料の文字のまま。足さない・早めない）${r.why.includes("逆算") ? `。${MOVE_IN_ESTIMATE_HOW}` : ""}`
-      : `- ${CONFIRM_TOPIC_LABEL[r.topic]}: 資料では答えられない（${r.why}${r.lines.length ? `: ${r.lines.join("／")}` : ""}）→ 本文で可否・日付を断言しない。スタッフが管理会社に確認して AIX【確認した（条件・交渉）→${CONFIRM_TOPIC_LABEL[r.topic]}】で答える`);
+      : `- ${CONFIRM_TOPIC_LABEL[r.topic]}: 資料では答えられない（${r.why}${r.lines.length ? `: ${r.lines.join("／")}` : ""}）→ 本文で可否・日付を断言しない。スタッフが管理会社に確認して AIX【確認した（条件・交渉）→${CONFIRM_TOPIC_LABEL[r.topic]}】で答える`));
   }
   out.push("→ 「物件確認した」は物件そのもの（空き・募集状況）の報告。設備・入居・ペット・駐車場など管理会社に確認が要る事は「確認した（条件・交渉）」。");
   return out.join("\n");

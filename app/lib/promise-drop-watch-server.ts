@@ -18,9 +18,11 @@ export async function checkObjectOfIfOn(): Promise<CheckObjectOf | undefined> {
   return (t: string) => confirmObjectOf(t);
 }
 
-/** 見えない字（書式の字・異体字の選び）を除いた名前（空なら null） */
+/** 見えない字（書式の字・異体字の選び）を除いた名前（空なら null）。
+ *  2026-12-24 作業員W1: 網の `\p{Cf}` と `\s` の `\` が抜けて英字の s・p・C・f と { } を名前から落としていた（Sophia→Sohia）。
+ *  空白は端だけ trim で落とし、名前の中の空白は残す（LINE の表示名のまま探せるように・前の動きと同じ） */
 export function visibleName(v: string | null | undefined): string | null {
-  const t = String(v ?? "").replace(/[p{Cf}︀-️​-‍⁠s]/gu, "").trim();
+  const t = String(v ?? "").replace(/[\p{Cf}\u{FE00}-\u{FE0F}\u{200B}-\u{200D}\u{2060}]/gu, "").trim();
   return t || null;
 }
 const MAX_CONVS = 300; // 朝 5:25（営業時間の外）に1回だけ。80 では古い約束（29日）の会話が入らなかった（11/21 の試し）

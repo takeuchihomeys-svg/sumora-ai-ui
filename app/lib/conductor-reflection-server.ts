@@ -3,6 +3,8 @@
 //   読み方は scripts/reply-quality-weekly.ts と同じ（ai_reply_examples を 1000行の頁・スタッフの通は会話 200件ずつ・前後3分で一番近い通）。LLM なし
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { weeklyReplyQuality, nearestStaffMessage, jstWeekOf, turnRepliesOf, type QualityRow, type WeekStat } from "@/app/lib/reply-quality-weekly";
+// 2026-12-25 作業員W1（#1700）: route の中身（runConductorReflection）をここに移した＝試験で DB の制約ごと確かめる
+import { sceneStats, weakScenes, weekKey, weaknessRow, questionRow, replyQualityDelta, replyQualityWeaknessRow, reflectionWriteOk, type WatchRow } from "@/app/lib/conductor-reflection";
 
 const PAGE = 1000, MAX_ROWS = 5000, MSG_MAX_ROWS = 20000;
 type Ex = { conversation_id: string; sent_at: string; ai_similarity: number | null; ai_draft: string | null; sent_reply: string | null };
@@ -48,4 +50,52 @@ export async function loadReplyQualityStats(sb: SupabaseClient, o: { now?: numbe
       turnReplies: turnRepliesOf(e.sent_at, conv) };
   });
   return { since, currentWeek: jstWeekOf(new Date(now).toISOString()), stats: weeklyReplyQuality(rows, o.writer ?? "takeuchi"), read: rowsIn.length };
+}
+
+/**
+ * 週の振り返りの1回（2026-12-25 作業員W1・#1700・統括役 12/25 4時・KB 8b4e8c53）。route（app/api/cron/conductor-reflection）から移した＝読み・数え・書きは同じ。
+ *   読み（見張りの番 1000行ずつ・最大 5000行）→ 場面ごとの当たり → 弱い場面 → 弱い所の台帳（brain_weaknesses）と竹内さんへの確認事項（owner_questions）→ 文の質の比べ。
+ *   足した事: 書けた数とエラー（wError・qError）を返し、書く回で弱い場面があるのにどちらかに書けなければ ok=false・status 500（reflectionWriteOk）。
+ *   sb を渡す形なので、試験は偽の DB（制約 owner_questions_kind_chk を当てる）で書きの成否まで確かめる（app/lib/__tests__/conductor-reflection.test.ts）
+ */
+export async function runConductorReflection(sb: SupabaseClient, o: { write: boolean; nowMs?: number }): Promise<{ status: number; body: Record<string, unknown> }> {
+  const nowMs = o.nowMs ?? Date.now();
+  const write = o.write;
+  const since = new Date(nowMs - 7 * 86_400_000).toISOString();
+  const rows: WatchRow[] = [];
+  for (let i = 0; i < 5000; i += 1000) {
+    const { data, error } = await sb.from("line_watch_turns").select("scene_key, brain_action, brain_reply_mode, staff_aix, staff_first_at")
+      .gte("customer_turn_at", since).not("staff_first_at", "is", null).order("customer_turn_at", { ascending: true }).range(i, i + 999);
+    if (error) return { status: 500, body: { ok: false, error: error.message } };
+    rows.push(...((data ?? []) as WatchRow[]));
+    if ((data ?? []).length < 1000) break;
+  }
+  const week = weekKey(new Date(nowMs));
+  const stats = sceneStats(rows), weak = weakScenes(stats);
+  let wrote = 0, asked = 0, wError: string | null = null, qError: string | null = null;
+  if (write && weak.length) {
+    const now = new Date(nowMs).toISOString();
+    const w = await sb.from("brain_weaknesses").upsert(weak.map((s) => ({ ...weaknessRow(week, s), first_seen: now, last_seen: now, updated_at: now })), { onConflict: "key" });
+    if (!w.error) wrote = weak.length; else wError = String(w.error.message ?? "書けない").slice(0, 200);
+    const q = await sb.from("owner_questions").upsert(weak.map((s) => questionRow(week, s)), { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (!q.error) asked = weak.length; else qError = String(q.error.message ?? "書けない").slice(0, 200);
+  }
+  // 2026-11-07 作業員5（統括役）: 返信の番だけの文の質（作業員9の reply-quality-weekly）を終わった週と前の週で比べて結果に足す。
+  //   確認事項には出さない。0.6 未満の割合が前の週より上がった時だけ brain_weaknesses に1行（鍵 reflect:<週>:reply_quality）
+  let replyQuality: ReturnType<typeof replyQualityDelta> = null, rqWrote = 0, rqError: string | null = null;
+  try {
+    const rq = await loadReplyQualityStats(sb, { now: nowMs });
+    if (!rq) rqError = "読めない";
+    else {
+      replyQuality = replyQualityDelta(rq.stats, rq.currentWeek);
+      const row = replyQuality ? replyQualityWeaknessRow(week, replyQuality) : null;
+      if (write && row) {
+        const now = new Date(nowMs).toISOString();
+        const w = await sb.from("brain_weaknesses").upsert([{ ...row, first_seen: now, last_seen: now, updated_at: now }], { onConflict: "key" });
+        if (!w.error) rqWrote = 1; else rqError = w.error.message;
+      }
+    }
+  } catch (e) { rqError = e instanceof Error ? e.message : String(e); }
+  const ok = reflectionWriteOk({ write, weak: weak.length, wrote, asked, qError, wError });
+  return { status: ok ? 200 : 500, body: { ok, write, week, turns: rows.length, scenes: stats.slice(0, 12), weak: weak.map((s) => s.scene), wrote, asked, qError, wError, replyQuality, rqWrote, rqError } };
 }

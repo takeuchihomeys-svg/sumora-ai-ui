@@ -12,6 +12,7 @@ import { aimOf } from "../app/lib/compose-vocab";
 import { toNextDest } from "../app/lib/next-move-types";
 import { focusOfReplyText, relationKeep, type Focus } from "../app/lib/conductor-focus";
 import type { SentenceRole } from "../app/lib/takeuchi-anatomy-roles";
+import { examResultLineOf } from "./lib/exam-result-line";
 
 const ROOT = resolve(__dirname, "..");
 const show = process.argv.includes("--show");
@@ -27,8 +28,11 @@ for (const d of [join(ROOT, "scripts/brain-exam/results"), ...readdirSync(wt).ma
     if (!/^main-.*\.jsonl$/.test(f)) continue;
     const p = join(d, f); if (statSync(p).mtimeMs < Date.now() - 14 * 86_400_000) continue;
     for (const line of readFileSync(p, "utf8").split("\n")) {
-      const m = line.match(/^\{"id":"(q\d+)"/); if (!m || !ids.has(m[1]) || !line.includes('"brain"')) continue;
-      try { const r = JSON.parse(line) as { id: string; at?: string; brain?: Record<string, unknown> }; if (!r.brain?.turn_contract) continue; const prev = brainOf.get(r.id); if (!prev || (r.at ?? "") > prev.at) brainOf.set(r.id, { at: r.at ?? "", brain: r.brain }); } catch { /* */ }
+      // 2026-12-25 作業員W2: 前は行の頭の id（/^\{"id":"(q\d+)"/）で選び、11/24（#670）から行の先頭が {"profiles":… で答案 0番だった → JSON の id で選ぶ
+      if (!line.includes('"brain"')) continue;
+      const r = examResultLineOf(line, ids); const br = r?.brain;
+      if (!r || !br || !br.turn_contract) continue;
+      const prev = brainOf.get(r.id); if (!prev || (r.at ?? "") > prev.at) brainOf.set(r.id, { at: r.at ?? "", brain: br });
     }
   }
 }

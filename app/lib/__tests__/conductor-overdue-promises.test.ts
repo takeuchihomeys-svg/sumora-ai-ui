@@ -1,6 +1,8 @@
 // app/lib/__tests__/conductor-overdue-promises.test.ts — 期限を過ぎた約束の入口の統括の1行（2026-11-21 作業員N）
 //   実行: npx tsx app/lib/__tests__/conductor-overdue-promises.test.ts
-import { conductorOverduePromisesOn, overduePromisesLine } from "../conductor-overdue-promises";
+import { conductorOverduePromisesOn, overduePromisesLine, markOverdueTimeout } from "../conductor-overdue-promises";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { overduePromisesOf } from "../promise-drop-watch";
 
 let pass = 0, fail = 0;
@@ -37,6 +39,18 @@ const wait = overduePromisesOf({
   aix: [], sent: [],
 }, now);
 t("条件つきの約束は出ない", overduePromisesLine(wait) === "");
+
+// 2026-12-23 作業員W2（#1481 ③）: 期日超えの読みが切れた番の印（記録だけ）
+{ const m: Record<string, number> = { a: 2 }; markOverdueTimeout(m, null); t("切れた番（list=null）だけ overdue_timeout=1", m.overdue_timeout === 1 && m.a === 2); }
+{ const m: Record<string, number> = {}; markOverdueTimeout(m, []); markOverdueTimeout(m, [{ kind: "check" }]); t("読めた番（0件・1件）は何も足さない", Object.keys(m).length === 0); }
+{ const m: Record<string, number> = {}; markOverdueTimeout(m, undefined); t("undefined も切れた番", m.overdue_timeout === 1); }
+{
+  const core = readFileSync(join(__dirname, "../brain-core.ts"), "utf8");
+  const calls = core.split("co.markOverdueTimeout(materialMarks, list);").length - 1;
+  t("brain-core は呼び出し1つだけ", calls === 1 && (core.match(/markOverdueTimeout/g) ?? []).length === 1);
+  const i = core.indexOf("tag: \"brain:overdue-promises\""), j = core.indexOf("co.markOverdueTimeout(materialMarks, list);");
+  t("呼び出しは期日超えの読みの記録（brain:overdue-promises）の直後・同じ list", i > 0 && j > i && j - i < 200);
+}
 
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);

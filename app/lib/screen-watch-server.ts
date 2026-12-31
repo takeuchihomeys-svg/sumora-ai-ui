@@ -326,6 +326,7 @@ export async function runCheckpoint(input: CheckpointInput, nowMs = Date.now()):
       error_kind: input.checkpoint === "done" ? row?.error_kind ?? null : null,
       stall_kind: input.stallKind ?? null, idle_min: input.idleMin ?? null, waiting_for: input.waitingFor ?? null,
       range, read_rows: input.checkpoint === "done" ? (row?.result?.read_rows as number | undefined) ?? null : null,
+      sent_count: input.checkpoint === "done" ? (row?.result?.sent_count as number | undefined) ?? null : null, // 2026-12-25 作業員W2（#474）: 送った回は0件の疑いにしない
       update_stopped: input.checkpoint === "done" ? !!row?.result?.stopped_at_last_search : false,
       decision: decision ? { severity: decision.severity, items: decision.items } : null, is_wide: isWide,
       area_size: areaSizeOf(row?.intended ?? null),

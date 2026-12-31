@@ -5,11 +5,13 @@
 //   毎日の数: 期待する metric（毎朝の1枚が書く物＋土台の表の metric＋台本が手元か main にある K2・G の数）ごとに quality_daily の最後の日（metric・day の索引・limit 1）
 //   --write … 穴を台帳（work_items・origin=found_gap）に持ち主つきで足す（題で重ねない）
 // 実行: npx tsx --env-file=.env.local scripts/check-stale.ts [--json] [--write]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { staleCronsOf, staleMetricsOf, cronNameOf, type Stale } from "./lib/stale-runs";
 import { FOUNDATION_N } from "./lib/foundation-table";
 import { inOriginMain } from "./check-foundation";
+import { currentOwnerOf } from "./lib/live-owner";
 
 const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 const has = (p: string) => existsSync(p) || inOriginMain(p);
@@ -28,6 +30,10 @@ export function expectedMetrics(): Array<{ metric: string; owner: string }> {
   if (has("scripts/audit-event-write-gaps.ts")) out.push({ metric: "growth:event_write:%", owner: "作業員K2" });
   if (has("scripts/audit-pickup-ready-daily.ts")) out.push({ metric: "growth:pickup_ready:%", owner: "作業員K2" });
   if (has("scripts/audit-pickup-select-link.ts")) out.push({ metric: "growth:pickup_select:%", owner: "作業員K2" });
+  // 2026-12-25 作業員W2（#1720 ③ 手の一致）: 見張りの判定の後に line-watch-eval が毎日書く（判断書の候補・選んだ手とスタッフの最初の一手）。止まったら「作ったのに回っていない」
+  if (has("app/lib/conductor-decision-hand.ts")) out.push({ metric: "conductor_decision:hand_cands", owner: "作業員W2" });
+  // 2026-12-25 作業員W2（#1695 ③ 重点の型の台帳）: 毎朝の全部の回が書く（上位3の型の数と線）。止まったら台帳の行も作られず閉じられない
+  if (has("scripts/lib/pointer-kind-ledger.ts")) out.push({ metric: "pointer_kind:focus_over", owner: "作業員W2" });
   return [...new Map(out.map((x) => [x.metric, x])).values()];
 }
 
@@ -69,8 +75,10 @@ if (process.argv[1]?.endsWith("check-stale.ts")) (async () => {
     for (const s of items) {
       const title = `作ったのに回っていない: ${s.name}（${KIND_JA[s.kind]}）`;
       if (have.has(title)) continue;
-      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner: s.owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
-      if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-stale", kind: "assign", note: `持ち主 ${s.owner}・#505 の子` }); }
+      // 2026-12-25 作業員W2: 表の名前（作業員K2・G・N＝11/21 のまま）をそのまま書いていた → 読み替えの表 live-owner の1か所を通す（もういない名前は統括役）
+      const owner = currentOwnerOf(s.owner);
+      const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner, priority: 10, next_step: `check-stale（穴の型①）で見つけた・${s.why}・回す所を確かめて直す（台帳 #505）` }).select("id").single();
+      if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "check-stale", kind: "assign", note: `持ち主 ${owner}・#505 の子` }); }
     }
     console.log(`台帳に足した ${added}行`);
   }

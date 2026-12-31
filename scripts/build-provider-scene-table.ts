@@ -13,8 +13,10 @@ import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { matchDraft } from "./lib/exam-writer-match";
 import { cleanDraft } from "../app/lib/line-watch-judge";
+import { readShadowRows, readRowsInConvs, type SceneDb } from "./lib/provider-scene-reads";
 import {
   shadowBrainAnswerOf, staffTruthOf, scenePairOf, writerScenePairOf, sceneStatsOf, nextSceneStage, sceneSwitchName, sceneOfSwitchName, sceneStageOfText, sceneNightPlan, sceneMorningLine,
+  claudeSourceOf, sourceStatsOf,
   type ScenePair, type SceneStage, type SceneRoute, type SceneMove, type BrainAnswer,
 } from "../app/lib/provider-scene-table";
 
@@ -26,19 +28,21 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
   const days = Number(arg("days", "14")) || 14;
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
-  const { data: sh, error } = await sb.from("provider_shadow_logs").select("conversation_id, action, output, created_at, turn_at")
-    .in("action", ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"]).eq("ok", true).gte("created_at", since).order("created_at", { ascending: true }).limit(5000);
-  if (error) throw new Error(error.message);
-  const shadows = (sh ?? []) as Shadow[];
+  // 2026-12-26 作業員W1（統括役の頼み・台帳 #356）: 1,000行で静かに切れる読みを 1,000行ずつ最後まで（scripts/lib/provider-scene-reads）
+  const db = sb as unknown as SceneDb;
+  const sh = await readShadowRows<Shadow>(db, { since, actions: ["brain_full", "brain_fresh", "reply_generate", "reply_generate_claude"] });
+  if (sh.error) throw new Error(sh.error);
+  if (sh.truncated) console.warn(`⚠ 影の行が上限 5000 で止まった（古い順の 5000 行だけで数える）`);
+  const shadows = sh.rows;
   const convs = [...new Set(shadows.map((s) => s.conversation_id).filter((x): x is string => !!x))];
   const inConvs = async <T>(table: string, cols: string, timeCol: string): Promise<T[]> => {
-    const out: T[] = [];
-    for (let k = 0; k < convs.length; k += 100) { const { data } = await sb.from(table).select(cols).in("conversation_id", convs.slice(k, k + 100)).gte(timeCol, since).limit(10000); out.push(...((data ?? []) as T[])); }
-    return out;
+    const r = await readRowsInConvs<T>(db, { table, cols, timeCol, convs, since });
+    if (r.errors || r.truncated) console.warn(`⚠ ${table}: 読めなかった組 ${r.errors}・上限で止めた組 ${r.truncated}`);
+    return r.rows;
   };
-  type Dlog = { conversation_id: string; created_at: string; scene_key: string | null; suggested_reply_mode: string | null; suggested_action: string | null; matched: boolean | null; actual_aix_type: string | null };
+  type Dlog = { conversation_id: string; created_at: string; scene_key: string | null; suggested_reply_mode: string | null; suggested_action: string | null; matched: boolean | null; actual_aix_type: string | null; decision_source: string | null };
   type Turn = { conversation_id: string; customer_turn_at: string; staff_first_at: string | null; scene_key: string | null; draft_last: string | null; staff_texts: Array<{ text?: string }> | null; brain_action: string | null; brain_reply_mode: string | null };
-  const logs = convs.length ? await inConvs<Dlog>("brain_decision_logs", "conversation_id, created_at, scene_key, suggested_reply_mode, suggested_action, matched, actual_aix_type", "created_at") : [];
+  const logs = convs.length ? await inConvs<Dlog>("brain_decision_logs", "conversation_id, created_at, scene_key, suggested_reply_mode, suggested_action, matched, actual_aix_type, decision_source", "created_at") : [];
   const turns = convs.length ? await inConvs<Turn>("line_watch_turns", "conversation_id, customer_turn_at, staff_first_at, scene_key, draft_last, staff_texts, brain_action, brain_reply_mode", "customer_turn_at") : [];
 
   const skip = { noLog: 0, unread: 0, noTruth: 0, noTurn: 0, na: 0 };
@@ -66,7 +70,7 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
     const claude: BrainAnswer = near.suggested_reply_mode === "aix" ? { mode: "aix", action: near.suggested_action } : { mode: "reply", action: null };
     const truth = staffTruthOf(near);
     if (!truth) { skip.noTruth++; continue; }
-    const p = scenePairOf({ scene: near.scene_key, at: s.created_at, shadow, claude, truth });
+    const p = scenePairOf({ scene: near.scene_key, at: s.created_at, shadow, claude, truth, source: claudeSourceOf(near.decision_source) });
     if (p) pairs.brain.push(p);
   }
 
@@ -96,9 +100,14 @@ type Shadow = { conversation_id: string | null; action: string; output: string; 
   const morning = sceneMorningLine({ pairsBrain: pairs.brain.length, pairsWriter: pairs.writer.length, ups: plan.ups, backs: plan.backs, wrote });
   console.log(`### 場面ごとの切り替えの表（${days}日・影 ${shadows.length}行・組 ブレイン ${pairs.brain.length}／書き手 ${pairs.writer.length}・飛ばした ${JSON.stringify(skip)}）`);
   for (const m of moves) console.log(`- ${m.route}:${m.scene}: ${m.from} → ${m.to}（${m.why}）`);
+  // 2026-12-26 作業員W1（統括役の頼み）: ブレインの比べを Claude の答えの出どころで分けて出す（段の計算は今のまま・影は決め打ちの前の答え）
+  const bySource = sourceStatsOf(pairs.brain);
+  const pt = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  console.log(`### ブレインの比べを Claude の出どころで分ける（影は OpenAI の決め打ちの前の答え・段の計算には使わない）`);
+  for (const b of bySource) console.log(`- ${b.scene}: 比べ ${b.n}・Claude ${pt(b.claudeRate)}・OpenAI ${pt(b.openaiRate)}・同じ道 ${pt(b.agreeRate)}`);
   console.log(morning);
   const out = arg("json", join(examCacheRoot(), "provider-scene-table.json"));
-  writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), days, shadows: shadows.length, pairs: { brain: pairs.brain.length, writer: pairs.writer.length }, skip, moves, plan, wrote, morning }, null, 1));
+  writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), days, shadows: shadows.length, pairs: { brain: pairs.brain.length, writer: pairs.writer.length }, skip, moves, bySource, plan, wrote, morning }, null, 1));
   console.log(`→ ${out}`);
   process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

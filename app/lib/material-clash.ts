@@ -169,7 +169,7 @@ const OPP: Array<[ClashStance, ClashStance, OpposedPair["kind"]]> = [["aix", "re
 export function detectMaterialClash(input: { system: string; user: string }): MaterialClash {
   const turn = turnShapeOf(input.user);
   const userBlocks = splitBlocks(input.user, "user");
-  const ctx: TurnCtx = { shape: turn, openPromise: userBlocks.some((b) => b.name.startsWith("まだ果たしていないこちらの約束")) || /お客様の今の発言[:：]s*了承だけ/.test(input.user) };
+  const ctx: TurnCtx = { shape: turn, openPromise: userBlocks.some((b) => b.name.startsWith("まだ果たしていないこちらの約束")) || /お客様の今の発言[:：]\s*了承だけ/.test(input.user) };
   const blocks = [...splitBlocks(input.system, "system"), ...userBlocks];
   const stances = blocks.flatMap((b) => stancesOfBlock(b, ctx));
   const opposed: OpposedPair[] = [];

@@ -69,7 +69,7 @@ function kindOf(l: string): Kind {
   if (/徒歩|駅から|駅まで|歩いて/.test(l) && /[0-9]+\s*分/.test(l)) return "walk";
   if (MOVE_RE.test(l) && !/万|㎡|分|年以内|年未満/.test(l)) return "move";
   if (/家賃|管理費/.test(l)) return MAN_RE.test(l) ? "rent" : "other"; // 「管理費は5~6千円以内」を家賃の幅と読まない（実物 cccbe1f8）
-  if (/年s*(?:以内|未満|以下)|築/.test(l)) return "other"; // 築年数の答え（「7年以内」を初期費用と読まない・実物 f4ecb148）
+  if (/年\s*(?:以内|未満|以下)|築/.test(l)) return "other"; // 築年数の答え（「7年以内」を初期費用と読まない・実物 f4ecb148）
   if (/^[0-9]/.test(l) && !OTHER_RE.test(l.replace(LEAD_NUM_RE, "").replace(/万円?|分|以内|まで|以下|くらい|位|程度|前後|[〜~\-ー－.0-9\s]/g, "").slice(0, 2)) ) return "num";
   if (OTHER_RE.test(l) || /[0-9]|円|です|ます|希望/.test(l) || l.length > 40) return "other";
   return "area";

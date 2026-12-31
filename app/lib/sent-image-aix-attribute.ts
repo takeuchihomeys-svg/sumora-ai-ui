@@ -56,8 +56,8 @@ export function pickAixProperty(source: string, sentAtMs: number, logs: Readonly
   // 2026-11-21 60日の 197枚を目で読んだ時、AIX の本文に物件名が出ていない 7枚は結び先を確かめられなかった＝本文がある時は名前が出ている時だけ結ぶ
   const body = near[0].generated_text;
   if (typeof body === "string" && body.trim()) {
-    const key = nr.name.normalize("NFKC").replace(/s+/g, "").slice(0, 6);
-    if (!body.normalize("NFKC").replace(/s+/g, "").includes(key)) return null;
+    const key = nr.name.normalize("NFKC").replace(/\s+/g, "").slice(0, 6);
+    if (!body.normalize("NFKC").replace(/\s+/g, "").includes(key)) return null;
   }
   return { ...nr, aixType: type };
 }

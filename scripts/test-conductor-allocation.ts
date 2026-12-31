@@ -15,11 +15,13 @@ let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
 const DEPTHS = ["shallow", "normal", "deep"] as const;
 
-t("既定は off（未設定・空・変な値）・shadow と on だけ読む", () => {
-  assert.equal(allocationMode({}), "off");
-  assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: "" }), "off");
-  assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: "yes" }), "off");
+// 2026-12-31 #2159: 既定は 11/18 に on にした（app/lib/conductor-allocation.ts・k1118-bundle-b 悪化0）。ここが既定 off の確かめのままで、11/18 からこの台本は最初の確かめで止まっていた
+t("既定は on（未設定・空・変な値）・shadow で記録だけ・off で止める", () => {
+  assert.equal(allocationMode({}), "on");
+  assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: "" }), "on");
+  assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: "yes" }), "on");
   assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: " Shadow " }), "shadow");
+  assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: " OFF " }), "off");
   assert.equal(allocationMode({ CONDUCTOR_ALLOCATION: "on" }), "on");
 });
 

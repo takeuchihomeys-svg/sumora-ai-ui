@@ -33,6 +33,17 @@ export type PrioRow = {
 export const OWNER_DECISION_RE = /竹内(さん)?の?(決定|承認|指示|訂正|了承)|竹内さん(が)?(承認|決定|了承)|（\d{1,2}\/\d{1,2}\s*竹内さん(承認|決定|指示)）/;
 /** 竹内さんの言葉の引用（決定かどうかは LLM に聞く手がかり） */
 export const OWNER_QUOTE_RE = /竹内(さん)?[「『（]/;
+/** 竹内さんの決めの札 */
+export const OWNER_DECISION_TAG = "竹内さんの決定";
+/**
+ * 竹内さんの決めの印（札「竹内さんの決定」・題【決定】【絶対・最優先】・題「竹内さんの決定…」）。owner-pointers.isOwnerDecisionKb と同じ線＝第2の竹内の取り込みの入口。
+ *   2026-12-24 夜 W1（台帳 #1635 の found_gap・統括役の答え (a)）: 推定は本文の語（OWNER_DECISION_RE）しか見ず、この印の行が P2/P3 に付いていた（現行 23本・P2 20・P3 3）。
+ *   第2の竹内は P0/P1 だけを取る（kb:not_p01）ので、竹内さんの決めの一部が入らず、帳面の写し4行も一緒に落ちた → 印があれば確かに P1（CLAUDE.md「竹内さんの決定…は自動で P1」）
+ */
+export function isOwnerDecisionMarked(r: { title?: string | null; tags?: ReadonlyArray<string> | null }): boolean {
+  const t = String(r.title ?? "").trim();
+  return /^【(?:決定|絶対・最優先)】/.test(t) || /^竹内さんの決定/.test(t) || (r.tags ?? []).includes(OWNER_DECISION_TAG);
+}
 /** 事例・経緯の題 */
 export const CASE_TITLE_RE = /事例|経緯|振り返り|の記録$|実測の記録|調査メモ|のログ$/;
 /** P1 の札（竹内さんの原則） */
@@ -43,6 +54,14 @@ export const P2_TAGS = ["汎用", "点検表"];
 export type PriorityGuess = { priority: KbPriority; reason: string; certain: boolean };
 
 /**
+ * 渡された段の下限（kb-insert が JSON の priority に当てる）: 竹内さんの決めの印があるのに P2/P3 → P1 に上げる。P0・P1・印なしはそのまま。
+ *   2026-12-24 夜 W1（#1635・統括役の承認「決定の印があるのに P2/P3 になる行は P1 に上げ、画面に1行出す」）。P0 は今まで通り札「絶対・最優先」がある時だけ（呼ぶ側で止める）
+ */
+export function ownerDecisionFloor(p: KbPriority, r: { title?: string | null; tags?: ReadonlyArray<string> | null }): { priority: KbPriority; raised: boolean } {
+  return (p === 2 || p === 3) && isOwnerDecisionMarked(r) ? { priority: 1, raised: true } : { priority: p, raised: false };
+}
+
+/**
  * 決定論の推定。certain=true は目印で言い切れる物（LLM に聞かない）。
  *   isDecisionRow＝整理の DECISIONS の決定の行（design-knowledge-curation.ts decisionRow）
  */
@@ -50,6 +69,7 @@ export function inferPriority(r: PrioRow, opts: { isDecisionRow?: boolean } = {}
   const tags = r.tags ?? [];
   const body = `${r.insight ?? ""}\n${r.context ?? ""}`;
   if (tags.includes(P0_TAG)) return { priority: 0, reason: `札「${P0_TAG}」`, certain: true };
+  if (isOwnerDecisionMarked(r)) return { priority: 1, reason: "竹内さんの決めの印（札「竹内さんの決定」・題【決定】）", certain: true };
   if (opts.isDecisionRow) return { priority: 1, reason: "整理が見張る竹内さんの決定の行", certain: true };
   if (tags.some((t) => P1_TAGS.includes(t))) return { priority: 1, reason: "札「分析強化の原則」", certain: true };
   if (OWNER_DECISION_RE.test(body)) return { priority: 1, reason: "竹内さんの決定・承認・指示・訂正の目印", certain: true };
@@ -143,6 +163,7 @@ export function priorityWatch(rows: PrioRow[]): { counts: Record<KbPriority, num
   const warnings: string[] = [];
   const fixes: Array<{ id: string; priority: KbPriority; reason: string }> = [];
   const review: Array<{ id: string; note: string }> = [];
+  let ownerLow = 0;
   for (const r of rows) {
     const p = effectivePriority(r);
     counts[p]++;
@@ -153,7 +174,13 @@ export function priorityWatch(rows: PrioRow[]): { counts: Record<KbPriority, num
     if (!hasP0Tag && r.priority === 0 && r.id) review.push({ id: r.id, note: `P0 なのに札「${P0_TAG}」が無い（竹内さんが P0 にしたなら札を足す・違えば P1 へ）` });
     // 列が空 → 決定論の推定を書く（確かな物だけ）
     if (r.priority == null && r.id) { const g = inferPriority(r); if (g.certain) fixes.push({ id: r.id, priority: g.priority, reason: `段が空 → ${g.reason}` }); }
+    // 2026-12-24 夜 W1（#1635・統括役の答え「週の整理の段の見張りに『竹内さんの決定』で P2/P3」）: 竹内さんの決めの印なのに P2/P3 → P1 に直す（P0 は触らない）
+    else if (!hasP0Tag && r.id && (r.priority === 2 || r.priority === 3) && isOwnerDecisionMarked(r)) {
+      ownerLow++;
+      fixes.push({ id: r.id, priority: 1, reason: `竹内さんの決めの印なのに P${r.priority}（第2の竹内に入らない・kb:not_p01）` });
+    }
   }
+  if (ownerLow) warnings.push(`竹内さんの決めの印（札「竹内さんの決定」・題【決定】）なのに P2/P3 の行 ${ownerLow} → P1 に直す（第2の竹内は P0/P1 だけを取る）`);
   const n = rows.length || 1;
   if (counts[0] > PRIORITY_WATCH.p0Max) warnings.push(`P0 が ${counts[0]}行（線 ${PRIORITY_WATCH.p0Max}）— 絶対・最優先が増えすぎ。竹内さんに絞ってもらう`);
   if (counts[1] / n > PRIORITY_WATCH.p1MaxShare) warnings.push(`P1 が ${counts[1]}行・${Math.round((counts[1] / n) * 100)}%（線 ${Math.round(PRIORITY_WATCH.p1MaxShare * 100)}%）— 決まりが増えすぎ。古い決まりの退役か P2/P3 への付け直しを`);

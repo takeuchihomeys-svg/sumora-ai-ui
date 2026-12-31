@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { conditionLeafCounts, conditionLeafKey, type ConditionObs, type ConditionFieldName } from "../app/lib/condition-map";
-import { auditObs, conditionMetricOf, weakConditionLeaves, type AuditLike, type StoredSearchMode } from "../app/lib/condition-map-measure";
+import { auditObs, conditionMetricOf, weakConditionLeaves, CONDITION_MEASURE_V, type AuditLike, type StoredSearchMode } from "../app/lib/condition-map-measure";
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const argv = process.argv.slice(2);
@@ -52,7 +52,7 @@ const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.sl
     const src = "scripts/audit-condition-map.ts（作業員L 2代目・条件の地図）";
     const qd = rows.flatMap((r) => {
       const metric = conditionMetricOf(r.key);
-      return metric ? [{ day: jd, metric, scope: "all", value: r.rate, n: r.n, detail: { leaf: r.key, misses: r.misses, weak: weak.includes(r) }, source: src }] : [];
+      return metric ? [{ day: jd, metric, scope: "all", value: r.rate, n: r.n, detail: { leaf: r.key, misses: r.misses, weak: weak.includes(r), v: CONDITION_MEASURE_V }, source: src }] : [];
     });
     if (qd.length) {
       const { error } = await sb.from("quality_daily").upsert(qd, { onConflict: "day,metric,scope" });
@@ -60,5 +60,5 @@ const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.sl
     }
     console.log(`書いた: quality_daily ${qd.length}行（${jd}）・弱い葉 ${weak.length}`);
   }
-  process.exit(0);
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 })().catch((e) => { console.error(e); process.exit(1); });

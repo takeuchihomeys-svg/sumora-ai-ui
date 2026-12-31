@@ -1,4 +1,4 @@
-// 2026-12-10 作業員L2代目（KB 944f1baa・a8af7479）: 関心の葉（interest-leaf.ts）と心の読みの決め手の葉（customer-mindset gapLeafOf）の試験（作った文だけ・実物の会話は入れない）
+// 2026-12-10 作業員L2代目（KB 944f1baa→34c4e0e6・a8af7479）: 関心の葉（interest-leaf.ts）と心の読みの決め手の葉（customer-mindset gapLeafOf）の試験（作った文だけ・実物の会話は入れない）
 // 実行: npx tsx app/lib/__tests__/interest-leaf.test.ts
 import { interestLeafOf, interestMoveOf, withInterestLeaf, interestLeafCode, INTEREST_LEAF_NODES, routeEvidenceMarks, type InterestLeaf } from "../interest-leaf";
 import { MAIN_ROUTE, ROUTE_NODES, applyRouteBrainTextIfEnabled } from "../apply-route-map";

@@ -30,6 +30,7 @@ import { composeDecidedOn, askPartsOf, CERTAINTY_JA } from "./compose-decided";
 import { answerSourceLabel } from "./answer-source";
 import { closeOnlyShape } from "./ack-form-takeuchi";
 import { brainDeepCheckGapEnabled, BRAIN_DEEP_CHECK_ASK_FIELD, BRAIN_DEEP_CHECK_RULE } from "./brain-deep-check";
+import { estimatePromiseFirstOn, replaceOnce } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off・読み込み時の定数）
 
 /** 1つの依頼への答え方 */
 export type AnswerRoute =
@@ -185,6 +186,35 @@ function closeOnlyAnswerRule(env: Record<string, string | undefined> = typeof pr
     + ((env.ACK_AFTER_PROMISE_REPLY ?? "").trim().toLowerCase() !== "on" ? "ただしピックアップ・確認・見積・交渉の約束の直後のお礼・了承は close_only にせず約束を果たす AIX（下の★）。" : "");
 }
 
+// ─── 2026-12-24 作業員W1（#1491・竹内さんの決め ce45f2ac「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】）───
+//   ESTIMATE_PROMISE_FIRST（既定 off・読み込み時の定数＝名簿の loadTimeOnly）: on の時だけ、下の off の文の見積の部分を差し替える（off の文はそのまま＝1字も変えない）。
+//   持ち込みの物件の見積（2つ目の★の前半・brought_estimate）は変えない。決まりと理由は app/lib/estimate-promise-first.ts
+/** ①の★（退役した A1 5aa28356 の文）: 見積・初期費用と estimate_sheet を外す（空き・設備・条件は変えない）・見積は約束の側（下の費用の★）へ */
+export function epfAnswerable(on: boolean, off: string): string {
+  if (!on) return off;
+  let t = replaceOnce(off, "（空き状況・募集状況・見積・初期費用・設備・入居条件・内覧できるか）", "（空き状況・募集状況・設備・入居条件・内覧できるか）");
+  t = replaceOnce(t, "route=\"aix\"（空き・設備・条件＝property_check_result／費用・見積＝estimate_sheet）にする", "route=\"aix\"（空き・設備・条件＝property_check_result）にする");
+  return replaceOnce(t, "約束（promise）は探す・交渉する・撮影する・退去予定の内覧開始日など", "約束（promise）は探す・交渉する・撮影する・退去予定の内覧開始日・見積（初期費用・見積の問いは下の費用の★＝約束の返信が先）など");
+}
+/** 持ち込みの★の最後の「こちらが送った物件の空き・見積の問いは上の★のまま route=aix」: 見積を外す（持ち込みの中身は変えない） */
+export function epfBrought(on: boolean, off: string): string {
+  if (!on) return off;
+  return replaceOnce(off, "こちらが送った物件の空き・見積の問いは上の★のまま route=\"aix\"。", "こちらが送った物件の空きの問いは上の★のまま route=\"aix\"（費用・見積の問いは下の費用の★＝約束の返信が先）。");
+}
+/** 2通の★の「AIX の中身だけで答えが決まる事（その物件の空き・見積の金額）」: 見積の金額を外す */
+export function epfTwoMessage(on: boolean, off: string): string {
+  if (!on) return off;
+  return replaceOnce(off, "AIX の中身だけで答えが決まる事（その物件の空き・見積の金額）は route=\"aix\" のまま。", "AIX の中身だけで答えが決まる事（その物件の空き）は route=\"aix\" のまま（見積・初期費用は費用の★＝約束の返信が先）。");
+}
+/** 費用の★（11/06 sentCostEstimateRule）: 送った物件でも約束の返信が先 → 後で AIX【見積書送る】（ce45f2ac の言葉） */
+export function epfSentCost(on: boolean, off: string): string {
+  if (!on) return off;
+  const t = replaceOnce(off, "送った物件で御見積書をまだ送っていない番は、約束を挟まず route=\"aix\"・aix=estimate_sheet（about=property_cost・property にその物件名）。",
+    "送った物件で御見積書をまだ送っていない番も、まず返信（御見積書を作成しお送りします）→ 後で AIX【見積書送る】（竹内さん 12/16 ce45f2ac「「初期費用はどれくらい？」「見積も見せて」は、返信（作成してお送りします）→あとで AIX【見積書】」・見積は数分で済む確かめと違い約束の返信を先に挟む）: route=\"promise\"・aix は空・about=property_cost・property にその物件名・answer は「最大限割引した初期費用の御見積書を作成してお送りする」。約束の後のお礼・了承と催促の番は上の★（約束を果たす AIX【見積書送る】）。");
+  return replaceOnce(t, "竹内さんの一手（8/27・こちらが送った Zeus難波CUBE 1103号室の後の「初期費用119.000円ですか？」）: AIX【見積書送る】→「初期費用176,180円となります！！\\nZeus難波CUBE 1103号室最大限割引しました初期費用の御見積書となります！！」。",
+    "約束の返信の形（30日の本番で見積書の AIX の前にスタッフが送った文）: 「最大限割引させて頂いた初期費用の御見積書を作成しお送りさせて頂きます！！」→ 見積書ができたら AIX【見積書送る】で金額を送る。");
+}
+
 /**
  * 2026-10-21 竹内さん A1「すぐAIXでかえす」（設計知見 5aa28356・10/02「いつも約束を先に」を改める）:
  *   管理会社に確かめれば分かる問い（空き状況・見積・設備・条件）は約束（promise）を挟まず route="aix"（物件確認した／見積書送る）。
@@ -192,13 +222,14 @@ function closeOnlyAnswerRule(env: Record<string, string | undefined> = typeof pr
  * 2026-10-21 竹内さん A2「AIXでおくる」・A3「物件確認した」（決定 C『短く返信』を改める）: 約束の直後のお礼・了承だけの番は、約束を果たす AIX。
  *   戻す ACK_AFTER_PROMISE_REPLY=on（決定 C の返信に戻す・ack-exhausted-reply）
  */
-function answerableDirectRule(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
+export function answerableDirectRule(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
   const lines: string[] = [];
+  const epf = estimatePromiseFirstOn(env); // 2026-12-24 作業員W1（#1491・ESTIMATE_PROMISE_FIRST 既定 off）: on の時だけ見積・初期費用を★から外す（下の epfAnswerable／epfBrought・off は1字も変えない）
   if ((env.TWO_STAGE_ANSWERABLE_DIRECT ?? "").trim().toLowerCase() !== "off") {
-    lines.push("- ★管理会社に確かめれば分かる問い（空き状況・募集状況・見積・初期費用・設備・入居条件・内覧できるか）は、確認の約束（promise）を挟まず route=\"aix\"（空き・設備・条件＝property_check_result／費用・見積＝estimate_sheet）にする。スタッフが確かめてその AIX で結果を送る（竹内さん 10/21・実送信もすぐ AIX が多数）。約束（promise）は探す・交渉する・撮影する・退去予定の内覧開始日など、すぐには結果が出ない事だけ。会話・送った資料・会社の事実で答えられる事は今まで通り reply。");
+    lines.push(epfAnswerable(epf, "- ★管理会社に確かめれば分かる問い（空き状況・募集状況・見積・初期費用・設備・入居条件・内覧できるか）は、確認の約束（promise）を挟まず route=\"aix\"（空き・設備・条件＝property_check_result／費用・見積＝estimate_sheet）にする。スタッフが確かめてその AIX で結果を送る（竹内さん 10/21・実送信もすぐ AIX が多数）。約束（promise）は探す・交渉する・撮影する・退去予定の内覧開始日など、すぐには結果が出ない事だけ。会話・送った資料・会社の事実で答えられる事は今まで通り reply。"));
     // 2026-11-05 竹内さん No.42 (c)（KB cf241dbd）: お客様が送ってきた物件は確認の約束 → AIX（既定 off・TWO_STAGE_BROUGHT_PROMISE=on の時だけ1行・off は1字も変えない）
     if ((env.TWO_STAGE_BROUGHT_PROMISE ?? "").trim().toLowerCase() !== "off") {
-      lines.push("- ★ただしお客様が送ってきた（持ち込みの）物件の空き・募集状況・見積は、route=\"promise\"（「お送り頂きました物件の募集状況確認させて頂きます」の確認の約束）にし、結果はその後に AIX【物件確認した／見積書送る】で送る（竹内さん 11/05 No.42 (c)「物件を送ってきた時は約束して AIX から送る」）。こちらが送った物件の空き・見積の問いは上の★のまま route=\"aix\"。持ち込みとは、お客様が今の連投で URL・画像・物件名を自分で送ってきた物件だけ（こちらが送った物件・ピックアップの中の物件への「気になります」「ここいいですね」は持ち込みではなく送った物件への反応＝about=reaction_to_sent・確認の約束にしない）。");
+      lines.push(epfBrought(epf, "- ★ただしお客様が送ってきた（持ち込みの）物件の空き・募集状況・見積は、route=\"promise\"（「お送り頂きました物件の募集状況確認させて頂きます」の確認の約束）にし、結果はその後に AIX【物件確認した／見積書送る】で送る（竹内さん 11/05 No.42 (c)「物件を送ってきた時は約束して AIX から送る」）。こちらが送った物件の空き・見積の問いは上の★のまま route=\"aix\"。持ち込みとは、お客様が今の連投で URL・画像・物件名を自分で送ってきた物件だけ（こちらが送った物件・ピックアップの中の物件への「気になります」「ここいいですね」は持ち込みではなく送った物件への反応＝about=reaction_to_sent・確認の約束にしない）。"));
     }
   }
   if ((env.ACK_AFTER_PROMISE_REPLY ?? "").trim().toLowerCase() !== "on") {
@@ -287,7 +318,7 @@ export function sentCostEstimateAixOn(env: Record<string, string | undefined> = 
 }
 export function sentCostEstimateRule(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
   if (!sentCostEstimateAixOn(env)) return "";
-  return "- ★費用の問い（初期費用・いくら・見積）は、先に「どの物件の費用か」を決める。読み方: 主語が無くても、直前にこちらが送った物件（引用・物件名・送った束の中の1件）を指していれば「送った物件の費用」。送った物件で御見積書をまだ送っていない番は、約束を挟まず route=\"aix\"・aix=estimate_sheet（about=property_cost・property にその物件名）。お客様が今の連投で送ってきた物件なら上の★（見積の約束）のまま。物件の指定が無い費用の問いは返信（初期費用を抑える一言）。竹内さんの一手（8/27・こちらが送った Zeus難波CUBE 1103号室の後の「初期費用119.000円ですか？」）: AIX【見積書送る】→「初期費用176,180円となります！！\\nZeus難波CUBE 1103号室最大限割引しました初期費用の御見積書となります！！」。\n";
+  return epfSentCost(estimatePromiseFirstOn(env), "- ★費用の問い（初期費用・いくら・見積）は、先に「どの物件の費用か」を決める。読み方: 主語が無くても、直前にこちらが送った物件（引用・物件名・送った束の中の1件）を指していれば「送った物件の費用」。送った物件で御見積書をまだ送っていない番は、約束を挟まず route=\"aix\"・aix=estimate_sheet（about=property_cost・property にその物件名）。お客様が今の連投で送ってきた物件なら上の★（見積の約束）のまま。物件の指定が無い費用の問いは返信（初期費用を抑える一言）。竹内さんの一手（8/27・こちらが送った Zeus難波CUBE 1103号室の後の「初期費用119.000円ですか？」）: AIX【見積書送る】→「初期費用176,180円となります！！\\nZeus難波CUBE 1103号室最大限割引しました初期費用の御見積書となります！！」。\n");
 }
 /**
  * 2026-11-07 統括役の頼み（作業員7・P0 8805bd74）: 申込の意思の番で、ブレインが AIX【申込】を先に選ぶ（今週の見張り 11番中 合ったのは 2〜3）。
@@ -306,9 +337,9 @@ export function applyIntentReplyFirstRule(env: Record<string, string | undefined
 /** 2026-11-11 作業員3: 申込の意思の番の読み方（【申込の情報】の3つの状態ごとの竹内さんの一手・1行） */
 const APPLY_INTENT_FORM_STATE_RULE = "- ★お客様が「申込したい」「ここ押さえたい」「審査通して」「契約させて頂きたい」と申込の意思を言った番は、【申込の情報】（記入・本人確認書類が届いているか）で一手が分かれる（竹内さん本人の200日）。①「まだ（フォーマットも送っていない）」: 返信で受けて同じ番に AIX【申込】のフォーマットを続ける＝aix=\"application_push\"・最初の1通は「かしこまりました！！\\n〇〇号室お申込みさせていただきます！！」の返信（12番中 同じ番にフォーマット 10＝返信が先 7・フォーマットが先 3／返信だけ 2＝夜の部屋止め・初期費用の問いに見積書）。入居希望日はフォーマットの欄にあるので先に聞かない。審査・流れの質問が一緒の時は流れを返信で答え、同じ番に AIX【申込】（電話の AIX にしない・竹内さん q106「かしこまりました！！審査の詳細についてご案内させて頂きます」＋フォーマット）。②「届いている」（審査落ちの後の切り替え・2部屋目・並行のお申込み）: route=\"reply\"・aix は空。前の情報でお申込みする（「かしこまりました！！〇〇号室お申込みさせていただきます！！」＋要る時だけ入居希望日の確認／営業時間外なら明日管理会社に確認の約束）。記入済みで「他に要る物は？」には「以前いただきましたご情報でお申し込み可能ですので追加で必要な書類は現時点でございません」（竹内さん 5番中 返信 5・全スタッフ 27番中 返信 25）。代理契約の親・転職先など新しい記入が要る時だけ AIX【申込】。③「フォーマットは送ったが記入はまだ」: route=\"reply\"・ご入力と本人確認書類のお願い（前に送ったフォーマットが会話に見えない時だけ AIX【申込】で送り直す）。【申込の情報】が無い番は会話から同じ順で読む。\n";
 
-function twoMessageAskRule(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
+export function twoMessageAskRule(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
   if ((env.TWO_MESSAGE_PLAN ?? "").trim().toLowerCase() === "off") return ""; // 11/05 既定 on（止める TWO_MESSAGE_PLAN=off）
-  return "- ★1つの連投に AIX の依頼（見積・空き・内覧の日時・申込 等）と、返信で答えられる質問（審査・入居日・手続き・その物件の資料にある設備・会社の事実）が混ざる番は、AIX の依頼に寄せて1つにまとめず、返信で答えられる質問を別の ask（route=\"reply\"・answer に答えの要点）として必ず書く（竹内さん 11/05: 返信で答えられる部分と AIX の部分は分けて答える＝AIX の後の通・返信で答える）。AIX の中身だけで答えが決まる事（その物件の空き・見積の金額）は route=\"aix\" のまま。お客様が自分で「内見の際に」「後で」と先に回した話は、今の番の約束にせず route=\"none\"（竹内さんは内覧調整の AIX の1通だけで、その話は内見の時にした）。\n";
+  return epfTwoMessage(estimatePromiseFirstOn(env), "- ★1つの連投に AIX の依頼（見積・空き・内覧の日時・申込 等）と、返信で答えられる質問（審査・入居日・手続き・その物件の資料にある設備・会社の事実）が混ざる番は、AIX の依頼に寄せて1つにまとめず、返信で答えられる質問を別の ask（route=\"reply\"・answer に答えの要点）として必ず書く（竹内さん 11/05: 返信で答えられる部分と AIX の部分は分けて答える＝AIX の後の通・返信で答える）。AIX の中身だけで答えが決まる事（その物件の空き・見積の金額）は route=\"aix\" のまま。お客様が自分で「内見の際に」「後で」と先に回した話は、今の番の約束にせず route=\"none\"（竹内さんは内覧調整の AIX の1通だけで、その話は内見の時にした）。\n");
 }
 
 /** ブレインの判断の仕方（出力の指定の後ろに置く短い規則・竹内さん 10/08 の答え Q1〜Q10 をそのまま） */

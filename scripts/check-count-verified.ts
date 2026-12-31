@@ -10,7 +10,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { unitsOf, unverifiedOf, VERIFY_METRIC, verifyMetricOf, UNVERIFIED_JA, countGapsForLedger, type Unverified } from "./lib/count-verified";
+import { unitsOf, unverifiedOf, unitStatusOf, VERIFY_METRIC, verifyMetricOf, UNVERIFIED_JA, countGapsForLedger, type Unverified, type UnitStatus } from "./lib/count-verified";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { FOUNDATION_N } from "./lib/foundation-table";
 import { otherTables, inOriginMain } from "./check-foundation";
 import { addFoundGaps } from "./lib/found-gap-ledger";
@@ -26,24 +27,21 @@ export function lastChangeOf(script: string): string | null {
   return null;
 }
 
-export async function checkCountVerified(sb: SupabaseClient, nowMs = Date.now()): Promise<{ units: number; unverified: Unverified[] }> {
+export async function checkCountVerified(sb: SupabaseClient, nowMs = Date.now()): Promise<{ units: number; unverified: Unverified[]; status: UnitStatus[]; complete: boolean }> {
   const since = jstDay(nowMs - 14 * 86_400_000);
-  const rows: Array<{ metric: string; source: string | null }> = [];
-  for (let i = 0; i < 20_000; i += 1000) {
-    const { data, error } = await sb.from("quality_daily").select("metric, source").gte("day", since).not("metric", "like", `${VERIFY_METRIC}:%`).range(i, i + 999);
-    if (error) throw new Error(`quality_daily: ${error.message}`);
-    rows.push(...((data ?? []) as typeof rows));
-    if ((data ?? []).length < 1000) break;
-  }
+  // 2026-12-31 統括役（台帳 #2162）: 前は並べ順なしの .range を 20,000行で止めていた（12/31 は14日で 18,815行＝上限の 94%・並べ順が無いとページの間の書き込みで行が飛ぶ・重なる）。
+  //   閉じる手（countLedgerClose）が「単位が無い」で閉じるので、id の順で全部読み、上限で止まった朝は complete=false（閉じない）。読めない時は今まで通り投げる
+  let complete = true;
+  const onCap = () => { complete = false; };
+  const rows = await fetchAllRows<{ metric: string; source: string | null }>((a, b) => sb.from("quality_daily").select("metric, source").gte("day", since).not("metric", "like", `${VERIFY_METRIC}:%`).order("id").range(a, b), { label: "quality_daily", max: 100_000, enabled: true, onCap });
   const uniq = [...new Map(rows.map((r) => [`${r.metric}|${r.source}`, r])).values()];
   const extra = [...FOUNDATION_N, ...otherTables()].filter((r) => r.metric).flatMap((r) => r.measures.filter((m) => existsSync(m) || inOriginMain(m)).map((m) => ({ script: m, owner: r.owner, metric: r.metric })));
   const units = unitsOf(uniq, extra);
-  const { data: vs0, error } = await sb.from("quality_daily").select("metric, day, value").like("metric", `${VERIFY_METRIC}:%`).limit(5000);
-  const vs = ((vs0 ?? []) as Array<{ metric: string; day: string; value: number | null }>).map((v) => ({ scope: v.metric.slice(VERIFY_METRIC.length + 1), day: v.day, value: v.value }));
-  if (error) throw new Error(`quality_daily(count_verified): ${error.message}`);
+  const vs0 = await fetchAllRows<{ metric: string; day: string; value: number | null }>((a, b) => sb.from("quality_daily").select("metric, day, value").like("metric", `${VERIFY_METRIC}:%`).order("id").range(a, b), { label: "quality_daily(count_verified)", max: 20_000, enabled: true, onCap });
+  const vs = vs0.map((v) => ({ scope: v.metric.slice(VERIFY_METRIC.length + 1), day: v.day, value: v.value }));
   const cache = new Map<string, string | null>();
   const lc = (s: string) => { if (!cache.has(s)) cache.set(s, lastChangeOf(s)); return cache.get(s) ?? null; };
-  return { units: units.length, unverified: unverifiedOf(units, vs, lc, jstDay(nowMs)) };
+  return { units: units.length, unverified: unverifiedOf(units, vs, lc, jstDay(nowMs)), status: unitStatusOf(units, vs, lc), complete };
 }
 
 if (process.argv[1]?.endsWith("check-count-verified.ts")) (async () => {

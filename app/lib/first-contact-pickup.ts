@@ -23,6 +23,7 @@
 // 【触らない物】「物件送付直後の反応待ち aix:null」「お客様が自分で送る予告だけ aix:null」は初回ガードとは別の場面（この関数は通らない）。
 
 import { widenFirstContactPickup } from "./first-contact-followup";
+import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-12-24 作業員W2（統括役・作ったのに届いていない形）: FIRST_CONTACT_SELF_SEND_REPLY を段階で読む
 export { hasPropertySiteUrl } from "./first-contact-followup";
 
 export type FirstContactPickup = "property_send" | "property_check_result" | null;
@@ -120,5 +121,7 @@ const SELF_SEND_RE = /(?:お?送り?させて(?:頂|いただ)(?:いて|け)|(?:
 export function customerOffersToSendProperties(customerTexts: ReadonlyArray<string>): boolean {
   return customerTexts.some((t) => SELF_SEND_RE.test((t ?? "").replace(/\s+/g, "")));
 }
+// 2026-12-24 作業員W2（統括役の頼み・14回の読み 3690ac6d＝q432 の実物）: 11/12 に作ってから env だけで読み、段の名簿にも rollout_overrides にも無かった＝段で上げられなかった。
+//   名簿（switch-stage・既定 off）に入れて段階で読む（=on は all・=off／無しは off＝今と同じ答え）。段は上げない（試験は統括役が積む）
 export const firstContactSelfSendReplyOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) =>
-  (env.FIRST_CONTACT_SELF_SEND_REPLY ?? "").trim().toLowerCase() === "on";
+  stagedOn("FIRST_CONTACT_SELF_SEND_REPLY", env, STAGE_OFF);

@@ -5,6 +5,7 @@
 //         RAG（--rag=<exam-problem-rag の --out>・--pf=<昼の届きの確かめの json,...>）・前の回（--results=<brain-exam/results>）・設計知見（名前の出る現行の行の id だけ）
 //   既定は一覧を出すだけ。--ledger で「試す／退役」の候補を台帳に積む（題で重ねない）。--json で表を書く。--morning で朝の1枚の1行だけ
 // 実行: npx tsx --env-file=.env.local scripts/switch-life.ts [--write] [--results=<dir>] [--rag=<json>] [--pf=<json,...>] [--json=<file>] [--ledger] [--morning]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { requireFreeMemMb } from "./lib/free-mem-guard";
 import { createClient } from "@supabase/supabase-js";
 import { execFileSync } from "node:child_process";
@@ -143,7 +144,7 @@ async function main() {
     // 印が先は数が多い（印の無い部品の全部）＝ --ledger-mark の時だけ積む
     for (const r of rows.filter((x) => x.candidate && (x.candidate !== "印が先" || flag("ledger-mark")))) {
       const title = lifeLedgerTitle(r); if (have.has(title)) continue;
-      const { error } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner: r.owner ?? "統括役", priority: r.candidate === "試す" ? 10 : r.candidate === "退役" ? 5 : 3, next_step: `${r.why}${r.ledger ? `・元の台帳 #${r.ledger.id}` : ""}（scripts/switch-life.ts・#816）` });
+      const { error } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner: r.owner ?? "統括役", priority: r.candidate === "試す" ? 10 : r.candidate === "退役" ? 5 : 3, next_step: `${r.why}${r.ledger ? `・元の台帳 #${r.ledger.id}` : ""}（scripts/switch-life.ts・#816）` });
       if (!error) { n++; have.add(title); } else console.warn(`[life] 積めない ${r.sw}: ${error.message}`);
     }
     console.log(`\n台帳に積んだ: ${n}`);

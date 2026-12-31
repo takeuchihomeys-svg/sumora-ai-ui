@@ -11,6 +11,7 @@
 // テスト: app/lib/__tests__/writer-part-marks.test.ts ／ 表: scripts/lib/writer-marks-table.ts（スイッチ → 印）
 import { noteWriterMark } from "./writer-mark";
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-16 W1（stage-coverage）
+import { nearOpinionLineInWriterNote } from "./near-opinion-line"; // 2026-12-26 W1（#1793・統括役の頼み）: 近い番の意見の1行が設計図の注記に載った番の印
 
 type Env = Record<string, string | undefined>;
 
@@ -36,14 +37,16 @@ export type WriterPartInput = {
 
 const has = (s: string | null | undefined) => !!String(s ?? "").trim();
 
-/** 印（純関数）。キーは scripts/lib/writer-marks-table.ts の印と同じ */
-export function writerPartMarksOf(i: WriterPartInput): Record<string, number> {
+/** 印（純関数）。キーは scripts/lib/writer-marks-table.ts の印と同じ。
+ *  2026-12-26 W1（#1793）: near_opinion_line だけ NEAR_OPINION_LINE_TO_COMPOSE の段を読む（env を渡せばそれで・渡さなければ今の段）＝on で1行が書き手の注記に載った番だけ */
+export function writerPartMarksOf(i: WriterPartInput, env?: Env): Record<string, number> {
   const m: Record<string, number> = {};
   if (i.contractTerms && has(i.contractTerms.note)) m.writer_contract_terms = Math.max(1, (i.contractTerms.routes ?? []).filter((r) => r?.route === "material").length);
   if (i.composeBlueprint && has(i.composeBlueprint.note)) m.compose_blueprint = 1;
   if (i.composeChecks) m.compose_checks = 1;
   if (i.composeConductor) m.compose_conductor = 1;
   if (i.composeSentencePlan && has(i.composeSentencePlan.note)) m.compose_sentence_plan = 1;
+  if (i.composeSentencePlan && nearOpinionLineInWriterNote(i.composeSentencePlan.note, env)) m.near_opinion_line = 1;
   if (i.finalCheckGate) {
     m.fc_gate_judged = 1;
     if (i.finalCheckGate.run === "skip") m.fc_gate_skip = 1;
@@ -55,12 +58,13 @@ export function writerPartMarksOf(i: WriterPartInput): Record<string, number> {
 /** 印を器に置く（器が無い所＝本番・画面では何もしない）。印の名前は表と配線の試験が文字で探すので1つずつ書く */
 export function noteWriterPartMarks(i: WriterPartInput, env?: Env): Record<string, number> {
   if (!writerPartMarksOn(env)) return {};
-  const m = writerPartMarksOf(i);
+  const m = writerPartMarksOf(i, env);
   if (m.writer_contract_terms) noteWriterMark("writer_contract_terms", m.writer_contract_terms);
   if (m.compose_blueprint) noteWriterMark("compose_blueprint");
   if (m.compose_checks) noteWriterMark("compose_checks");
   if (m.compose_conductor) noteWriterMark("compose_conductor");
   if (m.compose_sentence_plan) noteWriterMark("compose_sentence_plan");
+  if (m.near_opinion_line) noteWriterMark("near_opinion_line"); // #1793: 表 NEAR_OPINION_LINE_TO_COMPOSE の印
   if (m.fc_gate_judged) noteWriterMark("fc_gate_judged");
   if (m.fc_gate_skip) noteWriterMark("fc_gate_skip");
   if (m.fc_gate_applied) noteWriterMark("fc_gate_applied");

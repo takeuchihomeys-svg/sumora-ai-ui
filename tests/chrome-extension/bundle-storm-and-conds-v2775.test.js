@@ -103,8 +103,9 @@ console.log("\n■ 依頼2-④ new_inquiry の重複行は自動検索の対象�
 {
   ok("  重複の印を付ける関数がある", /function _axMarkAutoDuplicate/.test(pop));
   ok("  ⚠ parent_customer_id がある行は重複", /parent_customer_id/.test(pop));
-  ok("  ⚠ 一括検索のチェックを出さない", /dup \? '<label class="bulk-check-wrap"/.test(pop));
+  ok("  ⚠ 一括検索のチェックを出さない", /if \(dup\) return '<label class="bulk-check-wrap"/.test(pop));
   ok("  ⚠ 「重複」と分かる印を出す", /重複してできた行のため自動検索の対象外/.test(pop));
+  ok("  ⚠ 第二・第三希望の行は重複にしない（自分でチェックできる）", /function _isPrefChildRow/.test(pop) && /isDup = false/.test(pop));
   ok("  ⚠ 送信時にも二重に外す", /filter\(function \(id\) \{[\s\S]{0,300}?_axIsAutoDuplicate/.test(pop));
   ok("  ⚠ 外した数を出す（黙って減らさない）", /重複してできた行を " \+ dropped \+ "件 外しました/.test(pop));
   ok("  ⚠ 今日やる事（needs_action/todayOnly）からも重複を外す", /currentAccount === "__needs_action__" \|\| todayOnly/.test(pop));

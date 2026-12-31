@@ -4,6 +4,7 @@
 //   別の通＝その連投の後・次のお客様の発言の前に、竹内さんが AIX でない手打ちの文（10字以上）を送った。
 // 実行: npx tsx --env-file=.env.local scripts/audit-aix-reply-asks-split.ts [--days=60] [--samples=8]
 import { createClient } from "@supabase/supabase-js";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { isTestConversation } from "../app/lib/test-conversations";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
@@ -12,7 +13,8 @@ const DAYS = Number(arg("days", "60")), SAMPLES = Number(arg("samples", "8"));
 const Q_RE = /[？?]|ですか|ますか|でしょうか|ません?か/;
 type Msg = { sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer: string | null; line_message_id: string | null };
 (async () => {
-  const { data: ps } = await sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at, sent_at, line_message_id, generated_text").gte("created_at", new Date(Date.now() - DAYS * 86400e3).toISOString()).not("line_message_id", "is", null).order("created_at");
+  // 2026-12-24 W1（KB 4dfe36db・関所の頁なし）: 60日で 1,063行・1回の select は 1,000 で切れていた → 全部読む
+  const ps = await fetchAllRows<{ conversation_id: string; aix_type: string; created_at: string; sent_at: string | null; line_message_id: string; generated_text: string | null }>((a, b) => sb.from("aix_usage_logs").select("conversation_id, aix_type, created_at, sent_at, line_message_id, generated_text").gte("created_at", new Date(Date.now() - DAYS * 86400e3).toISOString()).not("line_message_id", "is", null).order("created_at").order("id").range(a, b), { label: "aix_usage_logs" });
   const presses = ((ps ?? []) as Array<{ conversation_id: string; aix_type: string; created_at: string; sent_at: string | null; line_message_id: string; generated_text: string | null }>).filter((p) => !isTestConversation(p.conversation_id));
   const by: Record<string, { n: number; other: number; inAix: number; none: number; after: number }> = {};
   const samples: string[] = [];

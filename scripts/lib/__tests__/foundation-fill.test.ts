@@ -64,3 +64,17 @@ if (fail) process.exit(1);
   if (g.sceneRuleExtraN("n.flex", "ack") !== 2 || g.sceneRuleExtraN("n.flex", "considering") !== 1 || g.sceneRuleExtraN("route.now", "cost") !== 1 || g.sceneRuleExtraN("n.trust", "ack") !== 0) throw new Error("SCENE_RULE_EXTRA");
   console.log("foundation-scene-grid の結んだ決まり ok");
 }
+
+// 2026-12-31 #769（統括役）: 土台の表の決まりの id はどれも id8（16進8字）。成約データの流れ（l.dealflow）は今の決まり P1 の4本を持つ
+//   （空に戻さない・場面で分けない土台でも決まりは要る＝11/26 に作った「場面ごとの決まりが無い」の行は 11/29 の SCENE_NOT_APPLICABLE で前提が外れ、残りはこの欄だけだった）
+{
+  const { FOUNDATION_N } = require("../foundation-table") as typeof import("../foundation-table");
+  const bad = FOUNDATION_N.flatMap((r) => r.rules.filter((id) => !/^[0-9a-f]{8}$/.test(id)).map((id) => `${r.id}:${id}`));
+  if (bad.length) throw new Error(`土台の表の決まりの id が id8 でない: ${bad.join(",")}`);
+  const deal = FOUNDATION_N.find((r) => r.id === "l.dealflow");
+  if (!deal || deal.rules.length < 4) throw new Error(`l.dealflow の決まりが ${deal ? deal.rules.length : "行なし"} 本（4本つないだ・#769）`);
+  // 2026-12-31 #773・#776・#779（統括役）: 決まりが空だった残りの3つ（統括の入口・書き手への届き・統括の学び）にも今の P1 をつないだ＝どの土台も決まりを1本以上持つ（空に戻さない）
+  const empty = FOUNDATION_N.filter((r) => r.rules.length === 0).map((r) => r.id);
+  if (empty.length) throw new Error(`決まりが空の土台: ${empty.join(",")}（今の決まりを kb.ts --max-p=1 で引いて本文を読んでつなぐ）`);
+  console.log("土台の表の決まりの id ok");
+}

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { buildConditionTiers } from "../condition-tiers";
 import { analyzeSumoraForm } from "../condition-format";
-import { storedConditionTiersOf, isStoredConditionTiers, sameStoredTiers, tiersForResponse, conditionTiersStoreOn } from "../condition-tiers-store";
+import { storedConditionTiersOf, isStoredConditionTiers, sameStoredTiers, tiersForResponse, conditionTiersStoreOn, listStoredTiersOf } from "../condition-tiers-store";
 
 const ON = { PROPERTY_CONDITION_TIERS: "on" };
 const AT = "2026-12-08T03:00:00.000Z";
@@ -66,7 +66,10 @@ t("同じ中身は書かない（時刻だけ違う）", () => {
 t("壊れた保存は使わない", () => {
   assert.equal(isStoredConditionTiers({ v: 1, tiers: [] }), false);
   assert.equal(isStoredConditionTiers({ v: 2, tiers: [{ rank: 1, floor_plans: [] }] }), false);
-  assert.equal(isStoredConditionTiers({ v: 1, tiers: [{ rank: 3, floor_plans: [] }] }), false);
+  // 2026-12-28 #2024 ③: 段3（第三希望）は保存してよい形・段4は無い
+  assert.equal(isStoredConditionTiers({ v: 1, tiers: [{ rank: 1, floor_plans: [] }, { rank: 3, floor_plans: ["2K"] }] }), true);
+  assert.equal(isStoredConditionTiers({ v: 1, tiers: [{ rank: 4, floor_plans: [] }] }), false);
+  assert.equal(JSON.stringify((listStoredTiersOf({ v: 1, at: "x", source: "form", tiers: [{ rank: 1, floor_plans: [], floor_area_min: null, room_jo_min: null, rent_max: null, changed: [], line: "" }, { rank: 3, floor_plans: ["2K"], floor_area_min: null, room_jo_min: null, rent_max: null, changed: ["floor_plan"], line: "" }], retry: { minResults: 5 }, renovated_first: false, unsure: [] }, true) as { tiers: Array<{ rank: number }> }).tiers.map((x) => x.rank)), "[1]");
   assert.equal(isStoredConditionTiers("x"), false);
 });
 

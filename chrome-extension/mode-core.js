@@ -249,8 +249,8 @@
   var AUTO_MODE = "aix";
   /** 2026-11-11 竹内さん「4つ目にAIXをつけて、AIXの場合選択したお客さんが自動検索できるようにする」: AIX も自動の道を開く */
   var AI_MODE = "ai";
-  /** モードの表示名（竹内さんの呼び方に合わせる） */
-  var MODE_LABELS = { normal: "通常", staff: "スタッフ", aix: "自動", ai: "AIX" };
+  /** モードの表示名（竹内さんの呼び方に合わせる）。2026-12-28 申し送り■7: 画面の名前だけ AIX（自動）／AIX（選択）に変える（中の値 ai・aix は不変） */
+  var MODE_LABELS = { normal: "通常", staff: "スタッフ", aix: "AIX（自動）", ai: "AIX（選択）" };
   /** 自動の物（AIX連動）は今のモードにしない: 自動以外の値が残っていても読む形はそのまま（aix だけ通す） */
   function effectiveState(raw, now) {
     var s = readState(raw, now);

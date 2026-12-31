@@ -41,6 +41,8 @@ type Row = { id: number; conversation_id: string; customer_turn_at: string; cust
     for (const d of (data ?? []) as Array<{ id: string; digest: Record<string, unknown> | null }>) dig.set(d.id, d.digest ?? {});
   }
   const cnt: Record<string, number> = {};
+  const GATE_WHY = new Set(["brought", "searching_said"]);
+  const gate: Record<string, { draftPromise: number; staffSaid: number; staffNot: number; takeuchiNot: number; byKind: Record<string, number>; ids: string[] }> = {};
   for (const r of tgt) {
     const dg = (r.decision_id ? dig.get(r.decision_id) : null) ?? {};
     const { data: ms } = await sb.from("messages").select("created_at, text").eq("conversation_id", r.conversation_id).eq("sender", "customer").gte("created_at", new Date(P(r.customer_turn_at) - 1000).toISOString()).lte("created_at", r.customer_last_at ?? r.customer_turn_at).order("created_at");
@@ -67,6 +69,28 @@ type Row = { id: number; conversation_id: string; customer_turn_at: string; cust
       }
     }
     cnt[cls] = (cnt[cls] ?? 0) + 1;
+    // 2026-12-23 W1（統括役の頼み・19520・21054・21342）: 入口（答えるだけの番の読み）が「頼まれた」と読んで当てなかった番のうち、
+    //   下書きはその約束を書き・スタッフは言っていない番を型ごとに数える（件数が多ければ質の直しの次の候補・1件の狭い直しはしない）
+    if (!res.applied && GATE_WHY.has(res.why)) {
+      const sK = kindsOf((r.staff_texts ?? []).map((x) => x.text).join("\n"), true), dK = kindsOf(r.draft_last ?? "", false);
+      if (dK.size) {
+        const g = (gate[res.why] ??= { draftPromise: 0, staffSaid: 0, staffNot: 0, takeuchiNot: 0, byKind: {}, ids: [] });
+        const notSaid = [...dK].filter((k) => !sK.has(k));
+        g.draftPromise++;
+        if (!notSaid.length) g.staffSaid++;
+        else {
+          g.staffNot++;
+          if ((r.verdict_detail as unknown as { staff_writer?: string } | null)?.staff_writer === "takeuchi") g.takeuchiNot++;
+          for (const k of notSaid) g.byKind[k] = (g.byKind[k] ?? 0) + 1;
+          if (g.ids.length < 30) g.ids.push(`#${r.id} ${r.conversation_id.slice(0, 8)} ${r.scene_key ?? "-"}`);
+        }
+      }
+    }
   }
   console.log(`返信の番 ${tgt.length}（${DAYS}日）`, cnt);
+  console.log(`\n入口が「頼まれた」と読んで当てなかった番（not_applied・why=${[...GATE_WHY].join("／")}）で、下書きが約束（ピックアップ・見積）を書いた番:`);
+  for (const [why, g] of Object.entries(gate)) {
+    console.log(`  ${why}: 下書きに約束 ${g.draftPromise}・スタッフも言った ${g.staffSaid}・スタッフは言っていない ${g.staffNot}（うち竹内さんの番 ${g.takeuchiNot}・種類 ${JSON.stringify(g.byKind)}）`);
+    for (const x of g.ids) console.log(`    ${x}`);
+  }
 })();

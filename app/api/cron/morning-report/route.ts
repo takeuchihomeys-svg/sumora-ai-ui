@@ -15,6 +15,7 @@ import { watchStallAlertEnabled } from "@/app/lib/line-watch-scope";
 import { loadSelfReviewSection } from "@/app/lib/self-review-morning";
 import { staffTodoListEnabled } from "@/app/lib/staff-todo-list";
 import { lossPatternFetchOn } from "@/app/lib/prompt-cache";
+import { sendDailyImproveShare } from "@/app/lib/daily-improve-share";
 
 export const maxDuration = 60;
 
@@ -870,6 +871,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "LINE push failed" }, { status: 500 });
   }
 
-  await finishCronLog(runLogId, true, { tasks: tasks.length, unreplied: unreplied.length, needsProp: needsProp.length });
-  return NextResponse.json({ ok: true, tasks: tasks.length, unreplied: unreplied.length, needsProp: needsProp.length });
+  // 2026-12-23 竹内さん「改善した内容を従業員にも教える…売上番長のところで共有っていうのを毎日1回」: 朝の報告の後に【改善の共有】を2通目で送る
+  //   （app/lib/daily-improve-share.ts・DB の事実だけ・1日1回・止める DAILY_IMPROVE_SHARE=off）。失敗しても朝の報告は成功のまま
+  let improveShare: { sent: boolean; reason: string } | { error: string };
+  try { const r = await sendDailyImproveShare(supabase, { groupId, token }); improveShare = { sent: r.sent, reason: r.reason }; }
+  catch (e) { improveShare = { error: e instanceof Error ? e.message : String(e) }; }
+
+  await finishCronLog(runLogId, true, { tasks: tasks.length, unreplied: unreplied.length, needsProp: needsProp.length, improveShare });
+  return NextResponse.json({ ok: true, tasks: tasks.length, unreplied: unreplied.length, needsProp: needsProp.length, improveShare });
 }

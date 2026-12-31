@@ -5,6 +5,7 @@
 //   物差し: 土台の表（scripts/lib/foundation-table.ts）の台本のうち、場面で分けて数える物（SCENE_SPLIT）があれば「場面ごと」、台本はあるが場面で分けない物は「全体だけ」、無ければ「無い」
 //   --write の時だけ、無い所を台帳に足す（origin=found_gap・持ち主は土台の表の持ち主・題で重ねない）
 // 実行: npx tsx --env-file=.env.local scripts/foundation-scene-grid.ts [--write] [--json]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { createClient } from "@supabase/supabase-js";
 import { existsSync } from "node:fs";
 import { KB_SCENES } from "../app/lib/design-knowledge-rag";
@@ -105,7 +106,7 @@ async function main() {
       for (const title of items) {
         if (have.has(title)) continue;
         const owner = g.owner.split("・")[0] || "統括役";
-        const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner, priority: 10, next_step: "台帳 #464（土台を場面ごとの決まり＋物差しまで細分化）の子・foundation-scene-grid で見つけた。決まりが無い場面は竹内さんの実送信で過半数の形を数えてから KB へ（割れたら推奨つきで竹内さんに）" }).select("id").single();
+        const { data: ins } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner, priority: 10, next_step: "台帳 #464（土台を場面ごとの決まり＋物差しまで細分化）の子・foundation-scene-grid で見つけた。決まりが無い場面は竹内さんの実送信で過半数の形を数えてから KB へ（割れたら推奨つきで竹内さんに）" }).select("id").single();
         if (ins) { added++; await sb.from("work_item_events").insert({ item_id: (ins as { id: number }).id, to_stage: "todo", actor: "foundation-scene-grid", kind: "assign", note: `持ち主 ${owner}・#464 の子` }); }
       }
     }

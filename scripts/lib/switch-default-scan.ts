@@ -57,7 +57,9 @@ export function scanSwitchDefaults(names: ReadonlyArray<string>, sources: Readon
       // 2026-11-29 作業員L: 段階で読む形 stagedOn("NAME", env, STAGE_ALL|STAGE_OFF)（竹内さんの決め 11/27）も読み方に数える（STAGE_ALL＝on・それ以外と省略＝off）。
       //   移した後に既定が「なし」（コードに無い名前）になり、連携の地図が on 待ちを読み違えていた
       //   stageOn／stageOnNow（rollout）で既定の段 { kind: "all" } を渡す読み（CONDUCTOR_INTAKE の入口）も。段の all は env の読みより強い（10票）
-      for (const m of src.text.matchAll(new RegExp(`stage(?:d)?On(?:Now)?\\(\\s*["']${name}["']\\s*(?:,([^;]{0,160}))?`, "g"))) {
+      // 2026-12-26 統括役（全部の試験の晩・main で linkage-map が落ちていた）: stagedOnGlobal("NAME", env[, 段]) も同じ形で読む（app/lib/staged-global.ts・既定は3つ目の段・無ければ off）。
+      //   12/09〜10 に IMAGE_READ_ROOMS・LATENT_FIVE・SITUATION_WRITER_TIMELINE_PROMISES をこの形に移した後、ここが読めず既定が「なし」（コードに無い名前）になっていた
+      for (const m of src.text.matchAll(new RegExp(`stage(?:d)?On(?:Now|Global)?\\(\\s*["']${name}["']\\s*(?:,([^;]{0,160}))?`, "g"))) {
         hit = true;
         const all = /STAGE_ALL|kind:\s*["']all["']/.test(m[1] ?? "");
         const d = all ? "on" : "off";

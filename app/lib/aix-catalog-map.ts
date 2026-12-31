@@ -11,6 +11,9 @@
 // スイッチ: BRAIN_AIX_CATALOG_MAP（既定 off＝catalogBlockForBrain は1文字も変わらない・on の時だけ各ボタンの頭の行をこの表から作り、種類との対応の1段を足す）。
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員F（統括役の頼み）: 段の表で読む（既定 off・env の =on は今どおり）
 import { pickerMapMarkInto } from "./aix-picker-map-mark"; // 2026-12-11 作業員G: BRAIN_AIX_PICKER_MAP の印（import なしの部品＝輪にならない）
+import { registryFactsMarkInto } from "./aix-registry-facts"; // 2026-12-27 作業員W1（#1771）: BRAIN_AIX_REGISTRY_FACTS の印（staged-global だけを読む部品＝輪にならない）
+import { catalogDecidedMarkInto } from "./aix-catalog-decided"; // 2026-12-27 作業員W1（#1943）: AIX_CATALOG_DECIDED の印（staged-global だけを読む部品＝輪にならない）
+import { aboutSiblingsMarkInto } from "./aix-catalog-about-siblings"; // 2026-12-31 作業員W1（#2125 案5）: AIX_CATALOG_ABOUT_SIBLINGS の印（aix-pickers・staged-global だけを読む部品＝輪にならない）
 
 type Env = Record<string, string | undefined>;
 export function aixCatalogMapEnabled(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -255,6 +258,9 @@ export function catalogMapIntro(): string {
  */
 export function catalogMapMarkInto(marks: Record<string, number>, catalogText: string): void {
   const t = catalogText ?? "";
+  registryFactsMarkInto(marks, t); // 2026-12-27 作業員W1（#1771）: 表の事実の行（BRAIN_AIX_REGISTRY_FACTS）が一覧に届いた番の印 aix_registry_facts＝足した行の数
+  catalogDecidedMarkInto(marks, t); // 2026-12-27 作業員W1（#1943）: 竹内さんの今の決めの文（AIX_CATALOG_DECIDED）が一覧に届いた番の印 aix_catalog_decided＝届いた文の数＋分かれ道
+  aboutSiblingsMarkInto(marks, t); // 2026-12-31 作業員W1（#2125 案5）: 設備について（sent_equipment）の行・確認した→設備について の境目の線（AIX_CATALOG_ABOUT_SIBLINGS）が届いた番の印 aix_catalog_about_siblings＝届いた行の数
   pickerMapMarkInto(marks, t); // 2026-12-11 作業員G: 子のピッカーの1行（BRAIN_AIX_PICKER_MAP・aix-picker-map-brain）が届いた番の印 aix_picker_map（表の印とは別）
   if (!t.includes(catalogMapIntro().split("\n")[0])) return;
   const n = t.split("［情報の種類 ").length - 1;

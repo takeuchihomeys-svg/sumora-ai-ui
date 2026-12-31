@@ -26,4 +26,9 @@ const cust = readFileSync(join(root, "customers", "page.tsx"), "utf8"), line = r
 t("物件出しツールと LINE の画面が同じ部品", cust.includes("<ConditionTiersPanel pcId={c.id} />") && line.includes("<ConditionTiersPanel pcId={lc.id}"));
 const comp = readFileSync(join(root, "components", "ConditionTiersPanel.tsx"), "utf8");
 t("部品はサーバーの部品を読まない（形は純関数・型だけ）", !/from "\.\.\/lib\/(?:condition-tiers-server|supabase-server|switch-stage)"/.test(comp) && comp.includes("tiersViewOf"));
+// 2026-12-28 作業員W1（#2024 ③・KB b85c5702）: お客様が「第三希望」と書いた段3は「第三希望」の行（印 customer_only の時だけ・off は今まで通り段3なし）
+const v3 = tiersViewOf(buildConditionTiers({ form: { floor_plan: "第一希望 1DK 第二希望 1K 第三希望 2K", rent: "7万", area: "西区" }, env: { ...ON, SECOND_PREF_CUSTOMER_ONLY: "on" } }))!;
+t("第三希望: 第一・第二・第三の3行（並びも）", v3.tiers.length === 3 && v3.tiers.map((x) => x.label).join() === "第一希望,第二希望,第三希望" && v3.tiers[2].plans === "2K" && v3.tiers[1].plans === "1K");
+const v3off = tiersViewOf(buildConditionTiers({ form: { floor_plan: "第一希望 1DK 第二希望 1K 第三希望 2K", rent: "7万", area: "西区" }, env: ON }))!;
+t("第三希望（印なし）: 段3は作らない（今まで通り）", !v3off.tiers.some((x) => x.label === "第三希望"));
 console.log(`condition-tiers-view ok ${n}`);

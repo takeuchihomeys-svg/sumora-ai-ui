@@ -12,7 +12,7 @@ import { newerCustomerMessageAfter, revertDraftIfSupersededAfterSave, SUPERSEDED
 import { brainMissedCustomerMessage } from "@/app/lib/brain-meta-restore";
 import { BG_ASYNC_SKIP_STATUSES, AIX_SKIP_TYPES, firstReplyStateOrNull, staffHasEngaged } from "@/app/lib/conversation-status";
 // 2026-09-23 竹内「申込中は…ここ文生成しなくて大丈夫」: 申込以降の判定は status だけでなく記録（申込へ押下・本人確認書類・戻し）で
-import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, parallelSecondActive } from "@/app/lib/post-apply";
+import { loadPostApplyFacts, resolvePostApply, postApplyDraftSkip, parallelSecondActive, statusBeforeDocsForDraft } from "@/app/lib/post-apply";
 import { PARALLEL_STATUSES, parallelSecondEnabled, effectiveStatusForParallel } from "@/app/lib/parallel-second";
 // 2026-09-09 Fable5: 複数通の結合は "\n" ではなく MSG_SEP（1通内の改行を「N通」に分割しない）
 import { MSG_SEP } from "@/app/lib/reply-context";
@@ -34,6 +34,7 @@ import { secondaryNeedOf } from "@/app/lib/condition-reading";
 import { readClosingGaps } from "@/app/lib/closing-target";
 import { jstParts } from "@/app/lib/jst-date";
 import { storeDesiredAreaStationsFor } from "@/app/lib/desired-area-stations-server";
+import { loadSwitchStageCtx, enterSwitchStage } from "@/app/lib/switch-stage"; // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）
 import { guardCommuteMode } from "@/app/lib/commute-mode-guard"; // 2026-12-11 作業員C（自転車・徒歩の分を通勤の欄に入れない）
 
 export const maxDuration = 300;
@@ -331,11 +332,18 @@ export async function POST(req: NextRequest) {
   // ── 同期プリチェック ──
   // スキップ理由をレスポンスの skipped フィールドで返し、UI側が「準備中...」を即座に解除できるようにする
   // （旧実装は全スキップがサイレント200で、UIが60秒待ちぼうけになるバグの原因だった）
-  const { data: conv, error: convErr } = await db
-    .from("conversations")
-    .select("status, property_customer_id, ai_draft, last_sender, customer_name, draft_fail_count")
-    .eq("id", convId)
-    .single();
+  // 2026-12-23 作業員W1（統括役の決め A・#1473 の続き・station-map bdeab349c／W2 9f8253d59 と同じ型）:
+  //   この後の読み（AUTO_CUSTOMER_FROM_ANSWER・APPLICATION_LINE_DOCS_ONLY ほか）は入れ物の外だった＝冷えた実体・5分空いた実体は env だけ＝表の all が off に倒れていた
+  //   （本番ログ 12/23: AUTO_CUSTOMER_FROM_ANSWER が 2/約40 で off）。会話の最初の読みと並べて段の表を読み、入れ物に入ってから段を読む（待ちは増えない・会話 id を渡す＝pct・yuma も効く）
+  const [stageCtx, { data: conv, error: convErr }] = await Promise.all([
+    loadSwitchStageCtx(convId),
+    db
+      .from("conversations")
+      .select("status, property_customer_id, ai_draft, last_sender, customer_name, draft_fail_count")
+      .eq("id", convId)
+      .single(),
+  ]);
+  enterSwitchStage(stageCtx);
 
   if (convErr || !conv) {
     console.error("[bg-async] conv fetch error:", convErr?.message ?? "not found", "convId:", convId);
@@ -387,8 +395,11 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.warn("[bg-async] already_has_draft の読み取り失敗:", e instanceof Error ? e.message : String(e));
     }
+    // 2026-12-30 統括役（#1516・KB 701730c4・d4a60edf）: 【申込へ】の押下だけで書類がまだ無い会話（APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）は、
+    //   受け口（line-webhook-text.ts・Cursor が直す）がブレインを直接回さずここへ渡すので、申込前の会話と同じくここで回す。
+    //   status が申込中／審査中でない時・スイッチ off の時は DB を読まない（statusBeforeDocsForDraft）＝今まで通り
     const catchUp = source === "direct" && brainMissed === true && (process.env.BG_ASYNC_DRAFT_PRESENT_BRAIN ?? "").trim().toLowerCase() !== "off"
-      && !BG_ASYNC_SKIP_STATUSES.has(conv.status as string);
+      && (!BG_ASYNC_SKIP_STATUSES.has(conv.status as string) || !!(await statusBeforeDocsForDraft(db, convId, conv.status as string)));
     logSkip("already_has_draft", { draftLen: String(conv.ai_draft).length, draftIsShown: conv.ai_draft === "__SHOWN__", draftAttemptedAgoSec, brainMissed, brainCatchUp: catchUp });
     if (catchUp) {
       // 申込以降・夜の見送りはブレイン本体の関所が止める（origin を渡す）
@@ -407,9 +418,11 @@ export async function POST(req: NextRequest) {
     if (PARALLEL_STATUSES.has(conv.status as string) && parallelSecondEnabled()) {
       try { par = parallelSecondActive(await loadPostApplyFacts(db, convId)); } catch { par = false; }
     }
-    if (!par) { logSkip("status", { status: conv.status }); return NextResponse.json({ ok: true, skipped: "status" }); }
-    parallelState = effectiveStatusForParallel(conv.status as string, true);
-    console.log(JSON.stringify({ tag: "bg-async:parallel-2nd", conversationId: convId, status: conv.status }));
+    // 2026-12-24 作業員W2（KB 701730c4・APPLICATION_LINE_STATUS_NEEDS_DOCS・既定 off）: status を付けたのが【申込へ】の押下だけで書類がまだ無い会話は、押下の前の status として作る（読めなければ止める）
+    const beforeDocs = par ? null : await statusBeforeDocsForDraft(db, convId, conv.status as string);
+    if (!par && !beforeDocs) { logSkip("status", { status: conv.status }); return NextResponse.json({ ok: true, skipped: "status" }); }
+    parallelState = beforeDocs ?? effectiveStatusForParallel(conv.status as string, true);
+    console.log(JSON.stringify({ tag: beforeDocs ? "bg-async:status-needs-docs" : "bg-async:parallel-2nd", conversationId: convId, status: conv.status, ...(beforeDocs ? { as: beforeDocs } : {}) }));
   }
   // 2026-09-23 竹内「申込中は別のツールで文生成しているので、ここ文生成しなくて大丈夫なところとなる」:
   //   status は27.4%の会話で遅れるので、申込へ押下・本人確認書類・スタッフの印も見る（否決で戻したら時間順で解く。app/lib/post-apply.ts）。

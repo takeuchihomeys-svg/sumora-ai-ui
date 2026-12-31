@@ -1,7 +1,7 @@
 // 2026-10-23 優先順位の段（brain-priority.ts）: 整え・抜けの確かめ・AIX とのそろえ・書く役への行・取り寄せの選び
 // 実行: npx tsx app/lib/__tests__/brain-priority.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import { normalizePriorities, ensureAsksCovered, reconcilePrioritiesWithAix, renderPrioritiesNote, priorityStepOn, priorityRetrievalOn, renderPulledBlock, askCovered, priorityKbP1On } from "../brain-priority";
-import { pickPulledRows, isReplyP0, isReplyP1Decision } from "../brain-priority-server";
+import { pickPulledRows, isReplyP0, isReplyP1Decision, chunkIds, SIT_ID_CHUNK } from "../brain-priority-server";
 import type { RagRow } from "../design-knowledge-rag";
 
 let passed = 0, failed = 0; const failures: string[] = [];
@@ -75,6 +75,13 @@ const ra = reconcilePrioritiesWithAix(ackItems, null, { ackOnly: true });
 ok("お礼だけの番の伝える事は later", ra.items[0].handling === "later" && ra.toLater === 1 && ra.items[1].handling === "confirm" && ra.toConfirm === 1, JSON.stringify(ra));
 ok("依頼がある番の伝える事は約束のまま", reconcilePrioritiesWithAix(ackItems, null).items[0].handling === "confirm");
 ok("P1 のスイッチは既定 off", !priorityKbP1On({}) && priorityKbP1On({ BRAIN_PRIORITY_KB_P1: "on" }));
+
+// 2026-12-23 W2: 状況の表が 1000行を超えても id を100ずつに分けて読む（1回の .in() に全部入れると URL が長すぎて落ちる・.limit(500) で黙って切れていた）
+const ids1037 = Array.from({ length: 1037 }, (_, i) => `id${i}`);
+const ch = chunkIds(ids1037);
+ok("状況の id は100ずつ", SIT_ID_CHUNK === 100 && ch.length === 11 && ch.every((c) => c.length <= 100) && ch.flat().length === 1037 && new Set(ch.flat()).size === 1037, String(ch.length));
+ok("状況の id が空なら読まない", chunkIds([]).length === 0);
+ok("100ちょうどは1回", chunkIds(ids1037.slice(0, 100)).length === 1 && chunkIds(ids1037.slice(0, 101)).length === 2);
 
 console.log(`brain-priority: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("FAIL", f); process.exit(1); }

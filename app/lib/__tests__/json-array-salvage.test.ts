@@ -88,5 +88,34 @@ describe("配列が無い時", () => {
   });
 });
 
+// 2026-12-26 統括役: /api/cron/learn-design-thinking が 12/25・12/26 の 05:30 に 500（Vercel「JSON at position 1020 (line 18 column 45)」）。
+//   枠 1024 で日本語の2件目が tags の行の後で切れ、`\[[\s\S]*\]` が2件目の tags の `]` までを取って JSON.parse が投げ、1件目も捨てていた。
+describe("learn-design-thinking の本番の形（2件目が tags の行の後で切れた）", () => {
+  const ITEM = (n: number) => `  {\n    "title": "知見${n}",\n    "category": "ai_design",\n    "insight": "確認の約束の後は「確認いたします」で締める",\n    "rationale": "竹内さんの決め",\n    "context": "2026-12-25",\n    "applied_to": "generate-reply",\n    "tags": ["自動学習", "返信"]\n  }`;
+  const CUT = `[\n${ITEM(1)},\n${ITEM(2).replace(/\n  \}$/, "")}`;
+  it("L1 18行目＝2件目の tags の行で終わる（本番の位置と同じ形）", () => {
+    expect(CUT.split("\n").length).toBe(18);
+    expect(/"tags": \[[^\]]*\]$/.test(CUT.split("\n")[17])).toBe(true);
+  });
+  it("L2 旧の読み方（最後の ] まで取って JSON.parse）は投げる＝500 の原因", () => {
+    const m = CUT.match(/\[[\s\S]*\]/);
+    let threw = false;
+    try { JSON.parse(m ? m[0] : "[]"); } catch { threw = true; }
+    expect(threw).toBe(true);
+  });
+  it("★ L3 完結した1件目だけ拾い、切れたと分かる", () => {
+    const r = parseJsonArrayLoose<{ title: string }>(CUT);
+    expect(r.items.length).toBe(1);
+    expect(r.items[0].title).toBe("知見1");
+    expect(r.truncated).toBe(true);
+    expect(r.noArray).toBe(false);
+  });
+  it("L4 閉じていれば全部・切れていない", () => {
+    const r = parseJsonArrayLoose(`[\n${ITEM(1)},\n${ITEM(2)}\n]`);
+    expect(r.items.length).toBe(2);
+    expect(r.truncated).toBe(false);
+  });
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log(`  - ${f}`); process.exit(1); }

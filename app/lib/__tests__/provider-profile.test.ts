@@ -56,6 +56,10 @@ t("試験の答案に残す版（openai の時だけ・知らない版は unknow
   assert.deepEqual(examProfileVersions({}), { brain: null, writer: null, unknown: [] });
   assert.deepEqual(examProfileVersions({ EXAM_WRITER_PROVIDER: "openai", EXAM_WRITER_GPT_NOTE: "on" }), { brain: null, writer: "openai-writer-v1-note", unknown: [] });
   assert.equal(examProfileVersions({ EXAM_BRAIN_PROVIDER: "openai", OPENAI_PROFILE_BRAIN: "nope" }).unknown.length, 1);
+  // 2026-12-29 作業員W1（#2064）: 入口の係は on の時だけ conductor の版が入る（off は今までの形のまま＝上の {} の deepEqual）
+  assert.deepEqual(examProfileVersions({ EXAM_CONDUCTOR_PROVIDER: "openai" }), { brain: null, writer: null, conductor: "openai-conductor-v1", unknown: [] });
+  assert.equal("conductor" in examProfileVersions({ EXAM_CONDUCTOR_PROVIDER: "off" }), false);
+  assert.deepEqual(examProfileVersions({ EXAM_CONDUCTOR_PROVIDER: "openai", OPENAI_PROFILE_CONDUCTOR: "nope" }), { brain: null, writer: null, unknown: ["nope"] });
 });
 
 t("今ある直の呼び出しの印（知らない版は投げる）", () => {

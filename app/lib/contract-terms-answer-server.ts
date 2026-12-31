@@ -123,8 +123,10 @@ export async function loadContractTermsAnswer(o: {
   if (!contractTermsAnswerEnabled()) return null;
   // 2026-11-29 作業員A（#882 ②）: 物件を指して審査の通りやすさを聞く問いも保証会社の行を読む（CONTRACT_TERMS_SCREENING_GUARANTOR・段階で読む・既定 off）
   const screeningGuarantor = stagedOn("CONTRACT_TERMS_SCREENING_GUARANTOR", process.env, STAGE_OFF);
+  // 2026-12-21 W1（q662）: 駐車場を借りたいと頼む文も資料の駐車場の行を読む（CONTRACT_TERMS_PARKING_REQUEST・段階で読む・既定 off）
+  const parkingRequest = stagedOn("CONTRACT_TERMS_PARKING_REQUEST", process.env, STAGE_OFF);
   const plainTopics = detectContractTermTopics(o.customerText);
-  const topics = detectContractTermTopics(o.customerText, { screeningGuarantor }).filter((t) => !(o.excludeTopics ?? []).includes(t));
+  const topics = detectContractTermTopics(o.customerText, { screeningGuarantor, parkingRequest }).filter((t) => !(o.excludeTopics ?? []).includes(t));
   const byScreening = screeningGuarantor && topics.includes("guarantor_company") && !plainTopics.includes("guarantor_company");
   if (!topics.length) return null;
   const { data: lastCust } = await supabase.from("messages").select("created_at, quoted_message_id")
@@ -202,7 +204,7 @@ export async function loadContractTermsAnswer(o: {
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */
 export async function loadContractTermsAnswerWithin(ms: number, o: Parameters<typeof loadContractTermsAnswer>[0]): Promise<ContractTermsMaterial | null> {
-  if (!contractTermsAnswerEnabled() || !detectContractTermTopics(o.customerText, { screeningGuarantor: stagedOn("CONTRACT_TERMS_SCREENING_GUARANTOR", process.env, STAGE_OFF) }).filter((t) => !(o.excludeTopics ?? []).includes(t)).length) return null; // 質問でなければ DB も引かない
+  if (!contractTermsAnswerEnabled() || !detectContractTermTopics(o.customerText, { screeningGuarantor: stagedOn("CONTRACT_TERMS_SCREENING_GUARANTOR", process.env, STAGE_OFF), parkingRequest: stagedOn("CONTRACT_TERMS_PARKING_REQUEST", process.env, STAGE_OFF) }).filter((t) => !(o.excludeTopics ?? []).includes(t)).length) return null; // 質問でなければ DB も引かない
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([

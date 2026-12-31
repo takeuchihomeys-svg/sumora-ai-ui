@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync, utimesSync, mkdirSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claimLockOn, claimLockName, acquireClaimLock, releaseClaimLock, sweepClaimLocks, moveToDoneSafe, CLAIM_LOCK_DIR } from "../exam-claim-lock";
+import { renameClaimed } from "../exam-claim-lock"; // 2026-12-27 統括役（#1888）: 取った時の時刻
+import { statSync, readFileSync } from "node:fs";
+import { staleClaimsOf } from "../exam-add-gates";
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => { if (cond) pass++; else { fail++; console.error(`✗ ${name}${detail ? `\n   ${detail}` : ""}`); } };
@@ -39,6 +42,29 @@ try {
   const fileRoot = join(root, "afile"); writeFileSync(fileRoot, "x");
   ok("鍵のフォルダが作れない時は今まで通り取る", acquireClaimLock(fileRoot, j, "lane1"));
 } finally { rmSync(root, { recursive: true, force: true }); }
+
+// 2026-12-27 統括役（#1888）: 21時に積んで朝 08:08 に取った night-oa-2026-12-26 が「取った印から 672分」と読まれ、本線の係の起動し直しの直後に結果なしで済みに移された。
+//   付け替えは時刻を変えない＝ .claimed の時刻を取った時にする（固まりの見張りが取った時から数える）
+{
+  const root = mkdtempSync(join(tmpdir(), "claim-mtime-"));
+  try {
+    const f = join(root, "2026-12-26T12-00-44-000Z-night-oa-2026-12-26.json");
+    writeFileSync(f, "{}");
+    const queuedAt = Date.parse("2026-12-26T12:00:44Z"), claimedAt = Date.parse("2026-12-26T23:08:07Z");
+    utimesSync(f, new Date(queuedAt), new Date(queuedAt));
+    const to = renameClaimed(f, claimedAt);
+    ok("付け替えた名前は .claimed・元は無い", to === f + ".claimed" && existsSync(to) && !existsSync(f));
+    const m = statSync(to).mtimeMs;
+    ok("時刻は取った時（積んだ時のままでない）", Math.abs(m - claimedAt) < 2_000, `mtime ${new Date(m).toISOString()}`);
+    const sweepAt = Date.parse("2026-12-26T23:12:49Z"); // 起動し直した係の最初の見回り（4.7分後）
+    const asSeen = (ms: number) => staleClaimsOf([{ file: to, label: "night-oa-2026-12-26", runner: "cmd", claimedAtMs: ms, maxMin: 40 }], sweepAt, new Set<string>(), {});
+    ok("取った時から数えると固まりでない（4.7分）", asSeen(m).length === 0);
+    ok("積んだ時から数えると固まりに見えた（672分・直す前の形）", asSeen(queuedAt).length === 1);
+    ok("元が無ければ投げる（呼ぶ側の catch で鍵を戻す）", (() => { try { renameClaimed(join(root, "nothing.json")); return false; } catch { return true; } })());
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  ok("係の claimJob は renameClaimed で取る（renameSync で .claimed にしない）", src.includes("j.file = cl.renameClaimed(j.file)") && !src.includes('renameSync(j.file, j.file + ".claimed")'));
+}
 
 console.log(`exam-claim-lock: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

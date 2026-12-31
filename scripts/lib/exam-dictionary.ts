@@ -17,6 +17,8 @@ export function obsCountOf(obs: readonly DictObs[]): { obsN: number; passN: numb
 export function neverPassedOf(obs: readonly DictObs[]): boolean { const xs = obs.filter((o) => o.independent !== false); return xs.length >= NEVER_PASS_MIN && !xs.some((o) => /\|○/.test(o.sig)); }
 /** 守りの選びから外す問題（純関数・既定は記録だけ＝呼ぶ側が1行出す・EXAM_GUARD_SKIP_NEVER_PASSED=on で外す） */
 export function guardSkipNeverPassed(d: ExamDictionary | null, guards: readonly string[]): string[] { return d ? guards.filter((g) => d.problems[g]?.neverPassed) : []; }
+// 2026-12-24 作業員W2（#1606 の空振り）: 12/23 の辞書の34問のうち q550・q337 は直近14日の口で 3/3 合格（正解が変わった後の観測が辞書に無い）＝on にすると効く守りを外す。
+//   off のまま（記録だけ）。on にする前に、辞書の観測を正解の変わった後に絞る（build-exam-dictionary）
 export const guardSkipNeverPassedOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}) => (env.EXAM_GUARD_SKIP_NEVER_PASSED ?? "").trim().toLowerCase() === "on";
 export type DictMark = { mark: string; source: "手" | "推定"; n: number };
 export type DictSwitch = { sw: string; needs: string[]; testable: boolean; why: string; withMaterial: string[]; hit: string[]; none: string[];

@@ -165,8 +165,8 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     id: "api_reload",
     noPanel: "リセットの「つぎ」（次客／同じ客の第2希望の条件をAPIから読み直して入れる）が言う。読み直しだけの段は作らない",
     kind: "step",
-    label: "条件をAPIから読み直す（次客または同じ客の第2希望）",
-    next: ["fill", "b_api_skip", "b_tier2"],
+    label: "条件をAPIから読み直す（次客または同じ客の第2希望・サーバーの次の手）",
+    next: ["fill", "b_api_skip", "b_tier2", "b_next_ask", "b_select_check"],
     evidence: { file: "background.js", token: "_refreshCustomerBeforeSearch" },
     audit: ["customer_api_reload", "api_reload_gap"],
     note: "読めなければ古い条件では検索せずこの客を飛ばす（2.8.318）。読めたら20秒あけてから入れる（api_reload_gap・2026-11-27）。ただし直前90秒以内に空確認後の20秒（reset_done_gap）が済み、その後タブを読み直していなければ重ねずにすぐ入れる（API読み直しは画面を触らない・2.8.377・2026-12-20 竹内さん）。最初のお客さん・タブの読み直し後・やり直しは20秒あける。第2希望の時も次客へ移る時と同じ読み直し→1つずつ入れる",
@@ -483,13 +483,86 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     kind: "branch",
     label: "第2希望あり→次客へ移らず同じ流れでもう1回",
     parent: "api_reload",
-    when: "直前の客完了が第1希望で、condition_tiers に第2希望（rank 2）があり、この客ではまだ第2希望の検索をしていない。第1希望で送れた件数が retry.minResults（既定5）未満のとき。件数が分からない時は第2希望へ進まない。一括でも個別検索（single／aix_customer）でも同じ。件数の出所は送った件数を先にし、無い時だけ検索の件数。個別検索の完了では、止まっている古い一括を再開しない",
+    when: "直前の客完了が第1希望で、condition_tiers に第2希望（rank 2）があり、この客ではまだ第2希望の検索をしていない。第1希望で送れた件数が retry.minResults（既定5）未満のとき。件数が分からない時は第2希望へ進まない。一括でも個別検索（single／aix_customer）でも同じ。件数の出所は送った件数を先にし、無い時だけ検索の件数。個別検索の完了では、止まっている古い一括を再開しない。この道は API（property-search-next）が enabled:true でない時だけ・AIX（自動）の回の時だけ・子の行が無い時だけ（second_state が child でない）。enabled:true の時は b_next_ask がサーバーの手に従い、この道は通らない",
     playbook:
       "次のお客さんへ移らず、客完了のあとのリセットで空にしたあと、次のお客さんへ移る時と全く同じ流れで同じお客さんの第2希望を入れる（条件をAPIから読み直す→第2希望の段にある間取り・広さ・家賃上限・エリアを差し替え→1つずつ入れる→検索→送付）。段に無い欄と、ピンポイント／広げては変えない。第1希望が完了したと分かってから第2希望へ進む。第2希望が完了したと分かってから、また客完了へ進み、そのあとは次のお客さんへ移る（同じ客の第2希望は繰り返さない）。点検の pass は tier2",
     next: ["api_reload"],
     evidence: { file: "background.js", token: "tier_retry" },
     audit: ["tier_retry", "tier_done_grasp", "customer_api_reload"],
     note: "2.8.331: 新しい動きを作らない。リセット→読み直し→入れの鎖は次客と同じ（first_customer_no_reset は第2希望には当てない＝第1希望の送付後リセットが済んでいれば次客と同じく入れ前リセットは見送り）。2.8.389: 個別の完了でも同じ判断を枠のいま・つぎへ書く。一括の回が開いている完了は個別にしない",
+  },
+  // ── サーバーの次の手（property-search-next・AIX 選択／自動）─ 2.8.392（■20）
+  {
+    id: "b_next_ask",
+    noPanel: "サーバーの now_label／next_label をそのまま枠の「いま／つぎ」に出す（パネルの段は増やさない）",
+    kind: "branch",
+    label: "API が enabled:true・その手の点検を送り・客完了→リセット済み→サーバーに次の手を聞く",
+    parent: "api_reload",
+    when: "API（property-search-next）が enabled:true で、その手の点検の finish を送り、客完了 → リセット（空の確認まで）が済んだ時。返った手（step）に合わせて b_next_widen／b_next_second／b_next_third／b_next_wait へ、done・hold の時は次のお客さん（api_reload）へ",
+    playbook: "サーバーの次の手（property-search-next）に聞く。返った手が done・hold なら次のお客さんへ（hold は要確認と理由を出して探さずに次へ）。回したのと同じ手が直後にまた返ったら繰り返さず要確認で次へ。聞く回数・時間の上限（目安 80回か2時間）を超えたら要確認で次へ",
+    next: ["b_next_widen", "b_next_second", "b_next_third", "b_next_wait", "api_reload"],
+    evidence: { file: "background.js", token: "property-search-next" },
+    audit: ["next_step_ask"],
+  },
+  {
+    id: "b_next_widen",
+    noPanel: "サーバーの now_label／next_label をそのまま出す",
+    kind: "branch",
+    label: "返った手が widen（first_widen／second_widen／third_widen）→広げてもう1回",
+    parent: "api_reload",
+    when: "返った手（step）が first_widen／second_widen／third_widen",
+    playbook: "次のお客さんへ移らず、リセットで空にしたあと、拡張の「広げて」を押してから、同じお客さんの条件を API から読み直して入れる → 検索 → 送付（新しい広げ方は作らない。widen_by_site を載せる）。終わったら客完了 → リセット → 聞き直す",
+    next: ["api_reload"],
+    evidence: { file: "background.js", token: "next_step_widen" },
+    audit: ["next_step_widen"],
+  },
+  {
+    id: "b_next_second",
+    noPanel: "サーバーの now_label／next_label をそのまま出す",
+    kind: "branch",
+    label: "返った手が second_narrow→第二希望の行を探す（AIX（自動）だけ）",
+    parent: "api_reload",
+    when: "返った手（step）が second_narrow（第一の絞り込み＋広げてで送れた部屋が5件未満・第二希望あり・AIX（自動）だけ）",
+    playbook: "今の b_tier2 と同じ流れで、決める所がサーバーになるだけ。target_id の行（第二希望）の条件を API から読み直して入れ、sites だけ検索・送付。終わったら客完了 → リセット → 聞き直す",
+    next: ["api_reload"],
+    evidence: { file: "background.js", token: "next_step_second" },
+    audit: ["next_step_second"],
+  },
+  {
+    id: "b_next_third",
+    noPanel: "サーバーの now_label／next_label をそのまま出す",
+    kind: "branch",
+    label: "返った手が third_narrow→第三希望の行を探す（AIX（自動）だけ）",
+    parent: "api_reload",
+    when: "返った手（step）が third_narrow（第一＋第二で送れた部屋が5件未満・第三希望あり・AIX（自動）だけ）",
+    playbook: "b_next_second と同じ流れ。target_id の行（第三希望）の条件を API から読み直して入れ、sites だけ検索・送付。終わったら客完了 → リセット → 聞き直す",
+    next: ["api_reload"],
+    evidence: { file: "background.js", token: "next_step_third" },
+    audit: ["next_step_third"],
+  },
+  {
+    id: "b_next_wait",
+    noPanel: "サーバーの now_label／next_label をそのまま出す（判定待ちの残り秒は枠に出す）",
+    kind: "branch",
+    label: "返った手が wait→判定待ち・retry_after_sec 後に聞き直す",
+    parent: "api_reload",
+    when: "返った手（step）が wait。判定待ち（judging）は絞り込みの終わりから最大10分",
+    playbook: "次のお客さんへ進まず、いま／つぎをそのまま出し、retry_after_sec（最大30秒）後に聞き直す。待っている間にもう一度リセットしない（判定待ちは絞り込みの終わりから最大10分）",
+    next: ["b_next_ask"],
+    evidence: { file: "background.js", token: "next_step_wait" },
+    audit: ["next_step_wait"],
+  },
+  {
+    id: "b_select_check",
+    noPanel: "サーバーの now_label／next_label をそのまま出す。選ばれていなければ次のお客さん",
+    kind: "branch",
+    label: "AIX（選択）の入口: 選んだ項目だけを確かめる",
+    parent: "api_reload",
+    when: "AIX（選択）の回で、チェックした項目だけを一覧の並びで1つずつ探す。未選択は探さない。hold（要確認）と実効の状態が止まっている行は飛ばして理由を点検に残す。同じ人の中の第2の段（b_tier2）へは進まない（API が off の時も同じ）",
+    playbook: "AIX（選択）では、チェックした項目だけを一覧の並び（第一 → 第二 → 第三 → 次の人）で1つずつ探す。選んでいない項目は足さない。hold と止まった行は飛ばして理由を点検に残し、次の項目へ。同じ人の中の第2の段へは進まない",
+    next: ["fill", "api_reload"],
+    evidence: { file: "background.js", token: "next_select_check" },
+    audit: ["next_select_check"],
   },
   // ── 合流 ──────────────────────────────────────────────────
   {
@@ -502,9 +575,9 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
       then: ["reset"],
     }],
     kind: "join",
-    label: "客完了→リセットして次へ（第1希望で送れた件数が5未満で第2希望があれば同じ流れでもう1回）",
+    label: "客完了→リセットして次へ（第1希望で送れた件数が5未満で第2希望があれば同じ流れでもう1回／API が enabled:true の時はサーバーに次の手を聞く）",
     playbook:
-      "送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ：リセット→30〜34秒落ち着かせる（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→20秒あけて条件をAPIから読み直す（reset_done_gap）→すぐ入れる（API読み直しは画面を触らないので、reset_done_gap の20秒にまとめて api_reload_gap は重ねない・2.8.377）→検索。第1希望で送れた件数が retry.minResults（既定5）未満で、第2希望の段があり、この客ではまだ第2希望を検索していなければ、次のお客さんへ移らず同じ流れで第2希望を入れる。件数が分からない時は第2希望へ進まない。第1希望が完了したと分かってから第2希望へ。第2希望が完了したと分かってから、また客完了へ進み、そのあとは次のお客さんへ移る。作業が1つ終わったら、次の作業へ行く前に時間をあける（止まりやすいため）。「空とみなして次へ」は使わない（2026-11-27）。待ちの秒数の正本は LOOP_WAITS（1つずらすと前後の段・枠の⏳・決まりの文が全部ずれる）",
+      "送付が終わった合図のあと20秒あけてから、リセットを押す。リセットからの流れは同じ：リセット→30〜34秒落ち着かせる（reset_settle）→20〜30秒かけて空を確かめる（reset_empty_check）→20秒あけて条件をAPIから読み直す（reset_done_gap）→すぐ入れる（API読み直しは画面を触らないので、reset_done_gap の20秒にまとめて api_reload_gap は重ねない・2.8.377）→検索。第1希望で送れた件数が retry.minResults（既定5）未満で、第2希望の段があり、この客ではまだ第2希望を検索していなければ、次のお客さんへ移らず同じ流れで第2希望を入れる。件数が分からない時は第2希望へ進まない。第1希望が完了したと分かってから第2希望へ。第2希望が完了したと分かってから、また客完了へ進み、そのあとは次のお客さんへ移る。API が enabled:true の時は、この判断をせずサーバーに次の手を聞く（b_next_ask）。作業が1つ終わったら、次の作業へ行く前に時間をあける（止まりやすいため）。「空とみなして次へ」は使わない（2026-11-27）。待ちの秒数の正本は LOOP_WAITS（1つずらすと前後の段・枠の⏳・決まりの文が全部ずれる）",
     next: ["reset_front"],
     evidence: { file: "bulk-dl.js", token: "_sendBatchDone" },
     audit: ["post_send_clear", "handoff_loop", "reset_gap"],
@@ -607,10 +680,16 @@ export function checkFlowMap(nodes: ReadonlyArray<FlowNode> = LOOP_FLOW_NODES): 
   if (joins.length !== 1) out.push(`join（合流点＝客完了）は1つだけ。今は ${joins.length}`);
   const join = joins[0];
   const first = nodes.find((n) => n.kind === "step");
-  // 分かれ道は勝手に別の手へ飛ばない。出てよいのは 客完了（合流）・親の手（もう一度）・次のお客さんの読み直し（api_reload）だけ
+  // 分かれ道は勝手に別の手へ飛ばない。出てよいのは 客完了（合流）・親の手（もう一度）・次のお客さんの読み直し（api_reload）だけ。
+  //   例外: サーバーの次の手（property-search-next）の分かれ道どうしは互いへ出てよい（b_next_ask → b_next_widen/second/third/wait → api_reload／b_next_wait → b_next_ask）。
+  //   AIX（選択）の入口の確かめ（b_select_check）は、選ばれていれば検索（fill）へ、無ければ次のお客さん（api_reload）へ。
+  const NEXT_STEP_BRANCH_IDS = new Set(["b_next_ask", "b_next_widen", "b_next_second", "b_next_third", "b_next_wait"]);
+  const SELECT_CHECK_TARGETS = new Set(["fill", "api_reload"]);
   for (const b of nodes.filter((n) => n.kind === "branch")) {
     for (const x of b.next) {
-      const ok = (join && x === join.id) || x === b.parent || x === "api_reload";
+      const ok = (join && x === join.id) || x === b.parent || x === "api_reload"
+        || (NEXT_STEP_BRANCH_IDS.has(b.id) && NEXT_STEP_BRANCH_IDS.has(x))
+        || (b.id === "b_select_check" && SELECT_CHECK_TARGETS.has(x));
       if (!ok) out.push(`${b.id} の行き先 ${x} は許されない（分かれ道は客完了・親の手・次のお客さんの読み直しへだけ出る）`);
     }
   }

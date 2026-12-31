@@ -2,7 +2,7 @@
 //   実行: npx tsx scripts/lib/__tests__/exam-snapshot-need.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { snapshotHas, SNAPSHOT_NEED, reachGateOf } from "../exam-snapshot-need";
+import { snapshotHas, SNAPSHOT_NEED, reachGateOf, SWITCH_TARGET_MARK } from "../exam-snapshot-need";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -16,5 +16,11 @@ t("a-cpf の形: 届いた 2問だけ・3問より少なければ届かず", cpf
 t("印の無い部品は印なし・印を足した3部品は届かずか比べる", reachGateOf("UNKNOWN_SWITCH", [], ["q125"]).verdict === "印なし" && reachGateOf("ACK_PICKUP_AIX_PATH", [], ["q125"]).verdict === "届かず");
 t("届いた問題が足りれば比べる", reachGateOf("AIX_BOUNDARY_LINE", ["q069", "q059", "q468"].map((id) => ({ id, marks: { aix_boundary: 133 } })), ["q069", "q059", "q468", "q467"]).verdict === "比べる");
 { const bc = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "brain-core.ts"), "utf8") + readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "interest-leaf.ts"), "utf8"); /* 2026-12-11 作業員C: route_next_by_turn は ef95b3c52 で interest-leaf.routeEvidenceMarks へ移った */ t("印の配線: 3部品とも on の時だけ付く印", bc.includes("if (ackPickupPathGiven) materialMarks.ack_pickup_path = 1") && bc.includes("rule6OpenPromiseOn() && !BRAIN_RULES_678_FACTS_ON && isAckOnlyTurn(") && bc.includes("materialMarks.route_next_by_turn = 1")); }
+// 2026-12-24 作業員W1（統括役の決め）: decided-turn-close が書く印は全部表にある（本番の digest.mtk に出るのに表に無いと、見張りの影 (a) と試験の reachGate が届きを測れない）
+{ const dtc = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "decided-turn-close.ts"), "utf8");
+  const written = [...new Set([...dtc.matchAll(/marks\.([a-z_]+)\s*=/g)].map((m) => m[1]))];
+  const values = new Set(Object.values(SWITCH_TARGET_MARK));
+  t(`decided-turn-close の印 ${written.length} つが全部 SWITCH_TARGET_MARK にある（${written.filter((m) => !values.has(m)).join("・") || "抜けなし"}）`, written.length >= 4 && written.every((m) => values.has(m)));
+  t("3つのスイッチ → 印の名", SWITCH_TARGET_MARK.CHECK_PARTIAL_ACK_CLOSE === "check_partial_ack_close" && SWITCH_TARGET_MARK.SECOND_RANK_WAIT_CLOSE === "second_rank_wait_close" && SWITCH_TARGET_MARK.SECOND_RANK_DECLINE_CONTINUE === "second_rank_decline_continue"); }
 console.log(`exam-snapshot-need: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

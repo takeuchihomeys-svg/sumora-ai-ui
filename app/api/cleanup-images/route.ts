@@ -1,7 +1,12 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
+import { withCronLog } from "@/app/lib/cron-log-wrap";
 
-export const maxDuration = 60;
+// 2026-12-31 統括役（#2165 の同じ型「上限の手前で走る cron」・流れの点検の新しい行 cron_near_limit が拾った）:
+//   60 → 300 秒。12/24〜12/31 の8回はいつも 17〜28秒だが、12/30 12:23 の回は Vercel に「Task timed out after 60 seconds」で止められた
+//   （cron_run_logs の終わりも ok も無い）。1回のやる量は決まっている（お客様の画像 200行＋送った画像 500ファイル）ので、
+//   上限を上げてもやる量は増えない。止められると Storage を消した後で image_url を空にする前に切れることがある（次の日の回で直る）
+export const maxDuration = 300;
 
 // 期限切れ画像をStorageから削除してimage_urlをnullにする
 // POST /api/cleanup-images  (x-cron-secret or Vercel cron auth)
@@ -142,7 +147,7 @@ async function cleanupExpiredUploads(req: NextRequest) {
 
 // GET /api/cleanup-images
 // Vercel CronはGETでリクエストするため、認証チェック後POSTへ委譲
-export async function GET(req: NextRequest) {
+async function handleCronGET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
   if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
@@ -150,3 +155,7 @@ export async function GET(req: NextRequest) {
   }
   return POST(req);
 }
+
+// 2026-12-23 統括役: vercel.json の cron なのに cron_run_logs に記録が無く、止まっても誰も気づけなかった（改善の流れの点検の20行目・KB ec8cb2ad）。
+//   記録だけ・動きは変えない（止める CRON_LOG_WRAP=off）
+export const GET = withCronLog("cleanup-images", handleCronGET);

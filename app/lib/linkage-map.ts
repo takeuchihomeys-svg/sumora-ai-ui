@@ -9,6 +9,10 @@
 //   app/lib/linkage-switch-defaults.ts（scripts/linkage-switch-defaults.ts がソースから読んで作る）を使う。本番の値は brain_switch_versions の最新の行。
 //   見張り（毎朝）: linkage-watch-server.runLinkageWatchAndLog を作業員H の朝の1本の cron から呼ぶ（費用0・LLM なし・cron は足さない）。名前は作業員I（統括の判断の表）・H（RAG の選び）・K（物件出し）と揃える（decided・ragPick・toolItem）。
 import { APPLY_HOT_WHERE } from "./apply-readiness"; // 2026-12-09 作業員D（#678）: read.apply_readiness の分母を hot の番だけに（APPLY_READINESS_LEVEL_MARK 既定 off）
+import { CHAIN_PATTERNS } from "./chain-patterns"; // 2026-12-30 作業員W2（#2108）: 連鎖の行の分母（状態で決まる型）は本物の型の表から作る（写しを持たない）
+import { CHAIN_PATTERNS_REPLY } from "./chain-patterns-reply";
+import { parseStage, stageText } from "./rollout"; // 2026-12-30 作業員W2（#2108・入れ物の穴）: 段の表の段の字の読み（rollout.stageOf と同じ読み）
+import { ENTRY_INDICATORS, ENTRY_ORDER, type EntryStageId, type EntryStep, type EntryStepId } from "./entry-order"; // 2026-12-29 作業員W1（#2064）: 入口の手の配列は entry-order.ts（下の「入口の手の配列」の所で同じ名前で出し直す）
 
 export type LinkFlow = "line" | "aix_tool" | "bridge" | "staff";
 export const STAGES = [
@@ -78,7 +82,132 @@ export type LinkageRow = {
   supplyMin?: { table: string; where?: Record<string, string | boolean>; min: number; why: string };
   /** 2026-11-30 作業員L（統括役の頼み）: その係が動く番だけを分母にする（meta の道 path の値が eq の番だけ）。無ければ全部の番で割る（今まで通り）。src=meta の行だけ効く */
   denomWhere?: { path?: string; eq?: string; /** 2026-11-30: 道と値で書けない条件（作る側のコードの条件と同じ式） */ test?: (meta: Record<string, unknown>) => boolean; why: string };
+  /** 2026-12-26 作業員W1（#1830 ②）: 作った物を読む側が番の中で共有する待ち（時計）。下の SharedClock・sharedClockProblems */
+  clock?: SharedClock;
+  /** 2026-12-30 作業員W2（#2108）: 判断の前に網（駅の中の細かい状態の読み）を読む道の網の種類（下の SubNetKind）。無い行は網を読まない。毎朝の1行 substateNetReadLine が数える */
+  subNet?: SubNetKind[];
 };
+
+// ── 判断の前に網を読む道（2026-12-30 作業員W2・#2108・統括役の決め 12/30 8時台）──────────────────────────
+//   統括役「今の read.route_substate は作る側が凍結の APPLY_ROUTE_SUBSTATE（off）だけなので、いつまでも parent_off と出て、本番 on の連鎖の見立てで状態が届いている事実（2/584）が数に出ません。
+//   行を分ければ、道ごとに 持つ→届く が material_marks の印で数えられ、本当の姿が出ます」「毎朝の『判断の前に網を読む道の数』の1行…v1 固定・env を読む・LLM の3種類が混ざっていないかも、その行で数えてください」。
+//   形（決まり8 ①）: 3本の並びの道がブレインの1回の呼び出しの材料に合流する（順の手でも分かれ道でもない）。道ごとに網が違う＝行ごとに subNet を持つ。
+/** 網の種類: v1固定＝matchSubstateOf(…, {})（env を見ない網 v1）・v2固定＝{ ROUTE_SUBSTATE_NET_V2: "on" }（env を見ない網 v2）・
+ *  env＝process.env の ROUTE_SUBSTATE_NET_V2 を読む（本番の値で v1 か v2）・llm＝表（conductor_turn_vectors.route_substate）の LLM の札 */
+export type SubNetKind = "v1固定" | "v2固定" | "env" | "llm";
+export const SUB_NET_KINDS: readonly SubNetKind[] = ["v1固定", "v2固定", "env", "llm"];
+const SUB_NET_JA: Record<SubNetKind, string> = { v1固定: "v1 固定", v2固定: "v2 固定", env: "env を読む", llm: "LLM" };
+/** 連鎖の型（本物の表 CHAIN_PATTERNS・CHAIN_PATTERNS_REPLY）のうち 駅＋状態 の2つだけで決まる組（駅は node か「分:<分かれ道>」）。
+ *   状態のある番の組の鍵は必ず 状態 を含む（chain-patterns.comboKeysOf）＝この組に当たる番は必ず状態入りの見立ての1行になる＝分母にしてよい。
+ *   状態＋印（送った AIX の時刻など）の組は印が meta に無く分母を作れない＝ここに入れない（その組ができたら試験が止める） */
+export const SUBSTATE_CHAIN_PARTS: ReadonlyArray<{ station: string; sub: string }> = [...CHAIN_PATTERNS, ...CHAIN_PATTERNS_REPLY]
+  .filter((p) => p.parts.length === 2 && p.parts[1].startsWith("状態:"))
+  .map((p) => ({ station: p.parts[0], sub: p.parts[1].slice("状態:".length) }));
+const routeRecOf = (m: Record<string, unknown>): { node?: unknown; branch?: unknown; substate?: unknown } | null => (m.apply_route && typeof m.apply_route === "object" ? (m.apply_route as { node?: unknown; branch?: unknown; substate?: unknown }) : null);
+/** 連鎖の行の分母: 記録の apply_route の駅（分かれ道なら「分:<id>」）と状態が SUBSTATE_CHAIN_PARTS のどれか */
+export const SUBSTATE_CHAIN_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
+  test: (m) => { const ar = routeRecOf(m); if (!ar || typeof ar.substate !== "string" || !ar.substate) return false; const st = typeof ar.branch === "string" && ar.branch ? `分:${ar.branch}` : String(ar.node ?? "other"); return SUBSTATE_CHAIN_PARTS.some((p) => p.station === st && p.sub === ar.substate); },
+  why: "連鎖の型のうち駅＋状態だけで決まる組（今は hearing＋予算超え・hearing＋審査の心配）に当たる番だけ（駅と状態は記録の apply_route＝本番の env の網・連鎖は網 v1 固定＝NET_V2 を上げると割合に出る）",
+};
+/** 事実の1行の分母: 記録の apply_route.substate がある番（この道と同じ env の網） */
+export const SUBSTATE_HAS_DENOM: NonNullable<LinkageRow["denomWhere"]> = { test: (m) => nonEmptyAt(m, "apply_route.substate"), why: "今の番に細かい状態がある番だけ（記録の apply_route.substate＝この道と同じ env の網）" };
+/** 近い番の行の分母（2026-12-30 作業員W2・#1890 の次の手・統括役の決め 12/30 9時台「NEAR_MAP_KEY の分母を「状態を持つ番」に締める」）:
+ *  使う段で近い番の意見が時間内に来て、今の番に網 v2 の細かい状態があった番（持つの印 material_marks.near_map_sub＝near-map-key の NEAR_MAP_SUB_MARK が書く）。
+ *  前の分母（近い番の意見が時間内に出た番＝near_opinion）は細かい状態の無い番（駅の重みだけ）も入れていた＝細かい状態の道が届きようのない番を「届いていない」に数えた。
+ *  印の名はここに字で持つ（near-map-key を読み込まない＝この表を軽く保つ・同じ名かは linkage-substate-net の試験が見る） */
+export const NEAR_SUB_DENOM: NonNullable<LinkageRow["denomWhere"]> = {
+  test: (m) => { const mm = m.material_marks; const v = mm && typeof mm === "object" ? (mm as Record<string, unknown>).near_map_sub : undefined; return typeof v === "number" && v > 0; },
+  why: "使う段で今の番に網 v2 の細かい状態があった番だけ（持つの印 near_map_sub・列が読めない番も入る・印は1行が替わった番だけ＝つながっていても 100% にならない）",
+};
+
+// ── 番の中で共有する待ち（時計）──────────────────────────────────────────
+// 2026-12-26 作業員W1（#1830 ②・統括役「4505・5018 が共有の時計 intakeDoneGet（4430）を最初に呼ぶ形のまま on にされたら止まる、構造の試験を足す。
+//   連携の地図にも『最初に呼んだ所で時計が始まる』を入れる」）。
+//   入口の統括の答えの待ちは memo の Promise.race（答え｜上限の時計）＝最初に呼んだ所で時計が始まり、後で呼ぶ所は同じ答え（間に合わなければ null）を受け取る。
+//   ブレインの呼び出しの前に呼ぶ所（early）が動くと時計が早く始まり、ブレインの後に読む所（late＝記録 ci・fc・相談のきっかけ・書き手の「統括の重点」・最後の点検）から
+//   遅い入口の答えが消える（12/26 の調べ: 材料を組み終えた時＝ブレインの呼び出しの直前に入口の答えが出ていた番は digest.itm で 2/1008＝ブレインの前に始まった
+//   4秒の中で答えが出るとは限らない）。early のスイッチは全部 off の間だけ安全
+//   ＝on にする前に early を自分の待ちにする（共有の待ちを最初に呼ばない形に直してから、ここの early を外す）。
+export type SharedClock = {
+  /** 待ちの関数の名前（ソースの呼び出しの印 `${fn}(`） */
+  fn: string;
+  /** 置き場のファイル（試験が読む） */
+  file: string;
+  /** 待つ上限（ミリ秒） */
+  ms: number;
+  /** 時計が始まる所。first_call＝最初に呼んだ所（memo の Promise.race） */
+  startsAt: "first_call";
+  /** ブレインの呼び出しの前に呼ぶ所（marker を含む行）。switches が全部 off の間は呼ばれない */
+  early: ReadonlyArray<{ where: string; marker: string; switches: readonly string[] }>;
+  /** ブレインの呼び出しの後に読む所（marker を含む行） */
+  late: ReadonlyArray<{ where: string; marker: string }>;
+  /** ブレインの呼び出しの印（early はこれより前・late は後） */
+  brainCallMarker: string;
+};
+export const INTAKE_SHARED_CLOCK: SharedClock = {
+  fn: "intakeDoneGet", file: "app/lib/brain-core.ts", ms: 4_000, startsAt: "first_call",
+  early: [
+    { where: "入口の重点をブレインの材料に1行（場面の既定・広げた場面・了承の番の読み直し）", marker: "let fr = (await intakeDoneGet())", switches: ["CONDUCTOR_FOCUS_TO_BRAIN", "CONDUCTOR_FOCUS_TO_BRAIN_WIDE", "CONDUCTOR_ACK_KEEP_FOCUS"] },
+    { where: "材料の並び（MATERIAL_PRIORITY の on の段）", marker: "mpMode === \"on\" ? await intakeDoneGet()", switches: ["MATERIAL_PRIORITY"] },
+  ],
+  late: [
+    { where: "相談のきっかけ（AIX_DESK_REVIEW_REPLY）", marker: "reviewReplyTriggers((await intakeDoneGet())" },
+    { where: "記録 meta.conductor_intake（digest.ci）", marker: "conductor_intake: intakeDoneGet() ?" },
+    { where: "記録 meta.conductor_focus（digest.fc・書き手の「統括の重点」・組み立ての訴求）", marker: "conductor_focus: intakeDoneGet() ?" },
+  ],
+  brainCallMarker: "let response = await callBrain();",
+};
+/** 地図の md の札（共有の時計のある行だけ） */
+export const sharedClockTag = (c: SharedClock | undefined): string => (c ? `〔共有の時計 ${c.fn} ${c.ms / 1000}秒: 最初に呼んだ所で時計が始まる・ブレインの前に呼ぶ所 ${c.early.length}（スイッチが全部 off の間だけ安全）〕` : "");
+/**
+ * 共有の時計の構造の点検（純関数・ソースの文字だけ見る）。空の配列＝地図とソースが合っていて、ブレインの前に呼ぶ所のスイッチの既定が全部 off。
+ * defaultOff: スイッチの名前 → コードの既定が off か（true）・on か shadow（false）・読めない（null）
+ */
+export function sharedClockProblems(c: SharedClock, src: string, defaultOff: (name: string) => boolean | null): string[] {
+  const out: string[] = [];
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const code = (l: string) => !l.trim().startsWith("//");
+  const def = lines.findIndex((l) => code(l) && l.includes(`const ${c.fn} = `));
+  const msText = new RegExp(`setTimeout\\([^)]*\\)\\s*=>\\s*r\\(null\\),\\s*(${c.ms}|${String(c.ms).replace(/(\d)(?=(\d{3})+$)/g, "$1_")})\\)`);
+  if (def < 0) out.push(`${c.fn} の定義が ${c.file} に無い（地図を直す）`);
+  else if (!(lines[def].includes("??=") && lines[def].includes("Promise.race"))) out.push(`${c.fn} の待ちが memo の Promise.race でない＝「最初に呼んだ所で時計が始まる」が変わった（地図の startsAt と early を直す）`);
+  else if (!msText.test(lines[def])) out.push(`${c.fn} の上限の時計が ${c.ms}ms でない（地図の ms を直す）`);
+  const brain = lines.findIndex((l) => code(l) && l.includes(c.brainCallMarker));
+  if (brain < 0) out.push(`ブレインの呼び出しの印「${c.brainCallMarker}」が ${c.file} に無い（地図を直す）`);
+  const at = (marker: string) => lines.reduce<number[]>((a, l, i) => (code(l) && l.includes(marker) ? [...a, i] : a), []);
+  for (const e of c.early) {
+    const xs = at(e.marker);
+    if (!xs.length) { out.push(`ブレインの前に呼ぶ所「${e.where}」の印がソースに無い（地図を直す）`); continue; }
+    if (brain >= 0 && xs.some((i) => i > brain)) out.push(`「${e.where}」がブレインの呼び出しより後にある（地図の early と late を直す）`);
+    for (const s of e.switches) {
+      const off = defaultOff(s);
+      if (off === null) out.push(`「${e.where}」のスイッチ ${s} の既定が読めない`);
+      else if (!off) out.push(`「${e.where}」のスイッチ ${s} の既定が off でない＝共有の時計 ${c.fn} をブレインの前に最初に呼ぶ形のまま動く（記録・書き手・最後の点検から遅い入口の答えが消える）。on にする前に自分の待ちにして、地図の early から外す`);
+    }
+  }
+  for (const l of c.late) {
+    const xs = at(l.marker);
+    if (!xs.length) out.push(`ブレインの後に読む所「${l.where}」の印がソースに無い（地図を直す）`);
+    else if (brain >= 0 && xs.some((i) => i < brain)) out.push(`「${l.where}」がブレインの呼び出しより前にある＝時計を早く始める（地図の early に移すか、呼ぶ所を後にする）`);
+  }
+  const known = [...c.early.map((e) => e.marker), ...c.late.map((l) => l.marker)];
+  lines.forEach((l, i) => {
+    if (i === def || !code(l) || !l.includes(`${c.fn}(`)) return;
+    if (!known.some((m) => l.includes(m))) out.push(`地図に無い ${c.fn} の呼び出し（${c.file} ${i + 1}行目）＝ブレインの前か後かを地図の early／late に書く`);
+  });
+  return out;
+}
+/**
+ * 2026-12-26 作業員W1（#1830 ㋐・統括役の決め「段上げの道具の断りに4つを足す」）: 段上げの道具（段上げの候補・試験からの自動 on＝
+ *   scripts/lib/stage-up-candidates-load.ts の stageUpHold）が上げない名。名前は時計の表の early[].switches からだけ作る（手で写さない＝early に足せば断りも増える）。
+ *   断るのは上げる道具だけ（戻す rollout-watch は stageUpHold を通らない）。env を変えるのは統括役だけ＝守りはここで足りる（統括役 12/26）
+ */
+export function sharedClockStageRefusal(name: string, clocks: ReadonlyArray<SharedClock> = [INTAKE_SHARED_CLOCK]): string | null {
+  for (const c of clocks) for (const e of c.early) {
+    if (e.switches.includes(name)) return `${name} は共有の時計 ${c.fn}（${c.ms / 1000}秒・最初に呼んだ所で時計が始まる）をブレインの前で呼ぶ所のスイッチ（${e.where}）＝上げると時計がブレインの前で始まり、ブレインの後の記録・書き手の重点も同じ答え（時計に負けた番は空）になる・段上げの道具では上げない（#1830・呼ぶ所を自分の待ちに直して地図の early から外してから）`;
+  }
+  return null;
+}
 
 const M = (path: string): FillSpec => ({ src: "meta", path });
 const T = (table: string, days: number, col?: string, where?: Record<string, string>): FillSpec => ({ src: "table", table, days, col, where });
@@ -142,9 +271,17 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "read.judge_basis", stage: "read", name: "判断の根拠のメモ（深さ・重点・優先・順番・目的）", producer: "brain（BRAIN_JUDGE_BASIS）", key: "meta.judge_basis_rec", readers: ["next.measure", "conductor.brief"] /* #674: on の時の meta.judge_basis は aim が前から読む・shadow の rec は BRIEF_READ_EXTRA=on で extra.basis */, switches: ["BRAIN_JUDGE_BASIS"], readerSwitches: [], fill: M("judge_basis_rec"), owner: "作業員L", layer: "細かさ", next: "--majority で悪化0を確かめてから shadow（11/15 試験で本質の道 7→4）" },
 
   { id: "read.route_map", stage: "read", name: "申込までの地図の駅（決定論の位置）", producer: "apply-route-map（APPLY_ROUTE_MAP）", key: "材料: 申込までの地図", readers: ["read.brain"], switches: ["APPLY_ROUTE_MAP"], readerSwitches: [], fill: M("apply_route.node") /* 11/21 L #481: 作業員M の APPLY_ROUTE_RECORD（既定 on）が meta に駅を残す */, owner: "作業員7", layer: "土台", next: "地図の駅を状況の記録の欄に" },
-  { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態 */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
+  { id: "read.route_substate", stage: "read", name: "駅の中の細かい状態（送った・反応待ち・刺さらず・候補切れ）", producer: "apply-route-map（APPLY_ROUTE_SUBSTATE）", key: "材料: 駅の中の状態", readers: ["read.brain"], switches: ["APPLY_ROUTE_SUBSTATE"], readerSwitches: [], fill: M("apply_route.substate") /* 11/21 L #481: 同じく駅の中の状態
+      2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 凍結（11/12）・off のまま・道は下の3行（read.substate_chain・read.substate_fact・read.substate_near）。
+      この行の作る側は網を読まない（駅の候補の一覧を出すだけ＝subNet なし）。fill は記録の apply_route.substate（材料に入った印は material_marks.route_substate） */, owner: "作業員7", layer: "細かさ", next: "束5 の試験（設計図 追記2）" },
+  // 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」）: 判断の前に網を読む道ごとに 持つ（分母）→届く（material_marks の印）。brain-core は直さない（印は今ある物）
+  { id: "read.substate_chain", stage: "read", name: "連鎖の見立ての1行に今の番の細かい状態が届く（駅＋状態の型: hearing＋予算超え・hearing＋審査の心配）", producer: "chain-patterns.chainInsightLine（brain-core・CHAIN_INSIGHT_LINE・本番は段の表で all）", key: "材料: 連鎖の見立ての1行（状態:<id>）", readers: ["read.brain"], switches: ["CHAIN_INSIGHT_LINE"], readerSwitches: [], fill: M("material_marks.chain_insight") /* 印は見立ての1行の字数（brain-core）・分母の番は必ず状態入りの1行 */, denomWhere: SUBSTATE_CHAIN_DENOM, subNet: ["v1固定"] /* SUBSTATE_CONTEXT=on の時だけ前提つき（env の網） */, owner: "作業員W2", layer: "連携", next: "網 v2 の off／on の試験の後に網をそろえるか決める（今の番の網 v1 固定・記録の状態は env の網）" },
+  { id: "read.substate_fact", stage: "read", name: "駅の中の細かい状態を事実の1行だけ（目的・狙いは書かない・凍結の候補の一覧と同じ番には出さない）", producer: "substate-fact.substateFactLine（brain-core・SUBSTATE_FACT_LINE）", key: "材料: 細かい状態の事実の1行", readers: ["read.brain"], switches: ["SUBSTATE_FACT_LINE"], readerSwitches: [], fill: M("material_marks.substate_fact") /* 印は1行の字数 */, denomWhere: SUBSTATE_HAS_DENOM, subNet: ["env"], owner: "作業員W2", layer: "連携", next: "off のまま（凍結に触れる・統括役の確かめが要る＝段上げの候補にしない・#2108 12/30）" },
+  { id: "read.substate_near", stage: "read", name: "入口の意見の近い番を今の番の駅と細かい状態の重みで並べ直す（材料の1行が替わった番だけ印）", producer: "near-map-key.nearOpinionAtTake（brain-core の受け取り・NEAR_MAP_KEY）", key: "材料: 入口の意見の近い番の1行（並べ直し）", readers: ["read.brain"], switches: ["CONDUCTOR_NEAR_OPINION", "NEAR_MAP_KEY"], readerSwitches: [], fill: M("material_marks.near_map_key") /* 印は1行が替わった番だけ 1・分母は持つの印 near_map_sub（#1890 の次の手 12/30） */, denomWhere: NEAR_SUB_DENOM, subNet: ["v2固定", "llm"] /* 今の番は網 v2 固定（12/30 から）・表の行は LLM の札＋網 v2 */, owner: "作業員W2", layer: "連携", next: "試験の off／on（nmk1890s）の後に段で上げる（#1890）" },
   { id: "read.aims_after", stage: "read", name: "道の後に目的・中期を決まった計算で（TURN_AIMS_AFTER・返信の番だけ）", producer: "turn-aims-after.metaWithTurnAimsAfter（generate-reply の中で作る）", key: "書き手の受け渡し（conductor-handoff の decided）", readers: ["conductor.compose_plan"], switches: ["TURN_AIMS_AFTER"], readerSwitches: ["CONDUCTOR_HANDOFF"], fill: M("turn_aims_after") /* 11/21 L: 作業員M の APPLY_ROUTE_RECORD（既定 on）が同じ計算（deriveTurnAimsAfter）で meta に残す */, denomWhere: AIMS_TURN_DENOM, owner: "作業員7", layer: "連携", next: "届いた数を [turn-aims-after] のログから数える（状況の記録に入れる）" },
-  { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員4", layer: "細かさ", next: "試験で on" },
+  { id: "read.topic_state", stage: "read", name: "話題の済み・開き（答えていない問い）", producer: "conductor-topic-state（CONDUCTOR_TOPIC_STATE）", key: "材料: 話題", readers: ["read.brain"], switches: ["CONDUCTOR_TOPIC_STATE"], readerSwitches: [], fill: M("material_marks.topic_state_checked") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on）
+      2026-12-25 作業員W2（#992・統括役の決め）: 旧の印 topic_state は「古い所があって1行を足した番」だけ＝本番 7日で 3/43（届いていないのではなく古い所が少ない）。
+      確かめが動いた番の印 topic_state_checked（brain-core・1行を足したかに依らない）で道を測る。1行を足した番の数は今まで通り material_marks.topic_state */, denomWhere: { test: (m) => typeof m.closing_strategy === "string" && m.closing_strategy.trim() !== "", why: "話題の確かめは前の全体分析（closing_strategy）がある番だけ動く（brain-core の strategy-freshness）" }, owner: "作業員4", layer: "細かさ", next: "試験で on" },
   { id: "read.fact_ledger3", stage: "read", name: "事実の帳面3つ（一次・まとめ・食い違い）", producer: "customer-fact-ledger（FACT_LEDGER_THREE）", key: "材料: 確かな事実の帳面", readers: ["read.brain"], switches: ["FACT_LEDGER_THREE"], readerSwitches: [], fill: T("customer_fact_ledger", 7) /* 2026-11-21 作業員K2: fill だけ書き足し・#479 の「物件ごとの事実の食い違い」の元 */, owner: "作業員1", layer: "土台", next: "状況の記録の元に" },
   { id: "read.now_fulfillable", stage: "read", name: "今果たせる約束（手元に結果がある約束）", producer: "situation-now（SITUATION_NOW_FULFILLABLE）", key: "材料: 今果たせる約束", readers: ["read.brain"], switches: ["SITUATION_NOW_FULFILLABLE"], readerSwitches: [], fill: M("material_marks.now_fulfillable") /* 11/21 L: 材料の1行を足した印（字数・数だけ・既定 on） */, owner: "作業員1", layer: "連携", next: "約束の完了の結び付けとつなぐ" },
   { id: "read.staff_hand", stage: "read", name: "スタッフの手元（確かめた結果・送れる候補）", producer: "staff-hand（BRAIN_STAFF_HAND）", key: "材料: スタッフの手元", readers: ["read.brain"], switches: ["BRAIN_STAFF_HAND"], readerSwitches: [], fill: T("property_pickups", 7, undefined, { status: "pending" }) /* 2026-11-21 作業員K2: fill だけ書き足し・#479 の「なぜ選んだか（送れる候補）」の元 */, owner: "作業員22", layer: "土台", next: "案A の結果とつなぐ" },
@@ -154,7 +291,7 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "staff.overdue", stage: "staff", name: "期日を過ぎた約束の知らせ（AIX_OVERDUE_REMIND）", producer: "aix-overdue-remind", key: "通知", readers: ["スタッフ"], switches: ["AIX_OVERDUE_REMIND"], readerSwitches: [], fill: T("cron_run_logs", 7, "result_json->overdue_sent", { cron_name: "staff-todo-list" }) /* 2026-11-21 作業員M（#482）: staff-todo-list の便のうち知らせ直しを送った便の割合（AIX_OVERDUE_REMIND=on の時だけ入る） */, owner: "作業員1", layer: "連携", next: "約束の id と結んだ期日で知らせる" },
   { id: "staff.promise_drop", stage: "staff", name: "約束の取りこぼしの見張り（ピックアップ・確認を約束して期限を過ぎても物件・確認の結果が届いていない会話・1日1回）", producer: "promise-drop-watch（PROMISE_DROP_WATCH・既定は記録だけ）", key: "cron_run_logs.promise-drop-watch（朝 5:25 の数え）・staff-todo-list の promise_drop_sent（送った便）", readers: ["スタッフ"], switches: ["PROMISE_DROP_WATCH"], onWhen: { PROMISE_DROP_WATCH: ["on", "shadow", ""] }, readerSwitches: [], fill: T("cron_run_logs", 2, "result_json", { cron_name: "promise-drop-watch" }) /* 2026-11-21 作業員L（#435）: 朝の数えの記録（記録だけの間も入る）。送ったかは staff-todo-list の result_json の promise_drop_sent */, owner: "作業員L", layer: "連携", next: "竹内さんの OK の後に PROMISE_DROP_WATCH=on（グループに出す）" },
   // ③ 統括
-  { id: "conductor.intake", stage: "conductor", name: "入口の統括（表→背景→重点・近い番）", producer: "conductor-intake（CONDUCTOR_INTAKE）", key: "meta.conductor_intake", readers: ["conductor.focus"], switches: ["CONDUCTOR_INTAKE"], readerSwitches: [], fill: M("conductor_intake"), owner: "作業員4", layer: "連携", next: "shadow を本番で" },
+  { id: "conductor.intake", stage: "conductor", name: "入口の統括（表→背景→重点・近い番）", producer: "conductor-intake（CONDUCTOR_INTAKE）", key: "meta.conductor_intake", readers: ["conductor.focus"], switches: ["CONDUCTOR_INTAKE"], readerSwitches: [], fill: M("conductor_intake"), owner: "作業員4", layer: "連携", next: "shadow を本番で", clock: INTAKE_SHARED_CLOCK },
   { id: "conductor.lessons", stage: "conductor", name: "統括の学び（試験と本番の外れの型となぜ）を入口の統括に", producer: "conductor-lessons-server.loadConductorLessons（CONDUCTOR_LESSONS・既定 shadow＝記録だけ）", key: "meta.conductor_lessons（読んだ学びの id・digest の ls）", readers: ["conductor.intake"], switches: ["CONDUCTOR_LESSONS"], readerSwitches: [], fill: M("conductor_lessons.ids"), supplyMin: { table: "conductor_lessons", where: { is_current: true }, min: 10, why: "本番は今の学びが10行未満の間は読まない" }, owner: "作業員L・作業員H", layer: "連携", next: "本番は今の行が10未満の間は読まない・似ている度合い 0.62 未満は読まない（CONDUCTOR_LESSONS_MIN_SIM）。試験は1行から" },
   { id: "conductor.focus", stage: "conductor", name: "重点（この番で一番大切にする事）", producer: "conductor-focus（CONDUCTOR_FOCUS）", key: "meta.conductor_focus", readers: ["conductor.compose_plan", "writer.reply"], switches: ["CONDUCTOR_FOCUS"], readerSwitches: ["COMPOSE_SENTENCE_PLAN"], fill: M("conductor_focus"), owner: "作業員5", layer: "連携", next: "重点が書き手で使われたかの印（decided-use）", decided: "focus" },
   { id: "conductor.near", stage: "conductor", name: "近い竹内さんの番の意見", producer: "conductor-near（CONDUCTOR_NEAR_OPINION）", key: "meta.near_opinion", readers: ["read.brain", "conductor.compose_plan"], switches: ["CONDUCTOR_NEAR_OPINION"], readerSwitches: ["COMPOSE_DECIDED"], fill: M("near_opinion"), owner: "作業員4", layer: "連携", next: "COMPOSE_DECIDED の試験" },
@@ -207,6 +344,11 @@ export const LINKAGE_MAP: readonly LinkageRow[] = [
   { id: "next.measure", stage: "next", name: "物差し・試験・弱い所の台帳（判断の根拠・届き・食い違いを数える）", producer: "scripts/judge-basis-score・audit-material-clash・brain-exam", key: "試験の答案・cron_run_logs", readers: [], switches: [], readerSwitches: [], fill: { src: "none", why: "道具" }, owner: "作業員8・作業員I・作業員L", layer: "細かさ", next: "-" },
   // 2026-11-24 作業員L（台帳 #686・竹内さん 11/24 20時「試験の費用も抑えて、質も上げていく仕組みを強化していく」）: 試験の効率の物差しと毎朝の自動の点検
   { id: "next.test_efficiency", stage: "next", name: "試験の効率の物差し（1晩の費用 DeepSeek・OpenAI・Claude・on にできた直し・確かな悪化を見つけた数・直し1本あたりの $・差なしの組の $ の割合・止めた $）と、悪くなった晩の理由（差なし・作り直し・守り・揺れ）と次の削りの案", producer: "scripts/audit-night-cost.ts --write --write-items（scripts/lib/exam-efficiency.ts）", key: "quality_daily（metric=test:efficiency:*）", readers: ["next.measure"], switches: [], readerSwitches: [], fill: T("quality_daily", 7, "value", { metric: "test:efficiency:usd" }), owner: "作業員L", layer: "連携", next: "毎朝 --write で書く・悪くなった晩の案は台帳の行（--write-items）・削りは前の答案になぞって見落とし0を示す" },
+  // 2026-12-29 作業員W2（台帳 #2037・統括役の決め3）: 費用の記録と払い（DeepSeek の残高）の差の見張り。要約は exam-cache のファイルで DB に無い＝欄の割合は測らない（届きは scripts/cost-link-plan.ts の cost_watch_to_morning が見る）
+  { id: "next.cost_record_watch", stage: "next", name: "費用の記録と払い（DeepSeek の残高）の差の見張り（残高の減り÷記録・試験の回ごとの道具÷記録と上限で早く止まった回・試験の OpenAI の止める線の null・関所の残りの内の止め）", producer: "scripts/cost-record-watch.ts（晩の初めと朝の回・exam-night-jobs の COST_RECORD_WATCH_STEP）", key: "exam-cache/cost-watch/summary.json", readers: ["next.measure", "朝の頁（self-improve の costWatchSummaryLineOf）"], switches: [], readerSwitches: [], fill: { src: "none", why: "要約は exam-cache のファイルで DB に無い" }, owner: "作業員W2", layer: "連携", next: "朝の頁の1行で赤を見る・差が出たら出所を探す（12/29 15:27〜16:27 の記録に無い減り $1.10 は出所不明のまま・次の再発を見張りで待つ）" },
+  // 2026-12-29 作業員W2（台帳 #2002 の土台・#2081 (a)・統括役 12/29 22時台「判断書 digest.ar の substate が入る率を、駅ごとに朝の数え（#2081 の (a)）に足してください」）:
+  //   判断書の細かい状態はお客様の文の網で付く（駅を見ない）＝入る率と駅か分かれ道と合う率を分けて数える。quality_daily grasp:substate は統括役 12/29 23時台の OK（朝の回の --write・書き始めは束の後）
+  { id: "next.grasp_substate", stage: "next", name: "判断書（digest.ar）の細かい状態が入る率と、駅か分かれ道と合う率（駅ごと・書き手ごと・駅の置き場の種類・#2081 (a) の朝の数え・#2002 の土台）", producer: "scripts/grasp-hit-daily.ts（朝の回・exam-night-jobs の GRASP_HIT_MORNING_STEP）", key: "quality_daily（metric=grasp:substate・scope all・employee・takeuchi／申込の後＝地図の外は別の行 grasp:substate:out_of_map・all／葉に無い合うの置き場の数は別の行 grasp:substate:places_not_in_leaves・all・12/30 v4／家が分かれ道の状態の合わない割合は別の行 grasp:substate:home_branch_miss・all・強い分かれ道が先は detail.stronger・12/30 v5）・exam-cache/grasp-hit/summary.json", readers: ["next.measure"], switches: [], readerSwitches: [], fill: T("quality_daily", 7, "value", { metric: "grasp:substate" }), owner: "作業員W2", layer: "土台", next: "書き始めは束が入った後の朝の回から（止まりの見張りは名簿 NIGHT_JOBS に grasp:substate の行が要る＝持ち主に頼む）・12/29 の下見は合う 8.7%（従業員 23/238）＝従業員の番の細かい状態の土台（#2002）の直しは off で作って試験" },
   { id: "next.provider_fit", stage: "next", name: "相手（OpenAI・DeepSeek）の使い方の表の版ごとの物差し（キャッシュの当たり・欄の欠け・長さの比・竹内さんの文との近さ・言ってはいけない事・時間切れと Claude への戻り）", producer: "scripts/audit-provider-fit.ts（app/lib/provider-profile.ts の版）", key: "quality_daily（metric=provider_fit:<版>:<物差し>）", readers: ["next.measure"], switches: [], readerSwitches: [], fill: T("quality_daily", 7, "value", { metric: "provider_fit:rows" }) /* 2026-11-24 作業員L（#670 の子・竹内さん「GPT の性質に合わせるのを徹底する仕組み」） */, owner: "作業員L", layer: "連携", next: "版を上げる時は前の版と同じ問題で比べ、悪化0なら DEFAULT_VERSIONS を替える" },
 
   // AIX ツール（作業員K）
@@ -248,9 +390,17 @@ export function mapSwitchNames(rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): s
 }
 
 // ── 状態の決め方 ──────────────────────────────────────────────
-export type SwitchState = { name: string; value: string; from: "prod" | "default" | "unknown"; on: boolean };
-export type RowStatus = "connected" | "broken" | "parent_off" | "sparse" | "unknown";
-export const STATUS_LABEL: Record<RowStatus, string> = { connected: "つながっている", broken: "切れている", parent_off: "親が off", sparse: "空が多い", unknown: "測れない" };
+/** from: prod＝本番の env の記録（brain_switch_versions）・default＝コードの既定・unknown＝記録の外（既定で見る）・table＝段の表（rollout_overrides・2026-12-30 #2108） */
+export type SwitchState = { name: string; value: string; from: "prod" | "default" | "unknown" | "table"; on: boolean };
+/**
+ * 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台「道ごとに行を分ける」の入れ物の穴）: 段の表（rollout_overrides）の見え方。
+ *   見張りは本番の env（brain_switch_versions）とコードの既定しか読まず、段の表で上げたスイッチ（env に無い）をコードの既定（off）と読んでいた
+ *   ＝本番で動いている作る側の行が「親が off」（on 待ち）に見えた（12/30 の DB: 地図のスイッチのうち表に行があるのは CHAIN_INSIGHT_LINE all・PROMISE_READ_UNIFIED all・IMAGE_READ_ROOMS off。
+ *   read.promise_read が本番 all なのに on 待ちに数えられていた）。staged は名簿 STAGED_SWITCHES の名前（表を読むのは段階で読む名前だけ＝rollout.stageOf と同じ）
+ */
+export type StageTableView = { table: Readonly<Record<string, string>>; staged: ReadonlySet<string> };
+export type RowStatus = "connected" | "broken" | "parent_off" | "sparse" | "few" | "unknown";
+export const STATUS_LABEL: Record<RowStatus, string> = { connected: "つながっている", broken: "切れている", parent_off: "親が off", sparse: "空が多い", few: "数が少ない", unknown: "測れない" };
 export type RowResult = { id: string; status: RowStatus; why: string; fill: number | null; fillN: number | null; offSwitches: string[]; offReaders: string[] };
 
 /** スイッチの値 → on か（off・0・false・なし・空は off） */
@@ -260,7 +410,11 @@ export const isOnValue = (v: string) => !["off", "0", "false", "なし", "", "?"
  * 本番の値（brain_switch_versions の最新の行の K=V）とコードの既定から、スイッチの今の状態を決める。
  * 本番の記録は SWITCH_PREFIXES の頭の名前だけ入る＝記録に無い名前は、頭が記録の範囲ならコードの既定、範囲の外なら unknown（既定で見る）。
  */
-export function switchStateOf(name: string, prod: Record<string, string> | null, defaults: Record<string, string>, recordedPrefixes: ReadonlyArray<string>): SwitchState {
+export function switchStateOf(name: string, prod: Record<string, string> | null, defaults: Record<string, string>, recordedPrefixes: ReadonlyArray<string>, stage?: StageTableView): SwitchState {
+  // 2026-12-30 作業員W2（#2108）: 段階で読む名前に表の行（読める段の字）があれば表が一番強い（rollout.stageOf の順）。all と pct は on（pct は一部の会話だけ動く＝欄の割合は低めに出る）・off と yuma（試しの会話だけ）は off
+  const tv = stage && stage.staged.has(name) ? stage.table[name] : undefined;
+  const ts = tv != null ? parseStage(tv) : null;
+  if (ts) return { name, value: stageText(ts), from: "table", on: ts.kind === "all" || ts.kind === "pct" };
   if (prod && name in prod) return { name, value: prod[name], from: "prod", on: isOnValue(prod[name]) };
   const def = defaults[name] ?? "?";
   const covered = prod != null && recordedPrefixes.some((p) => name.startsWith(p));
@@ -268,9 +422,16 @@ export function switchStateOf(name: string, prod: Record<string, string> | null,
 }
 
 export const SPARSE_BELOW = 0.3;
+/**
+ * 2026-12-25 作業員W2（台帳 #992・統括役の決め 12/25）: meta の行の分母（その係が動く番）がこれ未満の時、空・空が多いを「切れている」と言わない＝「数が少ない」（測れないの1つ）。
+ *   本番の判断の記録は 3日で 24件ほど＝場面の限られた行（了承の番・AIX の番）は分母が 1〜5 になり、1番の空で「切れている」に揺れていた。
+ *   空でない番があり空の割合が線より上の行は、分母が少なくても「つながっている」のまま（届いた番があれば道はある）
+ */
+export const LINKAGE_MIN_DENOM = 6;
 /** 1行の状態（fills は行の id → {rate, n}・rate は 0〜1） */
 export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fills: Record<string, { rate: number | null; n: number } | undefined>, supplies: Record<string, number | undefined> = {}): RowResult {
-  const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want ? want.includes(st.value.trim().toLowerCase()) : st.on; };
+  // 2026-12-30 作業員W2（#2108）: 段の表から来た値（all・pct:N）は onWhen の値の字（on・shadow 等）で読まない＝表の段の on/off のまま
+  const onOf = (s: string) => { const st = sw(s); const want = row.onWhen?.[s]; return want && st.from !== "table" ? want.includes(st.value.trim().toLowerCase()) : st.on; };
   const offSwitches = row.switches.filter((s) => !onOf(s));
   const offReaders = row.readerSwitches.filter((s) => !sw(s).on);
   const f = fills[row.id];
@@ -290,6 +451,9 @@ export function rowStatus(row: LinkageRow, sw: (name: string) => SwitchState, fi
   if (row.fill.src === "rag") return { ...base, status: fill === 0 ? "broken" : (fill ?? 0) < SPARSE_BELOW ? "sparse" : "connected", why: `RAG（${RAG_FILL_RPC[row.fill.name]}）の呼び出しのうち行が返った割合 ${Math.round((fill ?? 0) * 100)}%（${fillN} 回・${RAG_FILL_DAYS}日）` };
   if (row.fill.src === "none") return { ...base, status: "unknown", why: row.fill.why };
   if (fill == null || fillN == null) return { ...base, status: "unknown", why: "本番の記録を読めなかった" };
+  // 2026-12-25 作業員W2（#992）: meta の行で分母が少ない（場面で絞った行は 0 番も・絞りの無い行は 1 番以上）時は、空でも切れと言わない
+  if (row.fill.src === "meta" && fillN < LINKAGE_MIN_DENOM && (fillN > 0 || !!row.denomWhere) && fill < SPARSE_BELOW)
+    return { ...base, status: "few", why: `分母が ${fillN} 番（${LINKAGE_MIN_DENOM} 番未満）で数が少ない＝${fillN ? `空でない ${Math.round(fill * 100)}%` : "その場面の番が無い"}でも切れとは言えない${row.denomWhere ? `（分母: ${row.denomWhere.why.slice(0, 40)}）` : ""}` };
   if (fillN === 0) return { ...base, status: "broken", why: "本番の直近の記録に1行も無い" };
   if (fill === 0) return { ...base, status: "broken", why: `作る側は on なのに本番の記録で欄が全部空（0/${fillN}）` };
   if (fill < SPARSE_BELOW) return { ...base, status: "sparse", why: `欄が空でない割合 ${Math.round(fill * 100)}%（${fillN} 行）` };
@@ -326,6 +490,22 @@ export function metaFills(metas: ReadonlyArray<unknown>, rows: ReadonlyArray<Lin
   return out;
 }
 
+/**
+ * 2026-12-30 作業員W2（#2108・統括役の決め 12/30 8時台）: 毎朝の「判断の前に網を読む道の数」の1行（純関数）。
+ *   本番 on＝見張りの行の状態が親が off でない（作る側のスイッチが本番で on）。混ざり＝本番 on の道の網の種類が2つ以上
+ *   （同じ番の材料に別々の網の状態が入りうる・v1 固定・v2 固定・env を読む・LLM）。結果の無い行は「測れない」に数える
+ */
+export function substateNetReadLine(results: ReadonlyArray<Pick<RowResult, "id" | "status">>, rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): string {
+  const net = rows.filter((r) => (r.subNet ?? []).length > 0);
+  const st = new Map(results.map((x) => [x.id, x.status]));
+  const on = net.filter((r) => { const s = st.get(r.id); return s != null && s !== "parent_off"; });
+  const unk = net.filter((r) => !st.has(r.id));
+  const kinds = (rs: ReadonlyArray<LinkageRow>) => SUB_NET_KINDS.filter((k) => rs.some((r) => (r.subNet ?? []).includes(k)));
+  const onKinds = kinds(on);
+  const per = SUB_NET_KINDS.map((k) => `${SUB_NET_JA[k]} ${net.filter((r) => (r.subNet ?? []).includes(k)).length}`).join("・");
+  return `- 判断の前に網を読む道 ${net.length}（本番 on ${on.length}: ${on.map((r) => r.id).join("・") || "なし"}${unk.length ? `・測れない ${unk.length}` : ""}）: 網の種類 ${per}｜本番 on の道の網: ${onKinds.map((k) => SUB_NET_JA[k]).join("・") || "なし"}＝混ざり ${onKinds.length > 1 ? "あり" : "なし"}`;
+}
+
 // ── 人が読む形 ──────────────────────────────────────────────
 export type WatchReport = { at: string; results: RowResult[]; prevBroken: number | null; switches: Record<string, SwitchState> };
 const stageLabel = (s: StageId) => STAGES.find((x) => x.id === s)?.label ?? s;
@@ -336,14 +516,14 @@ export function summaryLine(rep: Pick<WatchReport, "results" | "prevBroken">): s
   const by = (s: RowStatus) => rep.results.filter((r) => r.status === s).length;
   const cut = by("broken");
   const diff = rep.prevBroken == null ? "先週の記録なし" : `先週 ${rep.prevBroken} → ${cut}（${cut - rep.prevBroken >= 0 ? "+" : ""}${cut - rep.prevBroken}）`;
-  return `連携の地図: 切れている ${cut}行・親が off ${by("parent_off")}行・空が多い ${by("sparse")}行・つながっている ${by("connected")}行・測れない ${by("unknown")}行（全 ${rep.results.length}）｜${diff}`;
+  return `連携の地図: 切れている ${cut}行・親が off ${by("parent_off")}行・空が多い ${by("sparse")}行・つながっている ${by("connected")}行・数が少ない ${by("few")}行・測れない ${by("unknown")}行（全 ${rep.results.length}）｜${diff}`;
 }
 
 /** 人が読む md（切れている行を一番上に・段ごとに行を並べる） */
 export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow> = LINKAGE_MAP): string {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const res = new Map(rep.results.map((r) => [r.id, r]));
-  const on = (r: LinkageRow) => { const all = [...r.switches]; if (!all.length) return "常に動く"; return all.map((s) => { const st = rep.switches[s]; return st ? `${s}=${st.value}${st.from === "prod" ? "（本番）" : st.from === "default" ? "（既定）" : "（本番の記録の外・既定）"}` : s; }).join("・"); };
+  const on = (r: LinkageRow) => { const all = [...r.switches]; if (!all.length) return "常に動く"; return all.map((s) => { const st = rep.switches[s]; return st ? `${s}=${st.value}${st.from === "prod" ? "（本番）" : st.from === "table" ? "（段の表）" : st.from === "default" ? "（既定）" : "（本番の記録の外・既定）"}` : s; }).join("・"); };
   const pct = (x: RowResult | undefined) => (x && x.fill != null ? `${Math.round(x.fill * 100)}%（${x.fillN}行）` : "-");
   const out: string[] = [`# 連携の地図（${rep.at}）`, "", summaryLine(rep), ""];
   const cuts = rep.results.filter((r) => isCut(r.status)).sort((a, b) => ["broken", "parent_off", "sparse"].indexOf(a.status) - ["broken", "parent_off", "sparse"].indexOf(b.status));
@@ -356,8 +536,76 @@ export function formatLinkageMd(rep: WatchReport, rows: ReadonlyArray<LinkageRow
     for (const r of rs) {
       const x = res.get(r.id);
       const readers = r.readers.map((id) => byId.get(id)?.name.slice(0, 18) ?? id).join("・") || "（無し）";
-      out.push(`| ${r.name}${r.decided ? `〔統括: ${DECIDED_LABEL[r.decided]}〕` : ""}${r.audit ? `〔台本 ${r.audit}〕` : ""} | ${r.producer}（${r.key}）→ ${readers} | ${on(r)} | ${pct(x)} | ${x ? STATUS_LABEL[x.status] : "-"} | ${r.owner} |`);
+      out.push(`| ${r.name}${r.decided ? `〔統括: ${DECIDED_LABEL[r.decided]}〕` : ""}${r.audit ? `〔台本 ${r.audit}〕` : ""}${sharedClockTag(r.clock)} | ${r.producer}（${r.key}）→ ${readers} | ${on(r)} | ${pct(x)} | ${x ? STATUS_LABEL[x.status] : "-"} | ${r.owner} |`);
     }
   }
+  return out.join("\n");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 入口の手の配列（ENTRY_ORDER）とその型は app/lib/entry-order.ts（2026-12-29 作業員W1・台帳 #2064・統括役 12/29 17時台の頼み: ブレインの道の部品が
+//   連携の地図の全部に届かないよう配列だけを分けた）。今の読み手（試験・scripts/lib/flow-placement.ts・棚卸し scripts/audit-flow-canon.ts）のため、ここから同じ名前で出し直す。
+//   配列の決まり・形・竹内さんの言葉の出どころは entry-order.ts の頭（写しを作らない）。点検（entryOrderProblems）と md（formatEntryOrderMd）は LINKAGE_MAP・STAGES を読むのでここ。
+export { ENTRY_INDICATORS, ENTRY_ORDER } from "./entry-order";
+export type { EntryIndicator, EntryStageId, EntryStep, EntryStepId } from "./entry-order";
+/** 型の確かめ: 入口の手の段（EntryStageId）は全部 STAGES の id（entry-order.ts は連携の地図を読まない＝確かめはこちら側・STAGES に無い段を足すと tsc が止める） */
+type StageIdOf<T extends StageId> = T;
+export type EntryStageInStages = StageIdOf<EntryStageId>;
+
+/** 配列の自己点検（悪い配列を止める・試験と点検が使う）: 先頭は ⓪・最後は ⑦ 書き戻し・⓪ より後は全部 ⓪ を読む・前の手だけを読む・⓪ は前の番の ⑦ だけを読む（輪）・⓪ に例外・同じ手の重なり無し */
+export function entryOrderProblems(steps: ReadonlyArray<EntryStep>, rowIds: ReadonlySet<string> = new Set(LINKAGE_MAP.map((r) => r.id))): string[] {
+  if (!steps.length) return ["配列が空"];
+  const out: string[] = [];
+  const ids = steps.map((s) => s.id);
+  if (new Set(ids).size !== ids.length) out.push("同じ手が2回ある");
+  const head = steps[0], last = steps[steps.length - 1];
+  if (head.id !== "aixmeta_rag") out.push(`先頭が ⓪ AIX-META の RAG でない（${head.id}）`);
+  if (last.id !== "aixmeta_writeback") out.push(`最後が ⑦ 書き戻しでない（${last.id}）`);
+  if (!head.reads.includes(last.id)) out.push("⓪ が前の番の ⑦ を読まない（輪が閉じていない）");
+  if (!head.fallback) out.push("⓪ に例外（最初の番・引けない・時間切れ）が無い");
+  const stageIds = new Set<string>(STAGES.map((s) => s.id));
+  steps.forEach((s, i) => {
+    if (!stageIds.has(s.stage)) out.push(`${s.no} の段 ${s.stage} が STAGES に無い`);
+    if (i > 0 && !s.reads.includes(head.id)) out.push(`${s.no} ${s.label} が ⓪ の答えを読まない`);
+    for (const r of s.reads) {
+      const j = ids.indexOf(r);
+      if (j < 0) out.push(`${s.no} が読む ${r} が配列に無い`);
+      else if (i === 0 && r !== last.id) out.push(`⓪ が今の番の手 ${r} を読む（⓪ が読めるのは前の番の ⑦ だけ）`);
+      else if (i > 0 && j >= i) out.push(`${s.no} が後ろの手 ${r} を読む（前の手だけを読む）`);
+    }
+    for (const row of s.rows) if (!rowIds.has(row)) out.push(`${s.no} の連携の地図の行 ${row} が LINKAGE_MAP に無い`);
+    if (!s.files.length) out.push(`${s.no} に今の本番の所（ファイル）が無い`);
+    if (s.indicator && !ENTRY_INDICATORS.includes(s.id)) out.push(`${s.no} は指標の手でないのに指標の欄がある`);
+  });
+  // 2026-12-29 16時台 統括役（竹内さん「AIX-METAとブレインの方が地図やツリーよりもさき…そこからまたブレインにわたす」・253a706b）
+  const br = ids.indexOf("brain_read");
+  if (br < 0) out.push("ブレインの読みの手が無い（AIX-META とブレインの読みが地図・木より先・253a706b）");
+  for (const ind of ENTRY_INDICATORS) {
+    const j = ids.indexOf(ind);
+    if (j < 0) { out.push(`指標の手 ${ind} が無い`); continue; }
+    const s = steps[j];
+    if (br >= 0 && j < br) out.push(`${s.no} ${s.label} がブレインの読みより前にある（地図と木はブレインの読みの後）`);
+    if (!s.reads.includes("brain_read")) out.push(`${s.no} ${s.label} がブレインの読みを読まない（地図と木はブレインの読みを鍵に引く）`);
+    const x = s.indicator;
+    if (!x || !x.serves.trim() || !x.ruler.trim() || !x.gate.trim()) out.push(`${s.no} ${s.label} に指標の欄（出す数・当たりの物差し・渡さない門）が無い`);
+  }
+  const act = steps.find((s) => s.id === "act");
+  if (!act) out.push("一手の手が無い");
+  else if (!["brain_read", ...ENTRY_INDICATORS].every((r) => act.reads.includes(r as EntryStepId))) out.push("一手がブレインの読みと地図・木・ゴールの数を読まない（ブレインに戻す）");
+  return out;
+}
+
+/** 人が読む md（配列の順・読む手・今の本番・届いていない所） */
+export function formatEntryOrderMd(steps: ReadonlyArray<EntryStep> = ENTRY_ORDER): string {
+  const by = new Map(steps.map((s) => [s.id, s]));
+  const last = steps[steps.length - 1];
+  const out = ["## 入口の手の配列（ENTRY_ORDER・竹内さん 12/29「これちゃんとした配列にして」「AIX-METAとブレインの方が地図やツリーよりもさき」・253a706b）", "", "| 手 | 何をする | 読む手 | 鍵・置き場 | 今の本番 | 届いていない所 |", "|---|---|---|---|---|---|"];
+  for (const s of steps) out.push(`| ${s.no} | ${s.label} | ${s.reads.map((r) => (r === "aixmeta_writeback" && s.id === "aixmeta_rag" ? `前の番の ${last?.no ?? "書き戻し"}` : by.get(r)?.no ?? r)).join("・")} | ${s.key} | ${s.files.join("・")} | ${s.gap ?? "届いている"} |`);
+  const inds = steps.filter((s) => s.indicator);
+  if (inds.length) {
+    out.push("", "### 指標の手（数だけを出す・どの一手もブレインが決める・8fb3a5e7）", "", "| 指標 | 出す数 | 当たりの物差し | 渡さない門 |", "|---|---|---|---|");
+    for (const s of inds) out.push(`| ${s.no} ${s.label} | ${s.indicator!.serves} | ${s.indicator!.ruler} | ${s.indicator!.gate} |`);
+  }
+  out.push("", `届いていない手 ${steps.filter((s) => s.gap).length}/${steps.length}（形の案は夜の試験の対で選ぶ・2bd2b56a）`);
   return out.join("\n");
 }

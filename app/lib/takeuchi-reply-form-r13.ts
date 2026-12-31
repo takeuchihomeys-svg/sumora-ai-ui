@@ -15,6 +15,7 @@
 //      お一人でのご入居となりますと、ご希望の条件が変わることもあるかと思いますので、改めて家賃・広さ・設備のご希望を教えて頂けますと幸いです！！」
 // 戻す: TAKEUCHI_FORM_R13=off（全部）・CONSIDERING_CLOSE=off（検討中を閉じる）・ITSUDEMO_R13=off・SANTACHI_R13=off
 import type { ReplyScene } from "./reply-scene";
+import { nanisotsuEndRoleMode, NANISOTSU_END_ROLE_NOTE } from "./nanisotsu-end-role"; // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d・NANISOTSU_BY_END_ROLE 既定 off）・12/29 #2058（8a0894d7・NANISOTSU_END_ROLE_PS_COND 既定 off）
 
 export function takeuchiFormR13Enabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return (env.TAKEUCHI_FORM_R13 ?? "").toLowerCase() !== "off";
@@ -44,8 +45,12 @@ export const ACK_ONLY_NOTE = "- 🤝 お客様は了承だけ（了解です・�
 
 // ── ① 何卒 ──────────────────────────────────────────────────────
 /** 何卒で締めるかの目安（入口の注記）。歯止め（質問・ご査収・事実で終わる本文には付けない）＋お客様の発言の種類 */
-export function nanisotsuNote(o: { scene: ReplyScene | null | undefined; isFirstContact: boolean; ackOnly: boolean }, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
+export function nanisotsuNote(o: { scene: ReplyScene | null | undefined; isFirstContact: boolean; ackOnly: boolean; /** 往復文脈のセルの id（2026-12-29 #2058・PS_CONDITION_CHANGE の2回目以降だけ通の終わり方の注記にする時に見る）。省略＝セルを見ない */ cell?: string | null }, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): string {
   if (!takeuchiFormR13Enabled(env)) return "";
+  // 2026-12-24 作業員W1（竹内さんの決め 8ab7558d）: 2回目以降は通の終わり方（誘い・確認の約束→付けない／了承だけ・新着で続ける→付ける／探す約束・姿勢→140字以上だけ）で決める。
+  //   下の「全力でサポートで締める時は何卒を続けない（初回以外 27%）」は長い通の 14/19 と食い違うので、on の時は出さない（初回は今まで通り）
+  //   2026-12-29 #2058（8a0894d7）: 全体が off でも、2回目以降の PS_CONDITION_CHANGE の番は NANISOTSU_END_ROLE_PS_COND が on なら同じ注記
+  if (nanisotsuEndRoleMode({ cell: o.cell, isFirstContact: o.isFirstContact }, env) !== null) return NANISOTSU_END_ROLE_NOTE;
   const lean = o.isFirstContact || o.ackOnly || o.scene === "ack" ? "付ける側（竹内さん 初回 71%・了承だけ 65%・よろしくだけ 62%）"
     : o.scene === "question" || o.scene === "apply" || o.scene === "considering" ? "付けない側（竹内さん 質問 20%・申込 22%・検討中 8%）"
     : "どちらでもよい（竹内さん 36〜42%）";

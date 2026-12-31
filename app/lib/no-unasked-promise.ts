@@ -15,6 +15,7 @@
 //
 // 守る線（消さない物）:
 //   - お客様が探してほしい（探して・ありますか・紹介・送って・広げ・他に・似た…）と言った番のピックアップの約束
+//   - お客様が自分で探している事を言った番（「2LDKを探してまして」「部屋探し中」「探そうと思って」）＝頼まれた側・何も外さない（竹内さんの決め 12/23）
 //   - お客様が見積・初期費用を聞いた番の見積の約束
 //   - 確認の約束（その問いの答えが資料に無い時の「確認させて頂きます」は答えそのもの＝fca0a40e）は、この部品では外さない
 //   - 了承だけの番（別の決まり ack-form／ack-exhausted が持つ）・物件の持ち込み（brought_*）・入居が先（far_move_in）・条件を並べた発言は当てない
@@ -40,6 +41,20 @@ const ASK_PICKUP_RE =
   /探(?:して|せ|し(?:ます|てほし|てもら|て(?:頂|いただ)))|紹介(?:して|可能|でき|頂|いただ|お願い)|送って(?:ほし|もら|(?:頂|いただ)|くだ|下さ)|(?:物件|お部屋|部屋|ところ|所)[^\n。]{0,12}(?:あります|ありますか|あったり|ありませんか|ないですか|無いですか|ありません|出ますか|でますか)|(?:他|ほか)(?:に|の|で|なら|には)[^\n。]{0,14}(?:あり|ない|無い|出|物件|お部屋|部屋)|広げ|似た|候補|おすすめ|オススメ|お勧め|ピックアップ|新着|(?:エリア|地域|駅|沿線)[^\n。]{0,8}(?:でも|も)(?:いい|良い|大丈夫|OK)|(?:で|にて)お願い(?:します|したい|致します)|あれば(?:助かり|嬉し|うれし|お願い|ありがた|送って|教えて)|(?:見|探し)たい|(?:[はもてがっ]|とか|物件|部屋|とこ)(?:ない|無い)(?:ん)?(?:です|でしょう)か|ございます(?:でしょう)?か|ありません(?:でしょう)?か|ならどう|でもいけ|増えます|(?:とか)?でも(?:大丈夫|いい|良い|OK|構いません|かまいません)|(?:物件|お部屋|部屋)[^\n。]{0,6}変わ/;
 /** 2026-12-16 作業員W4（方向の文の30日の当て #19935 51bdf318「都島区はあったりしますか？」）: 地名の後の「あったり・ありますか」も探す依頼（控えめな側＝当てる番が減るだけ） */
 const AREA_ASK_RE = /(?:区|市|町|駅|線|沿線|エリア|周辺|辺り|あたり)(?:は|も|に|で|だと|なら)?(?:あったり|あります(?:か|かね)|ありませんか|ないですか|無いですか)/;
+/**
+ * 2026-12-23 W1（竹内さんの決め 12/23「〇〇を探してまして、おすすめの場所や安い所は…のように、探している事を本人が言った番は、
+ *   相場などの答えに探す約束も付ける」・q564 d65c387a 12/04 の実物「2LDKを探してましておすすめの場所や安いところはありますでしょうか？」）:
+ *   お客様が自分で探している・探し始めた・探すつもりと言った番は、答えるだけの番でなく探す約束を頼まれた側（何も外さない＝off と同じ）。
+ *   今までの網（ASK_PICKUP_RE の「探して」）は「探してまして・探しています」だけを拾い、「部屋探し中・探そうと・お部屋探しをしていて・
+ *   探す予定・探し始めた」は拾わずに、ピックアップの約束を外していた（ブレインの材料にも「入れない」の1行が出ていた）。
+ *   こちらが探した結果を聞く「探していただいた物件」・打ち消し「探していません」は入れない。名詞の「家探しのご相談」（の＋名詞）も入れない（#18627 の線）。
+ *   お部屋でない物を探す「18時に間に合う日を探してみます」（q534）・「駐車場を探しています」も入れない。
+ */
+const SEARCHING_SAID_RE = /(?<!(?:日|時間|日程|日にち|予定|駐車場|書類|保証人|仕事|職場)[をもの]?)(?:探し(?:て(?:い(?!ただ|ない|ません)|お(?!らず|りません)|ま(?!せん)|る|み|も(?!ら))|中|始め|はじめ)|探した(?:ん|けど|けれど|が|ところ|のですが|のに|結果)|探そう|探す(?:予定|つもり|ところ|ので|んです))|(?:部屋|家|物件|住まい|新居|賃貸|引っ?越し先)探し(?:を|中|して|て|始|はじめ|は|の(?:途中|最中|真っ最中))/;
+/** お客様が自分で探している事を言った（探す約束を頼まれた側・竹内さんの決め 12/23） */
+export function customerSaidSearching(customerText: string | null | undefined): boolean {
+  return SEARCHING_SAID_RE.test(nfkc(customerText));
+}
 /** 条件を並べた発言（3行以上が条件の行）＝条件提示（最初の問い合わせのフォーム等） */
 const CONDITION_LINE_RE = /家賃|[0-9]\s*(?:LDK|DK|K)\b|ワンルーム|築|徒歩|分以内|入居|エリア|[0-9.]+\s*万/i;
 /** 2026-12-15 作業員W4: 発言に条件の語があるか（ブレインの前の見分け answer-only-brain-note が condition_change_type の代わりに使う） */
@@ -61,16 +76,66 @@ const LATER_CONTACT_RE = /時期が[^\n。]{0,6}先|(?:その時|その際|時�
 /** ブレインの話題・方針が「前の約束の言い直し」と書いている（新しい約束ではない＝外さない） */
 const RESTATE_RE = /約束済み|約束通り|約束どおり|前の約束|約束中/;
 
+/**
+ * 2026-12-23 W2（統括役の頼み・本物の外れ「探す約束を足す」19番・台帳 #1488・竹内さんの決め 1ce03414／a8a116e1 の入口の読みの抜け）:
+ *   本番 DB（line_watch_turns 30日の返信の番 302・下書きが探す約束を書きスタッフは書いていない番 44）で、入口が「頼まれた」「答えるだけでない」と
+ *   読んで外さなかった番のうち、実送信が答えだけだった2つの言い方:
+ *   ① 送った・持ち込みの「他の物件」の状況を聞く問い（#25122「他の物件は募集してなかったですか？」→ 実送信「確認できたお部屋は7件のみ」・
+ *      #26548「他の物件はどのような感じですか？」→ 実送信「コーポ北川・ハイコート福島は即日ご案内可能」）。ASK_PICKUP_RE の「他の…物件」が探す依頼と読んでいた。
+ *      → 状況（募集して・空いて・どう・どのような）を聞く句だけ外して読む。同じ句に「ありますか・ないですか・送って・探して・紹介」がある時は外さない（探す依頼のまま）。
+ *   入れなかった物: 条件を言った番の方面の見立ての問い（#19878「他なら南の方になりますかね？」・この部品の上の注の実例）は FACT_Q_RE に当たらないが、
+ *     本番の番は台帳のピックアップの約束が開いていた（digest pp=true＝openPickupPromise で「頼まれた」側）ので、網を足しても外れは直らない（30日で効く番 0）。
+ *     元は台帳が「探させていただきましたが新着での募集ございませんでした…条件を広げていただけましたら追加で」を約束が開いたままと読む事（統括役へ報告）。
+ *   スイッチ REPLY_NO_UNASKED_PROMISE_GAPS（既定 off）。off は今と1文字も変わらない。答えるだけの番の見分け（answerOnlyTurn・customerAskedKinds）を使う
+ *   書き手の入口（REPLY_NO_UNASKED_PROMISE）とブレインの材料の1行（BRAIN_ANSWER_ONLY_NOTE）の両方で同じ読みになる（入口だけ・出口で本文は消さない）。
+ */
+export const noUnaskedGapsOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_PROMISE_GAPS", env);
+/** ①「他の物件は募集してなかったですか」「他の物件はどのような感じですか」＝送った・持ち込みの物件の状況を聞く句 */
+const OTHER_STATUS_Q_RE = /(?:他|ほか)の(?:物件|お部屋|部屋)(?:は|って|も)[^\n。？?]{0,16}?(?:募集(?:して|され|中|に出)|空いて|どう(?:です|でした|なり|な(?:感じ|ん))|どのよう|どんな|いかが|如何)[^\n。？?]{0,16}[?？]?/g;
+/** ①の句でも探す依頼の言い方がある時は外さない */
+const OTHER_ASK_KEEP_RE = /ありますか|あります(?:かね|でしょう)|ないですか|無いですか|ありませんか|あったり|出て(?:い)?ますか|送って|探し|探す|紹介|見たい|欲しい|ほしい|ピックアップ/;
+/** ①の句を外した字（探す依頼の網に当てる用）。gaps が off なら元のまま */
+const withoutOtherStatusQ = (t: string, gaps: boolean): string => (gaps ? t.replace(OTHER_STATUS_Q_RE, (m) => (OTHER_ASK_KEEP_RE.test(m) ? m : "□")) : t);
+
 /** 問いの形の文だけ（行・句点で分ける） */
 function questionParts(t: string): string[] {
   return t.split(/\n|(?<=[。？?])/).map((x) => x.trim()).filter((x) => x && QUESTION_RE.test(x));
 }
 
-/** お客様の発言が頼んだ約束の種類 */
-export function customerAskedKinds(customerText: string | null | undefined): Set<PromiseKind> {
+/**
+ * 2026-12-24 W1（統括役の頼み・REPLY_NO_UNASKED_PROMISE を pct:50 に上げる前に、30日の当ての本当の悪化 #23971 ed7695c5 12/15 の形を直す・
+ *   竹内さんの決め 1ce03414「お客様が探してほしいと言った時だけ付ける」の入口の読みの抜け）:
+ *   お客様が問いの中で新しい条件を「〇〇の物件／お部屋」の形で言った番（「〇〇県は都市ガスの物件は少ないのでしょうか？」）は、実送信が
+ *   答え＋「都市ガスのお部屋をご希望でしたら、そのご条件でもピックアップしてお送りさせて頂きます」＝その条件で探す約束を頼まれた側。
+ *   今までの網は「ありますか・探して」の語が無いので答えるだけの番と読み、その探す約束を書き手に渡さなかった（下書きにも実送信にもあった約束を外す側＝悪化）。
+ *   → 問いの文に「設備・条件の語＋（の・付き・可…）＋物件／お部屋」がある時はピックアップを頼まれた側に数える（入口の読み・当てる番が減る側だけ・出口で本文は触らない）。
+ *   入れない物（答えるだけの番のまま）:
+ *     ・指した物件の設備を聞く問い（「この部屋は都市ガスですか」「こちら都市ガスの物件ですか」「〇〇号室は…」＝設備の有無の答え・equipment-question が持つ）
+ *     ・家賃・初期費用・相場・広さ・駅・エリアの語（条件の語でも相場・理由の問いは答えるだけ＝#19972「淀川区は家賃相場高いですか？」・
+ *       #22498「なんでそんなに初期費用安いんですかね」・#18487「結構古くないですか？」の線＝30日で直る6番は全部このまま）
+ *   スイッチは新しく作らない（この読みは REPLY_NO_UNASKED_PROMISE・BRAIN_ANSWER_ONLY_NOTE が on の時だけ呼ばれる answerOnlyTurn の中＝off は今と1文字も変わらない）。
+ */
+const NEW_COND_WORD =
+  "(?:都市ガス|プロパン|LPガス|オール電化|オートロック|宅配(?:ボックス|BOX|ロッカー)|独立洗面|バス・?トイレ(?:別|セパレート)|追い?焚き?|浴室乾燥|" +
+  "室内洗濯機|エレベータ|駐車場|駐輪場|バイク置|ペット|楽器|角部屋|最上階|[0-9]+階以上|南向き|(?:インター)?ネット(?:無料|込み)|Wi-?Fi|家具家電|防音|" +
+  "ウォークイン|WIC|床暖|食洗機|カウンターキッチン|システムキッチン|[2-3]口コンロ|IH|ロフト|メゾネット|分譲|デザイナーズ|リノベ|新築|築浅|" +
+  "二人入居|2人入居|ルームシェア|SOHO|保証人不要|フリーレント)";
+const NEW_COND_PROPERTY_RE = new RegExp(
+  `${NEW_COND_WORD}[ー]?(?:が|も)?(?:の|な|付き|付|つき|あり|有り|可|可能|対応|OK|込み)?(?:の)?(?:物件|お部屋|部屋|賃貸|マンション|アパート|ところ|とこ)`, "i");
+/** 指した物件の問い（この・こちら・号室・送って頂いた…）＝設備の有無を聞く答えるだけの問い */
+const POINTED_RE = /この|その(?!他|ほか)|あの|こちら|そちら|あちら|ここ|そこ|号室|今回の|先ほど|先程|さっき|前回|上記|[0-9]+件目|どちら|どっち|両方|送って(?:頂|いただ)いた|紹介(?:して)?(?:頂|いただ)いた|お送り(?:頂|いただ)いた/;
+/** 問いの中で新しい条件を物件の形で言った（その条件で探す約束を頼まれた側・#23971 の形） */
+export function newConditionPropertyAsk(customerText: string | null | undefined): boolean {
+  return questionParts(nfkc(customerText)).some((q) => NEW_COND_PROPERTY_RE.test(q) && !POINTED_RE.test(q));
+}
+
+/** お客様の発言が頼んだ約束の種類（gaps: REPLY_NO_UNASKED_PROMISE_GAPS の読み・既定は段で読む） */
+export function customerAskedKinds(customerText: string | null | undefined, gaps: boolean = noUnaskedGapsOn()): Set<PromiseKind> {
   const t = nfkc(customerText);
   const out = new Set<PromiseKind>();
-  if (ASK_PICKUP_RE.test(t) || AREA_ASK_RE.test(t)) out.add("pickup");
+  const tAsk = withoutOtherStatusQ(t, gaps);
+  if (ASK_PICKUP_RE.test(tAsk) || AREA_ASK_RE.test(tAsk) || newConditionPropertyAsk(t)) out.add("pickup");
   if (ASK_ESTIMATE_RE.test(t) || ASK_DISCOUNT_RE.test(t)) out.add("estimate");
   return out;
 }
@@ -104,17 +169,21 @@ export type AnswerOnlyInput = {
   openPickupKind?: "new_arrival" | "pickup" | null;
   /** 入居の時期が先（ブレインの far_move_in・連絡日の約束は別の決まり fact_move_in_later_110days）＝当てない */
   farMoveIn?: boolean;
+  /** 2026-12-23 W2: REPLY_NO_UNASKED_PROMISE_GAPS の読み（無ければ段で読む・試験と監査は渡す） */
+  gaps?: boolean;
 };
 export type AnswerOnlyVerdict = { answerOnly: boolean; asked: Set<PromiseKind>; why: string };
 
 /** 答えるだけ・聞き返すだけの番か（お客様が問いを書き、条件の言い直し・了承だけでない番） */
 export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   const t = nfkc(i.customerText).trim();
-  const asked = customerAskedKinds(t);
+  const asked = customerAskedKinds(t, i.gaps ?? noUnaskedGapsOn());
   if (!t) return { answerOnly: false, asked, why: "no_text" };
   if (i.postApply) return { answerOnly: false, asked, why: "post_apply" };
   if (i.ackOnly) return { answerOnly: false, asked, why: "ack_only" };
   if (i.farMoveIn) return { answerOnly: false, asked, why: "far_move_in" };
+  // 2026-12-23 W1（竹内さんの決め 12/23）: 探している事を本人が言った番は頼まれた側（ブレインの材料の1行・書き手の但し書き・方向の文の句の外しを全部当てない）
+  if (customerSaidSearching(t)) { asked.add("pickup"); return { answerOnly: false, asked, why: "searching_said" }; }
   if (BROUGHT_RE.test(t) || LISTING_WORDS.filter((w) => t.includes(w)).length >= 3) return { answerOnly: false, asked, why: "brought" };
   // 「時期が先なのでその時また伺ってよいか」＝後の連絡の約束が答えそのもの（82c4d3e8 11/23 の実送信「時期が近づきましたら改めてオススメをお送り」）
   if (LATER_CONTACT_RE.test(t)) return { answerOnly: false, asked, why: "later_contact" };
@@ -132,6 +201,12 @@ export function answerOnlyTurn(i: AnswerOnlyInput): AnswerOnlyVerdict {
   //   開いている約束が新着の続き（new_arrival）の時は言い直しの対象にしない（新しい物件を探す約束が開いている時だけ残す）
   if (i.openPickupPromise && i.openPickupKind !== "new_arrival") asked.add("pickup");
   return { answerOnly: true, asked, why: "question" };
+}
+
+/** 話題・方向の文に「約束済み」等の言い直しの語があれば、開いた約束の言い直しとして読む（applyNoUnaskedPromise と型のセルの入口が同じ見分けを使う） */
+export function answerOnlyVerdictWithRestate(input: AnswerOnlyInput, restateTexts: ReadonlyArray<string | null | undefined>): AnswerOnlyVerdict {
+  const restate = restateTexts.some((x) => RESTATE_RE.test(nfkc(x)));
+  return answerOnlyTurn({ ...input, openPickupPromise: !!input.openPickupPromise || restate });
 }
 
 /** 話題の一覧から、お客様が頼んでいない種類の約束の話題を外す（答えるだけの番の時だけ）。外した物も返す */
@@ -153,7 +228,9 @@ export function noUnaskedPromiseNote(v: AnswerOnlyVerdict): string | null {
   if (!v.asked.has("pickup")) notAsked.push("お部屋をピックアップ・新着でお送りする");
   if (!v.asked.has("estimate")) notAsked.push("御見積書を作成しお送りする");
   if (!notAsked.length) return null;
-  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
+  // 2026-12-24 W1（#23971 の形）: ピックアップを頼まれた番（問いの中の新しい条件・探す依頼）では「新着の一言も付けない」を言わない（頼まれた探す約束まで書き手が消す元になる）
+  const newArrival = v.asked.has("pickup") ? "" : "「引き続き新着で募集に出ましたらお送りさせて頂きます」のような続きの一言も付けない＝a8a116e1。";
+  return `（この番はお客様の問いに答えるだけ・聞き返すだけの番。答えの後に、頼まれていない次の約束（${notAsked.join("・")}）を付けない＝竹内さんの決め 1ce03414。${newArrival}問いの答えが資料に無い時の「確認させて頂きます」は答えなので書いてよい）`;
 }
 
 /** generate-reply の入口で1回呼ぶ形（on の時だけ・off は元のまま） */
@@ -164,8 +241,7 @@ export function applyNoUnaskedPromise(o: {
   input: AnswerOnlyInput;
 }): { topics: string[]; direction: string | null; dropped: string[]; applied: boolean; why: string; asked: PromiseKind[] } {
   if (!o.on) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: "off", asked: [] };
-  const restate = [...o.topics, o.direction ?? ""].some((x) => RESTATE_RE.test(nfkc(x)));
-  const v = answerOnlyTurn({ ...o.input, openPickupPromise: !!o.input.openPickupPromise || restate });
+  const v = answerOnlyVerdictWithRestate(o.input, [...o.topics, o.direction]);
   const asked = [...v.asked];
   if (!v.answerOnly) return { topics: [...o.topics], direction: o.direction, dropped: [], applied: false, why: v.why, asked };
   const { kept, dropped } = dropUnaskedPromiseTopics(o.topics, v);
@@ -274,4 +350,47 @@ export function directionForWriter(o: { on: boolean; direction: string | null; r
   const s = stripUnaskedPromiseClauses(o.direction, new Set(r.asked));
   if (s.dropped.length) console.info("[no-unasked-promise:direction]", JSON.stringify({ conversationId: o.conversationId ?? null, dropped: s.dropped, kept: s.text }));
   return s.text;
+}
+
+// ─── 2026-12-24 作業員W2（統括役の頼み・型A の入口・竹内さんの決め 1ce03414）: 条件の型の往復のセル ───
+//   本物の外れ q797（#19972・ANY_CONDITION_CHANGE）: お客様は家賃の相場を聞いただけ（探す依頼の語は無い）。ブレインが condition_change と読み、
+//   往復の型のセルが「②新条件を復唱した{redo}ピックアップ宣言1文」（方向の文）・必須要素「…ピックアップ宣言」・手本の文・締め commit_until_found を書き手に渡した。
+//   REPLY_NO_UNASKED_PROMISE（答えるだけの但し書き）は届いていたが、セルは override_wait でブレインの方向より先に立ち、
+//   必須は 往復文脈の方向（buildPairDirection）・必ず含める内容（effectiveKeyTopics）・作り直しの【必須要素】・最終の点検（PAIR_ELEMENT_MISSING・cellElementGaps）の4か所に残る
+//   ＝書けと書くなが並んだ。下書きは答えの後に「改めてピックアップしてお送り」「見つかるまで全力でサポート」を足した（実送信は答えだけ）。
+// 直し方: 答えるだけの番（answerOnlyTurn と同じ見分け・ピックアップは頼まれていない）で、条件の型のセル（customer=condition_change）が
+//   ピックアップ宣言の必須を持つ時だけ、セルを1回差し替える（repeat-brain-align の ackFormCell と同じ型）: ピックアップ宣言の必須を外し、方向の文を「問いに答える」に、
+//   手本を出さず、締めを none に。resolveMustInclude を通らない所（PAIR_ELEMENT_MISSING・cellElementGaps・isCellRequiredSentence）も同じセルを見る＝四者同名。
+//   費用を抑える宣言・条件の復唱などピックアップでない必須と mustNot はそのまま。セルの id・tpoLabel は変えない（記録・試験の札のまま）。
+// 30日（line_watch_turns・条件の型のセルの番 85）: 差し替わるのは 3番（#18487・#18889 PS_CONDITION_CHANGE／#19972 ANY_CONDITION_CHANGE）で、
+//   3つとも下書きが頼まれていないピックアップの約束を足しスタッフは書いていない番。スタッフが約束を書いた条件の型の番 32 は1つも差し替わらない（悪化0）。
+//   約束がどちらにも無い 39番も差し替わらない。REPLY_NO_UNASKED_PROMISE_GAPS の off／on で同じ。
+// スイッチ: REPLY_NO_UNASKED_MUST_INCLUDE（既定 off・switch-stage の名簿）。REPLY_NO_UNASKED_PROMISE も on の時だけ効く（同じ見分けの続き）。
+// 印: 書き手 writer mark no_unasked_must_include・ログ [no-unasked-must-include]
+export const noUnaskedMustIncludeOn = (env: Env = typeof process !== "undefined" ? process.env : {}): boolean =>
+  stagedOnGlobal("REPLY_NO_UNASKED_MUST_INCLUDE", env);
+
+/** 必須要素の名がピックアップ（探す・新着でお送り）の宣言か（見積の宣言を兼ねる物は外さない） */
+export function isPickupDeclElement(label: string | null | undefined): boolean {
+  const k = promiseKindsOfTopic(label);
+  return k.has("pickup") && !k.has("estimate");
+}
+
+export const ANSWER_ONLY_CONDITION_DIRECTION =
+  "お客様は条件の語を含む問いを書いた（探す依頼の語は無い）＝問いに答える番（竹内さんの決め 1ce03414）。①お客様の問いの語のままの受け止め1文 ②問いへの答え（資料・会社の事実・相場の文で答える。手元に無い事だけ「確認させて頂きます」の確認の約束） ③短い締め。ピックアップ・新着でお送りする約束、見つかるまでの伴走の締めは書かない";
+
+type ConditionCellLike = {
+  customer: string; direction: string; mustInclude: ReadonlyArray<{ label: string }>; example: string;
+  exampleBySent?: unknown; exampleRequires?: RegExp; exampleFallback?: string; closer?: string;
+};
+/** 答えるだけの番の条件の型のセル（当たらない番・条件の型でないセルはそのまま返す）。dropped は外した必須の名 */
+export function answerOnlyConditionCell<T extends ConditionCellLike>(rule: T | null, v: AnswerOnlyVerdict): { rule: T | null; dropped: string[] } {
+  if (!rule || rule.customer !== "condition_change" || !v.answerOnly || v.asked.has("pickup")) return { rule, dropped: [] };
+  const dropped = rule.mustInclude.filter((m) => isPickupDeclElement(m.label)).map((m) => m.label);
+  if (!dropped.length) return { rule, dropped: [] };
+  const cell = {
+    ...rule, direction: ANSWER_ONLY_CONDITION_DIRECTION, mustInclude: rule.mustInclude.filter((m) => !isPickupDeclElement(m.label)),
+    example: "", exampleBySent: undefined, exampleRequires: undefined, exampleFallback: undefined, closer: "none",
+  } as T;
+  return { rule: cell, dropped };
 }

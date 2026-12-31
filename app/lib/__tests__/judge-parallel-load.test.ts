@@ -65,6 +65,19 @@ function makeLoaders(o: { profitDiscount: number | null; estimate: number | null
   assert.ok(pos.every((p) => p > 0), "off の道の読みが全部ある"); n++;
   assert.deepEqual([...pos].sort((x, y) => x - y), pos, "off の道の順は順番版と同じ"); n++;
   assert.ok(post.includes('stagedOn("JUDGE_PARALLEL_LOAD")'), "スイッチで包んでいる"); n++;
+  // 2026-12-23 W2（台帳 #1481・統括役「入れ物の外で読んでいる」・station-map bdeab349c と同じ型）: 段の表を最初の読みの前に読み始め、材料の4本と並べて待ち、入れ物に入ってから段を読む
+  {
+    const ctxAt = post.indexOf("const switchCtxP = loadSwitchStageCtx(null)");
+    const firstReadAt = post.indexOf('from("conversations").select("property_customer_id")');
+    const allAt = post.indexOf("const [custRes, sentRes, patRes, convsRes, switchCtx] = await Promise.all([");
+    const inAllAt = post.indexOf("switchCtxP,", allAt);
+    const enterAt = post.indexOf("enterSwitchStage(switchCtx)");
+    const readAt = post.indexOf('stagedOn("JUDGE_PARALLEL_LOAD")');
+    assert.ok(ctxAt > 0 && firstReadAt > ctxAt, `段の表は最初の読みより前に読み始める（表 ${ctxAt}・最初の読み ${firstReadAt}）`); n++;
+    assert.ok(allAt > 0 && inAllAt > allAt && enterAt > inAllAt, `材料の4本と並べて待つ（並べ ${allAt}・表 ${inAllAt}・入る ${enterAt}）`); n++;
+    assert.ok(readAt > enterAt, `入れ物に入ってから段を読む（入る ${enterAt}・段 ${readAt}）`); n++;
+    assert.equal(post.split("stagedOn(").length - 1, 1, "この口の段の読みは1か所（入れ物の後）"); n++;
+  }
   // 送った物件と条件の行は控えない（毎回読む）
   assert.ok(post.indexOf('from("sent_properties")') < post.indexOf("preloadJudge("), "送った物件は控えの前に毎回読む"); n++;
   console.log(`judge-parallel-load: ${n} 通り OK`);

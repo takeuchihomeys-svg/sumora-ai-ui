@@ -4,7 +4,7 @@
 //   欄の値の頭の語が通に入っていたか（scripts/lib/writer-field-metrics の inDraftOf と同じ見方＝下書きの代わりに竹内さんの通）。出すのは数だけ
 // 実行: npx tsx --env-file=.env.local scripts/audit-writer-field-takeuchi.ts [--days=30] [--fields=focus_sub,fact_source,near,aim]
 import { createClient } from "@supabase/supabase-js";
-import { DELIVERY_FIELDS } from "../app/lib/delivery-check";
+import { DELIVERY_FIELDS, draftValueOf } from "../app/lib/delivery-check";
 import { inDraftOf } from "./lib/writer-field-metrics";
 import { isTestConversation } from "../app/lib/test-conversations";
 
@@ -28,7 +28,9 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
       if (!v || /^(?:timeout|none|null|-)$/i.test(String(v).trim())) continue;
       const e = tally.get(f.key) ?? { val: 0, judged: 0, hit: 0 };
       e.val++;
-      const h = inDraftOf(f.key, String(v), t.text);
+      // 2026-12-31 統括役（#907）: 通で探す値は draftValueOf（事実の出所は出所の名前でなく答えの中身・無ければ数えない）
+      const dv = draftValueOf(f, r.last_brain_meta!);
+      const h = dv ? inDraftOf(f.key, String(dv), t.text) : null;
       if (h !== null) { e.judged++; if (h) e.hit++; }
       tally.set(f.key, e);
     }

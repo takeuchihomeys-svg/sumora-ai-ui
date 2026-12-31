@@ -21,6 +21,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeUsageUsd } from "../app/lib/llm-price";
 import { revisionLostBrainKeys, revisionNewViolations, keepBrainKey } from "../app/lib/final-check-brain-keep";
+import { examCacheRoot } from "./lib/llm-cassette";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}`).split("=").slice(1).join("=");
@@ -208,7 +209,8 @@ async function main() {
   }
 
   // ⑦ 線を超えた指摘 → 要確認の一覧と試験の問いの候補（C の spec の案）
-  const outDir = join(process.cwd(), "..", "..", "exam-cache", "fc-health");
+  // 2026-12-25 作業員W1（#1719）: exam-cache の根（今までは cwd から ../../ で、作業ツリーの外から流すと倉庫の外に書いた）。晩の費用0の仕事が毎晩流す（exam-night-jobs qualityChainNightSteps）
+  const outDir = join(examCacheRoot(), "fc-health");
   if (over.length) {
     try {
       mkdirSync(outDir, { recursive: true });

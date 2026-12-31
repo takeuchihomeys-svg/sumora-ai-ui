@@ -17,6 +17,8 @@ import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { POINTER_KIND_JA, POINTER_KINDS, type PointerKind } from "../app/lib/owner-pointers";
 import { checkUnread } from "./check-unread";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { hasSceneTag, isSceneRuleTarget, kbSceneUntaggedLine } from "./lib/kb-scene-estimate";
+import { currentOwnerOf } from "./lib/live-owner";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -48,7 +50,8 @@ async function checkUnmeasured(): Promise<CheckOut> {
   const { data } = await sb().from("work_items").select("switch_name").not("switch_name", "is", null).not("stage", "in", "(done,dropped)").limit(3000);
   const names = new Set<string>([...LINKAGE_MAP.flatMap((r) => r.switches ?? []), ...((data ?? []) as Array<{ switch_name: string }>).map((r) => r.switch_name)]);
   const un = [...names].filter((n) => /^[A-Z0-9_]{4,}$/.test(n) && !txt.includes(n)).sort();
-  return { kind: "no_measure", ran: "scripts/ の台本の中のスイッチの名前", gaps: un.length ? [{ kind: "no_measure", title: `物差しが無いスイッチ ${un.length}個（scripts/ の台本に名前が出ない）`, detail: un.slice(0, 40).join(",") }] : [] };
+  // 2026-12-25 作業員W2（#1695 ③）: rows（まとまりが表す行の数）＝スイッチの数（前は rows が無く check_gaps_rows:no_measure は毎日 1・重点の型の台帳の数はこれを読む）
+  return { kind: "no_measure", ran: "scripts/ の台本の中のスイッチの名前", gaps: un.length ? [{ kind: "no_measure", title: `物差しが無いスイッチ ${un.length}個（scripts/ の台本に名前が出ない）`, detail: un.slice(0, 40).join(","), rows: un.length }] : [] };
 }
 
 /** 細分化が足りない（純関数の部分）: 1つの欄に複数の意味（同じ key を複数の行が使う・読む側が4つ以上）*/
@@ -74,11 +77,14 @@ async function checkSubdivide(): Promise<CheckOut> {
   for (const r of rows) (byStage[r.stage] = byStage[r.stage] ?? []).push(r.id);
   const gaps: Gap[] = Object.entries(byStage).map(([st, ids]) => ({ kind: "not_subdivided" as const, title: `連携の地図の段 ${st}: 値の来る所が決まっていない行 ${ids.length}`, detail: ids.join(","), rows: ids.length }));
   // 2026-11-29 作業員L: 現行の P0/P1 は 1,230行（11/29）＝.limit(3000) は 1,000行で切れていた。全部を頁で読む
-  const { data: kb } = await fetchAllRowsResult<{ id: string; title: string; tags: string[] | null; priority: number | null }>((f, t) => sb().from("system_design_thinking").select("id,title,tags,priority").eq("is_current", true).lte("priority", 1).order("id").range(f, t), { label: "owner-feedback-check の設計知見" });
-  const noScene = ((kb ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null }>).filter((r) => !(r.tags ?? []).some((t) => t.startsWith("場面:")) && !(r.tags ?? []).includes("Chrome拡張")
-    // 返信・AIX の決まりだけ（場面で分かれるべき物）。考え方・回し方の原則は場面に分けない
-    && ((r.tags ?? []).some((t) => /^(?:AIX|line-reply|generate-reply|返信|内覧|見積書|申込|TPO)$/.test(t)) || /返信|AIX|内覧|見積|申込/.test(r.title)));
-  if (noScene.length) gaps.push({ kind: "not_subdivided", title: `場面で分かれていない返信・AIX の決まり（P0/P1・札「場面:」なし）${noScene.length}行`, detail: noScene.slice(0, 20).map((r) => r.id.slice(0, 8)).join(","), rows: noScene.length });
+  const { data: kb } = await fetchAllRowsResult<{ id: string; title: string; tags: string[] | null; priority: number | null; created_at: string }>((f, t) => sb().from("system_design_thinking").select("id,title,tags,priority,created_at").eq("is_current", true).lte("priority", 1).order("id").range(f, t), { label: "owner-feedback-check の設計知見" });
+  // 返信・AIX の決まりだけ（場面で分かれるべき物）。考え方・回し方の原則は場面に分けない
+  // 2026-12-25 作業員W1（台帳 #506）: 定義を scripts/lib/kb-scene-estimate.ts の isSceneRuleTarget に1つにした（埋める計画の kb-scene-fill と同じ数え・中身は前と同じ）。
+  //   題は変えない（台帳の行の重なりは題の数字を # にして見る）＝入口の漏れ（直近7日に入った札なし）と表で埋まる数は detail の頭に出す
+  const kbRows = (kb ?? []) as Array<{ id: string; title: string; tags: string[] | null; priority: number | null; created_at: string }>;
+  const noScene = kbRows.filter((r) => isSceneRuleTarget(r) && !hasSceneTag(r));
+  const sceneWatch = kbSceneUntaggedLine(kbRows, Date.now(), 7);
+  if (noScene.length) gaps.push({ kind: "not_subdivided", title: `場面で分かれていない返信・AIX の決まり（P0/P1・札「場面:」なし）${noScene.length}行`, detail: `入口の直近7日 ${sceneWatch.entry}行・表で埋まる ${sceneWatch.byCls.strong}・その他の候補 ${sceneWatch.byCls.cross}・分からない ${sceneWatch.byCls.unknown}（埋める計画: scripts/kb-scene-fill.ts）／${noScene.slice(0, 20).map((r) => r.id.slice(0, 8)).join(",")}`, rows: noScene.length });
   const mm = multiMeaningKeys(LINKAGE_MAP.map((r) => ({ id: r.id, key: String(r.key ?? ""), readers: r.readers ?? [] })));
   if (mm.length) gaps.push({ kind: "not_subdivided", title: `1つの欄に複数の意味の候補（同じ欄を複数の行が使う・読む側4つ以上）${mm.length}欄`, detail: mm.slice(0, 12).map((m) => `${m.key}（行 ${m.ids.length}・読む側 ${m.readers}）`).join("／"), rows: mm.length });
   return { kind: "not_subdivided", ran: "連携の地図（fill.src=none・同じ欄の複数の意味）・設計知見 P0/P1 の場面の札", gaps, note: "網に当たらない番の多い分け方（作業員M の地図の外れ）は M の台本の出力の置き場ができたら読む" };
@@ -96,6 +102,10 @@ async function checkUnreadOut(days: number): Promise<CheckOut> {
   return { kind: "unread", ran: `scripts/check-unread.ts（${days}日）`, gaps };
 }
 
+/** 2026-12-25 作業員W2（#1695 ③）: この型を数える点検が無い印（runChecks が今ある点検の名前だけを返した）。穴 0 は「無い」でなく「数えていない」 */
+export const STUB_RAN = "今ある点検";
+export const isStubCheck = (o: { ran: string }): boolean => o.ran === STUB_RAN;
+
 export async function runChecks(kinds: PointerKind[], days: number): Promise<CheckOut[]> {
   const out: CheckOut[] = [];
   for (const k of kinds) {
@@ -103,7 +113,7 @@ export async function runChecks(kinds: PointerKind[], days: number): Promise<Che
     else if (k === "no_measure") out.push(await checkUnmeasured());
     else if (k === "not_subdivided") out.push(await checkSubdivide());
     else if (k === "left_off") out.push(await checkLeftOff());
-    else out.push({ kind: k, ran: "今ある点検", gaps: [], note: EXISTING[k] ?? "点検なし（other）" });
+    else out.push({ kind: k, ran: STUB_RAN, gaps: [], note: EXISTING[k] ?? "点検なし（other）" });
   }
   return out;
 }
@@ -122,10 +132,13 @@ export const STAGE_OWNER: Record<string, string> = {
   writer: "作業員M", conductor: "作業員M", staff: "作業員M", check: "作業員H", tool_cond: "作業員K2", tool_rank: "作業員K2", tool_api: "作業員K2", tool_react: "作業員K2",
 };
 export const KIND_OWNER: Partial<Record<PointerKind, string>> = { unread: "作業員G", left_off: "統括役", no_measure: "統括役", exam: "作業員H", link_broken: "作業員L" };
+// 2026-12-25 作業員W2（#1695 ③）: 上の2つの表の名前（作業員L・M・H・K2・G＝11/21 の割り振りのまま）をそのまま台帳の行の持ち主に書いていた
+//   （kb-insert・owner-pointers --check・work-items の口から流れる --write・12/01 から 作業員G の行 2）。読み替えの表 live-owner の1か所を通す:
+//   段は live-owner の STAGE_TO_LIVE（段の持ち場）・型の名前は今いる作業員へ（もういない名前は統括役）
 export function gapOwnerOf(g: { kind: PointerKind; title: string }): string {
   const st = g.title.match(/連携の地図の段 ([a-z_]+):/)?.[1];
-  if (st) return STAGE_OWNER[st] ?? "統括役";
-  return KIND_OWNER[g.kind] ?? "統括役";
+  if (st) return STAGE_OWNER[st] ? currentOwnerOf(st) : "統括役";
+  return currentOwnerOf(KIND_OWNER[g.kind] ?? "統括役");
 }
 
 async function writeResults(outs: CheckOut[], fromId: number | null) {
@@ -142,29 +155,54 @@ async function writeResults(outs: CheckOut[], fromId: number | null) {
     const { data: ins } = await db.from("work_items").insert({ title: g.title, origin: "found_gap", stage: "todo", area: "指摘の点検", owner, priority: 10, next_step: `指摘の型「${POINTER_KIND_JA[g.kind]}」の点検で見つけた${fromId ? `（指摘 P${fromId}）` : ""}: ${g.detail.slice(0, 300)}` }).select("id").single();
     if (ins) { (added[o.kind] = added[o.kind] ?? []).push(ins.id); await db.from("work_item_events").insert({ item_id: ins.id, to_stage: "todo", actor: "owner-feedback-check", kind: "assign", note: `指摘の型 ${o.kind} の点検で足した・持ち主 ${owner}${fromId ? `（指摘 P${fromId}）` : ""}` }); }
   }
-  // その型の指摘の行に点検の記録
+  // その型の指摘の行に点検の記録。2026-12-23 作業員W1: 1行に型が複数ある時、前は型ごとに上書きして最後の型の穴の数だけが残っていた
+  //   （P515 は細分化 7・物差し 1 の穴なのに 0）→ 行ごとに型を集めて by_kind に残し（前の回の型も残す）、穴の数はその合計で1回だけ書く
+  const per = new Map<number, { state: string; workItemIds: number[]; prev: unknown; kinds: CheckOut[] }>();
   for (const o of outs) {
-    let q = db.from("owner_pointers").select("id,state,work_item_ids").contains("kinds", [o.kind]).neq("state", "closed");
-    if (fromId) q = q.eq("id", fromId);
-    const { data: ps } = await q.limit(500);
-    for (const p of (ps ?? []) as Array<{ id: number; state: string; work_item_ids: number[] }>) {
-      const ids = [...new Set([...(p.work_item_ids ?? []), ...(added[o.kind] ?? [])])];
-      await db.from("owner_pointers").update({ checked_at: now, checked_gaps: o.gaps.length, check_detail: { ran: o.ran, gaps: o.gaps.map((g) => g.title), note: o.note ?? null }, work_item_ids: ids, state: p.state === "received" ? "checked" : p.state, updated_at: now }).eq("id", p.id);
-      await db.from("owner_pointer_events").insert({ pointer_id: p.id, kind: "check", from_state: p.state, to_state: p.state === "received" ? "checked" : null, actor: "owner-feedback-check", detail: { ran: o.ran, gaps: o.gaps.length, added: added[o.kind] ?? [] } });
+    // 2026-12-25 作業員W2（KB 4dfe36db と同じ型）: .limit(3000) は 1,000行で静かに切れる（型ごとの閉じていない指摘は 12/25 に最大 329・帳面は 1日 約80行）→ id の並びで全部読む
+    const { data: ps } = await fetchAllRowsResult((a, b) => {
+      let q = db.from("owner_pointers").select("id,state,work_item_ids,check_detail").contains("kinds", [o.kind]).neq("state", "closed");
+      if (fromId) q = q.eq("id", fromId);
+      return q.order("id").range(a, b);
+    }, { label: `owner_pointers ${o.kind}` });
+    for (const p of (ps ?? []) as Array<{ id: number; state: string; work_item_ids: number[] | null; check_detail: unknown }>) {
+      const cur = per.get(p.id) ?? { state: p.state, workItemIds: p.work_item_ids ?? [], prev: p.check_detail, kinds: [] };
+      cur.kinds.push(o);
+      cur.workItemIds = [...new Set([...cur.workItemIds, ...(added[o.kind] ?? [])])];
+      per.set(p.id, cur);
     }
   }
+  for (const [id, c] of per) {
+    const m = mergeCheckDetail(c.prev, c.kinds, now);
+    await db.from("owner_pointers").update({ checked_at: now, checked_gaps: m.gaps, check_detail: m.detail, work_item_ids: c.workItemIds, state: c.state === "received" ? "checked" : c.state, updated_at: now }).eq("id", id);
+    await db.from("owner_pointer_events").insert({ pointer_id: id, kind: "check", from_state: c.state, to_state: c.state === "received" ? "checked" : null, actor: "owner-feedback-check", detail: { kinds: c.kinds.map((o) => o.kind), gaps: m.gaps, added: c.kinds.flatMap((o) => added[o.kind] ?? []) } });
+  }
   return added;
+}
+
+/**
+ * 点検の記録を型ごとに重ねる（純関数）: 前の by_kind は残し、この回の型だけ差し替える。穴の数は全部の型の合計。
+ *   他の鍵（例の番 example_turns・同じ型の数え same_type など）はそのまま残す（統括役の決め 12/23: 点検が書き直す時も例の番は消さない）。前の形の ran・gaps・note だけ捨てる
+ */
+type KindDetail = { ran: string; gaps: string[]; note: string | null; at: string };
+export function mergeCheckDetail(prev: unknown, outs: ReadonlyArray<{ kind: string; ran: string; gaps: ReadonlyArray<{ title: string }>; note?: string }>, at: string): { detail: Record<string, unknown> & { by_kind: Record<string, KindDetail> }; gaps: number } {
+  const base = prev && typeof prev === "object" && !Array.isArray(prev) ? { ...(prev as Record<string, unknown>) } : {};
+  const old = (base.by_kind && typeof base.by_kind === "object" ? (base.by_kind as Record<string, KindDetail>) : null) ?? {};
+  delete base.ran; delete base.gaps; delete base.note;
+  const by_kind: Record<string, KindDetail> = { ...old };
+  for (const o of outs) by_kind[o.kind] = { ran: o.ran, gaps: o.gaps.map((g) => g.title), note: o.note ?? null, at };
+  return { detail: { ...base, by_kind }, gaps: Object.values(by_kind).reduce((s, k) => s + (k.gaps?.length ?? 0), 0) };
 }
 
 async function main() {
   const days = Number(arg("days", "3")) || 3;
   const fromId = arg("from") ? Number(arg("from")) : null;
   let kinds: PointerKind[] = flag("all") ? POINTER_KINDS.filter((k) => k !== "other") : (arg("types").split(",").filter((k) => (POINTER_KINDS as readonly string[]).includes(k)) as PointerKind[]);
-  let pointer: { id: number; quote: string; kinds: PointerKind[] } | null = null;
+  let pointer: { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null } | null = null;
   if (fromId) {
-    const { data, error } = await sb().from("owner_pointers").select("id,quote,kinds").eq("id", fromId).single();
+    const { data, error } = await sb().from("owner_pointers").select("id,quote,kinds,kb_ids,source").eq("id", fromId).single();
     if (error || !data) throw new Error(`指摘 P${fromId} が無い`);
-    pointer = data as unknown as { id: number; quote: string; kinds: PointerKind[] };
+    pointer = data as unknown as { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null };
     if (!kinds.length) kinds = pointer!.kinds.filter((k) => k !== "other");
   }
   if (!kinds.length) { console.log("使い方: --all ／ --types=unread,no_measure ／ --from=<指摘の id> [--days=3] [--write]"); return; }
@@ -176,8 +214,11 @@ async function main() {
   }
   if (pointer) {
     const ids = kbIdsFor(pointer.quote);
-    console.log(`設計知見（${pointer.quote.slice(0, 40)}）: ${ids.join(",") || "なし→下書きを残す"}`);
-    if (flag("write")) await sb().from("owner_pointers").update(ids.length ? { kb_ids: ids } : { kb_draft: `竹内さんの決定（${new Date(Date.now() + 9 * 3600e3).toISOString().slice(5, 10).replace("-", "/")}）: ${pointer.quote.slice(0, 200)} — 型 ${pointer.kinds.map((k) => POINTER_KIND_JA[k]).join("・")}（P1 の下書き・統括役が読んで kb-insert）` }).eq("id", pointer.id);
+    console.log(`設計知見（${pointer.quote.slice(0, 40)}）: ${ids.join(",") || ((pointer.kb_ids ?? []).length ? `引けない・今の ${(pointer.kb_ids ?? []).join(",")} を残す` : "なし→下書きを残す")}`);
+    // 2026-12-23 作業員W1: 今ある kb_ids は消さずに足す（設計知見の口 source=kb の行は自分の決定の id8 を持つ・台帳の行は台帳の kb_ids）。
+    //   source=kb の行は決定がもう設計知見にある＝下書き（kb_draft）を作らない（作ると同じ決定をもう一度 kb-insert させてしまう）
+    const merged = [...new Set([...(pointer.kb_ids ?? []), ...ids])];
+    if (flag("write") && (merged.length || pointer.source !== "kb")) await sb().from("owner_pointers").update(merged.length ? { kb_ids: merged } : { kb_draft:`竹内さんの決定（${new Date(Date.now() + 9 * 3600e3).toISOString().slice(5, 10).replace("-", "/")}）: ${pointer.quote.slice(0, 200)} — 型 ${pointer.kinds.map((k) => POINTER_KIND_JA[k]).join("・")}（P1 の下書き・統括役が読んで kb-insert）` }).eq("id", pointer.id);
   }
   if (flag("write")) { const added = await writeResults(outs, fromId); console.log(`書いた: 台帳に足した ${Object.values(added).flat().length}行 ${JSON.stringify(added)}`); }
 }

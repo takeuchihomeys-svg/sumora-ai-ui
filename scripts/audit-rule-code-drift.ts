@@ -1,6 +1,7 @@
 // scripts/audit-rule-code-drift.ts — 決まり（設計知見）とコードの食い違いの一覧（台帳 #818・LLM なし・DB は設計知見と台帳の軽い読みだけ）
 // 2026-11-27 作業員L（統括役の頼み）: 毎週の整理（kb-curate）の時に回す。既定は一覧を出すだけ。--ledger で食い違いを持ち主つきで台帳（work_items・origin=found_gap）に積む（題で重ねない）
 // 実行: npx tsx --env-file=.env.local scripts/audit-rule-code-drift.ts [--ledger] [--json=<file>]
+import { ledgerAreaForWrite } from "../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import { requireFreeMemMb } from "./lib/free-mem-guard";
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ async function main() {
     let n = 0;
     for (const d of ds) {
       const title = driftLedgerTitle(d); if (have.has(title)) continue;
-      const { error } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: "土台", owner: ownerOf.get(d.sw) ?? "統括役", priority: d.kind === "退役・コードは生きている" ? 20 : 10, switch_name: d.sw, next_step: `audit-rule-code-drift（#818）: 設計知見 ${d.id.slice(0, 8)} とコード（${d.where.join("・") || "無し"}）を照らし、どちらを直すか決める（記録だけ・自動では変えない）` });
+      const { error } = await sb.from("work_items").insert({ title, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", title), owner: ownerOf.get(d.sw) ?? "統括役", priority: d.kind === "退役・コードは生きている" ? 20 : 10, switch_name: d.sw, next_step: `audit-rule-code-drift（#818）: 設計知見 ${d.id.slice(0, 8)} とコード（${d.where.join("・") || "無し"}）を照らし、どちらを直すか決める（記録だけ・自動では変えない）` });
       if (!error) { n++; have.add(title); }
     }
     console.log(`\n台帳に積んだ: ${n}`);

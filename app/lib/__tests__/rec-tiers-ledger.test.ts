@@ -40,7 +40,7 @@ const db = {} as never;
   const MULTI = { items: [{ propertyName: "ガレリアX", roomNumber: "103", floorPlan: "1K", areaSqm: 28.38 }, { propertyName: "ガレリアX", roomNumber: "102", floorPlan: "1DK", areaSqm: 28.38 }, { propertyName: "", floorPlan: "1LDK" }] };
   await t("複数件: 既定 off・物件ごとに段を並べる（名前の無い物は外す・数字なし）", async () => {
     const l = await recTiersMultiNote(db, "pc", MULTI, false, { loadTiers: async () => TIERS, env: { AIX_REC_TIERS_MULTI: "on" } });
-    return !recTiersMultiOn({}) && l.includes("ガレリアX 103: ") && l.includes("ガレリアX 102: 第二の段に合う") && ledgerItemsFitFacts(MULTI).length === 2 && !/d+(?:帖|㎡)/.test(l);
+    return !recTiersMultiOn({}) && l.includes("ガレリアX 103: ") && l.includes("ガレリアX 102: 第二の段に合う") && ledgerItemsFitFacts(MULTI).length === 2 && !/\d+(?:帖|㎡)/.test(l);
   });
   await t("複数件: 1件だけ・off・行がある時は出さない（1件は今の照らしの道）", async () =>
     recTiersMultiLine(TIERS, ledgerItemsFitFacts({ items: [MULTI.items[0]] })) === "" &&

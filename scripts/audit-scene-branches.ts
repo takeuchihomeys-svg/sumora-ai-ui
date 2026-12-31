@@ -1,4 +1,5 @@
 // scripts/audit-scene-branches.ts — 場面ごとの分かれ道の表（竹内さん 11/27「お客さんの状況を把握してそこから細分化して何パターンか読めるように」・読むだけ・LLM なし）
+// 【古い木・#804】正本は新しい地図の木（#2004・鍵と節の型 app/lib/map-tree-key.ts・木を組む scripts/lib/map-tree.ts・書き手 scripts/map-tree-build.ts・統括役 12/28 12時台「新しい木を正本に・古い木は切り替えるまで印を付けて残す」）。消さない・新しく読む所はこの木を読まない
 // 2026-11-27 作業員A（統括役の頼み）: 場面（駅×細かい状態）ごとに、竹内さん本人の一手の後にお客様が実際に送ってきた次の通を種類に分け（customer-reaction-predict の classifyCustomerBurst と同じ網）、
 //   その種類ごとに竹内さんの次の一手（同じ会話の次の番の一手）を数える＝「この場面ではお客様の次は何通りかに分かれ、それぞれで竹内さんはこう動く」の読み筋。
 //   当てる予想（反応の予想）ではなく、分かれ道を並べて備える表。本文は出さない（数と種類だけ）。重い読み（会話ごとに通を読む）＝JST 22〜8時
@@ -73,5 +74,5 @@ type Row = { conv: string; at: string; node: string | null; branch: string | nul
   lines.push(`■ 行き止まり: 申込への道が無い節（n≥10） ${de.noGoal.length}${de.noGoal.length ? `（${de.noGoal.join("・")}）` : ""}・n が少なく分からない節（2段目まで） ${de.unknown.length}`);
   const treeOut = arg("tree-out", ""); if (treeOut) writeFileSync(treeOut, JSON.stringify({ nodes: [...tree.values()], returns: rp, deadEnds: de }, null, 2));
   console.log(lines.join("\n"));
-  process.exit(0);
+  process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
 })().catch((e) => { console.error(e); process.exit(1); });

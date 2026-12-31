@@ -29,6 +29,16 @@ export type QCand = {
   needs: string[];
   asks?: Array<{ q: string; route: string; point: string }>; ng?: string[]; stage?: "brain" | "draft";
 };
+/** 2026-12-28 作業員W1（台帳 #1972・統括役 12/28「作る側で直す・piiGate と同じ所で網に当たるお手本は選ばない」）:
+ *  審査の事情の網（app/lib/screening-static-texts の screeningSignalOfMaterial＝決まった文を外した後の網を渡す）に当たる文は、お手本（他のお客様の会話から作った材料）に選ばない。
+ *  網は緩めない＝呼び出しで網に当たる材料を作る所で入れない。理由を返す・null＝通る（piiGate と同じ形） */
+export function screeningGate(texts: string[], signal: (t: string) => { category: string } | null): string | null {
+  for (const t of texts) {
+    if (!t) continue;
+    const s = signal(t); if (s) return `審査の事情（${s.category}）`;
+  }
+  return null;
+}
 /** 個人情報の網: 伏せた後の文に個人の値・申込の書類の印が残る候補は出さない（理由を返す・null＝通る） */
 export function piiGate(texts: string[], checks: { piiValueSignal: (t: string) => string | null; applicationMaterialReason: (t: string) => string | null }): string | null {
   for (const t of texts) {

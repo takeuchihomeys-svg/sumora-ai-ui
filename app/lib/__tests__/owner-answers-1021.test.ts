@@ -11,8 +11,13 @@ console.log("A1 管理会社に確かめれば分かる問いは AIX 直接");
 {
   const vac = resolveTwoStageOrDirect({ ...base, finalAix: "property_check_result", customerText: "ここまだ空いてますか？" });
   t("空きの問い → 物件確認した直接", vac.direct === "property_check_result" && vac.verdict === null, vac);
+  // 2026-12-27 作業員W1（#1491・ESTIMATE_PROMISE_FIRST 既定 all）: 10/21 の A1 の見積の線は =off の道で見る（12/16 ce45f2ac で見積は約束の返信が先に変わった＝既定は直接にしない）
+  const prevE = process.env.ESTIMATE_PROMISE_FIRST; process.env.ESTIMATE_PROMISE_FIRST = "off";
   const est = resolveTwoStageOrDirect({ ...base, finalAix: "estimate_sheet", customerText: "初期費用いくらですか？" });
-  t("見積の問い → 見積書送る直接", est.direct === "estimate_sheet" && est.verdict === null, est);
+  if (prevE === undefined) delete process.env.ESTIMATE_PROMISE_FIRST; else process.env.ESTIMATE_PROMISE_FIRST = prevE;
+  t("見積の問い → 見積書送る直接（ESTIMATE_PROMISE_FIRST=off の道）", est.direct === "estimate_sheet" && est.verdict === null, est);
+  const estDef = resolveTwoStageOrDirect({ ...base, finalAix: "estimate_sheet", customerText: "初期費用いくらですか？" });
+  t("見積の問い → 既定（ESTIMATE_PROMISE_FIRST all）は見積書の直接にしない（約束の返信が先・ce45f2ac）", estDef.direct !== "estimate_sheet", estDef);
   const eq = resolveTwoStageOrDirect({ ...base, finalAix: "property_check_result", customerText: "エアコンは何台ついてますか？" });
   t("設備の問い（check_question）→ 2段のまま（答えがあれば答える・無ければ確認の約束）", eq.direct === null && /check_question/.test(eq.verdict?.source ?? ""), eq);
   const prevQ = process.env.TWO_STAGE_ANSWERABLE_DIRECT_QUESTION; process.env.TWO_STAGE_ANSWERABLE_DIRECT_QUESTION = "on";

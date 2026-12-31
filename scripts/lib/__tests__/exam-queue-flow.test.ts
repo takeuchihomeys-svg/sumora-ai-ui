@@ -8,7 +8,7 @@ let n = 0;
 const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; console.log("  ✓ " + name); };
 
 console.log("■ ① 依頼だけの理由は後ろを止めない");
-for (const w of ["保留（竹内さん待ち）", "2026-12-05T17:00:00.000Z から", "夜だけの依頼（JST 22〜9）", "最後の Claude の1日の上限（今日 66回＋この組 8回 ＞ 上限 60回）＝…", "昼（JST 8〜22時）は DeepSeek の試験を流さない（…）"]) t(`依頼だけ: ${w.slice(0, 20)}`, jobSpecificWhy(w));
+for (const w of ["保留（竹内さん待ち）", "2026-12-05T17:00:00.000Z から", "夜だけの依頼（JST 22〜9）", "最後の Claude の1日の上限（今日 66回＋この組 8回 ＞ 上限 60回）＝…", "昼（JST 8〜22時）は DeepSeek の試験を流さない（…）", "晩の実際の額（12-20 12時から）: 試験の実際の呼び出し $9.20＋この依頼の見込み $1.50 ＞ 晩の上限 $10.00（…）"]) t(`依頼だけ: ${w.slice(0, 20)}`, jobSpecificWhy(w));
 for (const w of ["試験が 2本（上限 2）", "tsc が動いている", "空きメモリ 800MB（1000 未満）", "DeepSeek の混雑の時間（平日 10〜13・15〜19・急ぎなら --urgent）", "晩の煙の1問で止めた（q034・…）", "漏れの番人（…）"]) t(`全体: ${w.slice(0, 20)}`, !jobSpecificWhy(w));
 t("スイッチは既定 on・off で止まる", noHeadBlockOn({}) && !noHeadBlockOn({ EXAM_NO_HEAD_BLOCK: "off" }) && finalClaudeDayHoldOn({}) && !finalClaudeDayHoldOn({ EXAM_FINAL_CLAUDE_DAY_HOLD: "off" }));
 

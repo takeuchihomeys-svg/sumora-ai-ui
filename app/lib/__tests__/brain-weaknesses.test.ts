@@ -1,6 +1,7 @@
 // 2026-10-23 ブレインの弱い所の台帳（brain_weaknesses）の純関数のテスト
 // 実行: npx tsx app/lib/__tests__/brain-weaknesses.test.ts（全 PASS で exit 0）
-import { applyWeaknessMark, isUnmarkedWeakness, unmarkedWeaknessLine, guessWeaknessTier, withGuessedTier, SEED_WEAKNESSES, aggregateWeaknessHits, brainWeaknessLedgerEnabled, isWeaknessKey, mergeWeaknessRow, mergeEvidence, renderTouchedWeaknesses, weaknessHitsFromAixRows, weaknessHitsFromExamReasons, weaknessHitsFromUnknownAggs, weaknessKeyForUnknown } from "../brain-weaknesses";
+import { applyWeaknessMark, isUnmarkedWeakness, unmarkedWeaknessLine, guessWeaknessTier, withGuessedTier, SEED_WEAKNESSES, aggregateWeaknessHits, brainWeaknessLedgerEnabled, isWeaknessKey, mergeWeaknessRow, mergeEvidence, renderTouchedWeaknesses, weaknessHitsFromAixRows, weaknessHitsFromExamReasons, weaknessHitsFromUnknownAggs, weaknessKeyForUnknown, materialFamilyOfSide, materialMissingFamily, weaknessForMaterialFamily } from "../brain-weaknesses";
+import { MATERIAL_KEY_SIDE, type MaterialKey } from "../material-missing-key";
 import { upsertWeaknessHits } from "../brain-weaknesses-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -90,6 +91,44 @@ const uh = weaknessHitsFromUnknownAggs([
 ok(uh.length === 2 && uh[0].key === "unknown:low-confidence:company_fact" && uh[0].n === 3, "自信の理由の鍵と数");
 ok(JSON.stringify(uh[0].evidence) === JSON.stringify({ watch_turn_ids: [11, 12], unknown_ids: [77] }), "印は番 id と分からない事の id");
 ok(uh[1].title === "つなぎの切れ（④ブレイン→2通目）", "題はつなぎの名前だけ");
+
+// 5b. 2026-12-27 #1874: material_missing を AIX の番（スタッフしか知らない事）・材料の切れ目（材料ごと）・残りに分ける（名前は material-missing-key の実物の label）
+{
+  const w = (key: string) => weaknessKeyForUnknown("material_missing", key)!;
+  const AIX = "unknown:aix-turn:staff-material", REST = "unknown:material-missing";
+  ok(w("mm:募集状況").key === AIX && w("mm:内覧可能な日時").key === AIX && w("mm:見積の金額").key === AIX && w("mm:管理会社の回答").key === AIX && w("mm:304号室の審査状況").key === AIX && w("mm:撮影済みの室内写真・動画").key === AIX, "スタッフしか知らない事（募集・内覧の枠・見積の額・管理会社・審査・撮影）は AIX の番の1行");
+  ok(w("mm:入居可能日").key === "unknown:material-missing:wiring:move_in_date" && w("mm:保証会社名").key === "unknown:material-missing:wiring:guarantor_company" && w("mm:送った2件の物件名・資料").key === "unknown:material-missing:wiring:sent_property_status", "システムに取り先がある材料は材料ごとの行");
+  ok(w("mm:送れる物件の候補").key === "unknown:material-missing:wiring:sendable_candidates" && w("mm:送れる物件の候補").title.includes("まだ探していない番が多い"), "候補は他の切れ目と混ぜず自分の行（まだ探していない番が多い）");
+  ok(w("mx:calls").key === "unknown:material-missing:wiring:unread" && w("mx:").key === "unknown:material-missing:wiring:unread", "読めなかった材料は切れ目の1行");
+  ok(w("mm:家賃上限").key === REST && w("mm:入居者アプリの種類").key === REST && w("mm:").key === REST && w("mm:   ").key === REST && w("zz:何か").key === REST && w("").key === REST, "お客様に聞く事・会社の知識・空・知らない頭は今までの鍵（残り）");
+  // 構造: 持ち主の正本（MATERIAL_KEY_SIDE）の全部の鍵が持ち主どおりの族に入り、鍵の形が通り、束が族どおり（鍵を足しても漏れない）
+  let bad = 0; const seen = new Set<string>();
+  for (const [mk, side] of Object.entries(MATERIAL_KEY_SIDE) as Array<[MaterialKey, string]>) {
+    const fam = materialFamilyOfSide(side as Parameters<typeof materialFamilyOfSide>[0]);
+    const x = weaknessForMaterialFamily({ family: fam, material: mk });
+    const wantKey = side === "staff" ? AIX : side === "system" ? `unknown:material-missing:wiring:${mk}` : REST;
+    const wantGroup = side === "staff" ? "G2" : "G1";
+    if (x.key !== wantKey || !isWeaknessKey(x.key) || guessWeaknessTier(x.key, "brain").group !== wantGroup || /\bmm:|\bmx:/.test(x.title)) { bad++; console.log("  族の外れ", mk, side, x.key); }
+    seen.add(fam);
+  }
+  ok(bad === 0 && seen.size === 3, `持ち主の表の ${Object.keys(MATERIAL_KEY_SIDE).length} 鍵が全部持ち主どおりの族・束（AIX の番＝G2 細分化・切れ目と残り＝G1 土台）`);
+  ok(guessWeaknessTier(AIX, "brain").tier === "細分化" && guessWeaknessTier("unknown:material-missing:wiring:move_in_date", "brain").tier === "土台" && guessWeaknessTier(REST, "brain").tier === "土台", "印: AIX の番は細分化・切れ目と残りは土台");
+  // 悪い入力（自己点検）: 読めない持ち主・null・数字は残りに落ちる（落とさない・投げない）
+  ok(materialFamilyOfSide(undefined) === "rest" && materialFamilyOfSide(null) === "rest" && materialFamilyOfSide("weird" as unknown as Parameters<typeof materialFamilyOfSide>[0]) === "rest", "読めない持ち主は残り");
+  ok(materialMissingFamily(null).family === "rest" && materialMissingFamily(undefined).family === "rest" && materialMissingFamily(123 as unknown as string).family === "rest", "null・数字は残り");
+  // 数は失わず二重にもしない（族ごとに足す・合計は同じ）
+  const mixed = weaknessHitsFromUnknownAggs([
+    { kind: "material_missing", key: "mm:募集状況", n: 5 }, { kind: "material_missing", key: "mm:内覧可能な日時", n: 2 },
+    { kind: "material_missing", key: "mm:入居可能日", n: 3 }, { kind: "material_missing", key: "mx:calls", n: 1 },
+    { kind: "material_missing", key: "mm:家賃上限", label: "家賃上限", n: 4 }, { kind: "knowledge_gap", key: "mm:手順", n: 2 },
+  ]);
+  const agg = aggregateWeaknessHits(mixed);
+  const by = Object.fromEntries(agg.map((h) => [h.key, h.n ?? 0]));
+  ok(by[AIX] === 7 && by["unknown:material-missing:wiring:move_in_date"] === 3 && by["unknown:material-missing:wiring:unread"] === 1 && by[REST] === 4 && by["unknown:knowledge-gap"] === 2, "族ごとに足す（AIX の番 7・入居 3・読めない 1・残り 4・知識は別の鍵のまま 2）");
+  ok(agg.reduce((s, h) => s + (h.n ?? 0), 0) === 17 && agg.length === 5, "合計は入れた数と同じ（17＝17・二重なし）");
+  ok(!JSON.stringify(agg.map((h) => h.title)).includes("家賃上限"), "題に申告の名前の文を入れない");
+  ok(weaknessKeyForUnknown("company_rule_missing", "x")?.key === "unknown:company-rules-missing" && weaknessKeyForUnknown("knowledge_gap", "mm:x")?.key === "unknown:knowledge-gap", "他の型の鍵は変えない");
+}
 
 // 6. 足し合わせ: 状態・題は人の物を残す・数は足す・印は20まで
 const now = "2026-10-23T00:00:00Z";

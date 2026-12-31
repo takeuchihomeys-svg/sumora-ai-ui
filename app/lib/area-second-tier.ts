@@ -77,7 +77,7 @@ export function lineSecondStationsOf(raw: string, idx: StationTokenIndex): { sta
 
 // 「蒲生4丁目」と「蒲生四丁目」は同じ駅（監査 06db94a8）
 const KANJI_DIGIT = "〇一二三四五六七八九";
-const key = (s: string) => { const x = String(s ?? "").replace(/(d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
+const key = (s: string) => { const x = String(s ?? "").replace(/(\d)(?=丁目)/g, (d) => KANJI_DIGIT[Number(d)]); return normStation(x) || x; };
 const uniqPush = (xs: string[], x: string) => { if (x && !xs.includes(x)) xs.push(x); };
 const nf = (s: string) => String(s ?? "").normalize("NFKC");
 
@@ -140,7 +140,12 @@ export function stationOnlyArea(raw: string, phraseKinds: ReadonlyArray<string> 
  * 第二のエリア（純関数）。作らない時は null。
  *   raw: エリアの元の言葉（condition_tiers.area.raw）・secondTexts: 段の「〜も検討可」の節（parts の area・second）・first: 第一の駅・区
  */
-export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, first: { stations: ReadonlyArray<string>; wards: ReadonlyArray<string>; phrases?: ReadonlyArray<{ kind: string }> }, idx: StationTokenIndex): AreaSecond | null {
+/**
+ * 2026-12-27 統括役（竹内さん 12/27 01時台「前後１駅などは広げて検索で補える…第二希望ちゃんとあればいれるかたち」・KB a4fa6861）:
+ *   o.customerOnly（段の印 second_rule「customer_only」）の時は、推測の第二（駅だけの人の前後1駅・「〜でなくても可」で代わりの場所が無い時の前後1駅）を作らない。
+ *   お客様が書いた順・「〜も検討可」・沿線（12/09）・線（12/12）は今まで通り。o.explicitTexts＝お客様が「第二希望」と書いた場所（condition-tiers の explicit の部品）
+ */
+export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, first: { stations: ReadonlyArray<string>; wards: ReadonlyArray<string>; phrases?: ReadonlyArray<{ kind: string }> }, idx: StationTokenIndex, o?: { customerOnly?: boolean; explicitTexts?: ReadonlyArray<string> }): AreaSecond | null {
   const kinds = (first.phrases ?? []).map((h) => h.kind);
   const t = nf(raw).trim();
   if (!t || AREA_ANYWHERE_RE.test(t)) return null;
@@ -159,6 +164,12 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   const add = (p: { stations: string[]; wards: string[] }) => { p.stations.forEach((x) => uniqPush(st, x)); p.wards.forEach((x) => uniqPush(wd, x)); };
   const whys: string[] = [];
   let ordered = false;
+  // 0. お客様が「第二希望」と書いた場所（読めなくても順は書いた＝前後1駅・沿線で埋めない）
+  for (const x of o?.explicitTexts ?? []) {
+    ordered = true;
+    const p = areaPlacesOf(x, idx);
+    if (p.stations.length || p.wards.length) { add(p); whys.push(`お客様が「第二希望」と書いた場所（${nf(x).trim().slice(0, 30)}）`); }
+  }
   // 1. お客様が書いた順
   const lab = t.match(SECOND_LABEL_RE);
   if (lab && lab[1].trim()) { ordered = true; add(areaPlacesOf(lab[1], idx)); whys.push(`「第二希望」に書いた場所（${lab[1].trim().slice(0, 30)}）`); }
@@ -178,6 +189,8 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
       const own = new Set(areaPlacesOf(m[1], idx).stations.map(key));
       alt.stations = alt.stations.filter((x) => !own.has(key(x)));
       if (alt.stations.length || alt.wards.length) { add(alt); whys.push(`「${c.slice(0, 30)}」の代わりの場所`); continue; }
+      // 2026-12-27 統括役（customerOnly）: 代わりの場所が無い＝第二希望にしない（前後1駅は広げて検索で補う）
+      if (o?.customerOnly) { whys.push(`「${c.slice(0, 30)}」＝代わりの場所が無い（第二希望にしない・広げて検索で補う）`); continue; }
       const base = areaPlacesOf(m[1], idx).stations;
       add({ stations: adjacentStationsOf(base, idx), wards: [] });
       whys.push(`「${c.slice(0, 30)}」＝代わりの場所が無いので同じ路線の前後1駅`);
@@ -188,6 +201,9 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   }
   let from: AreaSecond["from"] = "order";
   // 1.5 駅と沿線の両方を書いた人はその沿線の駅（12/09 竹内さん・お客様が順を書いた時はそちら）
+  //   2026-12-27 統括役（customerOnly）は作らなかった → 2026-12-28 作業員W1（#2024 ①・竹内さん 12/28 14時台「サーバー側至急やっていって」・KB c5783a7b・a4fa6861）:
+  //   沿線の駅（12/09 の決め）はお客様が「駅」と「沿線」を両方書いた言葉の第二＝customerOnly でも作る（段の origin は customer・withTierAreas）。
+  //   推測の第二＝前後1駅（下の 2.）と「〜でなくても」で代わりの場所が無い時の前後1駅（上）は今まで通り customerOnly では作らない
   if (!ordered) {
     const ln = lineSecondStationsOf(t, idx);
     if (ln) {
@@ -197,7 +213,8 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
     }
   }
   // 2. 駅だけで書いた人は前後1駅（お客様が順を書いた時はそちら）
-  if (!ordered) {
+  //   2026-12-27 統括役（customerOnly）: 作らない（前後1駅は第一の広げて検索で補う・竹内さん 12/27 01時台）
+  if (!ordered && !o?.customerOnly) {
     const written = stationOnlyArea(t, kinds);
     if (!written) return null;
     const base = written.map((s) => stationTokenOf(s, idx)).filter((x): x is string => !!x);
@@ -211,42 +228,88 @@ export function areaSecondOf(raw: string, secondTexts: ReadonlyArray<string>, fi
   if (from === "adjacent") for (const s of stationOnlyArea(t, kinds) ?? []) firstKeys.add(key(s));
   // お客様が書いた語そのもの（駅の表で読めなかった「蒲生4丁目」も）は第一＝第二に入れない（監査 06db94a8）
   //   順の言い方（「第二希望: 吹田駅」）の時は書いた語に第二の場所も入るので、駅だけで書いた人（前後1駅）の時だけ
-  if (from === "adjacent") for (const p of t.split(/[、,，・/／s()（）.]+/)) { const w = p.replace(/駅$/, "").trim(); if (w) firstKeys.add(key(w)); }
+  if (from === "adjacent") for (const p of t.split(/[、,，・/／\s()（）.]+/)) { const w = p.replace(/駅$/, "").trim(); if (w) firstKeys.add(key(w)); }
   const stations = st.filter((s) => !firstKeys.has(key(s)));
   const wards = wd.filter((w) => !firstWards.has(w));
   if (!stations.length && !wards.length) return null;
   return { stations, wards, from, why: whys.join("／") };
 }
 
-/** 段に area を付ける（純関数）。第一はいつも今の area のまま。第二があれば第二の段に付ける（無ければエリアだけを替えた第二の段を作る） */
-export function withTierAreas(t: ConditionTiers, second: AreaSecond | null): ConditionTiers {
+/**
+ * 段に area を付ける（純関数）。第一はいつも今の area のまま。第二があれば第二の段に付ける（無ければエリアだけを替えた第二の段を作る）。
+ *   2026-12-28 作業員W1（#2024 ③・KB b85c5702）: 段は rank で引く（第三希望だけの人の tiers[1] は段3）。新しく作る第二の段は第一のすぐ後（段3の前）。
+ *   third＝お客様が「第三希望」と書いた場所（areaThirdOf）。段3がエリアを替えていて読めない時は探さない（hold・第一の場所で代わりに探さない＝第二と同じ）
+ */
+export function withTierAreas(t: ConditionTiers, second: AreaSecond | null, third?: AreaSecond | null): ConditionTiers {
   if (!t.area || !t.tiers.length) return t;
   const first: TierArea = { stations: [...t.area.stations], wards: [...t.area.wards], added: null, from: "first", why: "第一（今のエリアの駅・区のまま）" };
   const tiers: ConditionTier[] = t.tiers.map((x) => ({ ...x, area: first }));
+  const tailOf = (rk: string, a: AreaSecond) => `エリアの${rk}: ${[...a.stations, ...a.wards.map((w) => w.replace(/^大阪市/, ""))].slice(0, 8).join("・")}${a.stations.length + a.wards.length > 8 ? ` ほか（計${a.stations.length + a.wards.length}）` : ""}`;
+  // 段（第二・第三）に場所を付ける: お客様が書いた場所は間取り等も替えた段でもその場所だけ（第一の場所を足さない）
+  const placeOn = (tx: ConditionTier, a: AreaSecond, rk: string): ConditionTier => {
+    const added = { stations: [...a.stations], wards: [...a.wards] };
+    const areaOnly = tx.changed.every((c) => c === "area") || (t.second_rule === "customer_only" && (tx.said ?? []).some((x) => x.item === "area"));
+    return {
+      ...tx,
+      changed: tx.changed.includes("area") ? tx.changed : [...tx.changed, "area"],
+      area: areaOnly
+        ? { stations: added.stations, wards: added.wards, added, from: a.from, why: a.why }
+        : { stations: [...first.stations, ...added.stations], wards: [...first.wards, ...added.wards], added, from: a.from, why: `${a.why}（間取り等も替えた段なので第一の場所も探す）` },
+      line: `${tx.line}／${tailOf(rk, a)}`,
+    };
+  };
   if (second) {
-    const tail = `エリアの第二: ${[...second.stations, ...second.wards.map((w) => w.replace(/^大阪市/, ""))].slice(0, 8).join("・")}${second.stations.length + second.wards.length > 8 ? ` ほか（計${second.stations.length + second.wards.length}）` : ""}`;
-    const added = { stations: [...second.stations], wards: [...second.wards] };
-    if (tiers.length >= 2) {
-      const t2 = tiers[1];
-      const areaOnly = t2.changed.every((c) => c === "area");
-      tiers[1] = {
-        ...t2,
-        changed: t2.changed.includes("area") ? t2.changed : [...t2.changed, "area"],
-        area: areaOnly
-          ? { stations: added.stations, wards: added.wards, added, from: second.from, why: second.why }
-          : { stations: [...first.stations, ...added.stations], wards: [...first.wards, ...added.wards], added, from: second.from, why: `${second.why}（間取り等も替えた段なので第一の場所も探す）` },
-        line: `${t2.line}／${tail}`,
-      };
+    const i2 = tiers.findIndex((x) => x.rank === 2);
+    if (i2 >= 0) {
+      // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY）: お客様が「第二希望」と書いた場所は、間取り等も替えた段でもその場所だけ（第一の場所を足さない）
+      tiers[i2] = placeOn(tiers[i2], second, "第二");
     } else {
-      tiers.push({ ...tiers[0], rank: 2, changed: ["area"], area: { stations: added.stations, wards: added.wards, added, from: second.from, why: second.why }, line: `第二: ${tail}` });
+      // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY）: 印 customer_only の段では、ここに来る第二はお客様の言葉だけ（推測の前後1駅は areaSecondOf が作らない・沿線の駅は 12/09 の決めでお客様の言葉）＝origin customer
+      const added = { stations: [...second.stations], wards: [...second.wards] };
+      tiers.splice(1, 0, { ...tiers[0], rank: 2, changed: ["area"], area: { stations: added.stations, wards: added.wards, added, from: second.from, why: second.why }, line: `第二: ${tailOf("第二", second)}`, ...(t.second_rule === "customer_only" ? { origin: "customer" as const } : {}) });
     }
+  }
+  // 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY）: お客様が書いた第二希望の場所が読めない＝その段は探さない（第一の場所で代わりに探すと同じ検索の繰り返し）
+  const j2 = tiers.findIndex((x) => x.rank === 2);
+  if (!second && t.second_rule === "customer_only" && j2 >= 0 && (tiers[j2].said ?? []).some((x) => x.item === "area")) {
+    tiers[j2] = { ...tiers[j2], area: { stations: [], wards: [], added: null, from: "order", why: "お客様が書いた第二希望の場所が駅・区の表で読めない" }, hold: "第二希望の場所が読めない（要確認・第一の場所で代わりに探さない）" };
+  }
+  // 段3（第三希望）: お客様が書いた場所があればそこだけ・読めなければ探さない（hold）
+  const j3 = tiers.findIndex((x) => x.rank === 3);
+  if (j3 >= 0 && (tiers[j3].said ?? []).some((x) => x.item === "area")) {
+    tiers[j3] = third
+      ? placeOn(tiers[j3], third, "第三")
+      : { ...tiers[j3], area: { stations: [], wards: [], added: null, from: "order", why: "お客様が書いた第三希望の場所が駅・区の表で読めない" }, hold: "第三希望の場所が読めない（要確認・第一の場所で代わりに探さない）" };
   }
   return { ...t, tiers };
 }
 
-/** 第二のエリアの材料（段の「〜も検討可」の節） */
+/** 2026-12-28 作業員W1（#2024 ③）: お客様が「第三希望」と書いた場所（駅・区・第一の場所は外す）。読めない・書いていない時は null（純関数） */
+export function areaThirdOf(texts: ReadonlyArray<string>, first: { stations: ReadonlyArray<string>; wards: ReadonlyArray<string> }, idx: StationTokenIndex): AreaSecond | null {
+  const st: string[] = [], wd: string[] = [], whys: string[] = [];
+  for (const x of texts) {
+    const p = areaPlacesOf(x, idx);
+    if (!p.stations.length && !p.wards.length) continue;
+    p.stations.forEach((s) => uniqPush(st, s)); p.wards.forEach((w) => uniqPush(wd, w));
+    whys.push(`お客様が「第三希望」と書いた場所（${nf(x).trim().slice(0, 30)}）`);
+  }
+  const firstKeys = new Set(first.stations.map(key)), firstWards = new Set(first.wards);
+  const stations = st.filter((s) => !firstKeys.has(key(s))), wards = wd.filter((w) => !firstWards.has(w));
+  if (!stations.length && !wards.length) return null;
+  return { stations, wards, from: "order", why: whys.join("／") };
+}
+
+/** 第二のエリアの材料（段の「〜も検討可」の節）。2026-12-27: お客様が「第二希望」と書いた場所（explicit）は explicitSecondAreaTextsOf で別に渡す */
 export function secondAreaTextsOf(t: ConditionTiers): string[] {
-  return (t.parts ?? []).filter((p) => p.item === "area" && p.strength === "second").map((p) => p.text);
+  return (t.parts ?? []).filter((p) => p.item === "area" && p.strength === "second" && !p.explicit).map((p) => p.text);
+}
+/** 2026-12-27 統括役（SECOND_PREF_CUSTOMER_ONLY）: お客様が「第二希望」と書いた場所 */
+export function explicitSecondAreaTextsOf(t: ConditionTiers): string[] {
+  return (t.parts ?? []).filter((p) => p.item === "area" && p.strength === "second" && p.explicit).map((p) => p.text);
+}
+/** 2026-12-28 作業員W1（#2024 ③）: お客様が「第三希望」と書いた場所 */
+export function explicitThirdAreaTextsOf(t: ConditionTiers): string[] {
+  return (t.parts ?? []).filter((p) => p.item === "area" && p.strength === "third" && p.explicit).map((p) => p.text);
 }
 
 /** API の出口で呼ぶ: スイッチ on の時だけ、駅の表を読んで tiers[].area を付ける（読めない・時間切れは元のまま） */
@@ -256,8 +319,10 @@ export async function withAreaSecondTier(sb: SupabaseClient, tiers: ConditionTie
     const [{ loadStationTokenIndex }, cts] = await Promise.all([import("./desired-area-stations-server"), import("./condition-tiers-server")]);
     const idx = await cts.withCondTiersTimeout(loadStationTokenIndex(sb), null, "withAreaSecondTier", cts.COND_TIERS_TIMEOUT_MS, env);
     if (!idx) return tiers;
-    const second = areaSecondOf(tiers.area.raw, secondAreaTextsOf(tiers), tiers.area, idx);
-    let out = withTierAreas(tiers, second);
+    const second = areaSecondOf(tiers.area.raw, secondAreaTextsOf(tiers), tiers.area, idx, { customerOnly: tiers.second_rule === "customer_only", explicitTexts: explicitSecondAreaTextsOf(tiers) });
+    // 2026-12-28 #2024 ③: 第三希望の場所（段3がある人だけ）
+    const third = tiers.tiers.some((x) => x.rank === 3) ? areaThirdOf(explicitThirdAreaTextsOf(tiers), tiers.area, idx) : null;
+    let out = withTierAreas(tiers, second, third);
     // サイトごとの表記（CONDITION_TIERS_SITES の時だけ）: 段ごとのエリアにも付ける
     const sitesMod = await import("./condition-tiers-sites");
     if (sitesMod.conditionTiersSitesOn(env)) {

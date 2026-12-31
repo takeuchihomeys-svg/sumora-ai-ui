@@ -14,7 +14,10 @@ export const DOMAIN_CLOSE_METRICS: Readonly<Record<string, DomainMetric>> = {
   連鎖: { metric: "chain:brain_match_hit", scope: "takeuchi", better: "up", ja: "連鎖の型とブレインの当てはまり", minN: 10 },
   書き手: { metric: "reply_match", scope: "all", better: "up", ja: "下書きと竹内さんの実送信の一致", minN: 10 },
   関係の地図: { metric: "growth:trust:promise_kept", scope: "all", better: "up", ja: "約束を守った割合（信頼）", minN: 30 },
-  費用: { metric: "cost:claude_month_forecast_usd", scope: "all", better: "down", ja: "Claude の月の見込み額" },
+  // 2026-12-31 作業員W2（#1625 ②・統括役の決め B2）: 費用は直近の勢いのままの見込み（self-improve が 1/1 の朝から毎朝書く・app/lib/spend-daily.ts の monthSpendRows）。
+  //   前の名前 cost:claude_month_forecast_usd（区切りの平均の勢い）は書き続けるが、区切りの初めほど大きく出て 12/31 は $278.39（直近3日の勢いなら $194.39）で分野の弱さの上位3を埋めた。
+  //   新しい名前は 1/1 から＝on の前7晩が埋まるまで閉じるは「待つ」・完成度は値が入るまで「値が無い」
+  費用: { metric: "cost:claude_month_pace_forecast_usd", scope: "all", better: "down", ja: "Claude の月の見込み額（直近の勢いのまま）" },
 };
 /** 2026-12-01 作業員L（統括役の頼み・7分野を広げる）: 物差しの案（どれも今 quality_daily に毎晩は入っていない＝値が無いまま「待つ」・無い物差しは domainMetricGaps で穴に） */
 export const DOMAIN_CLOSE_METRICS_NEW: Readonly<Record<string, DomainMetric>> = {

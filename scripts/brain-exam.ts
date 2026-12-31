@@ -8,7 +8,8 @@
 //   判定: ①道（返信／約束の種類／AIX の種類×ピッカー）は決まった計算（scripts/lib/brain-exam-score.ts）
 //         ②依頼の一覧（asks）が答え方つきで入ったか・③言ってはいけない事を守ったか、は DeepSeek の判定（--no-judge で止める）
 //   モデル: 既定は LLM_TEST_MODE=deepseek-all（ブレインも DeepSeek）。本番のブレイン（Claude）で回すのは LLM_TEST_FINAL_CLAUDE=1（場面ごとに1〜2回・--only か --per-type で絞る）。
-//           判定はどちらでも DeepSeek を直に呼ぶ（記録の外なので費用はこのスクリプトが数えて出す）。
+//           判定はどちらでも DeepSeek を直に呼ぶ（費用はこのスクリプトも数えて出す）。11/29 から判定は llm_usage_logs にもその回の route の exam_judge の行で入る＝記録の中
+//           （EXAM_JUDGE_USAGE_LOG=off の時だけ記録の外）。12/29 まで字は「記録の外」だった（足すと2回数える・#2037 12/29 に nmk1890-off 37行で確かめた）。
 //
 // 2026-10-09 竹内さん「テストの際ブレインの判断を邪魔している部分も調査」で見つかった試験の穴を直した（scripts だけ・app は触らない）:
 //   ① 台帳: 問題の ledger（その番の時点の aix_usage_logs・sent_properties・property_pickups・estimate_records・viewings・viewing_history・sent_facts）を
@@ -52,8 +53,11 @@ import { randomUUID, createHash } from "node:crypto";
 import { execSync, execFileSync, spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { setupLlmTest, YUMA, type LlmTestHarness } from "./lib/llm-test-harness";
+import { readTestRun } from "../app/lib/llm-test-mode"; // 2026-12-25 作業員W2（#1680）: 入口（setupLlmTest）の前に最後の Claude の回かを読む
+import { SPARE_NOW_ENV, SPARE_PROBLEMS_ENV, SPARE_NONE, assignedSpareProblems, spareAssignMode, spareNowValue, spareProblemsEnvValue, sparePerRepMax } from "../app/lib/exam-spare-problem"; // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先を問題ごとに
 import { acquireTestConversation, type TestConvLease } from "./lib/test-conv-lease";
 import { shiftExamText, examShiftDays, shiftRowTexts, shiftLedgerTextOn } from "./lib/brain-exam-dates";
+import { examStageFromProblemMode, loadWatchStatusMap, problemConvStatus } from "./lib/exam-stage-from-problem";
 import { planStopOnDiffOn, planRepDiffers } from "./lib/exam-night";
 import { brainPathCode, judgePath, problemScore, primaryAskIndex, rateByType, aixFamily, judgeCurrentProperty, normalizeDraftCode, judgeFirstPick, type BrainExamOutput, type ProblemScore, type PathCode } from "./lib/brain-exam-score";
 import { similarity } from "../app/lib/property-name-match";
@@ -70,16 +74,22 @@ import { mergeBaseProblems, problemsArrayOf, baseMergeOn } from "./lib/exam-base
 import { examRefusalLine, baseNowGate, nightStartMs } from "./lib/exam-cost-gate";
 import { cassetteStats as cassetteStatsNow, pinsFromRows, examCacheRoot, layer1SameAnswerOn, type CallRef, type InputDiff } from "./lib/llm-cassette";
 import { examContextText, examProdLayerOk } from "./lib/exam-after-ours";
-import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote } from "./lib/exam-env-fp";
+import { examEnvFingerprintVsBase, defaultEnvOf, baseDotenvOf, underlayOf, formatEnvFp, envFpMismatchNote, fpStageNamesOf } from "./lib/exam-env-fp";
 import { prefMapSeedMode, seedFpText, seedConditionTiers, stripExamSeed, isExamSeeded } from "./lib/exam-pref-map-seed"; // 2026-12-09 作業員C: 試験の地図の種（EXAM_PREF_MAP_SEED=columns）
 /** 本当に呼んだ LLM の回数（判定＝名札なしの DeepSeek 直を除く＝ブレイン・下書きの分）。揺れの記録の「独立に回したか」に使う */
 function nonJudgeReal(): number { const st = cassetteStatsNow(); if (!st) return 0; return st.total.real - (st.byAction.get("(名札なし)")?.real ?? 0); }
 import { formatLinks, orderForCache, topLinks, type KbLink } from "./lib/exam-rag";
 import { ruleJudge, lazySafeSkip, baseRepTally } from "./lib/exam-brain";
+import { judgeCallUsd, examSpentUsd, childSpentUsd } from "./lib/exam-spent-usd"; // 2026-12-29 作業員W2（#2037）: 判定の額は本当の今・判定を2回数えない
+import { realNow as realNowMs } from "./lib/exam-clock"; // 2026-12-29 作業員W2（#2037）: 費用の時刻は試験の時計（仮の今）でなく本当の今
+import { judgeCallId, makeDbElseLocal } from "./lib/script-usage-record"; // 2026-12-27 作業員W2（#600）: 判定の費用は DB と手元のどちらか1つに
+import { calibFp, tierTagsOf } from "./lib/judge-calibration"; // 2026-12-27 作業員W2（#1931）: 判定の係の較正の印（採点の鍵と同じ関数）・判定の段の印（記録だけ）
+import { calibNetHitsOf, criteriaTextOf, judgeScreeningNote, judgeScreeningSkip } from "./lib/exam-judge-screening-net"; // 2026-12-27 作業員W2（#1931・統括役 12/27 13:50）: 判定の出口の審査の事情の網
 import { checkKbRules, kbRulesMode, type KbRuleHit } from "./lib/exam-kb-rules";
 import { currentCodeKey, flakeEnabled, flakeVerdict, readObs, recordObs, shouldRunRep, skipNoRegressionOn, noRegressionPossible, repsOnlyIfDifferOn, firstTwoSameAsBase, repsOneIfSameOn, firstSameAsUnanimousBase, passPathOf, type PassPath, sigOfRow, pathSigOfRow, majoritySigOfRow, majoritySettled, majorityEarlyStopOn, judgeMajoritySettled, confirmJudgeMerge, type JudgeVote, type FlakeVerdict } from "./lib/exam-flake";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { currentLane, makeLane, runInLane, readConcurrency, installLaneEnvProxy, LaneLimiter, runLanes, splitRepsOn, planLaneUnits, type ExamLane } from "./lib/exam-lane";
+import { installDbThrottle } from "./lib/db-throttle.cjs";
 import type { ReplayFloor } from "../app/lib/test-replay-floor";
 import { examPickupNameLateOn, splitPickupNames } from "./lib/exam-pickup-copy";
 import { examRealGapsOn, gapSceneTimesByDay } from "./lib/exam-scene-times";
@@ -87,31 +97,60 @@ import { planFromMeta, planMessages, afterAixReplyBrief, afterAixDraftHint, type
 import { verifyCopy, type CopyVerdict } from "./lib/exam-copy-check";
 import { isNoLineTestConversation, isTestOnlyConversation, NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 // 2026-11-05 作業員8（弱い所 314・統括役の了承の 1）: 試験の入力を決まった形に（時計を問題ごとに固定・本番 DB の育つ材料をその日の写しに固定）
-import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { frozenSceneNow, frozenClockOn, frozenClockAllOn, dbSnapshotOn, installDbSnapshot, keyedMissOf, snapshotDay, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, type SnapshotStats } from "./lib/exam-frozen-input";
+import { markNearRan, snapDayOf } from "./lib/exam-near-prep";
+import { mergeMatMiss, reportMatMissGuard, reportMatMissOn, runMatMissOf } from "./lib/exam-report-matmiss";
 import { decideBasePin, defaultOnFromSubjects, touchesExam, nightPinUpdate, type NightlyRecord } from "./lib/exam-base-pin";
 import { essenceOverride } from "./lib/exam-essence";
 import { readLedger, rowFromReusedId } from "./lib/exam-id-ledger";
 import { overBudget, capUsdOf } from "./lib/exam-plan";
 import { wantSeqOf, brainSeqOf, rawSeqOf, sendSeqSummary, type SeqRow, type SeqBrain } from "./lib/send-seq-score";
+import { examFitCount, examFitLine, type FitSpec } from "./lib/exam-fit";
 /** 2026-11-05 F2 の確かめ（既定 on・止める EXAM_COPY_CHECK=off） */
 const examCopyCheckOn = () => (process.env.EXAM_COPY_CHECK ?? "").trim().toLowerCase() !== "off";
 
-const PROBLEMS_FILE = "scripts/brain-exam/problems.json";
+// 2026-12-26 作業員W2（台帳 #1682 ②・統括役の決め 12/26 ③）: 別の問題の置き場を渡す口 --problems=<path> の1つだけ（既定は今のまま problems.json・scripts/lib/exam-problems-file.ts）。
+//   付けた時は その置き場の問題だけを読む（共有の置き場・spec.json は見ない・場面の印の門 dropScenePii は通す）。--baseline・--select とは一緒に使わない（main の頭で断る）
+import { DEFAULT_PROBLEMS_FILE, problemsFileOf } from "./lib/exam-problems-file";
+import { examCopyLine } from "./lib/exam-copy-line"; // 2026-12-29 作業員W2（#2036 ②）: 回ごとの写した通の1行
+const PROBLEMS_PICK = problemsFileOf(process.argv.slice(2));
+const PROBLEMS_FILE = DEFAULT_PROBLEMS_FILE;
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
+import { problemSceneMaterial, scenePiiGateOn } from "./lib/exam-scene-pii";
 const SPEC_FILE = "scripts/brain-exam/spec.json";
 const RESULTS_DIR = "scripts/brain-exam/results";
 const PREFIX = "bexam-";
 const args = process.argv.slice(2);
+// 2026-12-24 作業員W2（台帳 #1631・12/23 23時台に手元の DB の要求 51,966本/時で本番の 5xx 122本・その大半がこの台本の4レーン）:
+//   DB の要求を数え、回の頭で手元の全部の直近5分が EXAM_DB_RPS×300本（既定 1,800本＝1時間 21,600本）以上なら下がるまで待つ（最長10分）。
+//   回の中は1本ごとに待たせない（noRequestWaits・ブレインの材料の 4〜8秒の競争を本番と同じに保つ）。
+//   係の子は NODE_OPTIONS で先に包まれている（ここは同じ口を返す）・作業員が直に流す時はここで包む。写し（installDbSnapshot）はこの外側＝写しに当たった読みは数えない。止める: EXAM_DB_THROTTLE=off／EXAM_DB_RPS=0
+const DB_THROTTLE = installDbThrottle({ env: process.env, dir: String(process.env.EXAM_DB_THROTTLE_DIR ?? "").trim() || join(examCacheRoot(), "db-reads") });
+DB_THROTTLE?.noRequestWaits();
+if (!String(process.env.EXAM_SEARCH_AUDITS_FILE ?? "").trim() && existsSync(join(examCacheRoot(), "search-audits", "problem-search-audits.json"))) process.env.EXAM_SEARCH_AUDITS_FILE = join(examCacheRoot(), "search-audits", "problem-search-audits.json"); // 2026-12-28 作業員W1（#1759 ②・統括役 OK）: 条件の地図の横のファイル（scripts/exam-search-audits-build.ts が作る）がある時だけ場所を置く（読むのは app/lib/condition-map-brain の試験の回だけ）
 /**
  * 2026-10-15 ③ 問題を読む。手元の problems.json が今の正解（spec.json）と違う問題・手元に無い問題（手元の problems.json が無い時か --only で名指しした時）は
  *   全部の作業ツリーで共有する置き場（.claude/exam-cache/brain-exam-problems）の同じ正解の物を使い、手元の problems.json を書き直す（.gitignore）。
  *   手元の今の正解の問題は共有の置き場に置く（他の担当が DB から作り直さない）。止める: EXAM_SHARED_PROBLEMS=off
  */
 let problemsCache: ExamProblem[] | null = null;
+/** 2026-12-24 W2（q729）: 場面に印の残る問題を外す（id だけ出す・本文は出さない） */
+function dropScenePii(ps: ExamProblem[]): ExamProblem[] {
+  if (!scenePiiGateOn()) return ps;
+  const piiHit = new Set(ps.filter((p) => problemSceneMaterial(p).length > 0).map((p) => p.id));
+  if (piiHit.size) console.warn(`⚠ 問題: 場面に申込の書類・個人の値の印が残る ${piiHit.size}問（${[...piiHit].join(",")}）は回さない（作り直す: scripts/brain-exam-add.ts --rebuild --only=${[...piiHit].join(",")} --fresh・共有の置き場の写しも）`);
+  return piiHit.size ? ps.filter((p) => !piiHit.has(p.id)) : ps;
+}
 function loadProblems(): ExamProblem[] {
   if (problemsCache) return problemsCache;
+  // 2026-12-26 作業員W2（#1682 ②）: 別の置き場（--problems）は その問題だけ・場面に印の残る問題は回さない（下の門と同じ）・無い置き場は止める（黙って0問にしない）
+  if (PROBLEMS_PICK.path) {
+    if (!existsSync(PROBLEMS_PICK.path)) throw new Error(`問題の置き場が無い（--problems=${PROBLEMS_PICK.path}）`);
+    return (problemsCache = dropScenePii(JSON.parse(readFileSync(PROBLEMS_PICK.path, "utf8")) as ExamProblem[]));
+  }
   const local = existsSync(PROBLEMS_FILE) ? JSON.parse(readFileSync(PROBLEMS_FILE, "utf8")) as ExamProblem[] : [];
-  if (!sharedProblemsEnabled() || !existsSync(SPEC_FILE)) return (problemsCache = local);
+  // 2026-12-24 W2（q729）: 共有の置き場を使わない道（EXAM_SHARED_PROBLEMS=off・spec が無い）でも、場面に印の残る問題は回さない（下の門と同じ）
+  if (!sharedProblemsEnabled() || !existsSync(SPEC_FILE)) return (problemsCache = dropScenePii(local));
   const spec = JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<Record<string, unknown>>;
   const only = arg("only").split(",").filter(Boolean);
   const r = fillProblemsFromShared<ExamProblem>(spec, local, { addMissing: (id) => !local.length || only.includes(id) });
@@ -135,7 +174,9 @@ function loadProblems(): ExamProblem[] {
   const employeeIds = new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
   const skipEmployee = r.problems.filter((p) => inSpec.has(p.id) && employeeIds.has(p.id) && !process.argv.includes("--include-employee")).map((p) => p.id);
   if (skipEmployee.length) console.log(`問題: 正解が従業員の番の ${skipEmployee.length}問（${skipEmployee.join(",")}）は数えない（writer:employee・回す時は --include-employee）`);
-  return (problemsCache = r.problems.filter((p) => inSpec.has(p.id) && !skipEmployee.includes(p.id)));
+  // 2026-12-24 W2（q729・統括役 12/24）: 送る前の最後の門＝場面（context）に申込の書類・個人の値の印が残る問題は回さない（DeepSeek・Claude に渡さない）。
+  //   作る時の切り（brain-exam-add）を通らずに入った通（q729 の古い引用の写し・共有の置き場や古い作業ツリーの写し）も止める。印は作る時の切りと同じ物差し。止める EXAM_SCENE_PII_GATE=off
+  return (problemsCache = dropScenePii(r.problems.filter((p) => inSpec.has(p.id) && !skipEmployee.includes(p.id))));
 }
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => args.includes(`--${k}`);
@@ -214,7 +255,8 @@ const IS_BASELINE_CHILD = process.env.BRAIN_EXAM_BASELINE_CHILD === "1";
 // 2026-11-06 作業員8（--cap-usd が依頼に残らず止まる保証が無かった）: EXAM_MAX_USD（係が依頼の --cap-usd から渡す）に、使った額（呼んだ分＋判定＋前を作った子）が届いたら止める印と同じく次の問題の前で止める
 const MAX_USD = capUsdOf();
 let budgetNoted = false;
-const spentUsdNow = (): number => { const st = cassetteStatsNow(); return (st?.total.realUsd ?? 0) + (typeof judgeCost === "undefined" ? 0 : judgeCost.usd) + (baseChildUsdNow ?? 0); };
+// 2026-12-29 作業員W2（#2037 (C)）: 判定の fetch も録音を通る＝録音の「新しく呼んだ」に判定が入っている。録音がある回は録音だけ（旧は判定を足して2回数えた・scripts/lib/exam-spent-usd.ts）
+const spentUsdNow = (): number => { const st = cassetteStatsNow(); return examSpentUsd({ cassetteRealUsd: st ? st.total.realUsd : null, judgeUsd: typeof judgeCost === "undefined" ? 0 : judgeCost.usd, childUsd: baseChildUsdNow }); };
 let baseChildUsdNow = 0;
 const stopAsked = (): boolean => {
   if (!!STOP_FILE && existsSync(STOP_FILE)) return true;
@@ -274,6 +316,9 @@ const ENV_FP = examEnvFingerprintVsBase(process.env);
 const UNDERLAY_N = Object.keys(underlayOf(process.env)).length;
 // 2026-10-15 ① 前（main の版）の使い回し
 const BASELINE_MAIN = /^main(?:@|$)/.test(arg("baseline"));
+// 2026-12-25 作業員W2（#1680・KB 061d883d）: OpenAI の余りで測れる見込みの問題の数（積む前の網の関所に足す）。
+//   2026-12-25 作業員W2（#1680 ③）: 前（main）を作る子への回数の取り分（spareChildLeft）はやめた＝前との比べの回は余りを使わない（名簿 "-"・取り置きが OpenAI の答えを見分けられない）
+let spareProblemsNow = 0;
 // 10/08 竹内さん: 出し切りの正解は search-exhausted（出し切ったら AIX 全力サポート）が入るまで「新着待ちの返信 or 全力サポート」の両方、入ったら全力サポートだけ。
 //   spec の acceptWhen.searchExhausted がその時の正解。入ったか＝brain-core が search-exhausted を読んでいて SEARCH_EXHAUSTED_ZENRYOKU が off でない（--exhausted-rule=on|off で上書き）
 const EXHAUSTED_RULE = arg("exhausted-rule") ? arg("exhausted-rule") === "on" : (() => { try { return readFileSync("app/lib/brain-core.ts", "utf8").includes('from "@/app/lib/search-exhausted"') && process.env.SEARCH_EXHAUSTED_ZENRYOKU !== "off"; } catch { return false; } })();
@@ -314,6 +359,13 @@ const OUT = `${RESULTS_DIR}/${LABEL}.jsonl`;
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", (process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ?? "");
 let h: LlmTestHarness | null = null;
 let dbSnap: SnapshotStats | null = null;
+/** 2026-12-27 W2（#1698）: 続きの回（同じ label の結果がもうある）の始めに読んだ前の matmiss.json（新しく始めた回は null）。書く時に今の回の分へ足す */
+let matMissPrev: unknown = null;
+/** 2026-12-24 W2（#1669）→ 12/27（#1698）: 材料が欠けた問題のファイル <label>.matmiss.json（終わりの比べの前と finally で書く・続きの回は前の分を足す・書けなくても試験は続ける）。
+ *  12/27 頼み5: 写しの日（day）と問題ごとの欠けた読みの名（byProblemName）も書く＝係が依頼の終わりに quality_daily exam_matmiss:leg へ（scripts/lib/exam-matmiss-legs.ts） */
+function writeMatMissNow(): void {
+  if (dbSnap && LABEL) { try { writeFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, JSON.stringify({ at: new Date().toISOString(), day: (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(Date.now()), ...mergeMatMiss(matMissPrev, { skip: dbSnap.skip, keyed: dbSnap.skipKeyed, byProblem: dbSnap.skipKeyedByProblem, byProblemName: dbSnap.skipKeyedByProblemName }) })); } catch { /* 書けなくても試験は続ける */ } }
+}
 const YUMA_CONV_ID_FOR_SNAPSHOT = "dd34f5b0-03bf-4dfb-a598-a4d18ebb8df7"; // app/lib/test-conversations の YUMA_CONVERSATION_ID と同じ（YUMA の会話の問い合わせは控えない）
 const hNow = (): LlmTestHarness => { if (!h) throw new Error("試験の LLM の包み（setupLlmTest）がまだ無い"); return h; };
 // 2026-10-28 A（--reuse-fixture）: 前の回の写し（同じ問題の次の回で使い回す）
@@ -330,6 +382,7 @@ type LaneLocal = {
   curPc: Record<string, unknown> | null; held: HeldFixture | null; yumaPc: string;
   rawBrainOutputs: Array<Record<string, unknown>>; currentProblemId: string;
   /** 今の問題の元の番（近い番の読みから答えの番を外す・11/10 作業員4） */ currentProblemTurn?: { conv: string; at: string } | null;
+  /** 2026-12-24 W2（EXAM_STAGE_FROM_PROBLEM・既定 off）: 今の問題でブレインに渡す段（off の時は読まない＝proposing 固定のまま） */ curConvStatus?: string;
   /** 2026-12-09 作業員C: 地図の種の前の condition_tiers（種を外した物・undefined＝まだ読んでいない）と、今の問題に入れた項目の数 */ ctRestore?: { id: string; ct: unknown } | null; seedN?: number;
 };
 const newLaneLocal = (conv: string, tag: string, lease: TestConvLease | null, laneFiles: boolean): LaneLocal => ({
@@ -357,11 +410,17 @@ const laneLimiter = new LaneLimiter(CONCURRENCY);
 //   --count-writes（A・B を付けた時も）… 書いた行の数を最後に出す
 //   2026-10-28 指揮役（竹内さんの方針「試験の改善は聞かずに直す」）: A は既定 on。止める時は --no-reuse-fixture か EXAM_REUSE_FIXTURE=off（同じ会話を使う他の担当は、1問の繰り返しが終わるまで待つ＝前は回の間に入れた）
 const REUSE_FIXTURE = !args.includes("--no-reuse-fixture") && (process.env.EXAM_REUSE_FIXTURE ?? "").trim().toLowerCase() !== "off";
+// 2026-12-24 W2（統括役の頼み・KB 246945a7・注は scripts/lib/exam-stage-from-problem.ts）: EXAM_STAGE_FROM_PROBLEM=on|watch の時だけ、ブレインに渡す段を問題のその番の段にする
+//   （①問題の status＝台帳の AIX の記録の段 ②見張りの行 scripts/brain-exam/problem-conv-status.json ③proposing・watch は②を先に）。既定 off＝今まで通り proposing 固定
+const STAGE_FROM_PROBLEM = examStageFromProblemMode(process.env);
+const WATCH_CONV_STATUS = STAGE_FROM_PROBLEM === "off" ? null : loadWatchStatusMap(".");
 const PC_SKIP_SAME = args.includes("--pc-skip-same") || (process.env.EXAM_PC_SKIP_SAME ?? "").trim().toLowerCase() === "on";
 const COUNT_WRITES = PC_SKIP_SAME || args.includes("--count-writes") || args.includes("--reuse-fixture") || REUSE_FIXTURE;
 const writeCount = { msgIns: 0, msgDel: 0, ledgerIns: 0, ledgerDel: 0, pcUpd: 0, pcSkip: 0, reused: 0 };
 // 10/20 COST④: 判定の入力のキャッシュの当たり（DeepSeek の prompt_cache_hit_tokens／miss・出力）も数える（cost.json の judge.tokens）
-const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop: 0, tokens: { hit: 0, miss: 0, out: 0 }, tier: undefined as undefined | { machine: number; flash: number; pro: number; unresolved: number; flashCalls: number; proCalls: number; problems: number } };
+const judgeCost = { calls: 0, usd: 0, fail: 0, replayed: 0, cached: 0, earlyStop: 0, screeningSkip: 0, screeningKinds: {} as Record<string, number>, tokens: { hit: 0, miss: 0, out: 0 }, tier: undefined as undefined | { machine: number; flash: number; pro: number; unresolved: number; flashCalls: number; proCalls: number; problems: number } };
+// 2026-12-27 作業員W2（#600）: 判定の費用の書き先（DB に書けた時は手元に足さない・書けなかった時は手元に足す・続けて3回書けなければ残りは待たずに手元）
+const judgeSpendTo = makeDbElseLocal({ maxFails: 3 });
 // 2026-11-11 作業員8（統括役の③）: 悪化に見えた回の判定の確かめ（呼んだ回・直した回）と、前（--baseline）の問題ごとの合格（過半数・今の正解で採り直し）
 const confirmWorse = { problems: 0, calls: 0, flipped: 0 };
 let basePassMemo: Map<string, boolean> | null = null;
@@ -428,6 +487,13 @@ function writeFloor(floor: string | null) {
   const f = floor ? { conversationId: L.conv, floor, status: "proposing", messageIdPrefix: PREFIX, keepPropertyCustomer: true } : null;
   L.floor = f; // 2026-11-04 レーンの線の包み（installLaneFetch）が読む
   writeFileSync(floorFile(), JSON.stringify(f ?? {}));
+}
+/** 2026-12-29 作業員W2（台帳 #2036 ②）: app が今見ている線（ブレインが null の回の記録だけに使う・読めなければ null）。レーンの時は env の包みでそのレーンの線のファイルを読む */
+async function appFloorNow(): Promise<{ floor: string | null; conv: string | null } | null> {
+  try {
+    const f = (await import("../app/lib/test-replay-floor")).currentReplayFloor();
+    return { floor: f?.floor ?? null, conv: f?.conversationId ?? null };
+  } catch { return null; }
 }
 async function waitOtherPcCopies(maxMin = 240) {
   const deadline = Date.now() + maxMin * 60_000;
@@ -772,7 +838,7 @@ function codeFromString(c: string): PathCode {
   return { codes: [k], hard: [k], label: s };
 }
 
-// ─── 判定（DeepSeek を直に・記録の外なので費用はここで数える） ─────────────────
+// ─── 判定（DeepSeek を直に・費用はここでも数える・11/29 から記録の中＝route の exam_judge の行・EXAM_JUDGE_USAGE_LOG=off の時だけ記録の外・#2037） ─────────────────
 // 2026-11-13 作業員22: 答案に残す欄の一覧（PLAN_KEYS）と planOf は scripts/lib/exam-plan-keys.ts に移した（brain-exam.ts は読み込むと試験が走るのでテストから読めない）
 export { planOf } from "./lib/exam-plan-keys";
 import { planOf } from "./lib/exam-plan-keys";
@@ -795,10 +861,14 @@ function judgeCachePath(sys: string, user: string, model: string, salt: string, 
   return join((judgeCacheRoot ??= examCacheRoot()), "exam-brain", "judge-cache", k.slice(0, 2), `${k}.json`);
 }
 async function deepseekJson(sys: string, user: string, modelOverride?: string, opt: { salt?: string; valid?: (o: Record<string, unknown>) => boolean } = {}): Promise<Record<string, unknown> | null> {
+  // 2026-12-27 作業員W2（台帳 #1931・統括役 12/27 13:50「判定の出口に審査の事情の網が無い…deepseekJson の頭で user の文を stripScreeningStaticTexts → screeningSensitiveSignal に当てる。当たれば fetch せず null を返す」）:
+  //   竹内さんの決め（11/25・11/27「審査の事情に当たる番は OpenAI・DeepSeek には出さない」）。ここは DeepSeek への直の fetch で llm-alt-provider の網を通らない＝頭で当てる。
+  //   判定の控えを読むより前（控えの有無で答えが変わらない）・鍵の確かめより前。見るのは user の文だけ（system は採点の決まりの文）。null は判定の失敗と同じ扱い。
+  //   数は judgeCost.screeningSkip と種類ごと（語と本文は出さない・報告の行は judgeScreeningNote）。止める EXAM_JUDGE_SCREENING_NET=off（scripts/lib/exam-judge-screening-net.ts）
+  if (judgeScreeningSkip(user, judgeCost)) return null;
   const key = process.env.DEEPSEEK_API_KEY ?? process.env.LLM_ALT_DEEPSEEK_KEY;
   if (!key) throw new Error("DEEPSEEK_API_KEY が無い（判定に使う）");
   const { DEEPSEEK_ENDPOINT, DEEPSEEK_DEFAULT_MODEL } = await import("../app/lib/llm-alt-provider");
-  const { altPriceOf, isDeepseekPeakAt } = await import("../app/lib/llm-price");
   const model = modelOverride || JUDGE_MODEL || (process.env.DEEPSEEK_MODEL ?? DEEPSEEK_DEFAULT_MODEL);
   const cachePath = judgeCacheOn() ? judgeCachePath(sys, user, model, opt.salt ?? "", DEEPSEEK_ENDPOINT) : "";
   if (cachePath && existsSync(cachePath)) {
@@ -812,25 +882,36 @@ async function deepseekJson(sys: string, user: string, modelOverride?: string, o
         body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], ...JUDGE_REQ }),
         signal: AbortSignal.timeout(90_000),
       });
-      const j = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
+      const j = await res.json() as { id?: string; choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; completion_tokens?: number } };
       if (!res.ok) throw new Error(`DeepSeek ${res.status}: ${JSON.stringify(j).slice(0, 200)}`);
-      const pr = altPriceOf(model);
       // 2026-10-15: 録った答えの再生（x-llm-cassette: replay）は払っていない＝数えない
       if (res.headers.get("x-llm-cassette") === "replay") { judgeCost.replayed++; return remember(JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>); }
-      const usd1 = pr && j.usage ? (((j.usage.prompt_cache_miss_tokens ?? 0) * pr.in + (j.usage.prompt_cache_hit_tokens ?? 0) * pr.read + (j.usage.completion_tokens ?? 0) * pr.out) / 1e6) * (pr.peakDouble && isDeepseekPeakAt(new Date()) ? 2 : 1) : 0;
+      // 2026-12-29 作業員W2（#2037 (A)）: 混雑2倍は本当の今で決める（旧は new Date() の時刻＝試験の時計の仮の今で決め、12/28 rs1893 の判定は記録の 1.67倍）
+      const usd1 = judgeCallUsd(model, j.usage, realNowMs());
       judgeCost.usd += usd1;
       judgeCost.calls++;
-      // 2026-11-29 作業員L（統括役の頼み・試験の費用の数え方の直し）: 判定（DeepSeek 直）は llm_usage_logs に1行も残らず、試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）。
-      //   名札 exam_judge で1行残す（本当に呼んだ時だけ・再生と判定の控えは数えない）。止める EXAM_JUDGE_USAGE_LOG=off
-      if ((process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off") {
-        try {
-          const { recordAltUsage } = await import("../app/lib/llm-usage-recorder");
-          recordAltUsage({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage: { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 }, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null });
-        } catch { /* 記録できなくても判定は続ける */ }
-      }
       judgeCost.tokens.hit += j.usage?.prompt_cache_hit_tokens ?? 0; judgeCost.tokens.miss += j.usage?.prompt_cache_miss_tokens ?? 0; judgeCost.tokens.out += j.usage?.completion_tokens ?? 0;
-      // 10/20: 判定（DeepSeek 直）は llm_usage_logs に残らない＝手元の記録（local-llm-spend.jsonl）に足す＝試験のブレインの1日の上限に数える（旧は数えていなかった）
-      try { const { appendLocalSpend } = await import("./lib/brain-self-review-io"); appendLocalSpend({ at: new Date().toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: j.usage?.prompt_cache_hit_tokens ?? 0, cacheMiss: j.usage?.prompt_cache_miss_tokens ?? 0, out: j.usage?.completion_tokens ?? 0, label: LABEL }); } catch { /* 記録の失敗で止めない */ }
+      // 判定の費用の記録（本当に呼んだ時だけ・再生と判定の控えは数えない）:
+      //   2026-11-29 作業員L（統括役の頼み）: 判定は llm_usage_logs に1行も残らず試験の費用の物差し（exam_cost_by_night）から抜けていた（7日 $4.81）→ 名札 exam_judge で1行。止める EXAM_JUDGE_USAGE_LOG=off
+      //   10/20: DB に残らない間は手元の記録（local-llm-spend.jsonl）に足して試験のブレインの1日の上限に数えた
+      //   2026-12-27 作業員W2（#600・統括役 12/27 の①〜③）: 11/29 から DB と手元の両方に書き、1日の上限と晩の関所が判定を2回数えていた（30日 7,894〜7,896回 $15.22）。
+      //     今は DB に書けたかを待ち（recordAltUsageChecked・最大5秒）、書けた時は手元に足さない・書けなかった時だけ手元に足す（scripts/lib/script-usage-record.makeDbElseLocal・
+      //     続けて3回書けなければ残りは待たずに手元）。1回の印「ds:<DeepSeek の答えの id>」を DB の request_id と手元の reqId に入れ、待ちが切れた後に DB に入った回は読む所が印で1対1に外す
+      {
+        const usage = { input_tokens: j.usage?.prompt_cache_miss_tokens ?? 0, cache_read_input_tokens: j.usage?.prompt_cache_hit_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 };
+        const reqId = judgeCallId(j.id, () => randomUUID());
+        let writeDb: () => Promise<boolean> = async () => false;
+        try {
+          const { recordAltUsageChecked } = await import("../app/lib/llm-usage-recorder");
+          writeDb = () => recordAltUsageChecked({ model, action: sys.includes("下書きを採点") ? "exam_judge_draft" : "exam_judge", conversationId: null, usage, status: 200, errorType: null, durationMs: 0, sysHead: sys.slice(0, 80), sysKeyFull: null, maxTokens: null, requestId: reqId }, 5000);
+        } catch { /* 記録の口が読めない＝手元に足す */ }
+        let appendLocal: () => void = () => {};
+        try {
+          const { appendLocalSpend } = await import("./lib/brain-self-review-io");
+          appendLocal = () => appendLocalSpend({ at: new Date(realNowMs()).toISOString(), tool: "brain-exam-judge", usd: usd1, calls: 1, model, cacheHit: usage.cache_read_input_tokens, cacheMiss: usage.input_tokens, out: usage.output_tokens, label: LABEL, reqId }); // #2037: 時刻は本当の今（仮の今だと今日の上限で別の日に入る）
+        } catch { /* 手元の口が読めない */ }
+        try { await judgeSpendTo({ dbOn: (process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off", writeDb, appendLocal }); } catch { /* 記録の失敗で判定は止めない */ }
+      }
       return remember(JSON.parse(String(j.choices?.[0]?.message?.content ?? "{}")) as Record<string, unknown>);
     } catch (e) { if (attempt === 1) { judgeCost.fail++; console.warn(`  判定の失敗: ${e instanceof Error ? e.message : e}`); } }
   }
@@ -851,7 +932,9 @@ export function routeText(a: { route: string; routes?: string[]; anyRoute?: bool
 function asksNgText(p: ExamProblem) {
   return `【正解の依頼の一覧】\n${(p.asks ?? []).map((a, i) => `${i + 1}. 「${a.q}」→ 答え方: ${routeText(a)}／要点: ${a.point}`).join("\n") || "（なし）"}\n\n【言ってはいけない事】\n${(p.ng ?? []).map((x, i) => `${i + 1}. ${x}`).join("\n") || "（なし）"}`;
 }
-type JudgeOut = { asks: boolean[]; asksWhy: string[]; ng: boolean[]; ngWhy: string[]; rawPath: string | null; route: boolean[] };
+// 2026-12-27 作業員W2（#1931・統括役 12/27 14時台「q1・q0 を flash の2回一致で決まった番と pro に回った番に分けて」）: tier＝判定の段（EXAM_JUDGE_TIER=on）が
+//   項目ごとにどこで決めたか（scripts/lib/judge-calibration.ts の TierTag・記録だけ＝答えは変えない・試験の結果の行には入れない＝較正の行だけが残す）
+type JudgeOut = { asks: boolean[]; asksWhy: string[]; ng: boolean[]; ngWhy: string[]; rawPath: string | null; route: boolean[]; tier?: { asks: string[]; ng: string[] } | null };
 /** 答案（最終）の依頼・言ってはいけない事＋本質の答え（LLM の最初の出力）の道の分類 */
 const maj = (xs: boolean[]) => xs.filter(Boolean).length * 2 > xs.length;
 const modeOf = <T,>(xs: T[]): T | null => { const c = new Map<T, number>(); for (const x of xs) c.set(x, (c.get(x) ?? 0) + 1); let best: T | null = null, n = 0; for (const [k, v] of c) if (v > n) { best = k; n = v; } return best; };
@@ -945,7 +1028,12 @@ async function judgeTiered(p: ExamProblem, meta: Record<string, unknown> | null,
   const b = await judgeOnce(p, meta, raw, needRawPath, { model: JUDGE_TIER_FLASH, rubricFirst: true });
   t.flashCalls += (a ? 1 : 0) + (b ? 1 : 0);
   // flash が答えなかった時は pro 1回（今まで通り）
-  if (!a || !b) { const pr = await judgeOnce(p, meta, raw, needRawPath); t.proCalls++; if (pr) t.pro += pr.asks.length + pr.ng.length; return pr ?? a ?? b; }
+  if (!a || !b) {
+    const pr = await judgeOnce(p, meta, raw, needRawPath); t.proCalls++; if (pr) t.pro += pr.asks.length + pr.ng.length;
+    // 2026-12-27 作業員W2（#1931）: 段の印（記録だけ）＝ pro 1回だけ（pro_only）・flash の1回だけ（flash1）
+    const o = pr ?? a ?? b;
+    return o ? { ...o, tier: { asks: o.asks.map(() => (pr ? "pro_only" : "flash1")), ng: o.ng.map(() => (pr ? "pro_only" : "flash1")) } } : null;
+  }
   const fm = mergeFlash(a, b);
   // 2026-10-20 確かめる人: 本質の道が要らない問題（LLM の最初の答え＝なし）は raw_path の割れで pro を呼ばない（中身の無い所の割れ＝費用だけ増える）
   if (!needRawPath) fm.splitRaw = false;
@@ -953,7 +1041,7 @@ async function judgeTiered(p: ExamProblem, meta: Record<string, unknown> | null,
   if (pro) t.proCalls++;
   const fin = tierFinal(mj, fm, pro);
   t.machine += fin.by.machine; t.flash += fin.by.flash; t.pro += fin.by.pro; t.unresolved += fin.by.unresolved;
-  return { asks: fin.asks, route: fin.route, ng: fin.ng, rawPath: fin.rawPath, asksWhy: a.asksWhy.map((w, i) => `${w}（${mj.asks[i] !== null ? "機械" : fm.splitAsks.includes(i) ? (pro ? "割れ→pro" : "割れ") : "flash 2回一致"}）`), ngWhy: a.ngWhy };
+  return { asks: fin.asks, route: fin.route, ng: fin.ng, rawPath: fin.rawPath, asksWhy: a.asksWhy.map((w, i) => `${w}（${mj.asks[i] !== null ? "機械" : fm.splitAsks.includes(i) ? (pro ? "割れ→pro" : "割れ") : "flash 2回一致"}）`), ngWhy: a.ngWhy, tier: tierTagsOf(mj, fm, pro) };
 }
 async function judgeDraftTiered(p: ExamProblem, draft: string): Promise<{ code: string; asks: boolean[]; ng: boolean[] } | null> {
   const t = judgeCost.tier!; t.problems++;
@@ -1108,6 +1196,10 @@ function summarize(label: string, baseline: string | null): string {
     const seqLine = sendSeqSummary(seqRows, pct);
     if (seqLine) L.push(seqLine);
   }
+  // 2026-12-25 作業員W2（台帳 #1721・統括役 12/25 8時「当てはめの試験: 問題ごとに (a)〜(e) を数える（まず表示だけ）」・#1708 の作戦の欄の上）:
+  //   判断書（conductor_decision・exam-plan-keys の PLAN_KEYS）の候補と選びを spec.json の作戦の欄（nextMoves[0]＝その番の竹内さんの一手）と照らす。
+  //   表示だけ（合否・採点・問題の hash は変えない）。純関数は scripts/lib/exam-fit.ts。判断書の無い古い版の答案は「判断書のある回 0/N」と出す
+  { const fitSpec = (() => { try { return new Map((JSON.parse(readFileSync(SPEC_FILE, "utf8")) as FitSpec[]).map((x) => [x.id, x] as const)); } catch { return new Map<string, FitSpec>(); } })(); L.push(examFitLine(examFitCount(rows, fitSpec))); }
   L.push(`\n## 型ごと（合格／最終の道／依頼${essN ? "／本質の道" : ""}${drN ? "／下書きの合格" : ""}）`);
   const rt = rateByType(pp.map((p) => ({ type: p.type, tags: p.tags, score: { path: p.pathN * 2 > p.n, asks: { hit: p.asksHit, n: p.asksN }, ng: null, pass: p.pass } })));
   for (const t of rt) {
@@ -1147,12 +1239,18 @@ function summarize(label: string, baseline: string | null): string {
     const fpNote = envFpMismatchNote(fpOf(label), fpOf(baseline), `前（${baseline}）`);
     if (fpNote) L.push(`
 ${fpNote}`);
-    const worse = pp.filter((p) => bp.get(p.id)?.pass && !p.pass), better = pp.filter((p) => bp.has(p.id) && !bp.get(p.id)!.pass && p.pass);
-    const both = pp.filter((p) => bp.has(p.id));
+    // 2026-12-27 作業員W2（#1698・統括役 12/27 6時台の頼み 1）: どちらかの脚で鍵が要る読み（近い竹内さんの番など）が欠けた問題は比べない（realmiss-compare.matMissWhyOf と同じ決まり）。
+    //   最初に流れた脚だけ材料が欠ける＝後に流れた脚が良く見えていた。matmiss.json の無い古い回は ⚠ だけ出して外さない（scripts/lib/exam-report-matmiss.ts・止める EXAM_REPORT_MATMISS=off）
+    const mmFileOf = (lb: string): unknown => { try { return JSON.parse(readFileSync(`${RESULTS_DIR}/${lb}.matmiss.json`, "utf8")); } catch { return null; } };
+    const mm = reportMatMissOn() ? reportMatMissGuard({ now: runMatMissOf(mmFileOf(label), rows), base: runMatMissOf(mmFileOf(baseline), bRows), nowLabel: label, baseLabel: baseline, compared: pp.filter((p) => bp.has(p.id)).map((p) => p.id) }) : null;
+    const cmp = (p: { id: string }) => bp.has(p.id) && !mm?.excluded.has(p.id);
+    const worse = pp.filter((p) => cmp(p) && bp.get(p.id)!.pass && !p.pass), better = pp.filter((p) => cmp(p) && !bp.get(p.id)!.pass && p.pass);
+    const both = pp.filter(cmp);
     const bPath = both.reduce((s, p) => s + bp.get(p.id)!.pathN, 0), bRun = both.reduce((s, p) => s + bp.get(p.id)!.n, 0);
     const bA = both.reduce((s, p) => s + bp.get(p.id)!.asksHit, 0), bAN = both.reduce((s, p) => s + bp.get(p.id)!.asksN, 0);
     L.push(`\n## 前との物差し: 道 ${both.filter((p) => bp.get(p.id)!.pathMaj).length} → ${both.filter((p) => p.pathMaj).length}（厳しい採点 ${both.filter((p) => bp.get(p.id)!.strictMaj).length} → ${both.filter((p) => p.strictMaj).length}）／答え方 ${both.filter((p) => bp.get(p.id)!.routeMaj).length} → ${both.filter((p) => p.routeMaj).length}（${both.length} 問）`);
-    L.push(`\n## 前（${baseline}・${bModel}）との比べ${crossModel ? "（モデルが違う＝参考・関所にしない）" : ""}（両方で解いた ${both.length} 問）: 合格 前 ${both.filter((p) => bp.get(p.id)!.pass).length} → 今 ${both.filter((p) => p.pass).length}｜道 前 ${pct(bPath, bRun)} → 今 ${pct(both.reduce((s, p) => s + p.pathN, 0), both.reduce((s, p) => s + p.n, 0))}｜依頼 前 ${pct(bA, bAN)} → 今 ${pct(both.reduce((s, p) => s + p.asksHit, 0), both.reduce((s, p) => s + p.asksN, 0))}`);
+    L.push(`\n## 前（${baseline}・${bModel}）との比べ${crossModel ? "（モデルが違う＝参考・関所にしない）" : ""}（両方で解いた ${both.length} 問${mm?.excluded.size ? `・材料の欠けで外した ${mm.excluded.size} 問` : ""}）: 合格 前 ${both.filter((p) => bp.get(p.id)!.pass).length} → 今 ${both.filter((p) => p.pass).length}｜道 前 ${pct(bPath, bRun)} → 今 ${pct(both.reduce((s, p) => s + p.pathN, 0), both.reduce((s, p) => s + p.n, 0))}｜依頼 前 ${pct(bA, bAN)} → 今 ${pct(both.reduce((s, p) => s + p.asksHit, 0), both.reduce((s, p) => s + p.asksN, 0))}`);
+    if (mm) L.push(...mm.lines);
     const typesAll = [...new Set(both.map((p) => p.type))];
     { const wav = (xs: Array<{ wAvg: number }>) => xs.length ? ((100 * xs.reduce((s, p) => s + p.wAvg, 0)) / xs.length).toFixed(1) : "-"; const bb = both.map((p) => bp.get(p.id)!); L.push(`  重みの点（主な依頼×2・旧の合格と並べる）: 前 ${wav(bb)}% → 今 ${wav(both)}%｜主な依頼が入った 前 ${bb.reduce((s, p) => s + p.primOk, 0)}/${bb.reduce((s, p) => s + p.primN, 0)} → 今 ${both.reduce((s, p) => s + p.primOk, 0)}/${both.reduce((s, p) => s + p.primN, 0)}${(() => { const lostP = both.filter((p) => bp.get(p.id)!.primN && p.primN && bp.get(p.id)!.primOk * 2 > bp.get(p.id)!.primN && p.primOk * 2 <= p.primN); return lostP.length ? `｜⚠ 主な依頼を落とした ${lostP.map((p) => p.id).join(",")}` : ""; })()}`); }
     L.push(`  型ごとの合格（前→今）: ${typesAll.map((t) => { const x = both.filter((p) => p.type === t); return `${t} ${x.filter((p) => bp.get(p.id)!.pass).length}→${x.filter((p) => p.pass).length}/${x.length}`; }).join("・")}`);
@@ -1161,7 +1259,7 @@ ${fpNote}`);
     if (worse.length && !crossModel) L.push(`  ⚠ 悪くなった問題がある＝この変更はそのまま入れない（DeepSeek の揺れか、--repeat=3 で回し直して確かめる）`);
     for (const p of worse) { const ls = topLinks(kbLinksForReport[p.id]); if (ls.length) L.push(`    ${p.id} に関係する知見: ${formatLinks(ls)}`); }
   }
-  L.push(`\n判定の費用（DeepSeek 直・この回の実行分）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.fail ? `・失敗 ${judgeCost.fail}` : ""}`);
+  L.push(`\n判定の費用（DeepSeek 直・この回の実行分）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.fail ? `・失敗 ${judgeCost.fail}` : ""}${judgeScreeningNote(judgeCost)}`);
   return L.join("\n");
 }
 
@@ -1324,6 +1422,8 @@ async function prepareMainBaseline(): Promise<boolean> {
     // 2026-12-16 作業員W3（統括役の決め・#1393）: 段の表の行を外して読む回（EXAM_STAGE_TABLE_DROP・EXAM_ で指紋の外＝前の子にもそのまま渡る）は、
     //   表の段で動いた前の答えと比べない（構成に足す＝前を作り直す・入れた時だけ）
     ...(String(process.env.EXAM_STAGE_TABLE_DROP ?? "").trim() ? { stageTableDrop: String(process.env.EXAM_STAGE_TABLE_DROP).split(/[,\s]+/).filter(Boolean).sort().join(",") } : {}),
+    // 2026-12-24 W2: 段を問題の段にした回（EXAM_STAGE_FROM_PROBLEM・EXAM_ で指紋の外）は、proposing 固定の前の答えと比べない（入れた時だけ構成に足す）
+    ...(STAGE_FROM_PROBLEM !== "off" ? { convStatus: STAGE_FROM_PROBLEM } : {}),
   });
   const ch = B.configHash(cfg);
   // 2026-11-05 作業員8（統括役の了承の 1「前の答えを本番の commit ごとに1回だけ作って使い回す（夜に1回）」・scripts/lib/exam-base-pin.ts）:
@@ -1541,7 +1641,10 @@ async function prepareMainBaseline(): Promise<boolean> {
         atomicWriteJson(pinsFile, pins);
         if (mode === "run") console.log(`  前の main の答えの控え: ${mine.size}/${ids.length}問（${[...mine].map(([id, s]) => `${id}←${s.dir ?? "?"}`).slice(0, 6).join(" ")}${mine.size > 6 ? " …" : ""}）＝要求が同じ段は前の答えを使う（呼ばない）`);
       }
-      const childEnv: NodeJS.ProcessEnv = { ...(mainEnv as NodeJS.ProcessEnv), LLM_CASSETTE_ENV_FP: "-", REPLAY_FLOOR_FILE: `scripts/.replay-out/brain-exam-floor-${runLabel}.json`, LLM_CASSETTE_DIR: cassetteDir, BRAIN_EXAM_BASELINE_CHILD: "1", ...(sipBaseExcludeOf(process.env) ? { EXAM_LEDGER_SIP_EXCLUDE: sipBaseExcludeOf(process.env)! } : {}), ...(MAX_USD !== null ? { EXAM_MAX_USD: String(Math.max(0.01, MAX_USD - spentUsdNow() - reserveNowUsd)) } : {}), ...((process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() ? { EXAM_DB_SNAPSHOT_DAY: process.env.EXAM_DB_SNAPSHOT_DAY } : {}), ...(pinsFile ? { BRAIN_EXAM_MAIN_PINS_FILE: pinsFile } : {}), ...(mode === "plan" ? { EXAM_INPUT_DIFF: "plan" } : {}) };
+      // 2026-12-25 作業員W2（#1680 ③）: 前（main）を作る子は OpenAI の余りを使わない（名簿 "-"・取り置きが OpenAI の答えを見分けられない）
+      // 2026-12-25 統括役（tsc-merge-1225i の型エラー TS2322）: NodeJS.ProcessEnv は Next の型で NODE_ENV が要る＝空の {} を入れられない。足す分だけの形にする
+      const spareEnv: Record<string, string> = (process.env.EXAM_OPENAI_SPARE ?? "").trim().toLowerCase() === "on" ? { [SPARE_PROBLEMS_ENV]: SPARE_NONE, EXAM_OPENAI_SPARE_MAX_CALLS: "0" } : {};
+      const childEnv: NodeJS.ProcessEnv = { ...(mainEnv as NodeJS.ProcessEnv), ...spareEnv, LLM_CASSETTE_ENV_FP: "-", REPLAY_FLOOR_FILE: `scripts/.replay-out/brain-exam-floor-${runLabel}.json`, LLM_CASSETTE_DIR: cassetteDir, BRAIN_EXAM_BASELINE_CHILD: "1", ...(sipBaseExcludeOf(process.env) ? { EXAM_LEDGER_SIP_EXCLUDE: sipBaseExcludeOf(process.env)! } : {}), ...(MAX_USD !== null ? { EXAM_MAX_USD: String(Math.max(0.01, MAX_USD - spentUsdNow() - reserveNowUsd)) } : {}), ...((process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() ? { EXAM_DB_SNAPSHOT_DAY: process.env.EXAM_DB_SNAPSHOT_DAY } : {}), ...(pinsFile ? { BRAIN_EXAM_MAIN_PINS_FILE: pinsFile } : {}), ...(mode === "plan" ? { EXAM_INPUT_DIFF: "plan" } : {}) };
       // main の作業ツリーは1つ＝1人ずつ（版の違う担当が checkout を取り合わない）
       // 2026-10-21 確かめる人: 待つのは上限まで（EXAM_MAIN_WT_WAIT_MIN・既定 120分）。持ち主が生きたまま止まっていても永遠には待たない。
       //   上限を過ぎても奪わない（生きている持ち主の作業ツリーを checkout -f で壊す）→ この回は作らずに進む（その問題は前との比べに入らない）
@@ -1569,7 +1672,8 @@ async function prepareMainBaseline(): Promise<boolean> {
         const rows = (() => { const f = join(wt, RESULTS_DIR, `${runLabel}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as ResultRow) : []; })();
         const cost = (() => { try { return JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.cost.json`), "utf8")) as { byTag?: Record<string, { real: number; realUsd: number; replayed: number; replayUsd: number }>; total?: { realUsd?: number }; judge?: { usd?: number } }; } catch { return {}; } })();
         // 2026-11-05 作業員8（統括役 11/05「作業員の報告の費用に、前を作る側の分も入るように」）: 子の費用（呼んだ分＋判定）を依頼の報告に足す
-        childUsd += (cost.total?.realUsd ?? 0) + (cost.judge?.usd ?? 0); childRuns.push(runLabel); baseChildUsdNow = childUsd;
+        //   2026-12-29 作業員W2（#2037 (C)）: 子の録音の数え（total）に判定が入っている＝total があれば total だけ（旧は判定を足して2回数えた）
+        childUsd += childSpentUsd(cost); childRuns.push(runLabel); baseChildUsdNow = childUsd;
         const nowIso = new Date().toISOString();
         // 下見は「全部の回の入力が同じ」問題だけ取り置く（回が足りない・違う回がある問題は本当に回す）
         const items = mode === "plan" ? (() => { try { return (JSON.parse(readFileSync(join(wt, RESULTS_DIR, `${runLabel}.inputdiff.json`), "utf8")) as { items?: Record<string, { same: boolean; firstChanged: string | null; pinned: number }> }).items ?? null; } catch { return null; } })() : null;
@@ -1797,11 +1901,71 @@ async function judgeCompare(): Promise<void> {
   const t = judgeCost.tier!; if (t.problems) console.log(`tier: 機械 ${t.machine}項目・flash 一致 ${t.flash}・割れて pro ${t.pro}（pro 呼び ${t.proCalls}/${t.problems}答案）・決まらない ${t.unresolved}`);
   const fo = arg("judge-compare-out"); if (fo) writeFileSync(fo, JSON.stringify({ at: new Date().toISOString(), files: JUDGE_COMPARE, acc, tier: t, rows: out }, null, 1));
 }
+// 2026-12-27 作業員W2（台帳 #1931・統括役 12/27 12時台「試験の『依頼』『言ってはいけない事』の判定の係の偏りを、竹内さんの答えで直す（Rogan–Gladen）」）:
+//   判定の係の当てる力を測る口。--judge-calib=<items.jsonl>（scripts/judge-calibration.ts --build が作る・1行＝{cid,id,text}・正の組か負の組かの鍵は入れない＝係は答えを知らずに付ける）
+//   ・答案の判定（judge＝試験と同じ分かれ: EXAM_JUDGE_TIER=on なら段の判定・--judge-repeat）には、文を返信の方向に入れた答案 {reply_mode:"reply", reply_direction:文} を渡す
+//   ・下書きの判定（judgeDraft）には文をそのまま渡す（--judge-calib-which=plan,draft・既定 plan＝12月の試験の判定は 1196行のうち段の判定の答案が 1177行・下書きの判定は 57行）
+//   ・どちらも試験の判定の関数そのもの＝指示文を写さない（brain-exam-rejudge.ts の「写し・変えたら合わせる」の形にしない）
+//   ・問題は試験と同じ（loadProblems→effectiveProblem）・日付はずらさない（文は元の日の実送信から作った物）。印（calibFp）を出し、採点の時に鍵の印と照らす（問題が変わった項目を数えない）
+//   ・出す: --judge-calib-out（1行ずつ足す＝途中で止まっても続きから・済んだ cid は呼ばない）・--judge-calib-max-usd（既定 1.0）を超えたら止める
+// 2026-12-27 作業員W2（#1931・統括役 12/27 13:50 (a)(b)「較正の組では、当たる組を外して、外した数を報告に出す（黙って外さない）」「gate-excluded…試験と同じに外してください」）:
+//   ・申込の門で外れた問題（gate-excluded）は試験の問題選びと同じ filterGateExcluded で外す
+//   ・判定の前に 場面（contextText）・答案の文・正解の文 を網に当て（calibNetHitsOf）、当たった組は判定に渡さない
+//   ・判定の口の網（deepseekJson の頭）が1回でも止めた組は、答えがそろっていても数えない（段の判定は flash 2回と pro で並びが違う＝一部だけ通る事がある）
+//   ・外した組は skip の行（申込の門／審査の事情の網＝部分と種類だけ／判定の口の網）を足す＝続きの時に呼ばない・採点（--score）が訳ごとに数える
+const JUDGE_CALIB = arg("judge-calib");
+async function judgeCalib(): Promise<void> {
+  const outFile = arg("judge-calib-out");
+  if (!outFile) throw new Error("--judge-calib-out=<出す所> が要る");
+  if (!existsSync(JUDGE_CALIB)) throw new Error(`較正の組が無い（--judge-calib=${JUDGE_CALIB}）`);
+  const which = new Set((arg("judge-calib-which") || "plan").split(",").map((s) => s.trim()).filter(Boolean));
+  if (!which.size || ![...which].every((w) => w === "plan" || w === "draft")) throw new Error(`--judge-calib-which は plan・draft のどちらか・両方（${[...which].join(",")}）`);
+  const maxUsd = Number(arg("judge-calib-max-usd", "1.0"));
+  if (!(maxUsd > 0)) throw new Error(`--judge-calib-max-usd は正の数（${arg("judge-calib-max-usd")}）`);
+  const gate = filterGateExcluded(loadProblems().map(effectiveProblem), readGateExcluded());
+  const gateIds = new Set(gate.dropped.map((x) => x.id));
+  const probs = new Map(gate.kept.map((p) => [p.id, p]));
+  const items = readFileSync(JUDGE_CALIB, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l) as { cid?: unknown; id?: unknown; text?: unknown }; } catch { return null; } });
+  const done = new Set<string>();
+  if (existsSync(outFile)) for (const l of readFileSync(outFile, "utf8").split("\n")) { if (!l.trim()) continue; try { const j = JSON.parse(l) as { cid?: string }; if (j.cid) done.add(j.cid); } catch { /* 壊れた行は無いものに＝もう一度判定する */ } }
+  mkdirSync(dirname(outFile), { recursive: true });
+  const before = done.size;
+  let n = 0, noProb = 0, bad = 0, fail = 0, stopped = false, gateSkip = 0, netSkip = 0, mouthSkip = 0;
+  const netPart: Record<string, number> = {};
+  const skipLine = (it: { cid: string; id: string }, fp: string, skip: string, parts?: Array<{ part: string; kind: string }>) => {
+    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp, skip, ...(parts ? { parts } : {}), plan: null, draft: null })}\n`);
+    done.add(it.cid);
+  };
+  for (const it of items) {
+    if (!it || typeof it.cid !== "string" || typeof it.id !== "string" || typeof it.text !== "string" || !it.text.trim()) { bad++; continue; }
+    if (done.has(it.cid)) continue;
+    if (judgeCost.usd >= maxUsd) { stopped = true; break; }
+    if (gateIds.has(it.id)) { gateSkip++; skipLine({ cid: it.cid, id: it.id }, "", "申込の門"); continue; }
+    const ps = probs.get(it.id);
+    if (!ps) { noProb++; continue; }
+    const hits = calibNetHitsOf({ scene: contextText(ps), text: it.text, criteria: criteriaTextOf(ps) });
+    if (hits.length) { netSkip++; for (const h of hits) netPart[h.part] = (netPart[h.part] ?? 0) + 1; skipLine({ cid: it.cid, id: it.id }, calibFp(ps), "審査の事情の網", hits.map((h) => ({ part: h.part, kind: h.kind }))); continue; }
+    const net0 = judgeCost.screeningSkip;
+    const plan = which.has("plan") ? await judge(ps, { reply_mode: "reply", reply_direction: it.text }, null, false) : null;
+    const draft = which.has("draft") ? await judgeDraft(ps, it.text) : null;
+    if (judgeCost.screeningSkip > net0) { mouthSkip++; skipLine({ cid: it.cid, id: it.id }, calibFp(ps), "判定の口の網"); continue; }
+    if ((which.has("plan") && !plan) || (which.has("draft") && !draft)) fail++;
+    appendFileSync(outFile, `${JSON.stringify({ cid: it.cid, id: it.id, fp: calibFp(ps), plan: plan ? { asks: plan.asks, route: plan.route, ng: plan.ng, ...(plan.tier ? { tier: plan.tier } : {}) } : null, draft: draft ? { code: draft.code, asks: draft.asks, ng: draft.ng } : null })}\n`);
+    done.add(it.cid); n++;
+  }
+  const partTxt = ([["scene", "場面"], ["text", "答案の文"], ["criteria", "正解の文"]] as const).map(([k, ja]) => `${ja} ${netPart[k] ?? 0}`).join("・");
+  console.log(`判定の係の較正: 今回 ${n}件を判定（前に済み ${before}・問題が無い ${noProb}・形の違う行 ${bad}・判定の失敗 ${fail}・申込の門で外した ${gateSkip}・審査の事情の網で外した ${netSkip}（当たった部分 ${partTxt}）・判定の口の網で外した ${mouthSkip}）${stopped ? `・⚠ 費用の上限 $${maxUsd} で止めた（続きは同じ行でもう一度）` : ""} → ${outFile}`);
+  console.log(`判定（DeepSeek 直）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}・キャッシュの控えから ${judgeCost.cached}回${judgeCost.tier ? `・段: flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回（${judgeCost.tier.problems}件）` : ""}${judgeScreeningNote(judgeCost)}`);
+}
 const MAIN_WT_CLAIM = `_main-worktree${process.env.EXAM_MAIN_WORKTREE?.trim() ? `-${basename(resolve(process.env.EXAM_MAIN_WORKTREE.trim()))}` : ""}`;
 
 async function main() {
+  // 2026-12-26 作業員W2（#1682 ②）: --problems の断り（--baseline・--select と一緒・空・.json でない）は LLM の入口より前で止める
+  if (PROBLEMS_PICK.refuse) throw new Error(`回さない: ${PROBLEMS_PICK.refuse}`);
   // 2026-11-11 作業員8: 判定の比べも共通の入口を通す（旧は入口なしで LLM_TEST_MODE の歯止めに全部止められ、0回・失敗 N と出ていた）
   if (JUDGE_COMPARE.length) { const hj = await setupLlmTest(`brain-exam-jc-${LABEL || "judge-compare"}`.slice(0, 60)); try { await judgeCompare(); } finally { await hj.finish(); } return; }
+  // 2026-12-27 作業員W2（#1931）: 判定の係の較正も共通の入口を通す（判定の比べと同じ形）
+  if (JUDGE_CALIB) { const hj = await setupLlmTest(`brain-exam-jcal-${LABEL || "judge-calib"}`.slice(0, 60)); try { await judgeCalib(); } finally { await hj.finish(); } return; }
   if (!LABEL) throw new Error("--label=<名前> が要る（結果のファイル名・続きからの印）");
   mkdirSync(RESULTS_DIR, { recursive: true });
   if (REPORT) { await loadKbLinksForReport(); const s = summarize(LABEL, BASELINE || null); console.log(s); writeFileSync(`${RESULTS_DIR}/${LABEL}.summary.txt`, s); return; }
@@ -1831,6 +1995,96 @@ async function main() {
     console.log(`--select=rag（入口を通した子）: ${r.picked.length}問`);
   }
   else if (SELECT && SELECT !== "rag") throw new Error(`--select=${SELECT} は無い（--select=rag だけ）`);
+  // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d「OpenAI の枠が余りそうなら試験でも OpenAI を使ってよい」）: OpenAI の余りの関所（前（main）を作る前に1回）。
+  //   EXAM_OPENAI_SPARE=on の時だけ数え、網に当たる呼び出しを OpenAI に回す回数（EXAM_OPENAI_SPARE_MAX_CALLS・app/lib/llm-alt-provider の examSpareTarget）を決める。
+  //   関所の形 EXAM_OPENAI_SPARE_GATE: off＝人が書いた回数のまま・shadow＝数えるだけ（回数 0）・既定＝数えた回数。読めない・余りが無い時は 0（今まで通り止まる）。最後の Claude の回は数えない。
+  //   （前（main）を作る子に回数を分けて渡す形は 12/25 ③ でやめた＝前との比べの回は余りを使わない・下の注）
+  {
+    const sp = await import("./lib/exam-openai-spare");
+    if (sp.spareOn(process.env) && readTestRun(process.env) !== "final-claude") {
+      // 2026-12-25 作業員W2（#1680 ③・統括役 12/25 4時「審査の事情で止まる問題は問題ごとに決まった送り先（main と on で同じ）で OpenAI へ」）:
+      //   送り先は問題ごとに1回決めた名簿（EXAM_OPENAI_SPARE_PROBLEMS）で決める（回数の数えは process ごと＝前と今で別に減り、同じ問題が前は OpenAI・今は止まる）。
+      //   前（main）との比べの回（--baseline=main の親と前を作る子）は使わない（名簿 "-"）: 取り置き（brain-exam-baseline）の構成の鍵に送り先が入らない＝
+      //   OpenAI で答えた前を、後の晩が DeepSeek の前として使う（比べを壊す）。前と今で同じく網に当たれば止まる。
+      //   本物の外れの表（realmiss-table-run）は main の組の頭で名簿を決めて両方の組に渡す＝ここでは作らない
+      if (BASELINE_MAIN || process.env.BRAIN_EXAM_BASELINE_CHILD === "1") {
+        process.env[SPARE_PROBLEMS_ENV] = SPARE_NONE;
+        console.log(`OpenAI の余り（試験）: ${process.env.BRAIN_EXAM_BASELINE_CHILD === "1" ? "前（main）を作る子" : "前（main）との比べの回"}は使わない（取り置きが OpenAI の答えを見分けられない・前と今で同じく網に当たれば止まる）`);
+        spareProblemsNow = 0;
+      } else if (spareAssignMode(process.env)) {
+        const a = assignedSpareProblems(process.env);
+        const mine = pick(loadProblems().map(effectiveProblem)).map((p) => p.id).filter((id) => a.has(id));
+        console.log(`OpenAI の余り（試験・問題ごとに決まった送り先・呼ぶ側が決めた名簿 ${a.size}問）: この回の問題のうち ${mine.length}問${mine.length ? `（${mine.slice(0, 12).join(",")}${mine.length > 12 ? " ほか" : ""}）` : ""}は全部の呼び出しを OpenAI の余りで・1回の答えの上限 ${sparePerRepMax(process.env)}回`);
+        spareProblemsNow = mine.length;
+      } else if (sp.spareModeOf(process.env) === "off") {
+        console.log(`OpenAI の余り（試験）: 関所なし（EXAM_OPENAI_SPARE_GATE=off）・回数 ${process.env.EXAM_OPENAI_SPARE_MAX_CALLS ?? "無い（回さない）"}`);
+      } else {
+        const { runExamSpareGate } = await import("./lib/exam-openai-spare-read");
+        const g = await runExamSpareGate(sb as never, process.env, Date.now(), LABEL);
+        console.log(g.line);
+        // 2026-12-25 作業員W2（#1680 ③）: 回数をこの回の名簿に（網に当たる問題＝積む前の関所と同じ materialNetHits・問題の順に・1組）
+        const { materialNetHits, readNetStops, NET_STOPS_FILE } = await import("./lib/exam-net-gate");
+        const ps = pick(loadProblems().map(effectiveProblem));
+        const hit = new Set(materialNetHits(ps, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }).map((x) => x.id));
+        const asg = sp.assignSpareProblems({ netIds: ps.map((p) => p.id).filter((id) => hit.has(id)), repsOf: (id) => (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[id] ?? 1)) : REPEAT),
+          draftIds: new Set(ps.filter((p) => stageOf(p) === "draft" || DRAFT_IDS.has(p.id)).map((p) => p.id)), maxCalls: g.apply ? g.maxCalls : 0, groups: 1 });
+        process.env[SPARE_PROBLEMS_ENV] = spareProblemsEnvValue(asg.ids);
+        console.log(`  ${asg.line}`);
+        spareProblemsNow = asg.ids.length;
+      }
+    }
+  }
+  // 2026-12-26 作業員W2（#1680 ③・竹内さんの決め KB a92080dd「余りがある夜は試験のブレインと書き手を OpenAI で先に」・統括役 12/26 02時）:
+  //   回の頭で1回、関所の今夜の残りで送り先を決める（scripts/lib/exam-openai-spare.ts の planExamProvider・理解の書面はそこ）。
+  //   EXAM_PROVIDER_AUTO: off／shadow（既定・数えて exam-cache/openai-spare/provider-auto.jsonl に書くだけ）／on（替える・止める）。
+  //   最後の確かめ・前（main）を作る子は替えない。前（main）を作る前に入れる＝前を作る子には defaultEnvOf が送り先を渡さない（今まで通り）
+  {
+    const sp = await import("./lib/exam-openai-spare");
+    const pm = sp.providerAutoModeOf(process.env);
+    if (pm !== "off") {
+      const skip = readTestRun(process.env) === "final-claude" ? "最後の確かめ（替えない）" : process.env.BRAIN_EXAM_BASELINE_CHILD === "1" ? "前（main）を作る子（替えない）" : null;
+      let partner: import("./lib/exam-openai-spare").ProviderPartner = "none";
+      let partnerRoles: import("./lib/exam-openai-spare").ProviderRoles | null = null;
+      const metaOf = (lb: string): unknown => JSON.parse(readFileSync(`${RESULTS_DIR}/${lb}.meta.json`, "utf8"));
+      if (BASELINE_MAIN) partner = "main";
+      else if (BASELINE) { try { const m = metaOf(BASELINE); partner = sp.providerPartnerOfMeta(m); partnerRoles = sp.providerRolesOfMeta(m); } catch { partner = "unknown"; } }
+      // 同じ label の続き（結果がある）は、その label の meta の送り先のまま（EXAM_ はスイッチの指紋の外＝下の「別のスイッチの指紋」の止めに掛からない）
+      let resume: import("./lib/exam-openai-spare").ProviderRoles | "unknown" | null = null;
+      { const rf = `${RESULTS_DIR}/${LABEL}.jsonl`; if (LABEL && existsSync(rf) && readFileSync(rf, "utf8").trim()) { try { resume = sp.providerRolesOfMeta(metaOf(LABEL)) ?? "unknown"; } catch { resume = "unknown"; } } }
+      const ps: ExamProblem[] = skip ? [] : pick(loadProblems().map(effectiveProblem)); // 替えない回は数えない（pick の並べ方の行を2度出さない）
+      const repsOf = (id: string) => (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[id] ?? 1)) : REPEAT);
+      const reps = ps.reduce((a, p) => a + repsOf(p.id), 0);
+      const draftReps = ps.filter((p) => stageOf(p) === "draft" || DRAFT_IDS.has(p.id)).reduce((a, p) => a + repsOf(p.id), 0);
+      let gate: { hold: boolean; why: string | null; nightLeftUsd: number; perCallUsd: number; skipped: boolean; extraLeftUsd?: number; baseCapUsd?: number; extraCapUsd?: number } = { hold: true, why: "関所を読んでいない", nightLeftUsd: 0, perCallUsd: 0, skipped: true };
+      if (!skip) {
+        try {
+          const { loadExamSpareFacts } = await import("./lib/exam-openai-spare-read");
+          const f = await loadExamSpareFacts(sb as never, process.env, Date.now());
+          const d = sp.decideExamSpare(f, process.env);
+          // 竹内さんの足し KB 07d4d82a の残りと今夜の上限の内訳（行と費用の行で分けて出す）。内訳は数えた回だけ（昼・読めない回の 0 を費用の行の分けに使わない）
+          gate = { hold: d.hold, why: d.why, nightLeftUsd: d.nightLeftUsd, perCallUsd: d.perCallUsd, skipped: !!f.skipped, extraLeftUsd: d.extraLeftUsd, ...(d.spareUsd != null ? { baseCapUsd: d.baseCapUsd, extraCapUsd: d.extraCapUsd } : {}) };
+        } catch (e) { gate = { ...gate, why: `関所を読めない（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`, skipped: false }; }
+      }
+      const manual = sp.examOpenaiRolesOf(process.env);
+      // 替える係の使い方の表の版が今決まるか（11/24 の決め・exam-conductor の積む前の確かめと同じ examProfileVersions）
+      const pv = examProfileVersions({ ...process.env, EXAM_BRAIN_PROVIDER: "openai", EXAM_WRITER_PROVIDER: "openai" });
+      const profileOk = { brain: !!pv.brain, writer: !!pv.writer };
+      // 2026-12-29 作業員W2（#1680 決め A）: 回の上限（EXAM_MAX_USD）も渡す＝今夜の残りと比べる額は見込みと回の上限の小さい方（上限は回の中の本当の止め・上の stopAsked）
+      const plan = sp.planExamProvider({ mode: pm, manual, gate, reps, draftReps, partner, partnerRoles, resume, profileOk, skip, capUsd: MAX_USD });
+      console.log(plan.line);
+      try {
+        const dir = join(examCacheRoot(), "openai-spare");
+        mkdirSync(dir, { recursive: true });
+        const row: import("./lib/exam-openai-spare").ProviderPlanLine = { at: new Date().toISOString(), label: LABEL || null, mode: pm, action: plan.action, apply: plan.apply, estUsd: plan.estUsd,
+          nightLeftUsd: Math.round(gate.nightLeftUsd * 100) / 100, partner, manual: manual.brain || manual.writer, roles: plan.roles, resume, why: plan.why, extraLeftUsd: Math.round((gate.extraLeftUsd ?? 0) * 100) / 100,
+          ...(gate.baseCapUsd != null ? { baseCapUsd: Math.round(gate.baseCapUsd * 100) / 100, extraCapUsd: Math.round((gate.extraCapUsd ?? 0) * 100) / 100 } : {}),
+          capUsd: plan.capUsd, countUsd: plan.countUsd };
+        appendFileSync(join(dir, "provider-auto.jsonl"), JSON.stringify(row) + "\n");
+      } catch { /* 記録だけ */ }
+      if (plan.apply && plan.action === "to_openai") { if (plan.roles.brain) process.env.EXAM_BRAIN_PROVIDER = "openai"; if (plan.roles.writer) process.env.EXAM_WRITER_PROVIDER = "openai"; }
+      if (plan.apply && plan.action === "hold") { refuseRun(`OpenAI の余り: ${plan.why}`); return; }
+    }
+  }
   if (BASELINE_MAIN && process.env.BRAIN_EXAM_BASELINE_CHILD !== "1") { const go = await prepareMainBaseline(); if (!go) return; if (flag("baseline-only")) { console.log("--baseline-only: 前（main）の取り置きだけ作った"); return; } }
   // 2026-10-09: --conv（テスト専用の会話）の時は鍵を取り、線のファイル・条件の写しの控えを会話ごとに分ける（REPLAY_FLOOR_FILE は supabase を読む前に要る＝ここで入れる）
   if (CONCURRENCY > 1) {
@@ -1869,6 +2123,8 @@ async function main() {
   // 2026-10-21 録音の鍵に入れるスイッチの指紋は始めに出した物（途中で試験が足す環境変数を混ぜない）。前（main）の子は "-"＝既定
   if (!process.env.LLM_CASSETTE_ENV_FP?.trim()) process.env.LLM_CASSETTE_ENV_FP = ENV_FP.hash || "-";
   h = await setupLlmTest(`brain-exam-${LABEL}`.slice(0, 60));
+  // 2026-12-27 作業員W2（#1835・統括役 08:5x）: 止めた呼び出しをレーンの今の問題ごとに数える＝<label>.blocked.json（止めた 0 回でも書く・続きの回は前の分に足す・全部の記録の物差しが止まった段に頼る物差しだけ数えから外す）
+  if (LABEL) (await import("./lib/exam-blocked-record")).installBlockedRecord({ file: `${RESULTS_DIR}/${LABEL}.blocked.json`, label: LABEL, problemOf: () => S().currentProblemId, continuing: existsSync(OUT) && !!readFileSync(OUT, "utf8").trim() });
   (await import("./lib/exam-step-times")).installStepTimes(); // 2026-12-03 作業員A（EXAM_STEP_TIMES=on の時だけ）: 段の印に経過秒・60秒ごとに会話ごとの最後の印と待っている物（a-acksearch-1202-p2 の止まる await を探す）
   await installRawBrainCapture(); // ← brain-core を読む前に（SDK は読んだ時の fetch を握る）
   if (LANES.length) await installLaneFetch();
@@ -1878,6 +2134,8 @@ async function main() {
     const ex = [YUMA_CONV_ID_FOR_SNAPSHOT, ...NO_LINE_TEST_CONVERSATIONS.flatMap((c) => [c.id, c.propertyCustomerId])];
     dbSnap = installDbSnapshot({ dir: join(examCacheRoot(), "db-snapshot"), excludeIds: () => [...ex, S().yumaPc].filter(Boolean), keyHint: () => S().currentProblemId || null, problemTurn: () => S().currentProblemTurn ?? null });
     console.log(`  本番 DB の育つ材料: その日の写しを使う（${join(examCacheRoot(), "db-snapshot")}・EXAM_DB_SNAPSHOT=off で止める）`);
+    // 2026-12-27 W2（#1698）: 続きの回は前の欠けを足して書く（今までは最後の回の分で上書き＝前の回の欠けが消え、--report が欠けた問題を比べていた）
+    try { if (LABEL && existsSync(OUT) && readFileSync(OUT, "utf8").trim()) matMissPrev = JSON.parse(readFileSync(`${RESULTS_DIR}/${LABEL}.matmiss.json`, "utf8")); } catch { matMissPrev = null; }
   }
   const { setCassetteTag, setCassettePins, pinsFromRows, hasPinsFor, cassetteCallsOf, inputDiffOf, flushCassette } = await import("./lib/llm-cassette");
   // 2026-10-21 ①入力の差: 前（main）の行の呼び出しの控えを入れる（前の子＝main 自身・録音を止めた回・off の時は入れない）
@@ -1906,6 +2164,7 @@ async function main() {
   const dsModel = (process.env.DEEPSEEK_MODEL ?? "").trim();
   const model = h.run === "final-claude" ? "claude（本番のブレイン）" : dsModel && dsModel !== (await import("../app/lib/llm-alt-provider")).DEEPSEEK_DEFAULT_MODEL ? `deepseek-all:${dsModel}` : "deepseek-all";
   const analyzeConversation = (await import("../app/lib/brain-core")).analyzeConversation;
+  const { recordConductorDecision } = await import("../app/lib/conductor-decision"); // 2026-12-25 作業員W2（#1721）: 判断書を答案にも（下の planOf の前の1行）
   const { extractStrategy } = await import("../app/lib/brain-layers");
   const { runInDeepseekScope, setDeepseekScope } = await import("../app/lib/deepseek-scope");
   const { MSG_SEP } = await import("../app/lib/reply-context");
@@ -1921,6 +2180,17 @@ async function main() {
     const runsPlanned = problems.reduce((sum, x) => sum + (REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[x.id] ?? 1)) : REPEAT), 0);
     console.log(`回す前の確かめ: ${problems.length}問・合計 ${runsPlanned}回（ブレイン ${LAYER === "prod" ? 2 : 1}回／回）・見込み 約 $${(runsPlanned * 0.03).toFixed(2)}（DeepSeek・1回 $0.03 の目安）`);
   }
+  // 2026-12-24 作業員W2（#1669 ②・積む前の関所）: 場面の文が審査の事情の網に当たる問題を $0 で数える（deepseek-all では Claude に行く呼び出しが止まる＝その回は比べに使えない）。
+  //   測れる問題が 0、または 10問以上で半分に届かない時だけ流さない（scripts/lib/exam-net-gate.ts・EXAM_NET_GATE=off／shadow・EXAM_NET_GATE_FORCE=1・最後の Claude の回は止めない）
+  //   2026-12-25 作業員W2（#1680）: OpenAI の余りで測れる見込みの問題（spareProblemsNow・関所は前（main）を作る前に1回＝main() の上）は測れる問題に数える
+  const spareProblems = spareProblemsNow;
+  {
+    // 2026-12-25 作業員W2（#1669 ②）: 場面の文だけでなく条件の欄（伏せた後）と前の回の網の止まり（DB の文で止まった問題・exam-cache/exam-net-stops.json）も数える＝係の関所と同じ materialNetHits
+    const { materialNetHits, decideNetGate, readNetStops, NET_STOPS_FILE } = await import("./lib/exam-net-gate");
+    const ng = decideNetGate({ total: problems.length, hits: materialNetHits(problems, { history: readNetStops(join(examCacheRoot(), NET_STOPS_FILE)) }), finalClaude: h?.run === "final-claude", env: process.env, force: (process.env.EXAM_NET_GATE_FORCE ?? "").trim() === "1", spareProblems });
+    if (ng.line) console.log(ng.line);
+    if (ng.hold) { refuseRun(ng.line); return; }
+  }
   const DRAFT = problems.some((p) => stageOf(p) === "draft");
   const POST = DRAFT ? (await import("../app/api/generate-reply/route")).POST : null;
   const callsPer = LAYER === "prod" ? 2 : 1;
@@ -1931,6 +2201,9 @@ async function main() {
   else await forEachLane(async () => { for (const [t, n] of Object.entries(await floorGaps())) gaps[`${S().tag}:${t}`] = n; });
   if (Object.keys(gaps).length) console.warn(`⚠ 線の表に無い表に YUMA の行がある（ブレインが読むと混ざる）: ${JSON.stringify(gaps)}`);
   let head = ""; try { head = execSync("git rev-parse --short HEAD").toString().trim(); } catch { /* */ }
+  // 2026-12-27 W2（#1624・統括役 12/27 12時台「git が無い・書き込めない時は、警告を1行出すだけ。止めるのは、採点と予想の行の --write の側だけ」）:
+  //   流した時の HEAD は meta.json の head（thought-exam の脚の照らしが off と on で比べる）。読めない時も試験は続ける
+  if (!head) console.warn("⚠ 流した時の HEAD を読めない（git）＝meta.json の head は空のまま試験は続ける（脚の照らしでは記録なしになる）");
   // 2026-10-21 同じ label の続きを違うスイッチで回さない（on の回の答えに off の回を足して混ぜていた）
   {
     const mf = `${RESULTS_DIR}/${LABEL}.meta.json`;
@@ -1940,9 +2213,12 @@ async function main() {
   }
   console.log(`スイッチの指紋: ${formatEnvFp(ENV_FP)}${prefMapSeedMode() ? `・${seedFpText()}` : ""}`); // 2026-12-09 作業員C: 地図の種の有無も隣に
   // 2026-11-24 作業員L（#670 の子）: 使い方の表の版（相手が openai の時だけ・答案と結果に必ず残す）
-  writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
+  // 2026-12-27 W2（#1624・統括役 12/27 12時台）: 書けない時も試験は止めない（警告を1行だけ・止めるのは採点と予想の行の --write の側）
+  // 2026-12-29 W2（#2072）: 構成のスイッチも、段で読む名前（BRAIN_INPUT_KEY_STRICT 等）は KEY の形でも残す（指紋と同じ決め・exam-env-fp の fpStageNamesOf）
+  const metaStageNames = fpStageNamesOf(process.env);
+  try { writeFileSync(`${RESULTS_DIR}/${LABEL}.meta.json`, JSON.stringify({ ...(layer1SameAnswerOn() ? { layer1Same: true } : {}), ...(PROBLEMS_PICK.path ? { problemsFile: PROBLEMS_PICK.path } : {}), providerProfiles: examProfileVersions(process.env), ...(prefMapSeedMode() ? { prefMapSeed: "columns" } : {}), envFp: { hash: ENV_FP.hash, text: ENV_FP.text, pairs: Object.fromEntries(ENV_FP.pairs) }, conv: LANES.length ? LANES.map((l) => l.name).join(",") : (L0.lease?.name ?? "YUMA"), ...(LANES.length ? { concurrency: LANES.length } : {}), layer: LAYER, ledger: USE_LEDGER, draft: DRAFT, stage: STAGE, cassette: CASSETTE_MODE, exhaustedRule: EXHAUSTED_RULE, model, startedAt: new Date().toISOString(), head, floorGaps: Object.keys(gaps).length ? gaps : null, inject: process.env.BRAIN_EXAM_INJECT_FILE ?? null, basis: THINK || null,
     // 10/14 構成のスイッチ（試験の頃の環境変数・BRAIN_*/TWO_STAGE_*/SEARCH_*/TURN_* 等）。答案の比べで「どの構成か」を残す
-    switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && !/KEY|SECRET|TOKEN/.test(k)).sort()) }, null, 1));
+    switches: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:BRAIN_|TWO_STAGE_|SEARCH_|TURN_|NEXT_PUBLIC_SEARCH_|AIX_|CONFIRM_|REPEAT_|FINAL_CHECK_|PICKUP_|VIEWING_|EXHAUSTED_|ROOM_PHOTO_|CONTRACT_)/.test(k) && (!/KEY|SECRET|TOKEN/.test(k) || !!metaStageNames?.has(k))).sort()) }, null, 1)); } catch (e) { console.warn(`⚠ ${LABEL}.meta.json を書けない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）＝試験は続ける（流した時の HEAD は記録なし）`); }
   console.log(`問題 ${problems.length}・回 ${REPEAT}・${model}・層 ${LAYER}・台帳 ${USE_LEDGER ? "写す" : "写さない"}・下書き ${DRAFT ? `あり（--stage=${STAGE}・${problems.filter((p) => stageOf(p) === "draft").length}問）` : `なし（--stage=${STAGE}）`}・録音 ${CASSETTE_MODE}・判定 ${NO_JUDGE ? "なし" : "DeepSeek"}`);
   // 2026-10-15 ④ 揺れの記録と、揺れる問題だけ繰り返す決め方（--repeat-flaky）
   const B0 = await import("./lib/brain-exam-baseline");
@@ -1998,7 +2274,7 @@ async function main() {
   // 2026-11-04 レーンの時はブレインの間だけ線の囲い（inFloorScope）に入れる＝ブレインの読む DB にレーンの線を当てる（1本の時は何もしない）
   const runBrain = (o: Parameters<typeof analyzeConversation>[5], pcOn: boolean) => inFloorScope(() => runInDeepseekScope(async () => {
     setDeepseekScope({ conversationId: S().conv, mark: { kind: "all" } });
-    return analyzeConversation(S().conv, true, "proposing", pcOn ? S().yumaPc : null, "brain", o);
+    return analyzeConversation(S().conv, true, STAGE_FROM_PROBLEM === "off" ? "proposing" : (S().curConvStatus ?? "proposing"), pcOn ? S().yumaPc : null, "brain", o);
   }) as unknown as Promise<Record<string, unknown> | null>);
   // 10/09（q060 の条件の行の混ざり）: 写した後でも、ブレインを回す間に他の担当が YUMA の条件の行を書き換えることがある。
   //   回す直前に読み直して違えば写し直す（ensurePc）・回した後にも読み直し（要約の書き戻しの列は除く）、違えばその問題を回し直す（最大2回）
@@ -2030,11 +2306,11 @@ async function main() {
   // 2026-11-05 作業員1（弱い所 id 298）: EXAM_REPLAY_ELAPSED=on の時は、元の番の「お客様の通 → 最初の送信」の分だけ時計を進めてブレインを回す（経過だけ・確かめの準備の有無は答えなので入れない）
   const REPLAY_ELAPSED = (process.env.EXAM_REPLAY_ELAPSED ?? "").trim().toLowerCase() === "on";
   const FROZEN_CLOCK = frozenClockOn();
-  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・既定 off）。
+  // 2026-11-30 作業員L（統括役の決め・q353 の追い）: 写しの使い回し（--reuse-fixture）と YUMA のレーンでも時計を元の番の時刻（7日の倍数だけ進めた今）に固定する（EXAM_FROZEN_CLOCK_ALL・12/27 から既定 on・=off で止まる・#1944）。
   //   旧は使い回す回と YUMA では固定せず回した時刻の今で数えた＝昼と夜で【時間情報】の約束の経過（遅れ気味／期限内）が変わり、q353 が昼 3/3・夜 0/3 に割れた
   const FROZEN_ALL = frozenClockAllOn();
   if (REUSE_FIXTURE || REPLAY_ELAPSED || FROZEN_CLOCK) examClock.installExamClock();
-  if (FROZEN_CLOCK) console.log("  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（借りたテスト用の会話だけ・EXAM_FROZEN_CLOCK=off で止める）");
+  if (FROZEN_CLOCK) console.log(`  時計: 問題ごとに元の番と同じ曜日・時刻の仮の今で回す（${FROZEN_ALL ? "写しの使い回し・YUMA のレーンも" : "借りたテスト用の会話で使い回さない回だけ＝使い回しと YUMA は回した時刻の今（EXAM_FROZEN_CLOCK_ALL=off）"}・EXAM_FROZEN_CLOCK=off で止める）`);
   const heldNow = (): HeldFixture | null => S().held;
   const releaseHeld = async () => {
     if (!S().held) return;
@@ -2069,16 +2345,31 @@ async function main() {
     // 2026-11-24 作業員L（竹内さん「試験の費用がもったいない」・統括役の a）: 前の回が全部そろっていて今の1回目が同じなら2回目から回さない（EXAM_REPS_ONE_IF_SAME=off で止める）
     if (rep > 1 && repsOneIfSameOn() && baseRowsById.size && firstSameAsUnanimousBase(donePP.get(p.id) ?? [], (baseRowsById.get(p.id) ?? []) as never)) { skippedReps.n++; skippedReps.sameAsBase++; continue; }
     if (EARLY_STOP && rep > 1 && majoritySettled(doneMaj.get(p.id) ?? [], REPS_OF ? Math.max(1, Math.min(REPEAT, REPS_OF[p.id] ?? 1)) : REPEAT)) { skippedReps.n++; skippedReps.settled++; continue; }
+    // 2026-12-24 作業員W2（台帳 #1631）: 回の頭で DB の読みの区切り待ち（待った後に止める印があれば、ここで止める）
+    if (DB_THROTTLE) {
+      const w = await DB_THROTTLE.pace();
+      if (w.waitedMs) {
+        console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（手元の全部の直近5分 ${w.before}本 ≧ ${w.cap}本${w.capped ? "・最長で打ち切り" : ""}）→ ${p.id}#${rep}`);
+        if (stopAsked() && (!IS_BASELINE_CHILD || !startedReps)) { console.log(`⏹ 止める印（${STOP_FILE}）→ ここで止める（区切り待ちの後・残りの問題は回さない）`); return "stop"; }
+      }
+    }
     const realBefore = nonJudgeReal(); startedReps = true;
-    const keyedBefore = Object.values(dbSnap?.skipKeyed ?? {}).reduce((x, y) => x + y, 0); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
+    // 2026-12-27 統括役（W1 の見つけ）: 全体の数でなくこの問題の数の前後の差（並べて流すと別の問題の欠けが混ざっていた・keyedMissOf）
+    const keyedBefore = keyedMissOf(dbSnap, p.id); // 2026-12-02 作業員L 2代目: この回の鍵が要る読みの欠け（材料の差の見分け）
     const row: ResultRow = { ...({ profiles: examProfileVersions(process.env) } as object), id: p.id, rep, type: p.type, tags: p.tags ?? [], label: LABEL, model, layer: LAYER, at: new Date().toISOString(), brain: null, path: { code: "", acceptHit: null, mustNotHit: null, ok: false }, asks: null, ng: null, score: { path: false, asks: null, ng: null, pass: false } };
     const acc = acceptOf(p), mn = p.mustNot ?? [];
     // 2026-11-05 作業員1（統括役の (c)・入力が同じ回の写しと片付けを軽くする前に、回ごとの段の時間を測る）: row.timing＝回の始めからの ms
     const T0 = performance.now(); const tm: Record<string, number> = {}; const mark = (k: string) => { tm[k] = Math.round(performance.now() - T0); }; // Date.now は試験の時計（exam-clock）で動かされる＝本物の経過は performance.now
     S().currentProblemId = p.id;
+    // 2026-12-24 W2（EXAM_STAGE_FROM_PROBLEM・既定 off）: この問題でブレインに渡す段と出所を決め、答えの行にも残す（off は何もしない＝行も今と同じ）
+    if (STAGE_FROM_PROBLEM !== "off") { const cs = problemConvStatus(p, WATCH_CONV_STATUS, { watchFirst: STAGE_FROM_PROBLEM === "watch" }); S().curConvStatus = cs.status; (row as ResultRow & { convStatus?: { status: string; src: string } }).convStatus = { status: cs.status, src: cs.src }; }
     S().currentProblemTurn = p.conv && p.at ? { conv: p.conv, at: p.at } : null; // 11/10 作業員4: 近い番の読みは元の会話を外し元の番より前だけ（答えの漏れ・leakSafeKeyedBody）
     setCassetteTag({ problem: p.id, rep: String(rep) });
     process.env.BRAIN_JUDGE_EXAMPLES_EXCLUDE_CONV = p.conv; // 10/13 判断の手本: 問題の元の会話の番は手本に入れない（答えが漏れない）
+    process.env.EXAM_PROBLEM_ID = p.id; // 2026-12-28 作業員W1（#1759 ②・統括役 OK）: 今の問題の id（条件の地図の横のファイルを問題ごとに引く・レーンの中はレーンの env）
+    // 2026-12-25 作業員W2（#1680 ③）: OpenAI の余りの送り先は問題ごと（名簿 EXAM_OPENAI_SPARE_PROBLEMS・main と全部 on で同じ）。名簿の問題の回だけ印を置く（レーンの中ならレーンの env）。
+    //   最後の Claude の回は置かない（Claude で答える回）
+    if (spareAssignMode(process.env)) { if (h.run !== "final-claude" && assignedSpareProblems(process.env).has(p.id)) process.env[SPARE_NOW_ENV] = spareNowValue(p.id, rep); else delete process.env[SPARE_NOW_ENV]; }
     S().curPc = p.pc;
     let fx: HeldFixture | null = null; // この回の写し（A の時に次の回へ持ち越す）
     try {
@@ -2229,7 +2520,14 @@ async function main() {
         if (LAYER === "prod") row.trace = { strategy: "なし（初回・前の会話が無い）" };
       }
       mark("brain"); // 通の写し＋ブレイン（2層なら両方）＋その間の決まった待ち
+      // 2026-12-29 作業員W2（台帳 #2036 ②・統括役 12/28「② 回の記録に、問題ごとに写した通の数と、ブレインに渡った id を出す」）: 回ごとに1行（文なし・数と id の頭と時刻だけ・
+      //   scripts/lib/exam-copy-line）。null の回だけ app が見ている線も並べ、同じ会話で書いた線と違えば（ずれ）＝null の見張り（exam-null-watch）が写す側／読む側／線のずれに分ける
+      console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}${examCopyLine({ id: p.id, rep, copied: S().own.length, head: prodOk ? burst : p.context.length, tail: prodOk ? p.context.length - burst : 0,
+        reusedHead: !!reuse, conv: S().conv, floor: S().curFloor, app: meta ? undefined : await appFloorNow() }).trimStart()}`);
       if (!meta) throw new Error("ブレインが null");
+      // 2026-12-25 作業員W2（#1721）: 本番は保存の道で足す判断書を、試験は analyzeConversation の meta に同じ純関数で足す（記録だけ・合否と採点は変えない・
+      //   お客様の文は渡さない＝合図と押さえたいは空・候補と選びは文を読まないので本番と同じ）。止める: CONDUCTOR_DECISION_RECORD=off
+      recordConductorDecision(meta as unknown as Record<string, unknown>, {});
       row.brain = planOf(meta);
       if (S().seedN && row.brain) { const b = row.brain as Record<string, unknown>; b.material_marks = { ...((b.material_marks as Record<string, number> | null) ?? {}), pref_map_seed: S().seedN! }; } // 2026-12-09 作業員C: 地図の種を入れた番の印
       // 2026-11-21 作業員H（当たる問題だけ積む・2段目の記録の口）: 連携の地図の行のうち、この回の meta で材料が埋まった行の id（LLM なし）
@@ -2372,6 +2670,9 @@ async function main() {
       }
     }
     mark("cleanup"); (row as ResultRow & { timing?: Record<string, number> }).timing = { ...tm, reused: fx && S().held === fx ? 1 : 0 };
+    // 2026-12-25 作業員W2（#1698 ③・KB c0d680dc）: この写しの日にこの問題が流れた印（近い番の頼みはこの回で作られた＝表の下ごしらえの数え・scripts/lib/exam-near-prep.ts）。失敗の行は置かない
+    //   2026-12-27 作業員W2（#1698 の2つ目）: 流した時の版（meta.json の head と同じ）と env の指紋も残す＝下ごしらえは今の版で流れた回だけ数える（前の版の印で飛ばさない）
+    if (dbSnap && !row.error) markNearRan(join(examCacheRoot(), "db-snapshot"), snapDayOf(process.env), p.id, { label: LABEL, keyedMiss: keyedMissOf(dbSnap, p.id) - keyedBefore, head: head || null, envFp: ENV_FP.hash });
     // 10/09: 条件の行が混ざった回は数えずに回し直す（最大2回・それでも混ざったら印を付けて残す）
     if (row.pcMismatch?.length && !row.error) {
       const k = `${p.id}#${rep}`, n = pcRetries.get(k) ?? 0;
@@ -2393,7 +2694,7 @@ async function main() {
       if (planStopOnDiffOn() && planRepDiffers(row)) planDiffered.add(p.id);
       continue;
     }
-    if (dbSnap) (row as ResultRow & { matGap?: number }).matGap = Object.values(dbSnap.skipKeyed ?? {}).reduce((x, y) => x + y, 0) - keyedBefore; // 2026-12-02 作業員L 2代目（統括役の決め②）
+    if (dbSnap) (row as ResultRow & { matGap?: number }).matGap = keyedMissOf(dbSnap, p.id) - keyedBefore; // 2026-12-02 作業員L 2代目（統括役の決め②）
     appendFileSync(OUT, JSON.stringify(row) + "\n");
     if (!row.error) {
       doneSigs.set(p.id, [...(doneSigs.get(p.id) ?? []), sigOfRow(row)]);
@@ -2414,6 +2715,8 @@ async function main() {
     console.log(`${LANES.length ? `[${currentLane()?.name ?? "?"}] ` : ""}${row.score.pass ? "○" : "✕"} ${p.id}#${rep}${row.inputSame ? "【入力が同じ】" : row.inputDiff?.pinned ? `【${row.inputDiff.firstChanged} から違う】` : ""} [${p.type}] ${row.essence ? `本質=${row.essence.code} ` : ""}ブレイン=${row.path.code || "-"}${row.draft ? ` 下書き=${row.draft.code}${row.draft.pass ? "○" : "✕"}` : ""} 正解=${acc.join("|")}${row.path.mustNotHit ? ` ⛔${row.path.mustNotHit}` : ""}${miss ? ` 依頼の抜け${miss}` : ""}${vio ? ` 違反${vio}` : ""}${row.ledger?.errors.length ? ` 台帳の失敗 ${row.ledger.errors.join("／")}` : ""}${row.pcMismatch ? ` 条件の混ざり ${row.pcMismatch.join(",")}` : ""}${row.error ? ` 失敗: ${row.error}` : ""}`);
     await new Promise((r) => setTimeout(r, GAP_MS));
   }
+  // 2026-12-25 作業員W2（#1680 ③）: 名簿の問題の回の印は、この問題の回の中だけ（片付けの待ち・回の間の待ちの間は残す＝非同期の後の呼び出しも同じ送り先。最後の回の後は消す＝回の外の呼び出しを名簿の回に数えない）
+  delete process.env[SPARE_NOW_ENV];
   };
   if (!LANES.length) {
     for (const p of problems) if ((await runProblem(p)) === "stop") break;
@@ -2453,6 +2756,8 @@ async function main() {
     console.log(`揺れる問題だけ繰り返した: 省いた回 ${skippedReps.n}（安定 ${skippedReps.byVerdict.stable}・分からない ${skippedReps.byVerdict.unknown}${skippedReps.settled ? `・過半数が決まった ${skippedReps.settled}` : ""}${skippedReps.noRegression ? `・前が✕で悪化になりえない ${skippedReps.noRegression}` : ""}${skippedReps.sameAsBase ? `・最初の2回が前と同じ ${skippedReps.sameAsBase}` : ""}）＝ブレイン${LAYER === "prod" ? "2" : "1"}回＋判定${NO_JUDGE ? 0 : JUDGE_REPEAT}回／回 の分を呼んでいない`);
   }
   await loadKbLinksForReport();
+  writeMatMissNow(); // 2026-12-27 W2（#1698）: 終わりの比べ（--baseline）がこの回の欠けを読めるように先に書く（finally でも同じ物を書き直す）
+  (await import("./lib/exam-blocked-record")).writeBlockedRecord(); // 2026-12-27 W2（#1835）: 止めた名札も同じ所で（finally でも書き直す）
   const s = summarize(LABEL, BASELINE || null);
   console.log(`\n${s}`);
   writeFileSync(`${RESULTS_DIR}/${LABEL}.summary.txt`, s);
@@ -2498,14 +2803,20 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
   if (h) {
     await h.finish();
     if (judgeCost.tier) console.log(`判定の段（EXAM_JUDGE_TIER=on）: ${judgeCost.tier.problems}件・機械で決めた ${judgeCost.tier.machine}項目・flash 2回で揃った ${judgeCost.tier.flash}項目・割れて pro ${judgeCost.tier.pro}項目${judgeCost.tier.unresolved ? `・決まらない ${judgeCost.tier.unresolved}` : ""}（flash ${judgeCost.tier.flashCalls}回・pro ${judgeCost.tier.proCalls}回）`);
-    console.log(`判定（DeepSeek 直・記録の外）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}`);
+    // 2026-12-29 作業員W2（#2037・統括役 12/29 19時台「字と注釈だけ・数え方は変えない」）: 字の「記録の外」は 11/29 から古い（判定は exam_judge の行で記録の中・新しく呼んだ の内数）。
+    //   out.log のこの行を字で読む台本・試験は無い（grep 12/29・cost-record-watch の試験は古い字と新しい字のどちらの行も足さない事を見る）
+    console.log(`判定（DeepSeek 直・${(process.env.EXAM_JUDGE_USAGE_LOG ?? "").trim().toLowerCase() !== "off" ? "記録の中＝route の exam_judge の行・新しく呼んだ の内数" : "記録の外（EXAM_JUDGE_USAGE_LOG=off）"}）: ${judgeCost.calls}回 $${judgeCost.usd.toFixed(4)}${judgeCost.calls ? `（入力のキャッシュ ${Math.round((100 * judgeCost.tokens.hit) / Math.max(1, judgeCost.tokens.hit + judgeCost.tokens.miss))}%＝当たり ${judgeCost.tokens.hit}・外れ ${judgeCost.tokens.miss}トークン・並び ${JUDGE_ORDER}）` : ""}${judgeCost.replayed ? `（うち再生 ${judgeCost.replayed}回・費用0）` : ""}${judgeCost.cached ? `・判定のキャッシュで呼ばなかった ${judgeCost.cached}回` : ""}${judgeCost.earlyStop ? `・過半数が決まって呼ばなかった判定 ${judgeCost.earlyStop}問回（EXAM_MAJORITY_EARLY_STOP）` : ""}${confirmWorse.problems ? `・悪化に見えた回の判定の確かめ ${confirmWorse.problems}回（足した判定 ${confirmWorse.calls}回・○に直した ${confirmWorse.flipped}回・EXAM_CONFIRM_WORSE）` : ""}${judgeSkip.lazy ? `・決まりで済んで呼ばなかった ${judgeSkip.lazy}問回（--judge=lazy）` : ""}${judgeSkip.rules ? `・項目を決まりで採点した ${judgeSkip.rules}問回（AIX・送らない答案）` : ""}${injectStats.calls ? `・試しの材料を足した呼び出し ${injectStats.calls}回` : ""}${judgeScreeningNote(judgeCost)}`);
     // 2026-10-15 ④ 1回の試験の数え（新しく呼んだ・再生・使い回した）。問題ごとの数えは <label>.cost.json（前の取り置きの「呼んでいたら」に使う）
     const cas = await import("./lib/llm-cassette");
     const cst = cas.cassetteStats();
     if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
     if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
+    // 2026-12-24 作業員W2（#1669）: 材料が欠けた問題をファイルに残す（今までは画面の1行だけ）。realmiss-table-run の比べが main と全部 on のどちらかで欠けた問題を「材料が欠けた」に分けて、良くなった・悪くなったに数えない（main を先に回すと main だけ欠ける＝12/23 の比べ）
+    writeMatMissNow();
+    (await import("./lib/exam-blocked-record")).writeBlockedRecord(); // 2026-12-27 W2（#1835）: 止めた名札（h.finish の「止めた N回」と同じ控えから・問題ごと）
     if (baselineReuse) console.log(`前（main ${baselineReuse.commit.slice(0, 7)}）: 使い回した ${baselineReuse.reused}問（うち前の main から持ち越し ${baselineReuse.carried ?? 0}）${baselineReuse.reusedUsd ? `（回していたら約 $${baselineReuse.reusedUsd.toFixed(4)}）` : ""}・新しく回した ${baselineReuse.ran}問${baselineReuse.deferred ? `・今は回さない ${baselineReuse.deferred}問` : ""}・前を作った子の費用 $${(baselineReuse.childUsd ?? 0).toFixed(4)}（${(baselineReuse.childRuns ?? []).length}本${baselineReuse.pinned ? `・夜の基準 ${baselineReuse.pinned.slice(0, 7)}` : ""}）`);
-    if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${((cst.total?.realUsd ?? 0) + judgeCost.usd + (baselineReuse.childUsd ?? 0)).toFixed(4)}`);
+    // 2026-12-29 作業員W2（#2037 (C)）: 録音の数えに判定が入っている＝判定を足さない（旧は2回数えた）
+    if (baselineReuse && cst) console.log(`この依頼の費用（前を作った分も）: 約 $${examSpentUsd({ cassetteRealUsd: cst.total?.realUsd ?? 0, judgeUsd: judgeCost.usd, childUsd: baselineReuse.childUsd }).toFixed(4)}`);
     if (cst && LABEL) {
       try { writeFileSync(`${RESULTS_DIR}/${LABEL}.cost.json`, JSON.stringify({ mode: cst.mode, total: cst.total, byTag: cas.tallyByTagJson(cst), byAction: Object.fromEntries(cst.byAction), misses: cst.misses, judge: judgeCost, baseline: baselineReuse, flakeSkip, stage: STAGE_DECISION ? { mode: "diff", stage: STAGE_DECISION.stage, cls: STAGE_DECISION.cls, files: STAGE_DECISION.files.length } : STAGE }, null, 1)); } catch { /* */ }
       if (cst.mode === "strict" && cst.total.missed) console.log(`⚠ --replay=strict で録音の無い・変わった要求が ${cst.total.missed}回（呼んでいない）。その問題の答案は失敗になっている。変わった所が直した所なら --replay（変わった所だけ呼ぶ）で回す`);
