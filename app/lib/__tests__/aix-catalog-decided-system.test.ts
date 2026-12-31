@@ -147,7 +147,7 @@ async function main() {
   ok("② on だけ: 当たるのは約束の書き換え（needs decided）だけ", REAL.reduce((a, r) => a + d.applyTextFixes(r.rule_text, r.rule_key, d.RULE_FIXES, ON_ONLY).applied, 0) === d.RULE_FIXES.filter((f) => f.needs === "decided").length);
   const KEEP: Array<[string, string[]]> = [
     [K.feedbackMaterial, ["フリーレントだけは資料から読まない", "空き状況は憶測で答えず", "一般的な事（虫・換気・広さの目安・内覧の所要時間 等）と会社の事実で答えられる事は確認にせず答える", "聞かれていない事の確認は約束しない"]],
-    [K.boundaryCheckResult, ["物件を指さない条件の追加（「ペット可で」「駐車場も」）は確認ではなく、その条件でのピックアップの約束", "入居日（退去予定・清掃中・即入居の記載なし）は確認の約束をし"]],
+    [K.boundaryCheckResult, ["物件を指さない条件の追加（「ペット可で」「駐車場も」）は確認ではなく、その条件でのピックアップの約束", "入居日（退去予定・清掃中・資料から入居日が分からない時）は確認の約束をし"]], // 2026-12-31 作業員W1（#2168）: 2331d3a4→7b576a28 の字の付け替え
     [K.boundaryMoveInReply, ["「ご入居希望時期はいつですか？」と顧客に聞く", "資料に無い入居可能日・退去日を告げる・推測する", "資料に無い物は確認の約束にし"]],
     [K.boundaryMoveInAix, ["入居の時期を聞くのは返信でよい", "資料に無い時だけ確認の約束をし"]],
     [K.boundaryGuarantorAix, ["物件確認した（募集状況）では送らない"]],

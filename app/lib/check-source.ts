@@ -18,6 +18,7 @@
 // スイッチ CHECK_SOURCE_AXIS（段階・既定 off）。off の時はどの関数も今まで通り（呼ぶ側が見て何もしない）。
 // 画面（aix-taxonomy 経由）からも読まれるので switch-stage は import しない（globalThis.__switchStagedOn の口・brain-judge-examples と同じ形）
 import { aixPickerMove1219On, nearbyParkingPath } from "./aix-picker-move-1219"; // staged-global の口だけ（画面からも読まれる）
+import { moveInDocRouteActive, moveInRouteWhen } from "./movein-doc-route"; // 2026-12-31 作業員W1（#2168）: staged-global の口だけ（movein-doc-route は check-source を読まない＝輪にしない）
 type Env = Record<string, string | undefined>;
 type StagedFn = (name: string, env: Env, d: { kind: "off" }) => boolean;
 
@@ -111,7 +112,10 @@ export function checkSourceSchemaNote(env?: Env): string {
   if (!checkSourceAxisOn(env)) return "";
   return "。【出所で選ぶ（竹内さん 12/16）】aix が property_check_result の時 check_pattern は null にしない。"
     + "先に情報の出所を決める: 空きの有無（募集の確認）→ availability／物件の資料に書いてある事実（設備・入居日・初期費用・退去予定日・ペット・駐車場 等）→ AIX【物件確認した→物件について】の該当ピッカー（返信にしない・竹内さん 12/16）／"
-    + "資料に空室などの記載がある物件の入居日 → about_move_in（使える時）／退去予定・清掃中・即入居の記載なしの入居日 → mgmt_move_in（管理会社に交渉）／"
+    // 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: on の時だけ入居日の分かれ道を表の字に（off は今まで通り＝2331d3a4 の時の字）
+    + (moveInDocRouteActive(env)
+      ? `資料に入居日が分かる記載（${moveInRouteWhen("about")}）がある物件の入居日 → about_move_in／資料が ${moveInRouteWhen("mgmt")} の入居日 → mgmt_move_in（管理会社に交渉・竹内さん 12/31 7b576a28）／`
+      : "資料に空室などの記載がある物件の入居日 → about_move_in（使える時）／退去予定・清掃中・即入居の記載なしの入居日 → mgmt_move_in（管理会社に交渉）／")
     + "管理会社に確かめる条件・交渉の結果 → その mgmt_*。条件の質問に募集状況のボタンを使うのは、まだ空きを確かめていない物件の時だけ";
 }
 

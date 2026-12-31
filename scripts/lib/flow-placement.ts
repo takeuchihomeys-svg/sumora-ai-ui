@@ -145,6 +145,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_AIX_PICKER_MAP: "act", // #1100 AIX のボタンとピッカー
   AIX_CATALOG_DECIDED: "act", // #1943 AIX の決めをブレインの一覧に
   AIX_CATALOG_ABOUT_SIBLINGS: "act", // #2125 案5（12/31 W1）ブレインの一覧に【物件について→設備について】（sent_equipment）と確認した→設備について の境目の線
+  AIX_MOVEIN_DOC_ROUTE: "act", // #2168（12/31 W1・7b576a28）入居日の問いを資料で分ける表を4つの読み手で使う（物件について／管理会社に確認した）
   AIX_DICTIONARY_FULL: "act", // #1266 AIX の辞書（使う時）
   BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "act", // #1490
   AIX_DESK_PROMISE_RECHECK: "act", // #1500

@@ -4076,7 +4076,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   if (residentialOnlyMark) materialMarks.residential_only = residentialOnlyMark; // 2026-11-29 作業員A（#881・COMPANY_FACT_RESIDENTIAL_ONLY が on で当たった番だけ）
   if (equipInstallMarkN) materialMarks.equip_install_only = equipInstallMarkN; // 2026-11-30 作業員A（#479）
   if (equipLooseMarkN) materialMarks.equip_text_loose = equipLooseMarkN; // 2026-11-30 作業員A（#479）
-  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, moveInAboutMarks(sceneEvidence)); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）
+  Object.assign(materialMarks, sentScopeEq.marks, generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, moveInAboutMarks(sceneEvidence, [confirmTopic, contractTerms])); // 2026-12-08 作業員L2（SENT_SCOPE_EQUIPMENT_AIX の番だけ sent_scope_equipment）／2026-12-31 作業員W1（#2168）: AIX_MOVEIN_DOC_ROUTE の番だけ movein_doc_route
   (await import("@/app/lib/brain-cond-object-source")).markCondObjectCandidate({ text: unrepliedTurn.text, hasPropertyImage: unrepliedTurn.hasImage && !unrepliedTurn.nonPropertyImagesOnly, sentAny: sentProps.some((p) => !p.shared_only) }, materialMarks); // 2026-12-09 作業員F（BRAIN_COND_OBJECT_SOURCE の時だけ・影の比べの target_mark cond_object_cand）
   if (equipWishMarkLen) materialMarks.equip_wish = equipWishMarkLen; // 2026-11-23 作業員A（#648・記録だけ）
   // 2026-11-27 作業員A: ⑥の差し替えが効く番（お客様の番がお礼・了承だけ）にだけ付く印 rule6_open_turn（試験の届いたかの関所用・on の時だけ・off は付かない）
@@ -6715,7 +6715,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         })(),
         estimateTarget: focusedEstimateOverride,
         estimateMaterialAgeDays: focusedEstimateAgeDays,
-        customerText: unrepliedTurn.text ?? "", moveInAbout: sceneEvidence?.checkPattern === "about_move_in", // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）
+        customerText: unrepliedTurn.text ?? "", moveInAbout: sceneEvidence?.checkPattern === "about_move_in", moveInDocs: [confirmTopic, contractTerms], // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）／2026-12-31 作業員W1（#2168・7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 資料の入居の分かれ道（値だけ）
         // 3巡目（10/07）: 約束の直後のお礼・了承だけ（ZWJ の絵文字 🙇🏻‍♀️ もお礼と読む isAckOnlyTurn）
         ackRightAfterPromise: (customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? ""))) && brainLedger.facts.lastStaffEntry?.status === "promised",
         // 10巡目（10/08）: お礼・了承だけでない番の物件の AIX は約束の返信（two-stage pickup_unless_ack・TWO_STAGE_PICKUP_UNLESS_ACK=off）
@@ -7389,7 +7389,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // 2026-09-12 段2: 出どころは 場面の信号 → 場面の証拠（S2/S3）→ 未返信の顧客発言だけに detectPropertyCheckPattern（resolveBrainCheckPattern）
     const ruleCheckKind = resolveBrainCheckPattern(finalAix, sceneEvidence, sceneSignalCheckPattern, unrepliedTurn.text, { hasImage: unrepliedTurn.hasImage });
     // 2026-10-15 竹内さんの決定③: 細目はブレインの check_pattern（決まりは網・決まりが AIX を決めた番はその値）。戻す BRAIN_CHECK_PATTERN=off
-    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern, decisionSource, customerText: unrepliedTurn.text });
+    const checkKindResolved = resolveCheckKindWithBrain({ finalAix: finalAix ?? null, brainValue: (parsed as { check_pattern?: unknown }).check_pattern, ruleKind: ruleCheckKind, ruleDecided: !!sceneSignalCheckPattern, decisionSource, customerText: unrepliedTurn.text, moveInDocs: [confirmTopic, contractTerms] }); // 2026-12-31 作業員W1（#2168・AIX_MOVEIN_DOC_ROUTE 既定 off）: 資料の入居の分かれ道（値だけ）
     const checkKind = checkKindResolved.kind;
     if (finalAix === "property_check_result") console.log(JSON.stringify({ tag: "brain:check-pattern", conversationId, brain: (parsed as { check_pattern?: unknown }).check_pattern ?? null, rule: ruleCheckKind?.check_pattern ?? null, used: checkKind?.check_pattern ?? null, source: checkKindResolved.source }));
     // finalAix=null時のnote改善: 従来はLLM生文字列（parsed.action）がそのまま note に入り

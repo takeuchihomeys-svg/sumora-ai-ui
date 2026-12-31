@@ -26,7 +26,8 @@ const blocks = (extra: Record<string, string>, map: boolean) => SCENES.flatMap((
 /** 竹内さんの決めで退役した行（12/28 までに）。表から引いてはいけない（12/28: 答えの4つで退役した 5e4800fe・7efb178b・8d571448・938a9094 と 5aa28356 を足した） */
 const RETIRED_KB = ["95a09d19", "79d3d6ca", "187445ce", "3b455d67", "9c749549", "7e13c776", "76212115", "2845c395", "a0c5ecf0", "789c161c", "0796cefa",
   "f6304045", "4b744a33", "87456221", "028554fd", "aa5280ce", "1f100556", "d61ca4e9", "e4f08880", "89c7f282",
-  "5e4800fe", "7efb178b", "8d571448", "938a9094", "5aa28356"];
+  "5e4800fe", "7efb178b", "8d571448", "938a9094", "5aa28356",
+  "2331d3a4"]; // 2026-12-31 作業員W1（#2168）: 入居日の分け方 2331d3a4 は 12/31 に 7b576a28 へ（竹内さんの選択）
 const ID8 = /\b[0-9a-f]{8}\b/g;
 const textsOf = (r: DecidedRow) => [r.when, r.lines, r.result, r.low].filter((x): x is string => !!x);
 

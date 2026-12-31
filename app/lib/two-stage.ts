@@ -26,7 +26,7 @@ import { stagedOn, STAGE_OFF } from "./switch-stage"; // 2026-11-29 作業員L: 
 import { brainAixFollowsContractOn } from "./aix-follows-contract";
 import { generalMoveInExit, type GeneralMoveInTurnInput } from "./general-movein-question"; // 2026-12-09 作業員F（#876）
 import { askPartsSplitOn } from "./ask-parts"; // 11/13 作業員7b: T4 は BRAIN_AIX_FOLLOWS_CONTRACT の③（古いスイッチ TWO_STAGE_KIND_FROM_ABOUT も残す）
-import { moveInAboutDirect } from "./aix-movein-about";
+import { moveInAboutDirect, moveInCaseForExit, type MoveInDocSource } from "./aix-movein-about"; // 2026-12-31 作業員W1（#2168）: 資料の入居の分かれ道（AIX_MOVEIN_DOC_ROUTE 既定 off）
 import { overrideDemoted } from "./override-demote"; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off）
 import { viewingOtherApplicationDirection } from "./viewing-other-application"; // 2026-12-23 作業員W1（#1432・b474e476）
 import { estimatePromiseFirstOn } from "./estimate-promise-first"; // 2026-12-24 作業員W1（#1491・ce45f2ac・ESTIMATE_PROMISE_FIRST 既定 off）
@@ -92,6 +92,8 @@ export type TwoStageInput = {
   roomsInPlay?: boolean;
   /** 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日の問い） */
   moveInAbout?: boolean;
+  /** 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: brain-core の confirmTopic・contractTerms（資料の入居の分かれ道。② の番は直接にしない） */
+  moveInDocs?: readonly MoveInDocSource[] | null;
 };
 /**
  * 2026-11-05 弱い所 349: 審査の問い（S3）でブレインが返信と決めた番を、check_question が決まった計算で確認の約束の2段に書き換えない（ブレイン基準・4-4 と同じ型）。
@@ -242,7 +244,7 @@ export function resolveTwoStageOrDirect(i: TwoStageInput): { verdict: TwoStageVe
   }
   // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 退去予定でない物件の入居日の問いが確認の約束（check）に倒れた番は、約束を挟まず
   //   AIX【物件確認した→物件について→入居日について】を直接（管理会社に聞く事ではない＝夜の守り・A1 の出所の網は通さない）
-  if (core && moveInAboutDirect({ moveInAbout: i.moveInAbout, coreSource: core.source, firstContact: i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? ""), postApply: i.postApply, broughtCount: i.brought?.count })) {
+  if (core && moveInAboutDirect({ moveInAbout: i.moveInAbout, coreSource: core.source, firstContact: i.firstContact || /^guard:first_contact/.test(i.decisionSource ?? ""), postApply: i.postApply, broughtCount: i.brought?.count, moveInCase: moveInCaseForExit(i.moveInDocs) })) {
     return { verdict: null, direct: "property_check_result", coreSource: core.source };
   }
   const direct = answerableDirectAix(core, i);
