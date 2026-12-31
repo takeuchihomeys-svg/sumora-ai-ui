@@ -1593,10 +1593,24 @@ async function main() {
       lines.push(...bh.brainHealthLines(items));
       // 2026-11-27 作業員A（#823 ③）: 試験を寄せる場面の順位（毎晩の audit-exam-focus-scenes --write が書いた1行・費用0）
       try { const { data: ef } = await sb.from("quality_daily").select("detail").eq("metric", "exam_focus:top").order("day", { ascending: false }).limit(1); const ln = ((ef?.[0] as { detail?: { line?: string } } | undefined)?.detail?.line) ?? null; lines.push(ln ?? "- 試験を寄せる場面: まだ数えていない（毎晩の audit-exam-focus-scenes）"); } catch { /* 読めなければ出さない */ }
+      const healthBlank = lines.length; // 2026-12-31 統括役（#2162）: 閉じた数の1行をこの欄の終わりに入れる所
       lines.push("");
       if (flag("write") && bh.brainHealthLedgerOn()) {
-        const { data: openH } = await sb.from("work_items").select("title").like("title", "ブレインの健康: %").not("stage", "in", "(done,dropped)").limit(300);
-        for (const r of bh.brainHealthLedger(items, ((openH ?? []) as Array<{ title: string }>).map((x) => x.title))) ledger.push({ title: r.title, owner: r.owner, next: r.next, area: r.area, priority: r.priority });
+        const { data: openH } = await sb.from("work_items").select("id, title, created_at, origin, next_step").like("title", "ブレインの健康: %").not("stage", "in", "(done,dropped)").limit(300);
+        const openRows = (openH ?? []) as Array<{ id: number; title: string; created_at: string | null; origin: string | null; next_step: string | null }>;
+        // 2026-12-31 統括役（台帳 #2162・柱9）: 点検が出さなくなった自分の行を閉じてから足す（足すだけで閉じる手が無く、12/31 の朝に 52本のうち 48本が今の点検に出ないまま残っていた）。
+        //   決まりは brain-health.brainHealthLedgerClose（純関数）。前の next_step は消さずに上に1行（「閉じた理由:」）。止める BRAIN_HEALTH_LEDGER_CLOSE=off
+        const closedIds = new Set<number>();
+        if (bh.brainHealthCloseOn()) {
+          const at = new Date(), stamp = new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+          for (const c of bh.brainHealthLedgerClose(items, openRows, at.getTime())) {
+            const prev = openRows.find((r) => r.id === c.id)?.next_step ?? "";
+            const { error: ce } = await sb.from("work_items").update({ stage: c.stage, done_at: at.toISOString(), progress_at: at.toISOString(), next_step: `[${stamp} 朝の自己改善] 閉じた理由: ${c.why}（#2162・作った点検が自分で閉じる）\n${prev}`.slice(0, 4000) }).eq("id", c.id).not("stage", "in", "(done,dropped)");
+            if (!ce) closedIds.add(c.id);
+          }
+          lines.splice(healthBlank, 0, `- ブレインの健康の行を閉じた ${closedIds.size}（今朝の点検で悪くない・一番弱い節が変わった・点検に出なくなって ${bh.HEALTH_CLOSE_MIN_AGE_DAYS}日以上・#2162）`);
+        }
+        for (const r of bh.brainHealthLedger(items, openRows.filter((x) => !closedIds.has(x.id)).map((x) => x.title))) ledger.push({ title: r.title, owner: r.owner, next: r.next, area: r.area, priority: r.priority });
       }
     } catch (e) { sectionFail("ブレインの健康の欄", e); }
   }

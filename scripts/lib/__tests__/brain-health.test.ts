@@ -2,7 +2,7 @@
 //   実行: npx tsx scripts/lib/__tests__/brain-health.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { reachItems, shareItem, regressItems, rolloutItems, examCostItems, spendItems, countItem, brainHealthLines, brainHealthLedger, brainHealthLedgerOn, type HealthItem } from "../brain-health";
+import { reachItems, shareItem, regressItems, rolloutItems, examCostItems, spendItems, countItem, brainHealthLines, brainHealthLedger, brainHealthLedgerOn, brainHealthLedgerClose, brainHealthCloseOn, HEALTH_CLOSE_MAX, type HealthItem } from "../brain-health";
 import { EXAM_DEEPSEEK_DAILY_CAP_USD, EXAM_OPENAI_DAILY_CAP_USD } from "../exam-budget-canon";
 import type { ExamCostWindow } from "../../../app/lib/spend-daily";
 
@@ -88,5 +88,48 @@ t("欄: 悪い所が無ければ「なし」", brainHealthLines([de])[1] === "- 
 const led = brainHealthLedger(all, ["ブレインの健康: 届き: BRAIN_CHECK_PROMISE_FLOW"]);
 t("台帳: 悪い所だけ・開いている題は重ねない・効きは先に", led.length === 3 && !led.some((r) => r.title.endsWith("BRAIN_CHECK_PROMISE_FLOW")) && led.find((r) => r.title.includes("FOO_LINE"))?.priority === 10);
 t("台帳に積むのは既定 on（11/29 統括役の決め）・=off で止まる", brainHealthLedgerOn({}) && brainHealthLedgerOn({ BRAIN_HEALTH_LEDGER: "on" }) && !brainHealthLedgerOn({ BRAIN_HEALTH_LEDGER: "off" }));
+// 閉じる（2026-12-31 統括役・#2162）: 12/31 の朝の実物の形（悪い4・変わらない6・分からない3＋）と開いた行の型
+{
+  const NOW = Date.parse("2026-12-31T00:00:00Z");
+  const it = (area: HealthItem["area"], label: string, status: HealthItem["status"], why = "x"): HealthItem => ({ area, label, status, owner: "統括役", why });
+  const items: HealthItem[] = [
+    it("行き止まり", "地図の一番弱い節: viewing_scheduled", "bad", "一致 0%"), it("費用", "試験の費用", "bad"), it("費用", "Claude の月", "bad"), it("費用", "OpenAI の月", "bad"),
+    it("効き", "2026-12-11 の束（2本）", "ok", "変わらない"), it("効き", "NEXT_PUBLIC_CHECK_ALT_ASSIST", "ok", "変わらない"), it("効き", "2026-12-06 の束（3本）", "ok"), it("効き", "NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH", "ok"),
+    it("届き", "連携の地図のつながり（core:linkage）", "ok"), it("行き止まり", "地図の申込への道が無い節（#804・#687）", "ok"),
+    it("効き", "2026-11-15 の束（41本）", "unknown"), it("届き", "材料の目録と印の推定の食い違い", "unknown"), it("答え漏れ", "まだ答えていない事（#814）", "unknown"),
+  ];
+  const row = (id: number, title: string, made: string, origin: string | null = "found_gap") => ({ id, title: `ブレインの健康: ${title}`, created_at: made, origin });
+  const open = [
+    row(936, "行き止まり: 地図の一番弱い節: viewing_scheduled", "2026-12-03T00:00:00Z"),
+    row(1065, "費用: 試験の費用", "2026-12-10T00:00:00Z"),
+    row(1372, "効き: 2026-12-11 の束（2本）", "2026-12-13T00:00:00Z"),
+    row(1373, "効き: NEXT_PUBLIC_CHECK_ALT_ASSIST", "2026-12-13T00:00:00Z"),
+    row(921, "行き止まり: 地図の一番弱い節: 分:brought_property > brought_vacancy", "2026-12-02T00:00:00Z"),
+    row(2053, "行き止まり: 地図の一番弱い節: hearing > （状態なし）", "2026-12-29T00:00:00Z"),
+    row(913, "届き: ACK_PICKUP_AIX_PATH（a-bo-ackpick-r3-1201-p1）", "2026-12-02T00:00:00Z"),
+    row(919, "費用: 試験の確かな悪化", "2026-12-02T00:00:00Z"),
+    row(5001, "届き: NEW_SW（w-1230）", "2026-12-29T00:00:00Z"),
+    row(5002, "効き: 2026-11-15 の束（41本）", "2026-12-01T00:00:00Z"),
+    row(5003, "費用: 試験の確かな悪化", "2026-12-01T00:00:00Z", "owner_request"),
+  ];
+  const cs = brainHealthLedgerClose(items, open, NOW);
+  const by = new Map(cs.map((c) => [c.id, c]));
+  t("閉じる: 今朝も悪い行は残す（一番弱い節・試験の費用）", !by.has(936) && !by.has(1065));
+  t("閉じる: 今朝悪くない行は done（効きの束・名前）", by.get(1372)?.stage === "done" && by.get(1373)?.stage === "done");
+  t("閉じる: 一番弱い節が変わった行は dropped・今の節の名を書く（2日前の行でも）", by.get(921)?.stage === "dropped" && /viewing_scheduled/.test(by.get(921)?.why ?? "") && by.get(2053)?.stage === "dropped");
+  t("閉じる: 点検に出ない届きの行（7日以上前）は dropped・前の晩しか見ない訳", by.get(913)?.stage === "dropped" && /前の晩/.test(by.get(913)?.why ?? ""));
+  t("閉じる: 点検の項目から外れた行（7日以上前）は dropped", by.get(919)?.stage === "dropped" && /項目が無い/.test(by.get(919)?.why ?? ""));
+  t("閉じる: 7日より新しい行・分からない行・竹内さんの頼みの行は残す", !by.has(5001) && !by.has(5002) && !by.has(5003));
+  t("閉じる: 閉じるのは6本ちょうど・どれも訳の文を持つ", cs.length === 6 && cs.every((c) => c.why.length > 8));
+  t("閉じる: 項目が少ない朝（読みの失敗）は閉じない", brainHealthLedgerClose(items.slice(0, 5), open, NOW).length === 0);
+  t("閉じる: 1朝の上限", brainHealthLedgerClose(items, Array.from({ length: 80 }, (_, i) => row(9000 + i, `届き: OLD_${i}（x）`, "2026-12-01T00:00:00Z")), NOW).length === HEALTH_CLOSE_MAX);
+  t("閉じるのは既定 on・=off で止まる", brainHealthCloseOn({}) && !brainHealthCloseOn({ BRAIN_HEALTH_LEDGER_CLOSE: "off" }));
+  // 配線（self-improve の --write）: 閉じてから足す・閉じた行は足す前の開いた題から外す・前の next_step の上に1行（消さない）・閉じた数を朝の1枚の欄に
+  const src = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
+  const ci = src.indexOf("bh.brainHealthLedgerClose(items, openRows"), ai = src.indexOf("bh.brainHealthLedger(items, openRows.filter((x) => !closedIds.has(x.id))");
+  t("配線: 閉じる→足すの順・閉じた行を外して足す", ci > 0 && ai > ci);
+  t("配線: 「閉じた理由:」の1行を前の next_step の上に足す・開いた行だけを書き換える", src.includes("閉じた理由: ${c.why}") && src.includes("\\n${prev}") && src.includes('.eq("id", c.id).not("stage", "in", "(done,dropped)")'));
+  t("配線: 閉じた数を健康の欄の終わりに入れる", src.includes("lines.splice(healthBlank, 0,"));
+}
 console.log(`brain-health: ${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);

@@ -139,3 +139,54 @@ export function brainHealthLedger(items: ReadonlyArray<HealthItem>, openTitles: 
   return items.filter((x) => x.status === "bad").map((x) => ({ title: `ブレインの健康: ${x.area}: ${x.label}`, owner: x.owner, next: `${x.why}${x.next ? `／次: ${x.next}` : ""}`.slice(0, 400), area: "ブレインの健康", priority: x.area === "効き" ? 10 : 20 }))
     .filter((r) => !have.has(keyOf(r.title)));
 }
+
+// ── 閉じる（2026-12-31 統括役・台帳 #2162・柱9「正本1つ・同じ型は束ねる・退役は消さない・毎朝数える」）──────────────
+//   見つけた所: brainHealthLedger は悪い所の行を足すだけで閉じる手が無かった＝12/31 の朝に開いた「ブレインの健康: %」52本のうち、
+//   今朝も悪いのは4本・悪くない2本・今朝の点検に項目そのものが無い46本（届き 43＝届きの点検は前の晩の組だけを見る・古い「一番弱い節」2・外れた項目 1）。
+//   しかも題の頭が同じ開いた行があると新しい行を足さない＝古い行が新しい晩の「届かず」を吸い込み、中身が古いまま残っていた。
+//   理解の書面（直す前・CLAUDE.md 8）:
+//   ① 形＝毎朝の繰り返しの中の分かれ道: 今朝も悪い→そのまま／悪くない→done／一番弱い節が別の節に変わった→dropped／
+//      今朝の点検に出ない（HEALTH_CLOSE_MIN_AGE_DAYS 日以上前の行）→dropped／分からない・新しい行→そのまま。閉じてから足す（同じ朝に悪ければ新しい行が立つ）
+//   ② 前提: 入口＝その朝の items と開いた「ブレインの健康: %」の行。例外: 項目が HEALTH_CLOSE_MIN_ITEMS より少ない朝（読みの失敗）は閉じない・
+//      found_gap でない行（竹内さんの頼み等）は閉じない（KB e5927f92）・1朝に HEALTH_CLOSE_MAX まで
+//   ③ 入れ物: 台帳の stage（done／dropped）・done_at・next_step の頭に1行（前の行は消さない・「閉じた理由:」の頭＝理由の無い dropped の点検に当たらない）
+//   ④ 言い直し: 点検が出さなくなった自分の行は、作った点検が毎朝自分で閉じ、訳を残す
+//   止める: BRAIN_HEALTH_LEDGER_CLOSE=off（既定 on・記録だけの台帳の片付け）
+export type HealthOpenRow = { id: number; title: string; created_at: string | null; origin?: string | null };
+export type HealthClose = { id: number; title: string; stage: "done" | "dropped"; why: string };
+export const HEALTH_CLOSE_MIN_ITEMS = 8;
+export const HEALTH_CLOSE_MIN_AGE_DAYS = 7;
+export const HEALTH_CLOSE_MAX = 60;
+/** 1つの値だけが今の物になる項目の頭（今朝は別の値が今の物＝前の値の行は外れた） */
+export const HEALTH_SINGLE_VALUE_HEADS: readonly string[] = ["地図の一番弱い節"];
+export const brainHealthCloseOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_HEALTH_LEDGER_CLOSE ?? "on").trim().toLowerCase() !== "off";
+const HEALTH_PREFIX = "ブレインの健康: ";
+/** 閉じる行（純関数・どれも訳の文を持つ）。題の比べは brainHealthLedger と同じ鍵（「（」の前の頭） */
+export function brainHealthLedgerClose(items: ReadonlyArray<HealthItem>, open: ReadonlyArray<HealthOpenRow>, nowMs: number): HealthClose[] {
+  if (items.length < HEALTH_CLOSE_MIN_ITEMS) return [];
+  const keyOf = (t: string) => { const h = titleHeadOf(t); return headMergeable(h) ? h : t.replace(/\s/g, ""); };
+  const rank = (s: HealthStatus) => (s === "bad" ? 0 : s === "unknown" ? 1 : 2);
+  const today = new Map<string, HealthItem>();
+  for (const x of items) { const k = keyOf(`${HEALTH_PREFIX}${x.area}: ${x.label}`); const was = today.get(k); if (!was || rank(x.status) < rank(was.status)) today.set(k, x); }
+  const single = (label: string) => HEALTH_SINGLE_VALUE_HEADS.find((h) => label.startsWith(`${h}: `)) ?? null;
+  const out: HealthClose[] = [];
+  for (const r of open) {
+    if (out.length >= HEALTH_CLOSE_MAX) break;
+    if (!r.title.startsWith(HEALTH_PREFIX) || (r.origin != null && r.origin !== "found_gap")) continue;
+    const it = today.get(keyOf(r.title));
+    if (it) { if (it.status === "ok") out.push({ id: r.id, title: r.title, stage: "done", why: `今朝の点検で悪くない（${it.why}）` }); continue; }
+    const rest = r.title.slice(HEALTH_PREFIX.length), sep = rest.indexOf(": ");
+    const area = sep > 0 ? rest.slice(0, sep) : "", label = sep > 0 ? rest.slice(sep + 2) : rest;
+    const head = single(label);
+    if (head) {
+      const now = items.find((x) => x.area === area && single(x.label) === head);
+      if (now) { out.push({ id: r.id, title: r.title, stage: "dropped", why: `今の${head}は「${now.label.slice(head.length + 2)}」（この値は外れた・${now.status === "bad" ? "今の値の行が残る" : "今の値は悪くない"}）` }); continue; }
+    }
+    const days = r.created_at ? Math.floor((nowMs - Date.parse(r.created_at)) / 86_400_000) : NaN;
+    if (!Number.isFinite(days) || days < HEALTH_CLOSE_MIN_AGE_DAYS) continue;
+    out.push({ id: r.id, title: r.title, stage: "dropped", why: area === "届き"
+      ? `今朝の点検に出ない・${days}日前の行（届きの点検は前の晩の組だけを見る＝その晩の試験の話。新しい晩で届かなければ新しい行が立つ）`
+      : `今朝の点検に項目が無い・${days}日前の行（点検の項目から外れた）` });
+  }
+  return out;
+}
