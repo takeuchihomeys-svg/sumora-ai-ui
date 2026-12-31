@@ -8,6 +8,10 @@
 //   束の kb_ids に宙に浮いた決めの id を入れない（入れると次の晩に「行がある」に数えて 0 に見える＝自分で数を消す）。
 //   束が減るのは、1本ずつ ①作る物がある→柱の子に行を作り kb_ids に決めの id ②作る物が無い決まり→設計知見の札「決まりだけ」③上書き済み→kb-retire のどれかをした時だけ。
 //   迷う（unsure）・考え方（principle）・入っている（in）・台帳にあるが作りかけ（in_ledger）は束に入れない。
+// 2026-12-31 作業員W2（台帳 #1874・統括役 12/31 14時台「同じ穴が、決めの結び scripts/lib/decision-bridge-run.ts にもあります」）: 束の行の next_step を丸ごと
+//   置き換えず、頭の【線】と持ち主の行を残して結びの塊（「[MM/DD HH:MM 夜の数え・#1881 ②] 台帳の行の無い決め」の行から下）だけ替える。
+//   updated_at は段が todo の行だけ進める（decisionBundlePatch・共通の純関数 scripts/lib/ledger-next-merge.ts）。閉じる時（done）の updated_at は今のまま
+import { autoTouch, mergeAutoBlock } from "./ledger-next-merge";
 export const DECISION_BRIDGE_HEAD = "決めが本番に入っていない: ";
 export const DECISION_BRIDGE_PILLAR = 1778;
 export type BridgeKind = "not_built" | "built_off" | "partial";
@@ -40,6 +44,18 @@ export const decisionBundleHead = (kind: BridgeKind) => `${DECISION_BRIDGE_HEAD}
 
 export function decisionBundleTitle(b: DecisionBundle): string {
   return `${decisionBundleHead(b.kind)}決め ${b.all}本のうち台帳の行の無い ${b.floating.length}本）— 古い物から1本ずつ、作る物は柱の子に行・作る物の無い決まりは札「決まりだけ」・上書き済みは退役`;
+}
+
+/** 結びの塊の始まりの行（decisionBundleNext の行と、閉じる時に足す行の頭）。ledger-next-merge の isStart に渡す */
+export const DECISION_BLOCK_START_RE = /^\[\d\d\/\d\d \d\d:\d\d 夜の数え・#1881 ②\] 台帳の行の無い決め/;
+export const isDecisionBlockStart = (line: string): boolean => DECISION_BLOCK_START_RE.test(line);
+
+/** 束の行に書く物（純関数）: 今ある行（prev）には題・next_step（頭の【線】と持ち主の行は残し、結びの塊だけ今の数に）・updated_at（todo の行だけ）。
+ *  新しく作る行（prev が null）は塊だけの next_step と updated_at */
+export function decisionBundlePatch(b: DecisionBundle, stamp: string, prev: { stage?: string | null; next_step?: string | null } | null, nowIso: string): { title: string; next_step: string; updated_at?: string } {
+  const block = decisionBundleNext(b, stamp);
+  if (!prev) return { title: decisionBundleTitle(b), next_step: block, updated_at: nowIso };
+  return { title: decisionBundleTitle(b), next_step: mergeAutoBlock(prev.next_step, block, isDecisionBlockStart), ...autoTouch(prev.stage, nowIso) };
 }
 
 export function decisionBundleNext(b: DecisionBundle, stamp: string): string {

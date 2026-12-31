@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { IMPROVE_FLOW_BOTTLENECKS, MECHANISM_PARTS, mechanismParts, mechanismLines, type FlowResult } from "../improve-flow-bottlenecks";
 import type { FlowFacts } from "../improve-flow-bottlenecks";
-import { weaknessBundles, weakBundleTitle, weakBundleHead, weakBundleNext, weakBundleGaps, WEAK_AREA_FALLBACK, type WeakRow } from "../weakness-bridge";
+import { weaknessBundles, weakBundleTitle, weakBundleHead, weakBundleNext, weakBundleGaps, weakBundlePatch, weakBlockStampMs, isWeakBlockStart, WEAK_AREA_FALLBACK, type WeakRow } from "../weakness-bridge";
+import { syncWeaknessBundles } from "../weakness-bridge-run";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { headOf, countOf, bundleKeys, rankRows, pickPillar, pickPillarBalanced, pillarMembership, outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, closeBasis, measureWait, DONE_LINE_SINCE, hasProductionMeasure, bundleKeyOfTitle, openBundles, rowBundleKey, nextOrders, placeFloating, rootsToPlace, intakeLine, type IntakeRow, type PillarLedgerRow, type PillarPick } from "../pillar-intake";
 
 let ok = 0;
@@ -297,4 +301,117 @@ t("弱い所の束の点検: 束が無い分野・36時間より古い束は赤�
   assert.equal(row.judge(f({ weakLink: null })).state, "unknown"); assert.equal(row.ledgerItem, 1837);
 });
 
-console.log(`pillar-intake（点検の数え・自動の入口）: ok ${ok}`);
+// ── 2026-12-31 作業員W2（#1874・統括役 12/31 14時台）: 結びは束の行の頭の【線】と持ち主の行を消さない・updated_at は todo の行だけ ──
+const SEN = "【線】直近14日の x が 0 の朝が2朝続く";
+const OLD_WEAK = "今（12/30 07:03 の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: 直近14日に出た 1件のうち上位 1件\n・old（1回・最後 12-29）題 old\n古い物（14日出ていない・開いたまま）2件＝直ったか測っていない。直ったと数で言える物だけ持ち主が fixed に";
+const weakB = () => {
+  const now = Date.parse("2026-12-31T06:00:00Z");
+  return weaknessBundles([{ key: "b1", title: "題 b1", area: "brain", status: "open", occurrences: 5, last_seen: "2026-12-30T00:00:00Z" }], now)[0];
+};
+t("結びの塊: 頭の行は始まりの印に当たり、ほかの行（・の行・古い物の行）と線の行は当たらない", () => {
+  const nx = weakBundleNext(weakB(), "12/31 07:03").split("\n");
+  assert.ok(isWeakBlockStart(nx[0]), nx[0]);
+  for (const l of nx.slice(1)) assert.ok(!isWeakBlockStart(l), l);
+  assert.ok(isWeakBlockStart(OLD_WEAK.split("\n")[0]));
+  assert.ok(!isWeakBlockStart(SEN) && !isWeakBlockStart(`  ${OLD_WEAK.split("\n")[0]}`), "線・頭に空白のある行は始まりでない");
+});
+t("結びの書く物: 今ある作り中の行は頭の【線】と持ち主の行を残して塊だけ替え、updated_at を持たない・todo の行と新しい行は updated_at を持つ", () => {
+  const b = weakB(), iso = "2026-12-31T06:00:00.000Z";
+  const block = weakBundleNext(b, "12/31 07:03");
+  const prev = `${SEN}\n[12/31 15:10 作業員W2] 書面\n${OLD_WEAK}`;
+  const p = weakBundlePatch(b, "12/31 07:03", { stage: "building", next_step: prev }, iso);
+  assert.equal(p.next_step, `${SEN}\n[12/31 15:10 作業員W2] 書面\n${block}`);
+  assert.equal(p.title, weakBundleTitle(b));
+  assert.ok(!("updated_at" in p), "作り中の行の updated_at は進めない");
+  for (const stage of ["testing", "blocked", "built_off"]) assert.ok(!("updated_at" in weakBundlePatch(b, "12/31 07:03", { stage, next_step: prev }, iso)), stage);
+  assert.deepEqual(weakBundlePatch(b, "12/31 07:03", { stage: "todo", next_step: OLD_WEAK }, iso), { title: weakBundleTitle(b), next_step: block, updated_at: iso });
+  assert.deepEqual(weakBundlePatch(b, "12/31 07:03", null, iso), { title: weakBundleTitle(b), next_step: block, updated_at: iso });
+  const twice = weakBundlePatch(b, "12/31 07:03", { stage: "building", next_step: p.next_step }, iso);
+  assert.equal(twice.next_step, p.next_step, "冪等");
+});
+t("塊の数えの時刻: MM/DD HH:MM は JST・年は今の年（今より1日を超えて先なら前の年）・無い日と塊の無い字は null", () => {
+  const ns = (stamp: string) => `${SEN}\n書面\n今（${stamp} の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: x`;
+  assert.equal(weakBlockStampMs(ns("12/31 07:03"), Date.parse("2026-12-31T06:00:00Z")), Date.parse("2026-12-30T22:03:00Z"));
+  assert.equal(weakBlockStampMs(ns("12/31 07:03"), Date.parse("2027-01-01T00:30:00Z")), Date.parse("2026-12-30T22:03:00Z"), "年をまたぐ");
+  assert.equal(weakBlockStampMs(ns("01/01 07:03"), Date.parse("2027-01-01T00:30:00Z")), Date.parse("2026-12-31T22:03:00Z"));
+  assert.equal(weakBlockStampMs(ns("02/30 07:03"), Date.parse("2026-12-31T06:00:00Z")), null);
+  assert.equal(weakBlockStampMs(ns("13/01 07:03"), Date.parse("2026-12-31T06:00:00Z")), null);
+  assert.equal(weakBlockStampMs(`${SEN}\n書面`, Date.parse("2026-12-31T06:00:00Z")), null);
+  assert.equal(weakBlockStampMs(null, Date.parse("2026-12-31T06:00:00Z")), null);
+});
+t("束の点検の新しさ: updated_at が古くても塊の数えが新しい束（作り中）は古くない・両方古い束は古い・next_step の無い行は前と同じ", () => {
+  const now = Date.parse("2026-12-31T06:00:00Z");
+  const b = (area: string, label: string) => ({ area, label, active: [{ key: "k", title: null, area, status: "open", occurrences: 1, last_seen: null }] });
+  const fresh = `${SEN}\n書面\n今（12/31 07:03 の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: x`;
+  const stale = `${SEN}\n今（12/28 07:03 の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: x`;
+  const ledger = [
+    { title: "弱い所の表: ブレインの読みと判断（brain・…）", updated_at: "2026-12-27T00:00:00Z", next_step: fresh },
+    { title: "弱い所の表: 試験（exam・…）", updated_at: "2026-12-27T00:00:00Z", next_step: stale },
+    { title: "弱い所の表: AIX（aix・…）", updated_at: "2026-12-31T00:00:00Z" },
+  ];
+  assert.deepEqual(weakBundleGaps([b("brain", "ブレインの読みと判断"), b("exam", "試験"), b("aix", "AIX")], ledger, now), [{ area: "exam", why: "束が古い" }]);
+});
+t("配線: 流れの点検の束の読み（check-improve-flow.ts の weakLinkFacts）は next_step も読む（塊の数えの時刻で新しさを見る・読まないと作り中の束が36時間で古いに見える）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  const body = src.slice(src.indexOf("export async function weakLinkFacts"), src.indexOf("export async function weakLinkFacts") + 1500);
+  const sel = /sb\.from\("work_items"\)\.select\("([^"]+)"\)\.like\("title", `\$\{WEAK_TITLE_HEAD\}%`\)/.exec(body);
+  assert.ok(sel, "束の行の読みが見つからない");
+  assert.ok(sel[1].split(",").includes("next_step"), sel[1]);
+});
+type FakeCall = { table: string; ops: Array<[string, unknown[]]> };
+const fakeLedger = (answer: (c: FakeCall) => unknown): { sb: SupabaseClient; calls: FakeCall[] } => {
+  const calls: FakeCall[] = [];
+  const sb = {
+    from(table: string) {
+      const c: FakeCall = { table, ops: [] };
+      calls.push(c);
+      const chain: Record<string | symbol, unknown> = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === "then") return (okFn: (v: unknown) => void) => okFn(answer(c));
+          return (...args: unknown[]) => { c.ops.push([String(prop), args]); return chain; };
+        },
+      });
+      return chain;
+    },
+  };
+  return { sb: sb as unknown as SupabaseClient, calls };
+};
+const hasOp = (c: FakeCall, m: string) => c.ops.some(([k]) => k === m);
+const argOf = (c: FakeCall, m: string) => c.ops.find(([k]) => k === m)?.[1] ?? [];
+const asyncTests: Array<[string, () => Promise<void>]> = [];
+asyncTests.push(["朝の結び（台本）: 作り中の束の行は線と持ち主の行を残して塊だけ替え updated_at を送らない・todo の束の行は送る・前の塊は残らない・行は作らない", async () => {
+  const recent = new Date(Date.now() - 86_400_000).toISOString();
+  const weak: WeakRow[] = [
+    { key: "b1", title: "題 b1", area: "brain", status: "open", occurrences: 5, last_seen: recent },
+    { key: "a1", title: "題 a1", area: "aix", status: "open", occurrences: 3, last_seen: recent },
+  ];
+  const open = [
+    { id: 1874, title: "弱い所の表: ブレインの読みと判断（brain・直近14日に出た 1件・出た回数 5）", parent_id: 1780, pillar_order: 101, stage: "building", next_step: `${SEN}\n[12/31 15:10 作業員W2] 書面\n${OLD_WEAK}` },
+    { id: 1875, title: "弱い所の表: AIX（aix・直近14日に出た 1件・出た回数 3）", parent_id: 1781, pillar_order: 102, stage: "todo", next_step: OLD_WEAK },
+  ];
+  const { sb, calls } = fakeLedger((c) => {
+    if (c.table === "brain_weaknesses") return { data: weak, error: null };
+    if (hasOp(c, "update")) return { error: null };
+    if (hasOp(c, "insert")) return { data: { id: 9001 }, error: null };
+    if (hasOp(c, "like")) return { data: open, error: null };
+    return { data: [], error: null };
+  });
+  const run = await syncWeaknessBundles(sb);
+  assert.deepEqual([run.updated, run.created, run.error], [[1874, 1875], [], undefined]);
+  assert.ok(String(argOf(calls.find((c) => hasOp(c, "like"))!, "select")[0]).split(",").includes("next_step"), "束の行の next_step と段を読む");
+  const ups = calls.filter((c) => hasOp(c, "update"));
+  const patchOf = (id: number) => (argOf(ups.find((c) => argOf(c, "eq")[1] === id)!, "update")[0] ?? {}) as Record<string, unknown>;
+  const p1874 = patchOf(1874), p1875 = patchOf(1875);
+  assert.ok(String(p1874.next_step).startsWith(`${SEN}\n[12/31 15:10 作業員W2] 書面\n今（`), String(p1874.next_step).slice(0, 80));
+  assert.match(String(p1874.next_step), /・b1（5回/);
+  assert.ok(!String(p1874.next_step).includes("12/30 07:03") && !String(p1874.next_step).includes("・old（"), "前の塊は残らない");
+  assert.ok(!("updated_at" in p1874), "作り中の束の行の updated_at は進めない");
+  assert.ok("updated_at" in p1875, "todo の束の行は進める");
+  assert.ok(String(p1875.next_step).startsWith("今（") && /・a1（3回/.test(String(p1875.next_step)));
+  assert.ok(!calls.some((c) => hasOp(c, "insert")), "今ある束の行に書く（行を作らない）");
+}]);
+
+(async () => {
+  for (const [name, fn] of asyncTests) { await fn(); ok++; void name; }
+  console.log(`pillar-intake（点検の数え・自動の入口）: ok ${ok}`);
+})().catch((e) => { console.error(e); process.exit(1); });

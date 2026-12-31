@@ -3,9 +3,13 @@
 //   呼ぶ所: scripts/self-improve.ts の夜の回（JST 22〜9時・--write の時だけ・決めの数えの直後）。LLM なし・埋め込みなし。
 //   書く物: 分けごとに1行の束（同じ頭の開いた行があれば題と next_step を今の数に・無ければ柱3 の子に作る）。
 //   宙に浮いた決めが 0 になった分けの束は、本番の数（measured_after=0・measured_n=その分けの決めの数）を付けて閉じる（済みの線 f06c2a00 の「本番の数」）。
+// 2026-12-31 作業員W2（台帳 #1874・統括役 12/31 14時台）: 今ある束の行は丸ごと置き換えない（閉じる時も）。頭の【線】と持ち主の行を残して結びの塊だけ替え、
+//   updated_at は todo の行だけ進める（decisionBundlePatch・scripts/lib/ledger-next-merge.ts）。閉じる時の updated_at は今のまま。
+//   塊の形が崩れて替えられない束は書かずに error に残す（投げると呼ぶ側の core:decision_floating の行まで書かれない）
 import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundleTitle, decisionBundles, floatingTotal, type BridgeInput, type BridgeKind } from "./decision-bridge";
+import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundlePatch, decisionBundleTitle, decisionBundles, floatingTotal, isDecisionBlockStart, type BridgeInput, type BridgeKind } from "./decision-bridge";
+import { mergeAutoBlock } from "./ledger-next-merge";
 
 type Item = { d: { kbId?: string | null; title: string; createdAt?: string | null }; v: { ledger: number[]; offHint?: boolean }; days?: number | null };
 export type BridgeSource = { notBuilt: ReadonlyArray<Item>; offByAge: ReadonlyArray<Item>; partial: ReadonlyArray<Item> };
@@ -24,25 +28,30 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
   const bundles = decisionBundles(bridgeInputsOf(dr, Date.now()));
   const byKind = Object.fromEntries(BRIDGE_KINDS.map((k) => [k, bundles.find((b) => b.kind === k)?.floating.length ?? 0])) as Record<BridgeKind, number>;
   const run: DecisionBridgeRun = { floating: floatingTotal(bundles), byKind, created: [], updated: [], closed: [], ...(opts.dry ? { dry: true } : {}) };
-  const { data: open, error: oe } = await sb.from("work_items").select("id,title,parent_id").like("title", `${DECISION_BRIDGE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 49);
+  const { data: open, error: oe } = await sb.from("work_items").select("id,title,parent_id,stage,next_step").like("title", `${DECISION_BRIDGE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 49);
   if (oe) return { ...run, error: `台帳を読めなかった（${oe.message}）` };
   if (opts.dry) return run;
-  const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null }>;
+  const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null; stage: string | null; next_step: string | null }>;
   const stamp = jst();
   const nowIso = new Date().toISOString();
   for (const b of bundles) {
     const hit = openRows.find((r) => r.title.startsWith(decisionBundleHead(b.kind)));
     if (!b.floating.length) {
       if (!hit) continue;
-      // 0 になった＝本番の数で閉じる（夜の数えの数をそのまま付ける）
+      // 0 になった＝本番の数で閉じる（夜の数えの数をそのまま付ける）。頭の【線】と持ち主の行は残す（#1874）
+      const closeNext = (() => { try {
+        return mergeAutoBlock(hit.next_step, `${decisionBundleNext(b, stamp)}\n[${stamp} 夜の数え・#1881 ②] 台帳の行の無い決めが 0本になったので閉じた（本番の数: 夜の数えの ${b.all}本のうち行の無い物 0）`, isDecisionBlockStart);
+      } catch (e) { run.error = `束の行の next_step を替えられなかった（${b.kind}: ${e instanceof Error ? e.message : String(e)}）`; return null; } })();
+      if (closeNext == null) continue;
       const { error: ce } = await sb.from("work_items").update({
         stage: "done", done_at: nowIso, measured_at: nowIso, measured_after: 0, measured_n: b.all, title: decisionBundleTitle(b), updated_at: nowIso,
-        next_step: `${decisionBundleNext(b, stamp)}\n[${stamp} 夜の数え・#1881 ②] 台帳の行の無い決めが 0本になったので閉じた（本番の数: 夜の数えの ${b.all}本のうち行の無い物 0）`,
+        next_step: closeNext,
       } as never).eq("id", hit.id).not("stage", "in", "(on,done,dropped)");
       if (!ce) run.closed.push(hit.id);
       continue;
     }
-    const patch = { title: decisionBundleTitle(b), next_step: decisionBundleNext(b, stamp), updated_at: nowIso };
+    const patch = (() => { try { return decisionBundlePatch(b, stamp, hit ?? null, nowIso); } catch (e) { run.error = `束の行の next_step を替えられなかった（${b.kind}: ${e instanceof Error ? e.message : String(e)}）`; return null; } })();
+    if (!patch) continue;
     if (hit) {
       const { error: ue } = await sb.from("work_items").update({ ...patch, ...(hit.parent_id == null ? { parent_id: DECISION_BRIDGE_PILLAR } : {}) } as never).eq("id", hit.id);
       if (!ue) run.updated.push(hit.id);
