@@ -34,7 +34,7 @@ import { checkWindows, isNightJst } from "./check-windows";
 import { isWindowGap, windowGapLedgerItem } from "./lib/read-windows";
 import { ledgerAreaFromTitle } from "../app/lib/ledger-area-dict"; // 2026-12-31 統括役（#1886）: 自動で作る行の分野を題から推す（推せない時の分野は呼ぶ所で決める）
 import { checkCountVerified } from "./check-count-verified";
-import { UNVERIFIED_JA, countGapsForLedger } from "./lib/count-verified";
+import { UNVERIFIED_JA, countGapsForLedger, countLedgerClose, countCloseOn, COUNT_TITLE_HEAD, COUNT_CLOSE_MIN_AGE_DAYS, type CountOpenRow } from "./lib/count-verified";
 import { checkOffPath, isOffPathGap } from "./check-off-path";
 import { addFoundGaps, type FoundGap } from "./lib/found-gap-ledger";
 import { weakLeafRowsOf, weakLeafMorningLine, leafCoveredByOpen, WEAK_LEAF_MIN_MISSES, HOLE_TITLE_HEAD, WEAK_LEAF_TITLE_HEAD, mapHoleLedgerClose, mapHoleCloseOn, MAP_HOLE_CLOSE_MIN_AGE_DAYS, type OpenItem, type HoleOpenRow } from "./lib/weak-leaf-ledger";
@@ -641,6 +641,22 @@ async function main() {
       lines.push(`### 芯: 数え方を実物で照らしていない（単位 ${cv.units}・穴 ${cv.unverified.length}＝${Object.entries(byKind).map(([k, n]) => `${UNVERIFIED_JA[k as keyof typeof UNVERIFIED_JA]} ${n}`).join("・") || "なし"}）`, ...cv.unverified.filter((u) => u.kind !== "never").slice(0, 6).map((u) => `- ${UNVERIFIED_JA[u.kind]}｜${u.key}｜${u.owner}`));
       for (const u of cv.unverified.filter((x) => x.kind === "mismatch").slice(0, 3)) coreFix.push(`数え方のズレを直していない: ${u.key} → ${currentOwnerOf(u.owner)}`);
       ledger.push(...countGapsForLedger(cv.unverified));
+      // 2026-12-31 統括役（台帳 #2162・5つ目の作り手「数え方を実物で照らしていない」）: 今朝の点検なら作らない開いた行を閉じる（決まりは lib/count-verified.countLedgerClose・
+      //   todo の行だけ・7日以上前・読み切れなかった朝は閉じない・前の next_step は消さずに上に1行）。12/31 の見込み: dropped 5（持ち主の名の読み替え 4・単位が無い 1）・残す 16。止める: COUNT_LEDGER_CLOSE=off
+      if (flag("write") && countCloseOn()) {
+        try {
+          const { data: openCv } = await sb.from("work_items").select("id, title, stage, created_at, next_step").eq("origin", "found_gap").like("title", `${COUNT_TITLE_HEAD}%`).not("stage", "in", "(done,dropped)").order("id").limit(200); // 開いた行は 12/31 に 21本
+          const cvRows = (openCv ?? []) as Array<CountOpenRow & { next_step: string | null }>;
+          const at = new Date(), stamp = new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
+          let closedCv = 0;
+          for (const c of countLedgerClose(cvRows, cv, at.getTime())) {
+            const prev = cvRows.find((r) => r.id === c.id)?.next_step ?? "";
+            const { data: up, error: ce } = await sb.from("work_items").update({ stage: c.stage, done_at: at.toISOString(), progress_at: at.toISOString(), next_step: `${c.stage === "done" ? `点検で緑に戻った（${stamp}・朝の自己改善・#2162）: ${c.why}` : `[${stamp} 朝の自己改善] 閉じた理由: ${c.why}（#2162・作った点検が自分で閉じる）`}\n${prev}`.slice(0, 4000) }).eq("id", c.id).eq("stage", "todo").select("id");
+            if (!ce && (up ?? []).length) closedCv++;
+          }
+          lines.push(`- 数え方の行を閉じた ${closedCv}（今朝の点検で照らし済み・持ち主の名の読み替えで別の行に入った・数えの単位が無い＝今朝の点検なら作らない行・${COUNT_CLOSE_MIN_AGE_DAYS}日以上前の todo の行だけ${cv.complete ? "" : "・今朝は読み切れず閉じない"}・#2162）`);
+        } catch (e) { lines.push(`- 数え方の行を閉じる: 止まった（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+      }
     }
     // 穴の型⑤「主な道の外から来る物の割合」（check-off-path）: 分野ごと（物件オススメ・返信・送信・内覧・見積）
     const op = await checkOffPath(sb, now).catch(() => null);

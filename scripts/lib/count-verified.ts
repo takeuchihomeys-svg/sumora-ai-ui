@@ -94,10 +94,16 @@ export function unitsOf(rows: ReadonlyArray<{ metric: string; source: string | n
 
 const daysBetween = (a: string, b: string) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000;
 
-/** 照らしていない単位（純関数）。lastChangeOf は台本の最後のコミットの日（YYYY-MM-DD）・分からなければ null */
-export function unverifiedOf(units: ReadonlyArray<CountUnit>, verifs: ReadonlyArray<Verif>, lastChangeOf: (script: string) => string | null, todayJst: string): Unverified[] {
+/** 単位ごとの最後の照らしの記録（純関数・同じ単位は日の新しい方） */
+function latestVerifOf(verifs: ReadonlyArray<Verif>): Map<string, Verif> {
   const latest = new Map<string, Verif>();
   for (const v of verifs) { const cur = latest.get(v.scope); if (!cur || v.day > cur.day) latest.set(v.scope, v); }
+  return latest;
+}
+
+/** 照らしていない単位（純関数）。lastChangeOf は台本の最後のコミットの日（YYYY-MM-DD）・分からなければ null */
+export function unverifiedOf(units: ReadonlyArray<CountUnit>, verifs: ReadonlyArray<Verif>, lastChangeOf: (script: string) => string | null, todayJst: string): Unverified[] {
+  const latest = latestVerifOf(verifs);
   const out: Unverified[] = [];
   for (const u of units) {
     const v = latest.get(u.key) ?? null;
@@ -122,4 +128,69 @@ export function countGapsForLedger(us: ReadonlyArray<Unverified>): Array<{ title
   for (const [owner, xs] of never) out.push({ title: `数え方を実物で照らしていない: ${owner} の数えの台本`, owner, priority: 30, next: `check-count-verified（穴の型④）: ${UNVERIFIED_JA.never} ${xs.length}本（${xs.map((x) => x.key.replace(/^scripts\//, "")).join("・").slice(0, 220)}）・1本ずつ、数えが拾った／落とした実物を1件開いて確かめ ${rec("<台本>")} で記録（台帳 #505）` });
   for (const u of us.filter((x) => x.kind !== "never")) out.push({ title: `数え方を実物で照らしていない: ${u.key}`, owner: u.owner, priority: u.kind === "mismatch" ? 10 : 30, next: `check-count-verified（穴の型④）: ${UNVERIFIED_JA[u.kind]}・数 ${u.metrics.slice(0, 5).join("・")}・実物を1件開いて確かめ ${rec(u.key)}（台帳 #505）` });
   return out;
+}
+
+// ─── 2026-12-31 統括役（台帳 #2162・5つ目の作り手）: 作った点検が自分で閉じる ───
+// 理解の書面（決まり8）:
+//   ①形＝合流。作る側（毎朝 countGapsForLedger → addFoundGaps・題の頭で重ねる）と同じ朝の結果で、今朝なら作らない行を閉じる。分かれ道は2つ:
+//     持ち主の行（一度も照らしていない・題「…: <持ち主> の数えの台本」）と単位の行（ズレ・変わった・古い・題「…: <単位の鍵>」）
+//   ②前提: 入口＝開いた todo の行・7日以上前。出口＝done（今朝は照らし済み・持ち主の一度も照らしていない台本が0本）／dropped（今朝の点検なら作らない＝持ち主の名の読み替え・単位が無い）。
+//     例外: 読みが欠けた朝（単位が COUNT_CLOSE_MIN_UNITS 未満・上限で止まった）は閉じない／testing・building の行（人が持つ）は閉じない／
+//     台本の最後の変更が分からない単位は done にしない（git が読めないと「照らした後に変わった」が見えず緑に見えるため）
+//   ③入れ物: work_items の stage と next_step（前の next_step は下に残す・4点の門 #1601 の字は呼ぶ所＝self-improve で付ける）
+//   ④12/31 の本番: 開いた 21本（todo 20・testing 1 #907）のうち、持ち主の名（作業員P・作業員A・作業員L・物件出し）が live-owner の読み替えで統括役になり
+//     今朝の点検は #581（統括役の行・一度も照らしていない 158本）に入れている 4本と、14日 quality_daily を書かず土台の表にも無い単位 scripts/work-items.ts の 1本＝dropped 5。
+//     残り 16本はまだ穴（照らしの記録は 11/28 が最後・穴は 12/27 の 155 → 12/31 の 173）
+export type CountOpenRow = { id: number; title: string; stage: string; created_at: string | null };
+export type CountClose = { id: number; stage: "done" | "dropped"; why: string };
+/** 単位ごとの照らしの状態（穴でない単位も含む・閉じる手が「照らし済み」と言えるかに使う） */
+export type UnitStatus = { key: string; owner: string; lastVerified: string | null; lastChange: string | null };
+export const COUNT_TITLE_HEAD = "数え方を実物で照らしていない: ";
+export const COUNT_OWNER_TAIL = " の数えの台本";
+export const COUNT_CLOSE_MIN_AGE_DAYS = 7;
+export const COUNT_CLOSE_MAX = 40;
+/** 単位がこれより少ない朝は読みが欠けたとみて閉じない（12/27〜12/31 の単位は 170〜187） */
+export const COUNT_CLOSE_MIN_UNITS = 20;
+/** 持ち主の行の題の残り（「<持ち主> の数えの台本」・空白の有無は問わない）と、単位の行の鍵の形（台本の道＝「/」か「.」を含む） */
+const OWNER_ROW_RE = /^(.+?)\s*の数えの台本$/;
+const UNIT_KEY_RE = /[/.]/;
+/** 止める: COUNT_LEDGER_CLOSE=off（既定 on） */
+export const countCloseOn = (env: Record<string, string | undefined> = process.env) => (env.COUNT_LEDGER_CLOSE ?? "on").trim().toLowerCase() !== "off";
+
+/** 単位ごとの照らしの状態（純関数・unverifiedOf と同じ「最後の記録」と「台本の最後の変更」の決め） */
+export function unitStatusOf(units: ReadonlyArray<CountUnit>, verifs: ReadonlyArray<Verif>, lastChangeOf: (script: string) => string | null): UnitStatus[] {
+  const latest = latestVerifOf(verifs);
+  return units.map((u) => ({ key: u.key, owner: u.owner, lastVerified: latest.get(u.key)?.day ?? null, lastChange: u.key.includes("#") ? null : lastChangeOf(u.script) }));
+}
+
+/** 今朝の点検なら作らない開いた行（純関数）。now は checkCountVerified の今朝の結果（status＝全部の単位・unverified＝穴・complete＝読み切れた） */
+export function countLedgerClose(open: ReadonlyArray<CountOpenRow>, now: { status: ReadonlyArray<UnitStatus>; unverified: ReadonlyArray<Unverified>; complete: boolean }, nowMs: number, o: { minAgeDays?: number; max?: number } = {}): CountClose[] {
+  if (!now.complete || now.status.length < COUNT_CLOSE_MIN_UNITS) return [];
+  const minAgeMs = (o.minAgeDays ?? COUNT_CLOSE_MIN_AGE_DAYS) * 86_400_000;
+  const gapKeys = new Set(now.unverified.map((u) => u.key));
+  const neverOwners = new Set(now.unverified.filter((u) => u.kind === "never").map((u) => u.owner));
+  const byKey = new Map(now.status.map((s) => [s.key, s] as const));
+  const out: CountClose[] = [];
+  for (const r of [...open].sort((a, b) => a.id - b.id)) {
+    if (r.stage !== "todo" || !r.title.startsWith(COUNT_TITLE_HEAD)) continue;
+    const made = Date.parse(r.created_at ?? "");
+    if (!Number.isFinite(made) || nowMs - made < minAgeMs) continue;
+    const age = `${Math.floor((nowMs - made) / 86_400_000)}日前の行`;
+    const rest = r.title.slice(COUNT_TITLE_HEAD.length).trim();
+    const ownerM = OWNER_ROW_RE.exec(rest);
+    if (ownerM) {
+      const owner = ownerM[1].trim();
+      if (!owner || neverOwners.has(owner)) continue;
+      const live = currentOwnerOf(owner);
+      if (live !== owner && neverOwners.has(live)) out.push({ id: r.id, stage: "dropped", why: `持ち主の名「${owner}」は今の読み替え（live-owner）で「${live}」になり、今朝の点検はこの名の行を作らない・一度も照らしていない台本は「${COUNT_TITLE_HEAD}${live}${COUNT_OWNER_TAIL}」の行に入っている（${age}）` });
+      else out.push({ id: r.id, stage: "done", why: `今朝の点検で「${live}」の一度も照らしていない数えの台本が 0本（${age}）` });
+      continue;
+    }
+    if (!UNIT_KEY_RE.test(rest) || gapKeys.has(rest)) continue; // 単位の鍵（台本の道）の形でない題は触らない
+    const s = byKey.get(rest);
+    if (!s) out.push({ id: r.id, stage: "dropped", why: `今朝の点検に数えの単位「${rest}」が無い（直近14日に quality_daily を書いていない・土台の表の物差しにも無い＝今朝の点検ならこの行を作らない・${age}）` });
+    else if (s.lastVerified && (rest.includes("#") || s.lastChange)) out.push({ id: r.id, stage: "done", why: `今朝の点検で「${rest}」は照らし済み（照らした日 ${s.lastVerified}${s.lastChange ? `・台本の最後の変更 ${s.lastChange}` : ""}・${age}）` });
+    // 照らしの記録があっても台本の最後の変更が分からない朝（git が読めない）は緑と言えないので残す
+  }
+  return out.slice(0, o.max ?? COUNT_CLOSE_MAX);
 }
