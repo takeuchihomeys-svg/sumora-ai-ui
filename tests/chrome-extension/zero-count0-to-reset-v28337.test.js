@@ -24,7 +24,8 @@ ok("_zeroCount0CanFinish がある", /function _zeroCount0CanFinish\(/.test(bulk
 ok("armed または検索確認で終えてよい", /_autoSendArmed[\s\S]{0,80}_isSearchConfirmGrasp/.test(bulk) || /_zeroCount0CanFinish\(\)/.test(bulk));
 ok("確認済未armed の印", /確認済未armed/.test(bulk));
 ok("rows0 待ちから zero 確認を呼ぶ", /if \(_zeroCount0Check\(why\)\) return false;/.test(bulk));
-ok("検索結果のままなら reset_before_fill 見送り取消", /見送り取消=検索結果のまま/.test(bg));
+ok("建物詳細のままなら reset_before_fill 見送り取消", /見送り取消=建物詳細のまま/.test(bg));
+ok("空フォーム（method=estate）では見送りを取消さない", !/見送り取消=検索結果のまま/.test(bg));
 ok("reset_hidden 中は done_gap→API を進めない", /reset_hidden[\s\S]{0,120}_advanceNowAfterDoneGap|String\(_waitIdNow \|\| ""\) === "reset_hidden"[\s\S]{0,80}return false/.test(bulk));
 ok("0件のいま＝リセットを押す最中", /zero→reset_press/.test(bulk) && /リセットを押す最中/.test(bulk));
 ok("rows0 待ちで沈黙保険", /_armPipelineSilence\("rows0_wait"\)/.test(bulk));
