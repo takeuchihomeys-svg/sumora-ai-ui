@@ -184,7 +184,7 @@ const countOf = (fresh: boolean) => {
 {
   ok("分けの欄: 12/30 の実物（欄なし）は false", resultHasOpenaiSplit(JSON.parse(RES_FIT_REAL)) === false);
   ok("分けの欄: null（OpenAI を使っていない）も額も true・{}（結果のファイルが無い）・null・undefined は false",
-    resultHasOpenaiSplit(JSON.parse('{"usd":"$1.391","usdOpenai":null}')) && resultHasOpenaiSplit({ usd: "$3.515", usdOpenai: "$0.358" })
+    resultHasOpenaiSplit(JSON.parse('{"usd":"$1.391","usdOpenai":null}')) && resultHasOpenaiSplit(JSON.parse('{"usd":"$3.515","usdOpenai":"$0.358"}')) // 2026-12-31 統括役（tsc-bundle-1231i）: 結果の json の形で渡す（型に無い欄 usd の字の物は tsc の TS2353）
     && !resultHasOpenaiSplit({}) && !resultHasOpenaiSplit(null) && !resultHasOpenaiSplit(undefined));
   const frs = JOBS.find((j) => j.label === "frs-oa-2026-12-29")!, rt = JOBS.find((j) => j.label === "rt-on-1230")!;
   const S = { ...ON, realSplit: true };
