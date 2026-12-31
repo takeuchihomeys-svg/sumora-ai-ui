@@ -31513,5 +31513,54 @@
   "addedBy": "W2 realmiss-table-build",
   "id": "q888",
   "addedAt": "2027-01-01"
+ },
+ {
+  "type": "影の比べ",
+  "tags": [
+   "影の比べ",
+   "ROUTE_ARMS_LINE",
+   "PROPERTY_STAGE_LINE",
+   "STATION_EXPECT_LINE"
+  ],
+  "conv": "d3f3003e-19e2-4a42-88fa-1bee6fe705e1",
+  "at": "2026-12-29T11:41:29.365+00:00",
+  "accept": [
+   "2段"
+  ],
+  "source": "影の比べ・竹内さんの番（shadow_brain_runs 1297,1298,1299）",
+  "why": "影の比べで off と on が違った番（ROUTE_ARMS_LINE(DeepSeek)・PROPERTY_STAGE_LINE(DeepSeek)・STATION_EXPECT_LINE(DeepSeek)・採点 未採点）。正解は竹内さんが実際に打った一手（2段）",
+  "addedBy": "shadow-exam-intake",
+  "decisions": [
+   {
+    "kb": "c51dda3e",
+    "move": "2段",
+    "polarity": "allow",
+    "quote": "お客様が送ってきた物件で、まだ募集状況を確認できていない物は、確かめて AIX【物件確認した】から送る（返信だけで「ご案内します」と言い切らない）"
+   }
+  ],
+  "strategy": {
+   "leaf": "va_schedule",
+   "id": "view_apply",
+   "mode": "show",
+   "push": "進める",
+   "hole": null,
+   "turn": 3,
+   "dMin": 1.2,
+   "record": "2026-12-31"
+  },
+  "station": "viewing_scheduled",
+  "aimStation": "内覧",
+  "nextMoves": [
+   "reply:invite_viewing"
+  ],
+  "outcome": {
+   "end": "内覧",
+   "next": {
+    "kind": "内覧",
+    "h": 144.9
+   }
+  },
+  "id": "q889",
+  "addedAt": "2027-01-01"
  }
 ]
