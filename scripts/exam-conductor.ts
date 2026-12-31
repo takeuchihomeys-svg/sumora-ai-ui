@@ -47,7 +47,7 @@ import { pathCheck, composePlanMarkers } from "./lib/exam-path-check";
 import { markersOf } from "./lib/exam-miss-stage";
 import { CONDUCTOR_LINKS } from "../app/lib/conductor-linkage";
 import { readObs } from "./lib/exam-flake";
-import { preflightAdd, preflightOn, unsolvableFromObs, stoppedForBaseIds } from "./lib/exam-preflight";
+import { preflightAdd, preflightOn, unsolvableFromObs, stoppedForBaseIds, skipEmployeeOn, employeeIdsOf, cmdEmployeeSkipOf, cmdWithOnly, cmdZeroProblemRuns, cmdVerdictWithZero } from "./lib/exam-preflight";
 import { materialGapsOf, type GapRow, type GapProblem } from "./lib/exam-material-gaps";
 import { readGateExcluded } from "./lib/exam-application-gate";
 import { prodEnvWanted, readProdEnvCache, refreshProdEnv, prodEnvCacheAgeMs } from "./lib/exam-prod-env";
@@ -737,11 +737,24 @@ async function addJob(): Promise<void> {
     job = { ...base, id: `${Date.now()}`, label, only: "", repeat: 1, runner: "cmd", cmds, ...(flag("read-only") ? { readOnly: true } : {}) };
     // 2026-11-06 作業員8（作業員7の cmd の依頼が見積もり違いで $0.43）: cmd の依頼にも見込みの1行を出す。brain-exam は --only・--repeat・--stage から試験の統括の計画で、
     //   他の台本は LLM を呼ぶかを名前と --read-only で見て「見込みが出せない」と出す（--cap-usd を書けば上限として残す）
-    for (const c of cmds) {
+    for (const [ci, c] of cmds.entries()) {
       const a = splitCmdArgs(c), get = (k: string) => a.find((x) => x.startsWith(`--${k}=`))?.slice(k.length + 3) ?? "";
       if (a[0] === "scripts/brain-exam.ts") {
-        const specIds = readJson<Array<{ id: string }>>(join(cwd, "scripts/brain-exam/spec.json"), []).map((x) => x.id);
+        const spec = readJson<Array<{ id: string; writer?: string | null }>>(join(cwd, "scripts/brain-exam/spec.json"), []);
+        const specIds = spec.map((x) => x.id);
         const ids = get("only") ? get("only").split(",").filter(Boolean) : specIds;
+        // 2026-12-31 統括役（台帳 #2173）: 積む前の関所（正解が従業員の番の問題を外す）は runner=brain-exam の時だけ効き、cmd の brain-exam を素通りしていた
+        //   （12/31 の4本が --only の全部が従業員の番＝0問のまま「流し終えた」）。--only が全部その番なら積まない・一部なら知らせる（止める EXAM_ADD_SKIP_EMPLOYEE=off）
+        if (get("only") && skipEmployeeOn(process.env)) {
+          const sk = cmdEmployeeSkipOf(a, ids, employeeIdsOf(spec));
+          if (sk.all) throw new Error(`積まない: --only の ${sk.hit.length}問（${sk.hit.join(",")}）が全部、正解が従業員の番（brain-exam が回さない＝0問で終わる）。回す時は --cmd に --include-employee を付ける（止める EXAM_ADD_SKIP_EMPLOYEE=off）`);
+          if (sk.hit.length) {
+            // 一部なら --only から外して積む（依頼の字に回らない問題を残さない・見込みも残りの問題で出す）。書き換えられない形（引用符つき等）は知らせだけ
+            const kept = ids.filter((id) => !sk.hit.includes(id)), next = cmdWithOnly(c, kept);
+            if (next) { cmds[ci] = next; ids.splice(0, ids.length, ...kept); }
+            log(`  積む前の関所（cmd）: 正解が従業員の番の問題 ${sk.hit.join(",")} ${next ? "を --only から外した" : "は brain-exam が回さない（--only は書き換えられない形のまま）"}（残り ${kept.length}問・回す時は --include-employee）`);
+          }
+        }
         const st = get("stage");
         const pl = planExam({ label: get("label") || label, ids, diffStage: st === "brain" || st === "draft" ? st : null, capUsd: Number(arg("cap-usd", "2")) || 2 });
         const rep = Math.max(1, Number(get("repeat") || "1") || 1);
@@ -2141,8 +2154,12 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       const s = summarize(readFileSync(outFile, "utf8"));
       let verdict = codes.every((c) => c === 0) ? "流し終えた（採点は依頼者）" : `失敗あり（終わりの番号 ${codes.join(",")}）`;
       // 2026-12-15 作業員W4（台帳 #868・既定 off）: exam-aix-text の off と on を欄の有る無し（決まった計算・LLM なし）で比べる。shadow＝記録だけ・on＝判定の文に使う
-      const aixField = codes.every((c) => c === 0) ? aixFieldVerdictOfRun(j, readFileSync(outFile).subarray(runStart).toString("utf8")) : null;
+      const runText = codes.every((c) => c === 0) ? readFileSync(outFile).subarray(runStart).toString("utf8") : null; // 今回の分（欄の判定と 0問の数えで1回だけ読む）
+      const aixField = runText !== null ? aixFieldVerdictOfRun(j, runText) : null;
       if (aixField) { log(`  AIX の文の欄（${aixFieldVerdictMode()}）: ${aixField}`); if (aixFieldVerdictMode() === "on") verdict = `${aixField}（AIX の文・決まった計算）`; }
+      // 2026-12-31 統括役（台帳 #2173）: brain-exam が 0問で終わった回（口の「回す前の確かめ: 0問・」）を「流し終えた」にしない。
+      //   全部が 0問なら「0問（…）」＝使えない試験（exam-unusable の no_result）・一部なら判定の後ろに数を足す
+      if (runText !== null) verdict = cmdVerdictWithZero(verdict, cmdZeroProblemRuns(runText));
       // 2026-12-31 作業員W2（台帳 #2037・統括役 12/31 08:44）: usd と同じ出所（summarize＝out.log の llm-test-harness の行・前の回の分も足す）から OpenAI の分（usdOpenai・使っていなければ null）も書く。
       //   晩の上限（nightJobsForBudget の realPartUsd）は実の払いだけ・OpenAI の晩（openaiNightJobOf）は OpenAI の分だけを数える。欄の無い前の結果は今まで通り（試験 exam-cmd-usd-openai）
       finish(j, { label: j.label, owner: j.owner, switch: j.switch, runner: "cmd", cmds: j.cmds, codes, usd: s.usd, usdOpenai: s.usdOpenai, verdict, ...(aixField ? { aixFieldVerdict: aixField } : {}), at: at() },

@@ -65,6 +65,8 @@ const envOn = (env: Record<string, string> | null | undefined, sw: string) => { 
 export function classifyRun(r: RunLite): UnusableReason | null {
   const v = r.verdict ?? "";
   if (/^tsc /.test(v)) return null;
+  // 2026-12-31 統括役（台帳 #2173）: 係の cmd で brain-exam が1問も回さなかった回（exam-conductor の判定「0問（…）」）は結果の付かない回
+  if (/^0問（/.test(v)) return "no_result";
   // 2026-12-24 作業員W2（#1669 追記・統括役「結果の付かない回の費用を無駄として数えて」）: 係の cmd の試験。12/23 の rt-main-1223・rt-on-1223 は
   //   2本とも終わりの番号 1・比べは2つの組の点検で使えない（groupsOk false）・$6.79 だったが、cmd は数えていなかった＝使えなかった額 $0 と出た
   if ((r.req?.runner ?? "") === "cmd") {

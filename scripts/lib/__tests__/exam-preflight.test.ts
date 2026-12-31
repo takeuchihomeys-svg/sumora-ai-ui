@@ -1,6 +1,8 @@
 // 積む時点の点検（exam-preflight）と材料の欄の穴（exam-material-gaps）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx scripts/lib/__tests__/exam-preflight.test.ts（全 PASS で exit 0）
-import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, auxSectionOf, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf } from "../exam-preflight";
+import { preflightAdd, preflightOn, splitToCap, unsolvableFromObs, stoppedForBaseIds, type PreflightInput, parseRowMark, brainNullNeverSolved, parseRowMarksText, auxSectionOf, screenRouteOf, screenRoutes, skipBrainNullOn, type RowMark, skipEmployeeOn, employeeIdsOf, cmdEmployeeSkipOf, cmdWithOnly, cmdZeroProblemRuns, cmdVerdictWithZero } from "../exam-preflight";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { materialGapsOf } from "../exam-material-gaps";
 import { weaknessHitsFromMisses } from "../exam-miss-stage";
 import { splitWorse, samePathAll } from "../exam-conductor-core";
@@ -168,6 +170,36 @@ const base: PreflightInput = { runner: "brain-exam", cwd: "C:/w/exam-night", has
   ok("下ごしらえの回の行は数えない・外した数は stats に（12/28 の口の形）", rm.map((x) => x.id).join(",") === "q553,q554,q555,q010" && st.aux === 3, JSON.stringify({ ids: rm.map((x) => x.id), aux: st.aux }));
   ok("下ごしらえの回の網は次の回に残らない・下ごしらえの回の後ろのレーンの行は次の回に効く", !rm[0].screenStop && !rm[1].screenStop && rm[2].screenStop, JSON.stringify(rm));
   ok("係の頭の後は数える・stats を渡さなくても同じ", rm[3].id === "q010" && parseRowMarksText(rtLog).length === 4);
+}
+{
+  // 2026-12-31 統括役（台帳 #2173）: 係の cmd の brain-exam も従業員の番を積む前に見る・0問で終わった回を「流し終えた」にしない（12/31 の口の形）
+  const emp = new Set(["q501", "q502"]);
+  const all = cmdEmployeeSkipOf(["scripts/brain-exam.ts", "--only=q501,q502", "--label=x"], ["q501", "q502"], emp);
+  ok("cmd の --only が全部従業員の番＝積まない（all）", all.all && all.hit.join(",") === "q501,q502", JSON.stringify(all));
+  const part = cmdEmployeeSkipOf(["scripts/brain-exam.ts", "--only=q501,q010"], ["q501", "q010"], emp);
+  ok("一部だけ＝知らせだけ（all でない・当たりは q501）", !part.all && part.hit.join(",") === "q501", JSON.stringify(part));
+  const inc = cmdEmployeeSkipOf(["scripts/brain-exam.ts", "--only=q501,q502", "--include-employee"], ["q501", "q502"], emp);
+  ok("--include-employee があれば見ない（brain-exam が回す）", !inc.all && inc.hit.length === 0, JSON.stringify(inc));
+  ok("問題が空なら all にしない", !cmdEmployeeSkipOf(["scripts/brain-exam.ts"], [], emp).all);
+  // 一部なら --only から外して積む（cmdWithOnly）
+  ok("--only を残りの問題に書き換える（前後の引数はそのまま）", cmdWithOnly("scripts/brain-exam.ts --only=q501,q010 --label=x", ["q010"]) === "scripts/brain-exam.ts --only=q010 --label=x");
+  ok("--only が最後でも書き換える", cmdWithOnly("scripts/brain-exam.ts --label=x --only=q501,q010,q011", ["q010", "q011"]) === "scripts/brain-exam.ts --label=x --only=q010,q011");
+  ok("引用符つき・2か所・残りが空は書き換えない（null）", cmdWithOnly(`scripts/brain-exam.ts --only="q501,q010"`, ["q010"]) === null && cmdWithOnly("scripts/brain-exam.ts --only=q501 --only=q010", ["q010"]) === null && cmdWithOnly("scripts/brain-exam.ts --only=q501", []) === null);
+  ok("--only の無い字・似た名前の引数は書き換えない", cmdWithOnly("scripts/brain-exam.ts --label=x", ["q010"]) === null && cmdWithOnly("scripts/brain-exam.ts --only-kind=a", ["q010"]) === null);
+  const log0 = ["=== 2026-12-31T05:00:00.000Z npx tsx --env-file=.env.local scripts/brain-exam.ts --only=q501 --label=shd-off ===", "回す前の確かめ: 0問・合計 0回（ブレイン 1回／回）・見込み 約 $0.00（DeepSeek・1回 $0.03 の目安）"].join("\n");
+  const z0 = cmdZeroProblemRuns(log0);
+  ok("口の 0問の回を数える（12/31 の形）", z0.zero === 1 && z0.runs === 1, JSON.stringify(z0));
+  const DONE = "流し終えた（採点は依頼者）";
+  ok("全部 0問＝「0問（…）」に変える", /^0問（/.test(cmdVerdictWithZero(DONE, z0)), cmdVerdictWithZero(DONE, z0));
+  const z2 = cmdZeroProblemRuns(log0 + "\n回す前の確かめ: 3問・合計 6回（ブレイン 1回／回）・見込み 約 $0.18（DeepSeek・1回 $0.03 の目安）");
+  ok("一部 0問＝判定の後ろに数を足す", z2.zero === 1 && z2.runs === 2 && cmdVerdictWithZero(DONE, z2) === `${DONE}・うち brain-exam の 0問の回 1/2本`, cmdVerdictWithZero(DONE, z2));
+  ok("0問の無い口・brain-exam でない口は変えない", cmdVerdictWithZero(DONE, cmdZeroProblemRuns("回す前の確かめ: 3問・合計 3回")) === DONE && cmdVerdictWithZero(DONE, cmdZeroProblemRuns("exam-aix-text の口")) === DONE);
+  ok("10問を 0問と取り違えない", cmdZeroProblemRuns("回す前の確かめ: 10問・合計 10回").zero === 0);
+  // 係につながっているか（正本 exam-conductor.ts の字で見る）
+  const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  ok("exam-conductor の cmd の積む前に従業員の番の関所がある", /cmdEmployeeSkipOf\(a, ids, employeeIdsOf\(spec\)\)/.test(src) && /if \(sk\.all\) throw new Error\(`積まない:/.test(src));
+  ok("exam-conductor の係の cmd の判定に 0問の数えがある", /verdict = cmdVerdictWithZero\(verdict, cmdZeroProblemRuns\(runText\)\)/.test(src));
+  ok("exam-conductor の cmd の積む前に、一部なら --only から外す（依頼の字を書き換える）", /next = cmdWithOnly\(c, kept\)/.test(src) && /if \(next\) \{ cmds\[ci\] = next; ids\.splice\(0, ids\.length, \.\.\.kept\); \}/.test(src));
 }
 console.log(fail ? `FAIL ${fail}（PASS ${pass}）` : `ALL PASS ${pass}`);
 process.exit(fail ? 1 : 0);

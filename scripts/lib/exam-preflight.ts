@@ -120,6 +120,40 @@ export function skipEmployeeOn(env: Record<string, string | undefined> = process
 export function employeeIdsOf(spec: ReadonlyArray<{ id: string; writer?: string | null }>): Set<string> {
   return new Set(spec.filter((s) => s.writer === "employee").map((s) => String(s.id)));
 }
+/**
+ * 2026-12-31 統括役（台帳 #2173・KB be7569b1）: 係の cmd の依頼（--runner=cmd --cmd="scripts/brain-exam.ts --only=…"）は、積む前の関所
+ *   （正解が従業員の番の問題を外す・job.runner === "brain-exam" の時だけ）を通らなかった。12/31 の shd1231-off/bp/bare/img の4本は
+ *   --only の問題が全部従業員の番＝brain-exam が1問も回さず（口に「回す前の確かめ: 0問・」）、係の判定は「流し終えた（採点は依頼者）」になった
+ *   （直近14日の口 468本のうち 0問はこの4本だけ・費用 0）。cmd の brain-exam の --only を同じ名簿で見る（純関数）。
+ *   all＝全部が従業員の番（積まない）・hit＝当たった問題（一部なら知らせだけ）。--include-employee があれば見ない
+ */
+export function cmdEmployeeSkipOf(args: ReadonlyArray<string>, ids: ReadonlyArray<string>, employee: ReadonlySet<string>): { hit: string[]; all: boolean } {
+  if (args.includes("--include-employee")) return { hit: [], all: false };
+  const hit = ids.filter((id) => employee.has(id));
+  return { hit, all: ids.length > 0 && hit.length === ids.length };
+}
+/**
+ * cmd の字の --only=<ids> を ids に置き換える（純関数・#2173 の「一部なら外して積む」）。依頼の字に回らない問題を残すと、
+ *   後で依頼を読む所が「試した問題」に数える。引用符つき・2か所以上・残りが空の時は null（置き換えない＝知らせだけ）
+ */
+export function cmdWithOnly(cmd: string, ids: ReadonlyArray<string>): string | null {
+  const s = String(cmd ?? "");
+  if (!ids.length || [...s.matchAll(/(^|\s)--only=/g)].length !== 1) return null;
+  const re = /(^|\s)--only=([^\s"']+)(?=\s|$)/;
+  if (!re.test(s)) return null;
+  return s.replace(re, (_m, pre: string) => `${pre}--only=${ids.join(",")}`);
+}
+/** 係の cmd の口（今回の分）の brain-exam の「回す前の確かめ: N問・」を数える（純関数）。zero＝0問の回・runs＝確かめの行のある回 */
+export function cmdZeroProblemRuns(text: string): { zero: number; runs: number } {
+  const all = [...String(text ?? "").matchAll(/回す前の確かめ: (\d+)問・/g)];
+  return { zero: all.filter((m) => m[1] === "0").length, runs: all.length };
+}
+/** 0問の回があれば係の判定の文に出す（純関数）。全部が0問なら「0問（…）」＝使えない試験（exam-unusable の no_result）・一部なら後ろに数を足す */
+export function cmdVerdictWithZero(verdict: string, z: { zero: number; runs: number }): string {
+  if (!z.zero) return verdict;
+  if (z.zero === z.runs) return "0問（brain-exam が1問も回さなかった＝問題が全部外れた・採点なし）";
+  return `${verdict}・うち brain-exam の 0問の回 ${z.zero}/${z.runs}本`;
+}
 export type RowMark = { id: string; pass: boolean; brainNull: boolean; label: string; atMs: number; /** 網で止まった null（審査の事情で brain_full が Claude に回り deepseek-all の歯止めで止まった） */ screenStop?: boolean };
 /** 試験の口の1行（「✕ q097#1 […] … 失敗: ブレインが null」・レーン付きは「[YUMA4] ✕ …」）を読む（純関数）。合わない行は null */
 export function parseRowMark(line: string): { id: string; pass: boolean; brainNull: boolean } | null {

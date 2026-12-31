@@ -97,6 +97,15 @@ console.log("■ 係の cmd の試験（2026-12-24 W2 #1669 追記・12/23 の r
     assert.equal(classifyRun({ label: "x", verdict: jx.verdict, usd: 0.2, at: jx.at, req: REQC, cmd: cmdFactsOf({ ...jx, codes: [2] }, REQC.cwd, new Map(), readOf(null)) }), "no_result");
     assert.equal(classifyRun({ label: "x", verdict: "失敗あり（終わりの番号 1）", usd: 0.2, at: jx.at, req: REQC }), "no_result");
   });
+  // 2026-12-31 統括役（台帳 #2173）: brain-exam が1問も回さなかった cmd の回（12/31 の shd1231 の4本の形）は結果の付かない回・一部 0問は今まで通り
+  t("係の cmd の「0問（…）」は結果の付かない回", () => {
+    const Z = "0問（brain-exam が1問も回さなかった＝問題が全部外れた・採点なし）";
+    const jz = { label: "shd-off", runner: "cmd", cmds: ["scripts/brain-exam.ts --only=q501 --label=shd-off"], codes: [0], usd: "$0.00", verdict: Z, at: "2026-12-31T05:00:00Z" };
+    assert.equal(classifyRun({ label: jz.label, verdict: Z, usd: 0, at: jz.at, req: REQC, cmd: cmdFactsOf(jz, REQC.cwd, new Map(), readOf(null)) }), "no_result");
+    assert.equal(classifyRun({ label: jz.label, verdict: Z, usd: 0, at: jz.at, req: REQC }), "no_result");
+    const PART = "流し終えた（採点は依頼者）・うち brain-exam の 0問の回 1/2本";
+    assert.equal(classifyRun({ label: "x", verdict: PART, usd: 0.2, at: jz.at, req: REQC, cmd: cmdFactsOf({ ...jz, verdict: PART }, REQC.cwd, new Map(), readOf(null)) }), null);
+  });
 }
 console.log(`\nexam-unusable: ${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);
