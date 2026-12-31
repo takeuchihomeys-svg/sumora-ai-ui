@@ -11,6 +11,7 @@ import { needsSameHourProbe, sameHourProbeWindows, sameHourDaysIn } from "../sta
 import { readFileSync } from "node:fs"; // 12/27 統括役（#1888）: 見積の族の書き手の形を見る
 import { join } from "node:path";
 import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
+import { cronNearLimit, CRON_NEAR_LIMIT_PCT } from "../stall-detectors"; // 2026-12-31 統括役（#2165・cron_near_limit）: 別の1行
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -248,6 +249,41 @@ t("実物: keep-warm（込む時だけ記録・昼の間が最大2時間）を�
 t("30日より前に止まった物は退いた扱い・3回に足りない物は数えない", () => {
   assert.equal(cronCadence(every(10, D, 40 * D), NOW).state, "retired");
   assert.equal(cronCadence(every(2, D, 0), NOW).state, "few");
+});
+// ── 上限の手前で走る cron（2026-12-31 統括役 #2165・12/31 13:50 の本番の cron_run_logs の秒の形・名前と秒だけ）──
+t("実物（12/31）: 14日の一番長い回が上限の 85% 以上か、7日に止められた回があれば拾う・並びは止められた数→割合→名前", () => {
+  const N = Date.parse("2026-12-31T04:40:00Z"); // 12/31 13:40 JST
+  const run = (agoH: number, sec: number | null, ok = sec != null): CronRun => ({ at: iso(N - agoH * H), ok, sec });
+  const jobs = [
+    { name: "update-knowledge", runs: [run(26, 54.5), run(50, 48.0)] }, // 上限 60 の 91%
+    { name: "auto-property-search", runs: [run(3.7, null, false), run(21.7, null, false), run(27.7, 57.3), run(45.7, 51.4)] }, // 96%・止められた 2
+    { name: "property-search-knowledge", runs: [run(81.3, 287.5), run(249.3, 225.8)] }, // 上限 300 の 96%
+    { name: "kb-eval", runs: [run(80.5, null, false), run(248.5, 249.0)] }, // 83% だが止められた 1
+    { name: "brain-sweep", runs: [run(0.1, 48.3), run(400, 118.6)] }, // 14日より前の長い回（99%）は見ない
+    { name: "self-improve", runs: [run(10, 1417.6)] }, // 手元の台本＝上限が分からない（見ない）
+    { name: "old-killed", runs: [run(8 * 24, null, false)] }, // 8日前に止められた＝7日の外
+    { name: "legacy", runs: [{ at: iso(N - H), ok: false }] }, // 秒の欄の無い前の読み＝止められたか分からない（数えない）
+    { name: "running", runs: [run(0.2, null, true)] }, // 30分までの終わりの無い回＝まだ走っている
+  ];
+  const limits = { "update-knowledge": 60, "auto-property-search": 60, "property-search-knowledge": 300, "kb-eval": 300, "brain-sweep": 120, "old-killed": 60, legacy: 60, running: 60 };
+  const rows = cronNearLimit(jobs, limits, N);
+  assert.deepEqual(rows.map((r) => r.name), ["auto-property-search", "kb-eval", "property-search-knowledge", "update-knowledge"]);
+  assert.deepEqual(rows[0], { name: "auto-property-search", limitSec: 60, longestSec: 57.3, pct: 96, killed7d: 2, lastKilledAt: iso(N - 3.7 * H) });
+  assert.deepEqual([rows[1].pct, rows[1].killed7d, rows[2].pct, rows[2].killed7d, rows[3].pct], [83, 1, 96, 0, 91]);
+  assert.equal(CRON_NEAR_LIMIT_PCT, 85);
+  // 線を 95% にすれば 91% は外れる
+  assert.deepEqual(cronNearLimit(jobs, limits, N, { pct: 95 }).map((r) => r.name), ["auto-property-search", "kb-eval", "property-search-knowledge"]);
+  // 直し済みの印より前に止められた回は数えない（割合は今の上限で見る＝上限が 60 のままなら 96% で残る・300 に上げれば外れる）
+  const fixedAt = { "auto-property-search": N - 3 * H, "kb-eval": N - H };
+  const fx = cronNearLimit(jobs, limits, N, { fixedAt });
+  assert.deepEqual(fx.find((r) => r.name === "auto-property-search"), { name: "auto-property-search", limitSec: 60, longestSec: 57.3, pct: 96, killed7d: 0, lastKilledAt: null });
+  assert.ok(!fx.some((r) => r.name === "kb-eval"), "83% で止められた回が印より前だけ＝外れる");
+  assert.ok(!cronNearLimit(jobs, { ...limits, "auto-property-search": 300 }, N, { fixedAt }).some((r) => r.name === "auto-property-search"));
+  // 上限が 0・数でない・無い名前は見ない／先の時刻の回（時計のずれ）は止められた数に入れない
+  assert.deepEqual(cronNearLimit([{ name: "x", runs: [run(1, 100)] }], { x: 0 }, N), []);
+  assert.deepEqual(cronNearLimit([{ name: "x", runs: [run(1, 100)] }], { x: Number.NaN }, N), []);
+  assert.deepEqual(cronNearLimit([{ name: "x", runs: [run(1, 100)] }], {}, N), []);
+  assert.deepEqual(cronNearLimit([{ name: "x", runs: [run(-1, null, false)] }], { x: 60 }, N), []);
 });
 
 // ── 記録の無い cron（12/23 の実物: 99本のうち7本）──

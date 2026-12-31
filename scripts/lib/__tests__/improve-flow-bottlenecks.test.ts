@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, EXAM_RESULT_IN_FLIGHT_MIN, isStaleMarkFile, STALE_MARK_MAX_BYTES, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
+import { cronRouteLimits } from "../../check-improve-flow"; // 2026-12-31 統括役（#2165・cron_near_limit）: cron の上限の秒・別の1行
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
@@ -121,6 +122,7 @@ const green: FlowFacts = {
   forecastHealth: { metric: "watch:match_7d", minN: 5, past: 14, pendingPast: 2, thin: 185, nDays: [22, 21, 20, 19, 18, 17, 16].map((d) => ({ day: `2026-12-${d}`, n: 126 })) },
   metricFamilies: { refDay: "2026-12-22", days: { core: Array.from({ length: 14 }, (_, i) => `2026-12-${String(22 - i).padStart(2, "0")}`), watch: ["2026-12-21", "2026-12-22"] }, writers: {} },
   cronJobs: [{ name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOW - 60_000 - i * 5 * 60_000).toISOString(), ok: true })) }],
+  cronLimits: { "brain-sweep": 120 }, // 2026-12-31 統括役（#2165・cron_near_limit）: route の上限の秒
   cronUnlogged: [],
   gateTests: { state: "ok", sha: "a".repeat(40), mainSha: "a".repeat(40), mainAt: "2026-12-22T12:00:00Z", lines: ["ok app/lib/__tests__/switch-stage.test.ts", "ok scripts/lib/__tests__/stage-coverage.test.ts", "ok scripts/lib/__tests__/switch-mark-coverage.test.ts"] },
   settingsReach: { regionMiss: [], regionOk: 25, regionUnknown: [], noCtx: [] },
@@ -713,6 +715,56 @@ t("実物（12/26 #1888）: 直し済みの印がある落ち続けは次の回�
   const r3 = st({ ...green, nowMs: NOWX, cronJobs: [sweep(NOWX)], cronUnlogged: ["/api/x"], cronUnloggedSplit: { notWrapped: ["/api/x"], noGet: [], wrappedNotRun: [], unread: [] } }, "recurring_jobs_running");
   assert.equal(r3.state, "bad"); assert.equal(r3.stall, "not_built");
 });
+t("実物（12/31 #2165）: 上限の手前で走る cron・7日に止められた回＝赤（cron_near_limit）・印を書いただけでは緑にしない・上限の分からない名前は見ない", () => {
+  const NOWX = Date.parse("2026-12-31T04:40:00Z"); // 12/31 13:40 JST
+  const sweep = { name: "brain-sweep", runs: Array.from({ length: 60 }, (_, i) => ({ at: new Date(NOWX - 60_000 - i * 5 * 60_000).toISOString(), ok: true, sec: 48.3 })) };
+  // 物件の自動検索の便（上限 60）: 成功した回は 51〜57秒・12/30 16:00 と 12/31 10:00 は止められた（cronRunsOf が終わりの無い30分超えを ok=false・sec=null にした形）
+  const aps = { name: "auto-property-search", runs: [
+    { at: "2026-12-31T01:00:06Z", ok: false, sec: null },
+    { at: "2026-12-30T07:00:05Z", ok: false, sec: null },
+    { at: "2026-12-30T01:00:04Z", ok: true, sec: 57.3 },
+    { at: "2026-12-29T07:00:04Z", ok: true, sec: 51.4 },
+  ] };
+  const selfImprove = { name: "self-improve", runs: [{ at: "2026-12-30T20:00:00Z", ok: true, sec: 1417.6 }] }; // 手元の台本＝route の上限が無い
+  const base: FlowFacts = { ...green, nowMs: NOWX, cronJobs: [sweep, aps, selfImprove], cronLimits: { "brain-sweep": 120, "auto-property-search": 60 }, cronFixNotes: [] };
+  const red = st(base, "cron_near_limit");
+  assert.equal(red.state, "bad", red.why);
+  assert.ok(red.why.includes("上限の手前・止められた cron 1本（auto-property-search 57.3秒／上限 60秒（96%）・7日に止められた 2回）・上限の読めた cron 2本"), red.why);
+  assert.equal(red.stall, "below_line");
+  assert.equal(st({ ...base, cronLimits: null }, "cron_near_limit").state, "unknown");
+  assert.equal(st({ ...base, cronJobs: null }, "cron_near_limit").state, "unknown");
+  // 上限を 300 に上げて印を書いた: 割合は今の route の数で 19%・印より前に止められた回は数えず、後の回が来るまでは次の回待ち（緑にしない＝台帳の行を閉じない）
+  const notes = parseCronFixNotes("直し済み: auto-property-search b1ee67573 12/31 21:45（01/01 10:00 の回で見る）", NOWX, 2165);
+  const raised = { "brain-sweep": 120, "auto-property-search": 300 };
+  const wait = st({ ...base, cronLimits: raised, cronFixNotes: notes }, "cron_near_limit");
+  assert.equal(wait.state, "unknown", wait.why);
+  assert.ok(wait.why.startsWith("直し済み・次の回待ち 1（auto-property-search（b1ee67573・01/01 10:00 の回で見る・#2165））"), wait.why);
+  assert.equal(wait.stall, "wait_next_run");
+  // 印だけ書いて上限を上げていない（route は 60 のまま）＝割合 96% で赤のまま
+  const noRaise = st({ ...base, cronFixNotes: notes }, "cron_near_limit");
+  assert.equal(noRaise.state, "bad", noRaise.why); assert.ok(noRaise.why.includes("（96%）") && !noRaise.why.includes("7日に止められた"), noRaise.why);
+  // 直しの後の回（1/1 10:00）が上限の中で終わった＝緑
+  const AFTER = Date.parse("2027-01-01T01:05:00Z");
+  const sweepA = { ...sweep, runs: sweep.runs.map((r, i) => ({ ...r, at: new Date(AFTER - 60_000 - i * 5 * 60_000).toISOString() })) };
+  const okRun = { ...aps, runs: [{ at: "2027-01-01T01:00:05Z", ok: true, sec: 52.0 }, ...aps.runs] };
+  const fixed = st({ ...base, nowMs: AFTER, cronJobs: [sweepA, okRun], cronLimits: raised, cronFixNotes: notes }, "cron_near_limit");
+  assert.equal(fixed.state, "ok", fixed.why);
+  // 直しの後の回も止められた＝赤（印の後の止められた回は数える）
+  const killedRun = { ...aps, runs: [{ at: "2027-01-01T01:00:05Z", ok: false, sec: null }, ...aps.runs] };
+  const again = st({ ...base, nowMs: AFTER + 40 * 60_000, cronJobs: [sweepA, killedRun], cronLimits: raised, cronFixNotes: notes }, "cron_near_limit");
+  assert.equal(again.state, "bad", again.why); assert.ok(again.why.includes("auto-property-search 57.3秒／上限 300秒（19%）・7日に止められた 1回"), again.why);
+  // 見る回の時刻＋6時間を過ぎても後の回が無い＝直した後の回が来ない（赤・持ち主が止まっている型）
+  const LATE = Date.parse("2027-01-01T08:00:00Z");
+  const over = st({ ...base, nowMs: LATE, cronJobs: [{ ...sweep, runs: sweep.runs.map((r, i) => ({ ...r, at: new Date(LATE - 60_000 - i * 5 * 60_000).toISOString() })) }, aps], cronLimits: raised, cronFixNotes: notes }, "cron_near_limit");
+  assert.equal(over.state, "bad", over.why); assert.ok(over.why.includes("直した後の回が来ない 1（auto-property-search（01/01 10:00 の回が来ない））"), over.why);
+  assert.equal(over.stall, "owner_stalled");
+  // 月曜の朝の週の仕事（12/28 の実物）: 上限 300 の 96%＝赤・600 に上げれば緑（止められた回が無いので印は要らない）
+  const psk = { name: "property-search-knowledge", runs: [{ at: "2026-12-27T19:20:00Z", ok: true, sec: 287.5 }, { at: "2026-12-20T19:20:00Z", ok: true, sec: 225.8 }] };
+  assert.equal(st({ ...base, cronJobs: [sweep, psk], cronLimits: { "brain-sweep": 120, "property-search-knowledge": 300 } }, "cron_near_limit").state, "bad");
+  assert.equal(st({ ...base, cronJobs: [sweep, psk], cronLimits: { "brain-sweep": 120, "property-search-knowledge": 600 } }, "cron_near_limit").state, "ok");
+  // 止まりの型の表（stall-types）にも1行ある（判定が型を付けなかった時も「線に届かない」）
+  assert.equal(stallTypeOf({ id: "cron_near_limit", state: "bad", why: "x" }), "below_line");
+});
 t("実物⑰: 理由の無い dropped（#1433 外れの型17番の直し）だけでも赤・理由のある物しか無ければ緑", () => {
   const r = st({ ...green, droppedNoReason: [{ id: 1433, title: "AIX と返信の分け: 本物の外れ17番", owner: "作業員W1" }] }, "abandoned_work_items");
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("理由の無い dropped（14日）1行") && r.why.includes("#1433"));
@@ -959,6 +1011,35 @@ t("cron の回: trigger のある仕事は schedule だけ数える（手で呼�
 t("点検の台本の cron の読みは trigger も読む（result_json->>trigger）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(src.includes('only:result_json->>only, trigger:result_json->>trigger'));
+});
+t("cron の回（12/31 #2165）: 終わった回はかかった秒・終わりの無い回は秒が null（30分までは走っている扱い・超えたら止められた回）", () => {
+  const now = Date.parse("2026-12-31T04:40:00Z");
+  const rs = cronRunsOf([
+    { started_at: "2026-12-31T04:30:00Z", finished_at: null, ok: null }, // 10分前・まだ走っている
+    { started_at: "2026-12-31T01:00:06Z", finished_at: null, ok: null }, // 12/31 10:00 の止められた回
+    { started_at: "2026-12-30T01:00:04Z", finished_at: "2026-12-30T01:01:01.300Z", ok: true }, // 57.3秒
+    { started_at: "2026-12-29T07:00:00Z", finished_at: "2026-12-29T07:00:20Z", ok: false }, // 落ちたが終わりはある＝止められた回ではない
+  ], now);
+  assert.deepEqual(rs.map((r) => [r.ok, r.sec]), [[true, null], [false, null], [true, 57.3], [false, 20]]);
+});
+t("cron の上限の秒（12/31 #2165）: cron の置き場の route・vercel.json の道の route を読む・書いていない route は 300・読めなければ null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cron-limits-"));
+  try {
+    const put = (rel: string, body: string) => { mkdirSync(join(dir, ...rel.split("/").slice(0, -1)), { recursive: true }); writeFileSync(join(dir, ...rel.split("/")), body); };
+    put("app/api/cron/auto-property-search/route.ts", "export const maxDuration = 300;\nexport const GET = 1;\n");
+    put("app/api/cron/no-limit/route.ts", "export const GET = 1;\n");
+    put("app/api/cron/commented/route.ts", "// export const maxDuration = 60;\nexport const maxDuration = 120;\n");
+    mkdirSync(join(dir, "app", "api", "cron", "no-route"), { recursive: true }); // route.ts の無い置き場は見ない
+    put("app/api/cleanup-images/route.ts", "﻿import x from 'y';\nexport const maxDuration = 60;\n");
+    put("app/api/admin/bulk-judge-knowledge/route.ts", "export const maxDuration = 300;\n");
+    writeFileSync(join(dir, "vercel.json"), JSON.stringify({ crons: [{ path: "/api/cleanup-images" }, { path: "/api/admin/bulk-judge-knowledge?x=1" }, { path: "/api/cron/no-limit" }, { path: "/not-api/x" }, { path: "/api/missing" }] }));
+    assert.deepEqual(cronRouteLimits(dir), { "auto-property-search": 300, "no-limit": 300, commented: 120, "cleanup-images": 60, "bulk-judge-knowledge": 300 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(cronRouteLimits(join(tmpdir(), "no-such-root-2165")), null);
+  // 本物の置き場（この枝の route の数）: 12/31 に上げた物
+  const real = cronRouteLimits(join(__dirname, "..", "..", ".."))!;
+  assert.equal(real["auto-property-search"], 300); assert.equal(real["cleanup-images"], 300); assert.equal(real["update-knowledge"], 120);
+  assert.equal(real["fold-knowledge-usage"], 60); // 上げていない物はそのまま
 });
 t("点検の台本の cron の読みは --only の回を読む所で外す（cronRunsOf でも外す）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");

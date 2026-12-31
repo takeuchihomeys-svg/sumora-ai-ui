@@ -19,7 +19,7 @@
 import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
-import { abandonedLedger, silentThreads, metricsFlow, cronCadence, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
+import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit, CRON_NEAR_LIMIT_PCT, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
@@ -183,6 +183,8 @@ export type FlowFacts = {
   cronUnloggedSplit?: { notWrapped: string[]; noGet: string[]; wrappedNotRun: string[]; unread: string[] } | null;
   /** 台帳の next_step の「直し済み: <名前> <sha> MM/DD HH:MM（MM/DD HH:MM の回で見る）」（閉じていない行・2026-12-26 統括役 #1888）。読めなければ null＝印なしと同じ扱い */
   cronFixNotes?: CronFixNote[] | null;
+  /** 2026-12-31 統括役（#2165・cron_near_limit）: cron の route の上限の秒（名前→秒・書いていない route は 300）。読めなければ null */
+  cronLimits?: Record<string, number> | null;
   /** 関所の試験の結果（gate-result/main の枝・GitHub Actions の gate-tests が main への push ごとに置く）。読めなければ null・まだ枝が無ければ state=missing */
   gateTests?: { state: "ok" | "ng" | "missing"; sha: string | null; mainSha: string | null; mainAt: string | null; lines: string[] } | null;
   /** 書いた設定が本番で効いているか（scripts/lib/settings-reach.ts・#1481 W2 12/23）: 関数の場所（preferredRegion・vercel.json の functions.regions と本番の X-Vercel-Id の2つ目）と、
@@ -1783,6 +1785,52 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       }
       if (waiting.length) return { state: "unknown", why: `${waitText}＝次の回の結果で緑か赤${tail}`, stall: "wait_next_run" };
       return { state: "ok", why: `繰り返す仕事 ${live}本はいつもの間隔で動いている${retired ? `（30日より前に止まった ${retired}本は退いた扱い）` : ""}` };
+    },
+  },
+  {
+    // 2026-12-31 統括役（#2165・流れの点検の赤 recurring_jobs_running を追って見つけた同じ型・KB 9e0ef8e5）:
+    //   auto-property-search（上限 60）は 14日28回が 45〜57秒で、4回 Vercel に止められた（Task timed out・積む途中で切れて終わりの記録なし）。
+    //   月曜の朝の週の仕事は毎週伸び、12/28 に design-knowledge・kb-eval が 300 で止められ、property-search-knowledge 287.5・scoring-pref-learning 288.5 は上限の 96%。
+    //   recurring_jobs_running は「新しい方から続けて落ちる」しか見ない＝週1の仕事が1回止められても・上限の 96% でも赤にならなかった
+    id: "cron_near_limit",
+    label: "繰り返す仕事（cron）が上限の秒（route の maxDuration）の手前で走っていない・止められて終わらない回が無い",
+    must: `名前ごとに、直近14日の終わった回の一番長い秒が上限の ${CRON_NEAR_LIMIT_PCT}% より短く、直近7日に止められた回（終わりも ok も無いまま30分を超えた回）が無い。上限は route の maxDuration（書いていない route は Vercel の既定 300 秒）。直し済みの印（台帳の「直し済み: <名前> <sha> …」）より前に止められた回は数えず、直しの後の回が来るまでは次の回待ち（緑にしない）`,
+    owner: "統括役",
+    next: "伸びている仕事は、上限を成功した一番長い回の2倍以上（止められた回がある時は止められた上限の2倍以上・12/30 の cleanup-images は一番長い 28.3秒の2倍が 60 に収まっていたのに止められた）・800 以下に上げる（app/lib/__tests__/cron-time-budget.test.ts の表に1本）か、時間の枠（app/lib/cron-time-budget.ts の canStartWithin）で途中で切り上げて次の回に回す。1回で終わらない仕事は小分けにする。直したら台帳に「直し済み: <名前> <sha> MM/DD HH:MM（MM/DD HH:MM の回で見る）」",
+    kb: ["9e0ef8e5"],
+    judge: (f) => {
+      if (!f.cronJobs || !f.cronLimits) return { state: "unknown", why: "繰り返す仕事の記録か route の上限を読めなかった" };
+      const limits = f.cronLimits;
+      // 直し済みの印（recurring_jobs_running と同じ「直し済み: <名前> <sha> …」）がある名前は、印より前に止められた回を数えず、直しの後の回で分ける:
+      //   後の回がまだ＝次の回待ち（？・台帳の行は閉じない）／見る回の時刻＋6時間を過ぎても回が無い＝直した後の回が来ない（赤）。
+      //   印を書いただけで緑にしない（直しが本番に出て、後の回が上限の中で終わるまで閉じない・KB e1b48e32）。上限の割合は今の route の数で見る
+      const notes = f.cronFixNotes ?? [];
+      const fixedAt: Record<string, number> = {};
+      const waiting: string[] = [], overdue: string[] = [];
+      for (const j of f.cronJobs) {
+        const n = latestFixNote(notes, j.name);
+        if (!n || !((limits[j.name] ?? 0) > 0)) continue;
+        fixedAt[j.name] = n.fixAt;
+        const killedBefore = j.runs.some((r) => !r.ok && r.sec === null && Date.parse(r.at) < n.fixAt && f.nowMs - Date.parse(r.at) <= 7 * 24 * H);
+        if (!killedBefore) continue;
+        const s = cronFixState(j.runs, n, f.nowMs);
+        if (s === "waiting") waiting.push(`${j.name}（${n.sha.slice(0, 9)}・${fixMd(n.dueAt)} の回で見る${n.itemId ? `・#${n.itemId}` : ""}）`);
+        else if (s === "overdue") overdue.push(`${j.name}（${fixMd(n.dueAt)} の回が来ない）`);
+      }
+      const rows = cronNearLimit(f.cronJobs, limits, f.nowMs, { fixedAt });
+      const seen = f.cronJobs.filter((j) => (limits[j.name] ?? 0) > 0).length;
+      const waitText = waiting.length ? `直し済み・次の回待ち ${waiting.length}（${head(waiting, 4)}）` : "";
+      if (rows.length || overdue.length) {
+        const text = rows.map((r) => `${r.name} ${r.longestSec == null ? "—" : Math.round(r.longestSec * 10) / 10}秒／上限 ${r.limitSec}秒${r.pct == null ? "" : `（${r.pct}%）`}${r.killed7d ? `・7日に止められた ${r.killed7d}回` : ""}`);
+        const why = [
+          rows.length ? `上限の手前・止められた cron ${rows.length}本（${head(text, 4)}）` : "",
+          overdue.length ? `直した後の回が来ない ${overdue.length}（${head(overdue, 4)}）` : "",
+          waitText,
+        ].filter(Boolean).join("・") + `・上限の読めた cron ${seen}本`;
+        return { state: "bad", why, stall: rows.length ? "below_line" : "owner_stalled" };
+      }
+      if (waiting.length) return { state: "unknown", why: `${waitText}＝後の回が上限の中で終われば緑・上限の読めた cron ${seen}本`, stall: "wait_next_run" };
+      return { state: "ok", why: `上限の読めた cron ${seen}本は、どれも一番長い回が上限の ${CRON_NEAR_LIMIT_PCT}% より短く、7日に止められた回も無い` };
     },
   },
   {

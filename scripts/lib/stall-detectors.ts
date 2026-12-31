@@ -13,7 +13,7 @@ const D = 24 * H;
 
 export type LedgerRow = { id: number; stage: string; priority: number | null; owner: string | null; updatedAt: string; title: string };
 export type ThreadLast = { task: string; status: string; at: string; actor: string | null };
-export type CronRun = { at: string; ok: boolean };
+export type CronRun = { at: string; ok: boolean; /** 2026-12-31 統括役（#2165・cron_near_limit）: 終わった回のかかった秒（終わりの無い回は null・前の読みは無し） */ sec?: number | null };
 export type CronState = "ok" | "stale" | "failing" | "few" | "retired";
 
 /** 柱の頭の行（題が【絶対・柱N】で始まる）。段は決まりで building のまま（scripts/lib/next-work.ts の isPillarTitle と同じ形） */
@@ -282,6 +282,38 @@ export function cronCadence(runs: ReadonlyArray<CronRun>, nowMs: number, o: { sa
   if (ageMs > 30 * D) return out("retired", everyText);
   if (failStreak >= 2) return out("failing", everyText);
   return out(ageMs > 24 * H * Math.max(2 * g, g + 1) ? "stale" : "ok", everyText);
+}
+
+/** 2026-12-31 統括役（#2165・流れの点検の赤 recurring_jobs_running を追って見つけた同じ型）: 上限の秒の手前で走る cron。
+ *  12/31 の実物: auto-property-search（上限 60）は 14日28回が 45〜57秒で、4回 Vercel に止められた（Task timed out・終わりの記録なし・積む途中で切れた）。
+ *  月曜の朝の週の仕事は毎週伸び、12/28 に design-knowledge・kb-eval が 300 で止められ、property-search-knowledge 287.5・scoring-pref-learning 288.5 は上限の 96%。
+ *  cronCadence は「新しい方から続けて落ちる」しか見ない＝週1の仕事が1回止められても・上限の 96% でも赤にならなかった。
+ *  名前ごとに、直近14日の終わった回の一番長い秒が上限の pct% 以上か、直近7日に止められた回（ok でなく秒も無い回＝cronRunsOf が
+ *  終わりの無いまま30分を超えた回を落ちた扱いにした物）があれば拾う。上限の分からない名前（route の無い手元の台本・係の晩の仕事）は見ない。
+ *  fixedAt（名前→直し済みの印の時刻）より前に止められた回は数えない（直した後の回で見る・stall-types の「直し済み:」） */
+export const CRON_NEAR_LIMIT_PCT = 85;
+export type CronNearLimit = { name: string; limitSec: number; longestSec: number | null; pct: number | null; killed7d: number; lastKilledAt: string | null };
+export function cronNearLimit(
+  jobs: ReadonlyArray<{ name: string; runs: ReadonlyArray<CronRun> }>,
+  limits: Readonly<Record<string, number>>,
+  nowMs: number,
+  o: { pct?: number; fixedAt?: Readonly<Record<string, number>> } = {},
+): CronNearLimit[] {
+  const line = o.pct ?? CRON_NEAR_LIMIT_PCT;
+  const out: CronNearLimit[] = [];
+  for (const j of jobs) {
+    const limitSec = limits[j.name];
+    if (!(typeof limitSec === "number" && limitSec > 0)) continue;
+    const age = (r: CronRun) => nowMs - Date.parse(r.at);
+    const secs = j.runs.filter((r) => age(r) <= 14 * D && typeof r.sec === "number" && Number.isFinite(r.sec)).map((r) => r.sec as number);
+    const longestSec = secs.length ? Math.max(...secs) : null;
+    const pct = longestSec == null ? null : Math.round((longestSec / limitSec) * 100);
+    const fixedAt = o.fixedAt?.[j.name] ?? -Infinity;
+    // 止められた回＝ok でなく秒が null（終わりの記録が無い）。秒の欄が無い前の読み（undefined）は分からないので数えない
+    const killed = j.runs.filter((r) => !r.ok && r.sec === null && age(r) >= 0 && age(r) <= 7 * D && Date.parse(r.at) >= fixedAt).map((r) => r.at).sort();
+    if ((pct != null && pct >= line) || killed.length) out.push({ name: j.name, limitSec, longestSec, pct, killed7d: killed.length, lastKilledAt: killed.length ? killed[killed.length - 1] : null });
+  }
+  return out.sort((a, b) => b.killed7d - a.killed7d || (b.pct ?? 0) - (a.pct ?? 0) || a.name.localeCompare(b.name));
 }
 
 /** vercel.json の cron のうち、cron_run_logs に名前が無い物（止まっても見えない仕事）。名前は path の最後の区切り */

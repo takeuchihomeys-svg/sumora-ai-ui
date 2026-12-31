@@ -92,6 +92,8 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   //   週の整理（/api/cron/design-knowledge）の回が切れて分野の今の決まりのまとめが古い＝繰り返す仕事の書き手が止まっている（metric_families_flowing と同じ型）。
   //   直した後は台帳の「直し済み:」の1行で次の回待ちに分ける（12/28 は 300秒で切れた見立て・c6c0ec2e6 で 800 に・#2161）
   kb_digest_fresh: "owner_stalled",
+  //   12/31 統括役（#2165）: cron が上限の秒の手前で走る・止められた回がある＝数（一番長い回の秒）が線（上限の 85%）を越えた。直しは上限か時間の枠
+  cron_near_limit: "below_line",
   //   段が on なのに印が本番に2日続けて0＝スイッチの道が本番でつながっていない（前提が下限に届かない休みは 047766071 で緑に分けた・#1677）。
   //   理由の文の「0」「材料の印も無い」で別の型に当てない＝id で1つに決める
   switch_mark_place: "not_shipped",

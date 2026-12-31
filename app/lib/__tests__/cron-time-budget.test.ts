@@ -45,4 +45,10 @@ for (const [route, longestOk, ja] of [
   assert.ok(sec >= longestOk * 2, `${ja}の上限 ${sec} 秒は成功した一番長い ${longestOk}秒の2倍より短い（毎週伸びている）`);
   assert.ok(sec <= 800, `${ja}の上限 ${sec} 秒は route に書ける 800 を超える`);
 }
+// 2026-12-31 #2165 の続き: 画像の片付け（/api/cleanup-images・cron の置き場の外）は 12/30 に 60 秒で止められた（いつもは 17〜28秒）。
+//   止められた上限の2倍以上（成功した一番長い 28.3秒の2倍は 60 に収まっていたのに止められた＝止められた時は上限そのものを2倍以上に）・800 以下
+{ const src = readFileSync(join(__dirname, "..", "..", "api", "cleanup-images", "route.ts"), "utf8");
+  const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
+  assert.ok(sec >= 60 * 2, `画像の片付けの上限 ${sec} 秒は止められた 60 秒の2倍より短い（12/30 12:23 に止められた）`);
+  assert.ok(sec <= 800, `画像の片付けの上限 ${sec} 秒は route に書ける 800 を超える`); }
 console.log("cron-time-budget: ok");

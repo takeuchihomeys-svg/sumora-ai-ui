@@ -836,6 +836,8 @@ export function cronRunsOf(rows: ReadonlyArray<{ started_at: string; finished_at
   return rows.filter((r) => !r.only && (!hasSchedule || r.trigger !== "manual")).map((r) => ({
     at: r.started_at,
     ok: !(r.ok === false || (r.ok === null && !r.finished_at && nowMs - Date.parse(r.started_at) > 30 * 60_000)),
+    // 2026-12-31 統括役（#2165・cron_near_limit）: 終わった回のかかった秒（上限の手前の見張りが読む・終わりの無い回は null）
+    sec: r.finished_at ? Math.max(0, (Date.parse(r.finished_at) - Date.parse(r.started_at)) / 1000) : null,
   }));
 }
 
@@ -879,6 +881,29 @@ export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<Flow
     }
   }
   return out;
+}
+
+/** 2026-12-31 統括役（#2165・cron_near_limit）: cron の route の上限の秒（export const maxDuration）。名前→秒。
+ *  置き場は app/api/cron/<名前>/route.ts と、vercel.json の crons の道（/api/cleanup-images 等・名前は道の最後の区切り）。
+ *  書いていない route は Vercel の既定（Fluid の 300 秒）。名前は withCronLog・startCronLog の名と同じ置き場の名。読めなければ null */
+export function cronRouteLimits(root = process.cwd()): Record<string, number> | null {
+  try {
+    const out: Record<string, number> = {};
+    const put = (name: string, file: string) => {
+      if (!name || out[name] !== undefined || !existsSync(file)) return;
+      const m = readFileSync(file, "utf8").match(/^export const maxDuration = (\d+);/m);
+      out[name] = m ? Number(m[1]) : 300;
+    };
+    const dir = join(root, "app", "api", "cron");
+    for (const name of readdirSync(dir)) put(name, join(dir, name, "route.ts"));
+    const vj = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8")) as { crons?: Array<{ path?: string }> };
+    for (const c of vj.crons ?? []) {
+      const p = String(c.path ?? "").split("?")[0].replace(/^\/+|\/+$/g, "");
+      if (!p.startsWith("api/")) continue;
+      put(p.split("/").pop() ?? "", join(root, "app", ...p.split("/"), "route.ts"));
+    }
+    return out;
+  } catch { return null; }
 }
 
 /** 2026-12-25 統括役（keep-warm の夜の誤った赤）: 前の3日の同じ時刻（±1時間）に回っていた日の数。索引 (cron_name, started_at) の1行の読み × 3。
@@ -1356,6 +1381,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronUnlogged,
     cronUnloggedSplit: cronUnlogged?.length ? cronUnloggedSplitFacts(cronUnlogged) : null,
     cronFixNotes,
+    cronLimits: cronRouteLimits(), // 2026-12-31 統括役（#2165・cron_near_limit）: route の上限の秒
     ownerAnswers,
     fourCounts,
     reachGaps,
