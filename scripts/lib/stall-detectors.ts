@@ -529,3 +529,87 @@ export function nightBaseOnceOf(lines: ReadonlyArray<string>, nowMs: number, day
   const from = new Date(nowMs + J - (Math.max(1, days) - 1) * 86_400_000).toISOString().slice(0, 10);
   return [...by.values()].filter((x) => x.day >= from && x.day <= today).sort((a, b) => a.day.localeCompare(b.day));
 }
+
+// ── 統括役の OK 待ちの止まり（2027-01-01 統括役・台帳 #2190 ②・KB 0145d1dc「外れと弱い所は手で気づくのを待たず仕組みが…やり切る」）──
+//   01/01 の実物: #2002 は 12/30 01:13 に作業員W2 が「LLM の見込み（…統括役の OK 待ち）。待つ物: …・② の OK（統括役）」と書いて止まり、
+//   統括役が答えたのは 01/01 01:55（約49時間後・竹内さんへの答えを書く途中で統括役が自分で見つけた）。行は testing で進みの印も新しく、
+//   投げ出しの見張り（3日）にも出なかった。同じ日の開いた行 813本では、統括役を待つ言葉が 26本・39か所にあった（#1652 は 12/28 01:10 から統括役の行が無い）。
+//   読み方（決まり8 の書面の ①形＝分かれ道: 行ごとに「待ち」「答え」「どちらでもない」）:
+//   - next_step の時刻付きの行（[MM/DD HH:MM 名] …・[MM/DD H時台 名]・【MM/DD H時 名】）だけを時刻で比べる。行の並びは新しい順とは限らない（#104）。
+//   - 時刻の無い行は読まない（古い文が途中に残った物。前の時刻付きの行の続きと見ると、昔の「統括役に聞く」を新しい行の物と取り違える・#104 の3行目）。
+//   - 1つの行の中では、待つ言葉と答えの言葉のうち後で終わる方で決める（「統括役の答え（12/31）: ア。次の②は統括役の OK 待ち」＝待ち）。
+//   - 統括役・竹内さんの行は、最後に待つ言葉が来ない限り答え（統括役が自分の判断を待つと書いた行は待ち・#1995）。作業員の行は答えの言葉が最後の時だけ答え。
+//   - 一番新しい待ちの行が一番新しい答えの行より新しく、12時間を越えたら止まり（竹内さん待ちは waiting_owner で別の見張り）。
+export const CONDUCTOR_WAIT_HOURS = 12;
+/** 見る段（閉じた行・竹内さん待ちの行は見ない） */
+export const CONDUCTOR_WAIT_STAGES: ReadonlyArray<string> = ["todo", "building", "testing", "blocked", "built_off"];
+/** 作業員の行の、統括役の OK・答え・判断を待つ言葉（後ろ向きの「待ちだった・待ちで止めていた・待ちに答える」は待ちにしない。
+ *  「束は統括役が決める」のような流れの説明は待ちにしない＝「〜か（どうか）は・〜方は …統括役が決める」だけ・#2090） */
+export const CONDUCTOR_WAIT_RE = /統括役(?:の|へ(?:の)?)\s*(?:OK|ＯＫ|判断|答え|返事|確認|決め|承認)\s*待ち(?!\s*(?:で(?!す)|だった|でした|の見落とし|を解|に答え|への答え))|統括役の\s*(?:OK|ＯＫ|判断|答え|返事)\s*を\s*(?:待つ|待って|もらって|もらいたい|ください)|(?:OK|ＯＫ)\s*[（(]\s*統括役\s*[）)]|統括役に(?:聞く|聞きます|聞いて(?:から|いる|います)|確かめる|確かめます|確かめて(?:から|もらう)|確認(?:する|します|中|したい)|OK\s*を(?:もら|くださ))|統括役へ(?:送った|送りました|出した|上げた)[^\n]{0,24}?(?:OK|ＯＫ|待ち|判断|答え)|(?:か|方)\s*(?:どうか\s*)?は[^。\n]{0,16}統括役が(?:決める|選ぶ)/g;
+/** 統括役の行の、自分の判断の先送り（「直すかどうかは統括役の判断待ち」・#1995）。統括役の行は他の言葉（「番に答える時」「#2002 が OK 待ちで2日止まった」）では待ちにしない */
+export const CONDUCTOR_SELF_DEFER_RE = /(?:か|方)\s*(?:どうか\s*)?は[^。\n]{0,16}統括役(?:の\s*(?:判断|決め|OK|ＯＫ)\s*待ち(?!\s*(?:で(?!す)|だった|でした))|が(?:決める|選ぶ))/g;
+/** 統括役（か竹内さん）の答えを受けた言葉。「統括役 12/30 の決め (B)」「統括役 19:31 の頼み」のように日付・時刻で統括役の言葉を引いた行も答え（#1943） */
+export const CONDUCTOR_ANSWER_RE = /統括役(?:の|から(?:の)?)\s*(?:答え|返事|指示|決め|OK|ＯＫ|承認)\s*(?:[:：（(「]|を(?:受け|もら|得)|が(?:来|出|あっ)|あり|済み|どおり|通り|に沿)|統括役\s*\d{1,2}\/\d{1,2}|統括役\s*\d{1,2}[:：]\d{2}\s*の|(?:OK|ＯＫ)\s*(?:を|が)\s*(?:受けた|受けて|もらった|もらえた|出た|来た|得た)|(?:OK|ＯＫ)\s*を\s*出(?:す|した)|(?:OK|ＯＫ)\s*済み|答え\s*[:：]|への答え|待たずに|聞かずに|統括役の\s*(?:OK|ＯＫ|判断|答え|返事)\s*待ち\s*(?:で(?!す)|だった|でした|を解)/g;
+/** 待ちの行の後、この時間より後に書かれた待ちでない行があれば、作業員は進めた（答えを受けた・待つのをやめた）と見る（#2081: OK の後に「③ を作った」と書いていた）。
+ *  待ちと同じ書き込みの続き（同じ時刻の数行・#1639 の 01:40〜01:41）は進めた事にしない */
+export const CONDUCTOR_MOVED_AFTER_MIN = 60;
+const STAMP_RE = /^\s*[\[【](\d{1,2})\/(\d{1,2})\s+(?:(\d{1,2})[:：](\d{2})|(\d{1,2})時(台|半)?)\s*([^\]】]*)[\]】]/;
+export type StampedLine = { atMs: number; actor: string; text: string };
+/** next_step を時刻付きの行に分ける（年は今に近い方・2日より先の日付は前の年・時刻の無い行は捨てる）。「\\n」の2字で2つの行がくっついた物も分ける（#2002 の8行目） */
+export function stampedLines(nextStep: string | null | undefined, nowMs: number): StampedLine[] {
+  const year = new Date(nowMs + 9 * H).getUTCFullYear();
+  const out: StampedLine[] = [];
+  for (const raw of String(nextStep ?? "").split(/\r?\n|\\n(?=\s*[\[【]\d{1,2}\/\d{1,2}\s)/)) {
+    const m = raw.match(STAMP_RE);
+    if (!m) continue;
+    const mo = Number(m[1]), d = Number(m[2]);
+    const hh = m[3] != null ? Number(m[3]) : Number(m[5]);
+    const mi = m[3] != null ? Number(m[4]) : m[6] ? 30 : 0;
+    if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59)) continue;
+    let atMs = Date.UTC(year, mo - 1, d, hh, mi) - 9 * H;
+    if (atMs > nowMs + 2 * D) atMs = Date.UTC(year - 1, mo - 1, d, hh, mi) - 9 * H;
+    out.push({ atMs, actor: m[7].trim(), text: raw });
+  }
+  return out;
+}
+const lastMatch = (re: RegExp, s: string): RegExpMatchArray | null => { let x: RegExpMatchArray | null = null; for (const m of s.matchAll(re)) x = m; return x; };
+const endOf = (m: RegExpMatchArray | null) => (m ? (m.index ?? 0) + m[0].length : -1);
+const isBossActor = (actor: string) => /^(?:統括役|竹内)/.test(actor);
+/** 「…」の中を同じ字数の□に替える（統括役の行で人の言葉を引いた所を先送りと読まない・字の位置は変えない） */
+const maskQuotes = (s: string) => s.replace(/「[^」\n]*」/g, (m) => "□".repeat(m.length));
+/** 1つの時刻付きの行の最後の待つ言葉（統括役・竹内さんの行は自分の先送りの形だけ・「」の引用は読まない＝01/01 02:40 の #1839 の答えの行が
+ *  作業員の言葉「直し方は明日の昼に統括役が決める」を引いて待ちに見えた） */
+export function conductorWaitMatch(l: Pick<StampedLine, "actor" | "text">): RegExpMatchArray | null {
+  return isBossActor(l.actor) ? lastMatch(CONDUCTOR_SELF_DEFER_RE, maskQuotes(l.text)) : lastMatch(CONDUCTOR_WAIT_RE, l.text);
+}
+/** 1つの時刻付きの行が「待ち」か「答え」か（どちらでもなければ null）。1行の中では後で終わる方。統括役・竹内さんの行は先送りの形が最後に来ない限り答え */
+export function conductorLineKind(l: Pick<StampedLine, "actor" | "text">): "wait" | "answer" | null {
+  const w = endOf(conductorWaitMatch(l)), a = endOf(lastMatch(CONDUCTOR_ANSWER_RE, l.text));
+  if (w > a) return "wait";
+  if (a >= 0 || isBossActor(l.actor)) return "answer";
+  return null;
+}
+export type ConductorWait = { id: number; owner: string | null; stage: string; title: string; waitAt: string; waitBy: string; hours: number; text: string };
+/** 統括役の答えを hours 時間を越えて待っている開いた行（待ちの古い順）。一番新しい待ちの行の後に答えの行が無く、待ちから CONDUCTOR_MOVED_AFTER_MIN 分より後に
+ *  待ちでない行も無い物。text は最後の待つ言葉と前の24字 */
+export function conductorWaits(rows: ReadonlyArray<{ id: number; stage: string; owner: string | null; title?: string | null; next_step?: string | null }>, nowMs: number, hours = CONDUCTOR_WAIT_HOURS): ConductorWait[] {
+  const out: ConductorWait[] = [];
+  for (const r of rows) {
+    if (!CONDUCTOR_WAIT_STAGES.includes(r.stage)) continue;
+    const ls = stampedLines(r.next_step, nowMs).map((l) => ({ ...l, kind: conductorLineKind(l) }));
+    const wait = ls.filter((l) => l.kind === "wait").sort((a, b) => b.atMs - a.atMs)[0];
+    if (!wait) continue;
+    if (ls.some((l) => l.kind === "answer" && l.atMs >= wait.atMs)) continue;
+    if (ls.some((l) => l.kind !== "wait" && l.atMs > wait.atMs + CONDUCTOR_MOVED_AFTER_MIN * 60_000)) continue;
+    const ageH = (nowMs - wait.atMs) / H;
+    if (ageH <= hours) continue;
+    const lm = conductorWaitMatch(wait);
+    const i = lm?.index ?? 0;
+    out.push({
+      id: Number(r.id), owner: r.owner ?? null, stage: r.stage, title: String(r.title ?? ""), waitAt: new Date(wait.atMs).toISOString(),
+      waitBy: wait.actor.match(/^[^（(・\s]+/)?.[0] ?? wait.actor, hours: Math.round(ageH),
+      text: wait.text.slice(Math.max(0, i - 24), i + (lm?.[0].length ?? 0)).replace(/\s+/g, " ").trim(),
+    });
+  }
+  return out.sort((a, b) => b.hours - a.hours || a.id - b.id);
+}

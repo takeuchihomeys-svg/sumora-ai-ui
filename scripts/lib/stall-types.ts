@@ -45,6 +45,8 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   abandoned_work_items: "owner_stalled",
   work_log_unclosed: "owner_stalled",
   owner_request_managed: "owner_stalled",
+  // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた＝答える側（統括役）の手が止まっている
+  conductor_ok_wait: "owner_stalled",
   // 12/26: 自動の段上げは束の組で判定する所（#1640 ②）がまだ無い・試験の外れを第2の竹内に戻す書き手（predicted_by が exam: の行）がまだ無い
   exam_pdca_auto_stage: "not_built",
   exam_pdca_st2_misses_back: "not_built",

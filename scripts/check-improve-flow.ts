@@ -33,6 +33,7 @@ import { lastLineByTask, metricsFlow, metricFamily, unloggedCrons, splitUnlogged
 import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
 import { nightBaseOnceOf } from "./lib/stall-detectors"; // 12/27 統括役（#1951）: 夜の基準の二重の数え
 import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detectors"; // 2026-12-27 統括役（#1939）: 試験の最中の作業ツリーの動き・別の1行
+import { conductorWaits, type ConductorWait } from "./lib/stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
@@ -579,14 +580,14 @@ export async function droppedFacts(sb: SupabaseClient, nowMs: number): Promise<{
 }
 
 /** 2026-12-26 統括役（#1837・#1838・KB e237c114・f06c2a00）: 台帳を頁で全部読み（千数百行・題と next_step を含む）、柱の外の開いた行と、7日の数の無い閉じを数える */
-export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null; mapPillar: MapPillarFact } | null> {
+export async function pillarLedgerFacts(sb: SupabaseClient, nowMs: number): Promise<{ outside: NonNullable<FlowFacts["pillarOutside"]>; closedNoMeasure: NonNullable<FlowFacts["closedNoMeasure"]>; closedWaiting: number; closedBeforeLine: number; gapFourPoints: NonNullable<FlowFacts["gapFourPoints"]>; closeLine: CloseLineFacts | null; reviewTypes: ReviewTypeLinksFact | null; mapPillar: MapPillarFact; conductorOkWait: ConductorWait[] } | null> {
   const { data, error } = await fetchAllRowsResult<PillarLedgerRow>((a, b) => sb.from("work_items").select("id,parent_id,stage,origin,title,owner,created_at,done_at,progress_at,updated_at,measured_at,measured_after,next_step,exam_labels").order("id").range(a, b), { label: "work_items（柱の外・数の無い閉じ）" });
   if (error || !data) return null;
   const o = outsidePillars(data, nowMs, OUTSIDE_GRACE_HOURS);
   // 2026-12-30 統括役（#2093・KB e1b48e32）: 線の門。同じ台帳の読みを使い、数で読める線の物差しだけ quality_daily を14日読む（物差しの名前で絞る・線が無ければ読まない）
   const lines = await fetchLineLatest(sb, data.filter(lineTarget).flatMap((r) => parseLine(r.next_step).terms), nowMs).catch(() => null);
   const closeLine = lines && !lines.error ? closeLineFacts(data, lines.latest, nowMs) : null;
-  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine, reviewTypes: reviewTypeLinkFacts(data, nowMs), mapPillar: mapPillarFacts(data, nowMs) };
+  return { outside: { open: o.open, fresh: o.fresh, req: o.req, oldestDays: o.oldestDays }, closedNoMeasure: closedWithoutMeasure(data, nowMs, 7), closedWaiting: closedWaiting(data, nowMs, 7).length, closedBeforeLine: closedBeforeLine(data, nowMs, 7).length, gapFourPoints: closedGapsWithoutFourPoints(data, nowMs), closeLine, reviewTypes: reviewTypeLinkFacts(data, nowMs), mapPillar: mapPillarFacts(data, nowMs), conductorOkWait: conductorWaits(data, nowMs) };
 }
 
 /** 2026-12-26 統括役（#1837 ③・KB e237c114）: 弱い所の表（数百行・鍵と分野と状態と最後に出た日だけ）と、台帳の束の行（題が「弱い所の表: 」の開いた物）を読み、束の無い・古い分野を数える */
@@ -1373,6 +1374,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closeLine: pillarLedger?.closeLine ?? null, // 2026-12-30 統括役（#2093）: 線に届くまで閉じない門
     reviewTypeLinks: pillarLedger ? pillarLedger.reviewTypes : null, // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
     mapPillar: pillarLedger ? pillarLedger.mapPillar : null, // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+    conductorOkWait: pillarLedger ? pillarLedger.conductorOkWait : null, // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちで12時間を越えた行
     threads,
     workers,
     metrics,

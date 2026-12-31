@@ -231,6 +231,8 @@ const green: FlowFacts = {
   shadowIntake: { runs: 1, last: { at: new Date(NOW - 3_600_000).toISOString(), mode: "see", days: 7, groups: 5, add: 0, have: 1, doubt: 1, drop: 3, wrote: null, error: null }, lastApplyAt: null, pendingSince: null, pendingAdd: 0 },
   // 2027-01-01 統括役（#2183）: 採点済みの影の行 160・on のまま負け 0（段上げで上げない 3本）の形
   shadowGate: { rows: 160, onLost: [], blocked: 3 },
+  // 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ちで12時間を越えた行は無い形
+  conductorOkWait: [],
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2552,4 +2554,25 @@ t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・�
   assert.ok(/shadowBlocks\.get\(d\.switch\)/.test(night) && /applySkip\.shadow\.push/.test(night), "試験からの自動の on も影で負けた名を書かない");
   const load = readFileSync(join(__dirname, "..", "stage-up-candidates-load.ts"), "utf8");
   assert.ok(/stageUpCandidates\(rows, nowMs, rb, stageUpHold\(rows, process\.cwd\(\), nowMs\), gate\.blocks\)/.test(load) && /out\.shadowOnLost = gate\.onLost/.test(load), "段上げの候補に影の関所を渡す");
+});
+// 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた行（01/01 の本番の台帳の #1839・#1652 の形）
+t("統括役の OK 待ち: 12時間を越えた行があれば赤（行・待った人・時間）・無ければ緑・読めなければ ？・型は持ち主の止まり", () => {
+  const I = "conductor_ok_wait";
+  const w = (id: number, waitBy: string, hours: number) => ({ id, owner: waitBy, stage: "todo", title: `行 ${id}`, waitAt: "2026-12-28T00:00:00Z", waitBy, hours, text: "統括役の OK 待ち" });
+  const r = st({ ...green, conductorOkWait: [w(1839, "W1", 124), w(1652, "作業員W2", 97)] }, I);
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("2行") && r.why.includes("#1839（W1・124時間）") && r.why.includes("#1652（作業員W2・97時間）"), r.why);
+  assert.equal(st({ ...green, conductorOkWait: [] }, I).state, "ok");
+  assert.equal(st({ ...green, conductorOkWait: null }, I).state, "unknown");
+  assert.equal(st({ ...green, conductorOkWait: undefined }, I).state, "unknown");
+  assert.equal(stallTypeOf({ id: I, state: "bad", why: r.why }), "owner_stalled");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === I)!;
+  assert.equal(row.owner, "統括役");
+  assert.ok(row.must.includes("12時間") && row.label.includes("12時間"), "線の時間は正本の数（CONDUCTOR_WAIT_HOURS）から");
+});
+t("統括役の OK 待ち: 読み口が台帳の全部の読み（pillarLedgerFacts の1回）を使い回して facts に渡す（DB を2回読まない・つなぎ忘れで ？ のままにしない）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/conductorOkWait: conductorWaits\(data, nowMs\)/.test(src), "pillarLedgerFacts の返り値");
+  assert.ok(/conductorOkWait: pillarLedger \? pillarLedger\.conductorOkWait : null/.test(src), "facts に渡す");
+  assert.ok(/select\("id,parent_id,stage,origin,title,owner,[^"]*next_step/.test(src), "台帳の全部の読みに next_step がある");
 });

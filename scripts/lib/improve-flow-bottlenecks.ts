@@ -19,6 +19,7 @@
 import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
+import { CONDUCTOR_WAIT_HOURS, type ConductorWait } from "./stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit, CRON_NEAR_LIMIT_PCT, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
@@ -292,6 +293,9 @@ export type FlowFacts = {
   /** 2026-12-27 統括役（台帳 #1949・柱8・KB 8a553342）: 絶対リストの柱・柱の済みでない子・柱でない作りかけ（scripts/lib/must-do-pillars.mustDoPillarFacts・work_items の軽い読み3つ）。
    *  読めない・上限に届いた時は null・読んでいなければ undefined */
   mustDo?: MustDoFact | null;
+  /** 2027-01-01 統括役（台帳 #2190 ②・KB 0145d1dc）: 開いた行で、作業員が統括役の OK・答え・判断を待つと書いた時刻付きの行が一番新しく、12時間を越えて統括役の答えが無い物
+   *  （scripts/lib/stall-detectors.conductorWaits・台帳の全部の読み pillarLedgerFacts の1回を使い回す）。読めなければ null・読んでいなければ undefined */
+  conductorOkWait?: ConductorWait[] | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
@@ -1376,6 +1380,23 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!ab.length) return { state: "bad", why: nrText };
       const hi = ab.filter((r) => r.priority !== null && r.priority <= 2);
       return { state: "bad", why: `投げ出しの候補 ${ab.length}行（${countByOwner(ab)}）・優先0〜2 ${hi.length}行${hi.length ? `（${head(hi.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : ""}${nrText ? `・${nrText}` : ""}` };
+    },
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2190 ②・竹内さん 01/01 2時台「外れてる部分や弱い部分とかをちゃんと深掘りして…絶対それするように、ちゃんと仕組みとして」・KB 0145d1dc）:
+    //   実物: #2002 は 12/30 01:13 に作業員W2 が「LLM の見込み（…統括役の OK 待ち）。待つ物: …・② の OK（統括役）」と書いて止まり、統括役が答えたのは
+    //   01/01 01:55（約49時間後）。行は testing で進みの印も新しく、投げ出しの見張り（3日）にも出なかった。01/01 の本番の台帳では #1839（12/26 22:11 から124時間）・
+    //   #1652（12/28 01:10 から97時間）が同じ形のまま。答えるのは統括役なので、持ち主は統括役
+    id: "conductor_ok_wait",
+    label: `作業員が統括役の OK・答え・判断を待つと台帳に書いた行が、${CONDUCTOR_WAIT_HOURS}時間を越えて統括役の答え無しで止まっていない`,
+    must: `作業員が台帳の行に「統括役の OK 待ち」「OK（統括役）」「統括役に聞く」「〜かは統括役が決める」等と書いたら、${CONDUCTOR_WAIT_HOURS}時間以内に統括役が答えの1行（[MM/DD HH:MM 統括役] OK／やり直し／竹内さんに聞く）を書く。作業員は答えを受けたら「統括役 MM/DD の答え: …」と引いて1行に書く`,
+    owner: "統括役",
+    next: "出た行の一番新しい待ちの行を読み、答えを台帳に1行書いて持ち主に SendMessage（持ち主が絶対リストの今やる1つの途中なら割り込まず答えだけ置く）。竹内さんの判断が要る物は waiting_owner にして確認事項に案と根拠（KB e5927f92）。もう要らない待ちは「待たずに進める／やめる」と理由を1行",
+    judge: (f) => {
+      if (!f.conductorOkWait) return { state: "unknown", why: "台帳（next_step）を読めなかった" };
+      const xs = f.conductorOkWait;
+      if (!xs.length) return { state: "ok", why: `開いた行で統括役の OK・答えを${CONDUCTOR_WAIT_HOURS}時間を越えて待っている物は無い` };
+      return { state: "bad", why: `統括役の答え待ちで${CONDUCTOR_WAIT_HOURS}時間を越えた ${xs.length}行（${head(xs.map((w) => `#${w.id}（${w.waitBy}・${w.hours}時間）`), 5)}）` };
     },
   },
   {

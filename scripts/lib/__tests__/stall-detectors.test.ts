@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs"; // 12/27 統括役（#1888）: 見積の
 import { join } from "node:path";
 import { workersOf } from "../stall-detectors"; // 12/25 W1（#1701 (ii)）: 別の1行
 import { cronNearLimit, CRON_NEAR_LIMIT_PCT } from "../stall-detectors"; // 2026-12-31 統括役（#2165・cron_near_limit）: 別の1行
+import { stampedLines, conductorLineKind, conductorWaits, CONDUCTOR_WAIT_HOURS } from "../stall-detectors"; // 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ち・別の1行
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -560,6 +561,88 @@ t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・�
     const rank = ["stalled", "once_unscheduled", "once", "ok", "retired"];
     assert.ok(xs.every((s, i) => i === 0 || rank.indexOf(xs[i - 1]) <= rank.indexOf(s)));
     assert.equal(familyStalls(DAYS, REF, { writers: WR })[0].family, "cost"); // 止まりの中で抜けが一番長い
+  });
+}
+// ── 統括役の OK 待ちの止まり（2027-01-01 統括役・#2190 ②・KB 0145d1dc・01/01 の本番の台帳の実物の行で）──
+{
+  const N0 = Date.parse("2026-12-31T03:00:00Z"); // JST 12/31 12:00（#2002 が待ちのまま 35時間目）
+  const W2002 = [
+    "【線】（作業員W2 の案・12/29 23:58）本番の数が届いたら閉じる",
+    "[12/30 01:13 作業員W2（LLM 0・push していない）] 段を testing に（統括役 12/30 1時台「段のそろえ・1人1つの守り」＝今作っているのは #2081 (d)）。ここまで済み: LLM の見込み（約81回・上限 0.30 ドル・統括役の OK 待ち）。待つ物: 束が main に入り本番の朝の grasp:substate の数が出ること・② の OK（統括役）。続きはここから: OK の後に",
+    "[12/29 22:16 作業員W2（LLM 0・push していない）] ② の数え。LLM の見込み（統括役の OK 待ち・まだ回していない）",
+    "[12/28 15時台 統括役・見回り（1人1つ・W2 は #2025 へ）] ここまで済み: (a) お客様が黙った時の枝",
+  ].join("\n");
+  const ANSWER_0155 = "[01/01 01:55 統括役] ② の OK を出す（12/30 から統括役の OK 待ちで止めていた＝統括役の見落とし）。形: 別に回さず";
+  const rowOf = (id: number, next_step: string, stage = "testing", owner = "作業員W2") => ({ id, stage, owner, title: `行 ${id}`, next_step });
+  const md = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 16);
+
+  t("時刻付きの行だけを読む: [MM/DD HH:MM 名]・[MM/DD H時台 名]・【MM/DD H時半 名】・前の空白・時刻の無い行と括弧の無い時刻は読まない", () => {
+    const ls = stampedLines(["【線】…", "[12/30 01:13 作業員W2（LLM 0）] a", "時刻の無い古い文（統括役に聞く）", " [12/25 08:25 統括役] b", "[12/28 15時台 統括役・見回り] c", "【12/25 14時半 W1】d", "12/24 21時 追記: 括弧の無い時刻"].join("\n"), N0);
+    assert.deepEqual(ls.map((l) => [md(l.atMs), l.actor.slice(0, 5)]), [["2026-12-30T01:13", "作業員W2"], ["2026-12-25T08:25", "統括役"], ["2026-12-28T15:30", "統括役・見"], ["2026-12-25T14:30", "W1"]]);
+    const jan = Date.parse("2026-12-31T17:00:00Z"); // JST 01/01 02:00＝年をまたぐ（12/30 は前の年・01/01 は今の年）
+    assert.deepEqual(stampedLines("[12/30 01:13 W2] a\n[01/01 01:55 統括役] b", jan).map((l) => md(l.atMs).slice(0, 10)), ["2026-12-30", "2027-01-01"]);
+    assert.equal(stampedLines("[12/28 15時台 統括役] 晩の数待ち（testing）に\\n[12/28 14:46 作業員W2] (a) の枝", N0).length, 2, "「\\n」の2字でくっついた2つの行（#2002 の8行目）");
+    assert.equal(stampedLines("[13/01 10:00 W1] 月が無い\n[12/31 25:00 W1] 時が無い", N0).length, 0);
+  });
+
+  t("1行の読み: 作業員の待つ言葉・答えの言葉・後で終わる方・統括役は自分の先送りだけ待ち", () => {
+    const k = (actor: string, text: string) => conductorLineKind({ actor, text });
+    for (const s of ["上限 0.30 ドル・統括役の OK 待ち）", "待つ物: 束が main に入ること・② の OK（統括役）", "地図の穴 17行の束ね方を統括役に聞く", "書面を統括役へ送った・OK 待ち", "直し方は明日の昼に統括役が決める", "(3) 12/31 の off/on は --repeat=3。統括役の答え待ち", "残り（統括役の判断待ち）: 一手ごとの次の駅", "統括役の OK 待ちです"])
+      assert.equal(k("作業員W2（LLM 0）", s), "wait", s);
+    assert.equal(k("作業員W2", "作ったら sha と試験の数を統括役へ（束は統括役が決める）"), null, "流れの説明は待ちでない（#2090）");
+    assert.equal(k("作業員W2", "段を testing に"), null);
+    for (const s of ["12/30 は統括役の OK 待ちだった", "統括役の OK 待ちで止まっていたのを再開"]) assert.equal(k("作業員W2", s), "answer", s);
+    for (const s of ["段上げは2本（統括役 12/30 の決め (B)）", "widen の数え（統括役 12/30 の (2)・網）", "統括役 19:31 の頼みを受けた", "統括役の答え（12/31）: ア", "統括役の OK を受けて作る", "OK をもらった"])
+      assert.equal(k("作業員W1", s), "answer", s);
+    assert.equal(k("作業員W2", "統括役の答え（12/31）: ア。次の ② は統括役の OK 待ち"), "wait", "後で終わる方＝待ち");
+    assert.equal(k("作業員W2", "統括役の OK 待ち → 統括役 01/01 の答え: OK"), "answer", "後で終わる方＝答え");
+    assert.equal(k("統括役", "直すかどうかは統括役の判断待ち（本番の作り手の動きが変わる）"), "wait", "統括役の自分の先送り（#1995）");
+    assert.equal(k("統括役", "今夜の見張りの穴: #2002 が統括役の OK 待ちで2日止まった（点検は見ていない）"), "answer", "#2190 の 02:06");
+    assert.equal(k("統括役", "第2の竹内が取っておいた番に答える時の RAG はその番より前の記録だけ・残りは統括役に聞いてから"), "answer", "#1639 の 01:44");
+    assert.equal(k("統括役", "葉の側の4つは昼に統括役が決める"), "answer", "先送りの形（〜かは・〜方は）でない");
+    assert.equal(k("統括役", "12/26 22:11 の「直し方は明日の昼に統括役が決める」への答え（5日答えていなかった）: 直し方は1か所の裁き"), "answer", "作業員の言葉を「」で引いた答え（01/01 02:40 の #1839）");
+    assert.equal(k("統括役", "12/26 の「直し方は統括役が決める」を受けて、直すかどうかは統括役の判断待ち（数を見てから）"), "wait", "「」の外の先送りは待ちのまま");
+    assert.equal(k("作業員W2", "統括役の OK 待ちへの答えをもらった"), "answer");
+    assert.equal(k("統括役", "W1 の「直し方は統括役が決める」は #1833 の束に入れた"), "answer", "「」の中だけの先送りは統括役の待ちにしない（答えの言葉が無くても）");
+    assert.equal(k("統括役・見回り（1人1つ）", "段をはっきり付けてください"), "answer");
+    assert.equal(k("竹内さんの OK（問い f447b972）", "拾い直す"), "answer");
+  });
+
+  t("#2002 の実物: 12/30 01:13 の待ちが一番新しいまま＝12/31 12:00 に35時間で止まり・01/01 01:55 の統括役の答えで消える", () => {
+    const xs = conductorWaits([rowOf(2002, W2002)], N0);
+    assert.equal(xs.length, 1);
+    assert.deepEqual([xs[0].id, xs[0].waitBy, xs[0].hours, md(Date.parse(xs[0].waitAt))], [2002, "作業員W2", 35, "2026-12-30T01:13"]);
+    assert.ok(xs[0].text.endsWith("② の OK（統括役）"), xs[0].text);
+    const N1 = Date.parse("2026-12-31T17:10:00Z"); // JST 01/01 02:10
+    assert.equal(conductorWaits([rowOf(2002, W2002)], N1)[0].hours, 49, "答えが無ければ49時間");
+    const [line, ...rest] = W2002.split("\n");
+    assert.equal(conductorWaits([rowOf(2002, [line, ANSWER_0155, ...rest].join("\n"))], N1).length, 0, "統括役の答えの後は止まりでない");
+  });
+
+  t("待ちの後に統括役の言葉を引いた行・1時間より後に進めた行があれば止まりにしない・同じ書き込みの続きと行の並びでは消さない", () => {
+    const wait = "[12/30 07:10 作業員W2（LLM 0）] 書面はスクラッチの shomen.txt・統括役の OK 待ち";
+    assert.equal(conductorWaits([rowOf(2081, wait + "\n[12/30 07:29 作業員W2] ③ を作った（統括役 12/30 07:20 の OK）")], N0).length, 0, "#2081: 答えを引いて進めた");
+    assert.equal(conductorWaits([rowOf(1, wait + "\n[12/30 15:49 作業員W2] 作りは済み・試験中へ")], N0).length, 0, "1時間より後に進めた行");
+    assert.equal(conductorWaits([rowOf(1, wait + "\n[12/30 07:11 作業員W2] 書面の続き（②前提）")], N0).length, 1, "同じ書き込みの続き");
+    assert.equal(conductorWaits([rowOf(1, "[12/30 07:11 作業員W2] 書面の続き\n" + wait)], N0).length, 1, "行の並びでなく時刻で比べる");
+    assert.equal(conductorWaits([rowOf(1, "[12/30 05:00 統括役] OK\n" + wait)], N0).length, 1, "待ちより前の答えは答えにならない");
+  });
+
+  t("12時間の線・段（竹内さん待ちと閉じた行は見ない）・時刻の無い行の待ちは読まない・古い順", () => {
+    const at = (d: string, hm: string) => "[" + d + " " + hm + " 作業員W1] 統括役の答え待ち";
+    assert.equal(conductorWaits([rowOf(1, at("12/31", "00:30"))], N0).length, 0, "11.5時間");
+    assert.equal(conductorWaits([rowOf(1, at("12/30", "23:30"))], N0).length, 1, "12.5時間");
+    assert.equal(CONDUCTOR_WAIT_HOURS, 12);
+    for (const stage of ["waiting_owner", "done", "dropped", "on"]) assert.equal(conductorWaits([rowOf(1, at("12/28", "01:10"), stage)], N0).length, 0, stage);
+    for (const stage of ["todo", "building", "testing", "blocked", "built_off"]) assert.equal(conductorWaits([rowOf(1, at("12/28", "01:10"), stage)], N0).length, 1, stage);
+    const xs = conductorWaits([
+      rowOf(1652, at("12/28", "01:10"), "todo"),
+      rowOf(1839, "[12/26 22:11 W1] 続き: 直し方は明日の昼に統括役が決める", "todo", "作業員W1"),
+      rowOf(9, "[12/30 09:00 作業員W1] 時刻だけ\n時刻の無い行: 統括役に聞く"),
+    ], N0);
+    assert.deepEqual(xs.map((x) => [x.id, x.waitBy]), [[1839, "W1"], [1652, "作業員W1"]]);
+    assert.equal(conductorWaits([], N0).length, 0);
+    assert.equal(conductorWaits([rowOf(1, "")], N0).length, 0);
   });
 }
 console.log(`stall-detectors: ${ok} ok`);

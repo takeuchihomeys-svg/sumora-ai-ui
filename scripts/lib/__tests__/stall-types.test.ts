@@ -220,4 +220,10 @@ t("12/31 09:55 の本番の型なし 3本に型が付く（週の整理の回が
   assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
 });
 
+// 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ちで12時間を越えた行は、答える側の手の止まり
+t("conductor_ok_wait は持ち主の止まりの型（理由の文に頼らず id で決まる）", () => {
+  assert.equal(STALL_TYPE_BY_ID.conductor_ok_wait, "owner_stalled");
+  assert.equal(stallTypeOf({ id: "conductor_ok_wait", state: "bad", why: "統括役の答え待ちで12時間を越えた 2行（#1839（W1・124時間）・#1652（作業員W2・97時間））" }), "owner_stalled");
+});
+
 console.log(`stall-types ok ${ok}`);
