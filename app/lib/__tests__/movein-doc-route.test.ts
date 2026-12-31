@@ -1,7 +1,7 @@
 // 入居日の問いを資料で分ける表（app/lib/movein-doc-route.ts・AIX_MOVEIN_DOC_ROUTE・台帳 #2168・竹内さん 12/31 7b576a28）の単体テスト（LLM も DB も使わない）
 // 実行: npx tsx app/lib/__tests__/movein-doc-route.test.ts（全 PASS で exit 0）
 // 見る物（2026-12-31 作業員W1・統括役 12/31 16時台の書面2の OK）:
-//   ①スイッチと名簿 ②表の形（7行・分かれ道は ①②の2つ・(4) は答え待ち 6928c0ac）③資料の行 → (1)〜(7)
+//   ①スイッチと名簿 ②表の形（7行・分かれ道は ①②の2つ・(4) は竹内さんの答え 6928c0ac で ①）③資料の行 → (1)〜(7)
 //   ④4つの読み手（R1 場面の証拠の注・R2 AIX の一覧・R3 資料の道・R4 出口）が同じ表の道を指す（期待は表の行から作る＝(4) の行を替えても試験は直さない）
 //   ⑤off は今まで通り ⑥自己点検（(4) の行だけ替えると4つが一緒に動く・表が一列なら止まる）⑦字の点検（古い型・審査の網・退役した id）
 // 資料の行は全部作り物（お客様の文・物件名は入れない）。
@@ -77,7 +77,7 @@ ok("スイッチの名前に KEY・SECRET・TOKEN を使わない", !/KEY|SECRET
 // ── ② 表の形 ──
 ok("表は 1〜7 の7行", MOVEIN_CASES.length === 7 && MOVEIN_CASES.every((c, i) => c === i + 1 && !!MOVEIN_CASE_ROUTE[c]));
 ok("分かれ道は ①②の2つ（どちらの道にも行がある＝一列にしない）", MOVEIN_CASES.some((c) => routeOfCase(c) === "about") && MOVEIN_CASES.some((c) => routeOfCase(c) === "mgmt"));
-ok("(4) 空室だけ は竹内さんの答え待ち（6928c0ac）・ほかの行に待ちは無い", MOVEIN_CASE_ROUTE[4].pending === "6928c0ac" && MOVEIN_CASES.filter((c) => c !== 4).every((c) => !MOVEIN_CASE_ROUTE[c].pending));
+ok("(4) 空室だけ は竹内さんの答え（12/31 22時台 選択式・6928c0ac → ア・KB 820275ca）で ①・どの行にも答え待ちは無い", MOVEIN_CASE_ROUTE[4].route === "about" && MOVEIN_CASE_ROUTE[4].kb.includes("820275ca") && MOVEIN_CASES.every((c) => !MOVEIN_CASE_ROUTE[c].pending));
 ok("決めの id は8字の16進・7b576a28 はどの行にも", MOVEIN_CASES.every((c) => MOVEIN_CASE_ROUTE[c].kb.includes("7b576a28") && MOVEIN_CASE_ROUTE[c].kb.every((id) => /^[0-9a-f]{8}$/.test(id))));
 ok("退役した 2331d3a4 を引かない（表・文）", !MOVEIN_DOC_ROUTE_KB.includes("2331d3a4") && !moveInDocRouteRuleText().includes("2331d3a4") && !aboutMoveInWhen().includes("2331d3a4") && !mgmtMoveInBoundary().includes("2331d3a4"));
 ok("退去予定は 3b053f2f（確認の約束の返信が先）", MOVEIN_CASE_ROUTE[5].kb.includes("3b053f2f") && moveInDocRouteRuleText().includes("3b053f2f"));
