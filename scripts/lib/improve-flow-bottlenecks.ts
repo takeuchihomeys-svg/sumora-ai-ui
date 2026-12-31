@@ -153,7 +153,7 @@ export type FlowFacts = {
   /** quality_daily の日ごとの行の数（JST の昨日から新しい順に15日）と、昨日・多い日の種類（metric の「:」の前）。読めなければ null */
   metrics?: { days: Array<{ day: string; rows: number }>; lastFamilies: string[] | null; baseFamilies: string[] | null } | null;
   /** 第2の竹内の取り込み（12/24 W1・台帳 #1613）: 毎日の回の最後の成功（cron_run_logs second-takeuchi-data の result_json.import.ok）・最後の回の誤り・記録の数・
-   *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内）。表が無い（DDL の前）・読めなければ null */
+   *  答えが来て3日を過ぎても当たり外れの無い予想（ai_verdict の予想・14日以内・任せた問い＝verdict_by owner_verdict は採点済みで数えない #2177）。表が無い（DDL の前）・読めなければ null */
   secondTakeuchi?: {
     lastImportOkAt: string | null; lastImportError: string | null; records: number; records7d: number | null; unscored3d: number;
     /** 毎日の回の種類ごとの数え（result_json.coverage・新しい順・12/24 夜 W1 #1635）。読めなければ null・前の版の回は coverage が null */

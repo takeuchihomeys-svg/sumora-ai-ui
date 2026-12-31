@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   ST2_KINDS, ST2_MASK_VERSION, ST2_THOUGHT_ID_RE, DOC_CONTEXT, isOwnerAnswered, ownerTextNames, convNameTokens, maskOwnerText, maskConvText,
   kbSceneOf, sendSceneOf, kbKindOf, kbRecord, pointerRecord, answerRecord, parseMemoryNote, memoryDateOf, memoryRecord, customerTurnBefore,
-  sendRecord, watchSentText, editedDraftRecord, exemplarMerge, applyMerges, parseVerdictText, thoughtIdsIn, answerStartsWithOption, questionPrediction,
+  sendRecord, watchSentText, editedDraftRecord, exemplarMerge, applyMerges, parseVerdictText, thoughtIdsIn, answerStartsWithOption, questionPrediction, OWNER_DELEGATED, DELEGATED_NOTE,
   resolveKbIds, cutText, pointerKeepPlan, type St2Record, type St2Merge, type KbStateIn, type MsgIn,
 } from "../second-takeuchi-records";
 import { parseAiVerdict } from "../../../scripts/lib/takeuchi-model";
@@ -169,6 +169,13 @@ console.log("③予想（問いの予想）");
   t("統括役の採点が無い時は、答えがおすすめで始まれば当たり（rule）", rule.verdict === "当たり" && rule.verdict_by === "rule:answer_starts_with_recommended" && rule.predicted_by === "oq.recommended" && rule.thought_ids.length === 0);
   const pend = questionPrediction({ ...q, recommended: "A", answer: "Bで", owner_verdict: null }, { axes, principles, names: NAMES })!;
   t("それ以外は採点待ち（verdict null・答えは残す）", pend.verdict === null && pend.actual === "Bで" && pend.resolved_at !== null);
+  // 2026-12-31 統括役（#2177・KB 7349b51e）: 任せた問いは採点済み（verdict null・verdict_by owner_verdict・注）＝規則の当たりにも採点待ちにもしない
+  const delegRec = questionPrediction({ ...q, recommended: "済みにする（オススメ）", answer: "済みにする（オススメ）｜竹内さん「オススメで全部進めて」", owner_verdict: "任せた" }, { axes, principles, names: NAMES })!;
+  t("任せた＋オススメで始まる答え→規則の当たりにしない（当たりの率を上げない）", delegRec.verdict === null && delegRec.verdict_by === "owner_verdict" && delegRec.note === DELEGATED_NOTE && delegRec.verdict_at === null, JSON.stringify({ v: delegRec.verdict, by: delegRec.verdict_by }));
+  const delegNoRec = questionPrediction({ ...q, recommended: null, ai_verdict: "予想: 今のまま｜軸: 数え方（count）｜原則: 見える数だけ上げない（move_next_step）｜自信: 中", answer: "推奨で", owner_verdict: OWNER_DELEGATED }, { axes, principles, names: NAMES })!;
+  t("任せた＋オススメの無い問い→採点待ちにしない（verdict_by で分かる）", delegNoRec.verdict === null && delegNoRec.verdict_by === "owner_verdict" && delegNoRec.predicted_by === "oq.ai_verdict" && delegNoRec.note === DELEGATED_NOTE);
+  t("任せたでない問いの注は空のまま", pend.note === null && rule.note === null && miss.note === null);
+  t("任せたの字は owner-model-metrics と同じ", OWNER_DELEGATED === "任せた");
   const open = questionPrediction({ ...q, status: "open", answered_at: null, answer: null, recommended: "A" }, { axes, principles, names: NAMES })!;
   t("答え待ちの問い: 答え無し・made_before", open.resolved_at === null && open.actual === null && open.made_before);
   t("おすすめも予想も無い問いは作らない", questionPrediction({ ...q, recommended: null, ai_verdict: null }, { axes, principles, names: NAMES }) === null);

@@ -694,7 +694,8 @@ export async function secondTakeuchiFacts(sb: SupabaseClient, nowMs: number): Pr
     sb.from("cron_run_logs").select("started_at, import_ok:result_json->import->>ok, import_err:result_json->import->>error, coverage:result_json->coverage").eq("cron_name", "second-takeuchi-data").order("started_at", { ascending: false }).limit(10),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }),
     sb.from("takeuchi_records").select("id", { count: "exact", head: true }).gte("ingested_at", iso(nowMs - 7 * D)),
-    sb.from("takeuchi_predictions").select("id", { count: "exact", head: true }).eq("predicted_by", "oq.ai_verdict").is("verdict", null)
+    // 2026-12-31 統括役（流れの詰まり second_takeuchi_import・#2177）: 任せた問い（verdict null・verdict_by owner_verdict＝採点済み）は採点待ちに数えない
+    sb.from("takeuchi_predictions").select("id", { count: "exact", head: true }).eq("predicted_by", "oq.ai_verdict").is("verdict", null).is("verdict_by", null)
       .not("resolved_at", "is", null).lt("resolved_at", iso(nowMs - 3 * D)).gte("resolved_at", iso(nowMs - 14 * D)),
     sb.from("owner_questions").select("id", { count: "exact", head: true }).eq("status", "answered").or("answer.is.null,answered_at.is.null").gte("updated_at", iso(nowMs - 30 * D)),
     sb.from("owner_questions").select("id", { count: "exact", head: true }).eq("status", "answered").like("ai_verdict", "予想:%")

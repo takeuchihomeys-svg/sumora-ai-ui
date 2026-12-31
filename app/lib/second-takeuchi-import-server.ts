@@ -469,7 +469,8 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
       if (human && e) { rep.keptHumanVerdict++; return { ...p, verdict: e.verdict as St2Prediction["verdict"], verdict_by: e.verdict_by, verdict_at: e.verdict_at, miss_layer: e.miss_layer as St2Prediction["miss_layer"], miss_thought_id: e.miss_thought_id, new_axis: e.new_axis, note: e.note }; }
       return { ...p, new_axis: e?.new_axis ?? null, note: e?.note ?? p.note };
     });
-    for (const p of out) { const k = p.verdict ?? (p.resolved_at ? "採点待ち" : "答え待ち"); rep.verdicts[k] = (rep.verdicts[k] ?? 0) + 1; }
+    // 2026-12-31 統括役（#2177）: 任せた問い（verdict null・verdict_by owner_verdict）は採点待ちと分けて数える
+    for (const p of out) { const k = p.verdict ?? (p.verdict_by === "owner_verdict" ? "任せた" : p.resolved_at ? "採点待ち" : "答え待ち"); rep.verdicts[k] = (rep.verdicts[k] ?? 0) + 1; }
     if (o.write) {
       for (const c of chunks(out, 200)) {
         const { data, error } = await sb.from("takeuchi_predictions").upsert(c, { onConflict: "target_kind,target_ref,predicted_by" }).select("id");

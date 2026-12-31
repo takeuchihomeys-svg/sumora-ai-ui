@@ -507,9 +507,14 @@ export function answerStartsWithOption(answer: string | null | undefined, option
   const a = optionNorm(answer), o = optionNorm(option);
   return !!a && !!o && a.startsWith(o);
 }
+/** 竹内さんが「推奨で」と任せた問いの印（owner_verdict・KB 7349b51e・scripts/lib/owner-model-metrics.ts の OWNER_VERDICT_DELEGATED と同じ字） */
+export const OWNER_DELEGATED = "任せた";
+/** 任せた問いの予想の行の注（verdict は null のまま＝当たりの数にも分母にも入れない） */
+export const DELEGATED_NOTE = "任せた（竹内さんが推奨で任せた問い・当たりの数にも分母にも入れない・KB 7349b51e）";
 /**
  * 問いの予想の1行。予想＝ai_verdict の予想（無ければ recommended）・作った時刻＝問いを作った時刻（おすすめは問いと一緒に書く）。
- *   当たり外れ: 統括役の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）が正。無い時は答えがおすすめで始まれば当たり（rule）・ほかは採点待ち（null）
+ *   当たり外れ: 統括役の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）が正。任せた（OWNER_DELEGATED）は verdict null・verdict_by owner_verdict・注 DELEGATED_NOTE
+ *   （採点済みで当たりの数に入れない）。owner_verdict が無い時は答えがおすすめで始まれば当たり（rule）・ほかは採点待ち（null）
  */
 export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<string>; principles: ReadonlySet<string>; names: ReadonlyArray<string> }): St2Prediction | null {
   const rec = clean(q.recommended);
@@ -523,13 +528,20 @@ export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<stri
   const axisIds = v ? thoughtIdsIn(v.axis, o.axes, "ax") : [];
   const prIds = v ? thoughtIdsIn(v.principle, o.principles, "pr") : [];
   let verdict: St2Verdict | null = null, miss: St2MissLayer | null = null, missThought: string | null = null, by: string | null = null;
+  let delegated = false;
   if (answered) {
     const ov = clean(q.owner_verdict);
     if (ov === "当たり") verdict = "当たり";
     else if (ov === "外れ:軸") { verdict = "外れ"; miss = "axis"; missThought = axisIds[0] ?? null; }
     else if (ov === "外れ:原則") { verdict = "外れ"; miss = "principle"; missThought = prIds[0] ?? null; }
     else if (ov === "はみ出し") verdict = "はみ出し";
-    if (verdict) by = "owner_verdict";
+    // 2026-12-31 統括役（流れの詰まり second_takeuchi_import・台帳 #2177・KB 7349b51e）: 竹内さんが「推奨で」と任せた問い（owner_verdict「任せた」）は
+    //   当たりの数にも分母にも入れない（scripts/lib/owner-model-metrics.ts の OWNER_VERDICT_DELEGATED と同じ字）。今までは どの印にも写らず、
+    //   ①オススメの無い問いは採点待ちのまま（点検が3日で赤・12/28 の2件）②オススメのある問いは下の規則で当たりにされた（当たりの率が上がって見える）。
+    //   verdict は null のまま（表の CHECK は 当たり・外れ・はみ出し の3つ）・verdict_by に owner_verdict を書いて採点済み（任せた）と分ける
+    //   （流れの点検は verdict_by の無い行だけを採点待ちに数える）
+    else if (ov === OWNER_DELEGATED) delegated = true;
+    if (verdict || delegated) by = "owner_verdict";
     else if (rec && answerStartsWithOption(q.answer, rec)) { verdict = "当たり"; by = "rule:answer_starts_with_recommended"; }
   }
   return {
@@ -537,7 +549,7 @@ export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<stri
     predicted: cutText(maskOwnerText(v?.predicted ?? rec, o.names), CONTEXT_MAX), predicted_option: rec ? cutText(maskOwnerText(rec, o.names), CONTEXT_MAX) : null,
     confidence: v?.confidence ?? null, elements: null, thought_ids: [...axisIds, ...prIds], predicted_by: v ? "oq.ai_verdict" : "oq.recommended", model: null, cost_usd: 0,
     actual: answered ? cutText(maskOwnerText(q.answer, o.names), QUOTE_MAX) : null, resolved_at: ansAt, verdict, miss_layer: miss, miss_thought_id: missThought,
-    verdict_by: by, verdict_at: verdict ? ansAt : null, new_axis: null, note: null,
+    verdict_by: by, verdict_at: verdict ? ansAt : null, new_axis: null, note: delegated ? DELEGATED_NOTE : null,
   };
 }
 
