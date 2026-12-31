@@ -32,4 +32,16 @@ assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "on" })
   const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
   assert.ok(sec >= 57.3 * 2, `物件の自動検索の便の上限 ${sec} 秒は成功した回の一番長い 57.3秒の2倍より短い（60 の時は4回止められた）`);
   assert.ok(sec <= 800, `物件の自動検索の便の上限 ${sec} 秒は route に書ける 800 を超える`); }
+// 2026-12-31 #2165 の続き（同じ型「上限の手前で走る cron」）: 月曜の朝の週の仕事は毎週伸びている。上限は成功した一番長い回の2倍以上・800 以下
+//   （12/28 は design-knowledge・kb-eval が 300 で止められ、property-search-knowledge 287.5・scoring-pref-learning 288.5 は上限の 96%）
+for (const [route, longestOk, ja] of [
+  ["property-search-knowledge", 287.5, "物件検索の週の知見（12/28）"],
+  ["kb-eval", 249.0, "設計知見の RAG の週の物差し（12/21・12/28 は止められた）"],
+  ["scoring-pref-learning", 288.5, "好みの重みの週の学び（12/28）"],
+] as const) {
+  const src = readFileSync(join(__dirname, "..", "..", "api", "cron", route, "route.ts"), "utf8");
+  const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
+  assert.ok(sec >= longestOk * 2, `${ja}の上限 ${sec} 秒は成功した一番長い ${longestOk}秒の2倍より短い（毎週伸びている）`);
+  assert.ok(sec <= 800, `${ja}の上限 ${sec} 秒は route に書ける 800 を超える`);
+}
 console.log("cron-time-budget: ok");

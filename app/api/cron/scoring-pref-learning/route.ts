@@ -10,7 +10,10 @@ import { supabase } from "@/app/lib/supabase-server";
 import { runPrefLearning } from "@/app/lib/customer-pref-learning-server";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
 
-export const maxDuration = 300;
+// 2026-12-31 統括役（流れの点検で見つけた同じ型「上限の手前で走る cron」・台帳 #2165 の続き）: 300 → 600。
+//   週の推移（成功した回）: 11/23 225.5秒 → 11/30 229.9 → 12/07 236.1 → 12/14 247.0 → 12/21 254.6 → 12/28 288.5（上限の 96%・前の週から +34秒）
+//   月曜の朝の週の仕事（04:20〜05:40）は 12/28 に design-knowledge・kb-eval の2つが止められた。上限は成功した一番長い回の2倍以上・800 以下（試験 cron-time-budget）
+export const maxDuration = 600;
 export const dynamic = "force-dynamic";
 
 async function handleGET(req: NextRequest) {

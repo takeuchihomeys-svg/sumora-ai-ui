@@ -8,7 +8,10 @@ import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
 import { runKbEval, type EvalSummary } from "../../../../scripts/kb-eval";
 import { kbEvalDrops } from "@/app/lib/design-knowledge-priority";
 
-export const maxDuration = 300;
+// 2026-12-31 統括役（流れの点検で見つけた同じ型「上限の手前で走る cron」・台帳 #2165 の続き）: 300 → 600。
+//   週の推移（成功した回）: 11/16 137.8秒 → 11/23 141.1 → 11/30 183.6 → 12/07 214.1 → 12/14 183.0 → 12/21 249.0 → 12/28 は終わらない（300 秒で止められた形・cron_run_logs の終わりなし）
+//   月曜の朝の週の仕事（04:20〜05:40）は 12/28 に design-knowledge・kb-eval の2つが止められた。上限は成功した一番長い回の2倍以上・800 以下（試験 cron-time-budget）
+export const maxDuration = 600;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
