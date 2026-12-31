@@ -111,6 +111,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FAST_SLOW: "fast_slow", // 2026-11-30 作業員A（built_off の印・#254・速く（1）・じっくり（2）に分けた番）
   BRAIN_SCREENSHOT_SPEAKER: "screenshot_speaker", // 2026-11-30 作業員A（built_off の印・#468・スクショの話し手の札を付けた行の数）
   CHECK_RESULT_STATE: "check_result_state", // 2026-11-30 作業員A（built_off の印・#615・確認の結果の状態の行を足した番）
+  SUBSTATE_MATCH_ADD: "substate_also_at", // 2026-12-31 作業員W2（#2175 ③-3 (a)・足す行で判断書の合うにした番も brain-core の同じ印 substate_also_at・記録だけ）
   ROUTE_SUBSTATE_ALSO_AT: "substate_also_at", // 2026-11-30 作業員A（built_off の印・#619・駅の中の状態を隣の駅として合わせた番）
   VIEWING_LAPSED_BRANCH: "route_lapsed_viewing", // 2026-11-30 作業員A（built_off の印・#621・内覧が流れた分かれ道を開いた番）
   ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）

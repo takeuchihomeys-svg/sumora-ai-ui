@@ -316,6 +316,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   VIEWED_STATE_LINE: "map_pos", // 部品 viewed_state
   VIEWING_LAPSED_BRANCH: "map_pos", // 部品 route_lapsed_viewing
   ROUTE_SUBSTATE_ALSO_AT: "map_pos", // 部品 substate_also_at
+  SUBSTATE_MATCH_ADD: "map_pos", // #2175 ③-3 (a) 部品 substate_also_at（判断書の合うに足す行・ROUTE_SUBSTATE_ALSO_AT の入れ子・記録だけ）
   SUBSTATE_CONTEXT: "map_pos", // 部品 substate_context
   SUBSTATE_MULTI_STATION: "map_pos", // 部品 substate_multi_station
   ROUTE_ARMS_LINE: "map_pos", // 部品 route_arm

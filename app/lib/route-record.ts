@@ -12,7 +12,7 @@ import { routePathToBriefOn, routePathOf, routePathCheck, type RoutePath, type P
 import { SUBSTATES, DEPTH_JA, type Substate, type Plant } from "./apply-route-substate";
 import type { PlantFact } from "./next-move-detail";
 import { SUBSTATE_PHRASING, type SubstatePhrasing } from "./route-substate-phrasing";
-import { SUBSTATE_MATCH_ALSO_AT } from "./substate-places";
+import { SUBSTATE_MATCH_ALSO_AT, SUBSTATE_MATCH_ADD_ALSO_AT } from "./substate-places";
 
 type Env = Record<string, string | undefined>;
 export function applyRouteRecordOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
@@ -147,10 +147,23 @@ export function substateAlsoAtOn(env: Env = typeof process !== "undefined" ? pro
   const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
   return g ? g("ROUTE_SUBSTATE_ALSO_AT", env, { kind: "off" }) : (env.ROUTE_SUBSTATE_ALSO_AT ?? "").trim().toLowerCase() === "on";
 }
-/** 状態が地図の今の位置と合うか（at の駅か分かれ道・ROUTE_SUBSTATE_ALSO_AT=on なら隣の駅も） */
+/**
+ * 2026-12-31 作業員W2（台帳 #2175 ③-3 (a)・統括役 12/31 23時台「ア（竹内さん本人の番で2番以上）で進めてください」「スイッチは既定 off・FLOW_PLACEMENT に置く」）:
+ *   判断書の「合う」に、正本 substate-places の足す行（竹内さん本人の番・全部の記録 7/11〜 で2番以上・書き手に届かない札だけ）を足す。
+ *   スイッチ SUBSTATE_MATCH_ADD（既定 off・段で読む）。入れ子: ROUTE_SUBSTATE_ALSO_AT が on の時だけ（off は家だけ＝今と同じ）。off の答えは全通りで今までと同じ
+ *   （試験 app/lib/__tests__/substate-places.test.ts）。書き手へ渡る欄は usable（許しの名簿）で決まる＝足す行の札は名簿の外＝字は変わらない（試験 substate-match-add.test.ts）。
+ *   変わるのは記録だけ: 判断書の at_match・brain-core の印 substate_also_at・朝の数え（grasp:substate の add_counted＝覆いが増えた分）。
+ */
+export const SUBSTATE_ALSO_AT_ADD: Readonly<Record<string, readonly string[]>> = SUBSTATE_MATCH_ADD_ALSO_AT;
+export function substateMatchAddOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
+  const g = (globalThis as { __switchStagedOn?: (n: string, e: Env, d: { kind: "off" }) => boolean }).__switchStagedOn;
+  return g ? g("SUBSTATE_MATCH_ADD", env, { kind: "off" }) : (env.SUBSTATE_MATCH_ADD ?? "").trim().toLowerCase() === "on";
+}
+/** 状態が地図の今の位置と合うか（at の駅か分かれ道・ROUTE_SUBSTATE_ALSO_AT=on なら隣の駅も・その上で SUBSTATE_MATCH_ADD=on なら足す行も） */
 export function substateAtMatch(sub: Pick<Substate, "id" | "at">, node: string | null, branch: string | null, env?: Env): boolean {
   if (sub.at === node || sub.at === branch) return true;
-  return substateAlsoAtOn(env) && !!node && (SUBSTATE_ALSO_AT[sub.id] ?? []).includes(node);
+  if (!substateAlsoAtOn(env) || !node) return false;
+  return (SUBSTATE_ALSO_AT[sub.id] ?? []).includes(node) || (substateMatchAddOn(env) && (SUBSTATE_ALSO_AT_ADD[sub.id] ?? []).includes(node));
 }
 export type RouteBriefSection = {
   node: string | null; branch: string | null; next: string | null;
