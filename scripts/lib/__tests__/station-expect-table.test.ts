@@ -89,7 +89,10 @@ const input = { turns, milestones, snapshotAt, nodes: NODES, actName, mapFp: FP,
   assert.deepEqual([t.record.from, t.record.to, t.record.turns, t.record.convs], ["2026-10-01", "2026-10-04", 25, 6]);
   assert.ok(t.srcCounts && t.srcCounts.takeuchi > 0 && t.srcCounts.staff_polished === 0 && t.srcCounts.backoff === 0, "今は本人のマスだけ（#2002 が磨いた従業員を埋める）");
   assert.equal(t.excludedConvs, 0);
-  assert.ok(t.fit && t.fit.apply30.n > 0 && t.fit.apply30.base !== null);
+  // 2026-12-31 #2098（KB b1092e9e）: 正は時刻をそろえた数え（fit・その番の時に札が分かった番だけ）。ここの記録は4日だけ＝申込30日の札はどの番の時にもまだ分からない
+  //   （窓の30日が閉じていない）＝全部読めない。その会話を除く古い数えは参考（fitLoo）。時刻をそろえた数えの中身は map-time-cut.test.ts
+  assert.ok(t.fit && t.fit.apply30.cut === "time" && t.fit.apply30.n === 0 && t.fit.apply30.base === null && (t.fit.apply30.noPred ?? 0) > 0, JSON.stringify(t.fit?.apply30));
+  assert.ok(t.fitLoo && t.fitLoo.apply30.n > 0 && t.fitLoo.apply30.base !== null && t.fitLoo.apply30.cut === undefined);
   const text = JSON.stringify(t);
   for (const c of convIds(6)) assert.ok(!text.includes(c), "表に会話の id を入れない");
   // 1行まで: ヒアリング×cost のマス

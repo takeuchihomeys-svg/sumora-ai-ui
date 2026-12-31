@@ -34,6 +34,7 @@ import { mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
 import { MAP_FINISHED, MAP_REACHED } from "./map-check";
 import { DIRECTION_AFTER_APPLY } from "./turn-backdata";
 import { looBrierOf } from "./station-expect-table";
+import { MAP_TIME_CUT_V, MAP_TIME_LAG, mapTimeGroupsOf, mapTimeLagLabelOf, timeBrierOf, type MapTimeLag, type MapTreeKnown } from "./map-time-cut";
 
 /** 木に入れる1行（表の行と、結んだ記録の番の一手） */
 export type MapTreeRow = {
@@ -59,6 +60,11 @@ export type MapTreeRow = {
   /** 記録の番に結べた行 */
   linked: boolean;
   origin?: MapTreeOrigin;
+  /**
+   * 2026-12-31 #2098（KB b1092e9e）: 札（later・stage・ap30・nck）が分かった時刻。時刻をそろえた数え（scripts/lib/map-time-cut.mapTreeRowAtOf）が
+   * 切りの時刻までに分かった札だけを残すのに使う。無い行（昼の写し・作り物の行）は札を1つも使わない（甘くしない側）
+   */
+  known?: MapTreeKnown | null;
 };
 
 /** 当てはまる番と穴（分母は当てはまる番） */
@@ -87,7 +93,9 @@ export type MapTreeHit = { n: number; hit: number; pct: number | null; noPred: n
 export type MapTreeFit = {
   next1: Record<string, MapTreeHit>;
   next2: { naive: MapTreeHit; treeDirect: MapTreeHit; treeChain: MapTreeHit };
-  ap30: Record<string, { n: number; convs: number; brier: number | null }>;
+  ap30: Record<string, { n: number; convs: number; brier: number | null; noPred?: number }>;
+  /** 2026-12-31 #2098: 数え方（time-cut@1＝時刻をそろえた＝正・loo＝その会話を除く＝参考）と遅れの読み */
+  cut?: string; lag?: string;
 };
 export type MapTreeBuild = {
   v: string; thinN: number; thinConvs: number; mapVersion: string | null;
@@ -96,7 +104,11 @@ export type MapTreeBuild = {
   /** 駅の名前（木に出る駅の id → 地図の名前・指紋 mapFp と同じ地図から）。読む側は地図を import しない（apply-route-map → route-map-extras の輪を作らない・#1964 の names と同じ） */
   names: Record<string, string>;
   record: { from: string | null; to: string | null; rows: number; convs: number };
-  fill: MapTreeFill; depth: MapTreeDepthFill[]; nodes: MapTreeNode[]; network: MapTreeNetwork; fit: MapTreeFit;
+  fill: MapTreeFill; depth: MapTreeDepthFill[]; nodes: MapTreeNode[]; network: MapTreeNetwork;
+  /** 当てはまり（2026-12-31 #2098 から時刻をそろえた数え＝正・mapTreeFitTimeOf） */
+  fit: MapTreeFit;
+  /** 古い数え（その会話を除く＝1つ抜き・mapTreeFitOf）＝参考として並べる（KB b1092e9e） */
+  fitLoo?: MapTreeFit;
 };
 /** 薄い節の線（番・会話） */
 export type MapTreeThin = { thinN: number; thinConvs: number };
@@ -164,7 +176,8 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     else if (!r.actOwn) fill.actNoise++;
     const origin = r.origin ?? "takeuchi";
     const next = mapTreeNextOf(r);
-    if (origin === "takeuchi") fitSamples.push({ conv: r.conv, keys, y1: r.later[0] ?? null, y2: r.later[1] ?? null, ap30: r.ap30 });
+    // 2026-12-31 #2098: 番の時刻と札の分かった時刻も持つ（時刻をそろえた当てはまり＝mapTreeFitTimeOf が切りの時刻までに分かった札だけで当てる）
+    if (origin === "takeuchi") fitSamples.push({ conv: r.conv, keys, y1: r.later[0] ?? null, y2: r.later[1] ?? null, ap30: r.ap30, atMs: r.atMs, y1At: r.known?.laterAt[0] ?? null, y2At: r.known?.laterAt[1] ?? null, ap30At: r.known?.ap30At ?? null });
     const reached = !!r.stage && MAP_REACHED.includes(r.stage), finished = !!r.stage && MAP_FINISHED.includes(r.stage);
     const adv = mapTreeAdvancedOf(keys[0], next);
     keys.forEach((k, i) => {
@@ -228,7 +241,8 @@ export function buildMapTree(rows: readonly MapTreeRow[], o: { thinN?: number; t
     record: { from: Number.isFinite(fromMs) ? ymd(fromMs) : null, to: Number.isFinite(toMs) ? ymd(toMs) : null, rows: rows.length, convs: convs.size },
     fill, depth, nodes,
     network: mapTreeNetworkOf(nodes, th),
-    fit: mapTreeFitOf(fitSamples, th),
+    fit: mapTreeFitTimeOf(fitSamples, th),
+    fitLoo: mapTreeFitOf(fitSamples, th),
   };
 }
 
@@ -344,12 +358,21 @@ export function mapTreeNetworkOf(nodes: readonly MapTreeNode[], th: MapTreeThin 
   };
 }
 
-/** 当てはまりの番（駅から4段目までの鍵・1手先・2手先・申込30日） */
-export type MapTreeFitSample = { conv: string; keys: [string, string, string, string | null]; y1: string | null; y2: string | null; ap30: boolean | null };
+/**
+ * 当てはまりの番（駅から4段目までの鍵・1手先・2手先・申込30日）。2026-12-31 #2098: atMs＝番の時刻・y1At／y2At／ap30At＝札が分かった時刻
+ * （時刻をそろえた数え mapTreeFitTimeOf が使う・無い番はその数えに入らない＝甘くしない側）
+ */
+export type MapTreeFitSample = {
+  conv: string; keys: [string, string, string, string | null]; y1: string | null; y2: string | null; ap30: boolean | null;
+  atMs?: number; y1At?: number | null; y2At?: number | null; ap30At?: number | null;
+};
 /** 当てはまりの段の名（その段まで細かく読む・薄い段は上の段へ戻す） */
 export const MAP_TREE_FIT_LEVELS = ["駅", "駅:場面", "お客様の通", "一手"] as const;
 
-/** 当てはまり（純関数・その会話の番を除いて数える）: 次の駅（段ごと）・2手先（駅だけ／木で直接／木で1手先を読んでからその駅の1手先）・申込30日の Brier */
+/**
+ * 当てはまり（純関数・その会話の番を除いて数える）: 次の駅（段ごと）・2手先（駅だけ／木で直接／木で1手先を読んでからその駅の1手先）・申込30日の Brier。
+ * 2026-12-31 #2098（KB b1092e9e）: 後の時刻の番と後から分かった札も混ざる（甘く出る）＝参考の数え（cut "loo"）。正は mapTreeFitTimeOf
+ */
 export function mapTreeFitOf(samples: readonly MapTreeFitSample[], th: MapTreeThin = THIN): MapTreeFit {
   type Tab = { all: Map<string, MapDist>; per: Map<string, MapDist>; convs: Map<string, Set<string>> };
   const tab = (): Tab => ({ all: new Map(), per: new Map(), convs: new Map() });
@@ -395,6 +418,73 @@ export function mapTreeFitOf(samples: readonly MapTreeFitSample[], th: MapTreeTh
     next1: Object.fromEntries(Object.entries(next1).map(([k, h]) => [k, done(h)])),
     next2: { naive: done(naive2), treeDirect: done(direct2), treeChain: done(chain2) },
     ap30: { 全部: ap(0), 駅: ap(1), "駅:場面": ap(2), お客様の通: ap(3), 一手: ap(4) },
+    cut: "loo",
+  };
+}
+
+/**
+ * 2026-12-31 作業員W1（#2098・KB b1092e9e・統括役 12/31 10:02）: 当てはまりの時刻をそろえた数え（正・純関数）。番ごとに、本番がその番の時に読めた表
+ * （切りの時刻 mapTimeCutOf＝番より前の一番新しい夜の作り直しの日の JST 01:50）より前の番で、札もそこまでに分かった物（y1At・y2At・ap30At）だけで当てる。
+ * 数え方は mapTreeFitOf と同じ（段・薄い節の線・2手先の3つ・申込30日の Brier）で、違うのは表だけ（その会話を除かない＝同じ会話の前の番も本番の木に入る）。
+ * 番の時刻の無い番は入れない。表が空・段が薄い番は読めない（noPred）
+ */
+export function mapTreeFitTimeOf(samples: readonly MapTreeFitSample[], th: MapTreeThin = THIN, lag: MapTimeLag = MAP_TIME_LAG): MapTreeFit {
+  type Tab = { all: Map<string, MapDist>; convs: Map<string, Set<string>> };
+  const tab = (): Tab => ({ all: new Map(), convs: new Map() });
+  const t1 = tab(), t2 = tab();
+  const timed = samples.filter((s) => typeof s.atMs === "number" && Number.isFinite(s.atMs));
+  type Ev = { at: number; t: Tab; s: MapTreeFitSample; y: string };
+  const evs: Ev[] = [];
+  const fin = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x);
+  for (const s of timed) {
+    const a = s.atMs as number;
+    if (s.y1 && fin(s.y1At)) evs.push({ at: Math.max(s.y1At, a + 1), t: t1, s, y: s.y1 });
+    if (s.y2 && fin(s.y2At)) evs.push({ at: Math.max(s.y2At, a + 1), t: t2, s, y: s.y2 });
+  }
+  evs.sort((x, y) => x.at - y.at);
+  const add = (e: Ev) => {
+    for (const k of e.s.keys) {
+      if (!k) continue;
+      mapDistAdd(e.t.all, k, e.y);
+      const cs = e.t.convs.get(k) ?? new Set<string>(); cs.add(e.s.conv); e.t.convs.set(k, cs);
+    }
+  };
+  /** keys の maxDepth 段から上へ、切りの時刻までに分かった番で番も会話も足りる段の一番多い答え */
+  const predict = (t: Tab, keys: ReadonlyArray<string | null>, maxDepth: number): string | null => {
+    for (let d = Math.min(maxDepth, keys.length); d >= 1; d--) {
+      const k = keys[d - 1]; if (!k) continue;
+      const top = mapDistTop(t.all.get(k));
+      if (mapTreeThick(top.n, t.convs.get(k)?.size ?? 0, th.thinN, th.thinConvs)) return top.top;
+    }
+    return null;
+  };
+  const hitOf = (): MapTreeHit => ({ n: 0, hit: 0, pct: null, noPred: 0 });
+  const done = (h: MapTreeHit): MapTreeHit => ({ ...h, pct: pct(h.hit, h.n) });
+  const score = (h: MapTreeHit, p: string | null, y: string) => { h.n++; if (p === null) h.noPred++; else if (p === y) h.hit++; };
+  const next1: Record<string, MapTreeHit> = Object.fromEntries(MAP_TREE_FIT_LEVELS.map((l) => [l, hitOf()]));
+  const naive2 = hitOf(), direct2 = hitOf(), chain2 = hitOf();
+  let ei = 0;
+  for (const g of mapTimeGroupsOf(timed, (s) => s.atMs as number, lag)) {
+    while (ei < evs.length && evs[ei].at <= g.cut) add(evs[ei++]);
+    for (const s of g.items) {
+      const y1 = s.y1, y2 = s.y2;
+      if (y1) MAP_TREE_FIT_LEVELS.forEach((l, i) => score(next1[l], predict(t1, s.keys, i + 1), y1));
+      if (y2) {
+        score(naive2, predict(t2, s.keys, 1), y2);
+        score(direct2, predict(t2, s.keys, 4), y2);
+        const p1 = predict(t1, s.keys, 4);
+        score(chain2, p1 && !p1.startsWith(MAP_TREE_END) && p1 !== MAP_TREE_APPLY ? predict(t1, [p1], 1) : null, y2);
+      }
+    }
+  }
+  const ap = (maxDepth: number) => timeBrierOf(timed, {
+    y: (s) => s.ap30, conv: (s) => s.conv, keys: (s) => [...s.keys.slice(0, maxDepth)].reverse(), at: (s) => s.atMs as number, knownAt: (s) => s.ap30At ?? null,
+  }, { thinN: th.thinN, thinConvs: th.thinConvs, lag });
+  return {
+    next1: Object.fromEntries(Object.entries(next1).map(([k, h]) => [k, done(h)])),
+    next2: { naive: done(naive2), treeDirect: done(direct2), treeChain: done(chain2) },
+    ap30: { 全部: ap(0), 駅: ap(1), "駅:場面": ap(2), お客様の通: ap(3), 一手: ap(4) },
+    cut: MAP_TIME_CUT_V, lag: mapTimeLagLabelOf(lag),
   };
 }
 
@@ -402,9 +492,18 @@ export function mapTreeFitOf(samples: readonly MapTreeFitSample[], th: MapTreeTh
 export function mapTreeLinesOf(b: MapTreeBuild): string[] {
   const f = b.fill;
   const d = b.depth.map((x) => `${MAP_TREE_LEVELS[x.depth - 1]} ${x.nodes}節（厚い ${x.thick}・番の ${pct(x.thickTurns, x.turns) ?? "—"}%・上の段へ戻す ${x.backoff}・会話が足りない ${x.thinByConvs}）`).join("・");
-  const n1 = MAP_TREE_FIT_LEVELS.map((l) => `${l} ${b.fit.next1[l]?.pct ?? "—"}%`).join("・");
+  const n1Of = (f: MapTreeFit) => MAP_TREE_FIT_LEVELS.map((l) => `${l} ${f.next1[l]?.pct ?? "—"}%`).join("・");
+  const apOf = (f: MapTreeFit) => Object.entries(f.ap30).map(([k, v]) => `${k} ${v.brier ?? "—"}`).join("・");
+  const n1 = n1Of(b.fit);
   const n2 = b.fit.next2;
-  const ap = Object.entries(b.fit.ap30).map(([k, v]) => `${k} ${v.brier ?? "—"}`).join("・");
+  const ap = apOf(b.fit);
+  // 2026-12-31 #2098: 正＝時刻をそろえた数え（fit）・参考＝その会話を除く古い数え（fitLoo・後から分かった答えも混ざって甘い）
+  const timed = b.fit.cut === MAP_TIME_CUT_V;
+  const how = timed ? `時刻をそろえた＝その番の時に本番が読めた表だけ・${b.fit.lag ?? ""}` : "その会話を除く";
+  const L = b.fitLoo;
+  const refN1 = L ? `｜参考 1つ抜き（旧・甘い）: ${n1Of(L)}` : "";
+  const refN2 = L ? `｜参考 1つ抜き: 駅だけ ${L.next2.naive.pct ?? "—"}%・木で直接 ${L.next2.treeDirect.pct ?? "—"}%・木で1手先を読んでから ${L.next2.treeChain.pct ?? "—"}%` : "";
+  const refAp = L ? `｜参考 1つ抜き: ${apOf(L)}` : "";
   const endJa = (s: string) => MAP_TREE_END_JA[s] ?? s;
   const END_TRACE_JA: Record<MapTreeTrace["end"], string> = { applying: "申込", end: "終わり", thin: "先の枝が薄い", loop: "繰り返し", max: "手数の上限" };
   const tr = b.network.traces.map((t) => `${t.path.join("→")}（${t.end === "end" ? `${endJa(t.path[t.path.length - 1])}で終わり` : END_TRACE_JA[t.end]}）`).join("・");
@@ -419,9 +518,9 @@ export function mapTreeLinesOf(b: MapTreeBuild): string[] {
     `- 一番多い次をたどる: ${tr || "—"}`,
     `- 申込への一番太い道（枝の割合の積）: ${best || "—"}`,
     `- 網で申込まで行く見込み（全部の枝の鎖・実際＝その駅の番が申込まで行った割合）: ${reach || "—"}`,
-    `- 次の駅（その会話を除く・${b.fit.next1["駅"]?.n ?? 0}番）: ${n1}`,
-    `- 2手先（${n2.naive.n}番）: 駅だけ ${n2.naive.pct ?? "—"}%・木で直接 ${n2.treeDirect.pct ?? "—"}%・木で1手先を読んでから ${n2.treeChain.pct ?? "—"}%`,
-    `- 申込30日の Brier（小さいほど良い・${b.fit.ap30["駅"]?.n ?? 0}番）: ${ap}`,
+    `- 次の駅（${how}・${b.fit.next1["駅"]?.n ?? 0}番${timed ? `・読めない ${b.fit.next1["駅"]?.noPred ?? 0}` : ""}）: ${n1}${refN1}`,
+    `- 2手先（${n2.naive.n}番）: 駅だけ ${n2.naive.pct ?? "—"}%・木で直接 ${n2.treeDirect.pct ?? "—"}%・木で1手先を読んでから ${n2.treeChain.pct ?? "—"}%${refN2}`,
+    `- 申込30日の Brier（小さいほど良い・${b.fit.ap30["駅"]?.n ?? 0}番）: ${ap}${refAp}`,
   ];
 }
 
@@ -438,6 +537,8 @@ export function mapTreeQualityRow(b: MapTreeBuild, day: string, builtAt: string,
     day, metric: MAP_TREE_METRIC, scope: "all", value: pct(thick, all), n: b.fill.placed, source: "map-tree-build",
     detail: {
       v: b.v, built_at: builtAt, thinN: b.thinN, thinConvs: b.thinConvs, mapVersion: b.mapVersion, mapFp: b.mapFp, names: b.names, record: b.record, fill: b.fill, depth: b.depth, network: b.network, fit: b.fit,
+      // 2026-12-31 #2098: 古い数え（その会話を除く）を参考として並べる（fit が時刻をそろえた正）
+      ...(b.fitLoo ? { fitLoo: b.fitLoo } : {}),
       nodes: inTable ? nodes.map(({ byConv: _byConv, ...x }) => x) : nodes,
       ...(inTable ? { byConvIn: MAP_TREE_BY_CONV_IN_TABLE } : {}),
     },

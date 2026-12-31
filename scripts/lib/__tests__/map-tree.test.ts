@@ -2,7 +2,8 @@
 // 2026-12-28 作業員W1（台帳 #2004）: 地図の木（scripts/lib/map-tree.ts）と書き手（scripts/map-tree-build.ts）の試験（作り物の行だけ・お客様の文は入れない）
 //   構造を見る: 4段の節と親・当てはまる番の分母（申込以降を外す・駅なし・地図に無い駅）・穴の数・通なし・終わり（申込・失注・止まり・まだ）・
 //   薄い節＝番と会話の両方と上の段へ戻す読み・次の駅の数 [番, 申込まで, 会話]・一手の後の返事・ゴールへの一手／
-//   網（合流・後退・繰り返し・申込への一番太い道・鎖の見込み・葉）／当てはまり（その会話を除く・段ごと・2手先・申込30日の Brier）／
+//   網（合流・後退・繰り返し・申込への一番太い道・鎖の見込み・葉）／当てはまり（その会話を除く・段ごと・2手先・申込30日の Brier。
+//   2026-12-31 #2098 から正は時刻をそろえた数え＝fit・その会話を除く数えは参考＝fitLoo・時刻の中身は map-time-cut.test.ts）／
 //   表の行と記録の番の結び（送信の時刻・本人と確かめた一手・従業員の行は入れない）／木にも行にも会話 id が入らない／夜だけ書く門
 import assert from "node:assert/strict";
 import { buildMapTree, mapTreeAdvancedOf, mapTreeApplicable, mapTreeFitOf, mapTreeLinesOf, mapTreeNetworkOf, mapTreeNextOf, mapTreeQualityRow, mapTreeNamesOf, mapTreeSnapshotOf, mapTreeSnapshotFileOf, type MapTreeFitSample, type MapTreeRow,
@@ -179,7 +180,13 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
   for (const c of ["a1", "a2", "a3", "a4"]) for (let i = 0; i < 5; i++) rows.push(R({ conv: c, station: "proposing", scene: "cost", later: ["estimate", "viewing_arrange"], ap30: true }));
   for (const c of ["b1", "b2", "b3", "b4"]) for (let i = 0; i < 5; i++) rows.push(R({ conv: c, station: "proposing", scene: "viewing", later: ["interested", "pickup"], ap30: false }));
   const b = buildMapTree(rows);
-  const f = b.fit;
+  // 2026-12-31 #2098（KB b1092e9e）: 正は時刻をそろえた数え（b.fit）。ここの行は全部同じ時刻＝その番の時に本番が読めた表は空＝全部読めない
+  //   （時刻をそろえた数えの中身は scripts/lib/__tests__/map-time-cut.test.ts）。下はその会話を除く古い数え（参考・b.fitLoo）の確かめ
+  assert.deepEqual([b.fit.cut, b.fit.lag], ["time-cut@1", "作り直し 22:25・表 01:50（JST）"]);
+  assert.deepEqual(b.fit.next1["駅"], { n: 40, hit: 0, pct: 0, noPred: 40 }, "同じ時刻の行だけ＝本番の表に前の番が無い");
+  assert.deepEqual([b.fit.ap30["駅"].n, b.fit.ap30["駅"].noPred], [0, 40]);
+  const f = b.fitLoo!;
+  assert.equal(f.cut, "loo");
   assert.deepEqual(f.next1["駅"], { n: 40, hit: 0, pct: 0, noPred: 0 }, "その会話を除くと駅の段は逆の答え（自分の会話で当てない）");
   for (const l of ["駅:場面", "お客様の通", "一手"]) assert.deepEqual(f.next1[l], { n: 40, hit: 40, pct: 100, noPred: 0 }, l);
   assert.deepEqual(f.next2.naive, { n: 40, hit: 0, pct: 0, noPred: 0 });
@@ -192,12 +199,12 @@ const node = (b: ReturnType<typeof buildMapTree>, key: string) => b.nodes.find((
   assert.equal(f.ap30["駅"].convs, 8);
   // 会話が足りない段は使わない: 場面ごとに3会話（除くと2会話）なら駅の段へ戻す
   const few = rows.filter((r) => r.conv !== "a4" && r.conv !== "b4");
-  const g = buildMapTree(few).fit;
+  const g = buildMapTree(few).fitLoo!;
   assert.equal(g.next1["駅:場面"].hit, 0, "除いた後に2会話＝薄い＝駅の段（逆の答え）");
-  assert.equal(buildMapTree(few, { thinConvs: 2 }).fit.next1["駅:場面"].hit, 30, "会話の線を 2 にすると場面の段で当たる");
-  // 申込以降の番・駅の無い番は当てはまりに入らない
-  const h = buildMapTree([...rows, R({ conv: "z1", direction: "申込以降", later: ["estimate"] }), R({ conv: "z1", station: null, later: ["estimate"] })]).fit;
-  assert.equal(h.next1["駅"].n, 40);
+  assert.equal(buildMapTree(few, { thinConvs: 2 }).fitLoo!.next1["駅:場面"].hit, 30, "会話の線を 2 にすると場面の段で当たる");
+  // 申込以降の番・駅の無い番は当てはまりに入らない（時刻をそろえた数えも、その会話を除く数えも）
+  const hb = buildMapTree([...rows, R({ conv: "z1", direction: "申込以降", later: ["estimate"] }), R({ conv: "z1", station: null, later: ["estimate"] })]);
+  assert.deepEqual([hb.fit.next1["駅"].n, hb.fitLoo!.next1["駅"].n], [40, 40]);
   // 純関数を直接: 鍵の無い番・y の無い番
   const s: MapTreeFitSample[] = [{ conv: "x", keys: ["pickup", "pickup:cost", "pickup:cost > question", null], y1: null, y2: null, ap30: null }];
   const e = mapTreeFitOf(s);

@@ -36,7 +36,10 @@ function summaryLines(t: StationExpectTable): string[] {
   const cells = Object.keys(t.cells["駅×場面"] ?? {}).length;
   const f = t.fit, g = t.gate1;
   const gate = `1手先の素朴な基準の門 ${stationExpectNextOpenOf(t) ? "開く" : "閉じる（次の駅の割合を出さない）"}（${g ? `${g.level} ${g.hit}% 対 素朴 ${g.naive}%・${g.from}・朝の数 ${g.day}` : "朝の数なし＝測っていない"}）`;
-  const fit = f ? `申込30日の Brier（その会話を除く）全部 ${f.apply30.base}・駅 ${f.apply30.station}・駅×場面 ${f.apply30.stationScene}・駅×一手 ${f.apply30.stationMove}（${f.apply30.n}番/${f.apply30.convs}会話）` : "当てはまり 無し";
+  // 2026-12-31 #2098: 正＝時刻をそろえた（その番の時に本番が読めた表だけ）・参考＝その会話を除く古い数え（fitLoo）
+  const L = t.fitLoo;
+  const fit = f ? `申込30日の Brier（${f.apply30.cut === "time" ? `時刻をそろえた・読めない ${f.apply30.noPred ?? 0}` : "その会話を除く"}）全部 ${f.apply30.base}・駅 ${f.apply30.station}・駅×場面 ${f.apply30.stationScene}・駅×一手 ${f.apply30.stationMove}（${f.apply30.n}番/${f.apply30.convs}会話）`
+    + (L ? `｜参考 その会話を除く（旧）全部 ${L.apply30.base}・駅 ${L.apply30.station}・駅×場面 ${L.apply30.stationScene}・駅×一手 ${L.apply30.stationMove}（${L.apply30.n}番）` : "") : "当てはまり 無し";
   return [
     `駅の想定の表: 記録 ${t.record.from}〜${t.record.to}・数えた番 ${t.record.turns}/${t.record.convs}会話・駅の行 ${rows.length}・駅×場面のマス ${cells}・一手 ${rows.reduce((a, [, r]) => a + r.mv.length, 0)}・1手先の段 ${t.level1}（${t.level1From}）${t.excludedConvs ? `・除いた会話 ${t.excludedConvs}` : ""}`,
     `  ${fit}`,

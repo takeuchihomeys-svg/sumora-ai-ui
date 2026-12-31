@@ -9,7 +9,11 @@
 //   当てはまり（fit）: 申込30日・内覧14日の Brier を、その会話の番を除いて数える（段＝全部／駅／駅×場面／駅×一手・thinN に届かない段は上の段へ）。
 //     次の駅の当たりは W2 の map-check の朝の数（backdata:map:next1）が正本＝ここでは数えない（表の段 level1 はその数から読む・station-expect-build.ts）。
 // 2026-12-29 作業員W1（#1964・fb3df722 ②）: 素朴な基準の門の数（gate1）も同じ朝の数の1行から写す（next1GateOf・数えるのは W2 の正本のまま・ここは写すだけ）。
+// 2026-12-31 作業員W1（台帳 #2098・KB b1092e9e）: 当てはまり（fit）の正を時刻をそろえた数えにした（番ごとに、本番がその番の時に読めた表＝切りの時刻
+//   scripts/lib/map-time-cut.mapTimeCutOf より前の番で、申込30日・内覧14日の札もそこまでに分かった物だけ＝outcomeKnownAtOf・timeBrierOf）。
+//   その会話を除く古い数え（brierLooOf＝後の時刻の番と後から分かった札も入る）は参考として fitLoo に並べる。表の行（rows・cells）は今まで通り（本番が読む表＝全部の記録）
 import { laterStationsOf } from "./turn-backplan";
+import { outcomeKnownAtOf, timeBrierOf } from "./map-time-cut";
 import { labelNoiseOf, turnOutcomeOf, type LabelNoise, type Milestones, type OutcomeTurn } from "./turn-outcomes";
 import {
   EXPECT_KEY_JOIN, expectSceneKeyOf, STATION_EXPECT_MAX_AGE_DAYS, STATION_EXPECT_V,
@@ -65,6 +69,8 @@ const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1
 export type ExpectSample = {
   conv: string; atMs: number; node: string; sceneKey: string | null; act: string | null; own: boolean;
   y1: string | null; ap: boolean | null; vw: boolean | null; dA: number | null; mA: number | null;
+  /** 2026-12-31 #2098: 申込30日・内覧14日の札が分かった時刻（ms・null＝札なし）＝時刻をそろえた当てはまりが使う（無い番はその数えに入らない） */
+  apAt?: number | null; vwAt?: number | null;
 };
 
 /** 全部の記録の番 → 数える番（scope=in・地図の駅・除く会話でない・時刻が読める） */
@@ -99,6 +105,9 @@ export function expectSamplesOf(i: Pick<ExpectBuildInput, "turns" | "milestones"
         y1: later[0]?.n ?? null, ap: oc.apply30, vw: oc.viewing14,
         dA: applyMs !== null ? r1((applyMs - atMs) / D) : null,
         mA: applyMs !== null ? inTurns.filter((v) => v >= atMs && v < applyMs).length : null,
+        // 2026-12-31 #2098: 札が分かった時刻（turnOutcomeOf と同じ材料＝次の出来事 next と節目の日・false は窓の終わり）
+        apAt: outcomeKnownAtOf({ atMs, y: oc.apply30, windowDays: 30, nextKind: t.next?.kind ?? null, nextH: t.next?.h ?? null, kind: "申込", milestoneDay: ms.applied ?? null }),
+        vwAt: outcomeKnownAtOf({ atMs, y: oc.viewing14, windowDays: 14, nextKind: t.next?.kind ?? null, nextH: t.next?.h ?? null, kind: "内覧", milestoneDay: ms.viewing ?? null }),
       });
     }
   }
@@ -142,13 +151,27 @@ export function brierLooOf(samples: readonly ExpectSample[], lab: "ap" | "vw", k
   return looBrierOf(samples, (s) => s[lab], (s) => s.conv, keysOf, thinN);
 }
 
-/** 段ごとの Brier（全部／駅／駅×場面／駅×一手） */
+/** 段ごとの Brier（全部／駅／駅×場面／駅×一手）。2026-12-31 #2098: その会話を除く古い数え＝参考（fitLoo）。正は expectFitTimeOf */
 export function expectFitOf(samples: readonly ExpectSample[], lab: "ap" | "vw", thinN = STATION_EXPECT_THIN_N): ExpectFit {
   const base = brierLooOf(samples, lab, () => [], thinN);
   const st = brierLooOf(samples, lab, (s) => [s.node], thinN);
   const sc = brierLooOf(samples, lab, (s) => [s.sceneKey, s.node], thinN);
   const mv = brierLooOf(samples, lab, (s) => [s.act ? `${s.node}|${s.act}` : null, s.node], thinN);
   return { n: st.n, convs: st.convs, base: base.brier, station: st.brier, stationScene: sc.brier, stationMove: mv.brier };
+}
+/**
+ * 2026-12-31 作業員W1（#2098・KB b1092e9e）: 段ごとの Brier の時刻をそろえた数え（正・純関数）。番ごとに、切りの時刻（scripts/lib/map-time-cut.mapTimeCutOf）
+ * までに札が分かった番だけで段の割合を読む（同じ会話の前の番も使う＝本番の表にも入る）。段の読みと線は expectFitOf と同じ。読めない番は noPred
+ */
+export function expectFitTimeOf(samples: readonly ExpectSample[], lab: "ap" | "vw", thinN = STATION_EXPECT_THIN_N): ExpectFit {
+  const one = (keys: (s: ExpectSample) => ReadonlyArray<string | null>) => timeBrierOf(samples, {
+    y: (s) => s[lab], conv: (s) => s.conv, keys, at: (s) => s.atMs, knownAt: (s) => (lab === "ap" ? s.apAt : s.vwAt) ?? null,
+  }, { thinN });
+  const base = one(() => []);
+  const st = one((s) => [s.node]);
+  const sc = one((s) => [s.sceneKey, s.node]);
+  const mv = one((s) => [s.act ? `${s.node}|${s.act}` : null, s.node]);
+  return { n: st.n, convs: st.convs, base: base.brier, station: st.brier, stationScene: sc.brier, stationMove: mv.brier, noPred: st.noPred, cut: "time" };
 }
 
 /** 表を作る（純関数） */
@@ -212,7 +235,9 @@ export function buildStationExpectTable(i: ExpectBuildInput): StationExpectTable
     v: STATION_EXPECT_V, builtAt: i.builtAt, mapFp: i.mapFp, mapV: i.mapV,
     record: { from: times.length ? jstDay(Math.min(...times)) : "", to: times.length ? jstDay(Math.max(...times)) : "", at: i.snapshotAt, turns: ss.length, convs: new Set(ss.map((s) => s.conv)).size },
     level1: i.level1, level1From: i.level1From, ...(i.gate1 ? { gate1: i.gate1 } : {}), thinN, names, acts, rows: outRows, cells: { "駅×場面": scene },
-    fit: { apply30: expectFitOf(ss, "ap", thinN), viewing14: expectFitOf(ss, "vw", thinN) },
+    // 2026-12-31 #2098: 正＝時刻をそろえた当てはまり・参考＝その会話を除く古い数え
+    fit: { apply30: expectFitTimeOf(ss, "ap", thinN), viewing14: expectFitTimeOf(ss, "vw", thinN) },
+    fitLoo: { apply30: expectFitOf(ss, "ap", thinN), viewing14: expectFitOf(ss, "vw", thinN) },
     excludedConvs: i.excludeConvs?.size ?? 0, srcCounts,
   };
 }

@@ -1,7 +1,7 @@
 // npx tsx app/lib/__tests__/guide-measure.test.ts
 // 2026-11-18 作業員L: 誘導の物差し（竹内さん本人の番・一手の前と後の駅・進んだ／止まった／戻った／離れた）
 import assert from "node:assert/strict";
-import { guideTurnsOf, guideTable, reactionTable, closeKindOf, nodeOfStage, outOfScopeAtOf } from "../../../scripts/lib/guide-measure";
+import { guideTurnsOf, guideTable, reactionTable, closeKindOf, nodeOfStage, outOfScopeAtOf, GUIDE_FIRST_MOVE_H } from "../../../scripts/lib/guide-measure";
 
 let n = 0;
 const t = (name: string, f: () => void) => { f(); n++; console.log("ok", name); };
@@ -196,7 +196,8 @@ t("cp から取った駅は sgOnly で外す", () => {
 });
 console.log("guide-sg-only ok");
 
-// 2026-11-23 作業員A: opts.firstMoveH（既定なし＝今と同じ）＝番の一手の AIX を竹内さんの通から firstMoveH 時間以内に限り、後の AIX は laterAix に分ける
+// 2026-11-23 作業員A: opts.firstMoveH＝番の一手の AIX を竹内さんの通から firstMoveH 時間以内に限り、後の AIX は laterAix に分ける
+// 2026-12-31 作業員W1（台帳 #646）: 既定を 2時間（GUIDE_FIRST_MOVE_H・晩の鎖の --first-move と同じ）にした。窓なしの古い数えは firstMoveH: null
 t("一手の窓（firstMoveH）: 何日も後に時刻で送った AIX を番の一手と数えない", () => {
   const ms = [
     { sender: "customer", text: "よろしくお願いします", created_at: at(0) },
@@ -206,10 +207,13 @@ t("一手の窓（firstMoveH）: 何日も後に時刻で送った AIX を番の
   ];
   const ax = [{ aix_type: "greeting_viewing", sent_at: at(50), created_at: at(50) }];
   const ds = [{ created_at: at(0), stage: "viewing_scheduled", from: "sg" as const }];
-  const old = guideTurnsOf("c1", ms, ax, ds, 72);
-  assert.equal(old[0].act, "aix:greeting_viewing"); // 今の数え方（既定）
+  const old = guideTurnsOf("c1", ms, ax, ds, 72, { firstMoveH: null });
+  assert.equal(old[0].act, "aix:greeting_viewing"); // 窓なしの古い数え（#646 の前の既定＝後から送ったご挨拶を一手と数えた）
   assert.equal(old[0].laterAix, undefined);
   const fm = guideTurnsOf("c1", ms, ax, ds, 72, { firstMoveH: 2 });
+  assert.equal(GUIDE_FIRST_MOVE_H, 2);
+  assert.deepEqual(guideTurnsOf("c1", ms, ax, ds, 72), fm, "#646: 既定＝窓 2時間（--first-move と同じ）");
+  assert.deepEqual(guideTurnsOf("c1", ms, ax, ds, 72, { firstMoveH: undefined }), fm, "undefined も既定");
   assert.equal(fm[0].act.startsWith("reply:"), true);
   assert.equal(fm[0].actKind, "reply");
   assert.equal(fm[0].laterAix, "greeting_viewing");
