@@ -138,7 +138,14 @@ export function deepseekFailLine(c: DsFailCounts): { ok: boolean; line: string }
  *   deepseekSafeCutoff・cutBeforeApplicationMaterial・LLM_TEST の写し）を通していないファイル。注記の行は見ない。
  */
 const DS_CALL_RE = /\b(?:sharedPropertyImageRead|readPropertyImage(?:Detail)?|callDeepSeekRead|readPropertyImageDetailByTranscript)\s*\(|api\.deepseek\.com/;
-const DS_GUARD_RE = /\b(?:loadDeepseekCutoff|isAfterCutoff|deepseekSafeCutoff|cutBeforeApplicationMaterial|findRereadTargets|runSentImageReread|setupLlmTest)\b|script-deepseek-gate/;
+// 2027-01-01 作業員W2（台帳 #1639・統括役 01/01 5時台「DS_GUARD_RE が関所の呼び出し gateSt2Job( を守りとして読むようにする」）:
+//   第2の竹内の関所の呼び出し（scripts/lib/st2-send-gate.gateSt2Job）も守りと読む。読んでよい訳:
+//   問題は buildProblem（scripts/brain-exam-add.ts・申込の門 examTurnApplicationReason と cutBeforeApplicationMaterial）を通った物だけ。
+//   送る時は gateSt2Job が番ごと（この番と手本の1つずつ）に st2TurnBlockReason を当て、applicationMaterialReason（同じ見つけ方）と個人の値を見る。
+//   DeepSeek 行きは審査の事情（solveScreeningSkipOf）も外す。最後に st2TextBlockReason が送る文（system と user）そのものを見る。
+//   数えるのは括弧つきの呼び出しだけ＝import だけ・注記の行（下の deepseekWithoutCutoff が外す）は守りにならない。
+//   DS_GATE_ALLOW には入れない（あの一覧は「会話の材料を DeepSeek に送らない台本」の誤検知のため。st2 は伏せた会話の文を送るので当たらない）
+const DS_GUARD_RE = /\b(?:loadDeepseekCutoff|isAfterCutoff|deepseekSafeCutoff|cutBeforeApplicationMaterial|findRereadTargets|runSentImageReread|setupLlmTest)\b|script-deepseek-gate|\bgateSt2Job\s*\(/;
 /**
  * (o) の許可の一覧（2026-11-13 作業員8b・統括役）: 会話の材料を DeepSeek に送らない台本（見張りの誤検知）。足す時は理由を必ず書く。
  *   会話の画像を読む台本は許可せず、scripts/lib/script-deepseek-gate を import する（fetch の出口の申込の門）

@@ -39,6 +39,11 @@ ok("許可の一覧は理由つき", Object.values(DS_GATE_ALLOW).every((r) => r
 ok("許可の一覧の台本は全部ある", Object.keys(DS_GATE_ALLOW).every((f) => existsSync(f)), Object.keys(DS_GATE_ALLOW).filter((f) => !existsSync(f)).join(", "));
 ok("スタブの fetch でも URL があれば見つける（許可に無い台本）", deepseekWithoutCutoff('const u = "https://api.deepseek.com/v1/chat/completions"; await stub(u, {});', "scripts/new-stub.ts"));
 ok("門の import が無い会話の画像の台本は今まで通り見つける", deepseekWithoutCutoff('import { readPropertyImage } from "../app/lib/property-image-read";\nawait readPropertyImage(u);', "scripts/new-one.ts"));
+// 2027-01-01 作業員W2（台帳 #1639・統括役 01/01 5時台）: 第2の竹内の関所の呼び出し gateSt2Job( を守りと読む（hazard-audit-core の DS_GUARD_RE の注）
+ok("第2の竹内の関所を import するだけで呼ばない台本は止める", deepseekWithoutCutoff('import { gateSt2Job } from "./st2-send-gate";\nconst out = await callDeepSeekRead(s, u, o, p);', "scripts/lib/st2-new.ts"));
+ok("第2の竹内の関所を呼ぶ台本は通す", !deepseekWithoutCutoff('import { gateSt2Job } from "./st2-send-gate";\nconst g = gateSt2Job(job, to, mask);\nconst out = await callDeepSeekRead(s, u, o, p);', "scripts/lib/st2-new.ts"));
+ok("関所の呼び出しが注記の行だけなら守りにならない", deepseekWithoutCutoff('// gateSt2Job(job, to, mask) を通す\n/* gateSt2Job(job) */\nconst out = await callDeepSeekRead(s, u, o, p);', "scripts/lib/st2-new.ts"));
+ok("第2の竹内の共通の口（st2-llm.ts）は関所を呼ぶので止めない・許可の一覧には入れない", !deepseekWithoutCutoff(readFileSync("scripts/lib/st2-llm.ts", "utf8"), "scripts/lib/st2-llm.ts") && !DS_GATE_ALLOW["scripts/lib/st2-llm.ts"] && /\bgateSt2Job\(job, to, o\.mask\)/.test(readFileSync("scripts/lib/st2-llm.ts", "utf8")));
 
 console.log(`${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
