@@ -114,6 +114,9 @@ export async function loadProcedureAnswerWithin(ms: number, o: Parameters<typeof
 
 // ─── 「確認した」系の質問（入居可能日・ペット・駐車場）: 資料に記載あり → 資料で答える／無し → AIX【確認した】 ───
 import { routeConfirmTopic, buildConfirmTopicNote, confirmTopicsAllInMaterial, type ConfirmTopic, type ConfirmRoute } from "@/app/lib/procedure-question";
+// 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 入居の分かれ道の表（効く時だけ道を付ける・①の番は「資料に全部ある→返信」に数えない＝off は今まで通り）
+import { moveInDocRouteActive, moveInAboutKeepsAix } from "@/app/lib/movein-doc-route";
+import { docFactAixOn } from "@/app/lib/check-source";
 
 export type ConfirmTopicMaterial = { target: { name: string; roomNo: string | null }; routes: ConfirmRoute[]; allInMaterial: boolean; note: string; source: ProcedureAnswerMaterial["source"] };
 
@@ -124,9 +127,10 @@ export async function loadConfirmTopicRoutes(o: {
 }): Promise<ConfirmTopicMaterial | null> {
   if (!o.target || o.topics.length === 0) return null;
   const mat = await loadRoomMaterialLines({ conversationId: o.conversationId, name: o.target.name, roomNo: o.target.roomNo, vacating: o.target.vacating });
-  const routes = o.topics.map((t) => routeConfirmTopic(t, mat.lines));
+  const moveInDocRoute = moveInDocRouteActive();
+  const routes = o.topics.map((t) => routeConfirmTopic(t, mat.lines, undefined, { moveInDocRoute }));
   const target = { name: o.target.name, roomNo: o.target.roomNo };
-  return { target, routes, allInMaterial: confirmTopicsAllInMaterial(routes), note: buildConfirmTopicNote(target, routes), source: mat.source };
+  return { target, routes, allInMaterial: confirmTopicsAllInMaterial(routes) && !moveInAboutKeepsAix(routes, docFactAixOn()), note: buildConfirmTopicNote(target, routes), source: mat.source };
 }
 
 export async function loadConfirmTopicRoutesWithin(ms: number, o: Parameters<typeof loadConfirmTopicRoutes>[0]): Promise<ConfirmTopicMaterial | null> {

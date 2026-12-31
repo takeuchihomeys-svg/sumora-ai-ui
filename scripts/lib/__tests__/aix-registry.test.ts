@@ -180,7 +180,7 @@ t("表の行だけの2つの行: 押した記録は extra（画面に無い鍵�
     assert.ok(r.red.includes("no_sibling"), `兄弟との境目はまだ書いていない ${k}`);
     assert.equal(r.brain_selectable, true);
   }
-  assert.deepEqual(rs.find((x) => x.key === keys[0])!.decision_ids, ["2331d3a4", "b2bcbbe4"]);
+  assert.deepEqual(rs.find((x) => x.key === keys[0])!.decision_ids, ["7b576a28", "b2bcbbe4"]); // 2026-12-31 作業員W1（#2168）: 2331d3a4 は 7b576a28 へ
   assert.deepEqual(rs.find((x) => x.key === keys[1])!.decision_ids, ["379f3ca0", "7aef7138", "cd550b96"]);
   // 前の既定（コードの一覧だけ）なら、同じ押した記録は extra（画面に無い鍵）で意味も決めの id も空だった
   const old = buildRegistryRows({ staff: [...staff, ...presses], owner, whys, nowMs, isTest: (c) => c === "c-test", catalog: AIX_CATALOG });
