@@ -1035,10 +1035,13 @@ async function main() {
       const ao = join(tmpdir(), `aix-ack-fresh-${process.pid}.json`);
       try {
         runTsx(["scripts/audit-aix-ack-and-fresh.ts", "--days=7", `--json=${ao}`], 180_000);
-        const aj = JSON.parse(readFileSync(ao, "utf8")) as { ack?: { total?: number; other?: number }; fresh?: Record<string, { n: number; fresh: number }> };
+        const aj = JSON.parse(readFileSync(ao, "utf8")) as { ack?: { total?: number; other?: number }; fresh?: Record<string, { n: number; fresh: number }>; familyGap?: { v?: string; n?: number; gap?: number; listed?: number; gapKinds?: Record<string, number> } };
         for (const [k, v] of Object.entries(aj.fresh ?? {})) avRows.push({ metric: `growth:aix_fresh:${k}`, value: v.n ? Math.round((v.fresh / v.n) * 1000) / 10 : null, n: v.n });
         if (aj.ack) avRows.push({ metric: "growth:aix_ack:other", value: Number(aj.ack.other ?? 0), n: Number(aj.ack.total ?? 0) });
-        lines.push(`- AIX の鮮度（7日）: ${Object.entries(aj.fresh ?? {}).map(([k, v]) => `${k} ${v.fresh}/${v.n}`).join("・") || "—"}｜受けの返しのうち代表以外 ${aj.ack?.other ?? "—"}/${aj.ack?.total ?? "—"}（作業員K2・台帳 #546・#537）`);
+        // 2026-12-31 作業員W1（台帳 #2149）: 家の穴＝押した AIX のうち家にも名簿にも無い種類（app/lib/aix-family.ts・0 が正しい形）。穴があれば直しの候補へ
+        const fg = aj.familyGap;
+        if (fg) { avRows.push({ metric: "growth:aix_family_gap", value: Number(fg.gap ?? 0), n: Number(fg.n ?? 0) }); if (Number(fg.gap ?? 0) > 0) growthFix.push(`家にも名簿にも無い AIX の種類が押された（${Object.entries(fg.gapKinds ?? {}).map(([k, v]) => `${k} ${v}`).join("・")}）→ app/lib/aix-family.ts の家か名簿（訳つき）に入れる・作業員W1・台帳 #2149`); }
+        lines.push(`- AIX の鮮度（7日）: ${Object.entries(aj.fresh ?? {}).map(([k, v]) => `${k} ${v.fresh}/${v.n}`).join("・") || "—"}｜受けの返しのうち代表以外 ${aj.ack?.other ?? "—"}/${aj.ack?.total ?? "—"}${fg ? `｜家の穴 ${fg.gap ?? 0}/${fg.n ?? 0}（名簿 ${fg.listed ?? 0}・家の版 ${fg.v ?? "-"}）` : ""}（作業員K2・台帳 #546・#537）`);
       } catch { lines.push("- AIX の鮮度・受けの返し: audit-aix-ack-and-fresh が失敗（作業員K2）"); } finally { try { rmSync(ao); } catch { /* 無し */ } }
     }
   }
