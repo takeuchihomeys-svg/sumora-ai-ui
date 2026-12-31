@@ -38,6 +38,7 @@ for (const [route, longestOk, ja] of [
   ["property-search-knowledge", 287.5, "物件検索の週の知見（12/28）"],
   ["kb-eval", 249.0, "設計知見の RAG の週の物差し（12/21・12/28 は止められた）"],
   ["scoring-pref-learning", 288.5, "好みの重みの週の学び（12/28）"],
+  ["update-knowledge", 54.5, "知見の毎晩の更新（12/24 からの一番長い回・中の枠 25秒・40秒の上の余裕）"],
 ] as const) {
   const src = readFileSync(join(__dirname, "..", "..", "api", "cron", route, "route.ts"), "utf8");
   const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;

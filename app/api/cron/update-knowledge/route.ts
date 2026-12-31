@@ -11,7 +11,10 @@ import { loadBlockedItems, recordAttemptFailure, markAttemptDone } from "@/app/l
 import { isTestConversation } from "@/app/lib/test-conversations";
 import { updateKnowledgeBudgetOn, UPDATE_KNOWLEDGE_BUDGET, canStartWithin, updateKnowledgeUnusedMarkOn } from "@/app/lib/cron-time-budget";
 
-export const maxDuration = 60;
+// 2026-12-31 統括役（#2165 の続き・同じ型「上限の手前で走る cron」）: 60 → 120。中の時間の枠（UPDATE_KNOWLEDGE_BUDGET 25秒・40秒）で
+//   12/24 からの8回は止められていないが、いつも上限の8〜9割（平均 48.8秒・最長 54.5秒）で走り、12/18・12/19・12/23 は 60 秒で止められた。
+//   枠は固定の値で上限を読まない＝上げてもやる量は同じ（1つの読みが長引いた時に止められない余裕だけ）。試験 cron-time-budget（成功した一番長い回の2倍以上）
+export const maxDuration = 120;
 
 // Vercel cronは Authorization: Bearer <CRON_SECRET> を自動付与
 async function callHaiku(prompt: string): Promise<string> {
