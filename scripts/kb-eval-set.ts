@@ -1234,8 +1234,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   // 1986c79e（01/01 0時台 竹内さん・影は段上げの候補だけ本番と同じ OpenAI で・1日 $2）
   { q: "影の比べを OpenAI で回すのはどのスイッチか・1日の上限はいくらか", gold: ["1986c79e"], from: "decision-0101" },
   { q: "BRAIN_SHADOW_PROVIDER は DeepSeek のままでよいか", gold: ["1986c79e"], ho: true, from: "decision-0101" },
-  // 0ef11d69（01/01 1時台 竹内さん・試験の質を上げるのに RAG も使う「ラグナーズ」＝RAG）
+  // 0ef11d69（01/01 1時台 竹内さん・試験の質を上げるのに RAG も使う・「ラグナーズ」は入力の間違いで RAG のこと＝語としては問わない）
   { q: "試験の質を上げるのに RAG をどう使うか", gold: ["0ef11d69"], from: "decision-0101" },
   { q: "試験の問題が少なくて効きが揺れに埋もれる時、竹内さん本人の似た番をどう増やすか", gold: ["0ef11d69"], from: "decision-0101" },
-  { q: "ラグナーズとは何のことか", gold: ["0ef11d69"], ho: true, from: "decision-0101" },
+  { q: "試験のブレインにも本番と同じ RAG の材料を渡すか", gold: ["0ef11d69"], ho: true, from: "decision-0101" },
 ];
