@@ -73,11 +73,11 @@ async function main() {
   const h = jstHour();
   if (APPLY && h >= 8 && h < 22) throw new Error(`晩の鎖は 22時〜8時だけ（今 JST ${h}時）。見るだけなら --apply を外す`);
   const cwd = resolve(arg("cwd", process.cwd()));
-  const envFile = envFileArg();
+  const envFile = envFileArg(); // 下の shell: true の呼び出しでは引用符で包む（絶対の道に空白があると切れる・2026-12-31 #1592）
 
   // ① 影で違った番を問題にする（--apply の時だけ spec.json と question_id を書く）
   console.log(`① 影→問題（shadow-exam-intake${APPLY ? " --apply" : "・見るだけ"}）`);
-  const r1 = spawnSync("npx", ["tsx", `--env-file=${envFile}`, "scripts/shadow-exam-intake.ts", `--days=${arg("days", "7")}`, ...(APPLY ? ["--apply"] : [])], { cwd, encoding: "utf8", shell: true });
+  const r1 = spawnSync("npx", ["tsx", `"--env-file=${envFile}"`, "scripts/shadow-exam-intake.ts", `--days=${arg("days", "7")}`, ...(APPLY ? ["--apply"] : [])], { cwd, encoding: "utf8", shell: true });
   console.log(String(r1.stdout ?? "").split("\n").slice(0, 12).map((l) => `   ${l}`).join("\n"));
   if (r1.status !== 0) console.warn(`   intake が止まった（${String(r1.stderr ?? "").trim().split("\n").pop()}）・続きは今ある question_id で進める`);
 
@@ -99,7 +99,7 @@ async function main() {
     if (!qs.length) { skipped.push(`${v.switch_name}（問題がまだ無い）`); continue; }
     if (spent + qs.length * perQ > maxUsd) { skipped.push(`${v.switch_name}（今晩の $${maxUsd} を超える）`); continue; }
     const label = labelOf(v.switch_name);
-    const argv = ["tsx", `--env-file=${envFile}`, "scripts/exam-conductor.ts", "--add", `--label=${label}`, "--owner=作業員D", `--switch=${v.switch_name}`, `"--cwd=${cwd}"`,
+    const argv = ["tsx", `"--env-file=${envFile}"`, "scripts/exam-conductor.ts", "--add", `--label=${label}`, "--owner=作業員D", `--switch=${v.switch_name}`, `"--cwd=${cwd}"`,
       `--only=${qs.join(",")}`, "--stage=brain", "--repeat=1", `--env=LLM_TEST_FINAL_CLAUDE=1,${v.switch_name}=on`];
     console.log(`   ${v.switch_name}: 問題 ${qs.join(",")}・札 ${label}`);
     if (!APPLY) { spent += qs.length * perQ; queued.push(v.switch_name); continue; }

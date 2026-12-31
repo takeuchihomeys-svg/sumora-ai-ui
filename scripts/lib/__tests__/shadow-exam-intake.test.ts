@@ -2,6 +2,10 @@
 import { acceptOfStaff, intakeOf, groupByTurn, matchWatch, usableRow, existingQuestionOf, type ShadowRunRow, type WatchRow } from "../shadow-exam-intake";
 import { shadowGate, jobSwitchesOf, shadowGateOn } from "../exam-shadow-gate";
 import type { ShadowVerdict } from "../../../app/lib/brain-shadow";
+import { readFileSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, info?: unknown) => { if (ok) pass++; else { fail++; console.log(`  NG ${n} → ${JSON.stringify(info)}`); } };
 
@@ -66,6 +70,21 @@ t("関所: few＝積む", !shadowGate({ switches: ["SW_A"], verdicts: [v({ verdi
 t("関所: claude と deepseek が食い違う＝積む", !shadowGate({ switches: ["SW_A"], verdicts: [v({ verdict: "promote" }), v({ provider: "deepseek", verdict: "stop" })], finalClaude: false }).block);
 t("関所: 2本のうち1本だけ決まった＝積む", !shadowGate({ switches: ["SW_A", "SW_B"], verdicts: [v({ verdict: "stop" })], finalClaude: false }).block);
 t("関所: 別の直しの判定は見ない", !shadowGate({ switches: ["SW_A"], verdicts: [v({ switch_name: "SW_X", verdict: "stop" })], finalClaude: false }).block);
+
+// ─── 道の引用符（2026-12-31 #1592）: shell: true の呼び出しで空白のある道が1つの引数で届く ───
+{ const root = join(__dirname, "..", "..", "..");
+  const intake = readFileSync(join(root, "scripts", "shadow-exam-intake.ts"), "utf8"), chain = readFileSync(join(root, "scripts", "shadow-night-chain.ts"), "utf8");
+  t("引用符: intake は --add-batch の道を包む", /`"--add-batch=\$\{batch\}"`/.test(intake) && !/`--add-batch=\$\{/.test(intake));
+  t("引用符: 鎖は --env-file の道を包む（2か所）", (chain.match(/`"--env-file=\$\{envFile\}"`/g) ?? []).length === 2 && !/`--env-file=\$\{/.test(chain));
+  const dir = join(tmpdir(), `sp ace-${process.pid}`); mkdirSync(dir, { recursive: true });
+  try {
+    const js = join(dir, "argv.js"); writeFileSync(js, "process.stdout.write(JSON.stringify(process.argv.slice(2)))");
+    const val = join(dir, "batch-1.json");
+    const run = (a: string) => { const r = spawnSync(`"${process.execPath}"`, [`"${js}"`, a], { shell: true, encoding: "utf8" }); try { return JSON.parse(String(r.stdout || "[]")) as string[]; } catch { return [] as string[]; } };
+    const ok = run(`"--add-batch=${val}"`), bad = run(`--add-batch=${val}`);
+    t("引用符: 包めば空白のある道が1つで届く", ok.length === 1 && ok[0] === `--add-batch=${val}`, ok);
+    t("引用符: 包まないと2つに切れる（直す前の型）", bad.length === 2, bad);
+  } finally { rmSync(dir, { recursive: true, force: true }); } }
 
 console.log(`shadow-exam-intake: ${pass} 通過・${fail} 失敗`);
 if (fail) process.exitCode = 1;

@@ -82,7 +82,9 @@ async function main() {
     const dir = join(examCacheRoot(), "shadow-intake"); mkdirSync(dir, { recursive: true });
     const batch = join(dir, `batch-${Date.now()}.json`);
     writeFileSync(batch, JSON.stringify(adds.map((a) => a.spec), null, 1));
-    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/brain-exam-add.ts", `--add-batch=${batch}`], { stdio: "inherit", shell: true });
+    // 道は引用符で包む（2026-12-31 統括役・#1592）: shell: true は引数を引用符なしで空白で繋ぐ＝道に空白（ユーザーの名前の間）があると
+    //   `--add-batch=C:\Users\<名> <名>\…` が2つに切れて ENOENT で止まり、書き戻しも 0 になっていた（影の違った番が問題にならない・12/31 朝に見つけた）
+    const r = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/brain-exam-add.ts", `"--add-batch=${batch}"`], { stdio: "inherit", shell: true });
     if (r.status !== 0) throw new Error(`brain-exam-add --add-batch が失敗（${r.status}）＝書き戻さない`);
   }
   const after = readSpec();
