@@ -8,7 +8,7 @@
 //                 ② 毎晩の link-brain-watch（brain_unknowns に足したのと同じまとめを、型ごとに弱い所へ寄せる・決まった計算・LLM なし）
 //   切替: BRAIN_WEAKNESS_LEDGER（既定 on・off で書かない）
 
-import { materialMissingKey, MATERIAL_KEY_SIDE, MATERIAL_KEY_JA, type MaterialKey, type MaterialSide } from "./material-missing-key";
+import { materialMissingKeyRefined, MATERIAL_KEY_SIDE, MATERIAL_KEY_JA, type MaterialKey, type MaterialSide } from "./material-missing-key";
 
 export type WeaknessStatus = "open" | "in_progress" | "fixed" | "wont_fix";
 /**
@@ -146,7 +146,9 @@ export function materialMissingFamily(unknownKey: string | null | undefined): Ma
   const k = String(unknownKey ?? "");
   if (k.startsWith("mx:")) return { family: "wiring", material: "unread" };
   if (!k.startsWith("mm:") || !k.slice(3).trim()) return { family: "rest", material: null };
-  const mk = materialMissingKey(k.slice(3));
+  // 2026-12-31 作業員W2（#1874・統括役 12/31 16時台の OK）: other に落ちた名前だけを細かくする（OTHER_REFINE_RULES・記録だけ）。
+  //   文と判断に届く道（material-gap-ledger.materialBookOf → material-fetch・conductor-brief）と digest.mk は materialMissingKey のまま
+  const mk = materialMissingKeyRefined(k.slice(3));
   return { family: materialFamilyOfSide(MATERIAL_KEY_SIDE[mk]), material: mk };
 }
 const MATERIAL_AIX_TURN_TITLE = "スタッフしか知らない事が要った番（ブレインの自己申告: 募集・管理会社の答え・内覧の枠・見積の額・審査・撮影＝AIX／約束の番の判断）";
