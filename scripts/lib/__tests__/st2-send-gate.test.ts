@@ -136,13 +136,13 @@ async function main() {
   const f = await rejectsMsg(() => st2Send(job, { ...base, model: "claude-opus-5" }, tr));
   t("分からないモデル → 止める（送らない）", !!f && f.includes("送り先の分からないモデル") && sent.length === 0);
   const g = await rejectsMsg(() => st2Send(job, { ...base, model: "gpt-6-luna" }, { deepseek: tr.deepseek }));
-  t("道の無い送り先 → 止める（送らない）", !!g && g.includes("道がまだ無い") && sent.length === 0);
+  t("道の無い送り先 → 止める（送らない）", !!g && g.includes("道が無い") && sent.length === 0);
   const late = P("q-late", "2026-12-21T05:00:00.000Z", CLEAN2);
   const h = await rejectsMsg(() => st2Send({ p: target, ex: [exClean, late] }, { ...base, model: "deepseek-flash" }, tr));
   t("先を見ない門も共通の口の中（後の番の手本 → 止める）", !!h && h.includes("その番か後の番") && sent.length === 0);
   const i2 = await st2Send({ p: target, ex: [exScreen] }, { ...base, model: "deepseek-flash" }, tr);
   t("手本が全部抜けた → 呼ばない", i2.status === "blocked" && i2.why === ST2_GATE_WHY.noEx && sent.length === 0);
-  t("本物の道は呼ぶ時まで読み込まない（DeepSeek の道は関数）", typeof ST2_REAL_TRANSPORTS.deepseek === "function");
+  t("本物の道は呼ぶ時まで読み込まない（DeepSeek と OpenAI の道は関数）", typeof ST2_REAL_TRANSPORTS.deepseek === "function" && typeof ST2_REAL_TRANSPORTS.openai === "function");
 
   console.log("④ 見込み（st2Plan）と数え");
   const plans = [st2Plan(job, { model: "deepseek-flash", system: sys, render, mask }), st2Plan({ p: sc, ex: [exClean] }, { model: "deepseek-flash", system: sys, render, mask })];
