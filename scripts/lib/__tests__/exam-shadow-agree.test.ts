@@ -132,7 +132,7 @@ const S = (sw: string, conv: string, atMs: number, off: boolean | null, on: bool
   t("⑤: ぴったりが2つの時は customer_turn_at の近い番", j[3].how === "exact" && j[3].verdict === "same");
   t("⑤: 結べた番の verdict が空は「判定なし」・影の時刻が無い行と別の会話は結べない", j[4].how === "near" && j[4].verdict === VERDICT_EMPTY && j[5].how === "none" && j[6].how === "none" && j[6].verdict === VERDICT_UNJOINED);
   t("⑤: 結びの近さは渡せる（10秒なら 2分ちょうどは結ばない）", joinWatchVerdicts([rows[1]], turns, 10_000)[0].how === "none" && joinWatchVerdicts([rows[1]], turns, 10_000)[0].verdict === VERDICT_UNJOINED);
-  t("⑤: 結びの名は 結べない・判定なし（verdict の札と重ならない）", VERDICT_UNJOINED !== VERDICT_EMPTY && !["same", "different", "same_meaning", "partial", "na"].includes(VERDICT_UNJOINED) && !["same", "different", "same_meaning", "partial", "na"].includes(VERDICT_EMPTY) && VERDICT_DIFFERENT === "different");
+  t("⑤: 結びの名は 結べない・判定なし（verdict の札と重ならない）", new Set<string>([VERDICT_UNJOINED, VERDICT_EMPTY]).size === 2 && !["same", "different", "same_meaning", "partial", "na"].includes(VERDICT_UNJOINED) && !["same", "different", "same_meaning", "partial", "na"].includes(VERDICT_EMPTY) && VERDICT_DIFFERENT === "different");
 }
 
 // ⑥ 合う・食い違う
