@@ -5,6 +5,8 @@ import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadenc
 import { sweepPlan } from "../../work-log-sweep";
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
+import { closeNextStep, FLOW_LINE_MARK } from "../flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
+import { LINE_MARK } from "../close-line";
 import type { FlowResult } from "../improve-flow-bottlenecks";
 import { lowNStreak, OWNER_TURN_MEASURES } from "../stall-detectors"; // 12/24 W1（#1600）: 上の import の行は W2 も足すので別の1行
 import { needsSameHourProbe, sameHourProbeWindows, sameHourDaysIn } from "../stall-detectors"; // 12/25 統括役（keep-warm の夜の誤った赤）: 別の1行
@@ -328,6 +330,29 @@ t("正本の行の名を変えた・消した古い題の開いた行は dropped
   const ledger = [{ id: 12, title: `${FLOW_LEDGER_PREFIX}昔の名`, stage: "todo" }, { id: 13, title: "【決定】別の作業", stage: "todo" }];
   const p = planFlowLedger([res("a", "ok")], ledger, must);
   assert.deepEqual(p.close.map((c) => [c.ledgerId, c.stage]), [[12, "dropped"]]);
+});
+
+// ── 緑で閉じる時の next_step（2026-12-31 統括役・作業員W2 の #1874 の見つけ「結びが丸ごと書き換える」と同じ型）──
+t("閉じる時は前の next_step を1字も消さず、閉じた印を頭の【線】の下（線が無ければ頭）に1行足す", () => {
+  assert.equal(FLOW_LINE_MARK, LINE_MARK, "close-line の線の印と同じ字");
+  const stamp = "点検で緑に戻った（2027-01-01T01:05Z）: 上限の読めた cron 91本は…";
+  // 12/31 の #2165 の形: 直し済みの印・原因の行・頭は線でない
+  const p1 = "直し済み: auto-property-search b1ee67573 12/31 21:45（01/01 10:00 の回で見る）\n[12/31 13:37 統括役] 原因: 上限 60 で4回止められた\n見つけた時: …";
+  assert.equal(closeNextStep(p1, stamp), `${stamp}\n${p1}`);
+  // 頭が【線】の行: 線の行は頭のまま（close-line が頭の線を読む）・印はその下
+  const p2 = "【線】毎朝の grasp-hit で辞書に無い札 0 の朝が2朝続く\n[12/31 14:04 作業員W2] 案B 521763060";
+  assert.equal(closeNextStep(p2, stamp), `【線】毎朝の grasp-hit で辞書に無い札 0 の朝が2朝続く\n${stamp}\n[12/31 14:04 作業員W2] 案B 521763060`);
+  assert.equal(closeNextStep("【線】だけの1行", stamp), `【線】だけの1行\n${stamp}`);
+  // 空・null は印だけ／長い前の字（2000字より長い）は切らない・切るのは足す1行だけ
+  assert.equal(closeNextStep(null, stamp), stamp); assert.equal(closeNextStep("  ", stamp), stamp);
+  const long = "x".repeat(9433);
+  assert.equal(closeNextStep(long, stamp).length, stamp.length + 1 + 9433);
+  assert.equal(closeNextStep(long, "y".repeat(3000)).length, 2000 + 1 + 9433);
+  // 点検の台本は閉じる時にこの関数を通す（前の「丸ごと置き換え」の字が残っていない）・前の字を読めない時は next_step に触らない
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(src.includes("next_step: closeNextStep(prevNext.get(c.ledgerId), stampText)"), "閉じる時に closeNextStep を通す");
+  assert.ok(src.includes("...(prevRead ? { next_step:"), "前の字を読めない時は next_step に触らない");
+  assert.ok(!/update\(\{ stage: c\.stage, done_at: iso, next_step: \(c\.stage === "done"/.test(src), "丸ごと置き換える前の書き方が残っている");
 });
 
 // ── 理由の無い dropped（12/23 の実物 #1433・#1432）と work_log の棚卸し ──

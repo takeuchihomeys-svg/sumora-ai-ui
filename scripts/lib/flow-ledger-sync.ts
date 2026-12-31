@@ -12,6 +12,23 @@ import { flowLedgerTitle, type FlowResult } from "./improve-flow-bottlenecks";
 export const FLOW_LEDGER_PREFIX = "改善の流れの詰まり: ";
 const CLOSED = new Set(["on", "done", "dropped"]);
 
+/** 頭の線の印（scripts/lib/close-line.ts の LINE_MARK と同じ字・試験で突き合わせる。close-line の import を持ち込まないため字で持つ） */
+export const FLOW_LINE_MARK = "【線】";
+/** 2026-12-31 統括役（作業員W2 の #1874 の見つけ「結びが next_step を毎朝丸ごと書き換える」と同じ型）: 緑で閉じる時の next_step。
+ *  前は「点検で緑に戻った（…）: 理由」の1行で丸ごと置き換え、調べた事・直した事の記録・直し済みの印・頭の【線】が消えていた
+ *  （12/31 の #2165 なら原因の行・sha・同じ型の4つの直しの注が閉じた朝に消える）。閉じた印の1行を、頭の【線】の行の下（線が無ければ頭）に足し、
+ *  前の字は1字も消さない（2000字で切るのは足す1行だけ）。 */
+export function closeNextStep(prev: string | null | undefined, stamp: string): string {
+  const line = stamp.slice(0, 2000);
+  const p = String(prev ?? "");
+  if (!p.trim()) return line;
+  if (p.startsWith(FLOW_LINE_MARK)) {
+    const i = p.indexOf("\n");
+    return i < 0 ? `${p}\n${line}` : `${p.slice(0, i + 1)}${line}\n${p.slice(i + 1)}`;
+  }
+  return `${line}\n${p}`;
+}
+
 export type FlowLedgerRow = { id: number; title: string; stage: string };
 export type FlowLedgerCreate = { flowId: string; title: string; must: string; next: string; why: string };
 export type FlowLedgerClose = { ledgerId: number; flowId: string | null; why: string; stage: "done" | "dropped" };

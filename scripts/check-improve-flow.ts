@@ -41,6 +41,7 @@ import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#
 import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg の読み1回・頁）
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
+import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
 import { intakeFloating } from "./lib/pillar-intake-run";
@@ -1458,8 +1459,17 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     }).select("id").single();
     if (!e && row) created.push({ id: Number((row as { id: number }).id), flowId: c.flowId });
   }
+  // 2026-12-31 統括役（W2 の #1874 の見つけと同じ型）: 閉じる時に前の next_step（調べた事・直した事・直し済みの印・頭の【線】）を消さない。
+  //   閉じた印の1行を足すだけ（closeNextStep）。前の字を読めない時は next_step に触らず段だけ閉じる（置き換えて消すより、印が無い方がまし）
+  const prevNext = new Map<number, string | null>();
+  let prevRead = false;
+  if (plan.close.length) {
+    const { data: pv, error: pe } = await sb.from("work_items").select("id, next_step").in("id", plan.close.map((c) => c.ledgerId));
+    if (!pe) { prevRead = true; for (const r of (pv ?? []) as Array<{ id: number; next_step: string | null }>) prevNext.set(Number(r.id), r.next_step); }
+  }
   for (const c of plan.close) {
-    const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, next_step: (c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`).slice(0, 2000) }).eq("id", c.ledgerId);
+    const stampText = c.stage === "done" ? `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${c.why}` : `閉じた理由: ${c.why}`;
+    const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, ...(prevRead ? { next_step: closeNextStep(prevNext.get(c.ledgerId), stampText) } : {}) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
   return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })) };
