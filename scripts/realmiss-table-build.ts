@@ -12,6 +12,8 @@
 // 使い方:
 //   下見（書かない）: npx tsx --env-file=.env.local scripts/realmiss-table-build.ts [--since=2026-12-02] [--until=2026-12-19] [--guards=100]
 //   足す:            … --apply
+//   毎朝の束（2027-01-01 統括役・#1428 ②・#2160）: … --roll --apply   窓を前の窓の翌日〜判定がそろった日（今日の3日前）にずらす・3日に足りなければ何もしない。
+//     守りの数は --guards が無ければ外れの問題の候補と同じ数（12/23 の決め＝外れ約106番＋合っていた番 約100番）。--since・--until と一緒に使わない
 //   型の字: --types=scripts/brain-exam/realmiss-types-1202-1219.json（見張りの id → 型の字・無い番は "-"）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,7 +21,7 @@ import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { addressNamesOf } from "../app/lib/text-mask-names";
-import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
+import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, rollWindowOf, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -29,10 +31,17 @@ const md = (day: string) => day.slice(5, 7) + day.slice(8, 10);
 export const TABLE_FILE = "scripts/brain-exam/realmiss-table.json";
 
 async function main() {
-  const since = arg("since", "2026-12-02"), until = arg("until", "2026-12-19");
+  // 2027-01-01 統括役（#1428 ②・#2182 ④・#2160）: --roll＝窓を前の窓の翌日〜判定がそろった日にずらす（決まりは realmiss-table.rollWindowOf・朝の束で回す）。
+  //   足す窓が無い（日が足りない・表が空）時は何もせずに終わる＝終わりの番号 0（朝の束を止めない）
+  if (flag("roll") && (arg("since") || arg("until"))) throw new Error("--roll と --since・--until は一緒に使わない（窓は前の窓から決める）");
+  const rolled = flag("roll") ? rollWindowOf(existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, { until?: unknown }> }).windows : null, new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)) : null;
+  if (rolled && rolled.since === null) { console.log(`■ --roll: ${"why" in rolled ? rolled.why : ""}`); return; }
+  const rw = rolled && rolled.since !== null && "until" in rolled ? rolled : null;
+  const since = rw ? rw.since : arg("since", "2026-12-02"), until = rw ? rw.until : arg("until", "2026-12-19");
+  if (rw) console.log(`■ --roll: 窓 ${since}〜${until}（前の窓の翌日〜判定がそろった日）`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new Error("--since・--until は YYYY-MM-DD（JST）");
   const windowKey = `${md(since)}-${md(until)}`;
-  const guardsN = Number(arg("guards", "100")) || 100;
+  const guardsArg = Number(arg("guards", "")) || 0;
   const typesFile = arg("types", `scripts/brain-exam/realmiss-types-${windowKey}.json`);
   // 型の字のファイル: types＝見張りの id → 型の字・read＝目で読んだ決め（drop は外す理由・type は読んで直した型の字）・tags＝目で読んで足す札
   //   2026-12-23 W2: read の accept＋kb＝竹内さんの決め（P1・KB の id 頭8字）で正解を上書き（スタッフの一手が決めと違う番・例 22252 は b13a287b の AIX:property_check_result）
@@ -96,6 +105,8 @@ async function main() {
   const ordered = [...missOut, ...pickGuards(guardCands, guardCands.length)];
   const asg = assignExisting(ordered.map((o) => { const r = rowsById.get(o.meta.watchId)!; return { watchId: r.id, conv: r.conversation_id, ats: [r.customer_turn_at, r.customer_last_at ?? r.customer_turn_at] }; }), spec, (s) => isMine(specById.get(s.id)));
   const allItems: Item[] = ordered.map((o, i) => ({ spec: o.spec, meta: o.meta, reuse: asg[i]?.id ?? null, mine: !!asg[i]?.mine }));
+  // 2027-01-01 統括役（#1428 ②）: --roll の守りの数は外れの問題の候補と同じ（--guards が無い時・少なくとも 5）。手で決める窓は今まで通り 100
+  const guardsN = guardsArg || (rw ? Math.max(missOut.length, 5) : 100);
   // 守りは場面ごとに回した順に全部並べ、作れた番が guardsN になるまで使う（申込の門などで作れない番の代わりを次から取る）。
   //   前に作った守り（この作りの id）を先に使う＝決まりを直して作り直しても守りの顔ぶれが動かない
   const guardOrderAll = allItems.filter((x) => x.meta.kind === "guard");

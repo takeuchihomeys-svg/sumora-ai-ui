@@ -459,3 +459,31 @@ export function tallyReasons(xs: ReadonlyArray<string>): Array<[string, number]>
   for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
   return [...m];
 }
+
+/** 2027-01-01 統括役（#1428 ②・#2182 ④・#2160）: 表の窓を毎朝ずらす（realmiss-table-build --roll）。
+ *  なぜ: 表を作る台本は窓を手で決める1回の作りで、12/02〜12/19 の1窓のまま、12/20〜12/31 の本物の外れ 63番が試験に0問だった
+ *  （#1428 ②「新しい候補を足すか」の統括役の決め待ち・流れの点検の赤 #2160 も 15時間動かなかった）＝外れ→問題が輪になっていなかった。
+ *  形（繰り返し）: 前の窓の until の翌日〜今日（JST）の settleDays+1 日前。見張りの判定（verdict）がそろうまで settleDays 日待つ
+ *  （12/30・12/31 は年末で判定の無い番が4つ残った＝判定前の番を窓に入れると、後で判定が付いても二度と表に入らない）。
+ *  分かれ道: 表に窓が無い（最初の窓は --since・--until で決める）・日が minDays に足りない → 足さない（理由を返す＝朝の束は何もせず次の朝に回す）。
+ *  読めない until（形の違う字・無い）は数えない */
+export const ROLL_SETTLE_DAYS = 2;
+export const ROLL_MIN_DAYS = 3;
+export type RollWindow = { since: string; until: string } | { since: null; why: string };
+const ROLL_DAY_MS = 86_400_000;
+const rollYmdOk = (s: unknown): s is string => {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const ms = Date.parse(`${s}T00:00:00Z`); // 月13・日40 は NaN（toISOString は投げる）＝読めない字
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
+};
+const rollYmdAdd = (s: string, days: number) => new Date(Date.parse(`${s}T00:00:00Z`) + days * ROLL_DAY_MS).toISOString().slice(0, 10);
+export function rollWindowOf(windows: Readonly<Record<string, { until?: unknown } | null | undefined>> | null | undefined, todayJst: string, o: { settleDays?: number; minDays?: number } = {}): RollWindow {
+  if (!rollYmdOk(todayJst)) return { since: null, why: `今日の日付が読めない（${todayJst}）` };
+  const settle = Math.max(0, Math.floor(o.settleDays ?? ROLL_SETTLE_DAYS)), minDays = Math.max(1, Math.floor(o.minDays ?? ROLL_MIN_DAYS));
+  const untils = Object.values(windows ?? {}).map((w) => w?.until).filter(rollYmdOk).sort();
+  if (!untils.length) return { since: null, why: "表に窓が無い（最初の窓は --since・--until で決める）" };
+  const since = rollYmdAdd(untils[untils.length - 1], 1), until = rollYmdAdd(todayJst, -(settle + 1));
+  const days = Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${since}T00:00:00Z`)) / ROLL_DAY_MS) + 1;
+  if (days < minDays) return { since: null, why: `足す窓なし: 前の窓の翌日 ${since}〜判定がそろった日 ${until} は ${Math.max(0, days)}日（${minDays}日に足りない）＝次の朝に回す` };
+  return { since, until };
+}
