@@ -124,6 +124,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   ESTIMATE_CHECK_FIRST_WIDE: "check_order", // #1523 確認＋見積の約束は物件確認を先に
   VIEWING_CHECK_OTHER_APPLICATION: "check_order", // #1432 他の方の申込が入っている部屋は案内の前に確認
   // ── 一手（返信か AIX か・組と順番・決め打ちの上書きを下げる＝ブレインに戻す）
+  RESULT_NOW_READY_LINE: "act", // #2142 竹内さんの決め e97d7467（12/16）すぐ結果 AIX か約束の返信かを管理会社の営業時間でも分ける（2026-12-31 統括役・#2066 の置けない6本）
   FIRST_CONTACT_READY_TWO_STAGE: "act", // #36 2段（返信→AIX）
   TWO_STAGE_STAMP_ACK: "act", // #97
   TWO_STAGE_SCREENING_NO_REWRITE: "act", // #98
@@ -169,6 +170,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // 2026-12-30 統括役（#2066・棚卸しの「置けない物 2」）: 12/30 に on→testing へ開き直した行は閉じていない行に戻る＝表に無いと置けない物に入る
   CHECK_PARTIAL_ACK_CLOSE: "act", // #1999 竹内さんの決め 216ef0bb・357b2fb6 の締め（都度確認＋引き続きピックアップ）の1行をブレインの材料に（書き手の側 unavailableAckClose も同じスイッチ）
   // ── 下流: 返信の書き手
+  APPEAL_POSITIVE_VIEWING_OPTIONAL: "writer", // #2008 竹内さんの決め 0a30aab7（12/28）前向きな返事の内覧の1文を必須から外す（appeal-timing の必須の1文＝書き手・最終チェックの内覧の点検も同じスイッチで外す）（2026-12-31 統括役）
   COMPOSE_PHRASE_CATALOG: "writer", // #195
   COMPOSE_PHRASE_CATALOG_V2: "writer", // #171
   COMPOSE_PLAN_ROWS_V2: "writer", // #271
@@ -224,6 +226,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   FC_VERIFY_KEEP_OTHERS: "check", // #1518
   H4_CELL_STRIP: "check", // #1514 本質に無い確認の約束を行ごとに消す（出口）
   // ── 下流: 物差しと試験
+  CONDUCTOR_INTAKE_DS_COMPARE: "next", // #2143 竹内さんの決め 75da346a（11/04）入口の統括の最初の読みを記録だけの間 5番に1番 DeepSeek でも読んで比べる＝比べの記録（入口の手そのものは CONDUCTOR_INTAKE の地図の行）（2026-12-31 統括役）
   LINE_WATCH_MONEY_SAME: "next", // #1575
   REPLY_MATCH_BURST_ROUTE: "next", // #1436
   SHADOW_SCORE_REPLY_ON: "next", // #1592
@@ -242,6 +245,10 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   CONDUCTOR_LESSONS_FROM_EXAM: "next", // #1661
   EXAM_FIT_LOOP_AUTO: "next", // #1721 (3) 当てはめの輪を係が晩の初めに積む（12/30 W2・既定 on・止める off）
   // ── 下流: 物件出しと拡張
+  // 2026-12-31 統括役（#2066 の置けない6本のうち3本・どれも #1923 の直しで見えた作ったまま off の竹内さんの決め）
+  RENT_MAX_MGMT_FLAG_STORE: "tool", // #2139 決め 8f6b32df（12/11）家賃の上限が管理費込みかの列に書く（読む側は RENT_MAX_MGMT_FLAG_READ）
+  INITIAL_COST_TOTAL: "tool", // #2140 決め e7e50939（12/11）初期費用の上限は全部足した合計で比べ AD の割引も引く
+  COND_CHANGE_UPDATE_14: "tool", // #2141 決め 300dd028（12/20）条件が変わったお客さんは更新日14日以内で検索する
   STAR_SENT_LIKE: "tool", // #379
   MOVE_IN_SET_AT_HISTORY: "tool", // #1533
   SEARCH_NEXT_STEP: "tool", // #1927
