@@ -99,7 +99,7 @@ import { preflightReachOf, preflightLines, readPriorLedger, preflightGate, prefl
 import { examNarrowOn, narrowProblems, baseMajorityOf } from "./lib/exam-narrow";
 import { roomOfWindows, roomGateMode, ROOM_MIN_OK, roomEffSceneOn, effScenesOf, ROOM_WINDOW_DAYS } from "./lib/exam-room";
 import { appReaders, examEnvFingerprintVsBase, readDotenvLocal } from "./lib/exam-env-fp";
-import { examRefusalOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob, isOpenaiNightJob, openaiNightJobOf, openaiCapMissing, examOpenaiNightCapUsd, type QueueJobLite } from "./lib/exam-cost-gate";
+import { examRefusalOf, examOutUsdOf, nightBudgetGate, nightAtMs, nightCapUsd, budgetUsdOf, partPlanUsd, actualRatioOf, nightBudgetGateRatio, nightActualGate, nightStartMs, nightJobOf, nightCapCmdOn, brainExamAllOpenai, cmdCapMissing, cmdJobPlanUsd, CMD_LINE_DEFAULT_USD, type NightJob, isOpenaiNightJob, openaiNightJobOf, openaiCapMissing, examOpenaiNightCapUsd, type QueueJobLite } from "./lib/exam-cost-gate";
 import { stagedOn, STAGE_OFF } from "../app/lib/switch-stage";
 import { aixFieldVerdictMode, aixFieldVerdict, compareAixFields, aixResultFilesOf, aixQfileOf, pickOffOn, type AixResultMeta, type AixResultRow } from "./lib/exam-aix-text-verdict"; // 2026-12-15 作業員W4（#868・既定 off）
 import type { AixQuestion } from "./lib/exam-aix-text";
@@ -1234,10 +1234,10 @@ function bisectJob(label: string): void {
 function summarize(out: string): { worse: number | null; better: number | null; pass: string | null; usd: string | null; usdOpenai: string | null } {
   const last = (re: RegExp) => { const ms = [...out.matchAll(re)]; return ms.length ? ms[ms.length - 1] : null; };
   const w = last(/悪くなった (\d+)/g), b = last(/良くなった (\d+)/g), p = last(/合格 前 (\d+) → 今 (\d+)/g);
-  const usd = [...out.matchAll(/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
   // 2026-12-25 作業員W2（#1680・竹内さんの決め 12/24 KB 061d883d）: 「DeepSeek・Jev 等」のうち OpenAI（llm-test-harness の「うち OpenAI N回 $Y」）。OpenAI の余りの内＝晩の上限（Claude と DeepSeek）とは別に数える
-  const oa = [...out.matchAll(/うち OpenAI \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
-  return { worse: w ? Number(w[1]) : null, better: b ? Number(b[1]) : null, pass: p ? `${p[1]}→${p[2]}` : null, usd: usd ? `$${usd.toFixed(3)}` : null, usdOpenai: oa ? `$${oa.toFixed(3)}` : null };
+  // 2026-12-31 作業員W2（台帳 #2037）: 費用の2つの読み（usd・usdOpenai）は exam-cost-gate.examOutUsdOf へ移した（前の2行と1字も同じ読み・試験 exam-cmd-usd-openai が前の形と比べる）＝cmd の係も同じ読みで結果に usdOpenai を書く
+  const cost = examOutUsdOf(out);
+  return { worse: w ? Number(w[1]) : null, better: b ? Number(b[1]) : null, pass: p ? `${p[1]}→${p[2]}` : null, usd: cost.usd, usdOpenai: cost.usdOpenai };
 }
 const resultsDirOf = (cwd: string) => join(cwd, "scripts", "brain-exam", "results");
 function readRows(f: string): RowLite[] {
@@ -2142,7 +2142,9 @@ async function runJob(j: ExamJob & { file: string }): Promise<void> {
       // 2026-12-15 作業員W4（台帳 #868・既定 off）: exam-aix-text の off と on を欄の有る無し（決まった計算・LLM なし）で比べる。shadow＝記録だけ・on＝判定の文に使う
       const aixField = codes.every((c) => c === 0) ? aixFieldVerdictOfRun(j, readFileSync(outFile).subarray(runStart).toString("utf8")) : null;
       if (aixField) { log(`  AIX の文の欄（${aixFieldVerdictMode()}）: ${aixField}`); if (aixFieldVerdictMode() === "on") verdict = `${aixField}（AIX の文・決まった計算）`; }
-      finish(j, { label: j.label, owner: j.owner, switch: j.switch, runner: "cmd", cmds: j.cmds, codes, usd: s.usd, verdict, ...(aixField ? { aixFieldVerdict: aixField } : {}), at: at() },
+      // 2026-12-31 作業員W2（台帳 #2037・統括役 12/31 08:44）: usd と同じ出所（summarize＝out.log の llm-test-harness の行・前の回の分も足す）から OpenAI の分（usdOpenai・使っていなければ null）も書く。
+      //   晩の上限（nightJobsForBudget の realPartUsd）は実の払いだけ・OpenAI の晩（openaiNightJobOf）は OpenAI の分だけを数える。欄の無い前の結果は今まで通り（試験 exam-cmd-usd-openai）
+      finish(j, { label: j.label, owner: j.owner, switch: j.switch, runner: "cmd", cmds: j.cmds, codes, usd: s.usd, usdOpenai: s.usdOpenai, verdict, ...(aixField ? { aixFieldVerdict: aixField } : {}), at: at() },
         `| ${at().slice(0, 16)} | ${j.switch} | ${j.owner} | ${j.label} | ${verdict} | - | - | ${s.usd ?? "?"} |`, `試験 ${j.label}: ${verdict}（${at().slice(5, 16).replace("T", " ")}Z）`);
       log(`  済み: ${j.label} → ${verdict}`);
       return;

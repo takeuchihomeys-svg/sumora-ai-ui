@@ -433,6 +433,16 @@ export function isOpenaiNightJob(j: QueueJobLite): boolean {
   if (runner === "cmd") return !j.readOnly && is("EXAM_BRAIN_PROVIDER");
   return false;
 }
+/**
+ * 2026-12-31 作業員W2（台帳 #2037・統括役 12/31 08:44）: 係の out.log（台本の出力・前の回の分も足す）から費用の2つを読む（純関数・exam-conductor.summarize から移した・読みは1字も同じ）。
+ *   usd＝llm-test-harness の終わりの行「DeepSeek・Jev 等 N回 $X」の合計（OpenAI も入る・Claude は入らない）・usdOpenai＝そのうち「うち OpenAI N回 $Y」の合計
+ *   （OpenAI を1回でも呼ぶと harness が必ず出す）。どちらも 0 は null。brain-exam の係も cmd の係も同じ読み＝cmd の結果にも usdOpenai を書く（前は usd だけ）
+ */
+export function examOutUsdOf(out: string): { usd: string | null; usdOpenai: string | null } {
+  const usd = [...out.matchAll(/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
+  const oa = [...out.matchAll(/うち OpenAI \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1])).reduce((a, x) => a + x, 0);
+  return { usd: usd ? `$${usd.toFixed(3)}` : null, usdOpenai: oa ? `$${oa.toFixed(3)}` : null };
+}
 const usdNum = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9.]/g, ""));
   return String(v ?? "").trim() !== "" && Number.isFinite(n) ? Math.max(0, n) : null;
