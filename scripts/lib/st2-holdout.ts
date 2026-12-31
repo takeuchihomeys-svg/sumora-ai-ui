@@ -286,7 +286,8 @@ export function holdoutCountLine(c: HoldoutCount): string {
 
 export type HoldoutFile = {
   version: string; builtAt: string; since: string; nearMs: number;
-  counts: { vecRows: number; cands: number; built: number; strict: number; thin16: number };
+  /** vecRows は本線の行の数。a3＝本線の外の行（追客・ほかの後・型の読めない行）の数（有る時だけ・2027-01-01 統括役 03:0x） */
+  counts: { vecRows: number; cands: number; built: number; strict: number; thin16: number; a3?: { followup: number; after_other: number; unknown: number } };
   dropped: Record<string, number>; skipped: Record<string, number>;
   /** 試験の問題 id → 地図のマス（金の回で #2002 ② を数える） */
   examCells: Record<string, { key: string; cell: string | null }>;

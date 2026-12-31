@@ -4,6 +4,8 @@
 //     窓の中の AIX の押しの種類・buildProblem（試験と同じ作り: 申込の門・申込の書類の手前で切る・伏せる・条件と台帳をその番の時点に巻き戻す）・伏せの確かめの表示名（出さない）。
 //     buildProblem は当時のブレインの記録と竹内さんの文も読むが、軽い形には入れない（prodBrain・staffText は捨てる・正解の符号だけ残す）。
 //   外す: 審査の事情の網に当たる問題（full-record-solve-screen と同じ口・DeepSeek に渡さない決め #2097）・伏せた後に個人の値が残る問題（realmiss と同じ problemPiiLeft）。
+//   本線だけ（2027-01-01 統括役 03:0x・scripts/lib/turn-row-kind.ts の分け）: 近さの表の A3 の行（追客・ほかの後・型の読めない行）は、
+//     候補にも試験の問題のマスの当てにも使わない。数だけ出す（1行目の後ろと置き場の counts.a3）
 //   出す: 数と場面・マスの名前だけ（会話の文・名前・会話 id は出さない）。--write の時だけ <exam-cache>/st2-holdout/holdout.json（伏せた問題・試験には足さない）
 //   夜だけ（JST 22時〜6時と 7:30〜9時＝朝の回 06:00〜07:30 と昼の重い読みの決まりを避ける）。空きのメモリ 1,000MB 以上の時に流す（人が確かめる）
 // 実行: npx tsx --env-file=.env.local scripts/st2-holdout-build.ts [--dry] [--max=N --out=<file>] [--conc=2] [--spec=scripts/brain-exam/spec.json] [--write]
@@ -14,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, TURN_ROW_SELECT, withoutTurn } from "./lib/turn-row-kind";
 import {
   HOLDOUT_DROP, HOLDOUT_SKIP, ST2_HOLDOUT_DIR, ST2_HOLDOUT_FILE, ST2_HOLDOUT_NEAR_MS, ST2_HOLDOUT_SINCE, ST2_HOLDOUT_VERSION,
   examCellsOf, examIndexOf, firstPartMatchesRoute, goldCodesOf, holdoutCandidatesOf, holdoutCellCounts, holdoutCountLine, holdoutSceneCounts, holdoutWindowOf, inThin16, nearExamOf, slimHoldoutProblem,
@@ -61,10 +64,15 @@ async function main() {
     .map((s) => ({ id: String(s.id ?? ""), conv: String(s.conv ?? ""), at: String(s.at ?? "") })).filter((s) => !!s.id && !!s.conv && !!s.at);
 
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  const rows = await fetchAllRows<HoldoutVecRow>((a, b) => sb.from("conductor_turn_vectors").select(VEC_COLS).eq("writer", "takeuchi").order("source_key").range(a, b) as never, { label: "conductor_turn_vectors" });
+  // 2027-01-01 W2（統括役 01/01 03:0x「ほかの読み手と同じ形にしてください。TURN_ROW_SELECT を select に足し、splitTurnRows(rows, (r) => r.turn) の main だけを使います（A3 は数だけ出力に出す）」）:
+  //   A3 の行（追客・ほかの後＝本線の外）が混ざると取っておく番の選びが変わる＝本線の行だけを使う（試験の問題のマスの当ても本線の行で）
+  const read = await fetchAllRows<HoldoutVecRow & { turn?: unknown }>((a, b) => sb.from("conductor_turn_vectors").select(`${VEC_COLS}, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("source_key").range(a, b) as never, { label: "conductor_turn_vectors" });
+  const vecSplit = splitTurnRows(read, (r) => r.turn);
+  const a3 = a3CountsOf(vecSplit);
+  const rows: HoldoutVecRow[] = vecSplit.main.map(withoutTurn);
   const { cands, dropped } = holdoutCandidatesOf(rows, exam, { isTest: isTestConversation });
   const strictN = cands.filter((c) => c.strict).length;
-  console.log(`取っておく番（#1639 ②・${ST2_HOLDOUT_VERSION}・LLM 0）: 試験の問題 ${exam.length}（会話 ${examIndexOf(exam).size}）・近さの表の竹内さんの行 ${rows.length}`);
+  console.log(`取っておく番（#1639 ②・${ST2_HOLDOUT_VERSION}・LLM 0）: 試験の問題 ${exam.length}（会話 ${examIndexOf(exam).size}）・近さの表の竹内さんの行 ${rows.length}${a3NoteOf(a3)}`);
   console.log(`  候補 ${cands.length}（会話ごと別 ${strictN}・試験の会話の中 ${cands.length - strictN}・薄い16マス ${cands.filter((c) => inThin16(c.cell)).length}）・外した ${line(dropped)}`);
   const byScene = tally(cands.map((c) => `${c.vecScene}${c.strict ? "（会話ごと別）" : ""}`));
   console.log(`  候補の場面（近さの表の場面）: ${line(byScene)}`);
@@ -154,7 +162,7 @@ async function main() {
   mkdirSync(dirname(out), { recursive: true });
   const file: HoldoutFile = {
     version: ST2_HOLDOUT_VERSION, builtAt: new Date().toISOString(), since: ST2_HOLDOUT_SINCE, nearMs: ST2_HOLDOUT_NEAR_MS,
-    counts: { vecRows: rows.length, cands: cands.length, built: built.length, strict: built.filter((p) => p.holdout.strict).length, thin16: thin.length },
+    counts: { vecRows: rows.length, cands: cands.length, built: built.length, strict: built.filter((p) => p.holdout.strict).length, thin16: thin.length, ...(a3TotalOf(a3) ? { a3 } : {}) },
     dropped, skipped, examCells, problems: built,
   };
   writeFileSync(out, JSON.stringify(file));

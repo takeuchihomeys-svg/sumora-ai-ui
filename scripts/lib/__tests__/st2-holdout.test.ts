@@ -181,6 +181,8 @@ console.log("\n作る台本の守り（scripts/st2-holdout-build.ts）");
 const src = readFileSync(join(__dirname, "..", "..", "st2-holdout-build.ts"), "utf8");
 const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/.*$/gm, "");
 t("近さの表から状況の文・的の文・判断書の中身を読まない", !/situation|focus|digest/.test(code) && /const VEC_COLS = "source_key, conversation_id, scene, turn_at, writer, actual, route_node, route_substate";/.test(src));
+// 2027-01-01 W2（統括役 01/01 03:0x）: 近さの表は本線の行だけで候補とマスの当てを作る（A3 の行は数だけ・turn-row-kind の分け）
+t("近さの表は本線の行だけ（A3 は数だけ1行目に出す）", code.includes("const rows: HoldoutVecRow[] = vecSplit.main.map(withoutTurn);") && code.includes("${a3NoteOf(a3)}") && code.indexOf("holdoutCandidatesOf(rows,") > code.indexOf("vecSplit.main.map(withoutTurn)"));
 t("夜だけ: 時刻の門は DB に触る前", code.indexOf("nightOk(new Date())") > 0 && code.indexOf("nightOk(new Date())") < code.indexOf("createClient(url"));
 t("問題は試験と同じ作り（brain-exam-add の buildProblem）", /await import\("\.\/brain-exam-add"\)/.test(code) && code.includes("await buildProblem("));
 const iSlim = code.indexOf("return slimHoldoutProblem(");
