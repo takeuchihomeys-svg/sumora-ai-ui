@@ -77,8 +77,13 @@ export function shadowScoreOf(r: ShadowCodesLite & { created_at: string }, turn:
 
 // 2026-12-06 作業員A（竹内さんの決め 12/06 21時台・BRAIN_SHADOW_PROVIDER）: 行に provider（claude＝本番の Claude の off と比べる・deepseek＝off と on の両方を DeepSeek で作り直す）。
 //   モデルの違いを差に混ぜないよう、数えは直しと provider の組ごと（provider の無い古い行は claude）
-export type ShadowProvider = "claude" | "deepseek";
-export const providerOfRow = (p: string | null | undefined): ShadowProvider => (String(p ?? "").trim().toLowerCase() === "deepseek" ? "deepseek" : "claude");
+// 2027-01-01 作業員W1（台帳 #2185・KB 1986c79e）: openai＝段上げの候補だけ off と on の両方を本番と同じ OpenAI の振り分けで作った行（BRAIN_SHADOW_OPENAI_STAGE_UP）。
+//   claude に混ぜない（朝の1行の言い方・Claude の確かめ・関所の provider ごとの数え）
+export type ShadowProvider = "claude" | "deepseek" | "openai";
+export const providerOfRow = (p: string | null | undefined): ShadowProvider => {
+  const s = String(p ?? "").trim().toLowerCase();
+  return s === "deepseek" ? "deepseek" : s === "openai" ? "openai" : "claude";
+};
 export type ShadowRunLite = { switch_name: string; differs: boolean | null; outcome: string | null; created_at: string; provider?: string | null; on_marks?: unknown };
 export type ShadowVerdict = { switch_name: string; provider: ShadowProvider; n: number; differs: number; closer: number; farther: number; same: number;
   verdict: "promote" | "stop" | "split" | "few"; why: string;
@@ -131,7 +136,7 @@ export function claudeConfirmPick(rows: ReadonlyArray<{ switch_name: string; pro
 /** 朝の段上げの1枚に出す1行（直し1つ・L2 が import する）。数・判定・Claude の確かめの状態 */
 export function shadowMorningLine(v: ShadowVerdict, check: string | null | undefined): string {
   const st = claudeConfirmStateOf(v, check);
-  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}・同じ ${v.same}）: ${v.why}`; // 2026-12-10 作業員D（統括役の決め）: 「同じ」の数も出す
+  const head = `- 影の比べ ${v.switch_name}（${v.provider === "deepseek" ? "DeepSeek で off と on" : v.provider === "openai" ? "本番と同じ OpenAI で off と on" : "本番の Claude の off と比べ"}・7日 ${v.n}番・違った ${v.differs}・同じ ${v.same}）: ${v.why}`; // 2026-12-10 作業員D（統括役の決め）: 「同じ」の数も出す
   const tail = st === "wait" ? "・**Claude の確かめ待ち**（段上げはまだ）"
     : st === "queued" ? "・Claude の確かめを積んだ（結果待ち・段上げはまだ）"
     : st === "pass" ? "・Claude の確かめ 通過（段上げしてよい）"
@@ -256,3 +261,76 @@ export function shadowFlipOf(off: readonly [string, string | null], on: readonly
 export const shadowDiffersOf = (offCode: string, onCode: string, offSplit: boolean): boolean | null => (offSplit ? null : offCode !== onCode);
 /** 1日の上限の見積もり: 下見の額の何倍か（今の形＝下見1＋off1＋on1＋足す対象 / 揺れの守り＝下見1＋off2＋on2＋足す対象ごとに2） */
 export const shadowRunsPerTurn = (extras: number, flip: boolean): number => (flip ? 5 + 2 * extras : 3 + extras);
+
+// ─── 2027-01-01 作業員W1（台帳 #2185・竹内さんの決め 1986c79e・統括役の OK 01/01 1時台）: 段上げの候補だけ本番と同じ OpenAI で off と on ─────────────
+//   BRAIN_SHADOW_OPENAI_STAGE_UP（段で読む・既定 off）。DeepSeek の下見で印の出た候補のうち、本番の表（rollout_overrides）で段が一部 on（yuma・pct:N＝
+//   試験から自動の on の pct:10 も入る）の1本だけ、off と on の両方を本番と同じ振り分け（今は OpenAI）で作って provider=openai の行に残す（DeepSeek の
+//   伏せ・包みの影の道は通らない＝本番のブレインがもう OpenAI に送っている物と同じ材料）。ほかの候補は今まで通り DeepSeek（その1本は DeepSeek に重ねない）。
+//   1日の上限は OpenAI だけ別に BRAIN_SHADOW_OPENAI_DAILY_USD（既定 2）＝DeepSeek の BRAIN_SHADOW_DAILY_USD（既定 3）とは別に数える。
+//   本番の振り分けが Claude に回す番では Claude を呼ばない（竹内さんが使ってよいと言ったのは OpenAI・Claude は月 $200 の別の枠）:
+//   その対は error「見送り: 本番の振り分けが Claude（名札）」の行で残し、朝の1行に「作った N・Claude 回りで見送り M」を出す（作った 0 で見送りが続けば 🔴）。
+//   ⚠ 選ぶのは DeepSeek の下見の印なので、DeepSeek の門（申込の書類・名前を伏せきれない会話）で止めた番・DeepSeek の上限の日は OpenAI の対も回らない（v1）
+export const SHADOW_OPENAI_SWITCH = "BRAIN_SHADOW_OPENAI_STAGE_UP";
+/** 段上げの候補の段か（純関数）: 一部 on（yuma・pct:N）。off（まだ）・all（もう全部 on＝影の候補にならない）・読めない段は外す */
+export const shadowStageUpStage = (s: { kind: string } | null | undefined): boolean => s?.kind === "yuma" || s?.kind === "pct";
+/** OpenAI の対に回す1つ（純関数）: 段上げの候補で下見の印の出た物から、pickShadowTargetsByMarks と同じ並び（印の名前のある候補を先に・候補の並びのまま）の先頭。無ければ null */
+export function pickShadowOpenaiTarget(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>, isStageUp: (name: string) => boolean): ShadowTarget | null {
+  const hit = candidates.filter((t) => isStageUp(t.switch_name) && shadowMarkedFor(t, marks));
+  return hit.find((t) => !!t.target_mark) ?? hit[0] ?? null;
+}
+/** 候補を OpenAI の対と DeepSeek に分ける（純関数）: on で、印の出た段上げの候補があり、止めた後（halted）・上限（budgetStop）でなければ
+ *  { oa: その1本, ds: 残りの候補（その1本を重ねない） }。ほかは { oa: null, ds: candidates（同じ配列＝DeepSeek の選び方は1字も変わらない） }。why は回さなかった訳（記録だけ） */
+export function shadowSplitOpenai(candidates: ReadonlyArray<ShadowTarget>, marks: ReadonlyArray<string>, o: { on: boolean; isStageUp: (name: string) => boolean; halted: string | null; budgetStop: boolean }): { oa: ShadowTarget | null; ds: ReadonlyArray<ShadowTarget>; why: string | null } {
+  if (!o.on) return { oa: null, ds: candidates, why: null };
+  const t = pickShadowOpenaiTarget(candidates, marks, o.isStageUp);
+  if (!t) return { oa: null, ds: candidates, why: null };
+  if (o.halted) return { oa: null, ds: candidates, why: `oa_halted: ${o.halted}`.slice(0, 200) };
+  if (o.budgetStop) return { oa: null, ds: candidates, why: "oa_daily_cap" };
+  return { oa: t, ds: candidates.filter((c) => c.switch_name !== t.switch_name), why: null };
+}
+/** 対1つの見積もり（今日の作った対がまだ無い時）: 本番のブレイン1回 約 $0.08（gpt-6.2-sol・12/31 の llm_usage_logs）× off と on ＋入口の統括・AIX の相談の口 */
+export const SHADOW_OPENAI_PAIR_EST_USD = 0.25;
+/** OpenAI の影の1日の上限（既定 $2・読めない値／0 は既定＝shadowBudgetStop と同じ読み） */
+export const shadowOpenaiDailyCap = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): number => Number(env.BRAIN_SHADOW_OPENAI_DAILY_USD ?? "") || 2;
+export type ShadowTodayRow = { switch_name: string; usd: number | string | null; provider?: string | null; error?: string | null };
+export type ShadowTodaySums = { usd: number; count: Map<string, number>; oaUsd: number; oaPairs: number; oaPairUsd: number };
+/** 今日の行の数え（純関数）: usd＝OpenAI の行を除いた額（DeepSeek の上限 $3 が読む＝OpenAI の行が無い日は今と同じ数）・count＝対象ごとの数（provider を問わない＝max_per_day は今と同じ意味）・
+ *  oaUsd＝OpenAI の行の額（見送り・失敗の行の分も入れる）・oaPairs／oaPairUsd＝作れた対（error 無し・額 0 より大）の数と額（次の対の見積もり） */
+export function shadowTodaySums(rows: ReadonlyArray<ShadowTodayRow>): ShadowTodaySums {
+  const count = new Map<string, number>(); let usd = 0, oaUsd = 0, oaPairs = 0, oaPairUsd = 0;
+  for (const r of rows) {
+    count.set(r.switch_name, (count.get(r.switch_name) ?? 0) + 1);
+    if (providerOfRow(r.provider) !== "openai") { usd += Number(r.usd ?? 0); continue; }
+    const u = Number(r.usd ?? 0) || 0;
+    oaUsd += u;
+    if (!r.error && u > 0) { oaPairs++; oaPairUsd += u; }
+  }
+  return { usd, count, oaUsd, oaPairs, oaPairUsd };
+}
+/** OpenAI の対の費用の関所（純関数）: 今日の OpenAI の影の額＋対1つの見積もり（今日の作れた対の平均・無ければ SHADOW_OPENAI_PAIR_EST_USD）が上限を超えるなら止める（その候補は DeepSeek に戻す） */
+export function shadowOpenaiBudgetStop(s: Pick<ShadowTodaySums, "oaUsd" | "oaPairs" | "oaPairUsd">, env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  const est = s.oaPairs > 0 ? s.oaPairUsd / s.oaPairs : SHADOW_OPENAI_PAIR_EST_USD;
+  return s.oaUsd + est > shadowOpenaiDailyCap(env);
+}
+/** 1本目（DeepSeek）の行の on_marks に足す印の頭: この番の段上げの候補を OpenAI の対に回した（oa_pair:<名>） */
+export const SHADOW_OA_PAIR_PREFIX = "oa_pair:";
+/** 見送りの行の error の頭（朝の1行が数える） */
+export const SHADOW_OA_SKIP_PREFIX = "見送り:";
+/** 見送りの行の error（純関数・200字まで）。why は記録の出口が残した「本番の振り分けが Claude（名札）」など */
+export const shadowOpenaiSkipError = (why: string): string => `${SHADOW_OA_SKIP_PREFIX} ${why}`.slice(0, 200);
+/** 朝の1行の窓（日）: この日数で作った 0・見送り 1以上なら 🔴（統括役「見送りが続いて作った数が 0 になれば、そこで赤」） */
+export const SHADOW_OA_RED_DAYS = 2;
+/** 朝の1行（純関数・L2 の段上げの1枚に足す）: provider=openai の行（error だけ読む）を、作った（error 無し）・Claude 回りで見送り（error が「見送り:」）・失敗（ほかの error）に分けて数える。
+ *  スイッチが off で行も無い時は null（朝の1枚は1字も変わらない）。on で行が無い時は 0 の1行（黙って0行にしない） */
+export function shadowOpenaiMorningLine(rows: ReadonlyArray<{ created_at: string; error?: string | null; provider?: string | null }>, nowMs: number, o: { on: boolean }, days: number = SHADOW_OA_RED_DAYS): string | null {
+  const since = nowMs - days * 86_400_000;
+  // provider を選んでいない行（読む所が provider=openai で絞った物）はそのまま・provider のある行は openai だけ（null＝古い Claude の行は入れない）
+  const xs = rows.filter((r) => (r.provider === undefined || providerOfRow(r.provider) === "openai") && Date.parse(r.created_at) >= since);
+  if (!o.on && !xs.length) return null;
+  const made = xs.filter((r) => !r.error).length;
+  const skipped = xs.filter((r) => String(r.error ?? "").startsWith(SHADOW_OA_SKIP_PREFIX)).length;
+  const failed = xs.length - made - skipped;
+  // 赤: 作った 0 で見送り（または失敗）が続いている＝OpenAI の対が回っていない（失敗だけの 0 も黙らせない）
+  const red = made === 0 && skipped + failed > 0;
+  return `- ${red ? "🔴 " : ""}影の比べ OpenAI の対（段上げの候補だけ・直近${days}日）: 作った ${made}・Claude 回りで見送り ${skipped}${failed ? `・失敗 ${failed}` : ""}${o.on ? "" : "（スイッチ off）"}${red ? `＝作った数が 0（${skipped ? "見送りが続いている・本番の振り分けを確かめる" : "失敗が続いている・error を確かめる"}）` : ""}`;
+}

@@ -20,11 +20,12 @@
 //   ⚠ LLM の揺れは残る（同じ入力でも答えが割れることがある）＝1番では決めず、直近7日の数で判定（shadowVerdictOf・直しと provider の組ごと）
 import { after } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
-import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShadowPreflightStop, type SwitchStageCtx, type BrainShadowCtx } from "@/app/lib/switch-stage";
+import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage, BrainShadowPreflightStop, type SwitchStageCtx, type BrainShadowCtx, type BrainShadowOaNote } from "@/app/lib/switch-stage";
+import { parseStage } from "@/app/lib/rollout";
 import { isTestOnlyConversation, YUMA_CONVERSATION_ID } from "@/app/lib/test-conversations";
 import { isPostApplyStatus, altProviderInstalledAnywhere, shadowDeepseekTarget, BRAIN_SHADOW_ACTION_SUFFIX } from "@/app/lib/llm-alt-provider";
 import { claudeUsageUsd, altUsageUsd } from "@/app/lib/llm-price";
-import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowSkipRowName, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, shadowMatchMarks, shadowRowMarksOf, pickStarvedExtra, type ShadowTarget, type ShadowMetaLite, type ShadowProvider } from "@/app/lib/brain-shadow";
+import { actionCodeOf, pickShadowTarget, shadowBudgetStop, shadowCandidates, pickShadowTargetByMarks, pickShadowTargetsByMarks, SHADOW_PER_TURN_MAX, SHADOW_NO_MARK_NAME, shadowSkipRowName, shadowOutMarksOf, shadowFlipOf, shadowDiffersOf, shadowRunsPerTurn, SHADOW_FLIP_PER_TURN_MAX, shadowMatchMarks, shadowRowMarksOf, pickStarvedExtra, shadowTodaySums, shadowStageUpStage, shadowSplitOpenai, shadowOpenaiBudgetStop, shadowOpenaiSkipError, SHADOW_OA_PAIR_PREFIX, type ShadowTarget, type ShadowMetaLite, type ShadowProvider, type ShadowTodayRow, type ShadowTodaySums } from "@/app/lib/brain-shadow";
 import { shadowConversationStopWhy, shadowPartyNames, shadowApplyDocsGate, shadowApplyDocsRowMark } from "@/app/lib/brain-shadow-pii";
 import { isKnownStation } from "@/app/lib/osaka-geo";
 import { readRowsUpTo } from "@/app/lib/read-all-rows";
@@ -45,10 +46,16 @@ export const shadowMarksFromOffOn = () => stagedOn("SHADOW_MARKS_FROM_OFF", proc
 export const shadowStarvedSlotOn = () => stagedOn("SHADOW_STARVED_SLOT", process.env, STAGE_OFF);
 // 2026-12-24 作業員W1（414dc9d4・既定 off）: 申込の書類の通がある会話を、門で止めずに出口で伏せてから回す（決まりは brain-shadow-pii.ts の shadowApplyDocsGate）
 export const shadowMaskApplyDocsOn = () => stagedOn("SHADOW_MASK_APPLY_DOCS", process.env, STAGE_OFF);
+// 2027-01-01 作業員W1（台帳 #2185・竹内さんの決め 1986c79e・統括役の OK 01/01 1時台・既定 off）: 段上げの候補（本番の表で一部 on）の1本だけ、off と on の両方を本番と同じ OpenAI で作る（決まりは brain-shadow.ts）
+export const brainShadowOpenaiStageUpOn = () => stagedOn("BRAIN_SHADOW_OPENAI_STAGE_UP", process.env, STAGE_OFF);
 const TOTAL_TIMEOUT_MS = 150_000;
 const TOTAL_TIMEOUT_DS_MS = 200_000;
 /** DeepSeek に1回も回らなかった時に止める（この入れ物＝実行の単位の間） */
 let dsHaltedWhy: string | null = null;
+/** 2027-01-01 W1（#2185）: OpenAI の対の額を数えられなかった時に止める（この入れ物の間・その候補は DeepSeek に戻す） */
+let oaHaltedWhy: string | null = null;
+/** OpenAI の対の2本が返ってから、使用量の記録（答えの写しを読んでから書く）を待つ時間 */
+const OA_USAGE_SETTLE_MS = 300;
 
 type AnalyzeArgs = [string, boolean, string | null, string | null, string, Record<string, unknown> | undefined];
 const jstDayStartIso = () => { const j = new Date(Date.now() + 9 * 3600e3); return new Date(Date.UTC(j.getUTCFullYear(), j.getUTCMonth(), j.getUTCDate()) - 9 * 3600e3).toISOString(); };
@@ -63,11 +70,10 @@ export function scheduleBrainShadow(o: { conversationId: string; convStatus: str
   } catch { /* 影は本番を止めない */ }
 }
 
-async function todayState(): Promise<{ usd: number; count: Map<string, number> }> {
-  const { data } = await supabase.from("shadow_brain_runs").select("switch_name, usd").gte("created_at", jstDayStartIso()).limit(2000);
-  const count = new Map<string, number>(); let usd = 0;
-  for (const r of (data ?? []) as Array<{ switch_name: string; usd: number | string | null }>) { usd += Number(r.usd ?? 0); count.set(r.switch_name, (count.get(r.switch_name) ?? 0) + 1); }
-  return { usd, count };
+// 2027-01-01 W1（#2185）: 数えは brain-shadow.ts の shadowTodaySums（usd＝OpenAI の行を除いた額＝DeepSeek の上限が読む・OpenAI の行が無い日は今と同じ数）
+async function todayState(): Promise<ShadowTodaySums> {
+  const { data } = await supabase.from("shadow_brain_runs").select("switch_name, usd, provider, error").gte("created_at", jstDayStartIso()).limit(2000);
+  return shadowTodaySums((data ?? []) as ShadowTodayRow[]);
 }
 /** 直近7日の対象ごとの回数（error の無い行だけ・SHADOW_STARVED_SLOT の時だけ読む・7日で数百行＝軽い）。
  *  2026-12-24 W1（1,000行切れの関所・KB 4dfe36db）: .limit(5000) は PostgREST の max-rows で 1,000行に静かに切れる＝頁で読む（.order("id").range・5,000行まで） */
@@ -115,6 +121,12 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
   const ctxOf = (shadow: BrainShadowCtx, stage: "all" | "off" = "all", swName?: string): SwitchStageCtx => ({ ...base, overrides: withStage(stage, swName), shadow } as SwitchStageCtx);
   const multiTarget = multi && ds && runWithSwitchStage(base, () => brainShadowMultiTargetOn());
   const flipGuard = ds && runWithSwitchStage(base, () => brainShadowFlipGuardOn());
+  // 2027-01-01 W1（#2185・既定 off）: DeepSeek の影（multi の時だけ）で、段上げの候補の1本を本番と同じ OpenAI の対に回す（行は finally で一緒に書く）
+  const oaOn = !!multi && ds && runWithSwitchStage(base, () => brainShadowOpenaiStageUpOn());
+  /** 段上げの候補か: 本番の表（rollout_overrides）のその名の段が一部 on（yuma・pct:N＝自動の on の pct:10 も入る） */
+  const isStageUp = (name: string) => shadowStageUpStage(parseStage(base.overrides.find((r) => r.switch_name === name)?.stage));
+  let oaP: Promise<Record<string, unknown>> | null = null;
+  let oaWhy: string | null = null;
   // 2つ目以降の対象（on だけ別に回す）。行は finally で1行ずつ書く
   let extras: ShadowTarget[] = [];
   const extraRows: Array<Record<string, unknown>> = [];
@@ -140,6 +152,44 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
   let names: string[] = [];
   let applyDocsMasked = false; // SHADOW_MASK_APPLY_DOCS で門を通した番（行に印を付ける）
   const shadowOf = (preflight: boolean): BrainShadowCtx => { const c: BrainShadowCtx = { readOnly: true, preflight, provider: ds ? "deepseek" : null, names }; notes.push(c); return c; };
+  // 2027-01-01 作業員W1（台帳 #2185・BRAIN_SHADOW_OPENAI_STAGE_UP 既定 off）: 段上げの候補の1本を、off と on の両方とも本番と同じ振り分け（OpenAI）で作る（決まりは brain-shadow.ts）。
+  //   入れ物は provider "openai"（包みの DeepSeek の影の道を通らない・名前の伏せも当てない＝本番のブレインがもう OpenAI に送っている材料と同じ）・readOnly（DB に書かない）。
+  //   Claude に出ようとした呼び出しは記録の出口（llm-usage-recorder）が送らずに止め、残りは包み（llm-alt-provider）が送らない＝この対は「見送り:」の行（Claude は呼ばない）。
+  //   額は記録の出口が数えた note.usd（名札 ":bshadow"）。記録が1回も届かない・額が 0 の対は数えられない恐れ＝この入れ物の間 OpenAI の対を止める（DeepSeek の ds_not_routed と同じ形）
+  const runOaPair = async (t: ShadowTarget, marksOfRow: string[]): Promise<Record<string, unknown>> => {
+    const t1 = Date.now();
+    const note: BrainShadowOaNote = { usd: 0, calls: 0, claudeSkip: null };
+    const r: Record<string, unknown> = { conversation_id: o.conversationId, analyzed_msg_ts: prodOff?.analyzed_msg_ts ?? null, switch_name: t.switch_name, provider: "openai", marked: true, on_marks: marksOfRow };
+    try {
+      if (!altProviderInstalledAnywhere()) { r.error = shadowOpenaiSkipError("包みが無い（本番の振り分けが Claude）"); return r; }
+      const runOa = (stage: "all" | "off") => deadline(runWithSwitchStage(ctxOf({ readOnly: true, preflight: false, provider: "openai", oa: note }, stage, t.switch_name), () => analyzeConversation(conv, urgent, status, pcId, source, shadowOpts))) as Promise<ShadowMetaLite>;
+      const [onR, offR] = await Promise.allSettled([runOa("all"), runOa("off")]);
+      // 読み切りの形の使用量は、包みが答えの写しを読んでから書く（llm-alt-provider の clone().json().then）＝少し待ってから数と額を読む（影の裏の待ちだけ・本番は待たない）
+      await new Promise((res) => setTimeout(res, OA_USAGE_SETTLE_MS));
+      // ブレインが止めた呼び出しの失敗を握って既定の答えを返すことがある＝見送りが決まった対は答えを見ない
+      if (note.claudeSkip) { r.error = shadowOpenaiSkipError(note.claudeSkip); return r; }
+      const bad = [onR, offR].find((x): x is PromiseRejectedResult => x.status === "rejected");
+      if (bad) { r.error = (bad.reason instanceof Error ? bad.reason.message : String(bad.reason)).slice(0, 200); return r; }
+      if (!note.calls || !(note.usd > 0)) {
+        oaHaltedWhy = note.calls ? "OpenAI の対の額が 0（値段の表に無いモデルの恐れ）" : "OpenAI の対で使用量の記録が1回も届かなかった（額を数えられない恐れ）";
+        r.error = note.calls ? "oa_unpriced" : "oa_no_usage";
+        console.warn(JSON.stringify({ tag: "brain-shadow:oa-halted", conv: o.conversationId.slice(0, 8), why: oaHaltedWhy }));
+        return r;
+      }
+      const on = (onR as PromiseFulfilledResult<ShadowMetaLite>).value, off = (offR as PromiseFulfilledResult<ShadowMetaLite>).value;
+      r.off_action = String(off?.action ?? "") || null; r.off_reply_mode = String(off?.reply_mode ?? "") || null;
+      r.off_check_pattern = String((off as { check_pattern?: unknown })?.check_pattern ?? "") || null;
+      r.on_action = String(on?.action ?? "") || null; r.on_reply_mode = String(on?.reply_mode ?? "") || null;
+      r.on_check_pattern = String((on as { check_pattern?: unknown })?.check_pattern ?? "") || null;
+      r.differs = shadowDiffersOf(actionCodeOf(off), actionCodeOf(on), false);
+      r.on_marks = shadowOutMarksOf(marksOfRow, on as never, off as never);
+    } catch (e) {
+      r.error = note.claudeSkip ? shadowOpenaiSkipError(note.claudeSkip) : (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    } finally {
+      r.usd = Math.round(note.usd * 1e5) / 1e5; r.ms = Date.now() - t1;
+    }
+    return r;
+  };
   try {
     if (ds) {
       // DeepSeek の影を回してよいか（包み・鍵・止めた後・会話の書類）
@@ -179,13 +229,23 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     const rowMarks = shadowRowMarksOf(marks, hitMarks);
     row.on_marks = rowMarks;
     if (multi) {
+      // 2027-01-01 W1（#2185・既定 off）: 段上げの候補で印の出た1本は本番と同じ OpenAI の対へ（別の行・別の上限 $2）＝その1本は DeepSeek に重ねない。
+      //   止めた後・上限の時は今まで通り DeepSeek の候補に残す。off の時は dsCands が candidates そのもの＝下の選び方は1字も変わらない
+      const oaSplit = shadowSplitOpenai(candidates, hitMarks, { on: oaOn, isStageUp, halted: oaHaltedWhy, budgetStop: oaOn && shadowOpenaiBudgetStop(st) });
+      const dsCands = oaSplit.ds;
+      oaWhy = oaSplit.why;
+      if (oaSplit.oa) {
+        oaP = runOaPair(oaSplit.oa, rowMarks);
+        // 1本目の行にも印（ほかに印の出た候補が無く SHADOW_NO_MARK_NAME の行のままになっても「印はあったが OpenAI の対に回した」と読める）
+        row.on_marks = [...rowMarks, `${SHADOW_OA_PAIR_PREFIX}${oaSplit.oa.switch_name}`];
+      }
       // 印の出た候補が無い番は SHADOW_NO_MARK_NAME の行のまま（どの対象の1日の上限も使わない・下見の費用だけ残す）
-      const picked = pickShadowTargetByMarks(candidates, hitMarks);
+      const picked = pickShadowTargetByMarks(dsCands, hitMarks);
       if (!picked) { row.marked = false; return; }
       target = picked; row.switch_name = picked.switch_name; row.marked = true;
       if (multiTarget) {
-        extras = pickShadowTargetsByMarks(candidates, hitMarks, flipGuard ? SHADOW_FLIP_PER_TURN_MAX : SHADOW_PER_TURN_MAX).filter((t) => t.switch_name !== picked.switch_name);
-        if (runWithSwitchStage(base, () => shadowStarvedSlotOn())) { const sv = pickStarvedExtra(candidates, hitMarks, [picked, ...extras], await recentRunCounts()); if (sv) extras = [...extras, sv]; }
+        extras = pickShadowTargetsByMarks(dsCands, hitMarks, flipGuard ? SHADOW_FLIP_PER_TURN_MAX : SHADOW_PER_TURN_MAX).filter((t) => t.switch_name !== picked.switch_name);
+        if (runWithSwitchStage(base, () => shadowStarvedSlotOn())) { const sv = pickStarvedExtra(dsCands, hitMarks, [picked, ...extras], await recentRunCounts()); if (sv) extras = [...extras, sv]; }
         // 1日の上限: 今日の額＋下見＋（off と on の2本＋足す on）を下見の額で見積もって、超えるなら足さない
         const preUsd = pre.ds?.usd ?? 0;
         while (extras.length && shadowBudgetStop(st.usd + preUsd * shadowRunsPerTurn(extras.length, flipGuard))) extras = extras.slice(0, -1);
@@ -270,8 +330,12 @@ async function runBrainShadow(o: { conversationId: string; convStatus: string | 
     // SHADOW_MASK_APPLY_DOCS で門を通した番: 回せた行は on_marks に印・伏せきれず止めた行は error を ds_mask_stop: に言い直す（off の時は1字も変えない）
     Object.assign(row, shadowApplyDocsRowMark(row, applyDocsMasked));
     const extraOut: Array<Record<string, unknown>> = row.error ? [] : extraRows.map((er) => { const { __onMeta: _m, __onMeta2: _m2, ...rest } = er; void _m; void _m2; return shadowApplyDocsRowMark<Record<string, unknown>>({ ...rest, ms: row.ms }, applyDocsMasked); });
-    const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut]);
+    // 2027-01-01 W1（#2185）: OpenAI の対の行（off を共有しない＝1本目が比べられなかった番でも書く・伏せの印は付けない＝DeepSeek の伏せを通っていない）
+    let oaRow: Record<string, unknown> | null = null;
+    if (oaP) { try { oaRow = await oaP; } catch { oaRow = null; } }
+    const { error } = await supabase.from("shadow_brain_runs").insert([row, ...extraOut, ...(oaRow ? [oaRow] : [])]);
     if (error) console.warn("[brain-shadow] 記録に失敗:", error.message);
-    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, flip: flipGuard || undefined, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null }));
+    console.log(JSON.stringify({ tag: "brain-shadow", conv: o.conversationId.slice(0, 8), sw: row.switch_name, multi: multi ? candidates.length : undefined, extra: extraOut.length ? extraOut.map((r) => r.switch_name) : undefined, provider, flip: flipGuard || undefined, marked: row.marked ?? false, differs: row.differs ?? null, usd: row.usd, ms: row.ms, error: row.error ?? null, action_suffix: ds ? BRAIN_SHADOW_ACTION_SUFFIX : null,
+      oa: oaRow ? { sw: oaRow.switch_name, differs: oaRow.differs ?? null, usd: oaRow.usd, ms: oaRow.ms, error: oaRow.error ?? null } : (oaWhy ?? undefined) }));
   }
 }
