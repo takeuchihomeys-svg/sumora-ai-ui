@@ -8020,7 +8020,11 @@ async function _manualBulkRun(o) {
         // ★ 2.8.368: 結果ページが残っている間は API を「いま」にしない（リセット未把握の穴）
         try {
           var _dirtyApiPub = false;
-          try { if (_bulkSite === "realnetpro") _dirtyApiPub = await _realproResultsStillOnPage(); } catch (_) { _dirtyApiPub = false; }
+          // ★ 2.8.392: 前客のリセットが押して空を確認済み（_prevResetOk）ならページは確実に空。
+          //   URL／フォームで「結果が残る」と再判定せず、押した把握（イベントの印）を正本にして API 読み直しへ進む。
+          if (!_prevResetOk) {
+            try { if (_bulkSite === "realnetpro") _dirtyApiPub = await _realproResultsStillOnPage(); } catch (_) { _dirtyApiPub = false; }
+          }
           if (_dirtyApiPub && !(_bi === _startIndex && !_resume)) {
             await _publishResetBeforeApiGrasp(_bc, _bi + 1, _bulkTargets.length, _bulkNames[_bi + 1] || "", _bulkTargets[_bi + 1] && _bulkTargets[_bi + 1].id != null ? String(_bulkTargets[_bi + 1].id) : "", _bulkNames);
           } else {
@@ -8038,7 +8042,8 @@ async function _manualBulkRun(o) {
           }
       } catch (_) {}
       // ★ 2.8.376: 2人目以降で結果ページが残っている間は API を読まない（いまだけリセットにして読みに行く穴）
-      if (_bulkSite === "realnetpro" && !(_bi === _startIndex && !_resume)) {
+      // ★ 2.8.392: 前客のリセットが押して空を確認済み（_prevResetOk）ならページは確実に空。ここで再判定して止めない
+      if (_bulkSite === "realnetpro" && !(_bi === _startIndex && !_resume) && !_prevResetOk) {
         var _dirtyBeforeFetch = false;
         try { _dirtyBeforeFetch = await _realproResultsStillOnPage(); } catch (_) { _dirtyBeforeFetch = true; }
         if (_dirtyBeforeFetch) {
@@ -8202,6 +8207,7 @@ async function _manualBulkRun(o) {
          *   ⚠ ページ側の「外す」安全網（leftover 判定）は残る。ここは「リセットを押す回数を減らす」だけ。
          */
         var _skipPreFill = "";
+        var _skipPreFillResetOk = false; // ★ 2.8.395: 押した把握（リセット空確認済み）で見送る印。URL の display=building で取消さない
         try {
           if (_bi === _startIndex && !_resume) {
             _skipPreFill = "この一括の最初の客はリセットしない";
@@ -8211,18 +8217,22 @@ async function _manualBulkRun(o) {
             try { if (_prevT0 && _prevT0.id != null) _prevOkFill = await _thisCidResetOk(String(_prevT0.id)); } catch (_) { _prevOkFill = false; }
             if (_prevOkFill) {
               _skipPreFill = "前客のリセットが空と確かめ済み（そのまま入れる）";
+              _skipPreFillResetOk = true;
             }
           }
           if (!_skipPreFill && _bc && _bc.id != null) {
             var _thisOkFill = false;
             try { _thisOkFill = await _thisCidResetOk(String(_bc.id)); } catch (_) { _thisOkFill = false; }
-            if (_thisOkFill) _skipPreFill = "この客のリセットが空と確かめ済み（第2希望もそのまま入れる）";
+            if (_thisOkFill) { _skipPreFill = "この客のリセットが空と確かめ済み（第2希望もそのまま入れる）"; _skipPreFillResetOk = true; }
           }
         } catch (_) { _skipPreFill = ""; }
         // ★ 2.8.337→2.8.392: 前客リセット済みの「押した把握」を正本にする。URL（method=estate）は空フォームと結果ページで
         //   同じ文字列なので、method=estate だけで「見送り取消（リセット必須）」にしない。建物詳細（display=building）だけ
         //   検索フォームに戻す必要があるので取消す（松山→金太郎で空フォームをまたリセットした原因）。
-        if (_skipPreFill) {
+        // ★ 2.8.395: ただし display=building はリセットで空にした後も URL に残る（stale）。押した把握（リセット空確認済み）で
+        //   見送る時は、URL の display=building で取消さない（優海の再リセット・「リセット2回」の原因）。
+        //   「この一括の最初の客はリセットしない」だけは、前回の残り（建物詳細のまま）を直す必要があるので従来どおり取消す。
+        if (_skipPreFill && !_skipPreFillResetOk) {
           try {
             var _tabsForce = await chrome.tabs.query({ url: ["https://www.realnetpro.com/*", "https://realnetpro.com/*"] });
             var _tabForce = _pickRealproResetTab(_tabsForce, null);
@@ -15457,7 +15467,13 @@ async function _scrapeAndSendRealpro(fillDonePromise, customerId, customerName, 
             var _namesPrev = (_gPrev && Array.isArray(_gPrev.names) && _gPrev.names.length) ? _gPrev.names : [];
             var _nextNext = (_namesPrev[_nextIdx] || "").slice(0, 20);
             var _dirtyHandoff = false;
-            try { _dirtyHandoff = await _realproResultsStillOnPage(); } catch (_) { _dirtyHandoff = false; }
+            // ★ 2.8.394 竹内さん「リセット押したら把握して、次はもう次のお客さんのAPIを入れる」:
+            //   この客のリセットが押して空を確認済み（_resetCleared）ならページは確実に空。
+            //   URL／フォームで「結果が残る」と再判定せず、押した把握（イベントの印）を正本にして次客を「条件をAPIから読み直している最中」へ直結する。
+            //   （旧はリセット済みでも再判定し、次客の把握を「リセットを押す最中」に戻して再リセットに見せていた＝連携が弱い正体）
+            if (!_resetCleared) {
+              try { _dirtyHandoff = await _realproResultsStillOnPage(); } catch (_) { _dirtyHandoff = false; }
+            }
             if (_dirtyHandoff) {
               await _publishBulkGrasp({
                 total: _tot,

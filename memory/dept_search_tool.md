@@ -4,6 +4,34 @@
 
 ---
 
+---
+
+## 2026-12-31 拡張 2.8.395（リセット後も残る display=building で前客リセット済みの見送りを取消さない）
+- **症状**: 松原（masaya）送付後リセットで空確認済みなのに、次客（優海）の開始時にまたリセットが押され「無駄にリセット2回」。竹内さん「1回リセット押したって把握してるんやから、そのまま次のお客さんの条件を入れる。2人目以降はリセットをもう1回押す必要ない。把握と次の連携を深く直す」。
+- **根本原因**: 本番DB（#1810）で確認。`_prevResetOk`（前客リセット空確認済み）は正しく「見送り（そのまま入れる）」と判断していたのに、URL に `display=building` が残っているため「見送り取消=建物詳細のまま→リセット必須」が発動してリセットを押していた。**`display=building` はリセットで空にした後も URL に残る stale な値**なのに、見送り取消が「押した把握（前客リセット済み）」まで取消していた（2.8.392 で `method=estate` は読むよう直したが、`display=building` は従来どおり取消す、が誤りだった）。
+- **直し**: `_manualBulkRun` の入力前見送り（`_skipPreFill`）に「押した把握で見送る印」（`_skipPreFillResetOk`）を持たせ、見送り取消は「この一括の最初の客はリセットしない（前回の残りを直す必要がある）」だけに限定。前客リセット空確認済み・この客（第2希望）リセット済みの見送りは `display=building` で取消さない。
+- **試験**: `tests/chrome-extension/reset-skip-stale-building-v28395.test.js`（全緑）。`ext-reflect-bottlenecks.ts` に `reset_skip_stale_building`（must＋auditBad）を追加、`ext-latest-improve-verify.ts` に登録。`npx tsc --noEmit` 0エラー。既存 `reset-grasp-authoritative-v28392.test.js` も緑。
+- **版**: 5か所とも 2.8.395 に統一。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「次客に移ってもリセット確認できてない／リセット2回が出ない」を確かめる）。
+
+## 2026-12-31 拡張 2.8.394（送付後ハンドオフの把握もリセット済みなら「次の客のAPI」へ直結）
+- **症状**: 竹内さん「リセットを押したらそれで把握は済んでる。次はもう今のところに次のお客さん（松山→宮城）のAPI（拡張の条件入力）を入れるってことに連携せなあかん。把握の部分がリセットのままになってるから、2回目以降はリセットを2回押してしまう。連携が弱い」。
+- **根本原因**: 送付完了後のハンドオフ（`_scrapeAndSendRealpro` 内の次客把握）で、**この客のリセットが空確認済み（`_resetCleared`）なのに** `_realproResultsStillOnPage()` を無条件に呼び、結果が残っていると次客の「いま」を「リセットを押す最中」に戻していた。`_manualBulkRun` 内の5か所は 2.8.392/393 で `_prevResetOk` を正本にしたが、**ハンドオフの1か所が素通し**のまま残っていた（9か所の呼び出しのうち最後の未ゲート）。
+- **直し**: ハンドオフの `_dirtyHandoff` を `if (!_resetCleared)` でゲート。空確認済みなら再判定せず、次客を「条件をAPIから読み直している最中／つぎ＝条件を1つずつ入れる」へ直結する（押した把握＝イベントの印を正本）。
+- **試験**: `tests/chrome-extension/reset-grasp-authoritative-v28392.test.js` に1検証を追加（`_dirtyHandoff` が `_resetCleared` で読まれない）。`ext-reflect-bottlenecks.ts` の `reset_grasp_authoritative` の `must` にも同正規表現を追加。`npx tsc --noEmit` 0エラー・関連試験（bulk-handoff-reset-repeat-v28385・bulk-tier-link-v28389）緑。
+- **版**: 5か所とも 2.8.394 に統一。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない。
+
+## 2026-12-30 拡張 2.8.393（リセット把握→次客への連携の残り2か所を塞ぐ）
+- **症状**: 前客（優海）のリセット・空確認は済み、把握は「リセット押した」と出ているのに、次客（masaya）に移った瞬間にまた「リセットを押す最中／リセット確認できず停止」になる。竹内さん「リセット押したって把握したんやったら、そこ（把握）と次のお客さんの拡張（API条件入力）をリンクせなあかん。順番をちゃんと理解して、リセットで詰まらなくする。把握を強化する」。
+- **根本原因**: 2.8.392 の「押した把握（`_prevResetOk`）を正本にする」が**4か所のうち2か所だけ**にしか効いていなかった。`_dirtyBeforeApi`（API前）と `_dirtyAfterReset`（リセット後再判定）は `_prevResetOk` で飛ばすようになっていたが、次の2か所が素通しのまま `_realproResultsStillOnPage()` を呼び、結果ページが残っていると再判定して「リセット」に戻していた:
+  1. `_dirtyApiPub`（API直前に「いま」を出す判定・background.js 旧8023行）→ 「リセットを押す最中」を発行し直す
+  2. `_dirtyBeforeFetch`（API読み直し前の停止判定・background.js 旧8043行）→ 「リセット確認できず停止」で `_resetStopNotify` して break
+- **直し**: この2か所も `_prevResetOk`（前客リセット済み＝ページは確実に空）があれば `_realproResultsStillOnPage()` を読まず、次客の「いま＝条件をAPIから読み直している最中／つぎ＝条件を1つずつ入れる」へ直接進む。
+- **試験**: `tests/chrome-extension/reset-grasp-authoritative-v28392.test.js` に2検証を追加（`_dirtyApiPub`・`_dirtyBeforeFetch` が押した把握で読まれないこと）。関連試験 `reset-before-api-dirty-page-v28368`・`bulk-tier-link-v28389`・`bulk-handoff-reset-repeat-v28385` も緑。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.393 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「次客に移ってもリセット確認できてないが出ない」を確かめる）。
+
 ## 2026-12-30 拡張 2.8.392（リセット2回の根本原因を修正）
 - **症状**: 客A検索→送付後リセット（1回目）→次客Bへ移るはずが、もう一度リセット（2回目）が走り、リセット後の空確認が何回も繰り返された。
 - **根本原因**: 2.8.337 の URL チェック（`method=estate|display=building`）が、リセット成功後も URL が `method=estate`（物件一覧）のまま残るのに、それを「検索結果が残っている」と誤判定して「見送り取消→リセット必須」に戻していた。

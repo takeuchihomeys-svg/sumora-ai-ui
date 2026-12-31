@@ -27,6 +27,7 @@ const LAYER_ORDER: readonly DeepLayerId[] = DEEP_CAUSE_LAYERS.map((l) => l.id);
 export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> = {
   reset_empty_building: "before_press",
   reset_empty_hidden_form: "before_press",
+  reset_skip_stale_building: "before_press",
   reset_press_visAge: "during_press",
   reset_press_wait_frame: "during_press",
   press_sum_pinned: "during_press",
@@ -68,6 +69,7 @@ export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> =
   site_press_human_cursor: "during_press",
   // ★ 2.8.368: 結果ページ残りで API 把握が先に出るのは次客への橋（リセット押す前）
   reset_before_api_dirty_page: "handoff_next",
+  reset_grasp_authoritative: "handoff_next",
   // ★ 2.8.369: 0件・最終頁のあと把握が物件取得／次客切替に戻るのは次客への橋
   zero_lastpage_grasp_lock: "handoff_next",
   // ★ 2.8.370: タイムアウト後にリセット未押しのまま kick が次客へ進むのは次客への橋
@@ -103,6 +105,7 @@ export const BOTTLENECK_LAYER: Readonly<Record<string, DeepLayerId | "other">> =
   bulk_tier2_after_not_again: "handoff_next",
   bulk_tier_done_grasp: "handoff_next",
   bulk_tier_link_individual: "handoff_next",
+  batch_timeout_count_unknown: "handoff_next",
   bulk_handoff_reset_repeat: "handoff_next",
 };
 

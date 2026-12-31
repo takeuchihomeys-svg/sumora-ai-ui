@@ -55,7 +55,7 @@ var map = read("app/lib/loop-flow-map.ts");
 var dl = read("chrome-extension/bulk-dl.js");
 check("visAge／reset_press_hidden", /Math\.round\(visAge \/ 1000\)/.test(ps) && /reset_press_hidden/.test(ps));
 check("reset_press_wait 枠", /_bulkWaitShow\("reset_press_wait"/.test(bg) && /reset_press_wait/.test(map) && /reset_press_wait/.test(dl));
-check("建物ページは空とみなさない", /建物・物件ページのまま→空とみなさずリセットを押す/.test(bg));
+check("建物ページは空とみなさない", /建物詳細のまま→空とみなさずリセットを押す/.test(bg));
 check("hidden／not_search_form", /why: "tab_hidden"/.test(bg) && /why: "not_search_form"/.test(bg));
 check("empty_check 20〜30秒", /_verifyMs = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/.test(bg));
 
