@@ -88,6 +88,15 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   // 12/30 統括役（#2079 の線）: 試験が終わったのに振り返りの1枚が無い＝作った係の手（exam-conductor の reviewAfterExam）が係に届いていない
   //   （束が main に入っていない・exam-night を早送りしていない・係を起動し直していない・EXAM_REVIEW_AUTO=off）。理由の文の「動いていない」で持ち主の止まりに当てない
   exam_review_every_pair: "not_shipped",
+  // 12/31 09:55 の流れの点検で「型なし」に出た3つ（統括役 #1888・朝の1行の「型の表に足す」から）
+  //   週の整理（/api/cron/design-knowledge）の回が切れて分野の今の決まりのまとめが古い＝繰り返す仕事の書き手が止まっている（metric_families_flowing と同じ型）。
+  //   直した後は台帳の「直し済み:」の1行で次の回待ちに分ける（12/28 は 300秒で切れた見立て・c6c0ec2e6 で 800 に・#2161）
+  kb_digest_fresh: "owner_stalled",
+  //   段が on なのに印が本番に2日続けて0＝スイッチの道が本番でつながっていない（前提が下限に届かない休みは 047766071 で緑に分けた・#1677）。
+  //   理由の文の「0」「材料の印も無い」で別の型に当てない＝id で1つに決める
+  switch_mark_place: "not_shipped",
+  //   柱4 の子が7日動かない＝子の持ち主の手が止まっている（abandoned_work_items と同じ型・#2006 ④ で束ねるか動かす）
+  map_children_stale: "owner_stalled",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };

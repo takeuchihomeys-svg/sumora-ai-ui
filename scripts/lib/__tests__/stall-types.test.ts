@@ -206,4 +206,18 @@ t("12/29 15:42 の本番の型なし 2本に型が付く（合流の後に回し
   assert.deepEqual(count, { not_built: 8, below_line: 7, owner_stalled: 4, not_shipped: 2, not_on: 2, wait_next_run: 2, main_failing: 1 });
 });
 
+// 12/31 09:55 の本番で「型なし」に出た3本（朝の1行の「型なし 3＝型の表に足す」から足した・理由の文の頭は流れの点検の記録から写した）
+t("12/31 09:55 の本番の型なし 3本に型が付く（週の整理の回が切れた＝書き手・印が出ない＝つないでいない・柱4 の子が動かない＝持ち主）", () => {
+  const NEW = [
+    { id: "kb_digest_fresh", why: "一番古い行が 8日を超えた＝月曜 04:40 の週の整理（/api/cron/design-knowledge）が1回抜けた（週のまとめに入っていない P0/P1 310本（P0 5・横断 85）・一番古い 12/23（" },
+    { id: "switch_mark_place", why: "段が on なのに印が2日続けて0のスイッチ 1本（PROVIDER_SHADOW・表の 1本のうち・2026-12-30 の晩・段が on で印の置き場も材料の印も無い 170本は数だけ）" },
+    { id: "map_children_stale", why: "7日動かない柱4 の子 1（#769 統括役 34日）" },
+  ];
+  const ty = (r: { id: string; why: string }) => stallTypeOf({ ...r, state: "bad" });
+  assert.deepEqual(NEW.map(ty), ["owner_stalled", "not_shipped", "owner_stalled"]);
+  // 20:05 の26本に足しても型なし 0
+  const all = [...REDS_1226, ...NEW].map((r) => ({ ...r, state: "bad" }));
+  assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
+});
+
 console.log(`stall-types ok ${ok}`);
