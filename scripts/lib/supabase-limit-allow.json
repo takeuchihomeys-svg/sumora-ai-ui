@@ -497,7 +497,6 @@
   "scripts/brain-judge-examples-build.ts|conversations": 1,
   "scripts/brain-route-type-build.ts|conversations": 1,
   "scripts/check-conductor.ts|messages": 1,
-  "scripts/check-count-verified.ts|quality_daily": 1,
   "scripts/check-ext-speed-same.ts|property_brain_judgments|1000ちょうど": 1,
   "scripts/check-generation-route.ts|llm_usage_logs": 1,
   "scripts/check-improve-flow.ts|conversations|1000ちょうど": 1,
