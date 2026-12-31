@@ -17,8 +17,14 @@
 //   2026-12-29 20時台（統括役の決め「申込へ直に行く道は、数だけでは「外せる」にしないでください（「少ない」に留める）…夜の数はこのまま毎晩出して、0 が続くかを見ます」）:
 //   L1 は申込への道を数で外さない（app/lib/map-tree-route-fit.ts の MAP_TREE_ROUTE_FIT_NEVER_OUT）＝この別の数は 0 が続くはずの見張り（0 でない晩は L1 の決まりが崩れた印）。
 //   数え方そのものの試験は決めの前の形（fitNeverOut: []＝申込も数で外す）で回す（本番の夜は渡さない）
+// 2026-12-31 作業員W1（台帳 #2098・KB b1092e9e・統括役 12/31 10:02「9か所のコードを新しい条件…にそろえる」）: 既定の数え方を時刻をそろえた形（cut "time"＝正）にした。
+//   数える番ごとに、本番がその番の時に読めた表（切りの時刻 scripts/lib/map-time-cut.mapTimeCutOf＝番より前の一番新しい夜の作り直し JST 22:25 の日の 01:50）
+//   より前に作られた行だけで、札もそこまでに分かった物だけ（mapTreeRowAtOf）で木を作る。同じ切りの番は同じ木で当てる（木を作る回＝晩の数）。
+//   同じ会話の前の番も使う（本番の木にも入る）。会話を1つずつ外す古い数え（cut "loo"＝後の時刻の行も後から分かった札も入る＝甘い）は参考として
+//   同じ1日1行の detail.loo に並べる（夜の台本が両方を数える）。版 @5
 import { buildMapTree, mapTreeApplicable, mapTreeQualityRow, type MapTreeRow } from "./map-tree";
-import { mapTreeOf } from "../../app/lib/map-tree-read";
+import { mapTreeOf, type MapTreeRead } from "../../app/lib/map-tree-read";
+import { MAP_TIME_CUT_V, MAP_TIME_LAG, mapTimeGroupsOf, mapTimeLagLabelOf, mapTreeRowAtOf, type MapTimeLag } from "./map-time-cut";
 import { MAP_TREE_ROUTES_K, MAP_TREE_ROUTES_K_MAX, mapTreeRouteSecondsOf, mapTreeRoutesAt, mapTreeRoutesCoverOf } from "../../app/lib/map-tree-routes";
 import { MAP_TREE_APPLY } from "../../app/lib/map-tree-key";
 import { MAP_TREE_ROUTE_FIT_OUT_MIN_N, MAP_TREE_ROUTE_FIT_SHARE, mapTreeRouteFitAt, mapTreeRouteFitDetailOf, mapTreeRouteFitWhereOf } from "../../app/lib/map-tree-route-fit";
@@ -27,8 +33,11 @@ import { MAP_TREE_ROUTE_FIT_OUT_MIN_N, MAP_TREE_ROUTE_FIT_SHARE, mapTreeRouteFit
 export const MAP_TREE_ROUTES_METRIC = "route:map_tree_routes";
 /** 申込へ直に外した（#2003・同じ台本が同じ晩に書く2本目の行・統括役 12/29 の決めの後は 0 が続くかの見張り） */
 export const MAP_TREE_ROUTES_APPLY_OUT_METRIC = "route:map_tree_routes_apply_out";
-/** @3＝道の当てはめ（fit）を足した形・@4＝fit に applyOutAt（申込への道を数で外した番）を足し、L1 の決め（申込への道は数で外さない）の後で数える形（@3・@4 とも main に入る前） */
-export const MAP_TREE_ROUTES_COVER_V = "map-tree-routes-cover@4";
+/**
+ * @3＝道の当てはめ（fit）を足した形・@4＝fit に applyOutAt（申込への道を数で外した番）を足し、L1 の決め（申込への道は数で外さない）の後で数える形（@3・@4 とも main に入る前）・
+ * @5＝2026-12-31 #2098 既定の数え方を時刻をそろえた形に（1つ抜きは参考＝detail.loo）
+ */
+export const MAP_TREE_ROUTES_COVER_V = "map-tree-routes-cover@5";
 /** 道の当てはめの線の組（#2003 手5・頭＝今の既定・下見の 944番で比べた組と同じ） */
 export const MAP_TREE_ROUTE_FIT_GRID: ReadonlyArray<{ share: number; outMinN: number }> = [
   { share: MAP_TREE_ROUTE_FIT_SHARE, outMinN: MAP_TREE_ROUTE_FIT_OUT_MIN_N },
@@ -67,6 +76,8 @@ export type MapTreeRouteFitCoverCell = {
 };
 export type MapTreeRoutesCover = {
   v: string;
+  /** 2026-12-31 #2098: 数え方（time＝時刻をそろえた＝正・loo＝会話を1つずつ外す＝参考）・time の版と遅れの読み・木を作った回（time＝切りの数・loo＝会話の数） */
+  cut?: "time" | "loo"; cutV?: string | null; lag?: string | null; trees?: number;
   /** 外して数えた会話・当てはまる番（駅と1手先が分かる・申込以降でない）・道が作れた番・作れない番・2手先の分かる番（道あり） */
   convs: number; samples: number; withRoutes: number; noRoutes: number; with2: number;
   /** 道の作れた番の読めた段（1 駅・2 駅:場面・3 お客様の通）と上の段へ戻した番・木の1つ目がある番 */
@@ -83,7 +94,9 @@ const avg = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1
  * 物差し（純関数）。rows は木の行（scripts/map-tree-build の mapTreeRowsOf の形・竹内さん本人の番）。
  * k ごとに道を作る（k の外の申込の1手は k 本に申込があるかで変わる）。案の前の道は mapTreeRoutesAt の apply・then を false にした物
  */
-export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs: number; thinN?: number; thinConvs?: number; mapFp?: string | null; kMax?: number; fitNeverOut?: readonly string[] }): MapTreeRoutesCover {
+export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs: number; thinN?: number; thinConvs?: number; mapFp?: string | null; kMax?: number; fitNeverOut?: readonly string[]; cut?: "time" | "loo"; lag?: MapTimeLag }): MapTreeRoutesCover {
+  const mode = o.cut ?? "time";
+  const lag = o.lag === undefined ? MAP_TIME_LAG : o.lag;
   const kMax = Math.min(MAP_TREE_ROUTES_K_MAX, Math.max(1, Math.floor(Number.isFinite(o.kMax) ? (o.kMax as number) : MAP_TREE_ROUTES_K_MAX)));
   const builtAt = new Date(o.nowMs).toISOString();
   const day = new Date(o.nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -96,16 +109,36 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
     ...g, n: 0, noFit: 0, fit: 0, few: 0, out: 0, none: 0, detail: 0, applyN: 0, applyFit: 0, applyOut: 0, applyOutAt: 0, n2: 0, hop2Path: 0, hop2Any: 0, fitSum: 0, fewSum: 0, outSum: 0, detSum: 0,
   }));
   const depth: Record<"1" | "2" | "3", number> = { 1: 0, 2: 0, 3: 0 };
-  let convs = 0, samples = 0, withRoutes = 0, noRoutes = 0, with2 = 0, backoff = 0, tree1 = 0;
+  let convs = 0, samples = 0, withRoutes = 0, noRoutes = 0, with2 = 0, backoff = 0, tree1 = 0, trees = 0;
   const score = (a: Acc, hit: boolean) => { a.n++; if (hit) a.hit++; };
-  for (const cv of [...byConv.keys()].sort()) {
-    const mine = byConv.get(cv)!.filter((r) => mapTreeApplicable(r) && !!r.station && !!r.later[0]);
-    if (!mine.length) continue;
-    convs++;
-    const rest = rows.filter((r) => r.conv !== cv);
-    const b = buildMapTree(rest, { thinN: o.thinN, thinConvs: o.thinConvs, mapFp: o.mapFp ?? null });
-    const t = mapTreeOf(mapTreeQualityRow(b, day, builtAt).detail, { nowMs: o.nowMs, maxAgeHours: null });
-    for (const r of mine) {
+  /** 木を作って読む（行が無い＝最初の晩は木なし） */
+  const treeOf = (xs: readonly MapTreeRow[]): MapTreeRead | null => {
+    trees++;
+    if (!xs.length) return null;
+    const b = buildMapTree(xs, { thinN: o.thinN, thinConvs: o.thinConvs, mapFp: o.mapFp ?? null });
+    return mapTreeOf(mapTreeQualityRow(b, day, builtAt).detail, { nowMs: o.nowMs, maxAgeHours: null });
+  };
+  const isSample = (r: MapTreeRow) => mapTreeApplicable(r) && !!r.station && !!r.later[0];
+  /** 外した木（loo）か切りの時刻の木（time）の並び: 木と、その木で当てる番 */
+  const jobs: Array<{ t: () => MapTreeRead | null; mine: MapTreeRow[] }> = [];
+  if (mode === "loo") {
+    for (const cv of [...byConv.keys()].sort()) {
+      const mine = byConv.get(cv)!.filter(isSample);
+      if (!mine.length) continue;
+      convs++;
+      jobs.push({ t: () => treeOf(rows.filter((r) => r.conv !== cv)), mine });
+    }
+  } else {
+    // 時刻をそろえた（正）: 会話の順・会話の中は時刻の順に並べてから切りの時刻で束ねる（同じ切りの番は同じ木）
+    const all = [...byConv.keys()].sort().flatMap((cv) => byConv.get(cv)!.filter(isSample).sort((a, b) => a.atMs - b.atMs));
+    convs = new Set(all.map((r) => r.conv)).size;
+    for (const g of mapTimeGroupsOf(all, (r) => r.atMs, lag)) {
+      jobs.push({ t: () => treeOf(rows.map((r) => mapTreeRowAtOf(r, g.cut)).filter((r): r is MapTreeRow => r !== null)), mine: g.items });
+    }
+  }
+  for (const job of jobs) {
+    const t = job.t();
+    for (const r of job.mine) {
       samples++;
       const y1 = r.later[0], y2 = r.later[1] ?? null;
       const where = { station: r.station, scene: r.scene, ck: r.ck };
@@ -157,7 +190,8 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
   }
   const done = (a: Acc): CoverTally => ({ n: a.n, hit: a.hit, pct: pct(a.hit, a.n) });
   return {
-    v: MAP_TREE_ROUTES_COVER_V, convs, samples, withRoutes, noRoutes, with2, depth, backoff, tree1,
+    v: MAP_TREE_ROUTES_COVER_V, cut: mode, cutV: mode === "time" ? MAP_TIME_CUT_V : null, lag: mode === "time" ? mapTimeLagLabelOf(lag) : null, trees,
+    convs, samples, withRoutes, noRoutes, with2, depth, backoff, tree1,
     byK: acc.map((a) => ({
       k: a.k, hop1: done(a.hop1), hop2Path: done(a.hop2Path), hop2Any: done(a.hop2Any), hop1K: done(a.hop1K), hop2PathNet: done(a.hop2PathNet), hop2AnyNet: done(a.hop2AnyNet),
       base1: done(a.base1), base2Path: done(a.base2Path), base2Any: done(a.base2Any),
@@ -175,21 +209,23 @@ export function mapTreeRoutesCoverOfRows(rows: readonly MapTreeRow[], o: { nowMs
   };
 }
 
-/** 木の当てはまり（buildMapTree の fit.next2 の %・同じ行・その会話を除く）。並べるだけ */
-export type MapTreeFit2Ref = { naive: number | null; treeDirect: number | null; treeChain: number | null; n: number };
+/** 木の当てはまり（buildMapTree の fit.next2 の %・同じ行）。並べるだけ。cut＝数え方（2026-12-31 #2098 から time-cut＝時刻をそろえた・loo＝その会話を除く） */
+export type MapTreeFit2Ref = { naive: number | null; treeDirect: number | null; treeChain: number | null; n: number; cut?: string };
 
 /** 朝の数の行（数だけ・会話 id も本文も出さない） */
-export function mapTreeRoutesCoverLinesOf(c: MapTreeRoutesCover, fit2: MapTreeFit2Ref | null = null): string[] {
+export function mapTreeRoutesCoverLinesOf(c: MapTreeRoutesCover, fit2: MapTreeFit2Ref | null = null, loo: MapTreeRoutesCover | null = null): string[] {
   const p = (x: CoverTally) => (x.pct === null ? "—" : `${x.pct}%`);
+  const how = c.cut === "loo" ? "会話を1つずつ外して木を作り直す（参考の古い数え）"
+    : `時刻をそろえた（その番の時に本番が読めた表だけ・${c.lag ?? ""}・木 ${c.trees ?? "—"}回・#2098）`;
   const out = [
-    `逆算の道の物差し（#2003・竹内さん本人の番・会話を1つずつ外して木を作り直す・候補に入るか・数だけ）: 会話 ${c.convs}・番 ${c.samples}（道あり ${c.withRoutes}・道なし ${c.noRoutes}）・2手先の分かる番 ${c.with2}`
+    `逆算の道の物差し（#2003・竹内さん本人の番・${how}・候補に入るか・数だけ）: 会話 ${c.convs}・番 ${c.samples}（道あり ${c.withRoutes}・道なし ${c.noRoutes}）・2手先の分かる番 ${c.with2}`
       + `・読めた段 駅 ${c.depth["1"]}／場面 ${c.depth["2"]}／通 ${c.depth["3"]}（上の段へ戻した ${c.backoff}・木の1つ目がある ${c.tree1}）`,
   ];
   for (const x of c.byK) {
     out.push(`- k=${x.k}${x.k === MAP_TREE_ROUTES_K ? "（今の既定）" : ""}: 1手先 ${p(x.hop1)}（案1 の前 ${p(x.hop1K)}・駅の段だけ ${p(x.base1)}）・2手先 道のまま ${p(x.hop2Path)}（案2 の前 ${p(x.hop2PathNet)}・駅の段だけ ${p(x.base2Path)}）`
       + `・2手先の駅 ${p(x.hop2Any)}（案2 の前 ${p(x.hop2AnyNet)}・駅の段だけ ${p(x.base2Any)}）・道の数 ${x.routesAvg ?? "—"}（申込まで道 ${x.toApplyAvg ?? "—"}・k の外の申込 ${x.applyAvg ?? "—"}・次は ${x.thenAvg ?? "—"}）`);
   }
-  if (fit2) out.push(`- 木の当てはまり（同じ行・1つだけ予想・その会話を除く）: 2手先 素朴 ${fit2.naive ?? "—"}%・木で直接 ${fit2.treeDirect ?? "—"}%・木で1手先から ${fit2.treeChain ?? "—"}%（${fit2.n}番）`);
+  if (fit2) out.push(`- 木の当てはまり（同じ行・1つだけ予想・${fit2.cut === undefined || fit2.cut === "loo" ? "その会話を除く" : "時刻をそろえた"}）: 2手先 素朴 ${fit2.naive ?? "—"}%・木で直接 ${fit2.treeDirect ?? "—"}%・木で1手先から ${fit2.treeChain ?? "—"}%（${fit2.n}番）`);
   // 2026-12-29 #2003 手5: 道の当てはめ（線の組ごと・頭が今の既定）
   for (const [i, f] of (c.fit ?? []).entries()) {
     out.push(`- 道の当てはめ（#2003 手5・数だけ）線 ${Math.round(f.share * 100)}%・外す ${f.outMinN}番以上${i === 0 ? "（今の既定）" : ""}: 番 ${f.n}（作れない ${f.noFit}）・実際の次の駅が `
@@ -203,7 +239,25 @@ export function mapTreeRoutesCoverLinesOf(c: MapTreeRoutesCover, fit2: MapTreeFi
       + `・申込への道を数で外した ${d.applyOutAt.n}番のうち 実際に申込へ直に ${d.applyOutAt.hit}番（${p(d.applyOutAt)}）`
       + (others.length ? `｜ほかの線 ${others.map((x) => `${Math.round(x.share * 100)}%・${x.outMinN}番 ${p(x.applyOut)}（外した ${x.applyOutAt.n}番のうち ${x.applyOutAt.hit}番）`).join("／")}` : ""));
   }
+  // 2026-12-31 #2098: 参考＝会話を1つずつ外す古い数え（後の時刻の行と後から分かった札も入る＝甘い）。正（時刻をそろえた）との差を同じ行に並べる
+  if (loo) {
+    const k3 = c.byK.find((x) => x.k === MAP_TREE_ROUTES_K) ?? null, l3 = loo.byK.find((x) => x.k === MAP_TREE_ROUTES_K) ?? null;
+    const f0 = (c.fit ?? [])[0] ?? null, l0 = (loo.fit ?? [])[0] ?? null;
+    const diff = (a: number | null | undefined, b: number | null | undefined) => (a == null || b == null ? "—" : `${Math.round((a - b) * 10) / 10 > 0 ? "+" : ""}${Math.round((a - b) * 10) / 10}点`);
+    out.push(`- 参考 1つ抜き（旧・会話を1つずつ外す・後から分かった札も入る）: 番 ${loo.samples}（道あり ${loo.withRoutes}）・k=${MAP_TREE_ROUTES_K} の1手先 ${l3 ? p(l3.hop1) : "—"}（正 ${k3 ? p(k3.hop1) : "—"}・正−旧 ${diff(k3?.hop1.pct, l3?.hop1.pct)}）`
+      + `・2手先 道のまま ${l3 ? p(l3.hop2Path) : "—"}（正 ${k3 ? p(k3.hop2Path) : "—"}）・当てはまりそう ${l0 ? p(l0.inFit) : "—"}（正 ${f0 ? p(f0.inFit) : "—"}・正−旧 ${diff(f0?.inFit.pct, l0?.inFit.pct)}）`
+      + `・数で外せる ${l0 ? p(l0.inOut) : "—"}（正 ${f0 ? p(f0.inOut) : "—"}）`);
+  }
   return out;
+}
+
+/** 参考の古い数え（1つ抜き）を1日1行の detail に入れる形（k ごとの1手先・2手先と道の当てはめの頭の線・数だけ） */
+export function mapTreeRoutesCoverLooRefOf(loo: MapTreeRoutesCover): Record<string, unknown> {
+  return {
+    cut: loo.cut ?? "loo", v: loo.v, convs: loo.convs, samples: loo.samples, withRoutes: loo.withRoutes, noRoutes: loo.noRoutes, with2: loo.with2,
+    byK: loo.byK.map((x) => ({ k: x.k, hop1: x.hop1, hop2Path: x.hop2Path, hop2Any: x.hop2Any, base1: x.base1 })),
+    fit: (loo.fit ?? []).map((f) => ({ share: f.share, outMinN: f.outMinN, n: f.n, noFit: f.noFit, inFit: f.inFit, inFew: f.inFew, inOut: f.inOut, none: f.none, applyOut: f.applyOut, applyOutAt: f.applyOutAt })),
+  };
 }
 
 /** quality_daily の1日1行（value＝今の既定の k の1手先の入る割合・n＝道のある番） */

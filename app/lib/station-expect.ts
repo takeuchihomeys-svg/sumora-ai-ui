@@ -89,8 +89,11 @@ export type ExpectRow = {
 };
 /** 細かいマス（駅×場面など）。n＝番・nxN＝次の駅が分かる番 */
 export type ExpectCell = { n: number; nx: ExpectNext; nxN: number; src: ExpectSrc };
-/** 当てはまり（Brier・その会話を除いて数える・thinN に届かない段は上の段へ）。base＝全部の番の割合・station／stationScene／stationMove＝段ごと */
-export type ExpectFit = { n: number; convs: number; base: number | null; station: number | null; stationScene: number | null; stationMove: number | null };
+/**
+ * 当てはまり（Brier・thinN に届かない段は上の段へ）。base＝全部の番の割合・station／stationScene／stationMove＝段ごと。
+ * 2026-12-31 #2098: cut "time"＝時刻をそろえた数え（その番の時に本番が読めた表だけ・正）・noPred＝読めない番（表が空・段が薄い）。cut の無い物＝その会話を除く古い数え（参考）
+ */
+export type ExpectFit = { n: number; convs: number; base: number | null; station: number | null; stationScene: number | null; stationMove: number | null; noPred?: number; cut?: "time" };
 /** 1手先の段の朝の当たり（W2 の map-check の backdata:map:next1 を表を作る時に写す・%）。hit＝その段の当たり（その会話を除く）・naive＝素朴な基準（駅だけで一番多い次の駅）・
  *  from＝写した欄（例 "shape_record.one.split／shape_record.station"）・day＝朝の数の日（JST） */
 export type ExpectNextGate = { level: "駅" | "駅×場面"; hit: number; naive: number; from: string; day: string };
@@ -116,8 +119,10 @@ export type StationExpectTable = {
   acts: Readonly<Record<string, string>>;
   rows: Readonly<Record<string, ExpectRow>>;
   cells: Readonly<Partial<Record<ExpectCellLevel, Readonly<Record<string, ExpectCell>>>>>;
-  /** 申込30日・内覧14日の当てはまり（次の駅の当たりは W2 の map-check の朝の数が正本＝ここでは数えない） */
+  /** 申込30日・内覧14日の当てはまり（次の駅の当たりは W2 の map-check の朝の数が正本＝ここでは数えない）。2026-12-31 #2098 から時刻をそろえた数え（正） */
   fit?: { apply30: ExpectFit; viewing14: ExpectFit };
+  /** 2026-12-31 #2098: その会話を除く古い数え（後の時刻の番と後から分かった札も入る）＝参考として並べる */
+  fitLoo?: { apply30: ExpectFit; viewing14: ExpectFit };
   /** 試験の写しで除いた会話の数（問題の会話・本番の表は 0） */
   excludedConvs?: number;
   srcCounts?: Readonly<Record<ExpectSrc, number>>;

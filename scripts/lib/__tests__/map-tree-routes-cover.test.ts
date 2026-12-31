@@ -11,6 +11,8 @@
 //   2026-12-29 20時台（統括役「申込へ直に外した…を (d) で別の数として毎晩出してください」）: 申込へ直に外した の別の1行（quality_daily の2本目・字の1行）と、
 //   裏の向き（申込への道を数で外した番のうち実際に申込＝外し間違い）を数える。台本は同じ upsert で2行を書く（字の印で止める）
 //   同日 20時台の統括役の決め（申込への道は数だけでは外さない）の後: 今の形では 0（夜の見張り）・数え方は決めの前の形（fitNeverOut: []）で確かめる
+//   2026-12-31 #2098（KB b1092e9e）: 既定の数え方は時刻をそろえた形（cut "time"）になった。ここの作り物は全部同じ時刻（その番の時に本番が読めた表は空）なので、
+//   会話を1つずつ外す古い数え（cut "loo"・参考）を名指しで確かめる。時刻をそろえた数えの中身は scripts/lib/__tests__/map-time-cut.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +58,7 @@ t("前提: 外さない木なら 提案 の節は厚い（3会話・7番）＝�
   assert.equal(mapTreeRoutesAt(full, { station: "hearing", scene: "cost", ck: "question" }), null, "ヒアリングは外さなくても薄い");
 });
 
-const c = mapTreeRoutesCoverOfRows(rows, { nowMs: NOW });
+const c = mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, cut: "loo" });
 t("数: 会話 22・当てはまる番 26（1手先の無い番・申込以降の番は数えない）・道あり 18・道なし 8（提案の 7 とヒアリングの 1）・2手先の分かる番 6", () => {
   assert.equal(c.v, MAP_TREE_ROUTES_COVER_V);
   assert.deepEqual([c.convs, c.samples, c.withRoutes, c.noRoutes, c.with2], [22, 26, 18, 8, 6]);
@@ -88,17 +90,22 @@ t("k=2〜5: 駅の段だけでも2つ目で入る・道の数は P と V が 2�
   }
 });
 t("k の上限: 9 は 5 に・2 は 2 つ・0 は 1 に・数でない時は 5（頭は同じ数）", () => {
-  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, kMax: 9 }).byK.length, 5);
-  const k2 = mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, kMax: 2 });
+  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, cut: "loo", kMax: 9 }).byK.length, 5);
+  const k2 = mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, cut: "loo", kMax: 2 });
   assert.deepEqual(k2.byK, c.byK.slice(0, 2));
-  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, kMax: 0 }).byK.length, 1);
-  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, kMax: Number.NaN }).byK.length, 5);
+  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, cut: "loo", kMax: 0 }).byK.length, 1);
+  assert.equal(mapTreeRoutesCoverOfRows(rows, { nowMs: NOW, cut: "loo", kMax: Number.NaN }).byK.length, 5);
 });
 t("空の行: 数えない（割合は —）", () => {
-  const e = mapTreeRoutesCoverOfRows([], { nowMs: NOW });
+  const e = mapTreeRoutesCoverOfRows([], { nowMs: NOW, cut: "loo" });
   assert.deepEqual([e.convs, e.samples, e.withRoutes], [0, 0, 0]);
   assert.ok(e.byK.every((x) => x.hop1.pct === null && x.routesAvg === null));
   assert.ok(mapTreeRoutesCoverLinesOf(e)[1].includes("1手先 —"));
+  const et = mapTreeRoutesCoverOfRows([], { nowMs: NOW });
+  assert.deepEqual([et.cut, et.convs, et.samples, et.withRoutes, et.trees], ["time", 0, 0, 0, 0], "時刻をそろえた数え（既定）も空なら木を作らない");
+  // 同じ時刻の行だけ＝どの番の時にも本番の表は空＝道が作れない（1つ抜きは 18番に道がある）
+  const ct = mapTreeRoutesCoverOfRows(rows, { nowMs: NOW });
+  assert.deepEqual([ct.cut, ct.samples, ct.withRoutes, ct.noRoutes, ct.trees], ["time", 26, 0, 26, 1]);
 });
 t("行: 1行目に数・k=3 に「今の既定」・木の当てはまりの行・会話 id は出ない", () => {
   const ls = mapTreeRoutesCoverLinesOf(c, { naive: 29.9, treeDirect: 26.1, treeChain: 24.4, n: 598 });
@@ -134,7 +141,7 @@ const rows2: MapTreeRow[] = [
   ...rep(6, (i) => R({ conv: `cv-q${i}`, station: "estimate", later: ["viewing_arrange"] })),
   ...rep(5, (i) => R({ conv: `cv-r${i}`, station: "estimate", later: ["applying"], stage: "applied" })),
 ];
-const c2 = mapTreeRoutesCoverOfRows(rows2, { nowMs: NOW });
+const c2 = mapTreeRoutesCoverOfRows(rows2, { nowMs: NOW, cut: "loo" });
 t("案1: k の外の申込の1手で 1手先が入る（k=1 は 申込へ行った PA 3・EA 5 が入る・案の前は入らない）", () => {
   assert.deepEqual([c2.convs, c2.samples, c2.withRoutes, c2.noRoutes, c2.with2], [26, 26, 26, 0, 6]);
   const [k1, k2, k3] = c2.byK;
@@ -178,9 +185,9 @@ const rows3: MapTreeRow[] = [
   ...rep(6, (i) => R({ conv: `cv-o${i}`, scene: "other", later: ["hearing"] })),
   ...rep(3, (i) => R({ conv: `cv-y${i}`, scene: "other", ck: "thanks", later: ["applying"], stage: "applied" })),
 ];
-const c3 = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW });
+const c3 = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW, cut: "loo" });
 // 決めの前の形（申込も数で外す・fitNeverOut: []）＝数え方そのものの試験（本番の夜は渡さない）
-const c3raw = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW, fitNeverOut: [] });
+const c3raw = mapTreeRoutesCoverOfRows(rows3, { nowMs: NOW, cut: "loo", fitNeverOut: [] });
 const APPLY_OUT_HEAD = "- 申込へ直に外した（#2003 の見張り・申込への道は数だけでは外さない＝0 が続くはず・今の既定 線 5%・外す 10番以上）: ";
 t("道の当てはめ: 外す線 10 は H を数で外す（今の節 14番で 0・親の段も 0）＝外し過ぎ 1/24・X の申込は同じ数の形でも少ない（統括役 12/29 の決め）・外す線 20 は外さず少ない・N は駅の道に無い", () => {
   assert.equal(c3.samples, 24);
@@ -233,7 +240,7 @@ t("申込へ直に外した の別の1行（quality_daily の2本目）: 名 rou
   assert.ok(!JSON.stringify(q).includes("cv-"));
   const q1 = mapTreeRoutesApplyOutQualityRow(c, "2026-12-28", "2026-12-28T13:00:00.000Z");
   assert.deepEqual([q1.value, q1.n], [0, 6], "1つ目の作り物: 申込へ直に 6番・外した 0");
-  const qe = mapTreeRoutesApplyOutQualityRow(mapTreeRoutesCoverOfRows([], { nowMs: NOW }), "2026-12-29", "2026-12-29T13:00:00.000Z");
+  const qe = mapTreeRoutesApplyOutQualityRow(mapTreeRoutesCoverOfRows([], { nowMs: NOW, cut: "loo" }), "2026-12-29", "2026-12-29T13:00:00.000Z");
   assert.deepEqual([qe.value, qe.n], [null, 0], "空の行: 申込へ直に行った番が無ければ —・0");
   const qo = mapTreeRoutesApplyOutQualityRow({ ...c3, fit: undefined as unknown as MapTreeRouteFitCoverCell[] }, "2026-12-29", "2026-12-29T13:00:00.000Z");
   assert.deepEqual([qo.value, qo.n, qo.detail.cells], [null, 0, []], "道の当てはめの無い古い形でも落ちない");
@@ -243,12 +250,15 @@ t("台本（scripts/map-tree-routes-cover.ts）は --write で2本を同じ upse
   const gate = src.indexOf("if (!nightWriteOk(nowMs)) { console.log(\"書かない:");
   const up = src.indexOf(".upsert([row, ao], { onConflict: \"day,metric,scope\" })");
   assert.ok(gate > 0 && up > gate, "門の後に2本の upsert");
-  assert.ok(src.includes("const row = mapTreeRoutesCoverQualityRow(c, day, builtAt, { src, fit2 });"));
-  assert.ok(src.includes("const ao = mapTreeRoutesApplyOutQualityRow(c, day, builtAt, { src });"));
+  // 2026-12-31 #2098: 値は時刻をそろえた数え（c）・会話を1つずつ外す古い数え（cLoo）は detail の参考だけ
+  assert.ok(src.includes("const c = mapTreeRoutesCoverOfRows(rows, { nowMs, thinN: MAP_TREE_THIN_N, thinConvs, mapFp, kMax, cut: \"time\" });"));
+  assert.ok(src.includes("const cLoo = mapTreeRoutesCoverOfRows(rows, { nowMs, thinN: MAP_TREE_THIN_N, thinConvs, mapFp, kMax, cut: \"loo\" });"));
+  assert.ok(src.includes("const row = mapTreeRoutesCoverQualityRow(c, day, builtAt, { src, fit2, loo: mapTreeRoutesCoverLooRefOf(cLoo) });"));
+  assert.ok(src.includes("const ao = mapTreeRoutesApplyOutQualityRow(c, day, builtAt, { src, cut: c.cut, looCells: "));
   assert.equal(src.split(".upsert(").length - 1, 1, "書く所は1か所だけ");
 });
 t("道の当てはめ: 空の行は数えない（割合は —）", () => {
-  const e = mapTreeRoutesCoverOfRows([], { nowMs: NOW });
+  const e = mapTreeRoutesCoverOfRows([], { nowMs: NOW, cut: "loo" });
   assert.ok(e.fit.every((f) => f.n === 0 && f.inFit.pct === null && f.fitAvg === null && f.applyOutAt.pct === null));
 });
 console.log(`map-tree-routes-cover: ok（${n}）`);

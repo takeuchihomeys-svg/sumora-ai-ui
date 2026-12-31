@@ -16,7 +16,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { sameRouteStation } from "./lib/flex-daily";
 import { writeFileSync } from "node:fs";
-import { guideTurnsOf, outOfScopeAtOf, type GMsg, type GAix, type GDecision, type GuideTurn } from "./lib/guide-measure";
+import { GUIDE_FIRST_MOVE_H, guideTurnsOf, outOfScopeAtOf, type GMsg, type GAix, type GDecision, type GuideTurn } from "./lib/guide-measure";
 import { actDirection, routeAgreement, type ActDirection, type Agreement } from "./lib/route-progress";
 import { loadCustomerStateInput } from "../app/lib/customer-state-server";
 import { resolveCustomerState, type CustomerStateInput } from "../app/lib/customer-state";
@@ -39,8 +39,9 @@ import { routeFullTurnsOn, turnsModeArg, turnsSummaryOf, appendCompare, runLabel
 // 2026-12-25 W2（決め1）: 追客の番は、こちらの通の直前（最後の通がこちら）で地図に当てる＝lastStaffAt（full-record-turns と同じ当て方・本番 brain-core の lastStaffAtIfStaffLast）
 const locateAt = (input: CustomerStateInput, T: number, envV2: boolean, lastStaffAt?: string | null) => locateAtLib(input, T, envV2, { farMoveIn: FAR_MOVE_IN, ...(lastStaffAt ? { lastStaffAt } : {}) });
 const FAR_MOVE_IN = process.argv.includes("--far-move-in");
-// 2026-11-23 作業員A: --first-move（既定なし＝今と同じ）＝竹内さんの一手を「最初の通から2時間以内の AIX」に限る（guide-measure の firstMoveH）。後で時刻で送った AIX は laterAix に分ける
-const FIRST_MOVE = process.argv.includes("--first-move");
+// 2026-11-23 作業員A: --first-move＝竹内さんの一手を「最初の通から2時間以内の AIX」に限る（guide-measure の firstMoveH）。後で時刻で送った AIX は laterAix に分ける
+// 2026-12-31 作業員W1（#646＝#2098 の子・KB b1092e9e）: 既定 on にした（晩の鎖は 11/25 から --first-move で回していた・手で回す照らしも同じ数えに）。窓なしの古い数えは --no-first-move
+const FIRST_MOVE = !process.argv.includes("--no-first-move");
 // 2026-11-27 作業員A（#804）: --all-writers＝スタッフ全員の番（会話の選び方も全員・行に writer）。既定なし＝竹内さん本人だけ（今と同じ）
 const ALL_WRITERS = process.argv.includes("--all-writers");
 // 2026-12-02 作業員A（統括役の決め・L の調べ: 文の癖で「竹内さん」と付いた番に従業員の番が混ざる。直近8日の11件は端末で全部従業員）: --device-only で書き手が端末で竹内さんと決まった番だけ（出所 device・group_speaker）。行に writerSrc を残す（closing-when・branch-wide が同じ印で絞る）
@@ -112,7 +113,7 @@ type Row = {
       sb.from("aix_usage_logs").select("aix_type, sent_at, created_at").eq("conversation_id", c).gte("created_at", new Date(Date.parse(since) - 30 * 86_400_000).toISOString()).limit(1000),
     ]);
     const decisions: GDecision[] = ((d.data ?? []) as Array<{ created_at: string; digest: { sg?: string; cp?: string } | null }>).map((x) => ({ created_at: x.created_at, stage: x.digest?.sg ?? x.digest?.cp ?? null }));
-    const gOpts = { promiseWait: true, viewingWait: true, ...(FIRST_MOVE ? { firstMoveH: 2 } : {}), ...(ALL_WRITERS ? { allWriters: true } : {}), ...(HAND_INVITE ? { handInviteWithAix: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5];
+    const gOpts = { promiseWait: true, viewingWait: true, firstMoveH: FIRST_MOVE ? GUIDE_FIRST_MOVE_H : null, ...(ALL_WRITERS ? { allWriters: true } : {}), ...(HAND_INVITE ? { handInviteWithAix: true } : {}), ...(DEVICE_ONLY ? { deviceOnly: true } : {}) } as Parameters<typeof guideTurnsOf>[5];
     // 2026-12-25 W2（決め1）: 旧の番（今まで）と全部の記録の番（fullTurns・turn-segments の正本）
     const turnsBy = { old: guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, gOpts), full: guideTurnsOf(c, (m.data ?? []) as GMsg[], (a.data ?? []) as GAix[], decisions, 48, { ...gOpts, fullTurns: true }) };
     const appliedAts = ((deals.data ?? []) as Array<{ applied_at: string | null; screening_at: string | null }>).map((x) => x.applied_at ?? x.screening_at).filter((x): x is string => !!x).map((x) => Date.parse(x)).sort((x, y) => x - y);

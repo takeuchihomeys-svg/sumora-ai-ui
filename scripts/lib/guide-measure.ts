@@ -74,7 +74,7 @@ export type GuideTurn = {
   fulfilH?: number;
   /** promiseWait=fulfilled の時: 果たした AIX の種類（property_send・property_recommendation・property_check_result・estimate_sheet・mgmt_*） */
   fulfilType?: string;
-  /** opts.firstMoveH の時だけ: 一手の窓（firstMoveH 時間）より後・次のお客様の通より前に送った AIX の種類と、竹内さんの通からの時間（時間・小数1桁） */
+  /** 一手の窓（firstMoveH 時間・2026-12-31 #646 から既定 2時間）より後・次のお客様の通より前に送った AIX の種類と、竹内さんの通からの時間（時間・小数1桁）。窓なし（null）の時は無い */
   laterAix?: string;
   laterAixH?: number;
   /** opts.handInviteWithAix の時だけ: 一手が AIX の番で、AIX を送った後 30分以内・次のお客様の通より前の手打ちの誘い（invite_viewing／invite_apply） */
@@ -110,6 +110,14 @@ export function handInviteOf(texts: ReadonlyArray<HandInviteText>): "invite_view
   return viewing ? "invite_viewing" : undefined;
 }
 
+/**
+ * 番の一手の窓（時間）の既定。2026-12-31 作業員W1（台帳 #646＝#2098 の子・統括役 12/31 10:02「#646（内覧予定の葉で、後から送ったご挨拶を一手と数えた誤り）も
+ *   同じ型なので、一緒に直してください」・KB b1092e9e＝数える番より後に分かった物を番の答えにしない）: 今までは opts.firstMoveH を渡した時だけ窓があり
+ *   （晩の鎖の照らしは --first-move で渡していた）、渡さない数え（audit-guide・手で回す照らし）は、何日も後に時刻で送った AIX【当日のご挨拶】を前のお礼の番の一手と
+ *   数えた。既定を 2時間（--first-move と同じ）にし、窓の外の AIX は laterAix に分ける。窓を外す古い数えは opts.firstMoveH: null（並べて比べる時だけ）
+ */
+export const GUIDE_FIRST_MOVE_H = 2;
+
 /** 約束を果たしたと見る AIX（物件・確かめた結果・見積） */
 const FULFIL_AIX = /^(?:property_send|property_recommendation|property_check_result|estimate_sheet|mgmt_)/;
 export const PROMISE_FULFIL_H = 72;
@@ -125,12 +133,14 @@ export const BROUGHT_SCENE_RE = /^返信:持ち込み物件$|^AIX:property_check
  * opts.promiseWait（2026-11-21 作業員L・台帳 #414/#102・既定 false＝今と同じ）: 約束の番（reply:promise）の直後の返事が「ありがとう」だけの時は
  *   約束を待つお礼で窓が閉じている（#414 の掘りで36番中14番）。果たした AIX（72時間以内）の後の最初のお客様の返事で駅と結果を測り直す。果たさなければ left（promiseWait=not_fulfilled）
  */
-export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean; fullTurns?: boolean } = {}): GuideTurn[] {
+export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: ReadonlyArray<GAix>, decisions: ReadonlyArray<GDecision>, windowH = 48, opts: { promiseWait?: boolean; viewingWait?: boolean; burstAfter?: boolean; sgOnly?: boolean; firstMoveH?: number | null; sceneOf?: (fromIso: string, toIso: string) => string | null; handInviteWithAix?: boolean; fullTurns?: boolean } = {}): GuideTurn[] {
   // 2026-11-23 作業員L（作業員R の見つけ・台帳 #102・#414）: opts.sgOnly（既定 false＝今と同じ）の時は、cp から駅を取った判断を使わない
   //   （11/03 より前は sg が無く、cp の5段では駅の中で進んでも「止まった」に数えられる）。直前の判断が cp だけの番は数えない
   // 2026-11-23 作業員L（台帳 #102・統括役の頼み）: 返事の後の駅は「返事の始まりの後の最初の判断」で取っていた。お客様が続けて質問し同じ流れで
   //   次の段へ進んだ番（11/23 に読んだ c024b7: 確認の結果の後に質問が続き、その日のうちに申込へ）は、最初の判断の駅が古く「止まった」に見えた。
   //   opts.burstAfter（既定 false＝今と同じ）の時は、返事の束の後の次のこちらの通の直前の、一番新しい判断の駅で見る（無ければ今のまま）
+  // 2026-12-31 #646: 一手の窓（渡さない＝既定 GUIDE_FIRST_MOVE_H・null＝窓なしの古い数え）
+  const fmH: number | null = opts.firstMoveH === undefined ? GUIDE_FIRST_MOVE_H : opts.firstMoveH;
   const stageBefore = (iso: string, fromIso: string) => {
     const t = Date.parse(iso), t0 = Date.parse(fromIso);
     const d = [...ds].reverse().find((x) => { const xt = Date.parse(x.created_at); return xt <= t && xt >= t0; });
@@ -194,16 +204,16 @@ export function guideTurnsOf(conv: string, msgs: ReadonlyArray<GMsg>, aix: Reado
     const ours = ms.slice(i, k).filter((x) => !x.is_aix_generated).map((x) => String(x.text ?? ""));
     // 同じ間の AIX。全部の記録の番は fullTurnsOf と同じく、AIX の記録の時刻が通より少し前でも番に入れる（1秒）・AIX が2つなら早い方
     const inTurn = (a: GAix) => { const at = a.sent_at ?? a.created_at; return (full ? Date.parse(at) >= Date.parse(m.created_at) - 1000 : at >= m.created_at) && (!endAt || at < endAt); };
-    // 2026-11-23 作業員A（R の代わり）: opts.firstMoveH（既定なし＝今と同じ）の時は、番の一手の AIX を「竹内さんの通から firstMoveH 時間以内」に限る。
+    // 2026-11-23 作業員A（R の代わり）: opts.firstMoveH（2026-12-31 #646 から既定 2時間・null で窓なし）の時は、番の一手の AIX を「竹内さんの通から firstMoveH 時間以内」に限る。
     //   それより後（次のお客様の通の前）の AIX は laterAix に分ける＝内覧の日の朝に時刻で送った当日のご挨拶を、何日も前のお礼の番の一手と数えない
     //   （申込までの地図の監査で、段取りの後のお礼 5番が「AIX【当日のご挨拶】」と数えられ、実物の最初の一手は5番とも手打ちの受けだけだった）
-    const inFirst = (a: GAix) => opts.firstMoveH == null || Date.parse(a.sent_at ?? a.created_at) - Date.parse(m.created_at) <= opts.firstMoveH * 36e5;
+    const inFirst = (a: GAix) => fmH == null || Date.parse(a.sent_at ?? a.created_at) - Date.parse(m.created_at) <= fmH * 36e5;
     const aixHere = full ? aix.filter((a) => inTurn(a) && inFirst(a)).sort((x, y) => (x.sent_at ?? x.created_at).localeCompare(y.sent_at ?? y.created_at))[0] : aix.find((a) => inTurn(a) && inFirst(a));
-    const laterAix = opts.firstMoveH == null ? undefined : aix.filter((a) => inTurn(a) && !inFirst(a)).sort((x, y) => (x.sent_at ?? x.created_at).localeCompare(y.sent_at ?? y.created_at))[0];
+    const laterAix = fmH == null ? undefined : aix.filter((a) => inTurn(a) && !inFirst(a)).sort((x, y) => (x.sent_at ?? x.created_at).localeCompare(y.sent_at ?? y.created_at))[0];
     //   返信の締めの型も、firstMoveH の時は窓の中の手打ちの通だけで見る（何日も後の手打ちの「ご案内」の文で誘いと数えない）
-    const oursFirst = opts.firstMoveH == null ? ours : ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH! * 36e5).map((x) => String(x.text ?? ""));
+    const oursFirst = fmH == null ? ours : ms.slice(i, k).filter((x) => !x.is_aix_generated && Date.parse(x.created_at) - Date.parse(m.created_at) <= fmH * 36e5).map((x) => String(x.text ?? ""));
     // 全部の記録の番: AIX の通があるのに AIX の記録が無い番は aix:unknown（fullTurnsOf と同じ・手打ちの締めで数えない）。firstMoveH の時は窓の中の通だけ
-    const anyAixMsg = full && ms.slice(i, k).some((x) => x.is_aix_generated && (opts.firstMoveH == null || Date.parse(x.created_at) - Date.parse(m.created_at) <= opts.firstMoveH * 36e5));
+    const anyAixMsg = full && ms.slice(i, k).some((x) => x.is_aix_generated && (fmH == null || Date.parse(x.created_at) - Date.parse(m.created_at) <= fmH * 36e5));
     const act = aixHere?.aix_type ? `aix:${aixHere.aix_type}` : anyAixMsg ? "aix:unknown" : `reply:${closeKindOf(oursFirst.join("\n"))}`;
     // 2026-12-09 作業員L2: AIX の番でも、AIX の後 30分以内・次のお客様の通より前の手打ちの誘いを一手に入れる（opts.handInviteWithAix・既定 false＝今と同じ）
     let handInvite: GuideTurn["handInvite"];

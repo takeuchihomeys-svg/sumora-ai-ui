@@ -43,19 +43,27 @@ import { MAP_TREE_HIT_WATCH_COLS, mapTreeHitLinesOf, mapTreeHitOf, mapTreeHitQua
 import type { WatchTurn } from "./lib/reply-match-daily";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { TURN_ROW_SELECT, a3CountsOf, a3NoteOf, a3TotalOf, splitTurnRows, withoutTurn, type A3Counts } from "./lib/turn-row-kind";
+import { mapTreeKnownOf } from "./lib/map-time-cut";
 
 /** 表の要る列（本文・situation・situation_v2・埋め込みは読まない） */
 export const MAP_TREE_TABLE_COLS = [
   "conversation_id", "turn_at", "map_version", "route_node", "scene", "customer_kind", "next_customer_kind", "act_kind", "aix_type",
   "outcome_stage", "outcome", "direction", "later:direction_detail->later",
+  // 2026-12-31 #2098（KB b1092e9e）: お客様の次の通の時刻（一手の後の返事・止まりの札が分かった時刻＝時刻をそろえた数え scripts/lib/map-time-cut.ts）
+  "next_at",
 ] as const;
 /** 表の1行（DB から読んだ行・昼の写しの行は会話が conv＝頭8字） */
 export type MapTreeTableRow = {
   conversation_id?: string | null; conv?: string | null; writer?: string | null;
   turn_at: string | null; map_version?: string | null; route_node: string | null; scene: string | null;
   customer_kind: string | null; next_customer_kind: string | null; act_kind: string | null; aix_type: string | null;
-  outcome_stage: string | null; outcome: { at?: string | null; win?: { apply30?: boolean | null } | null } | null;
-  direction: string | null; later: Array<{ n?: string | null } | null> | null;
+  outcome_stage: string | null;
+  /** 2026-12-31 #2098: days（節目までの日数）と viewing_held も読む（札が分かった時刻） */
+  outcome: { at?: string | null; win?: { apply30?: boolean | null } | null; viewing_held?: boolean | null; days?: { viewing?: number | null; applied?: number | null; won?: number | null; lost?: number | null } | null } | null;
+  /** 実際に変わった駅（n）と番からの日数（d・0.1日に丸め＝札が分かった時刻） */
+  direction: string | null; later: Array<{ n?: string | null; d?: number | null } | null> | null;
+  /** 2026-12-31 #2098: お客様の次の通の時刻（昼の写しには無い事がある＝返事の札は48時間で分かった事にする） */
+  next_at?: string | null;
 };
 type FullTurn = OutcomeTurn & { scope?: string | null };
 /**
@@ -86,14 +94,23 @@ export function mapTreeRowsOf(rows: readonly MapTreeTableRow[], turns: readonly 
     const act = t?.act ? String(t.act) : null;
     const noise: string[] = t ? labelNoiseOf(t) : [];
     const ap = r.outcome?.win?.apply30;
-    const later = (Array.isArray(r.later) ? r.later : []).map((x) => (x && typeof x.n === "string" ? x.n : "")).filter((x) => x !== "");
+    const lat = (Array.isArray(r.later) ? r.later : []).filter((x): x is { n: string; d?: number | null } => !!x && typeof x.n === "string" && x.n !== "");
+    const later = lat.map((x) => x.n);
+    const atMs = Date.parse(String(r.turn_at ?? ""));
+    const ap30 = typeof ap === "boolean" ? ap : null;
+    const nextAt = Date.parse(String(r.next_at ?? ""));
     return {
-      conv: conv8[ri], atMs: Date.parse(String(r.turn_at ?? "")),
+      conv: conv8[ri], atMs,
       station: r.route_node ?? null, scene: r.scene ?? null, ck: r.customer_kind ?? null, nck: r.next_customer_kind ?? null,
       act, actOwn: !!act && !noise.some((x) => MAP_TREE_ACT_NOISE.includes(x)),
       actKind: r.act_kind ?? null, aixType: r.aix_type ?? null, later,
-      stage: r.outcome_stage ?? null, ap30: typeof ap === "boolean" ? ap : null,
+      stage: r.outcome_stage ?? null, ap30,
       direction: r.direction ?? null, linked: !!t, origin: "takeuchi",
+      // 2026-12-31 #2098（KB b1092e9e）: 札が分かった時刻（時刻をそろえた数えが切りの時刻までに分かった札だけを使う・scripts/lib/map-time-cut.ts）
+      known: mapTreeKnownOf({
+        atMs, laterD: lat.map((x) => (typeof x.d === "number" ? x.d : null)), stage: r.outcome_stage ?? null, ap30, nck: r.next_customer_kind ?? null,
+        nextAtMs: Number.isFinite(nextAt) ? nextAt : null, outcome: r.outcome,
+      }),
     };
   });
   return { rows: out, link: { rows: own.length, linked: rowTurn.size, send: links.linked.send, fallback: links.linked.fallback, unmatched: { ...links.unmatched } } };
