@@ -5,6 +5,12 @@
 //   結ぶ道が1本も無く（両方に触るのは migrate-schema だけ）、誰の列にも入らなかった＝見つけても放置。
 //   ここは「分野ごとに1行の束」を作る中身を決めるだけ: 直近14日に出た物を出た回数の多い順に並べ、古い物（14日出ていない）は数だけ。
 //   fixed にはしない（直ったかは持ち主が本番の数で決める・KB f06c2a00）。表は読むだけ。
+//
+// 2026-12-31 作業員W2（台帳 #1874 の最初の手・統括役 12/31 14時台「(a) で OK です」）: 束の行の next_step を丸ごと置き換えず、
+//   頭の【線】と持ち主の行を残して結びの塊（「今（… の数え・scripts/lib/weakness-bridge-run.ts」の行から下）だけ今の数に替える（weakBundlePatch・
+//   共通の純関数 scripts/lib/ledger-next-merge.ts）。updated_at は段が todo の行だけ進める（作り中の束の行の止まりを投げ出しの見張りから隠さない）。
+//   そのため束の新しさ（weakBundleGaps の「束が古い」）は、updated_at と塊の数えの時刻（weakBlockStampMs）の新しい方で見る。
+import { autoTouch, mergeAutoBlock } from "./ledger-next-merge";
 
 export type WeakRow = { key: string; title: string | null; area: string | null; status: string; occurrences: number | null; last_seen: string | null };
 
@@ -60,15 +66,42 @@ export function weakBundleNext(b: WeakBundle, stamp: string, top = 10): string {
   ].filter(Boolean).join("\n");
 }
 
-/** 流れの点検の判定の材料: 直近に出た物のある分野のうち、開いた束が無い・36時間より前から更新されていない分野 */
-export function weakBundleGaps(bundles: ReadonlyArray<Pick<WeakBundle, "area" | "label" | "active">>, ledger: ReadonlyArray<{ title: string; updated_at: string | null }>, nowMs: number, freshHours = 36): Array<{ area: string; why: "束が無い" | "束が古い" }> {
+/** 結びの塊の始まりの行（weakBundleNext の頭の行）。ledger-next-merge の isStart に渡す・時刻（MM/DD HH:MM＝JST）も読む */
+export const WEAK_BLOCK_START_RE = /^今（(\d\d)\/(\d\d) (\d\d):(\d\d) の数え・scripts\/lib\/weakness-bridge-run\.ts/;
+export const isWeakBlockStart = (line: string): boolean => WEAK_BLOCK_START_RE.test(line);
+
+/** 束の行に書く物（純関数）: 今ある行（prev）には題・next_step（頭の【線】と持ち主の行は残し、結びの塊だけ今の数に）・updated_at（todo の行だけ）。
+ *  新しく作る行（prev が null）は塊だけの next_step と updated_at */
+export function weakBundlePatch(b: WeakBundle, stamp: string, prev: { stage?: string | null; next_step?: string | null } | null, nowIso: string): { title: string; next_step: string; updated_at?: string } {
+  const block = weakBundleNext(b, stamp);
+  if (!prev) return { title: weakBundleTitle(b), next_step: block, updated_at: nowIso };
+  return { title: weakBundleTitle(b), next_step: mergeAutoBlock(prev.next_step, block, isWeakBlockStart), ...autoTouch(prev.stage, nowIso) };
+}
+
+/** 結びの塊の数えの時刻（next_step の始まりの行の MM/DD HH:MM＝JST。年は今の JST の年・今より1日を超えて先なら前の年）。無い・読めない時は null */
+export function weakBlockStampMs(nextStep: string | null | undefined, nowMs: number): number | null {
+  const line = String(nextStep ?? "").split("\n").find(isWeakBlockStart);
+  const m = line ? WEAK_BLOCK_START_RE.exec(line) : null;
+  if (!m) return null;
+  const [mo, d, h, mi] = [m[1], m[2], m[3], m[4]].map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
+  const at = (y: number) => Date.UTC(y, mo - 1, d, h, mi) - 9 * 3_600_000;
+  const y0 = new Date(nowMs + 9 * 3_600_000).getUTCFullYear();
+  const t = at(y0) > nowMs + 86_400_000 ? at(y0 - 1) : at(y0);
+  const j = new Date(t + 9 * 3_600_000);
+  return j.getUTCMonth() === mo - 1 && j.getUTCDate() === d ? t : null; // 02/30 のような無い日は読まない
+}
+
+/** 流れの点検の判定の材料: 直近に出た物のある分野のうち、開いた束が無い・36時間より前から更新されていない分野。
+ *  2026-12-31 作業員W2（#1874）: 新しさは updated_at と塊の数えの時刻の新しい方（todo でない束の行は結びが updated_at を進めない）。next_step を渡さない時は前と同じ */
+export function weakBundleGaps(bundles: ReadonlyArray<Pick<WeakBundle, "area" | "label" | "active">>, ledger: ReadonlyArray<{ title: string; updated_at: string | null; next_step?: string | null }>, nowMs: number, freshHours = 36): Array<{ area: string; why: "束が無い" | "束が古い" }> {
   const out: Array<{ area: string; why: "束が無い" | "束が古い" }> = [];
   for (const b of bundles) {
     if (!b.active.length) continue;
     const head = weakBundleHead(b as WeakBundle);
     const rows = ledger.filter((r) => r.title.startsWith(head));
     if (!rows.length) { out.push({ area: b.area, why: "束が無い" }); continue; }
-    const last = Math.max(...rows.map((r) => Date.parse(r.updated_at ?? "")).filter(Number.isFinite));
+    const last = Math.max(...rows.flatMap((r) => [Date.parse(r.updated_at ?? ""), weakBlockStampMs(r.next_step, nowMs) ?? NaN]).filter(Number.isFinite));
     if (!Number.isFinite(last) || nowMs - last > freshHours * 3_600_000) out.push({ area: b.area, why: "束が古い" });
   }
   return out;

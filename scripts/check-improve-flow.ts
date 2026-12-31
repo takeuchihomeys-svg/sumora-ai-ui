@@ -593,9 +593,10 @@ export async function weakLinkFacts(sb: SupabaseClient, nowMs: number): Promise<
   const { data, error } = await fetchAllRowsResult<WeakRow>((a, b) => sb.from("brain_weaknesses").select("key,title,area,status,occurrences,last_seen").order("key").range(a, b), { label: "weak-link" });
   if (error || !data) return null;
   const bundles = weaknessBundles(data, nowMs);
-  const { data: open, error: oe } = await sb.from("work_items").select("title,updated_at").like("title", `${WEAK_TITLE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 199);
+  // 2026-12-31 作業員W2（#1874）: 結びは todo でない束の行の updated_at を進めない＝新しさは next_step の塊の数えの時刻でも見る（weakBundleGaps）
+  const { data: open, error: oe } = await sb.from("work_items").select("title,updated_at,next_step").like("title", `${WEAK_TITLE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 199);
   if (oe) return null;
-  return { active: bundles.reduce((s, b) => s + b.active.length, 0), areas: bundles.length, gaps: weakBundleGaps(bundles, (open ?? []) as Array<{ title: string; updated_at: string | null }>, nowMs) };
+  return { active: bundles.reduce((s, b) => s + b.active.length, 0), areas: bundles.length, gaps: weakBundleGaps(bundles, (open ?? []) as Array<{ title: string; updated_at: string | null; next_step: string | null }>, nowMs) };
 }
 
 /** 2026-12-26 統括役（#1881 ②④・KB 931ffc7f）: 夜の決めの数えが書いた「台帳の行の無い決め」の数（quality_daily core:decision_floating の一番新しい日の1行） */
