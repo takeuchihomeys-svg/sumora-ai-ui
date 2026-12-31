@@ -6,6 +6,8 @@ import { fetchAllRowsResult } from "./fetch-all-rows";
 import { checkConductor } from "../check-conductor";
 import { feelingAppealTurnsOf, type FeelingAppealRow } from "../../app/lib/feeling-appeal-map";
 import { pickupUnderstandTurnsOf, type PickupUnderstandRow } from "../../app/lib/pickup-understand-map";
+// 2027-01-01 統括役（台帳 #2190 ①）: 返信の一致（reply_match_28d）の木の番（純関数）
+import { replyMatchTurnsOf, type ReplyMatchTreeRow } from "../../app/lib/reply-match-map";
 import { readFileSync as readFileSyncMM, existsSync as existsSyncMM } from "node:fs";
 import { join as joinMM } from "node:path";
 import { tmpdir as tmpdirMM } from "node:os";
@@ -112,6 +114,9 @@ export async function buildTreeFromJson(sb: SupabaseClient, def: MapRootDef, row
     const dm = o.spec ? decidedRouteIdxOf(rr, o.spec) : new Map<number, string>();
     decided = dm;
     turns = routeTurnsOf(rr, new Set(dm.keys()));
+  } else if (def.builder === "reply_match") {
+    // 2027-01-01 統括役（台帳 #2190 ①）: 返信の一致（reply_match_28d）を 場面 → 外れの型 → 原因 に（出所 scripts/audit-reply-match-tree.ts・純関数 app/lib/reply-match-map）
+    turns = replyMatchTurnsOf(rows as ReplyMatchTreeRow[]);
   }
   else return null;
   const nodes = buildTree(turns, def);
@@ -123,7 +128,7 @@ const ccCache = new Map<string, ReturnType<typeof checkConductor>>();
 export const JSON_SOURCES: Record<string, string> = { aix_turn_device: "scripts/audit-aix-turn-judgment.ts", route_next: "scripts/audit-route-progress-takeuchi.ts", route_progress: "scripts/audit-route-progress-takeuchi.ts",
   closing: "scripts/audit-closing-takeuchi.ts", closing_early: "scripts/audit-closing-takeuchi.ts", promise_map: "scripts/audit-promise-map.ts",
   feeling_scene: "scripts/audit-feeling-appeal-takeuchi.ts", appeal_scene: "scripts/audit-feeling-appeal-takeuchi.ts", situation_check: "scripts/audit-situation-check.ts",
-  pickup_understand: "scripts/audit-pickup-understand-takeuchi.ts" };
+  pickup_understand: "scripts/audit-pickup-understand-takeuchi.ts", reply_match: "scripts/audit-reply-match-tree.ts" };
 /** 出力の欄の名前が --json でない台本（作業員L の約束の地図は --out） */
 const JSON_OUT_FLAG: Record<string, string> = { promise_map: "out", situation_check: "out" };
 const jsonCache = new Map<string, unknown[] | null>();
