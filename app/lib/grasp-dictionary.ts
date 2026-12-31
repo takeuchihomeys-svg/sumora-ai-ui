@@ -38,6 +38,8 @@ export type DigestField = {
   /** 値の例（札だけ・本文や名前は書かない） */ values?: string;
   /** 2026-12-31 #2148: 値の全部（組・任意の欄）。values（値の例）とは別に、作る所に決まった組がある札1つの欄だけが持つ。組の外の札＝辞書に無い札 */ set?: readonly string[];
   /** 2026-12-31 #2148: 組の正本の場所（ファイルと名前・試験がその字と突き合わせる） */ setFrom?: string;
+  /** 2026-12-31 #2147: 旧の札（任意の欄・組のある欄だけ）。前に作る所が出していて今は出さない札（昔の番にだけ残る）。数えは辞書に無い札に入れず「旧の札」に分ける */ setOld?: readonly string[];
+  /** 2026-12-31 #2147: 作る所が札を切る字数（任意の欄・組のある欄だけ）。組の札がこれより長いと切れた字が残る＝数えは、その字数の頭が組の札1つだけに当たる時、その札に寄せる */ setCap?: number;
   /** 出どころ（meta の欄・作る関数） */ from: string;
   /** 本番で最初に出た日（UTC・コードだけの欄は「コード」） */ since: string;
   /** 本番で値があった判断の数（12/26 01時・0＝本番に出ていない） */ seen: number;
@@ -90,6 +92,21 @@ export const CONCERN_TOPICS: readonly string[] = ["階数", "築年数", "費用
  *   読む所は無い（辞書の関数は set を読まない＝grasp・select・数えの出す物は1字も変わらない・版 GRASP_DICT_VERSION も同じ）。毎朝の「辞書に無い札」の数えは #2148 の案B
  */
 export const CUSTOMER_INTENT_SET: readonly string[] = ["question", "consultation", "desire", "decision", "positive", "negative", "chat"];
+/**
+ * 2026-12-31 作業員W2（台帳 #2147・統括役 12/31 14時台の OK）: お客様の気持ち（emo）の組（14）・旧の札（7）・作る所が切る字数（10）。
+ *   正本は app/lib/customer-mindset.ts の MINDSET_STATES（12種）と mindsetEmotionLabel（不安ありの 審査の不安・先に取られる不安 は「(前向き)」付き）。
+ *   辞書は customer-mindset を import しない（辞書を読む台本に重い import を持ち込まない）＝試験（app/lib/__tests__/grasp-dictionary.test.ts）が
+ *   mindsetEmotionLabel の出す物の全部と、字数（mindsetEmotionLabel の slice・brain-layers の digest の emo）を字で突き合わせる。
+ *   切れ: 先に取られる不安(前向き)（13字）は作る所で「先に取られる不安(前」に切れて残る（12/31 の本番の竹内さんの本線の番 728 のうち 5・直近14日 22番のうち 1）。
+ *     数え（scripts/lib/grasp-hit.ts）は切れを組の札に寄せて別に数える。作る所の直しはブレインに届く字が変わる＝別の行 #2167（スイッチと晩の試験）。
+ *   旧の札: 10/09 より前の旧の4択（前向き・普通・不安・冷めかけ＝customer-mood-flow の注記・本番の最後は 10/06）と、CUSTOMER_MINDSET=off の時の旧の7択
+ *     （customer-mindset の LEGACY_EMOTION_CHOICES）のうち組に無い物。本番で 10/09 から 0 番。
+ *   emoF（emotion_filled）には組を付けない: 作る所 customer-emotion-fill に言葉の仮の札（迷い・不安・乗り気でない・前向き）があり組が違う
+ *     （12/31 の本番で札のある番 202 のうち切れ 3・直近14日 1 は控えるだけ）。values・GRASP_DICT_VERSION は今まで通り（辞書の関数は組を読まない）
+ */
+export const EMOTION_SET: readonly string[] = ["刺さっている", "興味が薄い", "急いでいる", "審査の不安", "先に取られる不安", "抑えたい", "安くしたい", "内覧したい", "時間が無い", "迷い", "不満・離れかけ", "普通の依頼", "審査の不安(前向き)", "先に取られる不安(前向き)"];
+export const EMOTION_SET_OLD: readonly string[] = ["前向き", "普通", "不安", "冷めかけ", "不満", "急ぎ", "離れかけ"];
+export const EMOTION_CAP = 10;
 
 // ─── 辞書（108の欄・書く所ごと） ─────────────────────────────────
 // 書く所: A＝app/lib/brain-layers.ts toFreshDigest／B＝app/lib/brain-core.ts の保存（cw・emoF・emoSrc）／C＝app/lib/brain-decision-ledger.ts brainDecisionDigestExtra／
@@ -102,7 +119,7 @@ export const DIGEST_FIELDS: readonly DigestField[] = [
   { key: "concern", name: "concern_topic", ja: "懸念の話題", kind: "text", grasp: "part", leaf: "temp_doubt", meaning: "提案物件・見積・条件への懸念（topic:object・40字）。topic は12の決まった話題・object はお客様の語", values: "審査・費用・設備・時期・ペット駐車場・駅距離・広さ", from: "A meta.customer_concern", since: "2026-09-13", seen: 1301, reads: "台本", files: "s:anatomy-aix-second-pairs", why: "object はお客様の語＝12の話題の札だけ入れる", pick: (v) => { const t = strOf(v, 60); const topic = t ? t.split(":")[0] : ""; return CONCERN_TOPICS.includes(topic) ? topic : null; } },
   { key: "cond", name: "condition_change", ja: "条件の変わり方", kind: "label", grasp: "in", leaf: "substate", meaning: "条件の変わり方の型", values: "pickup_request・area_change・equip_add・multi・rent_change・condition_relax", from: "A meta.condition_change_type", since: "2026-09-13", seen: 1009, reads: "監査", files: "s:audit-first-move・s:audit-no-unasked-promise・s:audit-rent-raise-restate" },
   { key: "hes", name: "hesitancy", ja: "迷いの型", kind: "label", grasp: "in", leaf: "temp_doubt", meaning: "迷いの型", values: "undecided・timeline・thinking・waiting・callback", from: "A meta.hesitancy_pattern", since: "2026-09-13", seen: 648, reads: "監査", files: "s:audit-aix-item-cleanup・s:audit-brain-handoff-signals" },
-  { key: "emo", name: "emotion", ja: "お客様の気持ち", kind: "label", grasp: "in", leaf: "temp_doubt", meaning: "お客様の気持ち（10字）", values: "前向き・普通の依頼・普通・急いでいる・内覧したい・審査の不安(前向き)・安くしたい・不安", from: "A meta.customer_emotion", since: "2026-09-13", seen: 6315, reads: "本番・台本・監査・試験", files: "customer-emotion-fill・customer-memo-server・customer-mood-flow" },
+  { key: "emo", name: "emotion", ja: "お客様の気持ち", kind: "label", grasp: "in", leaf: "temp_doubt", meaning: "お客様の気持ち（10字）", values: "前向き・普通の依頼・普通・急いでいる・内覧したい・審査の不安(前向き)・安くしたい・不安", from: "A meta.customer_emotion", since: "2026-09-13", seen: 6315, reads: "本番・台本・監査・試験", files: "customer-emotion-fill・customer-memo-server・customer-mood-flow", set: EMOTION_SET, setFrom: "app/lib/customer-mindset.ts の MINDSET_STATES と mindsetEmotionLabel（不安ありの2つは「(前向き)」付き・切る字数は brain-layers の digest の emo と同じ）", setOld: EMOTION_SET_OLD, setCap: EMOTION_CAP },
   { key: "aix", name: "brain_move", ja: "ブレインの一手", kind: "label", grasp: "in", leaf: "next_move", meaning: "ブレインが最後に選んだ AIX（初回の守りの行は要対応に出した最初の一手）。null＝返信", values: "property_check_result・property_send・viewing_invite・estimate_sheet・application_push・meeting_place・acknowledge_check・guarantor_info", from: "A meta.action ／ meta.first_contact_pickup", since: "2026-09-13", seen: 3140, reads: "本番・監査・台本", files: "brain-gap-finder・conductor-decision・conductor-ownership", nullAs: "reply" },
   { key: "prop", name: "has_property", ja: "物件を見ている", kind: "text", grasp: "part", leaf: "substate", meaning: "今の話の物件（40字・実在の関門の後）", from: "A meta.current_property", since: "2026-09-13", seen: 4092, reads: "監査・試験・台本", files: "s:audit-brain-handoff-signals・s:audit-hidden-subject・s:audit-image-turn-reach", why: "物件の名前＝有る無しだけ入れる", pick: (v) => (strOf(v, 200) ? true : null) },
   { key: "sig", name: "purchase_signal", ja: "買う気の強さ", kind: "label", grasp: "in", leaf: "temp_doubt", meaning: "買う気の強さ（10字）", values: "soft・strong・peak・none", from: "A meta.purchase_signal_level", since: "2026-09-13", seen: 6319, reads: "本番・台本", files: "recommend-cta・s:lib/writer-push-on-hold" },

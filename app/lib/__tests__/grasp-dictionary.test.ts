@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CONCERN_TOPICS, CUSTOMER_INTENT_SET, DIGEST_FIELDS, DIGEST_SINCE, DIGEST_WRITERS, GRASP_DICT_VERSION, GRASP_FIELDS, digestDictSummary, digestFieldOf, digestFromSelected,
+  CONCERN_TOPICS, CUSTOMER_INTENT_SET, DIGEST_FIELDS, DIGEST_SINCE, DIGEST_WRITERS, EMOTION_CAP, EMOTION_SET, EMOTION_SET_OLD, GRASP_DICT_VERSION, GRASP_FIELDS, digestDictSummary, digestFieldOf, digestFromSelected,
   digestKeysInSource, digestWriterRegion, graspFieldsOf, graspOfTurn, graspSelectOf, undocumentedKeys, type GraspDecision,
 } from "../grasp-dictionary";
 import { GRASP_LEAF_JA } from "../grasp-linkage";
+import { LEGACY_EMOTION_CHOICES, MINDSET_STATES, mindsetEmotionLabel, type CustomerMindset } from "../customer-mindset";
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; console.log(`ok - ${name}`); } catch (e) { fail++; console.log(`NG - ${name}\n   ${(e as Error).message}`); } };
@@ -215,15 +216,20 @@ t("読む所: select は grasp に入れる欄だけ（out の文の欄は取ら
 //   写し（grasp-reread の INTENT_LABELS・save-reply-example の CUSTOMER_INTENTS）も同じ組か止める＝どこかが札を足したら辞書の組も足す
 const wordsOf = (s: string): string[] => [...s.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
-t("値の組（#2148）: 組は札1つの欄だけ・空でなく重なりなし・正本の場所つき・値の例は組の中・意図の組は brain-core の門と型と写しの7つと同じ", () => {
+t("値の組（#2148）: 組は札1つの欄だけ・空でなく重なりなし・正本の場所つき・値の例は組か旧の札の中（#2147）・意図の組は brain-core の門と型と写しの7つと同じ", () => {
   const withSet = DIGEST_FIELDS.filter((f) => f.set !== undefined);
   assert.ok(withSet.some((f) => f.key === "intent"), "意図の欄に組が無い");
   for (const f of withSet) {
     assert.equal(f.kind, "label", `${f.key}: 組は札1つの欄だけ`);
     assert.ok(f.set!.length > 0 && new Set(f.set).size === f.set!.length, `${f.key}: 組が空か重なっている`);
     assert.ok(!!f.setFrom && f.setFrom.trim().length > 0, `${f.key}: 組の正本の場所が無い`);
-    for (const v of (f.values ?? "").split("・").filter(Boolean)) assert.ok(f.set!.includes(v), `${f.key}: 値の例 ${v} が組に無い`);
+    // 2026-12-31 #2147: 値の例は組か旧の札の中（気持ちの値の例には旧の4択の 前向き・普通・不安 がある）
+    for (const v of (f.values ?? "").split("・").filter(Boolean)) assert.ok(f.set!.includes(v) || (f.setOld ?? []).includes(v), `${f.key}: 値の例 ${v} が組にも旧の札にも無い`);
+    // #2147: 旧の札は空でなく重なりなし・組と重ならない／字数は1以上の整数
+    if (f.setOld !== undefined) assert.ok(f.setOld.length > 0 && new Set(f.setOld).size === f.setOld.length && f.setOld.every((o) => !f.set!.includes(o)), `${f.key}: 旧の札が空か重なっているか組と重なる`);
+    if (f.setCap !== undefined) assert.ok(Number.isInteger(f.setCap) && f.setCap >= 1, `${f.key}: 字数が1以上の整数でない`);
   }
+  assert.ok(DIGEST_FIELDS.filter((f) => f.set === undefined).every((f) => f.setOld === undefined && f.setCap === undefined), "組の無い欄に旧の札か字数がある（#2147）");
   assert.equal(digestFieldOf("intent")!.set, CUSTOMER_INTENT_SET);
   assert.equal(CUSTOMER_INTENT_SET.length, 7);
   const core = readFileSync(join(ROOT, "app/lib/brain-core.ts"), "utf8");
@@ -242,6 +248,58 @@ t("値の組（#2148）: 組は札1つの欄だけ・空でなく重なりなし
   // 悪い入力: 1つ欠けた組・1つ多い組は正本と違うと分かる（突き合わせ自体が効く）
   assert.notDeepEqual(sorted(wordsOf(gate![1]).filter((w) => w !== "consultation")), sorted(CUSTOMER_INTENT_SET));
   assert.notDeepEqual(sorted([...wordsOf(gate![1]), "other"]), sorted(CUSTOMER_INTENT_SET));
+});
+
+// 2026-12-31 作業員W2（台帳 #2147・統括役 12/31 14時台の OK）: 気持ち（emo）の組・旧の札・作る所が切る字数。正本は app/lib/customer-mindset.ts の
+//   MINDSET_STATES と mindsetEmotionLabel（辞書は import しない＝ここで作る所の出す物の全部と突き合わせる）。字数は mindsetEmotionLabel の slice と brain-layers の digest の emo の字
+const capHeadOf = (s: string, cap: number): string => Array.from(s).slice(0, cap).join("");
+/** 作る所 mindsetEmotionLabel の出す物の全部（12種×不安なし・不安あり前向き・不安あり後ろ向き） */
+const emotionOutsOf = (): string[] => {
+  const axs: Array<CustomerMindset["anxiety"]> = [null, { target: "その他", direction: "前向き" }, { target: "審査", direction: "後ろ向き" }];
+  const outs = new Set<string>();
+  for (const state of MINDSET_STATES) for (const anxiety of axs) {
+    const v = mindsetEmotionLabel({ state, anxiety, hesitation: null, decideGap: null });
+    if (v) outs.add(v);
+  }
+  return [...outs];
+};
+/** 組が作る所の出す物と同じか（出す物は組の札か、組の札1つの字数の頭＝切れ／組の札は全部、そのままか切れた形で出る） */
+const setMatchesOuts = (set: readonly string[], cap: number, outs: readonly string[]): boolean =>
+  outs.every((o) => set.includes(o) || set.filter((c) => Array.from(c).length > cap && capHeadOf(c, cap) === o).length === 1)
+  && set.every((c) => outs.includes(c) || (Array.from(c).length > cap && outs.includes(capHeadOf(c, cap))));
+t("気持ちの組（#2147）: 組＝作る所の出す物の全部（切れは組の札1つの頭）・字数は作る所の字と同じ・旧の札は組と重ならず旧の7択の残りと旧の4択を持つ・切れは1つに決まる・emoF には組を付けない", () => {
+  const emo = digestFieldOf("emo")!;
+  assert.equal(emo.set, EMOTION_SET);
+  assert.equal(emo.setOld, EMOTION_SET_OLD);
+  assert.equal(emo.setCap, EMOTION_CAP);
+  assert.equal(digestFieldOf("emoF")!.set, undefined, "emoF は作る所 customer-emotion-fill に言葉の仮の札があり組が違う＝付けない");
+  const outs = emotionOutsOf();
+  assert.ok(outs.length >= MINDSET_STATES.length, "作る所の出す物が読めない");
+  assert.ok(setMatchesOuts(EMOTION_SET, EMOTION_CAP, outs), `組と作る所の出す物が違う: ${outs.filter((o) => !EMOTION_SET.includes(o)).join("・")}`);
+  assert.ok(outs.includes("先に取られる不安(前") && !outs.includes("先に取られる不安(前向き)"), "作る所が10字で切る（切れの元・#2167 で直したらこの試験と組を見直す）");
+  // 字数＝作る所の字（mindsetEmotionLabel の slice 2つ・brain-layers の digest の emo）
+  const cm = readFileSync(join(ROOT, "app/lib/customer-mindset.ts"), "utf8");
+  const fn = /export function mindsetEmotionLabel\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(cm);
+  assert.ok(fn, "customer-mindset の mindsetEmotionLabel が見つからない");
+  const caps = [...fn![1].matchAll(/\.slice\(0, (\d+)\)/g)].map((m) => Number(m[1]));
+  assert.equal(caps.length, 2, "mindsetEmotionLabel の slice の数が動いた（この試験の読みを直す）");
+  for (const c of caps) assert.equal(c, EMOTION_CAP, "mindsetEmotionLabel の字数と辞書の字数が違う");
+  const bl = /emo: str\(meta\.customer_emotion, (\d+)\)/.exec(readFileSync(join(ROOT, "app/lib/brain-layers.ts"), "utf8"));
+  assert.ok(bl, "brain-layers の digest の emo の字数が見つからない");
+  assert.equal(Number(bl![1]), EMOTION_CAP, "digest の emo の字数と辞書の字数が違う");
+  // 旧の札: 組と重ならない・旧の7択（CUSTOMER_MINDSET=off の時）の残りと旧の4択（10/09 より前の本番・最後は 10/06）を持つ
+  assert.ok(EMOTION_SET_OLD.every((o) => !EMOTION_SET.includes(o)));
+  for (const l of LEGACY_EMOTION_CHOICES.split("/")) assert.ok(EMOTION_SET.includes(l) || EMOTION_SET_OLD.includes(l), `旧の7択の ${l} が組にも旧の札にも無い`);
+  for (const l of ["前向き", "普通", "不安", "冷めかけ"]) assert.ok(EMOTION_SET_OLD.includes(l), `旧の4択の ${l} が旧の札に無い`);
+  // 切れは1つに決まる（字数より長い組の札の頭は組の札どうしで重ならず、組にも旧の札にも無い）
+  const heads = EMOTION_SET.filter((c) => Array.from(c).length > EMOTION_CAP).map((c) => capHeadOf(c, EMOTION_CAP));
+  assert.equal(new Set(heads).size, heads.length, "切れの頭が重なる");
+  for (const h of heads) assert.ok(!EMOTION_SET.includes(h) && !EMOTION_SET_OLD.includes(h), `切れの頭 ${h} が組か旧の札にある`);
+  // 悪い入力: 1つ欠けた組・切れの元の札が欠けた組・字数のずれ・作る所に無い札の多い組は違うと分かる
+  assert.ok(!setMatchesOuts(EMOTION_SET.filter((s) => s !== "興味が薄い"), EMOTION_CAP, outs));
+  assert.ok(!setMatchesOuts(EMOTION_SET.filter((s) => s !== "先に取られる不安(前向き)"), EMOTION_CAP, outs));
+  assert.ok(!setMatchesOuts(EMOTION_SET, 9, outs));
+  assert.ok(!setMatchesOuts([...EMOTION_SET, "刺さってる"], EMOTION_CAP, outs));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
