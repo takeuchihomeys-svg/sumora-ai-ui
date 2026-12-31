@@ -26,4 +26,10 @@ assert.equal(updateKnowledgeUnusedMarkOn({ UPDATE_KNOWLEDGE_UNUSED_MARK: "on" })
   const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
   assert.ok(sec >= 261 * 2, `週の整理の上限 ${sec} 秒は成功した回の一番長い 261秒の2倍より短い（12/28 は 300 で切れた）`);
   assert.ok(sec <= 800, `週の整理の上限 ${sec} 秒は route に書ける 800 を超える（関数ごとの設定が要る）`); }
+// 2026-12-31 #2165: 物件の自動検索の便（/api/cron/auto-property-search）の上限は、14日28回で成功した一番長い 57.3秒の2倍より長く、800 以下
+//   （60 の時は 12/24・12/27・12/30・12/31 の4回、積む途中で Vercel に止められた）
+{ const src = readFileSync(join(__dirname, "..", "..", "api", "cron", "auto-property-search", "route.ts"), "utf8");
+  const m = src.match(/^export const maxDuration = (\d+);/m); const sec = m ? Number(m[1]) : NaN;
+  assert.ok(sec >= 57.3 * 2, `物件の自動検索の便の上限 ${sec} 秒は成功した回の一番長い 57.3秒の2倍より短い（60 の時は4回止められた）`);
+  assert.ok(sec <= 800, `物件の自動検索の便の上限 ${sec} 秒は route に書ける 800 を超える`); }
 console.log("cron-time-budget: ok");

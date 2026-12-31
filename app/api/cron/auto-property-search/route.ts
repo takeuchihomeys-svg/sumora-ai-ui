@@ -16,7 +16,14 @@ import {
 import { loadStateInputs } from "@/app/lib/auto-search-plan-server";
 import { withCronLog } from "@/app/lib/cron-log-wrap";
 
-export const maxDuration = 60;
+// 2026-12-31 統括役（改善の流れの点検 recurring_jobs_running・台帳 #2165）: 60 → 300。
+//   本番の14日28回は 45〜57秒（平均 51秒・iad1 から DB まで1往復 約358ms・積むのは1人1件ずつ順に insert）で、
+//   60秒の壁を4回越えて止められた（12/24 午前・12/27 午後・12/30 午後・12/31 午前＝Vercel Runtime Timeout）。
+//   止められた回は積む途中で切れ（12/30 午後 53件・12/31 午前 57件／いつもは 59〜60件）、cron_run_logs の終わりも残らない。
+//   積むだけの関数で、同じ日・同じ便の二重積みはしない（alreadyQueued）。300秒でも窓（10:15〜・16:15〜）の前に積み終わる。
+//   ※ AIX（自動）の PC が無く命令が「未実行で終了」で終わるのは竹内さんの決めどおり（KB 66603d39・壊れではない）＝ここで直すのは時間切れだけ。
+//     sin1 へ移すのは 12/24 の決め（scripts/lib/extension-api-regions.ts の iad1 に残す名簿）なので触らない
+export const maxDuration = 300;
 
 // GET /api/cron/auto-property-search?mode=am|pm
 //
