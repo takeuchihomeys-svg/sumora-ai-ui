@@ -40,8 +40,14 @@ t("物差しの書き手のファイルがあり、物差しの頭を書いて�
 t("帳面が読む物差しは重ならない名前の一覧（流れの点検はこの一覧だけを読む）", () => {
   const ms = patternBookMetrics();
   assert.equal(new Set(ms).size, ms.length);
-  assert.equal(ms.length, 17); // 12/28 #1970 で T5 × 返信（reply_match_28d:snapshot_gap）を足した
+  assert.equal(ms.length, 18); // 12/28 #1970 で T5 × 返信（reply_match_28d:snapshot_gap）・12/31 #2162 で T1 × DB（tidy:ledger_found_gap_open）を足した
   assert.ok(ms.includes("backdata:missing_turns") && ms.includes("brain:material_timeout:near_opinion"));
+});
+t("T1 は台帳の自動で見つけた穴にも当てた（#2162・12/31）: DB × tidy:ledger_found_gap_open・減る向き・行 #2162", () => {
+  const t1 = PATTERN_BOOK.find((p) => p.key === "T1")!;
+  const d = t1.domains.find((x) => x.how.kind === "metric" && x.how.metric === "tidy:ledger_found_gap_open");
+  assert.ok(d && d.area === "DB" && d.since === "2026-12-31" && d.how.kind === "metric" && d.how.dir === "down", JSON.stringify(d));
+  assert.ok(t1.items.includes(2162));
 });
 t("当てた分野の無い型も行に残す（T7・T9 は次に当てる分野だけ・T5 は 12/28 #1970 で返信に当てた・T14 は 12/31 に試験に当てた）", () => {
   const empty = PATTERN_BOOK.filter((p) => !p.domains.length).map((p) => p.key);

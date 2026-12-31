@@ -85,13 +85,16 @@ export const PATTERN_BOOK: readonly PatternEntry[] = [
     ],
     missedWhy: "部品の一覧を回る見張りが無く、作った人の記憶が頼りだった（指摘の点検の left_off は台帳の built_off しか見ない）",
     found: "試験の中の治療・写し・env だけのスイッチ・AIX の意味の辞書（10/23 の1回きり）", foundAt: "2026-12-24",
-    kb: ["4d5fc56f", "fb274b38"], items: [1601, 1629],
-    guard: "流れの点検の行（作ったまま止まる形・KB b8320f9a）と毎朝の整理の点検 tidy:*（柱9 #1886）",
+    kb: ["4d5fc56f", "fb274b38"], items: [1601, 1629, 2162],
+    guard: "流れの点検の行（作ったまま止まる形・KB b8320f9a）と毎朝の整理の点検 tidy:*（柱9 #1886）・点検が作った台帳の行を同じ点検が閉じる手（#2162）",
     domains: [
       { area: "改善の流れ", how: { kind: "metric", metric: "tidy:ledger_built_off_open", writer: "scripts/audit-db-tidy.ts", dir: "down" }, ja: "台帳の作ったまま off で閉じていない行", since: "2026-12-26" },
       { area: "物差し", how: { kind: "metric", metric: "tidy:metric_stale7", writer: "scripts/audit-db-tidy.ts", dir: "down" }, ja: "7日書かれていない物差しの名前", since: "2026-12-26" },
       { area: "DB", how: { kind: "metric", metric: "tidy:worklog_open14", writer: "scripts/audit-db-tidy.ts", dir: "down" }, ja: "途中経過の14日放っておかれた作業", since: "2026-12-26" },
       { area: "ブレイン", how: { kind: "metric", metric: "core:decision_built_off", writer: "scripts/self-improve.ts", dir: "down" }, ja: "竹内さんの決めを作ったまま止めている数（決めの数えが毎朝書く）", since: "2026-12-08" },
+      // 2026-12-31 統括役（#2162・#1601 の当てる繰り返し）: 毎朝の点検（ブレインの健康・地図の穴・土台・連携・数え方）は台帳の行を作るだけで閉じる手が無く、
+      //   今朝なら作らない行が開いたまま残っていた（12/31 に5つの作り手で 158本・閉じる手を足した＝1/1 の朝から閉じる見込み 88）
+      { area: "DB", how: { kind: "metric", metric: "tidy:ledger_found_gap_open", writer: "scripts/audit-db-tidy.ts", dir: "down" }, ja: "台帳の自動で見つけた穴の開いた行（点検が作り、今朝の点検なら作らない行を同じ点検が閉じる）", since: "2026-12-31" },
     ],
     next: [
       { area: "AIX", ja: "AIX の意味の辞書が学び直されているか（10/23 の1回きりだった）", item: 1629 },
