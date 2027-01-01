@@ -120,6 +120,7 @@ export const BACKLOG_QUEUES: ReadonlyArray<BacklogQueue> = [
     watchers: ["ledger_flow_balance", "untouched_todo", "abandoned_work_items", "closed_without_measure"], ledgerItem: 2233,
   },
   {
+    // core:off_backlog の正本は scripts/lib/term-sources.ts（毎朝の off 残りの数。ここは待ち行列の名簿の札・2027-01-02 #2252）
     id: "off_backlog", label: "作ったまま off のスイッチ", kind: "series", source: "quality_daily core:off_backlog", metric: "core:off_backlog",
     stalledDays: 7, owner: "統括役",
     reflectPath: "効き目の順に1本ずつの試験→悪化0・効きあり・最後の確かめで自動の段上げ（audit-night-results --apply）→本番の数（auto-forecast・forecastCheck）",
@@ -188,6 +189,7 @@ export const BACKLOG_QUEUES: ReadonlyArray<BacklogQueue> = [
     watchers: ["owner_questions_stock", "owner_answer_moves"], ledgerItem: 2233,
   },
   {
+    // work_log の正本は app/api/migrate-schema/route.ts（作業の途中経過の表。ここは待ち行列の名簿の札・2027-01-02 #2252）
     id: "work_log", label: "作業の途中経過（work_log）", kind: "rows", source: "work_log",
     openStates: ["started", "progress"], reflectStates: ["done"], dropStates: ["stopped"], waitStates: ["waiting_owner", "blocked"],
     stalledDays: 3, owner: "作業の人（actor）",
