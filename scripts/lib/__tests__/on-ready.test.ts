@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA,
+  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA, effectVerdictOf,
   ON_CHECKS, ON_CHECK_JA, ON_GATE_MAP, ON_OUT_JA, type OnReadyFacts,
 } from "../on-ready";
 
@@ -72,7 +72,7 @@ t("② コードに無い・材料の欠け・受け持ち表に無い", () => {
 
 t("③ 段が効かない・印が立たない・届いた0・印が無い", () => {
   assert.equal(linkCheckOf(good({ reachHold: "読み込み時の定数" })).state, "lack");
-  assert.equal(linkCheckOf(good({ effect: "届いていない" })).state, "lack");
+  assert.equal(linkCheckOf(good({ effect: "届いていない", reachedN: null })).state, "lack");
   assert.equal(linkCheckOf(good({ reachedN: 0 })).state, "lack");
   assert.equal(linkCheckOf(good({ reachedN: null, effect: "印なし" })).state, "unknown");
   assert.equal(linkCheckOf(good({ reachedN: null, effect: null })).state, "unknown");
@@ -206,6 +206,37 @@ t("印が無い訳: 許し → env の点検 → 段で読む → app に無い 
 
 t("外の訳の名簿と onOutOf の返す字がそろう", () => {
   for (const k of ["no_switch", "already_on", "rolling", "stop", "st2_drop", "st2_bundle"]) assert.ok(k in ON_OUT_JA, k);
+});
+
+// 2027-01-02 作業員W2（#2253 の2歩目）: 朝の控えに無いスイッチの効きは、晩の組を寄せた行で補う（届いていない が「判定が無い」に見えていた）
+t("効きの判定: 控えにあれば控えのまま（寄せた行より先）", () => {
+  assert.equal(effectVerdictOf({ fromFile: "どちらとも", agg: { verdict: "届いていない", touched: 0 }, mark: "m" }), "どちらとも");
+});
+t("効きの判定: 控えに無く寄せた行が 届いていない・寄せられない → そのまま", () => {
+  assert.equal(effectVerdictOf({ fromFile: null, agg: { verdict: "届いていない", touched: 0 }, mark: "m" }), "届いていない");
+  assert.equal(effectVerdictOf({ fromFile: undefined, agg: { verdict: "寄せられない", touched: 3 }, mark: "m" }), "寄せられない");
+});
+t("効きの判定: 寄せた行が 印なし → 今の印があれば判定なし（印を足した後の晩がまだ無い）・無ければ 印なし", () => {
+  assert.equal(effectVerdictOf({ fromFile: null, agg: { verdict: "印なし", touched: 0 }, mark: "m" }), null);
+  assert.equal(effectVerdictOf({ fromFile: null, agg: { verdict: "印なし", touched: 0 }, mark: null }), "印なし");
+});
+t("効きの判定: 寄せた行で触れた番があるのに控えに無い → まだ少ない（揺れを除くと0・控えの後の晩）", () => {
+  assert.equal(effectVerdictOf({ fromFile: null, agg: { verdict: "効きあり", touched: 9 }, mark: "m" }), "まだ少ない");
+  assert.equal(effectVerdictOf({ fromFile: null, agg: { verdict: "まだ少ない", touched: 2 }, mark: "m" }), "まだ少ない");
+});
+t("効きの判定: 寄せた行も無い → 今まで通り（印があれば判定なし・無ければ 印なし）", () => {
+  assert.equal(effectVerdictOf({ fromFile: null, agg: null, mark: "m" }), null);
+  assert.equal(effectVerdictOf({ fromFile: null, agg: undefined, mark: null }), "印なし");
+});
+t("③: 全部 on の組で 届いていない でも、1本ずつの試験で届いていれば欠けにしない", () => {
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: 2, effect: "届いていない" }).state, "ok");
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: 0, effect: "届いていない" }).state, "lack");
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: null, effect: "届いていない" }).state, "lack");
+});
+t("効きの判定の補いは①で 分からない・③で 欠け になる（届いていないを③へ寄せる）", () => {
+  const v = effectVerdictOf({ fromFile: null, agg: { verdict: "届いていない", touched: 0 }, mark: "m" });
+  assert.equal(examCheckOf({ effectIds: ["q100"], ownerGoldIds: ["q100"], goldShiftIds: [], goldTimedN: 1, effect: v }).state, "unknown");
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: null, effect: v }).state, "lack");
 });
 
 console.log(`on-ready ok ${ok}`);

@@ -17,6 +17,9 @@ import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { OWN_ROWS } from "../app/lib/conductor-ownership";
 import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
 import { leafMissOf, leafOfTurn } from "./lib/off-backlog";
+import { effectTargetsOf, effectSourceCounts, ledgerProblemIdsOf, touchedTargetsOf, EFFECT_TARGET_SOURCE_JA, EFFECT_TARGET_SOURCES, type EffectTargets } from "./lib/effect-targets";
+import { aggregateSwitchEffect } from "./lib/switch-effect";
+import { readNightEffects } from "./lib/switch-effect-files";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -43,6 +46,8 @@ const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(
 
 export type OffBacklog = {
   verdicts: OffVerdict[]; counts: Record<OffKind, number>; proposal: NightProposal; day: string; leafSrc: { routeProgress: string | null; missLeaves: number };
+  /** スイッチ → 効く問題の当て先と出どころ（scripts/lib/effect-targets.ts・#2253 の2歩目） */
+  effSrc: Map<string, EffectTargets>;
   head: { remaining: number; yesterday: number | null; onLastNight: number; queuedTonight: number };
 };
 
@@ -68,7 +73,9 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const shadowStageInCode = (sw: string) => lines.some((l) => l.includes(sw) && hasName(l, sw) && shadowStageLine(l));
   const root = examCacheRoot();
   const qdir = join(root, "exam-queue");
-  const sceneMap = (() => { try { return JSON.parse(readFileSync(join(qdir, "scene-map.json"), "utf8")) as Record<string, { only?: string[] }>; } catch { return {}; } })();
+  // 2027-01-02 作業員W2（#2253 の2歩目）: 場面の地図は手元の写し（scripts/brain-exam/scene-map.json）と試験の置き場の2つ＝exam-conductor と同じく合わせて置き場が勝つ
+  const readMap = (p: string) => { try { return JSON.parse(readFileSync(p, "utf8")) as Record<string, { only?: string[] }>; } catch { return {}; } };
+  const sceneMap: Record<string, { only?: string[] }> = { ...readMap(join("scripts", "brain-exam", "scene-map.json")), ...readMap(join(qdir, "scene-map.json")) };
   const pastOnly = new Map<string, Set<string>>();
   for (const sub of ["done", "."]) {
     let fs: string[] = []; try { fs = readdirSync(join(qdir, sub)).filter((f) => f.endsWith(".json")); } catch { continue; }
@@ -82,8 +89,20 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
       } catch { /* 読めない */ }
     }
   }
-  const effOf = (sw: string) => [...new Set([...(sceneMap[sw]?.only ?? []), ...(pastOnly.get(sw) ?? [])])].slice(0, 8);
   const spec = (() => { try { return JSON.parse(readFileSync("scripts/brain-exam/spec.json", "utf8")) as Array<{ id: string; type?: string; source?: string; conv?: string; at?: string }>; } catch { return []; } })();
+  // 2027-01-02 作業員W2（#2253 の2歩目・on にする前の関所①の一番大きい束「効く問題の当て先が無い」88本）: 当て先は手の2つ（場面の地図・前の --only）だけだった。
+  //   手の当て先が無い行は、台帳の行に書いた本物の番の問題の番号（試験の表 spec にある物）→ 全部 on の晩の組で印が立った問題 の順で埋める（scripts/lib/effect-targets.ts）。
+  //   手の当て先がある行は今まで通り（並び・数・費用を変えない）。夜の試験は積まない（夜の案は統括役が移す）
+  const knownIds = new Set(spec.map((p) => p.id));
+  const ledgerText = new Map<string, string[]>();
+  for (const r of (rows ?? []) as Array<{ switch_name: string | null; title: string | null; next_step: string | null; blocker: string | null }>) {
+    const sw = (r.switch_name ?? "").trim(); if (!sw) continue;
+    const ids = ledgerProblemIdsOf(`${r.title ?? ""}\n${r.blocker ?? ""}\n${r.next_step ?? ""}`, knownIds);
+    if (ids.length) ledgerText.set(sw, [...new Set([...(ledgerText.get(sw) ?? []), ...ids])]);
+  }
+  const nightTouch = (() => { try { return new Map(aggregateSwitchEffect(readNightEffects(root, now)).rows.map((x) => [x.sw, touchedTargetsOf(x)] as const).filter(([, ids]) => ids.length)); } catch { return new Map<string, string[]>(); } })();
+  const effSrc = new Map<string, EffectTargets>();
+  const effOf = (sw: string) => { let e = effSrc.get(sw); if (!e) { e = effectTargetsOf(sw, { sceneMap, pastOnly, ledgerText, nightTouch }); effSrc.set(sw, e); } return e.ids; };
   // 2026-12-07 竹内さんの決定（KB b250ded1「改善の循環はブレインと連携させる」P1）: 値打ちをブレインの本番の外れにそろえる
   //   葉＝効く問題の番を、晩の照らし（conductor-marks/route-progress-60d-<日>.json の最新）に結んだ葉。外れ＝L2 の subdivide-leaves.json（晩の費用0の仕事）の line_watch_miss
   const marksDir = join(root, "conductor-marks");
@@ -142,7 +161,7 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
       } catch { /* 読めない */ }
     }
   }
-  return { verdicts, counts, proposal, day, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length - counts.rolling, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
+  return { verdicts, counts, proposal, day, effSrc, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length - counts.rolling, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
 }
 
 export function offBacklogLines(r: OffBacklog, top = 10): string[] {
@@ -155,6 +174,8 @@ export function offBacklogLines(r: OffBacklog, top = 10): string[] {
     if (!vs.length) continue;
     out.push(`- ${OFF_KIND_JA[k]}（上位 ${vs.length}）: ${vs.map((v) => `#${v.row.id} ${v.row.switch_name}${v.prodMiss || v.room ? `（${v.prodMiss ? `本番の外れ ${v.prodMiss}・` : ""}余地 ${v.room}）` : ""}${v.inTable ? "" : "［表に無い］"}`).join("・")}`);
   }
+  const es = effectSourceCounts(r.verdicts.map((v) => r.effSrc.get((v.row.switch_name ?? "").trim())).filter((x): x is EffectTargets => !!x));
+  out.push(`- 効く問題の当て先の出どころ（行ごとの一番目・#2253）: ${EFFECT_TARGET_SOURCES.map((k) => `${EFFECT_TARGET_SOURCE_JA[k]} ${es[k]}`).join("・")}・無い ${es.none}（無い＝本物の番が試験に無い・問題を足すのが先）`);
   const p = r.proposal;
   out.push(`- 値打ちの元: 本番の外れのある葉 ${r.leafSrc.missLeaves}（subdivide-leaves.json${r.leafSrc.missLeaves ? "" : " が無い→試験の余地だけで並べた"}）・照らし ${r.leafSrc.routeProgress ?? "無し"}`);
   if (p.tableFirst.length) out.push(`- 受け持ち表に行が無い（yuma／shadow に上げない・先に表へ＝L2）${p.tableFirst.length}件: ${p.tableFirst.slice(0, 12).map((t) => `#${t.id} ${t.switch}`).join("・")}`);
@@ -167,7 +188,7 @@ async function main() {
   const r = await runOffBacklog(sb, { capUsd: Number(arg("cap-usd", "8")), maxExams: Number(arg("max-exams", "6")) });
   console.log(offHeadline(r.head));
   console.log(offBacklogLines(r, Number(arg("top", "10"))).join("\n"));
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ counts: r.counts, head: r.head, leafSrc: r.leafSrc, proposal: r.proposal, verdicts: r.verdicts.map((v) => ({ id: v.row.id, switch: v.row.switch_name, kind: v.kind, why: v.why, mark: v.mark, eff: v.eff, leaves: v.leaves, prodMiss: v.prodMiss, inTable: v.inTable, room: v.room, weight: v.weight, worth: v.worth, title: v.row.title.slice(0, 80) })) }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ counts: r.counts, head: r.head, leafSrc: r.leafSrc, proposal: r.proposal, verdicts: r.verdicts.map((v) => ({ id: v.row.id, switch: v.row.switch_name, kind: v.kind, why: v.why, mark: v.mark, eff: v.eff, effFrom: r.effSrc.get((v.row.switch_name ?? "").trim())?.from ?? null, leaves: v.leaves, prodMiss: v.prodMiss, inTable: v.inTable, room: v.room, weight: v.weight, worth: v.worth, title: v.row.title.slice(0, 80) })) }, null, 1));
   if (arg("md")) writeFileSync(arg("md"), [`# 作り終えて off のまま（${r.day}）`, offHeadline(r.head), "", ...offBacklogLines(r, 1000), "", "## 全行", ...r.verdicts.map((v) => `- ${OFF_KIND_JA[v.kind]}｜#${v.row.id} ${v.row.switch_name ?? "（名前なし）"}｜${v.why}${v.mark ? `｜印 ${v.mark}` : ""}${v.eff.length ? `｜問題 ${v.eff.join(",")}・余地 ${v.room}・値打ち ${v.worth}` : ""}`)].join("\n"));
   if (flag("write")) {
     const qdir = join(examCacheRoot(), "exam-queue");

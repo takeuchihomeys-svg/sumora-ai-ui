@@ -145,7 +145,8 @@ export function baseCheckOf(f: Pick<OnReadyFacts, "inCode" | "materialLack" | "i
 export function linkCheckOf(f: Pick<OnReadyFacts, "reachHold" | "reachedN" | "effect">): OnCheck {
   const lack: string[] = [], unknown: string[] = [];
   if (f.reachHold) lack.push(`段が本番の道で効かない（${f.reachHold}）`);
-  if (f.effect === "届いていない") lack.push("全部 on の組で印が一度も立たない（本番の道に届いていない）");
+  // 2027-01-02 W2（#2253 の2歩目）: 1本ずつの試験で届いた（reachedN>0）なら、全部 on の組で立たなくても欠けにしない（全部 on の組の問題にその場面が無いだけ）
+  if (f.effect === "届いていない" && !(f.reachedN != null && f.reachedN > 0)) lack.push("全部 on の組で印が一度も立たない（本番の道に届いていない）");
   else if (f.reachedN === 0) lack.push("試験の on の回で印が一度も出ない（届いていない）");
   else if (f.reachedN == null && (f.effect == null || f.effect === "印なし")) unknown.push("届いたかを数える印が無い");
   return fold(lack, unknown, f.reachedN ? `届いた ${f.reachedN} 問` : "印が立った（効きの判定あり）");
@@ -177,6 +178,21 @@ export function st2CheckOf(f: Pick<OnReadyFacts, "st2">): OnCheck {
   if (s.action === "ask") return one("unknown", `聞く（${s.basis}）`);
   if (s.certainty === "分かる") return one("ok", `残す×分かる（${s.basis}）`);
   return one("unknown", `残す×${s.certainty}（${s.basis}）＝竹内さんの考え方に合うか確かめていない`);
+}
+
+/**
+ * ① の効きの判定（純・#2253 の2歩目）: 朝の控え switch-effect-verdict.json（audit-night-results が書く）は「触れた>0 か寄せられない」の行しか書かない
+ *   ＝印が一度も立たない「届いていない」が落ち、on-ready では「判定が無い」（①の欠け）に見えていた。控えに無いスイッチは、晩の組を寄せた行（揺れの除きなし）で補う:
+ *   届いていない・寄せられない → そのまま（揺れの除きに関わらない）／印なし → 今の印があれば判定なし（印を足した後の晩がまだ無い）・無ければ印なし／
+ *   寄せた行で触れた番がある → まだ少ない（揺れ・参考を除くと触れた0・か控えの後の晩＝判定に足りない）／寄せた行が無い（窓の晩の候補でない）→ 今まで通り
+ */
+export function effectVerdictOf(o: { fromFile: SwitchEffectV | null | undefined; agg: { verdict: SwitchEffectV; touched: number } | null | undefined; mark: string | null }): SwitchEffectV | null {
+  if (o.fromFile) return o.fromFile;
+  const a = o.agg;
+  if (a?.verdict === "届いていない" || a?.verdict === "寄せられない") return a.verdict;
+  if (a?.verdict === "印なし") return o.mark ? null : "印なし";
+  if (a) return "まだ少ない";
+  return o.mark ? null : "印なし";
 }
 
 /**
