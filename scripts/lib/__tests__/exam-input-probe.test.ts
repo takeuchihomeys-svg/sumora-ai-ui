@@ -98,7 +98,9 @@ const row = (id: string, pks: string[], o: Partial<ProbeRow> = {}, src = "replay
   const dir = mkdtempSync(join(tmpdir(), "probe-test-"));
   const stats = (mode: CassetteMode): CassetteStats => ({ mode, dir, total: { real: 0, realUsd: 0, replayed: 0, replayUsd: 0, missed: 0, unrecordable: 0 }, byAction: new Map(), byTag: new Map(), misses: [] });
   let innerCalls = 0;
-  const inner = async (_i: RequestInfo | URL, init?: RequestInit) => { innerCalls++; const b = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ content: string }> }; return new Response(JSON.stringify({ model: "claude-sonnet-5", content: [{ type: "text", text: `答え:${b.messages?.[0]?.content}` }], usage: { input_tokens: 10, output_tokens: 2 } }), { status: 200, headers: { "content-type": "application/json" } }); };
+  // 2027-01-01 作業員W1（#2193 ②）: 名札 brain_full の作りの答えは brain-core が読める JSON にする（本物の戦略の層の答えと同じ形）。
+  //   近い録音（stub）はブレインの名札では読める答えだけを選ぶ＝旧の文の答え（「答え:…」）は読めない答えとして選ばれず、stub の確かめにならない
+  const inner = async (_i: RequestInfo | URL, init?: RequestInit) => { innerCalls++; const b = JSON.parse(String(init?.body ?? "{}")) as { messages?: Array<{ content: string }> }; return new Response(JSON.stringify({ model: "claude-sonnet-5", content: [{ type: "text", text: JSON.stringify({ 答え: String(b.messages?.[0]?.content ?? "") }) }], usage: { input_tokens: 10, output_tokens: 2 } }), { status: 200, headers: { "content-type": "application/json" } }); };
   const URL_A = "https://api.anthropic.com/v1/messages";
   const req = (content: string) => ({ method: "POST", headers: { "content-type": "application/json", "x-sumora-llm-action": "brain_full" }, body: JSON.stringify({ model: "claude-sonnet-5", messages: [{ role: "user", content }] }) });
   const quiet = () => {};

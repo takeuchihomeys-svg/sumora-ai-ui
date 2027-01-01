@@ -34,7 +34,7 @@
 import { ENTRY_ORDER, ENTRY_INDICATORS, type EntryStep, type EntryStepId } from "./entry-order"; // 2026-12-29 作業員W1（#2064・統括役の頼み）: 配列だけの部品（ブレインの道から連携の地図の全部に届かない）
 import { ROUTE_NODES, buildApplyRouteBrainText, routeArmOf, routeTimedArmsOf, type ApplyRouteLocation, type RouteNodeId } from "./apply-route-map";
 import { withRouteMapExtras } from "./route-map-extras";
-import { escapeControlCharsInStrings } from "./checkpoint-format";
+import { parseBrainJsonText } from "./checkpoint-format";
 import { stagedOn } from "./switch-stage";
 import { READ_INTAKE_SWITCH, READ_INTAKE_VERSION, READ_INTAKE_WAIT_MS, readIntakeOn, readStationListText } from "./read-intake";
 import type { StationExpectRead } from "./station-expect";
@@ -178,16 +178,10 @@ function pickSub(v: unknown): Record<string, unknown> {
   return out;
 }
 
-/** 答えの JSON（最初の { 〜 最後の }・文字列の中の生の改行は直して読む＝brain-core の tryParseBrainJson と同じ読み方） */
+/** 答えの JSON（最初の { 〜 最後の }・文字列の中の生の改行は直して読む＝brain-core の tryParseBrainJson と同じ読み方）
+ *  2027-01-01 作業員W1（#2193 案1・統括役「写しを作らない」）: 写しをやめ、読みの正本（checkpoint-format の parseBrainJsonText）そのものにした（読み方は前と同じ） */
 export function parseBrainJsonObject(text: string): Record<string, unknown> | null {
-  const fb = text.indexOf("{");
-  const lb = text.lastIndexOf("}");
-  if (fb === -1 || lb <= fb) return null;
-  const body = text.slice(fb, lb + 1);
-  for (const s of [body, escapeControlCharsInStrings(body)]) {
-    try { const o = JSON.parse(s) as unknown; if (isObj(o)) return o; } catch { /* 次の読み方 */ }
-  }
-  return null;
+  return parseBrainJsonText(text);
 }
 
 /** ② の読みが使えるか（段階の欄があること＝読みの芯） */

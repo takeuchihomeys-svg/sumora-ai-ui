@@ -9,7 +9,8 @@ import { makeCassetteFetch, setCassetteTag, flushCassette, layer1SameAnswerOn, l
 const dir = mkdtempSync(join(tmpdir(), "cassette-l1-"));
 const stats = (mode: CassetteMode): CassetteStats => ({ mode, dir, total: { real: 0, realUsd: 0, replayed: 0, replayUsd: 0, missed: 0, unrecordable: 0 }, byAction: new Map(), byTag: new Map(), misses: [] });
 let calls = 0;
-const inner = async () => { calls++; return new Response(JSON.stringify({ model: "deepseek-v4-pro", content: [{ type: "text", text: `答え${calls}` }], usage: { input_tokens: 100, output_tokens: 10 } }), { status: 200, headers: { "content-type": "application/json" } }); };
+// 2027-01-01 作業員W1（#2193 案1）: 1番目に固定するのはブレインの読みで読める答えだけになった＝作りの答えを読める JSON にした（読めない答えの形は cassette-layer1-readable.test.ts）
+const inner = async () => { calls++; return new Response(JSON.stringify({ model: "deepseek-v4-pro", content: [{ type: "text", text: `{"答え": ${calls}}` }], usage: { input_tokens: 100, output_tokens: 10 } }), { status: 200, headers: { "content-type": "application/json" } }); };
 const URL_A = "https://api.anthropic.com/v1/messages";
 const req = (content: string, action: string) => ({ method: "POST", headers: { "content-type": "application/json", "x-sumora-llm-action": action }, body: JSON.stringify({ model: "claude-sonnet-5", messages: [{ role: "user", content }] }) });
 const text = async (r: Response) => ((JSON.parse(await r.text()) as { content: Array<{ text: string }> }).content[0].text);

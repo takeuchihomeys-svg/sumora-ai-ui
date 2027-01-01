@@ -130,7 +130,7 @@ import { waitingOnCustomerInfo } from "@/app/lib/waiting-customer-info";
 import { customerAsksRentLevel, askedFloorPlan, rentAnswerFirst } from "@/app/lib/rent-question";
 import { customerAreaAndRent } from "@/app/lib/area-rent-server";
 import { isFreshAixTurn } from "@/app/lib/aix-action-text";
-import { parseCheckpointOutput, escapeControlCharsInStrings } from "@/app/lib/checkpoint-format";
+import { parseCheckpointOutput, escapeControlCharsInStrings, parseBrainJsonText } from "@/app/lib/checkpoint-format";
 import { logLlmUsage } from "@/app/lib/llm-usage-log";
 import { inferTpoHint } from "@/app/lib/tpo-hint";
 import {
@@ -5401,14 +5401,8 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
     // M2(Fable5): 最初の { 〜 最後の } を抽出（旧 non-greedy 正規表現は最初の } で切れる罠があった）
     // 2026-09-13 監査 H-4: 出力の JSON が読めずに判断を失っていた（「Expected ':' after property name」→ T3）。
     //   文字列内の生の改行は直して読み、それでも読めず途中で切れていない（max_tokens でない）時は1回だけ呼び直す
-    const tryParseBrainJson = (text: string): Record<string, unknown> | null => {
-      const fb = text.indexOf("{");
-      const lb = text.lastIndexOf("}");
-      if (fb === -1 || lb <= fb) return null;
-      const body = text.slice(fb, lb + 1);
-      try { return JSON.parse(body) as Record<string, unknown>; } catch { /* 下で直して読む */ }
-      try { return JSON.parse(escapeControlCharsInStrings(body)) as Record<string, unknown>; } catch { return null; }
-    };
+    // 2027-01-01 作業員W1（#2193 案1）: 読みの正本は checkpoint-format の parseBrainJsonText（試験の録音の「1番目に固定」の読めるかと同じ1つの物・名前だけ）
+    const tryParseBrainJson = parseBrainJsonText;
     let raw = response.content.find((c) => c.type === "text")?.text ?? "";
     let parsedAny = tryParseBrainJson(raw);
     if (!parsedAny && response.stop_reason !== "max_tokens") {
