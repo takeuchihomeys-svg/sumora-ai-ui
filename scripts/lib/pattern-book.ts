@@ -313,7 +313,9 @@ export const PATTERN_BOOK: readonly PatternEntry[] = [
       // 2026-12-29 統括役（作業員W2 の指摘・map-check@2）: 2手先は駅で読む決め（12/29 12時台）になり、駅で読む 2手先の値は素朴な基準そのもの（差 0・形の上で上がらない）。
       //   上がりで見る意味のある数は、素朴を上回る段で読む 1手先（駅×場面）に移す。@2 の初日は数え方が変わった段差（+0.8）なので since を 12/30 に（段差を効きと数えない）。
       //   素朴との差そのものを数にする物差しができたら、そちらへ移す（#2065）
-      { area: "地図", how: { kind: "metric", metric: "backdata:map:next1", writer: "scripts/lib/backdata-check.ts", dir: "up" }, ja: "1手先の次の駅の当たり（駅×場面・素朴な基準と並べ・時刻そろえ＝map-check@3・素朴との差は detail）", since: "2026-12-30" },
+      // 2027-01-01 作業員W2（#2098 ⑧・統括役 01/01 の答え「since は翌朝の日付 2027-01-02 に1行で・@2 の時と同じ形」）: @3（時刻そろえ）の初朝は数え方が変わった段差
+      //   （古い数えより下がる側）なので since を @3 の初日に（段差を効きと数えない・今夜の束で合流する前提）
+      { area: "地図", how: { kind: "metric", metric: "backdata:map:next1", writer: "scripts/lib/backdata-check.ts", dir: "up" }, ja: "1手先の次の駅の当たり（駅×場面・素朴な基準と並べ・時刻そろえ＝map-check@3・素朴との差は detail）", since: "2027-01-02" },
     ],
     next: [
       { area: "統括", ja: "逆算の計画の先読み（#745）を素朴な基準と並べて毎朝数える", item: 745 },
