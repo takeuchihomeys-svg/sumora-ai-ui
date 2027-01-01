@@ -10,7 +10,7 @@ import {
   BURST_PREV_MAX, NO_BURST_KINDS, SHIFTED_KINDS, TIME_SHIFT_BETWEEN_MAX, TIME_SHIFT_DROP_PREFIX, TIME_SHIFT_KINDS, burstFirstOf, firstStaffAfterOf, problemTimeShiftOf, recutPlanOf, tallyTimeShift, timeShiftDropOn,
   timeShiftBuildWhy, timeShiftDropWhy, timeShiftLine, timeShiftOf, type ShiftMsg, type TimeShiftKind,
 } from "../exam-time-shift";
-import { TIME_SHIFT_BUILDERS, TIME_SHIFT_CHOKE, TIME_SHIFT_EXISTING, timeShiftMapLines } from "../exam-time-shift-map";
+import { TIME_SHIFT_BUILDERS, TIME_SHIFT_BYPASS, TIME_SHIFT_CHOKE, TIME_SHIFT_EXISTING, timeShiftMapLines } from "../exam-time-shift-map";
 import { FOLLOWUP_GAP_MS, turnSegmentsOf } from "../turn-segments";
 import { APPLY_DOCS_PREV, applyDocsPrevOf } from "../../../app/lib/conductor-turn-vectors";
 
@@ -178,6 +178,7 @@ t("地図: 台本が実在し、buildProblem を呼ぶ台本は呼びがあり�
   assert.ok(guardAt > 0 && guardAt < maskAt, "関所は後の通を読んだ直後（伏せ・ブレインの記録を読む前）");
   assert.ok(readFileSync(join(ROOT, "scripts/lib/exam-time-shift.ts"), "utf8").includes(TIME_SHIFT_CHOKE.env));
   assert.ok(readFileSync(join(ROOT, TIME_SHIFT_EXISTING.file), "utf8").includes(TIME_SHIFT_EXISTING.fn));
+  for (const b of TIME_SHIFT_BYPASS) { const src = readFileSync(join(ROOT, b.file), "utf8"); assert.ok(new RegExp(`export function ${b.fn}[<(]`).test(src), b.fn); assert.ok(src.includes(`windowMs = ${b.windowMs / 60_000} * 60_000`), `${b.fn} の窓が地図と同じ`); }
   const lines = timeShiftMapLines();
   assert.equal(lines.length, TIME_SHIFT_BUILDERS.length);
   assert.ok(lines.every((l) => /｜goldAt (渡す|渡さない)｜/.test(l)));

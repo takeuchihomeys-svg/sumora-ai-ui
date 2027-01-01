@@ -39,6 +39,13 @@ export const TIME_SHIFT_BUILDERS: ReadonlyArray<TimeShiftBuilder> = [
 export const TIME_SHIFT_CHOKE = { file: "scripts/brain-exam-add.ts", fn: "buildProblem", guard: "timeShiftBuildWhy", env: "EXAM_TIME_SHIFT_DROP" } as const;
 /** 2か所目（まだ作っていない・on にする時に足す）: もう作った問題を試験の問題選びで外す（申込の門の外しと同じ置き場） */
 export const TIME_SHIFT_EXISTING = { file: "scripts/brain-exam.ts", fn: "filterGateExcluded", store: "scripts/brain-exam/gate-excluded.json", writer: "brain-exam-add.ts --gate-check" } as const;
+/**
+ * 1か所目を通らない道（2か所目でしか止まらない）: 本物の外れの表は、同じ会話で10分以内の今ある問題を使い回す（spec を書き換えない＝buildProblem を呼ばない）。
+ *   今ある問題の切れが束の最初の通（customer_turn_at）に近いと、表の切れ（customer_last_at）より前で切れたまま表に入る。01/02 の数えで本物の外れの表のずれ 3問は3問とも使い回し（reused）だった
+ */
+export const TIME_SHIFT_BYPASS = [
+  { file: "scripts/lib/realmiss-table.ts", fn: "assignExisting", why: "10分以内の今ある問題を使い回す（切れの一致を見ない）", windowMs: 10 * 60_000 },
+] as const;
 
 /** 地図の1行（画面・報告に出す形） */
 export function timeShiftMapLines(bs: ReadonlyArray<TimeShiftBuilder> = TIME_SHIFT_BUILDERS): string[] {
