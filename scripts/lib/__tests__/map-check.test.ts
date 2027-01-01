@@ -953,7 +953,7 @@ t("配線（#1966 ③⑤）: 朝の点検の地図の1行は細い枝を枝の�
   assert.ok(audit.includes("1手先 ${nxLine(\"backdata:map:next1\")}・2手先 ${nxLine(\"backdata:map:next2\")}") && /const nxLine = \(k: string\) => \{ const r = mq\(k\);/.test(audit), "次の駅は書く行の value");
   assert.ok(!audit.includes("pc(n1.fine, n1.n)"), "前の段（駅×札）の数を朝の1行に出さない");
   const flow = readFileSync(join(__dirname, "..", "improve-flow-bottlenecks.ts"), "utf8").replace(/\r\n/g, "\n");
-  assert.ok(flow.includes("読む段が駅でない手先は素朴な基準（駅だけ・同じく会話ごと除く）を下回らない・value の段（value_level）が読む段（read）と同じ"), "先読みの決まりの文");
+  assert.ok(flow.includes("読む段が駅でない手先は素朴な基準（駅だけ・同じ表・同じ番）を下回らない・value の段（value_level）が読む段（read）と同じ") && flow.includes("（時刻をそろえて数える＝その番の時に本番が読めた表だけ・"), "先読みの決まりの文（#2098 ⑧ から時刻そろえ）");
   assert.ok(flow.includes('label: "地図の先読み（駅＋細かい状態からの次の駅の当たり）が素朴な基準（駅だけ）を上回っている"'), "題は台帳 #2052 の題の鍵＝変えない");
 });
 

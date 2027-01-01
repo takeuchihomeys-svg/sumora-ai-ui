@@ -2054,8 +2054,9 @@ t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤
   assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["45d76c58", "87b038bd"]); assert.equal(row.ledgerItem, 1966);
   assert.ok(row.must.includes("backdata:map:") && row.must.includes("駅なし 2% 以下") && row.must.includes("map_foresight"), "決まりの文に読む所と先読みの行");
   const rowF = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === KF)!;
-  assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b10cab56", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
-  assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("その会話を除いて数える"), "決まりの文に読む所と比べ方");
+  assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b1092e9e", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
+  // #2098 ⑧（map-check@3・KB b1092e9e が b10cab56 を置き換える）: 決まりの文は時刻そろえ・古い数えの字（会話ごと除く）は残さない
+  assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("時刻をそろえて数える") && !/会話を除いて数える|会話ごと除く/.test(rowF.must), "決まりの文に読む所と比べ方");
 });
 // 2026-12-29 作業員W1（#1677 ③・統括役 12/29 9時台「両方にしてください」）: 印の置き場の見張りの行（書く人＝晩の鎖の audit-switch-mark-places --write・読む人＝この行）
 t("印の置き場の見張り: 赤0＝緑・赤のスイッチ＝赤（名前と数）・古い行＝赤（止まった）・行が無い／読んでいない＝？・置き場は地図の先読みの行の後", () => {
