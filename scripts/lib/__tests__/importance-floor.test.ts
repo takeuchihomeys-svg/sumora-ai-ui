@@ -1,7 +1,9 @@
 // scripts/lib/__tests__/importance-floor.test.ts — 重要度の床（台帳 #2242・KB 47a264e1）
 // 実行: npx tsx scripts/lib/__tests__/importance-floor.test.ts
 import assert from "node:assert/strict";
-import { FLOOR_SIZE, FLOOR_TOP, floorHits, floorLedgerLine, floorMoves, floorVerdict, inFloorBand, refIdsOf, type AnsweredQ, type FloorRow } from "../importance-floor";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { BUILT_HEAD_IDLE_DAYS, BUILT_IDLE_DAYS, builtHits, FLOOR_SIZE, FLOOR_TOP, floorHits, floorLedgerLine, floorMoves, floorVerdict, importanceHits, inFloorBand, refIdsOf, type AnsweredQ, type FloorRow } from "../importance-floor";
 import { currentKid, mustDoStalls, type MustDoFact, type PillarKid } from "../must-do-pillars";
 import { STAGED_SWITCHES } from "../../../app/lib/switch-stage";
 
@@ -110,7 +112,7 @@ t("手で -41 より前に置いた今は崩さない・床の中の並び替え
   const rows = [P(1), R(10, 1, -45, "building"), R(11, 1, FLOOR_TOP + 3), R(12, 1, 200)];
   const m = floorMoves(floorHits([Q("a1", 5, "#11"), Q("b1", 4, "#12")], rows, NOW), rows);
   assert.equal(m.find((x) => x.id === 10), undefined);
-  assert.deepEqual(m.find((x) => x.id === 11), { id: 11, pillar: 1, from: FLOOR_TOP + 3, to: FLOOR_TOP, kind: "floor", qid: "a1", enterBand: false });
+  assert.deepEqual(m.find((x) => x.id === 11), { id: 11, pillar: 1, from: FLOOR_TOP + 3, to: FLOOR_TOP, kind: "floor", qid: "a1", enterBand: false, source: "answer", idleDays: 5 });
   assert.equal(m.find((x) => x.id === 12)!.enterBand, true);
 });
 
@@ -161,6 +163,101 @@ t("floorVerdict（当てた後）: 柱の床の先頭だけが日数で赤にな
 t("台帳の1行: 問い・柱・並びの前後・KB を書く", () => {
   const line = floorLedgerLine({ id: 996, pillar: 1783, from: 135, to: FLOOR_TOP, kind: "floor", qid: "57602ba9", enterBand: true }, "01/01 21:30");
   assert.equal(line, `[01/01 21:30 並べの床] 竹内さんが答えた問い 57602ba9 が指す行＝柱 #1783 の床の帯へ（並び 135 → ${FLOOR_TOP}・柱の今のすぐ後ろ）。答えを本番に届けるまで前に置く（KB 47a264e1）`);
+});
+
+// ── 2つ目の組＝作って止まった行（#2246・KB d9a37376）──
+const C = { commits: ["abc1234"] };
+const rowsB: FloorRow[] = [
+  P(1), P(2),
+  R(10, 1, 3, "building"), // 柱1 の今
+  R(11, 1, 135), // 竹内さんが答えた行
+  R(40, 1, 60, "built_off", { ...C, progress_at: d(5) }), // 作って5日動かない
+  R(41, 1, 20, "built_off", { ...C, progress_at: d(8) }), // 作って8日・並びが前
+  R(42, 1, 70, "built_off", { commits: [], progress_at: d(9) }), // コミットなし＝作った証拠なし
+  R(43, 1, 80, "built_off", { ...C, progress_at: d(2) }), // 2日＝まだ床に入れない
+  R(44, 1, 90, "built_off", { ...C, progress_at: d(5), next_step: "並べ: 後でよい（01/10 の試験の後）" }),
+  R(45, 1, 95, "testing", { ...C, progress_at: d(9) }), // 試験中＝係が進める
+  R(46, 1, 100, "built_off", { ...C, progress_at: d(9) }), // 竹内さんの答えも指す＝答えの組だけ
+  R(47, 10, null, "built_off", { ...C, progress_at: d(9) }), // 柱の子の下
+  R(48, null, null, "built_off", { ...C, progress_at: d(9) }), // 柱の外
+  R(49, 1, 30, "built_off", { ...C, progress_at: null, updated_at: d(4) }), // 進みが無い行は updated_at
+  R(50, 2, 1, "testing"), // 柱2 の今（試験中）
+  R(51, 2, 40, "built_off", { commits: ["x1", " ", "x2"], progress_at: d(4) }),
+];
+const ansB = [Q("a1", 4, "#11"), Q("b1", 3, "#46")];
+
+t("builtHits: built_off・コミットあり・3日以上だけ／答えた行と重なれば答えの組だけ／場所と日数とコミットの数", () => {
+  const h = importanceHits(ansB, rowsB, NOW);
+  assert.deepEqual(h.filter((x) => x.source === "answer").map((x) => x.id), [11, 46]);
+  const b = h.filter((x) => x.source === "built");
+  assert.deepEqual(b.map((x) => x.id), [41, 49, 40, 44, 47, 51, 48]); // 柱→並び→番号（柱の外は最後）
+  assert.ok(b.every((x) => x.qid === null && x.answeredAt === null));
+  assert.equal(b.find((x) => x.id === 49)!.idleDays, 4);
+  assert.equal(b.find((x) => x.id === 51)!.commits, 2);
+  assert.equal(b.find((x) => x.id === 47)!.place, "deeper");
+  assert.equal(b.find((x) => x.id === 47)!.via, 10);
+  assert.equal(b.find((x) => x.id === 48)!.place, "off_pillar");
+  assert.equal(b.find((x) => x.id === 44)!.later, true);
+  assert.ok(builtHits(rowsB, NOW).some((x) => x.id === 46), "skip が無ければ答えた行も拾う");
+  assert.equal(BUILT_HEAD_IDLE_DAYS, BUILT_IDLE_DAYS + 3);
+});
+
+t("floorMoves（2つの組）: 今を前へ→答えた行→作って止まった行（組の中は並びの順）・後でよい／試験中／孫／柱の外は動かさない", () => {
+  const m = floorMoves(importanceHits(ansB, rowsB, NOW), rowsB);
+  const to = (id: number) => m.find((x) => x.id === id)?.to;
+  assert.equal(to(10), FLOOR_TOP - 1);
+  assert.deepEqual([46, 11, 41, 49, 40].map(to), [FLOOR_TOP, FLOOR_TOP + 1, FLOOR_TOP + 2, FLOOR_TOP + 3, FLOOR_TOP + 4]);
+  assert.deepEqual([50, 51].map(to), [FLOOR_TOP - 1, FLOOR_TOP]);
+  for (const id of [42, 43, 44, 45, 47, 48]) assert.equal(to(id), undefined, `#${id} は動かさない`);
+  const b = m.find((x) => x.id === 41)!;
+  assert.deepEqual({ source: b.source, idleDays: b.idleDays, commits: b.commits, enterBand: b.enterBand, qid: b.qid }, { source: "built", idleDays: 8, commits: 1, enterBand: true, qid: null });
+});
+
+t("当てた後（2つの組）: 柱の今は変わらない・now_mismatch が出ない・もう一度回すと動き 0", () => {
+  const after = apply(rowsB, floorMoves(importanceHits(ansB, rowsB, NOW), rowsB));
+  const kids = after.filter((r) => r.parent_id === 1 || r.parent_id === 2).filter((r) => !["done", "dropped", "on"].includes(r.stage)).map(kidOf);
+  assert.equal(currentKid(kids, 1)!.id, 10);
+  assert.equal(currentKid(kids, 2)!.id, 50);
+  const fact: MustDoFact = {
+    pillars: [1, 2].map((id) => ({ id, title: `【絶対・柱${id}】柱`, owner: "統括役" })),
+    kids,
+    wip: after.filter((r) => ["building", "testing"].includes(r.stage)).map((r) => ({ id: r.id, title: String(r.title), stage: r.stage, owner: r.owner ?? null, parent_id: r.parent_id, created_at: d(20), progress_at: d(0) })),
+    ancestors: [],
+  };
+  assert.deepEqual(mustDoStalls(fact, NOW).filter((x) => x.kind === "now_mismatch"), []);
+  assert.deepEqual(floorMoves(importanceHits(ansB, after, NOW), after), []);
+});
+
+t("floorVerdict（2つの組・当てる前）: 帯の外・孫・柱の外の作って止まった行も沈み・後でよいは数えない・数を文に出す", () => {
+  const v = floorVerdict(importanceHits(ansB, rowsB, NOW));
+  assert.equal(v.state, "bad");
+  for (const id of [40, 41, 47, 48, 49, 51]) assert.ok(v.sunk.some((x) => x.id === id), `#${id} は沈み`);
+  assert.ok(!v.sunk.some((x) => x.id === 44));
+  assert.match(v.why, /作って止まった行 6本（作ったまま off・コミットあり・3日以上動かない・柱の子 4）/);
+  assert.match(v.why, /#47（built_off・作業員W1・作って 9日動かない・柱の子 #10 の下＝床に置けない）/);
+});
+
+t("floorVerdict（2つの組・当てた後）: 作って止まった行が先頭の柱は床に入って3日（6日）で赤・答えた行の後ろの作って止まった行は先頭でない", () => {
+  const only = (days: number) => [P(2), R(50, 2, FLOOR_TOP - 1, "testing"), R(51, 2, FLOOR_TOP, "built_off", { ...C, progress_at: d(days) })];
+  assert.equal(floorVerdict(importanceHits([], only(5), NOW)).state, "ok");
+  const stale = floorVerdict(importanceHits([], only(6), NOW));
+  assert.equal(stale.state, "bad");
+  assert.match(stale.why, /#51（built_off・作業員W1・作って 6日動かない・柱の床の先頭が 6日動かない）/);
+  const behind = [P(1), R(11, 1, FLOOR_TOP, "todo", { progress_at: d(1) }), R(40, 1, FLOOR_TOP + 1, "built_off", { ...C, progress_at: d(20) })];
+  assert.equal(floorVerdict(importanceHits([Q("a1", 1, "#11")], behind, NOW)).state, "ok");
+  assert.equal(floorVerdict([]).why, "竹内さんが答えた問いが指す開いた行も、作って止まった行も無い");
+});
+
+t("台帳の1行（作って止まった行）: 日数・コミット・柱・並びの前後・KB d9a37376", () => {
+  const line = floorLedgerLine({ id: 1221, pillar: 1777, from: 60, to: FLOOR_TOP + 2, kind: "floor", qid: null, enterBand: true, source: "built", idleDays: 8, commits: 3 }, "01/02 00:13");
+  assert.equal(line, `[01/02 00:13 並べの床] 作ったまま off で 8日動かない行（コミット 3）＝柱 #1777 の床の帯へ（並び 60 → ${FLOOR_TOP + 2}・柱の今と竹内さんが答えた行の後ろ）。本番で使われて効くまで前に置く（KB d9a37376）`);
+});
+
+t("つなぎ: 並べの台本が2つの組（importanceHits）で床を作り、台帳の commits と updated_at を読む", () => {
+  const src = readFileSync(join(__dirname, "..", "pillar-rank-run.ts"), "utf8");
+  assert.match(src, /floorMoves\(importanceHits\(a, inp\.rows, now\), inp\.rows\)/);
+  assert.match(src, /return a \? importanceHits\(a, inp\.rows, nowMs\) : null;/);
+  assert.match(src, /select\("id,title,origin,stage,parent_id,pillar_order,created_at,next_step,kb_ids,owner,progress_at,updated_at,commits"\)/);
 });
 
 t("スイッチ IMPORTANCE_FLOOR は段の名簿に既定 all で載っている", () => {
