@@ -32,7 +32,7 @@ async function main() {
   if (process.argv.includes("--foundation-preview")) await runFoundationGapLedger(sb, { apply: false });
   if (!apply) { console.log(`（書いていない・--apply で書く）｜点検の見え方: ${reachGapVerdict({ plan }).why}`); return; }
   const r = await applyReachGapPlan(sb, plan, inputs);
-  console.log(`書いた: 作った ${r.created.map((c) => `#${c.id}（${c.stage}・${c.parts}部品）`).join("・") || "0"}｜名簿 ${r.updated.map((x) => `#${x}`).join("・") || "0"}｜閉じた ${r.closed.map((x) => `#${x}`).join("・") || "0"}${r.errors.length ? `｜落ち ${r.errors.length}: ${r.errors.join("／")}` : ""}`);
+  console.log(`書いた: 作った ${r.created.map((c) => `#${c.id}（${c.stage}・${c.parts}部品）`).join("・") || "0"}｜名簿 ${r.updated.map((x) => `#${x}`).join("・") || "0"}｜閉じた ${r.closed.map((x) => `#${x}`).join("・") || "0"}${r.gate ?? ""}${r.errors.length ? `｜落ち ${r.errors.length}: ${r.errors.join("／")}` : ""}`);
   if (r.errors.length) process.exitCode = 1;
 }
 

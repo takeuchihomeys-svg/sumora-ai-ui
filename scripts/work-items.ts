@@ -19,6 +19,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
 import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
 import { LEDGER_AREAS, ledgerAreaForWrite, ledgerAreaOf } from "../app/lib/ledger-area-dict"; // 2026-12-30 統括役（#1886 ② の取りこぼし）: --add の分野も辞書を通す
+import { rootKeysMerge, rootKeyNorm, ROOT_KEYS_MAX } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 根の鍵は書く側と数える側で1つの形
 
 /** --add の分野（純関数・2026-12-30 統括役・#1886 ② の取りこぼし）: 12/30 07:31 の整理の点検で辞書に無い分野が 1→4（「DB の整理整頓（柱9）」「試験の仕組み（柱8）」）＝
  *  書く台本は ledgerAreaForWrite を通すのに、手で足すこの道具だけ通していなかった。言い換え→正式の名前・空と種類の名前→題から推す（書く台本と同じ）。
@@ -128,6 +129,27 @@ async function cmdList() {
   for (const r of left.slice(0, Number(arg("top", "30")) || 30)) console.log(`- #${r.id} [${STAGE_JA[r.stage as Stage] ?? r.stage}] p${r.priority ?? "-"} ${r.area ?? ""} ${r.owner ?? ""}: ${String(r.title).slice(0, 80)}${r.next_step ? ` → ${String(r.next_step).slice(0, 60)}` : ""}`);
 }
 
+/** 済んだ行と同じ題の出し直しを止めた時 true（済んだ行の next_step に1行足す・--dry は足さない）。#2235 問3 */
+async function redetectStoppedForAdd(row: { title: string; origin: string | null }, dry: boolean): Promise<boolean> {
+  const { redetectGuardOf, stopNoteOf, reopenNoteOf } = await import("./lib/redetect-guard");
+  type G = { id: number; title: string | null; stage: string; switch_name: string | null; switch_default: string | null; done_at: string | null; updated_at: string | null; next_step: string | null };
+  const doneRows = await readAllWorkItems<G>(sb() as unknown as LedgerDb, "id,title,stage,switch_name,switch_default,done_at,updated_at,next_step", (q) => q.eq("stage", "done"), "work_items --add（済んだ行の出し直し）");
+  let g = redetectGuardOf(row, doneRows);
+  if (g.kind !== "create" && (g.done.switch_name ?? "").trim()) {
+    const { data: ov, error: oe } = await sb().from("rollout_overrides").select("switch_name,stage").eq("switch_name", g.done.switch_name!.trim());
+    if (oe) throw new Error(`段の表を読めない（${oe.message}）＝済んだ行のスイッチが on か分からないので止めた`);
+    g = redetectGuardOf(row, doneRows, (ov ?? []) as Array<{ switch_name: string; stage: string }>);
+  }
+  if (g.kind === "create") return false;
+  const ts = new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+  const note = g.kind === "reopen" ? reopenNoteOf(ts, "work-items --add", g.switchName) : stopNoteOf(ts, "work-items --add");
+  console.log(`作らなかった: ${g.why}（${g.kind === "reopen" ? "済んだ行を開いた扱いで数える" : "済んだ行に1行"}・#2235）${dry ? "（--dry: 書かない）" : ""}`);
+  if (dry) return true;
+  const { error } = await sb().from("work_items").update({ next_step: `${g.done.next_step ?? ""}\n${note}`, updated_at: new Date().toISOString() }).eq("id", g.done.id).eq("stage", "done");
+  if (error) throw new Error(`済んだ #${g.done.id} に1行足せなかった（${error.message}）`);
+  return true;
+}
+
 async function cmdAdd() {
   const title = arg("title");
   if (!title) throw new Error("--title= が要る");
@@ -138,6 +160,12 @@ async function cmdAdd() {
   //   （audit-night-cost 等の見張りが --add で弱い所の行を作るので、ここで断ると晩の点検が落ちる）
   const nextArg = arg("next"), lineArg = arg("line").trim();
   const nextStep = lineArg ? `${LINE_MARK}${lineArg}${nextArg ? `\n${nextArg}` : ""}` : nextArg || null;
+  // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: --root-keys=det:B21,root:<層>:<型>,aix:<層>:<型>,weak:<key> で根の鍵を持たせる（scripts/lib/root-keys.ts の形・形の違う鍵と上限越えは断る）
+  const rootKeysIn = list(arg("root-keys"));
+  const rootKeysBad = rootKeysIn.filter((k) => !rootKeyNorm(k));
+  if (rootKeysBad.length) throw new Error(`根の鍵の形が違う: ${rootKeysBad.join("・")}（det:<検出器>・root:<層>:<型>・aix:<層>:<型>・weak:<key>）`);
+  const rootKeys = rootKeysMerge([], rootKeysIn);
+  if (rootKeys.length < new Set(rootKeysIn.map((k) => rootKeyNorm(k))).size) throw new Error(`根の鍵が多すぎる（1行 ${ROOT_KEYS_MAX} まで・束の行に分ける）`);
   const ar = addAreaOf(arg("area") || null, title, flag("area-new") && !!arg("note"));
   if (ar.refuse) throw new Error(ar.refuse);
   if (ar.note) console.log(ar.note);
@@ -145,6 +173,7 @@ async function cmdAdd() {
     title, area: ar.area, origin: arg("origin") || null, stage, owner: arg("owner") || null, switch_name: arg("switch") || null, switch_default: arg("switch-default") || null,
     priority: arg("priority") ? Number(arg("priority")) : null, requested_quote: arg("quote") || null, requested_at: arg("requested-at") || new Date().toISOString(),
     next_step: nextStep, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
+    ...(rootKeys.length ? { root_keys: rootKeys } : {}),
   };
   const pl = parseLine(row.next_step);
   if (lineTarget(row) && !pl.has) {
@@ -152,6 +181,11 @@ async function cmdAdd() {
     if (lineRequired(row) && !(flag("no-line") && arg("note"))) throw new Error(`線が無い: 竹内さんの頼みと人が持つ弱い所の行は ${how} が要る（#2093・KB e1b48e32）。書けない時は --no-line --note=理由`);
     console.log(`⚠ 線が無い（${lineRequired(row) ? `--no-line で足す: ${arg("note")}` : "まだ始めていない弱い所の行＝始める時に --stage=<id> building --line=<線> で書く"}）`);
   } else if (pl.has) console.log(pl.terms.length ? `線: 数で読める項 ${pl.terms.map((x) => x.raw).join("／")}` : "線: 文の線（数で読める項なし＝閉じる時は本番の数の根拠で見る）");
+  // 2027-01-01 作業員W1（#2235 問3・統括役の選択 ア）: 済んだ行と同じ題の出し直しは作らない（済んだ行に1行）。済んだ行のスイッチが本番で on でない時は
+  //   作らずに、済んだ行を開いた扱い（ledger-flow-balance が開いた行に数える）。竹内さんの頼みの行は止めない。同じ題でも別の仕事と分かっている時だけ --redetect-ok --note=理由
+  if (!(flag("redetect-ok") && arg("note"))) {
+    if (await redetectStoppedForAdd(row, flag("dry"))) return;
+  } else console.log(`同じ題の済んだ行があっても作る（--redetect-ok: ${arg("note")}）`);
   if (flag("dry")) { console.log(JSON.stringify(row)); return; }
   const { data, error } = await sb().from("work_items").insert(row).select("id").single();
   if (error) throw new Error(error.message);

@@ -48,6 +48,7 @@ import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業�
 import { ledgerIdsOfRef, latestStampOf, blockerQuestionPairs, staleQuestionBlockers } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 済んだ同じ題の出し直しを入口で止める・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { LOOP_JUNCTIONS, type JunctionRow } from "./lib/loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b）: 自律の輪のつなぎ目
 import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a）: 放置の地図の数を行列ごとに分ける
@@ -1565,7 +1566,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
 }
 
 /** 赤い行を台帳に入れ、緑に戻った行の台帳を閉じる（--ledger）。書いた行の id を返す */
-export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }>; linked: Array<{ id: number; flowId: string }> } | null> {
+export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], nowMs = Date.now()): Promise<{ created: Array<{ id: number; flowId: string }>; closed: Array<{ id: number; flowId: string }>; linked: Array<{ id: number; flowId: string }>; gate?: string } | null> {
   const { data, error } = await sb.from("work_items").select("id, title, stage").like("title", `${FLOW_LEDGER_PREFIX}%`).limit(2000);
   if (error) return null;
   // 2026-12-24 作業員W2（#1648）: 赤い行が数を作る作業の行（ledgerItem）を持つ時は、その行の段も読む（開いていれば作らずに結ぶ・読めなければ何も書かない）
@@ -1582,7 +1583,13 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
   // 2026-12-26 統括役（#1837・KB e237c114）: 赤から作る行は柱8（やり切る仕組み）の子にする＝柱の外に作らない（読めない時は今まで通り親なし）
   const p8 = plan.create.length ? await sb.from("work_items").select("id").like("title", "【絶対・柱8】%").order("id").range(0, 0) : { data: [], error: null };
   const pillar8 = !p8.error && p8.data?.length ? Number((p8.data[0] as { id: number }).id) : null;
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア「6本に redetectGuardOf を通す」・22時前の選択 イ）: 作る前に入口を通す。同じ題の開いた行があれば足さずに重ね、
+  //   済んだ同じ題（点検が緑で自動で済み→また赤）は作り直さずに済んだ行を開き直す（段 todo・done_at 空・頭に再発の1行・1晩に1回まで）。
+  //   開き直した行は次の回から planFlowLedger の開いた行＝緑に戻れば今まで通り閉じる
+  const gate = gateCtxOf("check-improve-flow");
+  for (const c of plan.close) gate.skip.add(c.ledgerId); // 同じ回で閉じる行には重ねない（重ねると赤が消える）
   for (const c of plan.create) {
+    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap", why: c.why }))) continue;
     const { data: row, error: e } = await sb.from("work_items").insert({
       parent_id: pillar8,
       title: c.title, area: "改善の流れ", origin: "found_gap", requested_at: iso, // #1886 ②: 分野は辞書の正式の名前（「土台」は種類の名前で分野でない）
@@ -1606,7 +1613,7 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, ...(prevRead ? { next_step: closeNextStep(prevNext.get(c.ledgerId), stampText) } : {}) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
-  return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })) };
+  return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })), gate: gateTail(gate) };
 }
 
 export async function checkImproveFlow(sb: SupabaseClient, nowMs = Date.now()): Promise<{ facts: FlowFacts; results: FlowResult[] }> {
@@ -1653,7 +1660,8 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
         console.log(qe ? `- 柱4 の子の数（quality_daily）: 書けなかった（${qe.message.slice(0, 120)}）` : `- 柱4 の子の数（quality_daily）: 書いた 2行（${day}・済み ${mp.children.closed}/${mp.children.all}・7日動かない ${mp.children.stale.length}）`);
       }
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
-      else console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
+      else if (r.gate) console.log(`- 台帳の入口${r.gate.replace(/^・入口/, "")}`);
+      if (r) console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
 }

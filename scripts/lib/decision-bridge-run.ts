@@ -10,10 +10,11 @@ import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 �
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundlePatch, decisionBundleTitle, decisionBundles, floatingTotal, isDecisionBlockStart, type BridgeInput, type BridgeKind } from "./decision-bridge";
 import { mergeAutoBlock } from "./ledger-next-merge";
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口
 
 type Item = { d: { kbId?: string | null; title: string; createdAt?: string | null }; v: { ledger: number[]; offHint?: boolean }; days?: number | null };
 export type BridgeSource = { notBuilt: ReadonlyArray<Item>; offByAge: ReadonlyArray<Item>; partial: ReadonlyArray<Item> };
-export type DecisionBridgeRun = { floating: number; byKind: Record<BridgeKind, number>; created: number[]; updated: number[]; closed: number[]; error?: string; dry?: boolean };
+export type DecisionBridgeRun = { floating: number; byKind: Record<BridgeKind, number>; created: number[]; updated: number[]; closed: number[]; error?: string; dry?: boolean; gate?: string };
 
 const KB_931 = "931ffc7f-6f1f-43a3-9b60-b41848b4a28d";
 const jst = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
@@ -34,6 +35,9 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
   const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null; stage: string | null; next_step: string | null }>;
   const stamp = jst();
   const nowIso = new Date().toISOString();
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア・22時前の選択 束はア／測って閉じるはイ）: 作る前に入口。題に数が入るので頭（decisionBundleHead）で照らす。
+  //   同じ頭の開いた行（段 on など自分の読みの外）に重ね、同じ頭の済んだ束がまた出たら開き直す（段 todo・頭に再発の1行・1晩に1回まで）
+  const gate = gateCtxOf("decision-bridge-run");
   for (const b of bundles) {
     const hit = openRows.find((r) => r.title.startsWith(decisionBundleHead(b.kind)));
     if (!b.floating.length) {
@@ -57,6 +61,7 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
       if (!ue) run.updated.push(hit.id);
       continue;
     }
+    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap", head: decisionBundleHead(b.kind), why: patch.title.slice(decisionBundleHead(b.kind).length) }))) continue;
     const { data: last } = await sb.from("work_items").select("pillar_order").eq("parent_id", DECISION_BRIDGE_PILLAR).not("pillar_order", "is", null).order("pillar_order", { ascending: false }).range(0, 0);
     const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);
     const { data: owner } = await sb.from("work_items").select("owner").eq("id", DECISION_BRIDGE_PILLAR).range(0, 0);
@@ -68,11 +73,12 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
     if (ie || !ins) { run.error = `束の行を作れなかった（${b.kind}: ${ie?.message ?? "?"}）`; continue; }
     run.created.push((ins as { id: number }).id);
   }
-  return run;
+  const tail = gateTail(gate);
+  return tail ? { ...run, gate: tail } : run;
 }
 
 export function decisionBridgeLine(r: DecisionBridgeRun): string {
   if (r.error && !r.created.length && !r.updated.length && !r.closed.length) return `- 決めの台帳への橋（#1881 ②）: 動かなかった（${r.error}）`;
   const by = BRIDGE_KINDS.map((k) => `${k === "not_built" ? "作っていない" : k === "built_off" ? "作ったまま off" : "一部だけ"} ${r.byKind[k]}`).join("・");
-  return `- 決めの台帳への橋（#1881 ②）: 台帳の行の無い決め ${r.floating}本（${by}）を柱3 の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}・0 で閉じた ${r.closed.length}）${r.dry ? "（試し・書いていない）" : ""}${r.error ? `｜${r.error}` : ""}`;
+  return `- 決めの台帳への橋（#1881 ②）: 台帳の行の無い決め ${r.floating}本（${by}）を柱3 の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}・0 で閉じた ${r.closed.length}）${r.dry ? "（試し・書いていない）" : ""}${r.gate ?? ""}${r.error ? `｜${r.error}` : ""}`;
 }

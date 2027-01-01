@@ -15,9 +15,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { WEAK_ACTIVE_DAYS, WEAK_TITLE_HEAD, weakBundleHead, weakBundlePatch, weakRecentCountsOn, weakRecentNote, weakRecentOn, weakRecentTop, weaknessBundles, type WeakRecent, type WeakRow } from "./weakness-bridge";
 import { NIGHT_COUNTS_CRON, NIGHT_LOG_SELECT, nightCountRowOf, recentCountsOf, type NightLogFlat } from "./weakness-night-counts";
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口（同じ題の開いた行に重ねる・済んだ行に止めた1行）
+import { rootKeysTopOf } from "./root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）
 
 export type WeakBridgeRun = {
-  bundles: number; created: number[]; updated: number[]; active: number; error?: string; dry?: boolean;
+  bundles: number; created: number[]; updated: number[]; active: number; error?: string; dry?: boolean; gate?: string;
   /** #2178: 直近の夜の数（読めた時・上位は全部の束の開いた行の直近の多い順）・読めなかった訳・止めた印 */
   recent?: WeakRecent & { top: Array<{ key: string; n: number; occ: number }> }; recentError?: string; recentOff?: boolean;
 };
@@ -55,28 +57,34 @@ export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: bool
   if (opts.dry) return run;
   const stamp = jst();
   const nowIso = new Date().toISOString();
+  const gate = gateCtxOf("weakness-bridge-run");
   for (const b of bundles) {
     const hit = openRows.find((r) => r.title.startsWith(weakBundleHead(b)));
     const patch = (() => { try { return weakBundlePatch(b, stamp, hit ?? null, nowIso, recent); } catch (e) { run.error = `束の行の next_step を替えられなかった（${b.area}: ${e instanceof Error ? e.message : String(e)}）`; return null; } })();
     if (!patch) continue;
+    // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 束の行は今の弱い所の key を根の鍵に持つ（出た回数の多い順に上限まで・更新の時は今の集合に置き換える）
+    const rootKeys = rootKeysTopOf(b.active.map((w) => ({ key: `weak:${w.key}`, n: w.occurrences })));
     if (hit) {
       // 柱の外に動かされていたら柱へ戻す（束は柱の列から見えないと意味が無い）
-      const { error: ue } = await sb.from("work_items").update({ ...patch, ...(hit.parent_id == null ? { parent_id: b.pillar } : {}) } as never).eq("id", hit.id);
+      const { error: ue } = await sb.from("work_items").update({ ...patch, root_keys: rootKeys, ...(hit.parent_id == null ? { parent_id: b.pillar } : {}) } as never).eq("id", hit.id);
       if (!ue) run.updated.push(hit.id);
       continue;
     }
+    // 題に数が入る＝頭で照らす（22時前の選択 束はア）。済んだ同じ分野の束に新しい弱い所が出たら作らずに開き直す（段 todo・頭に再発の1行・1晩に1回まで・統括役の答え「弱い所の束は「ア」」）
+    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap", head: weakBundleHead(b), why: patch.title.slice(weakBundleHead(b).length) }))) continue;
     // 並び: その柱の直下の子の最後（並べ直しは #1837 ④）
     const { data: last } = await sb.from("work_items").select("pillar_order").eq("parent_id", b.pillar).not("pillar_order", "is", null).order("pillar_order", { ascending: false }).range(0, 0);
     const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);
     const { data: owner } = await sb.from("work_items").select("owner").eq("id", b.pillar).range(0, 0);
     const { data: ins, error: ie } = await sb.from("work_items").insert({
       ...patch, origin: "found_gap", stage: "todo", area: ledgerAreaForWrite("土台", patch.title), owner: ((owner?.[0] as { owner?: string } | undefined)?.owner ?? "統括役"),
-      parent_id: b.pillar, pillar_order: order, kb_ids: ["e237c114-ec28-45a5-811b-920e68a18bee"],
+      parent_id: b.pillar, pillar_order: order, kb_ids: ["e237c114-ec28-45a5-811b-920e68a18bee"], root_keys: rootKeys,
     } as never).select("id").single();
     if (ie || !ins) { run.error = `束の行を作れなかった（${b.area}: ${ie?.message ?? "?"}）`; continue; }
     run.created.push((ins as { id: number }).id);
   }
-  return run;
+  const tail = gateTail(gate);
+  return tail ? { ...run, gate: tail } : run;
 }
 
 /** 朝の1行の尾（#2178）: 直近の夜の数の出所と、直近の多い順の上位（通算と並べる）・止めた／読めなかった／まだ無い時はその訳 */
@@ -91,5 +99,5 @@ export function weakRecentTail(r: Pick<WeakBridgeRun, "recent" | "recentError" |
 
 export function weakBridgeLine(r: WeakBridgeRun): string {
   if (r.error && !r.created.length && !r.updated.length) return `- 弱い所の表の結び: 動かなかった（${r.error}）`;
-  return `- 弱い所の表の結び: 直近14日に出た ${r.active}件を分野 ${r.bundles}本の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}）${r.error ? `・${r.error}` : ""}${weakRecentTail(r)}${r.dry ? "（試し・書いていない）" : ""}`;
+  return `- 弱い所の表の結び: 直近14日に出た ${r.active}件を分野 ${r.bundles}本の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}）${r.gate ?? ""}${r.error ? `・${r.error}` : ""}${weakRecentTail(r)}${r.dry ? "（試し・書いていない）" : ""}`;
 }
